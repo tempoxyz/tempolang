@@ -2,18 +2,25 @@
 //!
 //!   tlc check <file.tl>             check, print diagnostics, exit 1 on rejection
 //!   tlc gen <file.tl> <out.bin>     check, then write x86-64 machine code (refuses rejected programs)
+//!   tlc build0 <file.tl>... -o <out>  compile a tl0 program (docs/SELFHOST.md) to a static x86-64 ELF;
+//!                                   several files are concatenated in order into one program
 
 use std::process::exit;
 
 use tempolang::{check, parse, x86};
 
+mod tl0;
+
 fn usage() -> ! {
-    eprintln!("usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin>");
+    eprintln!("usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc build0 <file.tl>... -o <out>");
     exit(2);
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("build0") {
+        build0(&args);
+    }
     if args.len() < 3 {
         usage();
     }
@@ -87,4 +94,39 @@ fn slot_name(prog: &tempolang::ast::Program, op: usize, s: x86::Slot) -> String 
             out
         }
     }
+}
+
+/// tlc build0 <file.tl>... -o <out>: stage0, tl0 to a static ELF executable.
+/// Several files are one program, concatenated in order (tl0 has no imports).
+fn build0(args: &[String]) -> ! {
+    let n = args.len();
+    if n < 5 || args[n - 2] != "-o" {
+        usage();
+    }
+    let (paths, out) = (&args[2..n - 2], &args[n - 1]);
+    let mut src = String::new();
+    for path in paths {
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+            eprintln!("{path}: cannot read: {e}");
+            exit(1);
+        });
+        src.push_str(&text);
+        src.push('\n');
+    }
+    let path = paths.join(" ");
+    let elf = tl0::compile(&src).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        exit(1);
+    });
+    let write = || -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(out, &elf)?;
+        std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755))
+    };
+    if let Err(e) = write() {
+        eprintln!("{out}: cannot write: {e}");
+        exit(1);
+    }
+    println!("{out}: {} bytes, static x86-64 ELF", elf.len());
+    exit(0);
 }

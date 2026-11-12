@@ -1,0 +1,607 @@
+//! tl0 stage0: the Rust bootstrap compiler for tl0, the systems subset of
+//! tempolang that tlc itself is written in (docs/SELFHOST.md). It parses a
+//! tl0 file and emits a static x86-64 Linux ELF executable directly: no
+//! assembler, no linker, no libc in the output.
+//!
+//! Code model: a stack machine on rax. Every scalar value is a u64 (u8 only
+//! exists as a storage type in arrays and struct fields). Locals and
+//! parameters live in the rbp frame; arrays and structs are globals in one
+//! RW segment at DATA_BASE. Arithmetic traps (ud2, SIGILL) on overflow,
+//! division by zero, out-of-bounds indexing, a byte store above 255, loop
+//! fuel running out and recursion deeper than MAX_DEPTH.
+
+pub mod lex;
+pub mod parse;
+
+use std::collections::HashMap;
+
+use parse::{Ex, Func, Item, St, Ty};
+
+/// Where the code segment is mapped (ELF headers first).
+pub const TEXT_BASE: u64 = 0x40_0000;
+/// Where globals live.
+pub const DATA_BASE: u64 = 0x1000_0000;
+/// Deepest call nesting before a trap.
+pub const MAX_DEPTH: u64 = 10_000;
+const HDR: usize = 64 + 2 * 56;
+
+/// Compile tl0 source to the bytes of an ELF executable.
+pub fn compile(src: &str) -> Result<Vec<u8>, String> {
+    let items = parse::parse(src)?;
+    let mut g = Gen::new(&items)?;
+    g.program(&items)?;
+    Ok(g.elf())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Label(usize);
+
+struct StructDef {
+    fields: Vec<(String, Ty, u64)>,
+    size: u64,
+}
+
+struct Gen {
+    code: Vec<u8>,
+    labels: Vec<Option<usize>>,
+    fixups: Vec<(usize, Label)>,
+    consts: HashMap<String, u64>,
+    structs: HashMap<String, StructDef>,
+    globals: HashMap<String, (u64, Ty)>,
+    data: Vec<u8>,
+    data_size: u64,
+    funcs: HashMap<String, (Label, usize)>,
+    locals: Vec<(String, i32)>,
+    n_slots: usize,
+    max_slots: usize,
+    loops: Vec<Label>,
+    trap: Label,
+    ret: Label,
+}
+
+const DEPTH_ADDR: u64 = DATA_BASE;
+
+impl Gen {
+    fn new(items: &[Item]) -> Result<Gen, String> {
+        let mut g = Gen {
+            code: Vec::new(),
+            labels: Vec::new(),
+            fixups: Vec::new(),
+            consts: HashMap::new(),
+            structs: HashMap::new(),
+            globals: HashMap::new(),
+            data: vec![0; 8],
+            data_size: 8,
+            funcs: HashMap::new(),
+            locals: Vec::new(),
+            n_slots: 0,
+            max_slots: 0,
+            loops: Vec::new(),
+            trap: Label(0),
+            ret: Label(0),
+        };
+        g.trap = g.label();
+        g.ret = g.label();
+        for it in items {
+            match it {
+                Item::Const(n, v) => {
+                    if g.consts.insert(n.clone(), *v).is_some() {
+                        return Err(format!("const {n} defined twice"));
+                    }
+                }
+                Item::Struct(n, fields) => {
+                    let mut off = 0u64;
+                    let mut fs = Vec::new();
+                    for (f, t) in fields {
+                        let sz = g.size(t)?;
+                        let al = g.align(t);
+                        off = off.next_multiple_of(al);
+                        fs.push((f.clone(), t.clone(), off));
+                        off += sz;
+                    }
+                    g.structs.insert(n.clone(), StructDef { fields: fs, size: off.next_multiple_of(8).max(8) });
+                }
+                Item::Func(f) => {
+                    let l = g.label();
+                    if g.funcs.insert(f.name.clone(), (l, f.params.len())).is_some() {
+                        return Err(format!("line {}: fn {} defined twice", f.line, f.name));
+                    }
+                }
+                Item::Var(..) => {}
+            }
+        }
+        // Initialized globals first, so the file holds only their bytes.
+        for pass in 0..2 {
+            for it in items {
+                if let Item::Var(n, t, init) = it {
+                    if init.is_some() != (pass == 0) {
+                        continue;
+                    }
+                    let t = g.resolve(t)?;
+                    let sz = g.size(&t)?;
+                    let addr = g.data_size.next_multiple_of(8);
+                    g.data_size = addr + sz;
+                    if let Some(bytes) = init {
+                        if bytes.len() as u64 > sz {
+                            return Err(format!("var {n}: initializer longer than its {sz} bytes"));
+                        }
+                        g.data.resize(addr as usize, 0);
+                        g.data.extend_from_slice(bytes);
+                    }
+                    if g.globals.insert(n.clone(), (DATA_BASE + addr, t)).is_some() {
+                        return Err(format!("var {n} defined twice"));
+                    }
+                }
+            }
+        }
+        Ok(g)
+    }
+
+    /// Replace array lengths named by consts with their values.
+    fn resolve(&self, t: &Ty) -> Result<Ty, String> {
+        Ok(match t {
+            Ty::Arr(e, n) => Ty::Arr(Box::new(self.resolve(e)?), *n),
+            Ty::ArrNamed(e, n) => {
+                let v = *self.consts.get(n).ok_or(format!("unknown const {n}"))?;
+                Ty::Arr(Box::new(self.resolve(e)?), v)
+            }
+            t => t.clone(),
+        })
+    }
+
+    fn size(&self, t: &Ty) -> Result<u64, String> {
+        Ok(match t {
+            Ty::U8 => 1,
+            Ty::U64 => 8,
+            Ty::Arr(e, n) => self.size(e)?.checked_mul(*n).ok_or("array too large")?,
+            Ty::ArrNamed(..) => self.size(&self.resolve(t)?)?,
+            Ty::Struct(s) => self.structs.get(s).ok_or(format!("unknown struct {s}"))?.size,
+        })
+    }
+
+    fn align(&self, t: &Ty) -> u64 {
+        match t {
+            Ty::U8 => 1,
+            Ty::Arr(e, _) | Ty::ArrNamed(e, _) => self.align(e),
+            _ => 8,
+        }
+    }
+
+    // ---- encoding ----
+
+    fn b(&mut self, bytes: &[u8]) {
+        self.code.extend_from_slice(bytes);
+    }
+
+    fn label(&mut self) -> Label {
+        self.labels.push(None);
+        Label(self.labels.len() - 1)
+    }
+
+    fn bind(&mut self, l: Label) {
+        self.labels[l.0] = Some(self.code.len());
+    }
+
+    fn rel(&mut self, l: Label) {
+        self.fixups.push((self.code.len(), l));
+        self.b(&[0; 4]);
+    }
+
+    fn jmp(&mut self, l: Label) {
+        self.b(&[0xe9]);
+        self.rel(l);
+    }
+
+    /// jcc with a condition code: 2 b, 3 ae, 4 e, 5 ne, 6 be, 7 a.
+    fn jcc(&mut self, cc: u8, l: Label) {
+        self.b(&[0x0f, 0x80 | cc]);
+        self.rel(l);
+    }
+
+    fn mov_rax(&mut self, v: u64) {
+        self.b(&[0x48, 0xb8]);
+        self.b(&v.to_le_bytes());
+    }
+
+    fn mov_rcx(&mut self, v: u64) {
+        self.b(&[0x48, 0xb9]);
+        self.b(&v.to_le_bytes());
+    }
+
+    fn frame_load(&mut self, d: i32) {
+        self.b(&[0x48, 0x8b, 0x85]);
+        self.b(&d.to_le_bytes());
+    }
+
+    fn frame_store(&mut self, d: i32) {
+        self.b(&[0x48, 0x89, 0x85]);
+        self.b(&d.to_le_bytes());
+    }
+
+    // ---- program ----
+
+    fn program(&mut self, items: &[Item]) -> Result<(), String> {
+        let main = self.funcs.get("main").ok_or("no fn main")?.0;
+        // _start: rax = main(); exit(rax).
+        self.b(&[0xe8]);
+        self.rel(main);
+        self.b(&[0x48, 0x89, 0xc7]); // mov rdi, rax
+        self.mov_rax(60);
+        self.b(&[0x0f, 0x05]);
+        let trap = self.trap;
+        self.bind(trap);
+        self.b(&[0x0f, 0x0b]);
+        for it in items {
+            if let Item::Func(f) = it {
+                self.func(f)?;
+            }
+        }
+        for &(at, l) in &self.fixups {
+            let t = self.labels[l.0].expect("bound label");
+            let rel = (t as i64 - (at as i64 + 4)) as i32;
+            self.code[at..at + 4].copy_from_slice(&rel.to_le_bytes());
+        }
+        Ok(())
+    }
+
+    fn func(&mut self, f: &Func) -> Result<(), String> {
+        let (entry, _) = self.funcs[&f.name];
+        self.bind(entry);
+        self.ret = self.label();
+        self.b(&[0x55, 0x48, 0x89, 0xe5]); // push rbp; mov rbp, rsp
+        self.b(&[0x48, 0x81, 0xec]); // sub rsp, imm32
+        let frame_at = self.code.len();
+        self.b(&[0; 4]);
+        // Depth guard: ++depth > MAX_DEPTH traps.
+        self.mov_rcx(DEPTH_ADDR);
+        self.b(&[0x48, 0x8b, 0x11, 0x48, 0x83, 0xc2, 0x01, 0x48, 0x89, 0x11]);
+        self.mov_rax(MAX_DEPTH);
+        self.b(&[0x48, 0x39, 0xc2]); // cmp rdx, rax
+        let trap = self.trap;
+        self.jcc(7, trap);
+        self.locals.clear();
+        let n = f.params.len() as i32;
+        for (i, p) in f.params.iter().enumerate() {
+            self.locals.push((p.clone(), 16 + 8 * (n - 1 - i as i32)));
+        }
+        self.n_slots = 0;
+        self.max_slots = 0;
+        self.block(&f.body)?;
+        self.mov_rax(0);
+        let ret = self.ret;
+        self.bind(ret);
+        // --depth; leave; ret (rax holds the result).
+        self.mov_rcx(DEPTH_ADDR);
+        self.b(&[0x48, 0x8b, 0x11, 0x48, 0x83, 0xea, 0x01, 0x48, 0x89, 0x11]);
+        self.b(&[0x48, 0x89, 0xec, 0x5d, 0xc3]);
+        let frame = (8 * self.max_slots as i32 + 15) & !15;
+        self.code[frame_at..frame_at + 4].copy_from_slice(&frame.to_le_bytes());
+        Ok(())
+    }
+
+    fn block(&mut self, list: &[St]) -> Result<(), String> {
+        let (nl, ns) = (self.locals.len(), self.n_slots);
+        for s in list {
+            self.stmt(s)?;
+        }
+        self.locals.truncate(nl);
+        self.n_slots = ns;
+        Ok(())
+    }
+
+    fn slot(&mut self) -> i32 {
+        self.n_slots += 1;
+        self.max_slots = self.max_slots.max(self.n_slots);
+        -8 * self.n_slots as i32
+    }
+
+    fn stmt(&mut self, s: &St) -> Result<(), String> {
+        match s {
+            St::Let(n, e) => {
+                self.expr(e)?;
+                let d = self.slot();
+                self.frame_store(d);
+                self.locals.push((n.clone(), d));
+            }
+            St::Assign(lv, e) => {
+                if let Ex::Name(n) = lv
+                    && let Some(d) = self.local(n)
+                {
+                    self.expr(e)?;
+                    self.frame_store(d);
+                    return Ok(());
+                }
+                let t = self.place(lv)?;
+                self.b(&[0x50]); // push rax
+                self.expr(e)?;
+                self.b(&[0x59]); // pop rcx
+                match t {
+                    Ty::U64 => self.b(&[0x48, 0x89, 0x01]),
+                    Ty::U8 => {
+                        self.b(&[0x48, 0x3d, 0xff, 0, 0, 0]); // cmp rax, 255
+                        let trap = self.trap;
+                        self.jcc(7, trap);
+                        self.b(&[0x88, 0x01]);
+                    }
+                    _ => return Err("only u64 and u8 places can be assigned".into()),
+                }
+            }
+            St::Expr(e) => self.expr(e)?,
+            St::If(c, t, e) => {
+                let (f, end) = (self.label(), self.label());
+                self.expr(c)?;
+                self.b(&[0x48, 0x85, 0xc0]);
+                self.jcc(4, f);
+                self.block(t)?;
+                self.jmp(end);
+                self.bind(f);
+                self.block(e)?;
+                self.bind(end);
+            }
+            St::While(c, fuel, body) => {
+                // A hidden fuel counter: the loop body may run at most fuel times.
+                let fuel = match fuel {
+                    Ex::Num(v) => *v,
+                    Ex::Name(n) => *self.consts.get(n).ok_or(format!("fuel {n} is not a const"))?,
+                    _ => return Err("fuel must be a number or a const".into()),
+                };
+                let fd = self.slot();
+                self.mov_rax(fuel);
+                self.frame_store(fd);
+                let (head, end) = (self.label(), self.label());
+                self.bind(head);
+                self.expr(c)?;
+                self.b(&[0x48, 0x85, 0xc0]);
+                self.jcc(4, end);
+                self.frame_load(fd);
+                self.b(&[0x48, 0x85, 0xc0]);
+                let trap = self.trap;
+                self.jcc(4, trap);
+                self.b(&[0x48, 0x83, 0xe8, 0x01]); // sub rax, 1
+                self.frame_store(fd);
+                self.loops.push(end);
+                self.block(body)?;
+                self.loops.pop();
+                self.jmp(head);
+                self.bind(end);
+                self.n_slots -= 1;
+            }
+            St::Return(e) => {
+                match e {
+                    Some(e) => self.expr(e)?,
+                    None => self.mov_rax(0),
+                }
+                let ret = self.ret;
+                self.jmp(ret);
+            }
+            St::Break => {
+                let end = *self.loops.last().ok_or("break outside a loop")?;
+                self.jmp(end);
+            }
+        }
+        Ok(())
+    }
+
+    fn local(&self, n: &str) -> Option<i32> {
+        self.locals.iter().rev().find(|(m, _)| m == n).map(|(_, d)| *d)
+    }
+
+    /// rax = the address of a global place; returns its type.
+    fn place(&mut self, e: &Ex) -> Result<Ty, String> {
+        match e {
+            Ex::Name(n) => {
+                let (addr, t) = self.globals.get(n).cloned().ok_or(format!("unknown variable {n}"))?;
+                self.mov_rax(addr);
+                Ok(t)
+            }
+            Ex::Index(base, i) => {
+                let t = self.place(base)?;
+                let Ty::Arr(elem, len) = t else { return Err("indexing a non-array".into()) };
+                let sz = self.size(&elem)?;
+                self.b(&[0x50]);
+                self.expr(i)?;
+                self.mov_rcx(len);
+                self.b(&[0x48, 0x39, 0xc8]); // cmp rax, rcx
+                let trap = self.trap;
+                self.jcc(3, trap);
+                self.b(&[0x48, 0x69, 0xc0]); // imul rax, rax, imm32
+                self.b(&(sz as u32).to_le_bytes());
+                self.b(&[0x59, 0x48, 0x01, 0xc8]); // pop rcx; add rax, rcx
+                Ok(*elem)
+            }
+            Ex::Field(base, f) => {
+                let t = self.place(base)?;
+                let Ty::Struct(s) = t else { return Err(format!("field .{f} of a non-struct")) };
+                let def = &self.structs[&s];
+                let (_, ft, off) =
+                    def.fields.iter().find(|(n, _, _)| n == f).cloned().ok_or(format!("no field {f} in {s}"))?;
+                self.mov_rcx(off);
+                self.b(&[0x48, 0x01, 0xc8]);
+                Ok(ft)
+            }
+            _ => Err("not a place".into()),
+        }
+    }
+
+    fn expr(&mut self, e: &Ex) -> Result<(), String> {
+        match e {
+            Ex::Num(v) => self.mov_rax(*v),
+            Ex::Name(n) if self.local(n).is_some() => {
+                let d = self.local(n).unwrap();
+                self.frame_load(d);
+            }
+            Ex::Name(n) if self.consts.contains_key(n) => self.mov_rax(self.consts[n]),
+            Ex::Name(_) | Ex::Index(..) | Ex::Field(..) => match self.place(e)? {
+                Ty::U64 => self.b(&[0x48, 0x8b, 0x00]),
+                Ty::U8 => self.b(&[0x0f, 0xb6, 0x00]),
+                _ => return Err("an array or struct is not a value".into()),
+            },
+            Ex::Not(a) => {
+                self.expr(a)?;
+                self.b(&[0x48, 0x85, 0xc0, 0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0]);
+            }
+            Ex::Call(n, args) => return self.call(n, args),
+            Ex::Bin(op, a, b) if *op == "&&" || *op == "||" => {
+                let (short, end) = (self.label(), self.label());
+                self.expr(a)?;
+                self.b(&[0x48, 0x85, 0xc0]);
+                self.jcc(if *op == "&&" { 4 } else { 5 }, short);
+                self.expr(b)?;
+                self.b(&[0x48, 0x85, 0xc0, 0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0]);
+                self.jmp(end);
+                self.bind(short);
+                self.mov_rax(if *op == "&&" { 0 } else { 1 });
+                self.bind(end);
+            }
+            Ex::Bin(op, a, b) => {
+                self.expr(a)?;
+                self.b(&[0x50]);
+                self.expr(b)?;
+                self.b(&[0x48, 0x89, 0xc1, 0x58]); // mov rcx, rax; pop rax
+                let trap = self.trap;
+                match *op {
+                    "+" => {
+                        self.b(&[0x48, 0x01, 0xc8]);
+                        self.jcc(2, trap);
+                    }
+                    "-" => {
+                        self.b(&[0x48, 0x29, 0xc8]);
+                        self.jcc(2, trap);
+                    }
+                    "*" => {
+                        self.b(&[0x48, 0xf7, 0xe1]);
+                        self.jcc(2, trap);
+                    }
+                    "/" | "%" => {
+                        self.b(&[0x48, 0x85, 0xc9]);
+                        self.jcc(4, trap);
+                        self.b(&[0x31, 0xd2, 0x48, 0xf7, 0xf1]);
+                        if *op == "%" {
+                            self.b(&[0x48, 0x89, 0xd0]);
+                        }
+                    }
+                    "&" => self.b(&[0x48, 0x21, 0xc8]),
+                    "|" => self.b(&[0x48, 0x09, 0xc8]),
+                    "^" => self.b(&[0x48, 0x31, 0xc8]),
+                    "<<" | ">>" => {
+                        self.b(&[0x48, 0x83, 0xf9, 0x3f]); // cmp rcx, 63
+                        self.jcc(7, trap);
+                        self.b(&[0x48, 0xd3, if *op == "<<" { 0xe0 } else { 0xe8 }]);
+                    }
+                    cmp => {
+                        let cc = match cmp {
+                            "==" => 0x94,
+                            "!=" => 0x95,
+                            "<" => 0x92,
+                            "<=" => 0x96,
+                            ">" => 0x97,
+                            ">=" => 0x93,
+                            _ => return Err(format!("unknown operator {cmp}")),
+                        };
+                        self.b(&[0x48, 0x39, 0xc8, 0x0f, cc, 0xc0, 0x0f, 0xb6, 0xc0]);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn call(&mut self, n: &str, args: &[Ex]) -> Result<(), String> {
+        let trap = self.trap;
+        match n {
+            "exit" => {
+                if args.len() != 1 {
+                    return Err("exit takes 1 argument".into());
+                }
+                self.expr(&args[0])?;
+                self.b(&[0x48, 0x89, 0xc7]);
+                self.mov_rax(60);
+                self.b(&[0x0f, 0x05]);
+                return Ok(());
+            }
+            "read" | "write" => {
+                // read/write(fd, buf, off, len): buf a global [u8; N];
+                // off + len <= N is checked.
+                if args.len() != 4 {
+                    return Err(format!("{n} takes (fd, buf, off, len)"));
+                }
+                let Ex::Name(buf) = &args[1] else { return Err(format!("{n}: buf must name a global [u8; N]")) };
+                let (addr, t) = self.globals.get(buf).cloned().ok_or(format!("unknown buffer {buf}"))?;
+                let Ty::Arr(e, len) = t else { return Err(format!("{buf} is not a byte array")) };
+                if *e != Ty::U8 {
+                    return Err(format!("{buf} is not a byte array"));
+                }
+                for a in [&args[0], &args[2], &args[3]] {
+                    self.expr(a)?;
+                    self.b(&[0x50]);
+                }
+                self.b(&[0x5a, 0x5e, 0x5f]); // pop rdx; pop rsi; pop rdi
+                self.b(&[0x48, 0x89, 0xf0, 0x48, 0x01, 0xd0]); // mov rax, rsi; add rax, rdx
+                self.jcc(2, trap);
+                self.mov_rcx(len);
+                self.b(&[0x48, 0x39, 0xc8]);
+                self.jcc(7, trap);
+                self.mov_rax(addr);
+                self.b(&[0x48, 0x01, 0xc6]); // add rsi, rax
+                self.mov_rax(if n == "read" { 0 } else { 1 });
+                self.b(&[0x0f, 0x05]);
+                return Ok(());
+            }
+            _ => {}
+        }
+        let (l, np) = *self.funcs.get(n).ok_or(format!("unknown function {n}"))?;
+        if np != args.len() {
+            return Err(format!("{n} takes {np} argument(s), got {}", args.len()));
+        }
+        for a in args {
+            self.expr(a)?;
+            self.b(&[0x50]);
+        }
+        self.b(&[0xe8]);
+        self.rel(l);
+        if np > 0 {
+            self.b(&[0x48, 0x81, 0xc4]);
+            self.b(&(8 * np as u32).to_le_bytes());
+        }
+        Ok(())
+    }
+
+    /// The executable: ELF header, a R+X segment for headers and code, and a
+    /// RW segment at DATA_BASE (initialized bytes from the file, the rest zero).
+    fn elf(&self) -> Vec<u8> {
+        let code_end = HDR + self.code.len();
+        let data_off = code_end.next_multiple_of(4096);
+        let mut f = Vec::with_capacity(data_off + self.data.len());
+        let entry = TEXT_BASE + HDR as u64;
+        f.extend_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0]);
+        f.extend_from_slice(&[0; 8]);
+        f.extend_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+        f.extend_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+        f.extend_from_slice(&1u32.to_le_bytes());
+        f.extend_from_slice(&entry.to_le_bytes());
+        f.extend_from_slice(&64u64.to_le_bytes()); // phoff
+        f.extend_from_slice(&0u64.to_le_bytes()); // shoff
+        f.extend_from_slice(&0u32.to_le_bytes());
+        f.extend_from_slice(&64u16.to_le_bytes()); // ehsize
+        f.extend_from_slice(&56u16.to_le_bytes()); // phentsize
+        f.extend_from_slice(&2u16.to_le_bytes()); // phnum
+        f.extend_from_slice(&[0; 6]); // shentsize, shnum, shstrndx
+        let ph = |f: &mut Vec<u8>, flags: u32, off: u64, vaddr: u64, filesz: u64, memsz: u64| {
+            f.extend_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+            f.extend_from_slice(&flags.to_le_bytes());
+            f.extend_from_slice(&off.to_le_bytes());
+            f.extend_from_slice(&vaddr.to_le_bytes());
+            f.extend_from_slice(&vaddr.to_le_bytes());
+            f.extend_from_slice(&filesz.to_le_bytes());
+            f.extend_from_slice(&memsz.to_le_bytes());
+            f.extend_from_slice(&4096u64.to_le_bytes());
+        };
+        ph(&mut f, 5, 0, TEXT_BASE, code_end as u64, code_end as u64);
+        let filesz = self.data.len() as u64;
+        ph(&mut f, 6, data_off as u64, DATA_BASE, filesz, self.data_size.max(filesz).next_multiple_of(8));
+        f.extend_from_slice(&self.code);
+        f.resize(data_off, 0);
+        f.extend_from_slice(&self.data);
+        f
+    }
+}

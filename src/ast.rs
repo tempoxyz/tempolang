@@ -275,3 +275,90 @@ impl Program {
         }
     }
 }
+
+impl Program {
+    /// The canonical AST dump: one line per node, every index as a number,
+    /// each statement's and invariant's source text after " | ". The tl0
+    /// parser (src-tl/parse.tl) prints the same format; tests/selfhost_parse.rs
+    /// diffs the two.
+    pub fn dump(&self) -> String {
+        fn atoms(out: &mut String, cond: &[Atom], depth: usize) {
+            for a in cond {
+                let pad = "  ".repeat(depth);
+                match *a {
+                    Atom::Cmp { op, l, r } => *out += &format!("{pad}cmp {} {l} {r}\n", op as u8),
+                    Atom::Addr { eq, a, b } => *out += &format!("{pad}addr {} {a} {b}\n", eq as u8),
+                }
+            }
+        }
+        fn stmts(out: &mut String, body: &[Stmt], depth: usize) {
+            let pad = "  ".repeat(depth);
+            for s in body {
+                match &s.kind {
+                    StmtKind::Require { cond, err } => {
+                        *out += &format!("{pad}require {} {err} {} | {}\n", s.line, cond.len(), s.text);
+                        atoms(out, cond, depth + 1);
+                    }
+                    StmtKind::Let { local, expr } => {
+                        *out += &format!("{pad}let {} {local} {expr} | {}\n", s.line, s.text)
+                    }
+                    StmtKind::Assign { target, op, expr } => {
+                        let t = match target {
+                            LValue::Scalar(st) => format!("scalar {st}"),
+                            LValue::Map(m) => format!("map {} {} {}", m.state, m.k0, m.k1),
+                        };
+                        *out += &format!("{pad}assign {} {} {t} {expr} | {}\n", s.line, *op as u8, s.text);
+                    }
+                    StmtKind::If { cond, then, else_ } => {
+                        *out += &format!("{pad}if {} {} | {}\n", s.line, cond.len(), s.text);
+                        atoms(out, cond, depth + 1);
+                        *out += &format!("{pad}then\n");
+                        stmts(out, then, depth + 1);
+                        *out += &format!("{pad}else\n");
+                        stmts(out, else_, depth + 1);
+                        *out += &format!("{pad}end\n");
+                    }
+                }
+            }
+        }
+        let mut out = format!("ledger {}\n", self.name);
+        for s in &self.states {
+            out += &format!("state {} {} {}\n", s.name, s.kind.keys(), s.line);
+        }
+        for i in &self.invariants {
+            match &i.kind {
+                InvKind::Conserve { map, scalar } => {
+                    out += &format!("inv {} {} conserve {map} {scalar} | {}\n", i.name, i.line, i.text)
+                }
+                InvKind::Scalar(cond) => {
+                    out += &format!("inv {} {} scalar {} | {}\n", i.name, i.line, cond.len(), i.text);
+                    atoms(&mut out, cond, 1);
+                }
+            }
+        }
+        for op in &self.ops {
+            out += &format!("op {} {} {} {}\n", op.name, op.line, op.params.len(), op.locals.len());
+            for p in &op.params {
+                out += &format!("  param {} {}\n", p.name, p.ty as u8);
+            }
+            for l in &op.locals {
+                out += &format!("  local {l}\n");
+            }
+            stmts(&mut out, &op.body, 1);
+        }
+        for (id, e) in self.exprs.iter().enumerate() {
+            out += &format!("expr {id} ");
+            out += &match *e {
+                Expr::Lit(v) => format!("lit {} {} {} {}", v.0[3], v.0[2], v.0[1], v.0[0]),
+                Expr::Param(p) => format!("param {p}"),
+                Expr::Local(l) => format!("local {l}"),
+                Expr::Scalar(s) => format!("scalar {s}"),
+                Expr::Map(m) => format!("map {} {} {}", m.state, m.k0, m.k1),
+                Expr::Add(l, r) => format!("add {l} {r}"),
+                Expr::Sub(l, r) => format!("sub {l} {r}"),
+            };
+            out.push('\n');
+        }
+        out
+    }
+}
