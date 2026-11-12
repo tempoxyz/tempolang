@@ -8,7 +8,9 @@ generated code is checked against it. See [docs/DESIGN.md](docs/DESIGN.md).
 v0 is the smallest real slice: **tl-ledger**, a language for ledger state
 transitions, with TIP-20's core as its first program
 ([examples/tip20_core.tl](examples/tip20_core.tl), mirroring zempo's
-src/tempo/precompiles/tip20.zig). Pure Zig 0.16.0 (zempo's pin), no dependencies.
+src/tempo/precompiles/tip20.zig). Std-only Rust, no dependencies. (The Zig
+original is still in src/*.zig and tests/*.zig as the reference; the Rust port
+replaces it.)
 
 ## What v0 proves
 
@@ -34,18 +36,24 @@ Errors name the operation, the invariant, the alias case and the path:
     (sum(balance) == total_supply): sum(balance) changes by amount but total_supply changes by 0
         aliasing: from == to
 
-One source, two backends: an interpreter (the executable spec) and a Zig
-generator emitting straight-line, allocation-free functions that assert the
-invariants on entry and exit, including a run-time conservation frame
-(`zig build gen` writes it to zig-out/gen/).
+One source, two backends: an interpreter (the executable spec) and a native
+x86-64 backend that emits machine code bytes itself (no assembler, LLVM or
+libc): one straight-line SysV function per operation, `fn(cells, args) -> u64`,
+where `cells` holds a pointer per cell the operation touches (`balance[from]`,
+`balance[to]`, ...; aliased keys get the same pointer), `args` the 32-byte
+little-endian arguments, and the result is 0 or the 1-based index of the failing
+require's error. u256 arithmetic is add/adc and sub/sbb chains with a `ud2`
+trap on the carry the checker proved impossible. The code is mapped with raw
+mmap/mprotect syscalls (x86-64 Linux). `tlc gen file.tl out.bin` writes it.
 
 ## Build and test
 
-    ./zig/download.sh              # Zig 0.16.0, checksum-verified (zempo's script)
-    ./zig/zig build test           # everything below
-    ./zig/zig build run -- check examples/tip20_core.tl
+    cargo build --release
+    cargo test --release           # everything below
+    cargo run --release --bin tlc -- check examples/tip20_core.tl
+    cargo run --release --bin tlbench    # ns per transfer: interpreter vs x86-64
 
-`zig build test` runs:
+`cargo test --release` runs:
 
 - the checker accepts tip20_core.tl (12 alias cases, 17 paths, 68 proof obligations);
 - 11 mutation canaries (dropped require, double credit, cached reads that forget
@@ -54,12 +62,16 @@ invariants on entry and exit, including a run-time conservation frame
   rejected with the expected error kind, operation, invariant and alias case;
 - deterministic simulation: 32 seeds x 40,000 random operations (aliased
   addresses, zero and max amounts, infinite allowances) through the interpreter
-  and the generated code side by side, comparing outcomes, every state cell and
+  and the x86-64 code side by side, comparing outcomes, every state cell and
   every invariant after each operation. A failure prints its seed:
-  `zig build test -Dseed=0x5eed0007` replays it; `-Dseeds=N -Dops=N` scale it.
-- with `-Dzempo=/path/to/zempo`: a differential test of the interpreter against
-  zempo's own tip20.zig (through its TestEnv), same outcome, revert reason and
-  storage after every operation.
+  `TL_SEED=0x5eed0007 cargo test --release --test dst` replays it;
+  `TL_SEEDS=N TL_OPS=N` scale it;
+- the same differential test on tests/cover.tl, which exercises every
+  construct the backend emits (all comparisons, else-if, lets, address
+  conditions, two-key maps).
+
+The x86-64 tests and tlbench need x86-64 Linux; the checker and interpreter
+run anywhere.
 
 ## What we learned about TIP-20
 
@@ -67,8 +79,7 @@ invariants on entry and exit, including a run-time conservation frame
   on the call frame to revert; tl-ledger's checks-before-effects rule rejects
   that order (a canary), so the tl program checks both first. Same result.
 - A mint with `total_supply + amount > max_u256` panics with Panic(0x11) in zempo
-  but reverts SupplyCapExceeded in tl (the differential test counts this one
-  known difference). Both revert; the revert data differ.
+  but reverts SupplyCapExceeded in tl. Both revert; the revert data differ.
 - `from == to` is a no-op in zempo by sequential debit then credit (the spec's
   exception is for `to == 0`, used by burn); tl proves conservation in that case.
 
@@ -76,8 +87,8 @@ invariants on entry and exit, including a run-time conservation frame
 
 Roles, pause, TIP-403 policies, recipient validation, virtual addresses, events,
 memos, rewards and gas. The checker knows only linear facts (`!=` gives none).
-The generated code is checked by simulation and assertions, not by translation
-validation. The checker itself is not verified.
+The generated code is checked by simulation, not by translation validation.
+The checker itself is not verified.
 
 ## Next
 
