@@ -1,0 +1,789 @@
+// tlc in tl0: one executable for the tl-ledger compiler's subcommands,
+// built by stage0 from the files src-tl/tlc.files lists, in order (this one
+// last):
+//
+//   tlc check FILE         check; diagnostics as tempolang::diag's Display
+//   tlc gen FILE OUT       check, then write gen.tl's x86-64 code and listing
+//   tlc run FILE           the tl0 interpreter (drivers/interp.tl's commands
+//                          on stdin, the program from FILE)
+//   tlc dst FILE [seed [n_seeds [n_ops]]]
+//                          the tl0 DST (dst/main.tl), gen.tl's code made in
+//                          a forked child instead of read from stdin
+//   tlc bench, tlc build0  not yet (exit 2)
+//
+// check and gen print what src/main.rs prints, byte for byte, except a parse
+// error's message text: parse.tl keeps only its kind and line, so it prints
+// "PATH:LINE: error[kind]: parse error". Diagnostic messages come from the
+// parts check.tl records with ck_rec set (ck_record).
+
+const TS_OK = 0;
+const TS_OPS = 7;
+const TS_ALIAS = 14;
+const TS_PATHS = 29;
+const TS_OBL = 38;
+const TS_ERR = 69;
+const TS_ERR2 = 78;
+const TS_K0 = 82;
+const TS_K1 = 92;
+const TS_K2 = 101;
+const TS_K3 = 111;
+const TS_K4 = 124;
+const TS_K5 = 145;
+const TS_K6 = 153;
+const TS_PK0 = 159;
+const TS_PK1 = 166;
+const TS_PK2 = 171;
+const TS_PK3 = 176;
+const TS_OPQ = 182;
+const TS_CP = 187;
+const TS_UIN = 205;
+const TS_USTMT = 231;
+const TS_OIN = 313;
+const TS_OSTMT = 343;
+const TS_MAY = 368;
+const TS_BRK = 392;
+const TS_SUM = 413;
+const TS_CHG = 421;
+const TS_BUT = 435;
+const TS_CHG2 = 441;
+const TS_QCQ = 454;
+const TS_RAE = 459;
+const TS_INVQ = 566;
+const TS_QP = 578;
+const TS_GEN = 582;
+const TS_QC = 628;
+const TS_LIM = 632;
+const TS_W0 = 665;
+const TS_W1 = 679;
+const TS_W2 = 709;
+const TS_W3 = 739;
+const TS_W4 = 765;
+const TS_W5 = 798;
+const TS_ALI = 810;
+const TS_PATH = 826;
+const TS_REJ = 838;
+const TS_REJ2 = 851;
+const TS_ARROW = 863;
+const TS_THEN = 868;
+const TS_ELSE = 873;
+const TS_EQ = 878;
+const TS_NE = 883;
+const TS_PW = 888;
+const TS_M256 = 900;
+const TS_M128 = 909;
+const TS_PLUS = 918;
+const TS_MINUS = 922;
+const TS_GBYTES = 926;
+const TS_GB2 = 1008;
+const TS_GCELLS = 1017;
+const TS_COMMA = 1028;
+const TS_GEND = 1031;
+const TS_GERR = 1034;
+const TS_COLON = 1043;
+const TS_GLINE = 1046;
+const TS_GFOLLOW = 1055;
+const TS_GCELLS64 = 1079;
+const TS_NOREAD = 1101;
+const TS_NOWRITE = 1156;
+const TS_USAGE = 1205;
+const TS_BUILD0 = 1341;
+const TS_BENCH = 1405;
+const TS_PERR = 1450;
+const TS_C_CHECK = 1465;
+const TS_C_GEN = 1471;
+const TS_C_RUN = 1475;
+const TS_C_DST = 1479;
+const TS_C_BENCH = 1483;
+const TS_C_BUILD0 = 1489;
+var tlc_strs: [u8; 1496] = ": ok: \0 ops, \0 alias cases, \0 paths, \0 proof obligations discharged\n\0: error[\0]: \0underflow\0overflow\0invariant\0conservation\0require_after_effect\0genesis\0limit\0syntax\0name\0type\0limit\0op `\0`: cannot prove `\0` does not underflow in `\0` does not underflow (no require implies the amount is at most the current value)\0` does not overflow u256 in `\0` does not overflow u256\0` may break invariant `\0` breaks invariant `\0): sum(\0) changes by \0 but \0 changes by \0`: `\0` follows a state write; every check must come before the first write so a revert leaves no partial writes\0invariant `\0` (\0) does not hold in the all-zero genesis state\0`: \0 exceeds the v0 checker's bounds\0a coefficient\0the number of symbolic values\0the number of facts on a path\0the number of map entries\0the number of branches on a path\0a condition\0\n    aliasing: \0\n    path: \0: rejected (\0 error(s))\n\0 -> \0then\0else\0 == \0 != \0 (pairwise)\0max_u256\0max_u128\0 + \0 - \0 bytes of x86-64 (SysV: rdi = cell pointers, rsi = args, rax = 0 or error index)\n\0 bytes  \0  cells: [\0, \0]\n\0  error \0: \0`: line \0` follows a state write\0`: more than 64 cells\0: cannot read: No such file or directory (os error 2)\n\0: cannot write: Permission denied (os error 13)\n\0usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc dst <file.tl> [seed [n_seeds [n_ops]]] | tlc build0\n\0build0: not yet (needs the tl0 compiler in tl0, lane fixpoint)\n\0bench: not yet (port of src/bin/tlbench.rs)\n\0: parse error\n\0check\0gen\0run\0dst\0bench\0build0\0";
+
+// ---- output helpers ----
+
+// String TS_x of tlc_strs (NUL-terminated).
+fn tlc_s(o: u64) -> u64 {
+    let i = o;
+    while tlc_strs[i] != 0 fuel 4096 {
+        put(tlc_strs[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The NUL-terminated string at addr.
+fn tlc_z(a: u64) -> u64 {
+    let i = 0;
+    while load8(a + i) != 0 fuel 4096 {
+        put(load8(a + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether the NUL-terminated string at a equals string TS_x.
+fn tlc_is(a: u64, o: u64) -> u64 {
+    let i = 0;
+    while 1 fuel 4096 {
+        if load8(a + i) != tlc_strs[o + i] {
+            return 0;
+        }
+        if load8(a + i) == 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// rt.tl's out buffer to stderr instead of stdout.
+fn tlc_eflush() -> u64 {
+    write(2, out, 0, n_out);
+    n_out = 0;
+    return 0;
+}
+
+fn tlc_param(op: u64, k: u64) -> u64 {
+    put_src(pa_s[op_p0[op] + k], pa_e[op_p0[op] + k]);
+    return 0;
+}
+
+// ---- diagnostics as tempolang::diag's Display ----
+
+var tlc_r: u64;
+
+fn tlc_f(off: u64) -> u64 {
+    return load64(tlc_r + off);
+}
+
+// Program::render of expression id in op.
+fn tlc_render(op: u64, id: u64) -> u64 {
+    let k = ek[id];
+    if k == 0 {
+        if limb[id * 4] == U64_ALL && limb[id * 4 + 1] == U64_ALL && limb[id * 4 + 2] == U64_ALL && limb[id * 4 + 3] == U64_ALL {
+            return tlc_s(TS_M256);
+        }
+        if limb[id * 4] == U64_ALL && limb[id * 4 + 1] == U64_ALL && limb[id * 4 + 2] == 0 && limb[id * 4 + 3] == 0 {
+            return tlc_s(TS_M128);
+        }
+        return u_put_dec(id);
+    }
+    if k == 1 {
+        return tlc_param(op, e_a[id]);
+    }
+    if k == 2 {
+        put_src(la_s[op_l0[op] + e_a[id]], la_e[op_l0[op] + e_a[id]]);
+        return 0;
+    }
+    if k == 3 {
+        put_src(st_s[e_a[id]], st_e[e_a[id]]);
+        return 0;
+    }
+    if k == 4 {
+        put_src(st_s[e_a[id]], st_e[e_a[id]]);
+        put('[');
+        tlc_param(op, e_b[id]);
+        put(']');
+        if e_c[id] != NO_KEY {
+            put('[');
+            tlc_param(op, e_c[id]);
+            put(']');
+        }
+        return 0;
+    }
+    tlc_render(op, e_a[id]);
+    if k == 5 {
+        tlc_s(TS_PLUS);
+    } else {
+        tlc_s(TS_MINUS);
+    }
+    let r = e_b[id];
+    if ek[r] >= 5 {
+        put('(');
+        tlc_render(op, r);
+        put(')');
+    } else {
+        tlc_render(op, r);
+    }
+    return 0;
+}
+
+fn tlc_stmt_text(s: u64) -> u64 {
+    put_src(s_ts[s], s_te[s]);
+    return 0;
+}
+
+fn tlc_inv_text(i: u64) -> u64 {
+    put_src(inv_ts[i], inv_te[i]);
+    return 0;
+}
+
+// Atom a of the record's Ctx, as Checker::atom_name.
+fn tlc_atom(op: u64, a: u64) -> u64 {
+    let k = tlc_f(864 + 8 * a);
+    let x = tlc_f(1056 + 8 * a);
+    if k == 0 {
+        return tlc_param(op, x);
+    }
+    put_src(st_s[x], st_e[x]);
+    if k == 1 {
+        return 0;
+    }
+    let e = 0;
+    while e < tlc_f(216) fuel 16 {
+        if tlc_f(736 + 8 * e) == a {
+            put('[');
+            tlc_param(op, tlc_f(480 + 8 * e));
+            put(']');
+            if tlc_f(608 + 8 * e) != NO_KEY {
+                put('[');
+                tlc_param(op, tlc_f(608 + 8 * e));
+                put(']');
+            }
+            return 0;
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+// Value j of the record's Lin at byte offset lo into num.tl's slot I_T4.
+fn tlc_lv(lo: u64, j: u64) -> u64 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        w[I_T4 * 8 + k] = tlc_f(lo + 64 * j + 8 * k);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// |I_T4| in decimal.
+fn tlc_abs_dec() -> u64 {
+    i_mag(I_T5, I_T4);
+    i_put_dec(I_T5);
+    return 0;
+}
+
+// Checker::render_lin.
+fn tlc_lin(op: u64, lo: u64) -> u64 {
+    let any = 0;
+    let i = 0;
+    while i < tlc_f(208) fuel 24 {
+        tlc_lv(lo, i + 1);
+        if !i_is_zero(I_T4) {
+            let neg = i_is_neg(I_T4);
+            if !any {
+                if neg {
+                    put('-');
+                }
+            } else if neg {
+                tlc_s(TS_MINUS);
+            } else {
+                tlc_s(TS_PLUS);
+            }
+            any = 1;
+            i_mag(I_T5, I_T4);
+            if !(i_len(I_T5) <= 1 && w[I_T5 * 8] == 1) {
+                i_put_dec(I_T5);
+                put('*');
+            }
+            tlc_atom(op, i);
+        }
+        i = i + 1;
+    }
+    tlc_lv(lo, 0);
+    if !any {
+        i_put_dec(I_T4);
+    } else if !i_is_zero(I_T4) {
+        put(' ');
+        if i_is_neg(I_T4) {
+            put('-');
+        } else {
+            put('+');
+        }
+        put(' ');
+        tlc_abs_dec();
+    }
+    return 0;
+}
+
+fn tlc_alias(op: u64) -> u64 {
+    let na = tlc_f(64);
+    let ncls = 0;
+    let j = 0;
+    while j < na fuel 8 {
+        if tlc_f(72 + 8 * j) + 1 > ncls {
+            ncls = tlc_f(72 + 8 * j) + 1;
+        }
+        j = j + 1;
+    }
+    let g = 0;
+    while g < ncls fuel 8 {
+        if g > 0 {
+            tlc_s(TS_NE);
+        }
+        let first = 1;
+        j = 0;
+        while j < na fuel 8 {
+            if tlc_f(72 + 8 * j) == g {
+                if !first {
+                    tlc_s(TS_EQ);
+                }
+                first = 0;
+                tlc_param(op, tlc_f(136 + 8 * j));
+            }
+            j = j + 1;
+        }
+        g = g + 1;
+    }
+    if ncls > 2 {
+        tlc_s(TS_PW);
+    }
+    return 0;
+}
+
+fn tlc_opq(op: u64) -> u64 {
+    tlc_s(TS_OPQ);
+    put_src(op_s[op], op_e[op]);
+    return 0;
+}
+
+fn tlc_inv_named(inv: u64) -> u64 {
+    put_src(inv_s[inv], inv_e[inv]);
+    tlc_s(TS_QP);
+    tlc_inv_text(inv);
+    return 0;
+}
+
+// One diagnostic record (check.tl's ck_record) as PATH:LINE: error[kind]: ...
+fn tlc_diag(path: u64, r: u64) -> u64 {
+    tlc_r = r;
+    let kind = tlc_f(0);
+    let op = tlc_f(16);
+    let inv = tlc_f(24);
+    let s = tlc_f(32);
+    let ex = tlc_f(40);
+    tlc_z(path);
+    put(':');
+    put_num(tlc_f(8));
+    tlc_s(TS_ERR);
+    let names = TS_K0;
+    let k = 0;
+    while k < kind fuel 8 {
+        while tlc_strs[names] != 0 fuel 64 {
+            names = names + 1;
+        }
+        names = names + 1;
+        k = k + 1;
+    }
+    tlc_s(names);
+    tlc_s(TS_ERR2);
+    if kind == DK_GENESIS {
+        tlc_s(TS_INVQ);
+        tlc_inv_named(inv);
+        tlc_s(TS_GEN);
+        put('\n');
+        return tlc_eflush();
+    }
+    tlc_opq(op);
+    if kind == DK_UNDERFLOW || kind == DK_OVERFLOW {
+        tlc_s(TS_CP);
+        if ex != 0 {
+            tlc_render(op, ex - 1);
+            if kind == DK_UNDERFLOW {
+                tlc_s(TS_UIN);
+            } else {
+                tlc_s(TS_OIN);
+            }
+            tlc_stmt_text(s);
+            put(96);
+        } else {
+            tlc_stmt_text(s);
+            if kind == DK_UNDERFLOW {
+                tlc_s(TS_USTMT);
+            } else {
+                tlc_s(TS_OSTMT);
+            }
+        }
+    } else if kind == DK_INVARIANT {
+        tlc_s(TS_MAY);
+        tlc_inv_named(inv);
+        put(')');
+    } else if kind == DK_CONSERVATION {
+        tlc_s(TS_BRK);
+        tlc_inv_named(inv);
+        tlc_s(TS_SUM);
+        put_src(st_s[inv_a[inv]], st_e[inv_a[inv]]);
+        tlc_s(TS_CHG);
+        tlc_lin(op, 1248);
+        tlc_s(TS_BUT);
+        put_src(st_s[inv_b[inv]], st_e[inv_b[inv]]);
+        tlc_s(TS_CHG2);
+        tlc_lin(op, 2848);
+    } else if kind == DK_RAE {
+        tlc_s(TS_QCQ);
+        tlc_stmt_text(s);
+        tlc_s(TS_RAE);
+    } else {
+        tlc_s(TS_QC);
+        let wo = TS_W0;
+        k = 0;
+        while k < tlc_f(48) fuel 8 {
+            while tlc_strs[wo] != 0 fuel 64 {
+                wo = wo + 1;
+            }
+            wo = wo + 1;
+            k = k + 1;
+        }
+        tlc_s(wo);
+        tlc_s(TS_LIM);
+    }
+    if tlc_f(64) >= 2 {
+        tlc_s(TS_ALI);
+        tlc_alias(op);
+    }
+    if tlc_f(56) != NIL && tlc_f(200) > 0 {
+        tlc_s(TS_PATH);
+        let i = 0;
+        while i < tlc_f(200) fuel 16 {
+            if i > 0 {
+                put(';');
+                put(' ');
+            }
+            tlc_stmt_text(tlc_f(224 + 8 * i));
+            tlc_s(TS_ARROW);
+            if tlc_f(352 + 8 * i) {
+                tlc_s(TS_THEN);
+            } else {
+                tlc_s(TS_ELSE);
+            }
+            i = i + 1;
+        }
+    }
+    put('\n');
+    return tlc_eflush();
+}
+
+// ---- tlc gen's report (as drivers/gen.tl) ----
+
+fn tlc_hex(d: u64) -> u64 {
+    if d < 10 {
+        put('0' + d);
+    } else {
+        put('a' + d - 10);
+    }
+    return 0;
+}
+
+fn tlc_hex4(v: u64) -> u64 {
+    put('0');
+    put('x');
+    let n = 4;
+    while (v >> (4 * n)) != 0 && n < 16 fuel 16 {
+        n = n + 1;
+    }
+    while n > 0 fuel 16 {
+        n = n - 1;
+        tlc_hex((v >> (4 * n)) & 15);
+    }
+    return 0;
+}
+
+fn tlc_num4(v: u64) -> u64 {
+    let n = 1;
+    let x = v;
+    while x >= 10 fuel 20 {
+        x = x / 10;
+        n = n + 1;
+    }
+    while n < 4 fuel 4 {
+        put(' ');
+        n = n + 1;
+    }
+    put_num(v);
+    return 0;
+}
+
+fn tlc_slot(op: u64, sl: u64) -> u64 {
+    if sl < G_MAP {
+        put_src(st_s[sl], st_e[sl]);
+        return 0;
+    }
+    let v = sl - G_MAP;
+    let st = v >> 16;
+    put_src(st_s[st], st_e[st]);
+    put('[');
+    tlc_param(op, (v >> 8) & 255);
+    put(']');
+    if (v & 255) != NO_KEY {
+        put('[');
+        tlc_param(op, v & 255);
+        put(']');
+    }
+    return 0;
+}
+
+// The listing after "OUT: N bytes ...": op table and error table.
+fn tlc_listing() -> u64 {
+    let o = 0;
+    while o < n_ops fuel MAX_OPS {
+        put(' ');
+        put(' ');
+        tlc_hex4(g_op_off[o]);
+        put(' ');
+        tlc_num4(g_op_len[o]);
+        tlc_s(TS_GB2);
+        put_src(op_s[o], op_e[o]);
+        tlc_s(TS_GCELLS);
+        let k = 0;
+        while k < g_op_ns[o] fuel G_MAX_SLOTS {
+            if k != 0 {
+                tlc_s(TS_COMMA);
+            }
+            tlc_slot(o, g_all_slot[g_op_s0[o] + k]);
+            k = k + 1;
+        }
+        tlc_s(TS_GEND);
+        o = o + 1;
+    }
+    let i = 0;
+    while i < g_n_errs fuel MAX_STMTS {
+        tlc_s(TS_GERR);
+        put_num(i + 1);
+        tlc_s(TS_COLON);
+        put_src(g_err_s[i], g_err_e[i]);
+        put('\n');
+        i = i + 1;
+    }
+    return 0;
+}
+
+// compile()'s refusal, as tempolang::x86::compile's Err.
+fn tlc_gen_refusal() -> u64 {
+    tlc_opq(g_fail_op);
+    if g_fail == 1 {
+        tlc_s(TS_GLINE);
+        put_num(s_line[g_fail_stmt]);
+        put(':');
+        put(' ');
+        put(96);
+        tlc_stmt_text(g_fail_stmt);
+        tlc_s(TS_GFOLLOW);
+    } else {
+        tlc_s(TS_GCELLS64);
+    }
+    put('\n');
+    return 0;
+}
+
+// ---- subcommands ----
+
+fn tlc_usage() -> u64 {
+    tlc_s(TS_USAGE);
+    tlc_eflush();
+    exit(2);
+    return 0;
+}
+
+// Load and parse the file at path; a parse error is reported from a
+// forked child (parse.tl exits from fail), so it costs one fork.
+fn tlc_load(path: u64) -> u64 {
+    if sys_load_src(path) != 0 {
+        tlc_z(path);
+        tlc_s(TS_NOREAD);
+        tlc_eflush();
+        exit(1);
+    }
+    let buf = arena_alloc(256);
+    let pid = sys_fork_capture();
+    if pid == 0 {
+        if lex() != 0 {
+            fail(K_SYNTAX, lex_line);
+        }
+        program();
+        flush();
+        exit(0);
+    }
+    let n = sys_collect(buf, 255);
+    if sys_wait(pid) != 0 {
+        // "error <kind> <line>": the kind and line, with no message text.
+        let i = 6;
+        while i < n && load8(buf + i) != ' ' fuel 256 {
+            i = i + 1;
+        }
+        tlc_z(path);
+        put(':');
+        let j = i + 1;
+        while j < n && load8(buf + j) != '\n' fuel 256 {
+            put(load8(buf + j));
+            j = j + 1;
+        }
+        tlc_s(TS_ERR);
+        j = 6;
+        while j < i fuel 256 {
+            put(load8(buf + j));
+            j = j + 1;
+        }
+        tlc_s(TS_ERR2);
+        tlc_s(TS_PERR + 2);
+        tlc_eflush();
+        exit(1);
+    }
+    if lex() != 0 {
+        exit(1);
+    }
+    program();
+    return 0;
+}
+
+fn tlc_check(is_gen: u64) -> u64 {
+    let path = sys_argv(2);
+    tlc_load(path);
+    ck_rec = 1;
+    check();
+    let i = 0;
+    while i < ck_nrec fuel 8192 {
+        tlc_diag(path, ck_recs[i]);
+        i = i + 1;
+    }
+    if ck_nrec > 0 {
+        tlc_z(path);
+        tlc_s(TS_REJ);
+        put_num(ck_nrec);
+        tlc_s(TS_REJ2);
+        tlc_eflush();
+        exit(1);
+    }
+    if !is_gen {
+        tlc_z(path);
+        tlc_s(TS_OK);
+        put_num(st_ops);
+        tlc_s(TS_OPS);
+        put_num(st_cases);
+        tlc_s(TS_ALIAS);
+        put_num(st_paths);
+        tlc_s(TS_PATHS);
+        put_num(st_obl);
+        tlc_s(TS_OBL);
+        flush();
+        return 0;
+    }
+    if compile() != 0 {
+        tlc_z(path);
+        put(':');
+        put(' ');
+        tlc_gen_refusal();
+        tlc_eflush();
+        exit(1);
+    }
+    let outp = sys_argv(3);
+    if sys_write_file(outp, bufaddr(asm_code), asm_len) != 0 {
+        tlc_z(outp);
+        tlc_s(TS_NOWRITE);
+        tlc_eflush();
+        exit(1);
+    }
+    tlc_z(outp);
+    put(':');
+    put(' ');
+    put_num(asm_len);
+    tlc_s(TS_GBYTES);
+    tlc_listing();
+    flush();
+    return 0;
+}
+
+// tlc run FILE: drivers/interp.tl's commands on stdin, the program from FILE.
+fn tlc_run() -> u64 {
+    if sys_load_src(sys_argv(2)) != 0 {
+        tlc_z(sys_argv(2));
+        tlc_s(TS_NOREAD);
+        tlc_eflush();
+        exit(1);
+    }
+    src[len] = 0;
+    len = len + 1;
+    read_all();
+    return ir_go();
+}
+
+// tlc dst FILE [seed [n_seeds [n_ops]]]: dst/main.tl with gen.tl's listing
+// and code made by a forked child into src after the program.
+fn tlc_dst() -> u64 {
+    if sys_load_src(sys_argv(2)) != 0 {
+        tlc_z(sys_argv(2));
+        tlc_s(TS_NOREAD);
+        tlc_eflush();
+        exit(1);
+    }
+    let n = len;
+    src[n] = 0;
+    let pid = sys_fork_capture();
+    if pid == 0 {
+        if lex() != 0 {
+            fail(K_SYNTAX, lex_line);
+        }
+        program();
+        if compile() != 0 {
+            exit(1);
+        }
+        put_num(asm_len);
+        tlc_s(TS_GBYTES);
+        tlc_listing();
+        put(0);
+        let i = 0;
+        while i < asm_len fuel ASM_CAP {
+            put(asm_code[i]);
+            i = i + 1;
+        }
+        flush();
+        exit(0);
+    }
+    let got = sys_collect(bufaddr(src) + n + 1, MAX_SRC - n - 1);
+    if sys_wait(pid) != 0 {
+        flush();
+        exit(1);
+    }
+    let total = n + 1 + got;
+    let z2 = n + 1;
+    while z2 < total && src[z2] != 0 fuel MAX_SRC {
+        z2 = z2 + 1;
+    }
+    if z2 >= total {
+        exit(2);
+    }
+    return dst_main(n, z2, total, 2);
+}
+
+fn main() -> u64 {
+    init_words();
+    if argc() < 2 {
+        return tlc_usage();
+    }
+    let cmd = sys_argv(1);
+    if tlc_is(cmd, TS_C_BUILD0) {
+        tlc_s(TS_BUILD0);
+        tlc_eflush();
+        exit(2);
+    }
+    if tlc_is(cmd, TS_C_BENCH) {
+        tlc_s(TS_BENCH);
+        tlc_eflush();
+        exit(2);
+    }
+    if argc() < 3 {
+        return tlc_usage();
+    }
+    if tlc_is(cmd, TS_C_CHECK) && argc() == 3 {
+        return tlc_check(0);
+    }
+    if tlc_is(cmd, TS_C_GEN) && argc() == 4 {
+        return tlc_check(1);
+    }
+    if tlc_is(cmd, TS_C_RUN) && argc() == 3 {
+        return tlc_run();
+    }
+    if tlc_is(cmd, TS_C_DST) && argc() <= 6 {
+        return tlc_dst();
+    }
+    return tlc_usage();
+}
+

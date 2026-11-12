@@ -557,3 +557,55 @@ fn main() -> u64 {
     let e = try_build("call2_arity", "fn main() -> u64 { return call2(1, 2); }").unwrap_err();
     assert!(e.contains("call2 takes"), "{e}");
 }
+
+#[test]
+fn syscall6_opens_files_forks_pipes_and_execs() {
+    // open/read/close a file named on the command line; a child writes into a
+    // pipe and exits 7; another child execs /bin/sh -c "exit 5"; wait4 reaps both.
+    let src = r#"
+var buf: [u8; 4096];
+var path: [u8; 256];
+var sh: [u8; 8] = "/bin/sh";
+var dash_c: [u8; 3] = "-c";
+var cmd: [u8; 8] = "exit 5";
+fn reap(pid: u64) -> u64 {
+    let st = arena_alloc(8);
+    syscall6(61, pid, st, 0, 0, 0, 0);
+    return (load64(st) >> 8) & 255;
+}
+fn main() -> u64 {
+    argv(1, path, 0, 255);
+    let fd = syscall6(2, bufaddr(path), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 { return 99; }
+    let got = read(fd, buf, 0, 4096);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    write(1, buf, 0, got);
+    let fds = arena_alloc(8);
+    syscall6(293, fds, 0, 0, 0, 0, 0);
+    let rfd = load64(fds) & 0xffffffff;
+    let wfd = load64(fds) >> 32;
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 { write(wfd, buf, 0, 2); exit(7); }
+    syscall6(3, wfd, 0, 0, 0, 0, 0);
+    let k = read(rfd, buf, 0, 16);
+    write(1, buf, 0, k);
+    let c1 = reap(pid);
+    let av = arena_alloc(32);
+    store64(av, bufaddr(sh));
+    store64(av + 8, bufaddr(dash_c));
+    store64(av + 16, bufaddr(cmd));
+    let pid2 = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid2 == 0 { syscall6(59, bufaddr(sh), av, av + 24, 0, 0, 0); exit(98); }
+    let c2 = reap(pid2);
+    if k != 2 { return 1; }
+    return c1 * 10 + c2;
+}
+"#;
+    let exe = build("syscall6", src);
+    let file = dir().join("syscall6_input.txt");
+    std::fs::write(&file, b"hello file\n").unwrap();
+    let (code, out) = run_args(&exe, &[file.to_str().unwrap()], b"");
+    assert_eq!((code, out.as_slice()), (75, &b"hello file\nhe"[..]));
+    let e = try_build("syscall6_arity", "fn main() -> u64 { return syscall6(1, 2); }").unwrap_err();
+    assert!(e.contains("syscall6 takes"), "{e}");
+}

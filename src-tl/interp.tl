@@ -249,7 +249,7 @@ fn pop(d: u64) -> u64 {
 // ---- evaluation ----
 
 // Push the value of expression id, or set stop on a fault.
-fn eval(id: u64) -> u64 {
+fn in_eval(id: u64) -> u64 {
     let k = ek[id];
     if k == 0 {
         return push(id);
@@ -270,11 +270,11 @@ fn eval(id: u64) -> u64 {
         st_get(IS_V, e_a[id], IS_K0, IS_K1);
         return push(IS_V);
     }
-    eval(e_a[id]);
+    in_eval(e_a[id]);
     if stop != STOP_NONE {
         return 0;
     }
-    eval(e_b[id]);
+    in_eval(e_b[id]);
     if stop != STOP_NONE {
         return 0;
     }
@@ -314,18 +314,18 @@ fn holds(op: u64, cmp: u64) -> u64 {
 
 // The conjunction of atoms a0..a0+n, short-circuiting as the native code
 // does; 0 with stop set on a fault.
-fn eval_cond(a0: u64, n: u64) -> u64 {
+fn in_eval_cond(a0: u64, n: u64) -> u64 {
     let k = a0;
     while k < a0 + n fuel MAX_ATOMS {
         let h = 0;
         if ak[k] == 1 {
             h = (u_cmp(IS_ARG + a_y[k], IS_ARG + a_z[k]) == 1) == a_x[k];
         } else {
-            eval(a_y[k]);
+            in_eval(a_y[k]);
             if stop != STOP_NONE {
                 return 0;
             }
-            eval(a_z[k]);
+            in_eval(a_z[k]);
             if stop != STOP_NONE {
                 return 0;
             }
@@ -375,7 +375,7 @@ fn exec_block(s: u64) -> u64 {
     while s != NIL fuel MAX_STMTS {
         let k = sk[s];
         if k == 0 {
-            let c = eval_cond(s_a[s], s_b[s]);
+            let c = in_eval_cond(s_a[s], s_b[s]);
             if stop != STOP_NONE {
                 return 0;
             }
@@ -386,13 +386,13 @@ fn exec_block(s: u64) -> u64 {
                 return 0;
             }
         } else if k == 1 {
-            eval(s_b[s]);
+            in_eval(s_b[s]);
             if stop != STOP_NONE {
                 return 0;
             }
             pop(IS_LOC + s_a[s]);
         } else if k == 2 {
-            eval(s_f[s]);
+            in_eval(s_f[s]);
             if stop != STOP_NONE {
                 return 0;
             }
@@ -418,7 +418,7 @@ fn exec_block(s: u64) -> u64 {
             journal(s_b[s]);
             st_put(s_b[s], IS_K0, IS_K1, IS_V);
         } else {
-            let c = eval_cond(s_a[s], s_b[s]);
+            let c = in_eval_cond(s_a[s], s_b[s]);
             if stop != STOP_NONE {
                 return 0;
             }

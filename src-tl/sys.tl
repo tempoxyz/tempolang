@@ -1,0 +1,174 @@
+// OS layer for src-tl programs (build after rt.tl): files, processes and
+// pipes over stage0's syscall6 and bufaddr intrinsics. Paths are
+// NUL-terminated byte strings at an address (the arena, or bufaddr of a
+// global). Every call that fails returns or exits as its comment says;
+// raw results are Linux's (a negative errno as a wrapped u64).
+
+const SYS_READ = 0;
+const SYS_WRITE = 1;
+const SYS_OPEN = 2;
+const SYS_CLOSE = 3;
+const SYS_DUP2 = 33;
+const SYS_FORK = 57;
+const SYS_EXECVE = 59;
+const SYS_EXIT = 60;
+const SYS_WAIT4 = 61;
+const SYS_PIPE2 = 293;
+const O_WRONLY_CREAT_TRUNC = 577;
+
+var sys_arg: [u8; 4096];
+var sys_rfd: u64;
+
+fn sys_close(fd: u64) -> u64 {
+    return syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0);
+}
+
+// Argument i as a NUL-terminated string in the arena; its length in sys_n.
+var sys_n: u64;
+fn sys_argv(i: u64) -> u64 {
+    let n = argv(i, sys_arg, 0, 4095);
+    let p = arena_alloc(n + 1);
+    let k = 0;
+    while k < n fuel 4096 {
+        store8(p + k, sys_arg[k]);
+        k = k + 1;
+    }
+    sys_n = n;
+    return p;
+}
+
+// Read the whole file at path into memory at dst (at most cap bytes);
+// returns its length, or exits 1 with "cannot read" when it can't be opened
+// and 3 when it holds more than cap bytes.
+fn sys_read_file(path: u64, dst: u64, cap: u64) -> u64 {
+    let fd = syscall6(SYS_OPEN, path, 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return U64_ALL;
+    }
+    let n = 0;
+    while 1 fuel 1048577 {
+        let r = syscall6(SYS_READ, fd, dst + n, cap - n, 0, 0, 0);
+        if r == 0 {
+            break;
+        }
+        if slt(r, 0) == 1 {
+            sys_close(fd);
+            return U64_ALL;
+        }
+        n = n + r;
+        if n == cap {
+            exit(3);
+        }
+    }
+    sys_close(fd);
+    return n;
+}
+
+const U64_ALL = 18446744073709551615;
+
+// Load the file at path into rt.tl's src buffer; 1 when it can't be read.
+fn sys_load_src(path: u64) -> u64 {
+    let n = sys_read_file(path, bufaddr(src), MAX_SRC);
+    if n == U64_ALL {
+        return 1;
+    }
+    len = n;
+    return 0;
+}
+
+// Write n bytes at addr to the file at path (created or truncated, 0644);
+// 1 on failure.
+fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
+    let fd = syscall6(SYS_OPEN, path, O_WRONLY_CREAT_TRUNC, 420, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 1;
+    }
+    let k = 0;
+    while k < n fuel 1048577 {
+        let r = syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
+        if slt(r, 0) == 1 {
+            sys_close(fd);
+            return 1;
+        }
+        k = k + r;
+    }
+    sys_close(fd);
+    return 0;
+}
+
+// fork with the child's stdout on a pipe: flushes rt.tl's out buffer first,
+// returns 0 in the child (stdout now the pipe) and the child's pid in the
+// parent, which reads the pipe with sys_collect.
+fn sys_fork_capture() -> u64 {
+    flush();
+    let fds = arena_alloc(8);
+    if syscall6(SYS_PIPE2, fds, 0, 0, 0, 0, 0) != 0 {
+        exit(4);
+    }
+    let rfd = load64(fds) & 4294967295;
+    let wfd = load64(fds) >> 32;
+    let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        exit(4);
+    }
+    if pid == 0 {
+        syscall6(SYS_DUP2, wfd, 1, 0, 0, 0, 0);
+        sys_close(wfd);
+        sys_close(rfd);
+        return 0;
+    }
+    sys_close(wfd);
+    sys_rfd = rfd;
+    return pid;
+}
+
+// Read the captured child's whole output into dst (at most cap bytes, the
+// rest is drained and dropped); returns the bytes kept.
+fn sys_collect(dst: u64, cap: u64) -> u64 {
+    let n = 0;
+    let junk = arena_alloc(4096);
+    while 1 fuel 1073741824 {
+        let r = 0;
+        if n < cap {
+            r = syscall6(SYS_READ, sys_rfd, dst + n, cap - n, 0, 0, 0);
+        } else {
+            r = syscall6(SYS_READ, sys_rfd, junk, 4096, 0, 0, 0);
+            if r != 0 && slt(r, 0) == 0 {
+                continue;
+            }
+        }
+        if r == 0 || slt(r, 0) == 1 {
+            break;
+        }
+        n = n + r;
+    }
+    sys_close(sys_rfd);
+    return n;
+}
+
+// Wait for pid: its exit code, or 128 + the signal that killed it.
+fn sys_wait(pid: u64) -> u64 {
+    let st = arena_alloc(8);
+    syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0);
+    let s = load64(st) & 65535;
+    if (s & 127) == 0 {
+        return (s >> 8) & 255;
+    }
+    return 128 + (s & 127);
+}
+
+// Run argv (a 0-terminated array of string addresses in memory, argv[0]
+// the path) with stdout captured into dst (cap bytes); returns the kept
+// length and leaves the exit status in sys_status.
+var sys_status: u64;
+fn sys_run_capture(av: u64, dst: u64, cap: u64) -> u64 {
+    let pid = sys_fork_capture();
+    if pid == 0 {
+        let envp = arena_alloc(8);
+        syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
+        exit(127);
+    }
+    let n = sys_collect(dst, cap);
+    sys_status = sys_wait(pid);
+    return n;
+}

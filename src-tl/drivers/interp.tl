@@ -188,7 +188,7 @@ fn gen_init() -> u64 {
 
 // An amount into slot d: edge values, existing cells and their neighbours,
 // random words.
-fn interesting(d: u64) -> u64 {
+fn ir_interesting(d: u64) -> u64 {
     let v = below(n_states);
     let k0 = G_POOL + below(6);
     let k1 = G_POOL + below(6);
@@ -247,7 +247,7 @@ fn cmd_gen() -> u64 {
                     u_copy(IS_ARG + p, G_POOL + below(6));
                 }
             } else {
-                interesting(IS_ARG + p);
+                ir_interesting(IS_ARG + p);
             }
             put_limbs(IS_ARG + p);
             p = p + 1;
@@ -259,9 +259,10 @@ fn cmd_gen() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
-    init_words();
-    read_all();
+// The commands after the program: src[0..len] holds the program, a 0 byte
+// and the commands (main reads them all from stdin; tlc run loads the
+// program from a file and appends stdin).
+fn ir_go() -> u64 {
     total_len = len;
     let z = 0;
     while z < total_len && src[z] != 0 fuel MAX_SRC {

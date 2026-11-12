@@ -1,5 +1,5 @@
 //! tl0 stage0: the Rust bootstrap compiler for tl0, the systems subset of
-//! tempolang that tlc itself is written in (docs/SELFHOST.md). It parses a
+//! tempolang that tlc itself is written in (docs/ARCHITECTURE.md, Bootstrap). It parses a
 //! tl0 file and emits a static x86-64 Linux ELF executable directly: no
 //! assembler, no linker, no libc in the output.
 //!
@@ -748,6 +748,31 @@ impl Gen {
                 self.b(&[0x5e, 0x5f, 0x58]); // pop rsi; pop rdi; pop rax
                 self.b(&[0x48, 0x89, 0xe2, 0x48, 0x83, 0xe4, 0xf0]); // mov rdx, rsp; and rsp, -16
                 self.b(&[0x52, 0x52, 0xff, 0xd0, 0x5c]); // push rdx; push rdx; call rax; pop rsp
+                return Ok(());
+            }
+            "syscall6" => {
+                // syscall6(nr, a, b, c, d, e, f): the raw Linux syscall nr with
+                // rdi, rsi, rdx, r10, r8, r9 = a..f; rax = its raw result
+                // (a negative errno as a wrapped u64). open, close, fork,
+                // execve, pipe2, dup2 and wait4 are this plus arena memory.
+                if args.len() != 7 {
+                    return Err("syscall6 takes (nr, a, b, c, d, e, f)".into());
+                }
+                for a in args {
+                    self.expr(a)?;
+                    self.b(&[0x50]);
+                }
+                // pop r9; pop r8; pop r10; pop rdx; pop rsi; pop rdi; pop rax; syscall
+                self.b(&[0x41, 0x59, 0x41, 0x58, 0x41, 0x5a, 0x5a, 0x5e, 0x5f, 0x58, 0x0f, 0x05]);
+                return Ok(());
+            }
+            "bufaddr" => {
+                // bufaddr(buf): the address of a global [u8; N], for syscall6.
+                if args.len() != 1 {
+                    return Err("bufaddr takes (buf)".into());
+                }
+                let (addr, _) = self.byte_buf(n, &args[0])?;
+                self.mov_rax(addr);
                 return Ok(());
             }
             "argc" => {

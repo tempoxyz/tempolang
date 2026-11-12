@@ -226,3 +226,108 @@ fn dst_a_seed_replays_exactly() {
     let c = run_seed(&prog, 0xdecaf + 1, 5_000).unwrap();
     assert_ne!(a.trace, c.trace);
 }
+
+/// The DST in tl0 (src-tl/dst/*.tl over the tl0 runtime, lexer, parser and
+/// interpreter), built once per test process with tlc build0.
+fn tl0_dst() -> &'static std::path::Path {
+    static EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = std::env::temp_dir().join(format!("tl-dst-tl0-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("dst");
+        let files = ["rt", "u256", "num", "lex", "parse", "interp"].map(|f| root.join(format!("src-tl/{f}.tl")));
+        let dst = ["rng", "store", "native", "main", "stdin"].map(|f| root.join(format!("src-tl/dst/{f}.tl")));
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .arg("build0")
+            .args(&files)
+            .args(&dst)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "tlc build0 dst: {}", String::from_utf8_lossy(&out.stderr));
+        exe
+    })
+}
+
+/// The tl0 DST's stdin: the program, tlc gen's listing and its machine code.
+fn tl0_dst_input(listing_edit: impl Fn(String) -> String) -> Vec<u8> {
+    let dir = tl0_dst().parent().unwrap().to_path_buf();
+    let src = dir.join("tip20_core.tl");
+    std::fs::write(&src, BASE).unwrap();
+    let code = dir.join(format!("code-{:?}.bin", std::thread::current().id()));
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_tlc")).arg("gen").arg(&src).arg(&code).output().unwrap();
+    assert!(out.status.success(), "tlc gen: {}", String::from_utf8_lossy(&out.stderr));
+    let mut input = BASE.as_bytes().to_vec();
+    input.push(0);
+    input.extend(listing_edit(String::from_utf8(out.stdout).unwrap()).as_bytes());
+    input.push(0);
+    input.extend(std::fs::read(&code).unwrap());
+    input
+}
+
+/// Run the tl0 DST: (exit code, stdout).
+fn run_tl0_dst(input: &[u8], args: &[String]) -> (Option<i32>, String) {
+    use std::process::{Command, Stdio};
+    let mut tries = 0;
+    let mut child = loop {
+        match Command::new(tl0_dst()).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => break r.unwrap(),
+        }
+    };
+    let mut pipe = child.stdin.take().unwrap();
+    let data = input.to_vec();
+    let feeder = std::thread::spawn(move || {
+        let _ = pipe.write_all(&data);
+    });
+    let out = child.wait_with_output().unwrap();
+    feeder.join().unwrap();
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+}
+
+/// The tl0 DST (tl0 interpreter against native code, every cell and
+/// invariant after each op) draws the same operations as run_seed and sees
+/// the same outcomes: its FNV-1a trace for each seed equals the Rust DST's.
+#[test]
+fn tl0_dst_matches_the_rust_dst() {
+    let prog = base();
+    let first = env_u64("TL_SEED").unwrap_or(0x5eed0001);
+    let n_seeds = env_u64("TL_TL0_SEEDS").unwrap_or(8);
+    let n_ops = env_u64("TL_TL0_OPS").unwrap_or(20_000);
+    let input = tl0_dst_input(|l| l);
+    let args = [format!("{first:#x}"), n_seeds.to_string(), n_ops.to_string()];
+    let (code, out) = run_tl0_dst(&input, &args);
+    assert_eq!(code, Some(0), "tl0 dst: {out}");
+    let mut matched = 0;
+    for s in 0..n_seeds {
+        let seed = first + s;
+        let want = run_seed(&prog, seed, n_ops).unwrap();
+        let line = format!(
+            "seed {seed:#x} ops {n_ops} ok {} reverts {} trace {:#x}",
+            want.stats.ok, want.stats.reverts, want.trace
+        );
+        assert!(out.lines().any(|l| l == line), "seed {seed:#x}: want '{line}' in\n{out}");
+        matched += n_ops;
+    }
+    eprintln!("dst: tl0 DST matched the Rust DST on {matched} ops ({n_seeds} seeds)");
+}
+
+/// A wrong native mapping (mint's balance cell aliased to total_supply)
+/// makes the native state differ from the tl0 interpreter's, and the tl0 DST
+/// names the seed and the op.
+#[test]
+fn tl0_dst_reports_a_failure_with_its_seed() {
+    let input = tl0_dst_input(|l| {
+        let bad = l.replace("[supply_cap, total_supply, balance[to]]", "[supply_cap, total_supply, total_supply]");
+        assert_ne!(bad, l);
+        bad
+    });
+    let (code, out) = run_tl0_dst(&input, &["0x5eed0001".into(), "1".into(), "1000".into()]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.starts_with("DST FAILURE seed=0x5eed0001 op#") && out.contains("cells differ after op mint"), "{out}");
+}
