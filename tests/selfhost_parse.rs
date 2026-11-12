@@ -12,6 +12,9 @@ use std::process::{Command, Stdio};
 
 use tempolang::num::U256;
 
+#[path = "common/canaries.rs"]
+mod canaries;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -44,7 +47,10 @@ fn run(exe: &Path, stdin: &[u8]) -> (i32, String) {
 
 fn parser() -> PathBuf {
     let r = root().join("src-tl");
-    build("parse", &[&r.join("rt.tl"), &r.join("u256.tl"), &r.join("lex.tl"), &r.join("parse.tl")])
+    build(
+        "parse",
+        &[&r.join("rt.tl"), &r.join("u256.tl"), &r.join("lex.tl"), &r.join("parse.tl"), &r.join("drivers/parse.tl")],
+    )
 }
 
 /// What the tl0 parser must print for src.
@@ -55,34 +61,15 @@ fn rust_dump(src: &str) -> (i32, String) {
     }
 }
 
-/// Undo the escapes tests/canaries.rs uses in its string literals.
-fn unescape(s: &str) -> String {
-    s.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
-}
-
-/// The string literal after key in a line of tests/canaries.rs.
-fn field(line: &str, key: &str) -> Option<String> {
-    let rest = line.trim().strip_prefix(key)?.strip_prefix(": \"")?;
-    Some(unescape(rest.strip_suffix("\",")?))
-}
-
 /// Every canary program: tip20_core.tl with each find replaced.
 fn canaries(base: &str) -> Vec<(String, String)> {
-    let text = std::fs::read_to_string(root().join("tests/canaries.rs")).unwrap();
-    let (mut name, mut find) = (String::new(), None);
-    let mut out = Vec::new();
-    for line in text.lines() {
-        if let Some(n) = field(line, "name") {
-            name = n;
-        } else if let Some(f) = field(line, "find") {
-            find = Some(f);
-        } else if let Some(r) = field(line, "replace") {
-            let f = find.take().expect("find before replace");
-            assert_eq!(base.matches(f.as_str()).count(), 1, "canary '{name}'");
-            out.push((format!("canary: {name}"), base.replacen(f.as_str(), &r, 1)));
-        }
-    }
-    out
+    canaries::CANARIES
+        .iter()
+        .map(|c| {
+            assert_eq!(base.matches(c.find).count(), 1, "canary '{}'", c.name);
+            (format!("canary: {}", c.name), base.replacen(c.find, c.replace, 1))
+        })
+        .collect()
 }
 
 fn xorshift(x: &mut u64) -> u64 {

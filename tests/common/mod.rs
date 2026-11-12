@@ -2,6 +2,8 @@
 //! the interpreter and the native x86-64 code side by side.
 #![allow(dead_code)]
 
+pub mod progs;
+
 use tempolang::ast::{Program, StateKind};
 use tempolang::exec::{Native, PoolCells};
 use tempolang::interp::{self, Interp, Key, Outcome};
@@ -22,6 +24,15 @@ impl Rng {
     /// Uniform in 0..n.
     pub fn below(&mut self, n: usize) -> usize {
         ((self.next() as u128 * n as u128) >> 64) as usize
+    }
+
+    /// True with probability num/den.
+    pub fn chance(&mut self, num: usize, den: usize) -> bool {
+        self.below(den) < num
+    }
+
+    pub fn pick<'a>(&mut self, xs: &[&'a str]) -> &'a str {
+        xs[self.below(xs.len())]
     }
 
     pub fn boolean(&mut self) -> bool {

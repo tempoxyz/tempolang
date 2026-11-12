@@ -144,7 +144,16 @@ fn tl0_elf_writer_matches_stage0_on_real_programs() {
     let r = root().join("src-tl");
     let mut exes = vec![
         build("lexer", &[&r.join("rt.tl"), &r.join("lex.tl"), &r.join("lexer.tl")]),
-        build("parse", &[&r.join("rt.tl"), &r.join("u256.tl"), &r.join("lex.tl"), &r.join("parse.tl")]),
+        build(
+            "parse",
+            &[
+                &r.join("rt.tl"),
+                &r.join("u256.tl"),
+                &r.join("lex.tl"),
+                &r.join("parse.tl"),
+                &r.join("drivers/parse.tl"),
+            ],
+        ),
         w.clone(),
     ];
     for (name, src) in INLINE {

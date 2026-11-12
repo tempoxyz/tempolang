@@ -1,19 +1,24 @@
 //! tl0's parser.
 //!
 //! program := item*
-//! item    := "const" ident "=" number ";"
+//! item    := "const" ident "=" cexpr ";"
 //!          | "struct" ident "{" (ident ":" type ",")* "}"
 //!          | "var" ident ":" type ["=" string] ";"
 //!          | "fn" ident "(" [ident ":" type ("," ident ":" type)*] ")" ["->" type] block
-//! type    := "u64" | "u8" | "[" type ";" (number | ident) "]" | ident
+//! type    := "u64" | "u8" | "[" type ";" cexpr "]" | ident
+//! cexpr   := an expr of numbers, earlier consts, + - * / % << >> & | ^ and
+//!            ( ), folded at compile time (u64 overflow, / or % by zero and
+//!            shifts above 63 are errors); a lone ident may name a later const
 //! block   := "{" stmt* "}"
 //! stmt    := "let" ident [":" type] "=" expr ";"
 //!          | "if" expr block ["else" (block | if-stmt)]
 //!          | "while" expr "fuel" (number | ident) block
-//!          | "return" [expr] ";" | "break" ";"
+//!          | "return" [expr] ";" | "break" ";" | "continue" ";"
 //!          | expr ["=" expr] ";"
 //! expr    := precedence climbing over || && (== != < <= > >=) | ^ & (<< >>) (+ -) (* / %),
 //!            then "!" unary, then postfix: name, call, a[i], s.f, ( expr )
+
+use std::collections::HashMap;
 
 use super::lex::{T, Tok, lex};
 
@@ -47,6 +52,7 @@ pub enum St {
     While(Ex, Ex, Vec<St>),
     Return(Option<Ex>),
     Break,
+    Continue,
 }
 
 #[derive(Clone, Debug)]
@@ -65,11 +71,14 @@ pub enum Item {
     Func(Func),
 }
 
-const KEYWORDS: &[&str] = &["const", "struct", "var", "fn", "let", "if", "else", "while", "fuel", "return", "break"];
+const KEYWORDS: &[&str] =
+    &["const", "struct", "var", "fn", "let", "if", "else", "while", "fuel", "return", "break", "continue"];
 
 struct P {
     toks: Vec<Tok>,
     pos: usize,
+    /// Consts declared so far, for constant expressions.
+    consts: HashMap<String, u64>,
 }
 
 type R<T> = Result<T, String>;
@@ -124,16 +133,49 @@ impl P {
         }
     }
 
+    /// Fold a constant expression over numbers and earlier consts.
+    fn eval(&self, e: &Ex, line: u32) -> R<u64> {
+        let err = |m: String| Err(format!("line {line}: {m}"));
+        match e {
+            Ex::Num(v) => Ok(*v),
+            Ex::Name(n) => match self.consts.get(n) {
+                Some(v) => Ok(*v),
+                None => err(format!("{n} is not an earlier const")),
+            },
+            Ex::Bin(op, a, b) => {
+                let (a, b) = (self.eval(a, line)?, self.eval(b, line)?);
+                let v = match *op {
+                    "+" => a.checked_add(b),
+                    "-" => a.checked_sub(b),
+                    "*" => a.checked_mul(b),
+                    "/" => a.checked_div(b),
+                    "%" => a.checked_rem(b),
+                    "<<" if b <= 63 => Some(a << b),
+                    ">>" if b <= 63 => Some(a >> b),
+                    "<<" | ">>" => None,
+                    "&" => Some(a & b),
+                    "|" => Some(a | b),
+                    "^" => Some(a ^ b),
+                    _ => return err(format!("operator {op} in a constant expression")),
+                };
+                match v {
+                    Some(v) => Ok(v),
+                    None => err(format!("constant {a} {op} {b} overflows, divides by zero or shifts past 63")),
+                }
+            }
+            _ => err("a constant expression may only use numbers, consts and arithmetic".into()),
+        }
+    }
+
     fn ty(&mut self) -> R<Ty> {
         if self.eat("[") {
             let e = self.ty()?;
             self.want(";")?;
-            let t = match self.peek().clone() {
-                T::Num(n) => {
-                    self.pos += 1;
-                    Ty::Arr(Box::new(e), n)
-                }
-                _ => Ty::ArrNamed(Box::new(e), self.ident()?),
+            let line = self.line();
+            let t = match self.expr(0)? {
+                // A const not declared yet: resolved after parsing.
+                Ex::Name(n) if !self.consts.contains_key(&n) => Ty::ArrNamed(Box::new(e), n),
+                x => Ty::Arr(Box::new(e), self.eval(&x, line)?),
             };
             self.want("]")?;
             return Ok(t);
@@ -150,8 +192,11 @@ impl P {
         if self.eat("const") {
             let n = self.ident()?;
             self.want("=")?;
-            let v = self.num()?;
+            let line = self.line();
+            let e = self.expr(0)?;
+            let v = self.eval(&e, line)?;
             self.want(";")?;
+            self.consts.entry(n.clone()).or_insert(v);
             Ok(Item::Const(n, v))
         } else if self.eat("struct") {
             let n = self.ident()?;
@@ -259,6 +304,9 @@ impl P {
         } else if self.eat("break") {
             self.want(";")?;
             Ok(St::Break)
+        } else if self.eat("continue") {
+            self.want(";")?;
+            Ok(St::Continue)
         } else {
             let e = self.expr(0)?;
             if self.eat("=") {
@@ -348,7 +396,7 @@ impl P {
 }
 
 pub fn parse(src: &str) -> R<Vec<Item>> {
-    let mut p = P { toks: lex(src)?, pos: 0 };
+    let mut p = P { toks: lex(src)?, pos: 0, consts: HashMap::new() };
     let mut out = Vec::new();
     while *p.peek() != T::Eof {
         out.push(p.item()?);

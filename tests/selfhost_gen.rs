@@ -1,0 +1,257 @@
+//! Rung 7 of docs/SELFHOST.md: src-tl/gen.tl, the tl-ledger x86-64 code
+//! generator written in tl0, against src/x86.rs. The tl0 side is built from
+//! rt.tl u256.tl lex.tl parse.tl x86.tl gen.tl drivers/gen.tl; it reads a
+//! program on stdin and prints the code as hex, then tlc gen's report (op
+//! offsets, lengths, cells, error table). For every program the checker
+//! accepts, that output must equal what the tlc gen binary writes (its
+//! output file and its stdout) byte for byte: every example, tests/*.tl,
+//! the canaries that check ok and random programs from the fuzz generator of
+//! tests/common/progs.rs. Programs that parse but the checker rejects are
+//! compared against tempolang::x86::compile directly (tl0 has no checker
+//! yet, so the tl0 driver compiles whatever parses), which also covers
+//! compile's own refusals.
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
+#[path = "common/canaries.rs"]
+mod canaries;
+mod common;
+
+use std::fmt::Write as _;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+use common::Rng;
+use common::progs::gen_program;
+use tempolang::ast::{NO_KEY, Program};
+use tempolang::x86::{self, Slot};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn dir() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = std::env::temp_dir().join(format!("tl0-gen-tests-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    })
+}
+
+/// The tl0 code generator, built once per test process.
+fn generator() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| {
+        let exe = dir().join("gen");
+        let r = root().join("src-tl");
+        let files = ["rt.tl", "u256.tl", "lex.tl", "parse.tl", "x86.tl", "gen.tl", "drivers/gen.tl"];
+        let out = Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .arg("build0")
+            .args(files.iter().map(|f| r.join(f)))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "build0: {}", String::from_utf8_lossy(&out.stderr));
+        exe
+    })
+}
+
+fn run(stdin: &[u8]) -> (i32, String) {
+    let mut child = Command::new(generator()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let input = stdin.to_vec();
+    let feeder = std::thread::spawn(move || {
+        let _ = pipe.write_all(&input);
+    });
+    let out = child.wait_with_output().unwrap();
+    feeder.join().unwrap();
+    (out.status.code().unwrap_or(-1), String::from_utf8(out.stdout).unwrap())
+}
+
+fn hex(code: &[u8]) -> String {
+    let mut s = String::with_capacity(2 * code.len() + 1);
+    for b in code {
+        write!(s, "{b:02x}").unwrap();
+    }
+    s.push('\n');
+    s
+}
+
+/// What the tl0 driver must print, from the tlc gen binary: the hex of the
+/// file it writes, then its stdout without the "<out>: " prefix.
+fn tlc_gen(name: &str, src: &str) -> String {
+    let tl = dir().join(format!("{name}.tl"));
+    let bin = dir().join(format!("{name}.bin"));
+    std::fs::write(&tl, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tlc")).arg("gen").arg(&tl).arg(&bin).output().unwrap();
+    assert!(out.status.success(), "{name}: tlc gen: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let prefix = format!("{}: ", bin.display());
+    let report = stdout.strip_prefix(prefix.as_str()).expect("tlc gen names its output first");
+    let code = std::fs::read(&bin).unwrap();
+    let _ = std::fs::remove_file(&tl);
+    let _ = std::fs::remove_file(&bin);
+    hex(&code) + report
+}
+
+fn slot_name(prog: &Program, op: usize, s: Slot) -> String {
+    let op = &prog.ops[op];
+    match s {
+        Slot::Scalar(st) => prog.states[st as usize].name.clone(),
+        Slot::Map(m) => {
+            let mut out = format!("{}[{}]", prog.states[m.state as usize].name, op.params[m.k0 as usize].name);
+            if m.k1 != NO_KEY {
+                out += &format!("[{}]", op.params[m.k1 as usize].name);
+            }
+            out
+        }
+    }
+}
+
+/// What the tl0 driver must print, from tempolang::x86::compile, in tlc
+/// gen's format (src/main.rs), for programs that parse.
+fn lib_gen(prog: &Program) -> (i32, String) {
+    let c = match x86::compile(prog) {
+        Ok(c) => c,
+        Err(e) => return (1, format!("error {e}\n")),
+    };
+    let mut s = hex(&c.code);
+    writeln!(s, "{} bytes of x86-64 (SysV: rdi = cell pointers, rsi = args, rax = 0 or error index)", c.code.len())
+        .unwrap();
+    for (i, op) in c.ops.iter().enumerate() {
+        let slots: Vec<String> = op.slots.iter().map(|sl| slot_name(prog, i, *sl)).collect();
+        writeln!(s, "  {:#06x} {:4} bytes  {}  cells: [{}]", op.offset, op.len, op.name, slots.join(", ")).unwrap();
+    }
+    for (i, e) in c.errors.iter().enumerate() {
+        writeln!(s, "  error {}: {e}", i + 1).unwrap();
+    }
+    (0, s)
+}
+
+/// Every canary program of tests/canaries.rs: tip20_core.tl with each find
+/// replaced.
+fn canaries(base: &str) -> Vec<(String, String)> {
+    canaries::CANARIES
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+            assert_eq!(base.matches(c.find).count(), 1, "canary '{}'", c.name);
+            (format!("canary-{k}"), base.replacen(c.find, c.replace, 1))
+        })
+        .collect()
+}
+
+/// Programs that exercise compile's corners: deep expressions (many
+/// temporaries, large frames), every comparison, else-if chains, literals
+/// in every limb, address atoms, both refusals.
+fn edge_cases() -> Vec<(String, String)> {
+    let mut deep = String::from("ledger d; state s: u256; op f(x: u256) { require x <= 10 else Big; let a = x");
+    for k in 0..40 {
+        deep += if k % 2 == 0 { " + 1" } else { " - 1" };
+    }
+    deep += "; let b = a + (a + (a + (a + (a + x)))); s = b - b; }";
+    let mut many = String::from(
+        "ledger m; state t: map[address][address] u256; op f(a: address, b: address, c: address, d: address, e: address, g: address, x: u256) {",
+    );
+    let ps = ["a", "b", "c", "d", "e", "g"];
+    for p in ps {
+        for q in ps {
+            write!(many, " t[{p}][{q}] = x;").unwrap();
+        }
+    }
+    many += " }";
+    // Two two-key maps over six keys: 72 cells, past compile's 64.
+    let mut wide = many.replace("ledger m; state t:", "ledger w; state u: map[address][address] u256; state t:");
+    wide.truncate(wide.len() - 2);
+    for p in ps {
+        for q in ps {
+            write!(wide, " u[{p}][{q}] = x;").unwrap();
+        }
+    }
+    wide += " }";
+    let mut big_lit = String::from(
+        "ledger l; state s: u256; op f(x: u256) { if x == 0x1_0000_0000 + 0xffff_ffff + 18446744073709551615 + 18446744073709551616",
+    );
+    big_lit += " + 340282366920938463463374607431768211456 + 6277101735386680763835789423207666416102355444464034512896 { s = max_u256; } }";
+    let cases = [
+        "ledger e; op f() { }".to_string(),
+        "ledger e; state s: u256; op f() { } op g() { s = 0; } op h() { }".to_string(),
+        "ledger c; state s: u256; op f(x: u256, y: u256) { require x <= y && x < y && x >= 0 && y > x && x == x && y != x else E; s = x; }".to_string(),
+        "ledger c; state m: map[address] u256; op f(a: address, b: address, x: u256) { require a != b && a == a else Same; if a == b { m[a] = x; } else if x > m[b] { m[b] += 1; } else if m[a] <= x { m[a] -= 1; } else { m[a] = m[b]; } }".to_string(),
+        "ledger r; state s: u256; op f(x: u256) { s = x; require x <= 1 else Late; }".to_string(),
+        "ledger r; state s: u256; op f(x: u256) { if x < 1 { s = 1; } else { } require x <= 1 else Late; }".to_string(),
+        "ledger r; state s: u256; op f(x: u256) { if x < 1 { if x == 0 { s = 1; } } else { require x <= 1 else Late; } }".to_string(),
+        "ledger r; state s: u256; op g() { } op f(x: u256) { if x < 1 { s = 1; } if x == 0 { require x <= 1 else Late; } }".to_string(),
+        deep,
+        many,
+        wide,
+        big_lit,
+        "ledger p; state s: u256; op f(a: u256, b: u256, c: u256, d: u256, e: u256, g: u256) { let x = g - a; s = x + b + c + d + e; }".to_string(),
+    ];
+    cases.into_iter().enumerate().map(|(k, s)| (format!("edge-{k}"), s)).collect()
+}
+
+fn programs() -> Vec<(String, String)> {
+    let base = std::fs::read_to_string(root().join("examples/tip20_core.tl")).unwrap();
+    let mut inputs = Vec::new();
+    for d in ["examples", "tests"] {
+        for e in std::fs::read_dir(root().join(d)).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "tl") {
+                let name = format!("{d}-{}", p.file_stem().unwrap().to_string_lossy());
+                inputs.push((name, std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+    }
+    let canaries = canaries(&base);
+    assert!(canaries.len() >= 11, "every canary of tests/canaries.rs");
+    inputs.extend(canaries);
+    inputs.extend(edge_cases());
+    let n = common::env_u64("TL_GEN_PROGRAMS").unwrap_or(2000);
+    let mut r = Rng(common::env_u64("TL_GEN_SEED").unwrap_or(0x7467_656e));
+    for k in 0..n {
+        inputs.push((format!("fuzz-{k}"), gen_program(&mut r)));
+    }
+    inputs
+}
+
+#[test]
+fn tl0_gen_matches_tlc_gen() {
+    let (mut checked, mut unchecked, mut refused, mut unparsed) = (0, 0, 0, 0);
+    for (name, src) in programs() {
+        let Ok(prog) = tempolang::parse::parse(&src) else {
+            unparsed += 1;
+            continue;
+        };
+        let got = run(src.as_bytes());
+        let want = lib_gen(&prog);
+        assert_eq!(got, want, "{name}: src-tl/gen.tl and tempolang::x86::compile disagree\n{src}");
+        if want.0 != 0 {
+            refused += 1;
+        } else if tempolang::check::check(&prog).ok() {
+            assert_eq!(got.1, tlc_gen(&name, &src), "{name}: src-tl/gen.tl and tlc gen disagree\n{src}");
+            checked += 1;
+        } else {
+            unchecked += 1;
+        }
+    }
+    eprintln!(
+        "tl0 gen: byte-identical on {checked} checked programs (tlc gen) and {unchecked} unchecked ones (x86::compile); {refused} refusals agree; {unparsed} did not parse"
+    );
+    assert!(checked >= 50, "only {checked} programs checked ok");
+    assert!(refused >= 4, "only {refused} refusals");
+}
+
+#[test]
+fn tl0_gen_runs_its_examples_like_tlc_gen() {
+    // The examples alone, through the binary: the quick smoke test of rung 7.
+    for f in ["examples/tip20_core.tl", "tests/cover.tl"] {
+        let src = std::fs::read_to_string(root().join(f)).unwrap();
+        let got = run(src.as_bytes());
+        assert_eq!(got.0, 0, "{f}");
+        assert_eq!(got.1, tlc_gen(&f.replace('/', "-"), &src), "{f}");
+    }
+}

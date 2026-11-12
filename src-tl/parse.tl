@@ -1,4 +1,5 @@
-// The tl-ledger parser in tl0 (built from rt.tl u256.tl lex.tl parse.tl):
+// The tl-ledger parser in tl0 (built from rt.tl u256.tl lex.tl parse.tl and a driver,
+// drivers/parse.tl):
 // a port of src/parse.rs that reads a .tl file on stdin and prints its
 // canonical AST dump, the format of tempolang::ast::Program::dump. The AST
 // is flat: fixed tables of states, invariants, ops, parameters, locals,
@@ -1143,17 +1144,5 @@ fn dump() -> u64 {
         nl();
         i = i + 1;
     }
-    return 0;
-}
-
-fn main() -> u64 {
-    init_words();
-    read_all();
-    if lex() != 0 {
-        fail(K_SYNTAX, lex_line);
-    }
-    program();
-    dump();
-    flush();
     return 0;
 }

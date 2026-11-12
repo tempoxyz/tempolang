@@ -17,26 +17,29 @@ nothing else.
 |---|---|---|
 | Integers | u64 values; u8 as a storage type (arrays, fields); U256 as a library of 4 u64 limbs | u64, u8 storage. U256: src-tl/u256.tl (add, sub, cmp, mul_small_add) |
 | Literals | decimal, 0x hex, 'c' and escapes (\n \t \r \0 \\ \' \"), "strings" as byte-array initializers | yes |
-| Aggregates | fixed arrays [T; N] (N a number or const), structs, nested freely | yes, as globals |
-| Variables | let locals (u64), global var of any type, const | yes |
+| Aggregates | fixed arrays [T; N] (N a constant expression), structs, nested freely | yes, as globals |
+| Variables | let locals (u64), global var of any type, const (a constant expression: numbers, earlier consts, + - * / % << >> & | ^ and parentheses, folded at compile time; overflow, division by zero and shifts above 63 are compile errors) | yes |
 | Functions | fn f(a: u64, ...) -> u64, recursion | yes, every value is a u64 |
-| Control | if / else if / else, while cond fuel N { }, break, return | yes |
-| Memory | no heap but one bump arena (arena_alloc(bytes) over an mmap'd region) | not yet: globals only |
-| OS | intrinsics read(fd, buf, off, len), write(fd, buf, off, len), exit(code), mmap | read, write, exit |
+| Control | if / else if / else, while cond fuel N { }, break, continue (back to the condition; each iteration still spends fuel), return | yes |
+| Memory | no heap but one bump arena (arena_alloc(bytes) over an mmap'd region) | arena_alloc(bytes) -> addr (zeroed, 8-aligned, 1 GiB MAP_NORESERVE region mapped on first use, traps when exhausted); load64(addr), store64(addr, v), load8(addr), store8(addr, v) (traps above 255), unchecked addresses |
+| Wrapping and signed | wadd, wsub, wmul (mod 2^64, no trap), neg(n) = wsub(0, n), sar(a, n) (traps on n > 63), slt(a, b) signed less-than as 0/1 | yes |
+| OS | intrinsics read(fd, buf, off, len), write(fd, buf, off, len), exit(code), mmap(len), mprotect(addr, len, prot), call2(f, a, b), argc(), argv(i, buf, off, cap) | all: mmap returns a zeroed private mapping (traps on failure); argv copies argument i into buf[off..] and returns its length, trapping if i >= argc, off + cap > N or the argument is longer than cap; mprotect is syscall 10 and traps on a negative return; call2 calls code address f per SysV with rdi = a, rsi = b and rsp 16-aligned, returning rax (JIT-style generated code) |
 | Files | one program from several files: tlc build0 a.tl b.tl ... -o out concatenates them in order (no imports) | yes |
 
 Grammar (src/tl0/parse.rs holds the exact one):
 
     program := item*
-    item    := "const" ident "=" number ";"
+    item    := "const" ident "=" cexpr ";"
              | "struct" ident "{" (ident ":" type ",")* "}"
              | "var" ident ":" type ["=" string] ";"
              | "fn" ident "(" params ")" ["->" type] block
-    type    := "u64" | "u8" | "[" type ";" (number | ident) "]" | ident
+    type    := "u64" | "u8" | "[" type ";" cexpr "]" | ident
+    cexpr   := numbers, earlier consts, + - * / % << >> & | ^ and ( ), folded at
+               compile time (a lone ident in a length may name a later const)
     stmt    := "let" ident [":" type] "=" expr ";"
              | "if" expr block ["else" (block | if-stmt)]
              | "while" expr "fuel" (number | ident) block
-             | "return" [expr] ";" | "break" ";"
+             | "return" [expr] ";" | "break" ";" | "continue" ";"
              | expr ["=" expr] ";"
     expr    := || && (== != < <= > >=) | ^ & (<< >>) (+ -) (* / %), "!", postfix a[i] s.f f(x)
 
@@ -55,7 +58,7 @@ run-time checks that trap (ud2, SIGILL) instead of continuing wrong:
 - Recursion is bounded: a call nested deeper than 10 000 frames traps.
 
 Static checks in stage0 today: names resolve (variables, functions, consts,
-fields), call arity, assignability (only u64/u8 places), break inside a loop,
+fields), call arity, assignability (only u64/u8 places), break and continue inside a loop, constant expressions fold without overflow,
 fuel is a constant. Not yet: a type checker distinguishing u8, u64 and
 aggregates in expressions; values are untyped u64 words. Planned next: types
 on locals and parameters, then compile-time bounds where the index is a
@@ -99,22 +102,40 @@ The ladder, rung by rung:
    tests/*.tl, all 11 canaries of tests/canaries.rs, 33 edge cases and 300
    token mutants (delete, double, swap) of tip20_core.tl and cover.tl.
    **Done.**
-6. Checker in tl0: U256 limb arithmetic as a tl0 library (started:
-   src-tl/u256.tl, tested against tempolang::num on 2000 random pairs), the prover's
-   interval reasoning, the alias-case enumeration. Differential test: the
-   diagnostics of every canary.
-7. x86 codegen in tl0: port src/x86.rs. Differential test: byte-identical
-   code with tlc gen on every example, and DST against the interpreter.
-   Groundwork (branch lane/tl0-x86 at 2f3999d, built on this lane's rung
-   5): src-tl/x86.tl, the Asm layer with all 16 instruction forms
-   byte-identical to src/x86.rs on random sequences, and src-tl/elf.tl,
-   byte-identical to stage0's ELF writer, together emitting a runnable
-   executable that adds u256 values. Neither needed tl0 growth; tl0 has no
-   negative values, so x86.tl carries i32 displacements and immediates as
-   u64 in 0..2^32 holding two's complement. Next: src/x86.rs's Gen (the
-   per-op code generator over the flat AST) as src-tl/gen.tl, lane tl0-gen.
+6. Checker in tl0: src-tl/check.tl (built from rt.tl u256.tl lex.tl
+   parse.tl num.tl prover.tl check.tl drivers/check.tl), a port of
+   src/check.rs over parse.tl's flat AST, num.tl's I512 and prover.tl's
+   Fourier-Motzkin prover: genesis, set-partition alias cases, symbolic
+   execution with forks, short-circuit condition scoping, overflow and
+   underflow obligations, scalar and conservation invariants, every v0
+   limit. Both checkers print "diag <kind> <line> <op>|<invariant>|
+   <aliasing>|<path>" per diagnostic and "stats <ops> <alias_cases>
+   <paths> <obligations>"; tests/selfhost_check.rs requires equal output on
+   examples/*.tl, tests/*.tl, every canary and blind spot of
+   tests/canaries.rs and canaries_more.rs (shared tables in
+   tests/common/canaries.rs) and 400 programs of the checker fuzzer's
+   generator (tests/common/fuzzgen.rs; SELFHOST_CHECK_FUZZ=N for more,
+   3000 checked). **Done.**
+7. x86 codegen in tl0: src-tl/x86.tl (the encoder, Asm) and src-tl/gen.tl
+   (Gen, collect_slots, check_effects and compile of src/x86.rs over
+   parse.tl's flat AST), with the driver src-tl/drivers/gen.tl that prints
+   the code as hex followed by tlc gen's report (op offsets, lengths, cells,
+   error table). tests/selfhost_gen.rs requires byte-identical output with
+   the tlc gen binary on every program the checker accepts (examples/*.tl,
+   tests/*.tl, the canaries that check ok, 2000 programs of the fuzz
+   generator tests/common/progs.rs, TL_GEN_PROGRAMS and TL_GEN_SEED scale
+   and replay it), and with tempolang::x86::compile on the ones it rejects
+   and on edge cases, compile's two refusals included. Since the code is
+   the same bytes, DST against the interpreter (tests/dst.rs,
+   tests/fuzz_native.rs) covers the tl0 generator too. **Done.**
 8. tl0 in tl0: the tl0 compiler itself (lexer, parser, codegen, ELF writer)
    ported to src-tl/, so src-tl/tlc.tl compiles both languages.
+   Started: x86.tl holds every byte pattern stage0's emitter
+   (src/tl0/mod.rs) produces as asm_* forms (call rel32, push/pop, cmp,
+   imul imm32, setcc, movzx, syscall, disp32 frame slots, the depth guard,
+   checked arithmetic, bounds checks, fuel steps), diffed by
+   tests/selfhost_x86_stage0.rs against a mirror of Gen and against the
+   code segment tlc build0 emits.
 9. stage1 == stage2: build stage1 with stage0, stage2 with stage1, compare
    bytes. A mismatch means stage0 and the tl0 codegen disagree on semantics
    or on code shape; the fixed-point test pins both.
@@ -124,17 +145,85 @@ The ladder, rung by rung:
     interpreter can stay as a test oracle under tests/ until the tl0 one is
     trusted by DST.
 
+11. Test harnesses in tl: dst, native_cover, canaries, fuzz_checker,
+    prover_props and the selfhost differential drivers move to src-tl/
+    drivers (generators, runners and comparisons in tl0, using argc/argv,
+    the arena, mprotect and call2 to run generated code), leaving in Rust
+    only stage0 and the shim to Tempo's reference precompile.
+12. Rust = 0 lines, seed bootstrap: delete src/tl0 and the Rust tests;
+    tlc is rebuilt from a committed seed. tests/selfhost_seed.rs is the CI
+    check (to become the seed's own script): seed/tlc build0
+    $(cat seed/FILES) -o stage2 must be byte-identical to seed/tlc.
+    Today it pins the precondition, that stage0's output depends only on
+    the source bytes (not on paths, working directory or where the sources
+    live), and stays dormant until seed/tlc exists.
+
+### The seed
+
+Two ways to bootstrap with no Rust:
+
+- (a) A checked-in stage1 ELF (seed/tlc, with its sha256 in seed/SHA256)
+  that rebuilds src-tl/ to itself, byte for byte, in CI. The trust root is
+  that binary. It stays auditable: anyone can build stage1 with the Rust
+  stage0 from git history (the last commit before rung 12) and compare
+  bytes, which is diverse double-compiling with an independent compiler.
+  tl0 emits static ELF with no libc and no linker, so the seed is one
+  self-contained file, a few hundred KiB.
+- (b) A hex0-style chain: a hand-auditable seed of a few hundred bytes that
+  assembles a minimal tl0 subset, which compiles a larger subset, up to
+  full tl0. The trust root is tiny, but it needs a chain of 3 to 5
+  intermediate compilers written in ever-smaller tl0 subsets, each kept in
+  sync with the language.
+
+Pick (a). It needs nothing beyond the fixed point, its audit path (DDC
+against the Rust stage0 in history) is concrete, and tl0's ELF output
+already makes the binary small and dependency-free. (b) stays open: it can
+be added later as an extra way to produce the same seed/tlc bytes, which
+(a)'s CI check would then confirm.
+
 src-tl/ layout: rt.tl (stdin buffer, buffered stdout, put_num), lex.tl
-(lex() into a token table), u256.tl (limbs), and one driver per program
-(lexer.tl, parse.tl). Each program is the runtime plus the pieces it needs,
+(lex() into a token table), u256.tl (limbs), parse.tl (the parser and the
+AST dump), x86.tl (the encoder), elf.tl (the ELF writer), gen.tl (the
+code generator), and the drivers: lexer.tl, and drivers/ (parse.tl, gen.tl
+and the x86 test drivers), each holding a main. Each program is the runtime plus the pieces it needs,
 concatenated by stage0.
 
-What needs to grow in tl0 before rung 8: the bump arena and mmap intrinsic,
-a type checker, local arrays (or arena slices), and command-line arguments
-(argc/argv from the initial stack) so the compiler reads a path rather than
-stdin. Each lands with a test in tests/selfhost.rs.
+What needs to grow in tl0 before rung 8: a type checker and local arrays
+(or typed arena slices). Landed (lane selfhost2-lang): the bump arena with
+raw load/store, mmap, argc/argv (_start saves the initial rsp in a hidden
+word after the globals) and wrapping/signed intrinsics, so x86.tl can
+write two's complement directly. Each has a test in tests/selfhost.rs.
 
 ## Decisions
+
+- Everything is tempolang: every compiler module, test harness and tool
+  (benchmarks, fuzzers, DST, the canary runner, dumps, the oracle's driver,
+  generator and comparison) is to live in .tl. Rust exists only as stage0
+  and is deleted after the stage1 == stage2 fixed point, replaced by a
+  committed bootstrap seed (rung 12, option (a) of The seed), checked by
+  tests/selfhost_seed.rs. The only non-tempolang code left is Tempo's
+  reference precompile behind a small pipe-protocol shim. New Rust is
+  allowed only for differential tests against the existing Rust during the
+  port (as tests/selfhost_*.rs are); they go when their Rust module does.
+- stage0 emits the runtime routines (arena, mmap, argv) and the rsp save in
+  _start only for programs that call arena_alloc, mmap, argc or argv, so
+  every other program compiles to the same code as before those
+  intrinsics; x86.tl's stage0 forms (tests/selfhost_x86_stage0.rs) and the
+  coming fixed point depend on that code shape.
+- The checker port keeps the Rust Ctx clone-per-branch semantics by
+  giving each path depth (0..=MAX_PATH) its own facts, scalars, entries,
+  locals and comparisons in fixed tables; a fork copies depth d to d + 1.
+  A rejection is a return value of 1 propagated to check_op, and the
+  current line is one global updated where Rust's self.line is, so limit
+  diagnostics report the same line.
+- Lins live in check.tl's own limb pool (200 words each) with I512 checked
+  add and subtract written there; they are copied into prover.tl's table 0
+  only to prove. num.tl and prover.tl are used unchanged.
+- The checker differential compares kind, line, op, invariant, alias case
+  and path, plus stats; message text waits for a renderer (render, the
+  Lin printer), like the parser's error messages.
+- Each parser-based program has its own main in src-tl/drivers/ (parse.tl,
+  check.tl), so parse.tl is a library shared by both.
 
 - tl0 lives in the tlc binary (src/main.rs declares mod tl0), not in the
   library: stage0 is a tool, and keeping it out of lib.rs keeps the
@@ -165,3 +254,15 @@ stdin. Each lands with a test in tests/selfhost.rs.
 - trim_end in the tl0 parser trims ASCII whitespace only; Rust's trims
   Unicode whitespace too, which differs only for a statement or invariant
   head ending in a comment that ends in non-ASCII whitespace.
+- parse.tl holds no main: its driver is drivers/parse.tl, so gen.tl's
+  build (rt.tl u256.tl lex.tl parse.tl x86.tl gen.tl drivers/gen.tl) reuses
+  the parser unchanged. Every program is library files plus one driver.
+- The tl0 code generator compiles whatever parses, without a checker
+  (rung 6 is not done): the differential runs it on rejected programs too,
+  against tempolang::x86::compile, which widens it from the ~6% of random
+  programs the checker accepts to all of them. tlc gen itself still refuses
+  rejected programs, so the checked ones are diffed against the binary.
+- gen.tl packs an operand (frame cell, argument, cell or immediate) and a
+  slot (scalar, or map entry with its keys) into one u64 each, so they
+  compare with == and pass as plain tl0 values; an immediate is its
+  expression id, whose limbs parse.tl already keeps in the u256 pool.
