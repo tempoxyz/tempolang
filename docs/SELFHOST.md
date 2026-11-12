@@ -128,6 +128,19 @@ The ladder, rung by rung:
    and on edge cases, compile's two refusals included. Since the code is
    the same bytes, DST against the interpreter (tests/dst.rs,
    tests/fuzz_native.rs) covers the tl0 generator too. **Done.**
+7b. Interpreter in tl0: src-tl/interp.tl, a port of src/interp.rs (the
+   executable spec) over parse.tl's flat AST: state as an open-addressing
+   hash table in the arena keyed by (variable, k0, k1), a journal rolled
+   back on revert or fault, checked U256 arithmetic on u256.tl's pool, and
+   check_invariants over num.tl's I512. src-tl/drivers/interp.tl (built
+   from rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl)
+   reads a program, a 0 byte and commands on stdin, and holds the DST
+   generator itself (g SEED N: SplitMix64, a six-address pool favouring
+   three so aliasing is common, edge amounts and existing cells); it prints
+   each generated op and its outcome, cell count, order-free state hash and
+   first failing invariant. tests/selfhost_interp.rs replays every printed
+   op through tempolang::interp and requires identical lines and final
+   dumps on examples/tip20_core.tl and tests/cover.tl. **Done.**
 8. tl0 in tl0: the tl0 compiler itself (lexer, parser, codegen, ELF writer)
    ported to src-tl/, so src-tl/tlc.tl compiles both languages.
    Started: x86.tl holds every byte pattern stage0's emitter
@@ -251,6 +264,11 @@ write two's complement directly. Each has a test in tests/selfhost.rs.
   MAX_PARAMS and MAX_LOCALS); past them it reports a limit error where the
   Rust parser, which has no table bounds, would go on. No real program is
   near them.
+- parse.tl has no main: drivers/parse.tl holds the parse-and-dump main, so
+  interp.tl (and later the checker) include the parser unchanged.
+- The interpreter's DST generator lives in tl0 (drivers/interp.tl), not
+  in the Rust test: the test only replays what the tl0 program printed
+  through the Rust oracle, which goes when the oracle does.
 - trim_end in the tl0 parser trims ASCII whitespace only; Rust's trims
   Unicode whitespace too, which differs only for a statement or invariant
   head ending in a comment that ends in non-ASCII whitespace.

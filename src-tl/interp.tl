@@ -1,0 +1,570 @@
+// The tl-ledger interpreter in tl0, a port of src/interp.rs (the executable
+// spec) over parse.tl's flat AST and u256.tl/num.tl's limb pools. Build
+// after rt.tl u256.tl num.tl lex.tl parse.tl; drivers/interp.tl is its
+// differential driver.
+//
+// State maps (variable, k0, k1) to a U256, absent meaning 0: an
+// open-addressing hash table in the arena, whose entries are 14 words
+// (used, variable, k0 limbs, k1 limbs, value limbs). A zero value counts as
+// absent, so put never deletes. Arithmetic is checked: an overflow is a
+// fault. A failed require reverts the operation: every write is journaled
+// (key and old value) and rolled back in reverse order.
+
+// Limb-pool slots past the parser's expression slots (slot = expression id
+// for literals); num.tl keeps U_TD = 65599.
+const IS_ARG = 65536;
+const IS_LOC = 65542;
+const IS_T0 = 65558;
+const IS_T1 = 65559;
+const IS_T2 = 65560;
+const IS_K0 = 65561;
+const IS_K1 = 65562;
+const IS_CUR = 65563;
+const IS_V = 65564;
+const IS_ZERO = 65565;
+const N_LOCALS = 16;
+// A bound on the table size, for loop fuel: 2^26 entries is 7 GiB, past the
+// arena.
+const MAX_TAB = 67108864;
+
+const ENT_WORDS = 14;
+const JR_WORDS = 13;
+const FNV_OFF = 14695981039346656037;
+const FNV_PRIME = 1099511628211;
+
+// Why an operation stopped: 0 running, 1 revert (name at stop_s..stop_e),
+// 2 overflow fault, 3 underflow fault.
+const STOP_NONE = 0;
+const STOP_REVERT = 1;
+const STOP_OVERFLOW = 2;
+const STOP_UNDERFLOW = 3;
+
+var tab: u64;
+var tab_cap: u64;
+var tab_used: u64;
+var jr: u64;
+var jr_n: u64;
+var vs: u64;
+var vs_n: u64;
+var stop: u64;
+var stop_s: u64;
+var stop_e: u64;
+
+fn interp_init() -> u64 {
+    tab_cap = 64;
+    tab = arena_alloc(tab_cap * ENT_WORDS * 8);
+    tab_used = 0;
+    // Each statement runs at most once per operation (tl has no loops), so
+    // the journal and the value stack never outgrow these.
+    jr = arena_alloc((n_stmts + 1) * JR_WORDS * 8);
+    vs = arena_alloc((n_exprs + 1) * 32);
+    u_zero(IS_ZERO);
+    return 0;
+}
+
+// Empty the state (every cell back to 0), keeping the table's memory.
+fn interp_reset() -> u64 {
+    let i = 0;
+    while i < tab_cap * ENT_WORDS fuel MAX_TAB {
+        store64(tab + i * 8, 0);
+        i = i + 1;
+    }
+    tab_used = 0;
+    jr_n = 0;
+    vs_n = 0;
+    stop = STOP_NONE;
+    return 0;
+}
+
+// ---- the state store ----
+
+fn mix(h: u64, v: u64) -> u64 {
+    return wmul(h ^ v, FNV_PRIME);
+}
+
+// The bucket hash of (s, limb slot k0, limb slot k1).
+fn key_hash(s: u64, k0: u64, k1: u64) -> u64 {
+    let h = mix(FNV_OFF, s);
+    let i = 0;
+    while i < 4 fuel 4 {
+        h = mix(h, limb[k0 * 4 + i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        h = mix(h, limb[k1 * 4 + i]);
+        i = i + 1;
+    }
+    return h ^ (h >> 29);
+}
+
+fn ent(i: u64) -> u64 {
+    return tab + i * ENT_WORDS * 8;
+}
+
+fn ent_is(e: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if load64(e + 8) != s {
+        return 0;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        if load64(e + 16 + i * 8) != limb[k0 * 4 + i] || load64(e + 48 + i * 8) != limb[k1 * 4 + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The entry for (s, k0, k1): its address, or 0 when absent and !ins; with
+// ins an absent key gets a fresh entry holding 0.
+fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
+    if ins && (tab_used + 1) * 2 > tab_cap {
+        st_grow();
+    }
+    let i = key_hash(s, k0, k1) & (tab_cap - 1);
+    while 1 fuel MAX_TAB {
+        let e = ent(i);
+        if load64(e) == 0 {
+            if !ins {
+                return 0;
+            }
+            store64(e, 1);
+            store64(e + 8, s);
+            let j = 0;
+            while j < 4 fuel 4 {
+                store64(e + 16 + j * 8, limb[k0 * 4 + j]);
+                store64(e + 48 + j * 8, limb[k1 * 4 + j]);
+                j = j + 1;
+            }
+            tab_used = tab_used + 1;
+            return e;
+        }
+        if ent_is(e, s, k0, k1) {
+            return e;
+        }
+        i = (i + 1) & (tab_cap - 1);
+    }
+    return 0;
+}
+
+// Double the table, moving every entry that holds a nonzero value.
+fn st_grow() -> u64 {
+    let old = tab;
+    let old_cap = tab_cap;
+    tab_cap = tab_cap * 2;
+    tab = arena_alloc(tab_cap * ENT_WORDS * 8);
+    tab_used = 0;
+    let i = 0;
+    while i < old_cap fuel MAX_TAB {
+        let e = old + i * ENT_WORDS * 8;
+        if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
+            let j = 0;
+            while j < 4 fuel 4 {
+                limb[IS_T2 * 4 + j] = load64(e + 16 + j * 8);
+                limb[IS_CUR * 4 + j] = load64(e + 48 + j * 8);
+                j = j + 1;
+            }
+            let n = st_find(load64(e + 8), IS_T2, IS_CUR, 1);
+            j = 0;
+            while j < 4 fuel 4 {
+                store64(n + 80 + j * 8, load64(e + 80 + j * 8));
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// limb slot d = state[(s, k0, k1)].
+fn st_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    let e = st_find(s, k0, k1, 0);
+    let j = 0;
+    while j < 4 fuel 4 {
+        let v = 0;
+        if e != 0 {
+            v = load64(e + 80 + j * 8);
+        }
+        limb[d * 4 + j] = v;
+        j = j + 1;
+    }
+    return 0;
+}
+
+// state[(s, k0, k1)] = limb slot v.
+fn st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    let e = st_find(s, k0, k1, u_is_zero(v) == 0);
+    if e == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < 4 fuel 4 {
+        store64(e + 80 + j * 8, limb[v * 4 + j]);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The key of a map reference (variable s, parameters p0 and p1 or NO_KEY)
+// into IS_K0, IS_K1.
+fn map_key(p0: u64, p1: u64) -> u64 {
+    u_copy(IS_K0, IS_ARG + p0);
+    if p1 == NO_KEY {
+        u_zero(IS_K1);
+    } else {
+        u_copy(IS_K1, IS_ARG + p1);
+    }
+    return 0;
+}
+
+fn scalar_key() -> u64 {
+    u_zero(IS_K0);
+    u_zero(IS_K1);
+    return 0;
+}
+
+// ---- the value stack (arena, 4 words a value) ----
+
+fn push(a: u64) -> u64 {
+    let j = 0;
+    while j < 4 fuel 4 {
+        store64(vs + vs_n * 32 + j * 8, limb[a * 4 + j]);
+        j = j + 1;
+    }
+    vs_n = vs_n + 1;
+    return 0;
+}
+
+fn pop(d: u64) -> u64 {
+    vs_n = vs_n - 1;
+    let j = 0;
+    while j < 4 fuel 4 {
+        limb[d * 4 + j] = load64(vs + vs_n * 32 + j * 8);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// ---- evaluation ----
+
+// Push the value of expression id, or set stop on a fault.
+fn eval(id: u64) -> u64 {
+    let k = ek[id];
+    if k == 0 {
+        return push(id);
+    }
+    if k == 1 {
+        return push(IS_ARG + e_a[id]);
+    }
+    if k == 2 {
+        return push(IS_LOC + e_a[id]);
+    }
+    if k == 3 {
+        scalar_key();
+        st_get(IS_V, e_a[id], IS_K0, IS_K1);
+        return push(IS_V);
+    }
+    if k == 4 {
+        map_key(e_b[id], e_c[id]);
+        st_get(IS_V, e_a[id], IS_K0, IS_K1);
+        return push(IS_V);
+    }
+    eval(e_a[id]);
+    if stop != STOP_NONE {
+        return 0;
+    }
+    eval(e_b[id]);
+    if stop != STOP_NONE {
+        return 0;
+    }
+    pop(IS_T1);
+    pop(IS_T0);
+    if k == 5 {
+        if u_add(IS_T2, IS_T0, IS_T1) {
+            stop = STOP_OVERFLOW;
+            return 0;
+        }
+    } else if u_sub(IS_T2, IS_T0, IS_T1) {
+        stop = STOP_UNDERFLOW;
+        return 0;
+    }
+    return push(IS_T2);
+}
+
+// CmpOp::holds for cmp = u_cmp(l, r) (0 less, 1 equal, 2 greater).
+fn holds(op: u64, cmp: u64) -> u64 {
+    if op == 0 {
+        return cmp != 2;
+    }
+    if op == 1 {
+        return cmp == 0;
+    }
+    if op == 2 {
+        return cmp != 0;
+    }
+    if op == 3 {
+        return cmp == 2;
+    }
+    if op == 4 {
+        return cmp == 1;
+    }
+    return cmp != 1;
+}
+
+// The conjunction of atoms a0..a0+n, short-circuiting as the native code
+// does; 0 with stop set on a fault.
+fn eval_cond(a0: u64, n: u64) -> u64 {
+    let k = a0;
+    while k < a0 + n fuel MAX_ATOMS {
+        let h = 0;
+        if ak[k] == 1 {
+            h = (u_cmp(IS_ARG + a_y[k], IS_ARG + a_z[k]) == 1) == a_x[k];
+        } else {
+            eval(a_y[k]);
+            if stop != STOP_NONE {
+                return 0;
+            }
+            eval(a_z[k]);
+            if stop != STOP_NONE {
+                return 0;
+            }
+            pop(IS_T1);
+            pop(IS_T0);
+            h = holds(a_x[k], u_cmp(IS_T0, IS_T1));
+        }
+        if !h {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+fn journal(s: u64) -> u64 {
+    let e = jr + jr_n * JR_WORDS * 8;
+    store64(e, s);
+    let j = 0;
+    while j < 4 fuel 4 {
+        store64(e + 8 + j * 8, limb[IS_K0 * 4 + j]);
+        store64(e + 40 + j * 8, limb[IS_K1 * 4 + j]);
+        store64(e + 72 + j * 8, limb[IS_CUR * 4 + j]);
+        j = j + 1;
+    }
+    jr_n = jr_n + 1;
+    return 0;
+}
+
+fn rollback() -> u64 {
+    while jr_n > 0 fuel MAX_STMTS {
+        jr_n = jr_n - 1;
+        let e = jr + jr_n * JR_WORDS * 8;
+        let j = 0;
+        while j < 4 fuel 4 {
+            limb[IS_K0 * 4 + j] = load64(e + 8 + j * 8);
+            limb[IS_K1 * 4 + j] = load64(e + 40 + j * 8);
+            limb[IS_V * 4 + j] = load64(e + 72 + j * 8);
+            j = j + 1;
+        }
+        st_put(load64(e), IS_K0, IS_K1, IS_V);
+    }
+    return 0;
+}
+
+fn exec_block(s: u64) -> u64 {
+    while s != NIL fuel MAX_STMTS {
+        let k = sk[s];
+        if k == 0 {
+            let c = eval_cond(s_a[s], s_b[s]);
+            if stop != STOP_NONE {
+                return 0;
+            }
+            if !c {
+                stop = STOP_REVERT;
+                stop_s = s_c[s];
+                stop_e = s_d[s];
+                return 0;
+            }
+        } else if k == 1 {
+            eval(s_b[s]);
+            if stop != STOP_NONE {
+                return 0;
+            }
+            pop(IS_LOC + s_a[s]);
+        } else if k == 2 {
+            eval(s_f[s]);
+            if stop != STOP_NONE {
+                return 0;
+            }
+            pop(IS_T0);
+            if s_a[s] == 0 {
+                scalar_key();
+            } else {
+                map_key(s_c[s], s_d[s]);
+            }
+            st_get(IS_CUR, s_b[s], IS_K0, IS_K1);
+            let aop = s_e[s];
+            if aop == 0 {
+                u_copy(IS_V, IS_T0);
+            } else if aop == 1 {
+                if u_add(IS_V, IS_CUR, IS_T0) {
+                    stop = STOP_OVERFLOW;
+                    return 0;
+                }
+            } else if u_sub(IS_V, IS_CUR, IS_T0) {
+                stop = STOP_UNDERFLOW;
+                return 0;
+            }
+            journal(s_b[s]);
+            st_put(s_b[s], IS_K0, IS_K1, IS_V);
+        } else {
+            let c = eval_cond(s_a[s], s_b[s]);
+            if stop != STOP_NONE {
+                return 0;
+            }
+            if c {
+                exec_block(s_c[s]);
+            } else {
+                exec_block(s_d[s]);
+            }
+            if stop != STOP_NONE {
+                return 0;
+            }
+        }
+        s = s_next[s];
+    }
+    return 0;
+}
+
+// Run operation op on the arguments in IS_ARG..: returns the stop code
+// (STOP_NONE for ok), the revert name in stop_s..stop_e. The caller checks
+// that address arguments fit in 160 bits.
+fn interp_call(op: u64) -> u64 {
+    jr_n = 0;
+    vs_n = 0;
+    stop = STOP_NONE;
+    let i = 0;
+    while i < N_LOCALS fuel N_LOCALS {
+        u_zero(IS_LOC + i);
+        i = i + 1;
+    }
+    exec_block(op_body[op]);
+    if stop != STOP_NONE {
+        rollback();
+    }
+    return stop;
+}
+
+// ---- invariants (over the integers, I512 slots 0.. as a stack) ----
+
+// w slot d = the value of invariant expression id; 1 on overflow (None).
+fn eval_inv(id: u64, d: u64) -> u64 {
+    let k = ek[id];
+    if k == 0 {
+        i_from_u256(d, id);
+        return 0;
+    }
+    if k == 3 {
+        scalar_key();
+        st_get(IS_V, e_a[id], IS_K0, IS_K1);
+        i_from_u256(d, IS_V);
+        return 0;
+    }
+    if eval_inv(e_a[id], d) || eval_inv(e_b[id], d + 1) {
+        return 1;
+    }
+    if k == 5 {
+        return i_add(d, d, d + 1);
+    }
+    return i_sub(d, d, d + 1);
+}
+
+// w slot d = the sum of map m's cells.
+fn map_sum(d: u64, m: u64) -> u64 {
+    i_zero(d);
+    let i = 0;
+    while i < tab_cap fuel MAX_TAB {
+        let e = ent(i);
+        if load64(e) != 0 && load64(e + 8) == m {
+            let j = 0;
+            while j < 4 fuel 4 {
+                limb[IS_V * 4 + j] = load64(e + 80 + j * 8);
+                j = j + 1;
+            }
+            i_from_u256(d + 1, IS_V);
+            i_add(d, d, d + 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The index of the first invariant that fails, or NIL (check_invariants).
+fn check_invariants() -> u64 {
+    let i = 0;
+    while i < n_invs fuel MAX_INVS {
+        let h = 1;
+        if inv_kind[i] == 1 {
+            map_sum(0, inv_a[i]);
+            scalar_key();
+            st_get(IS_V, inv_b[i], IS_K0, IS_K1);
+            i_from_u256(2, IS_V);
+            h = i_cmp(0, 2) == 1;
+        } else {
+            let k = inv_a[i];
+            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+                if eval_inv(a_y[k], 0) || eval_inv(a_z[k], 1) {
+                    h = 0;
+                    break;
+                }
+                if !holds(a_x[k], i_cmp(0, 1)) {
+                    h = 0;
+                    break;
+                }
+                k = k + 1;
+            }
+        }
+        if !h {
+            return i;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
+// ---- state digest ----
+
+// The number of nonzero cells.
+fn st_count() -> u64 {
+    let n = 0;
+    let i = 0;
+    while i < tab_cap fuel MAX_TAB {
+        let e = ent(i);
+        if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// The wrapping sum over nonzero cells of FNV-1a over the words (variable,
+// k0 limbs, k1 limbs, value limbs): independent of table order.
+fn st_hash() -> u64 {
+    let total = 0;
+    let i = 0;
+    while i < tab_cap fuel MAX_TAB {
+        let e = ent(i);
+        if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
+            let h = FNV_OFF;
+            let j = 1;
+            while j < ENT_WORDS fuel ENT_WORDS {
+                h = mix(h, load64(e + j * 8));
+                j = j + 1;
+            }
+            total = wadd(total, h);
+        }
+        i = i + 1;
+    }
+    return total;
+}
