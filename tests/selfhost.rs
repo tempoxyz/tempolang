@@ -609,3 +609,28 @@ fn main() -> u64 {
     let e = try_build("syscall6_arity", "fn main() -> u64 { return syscall6(1, 2); }").unwrap_err();
     assert!(e.contains("syscall6 takes"), "{e}");
 }
+
+#[test]
+fn build0_reports_duplicate_globals_across_files_with_both_locations() {
+    let d = dir();
+    let (a, b) = (d.join("dup_a.tl"), d.join("dup_b.tl"));
+    std::fs::write(&a, "var lbl: u64;\nfn f() -> u64 { return 1; }\n").unwrap();
+    std::fs::write(&b, "fn main() -> u64 { return f(); }\n\nvar lbl: [u8; 4];\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .arg("build0")
+        .arg(&a)
+        .arg(&b)
+        .arg("-o")
+        .arg(d.join("dup"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let e = String::from_utf8_lossy(&out.stderr);
+    let want = format!("{}:3: duplicate global var lbl, first defined as var lbl at {}:1", b.display(), a.display());
+    assert!(e.contains(&want), "{e}");
+    // A const may not reuse a var's name either; fns and structs have their own namespaces.
+    let e = try_build("dup_const", "var n: u64;\nconst n = 1;\nfn main() -> u64 { return 0; }").unwrap_err();
+    assert!(e.contains("duplicate global const n, first defined as var n at"), "{e}");
+    let e = try_build("dup_fn", "fn main() -> u64 { return 0; }\nfn main() -> u64 { return 1; }").unwrap_err();
+    assert!(e.contains("duplicate global fn main"), "{e}");
+}

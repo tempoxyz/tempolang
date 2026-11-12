@@ -398,8 +398,26 @@ impl P {
 pub fn parse(src: &str) -> R<Vec<Item>> {
     let mut p = P { toks: lex(src)?, pos: 0, consts: HashMap::new() };
     let mut out = Vec::new();
+    // One program from several files shares one namespace per kind: values
+    // (const and var), structs and fns. A second definition is an error
+    // naming both lines (build0 maps them to file:line).
+    let mut seen: HashMap<(u8, String), (&'static str, u32)> = HashMap::new();
     while *p.peek() != T::Eof {
-        out.push(p.item()?);
+        let line = p.line();
+        let it = p.item()?;
+        let (ns, kind, name) = match &it {
+            Item::Const(n, _) => (0, "const", n),
+            Item::Var(n, ..) => (0, "var", n),
+            Item::Struct(n, _) => (1, "struct", n),
+            Item::Func(f) => (2, "fn", &f.name),
+        };
+        if let Some(&(k0, l0)) = seen.get(&(ns, name.clone())) {
+            return Err(format!(
+                "line {line}: duplicate global {kind} {name}, first defined as {k0} {name} at line {l0}"
+            ));
+        }
+        seen.insert((ns, name.clone()), (kind, line));
+        out.push(it);
     }
     Ok(out)
 }

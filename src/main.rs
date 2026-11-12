@@ -105,17 +105,20 @@ fn build0(args: &[String]) -> ! {
     }
     let (paths, out) = (&args[2..n - 2], &args[n - 1]);
     let mut src = String::new();
+    // (path, first line of the file in the concatenation).
+    let mut starts: Vec<(&str, usize)> = Vec::new();
     for path in paths {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
             eprintln!("{path}: cannot read: {e}");
             exit(1);
         });
+        starts.push((path, src.matches('\n').count() + 1));
         src.push_str(&text);
         src.push('\n');
     }
-    let path = paths.join(" ");
     let elf = tl0::compile(&src).unwrap_or_else(|e| {
-        eprintln!("{path}: {e}");
+        let path = paths.join(" ");
+        eprintln!("{path}: {}", locate(&e, &starts));
         exit(1);
     });
     let write = || -> std::io::Result<()> {
@@ -129,4 +132,25 @@ fn build0(args: &[String]) -> ! {
     }
     println!("{out}: {} bytes, static x86-64 ELF", elf.len());
     exit(0);
+}
+
+/// Rewrite every "line N" of a stage0 message, N a line of the concatenated
+/// files, as "path:L" in the file it came from.
+fn locate(msg: &str, starts: &[(&str, usize)]) -> String {
+    let mut out = String::new();
+    let mut rest = msg;
+    while let Some(i) = rest.find("line ") {
+        let digits: String = rest[i + 5..].chars().take_while(char::is_ascii_digit).collect();
+        let Ok(n) = digits.parse::<usize>() else {
+            out.push_str(&rest[..i + 5]);
+            rest = &rest[i + 5..];
+            continue;
+        };
+        let (path, first) = starts.iter().rev().find(|(_, s)| *s <= n).copied().unwrap_or(("?", 1));
+        out.push_str(&rest[..i]);
+        out.push_str(&format!("{path}:{}", n - first + 1));
+        rest = &rest[i + 5 + digits.len()..];
+    }
+    out.push_str(rest);
+    out
 }
