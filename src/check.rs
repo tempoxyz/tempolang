@@ -497,27 +497,64 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// Conjunctions short-circuit (in the interpreter and the native code),
+    /// so atom k runs only when atoms 0..k held: its obligations may assume
+    /// them, and atoms after a statically false address atom never run.
+    /// Those assumptions are scoped to the condition: they are removed from
+    /// the path's facts before returning (the caller assumes what holds on
+    /// each branch).
     fn eval_cond(&mut self, ctx: &mut Ctx<'a>, cond: &[Atom], stmt: &'a Stmt) -> R<CondEval> {
         let mut ev = CondEval { static_false: false, cmps: Vec::new() };
+        // Start and end of each scoped fact range in ctx.facts.
+        let mut scoped: Vec<(usize, usize)> = Vec::new();
+        let mut result = Ok(());
         for a in cond {
             match *a {
                 Atom::Addr { eq, a, b } => {
                     let same = self.rep[a as usize] == self.rep[b as usize];
                     if same != eq {
                         ev.static_false = true;
+                        break;
                     }
                 }
                 Atom::Cmp { op, l, r } => {
                     if ev.cmps.len() >= MAX_CMPS {
-                        return Err(self.limit(ctx, "a condition"));
+                        result = Err(self.limit(ctx, "a condition"));
+                        break;
                     }
-                    let l = self.eval(ctx, l, stmt)?;
-                    let r = self.eval(ctx, r, stmt)?;
-                    ev.cmps.push(CmpEval { op, l, r });
+                    let l = match self.eval(ctx, l, stmt) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            result = Err(e);
+                            break;
+                        }
+                    };
+                    let r = match self.eval(ctx, r, stmt) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            result = Err(e);
+                            break;
+                        }
+                    };
+                    let e = CmpEval { op, l, r };
+                    ev.cmps.push(e);
+                    let start = ctx.facts.len();
+                    if let Err(e) = self.assume_cmp(ctx, e) {
+                        result = Err(e);
+                        break;
+                    }
+                    scoped.push((start, ctx.facts.len()));
                 }
             }
         }
-        Ok(ev)
+        // Remove the scoped facts, last range first so earlier indices hold.
+        let mut i = scoped.len();
+        while i > 0 {
+            i -= 1;
+            let (start, end) = scoped[i];
+            ctx.facts.drain(start..end);
+        }
+        result.map(|_| ev)
     }
 
     /// Evaluate a u256 expression symbolically, discharging an obligation for

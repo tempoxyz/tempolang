@@ -3,3 +3,4 @@ zig/*
 !zig/download.sh
 zig-out/
 .zig-cache/
+/target/
