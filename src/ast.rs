@@ -170,6 +170,33 @@ pub enum StmtKind {
     If { cond: Cond, then: Vec<Stmt>, else_: Vec<Stmt> },
 }
 
+/// A leaf or node of a spec expression (in Program::spec_exprs): an Expr whose
+/// ids index the spec arena, read in the pre-state when `old` is set.
+#[derive(Clone, Copy, Debug)]
+pub struct SpecExpr {
+    pub expr: Expr,
+    pub old: bool,
+}
+
+/// `ensures goal [when guard];`: on every successful run, guard implies goal,
+/// read over mathematical integers. Atoms index Program::spec_exprs.
+#[derive(Clone, Debug)]
+pub struct Ensures {
+    pub line: u32,
+    pub text: String,
+    pub goal: Cond,
+    pub guard: Cond,
+}
+
+/// A location an operation may write: a scalar, one map entry, or (keys
+/// NO_KEY) any entry of a map.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Loc {
+    pub state: u8,
+    pub k0: u8,
+    pub k1: u8,
+}
+
 #[derive(Clone, Debug)]
 pub struct Op {
     pub name: String,
@@ -177,6 +204,11 @@ pub struct Op {
     pub params: Vec<Param>,
     pub locals: Vec<String>,
     pub body: Vec<Stmt>,
+    /// `modifies` clauses: None means no frame is declared.
+    pub modifies: Option<Vec<Loc>>,
+    pub ensures: Vec<Ensures>,
+    /// Line of the first `modifies` clause, for messages.
+    pub modifies_line: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -202,6 +234,8 @@ pub struct Program {
     pub invariants: Vec<Invariant>,
     pub ops: Vec<Op>,
     pub exprs: Vec<Expr>,
+    /// Expressions of ensures clauses; interpreters and backends ignore them.
+    pub spec_exprs: Vec<SpecExpr>,
 }
 
 impl Program {

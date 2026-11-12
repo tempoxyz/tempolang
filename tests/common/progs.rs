@@ -16,7 +16,7 @@
 use super::Rng;
 
 pub const SCALARS: [&str; 3] = ["s0", "s1", "s2"];
-pub const ADDRS: [&str; 3] = ["p", "q", "r"];
+pub const ADDRS: [&str; 5] = ["p", "q", "r", "u", "w"];
 pub const NUMS: [&str; 2] = ["x", "y"];
 const LITS: [&str; 7] = ["0", "1", "2", "1000", "max_u128", "max_u256", "340282366920938463463374607431768211456"];
 
@@ -213,6 +213,29 @@ impl Gen<'_> {
         }
     }
 
+    /// Many cells in one op: more than 16 slots puts cell pointers past a
+    /// one-byte displacement, and long bodies need more frame temporaries.
+    fn wide(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for _ in 0..14 + self.r.below(10) {
+            let (k1, k2) = (self.addr(), self.addr());
+            let x = self.num();
+            lines.push(match self.r.below(9) {
+                0..=3 => format!("a[{k1}][{k2}] = {x};"),
+                4 | 5 => format!("a[{k1}][{k2}] = a[{k2}][{k1}];"),
+                6 | 7 if self.locals.len() < 8 => {
+                    let v = self.local_name();
+                    format!("let {v} = a[{k1}][{k2}];")
+                }
+                _ => {
+                    let e = self.term();
+                    format!("if a[{k1}][{k2}] < {e} {{ a[{k2}][{k1}] = {x}; }} else {{ m[{k1}] = m[{k1}]; }}")
+                }
+            });
+        }
+        lines
+    }
+
     fn random_body(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
         for _ in 0..self.r.below(3) {
@@ -315,10 +338,17 @@ pub fn gen_program(r: &mut Rng) -> String {
     }
     let ops = 1 + r.below(4);
     for k in 0..ops {
-        let addrs = 1 + r.below(3);
-        let nums = 1 + r.below(2);
+        let wide = r.chance(1, 8);
+        let addrs = if wide { 4 + r.below(2) } else { 1 + r.below(3) };
+        let nums = (1 + r.below(2)).min(6 - addrs);
         let mut g = Gen { r, addrs, nums, locals: Vec::new(), op_index: k };
-        let mut lines = if g.r.chance(3, 5) { g.template() } else { g.random_body() };
+        let mut lines = if wide {
+            g.wide()
+        } else if g.r.chance(3, 5) {
+            g.template()
+        } else {
+            g.random_body()
+        };
         if g.r.chance(1, 2) {
             g.mutate(&mut lines);
         }
