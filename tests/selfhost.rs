@@ -33,7 +33,27 @@ fn build(name: &str, src: &str) -> PathBuf {
 
 /// Run an executable on stdin: (exit code, or -signal; stdout).
 fn run(exe: &PathBuf, stdin: &[u8]) -> (i32, Vec<u8>) {
-    let mut child = busy(|| Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn());
+    run_args(exe, &[], stdin)
+}
+
+/// Spawn, retrying while another thread's fork still holds the freshly
+/// written executable open for writing (ETXTBSY).
+fn spawn(cmd: &mut Command) -> std::process::Child {
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r.unwrap(),
+        }
+    }
+}
+
+/// Run an executable with arguments on stdin: (exit code, or -signal; stdout).
+fn run_args(exe: &PathBuf, args: &[&str], stdin: &[u8]) -> (i32, Vec<u8>) {
+    let mut child = spawn(Command::new(exe).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()));
     let mut pipe = child.stdin.take().unwrap();
     let input = stdin.to_vec();
     let feeder = std::thread::spawn(move || {
@@ -321,16 +341,219 @@ fn tl0_lexer_matches_the_rust_lexer() {
     assert!(compared >= 5, "only {compared} inputs compared");
 }
 
-/// Runs `f` again while the executable is still open for writing in a
-/// forked child of a parallel test (ETXTBSY), then unwraps.
-fn busy<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
-    for _ in 0..400 {
-        match f() {
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(5))
-            }
-            r => return r.unwrap(),
-        }
+#[test]
+fn wrapping_and_signed_intrinsics() {
+    let src = format!(
+        "{PRINT}
+fn main() -> u64 {{
+    let m = 18446744073709551615;
+    print(wadd(m, 2));
+    print(wsub(1, 3));
+    print(wmul(4294967296, 4294967297));
+    print(wmul(m, m));
+    print(neg(5));
+    print(wadd(neg(5), 7));
+    print(sar(neg(16), 2));
+    print(sar(16, 2));
+    print(sar(neg(1), 63));
+    print(slt(neg(1), 0));
+    print(slt(0, neg(1)));
+    print(slt(3, 4));
+    print(slt(4, 4));
+    print(neg(0));
+    return 0;
+}}"
+    );
+    let exe = build("wrapping", &src);
+    let m = u64::MAX;
+    let want: Vec<u64> = vec![1, m - 1, 4294967296, 1, 5u64.wrapping_neg(), 2, (-4i64) as u64, 4, m, 1, 0, 1, 0, 0];
+    let want: String = want.iter().map(|v| format!("{v}\n")).collect();
+    assert_eq!(run(&exe, b""), (0, want.into_bytes()));
+    let exe = build("sar_shift", "fn main() -> u64 { let s = 64; return sar(1, s); }");
+    assert_eq!(run(&exe, b"").0, -SIGILL);
+    assert!(try_build("wadd_arity", "fn main() -> u64 { return wadd(1); }").unwrap_err().contains("wadd takes 2"));
+}
+
+#[test]
+fn arena_and_raw_memory() {
+    let src = format!(
+        "{PRINT}
+fn main() -> u64 {{
+    let a = arena_alloc(3);
+    let b = arena_alloc(16);
+    print(b - a);
+    print(a % 8);
+    print(load64(b) + load64(b + 8) + load8(a));
+    store64(b, 123456789);
+    store8(a, 255);
+    print(load64(b));
+    print(load8(a));
+    // a list of 1000 nodes (value, next), summed by walking it
+    let head = 0;
+    let i = 1;
+    while i <= 1000 fuel 1000 {{
+        let n = arena_alloc(16);
+        store64(n, i);
+        store64(n + 8, head);
+        head = n;
+        i = i + 1;
+    }}
+    let s = 0;
+    while head != 0 fuel 1001 {{
+        s = s + load64(head);
+        head = load64(head + 8);
+    }}
+    print(s);
+    let big = arena_alloc(500000000);
+    store8(big + 499999999, 7);
+    print(load8(big + 499999999));
+    let m = mmap(8192);
+    print(load64(m + 8184));
+    store64(m + 8184, 9);
+    print(load64(m + 8184));
+    return 0;
+}}"
+    );
+    let exe = build("arena", &src);
+    assert_eq!(run(&exe, b""), (0, b"8\n0\n0\n123456789\n255\n500500\n7\n0\n9\n".to_vec()));
+    let traps = [
+        ("arena_exhausted", "fn main() -> u64 { arena_alloc(1073741824); arena_alloc(1); return 0; }"),
+        ("arena_huge", "fn main() -> u64 { arena_alloc(18446744073709551615); return 0; }"),
+        ("store8_range", "fn main() -> u64 { store8(arena_alloc(8), 256); return 0; }"),
+    ];
+    for (name, src) in traps {
+        assert_eq!(run(&build(name, src), b"").0, -SIGILL, "{name}");
     }
-    panic!("executable stayed busy")
+    let exe = build(
+        "arena_full",
+        "fn main() -> u64 { let a = arena_alloc(1073741824); store8(a + 1073741823, 1); return load8(a + 1073741823); }",
+    );
+    assert_eq!(run(&exe, b"").0, 1);
+}
+
+#[test]
+fn command_line_arguments() {
+    let src = r#"
+var buf: [u8; 64];
+var nl: [u8; 1] = "\n";
+fn main() -> u64 {
+    let n = argc();
+    let i = 1;
+    while i < n fuel 100 {
+        let len = argv(i, buf, 2, 60);
+        write(1, buf, 2, len);
+        write(1, nl, 0, 1);
+        i = i + 1;
+    }
+    return n;
+}
+"#;
+    let exe = build("args", src);
+    assert_eq!(run_args(&exe, &[], b""), (1, Vec::new()));
+    assert_eq!(run_args(&exe, &["a", "", "hello world"], b""), (4, b"a\n\nhello world\n".to_vec()));
+    let long = "x".repeat(60);
+    assert_eq!(run_args(&exe, &[&long], b""), (2, format!("{long}\n").into_bytes()));
+    assert_eq!(run_args(&exe, &[&"x".repeat(61)], b"").0, -SIGILL);
+    let argv0 = "var b: [u8; 4096]; fn main() -> u64 { return argv(0, b, 0, 4096); }";
+    let exe = build("argv0", argv0);
+    assert_eq!(run_args(&exe, &[], b"").0 as usize, exe.to_str().unwrap().len() % 256);
+    let traps = [
+        ("argv_index", "var b: [u8; 8]; fn main() -> u64 { return argv(argc(), b, 0, 8); }"),
+        ("argv_bounds", "var b: [u8; 8]; fn main() -> u64 { return argv(0, b, 4, 5); }"),
+    ];
+    for (name, src) in traps {
+        assert_eq!(run_args(&build(name, src), &["arg"], b"").0, -SIGILL, "{name}");
+    }
+}
+
+#[test]
+fn continue_skips_to_the_next_iteration() {
+    // Sum of odd numbers below 10, skipping evens with continue: 25.
+    let src = "fn main() -> u64 { let i = 0; let s = 0; while i < 10 fuel 10 { i = i + 1; if i % 2 == 0 { continue; } s = s + i; } return s; }";
+    assert_eq!(run(&build("continue_odd", src), b"").0, 25);
+    // Nested: continue applies to the innermost loop only.
+    let nested = "fn main() -> u64 { let n = 0; let i = 0; while i < 3 fuel 3 { i = i + 1; let j = 0; while j < 4 fuel 4 { j = j + 1; if j > 1 { continue; } n = n + 1; } } return n; }";
+    assert_eq!(run(&build("continue_nested", nested), b"").0, 3);
+    // Each continued iteration still spends fuel: 5 iterations need fuel 5.
+    let fuel = "fn main() -> u64 { let i = 0; while i < 5 fuel 4 { i = i + 1; continue; } return i; }";
+    assert_eq!(run(&build("continue_fuel", fuel), b"").0, -SIGILL);
+    let ok = "fn main() -> u64 { let i = 0; while i < 5 fuel 5 { i = i + 1; continue; } return i; }";
+    assert_eq!(run(&build("continue_fuel_ok", ok), b"").0, 5);
+    let e = try_build("continue_outside", "fn main() -> u64 { continue; return 0; }").unwrap_err();
+    assert!(e.contains("continue outside a loop"), "{e}");
+}
+
+#[test]
+fn constant_expressions_in_consts_and_array_lengths() {
+    let src = r"
+const W_SLOTS = 4;
+const W_LIMBS = W_SLOTS * 8;
+const MIX = ((W_LIMBS << 2) | 3) ^ 1 & 255;
+const BIG = (1 << 63) - 1 + (1 << 63);
+var buf: [u8; W_LIMBS + 2];
+var words: [u64; (W_SLOTS - 1) * 2];
+fn main() -> u64 {
+    write(1, buf, 0, W_LIMBS + 2);
+    words[5] = 7;
+    if BIG != 18446744073709551615 { return 1; }
+    if 100 % 7 != 2 { return 2; }
+    return MIX + words[5] + LATER;
+}
+const LATER = 1;
+var after: [u8; LATER];
+";
+    let (code, out) = run(&build("cexpr", src), b"");
+    assert_eq!(out.len(), 34);
+    // MIX = 131 ^ (1 & 255) = 130 (& binds tighter than ^).
+    assert_eq!(code, 130 + 7 + 1);
+    for (name, src, msg) in [
+        ("cexpr_overflow", "const X = 18446744073709551615 + 1; fn main() -> u64 { return 0; }", "overflows"),
+        ("cexpr_underflow", "const X = 1 - 2; fn main() -> u64 { return 0; }", "overflows"),
+        ("cexpr_div0", "const X = 5 / (2 - 2); fn main() -> u64 { return 0; }", "divides by zero"),
+        ("cexpr_mod0", "const X = 5 % 0; fn main() -> u64 { return 0; }", "divides by zero"),
+        ("cexpr_shift", "const X = 1 << 64; fn main() -> u64 { return 0; }", "shifts past 63"),
+        ("cexpr_later", "const X = Y + 1; const Y = 2; fn main() -> u64 { return 0; }", "Y is not an earlier const"),
+        ("cexpr_cmp", "const X = 1 < 2; fn main() -> u64 { return 0; }", "operator <"),
+        ("cexpr_call", "const X = f(); fn main() -> u64 { return 0; }", "constant expression"),
+        ("cexpr_arr", "var a: [u8; 2 - 3]; fn main() -> u64 { return 0; }", "overflows"),
+    ] {
+        let e = try_build(name, src).unwrap_err();
+        assert!(e.contains(msg), "{name}: {e}");
+    }
+}
+
+#[test]
+fn mprotect_and_call2_run_generated_code() {
+    // lea rax, [rdi + rsi]; ret, written to a fresh page, made R+X, called.
+    let src = r"
+fn main() -> u64 {
+    let p = mmap(4096);
+    store8(p, 72); store8(p + 1, 141); store8(p + 2, 4); store8(p + 3, 55); store8(p + 4, 195);
+    mprotect(p, 4096, 5);
+    return call2(p, 2, 3);
+}
+";
+    assert_eq!(run(&build("call2", src), b"").0, 5);
+    // The call works at any stack depth (alignment) and keeps stage0's frame intact.
+    let deep = r"
+fn f(p: u64, n: u64, k: u64) -> u64 {
+    let x = n * 10;
+    let r = call2(p, x, k);
+    return r + n;
+}
+fn main() -> u64 {
+    let p = mmap(4096);
+    store8(p, 72); store8(p + 1, 141); store8(p + 2, 4); store8(p + 3, 55); store8(p + 4, 195);
+    mprotect(p, 4096, 5);
+    return f(p, 1, 2) + f(p, 3, 4) + call2(p, 0, 1);
+}
+";
+    assert_eq!(run(&build("call2_deep", deep), b"").0, 13 + 37 + 1);
+    // A write after mprotect to R+X faults; a bad mprotect traps.
+    let fault = "fn main() -> u64 { let p = mmap(4096); mprotect(p, 4096, 5); store8(p, 1); return 0; }";
+    assert_eq!(run(&build("mprotect_fault", fault), b"").0, -11);
+    let bad = "fn main() -> u64 { mprotect(1, 4096, 5); return 0; }";
+    assert_eq!(run(&build("mprotect_bad", bad), b"").0, -SIGILL);
+    let e = try_build("call2_arity", "fn main() -> u64 { return call2(1, 2); }").unwrap_err();
+    assert!(e.contains("call2 takes"), "{e}");
 }

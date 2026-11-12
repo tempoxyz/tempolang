@@ -39,7 +39,7 @@ fn encoder() -> &'static Path {
 }
 
 fn run(stdin: &str) -> (i32, String) {
-    let mut child = busy(|| Command::new(encoder()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn());
+    let mut child = Command::new(encoder()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut pipe = child.stdin.take().unwrap();
     let input = stdin.as_bytes().to_vec();
     let feeder = std::thread::spawn(move || {
@@ -429,14 +429,14 @@ fn emitted_executable_adds_u256() {
                 input.extend_from_slice(&l.to_le_bytes());
             }
         }
-        let mut child = busy(|| Command::new(exe_builder()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn());
+        let mut child = Command::new(exe_builder()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(&input).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
         let path = d.join(format!("sum{k}"));
         std::fs::write(&path, &out.stdout).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let ran = busy(|| Command::new(&path).output());
+        let ran = run_fresh(&path);
         match a.checked_add(b) {
             Some(s) => {
                 assert!(ran.status.success(), "case {k}: {:?}", ran.status);
@@ -453,16 +453,15 @@ fn emitted_executable_adds_u256() {
     assert!(sums > 0 && traps > 0, "{sums} sums, {traps} traps");
 }
 
-/// Runs `f` again while the executable is still open for writing in a
-/// forked child of a parallel test (ETXTBSY), then unwraps.
-fn busy<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
-    for _ in 0..400 {
-        match f() {
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(5))
-            }
+/// Run an executable this process just wrote. Another test thread forking
+/// at the moment it was open for writing keeps a write descriptor alive in
+/// the child until its exec, so exec here can fail with ETXTBSY; retry.
+fn run_fresh(path: &Path) -> std::process::Output {
+    for _ in 0..200 {
+        match Command::new(path).output() {
+            Err(e) if e.raw_os_error() == Some(26) => std::thread::sleep(std::time::Duration::from_millis(5)),
             r => return r.unwrap(),
         }
     }
-    panic!("executable stayed busy")
+    panic!("{}: text file busy", path.display());
 }

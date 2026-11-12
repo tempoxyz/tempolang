@@ -24,6 +24,8 @@ pub const DATA_BASE: u64 = 0x1000_0000;
 /// Deepest call nesting before a trap.
 pub const MAX_DEPTH: u64 = 10_000;
 const HDR: usize = 64 + 2 * 56;
+/// The bump arena's size: one MAP_NORESERVE mapping made on first use.
+pub const ARENA_SIZE: u64 = 1 << 30;
 
 /// Compile tl0 source to the bytes of an ELF executable.
 pub fn compile(src: &str) -> Result<Vec<u8>, String> {
@@ -54,9 +56,21 @@ struct Gen {
     locals: Vec<(String, i32)>,
     n_slots: usize,
     max_slots: usize,
-    loops: Vec<Label>,
+    /// Enclosing loops innermost last: (continue target, break target).
+    loops: Vec<(Label, Label)>,
     trap: Label,
     ret: Label,
+    /// Runtime routines (call targets): arena_alloc, mmap, argv.
+    rt_arena: Label,
+    rt_mmap: Label,
+    rt_argv: Label,
+    /// Hidden zeroed words after the globals: arena pointer, arena end, and
+    /// the initial stack pointer (argc, argv[0], ...) saved by _start.
+    rt_vars: u64,
+    /// Whether the program calls arena_alloc, mmap, argc or argv: only then
+    /// does _start save rsp and the runtime routines get emitted, so other
+    /// programs compile to the same code as before those intrinsics.
+    rt_used: bool,
 }
 
 const DEPTH_ADDR: u64 = DATA_BASE;
@@ -79,9 +93,17 @@ impl Gen {
             loops: Vec::new(),
             trap: Label(0),
             ret: Label(0),
+            rt_arena: Label(0),
+            rt_mmap: Label(0),
+            rt_argv: Label(0),
+            rt_vars: 0,
+            rt_used: items.iter().any(|it| matches!(it, Item::Func(f) if f.body.iter().any(st_uses_runtime))),
         };
         g.trap = g.label();
         g.ret = g.label();
+        g.rt_arena = g.label();
+        g.rt_mmap = g.label();
+        g.rt_argv = g.label();
         for it in items {
             match it {
                 Item::Const(n, v) => {
@@ -133,6 +155,12 @@ impl Gen {
                     }
                 }
             }
+        }
+        // Hidden runtime words, zeroed (past every initialized byte).
+        if g.rt_used {
+            let at = g.data_size.next_multiple_of(8);
+            g.rt_vars = DATA_BASE + at;
+            g.data_size = at + 24;
         }
         Ok(g)
     }
@@ -222,7 +250,11 @@ impl Gen {
 
     fn program(&mut self, items: &[Item]) -> Result<(), String> {
         let main = self.funcs.get("main").ok_or("no fn main")?.0;
-        // _start: rax = main(); exit(rax).
+        // _start: save the initial rsp (argc, argv...); rax = main(); exit(rax).
+        if self.rt_used {
+            self.mov_rcx(self.rt_vars + 16);
+            self.b(&[0x48, 0x89, 0x21]); // mov [rcx], rsp
+        }
         self.b(&[0xe8]);
         self.rel(main);
         self.b(&[0x48, 0x89, 0xc7]); // mov rdi, rax
@@ -231,6 +263,9 @@ impl Gen {
         let trap = self.trap;
         self.bind(trap);
         self.b(&[0x0f, 0x0b]);
+        if self.rt_used {
+            self.runtime();
+        }
         for it in items {
             if let Item::Func(f) = it {
                 self.func(f)?;
@@ -242,6 +277,97 @@ impl Gen {
             self.code[at..at + 4].copy_from_slice(&rel.to_le_bytes());
         }
         Ok(())
+    }
+
+    /// Shared routines the intrinsics call. They clobber rcx, rdx, rsi, rdi
+    /// and r8-r11, which the stack machine never holds values in.
+    fn runtime(&mut self) {
+        let trap = self.trap;
+        // mmap: rax = len -> rax = address of a fresh zeroed private mapping.
+        let l = self.rt_mmap;
+        self.bind(l);
+        self.b(&[0x48, 0x89, 0xc6, 0x31, 0xff]); // mov rsi, rax; xor edi, edi
+        self.b(&[0xba, 3, 0, 0, 0]); // mov edx, PROT_READ|PROT_WRITE
+        self.b(&[0x41, 0xba, 0x22, 0x40, 0, 0]); // mov r10d, MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE
+        self.b(&[0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff]); // mov r8, -1
+        self.b(&[0x45, 0x31, 0xc9, 0xb8, 9, 0, 0, 0, 0x0f, 0x05]); // xor r9d, r9d; mov eax, 9; syscall
+        self.b(&[0x48, 0x3d, 0x00, 0xf0, 0xff, 0xff]); // cmp rax, -4096
+        self.jcc(7, trap);
+        self.b(&[0xc3]);
+        // arena_alloc: rax = bytes -> rax = address of zeroed, 8-aligned memory.
+        let (l, have) = (self.rt_arena, self.label());
+        self.bind(l);
+        self.b(&[0x48, 0x83, 0xc0, 0x07]); // add rax, 7
+        self.jcc(2, trap);
+        self.b(&[0x48, 0x83, 0xe0, 0xf8, 0x48, 0x89, 0xc2]); // and rax, -8; mov rdx, rax
+        self.mov_rcx(self.rt_vars);
+        self.b(&[0x48, 0x8b, 0x01, 0x48, 0x85, 0xc0]); // mov rax, [rcx]; test rax, rax
+        self.jcc(5, have);
+        self.b(&[0x52]); // push rdx
+        self.mov_rax(ARENA_SIZE);
+        self.b(&[0xe8]);
+        let m = self.rt_mmap;
+        self.rel(m);
+        self.b(&[0x5a]); // pop rdx
+        self.mov_rcx(self.rt_vars);
+        self.b(&[0x48, 0x89, 0x01]); // mov [rcx], rax
+        self.mov_rcx(ARENA_SIZE);
+        self.b(&[0x48, 0x8d, 0x34, 0x08]); // lea rsi, [rax + rcx]
+        self.mov_rcx(self.rt_vars);
+        self.b(&[0x48, 0x89, 0x71, 0x08]); // mov [rcx + 8], rsi
+        self.bind(have);
+        self.b(&[0x48, 0x89, 0xc6, 0x48, 0x01, 0xd6]); // mov rsi, rax; add rsi, rdx
+        self.jcc(2, trap);
+        self.b(&[0x48, 0x3b, 0x71, 0x08]); // cmp rsi, [rcx + 8]
+        self.jcc(7, trap);
+        self.b(&[0x48, 0x89, 0x31, 0xc3]); // mov [rcx], rsi; ret
+        // argv: rdi = i, rsi = destination, rdx = cap -> rax = bytes copied.
+        let (l, top, done) = (self.rt_argv, self.label(), self.label());
+        self.bind(l);
+        self.mov_rcx(self.rt_vars + 16);
+        self.b(&[0x48, 0x8b, 0x09, 0x48, 0x8b, 0x01]); // mov rcx, [rcx]; mov rax, [rcx]
+        self.b(&[0x48, 0x39, 0xc7]); // cmp rdi, rax
+        self.jcc(3, trap);
+        self.b(&[0x4c, 0x8b, 0x44, 0xf9, 0x08, 0x31, 0xc0]); // mov r8, [rcx + rdi*8 + 8]; xor eax, eax
+        self.bind(top);
+        self.b(&[0x45, 0x0f, 0xb6, 0x0c, 0x00, 0x45, 0x85, 0xc9]); // movzx r9d, byte [r8 + rax]; test r9d, r9d
+        self.jcc(4, done);
+        self.b(&[0x48, 0x39, 0xd0]); // cmp rax, rdx
+        self.jcc(3, trap);
+        self.b(&[0x44, 0x88, 0x0c, 0x06, 0x48, 0x83, 0xc0, 0x01]); // mov [rsi + rax], r9b; add rax, 1
+        self.jmp(top);
+        self.bind(done);
+        self.b(&[0xc3]);
+    }
+
+    /// rax = a, rcx = b for a two-argument intrinsic.
+    fn args2(&mut self, n: &str, args: &[Ex]) -> Result<(), String> {
+        if args.len() != 2 {
+            return Err(format!("{n} takes 2 arguments"));
+        }
+        self.expr(&args[0])?;
+        self.b(&[0x50]);
+        self.expr(&args[1])?;
+        self.b(&[0x48, 0x89, 0xc1, 0x58]); // mov rcx, rax; pop rax
+        Ok(())
+    }
+
+    /// rax = the single argument of an intrinsic.
+    fn args1(&mut self, n: &str, args: &[Ex]) -> Result<(), String> {
+        if args.len() != 1 {
+            return Err(format!("{n} takes 1 argument"));
+        }
+        self.expr(&args[0])
+    }
+
+    /// A global [u8; N] named by a buffer argument: (address, N).
+    fn byte_buf(&self, n: &str, e: &Ex) -> Result<(u64, u64), String> {
+        let Ex::Name(buf) = e else { return Err(format!("{n}: buf must name a global [u8; N]")) };
+        let (addr, t) = self.globals.get(buf).cloned().ok_or(format!("unknown buffer {buf}"))?;
+        match t {
+            Ty::Arr(e, len) if *e == Ty::U8 => Ok((addr, len)),
+            _ => Err(format!("{buf} is not a byte array")),
+        }
     }
 
     fn func(&mut self, f: &Func) -> Result<(), String> {
@@ -359,7 +485,7 @@ impl Gen {
                 self.jcc(4, trap);
                 self.b(&[0x48, 0x83, 0xe8, 0x01]); // sub rax, 1
                 self.frame_store(fd);
-                self.loops.push(end);
+                self.loops.push((head, end));
                 self.block(body)?;
                 self.loops.pop();
                 self.jmp(head);
@@ -375,8 +501,13 @@ impl Gen {
                 self.jmp(ret);
             }
             St::Break => {
-                let end = *self.loops.last().ok_or("break outside a loop")?;
+                let (_, end) = *self.loops.last().ok_or("break outside a loop")?;
                 self.jmp(end);
+            }
+            St::Continue => {
+                // Back to the condition; the next iteration is charged fuel as usual.
+                let (head, _) = *self.loops.last().ok_or("continue outside a loop")?;
+                self.jmp(head);
             }
         }
         Ok(())
@@ -525,12 +656,7 @@ impl Gen {
                 if args.len() != 4 {
                     return Err(format!("{n} takes (fd, buf, off, len)"));
                 }
-                let Ex::Name(buf) = &args[1] else { return Err(format!("{n}: buf must name a global [u8; N]")) };
-                let (addr, t) = self.globals.get(buf).cloned().ok_or(format!("unknown buffer {buf}"))?;
-                let Ty::Arr(e, len) = t else { return Err(format!("{buf} is not a byte array")) };
-                if *e != Ty::U8 {
-                    return Err(format!("{buf} is not a byte array"));
-                }
+                let (addr, len) = self.byte_buf(n, &args[1])?;
                 for a in [&args[0], &args[2], &args[3]] {
                     self.expr(a)?;
                     self.b(&[0x50]);
@@ -545,6 +671,114 @@ impl Gen {
                 self.b(&[0x48, 0x01, 0xc6]); // add rsi, rax
                 self.mov_rax(if n == "read" { 0 } else { 1 });
                 self.b(&[0x0f, 0x05]);
+                return Ok(());
+            }
+            "wadd" | "wsub" | "wmul" | "sar" | "slt" => {
+                self.args2(n, args)?;
+                match n {
+                    "wadd" => self.b(&[0x48, 0x01, 0xc8]),
+                    "wsub" => self.b(&[0x48, 0x29, 0xc8]),
+                    "wmul" => self.b(&[0x48, 0x0f, 0xaf, 0xc1]), // imul rax, rcx
+                    "sar" => {
+                        self.b(&[0x48, 0x83, 0xf9, 0x3f]); // cmp rcx, 63
+                        self.jcc(7, trap);
+                        self.b(&[0x48, 0xd3, 0xf8]); // sar rax, cl
+                    }
+                    _ => self.b(&[0x48, 0x39, 0xc8, 0x0f, 0x9c, 0xc0, 0x0f, 0xb6, 0xc0]), // setl
+                }
+                return Ok(());
+            }
+            "neg" => {
+                self.args1(n, args)?;
+                self.b(&[0x48, 0xf7, 0xd8]);
+                return Ok(());
+            }
+            "arena_alloc" | "mmap" => {
+                self.args1(n, args)?;
+                self.b(&[0xe8]);
+                let l = if n == "mmap" { self.rt_mmap } else { self.rt_arena };
+                self.rel(l);
+                return Ok(());
+            }
+            "load64" | "load8" => {
+                self.args1(n, args)?;
+                self.b(if n == "load64" { &[0x48, 0x8b, 0x00] } else { &[0x0f, 0xb6, 0x00] });
+                return Ok(());
+            }
+            "store64" | "store8" => {
+                // store64/store8(addr, v): rax = v afterwards.
+                self.args2(n, args)?;
+                self.b(&[0x48, 0x91]); // xchg rax, rcx: rcx = addr, rax = v
+                if n == "store64" {
+                    self.b(&[0x48, 0x89, 0x01]);
+                } else {
+                    self.b(&[0x48, 0x3d, 0xff, 0, 0, 0]);
+                    self.jcc(7, trap);
+                    self.b(&[0x88, 0x01]);
+                }
+                return Ok(());
+            }
+            "mprotect" => {
+                // mprotect(addr, len, prot) -> 0; traps on a negative return.
+                if args.len() != 3 {
+                    return Err("mprotect takes (addr, len, prot)".into());
+                }
+                for a in args {
+                    self.expr(a)?;
+                    self.b(&[0x50]);
+                }
+                self.b(&[0x5a, 0x5e, 0x5f]); // pop rdx; pop rsi; pop rdi
+                self.b(&[0xb8, 10, 0, 0, 0, 0x0f, 0x05]); // mov eax, 10; syscall
+                self.b(&[0x48, 0x85, 0xc0]); // test rax, rax
+                self.jcc(8, trap); // js
+                return Ok(());
+            }
+            "call2" => {
+                // call2(f, a, b): a SysV call of code address f with rdi = a,
+                // rsi = b and rsp 16-aligned; rax = its result. The stack
+                // machine keeps nothing live in registers but rbp/rsp, which
+                // the callee preserves.
+                if args.len() != 3 {
+                    return Err("call2 takes (f, a, b)".into());
+                }
+                for a in args {
+                    self.expr(a)?;
+                    self.b(&[0x50]);
+                }
+                self.b(&[0x5e, 0x5f, 0x58]); // pop rsi; pop rdi; pop rax
+                self.b(&[0x48, 0x89, 0xe2, 0x48, 0x83, 0xe4, 0xf0]); // mov rdx, rsp; and rsp, -16
+                self.b(&[0x52, 0x52, 0xff, 0xd0, 0x5c]); // push rdx; push rdx; call rax; pop rsp
+                return Ok(());
+            }
+            "argc" => {
+                if !args.is_empty() {
+                    return Err("argc takes no arguments".into());
+                }
+                self.mov_rcx(self.rt_vars + 16);
+                self.b(&[0x48, 0x8b, 0x01, 0x48, 0x8b, 0x00]); // mov rax, [rcx]; mov rax, [rax]
+                return Ok(());
+            }
+            "argv" => {
+                // argv(i, buf, off, cap): copy argument i into buf[off..];
+                // off + cap <= N is checked, and an argument longer than cap traps.
+                if args.len() != 4 {
+                    return Err("argv takes (i, buf, off, cap)".into());
+                }
+                let (addr, len) = self.byte_buf(n, &args[1])?;
+                for a in [&args[0], &args[2], &args[3]] {
+                    self.expr(a)?;
+                    self.b(&[0x50]);
+                }
+                self.b(&[0x5a, 0x5e, 0x5f]); // pop rdx; pop rsi; pop rdi
+                self.b(&[0x48, 0x89, 0xf0, 0x48, 0x01, 0xd0]); // mov rax, rsi; add rax, rdx
+                self.jcc(2, trap);
+                self.mov_rcx(len);
+                self.b(&[0x48, 0x39, 0xc8]);
+                self.jcc(7, trap);
+                self.mov_rax(addr);
+                self.b(&[0x48, 0x01, 0xc6, 0xe8]); // add rsi, rax; call
+                let l = self.rt_argv;
+                self.rel(l);
                 return Ok(());
             }
             _ => {}
@@ -603,5 +837,26 @@ impl Gen {
         f.resize(data_off, 0);
         f.extend_from_slice(&self.data);
         f
+    }
+}
+
+const RUNTIME_INTRINSICS: [&str; 4] = ["arena_alloc", "mmap", "argc", "argv"];
+
+fn st_uses_runtime(s: &St) -> bool {
+    match s {
+        St::Let(_, e) | St::Expr(e) | St::Return(Some(e)) => ex_uses_runtime(e),
+        St::Assign(a, b) => ex_uses_runtime(a) || ex_uses_runtime(b),
+        St::If(c, t, e) => ex_uses_runtime(c) || t.iter().any(st_uses_runtime) || e.iter().any(st_uses_runtime),
+        St::While(c, f, b) => ex_uses_runtime(c) || ex_uses_runtime(f) || b.iter().any(st_uses_runtime),
+        St::Return(None) | St::Break | St::Continue => false,
+    }
+}
+
+fn ex_uses_runtime(e: &Ex) -> bool {
+    match e {
+        Ex::Num(_) | Ex::Name(_) => false,
+        Ex::Call(n, args) => RUNTIME_INTRINSICS.contains(&n.as_str()) || args.iter().any(ex_uses_runtime),
+        Ex::Index(a, b) | Ex::Bin(_, a, b) => ex_uses_runtime(a) || ex_uses_runtime(b),
+        Ex::Field(a, _) | Ex::Not(a) => ex_uses_runtime(a),
     }
 }
