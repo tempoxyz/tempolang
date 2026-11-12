@@ -1,4 +1,4 @@
-//! Rung 7 groundwork of docs/SELFHOST.md: src-tl/x86.tl, the x86-64
+//! src-tl/x86.tl, the x86-64
 //! encoder written in tl0, against tempolang::x86::Asm. Random instruction
 //! sequences are encoded both ways (the tl0 side through the script driver
 //! src-tl/drivers/x86_asm.tl) and the bytes must be identical, every form

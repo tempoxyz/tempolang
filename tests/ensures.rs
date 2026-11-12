@@ -1,4 +1,4 @@
-//! Two-state specs (docs/SPECS.md): ensures and modifies clauses close the
+//! Two-state specs (docs/ARCHITECTURE.md): ensures and modifies clauses close the
 //! checker's allowance blind spot. tip20_core.tl with specs is accepted, each
 //! documented blind-spot mutation is rejected with error[ensures], and a
 //! random run through the interpreter evaluates every clause on real pre- and

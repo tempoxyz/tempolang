@@ -1,4 +1,4 @@
-//! Rung 6 of docs/SELFHOST.md: src-tl/check.tl, the tl-ledger checker
+//! src-tl/check.tl, the tl-ledger checker
 //! written in tl0, against src/check.rs. Both print the canonical checker
 //! output for a program read on stdin:
 //!

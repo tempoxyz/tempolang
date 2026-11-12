@@ -5,7 +5,7 @@ edition = "2024"
 description = "tl-ledger: a ledger language whose compiler checks Tempo's invariants and emits x86-64 machine code"
 publish = false
 
-# Zero dependencies: std only. No Zig, no LLVM in what tlc emits.
+# Zero dependencies: std only. No LLVM in what tlc emits.
 [dependencies]
 
 [[bin]]

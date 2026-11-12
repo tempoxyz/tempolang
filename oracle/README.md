@@ -14,8 +14,6 @@ two implementations and compares them after every operation:
   `set_supply_cap`. Each call runs under a storage checkpoint that is reverted
   when it fails, as the precompile's EVM call frame would be.
 
-This replaces zempo (the Zig port) as ground truth for tl's TIP-20 program.
-
 It is its own cargo workspace, outside tlc: tlc stays std-only with zero
 dependencies, and only this crate pulls the reference (alloy, evm2, commonware
 and the rest). `Cargo.lock` started from tempo's own lockfile at that commit
@@ -61,7 +59,7 @@ in every respect. The other 14,066 all fall in one known class:
   overflows u256, the reference's `_mint` does `checked_add` first and fails
   with `Panic(0x11)`, while tl's `require amount <= supply_cap - total_supply`
   reverts `SupplyCapExceeded`. Both revert with no write; only the revert data
-  differ. tl has no Panic reason yet (README, Next 2).
+  differ. tl has no Panic reason yet.
 
 The probe (`ORACLE_PROBE=1`, adding the zero address and pathUSD to the pool)
 finds the **recipient-validation gap**: the reference refuses a transfer,

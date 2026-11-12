@@ -1,4 +1,4 @@
-//! Rung 5 of docs/SELFHOST.md: src-tl/parse.tl, the tl-ledger parser
+//! src-tl/parse.tl, the tl-ledger parser
 //! written in tl0, against src/parse.rs. Both print the canonical AST dump
 //! (tempolang::ast::Program::dump) or "error <kind> <line>"; the outputs must
 //! be equal on every example, tests/*.tl, every canary of tests/canaries.rs,

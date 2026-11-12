@@ -1,20 +1,20 @@
-// TIP-20 core ledger: the balance, supply and allowance rules of zempo's
-// src/tempo/precompiles/tip20.zig (T8+, rewards inert), as a tl-ledger program.
+// TIP-20 core ledger: the balance, supply and allowance rules of Tempo's
+// TIP-20 precompile (T8+, rewards inert), as a tl-ledger program.
 //
-// Mirrors, at zempo f79f9d4:
-//   transfer       -> transfer_internal (tip20.zig:286-296): SDEC sender
-//                     (InsufficientBalance), then SINC recipient. Sequential
+// The operations:
+//   transfer       -> debit the sender
+//                     (InsufficientBalance), then credit the recipient. Sequential
 //                     writes make from == to a no-op, which the checker
 //                     proves conserves supply in that alias case too.
-//   mint           -> mint_internal (tip20.zig:607-620): supply + amount must
+//   mint           -> supply + amount must
 //                     stay <= supply_cap (SupplyCapExceeded).
-//   burn           -> burn_internal (tip20.zig:679-684): SDEC sender, then
-//                     reduce_supply.
-//   approve        -> approve (tip20.zig:770-783): overwrite the allowance.
-//   transfer_from  -> consume_allowance (tip20.zig:420-431): an allowance of
+//   burn           -> debit the sender, then
+//                     reduce the supply.
+//   approve        -> overwrite the allowance.
+//   transfer_from  -> consume the allowance: an allowance of
 //                     max_u256 is infinite and is not decremented; then the
 //                     transfer.
-//   set_supply_cap -> set_supply_cap (tip20.zig:871-879): cap >= supply
+//   set_supply_cap -> cap >= supply
 //                     (InvalidSupplyCap) and cap <= max_u128.
 //
 // Recipient validation follows Tempo's Rust TIP-20 (crates/precompiles/src/

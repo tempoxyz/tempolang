@@ -1,4 +1,4 @@
-//! The self-hosting path (docs/SELFHOST.md): stage0 (tlc build0, in Rust)
+//! The self-hosting path (docs/ARCHITECTURE.md, Bootstrap): stage0 (tlc build0, in Rust)
 //! compiles tl0 programs to static x86-64 ELF executables. These tests build
 //! and run them: hello world, stdin, recursion, loops, arrays, structs, the
 //! traps tl0's checks compile to, and src-tl/lexer.tl (tlc's tl-ledger lexer
