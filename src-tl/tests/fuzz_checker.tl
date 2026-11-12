@@ -500,7 +500,7 @@ fn fc_search(op: u64) -> u64 {
         }
         it = it + 1;
         fc_random_state(fc_cm, fc_cm1, fc_ca);
-        if check_invariants() != NIL {
+        if it_check_invariants() != NIL {
             continue;
         }
         found = found + 1;
@@ -512,7 +512,7 @@ fn fc_search(op: u64) -> u64 {
             if r == STOP_OVERFLOW || r == STOP_UNDERFLOW {
                 return 1;
             }
-            let inv = check_invariants();
+            let inv = it_check_invariants();
             if inv != NIL {
                 fc_vinv = inv;
                 return 2;

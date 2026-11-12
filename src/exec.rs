@@ -10,7 +10,7 @@
 use std::arch::asm;
 use std::ptr;
 
-use crate::ast::{NO_KEY, Program, StateKind};
+use crate::ast::{KeyRef, Program, StateKind};
 use crate::interp::{Address, View};
 use crate::num::{I512, U256};
 use crate::x86::{self, Compiled, MAX_SLOTS, Slot};
@@ -144,6 +144,8 @@ pub struct PoolCells {
     pub pool: Vec<Address>,
     pub kinds: Vec<StateKind>,
     pub cells: Vec<U256>,
+    /// The program's constants, for constant keys.
+    pub consts: Vec<U256>,
 }
 
 impl PoolCells {
@@ -153,6 +155,7 @@ impl PoolCells {
             pool: pool.to_vec(),
             kinds: prog.states.iter().map(|s| s.kind).collect(),
             cells: vec![U256::ZERO; prog.states.len() * n * n],
+            consts: prog.consts.iter().map(|c| c.value).collect(),
         }
     }
 
@@ -175,13 +178,28 @@ impl PoolCells {
         self.cells[i] = v;
     }
 
+    /// The pool index of a key, before the call: a cell key reads its
+    /// pre-state value, which is the value it has throughout an accepted op.
+    /// Every key value (arguments, constants, cell contents) must be in the pool.
+    fn key_index(&self, k: KeyRef, args: &[U256]) -> usize {
+        match k {
+            KeyRef::None => 0,
+            KeyRef::Param(p) => self.index(&args[p as usize]),
+            KeyRef::Const(c) => self.index(&self.consts[c as usize]),
+            KeyRef::Cell { state, key } => {
+                let v = self.get(state, self.index(&args[key as usize]), 0);
+                self.index(&v)
+            }
+        }
+    }
+
     /// Where a slot of an operation called with args lives.
     pub fn cell_index(&self, slot: Slot, args: &[U256]) -> usize {
         match slot {
             Slot::Scalar(s) => self.offset(s as usize, 0, 0),
             Slot::Map(m) => {
-                let a = self.index(&args[m.k0 as usize]);
-                let b = if m.k1 == NO_KEY { 0 } else { self.index(&args[m.k1 as usize]) };
+                let a = self.key_index(m.k0, args);
+                let b = self.key_index(m.k1, args);
                 self.offset(m.state as usize, a, b)
             }
         }

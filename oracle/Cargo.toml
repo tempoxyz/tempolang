@@ -1,0 +1,23 @@
+[package]
+name = "tl-oracle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "tl-oracle"
+description = "Differential oracle: tl-ledger's interpreter on examples/tip20_core.tl against Tempo's Rust TIP-20 precompile"
+
+# Its own workspace: tlc stays std-only with zero dependencies; only this
+# crate pulls the reference.
+[workspace]
+
+[dependencies]
+tempolang = { path = ".." }
+# The reference: tempoxyz/tempo's TIP-20 precompile, pinned.
+tempo-precompiles = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false, features = ["test-utils"] }
+tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
+alloy-primitives = { version = "1.7.3", default-features = false }
+tempo-primitives = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
+
+[profile.release]
+debug = false
+

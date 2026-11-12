@@ -17,8 +17,17 @@
 //   set_supply_cap -> set_supply_cap (tip20.zig:871-879): cap >= supply
 //                     (InvalidSupplyCap) and cap <= max_u128.
 //
-// Left out in v0: roles, pause, TIP-403 policies, recipient validation
-// (zero or TIP-20 addresses), virtual addresses, memos, events, rewards.
+// Recipient validation follows Tempo's Rust TIP-20 (crates/precompiles/src/
+// tip20/mod.rs in tempoxyz/tempo at 123d4f71), the oracle's ground truth:
+// Recipient::validate refuses a zero or TIP-20-prefixed target with
+// InvalidRecipient before any allowance, balance or cap check, in transfer,
+// transfer_from and mint. The predicate is extern input (it is a fixed
+// function of the address, supplied by the caller as invalid_recipient[to]).
+// A mint whose total_supply + amount passes 2^256 fails as the reference's
+// checked_add does, with Panic(0x11) (UnderOverflow), ahead of the cap.
+//
+// Left out in v0: roles, pause, TIP-403 policies, virtual addresses, memos,
+// events, rewards.
 
 ledger tip20_core;
 
@@ -27,17 +36,23 @@ state allowance: map[address][address] u256;
 state total_supply: u256;
 state supply_cap: u256;
 
+// Recipient::validate: the target is zero or carries the TIP-20 prefix.
+extern invalid_recipient: map[address] bool;
+
 invariant cap_bound: supply_cap <= max_u128;
 invariant supply_bound: total_supply <= supply_cap;
 invariant conserve: sum(balance) == total_supply;
 
 op transfer(from: address, to: address, amount: u256) {
+    require !invalid_recipient[to] else InvalidRecipient;
     require amount <= balance[from] else InsufficientBalance;
     balance[from] -= amount;
     balance[to] += amount;
 }
 
 op mint(to: address, amount: u256) {
+    require !invalid_recipient[to] else InvalidRecipient;
+    require amount <= max_u256 - total_supply else UnderOverflow;
     require amount <= supply_cap - total_supply else SupplyCapExceeded;
     total_supply += amount;
     balance[to] += amount;
@@ -54,6 +69,7 @@ op approve(owner: address, spender: address, amount: u256) {
 }
 
 op transfer_from(spender: address, from: address, to: address, amount: u256) {
+    require !invalid_recipient[to] else InvalidRecipient;
     require amount <= allowance[from][spender] else InsufficientAllowance;
     require amount <= balance[from] else InsufficientBalance;
     if allowance[from][spender] != max_u256 {

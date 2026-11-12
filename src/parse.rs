@@ -1,24 +1,33 @@
 //! Lexer and parser for .tl files.
 //!
 //! program  := "ledger" ident ";" item*
-//! item     := "state" ident ":" type ";"
+//! item     := ("state" | "extern") ident ":" type ";"
+//!           | "const" ident ":" ("bytes32" | "u64" | "u256" | "address") "=" number ";"
+//!           | "guard" ident ":" cond "before" ident ("," ident)* ";"
 //!           | "invariant" ident ":" (sum "==" ident | ident "==" sum | cond) ";"
 //!           | "op" ident "(" [param ("," param)*] ")" clause* block
 //! clause   := "modifies" loc ("," loc)* ";"
 //!           | "ensures" cond ["when" cond] ";"   (spec terms may use old(expr))
 //! loc      := ident ["[" ident "]" ["[" ident "]"]]   (a bare map: any entry)
-//! type     := "u256" | "map" "[" "address" "]" ["[" "address" "]"] "u256"
-//! param    := ident ":" ("address" | "u256")
+//! type     := ["map" "[" keyty "]" ["[" keyty "]"]] ("u256" | "bool" | "bytes32")
+//!           | "address"                               (an address scalar)
+//! keyty    := "address" | "bytes32" | "u64"
+//! param    := ident ":" ("address" | "u256" | "u64" | "bytes32")
 //! block    := "{" stmt* "}"
 //! stmt     := "require" cond "else" ident ";"
 //!           | "let" ident "=" expr ";"
-//!           | lvalue ("=" | "+=" | "-=") expr ";"
+//!           | lvalue ("=" | "+=" | "-=") expr ";"      (a bool takes only "=" true/false,
+//!                                                       a bytes32 or address cell only "=" a
+//!                                                       param, const or scalar cell of its type)
 //!           | "if" cond block ["else" (block | if-stmt)]
 //! cond     := atom ("&&" atom)*
 //! atom     := expr cmp expr          (or two address parameters with == / !=)
+//!           | ["!"] boolref          (a bool state cell: x == 1, or x == 0 with "!")
 //! expr     := term (("+" | "-") term)*
-//! term     := number | "max_u256" | "max_u128" | "(" expr ")" | ident ["[" ident "]" ["[" ident "]"]]
+//! term     := number | "max_u256" | "max_u128" | "(" expr ")" | ident ["[" key "]" ["[" key "]"]]
 //!           | "old" "(" expr ")"                  (ensures clauses only)
+//! key      := ident | ident "[" ident "]"     (a param or const of the key type, or a
+//!                                              bytes32 cell such as role_admins[role])
 
 // A Diag is a cold, one-off error value: not worth boxing.
 #![allow(clippy::result_large_err)]
@@ -52,6 +61,7 @@ pub enum Tag {
     Ge,
     Gt,
     AndAnd,
+    Bang,
     Eof,
 }
 
@@ -81,6 +91,7 @@ impl Tag {
             Tag::Ge => "'>='",
             Tag::Gt => "'>'",
             Tag::AndAnd => "'&&'",
+            Tag::Bang => "'!'",
             Tag::Eof => "end of file",
         }
     }
@@ -95,9 +106,12 @@ pub struct Token {
 }
 
 /// Bounds of v0: they keep the checker's work small and bounded.
-pub const MAX_STATES: usize = 16;
+pub const MAX_STATES: usize = 32;
 pub const MAX_PARAMS: usize = 6;
 pub const MAX_LOCALS: usize = 8;
+pub const MAX_CONSTS: usize = 16;
+/// Constants and state cells one operation may use as map keys.
+pub const MAX_TERMS: usize = 8;
 
 /// tl's own words.
 const RESERVED: &[&str] = &[
@@ -120,6 +134,12 @@ const RESERVED: &[&str] = &[
     "modifies",
     "ensures",
     "old",
+    "bool",
+    "extern",
+    "guard",
+    "u64",
+    "bytes32",
+    "const",
 ];
 
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
@@ -192,6 +212,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                     b'-' => Tag::Minus,
                     b'<' => Tag::Lt,
                     b'>' => Tag::Gt,
+                    b'!' => Tag::Bang,
                     _ => {
                         let ch = src[i..].chars().next().unwrap();
                         return Err(Diag::new(Kind::Syntax, line, format!("unexpected character '{ch}'")));
@@ -209,11 +230,17 @@ struct Parser<'s> {
     toks: Vec<Token>,
     pos: usize,
     states: Vec<State>,
+    consts: Vec<Const>,
     invariants: Vec<Invariant>,
+    guards: Vec<Guard>,
+    /// Token position of each guard's condition, parsed again per operation.
+    guard_at: Vec<usize>,
     ops: Vec<Op>,
     exprs: Vec<Expr>,
     params: Vec<Param>,
     locals: Vec<String>,
+    /// The current operation's key terms (constants and cells).
+    terms: Vec<KeyRef>,
     in_op: bool,
     spec_exprs: Vec<SpecExpr>,
     /// Parsing an ensures clause: expressions go to spec_exprs.
@@ -270,10 +297,12 @@ impl<'s> Parser<'s> {
             return self.fail(Kind::Name, t.line, format!("'{name}' is reserved"));
         }
         if self.find_state(name).is_some()
+            || self.find_const(name).is_some()
             || self.find_param(name).is_some()
             || self.find_local(name).is_some()
             || self.ops.iter().any(|o| o.name == name)
             || self.invariants.iter().any(|i| i.name == name)
+            || self.guards.iter().any(|g| g.name == name)
         {
             return self.fail(Kind::Name, t.line, format!("'{name}' is already declared"));
         }
@@ -282,6 +311,10 @@ impl<'s> Parser<'s> {
 
     fn find_state(&self, name: &str) -> Option<u8> {
         self.states.iter().position(|s| s.name == name).map(|i| i as u8)
+    }
+
+    fn find_const(&self, name: &str) -> Option<u8> {
+        self.consts.iter().position(|c| c.name == name).map(|i| i as u8)
     }
 
     fn find_param(&self, name: &str) -> Option<u8> {
@@ -314,8 +347,12 @@ impl<'s> Parser<'s> {
         self.expect(Tag::Semicolon)?;
         while self.peek().tag != Tag::Eof {
             let t = self.peek();
-            if self.is_word(t, "state") {
+            if self.is_word(t, "state") || self.is_word(t, "extern") {
                 self.state()?;
+            } else if self.is_word(t, "const") {
+                self.constant()?;
+            } else if self.is_word(t, "guard") {
+                self.guard()?;
             } else if self.is_word(t, "invariant") {
                 self.invariant()?;
             } else if self.is_word(t, "op") {
@@ -324,14 +361,20 @@ impl<'s> Parser<'s> {
                 return self.fail(
                     Kind::Syntax,
                     t.line,
-                    format!("expected 'state', 'invariant' or 'op', found '{}'", self.text(t)),
+                    format!(
+                        "expected 'state', 'extern', 'const', 'guard', 'invariant' or 'op', found '{}'",
+                        self.text(t)
+                    ),
                 );
             }
         }
+        self.resolve_guards()?;
         Ok(Program {
             name,
             states: std::mem::take(&mut self.states),
+            consts: std::mem::take(&mut self.consts),
             invariants: std::mem::take(&mut self.invariants),
+            guards: std::mem::take(&mut self.guards),
             ops: std::mem::take(&mut self.ops),
             exprs: std::mem::take(&mut self.exprs),
             spec_exprs: std::mem::take(&mut self.spec_exprs),
@@ -339,29 +382,181 @@ impl<'s> Parser<'s> {
     }
 
     fn state(&mut self) -> R<()> {
-        let kw = self.expect_word("state")?;
+        let kw = self.peek();
+        let ext = self.is_word(kw, "extern");
+        self.pos += 1;
         let name = self.new_name()?;
         self.expect(Tag::Colon)?;
         let mut kind = StateKind::Scalar;
+        let mut keys = [Ty::U256; 2];
         if self.is_word(self.peek(), "map") {
             self.pos += 1;
-            self.expect(Tag::LBracket)?;
-            self.expect_word("address")?;
-            self.expect(Tag::RBracket)?;
+            keys[0] = self.key_type()?;
             kind = StateKind::Map1;
             if self.peek().tag == Tag::LBracket {
-                self.pos += 1;
-                self.expect_word("address")?;
-                self.expect(Tag::RBracket)?;
+                keys[1] = self.key_type()?;
                 kind = StateKind::Map2;
             }
         }
-        self.expect_word("u256")?;
+        let vt = self.peek();
+        let boolean = self.is_word(vt, "bool");
+        let bytes32 = self.is_word(vt, "bytes32");
+        let addr = self.is_word(vt, "address");
+        if addr && kind != StateKind::Scalar {
+            return self.fail(Kind::Type, vt.line, format!("'{name}': an address state is a scalar"));
+        }
+        if boolean || bytes32 || addr {
+            self.pos += 1;
+        } else {
+            self.expect_word("u256")?;
+        }
         self.expect(Tag::Semicolon)?;
+        if bytes32 && (kind == StateKind::Map2 || (kind == StateKind::Map1 && keys[0] == Ty::Address)) {
+            // v0 reads a bytes32 cell only as a key, keyed by one bytes32 or
+            // u64 parameter; an address-keyed one would need address cells.
+            return self.fail(
+                Kind::Type,
+                vt.line,
+                format!("'{name}': a bytes32 state is a scalar or a map[bytes32|u64] bytes32"),
+            );
+        }
         if self.states.len() >= MAX_STATES {
             return self.fail(Kind::Limit, kw.line, format!("more than {MAX_STATES} state variables"));
         }
-        self.states.push(State { name, kind, line: kw.line });
+        self.states.push(State { name, kind, line: kw.line, boolean, ext, keys, bytes32, addr });
+        Ok(())
+    }
+
+    /// "[" keyty "]"
+    fn key_type(&mut self) -> R<Ty> {
+        self.expect(Tag::LBracket)?;
+        let t = self.expect(Tag::Ident)?;
+        let ty = match self.text(t) {
+            "address" => Ty::Address,
+            "bytes32" => Ty::Bytes32,
+            "u64" => Ty::U64,
+            other => {
+                return self.fail(
+                    Kind::Syntax,
+                    t.line,
+                    format!("expected a key type ('address', 'bytes32' or 'u64'), found '{other}'"),
+                );
+            }
+        };
+        self.expect(Tag::RBracket)?;
+        Ok(ty)
+    }
+
+    /// const NAME: ty = number;
+    fn constant(&mut self) -> R<()> {
+        let kw = self.expect_word("const")?;
+        let name = self.new_name()?;
+        self.expect(Tag::Colon)?;
+        let tt = self.expect(Tag::Ident)?;
+        let ty = match self.text(tt) {
+            "bytes32" => Ty::Bytes32,
+            "u64" => Ty::U64,
+            "u256" => Ty::U256,
+            "address" => Ty::Address,
+            other => {
+                return self.fail(
+                    Kind::Syntax,
+                    tt.line,
+                    format!("expected 'bytes32', 'u64', 'u256' or 'address', found '{other}'"),
+                );
+            }
+        };
+        self.expect(Tag::Assign)?;
+        let vt = self.expect(Tag::Number)?;
+        let Some(value) = U256::parse(self.text(vt)) else {
+            return self.fail(Kind::Syntax, vt.line, format!("bad u256 literal '{}'", self.text(vt)));
+        };
+        if ty == Ty::U64 && value > U256::from_u64(u64::MAX) {
+            return self.fail(Kind::Type, vt.line, format!("const '{name}': {} does not fit in u64", self.text(vt)));
+        }
+        if ty == Ty::Address && value > U256::MAX_ADDRESS {
+            return self.fail(Kind::Type, vt.line, format!("const '{name}': {} is not an address", self.text(vt)));
+        }
+        self.expect(Tag::Semicolon)?;
+        if self.consts.len() >= MAX_CONSTS {
+            return self.fail(Kind::Limit, kw.line, format!("more than {MAX_CONSTS} constants"));
+        }
+        self.consts.push(Const { name, ty, value, line: kw.line });
+        Ok(())
+    }
+
+    /// guard name: cond before s1, s2;  The condition is skipped here and
+    /// parsed once per operation that writes a guarded state. 'before' is not
+    /// reserved (programs use it as a name), so a guard's condition ends at
+    /// its first 'before' and cannot name anything called before.
+    fn guard(&mut self) -> R<()> {
+        let kw = self.expect_word("guard")?;
+        let name = self.new_name()?;
+        self.expect(Tag::Colon)?;
+        let at = self.pos;
+        let start = self.peek().start;
+        while !self.is_word(self.peek(), "before") {
+            let t = self.peek();
+            if t.tag == Tag::Eof || t.tag == Tag::Semicolon {
+                return self.fail(Kind::Syntax, t.line, format!("guard '{name}': expected 'before'"));
+            }
+            self.pos += 1;
+        }
+        let text = self.src[start..self.peek().start].trim_end().to_string();
+        self.pos += 1;
+        let mut states = Vec::new();
+        loop {
+            let t = self.expect(Tag::Ident)?;
+            let n = self.text(t);
+            let Some(st) = self.find_state(n) else {
+                return self.fail(Kind::Name, t.line, format!("guard '{name}': unknown state '{n}'"));
+            };
+            if self.states[st as usize].ext {
+                return self.fail(Kind::Type, t.line, format!("guard '{name}': extern '{n}' is never written"));
+            }
+            states.push(st);
+            if self.peek().tag != Tag::Comma {
+                break;
+            }
+            self.pos += 1;
+        }
+        self.expect(Tag::Semicolon)?;
+        self.guards.push(Guard { name, line: kw.line, text, states });
+        self.guard_at.push(at);
+        Ok(())
+    }
+
+    /// Give each operation an instance of every guard whose states it writes,
+    /// with the guard's condition read against the operation's parameters.
+    fn resolve_guards(&mut self) -> R<()> {
+        let end = self.pos;
+        for oi in 0..self.ops.len() {
+            let mut written = Vec::new();
+            writes(&self.ops[oi].body, &mut written);
+            for gi in 0..self.guards.len() {
+                if !self.guards[gi].states.iter().any(|s| written.contains(s)) {
+                    continue;
+                }
+                self.params = self.ops[oi].params.clone();
+                self.locals = Vec::new();
+                self.terms = std::mem::take(&mut self.ops[oi].terms);
+                self.in_op = true;
+                self.pos = self.guard_at[gi];
+                let cond = self.cond().map_err(|mut d| {
+                    d.message = format!(
+                        "guard '{}' in op '{}' (which writes a guarded state): {}",
+                        self.guards[gi].name, self.ops[oi].name, d.message
+                    );
+                    d
+                });
+                self.in_op = false;
+                self.ops[oi].terms = std::mem::take(&mut self.terms);
+                let cond = cond?;
+                self.ops[oi].guards.push(OpGuard { guard: gi as u8, cond });
+            }
+        }
+        self.params = Vec::new();
+        self.pos = end;
         Ok(())
     }
 
@@ -412,6 +607,9 @@ impl<'s> Parser<'s> {
         if self.states[idx as usize].kind == StateKind::Scalar {
             return self.fail(Kind::Type, t.line, format!("sum() needs a map, '{n}' is a scalar"));
         }
+        if self.states[idx as usize].boolean {
+            return self.fail(Kind::Type, t.line, format!("sum() needs a u256 map, '{n}' is bool"));
+        }
         Ok(idx)
     }
 
@@ -421,8 +619,8 @@ impl<'s> Parser<'s> {
         let Some(idx) = self.find_state(n) else {
             return self.fail(Kind::Name, t.line, format!("unknown state '{n}'"));
         };
-        if self.states[idx as usize].kind != StateKind::Scalar {
-            return self.fail(Kind::Type, t.line, format!("'{n}' is not a scalar"));
+        if self.states[idx as usize].kind != StateKind::Scalar || self.states[idx as usize].boolean {
+            return self.fail(Kind::Type, t.line, format!("'{n}' is not a u256 scalar"));
         }
         Ok(idx)
     }
@@ -432,6 +630,7 @@ impl<'s> Parser<'s> {
         let name = self.new_name()?;
         self.params = Vec::new();
         self.locals = Vec::new();
+        self.terms = Vec::new();
         self.in_op = true;
         let r = self.op_rest(name, kw.line);
         self.in_op = false;
@@ -447,16 +646,18 @@ impl<'s> Parser<'s> {
             let pname = self.new_name()?;
             self.expect(Tag::Colon)?;
             let tt = self.peek();
-            let ty = if self.is_word(tt, "address") {
-                Ty::Address
-            } else if self.is_word(tt, "u256") {
-                Ty::U256
-            } else {
-                return self.fail(
-                    Kind::Syntax,
-                    tt.line,
-                    format!("expected 'address' or 'u256', found '{}'", self.text(tt)),
-                );
+            let ty = match self.text(tt) {
+                "address" => Ty::Address,
+                "u256" => Ty::U256,
+                "u64" => Ty::U64,
+                "bytes32" => Ty::Bytes32,
+                other => {
+                    return self.fail(
+                        Kind::Syntax,
+                        tt.line,
+                        format!("expected 'address', 'u256', 'u64' or 'bytes32', found '{other}'"),
+                    );
+                }
             };
             self.pos += 1;
             if self.params.len() >= MAX_PARAMS {
@@ -487,7 +688,7 @@ impl<'s> Parser<'s> {
                         let m = self.map_keys(st)?;
                         Loc { state: st, k0: m.k0, k1: m.k1 }
                     } else {
-                        Loc { state: st, k0: NO_KEY, k1: NO_KEY }
+                        Loc { state: st, k0: KeyRef::None, k1: KeyRef::None }
                     };
                     locs.push(loc);
                     if self.peek().tag != Tag::Comma {
@@ -517,6 +718,8 @@ impl<'s> Parser<'s> {
             modifies,
             ensures,
             modifies_line,
+            guards: Vec::new(),
+            terms: std::mem::take(&mut self.terms),
         });
         Ok(())
     }
@@ -604,6 +807,9 @@ impl<'s> Parser<'s> {
             }
             return self.fail(Kind::Name, tt.line, format!("unknown state '{tname}'"));
         };
+        if self.states[st as usize].ext {
+            return self.fail(Kind::Type, tt.line, format!("cannot assign to extern '{tname}': it is read-only"));
+        }
         let target = match self.states[st as usize].kind {
             StateKind::Scalar => LValue::Scalar(st),
             _ => LValue::Map(self.map_keys(st)?),
@@ -616,7 +822,19 @@ impl<'s> Parser<'s> {
             _ => return self.fail(Kind::Syntax, ot.line, format!("expected =, += or -=, found '{}'", self.text(ot))),
         };
         self.pos += 1;
-        let e = self.expr()?;
+        let e = if self.states[st as usize].boolean {
+            let vt = self.peek();
+            if op != AssignOp::Set || !(self.is_word(vt, "true") || self.is_word(vt, "false")) {
+                return self.fail(Kind::Type, vt.line, format!("bool '{tname}' takes only '= true' or '= false'"));
+            }
+            self.pos += 1;
+            let v = if self.is_word(vt, "true") { U256::ONE } else { U256::ZERO };
+            self.add_expr(Expr::Lit(v))
+        } else if let Some(ty) = self.states[st as usize].opaque() {
+            self.opaque_value(tname, ty, op)?
+        } else {
+            self.expr()?
+        };
         let semi = self.expect(Tag::Semicolon)?;
         Ok(Stmt {
             line: first.line,
@@ -625,25 +843,112 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// The right side of x = ... for an opaque (bytes32 or address) x: a
+    /// parameter, constant or scalar cell of the same type, copied whole.
+    fn opaque_value(&mut self, tname: &str, ty: Ty, op: AssignOp) -> R<ExprId> {
+        let vt = self.peek();
+        let fail = |p: &Self| {
+            p.fail(
+                Kind::Type,
+                vt.line,
+                format!("{} '{tname}' takes only '=' a {} parameter, constant or scalar", ty.name(), ty.name()),
+            )
+        };
+        if op != AssignOp::Set || vt.tag != Tag::Ident {
+            return fail(self);
+        }
+        let n = self.text(vt);
+        if let Some(p) = self.find_param(n) {
+            if self.params[p as usize].ty != ty {
+                return fail(self);
+            }
+            self.pos += 1;
+            return Ok(self.add_expr(Expr::Param(p)));
+        }
+        if let Some(c) = self.find_const(n) {
+            if self.consts[c as usize].ty != ty {
+                return fail(self);
+            }
+            self.pos += 1;
+            let v = self.consts[c as usize].value;
+            return Ok(self.add_expr(Expr::Lit(v)));
+        }
+        if self.find_local(n).is_none()
+            && let Some(st) = self.find_state(n)
+        {
+            let s = &self.states[st as usize];
+            if s.kind != StateKind::Scalar || s.opaque() != Some(ty) {
+                return fail(self);
+            }
+            self.pos += 1;
+            return Ok(self.add_expr(Expr::Scalar(st)));
+        }
+        fail(self)
+    }
+
     fn map_keys(&mut self, st: u8) -> R<MapRef> {
-        let kind = self.states[st as usize].kind;
-        let k0 = self.key()?;
-        let k1 = if kind == StateKind::Map2 { self.key()? } else { NO_KEY };
+        let s = &self.states[st as usize];
+        let (kind, keys) = (s.kind, s.keys);
+        let k0 = self.key(keys[0])?;
+        let k1 = if kind == StateKind::Map2 { self.key(keys[1])? } else { KeyRef::None };
         Ok(MapRef { state: st, k0, k1 })
     }
 
-    fn key(&mut self) -> R<u8> {
+    /// "[" key "]" for a key of type ty.
+    fn key(&mut self, ty: Ty) -> R<KeyRef> {
         self.expect(Tag::LBracket)?;
         let t = self.expect(Tag::Ident)?;
-        self.expect(Tag::RBracket)?;
         let n = self.text(t);
-        let Some(idx) = self.find_param(n) else {
-            return self.fail(Kind::Name, t.line, format!("map key '{n}' must be an address parameter"));
+        let k = if self.peek().tag == Tag::LBracket {
+            // A state cell read as a key: state[param].
+            let Some(st) = self.find_state(n) else {
+                return self.fail(Kind::Name, t.line, format!("unknown state '{n}' in a map key"));
+            };
+            let s = &self.states[st as usize];
+            if !s.bytes32 || s.kind != StateKind::Map1 || ty != Ty::Bytes32 {
+                return self.fail(
+                    Kind::Type,
+                    t.line,
+                    format!("map key '{n}[..]' must be a cell of a map[..] bytes32, keying a bytes32"),
+                );
+            }
+            let inner = s.keys[0];
+            self.expect(Tag::LBracket)?;
+            let pt = self.expect(Tag::Ident)?;
+            self.expect(Tag::RBracket)?;
+            let pn = self.text(pt);
+            let Some(p) = self.find_param(pn) else {
+                return self.fail(Kind::Name, pt.line, format!("key '{pn}' of '{n}' must be a parameter"));
+            };
+            if self.params[p as usize].ty != inner {
+                return self.fail(Kind::Type, pt.line, format!("key '{pn}' of '{n}' must be a {}", inner.name()));
+            }
+            KeyRef::Cell { state: st, key: p }
+        } else if let Some(p) = self.find_param(n) {
+            if self.params[p as usize].ty != ty {
+                return self.fail(Kind::Type, t.line, format!("map key '{n}' must be a {}", ty.name()));
+            }
+            KeyRef::Param(p)
+        } else if let Some(c) = self.find_const(n) {
+            if self.consts[c as usize].ty != ty {
+                return self.fail(Kind::Type, t.line, format!("map key '{n}' must be a {}", ty.name()));
+            }
+            KeyRef::Const(c)
+        } else {
+            return self.fail(
+                Kind::Name,
+                t.line,
+                format!("map key '{n}' must be a {} parameter, constant or bytes32 cell", ty.name()),
+            );
         };
-        if self.params[idx as usize].ty != Ty::Address {
-            return self.fail(Kind::Type, t.line, format!("map key '{n}' must be an address"));
+        self.expect(Tag::RBracket)?;
+        if !matches!(k, KeyRef::Param(_)) && !self.terms.contains(&k) {
+            if self.terms.len() >= MAX_TERMS {
+                return self.fail(Kind::Limit, t.line, format!("more than {MAX_TERMS} constant or cell keys in an op"));
+            }
+            self.terms.push(k);
         }
-        Ok(idx)
+        Ok(k)
     }
 
     fn cond(&mut self) -> R<Cond> {
@@ -682,6 +987,26 @@ impl<'s> Parser<'s> {
             self.pos += 3;
             return Ok(Atom::Addr { eq: ot.tag == Tag::Eq, a, b });
         }
+        // A bool cell, read as cell == 1 (or == 0 under '!').
+        let neg = self.peek().tag == Tag::Bang;
+        let bt = if neg { self.peek_at(1) } else { self.peek() };
+        if let Some(st) = self.bool_state(bt) {
+            self.pos += if neg { 2 } else { 1 };
+            let cell = if self.states[st as usize].kind == StateKind::Scalar {
+                Expr::Scalar(st)
+            } else {
+                if !self.in_op {
+                    return self.fail(Kind::Type, bt.line, "a bool map outside an operation".into());
+                }
+                Expr::Map(self.map_keys(st)?)
+            };
+            let l = self.add_expr(cell);
+            let r = self.add_expr(Expr::Lit(if neg { U256::ZERO } else { U256::ONE }));
+            return Ok(Atom::Cmp { op: CmpOp::Eq, l, r });
+        }
+        if neg {
+            return self.fail(Kind::Type, bt.line, format!("'!' needs a bool state, found '{}'", self.text(bt)));
+        }
         let l = self.expr()?;
         let ot = self.peek();
         let op = match ot.tag {
@@ -696,6 +1021,18 @@ impl<'s> Parser<'s> {
         self.pos += 1;
         let r = self.expr()?;
         Ok(Atom::Cmp { op, l, r })
+    }
+
+    fn bool_state(&self, t: Token) -> Option<u8> {
+        if t.tag != Tag::Ident
+            || self.find_param(self.text(t)).is_some()
+            || self.find_local(self.text(t)).is_some()
+            || self.find_const(self.text(t)).is_some()
+        {
+            return None;
+        }
+        let st = self.find_state(self.text(t))?;
+        if self.states[st as usize].boolean { Some(st) } else { None }
     }
 
     fn expr(&mut self) -> R<ExprId> {
@@ -749,12 +1086,27 @@ impl<'s> Parser<'s> {
                     return Ok(self.add_expr(Expr::Local(i)));
                 }
                 if let Some(i) = self.find_param(name) {
-                    if self.params[i as usize].ty != Ty::U256 {
-                        return self.fail(Kind::Type, t.line, format!("address '{name}' used as a number"));
+                    let ty = self.params[i as usize].ty;
+                    if ty != Ty::U256 && ty != Ty::U64 {
+                        return self.fail(Kind::Type, t.line, format!("{} '{name}' used as a number", ty.name()));
                     }
                     return Ok(self.add_expr(Expr::Param(i)));
                 }
+                if let Some(c) = self.find_const(name) {
+                    let c = &self.consts[c as usize];
+                    if c.ty == Ty::Bytes32 || c.ty == Ty::Address {
+                        return self.fail(Kind::Type, t.line, format!("{} '{name}' used as a number", c.ty.name()));
+                    }
+                    let v = c.value;
+                    return Ok(self.add_expr(Expr::Lit(v)));
+                }
                 if let Some(st) = self.find_state(name) {
+                    if self.states[st as usize].boolean {
+                        return self.fail(Kind::Type, t.line, format!("bool '{name}' used as a number"));
+                    }
+                    if let Some(ty) = self.states[st as usize].opaque() {
+                        return self.fail(Kind::Type, t.line, format!("{} '{name}' used as a number", ty.name()));
+                    }
                     if self.states[st as usize].kind == StateKind::Scalar {
                         return Ok(self.add_expr(Expr::Scalar(st)));
                     }
@@ -778,15 +1130,41 @@ pub fn parse(src: &str) -> Result<Program, Diag> {
         toks,
         pos: 0,
         states: Vec::new(),
+        consts: Vec::new(),
         invariants: Vec::new(),
+        guards: Vec::new(),
+        guard_at: Vec::new(),
         ops: Vec::new(),
         exprs: Vec::new(),
         params: Vec::new(),
         locals: Vec::new(),
+        terms: Vec::new(),
         in_op: false,
         spec_exprs: Vec::new(),
         in_spec: false,
         old_depth: 0,
     };
     p.program()
+}
+
+/// Every state an operation's body may write, in order of first write.
+fn writes(body: &[Stmt], out: &mut Vec<u8>) {
+    for s in body {
+        match &s.kind {
+            StmtKind::Assign { target, .. } => {
+                let st = match target {
+                    LValue::Scalar(st) => *st,
+                    LValue::Map(m) => m.state,
+                };
+                if !out.contains(&st) {
+                    out.push(st);
+                }
+            }
+            StmtKind::If { then, else_, .. } => {
+                writes(then, out);
+                writes(else_, out);
+            }
+            _ => {}
+        }
+    }
 }

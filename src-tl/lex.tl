@@ -1,5 +1,5 @@
 // The tl-ledger lexer in tl0 (needs rt.tl): lex() fills the token table
-// with src/parse.rs's Tag numbers (Ident 0 .. Eof 23), the byte span and the
+// with src/parse.rs's Tag numbers (Ident 0 .. Bang 23, Eof 24), the byte span and the
 // line of each token. On a byte tl-ledger does not know it returns 1 with
 // the line in lex_line, as tempolang::parse::lex returns a syntax error.
 
@@ -28,7 +28,8 @@ const T_LT = 19;
 const T_GE = 20;
 const T_GT = 21;
 const T_ANDAND = 22;
-const T_EOF = 23;
+const T_BANG = 23;
+const T_EOF = 24;
 
 var tk_tag: [u64; MAX_TOKS];
 var tk_s: [u64; MAX_TOKS];
@@ -81,6 +82,7 @@ fn single(c: u64) -> u64 {
     if c == '-' { return T_MINUS; }
     if c == '<' { return T_LT; }
     if c == '>' { return T_GT; }
+    if c == '!' { return T_BANG; }
     return 99;
 }
 

@@ -86,13 +86,7 @@ fn slot_name(prog: &tempolang::ast::Program, op: usize, s: x86::Slot) -> String 
     let op = &prog.ops[op];
     match s {
         x86::Slot::Scalar(st) => prog.states[st as usize].name.clone(),
-        x86::Slot::Map(m) => {
-            let mut out = format!("{}[{}]", prog.states[m.state as usize].name, op.params[m.k0 as usize].name);
-            if m.k1 != tempolang::ast::NO_KEY {
-                out += &format!("[{}]", op.params[m.k1 as usize].name);
-            }
-            out
-        }
+        x86::Slot::Map(m) => prog.map_text(op, m),
     }
 }
 

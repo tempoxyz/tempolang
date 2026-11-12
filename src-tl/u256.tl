@@ -3,8 +3,10 @@
 // slot numbers. tl0's + and * trap on u64 overflow, so limb arithmetic works
 // on 32-bit halves. Tested against tempolang::num by tests/selfhost_parse.rs.
 
-const U_POOL = 65600;
-const U_LIMBS = 262400;
+// Slots 65600..65615 hold parse.tl's constants (CN_SLOT); 65616..65663 the
+// DST's (dst/store.tl's SL_*).
+const U_POOL = 65664;
+const U_LIMBS = 262656;
 const M32 = 4294967295;
 const U64_MAX = 18446744073709551615;
 

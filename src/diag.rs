@@ -13,6 +13,9 @@ pub enum Kind {
     Overflow,
     /// An operation may break a linear invariant over scalars.
     Invariant,
+    /// A write to a guarded state on a path that does not establish the
+    /// guard's condition (an authorization path is missing).
+    Guard,
     /// An operation may break a sum(map) == scalar invariant.
     Conservation,
     /// A require after a state write: reverts must not leave partial writes.
@@ -36,6 +39,7 @@ impl Kind {
             Kind::Underflow => "underflow",
             Kind::Overflow => "overflow",
             Kind::Invariant => "invariant",
+            Kind::Guard => "guard",
             Kind::Conservation => "conservation",
             Kind::RequireAfterEffect => "require_after_effect",
             Kind::Genesis => "genesis",

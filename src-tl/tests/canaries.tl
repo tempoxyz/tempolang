@@ -6,7 +6,7 @@
 // lines, then "stats ...", or "error <kind> <line>") the parent parses.
 // The pass rules are tests/canaries.rs's and tests/canaries_more.rs's:
 //
-// - the base is accepted with stats 6 12 17 68;
+// - the base is accepted with stats 6 12 17 69;
 // - each find matches the base exactly once;
 // - CANARIES: exactly one diagnostic, with kind, op and invariant equal and
 //   the alias case containing the expected substring;
@@ -347,7 +347,7 @@ var cn_l_ops: [u8; 32] = " ops, ";
 var cn_l_cases: [u8; 32] = " alias cases, ";
 var cn_l_paths: [u8; 32] = " paths, ";
 var cn_l_obl: [u8; 32] = " proof obligations";
-var cn_l_stats: [u8; 32] = "6 12 17 68";
+var cn_l_stats: [u8; 32] = "6 12 17 69";
 var cn_l_usage: [u8; 64] = "usage: canaries examples/tip20_core.tl\n";
 
 fn cn_count(label: u64, caught: u64, total: u64, tail: u64) -> u64 {

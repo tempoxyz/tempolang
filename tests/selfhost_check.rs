@@ -8,6 +8,7 @@
 //!
 //! The programs: examples/*.tl, tests/*.tl, every mutation canary of
 //! tests/canaries.rs and tests/canaries_more.rs (and the blind spots), and
+//! every examples/tip20.tl canary (tests/common/canaries.rs TIP20_*), and
 //! fuzz programs from tests/fuzz_checker.rs's generator (SELFHOST_CHECK_FUZZ
 //! programs, 400 by default, from a fixed seed).
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
@@ -124,6 +125,17 @@ fn programs() -> Vec<(String, String)> {
     for &(name, find, replace) in canaries::BLIND_SPOTS {
         mutate(format!("blind spot: {name}"), find, replace);
     }
+    let tip20 = std::fs::read_to_string(root().join("examples/tip20.tl")).unwrap();
+    let mut mutate20 = |label: String, find: &str, replace: &str| {
+        assert_eq!(tip20.matches(find).count(), 1, "{label} must match once");
+        out.push((label, tip20.replacen(find, replace, 1)));
+    };
+    for c in canaries::TIP20_CANARIES {
+        mutate20(format!("tip20 canary: {}", c.name), c.find, c.replace);
+    }
+    for &(name, find, replace, _) in canaries::TIP20_PARSE_CANARIES {
+        mutate20(format!("tip20 parse canary: {name}"), find, replace);
+    }
     let n = std::env::var("SELFHOST_CHECK_FUZZ").ok().map_or(400, |v| v.trim().parse().expect("SELFHOST_CHECK_FUZZ"));
     let seed = 0x5e1f_c4ec_u64;
     let mut r = fuzzgen::Rng(seed);
@@ -191,10 +203,10 @@ fn rust_side_canonical_output() {
     assert_eq!(rust_check("ledger x; state t: u256; invariant i: t != 0;"), (1, "error syntax 1\n".to_string()));
     // tip20_core is accepted with the counts tests/canaries.rs pins.
     let tip20 = std::fs::read_to_string(root().join("examples/tip20_core.tl")).unwrap();
-    assert_eq!(rust_check(&tip20), (0, "stats 6 12 17 68\n".to_string()));
+    assert_eq!(rust_check(&tip20), (0, "stats 6 12 17 69\n".to_string()));
     // A canary: one diagnostic with op, invariant and alias case.
     let c = &canaries::CANARIES[2];
     let (code, out) = rust_check(&tip20.replacen(c.find, c.replace, 1));
     assert_eq!(code, 0);
-    assert!(out.starts_with("diag conservation 34 transfer|conserve|from == to|\nstats 6 "), "{out}");
+    assert!(out.starts_with("diag conservation 46 transfer|conserve|from == to|\nstats 6 "), "{out}");
 }

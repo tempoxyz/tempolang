@@ -13,5 +13,6 @@ drivers/interp.tl
 dst/rng.tl
 dst/store.tl
 dst/native.tl
+dst/modes.tl
 dst/main.tl
 tlc.tl

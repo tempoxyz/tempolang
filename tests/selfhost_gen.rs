@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use tempolang::ast::{NO_KEY, Program};
+use tempolang::ast::Program;
 use tempolang::x86::{self, Slot};
 
 fn root() -> PathBuf {
@@ -152,13 +152,7 @@ fn slot_name(prog: &Program, op: usize, s: Slot) -> String {
     let op = &prog.ops[op];
     match s {
         Slot::Scalar(st) => prog.states[st as usize].name.clone(),
-        Slot::Map(m) => {
-            let mut out = format!("{}[{}]", prog.states[m.state as usize].name, op.params[m.k0 as usize].name);
-            if m.k1 != NO_KEY {
-                out += &format!("[{}]", op.params[m.k1 as usize].name);
-            }
-            out
-        }
+        Slot::Map(m) => prog.map_text(op, m),
     }
 }
 
@@ -299,7 +293,7 @@ fn tl0_gen_matches_tlc_gen() {
 #[test]
 fn tl0_gen_runs_its_examples_like_tlc_gen() {
     // The examples alone, through the binary: the quick smoke test of rung 7.
-    for f in ["examples/tip20_core.tl", "tests/cover.tl"] {
+    for f in ["examples/tip20_core.tl", "examples/tip20.tl", "tests/cover.tl"] {
         let src = std::fs::read_to_string(root().join(f)).unwrap();
         let got = run(src.as_bytes());
         assert_eq!(got.0, 0, "{f}");

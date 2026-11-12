@@ -64,30 +64,6 @@ fn gd_num4(v: u64) -> u64 {
     return 0;
 }
 
-fn gd_param(op_i: u64, k: u64) -> u64 {
-    put_src(pa_s[op_p0[op_i] + k], pa_e[op_p0[op_i] + k]);
-    return 0;
-}
-
-fn gd_slot(op_i: u64, sl: u64) -> u64 {
-    if sl < G_MAP {
-        put_src(st_s[sl], st_e[sl]);
-        return 0;
-    }
-    let v = sl - G_MAP;
-    let st = v >> 16;
-    put_src(st_s[st], st_e[st]);
-    put('[');
-    gd_param(op_i, (v >> 8) & 255);
-    put(']');
-    if (v & 255) != NO_KEY {
-        put('[');
-        gd_param(op_i, v & 255);
-        put(']');
-    }
-    return 0;
-}
-
 fn main() -> u64 {
     init_words();
     read_all();
@@ -137,7 +113,7 @@ fn main() -> u64 {
             if k != 0 {
                 gd_puts(161, 2);
             }
-            gd_slot(o, g_all_slot[g_op_s0[o] + k]);
+            g_put_slot(o, g_all_slot[g_op_s0[o] + k]);
             k = k + 1;
         }
         gd_puts(163, 2);

@@ -8,6 +8,12 @@ use crate::num::U256;
 pub enum Ty {
     Address,
     U256,
+    /// A u256 known to be at most 2^64 - 1 (an ABI uint64, such as a TIP-403
+    /// policy id): a number, and a map key.
+    U64,
+    /// An opaque 32-byte word (a role id): only a map key, a map value, or
+    /// copied whole; never arithmetic.
+    Bytes32,
 }
 
 impl Ty {
@@ -15,16 +21,23 @@ impl Ty {
         match self {
             Ty::Address => "address",
             Ty::U256 => "u256",
+            Ty::U64 => "u64",
+            Ty::Bytes32 => "bytes32",
         }
+    }
+
+    /// Whether values of this type may key a map.
+    pub fn is_key(self) -> bool {
+        !matches!(self, Ty::U256)
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StateKind {
     Scalar,
-    /// map[address] u256
+    /// map[k0] v
     Map1,
-    /// map[address][address] u256
+    /// map[k0][k1] v
     Map2,
 }
 
@@ -43,6 +56,45 @@ pub struct State {
     pub name: String,
     pub kind: StateKind,
     pub line: u32,
+    /// A bool cell: always 0 (false) or 1 (true). The parser only lets
+    /// `true` and `false` be assigned and bools never enter arithmetic.
+    pub boolean: bool,
+    /// Read-only environment input (`extern`): no operation may write it.
+    /// It projects facts owned outside this ledger, such as another
+    /// precompile's verdict, as they stand when the operation runs.
+    pub ext: bool,
+    /// Key types, for maps (Ty::U256 where there is no key).
+    pub keys: [Ty; 2],
+    /// A bytes32 cell: written only with a bytes32 parameter, constant or
+    /// cell, read only as a map key or copied whole.
+    pub bytes32: bool,
+    /// An address scalar (such as a staged quote token): opaque like a
+    /// bytes32 cell, written only with an address parameter, constant or
+    /// address cell, read only by copying it whole.
+    pub addr: bool,
+}
+
+impl State {
+    /// The type of an opaque cell's value (bytes32 or address), or None for
+    /// a u256 or bool cell.
+    pub fn opaque(&self) -> Option<Ty> {
+        if self.bytes32 {
+            Some(Ty::Bytes32)
+        } else if self.addr {
+            Some(Ty::Address)
+        } else {
+            None
+        }
+    }
+}
+
+/// A named constant: `const NAME: bytes32 = 0x...;` (or u64, u256, address).
+#[derive(Clone, Debug)]
+pub struct Const {
+    pub name: String,
+    pub ty: Ty,
+    pub value: U256,
+    pub line: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -53,15 +105,41 @@ pub struct Param {
 
 pub type ExprId = u32;
 
-/// Sentinel for a missing key.
-pub const NO_KEY: u8 = 0xff;
+/// One key of a map access: a fixed-size, plain value.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum KeyRef {
+    /// No key (the second key of a map[k0] v).
+    None,
+    /// Index of a key-typed parameter.
+    Param(u8),
+    /// Index of a constant.
+    Const(u8),
+    /// A state cell read as a key: `state[param]` of a map[k] bytes32, such as
+    /// role_admins[role]. It is read at its pre-state value: the checker
+    /// rejects a key read after a write to its state on the same path.
+    Cell { state: u8, key: u8 },
+}
 
-/// A map read or write. Keys are indices of the operation's address parameters.
+/// The canonical dump of a key (Program::dump): a parameter index as a
+/// number, None as 255 (parse.tl's NO_KEY); constants and cell keys, which
+/// the tl0 parser does not have yet, as c<i> and cell<state>.<key>.
+impl std::fmt::Display for KeyRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            KeyRef::None => write!(f, "255"),
+            KeyRef::Param(p) => write!(f, "{p}"),
+            KeyRef::Const(c) => write!(f, "c{c}"),
+            KeyRef::Cell { state, key } => write!(f, "cell{state}.{key}"),
+        }
+    }
+}
+
+/// A map read or write.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct MapRef {
     pub state: u8,
-    pub k0: u8,
-    pub k1: u8,
+    pub k0: KeyRef,
+    pub k1: KeyRef,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -189,12 +267,31 @@ pub struct Ensures {
 }
 
 /// A location an operation may write: a scalar, one map entry, or (keys
-/// NO_KEY) any entry of a map.
+/// KeyRef::None) any entry of a map.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Loc {
     pub state: u8,
-    pub k0: u8,
-    pub k1: u8,
+    pub k0: KeyRef,
+    pub k1: KeyRef,
+}
+
+/// A program-wide authorization rule: every write to one of `states` must
+/// happen on a path whose checks imply the condition. The condition may name
+/// parameters (such as `sender`, the caller); each operation that writes a
+/// guarded state gets its own instance, resolved against its parameters.
+#[derive(Clone, Debug)]
+pub struct Guard {
+    pub name: String,
+    pub line: u32,
+    pub text: String,
+    pub states: Vec<u8>,
+}
+
+/// A guard resolved against one operation's parameters.
+#[derive(Clone, Debug)]
+pub struct OpGuard {
+    pub guard: u8,
+    pub cond: Cond,
 }
 
 #[derive(Clone, Debug)]
@@ -209,6 +306,12 @@ pub struct Op {
     pub ensures: Vec<Ensures>,
     /// Line of the first `modifies` clause, for messages.
     pub modifies_line: u32,
+    /// The guards whose states this operation writes.
+    pub guards: Vec<OpGuard>,
+    /// Constants and state cells this operation (or a guard instance of it)
+    /// uses as map keys, each once: with its key-typed parameters, these are
+    /// the terms whose equalities the checker's alias cases enumerate.
+    pub terms: Vec<KeyRef>,
 }
 
 #[derive(Clone, Debug)]
@@ -231,7 +334,9 @@ pub struct Invariant {
 pub struct Program {
     pub name: String,
     pub states: Vec<State>,
+    pub consts: Vec<Const>,
     pub invariants: Vec<Invariant>,
+    pub guards: Vec<Guard>,
     pub ops: Vec<Op>,
     pub exprs: Vec<Expr>,
     /// Expressions of ensures clauses; interpreters and backends ignore them.
@@ -273,6 +378,37 @@ impl Program {
         out
     }
 
+    /// The type of a key term.
+    pub fn key_ty(&self, op: &Op, k: KeyRef) -> Ty {
+        match k {
+            KeyRef::None => Ty::U256,
+            KeyRef::Param(p) => op.params[p as usize].ty,
+            KeyRef::Const(c) => self.consts[c as usize].ty,
+            KeyRef::Cell { .. } => Ty::Bytes32,
+        }
+    }
+
+    /// Render a key in tl syntax (without brackets).
+    pub fn key_text(&self, op: &Op, k: KeyRef) -> String {
+        match k {
+            KeyRef::None => String::new(),
+            KeyRef::Param(p) => op.params[p as usize].name.clone(),
+            KeyRef::Const(c) => self.consts[c as usize].name.clone(),
+            KeyRef::Cell { state, key } => {
+                format!("{}[{}]", self.states[state as usize].name, op.params[key as usize].name)
+            }
+        }
+    }
+
+    /// Render a map access in tl syntax.
+    pub fn map_text(&self, op: &Op, m: MapRef) -> String {
+        let mut s = format!("{}[{}]", self.states[m.state as usize].name, self.key_text(op, m.k0));
+        if m.k1 != KeyRef::None {
+            s += &format!("[{}]", self.key_text(op, m.k1));
+        }
+        s
+    }
+
     /// Render an expression in tl syntax.
     pub fn render(&self, op: Option<&Op>, id: ExprId) -> String {
         match self.exprs[id as usize] {
@@ -288,14 +424,7 @@ impl Program {
             Expr::Param(p) => op.unwrap().params[p as usize].name.clone(),
             Expr::Local(l) => op.unwrap().locals[l as usize].clone(),
             Expr::Scalar(s) => self.states[s as usize].name.clone(),
-            Expr::Map(m) => {
-                let op = op.unwrap();
-                let mut s = format!("{}[{}]", self.states[m.state as usize].name, op.params[m.k0 as usize].name);
-                if m.k1 != NO_KEY {
-                    s += &format!("[{}]", op.params[m.k1 as usize].name);
-                }
-                s
-            }
+            Expr::Map(m) => self.map_text(op.unwrap(), m),
             Expr::Add(l, r) | Expr::Sub(l, r) => {
                 let sym = if matches!(self.exprs[id as usize], Expr::Add(..)) { " + " } else { " - " };
                 let right = self.render(op, r);

@@ -6,16 +6,22 @@
 // 384-bit two's complement integers (sums of u256 cells, Add and Sub).
 // Needs rt.tl, u256.tl and parse.tl's tables.
 
-const DST_POOL = 6;
-// Limb slots past parse.tl's expression literals (0..65535) and interp.tl's
-// (65536..65565); num.tl uses 65599.
-const SL_POOL = 65570;
-const SL_VAL = 65578;
-const SL_EXIST = 65579;
-const SL_PRE = 65580;
-const SL_CI = 65581;
-const SL_CN = 65582;
-const SL_ARG0 = 65584;
+// The key pool of tests/dst.rs: DST_ADDRS addresses (the first DST_U64S
+// double as u64 policy ids), then the role ids.
+const DST_POOL = 12;
+const DST_ADDRS = 6;
+const DST_U64S = 4;
+// Limb slots past parse.tl's expression literals (0..65535), interp.tl's
+// (65536..65565), modes.tl's (65591..65596), num.tl's 65599 and parse.tl's
+// constants (65600..65615).
+const SL_POOL = 65616;
+const SL_VAL = 65628;
+const SL_EXIST = 65629;
+const SL_PRE = 65630;
+const SL_CI = 65631;
+const SL_CN = 65632;
+const SL_T = 65633;
+const SL_ARG0 = 65640;
 const DW_LIMBS = 6;
 const DW_SLOTS = 64;
 
@@ -24,7 +30,8 @@ var dst_wide: [u64; 384];
 var dst_wsp: u64;
 
 // The pool of tests/dst.rs: 0, 1, 2, 3, a TIP-20-prefixed address and the
-// largest address.
+// largest address; then PAUSE_ROLE, UNPAUSE_ROLE, ISSUER_ROLE,
+// BURN_BLOCKED_ROLE, BURN_AT_ROLE and UNGRANTABLE_ROLE (max_u256).
 fn pool_init() -> u64 {
     u_set(SL_POOL, 0, 0, 0, 0);
     u_set(SL_POOL + 1, 1, 0, 0, 0);
@@ -32,13 +39,19 @@ fn pool_init() -> u64 {
     u_set(SL_POOL + 3, 3, 0, 0, 0);
     u_set(SL_POOL + 4, 1, 0, 0x20c00000, 0);
     u_set(SL_POOL + 5, U64_MAX, U64_MAX, 4294967295, 0);
+    u_set(SL_POOL + 6, 0x2e310312b816e46d, 0x9363da767d8bc92f, 0x10dc9f44dc697df7, 0x139c2898040ef169);
+    u_set(SL_POOL + 7, 0xcf3dad6ff52b94ae, 0x7bd5169f8d87e319, 0xdd9e1b1b7fa72f25, 0x265b220c5a8891ef);
+    u_set(SL_POOL + 8, 0xa9c1f1ba1f2aa122, 0x140da08e9b7d222f, 0x998f78687bfcb11b, 0x114e74f6ea3bd819);
+    u_set(SL_POOL + 9, 0xdc98b1cd18c41cae, 0xacd4303574993f8c, 0x349eab611f5d1168, 0x7408fdc0d31c7bcb);
+    u_set(SL_POOL + 10, 0x2bfdad7b1df90a27, 0xf1f3d6a61e4777cf, 0xeab1056c2dcc3068, 0x39f6ee57cf2acaf8);
+    u_set(SL_POOL + 11, U64_MAX, U64_MAX, U64_MAX, U64_MAX);
     dst_cells = arena_alloc(n_states * DST_POOL * DST_POOL * 32);
     return 0;
 }
 
 fn store_clear() -> u64 {
     let i = 0;
-    while i < n_states * DST_POOL * DST_POOL * 4 fuel 4096 {
+    while i < n_states * DST_POOL * DST_POOL * 4 fuel 18432 {
         store64(dst_cells + i * 8, 0);
         i = i + 1;
     }
@@ -53,6 +66,17 @@ fn cell_addr(v: u64, a: u64, b: u64) -> u64 {
 fn cell_get(d: u64, v: u64, a: u64, b: u64) -> u64 {
     let p = cell_addr(v, a, b);
     u_set(d, load64(p), load64(p + 8), load64(p + 16), load64(p + 24));
+    return 0;
+}
+
+// Cell (v, a, b) = limb slot s.
+fn cell_set(v: u64, a: u64, b: u64, s: u64) -> u64 {
+    let p = cell_addr(v, a, b);
+    let j = 0;
+    while j < 4 fuel 4 {
+        store64(p + j * 8, limb[s * 4 + j]);
+        j = j + 1;
+    }
     return 0;
 }
 

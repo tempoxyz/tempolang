@@ -101,6 +101,7 @@ struct Stats {
     ok: u64,
     reverts: u64,
     alias_ok: u64,
+    puts: u64,
 }
 
 /// Replay op lines through the Rust interpreter, checking each outcome line
@@ -114,6 +115,17 @@ fn replay(name: &str, prog: &Program, input: &[u8], echo: Option<&[&str]>, stats
     let mut pending = echo.map(|e| e.iter());
     loop {
         let first = lines.next().unwrap_or_else(|| panic!("{name}: eof after {n} ops"));
+        if echo.is_none()
+            && let Some(rest) = first.strip_prefix("x ")
+        {
+            // The generator's environment write: x S k0 k1 v.
+            let w: Vec<u64> = rest.split_whitespace().map(|t| t.parse().unwrap()).collect();
+            assert_eq!(w.len(), 13, "{name}: {first:?}");
+            let u = |i: usize| U256([w[i], w[i + 1], w[i + 2], w[i + 3]]);
+            interp.state.put(Key { state: w[0] as u8, k0: u(1), k1: u(5) }, u(9));
+            stats.puts += 1;
+            continue;
+        }
         let op_line = match &mut pending {
             Some(it) => match it.next() {
                 Some(l) => l.to_string(),
@@ -198,7 +210,7 @@ fn tl0_interp_matches_the_rust_interp() {
     let n_seeds = env_u64("TL_SEEDS").unwrap_or(8);
     let n_ops = env_u64("TL_OPS").unwrap_or(10_000);
     let mut total = Stats::default();
-    for name in ["examples/tip20_core.tl", "tests/cover.tl"] {
+    for name in ["examples/tip20_core.tl", "examples/tip20.tl", "tests/cover.tl"] {
         let (src, prog) = program(name);
         let mut stats = Stats::default();
         for s in 0..n_seeds {
@@ -207,8 +219,8 @@ fn tl0_interp_matches_the_rust_interp() {
             replay(&label, &prog, &with_ops(&src, &format!("g {seed} {n_ops}\nd\n")), None, &mut stats);
         }
         eprintln!(
-            "tl0 interp: {name}: {} ops, {} ok, {} reverted, {} aliased ok",
-            stats.ops, stats.ok, stats.reverts, stats.alias_ok
+            "tl0 interp: {name}: {} ops, {} ok, {} reverted, {} aliased ok, {} environment writes",
+            stats.ops, stats.ok, stats.reverts, stats.alias_ok, stats.puts
         );
         assert_eq!(stats.ops, n_seeds * n_ops, "{name}: every generated op was replayed");
         assert!(stats.ok > 0 && stats.reverts > 0, "{name}: vacuous run");
@@ -229,7 +241,12 @@ fn tl0_interp_runs_a_hand_written_stream() {
         for (k, op) in prog.ops.iter().enumerate() {
             let mut line = format!("o {k}");
             for p in &op.params {
-                let v = if pass == 0 || p.ty == tempolang::ast::Ty::Address { U256::from_u64(pass) } else { U256::MAX };
+                let v = match p.ty {
+                    _ if pass == 0 => U256::ZERO,
+                    tempolang::ast::Ty::Address => U256::ONE,
+                    tempolang::ast::Ty::U64 => U256::from_u64(u64::MAX),
+                    _ => U256::MAX,
+                };
                 line.push(' ');
                 line.push_str(&limbs(v));
             }
