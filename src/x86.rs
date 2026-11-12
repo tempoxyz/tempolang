@@ -576,6 +576,16 @@ pub fn compile(prog: &Program) -> Result<Compiled, String> {
         asm.push_rbp();
         asm.mov_rbp_rsp();
         let frame_at = asm.sub_rsp();
+        // A let declared in a branch the path skips reads 0, as in the
+        // interpreter and the checker: zero every local's slot up front.
+        if !op.locals.is_empty() {
+            asm.xor_eax_eax();
+            for l in 0..op.locals.len() as i32 {
+                for limb in 0..4 {
+                    asm.store(RBP, -32 * (l + 1) + 8 * limb, RAX);
+                }
+            }
+        }
         let epilogue = asm.label();
         let trap = asm.label();
         let mut g = Gen {

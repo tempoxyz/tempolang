@@ -154,15 +154,17 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             }
             tag = Tag::Number;
         } else {
-            let two = if i + 1 < b.len() { &src[i..i + 2] } else { "" };
-            let pairs = [
-                ("+=", Tag::PlusAssign),
-                ("-=", Tag::MinusAssign),
-                ("==", Tag::Eq),
-                ("!=", Tag::Ne),
-                ("<=", Tag::Le),
-                (">=", Tag::Ge),
-                ("&&", Tag::AndAnd),
+            // Bytes, not str: a slice inside a multi-byte character must
+            // reach the unexpected-character diagnostic, not panic.
+            let two: &[u8] = if i + 1 < b.len() { &b[i..i + 2] } else { &[] };
+            let pairs: [(&[u8], Tag); 7] = [
+                (b"+=", Tag::PlusAssign),
+                (b"-=", Tag::MinusAssign),
+                (b"==", Tag::Eq),
+                (b"!=", Tag::Ne),
+                (b"<=", Tag::Le),
+                (b">=", Tag::Ge),
+                (b"&&", Tag::AndAnd),
             ];
             if let Some((_, t)) = pairs.iter().find(|(s, _)| *s == two) {
                 tag = *t;
