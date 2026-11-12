@@ -7,12 +7,19 @@
 //   d                                  dump the state
 //   g SEED N                           generate and run N random ops
 //   r                                  reset the state to empty
+//   x S k0.0 .. k1.0 .. v.0 ..         write cell (S, k0, k1) = v: the
+//                                      environment (extern cells, setup)
 //
 // g is the DST generator in tl0: SplitMix64 from SEED picks each op and its
 // arguments (addresses from a six-address pool that favours its first three,
 // so aliasing is common; amounts from edge values and existing cells) and
 // prints the op as an o command line before its outcome line, so the
-// differential test replays exactly what ran.
+// differential test replays exactly what ran. Arguments follow parameter
+// types: u64s are small policy ids or random 64-bit words, bytes32s are
+// drawn from 0, 1, 2 and the program's bytes32 constants (role ids). Before
+// the first op and now and then after, it redraws every extern cell over
+// its key domains and grants a few bool cells (roles), printing each write
+// as an x command line (no outcome line follows it).
 //
 // Per o it prints "<outcome> <name> <cells> <hash> <invariant>": the
 // outcome "ok -", "revert NAME" or "fault overflow|underflow", the number of
@@ -81,14 +88,36 @@ fn cmd_op() -> u64 {
             limb[(IS_ARG + p) * 4 + j] = get_num();
             j = j + 1;
         }
-        // Address arguments must fit in 160 bits.
-        if pa_ty[op_p0[op] + p] == 0 && (limb[(IS_ARG + p) * 4 + 3] != 0 || limb[(IS_ARG + p) * 4 + 2] > 4294967295) {
-            flush();
-            exit(6);
-        }
         p = p + 1;
     }
+    // Address arguments must fit in 160 bits, u64 ones in 64.
+    if !it_args_ok(op) {
+        flush();
+        exit(6);
+    }
     return run_op(op);
+}
+
+fn get_slot(d: u64) -> u64 {
+    let j = 0;
+    while j < 4 fuel 4 {
+        limb[d * 4 + j] = get_num();
+        j = j + 1;
+    }
+    return 0;
+}
+
+// x S k0 k1 v: write one cell.
+fn cmd_put() -> u64 {
+    let s = get_num();
+    if s >= n_states {
+        flush();
+        exit(5);
+    }
+    get_slot(G_K0);
+    get_slot(G_K1);
+    get_slot(G_V);
+    return st_put(s, G_K0, G_K1, G_V);
 }
 
 // Run op on the arguments in IS_ARG.. and print its outcome line.
@@ -122,7 +151,7 @@ fn run_op(op: u64) -> u64 {
     sp();
     put_num(st_hash());
     sp();
-    let inv = check_invariants();
+    let inv = it_check_invariants();
     if inv == NIL {
         put('-');
     } else {
@@ -157,6 +186,12 @@ fn cmd_dump() -> u64 {
 const G_POOL = 65570;
 const G_ONE = 65576;
 const G_X = 65577;
+const G_K0 = 65578;
+const G_K1 = 65579;
+const G_V = 65580;
+// Bytes32 key values: limb slots (0, 1, 2, then the bytes32 constants).
+var g_b32: [u64; 24];
+var g_nb32: u64;
 
 var rng: u64;
 
@@ -183,6 +218,108 @@ fn gen_init() -> u64 {
     u_set(G_POOL + 4, 1, 0, 549453824, 0);
     u_set(G_POOL + 5, U64_MAX, U64_MAX, M32, 0);
     u_set(G_ONE, 1, 0, 0, 0);
+    g_nb32 = 3;
+    g_b32[0] = G_POOL;
+    g_b32[1] = G_POOL + 1;
+    g_b32[2] = G_POOL + 2;
+    let c = 0;
+    while c < n_consts fuel MAX_CONSTS {
+        if cn_ty[c] == 3 {
+            g_b32[g_nb32] = CN_SLOT + c;
+            g_nb32 = g_nb32 + 1;
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+// The size of key type t's domain (address: the six-address pool; u64: the
+// policy ids 0..3; bytes32: g_b32), and its i-th value's limb slot.
+fn dom_n(t: u64) -> u64 {
+    if t == 0 {
+        return 6;
+    }
+    if t == 2 {
+        return 4;
+    }
+    return g_nb32;
+}
+
+fn dom_at(t: u64, i: u64) -> u64 {
+    if t == 3 {
+        return g_b32[i];
+    }
+    return G_POOL + i;
+}
+
+// Print and do x S k0 k1 v from limb slots.
+fn gen_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    put('x');
+    sp();
+    put_num(s);
+    put_limbs(k0);
+    put_limbs(k1);
+    put_limbs(v);
+    put('\n');
+    return st_put(s, k0, k1, v);
+}
+
+// Redraw every extern cell over its key domains: a bool mostly 1, a
+// bytes32 a role id, an address scalar a pool address, any other value a
+// timestamp near 1000000. Then grant a few cells of each other bool map.
+fn gen_env() -> u64 {
+    let s = 0;
+    while s < n_states fuel MAX_STATES {
+        let k = st_kind[s];
+        let na = 1;
+        let nb = 1;
+        if k >= 1 {
+            na = dom_n(st_k0ty[s]);
+        }
+        if k == 2 {
+            nb = dom_n(st_k1ty[s]);
+        }
+        if st_ext[s] {
+            let a = 0;
+            while a < na fuel 64 {
+                let b = 0;
+                while b < nb fuel 64 {
+                    let k0 = IS_ZERO;
+                    let k1 = IS_ZERO;
+                    if k >= 1 {
+                        k0 = dom_at(st_k0ty[s], a);
+                    }
+                    if k == 2 {
+                        k1 = dom_at(st_k1ty[s], b);
+                    }
+                    if st_bool[s] {
+                        u_set(G_V, below(4) != 0, 0, 0, 0);
+                    } else if st_b32[s] {
+                        u_copy(G_V, g_b32[below(g_nb32)]);
+                    } else if st_addr[s] {
+                        u_copy(G_V, G_POOL + below(6));
+                    } else {
+                        u_set(G_V, 1000000 + below(16), 0, 0, 0);
+                    }
+                    gen_put(s, k0, k1, G_V);
+                    b = b + 1;
+                }
+                a = a + 1;
+            }
+        } else if st_bool[s] && k >= 1 {
+            let g = 0;
+            while g < 4 fuel 4 {
+                let k0 = dom_at(st_k0ty[s], below(na));
+                let k1 = IS_ZERO;
+                if k == 2 {
+                    k1 = dom_at(st_k1ty[s], below(nb));
+                }
+                gen_put(s, k0, k1, G_ONE);
+                g = g + 1;
+            }
+        }
+        s = s + 1;
+    }
     return 0;
 }
 
@@ -232,20 +369,33 @@ fn cmd_gen() -> u64 {
     rng = get_num();
     let n = get_num();
     gen_init();
+    gen_env();
     let i = 0;
     while i < n fuel 1000000000 {
+        if below(64) == 0 {
+            gen_env();
+        }
         let op = below(n_ops);
         put('o');
         sp();
         put_num(op);
         let p = 0;
         while p < op_np[op] fuel MAX_PARAMS {
-            if pa_ty[op_p0[op] + p] == 0 {
+            let t = pa_ty[op_p0[op] + p];
+            if t == 0 {
                 if rnext() >> 63 == 1 {
                     u_copy(IS_ARG + p, G_POOL + below(3));
                 } else {
                     u_copy(IS_ARG + p, G_POOL + below(6));
                 }
+            } else if t == 2 {
+                if below(4) != 0 {
+                    u_copy(IS_ARG + p, G_POOL + below(4));
+                } else {
+                    u_set(IS_ARG + p, rnext(), 0, 0, 0);
+                }
+            } else if t == 3 {
+                u_copy(IS_ARG + p, g_b32[below(g_nb32)]);
             } else {
                 ir_interesting(IS_ARG + p);
             }
@@ -291,6 +441,8 @@ fn ir_go() -> u64 {
             interp_reset();
         } else if c == 'g' {
             cmd_gen();
+        } else if c == 'x' {
+            cmd_put();
         } else {
             flush();
             exit(4);

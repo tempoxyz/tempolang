@@ -20,34 +20,38 @@ const CK_MAX_CMPS = 8;
 const CK_MAX_ATOMS = 24;
 const CK_DEPTHS = 18;
 const CK_LW = 200;
-// Lins of one depth: 64 facts, 16 scalars, 16 entry values, 8 locals, 8
+// Lins of one depth: 64 facts, 32 scalars, 16 entry values, 8 locals, 8
 // comparison pairs.
-const CK_PER = 120;
+const CK_PER = 136;
 const CK_SC = 64;
-const CK_EN = 80;
-const CK_LO = 96;
-const CK_CM = 104;
+const CK_EN = 96;
+const CK_LO = 112;
+const CK_CM = 120;
 // Temporaries after the depths, used as a stack by eval; the last is
 // max_u256.
-const CK_T0 = 2160;
+const CK_T0 = 2448;
 const CK_NT = 1023;
-const CK_MAXL = 3183;
-const CK_NLINS = 3184;
-const CK_WORDS = 636800;
+const CK_MAXL = 3471;
+const CK_NLINS = 3472;
+const CK_WORDS = 694400;
+// Key terms of one operation (check.rs N_TERMS): its parameters 0..6, then
+// its constant and cell keys 6..14 (op_t0/op_nt into tm_k).
+const CK_NTERMS = 14;
 const CK_KST = 4096;
 
 // Diagnostic kinds (diag::Kind).
 const DK_UNDERFLOW = 0;
 const DK_OVERFLOW = 1;
 const DK_INVARIANT = 2;
-const DK_CONSERVATION = 3;
-const DK_RAE = 4;
-const DK_GENESIS = 5;
-const DK_LIMIT = 6;
+const DK_GUARD = 3;
+const DK_CONSERVATION = 4;
+const DK_RAE = 5;
+const DK_GENESIS = 6;
+const DK_LIMIT = 7;
 
-var ck_names: [u8; 128] = "underflowoverflowinvariantconservationrequire_after_effectgenesislimitthenelsestats diag ";
-var ck_no: [u64; 12];
-var ck_nl: [u64; 12];
+var ck_names: [u8; 128] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag ";
+var ck_no: [u64; 13];
+var ck_nl: [u64; 13];
 
 var ck_lw: [u64; CK_WORDS];
 var ck_tsp: u64;
@@ -58,7 +62,9 @@ var c_atk: [u64; 432];
 var c_atx: [u64; 432];
 var c_nfacts: [u64; CK_DEPTHS];
 var c_patom: [u64; 108];
-var c_satom: [u64; 288];
+var c_satom: [u64; 576];
+// Bit s: state s was written on this path.
+var c_wr: [u64; CK_DEPTHS];
 var c_nent: [u64; CK_DEPTHS];
 var c_est: [u64; 288];
 var c_ek0: [u64; 288];
@@ -80,10 +86,17 @@ var ck_sce: [u64; 8];
 // The operation being checked and its alias case.
 var ck_op: u64;
 var ck_line: u64;
-var ck_rep: [u64; 8];
-var ck_addr: [u64; 8];
-var ck_naddr: u64;
-var ck_cls: [u64; 8];
+// Each key term's class representative, and the constant (an index into
+// cn_*) of each representative's class, or NIL.
+var ck_rep: [u64; CK_NTERMS];
+var ck_cval: [u64; CK_NTERMS];
+// The alias case's key terms: id (a parameter index, or 6 plus an index
+// into the op's terms), type (pa_ty codes), constant or NIL, and class.
+var ck_nt: u64;
+var ck_tid: [u64; CK_NTERMS];
+var ck_tty: [u64; CK_NTERMS];
+var ck_tcv: [u64; CK_NTERMS];
+var ck_cls: [u64; CK_NTERMS];
 var ck_out: u64;
 
 // Message parts for tlc check's rendered diagnostics (src-tl/tlc.tl): with
@@ -108,21 +121,22 @@ var st_paths: u64;
 var st_obl: u64;
 
 fn ck_init() -> u64 {
-    // underflow overflow invariant conservation require_after_effect genesis limit then else "stats " "diag "
+    // underflow overflow invariant guard conservation require_after_effect genesis limit then else "stats " "diag "
     ck_nl[0] = 9;
     ck_nl[1] = 8;
     ck_nl[2] = 9;
-    ck_nl[3] = 12;
-    ck_nl[4] = 20;
-    ck_nl[5] = 7;
-    ck_nl[6] = 5;
-    ck_nl[7] = 4;
+    ck_nl[3] = 5;
+    ck_nl[4] = 12;
+    ck_nl[5] = 20;
+    ck_nl[6] = 7;
+    ck_nl[7] = 5;
     ck_nl[8] = 4;
-    ck_nl[9] = 6;
-    ck_nl[10] = 5;
+    ck_nl[9] = 4;
+    ck_nl[10] = 6;
+    ck_nl[11] = 5;
     let i = 0;
     let o = 0;
-    while i < 11 fuel 11 {
+    while i < 12 fuel 12 {
         ck_no[i] = o;
         o = o + ck_nl[i];
         i = i + 1;
@@ -341,49 +355,144 @@ fn put_name(s: u64, e: u64) -> u64 {
     return 0;
 }
 
+// Key term id of operation op by name (Checker::term_name): a parameter,
+// a constant, or a cell state[param].
+fn put_term(op: u64, id: u64) -> u64 {
+    if id < MAX_PARAMS {
+        return ck_put_key(op, id);
+    }
+    return ck_put_key(op, tm_k[op_t0[op] + id - MAX_PARAMS]);
+}
+
+var ck_aty: [u64; 3];
+var ck_seen: [u64; CK_NTERMS];
+
+// Checker::alias_text: per key type (address, bytes32, u64) with at least
+// two terms, its classes in order of first appearance joined by " != ",
+// each class's names by " == ", " (pairwise)" past two classes; groups
+// joined by "; ".
 fn put_alias() -> u64 {
-    if ck_naddr < 2 {
-        return 0;
-    }
-    let ncls = 0;
-    let j = 0;
-    while j < ck_naddr fuel 8 {
-        if ck_cls[j] + 1 > ncls {
-            ncls = ck_cls[j] + 1;
-        }
-        j = j + 1;
-    }
-    let g = 0;
-    while g < ncls fuel 8 {
-        if g > 0 {
-            put(' ');
-            put('!');
-            put('=');
-            put(' ');
-        }
-        let first = 1;
-        j = 0;
-        while j < ck_naddr fuel 8 {
-            if ck_cls[j] == g {
-                if !first {
-                    put(' ');
-                    put('=');
-                    put('=');
-                    put(' ');
+    ck_aty[0] = 0;
+    ck_aty[1] = 3;
+    ck_aty[2] = 2;
+    let ng = 0;
+    let t = 0;
+    while t < 3 fuel 3 {
+        let ty = ck_aty[t];
+        let nm = 0;
+        let nseen = 0;
+        let j = 0;
+        while j < ck_nt fuel CK_NTERMS {
+            if ck_tty[j] == ty {
+                nm = nm + 1;
+                let f = 0;
+                let q = 0;
+                while q < nseen fuel CK_NTERMS {
+                    if ck_seen[q] == ck_cls[j] {
+                        f = 1;
+                    }
+                    q = q + 1;
                 }
-                first = 0;
-                let p = op_p0[ck_op] + ck_addr[j];
-                put_name(pa_s[p], pa_e[p]);
+                if !f {
+                    ck_seen[nseen] = ck_cls[j];
+                    nseen = nseen + 1;
+                }
             }
             j = j + 1;
         }
-        g = g + 1;
+        if nm >= 2 {
+            if ng > 0 {
+                put(';');
+                put(' ');
+            }
+            ng = ng + 1;
+            let q = 0;
+            while q < nseen fuel CK_NTERMS {
+                if q > 0 {
+                    put(' ');
+                    put('!');
+                    put('=');
+                    put(' ');
+                }
+                let first = 1;
+                j = 0;
+                while j < ck_nt fuel CK_NTERMS {
+                    if ck_tty[j] == ty && ck_cls[j] == ck_seen[q] {
+                        if !first {
+                            put(' ');
+                            put('=');
+                            put('=');
+                            put(' ');
+                        }
+                        first = 0;
+                        put_term(ck_op, ck_tid[j]);
+                    }
+                    j = j + 1;
+                }
+                q = q + 1;
+            }
+            if nseen > 2 {
+                put(' ');
+                put('(');
+                put_src_word();
+                put(')');
+            }
+        }
+        t = t + 1;
     }
-    if ncls > 2 {
-        put(' ');
-        put('(');
-        put_src_word();
-        put(')');
+    return 0;
+}
+
+// 1 if the alias case has an aliasing text (a key type with two terms).
+fn ck_alias_any() -> u64 {
+    let t = 0;
+    while t < 4 fuel 4 {
+        let n = 0;
+        let j = 0;
+        while j < ck_nt fuel CK_NTERMS {
+            if ck_tty[j] == t {
+                n = n + 1;
+            }
+            j = j + 1;
+        }
+        if t != 1 && n >= 2 {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// KeyRef k of operation op in tl syntax (Program::key_text).
+fn ck_put_key(op: u64, k: u64) -> u64 {
+    if k < KEY_CONST {
+        let p = op_p0[op] + k;
+        put_name(pa_s[p], pa_e[p]);
+        return 0;
+    }
+    if k < KEY_CELL {
+        put_name(cn_s[k - KEY_CONST], cn_e[k - KEY_CONST]);
+        return 0;
+    }
+    let st = (k - KEY_CELL) >> 3;
+    let p = op_p0[op] + ((k - KEY_CELL) & 7);
+    put_name(st_s[st], st_e[st]);
+    put('[');
+    put_name(pa_s[p], pa_e[p]);
+    put(']');
+    return 0;
+}
+
+// Restore a record's alias case (ck_record's words 560..) for put_alias.
+fn ck_alias_load(r: u64) -> u64 {
+    ck_op = load64(r + 16);
+    ck_nt = load64(r + 4480);
+    let i = 0;
+    while i < CK_NTERMS fuel CK_NTERMS {
+        ck_cls[i] = load64(r + 4488 + 8 * i);
+        ck_tid[i] = load64(r + 4600 + 8 * i);
+        ck_tty[i] = load64(r + 4712 + 8 * i);
+        i = i + 1;
     }
     return 0;
 }
@@ -421,11 +530,14 @@ fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
     if op == NIL {
         return 1;
     }
-    store64(r + 64, ck_naddr);
+    // Word 8 holds 2 when the case has an aliasing text (tlc.tl prints it).
+    store64(r + 64, 2 * ck_alias_any());
+    store64(r + 4480, ck_nt);
     let i = 0;
-    while i < 8 fuel 8 {
-        store64(r + 72 + 8 * i, ck_cls[i]);
-        store64(r + 136 + 8 * i, ck_addr[i]);
+    while i < CK_NTERMS fuel CK_NTERMS {
+        store64(r + 4488 + 8 * i, ck_cls[i]);
+        store64(r + 4600 + 8 * i, ck_tid[i]);
+        store64(r + 4712 + 8 * i, ck_tty[i]);
         i = i + 1;
     }
     if d == NIL {
@@ -464,14 +576,16 @@ fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
     if ck_rec {
         return ck_record(kind, ck_line, ck_op, inv, d);
     }
-    ck_word(10);
+    ck_word(11);
     ck_word(kind);
     put(' ');
     put_num(ck_line);
     put(' ');
     put_name(op_s[ck_op], op_e[ck_op]);
     put('|');
-    if inv != NIL {
+    if kind == DK_GUARD {
+        put_name(gd_s[inv], gd_e[inv]);
+    } else if inv != NIL {
         put_name(inv_s[inv], inv_e[inv]);
     }
     put('|');
@@ -490,7 +604,7 @@ fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
             put('-');
             put('>');
             put(' ');
-            ck_word(8 - c_ptk[d * 16 + i]);
+            ck_word(9 - c_ptk[d * 16 + i]);
             i = i + 1;
         }
     }
@@ -577,7 +691,7 @@ fn check_genesis() -> u64 {
                     if !holds && ck_rec {
                         ck_record(DK_GENESIS, inv_line[i], NIL, i, NIL);
                     } else if !holds {
-                        ck_word(10);
+                        ck_word(11);
                         ck_word(DK_GENESIS);
                         put(' ');
                         put_num(inv_line[i]);
@@ -626,26 +740,74 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
         ck_pop();
         return 1;
     }
+    // Every value is a u256; a bool cell is 0 or 1, a u64 parameter at
+    // most 2^64 - 1.
     let u = ck_push();
+    let tp = ck_push();
+    let top = CK_MAXL;
+    if k != 0 && st_bool[x] {
+        l_zero(tp);
+        ck_lw[tp * CK_LW] = 1;
+        top = tp;
+    } else if k == 0 && pa_ty[op_p0[ck_op] + x] == 2 {
+        l_zero(tp);
+        ck_lw[tp * CK_LW] = U64_MAX;
+        top = tp;
+    }
     let r = 0;
-    if l_sub(u, CK_MAXL, t) {
+    if l_sub(u, top, t) {
         r = ck_limit(d);
     } else {
         r = add_fact(d, u);
     }
     ck_pop();
     ck_pop();
+    ck_pop();
     ck_out = a;
     return r;
 }
 
-// The entry for map state st at keys k0, k1 (parameter indices) into ck_out.
-fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
-    let r0 = ck_rep[k0];
-    let r1 = NO_KEY;
-    if k1 != NO_KEY {
-        r1 = ck_rep[k1];
+// The representative term of KeyRef k (Checker::key_rep), or NO_KEY.
+fn key_rep(k: u64) -> u64 {
+    if k == NO_KEY {
+        return NO_KEY;
     }
+    if k < KEY_CONST {
+        return ck_rep[k];
+    }
+    let i = 0;
+    while i < op_nt[ck_op] fuel 8 {
+        if tm_k[op_t0[ck_op] + i] == k {
+            return ck_rep[MAX_PARAMS + i];
+        }
+        i = i + 1;
+    }
+    exit(7);
+    return NO_KEY;
+}
+
+// 1 if KeyRef k is a cell key whose state Ctx d has written.
+fn cell_written(d: u64, k: u64) -> u64 {
+    if k == NO_KEY || k < KEY_CELL {
+        return 0;
+    }
+    return (c_wr[d] >> ((k - KEY_CELL) >> 3)) & 1;
+}
+
+// The entry for map state st at KeyRefs k0, k1 into ck_out. A cell key read
+// after a write to its state on this path is a limit (ck_mwhat 1000 + the
+// key).
+fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    if cell_written(d, k0) {
+        ck_mwhat = 1000 + k0;
+        return ck_limit(d);
+    }
+    if cell_written(d, k1) {
+        ck_mwhat = 1000 + k1;
+        return ck_limit(d);
+    }
+    let r0 = key_rep(k0);
+    let r1 = key_rep(k1);
     let i = 0;
     while i < c_nent[d] fuel CK_MAX_ENTRIES {
         let b = d * 16 + i;
@@ -742,7 +904,7 @@ fn prove(d: u64, goal: u64) -> u64 {
     i = 0;
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 1 {
-            l_var(t, c_satom[d * 16 + inv_b[i]]);
+            l_var(t, c_satom[d * 32 + inv_b[i]]);
             let ok = 1;
             let e = 0;
             while e < c_nent[d] fuel CK_MAX_ENTRIES {
@@ -781,9 +943,19 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
         return 0;
     }
     if k == 1 {
-        let pi = d * 6 + e_a[id];
+        // A key-typed parameter is a key term: equal ones share one value,
+        // and one equal to a constant is that constant.
+        let p = e_a[id];
+        if pa_ty[op_p0[ck_op] + p] != 1 {
+            p = ck_rep[p];
+            if ck_cval[p] != NIL {
+                l_lit(dst, CN_SLOT + ck_cval[p]);
+                return 0;
+            }
+        }
+        let pi = d * 6 + p;
         if c_patom[pi] == NIL {
-            if new_atom(d, 0, e_a[id]) {
+            if new_atom(d, 0, p) {
                 return 1;
             }
             c_patom[pi] = ck_out;
@@ -980,8 +1152,8 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < n_states fuel 16 {
-        c_satom[e * 16 + i] = c_satom[d * 16 + i];
+    while i < n_states fuel 32 {
+        c_satom[e * 32 + i] = c_satom[d * 32 + i];
         l_copy(e * CK_PER + CK_SC + i, d * CK_PER + CK_SC + i);
         i = i + 1;
     }
@@ -1001,6 +1173,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
         i = i + 1;
     }
     c_eff[e] = c_eff[d];
+    c_wr[e] = c_wr[d];
     i = 0;
     while i < c_npath[d] fuel CK_MAX_PATH {
         c_pst[e * 16 + i] = c_pst[d * 16 + i];
@@ -1013,7 +1186,108 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     return 0;
 }
 
+// Before a write to state st: every guard instance of the op on st must be
+// implied by the path's facts (Checker::check_guards).
+fn check_guards(d: u64, st: u64) -> u64 {
+    let i = op_g0[ck_op];
+    while i < op_g0[ck_op] + op_ng[ck_op] fuel MAX_GUARDS {
+        let g = og_g[i];
+        if (gd_mask[g] >> st) & 1 {
+            if eval_cond(d, og_a0[i], og_n[i]) {
+                return 1;
+            }
+            let holds = !c_sfalse[d];
+            let c = 0;
+            while c < c_ncmp[d] && holds fuel CK_MAX_CMPS {
+                let l = d * CK_PER + CK_CM + 2 * c;
+                let h = implied(d, c_cop[d * 8 + c], l, l + 1);
+                if h == 2 {
+                    return 1;
+                }
+                holds = h;
+                c = c + 1;
+            }
+            if !holds {
+                return ck_fail(DK_GUARD, g, d);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether Ctx d's facts imply l op r: 1 yes, 0 no, 2 rejected (a limit).
+fn implied(d: u64, op: u64, l: u64, r: u64) -> u64 {
+    let rl = ck_push();
+    let lr = ck_push();
+    let res = 0;
+    if op == 5 {
+        // l != r holds when l > r or l < r is implied.
+        if l_sub(lr, l, r) {
+            res = 2;
+        } else if l_dec(lr, lr) {
+            res = 2;
+        } else if prove(d, lr) {
+            res = 1;
+        } else if l_sub(rl, r, l) {
+            res = 2;
+        } else if l_dec(rl, rl) {
+            res = 2;
+        } else {
+            res = prove(d, rl);
+        }
+    } else if l_sub(rl, r, l) {
+        res = 3;
+    } else if l_sub(lr, l, r) {
+        res = 3;
+    } else {
+        // The goals assume_cmp adds to an empty Ctx, in order.
+        let g1 = NIL;
+        let g2 = NIL;
+        if op == 0 {
+            g1 = rl;
+        } else if op == 1 {
+            if l_dec(rl, rl) {
+                res = 3;
+            }
+            g1 = rl;
+        } else if op == 2 {
+            g1 = lr;
+        } else if op == 3 {
+            if l_dec(lr, lr) {
+                res = 3;
+            }
+            g1 = lr;
+        } else {
+            g1 = rl;
+            g2 = lr;
+        }
+        if res == 0 {
+            res = 1;
+            if !prove(d, g1) {
+                res = 0;
+            } else if g2 != NIL && !prove(d, g2) {
+                res = 0;
+            }
+        }
+    }
+    ck_pop();
+    ck_pop();
+    // Rust reports a limit in the goals' empty Ctx (no path).
+    if res == 2 {
+        ck_limit(d);
+    } else if res == 3 {
+        ck_limit(NIL);
+        res = 2;
+    }
+    return res;
+}
+
 fn exec_assign(d: u64, s: u64) -> u64 {
+    let st = s_b[s];
+    if check_guards(d, st) {
+        return 1;
+    }
     let rhs = ck_push();
     let cur = ck_push();
     let v = ck_push();
@@ -1060,6 +1334,7 @@ fn exec_assign(d: u64, s: u64) -> u64 {
     }
     if !res {
         c_eff[d] = 1;
+        c_wr[d] = c_wr[d] | (1 << st);
     }
     ck_pop();
     ck_pop();
@@ -1274,7 +1549,7 @@ fn check_conserve(d: u64, inv: u64) -> u64 {
     }
     if !res {
         let s = inv_b[inv];
-        l_var(t, c_satom[d * 16 + s]);
+        l_var(t, c_satom[d * 32 + s]);
         if l_sub(dsc, d * CK_PER + CK_SC + s, t) {
             res = ck_limit(d);
         } else if l_sub(dd, dmap, dsc) {
@@ -1313,6 +1588,7 @@ fn run_case() -> u64 {
     c_nfacts[0] = 0;
     c_nent[0] = 0;
     c_eff[0] = 0;
+    c_wr[0] = 0;
     c_npath[0] = 0;
     let i = 0;
     while i < 6 fuel 6 {
@@ -1320,7 +1596,7 @@ fn run_case() -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < 16 fuel 16 {
+    while i < 32 fuel 32 {
         c_satom[i] = 0;
         l_zero(CK_SC + i);
         i = i + 1;
@@ -1331,7 +1607,7 @@ fn run_case() -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < n_states fuel 16 {
+    while i < n_states fuel 32 {
         if st_kind[i] == 0 {
             if new_atom(0, 1, i) {
                 return 1;
@@ -1373,52 +1649,139 @@ fn run_case() -> u64 {
     return exec_seq(0, 0, 1);
 }
 
-// Set partitions of the address parameters as restricted growth strings,
-// newest class first so the all-distinct case comes first.
+// 1 if constants a and b have equal values.
+fn ck_cn_eq(a: u64, b: u64) -> u64 {
+    let k = 0;
+    while k < 4 fuel 4 {
+        if limb[(CN_SLOT + a) * 4 + k] != limb[(CN_SLOT + b) * 4 + k] {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// Set partitions of the key terms as restricted growth strings, newest
+// class first so the all-distinct case comes first, joining only terms of
+// one type and never two different constants; equal constants must share a
+// class.
 fn partitions(i: u64, used: u64) -> u64 {
-    if i == ck_naddr {
+    if i == ck_nt {
+        let a = 0;
+        while a < ck_nt fuel CK_NTERMS {
+            let b = a + 1;
+            while b < ck_nt fuel CK_NTERMS {
+                if ck_tcv[a] != NIL && ck_tcv[b] != NIL && ck_cls[a] != ck_cls[b] {
+                    if ck_cn_eq(ck_tcv[a], ck_tcv[b]) {
+                        return 0;
+                    }
+                }
+                b = b + 1;
+            }
+            a = a + 1;
+        }
         let j = 0;
-        while j < ck_naddr fuel 8 {
+        while j < ck_nt fuel CK_NTERMS {
             let first = j;
             let m = 0;
-            while m < j fuel 8 {
+            while m < j fuel CK_NTERMS {
                 if ck_cls[m] == ck_cls[j] && first == j {
                     first = m;
                 }
                 m = m + 1;
             }
-            ck_rep[ck_addr[j]] = ck_addr[first];
+            ck_rep[ck_tid[j]] = ck_tid[first];
+            j = j + 1;
+        }
+        j = 0;
+        while j < ck_nt fuel CK_NTERMS {
+            if ck_tcv[j] != NIL {
+                ck_cval[ck_rep[ck_tid[j]]] = ck_tcv[j];
+            }
             j = j + 1;
         }
         st_cases = st_cases + 1;
-        return run_case();
+        let r = run_case();
+        j = 0;
+        while j < ck_nt fuel CK_NTERMS {
+            ck_cval[ck_tid[j]] = NIL;
+            j = j + 1;
+        }
+        return r;
     }
     let g = used + 1;
-    while g > 0 fuel 9 {
+    while g > 0 fuel 15 {
         g = g - 1;
-        ck_cls[i] = g;
-        let nu = used;
-        if g == used {
-            nu = used + 1;
+        let skip = 0;
+        if g < used {
+            let first = NIL;
+            let k = 0;
+            while k < i fuel CK_NTERMS {
+                if ck_cls[k] == g {
+                    if first == NIL {
+                        first = k;
+                    }
+                    if ck_tcv[i] != NIL && ck_tcv[k] != NIL {
+                        if !ck_cn_eq(ck_tcv[i], ck_tcv[k]) {
+                            skip = 1;
+                        }
+                    }
+                }
+                k = k + 1;
+            }
+            if ck_tty[first] != ck_tty[i] {
+                skip = 1;
+            }
         }
-        if partitions(i + 1, nu) {
-            return 1;
+        if !skip {
+            ck_cls[i] = g;
+            let nu = used;
+            if g == used {
+                nu = used + 1;
+            }
+            if partitions(i + 1, nu) {
+                return 1;
+            }
         }
     }
     return 0;
 }
 
+// Key terms: key-typed parameters first (so a class's representative is a
+// parameter whenever it holds one), then the op's constant and cell keys.
 fn check_op(o: u64) -> u64 {
     ck_op = o;
     ck_line = op_line[o];
-    ck_naddr = 0;
+    ck_nt = 0;
     let i = 0;
-    while i < op_np[o] fuel MAX_PARAMS {
+    while i < CK_NTERMS fuel CK_NTERMS {
         ck_rep[i] = i;
-        if pa_ty[op_p0[o] + i] == 0 {
-            ck_addr[ck_naddr] = i;
-            ck_naddr = ck_naddr + 1;
+        ck_cval[i] = NIL;
+        i = i + 1;
+    }
+    i = 0;
+    while i < op_np[o] fuel MAX_PARAMS {
+        let ty = pa_ty[op_p0[o] + i];
+        if ty != 1 {
+            ck_tid[ck_nt] = i;
+            ck_tty[ck_nt] = ty;
+            ck_tcv[ck_nt] = NIL;
+            ck_nt = ck_nt + 1;
         }
+        i = i + 1;
+    }
+    i = 0;
+    while i < op_nt[o] fuel 8 {
+        let k = tm_k[op_t0[o] + i];
+        ck_tid[ck_nt] = MAX_PARAMS + i;
+        if k < KEY_CELL {
+            ck_tty[ck_nt] = cn_ty[k - KEY_CONST];
+            ck_tcv[ck_nt] = k - KEY_CONST;
+        } else {
+            ck_tty[ck_nt] = 3;
+            ck_tcv[ck_nt] = NIL;
+        }
+        ck_nt = ck_nt + 1;
         i = i + 1;
     }
     return partitions(0, 0);
@@ -1436,7 +1799,7 @@ fn check() -> u64 {
     if ck_rec {
         return 0;
     }
-    ck_word(9);
+    ck_word(10);
     put_num(st_ops);
     put(' ');
     put_num(st_cases);

@@ -4,7 +4,7 @@
 //! random run through the interpreter evaluates every clause on real pre- and
 //! post-states, so the specs the checker proves are also observed to hold.
 
-use tempolang::ast::{Atom, Expr, NO_KEY, Program, SpecExpr, Ty};
+use tempolang::ast::{Atom, Expr, KeyRef, Program, SpecExpr, Ty};
 use tempolang::check::check;
 use tempolang::diag::Kind;
 use tempolang::interp::{Interp, Key, Outcome, State};
@@ -288,8 +288,15 @@ impl Rng {
 }
 
 /// The interpreter's cell for a state and key parameters.
-fn key(args: &[U256], state: u8, k0: u8, k1: u8) -> Key {
-    let arg = |k: u8| if k == NO_KEY { U256::ZERO } else { args[k as usize] };
+/// Key terms resolve as the interpreter's do; a state cell key reads the
+/// pre-state.
+fn key(prog: &Program, args: &[U256], pre: &State, state: u8, k0: KeyRef, k1: KeyRef) -> Key {
+    let arg = |k: KeyRef| match k {
+        KeyRef::None => U256::ZERO,
+        KeyRef::Param(p) => args[p as usize],
+        KeyRef::Const(c) => prog.consts[c as usize].value,
+        KeyRef::Cell { state, key } => pre.get(&Key { state, k0: args[key as usize], k1: U256::ZERO }),
+    };
     Key { state, k0: arg(k0), k1: arg(k1) }
 }
 
@@ -300,7 +307,7 @@ fn eval(prog: &Program, args: &[U256], pre: &State, post: &State, id: u32) -> I5
         Expr::Lit(v) => I512::from_u256(v),
         Expr::Param(p) => I512::from_u256(args[p as usize]),
         Expr::Scalar(s) => I512::from_u256(st.get(&Key::scalar(s))),
-        Expr::Map(m) => I512::from_u256(st.get(&key(args, m.state, m.k0, m.k1))),
+        Expr::Map(m) => I512::from_u256(st.get(&key(prog, args, pre, m.state, m.k0, m.k1))),
         Expr::Add(l, r) => eval(prog, args, pre, post, l).checked_add(eval(prog, args, pre, post, r)).unwrap(),
         Expr::Sub(l, r) => eval(prog, args, pre, post, l).checked_sub(eval(prog, args, pre, post, r)).unwrap(),
         Expr::Local(_) => unreachable!(),
@@ -333,6 +340,7 @@ fn run_specs(src: &str, seed: u64, n: usize) -> Option<String> {
                     2 => U256::MAX_U128,
                     _ => U256::from_u64(r.below(50)),
                 },
+                Ty::U64 | Ty::Bytes32 => U256::from_u64(r.below(3)),
             })
             .collect();
         let pre = it.state.clone();
@@ -347,7 +355,9 @@ fn run_specs(src: &str, seed: u64, n: usize) -> Option<String> {
         }
         if let Some(locs) = &op.modifies {
             let covered = |k: &Key| {
-                locs.iter().any(|l| l.state == k.state && (l.k0 == NO_KEY || key(&args, l.state, l.k0, l.k1) == *k))
+                locs.iter().any(|l| {
+                    l.state == k.state && (l.k0 == KeyRef::None || key(&prog, &args, &pre, l.state, l.k0, l.k1) == *k)
+                })
             };
             for k in pre.cells.keys().chain(post.cells.keys()) {
                 if pre.get(k) != post.get(k) && !covered(k) {

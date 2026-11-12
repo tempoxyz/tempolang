@@ -206,15 +206,28 @@ fn st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     return 0;
 }
 
-// The key of a map reference (variable s, parameters p0 and p1 or NO_KEY)
-// into IS_K0, IS_K1.
-fn map_key(p0: u64, p1: u64) -> u64 {
-    u_copy(IS_K0, IS_ARG + p0);
-    if p1 == NO_KEY {
-        u_zero(IS_K1);
+// Limb slot d = the value of KeyRef k (parse.tl's codes): a parameter's
+// argument, NO_KEY's 0, a constant's value, or a cell key's current value
+// (state s at key (argument k, 0)), which is its pre-state value in an
+// accepted program.
+fn key_val(d: u64, k: u64) -> u64 {
+    if k == NO_KEY {
+        u_zero(d);
+    } else if k < KEY_CONST {
+        u_copy(d, IS_ARG + k);
+    } else if k < KEY_CELL {
+        u_copy(d, CN_SLOT + k - KEY_CONST);
     } else {
-        u_copy(IS_K1, IS_ARG + p1);
+        let c = k - KEY_CELL;
+        st_get(d, c >> 3, IS_ARG + (c & 7), IS_ZERO);
     }
+    return 0;
+}
+
+// The key of a map reference (KeyRef codes k0 and k1) into IS_K0, IS_K1.
+fn map_key(k0: u64, k1: u64) -> u64 {
+    key_val(IS_K0, k0);
+    key_val(IS_K1, k1);
     return 0;
 }
 
@@ -249,7 +262,7 @@ fn pop(d: u64) -> u64 {
 // ---- evaluation ----
 
 // Push the value of expression id, or set stop on a fault.
-fn in_eval(id: u64) -> u64 {
+fn it_eval(id: u64) -> u64 {
     let k = ek[id];
     if k == 0 {
         return push(id);
@@ -270,11 +283,11 @@ fn in_eval(id: u64) -> u64 {
         st_get(IS_V, e_a[id], IS_K0, IS_K1);
         return push(IS_V);
     }
-    in_eval(e_a[id]);
+    it_eval(e_a[id]);
     if stop != STOP_NONE {
         return 0;
     }
-    in_eval(e_b[id]);
+    it_eval(e_b[id]);
     if stop != STOP_NONE {
         return 0;
     }
@@ -314,18 +327,18 @@ fn holds(op: u64, cmp: u64) -> u64 {
 
 // The conjunction of atoms a0..a0+n, short-circuiting as the native code
 // does; 0 with stop set on a fault.
-fn in_eval_cond(a0: u64, n: u64) -> u64 {
+fn it_eval_cond(a0: u64, n: u64) -> u64 {
     let k = a0;
     while k < a0 + n fuel MAX_ATOMS {
         let h = 0;
         if ak[k] == 1 {
             h = (u_cmp(IS_ARG + a_y[k], IS_ARG + a_z[k]) == 1) == a_x[k];
         } else {
-            in_eval(a_y[k]);
+            it_eval(a_y[k]);
             if stop != STOP_NONE {
                 return 0;
             }
-            in_eval(a_z[k]);
+            it_eval(a_z[k]);
             if stop != STOP_NONE {
                 return 0;
             }
@@ -375,7 +388,7 @@ fn exec_block(s: u64) -> u64 {
     while s != NIL fuel MAX_STMTS {
         let k = sk[s];
         if k == 0 {
-            let c = in_eval_cond(s_a[s], s_b[s]);
+            let c = it_eval_cond(s_a[s], s_b[s]);
             if stop != STOP_NONE {
                 return 0;
             }
@@ -386,13 +399,13 @@ fn exec_block(s: u64) -> u64 {
                 return 0;
             }
         } else if k == 1 {
-            in_eval(s_b[s]);
+            it_eval(s_b[s]);
             if stop != STOP_NONE {
                 return 0;
             }
             pop(IS_LOC + s_a[s]);
         } else if k == 2 {
-            in_eval(s_f[s]);
+            it_eval(s_f[s]);
             if stop != STOP_NONE {
                 return 0;
             }
@@ -418,7 +431,7 @@ fn exec_block(s: u64) -> u64 {
             journal(s_b[s]);
             st_put(s_b[s], IS_K0, IS_K1, IS_V);
         } else {
-            let c = in_eval_cond(s_a[s], s_b[s]);
+            let c = it_eval_cond(s_a[s], s_b[s]);
             if stop != STOP_NONE {
                 return 0;
             }
@@ -438,7 +451,8 @@ fn exec_block(s: u64) -> u64 {
 
 // Run operation op on the arguments in IS_ARG..: returns the stop code
 // (STOP_NONE for ok), the revert name in stop_s..stop_e. The caller checks
-// that address arguments fit in 160 bits.
+// that address arguments fit in 160 bits and u64 arguments in 64
+// (it_args_ok).
 fn interp_call(op: u64) -> u64 {
     jr_n = 0;
     vs_n = 0;
@@ -453,6 +467,24 @@ fn interp_call(op: u64) -> u64 {
         rollback();
     }
     return stop;
+}
+
+// Whether the arguments in IS_ARG.. fit op's parameter types: an address
+// at most 2^160 - 1, a u64 at most 2^64 - 1 (interp.rs asserts both).
+fn it_args_ok(op: u64) -> u64 {
+    let p = 0;
+    while p < op_np[op] fuel MAX_PARAMS {
+        let t = pa_ty[op_p0[op] + p];
+        let a = (IS_ARG + p) * 4;
+        if t == 0 && (limb[a + 3] != 0 || limb[a + 2] > 4294967295) {
+            return 0;
+        }
+        if t == 2 && (limb[a + 3] | limb[a + 2] | limb[a + 1]) != 0 {
+            return 0;
+        }
+        p = p + 1;
+    }
+    return 1;
 }
 
 // ---- invariants (over the integers, I512 slots 0.. as a stack) ----
@@ -500,7 +532,7 @@ fn map_sum(d: u64, m: u64) -> u64 {
 }
 
 // The index of the first invariant that fails, or NIL (check_invariants).
-fn check_invariants() -> u64 {
+fn it_check_invariants() -> u64 {
     let i = 0;
     while i < n_invs fuel MAX_INVS {
         let h = 1;

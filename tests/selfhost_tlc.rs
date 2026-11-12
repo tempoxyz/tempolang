@@ -169,12 +169,15 @@ fn check_and_gen_match_the_rust_tlc() {
 
 #[test]
 fn run_interprets_commands_from_stdin() {
-    let p = root().join("examples/tip20_core.tl");
-    let out = run(tlc_tl(), &["run", p.to_str().unwrap()], Some(b"g 7 50\nd\n"));
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.lines().filter(|l| l.starts_with("o ")).count() == 50, "{text}");
-    assert!(text.ends_with("end\n"), "{text}");
+    for file in ["examples/tip20_core.tl", "examples/tip20.tl"] {
+        let p = root().join(file);
+        let out = run(tlc_tl(), &["run", p.to_str().unwrap()], Some(b"g 7 50\nd\n"));
+        assert_eq!(out.status.code(), Some(0), "{file}: {}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.lines().filter(|l| l.starts_with("o ")).count() == 50, "{file}: {text}");
+        assert!(text.lines().any(|l| l.starts_with("ok ")), "{file}: no op succeeded: {text}");
+        assert!(text.ends_with("end\n"), "{file}: {text}");
+    }
 }
 
 #[test]

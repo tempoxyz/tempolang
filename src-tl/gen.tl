@@ -15,7 +15,9 @@
 // immediate (the expression id, whose limbs are in the u256 pool).
 //
 // A slot is one u64 too: a scalar is its state index; a map entry is
-// 2^32 + state * 2^16 + k0 * 2^8 + k1.
+// 2^32 + state * 2^20 + k0 * 2^10 + k1, the keys parse.tl's KeyRef codes
+// (a param index, NO_KEY, KEY_CONST + c or KEY_CELL + state * 8 + param),
+// each below 1024.
 
 const G_MAX_SLOTS = 64;
 // Slots collected per op before the 64-cell limit is checked.
@@ -123,7 +125,65 @@ fn g_add_slot(sl: u64) -> u64 {
 }
 
 fn g_map_slot(st: u64, k0: u64, k1: u64) -> u64 {
-    return G_MAP + (st << 16) + (k0 << 8) + k1;
+    return G_MAP + (st << 20) + (k0 << 10) + k1;
+}
+
+// A slot's state and keys (a scalar's keys are NO_KEY).
+fn g_sl_st(sl: u64) -> u64 {
+    if sl < G_MAP {
+        return sl;
+    }
+    return (sl - G_MAP) >> 20;
+}
+
+fn g_sl_k0(sl: u64) -> u64 {
+    if sl < G_MAP {
+        return NO_KEY;
+    }
+    return ((sl - G_MAP) >> 10) & 1023;
+}
+
+fn g_sl_k1(sl: u64) -> u64 {
+    if sl < G_MAP {
+        return NO_KEY;
+    }
+    return (sl - G_MAP) & 1023;
+}
+
+// A key as Program::key_text renders it: a param or const by name, a cell
+// as state[param].
+fn g_put_key(op: u64, k: u64) -> u64 {
+    if k >= KEY_CELL {
+        let c = k - KEY_CELL;
+        put_src(st_s[c / 8], st_e[c / 8]);
+        put('[');
+        put_src(pa_s[op_p0[op] + (c & 7)], pa_e[op_p0[op] + (c & 7)]);
+        put(']');
+    } else if k >= KEY_CONST {
+        put_src(cn_s[k - KEY_CONST], cn_e[k - KEY_CONST]);
+    } else if k != NO_KEY {
+        put_src(pa_s[op_p0[op] + k], pa_e[op_p0[op] + k]);
+    }
+    return 0;
+}
+
+// A slot as tlc gen's listing prints it: the state's name, or
+// Program::map_text of the map access.
+fn g_put_slot(op: u64, sl: u64) -> u64 {
+    let st = g_sl_st(sl);
+    put_src(st_s[st], st_e[st]);
+    if sl < G_MAP {
+        return 0;
+    }
+    put('[');
+    g_put_key(op, g_sl_k0(sl));
+    put(']');
+    if g_sl_k1(sl) != NO_KEY {
+        put('[');
+        g_put_key(op, g_sl_k1(sl));
+        put(']');
+    }
+    return 0;
 }
 
 fn g_collect_expr(id: u64) -> u64 {

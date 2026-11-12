@@ -231,11 +231,11 @@ fn tlc_atom(op: u64, a: u64) -> u64 {
     while e < tlc_f(216) fuel 16 {
         if tlc_f(736 + 8 * e) == a {
             put('[');
-            tlc_param(op, tlc_f(480 + 8 * e));
+            put_term(op, tlc_f(480 + 8 * e));
             put(']');
             if tlc_f(608 + 8 * e) != NO_KEY {
                 put('[');
-                tlc_param(op, tlc_f(608 + 8 * e));
+                put_term(op, tlc_f(608 + 8 * e));
                 put(']');
             }
             return 0;
@@ -305,37 +305,29 @@ fn tlc_lin(op: u64, lo: u64) -> u64 {
     return 0;
 }
 
+// The record's aliasing text (check.tl's put_alias over its key terms).
 fn tlc_alias(op: u64) -> u64 {
-    let na = tlc_f(64);
-    let ncls = 0;
-    let j = 0;
-    while j < na fuel 8 {
-        if tlc_f(72 + 8 * j) + 1 > ncls {
-            ncls = tlc_f(72 + 8 * j) + 1;
+    ck_alias_load(tlc_r);
+    put_alias();
+    return 0;
+}
+
+// Pieces of the guard and cell-key limit messages, NUL-separated.
+var tlc_gs: [u8; 192] = "guard\0` writes `\0` in `\0` on a path that does not establish guard `\0` (\0key `\0` is read after a write to `\0` on this path; v0 reads cell keys at their pre-state value\0";
+
+fn tlc_g(n: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < n fuel 8 {
+        while tlc_gs[i] != 0 fuel 128 {
+            i = i + 1;
         }
-        j = j + 1;
+        i = i + 1;
+        k = k + 1;
     }
-    let g = 0;
-    while g < ncls fuel 8 {
-        if g > 0 {
-            tlc_s(TS_NE);
-        }
-        let first = 1;
-        j = 0;
-        while j < na fuel 8 {
-            if tlc_f(72 + 8 * j) == g {
-                if !first {
-                    tlc_s(TS_EQ);
-                }
-                first = 0;
-                tlc_param(op, tlc_f(136 + 8 * j));
-            }
-            j = j + 1;
-        }
-        g = g + 1;
-    }
-    if ncls > 2 {
-        tlc_s(TS_PW);
+    while tlc_gs[i] != 0 fuel 128 {
+        put(tlc_gs[i]);
+        i = i + 1;
     }
     return 0;
 }
@@ -365,16 +357,25 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
     put(':');
     put_num(tlc_f(8));
     tlc_s(TS_ERR);
+    // tlc_strs lists the kinds without guard (check.tl's DK_GUARD).
+    let kk = kind;
+    if kind > DK_GUARD {
+        kk = kind - 1;
+    }
     let names = TS_K0;
     let k = 0;
-    while k < kind fuel 8 {
+    while k < kk fuel 8 {
         while tlc_strs[names] != 0 fuel 64 {
             names = names + 1;
         }
         names = names + 1;
         k = k + 1;
     }
-    tlc_s(names);
+    if kind == DK_GUARD {
+        tlc_g(0);
+    } else {
+        tlc_s(names);
+    }
     tlc_s(TS_ERR2);
     if kind == DK_GENESIS {
         tlc_s(TS_INVQ);
@@ -418,6 +419,24 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         put_src(st_s[inv_b[inv]], st_e[inv_b[inv]]);
         tlc_s(TS_CHG2);
         tlc_lin(op, 2848);
+    } else if kind == DK_GUARD {
+        tlc_g(1);
+        put_src(st_s[s_b[s]], st_e[s_b[s]]);
+        tlc_g(2);
+        tlc_stmt_text(s);
+        tlc_g(3);
+        put_src(gd_s[inv], gd_e[inv]);
+        tlc_g(4);
+        put_src(gd_ts[inv], gd_te[inv]);
+        put(')');
+    } else if kind == DK_LIMIT && tlc_f(48) >= 1000 {
+        tlc_s(TS_QC);
+        tlc_g(5);
+        ck_put_key(op, tlc_f(48) - 1000);
+        tlc_g(6);
+        let ks = (tlc_f(48) - 1000 - KEY_CELL) >> 3;
+        put_src(st_s[ks], st_e[ks]);
+        tlc_g(7);
     } else if kind == DK_RAE {
         tlc_s(TS_QCQ);
         tlc_stmt_text(s);
@@ -502,25 +521,6 @@ fn tlc_num4(v: u64) -> u64 {
     return 0;
 }
 
-fn tlc_slot(op: u64, sl: u64) -> u64 {
-    if sl < G_MAP {
-        put_src(st_s[sl], st_e[sl]);
-        return 0;
-    }
-    let v = sl - G_MAP;
-    let st = v >> 16;
-    put_src(st_s[st], st_e[st]);
-    put('[');
-    tlc_param(op, (v >> 8) & 255);
-    put(']');
-    if (v & 255) != NO_KEY {
-        put('[');
-        tlc_param(op, v & 255);
-        put(']');
-    }
-    return 0;
-}
-
 // The listing after "OUT: N bytes ...": op table and error table.
 fn tlc_listing() -> u64 {
     let o = 0;
@@ -538,7 +538,7 @@ fn tlc_listing() -> u64 {
             if k != 0 {
                 tlc_s(TS_COMMA);
             }
-            tlc_slot(o, g_all_slot[g_op_s0[o] + k]);
+            g_put_slot(o, g_all_slot[g_op_s0[o] + k]);
             k = k + 1;
         }
         tlc_s(TS_GEND);
@@ -705,8 +705,8 @@ fn tlc_run() -> u64 {
     return ir_go();
 }
 
-// tlc dst FILE [seed [n_seeds [n_ops]]]: dst/main.tl with gen.tl's listing
-// and code made by a forked child into src after the program.
+// tlc dst FILE [seed [n_seeds [n_ops [mode]]]]: dst/main.tl, which compiles
+// the program with gen.tl in the same process.
 fn tlc_dst() -> u64 {
     if sys_load_src(sys_argv(2)) != 0 {
         tlc_z(sys_argv(2));
@@ -716,41 +716,7 @@ fn tlc_dst() -> u64 {
     }
     let n = len;
     src[n] = 0;
-    let pid = sys_fork_capture();
-    if pid == 0 {
-        if lex() != 0 {
-            fail(K_SYNTAX, lex_line);
-        }
-        program();
-        if compile() != 0 {
-            exit(1);
-        }
-        put_num(asm_len);
-        tlc_s(TS_GBYTES);
-        tlc_listing();
-        put(0);
-        let i = 0;
-        while i < asm_len fuel ASM_CAP {
-            put(asm_code[i]);
-            i = i + 1;
-        }
-        flush();
-        exit(0);
-    }
-    let got = sys_collect(bufaddr(src) + n + 1, MAX_SRC - n - 1);
-    if sys_wait(pid) != 0 {
-        flush();
-        exit(1);
-    }
-    let total = n + 1 + got;
-    let z2 = n + 1;
-    while z2 < total && src[z2] != 0 fuel MAX_SRC {
-        z2 = z2 + 1;
-    }
-    if z2 >= total {
-        exit(2);
-    }
-    return dst_main(n, z2, total, 2);
+    return dst_main(n, n, n, 2);
 }
 
 fn main() -> u64 {

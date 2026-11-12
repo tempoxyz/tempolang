@@ -4,10 +4,20 @@
 // canonical AST dump, the format of tempolang::ast::Program::dump. The AST
 // is flat: fixed tables of states, invariants, ops, parameters, locals,
 // statements (linked by next), atoms (each condition a contiguous run) and
-// expressions (literals in the U256 limb pool, slot = expression id). On the
+// expressions (literals in the U256 limb pool, slot = expression id), plus
+// constants, guards (resolved per op after all ops, as resolve_guards) and
+// each op's key terms (constants and cells used as map keys). On the
 // first error it prints "error <kind> <line>" and exits 1, like parse().
 
-const MAX_STATES = 16;
+const MAX_STATES = 32;
+const MAX_CONSTS = 16;
+const MAX_TERMS = 8;
+const MAX_GUARDS = 256;
+const MAX_OGS = 65536;
+const KEY_CONST = 256;
+const KEY_CELL = 512;
+// Constant values live in the U256 limb pool at slot CN_SLOT + c.
+const CN_SLOT = 65600;
 const MAX_PARAMS = 6;
 const MAX_LOCALS = 8;
 const MAX_OPS = 4096;
@@ -57,9 +67,20 @@ const W_ADDR = 30;
 const W_ASSIGN = 31;
 const W_THEN = 32;
 const W_END = 33;
-const N_WORDS = 34;
+// Reserved words added with bool, extern, guard, u64, bytes32 and const
+// (34..39), and 'before' (40, not reserved).
+const W_BOOL = 34;
+const W_EXTERN = 35;
+const W_GUARD = 36;
+const W_U64 = 37;
+const W_BYTES32 = 38;
+const W_CONST = 39;
+const W_BEFORE = 40;
+const W_TRUE = 14;
+const W_FALSE = 15;
+const N_WORDS = 41;
 
-var words: [u8; 256] = "ledgerstatemapaddressu256invariantrequireelseletifopsummax_u256max_u128truefalsesyntaxnametypelimitinvconservescalarparamlocalexprlitaddsubcmpaddrassignthenend";
+var words: [u8; 256] = "ledgerstatemapaddressu256invariantrequireelseletifopsummax_u256max_u128truefalsesyntaxnametypelimitinvconservescalarparamlocalexprlitaddsubcmpaddrassignthenendboolexternguardu64bytes32constbefore";
 var wl: [u64; N_WORDS];
 var wo: [u64; N_WORDS];
 
@@ -71,6 +92,44 @@ var st_e: [u64; MAX_STATES];
 var st_kind: [u64; MAX_STATES];
 var st_line: [u64; MAX_STATES];
 var n_states: u64;
+// State flags (0/1) and key types (0 address, 1 u256 where there is no key,
+// 2 u64, 3 bytes32).
+var st_bool: [u64; MAX_STATES];
+var st_ext: [u64; MAX_STATES];
+var st_b32: [u64; MAX_STATES];
+var st_addr: [u64; MAX_STATES];
+var st_k0ty: [u64; MAX_STATES];
+var st_k1ty: [u64; MAX_STATES];
+
+// Constants: name, type, line; the value is limb slot CN_SLOT + c.
+var cn_s: [u64; MAX_CONSTS];
+var cn_e: [u64; MAX_CONSTS];
+var cn_ty: [u64; MAX_CONSTS];
+var cn_line: [u64; MAX_CONSTS];
+var n_consts: u64;
+
+// Guards: name, line, condition text, guarded states (bit s), and the token
+// position of the condition, parsed again per writing op.
+var gd_s: [u64; MAX_GUARDS];
+var gd_e: [u64; MAX_GUARDS];
+var gd_line: [u64; MAX_GUARDS];
+var gd_ts: [u64; MAX_GUARDS];
+var gd_te: [u64; MAX_GUARDS];
+var gd_mask: [u64; MAX_GUARDS];
+var gd_at: [u64; MAX_GUARDS];
+var n_guards: u64;
+
+// Op key terms (KeyRef codes of constants and cells): op o's are
+// tm_k[op_t0[o] .. op_t0[o] + op_nt[o]], op_t0[o] = o * MAX_TERMS.
+var tm_k: [u64; 32768];
+var cur_t0: u64;
+var cur_nt: u64;
+
+// Op guard instances: og_g (guard), og_a0/og_n (condition atom run).
+var og_g: [u64; MAX_OGS];
+var og_a0: [u64; MAX_OGS];
+var og_n: [u64; MAX_OGS];
+var n_og: u64;
 
 var inv_s: [u64; MAX_INVS];
 var inv_e: [u64; MAX_INVS];
@@ -90,6 +149,10 @@ var op_np: [u64; MAX_OPS];
 var op_l0: [u64; MAX_OPS];
 var op_nl: [u64; MAX_OPS];
 var op_body: [u64; MAX_OPS];
+var op_t0: [u64; MAX_OPS];
+var op_nt: [u64; MAX_OPS];
+var op_g0: [u64; MAX_OPS];
+var op_ng: [u64; MAX_OPS];
 var n_ops: u64;
 
 var pa_s: [u64; MAX_ALL_PARAMS];
@@ -170,6 +233,13 @@ fn init_words() -> u64 {
     wl[31] = 6;
     wl[32] = 4;
     wl[33] = 3;
+    wl[34] = 4;
+    wl[35] = 6;
+    wl[36] = 5;
+    wl[37] = 3;
+    wl[38] = 7;
+    wl[39] = 5;
+    wl[40] = 6;
     let i = 0;
     let o = 0;
     while i < N_WORDS fuel N_WORDS {
@@ -312,6 +382,28 @@ fn find_op(s: u64, e: u64) -> u64 {
     return NIL;
 }
 
+fn find_const(s: u64, e: u64) -> u64 {
+    let i = 0;
+    while i < n_consts fuel MAX_CONSTS {
+        if src_eq(cn_s[i], cn_e[i], s, e) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
+fn find_guard(s: u64, e: u64) -> u64 {
+    let i = 0;
+    while i < n_guards fuel MAX_GUARDS {
+        if src_eq(gd_s[i], gd_e[i], s, e) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
 fn find_inv(s: u64, e: u64) -> u64 {
     let i = 0;
     while i < n_invs fuel MAX_INVS {
@@ -335,8 +427,16 @@ fn new_name() -> u64 {
         }
         w = w + 1;
     }
-    if find_state(s, e) != NIL || find_param(s, e) != NIL || find_local(s, e) != NIL
-        || find_op(s, e) != NIL || find_inv(s, e) != NIL {
+    w = W_BOOL;
+    while w < W_BEFORE fuel N_WORDS {
+        if src_is(s, e, w) {
+            fail(K_NAME, tk_line[t]);
+        }
+        w = w + 1;
+    }
+    if find_state(s, e) != NIL || find_const(s, e) != NIL || find_param(s, e) != NIL
+        || find_local(s, e) != NIL || find_op(s, e) != NIL || find_inv(s, e) != NIL
+        || find_guard(s, e) != NIL {
         fail(K_NAME, tk_line[t]);
     }
     return t;
@@ -449,8 +549,12 @@ fn program() -> u64 {
     expect(T_IDENT);
     expect(T_SEMI);
     while tk_tag[pos] != T_EOF fuel MAX_TOKS {
-        if is_kw(pos, W_STATE) {
+        if is_kw(pos, W_STATE) || is_kw(pos, W_EXTERN) {
             state();
+        } else if is_kw(pos, W_CONST) {
+            pconst();
+        } else if is_kw(pos, W_GUARD) {
+            pguard();
         } else if is_kw(pos, W_INVARIANT) {
             invariant();
         } else if is_kw(pos, W_OP) {
@@ -459,29 +563,44 @@ fn program() -> u64 {
             fail(K_SYNTAX, tk_line[pos]);
         }
     }
+    resolve_guards();
     return 0;
 }
 
 fn state() -> u64 {
-    let kw = expect_word(W_STATE);
+    let kw = pos;
+    let ext = is_kw(kw, W_EXTERN);
+    pos = pos + 1;
     let nt = new_name();
     expect(T_COLON);
     let kind = 0;
+    let k0 = 1;
+    let k1 = 1;
     if is_kw(pos, W_MAP) {
         pos = pos + 1;
-        expect(T_LBRACKET);
-        expect_word(W_ADDRESS);
-        expect(T_RBRACKET);
+        k0 = key_type();
         kind = 1;
         if tk_tag[pos] == T_LBRACKET {
-            pos = pos + 1;
-            expect_word(W_ADDRESS);
-            expect(T_RBRACKET);
+            k1 = key_type();
             kind = 2;
         }
     }
-    expect_word(W_U256);
+    let vt = pos;
+    let boolean = is_kw(vt, W_BOOL);
+    let b32 = is_kw(vt, W_BYTES32);
+    let addr = is_kw(vt, W_ADDRESS);
+    if addr && kind != 0 {
+        fail(K_TYPE, tk_line[vt]);
+    }
+    if boolean || b32 || addr {
+        pos = pos + 1;
+    } else {
+        expect_word(W_U256);
+    }
     expect(T_SEMI);
+    if b32 && (kind == 2 || (kind == 1 && k0 == 0)) {
+        fail(K_TYPE, tk_line[vt]);
+    }
     if n_states >= MAX_STATES {
         fail(K_LIMIT, tk_line[kw]);
     }
@@ -489,7 +608,191 @@ fn state() -> u64 {
     st_e[n_states] = tk_e[nt];
     st_kind[n_states] = kind;
     st_line[n_states] = tk_line[kw];
+    st_bool[n_states] = boolean;
+    st_ext[n_states] = ext;
+    st_b32[n_states] = b32;
+    st_addr[n_states] = addr;
+    st_k0ty[n_states] = k0;
+    st_k1ty[n_states] = k1;
     n_states = n_states + 1;
+    return 0;
+}
+
+// The type of an opaque cell's value (3 bytes32, 0 address), else NIL.
+fn st_opaque(st: u64) -> u64 {
+    if st_b32[st] {
+        return 3;
+    }
+    if st_addr[st] {
+        return 0;
+    }
+    return NIL;
+}
+
+// "[" keyty "]": 0 address, 3 bytes32, 2 u64.
+fn key_type() -> u64 {
+    expect(T_LBRACKET);
+    let t = expect(T_IDENT);
+    let ty = 0;
+    if is_kw(t, W_ADDRESS) {
+        ty = 0;
+    } else if is_kw(t, W_BYTES32) {
+        ty = 3;
+    } else if is_kw(t, W_U64) {
+        ty = 2;
+    } else {
+        fail(K_SYNTAX, tk_line[t]);
+    }
+    expect(T_RBRACKET);
+    return ty;
+}
+
+// const NAME: ty = number;
+fn pconst() -> u64 {
+    let kw = expect_word(W_CONST);
+    let nt = new_name();
+    expect(T_COLON);
+    let tt = expect(T_IDENT);
+    let ty = 0;
+    if is_kw(tt, W_BYTES32) {
+        ty = 3;
+    } else if is_kw(tt, W_U64) {
+        ty = 2;
+    } else if is_kw(tt, W_U256) {
+        ty = 1;
+    } else if is_kw(tt, W_ADDRESS) {
+        ty = 0;
+    } else {
+        fail(K_SYNTAX, tk_line[tt]);
+    }
+    expect(T_ASSIGN);
+    let vt = expect(T_NUMBER);
+    // Past MAX_CONSTS the limit error below exits; parse into the last slot.
+    let c = n_consts;
+    if c >= MAX_CONSTS {
+        c = MAX_CONSTS - 1;
+    }
+    let d = CN_SLOT + c;
+    if !parse_lit(d, tk_s[vt], tk_e[vt]) {
+        fail(K_SYNTAX, tk_line[vt]);
+    }
+    if ty == 2 && (limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0) {
+        fail(K_TYPE, tk_line[vt]);
+    }
+    if ty == 0 && (limb[d * 4 + 3] != 0 || limb[d * 4 + 2] > M32) {
+        fail(K_TYPE, tk_line[vt]);
+    }
+    expect(T_SEMI);
+    if n_consts >= MAX_CONSTS {
+        fail(K_LIMIT, tk_line[kw]);
+    }
+    cn_s[n_consts] = tk_s[nt];
+    cn_e[n_consts] = tk_e[nt];
+    cn_ty[n_consts] = ty;
+    cn_line[n_consts] = tk_line[kw];
+    n_consts = n_consts + 1;
+    return 0;
+}
+
+// guard name: cond before s1, s2;  The condition is skipped here and parsed
+// once per op that writes a guarded state (resolve_guards). 'before' is not
+// reserved, so the condition ends at its first 'before'.
+fn pguard() -> u64 {
+    let kw = expect_word(W_GUARD);
+    let nt = new_name();
+    expect(T_COLON);
+    let at = pos;
+    let start = tk_s[pos];
+    while !is_kw(pos, W_BEFORE) fuel MAX_TOKS {
+        if tk_tag[pos] == T_EOF || tk_tag[pos] == T_SEMI {
+            fail(K_SYNTAX, tk_line[pos]);
+        }
+        pos = pos + 1;
+    }
+    let te = trim_end(start, tk_s[pos]);
+    pos = pos + 1;
+    let mask = 0;
+    while 1 fuel MAX_TOKS {
+        let t = expect(T_IDENT);
+        let st = find_state(tk_s[t], tk_e[t]);
+        if st == NIL {
+            fail(K_NAME, tk_line[t]);
+        }
+        if st_ext[st] {
+            fail(K_TYPE, tk_line[t]);
+        }
+        mask = mask | (1 << st);
+        if tk_tag[pos] != T_COMMA {
+            break;
+        }
+        pos = pos + 1;
+    }
+    expect(T_SEMI);
+    if n_guards >= MAX_GUARDS {
+        fail(K_LIMIT, tk_line[kw]);
+    }
+    gd_s[n_guards] = tk_s[nt];
+    gd_e[n_guards] = tk_e[nt];
+    gd_line[n_guards] = tk_line[kw];
+    gd_ts[n_guards] = start;
+    gd_te[n_guards] = te;
+    gd_mask[n_guards] = mask;
+    gd_at[n_guards] = at;
+    n_guards = n_guards + 1;
+    return 0;
+}
+
+// The states a statement list may write (bit s).
+fn op_wmask(s: u64) -> u64 {
+    let m = 0;
+    while s != NIL fuel MAX_STMTS {
+        if sk[s] == 2 {
+            m = m | (1 << s_b[s]);
+        } else if sk[s] == 3 {
+            m = m | op_wmask(s_c[s]) | op_wmask(s_d[s]);
+        }
+        s = s_next[s];
+    }
+    return m;
+}
+
+// Give each op an instance of every guard whose states it writes, the
+// condition parsed against the op's parameters (src/parse.rs resolve_guards).
+fn resolve_guards() -> u64 {
+    let end = pos;
+    let o = 0;
+    while o < n_ops fuel MAX_OPS {
+        let wm = op_wmask(op_body[o]);
+        op_g0[o] = n_og;
+        let g = 0;
+        while g < n_guards fuel MAX_GUARDS {
+            if (gd_mask[g] & wm) != 0 {
+                cur_p0 = op_p0[o];
+                cur_np = op_np[o];
+                cur_l0 = op_l0[o];
+                cur_nl = 0;
+                cur_t0 = op_t0[o];
+                cur_nt = op_nt[o];
+                in_op = 1;
+                pos = gd_at[g];
+                let a0 = n_atoms;
+                cond();
+                in_op = 0;
+                op_nt[o] = cur_nt;
+                if n_og == MAX_OGS {
+                    fail(K_LIMIT, gd_line[g]);
+                }
+                og_g[n_og] = g;
+                og_a0[n_og] = a0;
+                og_n[n_og] = n_atoms - a0;
+                n_og = n_og + 1;
+            }
+            g = g + 1;
+        }
+        op_ng[o] = n_og - op_g0[o];
+        o = o + 1;
+    }
+    pos = end;
     return 0;
 }
 
@@ -551,6 +854,9 @@ fn sum() -> u64 {
     if st_kind[idx] == 0 {
         fail(K_TYPE, tk_line[t]);
     }
+    if st_bool[idx] {
+        fail(K_TYPE, tk_line[t]);
+    }
     return idx;
 }
 
@@ -560,7 +866,7 @@ fn scalar_name() -> u64 {
     if idx == NIL {
         fail(K_NAME, tk_line[t]);
     }
-    if st_kind[idx] != 0 {
+    if st_kind[idx] != 0 || st_bool[idx] {
         fail(K_TYPE, tk_line[t]);
     }
     return idx;
@@ -576,6 +882,8 @@ fn op() -> u64 {
     cur_np = 0;
     cur_l0 = n_la;
     cur_nl = 0;
+    cur_t0 = n_ops * MAX_TERMS;
+    cur_nt = 0;
     in_op = 1;
     expect(T_LPAREN);
     while tk_tag[pos] != T_RPAREN fuel MAX_TOKS {
@@ -590,6 +898,10 @@ fn op() -> u64 {
             ty = 0;
         } else if is_kw(tt, W_U256) {
             ty = 1;
+        } else if is_kw(tt, W_U64) {
+            ty = 2;
+        } else if is_kw(tt, W_BYTES32) {
+            ty = 3;
         } else {
             fail(K_SYNTAX, tk_line[tt]);
         }
@@ -613,6 +925,10 @@ fn op() -> u64 {
     op_l0[n_ops] = cur_l0;
     op_nl[n_ops] = cur_nl;
     op_body[n_ops] = body;
+    op_t0[n_ops] = cur_t0;
+    op_nt[n_ops] = cur_nt;
+    op_g0[n_ops] = 0;
+    op_ng[n_ops] = 0;
     n_ops = n_ops + 1;
     in_op = 0;
     return 0;
@@ -704,6 +1020,9 @@ fn stmt() -> u64 {
         }
         fail(K_NAME, tk_line[tt]);
     }
+    if st_ext[st] {
+        fail(K_TYPE, tk_line[tt]);
+    }
     let target = 0;
     let k0 = 0;
     let k1 = 0;
@@ -725,7 +1044,20 @@ fn stmt() -> u64 {
         fail(K_SYNTAX, tk_line[ot]);
     }
     pos = pos + 1;
-    let e = expr();
+    let e = 0;
+    if st_bool[st] {
+        let vt = pos;
+        let tv = is_kw(vt, W_TRUE);
+        if aop != 0 || !(tv || is_kw(vt, W_FALSE)) {
+            fail(K_TYPE, tk_line[vt]);
+        }
+        pos = pos + 1;
+        e = add_small(tv);
+    } else if st_opaque(st) != NIL {
+        e = opaque_value(st_opaque(st), aop);
+    } else {
+        e = expr();
+    }
     let semi = expect(T_SEMI);
     let s = add_stmt(2, line, tk_s[first], tk_e[semi]);
     s_a[s] = target;
@@ -737,30 +1069,143 @@ fn stmt() -> u64 {
     return s;
 }
 
-// The keys of a map reference into mk0, mk1.
+// A literal expression 0 or 1.
+fn add_small(v: u64) -> u64 {
+    if n_exprs == MAX_EXPRS {
+        fail(K_LIMIT, tk_line[pos]);
+    }
+    u_set(n_exprs, v, 0, 0, 0);
+    return add_expr(0, 0, 0, 0);
+}
+
+// A literal expression with the value of limb slot d (a constant).
+fn add_lit_slot(d: u64) -> u64 {
+    if n_exprs == MAX_EXPRS {
+        fail(K_LIMIT, tk_line[pos]);
+    }
+    u_copy(n_exprs, d);
+    return add_expr(0, 0, 0, 0);
+}
+
+// The right side of x = ... for an opaque x of type ty (3 bytes32, 0
+// address): a parameter, constant or scalar cell of that type.
+fn opaque_value(ty: u64, aop: u64) -> u64 {
+    let vt = pos;
+    if aop != 0 || tk_tag[vt] != T_IDENT {
+        fail(K_TYPE, tk_line[vt]);
+    }
+    let s = tk_s[vt];
+    let e = tk_e[vt];
+    let p = find_param(s, e);
+    if p != NIL {
+        if pa_ty[cur_p0 + p] != ty {
+            fail(K_TYPE, tk_line[vt]);
+        }
+        pos = pos + 1;
+        return add_expr(1, p, 0, 0);
+    }
+    let c = find_const(s, e);
+    if c != NIL {
+        if cn_ty[c] != ty {
+            fail(K_TYPE, tk_line[vt]);
+        }
+        pos = pos + 1;
+        return add_lit_slot(CN_SLOT + c);
+    }
+    if find_local(s, e) == NIL {
+        let st = find_state(s, e);
+        if st != NIL {
+            if st_kind[st] != 0 || st_opaque(st) != ty {
+                fail(K_TYPE, tk_line[vt]);
+            }
+            pos = pos + 1;
+            return add_expr(3, st, 0, 0);
+        }
+    }
+    fail(K_TYPE, tk_line[vt]);
+    return 0;
+}
+
+// The keys of a map reference into mk0, mk1 (KeyRef codes).
 fn map_keys(st: u64) -> u64 {
-    let k0 = key();
+    let k0 = key(st_k0ty[st]);
     let k1 = NO_KEY;
     if st_kind[st] == 2 {
-        k1 = key();
+        k1 = key(st_k1ty[st]);
     }
     mk0 = k0;
     mk1 = k1;
     return 0;
 }
 
-fn key() -> u64 {
+// Record a constant or cell key as one of the current op's terms.
+fn add_term(k: u64, line: u64) -> u64 {
+    let i = 0;
+    while i < cur_nt fuel MAX_TERMS {
+        if tm_k[cur_t0 + i] == k {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if cur_nt >= MAX_TERMS {
+        fail(K_LIMIT, line);
+    }
+    tm_k[cur_t0 + cur_nt] = k;
+    cur_nt = cur_nt + 1;
+    return 0;
+}
+
+// "[" key "]" for a key of type ty: a parameter p, a constant
+// (KEY_CONST + c) or a bytes32 cell state[param] (KEY_CELL + s * 8 + p).
+fn key(ty: u64) -> u64 {
     expect(T_LBRACKET);
     let t = expect(T_IDENT);
+    let s = tk_s[t];
+    let e = tk_e[t];
+    let k = 0;
+    if tk_tag[pos] == T_LBRACKET {
+        let st = find_state(s, e);
+        if st == NIL {
+            fail(K_NAME, tk_line[t]);
+        }
+        if !st_b32[st] || st_kind[st] != 1 || ty != 3 {
+            fail(K_TYPE, tk_line[t]);
+        }
+        let inner = st_k0ty[st];
+        expect(T_LBRACKET);
+        let pt = expect(T_IDENT);
+        expect(T_RBRACKET);
+        let cp = find_param(tk_s[pt], tk_e[pt]);
+        if cp == NIL {
+            fail(K_NAME, tk_line[pt]);
+        }
+        if pa_ty[cur_p0 + cp] != inner {
+            fail(K_TYPE, tk_line[pt]);
+        }
+        k = KEY_CELL + st * 8 + cp;
+    } else {
+        let p = find_param(s, e);
+        if p != NIL {
+            if pa_ty[cur_p0 + p] != ty {
+                fail(K_TYPE, tk_line[t]);
+            }
+            k = p;
+        } else {
+            let c = find_const(s, e);
+            if c == NIL {
+                fail(K_NAME, tk_line[t]);
+            }
+            if cn_ty[c] != ty {
+                fail(K_TYPE, tk_line[t]);
+            }
+            k = KEY_CONST + c;
+        }
+    }
     expect(T_RBRACKET);
-    let idx = find_param(tk_s[t], tk_e[t]);
-    if idx == NIL {
-        fail(K_NAME, tk_line[t]);
+    if k >= KEY_CONST {
+        add_term(k, tk_line[t]);
     }
-    if pa_ty[cur_p0 + idx] != 0 {
-        fail(K_TYPE, tk_line[t]);
-    }
-    return idx;
+    return k;
 }
 
 fn cond() -> u64 {
@@ -803,6 +1248,31 @@ fn atom() -> u64 {
         pos = pos + 3;
         return add_atom(1, tk_tag[ot] == T_EQ, a, b);
     }
+    // A bool cell, read as cell == 1 (or == 0 under '!').
+    let neg = tk_tag[pos] == T_BANG;
+    let bt = pos;
+    if neg {
+        bt = peek_at(1);
+    }
+    let bs = bool_state(bt);
+    if bs != NIL {
+        pos = pos + 1 + neg;
+        let cell = 0;
+        if st_kind[bs] == 0 {
+            cell = add_expr(3, bs, 0, 0);
+        } else {
+            if !in_op {
+                fail(K_TYPE, tk_line[bt]);
+            }
+            map_keys(bs);
+            cell = add_expr(4, bs, mk0, mk1);
+        }
+        let one = add_small(!neg);
+        return add_atom(0, 4, cell, one);
+    }
+    if neg {
+        fail(K_TYPE, tk_line[bt]);
+    }
     let l = expr();
     let ot = pos;
     let t = tk_tag[ot];
@@ -819,6 +1289,22 @@ fn atom() -> u64 {
     pos = pos + 1;
     let r = expr();
     return add_atom(0, cop, l, r);
+}
+
+fn bool_state(t: u64) -> u64 {
+    if tk_tag[t] != T_IDENT {
+        return NIL;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if find_param(s, e) != NIL || find_local(s, e) != NIL || find_const(s, e) != NIL {
+        return NIL;
+    }
+    let st = find_state(s, e);
+    if st == NIL || !st_bool[st] {
+        return NIL;
+    }
+    return st;
 }
 
 fn expr() -> u64 {
@@ -878,13 +1364,24 @@ fn term() -> u64 {
         }
         i = find_param(s, e);
         if i != NIL {
-            if pa_ty[cur_p0 + i] != 1 {
+            let pt = pa_ty[cur_p0 + i];
+            if pt != 1 && pt != 2 {
                 fail(K_TYPE, tk_line[t]);
             }
             return add_expr(1, i, 0, 0);
         }
+        let c = find_const(s, e);
+        if c != NIL {
+            if cn_ty[c] == 3 || cn_ty[c] == 0 {
+                fail(K_TYPE, tk_line[t]);
+            }
+            return add_lit_slot(CN_SLOT + c);
+        }
         let st = find_state(s, e);
         if st != NIL {
+            if st_bool[st] || st_opaque(st) != NIL {
+                fail(K_TYPE, tk_line[t]);
+            }
             if st_kind[st] == 0 {
                 return add_expr(3, st, 0, 0);
             }
@@ -928,6 +1425,25 @@ fn bar(s: u64, e: u64) -> u64 {
     put(' ');
     put_src(s, e);
     put('\n');
+    return 0;
+}
+
+// A KeyRef as Rust's Display prints it: p, 255, c<i>, cell<s>.<k>.
+fn put_key(k: u64) -> u64 {
+    if k < KEY_CONST {
+        put_num(k);
+    } else if k < KEY_CELL {
+        put('c');
+        put_num(k - KEY_CONST);
+    } else {
+        put('c');
+        put('e');
+        put('l');
+        put('l');
+        put_num((k - KEY_CELL) >> 3);
+        put('.');
+        put_num((k - KEY_CELL) & 7);
+    }
     return 0;
 }
 
@@ -991,9 +1507,9 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
                 sp();
                 put_num(s_b[s]);
                 sp();
-                put_num(s_c[s]);
+                put_key(s_c[s]);
                 sp();
-                put_num(s_d[s]);
+                put_key(s_d[s]);
             }
             sp();
             put_num(s_f[s]);
@@ -1127,9 +1643,9 @@ fn dump() -> u64 {
             sp();
             put_num(e_a[i]);
             sp();
-            put_num(e_b[i]);
+            put_key(e_b[i]);
             sp();
-            put_num(e_c[i]);
+            put_key(e_c[i]);
         } else {
             if k == 5 {
                 put_word(W_ADD);

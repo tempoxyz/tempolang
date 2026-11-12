@@ -32,7 +32,7 @@ case of its address parameters (every set partition: `from == to`,
 
 Errors name the operation, the invariant, the alias case and the path:
 
-    tip20_core.tl:34: error[conservation]: op `transfer` breaks invariant `conserve`
+    tip20_core.tl:46: error[conservation]: op `transfer` breaks invariant `conserve`
     (sum(balance) == total_supply): sum(balance) changes by amount but total_supply changes by 0
         aliasing: from == to
 
@@ -78,15 +78,19 @@ run anywhere.
 - zempo's transfer_from writes the allowance before the balance check and relies
   on the call frame to revert; tl-ledger's checks-before-effects rule rejects
   that order (a canary), so the tl program checks both first. Same result.
-- A mint with `total_supply + amount > max_u256` panics with Panic(0x11) in zempo
-  but reverts SupplyCapExceeded in tl. Both revert; the revert data differ.
+- A mint with `total_supply + amount > max_u256` panics with Panic(0x11) in the
+  reference (checked_add before the cap check); tl models it as an explicit
+  `UnderOverflow` require ahead of SupplyCapExceeded, so the revert reasons match.
+- Recipient::validate (zero or TIP-20-prefixed target -> InvalidRecipient) runs
+  before allowance, balance and cap checks; both examples check it first.
 - `from == to` is a no-op in zempo by sequential debit then credit (the spec's
   exception is for `to == 0`, used by burn); tl proves conservation in that case.
 
 ## Not in v0
 
-Roles, pause, TIP-403 policies, recipient validation, virtual addresses, events,
-memos, rewards and gas. The checker knows only linear facts (`!=` gives none).
+In tip20_core.tl: roles, pause, TIP-403 policies, virtual addresses, events,
+memos, rewards and gas (examples/tip20.tl covers all 26 state-changing TIP-20
+entry points, with rewards as they run from T8). The checker knows only linear facts (`!=` gives none).
 The generated code is checked by simulation, not by translation validation.
 The checker itself is not verified.
 

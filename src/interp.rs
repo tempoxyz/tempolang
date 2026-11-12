@@ -109,8 +109,10 @@ impl<'p> Interp<'p> {
         let op = &prog.ops[op_index];
         assert_eq!(args.len(), op.params.len());
         for (p, a) in op.params.iter().zip(args) {
-            if p.ty == Ty::Address {
-                assert!(*a <= U256::MAX_ADDRESS, "address argument above 2^160");
+            match p.ty {
+                Ty::Address => assert!(*a <= U256::MAX_ADDRESS, "address argument above 2^160"),
+                Ty::U64 => assert!(*a <= U256::from_u64(u64::MAX), "u64 argument above 2^64 - 1"),
+                Ty::U256 | Ty::Bytes32 => {}
             }
         }
         self.journal.clear();
@@ -141,7 +143,10 @@ impl<'p> Interp<'p> {
                 StmtKind::Let { local, expr } => f.locals[*local as usize] = self.eval(f, *expr)?,
                 StmtKind::Assign { target, op, expr } => {
                     let rhs = self.eval(f, *expr)?;
-                    let key = lkey(f, *target);
+                    let key = match *target {
+                        LValue::Scalar(s) => Key::scalar(s),
+                        LValue::Map(m) => self.map_key(f, m),
+                    };
                     let cur = self.state.get(&key);
                     let value = match op {
                         AssignOp::Set => rhs,
@@ -187,25 +192,27 @@ impl<'p> Interp<'p> {
             Expr::Param(p) => f.args[p as usize],
             Expr::Local(l) => f.locals[l as usize],
             Expr::Scalar(s) => self.state.get(&Key::scalar(s)),
-            Expr::Map(m) => self.state.get(&map_key(f, m)),
+            Expr::Map(m) => self.state.get(&self.map_key(f, m)),
             Expr::Add(l, r) => self.eval(f, l)?.checked_add(self.eval(f, r)?).ok_or(Stop::Fault("overflow"))?,
             Expr::Sub(l, r) => self.eval(f, l)?.checked_sub(self.eval(f, r)?).ok_or(Stop::Fault("underflow"))?,
         })
     }
 }
 
-fn map_key(f: &Frame, m: MapRef) -> Key {
-    Key {
-        state: m.state,
-        k0: f.args[m.k0 as usize],
-        k1: if m.k1 == NO_KEY { U256::ZERO } else { f.args[m.k1 as usize] },
+impl Interp<'_> {
+    /// A key's value now. A cell key reads the current state, which is its
+    /// pre-state value in an accepted program.
+    fn key(&self, f: &Frame, k: KeyRef) -> U256 {
+        match k {
+            KeyRef::None => U256::ZERO,
+            KeyRef::Param(p) => f.args[p as usize],
+            KeyRef::Const(c) => self.prog.consts[c as usize].value,
+            KeyRef::Cell { state, key } => self.state.get(&Key { state, k0: f.args[key as usize], k1: U256::ZERO }),
+        }
     }
-}
 
-fn lkey(f: &Frame, target: LValue) -> Key {
-    match target {
-        LValue::Scalar(s) => Key::scalar(s),
-        LValue::Map(m) => map_key(f, m),
+    fn map_key(&self, f: &Frame, m: MapRef) -> Key {
+        Key { state: m.state, k0: self.key(f, m.k0), k1: self.key(f, m.k1) }
     }
 }
 

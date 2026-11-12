@@ -11,18 +11,29 @@
 //!   sum(m) over the touched entries must equal the change of s;
 //! - no require follows a state write, so a revert never leaves partial
 //!   writes (atomic by construction);
-//! - every invariant holds in the all-zero genesis state.
+//! - every invariant holds in the all-zero genesis state;
+//! - every write to a guarded state happens on a path whose checks imply the
+//!   guard's condition (authorization paths: a guard such as
+//!   `guard unpaused: !paused before balance` makes a forgotten pause check
+//!   a compile error, not a review comment).
 //!
-//! Alias cases are the set partitions of the operation's address parameters:
-//! in each, parameters in one class are the same address and parameters in
-//! different classes are different addresses, so map entries are exactly
-//! identified. Proofs go through prover.rs, which is sound and gives up
+//! Bool cells are 0 or 1: the parser admits only `true`/`false` writes, and
+//! an extern (environment input) must be supplied as 0 or 1 by its caller.
+//!
+//! Alias cases are the set partitions of the operation's key terms (its
+//! address, u64 and bytes32 parameters, and the constants and state cells it
+//! uses as map keys), each class holding terms of one type: in each case,
+//! terms in one class are equal and terms in different classes differ, so
+//! map entries are exactly identified. Two constants of different values
+//! never share a class. A state cell used as a key (role_admins[role]) is a
+//! term read at its pre-state value; a key read after a write to its state on
+//! the same path is rejected, so that reading stays exact. Proofs go through prover.rs, which is sound and gives up
 //! (rejects) rather than guess.
 
 use crate::ast::*;
 use crate::diag::{Diag, Kind};
 use crate::num::{I512, U256};
-use crate::parse::{MAX_LOCALS, MAX_PARAMS, MAX_STATES};
+use crate::parse::{MAX_LOCALS, MAX_PARAMS, MAX_STATES, MAX_TERMS};
 use crate::prover::{self, Lin, MAX_VARS, Overflow};
 
 pub const MAX_FACTS: usize = 64;
@@ -31,6 +42,10 @@ pub const MAX_PATH: usize = 16;
 const MAX_CMPS: usize = 8;
 /// At most this many != splits in one ensures proof (2^n cases).
 pub const MAX_SPLITS: usize = 6;
+/// Key terms of one operation: its parameters, then its constant and cell keys.
+const N_TERMS: usize = MAX_PARAMS + MAX_TERMS;
+/// No key.
+const NO_TERM: u8 = 0xff;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AtomKind {
@@ -63,6 +78,8 @@ struct Ctx<'a> {
     entries: Vec<Entry>,
     locals: [Lin; MAX_LOCALS],
     effected: bool,
+    /// Bit s: state s was written on this path.
+    written: u32,
     path: Vec<(&'a Stmt, bool)>,
     /// l != r assumptions on this path: not linear, so overflow and invariant
     /// proofs ignore them; ensures proofs split each into l < r or l > r.
@@ -80,6 +97,7 @@ impl Ctx<'_> {
             entries: Vec::new(),
             locals: [Lin::default(); MAX_LOCALS],
             effected: false,
+            written: 0,
             path: Vec::new(),
             nes: Vec::new(),
         }
@@ -133,7 +151,8 @@ pub fn check(prog: &Program) -> CheckResult {
     let mut c = Checker {
         prog,
         op: None,
-        rep: [0; MAX_PARAMS],
+        rep: [0; N_TERMS],
+        class_val: [None; N_TERMS],
         aliasing: String::new(),
         line: 0,
         diags: Vec::new(),
@@ -150,7 +169,10 @@ pub fn check(prog: &Program) -> CheckResult {
 struct Checker<'a> {
     prog: &'a Program,
     op: Option<&'a Op>,
-    rep: [u8; MAX_PARAMS],
+    /// Each key term's class representative (its first term).
+    rep: [u8; N_TERMS],
+    /// The constant value of each representative's class, if it has one.
+    class_val: [Option<U256>; N_TERMS],
     aliasing: String,
     line: u32,
     diags: Vec<Diag>,
@@ -222,60 +244,125 @@ impl<'a> Checker<'a> {
         self.op = Some(op);
         self.line = op.line;
         self.aliasing.clear();
-        let mut addr = Vec::new();
-        for (i, p) in op.params.iter().enumerate() {
+        // Key terms: key-typed parameters first (so a class's representative
+        // is a parameter whenever it holds one), then constants and cells.
+        let mut terms = Vec::new();
+        for i in 0..N_TERMS {
             self.rep[i] = i as u8;
-            if p.ty == Ty::Address {
-                addr.push(i as u8);
+            self.class_val[i] = None;
+        }
+        for (i, p) in op.params.iter().enumerate() {
+            if p.ty.is_key() {
+                terms.push(KeyTerm { id: i as u8, ty: p.ty, val: None });
             }
         }
-        let mut classes = vec![0u8; addr.len()];
-        self.partitions(&addr, &mut classes, 0, 0)
+        for (i, k) in op.terms.iter().enumerate() {
+            let val = match *k {
+                KeyRef::Const(c) => Some(self.prog.consts[c as usize].value),
+                _ => None,
+            };
+            terms.push(KeyTerm { id: (MAX_PARAMS + i) as u8, ty: self.prog.key_ty(op, *k), val });
+        }
+        let mut classes = vec![0u8; terms.len()];
+        self.partitions(&terms, &mut classes, 0, 0)
     }
 
-    /// Enumerate set partitions as restricted growth strings.
-    fn partitions(&mut self, addr: &[u8], classes: &mut [u8], i: usize, used: u8) -> R<()> {
-        if i == addr.len() {
-            for (j, &a) in addr.iter().enumerate() {
-                let first = (0..j).find(|&k| classes[k] == classes[j]).unwrap_or(j);
-                self.rep[a as usize] = addr[first];
+    /// Enumerate set partitions as restricted growth strings, joining only
+    /// terms of one type and never two different constants.
+    fn partitions(&mut self, terms: &[KeyTerm], classes: &mut [u8], i: usize, used: u8) -> R<()> {
+        if i == terms.len() {
+            // Equal constants must share a class.
+            for a in 0..terms.len() {
+                for b in a + 1..terms.len() {
+                    if terms[a].val.is_some() && terms[a].val == terms[b].val && classes[a] != classes[b] {
+                        return Ok(());
+                    }
+                }
             }
-            self.aliasing = self.alias_text(addr, classes);
+            for (j, t) in terms.iter().enumerate() {
+                let first = (0..j).find(|&k| classes[k] == classes[j]).unwrap_or(j);
+                self.rep[t.id as usize] = terms[first].id;
+            }
+            for t in terms {
+                if t.val.is_some() {
+                    self.class_val[self.rep[t.id as usize] as usize] = t.val;
+                }
+            }
+            self.aliasing = self.alias_text(terms, classes);
             self.stats.alias_cases += 1;
-            return self.run_case();
+            let r = self.run_case();
+            for t in terms {
+                self.class_val[t.id as usize] = None;
+            }
+            return r;
         }
         // Newest class first, so the all-distinct case is checked first.
         for g in (0..=used).rev() {
+            if g < used {
+                let first = classes[..i].iter().position(|&c| c == g).expect("class g is in use");
+                let clash = terms[i].val.is_some()
+                    && (0..i).any(|k| classes[k] == g && terms[k].val.is_some() && terms[k].val != terms[i].val);
+                if terms[first].ty != terms[i].ty || clash {
+                    continue;
+                }
+            }
             classes[i] = g;
-            self.partitions(addr, classes, i + 1, if g == used { used + 1 } else { used })?;
+            self.partitions(terms, classes, i + 1, if g == used { used + 1 } else { used })?;
         }
         Ok(())
     }
 
+    fn term_name(&self, id: u8) -> String {
+        let op = self.op();
+        if (id as usize) < MAX_PARAMS {
+            op.params[id as usize].name.clone()
+        } else {
+            self.prog.key_text(op, op.terms[id as usize - MAX_PARAMS])
+        }
+    }
+
     /// "from != to", "from == to", "spender == to != from" (classes joined
-    /// by !=, pairwise when there are more than two).
-    fn alias_text(&self, addr: &[u8], classes: &[u8]) -> String {
-        if addr.len() < 2 {
-            return String::new();
-        }
-        let n_classes = classes.iter().map(|g| g + 1).max().unwrap_or(0);
-        let mut out = String::new();
-        for g in 0..n_classes {
-            if g > 0 {
-                out += " != ";
+    /// by !=, pairwise when there are more than two), one group per key type
+    /// with at least two terms, groups joined by "; ".
+    fn alias_text(&self, terms: &[KeyTerm], classes: &[u8]) -> String {
+        let mut groups = Vec::new();
+        for ty in [Ty::Address, Ty::Bytes32, Ty::U64] {
+            let members: Vec<usize> = (0..terms.len()).filter(|&j| terms[j].ty == ty).collect();
+            if members.len() < 2 {
+                continue;
             }
-            let names: Vec<&str> = addr
-                .iter()
-                .zip(classes)
-                .filter(|(_, c)| **c == g)
-                .map(|(a, _)| self.op().params[*a as usize].name.as_str())
-                .collect();
-            out += &names.join(" == ");
+            let mut seen: Vec<u8> = Vec::new();
+            for &j in &members {
+                if !seen.contains(&classes[j]) {
+                    seen.push(classes[j]);
+                }
+            }
+            let mut out = String::new();
+            for (n, g) in seen.iter().enumerate() {
+                if n > 0 {
+                    out += " != ";
+                }
+                let names: Vec<String> =
+                    members.iter().filter(|&&j| classes[j] == *g).map(|&j| self.term_name(terms[j].id)).collect();
+                out += &names.join(" == ");
+            }
+            if seen.len() > 2 {
+                out += " (pairwise)";
+            }
+            groups.push(out);
         }
-        if n_classes > 2 {
-            out += " (pairwise)";
-        }
-        out
+        groups.join("; ")
+    }
+
+    /// The representative term of a key, or NO_TERM.
+    fn key_rep(&self, k: KeyRef) -> u8 {
+        let op = self.op();
+        let id = match k {
+            KeyRef::None => return NO_TERM,
+            KeyRef::Param(p) => p as usize,
+            _ => MAX_PARAMS + op.terms.iter().position(|t| *t == k).expect("the parser records every key term"),
+        };
+        self.rep[id]
     }
 
     fn run_case(&mut self) -> R<()> {
@@ -308,9 +395,21 @@ impl<'a> Checker<'a> {
         }
         let a = ctx.atoms.len();
         ctx.atoms.push(kind);
-        // Every value is a u256.
+        // Every value is a u256; a bool is 0 or 1.
         self.add_fact(ctx, Lin::variable(a))?;
-        let hi = self.lin(ctx, max_u256().sub(&Lin::variable(a)))?;
+        let state = match kind {
+            AtomKind::Param(_) => None,
+            AtomKind::Scalar(s) => Some(s),
+            AtomKind::Map(k) => Some(k.state),
+        };
+        let top = match (kind, state) {
+            (_, Some(s)) if self.prog.states[s as usize].boolean => Lin::constant(I512::from_i64(1)),
+            (AtomKind::Param(p), _) if self.op().params[p as usize].ty == Ty::U64 => {
+                Lin::constant(I512::from_u256(U256::from_u64(u64::MAX)))
+            }
+            _ => max_u256(),
+        };
+        let hi = self.lin(ctx, top.sub(&Lin::variable(a)))?;
         self.add_fact(ctx, hi)?;
         Ok(a as u8)
     }
@@ -388,11 +487,20 @@ impl<'a> Checker<'a> {
     }
 
     fn entry(&mut self, ctx: &mut Ctx<'a>, m: MapRef) -> R<usize> {
-        let key = Key {
-            state: m.state,
-            k0: self.rep[m.k0 as usize],
-            k1: if m.k1 == NO_KEY { NO_KEY } else { self.rep[m.k1 as usize] },
-        };
+        for k in [m.k0, m.k1] {
+            if let KeyRef::Cell { state, .. } = k
+                && ctx.written & (1 << state) != 0
+            {
+                let msg = format!(
+                    "op `{}`: key `{}` is read after a write to `{}` on this path; v0 reads cell keys at their pre-state value",
+                    self.op().name,
+                    self.prog.key_text(self.op(), k),
+                    self.prog.states[state as usize].name
+                );
+                return Err(self.fail(Some(ctx), Kind::Limit, "", msg));
+            }
+        }
+        let key = Key { state: m.state, k0: self.key_rep(m.k0), k1: self.key_rep(m.k1) };
         if let Some(i) = ctx.entries.iter().position(|e| e.key == key) {
             return Ok(i);
         }
@@ -476,6 +584,11 @@ impl<'a> Checker<'a> {
     }
 
     fn exec_assign(&mut self, ctx: &mut Ctx<'a>, stmt: &'a Stmt, target: LValue, aop: AssignOp, expr: ExprId) -> R<()> {
+        let st = match target {
+            LValue::Scalar(s) => s,
+            LValue::Map(m) => m.state,
+        };
+        self.check_guards(ctx, stmt, st)?;
         let rhs = self.eval(ctx, expr, stmt)?;
         let cur = match target {
             LValue::Scalar(s) => ctx.scalars[s as usize],
@@ -516,7 +629,60 @@ impl<'a> Checker<'a> {
             }
         }
         ctx.effected = true;
+        ctx.written |= 1 << st;
         Ok(())
+    }
+
+    /// Before a write to state st: every guard on st must be implied by
+    /// what this path has established.
+    fn check_guards(&mut self, ctx: &mut Ctx<'a>, stmt: &'a Stmt, st: u8) -> R<()> {
+        let op = self.op();
+        let prog = self.prog;
+        for og in &op.guards {
+            let g = &prog.guards[og.guard as usize];
+            if !g.states.contains(&st) {
+                continue;
+            }
+            let ev = self.eval_cond(ctx, &og.cond, stmt)?;
+            let mut holds = !ev.static_false;
+            for e in &ev.cmps {
+                if !holds {
+                    break;
+                }
+                holds = self.implied(ctx, *e)?;
+            }
+            if !holds {
+                let msg = format!(
+                    "op `{}` writes `{}` in `{}` on a path that does not establish guard `{}` ({})",
+                    op.name, prog.states[st as usize].name, stmt.text, g.name, g.text
+                );
+                return Err(self.fail(Some(ctx), Kind::Guard, &g.name, msg));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the path's facts imply the comparison.
+    fn implied(&mut self, ctx: &Ctx<'a>, e: CmpEval) -> R<bool> {
+        if e.op == CmpOp::Ne {
+            // l != r holds when l > r or l < r is implied.
+            let d = self.lin(ctx, e.l.sub(&e.r))?;
+            let gt = self.lin(ctx, d.add_const(-1))?;
+            if self.prove(ctx, &gt) {
+                return Ok(true);
+            }
+            let d = self.lin(ctx, e.r.sub(&e.l))?;
+            let lt = self.lin(ctx, d.add_const(-1))?;
+            return Ok(self.prove(ctx, &lt));
+        }
+        let mut want = Ctx::new();
+        self.assume_cmp(&mut want, e)?;
+        for goal in &want.facts {
+            if !self.prove(ctx, goal) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Conjunctions short-circuit (in the interpreter and the native code),
@@ -589,6 +755,13 @@ impl<'a> Checker<'a> {
         Ok(match self.prog.exprs[id as usize] {
             Expr::Lit(v) => Lin::constant(I512::from_u256(v)),
             Expr::Param(p) => {
+                // A u64 parameter is a key term too: equal ones share one
+                // value, and one equal to a constant is that constant.
+                let is_key = self.op().params[p as usize].ty.is_key();
+                let p = if is_key { self.rep[p as usize] } else { p };
+                if is_key && let Some(v) = self.class_val[p as usize] {
+                    return Ok(Lin::constant(I512::from_u256(v)));
+                }
                 let a = match ctx.param_atom[p as usize] {
                     Some(a) => a,
                     None => {
@@ -727,18 +900,18 @@ impl<'a> Checker<'a> {
         let op = self.op();
         let Some(locs) = &op.modifies else { return Ok(()) };
         self.line = op.modifies_line;
-        let covered = |rep: &[u8; MAX_PARAMS], state: u8, k0: u8, k1: u8| {
-            let norm = |k: u8| if k == NO_KEY { NO_KEY } else { rep[k as usize] };
-            locs.iter().any(|l| l.state == state && (l.k0 == NO_KEY || (norm(l.k0) == k0 && norm(l.k1) == k1)))
-        };
+        let reps: Vec<(u8, u8, u8, bool)> =
+            locs.iter().map(|l| (l.state, self.key_rep(l.k0), self.key_rep(l.k1), l.k0 == KeyRef::None)).collect();
+        let covered =
+            |state: u8, k0: u8, k1: u8| reps.iter().any(|&(s, a, b, any)| s == state && (any || (a == k0 && b == k1)));
         let mut changed = Vec::new();
         for (i, st) in self.prog.states.iter().enumerate() {
-            if st.kind == StateKind::Scalar && !covered(&self.rep, i as u8, NO_KEY, NO_KEY) {
+            if st.kind == StateKind::Scalar && !covered(i as u8, NO_TERM, NO_TERM) {
                 changed.push((ctx.scalars[i], Lin::variable(ctx.scalar_atom[i] as usize), AtomKind::Scalar(i as u8)));
             }
         }
         for e in &ctx.entries {
-            if !covered(&self.rep, e.key.state, e.key.k0, e.key.k1) {
+            if !covered(e.key.state, e.key.k0, e.key.k1) {
                 changed.push((e.value, Lin::variable(e.atom as usize), AtomKind::Map(e.key)));
             }
         }
@@ -897,10 +1070,10 @@ impl<'a> Checker<'a> {
             AtomKind::Scalar(s) => self.prog.states[s as usize].name.clone(),
             AtomKind::Map(k) => {
                 let st = &self.prog.states[k.state as usize].name;
-                if k.k1 == NO_KEY {
-                    format!("{}[{}]", st, op.params[k.k0 as usize].name)
+                if k.k1 == NO_TERM {
+                    format!("{}[{}]", st, self.term_name(k.k0))
                 } else {
-                    format!("{}[{}][{}]", st, op.params[k.k0 as usize].name, op.params[k.k1 as usize].name)
+                    format!("{}[{}][{}]", st, self.term_name(k.k0), self.term_name(k.k1))
                 }
             }
         }
@@ -934,6 +1107,15 @@ impl<'a> Checker<'a> {
         }
         out
     }
+}
+
+/// One key term of an alias case: its id (a parameter index, or MAX_PARAMS
+/// plus its index in Op::terms), type and constant value.
+#[derive(Clone, Copy)]
+struct KeyTerm {
+    id: u8,
+    ty: Ty,
+    val: Option<U256>,
 }
 
 fn abs(v: I512) -> I512 {
