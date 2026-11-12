@@ -29,13 +29,16 @@
 //! invariants on all three sides.
 
 use alloy_primitives::{Address, B256, U256};
+use k256::ecdsa::{RecoveryId, Signature, SigningKey, VerifyingKey};
+use std::sync::OnceLock;
 use tempo_chainspec::hardfork::TempoHardfork;
 use tempo_precompiles::{
     PATH_USD_ADDRESS, RECEIVE_POLICY_GUARD_ADDRESS, TIP_FEE_MANAGER_ADDRESS,
     error::TempoPrecompileError,
-    storage::{ContractStorage, StorageCtx, hashmap::HashMapStorageProvider},
+    storage::{ConfigCommitmentWriteGas, ContractStorage, StorageCtx, hashmap::HashMapStorageProvider},
     test_util::TIP20Setup,
-    tip20::{IRolesAuth, ITIP20, PROTECTED, TIP20Token, is_tip20_prefix},
+    tip20::{IRolesAuth, ITIP20, PERMIT_TYPEHASH, PROTECTED, TIP20Token, is_tip20_prefix},
+    tip20_factory::TIP20Factory,
     tip403_registry::{AuthRole, ITIP403Registry, TIP403Registry},
 };
 use tempo_primitives::TempoAddressExt;
@@ -124,6 +127,9 @@ impl Universe {
         for r in &self.roles {
             add(b256_to_tl(*r));
         }
+        for (id, _) in logo_uris() {
+            add(*id);
+        }
         for p in &self.policies {
             add(TlU256::from_u64(*p));
         }
@@ -134,7 +140,16 @@ impl Universe {
     pub fn domain(&self, ty: Ty) -> Vec<TlU256> {
         match ty {
             Ty::Address => self.addrs.iter().map(|a| addr_to_tl(*a)).collect(),
-            Ty::Bytes32 => self.roles.iter().map(|r| b256_to_tl(*r)).collect(),
+            // Role ids, then the logo URI ids (logo_uri_* are keyed by them).
+            Ty::Bytes32 => {
+                let mut d: Vec<TlU256> = self.roles.iter().map(|r| b256_to_tl(*r)).collect();
+                for (id, _) in logo_uris() {
+                    if !d.contains(id) {
+                        d.push(*id);
+                    }
+                }
+                d
+            }
             Ty::U64 => self.policies.iter().map(|p| TlU256::from_u64(*p)).collect(),
             Ty::U256 => vec![TlU256::ZERO],
         }
@@ -151,7 +166,10 @@ impl Universe {
             }
             Ty::Bytes32 => match self.roles.iter().position(|r| b256_to_tl(*r) == v) {
                 Some(i) => ROLE_NAMES[i].to_string(),
-                None => format!("{:?}", tl_to_b256(v)),
+                None => match logo_uris().iter().position(|(id, _)| *id == v) {
+                    Some(i) => format!("uri#{i}"),
+                    None => format!("{:?}", tl_to_b256(v)),
+                },
             },
             _ => format!("{}", from_tl(v)),
         }
@@ -250,6 +268,131 @@ pub struct Reference {
     pub fork: TempoHardfork,
     /// (policy id, is whitelist) of every simple policy the harness created.
     pub simple: Vec<(u64, bool)>,
+    /// Other factory tokens, candidates for the quote token: a USD token
+    /// quoted in pathUSD, a USD token quoted in this token (completing to it
+    /// cycles), and a EUR token (refused as a USD token's quote).
+    pub quote_tokens: Vec<Address>,
+    /// Signing keys of the actors that have one (actor_key), for permits.
+    pub keys: Vec<(Address, SigningKey)>,
+    /// The signature prepare_permit made for the next permit: (args, v, r, s).
+    pub permit: Option<(Vec<TlU256>, u8, B256, B256)>,
+}
+
+/// How the harness signs a permit (prepare_permit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermitSig {
+    /// The owner's key over the exact digest the reference will build.
+    Valid,
+    /// Another actor's key.
+    WrongKey,
+    /// The owner's key over nonce + 1.
+    WrongNonce,
+    /// The owner's key over deadline + 1.
+    WrongDeadline,
+    /// The right (r, s) with v outside 27/28 (0, 1 or 29).
+    BadV(u8),
+    /// The right (r, s) with the other parity.
+    FlipV,
+}
+
+/// The block timestamp a run starts from (the harness moves it forward).
+pub const T0: u64 = 1_750_000_000;
+
+/// The secp256k1 key of actor i, so its permits can be signed.
+pub fn actor_key(i: usize) -> SigningKey {
+    let mut b = [0u8; 32];
+    b[24..].copy_from_slice(&(0x0ac7_0000_0000_0000u64 + i as u64 + 1).to_be_bytes());
+    SigningKey::from_bytes(&b.into()).expect("nonzero scalar")
+}
+
+/// The Ethereum address of a public key.
+pub fn key_address(k: &VerifyingKey) -> Address {
+    let p = k.to_encoded_point(false);
+    Address::from_slice(&alloy_primitives::keccak256(&p.as_bytes()[1..])[12..])
+}
+
+/// The URIs set_logo_uri is called with, by tl's id (uri_id): valid ones of
+/// each allowed scheme, the empty URI, bad schemes and over-long ones.
+pub fn logo_uris() -> &'static [(TlU256, String)] {
+    static URIS: OnceLock<Vec<(TlU256, String)>> = OnceLock::new();
+    URIS.get_or_init(|| {
+        let list = [
+            String::new(),
+            "https://tempo.xyz/logo.png".into(),
+            "http://a".into(),
+            "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi".into(),
+            "data:image/png;base64,iVBORw0KGgo=".into(),
+            "HTTPS://EXAMPLE.COM/A.SVG".into(),
+            "javascript:alert(1)".into(),
+            "ftp://x/y.png".into(),
+            "no-scheme".into(),
+            ":empty-scheme".into(),
+            "1https://x".into(),
+            "ht_tp://x".into(),
+            format!("https://{}", "a".repeat(TIP20Token::MAX_LOGO_URI_BYTES - 8)),
+            format!("https://{}", "a".repeat(TIP20Token::MAX_LOGO_URI_BYTES - 7)),
+            format!("javascript:{}", "a".repeat(300)),
+        ];
+        list.into_iter().map(|u| (uri_id(&u), u)).collect()
+    })
+}
+
+/// The URI string behind tl's id, if the table has it.
+pub fn logo_uri_str(id: TlU256) -> Option<String> {
+    logo_uris().iter().find(|(i, _)| *i == id).map(|(_, u)| u.clone())
+}
+
+/// validate_logo_uri's verdicts (tip20/mod.rs, pub(crate)), rebuilt from the
+/// public MAX_LOGO_URI_BYTES and ALLOWED_LOGO_URI_SCHEMES: (too long, invalid).
+pub fn logo_uri_verdicts(uri: &str) -> (bool, bool) {
+    let too_long = uri.len() > TIP20Token::MAX_LOGO_URI_BYTES;
+    let allowed = || {
+        let Some((scheme, _)) = uri.split_once(':') else { return false };
+        let mut b = scheme.bytes();
+        let Some(first) = b.next() else { return false };
+        first.is_ascii_alphabetic()
+            && b.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.'))
+            && TIP20Token::ALLOWED_LOGO_URI_SCHEMES.iter().any(|a| scheme.eq_ignore_ascii_case(a))
+    };
+    (too_long, !too_long && !uri.is_empty() && !allowed())
+}
+
+fn word(a: Address) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[12..].copy_from_slice(a.as_slice());
+    w
+}
+
+/// The EIP-712 permit digest, as TIP20Token::permit builds it (inside a
+/// StorageCtx; domain_separator is the token's public getter).
+fn permit_digest(t: &TIP20Token, owner: Address, spender: Address, value: U256, nonce: U256, deadline: U256) -> B256 {
+    let mut enc = Vec::with_capacity(192);
+    enc.extend_from_slice(PERMIT_TYPEHASH.as_slice());
+    enc.extend_from_slice(&word(owner));
+    enc.extend_from_slice(&word(spender));
+    enc.extend_from_slice(&value.to_be_bytes::<32>());
+    enc.extend_from_slice(&nonce.to_be_bytes::<32>());
+    enc.extend_from_slice(&deadline.to_be_bytes::<32>());
+    let struct_hash = alloy_primitives::keccak256(&enc);
+    let domain = t.domain_separator().expect("domainSeparator");
+    alloy_primitives::keccak256([&[0x19u8, 0x01][..], domain.as_slice(), struct_hash.as_slice()].concat())
+}
+
+fn sign(key: &SigningKey, digest: B256) -> (u8, B256, B256) {
+    let (sig, recid) = key.sign_prehash_recoverable(digest.as_slice()).expect("sign");
+    let b = sig.to_bytes();
+    (27 + recid.is_y_odd() as u8, B256::from_slice(&b[..32]), B256::from_slice(&b[32..]))
+}
+
+/// ECDSA recovery as the precompile accepts it (only v = 27/28), with k256
+/// rather than the reference's own recover_signer.
+fn recover(digest: B256, v: u8, r: B256, s: B256) -> Option<Address> {
+    if v != 27 && v != 28 {
+        return None;
+    }
+    let sig = Signature::from_scalars(r.0, s.0).ok()?;
+    let key = VerifyingKey::recover_from_prehash(digest.as_slice(), &sig, RecoveryId::new(v == 28, false)).ok()?;
+    Some(key_address(&key)).filter(|a| !a.is_zero())
 }
 
 impl Reference {
@@ -260,8 +403,9 @@ impl Reference {
         let admin = actors[0];
         let at = |i: usize| actors[i % actors.len()];
         let mut storage = HashMapStorageProvider::new_with_spec(1, fork);
-        let token = StorageCtx::enter(&mut storage, || {
-            TIP20Setup::create("Oracle", "ORC", admin)
+        storage.set_timestamp(U256::from(T0));
+        let (token, quote_tokens) = StorageCtx::enter(&mut storage, || {
+            let token = TIP20Setup::create("Oracle", "ORC", admin)
                 .with_salt(B256::repeat_byte(0x5b))
                 .with_issuer(admin)
                 .with_issuer(at(1))
@@ -269,11 +413,66 @@ impl Reference {
                 .with_role(at(2), TIP20Token::unpause_role())
                 .with_role(at(2), TIP20Token::burn_blocked_role())
                 .with_role(at(3), TIP20Token::burn_at_role())
-                .apply()
-                .map(|t| t.address())
+                .apply()?
+                .address();
+            let other = |name: &'static str, salt: u8, currency: &str, quote: Address| {
+                TIP20Setup::create(name, name, admin)
+                    .with_salt(B256::repeat_byte(salt))
+                    .currency(currency)
+                    .quote_token(quote)
+                    .apply()
+                    .map(|t| t.address())
+            };
+            let quoted_in_path = other("QA", 0x61, "USD", PATH_USD_ADDRESS)?;
+            let quoted_in_token = other("QB", 0x62, "USD", token)?;
+            let eur = other("QE", 0x63, "EUR", PATH_USD_ADDRESS)?;
+            Ok::<_, TempoPrecompileError>((token, vec![quoted_in_path, quoted_in_token, eur]))
         })
         .expect("reference token setup");
-        let mut r = Reference { storage, token, fork, simple: Vec::new() };
+        // Frozen rewards: opt-ins and a distribution run before T7 (from T7
+        // distributeReward and setRewardRecipient return at once, from T8
+        // update_rewards is a no-op), so reward_balance and the token's own
+        // balance hold what claimRewards pays at the fork under test. Actor 2
+        // opts in to itself, actor 3 delegates to actor 0; actor 1 holds
+        // nothing (tests/shim.rs counts on it).
+        if actors.len() >= 4 {
+            storage.set_spec(TempoHardfork::T6);
+            StorageCtx::enter(&mut storage, || {
+                let mut t = TIP20Token::from_address(token)?;
+                // A token created from T9 keeps its policy in the registry;
+                // before T9 it reads its own slot, so give it allow-all there.
+                t.change_transfer_policy_id(admin, ITIP20::changeTransferPolicyIdCall { newPolicyId: 1 })?;
+                for (to, amount) in [(admin, 5_000_000u64), (at(2), 1_000_003), (at(3), 2_000_000)] {
+                    t.mint(admin, ITIP20::mintCall { to, amount: U256::from(amount) })?;
+                }
+                t.set_reward_recipient(at(2), ITIP20::setRewardRecipientCall { recipient: at(2) })?;
+                t.set_reward_recipient(at(3), ITIP20::setRewardRecipientCall { recipient: admin })?;
+                t.distribute_reward(admin, ITIP20::distributeRewardCall { amount: U256::from(777_777u64) })?;
+                t.update_rewards(at(2))?;
+                t.update_rewards(at(3))?;
+                Ok::<_, TempoPrecompileError>(())
+            })
+            .expect("reward setup");
+            storage.set_spec(fork);
+            // From T14 a configuration commitment retires a root key: actor 3's.
+            if fork.is_t14() {
+                StorageCtx::enter(&mut storage, || {
+                    StorageCtx.set_config_commitment(
+                        at(3),
+                        B256::repeat_byte(0x7c),
+                        ConfigCommitmentWriteGas::Intrinsic,
+                    )
+                })
+                .expect("retire actor 3's root key");
+            }
+        }
+        let keys = (0..actors.len())
+            .map(actor_key)
+            .zip(actors)
+            .filter(|(k, a)| key_address(k.verifying_key()) == **a)
+            .map(|(k, a)| (*a, k))
+            .collect();
+        let mut r = Reference { storage, token, fork, simple: Vec::new(), quote_tokens, keys, permit: None };
         r.env(Env::CreatePolicy { whitelist: true }, actors, policy_admin).expect("whitelist policy");
         r.env(Env::CreatePolicy { whitelist: false }, actors, policy_admin).expect("blacklist policy");
         r.env(Env::CreateCompound { sender: 3, recipient: 2, mint: 2 }, actors, policy_admin).expect("compound policy");
@@ -338,6 +537,53 @@ impl Reference {
         })
     }
 
+    /// Set the block timestamp (HashMapStorageProvider::set_timestamp).
+    pub fn set_timestamp(&mut self, ts: U256) {
+        self.storage.set_timestamp(ts);
+    }
+
+    pub fn timestamp(&mut self) -> U256 {
+        StorageCtx::enter(&mut self.storage, || StorageCtx.timestamp())
+    }
+
+    /// Sign the next permit (args as tl passes them: owner, spender, value,
+    /// deadline) the way sig says, against the token's current nonce and
+    /// domain separator. op("permit") then passes this (v, r, s), and
+    /// externs answers permit_signature_ok by recovering it. Without a
+    /// prepared signature permit carries (0, 0, 0) and the extern is false.
+    pub fn prepare_permit(&mut self, args: &[TlU256], sig: PermitSig) {
+        let (owner, spender, value, deadline) =
+            (tl_to_addr(args[0]), tl_to_addr(args[1]), from_tl(args[2]), from_tl(args[3]));
+        let token = self.token;
+        let key = |a: Address| self.keys.iter().find(|k| k.0 == a).map(|k| k.1.clone());
+        let owner_key =
+            key(owner).unwrap_or_else(|| self.keys.first().map(|k| k.1.clone()).unwrap_or_else(|| actor_key(99)));
+        let other_key = match self.keys.iter().position(|k| k.0 == owner) {
+            Some(i) if self.keys.len() > 1 => self.keys[(i + 1) % self.keys.len()].1.clone(),
+            _ => actor_key(98),
+        };
+        let (v, r, s) = StorageCtx::enter(&mut self.storage, || {
+            let t = TIP20Token::from_address(token).expect("token");
+            let nonce = t.nonces(ITIP20::noncesCall { owner }).expect("nonces");
+            let d = |nonce: U256, deadline: U256| permit_digest(&t, owner, spender, value, nonce, deadline);
+            match sig {
+                PermitSig::Valid => sign(&owner_key, d(nonce, deadline)),
+                PermitSig::WrongKey => sign(&other_key, d(nonce, deadline)),
+                PermitSig::WrongNonce => sign(&owner_key, d(nonce.wrapping_add(U256::from(1)), deadline)),
+                PermitSig::WrongDeadline => sign(&owner_key, d(nonce, deadline.wrapping_add(U256::from(1)))),
+                PermitSig::BadV(v) => {
+                    let (_, r, s) = sign(&owner_key, d(nonce, deadline));
+                    (v, r, s)
+                }
+                PermitSig::FlipV => {
+                    let (v, r, s) = sign(&owner_key, d(nonce, deadline));
+                    (55 - v, r, s)
+                }
+            }
+        });
+        self.permit = Some((args.to_vec(), v, r, s));
+    }
+
     pub fn policy_counter(&mut self) -> u64 {
         StorageCtx::enter(&mut self.storage, || TIP403Registry::new().policy_id_counter().expect("counter"))
     }
@@ -347,6 +593,20 @@ impl Reference {
     pub fn op(&mut self, name: &str, a: &[TlU256]) -> Res {
         let token = self.token;
         self.storage.events.clear();
+        // permit: the signature prepare_permit made for these arguments.
+        let permit_sig = match self.permit.take() {
+            Some((args, v, r, s)) if args == a => (v, r, s),
+            _ => (0, B256::ZERO, B256::ZERO),
+        };
+        // setLogoURI takes the string; tl passes its id.
+        let uri = if name == "set_logo_uri" {
+            match logo_uri_str(a[1]) {
+                Some(u) => u,
+                None => return Err("Fault(logo URI id not in full::logo_uris)".into()),
+            }
+        } else {
+            String::new()
+        };
         let ad = |i: usize| tl_to_addr(a[i]);
         let am = |i: usize| from_tl(a[i]);
         let b = |i: usize| tl_to_b256(a[i]);
@@ -390,6 +650,28 @@ impl Reference {
                 "set_role_admin" => {
                     t.set_role_admin(ad(0), IRolesAuth::setRoleAdminCall { role: b(1), adminRole: b(2) })
                 }
+                // tip20/dispatch.rs: permit => self.permit(call) (no msg.sender).
+                "permit" => t.permit(ITIP20::permitCall {
+                    owner: ad(0),
+                    spender: ad(1),
+                    value: am(2),
+                    deadline: am(3),
+                    v: permit_sig.0,
+                    r: permit_sig.1,
+                    s: permit_sig.2,
+                }),
+                "set_logo_uri" => t.set_logo_uri(ad(0), ITIP20::setLogoURICall { newLogoURI: uri }),
+                "set_next_quote_token" => {
+                    t.set_next_quote_token(ad(0), ITIP20::setNextQuoteTokenCall { newQuoteToken: ad(1) })
+                }
+                "complete_quote_token_update" => {
+                    t.complete_quote_token_update(ad(0), ITIP20::completeQuoteTokenUpdateCall {})
+                }
+                "distribute_reward" => t.distribute_reward(ad(0), ITIP20::distributeRewardCall { amount: am(1) }),
+                "set_reward_recipient" => {
+                    t.set_reward_recipient(ad(0), ITIP20::setRewardRecipientCall { recipient: ad(1) })
+                }
+                "claim_rewards" => t.claim_rewards(ad(0)).map(|_| ()),
                 other => panic!("no reference entry point for tl op {other}"),
             };
             match r {
@@ -451,6 +733,7 @@ impl Reference {
     /// (state, k0, value) for every key of the universe.
     pub fn externs(&mut self, prog: &Program, u: &Universe) -> Vec<(u8, TlU256, TlU256)> {
         let (token, fork) = (self.token, self.fork);
+        let permit = self.permit.clone();
         StorageCtx::enter(&mut self.storage, || {
             let t = TIP20Token::from_address(token).expect("token");
             let policy = t.transfer_policy_id().expect("transferPolicyId");
@@ -461,39 +744,80 @@ impl Reference {
                 if !s.ext {
                     continue;
                 }
-                for k in u.domain(s.keys[0]) {
+                let keys = if s.kind == StateKind::Scalar { vec![TlU256::ZERO] } else { u.domain(s.keys[0]) };
+                for k in keys {
                     let a = tl_to_addr(k);
                     let v = match s.name.as_str() {
-                        "may_send" => auth(a, AuthRole::sender()),
-                        "may_receive" => auth(a, AuthRole::recipient()),
-                        "may_mint_to" => auth(a, AuthRole::mint_recipient()),
+                        "may_send" => tl_bool(auth(a, AuthRole::sender())),
+                        "may_receive" => tl_bool(auth(a, AuthRole::recipient())),
+                        "may_mint_to" => tl_bool(auth(a, AuthRole::mint_recipient())),
                         // Recipient::validate (tip20/mod.rs, pub(crate)).
-                        "invalid_recipient" => a.is_zero() || is_tip20_prefix(a),
+                        "invalid_recipient" => tl_bool(a.is_zero() || is_tip20_prefix(a)),
                         // check_burn_address (tip20/mod.rs, private).
-                        "protected" => {
+                        "protected" => tl_bool(
                             PROTECTED.iter().any(|(hf, list)| fork >= *hf && list.contains(&a))
                                 || (fork.is_t5() && a == token)
                                 || (fork.is_t12()
-                                    && a.as_slice().starts_with(&<Address as TempoAddressExt>::ZONE_PORTAL_PREFIX))
-                        }
+                                    && a.as_slice().starts_with(&<Address as TempoAddressExt>::ZONE_PORTAL_PREFIX)),
+                        ),
                         // validate_inbound_or_block (tip20/mod.rs, T6+): the
                         // receive-policy guard is no recipient.
-                        "reserved_recipient" => fork.is_t6() && a == RECEIVE_POLICY_GUARD_ADDRESS,
-                        "policy_exists" => reg
-                            .policy_exists(ITIP403Registry::policyExistsCall { policyId: from_tl(k).to::<u64>() })
-                            .expect("policyExists"),
-                        // Sources for the ops the generator does not draw yet
-                        // (permit, logo URI, quote tokens): constant answers.
-                        "block_timestamp"
-                        | "permit_signature_ok"
-                        | "root_key_retired"
-                        | "logo_uri_too_long"
-                        | "logo_uri_invalid"
-                        | "valid_quote_token"
-                        | "quote_update_cycles" => false,
+                        "reserved_recipient" => tl_bool(fork.is_t6() && a == RECEIVE_POLICY_GUARD_ADDRESS),
+                        "policy_exists" => tl_bool(
+                            reg.policy_exists(ITIP403Registry::policyExistsCall { policyId: from_tl(k).to::<u64>() })
+                                .expect("policyExists"),
+                        ),
+                        // The storage provider's block timestamp (permit reads it).
+                        "block_timestamp" => to_tl(StorageCtx.timestamp()),
+                        // Recovery of the prepared (v, r, s) over the digest of
+                        // the prepared arguments and the current nonce.
+                        "permit_signature_ok" => tl_bool(permit.as_ref().is_some_and(|(args, v, r, s)| {
+                            let owner = tl_to_addr(args[0]);
+                            let nonce = t.nonces(ITIP20::noncesCall { owner }).expect("nonces");
+                            let d = permit_digest(
+                                &t,
+                                owner,
+                                tl_to_addr(args[1]),
+                                from_tl(args[2]),
+                                nonce,
+                                from_tl(args[3]),
+                            );
+                            recover(d, *v, *r, *s) == Some(owner)
+                        })),
+                        // StorageCtx::is_retired_root (pub): T14+ and a nonzero
+                        // configuration commitment.
+                        "root_key_retired" => tl_bool(StorageCtx.is_retired_root(a).expect("isRetiredRoot")),
+                        "logo_uri_too_long" => tl_bool(logo_uri_str(k).is_some_and(|s| logo_uri_verdicts(&s).0)),
+                        "logo_uri_invalid" => tl_bool(logo_uri_str(k).is_some_and(|s| logo_uri_verdicts(&s).1)),
+                        // set_next_quote_token's checks after the role check:
+                        // not pathUSD, factory is_tip20 (pub), USD needs USD.
+                        "valid_quote_token" => tl_bool(
+                            token != PATH_USD_ADDRESS
+                                && TIP20Factory::new().is_tip20(a).expect("isTIP20")
+                                && (t.currency().expect("currency") != "USD"
+                                    || TIP20Token::from_address(a).and_then(|q| q.currency()).expect("currency")
+                                        == "USD"),
+                        ),
+                        // complete_quote_token_update's walk from next_quote_token
+                        // over the public quote_token getters.
+                        "quote_update_cycles" => {
+                            let mut cur = t.next_quote_token().expect("nextQuoteToken");
+                            let mut cycles = false;
+                            for _ in 0..64 {
+                                if cur == PATH_USD_ADDRESS {
+                                    break;
+                                }
+                                if cur == token {
+                                    cycles = true;
+                                    break;
+                                }
+                                cur = TIP20Token::from_address(cur).and_then(|q| q.quote_token()).expect("quoteToken");
+                            }
+                            tl_bool(cycles)
+                        }
                         other => panic!("no reference source for extern {other}"),
                     };
-                    out.push((i as u8, k, tl_bool(v)));
+                    out.push((i as u8, k, v));
                 }
             }
             out
@@ -586,7 +910,7 @@ fn amount(rng: &mut Rng, supply: U256, cap: U256, rel: &[U256]) -> U256 {
 }
 
 /// Op weights by name; every op of tip20.tl must be listed.
-const WEIGHTS: [(&str, u64); 19] = [
+const WEIGHTS: [(&str, u64); 26] = [
     ("transfer", 10),
     ("transfer_with_memo", 4),
     ("transfer_from", 8),
@@ -606,6 +930,13 @@ const WEIGHTS: [(&str, u64); 19] = [
     ("revoke_role", 2),
     ("renounce_role", 1),
     ("set_role_admin", 1),
+    ("permit", 6),
+    ("set_logo_uri", 3),
+    ("set_next_quote_token", 3),
+    ("complete_quote_token_update", 3),
+    ("distribute_reward", 2),
+    ("set_reward_recipient", 2),
+    ("claim_rewards", 4),
 ];
 
 /// Whether the generator draws op name.
@@ -669,6 +1000,12 @@ pub fn gen_step(rng: &mut Rng, prog: &Program, u: &Universe, v: &View, counter: 
                 5 => addr_to_tl(u.addrs[rng.below(u.addrs.len() as u64) as usize]),
                 _ => addr_to_tl(u.addrs[rng.below(n) as usize]),
             },
+            // Quote token candidates: probes, this token and the other
+            // factory tokens three times in four.
+            ("token", Ty::Address) if rng.below(4) != 0 => {
+                addr_to_tl(u.addrs[u.n_actors + rng.below((u.addrs.len() - u.n_actors) as u64) as usize])
+            }
+            ("uri", Ty::Bytes32) => logo_uris()[rng.below(logo_uris().len() as u64) as usize].0,
             (_, Ty::Address) => addr(rng),
             (_, Ty::Bytes32) => b256_to_tl(u.roles[rng.below(u.roles.len() as u64) as usize]),
             (_, Ty::U64) => TlU256::from_u64(u.policies[rng.below(u.policies.len() as u64) as usize]),
@@ -812,12 +1149,17 @@ fn describe(prog: &Program, u: &Universe, op: usize, args: &[TlU256]) -> String 
 }
 
 pub fn universe(fork: TempoHardfork, actors: usize) -> (Universe, Reference) {
-    let mut addrs: Vec<Address> = (0..actors).map(|i| Address::repeat_byte(0x11 * (i as u8 + 1))).collect();
+    // Actors are key-derived, so their permits can be signed.
+    let mut addrs: Vec<Address> = (0..actors).map(|i| key_address(actor_key(i).verifying_key())).collect();
+    for a in &addrs {
+        assert!(!a.is_zero() && !is_tip20_prefix(*a) && !a.is_virtual(), "actor {a} is a plain address");
+    }
     let policy_admin = Address::repeat_byte(0xa0);
     let rf = Reference::new(fork, &addrs, policy_admin);
     let n_actors = addrs.len();
     addrs.extend(probes());
     addrs.push(rf.token);
+    addrs.extend(rf.quote_tokens.iter().copied());
     let u = Universe {
         addrs,
         n_actors,
@@ -847,6 +1189,9 @@ pub fn run_seed(prog: &Program, fork: TempoHardfork, seed: u64, ops: usize, acto
     tl.load(&cells, &values);
     let mut rng = Rng(seed);
     let admin = u.addrs[0];
+    let mut ts = U256::from(T0 + seed % 4096);
+    rf.set_timestamp(ts);
+    let permit_op = prog.op("permit");
     for step in 0..ops {
         if step % 512 == 511 {
             rf.regrant_admin(admin);
@@ -878,6 +1223,32 @@ pub fn run_seed(prog: &Program, fork: TempoHardfork, seed: u64, ops: usize, acto
             }
             Step::Op { op, args } => (op, args),
         };
+        // Time moves on (permit deadlines read it).
+        if rng.below(4) == 0 {
+            ts += U256::from(rng.below(40));
+            rf.set_timestamp(ts);
+        }
+        let mut args = args;
+        if Some(op) == permit_op {
+            // Deadlines at the edge of the current timestamp half the time.
+            if rng.below(2) == 0 {
+                args[3] = to_tl(match rng.below(4) {
+                    0 => ts - U256::from(1),
+                    1 => ts,
+                    2 => ts + U256::from(1),
+                    _ => ts + U256::from(3600),
+                });
+            }
+            let sig = match rng.below(10) {
+                0..=4 => PermitSig::Valid,
+                5 => PermitSig::WrongKey,
+                6 => PermitSig::WrongNonce,
+                7 => PermitSig::WrongDeadline,
+                8 => PermitSig::BadV([0, 1, 29][rng.below(3) as usize]),
+                _ => PermitSig::FlipV,
+            };
+            rf.prepare_permit(&args, sig);
+        }
         let ext = rf.externs(prog, &u);
         tl.set_externs(&ext);
         let ri = tl.interp_call(op, &args);

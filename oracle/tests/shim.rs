@@ -39,9 +39,11 @@ fn tl_ref_shim_session() {
     let new = ask(proto::NEW, vec![U256::from_u64(15), U256::from_u64(4)]);
     assert_eq!(new.tag, proto::OK);
     let (a0, a1) = (new.words[1], new.words[2]);
+    let before = ask(proto::CELLS, vec![n("balance"), a1, U256::ZERO, n("total_supply"), U256::ZERO, U256::ZERO]).words;
     assert_eq!(ask(proto::OP, vec![n("mint"), a0, a1, U256::from_u64(100)]).tag, proto::OK);
-    let cells = ask(proto::CELLS, vec![n("balance"), a1, U256::ZERO, n("total_supply"), U256::ZERO, U256::ZERO]);
-    assert_eq!(cells.words, vec![U256::from_u64(100), U256::from_u64(100)]);
+    let cells = ask(proto::CELLS, vec![]);
+    let plus = |v: U256| v.checked_add(U256::from_u64(100)).unwrap();
+    assert_eq!(cells.words, vec![plus(before[0]), plus(before[1])]);
     assert_eq!(ask(proto::CELLS, vec![]).words, cells.words, "m = 0 repeats the list");
     let r = ask(proto::OP, vec![n("transfer"), a1, a0, U256::from_u64(101)]);
     assert_eq!((r.tag, proto::unname(r.words[0])), (proto::REVERT, "InsufficientBalance".to_string()));

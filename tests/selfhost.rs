@@ -417,7 +417,7 @@ fn main() -> u64 {{
     let exe = build("arena", &src);
     assert_eq!(run(&exe, b""), (0, b"8\n0\n0\n123456789\n255\n500500\n7\n0\n9\n".to_vec()));
     let traps = [
-        ("arena_exhausted", "fn main() -> u64 { arena_alloc(1073741824); arena_alloc(1); return 0; }"),
+        ("arena_exhausted", "fn main() -> u64 { arena_alloc(17179869184); arena_alloc(1); return 0; }"),
         ("arena_huge", "fn main() -> u64 { arena_alloc(18446744073709551615); return 0; }"),
         ("store8_range", "fn main() -> u64 { store8(arena_alloc(8), 256); return 0; }"),
     ];
@@ -426,7 +426,7 @@ fn main() -> u64 {{
     }
     let exe = build(
         "arena_full",
-        "fn main() -> u64 { let a = arena_alloc(1073741824); store8(a + 1073741823, 1); return load8(a + 1073741823); }",
+        "fn main() -> u64 { let a = arena_alloc(17179869184); store8(a + 17179869183, 1); return load8(a + 17179869183); }",
     );
     assert_eq!(run(&exe, b"").0, 1);
 }
