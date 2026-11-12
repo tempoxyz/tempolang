@@ -54,7 +54,7 @@ fn oracle_catches_checker_accepted_mutant() {
     );
 }
 
-/// The full surface: examples/tip20.tl (19 ops) through tl's interpreter,
+/// The full surface: examples/tip20.tl (all 26 ops) through tl's interpreter,
 /// tl's native x86-64 code and the reference with a live TIP-403 registry.
 /// Native and interpreter must agree on everything; the interpreter and the
 /// reference may differ only in the known class (full::known).
@@ -74,12 +74,25 @@ fn tip20_full_interp_native_reference_agree() {
             continue;
         }
         assert!(report.per_op_ok[i] > 0, "{} never succeeded", op.name);
-        if op.name != "approve" {
+        // approve, and the reward ops that return at once from T7, cannot revert.
+        if !["approve", "distribute_reward", "set_reward_recipient"].contains(&op.name.as_str()) {
             assert!(report.per_op_revert[i] > 0, "{} never reverted", op.name);
         }
     }
     // The externs follow the registry: policy verdicts and protected owners refuse ops.
-    for want in [("transfer", "PolicyForbids"), ("mint", "PolicyForbids"), ("burn_blocked", "PolicyForbids")] {
+    // permit, logo URI and quote token verdicts come from the reference's state.
+    for want in [
+        ("transfer", "PolicyForbids"),
+        ("mint", "PolicyForbids"),
+        ("burn_blocked", "PolicyForbids"),
+        ("permit", "InvalidSignature"),
+        ("permit", "PermitExpired"),
+        ("permit", "RootKeyRetired"),
+        ("set_logo_uri", "InvalidLogoURI"),
+        ("set_logo_uri", "LogoURITooLong"),
+        ("set_next_quote_token", "InvalidQuoteToken"),
+        ("complete_quote_token_update", "InvalidQuoteToken"),
+    ] {
         assert!(report.reasons.iter().any(|(o, r)| o == want.0 && r == want.1), "{want:?} never seen");
     }
     assert!(report.env_steps > 0);
@@ -101,4 +114,36 @@ fn full_oracle_catches_checker_accepted_mutant() {
         "mutant caught"
     );
     assert!(report.divergences.iter().all(|d| d.pair == full::Pair::InterpRef), "native still agrees with interp");
+}
+
+/// The reward setup leaves frozen reward balances that claimRewards pays out
+/// of the token's own balance, and the permit harness signs for real.
+#[test]
+fn full_reference_rewards_and_permit() {
+    let prog = full::load_full();
+    for fork in [TempoHardfork::T7, TempoHardfork::T15] {
+        let (u, mut rf) = full::universe(fork, 4);
+        let cells = full::cell_list(&prog, &u);
+        let a2 = addr_to_tl(u.addrs[2]);
+        let get = |rf: &mut full::Reference, name: &str, k: tempolang::num::U256| {
+            let s = prog.state(name).unwrap() as u8;
+            let i = cells.iter().position(|c| *c == (s, k, tempolang::num::U256::ZERO)).unwrap();
+            rf.snapshot(&prog, &cells)[i]
+        };
+        let token = addr_to_tl(u.token);
+        let owed = get(&mut rf, "reward_balance", a2);
+        let pool = get(&mut rf, "balance", token);
+        assert!(owed != tempolang::num::U256::ZERO && pool != tempolang::num::U256::ZERO, "{fork:?}: rewards seeded");
+        let before = get(&mut rf, "balance", a2);
+        assert_eq!(rf.op("claim_rewards", &[a2]), Ok(()));
+        assert_eq!(get(&mut rf, "reward_balance", a2), tempolang::num::U256::ZERO);
+        assert_ne!(get(&mut rf, "balance", a2), before, "{fork:?}: claim paid");
+        let owner = addr_to_tl(u.addrs[1]);
+        let args = [owner, a2, tempolang::num::U256::from_u64(5), tempolang::num::U256::from_u64(u64::MAX)];
+        rf.prepare_permit(&args, full::PermitSig::WrongNonce);
+        assert_eq!(rf.op("permit", &args), Err("InvalidSignature".to_string()));
+        rf.prepare_permit(&args, full::PermitSig::Valid);
+        assert_eq!(rf.op("permit", &args), Ok(()));
+        assert_eq!(get(&mut rf, "permit_nonces", owner), tempolang::num::U256::from_u64(1));
+    }
 }

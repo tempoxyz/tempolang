@@ -1,0 +1,276 @@
+// Keccak-256 (Ethereum) and SHA3-256 (FIPS 202) in tl0.
+//
+// The sponge over Keccak-f[1600]: rate 136 bytes, capacity 512 bits, 32-byte
+// output. Ethereum's keccak256 pads with 0x01 .. 0x80 (the original Keccak
+// submission); FIPS 202 SHA3-256 pads with 0x06 .. 0x80. Same permutation.
+//
+// Two permutations: ct_keccak_f_ref below is the readable spec (FIPS 202
+// steps theta, rho, pi, chi, iota over the state array); ct_keccak_f in
+// keccak_f.tl is the unrolled fast path. src-tl/crypto/drivers/keccak.tl
+// runs both on every vector and requires equal output.
+//
+// Build: tlc build0 rt.tl crypto/keccak.tl crypto/keccak_f.tl YOUR.tl -o out
+// (rt.tl only if YOUR.tl uses it; keccak.tl itself needs nothing else).
+//
+// API (lane-wide; inputs are public lengths, data may be secret):
+//   keccak256_mem(addr, len)  hash len bytes at an arena address (load64/
+//                             load8), the fast path
+//   keccak256_buf(off, len)   hash kmsg[off..off+len] (a global byte buffer
+//                             callers fill when they have no arena address)
+//   keccak256(src, n, dst)    arena in, 32 digest bytes stored at arena dst
+//   sha3_256_mem(addr, len)   FIPS 202 SHA3-256, same input convention
+// The digest lands in kout[0..32] (bytes, big-endian as printed) and in
+// kh[0..4] (u64 limbs, kh[0] the most significant 8 bytes, big-endian like
+// a U256 read from the digest).
+//
+// Constant time: the permutation has no branches and only constant or
+// loop-counter indices; the sponge branches only on the public length.
+
+const KECCAK_RATE = 136;
+const KMSG_CAP = 65536;
+
+var kst: [u64; 25];
+var krc: [u64; 24];
+var krho: [u64; 25];
+var kblk: [u8; 200];
+var kmsg: [u8; KMSG_CAP];
+var kout: [u8; 32];
+var kh: [u64; 4];
+var k_ready: u64;
+var k_use_ref: u64;
+var kb: [u64; 25];
+var kc: [u64; 5];
+
+fn keccak_init() -> u64 {
+    krc[0] = 0x0000000000000001;
+    krc[1] = 0x0000000000008082;
+    krc[2] = 0x800000000000808a;
+    krc[3] = 0x8000000080008000;
+    krc[4] = 0x000000000000808b;
+    krc[5] = 0x0000000080000001;
+    krc[6] = 0x8000000080008081;
+    krc[7] = 0x8000000000008009;
+    krc[8] = 0x000000000000008a;
+    krc[9] = 0x0000000000000088;
+    krc[10] = 0x0000000080008009;
+    krc[11] = 0x000000008000000a;
+    krc[12] = 0x000000008000808b;
+    krc[13] = 0x800000000000008b;
+    krc[14] = 0x8000000000008089;
+    krc[15] = 0x8000000000008003;
+    krc[16] = 0x8000000000008002;
+    krc[17] = 0x8000000000000080;
+    krc[18] = 0x000000000000800a;
+    krc[19] = 0x800000008000000a;
+    krc[20] = 0x8000000080008081;
+    krc[21] = 0x8000000000008080;
+    krc[22] = 0x0000000080000001;
+    krc[23] = 0x8000000080008008;
+    // r[x][y] at x + 5y (FIPS 202 table 2).
+    let x = 1;
+    let y = 0;
+    let t = 0;
+    while t < 24 fuel 24 {
+        krho[x + 5 * y] = ((t + 1) * (t + 2) / 2) % 64;
+        let nx = y;
+        y = (2 * x + 3 * y) % 5;
+        x = nx;
+        t = t + 1;
+    }
+    k_ready = 1;
+    return 0;
+}
+
+// x rotated left by n, 0 <= n <= 63, without a shift by 64.
+fn ct_rotl(x: u64, n: u64) -> u64 {
+    return (x << n) | ((x >> 1) >> (63 - n));
+}
+
+// The readable spec permutation, FIPS 202 section 3.2, over kst.
+fn ct_keccak_f_ref() -> u64 {
+    let rnd = 0;
+    while rnd < 24 fuel 24 {
+        // theta
+        let x = 0;
+        while x < 5 fuel 5 {
+            kc[x] = kst[x] ^ kst[x + 5] ^ kst[x + 10] ^ kst[x + 15] ^ kst[x + 20];
+            x = x + 1;
+        }
+        x = 0;
+        while x < 5 fuel 5 {
+            let d = kc[(x + 4) % 5] ^ ct_rotl(kc[(x + 1) % 5], 1);
+            let y = 0;
+            while y < 5 fuel 5 {
+                kst[x + 5 * y] = kst[x + 5 * y] ^ d;
+                y = y + 1;
+            }
+            x = x + 1;
+        }
+        // rho and pi: B[y][2x+3y] = rot(A[x][y], r[x][y])
+        x = 0;
+        while x < 5 fuel 5 {
+            let y = 0;
+            while y < 5 fuel 5 {
+                kb[y + 5 * ((2 * x + 3 * y) % 5)] = ct_rotl(kst[x + 5 * y], krho[x + 5 * y]);
+                y = y + 1;
+            }
+            x = x + 1;
+        }
+        // chi
+        let y = 0;
+        while y < 5 fuel 5 {
+            x = 0;
+            while x < 5 fuel 5 {
+                kst[x + 5 * y] = kb[x + 5 * y] ^ ((kb[(x + 1) % 5 + 5 * y] ^ 0xffffffffffffffff) & kb[(x + 2) % 5 + 5 * y]);
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        // iota
+        kst[0] = kst[0] ^ krc[rnd];
+        rnd = rnd + 1;
+    }
+    return 0;
+}
+
+fn keccak_permute() -> u64 {
+    if k_use_ref == 1 {
+        return ct_keccak_f_ref();
+    }
+    return ct_keccak_f();
+}
+
+fn keccak_reset() -> u64 {
+    if k_ready == 0 {
+        keccak_init();
+    }
+    let i = 0;
+    while i < 25 fuel 25 {
+        kst[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 200 fuel 200 {
+        kblk[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Absorb the final partial block kblk[0..rem] with padding byte pad.
+fn keccak_final(rem: u64, pad: u64) -> u64 {
+    kblk[rem] = kblk[rem] ^ pad;
+    kblk[KECCAK_RATE - 1] = kblk[KECCAK_RATE - 1] ^ 0x80;
+    let j = 0;
+    while j < KECCAK_RATE / 8 fuel 17 {
+        let w = 0;
+        let k = 8;
+        while k > 0 fuel 8 {
+            k = k - 1;
+            w = (w << 8) | kblk[8 * j + k];
+        }
+        kst[j] = kst[j] ^ w;
+        j = j + 1;
+    }
+    keccak_permute();
+    // Squeeze 32 bytes: lanes 0..3 little-endian.
+    j = 0;
+    while j < 4 fuel 4 {
+        let w = kst[j];
+        let k = 0;
+        let be = 0;
+        while k < 8 fuel 8 {
+            kout[8 * j + k] = (w >> (8 * k)) & 255;
+            be = (be << 8) | ((w >> (8 * k)) & 255);
+            k = k + 1;
+        }
+        kh[j] = be;
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
+    keccak_reset();
+    let pos = 0;
+    while len - pos >= KECCAK_RATE fuel 1099511627776 {
+        let p = addr + pos;
+        kst[0] = kst[0] ^ load64(p);
+        kst[1] = kst[1] ^ load64(p + 8);
+        kst[2] = kst[2] ^ load64(p + 16);
+        kst[3] = kst[3] ^ load64(p + 24);
+        kst[4] = kst[4] ^ load64(p + 32);
+        kst[5] = kst[5] ^ load64(p + 40);
+        kst[6] = kst[6] ^ load64(p + 48);
+        kst[7] = kst[7] ^ load64(p + 56);
+        kst[8] = kst[8] ^ load64(p + 64);
+        kst[9] = kst[9] ^ load64(p + 72);
+        kst[10] = kst[10] ^ load64(p + 80);
+        kst[11] = kst[11] ^ load64(p + 88);
+        kst[12] = kst[12] ^ load64(p + 96);
+        kst[13] = kst[13] ^ load64(p + 104);
+        kst[14] = kst[14] ^ load64(p + 112);
+        kst[15] = kst[15] ^ load64(p + 120);
+        kst[16] = kst[16] ^ load64(p + 128);
+        keccak_permute();
+        pos = pos + KECCAK_RATE;
+    }
+    let rem = len - pos;
+    let i = 0;
+    while i < rem fuel KECCAK_RATE {
+        kblk[i] = load8(addr + pos + i);
+        i = i + 1;
+    }
+    return keccak_final(rem, pad);
+}
+
+fn keccak_sponge_buf(off: u64, len: u64, pad: u64) -> u64 {
+    keccak_reset();
+    let pos = 0;
+    while len - pos >= KECCAK_RATE fuel KMSG_CAP {
+        let j = 0;
+        while j < KECCAK_RATE / 8 fuel 17 {
+            let w = 0;
+            let k = 8;
+            while k > 0 fuel 8 {
+                k = k - 1;
+                w = (w << 8) | kmsg[off + pos + 8 * j + k];
+            }
+            kst[j] = kst[j] ^ w;
+            j = j + 1;
+        }
+        keccak_permute();
+        pos = pos + KECCAK_RATE;
+    }
+    let rem = len - pos;
+    let i = 0;
+    while i < rem fuel KECCAK_RATE {
+        kblk[i] = kmsg[off + pos + i];
+        i = i + 1;
+    }
+    return keccak_final(rem, pad);
+}
+
+fn keccak256_mem(addr: u64, len: u64) -> u64 {
+    return keccak_sponge_mem(addr, len, 0x01);
+}
+
+fn keccak256_buf(off: u64, len: u64) -> u64 {
+    return keccak_sponge_buf(off, len, 0x01);
+}
+
+// keccak256 of n bytes at arena address src, digest stored at arena
+// address dst (32 bytes). Returns 0. The adapter other lanes call.
+fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
+    keccak256_mem(src, n);
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(dst + i, kout[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sha3_256_mem(addr: u64, len: u64) -> u64 {
+    return keccak_sponge_mem(addr, len, 0x06);
+}

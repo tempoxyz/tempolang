@@ -86,11 +86,13 @@ ABI-encoded arguments.
 
 # The full surface: tip20.tl, three implementations
 
-[src/full.rs](src/full.rs) runs all 19 operations of
+[src/full.rs](src/full.rs) runs all 26 operations of
 [examples/tip20.tl](../examples/tip20.tl) (transfers and memo variants,
-approve, mint and burn with memos, burnBlocked, burnAt, setSupplyCap, pause,
-unpause, changeTransferPolicyId, grantRole, revokeRole, renounceRole,
-setRoleAdmin) through three implementations in one loop:
+approve, permit, mint and burn with memos, burnBlocked, burnAt, setSupplyCap,
+pause, unpause, changeTransferPolicyId, setLogoURI, setNextQuoteToken,
+completeQuoteTokenUpdate, distributeReward, setRewardRecipient, claimRewards,
+grantRole, revokeRole, renounceRole, setRoleAdmin) through three
+implementations in one loop:
 
 - **interp**: tl's interpreter on tip20.tl;
 - **native**: tl's own x86-64 code for tip20.tl (tempolang::exec), on a pool
@@ -107,6 +109,44 @@ from T6. Recipient::validate and check_burn_address are pub(crate) in the
 reference, so invalid_recipient and protected are rebuilt from the public
 constants they read.
 
+The other externs:
+
+- **block_timestamp**: the storage provider's timestamp
+  (HashMapStorageProvider::set_timestamp). Each seed starts at T0 plus a
+  seed-dependent offset; one op in four moves it forward by 0..39 seconds.
+- **permit_signature_ok**: actors are key-derived (full::actor_key, k256 0.13.4,
+  already in the graph through alloy-consensus). Before each permit the
+  harness signs the EIP-712 digest (PERMIT_TYPEHASH and domain_separator are
+  public) with the owner's key: half the time correctly, otherwise with
+  another actor's key, over nonce + 1, over deadline + 1, with v of 0, 1 or
+  29, or with the parity flipped (Reference::prepare_permit). The extern is
+  whether k256 recovery (v 27/28 only) yields the owner. Half the deadlines are
+  the current timestamp -1, +0, +1 or +3600.
+- **root_key_retired**: StorageCtx::is_retired_root (public). From T14 the setup
+  writes a configuration commitment for actor 3, so its correctly signed
+  permits revert RootKeyRetired at T15.
+- **logo_uri_too_long, logo_uri_invalid**: tl's URI is keccak256 of the string
+  (0 for empty). The generator draws from full::logo_uris (each allowed scheme,
+  upper case, empty, javascript:, ftp:, no scheme, empty scheme, bad first or
+  inner character, exactly 256 and 257 bytes, over-long with a bad scheme);
+  validate_logo_uri is pub(crate), so the verdicts are rebuilt from
+  MAX_LOGO_URI_BYTES and ALLOWED_LOGO_URI_SCHEMES. The bytes32 key domain is
+  the role ids and the URI ids.
+- **valid_quote_token**: not pathUSD, TIP20Factory::is_tip20, and for a USD
+  token a USD candidate (the checks set_next_quote_token makes after the role
+  check). The setup creates three more factory tokens: a USD token quoted in
+  pathUSD, a USD token quoted in this token, and a EUR token.
+- **quote_update_cycles**: complete_quote_token_update's walk from
+  next_quote_token over the public quote_token getters. Completing to this
+  token or to the token quoted in it cycles.
+
+Rewards: from T7 distributeReward and setRewardRecipient return at once, so
+the setup runs a short T6 interlude (set_spec): mint, opt actor 2 in to itself
+and actor 3 to actor 0, distribute 777,777 and settle both holders, then
+returns to the fork under test. claimRewards then pays actor 2 and actor 0
+their frozen reward_balance out of the token's own balance. Actor 1 stays at
+zero balance (tests/shim.rs relies on it).
+
 Setup: a factory token with admin actor 0, ISSUER for actors 0 and 1, PAUSE
 for 1, UNPAUSE and BURN_BLOCKED for 2, BURN_AT for 3; a whitelist, a blacklist
 and a compound policy. One step in eight is a registry edit by the policy
@@ -119,7 +159,9 @@ role-gated ops.
 
 Compared after every op: interp against reference (outcome, reason, every
 cell of balance, allowance, total_supply, supply_cap, paused,
-transfer_policy_id, roles and role_admins over the universe, and invariants)
+transfer_policy_id, roles, role_admins, permit_nonces, logo_uri,
+next_quote_token, quote_token and reward_balance over the universe, and
+invariants)
 and native against interp (the same). Reference reasons are variant names;
 Panic(0x11) is tl's UnderOverflow.
 
@@ -143,8 +185,16 @@ the allowance and spending-limit checks and before the balance and supply
 checks, and tip20.tl did not model it.
 
 tip20.tl at lane/tip20-3 ab97728 (reserved_recipient added): no divergence
-on the 19 ops. The 7 ops it added (permit, logo URI, quote tokens, rewards)
-are not generated yet; their externs have constant placeholder sources.
+on the 19 ops.
+
+All 26 ops with real extern sources: ORACLE_PROGRAM=full ORACLE_SEEDS=16 ran
+111,990 ops and 16,010 registry steps (30,357 ok, 81,633 reverted), and
+ORACLE_SOAK=24 ran 168,206 ops (48 (seed, fork) runs, 0 failing): every op
+matched on all three implementations, with no divergence of any kind. Every
+new op both succeeds and reverts (distributeReward and setRewardRecipient
+cannot revert from T7), and the reverts seen include PermitExpired,
+InvalidSignature, RootKeyRetired (T15), LogoURITooLong, InvalidLogoURI and
+InvalidQuoteToken from both quote-token ops.
 
 # tl-ref: the reference behind a pipe
 

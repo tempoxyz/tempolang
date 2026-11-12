@@ -24,8 +24,9 @@ pub const DATA_BASE: u64 = 0x1000_0000;
 /// Deepest call nesting before a trap.
 pub const MAX_DEPTH: u64 = 10_000;
 const HDR: usize = 64 + 2 * 56;
-/// The bump arena's size: one MAP_NORESERVE mapping made on first use.
-pub const ARENA_SIZE: u64 = 1 << 30;
+/// The bump arena's size, 16 GiB: one MAP_NORESERVE mapping made on first use
+/// (address space only; pages cost memory once touched).
+pub const ARENA_SIZE: u64 = 1 << 34;
 
 /// Compile tl0 source to the bytes of an ELF executable.
 pub fn compile(src: &str) -> Result<Vec<u8>, String> {
