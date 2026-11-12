@@ -3,7 +3,10 @@
 //! program  := "ledger" ident ";" item*
 //! item     := "state" ident ":" type ";"
 //!           | "invariant" ident ":" (sum "==" ident | ident "==" sum | cond) ";"
-//!           | "op" ident "(" [param ("," param)*] ")" block
+//!           | "op" ident "(" [param ("," param)*] ")" clause* block
+//! clause   := "modifies" loc ("," loc)* ";"
+//!           | "ensures" cond ["when" cond] ";"   (spec terms may use old(expr))
+//! loc      := ident ["[" ident "]" ["[" ident "]"]]   (a bare map: any entry)
 //! type     := "u256" | "map" "[" "address" "]" ["[" "address" "]"] "u256"
 //! param    := ident ":" ("address" | "u256")
 //! block    := "{" stmt* "}"
@@ -15,6 +18,7 @@
 //! atom     := expr cmp expr          (or two address parameters with == / !=)
 //! expr     := term (("+" | "-") term)*
 //! term     := number | "max_u256" | "max_u128" | "(" expr ")" | ident ["[" ident "]" ["[" ident "]"]]
+//!           | "old" "(" expr ")"                  (ensures clauses only)
 
 // A Diag is a cold, one-off error value: not worth boxing.
 #![allow(clippy::result_large_err)]
@@ -113,6 +117,9 @@ const RESERVED: &[&str] = &[
     "max_u128",
     "true",
     "false",
+    "modifies",
+    "ensures",
+    "old",
 ];
 
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
@@ -208,6 +215,11 @@ struct Parser<'s> {
     params: Vec<Param>,
     locals: Vec<String>,
     in_op: bool,
+    spec_exprs: Vec<SpecExpr>,
+    /// Parsing an ensures clause: expressions go to spec_exprs.
+    in_spec: bool,
+    /// Nesting depth of old(...).
+    old_depth: u32,
 }
 
 type R<T> = Result<T, Diag>;
@@ -287,6 +299,10 @@ impl<'s> Parser<'s> {
     }
 
     fn add_expr(&mut self, e: Expr) -> ExprId {
+        if self.in_spec {
+            self.spec_exprs.push(SpecExpr { expr: e, old: self.old_depth > 0 });
+            return (self.spec_exprs.len() - 1) as ExprId;
+        }
         self.exprs.push(e);
         (self.exprs.len() - 1) as ExprId
     }
@@ -318,6 +334,7 @@ impl<'s> Parser<'s> {
             invariants: std::mem::take(&mut self.invariants),
             ops: std::mem::take(&mut self.ops),
             exprs: std::mem::take(&mut self.exprs),
+            spec_exprs: std::mem::take(&mut self.spec_exprs),
         })
     }
 
@@ -448,6 +465,48 @@ impl<'s> Parser<'s> {
             self.params.push(Param { name: pname, ty });
         }
         self.expect(Tag::RParen)?;
+        let mut modifies: Option<Vec<Loc>> = None;
+        let mut modifies_line = 0;
+        let mut ensures = Vec::new();
+        loop {
+            let t = self.peek();
+            if self.is_word(t, "modifies") {
+                self.pos += 1;
+                if modifies.is_none() {
+                    modifies_line = t.line;
+                }
+                let locs = modifies.get_or_insert_with(Vec::new);
+                loop {
+                    let lt = self.expect(Tag::Ident)?;
+                    let n = self.text(lt);
+                    let Some(st) = self.find_state(n) else {
+                        return self.fail(Kind::Name, lt.line, format!("unknown state '{n}'"));
+                    };
+                    let loc = if self.states[st as usize].kind != StateKind::Scalar && self.peek().tag == Tag::LBracket
+                    {
+                        let m = self.map_keys(st)?;
+                        Loc { state: st, k0: m.k0, k1: m.k1 }
+                    } else {
+                        Loc { state: st, k0: NO_KEY, k1: NO_KEY }
+                    };
+                    locs.push(loc);
+                    if self.peek().tag != Tag::Comma {
+                        break;
+                    }
+                    self.pos += 1;
+                }
+                self.expect(Tag::Semicolon)?;
+            } else if self.is_word(t, "ensures") {
+                self.pos += 1;
+                self.in_spec = true;
+                let r = self.ensures_rest(t);
+                self.in_spec = false;
+                self.old_depth = 0;
+                ensures.push(r?);
+            } else {
+                break;
+            }
+        }
         let body = self.block()?;
         self.ops.push(Op {
             name,
@@ -455,8 +514,24 @@ impl<'s> Parser<'s> {
             params: std::mem::take(&mut self.params),
             locals: std::mem::take(&mut self.locals),
             body,
+            modifies,
+            ensures,
+            modifies_line,
         });
         Ok(())
+    }
+
+    fn ensures_rest(&mut self, kw: Token) -> R<Ensures> {
+        let start = self.peek().start;
+        let goal = self.cond()?;
+        let mut guard = Vec::new();
+        if self.is_word(self.peek(), "when") {
+            self.pos += 1;
+            guard = self.cond()?;
+        }
+        let end = self.expect(Tag::Semicolon)?;
+        let text = self.src[start..end.start].trim_end().to_string();
+        Ok(Ensures { line: kw.line, text, goal, guard })
     }
 
     fn block(&mut self) -> R<Vec<Stmt>> {
@@ -659,6 +734,17 @@ impl<'s> Parser<'s> {
                 if name == "max_u128" {
                     return Ok(self.add_expr(Expr::Lit(U256::MAX_U128)));
                 }
+                if name == "old" {
+                    if !self.in_spec {
+                        return self.fail(Kind::Syntax, t.line, "old(...) is allowed only in ensures clauses".into());
+                    }
+                    self.expect(Tag::LParen)?;
+                    self.old_depth += 1;
+                    let e = self.expr()?;
+                    self.old_depth -= 1;
+                    self.expect(Tag::RParen)?;
+                    return Ok(e);
+                }
                 if let Some(i) = self.find_local(name) {
                     return Ok(self.add_expr(Expr::Local(i)));
                 }
@@ -698,6 +784,9 @@ pub fn parse(src: &str) -> Result<Program, Diag> {
         params: Vec::new(),
         locals: Vec::new(),
         in_op: false,
+        spec_exprs: Vec::new(),
+        in_spec: false,
+        old_depth: 0,
     };
     p.program()
 }

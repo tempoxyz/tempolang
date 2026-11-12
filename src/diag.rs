@@ -21,6 +21,10 @@ pub enum Kind {
     Genesis,
     /// The program exceeds a v0 checker bound.
     Limit,
+    /// An operation may not establish one of its ensures clauses.
+    Ensures,
+    /// An operation may write a location its modifies clauses leave out.
+    Modifies,
 }
 
 impl Kind {
@@ -36,6 +40,8 @@ impl Kind {
             Kind::RequireAfterEffect => "require_after_effect",
             Kind::Genesis => "genesis",
             Kind::Limit => "limit",
+            Kind::Ensures => "ensures",
+            Kind::Modifies => "modifies",
         }
     }
 }

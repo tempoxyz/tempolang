@@ -29,6 +29,8 @@ pub const MAX_FACTS: usize = 64;
 pub const MAX_ENTRIES: usize = 16;
 pub const MAX_PATH: usize = 16;
 const MAX_CMPS: usize = 8;
+/// At most this many != splits in one ensures proof (2^n cases).
+pub const MAX_SPLITS: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AtomKind {
@@ -62,6 +64,9 @@ struct Ctx<'a> {
     locals: [Lin; MAX_LOCALS],
     effected: bool,
     path: Vec<(&'a Stmt, bool)>,
+    /// l != r assumptions on this path: not linear, so overflow and invariant
+    /// proofs ignore them; ensures proofs split each into l < r or l > r.
+    nes: Vec<(Lin, Lin)>,
 }
 
 impl Ctx<'_> {
@@ -76,6 +81,7 @@ impl Ctx<'_> {
             locals: [Lin::default(); MAX_LOCALS],
             effected: false,
             path: Vec::new(),
+            nes: Vec::new(),
         }
     }
 }
@@ -335,7 +341,11 @@ impl<'a> Checker<'a> {
                 self.add_fact(ctx, d_rl)?;
                 self.add_fact(ctx, d_lr)
             }
-            CmpOp::Ne => Ok(()), // Not linear: assume nothing (sound).
+            CmpOp::Ne => {
+                // Not linear: assume nothing here (sound); ensures proofs split it.
+                ctx.nes.push((e.l, e.r));
+                Ok(())
+            }
         }
     }
 
@@ -345,7 +355,17 @@ impl<'a> Checker<'a> {
         if goal.is_constant() {
             return !goal.c.is_neg();
         }
+        self.prove_with(ctx, &[], goal)
+    }
+
+    /// Prove goal >= 0 from the path's facts plus extra facts. A constant
+    /// negative goal still succeeds when the facts are contradictory.
+    fn prove_with(&mut self, ctx: &Ctx<'a>, extra: &[Lin], goal: &Lin) -> bool {
+        if goal.is_constant() && !goal.c.is_neg() {
+            return true;
+        }
         let mut rows = ctx.facts.clone();
+        rows.extend_from_slice(extra);
         // Conservation bounds: distinct entries of a summed map add up to at
         // most the scalar's pre-state value (entries are non-negative).
         for inv in &self.prog.invariants {
@@ -441,7 +461,9 @@ impl<'a> Checker<'a> {
             }
         }
         self.stats.paths += 1;
-        self.check_invariants(ctx)
+        self.check_invariants(ctx)?;
+        self.check_ensures(ctx)?;
+        self.check_modifies(ctx)
     }
 
     fn fork(&mut self, ctx: &Ctx<'a>, stmt: &'a Stmt, taken: bool) -> R<Ctx<'a>> {
@@ -507,6 +529,9 @@ impl<'a> Checker<'a> {
         let mut ev = CondEval { static_false: false, cmps: Vec::new() };
         // Start and end of each scoped fact range in ctx.facts.
         let mut scoped: Vec<(usize, usize)> = Vec::new();
+        // A != atom is kept aside in ctx.nes rather than as a fact; it is
+        // scoped to the condition the same way.
+        let nes_len = ctx.nes.len();
         let mut result = Ok(());
         for a in cond {
             match *a {
@@ -554,6 +579,7 @@ impl<'a> Checker<'a> {
             let (start, end) = scoped[i];
             ctx.facts.drain(start..end);
         }
+        ctx.nes.truncate(nes_len);
         result.map(|_| ev)
     }
 
@@ -691,6 +717,175 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
+    }
+
+    // --- two-state specs (docs/SPECS.md) ------------------------------------------
+
+    /// Every location the op's modifies clauses leave out is unchanged on
+    /// this success path.
+    fn check_modifies(&mut self, ctx: &mut Ctx<'a>) -> R<()> {
+        let op = self.op();
+        let Some(locs) = &op.modifies else { return Ok(()) };
+        self.line = op.modifies_line;
+        let covered = |rep: &[u8; MAX_PARAMS], state: u8, k0: u8, k1: u8| {
+            let norm = |k: u8| if k == NO_KEY { NO_KEY } else { rep[k as usize] };
+            locs.iter().any(|l| l.state == state && (l.k0 == NO_KEY || (norm(l.k0) == k0 && norm(l.k1) == k1)))
+        };
+        let mut changed = Vec::new();
+        for (i, st) in self.prog.states.iter().enumerate() {
+            if st.kind == StateKind::Scalar && !covered(&self.rep, i as u8, NO_KEY, NO_KEY) {
+                changed.push((ctx.scalars[i], Lin::variable(ctx.scalar_atom[i] as usize), AtomKind::Scalar(i as u8)));
+            }
+        }
+        for e in &ctx.entries {
+            if !covered(&self.rep, e.key.state, e.key.k0, e.key.k1) {
+                changed.push((e.value, Lin::variable(e.atom as usize), AtomKind::Map(e.key)));
+            }
+        }
+        for (post, pre, kind) in changed {
+            let d = self.lin(ctx, post.sub(&pre))?;
+            let neg = self.lin(ctx, d.scale(I512::from_i64(-1)))?;
+            let zero = d.is_constant() && d.c.is_zero();
+            if !zero && !(self.prove(ctx, &d) && self.prove(ctx, &neg)) {
+                let msg = format!(
+                    "op `{}` may change `{}`, which its modifies clauses leave out",
+                    op.name,
+                    self.atom_name(kind)
+                );
+                return Err(self.fail(Some(ctx), Kind::Modifies, "", msg));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every ensures clause holds on this success path.
+    fn check_ensures(&mut self, ctx: &mut Ctx<'a>) -> R<()> {
+        let op = self.op();
+        for ens in &op.ensures {
+            self.line = ens.line;
+            // Guard: address atoms decide statically per alias case; != atoms
+            // join the path's != splits; the rest become facts.
+            let mut vacuous = false;
+            let mut extra: Vec<Lin> = Vec::new();
+            let mut splits = ctx.nes.clone();
+            for a in &ens.guard {
+                match *a {
+                    Atom::Addr { eq, a, b } => vacuous |= (self.rep[a as usize] == self.rep[b as usize]) != eq,
+                    Atom::Cmp { op: CmpOp::Ne, l, r } => {
+                        let (l, r) = (self.eval_spec(ctx, l)?, self.eval_spec(ctx, r)?);
+                        splits.push((l, r));
+                    }
+                    Atom::Cmp { op, l, r } => {
+                        let (l, r) = (self.eval_spec(ctx, l)?, self.eval_spec(ctx, r)?);
+                        let mut tmp = Ctx::new();
+                        self.assume_cmp(&mut tmp, CmpEval { op, l, r })?;
+                        extra.extend(tmp.facts);
+                    }
+                }
+            }
+            if vacuous {
+                continue;
+            }
+            // Goal: each atom as a disjunction of conjunctions of goals >= 0.
+            let mut goals: Vec<Vec<Vec<Lin>>> = Vec::new();
+            for a in &ens.goal {
+                match *a {
+                    Atom::Addr { eq, a, b } => {
+                        let holds = (self.rep[a as usize] == self.rep[b as usize]) == eq;
+                        goals.push(vec![vec![Lin::constant(I512::from_i64(if holds { 0 } else { -1 }))]]);
+                    }
+                    Atom::Cmp { op: CmpOp::Ne, l, r } => {
+                        let (l, r) = (self.eval_spec(ctx, l)?, self.eval_spec(ctx, r)?);
+                        let lt = self.lin(ctx, r.sub(&l).and_then(|d| d.add_const(-1)))?;
+                        let gt = self.lin(ctx, l.sub(&r).and_then(|d| d.add_const(-1)))?;
+                        goals.push(vec![vec![lt], vec![gt]]);
+                    }
+                    Atom::Cmp { op, l, r } => {
+                        let (l, r) = (self.eval_spec(ctx, l)?, self.eval_spec(ctx, r)?);
+                        let mut tmp = Ctx::new();
+                        self.assume_cmp(&mut tmp, CmpEval { op, l, r })?;
+                        goals.push(vec![tmp.facts]);
+                    }
+                }
+            }
+            if splits.len() > MAX_SPLITS {
+                return Err(self.limit(ctx, "the number of != conditions in an ensures proof"));
+            }
+            for mask in 0u32..(1 << splits.len()) {
+                let mut case = extra.clone();
+                for (i, (l, r)) in splits.iter().enumerate() {
+                    // Bit set: l > r, else l < r.
+                    let f = if mask >> i & 1 == 1 { l.sub(r) } else { r.sub(l) };
+                    let f = self.lin(ctx, f.and_then(|d| d.add_const(-1)))?;
+                    case.push(f);
+                }
+                if prover::infeasible(&[ctx.facts.as_slice(), case.as_slice()].concat()) {
+                    continue; // This case cannot happen on this path.
+                }
+                for alts in &goals {
+                    let mut ok = false;
+                    for conj in alts {
+                        let mut all = true;
+                        for g in conj {
+                            self.stats.obligations += 1;
+                            if !self.prove_with(ctx, &case, g) {
+                                all = false;
+                                break;
+                            }
+                        }
+                        if all {
+                            ok = true;
+                            break;
+                        }
+                    }
+                    if !ok {
+                        let msg = format!("op `{}` may not ensure `{}`", op.name, ens.text);
+                        return Err(self.fail(Some(ctx), Kind::Ensures, "", msg));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluate a spec expression as an integer: old(...) leaves read the
+    /// pre-state atoms, the rest the path's post-state values.
+    fn eval_spec(&mut self, ctx: &mut Ctx<'a>, id: ExprId) -> R<Lin> {
+        let SpecExpr { expr, old } = self.prog.spec_exprs[id as usize];
+        Ok(match expr {
+            Expr::Lit(v) => Lin::constant(I512::from_u256(v)),
+            Expr::Param(p) => {
+                let a = match ctx.param_atom[p as usize] {
+                    Some(a) => a,
+                    None => {
+                        let a = self.new_atom(ctx, AtomKind::Param(p))?;
+                        ctx.param_atom[p as usize] = Some(a);
+                        a
+                    }
+                };
+                Lin::variable(a as usize)
+            }
+            Expr::Scalar(s) => {
+                if old {
+                    Lin::variable(ctx.scalar_atom[s as usize] as usize)
+                } else {
+                    ctx.scalars[s as usize]
+                }
+            }
+            Expr::Map(m) => {
+                let e = self.entry(ctx, m)?;
+                if old { Lin::variable(ctx.entries[e].atom as usize) } else { ctx.entries[e].value }
+            }
+            Expr::Add(l, r) => {
+                let (l, r) = (self.eval_spec(ctx, l)?, self.eval_spec(ctx, r)?);
+                self.lin(ctx, l.add(&r))?
+            }
+            Expr::Sub(l, r) => {
+                let (l, r) = (self.eval_spec(ctx, l)?, self.eval_spec(ctx, r)?);
+                self.lin(ctx, l.sub(&r))?
+            }
+            Expr::Local(_) => unreachable!("ensures clauses come before any let"),
+        })
     }
 
     // --- rendering for messages ----------------------------------------------------
