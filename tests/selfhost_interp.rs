@@ -28,7 +28,16 @@ fn exe() -> &'static Path {
     EXE.get_or_init(|| {
         let exe = std::env::temp_dir().join(format!("tl0-interp-tests-{}", std::process::id()));
         let r = root().join("src-tl");
-        let files = ["rt.tl", "u256.tl", "num.tl", "lex.tl", "parse.tl", "interp.tl", "drivers/interp.tl"];
+        let files = [
+            "rt.tl",
+            "u256.tl",
+            "num.tl",
+            "lex.tl",
+            "parse.tl",
+            "interp.tl",
+            "drivers/interp.tl",
+            "drivers/interp_main.tl",
+        ];
         let out = Command::new(env!("CARGO_BIN_EXE_tlc"))
             .arg("build0")
             .args(files.iter().map(|f| r.join(f)))

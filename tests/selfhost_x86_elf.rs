@@ -38,7 +38,18 @@ fn build_inline(name: &str, src: &str) -> PathBuf {
 }
 
 fn run(exe: &Path, stdin: &[u8]) -> (i32, Vec<u8>) {
-    let mut child = busy(|| Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn());
+    // Retry while another thread's fork still holds a freshly written
+    // executable open for writing (ETXTBSY).
+    let mut tries = 0;
+    let mut child = loop {
+        match Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => break r.unwrap(),
+        }
+    };
     let mut pipe = child.stdin.take().unwrap();
     let input = stdin.to_vec();
     let feeder = std::thread::spawn(move || {
@@ -222,18 +233,4 @@ fn tl0_written_elf_runs_like_the_original() {
         assert!(!a.1.is_empty(), "{}: original printed something", exe.display());
         assert_eq!(a, b, "{}: tl0-written copy behaves differently", exe.display());
     }
-}
-
-/// Runs `f` again while the executable is still open for writing in a
-/// forked child of a parallel test (ETXTBSY), then unwraps.
-fn busy<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
-    for _ in 0..400 {
-        match f() {
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(5))
-            }
-            r => return r.unwrap(),
-        }
-    }
-    panic!("executable stayed busy")
 }

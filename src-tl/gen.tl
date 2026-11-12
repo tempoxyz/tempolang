@@ -485,8 +485,9 @@ fn compile() -> u64 {
         asm_mov_rbp_rsp();
         let frame_at = asm_sub_rsp();
         // A let declared in a branch the path skips reads 0, as in the
-        // interpreter and the checker: zero every local's slot up front.
-        if op_nl[o] != 0 {
+        // interpreter and the checker: zero every local's slot up front
+        // (src/x86.rs compile, since tempolang#1).
+        if op_nl[o] > 0 {
             asm_xor_eax_eax();
             let l = 0;
             while l < op_nl[o] fuel MAX_LOCALS {

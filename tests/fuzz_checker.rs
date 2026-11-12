@@ -1,34 +1,35 @@
 //! Random tl-ledger programs against the checker, with the interpreter as
-//! the oracle.
+//! the oracle: a thin runner for the tl0 fuzzer src-tl/tests/fuzz_checker.tl
+//! (generator src-tl/tests/lib/fc_gen.tl, a port of tests/common/fuzzgen.rs).
 //!
-//! Each seed generates a program: three maps and scalars, a random subset of
-//! invariants (conservation included), and operations built from TIP-20-like
-//! templates (mutated) or from scratch: requires, lets, ifs, and =, +=, -= on
-//! scalars, one- and two-key maps, with address parameters that alias.
+//! The driver generates each program (SplitMix64, the draws of fuzzgen.rs),
+//! checks it with check.tl, linked into the driver and run in a forked child per
+//! program, and for every operation the checker accepts runs the tl0
+//! interpreter from many random and extreme states that satisfy the
+//! invariants: a fault or broken invariant is a wrong "ok" and fails the run.
+//! Operations rejected for a semantic reason (overflow, underflow,
+//! invariant, conservation) get the same search, and those without a
+//! counterexample are reported as over-rejection (an upper bound).
 //!
-//! The checker accepts or rejects each operation. For every ACCEPTED one, the
-//! interpreter runs it from many random and extreme states that satisfy the
-//! invariants (max_u256 and max_u128 edges, values equal to or one off other
-//! cells, aliased keys) and every call must end without an arithmetic fault
-//! and with every invariant holding. Any violation is a wrong "ok": the test
-//! fails and prints the program, state and arguments.
-//!
-//! For every operation rejected for a semantic reason (overflow, underflow,
-//! invariant, conservation), the same search looks for a concrete violation;
-//! rejections without one found are reported as over-rejection (an upper
-//! bound: the search is random, not exhaustive).
-//!
-//! TL_FUZZ_SEED and TL_FUZZ_PROGRAMS replay and scale it.
+//! TL_FUZZ_SEED and TL_FUZZ_PROGRAMS replay and scale it (passed as argv).
+//! For the seeds and sizes the Rust implementation was run with, the counts
+//! must equal its counts. TL_FUZZ_GEN_SEEDS sets how many seeds the
+//! (temporary) generator differential compares with fuzzgen.rs.
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
 use tempolang::check::check;
 use tempolang::diag::Kind;
-use tempolang::interp::{Interp, Key, Outcome, State, check_invariants};
-use tempolang::num::U256;
 use tempolang::parse::parse;
 
 #[path = "common/fuzzgen.rs"]
 mod fuzzgen;
-use fuzzgen::{Rng, gen_program};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
 
 fn env_u64(name: &str) -> Option<u64> {
     let v = std::env::var(name).ok()?;
@@ -39,269 +40,111 @@ fn env_u64(name: &str) -> Option<u64> {
     }
 }
 
-// --- states and arguments ------------------------------------------------------
-
-const POOL: [U256; 4] = [U256::ZERO, U256::ONE, U256([2, 0, 0, 0]), U256::MAX_ADDRESS];
-
-fn value(r: &mut Rng) -> U256 {
-    match r.below(13) {
-        0 => U256::ZERO,
-        1 => U256::ONE,
-        2 => U256([2, 0, 0, 0]),
-        3 => U256::MAX_U128,
-        4 => U256([u64::MAX - 1, u64::MAX, 0, 0]),
-        5 => U256([0, 0, 1, 0]),
-        6 => U256::MAX,
-        7 => U256([u64::MAX - 1, u64::MAX, u64::MAX, u64::MAX]),
-        8 => U256([r.next() % 1000, 0, 0, 0]),
-        9 => U256([r.next(), 0, 0, 0]),
-        10 => U256([r.next(), r.next(), 0, 0]),
-        11 => U256([r.next(), r.next(), r.next(), r.next()]),
-        _ => U256([u64::MAX, u64::MAX, u64::MAX, u64::MAX >> 1]),
+fn build0(exe: &Path, files: &[&str]) -> Result<(), String> {
+    let r = root().join("src-tl");
+    let out = Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .arg("build0")
+        .args(files.iter().map(|f| r.join(f)))
+        .arg("-o")
+        .arg(exe)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!("tlc build0 {} failed:\n{}", exe.display(), String::from_utf8_lossy(&out.stderr)));
     }
+    Ok(())
 }
 
-fn near(r: &mut Rng, v: U256) -> U256 {
-    match r.below(4) {
-        0 => v.checked_add(U256::ONE).unwrap_or(v),
-        1 => v.checked_sub(U256::ONE).unwrap_or(v),
-        _ => v,
-    }
+/// The fuzz driver (src-tl/tests/fuzz_checker.files, check.tl linked in),
+/// built once per test process.
+fn exe() -> &'static Result<PathBuf, String> {
+    static EXE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    EXE.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("tl0-fuzz-checker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let fc = dir.join("fuzz_checker");
+        let list =
+            std::fs::read_to_string(root().join("src-tl/tests/fuzz_checker.files")).map_err(|e| e.to_string())?;
+        build0(&fc, &list.split_whitespace().collect::<Vec<_>>())?;
+        Ok(fc)
+    })
 }
 
-fn scalar_key(s: usize) -> Key {
-    Key::scalar(3 + s as u8)
-}
-
-/// One random state; the caller keeps it only if the invariants hold.
-fn random_state(r: &mut Rng, conserve_m: bool, conserve_m1: bool, conserve_a: bool) -> State {
-    let mut st = State::default();
-    // Small states satisfy tight invariant sets (s0 <= 1000, chains of <=)
-    // often; the rest hit the u256 and u128 edges.
-    let small = r.chance(1, 2);
-    let mut sum_m = Some(U256::ZERO);
-    for k0 in POOL {
-        let v = if r.chance(2, 5) {
-            U256::ZERO
-        } else if small {
-            U256([r.next() % 50, 0, 0, 0])
-        } else {
-            value(r)
-        };
-        sum_m = sum_m.and_then(|s| s.checked_add(v));
-        st.put(Key { state: 0, k0, k1: U256::ZERO }, v);
-    }
-    let mut sum_a = Some(U256::ZERO);
-    for k0 in POOL {
-        for k1 in POOL {
-            let v = if r.chance(3, 5) {
-                U256::ZERO
-            } else if small {
-                U256([r.next() % 50, 0, 0, 0])
-            } else {
-                value(r)
-            };
-            sum_a = sum_a.and_then(|s| s.checked_add(v));
-            st.put(Key { state: 1, k0, k1 }, v);
-        }
-    }
-    // An extra balance off the pool, so sums cover entries no op touches.
-    if r.chance(1, 3) {
-        let v = if small { U256([r.next() % 50, 0, 0, 0]) } else { value(r) };
-        sum_m = sum_m.and_then(|s| s.checked_add(v));
-        st.put(Key { state: 0, k0: U256([77, 0, 0, 0]), k1: U256::ZERO }, v);
-    }
-    let mut s = [U256::ZERO; 3];
-    for i in 0..3 {
-        s[i] = if small { U256([r.next() % 400, 0, 0, 0]) } else { value(r) };
-        if i > 0 && r.chance(1, 2) {
-            let j = r.below(i);
-            s[i] = near(r, s[j]);
-        }
-    }
-    if conserve_m {
-        s[0] = sum_m.unwrap_or(U256::MAX);
-    }
-    if conserve_a {
-        s[2] = sum_a.unwrap_or(U256::MAX);
-    }
-    if conserve_m1 {
-        s[1] = sum_m.unwrap_or(U256::MAX);
-    }
-    if r.chance(1, 2) {
-        // Relate the free scalars to the derived ones: equal or one off.
-        for i in [1usize, 2, 0] {
-            if (i == 0 && conserve_m) || (i == 1 && conserve_m1) || (i == 2 && conserve_a) {
-                continue;
+/// Run a freshly written executable, retrying while the kernel still
+/// considers it open for writing (ETXTBSY).
+fn run(exe: &Path, args: &[String]) -> Output {
+    let mut tries = 0;
+    loop {
+        match Command::new(exe).args(args).output() {
+            Ok(o) => return o,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            if r.chance(1, 2) {
-                let j = r.below(3);
-                s[i] = near(r, s[j]);
-            }
+            Err(e) => panic!("run {}: {e}", exe.display()),
         }
     }
-    for (i, v) in s.iter().enumerate() {
-        st.put(scalar_key(i), *v);
-    }
-    st
 }
 
-fn args_for(r: &mut Rng, prog: &tempolang::ast::Program, op: usize, st: &State) -> Vec<U256> {
-    let mut out = Vec::new();
-    for p in &prog.ops[op].params {
-        if p.ty == tempolang::ast::Ty::Address {
-            out.push(POOL[r.below(POOL.len())]);
-        } else if r.chance(2, 5) {
-            // A value next to a live cell, to hit require boundaries.
-            let k0 = POOL[r.below(4)];
-            let k = match r.below(3) {
-                0 => scalar_key(r.below(3)),
-                1 => Key { state: 0, k0, k1: U256::ZERO },
-                _ => Key { state: 1, k0, k1: POOL[r.below(4)] },
-            };
-            let v = st.get(&k);
-            let v = if r.chance(1, 3) { U256::MAX.wrapping_sub(v) } else { v };
-            out.push(near(r, v));
-        } else {
-            out.push(value(r));
-        }
-    }
-    out
-}
-
-struct Violation {
-    state: String,
-    args: Vec<U256>,
-    what: String,
-}
-
-fn dump(st: &State) -> String {
-    let mut cells: Vec<String> =
-        st.cells.iter().map(|(k, v)| format!("({},{},{})={}", k.state, k.k0, k.k1, v)).collect();
-    cells.sort();
-    cells.join(" ")
-}
-
-/// Run op from many invariant-satisfying states; the first fault or broken
-/// invariant is returned.
-fn search(
-    r: &mut Rng,
-    prog: &tempolang::ast::Program,
-    op: usize,
-    budget: usize,
-    calls: &mut usize,
-) -> Option<Violation> {
-    let conserve_m = prog.invariants.iter().any(|i| i.text == "sum(m) == s0");
-    let conserve_m1 = prog.invariants.iter().any(|i| i.text == "sum(m) == s1");
-    let conserve_a = prog.invariants.iter().any(|i| i.text == "sum(a) == s2");
-    let mut interp = Interp::new(prog);
-    let mut found_states = 0;
-    for _ in 0..budget * 25 {
-        if found_states >= budget {
-            break;
-        }
-        let st = random_state(r, conserve_m, conserve_m1, conserve_a);
-        if check_invariants(prog, &st).is_some() {
-            continue;
-        }
-        found_states += 1;
-        interp.state = st;
-        for _ in 0..6 {
-            let before = interp.state.clone();
-            let args = args_for(r, prog, op, &before);
-            let out = interp.call(op, &args);
-            *calls += 1;
-            let what = match out {
-                Outcome::Fault(f) => Some(format!("fault: {f}")),
-                _ => check_invariants(prog, &interp.state).map(|inv| format!("invariant {inv} broken")),
-            };
-            if let Some(what) = what {
-                return Some(Violation { state: dump(&before), args, what });
-            }
-        }
-    }
-    None
-}
+/// The Rust implementation's counts (the fuzz_checker.rs this replaced) for
+/// (seed, programs): accepted_whole, accepted_ops, calls, semantic,
+/// justified, other.
+const RUST_COUNTS: [(u64, u64, [u64; 6]); 3] = [
+    (0x5eed_c4ec, 3000, [400, 1609, 337371, 4321, 2566, 0]),
+    (0x5eed_c4ec, 300, [53, 165, 33501, 411, 251, 0]),
+    (0x5eed_c4ec, 30, [4, 18, 3215, 40, 22, 0]),
+];
 
 #[test]
 fn checker_accepts_only_what_the_interpreter_confirms() {
+    let fc = exe().as_ref().unwrap_or_else(|e| panic!("{e}"));
     let seed = env_u64("TL_FUZZ_SEED").unwrap_or(0x5eed_c4ec);
-    let programs = env_u64("TL_FUZZ_PROGRAMS").unwrap_or(3000) as usize;
-    let mut r = Rng(seed);
-    let (mut accepted_ops, mut accepted_programs, mut calls) = (0usize, 0usize, 0usize);
-    let (mut semantic_rejects, mut justified, mut other_rejects, mut parse_fail) = (0usize, 0usize, 0usize, 0usize);
-    let mut wrong: Vec<String> = Vec::new();
-    let tip20 = include_str!("../examples/tip20_core.tl");
-    for n in 0..programs {
-        let src = if n == 0 { tip20.to_string() } else { gen_program(&mut r) };
-        let prog = match parse(&src) {
-            Ok(p) => p,
-            Err(d) => {
-                parse_fail += 1;
-                if parse_fail <= 3 {
-                    eprintln!("generator made an unparsable program ({d}):\n{src}");
-                }
-                continue;
-            }
-        };
-        let res = check(&prog);
-        assert!(!res.diags.iter().any(|d| d.kind == Kind::Genesis), "generator invariants hold at genesis");
-        if res.diags.is_empty() {
-            accepted_programs += 1;
-        }
-        // tip20_core's balances are keyed differently; the state generator
-        // knows the fuzz layout, so tip20 only counts as accepted.
-        if n == 0 {
-            continue;
-        }
-        for (oi, op) in prog.ops.iter().enumerate() {
-            let diag = res.diags.iter().find(|d| d.op == op.name);
-            match diag {
-                None => {
-                    accepted_ops += 1;
-                    if let Some(v) = search(&mut r, &prog, oi, 40, &mut calls) {
-                        wrong.push(format!(
-                            "WRONG OK: op {} {}\n  state: {}\n  args: {:?}\n{}",
-                            op.name,
-                            v.what,
-                            v.state,
-                            v.args.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
-                            src
-                        ));
-                    }
-                }
-                Some(d)
-                    if matches!(d.kind, Kind::Overflow | Kind::Underflow | Kind::Invariant | Kind::Conservation) =>
-                {
-                    semantic_rejects += 1;
-                    if search(&mut r, &prog, oi, 40, &mut calls).is_some() {
-                        justified += 1;
-                    } else if std::env::var("TL_FUZZ_SHOW").is_ok() {
-                        eprintln!(
-                            "UNEXPLAINED {}: {}
-{}",
-                            op.name, d, src
-                        );
-                    }
-                }
-                Some(_) => other_rejects += 1,
-            }
+    let programs = env_u64("TL_FUZZ_PROGRAMS").unwrap_or(3000);
+    let tip20 = root().join("examples/tip20_core.tl");
+    let args =
+        ["run".to_string(), "-".to_string(), tip20.display().to_string(), seed.to_string(), programs.to_string()];
+    let out = run(fc, &args);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    eprint!("{stdout}");
+    assert_eq!(out.status.code(), Some(0), "the tl0 fuzzer failed (exit {:?})", out.status);
+    let line = stdout.lines().find(|l| l.starts_with("counts ")).expect("a counts line");
+    let count = |k: &str| -> u64 {
+        line.split_whitespace()
+            .find_map(|f| f.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
+            .unwrap_or_else(|| panic!("no {k} in {line}"))
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(count("programs"), programs);
+    for k in ["unparsable", "wrong", "crashes", "genesis"] {
+        assert_eq!(count(k), 0, "{k}");
+    }
+    assert_eq!(count("over"), count("semantic") - count("justified"));
+    if let Some((_, _, want)) = RUST_COUNTS.iter().find(|(s, p, _)| *s == seed && *p == programs) {
+        let got = ["accepted_whole", "accepted_ops", "calls", "semantic", "justified", "other"].map(count);
+        assert_eq!(&got, want, "counts differ from the Rust implementation's");
+    }
+}
+
+/// Temporary differential: the tl0 generator's program text equals
+/// fuzzgen.rs's, byte for byte, for the first TL_FUZZ_GEN_SEEDS seeds and as
+/// many from the default seed on.
+#[test]
+fn tl0_generator_matches_fuzzgen() {
+    let fc = exe().as_ref().unwrap_or_else(|e| panic!("{e}"));
+    let n = env_u64("TL_FUZZ_GEN_SEEDS").unwrap_or(1000);
+    for base in [0u64, 0x5eed_c4ec] {
+        let out = run(fc, &["gen".to_string(), base.to_string(), n.to_string()]);
+        assert_eq!(out.status.code(), Some(0), "fuzz_checker gen failed: {:?}", out.status);
+        let text = String::from_utf8(out.stdout).unwrap();
+        let progs: Vec<&str> = text.split('\0').collect();
+        assert_eq!(progs.len() as u64, n + 1, "one program per seed");
+        for (i, got) in progs.iter().take(n as usize).enumerate() {
+            let seed = base + i as u64;
+            let want = fuzzgen::gen_program(&mut fuzzgen::Rng(seed));
+            assert_eq!(*got, want, "seed {seed}");
         }
     }
-    let over = semantic_rejects - justified;
-    eprintln!(
-        "fuzz_checker: seed {seed:#x}, {programs} programs ({parse_fail} unparsable), {accepted_programs} accepted whole, \
-         {accepted_ops} accepted ops fuzzed with {calls} interpreter calls, {} wrong oks; \
-         {semantic_rejects} semantic rejections, {justified} with a counterexample found, {over} without \
-         ({:.1}% over-rejection upper bound); {other_rejects} other rejections (require after write, limits)",
-        wrong.len(),
-        100.0 * over as f64 / semantic_rejects.max(1) as f64
-    );
-    for w in wrong.iter().take(5) {
-        eprintln!("{w}");
-    }
-    assert_eq!(parse_fail, 0, "the generator must only make well-formed programs");
-    assert!(wrong.is_empty(), "{} wrong oks", wrong.len());
 }
 
 /// Regression: a later atom of a conjunction runs only when the earlier ones

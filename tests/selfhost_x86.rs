@@ -39,7 +39,18 @@ fn encoder() -> &'static Path {
 }
 
 fn run(stdin: &str) -> (i32, String) {
-    let mut child = Command::new(encoder()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    // Retry while another thread's fork still holds a freshly written
+    // executable open for writing (ETXTBSY).
+    let mut tries = 0;
+    let mut child = loop {
+        match Command::new(encoder()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => break r.unwrap(),
+        }
+    };
     let mut pipe = child.stdin.take().unwrap();
     let input = stdin.as_bytes().to_vec();
     let feeder = std::thread::spawn(move || {

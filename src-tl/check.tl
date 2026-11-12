@@ -86,6 +86,22 @@ var ck_naddr: u64;
 var ck_cls: [u64; 8];
 var ck_out: u64;
 
+// Message parts for tlc check's rendered diagnostics (src-tl/tlc.tl): with
+// ck_rec set, ck_fail and check_genesis append a record (tlc_rec_* layout)
+// instead of printing, and check() prints no stats line. ck_mstmt is the
+// statement being executed, ck_mexpr the failing expression plus one (0 for
+// a statement), ck_mwhat the limit's subject (0 a coefficient), ck_ml1 and
+// ck_ml2 a conservation diagnostic's sum and scalar deltas.
+const CK_REC_WORDS = 640;
+var ck_rec: u64;
+var ck_recs: [u64; 8192];
+var ck_nrec: u64;
+var ck_mstmt: u64;
+var ck_mexpr: u64;
+var ck_mwhat: u64;
+var ck_ml1: u64;
+var ck_ml2: u64;
+
 var st_ops: u64;
 var st_cases: u64;
 var st_paths: u64;
@@ -385,7 +401,69 @@ fn put_src_word() -> u64 {
 
 // Record a diagnostic for the current operation and case; d is the Ctx
 // whose path it reports, or NIL for none. Returns 1 (rejected).
+fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
+    if ck_nrec == 8192 {
+        exit(7);
+    }
+    let r = arena_alloc(CK_REC_WORDS * 8);
+    ck_recs[ck_nrec] = r;
+    ck_nrec = ck_nrec + 1;
+    store64(r, kind);
+    store64(r + 8, line);
+    store64(r + 16, op);
+    store64(r + 24, inv);
+    store64(r + 32, ck_mstmt);
+    store64(r + 40, ck_mexpr);
+    store64(r + 48, ck_mwhat);
+    store64(r + 56, d);
+    ck_mexpr = 0;
+    ck_mwhat = 0;
+    if op == NIL {
+        return 1;
+    }
+    store64(r + 64, ck_naddr);
+    let i = 0;
+    while i < 8 fuel 8 {
+        store64(r + 72 + 8 * i, ck_cls[i]);
+        store64(r + 136 + 8 * i, ck_addr[i]);
+        i = i + 1;
+    }
+    if d == NIL {
+        return 1;
+    }
+    store64(r + 200, c_npath[d]);
+    store64(r + 208, c_natoms[d]);
+    store64(r + 216, c_nent[d]);
+    i = 0;
+    while i < 16 fuel 16 {
+        store64(r + 224 + 8 * i, c_pst[d * 16 + i]);
+        store64(r + 352 + 8 * i, c_ptk[d * 16 + i]);
+        store64(r + 480 + 8 * i, c_ek0[d * 16 + i]);
+        store64(r + 608 + 8 * i, c_ek1[d * 16 + i]);
+        store64(r + 736 + 8 * i, c_eat[d * 16 + i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 24 fuel 24 {
+        store64(r + 864 + 8 * i, c_atk[d * 24 + i]);
+        store64(r + 1056 + 8 * i, c_atx[d * 24 + i]);
+        i = i + 1;
+    }
+    if kind == DK_CONSERVATION {
+        i = 0;
+        while i < CK_LW fuel CK_LW {
+            store64(r + 1248 + 8 * i, ck_lw[ck_ml1 * CK_LW + i]);
+            store64(r + 2848 + 8 * i, ck_lw[ck_ml2 * CK_LW + i]);
+            i = i + 1;
+        }
+    }
+    return 1;
+}
+
 fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
+    if ck_rec {
+        return ck_record(kind, ck_line, ck_op, inv, d);
+    }
     ck_word(10);
     ck_word(kind);
     put(' ');
@@ -496,7 +574,9 @@ fn check_genesis() -> u64 {
                     }
                     ck_pop();
                     ck_pop();
-                    if !holds {
+                    if !holds && ck_rec {
+                        ck_record(DK_GENESIS, inv_line[i], NIL, i, NIL);
+                    } else if !holds {
                         ck_word(10);
                         ck_word(DK_GENESIS);
                         put(' ');
@@ -521,6 +601,7 @@ fn check_genesis() -> u64 {
 
 fn add_fact(d: u64, f: u64) -> u64 {
     if c_nfacts[d] >= CK_MAX_FACTS {
+        ck_mwhat = 2;
         return ck_limit(d);
     }
     l_copy(fact(d, c_nfacts[d]), f);
@@ -532,6 +613,7 @@ fn add_fact(d: u64, f: u64) -> u64 {
 // ck_out; facts 0 <= a <= max_u256.
 fn new_atom(d: u64, k: u64, x: u64) -> u64 {
     if c_natoms[d] >= CK_MAX_ATOMS {
+        ck_mwhat = 1;
         return ck_limit(d);
     }
     let a = c_natoms[d];
@@ -574,6 +656,7 @@ fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
         i = i + 1;
     }
     if c_nent[d] >= CK_MAX_ENTRIES {
+        ck_mwhat = 3;
         return ck_limit(d);
     }
     if new_atom(d, 2, st) {
@@ -737,12 +820,14 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
         } else if l_sub(l, CK_MAXL, v) {
             res = ck_limit(d);
         } else if !prove(d, l) {
+            ck_mexpr = id + 1;
             res = ck_fail(DK_OVERFLOW, NIL, d);
         }
     } else {
         if l_sub(v, l, r) {
             res = ck_limit(d);
         } else if !prove(d, v) {
+            ck_mexpr = id + 1;
             res = ck_fail(DK_UNDERFLOW, NIL, d);
         }
     }
@@ -817,6 +902,7 @@ fn eval_cond(d: u64, a0: u64, n: u64) -> u64 {
         } else {
             let c = c_ncmp[d];
             if c >= CK_MAX_CMPS {
+                ck_mwhat = 5;
                 res = ck_limit(d);
                 break;
             }
@@ -871,6 +957,7 @@ fn negate(op: u64) -> u64 {
 // Copy Ctx d to d + 1 and record the branch.
 fn fork(d: u64, s: u64, taken: u64) -> u64 {
     if c_npath[d] >= CK_MAX_PATH {
+        ck_mwhat = 4;
         return ck_limit(d);
     }
     let e = d + 1;
@@ -1005,6 +1092,7 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
         let s = ck_kst[kb + k];
         while s != NIL fuel MAX_STMTS {
             ck_line = s_line[s];
+            ck_mstmt = s;
             let t = sk[s];
             if t == 0 {
                 if c_eff[d] {
@@ -1084,10 +1172,10 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
         k = k + 1;
     }
     st_paths = st_paths + 1;
-    return check_invariants(d);
+    return ck_invariants(d);
 }
 
-fn check_invariants(d: u64) -> u64 {
+fn ck_invariants(d: u64) -> u64 {
     ck_line = op_line[ck_op];
     let i = 0;
     while i < n_invs fuel MAX_INVS {
@@ -1203,6 +1291,8 @@ fn check_conserve(d: u64, inv: u64) -> u64 {
                 } else {
                     let down = prove(d, t);
                     if !(up && down) {
+                        ck_ml1 = dmap;
+                        ck_ml2 = dsc;
                         res = ck_fail(DK_CONSERVATION, inv, d);
                     }
                 }
@@ -1342,6 +1432,9 @@ fn check() -> u64 {
         st_ops = st_ops + 1;
         check_op(o);
         o = o + 1;
+    }
+    if ck_rec {
+        return 0;
     }
     ck_word(9);
     put_num(st_ops);

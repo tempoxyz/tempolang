@@ -5,8 +5,9 @@
 //! offsets, lengths, cells, error table). For every program the checker
 //! accepts, that output must equal what the tlc gen binary writes (its
 //! output file and its stdout) byte for byte: every example, tests/*.tl,
-//! the canaries that check ok and random programs from the fuzz generator of
-//! tests/common/progs.rs. Programs that parse but the checker rejects are
+//! the canaries that check ok and random programs from the fuzz generator
+//! src-tl/tests/lib/progs.tl (the tl0 port of tests/common/progs.rs, checked
+//! against it by tests/selfhost_progs.rs). Programs that parse but the checker rejects are
 //! compared against tempolang::x86::compile directly (tl0 has no checker
 //! yet, so the tl0 driver compiles whatever parses), which also covers
 //! compile's own refusals.
@@ -22,8 +23,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use common::Rng;
-use common::progs::gen_program;
 use tempolang::ast::{NO_KEY, Program};
 use tempolang::x86::{self, Slot};
 
@@ -59,8 +58,60 @@ fn generator() -> &'static Path {
     })
 }
 
+/// The tl0 fuzz program generator (rt.tl tests/lib/progs.tl drivers/progs.tl),
+/// built once per test process.
+fn progs_driver() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| {
+        let exe = dir().join("progs_main");
+        let r = root().join("src-tl");
+        let files = ["rt.tl", "tests/lib/progs.tl", "drivers/progs.tl"];
+        let out = Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .arg("build0")
+            .args(files.iter().map(|f| r.join(f)))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "build0: {}", String::from_utf8_lossy(&out.stderr));
+        exe
+    })
+}
+
+/// The first n programs of the fuzz generator's stream for seed, from the tl0
+/// generator (each printed with a 0 byte after it).
+fn fuzz_programs(seed: u64, n: u64) -> Vec<String> {
+    let mut tries = 0;
+    let out = loop {
+        match Command::new(progs_driver()).arg(format!("{seed:#x}")).arg(n.to_string()).output() {
+            Ok(o) => break o,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => panic!("progs_main: {e}"),
+        }
+    };
+    assert!(out.status.success(), "progs_main {seed:#x} {n}: {:?}", out.status);
+    let progs: Vec<String> =
+        String::from_utf8(out.stdout).unwrap().split_terminator('\0').map(str::to_string).collect();
+    assert_eq!(progs.len() as u64, n, "progs_main {seed:#x} {n}: program count");
+    progs
+}
+
 fn run(stdin: &[u8]) -> (i32, String) {
-    let mut child = Command::new(generator()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    // Retry while another thread's fork still holds a freshly written
+    // executable open for writing (ETXTBSY).
+    let mut tries = 0;
+    let mut child = loop {
+        match Command::new(generator()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => break r.unwrap(),
+        }
+    };
     let mut pipe = child.stdin.take().unwrap();
     let input = stdin.to_vec();
     let feeder = std::thread::spawn(move || {
@@ -211,9 +262,9 @@ fn programs() -> Vec<(String, String)> {
     inputs.extend(canaries);
     inputs.extend(edge_cases());
     let n = common::env_u64("TL_GEN_PROGRAMS").unwrap_or(2000);
-    let mut r = Rng(common::env_u64("TL_GEN_SEED").unwrap_or(0x7467_656e));
-    for k in 0..n {
-        inputs.push((format!("fuzz-{k}"), gen_program(&mut r)));
+    let seed = common::env_u64("TL_GEN_SEED").unwrap_or(0x7467_656e);
+    for (k, src) in fuzz_programs(seed, n).into_iter().enumerate() {
+        inputs.push((format!("fuzz-{k}"), src));
     }
     inputs
 }

@@ -1,93 +1,71 @@
 //! The checker accepts examples/tip20_core.tl, and rejects each mutation of
-//! it with the right error kind, operation, invariant and alias case.
+//! it with the right error kind, operation, invariant and alias case. The
+//! runner is tempolang: src-tl/tests/canaries.tl (tables in
+//! src-tl/tests/lib/canary_table.tl) checks every program with src-tl/check.tl;
+//! these tests build it, run it and require its summary lines.
 
-use tempolang::check::check;
-use tempolang::diag::Kind;
-use tempolang::parse::parse;
-
-const BASE: &str = include_str!("../examples/tip20_core.tl");
-
-#[test]
-fn checker_accepts_tip20_core() {
-    let prog = parse(BASE).expect("tip20_core.tl parses");
-    let res = check(&prog);
-    for d in &res.diags {
-        eprintln!("tip20_core.tl:{d}");
-    }
-    assert!(res.ok());
-    let s = res.stats;
-    eprintln!(
-        "checker: tip20_core.tl accepted: {} ops, {} alias cases, {} paths, {} proof obligations",
-        s.ops, s.alias_cases, s.paths, s.obligations
-    );
-    // The same counts the Zig checker reports.
-    assert_eq!((s.ops, s.alias_cases, s.paths, s.obligations), (6, 12, 17, 68));
-}
+#[path = "common/canary_runner.rs"]
+mod runner;
+use runner::expect_line;
 
 #[path = "common/canaries.rs"]
 mod canaries;
-use canaries::CANARIES;
+
+#[test]
+fn checker_accepts_tip20_core() {
+    // The same counts the Zig checker reports.
+    expect_line("canaries", "checker: tip20_core.tl accepted: 6 ops, 12 alias cases, 17 paths, 68 proof obligations");
+}
 
 #[test]
 fn mutation_canaries_are_rejected_with_the_right_error() {
-    assert_eq!(CANARIES.len(), 11);
-    let mut caught = 0;
-    for c in CANARIES {
-        // The mutation must apply to exactly one place in the real program.
-        assert_eq!(BASE.matches(c.find).count(), 1, "canary '{}' must match once", c.name);
-        let src = BASE.replace(c.find, c.replace);
-        let prog = parse(&src).unwrap_or_else(|d| panic!("canary '{}' does not parse: {d}", c.name));
-        let res = check(&prog);
-        let d = &res.diags;
-        let ok = d.len() == 1
-            && d[0].kind == c.kind
-            && d[0].op == c.op
-            && d[0].invariant == c.invariant
-            && d[0].aliasing.contains(c.aliasing);
-        if !ok {
-            let got: Vec<String> = d.iter().map(|x| format!("  {x}")).collect();
-            panic!(
-                "canary '{}': expected error[{}] in op {} (invariant '{}', aliasing '{}'), got {} diagnostic(s):\n{}",
-                c.name,
-                c.kind.name(),
-                c.op,
-                c.invariant,
-                c.aliasing,
-                d.len(),
-                got.join("\n")
-            );
-        }
-        eprintln!("canary rejected: {}\n  {}", c.name, d[0]);
-        caught += 1;
-    }
-    eprintln!("canaries: {caught}/{} rejected with the expected error", CANARIES.len());
+    expect_line("canaries", "canaries: 11/11 rejected with the expected error");
 }
 
 #[test]
 fn parser_and_checker_reject_ill_formed_programs() {
-    let bad = [
-        ("ledger x; state b: map[address] u256; op f(a: u256) { b[a] = 1; }", Kind::Type),
-        ("ledger x; state t: u256; op f(v: u256) { v = 1; }", Kind::Type),
-        ("ledger x; state t: u256; invariant i: t != 0;", Kind::Syntax),
-        ("ledger x; state t: u256; op f() { t = q; }", Kind::Name),
-        ("ledger x; state sum: u256;", Kind::Name),
-    ];
-    for (src, kind) in bad {
-        match parse(src) {
-            Ok(_) => panic!("expected a parse failure: {src}"),
-            Err(d) => assert_eq!(d.kind, kind, "{src}: {d}"),
-        }
-    }
-    // Genesis: an invariant false in the all-zero state.
-    let prog = parse("ledger x; state t: u256; invariant i: t >= 1;").unwrap();
-    let res = check(&prog);
-    assert_eq!(res.diags.len(), 1);
-    assert_eq!(res.diags[0].kind, Kind::Genesis);
+    expect_line("canaries", "ill-formed programs: 6/6 rejected with the expected kind");
 }
 
+/// tests/common/canaries.rs still feeds tests/selfhost_check.rs and
+/// tests/selfhost_parse.rs: every record there must be in the .tl table
+/// byte for byte, and the table must hold no others.
+#[test]
+fn canary_table_matches_the_shared_rust_tables() {
+    fn esc(s: &str) -> String {
+        s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t")
+    }
+    let table = std::fs::read_to_string(runner::root().join("src-tl/tests/lib/canary_table.tl")).unwrap();
+    let mut recs: Vec<(String, Vec<&str>)> = Vec::new();
+    for (i, c) in canaries::CANARIES.iter().enumerate() {
+        recs.push((format!("cn_c{i}"), vec![c.name, c.find, c.replace, c.kind.name(), c.op, c.invariant, c.aliasing]));
+    }
+    for (i, &(name, find, replace, kind, op, inv, al)) in canaries::MORE_CANARIES.iter().enumerate() {
+        recs.push((format!("cn_m{i}"), vec![name, find, replace, kind.name(), op, inv, al]));
+    }
+    for (i, &(name, find, replace)) in canaries::BLIND_SPOTS.iter().enumerate() {
+        recs.push((format!("cn_b{i}"), vec![name, find, replace]));
+    }
+    for (var, fields) in &recs {
+        let body: String = fields.iter().map(|f| format!("{}\\0", esc(f))).collect();
+        let want = format!(
+            "var {var}: [u8; {}] = \"{body}\";",
+            fields.iter().map(|f| f.len() + 1).sum::<usize>().div_ceil(8) * 8
+        );
+        assert!(table.lines().any(|l| l == want), "src-tl/tests/lib/canary_table.tl lacks or differs on:\n{want}");
+    }
+    let n = table.lines().filter(|l| ["var cn_c", "var cn_m", "var cn_b"].iter().any(|p| l.starts_with(p))).count();
+    assert_eq!(n, recs.len(), "src-tl/tests/lib/canary_table.tl has records tests/common/canaries.rs lacks");
+}
+
+// The Rust Display format of a diagnostic (message text): check.tl prints
+// only the canonical fields, so this one stays on the Rust checker.
 #[test]
 fn diagnostics_render_like_the_readme() {
-    let src = BASE.replace(
+    use tempolang::check::check;
+    use tempolang::parse::parse;
+    let base = include_str!("../examples/tip20_core.tl");
+    let src = base.replace(
         "    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint",
         "    let from_before = balance[from];\n    let to_before = balance[to];\n    balance[from] = from_before - amount;\n    balance[to] = to_before + amount;\n}\n\nop mint",
     );
