@@ -1,0 +1,609 @@
+// tl0c declarations: token helpers, the type table and pass 1 of the tl0
+// compiler (a port of src/tl0/parse.rs's item grammar and Gen::new in
+// src/tl0/mod.rs).
+//
+// tl0c compiles in two passes over the token table and builds no AST.
+// Pass 1 (decls) walks the items in order as Gen::new does: consts and
+// structs (field offsets and sizes, with the consts and structs defined so
+// far), functions (a label, the parameter count and where the parameter
+// list starts; the body is skipped by brace matching), and vars, laid out
+// afterwards in stage0's order: initialized ones first, then the rest, then
+// the hidden runtime words when a body calls arena_alloc, mmap, argc or
+// argv. Pass 2 (gen.tl) compiles each function body
+// straight from its tokens, since stage0's code generator is
+// syntax-directed.
+//
+// Types are nodes in ty_*: u8 and u64 (TY_U8, TY_U64), arrays with a length
+// (TYK_ARR), arrays whose length names a const (TYK_ARRN, unresolved as
+// stage0 keeps struct fields), and structs by symbol.
+
+const TYK_U8 = 1;
+const TYK_U64 = 2;
+const TYK_ARR = 3;
+const TYK_ARRN = 4;
+const TYK_STRUCT = 5;
+const TY_U8 = 0;
+const TY_U64 = 1;
+
+const MAX_TY = 262144;
+const MAX_ST = 65536;
+const MAX_FD = 262144;
+const MAX_FN = 65536;
+const MAX_VR = 65536;
+const T0_DATA_BASE = 0x10000000;
+
+var ty_kind: [u8; MAX_TY];
+var ty_a: [u64; MAX_TY];
+var ty_b: [u64; MAX_TY];
+var n_ty: u64;
+
+// Per symbol: const, struct (record + 1), function, global.
+var cn_def: [u8; SYM_CAP];
+var cn_val: [u64; SYM_CAP];
+var st_of: [u64; SYM_CAP];
+var fn_def: [u8; SYM_CAP];
+var fn_label: [u64; SYM_CAP];
+var fn_np: [u64; SYM_CAP];
+var gv_def: [u8; SYM_CAP];
+var gv_addr: [u64; SYM_CAP];
+var gv_ty: [u64; SYM_CAP];
+
+// Struct records and their fields.
+var st_first: [u64; MAX_ST];
+var st_nf: [u64; MAX_ST];
+var st_size: [u64; MAX_ST];
+var n_st: u64;
+var fd_sym: [u64; MAX_FD];
+var fd_ty: [u64; MAX_FD];
+var fd_off: [u64; MAX_FD];
+var n_fd: u64;
+
+// Functions in source order: symbol and the token of "(".
+var fl_sym: [u64; MAX_FN];
+var fl_tok: [u64; MAX_FN];
+var n_fl: u64;
+
+// Var items in source order: symbol, type, string token + 1 (0: none).
+var vr_sym: [u64; MAX_VR];
+var vr_ty: [u64; MAX_VR];
+var vr_init: [u64; MAX_VR];
+var n_vr: u64;
+
+// The RW segment's size so far, and the hidden runtime words' address.
+var data_size: u64;
+var rt_vars: u64;
+// Whether a function body calls arena_alloc, mmap, argc or argv: only then
+// do the hidden runtime words, _start's rsp save and the runtime routines
+// exist (stage0's rt_used).
+var rt_used: u64;
+// Calls seen in bodies of the intrinsics added after the seed, one bit per
+// symbol (bit s - S_ARENA_RESERVE). After pass 1 they count only where no function
+// of that name exists: adc, sbb or carry make the hidden carry word cy_addr
+// (cy_used); arena_reserve makes the runtime (rt_used) with a fourth hidden
+// word, the arena size (rs_used).
+var nw_seen: u64;
+var cy_used: u64;
+var cy_addr: u64;
+var rs_used: u64;
+
+// The current token.
+var tp: u64;
+
+// Parser-time consts (src/tl0/parse.rs's P::consts): each name's first
+// definition, its value and the token after it, so a constant expression
+// sees exactly the consts declared before it in the source.
+var pc_def: [u8; SYM_CAP];
+var pc_val: [u64; SYM_CAP];
+var pc_tok: [u64; SYM_CAP];
+
+// A constant expression's result: CE_VAL with its value in ce_v, or CE_NAME,
+// a lone name ce_sym that is not an earlier const.
+const CE_VAL = 0;
+const CE_NAME = 1;
+var ce_v: u64;
+var ce_sym: u64;
+
+fn t0_fail(code: u64) -> u64 {
+    fail_at(code, tok_line[tp]);
+    return 0;
+}
+
+// ---- tokens ----
+
+fn tk_is_p(c: u64) -> u64 {
+    return tok_kind[tp] == TK_P && tok_val[tp] == c;
+}
+
+fn tk_is_kw(s: u64) -> u64 {
+    return tok_kind[tp] == TK_IDENT && tok_val[tp] == s;
+}
+
+fn eat_p(c: u64) -> u64 {
+    if tk_is_p(c) {
+        tp = tp + 1;
+        return 1;
+    }
+    return 0;
+}
+
+fn eat_kw(s: u64) -> u64 {
+    if tk_is_kw(s) {
+        tp = tp + 1;
+        return 1;
+    }
+    return 0;
+}
+
+fn want_p(c: u64) -> u64 {
+    if eat_p(c) == 0 {
+        t0_fail(10);
+    }
+    return 0;
+}
+
+fn want_kw(s: u64) -> u64 {
+    if eat_kw(s) == 0 {
+        t0_fail(11);
+    }
+    return 0;
+}
+
+// An identifier that is not a keyword: its symbol.
+fn p_ident() -> u64 {
+    if tok_kind[tp] == TK_IDENT && tok_val[tp] > S_CONTINUE {
+        tp = tp + 1;
+        return tok_val[tp - 1];
+    }
+    t0_fail(12);
+    return 0;
+}
+
+fn p_num() -> u64 {
+    if tok_kind[tp] == TK_NUM {
+        tp = tp + 1;
+        return tok_val[tp - 1];
+    }
+    t0_fail(13);
+    return 0;
+}
+
+// ---- constant expressions ----
+// cexpr: numbers, earlier consts, + - * / % << >> & | ^ and ( ), folded
+// while parsed (P::eval): overflow, / or % by zero and shifts above 63 are
+// errors, as are the expression forms a constant cannot use.
+
+fn ce_value(k: u64) -> u64 {
+    if k == CE_NAME {
+        t0_fail(46);
+    }
+    return ce_v;
+}
+
+fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
+    if op == P_PLUS {
+        if a > T0_U64_MAX - b {
+            t0_fail(47);
+        }
+        return a + b;
+    }
+    if op == P_MINUS {
+        if a < b {
+            t0_fail(47);
+        }
+        return a - b;
+    }
+    if op == P_STAR {
+        if b != 0 && a > T0_U64_MAX / b {
+            t0_fail(47);
+        }
+        return a * b;
+    }
+    if op == P_SLASH || op == P_PCT {
+        if b == 0 {
+            t0_fail(47);
+        }
+        if op == P_SLASH {
+            return a / b;
+        }
+        return a % b;
+    }
+    if op == P_SHL || op == P_SHR {
+        if b > 63 {
+            t0_fail(47);
+        }
+        if op == P_SHL {
+            return a << b;
+        }
+        return a >> b;
+    }
+    if op == P_AMP {
+        return a & b;
+    }
+    if op == P_PIPE {
+        return a | b;
+    }
+    return a ^ b;
+}
+
+// No postfix [i], .f or call may follow a constant's operand.
+fn ce_no_postfix() -> u64 {
+    if tk_is_p(P_LS) || tk_is_p(P_DOT) || tk_is_p(P_LP) {
+        t0_fail(46);
+    }
+    return 0;
+}
+
+fn ce_unary() -> u64 {
+    if tok_kind[tp] == TK_NUM {
+        ce_v = tok_val[tp];
+        tp = tp + 1;
+        ce_no_postfix();
+        return CE_VAL;
+    }
+    if eat_p(P_LP) {
+        let k = ce_expr(1);
+        want_p(P_RP);
+        ce_no_postfix();
+        return k;
+    }
+    let n = p_ident();
+    ce_no_postfix();
+    if pc_def[n] && pc_tok[n] <= tp {
+        ce_v = pc_val[n];
+        return CE_VAL;
+    }
+    ce_sym = n;
+    return CE_NAME;
+}
+
+// Precedence climbing as gen_expr, over gen_binop's levels; || && and the
+// comparisons are not constant operators.
+fn ce_expr(min: u64) -> u64 {
+    let k = ce_unary();
+    while 1 fuel MAX_TOK {
+        let lv = gen_binop();
+        if lv == 0 || lv < min {
+            break;
+        }
+        if lv <= 3 {
+            t0_fail(46);
+        }
+        let op = tok_val[tp];
+        tp = tp + 1;
+        let a = ce_value(k);
+        let b = ce_value(ce_expr(lv + 1));
+        ce_v = ce_fold(op, a, b);
+        k = CE_VAL;
+    }
+    return k;
+}
+
+// ---- types ----
+
+fn ty_new(k: u64, a: u64, b: u64) -> u64 {
+    if n_ty == MAX_TY {
+        t0_fail(45);
+    }
+    ty_kind[n_ty] = k;
+    ty_a[n_ty] = a;
+    ty_b[n_ty] = b;
+    n_ty = n_ty + 1;
+    return n_ty - 1;
+}
+
+fn ty_init() -> u64 {
+    ty_new(TYK_U8, 0, 0);
+    ty_new(TYK_U64, 0, 0);
+    return 0;
+}
+
+// type := "u64" | "u8" | "[" type ";" cexpr "]" | ident
+fn p_ty() -> u64 {
+    if eat_p(P_LS) {
+        let e = p_ty();
+        want_p(P_SEMI);
+        // A lone name that is not an earlier const is resolved later.
+        let t = 0;
+        if ce_expr(1) == CE_NAME {
+            t = ty_new(TYK_ARRN, e, ce_sym);
+        } else {
+            t = ty_new(TYK_ARR, e, ce_v);
+        }
+        want_p(P_RS);
+        return t;
+    }
+    let n = p_ident();
+    if n == S_U64 {
+        return TY_U64;
+    }
+    if n == S_U8 {
+        return TY_U8;
+    }
+    return ty_new(TYK_STRUCT, n, 0);
+}
+
+// Array lengths named by consts replaced by their values (Gen::resolve).
+fn ty_resolve(t: u64) -> u64 {
+    let k = ty_kind[t];
+    if k == TYK_ARR {
+        let e = ty_resolve(ty_a[t]);
+        if e == ty_a[t] {
+            return t;
+        }
+        return ty_new(TYK_ARR, e, ty_b[t]);
+    }
+    if k == TYK_ARRN {
+        let c = ty_b[t];
+        if cn_def[c] == 0 {
+            t0_fail(23);
+        }
+        return ty_new(TYK_ARR, ty_resolve(ty_a[t]), cn_val[c]);
+    }
+    return t;
+}
+
+fn ty_size(t: u64) -> u64 {
+    let k = ty_kind[t];
+    if k == TYK_U8 {
+        return 1;
+    }
+    if k == TYK_U64 {
+        return 8;
+    }
+    if k == TYK_ARR {
+        let s = ty_size(ty_a[t]);
+        let n = ty_b[t];
+        if n != 0 && s > T0_U64_MAX / n {
+            t0_fail(25);
+        }
+        return s * n;
+    }
+    if k == TYK_ARRN {
+        return ty_size(ty_resolve(t));
+    }
+    let r = st_of[ty_a[t]];
+    if r == 0 {
+        t0_fail(24);
+    }
+    return st_size[r - 1];
+}
+
+fn ty_align(t: u64) -> u64 {
+    let k = ty_kind[t];
+    if k == TYK_U8 {
+        return 1;
+    }
+    if k == TYK_ARR || k == TYK_ARRN {
+        return ty_align(ty_a[t]);
+    }
+    return 8;
+}
+
+fn round_up(x: u64, m: u64) -> u64 {
+    return (x + m - 1) / m * m;
+}
+
+// ---- pass 1 ----
+
+fn decl_struct() -> u64 {
+    let n = p_ident();
+    want_p(P_LB);
+    if n_st == MAX_ST {
+        t0_fail(45);
+    }
+    let first = n_fd;
+    let off = 0;
+    while eat_p(P_RB) == 0 fuel MAX_TOK {
+        let f = p_ident();
+        want_p(P_COLON);
+        let t = p_ty();
+        let sz = ty_size(t);
+        off = round_up(off, ty_align(t));
+        if n_fd == MAX_FD {
+            t0_fail(45);
+        }
+        fd_sym[n_fd] = f;
+        fd_ty[n_fd] = t;
+        fd_off[n_fd] = off;
+        n_fd = n_fd + 1;
+        off = off + sz;
+        if eat_p(P_COMMA) == 0 {
+            want_p(P_RB);
+            break;
+        }
+    }
+    let size = round_up(off, 8);
+    if size < 8 {
+        size = 8;
+    }
+    st_first[n_st] = first;
+    st_nf[n_st] = n_fd - first;
+    st_size[n_st] = size;
+    n_st = n_st + 1;
+    st_of[n] = n_st;
+    return 0;
+}
+
+fn decl_fn() -> u64 {
+    let name = p_ident();
+    if n_fl == MAX_FN {
+        t0_fail(45);
+    }
+    fl_sym[n_fl] = name;
+    fl_tok[n_fl] = tp;
+    n_fl = n_fl + 1;
+    want_p(P_LP);
+    let np = 0;
+    while eat_p(P_RP) == 0 fuel MAX_TOK {
+        p_ident();
+        want_p(P_COLON);
+        p_ty();
+        np = np + 1;
+        if eat_p(P_COMMA) == 0 {
+            want_p(P_RP);
+            break;
+        }
+    }
+    if eat_p(P_ARROW) {
+        p_ty();
+    }
+    // The body, by brace matching; pass 2 parses it.
+    want_p(P_LB);
+    let depth = 1;
+    while depth > 0 fuel MAX_TOK {
+        if tok_kind[tp] == TK_EOF {
+            t0_fail(16);
+        }
+        if tk_is_p(P_LB) {
+            depth = depth + 1;
+        } else if tk_is_p(P_RB) {
+            depth = depth - 1;
+        } else if tok_kind[tp] == TK_IDENT && tok_kind[tp + 1] == TK_P && tok_val[tp + 1] == P_LP {
+            // In a body an identifier before "(" is a call.
+            let s = tok_val[tp];
+            if s == S_ARENA || s == S_MMAP || s == S_ARGC || s == S_ARGV {
+                rt_used = 1;
+            }
+            if s >= S_ARENA_RESERVE && s <= S_NW_LAST {
+                nw_seen = nw_seen | (1 << (s - S_ARENA_RESERVE));
+            }
+        }
+        tp = tp + 1;
+    }
+    if fn_def[name] {
+        t0_fail(21);
+    }
+    fn_def[name] = 1;
+    fn_np[name] = np;
+    fn_label[name] = asm_label();
+    return 0;
+}
+
+// Lay out the var items: initialized first (their bytes go to elf_data),
+// then the zeroed ones, then the hidden runtime words.
+fn layout_vars() -> u64 {
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let i = 0;
+        while i < n_vr fuel MAX_VR {
+            let init = vr_init[i];
+            if (init != 0) == (pass == 0) {
+                let n = vr_sym[i];
+                let t = ty_resolve(vr_ty[i]);
+                let sz = ty_size(t);
+                let addr = round_up(data_size, 8);
+                data_size = addr + sz;
+                if init != 0 {
+                    let s = tok_val[init - 1];
+                    let bl = tok_len[init - 1];
+                    if bl > sz {
+                        t0_fail(26);
+                    }
+                    if addr + bl > ELF_DATA_CAP {
+                        t0_fail(45);
+                    }
+                    elf_data_len = addr;
+                    let k = 0;
+                    while k < bl fuel STR_CAP {
+                        elf_data[elf_data_len] = str_pool[s + k];
+                        elf_data_len = elf_data_len + 1;
+                        k = k + 1;
+                    }
+                }
+                if gv_def[n] {
+                    t0_fail(22);
+                }
+                gv_def[n] = 1;
+                gv_addr[n] = T0_DATA_BASE + addr;
+                gv_ty[n] = t;
+            }
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    if nw_intrinsic(S_ARENA_RESERVE) {
+        rt_used = 1;
+        rs_used = 1;
+    }
+    if nw_intrinsic(S_ADC) || nw_intrinsic(S_SBB) || nw_intrinsic(S_CARRY) {
+        cy_used = 1;
+    }
+    if rt_used {
+        let at = round_up(data_size, 8);
+        rt_vars = T0_DATA_BASE + at;
+        data_size = at + 24;
+        if rs_used {
+            data_size = data_size + 8;
+        }
+    }
+    if cy_used {
+        let at = round_up(data_size, 8);
+        cy_addr = T0_DATA_BASE + at;
+        data_size = at + 8;
+    }
+    return 0;
+}
+
+// Whether a body calls the post-seed intrinsic s and no function named s
+// exists (after pass 1, when fn_def is complete).
+fn nw_intrinsic(s: u64) -> u64 {
+    return ((nw_seen >> (s - S_ARENA_RESERVE)) & 1) == 1 && fn_def[s] == 0;
+}
+
+// Pass 1 over the items (program := item*), then the globals' layout.
+fn decls() -> u64 {
+    ty_init();
+    // The depth counter: the RW segment's first word.
+    elf_data_len = 8;
+    data_size = 8;
+    tp = 0;
+    while tok_kind[tp] != TK_EOF fuel MAX_TOK {
+        if eat_kw(S_CONST) {
+            let n = p_ident();
+            want_p(P_EQ);
+            let v = ce_value(ce_expr(1));
+            want_p(P_SEMI);
+            if pc_def[n] == 0 {
+                pc_def[n] = 1;
+                pc_val[n] = v;
+                pc_tok[n] = tp;
+            }
+            if cn_def[n] {
+                t0_fail(20);
+            }
+            cn_def[n] = 1;
+            cn_val[n] = v;
+        } else if eat_kw(S_STRUCT) {
+            decl_struct();
+        } else if eat_kw(S_VAR) {
+            let n = p_ident();
+            want_p(P_COLON);
+            let t = p_ty();
+            let init = 0;
+            if eat_p(P_EQ) {
+                if tok_kind[tp] != TK_STR {
+                    t0_fail(14);
+                }
+                init = tp + 1;
+                tp = tp + 1;
+            }
+            want_p(P_SEMI);
+            if n_vr == MAX_VR {
+                t0_fail(45);
+            }
+            vr_sym[n_vr] = n;
+            vr_ty[n_vr] = t;
+            vr_init[n_vr] = init;
+            n_vr = n_vr + 1;
+        } else if eat_kw(S_FN) {
+            decl_fn();
+        } else {
+            t0_fail(15);
+        }
+    }
+    layout_vars();
+    if fn_def[S_MAIN] == 0 {
+        t0_fail(27);
+    }
+    return 0;
+}

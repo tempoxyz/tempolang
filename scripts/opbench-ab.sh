@@ -3,10 +3,10 @@
 # tl-ledger backend sources at OLD (a git rev) against the working tree,
 # interleaved in one job, each pinned to one core when PIN is set.
 #
-#   TL0=target/release/tlc [PIN=47] scripts/opbench-ab.sh OLD [reps [n_calls [runs]]]
+#   TL0=tests/crypto/tlc.sh [PIN=47] scripts/opbench-ab.sh OLD [reps [n_calls [runs]]]
 set -eu
 cd "$(dirname "$0")/.."
-TL0="${TL0:-target/release/tlc}"
+TL0="${TL0:-tests/crypto/tlc.sh}"
 old="$1"; reps="${2:-3}"; n="${3:-200000}"; runs="${4:-41}"
 out=target/opbench-ab
 rm -rf "$out"; mkdir -p "$out/old/dst" "$out/new"

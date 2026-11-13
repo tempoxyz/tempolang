@@ -19,7 +19,7 @@
 //
 // Live mode needs src-tl/net/ (commonware-stream + p2p authenticated), not
 // written yet; until then a capture comes from a Rust peer (see
-// docs in src-tl/consensus/OBSERVE.md).
+// docs/ARCHITECTURE.md, Consensus).
 
 var ob_buf: u64;
 var ob_len: u64;

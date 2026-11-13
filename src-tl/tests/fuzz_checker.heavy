@@ -1,0 +1,2 @@
+# 3000 programs: RUST_COUNTS 400 1609 337371 4321 2566 0
+run - examples/tip20_core.tl 0x5eedc4ec 3000

@@ -11,7 +11,10 @@ description = "Differential oracle: tl-ledger's interpreter on examples/tip20_co
 [workspace]
 
 [dependencies]
-tempolang = { path = ".." }
+# tlc's old Rust crate (parser, checker, interpreter, native code) for the
+# oracle's tl side: no longer in the tree; scripts/oracle-setup.sh extracts it
+# from git history into target/tempolang-rs.
+tempolang = { path = "../target/tempolang-rs" }
 # The reference: tempoxyz/tempo's TIP-20 precompile, pinned.
 tempo-precompiles = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false, features = ["test-utils"] }
 tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
