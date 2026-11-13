@@ -307,7 +307,7 @@ fn tn_vectors() -> u64 {
     // init 60 01 54 60 0a 55 60 00 60 02 55 00: slot 10 := SLOAD(1), slot 2
     // := 0. T has node slots 1 = 1 and 2 = 7, never loaded before the
     // create (the node's lazy loads, tp_miss_slot). Ref values from
-    // tests/evm/ref over the same code (tests/evm/diffvec.txt).
+    // oracle/evm-ref over the same code (tests/evm/diffvec.txt).
     let gi = arena_alloc(24);
     store8(gi, 0x60); store8(gi + 1, 0x01); store8(gi + 2, 0x54); store8(gi + 3, 0x60);
     store8(gi + 4, 0x0a); store8(gi + 5, 0x55); store8(gi + 6, 0x60); store8(gi + 7, 0x00);

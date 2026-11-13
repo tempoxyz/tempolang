@@ -82,7 +82,7 @@ impl Test {
             if storage_root != EMPTY_ROOT_HASH {
                 *sroots += 1;
             }
-            let acct = TrieAccount { nonce: a.nonce, balance: a.balance, storage_root, code_hash: a.code_hash };
+            let acct = TrieAccount::new(a.nonce, a.balance, storage_root, a.code_hash);
             st.insert(hk.clone(), alloy_rlp::encode(acct));
         }
         root(&st)

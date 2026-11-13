@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tl-exec differential: the tl0 EVM (src-tl/exec) against Tempo's EVM
-# (tests/evm/ref, evm2 + tempo-evm at tempo's pinned revision), case by case.
+# (oracle/evm-ref, evm2 + tempo-evm at tempo's pinned revision), case by case.
 #   tests/evm/diff.sh st [DIR|FILE ...|all]   GeneralStateTests (default: tests/evm/fixtures)
 #   tests/evm/diff.sh random                  random cases from drivers/diffgen.tl
 # Both sides read the same line protocol (drivers/statedump.tl proto / diffgen)
@@ -10,7 +10,7 @@
 # Environment:
 #   FORKS="Cancun Prague Osaka T0 T15"   forks to run (any of Cancun Prague Osaka Genesis T0..T15)
 #   TL0C=the tl0 compiler (default seed/tlc, as tests/evm/run.sh)
-#   REF=reference binary (default tests/evm/ref/target/release/tl-evm-ref;
+#   REF=reference binary (default oracle/target/release/tl-evm-ref;
 #       BUILD_REF=1 builds it with cargo first: only on the box runner)
 #   JOBS=4 TIMEOUT=60 (seconds per file and side)
 #   SEEDS=8 COUNT=500   random mode: seeds 1..SEEDS, COUNT cases each, per fork
@@ -34,16 +34,16 @@ TIMEOUT=${TIMEOUT:-60}
 SEEDS=${SEEDS:-8}
 COUNT=${COUNT:-500}
 EVMTESTS=${EVMTESTS:-$HOME/.cache/tl-exec/evmtests}
-REF=${REF:-$root/tests/evm/ref/target/release/tl-evm-ref}
+REF=${REF:-$root/oracle/target/release/tl-evm-ref}
 
 # The tl side builds with the seed (scripts/build0.sh, $TL0C default seed/tlc).
 TL0C=${TL0C:-$root/seed/tlc}
 export TL0C
 b0() { local o=$1; shift; scripts/build0.sh -o "$o" "$@" > /dev/null; }
 if [ "${BUILD_REF:-0}" = 1 ]; then
-    cargo build --release -q --manifest-path tests/evm/ref/Cargo.toml
+    cargo build --release -q --manifest-path oracle/Cargo.toml -p tl-evm-ref
 fi
-[ -x "$REF" ] || { echo "no reference binary at $REF (build tests/evm/ref on the box, or set REF)" >&2; exit 2; }
+[ -x "$REF" ] || { echo "no reference binary at $REF (build oracle/evm-ref on the box, or set REF)" >&2; exit 2; }
 
 OUT=${OUT:-$(mktemp -d /tmp/tl-exec-diff.XXXXXX)}
 mkdir -p "$OUT/files"
