@@ -8,6 +8,11 @@
 #   (from mw600/mp600b, with W lines) and 36 blocks 47004464..48720827 found
 #   with eth_getLogs on 0xdec0: full fills and T5 in-place flips (47381286
 #   47849146 47849234), place, placeFlip, cancel, multi-hop swaps.
+# - presto_dex_early.txt.gz: the first mainnet DEX blocks, one per path:
+#   6455920 (placeFlip creating the pair), 6456275 (swapExactAmountIn),
+#   6503951 (withdraw), 8055655 (swapExactAmountOut), 8587446 (cancel),
+#   8592873 (createPair), 8593181 (place); quoteSwapExactAmountOut and its
+#   PairDoesNotExist revert are in tests/node/vectors/presto_dex_quoteout.
 # - tests/node/vectors/moderato_t4 / moderato_t7: place, placeFlip, swaps
 #   across T4 (pre-T5 flips, legacy order records, a corrupted-book ghost
 #   order), unknown selector 0x4f8f0218.
@@ -31,6 +36,7 @@ sed -i 's/^const NP_DEBUG = 0;/const NP_DEBUG = 1;/' "$OUT/pc/pc.tl"
 PC_FILES="$(ls "$OUT"/pc/*.tl | tr '\n' ' ')" sh tests/node/pc/build.sh "$OUT/import" "$TLC" > /dev/null
 # DEX calls and the TXG line of each transaction that made one.
 dex() { awk -v n="$1" '
+  /^LCB$/ { skip = 1; next }  /^LCE$/ { skip = 0; next }  skip { next }
   /^PCG / && $3 ~ /^dec0/ { print n, "call", $2, $4, $5, $6; d = 1 }
   /^TXG / { if (d) print n, "tx", $2, $3; d = 0; b = $2 }
   /^blocks=/ { split($0, f, " "); s = ""
@@ -40,6 +46,11 @@ dex() { awk -v n="$1" '
 gzip -dc $D/presto_dex.txt.gz | awk -v o="$OUT/b" '$1=="B"{k++} {print > (o k)}'
 for f in "$OUT"/b*; do
   "$OUT/import" < "$f" | dex presto >> "$OUT/actual"
+done
+rm -f "$OUT"/b*
+gzip -dc $D/presto_dex_early.txt.gz | awk -v o="$OUT/b" '$1=="B"{k++} {print > (o k)}'
+for f in "$OUT"/b*; do
+  "$OUT/import" < "$f" | dex presto_early >> "$OUT/actual"
 done
 for v in moderato_t4 moderato_t7; do
   gzip -dc tests/node/vectors/$v.txt.gz | "$OUT/import" | dex $v >> "$OUT/actual"

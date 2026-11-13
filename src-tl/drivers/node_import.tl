@@ -51,15 +51,122 @@ var c_ok: [u64; N_CANARY];
 var c_expect: [u64; N_CANARY];
 
 // Result code k's name (import.tl E_* order; 0 = ok).
-var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state ";
+var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome ";
 var wl: [u8; 384] = "blocks decoded hash_ok header_valid linked body_valid tx_root senders executed matched txs reject decode_fail hash_mismatch unavailable sender state exec trie state_root canary tried rejected with_parent gas_ok receipts_ok exec_with_txs genesis genesis_root unlinked cap_full truncated ";
 
-// Word k of clbl (which = 0) or wl (which = 1).
+var ll: [u8; 192] = "lanes payment non_payment system np_gas_max incentive_blocks lane_canary hf np_gas at_budget below_budget classify txs payment_v1 payment_v2 payment_v3 dkg_checked ";
+
+// Word k of clbl (which = 0), wl (which = 1) or ll (which = 2).
 fn wch(which: u64, i: u64) -> u64 {
     if which == 0 {
         return clbl[i];
     }
+    if which == 2 {
+        return ll[i];
+    }
     return wl[i];
+}
+
+// Lane canaries: on the first block before T4 and the first from T4 that
+// hold both payment and non-payment txs, the block is executed again with
+// the header's general gas limit (the non-payment budget) set to the
+// block's non-payment gas (must still match) and to one less (a
+// non-payment tx spills into the incentive section: valid before T4,
+// E_INCENTIVE_GAS from T4), then once more for real.
+var n_lc_pre: u64;
+var n_lc_post: u64;
+
+fn lkv(w: u64, v: u64) -> u64 {
+    put(' ');
+    put_word(2, w);
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+// Every non-system tx classified under each rule, whatever fork its block
+// is in: is_payment_v1 (pre-T5), v2 (T5+) and v3 (T15+).
+var n_cls: u64;
+var n_cls_v1: u64;
+var n_cls_v2: u64;
+var n_cls_v3: u64;
+
+fn classify_by_fork() -> u64 {
+    let txs = fld(0, B_TXS);
+    let k = 0;
+    while k < pl[txs] fuel IMP_MAX_TX {
+        let t = pv[txs] + k;
+        if imp_is_system(t) == 0 {
+            n_cls = n_cls + 1;
+            n_cls_v1 = n_cls_v1 + imp_is_payment(t, HF_T4);
+            n_cls_v2 = n_cls_v2 + imp_is_payment(t, HF_T5);
+            n_cls_v3 = n_cls_v3 + imp_is_payment(t, HF_T15);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// e0: the block's own result, returned unchanged when no canary runs.
+fn lane_canary(num: u64, e0: u64) -> u64 {
+    let hdr = fld(0, 0);
+    let hf = imp_hf_at(imp_u(hdr, I_TIMESTAMP));
+    if imp_blk_pay == 0 || imp_blk_nonpay == 0 {
+        return e0;
+    }
+    if hf < HF_T4 {
+        if n_lc_pre != 0 {
+            return e0;
+        }
+        n_lc_pre = 1;
+    } else {
+        if n_lc_post != 0 {
+            return e0;
+        }
+        n_lc_post = 1;
+    }
+    let np = imp_blk_np_gas;
+    let s_pay = imp_lane_pay;
+    let s_np = imp_lane_nonpay;
+    let s_sys = imp_lane_sys;
+    let s_max = imp_lane_np_gas_max;
+    let s_inc = imp_lane_incentive;
+    state_abort();
+    // LCB ... LCE frame the reruns' own output (debug lines of the
+    // precompiles and handler), so tests that read it can skip them.
+    put('L'); put('C'); put('B'); put('\n');
+    let gs = fld(hdr, H_GENERAL_GAS);
+    let old = pv[gs];
+    pv[gs] = np;
+    let e1 = imp_execute(0);
+    state_abort();
+    pv[gs] = np - 1;
+    let e2 = imp_execute(0);
+    state_abort();
+    pv[gs] = old;
+    put_word(2, 6);
+    put(' ');
+    put_num(num);
+    lkv(7, hf);
+    lkv(8, np);
+    put(' ');
+    put_word(2, 9);
+    put('=');
+    put_code(e1);
+    put(' ');
+    put_word(2, 10);
+    put('=');
+    put_code(e2);
+    put('
+');
+    let e = imp_execute(0);
+    put('L'); put('C'); put('E'); put('\n');
+    imp_lane_pay = s_pay;
+    imp_lane_nonpay = s_np;
+    imp_lane_sys = s_sys;
+    imp_lane_np_gas_max = s_max;
+    imp_lane_incentive = s_inc;
+    return e;
 }
 
 fn put_word(which: u64, k: u64) -> u64 {
@@ -286,7 +393,11 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         n_canary_blocks = n_canary_blocks + 1;
         run_canaries(num);
     }
+    classify_by_fork();
     e = imp_execute(0);
+    if (e == 0 || e == U_STATE_ROOT) && imp_blk_pay > 0 && imp_blk_nonpay > 0 {
+        e = lane_canary(num, e);
+    }
     if imp_exec_reached >= 1 {
         n_senders = n_senders + 1;
     }
@@ -363,7 +474,12 @@ fn main() -> u64 {
         if tag == 0 {
             break;
         }
-        if tag == 'C' {
+        if tag == 'V' {
+            // V <fork ordinal> <activation timestamp | n>: the chain spec
+            if imp_v_line() != 0 {
+                exit(41);
+            }
+        } else if tag == 'C' {
             chain = get_dec();
         } else if tag == 'B' {
             if inited == 0 {
@@ -415,6 +531,16 @@ fn main() -> u64 {
             get_hex(pb);
             get_hex(tmp);
             imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
+        } else if tag == 'E' {
+            if_epoch_len = get_dec();
+        } else if tag == 'K' {
+            // K <fork ordinal> <timestamp>: schedule a fork (tests only)
+            if inited == 0 {
+                imp_init(chain);
+                inited = 1;
+            }
+            let kf = get_dec();
+            imp_set_fork(kf, get_dec());
         } else if tag == 'W' {
             let wl = get_hex(pc);
             witness_node(pc, wl);
@@ -463,6 +589,22 @@ fn main() -> u64 {
     if in_trunc != 0 {
         kv(31, 1);
     }
+    put('\n');
+    put_word(2, 0);
+    lkv(1, imp_lane_pay);
+    lkv(2, imp_lane_nonpay);
+    lkv(3, imp_lane_sys);
+    lkv(4, imp_lane_np_gas_max);
+    lkv(5, imp_lane_incentive);
+    if imp_dkg_checked != 0 {
+        lkv(16, imp_dkg_checked);
+    }
+    put('\n');
+    put_word(2, 11);
+    lkv(12, n_cls);
+    lkv(13, n_cls_v1);
+    lkv(14, n_cls_v2);
+    lkv(15, n_cls_v3);
     put('\n');
     let m = 0;
     while m < N_CANARY fuel N_CANARY {

@@ -51,7 +51,8 @@
 
 const SF_NONE = 18446744073709551615;
 const SF_OV_MAX = 1024;
-const SF_REC = 176;           // kind, rec, before (nonce, exists, 32, 32), after (same)
+const SF_REC = 240;           // kind, rec, before (nonce, exists, balance 32, code hash 32, commitment 32), after (same)
+const SF_SIDE = 112;          // one side of a record
 const SF_POOL = 4294967296;   // record pool bytes (mmap, touched as used)
 const SF_SET = 2097152;       // capture set cells (>= 2 * journal cap)
 
@@ -228,12 +229,13 @@ fn sf_find(d32: u64) -> u64 {
 // Writes one side (0 before, 1 after) of record r back to its table record.
 fn sf_put(r: u64, side: u64) -> u64 {
     let e = load64(r + 8);
-    let v = r + 16 + 80 * side;
+    let v = r + 16 + SF_SIDE * side;
     if load64(r) == 1 {
         store64(e + ST_A_NONCE, load64(v));
         store64(e + ST_A_EXISTS, load64(v + 8));
         st_cp32(e + ST_A_BAL, v + 16);
         st_cp32(e + ST_A_CH, v + 48);
+        st_cp32(e + ST_A_CC, v + 80);
         st_dirty_a(e);
     } else {
         st_cp32(e + ST_S_VAL, v + 16);
@@ -374,17 +376,19 @@ fn ovl_seal(d32: u64) -> u64 {
                 store64(r + 24, load64(jr + 24) & 1);
                 st_cp32(r + 32, jr + 32);
                 st_cp32(r + 64, jr + 64);
-                store64(r + 96, load64(e + ST_A_NONCE));
-                store64(r + 104, load64(e + ST_A_EXISTS));
-                st_cp32(r + 112, e + ST_A_BAL);
-                st_cp32(r + 144, e + ST_A_CH);
-                if st_eq(r + 16, r + 96, 80) == 0 {
+                st_cp32(r + 96, jr + 96);
+                store64(r + 128, load64(e + ST_A_NONCE));
+                store64(r + 136, load64(e + ST_A_EXISTS));
+                st_cp32(r + 144, e + ST_A_BAL);
+                st_cp32(r + 176, e + ST_A_CH);
+                st_cp32(r + 208, e + ST_A_CC);
+                if st_eq(r + 16, r + 128, SF_SIDE) == 0 {
                     sf_pn = sf_pn + 1;
                 }
             } else {
                 st_cp32(r + 32, jr + 32);
-                st_cp32(r + 112, e + ST_S_VAL);
-                if st_eq(r + 32, r + 112, 32) == 0 {
+                st_cp32(r + 144, e + ST_S_VAL);
+                if st_eq(r + 32, r + 144, 32) == 0 {
                     sf_pn = sf_pn + 1;
                 }
             }

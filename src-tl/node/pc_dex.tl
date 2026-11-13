@@ -634,10 +634,40 @@ fn dx_order_new() -> u64 {
     return dx_alloc(224);
 }
 
+// dx_bigk: a big-endian order id word above 2^64 (cancel, getOrder,
+// cancelStaleOrder of an id no order can have) used instead of id.
+var dx_bigk: u64;
+
 fn dx_oslot(id: u64) -> u64 {
     let k = dx_alloc(32);
+    if dx_bigk != 0 {
+        hd_map(k, dx_bigk, 32, DX_ORDERS);
+        return k;
+    }
     hd_map(k, dx_k64(id), 32, DX_ORDERS);
     return k;
+}
+
+// An order op on an id above 2^64: its slots read as an empty order, so the
+// op reverts (OrderDoesNotExist) after the same reads; anything else is
+// not modelled.
+fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
+    let kb = dx_alloc(32);
+    w_to_be(kb, 0, a0);
+    dx_bigk = kb;
+    let r = NP_OK;
+    if sel == 0x81649d06 {
+        r = dx_cancel(caller20, 0);
+    } else if sel == 0x117d4128 {
+        r = dx_view_order(0);
+    } else {
+        r = dx_cancel_stale(0);
+    }
+    dx_bigk = 0;
+    if r == NP_OK {
+        return np_uns(40);
+    }
+    return r;
 }
 
 fn dx_oslot_i(base: u64, i: u64) -> u64 {
@@ -3054,7 +3084,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         if w_fits64(a0) == 0 {
-            return np_uns(40);
+            return dx_big_id_op(sel, caller20, a0);
         }
         return dx_cancel(caller20, w_low64(a0));
     }
@@ -3431,7 +3461,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             }
         }
         if w_fits64(a0) == 0 {
-            return np_uns(40);
+            return dx_big_id_op(sel, caller20, a0);
         }
         if sel == 0x117d4128 {
             return dx_view_order(w_low64(a0));

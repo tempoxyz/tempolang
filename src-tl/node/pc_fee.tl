@@ -540,33 +540,7 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return fe_rebalance(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), am2, np_arg_addr(inp, 3));
     }
-    if np_fee_known(sel) == 0 {
-        return np_unknown_sel(sel);
-    }
-    return np_uns(93);
-}
-
-// IFeeManager's and ITIPFeeAMM's selectors (tempo contracts
-// tip_fee_manager.rs): any other one reverts UnknownFunctionSelector.
-fn np_fee_known(sel: u64) -> u64 {
-    return sel == 0xed498fa8 ||
-        sel == 0x6dc54a7a ||
-        sel == 0xe7897444 ||
-        sel == 0xb60d2ddb ||
-        sel == 0xa6c07924 ||
-        sel == 0x4c97f766 ||
-        sel == 0x693f917e ||
-        sel == 0xc9e525df ||
-        sel == 0xeced5526 ||
-        sel == 0x21b77d63 ||
-        sel == 0x2ef61c21 ||
-        sel == 0x531aa03e ||
-        sel == 0xb5217bb4 ||
-        sel == 0xf1aa8cb8 ||
-        sel == 0xfa291e53 ||
-        sel == 0xb524abcf ||
-        sel == 0x4fb5bf7f ||
-        sel == 0x1bd94ac7;
+    return np_unknown_sel(sel);                 // not in IFeeManager / ITIPFeeAMM
 }
 
 // TempoPrecompileError::under_overflow(): Panic(0x11).

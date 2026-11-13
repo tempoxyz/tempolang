@@ -85,6 +85,7 @@ fn exec_block_begin(env: u64) -> u64 {
     tx_set_tempo(na_tempo(load64(env + TPE_HARDFORK)));
     tempo_set_millis(load64(env + TPE_MILLIS));
     tp_env_ext = env;
+    tempo_cc_reset();
     tp_miss = 0;
     sx_reset();
     tp_miss = 1;                     // every first access loads from state_*
@@ -95,36 +96,24 @@ fn exec_block_begin(env: u64) -> u64 {
 }
 
 // ---- tl-exec build seams (tempo_iface_stub.tl's, answered for the node) ----
-// BLOCKHASH: the last 256 parent hashes this process saw (exec_block_begin
-// notes block n - 1's hash), else the EIP-2935 history contract's slot
-// n % 8191 in the node state (a resumed replay's first 256 blocks), else 0:
-// evm.tl's stand-in.
-const NA_BH = 256;
-var na_bh: u64;                    // NA_BH * 32 bytes, big-endian hashes
-var na_bh_num: [u64; NA_BH];       // block number + 1 per ring slot, 0 empty
-
+// BLOCKHASH: the node's ring of the last 256 block hashes (node/iface.tl
+// if_bh_*: import.tl puts each imported head, exec_block_begin block n - 1's
+// hash from the header), else the EIP-2935 history contract's slot n % 8191
+// in the node state (a resumed replay's first 256 blocks). A hash neither
+// holds sets if_bh_miss (the block is unavailable, never executed with a
+// made-up hash): evm.tl's state-test stand-in is never used by the node.
 fn na_bh_note(env: u64) -> u64 {
     let n = load64(env + TPE_NUMBER);
     if n == 0 {
         return 0;
     }
-    if na_bh == 0 {
-        na_bh = arena_alloc(NA_BH * 32);
-    }
-    let s = (n - 1) % NA_BH;
-    let i = 0;
-    while i < 32 fuel 32 {
-        store8(na_bh + 32 * s + i, load8(env + TPE_PARENT_HASH + i));
-        i = i + 1;
-    }
-    na_bh_num[s] = n;
-    return 0;
+    return if_bh_put(n - 1, env + TPE_PARENT_HASH);
 }
 
 fn tempo_blockhash(d: u64, n: u64) -> u64 {
-    let s = n % NA_BH;
-    if na_bh != 0 && na_bh_num[s] == n + 1 {
-        w_from_be(d, na_bh, 32 * s, 32);
+    let h = na_tw(7);
+    if if_bh_get(n, h) == 1 {
+        w_from_be(d, h, 0, 32);
         return 1;
     }
     if na_full_state == 1 {
@@ -154,7 +143,9 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
             return 1;
         }
     }
-    return 0;
+    if_bh_miss = 1;
+    w_zero(d);
+    return 1;
 }
 
 fn tempo_precompile_set(addr_w: u64) -> u64 {
@@ -235,10 +226,91 @@ fn na_fork_markers() -> u64 {
     return 0;
 }
 
-// Tempo's end-of-block work arrives as system transactions in the body;
-// nothing else runs here yet.
+// Tempo's end-of-block work arrives as system transactions in the body,
+// except, from T8, the CurrentCommittee system call after the transactions
+// of every block whose number + 1 is a multiple of the epoch length
+// (block.rs apply_current_committee_system_call): setCommitteeMembers(epoch,
+// players) from the OnchainDkgOutcome in the header's extra data.
 fn exec_block_end(env: u64) -> u64 {
-    return IF_OK;
+    return na_committee(env);
+}
+
+var na_cp: u64;                    // na_leb: read position
+var na_ce: u64;                    // na_leb: end
+var na_cerr: u64;
+
+// Commonware UInt (LEB128) at na_cp of buf, below 2^bits.
+fn na_leb(buf: u64, bits: u64) -> u64 {
+    let v = 0;
+    let sh = 0;
+    let i = 0;
+    while i < 10 fuel 10 {
+        if na_cp >= na_ce {
+            na_cerr = 1;
+            return 0;
+        }
+        let b = load8(buf + na_cp);
+        na_cp = na_cp + 1;
+        if sh + 7 > bits && (b >> (bits - sh)) != 0 {
+            na_cerr = 1;
+            return 0;
+        }
+        v = v | ((b & 127) << sh);
+        if (b & 128) == 0 {
+            return v;
+        }
+        sh = sh + 7;
+        i = i + 1;
+    }
+    na_cerr = 1;
+    return 0;
+}
+
+// Skips an ordered set of 32-byte keys; returns its length.
+fn na_keyset(buf: u64) -> u64 {
+    let n = na_leb(buf, 32);
+    if na_cerr == 0 && na_cp + 32 * n <= na_ce {
+        na_cp = na_cp + 32 * n;
+        return n;
+    }
+    na_cerr = 1;
+    return 0;
+}
+
+fn na_committee(env: u64) -> u64 {
+    if tz_tempo < TEMPO_T8 {
+        return IF_OK;
+    }
+    let el = if_epoch_len;
+    if el == 0 {
+        el = 21600;
+    }
+    let n = load64(env + TPE_NUMBER);
+    if (n + 1) % el != 0 {
+        return IF_OK;
+    }
+    // OnchainDkgOutcome: UInt epoch, Output (32-byte summary, sharing: mode
+    // byte (v0), u32 total, UInt coefficient count, 96 bytes each; then the
+    // dealers, players and revealed sets), next players, full-DKG bool.
+    let a = if_extra;
+    na_cp = 0;
+    na_ce = if_extra_len;
+    na_cerr = 0;
+    let epoch = na_leb(a, 64);
+    na_cp = na_cp + 32 + 5;
+    let c = na_leb(a, 32);
+    na_cp = na_cp + 96 * c;
+    if na_cerr != 0 || na_cp > na_ce {
+        return IF_UNAVAILABLE;
+    }
+    na_keyset(a);
+    let np = na_keyset(a);
+    if na_cerr != 0 {
+        return IF_UNAVAILABLE;
+    }
+    np_init();
+    np_committee_set(epoch, a + na_cp - 32 * np, np);
+    return na_write_back();
 }
 
 // Loads addr (word) from the node state into state.tl unless already there.

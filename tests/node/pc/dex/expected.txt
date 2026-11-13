@@ -127,6 +127,27 @@ presto block 47607242  executed=1 gas_ok=1 receipts_ok=1
 presto call 47684479 f8856c0f 91736 0
 presto tx 47684479 738667
 presto block 47684479  executed=1 gas_ok=1 receipts_ok=1
+presto_early call 6455920 922828f1 4080122 0
+presto_early tx 6455920 4142165
+presto_early block 6455920  executed=1 gas_ok=1 receipts_ok=1
+presto_early call 6456275 f8856c0f 590529 0
+presto_early tx 6456275 612345
+presto_early block 6456275  executed=1 gas_ok=1 receipts_ok=1
+presto_early call 6503951 08fab167 283174 0
+presto_early tx 6503951 343956
+presto_early block 6503951  executed=1 gas_ok=1 receipts_ok=1
+presto_early call 8055655 f0122b75 100129 0
+presto_early tx 8055655 121921
+presto_early block 8055655  executed=1 gas_ok=1 receipts_ok=1
+presto_early call 8587446 81649d06 322137 0
+presto_early tx 8587446 343341
+presto_early block 8587446  executed=1 gas_ok=1 receipts_ok=1
+presto_early call 8592873 9ccb0744 1022887 0
+presto_early tx 8592873 1044199
+presto_early block 8592873  executed=1 gas_ok=1 receipts_ok=1
+presto_early call 8593181 63813125 2072541 0
+presto_early tx 8593181 2094285
+presto_early block 8593181  executed=1 gas_ok=1 receipts_ok=1
 moderato_t4 call 17505626 f8856c0f 155916 0
 moderato_t4 tx 17505626 177648
 moderato_t4 call 17505628 4f8f0218 30 1

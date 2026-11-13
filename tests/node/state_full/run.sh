@@ -8,6 +8,9 @@
 #     Canaries 1 (a sealed overlay loses a record) and 2 (a drop leaves
 #     the dropped writes applied) must each be caught as a mismatch (an M line; the run may then trap
 #     on the corrupted state).
+#     drivers/node_state_cc_full.tl: TIP-1108 config commitments in the
+#     account leaves (roots against alloy-trie's, incremental and
+#     state_root_full), the journal and overlay switches.
 #  2. drivers/node_import.tl built with STATE_FILES=full over
 #     presto_genesis: no prestate or witness lines are used after block 0,
 #     every block's parent root (block 1: the genesis root) must match the
@@ -32,6 +35,9 @@ SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $OU
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/drivers/node_state_full.tl -o "$OUT/sf" > /dev/null
 fail=0
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl $K $T/mpt.tl $T/state_root.tl $SF \
+  $S/node/state_full.tl $S/drivers/node_state_cc_full.tl -o "$OUT/cc" > /dev/null
+"$OUT/cc" < /dev/null || fail=1
 for v in presto_genesis moderato_genesis; do
   gzip -dc $D/vectors/$v.txt.gz > "$OUT/$v.txt"
   if "$OUT/sf" 500 1 0 50 < "$OUT/$v.txt" > "$OUT/log"; then :; else fail=1; fi

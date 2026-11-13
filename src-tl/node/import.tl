@@ -58,7 +58,9 @@ const E_SYSTEM_TX = 29;   // system tx invalid, misplaced, missing or duplicated
 const E_SUBBLOCK_TX = 30; // a 0x76 tx with the subblock nonce key prefix (0x5b)
 const E_GENESIS = 31;     // block 0 differs from the chainspec genesis
 const E_GENESIS_STATE = 32; // block 0's state root differs from the alloc's
-const E_COUNT = 33;
+const E_INCENTIVE_GAS = 33; // T4+: a tx spilled past the non-shared or general (non-payment) gas budget
+const E_DKG_OUTCOME = 34;   // T15+: a boundary block's DKG outcome differs from the parent state
+const E_COUNT = 35;
 // imp_execute: a hook the stage needs is still a stub.
 const U_SENDER = 101;
 const U_STATE = 102;
@@ -106,6 +108,16 @@ const HF_T5 = 9;
 const HF_T8 = 12;
 var imp_hf_ts: [u64; HF_N];
 var imp_chain: u64;
+// The chainspec's fork schedule (genesis.json config t0Time .. t15Time; the
+// drivers' V lines): imp_cfg_fork sets one fork's activation over the
+// built-in schedule of the chain id, which imp_init applies (and at once
+// when imp_init already ran). Without V lines a chain keeps its built-in
+// schedule: mainnet, Moderato, and 1337 (T13 at genesis); with V lines,
+// forks they leave out are not scheduled.
+var imp_cfg_set: [u64; HF_N];
+var imp_cfg_ts: [u64; HF_N];
+var imp_cfg_any: u64;     // a V line was read
+var imp_inited: u64;
 
 var imp_tmp: u64;        // 64 bytes scratch
 var imp_hash: u64;       // 32: keccak of the current header
@@ -168,6 +180,7 @@ fn imp_init(chain: u64) -> u64 {
     imp_p_hash = arena_alloc(32);
     imp_p_state_root = arena_alloc(32);
     imp_sys = arena_alloc(IMP_MAX_TX);
+    imp_pay = arena_alloc(IMP_MAX_TX);
     imp_zero20 = arena_alloc(32);
     imp_ehash = arena_alloc(32);
     imp_bal = arena_alloc(32);
@@ -229,9 +242,62 @@ fn imp_init(chain: u64) -> u64 {
         imp_hf_ts[18] = HF_NEVER;     // T14, T15: not scheduled on mainnet
         imp_hf_ts[19] = HF_NEVER;
     }
+    // V lines are the chain spec's whole schedule: a fork they leave out is
+    // not scheduled (reth's chainspec without its t<N>Time).
+    let c = 1;
+    while c < HF_N fuel HF_N {
+        if imp_cfg_any == 1 {
+            imp_hf_ts[c] = HF_NEVER;
+        }
+        if imp_cfg_set[c] == 1 {
+            imp_hf_ts[c] = imp_cfg_ts[c];
+        }
+        c = c + 1;
+    }
+    imp_inited = 1;
     imp_have_parent = 0;
+    if_bh_reset();
     exec_genesis_fork(imp_hf_at(0));   // forks active at genesis (tl-exec forks.tl)
     return 0;
+}
+
+// Fork f (node ordinal 1 = T0 .. HF_N - 1 = T15) activates at timestamp ts
+// (HF_NEVER: not scheduled). 1 for an ordinal out of range.
+fn imp_cfg_fork(f: u64, ts: u64) -> u64 {
+    if f == 0 || f >= HF_N {
+        return 1;
+    }
+    imp_cfg_set[f] = 1;
+    imp_cfg_ts[f] = ts;
+    imp_cfg_any = 1;
+    if imp_inited == 1 {
+        imp_hf_ts[f] = ts;
+        exec_genesis_fork(imp_hf_at(0));
+    }
+    return 0;
+}
+
+// Schedules fork ordinal f at timestamp ts (seconds) over the chain's
+// schedule (K lines, tests only): test vectors run a rule of an unscheduled
+// fork (such as T15's boundary check) on real blocks.
+fn imp_set_fork(f: u64, ts: u64) -> u64 {
+    if f > 0 && f < HF_N {
+        imp_hf_ts[f] = ts;
+    }
+    return 0;
+}
+
+// V <ordinal> <timestamp | n>: one chainspec fork line (node/genesis.sh,
+// scripts/node-devnet/follow.sh); n is not scheduled. The drivers call this
+// with the input at the line's first argument.
+fn imp_v_line() -> u64 {
+    let f = get_dec();
+    skip_sp();
+    if ip < in_len && inb[ip] == 'n' {
+        ip = ip + 1;
+        return imp_cfg_fork(f, HF_NEVER);
+    }
+    return imp_cfg_fork(f, get_dec());
 }
 
 // The latest fork active at timestamp ts (seconds).
@@ -538,6 +604,7 @@ fn imp_block_env(hdr: u64) -> u64 {
     store64(imp_env + BE_SHARED_GAS, pv[fld(hdr, H_SHARED_GAS)]);
     store64(imp_env + BE_CHAIN_ID, imp_chain);
     store64(imp_env + BE_HARDFORK, imp_hf_at(ts));
+    if_state_hf = imp_hf_at(ts);     // the extension rule of state_config_commitment
     imp_copy_span(imp_env + BE_COINBASE, fld(inner, I_BENEFICIARY), 32);
     imp_copy_span(imp_env + BE_PREVRANDAO, fld(inner, I_MIX), 32);
     imp_copy_span(imp_env + BE_PARENT_HASH, fld(inner, I_PARENT), 32);
@@ -836,6 +903,351 @@ fn imp_exec_system_tx(t: u64) -> u64 {
 }
 
 
+
+// ---- payment lane and block sections --------------------------------------
+// crates/evm/src/block.rs TempoBlockExecutor: every non-system tx is
+// classified as a payment (is_payment: v1 before T5, v2 from T5, v3 from
+// T15, crates/primitives envelope.rs) and walks the BlockSection machine:
+// StartOfBlock/NonShared while its gas fits non_shared_gas_left (gas limit -
+// shared gas limit) and, unless a payment, non_payment_gas_left (the header's
+// general gas limit); otherwise it and every later tx land in GasIncentive.
+// System txs end the block (System). From T4 the shared gas limit is 0, so
+// finish rejects a block with any incentive gas ("incentive gas limit
+// exceeded"); before T4 the incentive section is valid.
+const HF_T15 = 19;
+const SEC_START = 0;
+const SEC_NONSHARED = 1;
+const SEC_INCENTIVE = 2;
+const SEC_SYSTEM = 3;
+const MAX_PAYMENT_TRAILING = 32;        // tip20.rs MAX_PAYMENT_TRAILING_BYTES (T15+)
+const MAX_PAYMENT_CALLDATA = 2048;      // tip20_channel_reserve.rs MAX_PAYMENT_CALLDATA_LEN
+const KEY_AUTH_MAX_RLP = 1024;          // envelope.rs KEY_AUTHORIZATION_MAX_RLP_LEN
+var imp_pay: u64;            // 1 byte per tx: 1 when it is a payment
+var imp_section: u64;
+var imp_nonshared_left: u64;
+var imp_nonpay_left: u64;
+var imp_incentive_gas: u64;
+// Per block (the last one executed) and running totals over every block
+// that reached execution, for the drivers' lane summary.
+var imp_blk_pay: u64;
+var imp_blk_nonpay: u64;
+var imp_blk_np_gas: u64;
+var imp_blk_pay_gas: u64;
+var imp_lane_pay: u64;
+var imp_lane_nonpay: u64;
+var imp_lane_sys: u64;
+var imp_lane_np_gas_max: u64;
+var imp_lane_incentive: u64;  // blocks that used the incentive section
+var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
+
+// 20 bytes at a start with the TIP-20 prefix 0x20c0 || 10 zero bytes.
+fn imp_is_tip20(a: u64) -> u64 {
+    if load8(a) != 0x20 || load8(a + 1) != 0xc0 {
+        return 0;
+    }
+    return imp_zero(a + 2, 10);
+}
+
+// TIP20_CHANNEL_RESERVE_ADDRESS 0x4d50500000000000000000000000000000000000.
+fn imp_is_chan(a: u64) -> u64 {
+    if load8(a) != 0x4d || load8(a + 1) != 0x50 || load8(a + 2) != 0x50 {
+        return 0;
+    }
+    return imp_zero(a + 3, 17);
+}
+
+fn imp_sel(p: u64) -> u64 {
+    return (load8(p) << 24) | (load8(p + 1) << 16) | (load8(p + 2) << 8) | load8(p + 3);
+}
+
+// tip20.rs is_static_call: the selector, then exactly size bytes of static
+// arguments and at most maxtr trailing bytes.
+fn imp_static_call(p: u64, n: u64, sel: u64, size: u64, maxtr: u64) -> u64 {
+    if n < 4 + size || n - 4 - size > maxtr {
+        return 0;
+    }
+    if imp_sel(p) != sel {
+        return 0;
+    }
+    return 1;
+}
+
+// ITIP20Calls::is_payment (PaymentSlotsKind::from_calldata).
+fn imp_tip20_payment(p: u64, n: u64, maxtr: u64) -> u64 {
+    if n < 4 {
+        return 0;
+    }
+    let s = imp_sel(p);
+    let size = 0;
+    if s == 0xa9059cbb || s == 0x095ea7b3 || s == 0x40c10f19 || s == 0x38f23b0b {
+        size = 64;    // transfer, approve, mint, burnWithMemo
+    } else if s == 0x95777d59 || s == 0x23b872dd || s == 0xe44f0b12 {
+        size = 96;    // transferWithMemo, transferFrom, mintWithMemo
+    } else if s == 0x929c2539 {
+        size = 128;   // transferFromWithMemo
+    } else if s == 0x42966c68 {
+        size = 32;    // burn
+    } else {
+        return 0;
+    }
+    return imp_static_call(p, n, s, size, maxtr);
+}
+
+// Word w of the arguments at q (after the selector) has its first z bytes zero.
+fn imp_word_ok(q: u64, w: u64, z: u64) -> u64 {
+    return imp_zero(q + 32 * w, z);
+}
+
+// ITIP20ChannelReserve settle / close: alloy's abi_decode_validate (not
+// strict: any in-bounds offset, trailing bytes and padding allowed; types
+// checked: address words with 12 zero bytes, uint96 with 20), calldata at
+// most MAX_PAYMENT_CALLDATA bytes, and a signature that decodes as a
+// PrimitiveSignature. namt is the number of uint96 words after the
+// 7-word descriptor.
+fn imp_chan_dynamic(p: u64, n: u64, namt: u64) -> u64 {
+    if n > MAX_PAYMENT_CALLDATA {
+        return 0;
+    }
+    let q = p + 4;
+    let m = n - 4;
+    let head = 7 + namt + 1;
+    if m < 32 * head {
+        return 0;
+    }
+    // ChannelDescriptor { payer, payee, operator, token, salt, authorizedSigner, expiringNonceHash }
+    if imp_word_ok(q, 0, 12) == 0 || imp_word_ok(q, 1, 12) == 0 || imp_word_ok(q, 2, 12) == 0 {
+        return 0;
+    }
+    if imp_word_ok(q, 3, 12) == 0 || imp_word_ok(q, 5, 12) == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < namt fuel 2 {
+        if imp_word_ok(q, 7 + k, 20) == 0 {
+            return 0;
+        }
+        k = k + 1;
+    }
+    let ow = 7 + namt;
+    if imp_word_ok(q, ow, 24) == 0 {
+        return 0;
+    }
+    let off = imp_be(q + 32 * ow + 24, 8);
+    if off > m || m - off < 32 {
+        return 0;
+    }
+    if imp_zero(q + off, 24) == 0 {
+        return 0;
+    }
+    let len = imp_be(q + off + 24, 8);
+    if len > m - off - 32 {
+        return 0;
+    }
+    if sig_prim_ok(q + off + 32, len) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// PrimitiveSignature::from_bytes(sig).is_ok(), keeping sig.tl's globals.
+fn sig_prim_ok(a: u64, n: u64) -> u64 {
+    let t0 = sg_prim; let t1 = sg_r; let t2 = sg_s; let t3 = sg_v; let t4 = sg_par;
+    let t5 = sg_x; let t6 = sg_y; let t7 = sg_pre; let t8 = sg_wa; let t9 = sg_wa_len;
+    let e = sig_prim(a, n);
+    sg_prim = t0; sg_r = t1; sg_s = t2; sg_v = t3; sg_par = t4;
+    sg_x = t5; sg_y = t6; sg_pre = t7; sg_wa = t8; sg_wa_len = t9;
+    if e != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// Big-endian integer of n <= 8 bytes at a.
+fn imp_be(a: u64, n: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < n fuel 8 {
+        v = (v << 8) | load8(a + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+// ITIP20ChannelReserveCalls::is_payment_with_valid_signature.
+fn imp_chan_payment(p: u64, n: u64, maxtr: u64) -> u64 {
+    if n < 4 {
+        return 0;
+    }
+    let s = imp_sel(p);
+    if s == 0xedc53b00 {
+        return imp_static_call(p, n, s, 192, maxtr);     // open
+    }
+    if s == 0xdc48471e {
+        return imp_static_call(p, n, s, 256, maxtr);     // topUp
+    }
+    if s == 0x675402e5 || s == 0x41e2c664 {
+        return imp_static_call(p, n, s, 224, maxtr);     // requestClose, withdraw
+    }
+    if s == 0x97fb5104 {
+        return imp_chan_dynamic(p, n, 1);                // settle
+    }
+    if s == 0x73b57f74 {
+        return imp_chan_dynamic(p, n, 2);                // close
+    }
+    return 0;
+}
+
+// envelope.rs is_tip1045_call: to (an OPTFIX/FIX slot, absent for a create)
+// and its input (a BYTES slot).
+fn imp_tip1045_call(to: u64, inp: u64, maxtr: u64) -> u64 {
+    if pp[to] == 0 {
+        return 0;
+    }
+    if imp_is_tip20(po[to]) == 1 {
+        return imp_tip20_payment(po[inp], pl[inp], maxtr);
+    }
+    if imp_is_chan(po[to]) == 1 {
+        return imp_chan_payment(po[inp], pl[inp], maxtr);
+    }
+    return 0;
+}
+
+fn imp_to_tip20(to: u64) -> u64 {
+    if pp[to] == 0 {
+        return 0;
+    }
+    return imp_is_tip20(po[to]);
+}
+
+// TempoBlockExecutor::is_payment for tx slot t under fork hf.
+fn imp_is_payment(t: u64, hf: u64) -> u64 {
+    let ty = po[t];
+    let c = pv[t];
+    // (to, input, access list, 7702 authorization list) field indexes
+    let ito = 3;
+    let iin = 5;
+    let ial = 0;
+    let iau = 0;
+    if ty == TX_2930 {
+        ito = 4; iin = 6; ial = 7;
+    } else if ty == TX_1559 {
+        ito = 5; iin = 7; ial = 8;
+    } else if ty == TX_7702 {
+        ito = 5; iin = 7; ial = 8; iau = 9;
+    }
+    if hf < HF_T5 {
+        // is_payment_v1: the TIP-20 prefix on to; every call for a 0x76 tx.
+        if ty == TX_TEMPO {
+            let cs = fld(c, 4);
+            let k = 0;
+            while k < pl[cs] fuel IMP_MAX_TX {
+                if imp_to_tip20(fld(pv[cs] + k, 0)) == 0 {
+                    return 0;
+                }
+                k = k + 1;
+            }
+            return 1;
+        }
+        return imp_to_tip20(fld(c, ito));
+    }
+    let maxtr = 0;
+    if hf >= HF_T15 {
+        maxtr = MAX_PAYMENT_TRAILING;
+    }
+    if ty == TX_TEMPO {
+        let cs = fld(c, 4);
+        if pl[cs] == 0 || pl[fld(c, 5)] != 0 || pl[fld(c, T_AUTHS)] != 0 {
+            return 0;
+        }
+        let ka = fld(c, T_KEYAUTH);
+        if pp[ka] == 1 {
+            enc_init();
+            enc_field(ka);
+            if wp > KEY_AUTH_MAX_RLP {
+                return 0;
+            }
+        }
+        let k = 0;
+        while k < pl[cs] fuel IMP_MAX_TX {
+            let call = pv[cs] + k;
+            if imp_tip1045_call(fld(call, 0), fld(call, 2), maxtr) == 0 {
+                return 0;
+            }
+            k = k + 1;
+        }
+        return 1;
+    }
+    if ial != 0 && pl[fld(c, ial)] != 0 {
+        return 0;
+    }
+    if iau != 0 && pl[fld(c, iau)] != 0 {
+        return 0;
+    }
+    return imp_tip1045_call(fld(c, ito), fld(c, iin), maxtr);
+}
+
+fn imp_lanes_begin(hdr: u64) -> u64 {
+    imp_section = SEC_START;
+    let gl = imp_u(hdr, I_GAS_LIMIT);
+    let sh = pv[fld(hdr, H_SHARED_GAS)];
+    imp_nonshared_left = 0;
+    if gl > sh {
+        imp_nonshared_left = gl - sh;
+    }
+    imp_nonpay_left = pv[fld(hdr, H_GENERAL_GAS)];
+    imp_incentive_gas = 0;
+    imp_blk_pay = 0;
+    imp_blk_nonpay = 0;
+    imp_blk_np_gas = 0;
+    imp_blk_pay_gas = 0;
+    return 0;
+}
+
+// next_section + record_committed_tx for a committed non-system tx of g gas.
+fn imp_lanes_tx(pay: u64, g: u64) -> u64 {
+    if imp_section == SEC_START || imp_section == SEC_NONSHARED {
+        if g > imp_nonshared_left || (pay == 0 && g > imp_nonpay_left) {
+            imp_section = SEC_INCENTIVE;
+        } else {
+            imp_section = SEC_NONSHARED;
+        }
+    }
+    if imp_section == SEC_NONSHARED {
+        imp_nonshared_left = imp_nonshared_left - g;
+        if pay == 0 {
+            imp_nonpay_left = imp_nonpay_left - g;
+        }
+    } else if imp_section == SEC_INCENTIVE {
+        imp_incentive_gas = imp_incentive_gas + g;
+    }
+    if pay == 1 {
+        imp_blk_pay = imp_blk_pay + 1;
+        imp_blk_pay_gas = imp_blk_pay_gas + g;
+    } else {
+        imp_blk_nonpay = imp_blk_nonpay + 1;
+        imp_blk_np_gas = imp_blk_np_gas + g;
+    }
+    return 0;
+}
+
+// finish_with_block_access_list: E_INCENTIVE_GAS from T4 when any tx
+// spilled into the incentive section. Adds the block to the lane totals.
+fn imp_lanes_end(hf: u64, nsys: u64) -> u64 {
+    imp_lane_pay = imp_lane_pay + imp_blk_pay;
+    imp_lane_nonpay = imp_lane_nonpay + imp_blk_nonpay;
+    imp_lane_sys = imp_lane_sys + nsys;
+    if imp_blk_np_gas > imp_lane_np_gas_max {
+        imp_lane_np_gas_max = imp_blk_np_gas;
+    }
+    if imp_incentive_gas > 0 {
+        imp_lane_incentive = imp_lane_incentive + 1;
+    }
+    if hf >= HF_T4 && imp_incentive_gas > 0 {
+        return E_INCENTIVE_GAS;
+    }
+    return 0;
+}
+
 // Runs the block's transactions through the hooks. 0 when the gas sum,
 // receipts root, logs bloom and state root all match the header; U_* when a
 // hook is still a stub; E_* when the block is invalid. Leaves the block's
@@ -853,7 +1265,8 @@ var imp_trie_open: u64;
 // written to 0xc077e0..: epoch at slot 0, the Vec<B256> of keys at slot 1
 // (its length; key i at keccak(1) + i; from T5 the tail of a longer
 // previous Vec is cleared). The system write is free (no gas, no receipt).
-// imp_epoch_len is the chain's epoch length, set by the node that knows it
+// imp_epoch_len is the chain's epoch length (unused: exec's node_adapter.tl
+// na_committee makes the CurrentCommittee call from iface.tl if_epoch_len), set by the node that knows it
 // (the validator glue reads genesis config.epochLength); 0 never writes.
 var imp_epoch_len: u64;
 var imp_cc: u64;           // 0xc077e0.. (32), then scratch words
@@ -1018,9 +1431,43 @@ fn imp_execute1(blk: u64) -> u64 {
     if pe != 0 {
         return pe;
     }
+    let hf = imp_hf_at(imp_u(hdr, I_TIMESTAMP));
+    k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let pay = 0;
+        if load8(imp_sys + k) == 0 {
+            pay = imp_is_payment(pv[txs] + k, hf);
+        }
+        store8(imp_pay + k, pay);
+        k = k + 1;
+    }
     let env = imp_block_env(hdr);
+    // BLOCKHASH(number - 1): the parent hash the header names (checked
+    // against the head by imp_header_parent when there is one).
+    if imp_u(hdr, I_NUMBER) > 0 {
+        if_bh_put(imp_u(hdr, I_NUMBER) - 1, env + BE_PARENT_HASH);
+    }
+    if_bh_miss = 0;
     if state_begin_block(imp_u(hdr, I_NUMBER), imp_p_state_root) != IF_OK {
         return U_STATE;
+    }
+    // apply_pre_execution_changes: from T15 a boundary block's DKG outcome
+    // must match ValidatorConfigV2 in the parent state (node/dkg.tl), read
+    // before any of the block's writes.
+    if hf >= HF_T15 {
+        let el = if_epoch_len;
+        if el == 0 {
+            el = 21600;
+        }
+        let xd = fld(inner, I_EXTRA);
+        let d = dkg_boundary_check(imp_u(hdr, I_NUMBER), el, po[xd], pl[xd]);
+        if d == 1 {
+            return E_DKG_OUTCOME;
+        }
+        if d != 0 {
+            return U_STATE;
+        }
+        imp_dkg_checked = imp_dkg_checked + dkg_ran;
     }
     if exec_block_begin(env) != IF_OK {
         return U_EXEC;
@@ -1034,6 +1481,7 @@ fn imp_execute1(blk: u64) -> u64 {
         return U_TRIE;
     }
     imp_trie_open = 1;
+    imp_lanes_begin(hdr);
     let seen_sys = 0;
     k = 0;
     while k < n fuel IMP_MAX_TX {
@@ -1050,6 +1498,7 @@ fn imp_execute1(blk: u64) -> u64 {
                 return E_SYSTEM_TX;
             }
             seen_sys = 1;
+            imp_section = SEC_SYSTEM;
             ve = imp_exec_system_tx(t);
             if ve != 0 {
                 return ve;
@@ -1072,6 +1521,9 @@ fn imp_execute1(blk: u64) -> u64 {
         if s != IF_OK {
             return E_TX_INVALID;
         }
+        if load8(imp_sys + k) == 0 {
+            imp_lanes_tx(load8(imp_pay + k), if_gas_used);
+        }
         imp_gas_sum = imp_gas_sum + if_gas_used;
         let e = imp_receipt_put(t, k, imp_gas_sum);
         if e != 0 {
@@ -1079,12 +1531,18 @@ fn imp_execute1(blk: u64) -> u64 {
         }
         k = k + 1;
     }
+    let le = imp_lanes_end(hf, seen_sys);
+    if le != 0 {
+        return le;
+    }
+    let xf = fld(inner, I_EXTRA);
+    if_extra = po[xf];
+    if_extra_len = pl[xf];
     if exec_block_end(env) != IF_OK {
         return U_EXEC;
     }
-    let ce = imp_committee(hdr);
-    if ce != 0 {
-        return ce;
+    if if_bh_miss == 1 {
+        return U_EXEC;           // BLOCKHASH of a block the ring lacks
     }
     imp_exec_reached = 2;
     if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
@@ -1351,6 +1809,7 @@ fn imp_advance(blk: u64) -> u64 {
     let hdr = fld(blk, 0);
     imp_have_parent = 1;
     mem_copy(imp_p_hash, imp_hash, 32);
+    if_bh_put(imp_u(hdr, I_NUMBER), imp_hash);
     mem_copy(imp_p_state_root, po[fld(imp_inner(hdr), I_STATE_ROOT)], 32);
     imp_p_number = imp_u(hdr, I_NUMBER);
     imp_p_ms = imp_ms(hdr);

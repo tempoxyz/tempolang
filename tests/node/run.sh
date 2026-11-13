@@ -29,7 +29,7 @@ SIG="$S/node/sighash.tl $S/node/authhash.tl"
 # lines, each prefixed with the case name.
 run() { name=$1; drv=$2; file=$3
   "$OUT/$drv" < "$file" > "$OUT/log" || echo "$drv exited $?" >> "$OUT/log"
-  grep -vE '^(sighash|feepay|TXG|x|y|wx|wy) ' "$OUT/log" | sed "s|^|$name $drv: |" >> "$OUT/actual"
+  grep -vE '^(sighash|feepay|TXG|x|y|wx|wy) |^LC[BE]$' "$OUT/log" | sed "s|^|$name $drv: |" >> "$OUT/actual"
 }
 : > "$OUT/actual"
 for gz in $D/vectors/*.txt.gz; do
@@ -50,6 +50,47 @@ awk '/^S /&&!d{$4="0000000000000000000000000000000000000000000000000000000000000
 awk '/^G /{$3=1} {print}' "$G" > "$OUT/genesis_header.txt"
 run genesis_alloc import "$OUT/genesis_alloc.txt"
 run genesis_header import "$OUT/genesis_header.txt"
+# Virtual-recipient canary: the transfer to a TIP-1022 virtual address at
+# 16998108 with its master's AddressRegistry slot cleared must revert
+# (VirtualAddressUnregistered), so the block's receipts no longer match.
+awk '/^S 0xfdc0/{$4="0000000000000000000000000000000000000000000000000000000000000000"} {print}' "$OUT/presto_tip20_virtual.txt" > "$OUT/virtual_unreg.txt"
+run virtual_unreg import "$OUT/virtual_unreg.txt"
+
+# Chain spec schedule (V lines, src-tl/node/forks.sh of presto.json): the
+# same schedule as the built-in one imports presto_t4 identically; moving T7
+# to genesis must change the header rules (base fee), and a V line for an
+# ordinal past T15 stops the driver.
+PV="V 1 0
+V 2 1770908400
+V 3 1770908400
+V 4 1771858800
+V 5 1773327600
+V 6 1774965600
+V 7 1777298400
+V 8 1779112800
+V 9 1781013600
+V 10 1782223200
+V 11 1783605600
+V 12 1785420000
+V 13 1786024800
+V 14 1787320800
+V 15 1789048800
+V 16 1791900000
+V 17 1793718000"
+{ echo "$PV"; cat "$P"; } > "$OUT/spec_same.txt"
+{ echo "$PV" | sed 's/^V 11 .*/V 11 0/'; cat "$P"; } > "$OUT/spec_t7.txt"
+{ echo "V 20 0"; cat "$P"; } > "$OUT/spec_bad.txt"
+run spec_same import "$OUT/spec_same.txt"
+run spec_t7 import "$OUT/spec_t7.txt"
+run spec_bad import "$OUT/spec_bad.txt"
+
+# BLOCKHASH: devnet_blockhash is 256 blocks then one whose CREATE stores
+# BLOCKHASH(n-1, n-2, n-128, n-256) and that of n-257 and n (zero) in its
+# storage, with the block's witness (debug_executionWitness), so its state
+# root matches only with the real hashes. Cut to its last 11 blocks, the node
+# lacks n-128 and n-256: execution unavailable, not a wrong root.
+awk '/^C /{print; next} /^B /{on=($2>=38883)} on' "$OUT/devnet_blockhash.txt" > "$OUT/bh_short.txt"
+run bh_short import "$OUT/bh_short.txt"
 
 # Capacity canary: a block whose tx list has more items than the codec pool
 # holds is unavailable (cap_full), neither a crash nor a reject.

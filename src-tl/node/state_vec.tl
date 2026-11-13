@@ -17,6 +17,7 @@ const SVJ_NEWA = 2;   // account appended
 const SVJ_SLOT = 3;   // slot changed: old value saved
 const SVJ_NEWS = 4;   // slot appended
 const SVJ_FLAG = 5;   // existence flags changed: old sv_st | sv_wiped << 8 saved
+const SVJ_CC = 6;     // config commitment changed: old sv_cc in sj_w1, old sv_ccw in sj_nonce
 const SVS_PARENT = 0; // sv_st: as in the prestate
 const SVS_LIVE = 1;   // sv_st: written or created this block
 const SVS_GONE = 2;   // sv_st: destroyed this block and not recreated
@@ -26,6 +27,9 @@ var sv_n: u64;
 var sv_addr: u64;      // 20 per account
 var sv_bal: u64;       // 32 per account
 var sv_ch: u64;        // 32 per account
+var sv_cc: u64;        // 32 per account: config commitment written this block (sv_ccw)
+var sv_ccw: [u8; SV_MAXA];
+var sv_zero32: u64;
 var sv_nonce: [u64; SV_MAXA];
 var sv_code: [u64; SV_MAXA];
 var sv_codelen: [u64; SV_MAXA];
@@ -53,6 +57,9 @@ fn sv_init() -> u64 {
     sv_addr = arena_alloc(SV_MAXA * 20);
     sv_bal = arena_alloc(SV_MAXA * 32);
     sv_ch = arena_alloc(SV_MAXA * 32);
+    sv_cc = arena_alloc(SV_MAXA * 32);
+    sv_zero32 = arena_alloc(32);
+    sv_zero(sv_zero32, 32);
     ss_key = arena_alloc(SV_MAXS * 32);
     ss_val = arena_alloc(SV_MAXS * 32);
     sj_w1 = arena_alloc(SV_MAXJ * 32);
@@ -113,6 +120,7 @@ fn sv_add(addr20: u64) -> u64 {
     sv_codelen[i] = 0;
     sv_st[i] = SVS_PARENT;
     sv_wiped[i] = 0;
+    sv_ccw[i] = 0;
     sv_n = sv_n + 1;
     sj_push(SVJ_NEWA, i);
     return i;
@@ -366,6 +374,9 @@ fn state_revert(cp: u64) -> u64 {
         } else if k == SVJ_FLAG {
             sv_st[i] = sj_nonce[j] & 255;
             sv_wiped[i] = (sj_nonce[j] >> 8) & 255;
+        } else if k == SVJ_CC {
+            mem_copy(sv_cc + i * 32, sj_w1 + j * 32, 32);
+            sv_ccw[i] = sj_nonce[j];
         } else {
             ss_n = i;
         }
@@ -394,6 +405,48 @@ fn state_destroy(addr20: u64) -> u64 {
         s = s + 1;
     }
     sv_flag(i, SVS_GONE, 1);
+    sv_set_cc(i, sv_zero32);
+    return IF_OK;
+}
+
+// Sets account i's config commitment (journaled).
+fn sv_set_cc(i: u64, h32: u64) -> u64 {
+    if sv_loading == 0 {
+        let j = sj_push(SVJ_CC, i);
+        mem_copy(sj_w1 + j * 32, sv_cc + i * 32, 32);
+        sj_nonce[j] = sv_ccw[i];
+    }
+    mem_copy(sv_cc + i * 32, h32, 32);
+    sv_ccw[i] = 1;
+    return 0;
+}
+
+// node/iface.tl: the commitment written this block. The prestateTracer's
+// A lines carry no account extension, so before T14 (none can exist) it
+// is zero and from T14 on a commitment this block did not write is
+// unknown (IF_UNAVAILABLE).
+fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+    sv_init();
+    sv_zero(out32, 32);
+    let i = sv_find(addr20);
+    if i != SV_NONE && sv_ccw[i] == 1 {
+        mem_copy(out32, sv_cc + i * 32, 32);
+        return IF_OK;
+    }
+    if i != SV_NONE && sv_st[i] == SVS_GONE {
+        return IF_OK;
+    }
+    if if_state_hf < IF_HF_T14 {
+        return IF_OK;
+    }
+    return IF_UNAVAILABLE;
+}
+
+fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+    sv_init();
+    let i = sv_get(addr20);
+    sv_live(i);
+    sv_set_cc(i, h32);
     return IF_OK;
 }
 

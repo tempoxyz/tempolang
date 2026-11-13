@@ -17,8 +17,8 @@
 //   isKeyAuthorizationWitnessBurned  T5+
 //   isAdminKey                       T6+
 // A selector outside its window reverts UnknownFunctionSelector. Not
-// modelled (NP_UNS): non-empty call scopes (authorizeKey with allowedCalls,
-// setAllowedCalls, removeAllowedCalls, getAllowedCalls of a scoped key),
+// modelled (NP_UNS): removeAllowedCalls, getAllowedCalls, call-scope rows
+// left over from earlier keys or targets,
 // and T14 (TIP-1113 retired roots, TIP-1137, ConfigurableAccount grants).
 //
 // Storage (#[contract] field order):
@@ -62,6 +62,8 @@ var kc_ka_lw: u64;       //   words per limit (2 legacy, 3 TokenLimit)
 var kc_ka_calls: u64;    //   number of allowedCalls
 var kc_ka_any: u64;      //   allowAnyCalls
 var kc_ka_wit: u64;      //   witness (32 bytes) or 0
+var kc_ka_cptr: u64;     //   allowedCalls (length word)
+var kc_ka_end: u64;      //   end of the calldata
 
 fn kc_init() -> u64 {
     if kc_inited == 1 {
@@ -137,11 +139,14 @@ fn kc_put_group(k32: u64, v32: u64) -> u64 {
 // roots before T14), else an active stored key with is_admin (none from T14).
 fn kc_is_admin(acct20: u64, key20: u64) -> u64 {
     if hd_eq(key20, acct20, 20) {
-        if gas_tempo >= TEMPO_T14 {
-            return np_uns(91);                  // retired root check (TIP-1113)
+        let r0 = np_retired_root(acct20);
+        if r0 != NP_OK {
+            return r0;
         }
-        np_flag = 1;
-        return NP_OK;
+        if np_flag == 0 {
+            np_flag = 1;
+            return NP_OK;
+        }
     }
     let ks = kc_w(4);
     kc_key_slot(acct20, key20, ks);
@@ -401,9 +406,6 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
         return 0;
     }
     let c = base + off;
-    if kc_u64w(c) == 0xffffffffffffffff && hd_iszero(c + 24, 8) == 0 {
-        return 0;
-    }
     if hd_iszero(c, 24) == 0 || hd_iszero(c + 32, 31) == 0 || load8(c + 63) > 1 || hd_iszero(c + 96, 31) == 0 || load8(c + 127) > 1 {
         return 0;
     }
@@ -427,6 +429,11 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
     }
     kc_ka_calls = kc_len;
     kc_ka_any = load8(c + 127);
+    if kc_scopes_ok(calls, end) == 0 {
+        return 0;
+    }
+    kc_ka_cptr = calls;
+    kc_ka_end = end;
     return c;
 }
 
@@ -438,7 +445,17 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         return r;
     }
     if gas_tempo >= TEMPO_T14 {
-        return np_uns(93);                      // TIP-1113 parent check
+        // with_warm_caller_info (no gas): a caller with a configuration
+        // commitment must carry the configurable account code [0xef]
+        let cw = kc_w(6);
+        w_from_be(cw, caller20, 0, 20);
+        let ci = sx_slot(cw);
+        if tp_root_key_retired(ci) && (acct_code_len(ci) != 1 || load8(sx_code[ci]) != 0xef) {
+            return np_rev(KC_E_BAD_KEY_ID);
+        }
+        if sigty == 3 {
+            return np_uns(93);                  // ConfigurableAccount delegate grant (TIP-1111)
+        }
     }
     if hd_iszero(key20, 20) {
         return np_rev(KC_E_ZERO_KEY);
@@ -461,6 +478,14 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     }
     if load8(v + 21) != 0 {
         return np_rev(KC_E_REVOKED);
+    }
+    // TIP-1111: a migrated (retired) key only takes ConfigurableAccount grants
+    r = np_retired_root(key20);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag {
+        return np_rev(KC_E_BAD_SIGTYPE);
     }
     if sigty >= 3 {
         return np_rev(KC_E_BAD_SIGTYPE);        // try_from / ConfigurableAccount before T14
@@ -489,8 +514,6 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
             if gas_tempo >= TEMPO_T5 && kc_ka_calls != 0 {
                 return np_rev(KC_E_BAD_SCOPE);
             }
-        } else if kc_ka_calls != 0 {
-            return np_uns(94);                  // call scopes
         }
     } else {
         let i2 = 0;
@@ -598,6 +621,22 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
             r = np_sstore(np_a_kc, base, sv);
             if r != NP_OK {
                 return r;
+            }
+            if kc_ka_any == 0 && kc_ka_calls != 0 {
+                kc_sw(0);
+                hd_copy(kc_sbase, base, 32);
+                r = kc_validate_scopes(kc_ka_cptr, kc_ka_end);
+                if r != NP_OK {
+                    return r;
+                }
+                let si = 0;
+                while si < kc_ka_calls fuel 4096 {
+                    r = kc_upsert(kc_scope(kc_ka_cptr, kc_ka_end, si));
+                    if r != NP_OK {
+                        return r;
+                    }
+                    si = si + 1;
+                }
             }
         }
     }
@@ -965,5 +1004,489 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret64(hd_iszero(wv, 32) == 0);
     }
-    return np_uns(90);                          // setAllowedCalls / removeAllowedCalls
+    if sel == 0xf5456703 {
+        // setAllowedCalls(address keyId, CallScope[] scopes)
+        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let l = kc_arr(a, end, np_arg(inp, 1), 0);
+        if l == 0 || kc_scopes_ok(l, end) == 0 {
+            return np_rev_empty();
+        }
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        return kc_set_allowed(caller20, np_arg_addr(inp, 0), l, end);
+    }
+    return np_uns(90);                          // removeAllowedCalls
 }
+
+// ---- call scopes (TIP-1011: replace_allowed_calls, set_allowed_calls) ------
+// key_scopes[ak] at base: is_scoped (+0, bool byte 31), targets Set (values
+// length +1, positions +2), target_scopes (+3): ts = map(target, base + 3)
+// = { selectors Set (length ts, positions ts + 1), selector_scopes ts + 2 }:
+// ss = map(selector, ts + 2) = { recipients Set (length ss, positions
+// ss + 1) }. Set values sit at keccak(length slot) + i, bytes4 packed eight
+// to a word from the right, addresses one per word.
+
+var kc_s: u64;           // 16 scratch words for the scope tree
+var kc_sbase: u64;       // key_scopes[ak] base slot (32 bytes)
+
+fn kc_sw(k: u64) -> u64 {
+    if kc_s == 0 {
+        kc_s = arena_alloc(32 * 16);
+        kc_sbase = arena_alloc(32);
+    }
+    return kc_s + 32 * k;
+}
+
+// The i-th element of an array of dynamic tuples (length word at arr) with
+// at least hw head words, inside [.., end); 0 when out of bounds.
+fn kc_elem(arr: u64, end: u64, i: u64, hw: u64) -> u64 {
+    let base = arr + 32;
+    let off = kc_u64w(base + 32 * i);
+    if off > end - base || end - base - off < 32 * hw {
+        return 0;
+    }
+    return base + off;
+}
+
+// Validates the ABI shape of a CallScope[] (length word at l): 1 when
+// well-formed.
+fn kc_scopes_ok(l: u64, end: u64) -> u64 {
+    let n = kc_u64w(l);
+    let i = 0;
+    while i < n fuel 4096 {
+        let sc = kc_elem(l, end, i, 2);
+        if sc == 0 || hd_iszero(sc, 12) == 0 {
+            return 0;
+        }
+        let rules = kc_arr(sc, end, sc + 32, 0);
+        if rules == 0 {
+            return 0;
+        }
+        let nr = kc_len;
+        let j = 0;
+        while j < nr fuel 4096 {
+            let ru = kc_elem(rules, end, j, 2);
+            if ru == 0 || hd_iszero(ru + 4, 28) == 0 {
+                return 0;
+            }
+            let rc = kc_arr(ru, end, ru + 32, 1);
+            if rc == 0 {
+                return 0;
+            }
+            let nrc = kc_len;
+            let k = 0;
+            while k < nrc fuel 65536 {
+                if hd_iszero(rc + 32 + 32 * k, 12) == 0 {
+                    return 0;
+                }
+                k = k + 1;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Accessors over a validated CallScope[] at l.
+fn kc_scope(l: u64, end: u64, i: u64) -> u64 {
+    return kc_elem(l, end, i, 2);
+}
+fn kc_rules(sc: u64) -> u64 {
+    return sc + kc_u64w(sc + 32);
+}
+fn kc_recips(ru: u64) -> u64 {
+    return ru + kc_u64w(ru + 32);
+}
+
+fn kc_is_constrained(sel4: u64) -> u64 {
+    let s = np_be(sel4, 4);
+    return s == 0xa9059cbb || s == 0x095ea7b3 || s == 0x95777d59;
+}
+
+// has_duplicates_metered: T11+ 20 gas per item; np_flag = 1 on a duplicate
+// among n items of klen bytes at p, p + stride, ...
+fn kc_dups(p: u64, n: u64, stride: u64, klen: u64) -> u64 {
+    if gas_tempo >= TEMPO_T11 {
+        let r = np_use(20 * n);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    np_flag = 0;
+    let i = 0;
+    while i < n fuel 4096 {
+        let j = i + 1;
+        while j < n fuel 4096 {
+            if hd_eq(p + stride * i, p + stride * j, klen) {
+                np_flag = 1;
+                return NP_OK;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return NP_OK;
+}
+
+// validate_call_scope(scope): target != 0, then validate_selector_rules.
+fn kc_validate_scope(sc: u64) -> u64 {
+    if hd_iszero(sc + 12, 20) {
+        return np_rev(KC_E_BAD_SCOPE);
+    }
+    let rules = kc_rules(sc);
+    let nr = kc_u64w(rules);
+    if nr == 0 {
+        return NP_OK;
+    }
+    let r = NP_OK;
+    if gas_tempo >= TEMPO_T11 {
+        // selectors of the rules: compare through their element pointers
+        r = np_use(20 * nr);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    let i = 0;
+    while i < nr fuel 4096 {
+        let j = i + 1;
+        while j < nr fuel 4096 {
+            if hd_eq(kc_elem(rules, 0xffffffffffffffff, i, 2), kc_elem(rules, 0xffffffffffffffff, j, 2), 4) {
+                if gas_tempo >= TEMPO_T11 {
+                    return np_rev(KC_E_BAD_SCOPE);
+                }
+                // pre-T11: the duplicate is found when its second copy is reached
+                return kc_validate_rules_upto(sc, rules, j);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return kc_validate_rules_upto(sc, rules, nr + 1);
+}
+
+// The per-rule checks of validate_selector_rules for rules 0..stop-1 (stop
+// = a duplicate's index: revert there; nr + 1: none).
+fn kc_validate_rules_upto(sc: u64, rules: u64, stop: u64) -> u64 {
+    let nr = kc_u64w(rules);
+    let tip20 = 2;                  // unknown until asked
+    let i = 0;
+    while i < nr fuel 4096 {
+        if i == stop {
+            return np_rev(KC_E_BAD_SCOPE);
+        }
+        let ru = kc_elem(rules, 0xffffffffffffffff, i, 2);
+        let rc = kc_recips(ru);
+        let n = kc_u64w(rc);
+        if n != 0 {
+            if kc_is_constrained(ru) == 0 {
+                return np_rev(KC_E_BAD_SCOPE);
+            }
+            if tip20 == 2 {
+                tip20 = np_is_tip20(sc + 12);
+                if tip20 == 1 && gas_tempo < TEMPO_T4 {
+                    let r0 = np_acct_code(sc + 12);
+                    if r0 != NP_OK {
+                        return r0;
+                    }
+                    tip20 = np_flag;
+                }
+            }
+            if tip20 == 0 {
+                return np_rev(KC_E_BAD_SCOPE);
+            }
+            let k = 0;
+            while k < n fuel 65536 {
+                if hd_iszero(rc + 44 + 32 * k, 20) {
+                    return np_rev(KC_E_BAD_SCOPE);
+                }
+                k = k + 1;
+            }
+            let r = kc_dups(rc + 44, n, 32, 20);
+            if r != NP_OK {
+                return r;
+            }
+            if np_flag == 1 {
+                return np_rev(KC_E_BAD_SCOPE);
+            }
+        }
+        i = i + 1;
+    }
+    return NP_OK;
+}
+
+// validate_call_scopes(scopes): T11+ target duplicates then each scope;
+// before T11 duplicates as they are reached, each scope validated there
+// from T4 (before T4 inside upsert_target_scope).
+fn kc_validate_scopes(l: u64, end: u64) -> u64 {
+    let n = kc_u64w(l);
+    let r = NP_OK;
+    if gas_tempo >= TEMPO_T11 {
+        r = np_use(20 * n);
+        if r != NP_OK {
+            return r;
+        }
+        let i = 0;
+        while i < n fuel 4096 {
+            let j = i + 1;
+            while j < n fuel 4096 {
+                if hd_eq(kc_scope(l, end, i) + 12, kc_scope(l, end, j) + 12, 20) {
+                    return np_rev(KC_E_BAD_SCOPE);
+                }
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+    }
+    let i2 = 0;
+    while i2 < n fuel 4096 {
+        let sc = kc_scope(l, end, i2);
+        if gas_tempo < TEMPO_T11 {
+            let j2 = 0;
+            while j2 < i2 fuel 4096 {
+                if hd_eq(kc_scope(l, end, j2) + 12, sc + 12, 20) {
+                    return np_rev(KC_E_BAD_SCOPE);
+                }
+                j2 = j2 + 1;
+            }
+        }
+        if gas_tempo >= TEMPO_T4 {
+            r = kc_validate_scope(sc);
+            if r != NP_OK {
+                return r;
+            }
+        }
+        i2 = i2 + 1;
+    }
+    return NP_OK;
+}
+
+// Set::insert(el) for the set whose length slot is len32 (klen-byte keys).
+fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
+    let ps1 = kc_sw(10);
+    kc_add(ps1, len32, 1);
+    let ps = kc_sw(11);
+    hd_map2(ps, el, klen, ps1);
+    let v = kc_sw(12);
+    let r = np_sload(np_a_kc, ps, v);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(v, 32) == 0 {
+        return NP_OK;                           // already present
+    }
+    r = np_sload(np_a_kc, len32, v);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(v, 24) == 0 {
+        return np_uns(97);
+    }
+    let len = np_be(v + 24, 8);
+    let pv = kc_sw(13);
+    np_u64_32(pv, len + 1);
+    r = np_sstore(np_a_kc, ps, pv);
+    if r != NP_OK {
+        return r;
+    }
+    // values.push(el)
+    r = np_sload(np_a_kc, len32, v);
+    if r != NP_OK {
+        return r;
+    }
+    let d = kc_sw(14);
+    keccak256(len32, 32, d);
+    let es = kc_sw(15);
+    if klen <= 16 {
+        let per = 32 / klen;
+        kc_add(es, d, len / per);
+        r = np_sload(np_a_kc, es, v);
+        if r != NP_OK {
+            return r;
+        }
+        let off = (len % per) * klen;
+        hd_copy(v + 32 - off - klen, el, klen);
+        r = np_sstore(np_a_kc, es, v);
+    } else {
+        kc_add(es, d, len);
+        hd_zero(v, 12);
+        hd_copy(v + 12, el, 20);
+        r = np_sstore(np_a_kc, es, v);
+    }
+    if r != NP_OK {
+        return r;
+    }
+    return np_sstore(np_a_kc, len32, pv);
+}
+
+// SetHandler::delete of an empty set at len32 (the reads of Set::read
+// before it when pre_read): NP_UNS when it is not empty.
+fn kc_set_clear_empty(len32: u64, pre_read: u64) -> u64 {
+    let v = kc_sw(12);
+    let r = NP_OK;
+    if pre_read == 1 {
+        r = np_sload(np_a_kc, len32, v);
+        if r != NP_OK {
+            return r;
+        }
+        if hd_iszero(v, 32) == 0 {
+            return np_uns(98);                  // stale scope rows
+        }
+    }
+    r = np_sload(np_a_kc, len32, v);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(v, 32) == 0 {
+        return np_uns(98);
+    }
+    r = np_sload(np_a_kc, len32, v);
+    if r != NP_OK {
+        return r;
+    }
+    return np_sstore(np_a_kc, len32, v);
+}
+
+// upsert_target_scope(ak, scope) under kc_sbase.
+fn kc_upsert(sc: u64) -> u64 {
+    let r = NP_OK;
+    if gas_tempo < TEMPO_T4 {
+        r = kc_validate_scope(sc);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    let tl = kc_sw(0);
+    kc_add(tl, kc_sbase, 1);
+    r = kc_set_insert(tl, sc + 12, 20);
+    if r != NP_OK {
+        return r;
+    }
+    let t3 = kc_sw(1);
+    kc_add(t3, kc_sbase, 3);
+    let ts = kc_sw(2);
+    hd_map2(ts, sc + 12, 20, t3);
+    r = kc_set_clear_empty(ts, 1);              // clear_target_selectors
+    if r != NP_OK {
+        return r;
+    }
+    let rules = kc_rules(sc);
+    let nr = kc_u64w(rules);
+    let ts2 = kc_sw(3);
+    kc_add(ts2, ts, 2);
+    let i = 0;
+    while i < nr fuel 4096 {
+        let ru = kc_elem(rules, 0xffffffffffffffff, i, 2);
+        r = kc_set_insert(ts, ru, 4);
+        if r != NP_OK {
+            return r;
+        }
+        let ss = kc_sw(4);
+        hd_map2(ss, ru, 4, ts2);
+        let rc = kc_recips(ru);
+        let n = kc_u64w(rc);
+        if n == 0 {
+            if gas_tempo < TEMPO_T4 {
+                r = kc_set_clear_empty(ss, 0);
+                if r != NP_OK {
+                    return r;
+                }
+            }
+        } else {
+            // Set::write(recipients) over an empty set
+            let v = kc_sw(5);
+            r = np_sload(np_a_kc, ss, v);
+            if r != NP_OK {
+                return r;
+            }
+            if hd_iszero(v, 32) == 0 {
+                return np_uns(98);
+            }
+            let p1 = kc_sw(6);
+            kc_add(p1, ss, 1);
+            let d = kc_sw(7);
+            keccak256(ss, 32, d);
+            let k = 0;
+            while k < n fuel 65536 {
+                let ps = kc_sw(8);
+                hd_map2(ps, rc + 44 + 32 * k, 20, p1);
+                np_u64_32(v, k + 1);
+                r = np_sstore(np_a_kc, ps, v);
+                if r != NP_OK {
+                    return r;
+                }
+                let es = kc_sw(9);
+                kc_add(es, d, k);
+                r = np_sstore(np_a_kc, es, rc + 32 + 32 * k);
+                if r != NP_OK {
+                    return r;
+                }
+                k = k + 1;
+            }
+            np_u64_32(v, n);
+            r = np_sstore(np_a_kc, ss, v);
+            if r != NP_OK {
+                return r;
+            }
+        }
+        i = i + 1;
+    }
+    return NP_OK;
+}
+
+// key_scopes[ak].is_scoped.write(true).
+fn kc_set_scoped() -> u64 {
+    let v = kc_sw(5);
+    let r = np_sload(np_a_kc, kc_sbase, v);
+    if r != NP_OK {
+        return r;
+    }
+    store8(v + 31, 1);
+    return np_sstore(np_a_kc, kc_sbase, v);
+}
+
+// set_allowed_calls(msg_sender, keyId, scopes at l).
+fn kc_set_allowed(caller20: u64, key20: u64, l: u64, end: u64) -> u64 {
+    let r = kc_admin_caller(caller20);
+    if r != NP_OK {
+        return r;
+    }
+    let ks = kc_w(3);
+    let v = kc_w(5);
+    r = kc_active(caller20, key20, ks, v);
+    if r != NP_OK {
+        return r;
+    }
+    if load8(v + 20) != 0 && gas_tempo < TEMPO_T14 {
+        return np_rev(KC_E_BAD_KEY_ID);
+    }
+    let ak = kc_w(14);
+    kc_ak(caller20, key20, ak);
+    kc_sw(0);
+    hd_map(kc_sbase, ak, 32, 2);
+    let n = kc_u64w(l);
+    if n == 0 {
+        return np_rev(KC_E_BAD_SCOPE);
+    }
+    r = kc_validate_scopes(l, end);
+    if r != NP_OK {
+        return r;
+    }
+    let i = 0;
+    while i < n fuel 4096 {
+        r = kc_upsert(kc_scope(l, end, i));
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    r = kc_set_scoped();
+    np_out_len = 0;
+    return r;
+}
+
+

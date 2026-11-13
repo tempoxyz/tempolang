@@ -55,6 +55,7 @@ for f in $files; do
   if grep -q '^reject ' "$OUT/base.log"; then echo "$n: base rejects:"; grep '^reject ' "$OUT/base.log" | head -3; fail=$((fail+1)); fi
   echo "$n: $(grep -c '^FC ' "$OUT/base.log" || true) fee checks, $(grep '^blocks=' "$OUT/base.log" | tr ' ' '\n' | grep -E '^(blocks|executed|matched|gas_ok|receipts_ok)=' | tr '\n' ' ')"
   awk -v maxc="$MAXC" '
+    /^LCB$/ { s = 1 } /^LCE$/ { s = 0; next } s { next }
     /^FC / { if (!($2 in seen)) { seen[$2]=1; nb++; L[nb]=$0 } }
     END {
       k=0
@@ -72,7 +73,7 @@ for f in $files; do
     lo=$(python3 -c "print('%064x' % max(int('$maxf',16)-1,0))")
     # eq covers every fee this payer pays in the block in this token (a
     # sponsor can pay for several of its transactions)
-    eqv=$(awk -v b="$blk" -v p="$payer" -v t="$tok" '$1=="FC" && $2==b && $3==p && $4==t {print $9}' "$OUT/base.log" |
+    eqv=$(awk -v b="$blk" -v p="$payer" -v t="$tok" '/^LCB$/{s=1} /^LCE$/{s=0; next} !s && $1=="FC" && $2==b && $3==p && $4==t {print $9}' "$OUT/base.log" |
       python3 -c "import sys; print('%064x' % sum(int(l,16) for l in sys.stdin if l.strip()))")
     for mode in eq lo pz cur; do
       if [ $mode != eq ] && [ "$maxf" = "$Z" ]; then continue; fi

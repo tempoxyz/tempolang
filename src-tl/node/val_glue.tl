@@ -193,8 +193,9 @@ fn node_start(gen: u64) -> u64 {
     let pb = arena_alloc(64);
     let pc = arena_alloc(1048576);
     pr_init();
-    // epoch boundaries write the committee (import.tl imp_committee)
+    // epoch boundaries write the committee (node_adapter.tl na_committee)
     imp_epoch_len = ep_len;
+    if_epoch_len = ep_len;
     read_in();
     let chain = 4217;
     let inited = 0;

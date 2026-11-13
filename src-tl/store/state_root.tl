@@ -6,8 +6,11 @@
 //
 //   sr_init()           once at startup (allocates; calls mpt_init)
 //   sr_begin()          no allocation; exit 78 before sr_init
-//   per account: sr_account(addr20, nonce, bal32, codehash32), then
-//                sr_slot(slot32, val32) for each of its storage slots
+//   per account: sr_account(addr20, nonce, bal32, codehash32), optionally
+//                sr_account_ext(cc32) (Tempo's TIP-1108 config commitment:
+//                a fifth leaf item 0x00 || cc32 when cc32 is non-zero, as
+//                alloy-trie's account extension), then sr_slot(slot32,
+//                val32) for each of its storage slots
 //   sr_root(out32)
 // Byte arguments are arena addresses (big-endian 32-byte words). Accounts
 // may come in any order; a later listing of the same address wins.
@@ -17,6 +20,7 @@ var sr_buf: u64;
 var sr_mark: u64;
 var sr_smark: u64;
 var sr_open: u64;
+var sr_ext: u64;     // 1: the open account has a commitment (sr_buf + 128)
 
 // Startup only (a second call is a no-op).
 fn sr_init() -> u64 {
@@ -53,6 +57,12 @@ fn sr_close() -> u64 {
     p = p + rlp_put_uint_be(p, sr_buf + 64, 32);
     p = p + rlp_put_bytes(p, sroot, 32);
     p = p + rlp_put_bytes(p, sr_buf + 96, 32);
+    if sr_ext == 1 {
+        store8(p, 0xa1);
+        store8(p + 1, 0);
+        rlp_copy(p + 2, sr_buf + 128, 32);
+        p = p + 34;
+    }
     let v = sr_buf + 2048;
     let l = mpt_wrap(v, pay, p - pay);
     st_keccak256(sr_buf, 20, sr_buf + 1536);
@@ -71,8 +81,26 @@ fn sr_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
     rlp_wr_be(sr_buf + 56, nonce, 8);
     rlp_copy(sr_buf + 64, bal32, 32);
     rlp_copy(sr_buf + 96, codehash32, 32);
+    sr_ext = 0;
     sr_open = 1;
     sr_smark = mpt_mark();
+    return 0;
+}
+
+// The open account's config commitment (zero: no extension).
+fn sr_account_ext(cc32: u64) -> u64 {
+    if sr_open == 0 {
+        exit(77);
+    }
+    sr_ext = 0;
+    let i = 0;
+    while i < 32 fuel 32 {
+        if load8(cc32 + i) != 0 {
+            sr_ext = 1;
+        }
+        i = i + 1;
+    }
+    rlp_copy(sr_buf + 128, cc32, 32);
     return 0;
 }
 

@@ -1,7 +1,10 @@
 #!/bin/sh
 # state_destroy / state_exists / state_has_storage semantics of the node
 # state (node/state_store.tl over node/witness.tl, and node/state_vec.tl):
-# builds src-tl/drivers/node_state_destroy.tl both ways and runs it.
+# builds src-tl/drivers/node_state_destroy.tl both ways and runs it; then
+# src-tl/drivers/node_state_cc.tl both ways: TIP-1108 config commitments in
+# account leaves (roots against alloy-trie's, malformed and pre-T14
+# extensions rejected).
 # usage: tests/node/state/run.sh <tlc>   (from the repository root)
 # Env: CRYPTO_DIR (keccak256), STORE_DIR (tl-store: rlp/mpt/state_root.tl
 # for the independent expected root; default src-tl/store).
@@ -19,11 +22,13 @@ HEAD="$S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl"
 bad=0
 for mode in witness vec; do
   if [ $mode = vec ]; then
-    ST="$S/node/state_vec.tl"; echo "const SD_VEC = 1;" > "$OUT/mode.tl"
+    ST="$S/node/state_vec.tl"; printf 'const SD_VEC = 1;\nconst CC_VEC = 1;\n' > "$OUT/mode.tl"
   else
-    ST="$S/node/state_store.tl"; echo "const SD_VEC = 0;" > "$OUT/mode.tl"
+    ST="$S/node/state_store.tl"; printf 'const SD_VEC = 0;\nconst CC_VEC = 0;\n' > "$OUT/mode.tl"
   fi
   "$TLC" build0 $HEAD $CRYPTO $REF $S/node/iface.tl $S/node/witness.tl $ST "$OUT/mode.tl" $S/drivers/node_state_destroy.tl -o "$OUT/sd_$mode" > /dev/null
   "$OUT/sd_$mode" < /dev/null || { echo "$mode exited $?"; bad=1; }
+  "$TLC" build0 $HEAD $CRYPTO $REF $S/node/iface.tl $S/node/witness.tl $ST "$OUT/mode.tl" $S/drivers/node_state_cc.tl -o "$OUT/cc_$mode" > /dev/null
+  "$OUT/cc_$mode" < /dev/null || { echo "cc $mode exited $?"; bad=1; }
 done
 exit $bad

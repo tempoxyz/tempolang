@@ -9,9 +9,10 @@
 #  3. Stop: block 30 with a flipped state root byte (replay mode stops on
 #     it; it commits nothing) leaves a snapshot of block 29; resuming from
 #     it with the real block 30 imports 30..39 all ok.
-#  4. Canaries: a flipped byte in an account's balance, in a slot value and
-#     in a code byte each make the load fail (snapshot_root=bad, exit 9);
-#     a truncated file too.
+#  4. Canaries: a flipped byte in an account's balance, its config
+#     commitment (zero in this chain: a flip makes one), a slot value and a
+#     code byte each make the load fail (snapshot_root=bad, exit 9); a
+#     truncated file too.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -43,9 +44,9 @@ if { head -1 "$OUT/g.txt"; echo "Q 100 1"; echo "P 1000 $OUT/s.snap"; tail -n +2
 [ "$st" = 7 ] && grep -q '^blk 30 .*state=bad' "$OUT/s.log" && grep -q '^snapshot 29 ' "$OUT/s.log" && ok 1 "stop at bad block 30 leaves snapshot 29" || ok 0 "stop at bad block 30 leaves snapshot 29 (exit $st)"
 { head -1 "$OUT/g.txt"; echo "Q 100 1"; echo "U $OUT/s.snap"; awk '/^B 30 /{p=1} p' "$OUT/g.txt"; } | "$OUT/nf" > "$OUT/s2.log" || true
 allok "$OUT/s2.log" 10 && ok 1 "resumed from 29: 30..39 all ok" || ok 0 "resumed from 29: 30..39 all ok"
-# 4: canaries (offsets: header 1096; first account: balance at +40, its
-#    first slot's value at +112+32; the trailer is 16 bytes, the last code
-#    byte padding aside)
+# 4: canaries (offsets: header 1096; first account: balance at +40, config
+#    commitment at +104, its first slot's value at +144+32; the trailer is
+#    16 bytes, the last code byte padding aside)
 flip() {
   cp "$OUT/a.snap" "$OUT/c.snap"
   b=$(od -An -tu1 -j"$1" -N1 "$OUT/c.snap" | tr -d ' ')
@@ -56,7 +57,8 @@ canary() {
   [ "$st" = 9 ] && grep -q 'snapshot_root=bad' "$OUT/c.log" && ok 1 "canary $1: snapshot_root=bad" || ok 0 "canary $1: snapshot_root=bad (exit $st)"
 }
 flip 1136; canary balance
-flip 1240; canary slot
+flip 1200; canary commitment
+flip 1272; canary slot
 # a code byte: the last code entry ends just before the trailer; find the
 # first nonzero byte in the 64 bytes before it
 SZ=$(wc -c < "$OUT/a.snap")

@@ -4,28 +4,39 @@
 # and hash from its header and links every block to its parent).
 # usage: scripts/node-replay/fetch.sh <rpc url> <first> <last>
 # env: JOBS   requests in flight (default 8)
-#      CHUNK  blocks per request (default 1000; the RPC's batch limit)
+#      CHUNK  blocks per chunk and cache file (default 1000)
+#      REQ    blocks per batch request (default 50; rpc.tempo.xyz refuses
+#             larger bodies, HTTP 413, and bursts over 240 units, 4 per block, HTTP 429)
 #      CACHE  directory of gzip chunks (<first block of chunk>.gz): read when
 #             there, written after a fetch while the disk keeps CACHE_MIN_GB
 #             free (default 12)
 # Chunks are aligned to CHUNK so cached chunks line up across runs.
 set -eu
 RPC=$1; FIRST=$2; LAST=$3
-JOBS=${JOBS:-8}; CHUNK=${CHUNK:-1000}; CACHE=${CACHE:-}; CACHE_MIN_GB=${CACHE_MIN_GB:-12}
+JOBS=${JOBS:-8}; CHUNK=${CHUNK:-1000}; REQ=${REQ:-50}; CACHE=${CACHE:-}; CACHE_MIN_GB=${CACHE_MIN_GB:-12}
 W=$(mktemp -d); PIDS=""
 trap 'kill $PIDS 2>/dev/null; rm -rf "$W"' EXIT INT TERM
 [ -z "$CACHE" ] || mkdir -p "$CACHE"
 # one chunk [a, b] into $W/<a>.txt
 chunk() {
   a=$1; b=$2; c=$(( a / CHUNK * CHUNK ))
-  if [ -n "$CACHE" ] && [ -f "$CACHE/$c.gz" ] && [ "$a" = "$c" ] && [ $(( b - a + 1 )) = "$CHUNK" ]; then
-    gzip -dc "$CACHE/$c.gz" > "$W/$a.tmp"; mv "$W/$a.tmp" "$W/$a.txt"; return 0
+  if [ -n "$CACHE" ] && [ -f "$CACHE/$c.gz" ] && [ $(( b / CHUNK * CHUNK )) = "$c" ]; then
+    # a cached chunk holds blocks c .. c + CHUNK - 1, one R line each
+    gzip -dc "$CACHE/$c.gz" | tail -n +$(( a - c + 1 )) | head -n $(( b - a + 1 )) > "$W/$a.tmp"
+    if [ "$(wc -l < "$W/$a.tmp")" = $(( b - a + 1 )) ]; then mv "$W/$a.tmp" "$W/$a.txt"; return 0; fi
   fi
-  awk -v a="$a" -v b="$b" 'BEGIN { printf "["; for (n = a; n <= b; n++) printf "%s{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"debug_getRawBlock\",\"params\":[\"0x%x\"]}", (n > a ? "," : ""), n, n; printf "]" }' > "$W/$a.req"
-  tries=0
-  until curl -sf -m 300 -X POST -H 'content-type: application/json' --data @"$W/$a.req" "$RPC" -o "$W/$a.json" \
-      && jq -r --argjson k $(( b - a + 1 )) 'if length == $k and all(.[]; .result != null) then (sort_by(.id) | .[] | "R \(.result)") else error("incomplete") end' "$W/$a.json" > "$W/$a.tmp" 2> /dev/null; do
-    tries=$((tries+1)); [ "$tries" -lt 100 ] || { echo "fetch $a..$b failed" >&2; exit 1; }; sleep 2
+  : > "$W/$a.tmp"
+  s=$a
+  while [ "$s" -le "$b" ]; do
+    e=$(( s + REQ - 1 )); [ "$e" -le "$b" ] || e=$b
+    awk -v a="$s" -v b="$e" 'BEGIN { printf "["; for (n = a; n <= b; n++) printf "%s{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"debug_getRawBlock\",\"params\":[\"0x%x\"]}", (n > a ? "," : ""), n, n; printf "]" }' > "$W/$a.req"
+    tries=0
+    # a refused or rate-limited request (HTTP 413 / 429) backs off and retries
+    until curl -sf -m 300 -X POST -H 'content-type: application/json' --data @"$W/$a.req" "$RPC" -o "$W/$a.json" \
+        && jq -r --argjson k $(( e - s + 1 )) 'if length == $k and all(.[]; .result != null) then (sort_by(.id) | .[] | "R \(.result)") else error("incomplete") end' "$W/$a.json" >> "$W/$a.tmp" 2> /dev/null; do
+      tries=$((tries+1)); [ "$tries" -lt 100 ] || { echo "fetch $s..$e failed" >&2; exit 1; }; sleep $(( tries < 30 ? tries : 30 ))
+    done
+    s=$(( e + 1 ))
   done
   rm -f "$W/$a.req" "$W/$a.json"
   if [ -n "$CACHE" ] && [ "$a" = "$c" ] && [ $(( b - a + 1 )) = "$CHUNK" ] \

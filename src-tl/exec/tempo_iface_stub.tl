@@ -282,6 +282,18 @@ fn state_destroy(addr20: u64) -> u64 {
     return IF_OK;
 }
 
+// node/iface.tl: the TIP-1108 config commitment of addr20. The stub state
+// has no account extensions: zero (tests mark registration directly with
+// tempo_set_registered).
+fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+    tns_zero(out32, 32);
+    return IF_OK;
+}
+
+fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
 // node/iface.tl: 1 when addr20 exists (in the parent state and not
 // destroyed, or written this block), else 0. The stub answers 0, so an
 // empty account is treated as absent (as before state_exists).

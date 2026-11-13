@@ -526,6 +526,21 @@ fn state_exists(addr20: u64) -> u64 {
     return 0;
 }
 
+// TIP-1108 config commitment (tempo.tl tp_cc_load, T14+ only): zone
+// accounts carry no account extension, so zero.
+fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(out32 + i, 0);
+        i = i + 1;
+    }
+    return IF_OK;
+}
+
+fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+    return IF_OK;
+}
+
 // EIP-7610 collision probe: creation is disabled on zones (no CREATE reaches it).
 fn state_has_storage(addr20: u64) -> u64 {
     return 0;

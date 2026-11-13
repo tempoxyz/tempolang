@@ -11,6 +11,8 @@ if [ -f "$C/hooks.tl" ]; then
   CRYPTO="$C/keccak.tl $C/keccak_f.tl $C/sha256.tl $C/secp256k1.tl $C/ecrecover.tl"
   if [ -f "$C/p256.tl" ]; then CRYPTO="$CRYPTO $C/p256.tl"; fi
   if [ -f "$C/webauthn.tl" ]; then CRYPTO="$CRYPTO $C/webauthn.tl"; fi
+  # ed25519 (Validator Config V2 signatures, node/pc_vc2.tl)
+  if [ -f "$C/ed25519.tl" ]; then CRYPTO="$CRYPTO $C/sha512.tl $C/ed25519.tl"; fi
   CRYPTO="$CRYPTO $C/hooks.tl"
   # Generated x86-64 keccak-f[1600] and sha256 (crypto/hash_jit.tl's
   # hash_use_jit, which the node drivers call at start-up).
@@ -126,7 +128,18 @@ fi
 ST=${STATE_FILES:-$S/node/witness.tl $S/node/state_store.tl}
 # handler.tl and pc*.tl run on tl-exec, so a stub-exec build leaves them out.
 if [ -z "${HANDLER_FILES+x}" ] && [ -f "$S/node/handler.tl" ] && [ -f "$X/node_adapter.tl" ]; then HANDLER_FILES="$S/node/handler.tl"; fi
-HOOKS="$PC $ST $EXEC ${HANDLER_FILES:-}"
+# The T15 boundary DKG check (node/dkg.tl) needs ed25519 and the BLS12-381
+# files exec links; without them node/dkg_stub.tl answers unavailable.
+DKG="$S/node/dkg_stub.tl"
+case " $EXEC " in *"/bls12381_pairing.tl "*)
+  if [ -f "$C/ed25519.tl" ] && [ -f "$C/sha512.tl" ]; then
+    DKG="$S/node/dkg.tl"
+    case " $CRYPTO $EXEC " in *"/sha512.tl "*) ;; *) DKG="$C/sha512.tl $DKG";; esac
+    case " $CRYPTO $EXEC " in *"/ed25519.tl "*) ;; *) DKG="$C/ed25519.tl $DKG";; esac
+    DKG=$(echo "$DKG" | sed "s|$C/ed25519.tl $C/sha512.tl|$C/sha512.tl $C/ed25519.tl|")
+  fi;;
+esac
+HOOKS="$PC $ST $EXEC ${HANDLER_FILES:-} $DKG"
 # FIN=1: node/fin.tl (finalization certificates, network identity) over
 # consensus/codec.tl + verify.tl and CRYPTO_DIR's BLS files; FINS links
 # after HOOKS (exec, when it lists them, already carries the BLS files).
