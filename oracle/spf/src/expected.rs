@@ -1,4 +1,4 @@
-//! The expected-line formatter (docs/spf/DESIGN.md, "Output").
+//! The expected-line formatter (docs/ARCHITECTURE.md, Output and fixtures).
 
 use alloy_primitives::B256;
 use zone_primitives::constants::ZoneChainIdError;

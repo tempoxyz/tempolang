@@ -8,6 +8,7 @@ tip20-T15-1             examples/tip20.tl                         864   25/26
 v1-tip20-T7-1           examples/tip20.tl                         892   24/26
 v1-tip20-T15-0          examples/tip20.tl                         864   25/26
 fee_manager-T12         examples/fees.tl                          3788  8/8
+fee_manager-T15         examples/fees.tl                          3820  8/8
 tip403_registry-T15     examples/precompiles/tip403_registry.tl   3954  9/9
 nonce-T15               examples/precompiles/nonce.tl             4000  2/2
 validator_config-T15    examples/precompiles/validator_config.tl  4000  7/7

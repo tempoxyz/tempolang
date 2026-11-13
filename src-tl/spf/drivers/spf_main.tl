@@ -1,4 +1,4 @@
-// spf drivers/spf_main.tl: the only impure file of the SPF (docs/spf/DESIGN.md, The line).
+// spf drivers/spf_main.tl: the only impure file of the SPF (docs/ARCHITECTURE.md, Zone SPF).
 // Owner: driver+assembly lane. Built after the core lists:
 //   tlc build0 $(tests/spf/files.sh src-tl/spf/drivers/spf_main.tl) -o spf
 // 1. reads the whole SPFW witness from stdin into arena memory (which also maps the

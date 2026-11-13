@@ -551,6 +551,146 @@ validators voted, and it stalled when one of them stopped. Known gaps:
   when its own vote is needed for one.
 - The tl follower rebuilds its state from genesis on every restart.
 
+## Zone SPF
+
+`src-tl/spf/` is the Tempo Zones stateless proof function
+(`zone_spf::prove_zone_batch` in tempoxyz/zones at d62366c5) in tempolang. It
+must agree with the Rust one on every fixture: the same `BatchOutput` or the
+same error.
+
+- **Core**: every file listed in `src-tl/spf/build.d/*.list`, a pure
+  `spf_run(in_addr, in_len, out_addr, out_cap) -> out_len`. It reads only the
+  input and writes only the output and memory the driver reserved
+  (`arena_alloc`, bump-only). No core file uses `syscall6`, `argv`, `argc`,
+  `mmap`, `mprotect`, `exit`, `read`, `write`, clocks or randomness
+  (`tests/spf/purity.sh`); there is no JIT (`pc_nojit.tl` replaces
+  `exec/pc_jit.tl`), disk store or JSON. `rt_core.tl` stands in for `rt.tl`
+  (`rt_fatal` traps). The core reuses `src-tl/exec/`, `src-tl/crypto/` and
+  `src-tl/store/` by listing their files.
+- **Driver** (`src-tl/spf/drivers/spf_main.tl`, the only impure file): reads
+  the witness from stdin, reserves memory, enters seccomp strict mode (only
+  read, write and exit stay allowed), calls `spf_run`, prints the result line.
+- **Oracle** (`oracle/spf/`, Rust, test tooling never linked into the core):
+  writes the fixtures from the Rust SPF.
+
+| Files | Part |
+|---|---|
+| `input.tl`, `rlp.tl`, `header.tl` | SPFW parsing; TempoHeader decode, encode and `hash_slow` |
+| `mpt.tl`, `zone_db.tl`, `tempo_db.tl` | the stateless sparse trie, the zone `WitnessDatabase` and the Tempo witness database |
+| `zevm*.tl`, `ztx.tl`, `zhandler.tl`, `zsystem.tl` | zone block execution on tl-exec's EVM |
+| `zpc_*.tl` | zone precompiles, including ECIES, AES-256-GCM and Chaum-Pedersen for encrypted deposits |
+| `spf.tl`, `assemble.tl`, `out.tl` | `prove_zone_batch`, the config, `TempoBlockAssembler`, the error vocabulary |
+
+Errors go through `spf_fail(code, inner, block_index)`; the first one wins, so
+an inner database error survives an outer map to `TransactionExecution` as in
+`map_block_execution_error`. Trie errors (codes 1..10) are `MptValidation`,
+witness database errors (256 and up) are `WitnessDatabase`. Reads revm never
+makes run soft (a failing read is absent), and bytecode missing from the pool is
+`MissingCode` only where revm loads code.
+
+### SPFW v1
+
+Integers are u64 little-endian; `bytes` is a u64 length then the bytes;
+`list<T>` is a u64 count then the items; `b32`/`b20` are raw; U256 values are
+b32 big-endian.
+
+    magic            "SPFW\0\0\0\x01"
+    config           bytes   (TLV, below)
+    public_inputs    parent_chain_id, zone_id, tempo_block_number,
+                     anchor_block_number, anchor_block_hash b32,
+                     expected_withdrawal_batch_index
+    parent_header    bytes   (canonical TempoHeader RLP)
+    zone_blocks      list<block>
+      block:         number, parent_hash b32, timestamp, timestamp_millis_part,
+                     beneficiary b20, import_kind (0 Full, 1 CheckpointOnly),
+                     Full:           header_rlp, deposits, decryptions, enabled_tokens
+                                     (bytes; each abi.encode(T[]) of the zone contracts' types)
+                     CheckpointOnly: headers_rlp list<bytes>
+                     has_finalize (0/1), finalize_count b32 (0 without finalize),
+                     encrypted_senders list<bytes>, transactions list<bytes> (EIP-2718)
+    zone_state_witness   node_pool list<bytes>, bytecodes list<bytes>
+    tempo_state_witness  initial_tempo_header_rlp bytes, node_pool list<bytes>
+    tempo_ancestry_headers list<bytes>
+
+`err MalformedInput` covers what the Rust types cannot hold: a zone id above
+u32, a parent header that is not exact TempoHeader RLP, ABI lists that are not a
+valid `abi.encode(T[])`, `import_kind` or `has_finalize` outside 0/1, counts
+past the input and trailing bytes.
+
+The config is a TLV body, `(tag u64, value bytes)` to its end. The oracle
+writes every tag once, in ascending order, from the `SpfConfig` it passes to
+`prove_zone_batch`; an unknown, duplicate, missing or wrong-length tag is
+`MalformedInput`. The config is trusted, so the core uses ZONE_ID and PORTAL
+as given.
+
+| Tag | Value |
+|---|---|
+| `0x01` CHAIN_ID | u64; checked against `zone_chain_id(parent_chain_id, zone_id)` |
+| `0x02` ZONE_ID | u64 (fits u32) |
+| `0x03` PORTAL | b20: `5ad0`, 10 zero bytes, then the zone id as u64 big-endian |
+| `0x04` EPOCH_LENGTH | u64, the effective value (never 0) |
+| `0x05` DEPOSIT_CONTRACT | b20, the effective EIP-6110 deposit contract |
+| `0x100 + i` | fork condition of `EthereumHardfork::VARIANTS[i]`, i = 0..=25 (Frontier .. Bogota) |
+| `0x200 + i` | fork condition of `TempoHardfork::VARIANTS[i]`, i = 0..=18 (Genesis .. T14) |
+| `0x300`..`0x302` | blob params for Cancun, Prague, Osaka |
+| `0x303` | scheduled blob params: count, then (timestamp, blob params) ascending |
+
+A fork condition is `kind u64` then: 0 Never, nothing; 1 Block, block; 2
+Timestamp, timestamp; 3 TTD, activation block, fork-block-present (0/1), fork
+block, total difficulty b32. Only kind 2 is ever active by timestamp; kinds 1 and
+3 are active by block. The Tempo hardfork at `t` is the last variant active at
+`t`, else Genesis. Blob params are 64 bytes: target count, max count,
+update fraction u128, min blob fee u128, max blobs per tx, blob base cost; the
+params at `t` are the last scheduled entry at or before `t`, else Osaka,
+Prague or Cancun by activation. Base fee params, gas limits and the genesis hash
+are not in the config: the zone base fee is always 0, the block gas limit is the
+parent header's, and `prove_zone_batch` reads no genesis.
+
+### Output and fixtures
+
+    ok <next_zone_height> <prevBlockHash> <nextBlockHash> <prevProcessedHash> <nextProcessedHash> <prevDepositNumber> <nextDepositNumber> <prevProcessedTokenCount> <nextProcessedTokenCount> <withdrawal_queue_hash> <withdrawal_batch_index>
+    err <Variant>[ <InnerVariant>][ block_index=<n>]
+
+Numbers are decimal, hashes `0x` and 64 lowercase hex digits. `<Variant>` is
+the `zone_spf::Error` variant; `<InnerVariant>` appears for `MptValidation`,
+`WitnessDatabase` and `ZoneChainId` (one level: `WitnessDatabase Mpt`), and
+`block_index=` exactly for variants with that field.
+
+Fixtures are `<name>.spfw` and a one-line `<name>.expected`, committed as
+`tests/spf/fixtures.tar.xz`:
+
+- `unit_*`: zone-spf's unit test witnesses, plus SPF-level versions of the
+  tests of its internal validators.
+- `node_*`: the three batches of the zones node's SPF test, at fixed timestamps.
+- `scenario_*`: valid batches from the zone dev genesis over a fabricated Tempo
+  chain with real state tries: TIP-20 transfers in every transaction type, AA
+  with secp256k1, P-256 and WebAuthn, access keys and call scopes, 2D nonces, a
+  fee payer, encrypted deposits and bounce-backs, token enablement,
+  withdrawals, TIP-403 policies, contract calls, checkpoint-only imports,
+  ancestry anchoring, T12 parents and forks activating mid-batch. T1-era
+  fixtures come from a child process (the reference caches its gas table once).
+- `mut_*`: corruptions aimed at each reachable error variant, and single trie
+  node or bytecode drops (the first fixture per distinct line).
+- `malformed_*`: encodings the Rust types cannot represent.
+
+`tests/spf/run.sh [GLOB]` builds the core with the seed (`tests/spf/files.sh`
+lists it; `--rt` swaps in `rt.tl` for test drivers that print), runs the purity
+check and the assembler unit tests, then every fixture, and prints
+`spf: N/M fixtures pass`. `tests/spf/privacy/run.sh` checks the privacy crypto
+against FIPS-197, GCM and zones vectors, and `src-tl/spf/drivers/trie_test.sh`
+checks the trie and header code against zones' `StatelessSparseTrie`.
+
+To regenerate every fixture (deterministic: two runs give identical bytes):
+
+    cd oracle/spf && cargo run -j3 -- ../../tests/spf/fixtures && ../../tests/spf/pack-fixtures.sh
+
+A second argument limits the run to one category. `oracle/spf/Cargo.lock` is
+zones' lock at the pinned commit, so every tempo, reth, alloy and revm version
+matches. `scenarios_zpc/spf_post` is an oracle-only copy of `zone_spf` that
+also returns per-block bundle states, for chained batches. Not ported, since the
+SPF cannot reach them: the TIP-403 registry's EVM dispatch and the EIP-8037
+state-gas reservoir.
+
 ## Verification
 
 - **Checker**: proof obligations per operation, alias case and path, plus
@@ -617,7 +757,7 @@ sessions is tl0.
 | Program | tl program | Reference | Forks |
 |---|---|---|---|
 | tip20 | examples/tip20.tl | TIP20Token and TIP403Registry | 7, 15 |
-| fee_manager | examples/fees.tl | TipFeeManager over real TIP-20 tokens and a TIP-403 blacklist | 12 (fees.tl models T12 on) |
+| fee_manager | examples/fees.tl | TipFeeManager over real TIP-20 tokens and a TIP-403 blacklist | 12, 15 (fees.tl models T12 on) |
 | tip403_registry | examples/precompiles/tip403_registry.tl | TIP403Registry | 15 |
 | nonce | examples/precompiles/nonce.tl | NonceManager | 15 |
 | validator_config | examples/precompiles/validator_config.tl | ValidatorConfig | 15 |

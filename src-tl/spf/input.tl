@@ -1,4 +1,4 @@
-// SPFW v1 (docs/spf/DESIGN.md) parsed into flat in-memory records, zero
+// SPFW v1 (docs/ARCHITECTURE.md, SPFW v1) parsed into flat in-memory records, zero
 // copy: every bytes item is an (addr, len) into the input. Prefix spi_.
 // Needs spf/rlp.tl and spf/header.tl (the parent header must be exact
 // TempoHeader RLP, as zone_primitives::serde_rlp decodes it).

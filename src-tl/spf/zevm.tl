@@ -102,7 +102,7 @@ fn zevm_batch_begin() -> u64 {
     return 0;
 }
 
-// ---- config (SPFW config TLV, docs/spf/CONFIG_TAGS.md) ----
+// ---- config (SPFW config TLV, docs/ARCHITECTURE.md, SPFW v1) ----
 
 // Address of the value of tag, its length in zv_cfg_len; 0 when absent.
 var zv_cfg_len: u64;

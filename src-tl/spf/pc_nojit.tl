@@ -1,5 +1,5 @@
 // spf pc_nojit.tl: src-tl/exec/pc_jit.tl's entry points without generated code, for the
-// SPF core (DESIGN.md: no JIT, no mprotect, no call2). Owner: driver+assembly lane.
+// SPF core (docs/ARCHITECTURE.md, Zone SPF: no JIT, no mprotect, no call2). Owner: driver+assembly lane.
 // Listed in src-tl/spf/build.d in place of pc_jit.tl (and crypto/x86_jit.tl is left out);
 // same contracts, same results:
 //   pc_jit_mode = 2             pc_jit.tl's "no generated code" switch: precompile.tl's 0x02

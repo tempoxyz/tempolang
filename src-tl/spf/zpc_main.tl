@@ -4,7 +4,7 @@
 // fixed-gas prechecks, CallRules admission, fixed-gas output) around each
 // precompile's dispatch.
 //
-// Exports (docs/spf/SEAMS.md): zpc_init, zpc_is_precompile, zpc_call and its
+// Exports (docs/ARCHITECTURE.md, Zone SPF): zpc_init, zpc_is_precompile, zpc_call and its
 // result globals, plus the seams in zpc_l1.tl (L1State), zpc_fee.tl (fee
 // hooks) and zpc_keychain.tl (keychain tx context).
 

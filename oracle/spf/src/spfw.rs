@@ -1,4 +1,4 @@
-//! SPFW v1 encoder (docs/spf/DESIGN.md, "Input: SPFW v1").
+//! SPFW v1 encoder (docs/ARCHITECTURE.md, SPFW v1).
 
 use alloy_primitives::Bytes;
 use alloy_sol_types::SolValue as _;

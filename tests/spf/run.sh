@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPF fixture runner (docs/spf/DESIGN.md, Fixtures and tests).
+# SPF fixture runner (docs/ARCHITECTURE.md, Output and fixtures).
 #   tests/spf/run.sh [NAME_GLOB]      default: every fixture (tests/spf/fixtures/ or fixtures.tar.xz)
 # Builds the core with stage0 (src-tl/spf/build.d/*.list + drivers/spf_main.tl), runs
 # tests/spf/purity.sh, then runs every fixture through the binary and compares its stdout
