@@ -1,0 +1,13 @@
+[package]
+name = "zpcgen"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+k256 = { version = "=0.13.4", default-features = false, features = ["arithmetic", "ecdh", "std"] }
+aes-gcm = { version = "=0.10.3", default-features = false, features = ["aes", "alloc"] }
+sha2 = { version = "=0.10.9" }
+sha3 = { version = "=0.10.9" }
+
+# standalone: not part of the tempolang workspace
+[workspace]

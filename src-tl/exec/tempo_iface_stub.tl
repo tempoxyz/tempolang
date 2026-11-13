@@ -33,6 +33,22 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
     return IF_OK;
 }
 
+// Build seams with their exec-build answers (the zone EVM's zevm_iface.tl
+// replaces this file): tp_is_precompile asks tempo_precompile_set first
+// (2 = use the L1 list), ev_blockhash asks tempo_blockhash (0 = the state
+// tests' keccak stand-in), ev_create asks tempo_create_allowed (1 = yes).
+fn tempo_precompile_set(addr_w: u64) -> u64 {
+    return 2;
+}
+
+fn tempo_blockhash(d: u64, n: u64) -> u64 {
+    return 0;
+}
+
+fn tempo_create_allowed(self_i: u64) -> u64 {
+    return 1;
+}
+
 // 0xef configurable-account shim (TIP-1114) on account20 with the frame's
 // input: same if_pc_* answers.
 fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {

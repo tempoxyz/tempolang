@@ -82,7 +82,7 @@ fn ev_init() -> u64 {
         return 0;
     }
     ev_inited = 1;
-    ev_fh = mmap(EV_FH);
+    ev_fh = rt_mmap(EV_FH);
     ev_ftop = 0;
     ev_vals = arena_alloc(32 * (EV_MAXDEPTH + 2));
     ev_t = arena_alloc(32 * 16);
@@ -162,7 +162,7 @@ fn ev_tw(k: u64) -> u64 {
 fn ev_alloc_nz(n: u64) -> u64 {
     let m = (n + 7) / 8 * 8;
     if ev_ftop + m > EV_FH {
-        exit(93);
+        rt_fatal(93);
     }
     let a = ev_fh + ev_ftop;
     ev_ftop = ev_ftop + m;
@@ -342,6 +342,38 @@ fn ev_addr_arg(k: u64) -> u64 {
     store64(t + 16, load64(t + 16) & 0xffffffff);
     store64(t + 24, 0);
     return sx_slot(t);
+}
+
+// revm reads a cold account / slot only when the gas left after pre can pay
+// the cold surcharge; otherwise the op fails out of gas without the read
+// (load_account / sload / sstore skip_cold_load). Lazy-witness builds
+// (tempo.tl tp_miss) depend on it; elsewhere the op fails either way.
+fn ev_cold_acct_skip(k: u64, pre: u64) -> u64 {
+    if cf_gas < pre {
+        return 1;
+    }
+    let t = ev_tw(12);
+    w_copy(t, ev_a(k));
+    store64(t + 16, load64(t + 16) & 0xffffffff);
+    store64(t + 24, 0);
+    let f = sx_lookup(t);
+    if f != 0 && sx_warm[f - 1] == 1 {
+        return 0;
+    }
+    return cf_gas - pre < gp(GP_COLD_ACCOUNT) - gp(GP_WARM);
+}
+
+fn ev_cold_slot_skip(key: u64, cold: u64) -> u64 {
+    if cf_gas < gp(GP_WARM) {
+        return 1;
+    }
+    tp_warming = 1;
+    let e = sx_sfind(0, cf_self, key, 0);
+    tp_warming = 0;
+    if e != 0 && load64(sx_ent(e - 1) + 104) == 1 {
+        return 0;
+    }
+    return cf_gas - gp(GP_WARM) < cold;
 }
 
 // Warm/cold account access cost (EIP-2929), marking it warm.
@@ -1054,6 +1086,9 @@ fn ev_copy_cost(dst_w: u64, size_w: u64) -> u64 {
 
 // keccak256 of the decimal digits of n (state tests' BLOCKHASH).
 fn ev_blockhash(d: u64, n: u64) -> u64 {
+    if tempo_blockhash(d, n) == 1 {
+        return 0;                    // seam: the build's block hash source (zone EVM: EIP-2935 / State)
+    }
     let k = 0;
     let v = n;
     while 1 fuel 32 {
@@ -1091,7 +1126,13 @@ fn ev_env_op(op: u64) -> u64 {
         return ev_pushw(acct_addr(cf_self)) + EV_CONT;
     }
     if op == 0x31 || op == 0x3b || op == 0x3f {
+        if ev_cold_acct_skip(0, gp(GP_WARM)) {
+            return EV_ERR;
+        }
         let i = ev_addr_arg(0);
+        if op == 0x3b {
+            tp_code_load(i);         // tempo.tl: code missing from a lazy witness
+        }
         if ev_use(ev_access(i)) == 0 {
             return EV_ERR;
         }
@@ -1103,7 +1144,7 @@ fn ev_env_op(op: u64) -> u64 {
         } else {
             if sx_live[i] == 0 || sx_empty(i) {
                 w_zero(d);
-            } else {
+            } else if tp_code_hash(i, d) == 0 {
                 w_keccak(d, sx_code[i], 0, sx_clen[i]);
             }
         }
@@ -1146,11 +1187,15 @@ fn ev_env_op(op: u64) -> u64 {
         return ev_pushw(ev_price) + EV_CONT;
     }
     if op == 0x3c {
-        let i = ev_addr_arg(0);
-        if ev_use(ev_access(i)) == 0 {
+        if ev_copy_cost(ev_a(1), ev_a(3)) == 0 {
             return EV_ERR;
         }
-        if ev_copy_cost(ev_a(1), ev_a(3)) == 0 {
+        if ev_cold_acct_skip(0, gp(GP_WARM)) {
+            return EV_ERR;
+        }
+        let i = ev_addr_arg(0);
+        tp_code_load(i);
+        if ev_use(ev_access(i)) == 0 {
             return EV_ERR;
         }
         let n = ev_size(ev_a(3));
@@ -1304,6 +1349,9 @@ fn ev_flow(op: u64) -> u64 {
         return EV_CONT;
     }
     if op == 0x54 {
+        if ev_cold_slot_skip(ev_a(0), gp(GP_COLD_SLOAD) - gp(GP_WARM)) {
+            return EV_ERR;
+        }
         let e = sx_sfind(0, cf_self, ev_a(0), 1) - 1;
         let g = gp(GP_WARM);
         if sx_warm_slot(e) {
@@ -1380,6 +1428,9 @@ fn ev_sstore() -> u64 {
         return EV_ERR;
     }
     if cf_gas <= gp(GP_SSTORE_STIPEND) {
+        return EV_ERR;
+    }
+    if ev_cold_slot_skip(ev_a(0), gp(GP_COLD_SLOAD)) {
         return EV_ERR;
     }
     let key = ev_a(0);
@@ -1495,7 +1546,15 @@ fn ev_call(op: u64) -> u64 {
     }
     let ooff = ev_moff;
     let osz = ev_size(ev_a(k + 3));
+    let pre = gp(GP_WARM);
+    if nz {
+        pre = pre + gp(GP_CALL_VALUE);
+    }
+    if ev_cold_acct_skip(1, pre) {
+        return EV_ERR;
+    }
     let target = ev_addr_arg(1);
+    tp_code_load(target);
     let cost = ev_access(target);
     if nz {
         cost = cost + gp(GP_CALL_VALUE);
@@ -1507,6 +1566,7 @@ fn ev_call(op: u64) -> u64 {
     let dl = ev_delegate(target);
     if dl != 0 {
         codei = dl - 1;
+        tp_code_load(codei);
         cost = cost + ev_access(codei);
     }
     if ev_use(cost) == 0 {
@@ -1707,6 +1767,9 @@ fn ev_create(op: u64) -> u64 {
     if cf_static {
         return EV_ERR;
     }
+    if tempo_create_allowed(cf_self) == 0 {
+        return EV_ERR;               // seam: zone CONTRACT_DEPLOYER_ALLOWLIST (halt NotActivated)
+    }
     if ev_mem(ev_a(1), ev_a(2)) == 0 {
         return EV_ERR;
     }
@@ -1769,6 +1832,9 @@ fn ev_create(op: u64) -> u64 {
 // EIP-6780 SELFDESTRUCT.
 fn ev_selfdestruct() -> u64 {
     if cf_static {
+        return EV_ERR;
+    }
+    if ev_cold_acct_skip(0, gp(GP_WARM)) {
         return EV_ERR;
     }
     let b = ev_addr_arg(0);

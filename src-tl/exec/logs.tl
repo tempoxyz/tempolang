@@ -44,9 +44,9 @@ var lg_out: u64;    // RLP output buffer (mmap'd)
 
 fn lg_init() -> u64 {
     if lg_ready == 0 {
-        lg_tab = mmap(8 * (LG_MAX + 1));
-        lg_heap = mmap(LG_HEAP);
-        lg_out = mmap(LG_HEAP);
+        lg_tab = rt_mmap(8 * (LG_MAX + 1));
+        lg_heap = rt_mmap(LG_HEAP);
+        lg_out = rt_mmap(LG_HEAP);
         lg_ready = 1;
     }
     return 0;
@@ -83,7 +83,7 @@ fn lg_sync() -> u64 {
 fn lg_put(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64, keep: u64) -> u64 {
     lg_sync();
     if ntop > 4 || lg_n == LG_MAX || lg_hp + 24 + 20 + 32 * ntop + n + 8 > LG_HEAP {
-        exit(93);
+        rt_fatal(93);
     }
     let jpos = LG_KEEP;
     if keep == 0 {

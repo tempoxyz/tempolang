@@ -1,0 +1,32 @@
+# Crypto the core needs (src-tl/crypto, reused as is), each file once:
+# keccak (everyone), exec's precompile crypto (src-tl/exec/build.d/20-crypto.list order, without
+# x86_jit.tl: no generated code in the core),
+# hmac / AES / AES-GCM (privacy lane), sha512 / ed25519 (header.tl's proposer key check).
+src-tl/crypto/keccak.tl
+src-tl/crypto/keccak_f.tl
+src-tl/crypto/secp256k1.tl
+src-tl/crypto/ecrecover.tl
+src-tl/crypto/bn254.tl
+src-tl/crypto/bn254_precompile.tl
+src-tl/crypto/sha256.tl
+src-tl/crypto/ripemd160.tl
+src-tl/crypto/blake2f.tl
+src-tl/crypto/bls12381_consts.tl
+src-tl/crypto/bls12381_h2c_consts.tl
+src-tl/crypto/bls12381_fp.tl
+src-tl/crypto/bls12381_fpmul.tl
+src-tl/crypto/bls12381_tower.tl
+src-tl/crypto/bls12381_curve.tl
+src-tl/crypto/bls12381_codec.tl
+src-tl/crypto/bls12381_pairing.tl
+src-tl/crypto/bls12381_h2c.tl
+src-tl/crypto/bls12381_fr.tl
+src-tl/crypto/bls12381_h2c_g2_consts.tl
+src-tl/crypto/bls12381_h2c_g2.tl
+src-tl/crypto/bls12381_eip2537.tl
+src-tl/crypto/p256.tl
+src-tl/crypto/hmac_sha256.tl
+src-tl/crypto/aes.tl
+src-tl/crypto/aes_gcm.tl
+src-tl/crypto/sha512.tl
+src-tl/crypto/ed25519.tl
