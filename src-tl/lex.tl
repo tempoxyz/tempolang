@@ -30,6 +30,8 @@ const T_GT = 21;
 const T_ANDAND = 22;
 const T_BANG = 23;
 const T_EOF = 24;
+const T_STAR = 25;
+const T_SLASH = 26;
 
 var tk_tag: [u64; MAX_TOKS];
 var tk_s: [u64; MAX_TOKS];
@@ -37,6 +39,8 @@ var tk_e: [u64; MAX_TOKS];
 var tk_line: [u64; MAX_TOKS];
 var n_tok: u64;
 var lex_line: u64;
+// The byte offset of that byte.
+var lex_pos: u64;
 
 fn is_alpha(c: u64) -> u64 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -83,6 +87,8 @@ fn single(c: u64) -> u64 {
     if c == '<' { return T_LT; }
     if c == '>' { return T_GT; }
     if c == '!' { return T_BANG; }
+    if c == '*' { return T_STAR; }
+    if c == '/' { return T_SLASH; }
     return 99;
 }
 
@@ -139,6 +145,7 @@ fn lex() -> u64 {
                 tag = single(c);
                 if tag == 99 {
                     lex_line = line;
+                    lex_pos = start;
                     return 1;
                 }
                 i = i + 1;

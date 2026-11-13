@@ -1,0 +1,1 @@
+# fe64_mul (4 x 64-bit limbs, mulhi/adc) against ct_fe_mul and timings: heavy only.

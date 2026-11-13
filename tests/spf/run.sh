@@ -6,7 +6,7 @@
 # with <name>.expected byte for byte. Prints each mismatch (name, expected, actual) and
 # 'spf: N/M fixtures pass'; exits 1 on any mismatch or build / purity failure.
 # Environment:
-#   TLC=path        stage0 compiler (default target/release/tlc, built with cargo -j2 if missing)
+#   TLC=path        compiler front taking "build0 files -o out" (default tests/spf/tlc.sh, the seed)
 #   JOBS=2          fixtures in parallel     TIMEOUT=120   seconds per fixture
 #   OUT=dir         keep the binary and per-fixture outputs (default a fresh mktemp dir)
 #   PREBUILT=path   use this spf binary instead of building one
@@ -20,8 +20,7 @@ TIMEOUT=${TIMEOUT:-120}
 OUT=${OUT:-$(mktemp -d /tmp/spf-run.XXXXXX)}
 mkdir -p "$OUT/res"
 if [ -z "${TLC:-}" ]; then
-    TLC=$root/target/release/tlc
-    [ -x "$TLC" ] || cargo build --release --bin tlc -j2 >&2 || { echo "spf: cannot build tlc" >&2; exit 1; }
+    TLC=$root/tests/spf/tlc.sh
 fi
 BIN=$OUT/spf
 if [ -n "${PREBUILT:-}" ]; then

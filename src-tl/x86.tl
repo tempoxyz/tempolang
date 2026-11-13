@@ -40,6 +40,7 @@ const ALU_SUB = 0x29;
 const ALU_SBB = 0x19;
 const ALU_XOR = 0x31;
 const ALU_OR = 0x09;
+const ALU_MOV = 0x89;
 
 const ASM_CAP = 4194304;
 const ASM_MAX_LABELS = 262144;

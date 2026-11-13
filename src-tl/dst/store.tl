@@ -7,14 +7,22 @@
 // Needs rt.tl, u256.tl and parse.tl's tables.
 
 // The key pool of tests/dst.rs: DST_ADDRS addresses (the first DST_U64S
-// double as u64 policy ids), then the role ids.
-const DST_POOL = 12;
+// double as u64 policy ids), then the role ids, then (run_seed_with) the
+// program's address, bytes32 and u64-sized numeric constants not already
+// in it: dst_pool entries, at most DST_POOL (the capacity: array sizes and
+// fuel). dst_u64x[0..dst_n_u64x] are the numeric constants' pool indices
+// (u64_extra).
+const DST_POOL = 32;
+const DST_POOL_BASE = 12;
+var dst_pool: u64;
+var dst_u64x: [u64; MAX_CONSTS];
+var dst_n_u64x: u64;
 const DST_ADDRS = 6;
 const DST_U64S = 4;
 // Limb slots past parse.tl's expression literals (0..65535), interp.tl's
-// (65536..65565), modes.tl's (65591..65596), num.tl's 65599 and parse.tl's
-// constants (65600..65615).
-const SL_POOL = 65616;
+// (65536..65565, 65582..65589), modes.tl's (65591..65596), num.tl's 65599 and parse.tl's
+// constants (65600..65615); the pool at 65664..65695 (u256.tl's U_POOL).
+const SL_POOL = 65664;
 const SL_VAL = 65628;
 const SL_EXIST = 65629;
 const SL_PRE = 65630;
@@ -45,13 +53,47 @@ fn pool_init() -> u64 {
     u_set(SL_POOL + 9, 0xdc98b1cd18c41cae, 0xacd4303574993f8c, 0x349eab611f5d1168, 0x7408fdc0d31c7bcb);
     u_set(SL_POOL + 10, 0x2bfdad7b1df90a27, 0xf1f3d6a61e4777cf, 0xeab1056c2dcc3068, 0x39f6ee57cf2acaf8);
     u_set(SL_POOL + 11, U64_MAX, U64_MAX, U64_MAX, U64_MAX);
-    dst_cells = arena_alloc(n_states * DST_POOL * DST_POOL * 32);
+    dst_pool = DST_POOL_BASE;
+    dst_n_u64x = 0;
+    let c = 0;
+    while c < n_consts fuel MAX_CONSTS {
+        let t = cn_ty[c];
+        let numeric = (t == 1 || t == 2) && limb[(CN_SLOT + c) * 4 + 1] == 0 && limb[(CN_SLOT + c) * 4 + 2] == 0 && limb[(CN_SLOT + c) * 4 + 3] == 0;
+        if t == 0 || t == 3 || numeric {
+            let at = pool_find(CN_SLOT + c);
+            if at == dst_pool {
+                if dst_pool == DST_POOL {
+                    exit(78);
+                }
+                u_copy(SL_POOL + dst_pool, CN_SLOT + c);
+                dst_pool = dst_pool + 1;
+            }
+            if numeric {
+                dst_u64x[dst_n_u64x] = at;
+                dst_n_u64x = dst_n_u64x + 1;
+            }
+        }
+        c = c + 1;
+    }
+    dst_cells = arena_alloc(n_states * dst_pool * dst_pool * 32);
     return 0;
+}
+
+// The first pool index holding limb slot u's value, else dst_pool.
+fn pool_find(u: u64) -> u64 {
+    let i = 0;
+    while i < dst_pool fuel DST_POOL {
+        if u_cmp(u, SL_POOL + i) == 1 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return dst_pool;
 }
 
 fn store_clear() -> u64 {
     let i = 0;
-    while i < n_states * DST_POOL * DST_POOL * 4 fuel 18432 {
+    while i < n_states * dst_pool * dst_pool * 4 fuel 131072 {
         store64(dst_cells + i * 8, 0);
         i = i + 1;
     }
@@ -59,7 +101,7 @@ fn store_clear() -> u64 {
 }
 
 fn cell_addr(v: u64, a: u64, b: u64) -> u64 {
-    return dst_cells + ((v * DST_POOL + a) * DST_POOL + b) * 32;
+    return dst_cells + ((v * dst_pool + a) * dst_pool + b) * 32;
 }
 
 // Limb slot d = cell (v, a, b).
@@ -167,13 +209,141 @@ fn w_cmp(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-// Wide slot w = invariant expression e (Lit, Scalar, Add, Sub).
+// The bound variable of the keyed invariant being checked, a pool index.
+var ds_bound: u64;
+
+// The pool index of an invariant key: KEY_BOUND's ds_bound, a constant's
+// value's (0 when outside the pool: no cell is keyed by it), NO_KEY's 0.
+fn ds_inv_key(k: u64) -> u64 {
+    if k == KEY_BOUND {
+        return ds_bound;
+    }
+    if k >= KEY_CONST && k < KEY_CELL {
+        let i = 0;
+        while i < dst_pool fuel 64 {
+            if u_cmp(CN_SLOT + k - KEY_CONST, SL_POOL + i) == 1 {
+                return i;
+            }
+            i = i + 1;
+        }
+        exit(72);
+    }
+    return 0;
+}
+
+// w = w * c mod 2^384 (c < 2^64; exact for the sums of u256 cells here).
+fn w_mul64(w: u64, c: u64) -> u64 {
+    let carry = 0;
+    let i = 0;
+    while i < DW_LIMBS fuel DW_LIMBS {
+        let lo = mul64(dst_wide[w * DW_LIMBS + i], c);
+        let hi = m_hi;
+        dst_wide[w * DW_LIMBS + i] = add64(lo, carry, 0);
+        carry = hi + u_carry;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// w = -w mod 2^384.
+fn w_neg(w: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < DW_LIMBS fuel DW_LIMBS {
+        dst_wide[w * DW_LIMBS + i] = sub64(0, dst_wide[w * DW_LIMBS + i], c);
+        c = u_carry;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// w = floor(w / d) for 0 < d < 2^64, w signed.
+fn w_div_floor(w: u64, d: u64) -> u64 {
+    let neg = dst_wide[w * DW_LIMBS + DW_LIMBS - 1] >> 63;
+    if neg {
+        w_neg(w);
+    }
+    let rem = 0;
+    let i = DW_LIMBS;
+    while i > 0 fuel DW_LIMBS {
+        i = i - 1;
+        let x = dst_wide[w * DW_LIMBS + i];
+        let qv = 0;
+        let b = 64;
+        while b > 0 fuel 64 {
+            b = b - 1;
+            let top = rem >> 63;
+            rem = (rem << 1) | ((x >> b) & 1);
+            qv = qv << 1;
+            if top == 1 {
+                rem = (U64_MAX - d) + rem + 1;
+                qv = qv | 1;
+            } else if rem >= d {
+                rem = rem - d;
+                qv = qv | 1;
+            }
+        }
+        dst_wide[w * DW_LIMBS + i] = qv;
+    }
+    if neg {
+        if rem != 0 {
+            let c = 1;
+            let j = 0;
+            while j < DW_LIMBS fuel DW_LIMBS {
+                dst_wide[w * DW_LIMBS + j] = add64(dst_wide[w * DW_LIMBS + j], 0, c);
+                c = u_carry;
+                j = j + 1;
+            }
+        }
+        w_neg(w);
+    }
+    return 0;
+}
+
+// Wide slot w = invariant expression e (Lit, Scalar, Map, Add, Sub, KSum,
+// Mul, Div).
 fn w_eval(e: u64, w: u64) -> u64 {
     let k = ek[e];
     if k == 0 {
         w_set_slot(w, e);
     } else if k == 3 {
         w_set_mem(w, cell_addr(e_a[e], 0, 0));
+    } else if k == 4 {
+        w_set_mem(w, cell_addr(e_a[e], ds_inv_key(e_b[e]), ds_inv_key(e_c[e])));
+    } else if k == 7 {
+        // sum(m): every cell of m.
+        let x = w_new();
+        u_zero(SL_VAL);
+        w_set_slot(w, SL_VAL);
+        let a = 0;
+        while a < dst_pool fuel DST_POOL {
+            let b = 0;
+            while b < dst_pool fuel DST_POOL {
+                w_set_mem(x, cell_addr(e_a[e], a, b));
+                w_addsub(w, w, x, 0);
+                b = b + 1;
+            }
+            a = a + 1;
+        }
+        dst_wsp = dst_wsp - 1;
+    } else if k == 8 {
+        let x = w_new();
+        u_zero(SL_VAL);
+        w_set_slot(w, SL_VAL);
+        let a = ds_inv_key(e_b[e]);
+        let b = 0;
+        while b < dst_pool fuel DST_POOL {
+            w_set_mem(x, cell_addr(e_a[e], a, b));
+            w_addsub(w, w, x, 0);
+            b = b + 1;
+        }
+        dst_wsp = dst_wsp - 1;
+    } else if k == 9 {
+        w_eval(e_a[e], w);
+        w_mul64(w, limb[e_b[e] * 4]);
+    } else if k == 10 {
+        w_eval(e_a[e], w);
+        w_div_floor(w, limb[e_b[e] * 4]);
     } else if k == 5 || k == 6 {
         let l = w_new();
         let r = w_new();
@@ -206,6 +376,24 @@ fn ds_cmp_holds(op: u64, c: u64) -> u64 {
     return c != 1;
 }
 
+// Whether invariant i's atoms hold on the native store.
+fn ds_atoms_hold(i: u64) -> u64 {
+    let holds = 1;
+    let k = inv_a[i];
+    while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+        let l = w_new();
+        let r = w_new();
+        w_eval(a_y[k], l);
+        w_eval(a_z[k], r);
+        if !ds_cmp_holds(a_x[k], w_cmp(l, r)) {
+            holds = 0;
+        }
+        dst_wsp = 0;
+        k = k + 1;
+    }
+    return holds;
+}
+
 // The first invariant that fails on the native store, or NIL when all hold.
 fn store_invariants() -> u64 {
     dst_wsp = 0;
@@ -219,9 +407,9 @@ fn store_invariants() -> u64 {
             u_zero(SL_VAL);
             w_set_slot(s, SL_VAL);
             let a = 0;
-            while a < DST_POOL fuel DST_POOL {
+            while a < dst_pool fuel DST_POOL {
                 let b = 0;
-                while b < DST_POOL fuel DST_POOL {
+                while b < dst_pool fuel DST_POOL {
                     w_set_mem(x, cell_addr(inv_a[i], a, b));
                     w_addsub(s, s, x, 0);
                     b = b + 1;
@@ -231,19 +419,19 @@ fn store_invariants() -> u64 {
             w_set_mem(t, cell_addr(inv_b[i], 0, 0));
             holds = w_cmp(s, t) == 1;
             dst_wsp = 0;
-        } else {
-            let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
-                let l = w_new();
-                let r = w_new();
-                w_eval(a_y[k], l);
-                w_eval(a_z[k], r);
-                if !ds_cmp_holds(a_x[k], w_cmp(l, r)) {
+        } else if inv_kind[i] == 2 {
+            // A keyed invariant at every pool value of its variable (index
+            // 0 is the zero default; a value no cell is keyed by reads as
+            // the zero instance).
+            ds_bound = 0;
+            while ds_bound < dst_pool fuel DST_POOL {
+                if !ds_atoms_hold(i) {
                     holds = 0;
                 }
-                dst_wsp = 0;
-                k = k + 1;
+                ds_bound = ds_bound + 1;
             }
+        } else {
+            holds = ds_atoms_hold(i);
         }
         if !holds {
             return i;

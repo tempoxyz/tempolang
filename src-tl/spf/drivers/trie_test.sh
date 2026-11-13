@@ -10,8 +10,7 @@
 # 2. trie_input: every tests/spf/fixtures/*.spfw except malformed_* parses, its parent header
 #    re-encodes to its bytes, every strict prefix and the file plus one byte are MalformedInput.
 set -uo pipefail
-if [ -z "${TLC:-}" ]; then TLC=target/release/tlc; fi
-[ -x "$TLC" ] || cargo build --release --bin tlc -j2 >&2
+if [ -z "${TLC:-}" ]; then TLC=tests/spf/tlc.sh; fi
 T=$(mktemp -d /tmp/trie-test.XXXXXX)
 S=src-tl
 common="$S/rt.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha512.tl $S/crypto/ed25519.tl $S/rlp.tl $S/spf/rlp.tl $S/spf/header.tl $S/spf/input.tl"

@@ -1,0 +1,13 @@
+# tests/dst.rs, frozen. 8 seeds x 20000 ops on tip20_core.tl and on the full tip20.tl (roles, policies, pause, externs, bytes32/u64 keys): each 'seed .. ops .. ok .. reverts .. trace ..' line equals the Rust DST's run_seed (tl0_dst_matches_the_rust_dst).
+0x5eed0001 8 20000 < examples/tip20_core.tl => sha256 050a7492c418d041b93adb83b0e375f5803159bb21d282b42fd5e8d0e2072197
+0x5eed0001 8 20000 < examples/tip20.tl => sha256 7adefe26b2227fa8e5fac139fb0bed72a438ff142e32c1b13300eab71563cf80
+# A seed replays exactly (dst_a_seed_replays_exactly).
+0xdecaf 1 5000 < examples/tip20.tl => sha256 01aace3a22692c7d6f69d7a51989b0351c93f79b4b0c2d0b764ad6bea2eaae70
+# native_cover (mode 4) on tests/cover.tl: 'mode 4 distinct reverts 13 never ok 0'.
+0 2 40000 4 < tests/cover.tl => sha256 7eddee0a4ecf9e8849aa785dcfcc6e99dabee9492d902f661b89990cf3ae3762
+# Generator modes 1 to 3 (one each by default, all in the .heavy list).
+0x5eed0001 4 20000 1 < tests/cover.tl
+0x5eed0001 4 20000 2 < examples/tip20_core.tl
+0x5eed0001 4 20000 3 < tests/cover.tl
+# A let in a skipped branch reads 0 (tempolang#1), in native code as in the interpreter.
+1 4 5000 < tests/dst/stale.tl

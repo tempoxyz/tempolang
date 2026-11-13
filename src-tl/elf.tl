@@ -20,8 +20,8 @@ const ELF_HDR = 176;
 const ELF_TEXT_BASE = 0x400000;
 const ELF_DATA_BASE = 0x10000000;
 const ELF_PAGE = 4096;
-const ELF_CODE_CAP = 1048576;
-const ELF_DATA_CAP = 1048576;
+const ELF_CODE_CAP = 4194304;
+const ELF_DATA_CAP = 4194304;
 
 var elf_code: [u8; ELF_CODE_CAP];
 var elf_code_len: u64;

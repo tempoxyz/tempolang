@@ -22,6 +22,11 @@ const IS_K1 = 65562;
 const IS_CUR = 65563;
 const IS_V = 65564;
 const IS_ZERO = 65565;
+// The bound variable of a keyed invariant (KEY_BOUND's value).
+const IS_BOUND = 65566;
+const IS_MT = 65567;
+// Node keys' (KEY_NODE) key values, two slots per nesting level.
+const IS_KN = 65581;
 const N_LOCALS = 16;
 // A bound on the table size, for loop fuel: 2^26 entries is 7 GiB, past the
 // arena.
@@ -38,6 +43,8 @@ const STOP_NONE = 0;
 const STOP_REVERT = 1;
 const STOP_OVERFLOW = 2;
 const STOP_UNDERFLOW = 3;
+// lang3: a DivV by zero (a checked program never divides by zero).
+const STOP_DIVZERO = 4;
 
 var tab: u64;
 var tab_cap: u64;
@@ -207,19 +214,172 @@ fn st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 }
 
 // Limb slot d = the value of KeyRef k (parse.tl's codes): a parameter's
-// argument, NO_KEY's 0, a constant's value, or a cell key's current value
-// (state s at key (argument k, 0)), which is its pre-state value in an
-// accepted program.
+// argument, NO_KEY's 0, a constant's value, a cell key's current value
+// (state s at key (argument k, 0)), a scalar key's (KEY_SCALAR) or a node
+// key's (KEY_NODE, its own keys resolved first, at nesting level lv), and
+// KEY_BOUND's IS_BOUND. Keys read cells no earlier statement on the path
+// writes, so in an accepted program each is its pre-state value.
 fn key_val(d: u64, k: u64) -> u64 {
+    return key_val_at(d, k, 0);
+}
+
+fn key_val_at(d: u64, k: u64, lv: u64) -> u64 {
     if k == NO_KEY {
         u_zero(d);
+    } else if k == KEY_BOUND {
+        u_copy(d, IS_BOUND);
     } else if k < KEY_CONST {
         u_copy(d, IS_ARG + k);
     } else if k < KEY_CELL {
         u_copy(d, CN_SLOT + k - KEY_CONST);
-    } else {
+    } else if k < KEY_SCALAR {
         let c = k - KEY_CELL;
         st_get(d, c >> 3, IS_ARG + (c & 7), IS_ZERO);
+    } else if k < KEY_NODE {
+        st_get(d, k - KEY_SCALAR, IS_ZERO, IS_ZERO);
+    } else {
+        let n = k - KEY_NODE;
+        if lv >= 3 {
+            exit(77);
+        }
+        key_val_at(IS_KN + lv * 2, kn_k0[n], lv + 1);
+        key_val_at(IS_KN + lv * 2 + 1, kn_k1[n], lv + 1);
+        st_get(d, kn_st[n], IS_KN + lv * 2, IS_KN + lv * 2 + 1);
+    }
+    return 0;
+}
+
+// d = a * c for c < 2^64; 1 on overflow past 2^256 (Mul's checked_mul).
+fn u_mul64(d: u64, a: u64, c: u64) -> u64 {
+    let carry = 0;
+    let i = 0;
+    while i < 4 fuel 4 {
+        let lo = mul64(limb[a * 4 + i], c);
+        let hi = m_hi;
+        let s = add64(lo, carry, 0);
+        limb[d * 4 + i] = s;
+        carry = hi + u_carry;
+        i = i + 1;
+    }
+    return carry != 0;
+}
+
+// lang3 (MulV): d = a * b; 1 on overflow past 2^256.
+var it_m8: [u64; 8];
+fn u_mul256(d: u64, a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        it_m8[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        let carry = 0;
+        let j = 0;
+        while j < 4 fuel 4 {
+            let lo = mul64(limb[a * 4 + i], limb[b * 4 + j]);
+            let hi = m_hi;
+            let s1 = add64(it_m8[i + j], lo, 0);
+            let c1 = u_carry;
+            it_m8[i + j] = add64(s1, carry, 0);
+            carry = hi + c1 + u_carry;
+            j = j + 1;
+        }
+        it_m8[i + 4] = carry;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        limb[d * 4 + i] = it_m8[i];
+        i = i + 1;
+    }
+    return (it_m8[4] | it_m8[5] | it_m8[6] | it_m8[7]) != 0;
+}
+
+// lang3 (DivV): d = floor(a / b) for b != 0, shift and subtract (d may be
+// a or b).
+var it_q: [u64; 4];
+var it_r: [u64; 5];
+fn u_div256(d: u64, a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        it_q[i] = 0;
+        it_r[i] = 0;
+        i = i + 1;
+    }
+    it_r[4] = 0;
+    let bit = 256;
+    while bit > 0 fuel 256 {
+        bit = bit - 1;
+        let c = (limb[a * 4 + (bit >> 6)] >> (bit & 63)) & 1;
+        let k = 0;
+        while k < 5 fuel 5 {
+            let x = it_r[k];
+            it_r[k] = ((x << 1) & U64_MAX) | c;
+            c = x >> 63;
+            k = k + 1;
+        }
+        // r >= b: r has a fifth limb, else compare from the top.
+        let ge = it_r[4] != 0;
+        if !ge {
+            ge = 1;
+            k = 4;
+            let done = 0;
+            while k > 0 && !done fuel 4 {
+                k = k - 1;
+                if it_r[k] != limb[b * 4 + k] {
+                    ge = it_r[k] > limb[b * 4 + k];
+                    done = 1;
+                }
+            }
+        }
+        if ge {
+            let bw = 0;
+            k = 0;
+            while k < 4 fuel 4 {
+                it_r[k] = sub64(it_r[k], limb[b * 4 + k], bw);
+                bw = u_carry;
+                k = k + 1;
+            }
+            it_r[4] = it_r[4] - bw;
+            it_q[bit >> 6] = it_q[bit >> 6] | (1 << (bit & 63));
+        }
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        limb[d * 4 + i] = it_q[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// d = floor(a / k) for 0 < k < 2^64 (Div).
+fn u_div64(d: u64, a: u64, k: u64) -> u64 {
+    if k <= M32 {
+        u_divmod32(d, a, k);
+        return 0;
+    }
+    let rem = 0;
+    let i = 4;
+    while i > 0 fuel 4 {
+        i = i - 1;
+        let x = limb[a * 4 + i];
+        let qv = 0;
+        let b = 64;
+        while b > 0 fuel 64 {
+            b = b - 1;
+            let top = rem >> 63;
+            rem = (rem << 1) | ((x >> b) & 1);
+            qv = qv << 1;
+            if top == 1 {
+                rem = (U64_MAX - k) + rem + 1;
+                qv = qv | 1;
+            } else if rem >= k {
+                rem = rem - k;
+                qv = qv | 1;
+            }
+        }
+        limb[d * 4 + i] = qv;
     }
     return 0;
 }
@@ -283,6 +443,23 @@ fn it_eval(id: u64) -> u64 {
         st_get(IS_V, e_a[id], IS_K0, IS_K1);
         return push(IS_V);
     }
+    if k == 9 || k == 10 {
+        it_eval(e_a[id]);
+        if stop != STOP_NONE {
+            return 0;
+        }
+        pop(IS_T0);
+        let c = limb[e_b[id] * 4];
+        if k == 9 {
+            if u_mul64(IS_T2, IS_T0, c) {
+                stop = STOP_OVERFLOW;
+                return 0;
+            }
+        } else {
+            u_div64(IS_T2, IS_T0, c);
+        }
+        return push(IS_T2);
+    }
     it_eval(e_a[id]);
     if stop != STOP_NONE {
         return 0;
@@ -293,6 +470,21 @@ fn it_eval(id: u64) -> u64 {
     }
     pop(IS_T1);
     pop(IS_T0);
+    if k == 11 {
+        if u_mul256(IS_T2, IS_T0, IS_T1) {
+            stop = STOP_OVERFLOW;
+            return 0;
+        }
+        return push(IS_T2);
+    }
+    if k == 12 {
+        if u_is_zero(IS_T1) {
+            stop = STOP_DIVZERO;
+            return 0;
+        }
+        u_div256(IS_T2, IS_T0, IS_T1);
+        return push(IS_T2);
+    }
     if k == 5 {
         if u_add(IS_T2, IS_T0, IS_T1) {
             stop = STOP_OVERFLOW;
@@ -428,6 +620,11 @@ fn exec_block(s: u64) -> u64 {
                 stop = STOP_UNDERFLOW;
                 return 0;
             }
+            // A u128 cell holds at most 2^128 - 1: a write past it faults.
+            if st_u128[s_b[s]] && (limb[IS_V * 4 + 2] | limb[IS_V * 4 + 3]) != 0 {
+                stop = STOP_OVERFLOW;
+                return 0;
+            }
             journal(s_b[s]);
             st_put(s_b[s], IS_K0, IS_K1, IS_V);
         } else {
@@ -482,6 +679,9 @@ fn it_args_ok(op: u64) -> u64 {
         if t == 2 && (limb[a + 3] | limb[a + 2] | limb[a + 1]) != 0 {
             return 0;
         }
+        if t == 4 && (limb[a + 3] | limb[a + 2]) != 0 {
+            return 0;
+        }
         p = p + 1;
     }
     return 1;
@@ -505,6 +705,26 @@ fn eval_inv(id: u64, d: u64) -> u64 {
     if k == 7 {
         // sum(m): every entry of m added up (map_sum uses slot d + 1 too).
         return map_sum(d, e_a[id]);
+    }
+    if k == 4 {
+        map_key(e_b[id], e_c[id]);
+        st_get(IS_V, e_a[id], IS_K0, IS_K1);
+        i_from_u256(d, IS_V);
+        return 0;
+    }
+    if k == 8 {
+        key_val(IS_K0, e_b[id]);
+        return ksum(d, e_a[id], IS_K0);
+    }
+    if k == 9 || k == 10 {
+        if eval_inv(e_a[id], d) {
+            return 1;
+        }
+        if k == 9 {
+            i_from_u256(d + 1, e_b[id]);
+            return i_mul(d, d, d + 1);
+        }
+        return i_div_floor(d, d, limb[e_b[id] * 4]);
     }
     if eval_inv(e_a[id], d) || eval_inv(e_b[id], d + 1) {
         return 1;
@@ -535,6 +755,102 @@ fn map_sum(d: u64, m: u64) -> u64 {
     return 0;
 }
 
+// w slot d = the sum of map2 m's present cells whose first key is limb slot
+// key (KSum).
+fn ksum(d: u64, m: u64, key: u64) -> u64 {
+    i_zero(d);
+    let i = 0;
+    while i < tab_cap fuel MAX_TAB {
+        let e = ent(i);
+        if load64(e) != 0 && load64(e + 8) == m && load64(e + 16) == limb[key * 4] && load64(e + 24) == limb[key * 4 + 1] && load64(e + 32) == limb[key * 4 + 2] && load64(e + 40) == limb[key * 4 + 3] {
+            let j = 0;
+            while j < 4 fuel 4 {
+                limb[IS_MT * 4 + j] = load64(e + 80 + j * 8);
+                j = j + 1;
+            }
+            i_from_u256(d + 1, IS_MT);
+            i_add(d, d, d + 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether invariant i's atoms hold (the bound variable, if any, in IS_BOUND).
+fn inv_atoms_hold(i: u64) -> u64 {
+    let k = inv_a[i];
+    while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+        if eval_inv(a_y[k], 0) || eval_inv(a_z[k], 1) {
+            return 0;
+        }
+        if !holds(a_x[k], i_cmp(0, 1)) {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// A keyed invariant at every value its bound variable takes as a key of a
+// present entry in expression id's maps (cells keyed by it, KSum over it):
+// 0 when an instance fails.
+fn inv_keyed_sites(i: u64, id: u64) -> u64 {
+    let k = ek[id];
+    let st = NIL;
+    let pos = 0;
+    if k == 4 && e_b[id] == KEY_BOUND {
+        st = e_a[id];
+    } else if k == 4 && e_c[id] == KEY_BOUND {
+        st = e_a[id];
+        pos = 1;
+    } else if k == 8 && e_b[id] == KEY_BOUND {
+        st = e_a[id];
+    }
+    if st != NIL {
+        let n = 0;
+        while n < tab_cap fuel MAX_TAB {
+            let e = ent(n);
+            if load64(e) != 0 && load64(e + 8) == st {
+                let j = 0;
+                while j < 4 fuel 4 {
+                    limb[IS_BOUND * 4 + j] = load64(e + 16 + pos * 32 + j * 8);
+                    j = j + 1;
+                }
+                if !inv_atoms_hold(i) {
+                    return 0;
+                }
+            }
+            n = n + 1;
+        }
+    }
+    if k >= 5 && k != 7 && k != 8 {
+        if !inv_keyed_sites(i, e_a[id]) {
+            return 0;
+        }
+        if k == 5 || k == 6 {
+            return inv_keyed_sites(i, e_b[id]);
+        }
+    }
+    return 1;
+}
+
+// A keyed invariant (inv_kind 2) holds for every value of its variable: the
+// zero default and every key of a present entry its condition reads.
+fn inv_keyed_hold(i: u64) -> u64 {
+    u_zero(IS_BOUND);
+    if !inv_atoms_hold(i) {
+        return 0;
+    }
+    let k = inv_a[i];
+    while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+        if !inv_keyed_sites(i, a_y[k]) || !inv_keyed_sites(i, a_z[k]) {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
 // The index of the first invariant that fails, or NIL (check_invariants).
 fn it_check_invariants() -> u64 {
     let i = 0;
@@ -546,19 +862,10 @@ fn it_check_invariants() -> u64 {
             st_get(IS_V, inv_b[i], IS_K0, IS_K1);
             i_from_u256(2, IS_V);
             h = i_cmp(0, 2) == 1;
+        } else if inv_kind[i] == 2 {
+            h = inv_keyed_hold(i);
         } else {
-            let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
-                if eval_inv(a_y[k], 0) || eval_inv(a_z[k], 1) {
-                    h = 0;
-                    break;
-                }
-                if !holds(a_x[k], i_cmp(0, 1)) {
-                    h = 0;
-                    break;
-                }
-                k = k + 1;
-            }
+            h = inv_atoms_hold(i);
         }
         if !h {
             return i;

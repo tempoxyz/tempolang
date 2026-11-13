@@ -45,10 +45,50 @@ parameters (`from == to`, `from != to`, ...) and every path:
 - every invariant is preserved, including conservation (`sum(balance) ==
   total_supply`);
 - no `require` follows a state write, so reverts are atomic;
-- `ensures` and `modifies` clauses hold;
+- `ensures` and `modifies` clauses hold (in the deleted Rust checker only;
+  check.tl does not have them yet);
 - every invariant holds in the all-zero genesis state.
 
 Errors name the operation, the invariant, the alias case and the path.
+What tl-ledger expresses beyond scalars, maps and linear arithmetic:
+
+- Value types: u256, u128 (bounded on every write), bool, and opaque
+  address and bytes32 values in scalars and maps (map2 values too), compared
+  only with `==`/`!=` against values of their type or 0. Externs may also
+  hold u64, and a u64 extern keys a u64 map with no fit proof.
+- Map keys: parameters, constants, scalar cells, and map cells up to three
+  levels deep (`seen[ring[ptr]]`, `slot[index_of[a]]`). A key is read at its
+  pre-state value, and a u256 cell keying a u64 map carries a proof that it
+  fits.
+- Arithmetic: `+`, `-`, and `*`/`/` by constants (floor). A quotient gets
+  floor facts, so a rounding direction can be proved.
+- Invariants: linear facts over scalars and `sum(m)`, conservation, and keyed
+  invariants `invariant N[t: address]: ...` over `m[t]` and `sum(m[t])`,
+  which state per-entry bounds and per-token conservation.
+- Guards: `guard g: cond before states;` must hold on every path that writes
+  those states, discharged by the path's facts, including `!=` on opaque
+  values. A path whose opaque facts contradict each other is dead.
+- Bounds: 32 states, 12 parameters (u256, u128, u64, address, bytes32), 16
+  key terms per operation; the prover works with up to 64 symbolic values and
+  256 facts per path.
+
+With lang3:
+
+- Checked `var * var` and `var / var`: the product must be proved not to
+  overflow and the divisor nonzero; constants past 2^64 may be Mul/Div
+  operands; a rejection prints a counterexample.
+- `cost N` on an operation bounds the storage reads and writes of its
+  worst path (`tlc cost` prints each op's count).
+- Zones: states and parameters may be labeled `secret(Z)`, and an op marked
+  `zone(Z)` or `declassifier(Z)`. `src-tl/flow.tl` checks information
+  flow over the lattice public <= secret(Z): an op reads only its own zone's
+  secrets; no secret value, map key or branch condition reaches a public
+  write; an op that can revert on a secret condition writes nothing public;
+  and only a declassifier lowers a label, with `declassify(...)`. Programs
+  without labels check as before.
+
+Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
+`tests/golden-tl/lang2/`), run by `scripts/test.sh`.
 
 The native backend emits x86-64 machine code itself, with no assembler, LLVM or
 libc: one straight-line function per operation over pointers to the cells it
@@ -64,22 +104,59 @@ to a static x86-64 ELF. What it can't prove statically it checks at run time
 and traps: arithmetic overflow, out-of-bounds indexing, exhausted loop fuel and
 recursion deeper than a fixed limit.
 
+A program is several files concatenated in order (no imports), each followed
+by the separator byte 0x1c; `priv` before an item (fn, var, const, struct)
+keeps its name private to its file. Intrinsic names (the syscalls, the arena,
+`mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, ...) are
+reserved. An argument naming a global array or struct passes its address.
+tl0c keeps each function's nine hottest locals in registers (rbx, r12-r15,
+r8-r11), weighted by loop depth, and the adc/sbb carry in r11.
+
+#### tl0 safety: past bug classes as compile errors
+
+Attributes on a function turn on checks that run after the program compiles
+(`src-tl/tl0c/safety.tl`; `tlc check0` reports costs, trap sites and
+allocation), so a program without them compiles as before:
+
+- `@run` (a run-phase entry: nothing it reaches allocates) and `@init`;
+- `@bound(N)`: worst-case steps, callees included, at most N (loops count
+  by fuel or a proven iteration bound);
+- `@total`: every trap site in it is proven unreachable and it calls only
+  `@total` functions; `@consensus` is `@run` and `@total`;
+- `@must`: its result is never dropped, overwritten unread or shadowed;
+- `@rec(N)`: recursion whose first parameter drops at every call, depth at
+  most N, with a cost bound through it;
+- `@pre(...)`: preconditions assumed in the body and proven at each call;
+  `@range(N)` on a var: every store is proven to keep it at most N;
+- `@trusted`: audited primitives (`src-tl/lib/mem.tl`'s typed arena
+  accessors) that `@total` code may call.
+
+u256.tl's limb functions carry `@total`/`@bound` contracts.
+
 ## Bootstrap
 
-- **stage0** is a Rust compiler for tl0 (`tlc build0`, in `src/tl0/`). It is
-  the only part of the toolchain meant to stay outside tempolang until the seed
-  replaces it.
-- **tlc in tl0** (`src-tl/`) is the tl-ledger compiler: lexer, parser,
-  checker, prover, interpreter, x86-64 code generator and ELF writer, built by
-  stage0 from the files `src-tl/tlc.files` lists. It provides `check`,
-  `gen`, `run` and `dst`; `check` and `gen` are tested against the Rust
-  tlc's output.
-- stage0's output depends only on the source bytes, so any rebuild is
-  comparable byte for byte.
-- **Fixed point**: once tlc in tl0 compiles tl0, stage1 (tlc built by stage0)
-  builds stage2 from the same sources, and stage1 == stage2. stage1 is then
-  committed as the seed (`seed/tlc`), CI checks that it rebuilds itself from
-  `src-tl/`, and the Rust tree is deleted.
+- **tlc** (`src-tl/`, the files `src-tl/tlc.files` lists) is the whole
+  toolchain in tl0: the tl-ledger lexer, parser, checker, prover,
+  interpreter, x86-64 code generator and ELF writer, plus tl0's own compiler
+  (`src-tl/tl0c/`). It provides `check`, `gen`, `run`, `dst` and
+  `build0` (tl0 source on stdin, a static ELF on stdout).
+- **The seed** (`seed/tlc`, pinned by `seed/SHA256`) is tlc built by
+  itself. `scripts/bootstrap.sh` checks seed == stage1 == stage2: the seed
+  compiles `seed/FILES` to stage1, which compiles them to stage2, byte for
+  byte. tl0c's output depends only on the source bytes. After a change to
+  `src-tl/`, `scripts/bootstrap.sh --update` rebuilds until a fixed point
+  and the new seed is committed with the change.
+- There is no Rust in the build. The Rust stage0 and the Rust tlc are in git
+  history only: the seed's ancestry starts from a tl0c that the Rust stage0
+  built, and was checked byte-identical with it before Rust was deleted
+  (diverse double-compiling remains possible from that commit).
+- **Tests** are `scripts/test.sh`: every src-tl program built by the seed;
+  goldens frozen from the deleted Rust differentials
+  (`tests/golden/<driver>.tar.gz`, `scripts/golden.sh`); tl0 programs with
+  `// expect:` headers (`tests/tl0/`); the tl test drivers in
+  `src-tl/tests/` with their goldens in `tests/golden-tl/`; DST mutants;
+  translation validation; and the bootstrap. The one Rust crate left is
+  `oracle/`, a thin shim around Tempo's own Rust precompiles.
 
 ## Verification
 
@@ -102,11 +179,21 @@ recursion deeper than a fixed limit.
 - **Crypto**: each primitive in `src-tl/crypto/` is checked against reference
   test vectors (`tests/crypto/run.sh`), and its `ct_` functions pass the
   constant-time lint (`ctlint.tl`).
+- **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
+  the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
+  verification of votes and certificates (`verify.tl`). `simplex_dst` runs
+  the voter under DST with a byzantine node and differentially against
+  `proto/simplex.tl`; `simplex_codec` decodes, checks and re-encodes golden
+  bytes printed by commonware (`consensus/fixtures/`). The passive observer
+  (`drivers/simplex_observe.tl`) replays a capture of channel 0 (votes) and 1
+  (certificates) payloads as `0 <hex>` / `1 <hex>` lines, plus `I <identity>`
+  and `P <i> <share pk>`, and prints finalized digests in order. Watching a
+  live network also needs the commonware stream handshake and framed
+  transport, and a peer slot in the validators' tracked set.
 
 ## Next
 
-- tlc in tl0 compiles tl0 itself; reach the fixed point, commit the seed and
-  delete the Rust tree.
+- Two-state specs (`ensures`, `modifies`) in check.tl.
 - tl-ledger for the rest of the payment state (TIP-403, the fee manager).
 - tl-exec, tl-proto and tl-store, each with its checker, interpreter and
   native backend.

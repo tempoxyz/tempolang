@@ -166,18 +166,7 @@ fn g_sl_k1(sl: u64) -> u64 {
 // A key as Program::key_text renders it: a param or const by name, a cell
 // as state[param].
 fn g_put_key(op: u64, k: u64) -> u64 {
-    if k >= KEY_CELL {
-        let c = k - KEY_CELL;
-        put_src(st_s[c / 8], st_e[c / 8]);
-        put('[');
-        put_src(pa_s[op_p0[op] + (c & 7)], pa_e[op_p0[op] + (c & 7)]);
-        put(']');
-    } else if k >= KEY_CONST {
-        put_src(cn_s[k - KEY_CONST], cn_e[k - KEY_CONST]);
-    } else if k != NO_KEY {
-        put_src(pa_s[op_p0[op] + k], pa_e[op_p0[op] + k]);
-    }
-    return 0;
+    return put_keyref(op, k);
 }
 
 // A slot as tlc gen's listing prints it: the state's name, or
@@ -205,9 +194,11 @@ fn g_collect_expr(id: u64) -> u64 {
         g_add_slot(e_a[id]);
     } else if k == 4 {
         g_add_slot(g_map_slot(e_a[id], e_b[id], e_c[id]));
-    } else if k == 5 || k == 6 {
+    } else if k == 5 || k == 6 || k == 11 || k == 12 {
         g_collect_expr(e_a[id]);
         g_collect_expr(e_b[id]);
+    } else if k == 9 || k == 10 {
+        g_collect_expr(e_a[id]);
     }
     return 0;
 }
@@ -584,11 +575,24 @@ fn g_eq_chain(a: u64, b: u64) -> u64 {
 }
 
 fn g_compound(id: u64) -> u64 {
-    return ek[id] == 5 || ek[id] == 6;
+    let k = ek[id];
+    return k == 5 || k == 6 || k == 9 || k == 10 || k == 11 || k == 12;
+}
+
+// l, or a frame temp holding it when l is RES (whose registers the mul and
+// div chains use).
+fn g_unres(l: u64) -> u64 {
+    if l == G_RES {
+        let t = g_temp();
+        g_store_res(t);
+        return t;
+    }
+    return l;
 }
 
 // The operand of the right side after the left side l: spills l to a
-// temporary first when the right side is a sum or difference too.
+// temporary first when the right side is a sum, difference, product or
+// quotient too.
 fn g_eval2(l: u64, rid: u64) -> u64 {
     if l == G_RES && g_compound(rid) {
         let t = g_temp();
@@ -596,6 +600,241 @@ fn g_eval2(l: u64, rid: u64) -> u64 {
         return t;
     }
     return l;
+}
+
+// A frame temp = l * c for a u64 immediate c: a mul chain from the low
+// limb (rdx:rax = limb * c, plus the carry in r10), trapping when a carry
+// leaves the top limb. It uses rax, rcx, rdx, r10 and r11, so a RES operand
+// is spilled first, a cell's pointer is held in r9, and the result
+// registers and rdx's pointer are forgotten.
+fn g_mul_imm(l: u64, c: u64) -> u64 {
+    l = g_unres(l);
+    let t = g_temp();
+    let v = t & ASM_M32;
+    let p = G_NOPTR;
+    if l / G_2_32 == G_CELL {
+        p = g_ptr(l, RDX);
+    }
+    asm_alu(ALU_XOR, R10, R10);
+    asm_alu(ALU_XOR, R11, R11);
+    let i = 0;
+    while i < 4 fuel 4 {
+        g_limb(RAX, l, i, p);
+        asm_mov_imm(RCX, c);
+        asm_mul_rcx();
+        asm_alu(ALU_ADD, RAX, R10);
+        asm_alu(ALU_ADC, RDX, R11);
+        asm_store(RBP, asm_off32(v, 8 * i), RAX);
+        asm_alu(ALU_MOV, R10, RDX);
+        i = i + 1;
+    }
+    g_pcd = 0;
+    g_rd_op = 0;
+    asm_alu(ALU_OR, R10, R10);
+    asm_jcc(CC_NE, g_trap);
+    return t;
+}
+
+// A frame temp = floor(l / d) for a u64 immediate d > 0: four chained
+// div r64 from the top limb, the remainder carried in rdx. Registers as
+// g_mul_imm.
+fn g_div_imm(l: u64, d: u64) -> u64 {
+    l = g_unres(l);
+    let t = g_temp();
+    let v = t & ASM_M32;
+    let p = G_NOPTR;
+    if l / G_2_32 == G_CELL {
+        p = g_ptr(l, RDX);
+    }
+    asm_mov_imm(RCX, d);
+    asm_xor_edx_edx();
+    let i = 4;
+    while i > 0 fuel 4 {
+        i = i - 1;
+        g_limb(RAX, l, i, p);
+        asm_div_rcx();
+        asm_store(RBP, asm_off32(v, 8 * i), RAX);
+    }
+    g_pcd = 0;
+    g_rd_op = 0;
+    return t;
+}
+
+// lang3: operand o in a frame temp (RES, or a cell, copied since the mul
+// and div sequences use the result registers, rdx and r9), else o itself.
+fn g_spill(o: u64) -> u64 {
+    if o == G_RES {
+        let t = g_temp();
+        g_store_res(t);
+        return t;
+    }
+    if o / G_2_32 != G_CELL {
+        return o;
+    }
+    g_load_res(o);
+    let t = g_temp();
+    g_store_res(t);
+    return t;
+}
+
+// Frame temp t's limb i into or out of reg.
+fn g_tl(reg: u64, t: u64, i: u64) -> u64 {
+    asm_load(reg, RBP, asm_off32(t & ASM_M32, 8 * i));
+    return 0;
+}
+
+fn g_ts(t: u64, i: u64, reg: u64) -> u64 {
+    asm_store(RBP, asm_off32(t & ASM_M32, 8 * i), reg);
+    return 0;
+}
+
+// lang3 (MulV): a frame temp = l * r, schoolbook over the 16 limb
+// products (rdx:rax = a_i * b_j); a product at or past limb 4, a high half
+// into limb 4 or a carry out of limb 3 traps.
+fn g_mulv(l0: u64, r0: u64) -> u64 {
+    let l = g_spill(l0);
+    let r = g_spill(r0);
+    let t = g_temp();
+    asm_alu(ALU_XOR, R10, R10);
+    let i = 0;
+    while i < 4 fuel 4 {
+        g_ts(t, i, R10);
+        i = i + 1;
+    }
+    asm_alu(ALU_XOR, R11, R11);
+    i = 0;
+    while i < 4 fuel 4 {
+        let j = 0;
+        while j < 4 fuel 4 {
+            g_limb(RAX, l, i, G_LPTR);
+            g_limb(RCX, r, j, G_RPTR);
+            asm_mul_rcx();
+            if i + j >= 4 {
+                asm_alu(ALU_OR, R11, RAX);
+                asm_alu(ALU_OR, R11, RDX);
+            } else {
+                let k = i + j;
+                asm_alu(ALU_XOR, G_SCR, G_SCR);
+                g_tl(R10, t, k);
+                asm_alu(ALU_ADD, R10, RAX);
+                g_ts(t, k, R10);
+                if k == 3 {
+                    asm_jcc(CC_B, g_trap);
+                    asm_alu(ALU_OR, R11, RDX);
+                } else {
+                    g_tl(R10, t, k + 1);
+                    asm_alu(ALU_ADC, R10, RDX);
+                    g_ts(t, k + 1, R10);
+                    let m = k + 2;
+                    while m < 4 fuel 4 {
+                        g_tl(R10, t, m);
+                        asm_alu(ALU_ADC, R10, G_SCR);
+                        g_ts(t, m, R10);
+                        m = m + 1;
+                    }
+                    asm_jcc(CC_B, g_trap);
+                }
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    asm_alu(ALU_OR, R11, R11);
+    asm_jcc(CC_NE, g_trap);
+    // It used every scratch register: forget backend3's register state.
+    g_forget();
+    return t;
+}
+
+// lang3 (DivV): a frame temp = floor(l / r), traps when r == 0. Restoring
+// division over 256 rounds: (rem, q) shifts left one bit (q starts as l, so
+// l's bits enter rem from the top while quotient bits enter q from the
+// bottom), and rem - r replaces rem whenever it does not borrow (or rem
+// carried out of 256 bits).
+fn g_divv(l0: u64, r0: u64) -> u64 {
+    let l = g_spill(l0);
+    let r = g_spill(r0);
+    let q = g_temp();
+    let rem = g_temp();
+    let tr = g_temp();
+    // r == 0 traps.
+    g_limb(RAX, r, 0, G_LPTR);
+    let i = 1;
+    while i < 4 fuel 4 {
+        g_limb(G_SCR, r, i, G_LPTR);
+        asm_alu(ALU_OR, RAX, G_SCR);
+        i = i + 1;
+    }
+    asm_jcc(CC_E, g_trap);
+    asm_alu(ALU_XOR, R10, R10);
+    i = 0;
+    while i < 4 fuel 4 {
+        g_limb(RAX, l, i, G_LPTR);
+        g_ts(q, i, RAX);
+        g_ts(rem, i, R10);
+        g_limb(RAX, r, i, G_LPTR);
+        g_ts(tr, i, RAX);
+        i = i + 1;
+    }
+    asm_mov_imm(R11, 256);
+    let top = asm_label();
+    let keep = asm_label();
+    let take = asm_label();
+    asm_bind(top);
+    // (rem, q) <<= 1; the bit out of rem into rdx (0 or 1).
+    asm_alu(ALU_XOR, RDX, RDX);
+    i = 0;
+    while i < 8 fuel 8 {
+        if i < 4 {
+            g_tl(RAX, q, i);
+        } else {
+            g_tl(RAX, rem, i - 4);
+        }
+        if i == 0 {
+            asm_alu(ALU_ADD, RAX, RAX);
+        } else {
+            asm_alu(ALU_ADC, RAX, RAX);
+        }
+        if i < 4 {
+            g_ts(q, i, RAX);
+        } else {
+            g_ts(rem, i - 4, RAX);
+        }
+        i = i + 1;
+    }
+    asm_alu(ALU_ADC, RDX, RDX);
+    // rax, rcx, r10, r9 = rem - r; borrow in CF.
+    g_tl(RAX, rem, 0);
+    g_tl(G_SCR, tr, 0);
+    asm_alu(ALU_SUB, RAX, G_SCR);
+    g_tl(RCX, rem, 1);
+    g_tl(G_SCR, tr, 1);
+    asm_alu(ALU_SBB, RCX, G_SCR);
+    g_tl(R10, rem, 2);
+    g_tl(G_SCR, tr, 2);
+    asm_alu(ALU_SBB, R10, G_SCR);
+    g_tl(R9, rem, 3);
+    g_tl(G_SCR, tr, 3);
+    asm_alu(ALU_SBB, R9, G_SCR);
+    // A borrow with no bit out of rem keeps rem.
+    asm_jcc(CC_AE, take);
+    asm_alu(ALU_OR, RDX, RDX);
+    asm_jcc(CC_E, keep);
+    asm_bind(take);
+    g_ts(rem, 0, RAX);
+    g_ts(rem, 1, RCX);
+    g_ts(rem, 2, R10);
+    g_ts(rem, 3, R9);
+    g_tl(RAX, q, 0);
+    asm_mov_imm(G_SCR, 1);
+    asm_alu(ALU_OR, RAX, G_SCR);
+    g_ts(q, 0, RAX);
+    asm_bind(keep);
+    asm_mov_imm(G_SCR, 1);
+    asm_alu(ALU_SUB, R11, G_SCR);
+    asm_jcc(CC_NE, top);
+    g_forget();
+    return q;
 }
 
 fn g_eval(id: u64) -> u64 {
@@ -614,6 +853,21 @@ fn g_eval(id: u64) -> u64 {
     }
     if k == 4 {
         return g_opnd(G_CELL, g_slot_of(g_map_slot(e_a[id], e_b[id], e_c[id])));
+    }
+    if k == 9 {
+        return g_mul_imm(g_eval(e_a[id]), limb[e_b[id] * 4]);
+    }
+    if k == 10 {
+        return g_div_imm(g_eval(e_a[id]), limb[e_b[id] * 4]);
+    }
+    if k == 11 || k == 12 {
+        // a leaves RES before b is evaluated.
+        let a = g_spill(g_eval(e_a[id]));
+        let b = g_eval(e_b[id]);
+        if k == 11 {
+            return g_mulv(a, b);
+        }
+        return g_divv(a, b);
     }
     let l = g_eval2(g_eval(e_a[id]), e_b[id]);
     let r = g_eval(e_b[id]);
@@ -688,6 +942,12 @@ fn g_stmts(st: u64) -> u64 {
                 if !(g_rd_op == 2 - add && g_rd_l == cell && g_rd_r == v) {
                     g_arith(add, cell, v);
                 }
+            }
+            // A u128 cell: trap when limb 2 or 3 of the value is nonzero.
+            if st_u128[s_b[st]] {
+                asm_alu(ALU_MOV, G_SCR, R10);
+                asm_alu(ALU_OR, G_SCR, R11);
+                asm_jcc(CC_NE, g_trap);
             }
             g_store_res(cell);
         } else {

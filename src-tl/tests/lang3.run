@@ -1,0 +1,21 @@
+# lang3 (agent 173): checked MulV/DivV and cost bounds, tlc built from
+# src-tl/tlc.files. Goldens in tests/golden-tl/lang3/.
+check tests/lang3/gas_fee.tl => tests/golden-tl/lang3/gas_fee.out
+check tests/lang3/gas_fee_u64.tl => tests/golden-tl/lang3/gas_fee_u64.out
+check tests/lang3/lp_burn.tl => tests/golden-tl/lang3/lp_burn.out
+check tests/lang3/arith_rt.tl => tests/golden-tl/lang3/arith_rt.out
+check tests/lang3/cost_paths.tl => tests/golden-tl/lang3/cost_paths.out
+check tests/lang3/tip20_cost.tl => tests/golden-tl/lang3/tip20_cost.out
+!1 check tests/lang3/gas_fee_nobound.tl => tests/golden-tl/lang3/gas_fee_nobound.out
+!1 check tests/lang3/lp_burn_noguard.tl => tests/golden-tl/lang3/lp_burn_noguard.out
+!1 check tests/lang3/lp_burn_divzero.tl => tests/golden-tl/lang3/lp_burn_divzero.out
+!1 check tests/lang3/big_const.tl => tests/golden-tl/lang3/big_const.out
+!1 check tests/lang3/div_zero_const.tl => tests/golden-tl/lang3/div_zero_const.out
+# Worst-path storage operations per op (tlc cost).
+cost examples/tip20.tl => tests/golden-tl/lang3/tip20.cost.out
+cost tests/lang3/cost_paths.tl => tests/golden-tl/lang3/cost_paths.cost.out
+cost tests/lang3/gas_fee.tl => tests/golden-tl/lang3/gas_fee.cost.out
+# Run time: the interpreter and the native code (DST) on MulV/DivV.
+run tests/lang3/arith_rt.tl < tests/lang3/arith_rt.cmds => tests/golden-tl/lang3/arith_rt.run.out
+dst tests/lang3/arith_rt.tl 0x5eed0001 4 3000 => tests/golden-tl/lang3/arith_rt.dst.out
+dst tests/lang3/gas_fee.tl 0x5eed0001 2 2000 => tests/golden-tl/lang3/gas_fee.dst.out

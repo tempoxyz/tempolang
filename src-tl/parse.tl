@@ -11,18 +11,28 @@
 
 const MAX_STATES = 32;
 const MAX_CONSTS = 16;
-const MAX_TERMS = 8;
+// Key terms per op: 8, or 16 under 'ledger NAME lang2;' (the tm_k stride).
+const MAX_TERMS = 16;
 const MAX_GUARDS = 256;
 const MAX_OGS = 65536;
 const KEY_CONST = 256;
 const KEY_CELL = 512;
+// A scalar cell read as a key (Rust KeyRef::Scalar): KEY_SCALAR + s.
+const KEY_SCALAR = 768;
+// A key node (a map cell KEY_CELL cannot encode): KEY_NODE + n, n < MAX_KNODES.
+const KEY_NODE = 800;
+const MAX_KNODES = 224;
+// Cell levels a key may nest: seen[ring[ptr]] is 2.
+const MAX_KDEPTH = 3;
+// The bound variable of a keyed invariant.
+const KEY_BOUND = 254;
 // Constant values live in the U256 limb pool at slot CN_SLOT + c.
 const CN_SLOT = 65600;
-const MAX_PARAMS = 8;
+const MAX_PARAMS = 12;
 const MAX_LOCALS = 8;
 const MAX_OPS = 4096;
 const MAX_INVS = 4096;
-const MAX_ALL_PARAMS = 24576;
+const MAX_ALL_PARAMS = 49152;
 const MAX_ALL_LOCALS = 32768;
 const MAX_EXPRS = 65536;
 const MAX_STMTS = 65536;
@@ -78,9 +88,17 @@ const W_CONST = 39;
 const W_BEFORE = 40;
 const W_TRUE = 14;
 const W_FALSE = 15;
-const N_WORDS = 41;
+// Added with lang2: u128 (41, reserved) and dump words (42..47).
+const W_U128 = 41;
+const W_KEYED = 42;
+const W_KSUM = 43;
+const W_MUL = 44;
+const W_DIV = 45;
+const W_NODE = 46;
+const W_BOUND = 47;
+const N_WORDS = 48;
 
-var words: [u8; 256] = "ledgerstatemapaddressu256invariantrequireelseletifopsummax_u256max_u128truefalsesyntaxnametypelimitinvconservescalarparamlocalexprlitaddsubcmpaddrassignthenendboolexternguardu64bytes32constbefore";
+var words: [u8; 512] = "ledgerstatemapaddressu256invariantrequireelseletifopsummax_u256max_u128truefalsesyntaxnametypelimitinvconservescalarparamlocalexprlitaddsubcmpaddrassignthenendboolexternguardu64bytes32constbeforeu128keyedksummuldivnodebound";
 var wl: [u64; N_WORDS];
 var wo: [u64; N_WORDS];
 
@@ -100,6 +118,22 @@ var st_b32: [u64; MAX_STATES];
 var st_addr: [u64; MAX_STATES];
 var st_k0ty: [u64; MAX_STATES];
 var st_k1ty: [u64; MAX_STATES];
+// Value bound: 1 u128 (a state, map or extern declared u128), 2 u64 (an
+// extern declared u64), else 0.
+var st_u128: [u64; MAX_STATES];
+
+// Key nodes (KEY_NODE + n): map cell kn_st[n][kn_k0[n]][kn_k1[n]], interned.
+var kn_st: [u64; MAX_KNODES];
+var kn_k0: [u64; MAX_KNODES];
+var kn_k1: [u64; MAX_KNODES];
+var n_kn: u64;
+var kdepth: u64;
+
+// The bound variable of the keyed invariant being parsed (kb_on).
+var kb_on: u64;
+var kb_s: u64;
+var kb_e: u64;
+var kb_ty: u64;
 
 // Constants: name, type, line; the value is limb slot CN_SLOT + c.
 var cn_s: [u64; MAX_CONSTS];
@@ -121,7 +155,7 @@ var n_guards: u64;
 
 // Op key terms (KeyRef codes of constants and cells): op o's are
 // tm_k[op_t0[o] .. op_t0[o] + op_nt[o]], op_t0[o] = o * MAX_TERMS.
-var tm_k: [u64; 32768];
+var tm_k: [u64; 65536];
 var cur_t0: u64;
 var cur_nt: u64;
 
@@ -139,6 +173,10 @@ var inv_te: [u64; MAX_INVS];
 var inv_kind: [u64; MAX_INVS];
 var inv_a: [u64; MAX_INVS];
 var inv_b: [u64; MAX_INVS];
+// Keyed invariants (inv_kind 2): bound variable type and name.
+var inv_vty: [u64; MAX_INVS];
+var inv_vs: [u64; MAX_INVS];
+var inv_ve: [u64; MAX_INVS];
 var n_invs: u64;
 
 var op_s: [u64; MAX_OPS];
@@ -199,6 +237,20 @@ var n_exprs: u64;
 var mk0: u64;
 var mk1: u64;
 
+// Information-flow labels (flow.tl): a zone id per state and parameter (0
+// public, z secret(zone z), zone z spelled zn_s[z - 1]..zn_e[z - 1]), each
+// op's zone, whether it is that zone's declassifier, and its body's '{'.
+const MAX_ZONES = 32;
+var fl_used: u64;
+var zn_s: [u64; MAX_ZONES];
+var zn_e: [u64; MAX_ZONES];
+var n_zones: u64;
+var st_lab: [u64; MAX_STATES];
+var pa_lab: [u64; MAX_ALL_PARAMS];
+var op_zone: [u64; MAX_OPS];
+var op_decl: [u64; MAX_OPS];
+var op_bt: [u64; MAX_OPS];
+
 fn init_words() -> u64 {
     wl[0] = 6;
     wl[1] = 5;
@@ -241,6 +293,13 @@ fn init_words() -> u64 {
     wl[38] = 7;
     wl[39] = 5;
     wl[40] = 6;
+    wl[41] = 4;
+    wl[42] = 5;
+    wl[43] = 4;
+    wl[44] = 3;
+    wl[45] = 3;
+    wl[46] = 4;
+    wl[47] = 5;
     let i = 0;
     let o = 0;
     while i < N_WORDS fuel N_WORDS {
@@ -260,6 +319,21 @@ fn put_word(w: u64) -> u64 {
     return 0;
 }
 
+// The failure's src/parse.rs message for tlc (fail_m): its id (0 the
+// generic text of a tl-only bound), its token and operand (an expected tag or
+// word). With pe_full set, fail prints them after the line.
+var pe_full: u64;
+var pe_msg: u64;
+var pe_t: u64;
+var pe_x: u64;
+
+fn fail_m(kind: u64, line: u64, msg: u64, t: u64, x: u64) -> u64 {
+    pe_msg = msg;
+    pe_t = t;
+    pe_x = x;
+    return fail(kind, line);
+}
+
 fn fail(kind: u64, line: u64) -> u64 {
     flush();
     put('e');
@@ -271,6 +345,14 @@ fn fail(kind: u64, line: u64) -> u64 {
     put_word(W_KIND + kind);
     put(' ');
     put_num(line);
+    if pe_full {
+        put(' ');
+        put_num(pe_msg);
+        put(' ');
+        put_num(pe_t);
+        put(' ');
+        put_num(pe_x);
+    }
     put('\n');
     flush();
     exit(1);
@@ -319,7 +401,7 @@ fn peek_at(n: u64) -> u64 {
 
 fn expect(tag: u64) -> u64 {
     if tk_tag[pos] != tag {
-        fail(K_SYNTAX, tk_line[pos]);
+        fail_m(K_SYNTAX, tk_line[pos], 1, pos, tag);
     }
     pos = pos + 1;
     return pos - 1;
@@ -327,7 +409,7 @@ fn expect(tag: u64) -> u64 {
 
 fn expect_word(w: u64) -> u64 {
     if !is_kw(pos, w) {
-        fail(K_SYNTAX, tk_line[pos]);
+        fail_m(K_SYNTAX, tk_line[pos], 2, pos, w);
     }
     pos = pos + 1;
     return pos - 1;
@@ -424,7 +506,7 @@ fn new_name() -> u64 {
     let w = 0;
     while w < N_RESERVED fuel N_RESERVED {
         if src_is(s, e, w) {
-            fail(K_NAME, tk_line[t]);
+            fail_m(K_NAME, tk_line[t], 3, t, 0);
         }
         w = w + 1;
     }
@@ -435,10 +517,13 @@ fn new_name() -> u64 {
         }
         w = w + 1;
     }
+    if src_is(s, e, W_U128) {
+        fail(K_NAME, tk_line[t]);
+    }
     if find_state(s, e) != NIL || find_const(s, e) != NIL || find_param(s, e) != NIL
         || find_local(s, e) != NIL || find_op(s, e) != NIL || find_inv(s, e) != NIL
         || find_guard(s, e) != NIL {
-        fail(K_NAME, tk_line[t]);
+        fail_m(K_NAME, tk_line[t], 4, t, 0);
     }
     return t;
 }
@@ -545,9 +630,34 @@ fn parse_lit(d: u64, s: u64, e: u64) -> u64 {
     return any;
 }
 
+// lang2 forms the frozen Rust differentials pinned as errors (opaque values
+// in map2 and map[address] bytes32, u128 parameters, 16 key terms per op)
+// are on for every program: derust3 deletes those differentials before
+// lang2 lands. 'ledger NAME lang2;' is still accepted (a no-op marker).
+var lang2: u64;
+
+fn is_lang2_word(t: u64) -> u64 {
+    let s = tk_s[t];
+    if tk_tag[t] != T_IDENT || tk_e[t] - s != 5 {
+        return 0;
+    }
+    return src[s] == 'l' && src[s + 1] == 'a' && src[s + 2] == 'n' && src[s + 3] == 'g' && src[s + 4] == '2';
+}
+
+fn term_cap() -> u64 {
+    if lang2 {
+        return 16;
+    }
+    return 8;
+}
+
 fn program() -> u64 {
     expect_word(W_LEDGER);
     expect(T_IDENT);
+    lang2 = 1;
+    if is_lang2_word(pos) {
+        pos = pos + 1;
+    }
     expect(T_SEMI);
     while tk_tag[pos] != T_EOF fuel MAX_TOKS {
         if is_kw(pos, W_STATE) || is_kw(pos, W_EXTERN) {
@@ -561,7 +671,7 @@ fn program() -> u64 {
         } else if is_kw(pos, W_OP) {
             op();
         } else {
-            fail(K_SYNTAX, tk_line[pos]);
+            fail_m(K_SYNTAX, tk_line[pos], 5, pos, 0);
         }
     }
     resolve_guards();
@@ -590,20 +700,25 @@ fn state() -> u64 {
     let boolean = is_kw(vt, W_BOOL);
     let b32 = is_kw(vt, W_BYTES32);
     let addr = is_kw(vt, W_ADDRESS);
-    if addr && kind == 2 {
+    let u128 = is_kw(vt, W_U128);
+    // lang2: an extern may hold u64 values (st_u128 = 2): a read is at
+    // most max_u64, so it keys a u64 map with no extra proof.
+    let u64v = ext && is_kw(vt, W_U64);
+    if addr && kind == 2 && !lang2 {
         fail(K_TYPE, tk_line[vt]);
     }
-    if boolean || b32 || addr {
+    if boolean || b32 || addr || u128 || u64v {
         pos = pos + 1;
     } else {
         expect_word(W_U256);
     }
+    let lab = fl_label();
     expect(T_SEMI);
-    if b32 && (kind == 2 || (kind == 1 && k0 == 0)) {
+    if b32 && !lang2 && (kind == 2 || (kind == 1 && k0 == 0)) {
         fail(K_TYPE, tk_line[vt]);
     }
     if n_states >= MAX_STATES {
-        fail(K_LIMIT, tk_line[kw]);
+        fail_m(K_LIMIT, tk_line[kw], 6, kw, 0);
     }
     st_s[n_states] = tk_s[nt];
     st_e[n_states] = tk_e[nt];
@@ -613,8 +728,10 @@ fn state() -> u64 {
     st_ext[n_states] = ext;
     st_b32[n_states] = b32;
     st_addr[n_states] = addr;
+    st_u128[n_states] = u128 + 2 * u64v;
     st_k0ty[n_states] = k0;
     st_k1ty[n_states] = k1;
+    st_lab[n_states] = lab;
     n_states = n_states + 1;
     return 0;
 }
@@ -800,13 +917,49 @@ fn resolve_guards() -> u64 {
 fn invariant() -> u64 {
     let kw = expect_word(W_INVARIANT);
     let nt = new_name();
+    let vtk = NIL;
+    let vty = 0;
+    if tk_tag[pos] == T_LBRACKET {
+        // invariant NAME[v: ty]: cond;  cond holds for every v.
+        pos = pos + 1;
+        vtk = new_name();
+        expect(T_COLON);
+        let tt = expect(T_IDENT);
+        if is_kw(tt, W_ADDRESS) {
+            vty = 0;
+        } else if is_kw(tt, W_U64) {
+            vty = 2;
+        } else if is_kw(tt, W_BYTES32) {
+            vty = 3;
+        } else {
+            fail(K_SYNTAX, tk_line[tt]);
+        }
+        expect(T_RBRACKET);
+    }
     expect(T_COLON);
     let start = tk_s[pos];
     let kind = 0;
     let a = 0;
     let b = 0;
     let exact_sum_first = is_kw(pos, W_SUM) && tk_tag[peek_at(4)] == T_EQ && tk_tag[peek_at(5)] == T_IDENT && tk_tag[peek_at(6)] == T_SEMI;
-    if exact_sum_first {
+    if vtk != NIL {
+        kb_on = 1;
+        kb_s = tk_s[vtk];
+        kb_e = tk_e[vtk];
+        kb_ty = vty;
+        a = n_atoms;
+        cond();
+        b = n_atoms - a;
+        kb_on = 0;
+        kind = 2;
+        let k = a;
+        while k < n_atoms fuel MAX_ATOMS {
+            if ak[k] == 0 && a_x[k] == 5 {
+                fail(K_SYNTAX, tk_line[kw]);
+            }
+            k = k + 1;
+        }
+    } else if exact_sum_first {
         a = sum();
         expect(T_EQ);
         b = scalar_name();
@@ -823,7 +976,7 @@ fn invariant() -> u64 {
         let k = a;
         while k < n_atoms fuel MAX_ATOMS {
             if ak[k] == 0 && a_x[k] == 5 {
-                fail(K_SYNTAX, tk_line[kw]);
+                fail_m(K_SYNTAX, tk_line[kw], 7, nt, 0);
             }
             k = k + 1;
         }
@@ -840,6 +993,11 @@ fn invariant() -> u64 {
     inv_kind[n_invs] = kind;
     inv_a[n_invs] = a;
     inv_b[n_invs] = b;
+    inv_vty[n_invs] = vty;
+    if vtk != NIL {
+        inv_vs[n_invs] = tk_s[vtk];
+        inv_ve[n_invs] = tk_e[vtk];
+    }
     n_invs = n_invs + 1;
     return 0;
 }
@@ -851,10 +1009,10 @@ fn sum() -> u64 {
     expect(T_RPAREN);
     let idx = find_state(tk_s[t], tk_e[t]);
     if idx == NIL {
-        fail(K_NAME, tk_line[t]);
+        fail_m(K_NAME, tk_line[t], 8, t, 0);
     }
     if st_kind[idx] == 0 {
-        fail(K_TYPE, tk_line[t]);
+        fail_m(K_TYPE, tk_line[t], 9, t, 0);
     }
     if st_bool[idx] {
         fail(K_TYPE, tk_line[t]);
@@ -866,12 +1024,30 @@ fn scalar_name() -> u64 {
     let t = expect(T_IDENT);
     let idx = find_state(tk_s[t], tk_e[t]);
     if idx == NIL {
-        fail(K_NAME, tk_line[t]);
+        fail_m(K_NAME, tk_line[t], 8, t, 0);
     }
     if st_kind[idx] != 0 || st_bool[idx] {
-        fail(K_TYPE, tk_line[t]);
+        fail_m(K_TYPE, tk_line[t], 10, t, 0);
     }
     return idx;
+}
+
+var op_cost: [u64; MAX_OPS];
+var pc_cost: [u8; 8] = "cost";
+
+// 1 if src[s..e] is the word cost (not reserved: a name elsewhere).
+fn src_is_cost(s: u64, e: u64) -> u64 {
+    if e - s != 4 {
+        return 0;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        if src[s + i] != pc_cost[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
 }
 
 fn op() -> u64 {
@@ -904,13 +1080,17 @@ fn op() -> u64 {
             ty = 2;
         } else if is_kw(tt, W_BYTES32) {
             ty = 3;
+        } else if lang2 && is_kw(tt, W_U128) {
+            ty = 4;
         } else {
-            fail(K_SYNTAX, tk_line[tt]);
+            fail_m(K_SYNTAX, tk_line[tt], 11, tt, 0);
         }
         pos = pos + 1;
+        let lab = fl_label();
         if cur_np >= MAX_PARAMS {
-            fail(K_LIMIT, tk_line[tt]);
+            fail_m(K_LIMIT, tk_line[tt], 12, nt, 0);
         }
+        pa_lab[n_pa] = lab;
         pa_s[n_pa] = tk_s[pt];
         pa_e[n_pa] = tk_e[pt];
         pa_ty[n_pa] = ty;
@@ -918,6 +1098,23 @@ fn op() -> u64 {
         cur_np = cur_np + 1;
     }
     expect(T_RPAREN);
+    fl_op_clauses();
+    // lang3: an optional cost bound, 'cost N' (N < 2^32 storage operations).
+    op_cost[n_ops] = NIL;
+    if tk_tag[pos] == T_IDENT && src_is_cost(tk_s[pos], tk_e[pos]) {
+        pos = pos + 1;
+        let ct = expect(T_NUMBER);
+        if n_exprs == MAX_EXPRS {
+            fail(K_LIMIT, tk_line[ct]);
+        }
+        if !parse_lit(n_exprs, tk_s[ct], tk_e[ct]) {
+            fail(K_SYNTAX, tk_line[ct]);
+        }
+        if limb[n_exprs * 4 + 1] != 0 || limb[n_exprs * 4 + 2] != 0 || limb[n_exprs * 4 + 3] != 0 || limb[n_exprs * 4] >= 4294967295 {
+            fail(K_TYPE, tk_line[ct]);
+        }
+        op_cost[n_ops] = limb[n_exprs * 4];
+    }
     let body = block();
     op_s[n_ops] = tk_s[nt];
     op_e[n_ops] = tk_e[nt];
@@ -979,7 +1176,7 @@ fn stmt() -> u64 {
         let e = expr();
         let semi = expect(T_SEMI);
         if cur_nl >= MAX_LOCALS {
-            fail(K_LIMIT, line);
+            fail_m(K_LIMIT, line, 13, first, 0);
         }
         la_s[n_la] = tk_s[nt];
         la_e[n_la] = tk_e[nt];
@@ -1018,9 +1215,9 @@ fn stmt() -> u64 {
     let st = find_state(tk_s[tt], tk_e[tt]);
     if st == NIL {
         if find_local(tk_s[tt], tk_e[tt]) != NIL || find_param(tk_s[tt], tk_e[tt]) != NIL {
-            fail(K_TYPE, tk_line[tt]);
+            fail_m(K_TYPE, tk_line[tt], 14, tt, 0);
         }
-        fail(K_NAME, tk_line[tt]);
+        fail_m(K_NAME, tk_line[tt], 8, tt, 0);
     }
     if st_ext[st] {
         fail(K_TYPE, tk_line[tt]);
@@ -1043,7 +1240,7 @@ fn stmt() -> u64 {
     } else if tk_tag[ot] == T_MINUS_ASSIGN {
         aop = 2;
     } else {
-        fail(K_SYNTAX, tk_line[ot]);
+        fail_m(K_SYNTAX, tk_line[ot], 15, ot, 0);
     }
     pos = pos + 1;
     let e = 0;
@@ -1090,7 +1287,7 @@ fn add_lit_slot(d: u64) -> u64 {
 }
 
 // The right side of x = ... for an opaque x of type ty (3 bytes32, 0
-// address): a parameter, constant or scalar cell of that type.
+// address): a parameter, constant, scalar or map cell of that type.
 fn opaque_value(ty: u64, aop: u64) -> u64 {
     let vt = pos;
     if aop != 0 || tk_tag[vt] != T_IDENT {
@@ -1117,16 +1314,16 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
     if find_local(s, e) == NIL {
         let st = find_state(s, e);
         if st != NIL {
-            if st_opaque(st) != ty || st_kind[st] == 2 {
+            if st_opaque(st) != ty {
                 fail(K_TYPE, tk_line[vt]);
             }
             pos = pos + 1;
-            if st_kind[st] == 1 {
-                // A map cell of the same type, copied whole: hop[t] = quote_token[t].
-                map_keys(st);
-                return add_expr(4, st, mk0, mk1);
+            if st_kind[st] == 0 {
+                return add_expr(3, st, 0, 0);
             }
-            return add_expr(3, st, 0, 0);
+            // A copy from a map1 or map2 cell of the same type.
+            map_keys(st);
+            return add_expr(4, st, mk0, mk1);
         }
     }
     fail(K_TYPE, tk_line[vt]);
@@ -1154,7 +1351,7 @@ fn add_term(k: u64, line: u64) -> u64 {
         }
         i = i + 1;
     }
-    if cur_nt >= MAX_TERMS {
+    if cur_nt >= term_cap() {
         fail(K_LIMIT, line);
     }
     tm_k[cur_t0 + cur_nt] = k;
@@ -1163,7 +1360,10 @@ fn add_term(k: u64, line: u64) -> u64 {
 }
 
 // "[" key "]" for a key of type ty: a parameter p, a constant
-// (KEY_CONST + c) or a bytes32 cell state[param] (KEY_CELL + s * 8 + p).
+// (KEY_CONST + c), an opaque map1 cell state[param < 8] of the key's type
+// (KEY_CELL + s * 8 + p), a scalar cell (KEY_SCALAR + s), any other map
+// cell (KEY_NODE + n) or, in a keyed invariant, its bound variable
+// (KEY_BOUND).
 fn key(ty: u64) -> u64 {
     expect(T_LBRACKET);
     let t = expect(T_IDENT);
@@ -1171,49 +1371,106 @@ fn key(ty: u64) -> u64 {
     let e = tk_e[t];
     let k = 0;
     if tk_tag[pos] == T_LBRACKET {
-        let st = find_state(s, e);
-        if st == NIL {
-            fail(K_NAME, tk_line[t]);
-        }
-        let fits = (st_b32[st] && ty == 3) || (st_addr[st] && ty == 0);
-        if !fits || st_kind[st] != 1 {
+        k = cell_key(t, ty);
+    } else if kb_on && src_eq(kb_s, kb_e, s, e) {
+        if kb_ty != ty {
             fail(K_TYPE, tk_line[t]);
         }
-        let inner = st_k0ty[st];
-        expect(T_LBRACKET);
-        let pt = expect(T_IDENT);
-        expect(T_RBRACKET);
-        let cp = find_param(tk_s[pt], tk_e[pt]);
-        if cp == NIL {
-            fail(K_NAME, tk_line[pt]);
-        }
-        if pa_ty[cur_p0 + cp] != inner {
-            fail(K_TYPE, tk_line[pt]);
-        }
-        k = KEY_CELL + st * 8 + cp;
+        k = KEY_BOUND;
     } else {
         let p = find_param(s, e);
         if p != NIL {
             if pa_ty[cur_p0 + p] != ty {
-                fail(K_TYPE, tk_line[t]);
+                fail_m(K_TYPE, tk_line[t], 17, t, 0);
             }
             k = p;
         } else {
             let c = find_const(s, e);
-            if c == NIL {
-                fail(K_NAME, tk_line[t]);
+            if c != NIL {
+                if cn_ty[c] != ty {
+                    fail(K_TYPE, tk_line[t]);
+                }
+                k = KEY_CONST + c;
+            } else {
+                // A scalar cell read as a key: an address or bytes32 scalar
+                // of the key's type, or a u256 scalar keying a u64 map.
+                let st = find_state(s, e);
+                if st == NIL || st_kind[st] != 0 {
+                    fail_m(K_NAME, tk_line[t], 16, t, 0);
+                }
+                if !in_op {
+                    fail(K_TYPE, tk_line[t]);
+                }
+                if !key_fits(st, ty) {
+                    fail(K_TYPE, tk_line[t]);
+                }
+                k = KEY_SCALAR + st;
             }
-            if cn_ty[c] != ty {
-                fail(K_TYPE, tk_line[t]);
-            }
-            k = KEY_CONST + c;
         }
     }
     expect(T_RBRACKET);
-    if k >= KEY_CONST {
+    if k >= KEY_CONST && in_op {
         add_term(k, tk_line[t]);
     }
     return k;
+}
+
+// Whether state st's value can key a map key of type ty: an address or
+// bytes32 value of that type, or a numeric (u256, u128) value for u64.
+fn key_fits(st: u64, ty: u64) -> u64 {
+    if ty == 0 {
+        return st_addr[st];
+    }
+    if ty == 3 {
+        return st_b32[st];
+    }
+    if ty == 2 {
+        return st_opaque(st) == NIL && !st_bool[st];
+    }
+    return 0;
+}
+
+// A map cell m[..] read as a key of type ty (t its name token, at '[').
+fn cell_key(t: u64, ty: u64) -> u64 {
+    let st = find_state(tk_s[t], tk_e[t]);
+    if st == NIL {
+        fail(K_NAME, tk_line[t]);
+    }
+    if st_kind[st] == 0 || !in_op || !key_fits(st, ty) {
+        fail(K_TYPE, tk_line[t]);
+    }
+    if kdepth >= MAX_KDEPTH {
+        fail(K_LIMIT, tk_line[t]);
+    }
+    kdepth = kdepth + 1;
+    let k0 = key(st_k0ty[st]);
+    let k1 = NO_KEY;
+    if st_kind[st] == 2 {
+        k1 = key(st_k1ty[st]);
+    }
+    kdepth = kdepth - 1;
+    if st_kind[st] == 1 && st_opaque(st) == ty && k0 < 8 {
+        return KEY_CELL + st * 8 + k0;
+    }
+    return intern_node(st, k0, k1, tk_line[t]);
+}
+
+fn intern_node(st: u64, k0: u64, k1: u64, line: u64) -> u64 {
+    let i = 0;
+    while i < n_kn fuel MAX_KNODES {
+        if kn_st[i] == st && kn_k0[i] == k0 && kn_k1[i] == k1 {
+            return KEY_NODE + i;
+        }
+        i = i + 1;
+    }
+    if n_kn >= MAX_KNODES {
+        fail(K_LIMIT, line);
+    }
+    kn_st[n_kn] = st;
+    kn_k0[n_kn] = k0;
+    kn_k1[n_kn] = k1;
+    n_kn = n_kn + 1;
+    return KEY_NODE + n_kn - 1;
 }
 
 fn cond() -> u64 {
@@ -1241,17 +1498,111 @@ fn address_param(t: u64) -> u64 {
     return idx;
 }
 
+// Whether token t starts a non-parameter address operand or the literal 0
+// (the right side of an address parameter's equality with a cell or const).
+fn opaque_rhs(t: u64) -> u64 {
+    if tk_tag[t] == T_NUMBER {
+        return is_zero_lit(t);
+    }
+    if tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if find_param(s, e) != NIL || find_local(s, e) != NIL {
+        return 0;
+    }
+    let c = find_const(s, e);
+    if c != NIL {
+        return cn_ty[c] == 0;
+    }
+    let st = find_state(s, e);
+    if st == NIL {
+        return 0;
+    }
+    return st_opaque(st) == 0;
+}
+
+// Whether number token t is the literal 0 (parsed into the free slot).
+fn is_zero_lit(t: u64) -> u64 {
+    let d = n_exprs;
+    if !parse_lit(d, tk_s[t], tk_e[t]) {
+        return 0;
+    }
+    return limb[d * 4] == 0 && limb[d * 4 + 1] == 0 && limb[d * 4 + 2] == 0 && limb[d * 4 + 3] == 0;
+}
+
+// The type of the last opaque_operand (3 bytes32, 0 address).
+var oo_ty: u64;
+
+// A bytes32 or address operand of an equality: a parameter, constant or
+// cell of that type, as an expression (its type in oo_ty), else NIL.
+fn opaque_operand() -> u64 {
+    let t = pos;
+    if tk_tag[t] != T_IDENT {
+        return NIL;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if find_local(s, e) != NIL {
+        return NIL;
+    }
+    let p = find_param(s, e);
+    if p != NIL {
+        let pt = pa_ty[cur_p0 + p];
+        if pt != 3 && pt != 0 {
+            return NIL;
+        }
+        pos = pos + 1;
+        oo_ty = pt;
+        return add_expr(1, p, 0, 0);
+    }
+    let c = find_const(s, e);
+    if c != NIL {
+        if cn_ty[c] != 3 && cn_ty[c] != 0 {
+            return NIL;
+        }
+        pos = pos + 1;
+        oo_ty = cn_ty[c];
+        return add_lit_slot(CN_SLOT + c);
+    }
+    let st = find_state(s, e);
+    if st == NIL || st_opaque(st) == NIL {
+        return NIL;
+    }
+    let ty = st_opaque(st);
+    pos = pos + 1;
+    let x = 0;
+    if st_kind[st] == 0 {
+        x = add_expr(3, st, 0, 0);
+    } else {
+        if !in_op && !kb_on {
+            fail(K_TYPE, tk_line[t]);
+        }
+        map_keys(st);
+        x = add_expr(4, st, mk0, mk1);
+    }
+    oo_ty = ty;
+    return x;
+}
+
 fn atom() -> u64 {
+    if fl_wraps_atom() {
+        pos = pos + 2;
+        let w = atom();
+        expect(T_RPAREN);
+        return w;
+    }
     let a = address_param(pos);
-    if a != NIL {
+    if a != NIL && (address_param(peek_at(2)) != NIL || !opaque_rhs(peek_at(2))) {
         let ot = peek_at(1);
         if tk_tag[ot] != T_EQ && tk_tag[ot] != T_NE {
-            fail(K_TYPE, tk_line[ot]);
+            fail_m(K_TYPE, tk_line[ot], 18, ot, 0);
         }
         let bt = peek_at(2);
         let b = address_param(bt);
         if b == NIL {
-            fail(K_TYPE, tk_line[bt]);
+            fail_m(K_TYPE, tk_line[bt], 19, bt, 0);
         }
         pos = pos + 3;
         return add_atom(1, tk_tag[ot] == T_EQ, a, b);
@@ -1269,7 +1620,7 @@ fn atom() -> u64 {
         if st_kind[bs] == 0 {
             cell = add_expr(3, bs, 0, 0);
         } else {
-            if !in_op {
+            if !in_op && !kb_on {
                 fail(K_TYPE, tk_line[bt]);
             }
             map_keys(bs);
@@ -1280,6 +1631,33 @@ fn atom() -> u64 {
     }
     if neg {
         fail(K_TYPE, tk_line[bt]);
+    }
+    let ol = opaque_operand();
+    if ol != NIL {
+        // A bytes32 or address value compares only for (in)equality, with
+        // one of its type or the literal 0 (unset).
+        let ty = oo_ty;
+        let qt = pos;
+        if tk_tag[qt] != T_EQ && tk_tag[qt] != T_NE {
+            fail(K_TYPE, tk_line[qt]);
+        }
+        pos = pos + 1;
+        let rt = pos;
+        let orr = 0;
+        if tk_tag[rt] == T_NUMBER && is_zero_lit(rt) {
+            pos = pos + 1;
+            orr = add_small(0);
+        } else {
+            orr = opaque_operand();
+            if orr == NIL || oo_ty != ty {
+                fail(K_TYPE, tk_line[rt]);
+            }
+        }
+        let qop = 5;
+        if tk_tag[qt] == T_EQ {
+            qop = 4;
+        }
+        return add_atom(0, qop, ol, orr);
     }
     let l = expr();
     let ot = pos;
@@ -1292,7 +1670,7 @@ fn atom() -> u64 {
     if t == T_EQ { cop = 4; }
     if t == T_NE { cop = 5; }
     if cop == 99 {
-        fail(K_SYNTAX, tk_line[ot]);
+        fail_m(K_SYNTAX, tk_line[ot], 20, ot, 0);
     }
     pos = pos + 1;
     let r = expr();
@@ -1316,17 +1694,120 @@ fn bool_state(t: u64) -> u64 {
 }
 
 fn expr() -> u64 {
-    let l = term();
+    let l = factor();
     while tk_tag[pos] == T_PLUS || tk_tag[pos] == T_MINUS fuel MAX_TOKS {
         let kind = 6;
         if tk_tag[pos] == T_PLUS {
             kind = 5;
         }
         pos = pos + 1;
-        let r = term();
+        let r = factor();
         l = add_expr(kind, l, r, 0);
     }
     return l;
+}
+
+// factor := term (('*' | '/') operand)*: Mul (ek 9) and Div (ek 10) by a
+// constant 1 <= C < 2^64 (a number or a numeric const), binding tighter
+// than + and -. lang3: in an op, * or / by any other term (a parameter,
+// local, cell, max_u256 or a parenthesized expression) is MulV (ek 11) or
+// DivV (ek 12), e_b the right operand's expression; the checker discharges
+// its overflow or nonzero-divisor obligation.
+fn factor() -> u64 {
+    let l = term();
+    while tk_tag[pos] == T_STAR || tk_tag[pos] == T_SLASH fuel MAX_TOKS {
+        let kind = 10;
+        if tk_tag[pos] == T_STAR {
+            kind = 9;
+        }
+        pos = pos + 1;
+        if in_op && !scale_operand(pos) {
+            let r = term();
+            l = add_expr(kind + 2, l, r, 0);
+        } else {
+            let r = scale_const();
+            l = add_expr(kind, l, r, 0);
+        }
+    }
+    return l;
+}
+
+// 1 if token t starts a constant operand of * or / in scale_const's form:
+// a number (except one past 2^64 - 1, a MulV/DivV operand in an op), or a
+// constant name, not a local or parameter, in 1 .. 2^64 - 1 (a larger or
+// zero constant is a MulV/DivV operand).
+fn scale_operand(t: u64) -> u64 {
+    if tk_tag[t] == T_NUMBER {
+        if n_exprs == MAX_EXPRS || !parse_lit(n_exprs, tk_s[t], tk_e[t]) {
+            return 1;
+        }
+        return limb[n_exprs * 4 + 1] == 0 && limb[n_exprs * 4 + 2] == 0 && limb[n_exprs * 4 + 3] == 0;
+    }
+    if tk_tag[t] != T_IDENT || tk_tag[t + 1] == T_LBRACKET {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    let c = find_const(s, e);
+    if c == NIL || find_local(s, e) != NIL || find_param(s, e) != NIL {
+        return 0;
+    }
+    let v = CN_SLOT + c;
+    if cn_ty[c] != 1 && cn_ty[c] != 2 {
+        return 1;
+    }
+    return limb[v * 4 + 1] == 0 && limb[v * 4 + 2] == 0 && limb[v * 4 + 3] == 0 && limb[v * 4] != 0;
+}
+
+// The right operand of * or /: a literal expression of a number or numeric
+// constant in 1 .. 2^64 - 1, else a type error.
+fn scale_const() -> u64 {
+    let t = pos;
+    if n_exprs == MAX_EXPRS {
+        fail(K_LIMIT, tk_line[t]);
+    }
+    let d = n_exprs;
+    if tk_tag[t] == T_NUMBER {
+        if !parse_lit(d, tk_s[t], tk_e[t]) {
+            fail(K_SYNTAX, tk_line[t]);
+        }
+    } else if tk_tag[t] == T_IDENT {
+        let c = find_const(tk_s[t], tk_e[t]);
+        if c == NIL || find_local(tk_s[t], tk_e[t]) != NIL || find_param(tk_s[t], tk_e[t]) != NIL {
+            fail(K_TYPE, tk_line[t]);
+        }
+        if cn_ty[c] != 1 && cn_ty[c] != 2 {
+            fail(K_TYPE, tk_line[t]);
+        }
+        u_copy(d, CN_SLOT + c);
+    } else {
+        fail(K_TYPE, tk_line[t]);
+    }
+    if limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0 || limb[d * 4] == 0 {
+        fail(K_TYPE, tk_line[t]);
+    }
+    pos = pos + 1;
+    return add_expr(0, 0, 0, 0);
+}
+
+// sum(m[k]) (KSum, ek 8): the sum over the second key of map2 m with first
+// key k (the bound variable or a constant); only in invariants.
+fn ksum_term(t: u64) -> u64 {
+    if in_op {
+        fail(K_TYPE, tk_line[t]);
+    }
+    expect(T_LPAREN);
+    let mt = expect(T_IDENT);
+    let st = find_state(tk_s[mt], tk_e[mt]);
+    if st == NIL {
+        fail(K_NAME, tk_line[mt]);
+    }
+    if st_kind[st] != 2 || st_bool[st] || st_opaque(st) != NIL {
+        fail(K_TYPE, tk_line[mt]);
+    }
+    let k = key(st_k0ty[st]);
+    expect(T_RPAREN);
+    return add_expr(8, st, k, 0);
 }
 
 fn term() -> u64 {
@@ -1338,7 +1819,7 @@ fn term() -> u64 {
             fail(K_LIMIT, tk_line[t]);
         }
         if !parse_lit(n_exprs, tk_s[t], tk_e[t]) {
-            fail(K_SYNTAX, tk_line[t]);
+            fail_m(K_SYNTAX, tk_line[t], 21, t, 0);
         }
         return add_expr(0, 0, 0, 0);
     }
@@ -1348,10 +1829,18 @@ fn term() -> u64 {
         expect(T_RPAREN);
         return e;
     }
-    if tag == T_IDENT && !in_op && is_kw(t, W_SUM) {
+    if tag == T_IDENT && !in_op && is_kw(t, W_SUM) && tk_tag[peek_at(3)] != T_LBRACKET {
         // sum(m) in a linear invariant: the sum of every entry of m.
         let m = sum();
         return add_expr(7, m, 0, 0);
+    }
+    if tag == T_IDENT && in_op && fl_word(t, 3) && tk_tag[peek_at(1)] == T_LPAREN {
+        // declassify(e): e itself; flow.tl checks where it may appear.
+        fl_used = 1;
+        pos = pos + 2;
+        let d = expr();
+        expect(T_RPAREN);
+        return d;
     }
     if tag == T_IDENT {
         pos = pos + 1;
@@ -1371,6 +1860,9 @@ fn term() -> u64 {
             u_set(n_exprs, U64_MAX, U64_MAX, 0, 0);
             return add_expr(0, 0, 0, 0);
         }
+        if src_is(s, e, W_SUM) && tk_tag[pos] == T_LPAREN && tk_tag[peek_at(2)] == T_LBRACKET {
+            return ksum_term(t);
+        }
         let i = find_local(s, e);
         if i != NIL {
             return add_expr(2, i, 0, 0);
@@ -1378,8 +1870,8 @@ fn term() -> u64 {
         i = find_param(s, e);
         if i != NIL {
             let pt = pa_ty[cur_p0 + i];
-            if pt != 1 && pt != 2 {
-                fail(K_TYPE, tk_line[t]);
+            if pt != 1 && pt != 2 && pt != 4 {
+                fail_m(K_TYPE, tk_line[t], 22, t, 0);
             }
             return add_expr(1, i, 0, 0);
         }
@@ -1398,16 +1890,69 @@ fn term() -> u64 {
             if st_kind[st] == 0 {
                 return add_expr(3, st, 0, 0);
             }
-            if !in_op {
-                fail(K_TYPE, tk_line[t]);
+            if !in_op && !kb_on {
+                fail_m(K_TYPE, tk_line[t], 23, t, 0);
             }
             map_keys(st);
             return add_expr(4, st, mk0, mk1);
         }
-        fail(K_NAME, tk_line[t]);
+        fail_m(K_NAME, tk_line[t], 24, t, 0);
     }
-    fail(K_SYNTAX, tk_line[t]);
+    fail_m(K_SYNTAX, tk_line[t], 25, t, 0);
     return 0;
+}
+
+// --- KeyRef rendering in tl syntax (Program::key_text), for diagnostics ---
+
+// KeyRef k of operation op in tl syntax, every kind: a param or constant by
+// name, a cell or node as state[key][key] (keys rendered recursively), a
+// scalar by name, KEY_BOUND as bound, NO_KEY as nothing.
+fn put_keyref(op: u64, k: u64) -> u64 {
+    if k == NO_KEY {
+        return 0;
+    }
+    if k == KEY_BOUND {
+        put_word(W_BOUND);
+    } else if k < KEY_CONST {
+        put_src(pa_s[op_p0[op] + k], pa_e[op_p0[op] + k]);
+    } else if k < KEY_CELL {
+        put_src(cn_s[k - KEY_CONST], cn_e[k - KEY_CONST]);
+    } else if k < KEY_SCALAR {
+        let st = (k - KEY_CELL) >> 3;
+        let p = op_p0[op] + ((k - KEY_CELL) & 7);
+        put_src(st_s[st], st_e[st]);
+        put('[');
+        put_src(pa_s[p], pa_e[p]);
+        put(']');
+    } else if k < KEY_NODE {
+        put_src(st_s[k - KEY_SCALAR], st_e[k - KEY_SCALAR]);
+    } else {
+        let n = k - KEY_NODE;
+        put_src(st_s[kn_st[n]], st_e[kn_st[n]]);
+        put('[');
+        put_keyref(op, kn_k0[n]);
+        put(']');
+        if kn_k1[n] != NO_KEY {
+            put('[');
+            put_keyref(op, kn_k1[n]);
+            put(']');
+        }
+    }
+    return 0;
+}
+
+// The state a cell, scalar or node key reads (the outermost), else NIL.
+fn keyref_state(k: u64) -> u64 {
+    if k == NO_KEY || k < KEY_CELL {
+        return NIL;
+    }
+    if k < KEY_SCALAR {
+        return (k - KEY_CELL) >> 3;
+    }
+    if k < KEY_NODE {
+        return k - KEY_SCALAR;
+    }
+    return kn_st[k - KEY_NODE];
 }
 
 // --- The canonical dump (tempolang::ast::Program::dump) ---
@@ -1441,13 +1986,32 @@ fn bar(s: u64, e: u64) -> u64 {
     return 0;
 }
 
-// A KeyRef as Rust's Display prints it: p, 255, c<i>, cell<s>.<k>.
+// A KeyRef as Rust's Display prints it: p, 255, c<i>, cell<s>.<k>; and
+// scalar<s>, node<st>[k0]([k1]) and bound for the lang2 kinds.
 fn put_key(k: u64) -> u64 {
-    if k < KEY_CONST {
+    if k == KEY_BOUND {
+        put_word(W_BOUND);
+    } else if k < KEY_CONST {
         put_num(k);
     } else if k < KEY_CELL {
         put('c');
         put_num(k - KEY_CONST);
+    } else if k >= KEY_NODE {
+        // node<st>[k0] or node<st>[k0][k1], the keys rendered recursively.
+        let n = k - KEY_NODE;
+        put_word(W_NODE);
+        put_num(kn_st[n]);
+        put('[');
+        put_key(kn_k0[n]);
+        put(']');
+        if kn_k1[n] != NO_KEY {
+            put('[');
+            put_key(kn_k1[n]);
+            put(']');
+        }
+    } else if k >= KEY_SCALAR {
+        put_word(W_SCALAR);
+        put_num(k - KEY_SCALAR);
     } else {
         put('c');
         put('e');
@@ -1552,6 +2116,15 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
     return 0;
 }
 
+fn put_src_cost() -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        put(pc_cost[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn dump() -> u64 {
     put_word(W_LEDGER);
     sp();
@@ -1577,7 +2150,17 @@ fn dump() -> u64 {
         sp();
         put_num(inv_line[i]);
         sp();
-        if inv_kind[i] == 1 {
+        if inv_kind[i] == 2 {
+            put_word(W_KEYED);
+            sp();
+            put_src(inv_vs[i], inv_ve[i]);
+            sp();
+            put_num(inv_vty[i]);
+            sp();
+            put_num(inv_b[i]);
+            bar(inv_ts[i], inv_te[i]);
+            dump_atoms(inv_a[i], inv_b[i], 1);
+        } else if inv_kind[i] == 1 {
             put_word(W_CONSERVE);
             sp();
             put_num(inv_a[i]);
@@ -1604,6 +2187,12 @@ fn dump() -> u64 {
         put_num(op_np[i]);
         sp();
         put_num(op_nl[i]);
+        if op_cost[i] != NIL {
+            sp();
+            put_src_cost();
+            sp();
+            put_num(op_cost[i]);
+        }
         nl();
         let k = 0;
         while k < op_np[i] fuel MAX_PARAMS {
@@ -1663,11 +2252,24 @@ fn dump() -> u64 {
             put_word(W_SUM);
             sp();
             put_num(e_a[i]);
+        } else if k == 8 {
+            put_word(W_KSUM);
+            sp();
+            put_num(e_a[i]);
+            sp();
+            put_key(e_b[i]);
         } else {
             if k == 5 {
                 put_word(W_ADD);
-            } else {
+            } else if k == 6 {
                 put_word(W_SUB);
+            } else if k == 9 || k == 11 {
+                put_word(W_MUL);
+            } else {
+                put_word(W_DIV);
+            }
+            if k >= 11 {
+                put('v');
             }
             sp();
             put_num(e_a[i]);
@@ -1678,4 +2280,132 @@ fn dump() -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// --- information-flow label syntax (checked by flow.tl) ---
+//
+//   state NAME: TYPE secret(ZONE);     extern NAME: TYPE secret(ZONE);
+//   op NAME(p: TYPE secret(ZONE), ...) zone(ZONE) { ... }
+//   op NAME(...) declassifier(ZONE) { ... declassify(e) ... }
+//
+// The words are matched as identifiers in these positions only, so nothing
+// new is reserved; the AST is the same as without them (declassify(e) is e).
+
+var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
+
+// Whether token t is the identifier fl word k (0 secret, 1 zone,
+// 2 declassifier, 3 declassify).
+fn fl_word(t: u64, k: u64) -> u64 {
+    if tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let o = 0;
+    let n = 6;
+    if k == 1 {
+        o = 6;
+        n = 4;
+    } else if k == 2 {
+        o = 10;
+        n = 12;
+    } else if k == 3 {
+        o = 22;
+        n = 10;
+    }
+    if tk_e[t] - tk_s[t] != n {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 16 {
+        if src[tk_s[t] + i] != fl_words[o + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// "(" ZONE ")": the zone's id (1 + its index), interned on first use.
+fn fl_zone_ref() -> u64 {
+    expect(T_LPAREN);
+    let nt = expect(T_IDENT);
+    expect(T_RPAREN);
+    fl_used = 1;
+    let i = 0;
+    while i < n_zones fuel MAX_ZONES {
+        if src_eq(zn_s[i], zn_e[i], tk_s[nt], tk_e[nt]) {
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    if n_zones == MAX_ZONES {
+        fail(K_LIMIT, tk_line[nt]);
+    }
+    zn_s[n_zones] = tk_s[nt];
+    zn_e[n_zones] = tk_e[nt];
+    n_zones = n_zones + 1;
+    return n_zones;
+}
+
+// An optional "secret(ZONE)" after a state's or parameter's type: its zone
+// id, else 0 (public).
+fn fl_label() -> u64 {
+    if fl_word(pos, 0) && tk_tag[peek_at(1)] == T_LPAREN {
+        pos = pos + 1;
+        return fl_zone_ref();
+    }
+    return 0;
+}
+
+// The op's optional "zone(ZONE)" and "declassifier(ZONE)" clauses (a
+// declassifier is also an op of its zone; two different zones are a type
+// error), then the body's first token.
+fn fl_op_clauses() -> u64 {
+    op_zone[n_ops] = 0;
+    op_decl[n_ops] = 0;
+    while 1 fuel 8 {
+        let d = fl_word(pos, 2);
+        if !(d || fl_word(pos, 1)) || tk_tag[peek_at(1)] != T_LPAREN {
+            break;
+        }
+        let kt = pos;
+        pos = pos + 1;
+        let z = fl_zone_ref();
+        if op_zone[n_ops] != 0 && op_zone[n_ops] != z {
+            fail(K_TYPE, tk_line[kt]);
+        }
+        op_zone[n_ops] = z;
+        if d {
+            op_decl[n_ops] = 1;
+        }
+    }
+    op_bt[n_ops] = pos;
+    return 0;
+}
+
+// Whether pos starts "declassify(" around a whole condition atom: the token
+// after its matching ')' does not continue an expression or comparison
+// (declassify(e) inside an expression is a term).
+fn fl_wraps_atom() -> u64 {
+    if !in_op || !fl_word(pos, 3) || tk_tag[peek_at(1)] != T_LPAREN {
+        return 0;
+    }
+    let i = pos + 1;
+    let depth = 0;
+    while i < n_tok fuel MAX_TOKS {
+        if tk_tag[i] == T_LPAREN {
+            depth = depth + 1;
+        } else if tk_tag[i] == T_RPAREN {
+            depth = depth - 1;
+            if depth == 0 {
+                break;
+            }
+        }
+        i = i + 1;
+    }
+    let n = tk_tag[i + 1];
+    if n == T_PLUS || n == T_MINUS || n == T_STAR || n == T_SLASH || n == T_LE || n == T_LT || n == T_GE || n == T_GT || n == T_EQ || n == T_NE {
+        return 0;
+    }
+    fl_used = 1;
+    return 1;
 }
