@@ -1,0 +1,1799 @@
+// tl-exec evm.tl: the interpreter. ev_run is the one dispatch loop and the
+// one place static gas is charged (op_gas[op], before the opcode runs);
+// handlers add only dynamic costs, each through gp(GP_x). Undefined
+// opcodes and INVALID halt exceptionally, which consumes all gas.
+//
+// Memory: one frame heap region allocated once; each call frame takes a
+// mark on entry and releases it on exit (its output is first moved down to
+// the mark, so the caller keeps it as return data). The heap is reset per
+// transaction by tx.tl.
+
+const EV_OK = 0;
+const EV_REVERT = 1;
+const EV_ERR = 2;
+const EV_CONT = 3;
+const EV_FH = 8589934592;      // frame heap bytes (own MAP_NORESERVE mapping: 1024 frames of 1 MB memory fit)
+const EV_MEMCAP = 67108864;    // EVM memory above this is treated as out of gas
+const EV_NF = 22;
+const EV_MAXDEPTH = 1024;
+const EV_FUEL = 1099511627776;
+
+var evm_unsupported: u64;
+var ev_trace: u64;     // nonzero: print depth pc op gas sp per step (debug drivers)
+var ev_inited: u64;
+var ev_fh: u64;
+var ev_ftop: u64;
+var ev_in: [u8; 256];
+var ev_out: [u8; 256];
+var ev_save: [u64; 22660];
+var ev_vals: u64;       // per-depth CALLVALUE words
+var ev_t: u64;          // scratch words ev_t + 32k, k < 16
+var ev_buf: u64;        // 256 scratch bytes
+var ev_moff: u64;
+var ev_r_gas: u64;
+var ev_r_out: u64;
+var ev_r_len: u64;
+// transaction context (set by tx.tl)
+var ev_env: u64;        // ENV_N words
+var ev_origin: u64;     // account index
+var ev_price: u64;      // word
+var ev_blobfee: u64;    // word
+var ev_blobs: u64;      // blob hash words
+var ev_nblobs: u64;
+var ev_fork: u64;
+var ev_logs: u64;
+// current frame
+var cf_pc: u64;
+var cf_gas: u64;
+var cf_sp: u64;
+var cf_stk: u64;
+var cf_mem: u64;
+var cf_mcap: u64;
+var cf_mwords: u64;
+var cf_code: u64;
+var cf_clen: u64;
+var cf_jd: u64;
+var cf_self: u64;
+var cf_caller: u64;
+var cf_value: u64;
+var cf_data: u64;
+var cf_dlen: u64;
+var cf_static: u64;
+var ev_pc_static: u64;     // 1 while a precompile runs in a static context (read by tempo_precompile_call)
+var ev_pc_delegate: u64;   // 1 while a precompile runs via DELEGATECALL / CALLCODE
+var cf_rd: u64;
+var cf_rdlen: u64;
+var cf_depth: u64;
+var cf_oaddr: u64;
+var cf_olen: u64;
+
+fn ev_io(lo: u64, hi: u64, i: u64, o: u64) -> u64 {
+    let k = lo;
+    while k <= hi fuel 256 {
+        ev_in[k] = i;
+        ev_out[k] = o;
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn ev_init() -> u64 {
+    if ev_inited == 1 {
+        return 0;
+    }
+    ev_inited = 1;
+    ev_fh = mmap(EV_FH);
+    ev_ftop = 0;
+    ev_vals = arena_alloc(32 * (EV_MAXDEPTH + 2));
+    ev_t = arena_alloc(32 * 16);
+    ev_buf = arena_alloc(256);
+    ev_env = arena_alloc(32 * ENV_N);
+    ev_price = arena_alloc(32);
+    ev_blobfee = arena_alloc(32);
+    ev_blobs = arena_alloc(32 * 64);
+    ev_ch = arena_alloc(EV_CHB);
+    ev_io(0x01, 0x07, 2, 1);
+    ev_io(0x08, 0x09, 3, 1);
+    ev_io(0x0a, 0x0b, 2, 1);
+    ev_io(0x10, 0x14, 2, 1);
+    ev_io(0x15, 0x15, 1, 1);
+    ev_io(0x16, 0x18, 2, 1);
+    ev_io(0x19, 0x19, 1, 1);
+    ev_io(0x1a, 0x1d, 2, 1);
+    ev_io(0x1e, 0x1e, 1, 1);
+    ev_io(0x20, 0x20, 2, 1);
+    ev_io(0x30, 0x30, 0, 1);
+    ev_io(0x31, 0x31, 1, 1);
+    ev_io(0x32, 0x34, 0, 1);
+    ev_io(0x35, 0x35, 1, 1);
+    ev_io(0x36, 0x36, 0, 1);
+    ev_io(0x37, 0x37, 3, 0);
+    ev_io(0x38, 0x38, 0, 1);
+    ev_io(0x39, 0x39, 3, 0);
+    ev_io(0x3a, 0x3a, 0, 1);
+    ev_io(0x3b, 0x3b, 1, 1);
+    ev_io(0x3c, 0x3c, 4, 0);
+    ev_io(0x3d, 0x3d, 0, 1);
+    ev_io(0x3e, 0x3e, 3, 0);
+    ev_io(0x3f, 0x40, 1, 1);
+    ev_io(0x41, 0x48, 0, 1);
+    ev_io(0x49, 0x49, 1, 1);
+    ev_io(0x4a, 0x4a, 0, 1);
+    ev_io(0x50, 0x50, 1, 0);
+    ev_io(0x51, 0x51, 1, 1);
+    ev_io(0x52, 0x53, 2, 0);
+    ev_io(0x54, 0x54, 1, 1);
+    ev_io(0x55, 0x55, 2, 0);
+    ev_io(0x56, 0x56, 1, 0);
+    ev_io(0x57, 0x57, 2, 0);
+    ev_io(0x58, 0x5a, 0, 1);
+    ev_io(0x5c, 0x5c, 1, 1);
+    ev_io(0x5d, 0x5d, 2, 0);
+    ev_io(0x5e, 0x5e, 3, 0);
+    ev_io(0x5f, 0x7f, 0, 1);
+    let n = 0;
+    while n < 16 fuel 16 {
+        ev_io(0x80 + n, 0x80 + n, n + 1, n + 2);
+        ev_io(0x90 + n, 0x90 + n, n + 2, n + 2);
+        n = n + 1;
+    }
+    n = 0;
+    while n <= 4 fuel 5 {
+        ev_io(0xa0 + n, 0xa0 + n, n + 2, 0);
+        n = n + 1;
+    }
+    ev_io(0xf0, 0xf0, 3, 1);
+    ev_io(0xf1, 0xf2, 7, 1);
+    ev_io(0xf3, 0xf3, 2, 0);
+    ev_io(0xf4, 0xf4, 6, 1);
+    ev_io(0xf5, 0xf5, 4, 1);
+    ev_io(0xfa, 0xfa, 6, 1);
+    ev_io(0xfd, 0xfd, 2, 0);
+    ev_io(0xff, 0xff, 1, 0);
+    return 0;
+}
+
+fn ev_tw(k: u64) -> u64 {
+    return ev_t + 32 * k;
+}
+
+// ---- frame heap ----
+
+fn ev_alloc_nz(n: u64) -> u64 {
+    let m = (n + 7) / 8 * 8;
+    if ev_ftop + m > EV_FH {
+        exit(93);
+    }
+    let a = ev_fh + ev_ftop;
+    ev_ftop = ev_ftop + m;
+    return a;
+}
+
+fn ev_zero(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i + 8 <= n fuel 1073741824 {
+        store64(a + i, 0);
+        i = i + 8;
+    }
+    while i < n fuel 8 {
+        store8(a + i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn ev_alloc(n: u64) -> u64 {
+    let a = ev_alloc_nz(n);
+    ev_zero(a, (n + 7) / 8 * 8);
+    return a;
+}
+
+// Copy n bytes; safe for overlap in either direction.
+fn ev_move(d: u64, s: u64, n: u64) -> u64 {
+    if d == s || n == 0 {
+        return 0;
+    }
+    if d < s || d >= s + n {
+        let i = 0;
+        while i + 8 <= n fuel 1073741824 {
+            store64(d + i, load64(s + i));
+            i = i + 8;
+        }
+        while i < n fuel 8 {
+            store8(d + i, load8(s + i));
+            i = i + 1;
+        }
+        return 0;
+    }
+    let j = n;
+    while j >= 8 fuel 1073741824 {
+        j = j - 8;
+        store64(d + j, load64(s + j));
+    }
+    while j > 0 fuel 8 {
+        j = j - 1;
+        store8(d + j, load8(s + j));
+    }
+    return 0;
+}
+
+// ---- stack and gas ----
+
+fn ev_a(k: u64) -> u64 {
+    return cf_stk + 32 * (cf_sp - 1 - k);
+}
+
+fn ev_push64(v: u64) -> u64 {
+    w_set64(cf_stk + 32 * cf_sp, v);
+    cf_sp = cf_sp + 1;
+    return 0;
+}
+
+fn ev_pushw(w: u64) -> u64 {
+    w_copy(cf_stk + 32 * cf_sp, w);
+    cf_sp = cf_sp + 1;
+    return 0;
+}
+
+fn ev_use(g: u64) -> u64 {
+    if cf_gas < g {
+        return 0;
+    }
+    cf_gas = cf_gas - g;
+    return 1;
+}
+
+fn ev_words(n: u64) -> u64 {
+    return (n + 31) / 32;
+}
+
+fn ev_memcost(w: u64) -> u64 {
+    return gp(GP_MEMORY) * w + w * w / 512;
+}
+
+// Expand memory to cover [off, off + size); charges the expansion. 1 ok, 0 out of gas.
+fn ev_mem_u(off_w: u64, size: u64) -> u64 {
+    ev_moff = 0;
+    if size == 0 {
+        return 1;
+    }
+    if w_fits64(off_w) == 0 {
+        return 0;
+    }
+    let off = w_low64(off_w);
+    if off > EV_MEMCAP || size > EV_MEMCAP || off + size > EV_MEMCAP {
+        return 0;
+    }
+    ev_moff = off;
+    let w = ev_words(off + size);
+    if w <= cf_mwords {
+        return 1;
+    }
+    let c = ev_memcost(w) - ev_memcost(cf_mwords);
+    if ev_use(c) == 0 {
+        return 0;
+    }
+    let need = w * 32;
+    if need > cf_mcap {
+        let cap = cf_mcap * 2;
+        if cap < need {
+            cap = need;
+        }
+        if cap < 1024 {
+            cap = 1024;
+        }
+        let m = ev_alloc(cap);
+        if cf_mwords > 0 {
+            ev_move(m, cf_mem, cf_mwords * 32);
+        }
+        cf_mem = m;
+        cf_mcap = cap;
+    }
+    cf_mwords = w;
+    return 1;
+}
+
+fn ev_mem(off_w: u64, size_w: u64) -> u64 {
+    if w_is_zero(size_w) {
+        ev_moff = 0;
+        return 1;
+    }
+    if w_fits64(size_w) == 0 {
+        return 0;
+    }
+    return ev_mem_u(off_w, w_low64(size_w));
+}
+
+// size word as u64 (callers ran ev_mem first, so it fits or is zero).
+fn ev_size(size_w: u64) -> u64 {
+    if w_is_zero(size_w) {
+        return 0;
+    }
+    return w_low64(size_w);
+}
+
+// dst[0..n) = src[off..off+n) with zero fill past slen; off is a word.
+fn ev_copy_pad(dst: u64, src: u64, slen: u64, off_w: u64, n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let avail = 0;
+    let off = 0;
+    if w_fits64(off_w) {
+        off = w_low64(off_w);
+        if off < slen {
+            avail = slen - off;
+        }
+    }
+    if avail > n {
+        avail = n;
+    }
+    if avail > 0 {
+        ev_move(dst, src + off, avail);
+    }
+    ev_zero(dst + avail, n - avail);
+    return 0;
+}
+
+// The account slot of the address in stack item k (masked to 160 bits).
+fn ev_addr_arg(k: u64) -> u64 {
+    let t = ev_tw(15);
+    w_copy(t, ev_a(k));
+    store64(t + 16, load64(t + 16) & 0xffffffff);
+    store64(t + 24, 0);
+    return sx_slot(t);
+}
+
+// Warm/cold account access cost (EIP-2929), marking it warm.
+fn ev_access(i: u64) -> u64 {
+    if sx_warm_acct(i) {
+        return gp(GP_COLD_ACCOUNT);
+    }
+    return gp(GP_WARM);
+}
+
+fn ev_is_precompile(i: u64) -> u64 {
+    let a = acct_addr(i);
+    if gas_tempo != TEMPO_NONE && tp_is_precompile(a) {
+        return 1;                    // tempo.tl
+    }
+    if load64(a + 8) != 0 || load64(a + 16) != 0 || load64(a + 24) != 0 {
+        return 0;
+    }
+    let n = load64(a);
+    return pc_is_precompile(n, tp_pc_fork(ev_fork));   // tempo.tl: Prague's set before T1C
+}
+
+// EIP-7702 delegation designator 0xef0100 ++ address: 1 + the delegate's slot, else 0.
+fn ev_delegate(i: u64) -> u64 {
+    if ev_fork < FORK_PRAGUE || sx_clen[i] != 23 {
+        return 0;
+    }
+    let c = sx_code[i];
+    if load8(c) != 0xef || load8(c + 1) != 0x01 || load8(c + 2) != 0x00 {
+        return 0;
+    }
+    let t = ev_tw(14);
+    w_from_be(t, c, 3, 20);
+    return sx_slot(t) + 1;
+}
+
+// Balance transfer from -> to (journaled); the caller checked funds.
+fn ev_transfer(from: u64, to: u64, v: u64) -> u64 {
+    if w_is_zero(v) {
+        return 0;
+    }
+    let t = ev_tw(13);
+    w_sub(t, acct_balance(from), v);
+    sx_set_bal(from, t);
+    w_add(t, acct_balance(to), v);
+    sx_set_bal(to, t);
+    return 0;
+}
+
+fn ev_bal_lt(i: u64, v: u64) -> u64 {
+    return w_lt(acct_balance(i), v);
+}
+
+// ---- jumpdest analysis ----
+
+fn ev_jumpdests(code: u64, n: u64) -> u64 {
+    let jd = ev_alloc(n + 1);
+    let i = 0;
+    while i < n fuel 1073741824 {
+        let op = load8(code + i);
+        if op == 0x5b {
+            store8(jd + i, 1);
+            i = i + 1;
+        } else if op >= 0x60 && op <= 0x7f {
+            i = i + op - 0x5e;
+        } else {
+            i = i + 1;
+        }
+    }
+    return jd;
+}
+
+// ---- frames ----
+
+fn ev_save_cf(b: u64) -> u64 {
+    ev_save[b] = cf_pc;
+    ev_save[b + 1] = cf_gas;
+    ev_save[b + 2] = cf_sp;
+    ev_save[b + 3] = cf_stk;
+    ev_save[b + 4] = cf_mem;
+    ev_save[b + 5] = cf_mcap;
+    ev_save[b + 6] = cf_mwords;
+    ev_save[b + 7] = cf_code;
+    ev_save[b + 8] = cf_clen;
+    ev_save[b + 9] = cf_jd;
+    ev_save[b + 10] = cf_self;
+    ev_save[b + 11] = cf_caller;
+    ev_save[b + 12] = cf_value;
+    ev_save[b + 13] = cf_data;
+    ev_save[b + 14] = cf_dlen;
+    ev_save[b + 15] = cf_static;
+    ev_save[b + 16] = cf_rd;
+    ev_save[b + 17] = cf_rdlen;
+    ev_save[b + 18] = cf_depth;
+    ev_save[b + 19] = cf_oaddr;
+    ev_save[b + 20] = cf_olen;
+    return 0;
+}
+
+fn ev_restore_cf(b: u64) -> u64 {
+    cf_pc = ev_save[b];
+    cf_gas = ev_save[b + 1];
+    cf_sp = ev_save[b + 2];
+    cf_stk = ev_save[b + 3];
+    cf_mem = ev_save[b + 4];
+    cf_mcap = ev_save[b + 5];
+    cf_mwords = ev_save[b + 6];
+    cf_code = ev_save[b + 7];
+    cf_clen = ev_save[b + 8];
+    cf_jd = ev_save[b + 9];
+    cf_self = ev_save[b + 10];
+    cf_caller = ev_save[b + 11];
+    cf_value = ev_save[b + 12];
+    cf_data = ev_save[b + 13];
+    cf_dlen = ev_save[b + 14];
+    cf_static = ev_save[b + 15];
+    cf_rd = ev_save[b + 16];
+    cf_rdlen = ev_save[b + 17];
+    cf_depth = ev_save[b + 18];
+    cf_oaddr = ev_save[b + 19];
+    cf_olen = ev_save[b + 20];
+    return 0;
+}
+
+// Runs code as a new frame at depth; returns the status, with gas left in
+// ev_r_gas (0 on an exceptional halt) and the output in ev_r_out/ev_r_len
+// (on the caller's part of the frame heap). value is copied.
+fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: u64, depth: u64) -> u64 {
+    let b = depth * EV_NF;
+    ev_save_cf(b);
+    let vw = ev_vals + 32 * depth;
+    w_copy(vw, value);
+    let mark = ev_ftop;
+    if depth == 0 {
+        ev_tab_build();
+    }
+    ev_analyze(code, clen);
+    cf_code = ev_an_code;
+    cf_clen = clen;
+    cf_jd = ev_an_jd;
+    cf_stk = ev_alloc_nz(32 * 1025);
+    cf_sp = 0;
+    cf_mem = 0;
+    cf_mcap = 0;
+    cf_mwords = 0;
+    cf_pc = 0;
+    cf_gas = gas;
+    cf_self = self;
+    cf_caller = caller;
+    cf_value = vw;
+    cf_data = data;
+    cf_dlen = dlen;
+    cf_static = stat;
+    cf_rd = 0;
+    cf_rdlen = 0;
+    cf_depth = depth;
+    cf_oaddr = 0;
+    cf_olen = 0;
+    let st = ev_run();
+    let left = cf_gas;
+    let oa = cf_oaddr;
+    let ol = cf_olen;
+    if st == EV_ERR {
+        left = 0;
+        ol = 0;
+    }
+    ev_ftop = mark;
+    let out = ev_alloc_nz(ol);
+    ev_move(out, oa, ol);
+    ev_restore_cf(b);
+    ev_r_gas = left;
+    ev_r_out = out;
+    ev_r_len = ol;
+    return st;
+}
+
+// Opcode table for the dispatch loop, rebuilt from gas.tl's op_gas /
+// op_valid / op_dyn and ev_in / ev_out at each top-level frame: static gas
+// in bits 0..31, items popped in bits 32..39, the highest stack height the
+// op may start at (1024 + in - out) in bits 40..51; EV_TBAD marks opcodes
+// that halt exceptionally (undefined, INVALID).
+const EV_TBAD = 4611686018427387904;
+const EV_M32 = 4294967295;
+var ev_tab: [u64; 256];
+
+fn ev_tab_build() -> u64 {
+    let op = 0;
+    while op < 256 fuel 256 {
+        let t = op_gas[op];
+        if op_valid[op] == 0 || op_dyn[op] == DYN_ALL || t > EV_M32 {
+            t = EV_TBAD;
+        } else {
+            let ni = ev_in[op];
+            t = t | (ni << 32) | ((1024 + ni - ev_out[op]) << 40);
+        }
+        ev_tab[op] = t;
+        op = op + 1;
+    }
+    return 0;
+}
+
+// ---- code analysis cache ----
+// A frame runs a padded copy of its code: 8 zero bytes before it and at
+// least 40 after (so running off the end reads STOP and PUSH reads its
+// immediate with load64), followed by the JUMPDEST map (one byte per code
+// byte). Code that lives in the state heap is immutable for the life of a
+// state (sx_gen), so its analysis is cached by address; other code (init
+// code from memory or a transaction) is analysed on the frame heap.
+const EV_CHB = 67108864;       // cache region bytes
+const EV_CHN = 16384;          // cache table entries (power of two)
+var ev_ch: u64;
+var ev_chtop: u64;
+var ev_chgen: u64;
+var ev_ch_key: [u64; EV_CHN];
+var ev_ch_len: [u64; EV_CHN];
+var ev_ch_val: [u64; EV_CHN];
+var ev_ch_gen: [u64; EV_CHN];
+var ev_an_code: u64;
+var ev_an_jd: u64;
+
+fn ev_an_size(n: u64) -> u64 {
+    return 8 + (n + 47) / 8 * 8 + (n + 8) / 8 * 8;
+}
+
+// Lays out the analysis of code[0..n) at dst (ev_an_size(n) zeroed bytes);
+// sets ev_an_code and ev_an_jd.
+fn ev_an_build(dst: u64, code: u64, n: u64) -> u64 {
+    let pc = dst + 8;
+    let jd = pc + (n + 47) / 8 * 8;
+    ev_move(pc, code, n);
+    let i = 0;
+    while i < n fuel 1073741824 {
+        let op = load8(code + i);
+        if op == 0x5b {
+            store8(jd + i, 1);
+            i = i + 1;
+        } else if op >= 0x60 && op <= 0x7f {
+            i = i + op - 0x5e;
+        } else {
+            i = i + 1;
+        }
+    }
+    ev_an_code = pc;
+    ev_an_jd = jd;
+    return 0;
+}
+
+fn ev_analyze(code: u64, n: u64) -> u64 {
+    let sz = ev_an_size(n);
+    if code >= sx_heap && code < sx_heap + SX_HEAP {
+        let gen = sx_gen + 1;
+        if ev_chgen != gen {
+            ev_chgen = gen;
+            ev_chtop = 0;
+        }
+        let h = (wmul(code >> 3, 2654435761) >> 20) & (EV_CHN - 1);
+        let k = 0;
+        while k < 64 fuel 64 {
+            let e = (h + k) & (EV_CHN - 1);
+            if ev_ch_gen[e] != gen {
+                if ev_chtop + sz > EV_CHB {
+                    break;
+                }
+                let dst = ev_ch + ev_chtop;
+                ev_chtop = ev_chtop + sz;
+                ev_zero(dst, sz);
+                ev_an_build(dst, code, n);
+                ev_ch_gen[e] = gen;
+                ev_ch_key[e] = code;
+                ev_ch_len[e] = n;
+                ev_ch_val[e] = dst;
+                return 0;
+            }
+            if ev_ch_key[e] == code && ev_ch_len[e] == n {
+                ev_an_code = ev_ch_val[e] + 8;
+                ev_an_jd = ev_an_code + (n + 47) / 8 * 8;
+                return 0;
+            }
+            k = k + 1;
+        }
+    }
+    ev_an_build(ev_alloc(sz), code, n);
+    return 0;
+}
+
+// The dispatch loop. Static gas and stack bounds come from ev_tab; the
+// hottest opcodes run inline here, the rest through ev_step (whose handler
+// boundaries stay stable for hooks). Stack item k is at top - 32 (k + 1).
+fn ev_run() -> u64 {
+    let code = cf_code;
+    while 1 fuel EV_FUEL {
+        let pc = cf_pc;
+        let op = load8(code + pc);
+        let t = ev_tab[op];
+        if t >= EV_TBAD {
+            return EV_ERR;
+        }
+        let g = t & EV_M32;
+        if cf_gas < g {
+            return EV_ERR;
+        }
+        if ev_trace != 0 {
+            put_num(cf_depth);
+            put(' ');
+            put_num(pc);
+            put(' ');
+            put_num(op);
+            put(' ');
+            put_num(cf_gas);
+            put(' ');
+            put_num(cf_sp);
+            put('\n');
+        }
+        cf_gas = cf_gas - g;
+        let sp = cf_sp;
+        if sp < ((t >> 32) & 255) || sp > (t >> 40) {
+            return EV_ERR;
+        }
+        let top = cf_stk + 32 * sp;
+        if op >= 0x60 {
+            if op < 0x80 {
+                // PUSH1..PUSH32: the immediate ends at e (code is padded)
+                let n = op - 0x5f;
+                let e = code + pc + 1 + n;
+                if n == 1 {
+                    store64(top, load8(code + pc + 1));
+                    store64(top + 8, 0);
+                    store64(top + 16, 0);
+                    store64(top + 24, 0);
+                } else if n <= 8 {
+                    let v = w_bswap(load64(e - 8));
+                    if n < 8 {
+                        v = w_lowbytes(v, n);
+                    }
+                    store64(top, v);
+                    store64(top + 8, 0);
+                    store64(top + 16, 0);
+                    store64(top + 24, 0);
+                } else {
+                    w_push_be(top, e, n);
+                }
+                cf_sp = sp + 1;
+                cf_pc = pc + 1 + n;
+                continue;
+            }
+            if op < 0x90 {
+                let s = top - 32 * (op - 0x7f);
+                store64(top, load64(s));
+                store64(top + 8, load64(s + 8));
+                store64(top + 16, load64(s + 16));
+                store64(top + 24, load64(s + 24));
+                cf_sp = sp + 1;
+                cf_pc = pc + 1;
+                continue;
+            }
+            if op < 0xa0 {
+                let a = top - 32;
+                let b = top - 32 * (op - 0x8e);
+                let x0 = load64(a);
+                let x1 = load64(a + 8);
+                let x2 = load64(a + 16);
+                let x3 = load64(a + 24);
+                store64(a, load64(b));
+                store64(a + 8, load64(b + 8));
+                store64(a + 16, load64(b + 16));
+                store64(a + 24, load64(b + 24));
+                store64(b, x0);
+                store64(b + 8, x1);
+                store64(b + 16, x2);
+                store64(b + 24, x3);
+                cf_pc = pc + 1;
+                continue;
+            }
+        } else if op >= 0x50 {
+            if op == 0x5b {
+                cf_pc = pc + 1;
+                continue;
+            }
+            if op == 0x56 || op == 0x57 {
+                let d = top - 32;
+                if op == 0x57 {
+                    cf_sp = sp - 2;
+                    let c = top - 64;
+                    if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) == 0 {
+                        cf_pc = pc + 1;
+                        continue;
+                    }
+                } else {
+                    cf_sp = sp - 1;
+                }
+                if (load64(d + 8) | load64(d + 16) | load64(d + 24)) != 0 {
+                    return EV_ERR;
+                }
+                let x = load64(d);
+                if x >= cf_clen {
+                    return EV_ERR;
+                }
+                if load8(cf_jd + x) == 0 {
+                    return EV_ERR;
+                }
+                cf_pc = x;
+                continue;
+            }
+            if op == 0x50 {
+                cf_sp = sp - 1;
+                cf_pc = pc + 1;
+                continue;
+            }
+            if op == 0x51 || op == 0x52 {
+                // in-bounds MLOAD / MSTORE: no expansion, no dynamic gas
+                let o = top - 32;
+                let m = cf_mwords * 32;
+                if (load64(o + 8) | load64(o + 16) | load64(o + 24)) == 0 && m >= 32 && load64(o) <= m - 32 {
+                    let p = cf_mem + load64(o);
+                    if op == 0x51 {
+                        w_load_be32(o, p);
+                        cf_pc = pc + 1;
+                        continue;
+                    }
+                    w_store_be32(p, top - 64);
+                    cf_sp = sp - 2;
+                    cf_pc = pc + 1;
+                    continue;
+                }
+            }
+            if op == 0x5f {
+                store64(top, 0);
+                store64(top + 8, 0);
+                store64(top + 16, 0);
+                store64(top + 24, 0);
+                cf_sp = sp + 1;
+                cf_pc = pc + 1;
+                continue;
+            }
+        } else if op < 0x20 {
+            let a = top - 32;
+            let b = top - 64;
+            if op == 0x01 {
+                let a0 = load64(a);
+                let a1 = load64(a + 8);
+                let a2 = load64(a + 16);
+                let b0 = load64(b);
+                let b1 = load64(b + 8);
+                let b2 = load64(b + 16);
+                let r0 = wadd(a0, b0);
+                let c = r0 < a0;
+                let s1 = wadd(a1, b1);
+                let r1 = wadd(s1, c);
+                c = (s1 < a1) | (r1 < s1);
+                let s2 = wadd(a2, b2);
+                let r2 = wadd(s2, c);
+                c = (s2 < a2) | (r2 < s2);
+                store64(b + 24, wadd(wadd(load64(a + 24), load64(b + 24)), c));
+                store64(b, r0);
+                store64(b + 8, r1);
+                store64(b + 16, r2);
+                cf_sp = sp - 1;
+                cf_pc = pc + 1;
+                continue;
+            }
+            if op == 0x03 {
+                w_sub(b, a, b);
+                cf_sp = sp - 1;
+                cf_pc = pc + 1;
+                continue;
+            }
+            if op == 0x02 {
+                w_mul(b, a, b);
+                cf_sp = sp - 1;
+                cf_pc = pc + 1;
+                continue;
+            }
+            if op >= 0x10 && op <= 0x14 {
+                let v = 0;
+                if op == 0x14 {
+                    v = ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8))
+                        | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
+                } else if op == 0x10 {
+                    v = w_lt(a, b);
+                } else if op == 0x11 {
+                    v = w_lt(b, a);
+                } else if op == 0x12 {
+                    v = w_slt(a, b);
+                } else {
+                    v = w_slt(b, a);
+                }
+                store64(b, v);
+                store64(b + 8, 0);
+                store64(b + 16, 0);
+                store64(b + 24, 0);
+                cf_sp = sp - 1;
+                cf_pc = pc + 1;
+                continue;
+            }
+            if op == 0x15 {
+                store64(a, (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0);
+                store64(a + 8, 0);
+                store64(a + 16, 0);
+                store64(a + 24, 0);
+                cf_pc = pc + 1;
+                continue;
+            }
+            if op >= 0x16 && op <= 0x18 {
+                if op == 0x16 {
+                    store64(b, load64(a) & load64(b));
+                    store64(b + 8, load64(a + 8) & load64(b + 8));
+                    store64(b + 16, load64(a + 16) & load64(b + 16));
+                    store64(b + 24, load64(a + 24) & load64(b + 24));
+                } else if op == 0x17 {
+                    store64(b, load64(a) | load64(b));
+                    store64(b + 8, load64(a + 8) | load64(b + 8));
+                    store64(b + 16, load64(a + 16) | load64(b + 16));
+                    store64(b + 24, load64(a + 24) | load64(b + 24));
+                } else {
+                    store64(b, load64(a) ^ load64(b));
+                    store64(b + 8, load64(a + 8) ^ load64(b + 8));
+                    store64(b + 16, load64(a + 16) ^ load64(b + 16));
+                    store64(b + 24, load64(a + 24) ^ load64(b + 24));
+                }
+                cf_sp = sp - 1;
+                cf_pc = pc + 1;
+                continue;
+            }
+        }
+        let r = ev_step(op);
+        if r != EV_CONT {
+            return r;
+        }
+    }
+    return EV_ERR;
+}
+
+
+fn ev_step(op: u64) -> u64 {
+    if op < 0x20 {
+        return ev_arith(op);
+    }
+    if op >= 0x60 && op <= 0x7f {
+        let n = op - 0x5f;
+        let d = cf_stk + 32 * cf_sp;
+        let s = cf_pc + 1;
+        if s + n <= cf_clen {
+            w_from_be(d, cf_code, s, n);
+        } else {
+            ev_zero(ev_buf, 32);
+            if s < cf_clen {
+                ev_move(ev_buf, cf_code + s, cf_clen - s);
+            }
+            w_from_be(d, ev_buf, 0, n);
+        }
+        cf_sp = cf_sp + 1;
+        cf_pc = cf_pc + 1 + n;
+        return EV_CONT;
+    }
+    if op >= 0x80 && op <= 0x8f {
+        w_copy(cf_stk + 32 * cf_sp, ev_a(op - 0x80));
+        cf_sp = cf_sp + 1;
+        cf_pc = cf_pc + 1;
+        return EV_CONT;
+    }
+    if op >= 0x90 && op <= 0x9f {
+        let t = ev_tw(0);
+        let x = ev_a(op - 0x8f);
+        w_copy(t, ev_a(0));
+        w_copy(ev_a(0), x);
+        w_copy(x, t);
+        cf_pc = cf_pc + 1;
+        return EV_CONT;
+    }
+    if op < 0x50 {
+        return ev_env_op(op);
+    }
+    if op < 0x60 {
+        return ev_flow(op);
+    }
+    if op >= 0xa0 && op <= 0xa4 {
+        if cf_static {
+            return EV_ERR;
+        }
+        if ev_mem(ev_a(0), ev_a(1)) == 0 {
+            return EV_ERR;
+        }
+        let n = ev_size(ev_a(1));
+        if ev_use(gp(GP_LOG_DATA) * n) == 0 {
+            return EV_ERR;
+        }
+        lg_add(acct_addr(cf_self), op - 0xa0, cf_mem + ev_moff, n);
+        ev_logs = ev_logs + 1;
+        cf_sp = cf_sp - (op - 0xa0 + 2);
+        cf_pc = cf_pc + 1;
+        return EV_CONT;
+    }
+    if op == 0xf3 || op == 0xfd {
+        if ev_mem(ev_a(0), ev_a(1)) == 0 {
+            return EV_ERR;
+        }
+        cf_olen = ev_size(ev_a(1));
+        cf_oaddr = cf_mem + ev_moff;
+        cf_sp = cf_sp - 2;
+        if op == 0xf3 {
+            return EV_OK;
+        }
+        return EV_REVERT;
+    }
+    if op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xfa {
+        return ev_call(op);
+    }
+    if op == 0xf0 || op == 0xf5 {
+        return ev_create(op);
+    }
+    if op == 0xff {
+        return ev_selfdestruct();
+    }
+    if op == 0xef {
+        return tp_op_ef();           // tempo.tl (op_valid only T14+)
+    }
+    return EV_ERR;
+}
+
+fn ev_arith(op: u64) -> u64 {
+    cf_pc = cf_pc + 1;
+    if op == 0x00 {
+        cf_olen = 0;
+        return EV_OK;
+    }
+    let a = ev_a(0);
+    if op == 0x15 {
+        w_set64(a, w_is_zero(a));
+        return EV_CONT;
+    }
+    if op == 0x19 {
+        w_not(a, a);
+        return EV_CONT;
+    }
+    if op == 0x1e {
+        w_clz(a, a);
+        return EV_CONT;
+    }
+    let b = ev_a(1);
+    if op == 0x08 || op == 0x09 {
+        let n = ev_a(2);
+        if op == 0x08 {
+            w_addmod(n, a, b, n);
+        } else {
+            w_mulmod(n, a, b, n);
+        }
+        cf_sp = cf_sp - 2;
+        return EV_CONT;
+    }
+    if op == 0x01 {
+        w_add(b, a, b);
+    } else if op == 0x02 {
+        w_mul(b, a, b);
+    } else if op == 0x03 {
+        w_sub(b, a, b);
+    } else if op == 0x04 {
+        w_div(b, a, b);
+    } else if op == 0x05 {
+        w_sdiv(b, a, b);
+    } else if op == 0x06 {
+        w_mod(b, a, b);
+    } else if op == 0x07 {
+        w_smod(b, a, b);
+    } else if op == 0x0a {
+        if ev_use(gp(GP_EXP_BYTE) * w_bytelen(b)) == 0 {
+            return EV_ERR;
+        }
+        w_exp(b, a, b);
+    } else if op == 0x0b {
+        w_signext(b, a, b);
+    } else if op == 0x10 {
+        w_set64(b, w_lt(a, b));
+    } else if op == 0x11 {
+        w_set64(b, w_gt(a, b));
+    } else if op == 0x12 {
+        w_set64(b, w_slt(a, b));
+    } else if op == 0x13 {
+        w_set64(b, w_sgt(a, b));
+    } else if op == 0x14 {
+        w_set64(b, w_eq(a, b));
+    } else if op == 0x16 {
+        w_and(b, a, b);
+    } else if op == 0x17 {
+        w_or(b, a, b);
+    } else if op == 0x18 {
+        w_xor(b, a, b);
+    } else if op == 0x1a {
+        w_byte(b, a, b);
+    } else if op == 0x1b {
+        w_shl(b, a, b);
+    } else if op == 0x1c {
+        w_shr(b, a, b);
+    } else if op == 0x1d {
+        w_sar(b, a, b);
+    } else {
+        return EV_ERR;
+    }
+    cf_sp = cf_sp - 1;
+    return EV_CONT;
+}
+
+// CALLDATACOPY / CODECOPY / RETURNDATACOPY / MCOPY style: dst word, n bytes.
+fn ev_copy_cost(dst_w: u64, size_w: u64) -> u64 {
+    if ev_mem(dst_w, size_w) == 0 {
+        return 0;
+    }
+    let n = ev_size(size_w);
+    return ev_use(gp(GP_COPY) * ev_words(n));
+}
+
+// keccak256 of the decimal digits of n (state tests' BLOCKHASH).
+fn ev_blockhash(d: u64, n: u64) -> u64 {
+    let k = 0;
+    let v = n;
+    while 1 fuel 32 {
+        store8(ev_buf + 64 + k, '0' + v % 10);
+        k = k + 1;
+        v = v / 10;
+        if v == 0 {
+            break;
+        }
+    }
+    let i = 0;
+    while i < k fuel 32 {
+        store8(ev_buf + i, load8(ev_buf + 64 + k - 1 - i));
+        i = i + 1;
+    }
+    w_keccak(d, ev_buf, 0, k);
+    return 0;
+}
+
+fn ev_env_op(op: u64) -> u64 {
+    cf_pc = cf_pc + 1;
+    if op == 0x20 {
+        if ev_mem(ev_a(0), ev_a(1)) == 0 {
+            return EV_ERR;
+        }
+        let n = ev_size(ev_a(1));
+        if ev_use(gp(GP_KECCAK_WORD) * ev_words(n)) == 0 {
+            return EV_ERR;
+        }
+        w_keccak(ev_a(1), cf_mem, ev_moff, n);
+        cf_sp = cf_sp - 1;
+        return EV_CONT;
+    }
+    if op == 0x30 {
+        return ev_pushw(acct_addr(cf_self)) + EV_CONT;
+    }
+    if op == 0x31 || op == 0x3b || op == 0x3f {
+        let i = ev_addr_arg(0);
+        if ev_use(ev_access(i)) == 0 {
+            return EV_ERR;
+        }
+        let d = ev_a(0);
+        if op == 0x31 {
+            w_copy(d, acct_balance(i));
+        } else if op == 0x3b {
+            w_set64(d, sx_clen[i]);
+        } else {
+            if sx_live[i] == 0 || sx_empty(i) {
+                w_zero(d);
+            } else {
+                w_keccak(d, sx_code[i], 0, sx_clen[i]);
+            }
+        }
+        return EV_CONT;
+    }
+    if op == 0x32 {
+        return ev_pushw(acct_addr(ev_origin)) + EV_CONT;
+    }
+    if op == 0x33 {
+        return ev_pushw(acct_addr(cf_caller)) + EV_CONT;
+    }
+    if op == 0x34 {
+        return ev_pushw(cf_value) + EV_CONT;
+    }
+    if op == 0x35 {
+        ev_copy_pad(ev_buf, cf_data, cf_dlen, ev_a(0), 32);
+        w_from_be(ev_a(0), ev_buf, 0, 32);
+        return EV_CONT;
+    }
+    if op == 0x36 {
+        return ev_push64(cf_dlen) + EV_CONT;
+    }
+    if op == 0x37 || op == 0x39 {
+        if ev_copy_cost(ev_a(0), ev_a(2)) == 0 {
+            return EV_ERR;
+        }
+        let n = ev_size(ev_a(2));
+        if op == 0x37 {
+            ev_copy_pad(cf_mem + ev_moff, cf_data, cf_dlen, ev_a(1), n);
+        } else {
+            ev_copy_pad(cf_mem + ev_moff, cf_code, cf_clen, ev_a(1), n);
+        }
+        cf_sp = cf_sp - 3;
+        return EV_CONT;
+    }
+    if op == 0x38 {
+        return ev_push64(cf_clen) + EV_CONT;
+    }
+    if op == 0x3a {
+        return ev_pushw(ev_price) + EV_CONT;
+    }
+    if op == 0x3c {
+        let i = ev_addr_arg(0);
+        if ev_use(ev_access(i)) == 0 {
+            return EV_ERR;
+        }
+        if ev_copy_cost(ev_a(1), ev_a(3)) == 0 {
+            return EV_ERR;
+        }
+        let n = ev_size(ev_a(3));
+        ev_copy_pad(cf_mem + ev_moff, sx_code[i], sx_clen[i], ev_a(2), n);
+        cf_sp = cf_sp - 4;
+        return EV_CONT;
+    }
+    if op == 0x3d {
+        return ev_push64(cf_rdlen) + EV_CONT;
+    }
+    if op == 0x3e {
+        let o = ev_a(1);
+        let s = ev_a(2);
+        if w_fits64(o) == 0 || w_fits64(s) == 0 {
+            return EV_ERR;
+        }
+        let off = w_low64(o);
+        let n = w_low64(s);
+        if off > cf_rdlen || n > cf_rdlen - off {
+            return EV_ERR;
+        }
+        if ev_copy_cost(ev_a(0), s) == 0 {
+            return EV_ERR;
+        }
+        if n > 0 {
+            ev_move(cf_mem + ev_moff, cf_rd + off, n);
+        }
+        cf_sp = cf_sp - 3;
+        return EV_CONT;
+    }
+    if op == 0x40 {
+        let d = ev_a(0);
+        let num = w_low64(ev_env + 32 * ENV_NUMBER);
+        if w_fits64(d) == 0 {
+            w_zero(d);
+            return EV_CONT;
+        }
+        let n = w_low64(d);
+        if n < num && n + 256 >= num {
+            ev_blockhash(d, n);
+        } else {
+            w_zero(d);
+        }
+        return EV_CONT;
+    }
+    if op == 0x41 {
+        return ev_pushw(ev_env + 32 * ENV_COINBASE) + EV_CONT;
+    }
+    if op == 0x42 {
+        return ev_pushw(ev_env + 32 * ENV_TIMESTAMP) + EV_CONT;
+    }
+    if op == 0x43 {
+        return ev_pushw(ev_env + 32 * ENV_NUMBER) + EV_CONT;
+    }
+    if op == 0x44 {
+        return ev_pushw(ev_env + 32 * ENV_PREVRANDAO) + EV_CONT;
+    }
+    if op == 0x45 {
+        return ev_pushw(ev_env + 32 * ENV_GASLIMIT) + EV_CONT;
+    }
+    if op == 0x46 {
+        return ev_pushw(ev_env + 32 * ENV_CHAINID) + EV_CONT;
+    }
+    if op == 0x47 {
+        return ev_pushw(acct_balance(cf_self)) + EV_CONT;
+    }
+    if op == 0x48 {
+        return ev_pushw(ev_env + 32 * ENV_BASEFEE) + EV_CONT;
+    }
+    if op == 0x49 {
+        let d = ev_a(0);
+        if w_fits64(d) && w_low64(d) < ev_nblobs {
+            w_copy(d, ev_blobs + 32 * w_low64(d));
+        } else {
+            w_zero(d);
+        }
+        return EV_CONT;
+    }
+    if op == 0x4a {
+        return ev_pushw(ev_blobfee) + EV_CONT;
+    }
+    if op == 0x4f {
+        return tp_op_millis();       // tempo.tl (op_valid only T0..T1B)
+    }
+    return EV_ERR;
+}
+
+fn ev_jump_ok(d: u64) -> u64 {
+    if w_fits64(d) == 0 {
+        return 0;
+    }
+    let x = w_low64(d);
+    if x >= cf_clen {
+        return 0;
+    }
+    if load8(cf_jd + x) == 0 {
+        return 0;
+    }
+    cf_pc = x;
+    return 1;
+}
+
+fn ev_flow(op: u64) -> u64 {
+    if op == 0x56 {
+        let d = ev_a(0);
+        cf_sp = cf_sp - 1;
+        if ev_jump_ok(d) == 0 {
+            return EV_ERR;
+        }
+        return EV_CONT;
+    }
+    if op == 0x57 {
+        let d = ev_a(0);
+        let c = ev_a(1);
+        cf_sp = cf_sp - 2;
+        if w_is_zero(c) {
+            cf_pc = cf_pc + 1;
+            return EV_CONT;
+        }
+        if ev_jump_ok(d) == 0 {
+            return EV_ERR;
+        }
+        return EV_CONT;
+    }
+    cf_pc = cf_pc + 1;
+    if op == 0x50 {
+        cf_sp = cf_sp - 1;
+        return EV_CONT;
+    }
+    if op == 0x51 {
+        if ev_mem_u(ev_a(0), 32) == 0 {
+            return EV_ERR;
+        }
+        w_from_be(ev_a(0), cf_mem, ev_moff, 32);
+        return EV_CONT;
+    }
+    if op == 0x52 {
+        if ev_mem_u(ev_a(0), 32) == 0 {
+            return EV_ERR;
+        }
+        w_to_be(cf_mem, ev_moff, ev_a(1));
+        cf_sp = cf_sp - 2;
+        return EV_CONT;
+    }
+    if op == 0x53 {
+        if ev_mem_u(ev_a(0), 1) == 0 {
+            return EV_ERR;
+        }
+        store8(cf_mem + ev_moff, load64(ev_a(1)) & 255);
+        cf_sp = cf_sp - 2;
+        return EV_CONT;
+    }
+    if op == 0x54 {
+        let e = sx_sfind(0, cf_self, ev_a(0), 1) - 1;
+        let g = gp(GP_WARM);
+        if sx_warm_slot(e) {
+            g = gp(GP_COLD_SLOAD);
+        }
+        if ev_use(g) == 0 {
+            return EV_ERR;
+        }
+        w_copy(ev_a(0), sx_ent(e) + 40);
+        return EV_CONT;
+    }
+    if op == 0x55 {
+        return ev_sstore();
+    }
+    if op == 0x58 {
+        return ev_push64(cf_pc - 1) + EV_CONT;
+    }
+    if op == 0x59 {
+        return ev_push64(cf_mwords * 32) + EV_CONT;
+    }
+    if op == 0x5a {
+        return ev_push64(cf_gas) + EV_CONT;
+    }
+    if op == 0x5b {
+        return EV_CONT;
+    }
+    if op == 0x5c {
+        let e = sx_sfind(1, cf_self, ev_a(0), 0);
+        if e == 0 {
+            w_zero(ev_a(0));
+        } else {
+            w_copy(ev_a(0), sx_tent(e - 1) + 40);
+        }
+        return EV_CONT;
+    }
+    if op == 0x5d {
+        if cf_static {
+            return EV_ERR;
+        }
+        let e = sx_sfind(1, cf_self, ev_a(0), 1) - 1;
+        if w_eq(sx_tent(e) + 40, ev_a(1)) == 0 {
+            sx_t_write(e, ev_a(1));
+        }
+        cf_sp = cf_sp - 2;
+        return EV_CONT;
+    }
+    if op == 0x5e {
+        let dw = ev_a(0);
+        let sw = ev_a(1);
+        let zw = ev_a(2);
+        if ev_mem(sw, zw) == 0 {
+            return EV_ERR;
+        }
+        let so = ev_moff;
+        if ev_copy_cost(dw, zw) == 0 {
+            return EV_ERR;
+        }
+        let n = ev_size(zw);
+        if n > 0 {
+            ev_move(cf_mem + ev_moff, cf_mem + so, n);
+        }
+        cf_sp = cf_sp - 3;
+        return EV_CONT;
+    }
+    if op == 0x5f {
+        return ev_push64(0) + EV_CONT;
+    }
+    return EV_ERR;
+}
+
+// EIP-2200 / 2929 / 3529 SSTORE.
+fn ev_sstore() -> u64 {
+    if cf_static {
+        return EV_ERR;
+    }
+    if cf_gas <= gp(GP_SSTORE_STIPEND) {
+        return EV_ERR;
+    }
+    let key = ev_a(0);
+    let val = ev_a(1);
+    let e = sx_sfind(0, cf_self, key, 1) - 1;
+    let ea = sx_ent(e);
+    let cur = ea + 40;
+    let orig = ea + 72;
+    let g = 0;
+    if sx_warm_slot(e) {
+        g = gp(GP_COLD_SLOAD);
+    }
+    let warm = gp(GP_WARM);
+    let rf = 0;
+    if w_eq(cur, val) {
+        g = g + warm;
+    } else if w_eq(orig, cur) {
+        if w_is_zero(orig) {
+            g = g + gp(GP_SSTORE_SET);
+        } else {
+            g = g + gp(GP_SSTORE_RESET);
+            if w_is_zero(val) {
+                rf = gp(GP_SSTORE_CLEAR_REFUND);
+            }
+        }
+    } else {
+        g = g + warm;
+        if w_is_zero(orig) == 0 {
+            if w_is_zero(cur) {
+                rf = neg(gp(GP_SSTORE_CLEAR_REFUND));
+            } else if w_is_zero(val) {
+                rf = gp(GP_SSTORE_CLEAR_REFUND);
+            }
+        }
+        if w_eq(orig, val) {
+            if w_is_zero(orig) {
+                rf = wadd(rf, gp(GP_SSTORE_SET_REFUND));
+            } else {
+                rf = wadd(rf, gp(GP_SSTORE_RESET) - warm);
+            }
+        }
+    }
+    if ev_use(g) == 0 {
+        return EV_ERR;
+    }
+    if gas_tempo >= TEMPO_T7 && tp_sstore_credits(cf_self, cur, val) == 0 {
+        return EV_ERR;               // tempo.tl TIP-1060 storage credits
+    }
+    if rf != 0 {
+        sx_refund_add(rf);
+    }
+    if w_eq(cur, val) == 0 {
+        sx_sto_write(e, val);
+    }
+    cf_sp = cf_sp - 2;
+    return EV_CONT;
+}
+
+// Reclaim the previous return data buffer when it is the newest allocation.
+fn ev_drop_rd() -> u64 {
+    if cf_rdlen > 0 && cf_rd + (cf_rdlen + 7) / 8 * 8 == ev_fh + ev_ftop {
+        ev_ftop = cf_rd - ev_fh;
+    }
+    cf_rd = 0;
+    cf_rdlen = 0;
+    return 0;
+}
+
+// Precompile n on in[0..len) with gas: status as a frame's; sets ev_r_*.
+fn ev_precompile(i: u64, inp: u64, n: u64, gas: u64) -> u64 {
+    if gas_tempo != TEMPO_NONE && tp_is_precompile(acct_addr(i)) {
+        return tp_precompile(i, inp, n, gas);   // tempo.tl
+    }
+    let p = load64(acct_addr(i));
+    let r = pc_call(p, inp, 0, n, gas);
+    if r == 2 {
+        evm_unsupported = 1;
+    }
+    if r != 0 {
+        ev_r_gas = 0;
+        ev_r_out = 0;
+        ev_r_len = 0;
+        return EV_ERR;
+    }
+    ev_r_gas = gas - pc_gas;
+    ev_r_len = pc_out_len;
+    ev_r_out = ev_alloc_nz(pc_out_len);
+    ev_move(ev_r_out, pc_out, pc_out_len);
+    return EV_OK;
+}
+
+// CALL CALLCODE DELEGATECALL STATICCALL.
+fn ev_call(op: u64) -> u64 {
+    let has_value = op == 0xf1 || op == 0xf2;
+    let k = 2;
+    let vw = ev_tw(1);
+    w_zero(vw);
+    if has_value {
+        w_copy(vw, ev_a(2));
+        k = 3;
+    }
+    let nz = w_is_zero(vw) == 0;
+    if op == 0xf1 && nz && cf_static {
+        return EV_ERR;
+    }
+    if ev_mem(ev_a(k), ev_a(k + 1)) == 0 {
+        return EV_ERR;
+    }
+    let ioff = ev_moff;
+    let isz = ev_size(ev_a(k + 1));
+    if ev_mem(ev_a(k + 2), ev_a(k + 3)) == 0 {
+        return EV_ERR;
+    }
+    let ooff = ev_moff;
+    let osz = ev_size(ev_a(k + 3));
+    let target = ev_addr_arg(1);
+    let cost = ev_access(target);
+    if nz {
+        cost = cost + gp(GP_CALL_VALUE);
+        if op == 0xf1 && (sx_live[target] == 0 || sx_empty(target)) {
+            cost = cost + gp(GP_NEW_ACCOUNT);
+        }
+    }
+    let codei = target;
+    let dl = ev_delegate(target);
+    if dl != 0 {
+        codei = dl - 1;
+        cost = cost + ev_access(codei);
+    }
+    if ev_use(cost) == 0 {
+        return EV_ERR;
+    }
+    let avail = cf_gas - cf_gas / 64;
+    let gw = ev_a(0);
+    let send = avail;
+    if w_fits64(gw) && w_low64(gw) < avail {
+        send = w_low64(gw);
+    }
+    cf_gas = cf_gas - send;
+    if nz {
+        send = send + gp(GP_CALL_STIPEND);
+    }
+    cf_sp = cf_sp - (k + 4);
+    cf_pc = cf_pc + 1;
+    ev_drop_rd();
+    if cf_depth >= EV_MAXDEPTH || (has_value && nz && ev_bal_lt(cf_self, vw)) {
+        cf_gas = cf_gas + send;
+        return ev_push64(0) + EV_CONT;
+    }
+    let snap = jr_n;
+    let self = target;
+    let caller = cf_self;
+    let value = vw;
+    let stat = cf_static;
+    let pre = ev_is_precompile(target);
+    if op == 0xf1 {
+        if sx_live[target] == 0 {
+            if pre == 0 && nz == 0 {
+                cf_gas = cf_gas + send;
+                return ev_push64(1) + EV_CONT;
+            }
+            sx_make_live(target);
+        }
+        sx_touch_j(target);
+        ev_transfer(cf_self, target, vw);
+    } else if op == 0xf2 {
+        self = cf_self;
+    } else if op == 0xf4 {
+        self = cf_self;
+        caller = cf_caller;
+        value = cf_value;
+    } else {
+        stat = 1;
+        if sx_live[target] {
+            sx_touch_j(target);
+        }
+    }
+    let st = EV_OK;
+    if pre {
+        ev_pc_static = stat | cf_static;           // tempo seam: TIP-20 mutate() under STATICCALL
+        ev_pc_delegate = op == 0xf2 || op == 0xf4;  // tempo seam: DelegateCallNotAllowed
+        st = ev_precompile(target, cf_mem + ioff, isz, send);
+        ev_pc_static = 0;
+        ev_pc_delegate = 0;
+    } else if sx_clen[codei] == 0 {
+        ev_r_gas = send;
+        ev_r_out = 0;
+        ev_r_len = 0;
+    } else {
+        st = ev_exec_frame(sx_code[codei], sx_clen[codei], self, caller, value, cf_mem + ioff, isz, stat, send, cf_depth + 1);
+    }
+    if st != EV_OK {
+        jr_revert(snap);
+    }
+    cf_gas = cf_gas + ev_r_gas;
+    cf_rd = ev_r_out;
+    cf_rdlen = ev_r_len;
+    let n = osz;
+    if cf_rdlen < n {
+        n = cf_rdlen;
+    }
+    if n > 0 {
+        ev_move(cf_mem + ooff, cf_rd, n);
+    }
+    return ev_push64(st == EV_OK) + EV_CONT;
+}
+
+// Address of CREATE: keccak(rlp([sender, nonce]))[12:] into d.
+fn ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
+    let b = ev_buf;
+    w_to_be(b, 128, acct_addr(sender));
+    store8(b + 1, 0x94);
+    let i = 0;
+    while i < 20 fuel 20 {
+        store8(b + 2 + i, load8(b + 140 + i));
+        i = i + 1;
+    }
+    let p = 22;
+    if nonce == 0 {
+        store8(b + p, 0x80);
+        p = p + 1;
+    } else if nonce < 128 {
+        store8(b + p, nonce);
+        p = p + 1;
+    } else {
+        let nb = 0;
+        let v = nonce;
+        while v > 0 fuel 9 {
+            nb = nb + 1;
+            v = v >> 8;
+        }
+        store8(b + p, 0x80 + nb);
+        let j = 0;
+        while j < nb fuel 8 {
+            store8(b + p + 1 + j, (nonce >> (8 * (nb - 1 - j))) & 255);
+            j = j + 1;
+        }
+        p = p + 1 + nb;
+    }
+    store8(b, 0xc0 + p - 1);
+    w_keccak(d, b, 0, p);
+    store64(d + 16, load64(d + 16) & 0xffffffff);
+    store64(d + 24, 0);
+    return 0;
+}
+
+// Address of CREATE2: keccak(0xff ++ sender ++ salt ++ keccak(init))[12:].
+fn ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
+    let b = ev_buf;
+    w_to_be(b, 128, acct_addr(sender));
+    store8(b, 0xff);
+    let i = 0;
+    while i < 20 fuel 20 {
+        store8(b + 1 + i, load8(b + 140 + i));
+        i = i + 1;
+    }
+    w_to_be(b, 21, salt);
+    keccak256(init, n, b + 53);
+    w_keccak(d, b, 0, 85);
+    store64(d + 16, load64(d + 16) & 0xffffffff);
+    store64(d + 24, 0);
+    return 0;
+}
+
+// Runs a creation at account t from sender with value and init code; gas is
+// what the new frame gets. Shared by CREATE/CREATE2 and create transactions.
+// The caller did the nonce bump and warmed t. Returns the status; ev_r_gas
+// is the gas left; on success t holds the code and ev_r_len is 0.
+fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, depth: u64) -> u64 {
+    if sx_nonce[t] != 0 || sx_clen[t] != 0 || sx_has_storage(t) {
+        ev_r_gas = 0;
+        ev_r_out = 0;
+        ev_r_len = 0;
+        return EV_ERR;
+    }
+    let snap = jr_n;
+    sx_mark_new(t);
+    sx_set_nonce(t, 1);
+    sx_touch_j(t);
+    ev_transfer(sender, t, value);
+    let st = EV_OK;
+    if n > 0 {
+        st = ev_exec_frame(init, n, t, sender, value, 0, 0, 0, gas, depth);
+    } else {
+        ev_r_gas = gas;
+        ev_r_out = 0;
+        ev_r_len = 0;
+    }
+    if st == EV_OK {
+        let cl = ev_r_len;
+        let bad = 0;
+        if cl > gp(GP_MAX_CODE) {
+            bad = 1;
+        } else if cl > 0 && load8(ev_r_out) == 0xef {
+            bad = 1;
+        } else if gp(GP_CODE_DEPOSIT) * cl > ev_r_gas {
+            bad = 1;
+        }
+        if bad {
+            st = EV_ERR;
+            ev_r_gas = 0;
+        } else {
+            ev_r_gas = ev_r_gas - gp(GP_CODE_DEPOSIT) * cl;
+            if cl > 0 {
+                let a = sx_halloc(cl);
+                sx_bytes_copy(a, ev_r_out, cl);
+                sx_set_code(t, a, cl);
+            }
+        }
+        ev_r_len = 0;
+    }
+    if st != EV_OK {
+        jr_revert(snap);
+        if st == EV_ERR {
+            ev_r_len = 0;
+        }
+    }
+    return st;
+}
+
+fn ev_create(op: u64) -> u64 {
+    if cf_static {
+        return EV_ERR;
+    }
+    if ev_mem(ev_a(1), ev_a(2)) == 0 {
+        return EV_ERR;
+    }
+    let off = ev_moff;
+    let n = ev_size(ev_a(2));
+    if n > gp(GP_MAX_INITCODE) {
+        return EV_ERR;
+    }
+    let g = gp(GP_INITCODE_WORD) * ev_words(n);
+    if op == 0xf5 {
+        g = g + gp(GP_KECCAK_WORD) * ev_words(n);
+    }
+    if ev_use(g) == 0 {
+        return EV_ERR;
+    }
+    let vw = ev_tw(2);
+    w_copy(vw, ev_a(0));
+    let salt = ev_tw(3);
+    if op == 0xf5 {
+        w_copy(salt, ev_a(3));
+        cf_sp = cf_sp - 4;
+    } else {
+        cf_sp = cf_sp - 3;
+    }
+    cf_pc = cf_pc + 1;
+    ev_drop_rd();
+    if cf_depth >= EV_MAXDEPTH || ev_bal_lt(cf_self, vw) {
+        return ev_push64(0) + EV_CONT;
+    }
+    let nonce = sx_nonce[cf_self];
+    if nonce == 18446744073709551615 {
+        return ev_push64(0) + EV_CONT;
+    }
+    let aw = ev_tw(4);
+    if op == 0xf5 {
+        ev_create2_addr(aw, cf_self, salt, cf_mem + off, n);
+    } else {
+        ev_create_addr(aw, cf_self, nonce);
+    }
+    sx_set_nonce(cf_self, nonce + 1);
+    let gas = cf_gas - cf_gas / 64;
+    cf_gas = cf_gas - gas;
+    let t = sx_slot(aw);
+    sx_warm_acct(t);
+    // value word must survive the child frame: keep it per depth
+    let v2 = ev_vals + 32 * (EV_MAXDEPTH + 1);
+    w_copy(v2, vw);
+    let st = ev_do_create(cf_self, t, v2, cf_mem + off, n, gas, cf_depth + 1);
+    cf_gas = cf_gas + ev_r_gas;
+    if st == EV_REVERT {
+        cf_rd = ev_r_out;
+        cf_rdlen = ev_r_len;
+    }
+    if st == EV_OK {
+        return ev_pushw(acct_addr(t)) + EV_CONT;
+    }
+    return ev_push64(0) + EV_CONT;
+}
+
+// EIP-6780 SELFDESTRUCT.
+fn ev_selfdestruct() -> u64 {
+    if cf_static {
+        return EV_ERR;
+    }
+    let b = ev_addr_arg(0);
+    let g = 0;
+    if sx_warm_acct(b) {
+        g = gp(GP_COLD_ACCOUNT);
+    }
+    let bal = ev_tw(5);
+    w_copy(bal, acct_balance(cf_self));
+    if w_is_zero(bal) == 0 && (sx_live[b] == 0 || sx_empty(b)) {
+        g = g + gp(GP_SELFDESTRUCT_NEW);
+    }
+    if ev_use(g) == 0 {
+        return EV_ERR;
+    }
+    cf_sp = cf_sp - 1;
+    sx_make_live(b);
+    sx_touch_j(b);
+    if b != cf_self {
+        ev_transfer(cf_self, b, bal);
+    }
+    if sx_new[cf_self] == 1 {
+        if b == cf_self {
+            w_zero(ev_tw(6));
+            sx_set_bal(cf_self, ev_tw(6));
+        }
+        sx_mark_dead(cf_self);
+    }
+    cf_olen = 0;
+    return EV_OK;
+}

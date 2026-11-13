@@ -1,0 +1,285 @@
+// tl-exec logs.tl: the logs a transaction emits (state tests' post logs
+// hash; node receipts). Prefix lg_.
+//   lg_reset()                       before each transaction
+//   lg_add(addr_w, ntop, data, n)    at LOG0..LOG4 (evm.tl): topics are the
+//                                    stack words ev_a(2) .. ev_a(1 + ntop)
+//   lg_emit(addr_w, ntop, topics, data, n)
+//                                    a log from tl code inside a transaction
+//                                    (Tempo precompiles, fee hooks): topics =
+//                                    ntop 32-byte big-endian words at topics;
+//                                    reverted like an EVM log
+//   lg_append(addr_w, ntop, topics, data, n)
+//                                    the same, outside any transaction (after
+//                                    tx_run, e.g. a node's fee Transfer log):
+//                                    never dropped until lg_reset
+//   lg_sync()                        before sx_tx_end clears the journal (tx.tl)
+// Reading the transaction's logs (after tx_run):
+//   lg_count()                       logs kept
+//   lg_addr(k) -> 20 bytes   lg_ntop(k)   lg_topic(k, t) -> 32 bytes BE
+//   lg_data(k) -> addr       lg_dlen(k)
+//   lg_rlp() -> len                  rlp([[addr, [topics], data], ...]) at lg_rlp_buf()
+//                                    (valid until the next lg_rlp / lg_hash)
+//   lg_item_rlp(k, out) -> len       one log's RLP at out (receipts)
+//   lg_hash(out32)                   keccak256(lg_rlp bytes)
+// Reverts: each journaled log pushes a journal entry of its own kind (LG_J,
+// which jr_revert ignores) naming the log, so a log survives exactly while
+// that entry is still in the journal: below jr_n and not overwritten by
+// entries pushed after a revert (kind LG_J and index k at its slot).
+// lg_sync() (also run at every add, so survivors stay a prefix) drops
+// reverted logs; an lg_append log (jpos LG_KEEP) always survives. Records
+// live in an mmap'd heap: per log
+//   jpos, ntop, dlen (3 words), addr (20 bytes), topics (32 * ntop), data.
+
+const LG_J = 64;              // journal kind (state.tl's J_x stop at 11)
+const LG_MAX = 1048576;       // logs per transaction
+const LG_HEAP = 1073741824;   // record bytes (mmap'd, touched on use)
+const LG_KEEP = 0xffffffffffffffff;   // jpos of an lg_append log
+
+var lg_ready: u64;
+var lg_n: u64;
+var lg_tab: u64;    // record offsets, LG_MAX + 1 words
+var lg_heap: u64;
+var lg_hp: u64;     // bytes used
+var lg_out: u64;    // RLP output buffer (mmap'd)
+
+fn lg_init() -> u64 {
+    if lg_ready == 0 {
+        lg_tab = mmap(8 * (LG_MAX + 1));
+        lg_heap = mmap(LG_HEAP);
+        lg_out = mmap(LG_HEAP);
+        lg_ready = 1;
+    }
+    return 0;
+}
+
+fn lg_reset() -> u64 {
+    lg_n = 0;
+    lg_hp = 0;
+    return 0;
+}
+
+fn lg_count() -> u64 {
+    return lg_n;
+}
+
+fn lg_sync() -> u64 {
+    while lg_n > 0 fuel LG_MAX {
+        let r = lg_heap + load64(lg_tab + 8 * (lg_n - 1));
+        let j = load64(r);
+        if j == LG_KEEP {
+            break;
+        }
+        if j < jr_n && jr_k[j] == LG_J && jr_a[j] == lg_n - 1 {
+            break;
+        }
+        lg_n = lg_n - 1;
+        lg_hp = load64(lg_tab + 8 * lg_n);
+    }
+    return 0;
+}
+
+// The record for a log; topics come from the stack (src 0) or from a
+// buffer of 32-byte big-endian words; jpos is LG_KEEP or journaled.
+fn lg_put(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64, keep: u64) -> u64 {
+    lg_sync();
+    if ntop > 4 || lg_n == LG_MAX || lg_hp + 24 + 20 + 32 * ntop + n + 8 > LG_HEAP {
+        exit(93);
+    }
+    let jpos = LG_KEEP;
+    if keep == 0 {
+        jpos = jr_n;
+        jr_push(LG_J, lg_n, 0);
+    }
+    store64(lg_tab + 8 * lg_n, lg_hp);
+    let r = lg_heap + lg_hp;
+    store64(r, jpos);
+    store64(r + 8, ntop);
+    store64(r + 16, n);
+    let p = r + 24;
+    let i = 0;
+    while i < 20 fuel 20 {
+        // address word: little-endian limbs, byte 19 - i of the 20
+        let b = 19 - i;
+        store8(p + i, (load64(addr_w + 8 * (b / 8)) >> ((b % 8) * 8)) & 255);
+        i = i + 1;
+    }
+    p = p + 20;
+    let t = 0;
+    while t < ntop fuel 4 {
+        if topics == 0 {
+            w_to_be(p, 0, ev_a(2 + t));
+        } else {
+            i = 0;
+            while i < 32 fuel 32 {
+                store8(p + i, load8(topics + 32 * t + i));
+                i = i + 1;
+            }
+        }
+        p = p + 32;
+        t = t + 1;
+    }
+    i = 0;
+    while i < n fuel 4294967296 {
+        store8(p + i, load8(data + i));
+        i = i + 1;
+    }
+    p = p + n;
+    lg_n = lg_n + 1;
+    lg_hp = (p - lg_heap + 7) / 8 * 8;
+    store64(lg_tab + 8 * lg_n, lg_hp);
+    return 0;
+}
+
+fn lg_add(addr_w: u64, ntop: u64, data: u64, n: u64) -> u64 {
+    return lg_put(addr_w, ntop, 0, data, n, 0);
+}
+
+fn lg_emit(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+    return lg_put(addr_w, ntop, topics, data, n, 0);
+}
+
+fn lg_append(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+    return lg_put(addr_w, ntop, topics, data, n, 1);
+}
+
+fn lg_rec(k: u64) -> u64 {
+    return lg_heap + load64(lg_tab + 8 * k);
+}
+
+fn lg_addr(k: u64) -> u64 {
+    return lg_rec(k) + 24;
+}
+
+fn lg_ntop(k: u64) -> u64 {
+    return load64(lg_rec(k) + 8);
+}
+
+fn lg_topic(k: u64, t: u64) -> u64 {
+    return lg_rec(k) + 44 + 32 * t;
+}
+
+fn lg_dlen(k: u64) -> u64 {
+    return load64(lg_rec(k) + 16);
+}
+
+fn lg_data(k: u64) -> u64 {
+    return lg_rec(k) + 44 + 32 * lg_ntop(k);
+}
+
+// RLP header length for a payload of len bytes (list or string > 55 / not).
+fn lg_hlen(len: u64) -> u64 {
+    if len < 56 {
+        return 1;
+    }
+    let k = 0;
+    let v = len;
+    while v > 0 fuel 8 {
+        k = k + 1;
+        v = v >> 8;
+    }
+    return 1 + k;
+}
+
+// Writes an RLP header (base 0x80 string, 0xc0 list) at out; returns its length.
+fn lg_hdr(out: u64, base: u64, len: u64) -> u64 {
+    if len < 56 {
+        store8(out, base + len);
+        return 1;
+    }
+    let k = lg_hlen(len) - 1;
+    store8(out, base + 55 + k);
+    let i = 0;
+    while i < k fuel 8 {
+        store8(out + 1 + i, (len >> (8 * (k - 1 - i))) & 255);
+        i = i + 1;
+    }
+    return 1 + k;
+}
+
+// RLP length of the data string (single byte < 0x80 is itself).
+fn lg_slen(d: u64, n: u64) -> u64 {
+    if n == 1 && load8(d) < 128 {
+        return 1;
+    }
+    return lg_hlen(n) + n;
+}
+
+// Payload length of log k's list.
+fn lg_plen(k: u64) -> u64 {
+    let r = lg_heap + load64(lg_tab + 8 * k);
+    let ntop = load64(r + 8);
+    let n = load64(r + 16);
+    let tp = 33 * ntop;
+    return 21 + lg_hlen(tp) + tp + lg_slen(r + 24 + 20 + 32 * ntop, n);
+}
+
+// Log k's RLP list at out; returns its length.
+fn lg_item_rlp(k: u64, out: u64) -> u64 {
+    let r = lg_rec(k);
+    let ntop = load64(r + 8);
+    let n = load64(r + 16);
+    let p = out;
+    p = p + lg_hdr(p, 0xc0, lg_plen(k));
+    store8(p, 0x80 + 20);
+    let i = 0;
+    while i < 20 fuel 20 {
+        store8(p + 1 + i, load8(r + 24 + i));
+        i = i + 1;
+    }
+    p = p + 21;
+    p = p + lg_hdr(p, 0xc0, 33 * ntop);
+    let t = 0;
+    while t < ntop fuel 4 {
+        store8(p, 0x80 + 32);
+        i = 0;
+        while i < 32 fuel 32 {
+            store8(p + 1 + i, load8(r + 44 + 32 * t + i));
+            i = i + 1;
+        }
+        p = p + 33;
+        t = t + 1;
+    }
+    let d = r + 44 + 32 * ntop;
+    if n == 1 && load8(d) < 128 {
+        store8(p, load8(d));
+        p = p + 1;
+    } else {
+        p = p + lg_hdr(p, 0x80, n);
+        i = 0;
+        while i < n fuel 4294967296 {
+            store8(p + i, load8(d + i));
+            i = i + 1;
+        }
+        p = p + n;
+    }
+    return p - out;
+}
+
+fn lg_rlp_buf() -> u64 {
+    return lg_out;
+}
+
+// rlp(list of logs) at lg_out; returns its length.
+fn lg_rlp() -> u64 {
+    let total = 0;
+    let k = 0;
+    while k < lg_n fuel LG_MAX {
+        let pl = lg_plen(k);
+        total = total + lg_hlen(pl) + pl;
+        k = k + 1;
+    }
+    let p = lg_out;
+    p = p + lg_hdr(p, 0xc0, total);
+    k = 0;
+    while k < lg_n fuel LG_MAX {
+        p = p + lg_item_rlp(k, p);
+        k = k + 1;
+    }
+    return p - lg_out;
+}
+
+fn lg_hash(out32: u64) -> u64 {
+    let n = lg_rlp();
+    keccak256(lg_out, n, out32);
+    return 0;
+}

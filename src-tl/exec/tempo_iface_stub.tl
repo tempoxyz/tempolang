@@ -1,0 +1,305 @@
+// Exec-build stand-ins for the node/precompile seams tempo.tl calls (the
+// same names and conventions as node/iface.tl). A node build drops this
+// file and takes iface.tl's (or the precompiles lane's) definitions;
+// tempo_account_call is new here and goes into iface.tl next to
+// tempo_precompile_call.
+const IF_OK = 0;
+const IF_UNAVAILABLE = 1;
+const IF_INVALID = 2;
+const IF_NOT_PRECOMPILE = 3;
+
+var if_pc_success: u64;   // 1 success, 0 revert, 2 halt (exceptional)
+var if_pc_out: u64;
+var if_pc_out_len: u64;
+var if_pc_gas: u64;
+
+// Test hook: tests/evm/tempo drivers point tps_mode at canned answers.
+var tps_mode: u64;        // 0: unavailable; 1: echo input, gas tps_gas; 2: revert
+var tps_gas: u64;
+var tps_calls: u64;
+
+fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
+    tps_calls = tps_calls + 1;
+    if tps_mode == 0 {
+        return IF_UNAVAILABLE;
+    }
+    if_pc_success = 1;
+    if tps_mode == 2 {
+        if_pc_success = 0;
+    }
+    if_pc_out = inp;
+    if_pc_out_len = in_len;
+    if_pc_gas = tps_gas;
+    return IF_OK;
+}
+
+// 0xef configurable-account shim (TIP-1114) on account20 with the frame's
+// input: same if_pc_* answers.
+fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
+    return tempo_precompile_call(account20, account20, 0, inp, in_len, gas, env);
+}
+
+// State seam stand-ins (node/iface.tl declares the real ones). tp_miss is
+// off in exec builds, so these are never reached there; tempotest turns on
+// tns_on for a small in-memory node state (64 accounts, 256 slots) to test
+// node_adapter's write-back (tempo.tl tp_write_back) and lazy loads.
+var if_nonce: u64;
+var if_code: u64;
+var if_code_len: u64;
+
+const TNS_MAXA = 64;
+const TNS_AE = 128;       // account: addr20 (pad 32), bal32, codehash32, nonce, exists, code, code_len
+const TNS_MAXS = 256;
+const TNS_SE = 72;        // slot: account index, key32, val32
+var tns_on: u64;
+var tns_a: u64;
+var tns_na: u64;
+var tns_s: u64;
+var tns_ns: u64;
+var tns_eh: u64;          // keccak256("")
+var tns_destroys: u64;    // state_destroy calls
+var tns_dl: u64;          // addr20 of the last state_destroy
+
+fn tns_reset() -> u64 {
+    if tns_a == 0 {
+        tns_a = arena_alloc(TNS_AE * TNS_MAXA);
+        tns_s = arena_alloc(TNS_SE * TNS_MAXS);
+        tns_eh = arena_alloc(32);
+        tns_dl = arena_alloc(32);
+        keccak256(tns_eh, 0, tns_eh);
+    }
+    tns_na = 0;
+    tns_ns = 0;
+    tns_destroys = 0;
+    return 0;
+}
+
+fn tns_eq(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 32 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn tns_cp(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 32 {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tns_zero(d: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel TNS_AE {
+        store8(d + i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Index + 1 of addr20's record, or 0.
+fn tns_find(addr20: u64) -> u64 {
+    let i = 0;
+    while i < tns_na fuel TNS_MAXA {
+        if tns_eq(tns_a + TNS_AE * i, addr20, 20) == 1 {
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// addr20's record, made (absent: exists 0, empty) when missing.
+fn tns_rec(addr20: u64) -> u64 {
+    let e = tns_find(addr20);
+    if e != 0 {
+        return tns_a + TNS_AE * (e - 1);
+    }
+    if tns_na == TNS_MAXA {
+        exit(93);
+    }
+    let r = tns_a + TNS_AE * tns_na;
+    tns_na = tns_na + 1;
+    tns_zero(r, TNS_AE);
+    tns_cp(r, addr20, 20);
+    tns_cp(r + 64, tns_eh, 32);
+    return r;
+}
+
+// Slot record of (addr20, slot32); made (zero) when missing and mk is 1, else 0.
+fn tns_slot(addr20: u64, slot32: u64, mk: u64) -> u64 {
+    let r = tns_rec(addr20);
+    let ai = (r - tns_a) / TNS_AE;
+    let i = 0;
+    while i < tns_ns fuel TNS_MAXS {
+        let q = tns_s + TNS_SE * i;
+        if load64(q) == ai && tns_eq(q + 8, slot32, 32) == 1 {
+            return q;
+        }
+        i = i + 1;
+    }
+    if mk == 0 {
+        return 0;
+    }
+    if tns_ns == TNS_MAXS {
+        exit(93);
+    }
+    let q = tns_s + TNS_SE * tns_ns;
+    tns_ns = tns_ns + 1;
+    store64(q, ai);
+    tns_cp(q + 8, slot32, 32);
+    tns_zero(q + 40, 32);
+    return q;
+}
+
+fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+    if tns_on == 0 {
+        return IF_UNAVAILABLE;
+    }
+    let r = tns_rec(addr20);
+    if_nonce = load64(r + 96);
+    tns_cp(bal32, r + 32, 32);
+    tns_cp(codehash32, r + 64, 32);
+    return IF_OK;
+}
+
+fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    if tns_on == 0 {
+        return IF_UNAVAILABLE;
+    }
+    let q = tns_slot(addr20, slot32, 0);
+    tns_zero(out32, 32);
+    if q != 0 {
+        tns_cp(out32, q + 40, 32);
+    }
+    return IF_OK;
+}
+
+fn state_code(codehash32: u64) -> u64 {
+    if tns_on == 0 {
+        return IF_UNAVAILABLE;
+    }
+    if_code_len = 0;
+    let i = 0;
+    while i < tns_na fuel TNS_MAXA {
+        let r = tns_a + TNS_AE * i;
+        if load64(r + 120) != 0 && tns_eq(r + 64, codehash32, 32) == 1 {
+            if_code = load64(r + 112);
+            if_code_len = load64(r + 120);
+            return IF_OK;
+        }
+        i = i + 1;
+    }
+    return IF_OK;
+}
+
+fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+    if tns_on == 0 {
+        return IF_UNAVAILABLE;
+    }
+    let r = tns_rec(addr20);
+    store64(r + 96, nonce);
+    store64(r + 104, 1);
+    tns_cp(r + 32, bal32, 32);
+    tns_cp(r + 64, codehash32, 32);
+    return IF_OK;
+}
+
+fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+    if tns_on == 0 {
+        return IF_UNAVAILABLE;
+    }
+    let r = tns_rec(addr20);
+    let c = arena_alloc(code_len + 8);
+    let i = 0;
+    while i < code_len fuel 1048576 {
+        store8(c + i, load8(code + i));
+        i = i + 1;
+    }
+    store64(r + 112, c);
+    store64(r + 120, code_len);
+    return IF_OK;
+}
+
+fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+    if tns_on == 0 {
+        return IF_UNAVAILABLE;
+    }
+    tns_cp(tns_slot(addr20, slot32, 1) + 40, val32, 32);
+    return IF_OK;
+}
+
+// node/iface.tl (agreed with node2 / tl-store2): delete addr20 from the
+// block's write set, account and all its storage; no-op when missing. A
+// later state_set_account / state_sstore re-creates it with empty storage.
+fn state_destroy(addr20: u64) -> u64 {
+    if tns_on == 0 {
+        return IF_UNAVAILABLE;
+    }
+    tns_destroys = tns_destroys + 1;
+    tns_cp(tns_dl, addr20, 20);
+    let e = tns_find(addr20);
+    if e == 0 {
+        return IF_OK;
+    }
+    let r = tns_a + TNS_AE * (e - 1);
+    tns_zero(r + 32, 32);
+    tns_cp(r + 64, tns_eh, 32);
+    store64(r + 96, 0);
+    store64(r + 104, 0);
+    store64(r + 120, 0);
+    let i = 0;
+    while i < tns_ns fuel TNS_MAXS {
+        let q = tns_s + TNS_SE * i;
+        if load64(q) == e - 1 {
+            tns_zero(q + 40, 32);
+        }
+        i = i + 1;
+    }
+    return IF_OK;
+}
+
+// node/iface.tl: 1 when addr20 has any non-zero storage slot (storage root
+// != empty root) in parent state + block writes, else 0 (missing too).
+fn state_has_storage(addr20: u64) -> u64 {
+    if tns_on == 0 {
+        return 0;
+    }
+    let e = tns_find(addr20);
+    if e == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < tns_ns fuel TNS_MAXS {
+        let q = tns_s + TNS_SE * i;
+        if load64(q) == e - 1 {
+            let k = 0;
+            while k < 32 fuel 32 {
+                if load8(q + 40 + k) != 0 {
+                    return 1;
+                }
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Fee manager seams called by tx_run on Tempo forks (node build: handler.tl).
+// sender is the account slot; ev_price holds the effective gas price.
+// tempo_tx_pre: collect the max fee before execution; non-zero = invalid tx
+// (must not write before failing). tempo_tx_post: settle after refunds.
+fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
+    return 0;
+}
+
+fn tempo_tx_post(sender: u64, used: u64, gl: u64) -> u64 {
+    return 0;
+}

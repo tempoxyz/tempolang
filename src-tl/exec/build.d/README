@@ -1,0 +1,13 @@
+Build manifest for tl-exec binaries (tests/evm/run.sh, other drivers via
+tests/evm/files.sh). Each NN-name.list holds repo-relative .tl paths, one per
+line (# comments allowed). Lists are concatenated in file-name order, then the
+driver's own files are appended. One list per owner so parallel lanes never
+edit the same file:
+  10-core.list      rt, abi, crypto keccak, word, hash, gas, state
+  20-crypto.list    precompile crypto deps (secp256k1, ecrecover, bn254, ...)
+  30-store.list     state root / logs hash deps (tl-store)
+  40-precompile.list precompile.tl and its pc_* files
+  50-evm.list       evm.tl, tx.tl
+  60-tempo.list     Tempo semantics, node_adapter.tl
+  65-init.list      init.tl (exec_init: every one-time allocation, at startup)
+  70-json.list      json.tl, statetest.tl
