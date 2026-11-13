@@ -41,8 +41,6 @@ const SG_T = 475;
 const SG_D = 478;
 const SG_SEL = 481;
 const SG_A = 483;
-const SG_J = 496;
-const SG_G = 500;
 const SG_ZI = 503;
 const SG_ZI2 = 504;
 
@@ -63,20 +61,26 @@ fn sg_init() -> u64 {
     }
     sk_init();
     sha256_init();
-    ct_sk_copy(SG_G, SK_GX);
-    ct_sk_copy(SG_G + 1, SK_GY);
-    ct_sk_copy(SG_G + 2, SK_ONE);
-    pt_copy(SG_J, SG_G);
     ct_sk_copy(SG_TAB, SK_GX);
     ct_sk_copy(SG_TAB + 1, SK_GY);
+    // j G on secp256k1.tl's 64-bit engine: K6_ACC = G, then += G.
+    ct_k6_copy(K6_ACC, K6_GTAB);
+    ct_k6_copy(K6_ACC + 1, K6_GTAB + 2);
+    ct_k6_copy(K6_ACC + 2, K6_ONE);
+    k6_inf = 0;
+    let zi = K6_V + 8;
+    let zi2 = K6_V + 9;
+    let t = K6_V + 10;
     let j = 1;
     while j < 16 fuel 15 {
-        ct_fe_inv(SG_ZI, SG_J + 2);
-        ct_fe_sqr(SG_ZI2, SG_ZI);
-        ct_fe_mul(SG_TAB + 2 * j, SG_J, SG_ZI2);
-        ct_fe_mul(SG_ZI2, SG_ZI2, SG_ZI);
-        ct_fe_mul(SG_TAB + 2 * j + 1, SG_J + 1, SG_ZI2);
-        pt_add(SG_J, SG_J, SG_G);
+        ct_k6_inv(zi, K6_ACC + 2);
+        ct_k6_sqr(zi2, zi);
+        ct_k6_mul(t, K6_ACC, zi2);
+        ct_k6_to32(SG_TAB + 2 * j, t);
+        ct_k6_mul(zi2, zi2, zi);
+        ct_k6_mul(t, K6_ACC + 1, zi2);
+        ct_k6_to32(SG_TAB + 2 * j + 1, t);
+        k6_madd(K6_GTAB, K6_GTAB + 2);
         j = j + 1;
     }
     sg_ready = 1;
@@ -414,15 +418,21 @@ fn ct_sg_sign(hash32: u64, key32: u64, out65: u64) -> u64 {
 // Recoverable ECDSA signature of hash32 under key32 into out65 (r || s ||
 // recid). 0 ok, 2 key not in [1, n-1], 3 r or s zero. Only the key's
 // validity (also in the result) decides a branch.
+// ct-entry
+// ct-public: hash32 key32 out65
 fn sign_hash(hash32: u64, key32: u64, out65: u64) -> u64 {
+    // ct-trusted: builds the public tables of multiples of G
     sg_init();
     ct_sg_load_be(SG_KEY, key32);
+    // ct-declassify: the key's validity is the result
     let valid = (1 ^ ct_sk_iszero(SG_KEY)) & ct_sk_lt(SG_KEY, SK_N);
     if valid == 0 {
         ct_sk_copy(SG_KEY, SK_ZERO);
         return 2;
     }
-    if ct_sg_sign(hash32, key32, out65) != 0 {
+    // ct-declassify: r or s zero is the result
+    let bad = ct_sg_sign(hash32, key32, out65);
+    if bad != 0 {
         return 3;
     }
     return 0;

@@ -1,8 +1,8 @@
 #!/bin/sh
-# EIP-2537 precompiles and hash_to_G2: builds the driver and runs the
-# official EIP-2537 vectors (ethereum/EIPs assets/eip-2537/*.json), go-
-# ethereum's core/vm/testdata/precompiles/bls*.json (geth-*.json) and the
-# RFC 9380 J.10.1 vectors (rfc9380_g2.txt).
+# EIP-2537 precompiles and hash_to_G2 (no Python): builds the driver and runs
+# the official EIP-2537 vectors (ethereum/EIPs assets/eip-2537/*.json),
+# go-ethereum's core/vm/testdata/precompiles/bls*.json (geth-*.json; the big
+# MSM sets gzipped) and the RFC 9380 J.10.1 vectors (rfc9380_g2.txt).
 # Usage: tests/crypto/eip2537/run.sh [TLC]
 set -e
 cd "$(dirname "$0")/../../.."
@@ -10,28 +10,35 @@ TLC=${1:-$(pwd)/tests/crypto/tlc.sh}
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 S=src-tl/crypto
-python3 tests/crypto/eip2537/gen.py consts > "$OUT/consts.tl"
-cmp -s "$OUT/consts.tl" $S/bls12381_h2c_g2_consts.tl || { echo "eip2537: bls12381_h2c_g2_consts.tl is stale"; exit 1; }
 $TLC build0 src-tl/rt.tl $S/sha256.tl $S/bls12381_consts.tl $S/bls12381_h2c_consts.tl \
   $S/bls12381_fp.tl $S/bls12381_fpmul.tl $S/bls12381_tower.tl $S/bls12381_curve.tl $S/bls12381_codec.tl \
   $S/bls12381_pairing.tl $S/bls12381_h2c.tl $S/bls12381_fr.tl $S/bls12381_h2c_g2_consts.tl \
   $S/bls12381_h2c_g2.tl $S/bls12381_eip2537.tl $S/drivers/eip2537.tl -o "$OUT/eip2537" >/dev/null
-python3 tests/crypto/eip2537/gen.py bin "$OUT"
 pass=0
 fail=0
-for c in "$OUT"/chunk_*.bin; do
-  id=$(basename "$c" .bin | sed 's/chunk_//')
-  r=$("$OUT/eip2537" < "$c") || true
-  echo "$r" | grep '^fail ' | while read -r _ rec op err; do
-    name=$(grep "^$id " "$OUT/names.txt" | sed -n "$((rec + 1))p")
-    echo "eip2537: FAIL op=$op err=$err $name"
-  done
+for f in tests/crypto/eip2537/*.json tests/crypto/eip2537/*.json.gz tests/crypto/eip2537/rfc9380_g2.txt; do
+  b=$(basename "$f")
+  case $b in
+    *add_G1*|*blsG1Add*) op=11 ;;
+    *msm_G1*|*blsG1MultiExp*) op=12 ;;
+    *add_G2*|*blsG2Add*) op=13 ;;
+    *msm_G2*|*blsG2MultiExp*) op=14 ;;
+    *pairing*|*blsPairing*) op=15 ;;
+    *map_fp_to_G1*|*blsMapG1*) op=16 ;;
+    *map_fp2_to_G2*|*blsMapG2*) op=17 ;;
+    rfc9380_g2.txt) op=rfc ;;
+    *) echo "eip2537: no op for $b"; exit 1 ;;
+  esac
+  case $b in
+    *.gz) r=$(gzip -dc "$f" | "$OUT/eip2537" $op) || true ;;
+    *) r=$("$OUT/eip2537" $op < "$f") || true ;;
+  esac
+  echo "$r" | grep '^fail ' | sed "s|^|eip2537: $b: |" || true
   p=$(echo "$r" | sed -n 's/^pass \([0-9]*\) fail \([0-9]*\)$/\1/p')
-  f=$(echo "$r" | sed -n 's/^pass \([0-9]*\) fail \([0-9]*\)$/\2/p')
-  [ -n "$p" ] || { echo "eip2537: driver crashed on chunk $id"; p=0; f=$(grep -c "^$id " "$OUT/names.txt"); }
+  q=$(echo "$r" | sed -n 's/^pass \([0-9]*\) fail \([0-9]*\)$/\2/p')
+  [ -n "$p" ] || { echo "eip2537: driver crashed on $b"; p=0; q=1; }
   pass=$((pass + p))
-  fail=$((fail + f))
+  fail=$((fail + q))
 done
 echo "eip2537 vectors=$((pass + fail)) pass $pass fail $fail"
 [ "$fail" = 0 ]
-

@@ -1,14 +1,15 @@
 // BLS12-381, every stage of tests/crypto/bls/run.sh on committed data: the
-// RFC 9380 appendix J.9.1 / K.1 vectors (rfc9380_g1.txt) and the frozen
-// py_ecc vectors per stage (tests/crypto/bls/frozen/<stage>.txt). Each
+// RFC 9380 appendix J.9.1 / K.1 vectors (rfc9380_g1.txt), the frozen py_ecc
+// vectors per stage (tests/crypto/bls/frozen/<stage>.txt) and the frozen
+// commonware MinSig vectors (frozen/commonware_minsig.txt). Each
 // line carries its expected tokens; drivers/bls_test.tl compares and
 // exits 1 on a failure. Run by scripts/test.sh.
 
 var tb_path: [u8; 64];
 var tb_dir: [u8; 32] = "tests/crypto/bls/frozen/";
 var tb_rfc: [u8; 64] = "tests/crypto/bls/rfc9380_g1.txt";
-var tb_names: [u8; 80] = "fp tower curve pairing h2c minsig fr threshold ";
-var tb_lab: [u8; 32];
+var tb_names: [u8; 80] = "fp tower curve pairing h2c minsig fr threshold commonware_minsig ";
+var tb_lab: [u8; 40];
 var tb_l0: [u8; 16] = "bls rfc9380";
 var tb_all: [u8; 16] = "bls";
 
@@ -36,7 +37,7 @@ fn main() -> u64 {
         tb_lab[2] = 's';
         tb_lab[3] = ' ';
         let k = 4;
-        while tb_names[p] != ' ' fuel 16 {
+        while tb_names[p] != ' ' fuel 24 {
             tb_path[n] = tb_names[p];
             tb_lab[k] = tb_names[p];
             n = n + 1;

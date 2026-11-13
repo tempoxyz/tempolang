@@ -77,6 +77,7 @@ const ED_NSLOT = 1160;
 var edf: [u64; 11600];
 var edl: [u64; 16];
 var edlb: [u8; 32];
+// ct-public: setup flag
 var ed_ready: u64;
 var ed_in: [u8; 40];
 var ed_out: [u8; 32];
@@ -91,8 +92,11 @@ var ed_rb: [u8; 32];
 var ed_pf: [u8; 32];
 var ed_pk: [u8; 32];
 var ed_rr: [u8; 32];
+// ct-public: namespace on
 var ed_ns_on: u64;
+// ct-public: namespace address
 var ed_ns_addr: u64;
+// ct-public: namespace length
 var ed_ns_len: u64;
 
 // ---- field ----
@@ -938,6 +942,8 @@ fn ct_ed_sc_muladd() -> u64 {
 
 // ---- hashing helpers (lengths public) ----
 
+// ct-entry
+// ct-public: which
 fn ed_hash_buf32(which: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -954,6 +960,8 @@ fn ed_hash_buf32(which: u64) -> u64 {
 }
 
 // The signed payload: msg, or union_unique(ns, msg) when ed_ns_on.
+// ct-entry
+// ct-public: msg n
 fn ed_hash_msg(msg: u64, n: u64) -> u64 {
     if ed_ns_on != 0 {
         let v = ed_ns_len;
@@ -972,7 +980,10 @@ fn ed_hash_msg(msg: u64, n: u64) -> u64 {
 
 // Expands the seed at sk: ed_ab = clamped scalar, ed_pf = prefix, ed_pk =
 // the public key encoding.
+// ct-entry
+// ct-public: sk
 fn ed_expand(sk: u64) -> u64 {
+    // ct-trusted: builds the public base-point tables
     ed_setup();
     sha512_mem(sk, 32);
     ct_ed_expand();
@@ -1003,6 +1014,8 @@ fn ct_ed_expand() -> u64 {
     return 0;
 }
 
+// ct-entry
+// ct-public: sk out
 fn ed25519_pubkey(sk: u64, out: u64) -> u64 {
     ed_expand(sk);
     let i = 0;
@@ -1025,6 +1038,8 @@ fn ct_ed_take_r() -> u64 {
     return 0;
 }
 
+// ct-entry
+// ct-public: sk msg n out
 fn ed_sign_core(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
     ed_expand(sk);
     sha512_init();
@@ -1060,11 +1075,15 @@ fn ed_sign_core(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
     return 0;
 }
 
+// ct-entry
+// ct-public: sk msg n out
 fn ed25519_sign(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
     ed_ns_on = 0;
     return ed_sign_core(sk, msg, n, out);
 }
 
+// ct-entry
+// ct-public: sk ns nslen msg n out
 fn ed25519_sign_ns(sk: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u64) -> u64 {
     ed_ns_on = 1;
     ed_ns_addr = ns;

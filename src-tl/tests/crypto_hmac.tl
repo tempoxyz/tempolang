@@ -1,11 +1,10 @@
 // HMAC-SHA256 / HKDF-SHA256 on the committed vectors: RFC 4231 cases 1-7,
-// RFC 5869 A.1-A.3 and a frozen sample of random 'cryptography' vectors
-// (tests/crypto/hmac/frozen, made by tests/crypto/hmac/vectors.py OUT 20
-// 13). drivers/hmac.tl checks each line and exits 1 on a mismatch. Run by
+// RFC 5869 A.1-A.3 and 200 frozen random rounds checked by cryptography
+// (tests/crypto/hmac/frozen/random.txt.gz). drivers/hmac.tl checks each line and exits 1 on a mismatch. Run by
 // scripts/test.sh.
 
 var thm_f0: [u8; 64] = "tests/crypto/hmac/published.txt";
-var thm_f1: [u8; 64] = "tests/crypto/hmac/frozen/random.txt";
+var thm_f1: [u8; 64] = "tests/crypto/hmac/frozen/random.txt.gz";
 var thm_lab: [u8; 24] = "hmac";
 
 fn thm_one(path: u64) -> u64 {

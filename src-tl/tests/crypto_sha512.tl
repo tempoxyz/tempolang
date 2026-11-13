@@ -1,9 +1,9 @@
-// SHA-512 on the frozen vectors (tests/crypto/sha512/frozen, made by
-// tests/crypto/freeze.sh): drivers/sha512.tl's checks (one-shot and
+// SHA-512 on the frozen vectors (tests/crypto/sha512/frozen: FIPS
+// 180-4 examples, every length 0..260, boundaries, random lengths): drivers/sha512.tl's checks (one-shot and
 // streamed in 1/7/64/65-byte pieces agree) and its output against hashlib.
 // Run by scripts/test.sh; exit 1 on mismatch.
 
-var t5_in: [u8; 64] = "tests/crypto/sha512/frozen/msgs.txt";
+var t5_in: [u8; 64] = "tests/crypto/sha512/frozen/msgs.txt.gz";
 var t5_exp: [u8; 64] = "tests/crypto/sha512/frozen/expected.txt";
 var t5_lab: [u8; 16] = "sha512";
 
