@@ -84,8 +84,10 @@
 //                                encoders; their lengths
 //   rv_block_hash(b, n, out) -> 1 when b is an RLP block (its hash at out)
 // Backfill: heights below the store's highest one that it lacks (finalized
-// while the validator was down, or before it joined) are asked for with
-// Finalized{h}, one at a time, highest first, never while a block or
+// while the validator was down, or before it joined), or holds without a
+// certificate (an ancestor: it answers Block, not Finalized; the response's
+// block must then be the stored one, and rv_bf_cert counts the
+// certificates added), are asked for with Finalized{h}, one at a time, highest first, never while a block or
 // notarization fetch is in flight or due, and at most one request per
 // RV_BF_GAP ms. A response is taken only when its block hashes to the
 // finalization's payload, is at height h, and links to the stored
@@ -201,6 +203,7 @@ var rv_bf_got: u64;
 var rv_bf_bad: u64;
 var rv_bf_err: u64;
 var rv_bf_skip: u64;
+var rv_bf_cert: u64;
 var rv_bf_dig: u64;
 var rv_m_bf: [u8; 32] = " backfill req/got/bad/err/skip ";
 var rv_m_lh: [u8; 16] = " store hits ";
@@ -503,6 +506,9 @@ fn rv_bf_stored(h: u64) -> u64 {
 }
 
 fn rv_bf_busy(now: u64) -> u64 {
+    if rv_sy_on == 1 {
+        return 1;
+    }
     let e = 0;
     while e < RV_W fuel RV_W {
         if rv_st[e] == 2 || (rv_st[e] == 1 && now >= rv_at[e]) {
@@ -571,7 +577,8 @@ fn rv_bf_next_req(now: u64) -> u64 {
                     return 0;
                 }
             }
-            if bs_by_height(rv_bf_cur) == U64_ALL {
+            let se = bs_by_height(rv_bf_cur);
+            if se == U64_ALL || bs_ecl(se) == 0 {
                 rv_bf_h = rv_bf_cur;
                 rv_bf_st = 1;
                 rv_bf_tried = 0;
@@ -612,6 +619,7 @@ fn rv_bf_tick(now: u64) -> u64 {
     rv_rr = p + 1;
     rv_bf_tried = rv_bf_tried | (1 << p);
     if rv_send(p, rv_tx, k) == 1 {
+        rv_sy_spend(p, now);
         rv_bf_req = rv_bf_req + 1;
         rv_bf_st = 2;
         rv_bf_peer = p;
@@ -624,37 +632,16 @@ fn rv_bf_tick(now: u64) -> u64 {
 // Block) for height rv_bf_h, the block hashing to the payload and linking to
 // the stored neighbours. 1 ok (rv_ncl, rv_bf_dig).
 fn rv_bf_check(m: u64) -> u64 {
-    let end = rv_off + rv_len;
-    pp_pos = rv_off;
-    pp_varint(m, end, 64);
-    if pp_err == 1 {
+    let ncl = rv_fin_split(m, rv_bf_h, rv_bf_dig);
+    if ncl == 0 {
         return 0;
     }
-    pp_varint(m, end, 64);
-    if pp_err == 1 {
+    // a height stored without its certificate: the same block
+    let e = bs_by_height(rv_bf_h);
+    if e != U64_ALL && rv_eq(bs_edig + 32 * e, rv_bf_dig) == 0 {
         return 0;
     }
-    pp_varint(m, end, 64);
-    if pp_err == 1 {
-        return 0;
-    }
-    let dg = pp_pos;
-    if dg + 32 + 96 >= end {
-        return 0;
-    }
-    let ncl = dg + 32 + 96 - rv_off;
-    let b = m + rv_off + ncl;
-    let bl = rv_len - ncl;
-    if bl > BS_BMAX || ncl > BS_CMAX {
-        return 0;
-    }
-    if rv_block_hash(b, bl, rv_bf_dig) == 0 || rv_eq(rv_bf_dig, m + dg) == 0 {
-        return 0;
-    }
-    if rv_binfo(b, bl) == 0 || rv_bh != rv_bf_h {
-        return 0;
-    }
-    let e = bs_by_height(rv_bf_h - 1);
+    e = bs_by_height(rv_bf_h - 1);
     if e != U64_ALL && rv_eq(bs_edig + 32 * e, rv_bpar) == 0 {
         return 0;
     }
@@ -669,17 +656,53 @@ fn rv_bf_check(m: u64) -> u64 {
     return 1;
 }
 
+// A Finalized response at m + rv_off (rv_len bytes): (Finalization, Block)
+// whose block hashes to the finalization's payload (its digest into dig)
+// and is at height h (rv_bh, rv_bpar). The finalization's length, 0 when
+// not.
+fn rv_fin_split(m: u64, h: u64, dig: u64) -> u64 {
+    let end = rv_off + rv_len;
+    pp_pos = rv_off;
+    let f = 0;
+    while f < 3 fuel 3 {
+        pp_varint(m, end, 64);
+        if pp_err == 1 {
+            return 0;
+        }
+        f = f + 1;
+    }
+    let dg = pp_pos;
+    if dg + 32 + 96 >= end {
+        return 0;
+    }
+    let ncl = dg + 32 + 96 - rv_off;
+    let b = m + rv_off + ncl;
+    let bl = rv_len - ncl;
+    if bl > BS_BMAX || ncl > BS_CMAX {
+        return 0;
+    }
+    if rv_block_hash(b, bl, dig) == 0 || rv_eq(dig, m + dg) == 0 {
+        return 0;
+    }
+    if rv_binfo(b, bl) == 0 || rv_bh != h {
+        return 0;
+    }
+    return ncl;
+}
+
 // The response rv_on_msg returned 4 for passed the certificate check: store
 // it (m: the message).
 fn rv_bf_store(m: u64) -> u64 {
     if rv_bf_st != 3 {
         return 0;
     }
+    let had = bs_by_height(rv_bf_h) != U64_ALL;
     let ok = bs_put(rv_bf_h, rv_bf_dig, m + rv_off, rv_ncl, m + rv_off + rv_ncl, rv_len - rv_ncl);
     rv_bf_st = 0;
     rv_bf_cur = rv_bf_h - 1;
     if ok == 1 {
         rv_bf_got = rv_bf_got + 1;
+        rv_bf_cert = rv_bf_cert + had;
         rv_fstored = rv_fstored + 1;
     }
     return ok;
@@ -1066,6 +1089,7 @@ fn rv_tick(now: u64) -> u64 {
             }
             rv_tried[e] = rv_tried[e] | (1 << p);
             if rv_send(p, rv_tx, k) == 1 {
+                rv_sy_spend(p, now);
                 rv_reqs = rv_reqs + 1;
                 rv_st[e] = 2;
                 rv_rid[e] = rv_nid;
@@ -1202,6 +1226,20 @@ fn rv_stats() -> u64 {
     na_enum(rv_bf_skip);
     na_eputs(bufaddr(rv_m_lh));
     na_enum(rv_lhit);
+    if rv_sy_req != 0 {
+        na_eputs(bufaddr(rv_m_sy));
+        na_enum(rv_sy_req);
+        na_eput(47);
+        na_enum(rv_sy_got);
+        na_eput(47);
+        na_enum(rv_sy_err);
+        na_eput(47);
+        na_enum(rv_sy_tmo);
+        na_eput(47);
+        na_enum(rv_sy_bad);
+        na_eput(47);
+        na_enum(rv_sy_app);
+    }
     return 0;
 }
 
@@ -1242,6 +1280,9 @@ fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
     }
     if rv_kind == 0 {
         rv_serve(from, m);
+        return 0;
+    }
+    if rv_sy_on == 1 && rv_sy_resp(from, m, now) == 1 {
         return 0;
     }
     if rv_bf_st == 2 && rv_bf_rid == rv_id && rv_bf_peer == from {
@@ -1306,3 +1347,411 @@ fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
     rv_st[e] = 0;
     return 2;
 }
+
+
+// --- catch-up: Finalized{h} over a window ---------------------------------------
+
+// rv_sy_set(base, tip) names the next height the node applies and the
+// digest of the block below it (base 0: not behind, nothing asked). Every
+// height base .. base + RV_SY_W - 1 is asked for with Finalized{h}, lowest
+// first, each from one connected member (the one with the fewest in
+// flight, at most RV_SY_PINF each), another after an Error, a bad answer
+// or RV_TMO; a height every member answered Error for (not finalized yet)
+// waits RV_SY_BACK ms. Members are paced (rv_sy_room): Tempo's marshal
+// channel quota (8 messages per second to each peer) drops what a Rust
+// validator would send past it, so each member starts at RV_SY_RATE per
+// second and doubles every RV_SY_RAMP ms until one is dropped (a timeout,
+// or a later request answered first), then stays at RV_SY_RATE. A member that sent a bad answer (a block that does not
+// hash or link, a finalization the caller refused) is not asked again
+// while another one is not. A response is kept when its block hashes to the
+// finalization's payload and is at the height; rv_sy_ready hands out the
+// one at base once its parent is tip; the caller checks the certificate
+// (BLS, payload) and applies the block, then rv_sy_done(ok, now): ok
+// stores it with its finalization (the store then answers Finalized for
+// it) and moves base up, else it is asked of another member.
+//   rv_sy_ready(now) -> 1        rv_sy_c (rv_sy_cl bytes: the finalization
+//                                without its tag), rv_sy_b (rv_sy_bl bytes:
+//                                the block), rv_sy_d its digest, for height
+//                                rv_sy_base
+//   rv_sy_run(now, max) -> k     k held heights from base on that link up
+//                                (their finalizations checked as one batch,
+//                                cwv_batch_*); 0 while a run shorter than
+//                                max waits for answers in flight (at most
+//                                RV_SY_HOLD ms after base arrived);
+//                                rv_sy_pick_at(i) points rv_sy_c .. rv_sy_d
+//                                at base + i
+// Counters: rv_sy_req, rv_sy_got, rv_sy_err, rv_sy_tmo, rv_sy_bad,
+// rv_sy_app (applied).
+
+const RV_SY_W = 64;
+const RV_SY_PINF = 16;
+const RV_SY_RATE = 7;
+const RV_SY_BURST = 6;
+const RV_SY_BACK = 500;
+const RV_SY_SLOT = 132096;
+
+var rv_sy_on: u64;
+var rv_sy_base: u64;
+var rv_sy_tip: u64;
+var rv_sy_buf: u64;
+var rv_sy_dig: u64;
+var rv_sy_h: [u64; RV_SY_W];
+var rv_sy_st: [u64; RV_SY_W];
+var rv_sy_at: [u64; RV_SY_W];
+var rv_sy_rid: [u64; RV_SY_W];
+var rv_sy_peer: [u64; RV_SY_W];
+var rv_sy_dl: [u64; RV_SY_W];
+var rv_sy_tried: [u64; RV_SY_W];
+var rv_sy_scl: [u64; RV_SY_W];
+var rv_sy_sbl: [u64; RV_SY_W];
+var rv_sy_pin: [u64; NP_MAX];
+var rv_sy_lim: [u64; NP_MAX];
+var rv_sy_tok: [u64; NP_MAX];
+var rv_sy_tt: [u64; NP_MAX];
+var rv_sy_shun: [u64; NP_MAX];
+var rv_sy_rate: [u64; NP_MAX];
+var rv_sy_since: [u64; NP_MAX];
+const RV_SY_RAMP = 500;
+const RV_SY_FREE = 448;
+const RV_SY_LATE = 300;
+var rv_sy_hat: [u64; RV_SY_W];
+const RV_SY_HOLD = 50;
+var rv_sy_c: u64;
+var rv_sy_cl: u64;
+var rv_sy_b: u64;
+var rv_sy_bl: u64;
+var rv_sy_d: u64;
+var rv_sy_req: u64;
+var rv_sy_got: u64;
+var rv_sy_err: u64;
+var rv_sy_tmo: u64;
+var rv_sy_bad: u64;
+var rv_sy_app: u64;
+var rv_m_sy: [u8; 48] = " sync req/got/err/tmo/bad/applied ";
+
+fn rv_sy_set(base: u64, tip: u64) -> u64 {
+    if base == 0 {
+        if rv_sy_on == 1 {
+            let s = 0;
+            while s < RV_SY_W fuel RV_SY_W {
+                rv_sy_st[s] = 0;
+                s = s + 1;
+            }
+            let i = 0;
+            while i < NP_MAX fuel NP_MAX {
+                rv_sy_pin[i] = 0;
+                i = i + 1;
+            }
+        }
+        rv_sy_on = 0;
+        return 0;
+    }
+    if rv_sy_buf == 0 {
+        rv_sy_buf = arena_alloc(RV_SY_SLOT * RV_SY_W);
+        rv_sy_dig = arena_alloc(32 * RV_SY_W);
+        rv_sy_tip = arena_alloc(32);
+    }
+    rv_sy_on = 1;
+    rv_sy_base = base;
+    rv_cpy(rv_sy_tip, tip, 32);
+    return 1;
+}
+
+// Member i's pacing: 1 when a request may go to it now. A member starts
+// at RV_SY_RATE requests per second (burst RV_SY_BURST), doubled every
+// RV_SY_RAMP ms until RV_SY_FREE (then only RV_SY_PINF in flight bounds
+// it); one that dropped a request (rv_sy_drop) stays at RV_SY_RATE.
+fn rv_sy_room(i: u64, now: u64) -> u64 {
+    if rv_sy_pin[i] >= RV_SY_PINF {
+        return 0;
+    }
+    if rv_sy_rate[i] == 0 {
+        rv_sy_rate[i] = RV_SY_RATE;
+        rv_sy_since[i] = now;
+        rv_sy_tok[i] = 1000 * RV_SY_BURST;
+        rv_sy_tt[i] = now;
+    }
+    if rv_sy_lim[i] == 0 && rv_sy_rate[i] < RV_SY_FREE && now >= rv_sy_since[i] + RV_SY_RAMP {
+        rv_sy_rate[i] = 2 * rv_sy_rate[i];
+        rv_sy_since[i] = now;
+    }
+    if rv_sy_rate[i] >= RV_SY_FREE {
+        return 1;
+    }
+    // tokens in thousandths
+    let burst = rv_sy_rate[i] / 4;
+    if burst < RV_SY_BURST {
+        burst = RV_SY_BURST;
+    }
+    let t = rv_sy_tok[i] + (now - rv_sy_tt[i]) * rv_sy_rate[i];
+    if t > 1000 * burst {
+        t = 1000 * burst;
+    }
+    rv_sy_tok[i] = t;
+    rv_sy_tt[i] = now;
+    return t >= 1000;
+}
+
+// Slot s's request was dropped (timed out, or a later one to the same
+// member was answered RV_SY_LATE ms after it was sent): its member is paced
+// at RV_SY_RATE from now on; another member is asked.
+fn rv_sy_drop(s: u64, now: u64) -> u64 {
+    rv_sy_tmo = rv_sy_tmo + 1;
+    let p = rv_sy_peer[s];
+    if rv_sy_pin[p] > 0 {
+        rv_sy_pin[p] = rv_sy_pin[p] - 1;
+    }
+    if rv_sy_lim[p] == 0 || rv_sy_rate[p] != RV_SY_RATE {
+        rv_sy_lim[p] = 1;
+        rv_sy_rate[p] = RV_SY_RATE;
+        rv_sy_tok[p] = 0;
+        rv_sy_tt[p] = now;
+    }
+    rv_sy_fail(s, now);
+    return 0;
+}
+
+// A request went to member i (any key: they share its quota).
+fn rv_sy_spend(i: u64, now: u64) -> u64 {
+    if i >= NP_MAX || rv_sy_rate[i] == 0 || rv_sy_rate[i] >= RV_SY_FREE {
+        return 0;
+    }
+    rv_sy_room(i, now);
+    if rv_sy_tok[i] >= 1000 {
+        rv_sy_tok[i] = rv_sy_tok[i] - 1000;
+    } else {
+        rv_sy_tok[i] = 0;
+    }
+    return 0;
+}
+
+// The member slot s asks next: connected, not asked yet for it, with room,
+// the fewest in flight. U64_ALL none now; every connected member asked:
+// the height waits RV_SY_BACK ms.
+fn rv_sy_pick(s: u64, now: u64) -> u64 {
+    let best = U64_ALL;
+    let open = 0;
+    let i = 0;
+    while i < np_n fuel NP_MAX {
+        if i != np_me && np_fd[i] != U64_ALL && ((rv_sy_tried[s] >> i) & 1) == 0 && rv_sy_shun[i] == 0 {
+            open = open + 1;
+            if rv_sy_room(i, now) == 1 && (best == U64_ALL || rv_sy_pin[i] < rv_sy_pin[best]) {
+                best = i;
+            }
+        }
+        i = i + 1;
+    }
+    if open == 0 {
+        rv_sy_tried[s] = 0;
+        rv_sy_at[s] = now + RV_SY_BACK;
+    }
+    return best;
+}
+
+// The member that answered slot s sent a bad finalization or block: not
+// asked again while another connected member is not shunned.
+fn rv_sy_shun_peer(s: u64) -> u64 {
+    rv_sy_shun[rv_sy_peer[s]] = 1;
+    let i = 0;
+    while i < np_n fuel NP_MAX {
+        if i != np_me && np_fd[i] != U64_ALL && rv_sy_shun[i] == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        rv_sy_shun[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn rv_sy_fail(s: u64, now: u64) -> u64 {
+    rv_sy_tried[s] = rv_sy_tried[s] | (1 << rv_sy_peer[s]);
+    rv_sy_st[s] = 1;
+    rv_sy_at[s] = now;
+    return 0;
+}
+
+fn rv_sy_tick(now: u64) -> u64 {
+    if rv_sy_on == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < RV_SY_W fuel RV_SY_W {
+        let h = rv_sy_base + k;
+        let s = h % RV_SY_W;
+        if rv_sy_st[s] == 2 && rv_sy_h[s] == h && now >= rv_sy_dl[s] {
+            rv_sy_drop(s, now);
+        }
+        if rv_sy_h[s] != h || rv_sy_st[s] == 0 {
+            if rv_sy_st[s] == 2 && rv_sy_pin[rv_sy_peer[s]] > 0 {
+                rv_sy_pin[rv_sy_peer[s]] = rv_sy_pin[rv_sy_peer[s]] - 1;
+            }
+            rv_sy_h[s] = h;
+            rv_sy_st[s] = 1;
+            rv_sy_at[s] = now;
+            rv_sy_tried[s] = 0;
+        }
+        if rv_sy_st[s] == 1 && now >= rv_sy_at[s] {
+            let p = rv_sy_pick(s, now);
+            if p != U64_ALL {
+                rv_nid = rv_nid + 1;
+                let n = rv_req_fin(rv_tx, rv_nid, h);
+                if rv_send(p, rv_tx, n) == 1 {
+                    rv_sy_spend(p, now);
+                    rv_sy_req = rv_sy_req + 1;
+                    rv_sy_st[s] = 2;
+                    rv_sy_rid[s] = rv_nid;
+                    rv_sy_peer[s] = p;
+                    rv_sy_dl[s] = now + RV_TMO;
+                    rv_sy_pin[p] = rv_sy_pin[p] + 1;
+                } else {
+                    rv_sy_at[s] = now + RV_RETRY;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A channel-4 answer (rv_decode'd) to one of the window's requests: 1 when
+// it was one (taken or refused), else 0. Taken late, after its timeout,
+// while the height still waits.
+fn rv_sy_resp(from: u64, m: u64, now: u64) -> u64 {
+    let s = 0;
+    while s < RV_SY_W fuel RV_SY_W {
+        if (rv_sy_st[s] == 2 || rv_sy_st[s] == 1) && rv_sy_rid[s] == rv_id && rv_sy_peer[s] == from && rv_sy_h[s] >= rv_sy_base {
+            break;
+        }
+        s = s + 1;
+    }
+    if s == RV_SY_W {
+        return 0;
+    }
+    if rv_sy_st[s] == 2 {
+        rv_sy_pin[from] = rv_sy_pin[from] - 1;
+    }
+    // earlier requests to the same member still unanswered: dropped
+    let o = 0;
+    while o < RV_SY_W fuel RV_SY_W {
+        if o != s && rv_sy_st[o] == 2 && rv_sy_peer[o] == from && rv_sy_rid[o] < rv_id && now + RV_TMO >= rv_sy_dl[o] + RV_SY_LATE {
+            rv_sy_drop(o, now);
+        }
+        o = o + 1;
+    }
+    if rv_kind == 2 {
+        rv_sy_err = rv_sy_err + 1;
+        rv_sy_fail(s, now);
+        return 1;
+    }
+    let d = rv_sy_dig + 32 * s;
+    let ncl = rv_fin_split(m, rv_sy_h[s], d);
+    if ncl == 0 || ncl > RV_CMAX || rv_len - ncl > RV_BMAX {
+        rv_sy_bad = rv_sy_bad + 1;
+        rv_sy_shun_peer(s);
+        rv_sy_fail(s, now);
+        return 1;
+    }
+    rv_cpy(rv_sy_buf + RV_SY_SLOT * s, m + rv_off, rv_len);
+    rv_sy_scl[s] = ncl;
+    rv_sy_sbl[s] = rv_len - ncl;
+    rv_sy_st[s] = 3;
+    rv_sy_hat[s] = now;
+    rv_sy_got = rv_sy_got + 1;
+    return 1;
+}
+
+fn rv_sy_ready(now: u64) -> u64 {
+    if rv_sy_on == 0 {
+        return 0;
+    }
+    let s = rv_sy_base % RV_SY_W;
+    if rv_sy_st[s] != 3 || rv_sy_h[s] != rv_sy_base {
+        return 0;
+    }
+    let p = rv_sy_buf + RV_SY_SLOT * s;
+    rv_sy_c = p;
+    rv_sy_cl = rv_sy_scl[s];
+    rv_sy_b = p + rv_sy_cl;
+    rv_sy_bl = rv_sy_sbl[s];
+    rv_sy_d = rv_sy_dig + 32 * s;
+    // its parent is the tip (a block finalized at the height links)
+    if rv_binfo(rv_sy_b, rv_sy_bl) == 0 || rv_eq(rv_bpar, rv_sy_tip) == 0 {
+        rv_sy_bad = rv_sy_bad + 1;
+        rv_sy_shun_peer(s);
+        rv_sy_fail(s, now);
+        return 0;
+    }
+    return 1;
+}
+
+// The held heights from base on, each linking to the one below (base to
+// the tip), at most max: a run whose finalizations can be checked as one
+// batch. rv_sy_pick_at(k) then points rv_sy_c .. rv_sy_d at base + k.
+fn rv_sy_run(now: u64, max: u64) -> u64 {
+    if rv_sy_ready(now) == 0 {
+        return 0;
+    }
+    let k = 1;
+    while k < max && k < RV_SY_W fuel RV_SY_W {
+        let h = rv_sy_base + k;
+        let s = h % RV_SY_W;
+        if rv_sy_st[s] != 3 || rv_sy_h[s] != h {
+            break;
+        }
+        let p = rv_sy_buf + RV_SY_SLOT * s;
+        if rv_binfo(p + rv_sy_scl[s], rv_sy_sbl[s]) == 0 || rv_eq(rv_bpar, rv_sy_dig + 32 * ((h - 1) % RV_SY_W)) == 0 {
+            break;
+        }
+        k = k + 1;
+    }
+    // a short run waits (up to RV_SY_HOLD ms) while answers are in flight
+    if k < max && now < rv_sy_hat[rv_sy_base % RV_SY_W] + RV_SY_HOLD {
+        let s = 0;
+        while s < RV_SY_W fuel RV_SY_W {
+            if rv_sy_st[s] == 2 {
+                return 0;
+            }
+            s = s + 1;
+        }
+    }
+    return k;
+}
+
+fn rv_sy_pick_at(k: u64) -> u64 {
+    let s = (rv_sy_base + k) % RV_SY_W;
+    let p = rv_sy_buf + RV_SY_SLOT * s;
+    rv_sy_c = p;
+    rv_sy_cl = rv_sy_scl[s];
+    rv_sy_b = p + rv_sy_cl;
+    rv_sy_bl = rv_sy_sbl[s];
+    rv_sy_d = rv_sy_dig + 32 * s;
+    return s;
+}
+
+fn rv_sy_done(ok: u64, now: u64) -> u64 {
+    let s = rv_sy_base % RV_SY_W;
+    if rv_sy_on == 0 || rv_sy_st[s] != 3 {
+        return 0;
+    }
+    if ok == 0 {
+        rv_sy_bad = rv_sy_bad + 1;
+        rv_sy_shun_peer(s);
+        rv_sy_fail(s, now);
+        return 0;
+    }
+    let p = rv_sy_buf + RV_SY_SLOT * s;
+    if bs_put(rv_sy_base, rv_sy_dig + 32 * s, p, rv_sy_scl[s], p + rv_sy_scl[s], rv_sy_sbl[s]) == 1 {
+        rv_fstored = rv_fstored + 1;
+    }
+    rv_bf_stored(rv_sy_base);
+    rv_cpy(rv_sy_tip, rv_sy_dig + 32 * s, 32);
+    rv_sy_st[s] = 0;
+    rv_sy_base = rv_sy_base + 1;
+    rv_sy_app = rv_sy_app + 1;
+    return 1;
+}
+

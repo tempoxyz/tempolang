@@ -25,8 +25,17 @@
 // not, and a node fetches what a leader's proposal needs instead, as
 // sx_validator does: the parent view's notarization (resolver Notarized
 // key) and the nullifications of the views between, from one peer's
-// certificate store, which survives its restarts). With seeds = 1 a failing
-// run dumps every node's state (views around its own, votes, proposals).
+// certificate store, which survives its restarts); 2: as 1, but every
+// nullification is fetched over Simplex's own resolver (net/sxres.tl, the
+// channel-2 wire sx_validator speaks): a proposal's missing nullifications
+// (the lagging leader asked first, which serves what an honest node held)
+// and, in the background, the views after the node's nullified run, each
+// request and answer encoded, decoded and validated (sq_check) and served
+// by the peer's sq store (produce: a finalization, the view's
+// notarization, its nullification, the floor's notarization, else Error);
+// 3: as 2 without the proposal's nullification fetch (the voter before
+// it), which fails check 13. With seeds = 1 a failing run dumps every
+// node's state (views around its own, votes, proposals).
 //
 // Blocks are a table (view, parent, height); a digest holds its block id.
 // Honest leaders build on the voter's chosen parent; certificates are
@@ -46,6 +55,10 @@
 // 1) an honest node in the view of a lagging leader's proposal holds its
 // vote and, from a fetch answer, the parent's notarization and every
 // nullification between, yet votes neither notarize nor nullify there;
+// 13 (adversary 32, fetch mode 2 or 3) after GST an honest node nullifies
+// the view of a lagging leader's valid proposal it got at least 3 network
+// delays (plus 10) before, holding its parent's notarization, while some
+// view between is not nullified to it (every one was at some honest node);
 // liveness after GST: 20 once
 // every honest node is up after GST (time tg), some honest node did not
 // itself finalize a block of the target view (the larger of argv views and
@@ -132,6 +145,25 @@ var l_pfok: u64;
 var l_pffar: u64;
 var l_skip: u64;
 var l_maxv: u64;
+// fetch modes 2 and 3: the proposals a node's ancestry fetch serves (view,
+// parent view, block, leader), the time each node got a lagging proposal,
+// the answers in flight (LPOOL bytes each), and counts: wanted, fed from
+// the store, refusals (13)
+const LSP = 4;
+const LPOOL = 4096;
+var lsp_v: [u64; 16];
+var lsp_pv: [u64; 16];
+var lsp_b: [u64; 16];
+var lsp_ld: [u64; 16];
+var lsp_next: [u64; NN];
+var g_lagt: [u64; 16384];
+var lpool: u64;
+var lpool_n: u64;
+var lsq_buf: u64;
+var lsq_z: u64;
+var l_sqw: u64;
+var l_sqfed: u64;
+var l_refuse: u64;
 var l_steps: u64;
 var ldig: u64;
 var lgen: u64;
@@ -383,6 +415,9 @@ fn lout(j: u64) -> u64 {
                     lfail(3);
                 }
                 g_null[key] = 1;
+                if lfmode >= 2 {
+                    lsq_refuse(j, v);
+                }
             } else {
                 if g_null[key] != 0 {
                     lfail(3);
@@ -411,6 +446,9 @@ fn lcert_slot(j: u64, s: u64, all: u64) -> u64 {
     }
     let key = j * VCAP + v;
     let have = g_cert[key];
+    if lfmode >= 2 {
+        lsq_hold(j, s, key);
+    }
     if sv_cnull[s] != 0 {
         g_held[key] = g_held[key] | 1;
     }
@@ -485,7 +523,19 @@ fn ldeliver(k: u64) -> u64 {
     lq_parent[k] = lq_parent[lq_n];
     lq_blk[k] = lq_blk[lq_n];
     lq_due[k] = lq_due[lq_n];
+    if kind == 8 && j == LBYZ && honest(j) == 0 {
+        lsq_lagserve(from, v, parent);
+        return 0;
+    }
     if honest(j) == 0 || lnow < down_until[j] {
+        return 0;
+    }
+    if kind == 8 {
+        lsq_serve(j, from, v, parent);
+        return 0;
+    }
+    if kind == 9 {
+        lsq_answer(j, from, v, parent);
         return 0;
     }
     if kind == 6 {
@@ -498,8 +548,11 @@ fn ldeliver(k: u64) -> u64 {
     }
     sx_select(j);
     if kind < 3 {
+        if kind == SX_NOTARIZE && from == LBYZ && b < bl_n && bl_lag[b] != 0 && v < VCAP && g_lagt[j * VCAP + v] == 0 && post == 1 {
+            g_lagt[j * VCAP + v] = lnow + 1;
+        }
         sx_on_vote(lnow, kind, from, 0, v, parent, ldig_of(b));
-        if lfmode == 1 && kind == SX_NOTARIZE {
+        if lfmode >= 1 && kind == SX_NOTARIZE {
             if lparent_want(j, from, v, parent, b) == 2 {
                 llag_check(j, v, b);
             }
@@ -555,6 +608,20 @@ fn lfetch(j: u64) -> u64 {
         }
         w = sx_anc_v[i] + 1;
     }
+    if lfmode >= 2 {
+        // commonware's background repair: the views after the run
+        sx_select(j);
+        sq_select(j);
+        let n = 0;
+        while w < sx_view[j] && n < 16 fuel 16 {
+            if sx_nullified(w) == 0 && sq_want(0, w, LNONE, lnow) == 1 {
+                l_sqw = l_sqw + 1;
+            }
+            w = w + 1;
+            n = n + 1;
+        }
+        return 0;
+    }
     if w < sx_view[i] {
         lsend(j, i, 6, w, SX_W, 0);
     }
@@ -605,6 +672,9 @@ fn lparent_want(j: u64, from: u64, v: u64, pv: u64, b: u64) -> u64 {
     if pv < sx_finv[j] {
         return 0;
     }
+    if lfmode >= 2 {
+        return lsq_need(j, from, v, pv, b);
+    }
     let need = 0;
     if sx_have_notar(pv) == 0 {
         need = 1;
@@ -651,7 +721,15 @@ fn lparent_fetched(j: u64, i: u64, v: u64, pv: u64, pb: u64) -> u64 {
             l_pfok = l_pfok + 1;
             sx_on_cert(lnow, SX_NOTARIZE, 0, pv, bl_view[bl_parent[b]], ldig_of(b), 0, 0);
             lafter(j);
+            if lfmode >= 2 {
+                sq_select(j);
+                sq_cert(lsq_buf, lsq_enc(SX_NOTARIZE, pv, bl_view[bl_parent[b]], b));
+            }
         }
+    }
+    if lfmode >= 2 {
+        lsq_apply_all(j);
+        return 0;
     }
     let w = pv + 1;
     while w < v fuel VCAP {
@@ -666,6 +744,274 @@ fn lparent_fetched(j: u64, i: u64, v: u64, pv: u64, pb: u64) -> u64 {
     }
     if full == 1 {
         llag_check(j, v, pb);
+    }
+    return 0;
+}
+
+// --- fetch modes 2 and 3: Simplex's resolver (net/sxres.tl) -------------------
+
+var lrq: u64;
+
+// Certificate bytes (epoch 0, zero signatures) of kind at view v (parent
+// view pv, block b) into lsq_buf; its length.
+fn lsq_enc(kind: u64, v: u64, pv: u64, b: u64) -> u64 {
+    if kind == SX_NULLIFY {
+        return cw_encode_cert(lsq_buf, kind, 0, v, 0, lgen, lsq_z, lsq_z);
+    }
+    return cw_encode_cert(lsq_buf, kind, 0, v, pv, ldig_of(b), lsq_z, lsq_z);
+}
+
+// Node j's store keeps the certificates slot s just gained (g_held[key]
+// before the update; bit 4 a finalization).
+fn lsq_hold(j: u64, s: u64, key: u64) -> u64 {
+    let v = sv_view[s];
+    sq_select(j);
+    if sv_cnull[s] != 0 && (g_held[key] & 1) == 0 {
+        sq_cert(lsq_buf, lsq_enc(SX_NULLIFY, v, 0, 0));
+    }
+    if sv_cnotar[s] != 0 && (g_held[key] & 2) == 0 {
+        let k = sv_cnotar[s] - 1;
+        let b = lblk(sx_pdig(s, k));
+        if b < bl_n {
+            sq_cert(lsq_buf, lsq_enc(SX_NOTARIZE, v, sp_parent[s * SX_P + k], b));
+        }
+    }
+    if sv_cfin[s] != 0 && (g_held[key] & 4) == 0 {
+        g_held[key] = g_held[key] | 4;
+        let k = sv_cfin[s] - 1;
+        let b = lblk(sx_pdig(s, k));
+        if b < bl_n {
+            sq_cert(lsq_buf, lsq_enc(SX_FINALIZE, v, sp_parent[s * SX_P + k], b));
+        }
+    }
+    return 0;
+}
+
+// Node i's answer (sq_tx, n bytes) to node j, through the pool.
+fn lsq_reply(j: u64, i: u64, n: u64) -> u64 {
+    let slot = lpool_n % LPOOL;
+    lpool_n = lpool_n + 1;
+    sx_copy(lpool + 256 * slot, sq_tx, n);
+    lsend(j, i, 9, slot, n, 0);
+    return 0;
+}
+
+// Honest node i serves node j's request id for view w from its store; the
+// request goes through the wire codec first.
+fn lsq_serve(i: u64, j: u64, w: u64, id: u64) -> u64 {
+    let k = sq_req(lrq, id, w);
+    if sq_decode(lrq, k) != 1 || sq_kind != 0 || sq_kview != w || sq_id != id {
+        lfail(7);
+        return 0;
+    }
+    sq_select(i);
+    lsq_reply(j, i, sq_answer(0, lrq));
+    return 0;
+}
+
+// The lagging leader (adversary 32) serves the nullifications its proposal
+// rests on: any an honest node held.
+fn lsq_lagserve(j: u64, w: u64, id: u64) -> u64 {
+    if (ladv & 32) == 0 || lfmode < 2 {
+        return 0;
+    }
+    let n = 0;
+    if w < VCAP && lheld_any(w, 1) == 1 {
+        n = sq_resp(sq_tx, id, lsq_buf, lsq_enc(SX_NULLIFY, w, 0, 0));
+    } else {
+        n = sq_err(sq_tx, id);
+    }
+    lsq_reply(j, LBYZ, n);
+    return 0;
+}
+
+// Node j gets node i's answer (pool slot, n bytes): validated as
+// sx_validator does, kept, fed to its voter.
+fn lsq_answer(j: u64, i: u64, slot: u64, n: u64) -> u64 {
+    let m = lpool + 256 * slot;
+    sq_select(j);
+    if sq_decode(m, n) != 1 || sq_kind == 0 {
+        lfail(7);
+        return 0;
+    }
+    if sq_on_resp(i, lnow) != 3 {
+        return 0;
+    }
+    let c = m + sq_off;
+    let cl = sq_len;
+    let ok = sq_check(c, cl, sq_cep, sq_cview);
+    sq_result(lnow, ok);
+    if ok == 0 {
+        lfail(7);
+        return 0;
+    }
+    let kind = cw_kind;
+    let v = cw_view;
+    let par = cw_parent;
+    let b = lblk(cw_payload);
+    sq_cert(c, cl);
+    sx_select(j);
+    let pas = sx_passive[j];
+    if lcatch == 1 && v >= sx_view[j] + SX_W {
+        sx_passive[j] = 1;
+    }
+    if kind == SX_NULLIFY {
+        sx_on_cert(lnow, kind, 0, v, 0, ldig_of(0), 0, 0);
+    } else {
+        sx_on_cert(lnow, kind, 0, v, par, ldig_of(b), 0, 0);
+    }
+    sx_passive[j] = pas;
+    lafter(j);
+    lsq_apply_all(j);
+    return 0;
+}
+
+// Node j's pending proposal x: feed the nullifications it holds, ask for
+// the ones it lacks (mode 2), lowest view first; 2 when it holds all the
+// proposal needs (chk: then check 12).
+fn lsq_apply(j: u64, x: u64, chk: u64) -> u64 {
+    let v = lsp_v[x];
+    if v == 0 {
+        return 0;
+    }
+    sx_select(j);
+    sq_select(j);
+    let pv = lsp_pv[x];
+    if v < sx_view[j] || pv < sx_finv[j] {
+        lsp_v[x] = 0;
+        return 0;
+    }
+    let full = sx_have_notar(pv);
+    let w = pv + 1;
+    while w < v fuel VCAP {
+        if sx_nullified(w) == 0 {
+            let c = sq_held(0, w);
+            if c != 0 {
+                l_sqfed = l_sqfed + 1;
+                sx_on_cert(lnow, SX_NULLIFY, 0, w, 0, ldig_of(0), 0, 0);
+                lafter(j);
+                sx_select(j);
+                sq_select(j);
+            }
+            if sx_nullified(w) == 0 {
+                full = 0;
+                if lfmode == 2 && c == 0 && sq_want(0, w, lsp_ld[x], lnow) == 1 {
+                    l_sqw = l_sqw + 1;
+                }
+            }
+        }
+        w = w + 1;
+    }
+    if full == 1 {
+        if chk == 1 {
+            llag_check(j, v, lsp_b[x]);
+        }
+        return 2;
+    }
+    return 0;
+}
+
+fn lsq_apply_all(j: u64) -> u64 {
+    let e = 0;
+    while e < LSP fuel LSP {
+        lsq_apply(j, j * LSP + e, 1);
+        e = e + 1;
+    }
+    return 0;
+}
+
+// Node j got the leader's proposal b of view v on parent view pv: fetch
+// the parent's notarization (Notarized key, as mode 1) and keep the
+// proposal for its nullifications; 2 when nothing is missing.
+fn lsq_need(j: u64, from: u64, v: u64, pv: u64, b: u64) -> u64 {
+    sx_select(j);
+    if sx_have_notar(pv) == 0 && g_freq[j * VCAP + v] == 0 {
+        let i = lbelow(NN);
+        if i != j && honest(i) == 1 && lnow >= down_until[i] {
+            g_freq[j * VCAP + v] = 1;
+            l_pf = l_pf + 1;
+            if v - pv > SX_W {
+                l_pffar = l_pffar + 1;
+            }
+            lsend(j, i, 7, v, pv, b);
+        }
+    }
+    let x = LNONE;
+    let e = 0;
+    while e < LSP fuel LSP {
+        if lsp_v[j * LSP + e] == v && lsp_pv[j * LSP + e] == pv {
+            x = j * LSP + e;
+        }
+        e = e + 1;
+    }
+    if x == LNONE {
+        x = j * LSP + lsp_next[j] % LSP;
+        lsp_next[j] = lsp_next[j] + 1;
+    }
+    lsp_v[x] = v;
+    lsp_pv[x] = pv;
+    lsp_b[x] = b;
+    lsp_ld[x] = from;
+    return lsq_apply(j, x, 0);
+}
+
+// Node j's requests due, each through the wire codec onto the network.
+fn lsq_tick(j: u64) -> u64 {
+    sq_select(j);
+    let k = sq_tick(lnow, sx_finv[j], 15, j, NN);
+    while k > 0 fuel 16 {
+        if sq_decode(sq_tx, k) != 1 || sq_kind != 0 {
+            lfail(7);
+            return 0;
+        }
+        lsend(sq_to, j, 8, sq_kview, sq_id, 0);
+        k = sq_tick(lnow, sx_finv[j], 15, j, NN);
+    }
+    return 0;
+}
+
+// Check 13: honest node j nullifies view v (its own vote, not a
+// retransmission) of a lagging proposal it got long enough before, holding
+// its parent's notarization, while some view between is not nullified to it.
+fn lsq_refuse(j: u64, v: u64) -> u64 {
+    if (ladv & 32) == 0 || v >= VCAP {
+        return 0;
+    }
+    let t = g_lagt[j * VCAP + v];
+    if t == 0 {
+        return 0;
+    }
+    let s = sx_slot(v);
+    if s == SX_W * SX_NI {
+        return 0;
+    }
+    let k1 = vt_notar[s * SX_NMAX + LBYZ];
+    if k1 == 0 {
+        return 0;
+    }
+    let b = lblk(sx_pdig(s, k1 - 1));
+    if b >= bl_n || bl_lag[b] == 0 {
+        return 0;
+    }
+    let pv = bl_view[bl_parent[b]];
+    if pv < sx_finv[j] || sx_have_notar(pv) == 0 {
+        return 0;
+    }
+    // every missing view is one request to the leader, at most SQ_INF at once
+    if lnow < t - 1 + 3 * max_delay + 10 + ((v - pv) / SQ_INF) * (2 * max_delay + 4) {
+        return 0;
+    }
+    let w = pv + 1;
+    while w < v fuel VCAP {
+        if sx_nullified(w) == 0 {
+            l_refuse = l_refuse + 1;
+            if ltrace == j + 1 {
+                put('X'); put_num(lnow); put(' '); put_num(v); put(' '); put_num(pv); put(' '); put_num(w); put(10);
+            }
+            lfail(13);
+            return 0;
+        }
+        w = w + 1;
     }
     return 0;
 }
@@ -781,6 +1127,21 @@ fn lrestart(j: u64) -> u64 {
         v = v + 1;
     }
     down_until[j] = 0;
+    if lfmode >= 2 {
+        sq_select(j);
+        sq_forget();
+        let e = 0;
+        while e < LSP fuel LSP {
+            lsp_v[j * LSP + e] = 0;
+            e = e + 1;
+        }
+        v = 0;
+        while v < VCAP fuel VCAP {
+            g_lagt[j * VCAP + v] = 0;
+            v = v + 1;
+        }
+    }
+    sx_select(j);
     sx_on_timeout(lnow);
     lafter(j);
     return 0;
@@ -849,7 +1210,7 @@ fn byz_step() -> u64 {
         }
         return 0;
     }
-    if (ladv & 32) != 0 && lfmode == 1 && tv < VCAP && tv > 0 && (tv + sx_loff[to]) % NN == LBYZ {
+    if (ladv & 32) != 0 && lfmode >= 1 && tv < VCAP && tv > 0 && (tv + sx_loff[to]) % NN == LBYZ {
         if g_lag[tv] != 0 {
             return 0;
         }
@@ -950,6 +1311,7 @@ fn lclear() -> u64 {
         g_cert[x] = 0;
         g_held[x] = 0;
         g_freq[x] = 0;
+        g_lagt[x] = 0;
         x = x + 1;
     }
     x = 0;
@@ -1005,8 +1367,18 @@ fn lrun(seed: u64, views: u64, max_steps: u64) -> u64 {
     tg = LNONE;
     let loff = seed % NN;
     sx_copy(lgen, ldig_of(0), 32);
+    sq_tmo = 2 * max_delay + 4;
+    sq_retry = 2;
+    let x = 0;
+    while x < 16 fuel 16 {
+        lsp_v[x] = 0;
+        x = x + 1;
+    }
     let j = 0;
     while j < NN fuel NN {
+        sq_select(j);
+        sq_reset(0);
+        lsp_next[j] = 0;
         sx_init(j, NN, j, 0, 0, loff, LT, lgen);
         down_until[j] = 0;
         lastrep[j] = 0;
@@ -1104,6 +1476,15 @@ fn lrun(seed: u64, views: u64, max_steps: u64) -> u64 {
             ldeliver(due);
         } else {
             lnow = lnow + 1;
+            if lfmode >= 2 {
+                j = 0;
+                while j < NN fuel NN {
+                    if honest(j) == 1 && down_until[j] == 0 {
+                        lsq_tick(j);
+                    }
+                    j = j + 1;
+                }
+            }
         }
     }
     l_steps = l_steps + st;
@@ -1161,6 +1542,11 @@ fn main() -> u64 {
     ldig = arena_alloc(64);
     lgen = arena_alloc(64);
     lenc = arena_alloc(256);
+    sq_init();
+    lpool = arena_alloc(LPOOL * 256);
+    lsq_buf = arena_alloc(256);
+    lsq_z = arena_alloc(64);
+    lrq = arena_alloc(64);
     let bad = 0;
     let first = LNONE;
     let fcode = 0;
@@ -1207,7 +1593,18 @@ fn main() -> u64 {
     lkey('e', 'd', 'g'); put_num(l_skip);
     lkey('s', 't', 'p'); put_num(l_steps);
     lkey('c', 'o', 'd'); put_num(codes);
-    if lfmode == 1 {
+    if lfmode >= 2 {
+        lkey('s', 'q', 'w'); put_num(l_sqw);
+        lkey('s', 'q', 'r'); put_num(sq_reqs);
+        lkey('s', 'q', 'g'); put_num(sq_got);
+        lkey('s', 'q', 'u'); put_num(sq_unres);
+        lkey('s', 'q', 'e'); put_num(sq_errs);
+        lkey('s', 'q', 't'); put_num(sq_tmos);
+        lkey('s', 'q', 's'); put_num(sq_served);
+        lkey('f', 'e', 'd'); put_num(l_sqfed);
+        lkey('r', 'e', 'f'); put_num(l_refuse);
+    }
+    if lfmode >= 1 {
         lkey('p', 'f', 'q'); put_num(l_pf);
         lkey('p', 'f', 'a'); put_num(l_pfok);
         lkey('p', 'f', 'w'); put_num(l_pffar);

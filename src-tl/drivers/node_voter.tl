@@ -12,7 +12,7 @@
 // real block that did not verify, "vneg <number> <verify>" for a mutant
 // that was not rejected).
 
-var wv: [u8; 256] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad ";
+var wv: [u8; 256] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match ";
 var pout: u64;
 var n_ptry: u64;
 var n_pmatch: u64;
@@ -28,6 +28,14 @@ var n_neg_ok: u64;
 var n_miss_ok: u64;
 var n_cert: u64;
 var anchored: u64;
+// Every fourth block (number 1 mod 4) is only held (node_block, never
+// verified or finalized on its own): the next block's proposal is built on
+// that unverified parent (node_propose verifies it first) and must match.
+var held: u64;
+var held_on: u64;
+var par: u64;
+var n_phtry: u64;
+var n_phmatch: u64;
 
 fn wvw(k: u64) -> u64 {
     let i = 0;
@@ -60,12 +68,17 @@ fn do_block(num: u64, len: u64) -> u64 {
         }
         return 0;
     }
+    par = vt_tip;
+    if held_on == 1 {
+        par = held;
+    }
     mem_copy(dg2, bh, 32);
     store8(dg2 + 31, load8(dg2 + 31) ^ 1);
-    if node_verify(vt_tip, dg2) == 2 {
+    if node_verify(par, dg2) == 2 {
         n_miss_ok = n_miss_ok + 1;
     }
-    if vt_decode(raw, len) == 0 {
+    // (not on a held parent: verifying the mutant would verify the parent)
+    if held_on == 0 && vt_decode(raw, len) == 0 {
         let sr = po[fld(imp_inner(fld(0, 0)), I_STATE_ROOT)] - raw;
         mem_copy(raw2, raw, len);
         store8(raw2 + sr, load8(raw2 + sr) ^ 0x40);
@@ -73,7 +86,7 @@ fn do_block(num: u64, len: u64) -> u64 {
             mem_copy(dg2, imp_hash, 32);
             node_block(dg2, raw2, len);
             n_neg = n_neg + 1;
-            let r2 = node_verify(vt_tip, dg2);
+            let r2 = node_verify(par, dg2);
             if r2 == 0 {
                 n_neg_ok = n_neg_ok + 1;
             } else {
@@ -88,7 +101,9 @@ fn do_block(num: u64, len: u64) -> u64 {
     }
     // An empty block: our proposal with its timestamp, context and
     // beneficiary must be the same block.
-    if vt_decode(raw, len) == 0 && pl[fld(0, B_TXS)] == 0 && pl[fld(0, 0)] >= 5 {
+    // (not for a held block: our own proposal would be the same block,
+    // verified)
+    if num % 4 != 1 && vt_decode(raw, len) == 0 && pl[fld(0, B_TXS)] == 0 && pl[fld(0, 0)] >= 5 {
         let hdr = fld(0, 0);
         let c = fld(hdr, 4);
         let inner = imp_inner(hdr);
@@ -99,8 +114,14 @@ fn do_block(num: u64, len: u64) -> u64 {
         vt_ctx_pview = pv[fld(c, 2)];
         mem_copy(vt_ctx_leader, po[fld(c, 3)], 32);
         n_ptry = n_ptry + 1;
-        if node_propose(vt_tip, pview, ms, pout) == 1 && mem_eq(pout, bh, 32) == 1 {
+        if held_on == 1 {
+            n_phtry = n_phtry + 1;
+        }
+        if node_propose(par, pview, ms, pout) == 1 && mem_eq(pout, bh, 32) == 1 {
             n_pmatch = n_pmatch + 1;
+            if held_on == 1 {
+                n_phmatch = n_phmatch + 1;
+            }
         } else if n_ptry - n_pmatch <= 5 {
             wvw(16);
             put(' ');
@@ -111,7 +132,13 @@ fn do_block(num: u64, len: u64) -> u64 {
         }
     }
     node_block(bh, raw, len);
-    let r = node_verify(vt_tip, bh);
+    if num % 4 == 1 {
+        mem_copy(held, bh, 32);
+        held_on = 1;
+        return 0;
+    }
+    let r = node_verify(par, bh);
+    held_on = 0;
     if r == 1 {
         n_ok = n_ok + 1;
     } else {
@@ -138,6 +165,7 @@ fn main() -> u64 {
     bh = arena_alloc(64);
     dg2 = arena_alloc(64);
     pout = arena_alloc(64);
+    held = arena_alloc(64);
     pr_init();
     tmp = arena_alloc(64);
     pa = arena_alloc(64);
@@ -211,6 +239,8 @@ fn main() -> u64 {
     kv(13, vt_n_baddig);
     kv(14, n_ptry);
     kv(15, n_pmatch);
+    kv(17, n_phtry);
+    kv(18, n_phmatch);
     put('\n');
     flush();
     return 0;

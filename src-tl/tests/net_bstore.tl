@@ -31,7 +31,10 @@
 //                 Error are each refused and asked of the next peer; then
 //                 every gap height answers Finalized exactly, and a wanted
 //                 block the store holds comes from it (rv_local), not a
-//                 fetch
+//                 fetch; then heights stored as ancestors (no
+//                 certificate: Error for Finalized) are asked for again,
+//                 a forged certificate and another block at the height
+//                 refused, and every one answers Finalized exactly
 //     CAPTURE (tests/net/resolver_p2p.txt): rv_binfo reads the height and
 //     parent of every real Tempo block a Rust validator sent, and the
 //     heights chain by parent hash.
@@ -460,6 +463,8 @@ var tb_m_bfr: [u8; 32] = "backfill refused";
 var tb_m_bfe: [u8; 32] = "backfill errors";
 var tb_m_bfa: [u8; 32] = "backfill answered exact";
 var tb_m_lh: [u8; 32] = "store hits";
+var tb_m_anq: [u8; 32] = "ancestor requests";
+var tb_m_anc2: [u8; 48] = "ancestor certificates added";
 
 // The response to the backfill request in flight: id, then cert (cl bytes
 // with its tag, which is dropped) and block b (bl bytes); its length.
@@ -475,6 +480,103 @@ fn tb_bf_resp(out: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
 // The caller's certificate check: the bytes are height h's finalization.
 fn tb_bf_certok(m: u64, h: u64) -> u64 {
     return rv_ncl == tb_clen[h] - 1 && ns_eq(m + rv_off, tb_cert + TB_CCAP * h + 1, rv_ncl) == 1;
+}
+
+// Heights 1201..1219 stored as ancestors of 1220 (no certificate: they
+// answer Error for Finalized) are asked for again with Finalized{h},
+// highest first: a forged certificate (the caller's check) and another
+// block at the height (same parent and height, so it links; the certificate
+// names it) are refused; then every one answers Finalized exactly.
+fn tb_ancestors(t: u64, resp: u64, alt: u64, altc: u64, sig: u64) -> u64 {
+    let i = 0;
+    while i < RV_NS fuel RV_NS {
+        rv_slen[i] = 0;
+        i = i + 1;
+    }
+    let h = 1201;
+    while h <= 1220 fuel 20 {
+        rv_store(tb_dig + 32 * h, tb_blk + tb_off[h], tb_len[h]);
+        h = h + 1;
+    }
+    rv_cert(tb_cert + TB_CCAP * 1220, tb_clen[1220]);
+    let e = bs_by_height(1210);
+    let noc = e != U64_ALL && bs_ecl(e) == 0 && bs_ecl(bs_by_height(1220)) != 0;
+    noc = noc && tb_ask(tb_req_fin(30000, 1210), 30000) == 2;
+    tb_check(noc && rv_bf_cur == 1219 && rv_bf_floor == 1201, 76);
+    let got0 = rv_bf_got;
+    let nreq = 0;
+    let refused = 0;
+    let order = 1;
+    let want = 1219;
+    let now = t;
+    let steps = 0;
+    while steps < 100 fuel 100 {
+        steps = steps + 1;
+        now = now + 50;
+        let k = rv_bf_next_req(now);
+        if k == 0 {
+            break;
+        }
+        nreq = nreq + 1;
+        if rv_decode(rv_tx, k) != 1 || rv_ksub != 1 || rv_kh != want {
+            order = 0;
+        }
+        h = rv_kh;
+        let pr = 1;
+        if (rv_bf_tried & 2) != 0 {
+            pr = 2;
+        }
+        rv_bf_tried = rv_bf_tried | (1 << pr);
+        rv_bf_st = 2;
+        rv_bf_peer = pr;
+        rv_bf_dl = now + RV_TMO;
+        let b = tb_blk + tb_off[h];
+        let bl = tb_len[h];
+        let n = 0;
+        if pr == 1 && h == 1219 {
+            tb_sig(h, 6, sig);
+            let cl = cw_encode_cert(altc, CW_FINALIZE, 0, h + 10, h + 9, tb_dig + 32 * h, sig, sig + 48);
+            n = tb_bf_resp(resp, altc, cl, b, bl);
+        } else if pr == 1 && h == 1215 {
+            // the last extra data byte flipped: same parent and height
+            rv_cpy(alt, b, bl);
+            store8(alt + bl - 3, load8(alt + bl - 3) ^ 1);
+            let ad = arena_tmp32();
+            rv_block_hash(alt, bl, ad);
+            tb_sig(h, 2, sig);
+            let cl = cw_encode_cert(altc, CW_FINALIZE, 0, h + 10, h + 9, ad, sig, sig + 48);
+            n = tb_bf_resp(resp, altc, cl, alt, bl);
+        } else {
+            n = tb_bf_resp(resp, tb_cert + TB_CCAP * h, tb_clen[h], b, bl);
+        }
+        let r = rv_on_msg(pr, resp, n, now);
+        if r == 4 {
+            if tb_bf_certok(resp, h) == 1 {
+                rv_bf_store(resp);
+                want = want - 1;
+            } else {
+                rv_bf_reject(now);
+                refused = refused + 1;
+            }
+        } else if r == 0 {
+            refused = refused + 1;
+        }
+    }
+    tb_word(bufaddr(tb_m_anq), nreq);
+    tb_word(bufaddr(tb_m_anc2), rv_bf_cert);
+    tb_word(bufaddr(tb_m_bfr), refused);
+    tb_check(order == 1 && nreq == 21 && refused == 2 && rv_bf_got == got0 + 19 && rv_bf_cert == 19, 77);
+    let ex = 0;
+    h = 1201;
+    while h <= 1220 fuel 20 {
+        if tb_ask(tb_req_fin(30000 + h, h), 30000 + h) == 1 {
+            ex = ex + tb_exact_pair(h, tb_cert + TB_CCAP * h, tb_clen[h], CW_FINALIZE);
+        }
+        h = h + 1;
+    }
+    tb_word(bufaddr(tb_m_bfa), ex);
+    tb_check(ex == 20, 78);
+    return 0;
 }
 
 fn tb_backfill(dir: u64, dl: u64) -> u64 {
@@ -634,6 +736,7 @@ fn tb_backfill(dir: u64, dl: u64) -> u64 {
     let lh = rv_lhit;
     tb_check(rv_find(tb_dig + 32 * 1050) == U64_ALL && rv_local() == 1 && rv_llen == tb_len[1050] && ns_eq(rv_lblk, tb_blk + tb_off[1050], rv_llen) == 1 && rv_local() == 0 && rv_sfind(tb_dig + 32 * 1050) != U64_ALL && rv_reqs == reqs0, 75);
     tb_word(bufaddr(tb_m_lh), lh);
+    tb_ancestors(now, resp, alt, altc, sig);
     np_n = 0;
     syscall6(87, full, 0, 0, 0, 0, 0);
     return 0;

@@ -169,7 +169,10 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   share key and signs votes with a share (vote and seed partial signatures,
   as commonware's partial_sign_message). verify.tl checks an attestation's
   two signatures in one two-pairing check (e(s1 + r s2, g2) = e(H1 + r H2,
-  pk), r from sha256 of both).
+  pk), r from sha256 of both), and a batch of certificates against one key
+  in one: each attestation's sums weighted by a random 64-bit coefficient
+  and added (cwv_batch_*); hashing to G1 and the subgroup checks stay per
+  certificate.
 - **Validator**: drivers/sx_validator.tl is a voting member of a Tempo
   validator set: it listens on the member's registered address, every
   member dials it (net/peers.tl), and it runs consensus/simplex.tl actively
@@ -233,7 +236,12 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   the identity; otherwise the next peer is asked (gate net_bstore: a
   100-height gap filled, a forged certificate, a wrong block, a broken
   link, a wrong height and an Error refused, then every gap height
-  answers Finalized byte for byte).
+  answers Finalized byte for byte). Heights stored as ancestors (no
+  certificate, so Error for Finalized) are asked for the same way; the
+  answer's block must be the stored one, and the record with its
+  finalization then supersedes the ancestor's (net_bstore: 19 ancestor
+  heights, a forged certificate and another block at the height refused,
+  then all 20 answer Finalized exactly).
 - **Older anchors**: a view can be both notarized and nullified, so honest
   nodes can hold different anchors: one that saw the notarization of view
   y anchors there, one that saw only the nullification keeps an older x,
@@ -250,6 +258,30 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   node 3 leads lagging, on the oldest valid parent; without older anchors
   2 of 400 seeds failed (a valid proposal refused, a stall), now 0;
   simplex_regress 10-12 pin the cases.
+- **Nullification fetch**: Simplex's own resolver (net/sxres.tl, channel
+  2, epoch-muxed). A notarize vote or a proposed block whose parent view
+  is more than one view back makes the validator walk the views between
+  (up to 256, lowest first; the last 4 such proposals are kept): each view
+  not nullified to the voter is fed from the nullifications held (one
+  fetched or received earlier that the voter could not join to a run yet,
+  outside its window) or requested, the proposal's leader asked first.
+  This also covers the older-anchor case: a node anchored at a view y that
+  is both notarized and nullified asks for y's nullification. An answer
+  passes validate()'s rules and cwv_cert against the identity before it
+  is kept, served and given to the voter as a channel-1 certificate is,
+  and the walk runs again. Peers' requests are answered as commonware's
+  produce() does from the certificates the validator verified or
+  assembled (the highest finalization, the last 1024 views' notarizations
+  and nullifications); Error otherwise. The stats line counts both sides
+  ("sxres req/resp/err/tmo/bad/got/unres/fed/want", "ch2 in/ok/err").
+  simplex_long_dst's fetch mode 2 runs every nullification fetch through
+  the same code (encode, decode, sq_check, a peer's sq store), the lagging
+  leader serving what its proposal rests on; mode 3 is mode 2 without the
+  proposal-driven fetch, the voter before it: of 300 seeds x 200 views
+  (from 1592591000, byzantine lagging leader) mode 3 fails 17 (13 a node
+  lacking a nullification refuses a valid proposal it held 3 network
+  delays, code 13; 4 stalls, code 20; seeds 1592591032 and 1592591068
+  pinned), mode 2 none (103718 requests, 15749 served by honest stores).
 - **Epochs and the DKG**: consensus/epoch.tl and consensus/dkg.tl run the
   validator across Tempo's epochs (genesis config.epochLength blocks; epoch
   e holds heights e L .. (e + 1) L - 1, one Simplex instance each). Every
@@ -315,7 +347,22 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   0, which anchors the node and is the voter's genesis digest, then the
   RPC's finalized blocks, executed and committed before voting (catch-up
   over the RPC); blocks finalized after that are fetched over the resolver,
-  each missing parent asked for until the chain reaches the tip.
+  each missing parent asked for until the chain reaches the tip. A node
+  behind (a finalization pending 500 ms for blocks it lacks, or naming a
+  block more than 2 heights up: val_glue's node_sync) also asks for
+  Finalized{h} of the next 64 heights at once (resolver.tl rv_sy_*), spread
+  over the members; a run of held heights that link from the tip, up to 32,
+  has its finalizations checked as one batch (verify.tl cwv_batch_*), then
+  each block goes to the voter as a fetched one and is committed in order
+  (node_sync_commit) and stored with its finalization. Offline
+  (tests/node/sync_bench: the node at genesis fetching the 200 val_full
+  blocks, with test finalizations, from 4 loopback tl peers answering 20
+  ms after each request, on a host at load 10): the parent walk 48
+  blocks/s, the window 84 (BLS bound: about 7.5 ms per finalization in a
+  batch against 19 ms alone; execution 0.06 ms per block); with the peers
+  dropping answers past 8 per second as Tempo's marshal quota does, 23 and
+  33; with one peer serving corrupt finalizations, 73 (its answers refused,
+  the peer not asked again).
   scripts/node-devnet/tl-validator-full.sh runs it in a devnet slot;
   tests/node/val_full checks the catch-up over 200 pinned devnet blocks.
   Live on the 7-validator mixed devnet (4 tempo, 1 zempo, the stub tl
@@ -338,6 +385,28 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   in extraData as Tempo's proposer does: from the midpoint its own signed
   dealer log until a committed block of the epoch carries it, and at the
   epoch's last height the next epoch's OnchainDkgOutcome.
+  On the 5-slot epoch-50 devnet (36 epochs) 406 proposals were built and
+  110 attempts failed, nearly all in an epoch's first views: those views' blocks rarely arrive on channel
+  3 and are fetched, so the parent the voter hands node_propose was held
+  but never verified (the voter had moved on) or not held, and a
+  finalization whose block was missing was dropped as done, leaving the
+  tip behind. node_propose now verifies a held parent and its ancestors
+  first and asks the resolver for a missing one, and a finalization stays
+  pending until the tip reaches it. A failure prints its own code (201 no
+  parent, 202 not verifiable yet, 203 invalid, 204 no path to the tip, else
+  the import code), once per view; it printed a stale 27 before.
+  val_full's voter driver holds every fourth block unverified and proposes
+  the next on it (50 of 50 byte for byte; 0 of 50 before).
+  Entering an epoch took 400-700 ms on a loaded host (load 9), all in
+  the loop, while the epoch's first views ran: Rust validators skipped
+  the views it led and their blocks reached it late. The dealing now
+  starts 3 s into the epoch and a member's share key is computed when
+  its first vote is checked: 40-100 ms (stderr "transition ms <finish>
+  <enter>"). On a 7-slot devnet (6 tempo and this validator, epoch 120,
+  6 epochs, 739 blocks) every committed root matched, 125 proposals
+  were finalized, no verify was invalid, the 14 failed proposal
+  attempts all came before its first block arrived, and 721 of 736
+  finalizations carry its vote (759 of 787 before the change).
   consensus/outcome.tl computes that outcome as commonware's observe and
   Tempo's boundary_outcome do: the round's logs (a dealer's first log in a
   committed block of the epoch, then the oldest on the unfinalized chain
@@ -1239,7 +1308,37 @@ cargo is absent.
   loopback between tl peers, and tests/net/resolver_p2p.txt, a live capture
   of channel 4 against the Rust validators (requests both ways, Finalized
   requests, responses and Errors), decoded, re-encoded byte for byte and
-  every Block response hashed to its digest.
+  every Block response hashed to its digest. Catch-up (rv_sy_*) asks for
+  Finalized{h} of the 64 heights above the tip at once, lowest first, each
+  from the member with the fewest in flight (at most 16), another after an
+  Error, a bad answer or a timeout; each member is paced at 7 requests per
+  second (burst 6, Tempo's marshal channel sends at most 8 messages per
+  second to a peer and drops the rest), doubled every 500 ms until it drops
+  one (a timeout, or a later request answered 300 ms after it was sent),
+  then kept at 7; a member that sent a bad block or finalization is not
+  asked again. Gate sync_bench (tests/node/sync_bench/run.sh).
+- **sxres.tl**: Simplex's resolver on channel 2 (commonware-consensus
+  simplex/actors/resolver over the same commonware-resolver wire): key a
+  u64 view, 8 bytes big-endian; a Response is a channel-1 Certificate
+  (tag and body). Tempo's elector::Random allows only one-view terms, so
+  a nullification answers only its own view; a notarization or
+  finalization answers any view at or below its own. Serving follows
+  State::produce: the highest finalization at or above the view, else the
+  view's notarization, else its nullification, else the floor's (highest)
+  notarization when the view is at or below it, else Error (commonware
+  drops the response and its engine sends Error). Only a nullification of
+  the view or a finalization at or above it settles a request; any other
+  valid answer is taken and the next member asked. At most 16 requests in
+  flight and 64 wanted per instance, 2 s timeout, 100 ms retry delay
+  (Tempo's fetch_timeout and SIMPLEX_FETCH_RETRY_DELAY), first to the
+  target, then each connected member in turn. Gate net_sxres: the 18
+  certificates of the devnet_p2p capture (8 notarizations, 2
+  nullifications, 8 finalizations) wrapped in Responses byte for byte,
+  BLS-checked (a tampered one refused), validate()'s view and epoch rules,
+  malformed messages, produce()'s choices over 14 views (12 answered, 2
+  Error); and loopback between forked tl peers (an Error, a silent peer,
+  a wrong view's nullification refused, a notarization that settles
+  nothing, the target asked first, a finalization and an Error served).
 - **bstore.tl**: the validator's block store, JOURNAL.blocks: an
   append-only file of finalized blocks, each with its finalization's bytes
   (a channel-1 certificate without its tag) when held, checksummed
@@ -1247,8 +1346,9 @@ cargo is absent.
   (bounded: past 262144 entries the older half leaves the index). A
   verified finalization whose block is held is appended with it, and so
   are the held ancestors it finalizes (without a certificate: they answer
-  Block, not Finalized). Reopening re-indexes the file and cuts a torn
-  tail (a short header or body, or a bad checksum on the last record):
+  Block, not Finalized, until the backfill fetches their finalizations).
+  Reopening re-indexes the file and cuts a torn tail (a short header or
+  body, or a bad checksum on the last record):
   1013 records (878 KB) in 14 ms live. Gate net_bstore: 2000 synthetic
   heights, 500 Finalized, 500 Block and 300 Notarized requests answered
   with exact bytes, unknown keys Error, restart, three torn tails, the

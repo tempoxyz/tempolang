@@ -14,8 +14,10 @@
 #  3. canaries: one genesis alloc storage value changed must stop the
 #     catch-up at block 1; no block 0 must exit 1 (fail 60).
 #  4. the voter hook driver (drivers/node_voter.tl, same hooks) over the same
-#     blocks: every block valid, and node_propose builds each of the 200
-#     empty blocks byte for byte (propose_match=200).
+#     blocks: every block valid, and node_propose builds the empty blocks
+#     byte for byte (propose_match=150); every fourth block is only held,
+#     never verified, and the next one is proposed on it (node_propose
+#     verifies the held parent first: propose_held_match=50).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -44,5 +46,5 @@ run "$OUT/nogen.txt"
 if grep -q 'sx_validator: fail 60' "$OUT/e"; then echo "canary no genesis: caught"; else echo "canary no genesis: NOT caught"; fail=1; fi
 STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 "$OUT/voter" < "$OUT/in.txt" | grep '^voter ' | tee "$OUT/v"
-grep -q ' valid=400 invalid=200 pending=200 final=200 finfail=0 .* propose_match=200' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
+grep -q ' valid=350 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
 if [ $fail = 0 ]; then echo "val_full: ok"; else echo "val_full: FAIL"; exit 1; fi

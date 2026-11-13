@@ -21,7 +21,7 @@
 //                            a signed Vote (vote and seed signatures) in
 //                            commonware's encoding into out; its length
 //
-// Slots 8110..8149 (verify.tl uses 8150..8169).
+// Slots 8110..8149 (verify.tl uses 8150..8169 and 8180..8191).
 
 const CWS_ACC = 8110;
 const CWS_TMP = 8116;
