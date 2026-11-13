@@ -1,0 +1,93 @@
+#!/bin/sh
+# Brings up a mixed-client Tempo devnet from a generate-localnet directory
+# (scripts/mixnet/genesis.sh): validator slot i (sorted by port) runs the
+# client named by the i-th word of VALS, and each word of FOLS adds a
+# follower of that client. Every node goes into the registry
+# (scripts/mixnet/node.sh, MIXNET/run) and is started; check.sh, fault.sh and
+# soak.sh then work on it. Clients:
+#   tempo  the Rust reference (TEMPO_BIN): validator with the slot's keys,
+#          HTTP RPC p+5 and WS RPC p+6 (consensus namespace, for --follow);
+#          follower: tempo node --follow ws://<first tempo validator>
+#   tl     validator: scripts/node-devnet/tl-validator-full.sh (the
+#          full-state validator: executes every block, checks its roots,
+#          votes and proposes; history up to now from the first tempo
+#          validator's RPC, then over the consensus resolver), or with
+#          TL_VAL=stub scripts/mixnet/tl-validator.sh (votes on headers only);
+#          follower: scripts/mixnet/tl-follow.sh (full state from genesis,
+#          every state root checked)
+#   zempo  scripts/mixnet/zempo-node.sh validator|follower (ZEMPO_BIN,
+#          ZEMPO_DEV_BIN)
+# Ports: a slot's own (p consensus, p+1 execution p2p, p+2 metrics, p+3
+# authrpc, p+4 discv5, p+5 HTTP, p+6 WS); follower k: FBASE + 100 k + same
+# offsets.
+# usage: scripts/mixnet/up.sh <localnet dir>
+# env: MIXNET (registry and data, default ~/mixnet/net), VALS (default
+#      "tempo tempo tempo tl tl zempo zempo"), FOLS (default "tempo tl zempo"),
+#      FBASE (default 11000), TEMPO_BIN (default ~/devnet/bin/tempo),
+#      TL_VAL (full or stub; default full when this tree has
+#      scripts/node-devnet/tl-validator-full.sh), NO_START=1 (register only)
+set -eu
+L=$(cd "$1" && pwd); G=$L/genesis.json
+D=$(cd "$(dirname "$0")" && pwd)
+export MIXNET=${MIXNET:-$HOME/mixnet/net}
+VALS=${VALS:-tempo tempo tempo tl tl zempo zempo}; FOLS=${FOLS:-tempo tl zempo}
+FBASE=${FBASE:-11000}; T=${TEMPO_BIN:-$HOME/devnet/bin/tempo}; R=$(cd "$D/../.." && pwd)
+# full where this tree has the full-state validator, else the stub
+TL_VAL=${TL_VAL:-$([ -f "$R/scripts/node-devnet/tl-validator-full.sh" ] && echo full || echo stub)}
+N="$D/node.sh"; W=$MIXNET/data; mkdir -p "$W"
+printf 'tempo-localnet-signing-key-secret\n' > "$MIXNET/secret"; chmod 600 "$MIXNET/secret"
+SLOTS=$(ls -d "$L"/*:* | sort -t: -k2 -n)
+PEERS=""
+for d in $SLOTS; do p=${d##*:}; ip=${d##*/}; ip=${ip%:*}
+  PEERS="$PEERS${PEERS:+,}enode://$(cat "$d/enode.identity")@$ip:$((p + 1))"; done
+set -- $VALS; i=0; RPC0=; WS0=; names=
+for d in $SLOTS; do
+  [ $# -gt 0 ] || break; k=$1; shift
+  p=${d##*:}; ip=${d##*/}; ip=${ip%:*}; nm=v$i-$k; i=$((i + 1))
+  case $k in
+  tempo)
+    dd=$W/$nm
+    cmd="[ -d $dd/db ] || $T init --chain $G --datadir $dd > /dev/null 2>&1; exec nice -n 5 $T node --chain $G --datadir $dd \
+ --consensus.signing-key $d/signing.key --consensus.secret $MIXNET/secret --consensus.signing-share $d/signing.share \
+ --consensus.listen-address $ip:$p --consensus.metrics-address $ip:$((p + 2)) --trusted-peers $PEERS \
+ --port $((p + 1)) --discovery.port $((p + 1)) --discovery.v5.port $((p + 4)) --p2p-secret-key $d/enode.key --authrpc.port $((p + 3)) \
+ --http --http.addr 127.0.0.1 --http.port $((p + 5)) --http.api eth,net,web3,debug,txpool,consensus \
+ --ws --ws.addr 127.0.0.1 --ws.port $((p + 6)) --ws.api eth,net,web3,consensus --rpc.eth-proof-window 1000000 \
+ --consensus.use-local-defaults --consensus.bypass-ip-check --tempo.bootnodes-endpoint none"
+    "$N" add "$nm" tempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - "$cmd" > /dev/null
+    [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
+  tl)
+    [ -n "$RPC0" ] || { echo "up.sh: a tl validator needs a tempo validator in an earlier slot" >&2; exit 2; }
+    if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
+    else c="exec env RPC=$RPC0 BIN_DIR=$MIXNET/bin sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null;;
+  zempo)
+    "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
+      "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;
+  *) echo "up.sh: unknown client $k" >&2; exit 2;;
+  esac
+  names="$names $nm"
+done
+[ -n "$RPC0" ] || { echo "up.sh: followers need a tempo validator (RPC)" >&2; exit 2; }
+j=0
+for k in $FOLS; do
+  b=$((FBASE + 100 * j)); nm=f$j-$k; j=$((j + 1))
+  case $k in
+  tempo)
+    dd=$W/$nm
+    cmd="[ -d $dd/db ] || $T init --chain $G --datadir $dd > /dev/null 2>&1; exec nice -n 5 $T node --chain $G --datadir $dd --follow $WS0 \
+ --port $((b + 1)) --discovery.port $((b + 1)) --discovery.v5.port $((b + 4)) --authrpc.port $((b + 3)) --consensus.metrics-address 127.0.0.1:$((b + 2)) \
+ --trusted-peers $PEERS --http --http.addr 127.0.0.1 --http.port $((b + 5)) --http.api eth,net,web3,debug,consensus --tempo.bootnodes-endpoint none"
+    "$N" add "$nm" tempo follower "http://127.0.0.1:$((b + 5))" "$((b + 1)),$((b + 4))" - "$cmd" > /dev/null;;
+  tl)
+    "$N" add "$nm" tl-follow follower - - - "exec nice sh $D/tl-follow.sh $G $RPC0 0" > /dev/null;;
+  zempo)
+    "$N" add "$nm" zempo-follow follower - - - "exec sh $D/zempo-node.sh follower - $W/$nm - $G $RPC0" > /dev/null
+    echo "$W/$nm/status.json" > "$MIXNET/run/$nm/status";;
+  *) echo "up.sh: unknown client $k" >&2; exit 2;;
+  esac
+  names="$names $nm"
+done
+echo "$L" > "$MIXNET/localnet"
+if [ "${NO_START:-0}" != 1 ]; then for nm in $names; do "$N" start "$nm"; done; fi
+"$N" list
