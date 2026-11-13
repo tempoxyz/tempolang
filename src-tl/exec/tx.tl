@@ -509,7 +509,9 @@ fn tx_run() -> u64 {
     }
     // blobs
     let blobgas = 0;
-    w_zero(ev_blobfee);
+    if tp_blobfee_fixed == 0 {
+        w_zero(ev_blobfee);
+    }
     let frac = 3338477;
     let maxblobs = 6;
     if tz_fork >= FORK_PRAGUE {
@@ -520,7 +522,9 @@ fn tx_run() -> u64 {
         maxblobs = 6;                // EIP-7594 MAX_BLOBS_PER_TX_FUSAKA
     }
     let ex = ev_env + 32 * ENV_EXCESS_BLOB_GAS;
-    if w_fits64(ex) {
+    if tp_blobfee_fixed == 1 {
+        // the zone SPF sets ev_blobfee per block from its chain spec's blob params
+    } else if w_fits64(ex) {
         tz_blob_fee(ev_blobfee, w_low64(ex), frac);
     }
     if ty == 3 {
@@ -582,6 +586,7 @@ fn tx_run() -> u64 {
     sx_touch_j(sender);
     // EIP-2929 / 3651 warm set
     sx_warm_acct(sender);
+    tp_warming = 1;                  // warm-only: no lazy-load retry (tempo.tl)
     sx_warm_acct(sx_slot(ev_env + 32 * ENV_COINBASE));
     tp_warm_precompiles(tz_fork);    // Tempo: Prague's set before T1C (tempo.tl tp_pc_fork)
     let j = 0;
@@ -595,6 +600,7 @@ fn tx_run() -> u64 {
         sx_warm_slot(sx_sfind(0, ai, tz_keys + 32 * k, 1) - 1);
         k = k + 1;
     }
+    tp_warming = 0;
     // Tempo fee collection seam (evm2 eip1559.rs:86 before_execution): after
     // the nonce bump and warm set, before auths and the frame, inside the tx
     // journal. tempo_tx_pre may fail only before it writes; on failure the

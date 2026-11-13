@@ -1,0 +1,34 @@
+// spf rt_core.tl: the pure stand-in for src-tl/rt.tl in the SPF core (docs/spf/DESIGN.md).
+// Owner: driver+assembly lane. The core never does I/O or syscalls, so the runtime hooks
+// that shared tl-exec files reach are pure here:
+//   rt_fatal(code)   a capacity or invariant abort: records the code, then traps (ud2),
+//                    exactly like an overflow trap (rt.tl: exit(code))
+//   rt_mmap(n)       n fresh zeroed bytes from the bump arena, which the driver mapped
+//                    before entering seccomp (rt.tl: its own mmap)
+//   put(c), put_num(v), flush()   debug output sinks: discarded (tracing code in evm.tl)
+// Test drivers that want real I/O build with tests/spf/files.sh --rt, which lists
+// src-tl/rt.tl in place of this file.
+
+var rt_fatal_code: u64;
+
+fn rt_fatal(code: u64) -> u64 {
+    rt_fatal_code = code;
+    let z = 0;
+    return code / z;
+}
+
+fn rt_mmap(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+fn put(c: u64) -> u64 {
+    return c & 0;
+}
+
+fn put_num(v: u64) -> u64 {
+    return v & 0;
+}
+
+fn flush() -> u64 {
+    return 0;
+}

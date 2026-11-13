@@ -1,0 +1,11 @@
+SPF core build manifest (docs/spf/DESIGN.md). Each NN-name.list holds repo-relative .tl
+paths, one per line (# comments allowed). tests/spf/files.sh concatenates the lists in
+file-name order, then the driver's files: every file listed here is CORE and must pass
+tests/spf/purity.sh. Owner: driver+assembly lane (integrator); lanes ask in docs/spf/SEAMS.md.
+  00-rt.list      rt_core.tl (pure rt.tl hooks), out.tl (error vocabulary, result line)
+  10-crypto.list  src-tl/crypto files
+  20-input.list   SPFW input, RLP, headers, zone/tempo witness databases (input+trie lane)
+  30-exec.list    reused src-tl/exec EVM (pc_nojit.tl in place of pc_jit.tl)
+  40-zpc.list     zone precompiles and privacy crypto
+  50-zevm.list    zone EVM
+  90-spf.list     assemble.tl, spf.tl

@@ -119,7 +119,7 @@ fn sx_mix(x: u64) -> u64 {
 fn sx_halloc(n: u64) -> u64 {
     let m = (n + 7) / 8 * 8;
     if sx_htop + m > SX_HEAP {
-        exit(97);
+        rt_fatal(97);
     }
     let a = sx_heap + sx_htop;
     sx_htop = sx_htop + m;
@@ -173,7 +173,7 @@ fn sx_slot(w: u64) -> u64 {
         if e == 0 {
             let i = sx_n;
             if i == SX_MAXA {
-                exit(96);
+                rt_fatal(96);
             }
             sx_n = sx_n + 1;
             sx_wcopy(sx_addr + 32 * i, w);
@@ -193,6 +193,7 @@ fn sx_slot(w: u64) -> u64 {
             return i;
         }
         if sx_aeq(e - 1, w) {
+            tp_hit_acct(e - 1);      // tempo.tl: retry a failed soft load
             return e - 1;
         }
         h = (h + 1) & SX_AMASK;
@@ -300,12 +301,12 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
             if t == 1 {
                 n = sx_tn;
                 if n == SX_MAXT {
-                    exit(95);
+                    rt_fatal(95);
                 }
                 sx_tn = sx_tn + 1;
             } else {
                 if n == SX_MAXS {
-                    exit(95);
+                    rt_fatal(95);
                 }
                 sx_sn = sx_sn + 1;
             }
@@ -328,6 +329,9 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
         }
         let ea = base + es * (e - 1);
         if load64(ea) == i && sx_weq(ea + 8, k) {
+            if t == 0 {
+                tp_hit_slot(e - 1);  // tempo.tl: retry a failed soft load
+            }
             return e;
         }
         h = (h + 1) & mask;
@@ -442,7 +446,7 @@ fn st_reset() -> u64 {
 fn jr_push(k: u64, a: u64, b: u64) -> u64 {
     let j = jr_n;
     if j == SX_JMAX {
-        exit(94);
+        rt_fatal(94);
     }
     jr_k[j] = k;
     jr_a[j] = a;

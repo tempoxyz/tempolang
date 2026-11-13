@@ -40,6 +40,23 @@ var tp_caller: u64;       // 1 + account slot of the caller for a top-level prec
 var tp_unsup: u64;        // count of seam calls answered IF_UNAVAILABLE
 var tp_miss: u64;         // 1: state.tl misses load from state_* (node adapter)
 var tp_mb: u64;           // 128 scratch bytes for the miss hooks
+// Lazy-load retries (SPF zone EVM; other ifaces never set tp_load_failed):
+// an iface sets tp_load_failed when a load it was asked to make softly (a
+// warm-only address) failed; the entry then stays absent and every later
+// access outside tp_warming retries the load, as revm reads the database
+// at its first real access. tp_live_empty: the iface found the account in
+// the state (an EIP-161-empty account that exists is live, so a touch
+// deletes it). tp_cur: the slot / entry the iface is asked to load.
+var tp_load_failed: u64;
+var tp_live_empty: u64;
+var tp_warming: u64;
+var tp_blobfee_fixed: u64;   // 1: ev_blobfee is set per block by the embedder (tx.tl keeps it)
+var tp_cur: u64;
+var tp_apend: [u8; 65536];   // SX_MAXA
+var tp_cmiss: [u8; 65536];   // the account's code was missing (the iface set tp_load_failed in state_code)
+var tp_cmiss_h: u64;         // 32 * SX_MAXA: its code hash
+var tp_code_retry: u64;      // 1 while tp_code_load asks the iface to report the missing code
+var tp_spend: [u8; 524288];  // SX_MAXS
 
 fn tp_init() -> u64 {
     if tp_inited == 1 {
@@ -292,6 +309,10 @@ fn tp_is_precompile(a: u64) -> u64 {
     let t = gas_tempo;
     if t == TEMPO_NONE || load64(a + 24) != 0 {
         return 0;
+    }
+    let ext = tempo_precompile_set(a);   // seam: 0 / 1 decided by the build (zone EVM), 2 the L1 list below
+    if ext != 2 {
+        return ext;
     }
     let hi = load64(a + 16);
     let mid = load64(a + 8);
@@ -584,7 +605,12 @@ fn tp_miss_acct(i: u64) -> u64 {
     }
     let b = tp_mb;
     w_to_be(b, 0, sx_addr + 32 * i);
-    if state_account(b + 12, b + 32, b + 64) != IF_OK {
+    tp_load_failed = 0;
+    tp_live_empty = 0;
+    tp_cur = i;
+    let st = state_account(b + 12, b + 32, b + 64);
+    tp_apend[i] = tp_load_failed;
+    if st != IF_OK {
         return 0;
     }
     let bw = sx_bal + 32 * i;
@@ -598,15 +624,78 @@ fn tp_miss_acct(i: u64) -> u64 {
         }
         k = k + 1;
     }
+    tp_cmiss[i] = 0;
+    tp_load_failed = 0;
     if empty == 0 && state_code(b + 64) == IF_OK && if_code_len != 0 {
         let c = sx_halloc(if_code_len);
         ev_move(c, if_code, if_code_len);
         sx_code[i] = c;
         sx_clen[i] = if_code_len;
     }
-    if if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0 {
+    if tp_load_failed == 1 {
+        if tp_cmiss_h == 0 {
+            tp_cmiss_h = arena_alloc(32 * 65536);
+        }
+        tp_cmiss[i] = 1;
+        ev_move(tp_cmiss_h + 32 * i, b + 64, 32);
+    }
+    if if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0 || tp_live_empty == 1 {
         sx_live[i] = 1;
     }
+    return 0;
+}
+
+// The EVM loads account i's code (CALL family, EXTCODESIZE, EXTCODECOPY):
+// code a lazy witness lacked is reported by the iface (revm code_by_hash).
+fn tp_code_load(i: u64) -> u64 {
+    if tp_cmiss[i] == 0 || tp_miss == 0 {
+        return 0;
+    }
+    tp_code_retry = 1;
+    tp_cur = i;
+    state_code(tp_cmiss_h + 32 * i);
+    tp_code_retry = 0;
+    return 0;
+}
+
+// EXTCODEHASH of account i when its code was missing: the account's code
+// hash (revm reads no code for it). Returns 1 with d set, else 0.
+fn tp_code_hash(i: u64, d: u64) -> u64 {
+    if tp_cmiss[i] == 0 {
+        return 0;
+    }
+    w_from_be(d, tp_cmiss_h + 32 * i, 0, 32);
+    return 1;
+}
+
+// state.tl: account slot i was found already there. A soft load of it that
+// failed is retried (the iface reports the database error unless soft).
+fn tp_hit_acct(i: u64) -> u64 {
+    if tp_apend[i] == 0 || tp_warming == 1 || tp_miss == 0 {
+        return 0;
+    }
+    let b = tp_mb;
+    w_to_be(b, 0, sx_addr + 32 * i);
+    tp_load_failed = 0;
+    tp_cur = i;
+    state_account(b + 12, b + 32, b + 64);
+    tp_apend[i] = tp_load_failed;
+    return 0;
+}
+
+// state.tl: storage entry e was found already there (same retry rule).
+fn tp_hit_slot(e: u64) -> u64 {
+    if tp_spend[e] == 0 || tp_warming == 1 || tp_miss == 0 {
+        return 0;
+    }
+    let a = sx_ent(e);
+    let b = tp_mb;
+    w_to_be(b, 0, sx_addr + 32 * load64(a));
+    w_to_be(b, 32, a + 8);
+    tp_load_failed = 0;
+    tp_cur = e;
+    state_sload(b + 12, b + 32, b + 64);
+    tp_spend[e] = tp_load_failed;
     return 0;
 }
 
@@ -628,7 +717,11 @@ fn tp_miss_slot(e: u64) -> u64 {
     let b = tp_mb;
     w_to_be(b, 0, sx_addr + 32 * load64(a));
     w_to_be(b, 32, a + 8);
-    if state_sload(b + 12, b + 32, b + 64) != IF_OK {
+    tp_load_failed = 0;
+    tp_cur = e;
+    let st = state_sload(b + 12, b + 32, b + 64);
+    tp_spend[e] = tp_load_failed;
+    if st != IF_OK {
         return 0;
     }
     w_from_be(a + 40, b, 64, 32);

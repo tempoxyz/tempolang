@@ -1,0 +1,27 @@
+[package]
+name = "zpc-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+zone-precompiles = { path = "@ZONES@/crates/precompiles", default-features = false, features = ["std", "test-utils"] }
+tempo-zone-contracts = { path = "@ZONES@/crates/contracts", default-features = false, features = ["std"] }
+tempo-precompiles = { git = "https://github.com/tempoxyz/tempo", rev = "446e948e60db00b99b6152a69351ff6dac59e67b", default-features = false, features = ["test-utils"] }
+tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", rev = "446e948e60db00b99b6152a69351ff6dac59e67b", default-features = false }
+tempo-primitives = { git = "https://github.com/tempoxyz/tempo", rev = "446e948e60db00b99b6152a69351ff6dac59e67b", default-features = false }
+tempo-contracts = { git = "https://github.com/tempoxyz/tempo", rev = "446e948e60db00b99b6152a69351ff6dac59e67b", default-features = false }
+alloy-evm = { version = "0.39.0", default-features = false }
+alloy-primitives = { version = "1.7.3", default-features = false, features = ["std"] }
+alloy-sol-types = { version = "1.7.3", default-features = false }
+tempo-revm = { git = "https://github.com/tempoxyz/tempo", rev = "446e948e60db00b99b6152a69351ff6dac59e67b", default-features = false }
+alloy-rlp = { version = "0.3.16", default-features = false }
+k256 = { version = "0.13.4", features = ["arithmetic", "ecdh"] }
+revm = { version = "43.0.2", default-features = false, features = ["std"] }
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
