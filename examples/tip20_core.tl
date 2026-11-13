@@ -26,7 +26,7 @@
 // A mint whose total_supply + amount passes 2^256 fails as the reference's
 // checked_add does, with Panic(0x11) (UnderOverflow), ahead of the cap.
 //
-// Left out in v0: roles, pause, TIP-403 policies, virtual addresses, memos,
+// Left out: roles, pause, TIP-403 policies, virtual addresses, memos,
 // events, rewards.
 
 ledger tip20_core;

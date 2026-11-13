@@ -105,7 +105,7 @@ pub struct Token {
     pub line: u32,
 }
 
-/// Bounds of v0: they keep the checker's work small and bounded.
+/// Checker bounds: they keep the checker's work small and bounded.
 pub const MAX_STATES: usize = 32;
 pub const MAX_PARAMS: usize = 8;
 pub const MAX_LOCALS: usize = 8;
@@ -417,7 +417,7 @@ impl<'s> Parser<'s> {
         }
         self.expect(Tag::Semicolon)?;
         if bytes32 && (kind == StateKind::Map2 || (kind == StateKind::Map1 && keys[0] == Ty::Address)) {
-            // v0 reads a bytes32 cell only as a key, keyed by one bytes32 or
+            // tl reads a bytes32 cell only as a key, keyed by one bytes32 or
             // u64 parameter; an address-keyed one would need address cells.
             return self.fail(
                 Kind::Type,

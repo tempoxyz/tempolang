@@ -277,7 +277,7 @@ pub const MORE_CANARIES: &[MoreCanary] = &[
     ),
 ];
 
-/// Wrong in spirit but invisible to v0's invariants: accepted.
+/// Wrong in spirit but invisible to the declared invariants: accepted.
 pub const BLIND_SPOTS: &[(&str, &str, &str)] = &[
     (
         "transfer_from decrements only an infinite allowance",

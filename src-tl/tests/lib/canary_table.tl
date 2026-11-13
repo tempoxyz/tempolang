@@ -131,7 +131,7 @@ fn cn_more(i: u64) -> u64 {
 }
 
 // BLIND_SPOTS: name, find, replace. Wrong in spirit but invisible to
-// v0's invariants: the checker accepts them.
+// the declared invariants: the checker accepts them.
 
 var cn_b0: [u8; 136] = "transfer_from decrements only an infinite allowance\0if allowance[from][spender] != max_u256 {\0if allowance[from][spender] == max_u256 {\0";
 var cn_b1: [u8; 104] = "approve writes the reverse pair\0allowance[owner][spender] = amount;\0allowance[spender][owner] = amount;\0";

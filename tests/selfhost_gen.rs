@@ -263,6 +263,26 @@ fn programs() -> Vec<(String, String)> {
     inputs
 }
 
+/// tlc gen's output without what depends on the code bytes: the hex line,
+/// the code size and each op's offset and length. gen.tl's code is no longer
+/// byte-identical to src/x86.rs (it is faster); its correctness is carried by
+/// translation validation (tl0_gen_code_is_translation_validated) and DST.
+fn listing(out: &str) -> String {
+    let mut s = String::new();
+    for (i, line) in out.lines().enumerate() {
+        if i == 0 && !line.starts_with("error") {
+            continue;
+        }
+        let l = match line.find(" bytes") {
+            Some(k) if line.trim_start().starts_with("0x") || i == 1 => &line[k..],
+            _ => line,
+        };
+        s.push_str(l);
+        s.push('\n');
+    }
+    s
+}
+
 #[test]
 fn tl0_gen_matches_tlc_gen() {
     let (mut checked, mut unchecked, mut refused, mut unparsed) = (0, 0, 0, 0);
@@ -271,20 +291,22 @@ fn tl0_gen_matches_tlc_gen() {
             unparsed += 1;
             continue;
         };
-        let got = run(src.as_bytes());
-        let want = lib_gen(&prog);
+        let (gc, gs) = run(src.as_bytes());
+        let got = (gc, listing(&gs));
+        let (wc, ws) = lib_gen(&prog);
+        let want = (wc, listing(&ws));
         assert_eq!(got, want, "{name}: src-tl/gen.tl and tempolang::x86::compile disagree\n{src}");
         if want.0 != 0 {
             refused += 1;
         } else if tempolang::check::check(&prog).ok() {
-            assert_eq!(got.1, tlc_gen(&name, &src), "{name}: src-tl/gen.tl and tlc gen disagree\n{src}");
+            assert_eq!(got.1, listing(&tlc_gen(&name, &src)), "{name}: src-tl/gen.tl and tlc gen disagree\n{src}");
             checked += 1;
         } else {
             unchecked += 1;
         }
     }
     eprintln!(
-        "tl0 gen: byte-identical on {checked} checked programs (tlc gen) and {unchecked} unchecked ones (x86::compile); {refused} refusals agree; {unparsed} did not parse"
+        "tl0 gen: same cells, errors and refusals on {checked} checked programs (tlc gen) and {unchecked} unchecked ones (x86::compile); {refused} refusals agree; {unparsed} did not parse"
     );
     assert!(checked >= 50, "only {checked} programs checked ok");
     assert!(refused >= 4, "only {refused} refusals");
@@ -297,6 +319,77 @@ fn tl0_gen_runs_its_examples_like_tlc_gen() {
         let src = std::fs::read_to_string(root().join(f)).unwrap();
         let got = run(src.as_bytes());
         assert_eq!(got.0, 0, "{f}");
-        assert_eq!(got.1, tlc_gen(&f.replace('/', "-"), &src), "{f}");
+        assert_eq!(listing(&got.1), listing(&tlc_gen(&f.replace('/', "-"), &src)), "{f}");
+    }
+}
+
+/// The translation validator (src-tl/tv.tl), built once per test process
+/// from rt.tl u256.tl lex.tl parse.tl x86.tl gen.tl tv.tl drivers/tv.tl.
+fn validator() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| {
+        let exe = dir().join("tv");
+        let r = root().join("src-tl");
+        let files = ["rt.tl", "u256.tl", "lex.tl", "parse.tl", "x86.tl", "gen.tl", "tv.tl", "drivers/tv.tl"];
+        let out = Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .arg("build0")
+            .args(files.iter().map(|f| r.join(f)))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "build0: {}", String::from_utf8_lossy(&out.stderr));
+        exe
+    })
+}
+
+fn run_tv(stdin: &[u8], args: &[&str]) -> (i32, String) {
+    let mut child = loop {
+        match Command::new(validator()).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
+            Ok(c) => break c,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
+            Err(e) => panic!("spawn tv: {e}"),
+        }
+    };
+    let mut pipe = child.stdin.take().unwrap();
+    let input = stdin.to_vec();
+    let feeder = std::thread::spawn(move || {
+        let _ = pipe.write_all(&input);
+    });
+    let out = child.wait_with_output().unwrap();
+    feeder.join().unwrap();
+    (out.status.code().unwrap_or(-1), String::from_utf8(out.stdout).unwrap())
+}
+
+#[test]
+fn tl0_gen_code_is_translation_validated() {
+    // Every op gen.tl compiles, of every program above, checked against the
+    // interpreter's semantics by src-tl/tv.tl for every alias case and path.
+    let (mut progs, mut ops) = (0, 0);
+    for (name, src) in programs() {
+        if tempolang::parse::parse(&src).is_err() || run(src.as_bytes()).0 != 0 {
+            continue;
+        }
+        let (code, out) = run_tv(src.as_bytes(), &[]);
+        assert_eq!(code, 0, "{name}: translation validation failed\n{out}\n{src}");
+        let last = out.lines().find(|l| l.starts_with("tv validated ")).unwrap();
+        let v: Vec<&str> = last.split_whitespace().nth(2).unwrap().split('/').collect();
+        assert_eq!(v[0], v[1], "{name}: {last}");
+        ops += v[0].parse::<u64>().unwrap();
+        progs += 1;
+    }
+    eprintln!("tv: {ops} ops of {progs} programs translation-validated");
+    assert!(progs >= 50, "only {progs} programs validated");
+    // The validator has teeth: one-byte mutants of the examples' code
+    // (flipped jcc, adc<->add, sbb<->sub, xor<->or, other register, other
+    // displacement, other immediate) are rejected, except equivalent ones
+    // (a redundant pointer reload or a dead store).
+    for f in ["examples/tip20_core.tl", "tests/cover.tl"] {
+        let src = std::fs::read_to_string(root().join(f)).unwrap();
+        let (code, out) = run_tv(src.as_bytes(), &["mutate"]);
+        assert_eq!(code, 0, "{f}\n{out}");
+        let last = out.lines().find(|l| l.starts_with("tv mutants killed ")).unwrap();
+        let v: Vec<u64> = last.split_whitespace().nth(3).unwrap().split('/').map(|x| x.parse().unwrap()).collect();
+        assert!(v[0] * 100 >= v[1] * 95, "{f}: {last}");
     }
 }

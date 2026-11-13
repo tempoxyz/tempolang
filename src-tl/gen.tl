@@ -7,7 +7,16 @@
 // The code model is src/x86.rs's: one SysV function per operation,
 // rdi = cell pointers (one per slot, in order of first use), rsi = the
 // arguments (32 bytes each), rax = 0 or the 1-based index of the failing
-// require's error. Locals and temporaries are 32-byte frame cells below rbp.
+// require's error. Locals and temporaries are 32-byte frame cells below rbp;
+// an op with neither has no frame (no push rbp / leave).
+//
+// Code quality (no longer byte-identical to src/x86.rs, so
+// tests/selfhost_gen.rs's golden diff no longer holds; correctness rests on
+// the DST and src-tl/tv.tl): ALU forms take memory sources (op r64, [m]);
+// cell pointers stay in r9/rdx until a label; a sum or difference stays in
+// the result registers (operand kind G_RES) instead of a frame temporary;
+// and an assignment cell -= v right after a require that checked v <= cell
+// reuses the require's difference, skipping the second chain and its trap.
 //
 // An operand is one u64: its kind times 2^32 plus its value. Kinds: 0 a
 // frame cell (the value is the rbp displacement, an i32 in two's
@@ -53,6 +62,10 @@ var g_op_len: [u64; MAX_OPS];
 var g_op_s0: [u64; MAX_OPS];
 var g_op_ns: [u64; MAX_OPS];
 var g_all_slot: [u64; G_ALL_SLOTS];
+// Batched entries: set g_batch before compile to also emit, after every op,
+// one batch entry per op at g_op_boff (see g_batch_op).
+var g_batch: u64;
+var g_op_boff: [u64; MAX_OPS];
 var g_n_all: u64;
 
 var g_n_locals: u64;
@@ -299,49 +312,187 @@ fn g_temp() -> u64 {
     return g_opnd(G_FRAME, asm_neg32(32 * (g_n_locals + t + 1)));
 }
 
-// Load a cell operand's pointer into ptr.
-fn g_prep(o: u64, ptr: u64) -> u64 {
-    if o / G_2_32 == G_CELL {
-        asm_load(ptr, RDI, 8 * (o & ASM_M32));
+// Operand kind 4: the value in the result registers (rax, rcx, r10, r11),
+// as g_eval leaves a sum or difference rather than spilling it.
+const G_RES_K = 4;
+const G_RES = 17179869184;
+const G_NOPTR = 99;
+
+// Register state within straight-line code, forgotten at every label:
+// which slot's pointer r9 and rdx hold (slot + 1, 0 none) and which was used
+// last; whether r8 holds the immediate g_scr_v; and whether the result
+// registers hold l - r or l + r (g_rd_op 2 or 1, 0 nothing) of the operands
+// g_rd_l, g_rd_r, computed without borrow or carry since the last store.
+// Cell pointers never change during an op, so the pointer cache needs no
+// invalidation on stores; the value is dropped on any store, since aliased
+// keys share a cell.
+var g_pc9: u64;
+var g_pcd: u64;
+var g_pc_last: u64;
+var g_scr_ok: u64;
+var g_scr_v: u64;
+var g_rd_op: u64;
+var g_rd_l: u64;
+var g_rd_r: u64;
+var g_pl: u64;
+var g_pr: u64;
+// 1 while compiling an op that needs no frame (no locals, no temporaries).
+var g_frameless: u64;
+
+fn g_forget() -> u64 {
+    g_pc9 = 0;
+    g_pcd = 0;
+    g_scr_ok = 0;
+    g_rd_op = 0;
+    return 0;
+}
+
+fn g_bind(l: u64) -> u64 {
+    asm_bind(l);
+    g_forget();
+    return 0;
+}
+
+// The register holding cell operand o's pointer (r9 or rdx), loading it if
+// needed into a register other than avoid.
+fn g_ptr(o: u64, avoid: u64) -> u64 {
+    let s = (o & ASM_M32) + 1;
+    if g_pc9 == s {
+        g_pc_last = R9;
+        return R9;
+    }
+    if g_pcd == s {
+        g_pc_last = RDX;
+        return RDX;
+    }
+    let r = R9;
+    if avoid == R9 {
+        r = RDX;
+    } else if avoid == RDX {
+        r = R9;
+    } else if g_pc9 == 0 {
+        r = R9;
+    } else if g_pcd == 0 {
+        r = RDX;
+    } else if g_pc_last == R9 {
+        r = RDX;
+    }
+    asm_load(r, RDI, 8 * (s - 1));
+    if r == R9 {
+        g_pc9 = s;
+    } else {
+        g_pcd = s;
+    }
+    g_pc_last = r;
+    return r;
+}
+
+// Pointers for both operands of a binary form into g_pl and g_pr.
+fn g_prep2(l: u64, r: u64) -> u64 {
+    g_pl = G_NOPTR;
+    g_pr = G_NOPTR;
+    if l / G_2_32 == G_CELL {
+        g_pl = g_ptr(l, G_NOPTR);
+    }
+    if r / G_2_32 == G_CELL {
+        g_pr = g_ptr(r, g_pl);
+    }
+    return 0;
+}
+
+fn g_mbase(o: u64, ptr: u64) -> u64 {
+    let kind = o / G_2_32;
+    if kind == G_FRAME {
+        return RBP;
+    }
+    if kind == G_ARG {
+        return RSI;
+    }
+    return ptr;
+}
+
+fn g_mdisp(o: u64, i: u64) -> u64 {
+    let kind = o / G_2_32;
+    let v = o & ASM_M32;
+    if kind == G_FRAME {
+        return asm_off32(v, 8 * i);
+    }
+    if kind == G_ARG {
+        return 32 * v + 8 * i;
+    }
+    return 8 * i;
+}
+
+// r8 = v, unless it holds v already.
+fn g_scr(v: u64) -> u64 {
+    if g_scr_ok == 0 || g_scr_v != v {
+        asm_mov_imm(G_SCR, v);
+        g_scr_ok = 1;
+        g_scr_v = v;
     }
     return 0;
 }
 
 fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
-    let kind = o / G_2_32;
-    let v = o & ASM_M32;
-    if kind == G_FRAME {
-        asm_load(reg, RBP, asm_off32(v, 8 * i));
-    } else if kind == G_ARG {
-        asm_load(reg, RSI, 32 * v + 8 * i);
-    } else if kind == G_CELL {
-        asm_load(reg, ptr, 8 * i);
+    if o / G_2_32 == G_IMM {
+        let v = limb[(o & ASM_M32) * 4 + i];
+        if reg == G_SCR {
+            g_scr(v);
+        } else {
+            asm_mov_imm(reg, v);
+        }
     } else {
-        asm_mov_imm(reg, limb[v * 4 + i]);
+        if reg == G_SCR {
+            g_scr_ok = 0;
+        }
+        asm_load(reg, g_mbase(o, ptr), g_mdisp(o, i));
+    }
+    return 0;
+}
+
+// dst = dst op limb i of o: the memory-source form, or through r8 for an
+// immediate.
+fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
+    if o / G_2_32 == G_IMM {
+        g_scr(limb[(o & ASM_M32) * 4 + i]);
+        asm_alu(opc, dst, G_SCR);
+    } else {
+        asm_alu_mem(opc, dst, g_mbase(o, ptr), g_mdisp(o, i));
     }
     return 0;
 }
 
 fn g_load_res(o: u64) -> u64 {
-    g_prep(o, G_LPTR);
+    if o == G_RES {
+        return 0;
+    }
+    g_rd_op = 0;
+    let p = G_NOPTR;
+    if o / G_2_32 == G_CELL {
+        p = g_ptr(o, G_NOPTR);
+    }
     let i = 0;
     while i < 4 fuel 4 {
-        g_limb(g_res(i), o, i, G_LPTR);
+        g_limb(g_res(i), o, i, p);
         i = i + 1;
     }
     return 0;
 }
 
 fn g_store_res(o: u64) -> u64 {
-    g_prep(o, G_LPTR);
+    g_rd_op = 0;
     let kind = o / G_2_32;
     let v = o & ASM_M32;
+    let p = G_NOPTR;
+    if kind == G_CELL {
+        p = g_ptr(o, G_NOPTR);
+    }
     let i = 0;
     while i < 4 fuel 4 {
         if kind == G_FRAME {
             asm_store(RBP, asm_off32(v, 8 * i), g_res(i));
         } else if kind == G_CELL {
-            asm_store(G_LPTR, 8 * i, g_res(i));
+            asm_store(p, 8 * i, g_res(i));
         } else {
             exit(32);
         }
@@ -350,14 +501,15 @@ fn g_store_res(o: u64) -> u64 {
     return 0;
 }
 
-// RES = l + r (or l - r); traps on carry or borrow.
-fn g_arith(add: u64, l: u64, r: u64) -> u64 {
-    g_prep(l, G_LPTR);
-    g_prep(r, G_RPTR);
+// RES = l + r (add) or l - r, as an add/adc or sub/sbb chain; flags as the
+// chain leaves them. Either operand may be G_RES; the operands keep their
+// source order (the translation validator matches a + b, not b + a), so a
+// G_RES right side goes through r8.
+fn g_chain(add: u64, l: u64, r: u64) -> u64 {
+    g_rd_op = 0;
+    g_prep2(l, r);
     let i = 0;
     while i < 4 fuel 4 {
-        g_limb(g_res(i), l, i, G_LPTR);
-        g_limb(G_SCR, r, i, G_RPTR);
         let opc = ALU_SBB;
         if add && i == 0 {
             opc = ALU_ADD;
@@ -366,47 +518,84 @@ fn g_arith(add: u64, l: u64, r: u64) -> u64 {
         } else if i == 0 {
             opc = ALU_SUB;
         }
-        asm_alu(opc, g_res(i), G_SCR);
-        i = i + 1;
-    }
-    asm_jcc(CC_B, g_trap);
-    return 0;
-}
-
-// Carry set iff a < b.
-fn g_sub_chain(a: u64, b: u64) -> u64 {
-    g_prep(a, G_LPTR);
-    g_prep(b, G_RPTR);
-    let i = 0;
-    while i < 4 fuel 4 {
-        g_limb(RAX, a, i, G_LPTR);
-        g_limb(G_SCR, b, i, G_RPTR);
-        if i == 0 {
-            asm_alu(ALU_SUB, RAX, G_SCR);
+        if l == G_RES {
+            g_opr(opc, g_res(i), r, i, g_pr);
+        } else if r == G_RES {
+            g_limb(G_SCR, l, i, g_pl);
+            asm_alu(opc, G_SCR, g_res(i));
+            g_scr_ok = 0;
+            asm_mov_rr(g_res(i), G_SCR);
         } else {
-            asm_alu(ALU_SBB, RAX, G_SCR);
+            g_limb(g_res(i), l, i, g_pl);
+            g_opr(opc, g_res(i), r, i, g_pr);
         }
         i = i + 1;
     }
     return 0;
 }
 
-// Zero flag set iff a == b.
-fn g_eq_chain(a: u64, b: u64) -> u64 {
-    g_prep(a, G_LPTR);
-    g_prep(b, G_RPTR);
-    g_limb(RAX, a, 0, G_LPTR);
-    g_limb(G_SCR, b, 0, G_RPTR);
-    asm_alu(ALU_XOR, RAX, G_SCR);
-    let i = 1;
-    while i < 4 fuel 4 {
-        g_limb(R10, a, i, G_LPTR);
-        g_limb(G_SCR, b, i, G_RPTR);
-        asm_alu(ALU_XOR, R10, G_SCR);
-        asm_alu(ALU_OR, RAX, R10);
-        i = i + 1;
+// Remember that RES holds l op r, exact (no carry or borrow on this path).
+fn g_remember(add: u64, l: u64, r: u64) -> u64 {
+    if l != G_RES && r != G_RES {
+        g_rd_op = 2 - add;
+        g_rd_l = l;
+        g_rd_r = r;
     }
     return 0;
+}
+
+// RES = l + r (or l - r); traps on carry or borrow.
+fn g_arith(add: u64, l: u64, r: u64) -> u64 {
+    g_chain(add, l, r);
+    asm_jcc(CC_B, g_trap);
+    g_remember(add, l, r);
+    return 0;
+}
+
+// Carry set iff a < b (RES = a - b).
+fn g_sub_chain(a: u64, b: u64) -> u64 {
+    g_chain(0, a, b);
+    return 0;
+}
+
+// Zero flag set iff a == b.
+fn g_eq_chain(a: u64, b: u64) -> u64 {
+    g_rd_op = 0;
+    g_prep2(a, b);
+    let i = 0;
+    while i < 4 fuel 4 {
+        if a == G_RES {
+            g_opr(ALU_XOR, g_res(i), b, i, g_pr);
+        } else if b == G_RES {
+            g_limb(G_SCR, a, i, g_pl);
+            asm_alu(ALU_XOR, G_SCR, g_res(i));
+            g_scr_ok = 0;
+            asm_mov_rr(g_res(i), G_SCR);
+        } else {
+            g_limb(g_res(i), a, i, g_pl);
+            g_opr(ALU_XOR, g_res(i), b, i, g_pr);
+        }
+        i = i + 1;
+    }
+    asm_alu(ALU_OR, RAX, RCX);
+    asm_alu(ALU_OR, RAX, R10);
+    asm_alu(ALU_OR, RAX, R11);
+    return 0;
+}
+
+fn g_compound(id: u64) -> u64 {
+    return ek[id] == 5 || ek[id] == 6;
+}
+
+// The operand of the right side after the left side l: spills l to a
+// temporary first when the right side is a sum or difference too.
+fn g_eval2(l: u64, rid: u64) -> u64 {
+    if l == G_RES && g_compound(rid) {
+        let t = g_temp();
+        g_store_res(t);
+        return t;
+    }
+    return l;
 }
 
 fn g_eval(id: u64) -> u64 {
@@ -426,12 +615,10 @@ fn g_eval(id: u64) -> u64 {
     if k == 4 {
         return g_opnd(G_CELL, g_slot_of(g_map_slot(e_a[id], e_b[id], e_c[id])));
     }
-    let l = g_eval(e_a[id]);
+    let l = g_eval2(g_eval(e_a[id]), e_b[id]);
     let r = g_eval(e_b[id]);
     g_arith(k == 5, l, r);
-    let t = g_temp();
-    g_store_res(t);
-    return t;
+    return G_RES;
 }
 
 // Fall through when every atom holds, else jump to f.
@@ -446,7 +633,7 @@ fn g_cond(a0: u64, n: u64, f: u64) -> u64 {
                 asm_jcc(CC_E, f);
             }
         } else {
-            let l = g_eval(a_y[k]);
+            let l = g_eval2(g_eval(a_y[k]), a_z[k]);
             let r = g_eval(a_z[k]);
             let c = a_x[k];
             if c == 1 {
@@ -455,12 +642,14 @@ fn g_cond(a0: u64, n: u64, f: u64) -> u64 {
             } else if c == 2 {
                 g_sub_chain(l, r);
                 asm_jcc(CC_B, f);
+                g_remember(0, l, r);
             } else if c == 3 {
                 g_sub_chain(r, l);
                 asm_jcc(CC_AE, f);
             } else if c == 0 {
                 g_sub_chain(r, l);
                 asm_jcc(CC_B, f);
+                g_remember(0, r, l);
             } else if c == 4 {
                 g_eq_chain(l, r);
                 asm_jcc(CC_NE, f);
@@ -494,7 +683,11 @@ fn g_stmts(st: u64) -> u64 {
             if s_e[st] == 0 {
                 g_load_res(v);
             } else {
-                g_arith(s_e[st] == 1, cell, v);
+                let add = s_e[st] == 1;
+                // A require just computed this exact sum or difference.
+                if !(g_rd_op == 2 - add && g_rd_l == cell && g_rd_r == v) {
+                    g_arith(add, cell, v);
+                }
             }
             g_store_res(cell);
         } else {
@@ -502,17 +695,124 @@ fn g_stmts(st: u64) -> u64 {
             g_cond(s_a[st], s_b[st], f);
             g_stmts(s_c[st]);
             if s_d[st] == NIL {
-                asm_bind(f);
+                g_bind(f);
             } else {
                 let end = asm_label();
                 asm_jmp(end);
-                asm_bind(f);
+                g_bind(f);
                 g_stmts(s_d[st]);
-                asm_bind(end);
+                g_bind(end);
             }
         }
         st = s_next[st];
     }
+    return 0;
+}
+
+fn g_ret() -> u64 {
+    if g_frameless == 0 {
+        asm_byte(0xc9);
+    }
+    asm_ret();
+    return 0;
+}
+
+// One op's function at asm_len.
+fn g_op(o: u64) -> u64 {
+    g_forget();
+    let frame_at = 0;
+    if g_frameless == 0 {
+        asm_push_rbp();
+        asm_mov_rbp_rsp();
+        frame_at = asm_sub_rsp();
+    }
+    // A let declared in a branch the path skips reads 0, as in the
+    // interpreter and the checker: zero every local's slot up front.
+    if op_nl[o] != 0 {
+        asm_xor_eax_eax();
+        let l = 0;
+        while l < op_nl[o] fuel MAX_LOCALS {
+            let limb = 0;
+            while limb < 4 fuel 4 {
+                asm_store(RBP, asm_neg32(32 * (l + 1) - 8 * limb), RAX);
+                limb = limb + 1;
+            }
+            l = l + 1;
+        }
+    }
+    g_trap = asm_label();
+    g_n_locals = op_nl[o];
+    g_temps = 0;
+    g_max_temps = 0;
+    g_n_revs = 0;
+    g_stmts(op_body[o]);
+    asm_xor_eax_eax();
+    g_ret();
+    let i = 0;
+    while i < g_n_revs fuel MAX_STMTS {
+        g_bind(g_rev_label[i]);
+        asm_mov_imm(RAX, g_rev_k[i]);
+        g_ret();
+        i = i + 1;
+    }
+    g_bind(g_trap);
+    asm_ud2();
+    if g_frameless == 0 {
+        asm_patch_i32(frame_at, 32 * (g_n_locals + g_max_temps));
+    }
+    return 0;
+}
+
+// The batched entry of op o at asm_len, emitted after every op so the ops'
+// offsets and bytes are those of the single-call build. SysV rdi = records,
+// rsi = n. Record r is at rdi + r * stride, stride = 8 * ns + 32 * np: the
+// op's ns cell pointers (the single call's rdi array) then its np 32-byte
+// arguments (its rsi). It calls the unchanged single entry on each record
+// in order and stops at the first nonzero result: rax = that record's
+// index, or n when all succeed; rdx = its 1-based error (0 when rax = n).
+// rbx, r12 and r13 are saved; three pushes keep each call 16-byte aligned.
+fn g_batch_op(o: u64) -> u64 {
+    let stride = 8 * g_op_ns[o] + 32 * op_np[o];
+    asm_byte(0x53);
+    asm_b2(0x41, 0x54);
+    asm_b2(0x41, 0x55);
+    asm_b3(0x48, 0x89, 0xfb);
+    asm_b3(0x49, 0x89, 0xf4);
+    asm_b3(0x45, 0x31, 0xed);
+    let top = asm_len;
+    // cmp r13, r12; jae done
+    asm_b3(0x4d, 0x39, 0xe5);
+    asm_b2(0x0f, 0x83);
+    let jdone = asm_len;
+    asm_u32(0);
+    // mov rdi, rbx; lea rsi, [rbx + 8 * ns]; call op
+    asm_b3(0x48, 0x89, 0xdf);
+    asm_b3(0x48, 0x8d, 0xb3);
+    asm_u32(8 * g_op_ns[o]);
+    asm_byte(0xe8);
+    asm_u32(asm_neg32(asm_len + 4 - g_op_off[o]));
+    // mov rdx, rax; test rax, rax; jnz out
+    asm_b3(0x48, 0x89, 0xc2);
+    asm_b3(0x48, 0x85, 0xc0);
+    asm_b2(0x0f, 0x85);
+    let jout = asm_len;
+    asm_u32(0);
+    // add rbx, stride; inc r13; jmp top
+    asm_b3(0x48, 0x81, 0xc3);
+    asm_u32(stride);
+    asm_b3(0x49, 0xff, 0xc5);
+    asm_byte(0xe9);
+    asm_u32(asm_neg32(asm_len + 4 - top));
+    // done: xor edx, edx
+    asm_set32(jdone, asm_len - (jdone + 4));
+    asm_b2(0x31, 0xd2);
+    // out: mov rax, r13; pop r13; pop r12; pop rbx; ret
+    asm_set32(jout, asm_len - (jout + 4));
+    asm_b3(0x4c, 0x89, 0xe8);
+    asm_b2(0x41, 0x5d);
+    asm_b2(0x41, 0x5c);
+    asm_byte(0x5b);
+    asm_ret();
     return 0;
 }
 
@@ -541,55 +841,38 @@ fn compile() -> u64 {
         }
         asm_align(16);
         let off = asm_len;
-        asm_push_rbp();
-        asm_mov_rbp_rsp();
-        let frame_at = asm_sub_rsp();
-        // A let declared in a branch the path skips reads 0, as in the
-        // interpreter and the checker: zero every local's slot up front
-        // (src/x86.rs compile, since tempolang#1).
-        if op_nl[o] > 0 {
-            asm_xor_eax_eax();
-            let l = 0;
-            while l < op_nl[o] fuel MAX_LOCALS {
-                let limb = 0;
-                while limb < 4 fuel 4 {
-                    asm_store(RBP, asm_neg32(32 * (l + 1) - 8 * limb), RAX);
-                    limb = limb + 1;
-                }
-                l = l + 1;
-            }
+        let nl0 = asm_n_labels;
+        let nf0 = asm_n_fixups;
+        g_frameless = 0;
+        g_op(o);
+        // No locals and no temporaries: emit it again without a frame.
+        if op_nl[o] == 0 && g_max_temps == 0 {
+            asm_len = off;
+            asm_n_labels = nl0;
+            asm_n_fixups = nf0;
+            g_frameless = 1;
+            g_op(o);
         }
-        let epilogue = asm_label();
-        g_trap = asm_label();
-        g_n_locals = op_nl[o];
-        g_temps = 0;
-        g_max_temps = 0;
-        g_n_revs = 0;
-        g_stmts(op_body[o]);
-        asm_xor_eax_eax();
-        asm_bind(epilogue);
-        asm_leave_ret();
-        let i = 0;
-        while i < g_n_revs fuel MAX_STMTS {
-            asm_bind(g_rev_label[i]);
-            asm_mov_imm(RAX, g_rev_k[i]);
-            asm_jmp(epilogue);
-            i = i + 1;
-        }
-        asm_bind(g_trap);
-        asm_ud2();
-        asm_patch_i32(frame_at, 32 * (g_n_locals + g_max_temps));
         g_op_off[o] = off;
         g_op_len[o] = asm_len - off;
         g_op_s0[o] = g_n_all;
         g_op_ns[o] = g_n_slots;
-        i = 0;
+        let i = 0;
         while i < g_n_slots fuel G_MAX_SLOTS {
             g_all_slot[g_n_all] = g_slot[i];
             g_n_all = g_n_all + 1;
             i = i + 1;
         }
         o = o + 1;
+    }
+    if g_batch != 0 {
+        o = 0;
+        while o < n_ops fuel MAX_OPS {
+            asm_align(16);
+            g_op_boff[o] = asm_len;
+            g_batch_op(o);
+            o = o + 1;
+        }
     }
     asm_finish();
     return 0;

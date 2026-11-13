@@ -206,7 +206,7 @@ impl<'a> Checker<'a> {
     }
 
     fn limit(&mut self, ctx: &Ctx<'a>, what: &str) -> Rejected {
-        let msg = format!("op `{}`: {} exceeds the v0 checker's bounds", self.op().name, what);
+        let msg = format!("op `{}`: {} exceeds the tl checker's bounds", self.op().name, what);
         self.fail(Some(ctx), Kind::Limit, "", msg)
     }
 
@@ -526,7 +526,7 @@ impl<'a> Checker<'a> {
                 && ctx.written & (1 << state) != 0
             {
                 let msg = format!(
-                    "op `{}`: key `{}` is read after a write to `{}` on this path; v0 reads cell keys at their pre-state value",
+                    "op `{}`: key `{}` is read after a write to `{}` on this path; tl reads cell keys at their pre-state value",
                     self.op().name,
                     self.prog.key_text(self.op(), k),
                     self.prog.states[state as usize].name
