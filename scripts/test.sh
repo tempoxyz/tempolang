@@ -261,5 +261,13 @@ if [ -f scripts/lang2-test.sh ] && want lang2; then
   if TL0C="$TL0C" OUT="$T/lang2" bash scripts/lang2-test.sh > "$T/lang2.log" 2>&1; then ok "lang2 ($(tail -n 1 "$T/lang2.log"))"; else bad lang2 "$(grep FAIL "$T/lang2.log" | head -5 | tr '\n' ' ') $(tail -n 1 "$T/lang2.log")"; fi
 fi
 
+# tl-exec against the vendored GeneralStateTests subset (tests/evm/run.sh):
+# every case must pass.
+if [ -f tests/evm/run.sh ] && want evm; then
+  TL0C="$TL0C" JOBS=2 OUT="$T/evm" bash tests/evm/run.sh > "$T/evm.log" 2>&1
+  tot=$(grep '^TOTAL' "$T/evm.log" | sed 's/ (details.*//')
+  if echo "$tot" | awk '{ split($3, a, "/"); exit !(a[2] > 0 && a[1] == a[2] && NF == 4) }'; then ok "evm ($tot)"; else bad evm "${tot:-no TOTAL line}: $(grep -m3 '^FAIL' "$T/evm/cases.txt" 2>/dev/null | tr '\n' ' ')"; fi
+fi
+
 echo "summary: $pass passed, $fail failed"
 [ $fail = 0 ] || { echo "failed:$failed"; exit 1; }
