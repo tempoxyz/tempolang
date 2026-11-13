@@ -1872,6 +1872,34 @@ presto_kc_getkey_static sighash: type 118 1
 presto_kc_getkey_static sighash: senders 0 1 0 0
 presto_kc_getkey_static sighash: senders 118 1 0 0
 presto_kc_getkey_static sighash: sig 4 1
+presto_kc_group_load import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_kc_group_load import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_kc_group_load import: lanes payment=1 non_payment=0 system=1 np_gas_max=0 incentive_blocks=0
+presto_kc_group_load import: classify txs=1 payment_v1=1 payment_v2=1 payment_v3=1
+presto_kc_group_load import: canary parent_hash tried=0 rejected=0
+presto_kc_group_load import: canary number tried=0 rejected=0
+presto_kc_group_load import: canary gas_used tried=0 rejected=0
+presto_kc_group_load import: canary millis tried=0 rejected=0
+presto_kc_group_load import: canary timestamp tried=0 rejected=0
+presto_kc_group_load import: canary base_fee tried=0 rejected=0
+presto_kc_group_load import: canary general_gas tried=0 rejected=0
+presto_kc_group_load import: canary shared_gas tried=0 rejected=0
+presto_kc_group_load import: canary gas_limit_delta tried=0 rejected=0
+presto_kc_group_load import: canary ommers_hash tried=0 rejected=0
+presto_kc_group_load import: canary nonce tried=0 rejected=0
+presto_kc_group_load import: canary tx_root tried=0 rejected=0
+presto_kc_group_load import: canary wd_root tried=0 rejected=0
+presto_kc_group_load import: canary extra tried=0 rejected=0
+presto_kc_group_load replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_group_load replay: type 0 1 0
+presto_kc_group_load replay: type 118 1 0
+presto_kc_group_load canary: canary_blocks=1 mutants=62 rejected=62 accepted=0 skipped=0
+presto_kc_group_load sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_kc_group_load sighash: type 0 1
+presto_kc_group_load sighash: type 118 1
+presto_kc_group_load sighash: senders 0 1 0 0
+presto_kc_group_load sighash: senders 118 1 0 0
+presto_kc_group_load sighash: sig 4 1
 presto_kc_limit import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_kc_limit import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_kc_limit import: lanes payment=0 non_payment=2 system=1 np_gas_max=622981 incentive_blocks=0

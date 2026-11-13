@@ -17,7 +17,7 @@
 const MM_LEAF = 1;
 const MM_EXT = 2;
 const MM_BRANCH = 3;
-const MM_POOL = 268435456;
+const MM_POOL = 8589934592;
 
 var mm_pool: u64;
 var mm_pp: u64;
