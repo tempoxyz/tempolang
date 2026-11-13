@@ -1,0 +1,19 @@
+// Snapshot stubs for follower builds without the full state (node/snap.tl
+// needs STATE_FILES=full): a P or U line is refused (exit 8).
+
+fn snap_get_path(load: u64) -> u64 {
+    exit(8);
+    return 0;
+}
+
+fn snap_write(epoch_len: u64) -> u64 {
+    exit(8);
+    return 1;
+}
+
+fn snap_load() -> u64 {
+    exit(8);
+    return 1;
+}
+
+var sn_epoch_len: u64;

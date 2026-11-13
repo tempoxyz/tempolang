@@ -243,6 +243,141 @@ presto_genesis replay: type 0 39 0
 presto_genesis canary: canary_blocks=40 mutants=1590 rejected=1590 accepted=0 skipped=0
 presto_genesis sighash: blocks=40 bad=0 txs=39 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
 presto_genesis sighash: type 0 39
+presto_kc_limit import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
+presto_kc_limit import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_kc_limit import: canary parent_hash tried=0 rejected=0
+presto_kc_limit import: canary number tried=0 rejected=0
+presto_kc_limit import: canary gas_used tried=0 rejected=0
+presto_kc_limit import: canary millis tried=0 rejected=0
+presto_kc_limit import: canary timestamp tried=0 rejected=0
+presto_kc_limit import: canary base_fee tried=0 rejected=0
+presto_kc_limit import: canary general_gas tried=0 rejected=0
+presto_kc_limit import: canary shared_gas tried=0 rejected=0
+presto_kc_limit import: canary gas_limit_delta tried=0 rejected=0
+presto_kc_limit import: canary ommers_hash tried=0 rejected=0
+presto_kc_limit import: canary nonce tried=0 rejected=0
+presto_kc_limit import: canary tx_root tried=0 rejected=0
+presto_kc_limit import: canary wd_root tried=0 rejected=0
+presto_kc_limit import: canary extra tried=0 rejected=0
+presto_kc_limit replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_kc_limit replay: type 0 1 0
+presto_kc_limit replay: type 4 1 0
+presto_kc_limit replay: type 118 1 0
+presto_kc_limit canary: canary_blocks=1 mutants=88 rejected=88 accepted=0 skipped=0
+presto_kc_limit sighash: auth 0x89fbfad4ccde279e35f03dde6d7eba6cd0baf56aad99dba099231dad32c9bb33 0 0xa3d3f233d98ecca1401fdcd5f941c78c0b3ba5bb
+presto_kc_limit sighash: auth 0x89fbfad4ccde279e35f03dde6d7eba6cd0baf56aad99dba099231dad32c9bb33 1 0x4bf50219414857ddd9849a3517581625f71c22af
+presto_kc_limit sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=2 authority_ok=2 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_kc_limit sighash: type 0 1
+presto_kc_limit sighash: type 4 1
+presto_kc_limit sighash: type 118 1
+presto_kc_limit sighash: senders 0 1 0 0
+presto_kc_limit sighash: senders 4 1 0 0
+presto_kc_limit sighash: senders 118 1 0 0
+presto_kc_limit sighash: sig 2 1
+presto_kc_limit_t3 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
+presto_kc_limit_t3 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_kc_limit_t3 import: canary parent_hash tried=0 rejected=0
+presto_kc_limit_t3 import: canary number tried=0 rejected=0
+presto_kc_limit_t3 import: canary gas_used tried=0 rejected=0
+presto_kc_limit_t3 import: canary millis tried=0 rejected=0
+presto_kc_limit_t3 import: canary timestamp tried=0 rejected=0
+presto_kc_limit_t3 import: canary base_fee tried=0 rejected=0
+presto_kc_limit_t3 import: canary general_gas tried=0 rejected=0
+presto_kc_limit_t3 import: canary shared_gas tried=0 rejected=0
+presto_kc_limit_t3 import: canary gas_limit_delta tried=0 rejected=0
+presto_kc_limit_t3 import: canary ommers_hash tried=0 rejected=0
+presto_kc_limit_t3 import: canary nonce tried=0 rejected=0
+presto_kc_limit_t3 import: canary tx_root tried=0 rejected=0
+presto_kc_limit_t3 import: canary wd_root tried=0 rejected=0
+presto_kc_limit_t3 import: canary extra tried=0 rejected=0
+presto_kc_limit_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_kc_limit_t3 replay: type 0 1 0
+presto_kc_limit_t3 replay: type 2 1 0
+presto_kc_limit_t3 replay: type 118 1 0
+presto_kc_limit_t3 canary: canary_blocks=1 mutants=73 rejected=73 accepted=0 skipped=0
+presto_kc_limit_t3 sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_kc_limit_t3 sighash: type 0 1
+presto_kc_limit_t3 sighash: type 2 1
+presto_kc_limit_t3 sighash: type 118 1
+presto_kc_limit_t3 sighash: senders 0 1 0 0
+presto_kc_limit_t3 sighash: senders 2 1 0 0
+presto_kc_limit_t3 sighash: senders 118 1 0 0
+presto_kc_limit_t3 sighash: sig 2 1
+presto_kc_limit_t7 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_kc_limit_t7 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_kc_limit_t7 import: canary parent_hash tried=0 rejected=0
+presto_kc_limit_t7 import: canary number tried=0 rejected=0
+presto_kc_limit_t7 import: canary gas_used tried=0 rejected=0
+presto_kc_limit_t7 import: canary millis tried=0 rejected=0
+presto_kc_limit_t7 import: canary timestamp tried=0 rejected=0
+presto_kc_limit_t7 import: canary base_fee tried=0 rejected=0
+presto_kc_limit_t7 import: canary general_gas tried=0 rejected=0
+presto_kc_limit_t7 import: canary shared_gas tried=0 rejected=0
+presto_kc_limit_t7 import: canary gas_limit_delta tried=0 rejected=0
+presto_kc_limit_t7 import: canary ommers_hash tried=0 rejected=0
+presto_kc_limit_t7 import: canary nonce tried=0 rejected=0
+presto_kc_limit_t7 import: canary tx_root tried=0 rejected=0
+presto_kc_limit_t7 import: canary wd_root tried=0 rejected=0
+presto_kc_limit_t7 import: canary extra tried=0 rejected=0
+presto_kc_limit_t7 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_kc_limit_t7 replay: type 118 1 0
+presto_kc_limit_t7 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_kc_limit_t7 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_kc_limit_t7 sighash: type 118 1
+presto_kc_limit_t7 sighash: senders 118 1 0 0
+presto_kc_limit_t7 sighash: sig 2 1
+presto_kc_revoke_t1 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_kc_revoke_t1 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_kc_revoke_t1 import: canary parent_hash tried=0 rejected=0
+presto_kc_revoke_t1 import: canary number tried=0 rejected=0
+presto_kc_revoke_t1 import: canary gas_used tried=0 rejected=0
+presto_kc_revoke_t1 import: canary millis tried=0 rejected=0
+presto_kc_revoke_t1 import: canary timestamp tried=0 rejected=0
+presto_kc_revoke_t1 import: canary base_fee tried=0 rejected=0
+presto_kc_revoke_t1 import: canary general_gas tried=0 rejected=0
+presto_kc_revoke_t1 import: canary shared_gas tried=0 rejected=0
+presto_kc_revoke_t1 import: canary gas_limit_delta tried=0 rejected=0
+presto_kc_revoke_t1 import: canary ommers_hash tried=0 rejected=0
+presto_kc_revoke_t1 import: canary nonce tried=0 rejected=0
+presto_kc_revoke_t1 import: canary tx_root tried=0 rejected=0
+presto_kc_revoke_t1 import: canary wd_root tried=0 rejected=0
+presto_kc_revoke_t1 import: canary extra tried=0 rejected=0
+presto_kc_revoke_t1 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_revoke_t1 replay: type 0 1 0
+presto_kc_revoke_t1 replay: type 118 1 0
+presto_kc_revoke_t1 canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
+presto_kc_revoke_t1 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_kc_revoke_t1 sighash: type 0 1
+presto_kc_revoke_t1 sighash: type 118 1
+presto_kc_revoke_t1 sighash: senders 0 1 0 0
+presto_kc_revoke_t1 sighash: senders 118 1 0 0
+presto_kc_revoke_t1 sighash: sig 2 1
+presto_kc_revoke_t2 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_kc_revoke_t2 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_kc_revoke_t2 import: canary parent_hash tried=0 rejected=0
+presto_kc_revoke_t2 import: canary number tried=0 rejected=0
+presto_kc_revoke_t2 import: canary gas_used tried=0 rejected=0
+presto_kc_revoke_t2 import: canary millis tried=0 rejected=0
+presto_kc_revoke_t2 import: canary timestamp tried=0 rejected=0
+presto_kc_revoke_t2 import: canary base_fee tried=0 rejected=0
+presto_kc_revoke_t2 import: canary general_gas tried=0 rejected=0
+presto_kc_revoke_t2 import: canary shared_gas tried=0 rejected=0
+presto_kc_revoke_t2 import: canary gas_limit_delta tried=0 rejected=0
+presto_kc_revoke_t2 import: canary ommers_hash tried=0 rejected=0
+presto_kc_revoke_t2 import: canary nonce tried=0 rejected=0
+presto_kc_revoke_t2 import: canary tx_root tried=0 rejected=0
+presto_kc_revoke_t2 import: canary wd_root tried=0 rejected=0
+presto_kc_revoke_t2 import: canary extra tried=0 rejected=0
+presto_kc_revoke_t2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_revoke_t2 replay: type 0 1 0
+presto_kc_revoke_t2 replay: type 118 1 0
+presto_kc_revoke_t2 canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
+presto_kc_revoke_t2 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_kc_revoke_t2 sighash: type 0 1
+presto_kc_revoke_t2 sighash: type 118 1
+presto_kc_revoke_t2 sighash: senders 0 1 0 0
+presto_kc_revoke_t2 sighash: senders 118 1 0 0
+presto_kc_revoke_t2 sighash: sig 2 1
 presto_t1 import: canary 4494221 gas_limit_delta shared_gas
 presto_t1 import: canary 4494222 gas_limit_delta shared_gas
 presto_t1 import: canary 4494223 gas_limit_delta shared_gas
@@ -345,6 +480,596 @@ presto_t7 sighash: blocks=20 bad=0 txs=14 sig_reenc_ok=14 sig_reenc_bad=0 keyaut
 presto_t7 sighash: type 118 14
 presto_t7 sighash: sig 0 12
 presto_t7 sighash: sig 4 2
+presto_tip20_burnat import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_burnat import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_burnat import: canary parent_hash tried=0 rejected=0
+presto_tip20_burnat import: canary number tried=0 rejected=0
+presto_tip20_burnat import: canary gas_used tried=0 rejected=0
+presto_tip20_burnat import: canary millis tried=0 rejected=0
+presto_tip20_burnat import: canary timestamp tried=0 rejected=0
+presto_tip20_burnat import: canary base_fee tried=0 rejected=0
+presto_tip20_burnat import: canary general_gas tried=0 rejected=0
+presto_tip20_burnat import: canary shared_gas tried=0 rejected=0
+presto_tip20_burnat import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_burnat import: canary ommers_hash tried=0 rejected=0
+presto_tip20_burnat import: canary nonce tried=0 rejected=0
+presto_tip20_burnat import: canary tx_root tried=0 rejected=0
+presto_tip20_burnat import: canary wd_root tried=0 rejected=0
+presto_tip20_burnat import: canary extra tried=0 rejected=0
+presto_tip20_burnat replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip20_burnat replay: type 118 1 0
+presto_tip20_burnat canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_tip20_burnat sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_burnat sighash: type 118 1
+presto_tip20_burnat sighash: senders 118 1 0 0
+presto_tip20_burnat sighash: sig 0 1
+presto_tip20_burnat_pret12 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_burnat_pret12 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_burnat_pret12 import: canary parent_hash tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary number tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary gas_used tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary millis tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary timestamp tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary base_fee tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary general_gas tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary shared_gas tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary ommers_hash tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary nonce tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary tx_root tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary wd_root tried=0 rejected=0
+presto_tip20_burnat_pret12 import: canary extra tried=0 rejected=0
+presto_tip20_burnat_pret12 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=4 tx_hash_ok=4
+presto_tip20_burnat_pret12 replay: type 0 2 0
+presto_tip20_burnat_pret12 replay: type 2 2 0
+presto_tip20_burnat_pret12 canary: canary_blocks=1 mutants=78 rejected=78 accepted=0 skipped=0
+presto_tip20_burnat_pret12 sighash: blocks=1 bad=0 txs=4 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_burnat_pret12 sighash: type 0 2
+presto_tip20_burnat_pret12 sighash: type 2 2
+presto_tip20_burnat_pret12 sighash: senders 0 2 0 0
+presto_tip20_burnat_pret12 sighash: senders 2 2 0 0
+presto_tip20_burnblocked import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_burnblocked import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_burnblocked import: canary parent_hash tried=0 rejected=0
+presto_tip20_burnblocked import: canary number tried=0 rejected=0
+presto_tip20_burnblocked import: canary gas_used tried=0 rejected=0
+presto_tip20_burnblocked import: canary millis tried=0 rejected=0
+presto_tip20_burnblocked import: canary timestamp tried=0 rejected=0
+presto_tip20_burnblocked import: canary base_fee tried=0 rejected=0
+presto_tip20_burnblocked import: canary general_gas tried=0 rejected=0
+presto_tip20_burnblocked import: canary shared_gas tried=0 rejected=0
+presto_tip20_burnblocked import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_burnblocked import: canary ommers_hash tried=0 rejected=0
+presto_tip20_burnblocked import: canary nonce tried=0 rejected=0
+presto_tip20_burnblocked import: canary tx_root tried=0 rejected=0
+presto_tip20_burnblocked import: canary wd_root tried=0 rejected=0
+presto_tip20_burnblocked import: canary extra tried=0 rejected=0
+presto_tip20_burnblocked replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_burnblocked replay: type 0 1 0
+presto_tip20_burnblocked replay: type 118 1 0
+presto_tip20_burnblocked canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
+presto_tip20_burnblocked sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_burnblocked sighash: type 0 1
+presto_tip20_burnblocked sighash: type 118 1
+presto_tip20_burnblocked sighash: senders 0 1 0 0
+presto_tip20_burnblocked sighash: senders 118 1 0 0
+presto_tip20_burnblocked sighash: sig 0 1
+presto_tip20_cap import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_cap import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_cap import: canary parent_hash tried=0 rejected=0
+presto_tip20_cap import: canary number tried=0 rejected=0
+presto_tip20_cap import: canary gas_used tried=0 rejected=0
+presto_tip20_cap import: canary millis tried=0 rejected=0
+presto_tip20_cap import: canary timestamp tried=0 rejected=0
+presto_tip20_cap import: canary base_fee tried=0 rejected=0
+presto_tip20_cap import: canary general_gas tried=0 rejected=0
+presto_tip20_cap import: canary shared_gas tried=0 rejected=0
+presto_tip20_cap import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_cap import: canary ommers_hash tried=0 rejected=0
+presto_tip20_cap import: canary nonce tried=0 rejected=0
+presto_tip20_cap import: canary tx_root tried=0 rejected=0
+presto_tip20_cap import: canary wd_root tried=0 rejected=0
+presto_tip20_cap import: canary extra tried=0 rejected=0
+presto_tip20_cap replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_cap replay: type 0 1 0
+presto_tip20_cap replay: type 2 1 0
+presto_tip20_cap canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_tip20_cap sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_cap sighash: type 0 1
+presto_tip20_cap sighash: type 2 1
+presto_tip20_cap sighash: senders 0 1 0 0
+presto_tip20_cap sighash: senders 2 1 0 0
+presto_tip20_claim import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=5 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_claim import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_claim import: canary parent_hash tried=0 rejected=0
+presto_tip20_claim import: canary number tried=0 rejected=0
+presto_tip20_claim import: canary gas_used tried=0 rejected=0
+presto_tip20_claim import: canary millis tried=0 rejected=0
+presto_tip20_claim import: canary timestamp tried=0 rejected=0
+presto_tip20_claim import: canary base_fee tried=0 rejected=0
+presto_tip20_claim import: canary general_gas tried=0 rejected=0
+presto_tip20_claim import: canary shared_gas tried=0 rejected=0
+presto_tip20_claim import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_claim import: canary ommers_hash tried=0 rejected=0
+presto_tip20_claim import: canary nonce tried=0 rejected=0
+presto_tip20_claim import: canary tx_root tried=0 rejected=0
+presto_tip20_claim import: canary wd_root tried=0 rejected=0
+presto_tip20_claim import: canary extra tried=0 rejected=0
+presto_tip20_claim replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=5 tx_hash_ok=5
+presto_tip20_claim replay: type 0 2 0
+presto_tip20_claim replay: type 2 1 0
+presto_tip20_claim replay: type 118 2 0
+presto_tip20_claim canary: canary_blocks=1 mutants=102 rejected=102 accepted=0 skipped=0
+presto_tip20_claim sighash: blocks=1 bad=0 txs=5 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_claim sighash: type 0 2
+presto_tip20_claim sighash: type 2 1
+presto_tip20_claim sighash: type 118 2
+presto_tip20_claim sighash: senders 0 2 0 0
+presto_tip20_claim sighash: senders 2 1 0 0
+presto_tip20_claim sighash: senders 118 2 0 0
+presto_tip20_claim sighash: sig 0 2
+presto_tip20_completequote import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_completequote import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_completequote import: canary parent_hash tried=0 rejected=0
+presto_tip20_completequote import: canary number tried=0 rejected=0
+presto_tip20_completequote import: canary gas_used tried=0 rejected=0
+presto_tip20_completequote import: canary millis tried=0 rejected=0
+presto_tip20_completequote import: canary timestamp tried=0 rejected=0
+presto_tip20_completequote import: canary base_fee tried=0 rejected=0
+presto_tip20_completequote import: canary general_gas tried=0 rejected=0
+presto_tip20_completequote import: canary shared_gas tried=0 rejected=0
+presto_tip20_completequote import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_completequote import: canary ommers_hash tried=0 rejected=0
+presto_tip20_completequote import: canary nonce tried=0 rejected=0
+presto_tip20_completequote import: canary tx_root tried=0 rejected=0
+presto_tip20_completequote import: canary wd_root tried=0 rejected=0
+presto_tip20_completequote import: canary extra tried=0 rejected=0
+presto_tip20_completequote replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip20_completequote replay: type 0 1 0
+presto_tip20_completequote canary: canary_blocks=1 mutants=45 rejected=45 accepted=0 skipped=0
+presto_tip20_completequote sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_completequote sighash: type 0 1
+presto_tip20_completequote sighash: senders 0 1 0 0
+presto_tip20_distribute import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_distribute import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_distribute import: canary parent_hash tried=0 rejected=0
+presto_tip20_distribute import: canary number tried=0 rejected=0
+presto_tip20_distribute import: canary gas_used tried=0 rejected=0
+presto_tip20_distribute import: canary millis tried=0 rejected=0
+presto_tip20_distribute import: canary timestamp tried=0 rejected=0
+presto_tip20_distribute import: canary base_fee tried=0 rejected=0
+presto_tip20_distribute import: canary general_gas tried=0 rejected=0
+presto_tip20_distribute import: canary shared_gas tried=0 rejected=0
+presto_tip20_distribute import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_distribute import: canary ommers_hash tried=0 rejected=0
+presto_tip20_distribute import: canary nonce tried=0 rejected=0
+presto_tip20_distribute import: canary tx_root tried=0 rejected=0
+presto_tip20_distribute import: canary wd_root tried=0 rejected=0
+presto_tip20_distribute import: canary extra tried=0 rejected=0
+presto_tip20_distribute replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_distribute replay: type 0 1 0
+presto_tip20_distribute replay: type 118 1 0
+presto_tip20_distribute canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
+presto_tip20_distribute sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_distribute sighash: type 0 1
+presto_tip20_distribute sighash: type 118 1
+presto_tip20_distribute sighash: senders 0 1 0 0
+presto_tip20_distribute sighash: senders 118 1 0 0
+presto_tip20_distribute sighash: sig 0 1
+presto_tip20_distribute_fail import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_distribute_fail import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_distribute_fail import: canary parent_hash tried=0 rejected=0
+presto_tip20_distribute_fail import: canary number tried=0 rejected=0
+presto_tip20_distribute_fail import: canary gas_used tried=0 rejected=0
+presto_tip20_distribute_fail import: canary millis tried=0 rejected=0
+presto_tip20_distribute_fail import: canary timestamp tried=0 rejected=0
+presto_tip20_distribute_fail import: canary base_fee tried=0 rejected=0
+presto_tip20_distribute_fail import: canary general_gas tried=0 rejected=0
+presto_tip20_distribute_fail import: canary shared_gas tried=0 rejected=0
+presto_tip20_distribute_fail import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_distribute_fail import: canary ommers_hash tried=0 rejected=0
+presto_tip20_distribute_fail import: canary nonce tried=0 rejected=0
+presto_tip20_distribute_fail import: canary tx_root tried=0 rejected=0
+presto_tip20_distribute_fail import: canary wd_root tried=0 rejected=0
+presto_tip20_distribute_fail import: canary extra tried=0 rejected=0
+presto_tip20_distribute_fail replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=4 tx_hash_ok=4
+presto_tip20_distribute_fail replay: type 0 2 0
+presto_tip20_distribute_fail replay: type 2 1 0
+presto_tip20_distribute_fail replay: type 118 1 0
+presto_tip20_distribute_fail canary: canary_blocks=1 mutants=83 rejected=83 accepted=0 skipped=0
+presto_tip20_distribute_fail sighash: blocks=1 bad=0 txs=4 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_distribute_fail sighash: type 0 2
+presto_tip20_distribute_fail sighash: type 2 1
+presto_tip20_distribute_fail sighash: type 118 1
+presto_tip20_distribute_fail sighash: senders 0 2 0 0
+presto_tip20_distribute_fail sighash: senders 2 1 0 0
+presto_tip20_distribute_fail sighash: senders 118 1 0 0
+presto_tip20_distribute_fail sighash: sig 0 1
+presto_tip20_issuer_role import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_issuer_role import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_issuer_role import: canary parent_hash tried=0 rejected=0
+presto_tip20_issuer_role import: canary number tried=0 rejected=0
+presto_tip20_issuer_role import: canary gas_used tried=0 rejected=0
+presto_tip20_issuer_role import: canary millis tried=0 rejected=0
+presto_tip20_issuer_role import: canary timestamp tried=0 rejected=0
+presto_tip20_issuer_role import: canary base_fee tried=0 rejected=0
+presto_tip20_issuer_role import: canary general_gas tried=0 rejected=0
+presto_tip20_issuer_role import: canary shared_gas tried=0 rejected=0
+presto_tip20_issuer_role import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_issuer_role import: canary ommers_hash tried=0 rejected=0
+presto_tip20_issuer_role import: canary nonce tried=0 rejected=0
+presto_tip20_issuer_role import: canary tx_root tried=0 rejected=0
+presto_tip20_issuer_role import: canary wd_root tried=0 rejected=0
+presto_tip20_issuer_role import: canary extra tried=0 rejected=0
+presto_tip20_issuer_role replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_tip20_issuer_role replay: type 0 1 0
+presto_tip20_issuer_role replay: type 2 2 0
+presto_tip20_issuer_role canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
+presto_tip20_issuer_role sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_issuer_role sighash: type 0 1
+presto_tip20_issuer_role sighash: type 2 2
+presto_tip20_issuer_role sighash: senders 0 1 0 0
+presto_tip20_issuer_role sighash: senders 2 2 0 0
+presto_tip20_logo import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_logo import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_logo import: canary parent_hash tried=0 rejected=0
+presto_tip20_logo import: canary number tried=0 rejected=0
+presto_tip20_logo import: canary gas_used tried=0 rejected=0
+presto_tip20_logo import: canary millis tried=0 rejected=0
+presto_tip20_logo import: canary timestamp tried=0 rejected=0
+presto_tip20_logo import: canary base_fee tried=0 rejected=0
+presto_tip20_logo import: canary general_gas tried=0 rejected=0
+presto_tip20_logo import: canary shared_gas tried=0 rejected=0
+presto_tip20_logo import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_logo import: canary ommers_hash tried=0 rejected=0
+presto_tip20_logo import: canary nonce tried=0 rejected=0
+presto_tip20_logo import: canary tx_root tried=0 rejected=0
+presto_tip20_logo import: canary wd_root tried=0 rejected=0
+presto_tip20_logo import: canary extra tried=0 rejected=0
+presto_tip20_logo replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip20_logo replay: type 2 1 0
+presto_tip20_logo canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
+presto_tip20_logo sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_logo sighash: type 2 1
+presto_tip20_logo sighash: senders 2 1 0 0
+presto_tip20_nextquote import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_nextquote import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_nextquote import: canary parent_hash tried=0 rejected=0
+presto_tip20_nextquote import: canary number tried=0 rejected=0
+presto_tip20_nextquote import: canary gas_used tried=0 rejected=0
+presto_tip20_nextquote import: canary millis tried=0 rejected=0
+presto_tip20_nextquote import: canary timestamp tried=0 rejected=0
+presto_tip20_nextquote import: canary base_fee tried=0 rejected=0
+presto_tip20_nextquote import: canary general_gas tried=0 rejected=0
+presto_tip20_nextquote import: canary shared_gas tried=0 rejected=0
+presto_tip20_nextquote import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_nextquote import: canary ommers_hash tried=0 rejected=0
+presto_tip20_nextquote import: canary nonce tried=0 rejected=0
+presto_tip20_nextquote import: canary tx_root tried=0 rejected=0
+presto_tip20_nextquote import: canary wd_root tried=0 rejected=0
+presto_tip20_nextquote import: canary extra tried=0 rejected=0
+presto_tip20_nextquote replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+presto_tip20_nextquote replay: type 0 1 0
+presto_tip20_nextquote replay: type 118 2 0
+presto_tip20_nextquote canary: canary_blocks=1 mutants=91 rejected=91 accepted=0 skipped=0
+presto_tip20_nextquote sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=2 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_nextquote sighash: type 0 1
+presto_tip20_nextquote sighash: type 118 2
+presto_tip20_nextquote sighash: senders 0 1 0 0
+presto_tip20_nextquote sighash: senders 118 2 0 0
+presto_tip20_nextquote sighash: sig 0 2
+presto_tip20_permit import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_permit import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_permit import: canary parent_hash tried=0 rejected=0
+presto_tip20_permit import: canary number tried=0 rejected=0
+presto_tip20_permit import: canary gas_used tried=0 rejected=0
+presto_tip20_permit import: canary millis tried=0 rejected=0
+presto_tip20_permit import: canary timestamp tried=0 rejected=0
+presto_tip20_permit import: canary base_fee tried=0 rejected=0
+presto_tip20_permit import: canary general_gas tried=0 rejected=0
+presto_tip20_permit import: canary shared_gas tried=0 rejected=0
+presto_tip20_permit import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_permit import: canary ommers_hash tried=0 rejected=0
+presto_tip20_permit import: canary nonce tried=0 rejected=0
+presto_tip20_permit import: canary tx_root tried=0 rejected=0
+presto_tip20_permit import: canary wd_root tried=0 rejected=0
+presto_tip20_permit import: canary extra tried=0 rejected=0
+presto_tip20_permit replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_tip20_permit replay: type 0 3 0
+presto_tip20_permit canary: canary_blocks=1 mutants=60 rejected=60 accepted=0 skipped=0
+presto_tip20_permit sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_permit sighash: type 0 3
+presto_tip20_permit sighash: senders 0 3 0 0
+presto_tip20_policy import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_policy import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_policy import: canary parent_hash tried=0 rejected=0
+presto_tip20_policy import: canary number tried=0 rejected=0
+presto_tip20_policy import: canary gas_used tried=0 rejected=0
+presto_tip20_policy import: canary millis tried=0 rejected=0
+presto_tip20_policy import: canary timestamp tried=0 rejected=0
+presto_tip20_policy import: canary base_fee tried=0 rejected=0
+presto_tip20_policy import: canary general_gas tried=0 rejected=0
+presto_tip20_policy import: canary shared_gas tried=0 rejected=0
+presto_tip20_policy import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_policy import: canary ommers_hash tried=0 rejected=0
+presto_tip20_policy import: canary nonce tried=0 rejected=0
+presto_tip20_policy import: canary tx_root tried=0 rejected=0
+presto_tip20_policy import: canary wd_root tried=0 rejected=0
+presto_tip20_policy import: canary extra tried=0 rejected=0
+presto_tip20_policy replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_policy replay: type 0 1 0
+presto_tip20_policy replay: type 2 1 0
+presto_tip20_policy canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_tip20_policy sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_policy sighash: type 0 1
+presto_tip20_policy sighash: type 2 1
+presto_tip20_policy sighash: senders 0 1 0 0
+presto_tip20_policy sighash: senders 2 1 0 0
+presto_tip20_quote_unauth import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_quote_unauth import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_quote_unauth import: canary parent_hash tried=0 rejected=0
+presto_tip20_quote_unauth import: canary number tried=0 rejected=0
+presto_tip20_quote_unauth import: canary gas_used tried=0 rejected=0
+presto_tip20_quote_unauth import: canary millis tried=0 rejected=0
+presto_tip20_quote_unauth import: canary timestamp tried=0 rejected=0
+presto_tip20_quote_unauth import: canary base_fee tried=0 rejected=0
+presto_tip20_quote_unauth import: canary general_gas tried=0 rejected=0
+presto_tip20_quote_unauth import: canary shared_gas tried=0 rejected=0
+presto_tip20_quote_unauth import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_quote_unauth import: canary ommers_hash tried=0 rejected=0
+presto_tip20_quote_unauth import: canary nonce tried=0 rejected=0
+presto_tip20_quote_unauth import: canary tx_root tried=0 rejected=0
+presto_tip20_quote_unauth import: canary wd_root tried=0 rejected=0
+presto_tip20_quote_unauth import: canary extra tried=0 rejected=0
+presto_tip20_quote_unauth replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_tip20_quote_unauth replay: type 0 3 0
+presto_tip20_quote_unauth canary: canary_blocks=1 mutants=60 rejected=60 accepted=0 skipped=0
+presto_tip20_quote_unauth sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_quote_unauth sighash: type 0 3
+presto_tip20_quote_unauth sighash: senders 0 3 0 0
+presto_tip20_role_views import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_role_views import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_role_views import: canary parent_hash tried=0 rejected=0
+presto_tip20_role_views import: canary number tried=0 rejected=0
+presto_tip20_role_views import: canary gas_used tried=0 rejected=0
+presto_tip20_role_views import: canary millis tried=0 rejected=0
+presto_tip20_role_views import: canary timestamp tried=0 rejected=0
+presto_tip20_role_views import: canary base_fee tried=0 rejected=0
+presto_tip20_role_views import: canary general_gas tried=0 rejected=0
+presto_tip20_role_views import: canary shared_gas tried=0 rejected=0
+presto_tip20_role_views import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_role_views import: canary ommers_hash tried=0 rejected=0
+presto_tip20_role_views import: canary nonce tried=0 rejected=0
+presto_tip20_role_views import: canary tx_root tried=0 rejected=0
+presto_tip20_role_views import: canary wd_root tried=0 rejected=0
+presto_tip20_role_views import: canary extra tried=0 rejected=0
+presto_tip20_role_views replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip20_role_views replay: type 118 1 0
+presto_tip20_role_views canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_tip20_role_views sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_role_views sighash: type 118 1
+presto_tip20_role_views sighash: senders 118 1 0 0
+presto_tip20_role_views sighash: sig 0 1
+presto_tip20_setrr import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=5 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_setrr import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_setrr import: canary parent_hash tried=0 rejected=0
+presto_tip20_setrr import: canary number tried=0 rejected=0
+presto_tip20_setrr import: canary gas_used tried=0 rejected=0
+presto_tip20_setrr import: canary millis tried=0 rejected=0
+presto_tip20_setrr import: canary timestamp tried=0 rejected=0
+presto_tip20_setrr import: canary base_fee tried=0 rejected=0
+presto_tip20_setrr import: canary general_gas tried=0 rejected=0
+presto_tip20_setrr import: canary shared_gas tried=0 rejected=0
+presto_tip20_setrr import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_setrr import: canary ommers_hash tried=0 rejected=0
+presto_tip20_setrr import: canary nonce tried=0 rejected=0
+presto_tip20_setrr import: canary tx_root tried=0 rejected=0
+presto_tip20_setrr import: canary wd_root tried=0 rejected=0
+presto_tip20_setrr import: canary extra tried=0 rejected=0
+presto_tip20_setrr replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=5 tx_hash_ok=5
+presto_tip20_setrr replay: type 0 1 0
+presto_tip20_setrr replay: type 2 3 0
+presto_tip20_setrr replay: type 118 1 0
+presto_tip20_setrr canary: canary_blocks=1 mutants=101 rejected=101 accepted=0 skipped=0
+presto_tip20_setrr sighash: blocks=1 bad=0 txs=5 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_setrr sighash: type 0 1
+presto_tip20_setrr sighash: type 2 3
+presto_tip20_setrr sighash: type 118 1
+presto_tip20_setrr sighash: senders 0 1 0 0
+presto_tip20_setrr sighash: senders 2 3 0 0
+presto_tip20_setrr sighash: senders 118 1 0 0
+presto_tip20_setrr sighash: sig 0 1
+presto_tip20_unknownsel import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=6 genesis=0 genesis_root=0 unlinked=0
+presto_tip20_unknownsel import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip20_unknownsel import: canary parent_hash tried=0 rejected=0
+presto_tip20_unknownsel import: canary number tried=0 rejected=0
+presto_tip20_unknownsel import: canary gas_used tried=0 rejected=0
+presto_tip20_unknownsel import: canary millis tried=0 rejected=0
+presto_tip20_unknownsel import: canary timestamp tried=0 rejected=0
+presto_tip20_unknownsel import: canary base_fee tried=0 rejected=0
+presto_tip20_unknownsel import: canary general_gas tried=0 rejected=0
+presto_tip20_unknownsel import: canary shared_gas tried=0 rejected=0
+presto_tip20_unknownsel import: canary gas_limit_delta tried=0 rejected=0
+presto_tip20_unknownsel import: canary ommers_hash tried=0 rejected=0
+presto_tip20_unknownsel import: canary nonce tried=0 rejected=0
+presto_tip20_unknownsel import: canary tx_root tried=0 rejected=0
+presto_tip20_unknownsel import: canary wd_root tried=0 rejected=0
+presto_tip20_unknownsel import: canary extra tried=0 rejected=0
+presto_tip20_unknownsel replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=6 tx_hash_ok=6
+presto_tip20_unknownsel replay: type 0 1 0
+presto_tip20_unknownsel replay: type 2 5 0
+presto_tip20_unknownsel canary: canary_blocks=1 mutants=110 rejected=110 accepted=0 skipped=0
+presto_tip20_unknownsel sighash: blocks=1 bad=0 txs=6 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip20_unknownsel sighash: type 0 1
+presto_tip20_unknownsel sighash: type 2 5
+presto_tip20_unknownsel sighash: senders 0 1 0 0
+presto_tip20_unknownsel sighash: senders 2 5 0 0
+presto_tip403_compound import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_tip403_compound import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip403_compound import: canary parent_hash tried=0 rejected=0
+presto_tip403_compound import: canary number tried=0 rejected=0
+presto_tip403_compound import: canary gas_used tried=0 rejected=0
+presto_tip403_compound import: canary millis tried=0 rejected=0
+presto_tip403_compound import: canary timestamp tried=0 rejected=0
+presto_tip403_compound import: canary base_fee tried=0 rejected=0
+presto_tip403_compound import: canary general_gas tried=0 rejected=0
+presto_tip403_compound import: canary shared_gas tried=0 rejected=0
+presto_tip403_compound import: canary gas_limit_delta tried=0 rejected=0
+presto_tip403_compound import: canary ommers_hash tried=0 rejected=0
+presto_tip403_compound import: canary nonce tried=0 rejected=0
+presto_tip403_compound import: canary tx_root tried=0 rejected=0
+presto_tip403_compound import: canary wd_root tried=0 rejected=0
+presto_tip403_compound import: canary extra tried=0 rejected=0
+presto_tip403_compound replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip403_compound replay: type 2 1 0
+presto_tip403_compound canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
+presto_tip403_compound sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip403_compound sighash: type 2 1
+presto_tip403_compound sighash: senders 2 1 0 0
+presto_tip403_compound_pret2 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_tip403_compound_pret2 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip403_compound_pret2 import: canary parent_hash tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary number tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary gas_used tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary millis tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary timestamp tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary base_fee tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary general_gas tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary shared_gas tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary gas_limit_delta tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary ommers_hash tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary nonce tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary tx_root tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary wd_root tried=0 rejected=0
+presto_tip403_compound_pret2 import: canary extra tried=0 rejected=0
+presto_tip403_compound_pret2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip403_compound_pret2 replay: type 0 1 0
+presto_tip403_compound_pret2 replay: type 2 1 0
+presto_tip403_compound_pret2 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_tip403_compound_pret2 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip403_compound_pret2 sighash: type 0 1
+presto_tip403_compound_pret2 sighash: type 2 1
+presto_tip403_compound_pret2 sighash: senders 0 1 0 0
+presto_tip403_compound_pret2 sighash: senders 2 1 0 0
+presto_tip403_policyexists import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_tip403_policyexists import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip403_policyexists import: canary parent_hash tried=0 rejected=0
+presto_tip403_policyexists import: canary number tried=0 rejected=0
+presto_tip403_policyexists import: canary gas_used tried=0 rejected=0
+presto_tip403_policyexists import: canary millis tried=0 rejected=0
+presto_tip403_policyexists import: canary timestamp tried=0 rejected=0
+presto_tip403_policyexists import: canary base_fee tried=0 rejected=0
+presto_tip403_policyexists import: canary general_gas tried=0 rejected=0
+presto_tip403_policyexists import: canary shared_gas tried=0 rejected=0
+presto_tip403_policyexists import: canary gas_limit_delta tried=0 rejected=0
+presto_tip403_policyexists import: canary ommers_hash tried=0 rejected=0
+presto_tip403_policyexists import: canary nonce tried=0 rejected=0
+presto_tip403_policyexists import: canary tx_root tried=0 rejected=0
+presto_tip403_policyexists import: canary wd_root tried=0 rejected=0
+presto_tip403_policyexists import: canary extra tried=0 rejected=0
+presto_tip403_policyexists replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip403_policyexists replay: type 2 1 0
+presto_tip403_policyexists canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
+presto_tip403_policyexists sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip403_policyexists sighash: type 2 1
+presto_tip403_policyexists sighash: senders 2 1 0 0
+presto_tip403_ttpid import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_tip403_ttpid import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_tip403_ttpid import: canary parent_hash tried=0 rejected=0
+presto_tip403_ttpid import: canary number tried=0 rejected=0
+presto_tip403_ttpid import: canary gas_used tried=0 rejected=0
+presto_tip403_ttpid import: canary millis tried=0 rejected=0
+presto_tip403_ttpid import: canary timestamp tried=0 rejected=0
+presto_tip403_ttpid import: canary base_fee tried=0 rejected=0
+presto_tip403_ttpid import: canary general_gas tried=0 rejected=0
+presto_tip403_ttpid import: canary shared_gas tried=0 rejected=0
+presto_tip403_ttpid import: canary gas_limit_delta tried=0 rejected=0
+presto_tip403_ttpid import: canary ommers_hash tried=0 rejected=0
+presto_tip403_ttpid import: canary nonce tried=0 rejected=0
+presto_tip403_ttpid import: canary tx_root tried=0 rejected=0
+presto_tip403_ttpid import: canary wd_root tried=0 rejected=0
+presto_tip403_ttpid import: canary extra tried=0 rejected=0
+presto_tip403_ttpid replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip403_ttpid replay: type 2 1 0
+presto_tip403_ttpid canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
+presto_tip403_ttpid sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_tip403_ttpid sighash: type 2 1
+presto_tip403_ttpid sighash: senders 2 1 0 0
+presto_vc_add import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_vc_add import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_vc_add import: canary parent_hash tried=0 rejected=0
+presto_vc_add import: canary number tried=0 rejected=0
+presto_vc_add import: canary gas_used tried=0 rejected=0
+presto_vc_add import: canary millis tried=0 rejected=0
+presto_vc_add import: canary timestamp tried=0 rejected=0
+presto_vc_add import: canary base_fee tried=0 rejected=0
+presto_vc_add import: canary general_gas tried=0 rejected=0
+presto_vc_add import: canary shared_gas tried=0 rejected=0
+presto_vc_add import: canary gas_limit_delta tried=0 rejected=0
+presto_vc_add import: canary ommers_hash tried=0 rejected=0
+presto_vc_add import: canary nonce tried=0 rejected=0
+presto_vc_add import: canary tx_root tried=0 rejected=0
+presto_vc_add import: canary wd_root tried=0 rejected=0
+presto_vc_add import: canary extra tried=0 rejected=0
+presto_vc_add replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc_add replay: type 0 1 0
+presto_vc_add replay: type 2 1 0
+presto_vc_add canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_vc_add sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_vc_add sighash: type 0 1
+presto_vc_add sighash: type 2 1
+presto_vc_add sighash: senders 0 1 0 0
+presto_vc_add sighash: senders 2 1 0 0
+presto_vc_owner import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_vc_owner import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_vc_owner import: canary parent_hash tried=0 rejected=0
+presto_vc_owner import: canary number tried=0 rejected=0
+presto_vc_owner import: canary gas_used tried=0 rejected=0
+presto_vc_owner import: canary millis tried=0 rejected=0
+presto_vc_owner import: canary timestamp tried=0 rejected=0
+presto_vc_owner import: canary base_fee tried=0 rejected=0
+presto_vc_owner import: canary general_gas tried=0 rejected=0
+presto_vc_owner import: canary shared_gas tried=0 rejected=0
+presto_vc_owner import: canary gas_limit_delta tried=0 rejected=0
+presto_vc_owner import: canary ommers_hash tried=0 rejected=0
+presto_vc_owner import: canary nonce tried=0 rejected=0
+presto_vc_owner import: canary tx_root tried=0 rejected=0
+presto_vc_owner import: canary wd_root tried=0 rejected=0
+presto_vc_owner import: canary extra tried=0 rejected=0
+presto_vc_owner replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc_owner replay: type 0 1 0
+presto_vc_owner replay: type 2 1 0
+presto_vc_owner canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_vc_owner sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_vc_owner sighash: type 0 1
+presto_vc_owner sighash: type 2 1
+presto_vc_owner sighash: senders 0 1 0 0
+presto_vc_owner sighash: senders 2 1 0 0
+presto_vc_status import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_vc_status import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_vc_status import: canary parent_hash tried=0 rejected=0
+presto_vc_status import: canary number tried=0 rejected=0
+presto_vc_status import: canary gas_used tried=0 rejected=0
+presto_vc_status import: canary millis tried=0 rejected=0
+presto_vc_status import: canary timestamp tried=0 rejected=0
+presto_vc_status import: canary base_fee tried=0 rejected=0
+presto_vc_status import: canary general_gas tried=0 rejected=0
+presto_vc_status import: canary shared_gas tried=0 rejected=0
+presto_vc_status import: canary gas_limit_delta tried=0 rejected=0
+presto_vc_status import: canary ommers_hash tried=0 rejected=0
+presto_vc_status import: canary nonce tried=0 rejected=0
+presto_vc_status import: canary tx_root tried=0 rejected=0
+presto_vc_status import: canary wd_root tried=0 rejected=0
+presto_vc_status import: canary extra tried=0 rejected=0
+presto_vc_status replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc_status replay: type 0 1 0
+presto_vc_status replay: type 2 1 0
+presto_vc_status canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_vc_status sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_vc_status sighash: type 0 1
+presto_vc_status sighash: type 2 1
+presto_vc_status sighash: senders 0 1 0 0
+presto_vc_status sighash: senders 2 1 0 0
 gap import: canary 20636955 gas_limit_delta shared_gas
 gap import: canary 20636956 gas_limit_delta shared_gas
 gap import: canary 20636957 gas_limit_delta shared_gas

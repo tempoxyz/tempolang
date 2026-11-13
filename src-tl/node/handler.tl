@@ -893,7 +893,7 @@ fn exec_start() -> u64 {
 
 fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let r = hd_exec_tx(tx, sender, env);
-    if HD_TXDEBUG == 1 {
+    if HD_TXDEBUG == 1 && if_txquiet == 0 {
         put(84); put(88); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(if_gas_used); put(32); put_num(r);
         if r == IF_UNAVAILABLE { put(32); put(85); put(32); put_num(hd_aa_unsup); put(32); put_num(evm_unsupported); }
         put(10);
@@ -1425,10 +1425,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             hd_copy(hd_buf + wp, sender, 20);
             keccak256(hd_buf, wp + 20, hh);
         } else {
-            hd_aa_unsup = 4;         // pre-T1B replay hash = tx hash
-            jr_revert(0);
-            sx_tx_end();
-            return IF_UNAVAILABLE;
+            // pre-T1B replay hash: the transaction hash (envelope.tx_hash)
+            enc_init();
+            enc_tx_2718(tx);
+            keccak256(wb, wp, hh);
         }
         if hd_expiring(hh, vb, now) != 0 {
             jr_revert(0);
@@ -1922,6 +1922,20 @@ fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
     }
     let rem = hd_xw(7);
     hd_sload(hd_a_kc, st, rem);
+    if gas_tempo < TEMPO_T3 {
+        // pre-T3 verify_and_update_spending: the row is only its remaining
+        // word (no period) and no AccessKeySpend event is emitted
+        let r0 = hd_xw(4);
+        w_from_be(r0, rem, 0, 32);
+        if w_gt(amount, r0) {
+            return 1;
+        }
+        w_sub(r0, r0, amount);
+        let o0 = hd_xw(3);
+        w_to_be(o0, 0, r0);
+        hd_sstore(hd_a_kc, st, o0);
+        return 0;
+    }
     let st1 = hd_xw(6);
     hd_add32(st1, st, 1);
     let pk = hd_xw(5);
@@ -1999,6 +2013,20 @@ fn hd_kc_refund(sender20: u64, token20: u64, amount: u64) -> u64 {
     }
     let rem = hd_xw(7);
     hd_sload(hd_a_kc, st, rem);
+    if gas_tempo < TEMPO_T3 {
+        // pre-T3 refund_spending_limit: remaining saturating_add amount
+        let r0 = hd_xw(4);
+        w_from_be(r0, rem, 0, 32);
+        let c0 = hd_xw(3);
+        w_add(c0, r0, amount);
+        if w_lt(c0, r0) {
+            store64(c0, TP_MAX); store64(c0 + 8, TP_MAX); store64(c0 + 16, TP_MAX); store64(c0 + 24, TP_MAX);
+        }
+        let o0 = hd_xw(1);
+        w_to_be(o0, 0, c0);
+        hd_sstore(hd_a_kc, st, o0);
+        return 0;
+    }
     let st1 = hd_xw(6);
     hd_add32(st1, st, 1);
     let pk = hd_xw(5);
@@ -2326,10 +2354,6 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
             return hd_inv(53);       // key authorization account mismatch
         }
     }
-    if gas_tempo >= TEMPO_T1 && gas_tempo < TEMPO_T1B {
-        hd_aa_unsup = 24;            // T1/T1A metered authorization
-        return IF_UNAVAILABLE;
-    }
     // signer
     let h = hd_kb(0);
     enc_init();
@@ -2424,6 +2448,31 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         hd_ka_gas = g;
     } else {
         hd_ka_gas = 27000 + sg + 22000 * nlim;
+        if gas_tempo >= TEMPO_T1 {
+            // T1/T1A (apply_key_authorization metered): authorize_key runs
+            // with every gas parameter zero but SstoreSetWithoutLoadCost and
+            // WarmStorageReadCost, its gas added to the intrinsic gas: TLOAD
+            // transaction_key, SLOAD of the key row, the pre-T4 group load,
+            // one SSTORE set per new row (the key, each nonzero limit) and
+            // KeyAuthorized's LOG base (375).
+            let ss = gp(GP_SSTORE_SET) - gp(GP_WARM);
+            let rows = 1;
+            let j2 = 0;
+            while j2 < nlim fuel 65536 {
+                let af = fld(fld(lim, j2), 1);
+                let k2 = 0;
+                let nz = 0;
+                while k2 < pl[af] fuel 64 {
+                    if load8(po[af] + k2) != 0 {
+                        nz = 1;
+                    }
+                    k2 = k2 + 1;
+                }
+                rows = rows + nz;
+                j2 = j2 + 1;
+            }
+            hd_ka_gas = hd_ka_gas + 3 * gp(GP_WARM) + 375 + ss * rows;
+        }
     }
     return IF_OK;
 }

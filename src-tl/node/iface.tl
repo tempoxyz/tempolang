@@ -49,6 +49,7 @@ const BE_SIZE = 200;
 // each [address, [topics...], data], as receipts encode them). IF_INVALID:
 // the tx is not includable (nonce, balance, gas limit), so the block is bad.
 var if_success: u64;
+var if_txquiet: u64;   // 1: exec_tx prints no TXG debug lines (replay)
 var if_gas_used: u64;
 var if_logs: u64;
 var if_logs_len: u64;
@@ -83,23 +84,6 @@ var if_pc_gas: u64;
 // Same answers as tempo_precompile_call (if_pc_*), with if_pc_success 2 for
 // an exceptional halt.
 // fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64
-
-// Build seams exec asks (exec/tempo_iface_stub.tl gives the exec build's
-// answers, spf/zevm_iface.tl the zone EVM's): tp_is_precompile asks
-// tempo_precompile_set (2: Tempo's L1 precompile list), ev_blockhash asks
-// tempo_blockhash (0: exec's own answer), ev_create asks
-// tempo_create_allowed (1: allowed). The node keeps the L1 answers.
-fn tempo_precompile_set(addr_w: u64) -> u64 {
-    return 2;
-}
-
-fn tempo_blockhash(d: u64, n: u64) -> u64 {
-    return 0;
-}
-
-fn tempo_create_allowed(self_i: u64) -> u64 {
-    return 1;
-}
 
 // --- state (lane tl-store, agent 48) --------------------------------------
 // state_begin_block opens a block's write set on top of the parent state

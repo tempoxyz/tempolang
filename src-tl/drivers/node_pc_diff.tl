@@ -358,7 +358,8 @@ fn df_name() -> u64 {
     if s == E_INSUFFICIENT_BALANCE { put(73); put(110); put(115); put(117); put(102); put(102); put(105); put(99); put(105); put(101); put(110); put(116); put(66); put(97); put(108); put(97); put(110); put(99); put(101); return 0; }
     if s == E_INSUFFICIENT_ALLOWANCE { put(73); put(110); put(115); put(117); put(102); put(102); put(105); put(99); put(105); put(101); put(110); put(116); put(65); put(108); put(108); put(111); put(119); put(97); put(110); put(99); put(101); return 0; }
     if s == E_UNAUTHORIZED { put(85); put(110); put(97); put(117); put(116); put(104); put(111); put(114); put(105); put(122); put(101); put(100); return 0; }
-    if s == E_UNDER_OVERFLOW { put(85); put(110); put(100); put(101); put(114); put(79); put(118); put(101); put(114); put(102); put(108); put(111); put(119); return 0; }
+    if s == 0x4e487b71 {          // Panic(0x11): under_overflow
+        put(85); put(110); put(100); put(101); put(114); put(79); put(118); put(101); put(114); put(102); put(108); put(111); put(119); return 0; }
     if s == E_SUPPLY_CAP { put(83); put(117); put(112); put(112); put(108); put(121); put(67); put(97); put(112); put(69); put(120); put(99); put(101); put(101); put(100); put(101); put(100); return 0; }
     hd_phex(np_out, 4);
     return 0;

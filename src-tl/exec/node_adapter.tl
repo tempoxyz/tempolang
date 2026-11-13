@@ -89,8 +89,80 @@ fn exec_block_begin(env: u64) -> u64 {
     sx_reset();
     tp_miss = 1;                     // every first access loads from state_*
     na_eip2935(env);
+    na_bh_note(env);
     na_fork_markers();
     return IF_OK;
+}
+
+// ---- tl-exec build seams (tempo_iface_stub.tl's, answered for the node) ----
+// BLOCKHASH: the last 256 parent hashes this process saw (exec_block_begin
+// notes block n - 1's hash), else the EIP-2935 history contract's slot
+// n % 8191 in the node state (a resumed replay's first 256 blocks), else 0:
+// evm.tl's stand-in.
+const NA_BH = 256;
+var na_bh: u64;                    // NA_BH * 32 bytes, big-endian hashes
+var na_bh_num: [u64; NA_BH];       // block number + 1 per ring slot, 0 empty
+
+fn na_bh_note(env: u64) -> u64 {
+    let n = load64(env + TPE_NUMBER);
+    if n == 0 {
+        return 0;
+    }
+    if na_bh == 0 {
+        na_bh = arena_alloc(NA_BH * 32);
+    }
+    let s = (n - 1) % NA_BH;
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(na_bh + 32 * s + i, load8(env + TPE_PARENT_HASH + i));
+        i = i + 1;
+    }
+    na_bh_num[s] = n;
+    return 0;
+}
+
+fn tempo_blockhash(d: u64, n: u64) -> u64 {
+    let s = n % NA_BH;
+    if na_bh != 0 && na_bh_num[s] == n + 1 {
+        w_from_be(d, na_bh, 32 * s, 32);
+        return 1;
+    }
+    if na_full_state == 1 {
+        let a = na_tw(5);
+        let k = na_tw(6);
+        let v = na_tw(7);
+        let i = 0;
+        while i < 32 fuel 32 {
+            store8(a + i, 0);
+            store8(k + i, 0);
+            store8(v + i, 0);
+            i = i + 1;
+        }
+        store8(a + 2, 0xf9); store8(a + 3, 0x08); store8(a + 4, 0x27); store8(a + 5, 0xf1);
+        store8(a + 6, 0xc5); store8(a + 7, 0x3a); store8(a + 8, 0x10); store8(a + 9, 0xcb);
+        store8(a + 10, 0x7a); store8(a + 11, 0x02); store8(a + 12, 0x33); store8(a + 13, 0x5b);
+        store8(a + 14, 0x17); store8(a + 15, 0x53); store8(a + 16, 0x20); store8(a + 17, 0x00);
+        store8(a + 18, 0x29); store8(a + 19, 0x35);
+        let slot = n % 8191;
+        i = 0;
+        while i < 8 fuel 8 {
+            store8(k + 31 - i, (slot >> (8 * i)) & 255);
+            i = i + 1;
+        }
+        if state_sload(a, k, v) == IF_OK && hd_iszero(v, 32) == 0 {
+            w_from_be(d, v, 0, 32);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+fn tempo_precompile_set(addr_w: u64) -> u64 {
+    return 2;                      // the L1 list (tempo.tl)
+}
+
+fn tempo_create_allowed(self_i: u64) -> u64 {
+    return 1;
 }
 
 // EIP-2935 system write before the txs (reth runs it as a system call; on
