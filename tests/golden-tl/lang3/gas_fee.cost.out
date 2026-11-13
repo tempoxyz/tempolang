@@ -1,0 +1,2 @@
+tests/lang3/gas_fee.tl: op `charge`: 6 storage operations on the worst path (4 reads, 2 writes)
+tests/lang3/gas_fee.tl: op `refund`: 6 storage operations on the worst path (4 reads, 2 writes)

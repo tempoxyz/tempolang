@@ -237,6 +237,20 @@ var n_exprs: u64;
 var mk0: u64;
 var mk1: u64;
 
+// Information-flow labels (flow.tl): a zone id per state and parameter (0
+// public, z secret(zone z), zone z spelled zn_s[z - 1]..zn_e[z - 1]), each
+// op's zone, whether it is that zone's declassifier, and its body's '{'.
+const MAX_ZONES = 32;
+var fl_used: u64;
+var zn_s: [u64; MAX_ZONES];
+var zn_e: [u64; MAX_ZONES];
+var n_zones: u64;
+var st_lab: [u64; MAX_STATES];
+var pa_lab: [u64; MAX_ALL_PARAMS];
+var op_zone: [u64; MAX_OPS];
+var op_decl: [u64; MAX_OPS];
+var op_bt: [u64; MAX_OPS];
+
 fn init_words() -> u64 {
     wl[0] = 6;
     wl[1] = 5;
@@ -698,6 +712,7 @@ fn state() -> u64 {
     } else {
         expect_word(W_U256);
     }
+    let lab = fl_label();
     expect(T_SEMI);
     if b32 && !lang2 && (kind == 2 || (kind == 1 && k0 == 0)) {
         fail(K_TYPE, tk_line[vt]);
@@ -716,6 +731,7 @@ fn state() -> u64 {
     st_u128[n_states] = u128 + 2 * u64v;
     st_k0ty[n_states] = k0;
     st_k1ty[n_states] = k1;
+    st_lab[n_states] = lab;
     n_states = n_states + 1;
     return 0;
 }
@@ -1016,6 +1032,24 @@ fn scalar_name() -> u64 {
     return idx;
 }
 
+var op_cost: [u64; MAX_OPS];
+var pc_cost: [u8; 8] = "cost";
+
+// 1 if src[s..e] is the word cost (not reserved: a name elsewhere).
+fn src_is_cost(s: u64, e: u64) -> u64 {
+    if e - s != 4 {
+        return 0;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        if src[s + i] != pc_cost[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
 fn op() -> u64 {
     let kw = expect_word(W_OP);
     let nt = new_name();
@@ -1052,9 +1086,11 @@ fn op() -> u64 {
             fail_m(K_SYNTAX, tk_line[tt], 11, tt, 0);
         }
         pos = pos + 1;
+        let lab = fl_label();
         if cur_np >= MAX_PARAMS {
             fail_m(K_LIMIT, tk_line[tt], 12, nt, 0);
         }
+        pa_lab[n_pa] = lab;
         pa_s[n_pa] = tk_s[pt];
         pa_e[n_pa] = tk_e[pt];
         pa_ty[n_pa] = ty;
@@ -1062,6 +1098,23 @@ fn op() -> u64 {
         cur_np = cur_np + 1;
     }
     expect(T_RPAREN);
+    fl_op_clauses();
+    // lang3: an optional cost bound, 'cost N' (N < 2^32 storage operations).
+    op_cost[n_ops] = NIL;
+    if tk_tag[pos] == T_IDENT && src_is_cost(tk_s[pos], tk_e[pos]) {
+        pos = pos + 1;
+        let ct = expect(T_NUMBER);
+        if n_exprs == MAX_EXPRS {
+            fail(K_LIMIT, tk_line[ct]);
+        }
+        if !parse_lit(n_exprs, tk_s[ct], tk_e[ct]) {
+            fail(K_SYNTAX, tk_line[ct]);
+        }
+        if limb[n_exprs * 4 + 1] != 0 || limb[n_exprs * 4 + 2] != 0 || limb[n_exprs * 4 + 3] != 0 || limb[n_exprs * 4] >= 4294967295 {
+            fail(K_TYPE, tk_line[ct]);
+        }
+        op_cost[n_ops] = limb[n_exprs * 4];
+    }
     let body = block();
     op_s[n_ops] = tk_s[nt];
     op_e[n_ops] = tk_e[nt];
@@ -1534,6 +1587,12 @@ fn opaque_operand() -> u64 {
 }
 
 fn atom() -> u64 {
+    if fl_wraps_atom() {
+        pos = pos + 2;
+        let w = atom();
+        expect(T_RPAREN);
+        return w;
+    }
     let a = address_param(pos);
     if a != NIL && (address_param(peek_at(2)) != NIL || !opaque_rhs(peek_at(2))) {
         let ot = peek_at(1);
@@ -1648,9 +1707,12 @@ fn expr() -> u64 {
     return l;
 }
 
-// factor := term (('*' | '/') const)*: Mul (ek 9) and Div (ek 10) by a
+// factor := term (('*' | '/') operand)*: Mul (ek 9) and Div (ek 10) by a
 // constant 1 <= C < 2^64 (a number or a numeric const), binding tighter
-// than + and -.
+// than + and -. lang3: in an op, * or / by any other term (a parameter,
+// local, cell, max_u256 or a parenthesized expression) is MulV (ek 11) or
+// DivV (ek 12), e_b the right operand's expression; the checker discharges
+// its overflow or nonzero-divisor obligation.
 fn factor() -> u64 {
     let l = term();
     while tk_tag[pos] == T_STAR || tk_tag[pos] == T_SLASH fuel MAX_TOKS {
@@ -1659,10 +1721,42 @@ fn factor() -> u64 {
             kind = 9;
         }
         pos = pos + 1;
-        let r = scale_const();
-        l = add_expr(kind, l, r, 0);
+        if in_op && !scale_operand(pos) {
+            let r = term();
+            l = add_expr(kind + 2, l, r, 0);
+        } else {
+            let r = scale_const();
+            l = add_expr(kind, l, r, 0);
+        }
     }
     return l;
+}
+
+// 1 if token t starts a constant operand of * or / in scale_const's form:
+// a number (except one past 2^64 - 1, a MulV/DivV operand in an op), or a
+// constant name, not a local or parameter, in 1 .. 2^64 - 1 (a larger or
+// zero constant is a MulV/DivV operand).
+fn scale_operand(t: u64) -> u64 {
+    if tk_tag[t] == T_NUMBER {
+        if n_exprs == MAX_EXPRS || !parse_lit(n_exprs, tk_s[t], tk_e[t]) {
+            return 1;
+        }
+        return limb[n_exprs * 4 + 1] == 0 && limb[n_exprs * 4 + 2] == 0 && limb[n_exprs * 4 + 3] == 0;
+    }
+    if tk_tag[t] != T_IDENT || tk_tag[t + 1] == T_LBRACKET {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    let c = find_const(s, e);
+    if c == NIL || find_local(s, e) != NIL || find_param(s, e) != NIL {
+        return 0;
+    }
+    let v = CN_SLOT + c;
+    if cn_ty[c] != 1 && cn_ty[c] != 2 {
+        return 1;
+    }
+    return limb[v * 4 + 1] == 0 && limb[v * 4 + 2] == 0 && limb[v * 4 + 3] == 0 && limb[v * 4] != 0;
 }
 
 // The right operand of * or /: a literal expression of a number or numeric
@@ -1739,6 +1833,14 @@ fn term() -> u64 {
         // sum(m) in a linear invariant: the sum of every entry of m.
         let m = sum();
         return add_expr(7, m, 0, 0);
+    }
+    if tag == T_IDENT && in_op && fl_word(t, 3) && tk_tag[peek_at(1)] == T_LPAREN {
+        // declassify(e): e itself; flow.tl checks where it may appear.
+        fl_used = 1;
+        pos = pos + 2;
+        let d = expr();
+        expect(T_RPAREN);
+        return d;
     }
     if tag == T_IDENT {
         pos = pos + 1;
@@ -2014,6 +2116,15 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
     return 0;
 }
 
+fn put_src_cost() -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        put(pc_cost[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn dump() -> u64 {
     put_word(W_LEDGER);
     sp();
@@ -2076,6 +2187,12 @@ fn dump() -> u64 {
         put_num(op_np[i]);
         sp();
         put_num(op_nl[i]);
+        if op_cost[i] != NIL {
+            sp();
+            put_src_cost();
+            sp();
+            put_num(op_cost[i]);
+        }
         nl();
         let k = 0;
         while k < op_np[i] fuel MAX_PARAMS {
@@ -2146,10 +2263,13 @@ fn dump() -> u64 {
                 put_word(W_ADD);
             } else if k == 6 {
                 put_word(W_SUB);
-            } else if k == 9 {
+            } else if k == 9 || k == 11 {
                 put_word(W_MUL);
             } else {
                 put_word(W_DIV);
+            }
+            if k >= 11 {
+                put('v');
             }
             sp();
             put_num(e_a[i]);
@@ -2160,4 +2280,132 @@ fn dump() -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// --- information-flow label syntax (checked by flow.tl) ---
+//
+//   state NAME: TYPE secret(ZONE);     extern NAME: TYPE secret(ZONE);
+//   op NAME(p: TYPE secret(ZONE), ...) zone(ZONE) { ... }
+//   op NAME(...) declassifier(ZONE) { ... declassify(e) ... }
+//
+// The words are matched as identifiers in these positions only, so nothing
+// new is reserved; the AST is the same as without them (declassify(e) is e).
+
+var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
+
+// Whether token t is the identifier fl word k (0 secret, 1 zone,
+// 2 declassifier, 3 declassify).
+fn fl_word(t: u64, k: u64) -> u64 {
+    if tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let o = 0;
+    let n = 6;
+    if k == 1 {
+        o = 6;
+        n = 4;
+    } else if k == 2 {
+        o = 10;
+        n = 12;
+    } else if k == 3 {
+        o = 22;
+        n = 10;
+    }
+    if tk_e[t] - tk_s[t] != n {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 16 {
+        if src[tk_s[t] + i] != fl_words[o + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// "(" ZONE ")": the zone's id (1 + its index), interned on first use.
+fn fl_zone_ref() -> u64 {
+    expect(T_LPAREN);
+    let nt = expect(T_IDENT);
+    expect(T_RPAREN);
+    fl_used = 1;
+    let i = 0;
+    while i < n_zones fuel MAX_ZONES {
+        if src_eq(zn_s[i], zn_e[i], tk_s[nt], tk_e[nt]) {
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    if n_zones == MAX_ZONES {
+        fail(K_LIMIT, tk_line[nt]);
+    }
+    zn_s[n_zones] = tk_s[nt];
+    zn_e[n_zones] = tk_e[nt];
+    n_zones = n_zones + 1;
+    return n_zones;
+}
+
+// An optional "secret(ZONE)" after a state's or parameter's type: its zone
+// id, else 0 (public).
+fn fl_label() -> u64 {
+    if fl_word(pos, 0) && tk_tag[peek_at(1)] == T_LPAREN {
+        pos = pos + 1;
+        return fl_zone_ref();
+    }
+    return 0;
+}
+
+// The op's optional "zone(ZONE)" and "declassifier(ZONE)" clauses (a
+// declassifier is also an op of its zone; two different zones are a type
+// error), then the body's first token.
+fn fl_op_clauses() -> u64 {
+    op_zone[n_ops] = 0;
+    op_decl[n_ops] = 0;
+    while 1 fuel 8 {
+        let d = fl_word(pos, 2);
+        if !(d || fl_word(pos, 1)) || tk_tag[peek_at(1)] != T_LPAREN {
+            break;
+        }
+        let kt = pos;
+        pos = pos + 1;
+        let z = fl_zone_ref();
+        if op_zone[n_ops] != 0 && op_zone[n_ops] != z {
+            fail(K_TYPE, tk_line[kt]);
+        }
+        op_zone[n_ops] = z;
+        if d {
+            op_decl[n_ops] = 1;
+        }
+    }
+    op_bt[n_ops] = pos;
+    return 0;
+}
+
+// Whether pos starts "declassify(" around a whole condition atom: the token
+// after its matching ')' does not continue an expression or comparison
+// (declassify(e) inside an expression is a term).
+fn fl_wraps_atom() -> u64 {
+    if !in_op || !fl_word(pos, 3) || tk_tag[peek_at(1)] != T_LPAREN {
+        return 0;
+    }
+    let i = pos + 1;
+    let depth = 0;
+    while i < n_tok fuel MAX_TOKS {
+        if tk_tag[i] == T_LPAREN {
+            depth = depth + 1;
+        } else if tk_tag[i] == T_RPAREN {
+            depth = depth - 1;
+            if depth == 0 {
+                break;
+            }
+        }
+        i = i + 1;
+    }
+    let n = tk_tag[i + 1];
+    if n == T_PLUS || n == T_MINUS || n == T_STAR || n == T_SLASH || n == T_LE || n == T_LT || n == T_GE || n == T_GT || n == T_EQ || n == T_NE {
+        return 0;
+    }
+    fl_used = 1;
+    return 1;
 }

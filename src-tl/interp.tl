@@ -43,6 +43,8 @@ const STOP_NONE = 0;
 const STOP_REVERT = 1;
 const STOP_OVERFLOW = 2;
 const STOP_UNDERFLOW = 3;
+// lang3: a DivV by zero (a checked program never divides by zero).
+const STOP_DIVZERO = 4;
 
 var tab: u64;
 var tab_cap: u64;
@@ -262,6 +264,95 @@ fn u_mul64(d: u64, a: u64, c: u64) -> u64 {
     return carry != 0;
 }
 
+// lang3 (MulV): d = a * b; 1 on overflow past 2^256.
+var it_m8: [u64; 8];
+fn u_mul256(d: u64, a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        it_m8[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        let carry = 0;
+        let j = 0;
+        while j < 4 fuel 4 {
+            let lo = mul64(limb[a * 4 + i], limb[b * 4 + j]);
+            let hi = m_hi;
+            let s1 = add64(it_m8[i + j], lo, 0);
+            let c1 = u_carry;
+            it_m8[i + j] = add64(s1, carry, 0);
+            carry = hi + c1 + u_carry;
+            j = j + 1;
+        }
+        it_m8[i + 4] = carry;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        limb[d * 4 + i] = it_m8[i];
+        i = i + 1;
+    }
+    return (it_m8[4] | it_m8[5] | it_m8[6] | it_m8[7]) != 0;
+}
+
+// lang3 (DivV): d = floor(a / b) for b != 0, shift and subtract (d may be
+// a or b).
+var it_q: [u64; 4];
+var it_r: [u64; 5];
+fn u_div256(d: u64, a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        it_q[i] = 0;
+        it_r[i] = 0;
+        i = i + 1;
+    }
+    it_r[4] = 0;
+    let bit = 256;
+    while bit > 0 fuel 256 {
+        bit = bit - 1;
+        let c = (limb[a * 4 + (bit >> 6)] >> (bit & 63)) & 1;
+        let k = 0;
+        while k < 5 fuel 5 {
+            let x = it_r[k];
+            it_r[k] = ((x << 1) & U64_MAX) | c;
+            c = x >> 63;
+            k = k + 1;
+        }
+        // r >= b: r has a fifth limb, else compare from the top.
+        let ge = it_r[4] != 0;
+        if !ge {
+            ge = 1;
+            k = 4;
+            let done = 0;
+            while k > 0 && !done fuel 4 {
+                k = k - 1;
+                if it_r[k] != limb[b * 4 + k] {
+                    ge = it_r[k] > limb[b * 4 + k];
+                    done = 1;
+                }
+            }
+        }
+        if ge {
+            let bw = 0;
+            k = 0;
+            while k < 4 fuel 4 {
+                it_r[k] = sub64(it_r[k], limb[b * 4 + k], bw);
+                bw = u_carry;
+                k = k + 1;
+            }
+            it_r[4] = it_r[4] - bw;
+            it_q[bit >> 6] = it_q[bit >> 6] | (1 << (bit & 63));
+        }
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        limb[d * 4 + i] = it_q[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
 // d = floor(a / k) for 0 < k < 2^64 (Div).
 fn u_div64(d: u64, a: u64, k: u64) -> u64 {
     if k <= M32 {
@@ -379,6 +470,21 @@ fn it_eval(id: u64) -> u64 {
     }
     pop(IS_T1);
     pop(IS_T0);
+    if k == 11 {
+        if u_mul256(IS_T2, IS_T0, IS_T1) {
+            stop = STOP_OVERFLOW;
+            return 0;
+        }
+        return push(IS_T2);
+    }
+    if k == 12 {
+        if u_is_zero(IS_T1) {
+            stop = STOP_DIVZERO;
+            return 0;
+        }
+        u_div256(IS_T2, IS_T0, IS_T1);
+        return push(IS_T2);
+    }
     if k == 5 {
         if u_add(IS_T2, IS_T0, IS_T1) {
             stop = STOP_OVERFLOW;

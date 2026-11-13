@@ -72,6 +72,21 @@ What tl-ledger expresses beyond scalars, maps and linear arithmetic:
   key terms per operation; the prover works with up to 64 symbolic values and
   256 facts per path.
 
+With lang3:
+
+- Checked `var * var` and `var / var`: the product must be proved not to
+  overflow and the divisor nonzero; constants past 2^64 may be Mul/Div
+  operands; a rejection prints a counterexample.
+- `cost N` on an operation bounds the storage reads and writes of its
+  worst path (`tlc cost` prints each op's count).
+- Zones: states and parameters may be labeled `secret(Z)`, and an op marked
+  `zone(Z)` or `declassifier(Z)`. `src-tl/flow.tl` checks information
+  flow over the lattice public <= secret(Z): an op reads only its own zone's
+  secrets; no secret value, map key or branch condition reaches a public
+  write; an op that can revert on a secret condition writes nothing public;
+  and only a declassifier lowers a label, with `declassify(...)`. Programs
+  without labels check as before.
+
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.
 
