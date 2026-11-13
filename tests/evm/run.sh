@@ -4,8 +4,7 @@
 #   tests/evm/run.sh all                 the whole GeneralStateTests tree (fetched once)
 # Environment:
 #   FORK=Cancun|Prague|Osaka   (default Cancun)
-#   TLC=path to the stage0 compiler (default ../tl-exec/target/release/tlc next to
-#       this worktree, else ~/pyramid-workspace/wt/tl-exec/target/release/tlc)
+#   TL0C=the tl0 compiler (default seed/tlc)
 #   EVMTESTS=dir holding GeneralStateTests/ (default ~/.cache/tl-exec/evmtests)
 #   STUB=1     build against tests/evm/stub_evm.tl (loader test; automatic when
 #              src-tl/exec/evm.tl is absent)
@@ -25,12 +24,10 @@ EVMTESTS=${EVMTESTS:-$HOME/.cache/tl-exec/evmtests}
 FIXTURES_URL=https://github.com/ethereum/tests/raw/develop/fixtures_general_state_tests.tgz
 FIXTURES_SHA256=82bc3cb1c23f48b2b8a2b3d9cb5d9b96ddf6c31683f75368173bee3b25a24274
 
-if [ -z "${TLC:-}" ]; then
-    for c in "$root/../tl-exec/target/release/tlc" "$HOME/pyramid-workspace/wt/tl-exec/target/release/tlc" "$root/target/release/tlc"; do
-        if [ -x "$c" ]; then TLC=$c; break; fi
-    done
-fi
-[ -x "${TLC:-}" ] || { echo "no stage0 tlc: set TLC" >&2; exit 2; }
+# The compiler: $TL0C (default seed/tlc), through scripts/build0.sh.
+TL0C=${TL0C:-$root/seed/tlc}
+export TL0C
+b0() { local o=$1; shift; scripts/build0.sh -o "$o" "$@" > /dev/null; }
 
 OUT=${OUT:-$(mktemp -d /tmp/tl-exec-st.XXXXXX)}
 mkdir -p "$OUT/files"
@@ -41,9 +38,9 @@ if [ -n "${PREBUILT:-}" ]; then
     cp "$PREBUILT" "$BIN"
 elif [ "${STUB:-0}" = 1 ] || [ ! -f $x/evm.tl ]; then
     echo "note: building against tests/evm/stub_evm.tl (every tx rejected)"
-    "$TLC" build0 src-tl/rt.tl $x/abi.tl tests/evm/stub_evm.tl src-tl/lib/json.tl $x/statetest.tl $x/drivers/statetest.tl -o "$BIN" >/dev/null
+    b0 "$BIN" src-tl/rt.tl $x/abi.tl tests/evm/stub_evm.tl src-tl/lib/json.tl $x/statetest.tl $x/drivers/statetest.tl
 else
-    "$TLC" build0 $(tests/evm/files.sh $x/drivers/statetest.tl) -o "$BIN" >/dev/null
+    b0 "$BIN" $(tests/evm/files.sh $x/drivers/statetest.tl)
 fi
 
 fetch() {

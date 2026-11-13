@@ -9,7 +9,9 @@
 //   tlc dst FILE [seed [n_seeds [n_ops]]]
 //                          the tl0 DST (dst/main.tl), gen.tl's code made in
 //                          a forked child instead of read from stdin
-//   tlc bench, tlc build0  not yet (exit 2)
+//   tlc build0             tl0c (tl0c/compile.tl): a tl0 program on stdin,
+//                          its static x86-64 ELF on stdout
+//   tlc bench              not yet (exit 2)
 //
 // check and gen print what src/main.rs prints, byte for byte, except a parse
 // error's message text: parse.tl keeps only its kind and line, so it prints
@@ -734,10 +736,8 @@ fn main() -> u64 {
         return tlc_usage();
     }
     let cmd = sys_argv(1);
-    if tlc_is(cmd, TS_C_BUILD0) {
-        tlc_s(TS_BUILD0);
-        tlc_eflush();
-        exit(2);
+    if tlc_is(cmd, TS_C_BUILD0) && argc() == 2 {
+        return tl0c_main();
     }
     if tlc_is(cmd, TS_C_BENCH) {
         tlc_s(TS_BENCH);
@@ -756,7 +756,7 @@ fn main() -> u64 {
     if tlc_is(cmd, TS_C_RUN) && argc() == 3 {
         return tlc_run();
     }
-    if tlc_is(cmd, TS_C_DST) && argc() <= 6 {
+    if tlc_is(cmd, TS_C_DST) && argc() <= 7 {
         return tlc_dst();
     }
     return tlc_usage();

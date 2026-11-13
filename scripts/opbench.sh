@@ -5,14 +5,14 @@
 #
 #   TL0=path/to/tlc scripts/opbench.sh [n_calls [runs [file.tl ...]]]
 #
-# TL0 is a stage0 tlc (tlc build0 FILES -o OUT; default target/release/tlc).
+# TL0 is a stage0 tlc (tlc build0 FILES -o OUT; default tests/crypto/tlc.sh, the seed).
 # Prints one "opbench: ..." line per program, in hundredths of a ns.
 # OPBENCH_TF=1 benches transfer_from instead of transfer; OPBENCH_BATCH=B
 # times the batched entry on B records per call (ns per record, net of a
 # batched empty stub).
 set -eu
 cd "$(dirname "$0")/.."
-TL0="${TL0:-target/release/tlc}"
+TL0="${TL0:-tests/crypto/tlc.sh}"
 OUT="${TL_OPBENCH_OUT:-target/opbench}"
 mkdir -p "$OUT"
 files=""
