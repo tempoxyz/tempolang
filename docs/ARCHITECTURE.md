@@ -50,6 +50,30 @@ parameters (`from == to`, `from != to`, ...) and every path:
 - every invariant holds in the all-zero genesis state.
 
 Errors name the operation, the invariant, the alias case and the path.
+What tl-ledger expresses beyond scalars, maps and linear arithmetic:
+
+- Value types: u256, u128 (bounded on every write), bool, and opaque
+  address and bytes32 values in scalars and maps (map2 values too), compared
+  only with `==`/`!=` against values of their type or 0. Externs may also
+  hold u64, and a u64 extern keys a u64 map with no fit proof.
+- Map keys: parameters, constants, scalar cells, and map cells up to three
+  levels deep (`seen[ring[ptr]]`, `slot[index_of[a]]`). A key is read at its
+  pre-state value, and a u256 cell keying a u64 map carries a proof that it
+  fits.
+- Arithmetic: `+`, `-`, and `*`/`/` by constants (floor). A quotient gets
+  floor facts, so a rounding direction can be proved.
+- Invariants: linear facts over scalars and `sum(m)`, conservation, and keyed
+  invariants `invariant N[t: address]: ...` over `m[t]` and `sum(m[t])`,
+  which state per-entry bounds and per-token conservation.
+- Guards: `guard g: cond before states;` must hold on every path that writes
+  those states, discharged by the path's facts, including `!=` on opaque
+  values. A path whose opaque facts contradict each other is dead.
+- Bounds: 32 states, 12 parameters (u256, u128, u64, address, bytes32), 16
+  key terms per operation; the prover works with up to 64 symbolic values and
+  256 facts per path.
+
+Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
+`tests/golden-tl/lang2/`), run by `scripts/test.sh`.
 
 The native backend emits x86-64 machine code itself, with no assembler, LLVM or
 libc: one straight-line function per operation over pointers to the cells it

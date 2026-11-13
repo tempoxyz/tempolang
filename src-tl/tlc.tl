@@ -185,14 +185,48 @@ fn tlc_render(op: u64, id: u64) -> u64 {
     if k == 4 {
         put_src(st_s[e_a[id]], st_e[e_a[id]]);
         put('[');
-        tlc_param(op, e_b[id]);
+        put_keyref(op, e_b[id]);
         put(']');
         if e_c[id] != NO_KEY {
             put('[');
-            tlc_param(op, e_c[id]);
+            put_keyref(op, e_c[id]);
             put(']');
         }
         return 0;
+    }
+    if k == 7 || k == 8 {
+        // sum(m) (Sum) or sum(m[k]) (KSum).
+        put('s');
+        put('u');
+        put('m');
+        put('(');
+        put_src(st_s[e_a[id]], st_e[e_a[id]]);
+        if k == 8 {
+            put('[');
+            put_keyref(op, e_b[id]);
+            put(']');
+        }
+        put(')');
+        return 0;
+    }
+    if k == 9 || k == 10 {
+        // a * C, a / D: the left side in parentheses when it is a + or -.
+        let l = e_a[id];
+        if ek[l] == 5 || ek[l] == 6 {
+            put('(');
+            tlc_render(op, l);
+            put(')');
+        } else {
+            tlc_render(op, l);
+        }
+        put(' ');
+        if k == 9 {
+            put('*');
+        } else {
+            put('/');
+        }
+        put(' ');
+        return tlc_render(op, e_b[id]);
     }
     tlc_render(op, e_a[id]);
     if k == 5 {
@@ -201,7 +235,7 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         tlc_s(TS_MINUS);
     }
     let r = e_b[id];
-    if ek[r] >= 5 {
+    if ek[r] == 5 || ek[r] == 6 {
         put('(');
         tlc_render(op, r);
         put(')');
@@ -227,6 +261,10 @@ fn tlc_atom(op: u64, a: u64) -> u64 {
     let x = tlc_f(CK_R_ATX + 8 * a);
     if k == 0 {
         return tlc_param(op, x);
+    }
+    if k == 4 {
+        // A Div quotient: x is its expression (check.tl quotient()).
+        return tlc_render(op, x);
     }
     if k == 3 {
         put('s');
@@ -399,7 +437,11 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         return tlc_eflush();
     }
     tlc_opq(op);
-    if kind == DK_UNDERFLOW || kind == DK_OVERFLOW {
+    if kind == DK_OVERFLOW && tlc_f(48) == 3000 {
+        ck_put_u128(r);
+    } else if kind == DK_OVERFLOW && tlc_f(48) >= 2000 {
+        ck_put_kfit(r);
+    } else if kind == DK_UNDERFLOW || kind == DK_OVERFLOW {
         tlc_s(TS_CP);
         if ex != 0 {
             tlc_render(op, ex - 1);
@@ -446,10 +488,12 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
     } else if kind == DK_LIMIT && tlc_f(48) >= 1000 {
         tlc_s(TS_QC);
         tlc_g(5);
-        ck_put_key(op, tlc_f(48) - 1000);
+        put_keyref(op, tlc_f(48) - 1000);
         tlc_g(6);
-        let ks = (tlc_f(48) - 1000 - KEY_CELL) >> 3;
-        put_src(st_s[ks], st_e[ks]);
+        let ks = keyref_state(tlc_f(48) - 1000);
+        if ks != NIL {
+            put_src(st_s[ks], st_e[ks]);
+        }
         tlc_g(7);
     } else if kind == DK_RAE {
         tlc_s(TS_QCQ);
@@ -590,8 +634,15 @@ fn tlc_gen_refusal() -> u64 {
 
 // ---- subcommands ----
 
+// The usage line, with dst's [mode] (dst/main.tl reads it after n_ops).
+var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc dst <file.tl> [seed [n_seeds [n_ops [mode]]]] | tlc build0\n";
+
 fn tlc_usage() -> u64 {
-    tlc_s(TS_USAGE);
+    let i = 0;
+    while tlc_usage_s[i] != 0 fuel 256 {
+        put(tlc_usage_s[i]);
+        i = i + 1;
+    }
     tlc_eflush();
     exit(2);
     return 0;
@@ -601,7 +652,7 @@ fn tlc_usage() -> u64 {
 // failing token's text, '@' the name of the expected tag (pe_x), '&' the
 // expected word (pe_x, a parse.tl word id) and '^' the character at byte pe_t
 // (the lexer's error).
-var tlc_pm: [u8; 801] = "parse error\0expected @, found '$'\0expected '&', found '$'\0'$' is reserved\0'$' is already declared\0expected 'state', 'invariant' or 'op', found '$'\0more than 32 state variables\0invariant '$': != is not a linear invariant\0unknown state '$'\0sum() needs a map, '$' is a scalar\0'$' is not a scalar\0expected 'address' or 'u256', found '$'\0op '$': more than 8 parameters\0more than 8 let bindings\0cannot assign to '$': only state is mutable\0expected =, += or -=, found '$'\0map key '$' must be an address parameter\0map key '$' must be an address\0addresses compare only with == or !=\0'$' is not an address parameter\0expected a comparison, found '$'\0bad u256 literal '$'\0address '$' used as a number\0map '$' in an invariant: use sum($)\0unknown name '$'\0expected an expression, found '$'\0unexpected character '^'\0";
+var tlc_pm: [u8; 802] = "parse error\0expected @, found '$'\0expected '&', found '$'\0'$' is reserved\0'$' is already declared\0expected 'state', 'invariant' or 'op', found '$'\0more than 32 state variables\0invariant '$': != is not a linear invariant\0unknown state '$'\0sum() needs a map, '$' is a scalar\0'$' is not a scalar\0expected 'address' or 'u256', found '$'\0op '$': more than 12 parameters\0more than 8 let bindings\0cannot assign to '$': only state is mutable\0expected =, += or -=, found '$'\0map key '$' must be an address parameter\0map key '$' must be an address\0addresses compare only with == or !=\0'$' is not an address parameter\0expected a comparison, found '$'\0bad u256 literal '$'\0address '$' used as a number\0map '$' in an invariant: use sum($)\0unknown name '$'\0expected an expression, found '$'\0unexpected character '^'\0";
 // src/parse.rs's Tag::name by lex.tl tag.
 var tlc_tags: [u8; 121] = "identifier\0number\0'('\0')'\0'{'\0'}'\0'['\0']'\0':'\0';'\0','\0'='\0'+='\0'-='\0'+'\0'-'\0'=='\0'!='\0'<='\0'<'\0'>='\0'>'\0'&&'\0end of file\0";
 

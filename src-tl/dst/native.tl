@@ -21,7 +21,7 @@ var dst_sl_k1: [u64; 4096];
 var dst_err_s: [u64; DST_MAX_ERRS];
 var dst_err_e: [u64; DST_MAX_ERRS];
 var dst_n_err: u64;
-var dst_argi: [u64; 8];
+var dst_argi: [u64; MAX_PARAMS];
 var dst_cellp: u64;
 var dst_args: u64;
 
@@ -90,14 +90,14 @@ fn map_code() -> u64 {
     }
     mprotect(dst_code, n, 5);
     dst_cellp = arena_alloc(DST_MAX_SLOTS * 8);
-    dst_args = arena_alloc(8 * 32);
+    dst_args = arena_alloc(MAX_PARAMS * 32);
     return 0;
 }
 
 // The pool index of the limb slot u's value; exits for one outside the pool.
 fn pool_index(u: u64) -> u64 {
     let i = 0;
-    while i < DST_POOL fuel 64 {
+    while i < dst_pool fuel DST_POOL {
         if u_cmp(u, SL_POOL + i) == 1 {
             return i;
         }
@@ -113,6 +113,17 @@ fn pool_index(u: u64) -> u64 {
 fn native_key(k: u64) -> u64 {
     if k == NO_KEY {
         return 0;
+    }
+    if k >= KEY_NODE {
+        let n = k - KEY_NODE;
+        let a = native_key(kn_k0[n]);
+        let b = native_key(kn_k1[n]);
+        cell_get(SL_VAL, kn_st[n], a, b);
+        return pool_index(SL_VAL);
+    }
+    if k >= KEY_SCALAR {
+        cell_get(SL_VAL, k - KEY_SCALAR, 0, 0);
+        return pool_index(SL_VAL);
     }
     if k >= KEY_CELL {
         let c = k - KEY_CELL;
@@ -137,7 +148,7 @@ fn native_run(op: u64) -> u64 {
         i = i + 1;
     }
     let j = 0;
-    while j < op_np[op] * 4 fuel 32 {
+    while j < op_np[op] * 4 fuel 48 {
         store64(dst_args + j * 8, limb[SL_ARG0 * 4 + j]);
         j = j + 1;
     }

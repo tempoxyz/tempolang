@@ -31,7 +31,7 @@ const M_R = 65596;
 var dst_mode: u64;
 var md_pool_n: u64;
 var md_seen: [u64; 4096];
-var md_keep: [u64; 8];
+var md_keep: [u64; MAX_PARAMS];
 var md_good: [u64; DST_POOL];
 var md_op: u64;
 var md_bq: u64;
@@ -44,8 +44,11 @@ var md_words: [u8; 64] = "mode  distinct reverts  never ok ";
 // (the last two entries are never drawn there; they only keep the store's
 // pool distinct).
 fn mode_init() -> u64 {
-    if dst_mode > 4 {
+    if dst_mode > 5 {
         exit(2);
+    }
+    if dst_mode == 5 {
+        s2_init();
     }
     md_pool_n = DST_ADDRS;
     if dst_mode == 4 {
@@ -511,7 +514,7 @@ fn md_dom_n(ty: u64) -> u64 {
     if ty == 2 {
         return DST_U64S;
     }
-    return 3 + DST_POOL - DST_ADDRS;
+    return 3 + dst_pool - DST_ADDRS;
 }
 
 fn md_dom(ty: u64, i: u64) -> u64 {
@@ -622,6 +625,9 @@ fn md_put_w(s: u64, e: u64) -> u64 {
 fn mode_report() -> u64 {
     if dst_mode == 0 {
         return 0;
+    }
+    if dst_mode == 5 {
+        return s2_report();
     }
     let nrev = 0;
     let i = 0;

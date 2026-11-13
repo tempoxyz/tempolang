@@ -1,2 +1,2 @@
 ledger t;
-op f(x: u128) { }
+op f(x: u8) { }
