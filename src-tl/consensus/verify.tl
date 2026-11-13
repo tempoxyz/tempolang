@@ -17,6 +17,15 @@
 // checked together: e(s1 + r s2, g2) == e(H1 + r H2, pk) with r a 64-bit
 // coefficient bound to both signatures (sha256 of them), one two-pairing
 // check instead of two (cwv_n counts it once).
+//   cwv_batch_reset()          an empty batch of certificates
+//   cwv_batch_add() -> 1       adds the last cw_decode_cert'd certificate
+//                              (0: a signature does not decode or is not
+//                              in the subgroup)
+//   cwv_batch_check(identity)  1 when every certificate added verifies
+// A batch is one two-pairing check over all its certificates: each one's
+// attestation sums (s1 + r s2, H1 + r H2) weighted by a random 64-bit
+// coefficient (getrandom), summed, then checked as one; a failed batch says
+// only that some certificate is bad (check them one by one).
 
 const CWV_SIG = 8100;
 const CWV_SEED = 8101;
@@ -197,3 +206,94 @@ fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
     let n = cw_encode_round(bufaddr(cwv_rnd), 0, epoch, view);
     return cwv_pair(seed, identity, 3, bufaddr(cwv_rnd), n);
 }
+
+
+// --- batches -------------------------------------------------------------------
+
+const CWV_BS = 8180;
+const CWV_BH = 8183;
+const CWV_BT = 8186;
+const CWV_BU = 8189;
+var cwv_bn: u64;
+var cwv_rnd8: [u8; 8];
+
+fn cwv_batch_reset() -> u64 {
+    cwv_bn = 0;
+    return 0;
+}
+
+fn cwv_batch_add() -> u64 {
+    if cwv_g1(cw_vsig, CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig, CWV_S2, CWV_J2) != 1 {
+        return 0;
+    }
+    let i = 0;
+    while i < 48 fuel 48 {
+        cwv_rb[i] = load8(cw_vsig + i);
+        cwv_rb[48 + i] = load8(cw_ssig + i);
+        i = i + 1;
+    }
+    sha256_mem(bufaddr(cwv_rb), 96);
+    let r = 1;
+    i = 0;
+    while i < 8 fuel 8 {
+        r = (r << 8) | s2out[i];
+        i = i + 1;
+    }
+    r = r | 1;
+    // the batch coefficient
+    syscall6(318, bufaddr(cwv_rnd8), 8, 0, 0, 0, 0);
+    let c = load64(bufaddr(cwv_rnd8)) | 1;
+    // c (H1 + r H2)
+    cwv_hash(cw_kind, cw_msg, cw_msglen);
+    ct_fp_copy(CWV_H1, H_T + 32);
+    ct_fp_copy(CWV_H1 + 1, H_T + 33);
+    cwv_hash(3, cw_round, cw_roundlen);
+    ct_g1_from_affine(CWV_J3, H_T + 32);
+    g1_mul_u64_pub(CWV_J3, CWV_J3, r);
+    ct_g1_from_affine(CWV_BT, CWV_H1);
+    ct_g1_add(CWV_BU, CWV_BT, CWV_J3);
+    g1_mul_u64_pub(CWV_BU, CWV_BU, c);
+    if cwv_bn == 0 {
+        ct_g1_copy(CWV_BH, CWV_BU);
+    } else {
+        ct_g1_add(CWV_BT, CWV_BH, CWV_BU);
+        ct_g1_copy(CWV_BH, CWV_BT);
+    }
+    // c (s1 + r s2)
+    g1_mul_u64_pub(CWV_J2, CWV_J2, r);
+    ct_g1_add(CWV_BU, CWV_J1, CWV_J2);
+    g1_mul_u64_pub(CWV_BU, CWV_BU, c);
+    if cwv_bn == 0 {
+        ct_g1_copy(CWV_BS, CWV_BU);
+    } else {
+        ct_g1_add(CWV_BT, CWV_BS, CWV_BU);
+        ct_g1_copy(CWV_BS, CWV_BT);
+    }
+    cwv_bn = cwv_bn + 1;
+    return 1;
+}
+
+fn cwv_batch_check(identity: u64) -> u64 {
+    if cwv_bn == 0 {
+        return 0;
+    }
+    cwv_load(CWV_PK, identity, 48);
+    cwv_load(CWV_PK + 1, identity + 48, 48);
+    let lt = bls_pk_lines(CWV_PK);
+    if lt == 0 {
+        return 0;
+    }
+    ct_g1_to_affine(CWV_HA, CWV_BH);
+    if ct_g1_to_affine(CWV_SA, CWV_BS) == 1 {
+        return 0;
+    }
+    ct_fp_copy(PAIR_P, CWV_SA);
+    ct_fp_neg(PAIR_P + 1, CWV_SA + 1);
+    ct_fp_copy(PAIR_P + 2, CWV_HA);
+    ct_fp_copy(PAIR_P + 3, CWV_HA + 1);
+    bl_lb[0] = bl_gen_lines();
+    bl_lb[1] = lt;
+    cwv_n = cwv_n + 1;
+    return pairing_check_multi(2);
+}
+

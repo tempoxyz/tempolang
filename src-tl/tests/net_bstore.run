@@ -2,5 +2,6 @@
 # the notarizations; restart re-index, torn tails, bounded index; heights of
 # the real blocks of the live resolver capture
 # and the gap backfill (forged cert, wrong block, broken link, wrong height and
-# Error refused) and wanted blocks served from the store
+# Error refused), wanted blocks served from the store, and certificates
+# fetched for heights stored as ancestors
 "$B" tests/net/resolver_p2p.txt => tests/golden-tl/net_bstore.out

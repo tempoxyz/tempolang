@@ -1,1 +1,1 @@
-rt.tl crypto/sha256.tl consensus/simplex.tl consensus/codec.tl drivers/simplex_long_dst.tl
+rt.tl crypto/sha256.tl consensus/simplex.tl consensus/codec.tl net/sxres.tl drivers/simplex_long_dst.tl

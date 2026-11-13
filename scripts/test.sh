@@ -317,6 +317,14 @@ if [ -f tests/node/val_full/run.sh ] && want val_full; then
   if TL0C="$TL0C" sh tests/node/val_full/run.sh "$TL0C" > "$T/val_full.log" 2>&1; then ok "val_full"; else bad val_full "$(tail -n 3 "$T/val_full.log" | tr '\n' ' ')"; fi
 fi
 
+# Catch-up over the resolver (tests/node/sync_bench/run.sh): the node at
+# genesis fetches the 200 blocks from 4 loopback tl peers by the parent walk
+# and by the Finalized window, then with one peer serving corrupt
+# finalizations.
+if [ -f tests/node/sync_bench/run.sh ] && want sync_bench; then
+  if sh tests/node/sync_bench/run.sh "$TL0C" > "$T/sync_bench.log" 2>&1; then ok "sync_bench ($(grep -c '^sync_bench mode' "$T/sync_bench.log") runs)"; else bad sync_bench "$(tail -n 3 "$T/sync_bench.log" | tr '\n' ' ')"; fi
+fi
+
 # The live follower's finality through a descendant's certificate
 # (tests/node/fin/follow.sh): pinned devnet and presto streams with heights
 # lacking their own certificate, and its canaries.

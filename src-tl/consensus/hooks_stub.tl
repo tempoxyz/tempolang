@@ -5,8 +5,9 @@
 // "F <view> <digest>" (" *" when our finalize vote is in it). node_start
 // loads nothing (the genesis digest stays zero). A re-proposal of the
 // epoch's boundary block (payload = parent, the block at the epoch's last
-// height) is valid. src-tl/node/val_glue.tl
-// replaces this file to run the validator on the full state.
+// height) is valid. node_sync asks for no catch-up (no tip).
+// src-tl/node/val_glue.tl replaces this file to run the validator on the
+// full state.
 
 fn node_start(gen: u64) -> u64 {
     return 0;
@@ -54,6 +55,14 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
 
 fn node_certify(digest: u64) -> u64 {
     return 1;
+}
+
+fn node_sync(tip: u64, now: u64) -> u64 {
+    return 0;
+}
+
+fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    return 0;
 }
 
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {

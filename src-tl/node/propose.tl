@@ -35,6 +35,13 @@ var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
 const PR_CAP = 65536;
+// vt_propose_code when no block was built (import codes otherwise):
+// the parent is not held, held but its chain to the tip is incomplete
+// (pending), invalid, or an ancestor is missing.
+const PR_NOPARENT = 201;
+const PR_UNVERIFIED = 202;
+const PR_INVALID = 203;
+const PR_NOPATH = 204;
 
 var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
@@ -219,12 +226,31 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let n = 0;
     if vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0 {
         let s = vt_find(parent);
-        if s == VT_NONE || vt_st[s] != VT_VALID {
+        if s == VT_NONE {
+            vt_propose_code = PR_NOPARENT;
             vt_n_propose_fail = vt_n_propose_fail + 1;
             return 0;
         }
+        if vt_st[s] != VT_VALID {
+            // a parent that arrived after its view (fetched, or a block
+            // the voter never asked about): verify it and its ancestors
+            let save = vt_ctx_on;
+            vt_ctx_on = 0;
+            let pv = node_verify(vt_par + s * 32, parent);
+            vt_ctx_on = save;
+            s = vt_find(parent);
+            if pv != 1 || s == VT_NONE || vt_st[s] != VT_VALID {
+                vt_propose_code = PR_UNVERIFIED;
+                if pv == 0 {
+                    vt_propose_code = PR_INVALID;
+                }
+                vt_n_propose_fail = vt_n_propose_fail + 1;
+                return 0;
+            }
+        }
         n = vt_path(s);
         if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
+            vt_propose_code = PR_NOPATH;
             vt_n_propose_fail = vt_n_propose_fail + 1;
             return 0;
         }
@@ -232,8 +258,10 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_rewind();
     let i = 0;
     while i < n fuel VT_DEPTH {
-        if vt_apply(vt_chain[i], 0) != 0 {
+        let ae = vt_apply(vt_chain[i], 0);
+        if ae != 0 {
             vt_rewind();
+            vt_propose_code = ae;
             vt_n_propose_fail = vt_n_propose_fail + 1;
             return 0;
         }
@@ -258,7 +286,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let sr = po[fld(imp_inner(fld(0, 0)), I_STATE_ROOT)];
     mem_copy(sr, imp_root, 32);
     vt_rewind();
-    if vt_decode(pr_buf, len) != 0 {
+    let de = vt_decode(pr_buf, len);
+    if de != 0 {
+        vt_propose_code = de;
         vt_n_propose_fail = vt_n_propose_fail + 1;
         return 0;
     }

@@ -65,6 +65,9 @@ var vg_fin_ok: u64;
 var vg_fin_pend: u64;
 var vg_fin_bad: u64;
 var vg_back: u64;
+var vg_prop_wait: u64;       // proposals on a parent not held or verified yet
+var vg_pf_view: u64;         // the last proposal failure printed
+var vg_pf_code: u64;
 var vg_last_stat: u64;
 var vg_m_node: [u8; 16] = "node:";
 var vg_m_anc: [u8; 32] = " anchored genesis ";
@@ -72,7 +75,7 @@ var vg_m_cu: [u8; 32] = " caught up to ";
 var vg_m_cuf: [u8; 32] = " catch-up failed at ";
 var vg_m_tip: [u8; 8] = " tip ";
 var vg_m_ver: [u8; 32] = " verify ok/invalid/pending ";
-var vg_m_prop: [u8; 32] = " propose ok/fail ";
+var vg_m_prop: [u8; 32] = " propose ok/fail/wait ";
 var vg_m_fin: [u8; 32] = " final ok/pending/fail ";
 var vg_m_blk: [u8; 32] = " blocks committed ";
 var vg_m_back: [u8; 16] = " backfill ";
@@ -111,6 +114,8 @@ fn vg_stats(force: u64) -> u64 {
     na_enum(vg_prop_ok);
     na_eput(47);
     na_enum(vg_prop_fail);
+    na_eput(47);
+    na_enum(vg_prop_wait);
     na_eputs(bufaddr(vg_m_fin));
     na_enum(vg_fin_ok);
     na_eput(47);
@@ -162,7 +167,10 @@ fn vg_try_fin() -> u64 {
         return 0;
     }
     vg_commit(vg_pfin, vg_pfin_epoch, vg_pfin_view, 0, 0);
-    if vt_have_tip == 1 && (mem_eq(vt_tip, vg_pfin, 32) == 1 || vt_find(vg_pfin) == VT_NONE) {
+    // done once the tip is the block or above its height (a later
+    // finalization committed it); its bytes missing keep it pending
+    let ph = vg_height(vg_pfin);
+    if vt_have_tip == 1 && (mem_eq(vt_tip, vg_pfin, 32) == 1 || (ph != U64_ALL && ph <= vt_tip_num)) {
         vg_pfin_on = 0;
         put('F');
         put(' ');
@@ -178,6 +186,7 @@ fn vg_try_fin() -> u64 {
         vg_fin_ok = vg_fin_ok + 1;
         return 1;
     }
+    vg_want_missing(vg_pfin, sx_now[0]);
     return 0;
 }
 
@@ -398,22 +407,37 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     sx_participant_pk(vd_me, vt_ctx_leader);
     let r = vt_node_propose(parent, view, ts_ms, out);
     vt_extra_n = 0;
+    if r != 1 {
+        // the voter asks again on every step until the view ends: count
+        // and print a view's failure once per code
+        vg_prop_fail = vg_prop_fail + 1;
+        let c = vt_propose_code;
+        if c == PR_NOPARENT || c == PR_UNVERIFIED || c == PR_NOPATH {
+            vg_prop_wait = vg_prop_wait + 1;
+            vg_want_missing(parent, sx_now[0]);
+        }
+        if view != vg_pf_view || c != vg_pf_code {
+            vg_pf_view = view;
+            vg_pf_code = c;
+            put('P');
+            put(' ');
+            put_num(view);
+            put(' ');
+            put('f');
+            put('a');
+            put('i');
+            put('l');
+            put(' ');
+            put_num(c);
+            put(10);
+            flush();
+        }
+        return 0;
+    }
     put('P');
     put(' ');
     put_num(view);
     put(' ');
-    if r != 1 {
-        vg_prop_fail = vg_prop_fail + 1;
-        put('f');
-        put('a');
-        put('i');
-        put('l');
-        put(' ');
-        put_num(vt_propose_code);
-        put(10);
-        flush();
-        return 0;
-    }
     let s = vt_find(out);
     if s == VT_NONE {
         vg_prop_fail = vg_prop_fail + 1;
@@ -766,5 +790,47 @@ fn vg_check_boundary(parent: u64, digest: u64) -> u64 {
     put(10);
     flush();
     return r;
+}
+
+
+
+// --- catch-up (sx_validator's vd_sync over the resolver's rv_sy_*) ---------
+//
+// node_sync: the next height to fetch with its finalization (Finalized{h}),
+// with the tip's digest at tip, when a finalization has waited VG_SY_WAIT
+// ms for blocks we lack, or names a block known to be more than 2 heights
+// above the tip; else 0. node_sync_commit commits one such block (the
+// certificate was checked by the driver): 1 when it is the tip, or the tip
+// is already past its height.
+const VG_SY_WAIT = 500;
+var vg_sy_since: u64;
+var vg_synced: u64;
+
+fn node_sync(tip: u64, now: u64) -> u64 {
+    if vg_inrun == 0 || vt_have_tip == 0 || vg_pfin_on == 0 {
+        vg_sy_since = 0;
+        return 0;
+    }
+    if vg_sy_since == 0 {
+        vg_sy_since = now;
+    }
+    let ph = vg_height(vg_pfin);
+    if now < vg_sy_since + VG_SY_WAIT && (ph == U64_ALL || ph <= vt_tip_num + 2) {
+        return 0;
+    }
+    mem_copy(tip, vt_tip, 32);
+    return vt_tip_num + 1;
+}
+
+fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    if vt_have_tip == 1 && vt_tip_num >= h {
+        return 1;
+    }
+    vg_commit(digest, epoch, view, cert, certlen);
+    if vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
+        vg_synced = vg_synced + 1;
+        return 1;
+    }
+    return 0;
 }
 

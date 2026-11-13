@@ -122,6 +122,8 @@ var vd_epoch: u64;
 var vd_m_use: [u8; 128] = "usage: sx_validator PORT SK SHARE GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS]]]]]]";
 var vd_m_fetch: [u8; 64] = " fetch req/resp/err/tmo/bad/got/late/wantv ";
 var vd_m_serve: [u8; 32] = " serve in/ok/err ";
+var vd_m_sr: [u8; 64] = " sxres req/resp/err/tmo/bad/got/unres/fed/want ";
+var vd_m_srs: [u8; 16] = " ch2 in/ok/err ";
 var vd_fetch: u64;
 const VD_FETCH_CERT = 1000;
 var vd_wantv: u64;
@@ -488,7 +490,7 @@ fn vq_check() -> u64 {
     if cw_epoch != vd_epoch || cw_signer >= vd_n {
         return 1;
     }
-    if cwv_vote(vd_spk + 96 * cw_signer) == 1 {
+    if cwv_vote(vd_spk_get(cw_signer)) == 1 {
         vd_bls_ok = vd_bls_ok + 1;
     } else {
         vd_bls_bad = vd_bls_bad + 1;
@@ -499,6 +501,16 @@ fn vq_check() -> u64 {
 }
 
 var vd_vbuf: [u8; 256];
+
+// Member i's share public key (G2) of this epoch's polynomial, computed once.
+var vd_spk_ok: [u64; 16];
+fn vd_spk_get(i: u64) -> u64 {
+    if vd_spk_ok[i] == 0 {
+        cws_share_pk(i, vd_spk + 96 * i);
+        vd_spk_ok[i] = 1;
+    }
+    return vd_spk + 96 * i;
+}
 
 // Seeds from votes: every vote carries its signer's partial signature of
 // the round (the seed); t of them recover the view's seed signature
@@ -673,6 +685,169 @@ fn vd_on_vote(now: u64) -> u64 {
             rv_want_notar(vd_epoch, pv, now + VD_FETCH_CERT);
         }
     }
+    // and the nullifications of the views between that it lacks (Simplex's
+    // resolver, channel 2), the view's leader asked first
+    if kind == CW_NOTARIZE && pv < v && v - pv > 1 {
+        vd_sr_need(now, v, pv, sx_leader(v), sg);
+    }
+    return 0;
+}
+
+// --- Simplex's resolver (net/sxres.tl, channel 2) ------------------------------
+//
+// Proposals whose ancestry lacks nullifications here: (view, parent view,
+// peer to ask first), the last VD_SP seen. Each view between with no
+// nullification known to the voter is fed from the certificates held (a
+// nullification fetched or received earlier that the voter could not
+// join to a run yet: outside its window) or fetched, lowest view first,
+// again after every certificate the resolver brings.
+const VD_SP = 4;
+const VD_SPAN = 256;
+var vd_sp_v: [u64; VD_SP];
+var vd_sp_pv: [u64; VD_SP];
+var vd_sp_ld: [u64; VD_SP];
+var vd_sp_next: u64;
+var vd_sr_fed: u64;
+var vd_sr_want: u64;
+var vd_sr_ok: u64;
+var vd_ch2: u64;
+var vd_srbuf: [u8; 256];
+
+// The peer index of participant p (U64_ALL none).
+fn vd_peer_of(p: u64) -> u64 {
+    let i = 0;
+    while i < vd_npeer fuel 16 {
+        if vd_pmap[i] == p {
+            return i;
+        }
+        i = i + 1;
+    }
+    return U64_ALL;
+}
+
+fn vd_sr_apply(now: u64, e: u64) -> u64 {
+    let v = vd_sp_v[e];
+    if v == 0 {
+        return 0;
+    }
+    if v < sx_view[0] || v <= sx_finv[0] {
+        vd_sp_v[e] = 0;
+        return 0;
+    }
+    let w = vd_sp_pv[e] + 1;
+    if w <= sx_finv[0] {
+        w = sx_finv[0] + 1;
+    }
+    let n = 0;
+    while w < v && n < VD_SPAN fuel VD_SPAN {
+        if sx_nullified(w) == 0 {
+            let c = sq_held(vd_epoch, w);
+            if c != 0 {
+                let cl = sq_hlen;
+                let b = bufaddr(vd_srbuf);
+                sx_copy(b, c, cl);
+                if cw_decode_cert(b, cl) == 1 {
+                    vd_sr_fed = vd_sr_fed + 1;
+                    sx_on_cert(now, CW_NULLIFY, vd_epoch, w, 0, cw_payload, b, cl);
+                }
+            } else if sq_want(vd_epoch, w, vd_sp_ld[e], now) == 1 {
+                vd_sr_want = vd_sr_want + 1;
+            }
+        }
+        w = w + 1;
+        n = n + 1;
+    }
+    return 0;
+}
+
+fn vd_sr_apply_all(now: u64) -> u64 {
+    let e = 0;
+    while e < VD_SP fuel VD_SP {
+        vd_sr_apply(now, e);
+        e = e + 1;
+    }
+    return 0;
+}
+
+// A proposal at view v on parent view pv (leader: its participant index,
+// else the signer's).
+fn vd_sr_need(now: u64, v: u64, pv: u64, leader: u64, signer: u64) -> u64 {
+    if pv >= v || v - pv < 2 || v < sx_view[0] || v >= sx_view[0] + SX_W {
+        return 0;
+    }
+    let e = 0;
+    while e < VD_SP fuel VD_SP {
+        if vd_sp_v[e] == v && vd_sp_pv[e] == pv {
+            return 0;
+        }
+        e = e + 1;
+    }
+    e = vd_sp_next % VD_SP;
+    vd_sp_next = vd_sp_next + 1;
+    let ld = vd_peer_of(leader);
+    if ld == U64_ALL {
+        ld = vd_peer_of(signer);
+    }
+    vd_sp_v[e] = v;
+    vd_sp_pv[e] = pv;
+    vd_sp_ld[e] = ld;
+    vd_sr_apply(now, e);
+    return 0;
+}
+
+// A certificate the resolver brought for a request (sq_on_resp 3): checked
+// as validate() does (sq_check, then BLS against the identity), kept to
+// serve, then given to the voter as a channel-1 certificate is.
+fn vd_on_srcert(now: u64, c: u64, cl: u64) -> u64 {
+    let ok = 0;
+    if cl <= 256 && sq_check(c, cl, sq_cep, sq_cview) == 1 && cwv_cert(vd_ident) == 1 {
+        ok = 1;
+    }
+    sq_result(now, ok);
+    if ok == 0 {
+        vd_cert_bad = vd_cert_bad + 1;
+        return 0;
+    }
+    vd_sr_ok = vd_sr_ok + 1;
+    let b = bufaddr(vd_srbuf);
+    sx_copy(b, c, cl);
+    let kind = cw_kind;
+    let v = cw_view;
+    let par = cw_parent;
+    let pl = b;
+    if kind != CW_NULLIFY {
+        pl = b + (cw_payload - c);
+    }
+    sq_cert(b, cl);
+    rv_cert(b, cl);
+    if kind != CW_NULLIFY && sx_slot(v) != SX_W * SX_NI && sb_find(pl) == U64_ALL {
+        rv_want(pl, now + VD_FETCH_CERT);
+    }
+    let pas = sx_passive[0];
+    if v >= sx_view[0] + SX_W {
+        sx_passive[0] = 1;
+    }
+    sx_on_cert(now, kind, vd_epoch, v, par, pl, b, cl);
+    sx_passive[0] = pas;
+    vd_sr_apply_all(now);
+    return 0;
+}
+
+// Requests due on channel 2, each to one connected member.
+fn vd_sr_tick(now: u64) -> u64 {
+    let up = 0;
+    let i = 0;
+    while i < np_n fuel NP_MAX {
+        if np_fd[i] != U64_ALL {
+            up = up | (1 << i);
+        }
+        i = i + 1;
+    }
+    let k = sq_tick(now, sx_finv[0], up, np_me, np_n);
+    while k > 0 fuel 16 {
+        np_send(sq_to, 2, vd_epoch, sq_tx, k);
+        k = sq_tick(now, sx_finv[0], up, np_me, np_n);
+    }
     return 0;
 }
 
@@ -700,8 +875,10 @@ fn vd_on_notar(now: u64, m: u64) -> u64 {
     let pl = cw_payload;
     vd_nfetch = vd_nfetch + 1;
     rv_cert(c, cl);
+    sq_cert(c, cl);
     vd_on_block(now, b, bl);
     sx_on_cert(now, CW_NOTARIZE, vd_epoch, v, par, pl, c, cl);
+    vd_sr_apply_all(now);
     return 0;
 }
 
@@ -724,6 +901,93 @@ fn vd_on_bf(now: u64, m: u64) -> u64 {
     vd_bfok = vd_bfok + 1;
     rv_bf_store(m);
     return 0;
+}
+
+// Catch-up (rv_sy_*): while the node is behind (node_sync: the next height
+// it applies, 0 when not), Finalized{h} answers are taken in height order,
+// a run of up to VD_SY_BATCH held heights that link up at a time: their
+// finalizations (each naming its block) BLS-checked against the identity
+// as one batch (cwv_batch_*; one by one when the batch fails, up to the
+// first bad one), then each block fed as a fetched one and committed
+// (node_sync_commit, 1 when it became the tip, or the tip is already past
+// its height).
+const VD_SY_BATCH = 32;
+var vd_sytip: u64;
+var vd_sybuf: u64;
+var vd_sylen: [u64; VD_SY_BATCH];
+var vd_sync_ok: u64;
+var vd_sync_batches: u64;
+fn vd_sync(now: u64) -> u64 {
+    if vd_sytip == 0 {
+        vd_sytip = arena_alloc(32);
+        vd_sybuf = arena_alloc(256 * VD_SY_BATCH);
+    }
+    rv_sy_set(node_sync(vd_sytip, now), vd_sytip);
+    rv_sy_tick(now);
+    let k = rv_sy_run(now, VD_SY_BATCH);
+    if k == 0 {
+        return 0;
+    }
+    let h0 = rv_sy_base;
+    // the finalizations, tagged, checked as one batch
+    cwv_batch_reset();
+    let good = 1;
+    let i = 0;
+    while i < k fuel VD_SY_BATCH {
+        rv_sy_pick_at(i);
+        let c = vd_sybuf + 256 * i;
+        vd_sylen[i] = rv_sy_cl + 1;
+        if rv_sy_cl + 1 > 256 {
+            k = i;
+            break;
+        }
+        store8(c, CW_FINALIZE);
+        sx_copy(c + 1, rv_sy_c, rv_sy_cl);
+        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_batch_add() != 1 {
+            good = 0;
+        }
+        i = i + 1;
+    }
+    vd_sync_batches = vd_sync_batches + 1;
+    let ok = 0;
+    if good == 1 && k > 0 && cwv_batch_check(vd_ident) == 1 {
+        ok = k;
+    } else {
+        // one by one, up to the first bad one
+        while ok < k fuel VD_SY_BATCH {
+            rv_sy_pick_at(ok);
+            let c = vd_sybuf + 256 * ok;
+            if cw_decode_cert(c, vd_sylen[ok]) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(vd_ident) != 1 {
+                break;
+            }
+            ok = ok + 1;
+        }
+        if ok == 0 {
+            vd_cert_bad = vd_cert_bad + 1;
+            rv_sy_done(0, now);
+            return 0;
+        }
+    }
+    i = 0;
+    while i < ok fuel VD_SY_BATCH {
+        if rv_sy_base != h0 + i {
+            return i;
+        }
+        rv_sy_pick_at(0);
+        let c = vd_sybuf + 256 * i;
+        cw_decode_cert(c, vd_sylen[i]);
+        let ep = cw_epoch;
+        let v = cw_view;
+        vd_on_block(now, rv_sy_b, rv_sy_bl);
+        if node_sync_commit(rv_sy_d, rv_sy_base, ep, v, c, vd_sylen[i]) == 0 {
+            rv_sy_done(0, now);
+            return i;
+        }
+        rv_sy_done(1, now);
+        vd_sync_ok = vd_sync_ok + 1;
+        i = i + 1;
+    }
+    return ok;
 }
 
 fn vd_on_cert(now: u64) -> u64 {
@@ -776,6 +1040,7 @@ fn vd_on_cert(now: u64) -> u64 {
     vd_cert_ok = vd_cert_ok + 1;
     cct_got(cw_kind, cw_view, np_msg, np_len);
     rv_cert(np_msg, np_len);
+    sq_cert(np_msg, np_len);
     if cw_kind != CW_NULLIFY && s != SX_W * SX_NI && sb_find(cw_payload) == U64_ALL {
         rv_want(cw_payload, now + VD_FETCH_CERT);
     }
@@ -793,6 +1058,7 @@ fn vd_on_cert(now: u64) -> u64 {
 fn cert_send(buf: u64, len: u64) -> u64 {
     np_bcast(1, vd_epoch, buf, len);
     rv_cert(buf, len);
+    sq_cert(buf, len);
     return 0;
 }
 
@@ -816,6 +1082,10 @@ fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
         put(10);
     }
     sx_on_block(now, sb_dig + 32 * e, b, n);
+    // a proposed block names its parent view: the nullifications between
+    if sb_ctx[e] == 1 && sb_epoch[e] == vd_epoch && sb_pview[e] < sb_view[e] && sb_view[e] - sb_pview[e] > 1 {
+        vd_sr_need(now, sb_view[e], sb_pview[e], sx_leader(sb_view[e]), U64_ALL);
+    }
     return 0;
 }
 
@@ -1165,10 +1435,16 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     cws_poly(vd_poly, vd_t);
     cws_have_sk = 0;
     vd_hasshare = 0;
+    // members' share keys are computed when a vote of theirs is first
+    // checked (vq_check): n G2 evaluations here stalled the loop as the
+    // epoch's first views ran
     i = 0;
-    while i < n fuel 16 {
-        cws_share_pk(i, vd_spk + 96 * i);
+    while i < 16 fuel 16 {
+        vd_spk_ok[i] = 0;
         i = i + 1;
+    }
+    if vd_me != U64_ALL {
+        vd_spk_get(vd_me);
     }
     if share != 0 && vd_me != U64_ALL {
         cws_set_share(share);
@@ -1189,6 +1465,14 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
         me = n;
     }
     sx_init(0, n, me, 1, epoch, 0, vd_tmo, bound);
+    sq_select(0);
+    sq_reset(epoch);
+    vd_sp_next = 0;
+    let spi = 0;
+    while spi < VD_SP fuel VD_SP {
+        vd_sp_v[spi] = 0;
+        spi = spi + 1;
+    }
     sx_elector(0, SX_EL_V1);
     sx_participants(0, pset + 1, n);
     sx_now[0] = now;
@@ -1275,10 +1559,12 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_dealt = 0;
     vd_dlogn = 0;
     vd_deal_last = 0;
+    // the dealing (t G2 commitments, n evaluations) starts after the
+    // epoch's first views, in which leaders skip members that are silent
+    dk_d_on = 0;
+    vd_deal_due = 0;
     if vd_hasshare == 1 {
-        dk_deal_start(vd_share);
-    } else {
-        dk_d_on = 0;
+        vd_deal_due = now + VD_DEAL_DELAY;
     }
     vd_ep_fin = vd_fin;
     vd_ep_mine = vd_fin_mine;
@@ -1299,7 +1585,9 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
 
 // The boundary block (candidate c) is final: finish the DKG round with its
 // outcome, persist the new epoch and enter it.
+var vd_m_trans: [u8; 32] = "sx_validator: transition ms ";
 fn vd_transition(now: u64, c: u64) -> u64 {
+    let t0 = sk_now_ms();
     let n = vd_cand_n[c];
     ep_cpy(vd_nxt, vd_cand + VD_OCAP * c, n);
     vd_nxtn = n;
@@ -1345,13 +1633,30 @@ fn vd_transition(now: u64, c: u64) -> u64 {
     ep_cpy(vd_cur, vd_nxt, n);
     vd_curn = n;
     vd_epochs = vd_epochs + 1;
+    let t1 = sk_now_ms();
     vd_enter(vd_epoch + 1, vd_nxt_dig, sh, now, 0);
+    // the round's finish and the epoch's entry (dealing included): the
+    // loop does nothing else meanwhile
+    na_eputs(bufaddr(vd_m_trans));
+    na_enum(t1 - t0);
+    na_eput(32);
+    na_enum(sk_now_ms() - t1);
+    na_eput(10);
+    na_eflush();
     return 1;
 }
 
 // Our dealing to every player that has not acked it, each second of the
 // epoch's first half; at its midpoint, our signed log (checked as a log).
+const VD_DEAL_DELAY = 3000;
+var vd_deal_due: u64;
 fn vd_deal_tick(now: u64) -> u64 {
+    if vd_deal_due != 0 && now >= vd_deal_due {
+        vd_deal_due = 0;
+        if vd_hasshare == 1 {
+            dk_deal_start(vd_share);
+        }
+    }
     if dk_d_on == 0 || vd_dealt == 1 || ep_len == 0 {
         return 0;
     }
@@ -1495,6 +1800,30 @@ fn vd_stats() -> u64 {
     na_enum(rv_served);
     na_eput(47);
     na_enum(rv_serr);
+    na_eputs(bufaddr(vd_m_sr));
+    na_enum(sq_reqs);
+    na_eput(47);
+    na_enum(sq_resps);
+    na_eput(47);
+    na_enum(sq_errs);
+    na_eput(47);
+    na_enum(sq_tmos);
+    na_eput(47);
+    na_enum(sq_bad);
+    na_eput(47);
+    na_enum(sq_got);
+    na_eput(47);
+    na_enum(sq_unres);
+    na_eput(47);
+    na_enum(vd_sr_fed);
+    na_eput(47);
+    na_enum(vd_sr_want);
+    na_eputs(bufaddr(vd_m_srs));
+    na_enum(sq_inreq);
+    na_eput(47);
+    na_enum(sq_served);
+    na_eput(47);
+    na_enum(sq_serr);
     rv_stats();
     na_eputs(bufaddr(vd_m_epn));
     na_enum(vd_epoch);
@@ -1679,6 +2008,7 @@ fn main() -> u64 {
     fr_init();
     keccak_init();
     rv_init(sk_now_ms());
+    sq_init();
     rv_trace = vd_verbose;
     if jpath != 0 {
         rv_open(jpath);
@@ -1725,6 +2055,16 @@ fn main() -> u64 {
                 vd_on_vote(now);
             } else if np_ch == 1 {
                 vd_on_cert(now);
+            } else if np_ch == 2 {
+                vd_ch2 = vd_ch2 + 1;
+                if sq_decode(np_msg, np_len) == 1 {
+                    if sq_kind == 0 {
+                        let sk2 = sq_answer(np_epoch, np_msg);
+                        np_send(np_from, 2, np_epoch, sq_tx, sk2);
+                    } else if np_epoch == vd_epoch && sq_on_resp(np_from, now) == 3 {
+                        vd_on_srcert(now, np_msg + sq_off, sq_len);
+                    }
+                }
             } else if np_ch == 3 {
                 vd_ch3 = vd_ch3 + 1;
                 if vd_drop3 == 0 {
@@ -1796,6 +2136,8 @@ fn main() -> u64 {
             na_eflush();
         }
         rv_tick(now);
+        vd_sync(now);
+        vd_sr_tick(now);
         // blocks wanted that the store holds
         while rv_local() == 1 fuel 16 {
             vd_on_block(now, rv_lblk, rv_llen);

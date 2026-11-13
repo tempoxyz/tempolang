@@ -20,6 +20,10 @@ backfill refused 4
 backfill errors 1
 backfill answered exact 100
 store hits 1
+ancestor requests 21
+ancestor certificates added 19
+backfill refused 2
+backfill answered exact 20
 real blocks read 18
 real blocks chained 17
-net_bstore 2042/2042
+net_bstore 2045/2045
