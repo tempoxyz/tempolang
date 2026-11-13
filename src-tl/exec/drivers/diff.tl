@@ -1,5 +1,5 @@
 // tl-exec differential comparator (dumps from drivers/statedump.tl and
-// tests/evm/ref, format in dump.tl):
+// oracle/evm-ref, format in dump.tl):
 //   { cat tl.dump; echo ====; cat ref.dump; } | diff [logs] [all]
 // Walks both dumps case by case and prints the first divergent line of each
 // divergent case:

@@ -1,5 +1,5 @@
-// tl-exec dump.tl: the differential's tl0 side (tests/evm/ref is the other).
-// One line protocol feeds both EVMs (spec in tests/evm/ref/src/main.rs):
+// tl-exec dump.tl: the differential's tl0 side (oracle/evm-ref is the other).
+// One line protocol feeds both EVMs (spec in oracle/evm-ref/src/main.rs):
 //   case <label..> / fork F / acct a nonce bal code / slot a k v / env k v /
 //   tx field v / run
 // dp_emit_case writes it for a GeneralStateTests case (statetest.tl's json
