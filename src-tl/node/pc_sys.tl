@@ -334,9 +334,6 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     if load8(kv + 22) == 0 {
         return NP_OK;                        // no limits enforced
     }
-    if gas_tempo < TEMPO_T3 {
-        return np_uns(30);
-    }
     let b = np_pb(60);
     hd_copy(b, acct20, 20);
     hd_copy(b + 20, key20, 20);
@@ -357,6 +354,18 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     let r2 = np_sload(np_a_kc, st, rem);
     if r2 != NP_OK {
         return r2;
+    }
+    if gas_tempo < TEMPO_T3 {
+        // pre-T3: the row is only its remaining word, and no AccessKeySpend
+        let r0 = np_tw(33);
+        w_from_be(r0, rem, 0, 32);
+        if w_gt(amount, r0) {
+            return np_rev(0x8a9e71ea);       // SpendingLimitExceeded()
+        }
+        w_sub(r0, r0, amount);
+        let o0 = np_pb(59);
+        w_to_be(o0, 0, r0);
+        return np_sstore(np_a_kc, st, o0);
     }
     let pk = np_pb(58);
     let r3 = np_sload(np_a_kc, st1, pk);
@@ -485,6 +494,10 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let sel = np_be(inp, 4);
+    let since = np_403_since(sel);
+    if since == 0 || gas_tempo < since {
+        return np_unknown_sel(sel);          // not in ITIP403Registry, or before its fork
+    }
     let role = 0;
     if sel == 0x55a1179e {
         role = NP_ROLE_TRANSFER;
@@ -525,7 +538,38 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
-        return np_uns(62);
+        let tk = np_arg_addr(inp, 0);
+        if np_is_tip20(tk) == 0 {
+            return np_rev(0xc1ab6dc1);       // TIP20 InvalidToken()
+        }
+        r = np_acct_code(tk);
+        if r != NP_OK {
+            return r;
+        }
+        if np_flag == 0 {
+            return np_rev(0xc1ab6dc1);
+        }
+        let k = np_pb(58);
+        let v = np_pb(59);
+        hd_map(k, tk, 20, 4);
+        r = np_sload(np_a_403, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        hd_zero(np_out, 64);
+        if load8(v + 23) != 0 {
+            store8(np_out + 31, 1);
+            hd_copy(np_out + 56, v + 24, 8);
+        } else {
+            np_u64_32(k, 7);
+            r = np_sload(tk, k, v);
+            if r != NP_OK {
+                return r;
+            }
+            hd_copy(np_out + 56, v + 4, 8);
+        }
+        np_out_len = 64;
+        return NP_OK;
     }
     if sel == 0x71ec67a3 {
         return np_403_modify(caller20, inp, n, 0);   // modifyPolicyWhitelist
@@ -542,7 +586,228 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0xa2d3044f {
         return np_403_create(caller20, inp, n, 1);   // createPolicyWithAccounts
     }
+    if sel == 0x5da414ee {
+        return np_403_create_compound(caller20, inp, n);
+    }
+    if sel == 0x3cc32f9c {
+        // policyIdCounter() -> uint64
+        r = np_403_counter();
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(np_pid);
+    }
+    if sel == 0x330f5637 || sel == 0x50214329 || sel == 0xb6266019 {
+        // policyExists(uint64) / policyData(uint64) / compoundPolicyData(uint64)
+        if np_need(n, 1) == 0 || np_arg_u64(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        return np_403_views(sel, np_pid);
+    }
     return np_uns(62);
+}
+
+// The fork each ITIP403Registry selector is dispatched from
+// (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
+fn np_403_since(sel: u64) -> u64 {
+    if sel == 0x3cc32f9c || sel == 0x330f5637 || sel == 0x50214329 || sel == 0x55a1179e { return TEMPO_T0; }
+    if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return TEMPO_T0; }
+    if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 || sel == 0xb6266019 || sel == 0x5da414ee { return TEMPO_T2; }
+    if sel == 0xe111e611 || sel == 0xb72b0c59 || sel == 0xdda03d86 { return TEMPO_T6; }
+    if sel == 0x23143aff || sel == 0xa783dc99 { return TEMPO_T9; }
+    return 0;
+}
+
+// policy_exists(pid) into np_flag.
+fn np_403_exists(pid: u64) -> u64 {
+    np_flag = 1;
+    if pid < 2 {
+        return NP_OK;
+    }
+    let r = np_403_counter();
+    if r != NP_OK {
+        return r;
+    }
+    np_flag = pid < np_pid;
+    return NP_OK;
+}
+
+// policyExists / policyData / compoundPolicyData views of pid.
+fn np_403_views(sel: u64, pid: u64) -> u64 {
+    let r = NP_OK;
+    if sel == 0x330f5637 {
+        r = np_403_exists(pid);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(np_flag);
+    }
+    let d = np_pb(59);
+    if sel == 0x50214329 {
+        // policyData(pid) -> (PolicyType, address admin)
+        if gas_tempo >= TEMPO_T2 {
+            if pid < 2 {
+                hd_zero(np_out, 64);
+                store8(np_out + 31, pid);
+                np_out_len = 64;
+                return NP_OK;
+            }
+        } else {
+            r = np_403_exists(pid);
+            if r != NP_OK {
+                return r;
+            }
+            if np_flag == 0 {
+                return np_rev(0x720caa4f);   // PolicyNotFound()
+            }
+        }
+        r = np_policy_data(pid, d);
+        if r != NP_OK {
+            return r;
+        }
+        let ty = load8(d + 31);
+        if ty > 2 || (gas_tempo < TEMPO_T2 && ty == 2) {
+            return np_uns(67);               // invalid / pre-T2 compound policy type
+        }
+        hd_zero(np_out, 64);
+        store8(np_out + 31, ty);
+        hd_copy(np_out + 44, d + 11, 20);
+        np_out_len = 64;
+        return NP_OK;
+    }
+    // compoundPolicyData(pid) -> (uint64, uint64, uint64)
+    r = np_policy_data(pid, d);
+    if r != NP_OK {
+        return r;
+    }
+    if load8(d + 31) != 2 {
+        r = np_403_exists(pid);
+        if r != NP_OK {
+            return r;
+        }
+        if np_flag {
+            return np_rev(0xf1011ef5);       // IncompatiblePolicyType()
+        }
+        return np_rev(0x720caa4f);
+    }
+    let k = np_pb(58);
+    np_403_base_slot(k, pid);
+    np_slot_add(k, k, 1);
+    r = np_sload(np_a_403, k, d);
+    if r != NP_OK {
+        return r;
+    }
+    hd_zero(np_out, 96);
+    hd_copy(np_out + 24, d + 24, 8);
+    hd_copy(np_out + 56, d + 16, 8);
+    hd_copy(np_out + 88, d + 8, 8);
+    np_out_len = 96;
+    return NP_OK;
+}
+
+// validate_simple_policy(pid).
+fn np_403_valid_simple(pid: u64) -> u64 {
+    if pid < 2 {
+        return NP_OK;
+    }
+    let r = np_403_counter();
+    if r != NP_OK {
+        return r;
+    }
+    if pid >= np_pid {
+        return np_rev(0x720caa4f);           // PolicyNotFound()
+    }
+    let d = np_pb(59);
+    r = np_policy_data(pid, d);
+    if r != NP_OK {
+        return r;
+    }
+    if load8(d + 31) > 1 {
+        return np_rev(0x7d1fd1a1);           // PolicyNotSimple()
+    }
+    return NP_OK;
+}
+
+var np_t_ccp: u64;     // CompoundPolicyCreated(uint64,address,uint64,uint64,uint64)
+
+// createCompoundPolicy(sender, recipient, mintRecipient) -> uint64 (T2+):
+// each a built-in or existing simple policy; counter++; policy_records[id]
+// = { base { COMPOUND, 0 }, compound { ids } } (both slots, each group
+// loaded first before T4); CompoundPolicyCreated. Mainnet: first succeeds
+// at 22034324 (two calls before T2 at 10832073 revert as unknown).
+fn np_403_create_compound(caller20: u64, inp: u64, n: u64) -> u64 {
+    if np_need(n, 3) == 0 || np_arg_u64(inp, 0) == 0 || np_arg_u64(inp, 1) == 0 || np_arg_u64(inp, 2) == 0 {
+        return np_rev_empty();
+    }
+    let ms = np_mut();
+    if ms != NP_OK {
+        return ms;
+    }
+    let ids = np_pb(60);
+    hd_zero(ids, 32);
+    hd_copy(ids + 24, np_arg(inp, 0) + 24, 8);
+    hd_copy(ids + 16, np_arg(inp, 1) + 24, 8);
+    hd_copy(ids + 8, np_arg(inp, 2) + 24, 8);
+    let i = 0;
+    while i < 3 fuel 3 {
+        let r = np_403_valid_simple(np_be(np_arg(inp, i) + 24, 8));
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    let r2 = np_403_counter();
+    if r2 != NP_OK {
+        return r2;
+    }
+    let pid = np_pid;
+    let k = np_pb(55);
+    np_u64_32(k, 0);
+    let v = np_pb(56);
+    np_u64_32(v, pid + 1);
+    r2 = np_sstore(np_a_403, k, v);
+    if r2 != NP_OK {
+        return r2;
+    }
+    let d = np_pb(57);
+    hd_zero(d, 32);
+    store8(d + 31, 2);
+    let kb = np_pb(58);
+    np_403_base_slot(kb, pid);
+    r2 = np_group_load(np_a_403, kb);
+    if r2 != NP_OK {
+        return r2;
+    }
+    r2 = np_sstore(np_a_403, kb, d);
+    if r2 != NP_OK {
+        return r2;
+    }
+    np_slot_add(kb, kb, 1);
+    r2 = np_group_load(np_a_403, kb);
+    if r2 != NP_OK {
+        return r2;
+    }
+    r2 = np_sstore(np_a_403, kb, ids);
+    if r2 != NP_OK {
+        return r2;
+    }
+    if np_t_ccp == 0 {
+        np_t_ccp = np_c32(0x6e054cdd4e9405e9, 0x7868ec27e55ca41e, 0xe66a481d8cbab2f0, 0x283a87a6727a9ab6);
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_ccp, 32);
+    hd_zero(tp + 32, 64);
+    np_u64_32(tp + 32, pid);
+    hd_copy(tp + 76, caller20, 20);
+    let evd = np_evd;
+    np_u64_32(evd, np_be(ids + 24, 8));
+    np_u64_32(evd + 32, np_be(ids + 16, 8));
+    np_u64_32(evd + 64, np_be(ids + 8, 8));
+    r2 = np_emit(np_a_403, 3, tp, evd, 96);
+    if r2 != NP_OK {
+        return r2;
+    }
+    return np_ret64(pid);
 }
 
 // ---- ZoneFactory 0x5af2.. (zone_factory/, T10+) ---------------------------

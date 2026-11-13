@@ -451,6 +451,12 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         if hi == 0x20fc0000 {
             return np_factory(caller20, inp, n);
         }
+        if hi == 0xcccccccc {
+            return np_valconf(caller20, inp, n);
+        }
+    }
+    if np_is_nonce(addr20) {
+        return np_nonce(caller20, inp, n);
     }
     return np_uns(1);
 }

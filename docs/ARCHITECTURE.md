@@ -263,7 +263,13 @@ a lane is absent).
 State has two forms. `STATE_FILES=full` (`state_full.tl` over tl-store's
 `state.tl`) loads the genesis alloc and keeps the whole state, so a range
 replays from genesis with no prestate or proofs and every block's root must
-match. Without it the node is stateless: each block's parent state is the sparse
+match. The follower snapshots that state (`snap.tl`; a `P <every> <path>`
+line): every account, nonzero slot and code entry plus the parent fields the
+next block's header checks and the fin identities, written to `<path>.tmp`
+and renamed; `U <path>` resumes from one instead of genesis, re-hashing every
+key and code and checking the rebuilt root against the snapshot's
+(`snapshot_root=ok|bad`). `SNAP=<file> scripts/node-replay/run.sh` writes
+one every `SNAP_EVERY` blocks and resumes from it on the next start. Without it the node is stateless: each block's parent state is the sparse
 trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
@@ -289,7 +295,8 @@ Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`
 (every driver over every vector plus gap, reorder, genesis and capacity
 canaries, compared line by line with `expected.txt`), `fee`, `pc`,
 `state`, `state_full` (genesis roots, overlay canaries and, given a
-`genesis.sh` + `fetch.sh` range, a from-genesis replay), `fin`
+`genesis.sh` + `fetch.sh` range, a from-genesis replay), `snap`
+(snapshot, resume, equal end roots and corruption canaries), `fin`
 (certificates across an epoch boundary) and `paths` (factory, roles, FeeAMM
 and fee distribution checked for gas, receipts and post-state). Set
 `WS_DEBUG = 1` in `state_store.tl` to print a block's write set and witness
