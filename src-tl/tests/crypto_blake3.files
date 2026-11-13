@@ -1,0 +1,5 @@
+rt.tl
+crypto/blake3.tl
+crypto/drivers/blake3_lib.tl
+crypto/drivers/ci_lib.tl
+tests/crypto_blake3.tl

@@ -1,0 +1,11 @@
+rt.tl
+crypto/keccak.tl
+crypto/keccak_f.tl
+crypto/sha256.tl
+crypto/secp256k1.tl
+crypto/secp256k1_sign.tl
+crypto/ecrecover.tl
+crypto/drivers/sign_lib.tl
+crypto/drivers/ecrecover_lib.tl
+crypto/drivers/ci_lib.tl
+tests/crypto_sign.tl

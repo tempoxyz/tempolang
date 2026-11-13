@@ -30,6 +30,9 @@ fn curve_init() -> u64 {
     return 0;
 }
 
+// Subgroup-check temps.
+const T_SG = 6560;
+
 // ---- g1: points over fp in homogeneous projective (X:Y:Z), at slot s:
 // X = s, Y = s+1, Z = s+2*1; infinity is (0:1:0). Complete addition and
 // doubling for a = 0 (Renes-Costello-Batina 2016, algorithms 7 and 9), so
@@ -172,7 +175,7 @@ fn ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
     while i < 10 fuel 10 {
         let w = fe[k * NL + 9 - i];
         let j = 0;
-        while j < LW fuel 28 {
+        while j < BFP_LW fuel 28 {
             ct_g1_dbl(acc, acc);
             ct_g1_add(tmp, acc, p);
             ct_g1_select(acc, (w >> (27 - j)) & 1, tmp, acc);
@@ -210,12 +213,37 @@ fn g1_on_curve(a: u64) -> u64 {
     return ct_fp_eq(t, u);
 }
 
-// 1 if the projective point p is in the order-r subgroup (r * p = O).
-fn g1_in_subgroup(p: u64) -> u64 {
-    let t = T_G1M + 9 * 1;
-    ct_g1_mul(t, p, K_ORD);
-    return g1_is_inf(t);
+// d = |x| p, |x| = 0xd201000000010000 (public; branches on its bits).
+// d must not alias p.
+fn g1_mul_absx(d: u64, p: u64) -> u64 {
+    ct_g1_copy(d, p);
+    let k = 63;
+    while k > 0 fuel 63 {
+        k = k - 1;
+        ct_g1_dbl(d, d);
+        if ((BLS_ABSX >> k) & 1) == 1 {
+            ct_g1_add(d, d, p);
+        }
+    }
+    return 0;
 }
+
+// 1 if the projective point p is in the order-r subgroup, by the
+// endomorphism test (Bowe: sigma(p) = -x^2 p, sigma(x, y) = (beta x, y)) instead of r * p = O.
+fn g1_in_subgroup(p: u64) -> u64 {
+    let t = T_SG + 0;
+    let u = t + 3 * 1;
+    let w = u + 3 * 1;
+    g1_mul_absx(u, p);
+    g1_mul_absx(t, u);
+    ct_g1_copy(u, t);
+    ct_fp_mul(w, p, S_BETA);
+    ct_fp_copy(w + 1, p + 1);
+    ct_fp_copy(w + 2, p + 2);
+    ct_g1_add(w, w, u);
+    return g1_is_inf(w);
+}
+
 
 // ---- g2: points over fp2 in homogeneous projective (X:Y:Z), at slot s:
 // X = s, Y = s+2, Z = s+2*2; infinity is (0:1:0). Complete addition and
@@ -359,7 +387,7 @@ fn ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
     while i < 10 fuel 10 {
         let w = fe[k * NL + 9 - i];
         let j = 0;
-        while j < LW fuel 28 {
+        while j < BFP_LW fuel 28 {
             ct_g2_dbl(acc, acc);
             ct_g2_add(tmp, acc, p);
             ct_g2_select(acc, (w >> (27 - j)) & 1, tmp, acc);
@@ -397,9 +425,34 @@ fn g2_on_curve(a: u64) -> u64 {
     return ct_fp2_eq(t, u);
 }
 
-// 1 if the projective point p is in the order-r subgroup (r * p = O).
-fn g2_in_subgroup(p: u64) -> u64 {
-    let t = T_G2M + 9 * 2;
-    ct_g2_mul(t, p, K_ORD);
-    return g2_is_inf(t);
+// d = |x| p, |x| = 0xd201000000010000 (public; branches on its bits).
+// d must not alias p.
+fn g2_mul_absx(d: u64, p: u64) -> u64 {
+    ct_g2_copy(d, p);
+    let k = 63;
+    while k > 0 fuel 63 {
+        k = k - 1;
+        ct_g2_dbl(d, d);
+        if ((BLS_ABSX >> k) & 1) == 1 {
+            ct_g2_add(d, d, p);
+        }
+    }
+    return 0;
 }
+
+// 1 if the projective point p is in the order-r subgroup, by the
+// endomorphism test (Scott: psi(p) = x p = -|x| p) instead of r * p = O.
+fn g2_in_subgroup(p: u64) -> u64 {
+    let t = T_SG + 10;
+    let u = t + 3 * 2;
+    let w = u + 3 * 2;
+    g2_mul_absx(u, p);
+    ct_fp2_conj(w, p);
+    ct_fp2_mul(w, w, S_PSIX);
+    ct_fp2_conj(w + 2, p + 2);
+    ct_fp2_mul(w + 2, w + 2, S_PSIY);
+    ct_fp2_conj(w + 4, p + 4);
+    ct_g2_add(w, w, u);
+    return g2_is_inf(w);
+}
+

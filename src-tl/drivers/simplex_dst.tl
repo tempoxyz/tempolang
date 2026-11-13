@@ -1,0 +1,659 @@
+// DST over the real Simplex voter (src-tl/consensus/simplex.tl), with a
+// differential check against the model (src-tl/proto/simplex.tl).
+//
+// Build: rt.tl proto/simplex.tl proto/mc.tl consensus/simplex.tl
+// drivers/simplex_dst.tl. argv: seeds (default 100), views (default 4, at
+// most 6), base seed, only mutant (default 99 = all), byzantine (1: node 3
+// is byzantine, 0: node 3 is a fourth honest voter), mutants that must be
+// caught (default DSX_EXPECT). Prints one line per mutant with its first
+// failing seed and code (1..3 a vote the model forbids, 10+ a finalize the
+// model would not send, 20+ a bad retransmission, 50/60 crash, 100+v a view
+// the model cannot reach), replayable with: simplex_dst 1 <views> <seed> <m>.
+//
+// The byzantine node 3 sends random votes for any block and view, and when
+// an honest node reaches a view it leads, proposes (mostly valid) blocks,
+// late to one honest node, sometimes a second conflicting one.
+//
+// Four voter instances share a simulated network that reorders, delays,
+// drops and duplicates votes; honest nodes time out, and crash and restart
+// from their journal (sx_restore). Payload digests encode the model's block
+// ids (node_propose builds the leader's payload-0 child, as the model's
+// honest leader does), so every vote the voter emits maps to a model action.
+//
+// Differential check (refinement): honest node j's model state runs in
+// kmode 1 with exactly the votes voter j received. Each vote voter j emits
+// must be enabled for model node j (then it is applied), and each view the
+// voter enters must be reachable by the model's advance, finalize or jump
+// actions. A crash applies the model's K_CRASH and clears j's knowledge.
+// Same schedule -> same votes: a voter vote the model forbids, or a view
+// the model cannot reach, is a differential failure.
+//
+// Safety: every finalized digest any voter reports (ancestors included)
+// must sit on one chain: one block per height across all nodes.
+//
+// Exit 1 when the protocol fails either check or fewer than the expected
+// number of the SXM_N voter mutants are caught. At 200 seeds x 4 views all
+// five are caught (SXM_NO_PARENT_NOTAR the rarest, ~4% of seeds).
+
+const DSX_EXPECT = 4;
+const DQ = 16384;
+const DNONE = 18446744073709551615;
+const DT = 100;
+
+var drng: u64;
+var dq_to: [u64; DQ];
+var dq_from: [u64; DQ];
+var dq_kind: [u64; DQ];
+var dq_view: [u64; DQ];
+var dq_parent: [u64; DQ];
+var dq_blk: [u64; DQ];
+var dq_n: u64;
+var dnow: u64;
+var dbyz: u64;
+var dviews: u64;
+var d_diff: u64;
+var d_unsafe: u64;
+var d_votes: u64;
+var d_fin: u64;
+var d_crash: u64;
+var d_deliv: u64;
+var d_inferred: u64;
+var d_finat: [u64; MAXB];
+var d_dig: u64;
+var d_gen: u64;
+var d_first_diff: u64;
+var argb: [u8; 24];
+var d_byzp: [u64; 64];
+var d_late_n: u64;
+var d_late_to: [u64; 64];
+var d_late_b: [u64; 64];
+
+fn drnd() -> u64 {
+    drng = wadd(drng, 0x9e3779b97f4a7c15);
+    let z = drng;
+    z = wmul(z ^ (z >> 30), 0xbf58476d1ce4e5b9);
+    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
+    return z ^ (z >> 31);
+}
+
+fn dbelow(n: u64) -> u64 {
+    return drnd() % n;
+}
+
+// Digest of model block b: id (8 bytes LE), a marker, zeros.
+fn dig_of(b: u64) -> u64 {
+    let a = d_dig;
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(a + i, 0);
+        i = i + 1;
+    }
+    sx_put64(a, b);
+    store8(a + 8, 0x7e);
+    return a;
+}
+
+fn blk_of(dig: u64) -> u64 {
+    return sx_get64(dig);
+}
+
+// --- hooks -------------------------------------------------------------------
+
+fn node_propose(parent: u64, view: u64, out: u64) -> u64 {
+    if view > dviews {
+        return 0;
+    }
+    let p = blk_of(parent);
+    let b = v_first[view];
+    while b < v_end[view] fuel MAXB {
+        if b_parent[b] == p && b_payload[b] == 0 {
+            sx_copy(out, dig_of(b), 32);
+            return 1;
+        }
+        b = b + 1;
+    }
+    return 0;
+}
+
+fn node_verify(parent: u64, digest: u64) -> u64 {
+    let b = blk_of(digest);
+    if b == 0 || b >= nblocks || b_parent[b] != blk_of(parent) {
+        return 0;
+    }
+    return 1;
+}
+
+fn node_certify(digest: u64) -> u64 {
+    return 1;
+}
+
+// Safety oracle: b and its ancestors must agree with every earlier report.
+fn node_finalized(digest: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    d_fin = d_fin + 1;
+    let x = blk_of(digest);
+    if x >= nblocks || b_view[x] != view {
+        d_unsafe = d_unsafe + 1;
+        return 0;
+    }
+    while x != 0 fuel VS {
+        let h = b_height[x];
+        if d_finat[h] == 0 {
+            d_finat[h] = x + 1;
+        } else if d_finat[h] != x + 1 {
+            d_unsafe = d_unsafe + 1;
+            return 0;
+        }
+        x = b_parent[x];
+    }
+    return 0;
+}
+
+fn journal_persist(addr: u64, len: u64) -> u64 {
+    return 0;
+}
+
+// --- network -----------------------------------------------------------------
+
+fn denq(to: u64, from: u64, kind: u64, v: u64, parent: u64, blk: u64) -> u64 {
+    if dq_n >= DQ {
+        return 0;
+    }
+    dq_to[dq_n] = to;
+    dq_from[dq_n] = from;
+    dq_kind[dq_n] = kind;
+    dq_view[dq_n] = v;
+    dq_parent[dq_n] = parent;
+    dq_blk[dq_n] = blk;
+    dq_n = dq_n + 1;
+    return 0;
+}
+
+fn dbroadcast(from: u64, kind: u64, v: u64, parent: u64, blk: u64) -> u64 {
+    d_votes = d_votes + 1;
+    let j = 0;
+    while j < 4 fuel 4 {
+        if j != from {
+            denq(j, from, kind, v, parent, blk);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn diff_fail(code: u64) -> u64 {
+    if d_diff == 0 {
+        d_first_diff = code;
+    }
+    d_diff = d_diff + 1;
+    return 0;
+}
+
+// Bring model node j's view up to target through ADV, FIN or JUMP.
+fn model_reach(j: u64, target: u64) -> u64 {
+    let t = target;
+    if t > dviews + 1 {
+        t = dviews + 1;
+    }
+    while s_view[j] < t fuel 64 {
+        let v = s_view[j];
+        let done = 0;
+        // The furthest jump first (the voter jumps straight past a later
+        // view that is notarized or nullified), then advance, then finalize.
+        let w = t - 1;
+        while w > v fuel 64 {
+            if done == 0 && node_enabled(j, K_JUMP, w) == 1 {
+                node_apply(j, K_JUMP, w);
+                done = 1;
+            }
+            w = w - 1;
+        }
+        if done == 1 {
+            continue;
+        }
+        if node_enabled(j, K_ADV, 0) == 1 {
+            node_apply(j, K_ADV, 0);
+            continue;
+        }
+        let b = v_first[v];
+        while b < v_end[v] fuel MAXB {
+            if done == 0 && notarized(b) == 1 && node_enabled(j, K_FIN, b) == 1 && s_null[j * VS + v] == 1 {
+                node_apply(j, K_FIN, b);
+                done = 1;
+            }
+            b = b + 1;
+        }
+        if done == 0 {
+            // A voter that left the modelled views (on votes for a view
+            // above dviews) has no model counterpart; only fail inside.
+            if target <= dviews {
+                diff_fail(100 + v);
+            }
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Check voter j's outbound votes against model node j, then send them.
+fn dprocess(j: u64) -> u64 {
+    kmode = 1;
+    kself = j;
+    let o = 0;
+    while o < sx_ob_n fuel SX_OBMAX {
+        let kind = sx_ob_kind[o];
+        let v = sx_ob_view[o];
+        let b = 0;
+        if kind != SX_NULLIFY {
+            b = blk_of(sx_ob_dig + o * 32);
+        }
+        if v <= dviews && sx_ob_re[o] == 1 {
+            // A retransmission must repeat a vote in model j's journal.
+            if j < H {
+                let bad = 0;
+                if kind == SX_NOTARIZE && s_notar[j * VS + v] != b {
+                    bad = 1;
+                } else if kind == SX_NULLIFY && s_null[j * VS + v] != 1 {
+                    bad = 1;
+                } else if kind == SX_FINALIZE && s_fin[j * VS + v] != b {
+                    bad = 1;
+                }
+                if bad == 1 {
+                    diff_fail(20 + kind);
+                }
+            }
+            dbroadcast(j, kind, v, sx_ob_parent[o], b);
+        } else if v <= dviews {
+            if j < H && (dbyz == 1 || j < 3) {
+                model_reach(j, v);
+                let mk = K_NOTAR;
+                let arg = b;
+                if kind == SX_NULLIFY {
+                    mk = K_NULL;
+                    arg = v;
+                } else if kind == SX_FINALIZE {
+                    mk = K_FIN;
+                }
+                if s_view[j] != v || node_enabled(j, mk, arg) == 0 {
+                    diff_fail(kind + 1);
+                } else {
+                    node_apply(j, mk, arg);
+                    // The vote must be in the model's journal too (the model
+                    // drops a finalize after a nullify instead of sending it).
+                    if kind == SX_FINALIZE && s_fin[j * VS + v] != b {
+                        diff_fail(10 + kind);
+                    }
+                }
+            }
+            dbroadcast(j, kind, v, sx_ob_parent[o], b);
+        }
+        o = o + 1;
+    }
+    if j < H {
+        model_reach(j, sx_view[j]);
+    }
+    dbyz_react(j);
+    return 0;
+}
+
+// Byzantine leader: when an honest node reaches a view node 3 leads, node 3
+// proposes a random block of that view (any parent, payload 0 or 1) to all
+// three honest nodes (delivered in random order, so some time out first),
+// and sometimes a second, conflicting block to one of them.
+fn dbyz_react(j: u64) -> u64 {
+    let v = sx_view[j];
+    if dbyz == 0 || j >= 3 || v > dviews || (v + loff) % N != BYZ || d_byzp[v] != 0 {
+        return 0;
+    }
+    let b = v_first[v] + dbelow(v_end[v] - v_first[v]);
+    if dbelow(4) != 0 {
+        // Mostly a valid proposal (j's parent, either payload).
+        sx_select(j);
+        let pv = sx_pick_parent(v);
+        if pv < v {
+            let pd = sx_notarized_dig(pv);
+            if pd != 0 {
+                let p = blk_of(pd);
+                let c = v_first[v];
+                let pay = dbelow(2);
+                while c < v_end[v] fuel MAXB {
+                    if b_parent[c] == p && b_payload[c] == pay {
+                        b = c;
+                    }
+                    c = c + 1;
+                }
+            }
+        }
+    }
+    d_byzp[v] = b;
+    let late = dbelow(3);
+    let i = 0;
+    while i < 3 fuel 3 {
+        if i == late && d_late_n < 64 {
+            d_late_to[d_late_n] = i;
+            d_late_b[d_late_n] = b;
+            d_late_n = d_late_n + 1;
+        } else {
+            denq(i, 3, SX_NOTARIZE, v, b_view[b_parent[b]], b);
+        }
+        i = i + 1;
+    }
+    if dbelow(4) == 0 {
+        let c = v_first[v] + dbelow(v_end[v] - v_first[v]);
+        denq(dbelow(3), 3, SX_NOTARIZE, v, b_view[b_parent[c]], c);
+    }
+    return 0;
+}
+
+fn ddeliver(k: u64) -> u64 {
+    let j = dq_to[k];
+    let from = dq_from[k];
+    let kind = dq_kind[k];
+    let v = dq_view[k];
+    let parent = dq_parent[k];
+    let b = dq_blk[k];
+    if dbelow(100) >= 10 {
+        dq_n = dq_n - 1;
+        dq_to[k] = dq_to[dq_n];
+        dq_from[k] = dq_from[dq_n];
+        dq_kind[k] = dq_kind[dq_n];
+        dq_view[k] = dq_view[dq_n];
+        dq_parent[k] = dq_parent[dq_n];
+        dq_blk[k] = dq_blk[dq_n];
+    }
+    if dbelow(100) < 5 {
+        return 0;
+    }
+    if j == 3 && dbyz == 1 {
+        return 0;
+    }
+    d_deliv = d_deliv + 1;
+    if j < H {
+        if kind == SX_NOTARIZE {
+            r_notar[(j * N + from) * MAXB + b] = 1;
+        } else if kind == SX_NULLIFY {
+            r_null[(j * N + from) * VS + v] = 1;
+        } else {
+            r_fin[(j * N + from) * MAXB + b] = 1;
+        }
+    }
+    sx_select(j);
+    sx_on_vote(dnow, kind, from, 0, v, parent, dig_of(b));
+    if j < H && kind == SX_FINALIZE {
+        dfin_implies_notar(j, b);
+    }
+    dprocess(j);
+    return 0;
+}
+
+// The voter (like commonware) reads 2f+1 finalize votes for b as b being
+// notarized: 2f+1 finalizers include f+1 honest ones, each of which saw b
+// notarized. The model has no such inference (it needs the notarize votes
+// themselves), so the harness grants it: once j knows 2f+1 finalize votes
+// for b and not b's notarization, model j learns a notarize vote for b from
+// each of those finalizers. Counted in d_inferred.
+fn dfin_implies_notar(j: u64, b: u64) -> u64 {
+    kmode = 1;
+    kself = j;
+    if notarized(b) == 1 {
+        return 0;
+    }
+    let c = 0;
+    let i = 0;
+    while i < N fuel N {
+        c = c + k_fin(i, b);
+        i = i + 1;
+    }
+    if c < 3 {
+        return 0;
+    }
+    i = 0;
+    while i < N fuel N {
+        if i != j && k_fin(i, b) == 1 {
+            r_notar[(j * N + i) * MAXB + b] = 1;
+        }
+        i = i + 1;
+    }
+    d_inferred = d_inferred + 1;
+    return 0;
+}
+
+fn dtimeouts() -> u64 {
+    dnow = dnow + 1 + dbelow(DT / 2);
+    // Late byzantine proposals go out after some time passed.
+    if d_late_n > 0 && dbelow(3) == 0 {
+        let i = 0;
+        while i < d_late_n fuel 64 {
+            let b = d_late_b[i];
+            denq(d_late_to[i], 3, SX_NOTARIZE, b_view[b], b_view[b_parent[b]], b);
+            i = i + 1;
+        }
+        d_late_n = 0;
+    }
+    let j = 0;
+    while j < 4 fuel 4 {
+        if j < 3 || dbyz == 0 {
+            sx_select(j);
+            sx_on_timeout(dnow);
+            dprocess(j);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Byzantine node 3: a random vote (any block, any view) to a random node.
+fn dbyz_step() -> u64 {
+    let to = dbelow(3);
+    let k = dbelow(3);
+    let b = 1 + dbelow(nblocks - 1);
+    if dbelow(2) == 0 {
+        // A proposal in a view node 3 leads, when it leads one.
+        let w = 1;
+        while w <= dviews fuel VS {
+            if (w + loff) % N == BYZ && dbelow(2) == 0 {
+                k = SX_NOTARIZE;
+                b = v_first[w] + dbelow(v_end[w] - v_first[w]);
+            }
+            w = w + 1;
+        }
+    }
+    let v = b_view[b];
+    if k == SX_NULLIFY {
+        v = 1 + dbelow(dviews);
+    }
+    denq(to, 3, k, v, b_view[b_parent[b]], b);
+    return 0;
+}
+
+fn dcrash() -> u64 {
+    let j = dbelow(3);
+    d_crash = d_crash + 1;
+    sx_select(j);
+    sx_restore(dnow);
+    kmode = 1;
+    kself = j;
+    if node_enabled(j, K_CRASH, 0) == 1 {
+        node_apply(j, K_CRASH, 0);
+    } else {
+        diff_fail(50);
+    }
+    let i = 0;
+    while i < N fuel N {
+        let b = 0;
+        while b < MAXB fuel MAXB {
+            r_notar[(j * N + i) * MAXB + b] = 0;
+            r_fin[(j * N + i) * MAXB + b] = 0;
+            b = b + 1;
+        }
+        let w = 0;
+        while w < VS fuel VS {
+            r_null[(j * N + i) * VS + w] = 0;
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    if s_view[j] != sx_view[j] && sx_view[j] <= dviews {
+        diff_fail(60);
+    }
+    return 0;
+}
+
+fn dst_one(seed: u64, views: u64, m: u64, steps: u64) -> u64 {
+    drng = seed;
+    dviews = views;
+    sx_mutant = m;
+    proto_setup(views, seed % 4, 0);
+    proto_reset();
+    crash_max = 1000;
+    kmode = 1;
+    let x = 0;
+    while x < 17600 fuel 17600 {
+        r_notar[x] = 0;
+        r_fin[x] = 0;
+        x = x + 1;
+    }
+    x = 0;
+    while x < 128 fuel 128 {
+        r_null[x] = 0;
+        x = x + 1;
+    }
+    x = 0;
+    while x < MAXB fuel MAXB {
+        d_finat[x] = 0;
+        x = x + 1;
+    }
+    dq_n = 0;
+    d_late_n = 0;
+    dnow = 0;
+    x = 0;
+    while x < 64 fuel 64 {
+        d_byzp[x] = 0;
+        x = x + 1;
+    }
+    d_diff = 0;
+    d_unsafe = 0;
+    dig_of(0);
+    sx_copy(d_gen, d_dig, 32);
+    let j = 0;
+    while j < 4 fuel 4 {
+        sx_init(j, 4, j, 0, 0, seed % 4, DT, d_gen);
+        j = j + 1;
+    }
+    j = 0;
+    while j < 4 fuel 4 {
+        sx_select(j);
+        sx_on_timeout(0);
+        dprocess(j);
+        j = j + 1;
+    }
+    let crashes = 0;
+    let st = 0;
+    while st < steps fuel 1048576 {
+        st = st + 1;
+        let r = dbelow(1000);
+        if r < 2 && crashes < 2 {
+            crashes = crashes + 1;
+            dcrash();
+        } else if r < 15 || dq_n == 0 {
+            dtimeouts();
+        } else if r < 30 && dbyz == 1 {
+            dbyz_step();
+        } else {
+            ddeliver(dbelow(dq_n));
+        }
+        if sx_view[0] > views && sx_view[1] > views && sx_view[2] > views {
+            break;
+        }
+    }
+    if d_diff != 0 || d_unsafe != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn darg(i: u64, dflt: u64) -> u64 {
+    if argc() <= i {
+        return dflt;
+    }
+    let n = argv(i, argb, 0, 24);
+    let v = 0;
+    let k = 0;
+    while k < n fuel 24 {
+        v = v * 10 + argb[k] - '0';
+        k = k + 1;
+    }
+    return v;
+}
+
+fn put_str8(w: u64) -> u64 {
+    put_word(w);
+    return 0;
+}
+
+fn main() -> u64 {
+    let seeds = darg(1, 100);
+    let views = darg(2, 4);
+    let base = darg(3, 1592590336);
+    let only = darg(4, 99);
+    dbyz = darg(5, 1);
+    let expect = darg(6, DSX_EXPECT);
+    d_dig = arena_alloc(64);
+    d_gen = arena_alloc(64);
+    let caught = 0;
+    let honest_bad = 0;
+    let m = 0;
+    while m <= SXM_N fuel 16 {
+        if only == 99 || only == m {
+            let bad = 0;
+            let first = DNONE;
+            let code = 0;
+            d_fin = 0;
+            d_votes = 0;
+            d_crash = 0;
+            d_deliv = 0;
+            d_inferred = 0;
+            let s = 0;
+            while s < seeds fuel 1073741824 {
+                if dst_one(base + s, views, m, 20000) == 1 {
+                    bad = bad + 1;
+                    if first == DNONE {
+                        first = base + s;
+                        code = d_first_diff;
+                        if d_diff == 0 {
+                            code = 999;
+                        }
+                    }
+                }
+                s = s + 1;
+            }
+            put('m'); put_num(m); put(' ');
+            put_word(0x203d646162); put_num(bad); put('/'); put_num(seeds);
+            put(' '); put('f'); put('i'); put('n'); put('='); put_num(d_fin);
+            put(' '); put('v'); put('o'); put('t'); put('e'); put('s'); put('='); put_num(d_votes);
+            put(' '); put('d'); put('e'); put('l'); put('='); put_num(d_deliv);
+            put(' '); put('c'); put('r'); put('a'); put('s'); put('h'); put('='); put_num(d_crash);
+            put(' '); put('i'); put('n'); put('f'); put('='); put_num(d_inferred);
+            if first != DNONE {
+                put(' '); put('s'); put('e'); put('e'); put('d'); put('='); put_num(first);
+                put(' '); put('c'); put('o'); put('d'); put('e'); put('='); put_num(code);
+            }
+            put(10);
+            if m == 0 {
+                honest_bad = bad;
+            } else if bad > 0 {
+                caught = caught + 1;
+            }
+        }
+        m = m + 1;
+    }
+    put('c'); put('a'); put('u'); put('g'); put('h'); put('t'); put(' '); put_num(caught);
+    put(10);
+    flush();
+    if honest_bad != 0 {
+        return 1;
+    }
+    if only == 99 && caught < expect {
+        return 1;
+    }
+    return 0;
+}

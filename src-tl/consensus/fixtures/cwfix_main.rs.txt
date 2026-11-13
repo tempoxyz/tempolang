@@ -1,0 +1,69 @@
+// Golden fixture generator for tempolang's tl Simplex codec (not part of the
+// tempolang tree): commonware 2026.10.0 bls12381_threshold::vrf over MinSig,
+// namespace TEMPO, n = 4, fixed test_rng.
+use commonware_codec::Encode;
+use commonware_consensus::simplex::{scheme::bls12381_threshold::vrf, types::*};
+use commonware_consensus::types::{Epoch, Round, View};
+use commonware_cryptography::{bls12381::primitives::variant::MinSig, sha256::Digest as Sha, Hasher, Sha256};
+use commonware_parallel::Sequential;
+use commonware_utils::{non_empty, test_rng, Participant};
+fn hx(b: &[u8]) -> String { b.iter().map(|x| format!("{:02x}", x)).collect() }
+fn main() {
+    let mut rng = test_rng();
+    let f = vrf::fixture::<MinSig, _>(&mut rng, b"TEMPO", 4);
+    println!("I {}", hx(&f.verifier.identity().encode()));
+    for i in 0..4u32 {
+        println!("P {} {}", i, hx(&f.verifier.polynomial().partial_public(Participant::new(i)).unwrap().encode()));
+    }
+    // Golden votes and certificates (fields, then bytes).
+    for (e, v, p, seedb) in [(1u64, 5u64, 4u64, 0xabu8), (0, 1, 0, 0x01), (7, 300, 297, 0x5c), (3, 1u64 << 40, 200, 0x77)] {
+        let payload = Sha::from([seedb; 32]);
+        let prop = Proposal::new(Round::new(Epoch::new(e), View::new(v)), View::new(p), payload);
+        let nots: Vec<_> = f.schemes.iter().map(|s| Notarize::sign(s, prop.clone()).unwrap()).collect();
+        let nuls: Vec<_> = f.schemes.iter().map(|s| Nullify::sign::<Sha>(s, prop.round).unwrap()).collect();
+        let fins: Vec<_> = f.schemes.iter().map(|s| Finalize::sign(s, prop.clone()).unwrap()).collect();
+        for i in 0..4 {
+            println!("V 0 {} {} {} {} {} {}", e, v, p, i, hx(&payload), hx(&Vote::<_, Sha>::Notarize(nots[i].clone()).encode()));
+            println!("V 1 {} {} 0 {} {} {}", e, v, i, hx(&[0u8; 32]), hx(&Vote::<_, Sha>::Nullify(nuls[i].clone()).encode()));
+            println!("V 2 {} {} {} {} {} {}", e, v, p, i, hx(&payload), hx(&Vote::<_, Sha>::Finalize(fins[i].clone()).encode()));
+        }
+        let n = Notarization::from_notarizes(&f.schemes[0], non_empty![@&nots[1..4]], &Sequential).unwrap();
+        let u = Nullification::from_nullifies(&f.schemes[0], non_empty![@&nuls[0..3]], &Sequential).unwrap();
+        let z = Finalization::from_finalizes(&f.schemes[0], non_empty![@&fins[0..3]], &Sequential).unwrap();
+        assert!(n.verify(&mut rng, &f.verifier, &Sequential));
+        assert!(z.verify(&mut rng, &f.verifier, &Sequential));
+        println!("C 0 {} {} {} {} {}", e, v, p, hx(&payload), hx(&Certificate::<_, Sha>::Notarization(n).encode()));
+        println!("C 1 {} {} 0 {} {}", e, v, hx(&[0u8; 32]), hx(&Certificate::<_, Sha>::Nullification(u).encode()));
+        println!("C 2 {} {} {} {} {}", e, v, p, hx(&payload), hx(&Certificate::<_, Sha>::Finalization(z).encode()));
+    }
+    // A recorded run (epoch 1, views 1..8, view 4 nullified, view 6
+    // notarized but its finalization lost) in delivery order: M = vote, K = cert, F = expected finalized.
+    let e = 1u64;
+    let mut parent = 0u64;
+    for v in 1..=8u64 {
+        let payload = Sha256::hash(&[&v.to_be_bytes()]);
+        let round = Round::new(Epoch::new(e), View::new(v));
+        if v == 4 {
+            let nuls: Vec<_> = f.schemes.iter().map(|s| Nullify::sign::<Sha>(s, round).unwrap()).collect();
+            for i in 0..4 { println!("M {}", hx(&Vote::<_, Sha>::Nullify(nuls[i].clone()).encode())); }
+            let u = Nullification::from_nullifies(&f.schemes[0], non_empty![@&nuls[1..4]], &Sequential).unwrap();
+            println!("K {}", hx(&Certificate::<_, Sha>::Nullification(u).encode()));
+            continue;
+        }
+        let prop = Proposal::new(round, View::new(parent), payload);
+        let nots: Vec<_> = f.schemes.iter().map(|s| Notarize::sign(s, prop.clone()).unwrap()).collect();
+        let fins: Vec<_> = f.schemes.iter().map(|s| Finalize::sign(s, prop.clone()).unwrap()).collect();
+        let leader = (v % 4) as usize;
+        println!("M {}", hx(&Vote::<_, Sha>::Notarize(nots[leader].clone()).encode()));
+        for i in 0..4 { if i != leader { println!("M {}", hx(&Vote::<_, Sha>::Notarize(nots[i].clone()).encode())); } }
+        let n = Notarization::from_notarizes(&f.schemes[0], non_empty![@&nots[0..3]], &Sequential).unwrap();
+        println!("K {}", hx(&Certificate::<_, Sha>::Notarization(n).encode()));
+        if v != 6 {
+            for i in 0..3 { println!("M {}", hx(&Vote::<_, Sha>::Finalize(fins[i].clone()).encode())); }
+            let z = Finalization::from_finalizes(&f.schemes[0], non_empty![@&fins[1..4]], &Sequential).unwrap();
+            println!("K {}", hx(&Certificate::<_, Sha>::Finalization(z).encode()));
+        }
+        println!("F {} {}", v, hx(&payload));
+        parent = v;
+    }
+}

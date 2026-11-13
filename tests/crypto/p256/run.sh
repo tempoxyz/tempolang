@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the tl0 P-256 / WebAuthn driver, generates p256 vectors
-# (gen_vectors.py: Wycheproof secp256r1 sha256 P1363 + DER, random cryptography signatures and invalid variants, real Tempo P256 approvals) and checks every line.
+# (gen_vectors.py: Wycheproof secp256r1 sha256 P1363 + DER, random cryptography signatures and invalid variants, real Tempo P256 approvals; plus EIP-7951 P256VERIFY precompile lines from geth p256Verify.json, the EIP test vectors, Wycheproof with high s valid and edge cases) and checks every line. Speed: bench.py DRIVER [N].
 # usage: run.sh [TLC] [N_RANDOM] [SEED]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

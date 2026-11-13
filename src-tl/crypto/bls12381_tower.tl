@@ -4,6 +4,7 @@
 //   Fp12 = Fp6[w]/(w^2 - v)         element at a: Fp6 at a, a+6
 // Every value is a run of contiguous Fp slots, so an Fp12 is 12 slots and
 // its coefficient of w^k (k = 2i + j for v^i w^j) is the Fp2 at a + 6j + 2i.
+// Fp2 mul/sqr feed unreduced sums (< 2p) to ct_fp_mul, which accepts them.
 // Each function owns a fixed temp range and calls only lower layers or
 // functions with disjoint temps, so outputs may alias inputs.
 
@@ -54,22 +55,19 @@ fn ct_fp2_conj(d: u64, a: u64) -> u64 {
     return 0;
 }
 
+// c0 = a0 b0 + a1 (-b1), c1 = a0 b1 + a1 b0, each one fused ct_fp_mul2.
 // ct-public: d a b
 fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
-    ct_fp_mul(T2M, a, b);
-    ct_fp_mul(T2M + 1, a + 1, b + 1);
-    ct_fp_add(T2M + 2, a, a + 1);
-    ct_fp_add(T2M + 3, b, b + 1);
-    ct_fp_mul(T2M + 2, T2M + 2, T2M + 3);
-    ct_fp_sub(d, T2M, T2M + 1);
-    ct_fp_sub(T2M + 2, T2M + 2, T2M);
-    ct_fp_sub(d + 1, T2M + 2, T2M + 1);
+    ct_fp_neg(T2M, b + 1);
+    ct_fp_mul2(T2M + 1, a, b + 1, a + 1, b);
+    ct_fp_mul2(d, a, b, a + 1, T2M);
+    ct_fp_copy(d + 1, T2M + 1);
     return 0;
 }
 
 // ct-public: d a
 fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
-    ct_fp_add(T2S, a, a + 1);
+    ct_fp_addnr(T2S, a, a + 1);
     ct_fp_sub(T2S + 1, a, a + 1);
     ct_fp_mul(T2S + 2, a, a + 1);
     ct_fp_mul(d, T2S, T2S + 1);

@@ -28,5 +28,16 @@ for st in "rfc9380 0" "fp $((200 * N))" "tower $((20 * N))" "curve $((12 * N))" 
   "$OUT/bls_test" < "$OUT/v_$1.txt" > "$OUT/r_$1.txt" || { cat "$OUT/r_$1.txt"; echo "bls: driver failed on $1"; exit 1; }
   tail -1 "$OUT/r_$1.txt"
 done
+# Frozen commonware-cryptography 2026.10.0 MinSig vectors (the version
+# tempo's Cargo.lock pins), produced by tests/crypto/shim ("shim bls 1";
+# "shim blscheck FILE" re-derives them byte for byte): sign/verify of raw
+# messages and of union_unique(namespace, msg) with empty and non-empty
+# namespaces, wrong-message / wrong-namespace / corrupted-signature rejects,
+# commonware threshold dealing, partial signatures and recovery checked
+# under the group key; every point in commonware's compressed encoding.
+grep -v '^#' tests/crypto/bls/frozen/commonware_minsig.txt > "$OUT/v_commonware.txt"
+printf 'commonware vectors=%s ' "$(wc -l < "$OUT/v_commonware.txt")"
+"$OUT/bls_test" < "$OUT/v_commonware.txt" > "$OUT/r_commonware.txt" || { cat "$OUT/r_commonware.txt"; echo "bls: driver failed on commonware"; exit 1; }
+tail -1 "$OUT/r_commonware.txt"
 [ "$NOBENCH" = nobench ] || python3 tests/crypto/bls/bench.py "$OUT/bls_test"
 

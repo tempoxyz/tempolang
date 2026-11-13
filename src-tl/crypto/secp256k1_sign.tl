@@ -48,7 +48,7 @@ const SG_ZI2 = 504;
 
 var sg_ready: u64;
 var sg_k: [u8; 32];
-var sg_v: [u8; 32];
+var sgn_v: [u8; 32];
 var sg_key: [u8; 32];
 var sg_h: [u8; 32];
 var sg_msg: [u8; 128];
@@ -169,7 +169,7 @@ fn ct_sg_hmac(n: u64) -> u64 {
 fn ct_sg_msg(b: u64, n: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
-        sg_msg[i] = sg_v[i];
+        sg_msg[i] = sgn_v[i];
         sg_msg[33 + i] = sg_key[i];
         sg_msg[65 + i] = sg_h[i];
         i = i + 1;
@@ -191,19 +191,19 @@ fn ct_sg_dig_to_k() -> u64 {
 fn ct_sg_dig_to_v() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
-        sg_v[i] = sg_dig[i];
+        sgn_v[i] = sg_dig[i];
         i = i + 1;
     }
     return 0;
 }
 
-// Slot d = sg_v as a big-endian integer.
+// Slot d = sgn_v as a big-endian integer.
 // ct-public: d
 fn ct_sg_v_slot(d: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
         let o = 28 - 4 * k;
-        skf[d * 8 + k] = (sg_v[o] << 24) | (sg_v[o + 1] << 16) | (sg_v[o + 2] << 8) | sg_v[o + 3];
+        skf[d * 8 + k] = (sgn_v[o] << 24) | (sgn_v[o + 1] << 16) | (sgn_v[o + 2] << 8) | sgn_v[o + 3];
         k = k + 1;
     }
     return 0;
@@ -214,7 +214,7 @@ fn ct_sg_v_slot(d: u64) -> u64 {
 fn ct_sg_nonce() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
-        sg_v[i] = 1;
+        sgn_v[i] = 1;
         sg_k[i] = 0;
         i = i + 1;
     }
@@ -404,7 +404,7 @@ fn ct_sg_sign(hash32: u64, key32: u64, out65: u64) -> u64 {
     i = 0;
     while i < 32 fuel 32 {
         sg_k[i] = 0;
-        sg_v[i] = 0;
+        sgn_v[i] = 0;
         sg_key[i] = 0;
         i = i + 1;
     }
