@@ -1,0 +1,544 @@
+moderato_genesis import: canary 1 gas_limit_delta shared_gas
+moderato_genesis import: canary 2 gas_limit_delta shared_gas
+moderato_genesis import: canary 3 gas_limit_delta shared_gas
+moderato_genesis import: canary 4 gas_limit_delta shared_gas
+moderato_genesis import: canary 5 gas_limit_delta shared_gas
+moderato_genesis import: canary 6 gas_limit_delta shared_gas
+moderato_genesis import: canary 7 gas_limit_delta shared_gas
+moderato_genesis import: canary 8 gas_limit_delta shared_gas
+moderato_genesis import: canary 9 gas_limit_delta shared_gas
+moderato_genesis import: blocks=10 decoded=10 hash_ok=10 header_valid=9 with_parent=9 linked=9 body_valid=9 tx_root=9 senders=9 executed=9 matched=0 gas_ok=9 receipts_ok=9 exec_with_txs=9 txs=9 genesis=1 genesis_root=1 unlinked=0
+moderato_genesis import: unavailable sender=0 state=0 exec=0 trie=0 state_root=9
+moderato_genesis import: canary parent_hash tried=9 rejected=9
+moderato_genesis import: canary number tried=9 rejected=9
+moderato_genesis import: canary gas_used tried=9 rejected=9
+moderato_genesis import: canary millis tried=9 rejected=9
+moderato_genesis import: canary timestamp tried=9 rejected=9
+moderato_genesis import: canary base_fee tried=9 rejected=9
+moderato_genesis import: canary general_gas tried=9 rejected=9
+moderato_genesis import: canary shared_gas tried=9 rejected=9
+moderato_genesis import: canary gas_limit_delta tried=9 rejected=0
+moderato_genesis import: canary ommers_hash tried=9 rejected=9
+moderato_genesis import: canary nonce tried=9 rejected=9
+moderato_genesis import: canary tx_root tried=9 rejected=9
+moderato_genesis import: canary wd_root tried=9 rejected=9
+moderato_genesis import: canary extra tried=9 rejected=9
+moderato_genesis replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=0 txs=9 tx_hash_ok=9
+moderato_genesis replay: type 0 9 0
+moderato_genesis canary: canary_blocks=10 mutants=390 rejected=390 accepted=0 skipped=0
+moderato_genesis sighash: blocks=10 bad=0 txs=9 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_genesis sighash: type 0 9
+moderato_t4 import: canary 17505627 gas_limit_delta shared_gas
+moderato_t4 import: canary 17505628 gas_limit_delta shared_gas
+moderato_t4 import: canary 17505629 gas_limit_delta shared_gas
+moderato_t4 import: canary 17505630 gas_limit_delta shared_gas
+moderato_t4 import: canary 17505631 timestamp shared_gas
+moderato_t4 import: blocks=10 decoded=10 hash_ok=10 header_valid=10 with_parent=9 linked=9 body_valid=10 tx_root=10 senders=10 executed=10 matched=0 gas_ok=10 receipts_ok=10 exec_with_txs=10 txs=260 genesis=0 genesis_root=0 unlinked=0
+moderato_t4 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=10
+moderato_t4 import: canary parent_hash tried=9 rejected=9
+moderato_t4 import: canary number tried=9 rejected=9
+moderato_t4 import: canary gas_used tried=9 rejected=9
+moderato_t4 import: canary millis tried=9 rejected=9
+moderato_t4 import: canary timestamp tried=9 rejected=8
+moderato_t4 import: canary base_fee tried=9 rejected=9
+moderato_t4 import: canary general_gas tried=9 rejected=9
+moderato_t4 import: canary shared_gas tried=9 rejected=9
+moderato_t4 import: canary gas_limit_delta tried=9 rejected=5
+moderato_t4 import: canary ommers_hash tried=9 rejected=9
+moderato_t4 import: canary nonce tried=9 rejected=9
+moderato_t4 import: canary tx_root tried=9 rejected=9
+moderato_t4 import: canary wd_root tried=9 rejected=9
+moderato_t4 import: canary extra tried=9 rejected=9
+moderato_t4 replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=5 txs=260 tx_hash_ok=260
+moderato_t4 replay: type 0 58 0
+moderato_t4 replay: type 2 40 0
+moderato_t4 replay: type 118 162 0
+moderato_t4 canary: canary_blocks=10 mutants=1148 rejected=1148 accepted=0 skipped=0
+moderato_t4 sighash: blocks=10 bad=0 txs=260 sig_reenc_ok=162 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_t4 sighash: type 0 58
+moderato_t4 sighash: type 2 40
+moderato_t4 sighash: type 118 162
+moderato_t4 sighash: sig 0 162
+moderato_t7 import: blocks=10 decoded=10 hash_ok=10 header_valid=10 with_parent=9 linked=9 body_valid=10 tx_root=10 senders=10 executed=10 matched=0 gas_ok=10 receipts_ok=10 exec_with_txs=10 txs=73 genesis=0 genesis_root=0 unlinked=0
+moderato_t7 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=10
+moderato_t7 import: canary parent_hash tried=9 rejected=9
+moderato_t7 import: canary number tried=9 rejected=9
+moderato_t7 import: canary gas_used tried=9 rejected=9
+moderato_t7 import: canary millis tried=9 rejected=9
+moderato_t7 import: canary timestamp tried=9 rejected=9
+moderato_t7 import: canary base_fee tried=9 rejected=9
+moderato_t7 import: canary general_gas tried=9 rejected=9
+moderato_t7 import: canary shared_gas tried=9 rejected=9
+moderato_t7 import: canary gas_limit_delta tried=9 rejected=9
+moderato_t7 import: canary ommers_hash tried=9 rejected=9
+moderato_t7 import: canary nonce tried=9 rejected=9
+moderato_t7 import: canary tx_root tried=9 rejected=9
+moderato_t7 import: canary wd_root tried=9 rejected=9
+moderato_t7 import: canary extra tried=9 rejected=9
+moderato_t7 replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=10 txs=73 tx_hash_ok=73
+moderato_t7 replay: type 0 7 0
+moderato_t7 replay: type 2 32 0
+moderato_t7 replay: type 118 34 0
+moderato_t7 canary: canary_blocks=10 mutants=957 rejected=957 accepted=0 skipped=0
+moderato_t7 sighash: blocks=10 bad=0 txs=73 sig_reenc_ok=34 sig_reenc_bad=0 keyauth=1 auths=0 feepayers=2 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=1 keyauth_bad=0 keyauth_unavail=0
+moderato_t7 sighash: type 0 7
+moderato_t7 sighash: type 2 32
+moderato_t7 sighash: type 118 34
+moderato_t7 sighash: senders 0 7 0 0
+moderato_t7 sighash: senders 2 32 0 0
+moderato_t7 sighash: senders 118 34 0 0
+moderato_t7 sighash: sig 0 32
+moderato_t7 sighash: sig 1 1
+moderato_t7 sighash: sig 4 1
+presto_7702 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_7702 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_7702 import: canary parent_hash tried=0 rejected=0
+presto_7702 import: canary number tried=0 rejected=0
+presto_7702 import: canary gas_used tried=0 rejected=0
+presto_7702 import: canary millis tried=0 rejected=0
+presto_7702 import: canary timestamp tried=0 rejected=0
+presto_7702 import: canary base_fee tried=0 rejected=0
+presto_7702 import: canary general_gas tried=0 rejected=0
+presto_7702 import: canary shared_gas tried=0 rejected=0
+presto_7702 import: canary gas_limit_delta tried=0 rejected=0
+presto_7702 import: canary ommers_hash tried=0 rejected=0
+presto_7702 import: canary nonce tried=0 rejected=0
+presto_7702 import: canary tx_root tried=0 rejected=0
+presto_7702 import: canary wd_root tried=0 rejected=0
+presto_7702 import: canary extra tried=0 rejected=0
+presto_7702 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_7702 replay: type 4 1 0
+presto_7702 canary: canary_blocks=1 mutants=64 rejected=64 accepted=0 skipped=0
+presto_7702 sighash: auth 0xff130fef9d8304d18d806069aacd9e12563ae85fd446ddc62557340b94b818eb 0 0x2bfe10e7044cabae5af4addaecb63bff601f5122
+presto_7702 sighash: auth 0xff130fef9d8304d18d806069aacd9e12563ae85fd446ddc62557340b94b818eb 1 0x90502666e33d71483302f81c8349a6185572db42
+presto_7702 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=2 authority_ok=2 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_7702 sighash: type 4 1
+presto_7702 sighash: senders 4 1 0 0
+presto_chopen_t12 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_chopen_t12 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_chopen_t12 import: canary parent_hash tried=0 rejected=0
+presto_chopen_t12 import: canary number tried=0 rejected=0
+presto_chopen_t12 import: canary gas_used tried=0 rejected=0
+presto_chopen_t12 import: canary millis tried=0 rejected=0
+presto_chopen_t12 import: canary timestamp tried=0 rejected=0
+presto_chopen_t12 import: canary base_fee tried=0 rejected=0
+presto_chopen_t12 import: canary general_gas tried=0 rejected=0
+presto_chopen_t12 import: canary shared_gas tried=0 rejected=0
+presto_chopen_t12 import: canary gas_limit_delta tried=0 rejected=0
+presto_chopen_t12 import: canary ommers_hash tried=0 rejected=0
+presto_chopen_t12 import: canary nonce tried=0 rejected=0
+presto_chopen_t12 import: canary tx_root tried=0 rejected=0
+presto_chopen_t12 import: canary wd_root tried=0 rejected=0
+presto_chopen_t12 import: canary extra tried=0 rejected=0
+presto_chopen_t12 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chopen_t12 replay: type 118 1 0
+presto_chopen_t12 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_chopen_t12 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_chopen_t12 sighash: type 118 1
+presto_chopen_t12 sighash: senders 118 1 0 0
+presto_chopen_t12 sighash: sig 0 1
+presto_chopen_t5 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_chopen_t5 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_chopen_t5 import: canary parent_hash tried=0 rejected=0
+presto_chopen_t5 import: canary number tried=0 rejected=0
+presto_chopen_t5 import: canary gas_used tried=0 rejected=0
+presto_chopen_t5 import: canary millis tried=0 rejected=0
+presto_chopen_t5 import: canary timestamp tried=0 rejected=0
+presto_chopen_t5 import: canary base_fee tried=0 rejected=0
+presto_chopen_t5 import: canary general_gas tried=0 rejected=0
+presto_chopen_t5 import: canary shared_gas tried=0 rejected=0
+presto_chopen_t5 import: canary gas_limit_delta tried=0 rejected=0
+presto_chopen_t5 import: canary ommers_hash tried=0 rejected=0
+presto_chopen_t5 import: canary nonce tried=0 rejected=0
+presto_chopen_t5 import: canary tx_root tried=0 rejected=0
+presto_chopen_t5 import: canary wd_root tried=0 rejected=0
+presto_chopen_t5 import: canary extra tried=0 rejected=0
+presto_chopen_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chopen_t5 replay: type 118 1 0
+presto_chopen_t5 canary: canary_blocks=1 mutants=58 rejected=58 accepted=0 skipped=0
+presto_chopen_t5 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_chopen_t5 sighash: type 118 1
+presto_chopen_t5 sighash: senders 118 1 0 0
+presto_chopen_t5 sighash: sig 0 1
+presto_chopen_t7 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_chopen_t7 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_chopen_t7 import: canary parent_hash tried=0 rejected=0
+presto_chopen_t7 import: canary number tried=0 rejected=0
+presto_chopen_t7 import: canary gas_used tried=0 rejected=0
+presto_chopen_t7 import: canary millis tried=0 rejected=0
+presto_chopen_t7 import: canary timestamp tried=0 rejected=0
+presto_chopen_t7 import: canary base_fee tried=0 rejected=0
+presto_chopen_t7 import: canary general_gas tried=0 rejected=0
+presto_chopen_t7 import: canary shared_gas tried=0 rejected=0
+presto_chopen_t7 import: canary gas_limit_delta tried=0 rejected=0
+presto_chopen_t7 import: canary ommers_hash tried=0 rejected=0
+presto_chopen_t7 import: canary nonce tried=0 rejected=0
+presto_chopen_t7 import: canary tx_root tried=0 rejected=0
+presto_chopen_t7 import: canary wd_root tried=0 rejected=0
+presto_chopen_t7 import: canary extra tried=0 rejected=0
+presto_chopen_t7 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chopen_t7 replay: type 118 1 0
+presto_chopen_t7 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_chopen_t7 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_chopen_t7 sighash: type 118 1
+presto_chopen_t7 sighash: senders 118 1 0 0
+presto_chopen_t7 sighash: sig 0 1
+presto_genesis import: canary 1 gas_limit_delta shared_gas
+presto_genesis import: canary 2 gas_limit_delta shared_gas
+presto_genesis import: canary 3 gas_limit_delta shared_gas
+presto_genesis import: canary 4 gas_limit_delta shared_gas
+presto_genesis import: canary 5 gas_limit_delta shared_gas
+presto_genesis import: canary 6 gas_limit_delta shared_gas
+presto_genesis import: canary 7 gas_limit_delta shared_gas
+presto_genesis import: canary 8 gas_limit_delta shared_gas
+presto_genesis import: canary 9 gas_limit_delta shared_gas
+presto_genesis import: canary 10 gas_limit_delta shared_gas
+presto_genesis import: canary 11 gas_limit_delta shared_gas
+presto_genesis import: canary 12 gas_limit_delta shared_gas
+presto_genesis import: canary 13 gas_limit_delta shared_gas
+presto_genesis import: canary 14 gas_limit_delta shared_gas
+presto_genesis import: canary 15 gas_limit_delta shared_gas
+presto_genesis import: canary 16 gas_limit_delta shared_gas
+presto_genesis import: canary 17 gas_limit_delta shared_gas
+presto_genesis import: canary 18 gas_limit_delta shared_gas
+presto_genesis import: canary 19 gas_limit_delta shared_gas
+presto_genesis import: canary 20 gas_limit_delta shared_gas
+presto_genesis import: canary 21 gas_limit_delta shared_gas
+presto_genesis import: canary 22 gas_limit_delta shared_gas
+presto_genesis import: canary 23 gas_limit_delta shared_gas
+presto_genesis import: canary 24 gas_limit_delta shared_gas
+presto_genesis import: canary 25 gas_limit_delta shared_gas
+presto_genesis import: canary 26 gas_limit_delta shared_gas
+presto_genesis import: canary 27 gas_limit_delta shared_gas
+presto_genesis import: canary 28 gas_limit_delta shared_gas
+presto_genesis import: canary 29 gas_limit_delta shared_gas
+presto_genesis import: canary 30 gas_limit_delta shared_gas
+presto_genesis import: canary 31 gas_limit_delta shared_gas
+presto_genesis import: canary 32 gas_limit_delta shared_gas
+presto_genesis import: canary 33 gas_limit_delta shared_gas
+presto_genesis import: canary 34 gas_limit_delta shared_gas
+presto_genesis import: canary 35 gas_limit_delta shared_gas
+presto_genesis import: canary 36 gas_limit_delta shared_gas
+presto_genesis import: canary 37 gas_limit_delta shared_gas
+presto_genesis import: canary 38 gas_limit_delta shared_gas
+presto_genesis import: canary 39 gas_limit_delta shared_gas
+presto_genesis import: blocks=40 decoded=40 hash_ok=40 header_valid=39 with_parent=39 linked=39 body_valid=39 tx_root=39 senders=39 executed=39 matched=0 gas_ok=39 receipts_ok=39 exec_with_txs=39 txs=39 genesis=1 genesis_root=1 unlinked=0
+presto_genesis import: unavailable sender=0 state=0 exec=0 trie=0 state_root=39
+presto_genesis import: canary parent_hash tried=39 rejected=39
+presto_genesis import: canary number tried=39 rejected=39
+presto_genesis import: canary gas_used tried=39 rejected=39
+presto_genesis import: canary millis tried=39 rejected=39
+presto_genesis import: canary timestamp tried=39 rejected=39
+presto_genesis import: canary base_fee tried=39 rejected=39
+presto_genesis import: canary general_gas tried=39 rejected=39
+presto_genesis import: canary shared_gas tried=39 rejected=39
+presto_genesis import: canary gas_limit_delta tried=39 rejected=0
+presto_genesis import: canary ommers_hash tried=39 rejected=39
+presto_genesis import: canary nonce tried=39 rejected=39
+presto_genesis import: canary tx_root tried=39 rejected=39
+presto_genesis import: canary wd_root tried=39 rejected=39
+presto_genesis import: canary extra tried=39 rejected=39
+presto_genesis replay: blocks=40 decoded=40 identical=40 hash_ok=40 ctx=0 txs=39 tx_hash_ok=39
+presto_genesis replay: type 0 39 0
+presto_genesis canary: canary_blocks=40 mutants=1590 rejected=1590 accepted=0 skipped=0
+presto_genesis sighash: blocks=40 bad=0 txs=39 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_genesis sighash: type 0 39
+presto_t1 import: canary 4494221 gas_limit_delta shared_gas
+presto_t1 import: canary 4494222 gas_limit_delta shared_gas
+presto_t1 import: canary 4494223 gas_limit_delta shared_gas
+presto_t1 import: canary 4494224 gas_limit_delta shared_gas
+presto_t1 import: canary 4494225 gas_limit_delta shared_gas
+presto_t1 import: canary 4494226 gas_limit_delta shared_gas
+presto_t1 import: canary 4494227 gas_limit_delta shared_gas
+presto_t1 import: canary 4494228 gas_limit_delta shared_gas
+presto_t1 import: canary 4494229 gas_limit_delta shared_gas
+presto_t1 import: canary 4494230 timestamp general_gas
+presto_t1 import: canary 4494230 gas_limit_delta shared_gas
+presto_t1 import: canary 4494231 gas_limit_delta shared_gas
+presto_t1 import: canary 4494232 gas_limit_delta shared_gas
+presto_t1 import: canary 4494233 gas_limit_delta shared_gas
+presto_t1 import: canary 4494234 gas_limit_delta shared_gas
+presto_t1 import: canary 4494235 gas_limit_delta shared_gas
+presto_t1 import: canary 4494236 gas_limit_delta shared_gas
+presto_t1 import: canary 4494237 gas_limit_delta shared_gas
+presto_t1 import: canary 4494238 gas_limit_delta shared_gas
+presto_t1 import: canary 4494239 gas_limit_delta shared_gas
+presto_t1 import: blocks=20 decoded=20 hash_ok=20 header_valid=20 with_parent=19 linked=19 body_valid=20 tx_root=20 senders=20 executed=20 matched=0 gas_ok=20 receipts_ok=20 exec_with_txs=20 txs=20 genesis=0 genesis_root=0 unlinked=0
+presto_t1 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=20
+presto_t1 import: canary parent_hash tried=19 rejected=19
+presto_t1 import: canary number tried=19 rejected=19
+presto_t1 import: canary gas_used tried=19 rejected=19
+presto_t1 import: canary millis tried=19 rejected=19
+presto_t1 import: canary timestamp tried=19 rejected=18
+presto_t1 import: canary base_fee tried=19 rejected=19
+presto_t1 import: canary general_gas tried=19 rejected=19
+presto_t1 import: canary shared_gas tried=19 rejected=19
+presto_t1 import: canary gas_limit_delta tried=19 rejected=0
+presto_t1 import: canary ommers_hash tried=19 rejected=19
+presto_t1 import: canary nonce tried=19 rejected=19
+presto_t1 import: canary tx_root tried=19 rejected=19
+presto_t1 import: canary wd_root tried=19 rejected=19
+presto_t1 import: canary extra tried=19 rejected=19
+presto_t1 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=0 txs=20 tx_hash_ok=20
+presto_t1 replay: type 0 20 0
+presto_t1 canary: canary_blocks=20 mutants=800 rejected=800 accepted=0 skipped=0
+presto_t1 sighash: blocks=20 bad=0 txs=20 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_t1 sighash: type 0 20
+presto_t4 import: canary 20636955 gas_limit_delta shared_gas
+presto_t4 import: canary 20636956 gas_limit_delta shared_gas
+presto_t4 import: canary 20636957 gas_limit_delta shared_gas
+presto_t4 import: canary 20636958 gas_limit_delta shared_gas
+presto_t4 import: canary 20636959 gas_limit_delta shared_gas
+presto_t4 import: canary 20636960 gas_limit_delta shared_gas
+presto_t4 import: canary 20636961 gas_limit_delta shared_gas
+presto_t4 import: canary 20636962 gas_limit_delta shared_gas
+presto_t4 import: canary 20636963 gas_limit_delta shared_gas
+presto_t4 import: canary 20636964 timestamp shared_gas
+presto_t4 import: blocks=20 decoded=20 hash_ok=20 header_valid=20 with_parent=19 linked=19 body_valid=20 tx_root=20 senders=20 executed=20 matched=0 gas_ok=20 receipts_ok=20 exec_with_txs=13 txs=17 genesis=0 genesis_root=0 unlinked=0
+presto_t4 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=20
+presto_t4 import: canary parent_hash tried=19 rejected=19
+presto_t4 import: canary number tried=19 rejected=19
+presto_t4 import: canary gas_used tried=19 rejected=19
+presto_t4 import: canary millis tried=19 rejected=19
+presto_t4 import: canary timestamp tried=19 rejected=18
+presto_t4 import: canary base_fee tried=19 rejected=19
+presto_t4 import: canary general_gas tried=19 rejected=19
+presto_t4 import: canary shared_gas tried=19 rejected=19
+presto_t4 import: canary gas_limit_delta tried=19 rejected=10
+presto_t4 import: canary ommers_hash tried=19 rejected=19
+presto_t4 import: canary nonce tried=19 rejected=19
+presto_t4 import: canary tx_root tried=19 rejected=19
+presto_t4 import: canary wd_root tried=19 rejected=19
+presto_t4 import: canary extra tried=19 rejected=19
+presto_t4 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=10 txs=17 tx_hash_ok=17
+presto_t4 replay: type 0 10 0
+presto_t4 replay: type 2 5 0
+presto_t4 replay: type 118 2 0
+presto_t4 canary: canary_blocks=20 mutants=857 rejected=857 accepted=0 skipped=0
+presto_t4 sighash: blocks=20 bad=0 txs=17 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_t4 sighash: type 0 10
+presto_t4 sighash: type 2 5
+presto_t4 sighash: type 118 2
+presto_t4 sighash: sig 0 1
+presto_t4 sighash: sig 4 1
+presto_t7 import: canary 29152418 timestamp base_fee
+presto_t7 import: blocks=20 decoded=20 hash_ok=20 header_valid=20 with_parent=19 linked=19 body_valid=20 tx_root=20 senders=20 executed=20 matched=0 gas_ok=20 receipts_ok=20 exec_with_txs=12 txs=14 genesis=0 genesis_root=0 unlinked=0
+presto_t7 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=20
+presto_t7 import: canary parent_hash tried=19 rejected=19
+presto_t7 import: canary number tried=19 rejected=19
+presto_t7 import: canary gas_used tried=19 rejected=19
+presto_t7 import: canary millis tried=19 rejected=19
+presto_t7 import: canary timestamp tried=19 rejected=18
+presto_t7 import: canary base_fee tried=19 rejected=19
+presto_t7 import: canary general_gas tried=19 rejected=19
+presto_t7 import: canary shared_gas tried=19 rejected=19
+presto_t7 import: canary gas_limit_delta tried=19 rejected=19
+presto_t7 import: canary ommers_hash tried=19 rejected=19
+presto_t7 import: canary nonce tried=19 rejected=19
+presto_t7 import: canary tx_root tried=19 rejected=19
+presto_t7 import: canary wd_root tried=19 rejected=19
+presto_t7 import: canary extra tried=19 rejected=19
+presto_t7 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=20 txs=14 tx_hash_ok=14
+presto_t7 replay: type 118 14 0
+presto_t7 canary: canary_blocks=20 mutants=963 rejected=963 accepted=0 skipped=0
+presto_t7 sighash: blocks=20 bad=0 txs=14 sig_reenc_ok=14 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_t7 sighash: type 118 14
+presto_t7 sighash: sig 0 12
+presto_t7 sighash: sig 4 2
+gap import: canary 20636955 gas_limit_delta shared_gas
+gap import: canary 20636956 gas_limit_delta shared_gas
+gap import: canary 20636957 gas_limit_delta shared_gas
+gap import: canary 20636958 gas_limit_delta shared_gas
+gap import: canary 20636959 gas_limit_delta shared_gas
+gap import: reject 20636961 linked number
+gap import: reject 20636962 linked number
+gap import: reject 20636963 linked number
+gap import: reject 20636964 linked number
+gap import: reject 20636965 linked number
+gap import: reject 20636966 linked number
+gap import: reject 20636967 linked number
+gap import: reject 20636968 linked number
+gap import: reject 20636969 linked number
+gap import: reject 20636970 linked number
+gap import: reject 20636971 linked number
+gap import: reject 20636972 linked number
+gap import: reject 20636973 linked number
+gap import: blocks=19 decoded=19 hash_ok=19 header_valid=19 with_parent=18 linked=5 body_valid=6 tx_root=6 senders=6 executed=6 matched=0 gas_ok=6 receipts_ok=6 exec_with_txs=6 txs=16 genesis=0 genesis_root=0 unlinked=13
+gap import: unavailable sender=0 state=0 exec=0 trie=0 state_root=6
+gap import: canary parent_hash tried=5 rejected=5
+gap import: canary number tried=5 rejected=5
+gap import: canary gas_used tried=5 rejected=5
+gap import: canary millis tried=5 rejected=5
+gap import: canary timestamp tried=5 rejected=5
+gap import: canary base_fee tried=5 rejected=5
+gap import: canary general_gas tried=5 rejected=5
+gap import: canary shared_gas tried=5 rejected=5
+gap import: canary gas_limit_delta tried=5 rejected=0
+gap import: canary ommers_hash tried=5 rejected=5
+gap import: canary nonce tried=5 rejected=5
+gap import: canary tx_root tried=5 rejected=5
+gap import: canary wd_root tried=5 rejected=5
+gap import: canary extra tried=5 rejected=5
+reorder import: canary 20636955 gas_limit_delta shared_gas
+reorder import: canary 20636956 gas_limit_delta shared_gas
+reorder import: canary 20636957 gas_limit_delta shared_gas
+reorder import: canary 20636958 gas_limit_delta shared_gas
+reorder import: canary 20636959 gas_limit_delta shared_gas
+reorder import: reject 20636961 linked number
+reorder import: canary 20636960 gas_limit_delta shared_gas
+reorder import: reject 20636962 linked number
+reorder import: reject 20636963 linked number
+reorder import: reject 20636964 linked number
+reorder import: reject 20636965 linked number
+reorder import: reject 20636966 linked number
+reorder import: reject 20636967 linked number
+reorder import: reject 20636968 linked number
+reorder import: reject 20636969 linked number
+reorder import: reject 20636970 linked number
+reorder import: reject 20636971 linked number
+reorder import: reject 20636972 linked number
+reorder import: reject 20636973 linked number
+reorder import: blocks=20 decoded=20 hash_ok=20 header_valid=20 with_parent=19 linked=6 body_valid=7 tx_root=7 senders=7 executed=7 matched=0 gas_ok=7 receipts_ok=7 exec_with_txs=7 txs=17 genesis=0 genesis_root=0 unlinked=13
+reorder import: unavailable sender=0 state=0 exec=0 trie=0 state_root=7
+reorder import: canary parent_hash tried=6 rejected=6
+reorder import: canary number tried=6 rejected=6
+reorder import: canary gas_used tried=6 rejected=6
+reorder import: canary millis tried=6 rejected=6
+reorder import: canary timestamp tried=6 rejected=6
+reorder import: canary base_fee tried=6 rejected=6
+reorder import: canary general_gas tried=6 rejected=6
+reorder import: canary shared_gas tried=6 rejected=6
+reorder import: canary gas_limit_delta tried=6 rejected=0
+reorder import: canary ommers_hash tried=6 rejected=6
+reorder import: canary nonce tried=6 rejected=6
+reorder import: canary tx_root tried=6 rejected=6
+reorder import: canary wd_root tried=6 rejected=6
+reorder import: canary extra tried=6 rejected=6
+genesis_alloc import: reject 0 genesis genesis_state
+genesis_alloc import: reject 1 linked parent_hash
+genesis_alloc import: reject 2 linked parent_hash
+genesis_alloc import: reject 3 linked parent_hash
+genesis_alloc import: reject 4 linked parent_hash
+genesis_alloc import: reject 5 linked parent_hash
+genesis_alloc import: reject 6 linked parent_hash
+genesis_alloc import: reject 7 linked parent_hash
+genesis_alloc import: reject 8 linked parent_hash
+genesis_alloc import: reject 9 linked parent_hash
+genesis_alloc import: reject 10 linked parent_hash
+genesis_alloc import: reject 11 linked parent_hash
+genesis_alloc import: reject 12 linked parent_hash
+genesis_alloc import: reject 13 linked parent_hash
+genesis_alloc import: reject 14 linked parent_hash
+genesis_alloc import: reject 15 linked parent_hash
+genesis_alloc import: reject 16 linked parent_hash
+genesis_alloc import: reject 17 linked parent_hash
+genesis_alloc import: reject 18 linked parent_hash
+genesis_alloc import: reject 19 linked parent_hash
+genesis_alloc import: reject 20 linked parent_hash
+genesis_alloc import: reject 21 linked parent_hash
+genesis_alloc import: reject 22 linked parent_hash
+genesis_alloc import: reject 23 linked parent_hash
+genesis_alloc import: reject 24 linked parent_hash
+genesis_alloc import: reject 25 linked parent_hash
+genesis_alloc import: reject 26 linked parent_hash
+genesis_alloc import: reject 27 linked parent_hash
+genesis_alloc import: reject 28 linked parent_hash
+genesis_alloc import: reject 29 linked parent_hash
+genesis_alloc import: reject 30 linked parent_hash
+genesis_alloc import: reject 31 linked parent_hash
+genesis_alloc import: reject 32 linked parent_hash
+genesis_alloc import: reject 33 linked parent_hash
+genesis_alloc import: reject 34 linked parent_hash
+genesis_alloc import: reject 35 linked parent_hash
+genesis_alloc import: reject 36 linked parent_hash
+genesis_alloc import: reject 37 linked parent_hash
+genesis_alloc import: reject 38 linked parent_hash
+genesis_alloc import: reject 39 linked parent_hash
+genesis_alloc import: blocks=40 decoded=40 hash_ok=40 header_valid=0 with_parent=0 linked=0 body_valid=0 tx_root=0 senders=0 executed=0 matched=0 gas_ok=0 receipts_ok=0 exec_with_txs=0 txs=39 genesis=0 genesis_root=0 unlinked=39
+genesis_alloc import: unavailable sender=0 state=0 exec=0 trie=0 state_root=0
+genesis_alloc import: canary parent_hash tried=0 rejected=0
+genesis_alloc import: canary number tried=0 rejected=0
+genesis_alloc import: canary gas_used tried=0 rejected=0
+genesis_alloc import: canary millis tried=0 rejected=0
+genesis_alloc import: canary timestamp tried=0 rejected=0
+genesis_alloc import: canary base_fee tried=0 rejected=0
+genesis_alloc import: canary general_gas tried=0 rejected=0
+genesis_alloc import: canary shared_gas tried=0 rejected=0
+genesis_alloc import: canary gas_limit_delta tried=0 rejected=0
+genesis_alloc import: canary ommers_hash tried=0 rejected=0
+genesis_alloc import: canary nonce tried=0 rejected=0
+genesis_alloc import: canary tx_root tried=0 rejected=0
+genesis_alloc import: canary wd_root tried=0 rejected=0
+genesis_alloc import: canary extra tried=0 rejected=0
+genesis_header import: reject 0 genesis genesis
+genesis_header import: reject 1 linked parent_hash
+genesis_header import: reject 2 linked parent_hash
+genesis_header import: reject 3 linked parent_hash
+genesis_header import: reject 4 linked parent_hash
+genesis_header import: reject 5 linked parent_hash
+genesis_header import: reject 6 linked parent_hash
+genesis_header import: reject 7 linked parent_hash
+genesis_header import: reject 8 linked parent_hash
+genesis_header import: reject 9 linked parent_hash
+genesis_header import: reject 10 linked parent_hash
+genesis_header import: reject 11 linked parent_hash
+genesis_header import: reject 12 linked parent_hash
+genesis_header import: reject 13 linked parent_hash
+genesis_header import: reject 14 linked parent_hash
+genesis_header import: reject 15 linked parent_hash
+genesis_header import: reject 16 linked parent_hash
+genesis_header import: reject 17 linked parent_hash
+genesis_header import: reject 18 linked parent_hash
+genesis_header import: reject 19 linked parent_hash
+genesis_header import: reject 20 linked parent_hash
+genesis_header import: reject 21 linked parent_hash
+genesis_header import: reject 22 linked parent_hash
+genesis_header import: reject 23 linked parent_hash
+genesis_header import: reject 24 linked parent_hash
+genesis_header import: reject 25 linked parent_hash
+genesis_header import: reject 26 linked parent_hash
+genesis_header import: reject 27 linked parent_hash
+genesis_header import: reject 28 linked parent_hash
+genesis_header import: reject 29 linked parent_hash
+genesis_header import: reject 30 linked parent_hash
+genesis_header import: reject 31 linked parent_hash
+genesis_header import: reject 32 linked parent_hash
+genesis_header import: reject 33 linked parent_hash
+genesis_header import: reject 34 linked parent_hash
+genesis_header import: reject 35 linked parent_hash
+genesis_header import: reject 36 linked parent_hash
+genesis_header import: reject 37 linked parent_hash
+genesis_header import: reject 38 linked parent_hash
+genesis_header import: reject 39 linked parent_hash
+genesis_header import: blocks=40 decoded=40 hash_ok=40 header_valid=0 with_parent=0 linked=0 body_valid=0 tx_root=0 senders=0 executed=0 matched=0 gas_ok=0 receipts_ok=0 exec_with_txs=0 txs=39 genesis=0 genesis_root=0 unlinked=39
+genesis_header import: unavailable sender=0 state=0 exec=0 trie=0 state_root=0
+genesis_header import: canary parent_hash tried=0 rejected=0
+genesis_header import: canary number tried=0 rejected=0
+genesis_header import: canary gas_used tried=0 rejected=0
+genesis_header import: canary millis tried=0 rejected=0
+genesis_header import: canary timestamp tried=0 rejected=0
+genesis_header import: canary base_fee tried=0 rejected=0
+genesis_header import: canary general_gas tried=0 rejected=0
+genesis_header import: canary shared_gas tried=0 rejected=0
+genesis_header import: canary gas_limit_delta tried=0 rejected=0
+genesis_header import: canary ommers_hash tried=0 rejected=0
+genesis_header import: canary nonce tried=0 rejected=0
+genesis_header import: canary tx_root tried=0 rejected=0
+genesis_header import: canary wd_root tried=0 rejected=0
+genesis_header import: canary extra tried=0 rejected=0
+cap_pool import: blocks=1 decoded=0 hash_ok=0 header_valid=0 with_parent=0 linked=0 body_valid=0 tx_root=0 senders=0 executed=0 matched=0 gas_ok=0 receipts_ok=0 exec_with_txs=0 txs=0 genesis=0 genesis_root=0 unlinked=0
+cap_pool import: unavailable sender=0 state=0 exec=0 trie=0 state_root=0 cap_full=1
+cap_pool import: canary parent_hash tried=0 rejected=0
+cap_pool import: canary number tried=0 rejected=0
+cap_pool import: canary gas_used tried=0 rejected=0
+cap_pool import: canary millis tried=0 rejected=0
+cap_pool import: canary timestamp tried=0 rejected=0
+cap_pool import: canary base_fee tried=0 rejected=0
+cap_pool import: canary general_gas tried=0 rejected=0
+cap_pool import: canary shared_gas tried=0 rejected=0
+cap_pool import: canary gas_limit_delta tried=0 rejected=0
+cap_pool import: canary ommers_hash tried=0 rejected=0
+cap_pool import: canary nonce tried=0 rejected=0
+cap_pool import: canary tx_root tried=0 rejected=0
+cap_pool import: canary wd_root tried=0 rejected=0
+cap_pool import: canary extra tried=0 rejected=0

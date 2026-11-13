@@ -1,0 +1,81 @@
+// Stub state hooks (node/iface.tl documents them). Replaced by tl-store's
+// state adapter when it is in the tree.
+
+fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_code(codehash32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_destroy(addr20: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+// Answers 0/1, not a status (state_account is unavailable here first).
+fn state_exists(addr20: u64) -> u64 {
+    return 0;
+}
+
+fn state_has_storage(addr20: u64) -> u64 {
+    return 0;
+}
+
+fn state_checkpoint() -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_revert(cp: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_root(out32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_commit() -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_abort() -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+// Prestate loading (node/state_vec.tl implements it; ignored here).
+fn prestate_reset() -> u64 {
+    return 0;
+}
+
+fn prestate_account(addr20: u64, bal32: u64, nonce: u64, code: u64, code_len: u64) -> u64 {
+    return 0;
+}
+
+fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
+    return 0;
+}
+
+// Witness trie node line (W): only node/witness.tl + state_store.tl use it.
+fn witness_node(p: u64, n: u64) -> u64 {
+    return 0;
+}

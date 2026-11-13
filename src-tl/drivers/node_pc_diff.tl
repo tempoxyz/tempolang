@@ -1,0 +1,560 @@
+// Differential test driver: TIP-20 op sequences through the node precompile
+// (src-tl/node/pc*.tl over tl-exec's state.tl) and, from the command stream
+// this prints, through examples/tip20.tl's tl0 interpreter
+// (src-tl/interp.tl + drivers/interp.tl). tests/node/pc/run.sh builds both,
+// feeds "SEED N" on stdin and compares.
+//
+// Output lines:
+//   I <command>     interpreter commands: x (environment and setup cells,
+//                   written to the node storage too), o (an op), d (dump)
+//   N <outcome>     the node's outcome of each o: "ok" or "revert NAME"
+//   N cell ...      the node's dump at each d, in drivers/interp.tl's format
+//                   (states balance 0, allowance 1, total_supply 2,
+//                   supply_cap 3, paused 4, roles 6), then "N end"
+// The environment is kept consistent with the node: invalid_recipient (16)
+// is "zero or TIP-20 prefix", reserved_recipient (17) the receive-policy
+// guard, may_send / may_receive / may_mint_to (13..15) the token's compound
+// TIP-403 policy (sender, recipient and mint whitelists), and the guard is
+// always authorized (T6+).
+
+const DF_NA = 7;            // address pool: 1, 2, 3, 4, zero, the token, the guard
+const DF_GAS = 30000000;
+
+var df_rng: u64;
+var df_pool: u64;           // DF_NA addresses, 32 bytes apart (20 used)
+var df_tok: u64;
+var df_env: u64;
+var df_inp: u64;
+var df_k: u64;
+var df_v: u64;
+var df_w: u64;
+var df_ops: [u64; 16];      // ops run per tip20.tl op index
+var df_rev: [u64; 16];      // of which reverted
+var df_ip: u64;
+
+fn df_next() -> u64 {
+    df_rng = wadd(df_rng, 0x9E3779B97F4A7C15);
+    let z = df_rng;
+    z = wmul(z ^ (z >> 30), 0xBF58476D1CE4E5B9);
+    z = wmul(z ^ (z >> 27), 0x94D049BB133111EB);
+    return z ^ (z >> 31);
+}
+
+fn df_addr(i: u64) -> u64 {
+    return df_pool + 32 * i;
+}
+
+fn df_sp() -> u64 {
+    return put(32);
+}
+
+// 32-byte big-endian value at p as 4 decimal limbs, low first.
+fn df_limbs(p: u64) -> u64 {
+    let j = 0;
+    while j < 4 fuel 4 {
+        df_sp();
+        put_num(np_be(p + 24 - 8 * j, 8));
+        j = j + 1;
+    }
+    return 0;
+}
+
+// An address (20 bytes) as limbs.
+fn df_alimbs(a20: u64) -> u64 {
+    let b = df_k + 32;
+    hd_zero(b, 12);
+    hd_copy(b + 12, a20, 20);
+    return df_limbs(b);
+}
+
+fn df_zero_limbs() -> u64 {
+    df_sp(); put(48); df_sp(); put(48); df_sp(); put(48); df_sp(); put(48);
+    return 0;
+}
+
+fn df_small_limbs(v: u64) -> u64 {
+    df_sp(); put_num(v); df_sp(); put(48); df_sp(); put(48); df_sp(); put(48);
+    return 0;
+}
+
+// "I x S <a> <k1> <v>": one environment / setup cell for the interpreter.
+fn df_x1(s: u64, a20: u64, v: u64) -> u64 {
+    put(73); df_sp(); put(120); df_sp(); put_num(s);
+    df_alimbs(a20);
+    df_zero_limbs();
+    df_small_limbs(v);
+    put(10);
+    return 0;
+}
+
+// Node storage helpers (big-endian 32-byte values).
+fn df_store(a20: u64, k32: u64, v32: u64) -> u64 {
+    let e = hd_ent(a20, k32);
+    let w = df_w;
+    w_from_be(w, v32, 0, 32);
+    sx_sto_write(e, w);
+    return 0;
+}
+
+fn df_load(a20: u64, k32: u64, v32: u64) -> u64 {
+    let e = hd_ent(a20, k32);
+    w_to_be(v32, 0, sx_ent(e) + 40);
+    return 0;
+}
+
+fn df_set_u(a20: u64, k32: u64, v: u64) -> u64 {
+    np_u64_32(df_v, v);
+    return df_store(a20, k32, df_v);
+}
+
+// policy_set[pid][a] = on (whitelist membership) at 0x403c.
+fn df_pset(pid: u64, a20: u64, on: u64) -> u64 {
+    let kb = df_k + 64;
+    np_u64_32(kb, pid);
+    let k1 = df_k + 96;
+    hd_map(k1, kb, 32, 2);
+    let k2 = df_k + 128;
+    hd_map2(k2, a20, 20, k1);
+    return df_set_u(np_a_403, k2, on);
+}
+
+// Redraw the policy verdicts of every pool address (the guard always passes).
+fn df_verdicts() -> u64 {
+    let i = 0;
+    while i < DF_NA fuel DF_NA {
+        let a = df_addr(i);
+        let s = 0;
+        while s < 3 fuel 3 {
+            let on = (df_next() % 12) != 0;
+            if i == 6 {
+                on = 1;
+            }
+            df_pset(6 + s, a, on);
+            df_x1(13 + s, a, on);
+            s = s + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// roles[a][ISSUER_ROLE] = on.
+fn df_role(i: u64, on: u64) -> u64 {
+    let a = df_addr(i);
+    let k1 = df_k + 64;
+    hd_map(k1, a, 20, 0);
+    let k2 = df_k + 96;
+    hd_map2(k2, np_r_issuer, 32, k1);
+    df_set_u(df_tok, k2, on);
+    put(73); df_sp(); put(120); df_sp(); put(54);
+    df_alimbs(a);
+    df_limbs(np_r_issuer);
+    df_small_limbs(on);
+    put(10);
+    return 0;
+}
+
+fn df_paused(on: u64) -> u64 {
+    np_u64_32(df_k, 12);
+    df_set_u(df_tok, df_k, on);
+    put(73); df_sp(); put(120); df_sp(); put(52);
+    df_zero_limbs(); df_zero_limbs(); df_small_limbs(on); put(10);
+    return 0;
+}
+
+// supply_cap = max_u128.
+fn df_cap() -> u64 {
+    hd_zero(df_v, 16);
+    let i = 16;
+    while i < 32 fuel 16 {
+        store8(df_v + i, 255);
+        i = i + 1;
+    }
+    np_u64_32(df_k, 13);
+    df_store(df_tok, df_k, df_v);
+    put(73); df_sp(); put(120); df_sp(); put(51);
+    df_zero_limbs(); df_zero_limbs(); df_limbs(df_v); put(10);
+    return 0;
+}
+
+var df_fork: u64;
+
+fn df_setup() -> u64 {
+    na_init();
+    np_init();
+    gas_set_fork(FORK_OSAKA, df_fork);
+    df_pool = arena_alloc(32 * DF_NA);
+    hd_zero(df_pool, 32 * DF_NA);
+    store8(df_addr(0) + 19, 1);
+    store8(df_addr(1) + 19, 2);
+    store8(df_addr(2) + 19, 3);
+    store8(df_addr(3) + 19, 4);
+    store8(df_addr(5), 0x20);
+    store8(df_addr(5) + 1, 0xc0);
+    store8(df_addr(5) + 19, 1);
+    store8(df_addr(6), 0xb1);
+    store8(df_addr(6) + 1, 0x0c);
+    df_tok = df_addr(5);
+    df_env = arena_alloc(BE_SIZE);
+    hd_zero(df_env, BE_SIZE);
+    store64(df_env + BE_TIMESTAMP, 1800000000);
+    store64(df_env + BE_CHAIN_ID, 4217);
+    df_inp = arena_alloc(256);
+    df_k = arena_alloc(256);
+    df_v = arena_alloc(64);
+    df_w = arena_alloc(64);
+    // the token has code (is_initialized)
+    let tw = df_w;
+    w_from_be(tw, df_tok, 0, 20);
+    let ti = sx_slot(tw);
+    store8(df_v, 0xef);
+    sx_set_code(ti, df_v, 1);
+    // TIP-403: binding token -> compound policy 5 (sender 6, recipient 7,
+    // mint 8: whitelists)
+    let kb = df_k + 160;
+    hd_map(df_k, df_tok, 20, 4);
+    hd_zero(df_v, 32);
+    store8(df_v + 23, 1);
+    store8(df_v + 31, 5);
+    df_store(np_a_403, df_k, df_v);
+    // legacy slot 7 (before T9): transfer_policy_id u64 at offset 20
+    np_u64_32(df_k, 7);
+    hd_zero(df_v, 32);
+    store8(df_v + 11, 5);
+    df_store(df_tok, df_k, df_v);
+    np_u64_32(kb, 5);
+    hd_map(df_k, kb, 32, 1);
+    hd_zero(df_v, 32);
+    store8(df_v + 31, 2);
+    store8(df_v + 30, 1);
+    df_store(np_a_403, df_k, df_v);
+    let cw = df_w;
+    w_from_be(cw, df_k, 0, 32);
+    let one = df_w + 32;
+    w_set64(one, 1);
+    w_add(cw, cw, one);
+    w_to_be(df_k, 0, cw);
+    hd_zero(df_v, 32);
+    store8(df_v + 31, 6);
+    store8(df_v + 23, 7);
+    store8(df_v + 15, 8);
+    df_store(np_a_403, df_k, df_v);
+    let p = 6;
+    while p < 9 fuel 3 {
+        np_u64_32(kb, p);
+        hd_map(df_k, kb, 32, 1);
+        hd_zero(df_v, 32);
+        store8(df_v + 30, 1);
+        df_store(np_a_403, df_k, df_v);
+        p = p + 1;
+    }
+    // environment for the interpreter: recipient validity, the guard
+    let i = 0;
+    while i < DF_NA fuel DF_NA {
+        df_x1(16, df_addr(i), i == 4 || i == 5);
+        df_x1(17, df_addr(i), i == 6);
+        i = i + 1;
+    }
+    df_verdicts();
+    df_cap();
+    df_role(0, 1);
+    df_role(1, 1);
+    df_role(2, 1);
+    return 0;
+}
+
+// An amount word (big-endian at p) for an op by sender index si.
+fn df_amount(p: u64, si: u64) -> u64 {
+    hd_zero(p, 32);
+    let c = df_next() % 12;
+    if c == 0 {
+        return 0;
+    }
+    if c == 1 {
+        store8(p + 31, 1);
+        return 0;
+    }
+    if c == 2 || c == 3 {
+        hd_put64be(p + 24, df_next() % 1000000);
+        return 0;
+    }
+    if c == 4 || c == 5 || c >= 10 {
+        // sender's balance (+ 0 or 1)
+        let k = df_k + 192;
+        np_bal_slot(k, df_addr(si));
+        df_load(df_tok, k, p);
+        if c == 5 {
+            let w = df_w;
+            w_from_be(w, p, 0, 32);
+            let one = df_w + 32;
+            w_set64(one, 1);
+            w_add(w, w, one);
+            w_to_be(p, 0, w);
+        }
+        return 0;
+    }
+    if c == 6 {
+        let i = 16;
+        while i < 32 fuel 16 {
+            store8(p + i, 255);
+            i = i + 1;
+        }
+        return 0;
+    }
+    if c == 7 {
+        store8(p + 15, 1);
+        return 0;
+    }
+    if c == 8 {
+        let i2 = 0;
+        while i2 < 32 fuel 32 {
+            store8(p + i2, 255);
+            i2 = i2 + 1;
+        }
+        return 0;
+    }
+    if c == 9 {
+        hd_put64be(p + 24, df_next());
+        return 0;
+    }
+    hd_put64be(p + 24, df_next() % 100000000000);
+    return 0;
+}
+
+fn df_pick() -> u64 {
+    let r = df_next() % 16;
+    if r < 9 {
+        return r % 3;
+    }
+    if r < 11 {
+        return 3;
+    }
+    return 4 + r % 3;
+}
+
+// Calldata: selector, then words (addresses or 32-byte values).
+fn df_word(i: u64, p: u64) -> u64 {
+    hd_copy(df_inp + 4 + 32 * i, p, 32);
+    return 0;
+}
+
+fn df_aword(i: u64, a20: u64) -> u64 {
+    hd_zero(df_inp + 4 + 32 * i, 12);
+    hd_copy(df_inp + 16 + 32 * i, a20, 20);
+    return 0;
+}
+
+// Revert data -> tip20.tl error name.
+fn df_name() -> u64 {
+    if np_out_len < 4 {
+        put(63);
+        return 0;
+    }
+    let s = np_be(np_out, 4);
+    if s == E_PAUSED { put(67); put(111); put(110); put(116); put(114); put(97); put(99); put(116); put(80); put(97); put(117); put(115); put(101); put(100); return 0; }
+    if s == E_INVALID_RECIPIENT { put(73); put(110); put(118); put(97); put(108); put(105); put(100); put(82); put(101); put(99); put(105); put(112); put(105); put(101); put(110); put(116); return 0; }
+    if s == E_POLICY_FORBIDS { put(80); put(111); put(108); put(105); put(99); put(121); put(70); put(111); put(114); put(98); put(105); put(100); put(115); return 0; }
+    if s == E_ADDRESS_RESERVED { put(65); put(100); put(100); put(114); put(101); put(115); put(115); put(82); put(101); put(115); put(101); put(114); put(118); put(101); put(100); return 0; }
+    if s == E_INSUFFICIENT_BALANCE { put(73); put(110); put(115); put(117); put(102); put(102); put(105); put(99); put(105); put(101); put(110); put(116); put(66); put(97); put(108); put(97); put(110); put(99); put(101); return 0; }
+    if s == E_INSUFFICIENT_ALLOWANCE { put(73); put(110); put(115); put(117); put(102); put(102); put(105); put(99); put(105); put(101); put(110); put(116); put(65); put(108); put(108); put(111); put(119); put(97); put(110); put(99); put(101); return 0; }
+    if s == E_UNAUTHORIZED { put(85); put(110); put(97); put(117); put(116); put(104); put(111); put(114); put(105); put(122); put(101); put(100); return 0; }
+    if s == E_UNDER_OVERFLOW { put(85); put(110); put(100); put(101); put(114); put(79); put(118); put(101); put(114); put(102); put(108); put(111); put(119); return 0; }
+    if s == E_SUPPLY_CAP { put(83); put(117); put(112); put(112); put(108); put(121); put(67); put(97); put(112); put(69); put(120); put(99); put(101); put(101); put(100); put(101); put(100); return 0; }
+    hd_phex(np_out, 4);
+    return 0;
+}
+
+// One random op: prints "I o ..." then runs it on the node, "N <outcome>".
+fn df_op() -> u64 {
+    let r = df_next() % 20;
+    let op = 0;
+    if r < 4 { op = 0; }
+    else if r < 6 { op = 1; }
+    else if r < 9 { op = 2; }
+    else if r < 10 { op = 3; }
+    else if r < 13 { op = 4; }
+    else if r < 15 { op = 6; }
+    else if r < 16 { op = 7; }
+    else if r < 18 { op = 8; }
+    else { op = 9; }
+    let si = df_pick();
+    let a1 = df_pick();
+    let a2 = df_pick();
+    let am = df_k + 224;
+    let memo = df_v + 32;
+    hd_zero(memo, 32);
+    hd_put64be(memo + 24, df_next());
+    df_amount(am, si);
+    let snd = df_addr(si);
+    // interpreter line
+    put(73); df_sp(); put(111); df_sp(); put_num(op);
+    df_alimbs(snd);
+    let n = 0;
+    let sel = 0;
+    if op == 0 || op == 1 || op == 6 || op == 7 {
+        df_alimbs(df_addr(a1)); df_limbs(am);
+        if op == 1 || op == 7 { df_limbs(memo); }
+        df_aword(0, df_addr(a1)); df_word(1, am); df_word(2, memo);
+        n = 4 + 64 + 32 * (op == 1 || op == 7);
+        if op == 0 { sel = 0xa9059cbb; }
+        if op == 1 { sel = 0x95777d59; }
+        if op == 6 { sel = 0x40c10f19; }
+        if op == 7 { sel = 0xe44f0b12; }
+    } else if op == 2 || op == 3 {
+        df_alimbs(df_addr(a1)); df_alimbs(df_addr(a2)); df_limbs(am);
+        if op == 3 { df_limbs(memo); }
+        df_aword(0, df_addr(a1)); df_aword(1, df_addr(a2)); df_word(2, am); df_word(3, memo);
+        n = 4 + 96 + 32 * (op == 3);
+        if op == 2 { sel = 0x23b872dd; } else { sel = 0x929c2539; }
+    } else if op == 4 {
+        df_alimbs(df_addr(a1)); df_limbs(am);
+        df_aword(0, df_addr(a1)); df_word(1, am);
+        n = 68;
+        sel = 0x095ea7b3;
+    } else {
+        df_limbs(am);
+        if op == 9 { df_limbs(memo); }
+        df_word(0, am); df_word(1, memo);
+        n = 4 + 32 + 32 * (op == 9);
+        if op == 8 { sel = 0x42966c68; } else { sel = 0x38f23b0b; }
+    }
+    put(10);
+    store8(df_inp, (sel >> 24) & 255);
+    store8(df_inp + 1, (sel >> 16) & 255);
+    store8(df_inp + 2, (sel >> 8) & 255);
+    store8(df_inp + 3, sel & 255);
+    // node: one transaction around the call; a failed call is reverted
+    sx_tx_begin();
+    lg_reset();
+    let snap = jr_n;
+    let z = df_v + 32;
+    let st = tempo_precompile_call(df_tok, snd, z, df_inp, n, DF_GAS, df_env);
+    df_ops[op] = df_ops[op] + 1;
+    put(78); df_sp();
+    if st != IF_OK {
+        put(117); put(110); put(115); df_sp(); put_num(np_uns_why); put(10);
+        return 1;
+    }
+    if if_pc_success == 1 {
+        put(111); put(107); put(10);
+    } else {
+        jr_revert(snap);
+        df_rev[op] = df_rev[op] + 1;
+        put(114); put(101); put(118); put(101); put(114); put(116); df_sp();
+        if if_pc_success == 2 {
+            put(79); put(79); put(71);
+        } else {
+            df_name();
+        }
+        put(10);
+    }
+    sx_tx_end();
+    return 0;
+}
+
+// Node dump of the compared states, nonzero cells.
+fn df_cell(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if hd_iszero(v, 32) {
+        return 0;
+    }
+    put(78); df_sp(); put(99); put(101); put(108); put(108); df_sp(); put_num(s);
+    if k0 == 0 { df_zero_limbs(); } else { df_limbs(k0); }
+    if k1 == 0 { df_zero_limbs(); } else { df_limbs(k1); }
+    df_limbs(v);
+    put(10);
+    return 0;
+}
+
+fn df_dump() -> u64 {
+    put(73); df_sp(); put(100); put(10);
+    let v = df_v;
+    let ka = df_k + 160;
+    let kb = df_k + 192;
+    let i = 0;
+    while i < DF_NA fuel DF_NA {
+        hd_zero(ka, 12);
+        hd_copy(ka + 12, df_addr(i), 20);
+        np_bal_slot(df_k, df_addr(i));
+        df_load(df_tok, df_k, v);
+        df_cell(0, ka, 0, v);
+        let j = 0;
+        while j < DF_NA fuel DF_NA {
+            hd_zero(kb, 12);
+            hd_copy(kb + 12, df_addr(j), 20);
+            np_allow_slot(df_k, df_addr(i), df_addr(j));
+            df_load(df_tok, df_k, v);
+            df_cell(1, ka, kb, v);
+            j = j + 1;
+        }
+        let k1 = df_k + 64;
+        hd_map(k1, df_addr(i), 20, 0);
+        let k2 = df_k + 96;
+        hd_map2(k2, np_r_issuer, 32, k1);
+        df_load(df_tok, k2, v);
+        df_cell(6, ka, np_r_issuer, v);
+        i = i + 1;
+    }
+    let s = 2;
+    while s < 5 fuel 3 {
+        np_u64_32(df_k, 8);
+        if s == 3 { np_u64_32(df_k, 13); }
+        if s == 4 { np_u64_32(df_k, 12); }
+        df_load(df_tok, df_k, v);
+        df_cell(s, 0, 0, v);
+        s = s + 1;
+    }
+    put(78); df_sp(); put(101); put(110); put(100); put(10);
+    return 0;
+}
+
+fn df_num() -> u64 {
+    while df_ip < len && (src[df_ip] < 48 || src[df_ip] > 57) fuel MAX_SRC {
+        df_ip = df_ip + 1;
+    }
+    let v = 0;
+    while df_ip < len && src[df_ip] >= 48 && src[df_ip] <= 57 fuel 21 {
+        v = v * 10 + (src[df_ip] - 48);
+        df_ip = df_ip + 1;
+    }
+    return v;
+}
+
+fn main() -> u64 {
+    read_all();
+    let seed = df_num();
+    let nops = df_num();
+    df_fork = df_num();
+    if df_fork == 0 {
+        df_fork = TEMPO_T13;
+    }
+    df_rng = seed;
+    df_setup();
+    let k = 0;
+    let bad = 0;
+    while k < nops fuel 1048576 {
+        let e = df_next() % 64;
+        if e == 0 {
+            df_verdicts();
+        } else if e == 1 {
+            df_paused((df_next() % 4) == 0);
+        } else if e == 2 {
+            df_role(df_next() % DF_NA, df_next() % 2);
+        }
+        bad = bad + df_op();
+        k = k + 1;
+        if k % 100 == 0 {
+            df_dump();
+        }
+    }
+    df_dump();
+    put(83); put(32); put_num(seed);
+    let o = 0;
+    while o < 10 fuel 10 {
+        put(32); put_num(df_ops[o]); put(47); put_num(df_rev[o]);
+        o = o + 1;
+    }
+    put(10);
+    flush();
+    return bad;
+}
+

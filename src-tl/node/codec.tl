@@ -1,0 +1,374 @@
+// Schema-driven typed RLP codec (node glue). A schema is a row of fields
+// (kind, arg); decoding a list against a schema fills the field pool with
+// typed values (u64 values, spans of fixed bytes and integers, nested
+// structs and lists), and encoding walks the pool back to bytes. Nothing is
+// copied through raw: every header is recomputed from the decoded fields, so
+// decode then encode reproduces the input only if it was canonical and the
+// schema matches Tempo's types exactly.
+
+const K_U64 = 1;      // canonical integer <= 8 bytes (value in pv)
+const K_UINT = 2;     // canonical integer <= arg bytes (span)
+const K_FIX = 3;      // string of exactly arg bytes (span)
+const K_BYTES = 4;    // any string (span)
+const K_OPTFIX = 5;   // 0x80 (none: pv = 0) or exactly arg bytes (pv = 1)
+const K_STRUCT = 6;   // list decoded with schema arg
+const K_LISTOF = 7;   // list whose items all have schema arg's first field
+const K_OPTSTRUCT = 8; // 0x80 (none) or K_STRUCT
+const K_MAYBELIST = 9; // present only if the next byte starts a list (>= 0xc0)
+const K_TREE = 10;    // any item, validated and re-encoded generically
+const K_BOOL = 11;    // 0x80 or 0x01
+const K_TX = 12;      // a transaction in a block: legacy list or typed string
+const K_TOPT = 13;    // alloy trailing(canonical) option: 0x80 = None only when
+                      // more payload follows; else the first field of schema arg
+                      // (pv = its slot). Trailing Nones are omitted.
+const K_NZU64 = 14;   // canonical nonzero u64 (NonZeroU64); arg != 0: must equal arg
+const K_ENUM = 15;    // canonical integer <= arg (u8 enums such as SignatureType)
+const K_SIG = 16;     // signature bytes checked by sig_check(off, len, arg) (sig.tl)
+
+const MAX_SCH = 64;
+const MAX_SE = 512;
+var sch_start: [u64; MAX_SCH];
+var sch_n: [u64; MAX_SCH];   // fields
+var sch_min: [u64; MAX_SCH]; // required fields; the rest are trailing options
+var n_sch: u64;
+var se_kind: [u64; MAX_SE];
+var se_arg: [u64; MAX_SE];
+var n_se: u64;
+
+// Field pool: kind, value (or first child), span offset, span length (or
+// child count), present flag.
+const POOL = 1048576;
+var pk: [u64; POOL];
+var pv: [u64; POOL];
+var po: [u64; POOL];
+var pl: [u64; POOL];
+var pp: [u64; POOL];
+var pn: u64;
+var codec_err: u64;
+var codec_err_at: u64;
+
+fn sch_new(min: u64) -> u64 {
+    let id = n_sch;
+    sch_start[id] = n_se;
+    sch_n[id] = 0;
+    sch_min[id] = min;
+    n_sch = n_sch + 1;
+    return id;
+}
+
+// Adds a field to the schema created last.
+fn sch_f(kind: u64, arg: u64) -> u64 {
+    se_kind[n_se] = kind;
+    se_arg[n_se] = arg;
+    n_se = n_se + 1;
+    sch_n[n_sch - 1] = sch_n[n_sch - 1] + 1;
+    return 0;
+}
+
+// Makes a schema required = all fields (call after its fields).
+fn sch_all() -> u64 {
+    sch_min[n_sch - 1] = sch_n[n_sch - 1];
+    return 0;
+}
+
+fn pool_alloc(n: u64) -> u64 {
+    if pn + n > POOL {
+        cap_hit(CAP_POOL);
+        return POOL;
+    }
+    let s = pn;
+    pn = pn + n;
+    return s;
+}
+
+fn fail(e: u64, at: u64) -> u64 {
+    if codec_err == 0 {
+        codec_err = e;
+        codec_err_at = at;
+    }
+    return e;
+}
+
+// Recursively validates the item at p (canonical headers everywhere).
+fn tree_check(p: u64, lim: u64, depth: u64) -> u64 {
+    if depth > 64 {
+        return fail(RLP_E_CUSTOM, p);
+    }
+    let e = rlp_hdr(p, lim);
+    if e != 0 {
+        return fail(e, p);
+    }
+    if rd_list == 0 {
+        return 0;
+    }
+    let q = rd_off;
+    let end = rd_end;
+    while q < end fuel 67108864 {
+        e = tree_check(q, end, depth + 1);
+        if e != 0 {
+            return e;
+        }
+        q = rd_end;
+    }
+    rd_end = end;
+    return 0;
+}
+
+fn tree_enc(p: u64, lim: u64) -> u64 {
+    rlp_hdr(p, lim);
+    if rd_list == 0 {
+        return enc_str(rd_off, rd_len);
+    }
+    let q = rd_off;
+    let end = rd_end;
+    let s = enc_list_begin();
+    while q < end fuel 67108864 {
+        tree_enc(q, end);
+        q = rd_end;
+    }
+    enc_list_end(s);
+    rd_end = end;
+    return 0;
+}
+
+// Decodes one field of kind/arg at p into pool slot i; sets rd_end to the
+// next position.
+fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
+    pk[i] = kind;
+    pp[i] = 1;
+    let e = 0;
+    if kind == K_U64 {
+        e = rlp_u64(p, lim);
+        pv[i] = rd_val;
+    } else if kind == K_UINT {
+        e = rlp_uint(p, lim, arg);
+    } else if kind == K_FIX {
+        e = rlp_fixed(p, lim, arg);
+    } else if kind == K_BYTES {
+        e = rlp_str(p, lim);
+    } else if kind == K_BOOL {
+        e = rlp_bool(p, lim);
+        pv[i] = rd_val;
+    } else if kind == K_OPTFIX {
+        e = rlp_str(p, lim);
+        if e == 0 {
+            if rd_len == 0 {
+                pp[i] = 0;
+            } else if rd_len != arg {
+                e = RLP_E_LENGTH;
+            }
+        }
+    } else if kind == K_STRUCT {
+        return dec_struct(arg, i, p, lim);
+    } else if kind == K_OPTSTRUCT {
+        if p < lim && load8(p) == 0x80 {
+            pp[i] = 0;
+            rd_end = p + 1;
+            return 0;
+        }
+        return dec_struct(arg, i, p, lim);
+    } else if kind == K_MAYBELIST {
+        if p < lim && load8(p) >= 0xc0 {
+            return dec_struct(arg, i, p, lim);
+        }
+        pp[i] = 0;
+        rd_end = p;
+        return 0;
+    } else if kind == K_LISTOF {
+        return dec_listof(arg, i, p, lim);
+    } else if kind == K_TREE {
+        e = tree_check(p, lim, 0);
+        po[i] = p;
+        pl[i] = rd_end - p;
+        return e;
+    } else if kind == K_TX {
+        return dec_tx(i, p, lim);
+    } else if kind == K_NZU64 {
+        e = rlp_u64(p, lim);
+        pv[i] = rd_val;
+        if e == 0 && (rd_val == 0 || (arg != 0 && rd_val != arg)) {
+            e = RLP_E_CUSTOM;
+        }
+    } else if kind == K_ENUM {
+        e = rlp_u64(p, lim);
+        pv[i] = rd_val;
+        if e == 0 && rd_val > arg {
+            e = RLP_E_CUSTOM;
+        }
+    } else if kind == K_SIG {
+        e = rlp_str(p, lim);
+        if e == 0 {
+            let so = rd_off;
+            let sl = rd_len;
+            let se = rd_end;
+            e = sig_check(so, sl, arg);
+            rd_off = so;
+            rd_len = sl;
+            rd_end = se;
+        }
+    } else if kind == K_TOPT {
+        if p < lim && load8(p) == 0x80 && p + 1 < lim {
+            pp[i] = 0;
+            rd_end = p + 1;
+            return 0;
+        }
+        let c = pool_alloc(1);
+        if c == POOL {
+            return fail(RLP_E_CAP, p);
+        }
+        e = dec_field(se_kind[sch_start[arg]], se_arg[sch_start[arg]], c, p, lim);
+        pk[i] = K_TOPT;
+        pv[i] = c;
+        pp[i] = 1;
+        return e;
+    } else {
+        e = RLP_E_CUSTOM;
+    }
+    if e != 0 {
+        return fail(e, p);
+    }
+    po[i] = rd_off;
+    pl[i] = rd_len;
+    return 0;
+}
+
+// A list against schema sc into pool slot i (children allocated in the pool).
+fn dec_struct(sc: u64, i: u64, p: u64, lim: u64) -> u64 {
+    let e = rlp_list(p, lim);
+    if e != 0 {
+        return fail(e, p);
+    }
+    let end = rd_end;
+    let q = rd_off;
+    let n = sch_n[sc];
+    let c = pool_alloc(n);
+    if c == POOL {
+        return fail(RLP_E_CAP, p);
+    }
+    pk[i] = K_STRUCT;
+    pv[i] = c;
+    po[i] = sc;
+    let k = 0;
+    while k < n fuel 256 {
+        if q == end && k >= sch_min[sc] {
+            break;
+        }
+        e = dec_field(se_kind[sch_start[sc] + k], se_arg[sch_start[sc] + k], c + k, q, end);
+        if e != 0 {
+            return e;
+        }
+        q = rd_end;
+        k = k + 1;
+    }
+    if q != end {
+        return fail(RLP_E_LENGTH, q);
+    }
+    pl[i] = k;
+    rd_end = end;
+    return 0;
+}
+
+fn dec_listof(sc: u64, i: u64, p: u64, lim: u64) -> u64 {
+    let e = rlp_list(p, lim);
+    if e != 0 {
+        return fail(e, p);
+    }
+    let end = rd_end;
+    let q = rd_off;
+    let kind = se_kind[sch_start[sc]];
+    let arg = se_arg[sch_start[sc]];
+    // Count the items first so the children are contiguous.
+    let n = 0;
+    while q < end fuel 67108864 {
+        e = rlp_hdr(q, end);
+        if e != 0 {
+            return fail(e, q);
+        }
+        q = rd_end;
+        n = n + 1;
+    }
+    let c = pool_alloc(n);
+    if c == POOL {
+        return fail(RLP_E_CAP, p);
+    }
+    pk[i] = K_LISTOF;
+    pv[i] = c;
+    po[i] = sc;
+    pl[i] = n;
+    pp[i] = 1;
+    q = p;
+    rlp_list(p, lim);
+    q = rd_off;
+    let k = 0;
+    while k < n fuel 67108864 {
+        e = dec_field(kind, arg, c + k, q, end);
+        if e != 0 {
+            return e;
+        }
+        q = rd_end;
+        k = k + 1;
+    }
+    rd_end = end;
+    return 0;
+}
+
+fn enc_field(i: u64) -> u64 {
+    let kind = pk[i];
+    if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
+        return enc_u64(pv[i]);
+    }
+    if kind == K_SIG {
+        return enc_str(po[i], pl[i]);
+    }
+    if kind == K_TOPT {
+        if pp[i] == 0 {
+            return enc_byte(0x80);
+        }
+        return enc_field(pv[i]);
+    }
+    if kind == K_BOOL {
+        return enc_bool(pv[i]);
+    }
+    if kind == K_UINT || kind == K_FIX || kind == K_BYTES {
+        return enc_str(po[i], pl[i]);
+    }
+    if kind == K_OPTFIX {
+        if pp[i] == 0 {
+            return enc_byte(0x80);
+        }
+        return enc_str(po[i], pl[i]);
+    }
+    if kind == K_OPTSTRUCT || kind == K_MAYBELIST {
+        if pp[i] == 0 {
+            if kind == K_OPTSTRUCT {
+                return enc_byte(0x80);
+            }
+            return 0;
+        }
+    }
+    if kind == K_TREE {
+        return tree_enc(po[i], po[i] + pl[i]);
+    }
+    if kind == K_TX {
+        return enc_tx(i);
+    }
+    // K_STRUCT, K_LISTOF and present options: a list of the children.
+    let s = enc_list_begin();
+    enc_children(i);
+    return enc_list_end(s);
+}
+
+fn enc_children(i: u64) -> u64 {
+    let c = pv[i];
+    let k = 0;
+    while k < pl[i] fuel 67108864 {
+        enc_field(c + k);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Child k of struct slot i.
+fn fld(i: u64, k: u64) -> u64 {
+    return pv[i] + k;
+}

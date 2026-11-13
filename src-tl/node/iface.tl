@@ -1,0 +1,138 @@
+// Block import interfaces (node lane). Each function here is a seam owned by
+// another lane; this file declares them and their result globals, and the
+// stub bodies (IF_UNAVAILABLE) live in node/iface_*_stub.tl so the
+// import pipeline (node/import.tl) runs end to end today and counts how far
+// each block gets. An owning lane replaces a stub by shipping a file that
+// defines the same function and dropping this one from the build list.
+//
+// Conventions: every argument is a u64; byte strings are arena addresses
+// (an address is 20 bytes, a hash or U256 word 32 bytes, big-endian);
+// functions return a status, and further results go in the if_* globals.
+// tx is a codec pool slot of kind K_TX (node/tempo.tl): po[tx] = the type
+// byte, pv[tx] = the struct slot of its fields.
+
+const IF_OK = 0;
+const IF_UNAVAILABLE = 1;   // stub: the owning lane has not implemented it
+const IF_INVALID = 2;       // the input is invalid (block must be rejected)
+const IF_NOT_PRECOMPILE = 3; // precompile dispatch: no precompile at that address
+
+// Block environment: an arena record of BE_SIZE bytes filled by
+// imp_block_env() from the header, read by exec_tx and precompiles.
+const BE_NUMBER = 0;        // u64
+const BE_TIMESTAMP = 8;     // u64 seconds
+const BE_MILLIS = 16;       // u64 timestamp_millis_part (0..999)
+const BE_GAS_LIMIT = 24;    // u64 block gas limit
+const BE_BASE_FEE = 32;     // u64 base fee per gas
+const BE_GENERAL_GAS = 40;  // u64 Tempo general (non-payment) gas limit
+const BE_SHARED_GAS = 48;   // u64 Tempo shared gas limit
+const BE_CHAIN_ID = 56;     // u64
+const BE_HARDFORK = 64;     // u64 Tempo fork ordinal (HF_* in import.tl)
+const BE_COINBASE = 72;     // 20 bytes (beneficiary), zero padded to 32
+const BE_PREVRANDAO = 104;  // 32 bytes (mix hash)
+const BE_PARENT_HASH = 136; // 32 bytes
+const BE_BEACON_ROOT = 168; // 32 bytes (parent beacon block root, zero if absent)
+const BE_SIZE = 200;
+
+// --- sender recovery (lane node-tx) ---------------------------------------
+// Recovers the signer of tx (secp256k1, P256 or WebAuthn for 0x76 per its
+// signature type; fee payer is separate) and writes its 20-byte address to
+// out20. IF_INVALID for a bad signature.
+// Implemented by node/sighash.tl (built in after node/sig.tl), with the
+// crypto primitives from src-tl/crypto/hooks.tl or node/crypto_stub*.tl;
+// it answers with the same 0 / 1 unavailable / 2 invalid convention.
+
+// --- execution (lane tl-exec, agent 44) -----------------------------------
+// Executes tx from sender (20 bytes at sender) in env (BE_* record) against
+// the state behind the state_* functions, applying its writes. On IF_OK
+// sets: if_success (1 success, 0 revert/halt), if_gas_used (gas charged to
+// this tx, refunds applied), if_logs / if_logs_len (the RLP list of its logs,
+// each [address, [topics...], data], as receipts encode them). IF_INVALID:
+// the tx is not includable (nonce, balance, gas limit), so the block is bad.
+var if_success: u64;
+var if_gas_used: u64;
+var if_logs: u64;
+var if_logs_len: u64;
+
+
+// fn exec_genesis_fork(hf) -> status
+// The hardfork active at genesis (node ordinal), from imp_init once the fork
+// table is set.
+// fn exec_start() -> status
+// One-time execution start-up (tl-exec's na_init -> exec_init: every
+// allocation the EVM needs), called by imp_init before any other exec_* or
+// precompile call. Idempotent.
+//
+// Block-level system work before/after the txs (beacon root, Tempo
+// end-of-block hooks). Same status convention.
+
+
+// --- Tempo precompiles (lane precompiles, agent 45) -----------------------
+// Called by exec for a CALL to addr20 (20 bytes). Input is in_len bytes at
+// inp. IF_NOT_PRECOMPILE when addr20 is not a Tempo precompile. On IF_OK
+// sets if_pc_success, if_pc_out / if_pc_out_len (return data, arena) and
+// if_pc_gas (gas used). caller20 and value32 are the call frame's caller and
+// value; state goes through the state_* functions.
+var if_pc_success: u64;
+var if_pc_out: u64;
+var if_pc_out_len: u64;
+var if_pc_gas: u64;
+
+
+// TIP-1114 configurable accounts (T14 0xef marker): exec calls this for a
+// call into an account whose code is the 0xef configurable-account shim.
+// Same answers as tempo_precompile_call (if_pc_*), with if_pc_success 2 for
+// an exceptional halt.
+// fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64
+
+// --- state (lane tl-store, agent 48) --------------------------------------
+// state_begin_block opens a block's write set on top of the parent state
+// whose root is parent_root32. Reads see writes made since.
+
+// Account of addr20: sets if_nonce and writes balance (32) to bal32 and the
+// code hash (32) to codehash32. A missing account reads as nonce 0, balance
+// 0, code hash keccak("").
+var if_nonce: u64;
+
+
+
+// Storage word of addr20 at slot32 into out32 (zero when unset).
+
+
+// Code for a code hash: sets if_code / if_code_len (arena).
+var if_code: u64;
+var if_code_len: u64;
+
+
+
+// fn state_destroy(addr20) -> status
+// Deletes the account and all its storage (SELFDESTRUCT of an account
+// created in the same tx, EIP-161 touch-delete of an empty account).
+// Journaled: state_revert to a checkpoint before it restores the account
+// and its storage. After it, state_account reads nonce 0 / balance 0 /
+// keccak("") and state_sload reads zero for every slot (the parent's
+// storage is not resurrected); a later state_set_account / state_set_code /
+// state_sstore recreates the account with empty storage (storage root =
+// empty-trie root, plus only the slots written after the destroy).
+//
+// fn state_exists(addr20) -> 0/1 (a value, not a status)
+// 1 when the account is in the parent state and not destroyed since, or
+// was written (state_set_account / state_set_code / state_sstore) this
+// block. Lets exec tell an existing empty account (EIP-161 touch-delete,
+// via state_destroy) from an absent one. The witness-backed state answers
+// from the parent trie; the prestate table (state_vec.tl) cannot see
+// existing empty accounts and answers 0 for them.
+//
+// fn state_has_storage(addr20) -> 0/1 (a value, not a status)
+// 1 when the account's storage is non-empty now: the parent storage root
+// is not the empty-trie root (with this block's slot writes applied),
+// unless destroyed this block, or a slot written this block is non-zero
+// (EIP-7610 create collision). A missing witness node answers 1.
+
+// Checkpoints for a tx (revert undoes writes since the checkpoint).
+
+
+// The state root after this block's writes, into out32.
+
+// Makes this block's writes the new parent state (after the roots matched).
+
+// Drops this block's writes (block rejected).

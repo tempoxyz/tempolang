@@ -1,0 +1,59 @@
+// Hex helpers for node drivers (input lines of hex, output of hashes).
+
+fn hex_val(c: u64) -> u64 {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return c - 'A' + 10;
+    }
+    return 255;
+}
+
+// Decodes hex digits at src (n digits, even) into dst; returns bytes or
+// 0xffffffff on a bad digit.
+fn hex_decode(src: u64, n: u64, dst: u64) -> u64 {
+    if n % 2 != 0 {
+        return 4294967295;
+    }
+    let i = 0;
+    while i < n fuel 268435456 {
+        let h = hex_val(load8(src + i));
+        let l = hex_val(load8(src + i + 1));
+        if h > 15 || l > 15 {
+            return 4294967295;
+        }
+        store8(dst + i / 2, h * 16 + l);
+        i = i + 2;
+    }
+    return n / 2;
+}
+
+fn put_hex_byte(b: u64) -> u64 {
+    let d = b >> 4;
+    if d < 10 {
+        put('0' + d);
+    } else {
+        put('a' + d - 10);
+    }
+    d = b & 15;
+    if d < 10 {
+        put('0' + d);
+    } else {
+        put('a' + d - 10);
+    }
+    return 0;
+}
+
+fn put_hex(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 268435456 {
+        put_hex_byte(load8(a + i));
+        i = i + 1;
+    }
+    return 0;
+}
+

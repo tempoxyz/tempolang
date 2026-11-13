@@ -1,0 +1,227 @@
+// Node RLP encoder (stream encoder with fault injection). The strict decoder
+// (rlp_hdr/rlp_list/rlp_str/rlp_fixed/rlp_uint/rlp_u64/rlp_bool, rd_*,
+// RLP_E_*) is the shared src-tl/rlp.tl, linked ahead of this file.
+
+// A decode table full: past the shared decoder's codes (RLP_E_TRAILING 11,
+// RLP_E_DEPTH 12).
+const RLP_E_CAP = 13;
+
+// Capacity limits. A fixed-size table, pool or buffer that a block (or the
+// input stream) would overflow sets cap_full to the first CAP_* hit instead
+// of ending the process: the caller gets an error or a sink, and the block
+// is reported unavailable (U_CAP), never valid or invalid. Drivers clear
+// cap_full before each block.
+const CAP_INPUT = 1;     // an input line longer than the input buffer
+const CAP_POOL = 2;      // codec pool slots
+const CAP_ENC = 3;       // RLP encoder buffer
+const CAP_JOURNAL = 4;   // state journal entries
+const CAP_ACCOUNTS = 5;  // accounts touched by one block
+const CAP_SLOTS = 6;     // storage slots touched by one block
+var cap_full: u64;
+
+fn cap_hit(c: u64) -> u64 {
+    if cap_full == 0 {
+        cap_full = c;
+    }
+    return 0;
+}
+
+// ---- encoder ----
+
+const ENC_CAP = 33554432;
+var wb: u64;    // arena address of the output buffer
+var wp: u64;    // bytes written
+
+// Fault injection for the canonicality canaries: when enc_fault = k > 0,
+// the k-th header or integer the encoder writes is written in a
+// non-canonical form (long form for a short length, a leading zero, a
+// single byte wrapped as a string). Decoding such output must fail.
+var enc_fault: u64;
+var enc_nh: u64;
+
+fn fault_now() -> u64 {
+    enc_nh = enc_nh + 1;
+    if enc_nh == enc_fault {
+        return 1;
+    }
+    return 0;
+}
+
+fn enc_init() -> u64 {
+    if wb == 0 {
+        wb = arena_alloc(ENC_CAP);
+    }
+    wp = 0;
+    return 0;
+}
+
+fn enc_byte(b: u64) -> u64 {
+    if wp >= ENC_CAP {
+        return cap_hit(CAP_ENC);
+    }
+    store8(wb + wp, b);
+    wp = wp + 1;
+    return 0;
+}
+
+fn enc_copy(a: u64, n: u64) -> u64 {
+    if wp + n > ENC_CAP {
+        return cap_hit(CAP_ENC);
+    }
+    let i = 0;
+    while i < n fuel 67108864 {
+        store8(wb + wp + i, load8(a + i));
+        i = i + 1;
+    }
+    wp = wp + n;
+    return 0;
+}
+
+// Bytes needed for v in big-endian without leading zeros (0 for 0).
+fn be_len(v: u64) -> u64 {
+    let n = 0;
+    while v > 0 fuel 8 {
+        n = n + 1;
+        v = v >> 8;
+    }
+    return n;
+}
+
+fn enc_be(v: u64, n: u64) -> u64 {
+    while n > 0 fuel 8 {
+        n = n - 1;
+        enc_byte((v >> (n * 8)) & 255);
+    }
+    return 0;
+}
+
+// A header for a payload of len bytes (base 0x80 strings, 0xc0 lists).
+fn enc_hdr(base: u64, len: u64) -> u64 {
+    if fault_now() == 1 {
+        let fl = be_len(len) + 1;
+        enc_byte(base + 55 + fl);
+        enc_byte(0);
+        return enc_be(len, fl - 1);
+    }
+    if len <= 55 {
+        return enc_byte(base + len);
+    }
+    let nl = be_len(len);
+    enc_byte(base + 55 + nl);
+    return enc_be(len, nl);
+}
+
+fn hdr_size(len: u64) -> u64 {
+    if len <= 55 {
+        return 1;
+    }
+    return 1 + be_len(len);
+}
+
+// An RLP string of the n bytes at a.
+fn enc_str(a: u64, n: u64) -> u64 {
+    if n == 1 && load8(a) < 0x80 {
+        if fault_now() == 1 {
+            enc_byte(0x81);
+        }
+        return enc_byte(load8(a));
+    }
+    enc_hdr(0x80, n);
+    return enc_copy(a, n);
+}
+
+fn enc_u64(v: u64) -> u64 {
+    let f = fault_now();
+    if v == 0 {
+        if f == 1 {
+            enc_byte(0x81);
+            return enc_byte(0);
+        }
+        return enc_byte(0x80);
+    }
+    if v < 0x80 {
+        if f == 1 {
+            enc_byte(0x81);
+        }
+        return enc_byte(v);
+    }
+    let n = be_len(v);
+    enc_byte(0x80 + n + f);
+    if f == 1 {
+        enc_byte(0);
+    }
+    return enc_be(v, n);
+}
+
+fn enc_bool(v: u64) -> u64 {
+    let f = fault_now();
+    if v != 0 {
+        if f == 1 {
+            enc_byte(0x81);
+        }
+        return enc_byte(1);
+    }
+    if f == 1 {
+        enc_byte(0x81);
+        return enc_byte(0);
+    }
+    return enc_byte(0x80);
+}
+
+// Lists: begin reserves 9 header bytes; end writes the header and moves the
+// payload down over the unused part of the reservation.
+fn enc_list_begin() -> u64 {
+    let s = wp;
+    let i = 0;
+    while i < 9 fuel 9 {
+        enc_byte(0);
+        i = i + 1;
+    }
+    return s;
+}
+
+fn enc_list_end(s: u64) -> u64 {
+    return enc_wrap_end(s, 0xc0);
+}
+
+// Ends a reservation from enc_list_begin as a list (0xc0) or as a string
+// wrapping the bytes (0x80: typed transactions in a block body).
+fn enc_wrap_end(s: u64, base: u64) -> u64 {
+    let pay = wp - s - 9;
+    wp = s;
+    enc_hdr(base, pay);
+    let h = wp - s;
+    if h > 9 {
+        exit(72);
+    }
+    let src = s + 9;
+    let dst = s + h;
+    let i = 0;
+    while i < pay fuel 67108864 {
+        store8(wb + dst + i, load8(wb + src + i));
+        i = i + 1;
+    }
+    wp = s + h + pay;
+    return 0;
+}
+
+// Byte-compare n bytes at a and b: 1 if equal.
+fn mem_eq(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 67108864 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn mem_copy(dst: u64, src: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 67108864 {
+        store8(dst + i, load8(src + i));
+        i = i + 1;
+    }
+    return 0;
+}
