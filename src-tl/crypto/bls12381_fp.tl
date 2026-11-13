@@ -1,20 +1,22 @@
 // BLS12-381 base field Fp (p = 0x1a0111ea...aaab, 381 bits) in tl0.
 //
-// An element is a slot of the global pool fe: 14 limbs of 28 bits, little
-// endian, in Montgomery form (x * 2^392 mod p), always fully reduced (< p).
-// 28-bit limbs make every product < 2^56, so a Montgomery column of up to
-// 28 products plus carry fits a u64 without carry juggling (tl0 has no
-// mulhi and traps on overflow). Every function that may see secret data is
-// ct_: no branches, no division, fixed loops, mask selects.
+// An element is a slot of the global pool fe: 6 limbs of 64 bits, little
+// endian, in Montgomery form (x * 2^384 mod p), always fully reduced (< p).
+// The products use the selfhost compiler's mulhi / adc / sbb / carry
+// intrinsics (bls12381_fpmul.tl). Every function that may see secret data
+// is ct_: no branches, no division, fixed loops, mask selects.
+//
+// A raw slot holds a plain (non-Montgomery) 384-bit value in the same 6
+// limbs: scalars, compressed points (48 bytes, flags in the top bits of
+// limb 5), constants before conversion.
 //
 // Slots 0..51 hold the raw constants of bls12381_consts.tl (K_*), then the
 // Montgomery constants below; the higher layers own fixed temp ranges.
 
-const NL = 14;
-const BFP_LW = 28;
-const LMASK = 268435455;
+const NL = 6;
+const BFP_LW = 64;
 const ALL1 = 18446744073709551615;
-const NSLOT = 12800;
+const NSLOT = 13312;
 
 const S_ONE = 52;
 const S_ZERO = 53;
@@ -41,23 +43,19 @@ const S_PM34 = 120;
 const S_HALFM = 121;
 const BFP_TAB = 6608;
 const BFP_PT = 6624;
+// Slots 12800..12807: bls12381_fpmul.tl's temps; 12808..12823:
+// bls12381_h2c.tl's (H_XDP); 12824..13311 are free for drivers.
 
-// bls5: the wide pool of the lazy-reduction paths (ct_fp2_mulw, ct_fpw2_*,
-// ct_fp_redcw in bls12381_fpmul.tl): BFW_NSLOT slots of BFW_LIMBS signed
-// 28-bit-base limbs. Ranges: 0..13 tower Fp6 (W6), 16..39 tower Fp12 (W12),
-// 40..79 pairing sparse line (BW_LN), 80..93 (BW_CY) bls6: the wide
-// Granger-Scott squaring and the wide Miller doubling step (never live at
-// the same time).
-const BFW_LIMBS = 28;
-const BFW_NSLOT = 96;
-const BFW_BIAS = 4611686018427387904;
-const BFW_BIASS = 17179869184;
+// The wide pool of the lazy-reduction paths (ct_fp2_mulw, ct_fpw2_*,
+// ct_fp_redcw in bls12381_fpmul.tl): BFW_NSLOT slots of BFW_LIMBS limbs,
+// each a two's complement integer. Ranges: 0..13 tower Fp6 (W6), 16..39
+// tower Fp12 (W12), 40..79 pairing sparse line (BW_LN), 80..93 (BW_CY) the
+// Miller doubling step, 96..99 bls12381_fpmul.tl's temps.
+const BFW_LIMBS = 13;
+const BFW_NSLOT = 100;
 
-var fe: [u64; 179200];
-var bfw: [u64; 2688];
-var bfp_pl: [u64; 14];
-var mm: [u64; 14];
-var tt: [u64; 14];
+var fe: [u64; 79872];
+var bfw: [u64; 1300];
 
 // ct-public: d a
 fn ct_fp_neg(d: u64, a: u64) -> u64 {
@@ -71,21 +69,20 @@ fn ct_fp_dbl(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-// ct_fp_mul, ct_fp_sqr, ct_fp_copy, ct_fp_select, ct_fp_add, ct_fp_addnr and
-// ct_fp_sub are generated straight-line code in bls12381_fpmul.tl
-// (tests/crypto/bls/gen_fpmul.py).
+// ct_fp_mul, ct_fp_sqr, ct_fp_mul2, ct_fp_copy, ct_fp_select, ct_fp_add,
+// ct_fp_addnr and ct_fp_sub are straight-line code in bls12381_fpmul.tl.
 
 // 1 if a == b (limbwise; both reduced).
 // ct-public: a b
 fn ct_fp_eq(a: u64, b: u64) -> u64 {
     let x = 0;
     let i = 0;
-    while i < NL fuel 14 {
+    while i < NL fuel 6 {
         x = x | (fe[a * NL + i] ^ fe[b * NL + i]);
         i = i + 1;
     }
-    // x < 2^28: x - 1 underflows (wraps) only when x == 0.
-    return wsub(x, 1) >> 63;
+    // x | -x has its top bit set exactly when x != 0.
+    return ((x | wsub(0, x)) >> 63) ^ 1;
 }
 
 // ct-public: a
@@ -103,17 +100,9 @@ fn ct_fp_lookup16(d: u64, table: u64, idx: u64) -> u64 {
     let r3 = 0;
     let r4 = 0;
     let r5 = 0;
-    let r6 = 0;
-    let r7 = 0;
-    let r8 = 0;
-    let r9 = 0;
-    let r10 = 0;
-    let r11 = 0;
-    let r12 = 0;
-    let r13 = 0;
     let j = 0;
     while j < 16 fuel 16 {
-        let m = wsub(0, wsub(j ^ idx, 1) >> 63);
+        let m = wsub(0, ((j ^ idx) | wsub(0, j ^ idx)) >> 63 ^ 1);
         let o = (table + j) * NL;
         r0 = r0 | (fe[o + 0] & m);
         r1 = r1 | (fe[o + 1] & m);
@@ -121,14 +110,6 @@ fn ct_fp_lookup16(d: u64, table: u64, idx: u64) -> u64 {
         r3 = r3 | (fe[o + 3] & m);
         r4 = r4 | (fe[o + 4] & m);
         r5 = r5 | (fe[o + 5] & m);
-        r6 = r6 | (fe[o + 6] & m);
-        r7 = r7 | (fe[o + 7] & m);
-        r8 = r8 | (fe[o + 8] & m);
-        r9 = r9 | (fe[o + 9] & m);
-        r10 = r10 | (fe[o + 10] & m);
-        r11 = r11 | (fe[o + 11] & m);
-        r12 = r12 | (fe[o + 12] & m);
-        r13 = r13 | (fe[o + 13] & m);
         j = j + 1;
     }
     let od = d * NL;
@@ -138,19 +119,11 @@ fn ct_fp_lookup16(d: u64, table: u64, idx: u64) -> u64 {
     fe[od + 3] = r3;
     fe[od + 4] = r4;
     fe[od + 5] = r5;
-    fe[od + 6] = r6;
-    fe[od + 7] = r7;
-    fe[od + 8] = r8;
-    fe[od + 9] = r9;
-    fe[od + 10] = r10;
-    fe[od + 11] = r11;
-    fe[od + 12] = r12;
-    fe[od + 13] = r13;
     return 0;
 }
 
-// d = a^e, e a raw (non-Montgomery) exponent slot; all 392 bits scanned
-// in 98 fixed 4-bit windows (4 squarings, one masked table lookup and one
+// d = a^e, e a raw (non-Montgomery) exponent slot; all 384 bits scanned
+// in 96 fixed 4-bit windows (4 squarings, one masked table lookup and one
 // multiplication each). Uses S_FPT, S_FPT+1 and BFP_TAB..BFP_TAB+15.
 // ct-public: d a e
 fn ct_fp_pow(d: u64, a: u64, e: u64) -> u64 {
@@ -163,11 +136,11 @@ fn ct_fp_pow(d: u64, a: u64, e: u64) -> u64 {
     }
     ct_fp_copy(S_FPT, S_ONE);
     let i = 0;
-    while i < NL fuel 14 {
-        let wl = fe[e * NL + 13 - i];
+    while i < NL fuel 6 {
+        let wl = fe[e * NL + 5 - i];
         let k = 0;
-        while k < 7 fuel 7 {
-            let w = (wl >> (24 - 4 * k)) & 15;
+        while k < 16 fuel 16 {
+            let w = (wl >> (60 - 4 * k)) & 15;
             ct_fp_sqr(S_FPT, S_FPT);
             ct_fp_sqr(S_FPT, S_FPT);
             ct_fp_sqr(S_FPT, S_FPT);
@@ -195,9 +168,9 @@ fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
     }
     let started = 0;
     let i = 0;
-    while i < 98 fuel 98 {
-        let bp = (97 - i) * 4;
-        let w = (fe[e * NL + bp / BFP_LW] >> (bp % BFP_LW)) & 15;
+    while i < 96 fuel 96 {
+        let bp = (95 - i) * 4;
+        let w = (fe[e * NL + bp / 64] >> (bp % 64)) & 15;
         if started == 1 {
             ct_fp_sqr(acc, acc);
             ct_fp_sqr(acc, acc);
@@ -249,9 +222,9 @@ fn ct_fp_from_mont(d: u64, a: u64) -> u64 {
 // Raw slot compare: 1 if a > b (both raw or both Montgomery-decoded).
 fn fp_raw_gt(a: u64, b: u64) -> u64 {
     let i = 0;
-    while i < NL fuel 14 {
-        let x = fe[a * NL + 13 - i];
-        let y = fe[b * NL + 13 - i];
+    while i < NL fuel 6 {
+        let x = fe[a * NL + 5 - i];
+        let y = fe[b * NL + 5 - i];
         if x > y {
             return 1;
         }
@@ -265,24 +238,34 @@ fn fp_raw_gt(a: u64, b: u64) -> u64 {
 
 fn fp_zero_raw(d: u64) -> u64 {
     let i = 0;
-    while i < NL fuel 14 {
+    while i < NL fuel 6 {
         fe[d * NL + i] = 0;
         i = i + 1;
     }
     return 0;
 }
 
-// x = x * 16 + h on a raw slot (h < 16).
+// x = x * 16 + h on a raw slot (h < 16; the top 4 bits fall off).
 fn fp_push_hex(d: u64, h: u64) -> u64 {
     let c = h;
     let i = 0;
-    while i < NL fuel 14 {
-        let v = fe[d * NL + i] * 16 + c;
-        fe[d * NL + i] = v & LMASK;
-        c = v >> BFP_LW;
+    while i < NL fuel 6 {
+        let v = fe[d * NL + i];
+        fe[d * NL + i] = (v << 4) | c;
+        c = v >> 60;
         i = i + 1;
     }
     return 0;
+}
+
+// Byte j (little endian, j < 48) of raw slot a.
+fn fp_raw_byte(a: u64, j: u64) -> u64 {
+    return (fe[a * NL + j / 8] >> (8 * (j % 8))) & 255;
+}
+
+// Bit i (i < 384) of raw slot a.
+fn fp_raw_bit(a: u64, i: u64) -> u64 {
+    return (fe[a * NL + i / 64] >> (i % 64)) & 1;
 }
 
 fn hexval(c: u64) -> u64 {
@@ -314,13 +297,7 @@ fn fp_put_hex_raw(a: u64) -> u64 {
     let i = 0;
     while i < 96 fuel 96 {
         let bit = (95 - i) * 4;
-        let li = bit / BFP_LW;
-        let sh = bit % BFP_LW;
-        let v = fe[a * NL + li] >> sh;
-        if sh > 24 && li < 13 {
-            v = v | (fe[a * NL + li + 1] << (BFP_LW - sh));
-        }
-        let h = v & 15;
+        let h = (fe[a * NL + bit / 64] >> (bit % 64)) & 15;
         if h < 10 {
             put('0' + h);
         } else {
@@ -333,14 +310,6 @@ fn fp_put_hex_raw(a: u64) -> u64 {
 
 fn bls_init() -> u64 {
     let i = 0;
-    while i < 14 fuel 14 {
-        bfp_pl[i] = 0;
-        i = i + 1;
-    }
-    bfp_pl[0] = PL0; bfp_pl[1] = PL1; bfp_pl[2] = PL2; bfp_pl[3] = PL3; bfp_pl[4] = PL4;
-    bfp_pl[5] = PL5; bfp_pl[6] = PL6; bfp_pl[7] = PL7; bfp_pl[8] = PL8; bfp_pl[9] = PL9;
-    bfp_pl[10] = PL10; bfp_pl[11] = PL11; bfp_pl[12] = PL12; bfp_pl[13] = PL13;
-    i = 0;
     while i < BFP_K_COUNT fuel 64 {
         fp_load_k(i, i);
         i = i + 1;

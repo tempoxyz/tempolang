@@ -77,14 +77,7 @@ fn ep_fp_out(addr: u64, a: u64) -> u64 {
     }
     let j = 0;
     while j < 48 fuel 48 {
-        let bit = (47 - j) * 8;
-        let li = bit / BFP_LW;
-        let sh = bit % BFP_LW;
-        let v = fe[E_T * NL + li] >> sh;
-        if sh > 20 && li < 13 {
-            v = v | (fe[E_T * NL + li + 1] << (BFP_LW - sh));
-        }
-        store8(addr + 16 + j, v & 255);
+        store8(addr + 16 + j, fp_raw_byte(E_T, 47 - j));
         j = j + 1;
     }
     return 0;

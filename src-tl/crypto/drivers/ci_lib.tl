@@ -52,12 +52,60 @@ fn ci_neg(v: u64) -> u64 {
     return v >= 0x8000000000000000;
 }
 
-fn ci_open(path: u64) -> u64 {
+fn ci_open_raw(path: u64) -> u64 {
     let fd = syscall6(2, path, 0, 0, 0, 0, 0);
     if ci_neg(fd) {
         ci_err(bufaddr(ci_m_open), path);
     }
     return fd;
+}
+
+var ci_gz1: [u8; 16] = "/usr/bin/gzip";
+var ci_gz2: [u8; 16] = "/bin/gzip";
+var ci_gzn: [u8; 8] = "gzip";
+var ci_gza: [u8; 8] = "-dc";
+var ci_m_gz: [u8; 24] = "FAIL gzip -dc";
+
+// A path ending in ".gz" (the bigger frozen vector files) opens as a
+// rewound memfd holding its decompressed bytes: a forked child runs the
+// system's gzip -dc with the file on stdin and the memfd on stdout.
+fn ci_open(path: u64) -> u64 {
+    let n = 0;
+    while load8(path + n) != 0 fuel 4096 {
+        n = n + 1;
+    }
+    let gz = n > 3 && load8(path + n - 3) == '.' && load8(path + n - 2) == 'g' && load8(path + n - 1) == 'z';
+    let fd = ci_open_raw(path);
+    if gz == 0 {
+        return fd;
+    }
+    let mfd = syscall6(319, bufaddr(ci_mname), 0, 0, 0, 0, 0);
+    if ci_neg(mfd) {
+        ci_err(bufaddr(ci_m_sys), path);
+    }
+    flush();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if ci_neg(pid) {
+        ci_err(bufaddr(ci_m_sys), path);
+    }
+    if pid == 0 {
+        syscall6(33, fd, 0, 0, 0, 0, 0);
+        syscall6(33, mfd, 1, 0, 0, 0, 0);
+        let av = arena_alloc(32);
+        store64(av, bufaddr(ci_gzn));
+        store64(av + 8, bufaddr(ci_gza));
+        store64(av + 16, 0);
+        syscall6(59, bufaddr(ci_gz1), av, av + 16, 0, 0, 0);
+        syscall6(59, bufaddr(ci_gz2), av, av + 16, 0, 0, 0);
+        exit(127);
+    }
+    let r = syscall6(61, pid, bufaddr(ci_st), 0, 0, 0, 0);
+    if r != pid || ci_st[0] != 0 || ci_st[1] != 0 {
+        ci_err(bufaddr(ci_m_gz), path);
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    syscall6(8, mfd, 0, 0, 0, 0, 0);
+    return mfd;
 }
 
 // The rest of fd into a fresh arena buffer: ci_buf, ci_n bytes.

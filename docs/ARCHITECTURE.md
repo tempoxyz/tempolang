@@ -29,7 +29,7 @@ the compiler itself written in tempolang.
 | EVM execution and gas | tl-exec | every path terminates and is charged gas per the fork's schedule |
 | Consensus | tl-proto | safety invariants of the protocol's state machines over bounded instances; handlers never block |
 | Storage | tl-store | crash consistency under a fault model, bounded memory |
-| Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on `ct_` functions |
+| Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on the source of `ct_` and `ct-entry` functions and a check of the machine code emitted for `ct_` functions |
 | Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time |
 
 ### tl-ledger
@@ -313,8 +313,31 @@ misses when a root differs.
   programs, in the interpreter and as native code, against Tempo's own Rust
   precompiles (below).
 - **Crypto**: each primitive in `src-tl/crypto/` is checked against reference
-  test vectors (`tests/crypto/run.sh`), and its `ct_` functions pass the
-  constant-time lint (`ctlint.tl`).
+  test vectors: the published sets (RFC, NIST, Wycheproof, EIP) and random
+  vectors frozen from reference libraries under `tests/crypto/*/frozen/`
+  (gzipped when large), run by `scripts/test.sh` through
+  `src-tl/tests/crypto_*.tl` and by `tests/crypto/run.sh`, including the
+  x86_jit.tl generated code paths (keccak, sha256, SHA-NI, blake2b).
+  `tests/crypto/bench.sh` prints hash rates in CPU time. Constant time is
+  checked twice. `ctlint.tl` checks the source: `ct_` functions have no
+  branch, early return, secret loop bound, secret index or address, secret
+  division or call outside `ct_`; `// ct-entry` functions (the public
+  shells of signing, key agreement, AEAD and HMAC) may branch only on public
+  values; an argument passed where the callee's parameter is `ct-public`
+  must be public; and `tests/crypto/ctlint/required.tl` lists the secret
+  entry points that must stay checked. `ctx86.tl` runs tl0c's own passes on
+  every program that links the library (the crypto drivers, the validator,
+  the transport) and checks the emitted code of each `ct_` function: every
+  conditional jump goes to the trap or is a loop exit, and every call goes
+  to a `ct_` function, so neither the source nor the compiler's lowering
+  can add a data-dependent branch unseen.
+  BLS12-381 (`bls12381_*.tl`) keeps Fp on six 64-bit limbs (Montgomery
+  2^384, mulhi/adc), the tower lazily reduced with straight-line wide
+  products, and checks MinSig signatures as one two-pair Miller loop over
+  precomputed G2 lines with a shared final exponentiation; its vectors (RFC
+  9380, frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
+  without Python (`tests/crypto/bls`, `tests/crypto/eip2537`), and
+  `tests/crypto/bls/bench.sh` measures its throughput on process CPU time.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
   the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
   verification of votes and certificates (`verify.tl`). `simplex_dst` runs

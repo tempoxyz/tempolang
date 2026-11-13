@@ -1,10 +1,10 @@
-// RIPEMD-160 on the committed vectors: tests/crypto/ripemd160/published.txt and a
-// frozen sample of random vectors (tests/crypto/ripemd160/frozen/random.txt,
-// made by tests/crypto/ripemd160/vectors.py OUT 40 7). drivers/ripemd160.tl checks
+// RIPEMD-160 on the committed vectors: tests/crypto/ripemd160/published.txt and 150
+// frozen random messages checked by hashlib and pycryptodome
+// (tests/crypto/ripemd160/frozen/random.txt.gz). drivers/ripemd160.tl checks
 // each line and exits 1 on a mismatch. Run by scripts/test.sh.
 
 var trmd_f0: [u8; 64] = "tests/crypto/ripemd160/published.txt";
-var trmd_f1: [u8; 64] = "tests/crypto/ripemd160/frozen/random.txt";
+var trmd_f1: [u8; 64] = "tests/crypto/ripemd160/frozen/random.txt.gz";
 var trmd_lab: [u8; 24] = "ripemd160";
 
 fn trmd_one(path: u64) -> u64 {

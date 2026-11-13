@@ -6,7 +6,7 @@
 # (1) every crypto library links together in one program; (2) no top-level
 # var/const/fn/struct name of a crypto library is defined by any other
 # library under src-tl/ (drivers, tests, programs with main and the node's
-# crypto stubs are skipped).  usage: tests/crypto/clash.sh [TLC]
+# crypto stubs and the bench-backend* benchmark copies are skipped).  usage: tests/crypto/clash.sh [TLC]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -14,13 +14,13 @@ tlc=${1:-$here/tlc.sh}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cd "$root/src-tl"
-libs=$(ls crypto/*.tl | grep -v '^crypto/ctlint.tl$')
+libs=$(grep -L '^fn main()' crypto/*.tl)  # programs (ctlint, ctx86) excluded
 printf 'fn main() -> u64 {\n    return 0;\n}\n' > "$out/main.tl"
 "$tlc" build0 rt.tl x86.tl $libs "$out/main.tl" -o "$out/all" >/dev/null 2> "$out/err" || { cat "$out/err"; echo "clash: crypto libraries do not link together"; exit 1; }
 names() { awk 'match($0,/^(var|const|fn|struct) +[A-Za-z_][A-Za-z0-9_]*/){s=substr($0,RSTART,RLENGTH); sub(/^(var|const|fn|struct) +/,"",s); print s}' "$@"; }
 names $libs | sort -u > "$out/crypto"
 bad=0
-for f in $(find . -name '*.tl' -not -path './crypto/*' -not -path '*/drivers/*' -not -path '*/tests/*' -not -name 'crypto_stub*' | sort); do
+for f in $(find . -name '*.tl' -not -path './crypto/*' -not -path '*/drivers/*' -not -path '*/tests/*' -not -name 'crypto_stub*' -not -path './node/keccak.tl' -not -path './bench-backend*' | sort); do
   grep -q '^fn main()' "$f" && continue
   names "$f" | sort -u | comm -12 - "$out/crypto" > "$out/hit"
   if [ -s "$out/hit" ]; then

@@ -27,6 +27,9 @@ const H_K = 1024;
 const H_KR = 1024;
 const H_T = 1100;
 const H_P = 1160;
+// sqrt(-Z) (h2c_init) and the powers xd^j of map_to_curve_g1_proj.
+const H_SQMZ = 1145;
+const H_XDP = 12808;
 
 var h2c_buf: u64;
 var h2c_dstpop: u64;
@@ -55,6 +58,8 @@ fn h2c_init() -> u64 {
         ct_fp_to_mont(H_K + i, H_K + i);
         i = i + 1;
     }
+    ct_fp_neg(H_SQMZ, H_K + HK_Z);
+    ct_fp_sqrt_cand(H_SQMZ, H_SQMZ);
     fr_init();
     h2c_buf = arena_alloc(1024);
     h2c_dstpop = arena_alloc(64);
@@ -190,56 +195,104 @@ fn h2c_poly(d: u64, base: u64, n: u64, x: u64) -> u64 {
     return 0;
 }
 
-// Simplified SWU onto E1' then the 11-isogeny to E1 (RFC 9380 6.6.2, 6.6.3).
-fn map_to_curve_g1(d: u64, u: u64) -> u64 {
-    let tv1 = H_T + 4;
-    let zu2 = H_T + 5;
-    let x1 = H_T + 6;
-    let gx = H_T + 7;
-    let y = H_T + 8;
-    let x = H_T + 9;
-    let t = H_T + 10;
-    ct_fp_sqr(zu2, u);
-    ct_fp_mul(zu2, zu2, H_K + HK_Z);
-    ct_fp_add(tv1, zu2, S_ONE);
-    ct_fp_mul(tv1, tv1, zu2);
-    if ct_fp_is_zero(tv1) == 1 {
-        ct_fp_copy(x1, H_K + HK_BZA);
-    } else {
-        ct_fp_inv(tv1, tv1);
-        ct_fp_add(tv1, tv1, S_ONE);
-        ct_fp_mul(x1, H_K + HK_MBA, tv1);
+// Homogeneous Horner: d = sum_i k[base + i] xn^i xd^(n-1-i) over n
+// coefficients, xd^j at H_XDP + j (d may not alias xn).
+fn h2c_hpoly(d: u64, base: u64, n: u64, xn: u64) -> u64 {
+    ct_fp_copy(d, H_K + base + n - 1);
+    let i = n - 1;
+    while i > 0 fuel 16 {
+        i = i - 1;
+        ct_fp_mul(d, d, xn);
+        ct_fp_mul(H_T + 15, H_K + base + i, H_XDP + n - 1 - i);
+        ct_fp_add(d, d, H_T + 15);
     }
-    h2c_gx(gx, x1);
-    ct_fp_sqrt_cand(y, gx);
-    ct_fp_sqr(t, y);
-    if ct_fp_eq(t, gx) == 1 {
-        ct_fp_copy(x, x1);
+    return 0;
+}
+
+// Simplified SWU onto E1' then the 11-isogeny to E1 (RFC 9380 6.6.2, 6.6.3)
+// into the projective point d (3 slots), with no inversion: the straight-
+// line SSWU of RFC 9380 F.2 with sqrt_ratio for p = 3 mod 4 (F.2.1.2, one
+// exponentiation for both candidate roots) leaves x = xn / xd, and the
+// isogeny is evaluated on (xn, xd) homogeneously. Inputs are public.
+fn map_to_curve_g1_proj(d: u64, u: u64) -> u64 {
+    let tv1 = H_T + 3;
+    let tv2 = H_T + 4;
+    let tv3 = H_T + 5;
+    let tv4 = H_T + 6;
+    let tv5 = H_T + 7;
+    let tv6 = H_T + 8;
+    let x = H_T + 9;
+    let y = H_T + 10;
+    let t = H_T + 11;
+    let y1 = H_T + 12;
+    ct_fp_sqr(tv1, u);
+    ct_fp_mul(tv1, tv1, H_K + HK_Z);
+    ct_fp_sqr(tv2, tv1);
+    ct_fp_add(tv2, tv2, tv1);
+    ct_fp_add(tv3, tv2, S_ONE);
+    ct_fp_mul(tv3, tv3, H_K + HK_B);
+    if ct_fp_is_zero(tv2) == 1 {
+        ct_fp_copy(tv4, H_K + HK_Z);
     } else {
-        ct_fp_mul(x, zu2, x1);
-        h2c_gx(gx, x);
-        ct_fp_sqrt_cand(y, gx);
+        ct_fp_neg(tv4, tv2);
+    }
+    ct_fp_mul(tv4, tv4, H_K + HK_A);
+    ct_fp_sqr(tv2, tv3);
+    ct_fp_sqr(tv6, tv4);
+    ct_fp_mul(tv5, tv6, H_K + HK_A);
+    ct_fp_add(tv2, tv2, tv5);
+    ct_fp_mul(tv2, tv2, tv3);
+    ct_fp_mul(tv6, tv6, tv4);
+    ct_fp_mul(tv5, tv6, H_K + HK_B);
+    ct_fp_add(tv2, tv2, tv5);
+    // sqrt_ratio(tv2, tv6): y1 = u v (u v^3)^((p-3)/4)
+    ct_fp_sqr(t, tv6);
+    ct_fp_mul(tv5, tv2, tv6);
+    ct_fp_mul(t, t, tv5);
+    fp_pow_pub(y1, t, S_PM34);
+    ct_fp_mul(y1, y1, tv5);
+    ct_fp_sqr(t, y1);
+    ct_fp_mul(t, t, tv6);
+    if ct_fp_eq(t, tv2) == 1 {
+        ct_fp_copy(x, tv3);
+        ct_fp_copy(y, y1);
+    } else {
+        ct_fp_mul(y1, y1, H_SQMZ);
+        ct_fp_mul(x, tv1, tv3);
+        ct_fp_mul(y, tv1, u);
+        ct_fp_mul(y, y, y1);
     }
     if fp_sgn0(u) != fp_sgn0(y) {
         ct_fp_neg(y, y);
     }
-    // isogeny: (xnum / xden, y ynum / yden)
-    let xn = H_T + 11;
-    let xd = H_T + 12;
-    let yn = H_T + 13;
-    let yd = H_T + 14;
-    h2c_poly(xn, HK_XNUM0, HK_XNUM_N, x);
-    h2c_poly(xd, HK_XDEN0, HK_XDEN_N, x);
-    h2c_poly(yn, HK_YNUM0, HK_YNUM_N, x);
-    h2c_poly(yd, HK_YDEN0, HK_YDEN_N, x);
-    // one inversion: 1/(xd yd)
-    ct_fp_mul(t, xd, yd);
-    ct_fp_inv(t, t);
-    ct_fp_mul(xn, xn, yd);
-    ct_fp_mul(d, xn, t);
-    ct_fp_mul(yn, yn, xd);
-    ct_fp_mul(yn, yn, y);
-    ct_fp_mul(d + 1, yn, t);
+    // isogeny on x = xn / xd (xn = x, xd = tv4)
+    ct_fp_copy(H_XDP, S_ONE);
+    let j = 1;
+    while j < 16 fuel 15 {
+        ct_fp_mul(H_XDP + j, H_XDP + j - 1, tv4);
+        j = j + 1;
+    }
+    let xn = H_T + 16;
+    let xd = H_T + 17;
+    let yn = H_T + 18;
+    let yd = H_T + 19;
+    h2c_hpoly(xn, HK_XNUM0, HK_XNUM_N, x);
+    h2c_hpoly(xd, HK_XDEN0, HK_XDEN_N, x);
+    ct_fp_mul(xd, xd, tv4);
+    h2c_hpoly(yn, HK_YNUM0, HK_YNUM_N, x);
+    h2c_hpoly(yd, HK_YDEN0, HK_YDEN_N, x);
+    // (xn / xd, y yn / yd) = (xn yd : y yn xd : xd yd)
+    ct_fp_mul(d, xn, yd);
+    ct_fp_mul(t, y, yn);
+    ct_fp_mul(d + 1, t, xd);
+    ct_fp_mul(d + 2, xd, yd);
+    return 0;
+}
+
+// map_to_curve_g1 as an affine point d, d+1.
+fn map_to_curve_g1(d: u64, u: u64) -> u64 {
+    map_to_curve_g1_proj(H_T + 20, u);
+    ct_g1_to_affine(d, H_T + 20);
     return 0;
 }
 
@@ -267,10 +320,8 @@ const H_EFF_G1 = 0xd201000000010001;
 // result is the point at infinity (negligible probability).
 fn h2c_finish(d: u64, u: u64) -> u64 {
     let q = H_P + 6;
-    map_to_curve_g1(H_T + 20, u);
-    map_to_curve_g1(H_T + 22, u + 1);
-    ct_g1_from_affine(q, H_T + 20);
-    ct_g1_from_affine(q + 3, H_T + 22);
+    map_to_curve_g1_proj(q, u);
+    map_to_curve_g1_proj(q + 3, u + 1);
     ct_g1_add(q, q, q + 3);
     g1_mul_u64_pub(q, q, H_EFF_G1);
     return ct_g1_to_affine(d, q);
