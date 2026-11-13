@@ -1,5 +1,7 @@
-//! tl-ref: Tempo's TIP-20 precompile and TIP-403 registry behind the binary
-//! protocol of oracle/PROTOCOL.md (v1) on stdin/stdout, so a driver written
+//! tl-ref: Tempo's precompiles (TIP-20 and TIP-403 by default; NEW's program
+//! word selects TipFeeManager, TIP403Registry, NonceManager or
+//! ValidatorConfig) behind the binary
+//! protocol of docs/ARCHITECTURE.md, Oracle (v2) on stdin/stdout, so a driver written
 //! in tempolang (tl0) uses the reference without linking Rust. One reply
 //! frame per request frame; stdout is flushed after each reply.
 

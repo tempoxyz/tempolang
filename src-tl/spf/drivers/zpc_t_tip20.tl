@@ -177,7 +177,7 @@ fn zd_spec_arg() -> u64 {
 fn main() -> u64 {
     exec_init();
     zpc_init();
-    st_reset();
+    sx_reset();
     let spec = TEMPO_T13;
     if argc() > 1 {
         argv(1, zd_arg, 0, 16);

@@ -307,6 +307,11 @@ Notes: reth's arena subtries are modelled (they change which removals need a pro
   (sp_check_abi_lists, MalformedInput) before any Rust check runs.
 - Shared files I changed (minimal, committed 7c4a0f2): src-tl/rt.tl (+rt_fatal, +rt_mmap), exec/state.tl, evm.tl, logs.tl
   (exit(9x) -> rt_fatal, mmap -> rt_mmap). src-tl/spf/pc_nojit.tl replaces exec/pc_jit.tl in the core (no JIT).
+- After main's exec refactor (fc88457: pc_fast.tl gone, hashes in crypto/blake2f.tl / ripemd160.tl /
+  bn254_precompile.tl, forks.tl + zone_runtimes.tl): build.d mirrors exec's lists without crypto/x86_jit.tl;
+  pc_nojit.tl defines pc_jit_init / pc_sha_blocks / pc_jit_mode (2: no generated code); crypto/blake2f.tl calls
+  rt.tl's new rt_call2 instead of call2 (rt_core.tl: a trap; b2f_jit stays 0); zevm_iface.tl answers state_exists;
+  st_reset is now sx_reset. tests/spf/purity.sh's grep no longer uses -w (it missed every call with arguments).
 - Verified: assemble.tl == TempoBlockAssembler byte for byte (7 vectors, src-tl/spf/drivers/spf_t_assemble_vec*); ordered
   roots == store/mpt.tl; slots of TempoState/ZoneInbox/ZoneOutbox checked against zone_precompiles::*::slots.
 

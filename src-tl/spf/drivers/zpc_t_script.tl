@@ -223,7 +223,7 @@ fn zs_hook_end(rc: u64) -> u64 {
 fn main() -> u64 {
     exec_init();
     zpc_init();
-    st_reset();
+    sx_reset();
     read_all();
     zs_buf = arena_alloc(65536);
     zks_init();

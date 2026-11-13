@@ -519,6 +519,13 @@ fn zx_t403_changed() -> u64 {
     return 0;
 }
 
+// node/iface.tl existence probe (tempo.tl tp_miss_acct, for an empty account after
+// state_account answered IF_OK): never reached here, since state_account sets
+// tp_live_empty for every account it finds; 0 as in tempo_iface_stub.tl.
+fn state_exists(addr20: u64) -> u64 {
+    return 0;
+}
+
 // EIP-7610 collision probe: creation is disabled on zones (no CREATE reaches it).
 fn state_has_storage(addr20: u64) -> u64 {
     return 0;

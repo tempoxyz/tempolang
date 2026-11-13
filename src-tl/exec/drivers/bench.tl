@@ -169,7 +169,7 @@ fn main() -> u64 {
         store8(code + i, bn_unhex(bn_hex[2 * i]) * 16 + bn_unhex(bn_hex[2 * i + 1]));
         i = i + 1;
     }
-    st_reset();
+    sx_reset();
     let w = w_new();
     let a = w_new();
     w_set64(a, 0xcccc);

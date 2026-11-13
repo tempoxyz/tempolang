@@ -3,18 +3,13 @@ name = "tl-oracle"
 version = "0.1.0"
 edition = "2024"
 publish = false
-default-run = "tl-oracle"
-description = "Differential oracle: tl-ledger's interpreter on examples/tip20_core.tl against Tempo's Rust TIP-20 precompile"
+description = "Reference shim of the differential oracle: Tempo's Rust TIP-20 precompile behind tl-ref (docs/ARCHITECTURE.md, Oracle)"
 
 # Its own workspace: tlc stays std-only with zero dependencies; only this
 # crate pulls the reference.
 [workspace]
 
 [dependencies]
-# tlc's old Rust crate (parser, checker, interpreter, native code) for the
-# oracle's tl side: no longer in the tree; scripts/oracle-setup.sh extracts it
-# from git history into target/tempolang-rs.
-tempolang = { path = "../target/tempolang-rs" }
 # The reference: tempoxyz/tempo's TIP-20 precompile, pinned.
 tempo-precompiles = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false, features = ["test-utils"] }
 tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }

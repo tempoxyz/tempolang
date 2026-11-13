@@ -25,7 +25,7 @@ var sm_code: u64;
 
 // Runs code (bytes at sm_code, n) with calldata empty and gas 100000; returns slot key's value low64.
 fn sm_case(name: u64, n: u64, key: u64, want: u64, want_gas: u64) -> u64 {
-    st_reset();
+    sx_reset();
     let w = w_new();
     let a = w_new();
     sm_addr(a, 0xcc);

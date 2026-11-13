@@ -43,7 +43,7 @@ var tt_fresh: u64;
 
 fn setup(fork: u64, tempo: u64) -> u64 {
     tx_reset();
-    st_reset();
+    sx_reset();
     tx_set_fork(fork);
     tx_set_tempo(tempo);
     gas_set_fork(fork, tempo);
@@ -166,14 +166,14 @@ fn tn_begin() -> u64 {
 fn tn_caddr(w: u64, nonce: u64) -> u64 {
     let d = w_new();
     ev_create_addr(d, sx_slot(w), nonce);
-    st_reset();
+    sx_reset();
     return d;
 }
 
 fn tn_c2addr(w: u64, init: u64, n: u64) -> u64 {
     let d = w_new();
     ev_create2_addr(d, sx_slot(w), w64(0), init, n);
-    st_reset();
+    sx_reset();
     return d;
 }
 
@@ -302,6 +302,116 @@ fn tn_vectors() -> u64 {
     return 0;
 }
 
+
+// ---- fork-boundary writes (forks.tl tempo_fork_markers; tempo
+// crates/evm/src/block.rs f8b31d6 apply_pre_execution_changes). Code hash
+// prefixes are keccak256 of tempo's crates/contracts/src/zones.rs runtimes;
+// the T13 set matches moderato's and mainnet's live code hashes.
+// First 8 code-hash bytes (big-endian) of the address forks.tl builds.
+fn tfv_hash(pre: u64, nb: u64, lastb: u64) -> u64 {
+    let a = fk_addr(pre, nb, lastb);
+    let b = arena_alloc(32);
+    let ch = arena_alloc(32);
+    state_account(a, b, ch);
+    let v = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        v = (v << 8) | load8(ch + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+// Low 8 bytes of slot 0 of the zone factory.
+fn tfv_slot0() -> u64 {
+    let a = fk_addr(0x5af2, 2, 0);
+    let k = arena_alloc(32);
+    let v = arena_alloc(32);
+    fk_zero(k, 32);
+    state_sload(a, k, v);
+    let o = 0;
+    let i = 24;
+    while i < 32 fuel 8 {
+        o = (o << 8) | load8(v + i);
+        i = i + 1;
+    }
+    return o;
+}
+
+fn tf_vectors() -> u64 {
+    let ef = 0x309b8896ee4c1ff7;      // keccak256(0xef)
+    let none = 0xc5d2460186f7233c;    // keccak256("")
+    // (14) T9: the T2..T8 markers, no factory yet.
+    tn_begin();
+    tempo_fork_markers(TEMPO_T9, 0);
+    chk(1401, tfv_hash(0xcccccccc, 4, 1), ef);
+    chk(1402, tfv_hash(0x51653, 3, 0), ef);
+    chk(1403, tfv_hash(0xfdc0, 2, 0), ef);
+    chk(1404, tfv_hash(0x4d505, 3, 0), ef);
+    chk(1405, tfv_hash(0xb10c, 2, 0), ef);
+    chk(1406, tfv_hash(0x1060, 2, 0), ef);
+    chk(1407, tfv_hash(0xc077e, 3, 0), ef);
+    chk(1408, tfv_hash(0x5af2, 2, 0), none);
+    chk(1409, tfv_hash(0xaacc, 2, 0), none);
+    // T10: the factory (slot 0 = 1 | INITIAL_FACTORY_OWNER << 32) and the
+    // initial runtimes (zone_factory.rs initial_zone_factory_state).
+    tn_begin();
+    tempo_fork_markers(TEMPO_T10, 0);
+    chk(1410, tfv_hash(0x5af2, 2, 0), ef);
+    chk(1411, tfv_slot0(), 0xab327a1400000001);
+    chk(1412, tfv_hash(0x5ad1, 2, 0), 0x109c27a83ea58d7b);
+    chk(1413, tfv_hash(0x5a56, 2, 0), 0xf3ab166b6d8637bb);
+    chk(1414, tfv_hash(0x5a4d, 2, 0), 0x1ea2e80521c58fd7);
+    chk(1415, tfv_hash(0xaacc, 2, 0), none);
+    // T13 over a pre-T13 genesis: the T13 set (live on moderato / mainnet).
+    tn_begin();
+    tempo_fork_markers(TEMPO_T13, 0);
+    chk(1420, tfv_hash(0x5ad1, 2, 0), 0xbb0c0e14d5c2e15c);
+    chk(1421, tfv_hash(0x5a56, 2, 0), 0xcf7b19d3c186e4fd);
+    chk(1422, tfv_hash(0x5a4d, 2, 0), 0x526c5bb045b6229e);
+    // A second block changes nothing (code hashes already match).
+    let n = tns_na;
+    tempo_fork_markers(TEMPO_T13, 0);
+    chk(1423, tns_na, n);
+    chk(1424, tfv_hash(0x5ad1, 2, 0), 0xbb0c0e14d5c2e15c);
+    // T14 over a T13 genesis: T14 portal, T13 verifier and messenger.
+    tn_begin();
+    tempo_fork_markers(TEMPO_T14, TEMPO_T13);
+    chk(1430, tfv_hash(0x5ad1, 2, 0), 0x044c134910e8ecbf);
+    chk(1431, tfv_hash(0x5a56, 2, 0), 0xcf7b19d3c186e4fd);
+    chk(1432, tfv_hash(0xaacc, 2, 0), ef);
+    // T15 over a pre-T13 genesis: T15 portal.
+    tn_begin();
+    tempo_fork_markers(TEMPO_T15, 0);
+    chk(1440, tfv_hash(0x5ad1, 2, 0), 0x632c7cec9ae5b13f);
+    chk(1441, tfv_hash(0x5a4d, 2, 0), 0x526c5bb045b6229e);
+    // T15 at genesis: no upgrade, so a factory installed after genesis gets
+    // the initial runtimes (deploy_zone_factory_at_boundary only).
+    tn_begin();
+    tempo_fork_markers(TEMPO_T15, TEMPO_T15);
+    chk(1442, tfv_hash(0x5ad1, 2, 0), 0x109c27a83ea58d7b);
+    // A factory with code (genesis allocation) is left alone: no slot, no
+    // runtimes.
+    tn_begin();
+    fk_addr(0x5af2, 2, 0);
+    let w = w_new();
+    w_from_be(w, fk_a, 0, 20);
+    tn_put(w, 0, 0, bytes(1, 0x00, 0, 0, 0, 0), 1);
+    tempo_fork_markers(TEMPO_T10, 0);
+    chk(1450, tfv_hash(0x5af2, 2, 0), 0xbc36789e7a1e2814);   // keccak256(0x00)
+    chk(1451, tfv_slot0(), 0);
+    chk(1452, tfv_hash(0x5ad1, 2, 0), none);
+    // A marker keeps nonce and balance.
+    tn_begin();
+    fk_addr(0xb10c, 2, 0);
+    w_from_be(w, fk_a, 0, 20);
+    tn_put(w, 3, 5, 0, 0);
+    tempo_fork_markers(TEMPO_T6, 0);
+    chk(1460, tfv_hash(0xb10c, 2, 0), ef);
+    chk(1461, tn_acct(w), 1000 + 50 + 3);
+    tns_on = 0;
+    return 0;
+}
 
 fn main() -> u64 {
     exec_init();
@@ -603,6 +713,7 @@ fn main() -> u64 {
     chk(1004, acct_live(abi) * 10 + acct_nonce(abi), 11);
 
     tn_vectors();
+    tf_vectors();
 
     put('T'); put('O'); put('T'); put('A'); put('L'); put(' ');
     put_num(tt_pass); put(' '); put_num(tt_fail); put('\n');

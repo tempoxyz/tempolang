@@ -2,7 +2,7 @@
 fn main() -> u64 {
     exec_init();
     zpc_init();
-    st_reset();
+    sx_reset();
     gas_set_fork(FORK_OSAKA, TEMPO_T12);
     zc_gas_begin(1000000, 0);
     let a = w_new();

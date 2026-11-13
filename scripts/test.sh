@@ -56,7 +56,7 @@ tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/parse.tl tl0c/gen.
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
-oracle_replay rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl oracle/replay.tl drivers/oracle_replay.tl
+oracle_replay rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl x86.tl gen.tl oracle/trc.tl oracle/native.tl oracle/replay.tl drivers/oracle_replay.tl
 '
 # tlc is built from src-tl/tlc.files, as the seed is.
 PROGRAMS="$PROGRAMS
@@ -259,6 +259,21 @@ fi
 # against tests/golden-tl/lang2; FEES=1 adds the long fees programs).
 if [ -f scripts/lang2-test.sh ] && want lang2; then
   if TL0C="$TL0C" OUT="$T/lang2" bash scripts/lang2-test.sh > "$T/lang2.log" 2>&1; then ok "lang2 ($(tail -n 1 "$T/lang2.log"))"; else bad lang2 "$(grep FAIL "$T/lang2.log" | head -5 | tr '\n' ' ') $(tail -n 1 "$T/lang2.log")"; fi
+fi
+
+# tl-exec against the vendored GeneralStateTests subset (tests/evm/run.sh):
+# every case must pass.
+if [ -f tests/evm/run.sh ] && want evm; then
+  TL0C="$TL0C" JOBS=2 OUT="$T/evm" bash tests/evm/run.sh > "$T/evm.log" 2>&1
+  tot=$(grep '^TOTAL' "$T/evm.log" | sed 's/ (details.*//')
+  if echo "$tot" | awk '{ split($3, a, "/"); exit !(a[2] > 0 && a[1] == a[2] && NF == 4) }'; then ok "evm ($tot)"; else bad evm "${tot:-no TOTAL line}: $(grep -m3 '^FAIL' "$T/evm/cases.txt" 2>/dev/null | tr '\n' ' ')"; fi
+fi
+
+# The oracle's gate (tests/oracle/run.sh): every trace of tests/oracle
+# replayed on interp.tl and on native code, the trace mutator and the
+# planted bugs of tests/oracle/mutants.txt.
+if [ -f tests/oracle/run.sh ] && want oracle; then
+  if TL0C="$TL0C" bash tests/oracle/run.sh > "$T/oracle" 2>&1; then ok "oracle ($(grep -c '^PASS' "$T/oracle") checks)"; else bad oracle "$(grep '^FAIL' "$T/oracle" | head -n 3)"; fi
 fi
 
 echo "summary: $pass passed, $fail failed"

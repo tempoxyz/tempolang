@@ -8,7 +8,6 @@ src-tl/exec/gas.tl
 src-tl/exec/state.tl
 src-tl/crypto/webauthn.tl
 src-tl/exec/precompile.tl
-src-tl/exec/pc_fast.tl
 src-tl/spf/pc_nojit.tl
 src-tl/exec/pc_bn.tl
 src-tl/exec/pc_modexp.tl
@@ -18,5 +17,7 @@ src-tl/exec/pc_bls.tl
 src-tl/exec/evm.tl
 src-tl/exec/tx.tl
 src-tl/exec/tempo.tl
+src-tl/exec/zone_runtimes.tl
+src-tl/exec/forks.tl
 src-tl/exec/init.tl
 src-tl/exec/logs.tl

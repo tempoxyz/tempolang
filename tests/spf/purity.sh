@@ -21,7 +21,7 @@ for f in $files; do
     esac
     [ -f "$f" ] || { echo "purity: $f (listed) is missing"; bad=1; continue; }
     # strip // comments and string initializers, then look for the impure calls
-    hits=$(sed -e 's#//.*##' -e 's/"[^"]*"/""/g' "$f" | grep -nwE '(syscall6|argv|argc|mmap|mprotect|exit|read|write|call2|clock_gettime|gettimeofday|getrandom|rdtsc|open|openat)[[:space:]]*\(' || true)
+    hits=$(sed -e 's#//.*##' -e 's/"[^"]*"/""/g' "$f" | grep -nE '(^|[^A-Za-z0-9_])(syscall6|argv|argc|mmap|mprotect|exit|read|write|call2|clock_gettime|gettimeofday|getrandom|rdtsc|open|openat)[[:space:]]*\(' || true)
     if [ -n "$hits" ]; then
         echo "purity: $f uses an impure intrinsic:"
         printf '%s\n' "$hits" | sed 's/^/    /'

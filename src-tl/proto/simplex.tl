@@ -51,6 +51,10 @@
 //   F3 an honest notarize for c holds only if c's parent is notarized and
 //      every view between them is nullified (parent_ok over true facts);
 //   F4 an honest finalize for c holds only if c is notarized.
+// notarized(c) also holds at 2f+1 finalize votes for c (commonware's voter
+// treats a finalization as a notarization): those include f+1 honest
+// finalizes, and the first of them, by F4, followed 2f+1 notarize votes for
+// c, so the inference adds no notarization the votes did not already make.
 // Proof sketch: 2f+1 finalizes for b at v and 2f+1 nullifies for v share an
 // honest node (2(2f+1) - (3f+1) = f+1 > f), contradicting F2, so v is never
 // nullified. A second block b' at v notarized needs f+1 honest notarizes
@@ -249,11 +253,28 @@ fn notar_votes(b: u64) -> u64 {
     return c;
 }
 
+fn fin_votes(b: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < N fuel N {
+        c = c + k_fin(i, b);
+        i = i + 1;
+    }
+    return c;
+}
+
+// Notarized: 2f+1 notarize votes, or 2f+1 finalize votes (finalized implies
+// notarized, as commonware's voter reads a finalization: 2f+1 finalizers
+// include f+1 honest ones, each of which saw b notarized, F4).
 fn notarized(b: u64) -> u64 {
     if b == 0 {
         return 1;
     }
-    if notar_votes(b) >= quorum() {
+    let q = quorum();
+    if notar_votes(b) >= q {
+        return 1;
+    }
+    if fin_votes(b) >= q {
         return 1;
     }
     return 0;
@@ -276,12 +297,7 @@ fn finalized(b: u64) -> u64 {
     if b == 0 {
         return 1;
     }
-    let c = 0;
-    let i = 0;
-    while i < N fuel N {
-        c = c + k_fin(i, b);
-        i = i + 1;
-    }
+    let c = fin_votes(b);
     let need = quorum();
     if mutant == M_FINALIZED_F1 {
         need = 2;

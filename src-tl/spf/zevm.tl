@@ -91,7 +91,7 @@ fn zv_alloc(n: u64) -> u64 {
 // The batch starts from the parent state: an empty cache that loads lazily.
 fn zevm_batch_begin() -> u64 {
     tp_miss = 0;
-    st_reset();
+    sx_reset();
     tp_miss = 1;
     zx_bh_n = 0;
     zx_t403_i = 0;

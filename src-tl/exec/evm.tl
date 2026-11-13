@@ -1709,7 +1709,10 @@ fn ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
 // The caller did the nonce bump and warmed t. Returns the status; ev_r_gas
 // is the gas left; on success t holds the code and ev_r_len is 0.
 fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, depth: u64) -> u64 {
-    if sx_nonce[t] != 0 || sx_clen[t] != 0 || sx_has_storage(t) {
+    // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
+    // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
+    // and code hash, never storage, and the chain follows it.
+    if sx_nonce[t] != 0 || sx_clen[t] != 0 || (gas_tempo == TEMPO_NONE && sx_has_storage(t)) {
         ev_r_gas = 0;
         ev_r_out = 0;
         ev_r_len = 0;

@@ -123,9 +123,10 @@ fn read_all() -> u64 {
     return 0;
 }
 
-// Runtime hooks for shared library code (tl-exec): an abort with an exit code
-// and a fresh zeroed mapping. The SPF core builds with src-tl/spf/rt_core.tl
-// instead, where rt_fatal traps and rt_mmap bumps the arena (no syscalls).
+// Runtime hooks for shared library code (tl-exec, crypto): an abort with an
+// exit code, a fresh zeroed mapping and a call into generated code. The SPF
+// core builds with src-tl/spf/rt_core.tl instead, where rt_fatal traps,
+// rt_mmap bumps the arena and rt_call2 traps (no syscalls, no generated code).
 fn rt_fatal(code: u64) -> u64 {
     exit(code);
     return 0;
@@ -133,4 +134,8 @@ fn rt_fatal(code: u64) -> u64 {
 
 fn rt_mmap(n: u64) -> u64 {
     return mmap(n);
+}
+
+fn rt_call2(f: u64, a: u64, b: u64) -> u64 {
+    return call2(f, a, b);
 }

@@ -25,7 +25,8 @@
 //                                    256), as crypto/x86_jit.tl's
 //                                    xj_blake2b_build() makes; when set,
 //                                    blake2f runs whole 10-round blocks
-//                                    there (call2) and the rest here.
+//                                    there (rt.tl's rt_call2) and the rest
+//                                    here.
 
 var b2f_v: [u64; 16];
 var b2f_m: [u64; 16];
@@ -147,7 +148,7 @@ fn blake2f(rounds: u64, h: u64, m: u64, t: u64, f: u64) -> u64 {
             store64(b2f_st + 128 + 8 * i, b2f_m[i]);
             i = i + 1;
         }
-        call2(b2f_jit, b2f_st, rounds / 10);
+        rt_call2(b2f_jit, b2f_st, rounds / 10);
         i = 0;
         while i < 16 fuel 16 {
             b2f_v[i] = load64(b2f_st + 8 * i);

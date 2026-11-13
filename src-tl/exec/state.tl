@@ -63,7 +63,7 @@ var jr_b: [u64; SX_JMAX];
 var jr_w: u64;
 var jr_n: u64;
 var sx_refund: u64;
-var sx_gen: u64;           // bumped by st_reset: code addresses are stable within one
+var sx_gen: u64;           // bumped by sx_reset: code addresses are stable within one
 
 fn sx_init() -> u64 {
     if sx_inited == 1 {
@@ -115,7 +115,7 @@ fn sx_mix(x: u64) -> u64 {
     return h ^ (h >> 32);
 }
 
-// Bytes on the state heap (code); reset by st_reset.
+// Bytes on the state heap (code); reset by sx_reset.
 fn sx_halloc(n: u64) -> u64 {
     let m = (n + 7) / 8 * 8;
     if sx_htop + m > SX_HEAP {
@@ -420,7 +420,7 @@ fn sx_tclear() -> u64 {
     return 0;
 }
 
-fn st_reset() -> u64 {
+fn sx_reset() -> u64 {
     let i = 0;
     while i < sx_n fuel SX_MAXA {
         store64(sx_ahash + 8 * sx_aslot[i], 0);

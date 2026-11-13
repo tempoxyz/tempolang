@@ -8,7 +8,7 @@
 //   SKIP <test> <d> <g> <v> <reason>   (evm_unsupported set by the evm)
 // then "TOTAL <pass> <fail> <skip>". With argv[2] = count it only parses
 // the file (and every 0x string in it) and prints "COUNT <cases>".
-// Call order per case: st_reset, tx_reset, pre (acct_get, acct_set_nonce,
+// Call order per case: sx_reset, tx_reset, pre (acct_get, acct_set_nonce,
 // balance via acct_balance, acct_set_code, sto_set), env_set for every ENV_x,
 // tx_set / tx_set_data / access list / blob hashes, tx_set_fork, tx_run.
 
@@ -583,7 +583,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
     st_d = j_num(j_get(ix, K_DATA));
     st_g = j_num(j_get(ix, K_GAS));
     st_v = j_num(j_get(ix, K_VALUE));
-    st_reset();
+    sx_reset();
     tx_reset();
     st_load_pre(j_get(test, K_PRE));
     let env = j_get(test, K_ENV);
