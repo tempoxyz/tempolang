@@ -37,6 +37,8 @@ var tk_e: [u64; MAX_TOKS];
 var tk_line: [u64; MAX_TOKS];
 var n_tok: u64;
 var lex_line: u64;
+// The byte offset of that byte.
+var lex_pos: u64;
 
 fn is_alpha(c: u64) -> u64 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -139,6 +141,7 @@ fn lex() -> u64 {
                 tag = single(c);
                 if tag == 99 {
                     lex_line = line;
+                    lex_pos = start;
                     return 1;
                 }
                 i = i + 1;

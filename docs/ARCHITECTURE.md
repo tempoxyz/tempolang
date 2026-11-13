@@ -65,6 +65,35 @@ to a static x86-64 ELF. What it can't prove statically it checks at run time
 and traps: arithmetic overflow, out-of-bounds indexing, exhausted loop fuel and
 recursion deeper than a fixed limit.
 
+A program is several files concatenated in order (no imports), each followed
+by the separator byte 0x1c; `priv` before an item (fn, var, const, struct)
+keeps its name private to its file. Intrinsic names (the syscalls, the arena,
+`mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, ...) are
+reserved. An argument naming a global array or struct passes its address.
+tl0c keeps each function's nine hottest locals in registers (rbx, r12-r15,
+r8-r11), weighted by loop depth, and the adc/sbb carry in r11.
+
+#### tl0 safety: past bug classes as compile errors
+
+Attributes on a function turn on checks that run after the program compiles
+(`src-tl/tl0c/safety.tl`; `tlc check0` reports costs, trap sites and
+allocation), so a program without them compiles as before:
+
+- `@run` (a run-phase entry: nothing it reaches allocates) and `@init`;
+- `@bound(N)`: worst-case steps, callees included, at most N (loops count
+  by fuel or a proven iteration bound);
+- `@total`: every trap site in it is proven unreachable and it calls only
+  `@total` functions; `@consensus` is `@run` and `@total`;
+- `@must`: its result is never dropped, overwritten unread or shadowed;
+- `@rec(N)`: recursion whose first parameter drops at every call, depth at
+  most N, with a cost bound through it;
+- `@pre(...)`: preconditions assumed in the body and proven at each call;
+  `@range(N)` on a var: every store is proven to keep it at most N;
+- `@trusted`: audited primitives (`src-tl/lib/mem.tl`'s typed arena
+  accessors) that `@total` code may call.
+
+u256.tl's limb functions carry `@total`/`@bound` contracts.
+
 ## Bootstrap
 
 - **tlc** (`src-tl/`, the files `src-tl/tlc.files` lists) is the whole

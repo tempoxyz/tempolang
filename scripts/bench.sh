@@ -19,7 +19,7 @@ OUT="${TL_BENCH_OUT:-target/tlbench}"
 mkdir -p "$OUT"
 for f in rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/native.tl bench/tlbench.tl; do
     cat "src-tl/$f"
-    echo
+    printf '\n\034'
 done | "$TL0C" build0 > "$OUT/tlbench.tmp"
 chmod +x "$OUT/tlbench.tmp"
 mv "$OUT/tlbench.tmp" "$OUT/tlbench"

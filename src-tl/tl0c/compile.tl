@@ -10,8 +10,11 @@ fn tl0c_main() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
+    t0_scope();
     decls();
     gen_program();
+    // The attribute checks (tl0c/safety.tl), on a program pass 2 accepted.
+    sf_check();
     if asm_len > ELF_CODE_CAP {
         t0_fail(45);
     }

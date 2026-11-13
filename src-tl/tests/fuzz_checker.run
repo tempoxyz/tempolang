@@ -1,4 +1,5 @@
-# tests/fuzz_checker.rs, frozen: the tl0 checker fuzzer (check.tl against interp.tl). Counts equal the Rust implementation's (RUST_COUNTS).
+# tests/fuzz_checker.rs, frozen: the tl0 checker fuzzer (check.tl against interp.tl). Counts equal the Rust implementation's
+# (RUST_COUNTS) up to its scalar-slot bug: random states now set s0 s1 s2 in states 2 3 4 (fuzz_checker.tl's fc_random_state).
 run - examples/tip20_core.tl 0x5eedc4ec 300 => tests/golden-tl/fuzz_checker-300.out
 # The same with the checker as a separate process (drivers/check.tl's build).
 run $B/check examples/tip20_core.tl 0x5eedc4ec 300 => tests/golden-tl/fuzz_checker-300.out

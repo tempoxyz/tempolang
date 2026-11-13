@@ -49,6 +49,8 @@ const P_BANG = 27;
 const P_LT = 28;
 const P_GT = 29;
 const P_EQ = 30;
+// "@" starts a fn attribute (tl0c/safety.tl).
+const P_AT = 31;
 const P_NONE = 99;
 
 // Symbols of kw_text's words: the keywords (S_CONST..S_CONTINUE), the type
@@ -90,7 +92,7 @@ const S_CALL2 = 33;
 const S_SYSCALL6 = 34;
 const S_BUFADDR = 35;
 // Intrinsics added after the seed (S_ARENA_RESERVE..S_NW_LAST): a program's
-// own function of the same name wins over them (fn_def checked first).
+// function may not take their names (error 19, like every intrinsic).
 const S_ARENA_RESERVE = 36;
 const S_MULHI = 37;
 const S_ADC = 38;
@@ -459,6 +461,9 @@ fn lx_punct1(c: u64) -> u64 {
     if c == '=' {
         return P_EQ;
     }
+    if c == '@' {
+        return P_AT;
+    }
     return P_NONE;
 }
 
@@ -473,6 +478,11 @@ fn t0_lex() -> u64 {
                 line = line + 1;
                 i = i + 1;
             } else if c == ' ' || c == '\t' || c == '\r' {
+                i = i + 1;
+            } else if c == 28 {
+                // A file separator (tl0c/scope.tl): the next token starts
+                // a file.
+                scope_file_break();
                 i = i + 1;
             } else if c == '/' && lx_get(i + 1) == '/' {
                 while i < len && src[i] != '\n' fuel MAX_SRC {

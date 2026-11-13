@@ -67,6 +67,8 @@ var n_fl: u64;
 var vr_sym: [u64; MAX_VR];
 var vr_ty: [u64; MAX_VR];
 var vr_init: [u64; MAX_VR];
+// The line of each var's name (a duplicate is reported there).
+var vr_line: [u64; MAX_VR];
 var n_vr: u64;
 
 // The RW segment's size so far, and the hidden runtime words' address.
@@ -426,6 +428,14 @@ fn decl_struct() -> u64 {
 
 fn decl_fn() -> u64 {
     let name = p_ident();
+    // A duplicate is reported at its name, not where its body ends.
+    let nline = tok_line[tp - 1];
+    // Intrinsic names are reserved: a function of that name would silently
+    // replace the intrinsic for the whole build (error 19).
+    if name >= S_EXIT && name <= S_NW_LAST {
+        fail_at(19, nline);
+    }
+    sf_attr_fn(name);
     if n_fl == MAX_FN {
         t0_fail(45);
     }
@@ -471,7 +481,7 @@ fn decl_fn() -> u64 {
         tp = tp + 1;
     }
     if fn_def[name] {
-        t0_fail(21);
+        fail_at(21, nline);
     }
     fn_def[name] = 1;
     fn_np[name] = np;
@@ -511,7 +521,7 @@ fn layout_vars() -> u64 {
                     }
                 }
                 if gv_def[n] {
-                    t0_fail(22);
+                    fail_at(22, vr_line[i]);
                 }
                 gv_def[n] = 1;
                 gv_addr[n] = T0_DATA_BASE + addr;
@@ -558,6 +568,12 @@ fn decls() -> u64 {
     data_size = 8;
     tp = 0;
     while tok_kind[tp] != TK_EOF fuel MAX_TOK {
+        // @attributes before a fn (tl0c/safety.tl).
+        sf_attrs();
+        // priv: the item is file-private (tl0c/scope.tl renamed it).
+        if scope_priv_at(tp) {
+            tp = tp + 1;
+        }
         if eat_kw(S_CONST) {
             let n = p_ident();
             want_p(P_EQ);
@@ -577,6 +593,8 @@ fn decls() -> u64 {
             decl_struct();
         } else if eat_kw(S_VAR) {
             let n = p_ident();
+            let nl = tok_line[tp - 1];
+            sf_attr_var(n);
             want_p(P_COLON);
             let t = p_ty();
             let init = 0;
@@ -594,6 +612,7 @@ fn decls() -> u64 {
             vr_sym[n_vr] = n;
             vr_ty[n_vr] = t;
             vr_init[n_vr] = init;
+            vr_line[n_vr] = nl;
             n_vr = n_vr + 1;
         } else if eat_kw(S_FN) {
             decl_fn();

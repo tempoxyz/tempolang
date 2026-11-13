@@ -1,0 +1,1 @@
+tests/tlc/perr_states_limit.tl:34: error[limit]: more than 32 state variables

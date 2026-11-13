@@ -26,6 +26,9 @@ const MAX_LOOPS = 65536;
 const T0_ARENA_SIZE = 17179869184;
 
 var r_sym: u64;
+// The code length right after the last comparison's movzx, and its cc.
+var t0_cc_end: u64;
+var t0_cc: u64;
 var r_ty: u64;
 
 var t0_g_trap: u64;
@@ -75,6 +78,246 @@ fn gen_slot() -> u64 {
     return asm_neg32(8 * n_slots);
 }
 
+// ---- locals in registers ----
+// Each function is compiled twice. The first pass (rc_mode 1) only counts
+// the accesses to every frame slot and parameter, weighted by loop depth;
+// its code is thrown away (asm_len, labels and fixups rewound). The second
+// keeps the RC_NREG hottest of them in rbx, r12, r13, r14 and r15 for the
+// whole function: saved to extra frame slots after the prologue and restored
+// at the ret label, parameters loaded once. tl0 locals have no address and
+// calls cannot reach the caller's frame, so a local never needs writing
+// back; tl0c functions save what they use, syscalls keep these registers,
+// and call2 (foreign code) is wrapped in push/pop. Every place that touched
+// a local's [rbp + disp32] goes through t0_loc_*.
+
+const RC_SLOTS = 8192;
+const RC_N = 8448;
+const RC_NREG = 9;
+var rc_mode: u64;
+var rc_cnt: [u64; RC_N];
+var rc_reg: [u8; RC_N];
+var rc_list: [u64; RC_N];
+var rc_n: u64;
+var rc_used: [u64; 16];
+var rc_nused: u64;
+// Pass 2: the frame slots pass 1 found; the saved registers go after them.
+var rc_save_base: u64;
+
+// The counter index of displacement d (slots 1.., then parameters), or RC_N.
+fn rc_key(d: u64) -> u64 {
+    if d >= 0x80000000 {
+        let k = (0x100000000 - d) / 8;
+        if k < RC_SLOTS {
+            return k;
+        }
+        return RC_N;
+    }
+    let k = (d - 16) / 8;
+    if k < RC_N - RC_SLOTS {
+        return RC_SLOTS + k;
+    }
+    return RC_N;
+}
+
+// The register (number + 1) holding the local at d, or 0 (counts it in the
+// first pass).
+fn rc_use(d: u64) -> u64 {
+    let k = rc_key(d);
+    if k == RC_N {
+        return 0;
+    }
+    if rc_mode == 1 {
+        let sh = 3 * n_loops;
+        if sh > 30 {
+            sh = 30;
+        }
+        if rc_cnt[k] == 0 {
+            rc_list[rc_n] = k;
+            rc_n = rc_n + 1;
+        }
+        rc_cnt[k] = rc_cnt[k] + (1 << sh);
+        return 0;
+    }
+    return rc_reg[k];
+}
+
+// rax = the local at d.
+fn t0_loc_load(d: u64) -> u64 {
+    let r = rc_use(d);
+    if r == 0 {
+        asm_frame_load(d);
+        return 0;
+    }
+    r = r - 1;
+    asm_rex(1, r, 0);
+    asm_byte(0x89);
+    asm_byte(0xc0 | ((r & 7) << 3));
+    return 0;
+}
+
+// The local at d = rax.
+fn t0_loc_store(d: u64) -> u64 {
+    let r = rc_use(d);
+    if r == 0 {
+        asm_frame_store(d);
+        return 0;
+    }
+    r = r - 1;
+    asm_rex(1, 0, r);
+    asm_byte(0x89);
+    asm_byte(0xc0 | (r & 7));
+    return 0;
+}
+
+// op rax, the local at d (op one of the REX.W r64, r/m64 opcodes).
+fn t0_loc_op(op: u64, d: u64) -> u64 {
+    let r = rc_use(d);
+    if r == 0 {
+        asm_b3(0x48, op, 0x85);
+        asm_u32(d);
+        return 0;
+    }
+    r = r - 1;
+    asm_rex(1, 0, r);
+    asm_byte(op);
+    asm_byte(0xc0 | (r & 7));
+    return 0;
+}
+
+// rcx = the local at d.
+fn t0_loc_rcx(d: u64) -> u64 {
+    let r = rc_use(d);
+    if r == 0 {
+        asm_b3(0x48, 0x8b, 0x8d);
+        asm_u32(d);
+        return 0;
+    }
+    r = r - 1;
+    asm_rex(1, 1, r);
+    asm_byte(0x8b);
+    asm_byte(0xc8 | (r & 7));
+    return 0;
+}
+
+// A loop's fuel step on the counter at d: 0 traps, else it goes down by 1.
+fn t0_loc_fuel(d: u64) -> u64 {
+    let r = rc_use(d);
+    if r == 0 {
+        asm_fuel_step(d, t0_g_trap);
+        return 0;
+    }
+    r = r - 1;
+    // test r, r; jz trap; sub r, 1
+    asm_rex(1, r, r);
+    asm_byte(0x85);
+    asm_byte(0xc0 | ((r & 7) << 3) | (r & 7));
+    asm_jcc(CC_E, t0_g_trap);
+    asm_rex(1, 0, r);
+    asm_byte(0x83);
+    asm_byte(0xe8 | (r & 7));
+    asm_byte(1);
+    return 0;
+}
+
+// mov [rbp + d], r (save 1) or mov r, [rbp + d] (save 0).
+fn rc_frame_reg(save: u64, r: u64, d: u64) -> u64 {
+    asm_rex(1, r, 0);
+    if save {
+        asm_byte(0x89);
+    } else {
+        asm_byte(0x8b);
+    }
+    asm_byte(0x85 | ((r & 7) << 3));
+    asm_u32(d);
+    return 0;
+}
+
+// Around code that clobbers r8-r11 (syscalls, the runtime routines,
+// syscall6's argument registers): push (1) or pop (0) all of r8-r11, since
+// any caller up the stack may keep a local (or the carry) in them; with
+// full, also rbx and r12-r15 (call2's foreign code need not keep them).
+// Emitted before the arguments are evaluated and after the operation, so
+// popped arguments never overwrite a live register.
+// Register j of rbx, r12, r13, r14, r15, r8, r9, r10, r11.
+fn rc_vol_reg(j: u64) -> u64 {
+    if j == 0 {
+        return 3;
+    }
+    if j < 5 {
+        return 11 + j;
+    }
+    return j + 3;
+}
+fn rc_save_vol(push: u64, full: u64) -> u64 {
+    let first = 5;
+    if full {
+        first = 0;
+    }
+    let i = 0;
+    while i < 9 - first fuel 9 {
+        let j = first + i;
+        if push == 0 {
+            j = 8 - i;
+        }
+        let r = rc_vol_reg(j);
+        asm_rex(0, 0, r);
+        if push {
+            asm_byte(0x50 | (r & 7));
+        } else {
+            asm_byte(0x58 | (r & 7));
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// After the counting pass: the hottest counters get registers.
+fn rc_assign() -> u64 {
+    rc_nused = 0;
+    while rc_nused < RC_NREG fuel RC_NREG {
+        let best = RC_N;
+        let bc = 3;
+        let i = 0;
+        while i < rc_n fuel RC_N {
+            let k = rc_list[i];
+            if rc_reg[k] == 0 && rc_cnt[k] > bc {
+                bc = rc_cnt[k];
+                best = k;
+            }
+            i = i + 1;
+        }
+        if best == RC_N {
+            break;
+        }
+        // rbx, r12-r15, then r8-r10, and r11 unless it holds the carry.
+        if rc_nused == 8 && cy_used {
+            break;
+        }
+        let r = 3;
+        if rc_nused > 0 && rc_nused < 5 {
+            r = 11 + rc_nused;
+        } else if rc_nused >= 5 {
+            r = rc_nused + 3;
+        }
+        rc_reg[best] = r + 1;
+        rc_used[rc_nused] = r;
+        rc_nused = rc_nused + 1;
+    }
+    return 0;
+}
+
+fn rc_clear() -> u64 {
+    let i = 0;
+    while i < rc_n fuel RC_N {
+        rc_cnt[rc_list[i]] = 0;
+        rc_reg[rc_list[i]] = 0;
+        i = i + 1;
+    }
+    rc_n = 0;
+    rc_nused = 0;
+    return 0;
+}
+
 // rax = the address of global s (Gen::place on a name); its type.
 fn gen_place_global(s: u64) -> u64 {
     if gv_def[s] == 0 {
@@ -102,7 +345,7 @@ fn gen_value(k: u64) -> u64 {
         let s = r_sym;
         let d = gen_local(s);
         if d != 0 {
-            asm_frame_load(d - 1);
+            t0_loc_load(d - 1);
             return 0;
         }
         if cn_def[s] {
@@ -202,6 +445,180 @@ fn gen_op(op: u64) -> u64 {
     } else {
         asm_cmp_set(CC_AE);
     }
+    let cc = t0_op_cc(op);
+    if cc != 99 {
+        t0_cc_end = asm_len;
+        t0_cc = cc;
+    }
+    return 0;
+}
+
+// ---- immediate / memory right operands ----
+// When a binary operator's right operand is a lone number, const or local
+// (no postfix, and no tighter operator follows), it is used in place: an
+// imm32 or [rbp + disp32] operand, or loaded straight into rcx, instead of
+// push rax / eval / mov rcx, rax / pop rax. Traps are unchanged: add and
+// sub still jc on the carry, shifts by a constant > 63 and every other
+// case still go through gen_op.
+
+// The simple right operand at tp for an operator of level lv: 1 = an
+// immediate (r_sym holds the value), 2 = a local (r_sym holds disp), 0 = none.
+fn t0_simple_rhs(lv: u64) -> u64 {
+    let k = tok_kind[tp];
+    if k != TK_NUM && k != TK_IDENT {
+        return 0;
+    }
+    let save = tp;
+    tp = tp + 1;
+    let nlv = gen_binop();
+    let nk = tok_kind[tp];
+    let nv = tok_val[tp];
+    tp = save;
+    if nlv > lv {
+        return 0;
+    }
+    if nk == TK_P && (nv == P_LS || nv == P_DOT || nv == P_LP) {
+        return 0;
+    }
+    if k == TK_NUM {
+        r_sym = tok_val[tp];
+        return 1;
+    }
+    let s = tok_val[tp];
+    if s <= S_CONTINUE {
+        return 0;
+    }
+    let d = gen_local(s);
+    if d != 0 {
+        r_sym = d - 1;
+        return 2;
+    }
+    if cn_def[s] {
+        r_sym = cn_val[s];
+        return 1;
+    }
+    return 0;
+}
+
+// The REX.W opcode of op rax, r/m64 (mem form) for op, or 0.
+fn t0_op_rm(op: u64) -> u64 {
+    if op == P_PLUS {
+        return 0x03;
+    }
+    if op == P_MINUS {
+        return 0x2b;
+    }
+    if op == P_AMP {
+        return 0x23;
+    }
+    if op == P_PIPE {
+        return 0x0b;
+    }
+    if op == P_CARET {
+        return 0x33;
+    }
+    if op == P_EQEQ || op == P_NE || op == P_LT || op == P_LE || op == P_GT || op == P_GE {
+        return 0x3b;
+    }
+    return 0;
+}
+
+// The condition code of a comparison operator, or 99.
+fn t0_op_cc(op: u64) -> u64 {
+    if op == P_EQEQ {
+        return CC_E;
+    }
+    if op == P_NE {
+        return CC_NE;
+    }
+    if op == P_LT {
+        return CC_B;
+    }
+    if op == P_LE {
+        return ASM_CC_BE;
+    }
+    if op == P_GT {
+        return ASM_CC_A;
+    }
+    if op == P_GE {
+        return CC_AE;
+    }
+    return 99;
+}
+
+// After rax op= operand: the trap check or the comparison's setcc.
+fn t0_op_tail(op: u64) -> u64 {
+    if op == P_PLUS || op == P_MINUS {
+        asm_jcc(CC_B, t0_g_trap);
+        return 0;
+    }
+    let cc = t0_op_cc(op);
+    if cc != 99 {
+        asm_setcc(cc);
+        asm_movzx_eax_al();
+        t0_cc_end = asm_len;
+        t0_cc = cc;
+    }
+    return 0;
+}
+
+// Jump to l when rax is false. Right after a comparison's setcc; movzx
+// (nothing bound or emitted since) those 6 bytes are dropped and the
+// comparison's flags jump directly: jcc (not cc), l.
+fn t0_jfalse(l: u64) -> u64 {
+    if t0_cc_end != 0 && t0_cc_end == asm_len {
+        asm_len = asm_len - 6;
+        t0_cc_end = 0;
+        asm_jcc(t0_cc ^ 1, l);
+        return 0;
+    }
+    asm_test_rax();
+    asm_jcc(CC_E, l);
+    return 0;
+}
+
+// rax = rax op (the simple operand of kind sk, value v).
+fn t0_gen_op_simple(op: u64, sk: u64, v: u64) -> u64 {
+    let rm = t0_op_rm(op);
+    if sk == 2 {
+        if rm != 0 {
+            t0_loc_op(rm, v);
+            t0_op_tail(op);
+            return 0;
+        }
+        t0_loc_rcx(v);
+        gen_op(op);
+        return 0;
+    }
+    if op == P_AMP && v == 0xffffffff {
+        // mov eax, eax
+        asm_b2(0x89, 0xc0);
+        return 0;
+    }
+    if rm != 0 && v < 0x80000000 {
+        // op rax, imm32: the rax-only opcode is rm + 2 (05 2d 25 0d 35 3d).
+        asm_b2(0x48, rm + 2);
+        asm_u32(v);
+        t0_op_tail(op);
+        return 0;
+    }
+    if (op == P_SHL || op == P_SHR) && v < 64 {
+        if op == P_SHL {
+            asm_b3(0x48, 0xc1, 0xe0);
+        } else {
+            asm_b3(0x48, 0xc1, 0xe8);
+        }
+        asm_byte(v);
+        return 0;
+    }
+    if v < 0x80000000 {
+        // mov ecx, imm32
+        asm_byte(0xb9);
+        asm_u32(v);
+    } else {
+        asm_movabs_rcx(v);
+    }
+    gen_op(op);
     return 0;
 }
 
@@ -237,11 +654,44 @@ fn gen_expr(min: u64) -> u64 {
             }
             asm_bind(end);
         } else {
-            gen_value(k);
-            asm_push_rax();
-            gen_value(gen_expr(lv + 1));
-            asm_bin_operands();
-            gen_op(op);
+            // A local on the left can be loaded after the right operand: a
+            // tl0 expression cannot change a local (calls cannot reach the
+            // caller's frame), and the load cannot trap.
+            let ld = 0;
+            if k == T0_K_NAME {
+                ld = gen_local(r_sym);
+            }
+            let sk = 0;
+            if ld == 0 {
+                gen_value(k);
+                sk = t0_simple_rhs(lv);
+            } else {
+                sk = t0_simple_rhs(lv);
+                if sk != 0 {
+                    t0_loc_load(ld - 1);
+                    ld = 0;
+                }
+            }
+            if ld != 0 {
+                gen_value(gen_expr(lv + 1));
+                let rm = t0_op_rm(op);
+                if op == P_PLUS || op == P_AMP || op == P_PIPE || op == P_CARET {
+                    t0_loc_op(rm, ld - 1);
+                    t0_op_tail(op);
+                } else {
+                    asm_mov_rcx_rax();
+                    t0_loc_load(ld - 1);
+                    gen_op(op);
+                }
+            } else if sk != 0 {
+                t0_gen_op_simple(op, sk, r_sym);
+                tp = tp + 1;
+            } else {
+                asm_push_rax();
+                gen_value(gen_expr(lv + 1));
+                asm_bin_operands();
+                gen_op(op);
+            }
         }
         k = K_VAL;
     }
@@ -352,16 +802,106 @@ fn ty_aggregate(t: u64) -> u64 {
     return k == TYK_ARR || k == TYK_ARRN || k == TYK_STRUCT;
 }
 
+// ---- simple intrinsic arguments ----
+// A two-argument intrinsic (rax, rcx) or adc/sbb (rax, rcx, rdx) whose
+// later arguments are each a lone number, const or local (or, for adc/sbb's
+// carry-in, carry()) loads them straight into rcx and rdx after the first
+// argument's value, instead of push / eval / pop. Such arguments have no
+// effects and cannot trap, and carry() is still read after the first
+// argument, so the result is unchanged; a carry-in read from carry() is
+// 0 or 1 by construction, so its range check is dropped.
+
+var sa_k: u64;
+var sa_v: u64;
+
+// The token ending the argument starting at token t: its "," or ")".
+fn t0_arg_end(t: u64) -> u64 {
+    let depth = 0;
+    while tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if tok_kind[t] == TK_P {
+            let v = tok_val[t];
+            if v == P_LP || v == P_LS {
+                depth = depth + 1;
+            } else if v == P_RP || v == P_RS {
+                if depth == 0 {
+                    return t;
+                }
+                depth = depth - 1;
+            } else if v == P_COMMA && depth == 0 {
+                return t;
+            }
+        }
+        t = t + 1;
+    }
+    return t;
+}
+
+// Whether token t is a simple argument followed by end (P_COMMA or P_RP):
+// sa_k 1 an immediate sa_v, 2 a local at displacement sa_v.
+fn t0_simple_at(t: u64, end: u64) -> u64 {
+    if tok_kind[t + 1] != TK_P || tok_val[t + 1] != end {
+        return 0;
+    }
+    if tok_kind[t] == TK_NUM {
+        sa_k = 1;
+        sa_v = tok_val[t];
+        return 1;
+    }
+    if tok_kind[t] != TK_IDENT || tok_val[t] <= S_CONTINUE {
+        return 0;
+    }
+    let d = gen_local(tok_val[t]);
+    if d != 0 {
+        sa_k = 2;
+        sa_v = d - 1;
+        return 1;
+    }
+    if cn_def[tok_val[t]] {
+        sa_k = 1;
+        sa_v = cn_val[tok_val[t]];
+        return 1;
+    }
+    return 0;
+}
+
+// Whether tokens t.. are carry() then ")" (carry the intrinsic).
+fn t0_carry_at(t: u64) -> u64 {
+    return tok_kind[t] == TK_IDENT && tok_val[t] == S_CARRY && fn_def[S_CARRY] == 0 && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP && tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_RP && tok_kind[t + 3] == TK_P && tok_val[t + 3] == P_RP;
+}
+
+// Register dst (1 rcx, 2 rdx) = the simple argument at token t (re-read).
+fn t0_load_simple(t: u64, end: u64, dst: u64) -> u64 {
+    t0_simple_at(t, end);
+    if sa_k == 1 {
+        if sa_v < 0x80000000 {
+            asm_byte(0xb8 | dst);
+            asm_u32(sa_v);
+        } else {
+            asm_b2(0x48, 0xb8 | dst);
+            asm_u64(sa_v);
+        }
+        return 0;
+    }
+    let r = rc_use(sa_v);
+    if r == 0 {
+        asm_b3(0x48, 0x8b, 0x85 | (dst << 3));
+        asm_u32(sa_v);
+        return 0;
+    }
+    r = r - 1;
+    asm_rex(1, dst, r);
+    asm_byte(0x8b);
+    asm_byte(0xc0 | (dst << 3) | (r & 7));
+    return 0;
+}
+
 // A call after "(": an intrinsic or a function; rax = its result.
 fn gen_call(n: u64) -> u64 {
     // 0 a function, 1 one argument, 2 two (rax, rcx), 3 (x, buf, y, z), 4 argc,
     // 5 three pushed (mprotect, call2), 6 seven pushed (syscall6), 7 a buffer
     // (bufaddr).
     let kind = 0;
-    if fn_def[n] != 0 && n >= S_ARENA_RESERVE && n <= S_NW_LAST {
-        // A program's own function wins over a post-seed intrinsic.
-        kind = 0;
-    } else if n == S_NOT || n == S_ARENA_RESERVE {
+    if n == S_NOT || n == S_ARENA_RESERVE {
         kind = 1;
     } else if n == S_MULHI || n == S_ROTL || n == S_ROTR {
         kind = 2;
@@ -388,7 +928,52 @@ fn gen_call(n: u64) -> u64 {
     }
     let na = 0;
     let buf = 0;
-    while eat_p(P_RP) == 0 fuel MAX_TOK {
+    // The intrinsics that clobber r8-r11.
+    let vol = 0;
+    if kind == 3 || kind == 6 || n == S_ARENA || n == S_MMAP || ((n == S_MPROTECT || n == S_CALL2) && kind == 5) {
+        vol = 1;
+        if n == S_CALL2 {
+            vol = 2;
+        }
+        rc_save_vol(1, vol == 2);
+    }
+    // 1: rax, rcx loaded directly; 2: rax, rcx, rdx; 3: and rdx = carry().
+    let fast = 0;
+    if kind == 2 || (kind == 5 && (n == S_ADC || n == S_SBB)) {
+        let e0 = t0_arg_end(tp);
+        if tok_kind[e0] == TK_P && tok_val[e0] == P_COMMA && e0 > tp {
+            let a1 = e0 + 1;
+            if kind == 2 && t0_simple_at(a1, P_RP) {
+                gen_value(gen_expr(1));
+                want_p(P_COMMA);
+                t0_load_simple(a1, P_RP, 1);
+                tp = a1 + 2;
+                na = 2;
+                fast = 1;
+            } else if kind == 5 && t0_simple_at(a1, P_COMMA) {
+                let a2 = a1 + 2;
+                if t0_simple_at(a2, P_RP) {
+                    fast = 2;
+                } else if t0_carry_at(a2) {
+                    fast = 3;
+                }
+                if fast != 0 {
+                    gen_value(gen_expr(1));
+                    want_p(P_COMMA);
+                    t0_load_simple(a1, P_COMMA, 1);
+                    if fast == 2 {
+                        t0_load_simple(a2, P_RP, 2);
+                        tp = a2 + 2;
+                    } else {
+                        // The carry-in is r11 itself (below).
+                        tp = a2 + 4;
+                    }
+                    na = 3;
+                }
+            }
+        }
+    }
+    while fast == 0 && eat_p(P_RP) == 0 fuel MAX_TOK {
         let k = gen_expr(1);
         if (kind == 3 && na == 1) || (kind == 7 && na == 0) {
             if k != T0_K_NAME {
@@ -447,7 +1032,9 @@ fn gen_call(n: u64) -> u64 {
         if na != 2 {
             t0_fail(39);
         }
-        asm_bin_operands();
+        if fast == 0 {
+            asm_bin_operands();
+        }
         if n == S_WADD {
             asm_add_rax_rcx();
         } else if n == S_WSUB {
@@ -511,22 +1098,34 @@ fn gen_call(n: u64) -> u64 {
             // pop rdx (c); pop rcx (b); pop rax (a); c > 1 traps;
             // shr edx, 1 (CF = c); adc/sbb rax, rcx; setb dl; movzx edx, dl;
             // [cy_addr] = rdx.
-            asm_pop_rdx();
-            asm_pop_rcx();
-            asm_pop_rax();
-            asm_b2(0x48, 0x83);
-            asm_b2(0xfa, 0x01);
-            asm_jcc(ASM_CC_A, t0_g_trap);
-            asm_b2(0xd1, 0xea);
+            if fast == 0 {
+                asm_pop_rdx();
+                asm_pop_rcx();
+                asm_pop_rax();
+            }
+            if fast != 3 {
+                asm_b2(0x48, 0x83);
+                asm_b2(0xfa, 0x01);
+                asm_jcc(ASM_CC_A, t0_g_trap);
+            }
+            // CF = the carry-in: shr r11d, 1 (carry() itself, 0 or 1) or
+            // shr edx, 1; adc/sbb rax, rcx; r11 = CF: setb r11b; movzx
+            // r11d, r11b. The carry lives in r11, which no local uses
+            // when the program calls adc, sbb or carry.
+            if fast == 3 {
+                asm_b3(0x41, 0xd1, 0xeb);
+            } else {
+                asm_b2(0xd1, 0xea);
+            }
             if n == S_ADC {
                 asm_b3(0x48, 0x11, 0xc8);
             } else {
                 asm_b3(0x48, 0x19, 0xc8);
             }
-            asm_b3(0x0f, 0x92, 0xc2);
-            asm_b3(0x0f, 0xb6, 0xd2);
-            asm_movabs_rcx(cy_addr);
-            asm_b3(0x48, 0x89, 0x11);
+            asm_b2(0x41, 0x0f);
+            asm_b2(0x92, 0xc3);
+            asm_b2(0x45, 0x0f);
+            asm_b2(0xb6, 0xdb);
         } else if n == S_MPROTECT {
             // pop rdx; pop rsi; pop rdi; mov eax, 10; syscall; a negative
             // result (js) traps.
@@ -574,8 +1173,8 @@ fn gen_call(n: u64) -> u64 {
             t0_fail(39);
         }
         if n == S_CARRY {
-            asm_movabs_rcx(cy_addr);
-            asm_b3(0x48, 0x8b, 0x01);
+            // mov rax, r11
+            asm_b3(0x4c, 0x89, 0xd8);
         } else {
             asm_movabs_rcx(rt_vars + 16);
             asm_b3(0x48, 0x8b, 0x01);
@@ -586,6 +1185,9 @@ fn gen_call(n: u64) -> u64 {
             t0_fail(44);
         }
         asm_call_args(fn_label[n], na);
+    }
+    if vol {
+        rc_save_vol(0, vol == 2);
     }
     return 0;
 }
@@ -612,8 +1214,7 @@ fn gen_if() -> u64 {
     let f = asm_label();
     let end = asm_label();
     gen_value(gen_expr(1));
-    asm_test_rax();
-    asm_jcc(CC_E, f);
+    t0_jfalse(f);
     gen_block();
     asm_jmp(end);
     asm_bind(f);
@@ -656,16 +1257,15 @@ fn gen_while() -> u64 {
     }
     let fd = gen_slot();
     asm_movabs_rax(fv);
-    asm_frame_store(fd);
+    t0_loc_store(fd);
     let head = asm_label();
     let end = asm_label();
     asm_bind(head);
     gen_value(gen_expr(1));
     want_kw(S_FUEL);
     tp = tp + 1;
-    asm_test_rax();
-    asm_jcc(CC_E, end);
-    asm_fuel_step(fd, t0_g_trap);
+    t0_jfalse(end);
+    t0_loc_fuel(fd);
     if n_loops == MAX_LOOPS {
         t0_fail(45);
     }
@@ -690,7 +1290,7 @@ fn gen_stmt() -> u64 {
         gen_value(gen_expr(1));
         want_p(P_SEMI);
         let d = gen_slot();
-        asm_frame_store(d);
+        t0_loc_store(d);
         gen_push_local(n, d);
         return 0;
     }
@@ -735,7 +1335,7 @@ fn gen_stmt() -> u64 {
             if d != 0 {
                 gen_value(gen_expr(1));
                 want_p(P_SEMI);
-                asm_frame_store(d - 1);
+                t0_loc_store(d - 1);
                 return 0;
             }
         }
@@ -765,8 +1365,32 @@ fn gen_stmt() -> u64 {
 // rax = 0, the ret label, epilogue; the frame size patched last.
 fn gen_func(i: u64) -> u64 {
     let s = fl_sym[i];
-    tp = fl_tok[i];
     asm_bind(fn_label[s]);
+    // Pass 1 counts local accesses; its code is rewound.
+    let a_len = asm_len;
+    let a_labels = asm_n_labels;
+    let a_fix = asm_n_fixups;
+    rc_mode = 1;
+    gen_func_body(i);
+    let slots = max_slots;
+    asm_len = a_len;
+    asm_n_labels = a_labels;
+    asm_n_fixups = a_fix;
+    t0_cc_end = 0;
+    rc_mode = 0;
+    rc_assign();
+    rc_save_base = slots;
+    gen_func_body(i);
+    if max_slots != slots {
+        t0_fail(45);
+    }
+    rc_clear();
+    return 0;
+}
+
+fn gen_func_body(i: u64) -> u64 {
+    let s = fl_sym[i];
+    tp = fl_tok[i];
     g_ret = asm_label();
     let frame_at = asm_prologue();
     asm_depth_guard(t0_g_trap);
@@ -788,13 +1412,39 @@ fn gen_func(i: u64) -> u64 {
     if eat_p(P_ARROW) {
         p_ty();
     }
+    // The registers in use: saved after the frame's slots, then the
+    // parameters that live in one loaded.
+    let base = rc_save_base;
+    let j = 0;
+    while j < rc_nused fuel 16 {
+        rc_frame_reg(1, rc_used[j], asm_neg32(8 * (base + 1 + j)));
+        j = j + 1;
+    }
+    k = 0;
+    while k < np && rc_mode == 0 fuel MAX_TOK {
+        let d = 16 + 8 * k;
+        let r = rc_reg[rc_key(d)];
+        if r != 0 {
+            rc_frame_reg(0, r - 1, d);
+        }
+        k = k + 1;
+    }
     n_slots = 0;
     max_slots = 0;
     gen_block();
     asm_movabs_rax(0);
     asm_bind(g_ret);
+    j = 0;
+    while j < rc_nused fuel 16 {
+        rc_frame_reg(0, rc_used[j], asm_neg32(8 * (base + 1 + j)));
+        j = j + 1;
+    }
     asm_epilogue();
-    asm_patch_i32(frame_at, asm_frame_size(max_slots));
+    if rc_mode == 1 {
+        asm_patch_i32(frame_at, asm_frame_size(max_slots));
+    } else {
+        asm_patch_i32(frame_at, asm_frame_size(base + rc_nused));
+    }
     return 0;
 }
 
@@ -834,7 +1484,7 @@ fn gen_runtime() -> u64 {
     asm_jcc(CC_NE, have);
     asm_byte(0x52);
     if rs_used {
-        // The size: [rt_vars + 24] (arena_reserve's), 16 GiB when 0, kept
+        // The size: [rt_vars + 24] (arena_reserve's), 1 GiB when 0, kept
         // there: movabs rcx, rt_vars; mov rax, [rcx + 24]; test rax, rax;
         // jne sized; movabs rax, size; mov [rcx + 24], rax; sized:
         let sized = asm_label();
@@ -915,6 +1565,10 @@ fn gen_program() -> u64 {
     if rt_used {
         asm_movabs_rcx(rt_vars + 16);
         asm_b3(0x48, 0x89, 0x21);
+    }
+    if cy_used {
+        // The carry register starts at 0: xor r11d, r11d.
+        asm_b3(0x45, 0x31, 0xdb);
     }
     asm_start(fn_label[S_MAIN], t0_g_trap);
     if rt_used {

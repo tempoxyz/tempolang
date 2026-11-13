@@ -23,6 +23,18 @@ fn sys_close(fd: u64) -> u64 {
     return syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0);
 }
 
+// open(2), retried while it fails with EINTR (a concurrent signal); the raw
+// result otherwise.
+fn sys_open(path: u64, flags: u64, mode: u64) -> u64 {
+    while 1 fuel 1048576 {
+        let fd = syscall6(SYS_OPEN, path, flags, mode, 0, 0, 0);
+        if fd != wsub(0, 4) {
+            return fd;
+        }
+    }
+    return wsub(0, 4);
+}
+
 // Argument i as a NUL-terminated string in the arena; its length in sys_n.
 var sys_n: u64;
 fn sys_argv(i: u64) -> u64 {
@@ -38,22 +50,27 @@ fn sys_argv(i: u64) -> u64 {
 }
 
 // Read the whole file at path into memory at dst (at most cap bytes);
-// returns its length, or exits 1 with "cannot read" when it can't be opened
-// and 3 when it holds more than cap bytes.
+// returns its length, U64_ALL when it can't be opened or read, and exits 3
+// when it holds cap bytes or more. Short reads, EINTR and EAGAIN are
+// retried, so a busy machine or a shared non-blocking descriptor never
+// turns into a spurious read failure.
 fn sys_read_file(path: u64, dst: u64, cap: u64) -> u64 {
-    let fd = syscall6(SYS_OPEN, path, 0, 0, 0, 0, 0);
+    let fd = sys_open(path, 0, 0);
     if slt(fd, 0) == 1 {
         return U64_ALL;
     }
     let n = 0;
-    while 1 fuel 1048577 {
+    while 1 fuel 1073741824 {
         let r = syscall6(SYS_READ, fd, dst + n, cap - n, 0, 0, 0);
         if r == 0 {
             break;
         }
         if slt(r, 0) == 1 {
-            sys_close(fd);
-            return U64_ALL;
+            if rt_retry(r, fd, 1) == 0 {
+                sys_close(fd);
+                return U64_ALL;
+            }
+            continue;
         }
         n = n + r;
         if n == cap {
@@ -79,18 +96,21 @@ fn sys_load_src(path: u64) -> u64 {
 // Write n bytes at addr to the file at path (created or truncated, 0644);
 // 1 on failure.
 fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
-    let fd = syscall6(SYS_OPEN, path, O_WRONLY_CREAT_TRUNC, 420, 0, 0, 0);
+    let fd = sys_open(path, O_WRONLY_CREAT_TRUNC, 420);
     if slt(fd, 0) == 1 {
         return 1;
     }
     let k = 0;
-    while k < n fuel 1048577 {
+    while k < n fuel 1073741824 {
         let r = syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
-        if slt(r, 0) == 1 {
-            sys_close(fd);
-            return 1;
+        if slt(r, 0) == 1 || r == 0 {
+            if rt_retry(r, fd, 4) == 0 {
+                sys_close(fd);
+                return 1;
+            }
+        } else {
+            k = k + r;
         }
-        k = k + r;
     }
     sys_close(fd);
     return 0;
@@ -137,6 +157,9 @@ fn sys_collect(dst: u64, cap: u64) -> u64 {
                 continue;
             }
         }
+        if slt(r, 0) == 1 && rt_retry(r, sys_rfd, 1) == 1 {
+            continue;
+        }
         if r == 0 || slt(r, 0) == 1 {
             break;
         }
@@ -149,7 +172,8 @@ fn sys_collect(dst: u64, cap: u64) -> u64 {
 // Wait for pid: its exit code, or 128 + the signal that killed it.
 fn sys_wait(pid: u64) -> u64 {
     let st = arena_alloc(8);
-    syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0);
+    while syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+    }
     let s = load64(st) & 65535;
     if (s & 127) == 0 {
         return (s >> 8) & 255;

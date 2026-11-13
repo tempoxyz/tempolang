@@ -30,10 +30,11 @@ ok() { pass=$((pass + 1)); echo "PASS $1"; }
 bad() { fail=$((fail + 1)); failed="$failed $1"; echo "FAIL $1${2:+: $2}"; }
 want() { [ -z "${ONLY:-}" ] || case $1 in *"$ONLY"*) return 0 ;; *) return 1 ;; esac; }
 
-# build NAME FILE...: concatenate (each file then a newline) into tl0c.
+# build NAME FILE...: concatenate (each file, a newline and the 0x1c file
+# separator that scopes priv items) into tl0c.
 build() {
   local name=$1 f; shift
-  for f in "$@"; do cat "$f"; echo; done > "$T/$name.src" || return 1
+  for f in "$@"; do cat "$f"; printf '\n\034'; done > "$T/$name.src" || return 1
   "$TL0C" build0 < "$T/$name.src" > "$T/$name" 2> "$T/$name.err" || return 1
   chmod +x "$T/$name"
 }
@@ -51,12 +52,12 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/parse.tl tl0c/gen.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
 oracle_replay rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl oracle/replay.tl drivers/oracle_replay.tl
-tlc        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl prover.tl check.tl interp.tl x86.tl gen.tl drivers/interp.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/main.tl elf.tl tl0c/lex.tl tl0c/parse.tl tl0c/gen.tl tl0c/compile.tl tlc.tl
+tlc        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl prover.tl check.tl interp.tl x86.tl gen.tl drivers/interp.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/main.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/compile.tl tlc.tl
 '
 echo "$PROGRAMS" | while read -r name files; do
   [ -n "$name" ] || continue
