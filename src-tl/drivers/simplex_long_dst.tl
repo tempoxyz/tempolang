@@ -1,0 +1,1049 @@
+// Long-horizon DST over the real Simplex voter (src-tl/consensus/simplex.tl)
+// alone, without the model: hundreds of views (past the voter's SX_W view
+// window, which the model-bounded simplex_dst never leaves), crash-restart
+// with long downtime, partitions, message drop / duplication / delay /
+// reordering before GST, and a byzantine node 3 whose behaviour is a seed
+// bitmask (adv): 1 random votes near its target's view, 2 votes at the edges
+// of the target's view window (60..63 views away), 4 equivocating
+// proposals when it leads, 8 votes for unknown blocks, 16 silence in one
+// run of four.
+//
+// Build: rt.tl crypto/sha256.tl consensus/simplex.tl consensus/codec.tl
+// drivers/simplex_long_dst.tl. argv: seeds (50), views (200), base seed,
+// byzantine (1: node 3 is byzantine, 0: four honest voters, 2: both, by
+// seed), adversary mask (31), catch-up (1: a certificate at least SX_W views
+// ahead is applied passively, as sx_validator does), max steps (2000000),
+// probe (1: one more timeout on node 2 before the dump), trace node + 1
+// (its view changes and resolver traffic), voter mutant (sx_mutant, 0: the
+// voter as written; the SXM_* planted bugs must fail). With seeds = 1 a failing run
+// dumps every node's state (views around its own, votes, proposals).
+//
+// Blocks are a table (view, parent, height); a digest holds its block id.
+// Honest leaders build on the voter's chosen parent; certificates are
+// gossiped by the harness from what an honest voter holds (a certificate is
+// 2f+1 signed votes, so only an honest holder's are real), once when they
+// form and again for the last views on each timeout, as commonware does.
+// Every vote goes through cw_encode_vote / cw_decode_vote first.
+//
+// Checks (fail codes): 1 an honest node notarizes two blocks in one view,
+// 2 a vote for a block of another view or parent, 3 nullify and finalize in
+// one view, 4 two finalizes in one view, 5 finalize of a block other than
+// its own notarize, 6 a retransmission that is not a journaled vote, 7 the
+// codec round trip changed a vote, 8 a node_finalized digest of the wrong
+// view, 9 two finalized blocks at one height (any nodes), 10 a node reports
+// a finalized view twice without a restart, 11 node_propose on a parent of
+// the wrong view or not as the view's leader; liveness after GST: 20 once
+// every honest node is up after GST (time tg), some honest node did not
+// itself finalize a block of the target view (the larger of argv views and
+// the highest view at tg + 2 LK) within the budget.
+//
+// Prints one line per byzantine mode and a total, with the first failing
+// seed and code; exits 1 on any failure.
+
+const NN = 4;
+const LBYZ = 3;
+const LQ = 65536;
+const LB = 262144;
+const VCAP = 4096;
+const LNONE = 18446744073709551615;
+const LT = 100;
+const LK = 8;
+
+var lrng: u64;
+var lprng: u64;
+var lq_to: [u64; LQ];
+var lq_from: [u64; LQ];
+var lq_kind: [u64; LQ];
+var lq_view: [u64; LQ];
+var lq_parent: [u64; LQ];
+var lq_blk: [u64; LQ];
+var lq_due: [u64; LQ];
+var lq_n: u64;
+var lnow: u64;
+
+var bl_view: [u64; LB];
+var bl_parent: [u64; LB];
+var bl_height: [u64; LB];
+var bl_n: u64;
+
+var g_notar: [u64; 16384];
+var g_null: [u8; 16384];
+var g_fin: [u64; 16384];
+var g_cert: [u8; 16384];
+var fin_at: [u64; LB];
+var lastrep: [u64; NN];
+var fin_view: [u64; NN];
+
+var lbyz: u64;
+var l_silent: u64;
+var ladv: u64;
+var lcatch: u64;
+var lviews: u64;
+var p_drop: u64;
+var p_dup: u64;
+var max_delay: u64;
+var p_crash: u64;
+var p_pend: u64;
+var p_byz: u64;
+var long_down: u64;
+var down_until: [u64; NN];
+var part_mask: u64;
+var part_until: u64;
+var gst: u64;
+var post: u64;
+var tg: u64;
+var tg_budget: u64;
+var ltarget: u64;
+
+var l_fail: u64;
+var l_code: u64;
+var l_fin: u64;
+var l_msgs: u64;
+var l_crash: u64;
+var l_far: u64;
+var l_skip: u64;
+var l_maxv: u64;
+var l_steps: u64;
+var ldig: u64;
+var lgen: u64;
+var lenc: u64;
+var lab: [u8; 24];
+
+fn lrnd() -> u64 {
+    lrng = wadd(lrng, 0x9e3779b97f4a7c15);
+    let z = lrng;
+    z = wmul(z ^ (z >> 30), 0xbf58476d1ce4e5b9);
+    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
+    return z ^ (z >> 31);
+}
+
+fn lbelow(n: u64) -> u64 {
+    return lrnd() % n;
+}
+
+// Pending answers come from their own stream (the voter's re-asks must not
+// shift the schedule).
+fn lpend() -> u64 {
+    lprng = wadd(lprng, 0x9e3779b97f4a7c15);
+    let z = lprng;
+    z = wmul(z ^ (z >> 30), 0xbf58476d1ce4e5b9);
+    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
+    z = z ^ (z >> 31);
+    if z % 1000 < p_pend {
+        return 1;
+    }
+    return 0;
+}
+
+fn lfail(code: u64) -> u64 {
+    if l_fail == 0 {
+        l_code = code;
+    }
+    l_fail = l_fail + 1;
+    return 0;
+}
+
+fn ldig_of(b: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(ldig + i, 0);
+        i = i + 1;
+    }
+    sx_put64(ldig, b);
+    store8(ldig + 8, 0x7e);
+    return ldig;
+}
+
+fn lblk(dig: u64) -> u64 {
+    if load8(dig + 8) != 0x7e {
+        return LNONE;
+    }
+    return sx_get64(dig);
+}
+
+fn new_block(view: u64, parent: u64) -> u64 {
+    if bl_n >= LB {
+        return LNONE;
+    }
+    let b = bl_n;
+    bl_view[b] = view;
+    bl_parent[b] = parent;
+    bl_height[b] = bl_height[parent] + 1;
+    bl_n = b + 1;
+    return b;
+}
+
+// --- voter hooks ---------------------------------------------------------
+
+fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    let p = lblk(parent);
+    if p >= bl_n || bl_view[p] != sx_hook_parent_view || sx_hook_view != view || (view + sx_loff[sx_inst]) % NN != sx_me[sx_inst] {
+        lfail(11);
+        return 0;
+    }
+    let b = new_block(view, p);
+    if b == LNONE {
+        return 0;
+    }
+    sx_copy(out, ldig_of(b), 32);
+    return 1;
+}
+
+fn node_verify(parent: u64, digest: u64) -> u64 {
+    if lpend() == 1 {
+        return 2;
+    }
+    let b = lblk(digest);
+    let p = lblk(parent);
+    if b >= bl_n || p >= bl_n || b == 0 {
+        return 0;
+    }
+    if bl_parent[b] != p || bl_view[b] != sx_hook_view || bl_view[p] != sx_hook_parent_view {
+        return 0;
+    }
+    return 1;
+}
+
+fn node_certify(digest: u64) -> u64 {
+    if lpend() == 1 {
+        return 2;
+    }
+    return 1;
+}
+
+fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    return 0;
+}
+
+fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    let j = sx_inst;
+    l_fin = l_fin + 1;
+    let b = lblk(digest);
+    if b >= bl_n || bl_view[b] != view {
+        lfail(8);
+        return 0;
+    }
+    if view <= lastrep[j] {
+        lfail(10);
+    }
+    lastrep[j] = view;
+    if view > fin_view[j] {
+        fin_view[j] = view;
+    }
+    let x = b;
+    while x != 0 fuel LB {
+        let h = bl_height[x];
+        if fin_at[h] == x + 1 {
+            return 0;
+        }
+        if fin_at[h] != 0 {
+            lfail(9);
+            return 0;
+        }
+        fin_at[h] = x + 1;
+        x = bl_parent[x];
+    }
+    return 0;
+}
+
+fn journal_persist(addr: u64, len: u64) -> u64 {
+    return 0;
+}
+
+// --- network -------------------------------------------------------------
+
+fn cut(a: u64, b: u64) -> u64 {
+    if lnow >= part_until {
+        return 0;
+    }
+    if ((part_mask >> a) & 1) != ((part_mask >> b) & 1) {
+        return 1;
+    }
+    return 0;
+}
+
+fn lenq(to: u64, from: u64, kind: u64, v: u64, parent: u64, b: u64) -> u64 {
+    if lq_n >= LQ {
+        return 0;
+    }
+    let k = lq_n;
+    lq_to[k] = to;
+    lq_from[k] = from;
+    lq_kind[k] = kind;
+    lq_view[k] = v;
+    lq_parent[k] = parent;
+    lq_blk[k] = b;
+    lq_due[k] = lnow + 1 + lbelow(max_delay);
+    lq_n = k + 1;
+    l_msgs = l_msgs + 1;
+    return 0;
+}
+
+// Send over one link: drops, partitions and duplicates before GST.
+fn lsend(to: u64, from: u64, kind: u64, v: u64, parent: u64, b: u64) -> u64 {
+    if post == 0 {
+        if lbelow(1000) < p_drop || cut(to, from) == 1 {
+            return 0;
+        }
+        if lbelow(1000) < p_dup {
+            lenq(to, from, kind, v, parent, b);
+        }
+    }
+    lenq(to, from, kind, v, parent, b);
+    return 0;
+}
+
+fn lbcast(from: u64, kind: u64, v: u64, parent: u64, b: u64) -> u64 {
+    let j = 0;
+    while j < NN fuel NN {
+        if j != from {
+            lsend(j, from, kind, v, parent, b);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The vote's wire bytes must decode to the same vote.
+fn lcodec(kind: u64, v: u64, parent: u64, dig: u64, signer: u64) -> u64 {
+    let n = cw_encode_vote(lenc, kind, 0, v, parent, dig, signer, lgen, lgen);
+    if cw_decode_vote(lenc, n) != 1 || cw_kind != kind || cw_view != v || cw_signer != signer || cw_epoch != 0 {
+        lfail(7);
+        return 0;
+    }
+    if kind != CW_NULLIFY && (cw_parent != parent || sx_eq(cw_payload, dig, 32) == 0) {
+        lfail(7);
+    }
+    return 0;
+}
+
+// Check and send honest node j's outbound votes.
+fn lout(j: u64) -> u64 {
+    let o = 0;
+    while o < sx_ob_n fuel SX_OBMAX {
+        let kind = sx_ob_kind[o];
+        let v = sx_ob_view[o];
+        let parent = sx_ob_parent[o];
+        let b = 0;
+        if kind != SX_NULLIFY {
+            b = lblk(sx_ob_dig + o * 32);
+            lcodec(kind, v, parent, sx_ob_dig + o * 32, j);
+        } else {
+            lcodec(kind, v, 0, lgen, j);
+        }
+        if v < VCAP {
+            let key = j * VCAP + v;
+            if kind != SX_NULLIFY && (b >= bl_n || bl_view[b] != v || bl_view[bl_parent[b]] != parent) {
+                lfail(2);
+            } else if sx_ob_re[o] == 1 {
+                if kind == SX_NOTARIZE && g_notar[key] != b + 1 {
+                    lfail(6);
+                } else if kind == SX_NULLIFY && g_null[key] != 1 {
+                    lfail(6);
+                } else if kind == SX_FINALIZE && g_fin[key] != b + 1 {
+                    lfail(6);
+                }
+            } else if kind == SX_NOTARIZE {
+                if g_notar[key] != 0 && g_notar[key] != b + 1 {
+                    lfail(1);
+                }
+                g_notar[key] = b + 1;
+            } else if kind == SX_NULLIFY {
+                if g_fin[key] != 0 {
+                    lfail(3);
+                }
+                g_null[key] = 1;
+            } else {
+                if g_null[key] != 0 {
+                    lfail(3);
+                }
+                if g_fin[key] != 0 && g_fin[key] != b + 1 {
+                    lfail(4);
+                }
+                if g_notar[key] != 0 && g_notar[key] != b + 1 {
+                    lfail(5);
+                }
+                g_fin[key] = b + 1;
+            }
+        }
+        lbcast(j, kind, v, parent, b);
+        o = o + 1;
+    }
+    return 0;
+}
+
+// Gossip the certificates of slot s held by node j: new ones only (all = 0)
+// or every one (all = 1).
+fn lcert_slot(j: u64, s: u64, all: u64) -> u64 {
+    let v = sv_view[s];
+    if v == 0 || v >= VCAP {
+        return 0;
+    }
+    let key = j * VCAP + v;
+    let have = g_cert[key];
+    if sv_cnull[s] != 0 && (all == 1 || (have & 1) == 0) {
+        lbcast(j, 3 + SX_NULLIFY, v, 0, 0);
+        have = have | 1;
+    }
+    if sv_cnotar[s] != 0 && (all == 1 || (have & 2) == 0) {
+        let k = sv_cnotar[s] - 1;
+        lbcast(j, 3 + SX_NOTARIZE, v, sp_parent[s * SX_P + k], lblk(sx_pdig(s, k)));
+        have = have | 2;
+    }
+    if sv_cfin[s] != 0 && (all == 1 || (have & 4) == 0) {
+        let k = sv_cfin[s] - 1;
+        lbcast(j, 3 + SX_FINALIZE, v, sp_parent[s * SX_P + k], lblk(sx_pdig(s, k)));
+        have = have | 4;
+    }
+    g_cert[key] = have;
+    return 0;
+}
+
+fn lcerts(j: u64) -> u64 {
+    let s = 0;
+    while s < SX_W fuel SX_W {
+        lcert_slot(j, j * SX_W + s, 0);
+        s = s + 1;
+    }
+    return 0;
+}
+
+// After a handler on node j: its votes, new certificates, progress.
+var ltrace: u64;
+var ltrv: [u64; NN];
+fn lafter(j: u64) -> u64 {
+    if ltrace == j + 1 && sx_view[j] != ltrv[j] {
+        put('t'); put_num(lnow); put(' '); put_num(ltrv[j]); put('>'); put_num(sx_view[j]); put(' '); put('f'); put_num(sx_finv[j]); put(10);
+        ltrv[j] = sx_view[j];
+    }
+    lout(j);
+    lcerts(j);
+    if sx_view[j] > l_maxv {
+        l_maxv = sx_view[j];
+    }
+    return 0;
+}
+
+fn honest(j: u64) -> u64 {
+    if lbyz == 1 && j == LBYZ {
+        return 0;
+    }
+    return 1;
+}
+
+fn ldeliver(k: u64) -> u64 {
+    let j = lq_to[k];
+    let from = lq_from[k];
+    let kind = lq_kind[k];
+    let v = lq_view[k];
+    let parent = lq_parent[k];
+    let b = lq_blk[k];
+    lq_n = lq_n - 1;
+    lq_to[k] = lq_to[lq_n];
+    lq_from[k] = lq_from[lq_n];
+    lq_kind[k] = lq_kind[lq_n];
+    lq_view[k] = lq_view[lq_n];
+    lq_parent[k] = lq_parent[lq_n];
+    lq_blk[k] = lq_blk[lq_n];
+    lq_due[k] = lq_due[lq_n];
+    if honest(j) == 0 || lnow < down_until[j] {
+        return 0;
+    }
+    if kind == 6 {
+        lfetched(j, from, v, parent);
+        return 0;
+    }
+    sx_select(j);
+    if kind < 3 {
+        sx_on_vote(lnow, kind, from, 0, v, parent, ldig_of(b));
+    } else {
+        let pas = sx_passive[j];
+        if lcatch == 1 && v >= sx_view[j] + SX_W {
+            l_far = l_far + 1;
+            sx_passive[j] = 1;
+        }
+        sx_on_cert(lnow, kind - 3, 0, v, parent, ldig_of(b), 0, 0);
+        sx_passive[j] = pas;
+    }
+    lafter(j);
+    return 0;
+}
+
+// Resolver: node j asks a random peer for the certificates of the views
+// after its anchor's nullified run (sx_null_to); the peer answers with one
+// message (kind 6: views w .. w + n - 1, n <= SX_W) holding, in view order,
+// what it knows of each (a slot's certificates, or a view inside its own
+// anchor run, whose nullification certificates the node retains), as
+// commonware's resolver backfills missing nullifications. A peer whose
+// anchor is past the gap sends its anchor's notarization first.
+fn lfetch(j: u64) -> u64 {
+    let i = lbelow(NN);
+    if i == j || honest(i) == 0 || lnow < down_until[i] {
+        return 0;
+    }
+    let w = sx_null_to[j] + 1;
+    if ltrace == j + 1 {
+        put('R'); put_num(lnow); put(' '); put_num(i); put(' '); put_num(w); put(' '); put_num(sx_view[j]);
+        put(' '); put_num(sx_anc_v[i]); put('~'); put_num(sx_null_to[i]); put(10);
+    }
+    if w <= sx_anc_v[i] {
+        let a = lblk(sx_anc_dig + i * 32);
+        if a < bl_n {
+            lsend(j, i, 3 + SX_NOTARIZE, sx_anc_v[i], bl_view[bl_parent[a]], a);
+        }
+        w = sx_anc_v[i] + 1;
+    }
+    if w < sx_view[i] {
+        lsend(j, i, 6, w, SX_W, 0);
+    }
+    return 0;
+}
+
+// Node j applies peer i's resolver answer for views w .. w + n - 1.
+fn lfetched(j: u64, i: u64, w0: u64, n: u64) -> u64 {
+    let w = w0;
+    while w < w0 + n fuel SX_W {
+        sx_select(i);
+        let s = sx_slot(w);
+        let kind = 9;
+        let parent = 0;
+        let b = 0;
+        if s != SX_W * SX_NI && sv_cnull[s] != 0 {
+            kind = SX_NULLIFY;
+        } else if s != SX_W * SX_NI && sv_cnotar[s] != 0 {
+            let k = sv_cnotar[s] - 1;
+            kind = SX_NOTARIZE;
+            parent = sp_parent[s * SX_P + k];
+            b = lblk(sx_pdig(s, k));
+        } else if w > sx_anc_v[i] && w <= sx_null_to[i] {
+            kind = SX_NULLIFY;
+        }
+        if ltrace == j + 1 {
+            put('A'); put_num(w); put(' '); put_num(kind); put(' '); put_num(sx_null_to[j]); put(10);
+        }
+        if kind != 9 {
+            sx_select(j);
+            sx_on_cert(lnow, kind, 0, w, parent, ldig_of(b), 0, 0);
+            lafter(j);
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// Node j's view timer: the voter's timeout, then the certificates of its
+// last views again (commonware rebroadcasts its latest certificates).
+fn ltimer(j: u64) -> u64 {
+    lfetch(j);
+    sx_select(j);
+    sx_on_timeout(lnow);
+    lafter(j);
+    let v = sx_view[j];
+    let w = 1;
+    if v > 4 {
+        w = v - 4;
+    }
+    while w <= v fuel 8 {
+        let s = sx_slot(w);
+        if s != SX_W * SX_NI {
+            lcert_slot(j, s, 1);
+        }
+        w = w + 1;
+    }
+    let sf = sx_slot(sx_finv[j]);
+    if sf != SX_W * SX_NI {
+        lcert_slot(j, sf, 1);
+    }
+    return 0;
+}
+
+fn lcrash() -> u64 {
+    let j = lbelow(NN);
+    if honest(j) == 0 || lnow < down_until[j] {
+        return 0;
+    }
+    l_crash = l_crash + 1;
+    let d = 1 + lbelow(3 * LT);
+    if long_down == 1 && lbelow(3) == 0 {
+        d = LT * (10 + lbelow(120));
+    }
+    down_until[j] = lnow + d;
+    return 0;
+}
+
+// A crashed node whose downtime ended restarts from its journal.
+fn lrestart(j: u64) -> u64 {
+    sx_select(j);
+    sx_restore(lnow);
+    lastrep[j] = 0;
+    let v = 0;
+    while v < VCAP fuel VCAP {
+        g_cert[j * VCAP + v] = 0;
+        v = v + 1;
+    }
+    down_until[j] = 0;
+    sx_on_timeout(lnow);
+    lafter(j);
+    return 0;
+}
+
+// --- byzantine node 3 ------------------------------------------------------
+
+// A block of view v: a random known one, or a fresh one on a random parent.
+fn byz_block(v: u64) -> u64 {
+    if (ladv & 8) != 0 && lbelow(4) == 0 {
+        return bl_n + lbelow(1000);
+    }
+    let p = lbelow(bl_n);
+    let tries = 0;
+    while tries < 8 fuel 8 {
+        if bl_view[p] < v {
+            break;
+        }
+        p = lbelow(bl_n);
+        tries = tries + 1;
+    }
+    if bl_view[p] >= v {
+        p = 0;
+    }
+    let b = new_block(v, p);
+    if b == LNONE {
+        return 0;
+    }
+    return b;
+}
+
+fn byz_vote(to: u64, kind: u64, v: u64) -> u64 {
+    if v == 0 {
+        return 0;
+    }
+    if kind == SX_NULLIFY {
+        lsend(to, LBYZ, kind, v, 0, 0);
+        return 0;
+    }
+    let b = byz_block(v);
+    let pv = 0;
+    if b < bl_n {
+        pv = bl_view[bl_parent[b]];
+    } else {
+        pv = lbelow(v);
+    }
+    lsend(to, LBYZ, kind, v, pv, b);
+    return 0;
+}
+
+fn byz_step() -> u64 {
+    if l_silent == 1 {
+        return 0;
+    }
+    let to = lbelow(NN - 1);
+    let tv = sx_view[to];
+    let r = lbelow(100);
+    if (ladv & 2) != 0 && r < 25 {
+        // The edges of the target's view window.
+        l_skip = l_skip + 1;
+        let d = SX_W - 1 - lbelow(4);
+        if lbelow(2) == 0 {
+            byz_vote(to, lbelow(3), tv + d);
+        } else if tv > d {
+            byz_vote(to, lbelow(3), tv - d);
+        }
+        return 0;
+    }
+    if (ladv & 4) != 0 && r < 60 {
+        // As the leader of the target's view: a valid proposal to some, a
+        // conflicting one to others.
+        if (tv + sx_loff[to]) % NN == LBYZ {
+            sx_select(to);
+            let pv = sx_pick_parent(tv);
+            if pv < tv {
+                let pd = sx_notarized_dig(pv);
+                if pd != 0 {
+                    let p = lblk(pd);
+                    if p < bl_n {
+                        let b1 = new_block(tv, p);
+                        let b2 = new_block(tv, p);
+                        if b2 != LNONE {
+                            let i = 0;
+                            while i < NN - 1 fuel NN {
+                                if lbelow(2) == 0 {
+                                    lsend(i, LBYZ, SX_NOTARIZE, tv, pv, b1);
+                                } else {
+                                    lsend(i, LBYZ, SX_NOTARIZE, tv, pv, b2);
+                                }
+                                i = i + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
+    }
+    if (ladv & 1) != 0 {
+        let v = tv + lbelow(4);
+        if tv > 3 && lbelow(2) == 0 {
+            v = tv - lbelow(4);
+        }
+        byz_vote(to, lbelow(3), v);
+    }
+    return 0;
+}
+
+// --- one run ---------------------------------------------------------------
+
+fn all_up() -> u64 {
+    let j = 0;
+    while j < NN fuel NN {
+        if honest(j) == 1 && down_until[j] != 0 {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+// Every honest node finalized a block of the target view or later itself.
+fn all_past() -> u64 {
+    let j = 0;
+    while j < NN fuel NN {
+        if honest(j) == 1 && fin_view[j] < ltarget {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+fn lclear() -> u64 {
+    let x = 0;
+    while x < 16384 fuel 16384 {
+        g_notar[x] = 0;
+        g_null[x] = 0;
+        g_fin[x] = 0;
+        g_cert[x] = 0;
+        x = x + 1;
+    }
+    x = 0;
+    while x < LB fuel LB {
+        fin_at[x] = 0;
+        x = x + 1;
+    }
+    return 0;
+}
+
+fn lrun(seed: u64, views: u64, max_steps: u64) -> u64 {
+    lrng = seed;
+    lprng = seed ^ 0x5bd1e9955bd1e995;
+    lviews = views;
+    lclear();
+    l_fail = 0;
+    l_code = 0;
+    lq_n = 0;
+    lnow = 0;
+    bl_n = 1;
+    bl_view[0] = 0;
+    bl_parent[0] = 0;
+    bl_height[0] = 0;
+    let sel = lbelow(4);
+    p_drop = 0;
+    if sel == 1 {
+        p_drop = 30;
+    } else if sel == 2 {
+        p_drop = 150;
+    } else if sel == 3 {
+        p_drop = 350;
+    }
+    p_dup = lbelow(2) * 100;
+    max_delay = 1 + lbelow(LT / 4);
+    p_crash = lbelow(3) * 3;
+    long_down = lbelow(2);
+    p_pend = lbelow(3) * 100;
+    p_byz = 50 + lbelow(400);
+    part_mask = 0;
+    part_until = 0;
+    l_silent = 0;
+    if (ladv & 16) != 0 && lbelow(4) == 0 {
+        l_silent = 1;
+    }
+    gst = lbelow(views * LT / 2);
+    post = 0;
+    tg = LNONE;
+    let loff = seed % NN;
+    sx_copy(lgen, ldig_of(0), 32);
+    let j = 0;
+    while j < NN fuel NN {
+        sx_init(j, NN, j, 0, 0, loff, LT, lgen);
+        down_until[j] = 0;
+        lastrep[j] = 0;
+        fin_view[j] = 0;
+        j = j + 1;
+    }
+    j = 0;
+    while j < NN fuel NN {
+        if honest(j) == 1 {
+            sx_select(j);
+            sx_on_timeout(0);
+            lafter(j);
+        }
+        j = j + 1;
+    }
+    let st = 0;
+    let live = 0;
+    while st < max_steps fuel 1073741824 {
+        st = st + 1;
+        if post == 0 && lnow >= gst {
+            post = 1;
+            part_until = 0;
+        }
+        if post == 1 && tg == LNONE && all_up() == 1 {
+            tg = lnow;
+            ltarget = views;
+            if l_maxv + 2 * LK > ltarget {
+                ltarget = l_maxv + 2 * LK;
+            }
+            tg_budget = lnow + (ltarget + 2 * SX_W) * LT * 6;
+        }
+        if tg != LNONE && all_past() == 1 {
+            live = 1;
+            break;
+        }
+        if tg != LNONE && lnow > tg_budget {
+            break;
+        }
+        // Restarts, then timers.
+        j = 0;
+        while j < NN fuel NN {
+            if honest(j) == 1 && down_until[j] != 0 && lnow >= down_until[j] {
+                lrestart(j);
+            }
+            j = j + 1;
+        }
+        j = 0;
+        while j < NN fuel NN {
+            if honest(j) == 1 && down_until[j] == 0 && lnow >= sx_deadline[j] {
+                ltimer(j);
+            }
+            j = j + 1;
+        }
+        if post == 0 {
+            if lbelow(10000) < p_crash {
+                lcrash();
+            }
+            if lnow >= part_until && lbelow(20000) < 3 {
+                part_mask = 1 + lbelow(14);
+                part_until = lnow + LT * (1 + lbelow(20));
+                if lbelow(4) == 0 {
+                    // Longer than the voter's view window of timeouts.
+                    part_until = lnow + LT * (SX_W + lbelow(2 * SX_W));
+                }
+            }
+        }
+        if lbyz == 1 && lbelow(1000) < p_byz {
+            byz_step();
+        }
+        // A due message: any of them before GST (reordering), the earliest
+        // after.
+        let due = LNONE;
+        let k = 0;
+        if post == 0 && lq_n > 0 {
+            let tries = 0;
+            while tries < 4 && due == LNONE fuel 4 {
+                k = lbelow(lq_n);
+                if lq_due[k] <= lnow {
+                    due = k;
+                }
+                tries = tries + 1;
+            }
+        } else {
+            let best = LNONE;
+            k = 0;
+            while k < lq_n fuel LQ {
+                if lq_due[k] <= lnow && lq_due[k] < best {
+                    best = lq_due[k];
+                    due = k;
+                }
+                k = k + 1;
+            }
+        }
+        if due != LNONE {
+            ldeliver(due);
+        } else {
+            lnow = lnow + 1;
+        }
+    }
+    l_steps = l_steps + st;
+    if live == 0 {
+        lfail(20);
+    }
+    if l_fail != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn larg(i: u64, dflt: u64) -> u64 {
+    if argc() <= i {
+        return dflt;
+    }
+    let n = argv(i, lab, 0, 24);
+    let v = 0;
+    let k = 0;
+    while k < n fuel 24 {
+        v = v * 10 + lab[k] - '0';
+        k = k + 1;
+    }
+    return v;
+}
+
+fn lput(c: u64) -> u64 {
+    put(c);
+    return 0;
+}
+
+fn lkey(a: u64, b: u64, c: u64) -> u64 {
+    put(' ');
+    put(a);
+    put(b);
+    put(c);
+    put('=');
+    return 0;
+}
+
+fn main() -> u64 {
+    let seeds = larg(1, 50);
+    let views = larg(2, 200);
+    let base = larg(3, 1592590336);
+    let bmode = larg(4, 2);
+    ladv = larg(5, 31);
+    lcatch = larg(6, 1);
+    let max_steps = larg(7, 2000000);
+    ltrace = larg(9, 0);
+    sx_mutant = larg(10, 0);
+    if views + 2 * SX_W >= VCAP {
+        views = VCAP - 2 * SX_W - 1;
+    }
+    ldig = arena_alloc(64);
+    lgen = arena_alloc(64);
+    lenc = arena_alloc(256);
+    let bad = 0;
+    let first = LNONE;
+    let fcode = 0;
+    let fails = 0;
+    let codes: u64 = 0;
+    l_fin = 0;
+    l_msgs = 0;
+    l_crash = 0;
+    l_far = 0;
+    l_skip = 0;
+    l_steps = 0;
+    let s = 0;
+    while s < seeds fuel 1073741824 {
+        lbyz = bmode;
+        if bmode == 2 {
+            lbyz = (base + s) % 2;
+        }
+        l_maxv = 0;
+        if lrun(base + s, views, max_steps) == 1 {
+            bad = bad + 1;
+            if l_code < 64 {
+                codes = codes | (1 << l_code);
+            }
+            if first == LNONE {
+                first = base + s;
+                fcode = l_code;
+            }
+            put('F'); put(' '); put_num(base + s); put(' '); put('b'); put('='); put_num(lbyz);
+            put(' '); put('c'); put('='); put_num(l_code); put(' '); put('v'); put('='); put_num(l_maxv);
+            put(10);
+            flush();
+            if seeds == 1 {
+                ldump();
+            }
+        }
+        s = s + 1;
+    }
+    put('l'); put('o'); put('n'); put('g'); put(' ');
+    put_num(bad); put('/'); put_num(seeds);
+    lkey('f', 'i', 'n'); put_num(l_fin);
+    lkey('m', 's', 'g'); put_num(l_msgs);
+    lkey('c', 'r', 'a'); put_num(l_crash);
+    lkey('f', 'a', 'r'); put_num(l_far);
+    lkey('e', 'd', 'g'); put_num(l_skip);
+    lkey('s', 't', 'p'); put_num(l_steps);
+    lkey('c', 'o', 'd'); put_num(codes);
+    if first != LNONE {
+        lkey('s', 'e', 'e'); put_num(first);
+        lkey('f', 'c', 'o'); put_num(fcode);
+    }
+    put(10);
+    flush();
+    if bad != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+
+// Dump the run's end state (one seed runs with argv seeds = 1).
+fn ldump() -> u64 {
+    if larg(8, 0) == 1 {
+        sx_select(2);
+        put('T'); put_num(sx_on_timeout(lnow)); put(' '); put_num(sx_view[2]); put(' '); put_num(sx_deadline[2]); put(10);
+    }
+    put('n'); put('o'); put('w'); put('='); put_num(lnow);
+    put(' '); put('g'); put('s'); put('t'); put('='); put_num(gst);
+    put(' '); put('t'); put('g'); put('='); put_num(tg);
+    put(' '); put('q'); put('='); put_num(lq_n);
+    put(' '); put('d'); put('r'); put('o'); put('p'); put('='); put_num(p_drop);
+    put(' '); put('d'); put('l'); put('y'); put('='); put_num(max_delay);
+    put(' '); put('p'); put('e'); put('n'); put('d'); put('='); put_num(p_pend);
+    put(10);
+    let j = 0;
+    while j < NN fuel NN {
+        sx_select(j);
+        put('j'); put_num(j); put(' '); put('v'); put('='); put_num(sx_view[j]);
+        put(' '); put('r'); put('='); put_num(fin_view[j]);
+        put(' '); put('a'); put_num(sx_anc_v[j]); put('~'); put_num(sx_null_to[j]); put('#'); put_num(lblk(sx_anc_dig + j * 32));
+        put(' '); put('f'); put('='); put_num(sx_finv[j]);
+        put(' '); put('d'); put('l'); put('='); put_num(sx_deadline[j]);
+        put(' '); put('d'); put('n'); put('='); put_num(down_until[j]);
+        put(' '); put('j'); put('l'); put('='); put_num(sx_jlen[j] / SX_JREC);
+        put(' '); put('F'); put('['); put_num(sx_faults[j * SX_NF]); put(','); put_num(sx_faults[j * SX_NF + 1]);
+        put(','); put_num(sx_faults[j * SX_NF + 2]); put(','); put_num(sx_faults[j * SX_NF + 3]); put(']');
+        let v = sx_view[j];
+        let w = 1;
+        if v > 3 {
+            w = v - 3;
+        }
+        while w <= v + 1 fuel 8 {
+            let s = sx_slot(w);
+            put(' '); put_num(w); put(':');
+            if s == SX_W * SX_NI {
+                put('-');
+            } else {
+                put('p'); put_num(sv_np[s]); put('n'); put_num(sv_cnotar[s]); put('x'); put_num(sv_cnull[s]);
+                put('f'); put_num(sv_cfin[s]); put('m'); put_num(sv_mynotar[s]); put('/'); put_num(sv_mynull[s]); put('/'); put_num(sv_myfin[s]);
+                put('c'); put_num(sv_certify[s]);
+                let i = 0;
+                put('[');
+                while i < NN fuel NN {
+                    put_num(vt_notar[s * SX_NMAX + i]); put(vt_null[s * SX_NMAX + i] + '0'); put_num(vt_fin[s * SX_NMAX + i]); put(' ');
+                    i = i + 1;
+                }
+                put(']');
+                let k = 0;
+                while k < sv_np[s] fuel SX_P {
+                    put('<'); put_num(sp_parent[s * SX_P + k]); put(','); put_num(sx_get64(sx_pdig(s, k))); put(','); put_num(sp_ver[s * SX_P + k]); put('>');
+                    k = k + 1;
+                }
+            }
+            w = w + 1;
+        }
+        put(10);
+        j = j + 1;
+    }
+    flush();
+    return 0;
+}
+

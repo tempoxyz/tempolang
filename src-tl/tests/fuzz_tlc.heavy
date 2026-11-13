@@ -1,0 +1,4 @@
+run $B 0x7e580000 5000 $B/tlc $ROOT/seed/tlc
+total $B 0x707b0000 3000 $B/tlc
+garble $B 0x9a7c0000 5000 $B/tlc
+ledger $B 0x1eda0000 3000 $B/tlc

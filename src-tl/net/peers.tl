@@ -37,6 +37,10 @@ var np_lfd: u64;
 var np_pfd: [u8; 160];
 var np_pidx: [u64; 20];
 var np_buf: u64;
+// The listener's handshake state, reused by every accept (the arena is
+// never freed: a per-connection allocation lets anyone who connects grow
+// memory without bound).
+var np_hs: u64;
 var np_out: u64;
 var np_lping: u64;
 var np_rr: u64;
@@ -69,6 +73,7 @@ fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
         np_c[i] = arena_alloc(NS_BYTES);
         i = i + 1;
     }
+    np_hs = arena_alloc(NS_BYTES);
     np_buf = arena_alloc(NP_CAP + 64);
     np_out = arena_alloc(NP_CAP + 64);
     return 0;
@@ -105,7 +110,7 @@ fn np_accept() -> u64 {
     if fd == U64_ALL {
         return 0;
     }
-    let c = arena_alloc(NS_BYTES);
+    let c = np_hs;
     let r = nc_listen(c, fd, 0, 0, np_sk, np_ns, np_nsn, 0);
     let i = U64_ALL;
     if r == 0 {

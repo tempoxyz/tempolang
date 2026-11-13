@@ -596,7 +596,12 @@ fn mode_args(op: u64) -> u64 {
             dst_argi[j] = a;
             u_copy(SL_ARG0 + j, SL_POOL + a);
         } else if pa_ty[p0 + j] == 2 {
-            md_set_addr(op, j, rng_below(DST_U64S));
+            // A u64 is a pool entry; mode 4's pool entry 3 is 160 bits wide.
+            let nu = DST_U64S;
+            if dst_mode == 4 {
+                nu = 3;
+            }
+            md_set_addr(op, j, rng_below(nu));
         } else if pa_ty[p0 + j] == 3 {
             md_set_addr(op, j, role());
         } else {
@@ -606,6 +611,28 @@ fn mode_args(op: u64) -> u64 {
     }
     if dst_mode == 2 || (dst_mode == 3 && rng_bool()) {
         md_steer(op);
+    }
+    md_fit_args(op);
+    return 0;
+}
+
+// Every argument back inside its parameter's type after drawing and
+// steering: a u128 cut to 128 bits, a u64 wider than 64 bits back to its
+// pool entry. A wider value breaks the bounds the checker proved from the
+// type (a MulV of a u64 and a u128 overflowed in the interpreter and
+// trapped the DST).
+fn md_fit_args(op: u64) -> u64 {
+    let p0 = op_p0[op];
+    let j = 0;
+    while j < op_np[op] fuel MAX_PARAMS {
+        let d = SL_ARG0 + j;
+        if pa_ty[p0 + j] == 4 {
+            limb[d * 4 + 2] = 0;
+            limb[d * 4 + 3] = 0;
+        } else if pa_ty[p0 + j] == 2 && (limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0) {
+            md_set_addr(op, j, dst_argi[j]);
+        }
+        j = j + 1;
     }
     return 0;
 }

@@ -786,6 +786,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             if dst_mode == 5 {
                 s2_force_verdicts(op);
             }
+            md_fit_args(op);
         }
         u_zero(SL_PRE);
         if op == dst_tf && dst_allow != NIL {

@@ -90,12 +90,16 @@ fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: 
     return 0;
 }
 
+// The listener's scratch (static: nothing per connection).
+var nc_peer: [u8; 32];
+var nc_sa: [u8; 160];
+
 fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want: u64) -> u64 {
     let r = nc_recv_frame(fd, 32);
     if r != 0 {
         return r;
     }
-    let peer = arena_alloc(32);
+    let peer = bufaddr(nc_peer);
     ns_copy(peer, bufaddr(nc_msg), 32);
     if want != 0 {
         if ns_eq(peer, want, 32) == 0 {
@@ -108,7 +112,7 @@ fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want
     }
     // the clock is read after the Syn arrives, as commonware does
     nc_init(c, sv, cv, sk);
-    let sa = arena_alloc(NS_SYNACK);
+    let sa = bufaddr(nc_sa);
     r = ns_listen_start(c, ns, nsn, peer, bufaddr(nc_msg), sa);
     if r != 0 {
         return r;
