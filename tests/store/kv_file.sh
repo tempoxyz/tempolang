@@ -20,7 +20,7 @@
 # (default $TMPDIR or /tmp: the Hand's disk).
 set -u
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 D=${KV_FILE_DIR:-${TMPDIR:-/tmp}}/kv_file.$$
 mkdir -p "$D"
 trap 'rm -rf "$D"' EXIT

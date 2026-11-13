@@ -1,0 +1,2 @@
+# KV keys that are prefixes of each other stay distinct (get, seek, cursor order after inserting a prefix of stored keys): 'kv_seek ok checks=15'.
+=> sha256 db2fb04cce142e4e2dbc936a206440da327fc46fa34bcefc2a51614f1fcbfc4c

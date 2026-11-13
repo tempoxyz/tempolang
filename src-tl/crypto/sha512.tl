@@ -18,8 +18,11 @@ var s5h: [u64; 8];
 var s5w: [u64; 80];
 var s5blk: [u8; 128];
 var s5out: [u8; 64];
+// ct-public: buffer fill, length and setup flag
 var s5_fill: u64;
+// ct-public: total
 var s5_total: u64;
+// ct-public: ready
 var s5_ready: u64;
 
 fn s5_consts() -> u64 {
@@ -126,8 +129,10 @@ fn ct_s5_block() -> u64 {
     return 0;
 }
 
+// ct-entry
 fn sha512_init() -> u64 {
     if s5_ready == 0 {
+        // ct-trusted: the round constants
         s5_consts();
     }
     s5h[0] = 0x6a09e667f3bcc908;
@@ -143,6 +148,7 @@ fn sha512_init() -> u64 {
     return 0;
 }
 
+// ct-entry
 fn sha512_byte(b: u64) -> u64 {
     s5blk[s5_fill] = b;
     s5_fill = s5_fill + 1;
@@ -154,6 +160,8 @@ fn sha512_byte(b: u64) -> u64 {
     return 0;
 }
 
+// ct-entry
+// ct-public: addr len
 fn sha512_update(addr: u64, len: u64) -> u64 {
     let i = 0;
     while i < len fuel 1099511627776 {
@@ -170,6 +178,7 @@ fn sha512_update(addr: u64, len: u64) -> u64 {
 }
 
 // Messages are below 2^61 bytes, so the 128-bit length's top 64 bits are 0.
+// ct-entry
 fn sha512_final() -> u64 {
     let bits = s5_total * 8;
     s5blk[s5_fill] = 0x80;
@@ -194,12 +203,14 @@ fn sha512_final() -> u64 {
     ct_s5_block();
     let j = 0;
     while j < 64 fuel 64 {
-        s5out[j] = (s5h[j / 8] >> (56 - 8 * (j % 8))) & 255;
+        s5out[j] = (s5h[j >> 3] >> (56 - 8 * (j & 7))) & 255;
         j = j + 1;
     }
     return 0;
 }
 
+// ct-entry
+// ct-public: addr len
 fn sha512_mem(addr: u64, len: u64) -> u64 {
     sha512_init();
     sha512_update(addr, len);

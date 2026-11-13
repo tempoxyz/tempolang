@@ -1,8 +1,8 @@
 // BLS12-381 scalar field Fr and threshold signature recovery in tl0.
 //
 // Fr (r = 0x73eda753...00000001, 255 bits) elements live in fe slots like
-// Fp, but use only the low 10 limbs of 28 bits (limbs 10..13 are zero), in
-// Montgomery form x * 2^280 mod r. A raw (from_mont) Fr slot is therefore a
+// Fp, but use only the low 4 limbs of 64 bits (limbs 4, 5 are zero), in
+// Montgomery form x * 2^256 mod r. A raw (from_mont) Fr slot is therefore a
 // valid raw scalar slot for ct_g1_mul / ct_g2_mul.
 //
 // Threshold recovery follows commonware's bls12381 threshold scheme
@@ -23,7 +23,10 @@
 //       d gets the compressed recovered signature (raw slot). Returns 1 on
 //       success, 0 on a bad encoding, a point outside G1 or repeated index.
 
-const FRL = 10;
+const FR_R0 = 18446744069414584321;
+const FR_R1 = 6034159408538082302;
+const FR_R2 = 3691218898639771653;
+const FR_R3 = 8353516859464449352;
 const FR_T = 1200;
 const TH_ACC = 1230;
 const TH_MAX = 256;
@@ -32,118 +35,274 @@ const TH_LAM = 2600;
 const TH_XS = 2900;
 const TH_CSIG = 3200;
 
-var rl: [u64; 14];
-var frm: [u64; 14];
-var frt: [u64; 14];
 var th_x: [u64; 256];
 var th_idx: [u64; 256];
 
 fn fr_init() -> u64 {
-    let i = 0;
-    while i < 14 fuel 14 {
-        rl[i] = fe[(H_K + HK_FR_R) * NL + i];
-        i = i + 1;
-    }
     return 0;
 }
 
-// frt -= r if frt >= r, into slot d (limbs 10..13 cleared).
+// d = x - r if x = (r0..r3) >= r, else x (x < 2r); limbs 4, 5 cleared.
 // ct-public: d
-fn ct_fr_reduce_t(d: u64) -> u64 {
-    let b = 0;
-    let i = 0;
-    while i < FRL fuel 10 {
-        let v = frt[i] + 268435456 - rl[i] - b;
-        frm[i] = v & LMASK;
-        b = 1 - (v >> BFP_LW);
-        i = i + 1;
-    }
-    let m = wsub(0, b);
-    let n = m ^ ALL1;
-    i = 0;
-    while i < FRL fuel 10 {
-        fe[d * NL + i] = (frt[i] & m) | (frm[i] & n);
-        i = i + 1;
-    }
-    while i < NL fuel 4 {
-        fe[d * NL + i] = 0;
-        i = i + 1;
-    }
+fn ct_fr_fin(d: u64, r0: u64, r1: u64, r2: u64, r3: u64) -> u64 {
+    let s0 = sbb(r0, FR_R0, 0);
+    let s1 = sbb(r1, FR_R1, carry());
+    let s2 = sbb(r2, FR_R2, carry());
+    let s3 = sbb(r3, FR_R3, carry());
+    let k = wsub(0, carry());
+    let dd = d * NL;
+    fe[dd + 0] = (r0 & k) | (s0 & not(k));
+    fe[dd + 1] = (r1 & k) | (s1 & not(k));
+    fe[dd + 2] = (r2 & k) | (s2 & not(k));
+    fe[dd + 3] = (r3 & k) | (s3 & not(k));
+    fe[dd + 4] = 0;
+    fe[dd + 5] = 0;
     return 0;
 }
 
 // ct-public: d a b
 fn ct_fr_add(d: u64, a: u64, b: u64) -> u64 {
-    let c = 0;
-    let i = 0;
-    while i < FRL fuel 10 {
-        let v = fe[a * NL + i] + fe[b * NL + i] + c;
-        frt[i] = v & LMASK;
-        c = v >> BFP_LW;
-        i = i + 1;
-    }
-    ct_fr_reduce_t(d);
+    let ao = a * NL;
+    let bo = b * NL;
+    let r0 = adc(fe[ao + 0], fe[bo + 0], 0);
+    let r1 = adc(fe[ao + 1], fe[bo + 1], carry());
+    let r2 = adc(fe[ao + 2], fe[bo + 2], carry());
+    let r3 = adc(fe[ao + 3], fe[bo + 3], carry());
+    ct_fr_fin(d, r0, r1, r2, r3);
     return 0;
 }
 
 // ct-public: d a b
 fn ct_fr_sub(d: u64, a: u64, b: u64) -> u64 {
-    let w = 0;
-    let i = 0;
-    while i < FRL fuel 10 {
-        let v = fe[a * NL + i] + 268435456 - fe[b * NL + i] - w;
-        frt[i] = v & LMASK;
-        w = 1 - (v >> BFP_LW);
-        i = i + 1;
-    }
-    let m = wsub(0, w) & LMASK;
-    let c = 0;
-    i = 0;
-    while i < FRL fuel 10 {
-        let v = frt[i] + (rl[i] & m) + c;
-        fe[d * NL + i] = v & LMASK;
-        c = v >> BFP_LW;
-        i = i + 1;
-    }
-    while i < NL fuel 4 {
-        fe[d * NL + i] = 0;
-        i = i + 1;
-    }
+    let ao = a * NL;
+    let bo = b * NL;
+    let r0 = sbb(fe[ao + 0], fe[bo + 0], 0);
+    let r1 = sbb(fe[ao + 1], fe[bo + 1], carry());
+    let r2 = sbb(fe[ao + 2], fe[bo + 2], carry());
+    let r3 = sbb(fe[ao + 3], fe[bo + 3], carry());
+    let k = wsub(0, carry());
+    let dd = d * NL;
+    fe[dd + 0] = adc(r0, FR_R0 & k, 0);
+    fe[dd + 1] = adc(r1, FR_R1 & k, carry());
+    fe[dd + 2] = adc(r2, FR_R2 & k, carry());
+    fe[dd + 3] = adc(r3, FR_R3 & k, carry());
+    fe[dd + 4] = 0;
+    fe[dd + 5] = 0;
     return 0;
 }
 
-// Montgomery product d = a b / 2^280 mod r.
+// Montgomery product d = a b / 2^256 mod r (a, b < r; d may alias a or b).
 // ct-public: d a b
 fn ct_fr_mul(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL;
     let bo = b * NL;
-    let acc = 0;
-    let i = 0;
-    while i < FRL fuel 10 {
-        let j = 0;
-        while j < i fuel 10 {
-            acc = acc + fe[ao + j] * fe[bo + i - j] + frm[j] * rl[i - j];
-            j = j + 1;
-        }
-        acc = acc + fe[ao + i] * fe[bo];
-        let m = wmul(acc, FR_PINV) & LMASK;
-        frm[i] = m;
-        acc = (acc + m * rl[0]) >> BFP_LW;
-        i = i + 1;
-    }
-    i = FRL;
-    while i < 19 fuel 9 {
-        let j = i - 9;
-        while j < FRL fuel 10 {
-            acc = acc + fe[ao + j] * fe[bo + i - j] + frm[j] * rl[i - j];
-            j = j + 1;
-        }
-        frt[i - FRL] = acc & LMASK;
-        acc = acc >> BFP_LW;
-        i = i + 1;
-    }
-    frt[9] = acc;
-    ct_fr_reduce_t(d);
+    let a0 = fe[ao + 0];
+    let a1 = fe[ao + 1];
+    let a2 = fe[ao + 2];
+    let a3 = fe[ao + 3];
+    let b0 = fe[bo + 0];
+    let b1 = fe[bo + 1];
+    let b2 = fe[bo + 2];
+    let b3 = fe[bo + 3];
+    let c0 = 0;
+    let c1 = 0;
+    let c2 = 0;
+    let lo = 0;
+    let hi = 0;
+    let m0 = 0;
+    let m1 = 0;
+    let m2 = 0;
+    let m3 = 0;
+    lo = wmul(a0, b0);
+    hi = mulhi(a0, b0);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    m0 = wmul(c0, FR_PINV);
+    lo = wmul(m0, FR_R0);
+    hi = mulhi(m0, FR_R0);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    c0 = c1;
+    c1 = c2;
+    c2 = 0;
+    lo = wmul(a0, b1);
+    hi = mulhi(a0, b1);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a1, b0);
+    hi = mulhi(a1, b0);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m0, FR_R1);
+    hi = mulhi(m0, FR_R1);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    m1 = wmul(c0, FR_PINV);
+    lo = wmul(m1, FR_R0);
+    hi = mulhi(m1, FR_R0);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    c0 = c1;
+    c1 = c2;
+    c2 = 0;
+    lo = wmul(a0, b2);
+    hi = mulhi(a0, b2);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a1, b1);
+    hi = mulhi(a1, b1);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a2, b0);
+    hi = mulhi(a2, b0);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m0, FR_R2);
+    hi = mulhi(m0, FR_R2);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m1, FR_R1);
+    hi = mulhi(m1, FR_R1);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    m2 = wmul(c0, FR_PINV);
+    lo = wmul(m2, FR_R0);
+    hi = mulhi(m2, FR_R0);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    c0 = c1;
+    c1 = c2;
+    c2 = 0;
+    lo = wmul(a0, b3);
+    hi = mulhi(a0, b3);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a1, b2);
+    hi = mulhi(a1, b2);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a2, b1);
+    hi = mulhi(a2, b1);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a3, b0);
+    hi = mulhi(a3, b0);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m0, FR_R3);
+    hi = mulhi(m0, FR_R3);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m1, FR_R2);
+    hi = mulhi(m1, FR_R2);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m2, FR_R1);
+    hi = mulhi(m2, FR_R1);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    m3 = wmul(c0, FR_PINV);
+    lo = wmul(m3, FR_R0);
+    hi = mulhi(m3, FR_R0);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    c0 = c1;
+    c1 = c2;
+    c2 = 0;
+    lo = wmul(a1, b3);
+    hi = mulhi(a1, b3);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a2, b2);
+    hi = mulhi(a2, b2);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a3, b1);
+    hi = mulhi(a3, b1);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m1, FR_R3);
+    hi = mulhi(m1, FR_R3);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m2, FR_R2);
+    hi = mulhi(m2, FR_R2);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m3, FR_R1);
+    hi = mulhi(m3, FR_R1);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    let r0 = c0;
+    c0 = c1;
+    c1 = c2;
+    c2 = 0;
+    lo = wmul(a2, b3);
+    hi = mulhi(a2, b3);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(a3, b2);
+    hi = mulhi(a3, b2);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m2, FR_R3);
+    hi = mulhi(m2, FR_R3);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m3, FR_R2);
+    hi = mulhi(m3, FR_R2);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    let r1 = c0;
+    c0 = c1;
+    c1 = c2;
+    c2 = 0;
+    lo = wmul(a3, b3);
+    hi = mulhi(a3, b3);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    lo = wmul(m3, FR_R3);
+    hi = mulhi(m3, FR_R3);
+    c0 = adc(c0, lo, 0);
+    c1 = adc(c1, hi, carry());
+    c2 = wadd(c2, carry());
+    let r2 = c0;
+    c0 = c1;
+    c1 = c2;
+    c2 = 0;
+    let r3 = c0;
+    ct_fr_fin(d, r0, r1, r2, r3);
     return 0;
 }
 
@@ -159,18 +318,18 @@ fn ct_fr_from_mont(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-// d = a^(r-2) (all 280 exponent bits scanned). Uses FR_T, FR_T+1.
+// d = a^(r-2) (all 256 exponent bits scanned). Uses FR_T, FR_T+1.
 // ct-public: d a
 fn ct_fr_inv(d: u64, a: u64) -> u64 {
     ct_fr_to_mont(FR_T, S_RAW1);
     let i = 0;
-    while i < FRL fuel 10 {
-        let w = fe[(H_K + HK_FR_RM2) * NL + 9 - i];
+    while i < 4 fuel 4 {
+        let w = fe[(H_K + HK_FR_RM2) * NL + 3 - i];
         let k = 0;
-        while k < BFP_LW fuel 28 {
+        while k < 64 fuel 64 {
             ct_fr_mul(FR_T, FR_T, FR_T);
             ct_fr_mul(FR_T + 1, FR_T, a);
-            ct_fp_select(FR_T, (w >> (27 - k)) & 1, FR_T + 1, FR_T);
+            ct_fp_select(FR_T, (w >> (63 - k)) & 1, FR_T + 1, FR_T);
             k = k + 1;
         }
         i = i + 1;
@@ -181,9 +340,7 @@ fn ct_fr_inv(d: u64, a: u64) -> u64 {
 
 fn fr_from_u64(d: u64, v: u64) -> u64 {
     fp_zero_raw(d);
-    fe[d * NL] = v & LMASK;
-    fe[d * NL + 1] = (v >> 28) & LMASK;
-    fe[d * NL + 2] = v >> 56;
+    fe[d * NL] = v;
     ct_fr_to_mont(d, d);
     return 0;
 }
@@ -261,7 +418,7 @@ fn th_bits(k: u64, pos: u64, c: u64) -> u64 {
     while b < c fuel 8 {
         let q = pos + b;
         if q < 256 {
-            v = v | (((fe[k * NL + q / BFP_LW] >> (q % BFP_LW)) & 1) << b);
+            v = v | (fp_raw_bit(k, q) << b);
         }
         b = b + 1;
     }
@@ -335,7 +492,7 @@ fn g1_mul_pub(d: u64, p: u64, k: u64) -> u64 {
     while i > 0 fuel 256 {
         i = i - 1;
         ct_g1_dbl(acc, acc);
-        if ((fe[k * NL + i / BFP_LW] >> (i % BFP_LW)) & 1) == 1 {
+        if fp_raw_bit(k, i) == 1 {
             ct_g1_add(acc, acc, b);
         }
     }

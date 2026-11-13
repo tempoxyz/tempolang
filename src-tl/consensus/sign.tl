@@ -49,14 +49,7 @@ fn cws_poly(coef: u64, t: u64) -> u64 {
 fn cws_raw_bytes(s: u64, out: u64, nb: u64) -> u64 {
     let b = 0;
     while b < nb fuel 48 {
-        let bit = (nb - 1 - b) * 8;
-        let li = bit / BFP_LW;
-        let sh = bit % BFP_LW;
-        let v = fe[s * NL + li] >> sh;
-        if sh > BFP_LW - 8 && li < NL - 1 {
-            v = v | (fe[s * NL + li + 1] << (BFP_LW - sh));
-        }
-        store8(out + b, v & 255);
+        store8(out + b, fp_raw_byte(s, nb - 1 - b));
         b = b + 1;
     }
     return 0;

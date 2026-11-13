@@ -8,7 +8,7 @@
 // minimal big-endian hex; slot values are minimal hex. '-' is the empty
 // string (zero, no code; the MPT driver skips zero slots). A missing or null
 // field is '-'. With argv[1] (the expected state root, or '-' for none,
-// as tests/store/oracle wants), a last line 'R <root>' follows.
+// as oracle/'s tl-trie wants), a last line 'R <root>' follows.
 
 var gv_arg: [u8; 80];
 

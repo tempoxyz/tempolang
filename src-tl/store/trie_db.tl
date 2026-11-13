@@ -97,6 +97,7 @@ var td_n_hitems: u64;
 var td_n_litems: u64;
 var td_n_puts: u64;
 var td_n_dels: u64;
+var td_n_dels_saved: u64;  // deletes td_stage left out (the node is put)
 
 fn td_init() -> u64 {
     if td_ready == 1 {
@@ -160,10 +161,23 @@ fn td_nib(k: u64, i: u64) -> u64 {
 }
 
 // Key k's first plen nibbles vs td_path[0..plen): 0 less, 1 equal, 2 greater.
+// Two nibbles at a time: a key byte against the byte of path nibbles i,
+// i + 1 orders exactly as the two nibbles do.
 fn td_cmpk(k: u64, plen: u64) -> u64 {
     let i = 0;
-    while i < plen fuel 64 {
-        let a = td_nib(k, i);
+    while i + 1 < plen fuel 33 {
+        let a = load8(k + i / 2);
+        let b = (load8(td_path + i) << 4) | load8(td_path + i + 1);
+        if a != b {
+            if a < b {
+                return 0;
+            }
+            return 2;
+        }
+        i = i + 2;
+    }
+    if i < plen {
+        let a = load8(k + i / 2) >> 4;
         let b = load8(td_path + i);
         if a != b {
             if a < b {
@@ -171,7 +185,6 @@ fn td_cmpk(k: u64, plen: u64) -> u64 {
             }
             return 2;
         }
-        i = i + 1;
     }
     return 1;
 }
@@ -202,7 +215,7 @@ fn td_ov_lb(plen: u64) -> u64 {
     let hi = td_on;
     while lo < hi fuel 64 {
         let mid = (lo + hi) / 2;
-        if td_cmpk(td_ovk(mid), plen) == 0 {
+        if td_cmpk(load64(td_ov + 8 * mid), plen) == 0 {
             lo = mid + 1;
         } else {
             hi = mid;
@@ -227,13 +240,16 @@ fn td_nkey_of(nib: u64, plen: u64) -> u64 {
         exit(91);
     }
     let i = 0;
-    while i < 64 fuel 64 {
-        store8(td_kbuf + i, 0);
-        i = i + 1;
+    while i < 64 fuel 8 {
+        store64(td_kbuf + i, 0);
+        i = i + 8;
     }
     let base = 0;
     if td_pre != 0 {
-        rlp_copy(td_kbuf, td_pre, 32);
+        store64(td_kbuf, load64(td_pre));
+        store64(td_kbuf + 8, load64(td_pre + 8));
+        store64(td_kbuf + 16, load64(td_pre + 16));
+        store64(td_kbuf + 24, load64(td_pre + 24));
         base = 32;
     }
     i = 0;
@@ -304,8 +320,10 @@ fn td_item_leaf(k: u64, v: u64, vl: u64) -> u64 {
     rlp_copy(c, v, vl);
     store64(it + 24, c);
     let i = 0;
-    while i < 64 fuel 64 {
-        store8(it + 32 + i, td_nib(k, i));
+    while i < 32 fuel 32 {
+        let b = load8(k + i);
+        store8(it + 32 + 2 * i, b >> 4);
+        store8(it + 33 + 2 * i, b & 15);
         i = i + 1;
     }
     td_n_litems = td_n_litems + 1;
@@ -863,7 +881,42 @@ fn td_wipe(hk32: u64) -> u64 {
     return 0;
 }
 
-// Stage the pending node updates: deletes first, then puts.
+fn td_mix(h: u64) -> u64 {
+    let z = wmul(h ^ (h >> 31), 0x7FB5D329728EA185);
+    z = wmul(z ^ (z >> 27), 0x81DADEF4BC2DD44D);
+    return z ^ (z >> 33);
+}
+
+// Hash of a node update record's (table, key length, key).
+fn td_rhash(r: u64) -> u64 {
+    let h = td_mix(load64(r) ^ (load64(r + 8) << 8));
+    let i = 0;
+    while i < 64 fuel 8 {
+        h = td_mix(h ^ load64(r + 32 + i));
+        i = i + 8;
+    }
+    return h;
+}
+
+// 1 when records a and b name the same node (table, length, key).
+fn td_rsame(a: u64, b: u64) -> u64 {
+    if load64(a) != load64(b) || load64(a + 8) != load64(b + 8) {
+        return 0;
+    }
+    let i = 0;
+    while i < 64 fuel 8 {
+        if load64(a + 32 + i) != load64(b + 32 + i) {
+            return 0;
+        }
+        i = i + 8;
+    }
+    return 1;
+}
+
+// Stage the pending node updates: deletes first, then puts. A delete of a
+// node that is put again (a changed branch rebuilt at the same path, the
+// common case) is left out: the put replaces it, so the batch, the log and
+// the tree each do one operation instead of two.
 fn td_stage() -> u64 {
     td_init();
     if td_canary == 2 {
@@ -873,12 +926,53 @@ fn td_stage() -> u64 {
         td_dl = 0;
         td_pl = 0;
     }
+    let save = td_sp;
+    let np = 0;
     let o = 0;
+    while o < td_pl fuel 1099511627776 {
+        np = np + 1;
+        o = o + 104 + ((load64(td_puts + o + 16) + 7) / 8) * 8;
+    }
+    let cap = 16;
+    while cap < 2 * np fuel 64 {
+        cap = 2 * cap;
+    }
+    let tab = td_alloc(8 * cap);
+    let z = 0;
+    while z < cap fuel 1099511627776 {
+        store64(tab + 8 * z, 0);
+        z = z + 1;
+    }
+    o = 0;
+    while o < td_pl fuel 1099511627776 {
+        let r = td_puts + o;
+        let j = td_rhash(r) & (cap - 1);
+        while load64(tab + 8 * j) != 0 fuel 1099511627776 {
+            j = (j + 1) & (cap - 1);
+        }
+        store64(tab + 8 * j, r);
+        o = o + 104 + ((load64(r + 16) + 7) / 8) * 8;
+    }
+    o = 0;
     while o < td_dl fuel 1099511627776 {
         let r = td_dels + o;
-        tdb_del(load64(r), r + 32, load64(r + 8));
+        let j = td_rhash(r) & (cap - 1);
+        let put = 0;
+        while load64(tab + 8 * j) != 0 fuel 1099511627776 {
+            if td_rsame(load64(tab + 8 * j), r) == 1 {
+                put = 1;
+                break;
+            }
+            j = (j + 1) & (cap - 1);
+        }
+        if put == 0 {
+            tdb_del(load64(r), r + 32, load64(r + 8));
+        } else {
+            td_n_dels_saved = td_n_dels_saved + 1;
+        }
         o = o + 104;
     }
+    td_sp = save;
     o = 0;
     while o < td_pl fuel 1099511627776 {
         let r = td_puts + o;

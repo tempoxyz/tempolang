@@ -163,7 +163,7 @@ fn ct_fp6_neg(d: u64, a: u64) -> u64 {
 // coefficient is reduced once (ct_fp_redcw). Interval bounds (units of p^2,
 // inputs reduced): Fp6 coefficients in (-27, 30), Fp12 mul in (-84, 78),
 // Fp12 sqr in (-85, 81), the sparse line product in (-40, 38), all inside
-// ct_fp_redcw's (-128, 2392). Wide W6 = 0..7 (ct_fp6_mulw), W6O = 8..13,
+// ct_fp_redcw's (-1024, 5000). Wide W6 = 0..7 (ct_fp6_mulw), W6O = 8..13,
 // W12 = 16..39; Fp temps T6W = 266..269, T12W = 270..281.
 const W6 = 0;
 const W6O = 8;
@@ -179,41 +179,7 @@ fn ct_fp2_addnr(d: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-// w..w+5 (wide) = a b for Fp6 a, b with reduced coefficients (Karatsuba).
-// ct-public: w a b
-fn ct_fp6_mulw(w: u64, a: u64, b: u64) -> u64 {
-    let t0 = W6;
-    let t1 = W6 + 2;
-    let t2 = W6 + 4;
-    let x = W6 + 6;
-    ct_fp2_mulw(t0, a, b);
-    ct_fp2_mulw(t1, a + 2, b + 2);
-    ct_fp2_mulw(t2, a + 4, b + 4);
-    // r0 = xi((a1+a2)(b1+b2) - t1 - t2) + t0
-    ct_fp2_addnr(T6W, a + 2, a + 4);
-    ct_fp2_addnr(T6W + 2, b + 2, b + 4);
-    ct_fp2_mulw(x, T6W, T6W + 2);
-    ct_fpw2_sub(x, x, t1);
-    ct_fpw2_sub(x, x, t2);
-    ct_fpw2_mulxi(x, x);
-    ct_fpw2_add(w, x, t0);
-    // r2 = (a0+a2)(b0+b2) - t0 - t2 + t1
-    ct_fp2_addnr(T6W, a, a + 4);
-    ct_fp2_addnr(T6W + 2, b, b + 4);
-    ct_fp2_mulw(x, T6W, T6W + 2);
-    ct_fpw2_sub(x, x, t0);
-    ct_fpw2_sub(x, x, t2);
-    ct_fpw2_add(w + 4, x, t1);
-    // r1 = (a0+a1)(b0+b1) - t0 - t1 + xi t2
-    ct_fp2_addnr(T6W, a, a + 2);
-    ct_fp2_addnr(T6W + 2, b, b + 2);
-    ct_fp2_mulw(x, T6W, T6W + 2);
-    ct_fpw2_sub(x, x, t0);
-    ct_fpw2_sub(x, x, t1);
-    ct_fpw2_mulxi(t2, t2);
-    ct_fpw2_add(w + 2, x, t2);
-    return 0;
-}
+// ct_fp6_mulw (w..w+5 wide = a b) is straight-line code in bls12381_fpmul.tl.
 
 // d..d+5 = the 6 wide slots w..w+5 reduced.
 // ct-public: d w

@@ -1,0 +1,771 @@
+// Compiler fuzzing (built from src-tl/tests/fuzz_tlc.files: rt.tl sys.tl
+// tests/lib/tl0_gen.tl tests/lib/ledger_gen.tl tests/fuzz_tlc.tl): tl0c
+// with tests/lib/tl0_gen.tl's programs, and the tl-ledger checker, interpreter
+// and native code with tests/lib/ledger_gen.tl's.
+//
+//   fuzz_tlc gen SEED
+//       The tl0 program of SEED with tests/tl0's "// expect:" header.
+//   fuzz_tlc lgen SEED
+//       The ledger program of SEED.
+//   fuzz_tlc run DIR SEED N TLC [TLC ...]
+//       Programs SEED..SEED+N-1: each TLC compiles it (tlc build0, stdin
+//       the program, 120 s at most), every TLC's ELF must be byte-identical
+//       to the first's, and the first's ELF, run (20 s at most), must print
+//       the evaluator's output and exit with its status (132 when it
+//       traps). A failing program is kept as DIR/fail-SEED.tl. Prints the
+//       counts; exits 1 on any failure.
+//   fuzz_tlc total DIR SEED N TLC
+//       The same with tg_total_mode: every function is @total and drawn
+//       from trap-free forms. A build the safety checker rejects is
+//       counted (the checker's incompleteness); one it accepts must run
+//       to the evaluator's result and never trap.
+//   fuzz_tlc garble DIR SEED N TLC
+//       Each program with 1 to 4 random edits (bytes deleted, inserted,
+//       replaced, a range duplicated or the tail cut): TLC must exit 0 or 1
+//       within 60 s, never die on a signal; a build that compiles must,
+//       run with stdin empty, exit or trap (SIGILL), never die on another
+//       signal (a timeout is counted, not failed: an edit can raise fuel).
+//   fuzz_tlc reduce DIR SEED TLC
+//       Shrink a failing tl0 program of run mode (no trap kept): each
+//       statement in turn becomes "g0 = g0;", each expression the number
+//       0, kept when the evaluator still runs it without a trap and TLC's
+//       build still disagrees with it; repeated until nothing changes.
+//       Writes DIR/reduced.tl with the expect header.
+//   fuzz_tlc ledger DIR SEED N TLC
+//       Each ledger program goes to TLC check (exit 0 or 1, never a signal);
+//       one it accepts runs TLC dst from seed SEED + i, 2 seeds of 2000 ops
+//       in generator mode i % 4 (mode 4 is tests/cover.tl's): the
+//       interpreter and the native code must
+//       agree on every outcome, cell and invariant (exit 0). Prints the
+//       accepted and rejected counts.
+//
+// DIR holds the scratch files (p.tl, p0.bin, p1.bin, ..., p.out, p.err).
+
+var tf_buf: [u8; 4096];
+var tf_dir: u64;
+var tf_dn: u64;
+var tf_bin: [u64; 8];
+var tf_tlc: [u64; 8];
+var tf_ptl: u64;
+var tf_pout: u64;
+var tf_perr: u64;
+var tf_null: u64;
+var tf_got: u64;
+var tf_ref: u64;
+var tf_cmp: u64;
+var tf_fail: u64;
+var tf_msg: [u8; 640] = "programs |slow |repairs |traps |ok |fail |seed |ELF differs from the first compiler's: |compile status |run status |expected |stdout differs|rejected |compiled |run_timeouts |garbled |crashes |odd_status |the safety checker accepted @total functions that trap or break a @pre or @range (1) |accepted |check status |dst status |";
+var tf_ms: [u64; 24];
+var tf_me: [u64; 24];
+
+const TF_CAP = 16777216;
+const M_PROGRAMS = 0;
+const M_SLOW = 1;
+const M_REPAIRS = 2;
+const M_TRAPS = 3;
+const M_OK = 4;
+const M_FAIL = 5;
+const M_SEED = 6;
+const M_ELF = 7;
+const M_CSTATUS = 8;
+const M_RSTATUS = 9;
+const M_EXPECTED = 10;
+const M_STDOUT = 11;
+const M_REJECTED = 12;
+const M_COMPILED = 13;
+const M_TIMEOUTS = 14;
+const M_GARBLED = 15;
+const M_CRASHES = 16;
+const M_ODD = 17;
+const M_UNSOUND = 18;
+const M_ACCEPTED = 19;
+const M_CKSTATUS = 20;
+const M_DSTSTATUS = 21;
+
+fn tf_init_msg() -> u64 {
+    let i = 0;
+    let k = 0;
+    let st = 0;
+    while tf_msg[i] != 0 fuel 640 {
+        if tf_msg[i] == '|' {
+            tf_ms[k] = st;
+            tf_me[k] = i;
+            k = k + 1;
+            st = i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tf_say(m: u64) -> u64 {
+    let i = tf_ms[m];
+    while i < tf_me[m] fuel 640 {
+        put(tf_msg[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tf_count(m: u64, v: u64) -> u64 {
+    tf_say(m);
+    put_num(v);
+    put(' ');
+    return 0;
+}
+
+fn tf_num(p: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    if load8(p) == '0' && load8(p + 1) == 'x' {
+        i = 2;
+        while load8(p + i) != 0 fuel 20 {
+            let c = load8(p + i);
+            let d = c - '0';
+            if c >= 'a' {
+                d = c - 'a' + 10;
+            }
+            v = v * 16 + d;
+            i = i + 1;
+        }
+        return v;
+    }
+    while load8(p + i) != 0 fuel 20 {
+        v = v * 10 + load8(p + i) - '0';
+        i = i + 1;
+    }
+    return v;
+}
+
+// DIR/name as a NUL-terminated string in the arena (name: up to 32 bytes
+// at tf_buf, n of them).
+fn tf_path(n: u64) -> u64 {
+    let p = arena_alloc(tf_dn + n + 2);
+    let i = 0;
+    while i < tf_dn fuel 4096 {
+        store8(p + i, load8(tf_dir + i));
+        i = i + 1;
+    }
+    store8(p + tf_dn, '/');
+    i = 0;
+    while i < n fuel 32 {
+        store8(p + tf_dn + 1 + i, tf_buf[i]);
+        i = i + 1;
+    }
+    store8(p + tf_dn + 1 + n, 0);
+    return p;
+}
+
+fn tf_paths() -> u64 {
+    tf_buf[0] = 'p';
+    tf_buf[1] = '.';
+    tf_buf[2] = 't';
+    tf_buf[3] = 'l';
+    tf_ptl = tf_path(4);
+    tf_buf[0] = 'p';
+    tf_buf[1] = '.';
+    tf_buf[2] = 'o';
+    tf_buf[3] = 'u';
+    tf_buf[4] = 't';
+    tf_pout = tf_path(5);
+    tf_buf[2] = 'e';
+    tf_buf[3] = 'r';
+    tf_buf[4] = 'r';
+    tf_perr = tf_path(5);
+    let k = 0;
+    while k < 8 fuel 8 {
+        tf_buf[0] = 'p';
+        tf_buf[1] = '0' + k;
+        tf_buf[2] = '.';
+        tf_buf[3] = 'b';
+        tf_buf[4] = 'i';
+        tf_buf[5] = 'n';
+        tf_bin[k] = tf_path(6);
+        k = k + 1;
+    }
+    tf_null = arena_alloc(16);
+    store64(tf_null, 0x6c756e2f7665642f);
+    store64(tf_null + 8, 0x6c);
+    tf_got = arena_alloc(TF_CAP);
+    tf_ref = arena_alloc(TF_CAP);
+    tf_cmp = arena_alloc(TF_CAP);
+    return 0;
+}
+
+// Spawn argv av with stdin from path ip, stdout to op (created 0755),
+// stderr to ep, killed by SIGALRM after secs; its status (128 + signal
+// when a signal ended it).
+fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
+    flush();
+    let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        exit(4);
+    }
+    if pid == 0 {
+        let fi = syscall6(SYS_OPEN, ip, 0, 0, 0, 0, 0);
+        let fo = syscall6(SYS_OPEN, op, O_WRONLY_CREAT_TRUNC, 493, 0, 0, 0);
+        let fe = syscall6(SYS_OPEN, ep, O_WRONLY_CREAT_TRUNC, 420, 0, 0, 0);
+        if slt(fi, 0) == 1 || slt(fo, 0) == 1 || slt(fe, 0) == 1 {
+            exit(126);
+        }
+        syscall6(SYS_DUP2, fi, 0, 0, 0, 0, 0);
+        syscall6(SYS_DUP2, fo, 1, 0, 0, 0, 0);
+        syscall6(SYS_DUP2, fe, 2, 0, 0, 0, 0);
+        syscall6(37, secs, 0, 0, 0, 0, 0);
+        let envp = arena_alloc(8);
+        syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
+        exit(127);
+    }
+    return sys_wait(pid);
+}
+
+fn tf_av2(a: u64, b: u64) -> u64 {
+    let av = arena_alloc(24);
+    store64(av, a);
+    store64(av + 8, b);
+    store64(av + 16, 0);
+    return av;
+}
+
+var tf_build0: [u8; 8] = "build0";
+
+fn tf_compile(tlc: u64, k: u64) -> u64 {
+    let av = tf_av2(tlc, bufaddr(tf_build0));
+    return tf_spawn(av, tf_ptl, tf_bin[k], tf_perr, 120);
+}
+
+fn tf_write_prog() -> u64 {
+    if sys_write_file(tf_ptl, bufaddr(tg_p), tg_pn) != 0 {
+        exit(4);
+    }
+    return 0;
+}
+
+fn tf_same(a: u64, na: u64, b: u64, nb: u64) -> u64 {
+    if na != nb {
+        return 0;
+    }
+    let i = 0;
+    while i < na fuel TF_CAP {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Keep the failing program as DIR/fail-SEED.tl and say why.
+fn tf_keep(seed: u64, why: u64, v: u64) -> u64 {
+    tf_fail = tf_fail + 1;
+    tf_say(M_FAIL);
+    tf_say(M_SEED);
+    put_num(seed);
+    put(' ');
+    tf_say(why);
+    put_num(v);
+    put(10);
+    let n = 0;
+    tf_buf[0] = 'f';
+    tf_buf[1] = 'a';
+    tf_buf[2] = 'i';
+    tf_buf[3] = 'l';
+    tf_buf[4] = '-';
+    n = 5;
+    let p = 1;
+    while seed / p >= 10 fuel 19 {
+        p = p * 10;
+    }
+    while p > 0 fuel 20 {
+        tf_buf[n] = '0' + seed / p % 10;
+        n = n + 1;
+        p = p / 10;
+    }
+    tf_buf[n] = '.';
+    tf_buf[n + 1] = 't';
+    tf_buf[n + 2] = 'l';
+    sys_write_file(tf_path(n + 3), bufaddr(tg_p), tg_pn);
+    flush();
+    return 0;
+}
+
+// The program with tests/tl0's expect header into the output.
+fn tf_header() -> u64 {
+    put('/');
+    put('/');
+    put(' ');
+    put('e');
+    put('x');
+    put('p');
+    put('e');
+    put('c');
+    put('t');
+    put(':');
+    put(' ');
+    return 0;
+}
+
+fn tf_gen(seed: u64) -> u64 {
+    if tg_program(seed) != 0 {
+        exit(3);
+    }
+    if tg_exit == 132 {
+        tf_header();
+        put('t');
+        put('r');
+        put('a');
+        put('p');
+        put(10);
+    } else {
+        tf_header();
+        put('e');
+        put('x');
+        put('i');
+        put('t');
+        put(' ');
+        put_num(tg_exit);
+        put(10);
+    }
+    tf_header();
+    put('s');
+    put('t');
+    put('d');
+    put('o');
+    put('u');
+    put('t');
+    put(' ');
+    put('"');
+    let i = 0;
+    while i < tg_on fuel TG_OCAP {
+        if tg_o[i] == 10 {
+            put('\\');
+            put('n');
+        } else {
+            put(tg_o[i]);
+        }
+        i = i + 1;
+    }
+    put('"');
+    put(10);
+    i = 0;
+    while i < tg_pn fuel TG_PCAP {
+        put(tg_p[i]);
+        i = i + 1;
+    }
+    flush();
+    return 0;
+}
+
+// Run program seed through every compiler and the first's ELF.
+fn tf_one(seed: u64, ntlc: u64, total: u64) -> u64 {
+    tf_write_prog();
+    let k = 0;
+    let nref = 0;
+    while k < ntlc fuel 8 {
+        let st = tf_compile(tf_tlc[k], k);
+        if st != 0 {
+            if total != 0 && st == 1 && k == 0 {
+                return 2;
+            }
+            return tf_keep(seed, M_CSTATUS, st) + 1;
+        }
+        let n = sys_read_file(tf_bin[k], tf_got, TF_CAP);
+        if k == 0 {
+            nref = n;
+            let i = 0;
+            while i < n fuel TF_CAP {
+                store8(tf_ref + i, load8(tf_got + i));
+                i = i + 1;
+            }
+        } else if tf_same(tf_ref, nref, tf_got, n) == 0 {
+            return tf_keep(seed, M_ELF, k) + 1;
+        }
+        k = k + 1;
+    }
+    if total != 0 && (tg_exit == 132 || tg_viol != 0) {
+        return tf_keep(seed, M_UNSOUND, tg_viol) + 1;
+    }
+    let av = tf_av2(tf_bin[0], 0);
+    let st = tf_spawn(av, tf_null, tf_pout, tf_perr, 20);
+    if st != tg_exit {
+        tf_keep(seed, M_RSTATUS, st);
+        tf_say(M_EXPECTED);
+        put_num(tg_exit);
+        put(10);
+        flush();
+        return 1;
+    }
+    let n = sys_read_file(tf_pout, tf_got, TF_CAP);
+    if tf_same(tf_got, n, bufaddr(tg_o), tg_on) == 0 {
+        return tf_keep(seed, M_STDOUT, 0) + 1;
+    }
+    return 0;
+}
+
+fn tf_run(total: u64) -> u64 {
+    tf_dir = sys_argv(2);
+    tf_dn = sys_n;
+    let seed = tf_num(sys_argv(3));
+    let n = tf_num(sys_argv(4));
+    let ntlc = argc() - 5;
+    if ntlc == 0 || ntlc > 8 || (total != 0 && ntlc != 1) {
+        exit(2);
+    }
+    tf_paths();
+    let k = 0;
+    while k < ntlc fuel 8 {
+        tf_tlc[k] = sys_argv(5 + k);
+        k = k + 1;
+    }
+    tg_total_mode = total;
+    let progs = 0;
+    let ok = 0;
+    let rejected = 0;
+    let i = 0;
+    while i < n fuel 100000000 {
+        if tg_program(seed + i) == 0 {
+            progs = progs + 1;
+            let r = tf_one(seed + i, ntlc, total);
+            if r == 0 {
+                ok = ok + 1;
+            } else if r == 2 {
+                rejected = rejected + 1;
+            }
+        }
+        i = i + 1;
+    }
+    tf_count(M_PROGRAMS, progs);
+    tf_count(M_OK, ok);
+    tf_count(M_SLOW, tg_slow);
+    tf_count(M_REPAIRS, tg_repairs);
+    tf_count(M_TRAPS, tg_kept);
+    if total != 0 {
+        tf_count(M_COMPILED, progs - rejected - tf_fail);
+        tf_count(M_REJECTED, rejected);
+    }
+    tf_count(M_FAIL, tf_fail);
+    put(10);
+    flush();
+    return tf_fail != 0;
+}
+
+var tf_alpha: [u8; 64] = "(){}[];,=+-*/%<>!&|^@0123456789xvfg \n'\"\\:._abcdeuwlt#~?$";
+
+fn tf_garble() -> u64 {
+    let edits = tg_below(4) + 1;
+    let e = 0;
+    while e < edits fuel 4 {
+        let kind = tg_below(5);
+        let at = tg_below(tg_pn + 1);
+        if kind == 0 && tg_pn > 0 {
+            let w = tg_below(8) + 1;
+            if at + w > tg_pn {
+                w = tg_pn - at;
+            }
+            let i = at;
+            while i + w < tg_pn fuel TG_PCAP {
+                tg_p[i] = tg_p[i + w];
+                i = i + 1;
+            }
+            tg_pn = tg_pn - w;
+        } else if kind == 1 && tg_pn + 1 < TG_PCAP {
+            let i = tg_pn;
+            while i > at fuel TG_PCAP {
+                tg_p[i] = tg_p[i - 1];
+                i = i - 1;
+            }
+            let c = tf_alpha[tg_below(57)];
+            if tg_ch(1, 16) {
+                c = tg_below(256);
+            }
+            tg_p[at] = c;
+            tg_pn = tg_pn + 1;
+        } else if kind == 2 && at < tg_pn {
+            let c = tf_alpha[tg_below(57)];
+            if tg_ch(1, 16) {
+                c = tg_below(256);
+            }
+            tg_p[at] = c;
+        } else if kind == 3 && tg_pn > 0 {
+            let from = tg_below(tg_pn);
+            let w = tg_below(64) + 1;
+            if from + w > tg_pn {
+                w = tg_pn - from;
+            }
+            if tg_pn + w < TG_PCAP {
+                let i = tg_pn + w - 1;
+                while i >= at + w fuel TG_PCAP {
+                    tg_p[i] = tg_p[i - w];
+                    i = i - 1;
+                }
+                let j = 0;
+                while j < w fuel 64 {
+                    let src_i = from + j;
+                    if src_i >= at {
+                        src_i = src_i + w;
+                    }
+                    tg_p[at + j] = tg_p[src_i];
+                    j = j + 1;
+                }
+                tg_pn = tg_pn + w;
+            }
+        } else if kind == 4 && tg_ch(1, 4) {
+            tg_pn = at;
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+fn tf_garble_run() -> u64 {
+    tf_dir = sys_argv(2);
+    tf_dn = sys_n;
+    let seed = tf_num(sys_argv(3));
+    let n = tf_num(sys_argv(4));
+    tf_paths();
+    let tlc = sys_argv(5);
+    let progs = 0;
+    let rejected = 0;
+    let compiled = 0;
+    let timeouts = 0;
+    let odd = 0;
+    let i = 0;
+    while i < n fuel 100000000 {
+        if tg_program(seed + i) == 0 {
+            progs = progs + 1;
+            tf_garble();
+            tf_write_prog();
+            let st = tf_compile(tlc, 0);
+            if st == 1 {
+                rejected = rejected + 1;
+            } else if st == 0 {
+                compiled = compiled + 1;
+                let av = tf_av2(tf_bin[0], 0);
+                let rs = tf_spawn(av, tf_null, tf_pout, tf_perr, 5);
+                if rs == 142 {
+                    timeouts = timeouts + 1;
+                } else if rs > 128 && rs != 132 {
+                    tf_keep(seed + i, M_RSTATUS, rs);
+                }
+            } else if st >= 128 {
+                tf_keep(seed + i, M_CSTATUS, st);
+            } else {
+                odd = odd + 1;
+                tf_keep(seed + i, M_ODD, st);
+            }
+        }
+        i = i + 1;
+    }
+    tf_count(M_GARBLED, progs);
+    tf_count(M_REJECTED, rejected);
+    tf_count(M_COMPILED, compiled);
+    tf_count(M_TIMEOUTS, timeouts);
+    tf_count(M_ODD, odd);
+    tf_count(M_FAIL, tf_fail);
+    put(10);
+    flush();
+    return tf_fail != 0;
+}
+
+// A decimal string in the arena.
+fn tf_dstr(v: u64) -> u64 {
+    let p = arena_alloc(24);
+    let q = 1;
+    while v / q >= 10 fuel 19 {
+        q = q * 10;
+    }
+    let n = 0;
+    while q > 0 fuel 20 {
+        store8(p + n, '0' + v / q % 10);
+        n = n + 1;
+        q = q / 10;
+    }
+    store8(p + n, 0);
+    return p;
+}
+
+var tf_check: [u8; 8] = "check";
+var tf_dstw: [u8; 8] = "dst";
+
+fn tf_ledger() -> u64 {
+    tf_dir = sys_argv(2);
+    tf_dn = sys_n;
+    let seed = tf_num(sys_argv(3));
+    let n = tf_num(sys_argv(4));
+    tf_paths();
+    let tlc = sys_argv(5);
+    let accepted = 0;
+    let rejected = 0;
+    let i = 0;
+    while i < n fuel 100000000 {
+        lg_program(seed + i);
+        tf_write_prog();
+        let av = arena_alloc(32);
+        store64(av, tlc);
+        store64(av + 8, bufaddr(tf_check));
+        store64(av + 16, tf_ptl);
+        store64(av + 24, 0);
+        let st = tf_spawn(av, tf_null, tf_pout, tf_perr, 120);
+        if st == 1 {
+            rejected = rejected + 1;
+        } else if st != 0 {
+            tf_keep(seed + i, M_CKSTATUS, st);
+        } else {
+            accepted = accepted + 1;
+            let dv = arena_alloc(64);
+            store64(dv, tlc);
+            store64(dv + 8, bufaddr(tf_dstw));
+            store64(dv + 16, tf_ptl);
+            store64(dv + 24, tf_dstr(seed + i));
+            store64(dv + 32, tf_dstr(2));
+            store64(dv + 40, tf_dstr(2000));
+            store64(dv + 48, tf_dstr(i % 4));
+            store64(dv + 56, 0);
+            let ds = tf_spawn(dv, tf_null, tf_pout, tf_perr, 300);
+            if ds != 0 {
+                tf_keep(seed + i, M_DSTSTATUS, ds);
+            }
+        }
+        i = i + 1;
+    }
+    tf_count(M_PROGRAMS, n);
+    tf_count(M_ACCEPTED, accepted);
+    tf_count(M_REJECTED, rejected);
+    tf_count(M_FAIL, tf_fail);
+    put(10);
+    flush();
+    return tf_fail != 0;
+}
+
+// Whether TLC's build of the program in tg_p disagrees with the evaluator
+// (tg_o, tg_exit): its build fails, its status or its stdout differ.
+fn tf_bad(tlc: u64) -> u64 {
+    tf_write_prog();
+    let st = tf_compile(tlc, 0);
+    if st != 0 {
+        return 1;
+    }
+    let av = tf_av2(tf_bin[0], 0);
+    st = tf_spawn(av, tf_null, tf_pout, tf_perr, 20);
+    if st != tg_exit {
+        return 1;
+    }
+    let n = sys_read_file(tf_pout, tf_got, TF_CAP);
+    return tf_same(tf_got, n, bufaddr(tg_o), tg_on) == 0;
+}
+
+fn tf_reduce() -> u64 {
+    tf_dir = sys_argv(2);
+    tf_dn = sys_n;
+    let seed = tf_num(sys_argv(3));
+    tf_paths();
+    let tlc = sys_argv(4);
+    if tg_program(seed) != 0 || tg_exit == 132 || tf_bad(tlc) == 0 {
+        exit(3);
+    }
+    let changed = 1;
+    let tries = 0;
+    let kept = 0;
+    let g = tg_node(E_GLB, 0, 0, 0, 0);
+    while changed != 0 fuel 64 {
+        changed = 0;
+        let n = 1;
+        let top = tg_n;
+        while n < top fuel TG_NCAP {
+            let k = tg_k[n];
+            let ok = 0;
+            let ka = tg_a[n];
+            let kb = tg_b[n];
+            let kd = tg_d[n];
+            if n == g {
+                ok = 0;
+            } else if (k == S_SET && !(ka == 1 && kb == 0 && kd == g)) || k == S_IF || k == S_LOOP || k == S_RET || k == S_ADC || k == S_CALLS || k == S_BRK || k == S_CONT {
+                tg_k[n] = S_SET;
+                tg_a[n] = 1;
+                tg_b[n] = 0;
+                tg_d[n] = g;
+                ok = 1;
+            } else if k != E_NUM && k != E_ARG && k < S_SET && k != 0 {
+                tg_k[n] = E_NUM;
+                tg_a[n] = 0;
+                ok = 1;
+            }
+            if ok != 0 {
+                tries = tries + 1;
+                tv_main();
+                let good = 0;
+                if tv_trap == 0 {
+                    tg_print();
+                    good = tf_bad(tlc);
+                }
+                if good != 0 {
+                    kept = kept + 1;
+                    changed = 1;
+                } else {
+                    tg_k[n] = k;
+                    tg_a[n] = ka;
+                    tg_b[n] = kb;
+                    tg_d[n] = kd;
+                }
+            }
+            n = n + 1;
+        }
+    }
+    tv_main();
+    tg_print();
+    tf_bad(tlc);
+    tf_buf[0] = 'r';
+    tf_buf[1] = 'e';
+    tf_buf[2] = 'd';
+    tf_buf[3] = '.';
+    tf_buf[4] = 't';
+    tf_buf[5] = 'l';
+    let p = tf_path(6);
+    tf_say(M_PROGRAMS);
+    put_num(tries);
+    put(' ');
+    tf_say(M_OK);
+    put_num(kept);
+    put(10);
+    flush();
+    sys_write_file(p, bufaddr(tg_p), tg_pn);
+    return 0;
+}
+
+fn main() -> u64 {
+    tf_init_msg();
+    if argc() < 3 {
+        exit(2);
+    }
+    let m = sys_argv(1);
+    let c = load8(m);
+    if c == 'g' && load8(m + 1) == 'e' {
+        return tf_gen(tf_num(sys_argv(2)));
+    }
+    if c == 'l' && load8(m + 1) == 'g' {
+        lg_program(tf_num(sys_argv(2)));
+        let i = 0;
+        while i < tg_pn fuel TG_PCAP {
+            put(tg_p[i]);
+            i = i + 1;
+        }
+        flush();
+        return 0;
+    }
+    if c == 'r' && load8(m + 2) == 'd' {
+        return tf_reduce();
+    }
+    if argc() < 6 {
+        exit(2);
+    }
+    if c == 'r' {
+        return tf_run(0);
+    }
+    if c == 't' {
+        return tf_run(1);
+    }
+    if c == 'l' {
+        return tf_ledger();
+    }
+    return tf_garble_run();
+}

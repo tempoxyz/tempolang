@@ -8,7 +8,7 @@
 # overrides the compiler path).
 set -u
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 T=${TMPDIR:-/tmp}/tl-store-json.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT

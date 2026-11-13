@@ -1,16 +1,23 @@
 // Run-time check of crypto/x86_jit.tl's two generated functions (build:
 // tlc build0 rt.tl crypto/sha256.tl crypto/blake2f.tl crypto/x86_jit.tl
-// crypto/drivers/x86_jit_rt.tl -o x). "x" builds both, runs them through
+// crypto/sha256_shani.tl crypto/drivers/x86_jit_rt.tl -o x). "x" builds both, runs them through
 // call2 on LCG-random inputs and compares with tl0 references: blake2b's
 // 10-round loop (300 runs of 1..3 blocks from random v, m) against
 // crypto/blake2f.tl's b2f_rounds and a private reference (xr_*, itself
 // checked on BLAKE2b-512("abc")), plus 100 EIP-152 F calls blake2f(...)
 // with b2f_jit set to the JIT vs unset (rounds 0..50); sha256 (1..4 blocks from random H)
-// against crypto/sha256.tl's ct_sha256_block. Prints MISMATCH lines and
+// against crypto/sha256.tl's ct_sha256_block; when cpuid reports SHA-NI
+// (x86_jit.tl's xjn_have), xjn_sha256_build's code (300 runs of 1..8
+// unaligned blocks from random H) against ct_sha256_block and 300 random
+// messages (0..1200 bytes in 3 pieces) through crypto/sha256_shani.tl's
+// sha256_use_shani vs the tl0 rounds, else "sha-ni: skipped (no cpu
+// support)" ("x z" forces that path). Needs crypto/sha256_shani.tl in the
+// build. Prints MISMATCH lines and
 // "x86_jit: N blake2b + M sha256 run-time checks ok"; exit 1 on any
 // mismatch. Bench modes (time them with /usr/bin/time): "x b N" / "x B N"
 // run N blake2b 10-round blocks on the JIT / b2f_rounds, "x s N" /
-// "x S N" N sha256 blocks on the JIT / ct_sha256_block.
+// "x S N" N sha256 blocks on the JIT / ct_sha256_block, "x n N" N on the
+// SHA-NI code.
 
 var mode: [u8; 16];
 var xr_rng: u64;
@@ -271,7 +278,11 @@ fn main() -> u64 {
     let fb = xj_blake2b_build();
     let fs = xj_sha256_build();
     if argc() > 1 {
-                argv(1, mode, 0, 1);
+        argv(1, mode, 0, 1);
+    }
+    if mode[0] == 'z' {
+        xjn_ok = 2;                 // as if cpuid lacked the SHA extensions
+    } else if argc() > 1 {
         argv(2, mode, 2, 12);
         let n = xr_atoi();
         let c = mode[0];
@@ -287,6 +298,21 @@ fn main() -> u64 {
             call2(fb, st, n);
         } else if c == 'B' {
             b2f_rounds(10 * n);
+        } else if c == 'n' {
+            if xjn_have() != 1 {
+                put_msg2(3);
+                put('
+');
+                flush();
+                return 0;
+            }
+            let fn2 = xjn_sha256_build();
+            let j = 0;
+            while j < n fuel 1099511627776 {
+                xr_put32le(xjn_st + 288, 1);
+                call2(fn2, xjn_st, sb);
+                j = j + 1;
+            }
         } else if c == 's' {
             let j = 0;
             while j < n fuel 1099511627776 {
@@ -327,6 +353,7 @@ fn main() -> u64 {
         xr_s2_check(fs, st, sb, 1 + ns2 % 4);
         ns2 = ns2 + 1;
     }
+    xr_shani();
     if xr_bad != 0 {
         put_msg(5);
         put('\n');
@@ -342,3 +369,153 @@ fn main() -> u64 {
     flush();
     return 0;
 }
+
+// ---- SHA-NI (x86_jit.tl's xjn_sha256_build, crypto/sha256_shani.tl)
+
+// One SHA-NI compression check: random H and nb (1..8) random blocks at a
+// random offset in sb (unaligned), vs ct_sha256_block; K and the shuffle in
+// st must be left as they were.
+fn xr_n_check(f: u64, st: u64, sb: u64, nb: u64) -> u64 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        s2h[k] = xr_next() & 4294967295;
+        xr_put32le(st + 4 * k, s2h[k]);
+        k = k + 1;
+    }
+    let off = xr_next() % 16;
+    let p = sb + off;
+    let i = 0;
+    while i < 64 * nb fuel 512 {
+        store8(p + i, xr_next() & 255);
+        i = i + 1;
+    }
+    xr_put32le(st + 288, nb);
+    let k0 = load64(st + 32);
+    let k63 = load64(st + 280);
+    let sh = load64(st + 304);
+    call2(f, st, p);
+    let b = 0;
+    while b < nb fuel 8 {
+        i = 0;
+        while i < 64 fuel 64 {
+            s2blk[i] = load8(p + 64 * b + i);
+            i = i + 1;
+        }
+        ct_sha256_block();
+        b = b + 1;
+    }
+    k = 0;
+    while k < 8 fuel 8 {
+        if xr_get32le(st + 4 * k) != s2h[k] {
+            put_msg2(0);
+            put_num(nb);
+            put_msg(4);
+            put_num(k);
+            put('\n');
+            xr_bad = xr_bad + 1;
+            return 1;
+        }
+        k = k + 1;
+    }
+    if load64(st + 32) != k0 || load64(st + 280) != k63 || load64(st + 304) != sh {
+        put_msg2(1);
+        put('\n');
+        xr_bad = xr_bad + 1;
+        return 1;
+    }
+    return 0;
+}
+
+var xr_dig: [u8; 32];
+
+// One message check: sha256 of a random message (0..1200 bytes, random
+// unaligned start, fed in 1..3 random pieces) with sha256_use_shani vs the
+// tl0 rounds.
+fn xr_msg_check(buf: u64) -> u64 {
+    let n = xr_next() % 1201;
+    let p = buf + xr_next() % 16;
+    let i = 0;
+    while i < n fuel 1200 {
+        store8(p + i, xr_next() & 255);
+        i = i + 1;
+    }
+    let c1 = xr_next() % (n + 1);
+    let c2 = c1 + xr_next() % (n - c1 + 1);
+    sha256_use_generic();
+    sha256_mem(p, n);
+    i = 0;
+    while i < 32 fuel 32 {
+        xr_dig[i] = s2out[i];
+        i = i + 1;
+    }
+    sha256_use_shani();
+    sha256_init();
+    sha256_update(p, c1);
+    sha256_update(p + c1, c2 - c1);
+    sha256_update(p + c2, n - c2);
+    sha256_final();
+    sha256_use_generic();
+    i = 0;
+    while i < 32 fuel 32 {
+        if s2out[i] != xr_dig[i] {
+            put_msg2(2);
+            put_num(n);
+            put('\n');
+            xr_bad = xr_bad + 1;
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+var xr_msgs2: [u8; 200] = "MISMATCH sha-ni nb=|MISMATCH sha-ni K or shuffle clobbered|MISMATCH sha-ni message len=|sha-ni: skipped (no cpu support)|sha-ni: | blocks + | messages vs ct_sha256_block / tl0 rounds ok|";
+
+fn put_msg2(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while w < k fuel 16 {
+        while xr_msgs2[i] != '|' fuel 200 {
+            i = i + 1;
+        }
+        i = i + 1;
+        w = w + 1;
+    }
+    while xr_msgs2[i] != '|' fuel 200 {
+        put(xr_msgs2[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The SHA-NI checks (300 compressions of 1..8 blocks, 300 messages), or
+// the skip line when cpuid lacks the extensions; returns 0.
+fn xr_shani() -> u64 {
+    if xjn_have() != 1 {
+        put_msg2(3);
+        put('\n');
+        return 0;
+    }
+    let f = xjn_sha256_build();
+    let sb = arena_alloc(1280);
+    let nn = 0;
+    while nn < 300 fuel 300 {
+        xr_n_check(f, xjn_st, sb, 1 + nn % 8);
+        nn = nn + 1;
+    }
+    let nm = 0;
+    while nm < 300 fuel 300 {
+        xr_msg_check(sb);
+        nm = nm + 1;
+    }
+    if xr_bad == 0 {
+        put_msg2(4);
+        put_num(nn);
+        put_msg2(5);
+        put_num(nm);
+        put_msg2(6);
+        put('\n');
+    }
+    return 0;
+}
+

@@ -341,6 +341,8 @@ fn ct_x2_finish(out: u64) -> u64 {
     return wsub(acc, 1) >> 63;
 }
 
+// ct-entry
+// ct-public: out scalar u
 fn x25519(out: u64, scalar: u64, u: u64) -> u64 {
     ct_x2_clamp(scalar);
     ct_x2_frombytes(0, u);
@@ -348,6 +350,8 @@ fn x25519(out: u64, scalar: u64, u: u64) -> u64 {
     return ct_x2_finish(out);
 }
 
+// ct-entry
+// ct-public: out scalar
 fn x25519_base(out: u64, scalar: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {

@@ -1,6 +1,8 @@
-// x86-64 encoder forms for generated crypto code, and two whole functions
-// built on them: blake2b's 10-round loop (EIP-152 blake2f) and sha256's
-// multi-block compression. Moved from exec/pc_jit.tl (pcj_* / pjs_*) into
+// x86-64 encoder forms for generated crypto code, and whole functions built
+// on them: blake2b's 10-round loop (EIP-152 blake2f), sha256's multi-block
+// compression (plain and SHA-NI) and keccak-f[1600]'s absorb loop
+// (xj_keccak_build, at the end; crypto/keccak_jit.tl switches keccak.tl to
+// it). Moved from exec/pc_jit.tl (pcj_* / pjs_*) into
 // crypto so exec and the crypto suites share one checked encoder; every
 // form is checked byte for byte against GNU as by tests/crypto/x86/run.sh
 // (drivers/x86_crypto.tl) and both functions against the tl0 references by
@@ -497,4 +499,367 @@ fn xj_sha256_build() -> u64 {
     xj_asm_ret();
     xj_s2_fn = xj_end();
     return xj_s2_fn;
+}
+
+// ---- SHA extensions: sha256 compression on sha256rnds2 / msg1 / msg2,
+// and a cpuid probe.
+//
+// xmm forms (xmm registers 0..15; legacy SSE encodings [66|F3] [REX] 0F
+// [38|3A] op ModRM, the ones GNU as picks):
+//   xjn_movdqa(d, s)        66 0F 6F       xjn_paddd(d, s)      66 0F FE
+//   xjn_punpckhqdq(d, s)    66 0F 6D       xjn_pshufb(d, s)     66 0F 38 00
+//   xjn_pshufd(d, s, ib)    66 0F 70 ib
+//   xjn_palignr(d, s, ib)   66 0F 3A 0F ib xjn_pblendw(d, s, ib) 66 0F 3A 0E ib
+//   xjn_sha256rnds2(d, s)   0F 38 CB (implicit xmm0 = wk)
+//   xjn_sha256msg1(d, s)    0F 38 CC       xjn_sha256msg2(d, s) 0F 38 CD
+//   xjn_movdqu_load(x, base, disp)  F3 0F 6F, [base + disp32]
+//   xjn_movdqu_store(base, disp, x) F3 0F 7F
+//   xjn_cpuid()             0F A2
+// (d is the AT&T destination, the last operand; s the first.)
+//
+// xjn_probe_build() -> f, f(leaf, out): cpuid(leaf, subleaf 0); stores
+//   eax ebx ecx edx as u32 LE at out[0..16]. Saves rbx.
+// xjn_have() -> 1 when the CPU has SHA (leaf 7 ebx bit 29), SSSE3 (leaf 1
+//   ecx bit 9, pshufb) and SSE4.1 (leaf 1 ecx bit 19, pblendw), else 2;
+//   cached in xjn_ok (0 unknown, 1 yes, 2 no; a caller may set 2 first to
+//   force the generic path).
+// xjn_sha256_build() -> f (also xjn_code; code bytes in xjn_len), f(st,
+//   src) with st = xjn_st (512 bytes, filled here): H[0..8] (u32 LE at st)
+//   || K[0..64] (u32 LE, st + 32) || block count (u32 at st + 288, >= 1) ||
+//   the big-endian byte shuffle (16 bytes at st + 304). src = the first of
+//   count consecutive 64-byte blocks (any alignment). H += compress(block)
+//   for each; K and the shuffle are left as they are. The schedule is
+//   Linux's arch/x86/crypto/sha256_ni_asm.S: xmm0 = MSG (sha256rnds2's
+//   implicit operand), xmm1/xmm2 = ABEF/CDGH, xmm3-6 the message schedule,
+//   xmm7 temp, xmm8 the shuffle, xmm9/xmm10 the saved state. No branch or
+//   address depends on the data (constant time). Run it only when
+//   xjn_have() == 1 (SIGILL otherwise); building it needs no CPU support.
+
+var xjn_code: u64;
+var xjn_len: u64;
+var xjn_st: u64;
+var xjn_probe: u64;
+var xjn_probe_len: u64;
+var xjn_ok: u64;
+var xjn_cpu: u64;          // 16-byte probe output buffer
+
+const XJN_MSG = 0;
+const XJN_S0 = 1;
+const XJN_S1 = 2;
+const XJN_TMP = 7;
+const XJN_SHUF = 8;
+
+// [pfx] [REX] 0F [esc] op ModRM(reg, rm), mod 11.
+fn xjn_rr(pfx: u64, esc: u64, op: u64, reg: u64, rm: u64) -> u64 {
+    if pfx != 0 {
+        xj_b(pfx);
+    }
+    xj_rex(0, reg, rm);
+    xj_b(0x0f);
+    if esc != 0 {
+        xj_b(esc);
+    }
+    xj_b(op);
+    return xj_modrm_rr(reg, rm);
+}
+
+fn xjn_movdqa(d: u64, s: u64) -> u64 {
+    return xjn_rr(0x66, 0, 0x6f, d, s);
+}
+
+fn xjn_paddd(d: u64, s: u64) -> u64 {
+    return xjn_rr(0x66, 0, 0xfe, d, s);
+}
+
+fn xjn_punpckhqdq(d: u64, s: u64) -> u64 {
+    return xjn_rr(0x66, 0, 0x6d, d, s);
+}
+
+fn xjn_pshufb(d: u64, s: u64) -> u64 {
+    return xjn_rr(0x66, 0x38, 0x00, d, s);
+}
+
+fn xjn_pshufd(d: u64, s: u64, ib: u64) -> u64 {
+    xjn_rr(0x66, 0, 0x70, d, s);
+    return xj_b(ib);
+}
+
+fn xjn_palignr(d: u64, s: u64, ib: u64) -> u64 {
+    xjn_rr(0x66, 0x3a, 0x0f, d, s);
+    return xj_b(ib);
+}
+
+fn xjn_pblendw(d: u64, s: u64, ib: u64) -> u64 {
+    xjn_rr(0x66, 0x3a, 0x0e, d, s);
+    return xj_b(ib);
+}
+
+fn xjn_sha256rnds2(d: u64, s: u64) -> u64 {
+    return xjn_rr(0, 0x38, 0xcb, d, s);
+}
+
+fn xjn_sha256msg1(d: u64, s: u64) -> u64 {
+    return xjn_rr(0, 0x38, 0xcc, d, s);
+}
+
+fn xjn_sha256msg2(d: u64, s: u64) -> u64 {
+    return xjn_rr(0, 0x38, 0xcd, d, s);
+}
+
+fn xjn_movdqu(op: u64, x: u64, base: u64, disp: u64) -> u64 {
+    xj_b(0xf3);
+    xj_rex(0, x, base);
+    xj_b(0x0f);
+    xj_b(op);
+    return xj_modrm_m(x, base, disp);
+}
+
+fn xjn_movdqu_load(x: u64, base: u64, disp: u64) -> u64 {
+    return xjn_movdqu(0x6f, x, base, disp);
+}
+
+fn xjn_movdqu_store(base: u64, disp: u64, x: u64) -> u64 {
+    return xjn_movdqu(0x7f, x, base, disp);
+}
+
+fn xjn_cpuid() -> u64 {
+    xj_b(0x0f);
+    return xj_b(0xa2);
+}
+
+fn xjn_probe_build() -> u64 {
+    if xjn_probe != 0 {
+        return xjn_probe;
+    }
+    xj_begin();
+    xj_asm_push(XJ_EBX);
+    xj_asm_rr32(XJ_MOV, XJ_EAX, XJ_RDI);
+    xj_asm_rr32(XJ_XOR, XJ_ECX, XJ_ECX);
+    xjn_cpuid();
+    xj_asm_m32(XJ_MOV, XJ_EAX, XJ_RSI, 0);
+    xj_asm_m32(XJ_MOV, XJ_EBX, XJ_RSI, 4);
+    xj_asm_m32(XJ_MOV, XJ_ECX, XJ_RSI, 8);
+    xj_asm_m32(XJ_MOV, XJ_EDX, XJ_RSI, 12);
+    xj_asm_pop(XJ_EBX);
+    xj_asm_ret();
+    xjn_probe_len = xj_pos;
+    xjn_probe = xj_end();
+    return xjn_probe;
+}
+
+fn xjn_get32(a: u64) -> u64 {
+    return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
+}
+
+fn xjn_have() -> u64 {
+    if xjn_ok != 0 {
+        return xjn_ok;
+    }
+    let f = xjn_probe_build();
+    if xjn_cpu == 0 {
+        xjn_cpu = arena_alloc(16);
+    }
+    xjn_ok = 2;
+    call2(f, 0, xjn_cpu);
+    if xjn_get32(xjn_cpu) < 7 {
+        return xjn_ok;
+    }
+    call2(f, 1, xjn_cpu);
+    let c1 = xjn_get32(xjn_cpu + 8);
+    call2(f, 7, xjn_cpu);
+    let b7 = xjn_get32(xjn_cpu + 4);
+    if ((b7 >> 29) & 1) == 1 && ((c1 >> 9) & 1) == 1 && ((c1 >> 19) & 1) == 1 {
+        xjn_ok = 1;
+    }
+    return xjn_ok;
+}
+
+// Four rounds from i (Linux's do_4rounds) with schedule registers m0..m3.
+fn xjn_4(i: u64, m0: u64, m1: u64, m2: u64, m3: u64) -> u64 {
+    if i < 16 {
+        xjn_movdqu_load(m0, XJ_RSI, 4 * i);
+        xjn_pshufb(m0, XJN_SHUF);
+    }
+    xjn_movdqu_load(XJN_MSG, XJ_RDI, 32 + 4 * i);    // K[i..i+4]
+    xjn_paddd(XJN_MSG, m0);
+    xjn_sha256rnds2(XJN_S1, XJN_S0);
+    if i >= 12 && i < 60 {
+        xjn_movdqa(XJN_TMP, m0);
+        xjn_palignr(XJN_TMP, m3, 4);
+        xjn_paddd(m1, XJN_TMP);
+        xjn_sha256msg2(m1, m0);
+    }
+    xjn_punpckhqdq(XJN_MSG, XJN_MSG);
+    xjn_sha256rnds2(XJN_S0, XJN_S1);
+    if i >= 4 && i < 52 {
+        xjn_sha256msg1(m3, m0);
+    }
+    return 0;
+}
+
+fn xjn_sha256_build() -> u64 {
+    if xjn_code != 0 {
+        return xjn_code;
+    }
+    xjn_st = arena_alloc(512);
+    let i = 0;
+    while i < 64 fuel 64 {
+        let k = xj_kv(i);
+        store8(xjn_st + 32 + 4 * i, k & 255);
+        store8(xjn_st + 32 + 4 * i + 1, (k >> 8) & 255);
+        store8(xjn_st + 32 + 4 * i + 2, (k >> 16) & 255);
+        store8(xjn_st + 32 + 4 * i + 3, k >> 24);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 16 fuel 16 {
+        store8(xjn_st + 304 + i, (i & 12) + 3 - (i & 3));  // 3 2 1 0 7 6 5 4 ...
+        i = i + 1;
+    }
+    xj_begin();
+    xjn_movdqu_load(XJN_S0, XJ_RDI, 0);
+    xjn_movdqu_load(XJN_S1, XJ_RDI, 16);
+    xjn_pshufd(XJN_S0, XJN_S0, 0xb1);                  // CDAB
+    xjn_pshufd(XJN_S1, XJN_S1, 0x1b);                  // EFGH
+    xjn_movdqa(XJN_TMP, XJN_S0);
+    xjn_palignr(XJN_S0, XJN_S1, 8);                    // ABEF
+    xjn_pblendw(XJN_S1, XJN_TMP, 0xf0);                // CDGH
+    xjn_movdqu_load(XJN_SHUF, XJ_RDI, 304);
+    let top = xj_pos;
+    xjn_movdqa(9, XJN_S0);
+    xjn_movdqa(10, XJN_S1);
+    i = 0;
+    while i < 64 fuel 4 {
+        xjn_4(i, 3, 4, 5, 6);
+        xjn_4(i + 4, 4, 5, 6, 3);
+        xjn_4(i + 8, 5, 6, 3, 4);
+        xjn_4(i + 12, 6, 3, 4, 5);
+        i = i + 16;
+    }
+    xjn_paddd(XJN_S0, 9);
+    xjn_paddd(XJN_S1, 10);
+    xj_asm_addi64(XJ_RSI, 64);
+    xj_asm_dec32_m(XJ_RDI, 288);
+    xj_asm_jnz32(top);
+    xjn_pshufd(XJN_S0, XJN_S0, 0x1b);                  // FEBA
+    xjn_pshufd(XJN_S1, XJN_S1, 0xb1);                  // DCHG
+    xjn_movdqa(XJN_TMP, XJN_S0);
+    xjn_pblendw(XJN_S0, XJN_S1, 0xf0);                 // DCBA
+    xjn_palignr(XJN_S1, XJN_TMP, 8);                   // HGFE
+    xjn_movdqu_store(XJ_RDI, 0, XJN_S0);
+    xjn_movdqu_store(XJ_RDI, 16, XJN_S1);
+    xj_asm_ret();
+    xjn_len = xj_pos;
+    xjn_code = xj_end();
+    return xjn_code;
+}
+
+
+// ---- keccak-f[1600]
+
+// xj_keccak_build() -> f, f(st, src): st = the 25 lanes A[x + 5y] (u64 LE
+// at st + 8 i) || a 25-lane scratch (st + 200) || the 24 round constants
+// (st + 400, the caller's: keccak.tl's krc) || block count (u64 at st +
+// 600, >= 1); src = count consecutive 136-byte blocks. For each block: A
+// ^= the block's 17 words, then the 24 rounds (theta, rho, pi, chi, iota)
+// unrolled, ping-ponging between the lanes and the scratch (24 rounds end
+// in the lanes). C and B in rax rcx rdx rbx rbp, D in r8..r12, the chi
+// temp in r13, all-ones in r14 (chi's not). No branches but the block
+// loop: constant time.
+var xj_kc_fn: u64;
+// rho offsets of A[x + 5y], two decimal digits each
+var xj_krho: [u8; 51] = "00016228273644065520031043253941451521081802615614";
+var xj_kcsaved: [u8; 5] = "35cde";
+
+fn xj_kb(i: u64) -> u64 {
+    if i < 4 {
+        return i;
+    }
+    return 5;
+}
+
+fn xj_keccak_build() -> u64 {
+    if xj_kc_fn != 0 {
+        return xj_kc_fn;
+    }
+    xj_begin();
+    let i = 0;
+    while i < 5 fuel 5 {
+        xj_asm_push(xj_hexv(xj_kcsaved[i]));
+        i = i + 1;
+    }
+    xj_asm_rr64(XJ_XOR, 14, 14);
+    xj_asm_addi64(14, 18446744073709551615);
+    let top = xj_pos;
+    i = 0;
+    while i < 17 fuel 17 {
+        xj_asm_m64(XJ_MOV + 2, 13, XJ_RSI, 8 * i);
+        xj_asm_m64(XJ_XOR, 13, XJ_RDI, 8 * i);
+        i = i + 1;
+    }
+    let r = 0;
+    while r < 24 fuel 24 {
+        let s = 200 * (r % 2);
+        let d = 200 - s;
+        // theta: C[x] in B regs, D[x] = C[x - 1] ^ rol(C[x + 1], 1)
+        let x = 0;
+        while x < 5 fuel 5 {
+            xj_asm_m64(XJ_MOV + 2, xj_kb(x), XJ_RDI, s + 8 * x);
+            let y = 1;
+            while y < 5 fuel 4 {
+                xj_asm_m64(XJ_XOR + 2, xj_kb(x), XJ_RDI, s + 8 * (x + 5 * y));
+                y = y + 1;
+            }
+            x = x + 1;
+        }
+        x = 0;
+        while x < 5 fuel 5 {
+            xj_asm_rr64(XJ_MOV, 8 + x, xj_kb((x + 1) % 5));
+            xj_asm_sh64(XJ_ROL, 8 + x, 1);
+            xj_asm_rr64(XJ_XOR, 8 + x, xj_kb((x + 4) % 5));
+            x = x + 1;
+        }
+        // output row q: B[p] = rol(A[x + 5p] ^ D[x], rho) with x = (3q + p)
+        // mod 5 (pi), then chi into the other buffer, iota on lane 0
+        let q = 0;
+        while q < 5 fuel 5 {
+            let pp = 0;
+            while pp < 5 fuel 5 {
+                let ax = (3 * q + pp) % 5;
+                let li = ax + 5 * pp;
+                xj_asm_m64(XJ_MOV + 2, xj_kb(pp), XJ_RDI, s + 8 * li);
+                xj_asm_rr64(XJ_XOR, xj_kb(pp), 8 + ax);
+                let ro = 10 * (xj_krho[2 * li] - '0') + xj_krho[2 * li + 1] - '0';
+                if ro != 0 {
+                    xj_asm_sh64(XJ_ROL, xj_kb(pp), ro);
+                }
+                pp = pp + 1;
+            }
+            pp = 0;
+            while pp < 5 fuel 5 {
+                xj_asm_rr64(XJ_MOV, 13, xj_kb((pp + 1) % 5));
+                xj_asm_rr64(XJ_XOR, 13, 14);
+                xj_asm_rr64(XJ_AND, 13, xj_kb((pp + 2) % 5));
+                xj_asm_rr64(XJ_XOR, 13, xj_kb(pp));
+                if q == 0 && pp == 0 {
+                    xj_asm_m64(XJ_XOR + 2, 13, XJ_RDI, 400 + 8 * r);
+                }
+                xj_asm_m64(XJ_MOV, 13, XJ_RDI, d + 8 * (pp + 5 * q));
+                pp = pp + 1;
+            }
+            q = q + 1;
+        }
+        r = r + 1;
+    }
+    xj_asm_addi64(XJ_RSI, 136);
+    xj_asm_dec64_m(XJ_RDI, 600);
+    xj_asm_jnz32(top);
+    i = 5;
+    while i > 0 fuel 5 {
+        i = i - 1;
+        xj_asm_pop(xj_hexv(xj_kcsaved[i]));
+    }
+    xj_asm_ret();
+    xj_kc_fn = xj_end();
+    return xj_kc_fn;
 }

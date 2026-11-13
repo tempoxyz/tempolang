@@ -2,7 +2,7 @@
 // node state (store/state_kv.tl over store/kv.tl on store/simdisk.tl).
 // Declares the iface globals state.tl needs. Prefix sc_.
 //
-//   state_crash dst [scenarios] [seed] [canary] [kvcanary]
+//   state_crash dst [scenarios] [seed] [canary] [kvcanary] [partial] [rec]
 //     Each scenario: a fresh disk, state_open, a few random blocks of
 //     state_* ops (set_account, sstore incl. zeroing, set_code with codes
 //     up to 1000 B, state_destroy (incl. re-creation in the same block),
@@ -18,7 +18,11 @@
 //     slot, persisted code, the block number, state_root and
 //     state_root_full equal the model after k blocks. Then more blocks
 //     (checked), a clean reopen (checked). canary sets stkv_canary,
-//     kvcanary kv_canary: each must yield violations.
+//     kvcanary kv_canary: each must yield violations. partial: the percent
+//     chance the write the crash interrupts got a prefix of its sectors
+//     out; rec: the percent chance state_open itself loses power at one of
+//     its first ops (then it runs again), and with rec a clean power loss
+//     right after recovery must reopen to the same k.
 //   state_crash genesis < lines   (A/K/R lines of drivers/genesis_vec.tl)
 //     loads a genesis through state_*, commits it as block 0 on a 64 MiB
 //     disk, reopens, compares state_root, state_root_full and the block
@@ -36,7 +40,7 @@ var if_nonce: u64;
 var if_code: u64;
 var if_code_len: u64;
 
-var sc_words: [u8; 512] = "state_crash|scenarios|survived|violations|blocks|commits|aborts|crashes|k_acked|k_next|ckpts|reopens|canary|kvcanary|VIOLATION|seed|scenario|open_rc|number|acct|slot|code|root|root_full|genesis|ok|FAIL|perf|accounts|dirty|blocks_per_s_x100|open_ms|commit_us|open_accts|open_slots|open_codes|reopen|no_crash|kv_puts|wal_bytes|tdroot|destroys|wipes|roots|td_seeks|td_gets|node_puts|kv_dels|";
+var sc_words: [u8; 512] = "state_crash|scenarios|survived|violations|blocks|commits|aborts|crashes|k_acked|k_next|ckpts|reopens|canary|kvcanary|VIOLATION|seed|scenario|open_rc|number|acct|slot|code|root|root_full|genesis|ok|FAIL|perf|accounts|dirty|blocks_per_s_x100|open_ms|commit_us|open_accts|open_slots|open_codes|reopen|no_crash|kv_puts|wal_bytes|tdroot|destroys|wipes|roots|td_seeks|td_gets|node_puts|kv_dels|partial|recovery_cuts|";
 var sc_arg: [u8; 64];
 
 fn sc_word(k: u64) -> u64 {
@@ -493,6 +497,9 @@ fn sc_dst() -> u64 {
     sc_seed = sc_argnum(3, 1);
     stkv_canary = sc_argnum(4, 0);
     kv_canary = sc_argnum(5, 0);
+    sd_partial_pct = sc_argnum(6, 0);
+    let rec_pct = sc_argnum(7, 0);
+    let rcuts = 0;
     st_eip161 = 1;
     let maxops = 24;
     kvr_seed(sc_rng, sc_seed);
@@ -582,7 +589,30 @@ fn sc_dst() -> u64 {
         } else {
             sd_crash();
             crashes = crashes + 1;
+            if rec_pct != 0 && sc_below(100) < rec_pct {
+                // recovery itself loses power at one of its first ops
+                sd_crash_at = sd_ops + 1 + sc_below(6);
+            }
             let rc = state_open();
+            if sd_crashed == 1 {
+                rcuts = rcuts + 1;
+                sd_crash();
+                sd_clear_targets();
+                rc = state_open();
+            }
+            sd_clear_targets();
+            if rc == 0 && rec_pct != 0 {
+                // and a clean power loss right after recovery: reopening
+                // must give the same k (recovery is idempotent)
+                let k0 = st_number;
+                sd_faults = 0;
+                sd_crash();
+                sd_faults = 1;
+                rc = state_open();
+                if rc == 0 && st_number != k0 {
+                    sc_violation(18, st_number);
+                }
+            }
             if rc != 0 {
                 sc_violation(17, rc);
             } else if st_number == sc_num {
@@ -636,6 +666,10 @@ fn sc_dst() -> u64 {
     sc_kv(11, reopens);
     sc_kv(12, stkv_canary);
     sc_kv(13, kv_canary);
+    if rec_pct != 0 || sd_partial_pct != 0 {
+        sc_kv(48, sd_partial_pct);
+        sc_kv(49, rcuts);
+    }
     sc_kv(3, sc_bad);
     mv_put('\n');
     mv_flush();

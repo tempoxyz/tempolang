@@ -590,6 +590,13 @@ fn kd_gap_rot() -> u64 {
         return 0;
     }
     let blen = load64(h + 32);
+    // Bit-rot in this crash may have hit the length word (canary 8 seed
+    // 1861: blen 2^37): a flip KV_HDR + blen bytes on would land far
+    // outside the device. Skip a commit whose length does not fit the log.
+    if blen > kv_batch_cap || kd_lc_off + KV_HDR + blen > kv_log_size {
+        kd_gap_skipped = kd_gap_skipped + 1;
+        return 0;
+    }
     let o2 = kd_find_mirror(kd_lc_off + 512, blen);
     let mirrored = o2 != 0;
     let both = mirrored && kvr_below(kd_rng, 2) == 0;

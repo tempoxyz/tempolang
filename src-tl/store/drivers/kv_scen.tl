@@ -11,6 +11,14 @@
 //     copies -> exact recovery (tags name the checksum; the gen is known)
 //   4 a stale but valid page image (older gen) at a live page -> 2
 //     (gen-bound page refs; canary 7 accepts it)
+//   6 a checkpoint's superblock durable but its gen marker never written
+//     (power loss between them), then that superblock rotted: recovery
+//     falls back exactly to the older gen and the store goes on
+//     committing under it; then the rotted slot reverts to its once-valid
+//     image -> 3 (a commit of an older gen with a seq past the superblock's
+//     proves it stale; canary 6, no scan past the stop point, rolls back)
+//   7 an acknowledged commit mid-log lost in both copies -> 3 (the next
+//     commit past the stop point proves it; canary 6 rolls back)
 var sc_arg: [u8; 8];
 var sc_key: u64;
 var sc_val: u64;
@@ -179,6 +187,41 @@ fn main() -> u64 {
     sc_cvx = 2000000;
     sc_expect(4, sc_open(3), w);
     sc_cn = 0;
+    // 6: stale superblock behind commits of the older gen.
+    sc_fresh();
+    kv_canary = canary;
+    sc_puts(50, 0); kv_commit(1);
+    sd_read(KV_LOG_OFF, sc_buf, 512);
+    sd_copy(sc_img, sc_buf, 512);
+    sc_puts(50, 100); kv_commit(2); kv_checkpoint();
+    // Power lost before the marker: the marker sector as it was.
+    sd_write(KV_LOG_OFF, sc_img, 512);
+    sd_fsync();
+    sd_read(512, sc_img + 512, 512);
+    sc_flip(512 + 40);
+    sc_expect(61, sc_open(2), 100);
+    sc_puts(5, 600); kv_commit(3);
+    sc_puts(5, 700); kv_commit(4);
+    sd_write(512, sc_img + 512, 512);
+    sd_fsync();
+    w = 3;
+    if canary == 6 { w = 101; }
+    sc_expect(6, sc_open(4), w);
+    // 7: an acknowledged commit mid-log lost in both copies.
+    sc_fresh();
+    kv_canary = canary;
+    sc_puts(50, 0); kv_commit(1); kv_checkpoint();
+    sc_puts(5, 300); kv_commit(2);
+    off = kv_tail;
+    sc_puts(5, 400); kv_commit(3);
+    sc_puts(5, 500); kv_commit(4);
+    sd_zero(sc_buf, 512);
+    sd_write(KV_LOG_OFF + off, sc_buf, 512);
+    sd_write(KV_LOG_OFF + kv_half + off, sc_buf, 512);
+    sd_fsync();
+    w = 3;
+    if canary == 6 { w = 101; }
+    sc_expect(7, sc_open(4), w);
     flush();
     if sc_bad != 0 { return 1; }
     return 0;

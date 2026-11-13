@@ -92,6 +92,9 @@ const SX_JCAP = 1048576;
 const SX_CMAX = 256;
 const SX_SEEDLEN = 48;
 const SX_NOLEADER = 18446744073709551615;
+// Views from the wire at or above this are refused (no honest run reaches
+// them), so view + 1 and view + SX_W never overflow.
+const SX_VLIM = 4611686018427387904;
 
 // Leader election (sx_elect per instance).
 const SX_EL_RR = 0;
@@ -101,6 +104,9 @@ const SX_EL_V1 = 2;
 const SX_NOTARIZE = 0;
 const SX_NULLIFY = 1;
 const SX_FINALIZE = 2;
+// Journal record of the anchor (sx_anc_v): view field = sx_null_to, parent
+// field = sx_anc_v, digest = the anchor's digest.
+const SX_ANCHOR = 3;
 
 // Rejection / fault reasons counted in sx_faults.
 const SX_F_STALE = 0;
@@ -200,6 +206,7 @@ fn sx_mem_init() -> u64 {
     sx_ob_dig = arena_alloc(SX_OBMAX * 32);
     sx_fin_dig = arena_alloc(SX_OBMAX * 32);
     sx_mem = arena_alloc(SX_NI * 32);
+    sx_anc_dig = arena_alloc(SX_NI * 32);
     sx_cert = arena_alloc(SX_NI * SX_W * SX_CMAX);
     sx_pks = arena_alloc(SX_NI * SX_NMAX * 32);
     sx_ready = 1;
@@ -328,13 +335,22 @@ fn sx_slot_clear(s: u64, v: u64) -> u64 {
     return 0;
 }
 
-// Claim view v's slot: views more than SX_W below the current view, below
-// the finalized view, or more than SX_W above the current view, are refused
-// (returns SX_W * SX_NI). An older view in the slot is evicted only once it
-// is at or below the finalized view or out of the window.
+// Claim view v's slot: views more than SX_W below the current view, at or
+// below the finalized view (except the current view itself, which may be
+// finalized before the voter leaves it), or more than SX_W above the
+// current view, are refused (returns SX_W * SX_NI). Any u64 view is safe
+// here (a vote's view comes off the wire before its signature is checked).
+// An older view in the slot is evicted only once it is at or below the
+// finalized view or out of the window.
 fn sx_claim(v: u64) -> u64 {
     let cur = sx_view[sx_inst];
-    if v == 0 || v + SX_W <= cur || v >= cur + SX_W || v <= sx_finv[sx_inst] {
+    if v == 0 || (v <= sx_finv[sx_inst] && v != cur) {
+        return SX_W * SX_NI;
+    }
+    if v < cur && cur - v >= SX_W {
+        return SX_W * SX_NI;
+    }
+    if v > cur && v - cur >= SX_W {
         return SX_W * SX_NI;
     }
     let s = sx_ib + v % SX_W;
@@ -404,8 +420,115 @@ fn sx_count_null(s: u64) -> u64 {
     return c;
 }
 
+// The anchor: the latest notarized view this instance knows (genesis, the
+// finalized view, or a notarization), its digest, and how far the views
+// after it are known nullified without a gap (sx_null_to: every view in
+// (sx_anc_v, sx_null_to] is nullified). It outlives the view window, so a
+// leader can still extend the anchor after more than SX_W nullified views
+// (commonware's parent may be any distance back), and sx_parent_ok and
+// sx_pick_parent fall back to it when the slots are gone.
+var sx_anc_v: [u64; SX_NI];
+var sx_null_to: [u64; SX_NI];
+var sx_anc_dig: u64;
+var sx_anc_jn: [u64; SX_NI];
+
+// Journal the anchor whenever it moves: certificates are not journaled, so
+// a restart would otherwise lose the only record of a view's certificate
+// (a notarization or nullification only this node assembled, or a long
+// nullified run), and once every holder restarted no leader could propose
+// again (commonware journals certificates for the same reason).
+fn sx_anc_journal() -> u64 {
+    let a = sx_anc_v[sx_inst];
+    let n = sx_null_to[sx_inst];
+    if n != sx_anc_jn[sx_inst] {
+        sx_anc_jn[sx_inst] = n;
+        sx_journal(SX_ANCHOR, n, a, sx_anc_dig + sx_inst * 32);
+    }
+    return 0;
+}
+
+fn sx_anc_reset() -> u64 {
+    sx_anc_jn[sx_inst] = 0;
+    sx_anc_v[sx_inst] = 0;
+    sx_null_to[sx_inst] = 0;
+    sx_copy(sx_anc_dig + sx_inst * 32, sx_genesis(), 32);
+    return 0;
+}
+
+// Extend the nullified run over the window's nullified slots.
+fn sx_anc_extend() -> u64 {
+    let n = 0;
+    while n < SX_W fuel SX_W {
+        let w = sx_null_to[sx_inst] + 1;
+        let sw = sx_slot(w);
+        if sw == SX_W * SX_NI || sv_cnull[sw] == 0 {
+            return 0;
+        }
+        sx_null_to[sx_inst] = w;
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Slot s just became notarized and/or nullified.
+fn sx_anc_update(s: u64) -> u64 {
+    let v = sv_view[s];
+    if sv_cnotar[s] != 0 && v > sx_anc_v[sx_inst] {
+        if v > sx_null_to[sx_inst] {
+            sx_null_to[sx_inst] = v;
+        }
+        sx_anc_v[sx_inst] = v;
+        sx_copy(sx_anc_dig + sx_inst * 32, sx_pdig(s, sv_cnotar[s] - 1), 32);
+    }
+    if sv_cnull[s] != 0 && v == sx_null_to[sx_inst] + 1 {
+        sx_null_to[sx_inst] = v;
+    }
+    sx_anc_extend();
+    sx_anc_journal();
+    return 0;
+}
+
+// A verified certificate moves the anchor even when its view is out of the
+// window (a node catching up fetches the nullifications it missed).
+fn sx_anc_cert(kind: u64, v: u64, dig: u64) -> u64 {
+    if kind == SX_NULLIFY {
+        if v == sx_null_to[sx_inst] + 1 {
+            sx_null_to[sx_inst] = v;
+        }
+    } else if v > sx_anc_v[sx_inst] {
+        sx_anc_v[sx_inst] = v;
+        sx_copy(sx_anc_dig + sx_inst * 32, dig, 32);
+        if v > sx_null_to[sx_inst] {
+            sx_null_to[sx_inst] = v;
+        }
+    }
+    sx_anc_extend();
+    sx_anc_journal();
+    return 0;
+}
+
+// The anchor as the parent of a proposal at view v: its view, or v when
+// some view between is not known nullified.
+fn sx_anc_parent(v: u64) -> u64 {
+    let a = sx_anc_v[sx_inst];
+    if a < v && a >= sx_finv[sx_inst] && sx_null_to[sx_inst] + 1 >= v {
+        return a;
+    }
+    return v;
+}
+
 // Certificate state from the votes of slot s.
 fn sx_tally(s: u64) -> u64 {
+    let c0 = sv_cnotar[s];
+    let n0 = sv_cnull[s];
+    sx_tally_votes(s);
+    if sv_cnotar[s] != c0 || sv_cnull[s] != n0 {
+        sx_anc_update(s);
+    }
+    return 0;
+}
+
+fn sx_tally_votes(s: u64) -> u64 {
     let q = sx_quorum();
     if sv_cnull[s] == 0 && sx_count_null(s) >= q {
         sv_cnull[s] = 1;
@@ -427,6 +550,9 @@ fn sx_tally(s: u64) -> u64 {
 }
 
 fn sx_nullified(v: u64) -> u64 {
+    if v > sx_anc_v[sx_inst] && v <= sx_null_to[sx_inst] {
+        return 1;
+    }
     let s = sx_slot(v);
     if s == SX_W * SX_NI {
         return 0;
@@ -447,6 +573,9 @@ fn sx_notarized_dig(pv: u64) -> u64 {
     if pv == sx_finv[sx_inst] {
         return sx_findig + sx_inst * 32;
     }
+    if pv == sx_anc_v[sx_inst] {
+        return sx_anc_dig + sx_inst * 32;
+    }
     return 0;
 }
 
@@ -455,6 +584,9 @@ fn sx_notarized_dig(pv: u64) -> u64 {
 fn sx_parent_ok(s: u64, k: u64) -> u64 {
     let v = sv_view[s];
     let pv = sp_parent[s * SX_P + k];
+    if pv < v && sx_anc_parent(v) == pv {
+        return sx_anc_dig + sx_inst * 32;
+    }
     if pv >= v || pv < sx_finv[sx_inst] || v - pv > SX_W {
         return 0;
     }
@@ -632,6 +764,10 @@ fn sx_vote_finalize(s: u64, k: u64) -> u64 {
 // Latest view at or below v - 1 with a notarized proposal such that every
 // view after it up to v - 1 is nullified: the parent a leader of v extends.
 fn sx_pick_parent(v: u64) -> u64 {
+    let a = sx_anc_parent(v);
+    if a < v {
+        return a;
+    }
     let w = v - 1;
     while w > 0 fuel SX_W2 {
         if sx_notarized_dig(w) != 0 {
@@ -793,7 +929,9 @@ fn sx_step() -> u64 {
             if sx_mutant == SXM_FIN_AFTER_NULL {
                 nl = 0;
             }
-            if sx_passive[sx_inst] == 0 && sv_myfin[s] == 0 && nl == 0 {
+            // Certification is asked for (and asked again while pending)
+            // after a nullify too: leaving the view waits on it.
+            if sx_passive[sx_inst] == 0 && sv_myfin[s] == 0 {
                 if sv_certify[s] == 0 || sv_certify[s] == 2 {
                     sx_set_hook(v, sp_parent[s * SX_P + k], sx_leader(v));
                     let r = node_certify(sx_pdig(s, k));
@@ -805,13 +943,26 @@ fn sx_step() -> u64 {
                         sv_certify[s] = 2;
                     }
                 }
-                if sv_certify[s] == 1 {
+                // No finalize in an equivocated view (commonware's
+                // construct_finalize): the leader's or our own notarize is
+                // for another proposal than the notarized one.
+                let lv = sx_leader(v);
+                let eq = 0;
+                if sv_mynotar[s] != 0 && sv_mynotar[s] != k + 1 {
+                    eq = 1;
+                }
+                if lv < SX_NMAX && vt_notar[s * SX_NMAX + lv] != 0 && vt_notar[s * SX_NMAX + lv] != k + 1 {
+                    eq = 1;
+                }
+                if sv_certify[s] == 1 && nl == 0 && eq == 0 {
                     sx_vote_finalize(s, k);
-                } else if sv_certify[s] == 3 {
+                } else if sv_certify[s] == 3 && sv_mynull[s] == 0 {
                     sx_vote_nullify(s);
                 }
             }
-            if sx_passive[sx_inst] == 1 || sv_certify[s] != 2 {
+            // A finalized view needs no certification of ours (its 2f+1
+            // finalizes include f+1 honest nodes that certified it).
+            if sx_passive[sx_inst] == 1 || sv_certify[s] != 2 || sv_cfin[s] != 0 {
                 sx_enter(v + 1);
                 continue;
             }
@@ -862,6 +1013,10 @@ fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64,
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
+        return 0;
+    }
+    if v >= SX_VLIM {
+        sx_fault(SX_F_STALE);
         return 0;
     }
     if signer >= sx_n[sx_inst] || signer == sx_me[sx_inst] {
@@ -919,6 +1074,9 @@ fn sx_seed(v: u64, seed: u64) -> u64 {
     if sx_elect[sx_inst] == SX_EL_RR {
         return 0;
     }
+    if v >= SX_VLIM {
+        return 0;
+    }
     let s = sx_claim(v + 1);
     if s == SX_W * SX_NI || sv_leader[s] != 0 {
         return 0;
@@ -938,8 +1096,16 @@ fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, ce
         sx_fault(SX_F_EPOCH);
         return 0;
     }
-    if v >= sx_view[sx_inst] + SX_W && sx_passive[sx_inst] == 1 && kind != SX_NULLIFY {
-        // A passive observer far behind skips ahead on a certificate.
+    if v >= SX_VLIM {
+        sx_fault(SX_F_STALE);
+        return 0;
+    }
+    sx_anc_cert(kind, v, dig);
+    if v >= sx_view[sx_inst] + SX_W {
+        // A voter far behind skips ahead on a certificate of any kind (a
+        // node that fell out of the window during a run of nullified views
+        // must catch up on nullifications alone). It never votes in the
+        // views it skips.
         sx_view[sx_inst] = v;
         sx_deadline[sx_inst] = sx_now[sx_inst] + sx_tmo[sx_inst];
     }
@@ -948,6 +1114,8 @@ fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, ce
         sx_fault(SX_F_STALE);
         return 0;
     }
+    let c0 = sv_cnotar[s];
+    let n0 = sv_cnull[s];
     if kind == SX_NULLIFY {
         sv_cnull[s] = 1;
     } else {
@@ -966,6 +1134,9 @@ fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, ce
             sx_copy(sx_cert + s * SX_CMAX, cert, certlen);
             sv_certlen[s] = certlen;
         }
+    }
+    if sv_cnotar[s] != c0 || sv_cnull[s] != n0 {
+        sx_anc_update(s);
     }
     if cert != 0 && certlen >= 2 * SX_SEEDLEN {
         sx_seed(v, cert + certlen - SX_SEEDLEN);
@@ -1050,6 +1221,7 @@ fn sx_on_timeout(now: u64) -> u64 {
 // --- setup, crash and replay ------------------------------------------------
 
 fn sx_reset_state() -> u64 {
+    sx_anc_reset();
     sx_view[sx_inst] = 0;
     sx_finv[sx_inst] = 0;
     sx_reported[sx_inst] = 0;
@@ -1123,10 +1295,24 @@ fn sx_restore(now: u64) -> u64 {
         if kind == SX_FINALIZE {
             c = v + 1;
         }
-        if c > r {
+        if kind == SX_ANCHOR {
+            c = 0;
+            if v >= sx_null_to[sx_inst] && v < SX_VLIM {
+                sx_null_to[sx_inst] = v;
+                sx_anc_v[sx_inst] = sx_get64(a + 24);
+                sx_copy(sx_anc_dig + sx_inst * 32, a + 32, 32);
+                sx_anc_jn[sx_inst] = v;
+            }
+        }
+        if c > r && c < SX_VLIM {
             r = c;
         }
         j = j + SX_JREC;
+    }
+    // Past a journaled nullified run (its nullifications let the voter
+    // leave every view in it).
+    if sx_null_to[sx_inst] > sx_anc_v[sx_inst] && sx_null_to[sx_inst] + 1 > r {
+        r = sx_null_to[sx_inst] + 1;
     }
     sx_view[sx_inst] = r;
     sx_deadline[sx_inst] = now + sx_tmo[sx_inst];
@@ -1138,6 +1324,9 @@ fn sx_restore(now: u64) -> u64 {
         let v = sx_get64(a + 16);
         let parent = sx_get64(a + 24);
         let s = sx_claim(v);
+        if kind == SX_ANCHOR {
+            s = SX_W * SX_NI;
+        }
         if s != SX_W * SX_NI {
             if kind == SX_NULLIFY {
                 sv_mynull[s] = 1;

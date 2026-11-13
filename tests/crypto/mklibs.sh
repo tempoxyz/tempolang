@@ -23,6 +23,7 @@ one drivers/hooks.tl hooks
 one drivers/sign.tl sign
 one drivers/p256.tl p256
 one drivers/bls_test.tl bls_test
+one drivers/eip2537.tl eip2537
 one drivers/hmac.tl hmac
 one drivers/x25519.tl x25519
 one drivers/chacha20poly1305.tl chacha20poly1305

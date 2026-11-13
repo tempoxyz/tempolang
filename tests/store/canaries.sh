@@ -1,0 +1,84 @@
+#!/bin/sh
+# Store canaries (src-tl/store/drivers/store_canaries.tl and
+# store_kv_canary.tl): incremental state root vs a full rebuild after a
+# second commit (fixed slot set and randomized), RLP declared lengths
+# bounded by the input, and the KV cursor's exact-key seek. Then each
+# mutant below is applied to a temporary copy of the store file it names,
+# the canaries are rebuilt against it, and at least one of them must fail:
+# that shows the canary catches the behaviour it guards.
+# Usage: sh tests/store/canaries.sh [root_dst_seeds]   (default 50)
+#   TLC selects the compiler (default tests/store/tlc, the seed).
+set -u
+cd "$(dirname "$0")/../.."
+TLC=${TLC:-tests/store/tlc}
+SEEDS=${1:-50}
+T=${TMPDIR:-/tmp}/tl-store-canaries.$$
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT
+S=src-tl/store
+fail=0
+run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
+
+# build OUT DIR: the two canary drivers from the store files (and rlp.tl)
+# in DIR.
+build() {
+    "$TLC" build0 src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl $2/rlp.tl $2/mpt.tl $2/mpt_mem.tl \
+        $2/state_root.tl $2/lines.tl $2/kv_rng.tl $2/state.tl $S/drivers/state_kv_stub.tl \
+        $S/drivers/store_canaries.tl -o "$1.sc" >/dev/null 2>&1 || return 1
+    "$TLC" build0 src-tl/rt.tl $2/kv_rng.tl $2/simdisk.tl $2/kv.tl $S/drivers/store_kv_canary.tl \
+        -o "$1.kv" >/dev/null 2>&1 || return 1
+}
+
+# check OUT: runs every canary, printing its line unless QUIET; the last
+# line is "failed:" and the canaries that failed (none when all passed).
+check() {
+    bad=
+    for m in root "root_dst $SEEDS 12" rlp; do
+        out=$(run "$1.sc" $m 2>&1) || bad="$bad ${m%% *}"
+        [ -n "${QUIET:-}" ] || echo "store canary $out"
+    done
+    out=$(run "$1.kv" 2>&1) || bad="$bad kv_seek"
+    [ -n "${QUIET:-}" ] || echo "store canary $out"
+    echo "failed:$bad"
+}
+
+mkdir -p "$T/src"
+cp $S/*.tl src-tl/rlp.tl "$T/src/"
+build "$T/base" "$T/src" || { echo "store canaries build FAILED"; exit 1; }
+res=$(check "$T/base")
+echo "$res" | sed '$d'
+bad=$(echo "$res" | tail -n 1 | sed 's/^failed://')
+[ -z "$bad" ] || { echo "store canaries FAILED:$bad"; fail=1; }
+
+# mutant NAME FILE PERL: FILE (src-tl/store's, or src-tl/rlp.tl) edited by
+# perl -0pe PERL.
+mutant() {
+    name=$1 file=$2 expr=$3
+    d=$T/m_$name
+    mkdir -p "$d"
+    cp "$T"/src/*.tl "$d/"
+    perl -0pe "$expr" "$T/src/$file" > "$d/$file"
+    if cmp -s "$T/src/$file" "$d/$file"; then echo "store mutant $name: FAIL (edit did not apply)"; fail=1; return; fi
+    build "$d/bin" "$d" || { echo "store mutant $name: FAIL (does not build)"; fail=1; return; }
+    caught=$(QUIET=1 check "$d/bin" | tail -n 1 | sed 's/^failed://')
+    if [ -n "$caught" ]; then echo "store mutant $name: caught by$caught"; else echo "store mutant $name: FAIL not caught"; fail=1; fi
+}
+
+# The incremental trie descends into an extension whose path merely shares
+# a prefix with the key (not all of it), skipping the split for the new leaf.
+mutant ext_prefix_descend mpt_mem.tl 's/if t == MM_EXT && c == pl \{/if t == MM_EXT && c > 0 {/'
+# An insert does not invalidate the cached references on its path, so the
+# root keeps reflecting the pre-insert trie.
+mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = mm_w\(n, 0\);\n)    mm_set\(n, 22, 1\);\n(    if t == MM_BRANCH \{)/$1$2/'
+# RLP: the declared length is not checked against the bytes present.
+mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
+# (A bound computed as off + len cannot wrap here: rlp.tl rejects length
+# fields over 7 bytes, so it would be an equivalent mutant.)
+# RLP: no nesting bound.
+mutant rlp_no_depth_bound rlp.tl 's/if depth > 1024 \{/if depth > 1048576 {/'
+# KV: a key that is a prefix of another compares equal to it (seek and
+# insert match on a prefix instead of the exact key).
+mutant kv_prefix_equal kv.tl 's/    if la < lb \{\n        return 0;\n    \}\n    if la > lb \{\n        return 2;\n    \}\n    return 1;/    return 1;/'
+
+[ $fail -eq 0 ] && echo "store canaries: all ok" || echo "store canaries: FAILED"
+exit $fail

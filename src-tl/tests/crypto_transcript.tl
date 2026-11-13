@@ -1,14 +1,13 @@
 // commonware Transcript on the committed vectors: transcript.rs's test
 // scenarios, the transcript part of its conformance logs (seeds 0..31) and
-// the SAKE / CUPS key schedules (tests/crypto/transcript/fixed.txt), and a
-// frozen sample of random scripts (tests/crypto/transcript/frozen, made by
-// tests/crypto/transcript/vectors.py random OUT 16 13), all from the Python
-// port that conformance.py checks against commonware's conformance hashes.
+// the SAKE / CUPS key schedules (tests/crypto/transcript/fixed.txt), and
+// frozen random scripts (tests/crypto/transcript/frozen/random.txt.gz), all
+// from a Python port that matched commonware's conformance hashes.
 // drivers/transcript.tl checks each line and exits 1 on a mismatch. Run by
 // scripts/test.sh.
 
 var ttr_f0: [u8; 64] = "tests/crypto/transcript/fixed.txt";
-var ttr_f1: [u8; 64] = "tests/crypto/transcript/frozen/random.txt";
+var ttr_f1: [u8; 64] = "tests/crypto/transcript/frozen/random.txt.gz";
 var ttr_lab: [u8; 24] = "transcript";
 
 fn ttr_one(path: u64) -> u64 {
