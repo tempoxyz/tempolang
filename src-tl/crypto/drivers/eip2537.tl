@@ -2,7 +2,10 @@
 // (tests/crypto/eip2537/gen.py bin): op(1) ok(1) n1(4) b1 n2(4) b2 n3(4) b3.
 // op 0x0b..0x11: bls2537_call on b1, expecting output b2 (ok = 1) or a
 // failure (ok = 0); op 0x20: hash_to_g2(msg b1, dst b3) == b2; op 0x21:
-// h2g_map(u b1) == b2 (affine, before cofactor clearing). Prints
+// h2g_map(u b1) == b2 (affine, before cofactor clearing); op 0x30 (bench):
+// b3 = inner op (1 byte) and a count (4 bytes big-endian), runs
+// bls2537_call(inner, b1) count times and expects output b2 when n2 > 0
+// (tests/crypto/eip2537/bench.py). Prints
 // "fail <record> <op> <err>" per mismatch and "pass <n> fail <m>".
 
 var dv_pos: u64;
@@ -102,6 +105,19 @@ fn main() -> u64 {
             h2g_map(E_T + 30, E_T + 20);
             dv_g2_out(dv_out, E_T + 30);
             good = dv_same(dv_out, dv_exp, 256);
+        }
+        if op == 48 {
+            let iop = load8(dv_dst);
+            let cnt = (load8(dv_dst + 1) << 24) | (load8(dv_dst + 2) << 16) | (load8(dv_dst + 3) << 8) | load8(dv_dst + 4);
+            good = 1;
+            let it = 0;
+            while it < cnt fuel 1000000 {
+                let r = bls2537_call(iop, dv_in, n1, dv_out);
+                if r == 0 || (n2 > 0 && (r != n2 || dv_same(dv_out, dv_exp, n2) == 0)) {
+                    good = 0;
+                }
+                it = it + 1;
+            }
         }
         if good == 1 {
             dv_pass = dv_pass + 1;
