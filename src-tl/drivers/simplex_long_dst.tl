@@ -6,7 +6,12 @@
 // bitmask (adv): 1 random votes near its target's view, 2 votes at the edges
 // of the target's view window (60..63 views away), 4 equivocating
 // proposals when it leads, 8 votes for unknown blocks, 16 silence in one
-// run of four.
+// run of four, 32 (with fetch mode 1) a lagging leader: when it leads, one
+// valid proposal on the oldest parent the rules allow (the lowest view
+// some honest node held notarized, every view after it up to the proposal
+// held nullified), which differs from an honest node's anchor exactly when
+// a view between is both notarized and nullified, and may be any distance
+// back.
 //
 // Build: rt.tl crypto/sha256.tl consensus/simplex.tl consensus/codec.tl
 // drivers/simplex_long_dst.tl. argv: seeds (50), views (200), base seed,
@@ -15,8 +20,13 @@
 // ahead is applied passively, as sx_validator does), max steps (2000000),
 // probe (1: one more timeout on node 2 before the dump), trace node + 1
 // (its view changes and resolver traffic), voter mutant (sx_mutant, 0: the
-// voter as written; the SXM_* planted bugs must fail). With seeds = 1 a failing run
-// dumps every node's state (views around its own, votes, proposals).
+// voter as written; the SXM_* planted bugs must fail), fetch mode (0: the
+// resolver also hands a peer's later anchor to a node behind it; 1: it does
+// not, and a node fetches what a leader's proposal needs instead, as
+// sx_validator does: the parent view's notarization (resolver Notarized
+// key) and the nullifications of the views between, from one peer's
+// certificate store, which survives its restarts). With seeds = 1 a failing
+// run dumps every node's state (views around its own, votes, proposals).
 //
 // Blocks are a table (view, parent, height); a digest holds its block id.
 // Honest leaders build on the voter's chosen parent; certificates are
@@ -32,7 +42,11 @@
 // codec round trip changed a vote, 8 a node_finalized digest of the wrong
 // view, 9 two finalized blocks at one height (any nodes), 10 a node reports
 // a finalized view twice without a restart, 11 node_propose on a parent of
-// the wrong view or not as the view's leader; liveness after GST: 20 once
+// the wrong view or not as the view's leader, 12 (adversary 32, fetch mode
+// 1) an honest node in the view of a lagging leader's proposal holds its
+// vote and, from a fetch answer, the parent's notarization and every
+// nullification between, yet votes neither notarize nor nullify there;
+// liveness after GST: 20 once
 // every honest node is up after GST (time tg), some honest node did not
 // itself finalize a block of the target view (the larger of argv views and
 // the highest view at tg + 2 LK) within the budget.
@@ -64,6 +78,11 @@ var lnow: u64;
 var bl_view: [u64; LB];
 var bl_parent: [u64; LB];
 var bl_height: [u64; LB];
+var bl_lag: [u8; LB];
+var g_lag: [u8; VCAP];
+var l_lag: u64;
+var l_lagfar: u64;
+var l_lagok: u64;
 var bl_n: u64;
 
 var g_notar: [u64; 16384];
@@ -101,6 +120,16 @@ var l_fin: u64;
 var l_msgs: u64;
 var l_crash: u64;
 var l_far: u64;
+// fetch mode 1: certificates each node held (1 nullification, 2
+// notarization), the notarized block of each view, proposals fetched for,
+// and counts: parent fetches, answered, out-of-window parents
+var lfmode: u64;
+var g_held: [u8; 16384];
+var g_nb: [u64; VCAP];
+var g_freq: [u8; 16384];
+var l_pf: u64;
+var l_pfok: u64;
+var l_pffar: u64;
 var l_skip: u64;
 var l_maxv: u64;
 var l_steps: u64;
@@ -169,6 +198,7 @@ fn new_block(view: u64, parent: u64) -> u64 {
     bl_view[b] = view;
     bl_parent[b] = parent;
     bl_height[b] = bl_height[parent] + 1;
+    bl_lag[b] = 0;
     bl_n = b + 1;
     return b;
 }
@@ -190,10 +220,10 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 }
 
 fn node_verify(parent: u64, digest: u64) -> u64 {
-    if lpend() == 1 {
+    let b = lblk(digest);
+    if (b >= bl_n || bl_lag[b] == 0) && lpend() == 1 {
         return 2;
     }
-    let b = lblk(digest);
     let p = lblk(parent);
     if b >= bl_n || p >= bl_n || b == 0 {
         return 0;
@@ -381,6 +411,15 @@ fn lcert_slot(j: u64, s: u64, all: u64) -> u64 {
     }
     let key = j * VCAP + v;
     let have = g_cert[key];
+    if sv_cnull[s] != 0 {
+        g_held[key] = g_held[key] | 1;
+    }
+    if sv_cnotar[s] != 0 {
+        g_held[key] = g_held[key] | 2;
+        if g_nb[v] == 0 {
+            g_nb[v] = lblk(sx_pdig(s, sv_cnotar[s] - 1)) + 1;
+        }
+    }
     if sv_cnull[s] != 0 && (all == 1 || (have & 1) == 0) {
         lbcast(j, 3 + SX_NULLIFY, v, 0, 0);
         have = have | 1;
@@ -453,9 +492,18 @@ fn ldeliver(k: u64) -> u64 {
         lfetched(j, from, v, parent);
         return 0;
     }
+    if kind == 7 {
+        lparent_fetched(j, from, v, parent, b);
+        return 0;
+    }
     sx_select(j);
     if kind < 3 {
         sx_on_vote(lnow, kind, from, 0, v, parent, ldig_of(b));
+        if lfmode == 1 && kind == SX_NOTARIZE {
+            if lparent_want(j, from, v, parent, b) == 2 {
+                llag_check(j, v, b);
+            }
+        }
     } else {
         let pas = sx_passive[j];
         if lcatch == 1 && v >= sx_view[j] + SX_W {
@@ -470,23 +518,37 @@ fn ldeliver(k: u64) -> u64 {
 }
 
 // Resolver: node j asks a random peer for the certificates of the views
-// after its anchor's nullified run (sx_null_to); the peer answers with one
-// message (kind 6: views w .. w + n - 1, n <= SX_W) holding, in view order,
-// what it knows of each (a slot's certificates, or a view inside its own
-// anchor run, whose nullification certificates the node retains), as
-// commonware's resolver backfills missing nullifications. A peer whose
-// anchor is past the gap sends its anchor's notarization first.
+// after its anchor's nullified run (sx_null_to), or from its own view when
+// that is not past the run (a restarted node can sit in a view it knows
+// nothing of but its anchor); the peer answers with one message (kind 6:
+// views w .. w + n - 1, n <= SX_W) holding, in view order, what it knows of
+// each (a slot's certificates, or a view inside its own anchor run, whose
+// nullification certificates the node retains), as commonware's resolver
+// backfills missing nullifications. A peer whose anchor is past the gap, or
+// later than j's own anchor, sends its anchor's notarization first: a view
+// can be both notarized and nullified, and a node that saw only the
+// nullification keeps an older anchor and would refuse every proposal on
+// the newer one (commonware's verifier fetches the parent's notarization).
 fn lfetch(j: u64) -> u64 {
     let i = lbelow(NN);
     if i == j || honest(i) == 0 || lnow < down_until[i] {
         return 0;
     }
     let w = sx_null_to[j] + 1;
+    if sx_view[j] < w {
+        w = sx_view[j];
+    }
+    if lfmode == 0 && sx_anc_v[i] > sx_anc_v[j] && sx_anc_v[i] < w {
+        let a0 = lblk(sx_anc_dig + i * 32);
+        if a0 < bl_n {
+            lsend(j, i, 3 + SX_NOTARIZE, sx_anc_v[i], bl_view[bl_parent[a0]], a0);
+        }
+    }
     if ltrace == j + 1 {
         put('R'); put_num(lnow); put(' '); put_num(i); put(' '); put_num(w); put(' '); put_num(sx_view[j]);
         put(' '); put_num(sx_anc_v[i]); put('~'); put_num(sx_null_to[i]); put(10);
     }
-    if w <= sx_anc_v[i] {
+    if lfmode == 0 && w <= sx_anc_v[i] {
         let a = lblk(sx_anc_dig + i * 32);
         if a < bl_n {
             lsend(j, i, 3 + SX_NOTARIZE, sx_anc_v[i], bl_view[bl_parent[a]], a);
@@ -529,6 +591,143 @@ fn lfetched(j: u64, i: u64, w0: u64, n: u64) -> u64 {
         w = w + 1;
     }
     return 0;
+}
+
+// Fetch mode 1: node j got the notarize vote of view v's leader for a
+// proposal on parent view pv; when it holds no notarization for pv, or
+// some view between is not known nullified to it, it asks one random peer
+// (once per view) for them (kind 7).
+// Returns 2 when nothing is missing.
+fn lparent_want(j: u64, from: u64, v: u64, pv: u64, b: u64) -> u64 {
+    if (v + sx_loff[j]) % NN != from || pv >= v || v >= VCAP {
+        return 0;
+    }
+    if pv < sx_finv[j] {
+        return 0;
+    }
+    let need = 0;
+    if sx_have_notar(pv) == 0 {
+        need = 1;
+    }
+    let w = pv + 1;
+    while w < v && need == 0 fuel VCAP {
+        if sx_nullified(w) == 0 {
+            need = 1;
+        }
+        w = w + 1;
+    }
+    if need == 0 {
+        return 2;
+    }
+    if g_freq[j * VCAP + v] != 0 {
+        return 0;
+    }
+    let i = lbelow(NN);
+    if i == j || honest(i) == 0 || lnow < down_until[i] {
+        return 0;
+    }
+    g_freq[j * VCAP + v] = 1;
+    l_pf = l_pf + 1;
+    if v - pv > SX_W {
+        l_pffar = l_pffar + 1;
+    }
+    lsend(j, i, 7, v, pv, b);
+    return 0;
+}
+
+// Peer i answers node j's fetch for view v's parent pv from its store: the
+// notarization of pv, then the nullifications it holds of the views
+// between that j does not know (commonware's resolver serves both).
+fn lparent_fetched(j: u64, i: u64, v: u64, pv: u64, pb: u64) -> u64 {
+    let key = i * VCAP;
+    let full = 1;
+    if pv != 0 && (g_held[key + pv] & 2) == 0 {
+        full = 0;
+    }
+    if pv != 0 && (g_held[key + pv] & 2) != 0 && g_nb[pv] != 0 {
+        let b = g_nb[pv] - 1;
+        sx_select(j);
+        if sx_have_notar(pv) == 0 {
+            l_pfok = l_pfok + 1;
+            sx_on_cert(lnow, SX_NOTARIZE, 0, pv, bl_view[bl_parent[b]], ldig_of(b), 0, 0);
+            lafter(j);
+        }
+    }
+    let w = pv + 1;
+    while w < v fuel VCAP {
+        sx_select(j);
+        if (g_held[key + w] & 1) == 0 {
+            full = 0;
+        } else if sx_nullified(w) == 0 {
+            sx_on_cert(lnow, SX_NULLIFY, 0, w, 0, ldig_of(0), 0, 0);
+            lafter(j);
+        }
+        w = w + 1;
+    }
+    if full == 1 {
+        llag_check(j, v, pb);
+    }
+    return 0;
+}
+
+// Adversary 32: node j holds everything the lagging leader's proposal b of
+// view v needs; when it sits in v, its vote from the leader is for b and it
+// has not voted nullify, it must have voted notarize for b (fail 12).
+fn llag_check(j: u64, v: u64, b: u64) -> u64 {
+    if (ladv & 32) == 0 || b >= bl_n || bl_lag[b] == 0 {
+        return 0;
+    }
+    sx_select(j);
+    let s = sx_slot(v);
+    if s == SX_W * SX_NI || sx_view[j] != v || sv_mynull[s] != 0 {
+        return 0;
+    }
+    let k1 = vt_notar[s * SX_NMAX + LBYZ];
+    if k1 == 0 || lblk(sx_pdig(s, k1 - 1)) != b {
+        return 0;
+    }
+    if sv_mynotar[s] == k1 {
+        l_lagok = l_lagok + 1;
+        return 0;
+    }
+    if ltrace == j + 1 {
+        put('L'); put_num(lnow); put(' '); put_num(v); put(' '); put_num(bl_view[bl_parent[b]]); put(' ');
+        put_num(sx_anc_v[j]); put('~'); put_num(sx_null_to[j]); put(10);
+    }
+    lfail(12);
+    return 0;
+}
+
+// Some honest node held view w's certificate of kind bit (1 nullification,
+// 2 notarization).
+fn lheld_any(w: u64, bit: u64) -> u64 {
+    let j = 0;
+    while j < NN fuel NN {
+        if honest(j) == 1 && (g_held[j * VCAP + w] & bit) != 0 {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The oldest valid parent of a proposal at view tv (LNONE: none).
+fn llag_parent(tv: u64) -> u64 {
+    let best = LNONE;
+    let w = tv - 1;
+    while w < VCAP fuel VCAP {
+        if w == 0 {
+            return 0;
+        }
+        if g_nb[w] != 0 && lheld_any(w, 2) == 1 {
+            best = w;
+        }
+        if lheld_any(w, 1) == 0 {
+            return best;
+        }
+        w = w - 1;
+    }
+    return best;
 }
 
 // Node j's view timer: the voter's timeout, then the certificates of its
@@ -650,6 +849,33 @@ fn byz_step() -> u64 {
         }
         return 0;
     }
+    if (ladv & 32) != 0 && lfmode == 1 && tv < VCAP && tv > 0 && (tv + sx_loff[to]) % NN == LBYZ {
+        if g_lag[tv] != 0 {
+            return 0;
+        }
+        g_lag[tv] = 1;
+        let x = llag_parent(tv);
+        if x != LNONE {
+            let p = 0;
+            if x != 0 {
+                p = g_nb[x] - 1;
+            }
+            let b = new_block(tv, p);
+            if b != LNONE {
+                bl_lag[b] = 1;
+                l_lag = l_lag + 1;
+                if tv - x > SX_W {
+                    l_lagfar = l_lagfar + 1;
+                }
+                let i = 0;
+                while i < NN - 1 fuel NN {
+                    lsend(i, LBYZ, SX_NOTARIZE, tv, x, b);
+                    i = i + 1;
+                }
+            }
+        }
+        return 0;
+    }
     if (ladv & 4) != 0 && r < 60 {
         // As the leader of the target's view: a valid proposal to some, a
         // conflicting one to others.
@@ -722,6 +948,14 @@ fn lclear() -> u64 {
         g_null[x] = 0;
         g_fin[x] = 0;
         g_cert[x] = 0;
+        g_held[x] = 0;
+        g_freq[x] = 0;
+        x = x + 1;
+    }
+    x = 0;
+    while x < VCAP fuel VCAP {
+        g_nb[x] = 0;
+        g_lag[x] = 0;
         x = x + 1;
     }
     x = 0;
@@ -920,6 +1154,7 @@ fn main() -> u64 {
     let max_steps = larg(7, 2000000);
     ltrace = larg(9, 0);
     sx_mutant = larg(10, 0);
+    lfmode = larg(11, 0);
     if views + 2 * SX_W >= VCAP {
         views = VCAP - 2 * SX_W - 1;
     }
@@ -972,6 +1207,14 @@ fn main() -> u64 {
     lkey('e', 'd', 'g'); put_num(l_skip);
     lkey('s', 't', 'p'); put_num(l_steps);
     lkey('c', 'o', 'd'); put_num(codes);
+    if lfmode == 1 {
+        lkey('p', 'f', 'q'); put_num(l_pf);
+        lkey('p', 'f', 'a'); put_num(l_pfok);
+        lkey('p', 'f', 'w'); put_num(l_pffar);
+        lkey('l', 'a', 'g'); put_num(l_lag);
+        lkey('l', 'g', 'w'); put_num(l_lagfar);
+        lkey('l', 'g', 'k'); put_num(l_lagok);
+    }
     if first != LNONE {
         lkey('s', 'e', 'e'); put_num(first);
         lkey('f', 'c', 'o'); put_num(fcode);

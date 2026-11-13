@@ -65,12 +65,17 @@ fn nc_recv_frame(fd: u64, want: u64) -> u64 {
     return NS_E_FRAME;
 }
 
+// Handshake scratch (static: nothing per connection, so neither dialing
+// again nor anyone connecting grows the arena).
+var nc_peer: [u8; 32];
+var nc_sa: [u8; 160];
+
 fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: u64) -> u64 {
     nc_init(c, sv, cv, sk);
     if nc_send_frame(fd, c + NS_PK, 32) != 0 {
         return NC_E_IO;
     }
-    let syn = arena_alloc(NS_SYN);
+    let syn = bufaddr(nc_sa);
     ns_dial_start(c, ns, nsn, peer, syn);
     if nc_send_frame(fd, syn, NS_SYN) != 0 {
         return NC_E_IO;
@@ -79,7 +84,7 @@ fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: 
     if r != 0 {
         return r;
     }
-    let ack = arena_alloc(NS_ACK);
+    let ack = bufaddr(nc_sa);
     r = ns_dial_end(c, bufaddr(nc_msg), ack);
     if r != 0 {
         return r;
@@ -89,10 +94,6 @@ fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: 
     }
     return 0;
 }
-
-// The listener's scratch (static: nothing per connection).
-var nc_peer: [u8; 32];
-var nc_sa: [u8; 160];
 
 fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want: u64) -> u64 {
     let r = nc_recv_frame(fd, 32);
@@ -131,11 +132,25 @@ var nc_out: u64;
 var nc_cap: u64;
 var nc_hdr: [u8; 32];
 
-fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
-    if nc_cap < n + 64 {
-        nc_cap = n + 65536;
-        nc_out = arena_alloc(nc_cap);
+// The record buffer holds at least n bytes. It grows by doubling: the arena
+// is never freed, so growing to each new largest record (a peer can send
+// sizes that creep up 64 KiB at a time) would cost the sum of all sizes,
+// ~2 GiB on the way to 16 MiB, where doubling costs twice the largest.
+fn nc_room(n: u64) -> u64 {
+    if nc_cap >= n {
+        return 0;
     }
+    let cap = 65536;
+    while cap < n fuel 64 {
+        cap = cap * 2;
+    }
+    nc_cap = cap;
+    nc_out = arena_alloc(cap);
+    return 0;
+}
+
+fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
+    nc_room(n + 64);
     let k = ns_seal(c, msg, n, nc_out);
     if sk_write_all(fd, nc_out, k) != 0 {
         return NC_E_IO;
@@ -186,10 +201,7 @@ fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
         }
         n16 = n + 16;
     }
-    if nc_cap < n16 + 64 {
-        nc_cap = n16 + 65536;
-        nc_out = arena_alloc(nc_cap);
-    }
+    nc_room(n16 + 64);
     if sk_read_exact(fd, nc_out, n16, NC_HS_MS) != 0 {
         return NS_FAIL;
     }

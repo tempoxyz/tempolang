@@ -10,7 +10,9 @@
 // the parent's + 1 ms), split into seconds and the millisecond part; gas
 // limit the parent's; general / shared gas limits by the fork rules
 // (imp_header_alone); base fee imp_next_base_fee; beneficiary
-// vt_fee_recipient; empty extra data; zero mix hash, nonce and parent
+// vt_fee_recipient; extra data vt_extra (vt_extra_n bytes: the DKG
+// dealer log or outcome the validator glue sets, empty when 0); zero mix
+// hash, nonce and parent
 // beacon root; empty withdrawals; requests hash of no requests
 // (sha256 of the empty string); consensus context (vt_ctx_epoch, view,
 // vt_ctx_pview, vt_ctx_leader = this validator's key). The state root is
@@ -18,6 +20,8 @@
 // then the unfinalized ancestors), then patched in and the block sealed.
 
 var vt_fee_recipient: u64;  // 20 bytes (zero by default)
+var vt_extra: u64;          // extra data of the next proposal (set by the glue)
+var vt_extra_n: u64;
 var pr_buf: u64;
 var pr_p: u64;
 var pr_stk: [u64; 16];
@@ -175,7 +179,11 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64) -> u64 {
     pr_u64(gl);
     pr_u64(0);                      // gas used
     pr_u64(ts);
-    pr_str(pr_zero, 0);             // extra data
+    if vt_extra_n > 0 {
+        pr_str(vt_extra, vt_extra_n);   // extra data
+    } else {
+        pr_str(pr_zero, 0);
+    }
     pr_str(pr_zero, 32);            // mix hash
     pr_str(pr_zero, 8);             // nonce
     pr_u64(imp_next_base_fee(ts));

@@ -15,7 +15,9 @@
 # usage: tests/node/fin/run.sh <tlc>        (from the repository root)
 # Compares every output line except fin_time with tests/node/fin/expected.txt
 # (UPDATE=1 rewrites it); prints the fin_time of the clean run. Exits 1 on
-# any difference. CRYPTO_DIR seam as src-tl/node/sources.sh.
+# any difference. CRYPTO_DIR seam as src-tl/node/sources.sh. The live
+# follower's finality through a descendant's certificate is
+# tests/node/fin/follow.sh.
 set -eu
 TLC=$1
 S=src-tl

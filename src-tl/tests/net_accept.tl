@@ -46,9 +46,15 @@ fn main() -> u64 {
         if fd != U64_ALL {
             sk_write_all(fd, bufaddr(na_frame), 33);
             sys_close(fd);
-            if np_accept() == 0 {
-                rej = rej + 1;
+            // the connection waits in a pending slot until its frame is read
+            let r0 = np_rejects;
+            np_accept();
+            let t = 0;
+            while np_rejects == r0 && t < 40 fuel 40 {
+                np_poll(25);
+                t = t + 1;
             }
+            rej = rej + np_rejects - r0;
         }
         n = n + 1;
     }

@@ -1,0 +1,48 @@
+#!/bin/sh
+# The full-state validator (scripts/node-devnet/build-validator.sh: drivers/sx_validator.tl
+# over node/val_glue.tl, node/voter.tl and node/propose.tl) offline.
+# usage: tests/node/val_full/run.sh <tlc>   (from the repository root; tlc:
+#        a stdin build0 like seed/tlc, or tests/crypto/tlc.sh's TL0C)
+# Pinned: blocks 0..200 of a 7-validator devnet (localnet, chain 1337,
+# epoch 302400; scripts/node-devnet/val-input.sh output), its genesis.json,
+# and validator 4's devnet ed25519 key and BLS share (test keys).
+#  1. usage exit (2) without arguments.
+#  2. the node input (genesis alloc as full state, then blocks 1..200
+#     executed and committed over it) with SECONDS=0 on an unregistered
+#     port: must print "node: caught up to 200 <block 200's hash>"
+#     (every block's state root matched).
+#  3. canaries: one genesis alloc storage value changed must stop the
+#     catch-up at block 1; no block 0 must exit 1 (fail 60).
+#  4. the voter hook driver (drivers/node_voter.tl, same hooks) over the same
+#     blocks: every block valid, and node_propose builds each of the 200
+#     empty blocks byte for byte (propose_match=200).
+# Exits 1 on any failure.
+set -eu
+TLC=$1
+D=tests/node/val_full
+OUT=$(mktemp -d)
+trap 'rm -rf "$OUT"' EXIT
+fail=0
+sh scripts/node-devnet/build-validator.sh "$TLC" "$OUT/val"
+set +e
+"$OUT/val" > "$OUT/o" 2>&1; c=$?
+set -e
+if [ $c = 2 ] && grep -q '^usage: sx_validator' "$OUT/o"; then echo "usage: ok"; else echo "usage: FAIL (exit $c)"; fail=1; fi
+gzip -dc $D/devnet200.txt.gz > "$OUT/in.txt"
+gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
+PORT=$((20000 + $$ % 20000))
+run() { "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 < "$1" > "$OUT/o" 2> "$OUT/e" || true; }
+run "$OUT/in.txt"
+H=$(awk '$1 == "B" && $2 == 200 {print substr($3, 3)}' "$OUT/in.txt")
+grep '^node:' "$OUT/o"
+if grep -q "^node: caught up to 200 $H\$" "$OUT/o"; then echo "catch-up: ok"; else echo "catch-up: FAIL"; fail=1; fi
+awk '/^S /&&!d{$4="00000000000000000000000000000000000000000000000000000000000000ff"; d=1} {print}' "$OUT/in.txt" > "$OUT/alloc.txt"
+run "$OUT/alloc.txt"
+if grep -q '^node: catch-up failed at 1 ' "$OUT/o" && grep -q '^node: caught up to 0 ' "$OUT/o"; then echo "canary alloc: caught"; else echo "canary alloc: NOT caught"; fail=1; fi
+grep -v '^R' "$OUT/in.txt" | head -3 > "$OUT/nogen.txt"
+run "$OUT/nogen.txt"
+if grep -q 'sx_validator: fail 60' "$OUT/e"; then echo "canary no genesis: caught"; else echo "canary no genesis: NOT caught"; fail=1; fi
+STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
+"$OUT/voter" < "$OUT/in.txt" | grep '^voter ' | tee "$OUT/v"
+grep -q ' valid=400 invalid=200 pending=200 final=200 finfail=0 .* propose_match=200' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
+if [ $fail = 0 ]; then echo "val_full: ok"; else echo "val_full: FAIL"; exit 1; fi

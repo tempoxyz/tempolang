@@ -15,6 +15,8 @@
 #          TL_VAL=stub scripts/mixnet/tl-validator.sh (votes on headers only);
 #          follower: scripts/mixnet/tl-follow.sh (full state from genesis,
 #          every state root checked)
+#   tlfull validator only: the full-state validator whatever TL_VAL says,
+#          with TL_VERBOSE its VERBOSE (default 2: epoch and DKG lines)
 #   zempo  scripts/mixnet/zempo-node.sh validator|follower (ZEMPO_BIN,
 #          ZEMPO_DEV_BIN)
 # Ports: a slot's own (p consensus, p+1 execution p2p, p+2 metrics, p+3
@@ -61,6 +63,9 @@ for d in $SLOTS; do
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
     else c="exec env RPC=$RPC0 BIN_DIR=$MIXNET/bin sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null;;
+  tlfull)
+    [ -n "$RPC0" ] || { echo "up.sh: tlfull needs a tempo validator in an earlier slot (its RPC)" >&2; exit 2; }
+    "$N" add "$nm" tl-validator validator - "$p" - "exec env RPC=$RPC0 BIN_DIR=$MIXNET/bin VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
       "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;

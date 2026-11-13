@@ -1,6 +1,8 @@
 #!/bin/sh
 # Follows Tempo mainnet with the tempolang node: builds drivers/node_follow.tl
-# and pipes fetch-live.sh into it, one line per block, a summary every 100.
+# and pipes fetch-live.sh into it, one line per block, a summary every 100
+# (a block finalized only through a descendant's certificate prints, with
+# fin=desc, once that certificate verified; see drivers/node_follow.tl).
 # usage: scripts/node-follow/run.sh <tlc> <rpc url> [first|head] [count, 0 = forever]
 # (build env as scripts/node-follow/build.sh; BIN= reuses a built driver;
 # WITNESS=1 fetches witnesses so state= checks the state root)

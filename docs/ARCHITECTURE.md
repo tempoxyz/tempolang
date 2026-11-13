@@ -179,16 +179,203 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   voter sees them; each view's seed is recovered from t votes' partial seeds
   (threshold_recover_bytes) so the next leader is known without a
   certificate. Own votes are journaled (fdatasync) before they are sent.
+  consensus/certs.tl assembles certificates as commonware's voter does: t
+  votes of one kind for one view (same proposal) recover the vote and seed
+  signatures, the result is checked with cwv_cert (a bad partial yields no
+  certificate; ct_drop of a faulty signer retries without it), then
+  broadcast on channel 1 and handed to the voter between handlers; each
+  (view, kind) goes out once, assembled or forwarded as first received.
+  simplex_certs rebuilds commonware's 14 recorded certificates byte for
+  byte from their votes, and every t-subset of each group gives the same
+  bytes. Live on the devnet (110 s): 65 notarizations, 18 nullifications
+  and 13 finalizations assembled, none failing cwv_cert, 185 received ones
+  forwarded; all four Rust validators stayed connected, logged no warnings
+  and added 126 blocks, and 121 of 122 finalized views carried our
+  finalize vote.
   node_verify checks the proposed block from the broadcaster channel (hash =
   digest, parent hash, TempoConsensusContext = epoch, view, parent view,
   leader key); it proposes nothing yet (no execution in the driver), so
-  views it leads are nullified. On the local 5-validator devnet (tempo
-  v1.18.3, quorum 4) as participant 4: with all four Rust validators up, 72
-  of 74 views it saw finalized include its finalize vote; with one Rust
-  validator paused (SIGSTOP) for 60 s the chain finalized 32 more blocks
-  (63 notarize, 17 nullify, 30 finalize votes sent; 379 of 379 incoming
-  votes BLS-verified), while the same pause without the tl validator stopped
-  finalization (one block in 60 s).
+  views it leads are nullified. Recovered seeds are applied only after the
+  outbound queue is sent (a voter step clears it). On the local 5-validator
+  devnet (tempo v1.18.3, quorum 4) as participant 4, in a 150 s run with one
+  Rust validator killed for 91 s: the chain finalized 52 blocks while it was
+  down (the same kill without the tl validator: 2 blocks in 94 s); the tl
+  validator sent 99 notarize, 38 nullify and 103 finalize votes, BLS-checked
+  837 incoming votes (0 bad), and all 104 blocks it saw finalized are the
+  chain's canonical blocks at their heights.
+- **Fetching**: a block node_verify has waited on for 300 ms, or that a
+  notarization or finalization names, is fetched by digest over the marshal
+  resolver (net/resolver.tl), hash-checked and fed to the voter as a
+  broadcast block. Peers' requests are answered for all three marshal keys
+  (net/resolver.tl, net/bstore.tl): Block from the last 64 blocks held or
+  the block store, Finalized{height} (Finalization || Block) from the
+  store, Notarized{epoch, view} (Notarization || Block) from the last 1024
+  verified notarizations; Error only when none holds it, as commonware
+  answers. In an isolated 5-slot devnet (4 Rust validators, the tl
+  validator in slot 4) a Rust validator restarted with wiped data
+  backfilled about 480 heights in 30 s; the tl validator answered all 132
+  of its requests (16 Block, 116 Finalized), and the Finalization of every
+  stored height is byte-for-byte the certificate Rust's
+  consensus_getFinalization returns for it. With channel 3
+  ignored (DROP3), live as participant 4 on a quiet host (60 s): 18
+  requests, 17 blocks fetched, 15 verified, 15 notarize votes, 12 of 15
+  finalizations with its vote; on a host at load 90 (120 s, fetching at
+  once) 163 requests, 75 blocks, 8 notarize votes, 117 of 127 with its
+  finalize vote: the views (about 0.7 s) mostly end before a fetched
+  block arrives. A block the store holds is read from it rather than
+  fetched (rv_local). Heights the store lacks below its highest (finalized
+  while the validator was down, or before it joined) are backfilled in the
+  background with Finalized{height}, highest first, one request at a time
+  and at most one per 20 ms, never while a block or notarization fetch is
+  in flight or due; a response is stored only when its block hashes to the
+  finalization's payload, is at that height and links to the stored
+  neighbours by parent hash, and its finalization passes cwv_cert against
+  the identity; otherwise the next peer is asked (gate net_bstore: a
+  100-height gap filled, a forged certificate, a wrong block, a broken
+  link, a wrong height and an Error refused, then every gap height
+  answers Finalized byte for byte).
+- **Older anchors**: a view can be both notarized and nullified, so honest
+  nodes can hold different anchors: one that saw the notarization of view
+  y anchors there, one that saw only the nullification keeps an older x,
+  and commonware lets a leader build on x at any distance once every view
+  between is nullified (y included). The voter keeps up to 8 older
+  anchors (a previous anchor with its nullified run, or a verified
+  notarization of a view below the anchor, such as a parent fetched by
+  the resolver's Notarized key far outside the window), each with its own
+  run, journaled (SX_ALTANC records; a compaction writes the anchors again
+  as they stand) and rebuilt by sx_restore; a proposal on any of them whose
+  run reaches its view is valid. simplex_long_dst's fetch mode 1 hands out
+  no anchors: a node fetches what a proposal needs (the parent's
+  notarization and the nullifications between, from a peer's store), and
+  node 3 leads lagging, on the oldest valid parent; without older anchors
+  2 of 400 seeds failed (a valid proposal refused, a stall), now 0;
+  simplex_regress 10-12 pin the cases.
+- **Epochs and the DKG**: consensus/epoch.tl and consensus/dkg.tl run the
+  validator across Tempo's epochs (genesis config.epochLength blocks; epoch
+  e holds heights e L .. (e + 1) L - 1, one Simplex instance each). Every
+  block that arrives is parsed for its height and extra data. The epoch's
+  last block carries the next epoch's OnchainDkgOutcome; when the voter
+  finalizes it, the validator enters the next epoch: participants (the
+  Output's players, sorted), the polynomial that checks partial
+  signatures, the identity for certificates (a reshare keeps it), view 1's
+  leader (epoch + 1) mod n, the epoch prefix on channels 0, 1 and 5, a
+  journal per epoch (JOURNAL.e<epoch>) and the new share. It is a player
+  of every reshare (commonware's Feldman/Desmedt DKG as Tempo's DKG actor
+  runs it: N3f1, NonZeroCounter, reveal V1): it checks each dealing a
+  dealer sends on channel 5 (degree, constant term = the dealer's previous
+  share key, commitment at its index = scalar G2), journals it
+  (JOURNAL.dkg, fdatasync) and answers with its ack, an ed25519 signature
+  over the round transcript; it reads the dealers' signed logs from block
+  extra data (signature over the round summary, and the scalar a log
+  reveals for it when it did not ack). At the boundary it Lagrange-combines
+  the selected dealers' dealings (the Output's dealers, x = dealer index +
+  1) and checks the share against the new polynomial at its index; a
+  failed round carries the Output forward and the share with it. Without a
+  share it follows the epoch as an observer and is a player again in the
+  next round. JOURNAL.epoch (epoch, boundary digest, outcome, share,
+  sha256) is where a restart resumes. A validator that finds the network
+  in a later epoch (a certificate of that epoch, BLS-checked against the
+  identity) walks parent hashes back from the certificate's block to its
+  own boundary over the resolver, collecting each later boundary's
+  outcome on the way, and enters them in turn; a dealer log of an epoch
+  that arrived before the validator entered it is read from the
+  resolver's store when it does. epoch_dkg replays a live round as its
+  player (4 dealings acked, 4 dealer logs verified, each carrying the
+  player's ack byte for byte, the share checked against the next
+  polynomial; its own dealing in the following round; 6 canaries). It
+  deals too (dk_deal_*: a polynomial from sha256 of its key and the
+  epoch, so a restart deals the same one, with its share as the constant
+  term): it sends each player its evaluation during the epoch's first
+  half and collects their acks; at the midpoint its signed log is ready
+  (the stub validator proposes nothing, so only the full-state one below
+  puts it into a block). Live on a 5-validator devnet (4 tempo
+  v1.18.3 and this validator, epoch length 50): started from genesis at
+  height 248 (epoch 4), it walked back to epoch 0's boundary, entered
+  epochs 1 to 7 as an observer, acked all 4 dealers of epoch 7's round
+  and voted from epoch 8 on, through epoch 26; epochs 8, 14 to 19, 22 and
+  25 each finalized 50 blocks, every one with its finalize vote, and all
+  858 digests it finalized over six runs are canonical at their heights. It
+  resumed after restarts mid-epoch and across boundaries (the share
+  rebuilt from the journaled dealings). With one tempo validator stopped,
+  the rounds failed (3 of the 4 required dealers), the Output and shares
+  carried forward, and every block of epoch 17 was finalized with its
+  vote, which the quorum (4 of the 4 left) needed. In epochs 21, 22, 24
+  and 25 all 4 tempo players acked its dealing, and its log (969 bytes,
+  the size of theirs) verified as a dealer log.
+- **Full-state validator**: scripts/node-devnet/build-validator.sh links
+  sx_validator's networking and voter to the node (node/voter.tl,
+  node/propose.tl, full state from genesis: sources.sh STATE_FILES=full)
+  through node/val_glue.tl, in place of consensus/hooks_stub.tl (the stub
+  hooks above). Its votes depend on its own execution: node_verify checks
+  the context (sx_hook_*) and executes the block and its unfinalized
+  ancestors over the full state, every root checked; node_propose builds an
+  empty block with the real state root, broadcasts it on channel 3 and
+  keeps it for the resolver; node_finalized commits. The node input comes
+  on stdin (scripts/node-devnet/val-input.sh): the genesis alloc and block
+  0, which anchors the node and is the voter's genesis digest, then the
+  RPC's finalized blocks, executed and committed before voting (catch-up
+  over the RPC); blocks finalized after that are fetched over the resolver,
+  each missing parent asked for until the chain reaches the tip.
+  scripts/node-devnet/tl-validator-full.sh runs it in a devnet slot;
+  tests/node/val_full checks the catch-up over 200 pinned devnet blocks.
+  Live on the 7-validator mixed devnet (4 tempo, 1 zempo, the stub tl
+  validator and this one; quorum 5) as participant 4, 8 minutes under the fault soak: caught up 1892
+  blocks over the RPC and 51 over the resolver, then 13 proposals in the
+  views it led, all 13 finalized by the network and canonical at their
+  heights; node_verify 122 ok, 0 invalid, 18 pending; 187 finalized blocks
+  committed with every state root matching (0 failures), 135 of 190
+  finalizations carrying its finalize vote. It answers peers' Block
+  requests only from the last 64 blocks (most marshal requests got Error).
+- **Full-state validator across epochs**: the epoch's last block is the
+  only one the voter may finalize at its height, so a parent at that
+  height is re-proposed (payload = parent, commonware's marshal) and
+  node_verify accepts such a re-proposal; every other proposal is checked
+  against the epoch's context. The node applies Tempo's CurrentCommittee
+  system call at each boundary block (node/import.tl imp_committee, T8:
+  epoch and the outcome's players written to 0xc077e0..; on when
+  imp_epoch_len is set, as val_glue does from genesis epochLength), without
+  which the boundary's state root differs. Its proposals carry DKG data
+  in extraData as Tempo's proposer does: from the midpoint its own signed
+  dealer log until a committed block of the epoch carries it, and at the
+  epoch's last height the next epoch's OnchainDkgOutcome.
+  consensus/outcome.tl computes that outcome as commonware's observe and
+  Tempo's boundary_outcome do: the round's logs (a dealer's first log in a
+  committed block of the epoch, then the oldest on the unfinalized chain
+  to the parent), the first required = max(quorum(dealers), previous
+  quorum) usable logs in dealer order (commitment degree, reshare
+  constant, every ack's ed25519 signature, at most max_faults reveals,
+  each checked against the commitment), the revealed set (players revealed
+  in reveal_threshold of them), the public polynomial Lagrange-interpolated
+  coefficient by coefficient (summed for a full DKG), and a failed round
+  carrying the epoch's Output forward; the next players and the full-DKG
+  flag come from the validator config V2 storage at the parent's state
+  (consensus/vcfg.tl: active_indices' records' keys, sorted; rotation
+  epoch == next epoch). A peer's boundary block is valid only with the
+  outcome it computes (abstaining when it cannot compute one).
+  dkg_outcome recomputes 47 live boundary blocks byte for byte (23 of the
+  stub-validator devnet above, two of them failed rounds; 24 of the run
+  below, five selecting the tl dealing and two proposed by the tl
+  validator), checks the V2 reader against the genesis storage, reads a
+  log the tl dealer signs back as a log of the round, and 5 canaries.
+  Live (scripts/mixnet/up.sh VALS="tempo tempo tempo tempo tlfull", 5
+  validators, epoch length 50, tempo v1.18.3), started from genesis and
+  restarted once at epoch 9 (resumed from its journals): it crossed 41
+  epochs and committed 2067 blocks, every state root matching (0 failed
+  imports, 0 invalid verdicts on peers' blocks); all 32 boundary blocks
+  it verified carried exactly the outcome it computed; 451 of its 462
+  proposals are canonical, 1 to 22 in each of epochs 0 to 41; 7 of them
+  are boundary blocks with its outcome (blocks 249, 699, 1099, 1249,
+  1649, 1699 and 1849), accepted and finalized by the Rust validators;
+  its dealer log was in a block of each epoch, and with one tempo
+  validator stopped for three epochs (its log missing) the tl dealing was
+  selected in the outcomes of epochs 15 to 17 (the rounds succeeded only
+  with it, 4 of the 4 required), so every validator's share from then on
+  includes its dealing. Views it leads right after a boundary block that
+  is not yet committed sometimes fail to build (E_STATE_ROOT in the
+  self-check of its own block) until the boundary commits; it then
+  proposes normally. The peer set stays the genesis players: these
+  devnets never change the validator config, so a reshare that adds or
+  removes players (dialing and accepting them by epoch) is not exercised.
 
 Node interface (frozen; the voter calls the node):
 
@@ -354,8 +541,12 @@ tl follower, every node agreed on every finalized hash and state root. With
 2 tempo validators stopped, the chain finalized only while both tl
 validators voted, and it stalled when one of them stopped. Known gaps:
 
-- sx_validator proposes nothing, so the views it leads are nullified.
-- It runs epoch 0 only.
+- The stub sx_validator proposes nothing, so the views it leads are
+  nullified and its dealings are never selected; the full-state
+  validator (tlfull) proposes, carries its dealer log and writes the
+  boundary outcome.
+- The peer set is the genesis players; a reshare that changes the
+  players is not followed.
 - After a restart it waits passively for a finalization, which deadlocks
   when its own vote is needed for one.
 - The tl follower rebuilds its state from genesis on every restart.
@@ -782,7 +973,8 @@ a Tempo validator's consensus p2p network.
 
 - **stream.tl**: the SAKE handshake (V0 and V1, dialer and listener) and
   the CUPS record layer (V0 and V1) over ChaCha20-Poly1305.
-- **conn.tl, sock.tl**: blocking TCP connections.
+- **conn.tl, sock.tl**: blocking TCP connections (the observer and test
+  peers; the validator's peers.tl does its own non-blocking I/O).
 - **p2p.tl**: authenticated::lookup messages (Data and Ping) and the
   epoch-mux prefix.
 - **drivers/net_observe.tl**: the live observer.
@@ -822,7 +1014,38 @@ cargo is absent.
 - **peers.tl**: the validator's peer set: one listening socket, one
   authenticated connection per committee member (a newer one replaces the
   older), polled together, pings every 5 s, send and broadcast with the
-  epoch prefix on the muxed channels.
+  epoch prefix on the muxed channels. It never blocks on a peer: handshakes
+  wait in 8 pending slots (10 s each, the oldest evicted), each member's
+  records are reassembled in its own buffer, and sends go through a
+  per-member outbound buffer (a message that does not fit is dropped; a
+  member stuck for 30 s is dropped). Memory is fixed per member and slot.
+  Gates net_accept and net_peers: silent and trickling connections, growing
+  records, a member that never reads, an oversized header.
+- **resolver.tl**: commonware-resolver's p2p messages (id u64 big-endian,
+  then 0 Request(key), 1 Response(varint length, bytes) or 2 Error) with
+  marshal's keys (0 Block(digest), 1 Finalized(height), 2
+  Notarized(epoch, view)) on channel 4, which Tempo's marshal resolver uses
+  unmuxed (channel 2 is Simplex's own). Fetching keeps at most 3 requests
+  in flight, one member each, the earliest wants first, and asks another
+  member after an Error, a wrong block or 2 s (Tempo's fetch_timeout); a
+  late answer is still taken when its hash is wanted. Gate net_resolver:
+  loopback between tl peers, and tests/net/resolver_p2p.txt, a live capture
+  of channel 4 against the Rust validators (requests both ways, Finalized
+  requests, responses and Errors), decoded, re-encoded byte for byte and
+  every Block response hashed to its digest.
+- **bstore.tl**: the validator's block store, JOURNAL.blocks: an
+  append-only file of finalized blocks, each with its finalization's bytes
+  (a channel-1 certificate without its tag) when held, checksummed
+  (FNV-1a), indexed by height and by digest in open-addressing tables
+  (bounded: past 262144 entries the older half leaves the index). A
+  verified finalization whose block is held is appended with it, and so
+  are the held ancestors it finalizes (without a certificate: they answer
+  Block, not Finalized). Reopening re-indexes the file and cuts a torn
+  tail (a short header or body, or a bad checksum on the last record):
+  1013 records (878 KB) in 14 ms live. Gate net_bstore: 2000 synthetic
+  heights, 500 Finalized, 500 Block and 300 Notarized requests answered
+  with exact bytes, unknown keys Error, restart, three torn tails, the
+  bounded index, and the heights of the capture's real blocks.
 
 net_devnet's capture also carries the genesis polynomial ("P"), so the
 replay gate BLS-checks every captured vote against its signer's share key

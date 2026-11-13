@@ -89,10 +89,12 @@ fn sk_accept(fd: u64) -> u64 {
     return r;
 }
 
+// sendto(fd, buf, n, MSG_NOSIGNAL): a peer that closed or reset gives
+// EPIPE here (the caller drops it) instead of SIGPIPE killing the process.
 fn sk_write_all(fd: u64, buf: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel 4294967296 {
-        let r = syscall6(SYS_WRITE, fd, buf + k, n - k, 0, 0, 0);
+        let r = syscall6(44, fd, buf + k, n - k, 16384, 0, 0);
         if sk_bad(r) || r == 0 {
             return 1;
         }

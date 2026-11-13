@@ -26,8 +26,14 @@ net/conn.tl
 net/args.tl
 net/p2p.tl
 net/peers.tl
+net/bstore.tl
+net/resolver.tl
 consensus/codec.tl
 consensus/verify.tl
 consensus/sign.tl
+consensus/certs.tl
 consensus/simplex.tl
+consensus/epoch.tl
+consensus/dkg.tl
+consensus/hooks_stub.tl
 drivers/sx_validator.tl

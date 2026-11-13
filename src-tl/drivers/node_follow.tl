@@ -24,7 +24,32 @@
 // last verified one, and both BLS12-381 threshold signatures (the vote
 // under TEMPO_FINALIZE, the VRF seed under TEMPO_SEED) must verify against
 // the epoch's network identity. fin=ok: verified; bad: any of that fails;
-// na: no certificate, or no identity known for its epoch.
+// na: no certificate, or no identity known for its epoch (and, once the
+// stream carries certificates, no descendant's proof either; see below).
+// Finalized through a descendant: a commonware finalization finalizes every
+// ancestor of its block, and tempo has no certificate of its own for a
+// height finalized that way. Once a K or Z line came (fin mode), a block
+// whose certificate is missing or unverifiable (no identity) is held:
+// its blk line is not printed and it is not counted, up to PEND_MAX blocks
+// (the oldest past that is given up: fin=na). A later block D whose own
+// certificate verifies finalizes every held block when each block from the
+// first held one to D linked to the one before it (link=ok, or reorg onto
+// a block of that chain): the held lines print, with fin=desc, before D's
+// (so blk lines keep their order), followed by
+//   fin_proof first=<n> last=<n> n=<blocks> by=<D> result=ok
+// The run is given up (its lines print with fin=na, and the fin_proof line
+// says why) when a block does not link (anchor, gap, orphan, undecodable:
+// result=unlinked), at EOF or a Q stop (eof / stop), and past PEND_MAX
+// (cap). A reorg drops the held blocks it replaces (no blk line; counted
+// fin_na; result=reorg). A bad certificate on D (fin=bad) finalizes
+// nothing: the run stays held for a later certificate (result=bad_cert).
+// A held boundary block's outcome is learned at once only when its
+// identity is the current epoch's (a reshare); a new identity waits until
+// the block is finalized through a descendant (fin_identity <n> deferred),
+// so a later epoch's certificate finalizes earlier-epoch blocks only over
+// the boundary block's chain and an identity already trusted. Snapshots
+// are written only while nothing is held (one due meanwhile is written
+// after the run is finalized).
 // Identities: a "K <extra data hex>" line (scripts/node-follow/fetch-live.sh
 // sends the outcome of the boundary block before the first block's epoch)
 // and the extra data of every boundary block (the last of an epoch, whose
@@ -42,13 +67,17 @@
 // exit 9 on bad) and links the next R line to its block.
 // Every SUMMARY_EVERY blocks and at EOF a summary line gives the counts,
 // blocks/s over wall time and the mean import time and lag, then fin_bad,
-// fin_na and the mean and largest certificate verification time (fin_us_avg,
-// fin_us_max; included in us=).
+// fin_na, the mean and largest certificate verification time (fin_us_avg,
+// fin_us_max; included in us=), fin_desc (finalized through a descendant)
+// and fin_pend (held now).
 
 const SUMMARY_EVERY = 100;
+const PEND_MAX = 256;          // blocks held for a descendant's proof
+const PEND_BYTES = 1048576;    // their blk lines
 
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
+var fw2: [u8; 128] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis ";
 
 var n_blocks: u64;
@@ -96,6 +125,26 @@ var snap_on: u64;      // P line: snapshots enabled
 var snap_every: u64;   // P line: a snapshot after every block number divisible by it (0: at EOF only)
 var snap_bad: u64;     // a block was not all ok: no more snapshots
 var snap_last: u64;    // block of the last snapshot written or loaded
+var fin_mode: u64;     // a K or Z line came: hold blocks without a verified certificate
+var pend_n: u64;       // held blocks (a run, oldest first)
+var pend_num: [u64; PEND_MAX];
+var pend_off: [u64; PEND_MAX];   // its blk line in pend_buf
+var pend_len: [u64; PEND_MAX];
+var pend_vp: [u64; PEND_MAX];    // offset of its "pend" fin verdict in the line
+var pend_show: [u64; PEND_MAX];  // print the line when finalized (not quiet-and-all-ok)
+var pend_buf: u64;     // arena PEND_BYTES
+var pend_used: u64;
+var linebuf: u64;      // arena OUT_CAP: the current block's blk line
+var n_fin_desc: u64;
+var snap_due: u64;     // a periodic snapshot fell due while blocks were held
+var bnd_have: u64;     // a held boundary block's outcome, learned once it is finalized
+var bnd_num: u64;
+var bnd_len: u64;
+var bnd_x: u64;        // arena 65536
+var rep_unlink: u64;   // this block broke the held run's chain
+var rep_drop_n: u64;   // held blocks a reorg dropped at this block
+var rep_drop_first: u64;
+var rep_drop_last: u64;
 
 fn wch(which: u64, i: u64) -> u64 {
     if which == 0 {
@@ -103,6 +152,9 @@ fn wch(which: u64, i: u64) -> u64 {
     }
     if which == 1 {
         return ulbl[i];
+    }
+    if which == 3 {
+        return fw2[i];
     }
     return fw[i];
 }
@@ -148,6 +200,18 @@ fn verdict(k: u64, v: u64) -> u64 {
 fn kv(k: u64, v: u64) -> u64 {
     put(' ');
     w(k);
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+fn w2(k: u64) -> u64 {
+    return put_word(3, k);
+}
+
+fn kv2(k: u64, v: u64) -> u64 {
+    put(' ');
+    w2(k);
     put('=');
     put_num(v);
     return 0;
@@ -205,6 +269,8 @@ fn summary() -> u64 {
         kv(47, fin_us / (n_fin_ok + n_fin_bad));
         kv(48, fin_us_max);
     }
+    kv2(2, n_fin_desc);
+    kv2(3, pend_n);
     put('\n');
     flush();
     return 0;
@@ -253,9 +319,179 @@ fn fin_learn(at: u64, a: u64, n: u64) -> u64 {
     return 0;
 }
 
+// The bytes n at s to d (d <= s or the ranges apart), ascending.
+fn pend_copy(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel PEND_BYTES {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Held block k's blk line with its fin verdict as desc (desc 1) or na.
+fn pend_put(k: u64, desc: u64) -> u64 {
+    let a = pend_buf + pend_off[k];
+    let n = pend_len[k];
+    let vp = pend_vp[k];
+    let i = 0;
+    while i < vp fuel OUT_CAP {
+        put(load8(a + i));
+        i = i + 1;
+    }
+    if desc == 1 {
+        w2(1);
+    } else {
+        w(17);
+    }
+    i = vp + 4;
+    while i < n fuel OUT_CAP {
+        put(load8(a + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// "fin_proof first=.. last=.. n=.. by=.. result=<r>": r 0 ok, 100 + k the
+// word fw k, else the word fw2 r.
+fn proof_line(first: u64, last: u64, n: u64, by: u64, r: u64) -> u64 {
+    w2(4);
+    kv(41, first);
+    kv(42, last);
+    kv2(13, n);
+    kv2(5, by);
+    put(' ');
+    w2(6);
+    put('=');
+    if r == 0 {
+        w(15);
+    } else if r >= 100 {
+        w(r - 100);
+    } else {
+        w2(r);
+    }
+    put('\n');
+    return 0;
+}
+
+// Releases the oldest m held blocks: finalized through block by's
+// certificate (desc 1: fin=desc) or given up (fin=na) for reason r.
+fn pend_release(m: u64, desc: u64, by: u64, r: u64) -> u64 {
+    if m == 0 || m > pend_n {
+        return 0;
+    }
+    let k = 0;
+    while k < m fuel PEND_MAX {
+        if desc == 1 {
+            n_fin_desc = n_fin_desc + 1;
+        } else {
+            n_fin_na = n_fin_na + 1;
+        }
+        if pend_show[k] == 1 || desc == 0 {
+            pend_put(k, desc);
+        }
+        k = k + 1;
+    }
+    let first = pend_num[0];
+    let last = pend_num[m - 1];
+    if bnd_have == 1 && bnd_num >= first && bnd_num <= last {
+        if desc == 1 {
+            fin_learn(bnd_num, bnd_x, bnd_len);
+        }
+        bnd_have = 0;
+    }
+    proof_line(first, last, m, by, r);
+    let rest = pend_n - m;
+    if rest == 0 {
+        pend_n = 0;
+        pend_used = 0;
+        return 0;
+    }
+    let base = pend_off[m];
+    pend_copy(pend_buf, pend_buf + base, pend_used - base);
+    pend_used = pend_used - base;
+    k = 0;
+    while k < rest fuel PEND_MAX {
+        pend_num[k] = pend_num[k + m];
+        pend_off[k] = pend_off[k + m] - base;
+        pend_len[k] = pend_len[k + m];
+        pend_vp[k] = pend_vp[k + m];
+        pend_show[k] = pend_show[k + m];
+        k = k + 1;
+    }
+    pend_n = rest;
+    return 0;
+}
+
+// Holds block num, its blk line in linebuf[0..n] with the "pend" verdict at
+// vp; the oldest held blocks are given up while there is no room.
+fn pend_add(num: u64, n: u64, vp: u64, show: u64) -> u64 {
+    while pend_n == PEND_MAX || pend_used + n > PEND_BYTES fuel PEND_MAX {
+        pend_release(1, 0, num, 9);
+    }
+    pend_num[pend_n] = num;
+    pend_off[pend_n] = pend_used;
+    pend_len[pend_n] = n;
+    pend_vp[pend_n] = vp;
+    pend_show[pend_n] = show;
+    pend_copy(pend_buf + pend_used, linebuf, n);
+    pend_used = pend_used + n;
+    pend_n = pend_n + 1;
+    return 0;
+}
+
+// A reorg replaced the blocks from num: forget the held ones among them.
+fn pend_drop_from(num: u64) -> u64 {
+    let k = 0;
+    while k < pend_n && pend_num[k] < num fuel PEND_MAX {
+        k = k + 1;
+    }
+    if k < pend_n {
+        rep_drop_n = pend_n - k;
+        rep_drop_first = pend_num[k];
+        rep_drop_last = pend_num[pend_n - 1];
+        n_fin_na = n_fin_na + rep_drop_n;
+        pend_used = pend_off[k];
+        pend_n = k;
+    }
+    if bnd_have == 1 && bnd_num >= num {
+        bnd_have = 0;
+    }
+    return 0;
+}
+
+// 1 when the outcome at a..a+n in boundary block num is the next epoch's
+// and keeps the current epoch's (trusted) identity: a reshare, safe to
+// learn before the block is finalized.
+fn bnd_trusted(num: u64, a: u64, n: u64) -> u64 {
+    if nfin_outcome(a, n) == 0 {
+        return 0;
+    }
+    let e = num / epoch_len;
+    if nfin_o_epoch != e + 1 {
+        return 0;
+    }
+    let id = nfin_identity(e);
+    if id == 0 {
+        return 0;
+    }
+    return nfin_eq(id, nfin_o_id, 96);
+}
+
+// "blk <number> <hash>"
+fn line_head(num: u64) -> u64 {
+    w(0);
+    put(' ');
+    put_num(num);
+    put(' ');
+    put_hash(bh);
+    return 0;
+}
+
 fn do_block(num: u64, rawlen: u64) -> u64 {
     let t0 = fol_now_us();
-    let mark = n_out;
+    rep_unlink = 0;
+    rep_drop_n = 0;
     pn = 1;
     codec_err = 0;
     cap_full = 0;
@@ -278,12 +514,11 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     n_blocks = n_blocks + 1;
     b_last = num;
-    w(0);
-    put(' ');
-    put_num(num);
-    put(' ');
-    put_hash(bh);
     if e != 0 || rd_end != raw + rawlen {
+        if pend_n > 0 {
+            pend_release(pend_n, 0, num, 8);
+        }
+        line_head(num);
         put(' ');
         w(22);
         if cap_full != 0 {
@@ -300,13 +535,17 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     let inner = imp_inner(hdr);
     let ntx = pl[fld(0, B_TXS)];
     n_txs = n_txs + ntx;
-    kv(1, ntx);
     imp_seal(0);
     let hash_ok = mem_eq(imp_hash, bh, 32);
     n_hash_ok = n_hash_ok + hash_ok;
     if imp_u(hdr, I_NUMBER) == 0 {
         // Block 0: checked against the chainspec genesis (G line) and the
         // root of its alloc (A/S lines after B 0), as drivers/node_import.tl.
+        if pend_n > 0 {
+            pend_release(pend_n, 0, num, 8);
+        }
+        line_head(num);
+        kv(1, ntx);
         put(' ');
         w(55);
         put('=');
@@ -330,37 +569,41 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         t_last = fol_now_us();
         return 0;
     }
-    // Link: the last block, a recent one (reorg), or none (anchor / gap).
-    put(' ');
-    w(2);
-    put('=');
+    // The verdicts are worked out first and the blk line printed whole at
+    // the end (debug output of the stages comes before it), so a held
+    // block's line is in out[] in one piece.
+    // Link: the last block, a recent one (reorg), or none (anchor / gap);
+    // lk is its word, larg the reorg depth or the blocks missed.
     let par = po[fld(inner, I_PARENT)];
     let linked = 0;
     let anchored = 0;
+    let lk = 21;
+    let larg = 0;
     if imp_have_parent == 0 {
-        w(20);
+        lk = 20;
         anchored = 1;
+        rep_unlink = 1;
     } else if num == imp_p_number + 1 && mem_eq(par, imp_p_hash, 32) == 1 {
-        w(15);
+        lk = 15;
         linked = 1;
     } else if num > 0 && num <= imp_p_number && fol_ring_has(num - 1, par) == 1 {
-        w(18);
-        put(':');
-        put_num(imp_p_number + 1 - num);
+        lk = 18;
+        larg = imp_p_number + 1 - num;
         n_reorg = n_reorg + 1;
+        pend_drop_from(num);
         fol_ring_drop_above(num - 1, imp_p_number);
         fol_ring_restore(num - 1);
         linked = 1;
     } else if num > imp_p_number + 1 {
-        w(19);
-        put(':');
-        put_num(num - imp_p_number - 1);
+        lk = 19;
+        larg = num - imp_p_number - 1;
         n_gap = n_gap + 1;
         imp_have_parent = 0;
         anchored = 1;
+        rep_unlink = 1;
     } else {
-        w(21);
         imp_have_parent = 0;
+        rep_unlink = 1;
     }
     e = imp_header_alone(hdr);
     if e == 0 && linked == 1 {
@@ -371,7 +614,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         n_hdr_ok = n_hdr_ok + 1;
         n_linked = n_linked + linked;
     }
-    verdict(3, b2v(e != 0));
+    let hdr_v = b2v(e != 0);
     e = imp_body(0);
     if first == 0 {
         first = e;
@@ -379,25 +622,23 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if e == 0 {
         n_body_ok = n_body_ok + 1;
     }
-    verdict(4, b2v(e != 0));
-    verdict(5, 2 - 2 * imp_tx_root_checked);
+    let body_v = b2v(e != 0);
+    let txr_v = 2 - 2 * imp_tx_root_checked;
     e = imp_execute(0);
     let r = imp_exec_reached;
-    let v = 2;
+    let send_v = 2;
     if r >= 1 {
-        v = 0;
+        send_v = 0;
     }
-    verdict(6, v);
-    v = 2;
+    let exec_v = 2;
     if r >= 2 {
-        v = 0;
+        exec_v = 0;
         n_exec = n_exec + 1;
         if ntx > 0 {
             n_exec_tx = n_exec_tx + 1;
         }
     }
-    verdict(7, v);
-    v = 2;
+    let v = 2;
     if r >= 2 {
         v = 1;
         if imp_gas_sum == imp_u(hdr, I_GAS_USED) {
@@ -405,7 +646,6 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
             n_gas_ok = n_gas_ok + 1;
         }
     }
-    verdict(8, v);
     let gas_v = v;
     v = 2;
     if e == E_RECEIPTS_ROOT {
@@ -414,7 +654,6 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         v = 0;
         n_rcpt_ok = n_rcpt_ok + 1;
     }
-    verdict(9, v);
     let rcpt_v = v;
     // Bloom: accumulated over every executed tx, compared here so it is
     // known even when an earlier check failed.
@@ -426,7 +665,6 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
             n_bloom_ok = n_bloom_ok + 1;
         }
     }
-    verdict(10, v);
     let bloom_v = v;
     v = 2;
     if e == 0 {
@@ -435,19 +673,24 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     } else if e == E_STATE_ROOT {
         v = 1;
     }
-    verdict(11, v);
+    let state_v = v;
     let fs0 = nfin_seen;
     let fe0 = nfin_r_epoch;
     let fv0 = nfin_r_view;
     v = fin_check(num);
+    // held: no verified certificate yet, in fin mode (a descendant's may
+    // finalize it); its verdict is the placeholder "pend" until released
+    let held = 0;
+    if fin_mode == 1 && v == 2 && hash_ok == 1 {
+        held = 1;
+    }
     if v == 0 {
         n_fin_ok = n_fin_ok + 1;
     } else if v == 1 {
         n_fin_bad = n_fin_bad + 1;
-    } else {
+    } else if held == 0 {
         n_fin_na = n_fin_na + 1;
     }
-    verdict(43, v);
     let fin_v = v;
     if gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 {
         n_all_ok = n_all_ok + 1;
@@ -455,10 +698,6 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if first == 0 {
         first = e;
     }
-    put(' ');
-    w(12);
-    put('=');
-    put_code(first);
     // Same commit / abort rule as drivers/node_import.tl.
     let committed = 0;
     if e == 0 || e == U_STATE_ROOT {
@@ -474,20 +713,88 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     let t1 = fol_now_us();
     t_last = t1;
     sum_us = sum_us + (t1 - t0);
-    kv(13, t1 - t0);
     let bms = imp_ms(hdr);
     let lag = 0;
     if t1 / 1000 > bms {
         lag = t1 / 1000 - bms;
     }
     sum_lag = sum_lag + lag;
+    if n_out + 4096 > OUT_CAP {
+        // room for the whole line
+        flush();
+    }
+    let lmark = n_out;
+    line_head(num);
+    kv(1, ntx);
+    put(' ');
+    w(2);
+    put('=');
+    w(lk);
+    if lk == 18 || lk == 19 {
+        put(':');
+        put_num(larg);
+    }
+    verdict(3, hdr_v);
+    verdict(4, body_v);
+    verdict(5, txr_v);
+    verdict(6, send_v);
+    verdict(7, exec_v);
+    verdict(8, gas_v);
+    verdict(9, rcpt_v);
+    verdict(10, bloom_v);
+    verdict(11, state_v);
+    let vpos = 0;
+    if held == 1 {
+        put(' ');
+        w(43);
+        put('=');
+        vpos = n_out - lmark;
+        w2(0);
+    } else {
+        verdict(43, fin_v);
+    }
+    put(' ');
+    w(12);
+    put('=');
+    put_code(first);
+    kv(13, t1 - t0);
     kv(14, lag);
     put('\n');
     let all_ok = gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 && fin_v != 1;
-    if quiet == 1 && all_ok {
-        n_out = mark;
+    // The line (out[lmark..n_out]) waits in linebuf while the held run is
+    // dealt with, so the lines of older blocks come first: the run given up
+    // when this block broke its chain, the blocks a reorg replaced dropped,
+    // or the run finalized by this block's certificate. Then this block's
+    // line, or the block held until it is proven.
+    let ln = n_out - lmark;
+    pend_copy(linebuf, bufaddr(out) + lmark, ln);
+    n_out = lmark;
+    if rep_unlink == 1 && pend_n > 0 {
+        pend_release(pend_n, 0, num, 8);
     }
-    if all_ok == 0 && snap_on == 1 && snap_bad == 0 && stop_bad == 1 && committed == 0 && linked == 1 && snap_last != num - 1 {
+    if rep_drop_n > 0 {
+        proof_line(rep_drop_first, rep_drop_last, rep_drop_n, num, 118);
+    }
+    if fin_v == 0 && pend_n > 0 {
+        pend_release(pend_n, 1, num, 0);
+    } else if fin_v == 1 && pend_n > 0 {
+        proof_line(pend_num[0], pend_num[pend_n - 1], pend_n, num, 7);
+    }
+    let pend_before = pend_n;
+    if held == 1 {
+        let show = 1;
+        if quiet == 1 && all_ok {
+            show = 0;
+        }
+        pend_add(num, ln, vpos, show);
+    } else if quiet == 0 || all_ok == 0 {
+        let i = 0;
+        while i < ln fuel OUT_CAP {
+            put(load8(linebuf + i));
+            i = i + 1;
+        }
+    }
+    if all_ok == 0 && snap_on == 1 && snap_bad == 0 && stop_bad == 1 && committed == 0 && linked == 1 && snap_last != num - 1 && pend_before == 0 {
         // The block changed no committed state: snapshot its parent (from
         // the ring, the fin round as before its certificate), where a
         // replay resumes once the block imports after a fix.
@@ -502,16 +809,43 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         snap_bad = 1;
     }
     if stop_bad == 1 && all_ok == 0 {
+        if pend_n > 0 {
+            pend_release(pend_n, 0, num, 11);
+        }
         summary();
         exit(7);
     }
     if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && num % snap_every == 0 {
+        if pend_n == 0 {
+            snap_write(epoch_len);
+            snap_last = num;
+        } else {
+            snap_due = 1;
+        }
+    } else if snap_due == 1 && all_ok && pend_n == 0 && snap_on == 1 && snap_bad == 0 {
         snap_write(epoch_len);
         snap_last = num;
+        snap_due = 0;
     }
     if epoch_len != 0 && (num + 1) % epoch_len == 0 && hash_ok == 1 && fin_v != 1 {
+        // the next epoch's identity: from a finalized boundary block, or a
+        // held one that keeps the current identity; a held one with a new
+        // identity waits for its proof (pend_release)
         let ex = fld(inner, I_EXTRA);
-        fin_learn(num, po[ex], pl[ex]);
+        if fin_v == 0 || fin_mode == 0 || (held == 1 && bnd_trusted(num, po[ex], pl[ex]) == 1) {
+            fin_learn(num, po[ex], pl[ex]);
+        } else if held == 1 && pl[ex] <= 65536 {
+            bnd_have = 1;
+            bnd_num = num;
+            bnd_len = pl[ex];
+            pend_copy(bnd_x, po[ex], bnd_len);
+            w(49);
+            put(' ');
+            put_num(num);
+            put(' ');
+            w2(12);
+            put('\n');
+        }
     }
     if n_blocks % sum_every == 0 {
         summary();
@@ -531,6 +865,9 @@ fn main() -> u64 {
     txh = arena_alloc(MAX_TX * 32);
     fin = arena_alloc(4096);
     kx = arena_alloc(65536);
+    pend_buf = arena_alloc(PEND_BYTES);
+    linebuf = arena_alloc(OUT_CAP);
+    bnd_x = arena_alloc(65536);
     g_extra = arena_alloc(65536);
     sum_every = SUMMARY_EVERY;
     nfin_init();
@@ -661,17 +998,28 @@ fn main() -> u64 {
         } else if tag == 'Z' {
             fin_len = get_hex(fin);
             have_fin = 1;
+            fin_mode = 1;
         } else if tag == 'K' {
+            fin_mode = 1;
             fin_learn(0, kx, get_hex(kx));
         } else if tag == 'E' {
             epoch_len = get_dec();
+            // a chain whose epoch length is given (scripts/mixnet's
+            // devnets) gets tempo's CurrentCommittee boundary system call
+            imp_epoch_len = epoch_len;
         } else if tag == '#' {
             skip_line();
         } else {
             exit(4);
         }
     }
-    if snap_on == 1 && snap_bad == 0 && imp_have_parent == 1 && snap_last != imp_p_number {
+    // blocks still held at EOF were never proven: given up, and the state
+    // past the last proven block is not snapshotted
+    let held_eof = pend_n;
+    if pend_n > 0 {
+        pend_release(pend_n, 0, b_last, 10);
+    }
+    if snap_on == 1 && snap_bad == 0 && imp_have_parent == 1 && snap_last != imp_p_number && held_eof == 0 {
         snap_write(epoch_len);
     }
     summary();

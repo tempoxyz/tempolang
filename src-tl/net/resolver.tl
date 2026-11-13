@@ -1,0 +1,1308 @@
+// Tempo's block resolver: commonware-resolver 2026.10.0 p2p over the marshal
+// channel (4, not epoch-muxed), with commonware-consensus marshal's keys.
+// Fetches blocks the validator is missing and serves the blocks it holds.
+// Build after net/peers.tl, net/bstore.tl, rlp.tl and crypto/keccak.tl.
+// Names rv_.
+//
+// Wire (commonware_resolver::p2p::wire):
+//   Message = id: u64 big-endian || payload
+//   payload = 0x00 key (Request) | 0x01 varint_u32(len) || bytes (Response)
+//           | 0x02 (Error: the peer does not have it)
+//   key (marshal::resolver::handler::Key) = 0x00 digest[32] (Block)
+//           | 0x01 varint(height) (Finalized) | 0x02 varint(epoch)
+//             varint(view) (Notarized)
+// A Block response is the block's encoding: the RLP execution block, whose
+// hash keccak256(rlp(header)) must equal the requested digest. A Finalized
+// response is (Finalization, Block) and a Notarized one (Notarization,
+// Block), each the concatenation of the two encodings (commonware codec
+// tuples), Finalization and Notarization = Proposal (epoch, view, parent
+// view varints, payload 32) || vote signature 48 || seed signature 48: a
+// channel-1 Certificate without its tag byte. Commonware marshal answers
+// them from its finalizations by height and its notarizations by round
+// (marshal/core/actor.rs, handle_produce); nothing when it has none, which
+// the resolver sends as Error.
+//
+// Served from: the ring of the last RV_NS blocks received (rv_store), the
+// block store (net/bstore.tl, rv_open: finalized blocks with their
+// finalization certificates, persisted across restarts), and the last RV_NN
+// notarizations by view. A verified finalization (rv_cert) whose block is
+// held is appended to the store with its certificate, and so are the held
+// ancestors it finalizes that the store lacks (without one: they serve
+// Block, not Finalized); a finalization whose block is not held yet waits
+// (RV_NF) for rv_store.
+//
+//   rv_init(now)                 state and buffers
+//   rv_want(d, at)               fetch Block(d) from a peer from time at on
+//                                (kept at the earlier time when wanted);
+//                                a block the store holds is not fetched but
+//                                queued for rv_local
+//   rv_local() -> 1              the next block rv_want found in the store:
+//                                rv_lblk, rv_llen its bytes (kept in the
+//                                ring too), rv_got_dig its digest; the
+//                                caller feeds it as a fetched block
+//   rv_have(d)                   d arrived by other means: stop fetching it
+//   rv_want_notar(ep, v, at)     fetch Notarized(ep, v): the notarization
+//                                of a round and its block (a proposal's
+//                                parent the voter holds no notarization
+//                                for); rv_cert of that notarization stops it
+//   rv_store(d, b, n)            keep block b (n bytes) to serve as d (and
+//                                store it when a finalization of it waits)
+//   rv_open(path)                open the block store at path ".blocks"
+//                                (path: the validator's journal; prints
+//                                "resolver: block store N/BYTES cut C ms
+//                                T" on stderr); without it only the ring
+//                                and notarizations serve
+//   rv_cert(m, n)                a verified channel-1 certificate (tag and
+//                                body): notarizations are kept by view,
+//                                finalizations stored with their block
+//   rv_tick(now)                 time out requests (another peer is asked
+//                                next) and send due ones, earliest first, at
+//                                most RV_INF in flight, each to one
+//                                connected member
+//   rv_answer(m) -> k            the answer to the request rv_decode just
+//                                read from m, in rv_tx (k bytes): the
+//                                response, or Error when nothing holds it;
+//                                counted per key in rv_kin / rv_kok
+//   rv_on_msg(from, m, n, now)   a channel-4 message: answers a peer's
+//                                request (rv_answer),
+//                                takes a response to one of our requests
+//                                (or a late one, after its timeout, when it
+//                                is a wanted block);
+//                                2 when it is the wanted block (rv_off,
+//                                rv_len: its bytes in m; rv_got_dig its
+//                                digest), 3 when it is a wanted
+//                                notarization with its block (rv_ncl bytes
+//                                of notarization, unverified, at rv_off,
+//                                then the block, hash-checked against its
+//                                payload), else 0
+//   rv_decode(m, n) -> 1 ok      rv_id, rv_kind (0 request, 1 response,
+//                                2 error); a request's rv_ksub (0 block,
+//                                1 finalized, 2 notarized), rv_kdig (offset
+//                                of the digest), rv_kh, rv_kep, rv_kview; a
+//                                response's rv_off, rv_len
+//   rv_req_block(out, id, d) / rv_resp(out, id, b, n) / rv_err(out, id)
+//                                encoders; their lengths
+//   rv_block_hash(b, n, out) -> 1 when b is an RLP block (its hash at out)
+// Backfill: heights below the store's highest one that it lacks (finalized
+// while the validator was down, or before it joined) are asked for with
+// Finalized{h}, one at a time, highest first, never while a block or
+// notarization fetch is in flight or due, and at most one request per
+// RV_BF_GAP ms. A response is taken only when its block hashes to the
+// finalization's payload, is at height h, and links to the stored
+// neighbours (its parent hash is the digest stored at h - 1, and the block
+// stored at h + 1 names it as parent); rv_on_msg then returns 4 (rv_ncl
+// bytes of finalization at rv_off, then the block) and the caller checks
+// the certificate (BLS, against the epoch's identity) and calls
+// rv_bf_store(m) or rv_bf_reject(now). An Error, a timeout or a rejection
+// asks the next peer; once every peer was asked the height is skipped
+// until the next pass (a pass runs when the highest height grows past a
+// gap, and every RV_BF_FULL ms over the whole indexed range).
+//   rv_bf_next_req(now) -> k     the next backfill request in rv_tx (k
+//                                bytes, id rv_nid), 0 when none is due
+//                                (rv_tick sends it to one member)
+// rv_trace = 1 prints each channel-4 message: "Q > PEER HEX" sent, "Q < PEER
+// HEX" received (the format of tests/net/resolver_p2p.txt).
+
+const RV_CH = 4;
+const RV_W = 16;
+const RV_INF = 3;
+const RV_TMO = 2000;
+const RV_RETRY = 100;
+const RV_AGE = 30000;
+const RV_NS = 64;
+const RV_BMAX = 131072;
+// certificate bytes kept (without the tag): 3 varints, 32, 96
+const RV_CMAX = 256;
+const RV_NN = 1024;
+const RV_NF = 64;
+const RV_SCAP = 262144;
+const RV_HEAD = 2048;
+
+var rv_st: [u64; RV_W];
+var rv_at: [u64; RV_W];
+var rv_born: [u64; RV_W];
+var rv_rid: [u64; RV_W];
+var rv_peer: [u64; RV_W];
+var rv_dl: [u64; RV_W];
+var rv_tried: [u64; RV_W];
+var rv_dig: u64;
+// 0: Block(rv_dig); 2: Notarized(rv_wep, rv_wview)
+var rv_wkind: [u64; RV_W];
+var rv_wep: [u64; RV_W];
+var rv_wview: [u64; RV_W];
+var rv_ncl: u64;
+var rv_nwant: u64;
+var rv_ngot: u64;
+var rv_nid: u64;
+var rv_rr: u64;
+var rv_tx: u64;
+
+var rv_sdig: u64;
+var rv_sbuf: u64;
+var rv_slen: [u64; RV_NS];
+var rv_snext: u64;
+
+var rv_id: u64;
+var rv_kind: u64;
+var rv_ksub: u64;
+var rv_kdig: u64;
+var rv_kh: u64;
+var rv_kep: u64;
+var rv_kview: u64;
+var rv_off: u64;
+var rv_len: u64;
+var rv_got_dig: u64;
+var rv_trace: u64;
+
+var rv_reqs: u64;
+var rv_resps: u64;
+var rv_errs: u64;
+var rv_tmos: u64;
+var rv_bad: u64;
+var rv_got: u64;
+var rv_inreq: u64;
+var rv_served: u64;
+var rv_serr: u64;
+var rv_late: u64;
+var rv_txb: u64;
+var rv_kin: [u64; 3];
+var rv_kok: [u64; 3];
+var rv_fstored: u64;
+var rv_astored: u64;
+var rv_open_ms: u64;
+// blocks rv_want found in the store (entry indexes), for rv_local
+const RV_NL = 16;
+var rv_lq: [u64; RV_NL];
+var rv_lqh: u64;
+var rv_lqt: u64;
+var rv_lbuf: u64;
+var rv_lblk: u64;
+var rv_llen: u64;
+var rv_lhit: u64;
+// backfill
+const RV_BF_GAP = 20;
+const RV_BF_SCAN = 512;
+const RV_BF_FULL = 120000;
+var rv_bf_top: u64;
+var rv_bf_cur: u64;
+var rv_bf_floor: u64;
+var rv_bf_plo: u64;
+var rv_bf_phi: u64;
+var rv_bf_lastfull: u64;
+var rv_bf_h: u64;
+var rv_bf_st: u64;
+var rv_bf_next: u64;
+var rv_bf_tried: u64;
+var rv_bf_peer: u64;
+var rv_bf_rid: u64;
+var rv_bf_dl: u64;
+var rv_bf_req: u64;
+var rv_bf_got: u64;
+var rv_bf_bad: u64;
+var rv_bf_err: u64;
+var rv_bf_skip: u64;
+var rv_bf_dig: u64;
+var rv_m_bf: [u8; 32] = " backfill req/got/bad/err/skip ";
+var rv_m_lh: [u8; 16] = " store hits ";
+
+// notarizations by view (cert bytes without the tag; the payload at rv_ndig)
+var rv_nep: [u64; RV_NN];
+var rv_nview: [u64; RV_NN];
+var rv_nlen: [u64; RV_NN];
+var rv_ndig: [u64; RV_NN];
+var rv_nbuf: u64;
+// finalizations waiting for their block
+var rv_flen: [u64; RV_NF];
+var rv_fdig: u64;
+var rv_fbuf: u64;
+var rv_fnext: u64;
+// rv_binfo results
+var rv_bh: u64;
+var rv_bpar: u64;
+var rv_apar: u64;
+var rv_m_hist: [u8; 32] = " hist in/ok b/f/n ";
+var rv_m_store: [u8; 16] = " store ";
+var rv_m_nw: [u8; 24] = " notar want/got ";
+var rv_m_ext: [u8; 8] = ".blocks";
+var rv_m_open: [u8; 32] = "resolver: block store ";
+var rv_m_cut: [u8; 16] = " cut ";
+var rv_m_ms: [u8; 8] = " ms ";
+var rv_hexd: [u8; 16] = "0123456789abcdef";
+
+fn rv_init(now: u64) -> u64 {
+    rv_dig = arena_alloc(32 * RV_W);
+    rv_got_dig = arena_alloc(32);
+    rv_txb = arena_alloc(RV_HEAD + RV_BMAX + RV_CMAX + 64);
+    rv_tx = rv_txb + RV_HEAD;
+    rv_nbuf = arena_alloc(RV_CMAX * RV_NN);
+    rv_fdig = arena_alloc(32 * RV_NF);
+    rv_fbuf = arena_alloc(RV_CMAX * RV_NF);
+    rv_bpar = arena_alloc(32);
+    rv_apar = arena_alloc(32);
+    rv_sdig = arena_alloc(32 * RV_NS);
+    rv_sbuf = arena_alloc(RV_BMAX * RV_NS);
+    rv_lbuf = arena_alloc(BS_HDR + BS_CMAX + BS_BMAX);
+    rv_bf_dig = arena_alloc(32);
+    rv_nid = (now & 1099511627775) << 16;
+    return 0;
+}
+
+fn rv_eq(a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn rv_cpy(dst: u64, src: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 4294967296 {
+        store8(dst + i, load8(src + i));
+        i = i + 1;
+    }
+    return n;
+}
+
+// --- codec --------------------------------------------------------------------
+
+fn rv_put_id(out: u64, id: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        store8(out + i, (id >> (56 - 8 * i)) & 255);
+        i = i + 1;
+    }
+    return 8;
+}
+
+fn rv_req_block(out: u64, id: u64, d: u64) -> u64 {
+    rv_put_id(out, id);
+    store8(out + 8, 0);
+    store8(out + 9, 0);
+    rv_cpy(out + 10, d, 32);
+    return 42;
+}
+
+fn rv_resp(out: u64, id: u64, b: u64, n: u64) -> u64 {
+    rv_put_id(out, id);
+    store8(out + 8, 1);
+    let k = 9 + pp_put_varint(out + 9, n);
+    rv_cpy(out + k, b, n);
+    return k + n;
+}
+
+fn rv_err(out: u64, id: u64) -> u64 {
+    rv_put_id(out, id);
+    store8(out + 8, 2);
+    return 9;
+}
+
+// 1 when m[0..n) is exactly one resolver message.
+fn rv_decode(m: u64, n: u64) -> u64 {
+    if n < 9 {
+        return 0;
+    }
+    let id = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        id = (id << 8) | load8(m + i);
+        i = i + 1;
+    }
+    rv_id = id;
+    rv_kind = load8(m + 8);
+    if rv_kind == 2 {
+        return n == 9;
+    }
+    if rv_kind == 1 {
+        pp_pos = 9;
+        let len = pp_varint(m, n, 32);
+        if pp_err == 1 || pp_pos + len != n {
+            return 0;
+        }
+        rv_off = pp_pos;
+        rv_len = len;
+        return 1;
+    }
+    if rv_kind != 0 || n < 10 {
+        return 0;
+    }
+    rv_ksub = load8(m + 9);
+    if rv_ksub == 0 {
+        rv_kdig = 10;
+        return n == 42;
+    }
+    pp_pos = 10;
+    if rv_ksub == 1 {
+        rv_kh = pp_varint(m, n, 64);
+        return pp_err == 0 && pp_pos == n;
+    }
+    if rv_ksub == 2 {
+        rv_kep = pp_varint(m, n, 64);
+        if pp_err == 1 {
+            return 0;
+        }
+        rv_kview = pp_varint(m, n, 64);
+        return pp_err == 0 && pp_pos == n;
+    }
+    return 0;
+}
+
+fn rv_block_hash(b: u64, n: u64, out: u64) -> u64 {
+    if rlp_list(b, b + n) != 0 || rd_end != b + n {
+        return 0;
+    }
+    let hs = rd_off;
+    if rlp_list(hs, b + n) != 0 {
+        return 0;
+    }
+    keccak256(hs, rd_end - hs, out);
+    return 1;
+}
+
+fn rv_print(dir: u64, peer: u64, m: u64, n: u64) -> u64 {
+    if rv_trace == 0 {
+        return 0;
+    }
+    put('Q');
+    put(' ');
+    put(dir);
+    put(' ');
+    put_num(peer);
+    put(' ');
+    let i = 0;
+    while i < n fuel 4294967296 {
+        put(rv_hexd[load8(m + i) >> 4]);
+        put(rv_hexd[load8(m + i) & 15]);
+        i = i + 1;
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
+fn rv_send(peer: u64, m: u64, n: u64) -> u64 {
+    rv_print('>', peer, m, n);
+    return np_send(peer, RV_CH, 0, m, n);
+}
+
+// --- the block store (served to peers) -----------------------------------------
+
+fn rv_sfind(d: u64) -> u64 {
+    let e = 0;
+    while e < RV_NS fuel RV_NS {
+        if rv_slen[e] != 0 && rv_eq(rv_sdig + 32 * e, d) == 1 {
+            return e;
+        }
+        e = e + 1;
+    }
+    return U64_ALL;
+}
+
+fn rv_store(d: u64, b: u64, n: u64) -> u64 {
+    if n == 0 || n > RV_BMAX || rv_sfind(d) != U64_ALL {
+        return 0;
+    }
+    let e = rv_snext % RV_NS;
+    rv_snext = rv_snext + 1;
+    rv_cpy(rv_sdig + 32 * e, d, 32);
+    rv_cpy(rv_sbuf + RV_BMAX * e, b, n);
+    rv_slen[e] = n;
+    // a finalization that waited for this block
+    let f = 0;
+    while f < RV_NF fuel RV_NF {
+        if rv_flen[f] != 0 && rv_eq(rv_fdig + 32 * f, d) == 1 {
+            let cl = rv_flen[f];
+            rv_flen[f] = 0;
+            rv_persist(d, rv_sbuf + RV_BMAX * e, n, rv_fbuf + RV_CMAX * f, cl);
+        }
+        f = f + 1;
+    }
+    return 1;
+}
+
+// --- the persistent store: finalized blocks ---------------------------------------
+
+fn rv_open(path: u64) -> u64 {
+    let n = 0;
+    while load8(path + n) != 0 fuel 4096 {
+        n = n + 1;
+    }
+    let p = arena_alloc(n + 8);
+    rv_cpy(p, path, n);
+    rv_cpy(p + n, bufaddr(rv_m_ext), 8);
+    let t0 = sk_now_ms();
+    let ok = bs_open(p, RV_SCAP);
+    rv_open_ms = sk_now_ms() - t0;
+    na_eputs(bufaddr(rv_m_open));
+    na_enum(bs_n);
+    na_eput(47);
+    na_enum(bs_size);
+    na_eputs(bufaddr(rv_m_cut));
+    na_enum(bs_trunc);
+    na_eputs(bufaddr(rv_m_ms));
+    na_enum(rv_open_ms);
+    na_eput(10);
+    na_eflush();
+    let e = 0;
+    while e < bs_n fuel 4294967296 {
+        if bs_eh(e) > rv_bf_top {
+            rv_bf_top = bs_eh(e);
+        }
+        e = e + 1;
+    }
+    rv_bf_pass(1, rv_bf_top);
+    return ok;
+}
+
+// --- backfill ----------------------------------------------------------------------
+
+// The lowest height a pass looks at: the index keeps bs_cap entries.
+fn rv_bf_lo() -> u64 {
+    let lo = 1;
+    if rv_bf_top > bs_cap / 2 + 1 {
+        lo = rv_bf_top - bs_cap / 2;
+    }
+    return lo;
+}
+
+// Start a pass over heights lo .. hi - 1 (highest first), or queue it while
+// one runs.
+fn rv_bf_pass(lo: u64, hi: u64) -> u64 {
+    if lo < rv_bf_lo() {
+        lo = rv_bf_lo();
+    }
+    if hi <= lo {
+        return 0;
+    }
+    if rv_bf_cur >= rv_bf_floor && rv_bf_cur != 0 {
+        if rv_bf_phi == 0 || lo < rv_bf_plo {
+            rv_bf_plo = lo;
+        }
+        if hi > rv_bf_phi {
+            rv_bf_phi = hi;
+        }
+        return 0;
+    }
+    rv_bf_cur = hi - 1;
+    rv_bf_floor = lo;
+    return 1;
+}
+
+// A height was stored: the highest one grows (a gap below it starts a pass).
+fn rv_bf_stored(h: u64) -> u64 {
+    if h > rv_bf_top {
+        if h > rv_bf_top + 1 {
+            rv_bf_pass(rv_bf_top + 1, h);
+        }
+        rv_bf_top = h;
+    }
+    return 0;
+}
+
+fn rv_bf_busy(now: u64) -> u64 {
+    let e = 0;
+    while e < RV_W fuel RV_W {
+        if rv_st[e] == 2 || (rv_st[e] == 1 && now >= rv_at[e]) {
+            return 1;
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+// The height in flight failed with peer rv_bf_peer: the next peer, or skip.
+fn rv_bf_fail(now: u64) -> u64 {
+    rv_bf_st = 1;
+    rv_bf_next = now + RV_BF_GAP;
+    let all = 1;
+    let i = 0;
+    while i < np_n fuel NP_MAX {
+        if i != np_me && np_fd[i] != U64_ALL && ((rv_bf_tried >> i) & 1) == 0 {
+            all = 0;
+        }
+        i = i + 1;
+    }
+    if all == 1 {
+        rv_bf_skip = rv_bf_skip + 1;
+        rv_bf_st = 0;
+        rv_bf_cur = rv_bf_h - 1;
+    }
+    return 0;
+}
+
+fn rv_req_fin(out: u64, id: u64, h: u64) -> u64 {
+    rv_put_id(out, id);
+    store8(out + 8, 0);
+    store8(out + 9, 1);
+    return 10 + pp_put_varint(out + 10, h);
+}
+
+fn rv_bf_next_req(now: u64) -> u64 {
+    if bs_cap == 0 || now < rv_bf_next || rv_bf_busy(now) == 1 {
+        return 0;
+    }
+    if rv_bf_st == 2 {
+        if now < rv_bf_dl {
+            return 0;
+        }
+        rv_tmos = rv_tmos + 1;
+        rv_bf_fail(now);
+        return 0;
+    }
+    if rv_bf_st == 0 {
+        // the next height the store lacks
+        let n = 0;
+        while n < RV_BF_SCAN fuel RV_BF_SCAN {
+            if rv_bf_cur < rv_bf_floor || rv_bf_cur == 0 {
+                rv_bf_cur = 0;
+                if rv_bf_phi != 0 {
+                    let lo = rv_bf_plo;
+                    let hi = rv_bf_phi;
+                    rv_bf_phi = 0;
+                    rv_bf_pass(lo, hi);
+                } else if now >= rv_bf_lastfull + RV_BF_FULL {
+                    rv_bf_lastfull = now;
+                    rv_bf_pass(1, rv_bf_top);
+                }
+                if rv_bf_cur == 0 {
+                    return 0;
+                }
+            }
+            if bs_by_height(rv_bf_cur) == U64_ALL {
+                rv_bf_h = rv_bf_cur;
+                rv_bf_st = 1;
+                rv_bf_tried = 0;
+                break;
+            }
+            rv_bf_cur = rv_bf_cur - 1;
+            n = n + 1;
+        }
+        if rv_bf_st == 0 {
+            return 0;
+        }
+    }
+    rv_nid = rv_nid + 1;
+    rv_bf_rid = rv_nid;
+    rv_bf_next = now + RV_BF_GAP;
+    return rv_req_fin(rv_tx, rv_nid, rv_bf_h);
+}
+
+// Send the next backfill request to one member not asked yet for it.
+fn rv_bf_tick(now: u64) -> u64 {
+    let k = rv_bf_next_req(now);
+    if k == 0 {
+        return 0;
+    }
+    let p = U64_ALL;
+    let j = 0;
+    while j < np_n fuel NP_MAX {
+        let i = (rv_rr + j) % np_n;
+        if i != np_me && np_fd[i] != U64_ALL && ((rv_bf_tried >> i) & 1) == 0 {
+            p = i;
+            break;
+        }
+        j = j + 1;
+    }
+    if p == U64_ALL {
+        return 0;
+    }
+    rv_rr = p + 1;
+    rv_bf_tried = rv_bf_tried | (1 << p);
+    if rv_send(p, rv_tx, k) == 1 {
+        rv_bf_req = rv_bf_req + 1;
+        rv_bf_st = 2;
+        rv_bf_peer = p;
+        rv_bf_dl = now + RV_TMO;
+    }
+    return 0;
+}
+
+// A Finalized response to the backfill request at m + rv_off: (Finalization,
+// Block) for height rv_bf_h, the block hashing to the payload and linking to
+// the stored neighbours. 1 ok (rv_ncl, rv_bf_dig).
+fn rv_bf_check(m: u64) -> u64 {
+    let end = rv_off + rv_len;
+    pp_pos = rv_off;
+    pp_varint(m, end, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    pp_varint(m, end, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    pp_varint(m, end, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    let dg = pp_pos;
+    if dg + 32 + 96 >= end {
+        return 0;
+    }
+    let ncl = dg + 32 + 96 - rv_off;
+    let b = m + rv_off + ncl;
+    let bl = rv_len - ncl;
+    if bl > BS_BMAX || ncl > BS_CMAX {
+        return 0;
+    }
+    if rv_block_hash(b, bl, rv_bf_dig) == 0 || rv_eq(rv_bf_dig, m + dg) == 0 {
+        return 0;
+    }
+    if rv_binfo(b, bl) == 0 || rv_bh != rv_bf_h {
+        return 0;
+    }
+    let e = bs_by_height(rv_bf_h - 1);
+    if e != U64_ALL && rv_eq(bs_edig + 32 * e, rv_bpar) == 0 {
+        return 0;
+    }
+    e = bs_by_height(rv_bf_h + 1);
+    if e != U64_ALL {
+        let r = rv_lbuf;
+        if bs_read(e, r) == 0 || rv_binfo(r + BS_HDR + bs_cl, bs_bl) == 0 || rv_eq(rv_bpar, rv_bf_dig) == 0 {
+            return 0;
+        }
+    }
+    rv_ncl = ncl;
+    return 1;
+}
+
+// The response rv_on_msg returned 4 for passed the certificate check: store
+// it (m: the message).
+fn rv_bf_store(m: u64) -> u64 {
+    if rv_bf_st != 3 {
+        return 0;
+    }
+    let ok = bs_put(rv_bf_h, rv_bf_dig, m + rv_off, rv_ncl, m + rv_off + rv_ncl, rv_len - rv_ncl);
+    rv_bf_st = 0;
+    rv_bf_cur = rv_bf_h - 1;
+    if ok == 1 {
+        rv_bf_got = rv_bf_got + 1;
+        rv_fstored = rv_fstored + 1;
+    }
+    return ok;
+}
+
+// The certificate of the response rv_on_msg returned 4 for failed.
+fn rv_bf_reject(now: u64) -> u64 {
+    if rv_bf_st != 3 {
+        return 0;
+    }
+    rv_bf_bad = rv_bf_bad + 1;
+    rv_bf_fail(now);
+    return 0;
+}
+
+// --- blocks found in the store ----------------------------------------------------
+
+fn rv_local() -> u64 {
+    while rv_lqt < rv_lqh fuel RV_NL {
+        let e = rv_lq[rv_lqt % RV_NL];
+        rv_lqt = rv_lqt + 1;
+        if e < bs_n && bs_read(e, rv_lbuf) == 1 {
+            rv_lblk = rv_lbuf + BS_HDR + bs_cl;
+            rv_llen = bs_bl;
+            rv_cpy(rv_got_dig, rv_lbuf + 24, 32);
+            rv_store(rv_got_dig, rv_lblk, rv_llen);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Height and parent hash (rv_bh, rv_bpar) of RLP block b: the TempoHeader
+// (general gas limit, shared gas limit, timestamp millis, the Ethereum
+// header, ...), whose inner header holds the parent hash first and the
+// number ninth. 1 ok.
+fn rv_binfo(b: u64, n: u64) -> u64 {
+    if rlp_list(b, b + n) != 0 || rd_end != b + n {
+        return 0;
+    }
+    if rlp_list(rd_off, b + n) != 0 {
+        return 0;
+    }
+    let he = rd_end;
+    let p = rd_off;
+    let f = 0;
+    while f < 3 fuel 3 {
+        if rlp_uint(p, he, 32) != 0 {
+            return 0;
+        }
+        p = rd_end;
+        f = f + 1;
+    }
+    if rlp_list(p, he) != 0 {
+        return 0;
+    }
+    let ie = rd_end;
+    if rlp_fixed(rd_off, ie, 32) != 0 {
+        return 0;
+    }
+    rv_cpy(rv_bpar, rd_off, 32);
+    p = rd_end;
+    // ommers hash, beneficiary, state, transactions and receipts roots,
+    // logs bloom, difficulty
+    f = 0;
+    while f < 7 fuel 7 {
+        if rlp_hdr(p, ie) != 0 || rd_list == 1 {
+            return 0;
+        }
+        p = rd_end;
+        f = f + 1;
+    }
+    if rlp_u64(p, ie) != 0 {
+        return 0;
+    }
+    rv_bh = rd_val;
+    return 1;
+}
+
+// Store finalized block b (digest d) with certificate c (cl bytes, 0 none),
+// then the held ancestors the store lacks (they are finalized with it).
+fn rv_persist(d: u64, b: u64, n: u64, c: u64, cl: u64) -> u64 {
+    if rv_binfo(b, n) == 0 {
+        return 0;
+    }
+    if bs_put(rv_bh, d, c, cl, b, n) == 1 && cl != 0 {
+        rv_fstored = rv_fstored + 1;
+    }
+    rv_bf_stored(rv_bh);
+    rv_cpy(rv_apar, rv_bpar, 32);
+    let k = 0;
+    while k < RV_NS fuel RV_NS {
+        if bs_by_dig(rv_apar) != U64_ALL {
+            return 0;
+        }
+        let s = rv_sfind(rv_apar);
+        if s == U64_ALL || rv_binfo(rv_sbuf + RV_BMAX * s, rv_slen[s]) == 0 {
+            return 0;
+        }
+        if bs_put(rv_bh, rv_apar, 0, 0, rv_sbuf + RV_BMAX * s, rv_slen[s]) == 1 {
+            rv_astored = rv_astored + 1;
+        }
+        rv_cpy(rv_apar, rv_bpar, 32);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A verified certificate, as channel 1 carries it (tag, then the body).
+fn rv_cert(m: u64, n: u64) -> u64 {
+    if n < 2 {
+        return 0;
+    }
+    let tag = load8(m);
+    if tag != 0 && tag != 2 {
+        return 0;
+    }
+    pp_pos = 1;
+    let ep = pp_varint(m, n, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    let v = pp_varint(m, n, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    pp_varint(m, n, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    let dg = pp_pos;
+    if dg + 32 + 96 != n || n - 1 > RV_CMAX {
+        return 0;
+    }
+    if tag == 0 {
+        let e = v % RV_NN;
+        rv_nep[e] = ep;
+        rv_nview[e] = v;
+        rv_nlen[e] = n - 1;
+        rv_ndig[e] = dg - 1;
+        rv_cpy(rv_nbuf + RV_CMAX * e, m + 1, n - 1);
+        rv_have_notar(ep, v);
+        return 1;
+    }
+    let d = m + dg;
+    let e = bs_by_dig(d);
+    if e != U64_ALL && bs_ecl(e) != 0 {
+        return 0;
+    }
+    let s = rv_sfind(d);
+    if s != U64_ALL {
+        rv_persist(d, rv_sbuf + RV_BMAX * s, rv_slen[s], m + 1, n - 1);
+        return 1;
+    }
+    if e != U64_ALL {
+        // stored without its certificate (an ancestor): add it
+        let r = rv_txb + RV_HEAD + RV_CMAX;
+        if bs_read(e, r) == 1 {
+            bs_put(bs_eh(e), d, m + 1, n - 1, r + BS_HDR + bs_cl, bs_bl);
+            rv_fstored = rv_fstored + 1;
+        }
+        return 1;
+    }
+    // wait for the block (replacing one that waits for the same digest)
+    let f = 0;
+    while f < RV_NF fuel RV_NF {
+        if rv_flen[f] != 0 && rv_eq(rv_fdig + 32 * f, d) == 1 {
+            break;
+        }
+        f = f + 1;
+    }
+    if f == RV_NF {
+        f = rv_fnext % RV_NF;
+        rv_fnext = rv_fnext + 1;
+    }
+    rv_cpy(rv_fdig + 32 * f, d, 32);
+    rv_cpy(rv_fbuf + RV_CMAX * f, m + 1, n - 1);
+    rv_flen[f] = n - 1;
+    return 1;
+}
+
+// --- fetching ------------------------------------------------------------------
+
+fn rv_find(d: u64) -> u64 {
+    let e = 0;
+    while e < RV_W fuel RV_W {
+        if rv_st[e] != 0 && rv_wkind[e] == 0 && rv_eq(rv_dig + 32 * e, d) == 1 {
+            return e;
+        }
+        e = e + 1;
+    }
+    return U64_ALL;
+}
+
+fn rv_nfind(ep: u64, v: u64) -> u64 {
+    let e = 0;
+    while e < RV_W fuel RV_W {
+        if rv_st[e] != 0 && rv_wkind[e] == 2 && rv_wep[e] == ep && rv_wview[e] == v {
+            return e;
+        }
+        e = e + 1;
+    }
+    return U64_ALL;
+}
+
+// A free entry, else the oldest waiting one, set to wait from at; U64_ALL
+// when every entry is in flight.
+fn rv_alloc(at: u64) -> u64 {
+    let old = U64_ALL;
+    let e = 0;
+    while e < RV_W fuel RV_W {
+        if rv_st[e] == 0 {
+            break;
+        }
+        if rv_st[e] == 1 && (old == U64_ALL || rv_born[e] < rv_born[old]) {
+            old = e;
+        }
+        e = e + 1;
+    }
+    if e == RV_W {
+        if old == U64_ALL {
+            return U64_ALL;
+        }
+        e = old;
+    }
+    rv_st[e] = 1;
+    rv_at[e] = at;
+    rv_born[e] = at;
+    rv_tried[e] = 0;
+    rv_wkind[e] = 0;
+    return e;
+}
+
+// Fetch the notarization of (ep, v) with its block (Notarized key) from a
+// peer from time at on; rv_on_msg returns 3 when it arrives.
+fn rv_want_notar(ep: u64, v: u64, at: u64) -> u64 {
+    let e = rv_nfind(ep, v);
+    if e != U64_ALL {
+        if rv_st[e] == 1 && at < rv_at[e] {
+            rv_at[e] = at;
+        }
+        return 0;
+    }
+    e = rv_alloc(at);
+    if e == U64_ALL {
+        return 0;
+    }
+    rv_wkind[e] = 2;
+    rv_wep[e] = ep;
+    rv_wview[e] = v;
+    rv_nwant = rv_nwant + 1;
+    return 1;
+}
+
+// The notarization of (ep, v) arrived by other means.
+fn rv_have_notar(ep: u64, v: u64) -> u64 {
+    let e = rv_nfind(ep, v);
+    if e != U64_ALL {
+        rv_st[e] = 0;
+    }
+    return 0;
+}
+
+fn rv_req_notar(out: u64, id: u64, ep: u64, v: u64) -> u64 {
+    rv_put_id(out, id);
+    store8(out + 8, 0);
+    store8(out + 9, 2);
+    let k = 10 + pp_put_varint(out + 10, ep);
+    return k + pp_put_varint(out + k, v);
+}
+
+fn rv_want(d: u64, at: u64) -> u64 {
+    if rv_sfind(d) != U64_ALL {
+        return 0;
+    }
+    let se = bs_by_dig(d);
+    if se != U64_ALL {
+        let q = rv_lqt;
+        while q < rv_lqh fuel RV_NL {
+            if rv_lq[q % RV_NL] == se {
+                return 0;
+            }
+            q = q + 1;
+        }
+        if rv_lqh - rv_lqt < RV_NL {
+            rv_lq[rv_lqh % RV_NL] = se;
+            rv_lqh = rv_lqh + 1;
+            rv_lhit = rv_lhit + 1;
+            rv_have(d);
+            return 0;
+        }
+    }
+    let e = rv_find(d);
+    if e != U64_ALL {
+        if rv_st[e] == 1 && at < rv_at[e] {
+            rv_at[e] = at;
+        }
+        return 0;
+    }
+    e = rv_alloc(at);
+    if e == U64_ALL {
+        return 0;
+    }
+    rv_cpy(rv_dig + 32 * e, d, 32);
+    return 1;
+}
+
+fn rv_have(d: u64) -> u64 {
+    let e = rv_find(d);
+    if e != U64_ALL {
+        rv_st[e] = 0;
+    }
+    return 0;
+}
+
+// The next connected member not yet asked for entry e (all asked: start over).
+fn rv_pick(e: u64) -> u64 {
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let j = 0;
+        while j < np_n fuel NP_MAX {
+            let i = (rv_rr + j) % np_n;
+            if i != np_me && np_fd[i] != U64_ALL && ((rv_tried[e] >> i) & 1) == 0 {
+                rv_rr = i + 1;
+                return i;
+            }
+            j = j + 1;
+        }
+        rv_tried[e] = 0;
+        pass = pass + 1;
+    }
+    return U64_ALL;
+}
+
+// A request that failed (timeout, error, bad block): ask another peer.
+fn rv_retry(e: u64, now: u64) -> u64 {
+    rv_st[e] = 1;
+    rv_at[e] = now + RV_RETRY;
+    return 0;
+}
+
+fn rv_tick(now: u64) -> u64 {
+    let fl = 0;
+    let e = 0;
+    while e < RV_W fuel RV_W {
+        if rv_st[e] == 2 {
+            if now >= rv_dl[e] {
+                rv_tmos = rv_tmos + 1;
+                rv_retry(e, now);
+            } else {
+                fl = fl + 1;
+            }
+        }
+        if rv_st[e] == 1 && now >= rv_born[e] + RV_AGE {
+            rv_st[e] = 0;
+        }
+        e = e + 1;
+    }
+    // due requests, earliest first
+    while fl < RV_INF fuel RV_INF {
+        e = U64_ALL;
+        let j = 0;
+        while j < RV_W fuel RV_W {
+            if rv_st[j] == 1 && now >= rv_at[j] && (e == U64_ALL || rv_at[j] < rv_at[e]) {
+                e = j;
+            }
+            j = j + 1;
+        }
+        if e == U64_ALL {
+            rv_bf_tick(now);
+            return 0;
+        }
+        if 1 == 1 {
+            let p = rv_pick(e);
+            if p == U64_ALL {
+                return 0;
+            }
+            rv_nid = rv_nid + 1;
+            let k = 0;
+            if rv_wkind[e] == 2 {
+                k = rv_req_notar(rv_tx, rv_nid, rv_wep[e], rv_wview[e]);
+            } else {
+                k = rv_req_block(rv_tx, rv_nid, rv_dig + 32 * e);
+            }
+            rv_tried[e] = rv_tried[e] | (1 << p);
+            if rv_send(p, rv_tx, k) == 1 {
+                rv_reqs = rv_reqs + 1;
+                rv_st[e] = 2;
+                rv_rid[e] = rv_nid;
+                rv_peer[e] = p;
+                rv_dl[e] = now + RV_TMO;
+                fl = fl + 1;
+            } else {
+                rv_at[e] = now + RV_RETRY;
+                return 0;
+            }
+        }
+    }
+    return 0;
+}
+
+fn rv_vlen(x: u64) -> u64 {
+    let k = 1;
+    let v = x;
+    while v >= 128 fuel 10 {
+        v = v >> 7;
+        k = k + 1;
+    }
+    return k;
+}
+
+// The response header (id, 0x01, varint len) in rv_tx; its length.
+fn rv_resp_hdr(len: u64) -> u64 {
+    rv_put_id(rv_tx, rv_id);
+    store8(rv_tx + 8, 1);
+    return 9 + pp_put_varint(rv_tx + 9, len);
+}
+
+// Response with pre (pl bytes, may be 0) then block digest d from the ring
+// or the store; its length, 0 when the block is not held.
+fn rv_resp_block(d: u64, pre: u64, pl: u64) -> u64 {
+    let s = rv_sfind(d);
+    if s != U64_ALL {
+        let k = rv_resp_hdr(pl + rv_slen[s]);
+        rv_cpy(rv_tx + k, pre, pl);
+        rv_cpy(rv_tx + k + pl, rv_sbuf + RV_BMAX * s, rv_slen[s]);
+        return k + pl + rv_slen[s];
+    }
+    let e = bs_by_dig(d);
+    if e == U64_ALL {
+        return 0;
+    }
+    let bl = bs_ebl(e);
+    let at = 9 + rv_vlen(pl + bl) + pl;
+    // the record lands so that its block is at rv_tx + at; header and
+    // certificate before it are overwritten once checked
+    if bs_read(e, rv_tx + at - BS_HDR - bs_ecl(e)) == 0 {
+        return 0;
+    }
+    let k = rv_resp_hdr(pl + bl);
+    rv_cpy(rv_tx + k, pre, pl);
+    return at + bl;
+}
+
+// The answer to the request rv_decode read from m, in rv_tx; its length.
+fn rv_answer(m: u64) -> u64 {
+    let sub = rv_ksub;
+    if sub > 2 {
+        sub = 2;
+    }
+    rv_kin[sub] = rv_kin[sub] + 1;
+    let k = 0;
+    if rv_ksub == 0 {
+        k = rv_resp_block(m + rv_kdig, 0, 0);
+    } else if rv_ksub == 1 {
+        let e = bs_by_height(rv_kh);
+        if e != U64_ALL && bs_ecl(e) != 0 {
+            let len = bs_ecl(e) + bs_ebl(e);
+            let at = 9 + rv_vlen(len);
+            if bs_read(e, rv_tx + at - BS_HDR) == 1 {
+                k = rv_resp_hdr(len) + len;
+            }
+        }
+    } else {
+        let e = rv_kview % RV_NN;
+        if rv_nlen[e] != 0 && rv_nep[e] == rv_kep && rv_nview[e] == rv_kview {
+            let c = rv_nbuf + RV_CMAX * e;
+            k = rv_resp_block(c + rv_ndig[e], c, rv_nlen[e]);
+        }
+    }
+    if k == 0 {
+        rv_serr = rv_serr + 1;
+        return rv_err(rv_tx, rv_id);
+    }
+    rv_kok[sub] = rv_kok[sub] + 1;
+    rv_served = rv_served + 1;
+    return k;
+}
+
+// Answer a peer's request: the response, else Error (as commonware does
+// when its marshal has nothing to produce).
+fn rv_serve(from: u64, m: u64) -> u64 {
+    rv_inreq = rv_inreq + 1;
+    let k = rv_answer(m);
+    rv_send(from, rv_tx, k);
+    return 0;
+}
+
+// " hist in/ok b/f/n I/O I/O I/O store N/BYTES notar want/got W/G" on
+// stderr (net/args.tl).
+fn rv_stats() -> u64 {
+    na_eputs(bufaddr(rv_m_hist));
+    let i = 0;
+    while i < 3 fuel 3 {
+        if i > 0 {
+            na_eput(32);
+        }
+        na_enum(rv_kin[i]);
+        na_eput(58);
+        na_enum(rv_kok[i]);
+        i = i + 1;
+    }
+    na_eputs(bufaddr(rv_m_store));
+    na_enum(bs_n);
+    na_eput(47);
+    na_enum(bs_size);
+    na_eputs(bufaddr(rv_m_nw));
+    na_enum(rv_nwant);
+    na_eput(47);
+    na_enum(rv_ngot);
+    na_eputs(bufaddr(rv_m_bf));
+    na_enum(rv_bf_req);
+    na_eput(47);
+    na_enum(rv_bf_got);
+    na_eput(47);
+    na_enum(rv_bf_bad);
+    na_eput(47);
+    na_enum(rv_bf_err);
+    na_eput(47);
+    na_enum(rv_bf_skip);
+    na_eputs(bufaddr(rv_m_lh));
+    na_enum(rv_lhit);
+    return 0;
+}
+
+// A Notarized response for entry e at m + rv_off (rv_len bytes): the
+// notarization of the wanted round, then the block it names. 1 ok (rv_ncl
+// the notarization's length; rv_got_dig the block's digest).
+fn rv_split_notar(m: u64, e: u64) -> u64 {
+    let end = rv_off + rv_len;
+    pp_pos = rv_off;
+    let ep = pp_varint(m, end, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    let v = pp_varint(m, end, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    pp_varint(m, end, 64);
+    if pp_err == 1 {
+        return 0;
+    }
+    let dg = pp_pos;
+    if ep != rv_wep[e] || v != rv_wview[e] || dg + 32 + 96 >= end {
+        return 0;
+    }
+    let ncl = dg + 32 + 96 - rv_off;
+    if rv_block_hash(m + rv_off + ncl, rv_len - ncl, rv_got_dig) == 0 || rv_eq(rv_got_dig, m + dg) == 0 {
+        return 0;
+    }
+    rv_ncl = ncl;
+    return 1;
+}
+
+fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
+    rv_print('<', from, m, n);
+    if rv_decode(m, n) == 0 {
+        return 0;
+    }
+    if rv_kind == 0 {
+        rv_serve(from, m);
+        return 0;
+    }
+    if rv_bf_st == 2 && rv_bf_rid == rv_id && rv_bf_peer == from {
+        if rv_kind == 2 {
+            rv_bf_err = rv_bf_err + 1;
+            rv_bf_fail(now);
+            return 0;
+        }
+        rv_resps = rv_resps + 1;
+        if rv_bf_check(m) == 0 {
+            rv_bf_bad = rv_bf_bad + 1;
+            rv_bf_fail(now);
+            return 0;
+        }
+        rv_bf_st = 3;
+        return 4;
+    }
+    let e = 0;
+    while e < RV_W fuel RV_W {
+        if rv_st[e] == 2 && rv_rid[e] == rv_id && rv_peer[e] == from {
+            break;
+        }
+        e = e + 1;
+    }
+    if e == RV_W {
+        // a late answer (after its timeout): still taken when it is a
+        // wanted block, which its hash decides
+        if rv_kind != 1 || rv_block_hash(m + rv_off, rv_len, rv_got_dig) == 0 {
+            return 0;
+        }
+        e = rv_find(rv_got_dig);
+        if e == U64_ALL {
+            return 0;
+        }
+        rv_late = rv_late + 1;
+        rv_got = rv_got + 1;
+        rv_st[e] = 0;
+        return 2;
+    }
+    if rv_kind == 2 {
+        rv_errs = rv_errs + 1;
+        rv_retry(e, now);
+        return 0;
+    }
+    rv_resps = rv_resps + 1;
+    if rv_wkind[e] == 2 {
+        if rv_split_notar(m, e) == 0 {
+            rv_bad = rv_bad + 1;
+            rv_retry(e, now);
+            return 0;
+        }
+        rv_ngot = rv_ngot + 1;
+        rv_st[e] = 0;
+        return 3;
+    }
+    if rv_block_hash(m + rv_off, rv_len, rv_got_dig) == 0 || rv_eq(rv_got_dig, rv_dig + 32 * e) == 0 {
+        rv_bad = rv_bad + 1;
+        rv_retry(e, now);
+        return 0;
+    }
+    rv_got = rv_got + 1;
+    rv_st[e] = 0;
+    return 2;
+}
