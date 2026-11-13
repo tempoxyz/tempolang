@@ -8,7 +8,8 @@
 # votes to JOURNAL, the node input on stdin. Blocks finalized after the
 # input come over the resolver.
 # usage: scripts/node-devnet/tl-validator-full.sh <slot dir ip:port> <genesis.json> [journal]
-# env: RPC (a tempo node's HTTP RPC, default http://127.0.0.1:10005),
+# env: RPC (a tempo node's HTTP RPC, or a comma-separated list: the first
+#      that answers; default http://127.0.0.1:10005),
 #      BIN_DIR (default ~/mixnet/net/bin), BIN (a validator binary already
 #      built from the same tempolang sources; default BIN_DIR/sx_validator_full-<commit>), AGE (default ~/devnet/bin/age),
 #      SECRET (the localnet key passphrase), SECONDS_RUN (default 1000000000),
@@ -31,10 +32,17 @@ K=$(mktemp -d); trap 'rm -rf "$K"' EXIT
 (sleep 1; printf '%s\n' "$SECRET") | script -qec "$AGE -d -o $K/k $SLOT/signing.key" /dev/null > /dev/null 2>&1
 SK=$(od -An -tx1 -v "$K/k" | tr -d ' \n'); rm -f "$K/k"
 [ ${#SK} = 64 ] || { echo "tl-validator-full: cannot decrypt $SLOT/signing.key" >&2; exit 1; }
+# the first RPC of the list that answers (a devnet coming up, or a fault
+# that took one of them down)
+i=0; RPCS=$RPC
+while :; do
+  for u in $(echo "$RPCS" | tr , ' '); do
+    if curl -sf -m 5 -X POST -H "content-type: application/json" --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$u" > /dev/null; then RPC=$u; break 2; fi
+  done
+  i=$((i + 1)); [ $i -lt 120 ] || { echo "tl-validator-full: no RPC at $RPCS" >&2; exit 1; }; sleep 1
+done
+echo "tl-validator-full: node input from $RPC" >&2
 rm -rf "$K"
-# the RPC may still be starting (a devnet coming up)
-i=0; until curl -sf -m 5 -X POST -H "content-type: application/json" --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$RPC" > /dev/null; do
-  i=$((i + 1)); [ $i -lt 120 ] || { echo "tl-validator-full: no RPC at $RPC" >&2; exit 1; }; sleep 1; done
 # twice: the second pass adds what was finalized while the first one fetched
 # (minutes on a cold cache), so the validator starts a few blocks behind the
 # tip; it catches up the rest over the resolver

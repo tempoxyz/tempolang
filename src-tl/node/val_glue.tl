@@ -440,8 +440,11 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     if sb_parse(e, vt_raw[s], vt_len[s]) == 1 {
-        sb_num[e] = vt_num[s];
         sb_next = sb_next + 1;
+        // as a peer's block: our own boundary block is a candidate (else
+        // its finalization never enters the next epoch) and our own log
+        // counts
+        vd_block_epoch(e, sk_now_ms(), vt_raw[s], vt_len[s]);
     }
     return 1;
 }

@@ -7,6 +7,8 @@
 //                            namespace, the committee's ed25519 keys (n x 32
 //                            bytes, participant order, n <= NP_MAX) and our
 //                            index
+//   np_grow(n)               the committee grew to n keys (appended to
+//                            keys: a reshare's new players)
 //   np_listen(port)          1 listening, 0 not
 //   np_poll(ms)              1 when a message arrived (within ms): np_from
 //                            (the sender's participant index), np_ch and
@@ -136,6 +138,14 @@ fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
         np_hb = arena_alloc(NP_PEND * 160);
         np_buf = arena_alloc(NP_CAP + 64);
         np_out = arena_alloc(NP_CAP + 64);
+    }
+    return 0;
+}
+
+// The peer set grew to n keys (the caller appended them to keys).
+fn np_grow(n: u64) -> u64 {
+    if n > np_n && n <= NP_MAX {
+        np_n = n;
     }
     return 0;
 }

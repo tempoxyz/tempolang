@@ -158,6 +158,7 @@ var vd_m_epd: [u8; 64] = " dkg dealings/acks/bad/logs/logbad/ourack/rev/usedrev 
 var vd_m_why: [u8; 32] = "sx_validator: no share, reason ";
 var vd_m_chase: [u8; 64] = "sx_validator: behind; walking back from a later epoch's block";
 var vd_m_eps2: [u8; 16] = " epochs ";
+var vd_m_track: [u8; 32] = "sx_validator: tracking peer ";
 var vd_t_e: [u8; 4] = "e";
 var vd_t_dkg: [u8; 4] = "dkg";
 var vd_t_ep: [u8; 8] = "epoch";
@@ -1095,6 +1096,35 @@ fn vd_put_epoch_end() -> u64 {
     return 0;
 }
 
+// Add the keys of the set encoding at s (count n) that the peer set lacks,
+// up to NP_MAX peers; removed validators stay (their votes map to no
+// signer in vd_enter and are dropped).
+fn vd_track(s: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel 16 {
+        let key = ep_set_key(s, k);
+        let i = 0;
+        let have = 0;
+        while i < vd_npeer fuel 16 {
+            if ns_eq(vd_keys + 32 * i, key, 32) == 1 {
+                have = 1;
+            }
+            i = i + 1;
+        }
+        if have == 0 && vd_npeer < NP_MAX {
+            ep_cpy(vd_keys + 32 * vd_npeer, key, 32);
+            vd_npeer = vd_npeer + 1;
+            np_grow(vd_npeer);
+            na_eputs(bufaddr(vd_m_track));
+            na_enum(vd_npeer - 1);
+            na_eput(10);
+            na_eflush();
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 // Enter epoch (its outcome in vd_cur): participants, polynomial, share,
 // certificate assembly, the DKG round, a fresh voter instance and its
 // journal. restoring = 1 at start-up (the passive start rules apply), 0 at
@@ -1103,6 +1133,11 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_nplayers > 16 {
         vd_die(30);
     }
+    // a reshare that adds validators: its players and the next round's
+    // join the peer set (commonware tracks both), so they are accepted
+    // and dealt to
+    vd_track(ep_o_players, ep_o_nplayers);
+    vd_track(ep_o_next, ep_o_nnext);
     vd_epoch = epoch;
     ep_cpy(vd_bound, bound, 32);
     vd_poly = ep_o_coef;
@@ -1552,7 +1587,8 @@ fn main() -> u64 {
         vd_die(3);
     }
     vd_npeer = ep_o_nplayers;
-    vd_keys = arena_alloc(32 * vd_npeer);
+    // room for players a later reshare adds (vd_track)
+    vd_keys = arena_alloc(32 * NP_MAX);
     ep_cpy(vd_keys, ep_o_players + 1, 32 * vd_npeer);
     let el = vd_find(g, gn, 0, bufaddr(vd_epochlen));
     if el != U64_ALL {
