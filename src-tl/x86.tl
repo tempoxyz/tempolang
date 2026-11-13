@@ -53,6 +53,8 @@ var asm_len: u64;
 // A label's bound position plus one; 0 while unbound.
 var asm_label_pos: [u64; ASM_MAX_LABELS];
 var asm_n_labels: u64;
+// The code length + 1 where a label was bound last (0 before any).
+var asm_bound_at: u64;
 var asm_fix_at: [u64; ASM_MAX_FIXUPS];
 var asm_fix_label: [u64; ASM_MAX_FIXUPS];
 var asm_n_fixups: u64;
@@ -123,6 +125,7 @@ fn asm_bind(l: u64) -> u64 {
         exit(10);
     }
     asm_label_pos[l] = asm_len + 1;
+    asm_bound_at = asm_len + 1;
     return 0;
 }
 
