@@ -5,10 +5,10 @@
 // A compressed G2 point is 96 bytes: x.c1 with the flags, then x.c0.
 
 const T_CODEC = 400;
-const FLAG_C = 524288;
-const FLAG_I = 262144;
-const FLAG_S = 131072;
-const FLAGS = 917504;
+const FLAG_C = 9223372036854775808;
+const FLAG_I = 4611686018427387904;
+const FLAG_S = 2305843009213693952;
+const FLAGS = 16140901064495857664;
 
 // Sign of an Fp slot (Montgomery): 1 if its value > (p - 1) / 2.
 fn fp_sign(a: u64) -> u64 {
@@ -28,13 +28,13 @@ fn fp2_sign(a: u64) -> u64 {
 fn g1_compress(d: u64, a: u64, inf: u64) -> u64 {
     if inf == 1 {
         fp_zero_raw(d);
-        fe[d * NL + 13] = FLAG_C | FLAG_I;
+        fe[d * NL + 5] = FLAG_C | FLAG_I;
         return 0;
     }
     ct_fp_from_mont(d, a);
-    fe[d * NL + 13] = fe[d * NL + 13] | FLAG_C;
+    fe[d * NL + 5] = fe[d * NL + 5] | FLAG_C;
     if fp_sign(a + 1) == 1 {
-        fe[d * NL + 13] = fe[d * NL + 13] | FLAG_S;
+        fe[d * NL + 5] = fe[d * NL + 5] | FLAG_S;
     }
     return 0;
 }
@@ -43,14 +43,14 @@ fn g2_compress(d: u64, a: u64, inf: u64) -> u64 {
     if inf == 1 {
         fp_zero_raw(d);
         fp_zero_raw(d + 1);
-        fe[d * NL + 13] = FLAG_C | FLAG_I;
+        fe[d * NL + 5] = FLAG_C | FLAG_I;
         return 0;
     }
     ct_fp_from_mont(d, a + 1);
     ct_fp_from_mont(d + 1, a);
-    fe[d * NL + 13] = fe[d * NL + 13] | FLAG_C;
+    fe[d * NL + 5] = fe[d * NL + 5] | FLAG_C;
     if fp2_sign(a + 2) == 1 {
-        fe[d * NL + 13] = fe[d * NL + 13] | FLAG_S;
+        fe[d * NL + 5] = fe[d * NL + 5] | FLAG_S;
     }
     return 0;
 }
@@ -58,14 +58,14 @@ fn g2_compress(d: u64, a: u64, inf: u64) -> u64 {
 // Raw slot s with flags cleared into t; returns the flags; checks t < p.
 fn codec_strip(t: u64, s: u64) -> u64 {
     ct_fp_copy(t, s);
-    let f = fe[s * NL + 13] & FLAGS;
-    fe[t * NL + 13] = fe[t * NL + 13] & (FLAGS ^ LMASK);
+    let f = fe[s * NL + 5] & FLAGS;
+    fe[t * NL + 5] = fe[t * NL + 5] & (FLAGS ^ ALL1);
     return f;
 }
 
 fn raw_is_zero(t: u64) -> u64 {
     let i = 0;
-    while i < NL fuel 14 {
+    while i < NL fuel 6 {
         if fe[t * NL + i] != 0 {
             return 0;
         }
@@ -119,12 +119,12 @@ fn fp2_pow(d: u64, a: u64, e: u64) -> u64 {
     let r = T_CODEC + 10;
     ct_fp2_copy(r, S_ONE2);
     let i = 0;
-    while i < NL fuel 14 {
-        let w = fe[e * NL + 13 - i];
+    while i < NL fuel 6 {
+        let w = fe[e * NL + 5 - i];
         let k = 0;
-        while k < BFP_LW fuel 28 {
+        while k < 64 fuel 64 {
             ct_fp2_sqr(r, r);
-            if ((w >> (27 - k)) & 1) == 1 {
+            if ((w >> (63 - k)) & 1) == 1 {
                 ct_fp2_mul(r, r, a);
             }
             k = k + 1;

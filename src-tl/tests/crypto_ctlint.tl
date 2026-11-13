@@ -1,11 +1,14 @@
 // ctlint (crypto/ctlint.tl): every rule fires on tests/crypto/ctlint/bad.tl
 // with exactly bad.expected's output and a nonzero exit, and the crypto
 // sources src-tl/crypto/*.tl (listed with getdents64, concatenated as
-// "cat crypto/*.tl" would) are clean. Run by scripts/test.sh.
+// "cat crypto/*.tl" would), followed by tests/crypto/ctlint/required.tl
+// (the secret entry points that must be checked), are clean. Run by
+// scripts/test.sh.
 
 var tc_bad: [u8; 64] = "tests/crypto/ctlint/bad.tl";
 var tc_exp: [u8; 64] = "tests/crypto/ctlint/bad.expected";
 var tc_dir: [u8; 32] = "src-tl/crypto/";
+var tc_req: [u8; 64] = "tests/crypto/ctlint/required.tl";
 var tc_path: [u8; 256];
 var tc_dents: [u8; 32768];
 var tc_l1: [u8; 32] = "ctlint bad.tl";
@@ -60,6 +63,14 @@ fn tc_sources() -> u64 {
         }
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
+    // then the secret entry points that must stay checked
+    ci_file(bufaddr(tc_req));
+    let j = 0;
+    while j < ci_n fuel CI_CAP {
+        store8(all + tc_n + j, load8(ci_buf + j));
+        j = j + 1;
+    }
+    tc_n = tc_n + ci_n;
     return all;
 }
 

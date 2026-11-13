@@ -7,7 +7,7 @@
 # (args: pool budget lazy).
 set -eu
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 OUT=${TMPDIR:-/tmp}/kv_keys.$$
 "$TLC" build0 src-tl/rt.tl src-tl/store/kv_rng.tl src-tl/store/simdisk.tl \
     src-tl/store/kv.tl src-tl/store/drivers/kv_keys.tl -o "$OUT" >/dev/null

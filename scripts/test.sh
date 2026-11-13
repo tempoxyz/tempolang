@@ -296,5 +296,20 @@ for g in chan fee fin keychain paths state state_full pc pc/dex pc/p384; do
   if TL0C="$TL0C" "$@" > "$l" 2>&1; then ok "node/$g ($(tail -n 1 "$l"))"; else bad "node/$g" "$(tail -n 3 "$l" | tr '\n' ' ')"; fi
 done
 
+# tl-store (tests/store/run.sh, built by the seed through tests/store/tlc,
+# no cargo): the trie, RLP and genesis vectors, the recorded alloy-trie
+# roots, the trie, state, trie_db and KV crash DSTs with their canaries and
+# mutants. The KV crash DST runs 40 seeds here, its default 200 with
+# TL_HEAVY=1 (STORE_KV_DST="seeds ops" overrides).
+if [ -f tests/store/run.sh ] && want store; then
+  kvd=${STORE_KV_DST:-40 2000}
+  [ -z "${TL_HEAVY:-}" ] || kvd=${STORE_KV_DST:-200 2000}
+  if TL0C="$TL0C" ORACLE=off JOBS=2 KV_DST="$kvd" sh tests/store/run.sh > "$T/store" 2>&1; then
+    ok "store ($(grep -c -E ' ok| caught|: ok$|ok$' "$T/store") checks)"
+  else
+    bad store "$(grep -E 'FAIL|crashed' "$T/store" | head -n 3 | tr '\n' ' ')"
+  fi
+fi
+
 echo "summary: $pass passed, $fail failed"
 [ $fail = 0 ] || { echo "failed:$failed"; exit 1; }

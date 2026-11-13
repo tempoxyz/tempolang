@@ -246,6 +246,23 @@ fn diff_fail(code: u64) -> u64 {
     return 0;
 }
 
+// Whether model node j knows view v equivocated against block b: its own
+// notarize, or the leader's, is for another block of v.
+fn model_equivocated(j: u64, v: u64, b: u64) -> u64 {
+    let own = s_notar[j * VS + v];
+    if own != 0 && own != b {
+        return 1;
+    }
+    let c = v_first[v];
+    while c < v_end[v] fuel MAXB {
+        if c != b && k_notar(leader(v), c) == 1 {
+            return 1;
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
 // Bring model node j's view up to target through ADV, FIN or JUMP.
 fn model_reach(j: u64, target: u64) -> u64 {
     let t = target;
@@ -276,6 +293,19 @@ fn model_reach(j: u64, target: u64) -> u64 {
         while b < v_end[v] fuel MAXB {
             if done == 0 && notarized(b) == 1 && node_enabled(j, K_FIN, b) == 1 && s_null[j * VS + v] == 1 {
                 node_apply(j, K_FIN, b);
+                done = 1;
+            }
+            b = b + 1;
+        }
+        // The voter also leaves a notarized view without a finalize vote
+        // when the view is already finalized (it needs no certification of
+        // its own) or equivocated (its own or the leader's notarize names
+        // another block: commonware's construct_finalize refuses): an
+        // advance with no vote, which changes no knowledge.
+        b = v_first[v];
+        while b < v_end[v] fuel MAXB {
+            if done == 0 && notarized(b) == 1 && (finalized(b) == 1 || model_equivocated(j, v, b) == 1) {
+                s_view[j] = v + 1;
                 done = 1;
             }
             b = b + 1;
@@ -500,21 +530,31 @@ fn dcrash() -> u64 {
     } else {
         diff_fail(50);
     }
+    // The voter's journal keeps its anchor (the last notarized view and the
+    // nullified run after it, from certificates it held): the model node
+    // keeps the votes behind those certificates, and may advance through
+    // the views they let it leave.
+    let anc = blk_of(sx_anc_dig + j * 32);
     let i = 0;
     while i < N fuel N {
         let b = 0;
         while b < MAXB fuel MAXB {
-            r_notar[(j * N + i) * MAXB + b] = 0;
-            r_fin[(j * N + i) * MAXB + b] = 0;
+            if b != anc || sx_anc_v[j] == 0 {
+                r_notar[(j * N + i) * MAXB + b] = 0;
+                r_fin[(j * N + i) * MAXB + b] = 0;
+            }
             b = b + 1;
         }
         let w = 0;
         while w < VS fuel VS {
-            r_null[(j * N + i) * VS + w] = 0;
+            if w <= sx_anc_v[j] || w > sx_null_to[j] {
+                r_null[(j * N + i) * VS + w] = 0;
+            }
             w = w + 1;
         }
         i = i + 1;
     }
+    model_reach(j, sx_view[j]);
     if s_view[j] != sx_view[j] && sx_view[j] <= dviews {
         diff_fail(60);
     }

@@ -7,10 +7,12 @@
 //                     is the empty message) and prints "k <keccak256> s
 //                     <sha3-256>" per line. Each keccak256 is computed four
 //                     ways (arena fast path, kmsg buffer path, and both with
-//                     the reference permutation); any disagreement prints
+//                     the reference permutation) plus once through the
+//                     word-wise keccak256(src, n, dst); any disagreement prints
 //                     "MISMATCH" and exits 1.
 //   keccak bench N    hashes a 1 MiB arena buffer N times (one sponge per
-//                     MiB) and prints the first digest; the runner times it.
+//                     MiB) and prints the first digest (a profiling loop;
+//                     tests/crypto/bench.sh measures rates).
 //   keccak ref N      same with the reference permutation.
 //   keccak small N    N keccak256 hashes of 64 bytes (a storage-slot key
 //                     preimage), each over the previous digest.
@@ -56,6 +58,19 @@ fn save_dig() -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// keccak256(src, n, dst), the word-wise adapter, against dig.
+fn same_adapter(mem: u64, n: u64, o: u64) -> u64 {
+    keccak256(mem, n, o);
+    let i = 0;
+    while i < 32 fuel 32 {
+        if load8(o + i) != dig[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
 }
 
 fn same_dig() -> u64 {
@@ -132,6 +147,7 @@ fn keccak_drv_main() -> u64 {
     }
     read_all();
     let mem = arena_alloc(MAX_SRC);
+    let ko = arena_alloc(32);
     let pos = 0;
     let bad = 0;
     while pos < len fuel MAX_SRC {
@@ -155,6 +171,7 @@ fn keccak_drv_main() -> u64 {
         save_dig();
         keccak256_buf(0, n);
         bad = bad + 1 - same_dig();
+        bad = bad + 1 - same_adapter(mem, n, ko);
         k_use_ref = 1;
         keccak256_mem(mem, n);
         bad = bad + 1 - same_dig();

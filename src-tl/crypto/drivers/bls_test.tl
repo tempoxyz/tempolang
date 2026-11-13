@@ -33,6 +33,12 @@ fn read_line() -> u64 {
     let first = 1;
     while pos < len fuel 1048576 {
         let c = src[pos];
+        if c == 35 && first == 1 {
+            while pos < len && src[pos] != 10 fuel 1048576 {
+                pos = pos + 1;
+            }
+            continue;
+        }
         if c == 10 {
             pos = pos + 1;
             if first == 0 {

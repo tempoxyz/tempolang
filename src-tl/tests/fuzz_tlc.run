@@ -1,0 +1,12 @@
+# tl0c against tests/lib/tl0_gen.tl's evaluator: random well-typed tl0
+# programs built by tlc from source and by the seed (byte-identical ELFs),
+# run to the evaluator's stdout and exit status (or its SIGILL trap).
+run $B 0x7e570000 300 $B/tlc $ROOT/seed/tlc
+# Every function @total: a program the safety checker accepts never traps.
+total $B 0x707a0000 200 $B/tlc
+# Garbled sources: tlc exits 0 or 1 (never a signal or a hang), and what it
+# compiles exits or traps (never another signal).
+garble $B 0x9a7b0000 300 $B/tlc
+# Ledger programs: tlc check never dies on a signal; what it accepts runs
+# the same in the interpreter and native code (tlc dst, modes 0 to 3).
+ledger $B 0x1ed90000 150 $B/tlc

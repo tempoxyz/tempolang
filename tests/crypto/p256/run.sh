@@ -1,26 +1,37 @@
 #!/bin/sh
-# Builds the tl0 P-256 / WebAuthn driver, generates p256 vectors
-# (gen_vectors.py: Wycheproof secp256r1 sha256 P1363 + DER, random cryptography signatures and invalid variants, real Tempo P256 approvals; plus EIP-7951 P256VERIFY precompile lines from geth p256Verify.json, the EIP test vectors, Wycheproof with high s valid and edge cases) and checks every line. Speed: bench.py DRIVER [N].
-# usage: run.sh [TLC] [N_RANDOM] [SEED]
+# P-256 ECDSA on committed data, no generator: builds the scripts/test.sh
+# driver src-tl/tests/crypto_p256.tl and checks frozen/vectors.txt, each line
+# with its expected verdict: Wycheproof ecdsa_secp256r1_sha256 (P1363 and
+# DER), random 'cryptography' signatures and invalid variants, real Tempo
+# P256 approvals (tempo_txs.txt), and EIP-7951 P256VERIFY precompile lines
+# (geth_p256Verify.json, eip7951_test_vectors.json, Wycheproof with high s
+# valid, edge cases). The JSON files are the published sources of those lines.
+# usage: run.sh [TLC]           check every vector
+#        run.sh bench [N]       P-256 verifies/s over frozen/bench.txt (100
+#                               random low-s signatures, 10 keys), N calls
+#                               (2000) x 7 runs, process CPU time; the
+#                               compiler is $TLC (tests/crypto/tlc.sh)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-TLC=${1:-$root/tests/crypto/tlc.sh}
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-s="$root/src-tl"
-build() {
+build() { # out files...
+    o=$1
+    shift
     for i in 1 2 3 4 5; do
-        "$TLC" build0 "$s/rt.tl" "$s/crypto/sha256.tl" "$s/crypto/p256.tl" \
-            "$s/crypto/webauthn.tl" "$s/crypto/drivers/p256.tl" -o "$OUT/p256" >/dev/null && return 0
+        (cd "$root/src-tl" && "$TLC" build0 "$@" -o "$o") >/dev/null && return 0
         sleep 1
     done
     return 1
 }
-build
-python3 "$here/gen_vectors.py" "$OUT/vectors.txt" "${2:-200}" "${3:-1}" >/dev/null
-if ! "$OUT/p256" < "$OUT/vectors.txt" > "$OUT/got.txt"; then
-    sed 's/^p256:/p256:/' "$OUT/got.txt" | tail -21
-    exit 1
+if [ "${1:-}" = bench ]; then
+    TLC=${TLC:-$root/tests/crypto/tlc.sh}
+    build "$OUT/bench" rt.tl crypto/sha256.tl crypto/p256.tl crypto/drivers/p256_bench.tl
+    "$OUT/bench" "${2:-2000}" < "$here/frozen/bench.txt"
+    exit 0
 fi
-sed 's/^p256:/p256 vectors:/' "$OUT/got.txt"
+TLC=${1:-$root/tests/crypto/tlc.sh}
+build "$OUT/p256" $(cat "$root/src-tl/tests/crypto_p256.files")
+cd "$root"
+"$OUT/p256"

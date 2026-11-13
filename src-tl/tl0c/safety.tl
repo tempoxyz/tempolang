@@ -1051,7 +1051,9 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         sf_site(bhi <= 63, line);
         sf_rlo = 0;
         sf_rhi = T0_U64_MAX;
-        if bhi <= 63 && ahi <= (T0_U64_MAX >> bhi) {
+        // An empty count interval (blo > bhi, a path its conditions rule
+        // out) must not reach alo << blo.
+        if bhi <= 63 && blo <= bhi && ahi <= (T0_U64_MAX >> bhi) {
             sf_rlo = alo << blo;
             sf_rhi = ahi << bhi;
         }

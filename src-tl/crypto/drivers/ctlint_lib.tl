@@ -6,34 +6,62 @@
 // any rule is broken.
 //
 // Model. A value is public when it is computed only from number literals,
-// consts, loop counters, public parameters and public locals; everything
-// else (array reads, call results, other parameters and locals) may be
-// secret. Parameters are secret unless the comment line right before the fn
-// says "// ct-public: a b ..." (slot numbers, offsets, lengths).
+// consts, public globals, loop counters, public parameters, public locals
+// and bufaddr(global); everything else (array reads, call results, other
+// parameters and locals) may be secret. Parameters are secret unless the
+// comment line right before the fn says "// ct-public: a b ..." (slot
+// numbers, offsets, lengths); a global var is public when a
+// "// ct-public: ..." line comes right before it (fill counters, flags).
 //
-// Rules inside ct_ functions:
+// Annotations (comment lines):
+//   // ct-entry        before a fn (with or without a ct-public line): the
+//                      public shell around secret work, checked like a ct_
+//                      function except that if, else, break, continue, &&,
+//                      || and return anywhere are allowed on public
+//                      conditions, and a loop condition need only be public
+//   // ct-declassify: why   before a let or assignment: its value is
+//                      published on purpose (a verification verdict)
+//   // ct-trusted: why  before a statement: it may call functions outside
+//                      the checked ones (public table setup, the SHA-NI
+//                      JIT); counted in the summary
+//   // ct-require: f g  each name must be a ct_ or ct-entry function
+//                      (tests/crypto/ctlint/required.tl lists the secret
+//                      entry points of src-tl/crypto)
+//
+// Rules inside ct_ (and ct-entry) functions:
 //   branch     no if, &&, ||, break or continue
 //   return     a single return, as the last statement
 //   loop       while COUNTER < PUBLIC fuel N, COUNTER a public local
 //   index      every a[e] has a public e (no secret-dependent addresses)
 //   div        / and % only on public operands (div time depends on data)
 //   addr       load64/load8/store64/store8 addresses are public
-//   call       calls only ct_ functions and wadd wsub wmul neg load64 load8
-//              store64 store8
-//   taint      a ct-public parameter is never assigned a secret value
+//   call       calls only ct_ and ct-entry functions and wadd wsub wmul neg
+//              load64 load8 store64 store8 mulhi adc sbb carry rotl rotr not
+//              bufaddr (mulhi..not are the selfhost4 compiler's
+//              branch-free intrinsics)
+//   taint      a ct-public parameter or public global is never assigned a
+//              secret value
+//   pubarg     an argument in a callee's ct-public position is public (the
+//              callee's loop bounds and addresses depend on it)
+//   require    see ct-require
 // A local is public when every assignment to it is public (a greatest fixed
 // point, flow-insensitive), so "let c = 0; c = a[i];" makes c secret.
 //
 // tl0's checked + - * and bounds checks compile to never-taken branches to a
 // trap, so they do not make timing depend on data while no trap fires.
 
-const MAXT = 400000;
+const MAXT = 1048576;
 const T_ID = 1;
 const T_NUM = 2;
 const T_P = 3;
 const T_STR = 4;
 const T_ANN = 5;
+const T_ENTRY = 6;
+const T_DECL = 7;
+const T_REQ = 8;
+const T_TRUST = 9;
 const MAXP = 4096;
+const MAXSIG = 8192;
 
 var tk: [u64; MAXT];
 var ts: [u64; MAXT];
@@ -46,11 +74,23 @@ var pub_pin: [u64; MAXP];
 var npub: u64;
 var con_s: [u64; MAXP];
 var con_e: [u64; MAXP];
+var con_var: [u64; MAXP];
 var ncon: u64;
 var cur_fn: u64;
 var nviol: u64;
 var nfn: u64;
 var line: u64;
+// Signatures of the checked functions (ct_ and ct-entry): name, the bit
+// mask of ct-public parameter positions, and 1 for ct-entry.
+var sig_s: [u64; MAXSIG];
+var sig_e: [u64; MAXSIG];
+var sig_mask: [u64; MAXSIG];
+var sig_entry: [u64; MAXSIG];
+var nsig: u64;
+var cur_entry: u64;
+var trust: u64;
+var ntrust: u64;
+var nentry: u64;
 
 fn is_alpha(c: u64) -> u64 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -72,8 +112,24 @@ fn push_tok(k: u64, s: u64, e: u64) -> u64 {
     return 0;
 }
 
-fn starts(i: u64, a: u64, b: u64, c: u64) -> u64 {
-    return at(i) == a && at(i + 1) == b && at(i + 2) == c;
+// The annotation words, at the offsets AN_*.
+var anns: [u8; 64] = " ct-public:  ct-require:  ct-declassify ct-entry ct-trusted: ";
+const AN_PUBLIC = 0;
+const AN_REQUIRE = 12;
+const AN_DECL = 25;
+const AN_ENTRY = 39;
+const AN_TRUST = 48;
+
+// src[i..i + n] is anns[k..k + n].
+fn ann_at(i: u64, k: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 64 {
+        if at(i + j) != anns[k + j] {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
 }
 
 fn lex_all() -> u64 {
@@ -91,9 +147,18 @@ fn lex_all() -> u64 {
             while i < len && src[i] != '\n' fuel MAX_SRC {
                 i = i + 1;
             }
-            // "// ct-public:" annotations become tokens.
-            if starts(s + 2, ' ', 'c', 't') && starts(s + 5, '-', 'p', 'u') && starts(s + 8, 'b', 'l', 'i') && starts(s + 11, 'c', ':', ' ') {
+            // "// ct-public:", "// ct-entry", "// ct-declassify" and
+            // "// ct-require:" annotations become tokens.
+            if ann_at(s + 2, AN_PUBLIC, 11) {
                 push_tok(T_ANN, s + 13, i);
+            } else if ann_at(s + 2, AN_REQUIRE, 12) {
+                push_tok(T_REQ, s + 14, i);
+            } else if ann_at(s + 2, AN_DECL, 13) {
+                push_tok(T_DECL, s, i);
+            } else if ann_at(s + 2, AN_ENTRY, 9) && (s + 11 >= i || at(s + 11) == ' ') {
+                push_tok(T_ENTRY, s, i);
+            } else if ann_at(s + 2, AN_TRUST, 13) && s + 15 < i {
+                push_tok(T_TRUST, s, i);
             }
         } else if is_alpha(c) {
             let s = i;
@@ -162,7 +227,7 @@ fn same(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
     return 1;
 }
 
-var kw: [u8; 256] = "if while fuel return break continue let fn const var struct else wadd wsub wmul neg load64 load8 store64 store8 ";
+var kw: [u8; 256] = "if while fuel return break continue let fn const var struct else wadd wsub wmul neg load64 load8 store64 store8 mulhi adc sbb carry rotl rotr not bufaddr ";
 
 // Is identifier token t the word w, given as a run of kw[ws..we]?
 fn id_is(t: u64, w: u64) -> u64 {
@@ -199,10 +264,13 @@ const W_CONTINUE = 5;
 const W_LET = 6;
 const W_FN = 7;
 const W_CONST = 8;
+const W_VAR = 9;
 const W_ELSE = 11;
 const W_WADD = 12;
 const W_STORE8 = 19;
 const W_LOAD64 = 16;
+const W_NOT = 26;
+const W_BUFADDR = 27;
 
 fn is_pub_id(t: u64) -> u64 {
     let i = 0;
@@ -215,6 +283,18 @@ fn is_pub_id(t: u64) -> u64 {
     i = 0;
     while i < ncon fuel MAXP {
         if same(ts[t], te[t], con_s[i], con_e[i]) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Is identifier t a global var declared after a "// ct-public" line?
+fn is_pub_var(t: u64) -> u64 {
+    let i = 0;
+    while i < ncon fuel MAXP {
+        if con_var[i] && same(ts[t], te[t], con_s[i], con_e[i]) {
             return 1;
         }
         i = i + 1;
@@ -266,14 +346,16 @@ fn assign_rhs(t: u64, body: u64) -> u64 {
         }
         return r + 1;
     }
-    if tk[t] == T_ID && is_p(t + 1, '=', 0) && (t == body + 1 || is_p(t - 1, ';', 0) || is_p(t - 1, '{', 0) || is_p(t - 1, '}', 0)) {
+    if tk[t] == T_ID && is_p(t + 1, '=', 0) && (t == body + 1 || is_p(t - 1, ';', 0) || is_p(t - 1, '{', 0) || is_p(t - 1, '}', 0) || tk[t - 1] == T_DECL) {
         return t + 2;
     }
     return 0;
 }
 
 // Flow-insensitive taint: a local is public when every assignment to it is
-// public, computed as a greatest fixed point from "all lets public".
+// public, computed as a greatest fixed point from "all lets public". An
+// assignment right after a "// ct-declassify" line counts as public: the
+// value is published on purpose (a verification result, say).
 fn prepass(body: u64, end: u64) -> u64 {
     let t = body + 1;
     while t < end fuel MAXT {
@@ -293,9 +375,12 @@ fn prepass(body: u64, end: u64) -> u64 {
                 if id_is(t, W_LET) {
                     x = t + 1;
                 }
-                if is_pub_id(x) && !pub_range(r, stmt_end(r)) {
-                    drop_pub(x);
-                    changed = 1;
+                if is_pub_id(x) && tk[t - 1] != T_DECL && !pub_range(r, stmt_end(r)) {
+                    // a public global stays public (its stores are checked
+                    // as taint); a local turns secret
+                    if drop_pub(x) {
+                        changed = 1;
+                    }
                 }
             }
             t = t + 1;
@@ -309,10 +394,18 @@ fn pub_range(a: u64, b: u64) -> u64 {
     let t = a;
     while t < b fuel MAXT {
         if tk[t] == T_ID {
-            if is_p(t + 1, '(', 0) || is_p(t + 1, '[', 0) {
+            if id_is(t, W_BUFADDR) && is_p(t + 1, '(', 0) && tk[t + 2] == T_ID && is_p(t + 3, ')', 0) {
+                // the address of a global buffer is public
+                t = t + 3;
+            } else if is_p(t + 1, '[', 0) && is_pub_var(t) {
+                let e = skip_group(t + 1);
+                if !pub_range(t + 2, e - 1) {
+                    return 0;
+                }
+                t = e - 1;
+            } else if is_p(t + 1, '(', 0) || is_p(t + 1, '[', 0) {
                 return 0;
-            }
-            if !is_pub_id(t) {
+            } else if !is_pub_id(t) {
                 return 0;
             }
         } else if tk[t] == T_STR {
@@ -352,7 +445,7 @@ fn viol(t: u64, rule: u64) -> u64 {
     return 0;
 }
 
-var rules: [u8; 128] = "branch return loop index div addr call taint ";
+var rules: [u8; 128] = "branch return loop index div addr call taint pubarg require ";
 
 fn put_word(w: u64) -> u64 {
     let i = 0;
@@ -379,6 +472,8 @@ const R_DIV = 4;
 const R_ADDR = 5;
 const R_CALL = 6;
 const R_TAINT = 7;
+const R_PUBARG = 8;
+const R_REQUIRE = 9;
 
 // The token after the matching closer of the opener at t.
 fn skip_group(t: u64) -> u64 {
@@ -420,7 +515,7 @@ fn starts_ct(t: u64) -> u64 {
 
 fn allowed_intrinsic(t: u64) -> u64 {
     let w = W_WADD;
-    while w <= W_STORE8 fuel 8 {
+    while w <= W_BUFADDR fuel 32 {
         if id_is(t, w) {
             return 1;
         }
@@ -429,12 +524,13 @@ fn allowed_intrinsic(t: u64) -> u64 {
     return 0;
 }
 
-// Check the expression tokens a..b for index, div, call and addr rules;
-// pub_stmt says the whole statement is public (div then allowed).
-fn check_expr(a: u64, b: u64, pub_stmt: u64) -> u64 {
+// Check the expression tokens a..b for index, div, call, addr and pubarg
+// rules; pub_stmt says the whole statement is public (div then allowed),
+// logic that && and || are allowed (a ct-entry condition already public).
+fn check_expr(a: u64, b: u64, pub_stmt: u64, logic: u64) -> u64 {
     let t = a;
     while t < b fuel MAXT {
-        if is_p(t, '&', '&') || is_p(t, '|', '|') {
+        if (is_p(t, '&', '&') || is_p(t, '|', '|')) && !logic {
             viol(t, R_BRANCH);
         }
         if (is_p(t, '/', 0) || is_p(t, '%', 0)) && !pub_stmt {
@@ -448,8 +544,12 @@ fn check_expr(a: u64, b: u64, pub_stmt: u64) -> u64 {
             t = e;
         } else if tk[t] == T_ID && is_p(t + 1, '(', 0) {
             let e = skip_group(t + 1);
-            if !starts_ct(t) && !allowed_intrinsic(t) {
+            let g = find_sig(t);
+            if g == nsig && !starts_ct(t) && !allowed_intrinsic(t) && !trust {
                 viol(t, R_CALL);
+            }
+            if g < nsig {
+                check_args(t, g, e);
             }
             if id_is(t, W_LOAD64) || id_is(t, W_LOAD64 + 1) || id_is(t, W_LOAD64 + 2) || id_is(t, W_STORE8) {
                 // the first argument is the address
@@ -465,7 +565,7 @@ fn check_expr(a: u64, b: u64, pub_stmt: u64) -> u64 {
                     viol(t, R_ADDR);
                 }
             }
-            check_expr(t + 2, e - 1, pub_stmt);
+            check_expr(t + 2, e - 1, pub_stmt, logic);
             t = e;
         } else {
             t = t + 1;
@@ -474,29 +574,136 @@ fn check_expr(a: u64, b: u64, pub_stmt: u64) -> u64 {
     return 0;
 }
 
-// Check the ct_ function whose name is token f; returns the token after it.
-fn check_fn(f: u64) -> u64 {
+var ab_entry: u64;
+
+// The ct-public annotation token among the annotations right before "fn"
+// (token f - 1), or 0; ab_entry = 1 when "// ct-entry" is among them.
+fn ann_before(f: u64) -> u64 {
+    ab_entry = 0;
+    let a = 0;
+    let k = f - 1;
+    while k >= 1 && (tk[k - 1] == T_ANN || tk[k - 1] == T_ENTRY) fuel 4 {
+        k = k - 1;
+        if tk[k] == T_ANN {
+            a = k;
+        } else {
+            ab_entry = 1;
+        }
+    }
+    return a;
+}
+
+// Does annotation token a name identifier token p?
+fn ann_names(a: u64, p: u64) -> u64 {
+    let s = ts[a];
+    while s < te[a] fuel MAX_SRC {
+        let e = s;
+        while e < te[a] && (is_alpha(src[e]) || is_digit(src[e])) fuel MAX_SRC {
+            e = e + 1;
+        }
+        if e > s && same(s, e, ts[p], te[p]) {
+            return 1;
+        }
+        s = e + 1;
+    }
+    return 0;
+}
+
+// Bit k set when parameter k of the fn named by token f is in annotation a.
+fn pub_mask(f: u64, a: u64) -> u64 {
+    if a == 0 {
+        return 0;
+    }
+    let m = 0;
+    let k = 0;
+    let p = f + 2;
+    let close = skip_group(f + 1) - 1;
+    while p < close fuel MAXT {
+        if tk[p] == T_ID && is_p(p + 1, ':', 0) {
+            if k < 64 && ann_names(a, p) {
+                m = m | (1 << k);
+            }
+            k = k + 1;
+        }
+        p = p + 1;
+    }
+    return m;
+}
+
+// The signature of the checked function named like token t, or nsig.
+fn find_sig(t: u64) -> u64 {
+    let g = 0;
+    while g < nsig fuel MAXSIG {
+        if same(ts[t], te[t], sig_s[g], sig_e[g]) {
+            return g;
+        }
+        g = g + 1;
+    }
+    return nsig;
+}
+
+// The call of signature g whose name is token t (its ')' is token e - 1):
+// every argument in a ct-public position of the callee is public.
+fn check_args(t: u64, g: u64, e: u64) -> u64 {
+    let m = sig_mask[g];
+    if m == 0 {
+        return 0;
+    }
+    let k = 0;
+    let a = t + 2;
+    while a < e - 1 fuel MAXT {
+        let b = a;
+        while b < e - 1 && !is_p(b, ',', 0) fuel MAXT {
+            if is_p(b, '(', 0) || is_p(b, '[', 0) {
+                b = skip_group(b);
+            } else {
+                b = b + 1;
+            }
+        }
+        if k < 64 && ((m >> k) & 1) == 1 && !pub_range(a, b) {
+            viol(a, R_PUBARG);
+        }
+        k = k + 1;
+        a = b + 1;
+    }
+    return 0;
+}
+
+// The token index of the '{' that opens the block of the if at t.
+fn cond_end(t: u64) -> u64 {
+    let i = t + 1;
+    while i < nt && !is_p(i, '{', 0) fuel MAXT {
+        if is_p(i, '(', 0) || is_p(i, '[', 0) {
+            i = skip_group(i);
+        } else {
+            i = i + 1;
+        }
+    }
+    return i;
+}
+
+// Check the function whose name is token f (a ct_ function, or a ct-entry
+// one when entry is 1); returns the token after it.
+//
+// A ct-entry function is the public shell around secret work (a signing
+// entry point hashing a key, an AEAD open): the same rules, except that if,
+// else, break, continue, && and || are allowed on public conditions, a loop
+// condition need only be public, and return may appear anywhere.
+fn check_fn(f: u64, entry: u64) -> u64 {
     cur_fn = f;
+    cur_entry = entry;
     nfn = nfn + 1;
+    nentry = nentry + entry;
     npub = 0;
     // parameters named by a ct-public annotation right before "fn"
-    if f >= 2 && tk[f - 2] == T_ANN {
+    let a = ann_before(f);
+    if a != 0 {
         let p = f + 2;
         let close = skip_group(f + 1) - 1;
         while p < close fuel MAXT {
-            if tk[p] == T_ID && is_p(p + 1, ':', 0) {
-                let s = ts[f - 2];
-                while s < te[f - 2] fuel MAX_SRC {
-                    let e = s;
-                    while e < te[f - 2] && (is_alpha(src[e]) || is_digit(src[e])) fuel MAX_SRC {
-                        e = e + 1;
-                    }
-                    if e > s && same(s, e, ts[p], te[p]) {
-                        add_pub(p);
-                        pub_pin[npub - 1] = 1;
-                    }
-                    s = e + 1;
-                }
+            if tk[p] == T_ID && is_p(p + 1, ':', 0) && ann_names(a, p) {
+                add_pub(p);
+                pub_pin[npub - 1] = 1;
             }
             p = p + 1;
         }
@@ -510,7 +717,19 @@ fn check_fn(f: u64) -> u64 {
     let t = body + 1;
     let returns = 0;
     while t < end fuel MAXT {
-        if is_p(t, '{', 0) || is_p(t, '}', 0) {
+        trust = tk[t - 1] == T_TRUST;
+        ntrust = ntrust + trust;
+        if is_p(t, '{', 0) || is_p(t, '}', 0) || tk[t] == T_DECL || tk[t] == T_ANN || tk[t] == T_ENTRY || tk[t] == T_REQ || tk[t] == T_TRUST {
+            ntrust = ntrust - trust;
+            t = t + 1;
+        } else if entry && id_is(t, W_IF) {
+            let c = cond_end(t);
+            if !pub_range(t + 1, c) {
+                viol(t, R_BRANCH);
+            }
+            check_expr(t + 1, c, 1, 1);
+            t = c;
+        } else if entry && (id_is(t, W_ELSE) || id_is(t, W_BREAK) || id_is(t, W_CONTINUE)) {
             t = t + 1;
         } else if id_is(t, W_IF) || id_is(t, W_ELSE) || id_is(t, W_BREAK) || id_is(t, W_CONTINUE) {
             viol(t, R_BRANCH);
@@ -520,18 +739,22 @@ fn check_fn(f: u64) -> u64 {
             while fu < end && !id_is(fu, W_FUEL) fuel MAXT {
                 fu = fu + 1;
             }
-            if !(tk[t + 1] == T_ID && is_pub_id(t + 1) && is_p(t + 2, '<', 0) && pub_range(t + 3, fu)) {
+            if entry {
+                if !pub_range(t + 1, fu) {
+                    viol(t, R_LOOP);
+                }
+            } else if !(tk[t + 1] == T_ID && is_pub_id(t + 1) && is_p(t + 2, '<', 0) && pub_range(t + 3, fu)) {
                 viol(t, R_LOOP);
             }
-            check_expr(t + 1, fu, 1);
+            check_expr(t + 1, fu, 1, entry);
             t = fu + 2;
         } else if id_is(t, W_RETURN) {
             let e = stmt_end(t);
             returns = returns + 1;
-            if e + 1 != end {
+            if e + 1 != end && !entry {
                 viol(t, R_RETURN);
             }
-            check_expr(t + 1, e, 0);
+            check_expr(t + 1, e, 0, 0);
             t = e + 1;
         } else if id_is(t, W_LET) {
             let e = stmt_end(t);
@@ -539,22 +762,78 @@ fn check_fn(f: u64) -> u64 {
             while rhs < e && !is_p(rhs, '=', 0) fuel 8 {
                 rhs = rhs + 1;
             }
-            check_expr(rhs + 1, e, is_pub_id(t + 1));
+            check_expr(rhs + 1, e, is_pub_id(t + 1) && tk[t - 1] != T_DECL, 0);
             t = e + 1;
         } else {
             let e = stmt_end(t);
+            let lhs = t + 1;
+            if tk[t] == T_ID && is_p(t + 1, '[', 0) {
+                lhs = skip_group(t + 1);
+            }
+            if tk[t] == T_ID && is_p(lhs, '=', 0) && is_pub_var(t) && tk[t - 1] != T_DECL && (!pub_range(lhs + 1, e) || !pub_range(t + 1, lhs)) {
+                viol(t, R_TAINT);
+            }
             if tk[t] == T_ID && is_p(t + 1, '=', 0) {
-                check_expr(t + 2, e, is_pub_id(t));
+                check_expr(t + 2, e, is_pub_id(t) && tk[t - 1] != T_DECL, 0);
             } else {
-                check_expr(t, e, 0);
+                check_expr(t, e, 0, 0);
             }
             t = e + 1;
         }
     }
-    if returns != 1 {
+    if returns != 1 && !entry {
         viol(end, R_RETURN);
     }
     return end + 1;
+}
+
+fn put_str(a: u64) -> u64 {
+    let i = 0;
+    while load8(a + i) != 0 fuel 256 {
+        put(load8(a + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+var msg_req: [u8; 32] = "ctlint: require ";
+var msg_unchk: [u8; 64] = ": not a ct_ or ct-entry function\n";
+
+// Every name of the "// ct-require:" lines is a checked function: the
+// secret-handling entry points stay inside the lint whatever they are
+// renamed to.
+fn check_required() -> u64 {
+    let t = 0;
+    while t < nt fuel MAXT {
+        if tk[t] == T_REQ {
+            let s = ts[t];
+            while s < te[t] fuel MAX_SRC {
+                let e = s;
+                while e < te[t] && (is_alpha(src[e]) || is_digit(src[e])) fuel MAX_SRC {
+                    e = e + 1;
+                }
+                if e > s {
+                    let g = 0;
+                    let found = 0;
+                    while g < nsig fuel MAXSIG {
+                        if same(s, e, sig_s[g], sig_e[g]) {
+                            found = 1;
+                        }
+                        g = g + 1;
+                    }
+                    if !found {
+                        nviol = nviol + 1;
+                        put_str(bufaddr(msg_req));
+                        put_src(s, e);
+                        put_str(bufaddr(msg_unchk));
+                    }
+                }
+                s = e + 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
 }
 
 fn ctlint_drv_main() -> u64 {
@@ -563,21 +842,54 @@ fn ctlint_drv_main() -> u64 {
     // consts are public everywhere
     let t = 0;
     while t < nt fuel MAXT {
-        if id_is(t, W_CONST) && t + 1 < nt && tk[t + 1] == T_ID {
+        // so are globals declared right after a "// ct-public" line
+        // (counters, flags, lengths); a checked function storing a secret
+        // in one is a taint violation
+        let pv = id_is(t, W_VAR) && t >= 1 && tk[t - 1] == T_ANN;
+        if (id_is(t, W_CONST) || pv) && t + 1 < nt && tk[t + 1] == T_ID {
+            if ncon == MAXP {
+                exit(9);
+            }
             con_s[ncon] = ts[t + 1];
             con_e[ncon] = te[t + 1];
+            con_var[ncon] = pv;
             ncon = ncon + 1;
+        }
+        t = t + 1;
+    }
+    // the signatures first: calls are checked against the callee's
+    // ct-public parameters wherever it is defined
+    t = 0;
+    while t < nt fuel MAXT {
+        if id_is(t, W_FN) && t + 1 < nt && tk[t + 1] == T_ID {
+            let a = ann_before(t + 1);
+            if starts_ct(t + 1) || ab_entry {
+                if nsig == MAXSIG {
+                    exit(8);
+                }
+                sig_s[nsig] = ts[t + 1];
+                sig_e[nsig] = te[t + 1];
+                sig_mask[nsig] = pub_mask(t + 1, a);
+                sig_entry[nsig] = ab_entry;
+                nsig = nsig + 1;
+            }
         }
         t = t + 1;
     }
     t = 0;
     while t < nt fuel MAXT {
-        if id_is(t, W_FN) && t + 1 < nt && tk[t + 1] == T_ID && starts_ct(t + 1) {
-            t = check_fn(t + 1);
+        if id_is(t, W_FN) && t + 1 < nt && tk[t + 1] == T_ID {
+            ann_before(t + 1);
+            if starts_ct(t + 1) || ab_entry {
+                t = check_fn(t + 1, ab_entry && !starts_ct(t + 1));
+            } else {
+                t = t + 1;
+            }
         } else {
             t = t + 1;
         }
     }
+    check_required();
     put('c');
     put('t');
     put('l');
@@ -591,6 +903,28 @@ fn ctlint_drv_main() -> u64 {
     put('f');
     put('n');
     put(' ');
+    if ntrust != 0 {
+        put_num(ntrust);
+        put(' ');
+        put('t');
+        put('r');
+        put('u');
+        put('s');
+        put('t');
+        put('e');
+        put('d');
+        put(' ');
+    }
+    if nentry != 0 {
+        put_num(nentry);
+        put(' ');
+        put('e');
+        put('n');
+        put('t');
+        put('r');
+        put('y');
+        put(' ');
+    }
     put_num(nviol);
     put(' ');
     put('v');

@@ -89,28 +89,7 @@ const BP_LW = 6520;
 
 // w..w+5 (wide) = a (c0 + c1 v), a reduced Fp6, c0 c1 reduced Fp2.
 fn bp_fp6_mul01w(w: u64, a: u64, c0: u64, c1: u64) -> u64 {
-    let aa = BW_LN + 18;
-    let bb = BW_LN + 20;
-    let x = BW_LN + 22;
-    ct_fp2_mulw(aa, a, c0);
-    ct_fp2_mulw(bb, a + 2, c1);
-    // r0 = xi (c1 (a1 + a2) - bb) + aa
-    ct_fp2_addnr(BP_LW, a + 2, a + 4);
-    ct_fp2_mulw(x, BP_LW, c1);
-    ct_fpw2_sub(x, x, bb);
-    ct_fpw2_mulxi(x, x);
-    ct_fpw2_add(w, x, aa);
-    // r2 = c0 (a0 + a2) - aa + bb
-    ct_fp2_addnr(BP_LW, a, a + 4);
-    ct_fp2_mulw(x, BP_LW, c0);
-    ct_fpw2_sub(x, x, aa);
-    ct_fpw2_add(w + 4, x, bb);
-    // r1 = (c0 + c1)(a0 + a1) - aa - bb
-    ct_fp2_addnr(BP_LW, c0, c1);
-    ct_fp2_addnr(BP_LW + 2, a, a + 2);
-    ct_fp2_mulw(x, BP_LW, BP_LW + 2);
-    ct_fpw2_sub(x, x, aa);
-    ct_fpw2_sub(w + 2, x, bb);
+    ct_bp_fp6_mul01w(w, a, c0, c1);
     return 0;
 }
 
@@ -143,71 +122,25 @@ fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
 }
 
 
-// bls6: d = a^2 for a in the cyclotomic subgroup (Granger-Scott), every
-// product kept wide: per Fp4 pair (za, zb), T = za zb and
-// X = (za + zb)(za + xi zb) (6 wide Fp2 products in all, no reductions), then
-// 3 te = 3 (X - T - xi T) and 3 to = 6 T, each Fp coefficient reduced once
-// (12 reductions) and finished with -/+ 2z. Interval bounds (units of p^2):
-// X re (-4, 4), im [0, 8); T re (-1, 1), im [0, 2); 3 te in (-18, 27),
-// 6 T and 6 xi T in (-18, 18), inside ct_fp_redcw's (-128, 2392). Wide
-// slots BW_CY = 80..93 (bfw), Fp temps T_CY..T_CY+5. All products read a
-// before any write, and output k reads only z_k = a + k, so d may alias a.
+// Wide slots of the Miller doubling step (ml_dbl_u).
 const BW_CY = 80;
 
-// The two wide products of the Fp4 square of (za, zb) into T = wt, X = wt + 2.
-fn bp_cyc_prod(wt: u64, za: u64, zb: u64) -> u64 {
-    ct_fp2_mulw(wt, za, zb);
-    ct_fp2_mulxi(T_CY, zb);
-    ct_fp2_addnr(T_CY, T_CY, za);
-    ct_fp2_addnr(T_CY + 2, za, zb);
-    ct_fp2_mulw(wt + 2, T_CY + 2, T_CY);
-    return 0;
-}
-
-// wt + 2 = 3 te = 3 (X - T - xi T), wt = 6 T (xi = 1: times xi too).
-fn bp_cyc_lin(wt: u64, xi: u64) -> u64 {
-    let s = BW_CY + 12;
-    ct_fpw2_sub(wt + 2, wt + 2, wt);
-    ct_fpw2_mulxi(s, wt);
-    ct_fpw2_sub(wt + 2, wt + 2, s);
-    ct_fpw2_add(s, wt + 2, wt + 2);
-    ct_fpw2_add(wt + 2, s, wt + 2);
-    ct_fpw2_add(s, wt, wt);
-    ct_fpw2_add(wt, s, s);
-    ct_fpw2_add(wt, wt, s);
-    if xi == 1 {
-        ct_fpw2_mulxi(wt, wt);
-    }
-    return 0;
-}
-
-// d = redc(w) - 2 z (neg = 1) or redc(w) + 2 z (neg = 0), Fp2.
-fn bp_cyc_out(d: u64, w: u64, z: u64, neg: u64) -> u64 {
-    ct_fp2_add(T_CY + 2, z, z);
-    ct_fp_redcw(T_CY + 4, w);
-    ct_fp_redcw(T_CY + 5, w + 1);
-    if neg == 1 {
-        ct_fp2_sub(d, T_CY + 4, T_CY + 2);
-    } else {
-        ct_fp2_add(d, T_CY + 4, T_CY + 2);
-    }
-    return 0;
-}
-
+// d = a^2 for a in the cyclotomic subgroup (Granger-Scott): per Fp4 pair
+// (za, zb) ct_bp_cyc_pair (bls12381_fpmul.tl) gives 3 (X - T - xi T) and 6 T
+// (T = za zb, X = (za + zb)(za + xi zb)), each finished with -/+ 2z. Fp
+// temps T_CY..T_CY+11. Output k reads only z_k = a + k after every pair is
+// done, so d may alias a.
 fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
     // z0 = a, z4 = a+2, z3 = a+4, z2 = a+6, z1 = a+8, z5 = a+10
-    bp_cyc_prod(BW_CY, a, a + 8);
-    bp_cyc_prod(BW_CY + 4, a + 6, a + 4);
-    bp_cyc_prod(BW_CY + 8, a + 2, a + 10);
-    bp_cyc_lin(BW_CY, 0);
-    bp_cyc_lin(BW_CY + 4, 0);
-    bp_cyc_lin(BW_CY + 8, 1);
-    bp_cyc_out(d, BW_CY + 2, a, 1);
-    bp_cyc_out(d + 8, BW_CY, a + 8, 0);
-    bp_cyc_out(d + 6, BW_CY + 8, a + 6, 0);
-    bp_cyc_out(d + 4, BW_CY + 10, a + 4, 1);
-    bp_cyc_out(d + 2, BW_CY + 6, a + 2, 1);
-    bp_cyc_out(d + 10, BW_CY + 4, a + 10, 0);
+    ct_bp_cyc_pair(T_CY, a, a + 8, 0);
+    ct_bp_cyc_pair(T_CY + 4, a + 6, a + 4, 0);
+    ct_bp_cyc_pair(T_CY + 8, a + 2, a + 10, 1);
+    ct_bp_cyc_sub2z(d, T_CY, a);
+    ct_bp_cyc_add2z(d + 8, T_CY + 2, a + 8);
+    ct_bp_cyc_add2z(d + 6, T_CY + 10, a + 6);
+    ct_bp_cyc_sub2z(d + 4, T_CY + 8, a + 4);
+    ct_bp_cyc_sub2z(d + 2, T_CY + 4, a + 2);
+    ct_bp_cyc_add2z(d + 10, T_CY + 6, a + 10);
     return 0;
 }
 
@@ -611,7 +544,7 @@ fn fp12_pow(d: u64, a: u64, e: u64, nbits: u64) -> u64 {
     ct_fp12_copy(b, a);
     ct_fp12_one(r);
     let k = nbits;
-    while k > 0 fuel 392 {
+    while k > 0 fuel 384 {
         k = k - 1;
         ct_fp12_sqr(r, r);
         if ((fe[e * NL + k / BFP_LW] >> (k % BFP_LW)) & 1) == 1 {
@@ -626,7 +559,7 @@ fn fp12_pow(d: u64, a: u64, e: u64, nbits: u64) -> u64 {
 fn fp_raw_bits(a: u64) -> u64 {
     let n = 0;
     let k = 0;
-    while k < 392 fuel 392 {
+    while k < 384 fuel 384 {
         if ((fe[a * NL + k / BFP_LW] >> (k % BFP_LW)) & 1) == 1 {
             n = k + 1;
         }
