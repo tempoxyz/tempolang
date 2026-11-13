@@ -19,10 +19,12 @@
 // Encodings are EIP-2537's: an Fp element is 64 bytes big-endian with 16
 // zero top bytes, Fp2 is c0 || c1, points are uncompressed x || y, and the
 // point at infinity is all zeros. Inputs are public, so this file branches.
-// MSM is a per-point 4-bit fixed window (vartime) after the subgroup test.
+// MSM (vartime, after the subgroup test): GLV/GLS endomorphism split and
+// interleaved width-4 wNAF (Straus) in batches, see the MSM section.
 //
 // Slots: E_T..E_T+39 temps, E_A..E_A+29 points, E_WIN.. the 16-entry window
-// table (3500..3719, owned by this file).
+// table of ep_g1_mul / ep_g2_mul (3500..3719), and the MSM tables and temps
+// EM_TAB..EM_PP+5 (3900..6245), all owned by this file.
 
 const E_T = 3500;
 const E_A = 3540;
@@ -257,13 +259,397 @@ fn ep_g2_mul(s: u64) -> u64 {
     return 0;
 }
 
+// ---- MSM (vartime; inputs are public). Each scalar is reduced mod r
+// (points are subgroup-checked first), then split with an endomorphism:
+//   G1: k = k0 + k1 x^2 (base-x^2 digits, each < 2^128), x^2 P = -sigma(P)
+//       = (beta x, -y);
+//   G2: k = d0 + d1 |x| + d2 |x|^2 + d3 |x|^3 (base-|x| digits, each
+//       < 2^64), |x| Q = -psi(Q), so the points are Q, -psi(Q), psi^2(Q),
+//       -psi^3(Q).
+// Digits are valid because r = x^4 - x^2 + 1 > k. Every (point, digit)
+// term gets a width-4 wNAF and a table of P, 3P, 5P, 7P; the terms of a
+// batch share one doubling chain (Straus). Batches hold EM_G1T / EM_G2T
+// terms and are summed into EM_TOT.
+// Slots: EM_TAB 3900..6203 (tables, 12 slots per G1 term, 24 per G2
+// term), EM_2P..EM_PP+5 = 6210..6245 temps (owned by this file).
+// Multiprecision scratch em_w (32-bit limbs, little-endian): K at 0
+// (9 limbs), Q at 10, RM at 20, DG at 30, r at 90, x^2 at 100, |x| at 110.
+
+const EM_TAB = 3900;
+const EM_2P = 6210;
+const EM_NEG = 6216;
+const EM_ACC = 6222;
+const EM_TOT = 6228;
+const EM_PSI = 6234;
+const EM_PP = 6240;
+const EM_G1T = 192;
+const EM_G2T = 96;
+const EM_NS = 130;
+const EM_K = 0;
+const EM_Q = 10;
+const EM_RM = 20;
+const EM_DG = 30;
+const EM_R = 90;
+const EM_X2 = 100;
+const EM_X = 110;
+const EM_M32 = 4294967295;
+
+var em_w: [u64; 128];
+var em_naf: [u64; 24960];
+var em_nt: u64;
+var em_top: u64;
+var em_ready: u64;
+
+fn em_setup() -> u64 {
+    if em_ready == 1 {
+        return 0;
+    }
+    em_w[EM_R] = 1;
+    em_w[EM_R + 1] = 4294967295;
+    em_w[EM_R + 2] = 4294859774;
+    em_w[EM_R + 3] = 1404937218;
+    em_w[EM_R + 4] = 161601541;
+    em_w[EM_R + 5] = 859428872;
+    em_w[EM_R + 6] = 698187080;
+    em_w[EM_R + 7] = 1944954707;
+    em_w[EM_R + 8] = 0;
+    em_w[EM_X2] = 0;
+    em_w[EM_X2 + 1] = 1;
+    em_w[EM_X2 + 2] = 107522;
+    em_w[EM_X2 + 3] = 2890245121;
+    em_w[EM_X2 + 4] = 0;
+    em_w[EM_X] = 65536;
+    em_w[EM_X + 1] = 3523280896;
+    em_w[EM_X + 2] = 0;
+    em_w[EM_X + 3] = 0;
+    em_w[EM_X + 4] = 0;
+    em_ready = 1;
+    return 0;
+}
+
+// 1 if em_w[a..a+n] >= em_w[b..b+n].
+fn em_ge(a: u64, b: u64, n: u64) -> u64 {
+    let i = n;
+    while i > 0 fuel 16 {
+        i = i - 1;
+        let x = em_w[a + i];
+        let y = em_w[b + i];
+        if x != y {
+            if x > y {
+                return 1;
+            }
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// em_w[a..a+n] -= em_w[b..b+n] (no underflow by the caller).
+fn em_sub(a: u64, b: u64, n: u64) -> u64 {
+    let br = 0;
+    let i = 0;
+    while i < n fuel 16 {
+        let t = em_w[a + i] + 4294967296 - em_w[b + i] - br;
+        em_w[a + i] = t & EM_M32;
+        br = 1 - (t >> 32);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn em_is_zero(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 16 {
+        if em_w[a + i] != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn em_cp(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 16 {
+        em_w[d + i] = em_w[s + i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// K = the 32-byte big-endian scalar at s, mod r.
+fn em_load(s: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        let b = s + 28 - 4 * i;
+        em_w[EM_K + i] = (load8(b) << 24) | (load8(b + 1) << 16) | (load8(b + 2) << 8) | load8(b + 3);
+        i = i + 1;
+    }
+    em_w[EM_K + 8] = 0;
+    while em_ge(EM_K, EM_R, 9) == 1 fuel 3 {
+        em_sub(EM_K, EM_R, 9);
+    }
+    return 0;
+}
+
+// Q = K / den, RM = K mod den, den 5 limbs (< 2^129); binary long division.
+fn em_divmod(den: u64) -> u64 {
+    let i = 0;
+    while i < 9 fuel 9 {
+        em_w[EM_Q + i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 5 fuel 5 {
+        em_w[EM_RM + i] = 0;
+        i = i + 1;
+    }
+    let top = 9;
+    while top > 0 fuel 9 {
+        if em_w[EM_K + top - 1] != 0 {
+            break;
+        }
+        top = top - 1;
+    }
+    let b = top * 32;
+    while b > 0 fuel 288 {
+        b = b - 1;
+        let c = (em_w[EM_K + b / 32] >> (b % 32)) & 1;
+        let j = 0;
+        while j < 5 fuel 5 {
+            let t = (em_w[EM_RM + j] << 1) | c;
+            c = t >> 32;
+            em_w[EM_RM + j] = t & EM_M32;
+            j = j + 1;
+        }
+        if em_ge(EM_RM, den, 5) == 1 {
+            em_sub(EM_RM, den, 5);
+            em_w[EM_Q + b / 32] = em_w[EM_Q + b / 32] | (1 << (b % 32));
+        }
+    }
+    return 0;
+}
+
+// Width-4 wNAF of em_w[src..src+5] (consumed) into em_naf at term t:
+// entry 0, or 2 m + s for the digit (-1)^s m, m in 1, 3, 5, 7. Returns 0
+// for a zero digit (no term).
+fn em_naf_term(src: u64, t: u64) -> u64 {
+    if em_is_zero(src, 5) == 1 {
+        return 0;
+    }
+    let base = t * EM_NS;
+    let i = 0;
+    while i < EM_NS fuel 130 {
+        em_naf[base + i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while em_is_zero(src, 5) == 0 fuel 130 {
+        let lo = em_w[src];
+        if (lo & 1) == 1 {
+            let m = lo & 15;
+            if m < 8 {
+                em_naf[base + i] = 2 * m;
+                em_w[src] = lo - m;
+            } else {
+                em_naf[base + i] = 2 * (16 - m) + 1;
+                let c = 16 - m;
+                let j = 0;
+                while j < 5 fuel 5 {
+                    let s = em_w[src + j] + c;
+                    em_w[src + j] = s & EM_M32;
+                    c = s >> 32;
+                    j = j + 1;
+                }
+            }
+        }
+        let j = 0;
+        while j < 5 fuel 5 {
+            let v = em_w[src + j] >> 1;
+            if j < 4 {
+                v = v | ((em_w[src + j + 1] & 1) << 31);
+            }
+            em_w[src + j] = v;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if i - 1 > em_top {
+        em_top = i - 1;
+    }
+    return 1;
+}
+
+// Table P, 3P, 5P, 7P of term t from projective p.
+fn em_g1_table(t: u64, p: u64) -> u64 {
+    let b = EM_TAB + 12 * t;
+    ct_g1_copy(b, p);
+    ct_g1_dbl(EM_2P, p);
+    ct_g1_add(b + 3, b, EM_2P);
+    ct_g1_add(b + 6, b + 3, EM_2P);
+    ct_g1_add(b + 9, b + 6, EM_2P);
+    return 0;
+}
+
+fn em_g2_table(t: u64, p: u64) -> u64 {
+    let b = EM_TAB + 24 * t;
+    ct_g2_copy(b, p);
+    ct_g2_dbl(EM_2P, p);
+    ct_g2_add(b + 6, b, EM_2P);
+    ct_g2_add(b + 12, b + 6, EM_2P);
+    ct_g2_add(b + 18, b + 12, EM_2P);
+    return 0;
+}
+
+// EM_TOT += sum of the batch's terms (one shared doubling chain).
+fn em_g1_flush() -> u64 {
+    if em_nt == 0 {
+        return 0;
+    }
+    let started = 0;
+    let i = em_top + 1;
+    while i > 0 fuel 131 {
+        i = i - 1;
+        if started == 1 {
+            ct_g1_dbl(EM_ACC, EM_ACC);
+        }
+        let t = 0;
+        while t < em_nt fuel 192 {
+            let e = em_naf[t * EM_NS + i];
+            if e != 0 {
+                let q = EM_TAB + 12 * t + 3 * (e >> 2);
+                if (e & 1) == 1 {
+                    ct_g1_neg(EM_NEG, q);
+                    q = EM_NEG;
+                }
+                if started == 0 {
+                    ct_g1_copy(EM_ACC, q);
+                    started = 1;
+                } else {
+                    ct_g1_add(EM_ACC, EM_ACC, q);
+                }
+            }
+            t = t + 1;
+        }
+    }
+    if started == 1 {
+        ct_g1_add(EM_TOT, EM_TOT, EM_ACC);
+    }
+    em_nt = 0;
+    em_top = 0;
+    return 0;
+}
+
+fn em_g2_flush() -> u64 {
+    if em_nt == 0 {
+        return 0;
+    }
+    let started = 0;
+    let i = em_top + 1;
+    while i > 0 fuel 131 {
+        i = i - 1;
+        if started == 1 {
+            ct_g2_dbl(EM_ACC, EM_ACC);
+        }
+        let t = 0;
+        while t < em_nt fuel 96 {
+            let e = em_naf[t * EM_NS + i];
+            if e != 0 {
+                let q = EM_TAB + 24 * t + 6 * (e >> 2);
+                if (e & 1) == 1 {
+                    ct_g2_neg(EM_NEG, q);
+                    q = EM_NEG;
+                }
+                if started == 0 {
+                    ct_g2_copy(EM_ACC, q);
+                    started = 1;
+                } else {
+                    ct_g2_add(EM_ACC, EM_ACC, q);
+                }
+            }
+            t = t + 1;
+        }
+    }
+    if started == 1 {
+        ct_g2_add(EM_TOT, EM_TOT, EM_ACC);
+    }
+    em_nt = 0;
+    em_top = 0;
+    return 0;
+}
+
+// Terms for the subgroup-checked projective G1 point at E_PT (Z = 1) and
+// the scalar at s.
+fn em_g1_terms(s: u64) -> u64 {
+    em_load(s);
+    if em_is_zero(EM_K, 9) == 1 {
+        return 0;
+    }
+    if em_nt + 2 > EM_G1T {
+        em_g1_flush();
+    }
+    em_divmod(EM_X2);
+    em_cp(EM_DG, EM_RM, 5);
+    if em_naf_term(EM_DG, em_nt) == 1 {
+        em_g1_table(em_nt, E_PT);
+        em_nt = em_nt + 1;
+    }
+    em_cp(EM_DG, EM_Q, 5);
+    if em_naf_term(EM_DG, em_nt) == 1 {
+        ct_fp_mul(EM_PP, E_PT, H2G_K + H2K_BETA);
+        ct_fp_neg(EM_PP + 1, E_PT + 1);
+        ct_fp_copy(EM_PP + 2, E_PT + 2);
+        em_g1_table(em_nt, EM_PP);
+        em_nt = em_nt + 1;
+    }
+    return 0;
+}
+
+fn em_g2_terms(s: u64) -> u64 {
+    em_load(s);
+    if em_is_zero(EM_K, 9) == 1 {
+        return 0;
+    }
+    if em_nt + 4 > EM_G2T {
+        em_g2_flush();
+    }
+    ct_g2_copy(EM_PSI, E_PT);
+    let j = 0;
+    while j < 4 fuel 4 {
+        if j < 3 {
+            em_divmod(EM_X);
+            em_cp(EM_DG, EM_RM, 5);
+            em_cp(EM_K, EM_Q, 9);
+        } else {
+            em_cp(EM_DG, EM_K, 5);
+        }
+        if j > 0 {
+            g2_psi(EM_PSI, EM_PSI);
+        }
+        if em_naf_term(EM_DG, em_nt) == 1 {
+            if (j & 1) == 1 {
+                ct_g2_neg(EM_PP, EM_PSI);
+                em_g2_table(em_nt, EM_PP);
+            } else {
+                em_g2_table(em_nt, EM_PSI);
+            }
+            em_nt = em_nt + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 fn ep_g1msm(inp: u64, n: u64, out: u64) -> u64 {
     if n == 0 || n % 160 != 0 {
         ep_err = 1;
         return 0;
     }
+    em_setup();
     let k = n / 160;
-    ct_g1_set_inf(E_ACC);
+    ct_g1_set_inf(EM_TOT);
+    em_nt = 0;
+    em_top = 0;
     let i = 0;
     while i < k fuel 1000000 {
         let a = inp + 160 * i;
@@ -275,12 +661,12 @@ fn ep_g1msm(inp: u64, n: u64, out: u64) -> u64 {
                 ep_err = 4;
                 return 0;
             }
-            ep_g1_mul(a + 128);
-            ct_g1_add(E_ACC, E_ACC, E_TMP);
+            em_g1_terms(a + 128);
         }
         i = i + 1;
     }
-    ep_g1_out(out, E_ACC);
+    em_g1_flush();
+    ep_g1_out(out, EM_TOT);
     return 128;
 }
 
@@ -289,9 +675,11 @@ fn ep_g2msm(inp: u64, n: u64, out: u64) -> u64 {
         ep_err = 1;
         return 0;
     }
+    em_setup();
     let k = n / 288;
-    let acc = E_ACC + 30;
-    ct_g2_set_inf(acc);
+    ct_g2_set_inf(EM_TOT);
+    em_nt = 0;
+    em_top = 0;
     let i = 0;
     while i < k fuel 1000000 {
         let a = inp + 288 * i;
@@ -303,14 +691,15 @@ fn ep_g2msm(inp: u64, n: u64, out: u64) -> u64 {
                 ep_err = 4;
                 return 0;
             }
-            ep_g2_mul(a + 256);
-            ct_g2_add(acc, acc, E_TMP);
+            em_g2_terms(a + 256);
         }
         i = i + 1;
     }
-    ep_g2_out(out, acc);
+    em_g2_flush();
+    ep_g2_out(out, EM_TOT);
     return 256;
 }
+
 
 // Pairs are checked and collected 4 at a time into PAIR_P / PAIR_Q (the
 // Miller loop's capacity); f accumulates the Miller values, then one final

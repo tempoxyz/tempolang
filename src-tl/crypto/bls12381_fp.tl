@@ -45,7 +45,9 @@ const BFP_PT = 6624;
 // bls5: the wide pool of the lazy-reduction paths (ct_fp2_mulw, ct_fpw2_*,
 // ct_fp_redcw in bls12381_fpmul.tl): BFW_NSLOT slots of BFW_LIMBS signed
 // 28-bit-base limbs. Ranges: 0..13 tower Fp6 (W6), 16..39 tower Fp12 (W12),
-// 40..79 pairing sparse line (BW_LN).
+// 40..79 pairing sparse line (BW_LN), 80..93 (BW_CY) bls6: the wide
+// Granger-Scott squaring and the wide Miller doubling step (never live at
+// the same time).
 const BFW_LIMBS = 28;
 const BFW_NSLOT = 96;
 const BFW_BIAS = 4611686018427387904;
