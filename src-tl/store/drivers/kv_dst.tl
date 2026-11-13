@@ -3,8 +3,10 @@
 // Build: tlc build0 src-tl/rt.tl src-tl/store/kv_rng.tl
 //   src-tl/store/simdisk.tl src-tl/store/kv.tl src-tl/store/drivers/kv_dst.tl
 // Run: kv_dst [seeds [ops [mode [first_seed [ckpt [fsync [rot [mis
-//   [partial [rec [gap [gapmask [strict]]]]]]]]]]]]]
-// (defaults 200 2000 0 1 50 20 10 10 50 33 0 7 0). strict = 1: the
+//   [partial [rec [gap [gapmask [strict [pool]]]]]]]]]]]]]]
+// (defaults 200 2000 0 1 50 20 10 10 50 33 0 7 0 KD_POOL). pool is
+// kv_config's node pool (a cache size for a store that evicts: small
+// pools make eviction and dirty-budget checkpoints run under crashes). strict = 1: the
 // store claims to detect media damage, so a rollback to a correct earlier
 // prefix (k < acked) without reporting corruption is a violation too
 // (counted as strict_rollbacks; the seed goes on from k). mode 0 checks the store;
@@ -883,9 +885,10 @@ fn main() -> u64 {
     kd_gap_pct = kd_arg_num(11, 0);
     kd_gap_mask = kd_arg_num(12, 7);
     kd_strict = kd_arg_num(13, 0);
+    let pool = kd_arg_num(14, KD_POOL);
     sd_hist_on = kd_gap_pct != 0;
     kd_alloc(ops);
-    kv_config(KD_DISK, KV_LOG_DEF, KD_POOL);
+    kv_config(KD_DISK, KV_LOG_DEF, pool);
     kv_init();
     let s = first;
     while s < first + seeds fuel KD_FUEL {

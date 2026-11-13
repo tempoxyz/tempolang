@@ -13,7 +13,7 @@
 # seed count (default seeds).
 #
 # Passes (driver args: seeds ops mode first ckpt fsync rot mis partial rec
-# gap gapmask strict):
+# gap gapmask strict pool):
 #   classic   power loss with lost, applied, torn, garbage, reordered and
 #             partial writes, crashes aimed into checkpoints, fsyncs and
 #             recovery: violations=0 and every crash survived.
@@ -30,6 +30,10 @@
 #             Default mask: 3 when the store has canary 7 (gen-bound page
 #             checksums and the superblock chain), 7 with canary 9 too
 #             (damaged newest commit detected), else 0.
+#   smallpool when the store evicts nodes (it has kv_n_evict): the corrupt
+#             pass's faults with a node pool of SMALLPOOL (default 48),
+#             so eviction, reloads and dirty-budget checkpoints run under
+#             crashes, bit-rot and misdirected writes; gates like corrupt.
 #   gaps_warn the remaining kinds (7 minus the strict mask), reported only.
 #             KV_DST_GAPS=off skips both gaps passes.
 #   canaries  1 commit without fsync, 2 replay despite a bad checksum,
@@ -94,7 +98,7 @@ trap 'rm -f "$OUT" "$OUT".*' EXIT
 # retried on a freshly written binary that is busy.
 shard() {
     for try in 1 2 3 4 5; do
-        if out=$("$OUT" "$2" "$OPS" "$3" "$1" "$CK" "$FS" "$4" "$5" "$6" "$RC" "$7" "$8" "$STRICT" 2>&1); then
+        if out=$("$OUT" "$2" "$OPS" "$3" "$1" "$CK" "$FS" "$4" "$5" "$6" "$RC" "$7" "$8" "$STRICT" $PL 2>&1); then
             printf '%s\n' "$out"
             return 0
         fi
@@ -132,15 +136,18 @@ field() { printf '%s\n' "$1" | tail -n 1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 
 fail=0
 tc=0 ts=0 tv=0
+PL=
 PASSES="classic corrupt"
+grep -q '^var kv_n_evict' "$KV" && PASSES="$PASSES smallpool"
 if [ "${KV_DST_GAPS:-on}" != off ]; then
     [ $GMASK != 0 ] && PASSES="$PASSES gaps"
     [ $WMASK != 0 ] && PASSES="$PASSES gaps_warn"
 fi
 for pass in $PASSES; do
-    r=0 m=0 g=0 gm=7 mode=strict
+    r=0 m=0 g=0 gm=7 mode=strict PL=
     case $pass in
         corrupt) r=$ROT m=$MIS; mode=${KV_DST_CORRUPT:-strict} ;;
+        smallpool) r=$ROT m=$MIS PL=${SMALLPOOL:-48}; mode=${KV_DST_CORRUPT:-strict} ;;
         gaps) g=$GAP gm=$GMASK ;;
         gaps_warn) g=$GAP gm=$WMASK mode=warn ;;
     esac
@@ -160,6 +167,7 @@ for pass in $PASSES; do
         tc=$((tc + c)) ts=$((ts + s)) tv=$((tv + v))
     fi
 done
+PL=
 for m in $CANARIES; do
     # Canary 2 needs interrupted writes to leave parseable stale records.
     pa=$PA; [ $m = 2 ] && pa=100

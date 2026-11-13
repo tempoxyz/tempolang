@@ -7,6 +7,8 @@
 //     (gen marker and the scan past the stop point)
 //   2 newest commit damaged in both log copies -> 4 (canary 9 rolls back)
 //   3 newest commit damaged in copy A only -> exact recovery from copy B
+//   5 the checksum and gen fields of the newest commit rotted in both
+//     copies -> exact recovery (tags name the checksum; the gen is known)
 //   4 a stale but valid page image (older gen) at a live page -> 2
 //     (gen-bound page refs; canary 7 accepts it)
 var sc_arg: [u8; 8];
@@ -114,8 +116,10 @@ fn main() -> u64 {
     sc_puts(5, 300); kv_commit(2);
     let off = kv_tail;
     sc_puts(5, 400); kv_commit(3);
-    sc_flip(KV_LOG_OFF + off + 100);
-    sc_flip(KV_LOG_OFF + kv_half + off + 101);
+    // The same body word in both copies: no combination of the copies
+    // restores it. (Rot in header fields recovery knows is repaired.)
+    sc_flip(KV_LOG_OFF + off + 200);
+    sc_flip(KV_LOG_OFF + kv_half + off + 201);
     let w = 4;
     if canary == 9 { w = 101; }
     sc_expect(2, sc_open(3), w);
@@ -127,6 +131,23 @@ fn main() -> u64 {
     sc_puts(5, 400); kv_commit(2);
     sc_flip(KV_LOG_OFF + off + 100);
     sc_expect(3, sc_open(2), 100);
+    // 5: the checksum field and the gen field of the newest commit rotted
+    // in both copies: the sector tags name the checksum and recovery knows
+    // the gen, so it recovers exactly.
+    sc_fresh();
+    kv_canary = canary;
+    sc_puts(50, 0); kv_commit(1); kv_checkpoint();
+    sc_puts(5, 300); kv_commit(2);
+    off = kv_tail;
+    sc_puts(5, 400); kv_commit(3);
+    sc_flip(KV_LOG_OFF + off + 50);
+    sc_flip(KV_LOG_OFF + kv_half + off + 53);
+    sc_flip(KV_LOG_OFF + off + 9);
+    sc_flip(KV_LOG_OFF + kv_half + off + 10);
+    sc_cn = 5;
+    sc_cb = 400;
+    sc_expect(5, sc_open(3), 100);
+    sc_cn = 0;
     // 4: stale page image of an older gen put back at a live page.
     sc_fresh();
     kv_canary = canary;

@@ -238,7 +238,7 @@ fn main() -> u64 {
     kb_kv(10, kv_n_wal_bytes);
     kb_kv(11, kv_height);
     kb_kv(12, kv_pool_n - kv_nsfree);
-    kb_kv(13, kv_npages - 1 - kv_nfree);
+    kb_kv(13, kv_hw - 1 - kv_nfree);
     kb_kv(14, v);
     kb_kv(15, kb_gets_ok);
     kb_kv(16, kb_gets_bad);

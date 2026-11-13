@@ -17,7 +17,7 @@ T=${TMPDIR:-/tmp}/tl-store-triedb.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 $S/keccak.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl "$KV" \
+"$TLC" build0 src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl "$KV" \
     $S/tdb_kv.tl $S/trie_db.tl $S/drivers/trie_db_dst.tl -o "$T/trie_db_dst" >/dev/null || { echo "trie_db build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0

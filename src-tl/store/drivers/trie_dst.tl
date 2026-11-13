@@ -41,7 +41,7 @@ const TD_MAXK = 64;
 
 fn main() -> u64 {
     mpt_init();
-    mm_reset();
+    mm_init();
     let seeds = td_argnum(1, 300);
     let ops = td_argnum(2, 200);
     let first = td_argnum(3, 1);

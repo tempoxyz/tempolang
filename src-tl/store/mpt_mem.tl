@@ -1,7 +1,9 @@
 // An in-memory Merkle Patricia Trie with in-place insert and delete and
 // cached child references (the incremental shape a node keeps between
-// blocks), in tl0. Prefix mm_. Needs keccak.tl, rlp.tl and mpt.tl (for
-// mpt_wrap and the scratch stack) before it.
+// blocks), in tl0. Prefix mm_. Needs crypto/keccak.tl, crypto/keccak_f.tl,
+// rlp.tl and mpt.tl (for mpt_wrap and the scratch stack) before it.
+// mm_init() once at startup maps the node pool; mm_reset() (no allocation)
+// empties it and may run any time after.
 //
 // Nodes are 32-word blocks in a pool (mm_reset() frees all of them):
 //   0 type (MM_LEAF, MM_EXT, MM_BRANCH)   1 path nibbles   2 path addr
@@ -31,9 +33,20 @@ fn mm_alloc(n: u64) -> u64 {
     return p;
 }
 
-fn mm_reset() -> u64 {
+// Startup only: maps the node pool once (a second call is a no-op).
+fn mm_init() -> u64 {
     if mm_pool == 0 {
         mm_pool = mmap(MM_POOL);
+    }
+    mm_pp = mm_pool;
+    mm_root_node = 0;
+    return 0;
+}
+
+// Frees every node; never allocates (exit 81 before mm_init).
+fn mm_reset() -> u64 {
+    if mm_pool == 0 {
+        exit(81);
     }
     mm_pp = mm_pool;
     mm_root_node = 0;

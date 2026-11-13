@@ -23,11 +23,11 @@ build() { out=$1; shift; "$TLC" build0 "$@" -o "$T/$out" >/dev/null || { echo "s
 build trie_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/trie_vec.tl
 build genesis_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl
 build rlp_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/rlp_vec.tl
-build trie $S/keccak.tl src-tl/rlp.tl $S/mpt.tl $S/state_root.tl $S/lines.tl $S/drivers/trie.tl
+build trie src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/state_root.tl $S/lines.tl $S/drivers/trie.tl
 build rlp src-tl/rlp.tl $S/lines.tl $S/drivers/rlp.tl
-build trie_dst $S/keccak.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/trie_dst.tl
+build trie_dst src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/trie_dst.tl
 build trie_gen $S/lines.tl $S/drivers/trie_gen.tl
-build keccak_test $S/keccak.tl $S/lines.tl $S/drivers/keccak_test.tl
+build keccak_test src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/drivers/keccak_test.tl
 # run BIN [args] < input, retrying a freshly written binary that is busy
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 tp=0; tn=0
@@ -59,13 +59,21 @@ out=$(run "$T/keccak_test"); rc=$?
 echo "store $out"; [ $rc -eq 0 ] || fail=1
 # alloy-trie oracle: random tries and states from trie_gen, and every genesis,
 # rooted by tests/store/oracle (alloy-trie HashBuilder) and checked by trie.tl.
-# Skipped when the shim can't be built (no cargo or crates offline).
+# Built only when cargo can do it offline (crates already in the cargo cache);
+# otherwise one 'store oracle: skipped (...)' line says why and the rest runs.
 ORACLE=${ORACLE:-target/oracle/release/store-oracle}
-if [ ! -x "$ORACLE" ] && command -v cargo >/dev/null 2>&1; then
-    CARGO_TARGET_DIR=$PWD/target/oracle cargo build -q --release --offline \
-        --manifest-path tests/store/oracle/Cargo.toml >/dev/null 2>&1
+oskip=""
+if [ ! -x "$ORACLE" ]; then
+    if ! command -v cargo >/dev/null 2>&1; then
+        oskip="no cargo"
+    elif ! CARGO_TARGET_DIR=$PWD/target/oracle cargo build -q --release --offline \
+        --manifest-path tests/store/oracle/Cargo.toml >"$T/oracle.build" 2>&1; then
+        oskip="cargo can't build tests/store/oracle offline: $(grep -m1 -i 'error' "$T/oracle.build" | cut -c1-120)"
+    elif [ ! -x "$ORACLE" ]; then
+        oskip="no $ORACLE after cargo build"
+    fi
 fi
-if [ -x "$ORACLE" ]; then
+if [ -z "$oskip" ]; then
     oc=0; ofail=0
     run "$T/trie_gen" ${TRIE_ORACLE:-400 1} > "$T/gen.lines"
     "$ORACLE" < "$T/gen.lines" > "$T/gen.o" 2> "$T/gen.err" || ofail=1
@@ -83,7 +91,7 @@ if [ -x "$ORACLE" ]; then
     echo "store oracle: alloy-trie roots matching mpt.tl: $oc"
     [ $ofail -eq 0 ] || fail=1
 else
-    echo "store oracle: skipped (no $ORACLE)"
+    echo "store oracle: skipped ($oskip)"
 fi
 out=$(run "$T/trie_dst" ${TRIE_DST:-100 100}); rc=$?
 echo "store $out"; [ $rc -eq 0 ] || fail=1
@@ -96,9 +104,11 @@ fi
 if [ -f tests/store/kv_file.sh ]; then
     sh tests/store/kv_file.sh ${KV_FILE:-5 5000} || fail=1
 fi
+[ -f tests/store/trie_db_canary.sh ] && { sh tests/store/trie_db_canary.sh || fail=1; }
 for t in kv_keys kv_scen; do
     [ -f tests/store/$t.sh ] && { sh tests/store/$t.sh || fail=1; }
 done
+[ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh || fail=1; }
 if [ -f $S/drivers/kv_dst.tl ] && [ -f tests/store/kv_dst.sh ]; then
     sh tests/store/kv_dst.sh || fail=1
 fi

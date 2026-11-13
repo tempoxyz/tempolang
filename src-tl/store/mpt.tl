@@ -1,13 +1,78 @@
 // Merkle Patricia Trie root (Ethereum's, as reth computes it with
 // alloy-trie's HashBuilder: sorted keys, nodes built bottom-up, a child
 // embedded when its RLP is under 32 bytes, else referenced by keccak) in tl0.
-// Prefix mpt_. Needs keccak.tl and rlp.tl before it.
+// Prefix mpt_. Needs crypto/keccak.tl, crypto/keccak_f.tl and rlp.tl before it.
 //
-// Usage: mpt_init() once; m = mpt_mark(); mpt_put(k, kl, v, vl) any number of
+// Usage: mpt_init() once at startup (it allocates; run paths never call it); m = mpt_mark(); mpt_put(k, kl, v, vl) any number of
 // times (vl == 0 deletes; later puts of a key win); mpt_root(m, out) writes
 // the 32-byte root of the entries added since m; mpt_truncate(m) drops them.
 // Marks nest, so a storage trie can be rooted in the middle of collecting
 // the account trie.
+
+// st_keccak256(src, n, dst): keccak256 of n bytes at arena address src, the
+// 32-byte digest stored at dst (src may equal dst). The store's hash entry:
+// crypto/keccak.tl's state (kst) and unrolled permutation (ct_keccak_f) with
+// a word-wise absorb, pad and squeeze. crypto's keccak256(src, n, dst) gives
+// the same digest but pads and squeezes byte by byte (1.7x slower on the
+// 20..64-byte inputs the trie hashes); once crypto takes this tail, this
+// becomes a one-line wrapper. drivers/keccak_test.tl checks it against
+// crypto's keccak256 with the reference permutation on 601 lengths.
+fn st_keccak256(src: u64, n: u64, dst: u64) -> u64 {
+    if k_ready == 0 {
+        keccak_init();
+    }
+    let i = 0;
+    while i < 25 fuel 25 {
+        kst[i] = 0;
+        i = i + 1;
+    }
+    let off = 0;
+    while n - off >= 136 fuel 1099511627776 {
+        let p = src + off;
+        kst[0] = load64(p) ^ kst[0];
+        kst[1] = load64(p + 8) ^ kst[1];
+        kst[2] = load64(p + 16) ^ kst[2];
+        kst[3] = load64(p + 24) ^ kst[3];
+        kst[4] = load64(p + 32) ^ kst[4];
+        kst[5] = load64(p + 40) ^ kst[5];
+        kst[6] = load64(p + 48) ^ kst[6];
+        kst[7] = load64(p + 56) ^ kst[7];
+        kst[8] = load64(p + 64) ^ kst[8];
+        kst[9] = load64(p + 72) ^ kst[9];
+        kst[10] = load64(p + 80) ^ kst[10];
+        kst[11] = load64(p + 88) ^ kst[11];
+        kst[12] = load64(p + 96) ^ kst[12];
+        kst[13] = load64(p + 104) ^ kst[13];
+        kst[14] = load64(p + 112) ^ kst[14];
+        kst[15] = load64(p + 120) ^ kst[15];
+        kst[16] = load64(p + 128) ^ kst[16];
+        keccak_permute();
+        off = off + 136;
+    }
+    // the last partial block: whole words, the bytes of word w little-endian,
+    // then the 0x01 .. 0x80 padding xored in as words
+    let rem = n - off;
+    let w = rem / 8;
+    i = 0;
+    while i < w fuel 17 {
+        kst[i] = kst[i] ^ load64(src + off + 8 * i);
+        i = i + 1;
+    }
+    let t = 0;
+    let j = rem;
+    while j > 8 * w fuel 8 {
+        j = j - 1;
+        t = (t << 8) | load8(src + off + j);
+    }
+    kst[w] = kst[w] ^ t ^ (1 << (8 * (rem - 8 * w)));
+    kst[16] = kst[16] ^ 0x8000000000000000;
+    keccak_permute();
+    store64(dst, kst[0]);
+    store64(dst + 8, kst[1]);
+    store64(dst + 16, kst[2]);
+    store64(dst + 24, kst[3]);
+    return 0;
+}
 
 const MPT_CAP = 2097152;
 const MPT_DATA = 134217728;

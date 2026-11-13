@@ -110,6 +110,7 @@ var sd_n_lies: u64;
 var sd_n_lost: u64;
 var sd_n_torn: u64;
 var sd_n_garbage: u64;
+var sd_dropped: u64;
 var sd_n_applied: u64;
 var sd_hist_on: u64;
 var sd_hist: u64;
@@ -307,6 +308,10 @@ fn sd_write(off: u64, src: u64, n: u64) -> u64 {
             }
             sd_push(off, src, k * SD_SECTOR, 1);
         }
+        // The dying process still reads what it wrote (its page cache);
+        // sd_crash() resets every byte to the durable image.
+        sd_copy(sd_cur + off, src, n);
+        sd_dropped = 1;
         return 0;
     }
     sd_copy(sd_cur + off, src, n);
@@ -507,6 +512,10 @@ fn sd_crash() -> u64 {
             }
             f = f - 1;
         }
+    }
+    if sd_dropped == 1 {
+        full = 1;
+        sd_dropped = 0;
     }
     if full == 1 {
         sd_copy(sd_cur, sd_dur, sd_size);

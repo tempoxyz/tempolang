@@ -72,11 +72,13 @@
 // damaged (rot, a misdirected write) recovers exactly from the other.
 //
 // Checkpoint (copy-on-write): every dirty node is written, children
-// first, to a page taken from the free stack, never one reachable from
-// the last durable superblock; then the free list: every page below the
-// high-water mark that is free once this superblock is durable (the free
-// stack, the pages this checkpoint frees and the previous list's pages),
-// as chained pages of kind 3 (u32 entries from byte 48, word3 the next
+// first, to a page taken from the free stack (the free pages below the
+// high-water mark, lowest first, then the high-water mark itself), never
+// one reachable from the last durable superblock; then the free list:
+// every page below the high-water mark that is free once this superblock
+// is durable (the free stack, the pages this checkpoint frees and the
+// previous list's pages), as extents (u32 first page, u32 length,
+// ascending) in chained pages of kind 3 (from byte 48, word3 the next
 // page, word5 its checksum). Then fsync, then the superblock of gen + 1
 // (root page, height, live count, seq and block covered, geometry, root
 // checksum, free list head and its checksum, high-water mark, free count,
@@ -88,10 +90,11 @@
 // (none: an empty tree, gen 0), scan the tree from its root on disk,
 // checking every page (checksum against the parent's, own page number,
 // gen, kind, layout, key order, no page reached twice, live count), load
-// the free list (checksums, entries below the high-water mark, none in the
-// tree or listed twice) and check that tree, list and list pages cover
+// the free list (checksums, ascending extents below the high-water mark,
+// no page in the tree or listed twice) and check that tree, list and list pages cover
 // every page below the high-water mark; any failure is error 2 (lazy: only
-// the free list is checked; the root alone is loaded). A valid gen marker newer than that superblock (or
+// the free list is checked; the root alone is loaded, and a page the
+// replay reaches that fails its checks is error 2). A valid gen marker newer than that superblock (or
 // of its gen with another superblock checksum) means the newest
 // superblock was lost: error 3. Then replay commits from log offset 512
 // while copy A, else copy B, has every sector tag, the magic, the gen,
@@ -150,6 +153,9 @@ const KV_RES = 0x8000000000000000;
 const KV_FLH = 48;
 const KV_FLE = 1012;
 const KV_SBC = 120;
+const KV_CDN = 64;
+const KV_RUN = 64;
+const KV_FLX = 506;
 
 var kv_disk: u64;
 var kv_log_size: u64;
@@ -237,12 +243,26 @@ var kv_vcount: u64;
 var kv_dbuf: u64;
 var kv_dpg: u64;
 var kv_dn: u64;
+var kv_soft: u64;
+var kv_runb: u64;
+var kv_run_pg: u64;
+var kv_run_n: u64;
+var kv_n_runs: u64;
+var kv_pcs: u64;
+var kv_pinf: u64;
+var kv_n_spills: u64;
+var kv_genok: u64;
+var kv_ftmp: u64;
+var kv_fi: u64;
+var kv_fj: u64;
+var kv_bad: u64;
 
 // Sizes for kv_init (bytes, bytes, slots); call before kv_init/kv_open.
 // The dirty-node budget above which a commit checkpoints (0: half the
 // pool), and lazy = 1 to skip kv_open's full scan of the tree and free
 // list (pages are then verified when first read; a bad one stops the
-// process, exit 83). Call before kv_open.
+// process, exit 83, except while kv_open replays the log: it then
+// returns error 2). Call before kv_open.
 fn kv_tune(budget: u64, lazy: u64) -> u64 {
     kv_dbudget = budget;
     kv_lazy = lazy;
@@ -293,6 +313,7 @@ fn kv_init() -> u64 {
         kv_sfree = arena_alloc(kv_pool_n * 8);
         kv_fstk = arena_alloc(kv_npages * 8);
         kv_pend = arena_alloc(kv_npages * 8);
+        kv_ftmp = arena_alloc(kv_npages * 8);
         kv_used = arena_alloc(kv_round(kv_npages, 8) + 8);
         kv_ent = arena_alloc(KV_KS + KV_VMAX + 64);
         kv_sk = arena_alloc(KV_KS + 16);
@@ -309,6 +330,13 @@ fn kv_init() -> u64 {
         kv_mbuf = arena_alloc(512);
         kv_cur_s = arena_alloc(KV_MAXH * 8);
         kv_cur_i = arena_alloc(KV_MAXH * 8);
+        // Canary 3's held-back pages (DST only; allocated here so that no
+        // checkpoint allocates).
+        kv_dbuf = arena_alloc(KV_CDN * KV_PAGE);
+        kv_runb = arena_alloc(KV_RUN * KV_PAGE);
+        kv_pcs = arena_alloc(kv_npages * 8);
+        kv_pinf = arena_alloc(kv_npages * 8);
+        kv_dpg = arena_alloc(KV_CDN * 8);
     }
     return 0;
 }
@@ -496,7 +524,69 @@ fn kv_evictable(s: u64) -> u64 {
     return 1;
 }
 
+// 1 when dirty node s can be written out early (kv_spill): not the root,
+// not touched in the current operation, pinned or on the cursor's path,
+// and no resident children (it is a leaf or its children are on disk).
+fn kv_spillable(s: u64) -> u64 {
+    if load64(kv_sused + s * 8) == 0 || s == kv_root || load64(kv_sdirty + s * 8) == 0
+        || load64(kv_stouch + s * 8) == kv_epoch || load64(kv_spin + s * 8) != 0 {
+        return 0;
+    }
+    store64(kv_sdirty + s * 8, 0);
+    let r = kv_evictable(s);
+    store64(kv_sdirty + s * 8, 1);
+    return r;
+}
+
+// Writes dirty node s (no resident children) to a fresh page now, as the
+// next checkpoint would, so it becomes clean and evictable: a commit (or a
+// replay) that dirties more nodes than the pool holds goes on. The page
+// comes from the free stack, so no durable superblock reaches it and a
+// crash loses nothing; the next checkpoint's tree reaches it through s's
+// dirty parent, which now records its page and checksum. Its gen is the
+// next checkpoint's (kv_gen + 1), which runtime loads accept.
+fn kv_spill(s: u64) -> u64 {
+    sd_copy(kv_wbuf, kv_pg(s), KV_PAGE);
+    kv_page_gone(load64(kv_spg + s * 8));
+    let pg = kv_palloc();
+    store64(kv_spg + s * 8, pg);
+    kv_wgen = kv_gen + 1;
+    kv_wpage1(pg);
+    store64(kv_scs + s * 8, kv_fcs);
+    store64(kv_sdirty + s * 8, 0);
+    kv_ndirty = kv_ndirty - 1;
+    kv_n_spills = kv_n_spills + 1;
+    return 0;
+}
+
 fn kv_evict() -> u64 {
+    if kv_evict1() == 0 {
+        return 0;
+    }
+    // Every evictable node is dirty: write one out first.
+    let tries = 0;
+    while tries < kv_pool_n fuel KV_FUEL {
+        let s = kv_hand;
+        kv_hand = kv_hand + 1;
+        if kv_hand == kv_pool_n {
+            kv_hand = 1;
+        }
+        tries = tries + 1;
+        if kv_spillable(s) == 1 {
+            kv_spill(s);
+            store64(kv_sref + s * 8, 0);
+            kv_hand = s;
+            if kv_evict1() == 0 {
+                return 0;
+            }
+        }
+    }
+    exit(79);
+    return 0;
+}
+
+// Evicts one clean node (CLOCK); 0 done, 1 none evictable.
+fn kv_evict1() -> u64 {
     let tries = 0;
     while tries < 2 * kv_pool_n + 2 fuel KV_FUEL {
         let s = kv_hand;
@@ -536,8 +626,7 @@ fn kv_evict() -> u64 {
             }
         }
     }
-    exit(79);
-    return 0;
+    return 1;
 }
 
 // A free pool slot (evicting when the pool is full), touched.
@@ -568,7 +657,7 @@ fn kv_chk_page(p: u64, pg: u64, ecs: u64, h: u64) -> u64 {
             return 1;
         }
     }
-    if load64(p + 16) != pg || pgen == 0 || pgen > kv_gen {
+    if load64(p + 16) != pg || pgen == 0 || pgen > kv_gen + kv_genok {
         return 1;
     }
     let n = kv_n(p);
@@ -582,6 +671,7 @@ fn kv_chk_page(p: u64, pg: u64, ecs: u64, h: u64) -> u64 {
         if kind != 1 || KV_PH + 2 * n > heap || heap > KV_PAGE {
             return 1;
         }
+        let tot = 0;
         while i < n fuel KV_PAGE {
             let off = kv_dir(p, i);
             if off < heap || off + 16 > KV_PAGE {
@@ -590,6 +680,13 @@ fn kv_chk_page(p: u64, pg: u64, ecs: u64, h: u64) -> u64 {
             let e = p + off;
             if load64(e) > 255 || kv_klen(e) > KV_KMAX || kv_vlen(e) > KV_VMAX
                 || off + kv_esize(e) > KV_PAGE {
+                return 1;
+            }
+            // The entries fit the heap as if disjoint, so inserts, splits
+            // and compaction stay inside the page even when a page that
+            // skipped its checksum (canary 7) has overlapping entries.
+            tot = tot + kv_esize(e);
+            if tot > KV_PAGE - heap {
                 return 1;
             }
             if i > 0 {
@@ -630,10 +727,31 @@ fn kv_cslot(s: u64, i: u64, hc: u64) -> u64 {
     let ecs = load64(a + 8);
     let c = kv_salloc();
     let p = kv_pg(c);
-    sd_read(kv_pgoff(w), p, KV_PAGE);
-    let cs = load64(p + 8);
-    if kv_chk_page(p, w, ecs, hc) != 0 {
-        exit(83);
+    let cs = ecs;
+    if w == 0 || w >= kv_npages {
+        if kv_soft == 0 {
+            exit(83);
+        }
+        kv_bad = 1;
+        kv_stand_in(p, hc, kv_npages - 1, ecs);
+    } else {
+        sd_read(kv_pgoff(w), p, KV_PAGE);
+        cs = load64(p + 8);
+        // A page spilled since the last checkpoint has gen kv_gen + 1.
+        kv_genok = 1;
+        let bad = kv_chk_page(p, w, ecs, hc);
+        kv_genok = 0;
+        if bad != 0 {
+            if kv_soft == 0 {
+                exit(83);
+            }
+            // Inside kv_open (lazy replay): note it and go on with a
+            // stand-in, so kv_open returns error 2 instead of the process
+            // stopping.
+            kv_bad = 1;
+            kv_stand_in(p, hc, w, ecs);
+            cs = ecs;
+        }
     }
     store64(kv_spg + c * 8, w);
     store64(kv_scs + c * 8, cs);
@@ -642,6 +760,22 @@ fn kv_cslot(s: u64, i: u64, hc: u64) -> u64 {
     store64(a, c | KV_RES);
     kv_n_loads = kv_n_loads + 1;
     return c;
+}
+
+// A stand-in for a page that failed to load (kv_soft): an empty leaf, or
+// an internal node whose one child is the same page (which fails again one
+// level down), so the operation runs to its end on well-formed nodes.
+fn kv_stand_in(p: u64, h: u64, w: u64, ecs: u64) -> u64 {
+    sd_zero(p, KV_PAGE);
+    if h == 1 {
+        store64(p, 1);
+        store64(p + 24, KV_PAGE);
+        return 0;
+    }
+    store64(p, 2 | (1 << 8));
+    store64(p + KV_PH, w);
+    store64(p + KV_PH + 8, ecs);
+    return 0;
 }
 
 fn kv_leaf_reinit(p: u64) -> u64 {
@@ -672,8 +806,7 @@ fn kv_snew(kind: u64) -> u64 {
 fn kv_page_gone(pg: u64) -> u64 {
     if pg != 0 {
         if kv_canary == 5 {
-            store64(kv_fstk + kv_nfree * 8, pg);
-            kv_nfree = kv_nfree + 1;
+            kv_fpush(pg);
         } else {
             store64(kv_pend + kv_npend * 8, pg);
             kv_npend = kv_npend + 1;
@@ -1268,35 +1401,182 @@ fn kv_commit_cs(h: u64, blen: u64) -> u64 {
 // Writes dirty node s (height h) and its dirty descendants to fresh
 // pages; returns s's page number (its checksum in kv_scs).
 // A page for a checkpoint write, from the free stack.
+// The free stack holds the free pages below the high-water mark kv_hw,
+// sorted with the lowest on top, so a checkpoint's pages come out in
+// ascending runs (contiguous writes); pages from kv_hw up are free
+// implicitly and are taken when the stack is empty.
 fn kv_palloc() -> u64 {
     if kv_nfree == 0 {
-        exit(78);
+        if kv_hw >= kv_npages {
+            exit(78);
+        }
+        kv_hw = kv_hw + 1;
+        return kv_hw - 1;
     }
     kv_nfree = kv_nfree - 1;
-    let pg = load64(kv_fstk + kv_nfree * 8);
-    if pg >= kv_hw {
-        kv_hw = pg + 1;
+    return load64(kv_fstk + kv_nfree * 8);
+}
+
+// Sorts n u64 at a ascending (heapsort: in place, O(n log n)).
+fn kv_sift(a: u64, i: u64, n: u64) -> u64 {
+    let r = i;
+    while 2 * r + 1 < n fuel 64 {
+        let c = 2 * r + 1;
+        if c + 1 < n && load64(a + (c + 1) * 8) > load64(a + c * 8) {
+            c = c + 1;
+        }
+        if load64(a + r * 8) >= load64(a + c * 8) {
+            return 0;
+        }
+        let t = load64(a + r * 8);
+        store64(a + r * 8, load64(a + c * 8));
+        store64(a + c * 8, t);
+        r = c;
     }
-    return pg;
+    return 0;
+}
+
+fn kv_sort(a: u64, n: u64) -> u64 {
+    if n < 2 {
+        return 0;
+    }
+    let i = n / 2;
+    while i > 0 fuel KV_FUEL {
+        i = i - 1;
+        kv_sift(a, i, n);
+    }
+    let e = n - 1;
+    while e > 0 fuel KV_FUEL {
+        let t = load64(a);
+        store64(a, load64(a + e * 8));
+        store64(a + e * 8, t);
+        kv_sift(a, 0, e);
+        e = e - 1;
+    }
+    return 0;
+}
+
+// Pushes free page pg onto the free stack at its sorted place (canary 5).
+fn kv_fpush(pg: u64) -> u64 {
+    let i = kv_nfree;
+    while i > 0 && load64(kv_fstk + (i - 1) * 8) < pg fuel KV_FUEL {
+        store64(kv_fstk + i * 8, load64(kv_fstk + (i - 1) * 8));
+        i = i - 1;
+    }
+    store64(kv_fstk + i * 8, pg);
+    kv_nfree = kv_nfree + 1;
+    return 0;
+}
+
+// Merges the pending pages (sorted ascending) into the free stack (lowest
+// on top), through kv_ftmp.
+fn kv_fmerge() -> u64 {
+    kv_sort(kv_pend, kv_npend);
+    let i = kv_nfree;
+    let j = kv_npend;
+    let k = 0;
+    // Descending output: the stack bottom is its highest page.
+    while i > 0 || j > 0 fuel KV_FUEL {
+        let take_s = j == 0 || (i > 0 && load64(kv_fstk + (kv_nfree - i) * 8) > load64(kv_pend + (j - 1) * 8));
+        if take_s {
+            store64(kv_ftmp + k * 8, load64(kv_fstk + (kv_nfree - i) * 8));
+            i = i - 1;
+        } else {
+            store64(kv_ftmp + k * 8, load64(kv_pend + (j - 1) * 8));
+            j = j - 1;
+        }
+        k = k + 1;
+    }
+    sd_copy(kv_fstk, kv_ftmp, k * 8);
+    kv_nfree = k;
+    kv_npend = 0;
+    return 0;
+}
+
+// Ascending iteration over the union of the free stack and the pending
+// pages (sorted): kv_fi stack entries and kv_fj pending entries left;
+// returns the next page, 0 at the end.
+fn kv_fnext() -> u64 {
+    if kv_fi == 0 && kv_fj == kv_npend {
+        return 0;
+    }
+    if kv_fj == kv_npend || (kv_fi > 0 && load64(kv_fstk + (kv_fi - 1) * 8) < load64(kv_pend + kv_fj * 8)) {
+        kv_fi = kv_fi - 1;
+        return load64(kv_fstk + kv_fi * 8);
+    }
+    kv_fj = kv_fj + 1;
+    return load64(kv_pend + (kv_fj - 1) * 8);
+}
+
+// The number of extents (runs of consecutive pages) of the union.
+fn kv_fextents() -> u64 {
+    kv_fi = kv_nfree;
+    kv_fj = 0;
+    let n = 0;
+    let last = 0;
+    let pg = kv_fnext();
+    while pg != 0 fuel KV_FUEL {
+        if pg != last + 1 || n == 0 {
+            n = n + 1;
+        }
+        last = pg;
+        pg = kv_fnext();
+    }
+    return n;
 }
 
 // Writes the image in kv_wbuf as page pg of gen kv_wgen (or holds it back
 // until after the superblock, canary 3); its checksum to kv_fcs.
+fn kv_wpage1(pg: u64) -> u64 {
+    store64(kv_wbuf + 8, 0);
+    store64(kv_wbuf + 16, pg);
+    store64(kv_wbuf + 32, kv_wgen);
+    kv_fcs = kv_csum(kv_wbuf, KV_PAGE, kv_page_seed(pg, kv_wgen));
+    store64(kv_wbuf + 8, kv_fcs);
+    sd_write(kv_pgoff(pg), kv_wbuf, KV_PAGE);
+    kv_n_pages = kv_n_pages + 1;
+    return 0;
+}
+
 fn kv_wpage(pg: u64) -> u64 {
     store64(kv_wbuf + 8, 0);
     store64(kv_wbuf + 16, pg);
     store64(kv_wbuf + 32, kv_wgen);
     kv_fcs = kv_csum(kv_wbuf, KV_PAGE, kv_page_seed(pg, kv_wgen));
     store64(kv_wbuf + 8, kv_fcs);
-    if kv_canary == 3 && kv_dn < 1024 {
+    if kv_canary == 3 && kv_dn < KV_CDN {
         // Canary: hold the page back until after the superblock write.
         sd_copy(kv_dbuf + kv_dn * KV_PAGE, kv_wbuf, KV_PAGE);
         store64(kv_dpg + kv_dn * 8, pg);
         kv_dn = kv_dn + 1;
     } else {
-        sd_write(kv_pgoff(pg), kv_wbuf, KV_PAGE);
+        kv_wout(pg);
     }
     kv_n_pages = kv_n_pages + 1;
+    return 0;
+}
+
+// Checkpoint pages go out in runs: the image in kv_wbuf joins the run in
+// kv_runb when it is the next page of the run (the free stack hands out
+// ascending pages), else the run is written as one sd_write first.
+fn kv_wout(pg: u64) -> u64 {
+    if kv_run_n != 0 && (pg != kv_run_pg + kv_run_n || kv_run_n == KV_RUN) {
+        kv_wflush();
+    }
+    if kv_run_n == 0 {
+        kv_run_pg = pg;
+    }
+    sd_copy(kv_runb + kv_run_n * KV_PAGE, kv_wbuf, KV_PAGE);
+    kv_run_n = kv_run_n + 1;
+    return 0;
+}
+
+fn kv_wflush() -> u64 {
+    if kv_run_n != 0 {
+        sd_write(kv_pgoff(kv_run_pg), kv_runb, kv_run_n * KV_PAGE);
+        kv_n_runs = kv_n_runs + 1;
+        kv_run_n = 0;
+    }
     return 0;
 }
 
@@ -1342,39 +1622,51 @@ fn kv_flush(s: u64, h: u64) -> u64 {
 }
 
 // Writes the free list of the superblock of gen kv_wgen: every page below
-// the high-water mark kv_hw that is free once that superblock is durable
-// (the free stack and the pending pages, which include the previous
-// list's pages), in chained pages (kind 3, n u32 entries from byte 48,
-// word3 the next page, word5 its checksum) taken from the free stack and
-// written last first. Returns the head page (0: none), its checksum in
-// kv_fcs, the entry count in kv_flc; kv_flpg holds the new list's pages.
+// the high-water mark that is free once that superblock is durable (the
+// free stack and the pending pages, which include the previous list's
+// pages), as extents (u32 first page, u32 length, ascending) in chained
+// pages (kind 3, n extents from byte 48, word3 the next page, word5 its
+// checksum) taken from the free stack and written last first. The work is
+// O(f log f) in the free pages below the high-water mark, never in the
+// disk size. Returns the head page (0: none), its checksum in kv_fcs, the
+// page count in kv_flc; kv_flpg holds the new list's pages.
 fn kv_write_fl() -> u64 {
-    let cnt = kv_npend;
-    let i = 0;
-    while i < kv_nfree fuel KV_FUEL {
-        if load64(kv_fstk + i * 8) < kv_hw {
-            cnt = cnt + 1;
-        }
-        i = i + 1;
+    kv_sort(kv_pend, kv_npend);
+    // Taking k list pages off the stack can split one extent each.
+    let e0 = kv_fextents();
+    let k = (e0 + KV_FLX - 1) / KV_FLX;
+    while (e0 + k + KV_FLX - 1) / KV_FLX > k fuel KV_FUEL {
+        k = k + 1;
     }
-    let k = (cnt + KV_FLE - 1) / KV_FLE;
-    i = 0;
+    if e0 == 0 {
+        k = 0;
+    }
+    let i = 0;
     while i < k fuel KV_FUEL {
         store64(kv_flpg + i * 8, kv_palloc());
         i = i + 1;
     }
     kv_nfl = k;
-    // Page j holds entries [j * KV_FLE, ...) of: the free stack below
-    // kv_hw (in stack order), then the pending pages.
-    let below = 0;
-    i = 0;
-    while i < kv_nfree fuel KV_FUEL {
-        if load64(kv_fstk + i * 8) < kv_hw {
-            below = below + 1;
+    // The extents, in kv_ftmp as (first, length) pairs.
+    kv_fi = kv_nfree;
+    kv_fj = 0;
+    let ne = 0;
+    let total = 0;
+    let pg = kv_fnext();
+    while pg != 0 fuel KV_FUEL {
+        if ne > 0 && load64(kv_ftmp + (ne - 1) * 16) + load64(kv_ftmp + (ne - 1) * 16 + 8) == pg {
+            store64(kv_ftmp + (ne - 1) * 16 + 8, load64(kv_ftmp + (ne - 1) * 16 + 8) + 1);
+        } else {
+            store64(kv_ftmp + ne * 16, pg);
+            store64(kv_ftmp + ne * 16 + 8, 1);
+            ne = ne + 1;
         }
-        i = i + 1;
+        total = total + 1;
+        pg = kv_fnext();
     }
-    let total = below + kv_npend;
+    if ne > k * KV_FLX {
+        exit(86);
+    }
     kv_flc = total;
     let next = 0;
     let ncs = 0;
@@ -1382,40 +1674,18 @@ fn kv_write_fl() -> u64 {
     while j > 0 fuel KV_FUEL {
         j = j - 1;
         sd_zero(kv_wbuf, KV_PAGE);
-        let first = j * KV_FLE;
-        let n = total - first;
-        if n > KV_FLE {
-            n = KV_FLE;
+        let first = j * KV_FLX;
+        let n = 0;
+        if ne > first {
+            n = ne - first;
         }
-        // Walk the free stack to the first entry below kv_hw of index first.
+        if n > KV_FLX {
+            n = KV_FLX;
+        }
         let e = 0;
-        let fi = 0;
-        let seen = 0;
-        while fi < kv_nfree && seen < first fuel KV_FUEL {
-            if load64(kv_fstk + fi * 8) < kv_hw {
-                seen = seen + 1;
-            }
-            fi = fi + 1;
-        }
-        let pi = 0;
-        if first > below {
-            pi = first - below;
-        }
-        while e < n fuel KV_FUEL {
-            let v = 0;
-            while v == 0 && fi < kv_nfree fuel KV_FUEL {
-                let c = load64(kv_fstk + fi * 8);
-                fi = fi + 1;
-                if c < kv_hw {
-                    v = c;
-                }
-            }
-            if v == 0 {
-                v = load64(kv_pend + pi * 8);
-                pi = pi + 1;
-            }
-            let a = kv_wbuf + KV_FLH + (e / 2) * 8;
-            store64(a, load64(a) | (v << ((e & 1) * 32)));
+        while e < n fuel 507 {
+            let x = kv_ftmp + (first + e) * 16;
+            store64(kv_wbuf + KV_FLH + e * 8, load64(x) | (load64(x + 8) << 32));
             e = e + 1;
         }
         store64(kv_wbuf, 3 | (n << 8));
@@ -1452,13 +1722,7 @@ fn kv_checkpoint() -> u64 {
     let ng = kv_gen + 1;
     kv_wgen = ng;
     let before = kv_n_pages;
-    if kv_canary == 3 {
-        if kv_dbuf == 0 {
-            kv_dbuf = arena_alloc(1024 * KV_PAGE);
-            kv_dpg = arena_alloc(1024 * 8);
-        }
-        kv_dn = 0;
-    }
+    kv_dn = 0;
     let rp = kv_flush(kv_root, kv_height);
     // The previous free list's pages are free once this superblock is.
     let fj = 0;
@@ -1471,6 +1735,7 @@ fn kv_checkpoint() -> u64 {
     if kv_n_pages - before > kv_n_ckpt_max {
         kv_n_ckpt_max = kv_n_pages - before;
     }
+    kv_wflush();
     if kv_canary != 3 {
         sd_fsync();
     }
@@ -1495,7 +1760,7 @@ fn kv_checkpoint() -> u64 {
     sd_write((ng % 2) * 512, kv_sbuf, 512);
     if kv_canary == 3 {
         let d = 0;
-        while d < kv_dn fuel 1025 {
+        while d < kv_dn fuel 65 {
             sd_write(kv_pgoff(load64(kv_dpg + d * 8)), kv_dbuf + d * KV_PAGE, KV_PAGE);
             d = d + 1;
         }
@@ -1505,11 +1770,7 @@ fn kv_checkpoint() -> u64 {
     kv_marker_set(ng, sbcs);
     sd_write(KV_LOG_OFF, kv_mbuf, 512);
     sd_fsync();
-    while kv_npend > 0 fuel KV_FUEL {
-        kv_npend = kv_npend - 1;
-        store64(kv_fstk + kv_nfree * 8, load64(kv_pend + kv_npend * 8));
-        kv_nfree = kv_nfree + 1;
-    }
+    kv_fmerge();
     kv_gen = ng;
     kv_sbcs = sbcs;
     kv_prev = sbcs;
@@ -1660,6 +1921,83 @@ fn kv_sb_read(i: u64) -> u64 {
 // Scans the durable subtree of page pg (height h, checksum ecs) on disk,
 // verifying every page (kv_chk_page) and that none is reached twice (marks
 // kv_used 1); adds its keys to kv_live. 0 ok, 1 corrupt.
+// Reads pages 1 .. kv_hw - 1 in order, KV_RUN at a time (sequential I/O),
+// and checks each on its own (kv_chk_page against its stored checksum,
+// as a leaf or an internal node by its kind): kv_pcs gets its checksum,
+// kv_pinf 1 | kind << 1 | n << 8 when it checks, else 0. Free pages may
+// hold anything; only pages the tree walk reaches matter.
+fn kv_prescan() -> u64 {
+    let pg = 1;
+    while pg < kv_hw fuel KV_FUEL {
+        let c = kv_hw - pg;
+        if c > KV_RUN {
+            c = KV_RUN;
+        }
+        sd_read(kv_pgoff(pg), kv_runb, c * KV_PAGE);
+        let j = 0;
+        while j < c fuel 65 {
+            let b = kv_runb + j * KV_PAGE;
+            let cs = load64(b + 8);
+            let kind = load64(b) & 255;
+            let h = 2;
+            if kind == 1 {
+                h = 1;
+            }
+            store64(kv_pcs + (pg + j) * 8, cs);
+            store64(kv_pinf + (pg + j) * 8, 0);
+            if (kind == 1 || kind == 2) && kv_chk_page(b, pg + j, cs, h) == 0 {
+                store64(kv_pinf + (pg + j) * 8, 1 | (kind << 1) | (kv_n(b) << 8));
+            }
+            j = j + 1;
+        }
+        pg = pg + c;
+    }
+    return 0;
+}
+
+// The tree walk over kv_prescan's results: page pg must have checked, have
+// checksum ecs (the parent's record; canary 7: not compared), be of the
+// kind height h needs and be reached once; internal pages are read again
+// for their children. Adds leaf counts to kv_live. 0 ok, 1 corrupt.
+fn kv_scan2(pg: u64, h: u64, ecs: u64, lvl: u64) -> u64 {
+    if pg == 0 || pg >= kv_hw || lvl > KV_MAXH {
+        return 1;
+    }
+    if load8(kv_used + pg) != 0 {
+        return 1;
+    }
+    store8(kv_used + pg, 1);
+    let inf = load64(kv_pinf + pg * 8);
+    if (inf & 1) == 0 || (load64(kv_pcs + pg * 8) != ecs && kv_canary != 7) {
+        return 1;
+    }
+    let kind = (inf >> 1) & 127;
+    if h == 1 {
+        if kind != 1 {
+            return 1;
+        }
+        kv_live = kv_live + (inf >> 8);
+        return 0;
+    }
+    if kind != 2 {
+        return 1;
+    }
+    let b = kv_scanb + lvl * KV_PAGE;
+    sd_read(kv_pgoff(pg), b, KV_PAGE);
+    if kv_chk_page(b, pg, ecs, h) != 0 {
+        return 1;
+    }
+    let n = kv_n(b);
+    let i = 0;
+    while i < n fuel 128 {
+        if kv_scan2(kv_child(b, i), h - 1, load64(b + KV_PH + i * KV_IE + 8), lvl + 1) != 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn kv_scan(pg: u64, h: u64, ecs: u64, lvl: u64) -> u64 {
     if pg == 0 || pg >= kv_hw || lvl > KV_MAXH {
         return 1;
@@ -1690,15 +2028,20 @@ fn kv_scan(pg: u64, h: u64, ecs: u64, lvl: u64) -> u64 {
 
 // Loads the free list of the superblock in kv_sbuf: verifies each list
 // page (checksum = the record before it, page number, gen, kind 3, count)
-// and that every entry is below the high-water mark and not used or listed
-// twice (marks list pages 3, entries 2 in kv_used), and pushes the entries
-// on the free stack. 0 ok, 1 corrupt.
+// and that its extents ascend, are non-empty, end at or below the
+// high-water mark and hold no page used or listed twice (marks list pages
+// 3, entries 2 in kv_used), and fills the free stack (lowest on top).
+// 0 ok, 1 corrupt.
 fn kv_load_fl() -> u64 {
     let pg = load64(kv_sbuf + 88);
     let ecs = load64(kv_sbuf + 96);
     let want = load64(kv_sbuf + 112);
     let total = 0;
+    let last = 0;
     kv_nfl = 0;
+    if want >= kv_hw {
+        return 1;
+    }
     while pg != 0 fuel KV_FUEL {
         if pg >= kv_hw || load8(kv_used + pg) != 0 || kv_nfl > kv_npages / KV_FLE {
             return 1;
@@ -1718,27 +2061,43 @@ fn kv_load_fl() -> u64 {
         }
         let n = kv_n(p);
         if load64(p + 16) != pg || pgen == 0 || pgen > kv_gen || (load64(p) & 255) != 3
-            || (load64(p) >> 24) != 0 || n > KV_FLE {
+            || (load64(p) >> 24) != 0 || n > KV_FLX {
             return 1;
         }
         let i = 0;
-        while i < n fuel 1013 {
-            let e = (load64(p + KV_FLH + (i / 2) * 8) >> ((i & 1) * 32)) & 0xFFFFFFFF;
-            if e == 0 || e >= kv_hw || load8(kv_used + e) != 0 {
+        while i < n fuel 507 {
+            let w = load64(p + KV_FLH + i * 8);
+            let first = w & 0xFFFFFFFF;
+            let len = w >> 32;
+            if first <= last || len == 0 || first + len > kv_hw || total + len > want {
                 return 1;
             }
-            store8(kv_used + e, 2);
-            store64(kv_fstk + kv_nfree * 8, e);
-            kv_nfree = kv_nfree + 1;
+            let e = first;
+            while e < first + len fuel KV_FUEL {
+                if load8(kv_used + e) != 0 {
+                    return 1;
+                }
+                store8(kv_used + e, 2);
+                store64(kv_ftmp + total * 8, e);
+                total = total + 1;
+                e = e + 1;
+            }
+            last = first + len - 1;
             i = i + 1;
         }
-        total = total + n;
         pg = load64(p + 24);
         ecs = load64(p + 40);
     }
     if total != want {
         return 1;
     }
+    // Ascending in kv_ftmp; the stack wants the lowest on top.
+    let j = 0;
+    while j < total fuel KV_FUEL {
+        store64(kv_fstk + j * 8, load64(kv_ftmp + (total - 1 - j) * 8));
+        j = j + 1;
+    }
+    kv_nfree = total;
     return 0;
 }
 
@@ -1764,10 +2123,57 @@ fn kv_stale_ahead(abs: u64, off: u64) -> u64 {
     return 1;
 }
 
+// Inverse of kv_mix (murmur3's fmix64 is a bijection), so a sector tag
+// names the checksum it was made for: kv_untag(kv_tag(cs, i), i) == cs.
+fn kv_unmix(h: u64) -> u64 {
+    let z = h ^ (h >> 33);
+    z = wmul(z, 0x9CB4B2F8129337DB);
+    z = z ^ (z >> 33);
+    z = wmul(z, 0x4F74430C22A54005);
+    return z ^ (z >> 33);
+}
+
+fn kv_untag(t: u64, i: u64) -> u64 {
+    return kv_unmix(t) ^ wmul(i + 1, 0x9E3779B97F4A7C15) ^ KV_MAGIC_C;
+}
+
+// 1 when x is within 3 bits of t: a sector tag hit by rot still names its
+// commit, while a tag from any other write (an older commit, a page,
+// garbage) differs in about 32 bits (a false match is ~2^-50).
+fn kv_near(x: u64, t: u64) -> u64 {
+    let v = x ^ t;
+    v = v - ((v >> 1) & 0x5555555555555555);
+    v = (v & 0x3333333333333333) + ((v >> 2) & 0x3333333333333333);
+    v = (v + (v >> 4)) & 0x0F0F0F0F0F0F0F0F;
+    return (wmul(v, 0x0101010101010101) >> 56) <= 3;
+}
+
+// Writes the header fields recovery already knows for the next commit
+// (magic, gen, seq, superblock and previous-commit checksums, the zero
+// tail; canary 6 keeps the stored previous checksum) and the candidate
+// checksum and length into the image in kv_cbuf. The checksum covers every
+// one of them, so this repairs rot in them and cannot make any other
+// commit pass.
+fn kv_fixhdr(cs: u64, blen: u64) -> u64 {
+    let h = kv_cbuf;
+    store64(h, KV_MAGIC_C);
+    store64(h + 8, kv_gen);
+    store64(h + 16, kv_seq + 1);
+    store64(h + 32, blen);
+    store64(h + 48, cs);
+    store64(h + 56, kv_sbcs);
+    if kv_canary != 6 {
+        store64(h + 64, kv_prev);
+    }
+    sd_zero(h + 72, KV_HDR - 72);
+    return 0;
+}
+
 // Builds commit (checksum cs, blen body bytes) at log offset off in kv_cbuf
 // from the two copies (raw in kv_lbuf, kv_lbuf2): each sector from a copy
-// whose tag for (cs, index) matches; where both match but differ (rot in
-// one), every combination of up to 6 such sectors is tried. 0 when some
+// whose tag (nearly, kv_near) matches (cs, index); where both do but their
+// words differ (rot in one), every combination of up to 6 such words is
+// tried, with the known header fields restored (kv_fixhdr). 0 when some
 // sector is in neither copy (a torn write) or the copies do not fit; 1
 // when a combination has checksum cs (canary 2: the first, unchecked); 2
 // when every sector is present but none checks (damaged after being
@@ -1789,25 +2195,20 @@ fn kv_merge(off: u64, cs: u64, blen: u64) -> u64 {
         let t = kv_tag(cs, i);
         let a = kv_lbuf + i * 512;
         let b = kv_lbuf2 + i * 512;
-        let ta = load64(a + KV_SP) == t;
-        let tb = load64(b + KV_SP) == t;
+        let ta = kv_near(load64(a + KV_SP), t);
+        let tb = kv_near(load64(b + KV_SP), t);
         if ta {
             sd_copy(h + i * KV_SP, a, KV_SP);
             if tb {
                 let j = 0;
-                let same = 1;
                 while j < KV_SP fuel 64 {
                     if load64(a + j) != load64(b + j) {
-                        same = 0;
-                        break;
+                        if d < 6 {
+                            store64(kv_dsec + d * 8, i * 512 + j);
+                        }
+                        d = d + 1;
                     }
                     j = j + 8;
-                }
-                if same == 0 {
-                    if d < 6 {
-                        store64(kv_dsec + d * 8, i);
-                    }
-                    d = d + 1;
                 }
             }
         } else if tb {
@@ -1827,15 +2228,16 @@ fn kv_merge(off: u64, cs: u64, blen: u64) -> u64 {
     while m < (1 << d) fuel 65 {
         let k = 0;
         while k < d fuel 7 {
-            let sec = load64(kv_dsec + k * 8);
-            let src = kv_lbuf + sec * 512;
+            let x = load64(kv_dsec + k * 8);
+            let src = kv_lbuf;
             if ((m >> k) & 1) == 1 {
-                src = kv_lbuf2 + sec * 512;
+                src = kv_lbuf2;
             }
-            sd_copy(h + sec * KV_SP, src, KV_SP);
+            store64(h + (x / 512) * KV_SP + x % 512, load64(src + x));
             k = k + 1;
         }
-        if load64(h + 48) == cs && load64(h + 32) == blen && kv_commit_cs(h, blen) == cs {
+        kv_fixhdr(cs, blen);
+        if kv_commit_cs(h, blen) == cs {
             if m != 0 {
                 kv_n_merged = kv_n_merged + 1;
             }
@@ -1846,104 +2248,178 @@ fn kv_merge(off: u64, cs: u64, blen: u64) -> u64 {
     return 2;
 }
 
-// The next commit at log offset off, from both copies: 1 replayable (in
-// kv_cbuf), 2 written whole but damaged, 0 absent or torn. A candidate
-// checksum comes from each copy whose first sector carries the tag for the
-// checksum in its header (whatever else in that header rotted); damage is
-// reported only when the tagged copies' headers name this gen and the
-// next seq (each field from either copy).
-fn kv_next_commit(off: u64) -> u64 {
-    let res = 0;
-    let ng = 0;
-    let nq = 0;
-    // Checksums authenticated by a copy's own first-sector tag.
-    sd_read(KV_LOG_OFF + off, kv_lbuf, 512);
-    let au1 = load64(kv_lbuf + 48);
-    if load64(kv_lbuf + KV_SP) != kv_tag(au1, 0) {
-        au1 = 0;
+// The body length of the commit (checksum cs) at log offset off implied by
+// walking cnt records from its first body byte, sectors taken from a copy
+// whose tag (nearly) matches; KV_BAD when a sector is missing or a record
+// is malformed. Recovers the length when it rotted in both copies.
+fn kv_parse_blen(off: u64, cs: u64, cnt: u64) -> u64 {
+    if cnt > kv_batch_cap / 8 {
+        return KV_BAD;
     }
-    sd_read(KV_LOG_OFF + kv_half + off, kv_lbuf, 512);
-    let au2 = load64(kv_lbuf + 48);
-    if load64(kv_lbuf + KV_SP) != kv_tag(au2, 0) {
-        au2 = 0;
-    }
-    let c = 0;
-    while c < 2 fuel 3 {
-        // Field by field over the copies that belong to an authenticated
-        // commit (their checksum field or their tag matches one): rot may
-        // have hit the gen or seq in one copy and the tag in the other.
-        sd_read(KV_LOG_OFF + c * kv_half + off, kv_lbuf, 512);
-        let x = load64(kv_lbuf + 48);
-        let t = load64(kv_lbuf + KV_SP);
-        let mine = (au1 != 0 && (x == au1 || t == kv_tag(au1, 0)))
-            || (au2 != 0 && (x == au2 || t == kv_tag(au2, 0)));
-        if mine {
-            if load64(kv_lbuf + 8) == kv_gen {
-                ng = 1;
-            }
-            if load64(kv_lbuf + 16) == kv_seq + 1 {
-                nq = 1;
-            }
+    let h = kv_cbuf;
+    let have = 0;
+    let pos = KV_HDR;
+    let r = 0;
+    while r <= cnt fuel KV_FUEL {
+        // Sectors through the one holding the record word at pos (or, at
+        // the end, the last byte).
+        let need = (pos + 8 + KV_SP - 1) / KV_SP;
+        if r == cnt {
+            need = (pos + KV_SP - 1) / KV_SP;
         }
-        c = c + 1;
+        while have < need fuel KV_FUEL {
+            if KV_LOG_DATA + (have + 1) * 512 > kv_lend || off + (have + 1) * 512 > kv_lend {
+                return KV_BAD;
+            }
+            let t = kv_tag(cs, have);
+            sd_read(KV_LOG_OFF + off + have * 512, kv_lbuf, 512);
+            if kv_near(load64(kv_lbuf + KV_SP), t) == 0 {
+                sd_read(KV_LOG_OFF + kv_half + off + have * 512, kv_lbuf, 512);
+                if kv_near(load64(kv_lbuf + KV_SP), t) == 0 {
+                    return KV_BAD;
+                }
+            }
+            sd_copy(h + have * KV_SP, kv_lbuf, KV_SP);
+            have = have + 1;
+        }
+        if r == cnt {
+            break;
+        }
+        let w = load64(h + pos);
+        let op = w & 255;
+        let klen = (w >> 16) & 255;
+        let vlen = w >> 24;
+        if vlen > KV_VMAX || klen > KV_KMAX || (op != 1 && op != 2) || (op == 2 && vlen != 0) {
+            return KV_BAD;
+        }
+        pos = pos + 8 + kv_round(klen, 8);
+        if op == 1 {
+            pos = pos + kv_round(vlen, 8);
+        }
+        if pos - KV_HDR > kv_batch_cap {
+            return KV_BAD;
+        }
+        r = r + 1;
     }
-    let named = ng & nq;
-    // Candidates (checksum, body length): a pair that some copy's header
-    // holds, whose checksum some copy's first sector is tagged for (rot may
-    // hit the tag in one copy and the length in the other). A pair never
-    // mixes two headers, so a stale older commit in one copy cannot lend
-    // its length to a torn newer one.
+    return pos - KV_HDR;
+}
+
+// Tries commit (cs, blen) at off: 1 replayable (in kv_cbuf), 2 written
+// whole but damaged, 0 absent or torn.
+fn kv_cand(off: u64, cs: u64, blen: u64) -> u64 {
+    if blen > kv_batch_cap {
+        return 0;
+    }
+    let r = kv_merge(off, cs, blen);
+    if r == 1 {
+        let h = kv_cbuf;
+        if kv_canary == 2 {
+            return 1;
+        }
+        if load64(h + 56) == kv_sbcs && (load64(h + 64) == kv_prev || kv_canary == 6)
+            && kv_recs(h + KV_HDR, blen, load64(h + 40), 0) == 0 {
+            return 1;
+        }
+        return 0;
+    }
+    return r;
+}
+
+// The next commit at log offset off, from both copies: 1 replayable (in
+// kv_cbuf), 2 written whole but damaged, 0 absent or torn. Candidate
+// checksums: the one each copy's first-sector tag names (kv_untag; a
+// checksum field that rotted in every copy does not hide the commit), and
+// each copy's checksum field. A copy belongs to a candidate when its
+// checksum field equals it or its first tag (nearly) matches it; lengths
+// come only from copies that belong (so a stale older commit in one copy
+// cannot lend its length to a torn newer one), else from walking the
+// records. Damage is reported when a candidate's copies, field by field,
+// name this commit: at least 4 of the magic, this gen, the next seq, this
+// superblock's checksum and the previous commit's (rot may hit one field
+// in every copy; a zeroed or stale sector matches at most 3: gen 0's first
+// commit is mostly zeros).
+fn kv_next_commit(off: u64) -> u64 {
     sd_read(KV_LOG_OFF + off, kv_lbuf, 512);
+    sd_read(KV_LOG_OFF + kv_half + off, kv_lbuf2, 512);
+    let ma0 = load64(kv_lbuf);
+    let mb0 = load64(kv_lbuf2);
     let csa = load64(kv_lbuf + 48);
     let bla = load64(kv_lbuf + 32);
-    let oka = load64(kv_lbuf + KV_SP) == kv_tag(csa, 0);
-    sd_read(KV_LOG_OFF + kv_half + off, kv_lbuf, 512);
-    let csb = load64(kv_lbuf + 48);
-    let blb = load64(kv_lbuf + 32);
-    let okb = load64(kv_lbuf + KV_SP) == kv_tag(csb, 0);
-    // A copy whose own tag fails but whose header names this gen and the
-    // next seq is the same commit with rot in its header: its length may
-    // pair with the other copy's checksum.
-    sd_read(KV_LOG_OFF + off, kv_lbuf2, 512);
-    let ida = load64(kv_lbuf2 + 8) == kv_gen && load64(kv_lbuf2 + 16) == kv_seq + 1;
-    let idb = load64(kv_lbuf + 8) == kv_gen && load64(kv_lbuf + 16) == kv_seq + 1;
+    let ga = load64(kv_lbuf + 8);
+    let qa = load64(kv_lbuf + 16);
+    let sa = load64(kv_lbuf + 56);
+    let pa = load64(kv_lbuf + 64);
+    let na = load64(kv_lbuf + 40);
+    let ta = load64(kv_lbuf + KV_SP);
+    let csb = load64(kv_lbuf2 + 48);
+    let blb = load64(kv_lbuf2 + 32);
+    let gb = load64(kv_lbuf2 + 8);
+    let qb = load64(kv_lbuf2 + 16);
+    let sb = load64(kv_lbuf2 + 56);
+    let pb = load64(kv_lbuf2 + 64);
+    let nb = load64(kv_lbuf2 + 40);
+    let tb = load64(kv_lbuf2 + KV_SP);
+    let da = kv_untag(ta, 0);
+    let db = kv_untag(tb, 0);
+    let res = 0;
     let ci = 0;
     while ci < 4 fuel 5 {
-        let cs = csa;
-        let blen = bla;
-        let mixed = 0;
+        let cs = da;
         if ci == 1 {
-            cs = csb;
-            blen = blb;
+            cs = db;
         } else if ci == 2 {
-            blen = blb;
-            mixed = okb == 0 && idb;
+            cs = csa;
         } else if ci == 3 {
             cs = csb;
-            mixed = oka == 0 && ida;
         }
-        let auth = (oka && cs == csa) || (okb && cs == csb);
-        let dup = (ci == 1 && csb == csa && blb == bla) || (ci >= 2 && (mixed == 0 || bla == blb));
-        if dup == 0 && auth && blen <= kv_batch_cap {
-            let r = kv_merge(off, cs, blen);
-            if r == 1 {
-                let h = kv_cbuf;
-                if kv_canary == 2 {
-                    return 1;
+        let dup = (ci >= 1 && cs == da) || (ci >= 2 && cs == db) || (ci == 3 && cs == csa);
+        let t0 = kv_tag(cs, 0);
+        let ma = csa == cs || kv_near(ta, t0);
+        let mb = csb == cs || kv_near(tb, t0);
+        if dup == 0 && (kv_near(ta, t0) || kv_near(tb, t0)) {
+            let fm = (ma && ma0 == KV_MAGIC_C) || (mb && mb0 == KV_MAGIC_C);
+            let fg = (ma && ga == kv_gen) || (mb && gb == kv_gen);
+            let fq = (ma && qa == kv_seq + 1) || (mb && qb == kv_seq + 1);
+            let fs = (ma && sa == kv_sbcs) || (mb && sb == kv_sbcs);
+            let fp = (ma && pa == kv_prev) || (mb && pb == kv_prev);
+            let named = fm + fg + fq + fs + fp >= 4;
+            let bi = 0;
+            while bi < 4 fuel 5 {
+                let blen = KV_BAD;
+                if bi == 0 && ma {
+                    blen = bla;
+                } else if bi == 1 && mb && (ma == 0 || blb != bla) {
+                    blen = blb;
+                } else if bi >= 2 && named && kv_canary != 2 {
+                    // Both stored lengths failed: walk the records.
+                    let cnt = na;
+                    if bi == 3 {
+                        cnt = nb;
+                    }
+                    if (bi == 2 && ma) || (bi == 3 && mb && (ma == 0 || nb != na)) {
+                        blen = kv_parse_blen(off, cs, cnt);
+                        if blen == bla || blen == blb {
+                            blen = KV_BAD;
+                        }
+                    }
                 }
-                if load64(h + 8) == kv_gen && load64(h + 16) == kv_seq + 1
-                    && load64(h + 56) == kv_sbcs && (load64(h + 64) == kv_prev || kv_canary == 6)
-                    && kv_recs(h + KV_HDR, blen, load64(h + 40), 0) == 0 {
-                    return 1;
+                if blen != KV_BAD {
+                    let r = kv_cand(off, cs, blen);
+                    if r == 1 {
+                        return 1;
+                    }
+                    if r == 2 && named {
+                        res = 2;
+                    }
                 }
-            } else if r == 2 && named == 1 {
-                res = 2;
+                bi = bi + 1;
             }
         }
         ci = ci + 1;
     }
     return res;
 }
+
 
 // Restores both copies of the replayed commit in kv_cbuf (blen body
 // bytes) at log offset off: each copy whose sectors differ from the tagged
@@ -2008,6 +2484,17 @@ fn kv_zero_sector(abs: u64) -> u64 {
 // Recovery. 0 ok, 2 the newest superblock's tree is corrupt.
 // 3 the log proves an acknowledged commit or the newest superblock was lost.
 fn kv_open() -> u64 {
+    kv_soft = 1;
+    kv_bad = 0;
+    let rc = kv_open1();
+    kv_soft = 0;
+    if rc == 0 && kv_bad != 0 {
+        return 2;
+    }
+    return rc;
+}
+
+fn kv_open1() -> u64 {
     kv_init();
     // Slot 0 is never used: 0 means "no new sibling" in kv_t_put.
     let i = 0;
@@ -2058,18 +2545,12 @@ fn kv_open() -> u64 {
             return 2;
         }
         if kv_lazy == 0 {
-            if kv_scan(rpg, kv_height, rcs, 0) != 0 || kv_live != load64(kv_sbuf + 40) {
+            kv_prescan();
+            if kv_scan2(rpg, kv_height, rcs, 0) != 0 || kv_live != load64(kv_sbuf + 40) {
                 return 2;
             }
         }
         kv_live = load64(kv_sbuf + 40);
-        // Pages never used (from the high-water mark up) pop last.
-        i = kv_npages - 1;
-        while i >= kv_hw fuel KV_FUEL {
-            store64(kv_fstk + kv_nfree * 8, i);
-            kv_nfree = kv_nfree + 1;
-            i = i - 1;
-        }
         if kv_load_fl() != 0 {
             return 2;
         }
@@ -2097,12 +2578,6 @@ fn kv_open() -> u64 {
         kv_seq = load64(kv_sbuf + 48);
         kv_block = load64(kv_sbuf + 56);
     } else {
-        i = kv_npages - 1;
-        while i > 0 fuel KV_FUEL {
-            store64(kv_fstk + kv_nfree * 8, i);
-            kv_nfree = kv_nfree + 1;
-            i = i - 1;
-        }
         kv_root = kv_snew(1);
         kv_height = 1;
     }
@@ -2146,6 +2621,10 @@ fn kv_open() -> u64 {
         }
         let blen = load64(h + 32);
         kv_recs(h + KV_HDR, blen, load64(h + 40), 1);
+        if kv_bad != 0 {
+            // A page the replay reached failed its checks (lazy open).
+            return 2;
+        }
         kv_seq = kv_seq + 1;
         kv_block = load64(h + 24);
         kv_prev = load64(h + 48);
@@ -2158,14 +2637,21 @@ fn kv_open() -> u64 {
         sd_fsync();
     }
     kv_tail = off;
-    if kv_canary != 6 {
-        let so = off;
-        while so + 512 <= kv_lend fuel KV_FUEL {
-            if kv_stale_ahead(KV_LOG_OFF + so, so) == 1
-                || kv_stale_ahead(KV_LOG_OFF + kv_half + so, so) == 1 {
-                return 3;
+    if kv_canary != 6 && off + 512 <= kv_lend {
+        // The rest of each half in one read (sequential I/O); only sectors
+        // that start with the commit magic are examined further.
+        let c = 0;
+        while c < 2 fuel 3 {
+            sd_read(KV_LOG_OFF + c * kv_half + off, kv_lbuf2, kv_lend - off);
+            let so = off;
+            while so + 512 <= kv_lend fuel KV_FUEL {
+                if load64(kv_lbuf2 + so - off) == KV_MAGIC_C
+                    && kv_stale_ahead(KV_LOG_OFF + c * kv_half + so, so) == 1 {
+                    return 3;
+                }
+                so = so + 512;
             }
-            so = so + 512;
+            c = c + 1;
         }
     }
     if off + 512 <= kv_lend {
