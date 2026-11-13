@@ -260,10 +260,9 @@ voter treats it as opaque.
   accepted operation the native code must match the interpreter from random
   and extreme states. Checker fuzzing and prover property tests cover the
   checker itself.
-- **Oracle**: `oracle/` runs tip20_core.tl and every operation of tip20.tl,
-  in the interpreter and as native code, against Tempo's own Rust TIP-20
-  precompile, pinned as a cargo dependency. Outcomes, revert reasons and every
-  state cell are compared after every operation, across forks.
+- **Oracle**: every operation of tip20.tl, fees.tl and the precompile
+  programs, in the interpreter and as native code, against Tempo's own Rust
+  precompiles (below).
 - **Crypto**: each primitive in `src-tl/crypto/` is checked against reference
   test vectors (`tests/crypto/run.sh`), and its `ct_` functions pass the
   constant-time lint (`ctlint.tl`).
@@ -279,13 +278,164 @@ voter treats it as opaque.
   live network also needs the commonware stream handshake and framed
   transport, and a peer slot in the validators' tracked set.
 
+## Oracle
+
+The oracle runs tempolang programs against Tempo's own Rust precompiles and
+compares outcome, revert reason and every state cell after every operation,
+on both tl sides: interp.tl and gen.tl's native code. Its only Rust is the
+reference shim; everything that draws, compares, records, replays and mutates
+sessions is tl0.
+
+| Program | tl program | Reference | Forks |
+|---|---|---|---|
+| tip20 | examples/tip20.tl | TIP20Token and TIP403Registry | 7, 15 |
+| fee_manager | examples/fees.tl | TipFeeManager over real TIP-20 tokens and a TIP-403 blacklist | 12 (fees.tl models T12 on) |
+| tip403_registry | examples/precompiles/tip403_registry.tl | TIP403Registry | 15 |
+| nonce | examples/precompiles/nonce.tl | NonceManager | 15 |
+| validator_config | examples/precompiles/validator_config.tl | ValidatorConfig | 15 |
+
+### Pieces
+
+- **tl-ref** (`oracle/`, its own cargo workspace, depending on nothing in the
+  tree): `tempo-precompiles` from tempoxyz/tempo pinned as a cargo git
+  dependency, behind the wire protocol below on stdin/stdout. `full.rs` is
+  TIP-20 (a token from the TIP20Factory on a `HashMapStorageProvider`, every
+  op through the entry point `tip20/dispatch.rs` calls, under a checkpoint
+  reverted on error; it answers tip20.tl's externs from its own state, edits
+  the registry as policy admin, signs permits and sets the block time).
+  `fees.rs` and `precompiles/` serve the other programs, `proto.rs` and
+  `proto_programs.rs` the frames, and `meta.rs`/`tables.rs` hold each
+  program's state, op and key names as static tables: the shim never parses
+  tl, and a frame naming something its table lacks gets ERROR.
+- **live driver** (`src-tl/oracle/live.tl`, `src-tl/drivers/oracle_live.tl`,
+  and one generator per program, `src-tl/oracle/gen_<program>.tl`): spawns
+  tl-ref, draws a session from a seed (ops by weight over a universe of
+  actors, probes and tokens, amounts at the edges, policy edits, clock moves,
+  permits signed validly or not, edge states such as a nonce at 2^64 - 1 or a
+  policy counter near 2^64), runs each op on both tl sides and compares, and
+  can record the session as a trace.
+- **replay driver** (`src-tl/oracle/replay.tl`, `src-tl/oracle/native.tl`,
+  `src-tl/drivers/oracle_replay.tl`): replays a trace the same way.
+  `--native-mutant OP N` flips the N-th conditional jump of OP's native code;
+  `--scan` counts a trace's frames.
+- **trace mutator** (`src-tl/drivers/oracle_mutate.tl`): `oracle_mutate IN
+  OUT FLIP CELL INDEX [HEAD]` flips one OP outcome and one compared cell so a
+  replay reports exactly those two divergences; `-` turns either off and HEAD
+  cuts the trace. It always writes v3, so `oracle_mutate IN OUT - - -`
+  compacts a trace.
+- `src-tl/oracle/trc.tl`: the v3 delta codec the three drivers share.
+
+### Wire protocol
+
+All integers little-endian. `frame := u32 tag | u32 n | n x word`, a word
+being a u256 as four u64 limbs, least significant first. A name (op, state,
+extern, revert reason, env kind) is ASCII packed into one word, byte i of the
+name in byte i of the word. A request's tag says what it is; a reply's tag is
+its status: 0 OK, 1 REVERT (words: the reason name), 2 ERROR (words: the
+message).
+
+| Tag | Request | Words | OK reply |
+|---|---|---|---|
+| 1 | NEW | fork, actors, [program name, seed] | tip20: token, then the universe's addresses; others: the program's address, then the addresses |
+| 2 | OP | op name, its arguments in parameter order, [context words] | none |
+| 3 | CELLS | (state, k0, k1) x m; m = 0 repeats the previous list | value x m |
+| 4 | EXTERNS | none | (extern, key, value) x m, every one-key extern cell over the universe |
+| 5 | ENV | kind, a, b, c | none |
+| 6 | REGRANT | none | none (DEFAULT_ADMIN_ROLE back to actor 0) |
+| 7 | COUNTER | none | the TIP-403 policy id counter |
+| 8 | TIME | timestamp | none |
+| 9 | PERMIT | owner, spender, value, deadline, mode, v | none |
+| 10 | UNIVERSE | none | six counts (actors, addresses, roles, logo URIs, policy ids, simple policies), then those keys |
+| 16 | EXTERNS2 | none, or the coming OP's words | (extern, k0, k1, value) x m, two-key externs included |
+| 17 | EDIT | the edit, as text | none (only in traces of the former Rust recorder) |
+| 18 | WITNESS | an OP's words | the same words with each WITNESS argument filled by the reference |
+
+- Revert reasons are the reference's variant names (TIP20Error,
+  RolesAuthError, the inner variant of the other precompiles' errors);
+  Panic(0x11) is UnderOverflow. Cell values: amounts as u256, bools 0 or 1,
+  addresses and bytes32 as their u256, logo_uri as keccak256 of the URI.
+- A cell list over the universe is every non-extern state's cells over the
+  domains of its key types.
+- tip20 ENV kinds, as the policy admin: create (a = 1 whitelist, 0
+  blacklist), compound (sender, recipient and mint-recipient policy ids),
+  modify (policy id, account, 1 add or restrict / 0 remove). PERMIT modes:
+  valid, wrong_key, wrong_nonce, wrong_deadline, bad_v (v = the sixth word),
+  flip_v; the next EXTERNS answers permit_signature_ok by recovering that
+  signature and the next OP permit passes it to the precompile.
+- fee_manager: collect_fee_pre_tx's context word is the block's beneficiary;
+  EXTERNS2 with the OP's words prices it (amounts out, LP minted, burn
+  shares, on the state before the call). ENV kinds: blacklist (account, 1/0),
+  pause (token, 1/0), endtx (transient storage clears, as the handler does
+  after collect_fee_post_tx or a failed collect_fee_pre_tx). The fee manager
+  is a holder: FEE_MANAGER is in every address domain, is_fee_manager[a] is a
+  == FEE_MANAGER, and the reference's balanceOf(t, FEE_MANAGER) is split as
+  fees.tl does, fm_balance[t] (its obligations: pool reserves, collected
+  fees, open escrow) plus balance[t][FEE_MANAGER] (the rest). FEE_MANAGER as
+  a payer is refused ahead of the precompile by the handler's caller
+  contract (REVERT FeeManagerPays or FeeAccounting). The ghosts fee_escrow
+  and token_supply read 0 and the sum of all balances.
+- Precompile programs: TIME sets the block timestamp; ENV kinds are edge
+  states set in the reference's raw storage (nonce: ring_ptr, nonce;
+  validator_config: genesis; tip403_registry: genesis, counter), whose effect
+  the next CELLS and EXTERNS2 carry. WITNESS arguments are those a program
+  pins with a require to a cell the language can't key by yet (marked
+  "// WITNESS"): the driver sends WITNESS and runs the op with the reply.
+
+### Traces
+
+A trace is a magic word ("TLORTRC1", "TLORTRC2" or "TLORTRC3") and then
+request and reply frames in pairs, exactly as exchanged. A v1 trace (the
+former Rust recorder) is NEW, the genesis CELLS, then per step ENV or
+EXTERNS, OP and CELLS, with REGRANT every 512 steps. A v2 trace (the live
+driver) adds per seed UNIVERSE and TIME, and per step optional COUNTER, TIME,
+PERMIT, EXTERNS2 and WITNESS; one trace may hold several seeds.
+
+v3 is v2 with compaction: an OK reply to CELLS, EXTERNS or EXTERNS2 whose
+words mostly repeat the previous OK reply to the same request may be written
+with status 3, DELTA, as (index, value) pairs patching that previous reply.
+Replies to those requests are the whole state or every extern cell, so this
+takes the fee manager's 3,788-op session from 411 MB to 2.8 MB (142 KB
+gzipped). tl-ref never sends DELTA.
+
+Replaying: CELLS after an OP are compared with the tl side's state after
+running that op with the preceding EXTERNS or EXTERNS2 loaded (outcome first,
+then every cell); CELLS after anything else are loaded. A mismatch prints one
+"divergence" line and loads the reference's value, so it counts once. The
+summary is "cover: n/N ops ok and checked", then "replay: N ops, M matched, D
+divergences (C cells)" and the same "native:" line.
+
+### The gate
+
+`tests/oracle/run.sh` (no cargo; `TL0C=seed/tlc` builds the drivers) replays
+the checked-in traces of `tests/oracle/traces.txt` (gzipped v3, recorded from
+the reference) and expects every op matched on both sides and the listed
+cover; checks the mutator; and requires every planted bug of
+`tests/oracle/mutants.txt` to be caught: source edits of each program, and
+flipped jumps in native code that only the native side may report. TL_HEAVY=1
+replays the programs' traces whole (by default their first 400 ops); TL_REF
+adds live sessions and the live-only mutants (a permit nonce that never
+moves needs a permit that succeeds). FRONT names another tl0 front end: the
+precompile programs need lane lang2's, and are skipped with a message by a
+front end that rejects them.
+
+    (cd oracle && cargo build --release --bin tl-ref -j2)
+    TL_REF=oracle/target/release/tl-ref TL_HEAVY=1 tests/oracle/run.sh
+    oracle_live examples/tip20.tl oracle/target/release/tl-ref 15 1 5000 4 out.trc
+    oracle_replay examples/tip20.tl out.trc
+
+`oracle_live PROGRAM TL-REF FORK SEED STEPS [SEEDS [TRACE]]` prints a
+divergence line per mismatch and a summary per seed, and exits 1 on any
+divergence. The program is named by its file: tip20, fees, tip403_registry,
+nonce, validator_config.
+
 ## Next
 
 - Two-state specs (`ensures`, `modifies`) in check.tl.
 - tl-ledger for the rest of the payment state (TIP-403, the fee manager).
 - tl-exec, tl-proto and tl-store, each with its checker, interpreter and
   native backend.
-- The oracle extended to each new language.
+- The oracle extended to each new language, and to the remaining
+  precompiles (stablecoin_dex, account_keychain).
 
 ## Networking (src-tl/net)
 

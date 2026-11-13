@@ -1,21 +1,20 @@
-//! The wire protocol of oracle/PROTOCOL.md (v1): binary frames between a
-//! driver (tl0, or the Rust replayer below) and the reference.
-//!
-//! - Server: answers request frames from Tempo's precompile (full::Reference);
-//!   src/bin/tl-ref.rs serves it on stdin/stdout.
-//! - record: drives a Server with full.rs's generator and writes every
-//!   exchange to a trace file.
-//! - replay: the trace replayer in Rust on tl's interpreter, the executable
-//!   statement of PROTOCOL.md's replay rules that the tl0 driver mirrors.
+//! The wire protocol of docs/ARCHITECTURE.md, Oracle (v2): binary frames between a
+//! driver written in tempolang (src-tl/oracle/live.tl, replay.tl) and the
+//! reference. Server answers request frames from Tempo's precompile
+//! (full::Reference); src/bin/tl-ref.rs serves it on stdin/stdout. The
+//! drivers, the generator and the comparison live in tempolang.
 
 use std::io::{self, Read, Write};
 
 use tempo_chainspec::hardfork::TempoHardfork;
-use tempolang::{ast::Program, interp::Key, num::U256 as TlU256};
+use crate::meta::Program;
+use crate::word::U256 as TlU256;
 
-use crate::full::{self, Env, Reference, Step, Universe};
+use crate::full::{self, Env, PermitSig, Reference, Universe};
 
+/// A v1 trace; v2 traces (TIME, PERMIT, UNIVERSE frames) start with MAGIC2.
 pub const MAGIC: &[u8; 8] = b"TLORTRC1";
+pub const MAGIC2: &[u8; 8] = b"TLORTRC2";
 
 pub const NEW: u32 = 1;
 pub const OP: u32 = 2;
@@ -24,6 +23,18 @@ pub const EXTERNS: u32 = 4;
 pub const ENV: u32 = 5;
 pub const REGRANT: u32 = 6;
 pub const COUNTER: u32 = 7;
+// v2
+pub const TIME: u32 = 8;
+pub const PERMIT: u32 = 9;
+pub const UNIVERSE: u32 = 10;
+// cover (v2, programs beyond tip20)
+/// Like EXTERNS, with (state, k0, k1, value) quadruples, for two-key externs;
+/// its words may be the coming OP's (externs priced on its arguments).
+pub const EXTERNS2: u32 = 16;
+/// A raw-storage edit or fresh genesis the shim's generator made (trace only).
+pub const EDIT: u32 = 17;
+/// An OP's words; the reply fills its WITNESS arguments with the reference's values.
+pub const WITNESS: u32 = 18;
 
 pub const OK: u32 = 0;
 pub const REVERT: u32 = 1;
@@ -116,6 +127,7 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
 fn fork_of(n: u64) -> Option<TempoHardfork> {
     match n {
         7 => Some(TempoHardfork::T7),
+        12 => Some(TempoHardfork::T12),
         15 => Some(TempoHardfork::T15),
         _ => None,
     }
@@ -130,11 +142,13 @@ pub struct Server {
     pub prog: Program,
     pub state: Option<(Universe, Reference)>,
     cells: Vec<(u8, TlU256, TlU256)>,
+    /// The program NEW selected when it is not tip20 (proto_programs.rs).
+    pub alt: Option<Box<crate::proto_programs::Alt>>,
 }
 
 impl Server {
     pub fn new(prog: Program) -> Self {
-        Server { prog, state: None, cells: Vec::new() }
+        Server { prog, state: None, cells: Vec::new(), alt: None }
     }
 
     pub fn handle(&mut self, req: &Frame) -> Frame {
@@ -154,16 +168,29 @@ impl Server {
     fn serve(&mut self, req: &Frame) -> Result<Frame, String> {
         let w = &req.words;
         if req.tag == NEW {
-            if w.len() != 2 {
-                return Err("NEW takes fork, actors".into());
+            if w.len() < 2 || w.len() > 4 {
+                return Err("NEW takes fork, actors[, program[, seed]]".into());
             }
-            let fork = fork_of(small(w[0])?).ok_or("fork must be 7 or 15")?;
+            let fork = fork_of(small(w[0])?).ok_or("fork must be 7, 12 or 15")?;
+            let program = w.get(2).map(|p| unname(*p)).unwrap_or_else(|| "tip20".into());
+            self.alt = None;
+            self.cells.clear();
+            if program != "tip20" {
+                let seed = w.get(3).map(|s| small(*s)).transpose()?.unwrap_or(0);
+                let (alt, out) = crate::proto_programs::Alt::new(&program, fork, small(w[1])? as usize, seed)?;
+                self.state = None;
+                self.alt = Some(Box::new(alt));
+                return Ok(Frame::new(OK, out));
+            }
             let (u, rf) = full::universe(fork, small(w[1])? as usize);
             let mut out = vec![crate::addr_to_tl(u.token)];
             out.extend(u.addrs.iter().map(|a| crate::addr_to_tl(*a)));
             self.state = Some((u, rf));
             self.cells.clear();
             return Ok(Frame::new(OK, out));
+        }
+        if let Some(alt) = self.alt.as_mut() {
+            return alt.serve(req, &mut self.cells);
         }
         let prog = &self.prog;
         let (u, rf) = self.state.as_mut().ok_or("no token: send NEW first")?;
@@ -224,170 +251,47 @@ impl Server {
                 Ok(Frame::new(OK, vec![]))
             }
             COUNTER => Ok(Frame::new(OK, vec![TlU256::from_u64(rf.policy_counter())])),
+            TIME => {
+                if w.len() != 1 {
+                    return Err("TIME takes the block timestamp".into());
+                }
+                rf.set_timestamp(crate::from_tl(w[0]));
+                Ok(Frame::new(OK, vec![]))
+            }
+            PERMIT => {
+                if w.len() != 6 {
+                    return Err("PERMIT takes owner, spender, value, deadline, mode, v".into());
+                }
+                let sig = match unname(w[4]).as_str() {
+                    "valid" => PermitSig::Valid,
+                    "wrong_key" => PermitSig::WrongKey,
+                    "wrong_nonce" => PermitSig::WrongNonce,
+                    "wrong_deadline" => PermitSig::WrongDeadline,
+                    "bad_v" => PermitSig::BadV(u8::try_from(small(w[5])?).map_err(|_| "v above 255")?),
+                    "flip_v" => PermitSig::FlipV,
+                    m => return Err(format!("unknown PERMIT mode {m}")),
+                };
+                rf.prepare_permit(&w[..4], sig);
+                Ok(Frame::new(OK, vec![]))
+            }
+            UNIVERSE => {
+                let uris = full::logo_uris();
+                let mut out = vec![
+                    TlU256::from_u64(u.n_actors as u64),
+                    TlU256::from_u64(u.addrs.len() as u64),
+                    TlU256::from_u64(u.roles.len() as u64),
+                    TlU256::from_u64(uris.len() as u64),
+                    TlU256::from_u64(u.policies.len() as u64),
+                    TlU256::from_u64(rf.simple.len() as u64),
+                ];
+                out.extend(u.addrs.iter().map(|a| crate::addr_to_tl(*a)));
+                out.extend(u.roles.iter().map(|r| full::b256_to_tl(*r)));
+                out.extend(uris.iter().map(|(id, _)| *id));
+                out.extend(u.policies.iter().map(|p| TlU256::from_u64(*p)));
+                out.extend(rf.simple.iter().map(|(id, _)| TlU256::from_u64(*id)));
+                Ok(Frame::new(OK, out))
+            }
             t => Err(format!("unknown request tag {t}")),
         }
     }
-}
-
-fn env_frame(e: Env, u: &Universe) -> Frame {
-    let (k, a, b, c) = match e {
-        Env::CreatePolicy { whitelist } => ("create", whitelist as u64, 0, 0),
-        Env::CreateCompound { sender, recipient, mint } => ("compound", sender, recipient, mint),
-        Env::Modify { policy, account, set } => {
-            let w = vec![
-                name("modify"),
-                TlU256::from_u64(policy),
-                crate::addr_to_tl(u.addrs[account]),
-                TlU256::from_u64(set as u64),
-            ];
-            return Frame::new(ENV, w);
-        }
-    };
-    Frame::new(ENV, vec![name(k), TlU256::from_u64(a), TlU256::from_u64(b), TlU256::from_u64(c)])
-}
-
-/// Record one seed: drive a Server with full.rs's generator for steps steps
-/// and write the trace to out. Returns the number of OP requests.
-pub fn record(
-    prog: &Program,
-    fork: TempoHardfork,
-    seed: u64,
-    steps: usize,
-    actors: usize,
-    out: &mut impl Write,
-) -> io::Result<u64> {
-    let mut server = Server::new(prog.clone());
-    out.write_all(MAGIC)?;
-    let mut ex = |server: &mut Server, req: Frame| -> io::Result<Frame> {
-        let rep = server.handle(&req);
-        write_frame(out, &req)?;
-        write_frame(out, &rep)?;
-        assert_ne!(rep.tag, ERROR, "server error: {:?}", rep.words.iter().map(|w| unname(*w)).collect::<String>());
-        Ok(rep)
-    };
-    let fork_n = if fork == TempoHardfork::T7 { 7 } else { 15 };
-    ex(&mut server, Frame::new(NEW, vec![TlU256::from_u64(fork_n), TlU256::from_u64(actors as u64)]))?;
-    let (u, _) = server.state.as_ref().expect("token");
-    let cells = full::cell_list(prog, u);
-    let mut list = Vec::with_capacity(cells.len() * 3);
-    for c in &cells {
-        list.extend([name(&prog.states[c.0 as usize].name), c.1, c.2]);
-    }
-    let mut values = ex(&mut server, Frame::new(CELLS, list))?.words;
-    let mut rng = crate::Rng(seed);
-    let mut ops = 0;
-    for step in 0..steps {
-        if step % 512 == 511 {
-            ex(&mut server, Frame::new(REGRANT, vec![]))?;
-            values = ex(&mut server, Frame::new(CELLS, vec![]))?.words;
-        }
-        let counter = ex(&mut server, Frame::new(COUNTER, vec![]))?.words[0].0[0];
-        let (u, rf) = server.state.as_ref().expect("token");
-        let view = full::View { prog, cells: &cells, values: &values };
-        let s = full::gen_step(&mut rng, prog, u, &view, counter, &rf.simple);
-        match s {
-            Step::Env(e) => {
-                let f = env_frame(e, u);
-                ex(&mut server, f)?;
-            }
-            Step::Op { op, args } => {
-                ex(&mut server, Frame::new(EXTERNS, vec![]))?;
-                let mut w = vec![name(&prog.ops[op].name)];
-                w.extend(args);
-                ex(&mut server, Frame::new(OP, w))?;
-                ops += 1;
-            }
-        }
-        values = ex(&mut server, Frame::new(CELLS, vec![]))?.words;
-    }
-    Ok(ops)
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Replay {
-    pub ops: u64,
-    pub matched: u64,
-    /// (step, op, what): outcome or cell mismatches.
-    pub divergences: Vec<(u64, String, String)>,
-}
-
-/// Replay a trace through tl's interpreter by PROTOCOL.md's rules.
-pub fn replay(prog: &Program, trace: &mut impl Read) -> Result<Replay, String> {
-    let mut magic = [0u8; 8];
-    trace.read_exact(&mut magic).map_err(|e| e.to_string())?;
-    if &magic != MAGIC {
-        return Err("not a TLORTRC1 trace".into());
-    }
-    let mut interp = tempolang::interp::Interp::new(prog);
-    let mut cells: Vec<(u8, TlU256, TlU256)> = Vec::new();
-    let mut out = Replay::default();
-    // The last OP and its result, awaiting the CELLS after it.
-    let mut pending: Option<(String, bool)> = None;
-    while let Some(req) = read_frame(trace).map_err(|e| e.to_string())? {
-        let rep = read_frame(trace).map_err(|e| e.to_string())?.ok_or("request without reply")?;
-        match req.tag {
-            CELLS => {
-                if !req.words.is_empty() {
-                    cells = req
-                        .words
-                        .chunks(3)
-                        .map(|t| {
-                            let s = unname(t[0]);
-                            prog.state(&s).map(|i| (i as u8, t[1], t[2])).ok_or(format!("no state {s}"))
-                        })
-                        .collect::<Result<_, _>>()?;
-                }
-                if rep.words.len() != cells.len() {
-                    return Err("CELLS reply length".into());
-                }
-                let mut bad = Vec::new();
-                for (c, v) in cells.iter().zip(&rep.words) {
-                    let k = Key { state: c.0, k0: c.1, k1: c.2 };
-                    if pending.is_some() && interp.state.get(&k) != *v {
-                        bad.push(format!(
-                            "{}[{}][{}] tl={} ref={}",
-                            prog.states[c.0 as usize].name,
-                            c.1,
-                            c.2,
-                            interp.state.get(&k),
-                            v
-                        ));
-                    }
-                    interp.state.put(k, *v);
-                }
-                if let Some((op, outcome_ok)) = pending.take() {
-                    out.ops += 1;
-                    if bad.is_empty() && outcome_ok {
-                        out.matched += 1;
-                    } else if !bad.is_empty() {
-                        out.divergences.push((out.ops, op, bad.join("; ")));
-                    }
-                }
-            }
-            EXTERNS => {
-                for t in rep.words.chunks(3) {
-                    let s = unname(t[0]);
-                    let i = prog.state(&s).ok_or(format!("no extern {s}"))? as u8;
-                    interp.state.put(Key { state: i, k0: t[1], k1: TlU256::ZERO }, t[2]);
-                }
-            }
-            OP => {
-                let op_name = unname(req.words[0]);
-                let op = prog.op(&op_name).ok_or(format!("no op {op_name}"))?;
-                let got = match interp.call(op, &req.words[1..]) {
-                    tempolang::interp::Outcome::Ok => None,
-                    tempolang::interp::Outcome::Revert(e) => Some(e.to_string()),
-                    tempolang::interp::Outcome::Fault(f) => Some(format!("Fault({f})")),
-                };
-                let want = if rep.tag == OK { None } else { Some(unname(rep.words[0])) };
-                let same = got == want;
-                if !same {
-                    out.divergences.push((out.ops + 1, op_name.clone(), format!("outcome tl={got:?} ref={want:?}")));
-                }
-                pending = Some((op_name, same));
-            }
-            _ => {}
-        }
-    }
-    Ok(out)
 }

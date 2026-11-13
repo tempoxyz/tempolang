@@ -196,3 +196,56 @@ fn sys_run_capture(av: u64, dst: u64, cap: u64) -> u64 {
     sys_status = sys_wait(pid);
     return n;
 }
+
+// Spawn argv (a 0-terminated array of string addresses, argv[0] the path)
+// with both its stdin and stdout on pipes: flushes rt.tl's out buffer, and
+// returns the child's pid with sys_wfd (writes reach the child's stdin) and
+// sys_rfd (reads its stdout). A failed execve exits the child with 127.
+var sys_wfd: u64;
+fn sys_spawn_pipes(av: u64) -> u64 {
+    flush();
+    let fds = arena_alloc(16);
+    if syscall6(SYS_PIPE2, fds, 0, 0, 0, 0, 0) != 0 {
+        exit(4);
+    }
+    if syscall6(SYS_PIPE2, fds + 8, 0, 0, 0, 0, 0) != 0 {
+        exit(4);
+    }
+    let in_r = load64(fds) & 4294967295;
+    let in_w = load64(fds) >> 32;
+    let out_r = load64(fds + 8) & 4294967295;
+    let out_w = load64(fds + 8) >> 32;
+    let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        exit(4);
+    }
+    if pid == 0 {
+        syscall6(SYS_DUP2, in_r, 0, 0, 0, 0, 0);
+        syscall6(SYS_DUP2, out_w, 1, 0, 0, 0, 0);
+        sys_close(in_r);
+        sys_close(in_w);
+        sys_close(out_r);
+        sys_close(out_w);
+        let envp = arena_alloc(8);
+        syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
+        exit(127);
+    }
+    sys_close(in_r);
+    sys_close(out_w);
+    sys_wfd = in_w;
+    sys_rfd = out_r;
+    return pid;
+}
+
+// Write n bytes at addr to fd; 1 on failure.
+fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel 1073741824 {
+        let r = syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
+        if slt(r, 0) == 1 || r == 0 {
+            return 1;
+        }
+        k = k + r;
+    }
+    return 0;
+}

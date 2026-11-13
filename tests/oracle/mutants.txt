@@ -1,0 +1,29 @@
+# Planted bugs the oracle must catch (tests/oracle/run.sh). One per line:
+#   source|NAME|PROGRAM|TRACE|LINE|REPLACEMENT   the program with its first line
+#       LINE replaced (an empty REPLACEMENT leaves an empty line) diverges on
+#       TRACE (a non-tip20 trace: its first HEAD ops unless TL_HEAVY)
+#   native|NAME|PROGRAM|TRACE|OP|N               the N-th conditional jump of OP's
+#       native code flipped diverges on the native side only
+#   live|NAME|PROGRAM|-|LINE|REPLACEMENT         caught by a live session (TL_REF)
+source|claim_rewards-no-policy|examples/tip20.tl|tip20-T15-0|    require may_send[TOKEN] && may_receive[sender] else PolicyForbids;|
+native|transfer-paused-jcc|examples/tip20.tl|tip20-T7-0|transfer|0
+native|transfer-overflow-jcc|examples/tip20.tl|tip20-T7-0|transfer|5
+native|mint-jcc|examples/tip20.tl|tip20-T7-0|mint|0
+live|claim_rewards-no-policy|examples/tip20.tl|-|    require may_send[TOKEN] && may_receive[sender] else PolicyForbids;|
+live|permit-no-nonce|examples/tip20.tl|-|    permit_nonces[owner] += 1;|
+live|permit-no-root-key-check|examples/tip20.tl|-|    require !root_key_retired[owner] else RootKeyRetired;|
+source|fm-no-cannot-change|examples/fees.tl|fee_manager-T12|    require sender != beneficiary else CannotChangeWithinBlock;|
+source|fm-pre-tx-no-send-policy|examples/fees.tl|fee_manager-T12|    require may_send[user_token][fee_payer] else PolicyForbids;|
+source|fm-no-user-token-write|examples/fees.tl|fee_manager-T12|    user_tokens[sender] = token;|
+source|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require policy_admin[policy_id][sender] else Unauthorized;|
+source|r-create-type-lt|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require requested_type <= BLACKLIST else IncompatiblePolicyType;|    require requested_type < BLACKLIST else IncompatiblePolicyType;
+source|r-binding-no-set|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    binding_is_set[token] = true;|
+source|n-no-key-check|examples/precompiles/nonce.tl|nonce-T15|    require nonce_key != 0 else InvalidNonceKey;|
+source|n-expiry-lt|examples/precompiles/nonce.tl|nonce-T15|    require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;|    require valid_before - block_timestamp < MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
+source|n-no-seen-write|examples/precompiles/nonce.tl|nonce-T15|    expiring_nonce_seen[hash] = valid_before;|
+source|v-add-no-exists|examples/precompiles/validator_config.tl|validator_config-T15|    require registered[new_validator] == 0 else ValidatorAlreadyExists;|
+source|v-by-index-le|examples/precompiles/validator_config.tl|validator_config-T15|    require index < validator_count else ValidatorNotFound;|    require index <= validator_count else ValidatorNotFound;
+source|v-add-no-addrs-write|examples/precompiles/validator_config.tl|validator_config-T15|    v_addrs[validator_count] = addrs;|
+native|v-add-jcc|examples/precompiles/validator_config.tl|validator_config-T15|add_validator|0
+native|v-change-owner-jcc|examples/precompiles/validator_config.tl|validator_config-T15|change_owner|0
+native|v-update-jcc|examples/precompiles/validator_config.tl|validator_config-T15|update_validator|1

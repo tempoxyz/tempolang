@@ -1,8 +1,9 @@
 // The oracle's replay driver (built from rt.tl u256.tl lex.tl parse.tl
-// num.tl prover.tl check.tl interp.tl sys.tl oracle/replay.tl
-// drivers/oracle_replay.tl):
+// num.tl prover.tl check.tl interp.tl sys.tl x86.tl gen.tl
+// oracle/native.tl oracle/replay.tl drivers/oracle_replay.tl):
 //
 //   oracle_replay PROGRAM.tl TRACE.trc
+//   oracle_replay PROGRAM.tl TRACE.trc --native-mutant OP N
 //   oracle_replay --scan TRACE.trc
 //
 // parses PROGRAM with parse.tl (a parse error prints "error <kind> <line>"
@@ -12,6 +13,11 @@
 // summary "replay: N ops, M matched, D divergences (C cells)". Exit status:
 // 0 when every op matched, 1 on any divergence, 2 on a bad trace, a
 // rejected program or a trace naming a state or extern the program lacks.
+// Every op runs on two tl sides against the trace's reference: interp.tl
+// and gen.tl's native code (oracle/native.tl), which adds a "native: ..."
+// summary line. --native-mutant flips the condition of the N-th jcc in op
+// OP's native code (a backend bug only the native side shows; an unknown op
+// or N past its jccs exits 2).
 // --scan reads the trace's frames without a program and prints what it
 // holds ("scan: N ops (ok, revert, error), ... over C cells").
 
@@ -31,8 +37,37 @@ fn count_diags() -> u64 {
     return n;
 }
 
+// The decimal at p (sys_n digits).
+fn dec_arg(p: u64, n: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < n fuel 20 {
+        v = v * 10 + load8(p + i) - '0';
+        i = i + 1;
+    }
+    return v;
+}
+
+// The op named by the NUL-terminated string at p (n bytes), or NIL.
+fn op_arg(p: u64, n: u64) -> u64 {
+    let o = 0;
+    while o < n_ops fuel MAX_OPS {
+        if op_e[o] - op_s[o] == n {
+            let i = 0;
+            while i < n && load8(p + i) == src[op_s[o] + i] fuel 4096 {
+                i = i + 1;
+            }
+            if i == n {
+                return o;
+            }
+        }
+        o = o + 1;
+    }
+    return NIL;
+}
+
 fn main() -> u64 {
-    if argc() != 3 {
+    if argc() != 3 && argc() != 6 {
         exit(2);
     }
     let prog = sys_argv(1);
@@ -58,6 +93,17 @@ fn main() -> u64 {
         exit(2);
     }
     interp_init();
+    nat_init();
+    rp_native = 1;
+    if argc() == 6 {
+        let mo = sys_argv(4);
+        let op = op_arg(mo, sys_n);
+        let mn = sys_argv(5);
+        if op == NIL {
+            exit(2);
+        }
+        nat_mutate(op, dec_arg(mn, sys_n));
+    }
     if replay(trace) != 0 {
         flush();
         exit(1);

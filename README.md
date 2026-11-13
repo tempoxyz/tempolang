@@ -23,8 +23,10 @@ code is tested against it.
   by side from a seed, plus native fuzzing and checker fuzzing.
 - **Crypto in tl0**: keccak, SHA-256, secp256k1, P-256, WebAuthn and BLS12-381
   under [src-tl/crypto/](src-tl/crypto), with a constant-time lint.
-- **Oracle**: [oracle/](oracle) runs tip20_core.tl and all of tip20.tl against
-  Tempo's own Rust TIP-20 precompile.
+- **Oracle**: every operation of tip20.tl, fees.tl and the TIP-403 registry,
+  nonce and validator config programs runs, interpreted and native, against
+  Tempo's own Rust precompiles ([oracle/](oracle) is the reference shim; the
+  drivers are tl0 under [src-tl/oracle/](src-tl/oracle)).
 
 ## Build and test
 
@@ -32,10 +34,11 @@ code is tested against it.
     bash scripts/test.sh          every test (TL_HEAVY=1 adds the long runs)
     scripts/build0.sh -o tlc $(sed 's|^|src-tl/|' src-tl/tlc.files)
     ./tlc check examples/tip20.tl
-    sh scripts/oracle-setup.sh && (cd oracle && cargo test --release -j2)
+    tests/oracle/run.sh           the oracle's gate (TL_REF=oracle/target/release/tl-ref adds live runs)
 
 After a change to src-tl/, sh scripts/bootstrap.sh --update rebuilds the seed.
-The oracle is the one Rust crate: Tempo's reference behind tl-ref.
+The Rust left is test-only: oracle/ (Tempo's reference behind tl-ref) and
+net-shim/ (real commonware peers for tests/net/interop.sh).
 
 The native backend, tl0 and the DST need x86-64 Linux.
 

@@ -4718,10 +4718,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tempolang"
-version = "0.1.0"
-
-[[package]]
 name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4814,7 +4810,6 @@ dependencies = [
  "tempo-chainspec",
  "tempo-precompiles",
  "tempo-primitives",
- "tempolang",
 ]
 
 [[package]]
