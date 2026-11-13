@@ -1,50 +1,32 @@
 #!/bin/sh
-# Keccak-256 / SHA3-256 vectors and throughput for src-tl/crypto/keccak.tl.
-# usage: tests/crypto/keccak/run.sh [TLC] [N_RANDOM] [BENCH_MIB]
+# Keccak-256 / SHA3-256 vectors for src-tl/crypto/keccak.tl: the published
+# Keccak/NIST/Ethereum vectors (published.txt), every length 0..299 (the rate
+# is 136), rate-boundary lengths up to 65535 and random messages, frozen with
+# pycryptodome's keccak and hashlib's sha3_256 as oracles (frozen/). The
+# driver also checks that the fast and reference permutations and the arena
+# and buffer paths agree. Throughput: tests/crypto/bench.sh.
+# usage: tests/crypto/keccak/run.sh [TLC]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 tlc=${1:-$root/tests/crypto/tlc.sh}
-nrand=${2:-300}
-mib=${3:-32}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cd "$root/src-tl"
+# vec FILE: a vector file, gunzipped when it ends in .gz
+vec() { case $1 in *.gz) gzip -dc "$1" ;; *) cat "$1" ;; esac; }
 "$tlc" build0 rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/drivers/keccak.tl -o "$out/keccak" >/dev/null
-n=$(python3 "$here/vectors.py" "$out" "$nrand")
-"$out/keccak" < "$out/msgs.txt" > "$out/got.txt" || { echo "keccak: driver exit $?"; exit 1; }
-if ! cmp -s "$out/got.txt" "$out/expected.txt"; then
-  diff "$out/got.txt" "$out/expected.txt" | head -5
+# the same driver on x86_jit.tl's generated permutation (keccak_use_jit)
+sed 's/^fn main() -> u64 {/fn main() -> u64 {\n    keccak_use_jit();/' crypto/drivers/keccak.tl > "$out/jit.tl"
+grep -q 'keccak_use_jit' "$out/jit.tl" || { echo "keccak: driver changed shape"; exit 1; }
+"$tlc" build0 rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/x86_jit.tl crypto/keccak_jit.tl "$out/jit.tl" -o "$out/keccakjit" >/dev/null
+vec "$here/frozen/msgs.txt.gz" | "$out/keccak" > "$out/got.txt" || { echo "keccak: driver failed"; exit 1; }
+if ! cmp -s "$out/got.txt" "$here/frozen/expected.txt"; then
+  diff "$out/got.txt" "$here/frozen/expected.txt" | head -5
   echo "keccak: FAIL"
   exit 1
 fi
-echo "keccak: $n vectors pass (keccak256 + sha3-256; fast and reference permutations, arena and buffer paths agree)"
-# Throughput in CPU time (user + sys of the process), so a loaded machine
-# skews it less than wall time.
-python3 - "$out/keccak" "$mib" <<'PY'
-import resource, subprocess, sys, time
-from Crypto.Hash import keccak
-exe, mib = sys.argv[1], int(sys.argv[2])
-def cpu(args):
-    a = resource.getrusage(resource.RUSAGE_CHILDREN)
-    subprocess.run(args, stdout=subprocess.DEVNULL, check=True)
-    b = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return (b.ru_utime - a.ru_utime) + (b.ru_stime - a.ru_stime)
-fast = max(mib / cpu([exe, "bench", str(mib)]) for _ in range(3))
-ref = 4 / cpu([exe, "ref", "4"])
-small = max(200000 / cpu([exe, "small", "200000"]) for _ in range(3))
-buf = bytes(range(256)) * 4096
-best = 0
-for _ in range(3):
-    t = time.process_time()
-    for _ in range(mib):
-        keccak.new(digest_bits=256, data=buf).digest()
-    best = max(best, mib / (time.process_time() - t))
-t = time.process_time()
-d = bytes(64)
-for _ in range(200000):
-    d = keccak.new(digest_bits=256, data=d[:32] + d[:32]).digest()
-small_ref = 200000 / (time.process_time() - t)
-print("keccak 64-byte hashes/s (CPU time): tl0 %.0f, pycryptodome %.0f (python call overhead included)" % (small, small_ref))
-print("keccak MiB/s (CPU time, best of 3): tl0 fast %.1f, tl0 reference permutation %.1f, pycryptodome C %.1f" % (fast, ref, best))
-PY
+echo "keccak: $(wc -l < "$here/frozen/expected.txt") vectors pass (keccak256 + sha3-256; fast and reference permutations, arena and buffer paths agree)"
+vec "$here/frozen/msgs.txt.gz" | "$out/keccakjit" > "$out/got.txt" || { echo "keccak (jit): driver failed"; exit 1; }
+cmp -s "$out/got.txt" "$here/frozen/expected.txt" || { diff "$out/got.txt" "$here/frozen/expected.txt" | head -5; echo "keccak (jit): FAIL"; exit 1; }
+echo "keccak (jit): $(wc -l < "$here/frozen/expected.txt") vectors pass (x86_jit.tl permutation against the reference permutation and the oracle)"

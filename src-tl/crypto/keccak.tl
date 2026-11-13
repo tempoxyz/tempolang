@@ -40,6 +40,9 @@ var k_ready: u64;
 var k_use_ref: u64;
 var kb: [u64; 25];
 var kc: [u64; 5];
+var k_jit_fn: u64;   // 0: ct_keccak_f; else x86_jit.tl's xj_keccak_build()
+var k_jit_st: u64;   // its state (lanes || scratch || krc || count), then
+                     // a 136-byte block at + 608 and zeros at + 744
 
 fn keccak_init() -> u64 {
     krc[0] = 0x0000000000000001;
@@ -137,7 +140,70 @@ fn keccak_permute() -> u64 {
     if k_use_ref == 1 {
         return ct_keccak_f_ref();
     }
+    if k_jit_fn != 0 {
+        return keccak_permute_jit();
+    }
     return ct_keccak_f();
+}
+
+// kst through the generated code: in, absorb the zero block, out.
+fn keccak_permute_jit() -> u64 {
+    let st = k_jit_st;
+    let i = 0;
+    while i < 25 fuel 25 {
+        store64(st + 8 * i, kst[i]);
+        i = i + 1;
+    }
+    store64(st + 600, 1);
+    call2(k_jit_fn, st, st + 744);
+    i = 0;
+    while i < 25 fuel 25 {
+        kst[i] = load64(st + 8 * i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// keccak256(src, n, dst) on the generated code: the whole blocks straight
+// from src, then the padded last block, built at st + 608.
+fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
+    let st = k_jit_st;
+    let i = 0;
+    while i < 25 fuel 25 {
+        store64(st + 8 * i, 0);
+        i = i + 1;
+    }
+    let nb = n / KECCAK_RATE;
+    if nb != 0 {
+        store64(st + 600, nb);
+        call2(k_jit_fn, st, src);
+    }
+    let off = nb * KECCAK_RATE;
+    let rem = n - off;
+    let blk = st + 608;
+    i = 0;
+    while i < 17 fuel 17 {
+        store64(blk + 8 * i, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i + 8 <= rem fuel 17 {
+        store64(blk + i, load64(src + off + i));
+        i = i + 8;
+    }
+    while i < rem fuel 8 {
+        store8(blk + i, load8(src + off + i));
+        i = i + 1;
+    }
+    store8(blk + rem, 0x01);
+    store8(blk + KECCAK_RATE - 1, load8(blk + KECCAK_RATE - 1) | 0x80);
+    store64(st + 600, 1);
+    call2(k_jit_fn, st, blk);
+    store64(dst, load64(st));
+    store64(dst + 8, load64(st + 8));
+    store64(dst + 16, load64(st + 16));
+    store64(dst + 24, load64(st + 24));
+    return 0;
 }
 
 fn keccak_reset() -> u64 {
@@ -261,13 +327,68 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
 
 // keccak256 of n bytes at arena address src, digest stored at arena
 // address dst (32 bytes). Returns 0. The adapter other lanes call.
+//
+// Word-wise absorb, pad and squeeze: the trie's 20..64-byte inputs spent
+// most of their time in keccak_reset's 200 byte stores, keccak_final's
+// byte-wise word assembly and the byte-wise squeeze. Leaves kout/kh as they
+// were (callers wanting them use keccak256_mem). src may equal dst.
 fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
-    keccak256_mem(src, n);
+    if k_ready == 0 {
+        keccak_init();
+    }
+    if k_jit_fn != 0 {
+        return keccak256_jit(src, n, dst);
+    }
     let i = 0;
-    while i < 32 fuel 32 {
-        store8(dst + i, kout[i]);
+    while i < 25 fuel 25 {
+        kst[i] = 0;
         i = i + 1;
     }
+    let off = 0;
+    while n - off >= KECCAK_RATE fuel 1099511627776 {
+        let p = src + off;
+        kst[0] = kst[0] ^ load64(p);
+        kst[1] = kst[1] ^ load64(p + 8);
+        kst[2] = kst[2] ^ load64(p + 16);
+        kst[3] = kst[3] ^ load64(p + 24);
+        kst[4] = kst[4] ^ load64(p + 32);
+        kst[5] = kst[5] ^ load64(p + 40);
+        kst[6] = kst[6] ^ load64(p + 48);
+        kst[7] = kst[7] ^ load64(p + 56);
+        kst[8] = kst[8] ^ load64(p + 64);
+        kst[9] = kst[9] ^ load64(p + 72);
+        kst[10] = kst[10] ^ load64(p + 80);
+        kst[11] = kst[11] ^ load64(p + 88);
+        kst[12] = kst[12] ^ load64(p + 96);
+        kst[13] = kst[13] ^ load64(p + 104);
+        kst[14] = kst[14] ^ load64(p + 112);
+        kst[15] = kst[15] ^ load64(p + 120);
+        kst[16] = kst[16] ^ load64(p + 128);
+        keccak_permute();
+        off = off + KECCAK_RATE;
+    }
+    // last partial block: whole words, then word w's bytes little-endian,
+    // then the 0x01 .. 0x80 padding xored in as words
+    let rem = n - off;
+    let w = rem / 8;
+    i = 0;
+    while i < w fuel 17 {
+        kst[i] = kst[i] ^ load64(src + off + 8 * i);
+        i = i + 1;
+    }
+    let t = 0;
+    let j = rem;
+    while j > 8 * w fuel 8 {
+        j = j - 1;
+        t = (t << 8) | load8(src + off + j);
+    }
+    kst[w] = kst[w] ^ t ^ (1 << (8 * (rem - 8 * w)));
+    kst[16] = kst[16] ^ 0x8000000000000000;
+    keccak_permute();
+    store64(dst, kst[0]);
+    store64(dst + 8, kst[1]);
+    store64(dst + 16, kst[2]);
+    store64(dst + 24, kst[3]);
     return 0;
 }
 

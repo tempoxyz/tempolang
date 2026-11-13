@@ -2,8 +2,9 @@
 // build0 rt.tl x86.tl crypto/x86_crypto.tl crypto/x86_jit.tl
 // crypto/drivers/x86_crypto.tl -o x). "x asm" prints
 // a GNU as (AT&T) listing of pseudo-random instances of every form; "x hex"
-// prints the bytes this encoder produces for the same instances, as hex.
-// tests/crypto/x86/run.sh assembles the listing and compares.
+// prints the bytes this encoder produces for the same instances, as hex;
+// "x fn" prints x86_jit.tl's generated SHA-NI sha256 function and cpuid
+// probe as hex. tests/crypto/x86/run.sh assembles the listings and compares.
 
 var mode: [u8; 8];
 var rng: u64;
@@ -68,17 +69,24 @@ fn put_name(k: u64) -> u64 {
 
 fn main() -> u64 {
     argv(1, mode, 0, 8);
+    if mode[0] == 'f' {
+        return xjn_fn_main();
+    }
     let asm = mode[0] == 'a';
     rng = 12345;
     let n = 0;
     dbuf = arena_alloc(64);
-    while n < 3400 fuel 3400 {
+    while n < 4700 fuel 4700 {
       if n >= 1400 {
         if !asm {
             xj_code = dbuf;
             xj_pos = 0;
         }
-        xj_case((n - 1400) % 20, asm);
+        let xk = (n - 1400) % 20;
+        if n >= 3400 {
+            xk = 20 + (n - 3400) % 13;
+        }
+        xj_case(xk, asm);
         if !asm {
             let i = 0;
             while i < xj_pos fuel 32 {
@@ -319,6 +327,9 @@ fn sval(m: u64, neg: u64) -> u64 {
 }
 
 fn xj_case(k: u64, asm: u64) -> u64 {
+    if k >= 20 {
+        return xjn_case(k, asm);
+    }
     let a = next(16);
     let b = next(16);
     let w = 1 - (k % 2);           // even kinds 64-bit, odd 32-bit (k < 12)
@@ -507,3 +518,127 @@ fn put_rn(r: u64) -> u64 {
     put('r');
     return put_num(r);
 }
+
+// ---- crypto/x86_jit.tl SHA-extension forms (13 kinds, instances
+// 3400..4699): xmm reg-reg, imm8, movdqu [base + disp32] and cpuid.
+
+var xjn_names: [u8; 160] = "movdqa paddd punpckhqdq pshufb pshufd palignr pblendw sha256rnds2 sha256msg1 sha256msg2 movdqu movdqu cpuid ";
+
+fn put_xjn_name(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while w < k fuel 16 {
+        while xjn_names[i] != ' ' fuel 160 {
+            i = i + 1;
+        }
+        i = i + 1;
+        w = w + 1;
+    }
+    while xjn_names[i] != ' ' fuel 160 {
+        put(xjn_names[i]);
+        i = i + 1;
+    }
+    return put(' ');
+}
+
+fn put_x(r: u64) -> u64 {
+    put('%');
+    put_s3('x', 'm', 'm');
+    return put_num(r);
+}
+
+fn xjn_case(k: u64, asm: u64) -> u64 {
+    let a = next(16);
+    let b = next(16);
+    let ib = next(256);
+    let dm = next(2147483648);
+    let dneg = next(2);
+    if next(4) == 0 {
+        dm = next(256);
+    }
+    let disp = sval(dm, dneg);
+    let j = k - 20;
+    if asm {
+        if j == 10 || j == 11 {
+            put_d32();
+        }
+        put_xjn_name(j);
+        if j == 12 {
+            return 0;
+        }
+        if j == 10 {
+            put_mem(dm, dneg, b);
+            cm();
+            return put_x(a);
+        }
+        if j == 11 {
+            put_x(a);
+            cm();
+            return put_mem(dm, dneg, b);
+        }
+        if j >= 4 && j <= 6 {
+            put_imm(ib);
+            cm();
+        }
+        put_x(b);
+        cm();
+        return put_x(a);
+    }
+    if j == 0 {
+        return xjn_movdqa(a, b);
+    }
+    if j == 1 {
+        return xjn_paddd(a, b);
+    }
+    if j == 2 {
+        return xjn_punpckhqdq(a, b);
+    }
+    if j == 3 {
+        return xjn_pshufb(a, b);
+    }
+    if j == 4 {
+        return xjn_pshufd(a, b, ib);
+    }
+    if j == 5 {
+        return xjn_palignr(a, b, ib);
+    }
+    if j == 6 {
+        return xjn_pblendw(a, b, ib);
+    }
+    if j == 7 {
+        return xjn_sha256rnds2(a, b);
+    }
+    if j == 8 {
+        return xjn_sha256msg1(a, b);
+    }
+    if j == 9 {
+        return xjn_sha256msg2(a, b);
+    }
+    if j == 10 {
+        return xjn_movdqu_load(a, b, disp);
+    }
+    if j == 11 {
+        return xjn_movdqu_store(b, disp, a);
+    }
+    return xjn_cpuid();
+}
+
+// "x fn": the generated SHA-NI sha256 function and the cpuid probe as two
+// hex lines.
+fn xjn_dump(code: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 65536 {
+        put(hexd(load8(code + i) >> 4));
+        put(hexd(load8(code + i) & 15));
+        i = i + 1;
+    }
+    return put('\n');
+}
+
+fn xjn_fn_main() -> u64 {
+    xjn_dump(xjn_sha256_build(), xjn_len);
+    xjn_dump(xjn_probe_build(), xjn_probe_len);
+    flush();
+    return 0;
+}
+

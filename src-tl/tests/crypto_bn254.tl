@@ -1,8 +1,8 @@
 // BN254 precompiles (crypto/bn254_precompile.tl over crypto/bn254.tl) on
 // the committed vectors: go-ethereum's bn256{Add,ScalarMul,Pairing}.json and
-// hand-built invalid inputs (tests/crypto/bn254/published.txt) and a frozen
-// sample of random py_ecc vectors (tests/crypto/bn254/frozen, made by
-// tests/crypto/bn254/vectors.py OUT 12 13). drivers/bn254.tl checks each
+// hand-built invalid inputs (tests/crypto/bn254/published.txt) and 40 frozen
+// random add / mul / pairing cases checked by py_ecc
+// (tests/crypto/bn254/frozen/random.txt). drivers/bn254.tl checks each
 // line and exits 1 on a mismatch. Run by scripts/test.sh.
 
 var tbn_f0: [u8; 64] = "tests/crypto/bn254/published.txt";

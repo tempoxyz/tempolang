@@ -125,6 +125,8 @@ fn ct_cp_xor(src: u64, dst: u64, k: u64) -> u64 {
 }
 
 // ChaCha20 over n bytes from block counter ctr (state already set up).
+// ct-entry
+// ct-public: ctr src n dst
 fn cp_stream(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
     let p = 0;
     let c = ctr;
@@ -266,6 +268,8 @@ fn ct_cp_poly_block(hibit: u64) -> u64 {
 // Feed n bytes at a: full blocks, then (pad = 1) an RFC 8439 2.5 final
 // partial block with its 0x01 byte, or (pad = 0) a zero-padded full block
 // as the AEAD's pad16 needs.
+// ct-entry
+// ct-public: a n pad
 fn cp_poly_feed(a: u64, n: u64, pad: u64) -> u64 {
     let p = 0;
     while n - p >= 16 fuel 1099511627776 {
@@ -382,6 +386,8 @@ fn ct_cp_otk() -> u64 {
 }
 
 // The AEAD tag over aad and ciphertext ct (n bytes) into cp_tag.
+// ct-entry
+// ct-public: aad aad_n ct n
 fn cp_aead_tag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
     ct_cp_poly_init(bufaddr(cp_otk));
     cp_poly_feed(aad, aad_n, 0);
@@ -396,6 +402,8 @@ fn cp_aead_tag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
     return ct_cp_poly_finish();
 }
 
+// ct-entry
+// ct-public: key nonce aad aad_n pt n out
 fn cp_seal(key: u64, nonce: u64, aad: u64, aad_n: u64, pt: u64, n: u64, out: u64) -> u64 {
     ct_cp_setup(key, nonce, 0);
     ct_cp_otk();
@@ -427,6 +435,8 @@ fn ct_cp_zero(dst: u64, n: u64) -> u64 {
     return 0;
 }
 
+// ct-entry
+// ct-public: key nonce aad aad_n ct n out
 fn cp_open(key: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, n: u64, out: u64) -> u64 {
     if n < 16 {
         return CP_FAIL;
@@ -435,7 +445,9 @@ fn cp_open(key: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, n: u64, out: u64
     ct_cp_setup(key, nonce, 0);
     ct_cp_otk();
     cp_aead_tag(aad, aad_n, ct, m);
-    if ct_cp_tag_eq(ct + m) != 1 {
+    // ct-declassify: the tag check's verdict is the result
+    let ok = ct_cp_tag_eq(ct + m);
+    if ok != 1 {
         ct_cp_zero(out, m);
         return CP_FAIL;
     }

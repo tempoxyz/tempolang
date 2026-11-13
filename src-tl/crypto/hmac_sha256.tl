@@ -77,6 +77,8 @@ fn ct_hm_out(out: u64, n: u64) -> u64 {
     return 0;
 }
 
+// ct-entry
+// ct-public: key klen
 fn hm_begin(key: u64, klen: u64) -> u64 {
     if klen > 64 {
         sha256_mem(key, klen);
@@ -90,11 +92,15 @@ fn hm_begin(key: u64, klen: u64) -> u64 {
     return 0;
 }
 
+// ct-entry
+// ct-public: addr n
 fn hm_update(addr: u64, n: u64) -> u64 {
     return sha256_update(addr, n);
 }
 
 // The tag's first n <= 32 bytes into out.
+// ct-entry
+// ct-public: out n
 fn hm_end_n(out: u64, n: u64) -> u64 {
     sha256_final();
     ct_hm_inner();
@@ -106,10 +112,14 @@ fn hm_end_n(out: u64, n: u64) -> u64 {
     return ct_hm_out(out, n);
 }
 
+// ct-entry
+// ct-public: out
 fn hm_end(out: u64) -> u64 {
     return hm_end_n(out, 32);
 }
 
+// ct-entry
+// ct-public: key klen msg n out
 fn hm_sha256(key: u64, klen: u64, msg: u64, n: u64, out: u64) -> u64 {
     hm_begin(key, klen);
     hm_update(msg, n);
@@ -117,10 +127,14 @@ fn hm_sha256(key: u64, klen: u64, msg: u64, n: u64, out: u64) -> u64 {
 }
 
 // An empty salt is HMAC's all-zero key, which a zero-length key already is.
+// ct-entry
+// ct-public: salt salt_n ikm ikm_n prk
 fn hk_extract(salt: u64, salt_n: u64, ikm: u64, ikm_n: u64, prk: u64) -> u64 {
     return hm_sha256(salt, salt_n, ikm, ikm_n, prk);
 }
 
+// ct-entry
+// ct-public: prk prk_n info info_n l out
 fn hk_expand(prk: u64, prk_n: u64, info: u64, info_n: u64, l: u64, out: u64) -> u64 {
     if l > 255 * 32 {
         return 1;

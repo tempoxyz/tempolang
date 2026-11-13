@@ -1,7 +1,6 @@
 // X25519 (RFC 7748) on the committed vectors: the RFC's 5.2 and 6.1 vectors
-// (iterations 1 and 1,000), every Wycheproof x25519 test and a frozen
-// sample of random 'cryptography' vectors (tests/crypto/x25519/frozen, made
-// by tests/crypto/x25519/vectors.py OUT 24 11). drivers/x25519.tl checks
+// (iterations 1 and 1,000), every Wycheproof x25519 test and 100 frozen
+// random rounds checked by cryptography (tests/crypto/x25519/frozen). drivers/x25519.tl checks
 // each line's expected value and exits 1 on a mismatch. Run by
 // scripts/test.sh.
 
