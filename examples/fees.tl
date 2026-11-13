@@ -15,15 +15,51 @@
 //     some state before later checks and relies on the frame's revert);
 //   - events are not state;
 //   - TIP-20 balances the fee manager moves are in this ledger:
-//     balance[token][holder] for every holder but the fee manager, whose
-//     holdings are fm_balance[token]. The TIP-20 side's own verdicts (pause,
+//     balance[token][holder] for every holder, and for the fee manager
+//     fm_balance[token], its holdings that back its obligations (solvent),
+//     plus balance[token][FEE_MANAGER], its surplus. The reference's
+//     balanceOf(FEE_MANAGER) on a token is fm_balance[token] +
+//     balance[token][FEE_MANAGER]. The TIP-20 side's own verdicts (pause,
 //     TIP-403 policy, Recipient::validate, the reserved receive-policy guard,
 //     AccountKeychain spending limits) are extern. tip20.tl proves those
 //     checks; here they gate the fee manager's moves in the reference order
 //     of TIP20Token::{transfer, system_transfer_from, transfer_fee_pre_tx,
-//     transfer_fee_post_tx}. A holder is never the fee manager itself (a
-//     transfer from the fee manager to itself moves nothing in the
-//     reference, and the drivers keep it out of holder arguments).
+//     transfer_fee_post_tx}.
+//   - the fee manager as a recipient: validator in distribute_fees, to in
+//     burn and rebalance_swap, fee_payer (the refund's recipient) in
+//     collect_fee_post_tx; to in mint only receives LP tokens. The
+//     reference then transfers from the fee manager to itself: every check
+//     runs as for any recipient (pause, Recipient::validate on the fee
+//     manager, TIP-403 with the fee manager as sender and recipient, the
+//     reserved guard, and _transfer's balance check of the fee manager), and
+//     _transfer debits and credits the same slot, so its balance is
+//     unchanged while the obligation the transfer paid (collected fees, pool
+//     reserves, escrow) is gone. Here the same code moves the amount from
+//     fm_balance to balance[token][FEE_MANAGER]: the reference's balanceOf
+//     is unchanged, and the paid-off obligation's backing becomes surplus,
+//     so solvent stays an equality. Nothing spends the surplus. The balance
+//     check of the fee manager reads fm_balance alone where the reference
+//     reads its whole balance; they agree because no such check can fail in
+//     any state reachable from genesis: every op keeps solvent per token
+//     (the obligations in a token equal fm_balance[token]; not stated, as no
+//     invariant here quantifies over a key), and every amount the fee
+//     manager pays is already checked to be at most one obligation entry in
+//     that token (the validator's collected fees, a pool reserve, the payer's
+//     escrow).
+//   - the fee manager as a payer: sender in mint and rebalance_swap
+//     (system_transfer_from's from) and fee_payer in collect_fee_pre_tx.
+//     The chain never produces that input (no transaction is signed by, or
+//     sponsored from, the fee manager's address, and the fee manager never
+//     calls its own ABI). If it did, the reference would check the amount
+//     against the fee manager's whole balance and credit a pool reserve or
+//     fee escrow while moving nothing: obligations in that token above its
+//     holdings, which no solvency statement survives. Each such op opens
+//     with require !is_fee_manager[payer] else FeeManagerPays: a caller
+//     contract, never the reference's error (as FeeAccounting in post_tx);
+//     an oracle keeps the fee manager out of payer arguments only.
+//     is_fee_manager[a] is a == FEE_MANAGER, an extern the driver supplies
+//     exactly, until the language compares an address parameter with an
+//     address constant (requested); invariants are proved for any value.
 //   - pools: Pool reserves, keyed by the directional pair, as
 //     reserve_user[user_token][validator_token] and reserve_validator[..][..]
 //     (u128 in the reference; every write here is proved <= max_u128 by the
@@ -111,6 +147,8 @@ extern spending_limit_exceeded: map[address][address] bool;
 // unusable for this pair (zero, or the validator token itself).
 extern quote_token: map[address] address;
 extern no_hop: map[address][address] bool;
+// a == FEE_MANAGER, supplied exactly by the driver (see the header).
+extern is_fee_manager: map[address] bool;
 // Price math (see the header).
 extern price_out: u256;
 extern price_out2: u256;
@@ -160,6 +198,7 @@ op distribute_fees(validator: address, token: address) {
 // --- ITIPFeeAMM ----------------------------------------------------------------
 
 op mint(sender: address, user_token: address, validator_token: address, pool: bytes32, amount: u256, to: address) {
+    require !is_fee_manager[sender] else FeeManagerPays;
     require user_token != validator_token else IdenticalAddresses;
     require amount > 0 else InvalidAmount;
     require is_tip20[user_token] else InvalidToken;
@@ -247,6 +286,7 @@ op burn(sender: address, user_token: address, validator_token: address, pool: by
 
 // Sells amount_out of the user token for rebalance_in of the validator token.
 op rebalance_swap(sender: address, user_token: address, validator_token: address, amount_out: u256, to: address) {
+    require !is_fee_manager[sender] else FeeManagerPays;
     require amount_out > 0 else InvalidAmount;
     require amount_out <= MAX_REBALANCE_OUT else UnderOverflow;
     require rebalance_in <= max_u128 else InvalidAmount;
@@ -281,6 +321,7 @@ op rebalance_swap(sender: address, user_token: address, validator_token: address
 // fee swap will need: the direct pool, else (T5+) two hops through the user
 // token's quote token.
 op collect_fee_pre_tx(fee_payer: address, user_token: address, validator_token: address, max_amount: u256, skip: u256) {
+    require !is_fee_manager[fee_payer] else FeeManagerPays;
     require is_tip20[user_token] else InvalidToken;
     require may_send[user_token][fee_payer] else PolicyForbids;
     require !token_paused[user_token] else ContractPaused;

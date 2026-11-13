@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# The oracle's gate: tempolang's drivers against Tempo's reference, from
+# traces of reference sessions checked in under tests/oracle/ (v3 traces,
+# gzipped; docs/ARCHITECTURE.md, "Oracle"). No Rust and no cargo: TL0C
+# builds every driver, and every replay, comparison and trace mutation is tl.
+#
+#   - each trace of traces.txt replays with every op matched on interp.tl
+#     and on gen.tl's native code, and its cover line as listed (the
+#     programs beyond tip20 replay their first HEAD ops unless TL_HEAVY);
+#   - the trace mutator's flipped outcome and flipped cell are reported as
+#     exactly those two divergences, and HEAD and identity keep a verdict;
+#   - every planted bug of mutants.txt is caught: a source edit diverges on
+#     its trace, a flipped jcc in an op's native code diverges on the native
+#     side alone;
+#   - with TL_REF (oracle/target/release/tl-ref, built by cargo in oracle/),
+#     the live driver matches the reference and catches the live mutants.
+#
+#   TL0C=path    the compiler (default seed/tlc, else target/release/tlc)
+#   FRONT=dir    the tl0 front end and backend (rt u256 lex parse num prover
+#                check interp x86 gen) the drivers are built from (default
+#                src-tl); a program the front end rejects is skipped, loudly
+#   ONLY=word    run only checks whose name contains word
+#   TL_HEAVY=1   replay every trace whole
+#   HEAD=n       ops replayed of a non-tip20 trace (default 400)
+#   TL_REF=path  tl-ref, for the live checks
+set -u
+cd "$(dirname "$0")/../.."
+ROOT=$PWD
+D=$ROOT/tests/oracle
+if [ -z "${TL0C:-}" ]; then
+  if [ -x seed/tlc ]; then TL0C=$ROOT/seed/tlc; else TL0C=$ROOT/target/release/tlc; fi
+fi
+[ -x "$TL0C" ] || { echo "FAIL no compiler: TL0C=$TL0C"; exit 1; }
+FRONT=${FRONT:-$ROOT/src-tl}
+HEAD=${HEAD:-400}
+T=$(mktemp -d "${TMPDIR:-/tmp}/tloracle.XXXXXX")
+trap 'rm -rf "$T"' EXIT INT TERM
+pass=0; fail=0; skip=0; failed=""
+ok() { pass=$((pass + 1)); echo "PASS $1"; }
+bad() { fail=$((fail + 1)); failed="$failed $1"; echo "FAIL $1${2:+: $2}"; }
+skipped() { skip=$((skip + 1)); echo "SKIP $1: $2"; }
+want() { [ -z "${ONLY:-}" ] || case $1 in *"$ONLY"*) return 0 ;; *) return 1 ;; esac; }
+
+# build NAME FILE...: the seed reads the files' concatenation on stdin; the
+# Rust stage0 (a TL0C under target/) takes them as arguments.
+build() {
+  local name=$1 f; shift
+  case $TL0C in
+    */target/*) "$TL0C" build0 "$@" -o "$T/$name" 2> "$T/$name.err" ;;
+    *) for f in "$@"; do cat "$f"; echo; done > "$T/$name.src" &&
+       "$TL0C" build0 < "$T/$name.src" > "$T/$name" 2> "$T/$name.err" ;;
+  esac || { bad "build $name" "$(head -c 300 "$T/$name.err")"; return 1; }
+  chmod +x "$T/$name"
+  ok "build $name"
+}
+
+S=$ROOT/src-tl
+CORE="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/oracle/native.tl $S/oracle/replay.tl"
+# shellcheck disable=SC2086
+build replay $CORE $S/drivers/oracle_replay.tl || exit 1
+build mutate $FRONT/rt.tl $S/sys.tl $S/oracle/trc.tl $S/drivers/oracle_mutate.tl || exit 1
+if [ -n "${TL_REF:-}" ]; then
+  # shellcheck disable=SC2086
+  build live $CORE $S/oracle/live.tl $S/oracle/gen_tip20.tl $S/oracle/gen_fee_manager.tl \
+    $S/oracle/gen_tip403_registry.tl $S/oracle/gen_nonce.tl $S/oracle/gen_validator_config.tl \
+    $S/drivers/oracle_live.tl || exit 1
+fi
+
+# The trace NAME unpacked (TRC), and its first HEAD ops (TRC_HEAD).
+trace() {
+  TRC=$T/$1.trc
+  [ -f "$TRC" ] || gzip -dc "$D/$1.trc.gz" > "$TRC" || return 1
+}
+trace_head() {
+  trace "$1" || return 1
+  TRC_HEAD=$T/$1-head$HEAD.trc
+  [ -f "$TRC_HEAD" ] && return 0
+  "$T/mutate" "$TRC" "$TRC_HEAD" - - - "$HEAD" < /dev/null > "$T/mh.out" &&
+    grep -qx "mutate: $HEAD ops written" "$T/mh.out"
+}
+
+# replay PROGRAM TRACE [ARGS...]: CODE, output in $T/out. A front end that
+# rejects the program (a parse error, exit 1, or check diagnostics, exit 2)
+# prints no summary.
+replay() {
+  "$T/replay" "$@" < /dev/null > "$T/out" 2>&1
+  CODE=$?
+}
+rejected() { [ $CODE != 0 ] && ! grep -q '^replay: ' "$T/out" && grep -q '^error \|^diag' "$T/out"; }
+clean() { # ops: both sides matched every op
+  grep -qx "replay: $1 ops, $1 matched, 0 divergences (0 cells)" "$T/out" &&
+    grep -qx "native: $1 ops, $1 matched, 0 divergences (0 cells)" "$T/out"
+}
+summary() { grep -E '^(error|cover|replay|native)' "$T/out" | tr '\n' ' ' | cut -c1-300; }
+
+# ---- the traces ----
+while read -r name prog ops cover; do
+  case $name in ""|"#"*) continue ;; esac
+  want "trace $name" || continue
+  trace "$name" || { bad "trace $name" "cannot unpack"; continue; }
+  full=1
+  case $name in tip20-*|v1-tip20-*) ;; *) [ -n "${TL_HEAVY:-}" ] || full=0 ;; esac
+  if [ $full = 1 ]; then
+    replay "$ROOT/$prog" "$TRC"
+    if rejected; then skipped "trace $name" "the front end rejects $prog: $(head -n 1 "$T/out")"; continue; fi
+    if [ $CODE = 0 ] && clean "$ops" && grep -q "^cover: $cover ops ok and checked" "$T/out"; then
+      ok "trace $name ($ops ops, cover $cover)"
+    else
+      bad "trace $name" "exit $CODE: $(summary)"
+    fi
+  else
+    trace_head "$name" || { bad "trace $name" "head $HEAD: $(cat "$T/mh.out")"; continue; }
+    replay "$ROOT/$prog" "$TRC_HEAD"
+    if rejected; then skipped "trace $name" "the front end rejects $prog: $(head -n 1 "$T/out")"; continue; fi
+    if [ $CODE = 0 ] && clean "$HEAD"; then ok "trace $name (first $HEAD of $ops ops)"; else bad "trace $name" "exit $CODE: $(summary)"; fi
+  fi
+done < "$D/traces.txt"
+
+# ---- the trace mutator, on tip20-T15-0 ----
+if want mutator && trace tip20-T15-0; then
+  P=$ROOT/examples/tip20.tl
+  "$T/mutate" "$TRC" "$T/m.trc" 123 201 7 < /dev/null > "$T/m.out"
+  fs=$(sed -n 's/^mutate: flip step \([0-9]*\)$/\1/p' "$T/m.out")
+  cs=$(sed -n 's/^mutate: cell step \([0-9]*\) index .*/\1/p' "$T/m.out")
+  replay "$P" "$T/m.trc"
+  n=$(grep -c '^divergence ' "$T/out")
+  if [ $CODE = 1 ] && [ "$n" = 4 ] &&
+     grep -qx "replay: 878 ops, 876 matched, 2 divergences (1 cells)" "$T/out" &&
+     grep -qx "native: 878 ops, 876 matched, 2 divergences (1 cells)" "$T/out" &&
+     grep -q "^divergence step $fs op .* outcome tl " "$T/out" &&
+     grep -q "^divergence step $cs op .* cell " "$T/out"; then
+    ok "mutator flip and cell"
+  else
+    bad "mutator flip and cell" "exit $CODE, $n divergence lines: $(tr '\n' ' ' < "$T/m.out") $(summary)"
+  fi
+  "$T/mutate" "$TRC" "$T/same.trc" - - - > /dev/null
+  if cmp -s "$TRC" "$T/same.trc"; then ok "mutator identity"; else bad "mutator identity" "the copy differs"; fi
+  "$T/mutate" "$TRC" "$T/h.trc" - - - 50 > /dev/null
+  replay "$P" "$T/h.trc"
+  if [ $CODE = 0 ] && clean 50; then ok "mutator head"; else bad "mutator head" "$(summary)"; fi
+fi
+
+# ---- planted bugs (mutants.txt) ----
+# edit PROGRAM FROM TO OUT: PROGRAM with its first line FROM replaced by TO
+# (an empty TO leaves an empty line); exit 3 when FROM is not a line of it.
+edit() {
+  perl -e 'local $/; my ($p, $f, $t) = @ARGV; open my $h, "<", $p or die; my $s = <$h>;
+    my $i = index($s, "$f\n"); exit 3 if $i < 0; substr($s, $i, length($f) + 1) = "$t\n"; print $s;' \
+    "$1" "$2" "$3" > "$4"
+}
+while IFS='|' read -r kind name prog tr a b; do
+  case $kind in source|native) ;; *) continue ;; esac
+  want "mutant $name" || continue
+  case $tr in tip20-*) trace "$tr" && t=$TRC ;; *) [ -n "${TL_HEAVY:-}" ] && trace "$tr" && t=$TRC || { trace_head "$tr" && t=$TRC_HEAD; } ;; esac ||
+    { bad "mutant $name" "no trace $tr"; continue; }
+  if [ "$kind" = source ]; then
+    edit "$ROOT/$prog" "$a" "$b" "$T/mutant.tl" || { bad "mutant $name" "line not in $prog: $a"; continue; }
+    replay "$T/mutant.tl" "$t"
+    if rejected; then skipped "mutant $name" "the front end rejects $prog"; continue; fi
+    d=$(grep '^replay: ' "$T/out" | sed -n 's/.* \([0-9]*\) divergences.*/\1/p')
+    if [ $CODE = 1 ] && [ "${d:-0}" -gt 0 ]; then ok "mutant $name ($d divergent ops on $tr)"; else bad "mutant $name" "survives $tr: exit $CODE: $(summary)"; fi
+  else
+    replay "$ROOT/$prog" "$t" --native-mutant "$a" "$b"
+    if rejected; then skipped "mutant $name" "the front end rejects $prog"; continue; fi
+    d=$(grep '^native: .* ops, ' "$T/out" | sed -n 's/.* \([0-9]*\) divergences.*/\1/p')
+    if [ $CODE = 1 ] && grep -q "^native: $a flipped jcc at 0x" "$T/out" &&
+       grep -q '^replay: .* 0 divergences (0 cells)$' "$T/out" && [ "${d:-0}" -gt 0 ]; then
+      ok "mutant $name ($d divergent ops on $tr, native only)"
+    else
+      bad "mutant $name" "exit $CODE: $(summary)"
+    fi
+  fi
+done < "$D/mutants.txt"
+
+# ---- live, against tl-ref ----
+if [ -n "${TL_REF:-}" ] && want live; then
+  P=$ROOT/examples/tip20.tl
+  for fork in 7 15; do
+    "$T/live" "$P" "$TL_REF" $fork 0x7e576000 700 1 < /dev/null > "$T/out" 2>&1
+    CODE=$?
+    last=$(grep '^live: ' "$T/out" | tail -n 1)
+    # live: N ops (K ok), M matched, D divergences, P permits (Q ok)
+    set -- $(echo "$last" | tr -c '0-9\n' ' ')
+    if [ $CODE = 0 ] && [ "${3:-}" = "${1:-x}" ] && [ "${4:-1}" = 0 ] &&
+       grep -qx "native: $1 ops, $1 matched, 0 divergences (0 cells)" "$T/out"; then
+      ok "live tip20 T$fork ($1 ops)"
+    else
+      bad "live tip20 T$fork" "exit $CODE: $last"
+    fi
+  done
+  while IFS='|' read -r kind name prog tr a b; do
+    [ "$kind" = live ] || continue
+    # The live driver picks the generator by the program's file name.
+    mkdir -p "$T/live-mutant"; m=$T/live-mutant/$(basename "$prog")
+    edit "$ROOT/$prog" "$a" "$b" "$m" || { bad "live mutant $name" "line not in $prog"; continue; }
+    "$T/live" "$m" "$TL_REF" 15 0x7e577000 1500 < /dev/null > "$T/out" 2>&1
+    if [ $? = 1 ]; then ok "live mutant $name"; else bad "live mutant $name" "survives: $(tail -n 1 "$T/out")"; fi
+  done < "$D/mutants.txt"
+  for p in fees nonce validator_config tip403_registry; do
+    f=examples/precompiles/$p.tl; [ $p = fees ] && f=examples/fees.tl
+    "$T/live" "$ROOT/$f" "$TL_REF" 15 0x7e578000 400 2 < /dev/null > "$T/out" 2>&1
+    CODE=$?
+    if [ $CODE != 0 ] && ! grep -q '^live: ' "$T/out" && grep -q '^error \|^diag' "$T/out"; then skipped "live $p" "the front end rejects $f"; continue; fi
+    last=$(grep '^live: ' "$T/out" | tail -n 1)
+    set -- $(echo "$last" | tr -c '0-9\n' ' ')
+    if [ $CODE = 0 ] && [ "${3:-}" = "${1:-x}" ] && [ "${4:-1}" = 0 ] &&
+       grep -qx "native: $1 ops, $1 matched, 0 divergences (0 cells)" "$T/out"; then
+      ok "live $p ($1 ops)"
+    else
+      bad "live $p" "exit $CODE: $(tail -n 1 "$T/out")"
+    fi
+  done
+fi
+
+echo "summary: $pass passed, $fail failed, $skip skipped"
+[ $fail = 0 ] || { echo "failed:$failed"; exit 1; }

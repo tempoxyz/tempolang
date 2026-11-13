@@ -1,0 +1,361 @@
+// The tip403_registry generator of the live driver (oracle/live.tl): a port
+// of the former Rust recorder's tip403::Tip403::step
+// (oracle/src/precompiles/tip403.rs). Build after live.tl; gen_tip403_registry_init,
+// _start and _step are live.tl's generator interface.
+//
+// Session (docs/ARCHITECTURE.md, Oracle, tip403_registry): after NEW (seed = the
+// first genesis episode) and UNIVERSE, gen_tip403_registry_start loads every
+// own cell over the universe; then per step either
+//   - ENV genesis (a fresh reference genesis, a = its episode; an odd
+//     episode creates two policies first) when the policy counter has left
+//     the universe's ids, one step in 600, and one step in 40 while the
+//     stored counter is at 2^64 - 2 or above; then CELLS;
+//   - ENV counter (the stored counter set to 2^64 - 2 or 2^64 - 1, so
+//     creates reach UnderOverflow), one step in 150 while 6 <= counter < 24;
+//     then CELLS;
+//   - or an op drawn by weight: EXTERNS2, OP, CELLS. Policy ids are an
+//     existing one three times in four, else any id of the universe; the
+//     sender of an admin-gated op is the policy's admin half the time.
+//
+// The universe (UNIVERSE's reply): addresses actor0..3, zero, a virtual
+// address, the fee manager, pathUSD, legacy tokens A and B (their policy
+// id stored in the token) and a token bound in the registry; policy ids
+// 0..23, 2^64 - 2 and 2^64 - 1. The counter and the admins are read from the
+// tl side right after a CELLS reply, so they are the reference's.
+
+const GT_X = 65548;
+const GT_MSG_LEN = 309;
+const GT_N_OPS = 9;
+const GT_CAP = 24;
+
+var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\n";
+var gt_op: [u64; GT_N_OPS];
+var gt_wt: [u64; GT_N_OPS];
+var gt_ready: u64;
+var gt_st_counter: u64;
+var gt_st_admin: u64;
+var gt_episode: u64;
+var gt_counter: u64;
+var gt_nexist: u64;
+var gt_edits: u64;
+
+fn gt_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
+    if e - s != n {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 64 {
+        if src[s + i] != gt_msgs[o + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn gt_say(o: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 64 {
+        put(gt_msgs[o + i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn gt_lacks(o: u64, n: u64) -> u64 {
+    gt_say(236, 39);
+    gt_say(o, n);
+    put('\n');
+    return lv_die(2);
+}
+
+fn gt_find_op(o: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n_ops fuel MAX_OPS {
+        if gt_src_is(op_s[i], op_e[i], o, n) {
+            return i;
+        }
+        i = i + 1;
+    }
+    gt_lacks(o, n);
+    return NIL;
+}
+
+fn gt_find_state(o: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if gt_src_is(st_s[i], st_e[i], o, n) {
+            return i;
+        }
+        i = i + 1;
+    }
+    gt_lacks(o, n);
+    return NIL;
+}
+
+fn gt_name(w: u64, o: u64, n: u64) -> u64 {
+    lv_wzero(w);
+    let i = 0;
+    while i < n fuel 32 {
+        store8(w + i, gt_msgs[o + i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn gen_tip403_registry_init() -> u64 {
+    if !gt_ready {
+        gt_op[0] = gt_find_op(0, 13);
+        gt_wt[0] = 2;
+        gt_op[1] = gt_find_op(13, 27);
+        gt_wt[1] = 1;
+        gt_op[2] = gt_find_op(40, 22);
+        gt_wt[2] = 1;
+        gt_op[3] = gt_find_op(62, 16);
+        gt_wt[3] = 3;
+        gt_op[4] = gt_find_op(78, 23);
+        gt_wt[4] = 4;
+        gt_op[5] = gt_find_op(101, 23);
+        gt_wt[5] = 4;
+        gt_op[6] = gt_find_op(124, 18);
+        gt_wt[6] = 4;
+        gt_op[7] = gt_find_op(142, 26);
+        gt_wt[7] = 2;
+        gt_op[8] = gt_find_op(168, 25);
+        gt_wt[8] = 1;
+        gt_st_counter = gt_find_state(193, 17);
+        gt_st_admin = gt_find_state(210, 12);
+        gt_ready = 1;
+    }
+    return 0;
+}
+
+// seed: NEW's seed, the reference's first genesis episode.
+fn gen_tip403_registry_start(seed: u64) -> u64 {
+    // 4 actors, zero, virtual, fee manager, pathUSD, 3 tokens; ids 0..23,
+    // 2^64 - 2, 2^64 - 1.
+    if lv_na != 4 || lv_naddr != 11 || lv_npol != GT_CAP + 2 {
+        gt_say(275, 34);
+        lv_die(2);
+    }
+    gt_episode = seed;
+    lv_ask(T_CELLS, lv_list());
+    return 0;
+}
+
+fn gt_addr(i: u64) -> u64 {
+    return lv_addr + i * 32;
+}
+
+fn gt_any() -> u64 {
+    return gt_addr(lv_below(lv_naddr));
+}
+
+fn gt_act() -> u64 {
+    return gt_addr(lv_below(4));
+}
+
+// Any address but zero (msg.sender).
+fn gt_sender() -> u64 {
+    let a = gt_any();
+    while a == gt_addr(4) fuel 1000000 {
+        a = gt_any();
+    }
+    return a;
+}
+
+// A policy id: an existing one three times in four, else any of the
+// universe's; the word's index in lv_pol.
+fn gt_id() -> u64 {
+    if lv_below(4) != 0 {
+        return lv_below(gt_nexist);
+    }
+    return lv_below(lv_npol);
+}
+
+fn gt_pol(i: u64) -> u64 {
+    return lv_pol + i * 32;
+}
+
+// The admin of policy word p (an address of the universe whose
+// policy_admin[p][a] holds), or the zero word.
+fn gt_admin(p: u64) -> u64 {
+    let i = 0;
+    while i < lv_naddr fuel LV_MAX_U {
+        lv_get(GT_X, gt_st_admin, p, gt_addr(i));
+        if limb[GT_X * 4] != 0 {
+            return gt_addr(i);
+        }
+        i = i + 1;
+    }
+    return lv_zw;
+}
+
+// msg.sender of an admin-gated op on policy word p: its admin half the time
+// (when it has one), else any sender one time in four, else an actor.
+fn gt_admin_or_any(p: u64) -> u64 {
+    let admin = gt_admin(p);
+    if lv_below(2) == 0 && admin != lv_zw {
+        return admin;
+    }
+    if lv_below(4) == 0 {
+        return gt_sender();
+    }
+    return gt_act();
+}
+
+fn gt_ty(w: u64) -> u64 {
+    let k = lv_below(7);
+    let v = 0;
+    if k == 2 || k == 3 {
+        v = 1;
+    } else if k == 4 {
+        v = 2;
+    } else if k == 5 {
+        v = 3;
+    } else if k == 6 {
+        v = 255;
+    }
+    return lv_wsmall(w, v);
+}
+
+fn gt_flag(w: u64) -> u64 {
+    let k = lv_below(4);
+    let v = 1;
+    if k == 0 {
+        v = 0;
+    } else if k == 3 {
+        v = 2;
+    }
+    return lv_wsmall(w, v);
+}
+
+fn gt_env(o: u64, n: u64, a: u64) -> u64 {
+    gt_name(rq_w, o, n);
+    lv_wsmall(rq_w + 32, a);
+    lv_wzero(rq_w + 64);
+    lv_wzero(rq_w + 96);
+    lv_ask(T_ENV, 4);
+    lv_envs = lv_envs + 1;
+    gt_edits = gt_edits + 1;
+    lv_ask(T_CELLS, 0);
+    return 0;
+}
+
+fn gen_tip403_registry_step(step: u64) -> u64 {
+    lv_get(GT_X, gt_st_counter, lv_zw, lv_zw);
+    let stored = limb[GT_X * 4];
+    if limb[GT_X * 4 + 1] != 0 || limb[GT_X * 4 + 2] != 0 || limb[GT_X * 4 + 3] != 0 {
+        stored = U64_MAX;
+    }
+    let counter = stored;
+    if counter < 2 {
+        counter = 2;
+    }
+    let overflowed = stored >= U64_MAX - 1;
+    let fresh = 0;
+    if counter >= GT_CAP && counter < U64_MAX - 1 {
+        fresh = 1;
+    } else if lv_below(600) == 0 {
+        fresh = 1;
+    } else if overflowed {
+        fresh = lv_below(40) == 0;
+    }
+    if fresh {
+        gt_episode = wadd(gt_episode, 1);
+        gt_env(222, 7, gt_episode);
+        return 0;
+    }
+    if counter >= 6 && counter < GT_CAP {
+        if lv_below(150) == 0 {
+            gt_env(229, 7, U64_MAX - 1 + lv_below(2));
+            return 0;
+        }
+    }
+    // Existing ids: those below the counter (the universe's ids ascend).
+    gt_counter = counter;
+    gt_nexist = 0;
+    while gt_nexist < lv_npol && load64(gt_pol(gt_nexist)) < counter fuel LV_MAX_U {
+        gt_nexist = gt_nexist + 1;
+    }
+    let x = lv_below(22);
+    let k = 0;
+    let i = 0;
+    while i < GT_N_OPS fuel GT_N_OPS {
+        if x < gt_wt[i] {
+            k = i;
+            break;
+        }
+        x = x - gt_wt[i];
+        i = i + 1;
+    }
+    let op = gt_op[k];
+    if k == 0 {
+        lv_wcopy(lv_arg(0), gt_act());
+        lv_wcopy(lv_arg(1), gt_any());
+        gt_ty(lv_arg(2));
+    } else if k == 1 {
+        lv_wcopy(lv_arg(0), gt_act());
+        lv_wcopy(lv_arg(1), gt_any());
+        gt_ty(lv_arg(2));
+        lv_wcopy(lv_arg(3), gt_any());
+    } else if k == 2 {
+        lv_wcopy(lv_arg(0), gt_act());
+        lv_wcopy(lv_arg(1), gt_pol(gt_id()));
+        lv_wcopy(lv_arg(2), gt_pol(gt_id()));
+        lv_wcopy(lv_arg(3), gt_pol(gt_id()));
+    } else if k == 3 {
+        let p = gt_pol(gt_id());
+        lv_wcopy(lv_arg(0), gt_admin_or_any(p));
+        lv_wcopy(lv_arg(1), p);
+        lv_wcopy(lv_arg(2), gt_any());
+    } else if k == 4 || k == 5 {
+        let p = gt_pol(gt_id());
+        lv_wcopy(lv_arg(0), gt_admin_or_any(p));
+        lv_wcopy(lv_arg(1), p);
+        lv_wcopy(lv_arg(2), gt_any());
+        gt_flag(lv_arg(3));
+    } else if k == 6 {
+        let s = lv_zw;
+        if lv_below(5) == 0 {
+            s = gt_sender();
+        } else {
+            s = gt_act();
+        }
+        let r = lv_below(4);
+        let ra = gt_addr(4);
+        if r == 1 {
+            ra = s;
+        } else if r >= 2 {
+            ra = gt_any();
+        }
+        lv_wcopy(lv_arg(0), s);
+        lv_wcopy(lv_arg(1), gt_pol(gt_id()));
+        lv_wcopy(lv_arg(2), gt_pol(gt_id()));
+        lv_wcopy(lv_arg(3), ra);
+    } else if k == 7 {
+        let t = gt_addr(4);
+        if lv_below(4) != 0 {
+            t = gt_addr(7 + lv_below(4));
+        } else {
+            t = gt_any();
+        }
+        lv_wcopy(lv_arg(0), gt_act());
+        lv_wcopy(lv_arg(1), t);
+    } else {
+        lv_wcopy(lv_arg(0), gt_addr(8 + lv_below(3)));
+        lv_wcopy(lv_arg(1), gt_pol(lv_below(gt_nexist)));
+    }
+    lv_ask(T_EXTERNS2, 0);
+    lv_name_src(rq_w, op_s[op], op_e[op]);
+    let p = 0;
+    while p < op_np[op] fuel MAX_PARAMS {
+        lv_wcopy(rq_w + (p + 1) * 32, lv_arg(p));
+        p = p + 1;
+    }
+    if lv_ask(T_OP, op_np[op] + 1) == 0 {
+        lv_ops_ok = lv_ops_ok + 1;
+    }
+    lv_ask(T_CELLS, 0);
+    return 0;
+}

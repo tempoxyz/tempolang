@@ -1,0 +1,302 @@
+// validator_config's generator for the live driver (oracle/live.tl's
+// interface; the former Rust precompiles/validator_config.rs Harness::step).
+// examples/precompiles/validator_config.tl against ValidatorConfig (V1).
+// After NEW and UNIVERSE: CELLS (genesis); then per step
+//   - once validator_count reached GV_CAP: ENV genesis (a fresh genesis:
+//     adds can outrun the universe's indices), CELLS;
+//   - an op drawn by weight (add 8, update 6, status 4, status by index 4,
+//     change_owner 1, set_next_full_dkg_ceremony 2, initialize 1); senders
+//     mostly the owner or a live validator, new validators mostly free
+//     addresses, public keys 0 one time in ten, address pairs mostly the
+//     two valid ones, by-index indices a quarter of the time
+//     validator_count itself, active 0, 1 or 2; EXTERNS2, [WITNESS: idx of
+//     update_validator and change_validator_status, the reference's
+//     index_of], OP, CELLS.
+// UNIVERSE: the actors, then the zero address; bytes32 words 0, three
+// public keys, then the ids of validator_config.rs's PAIRS; u64 ids
+// 0..GV_CAP + 1 and 2^64 - 1.
+
+const GV_CAP = 10;
+const GV_NOPS = 7;
+const GV_MSG_LEN = 169;
+
+var gv_msgs: [u8; GV_MSG_LEN] = "add_validatorupdate_validatorchange_validator_statuschange_validator_status_by_indexchange_ownerset_next_full_dkg_ceremonyinitializeownervalidator_countregisteredgenesis";
+var gv_op: [u64; GV_NOPS];
+var gv_wt: [u64; GV_NOPS];
+var gv_st_owner: u64;
+var gv_st_count: u64;
+var gv_st_reg: u64;
+var gv_live: [u64; LV_MAX_U];
+var gv_nlive: u64;
+var gv_free: [u64; LV_MAX_U];
+var gv_nfree: u64;
+var gv_owner: u64;
+
+fn gv_name(w: u64, o: u64, n: u64) -> u64 {
+    lv_wzero(w);
+    let i = 0;
+    while i < n fuel 32 {
+        store8(w + i, gv_msgs[o + i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn gen_validator_config_init() -> u64 {
+    gv_name(rq_w, 0, 13);
+    gv_op[0] = lv_need_op_w(rq_w);
+    gv_wt[0] = 8;
+    gv_name(rq_w, 13, 16);
+    gv_op[1] = lv_need_op_w(rq_w);
+    gv_wt[1] = 6;
+    gv_name(rq_w, 29, 23);
+    gv_op[2] = lv_need_op_w(rq_w);
+    gv_wt[2] = 4;
+    gv_name(rq_w, 52, 32);
+    gv_op[3] = lv_need_op_w(rq_w);
+    gv_wt[3] = 4;
+    gv_name(rq_w, 84, 12);
+    gv_op[4] = lv_need_op_w(rq_w);
+    gv_wt[4] = 1;
+    gv_name(rq_w, 96, 26);
+    gv_op[5] = lv_need_op_w(rq_w);
+    gv_wt[5] = 2;
+    gv_name(rq_w, 122, 10);
+    gv_op[6] = lv_need_op_w(rq_w);
+    gv_wt[6] = 1;
+    gv_name(rq_w, 132, 5);
+    gv_st_owner = lv_need_state_w(rq_w);
+    gv_name(rq_w, 137, 15);
+    gv_st_count = lv_need_state_w(rq_w);
+    gv_name(rq_w, 152, 10);
+    gv_st_reg = lv_need_state_w(rq_w);
+    gv_owner = arena_alloc(32);
+    return 0;
+}
+
+fn gen_validator_config_start(seed: u64) -> u64 {
+    lv_ask(T_CELLS, lv_list());
+    return 0;
+}
+
+fn gv_count() -> u64 {
+    lv_get(LV_X, gv_st_count, lv_zw, lv_zw);
+    if limb[LV_X * 4 + 1] != 0 || limb[LV_X * 4 + 2] != 0 || limb[LV_X * 4 + 3] != 0 {
+        return U64_MAX;
+    }
+    return limb[LV_X * 4];
+}
+
+fn gv_addr(i: u64) -> u64 {
+    return lv_addr + i * 32;
+}
+
+fn gv_is_zero(w: u64) -> u64 {
+    return lv_wsame(w, lv_zw);
+}
+
+fn gv_any() -> u64 {
+    return gv_addr(lv_below(lv_naddr));
+}
+
+// msg.sender: any address but zero (no transaction has it).
+fn gv_sender() -> u64 {
+    let i = 0;
+    while i < 64 fuel 64 {
+        let a = gv_any();
+        if !gv_is_zero(a) {
+            return a;
+        }
+        i = i + 1;
+    }
+    return gv_addr(0);
+}
+
+fn gv_owner_or_any() -> u64 {
+    if lv_below(4) != 0 && !gv_is_zero(gv_owner) {
+        return gv_owner;
+    }
+    return gv_sender();
+}
+
+fn gv_live_or_any() -> u64 {
+    if gv_nlive > 0 && lv_below(4) != 0 {
+        return gv_addr(gv_live[lv_below(gv_nlive)]);
+    }
+    return gv_any();
+}
+
+fn gv_live_sender() -> u64 {
+    let i = 0;
+    while i < 64 fuel 64 {
+        let a = gv_live_or_any();
+        if !gv_is_zero(a) {
+            return a;
+        }
+        i = i + 1;
+    }
+    return gv_addr(0);
+}
+
+fn gv_free_or_any() -> u64 {
+    if gv_nfree > 0 && lv_below(3) != 0 {
+        return gv_addr(gv_free[lv_below(gv_nfree)]);
+    }
+    return gv_any();
+}
+
+fn gv_pk(w: u64) -> u64 {
+    lv_wzero(w);
+    if lv_below(10) != 0 {
+        lv_wcopy(w, lv_b32 + (1 + lv_below(3)) * 32);
+    }
+    return 0;
+}
+
+// An address pair's id: mostly one of the two valid pairs.
+fn gv_pair(w: u64) -> u64 {
+    let n = lv_below(2);
+    if lv_below(3) == 0 {
+        n = lv_below(lv_nb32 - 4);
+    }
+    return lv_wcopy(w, lv_b32 + (4 + n) * 32);
+}
+
+fn gv_active(w: u64) -> u64 {
+    let k = lv_below(4);
+    let v = 1;
+    if k == 0 {
+        v = 0;
+    } else if k == 3 {
+        v = 2;
+    }
+    return lv_wsmall(w, v);
+}
+
+fn gen_validator_config_step(step: u64) -> u64 {
+    if gv_count() >= GV_CAP {
+        gv_name(rq_w, 162, 7);
+        lv_wzero(rq_w + 32);
+        lv_wzero(rq_w + 64);
+        lv_wzero(rq_w + 96);
+        lv_env4();
+        lv_cells();
+    }
+    let count = gv_count();
+    lv_get(LV_X, gv_st_owner, lv_zw, lv_zw);
+    lv_wslot(gv_owner, LV_X);
+    // Live validators: registered addresses; free: the rest.
+    gv_nlive = 0;
+    gv_nfree = 0;
+    let i = 0;
+    while i < lv_naddr fuel LV_MAX_U {
+        lv_get(LV_X, gv_st_reg, gv_addr(i), lv_zw);
+        if (limb[LV_X * 4] | limb[LV_X * 4 + 1] | limb[LV_X * 4 + 2] | limb[LV_X * 4 + 3]) == 0 {
+            gv_free[gv_nfree] = i;
+            gv_nfree = gv_nfree + 1;
+        } else {
+            gv_live[gv_nlive] = i;
+            gv_nlive = gv_nlive + 1;
+        }
+        i = i + 1;
+    }
+    let total = 0;
+    i = 0;
+    while i < GV_NOPS fuel GV_NOPS {
+        total = total + gv_wt[i];
+        i = i + 1;
+    }
+    let x = lv_below(total);
+    let k = 0;
+    while k < GV_NOPS fuel GV_NOPS {
+        if x < gv_wt[k] {
+            break;
+        }
+        x = x - gv_wt[k];
+        k = k + 1;
+    }
+    let op = gv_op[k];
+    let wit = 0;
+    let j = 0;
+    while j < 8 fuel 8 {
+        lv_wzero(lv_arg(j));
+        j = j + 1;
+    }
+    if k == 0 {
+        // add_validator(sender, new_validator, public_key, addrs, active)
+        lv_wcopy(lv_arg(0), gv_owner_or_any());
+        if lv_below(4) == 0 {
+            lv_wcopy(lv_arg(1), gv_live_or_any());
+        } else {
+            lv_wcopy(lv_arg(1), gv_free_or_any());
+        }
+        gv_pk(lv_arg(2));
+        gv_pair(lv_arg(3));
+        gv_active(lv_arg(4));
+    } else if k == 1 {
+        // update_validator(sender, new_validator, public_key, addrs, idx)
+        lv_wcopy(lv_arg(0), gv_live_sender());
+        let r = lv_below(3);
+        if r == 0 {
+            lv_wcopy(lv_arg(1), lv_arg(0));
+        } else if r == 1 {
+            lv_wcopy(lv_arg(1), gv_live_or_any());
+        } else {
+            lv_wcopy(lv_arg(1), gv_free_or_any());
+        }
+        gv_pk(lv_arg(2));
+        gv_pair(lv_arg(3));
+        wit = 1;
+    } else if k == 2 {
+        // change_validator_status(sender, validator, active, idx)
+        lv_wcopy(lv_arg(0), gv_owner_or_any());
+        lv_wcopy(lv_arg(1), gv_live_or_any());
+        gv_active(lv_arg(2));
+        wit = 1;
+    } else if k == 3 {
+        // change_validator_status_by_index(sender, index, active)
+        // Index: half the time a live one, a quarter validator_count itself
+        // (the first index past the end, where a < that became <= would
+        // write), else a u64 id of the universe.
+        lv_wcopy(lv_arg(0), gv_owner_or_any());
+        let r = lv_below(4);
+        if r < 2 && count > 0 {
+            lv_wsmall(lv_arg(1), lv_below(count));
+        } else if r == 2 {
+            lv_wsmall(lv_arg(1), count);
+        } else {
+            lv_wcopy(lv_arg(1), lv_pol + lv_below(lv_npol) * 32);
+        }
+        gv_active(lv_arg(2));
+    } else if k == 4 {
+        // change_owner(sender, new_owner): mostly among the actors.
+        lv_wcopy(lv_arg(0), gv_owner_or_any());
+        if lv_below(8) == 0 {
+            lv_wcopy(lv_arg(1), gv_any());
+        } else {
+            lv_wcopy(lv_arg(1), gv_addr(lv_below(lv_na)));
+        }
+    } else if k == 5 {
+        // set_next_full_dkg_ceremony(sender, epoch)
+        lv_wcopy(lv_arg(0), gv_owner_or_any());
+        let r = lv_below(4);
+        let e = 0;
+        if r == 1 {
+            e = U64_MAX;
+        } else if r >= 2 {
+            let v = lv_next();
+            e = v >> lv_below(64);
+        }
+        lv_wsmall(lv_arg(1), e);
+    } else {
+        // initialize(new_owner)
+        lv_wcopy(lv_arg(0), gv_addr(lv_below(lv_na)));
+    }
+    lv_externs2(op, 0);
+    if wit {
+        lv_witness(op);
+    }
+    lv_op(op, 0);
+    lv_cells();
+    return 0;
+}
