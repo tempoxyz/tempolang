@@ -1,4 +1,4 @@
-// spf out.tl: the SPF's error vocabulary and its result line (docs/spf/DESIGN.md, Output).
+// spf out.tl: the SPF's error vocabulary and its result line (docs/ARCHITECTURE.md, Output and fixtures).
 // Owner: driver+assembly lane. Pure: writes only the output buffer given to so_begin.
 //
 // Errors: every lane reports a zone_spf::Error with spf_fail(SE_x, SI_y, block_index)

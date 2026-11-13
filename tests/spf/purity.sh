@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPF purity check (docs/spf/DESIGN.md, The line). Fails when
+# SPF purity check (docs/ARCHITECTURE.md, Zone SPF). Fails when
 #  - a core file (every file tests/spf/files.sh lists from src-tl/spf/build.d/*.list) calls
 #    an impure intrinsic: syscall6, argv, argc, mmap, mprotect, exit, read, write (file I/O),
 #    call2 (calls into generated code), or names a clock / random / file syscall helper;

@@ -1,4 +1,4 @@
-// spf rt_core.tl: the pure stand-in for src-tl/rt.tl in the SPF core (docs/spf/DESIGN.md).
+// spf rt_core.tl: the pure stand-in for src-tl/rt.tl in the SPF core (docs/ARCHITECTURE.md, Zone SPF).
 // Owner: driver+assembly lane. The core never does I/O or syscalls, so the runtime hooks
 // that shared tl-exec files reach are pure here:
 //   rt_fatal(code)   a capacity or invariant abort: records the code, then traps (ud2),

@@ -5,7 +5,9 @@
 // per step
 //   - [TIME: the clock moves 0..60 s one step in three, jumps 900..1000 s
 //     (the close grace period) one in 25, and one in 600 jumps past 2^32 s,
-//     where request_close saturates];
+//     where request_close saturates; a withdraw after a close request moves
+//     it to 900 s past the request (899 one time in four) when that is
+//     ahead];
 //   - rare ENV edits, each followed by CELLS: newtx (1 in 15: transient
 //     opened_this_tx clears, so closed ids can reopen), pause (1 in 150
 //     while unpaused; unpause 1 in 8 while paused), blacklist / rblock (1 in
@@ -22,7 +24,7 @@
 //     the last extern verdicts openable: signer active, context seeded, path
 //     authorized), by
 //     its payer, payee or operator mostly, with
-//     amounts at the edges (zero, all, one past the escrow, the headroom or
+//     amounts at the edges (zero, all, the whole headroom, one past the escrow, the headroom or
 //     the balance, past 2^96 - 1); a settle or close is preceded one time in
 //     five by ENV voucher (a voucher signed by another key or malformed) and
 //     a close one time in four by a voucher whose cumulative amount is below
@@ -506,15 +508,34 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
         } else if r == 2 {
             u_add(LV_CAP, LV_R0, LV_ONE);
         } else if r == 3 {
-            u_add(LV_CAP, LV_SUP, LV_ONE);
+            // All of the headroom: the deposit reaches 2^96 - 1.
+            u_copy(LV_CAP, LV_R0);
         } else if r == 4 {
+            u_add(LV_CAP, LV_SUP, LV_ONE);
+        } else if r == 5 {
             u_add(LV_CAP, LV_X, LV_ONE);
         } else {
             gcr_part(LV_CAP, LV_X);
         }
         lv_wslot(lv_arg(5), LV_CAP);
     } else {
-        // request_close / withdraw(sender, payer, channel)
+        // request_close / withdraw(sender, payer, channel). A withdraw after
+        // a close request moves the clock to exactly the grace period's end,
+        // one time in four a second before it (never backwards).
+        if k == 6 {
+            lv_get(LV_X, gcr_st_cra, gcr_ch(c), lv_zw);
+            let cra = limb[LV_X * 4];
+            if cra > 0 && cra < 4294967295 {
+                let at = cra + 900;
+                if lv_below(4) == 0 {
+                    at = at - 1;
+                }
+                if lv_ts < at {
+                    lv_ts = at;
+                    lv_time();
+                }
+            }
+        }
         lv_wcopy(lv_arg(0), gcr_addr(gcr_payer_or_not(c)));
         lv_wcopy(lv_arg(1), gcr_addr(payer));
         lv_wcopy(lv_arg(2), gcr_ch(c));

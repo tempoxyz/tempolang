@@ -1,7 +1,7 @@
 // spf spf.tl: the Zone stateless proof function, zone_spf::prove_zone_batch
 // (tempoxyz/zones crates/spf/src/lib.rs at d62366c5), as one pure function:
 //   spf_run(in_addr, in_len, out_addr, out_cap) -> out_len
-// reads the SPFW v1 witness at in_addr (docs/spf/DESIGN.md), writes the result line
+// reads the SPFW v1 witness at in_addr (docs/ARCHITECTURE.md, Zone SPF), writes the result line
 // ("ok ..." or "err ...", out.tl) at out_addr and returns its length. Owner: driver+assembly
 // lane. Pure (tests/spf/purity.sh): arena memory and the input/output buffers only.
 //
@@ -12,7 +12,7 @@
 //   timestamps, system inputs, batch shape, Tempo import, execution (zevm), state root,
 //   assembly (assemble.tl); then the final reads, FinalTempoBlockNumberMismatch, the
 //   Tempo anchor (ancestry headers) and WithdrawalBatchIndexMismatch.
-// Seams (docs/spf/SEAMS.md): spi_* (input.tl), sh_* (header.tl), zdb_* (zone_db.tl),
+// Seams (docs/ARCHITECTURE.md, Zone SPF): spi_* (input.tl), sh_* (header.tl), zdb_* (zone_db.tl),
 // twd_* (tempo_db.tl), zevm_* / zst_* (zevm.tl), scfg_* (the config reader below), sa_* (assemble.tl).
 // Prefixes sp_ / SP_ (flow) and scfg_ / SCFG_ (config).
 
@@ -165,7 +165,7 @@ fn sp_predeploy(nn: u64) -> u64 {
     return sp_addr;
 }
 
-// ---- error mapping from the trie lane's codes (SEAMS.md, input+trie lane) ----
+// ---- error mapping from the trie lane's codes (docs/ARCHITECTURE.md, Zone SPF) ----
 
 // smt code 1..10 -> MptValidation <inner>; zdb code >= 256 -> WitnessDatabase <inner>.
 fn sp_dbfail(code: u64, idx: u64) -> u64 {
@@ -568,7 +568,7 @@ fn spf_run(in_addr: u64, in_len: u64, out_addr: u64, out_cap: u64) -> u64 {
     return so_end();
 }
 
-// ---- the SPFW config (docs/spf/CONFIG_TAGS.md, oracle lane) ----
+// ---- the SPFW config (docs/ARCHITECTURE.md, SPFW v1) ----
 // scfg_parse(addr, len) -> 0 / 1 (MalformedInput): every tag exactly once, ascending, with
 // its exact length; nothing else. Then:
 //   scfg_chain_id, scfg_zone_id, scfg_portal (b20 addr), scfg_epoch_length,
@@ -793,7 +793,7 @@ fn scfg_blob_params(t: u64) -> u64 {
     return 0;
 }
 
-// ---- the ABI lists of a Full Tempo import (docs/spf/CONFIG_TAGS.md, MalformedInput) ----
+// ---- the ABI lists of a Full Tempo import (docs/ARCHITECTURE.md, SPFW v1) ----
 // deposits = abi.encode(QueuedDeposit[]), decryptions = abi.encode(DecryptionData[]),
 // enabled_tokens = abi.encode(EnabledToken[]). Accepted only in their canonical encoding
 // (what alloy's abi_encode writes for the decoded values, so the advanceTempo calldata built

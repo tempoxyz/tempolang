@@ -1,5 +1,5 @@
 // spf drivers/stub_zpc.tl: compile-time stand-in for the zone precompiles
-// (src-tl/spf/zpc_main.tl and friends) until that lane lands them (SEAMS.md). NEVER in the
+// (src-tl/spf/zpc_main.tl and friends) until that lane lands them (docs/ARCHITECTURE.md, Zone SPF). NEVER in the
 // core lists: tests/spf/files.sh --stubs appends it only while zpc_main.tl is not listed in
 // src-tl/spf/build.d. Every zone precompile call is a FATAL (the block fails), so only
 // fixtures that stop before execution can pass with it. Owner: driver+assembly lane.

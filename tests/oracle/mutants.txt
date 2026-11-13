@@ -15,6 +15,16 @@ live|permit-no-root-key-check|examples/tip20.tl|-|    require !root_key_retired[
 source|fm-no-cannot-change|examples/fees.tl|fee_manager-T12|    require sender != beneficiary else CannotChangeWithinBlock;|
 source|fm-pre-tx-no-send-policy|examples/fees.tl|fee_manager-T12|    require may_send[user_token][fee_payer] else PolicyForbids;|
 source|fm-no-user-token-write|examples/fees.tl|fee_manager-T12|    user_tokens[sender] = token;|
+source|fm-mint-no-min-lock|examples/fees.tl|fee_manager-T15|        lp_supply[pool] += 1000;|
+source|fm-burn-no-supply-debit|examples/fees.tl|fee_manager-T15|    lp_supply[pool] -= liquidity;|
+source|fm-post-tx-credits-payer|examples/fees.tl|fee_manager-T15|        collected_fees[beneficiary][fee_token] += actual_spending;|        collected_fees[fee_payer][fee_token] += actual_spending;
+source|fm-distribute-no-pause-check|examples/fees.tl|fee_manager-T15|        require !token_paused[token] else ContractPaused;|
+source|fm-rebalance-pays-sender|examples/fees.tl|fee_manager-T15|    balance[user_token][to] += amount_out;|    balance[user_token][sender] += amount_out;
+source|fm-pre-tx-no-reservation|examples/fees.tl|fee_manager-T15|            reservation[user_token][validator_token] = price_out;|
+native|fm-pre-tx-jcc|examples/fees.tl|fee_manager-T15|collect_fee_pre_tx|0
+native|fm-rebalance-jcc|examples/fees.tl|fee_manager-T15|rebalance_swap|0
+native|fm-mint-jcc|examples/fees.tl|fee_manager-T15|mint|0
+native|fm-burn-jcc|examples/fees.tl|fee_manager-T15|burn|1
 source|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require policy_admin[policy_id][sender] else Unauthorized;|
 source|r-create-type-lt|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require requested_type <= BLACKLIST else IncompatiblePolicyType;|    require requested_type < BLACKLIST else IncompatiblePolicyType;
 source|r-binding-no-set|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    binding_is_set[token] = true;|
@@ -76,6 +86,11 @@ source|z-id-end-off|examples/precompiles/zone_factory.tl|zone_factory-T15|    re
 source|z-no-config-write|examples/precompiles/zone_factory.tl|zone_factory-T15|    zone_config[next_zone_id] = config;|
 native|z-create-jcc|examples/precompiles/zone_factory.tl|zone_factory-T15|create_zone|0
 native|z-transfer-jcc|examples/precompiles/zone_factory.tl|zone_factory-T15|transfer_ownership|0
+source|z-no-closed-loop-check|examples/precompiles/zone_factory.tl|zone_factory-T15|    require !closed_loop_invalid[config] else InvalidClosedLoopConfig;|
+source|z-no-admin-check|examples/precompiles/zone_factory.tl|zone_factory-T15|    require !admin_zero[config] else InvalidAdmin;|
+source|z-no-metadata-check|examples/precompiles/zone_factory.tl|zone_factory-T15|    require !metadata_too_long[token] else TokenMetadataTooLong;|
+source|z-no-id-increment|examples/precompiles/zone_factory.tl|zone_factory-T15|    next_zone_id += 1;|
+source|z-no-owner-write|examples/precompiles/zone_factory.tl|zone_factory-T15|    owner = new_owner;|
 source|v2-add-no-pubkey-dup|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|    require pubkey_index[public_key] == 0 else PublicKeyAlreadyExists;|
 source|v2-deactivate-idx-le|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|    require idx < validator_count else ValidatorNotFound;|    require idx <= validator_count else ValidatorNotFound;
 source|v2-rotate-no-holder-write|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|    ingress_holder[ingress] = idx + 1;|
@@ -96,3 +111,10 @@ source|cr-settle-no-settled-write|examples/precompiles/tip20_channel_reserve.tl|
 source|cr-top-up-no-payer-check|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    require sender == payer else NotPayer;|
 native|cr-open-jcc|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|open|0
 native|cr-settle-jcc|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|settle|1
+source|cr-withdraw-grace-off|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    require now - CLOSE_GRACE_PERIOD >= close_requested_at[channel] else CloseNotReady;|    require now - CLOSE_GRACE_PERIOD > close_requested_at[channel] else CloseNotReady;
+source|cr-top-up-headroom-lt|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|            require additional <= headroom[channel] else DepositOverflow;|            require additional < headroom[channel] else DepositOverflow;
+source|cr-request-close-restamps|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    if close_requested_at[channel] == 0 {|    if close_requested_at[channel] < U64_MAX {
+source|cr-top-up-keeps-close-request|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|        close_requested_at[channel] = 0;|
+source|cr-open-no-credit-spend|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|        storage_credits[sender] -= 1;|
+source|cr-close-no-credit|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|        storage_credits[payer] += 1;|
+source|cr-withdraw-no-refund|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    let refund = escrow[channel];|    let refund = escrow[channel] - escrow[channel];

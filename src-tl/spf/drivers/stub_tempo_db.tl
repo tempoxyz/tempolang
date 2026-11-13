@@ -1,5 +1,5 @@
 // spf drivers/stub_tempo_db.tl: compile-time stand-in for src-tl/spf/tempo_db.tl until that lane lands it
-// (SEAMS.md). NEVER in the core lists: tests/spf/files.sh --stubs appends it only while
+// (docs/ARCHITECTURE.md, Zone SPF). NEVER in the core lists: tests/spf/files.sh --stubs appends it only while
 // src-tl/spf/tempo_db.tl is not listed in src-tl/spf/build.d. Reaching a stub prints err Internal or
 // MalformedInput. Owner: driver+assembly lane.
 

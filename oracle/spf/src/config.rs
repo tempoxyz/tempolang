@@ -1,4 +1,4 @@
-//! Config TLV body (docs/spf/CONFIG_TAGS.md).
+//! Config TLV body (docs/ARCHITECTURE.md, SPFW v1).
 
 use alloy_eips::{eip6110::MAINNET_DEPOSIT_CONTRACT_ADDRESS, eip7840::BlobParams};
 use alloy_primitives::U256;
