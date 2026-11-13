@@ -454,7 +454,7 @@ fn np_registry(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        return np_rev_empty();
+        return np_nosel();
     }
     let sel = np_be(inp, 4);
     if sel == 0xfbea9d67 || sel == 0xd501235a {
@@ -491,7 +491,7 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        return np_rev_empty();
+        return np_nosel();
     }
     let sel = np_be(inp, 4);
     let since = np_403_since(sel);
@@ -821,7 +821,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        return np_rev_empty();
+        return np_nosel();
     }
     let a = np_zf_a();
     let sel = np_be(inp, 4);
@@ -1105,7 +1105,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(0x257aa23b);
     }
     if n < 4 {
-        return np_rev_empty();
+        return np_nosel();
     }
     let sel = np_be(inp, 4);
     let a = np_pb(25);
@@ -1789,7 +1789,7 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        return np_rev_empty();
+        return np_nosel();
     }
     let sel = np_be(inp, 4);
     if sel == 0x68130445 {

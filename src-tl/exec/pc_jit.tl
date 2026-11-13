@@ -5,8 +5,8 @@
 // xj_sha256_build().
 
 // 0 auto (SHA extensions if present, else the scalar generated code), 1
-// scalar generated code only, 2 no generated code (crypto's tl0 sha256 and
-// blake2f rounds). Set before pc_jit_init (pctest's argument).
+// scalar generated code only, 2 no generated code (crypto's tl0 keccak,
+// sha256 and blake2f rounds). Set before pc_jit_init (pctest's argument).
 var pc_jit_mode: u64;
 var pcx_st: u64;          // xj_sha256 state: H || W || count (512 bytes)
 
@@ -26,6 +26,14 @@ fn pc_jit_init() -> u64 {
     xj_sha256_build();
     if xjn_have() == 1 {             // probes cpuid once
         xjn_sha256_build();          // the SHA-NI path
+    }
+    // keccak256 (EVM, trie, node) and crypto/sha256.tl's sha256_mem on the
+    // generated code too (crypto/hash_jit.tl)
+    if pc_jit_mode == 0 {
+        hash_use_jit();
+    } else {
+        keccak_use_jit();
+        sha256_use_x86();
     }
     return 0;
 }

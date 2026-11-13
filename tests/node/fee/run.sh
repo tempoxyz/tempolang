@@ -11,7 +11,8 @@
 # MAXC blocks per file (one per tx type and sponsorship first, then any) cuts that block
 # out and rewrites the payer's prestate balance slot (its S line) to
 # max_fee and to max_fee - 1:
-#   eq: balance == max_fee must not be rejected as tx_invalid;
+#   eq: balance == the sum of the payer's max_fee in that token over the
+#       block must not be rejected as tx_invalid;
 #   lo: balance == max_fee - 1 must be rejected (reject <n> executed
 #       tx_invalid), or, from T13, resolve to another fallback token;
 #   pz: the token's paused slot (12) set to 1 must be rejected
@@ -69,11 +70,15 @@ for f in $files; do
     sv=$(echo "$line" | awk '{print $4}')
     if [ "$sv" != "$bal" ]; then echo "skip $n $blk: S value $sv != FC balance $bal"; continue; fi
     lo=$(python3 -c "print('%064x' % max(int('$maxf',16)-1,0))")
+    # eq covers every fee this payer pays in the block in this token (a
+    # sponsor can pay for several of its transactions)
+    eqv=$(awk -v b="$blk" -v p="$payer" -v t="$tok" '$1=="FC" && $2==b && $3==p && $4==t {print $9}' "$OUT/base.log" |
+      python3 -c "import sys; print('%064x' % sum(int(l,16) for l in sys.stdin if l.strip()))")
     for mode in eq lo pz cur; do
       if [ $mode != eq ] && [ "$maxf" = "$Z" ]; then continue; fi
       k=$slot; v=$bal
       case $mode in
-        eq) v=$maxf;;
+        eq) v=$eqv;;
         lo) v=$lo;;
         pz) k=$P12; v=$ONE;;
         cur) k=$P4; v=$EUR;;

@@ -660,6 +660,12 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     r = np_acct_code(tok);
     if r != NP_OK {
+        // tip20/dispatch.rs: before T4 a failed is_initialized (too little
+        // gas for the account read) counts as an uninitialized token: a
+        // revert that keeps the rest of the gas, not a halt
+        if r == NP_OOG && gas_tempo < TEMPO_T4 {
+            return np_rev(E_UNINITIALIZED);
+        }
         return r;
     }
     if np_flag == 0 {

@@ -778,7 +778,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        return np_rev_empty();
+        return np_nosel();
     }
     let sel = np_be(inp, 4);
     let isauth = sel == 0x54063a55 || sel == 0x980a6025 || sel == 0xe3c154d2 || sel == 0x9a424307;

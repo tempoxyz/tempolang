@@ -1025,7 +1025,7 @@ fn np_zone_verifier(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        return np_rev_empty();
+        return np_nosel();
     }
     let sel = np_be(inp, 4);
     if sel != 0xebb2ddc9 {

@@ -278,6 +278,9 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         }
     }
     tx_reset();
+    // cleared before the tx's lists are added, so a list past tx.tl's
+    // capacity (tx_add_access / tx_add_auth set it) reaches the caller
+    evm_unsupported = 0;
     let w = na_tw(0);
     let sw = na_addr(na_tw(1), sender);
     na_load(sw);
@@ -311,7 +314,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if fal != 99 {
         let al = fld(s, fal);
         let k = 0;
-        while k < pl[al] fuel 4096 {
+        while k < pl[al] fuel 65536 {
             let it = fld(al, k);
             let aw = na_addr(na_tw(3), po[fld(it, 0)]);
             na_load(aw);
@@ -328,7 +331,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if fau != 99 {
         let au = fld(s, fau);
         let k = 0;
-        while k < pl[au] fuel 1024 {
+        while k < pl[au] fuel 16384 {
             let it = fld(au, k);
             let nw = na_tw(5);
             w_set64(nw, pv[fld(it, 2)]);
@@ -337,7 +340,6 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         }
     }
     na_load(ev_env + 32 * ENV_COINBASE);
-    evm_unsupported = 0;
     let r = tx_run();
     if evm_unsupported != 0 {
         return IF_UNAVAILABLE;

@@ -95,11 +95,13 @@ const T7_FEE_DENOM = 8;
 const T1_GENERAL_GAS = 30000000;
 
 // Tempo hardfork ordinals (crates/hardfork): Genesis, T0, T1, T1A, T1B,
-// T1C, T2..T13.
+// T1C, T2..T15.
 const HF_T1 = 2;
 const HF_T4 = 8;
 const HF_T7 = 11;
-const HF_N = 18;
+const HF_T13 = 17;
+const HF_N = 20;
+const HF_NEVER = 0xffffffffffffffff;   // not scheduled
 var imp_hf_ts: [u64; HF_N];
 var imp_chain: u64;
 
@@ -191,12 +193,17 @@ fn imp_init(chain: u64) -> u64 {
         imp_hf_ts[15] = 1788962400;
         imp_hf_ts[16] = 1791468000;
         imp_hf_ts[17] = 1793286000;
+        imp_hf_ts[18] = HF_NEVER;     // T14, T15: not scheduled on Moderato
+        imp_hf_ts[19] = HF_NEVER;
     } else if chain == 1337 {
         // generate-localnet --hardfork T13 (scripts/node-devnet): every fork
         // through T13 active at genesis, later ones unscheduled.
         let f = 1;
         while f < HF_N fuel HF_N {
             imp_hf_ts[f] = 0;
+            if f > HF_T13 {
+                imp_hf_ts[f] = HF_NEVER;
+            }
             f = f + 1;
         }
     } else {
@@ -217,6 +224,8 @@ fn imp_init(chain: u64) -> u64 {
         imp_hf_ts[15] = 1789048800;
         imp_hf_ts[16] = 1791900000;
         imp_hf_ts[17] = 1793718000;
+        imp_hf_ts[18] = HF_NEVER;     // T14, T15: not scheduled on mainnet
+        imp_hf_ts[19] = HF_NEVER;
     }
     imp_have_parent = 0;
     exec_genesis_fork(imp_hf_at(0));   // forks active at genesis (tl-exec forks.tl)
