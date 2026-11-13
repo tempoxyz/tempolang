@@ -269,6 +269,7 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
 }
 
 fn main() -> u64 {
+    hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     raw = arena_alloc(IN_CAP / 2);
     tmp = arena_alloc(64);

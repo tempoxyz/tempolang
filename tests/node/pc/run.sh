@@ -54,5 +54,15 @@ echo "fork=$FORK seeds=$SEEDS ops_per_seed=$OPS diffs=$diffs"
 # Call context (STATICCALL / DELEGATECALL into a precompile): drivers/node_pc_ctx.tl.
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_pc_ctx.tl -o $TD/ctx > /dev/null
 $TD/ctx || diffs=$((diffs + 1))
+# Differential regression vectors through the fee-mode statedump (handler.tl
+# and the precompiles here): tests/evm/diffvec_fee.txt (TIP-20 and system
+# precompile calls with too little gas, no selector or an unknown one,
+# T0/T1/T4) must match
+# Tempo's EVM's dump recorded in tests/golden-tl/exec/diffvec_fee.ref.
+NODE=$PWD bash tests/evm/diff_fee_build.sh "$PWD/seed/tlc" $TD/sdfee > /dev/null
+TL0C=$PWD/seed/tlc sh scripts/build0.sh -o $TD/dcmp $(bash tests/evm/files.sh src-tl/exec/drivers/diff.tl)
+vec=$({ $TD/sdfee run < tests/evm/diffvec_fee.txt; echo ====; cat tests/golden-tl/exec/diffvec_fee.ref; } | $TD/dcmp | tail -n 1)
+echo "fee vectors: $vec"
+case $vec in *" DIFF 0") ;; *) diffs=$((diffs + 1)) ;; esac
 rm -rf $TD
 [ $diffs -eq 0 ]

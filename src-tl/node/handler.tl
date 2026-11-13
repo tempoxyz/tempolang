@@ -1286,6 +1286,18 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         nkeys = nkeys + pl[fld(fld(al, k), 1)];
         k = k + 1;
     }
+    // T14 batch-target access reads the prewarm set (tempo.tl tp_pw_*): the
+    // caller, the first call's target, the base precompiles, the access list.
+    tp_pw_reset();
+    tp_pw_add20(sender);
+    if hd_cto[0] != 0 {
+        tp_pw_add20(hd_cto[0]);
+    }
+    k = 0;
+    while k < nal fuel 4096 {
+        tp_pw_add20(po[fld(fld(al, k), 0)]);
+        k = k + 1;
+    }
     // intrinsic (pre-T14 order: before the warm set)
     let intr = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, hd_cd, hd_cl, n, nal, nkeys, 0);
     let tokens = 0;
@@ -1348,19 +1360,24 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     w_from_be(sw, sender, 0, 20);
     let si = sx_slot(sw);
     ev_origin = si;
+    // CREATE with a 2D or expiring nonce key from a caller whose account nonce is
+    // zero creates the caller: NewAccountCost on top of intrinsic (handler.rs
+    // validate_aa_tx, after the nonce gas), checked against the gas limit again.
+    if w_is_zero(nkw) == 0 && load8(hd_ccr) == 1 && sx_nonce[si] == 0 {
+        intr = intr + gp(GP_NEW_ACCOUNT);
+        if gl < intr {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(10);
+        }
+    }
     w_copy(ev_price, price);
     // warm_aa_accounts + warm_beneficiary
     sx_warm_acct(si);
     if load8(hd_ccr) == 0 {
         sx_warm_acct(sx_slot(hd_ctw));
     }
-    let pw = hd_xw(13);
-    let p = 1;
-    while p <= pc_count(FORK_OSAKA) fuel 64 {
-        w_set64(pw, p);
-        sx_warm_acct(sx_slot(pw));
-        p = p + 1;
-    }
+    tp_warm_precompiles(FORK_OSAKA);    // the base set: Prague's before T1C, Osaka's (0x100) after
     k = 0;
     while k < nal fuel 4096 {
         let it = fld(al, k);
@@ -1377,6 +1394,28 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             q = q + 1;
         }
         k = k + 1;
+    }
+    // T14 validate_state (configurable_account/mod.rs:171) runs after the
+    // warm set above and before the beneficiary is warm: root-key retirement
+    // and the role / granted-key account access gas, part of intrinsic gas.
+    if gas_tempo >= TEMPO_T14 {
+        if keychain == 0 && tp_root_key_retired(si) {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(70);       // RootKeyRetired (sender)
+        }
+        let rg = hd_t14_roles(si, keychain, has_ka, pp[fld(s, T_FEE_PAYER)] != 0);
+        if rg == TP_MAX {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(70);       // RootKeyRetired
+        }
+        intr = intr + rg;
+        if gl < intr {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(10);
+        }
     }
     sx_warm_acct(sx_slot(ev_env + 32 * ENV_COINBASE));
     hd_kc_transient(sender);
@@ -1648,6 +1687,78 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
 const HD_DEBUG = 0;
 var hd_dbg: u64;
 var hd_inv_last: u64;
+// T14 validate_root_keys + granted_key_access_gas (configurable_account/
+// mod.rs:414-489), after the tx warm set and before the beneficiary's: the
+// key-authorization signer, the fee payer (sponsored) and the access key
+// (keychain) are each loaded and warmed, and each distinct non-caller one
+// pays an account access (tempo.tl tp_root_key_gas); then the granted key,
+// unless it is the caller or already charged. TP_MAX: a role's root key is
+// retired (tx invalid). Configurable-account roles are unsupported here.
+var hd_rk_w: u64;        // 4 words: the role accounts so far
+var hd_rk_n: u64;
+
+fn hd_rk_seen(w: u64) -> u64 {
+    let j = 0;
+    while j < hd_rk_n fuel 4 {
+        if w_eq(w, hd_rk_w + 32 * j) {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn hd_rk_role(a20: u64, si: u64) -> u64 {
+    let w = hd_rk_w + 32 * hd_rk_n;
+    w_from_be(w, a20, 0, 20);
+    let g = tp_root_key_gas(sx_slot(w), si, hd_rk_seen(w));
+    hd_rk_n = hd_rk_n + 1;
+    return g;
+}
+
+fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
+    if hd_rk_w == 0 {
+        hd_rk_w = arena_alloc(32 * 4);
+    }
+    hd_rk_n = 0;
+    let g = 0;
+    let r = 0;
+    if has_ka {
+        r = hd_rk_role(hd_ka_signer, si);
+        if r == TP_MAX {
+            return TP_MAX;
+        }
+        g = g + r;
+    }
+    if sponsored {
+        r = hd_rk_role(hd_fee_payer, si);
+        if r == TP_MAX {
+            return TP_MAX;
+        }
+        g = g + r;
+    }
+    if keychain {
+        r = hd_rk_role(hd_kid, si);
+        if r == TP_MAX {
+            return TP_MAX;
+        }
+        g = g + r;
+    }
+    if has_ka {
+        let w = hd_rk_w + 32 * hd_rk_n;
+        w_from_be(w, hd_ka_kid, 0, 20);
+        let i = sx_slot(w);
+        if i != si && hd_rk_seen(w) == 0 {
+            if sx_warm_acct(i) {
+                g = g + gp(GP_COLD_ACCOUNT);
+            } else {
+                g = g + gp(GP_WARM);
+            }
+        }
+    }
+    return g;
+}
+
 fn hd_inv(k: u64) -> u64 {
     hd_inv_last = k;
     if HD_DEBUG == 1 && hd_dbg < 40 {

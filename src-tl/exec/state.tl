@@ -11,12 +11,13 @@ const SX_MAXA = 65536;
 const SX_AMASK = 131071;
 const SX_MAXS = 524288;
 const SX_SMASK = 1048575;
-const SX_SE = 128;          // storage entry: acct, key, cur, orig, warm, hslot
-const SX_MAXT = 524288;     // 30M gas of warm TSTOREs (100 each) fits
-const SX_TMASK = 1048575;
+const SX_SE = 192;          // storage entry: acct, key, cur, orig, warm, hslot, masked, hidden cur, hidden orig
+const SX_MAXT = 2097152;    // 120M gas of warm TSTOREs (100 each) fits
+const SX_TMASK = 4194303;
 const SX_TE = 80;           // transient entry: acct, key, val, hslot
-const SX_JMAX = 1048576;
-const SX_HEAP = 67108864;   // state heap: code bytes
+const SX_JMAX = 4194304;
+const SX_HEAP = 1073741824; // state heap: code bytes (touched on use); a 30M-gas tx loads at most
+                            // 30M / 2400 accounts of 24576 bytes (307 MB) on top of tp_cache_bound's half
 const SX_K1 = 0x9E3779B97F4A7C15;
 const SX_K2 = 0xC2B2AE3D27D4EB4F;
 const SX_K3 = 0x165667B19E3779F9;
@@ -32,6 +33,7 @@ const J_LIVE = 8;
 const J_DEAD = 9;
 const J_TOUCH = 10;
 const J_REFUND = 11;
+const J_CMASK = 12;
 
 var sx_inited: u64;
 var sx_addr: u64;
@@ -46,6 +48,7 @@ var sx_warm: [u8; SX_MAXA];
 var sx_new: [u8; SX_MAXA];
 var sx_dead: [u8; SX_MAXA];
 var sx_touch: [u8; SX_MAXA];
+var sx_cmask: [u8; SX_MAXA];  // created over pre-existing storage this tx (sx_mask_created)
 var sx_gone: [u8; SX_MAXA];   // deleted by sx_tx_end and not yet written back (node_adapter)
 var sx_n: u64;
 var sx_sto: u64;
@@ -113,6 +116,12 @@ fn sx_mix(x: u64) -> u64 {
     let h = wmul(x ^ (x >> 31), SX_K1);
     h = wmul(h ^ (h >> 29), SX_K2);
     return h ^ (h >> 32);
+}
+
+// 1 when the cache holds over half of any table (accounts, storage
+// entries, code heap): tempo.tl tp_cache_bound drops it between txs.
+fn sx_over_half() -> u64 {
+    return sx_n > SX_MAXA / 2 || sx_sn > SX_MAXS / 2 || sx_htop > SX_HEAP / 2;
 }
 
 // Bytes on the state heap (code); reset by sx_reset.
@@ -187,6 +196,7 @@ fn sx_slot(w: u64) -> u64 {
             sx_dead[i] = 0;
             sx_touch[i] = 0;
             sx_gone[i] = 0;
+            sx_cmask[i] = 0;
             sx_aslot[i] = h;
             store64(sx_ahash + 8 * h, i + 1);
             tp_miss_acct(i);         // tempo.tl: lazy load from the node state (off in state tests)
@@ -320,10 +330,14 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
                 sx_wzero(a + 72);
                 store64(a + 104, 0);
                 store64(a + 112, h);
+                store64(a + 120, 0);
             }
             store64(hash + 8 * h, n + 1);
             if t == 0 {
                 tp_miss_slot(n);     // tempo.tl: lazy load from the node state
+                if sx_cmask[i] == 1 {
+                    sx_mask_ent(a);
+                }
             }
             return n + 1;
         }
@@ -487,6 +501,8 @@ fn jr_revert(snap: u64) -> u64 {
             sx_touch[a] = 0;
         } else if k == J_REFUND {
             sx_refund = b;
+        } else if k == J_CMASK {
+            sx_unmask(a, 0);
         }
     }
     return 0;
@@ -568,6 +584,62 @@ fn sx_mark_new(i: u64) -> u64 {
     return 0;
 }
 
+// Storage of an account created over pre-existing storage (Tempo forks:
+// no EIP-7610 storage collision). Tempo's EVM (evm2) reads such an account's
+// storage as empty for the rest of the transaction (current and original
+// zero) and commits only the slots whose value then differs from zero
+// (revm CacheAccount::newly_created keeps the database's other slots; a
+// self-destruct wipes them all). Each slot's prior values are kept at
+// +128/+160 with the mark at +120; slots loaded later are masked as they
+// load (sx_sfind).
+fn sx_mask_ent(a: u64) -> u64 {
+    store64(a + 120, 1);
+    sx_wcopy(a + 128, a + 40);
+    sx_wcopy(a + 160, a + 72);
+    sx_wzero(a + 40);
+    sx_wzero(a + 72);
+    return 0;
+}
+
+fn sx_mask_created(i: u64) -> u64 {
+    if sx_cmask[i] == 1 {
+        return 0;
+    }
+    jr_push(J_CMASK, i, 0);
+    sx_cmask[i] = 1;
+    let e = 0;
+    while e < sx_sn fuel SX_MAXS {
+        let a = sx_ent(e);
+        if load64(a) == i && load64(a + 120) == 0 {
+            sx_mask_ent(a);
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+// Ends account i's mask. keep = 0 (journal revert): every slot gets its prior
+// values back. keep = 1 (end of the transaction): a slot the transaction left
+// at zero gets its prior value back (it was never committed), one it left
+// non-zero keeps it; originals return to the prior ones either way, so a
+// node write-back sees what changed.
+fn sx_unmask(i: u64, keep: u64) -> u64 {
+    sx_cmask[i] = 0;
+    let e = 0;
+    while e < sx_sn fuel SX_MAXS {
+        let a = sx_ent(e);
+        if load64(a) == i && load64(a + 120) == 1 {
+            store64(a + 120, 0);
+            if keep == 0 || sx_wiszero(a + 40) {
+                sx_wcopy(a + 40, a + 128);
+            }
+            sx_wcopy(a + 72, a + 160);
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
 fn sx_mark_dead(i: u64) -> u64 {
     if sx_dead[i] == 1 {
         return 0;
@@ -613,6 +685,18 @@ fn sx_delete(i: u64) -> u64 {
 }
 
 // Start of a transaction: originals := current, nothing warm, transient cleared.
+fn sx_clear_marks(i: u64) -> u64 {
+    let e = 0;
+    while e < sx_sn fuel SX_MAXS {
+        let a = sx_ent(e);
+        if load64(a) == i {
+            store64(a + 120, 0);
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
 fn sx_tx_begin() -> u64 {
     let i = 0;
     while i < sx_n fuel SX_MAXA {
@@ -644,6 +728,18 @@ fn sx_tx_end() -> u64 {
                 sx_delete(i);
             } else if sx_touch[i] == 1 && sx_empty(i) {
                 sx_delete(i);
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < sx_n fuel SX_MAXA {
+        if sx_cmask[i] == 1 {
+            if sx_live[i] == 1 {
+                sx_unmask(i, 1);
+            } else {
+                sx_cmask[i] = 0;
+                sx_clear_marks(i);
             }
         }
         i = i + 1;
