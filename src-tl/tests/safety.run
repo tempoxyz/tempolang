@@ -1,0 +1,84 @@
+# tl0 safety checks (src-tl/tl0c/safety.tl): past Tempo bug classes as
+# compile errors. Each tests/safety/reject_X.tl names in its header the
+# "tl0c: error N line L" that build0 must stop with (its .out) and check0's
+# report (its .report, exit 1); each ok_X.tl, the fixed version, must build
+# and check clean (.report). The ok programs' "Runs: exit N" headers were
+# checked by running the built binaries; this hook can only run tlc itself.
+# cap_bundle.tl is src-tl/lib/cap.tl and its driver tests/safety/cap_driver.tl
+# (see the driver's header to regenerate it).
+!1 build0 < tests/safety/reject_alloc_in_run.tl => tests/safety/reject_alloc_in_run.out
+!1 check0 < tests/safety/reject_alloc_in_run.tl => tests/safety/reject_alloc_in_run.report
+!1 build0 < tests/safety/reject_attr_misplaced.tl => tests/safety/reject_attr_misplaced.out
+!1 check0 < tests/safety/reject_attr_misplaced.tl => tests/safety/reject_attr_misplaced.report
+!1 build0 < tests/safety/reject_attr_unknown.tl => tests/safety/reject_attr_unknown.out
+!1 check0 < tests/safety/reject_attr_unknown.tl => tests/safety/reject_attr_unknown.report
+!1 build0 < tests/safety/reject_bound_recursive.tl => tests/safety/reject_bound_recursive.out
+!1 check0 < tests/safety/reject_bound_recursive.tl => tests/safety/reject_bound_recursive.report
+!1 build0 < tests/safety/reject_full_drop.tl => tests/safety/reject_full_drop.out
+!1 check0 < tests/safety/reject_full_drop.tl => tests/safety/reject_full_drop.report
+!1 build0 < tests/safety/reject_full_unread.tl => tests/safety/reject_full_unread.out
+!1 check0 < tests/safety/reject_full_unread.tl => tests/safety/reject_full_unread.report
+!1 build0 < tests/safety/reject_proposer.tl => tests/safety/reject_proposer.out
+!1 check0 < tests/safety/reject_proposer.tl => tests/safety/reject_proposer.report
+!1 build0 < tests/safety/reject_rlp_unbounded.tl => tests/safety/reject_rlp_unbounded.out
+!1 check0 < tests/safety/reject_rlp_unbounded.tl => tests/safety/reject_rlp_unbounded.report
+!1 build0 < tests/safety/reject_total_calls_partial.tl => tests/safety/reject_total_calls_partial.out
+!1 check0 < tests/safety/reject_total_calls_partial.tl => tests/safety/reject_total_calls_partial.report
+!1 build0 < tests/safety/reject_total_div.tl => tests/safety/reject_total_div.out
+!1 check0 < tests/safety/reject_total_div.tl => tests/safety/reject_total_div.report
+!1 build0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.out
+!1 check0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.report
+!1 build0 < tests/safety/reject_total_recursive.tl => tests/safety/reject_total_recursive.out
+!1 check0 < tests/safety/reject_total_recursive.tl => tests/safety/reject_total_recursive.report
+!1 build0 < tests/safety/reject_total_underflow.tl => tests/safety/reject_total_underflow.out
+!1 check0 < tests/safety/reject_total_underflow.tl => tests/safety/reject_total_underflow.report
+build0 < tests/safety/ok_alloc_in_run.tl
+check0 < tests/safety/ok_alloc_in_run.tl => tests/safety/ok_alloc_in_run.report
+build0 < tests/safety/ok_attr.tl
+check0 < tests/safety/ok_attr.tl => tests/safety/ok_attr.report
+build0 < tests/safety/ok_bound_iterative.tl
+check0 < tests/safety/ok_bound_iterative.tl => tests/safety/ok_bound_iterative.report
+build0 < tests/safety/ok_full.tl
+check0 < tests/safety/ok_full.tl => tests/safety/ok_full.report
+build0 < tests/safety/ok_proposer.tl
+check0 < tests/safety/ok_proposer.tl => tests/safety/ok_proposer.report
+build0 < tests/safety/ok_rlp_bounded.tl
+check0 < tests/safety/ok_rlp_bounded.tl => tests/safety/ok_rlp_bounded.report
+build0 < tests/safety/ok_total.tl
+check0 < tests/safety/ok_total.tl => tests/safety/ok_total.report
+build0 < tests/safety/ok_total_calls_total.tl
+check0 < tests/safety/ok_total_calls_total.tl => tests/safety/ok_total_calls_total.report
+build0 < tests/safety/ok_total_iterative.tl
+check0 < tests/safety/ok_total_iterative.tl => tests/safety/ok_total_iterative.report
+build0 < tests/safety/cap_bundle.tl
+check0 < tests/safety/cap_bundle.tl => tests/safety/cap_bundle.report
+!1 build0 < tests/safety/reject_full_overwrite.tl => tests/safety/reject_full_overwrite.out
+!1 check0 < tests/safety/reject_full_overwrite.tl => tests/safety/reject_full_overwrite.report
+!1 build0 < tests/safety/reject_attr_dup.tl => tests/safety/reject_attr_dup.out
+!1 check0 < tests/safety/reject_attr_dup.tl => tests/safety/reject_attr_dup.report
+build0 < tests/safety/ok_slot_guard.tl
+check0 < tests/safety/ok_slot_guard.tl => tests/safety/ok_slot_guard.report
+build0 < tests/safety/mem_bundle.tl
+check0 < tests/safety/mem_bundle.tl => tests/safety/mem_bundle.report
+build0 < tests/safety/ok_rec_depth.tl
+check0 < tests/safety/ok_rec_depth.tl => tests/safety/ok_rec_depth.report
+build0 < tests/safety/ok_range.tl
+check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
+build0 < tests/safety/ok_pre.tl
+check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
+!1 build0 < tests/safety/reject_mem_pre.tl => tests/safety/reject_mem_pre.out
+!1 check0 < tests/safety/reject_mem_pre.tl => tests/safety/reject_mem_pre.report
+!1 build0 < tests/safety/reject_rec_nodec.tl => tests/safety/reject_rec_nodec.out
+!1 check0 < tests/safety/reject_rec_nodec.tl => tests/safety/reject_rec_nodec.report
+!1 build0 < tests/safety/reject_rec_entry.tl => tests/safety/reject_rec_entry.out
+!1 check0 < tests/safety/reject_rec_entry.tl => tests/safety/reject_rec_entry.report
+!1 build0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.out
+!1 check0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.report
+!1 build0 < tests/safety/reject_range_store.tl => tests/safety/reject_range_store.out
+!1 check0 < tests/safety/reject_range_store.tl => tests/safety/reject_range_store.report
+!1 build0 < tests/safety/reject_range_read.tl => tests/safety/reject_range_read.out
+!1 check0 < tests/safety/reject_range_read.tl => tests/safety/reject_range_read.report
+!1 build0 < tests/safety/reject_range_fn.tl => tests/safety/reject_range_fn.out
+!1 check0 < tests/safety/reject_range_fn.tl => tests/safety/reject_range_fn.report
+!1 build0 < tests/safety/reject_pre.tl => tests/safety/reject_pre.out
+!1 check0 < tests/safety/reject_pre.tl => tests/safety/reject_pre.report

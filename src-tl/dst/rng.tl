@@ -7,7 +7,6 @@ const RNG_M1 = 0xbf58476d1ce4e5b9;
 const RNG_M2 = 0x94d049bb133111eb;
 const TR_BASIS = 0xcbf29ce484222325;
 const TR_PRIME = 0x100000001b3;
-const RNG_M32 = 4294967295;
 
 var rng_s: u64;
 var tr_h: u64;
@@ -25,21 +24,8 @@ fn rng_next() -> u64 {
     return z ^ (z >> 31);
 }
 
-// The high 64 bits of the 128-bit product a * b.
-fn mulhi(a: u64, b: u64) -> u64 {
-    let a0 = a & RNG_M32;
-    let a1 = a >> 32;
-    let b0 = b & RNG_M32;
-    let b1 = b >> 32;
-    let p00 = a0 * b0;
-    let p01 = a0 * b1;
-    let p10 = a1 * b0;
-    let p11 = a1 * b1;
-    let mid = (p00 >> 32) + (p01 & RNG_M32) + (p10 & RNG_M32);
-    return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
-}
-
-// Uniform in 0..n: (next * n) >> 64, as Rng::below.
+// Uniform in 0..n: (next * n) >> 64, as Rng::below (mulhi is the
+// intrinsic: the high 64 bits of the 128-bit product).
 fn rng_below(n: u64) -> u64 {
     return mulhi(rng_next(), n);
 }

@@ -260,6 +260,21 @@ fn put_word(w: u64) -> u64 {
     return 0;
 }
 
+// The failure's src/parse.rs message for tlc (fail_m): its id (0 the
+// generic text of a tl-only bound), its token and operand (an expected tag or
+// word). With pe_full set, fail prints them after the line.
+var pe_full: u64;
+var pe_msg: u64;
+var pe_t: u64;
+var pe_x: u64;
+
+fn fail_m(kind: u64, line: u64, msg: u64, t: u64, x: u64) -> u64 {
+    pe_msg = msg;
+    pe_t = t;
+    pe_x = x;
+    return fail(kind, line);
+}
+
 fn fail(kind: u64, line: u64) -> u64 {
     flush();
     put('e');
@@ -271,6 +286,14 @@ fn fail(kind: u64, line: u64) -> u64 {
     put_word(W_KIND + kind);
     put(' ');
     put_num(line);
+    if pe_full {
+        put(' ');
+        put_num(pe_msg);
+        put(' ');
+        put_num(pe_t);
+        put(' ');
+        put_num(pe_x);
+    }
     put('\n');
     flush();
     exit(1);
@@ -319,7 +342,7 @@ fn peek_at(n: u64) -> u64 {
 
 fn expect(tag: u64) -> u64 {
     if tk_tag[pos] != tag {
-        fail(K_SYNTAX, tk_line[pos]);
+        fail_m(K_SYNTAX, tk_line[pos], 1, pos, tag);
     }
     pos = pos + 1;
     return pos - 1;
@@ -327,7 +350,7 @@ fn expect(tag: u64) -> u64 {
 
 fn expect_word(w: u64) -> u64 {
     if !is_kw(pos, w) {
-        fail(K_SYNTAX, tk_line[pos]);
+        fail_m(K_SYNTAX, tk_line[pos], 2, pos, w);
     }
     pos = pos + 1;
     return pos - 1;
@@ -424,7 +447,7 @@ fn new_name() -> u64 {
     let w = 0;
     while w < N_RESERVED fuel N_RESERVED {
         if src_is(s, e, w) {
-            fail(K_NAME, tk_line[t]);
+            fail_m(K_NAME, tk_line[t], 3, t, 0);
         }
         w = w + 1;
     }
@@ -438,7 +461,7 @@ fn new_name() -> u64 {
     if find_state(s, e) != NIL || find_const(s, e) != NIL || find_param(s, e) != NIL
         || find_local(s, e) != NIL || find_op(s, e) != NIL || find_inv(s, e) != NIL
         || find_guard(s, e) != NIL {
-        fail(K_NAME, tk_line[t]);
+        fail_m(K_NAME, tk_line[t], 4, t, 0);
     }
     return t;
 }
@@ -561,7 +584,7 @@ fn program() -> u64 {
         } else if is_kw(pos, W_OP) {
             op();
         } else {
-            fail(K_SYNTAX, tk_line[pos]);
+            fail_m(K_SYNTAX, tk_line[pos], 5, pos, 0);
         }
     }
     resolve_guards();
@@ -603,7 +626,7 @@ fn state() -> u64 {
         fail(K_TYPE, tk_line[vt]);
     }
     if n_states >= MAX_STATES {
-        fail(K_LIMIT, tk_line[kw]);
+        fail_m(K_LIMIT, tk_line[kw], 6, kw, 0);
     }
     st_s[n_states] = tk_s[nt];
     st_e[n_states] = tk_e[nt];
@@ -823,7 +846,7 @@ fn invariant() -> u64 {
         let k = a;
         while k < n_atoms fuel MAX_ATOMS {
             if ak[k] == 0 && a_x[k] == 5 {
-                fail(K_SYNTAX, tk_line[kw]);
+                fail_m(K_SYNTAX, tk_line[kw], 7, nt, 0);
             }
             k = k + 1;
         }
@@ -851,10 +874,10 @@ fn sum() -> u64 {
     expect(T_RPAREN);
     let idx = find_state(tk_s[t], tk_e[t]);
     if idx == NIL {
-        fail(K_NAME, tk_line[t]);
+        fail_m(K_NAME, tk_line[t], 8, t, 0);
     }
     if st_kind[idx] == 0 {
-        fail(K_TYPE, tk_line[t]);
+        fail_m(K_TYPE, tk_line[t], 9, t, 0);
     }
     if st_bool[idx] {
         fail(K_TYPE, tk_line[t]);
@@ -866,10 +889,10 @@ fn scalar_name() -> u64 {
     let t = expect(T_IDENT);
     let idx = find_state(tk_s[t], tk_e[t]);
     if idx == NIL {
-        fail(K_NAME, tk_line[t]);
+        fail_m(K_NAME, tk_line[t], 8, t, 0);
     }
     if st_kind[idx] != 0 || st_bool[idx] {
-        fail(K_TYPE, tk_line[t]);
+        fail_m(K_TYPE, tk_line[t], 10, t, 0);
     }
     return idx;
 }
@@ -905,11 +928,11 @@ fn op() -> u64 {
         } else if is_kw(tt, W_BYTES32) {
             ty = 3;
         } else {
-            fail(K_SYNTAX, tk_line[tt]);
+            fail_m(K_SYNTAX, tk_line[tt], 11, tt, 0);
         }
         pos = pos + 1;
         if cur_np >= MAX_PARAMS {
-            fail(K_LIMIT, tk_line[tt]);
+            fail_m(K_LIMIT, tk_line[tt], 12, nt, 0);
         }
         pa_s[n_pa] = tk_s[pt];
         pa_e[n_pa] = tk_e[pt];
@@ -979,7 +1002,7 @@ fn stmt() -> u64 {
         let e = expr();
         let semi = expect(T_SEMI);
         if cur_nl >= MAX_LOCALS {
-            fail(K_LIMIT, line);
+            fail_m(K_LIMIT, line, 13, first, 0);
         }
         la_s[n_la] = tk_s[nt];
         la_e[n_la] = tk_e[nt];
@@ -1018,9 +1041,9 @@ fn stmt() -> u64 {
     let st = find_state(tk_s[tt], tk_e[tt]);
     if st == NIL {
         if find_local(tk_s[tt], tk_e[tt]) != NIL || find_param(tk_s[tt], tk_e[tt]) != NIL {
-            fail(K_TYPE, tk_line[tt]);
+            fail_m(K_TYPE, tk_line[tt], 14, tt, 0);
         }
-        fail(K_NAME, tk_line[tt]);
+        fail_m(K_NAME, tk_line[tt], 8, tt, 0);
     }
     if st_ext[st] {
         fail(K_TYPE, tk_line[tt]);
@@ -1043,7 +1066,7 @@ fn stmt() -> u64 {
     } else if tk_tag[ot] == T_MINUS_ASSIGN {
         aop = 2;
     } else {
-        fail(K_SYNTAX, tk_line[ot]);
+        fail_m(K_SYNTAX, tk_line[ot], 15, ot, 0);
     }
     pos = pos + 1;
     let e = 0;
@@ -1195,13 +1218,13 @@ fn key(ty: u64) -> u64 {
         let p = find_param(s, e);
         if p != NIL {
             if pa_ty[cur_p0 + p] != ty {
-                fail(K_TYPE, tk_line[t]);
+                fail_m(K_TYPE, tk_line[t], 17, t, 0);
             }
             k = p;
         } else {
             let c = find_const(s, e);
             if c == NIL {
-                fail(K_NAME, tk_line[t]);
+                fail_m(K_NAME, tk_line[t], 16, t, 0);
             }
             if cn_ty[c] != ty {
                 fail(K_TYPE, tk_line[t]);
@@ -1246,12 +1269,12 @@ fn atom() -> u64 {
     if a != NIL {
         let ot = peek_at(1);
         if tk_tag[ot] != T_EQ && tk_tag[ot] != T_NE {
-            fail(K_TYPE, tk_line[ot]);
+            fail_m(K_TYPE, tk_line[ot], 18, ot, 0);
         }
         let bt = peek_at(2);
         let b = address_param(bt);
         if b == NIL {
-            fail(K_TYPE, tk_line[bt]);
+            fail_m(K_TYPE, tk_line[bt], 19, bt, 0);
         }
         pos = pos + 3;
         return add_atom(1, tk_tag[ot] == T_EQ, a, b);
@@ -1292,7 +1315,7 @@ fn atom() -> u64 {
     if t == T_EQ { cop = 4; }
     if t == T_NE { cop = 5; }
     if cop == 99 {
-        fail(K_SYNTAX, tk_line[ot]);
+        fail_m(K_SYNTAX, tk_line[ot], 20, ot, 0);
     }
     pos = pos + 1;
     let r = expr();
@@ -1338,7 +1361,7 @@ fn term() -> u64 {
             fail(K_LIMIT, tk_line[t]);
         }
         if !parse_lit(n_exprs, tk_s[t], tk_e[t]) {
-            fail(K_SYNTAX, tk_line[t]);
+            fail_m(K_SYNTAX, tk_line[t], 21, t, 0);
         }
         return add_expr(0, 0, 0, 0);
     }
@@ -1379,7 +1402,7 @@ fn term() -> u64 {
         if i != NIL {
             let pt = pa_ty[cur_p0 + i];
             if pt != 1 && pt != 2 {
-                fail(K_TYPE, tk_line[t]);
+                fail_m(K_TYPE, tk_line[t], 22, t, 0);
             }
             return add_expr(1, i, 0, 0);
         }
@@ -1399,14 +1422,14 @@ fn term() -> u64 {
                 return add_expr(3, st, 0, 0);
             }
             if !in_op {
-                fail(K_TYPE, tk_line[t]);
+                fail_m(K_TYPE, tk_line[t], 23, t, 0);
             }
             map_keys(st);
             return add_expr(4, st, mk0, mk1);
         }
-        fail(K_NAME, tk_line[t]);
+        fail_m(K_NAME, tk_line[t], 24, t, 0);
     }
-    fail(K_SYNTAX, tk_line[t]);
+    fail_m(K_SYNTAX, tk_line[t], 25, t, 0);
     return 0;
 }
 

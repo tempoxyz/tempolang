@@ -9,12 +9,17 @@
 //   tlc dst FILE [seed [n_seeds [n_ops]]]
 //                          the tl0 DST (dst/main.tl), gen.tl's code made in
 //                          a forked child instead of read from stdin
-//   tlc bench, tlc build0  not yet (exit 2)
+//   tlc build0             tl0c (tl0c/compile.tl): a tl0 program on stdin,
+//                          its static x86-64 ELF on stdout
+//   tlc check0             the same program's safety report (tl0c/safety.tl:
+//                          cost bounds, trap sites, allocation in run)
+//   tlc bench              not yet (exit 2)
 //
-// check and gen print what src/main.rs prints, byte for byte, except a parse
-// error's message text: parse.tl keeps only its kind and line, so it prints
-// "PATH:LINE: error[kind]: parse error". Diagnostic messages come from the
-// parts check.tl records with ck_rec set (ck_record).
+// check and gen print what src/main.rs prints, byte for byte. A parse
+// error's message comes from the id, token and operand parse.tl's fail_m
+// records (pe_full), formatted as src/parse.rs's Diag text (tlc_pm); only a
+// tl-only parse.tl bound prints "parse error". Diagnostic messages come from
+// the parts check.tl records with ck_rec set (ck_record).
 
 const TS_OK = 0;
 const TS_OPS = 7;
@@ -592,6 +597,82 @@ fn tlc_usage() -> u64 {
     return 0;
 }
 
+// src/parse.rs's parse error messages by parse.tl's pe_msg: '$' is the
+// failing token's text, '@' the name of the expected tag (pe_x), '&' the
+// expected word (pe_x, a parse.tl word id) and '^' the character at byte pe_t
+// (the lexer's error).
+var tlc_pm: [u8; 801] = "parse error\0expected @, found '$'\0expected '&', found '$'\0'$' is reserved\0'$' is already declared\0expected 'state', 'invariant' or 'op', found '$'\0more than 32 state variables\0invariant '$': != is not a linear invariant\0unknown state '$'\0sum() needs a map, '$' is a scalar\0'$' is not a scalar\0expected 'address' or 'u256', found '$'\0op '$': more than 8 parameters\0more than 8 let bindings\0cannot assign to '$': only state is mutable\0expected =, += or -=, found '$'\0map key '$' must be an address parameter\0map key '$' must be an address\0addresses compare only with == or !=\0'$' is not an address parameter\0expected a comparison, found '$'\0bad u256 literal '$'\0address '$' used as a number\0map '$' in an invariant: use sum($)\0unknown name '$'\0expected an expression, found '$'\0unexpected character '^'\0";
+// src/parse.rs's Tag::name by lex.tl tag.
+var tlc_tags: [u8; 121] = "identifier\0number\0'('\0')'\0'{'\0'}'\0'['\0']'\0':'\0';'\0','\0'='\0'+='\0'-='\0'+'\0'-'\0'=='\0'!='\0'<='\0'<'\0'>='\0'>'\0'&&'\0end of file\0";
+
+// The address of the k-th NUL-terminated string of the table at a.
+fn tlc_nth(a: u64, k: u64) -> u64 {
+    let i = 0;
+    let n = 0;
+    while n < k fuel 4096 {
+        if load8(a + i) == 0 {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return a + i;
+}
+
+// The decimal at buf[tlc_ni..n] (after one leading space), leaving tlc_ni
+// after it.
+var tlc_ni: u64;
+fn tlc_num(buf: u64, n: u64) -> u64 {
+    if tlc_ni < n && load8(buf + tlc_ni) == ' ' {
+        tlc_ni = tlc_ni + 1;
+    }
+    let v = 0;
+    while tlc_ni < n && load8(buf + tlc_ni) >= '0' && load8(buf + tlc_ni) <= '9' fuel 32 {
+        v = v * 10 + load8(buf + tlc_ni) - '0';
+        tlc_ni = tlc_ni + 1;
+    }
+    return v;
+}
+
+// Message msg (tlc_pm) with token t and operand x, over the tokens lex() made.
+fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
+    let a = tlc_nth(bufaddr(tlc_pm), msg);
+    let i = 0;
+    while load8(a + i) != 0 fuel 4096 {
+        let c = load8(a + i);
+        if c == '$' {
+            let j = tk_s[t];
+            while j < tk_e[t] fuel MAX_SRC {
+                put(src[j]);
+                j = j + 1;
+            }
+        } else if c == '@' {
+            tlc_z(tlc_nth(bufaddr(tlc_tags), x));
+        } else if c == '&' {
+            put_word(x);
+        } else if c == '^' {
+            // One UTF-8 character.
+            let b = src[t];
+            let k = 1;
+            if b >= 0xf0 {
+                k = 4;
+            } else if b >= 0xe0 {
+                k = 3;
+            } else if b >= 0xc0 {
+                k = 2;
+            }
+            let j = 0;
+            while j < k && t + j < len fuel 4 {
+                put(src[t + j]);
+                j = j + 1;
+            }
+        } else {
+            put(c);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Load and parse the file at path; a parse error is reported from a
 // forked child (parse.tl exits from fail), so it costs one fork.
 fn tlc_load(path: u64) -> u64 {
@@ -604,8 +685,9 @@ fn tlc_load(path: u64) -> u64 {
     let buf = arena_alloc(256);
     let pid = sys_fork_capture();
     if pid == 0 {
+        pe_full = 1;
         if lex() != 0 {
-            fail(K_SYNTAX, lex_line);
+            fail_m(K_SYNTAX, lex_line, 26, lex_pos, 0);
         }
         program();
         flush();
@@ -621,10 +703,11 @@ fn tlc_load(path: u64) -> u64 {
         tlc_z(path);
         put(':');
         let j = i + 1;
-        while j < n && load8(buf + j) != '\n' fuel 256 {
+        while j < n && load8(buf + j) != '\n' && load8(buf + j) != ' ' fuel 256 {
             put(load8(buf + j));
             j = j + 1;
         }
+        tlc_ni = j;
         tlc_s(TS_ERR);
         j = 6;
         while j < i fuel 256 {
@@ -632,7 +715,14 @@ fn tlc_load(path: u64) -> u64 {
             j = j + 1;
         }
         tlc_s(TS_ERR2);
-        tlc_s(TS_PERR + 2);
+        // "error <kind> <line> <msg> <token> <operand>" (pe_full): the
+        // message from the parent's own tokens.
+        let msg = tlc_num(buf, n);
+        let t = tlc_num(buf, n);
+        let x = tlc_num(buf, n);
+        lex();
+        tlc_pmsg(msg, t, x);
+        put('\n');
         tlc_eflush();
         exit(1);
     }
@@ -734,10 +824,11 @@ fn main() -> u64 {
         return tlc_usage();
     }
     let cmd = sys_argv(1);
-    if tlc_is(cmd, TS_C_BUILD0) {
-        tlc_s(TS_BUILD0);
-        tlc_eflush();
-        exit(2);
+    if tlc_is(cmd, TS_C_BUILD0) && argc() == 2 {
+        return tl0c_main();
+    }
+    if sf_is_check0(cmd) && argc() == 2 {
+        return tl0c_check0();
     }
     if tlc_is(cmd, TS_C_BENCH) {
         tlc_s(TS_BENCH);
@@ -756,7 +847,7 @@ fn main() -> u64 {
     if tlc_is(cmd, TS_C_RUN) && argc() == 3 {
         return tlc_run();
     }
-    if tlc_is(cmd, TS_C_DST) && argc() <= 6 {
+    if tlc_is(cmd, TS_C_DST) && argc() <= 7 {
         return tlc_dst();
     }
     return tlc_usage();

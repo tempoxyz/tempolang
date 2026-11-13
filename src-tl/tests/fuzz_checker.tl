@@ -446,10 +446,11 @@ fn fc_random_state(cm: u64, cm1: u64, ca: u64) -> u64 {
             }
         }
     }
-    // Key::scalar(3 + i), as fuzz_checker.rs's scalar_key.
+    // Scalar s<i> is state 2 + i (after m and a; fuzz_checker.rs's
+    // scalar_key had 3 + i, which never set s0 and put s2 in no state).
     i = 0;
     while i < 3 fuel 3 {
-        st_put(3 + i, FC_Z, FC_Z, FC_S + i);
+        st_put(2 + i, FC_Z, FC_Z, FC_S + i);
         i = i + 1;
     }
     return 0;
@@ -465,7 +466,7 @@ fn fc_args(op: u64) -> u64 {
             let k0 = FC_POOL + fc_below(4);
             let c = fc_below(3);
             if c == 0 {
-                st_get(FC_T, 3 + fc_below(3), FC_Z, FC_Z);
+                st_get(FC_T, 2 + fc_below(3), FC_Z, FC_Z);
             } else if c == 1 {
                 st_get(FC_T, 0, k0, FC_Z);
             } else {
