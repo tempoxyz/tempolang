@@ -16,7 +16,10 @@
 // reaches one, every later write and fsync is dropped. A file cannot lose
 // power, so sd_crash() models a process crash (kill -9): every write that
 // reached pwrite stays (the page cache keeps it), nothing after the crash
-// point does; it then closes and reopens the file. The fault classes and
+// point does; it then closes and reopens the file. sd_kill_at kills the
+// process for real (SIGKILL to itself) when the op counter reaches it,
+// before that op: a crash point a driver can replay from its seed. The
+// fault classes and
 // their counters exist so drivers link, but no fault ever fires here.
 // Syscalls are Linux x86-64, through stage0's syscall6 intrinsic; any
 // failure exits (75 open, 76 pwrite, 77 pread, 78 fsync, 79 ftruncate).
@@ -55,6 +58,7 @@ var sd_crash_at: u64;
 var sd_crash_wr: u64;
 var sd_crash_fs: u64;
 var sd_crashed: u64;
+var sd_kill_at: u64;
 var sd_faults: u64;
 var sd_lie: u64;
 var sd_rot_pct: u64;
@@ -169,6 +173,9 @@ fn sd_tick(kind: u64) -> u64 {
         return 1;
     }
     sd_ops = sd_ops + 1;
+    if sd_kill_at != 0 && sd_ops >= sd_kill_at {
+        syscall6(62, syscall6(39, 0, 0, 0, 0, 0, 0), 9, 0, 0, 0, 0);
+    }
     let hit = 0;
     if kind == 0 {
         sd_writes = sd_writes + 1;

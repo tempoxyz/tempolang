@@ -4806,6 +4806,8 @@ name = "tl-oracle"
 version = "0.1.0"
 dependencies = [
  "alloy-primitives",
+ "alloy-rlp",
+ "alloy-trie",
  "k256 0.13.4",
  "tempo-chainspec",
  "tempo-precompiles",

@@ -1,7 +1,7 @@
 // Random trie and state generator for the alloy-trie oracle: writes tests in
 // the line protocol of drivers/trie.tl with "R -" roots, for
-//   trie_gen | store-oracle | trie
-// where tests/store/oracle (alloy-trie's HashBuilder) fills in each root and
+//   trie_gen | tl-trie | trie
+// where oracle/'s tl-trie (alloy-trie's HashBuilder) fills in each root and
 // trie.tl (mpt.tl, state_root.tl) checks it. Test kinds, round robin:
 //   0 plain trie, one key length per test (1..32 bytes, alloy's Nibbles
 //     limit), keys grown from

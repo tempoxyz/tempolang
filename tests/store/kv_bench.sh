@@ -15,7 +15,7 @@
 # memcpys and the driver's key/value generation).
 set -eu
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 K=${1:-1000000}; B=${2:-1000}; V=${3:-32}; D=${4:-320}; L=${5:-16}; P=${6:-40000}
 OUT=${TMPDIR:-/tmp}/kv_bench.$$
 KV_DEV=${KV_DEV:-sim}

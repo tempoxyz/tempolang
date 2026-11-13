@@ -15,6 +15,7 @@
 // the key index. Commits hold batch puts, block = commit number.
 // mode 0: load keys. 1: load, then upd random updates of existing keys.
 // 2: load, checkpoint, restart (kv_open on the durable image), verify.
+// 4: as 2, but the restart opens lazily (kv_tune(0, 1): no full scan).
 // 3: load with crashes: every few thousand disk ops a power loss hits
 //    (simdisk fault model), recovery must hold exactly commits 1..k with
 //    k in {acked, acked + 1}, live = k * batch, kv_verify() = 0, sampled
@@ -23,7 +24,7 @@
 // walk of every table) and sampled kv_get checks. Wall time is measured
 // outside (the language has no clock).
 
-var kb_lbl: [u8; 256] = "kv_bench|mode|keys|batch|vlen|live|commits|checkpoints|pages_written|ckpt_pages_max|wal_bytes|height|pool_used|disk_pages_used|verify|gets_ok|gets_bad|crashes|survived|violations|reopen_rc|upd|";
+var kb_lbl: [u8; 512] = "kv_bench|mode|keys|batch|vlen|live|commits|checkpoints|pages_written|ckpt_pages_max|wal_bytes|height|pool_used|disk_pages_used|verify|gets_ok|gets_bad|crashes|survived|violations|reopen_rc|upd|load_ms|upd_ms|ckpt_ms|reopen_ms|verify_ms|evictions|loads|fsyncs|load_cpu_ms|upd_cpu_ms|reopen_cpu_ms|";
 var kb_arg: [u8; 32];
 var kb_key: u64;
 var kb_val: u64;
@@ -37,11 +38,25 @@ var kb_crashes: u64;
 var kb_survived: u64;
 var kb_violations: u64;
 var kb_gap: u64;
+var kb_ts: [u8; 16];
+
+// Milliseconds of clock c (clock_gettime): 1 monotonic, 2 this
+// process's CPU time (the Hand is shared: wall time includes waiting).
+fn kb_clk(c: u64) -> u64 {
+    if syscall6(228, c, bufaddr(kb_ts), 0, 0, 0, 0) != 0 {
+        exit(90);
+    }
+    let p = bufaddr(kb_ts);
+    return load64(p) * 1000 + load64(p + 8) / 1000000;
+}
+
+fn kb_ms() -> u64 { return kb_clk(1); }
+fn kb_cpu() -> u64 { return kb_clk(2); }
 
 fn kb_say(k: u64) -> u64 {
     let i = 0;
     let c = 0;
-    while c < k fuel 256 {
+    while c < k fuel 512 {
         if kb_lbl[i] == '|' {
             c = c + 1;
         }
@@ -152,6 +167,8 @@ fn main() -> u64 {
     if kb_vlen > KV_VMAX || kb_batch == 0 {
         exit(64);
     }
+    // The pool and the per-page arrays outgrow the default 1 GiB arena.
+    arena_reserve(1073741824 + 2 * pool * 4096 + (disk / 4096) * 64);
     kb_key = arena_alloc(64);
     kb_val = arena_alloc(192);
     kb_tmp = arena_alloc(192);
@@ -164,14 +181,23 @@ fn main() -> u64 {
     kv_open();
     kv_canary = canary;
     let reopen = 0;
+    let t0 = kb_ms();
+    let c0 = kb_cpu();
+    let c_load = 0;
+    let c_upd = 0;
+    let c_reopen = 0;
+    let t_load = 0;
+    let t_upd = 0;
+    let t_ckpt = 0;
+    let t_reopen = 0;
     let ncommits = keys / kb_batch;
     let c = 0;
     if mode == 3 {
         sd_crash_at = sd_ops + 1 + kvr_below(kb_rng, kb_gap);
     }
-    while c < ncommits fuel 100000000 {
+    while c < ncommits fuel 1099511627776 {
         let i = 0;
-        while i < kb_batch fuel 100000000 {
+        while i < kb_batch fuel 1099511627776 {
             kb_put(c * kb_batch + i, 0);
             i = i + 1;
         }
@@ -206,10 +232,14 @@ fn main() -> u64 {
         }
     }
     sd_crash_at = 0;
+    t_load = kb_ms() - t0;
+    c_load = kb_cpu() - c0;
+    t0 = kb_ms();
+    c0 = kb_cpu();
     if mode == 1 {
         let u = 0;
         let blk = ncommits;
-        while u < upd fuel 100000000 {
+        while u < upd fuel 1099511627776 {
             kb_put(kvr_below(kb_rng, ncommits * kb_batch), 1 + u);
             u = u + 1;
             if u % kb_batch == 0 {
@@ -218,12 +248,24 @@ fn main() -> u64 {
             }
         }
     }
-    if mode == 2 {
+    t_upd = kb_ms() - t0;
+    c_upd = kb_cpu() - c0;
+    if mode == 2 || mode == 4 {
+        t0 = kb_ms();
         kv_checkpoint();
+        t_ckpt = kb_ms() - t0;
         sd_crash();
+        // Mode 4 reopens lazily: no full scan, pages verified when read.
+        kv_tune(0, mode == 4);
+        t0 = kb_ms();
+        c0 = kb_cpu();
         reopen = kv_open();
+        t_reopen = kb_ms() - t0;
+        c_reopen = kb_cpu() - c0;
     }
+    t0 = kb_ms();
     let v = kv_verify();
+    let t_vfy = kb_ms() - t0;
     kb_sample(ncommits * kb_batch, ncommits * kb_batch);
     kb_say(0);
     kb_kv(1, mode);
@@ -247,6 +289,17 @@ fn main() -> u64 {
     kb_kv(19, kb_violations);
     kb_kv(20, reopen);
     kb_kv(21, upd);
+    kb_kv(22, t_load);
+    kb_kv(23, t_upd);
+    kb_kv(24, t_ckpt);
+    kb_kv(25, t_reopen);
+    kb_kv(26, t_vfy);
+    kb_kv(27, kv_n_evict);
+    kb_kv(28, kv_n_loads);
+    kb_kv(29, sd_fsyncs);
+    kb_kv(30, c_load);
+    kb_kv(31, c_upd);
+    kb_kv(32, c_reopen);
     put(10);
     flush();
     if v != 0 || kb_gets_bad != 0 || reopen != 0 {

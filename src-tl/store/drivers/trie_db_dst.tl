@@ -16,12 +16,19 @@
 //     rebuilt from the leaves and compared, no orphans (td_vbad = 0).
 //     canary: 1 stale stored hash reused, 2 node deletes dropped, 3 wipes
 //     not staged, 4 no node updates written (each must be caught).
-//   trie_db_dst crash [blocks] [maxops] [seed]
+//   trie_db_dst crash [blocks] [maxops] [seed] [canary] [partial]
 //     the same, with a power loss aimed into most commits (fsync, write or
-//     op targets, sometimes again in recovery) and clean power cycles;
+//     op targets, sometimes again in recovery) and clean power cycles
+//     (partial: the percent chance the interrupted write got a prefix of
+//     its sectors out);
 //     after kv_open the root (from stored nodes, empty prefix set) must be
 //     the last acknowledged block's or the in-flight block's, the model
 //     follows, and the checks above hold.
+//   trie_db_dst oracle [blocks] [maxops] [seed]
+//     dst, also writing each committed block as H/X/Z lines (W against C,
+//     pre-hashed keys; a wiped account is destroyed and re-listed) and
+//     "R <incremental root>" for oracle/ tl-trie, which roots the whole
+//     state from scratch with alloy-trie and compares.
 //   trie_db_dst genesis < lines   (A/K/R lines of drivers/genesis_vec.tl)
 //     the state in one commit; the root must equal R when computed, after
 //     a power cycle (from stored nodes) and from scratch over the leaves.
@@ -66,6 +73,7 @@ var tq_rnew: u64;
 var tq_rold: u64;
 var tq_mode: u64;
 var tq_canary: u64;
+var tq_emit: u64;
 
 var tq_words: [u8; 400] = "trie_db_dst|seed|blocks|ops|root_checks|full_checks|mismatches|canary|wipes|aborts|reopens|commits|crashes|recovery_crashes|recovered_new|recovered_old|MISMATCH|block|root|full|fbad|vbad|recover|bench|accounts|dirty|gets|seeks|hash_items|leaf_items|node_puts|node_dels|genesis|slots|nodes|";
 
@@ -358,6 +366,70 @@ fn tq_commit(block: u64) -> u64 {
     return 0;
 }
 
+fn tq_emit_line(c: u64, a: u64) -> u64 {
+    mv_put(c);
+    mv_put(' ');
+    mv_hexout(tq_hk + 32 * a, 32);
+    return 0;
+}
+
+fn tq_emit_slot(a: u64, s: u64) -> u64 {
+    tq_emit_line('Z', a);
+    mv_put(' ');
+    mv_hexout(tq_hs + 32 * s, 32);
+    mv_put(' ');
+    mv_hexout(tq_slot(tq_ws, a, s), 32);
+    mv_put('\n');
+    return 0;
+}
+
+// The block about to be accepted (W against C) for tl-trie, then its root.
+fn tq_emit_block(root: u64) -> u64 {
+    let a = 0;
+    while a < TQ_NA fuel TQ_NA {
+        let c = tq_acc(tq_ca, a);
+        let w = tq_acc(tq_wa, a);
+        let wiped = load64(w + 112);
+        let gone = 0;
+        if wiped == 1 || (load64(c) == 1 && load64(w) == 0) {
+            tq_emit_line('X', a);
+            mv_put('\n');
+            gone = 1;
+        }
+        if load64(w) == 1 {
+            if gone == 1 || load64(c) == 0 || tq_eq(c + 8, w + 8, 72) == 0 {
+                tq_emit_line('H', a);
+                mv_put(' ');
+                rlp_wr_be(tq_t + 4000, load64(w + 8), 8);
+                mv_hexout(tq_t + 4000, 8);
+                mv_put(' ');
+                mv_hexout(w + 16, 32);
+                mv_put(' ');
+                mv_hexout(w + 48, 32);
+                mv_put('\n');
+            }
+            let s = 0;
+            while s < TQ_NS fuel TQ_NS {
+                let ws = tq_slot(tq_ws, a, s);
+                if gone == 1 {
+                    if tq_is_zero32(ws) == 0 {
+                        tq_emit_slot(a, s);
+                    }
+                } else if tq_eq(ws, tq_slot(tq_cs, a, s), 32) == 0 {
+                    tq_emit_slot(a, s);
+                }
+                s = s + 1;
+            }
+        }
+        a = a + 1;
+    }
+    mv_put('R');
+    mv_put(' ');
+    mv_hexout(root, 32);
+    mv_put('\n');
+    return 0;
+}
+
 fn tq_accept() -> u64 {
     let a = 0;
     while a < TQ_NA fuel TQ_NA {
@@ -553,6 +625,9 @@ fn tq_run(blocks: u64, maxops: u64) -> u64 {
             } else {
                 sd_clear_targets();
                 tq_commits = tq_commits + 1;
+                if tq_emit == 1 {
+                    tq_emit_block(nroot);
+                }
                 tq_accept();
             }
         }
@@ -755,8 +830,12 @@ fn main() -> u64 {
     kv_config(8388608, 1048576, 2048);
     sd_init(8388608, wadd(seed, 0x7171));
     tq_setup(seed, TQ_NA);
+    if mode == 'o' {
+        tq_emit = 1;
+    }
     if mode == 'c' {
         tq_mode = 1;
+        sd_partial_pct = tq_argnum(6, 0);
     } else {
         sd_faults = 0;
     }

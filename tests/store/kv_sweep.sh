@@ -6,7 +6,7 @@
 # (defaults "50 20 10 10 50 33 50 7 1"). JOBS processes in parallel.
 set -eu
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 KV=${KV:-src-tl/store/kv.tl}
 M=${1:-7}
 N=${2:-200}
