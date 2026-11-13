@@ -606,6 +606,10 @@ fn tp_miss_acct(i: u64) -> u64 {
     }
     if if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0 {
         sx_live[i] = 1;
+    } else if state_exists(b + 12) == 1 {
+        // An existing empty account (EIP-161): live, so EXTCODEHASH answers
+        // keccak("") and a touch deletes it (state_destroy at write-back).
+        sx_live[i] = 1;
     }
     return 0;
 }

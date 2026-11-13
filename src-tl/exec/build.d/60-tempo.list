@@ -3,3 +3,5 @@
 # (without its exec_* stubs) and appends src-tl/exec/node_adapter.tl.
 src-tl/exec/tempo_iface_stub.tl
 src-tl/exec/tempo.tl
+src-tl/exec/zone_runtimes.tl
+src-tl/exec/forks.tl

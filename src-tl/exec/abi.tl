@@ -32,7 +32,7 @@
 //   w_keccak(d, buf, off, n)   the digest as a WORD
 //
 // state.tl (world state with a journal; accounts are dense indices):
-//   st_reset()
+//   sx_reset()
 //   acct_find(addr_w) -> i + 1, or 0 when absent (or deleted)
 //   acct_get(addr_w) -> i       find or create (empty: nonce 0, balance 0, no code)
 //   acct_addr(i) -> w  acct_balance(i) -> w (mutable)  acct_nonce(i)
