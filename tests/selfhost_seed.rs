@@ -1,4 +1,4 @@
-//! The bootstrap seed (docs/SELFHOST.md, rungs 11 and 12). After the
+//! The bootstrap seed (docs/ARCHITECTURE.md, Bootstrap). After the
 //! stage1 == stage2 fixed point, src/ holds no Rust: tlc is rebuilt from a
 //! committed seed, seed/tlc (the stage1 ELF), and this test is the CI
 //! check that the seed reproduces itself byte for byte from src-tl/:
@@ -66,7 +66,7 @@ fn stage0_output_depends_only_on_the_source() {
 fn seed_rebuilds_itself() {
     let seed = root().join("seed/tlc");
     if !seed.exists() {
-        // Before rung 12 there is no seed; the fixed-point lane commits it
+        // Before the fixed point there is no seed; it is committed
         // with seed/FILES (the src-tl files of tlc.tl, in order).
         assert!(!root().join("seed/FILES").exists(), "seed/FILES without seed/tlc");
         return;

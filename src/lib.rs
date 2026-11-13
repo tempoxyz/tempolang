@@ -1,5 +1,5 @@
 //! tl-ledger: a tiny language for ledger state transitions whose invariants
-//! are compile-time checks. See README.md.
+//! are compile-time checks. See docs/ARCHITECTURE.md.
 
 pub mod ast;
 pub mod check;

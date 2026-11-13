@@ -1,4 +1,4 @@
-//! Rung 8 groundwork of docs/SELFHOST.md: the stage0 forms of
+//! The stage0 forms of
 //! src-tl/x86.tl (the asm_* functions after "Stage0 forms"), against the
 //! bytes stage0's emitter (Gen in src/tl0/mod.rs) writes. Gen keeps its
 //! encoder private, so this file mirrors it: Ref below writes each form's

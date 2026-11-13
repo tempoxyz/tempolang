@@ -2,7 +2,7 @@
 //!
 //!   tlc check <file.tl>             check, print diagnostics, exit 1 on rejection
 //!   tlc gen <file.tl> <out.bin>     check, then write x86-64 machine code (refuses rejected programs)
-//!   tlc build0 <file.tl>... -o <out>  compile a tl0 program (docs/SELFHOST.md) to a static x86-64 ELF;
+//!   tlc build0 <file.tl>... -o <out>  compile a tl0 program (docs/ARCHITECTURE.md) to a static x86-64 ELF;
 //!                                   several files are concatenated in order into one program
 
 use std::process::exit;

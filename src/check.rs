@@ -892,7 +892,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    // --- two-state specs (docs/SPECS.md) ------------------------------------------
+    // --- two-state specs (docs/ARCHITECTURE.md) ------------------------------------------
 
     /// Every location the op's modifies clauses leave out is unchanged on
     /// this success path.

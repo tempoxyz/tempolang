@@ -20,7 +20,6 @@ fn checker_accepts_tip20_core() {
         "checker: tip20_core.tl accepted: {} ops, {} alias cases, {} paths, {} proof obligations",
         s.ops, s.alias_cases, s.paths, s.obligations
     );
-    // The same counts the Zig checker reports.
     assert_eq!((s.ops, s.alias_cases, s.paths, s.obligations), (6, 12, 17, 69));
 }
 

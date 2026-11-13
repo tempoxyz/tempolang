@@ -1,4 +1,4 @@
-//! Rung 7 of docs/SELFHOST.md: src-tl/gen.tl, the tl-ledger x86-64 code
+//! src-tl/gen.tl, the tl-ledger x86-64 code
 //! generator written in tl0, against src/x86.rs. The tl0 side is built from
 //! rt.tl u256.tl lex.tl parse.tl x86.tl gen.tl drivers/gen.tl; it reads a
 //! program on stdin and prints the code as hex, then tlc gen's report (op
@@ -292,7 +292,7 @@ fn tl0_gen_matches_tlc_gen() {
 
 #[test]
 fn tl0_gen_runs_its_examples_like_tlc_gen() {
-    // The examples alone, through the binary: the quick smoke test of rung 7.
+    // The examples alone, through the binary: the quick smoke test.
     for f in ["examples/tip20_core.tl", "examples/tip20.tl", "tests/cover.tl"] {
         let src = std::fs::read_to_string(root().join(f)).unwrap();
         let got = run(src.as_bytes());
