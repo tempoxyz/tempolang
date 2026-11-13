@@ -78,23 +78,68 @@ fn bp_fp6_mul1(d: u64, a: u64, c1: u64) -> u64 {
     return 0;
 }
 
-// f *= l for a Miller line l = c0 + c1 v + c3 v w (slots l, l + 2, l + 8):
-// 13 Fp2 multiplications instead of the dense 18.
-fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
-    let aa = T_SP;
-    let bb = T_SP + 6;
-    let o = T_SP + 12;
-    bp_fp6_mul01(aa, f, l, l + 2);
-    bp_fp6_mul1(bb, f + 6, l + 8);
-    ct_fp2_add(o, l + 8, l + 2);
-    ct_fp6_add(f + 6, f + 6, f);
-    bp_fp6_mul01(f + 6, f + 6, l, o);
-    ct_fp6_sub(f + 6, f + 6, aa);
-    ct_fp6_sub(f + 6, f + 6, bb);
-    ct_fp6_mulv(bb, bb);
-    ct_fp6_add(f, bb, aa);
+// ---- bls5: lazy sparse line product. Wide BW_LN = 40..79 (aa 40..45,
+// bb 46..51, s 52..57, the mul01w temps 58..63); Fp temps BP_LS =
+// T_SP + 32..39 and BP_LW = 6520..6527.
+const BW_LN = 40;
+const BP_LS = 6432;
+const BP_LW = 6520;
+
+// w..w+5 (wide) = a (c0 + c1 v), a reduced Fp6, c0 c1 reduced Fp2.
+fn bp_fp6_mul01w(w: u64, a: u64, c0: u64, c1: u64) -> u64 {
+    let aa = BW_LN + 18;
+    let bb = BW_LN + 20;
+    let x = BW_LN + 22;
+    ct_fp2_mulw(aa, a, c0);
+    ct_fp2_mulw(bb, a + 2, c1);
+    // r0 = xi (c1 (a1 + a2) - bb) + aa
+    ct_fp2_addnr(BP_LW, a + 2, a + 4);
+    ct_fp2_mulw(x, BP_LW, c1);
+    ct_fpw2_sub(x, x, bb);
+    ct_fpw2_mulxi(x, x);
+    ct_fpw2_add(w, x, aa);
+    // r2 = c0 (a0 + a2) - aa + bb
+    ct_fp2_addnr(BP_LW, a, a + 4);
+    ct_fp2_mulw(x, BP_LW, c0);
+    ct_fpw2_sub(x, x, aa);
+    ct_fpw2_add(w + 4, x, bb);
+    // r1 = (c0 + c1)(a0 + a1) - aa - bb
+    ct_fp2_addnr(BP_LW, c0, c1);
+    ct_fp2_addnr(BP_LW + 2, a, a + 2);
+    ct_fp2_mulw(x, BP_LW, BP_LW + 2);
+    ct_fpw2_sub(x, x, aa);
+    ct_fpw2_sub(w + 2, x, bb);
     return 0;
 }
+
+// w..w+5 (wide) = a (c1 v) = (xi a2 c1, a0 c1, a1 c1).
+fn bp_fp6_mul1w(w: u64, a: u64, c1: u64) -> u64 {
+    ct_fp2_mulw(w, a + 4, c1);
+    ct_fpw2_mulxi(w, w);
+    ct_fp2_mulw(w + 2, a, c1);
+    ct_fp2_mulw(w + 4, a + 2, c1);
+    return 0;
+}
+
+// f *= l for a Miller line l = c0 + c1 v + c3 v w (slots l, l + 2, l + 8):
+// 13 Fp2 products kept wide, 12 reductions.
+fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
+    let aa = BW_LN;
+    let bb = BW_LN + 6;
+    let s = BW_LN + 12;
+    bp_fp6_mul01w(aa, f, l, l + 2);
+    bp_fp6_mul1w(bb, f + 6, l + 8);
+    ct_fp2_add(BP_LS, l + 8, l + 2);
+    ct_fp6_add(BP_LS + 2, f + 6, f);
+    bp_fp6_mul01w(s, BP_LS + 2, l, BP_LS);
+    ct_fpw6_sub(s, s, aa);
+    ct_fpw6_sub(s, s, bb);
+    ct_fpw6_addv(aa, aa, bb);
+    ct_fp_redcw6(f, aa);
+    ct_fp_redcw6(f + 6, s);
+    return 0;
+}
+
 
 // (te + to s) = (za + zb s)^2 in Fp4 = Fp2[s]/(s^2 - xi).
 fn bp_fp4_sqr(te: u64, to: u64, za: u64, zb: u64) -> u64 {

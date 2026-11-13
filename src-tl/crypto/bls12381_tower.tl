@@ -158,44 +158,108 @@ fn ct_fp6_neg(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-// Karatsuba: t0..t2 = ai*bi, then three cross products.
+// ---- bls5: lazy reduction. Products stay double width (bfw slots, see
+// bls12381_fp.tl) through the Karatsuba combinations and each output Fp
+// coefficient is reduced once (ct_fp_redcw). Interval bounds (units of p^2,
+// inputs reduced): Fp6 coefficients in (-27, 30), Fp12 mul in (-84, 78),
+// Fp12 sqr in (-85, 81), the sparse line product in (-40, 38), all inside
+// ct_fp_redcw's (-128, 2392). Wide W6 = 0..7 (ct_fp6_mulw), W6O = 8..13,
+// W12 = 16..39; Fp temps T6W = 266..269, T12W = 270..281.
+const W6 = 0;
+const W6O = 8;
+const W12 = 16;
+const T6W = 266;
+const T12W = 270;
+
+// Fp2 sum into d without the final reduction (< 4p for inputs < 2p).
+// ct-public: d a b
+fn ct_fp2_addnr(d: u64, a: u64, b: u64) -> u64 {
+    ct_fp_addnr(d, a, b);
+    ct_fp_addnr(d + 1, a + 1, b + 1);
+    return 0;
+}
+
+// w..w+5 (wide) = a b for Fp6 a, b with reduced coefficients (Karatsuba).
+// ct-public: w a b
+fn ct_fp6_mulw(w: u64, a: u64, b: u64) -> u64 {
+    let t0 = W6;
+    let t1 = W6 + 2;
+    let t2 = W6 + 4;
+    let x = W6 + 6;
+    ct_fp2_mulw(t0, a, b);
+    ct_fp2_mulw(t1, a + 2, b + 2);
+    ct_fp2_mulw(t2, a + 4, b + 4);
+    // r0 = xi((a1+a2)(b1+b2) - t1 - t2) + t0
+    ct_fp2_addnr(T6W, a + 2, a + 4);
+    ct_fp2_addnr(T6W + 2, b + 2, b + 4);
+    ct_fp2_mulw(x, T6W, T6W + 2);
+    ct_fpw2_sub(x, x, t1);
+    ct_fpw2_sub(x, x, t2);
+    ct_fpw2_mulxi(x, x);
+    ct_fpw2_add(w, x, t0);
+    // r2 = (a0+a2)(b0+b2) - t0 - t2 + t1
+    ct_fp2_addnr(T6W, a, a + 4);
+    ct_fp2_addnr(T6W + 2, b, b + 4);
+    ct_fp2_mulw(x, T6W, T6W + 2);
+    ct_fpw2_sub(x, x, t0);
+    ct_fpw2_sub(x, x, t2);
+    ct_fpw2_add(w + 4, x, t1);
+    // r1 = (a0+a1)(b0+b1) - t0 - t1 + xi t2
+    ct_fp2_addnr(T6W, a, a + 2);
+    ct_fp2_addnr(T6W + 2, b, b + 2);
+    ct_fp2_mulw(x, T6W, T6W + 2);
+    ct_fpw2_sub(x, x, t0);
+    ct_fpw2_sub(x, x, t1);
+    ct_fpw2_mulxi(t2, t2);
+    ct_fpw2_add(w + 2, x, t2);
+    return 0;
+}
+
+// d..d+5 = the 6 wide slots w..w+5 reduced.
+// ct-public: d w
+fn ct_fp_redcw6(d: u64, w: u64) -> u64 {
+    let i = 0;
+    while i < 6 fuel 6 {
+        ct_fp_redcw(d + i, w + i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Wide Fp6 helpers over 6 slots.
+// ct-public: w x y
+fn ct_fpw6_add(w: u64, x: u64, y: u64) -> u64 {
+    ct_fpw2_add(w, x, y);
+    ct_fpw2_add(w + 2, x + 2, y + 2);
+    ct_fpw2_add(w + 4, x + 4, y + 4);
+    return 0;
+}
+
+// ct-public: w x y
+fn ct_fpw6_sub(w: u64, x: u64, y: u64) -> u64 {
+    ct_fpw2_sub(w, x, y);
+    ct_fpw2_sub(w + 2, x + 2, y + 2);
+    ct_fpw2_sub(w + 4, x + 4, y + 4);
+    return 0;
+}
+
+// w = x + v y (wide Fp6; v y = (xi y2, y0, y1)); y is clobbered, w may
+// alias x but not y.
+// ct-public: w x y
+fn ct_fpw6_addv(w: u64, x: u64, y: u64) -> u64 {
+    ct_fpw2_mulxi(y + 4, y + 4);
+    ct_fpw2_add(w, x, y + 4);
+    ct_fpw2_add(w + 2, x + 2, y);
+    ct_fpw2_add(w + 4, x + 4, y + 2);
+    return 0;
+}
+
+
+// Karatsuba with lazy reduction: six reductions.
 // ct-public: d a b
 fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
-    let t0 = T6M;
-    let t1 = T6M + 2;
-    let t2 = T6M + 4;
-    let x = T6M + 6;
-    let y = T6M + 8;
-    let r0 = T6M + 10;
-    let r1 = T6M + 12;
-    let r2 = T6M + 14;
-    ct_fp2_mul(t0, a, b);
-    ct_fp2_mul(t1, a + 2, b + 2);
-    ct_fp2_mul(t2, a + 4, b + 4);
-    // r0 = xi((a1+a2)(b1+b2) - t1 - t2) + t0
-    ct_fp2_add(x, a + 2, a + 4);
-    ct_fp2_add(y, b + 2, b + 4);
-    ct_fp2_mul(x, x, y);
-    ct_fp2_sub(x, x, t1);
-    ct_fp2_sub(x, x, t2);
-    ct_fp2_mulxi(x, x);
-    ct_fp2_add(r0, x, t0);
-    // r1 = (a0+a1)(b0+b1) - t0 - t1 + xi t2
-    ct_fp2_add(x, a, a + 2);
-    ct_fp2_add(y, b, b + 2);
-    ct_fp2_mul(x, x, y);
-    ct_fp2_sub(x, x, t0);
-    ct_fp2_sub(x, x, t1);
-    ct_fp2_mulxi(y, t2);
-    ct_fp2_add(r1, x, y);
-    // r2 = (a0+a2)(b0+b2) - t0 - t2 + t1
-    ct_fp2_add(x, a, a + 4);
-    ct_fp2_add(y, b, b + 4);
-    ct_fp2_mul(x, x, y);
-    ct_fp2_sub(x, x, t0);
-    ct_fp2_sub(x, x, t2);
-    ct_fp2_add(r2, x, t1);
-    ct_fp6_copy(d, r0);
+    ct_fp6_mulw(W6O, a, b);
+    ct_fp_redcw6(d, W6O);
     return 0;
 }
 
@@ -277,40 +341,45 @@ fn ct_fp12_zero(d: u64) -> u64 {
     return 0;
 }
 
+// Karatsuba over Fp6 with every product kept wide: 18 Fp2 products and
+// 12 reductions.
 // ct-public: d a b
 fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
-    let t0 = T12M;
-    let t1 = T12M + 6;
-    let s = T12M + 12;
-    let u = T12M + 18;
-    ct_fp6_mul(t0, a, b);
-    ct_fp6_mul(t1, a + 6, b + 6);
-    ct_fp6_add(s, a, a + 6);
-    ct_fp6_add(u, b, b + 6);
-    ct_fp6_mul(s, s, u);
-    ct_fp6_sub(s, s, t0);
-    ct_fp6_sub(s, s, t1);
-    ct_fp6_mulv(u, t1);
-    ct_fp6_add(d, u, t0);
-    ct_fp6_copy(d + 6, s);
+    let t0 = W12;
+    let t1 = W12 + 6;
+    let s = W12 + 12;
+    ct_fp6_mulw(t0, a, b);
+    ct_fp6_mulw(t1, a + 6, b + 6);
+    ct_fp6_add(T12W, a, a + 6);
+    ct_fp6_add(T12W + 6, b, b + 6);
+    ct_fp6_mulw(s, T12W, T12W + 6);
+    ct_fpw6_sub(s, s, t0);
+    ct_fpw6_sub(s, s, t1);
+    ct_fpw6_addv(t0, t0, t1);
+    ct_fp_redcw6(d, t0);
+    ct_fp_redcw6(d + 6, s);
     return 0;
 }
 
-// (A + Bw)^2 = (A+B)(A+vB) - t - vt + 2t w, t = AB.
+// (A + Bw)^2 = (A+B)(A+vB) - t - vt + 2t w, t = AB, products kept wide.
 // ct-public: d a
 fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
-    let t = T12S;
-    let s = T12S + 6;
-    let u = T12S + 12;
-    ct_fp6_mul(t, a, a + 6);
-    ct_fp6_add(s, a, a + 6);
-    ct_fp6_mulv(u, a + 6);
-    ct_fp6_add(u, u, a);
-    ct_fp6_mul(s, s, u);
-    ct_fp6_mulv(u, t);
-    ct_fp6_sub(s, s, t);
-    ct_fp6_sub(d, s, u);
-    ct_fp6_add(d + 6, t, t);
+    let t = W12;
+    let s = W12 + 6;
+    let u = W12 + 12;
+    ct_fp6_mulw(t, a, a + 6);
+    ct_fp6_add(T12W, a, a + 6);
+    ct_fp6_mulv(T12W + 6, a + 6);
+    ct_fp6_add(T12W + 6, T12W + 6, a);
+    ct_fp6_mulw(s, T12W, T12W + 6);
+    ct_fpw6_sub(s, s, t);
+    ct_fpw6_add(u, t, t);
+    ct_fpw2_mulxi(t + 4, t + 4);
+    ct_fpw2_sub(s, s, t + 4);
+    ct_fpw2_sub(s + 2, s + 2, t);
+    ct_fpw2_sub(s + 4, s + 4, t + 2);
+    ct_fp_redcw6(d, s);
+    ct_fp_redcw6(d + 6, u);
     return 0;
 }
 

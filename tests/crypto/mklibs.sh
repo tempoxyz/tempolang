@@ -28,6 +28,9 @@ one drivers/x25519.tl x25519
 one drivers/chacha20poly1305.tl chacha20poly1305
 one drivers/blake3.tl blake3
 one drivers/transcript.tl transcript
+one drivers/ripemd160.tl ripemd160
+one drivers/blake2f.tl blake2f
+one drivers/bn254.tl bn254
 one ctlint.tl ctlint
 { hdr src-tl/crypto/drivers/ecrecover.tl ecrecover_drv_main; echo 'var drv_mode: u64;'
   sed -e 's/^fn main() -> u64 {/fn ecrecover_drv_main() -> u64 {/' \

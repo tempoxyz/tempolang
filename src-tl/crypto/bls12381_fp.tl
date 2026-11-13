@@ -42,7 +42,17 @@ const S_HALFM = 121;
 const BFP_TAB = 6608;
 const BFP_PT = 6624;
 
+// bls5: the wide pool of the lazy-reduction paths (ct_fp2_mulw, ct_fpw2_*,
+// ct_fp_redcw in bls12381_fpmul.tl): BFW_NSLOT slots of BFW_LIMBS signed
+// 28-bit-base limbs. Ranges: 0..13 tower Fp6 (W6), 16..39 tower Fp12 (W12),
+// 40..79 pairing sparse line (BW_LN).
+const BFW_LIMBS = 28;
+const BFW_NSLOT = 96;
+const BFW_BIAS = 4611686018427387904;
+const BFW_BIASS = 17179869184;
+
 var fe: [u64; 179200];
+var bfw: [u64; 2688];
 var bfp_pl: [u64; 14];
 var mm: [u64; 14];
 var tt: [u64; 14];
