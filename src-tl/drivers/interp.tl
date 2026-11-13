@@ -138,13 +138,19 @@ fn run_op(op: u64) -> u64 {
         put_str4('f', 'a', 'u', 'l');
         put('t');
         sp();
-        if r == STOP_OVERFLOW {
+        if r == STOP_DIVZERO {
+            put_str4('d', 'i', 'v', 'i');
+            put_str4('s', 'i', 'o', 'n');
+            put_str4('_', 'b', 'y', '_');
+            put_str4('z', 'e', 'r', 'o');
+        } else if r == STOP_OVERFLOW {
             put_str4('o', 'v', 'e', 'r');
+            put_str4('f', 'l', 'o', 'w');
         } else {
             put_str4('u', 'n', 'd', 'e');
             put('r');
+            put_str4('f', 'l', 'o', 'w');
         }
-        put_str4('f', 'l', 'o', 'w');
     }
     sp();
     put_num(st_count());

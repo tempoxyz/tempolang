@@ -98,6 +98,34 @@ for n in pc_nonce pc_nonce_noguard pc_validator_config pc_validator_config_nobou
 done
 # --- end lead ---
 
+# --- lang3 flow (agent 174): information-flow labels for Zones (src-tl/flow.tl) ---
+# tlc check of labeled programs (tests/lang3/flow_*.tl, goldens in
+# tests/golden-tl/lang3): accepted zone programs, one rejection per rule, and
+# flow_zone_ok's mutants (each must be rejected).
+for f in tests/lang3/flow_*.tl; do
+    n=$(basename "$f" .tl)
+    G=tests/golden-tl/lang3 golden "$n" "$OUT/tlc" check "$f"
+done
+# Opt-in: an unused secret state appended to unlabeled programs turns the
+# pass on and must not change their output.
+mkdir -p "$OUT/flow_probe/examples" "$OUT/flow_probe/tests/lang2"
+for f in examples/tip20.tl examples/tip20_core.tl tests/lang2/keyed.tl tests/lang2/opaque_facts.tl tests/lang2/u128_nobound.tl tests/lang2/nodes.tl tests/lang2/muldiv.tl; do
+    printf '%s\nstate fl_probe: u256 secret(zprobe);\n' "$(cat "$f")" > "$OUT/flow_probe/$f"
+    a=$("$OUT/tlc" check "$f" 2>&1)
+    b=$(cd "$OUT/flow_probe" && "$OUT/tlc" check "$f" 2>&1)
+    if [ "$a" == "$b" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL flow_probe $f"; fi
+done
+# Labels leave the AST alone: flow_zone_ok's parse tables equal those of a
+# copy with every label, zone clause and declassify( ) removed (statement
+# source text aside).
+sed -E 's/ secret\([A-Za-z0-9_]*\)//g; s/ (zone|declassifier)\([A-Za-z0-9_]*\)//g; s/declassify\(([^()]*)\)/\1/g' tests/lang3/flow_zone_ok.tl > "$OUT/flow_stripped.tl"
+if [ "$("$OUT/parse_tables" < tests/lang3/flow_zone_ok.tl | sed 's/ |.*//')" == "$("$OUT/parse_tables" < "$OUT/flow_stripped.tl" | sed 's/ |.*//')" ] && ! grep -q ' secret(\|) zone(\|declassifier(\|declassify(' "$OUT/flow_stripped.tl"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL flow_ast_same"
+fi
+# --- end lang3 flow ---
 # --- lead (108): u64 externs; precompiles2-witness acceptance (examples/precompiles/lang2, from b0e20a5) ---
 for n in extern_u64 extern_u64_wide lang2_gate; do
     golden "$n" "$OUT/tlc" check "tests/lang2/$n.tl"

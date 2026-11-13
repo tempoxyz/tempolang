@@ -23,21 +23,25 @@ const CK_LS = 65;
 const CK_DEPTHS = 18;
 const CK_LW = 520;
 // Lins of one depth: 256 facts, 32 scalars, 32 entry values, 8 locals, 8
-// comparison pairs, 8 opaque disequality pairs.
-const CK_PER = 360;
+// comparison pairs, 8 opaque disequality pairs, and (lang3) CK_NQ quotient
+// guards' divisors and numerators.
+const CK_NQ = 4;
+const CK_PER = 368;
 const CK_SC = 256;
 const CK_EN = 288;
 const CK_LO = 320;
 const CK_CM = 328;
 const CK_NE = 344;
 const CK_MAX_NE = 8;
+const CK_QD = 360;
+const CK_QN = 364;
 // Temporaries after the depths, used as a stack by eval; the last is
 // max_u256.
-const CK_T0 = 6480;
+const CK_T0 = 6624;
 const CK_NT = 1023;
-const CK_MAXL = 7503;
-const CK_NLINS = 7504;
-const CK_WORDS = 3902080;
+const CK_MAXL = 7647;
+const CK_NLINS = 7648;
+const CK_WORDS = 3976960;
 // Key terms of one operation (check.rs N_TERMS): its parameters
 // 0..MAX_PARAMS, then its constant, scalar, cell and node keys
 // (op_t0/op_nt into tm_k).
@@ -53,10 +57,13 @@ const DK_CONSERVATION = 4;
 const DK_RAE = 5;
 const DK_GENESIS = 6;
 const DK_LIMIT = 7;
+// lang3: a divisor not proved nonzero; a path over the op's cost bound.
+const DK_DIVZERO = 8;
+const DK_COST = 9;
 
-var ck_names: [u8; 128] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag ";
-var ck_no: [u64; 13];
-var ck_nl: [u64; 13];
+var ck_names: [u8; 128] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag division_by_zerocost";
+var ck_no: [u64; 16];
+var ck_nl: [u64; 16];
 
 var ck_lw: [u64; CK_WORDS];
 var ck_tsp: u64;
@@ -144,7 +151,11 @@ const CK_R_CLS = 10600;
 const CK_R_TID = 10824;
 const CK_R_TTY = 11048;
 const CK_R_MAP = 11272;
-const CK_REC_WORDS = 1416;
+// lang3 (CK_R_CX): a counterexample or cost report: kind (0 none, 1 two
+// expressions' values, 2 one expression's value, 3 cost: reads, writes,
+// declared), expression a, expression b, spare, value a (8 words), value b.
+const CK_R_CX = 11328;
+const CK_REC_WORDS = 1436;
 var ck_rec: u64;
 var ck_recs: [u64; 8192];
 var ck_nrec: u64;
@@ -177,9 +188,11 @@ fn ck_init() -> u64 {
     ck_nl[9] = 4;
     ck_nl[10] = 6;
     ck_nl[11] = 5;
+    ck_nl[12] = 16;
+    ck_nl[13] = 4;
     let i = 0;
     let o = 0;
-    while i < 12 fuel 12 {
+    while i < 14 fuel 14 {
         ck_no[i] = o;
         o = o + ck_nl[i];
         i = i + 1;
@@ -657,6 +670,15 @@ fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
     store64(r + CK_R_MAP, ck_mst);
     store64(r + CK_R_MAP + 8, ck_mk0);
     store64(r + CK_R_MAP + 16, ck_mk1);
+    let ci = 0;
+    while ci < 20 fuel 20 {
+        store64(r + CK_R_CX + 8 * ci, ck_cx[ci]);
+        ci = ci + 1;
+    }
+    ck_cx[0] = 0;
+    if op != NIL {
+        ck_oprej[op] = 1;
+    }
     ck_mexpr = 0;
     ck_mwhat = 0;
     if op == NIL {
@@ -712,8 +734,13 @@ fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
     if ck_rec {
         return ck_record(kind, ck_line, ck_op, inv, d);
     }
+    ck_cx[0] = 0;
     ck_word(11);
-    ck_word(kind);
+    if kind >= DK_DIVZERO {
+        ck_word(kind + 4);
+    } else {
+        ck_word(kind);
+    }
     put(' ');
     put_num(ck_line);
     put(' ');
@@ -1133,6 +1160,14 @@ fn prove(d: u64, goal: u64) -> u64 {
     if l_is_constant(goal) {
         return !v_neg_sign(goal * CK_LS);
     }
+    let n = ck_rows(d);
+    copy_to_row(n, goal);
+    return prove_nonneg(n);
+}
+
+// The prover rows of Ctx d's facts (and the sum bounds) into table 0:
+// their count.
+fn ck_rows(d: u64) -> u64 {
     let n = 0;
     let i = 0;
     while i < c_nfacts[d] fuel CK_MAX_FACTS {
@@ -1221,8 +1256,7 @@ fn prove(d: u64, goal: u64) -> u64 {
     }
     ck_pop();
     ck_pop();
-    copy_to_row(n, goal);
-    return prove_nonneg(n);
+    return n;
 }
 
 // ---- opaque (in)equality (lang2 feature f) ----
@@ -1367,6 +1401,12 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
     if k == 9 || k == 10 {
         return eval_muldiv(d, id, dst);
     }
+    if k == 11 {
+        return eval_mulv(d, id, dst);
+    }
+    if k == 12 {
+        return eval_divv(d, id, dst);
+    }
     let l = ck_push();
     let r = ck_push();
     let v = ck_push();
@@ -1467,6 +1507,715 @@ fn quotient(d: u64, l: u64, c: u64, id: u64, dst: u64) -> u64 {
     ck_pop();
     return res;
 }
+
+// ---- lang3: checked MulV (ek 11) and DivV (ek 12), counterexamples ----
+
+// Per depth: quotient guards q = floor(C / y) (atom, divisor Lin at
+// CK_QD + i, numerator constant at CK_QN + i), storage reads and writes.
+var c_nqd: [u64; CK_DEPTHS];
+var c_qda: [u64; 72];
+var c_crd: [u64; CK_DEPTHS];
+var c_cwr: [u64; CK_DEPTHS];
+// Each op's worst path (reads, writes; ck_wset once any path ended) and
+// whether the op has a diagnostic (its count may be incomplete).
+var ck_wrd: [u64; MAX_OPS];
+var ck_wwr: [u64; MAX_OPS];
+var ck_wset: [u64; MAX_OPS];
+var ck_oprej: [u64; MAX_OPS];
+// The next diagnostic's counterexample or cost report (CK_R_CX layout).
+var ck_cx: [u64; 20];
+var ck_m8: [u64; 8];
+
+fn v_copy(d: u64, a: u64) -> u64 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        ck_lw[d * 8 + k] = ck_lw[a * 8 + k];
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn v_set_max(d: u64) -> u64 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        ck_lw[d * 8 + k] = 0;
+        if k < 4 {
+            ck_lw[d * 8 + k] = U64_MAX;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn v_set64(d: u64, x: u64) -> u64 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        ck_lw[d * 8 + k] = 0;
+        k = k + 1;
+    }
+    ck_lw[d * 8] = x;
+    return 0;
+}
+
+// 1 if slot s holds a value in 0 .. 2^64 - 1.
+fn v_fits64(s: u64) -> u64 {
+    let k = 1;
+    while k < 8 fuel 8 {
+        if ck_lw[s * 8 + k] != 0 {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// d = a * b for a, b in 0 .. max_u256; 1 (d unchanged) if a * b > max_u256.
+fn v_mul256(d: u64, a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        ck_m8[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        let carry = 0;
+        let j = 0;
+        while j < 4 fuel 4 {
+            let lo = mulw(ck_lw[a * 8 + i], ck_lw[b * 8 + j]);
+            let hi = ck_mhi;
+            let s1 = add64(ck_m8[i + j], lo, 0);
+            let c1 = u_carry;
+            let s2 = add64(s1, carry, 0);
+            ck_m8[i + j] = s2;
+            carry = hi + c1 + u_carry;
+            j = j + 1;
+        }
+        ck_m8[i + 4] = carry;
+        i = i + 1;
+    }
+    if ck_m8[4] != 0 || ck_m8[5] != 0 || ck_m8[6] != 0 || ck_m8[7] != 0 {
+        return 1;
+    }
+    i = 0;
+    while i < 8 fuel 8 {
+        ck_lw[d * 8 + i] = ck_m8[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// d = floor(a / b) for 0 <= a <= max_u256 and 0 < b <= max_u256 (shift and
+// subtract over 256 bits; t is a scratch slot).
+fn v_div256(d: u64, a: u64, b: u64, t: u64) -> u64 {
+    v_set64(t, 0);
+    v_set64(d, 0);
+    let bit = 256;
+    while bit > 0 fuel 256 {
+        bit = bit - 1;
+        // t = 2 t + bit of a
+        let c = (ck_lw[a * 8 + (bit >> 6)] >> (bit & 63)) & 1;
+        let k = 0;
+        while k < 8 fuel 8 {
+            let x = ck_lw[t * 8 + k];
+            ck_lw[t * 8 + k] = ((x << 1) & U64_MAX) | c;
+            c = x >> 63;
+            k = k + 1;
+        }
+        if v_cmp(t, b) != 0 {
+            v_sub(t, t, b);
+            ck_lw[d * 8 + (bit >> 6)] = ck_lw[d * 8 + (bit >> 6)] | (1 << (bit & 63));
+        }
+    }
+    return 0;
+}
+
+// The least upper bound on atom a that one of Ctx d's facts states alone
+// (c - k*a >= 0 gives a <= floor(c / k)), else max_u256, into slot o.
+fn ub_atom(d: u64, a: u64, o: u64) -> u64 {
+    v_set_max(o);
+    let t = ck_push();
+    l_zero(t);
+    let i = 0;
+    while i < c_nfacts[d] fuel CK_MAX_FACTS {
+        let f = fact(d, i);
+        let cs = f * CK_LS + 1 + a;
+        if v_neg_sign(cs) && !v_neg_sign(f * CK_LS) {
+            let only = 1;
+            let j = 0;
+            while j < c_natoms[d] && only fuel CK_MAX_ATOMS {
+                if j != a && !v_is_zero(f * CK_LS + 1 + j) {
+                    only = 0;
+                }
+                j = j + 1;
+            }
+            if only {
+                v_set64(t * CK_LS + 2, 0);
+                v_sub(t * CK_LS + 1, t * CK_LS + 2, cs);
+                if v_fits64(t * CK_LS + 1) {
+                    v_div64(t * CK_LS, f * CK_LS, ck_lw[(t * CK_LS + 1) * 8]);
+                    if v_cmp(t * CK_LS, o) == 0 {
+                        v_copy(o, t * CK_LS);
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    ck_pop();
+    return 0;
+}
+
+// An upper bound on Lin l (a u256 value) on Ctx d into slot o: its
+// constant plus each positive coefficient times its atom's ub_atom (atoms
+// are >= 0), capped at max_u256.
+fn ub_lin(d: u64, l: u64, o: u64) -> u64 {
+    let t = ck_push();
+    l_zero(t);
+    let acc = t * CK_LS;
+    let u = t * CK_LS + 1;
+    let m = t * CK_LS + 2;
+    v_copy(acc, l * CK_LS);
+    let capped = 0;
+    let j = 0;
+    while j < c_natoms[d] && !capped fuel CK_MAX_ATOMS {
+        let cs = l * CK_LS + 1 + j;
+        if !v_is_zero(cs) && !v_neg_sign(cs) {
+            if !v_fits64(cs) {
+                capped = 1;
+            } else {
+                ub_atom(d, j, u);
+                if v_mul64(m, u, ck_lw[cs * 8]) {
+                    capped = 1;
+                } else if v_add(acc, acc, m) {
+                    capped = 1;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    v_set_max(o);
+    if !capped && v_cmp(acc, o) == 0 {
+        v_copy(o, acc);
+    }
+    if v_neg_sign(o) {
+        v_set64(o, 0);
+    }
+    ck_pop();
+    return 0;
+}
+
+// Tighten slot o (an upper bound on Lin l) to the least fact constant c
+// below it with c - l >= 0 provable on Ctx d (at most 32 tries, uncounted).
+fn ub_refine(d: u64, l: u64, o: u64) -> u64 {
+    let g = ck_push();
+    let tries = 0;
+    let i = 0;
+    while i < c_nfacts[d] && tries < 32 fuel CK_MAX_FACTS {
+        let cs = fact(d, i) * CK_LS;
+        if !v_neg_sign(cs) && v_cmp(cs, o) == 0 {
+            l_zero(g);
+            v_copy(g * CK_LS, cs);
+            tries = tries + 1;
+            if !l_sub(g, g, l) {
+                if prove_nc(d, g) {
+                    v_copy(o, cs);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    ck_pop();
+    return 0;
+}
+
+// 1 if Lins a and b are equal.
+fn l_eq(a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < CK_LW fuel CK_LW {
+        if ck_lw[a * CK_LW + i] != ck_lw[b * CK_LW + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// A quotient guard for x * y: some q = floor(C / y') with y' == y and
+// x <= q provable, so x * y <= y * floor(C / y) <= C; C into slot o.
+fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
+    let t = ck_push();
+    let res = 0;
+    let i = 0;
+    while i < c_nqd[d] && !res fuel CK_NQ {
+        let dv = d * CK_PER + CK_QD + i;
+        if !l_is_constant(d * CK_PER + CK_QN + i) {
+            // Not a guard: its numerator is not a constant.
+        } else if l_eq(dv, y) || proves_eq(d, dv, y) {
+            l_var(t, c_qda[d * CK_NQ + i]);
+            if !l_sub(t, t, x) {
+                if prove_nc(d, t) {
+                    v_copy(o, (d * CK_PER + CK_QN + i) * CK_LS);
+                    res = 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    ck_pop();
+    return res;
+}
+
+// 1 unless the prover refutes Ctx d's facts with l1 == v1 and, unless l2
+// is NIL, l2 == v2 (v1, v2 slots): a candidate counterexample stands.
+fn feasible2(d: u64, l1: u64, v1: u64, l2: u64, v2: u64) -> u64 {
+    let n = ck_rows(d);
+    if n + 4 >= MAX_ROWS {
+        return 0;
+    }
+    let t = ck_push();
+    let res = 1;
+    let k = 0;
+    while k < 2 && res fuel 2 {
+        let l = l1;
+        let v = v1;
+        if k == 1 {
+            l = l2;
+            v = v2;
+        }
+        if l != NIL {
+            l_copy(t, l);
+            if v_sub(t * CK_LS, t * CK_LS, v) {
+                res = 0;
+            } else {
+                copy_to_row(n, t);
+                n = n + 1;
+                if l_negate(t, t) {
+                    res = 0;
+                } else {
+                    copy_to_row(n, t);
+                    n = n + 1;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    ck_pop();
+    if !res {
+        return 0;
+    }
+    return !infeasible(n);
+}
+
+fn cx_set(kind: u64, a: u64, b: u64, va: u64, vb: u64) -> u64 {
+    ck_cx[0] = kind;
+    ck_cx[1] = a;
+    ck_cx[2] = b;
+    ck_cx[3] = 0;
+    let k = 0;
+    while k < 8 fuel 8 {
+        ck_cx[4 + k] = ck_lw[va * 8 + k];
+        ck_cx[12 + k] = 0;
+        if vb != NIL {
+            ck_cx[12 + k] = ck_lw[vb * 8 + k];
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// x * c (c a u64 constant, the other factor Lin x of expression ex): the
+// ek 9 obligation, with a counterexample x = floor(max_u256 / c) + 1.
+fn mul_scaled(d: u64, id: u64, x: u64, ex: u64, c: u64, dst: u64) -> u64 {
+    let v = ck_push();
+    let g = ck_push();
+    let res = 0;
+    if l_scale(v, x, c) {
+        res = ck_limit(d);
+    } else if l_sub(g, CK_MAXL, v) {
+        res = ck_limit(d);
+    } else if !prove(d, g) {
+        l_zero(g);
+        v_div64(g * CK_LS, CK_MAXL * CK_LS, c);
+        v_set64(g * CK_LS + 1, 1);
+        v_add(g * CK_LS, g * CK_LS, g * CK_LS + 1);
+        if feasible2(d, x, g * CK_LS, NIL, NIL) {
+            cx_set(2, ex, NIL, g * CK_LS, NIL);
+        }
+        ck_mexpr = id + 1;
+        res = ck_fail(DK_OVERFLOW, NIL, d);
+    } else {
+        l_copy(dst, v);
+    }
+    ck_pop();
+    ck_pop();
+    return res;
+}
+
+// 1 if Lin l is a constant in 0 .. 2^64 - 1.
+fn l_const64(l: u64) -> u64 {
+    return l_is_constant(l) && v_fits64(l * CK_LS);
+}
+
+// x * y (MulV): linear when a factor is a u64 constant; else proved from
+// upper bounds bx, by on the factors (bx * by <= max_u256) or a quotient
+// guard, and a fresh product atom m with m <= bx * by, m <= bx * y and
+// m <= by * x (when bx, by fit a u64). One obligation.
+fn eval_mulv(d: u64, id: u64, dst: u64) -> u64 {
+    let l = ck_push();
+    let r = ck_push();
+    let res = 0;
+    if eval(d, e_a[id], l) {
+        res = 1;
+    } else if eval(d, e_b[id], r) {
+        res = 1;
+    } else if l_const64(l) {
+        res = mul_scaled(d, id, r, e_b[id], ck_lw[l * CK_LW], dst);
+    } else if l_const64(r) {
+        res = mul_scaled(d, id, l, e_a[id], ck_lw[r * CK_LW], dst);
+    } else {
+        res = mul_nonlinear(d, id, l, r, dst);
+    }
+    ck_pop();
+    ck_pop();
+    return res;
+}
+
+// q * y (or y * q) for a recorded quotient q = floor(x / y): the product
+// is at most x (a u256), and above x - y: a product atom m with
+// x - m >= 0 and m - x + y - 1 >= 0 into dst. 2 when no quotient matches.
+fn mul_requot(d: u64, l: u64, r: u64, dst: u64) -> u64 {
+    let t = ck_push();
+    let i = 0;
+    let hit = NIL;
+    while i < c_nqd[d] && hit == NIL fuel CK_NQ {
+        let dv = d * CK_PER + CK_QD + i;
+        l_var(t, c_qda[d * CK_NQ + i]);
+        if (l_eq(t, l) && l_eq(dv, r)) || (l_eq(t, r) && l_eq(dv, l)) {
+            hit = i;
+        }
+        i = i + 1;
+    }
+    let res = 2;
+    if hit != NIL {
+        res = 0;
+        if new_atom(d, 5, ck_mid) {
+            res = 1;
+        } else {
+            let m = ck_out;
+            let v = ck_push();
+            let xn = d * CK_PER + CK_QN + hit;
+            let dv = d * CK_PER + CK_QD + hit;
+            l_var(v, m);
+            if l_sub(t, xn, v) {
+                res = ck_limit(d);
+            } else if add_fact(d, t) {
+                res = 1;
+            } else if l_sub(t, v, xn) {
+                res = ck_limit(d);
+            } else if l_add(t, t, dv) {
+                res = ck_limit(d);
+            } else if l_dec(t, t) {
+                res = ck_limit(d);
+            } else if add_fact(d, t) {
+                res = 1;
+            } else {
+                l_var(dst, m);
+            }
+            ck_pop();
+        }
+    }
+    ck_pop();
+    return res;
+}
+
+var ck_mid: u64;
+
+fn mul_nonlinear(d: u64, id: u64, l: u64, r: u64, dst: u64) -> u64 {
+    ck_mid = id;
+    let rq = mul_requot(d, l, r, dst);
+    if rq != 2 {
+        st_obl = st_obl + 1;
+        return rq;
+    }
+    let b = ck_push();
+    l_zero(b);
+    let bx = b * CK_LS;
+    let by = b * CK_LS + 1;
+    let pb = b * CK_LS + 2;
+    let ta = b * CK_LS + 3;
+    let tb = b * CK_LS + 4;
+    let tt = b * CK_LS + 5;
+    st_obl = st_obl + 1;
+    ub_lin(d, l, bx);
+    ub_lin(d, r, by);
+    let ok = !v_mul256(pb, bx, by);
+    if !ok {
+        ok = quot_guard(d, l, r, pb) || quot_guard(d, r, l, pb);
+    }
+    if !ok {
+        ub_refine(d, l, bx);
+        ub_refine(d, r, by);
+        ok = !v_mul256(pb, bx, by);
+    }
+    let res = 0;
+    if !ok {
+        // Candidates: x at its bound and y just past max_u256 / x, the
+        // other way round, and x = y = 2^128.
+        let found = 0;
+        let k = 0;
+        while k < 3 && !found fuel 3 {
+            let px = bx;
+            let py = by;
+            let lx = l;
+            let ly = r;
+            if k == 1 {
+                px = by;
+                py = bx;
+                lx = r;
+                ly = l;
+            }
+            if k < 2 {
+                if !v_is_zero(px) {
+                    v_div256(tb, CK_MAXL * CK_LS, px, tt);
+                    v_set64(tt, 1);
+                    v_add(tb, tb, tt);
+                    if v_cmp(tb, py) != 2 && feasible2(d, lx, px, ly, tb) {
+                        if k == 0 {
+                            cx_set(1, e_a[id], e_b[id], px, tb);
+                        } else {
+                            cx_set(1, e_a[id], e_b[id], tb, px);
+                        }
+                        found = 1;
+                    }
+                }
+            } else {
+                v_set64(ta, 0);
+                ck_lw[ta * 8 + 2] = 1;
+                if v_cmp(bx, ta) != 0 && v_cmp(by, ta) != 0 && feasible2(d, l, ta, r, ta) {
+                    cx_set(1, e_a[id], e_b[id], ta, ta);
+                    found = 1;
+                }
+            }
+            k = k + 1;
+        }
+        // A constant factor (past 2^64) is not part of the counterexample.
+        if found && l_is_constant(l) {
+            ck_cx[0] = 2;
+            ck_cx[1] = e_b[id];
+            k = 0;
+            while k < 8 fuel 8 {
+                ck_cx[4 + k] = ck_cx[12 + k];
+                k = k + 1;
+            }
+        } else if found && l_is_constant(r) {
+            ck_cx[0] = 2;
+        }
+        ck_mexpr = id + 1;
+        res = ck_fail(DK_OVERFLOW, NIL, d);
+    } else if new_atom(d, 5, id) {
+        res = 1;
+    } else {
+        let m = ck_out;
+        let t = ck_push();
+        let v = ck_push();
+        // pb - m >= 0
+        l_zero(t);
+        v_copy(t * CK_LS, pb);
+        l_var(v, m);
+        if l_sub(t, t, v) {
+            res = ck_limit(d);
+        } else if add_fact(d, t) {
+            res = 1;
+        }
+        if !res && v_fits64(bx) {
+            if l_scale(t, r, ck_lw[bx * 8]) {
+                res = ck_limit(d);
+            } else if l_sub(t, t, v) {
+                res = ck_limit(d);
+            } else if add_fact(d, t) {
+                res = 1;
+            }
+        }
+        if !res && v_fits64(by) {
+            if l_scale(t, l, ck_lw[by * 8]) {
+                res = ck_limit(d);
+            } else if l_sub(t, t, v) {
+                res = ck_limit(d);
+            } else if add_fact(d, t) {
+                res = 1;
+            }
+        }
+        if !res {
+            l_var(dst, m);
+        }
+        ck_pop();
+        ck_pop();
+    }
+    ck_pop();
+    return res;
+}
+
+// x / y (DivV): the divisor must be provably nonzero (else a
+// division_by_zero diagnostic, with y = 0 when the path allows it); a u64
+// constant divisor is ek 10's exact quotient, else a fresh q with
+// 0 <= q <= x, recorded (the first two of a path) for q * y and, with a
+// constant C as x, as a quotient guard.
+fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
+    let l = ck_push();
+    let r = ck_push();
+    let t = ck_push();
+    let res = 0;
+    if eval(d, e_a[id], l) {
+        res = 1;
+    } else if eval(d, e_b[id], r) {
+        res = 1;
+    } else if l_is_constant(r) && v_is_zero(r * CK_LS) {
+        st_obl = st_obl + 1;
+        ck_mexpr = e_b[id] + 1;
+        res = ck_fail(DK_DIVZERO, NIL, d);
+    } else if l_const64(r) {
+        st_obl = st_obl + 1;
+        res = quotient(d, l, ck_lw[r * CK_LW], id, dst);
+    } else if l_dec(t, r) {
+        res = ck_limit(d);
+    } else if !prove(d, t) {
+        l_zero(t);
+        if feasible2(d, r, t * CK_LS, NIL, NIL) {
+            cx_set(2, e_b[id], NIL, t * CK_LS, NIL);
+        }
+        ck_mexpr = e_b[id] + 1;
+        res = ck_fail(DK_DIVZERO, NIL, d);
+    } else if new_atom(d, 6, id) {
+        res = 1;
+    } else {
+        let q = ck_out;
+        l_var(t, q);
+        if l_sub(t, l, t) {
+            res = ck_limit(d);
+        } else if add_fact(d, t) {
+            res = 1;
+        } else {
+            if c_nqd[d] < CK_NQ {
+                let i = c_nqd[d];
+                c_qda[d * CK_NQ + i] = q;
+                l_copy(d * CK_PER + CK_QD + i, r);
+                l_copy(d * CK_PER + CK_QN + i, l);
+                c_nqd[d] = i + 1;
+            }
+            l_var(dst, q);
+        }
+    }
+    ck_pop();
+    ck_pop();
+    ck_pop();
+    return res;
+}
+
+// ---- lang3: cost bounds (storage reads and writes on the worst path) ----
+//
+// An op's 'cost N' bounds the storage operations of every path through it
+// (the checker's paths, and a path that always reverts at a statically
+// false require): each read of a non-extern cell in an expression,
+// condition or key, plus one write per assignment (and one read for += and
+// -=), the interpreter's st_get/st_set calls. tlc cost prints each op's
+// worst path. Bounded loops are not in tl-ledger yet; when lang2's loop
+// lands, a loop of at most N iterations costs its header's reads plus N
+// times its body's worst path (cost_stmt takes the bound from the header:
+// a constant or a capacity-typed collection's capacity), and the per-path
+// maximum stays as here.
+
+// Storage reads of evaluating KeyRef k: a cell or scalar key reads its
+// state (an extern is an input, not storage), a node its keys too.
+fn cost_key(k: u64) -> u64 {
+    if k == NO_KEY || k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        return !st_ext[(k - KEY_CELL) >> 3];
+    }
+    if k < KEY_NODE {
+        return !st_ext[k - KEY_SCALAR];
+    }
+    let n = k - KEY_NODE;
+    return !st_ext[kn_st[n]] + cost_key(kn_k0[n]) + cost_key(kn_k1[n]);
+}
+
+// Storage reads of evaluating expression id.
+fn cost_expr(id: u64) -> u64 {
+    let k = ek[id];
+    if k == 3 {
+        return !st_ext[e_a[id]];
+    }
+    if k == 4 {
+        return !st_ext[e_a[id]] + cost_key(e_b[id]) + cost_key(e_c[id]);
+    }
+    if k == 5 || k == 6 || k == 11 || k == 12 {
+        return cost_expr(e_a[id]) + cost_expr(e_b[id]);
+    }
+    if k == 9 || k == 10 {
+        return cost_expr(e_a[id]);
+    }
+    return 0;
+}
+
+// Storage reads of a condition's atoms (every atom, as a path that passes
+// a require evaluates all of them).
+fn cost_atoms(a0: u64, n: u64) -> u64 {
+    let c = 0;
+    let k = a0;
+    while k < a0 + n fuel MAX_ATOMS {
+        if ak[k] == 0 {
+            c = c + cost_expr(a_y[k]) + cost_expr(a_z[k]);
+        }
+        k = k + 1;
+    }
+    return c;
+}
+
+// Count statement s's own storage operations on Ctx d (an if's condition;
+// its branches count as they run): an assignment writes once, and += or
+// -= also reads the cell.
+fn cost_stmt(d: u64, s: u64) -> u64 {
+    let t = sk[s];
+    if t == 0 || t == 3 {
+        c_crd[d] = c_crd[d] + cost_atoms(s_a[s], s_b[s]);
+    } else if t == 1 {
+        c_crd[d] = c_crd[d] + cost_expr(s_b[s]);
+    } else {
+        let r = cost_expr(s_f[s]);
+        if s_a[s] != 0 {
+            r = r + cost_key(s_c[s]) + cost_key(s_d[s]);
+        }
+        if s_e[s] != 0 {
+            r = r + 1;
+        }
+        c_crd[d] = c_crd[d] + r;
+        c_cwr[d] = c_cwr[d] + 1;
+    }
+    return 0;
+}
+
+// A path of Ctx d ends (completes or always reverts): keep the op's worst,
+// and reject it when it exceeds the op's declared cost.
+fn ck_cost_end(d: u64) -> u64 {
+    let tot = c_crd[d] + c_cwr[d];
+    let o = ck_op;
+    if !ck_wset[o] || tot > ck_wrd[o] + ck_wwr[o] {
+        ck_wset[o] = 1;
+        ck_wrd[o] = c_crd[d];
+        ck_wwr[o] = c_cwr[d];
+    }
+    if op_cost[o] != NIL && tot > op_cost[o] {
+        ck_cx[0] = 3;
+        ck_cx[1] = c_crd[d];
+        ck_cx[2] = c_cwr[d];
+        ck_cx[3] = op_cost[o];
+        ck_line = op_line[o];
+        return ck_fail(DK_COST, NIL, d);
+    }
+    return 0;
+}
+
 
 // sum(m) now on Ctx d into dst: its pre-state atom plus the change of every
 // entry of m the path touched (other entries are unchanged).
@@ -1814,6 +2563,16 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     }
     c_eff[e] = c_eff[d];
     c_wr[e] = c_wr[d];
+    c_crd[e] = c_crd[d];
+    c_cwr[e] = c_cwr[d];
+    c_nqd[e] = c_nqd[d];
+    i = 0;
+    while i < c_nqd[d] fuel CK_NQ {
+        c_qda[e * CK_NQ + i] = c_qda[d * CK_NQ + i];
+        l_copy(e * CK_PER + CK_QD + i, d * CK_PER + CK_QD + i);
+        l_copy(e * CK_PER + CK_QN + i, d * CK_PER + CK_QN + i);
+        i = i + 1;
+    }
     c_dead[e] = c_dead[d];
     c_nne[e] = c_nne[d];
     c_ksn[e] = c_ksn[d];
@@ -2051,6 +2810,7 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
             ck_line = s_line[s];
             ck_mstmt = s;
             let t = sk[s];
+            cost_stmt(d, s);
             if t == 0 {
                 if c_eff[d] {
                     return ck_fail(DK_RAE, NIL, d);
@@ -2059,7 +2819,8 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     return 1;
                 }
                 if c_sfalse[d] {
-                    return 0;
+                    // Always reverts here: a path that ends now.
+                    return ck_cost_end(d);
                 }
                 let i = 0;
                 while i < c_ncmp[d] fuel CK_MAX_CMPS {
@@ -2129,6 +2890,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
         k = k + 1;
     }
     st_paths = st_paths + 1;
+    if ck_cost_end(d) {
+        return 1;
+    }
     return ck_invariants(d);
 }
 
@@ -2981,6 +3745,9 @@ fn run_case() -> u64 {
     c_dead[0] = 0;
     c_ksn[0] = 0;
     c_kin[0] = 0;
+    c_crd[0] = 0;
+    c_cwr[0] = 0;
+    c_nqd[0] = 0;
     let i = 0;
     while i < MAX_PARAMS fuel MAX_PARAMS {
         c_patom[i] = NIL;
