@@ -9,13 +9,16 @@ code is tested against it.
 ## Status
 
 - **tl-ledger**: the ledger language. Its checker proves no overflow, preserved
-  invariants (such as conservation of supply), atomic reverts and two-state
-  specs. It has an interpreter and a native x86-64 backend.
+  invariants (such as conservation of supply) and atomic reverts. It has an
+  interpreter and a native x86-64 backend. (Two-state specs, ensures and
+  modifies clauses, were in the deleted Rust checker only; check.tl does not
+  have them yet.)
 - **TIP-20**: [examples/tip20.tl](examples/tip20.tl) holds the full token surface and
   [examples/tip20_core.tl](examples/tip20_core.tl) the core ledger.
 - **Self-hosted compiler**: tlc's lexer, parser, checker, prover, interpreter,
-  code generator and ELF writer, written in tl0 under [src-tl/](src-tl). The
-  Rust stage0 (`tlc build0`) builds them.
+  code generator and ELF writer, written in tl0 under [src-tl/](src-tl), with
+  tl0's own compiler (src-tl/tl0c). The committed seed (seed/tlc, a fixed
+  point) builds it; there is no Rust in the build.
 - **DST**: deterministic simulation runs the interpreter and the native code side
   by side from a seed, plus native fuzzing and checker fuzzing.
 - **Crypto in tl0**: keccak, SHA-256, secp256k1, P-256, WebAuthn and BLS12-381
@@ -25,18 +28,23 @@ code is tested against it.
 
 ## Build and test
 
-    cargo build --release
-    cargo test --release -j2
-    cargo run --release --bin tlc -- check examples/tip20.tl
-    (cd oracle && cargo test --release -j2)
+    sh scripts/bootstrap.sh       seed/tlc rebuilds itself from src-tl/
+    bash scripts/test.sh          every test (TL_HEAVY=1 adds the long runs)
+    scripts/build0.sh -o tlc $(sed 's|^|src-tl/|' src-tl/tlc.files)
+    ./tlc check examples/tip20.tl
+    sh scripts/oracle-setup.sh && (cd oracle && cargo test --release -j2)
+
+After a change to src-tl/, sh scripts/bootstrap.sh --update rebuilds the seed.
+The oracle is the one Rust crate: Tempo's reference behind tl-ref.
 
 The native backend, tl0 and the DST need x86-64 Linux.
 
 ## Layout
 
-- `src/`: the Rust tlc (checker, prover, interpreter, x86-64 backend) and the tl0 stage0
-- `src-tl/`: tlc in tl0, plus its DST and test drivers
+- `src-tl/`: tlc in tl0 (and tl0c, the tl0 compiler), plus its DST and test drivers
+- `seed/`: the committed compiler that bootstraps src-tl/
+- `scripts/`: bootstrap, build0, test and golden archive scripts
 - `examples/`: tl-ledger programs
-- `tests/`: canaries, DST, fuzzers and self-hosting tests
+- `tests/`: goldens frozen from the deleted Rust implementation, tl0 programs and inputs
 - `oracle/`: the differential oracle against Tempo's reference
 - `docs/ARCHITECTURE.md`: the design

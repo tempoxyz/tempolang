@@ -5,10 +5,10 @@
 # job, pinned to one core when PIN is set. All figures are in hundredths of
 # a ns, per call (B = 0) or per record (B > 0); see opbench.tl.
 #
-#   TL0=target/release/tlc [PIN=47] [BATCHES="0 1 16 256"] scripts/opbench-batch.sh [reps [n_calls [runs]]]
+#   TL0=tests/crypto/tlc.sh [PIN=47] [BATCHES="0 1 16 256"] scripts/opbench-batch.sh [reps [n_calls [runs]]]
 set -eu
 cd "$(dirname "$0")/.."
-TL0="${TL0:-target/release/tlc}"
+TL0="${TL0:-tests/crypto/tlc.sh}"
 reps="${1:-2}"; n="${2:-200000}"; runs="${3:-41}"
 out=target/opbench-batch
 mkdir -p "$out"
