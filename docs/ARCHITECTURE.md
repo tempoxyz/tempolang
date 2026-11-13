@@ -373,9 +373,9 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   includes its dealing. Views it leads right after a boundary block that
   is not yet committed sometimes fail to build (E_STATE_ROOT in the
   self-check of its own block) until the boundary commits; it then
-  proposes normally. The peer set stays the genesis players: these
-  devnets never change the validator config, so a reshare that adds or
-  removes players (dialing and accepting them by epoch) is not exercised.
+  proposes normally. Its peer set grows with each epoch's players and next
+  players, so a reshare that adds a validator is followed (see Mixed
+  devnet).
 
 Node interface (frozen; the voter calls the node):
 
@@ -577,15 +577,46 @@ tl follower, every node agreed on every finalized hash and state root. With
 2 tempo validators stopped, the chain finalized only while both tl
 validators voted, and it stalled when one of them stopped. Known gaps:
 
-- The stub sx_validator proposes nothing, so the views it leads are
-  nullified and its dealings are never selected; the full-state
-  validator (tlfull) proposes, carries its dealer log and writes the
-  boundary outcome.
-- The peer set is the genesis players; a reshare that changes the
-  players is not followed.
-- After a restart it waits passively for a finalization, which deadlocks
-  when its own vote is needed for one.
-- The tl follower rebuilds its state from genesis on every restart.
+- The stub validator (TL_VAL=stub) proposes nothing, so the views it
+  leads are nullified and its dealings are never selected; the full-state
+  validator proposes, carries its dealer log and writes the boundary
+  outcome.
+- After a restart it misses the reshare rounds of the epochs it walks
+  through to reach the tip and holds no share (it does not vote) until the
+  round of the epoch it caught up in: about five epochs after a 2 minute
+  outage on a 50-block epoch devnet.
+- The tl follower rebuilds its state from genesis on every restart, and
+  reads one RPC: it starts over whenever that node is down.
+
+A reshare that changes the players: on a 5-slot devnet (3 tempo, the
+full-state tl validator, zempo; epoch length 50) with a tempo follower and
+the tl follower, `tempo consensus add-validator` registered a sixth
+validator (a fresh tempo node: new ed25519 key, no share) in Validator
+Config V2 at block 164. The tl validator added its key to the peer set
+when the next players named it (`vd_track`: the players and next
+players of each epoch's outcome join the peer set, so new players are
+accepted and dealt to), dealt to 6 of 6 in the next round, and the new
+validator voted and proposed from the epoch after. `tempo consensus
+deactivate-validator 2` at block 561 removed a tempo validator: from
+the next round on the tl validator dealt to 5 of 5, its share index
+moved with the sorted players, and the removed node's votes map to no
+signer. Every node agreed on every finalized hash and state root across
+both reshares (the tl nodes need the Validator Config V2 precompile to
+execute the two calls). A tl validator that proposes the epoch's
+boundary block enters the next epoch when it is finalized (its own block
+is a boundary candidate like a peer's). With one tempo player stopped
+the chain finalized only while the tl validator voted (+37 blocks in
+40 s with it, none without) and resumed 15 s after it restarted. A 35
+minute seeded soak on the same devnet after both reshares (29 faults: 5
+kills, 6 pauses, 5 partitions, 9 delays, 4 loss; 16 of them on a tempo
+player, each leaving exactly the 4 of 5 players that make a quorum, the
+tl validator among them) finalized heights 1464 to 5318 with no stall:
+77 check rounds, 27558 (node, height) pairs compared, no hash or state
+root mismatch; the tl validator and the tl follower ended at the tip. A
+killed tl validator takes longer than 23 s to listen again (it refetches
+the blocks finalized while it was down before it starts). A deactivated
+tempo validator stops following the chain some time after it leaves the
+committee.
 
 ## Zone SPF
 

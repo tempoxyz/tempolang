@@ -27,7 +27,9 @@
 #      "tempo tempo tempo tl tl zempo zempo"), FOLS (default "tempo tl zempo"),
 #      FBASE (default 11000), TEMPO_BIN (default ~/devnet/bin/tempo),
 #      TL_VAL (full or stub; default full when this tree has
-#      scripts/node-devnet/tl-validator-full.sh), NO_START=1 (register only)
+#      scripts/node-devnet/tl-validator-full.sh), TL_VAL_BIN (a prebuilt
+#      full-state validator; a BIN set in the environment is ignored),
+#      NO_START=1 (register only)
 set -eu
 L=$(cd "$1" && pwd); G=$L/genesis.json
 D=$(cd "$(dirname "$0")" && pwd)
@@ -42,7 +44,7 @@ SLOTS=$(ls -d "$L"/*:* | sort -t: -k2 -n)
 PEERS=""
 for d in $SLOTS; do p=${d##*:}; ip=${d##*/}; ip=${ip%:*}
   PEERS="$PEERS${PEERS:+,}enode://$(cat "$d/enode.identity")@$ip:$((p + 1))"; done
-set -- $VALS; i=0; RPC0=; WS0=; names=
+set -- $VALS; i=0; RPC0=; WS0=; RPCS=; names=
 for d in $SLOTS; do
   [ $# -gt 0 ] || break; k=$1; shift
   p=${d##*:}; ip=${d##*/}; ip=${ip%:*}; nm=v$i-$k; i=$((i + 1))
@@ -57,15 +59,16 @@ for d in $SLOTS; do
  --ws --ws.addr 127.0.0.1 --ws.port $((p + 6)) --ws.api eth,net,web3,consensus --rpc.eth-proof-window 1000000 \
  --consensus.use-local-defaults --consensus.bypass-ip-check --tempo.bootnodes-endpoint none"
     "$N" add "$nm" tempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - "$cmd" > /dev/null
+    RPCS="$RPCS${RPCS:+,}http://127.0.0.1:$((p + 5))"
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
   tl)
     [ -n "$RPC0" ] || { echo "up.sh: a tl validator needs a tempo validator in an earlier slot" >&2; exit 2; }
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else c="exec env RPC=$RPC0 BIN_DIR=$MIXNET/bin sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else c="exec env RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null;;
   tlfull)
     [ -n "$RPC0" ] || { echo "up.sh: tlfull needs a tempo validator in an earlier slot (its RPC)" >&2; exit 2; }
-    "$N" add "$nm" tl-validator validator - "$p" - "exec env RPC=$RPC0 BIN_DIR=$MIXNET/bin VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
+    "$N" add "$nm" tl-validator validator - "$p" - "exec env RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
       "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;

@@ -26,6 +26,14 @@ if [ ! -x "$BIN" ]; then
 fi
 EPOCH=$(jq -r .config.epochLength "$G"); export EPOCH
 export PRE=0
-{ sh "$R/src-tl/node/genesis.sh" "$G" "$RPC" | grep -v '^G '
-  echo "E $EPOCH"
-  sh "$R/scripts/node-follow/fetch-live.sh" "$RPC" 1 "$COUNT"; } | "$BIN"
+# fetch-live.sh gives up when the RPC stays down ("rpc fins failed", as when
+# a fault takes out the validator it reads), which ends the follower with
+# status 0; a following run (COUNT=0) starts over until it is stopped. Each
+# run rebuilds the state from genesis.
+while :; do
+  { sh "$R/src-tl/node/genesis.sh" "$G" "$RPC" | grep -v '^G '
+    echo "E $EPOCH"
+    sh "$R/scripts/node-follow/fetch-live.sh" "$RPC" 1 "$COUNT"; } | "$BIN" || exit $?
+  [ "$COUNT" = 0 ] || exit 0
+  echo "tl-follow: the block stream ended, starting over" >&2; sleep 5
+done
