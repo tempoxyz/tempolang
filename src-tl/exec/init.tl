@@ -1,0 +1,42 @@
+// tl-exec init.tl: exec_init() runs every one-time allocation and table
+// setup of tl-exec once, at startup, so the run entries (tx_run, pc_call,
+// lg_hash, er_root, exec_block_begin / na_exec_tx, the state-test per-case
+// paths) never allocate or take a first-call branch. Every driver main calls
+// it first (root-hashing drivers add er_init, root.tl); node_adapter.tl's
+// na_init calls it, and the node calls na_init once from its own init.
+// Node-safe: only files a node build links (no root.tl, store/, json).
+// Prefix ei_.
+
+var ei_ready: u64;
+
+fn exec_init() -> u64 {
+    if ei_ready == 1 {
+        return 0;
+    }
+    ei_ready = 1;
+    // crypto lanes' tables (their own first-call checks stay, now dead on
+    // run paths)
+    if k_ready == 0 {
+        keccak_init();
+    }
+    sha256_init();
+    sk_init();
+    bn_init();
+    p2_init();
+    bls2537_init();
+    // tl-exec
+    w_init();
+    sx_init();
+    ev_init();       // frame heap mmap, ev_* scratch, code-analysis cache
+    tz_init();
+    tp_init();
+    lg_init();
+    pc_init();       // pc_out, pc_blk, the hash memo
+    pcb_alloc();
+    pcm_init();
+    pck_init();
+    pcj_build();
+    pjs_build();
+    pjn_have();                      // builds the SHA-NI path and probes cpuid once
+    return 0;
+}

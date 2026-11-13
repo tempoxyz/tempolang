@@ -1,0 +1,299 @@
+// tl-exec gas schedule as data. One table per (Ethereum base fork, Tempo
+// fork): gas_set_fork(fork, tempo) fills gp[] (named parameters) and
+// op_gas[] / op_valid[] / op_dyn[] (per opcode). The interpreter charges
+// op_gas[op] at exactly one place (the dispatch loop, before the opcode
+// runs) and every dynamic cost through gp(GP_x); gas_check() is the
+// totality check over the data: every opcode the fork defines has a static
+// entry, and every opcode marked dynamic names its rule. Tempo's overlays
+// (crates/hardfork/src/gas_params.rs in tempoxyz/tempo) are rows applied
+// on top of Osaka, the SpecId every Tempo fork maps to.
+
+const GP_WARM = 0;              // warm account or slot access (EIP-2929)
+const GP_COLD_ACCOUNT = 1;      // cold account access, total (2600)
+const GP_COLD_SLOAD = 2;        // cold SLOAD, total (2100)
+const GP_SSTORE_SET = 3;        // 0 -> x on a clean slot (20000)
+const GP_SSTORE_RESET = 4;      // x -> y on a clean slot (5000 - 2100)
+const GP_SSTORE_CLEAR_REFUND = 5;  // x -> 0 refund (4800)
+const GP_SSTORE_STIPEND = 6;    // SSTORE fails with gas left <= this (2300)
+const GP_CALL_VALUE = 7;        // value-bearing CALL / CALLCODE (9000)
+const GP_CALL_STIPEND = 8;      // stipend given with value (2300)
+const GP_NEW_ACCOUNT = 9;       // CALL with value to an empty account (25000)
+const GP_CREATE = 10;           // CREATE / CREATE2 base (32000)
+const GP_CODE_DEPOSIT = 11;     // per byte of deployed code (200)
+const GP_MEMORY = 12;           // per memory word (3), plus words^2 / 512
+const GP_COPY = 13;             // per copied word (3)
+const GP_KECCAK_WORD = 14;      // per hashed word (6)
+const GP_LOG_DATA = 15;         // per log data byte (8)
+const GP_EXP_BYTE = 16;         // per exponent byte (50)
+const GP_INITCODE_WORD = 17;    // EIP-3860 per initcode word (2)
+const GP_TX = 18;               // intrinsic (21000)
+const GP_TX_CREATE = 19;        // intrinsic extra for a create tx (32000)
+const GP_TX_DATA_ZERO = 20;     // per zero calldata byte (4)
+const GP_TX_DATA_NONZERO = 21;  // per non-zero calldata byte (16)
+const GP_TX_ACCESS_ADDR = 22;   // per access list address (2400)
+const GP_TX_ACCESS_KEY = 23;    // per access list key (1900)
+const GP_SELFDESTRUCT_NEW = 24; // SELFDESTRUCT to an empty account with balance (25000)
+const GP_MAX_REFUND_QUOTIENT = 25; // refund <= gas used / this (5)
+const GP_TX_FLOOR_PER_TOKEN = 26;  // EIP-7623 (10, Prague+; 0 = off)
+const GP_TX_GAS_CAP = 27;       // EIP-7825 per-tx cap (0 = none; Osaka 16777216)
+const GP_MAX_CODE = 28;         // EIP-170 (24576)
+const GP_MAX_INITCODE = 29;     // EIP-3860 (49152)
+const GP_BLOB_GAS_PER_BLOB = 30; // 131072
+const GP_AUTH_EMPTY = 31;       // EIP-7702 per authorization (25000)
+const GP_AUTH_REFUND = 32;      // EIP-7702 refund for an existing account (12500)
+const GP_SSTORE_SET_REFUND = 33; // 0 -> x -> 0 restore refund (evm2 SstoreSetRefund: 19900; T7 5000)
+const GP_N = 34;
+
+// op_dyn[] rules: which dynamic costs an opcode adds after op_gas.
+const DYN_NONE = 0;
+const DYN_EXP = 1;        // GP_EXP_BYTE * bytes(exponent)
+const DYN_KECCAK = 2;     // memory + GP_KECCAK_WORD * words
+const DYN_COPY = 3;       // memory + GP_COPY * words (CALLDATACOPY CODECOPY RETURNDATACOPY MCOPY)
+const DYN_EXTCOPY = 4;    // access + memory + GP_COPY * words
+const DYN_ACCESS = 5;     // warm/cold account (BALANCE EXTCODESIZE EXTCODEHASH)
+const DYN_MEM = 6;        // memory expansion only (MLOAD MSTORE MSTORE8 RETURN REVERT)
+const DYN_SLOAD = 7;
+const DYN_SSTORE = 8;
+const DYN_LOG = 9;        // memory + GP_LOG_DATA * bytes
+const DYN_CREATE = 10;    // memory + initcode words (+ keccak words for CREATE2)
+const DYN_CALL = 11;      // access + value + new account + memory + forwarded gas
+const DYN_SELFDESTRUCT = 12;
+const DYN_ALL = 13;       // INVALID: all remaining gas
+
+const DYN_TEMPO_ACCOUNT = 14; // Tempo 0xef configurable-account marker (T14+): precompile gas
+
+// Tempo forks in activation order (crates/hardfork/src/lib.rs). Every one
+// runs on Ethereum Osaka; TEMPO_NONE is plain Ethereum (state tests).
+const TEMPO_NONE = 0;
+const TEMPO_T0 = 1;
+const TEMPO_T1 = 2;       // TIP-1000 creation costs
+const TEMPO_T1A = 3;      // 30M per-tx gas cap
+const TEMPO_T1B = 4;
+const TEMPO_T1C = 5;      // MILLIS_TIMESTAMP (0x4f) removed
+const TEMPO_T2 = 6;
+const TEMPO_T3 = 7;
+const TEMPO_T4 = 8;
+const TEMPO_T5 = 9;
+const TEMPO_T6 = 10;
+const TEMPO_T7 = 11;      // TIP-1060 SSTORE residual + storage credits, no refund cap
+const TEMPO_T8 = 12;
+const TEMPO_T9 = 13;
+const TEMPO_T10 = 14;
+const TEMPO_T11 = 15;
+const TEMPO_T12 = 16;
+const TEMPO_T13 = 17;
+const TEMPO_T14 = 18;     // 0xef configurable-account marker
+const TEMPO_T15 = 19;
+
+var gp_tab: [u64; 64];
+var op_gas: [u64; 256];
+var op_valid: [u8; 256];
+var op_dyn: [u8; 256];
+var gas_fork: u64;
+var gas_tempo: u64;
+
+fn gp(i: u64) -> u64 {
+    return gp_tab[i];
+}
+
+fn op_set(op: u64, g: u64, d: u64) -> u64 {
+    op_gas[op] = g;
+    op_valid[op] = 1;
+    op_dyn[op] = d;
+    return 0;
+}
+
+fn op_range(lo: u64, hi: u64, g: u64) -> u64 {
+    let i = lo;
+    while i <= hi fuel 256 {
+        op_set(i, g, DYN_NONE);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
+    gas_fork = fork;
+    gas_tempo = tempo;
+    let i = 0;
+    while i < 256 fuel 256 {
+        op_gas[i] = 0;
+        op_valid[i] = 0;
+        op_dyn[i] = 0;
+        i = i + 1;
+    }
+    gp_tab[GP_WARM] = 100;
+    gp_tab[GP_COLD_ACCOUNT] = 2600;
+    gp_tab[GP_COLD_SLOAD] = 2100;
+    gp_tab[GP_SSTORE_SET] = 20000;
+    gp_tab[GP_SSTORE_RESET] = 2900;
+    gp_tab[GP_SSTORE_CLEAR_REFUND] = 4800;
+    gp_tab[GP_SSTORE_STIPEND] = 2300;
+    gp_tab[GP_CALL_VALUE] = 9000;
+    gp_tab[GP_CALL_STIPEND] = 2300;
+    gp_tab[GP_NEW_ACCOUNT] = 25000;
+    gp_tab[GP_CREATE] = 32000;
+    gp_tab[GP_CODE_DEPOSIT] = 200;
+    gp_tab[GP_MEMORY] = 3;
+    gp_tab[GP_COPY] = 3;
+    gp_tab[GP_KECCAK_WORD] = 6;
+    gp_tab[GP_LOG_DATA] = 8;
+    gp_tab[GP_EXP_BYTE] = 50;
+    gp_tab[GP_INITCODE_WORD] = 2;
+    gp_tab[GP_TX] = 21000;
+    gp_tab[GP_TX_CREATE] = 32000;
+    gp_tab[GP_TX_DATA_ZERO] = 4;
+    gp_tab[GP_TX_DATA_NONZERO] = 16;
+    gp_tab[GP_TX_ACCESS_ADDR] = 2400;
+    gp_tab[GP_TX_ACCESS_KEY] = 1900;
+    gp_tab[GP_SELFDESTRUCT_NEW] = 25000;
+    gp_tab[GP_MAX_REFUND_QUOTIENT] = 5;
+    gp_tab[GP_TX_FLOOR_PER_TOKEN] = 0;
+    gp_tab[GP_TX_GAS_CAP] = 0;
+    gp_tab[GP_MAX_CODE] = 24576;
+    gp_tab[GP_MAX_INITCODE] = 49152;
+    gp_tab[GP_BLOB_GAS_PER_BLOB] = 131072;
+    gp_tab[GP_AUTH_EMPTY] = 25000;
+    gp_tab[GP_AUTH_REFUND] = 12500;
+    gp_tab[GP_SSTORE_SET_REFUND] = 19900;
+
+    // Cancun opcode set: 149 opcodes (INVALID included).
+    op_set(0x00, 0, DYN_NONE);          // STOP
+    op_set(0x01, 3, DYN_NONE);          // ADD
+    op_set(0x02, 5, DYN_NONE);          // MUL
+    op_set(0x03, 3, DYN_NONE);          // SUB
+    op_range(0x04, 0x07, 5);            // DIV SDIV MOD SMOD
+    op_range(0x08, 0x09, 8);            // ADDMOD MULMOD
+    op_set(0x0a, 10, DYN_EXP);          // EXP
+    op_set(0x0b, 5, DYN_NONE);          // SIGNEXTEND
+    op_range(0x10, 0x1d, 3);            // LT .. SAR
+    op_set(0x20, 30, DYN_KECCAK);       // KECCAK256
+    op_set(0x30, 2, DYN_NONE);          // ADDRESS
+    op_set(0x31, 0, DYN_ACCESS);        // BALANCE
+    op_range(0x32, 0x34, 2);            // ORIGIN CALLER CALLVALUE
+    op_set(0x35, 3, DYN_NONE);          // CALLDATALOAD
+    op_set(0x36, 2, DYN_NONE);          // CALLDATASIZE
+    op_set(0x37, 3, DYN_COPY);          // CALLDATACOPY
+    op_set(0x38, 2, DYN_NONE);          // CODESIZE
+    op_set(0x39, 3, DYN_COPY);          // CODECOPY
+    op_set(0x3a, 2, DYN_NONE);          // GASPRICE
+    op_set(0x3b, 0, DYN_ACCESS);        // EXTCODESIZE
+    op_set(0x3c, 0, DYN_EXTCOPY);       // EXTCODECOPY
+    op_set(0x3d, 2, DYN_NONE);          // RETURNDATASIZE
+    op_set(0x3e, 3, DYN_COPY);          // RETURNDATACOPY
+    op_set(0x3f, 0, DYN_ACCESS);        // EXTCODEHASH
+    op_set(0x40, 20, DYN_NONE);         // BLOCKHASH
+    op_range(0x41, 0x46, 2);            // COINBASE TIMESTAMP NUMBER PREVRANDAO GASLIMIT CHAINID
+    op_set(0x47, 5, DYN_NONE);          // SELFBALANCE
+    op_set(0x48, 2, DYN_NONE);          // BASEFEE
+    op_set(0x49, 3, DYN_NONE);          // BLOBHASH
+    op_set(0x4a, 2, DYN_NONE);          // BLOBBASEFEE
+    op_set(0x50, 2, DYN_NONE);          // POP
+    op_range(0x51, 0x53, 3);            // MLOAD MSTORE MSTORE8
+    op_dyn[0x51] = DYN_MEM;
+    op_dyn[0x52] = DYN_MEM;
+    op_dyn[0x53] = DYN_MEM;
+    op_set(0x54, 0, DYN_SLOAD);         // SLOAD
+    op_set(0x55, 0, DYN_SSTORE);        // SSTORE
+    op_set(0x56, 8, DYN_NONE);          // JUMP
+    op_set(0x57, 10, DYN_NONE);         // JUMPI
+    op_range(0x58, 0x5a, 2);            // PC MSIZE GAS
+    op_set(0x5b, 1, DYN_NONE);          // JUMPDEST
+    op_range(0x5c, 0x5d, 100);          // TLOAD TSTORE
+    op_set(0x5e, 3, DYN_COPY);          // MCOPY
+    op_set(0x5f, 2, DYN_NONE);          // PUSH0
+    op_range(0x60, 0x9f, 3);            // PUSH1..32 DUP1..16 SWAP1..16
+    let n = 0;
+    while n <= 4 fuel 5 {
+        op_set(0xa0 + n, 375 * (n + 1), DYN_LOG);   // LOGn: 375 + 375 per topic
+        n = n + 1;
+    }
+    op_set(0xf0, 32000, DYN_CREATE);    // CREATE (op_gas is GP_CREATE, set below)
+    op_set(0xf1, 0, DYN_CALL);          // CALL
+    op_set(0xf2, 0, DYN_CALL);          // CALLCODE
+    op_set(0xf3, 0, DYN_MEM);           // RETURN
+    op_set(0xf4, 0, DYN_CALL);          // DELEGATECALL
+    op_set(0xf5, 32000, DYN_CREATE);    // CREATE2
+    op_set(0xfa, 0, DYN_CALL);          // STATICCALL
+    op_set(0xfd, 0, DYN_MEM);           // REVERT
+    op_set(0xfe, 0, DYN_ALL);           // INVALID
+    op_set(0xff, 5000, DYN_SELFDESTRUCT); // SELFDESTRUCT
+
+    if fork >= FORK_PRAGUE {
+        gp_tab[GP_TX_FLOOR_PER_TOKEN] = 10;   // EIP-7623
+    }
+    if fork >= FORK_OSAKA {
+        op_set(0x1e, 5, DYN_NONE);            // CLZ (EIP-7939)
+        gp_tab[GP_TX_GAS_CAP] = 16777216;     // EIP-7825
+    }
+
+    // Tempo overlays (tempoxyz/tempo crates/hardfork/src/gas_params.rs).
+    if tempo >= TEMPO_T1 {
+        // evm2 charges SstoreStatic (100) + SstoreSetWithoutLoadCost, which Tempo
+        // sets absolutely: TIP-1000 SSTORE_CREATE_COST 250000 (gas_params.rs apply_t1).
+        gp_tab[GP_SSTORE_SET] = 250100;
+        gp_tab[GP_CREATE] = 500000;           // CONTRACT_CREATE_COST
+        gp_tab[GP_TX_CREATE] = 500000;
+        gp_tab[GP_NEW_ACCOUNT] = 250000;      // NEW_ACCOUNT_COST
+        gp_tab[GP_SELFDESTRUCT_NEW] = 250000;
+        gp_tab[GP_CODE_DEPOSIT] = 1000;
+        gp_tab[GP_AUTH_EMPTY] = 12500;
+        gp_tab[GP_AUTH_REFUND] = 0;
+    }
+    if tempo >= TEMPO_T1A {
+        gp_tab[GP_TX_GAS_CAP] = 30000000;     // TEMPO_T1_TX_GAS_LIMIT_CAP
+    }
+    // Tempo's opcode table (crates/evm/src/handler/config.rs,
+    // tempo_opcode_config): MILLIS_TIMESTAMP before T1C, the SSTORE override
+    // (storage credits from T7, same static entry), 0xef from T14.
+    if tempo >= TEMPO_T0 && tempo < TEMPO_T1C {
+        op_set(0x4f, 2, DYN_NONE);            // MILLIS_TIMESTAMP
+    }
+    if tempo >= TEMPO_T14 {
+        op_set(0xef, 0, DYN_TEMPO_ACCOUNT);   // only runs as the configurable-account code
+    }
+    if tempo >= TEMPO_T7 {
+        gp_tab[GP_SSTORE_SET] = 5100;         // 100 + TIP-1060 residual 5000 (credits hook charges the rest)
+        gp_tab[GP_SSTORE_SET_REFUND] = 5000;  // apply_t7 SstoreSetRefund
+        gp_tab[GP_SSTORE_CLEAR_REFUND] = 0;
+        gp_tab[GP_MAX_REFUND_QUOTIENT] = 1;
+    }
+    op_gas[0xf0] = gp_tab[GP_CREATE];
+    op_gas[0xf5] = gp_tab[GP_CREATE];
+    return 0;
+}
+
+// Number of opcodes the current fork defines.
+fn gas_op_count() -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < 256 fuel 256 {
+        c = c + op_valid[i];
+        i = i + 1;
+    }
+    return c;
+}
+
+// Totality over the data: returns 0 when every defined opcode with no
+// dynamic rule has a static cost (STOP and INVALID are the only free or
+// all-gas ones), every dynamic rule is known, and undefined opcodes carry
+// no cost; else 1 + the first offending opcode.
+fn gas_check() -> u64 {
+    let i = 0;
+    while i < 256 fuel 256 {
+        if op_valid[i] == 1 {
+            if op_dyn[i] > DYN_TEMPO_ACCOUNT {
+                return 1 + i;
+            }
+            if op_dyn[i] == DYN_NONE && op_gas[i] == 0 && i != 0x00 {
+                return 1 + i;
+            }
+        } else {
+            if op_gas[i] != 0 || op_dyn[i] != 0 {
+                return 1 + i;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}

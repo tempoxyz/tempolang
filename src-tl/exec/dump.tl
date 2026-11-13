@@ -1,0 +1,871 @@
+// tl-exec dump.tl: the differential's tl0 side (tests/evm/ref is the other).
+// One line protocol feeds both EVMs (spec in tests/evm/ref/src/main.rs):
+//   case <label..> / fork F / acct a nonce bal code / slot a k v / env k v /
+//   tx field v / run
+// dp_emit_case writes it for a GeneralStateTests case (statetest.tl's json
+// state); dp_exec runs it on the tl0 EVM and prints the canonical dump:
+//   case <label..>
+//   invalid | unsupported <n> | status <0|1|2> / gas <dec> / logs <dec>
+//   acct <addr40> <nonce dec> <balance 0x> <codehash64>   (live, address order)
+//   slot <addr40> <key 0x> <value 0x>                     (non-zero, key order)
+//   end
+// Tempo forks (Genesis, T0..T15) run as Osaka with tx_set_tempo(TEMPO_x).
+// dp_emit_case zeroes the fees of Tempo-fork cases (base fee, gas price, max
+// fees): Tempo charges fees in TIP-20 tokens, which state tests do not set up
+// and the exec build's fee seam (tempo_tx_pre/post) does not settle. Fee mode
+// (dp_fee_mode = 1, "statedump proto FORK fee") keeps them and seeds the
+// sender's pathUSD balance (dp_emit_fee_bal); diff.sh FEES=1 adds the static
+// genesis (tests/evm/genesis/tempo_fee.txt) and runs the build that links
+// node handler.tl (drivers/diff_fee.tl) instead of drivers/diff_nofee.tl.
+// EIP-7702: "tx auth <chain> <addr> <nonce> <y> <r> <s>" per tuple (type 4).
+
+var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|";
+const DP_CASE = 0;
+const DP_FORK = 1;
+const DP_ENV = 2;
+const DP_ACCT = 3;
+const DP_SLOT = 4;
+const DP_TX = 5;
+const DP_RUN = 6;
+const DP_ENV0 = 7;        // coinbase .. excessblobgas = 7 + ENV_x (same order as abi.tl)
+const DP_TYPE = 15;
+const DP_FROM = 16;
+const DP_TO = 17;
+const DP_VALUE = 18;
+const DP_GAS = 19;
+const DP_GASPRICE = 20;
+const DP_MAXFEE = 21;
+const DP_MAXPRIO = 22;
+const DP_NONCE = 23;
+const DP_MAXBLOBFEE = 24;
+const DP_DATA = 25;
+const DP_ACCESS = 26;
+const DP_KEY = 27;
+const DP_BLOB = 28;
+const DP_CANCUN = 29;
+const DP_PRAGUE = 30;
+const DP_OSAKA = 31;
+const DP_AUTH = 32;
+const DP_MAXTOK = 8;
+const DP_SORT = 1048576;
+
+var dp_ts: [u64; DP_MAXTOK];
+var dp_tl: [u64; DP_MAXTOK];
+var dp_nt: u64;
+var dp_blen: u64;
+var dp_env: u64;          // ENV_N words
+var dp_lastj: u64;
+var dp_fork: u64;
+var dp_tempo: u64;        // TEMPO_x of the case (TEMPO_NONE on Ethereum forks)
+var dp_ls: u64;           // label bytes of the current case
+var dp_ll: u64;
+var dp_kw: u64;           // scratch words for dumps
+var dp_vw: u64;
+var dp_hash: u64;         // 32-byte digest buffer
+var dp_inited: u64;
+var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
+var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
+
+fn dp_init() -> u64 {
+    if dp_inited {
+        return 0;
+    }
+    dp_inited = 1;
+    dp_env = arena_alloc(32 * ENV_N);
+    dp_kw = w_new();
+    dp_vw = w_new();
+    dp_hash = arena_alloc(32);
+    dp_txw = arena_alloc(32 * TX_N);
+    return 0;
+}
+
+// ---- output helpers ----
+
+fn dp_puts(k: u64) -> u64 {
+    // the k-th pool word
+    let i = 0;
+    let n = 0;
+    while i < 512 fuel 600 {
+        let c = dp_pool[i];
+        if c == 0 {
+            break;
+        }
+        if c == '|' {
+            n = n + 1;
+        } else if n == k {
+            put(c);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn dp_put_byte(b: u64) -> u64 {
+    put_hex_digit(b >> 4);
+    put_hex_digit(b & 15);
+    return 0;
+}
+
+// The low 20 bytes of WORD w as 40 hex digits, no prefix.
+fn dp_put_addr(w: u64) -> u64 {
+    let k = 40;
+    while k > 0 fuel 40 {
+        k = k - 1;
+        put_hex_digit((load64(w + (k / 16) * 8) >> ((k % 16) * 4)) & 15);
+    }
+    return 0;
+}
+
+fn dp_put_bytes(buf: u64, n: u64) -> u64 {
+    put('0');
+    put('x');
+    let i = 0;
+    while i < n fuel J_STEPS {
+        dp_put_byte(load8(buf + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn dp_kv(k: u64, sub: u64) -> u64 {
+    dp_puts(k);
+    put(' ');
+    if sub != 1000 {
+        dp_puts(sub);
+        put(' ');
+    }
+    return 0;
+}
+
+// ---- protocol emitter (GeneralStateTests JSON -> protocol) ----
+
+fn dp_emit_word(k: u64, sub: u64, n: u64) -> u64 {
+    // "<k> <sub> 0x.." from a JSON hex node (absent: 0x0)
+    dp_kv(k, sub);
+    if n == 0 {
+        w_zero(dp_vw);
+    } else {
+        j_hex_word(n, dp_vw);
+    }
+    put_word(dp_vw);
+    put('\n');
+    return 0;
+}
+
+fn dp_emit_addr_node(n: u64) -> u64 {
+    j_hex_word(n, dp_vw);
+    put('0');
+    put('x');
+    dp_put_addr(dp_vw);
+    return 0;
+}
+
+// A JSON hex node as a 0x word (absent: 0x0).
+fn dp_emit_hex(n: u64) -> u64 {
+    if n == 0 {
+        w_zero(dp_vw);
+    } else {
+        j_hex_word(n, dp_vw);
+    }
+    put_word(dp_vw);
+    return 0;
+}
+
+// Fee mode: "slot <pathUSD> <balances[sender]> <v>", the TIP-20 balance
+// mapping (slot 9) of the sender in pathUSD 0x20c0..00, v the sender's
+// native pre-state balance (0 when absent from pre).
+fn dp_emit_fee_bal(sender_node: u64, pre: u64) -> u64 {
+    let sw = w_new();
+    j_hex_word(sender_node, sw);
+    let bal = w_new();
+    let n = j_len(pre);
+    let k = 0;
+    while k < n fuel ST_ACCTS {
+        j_hex_word(j_key(pre, k), dp_vw);
+        if w_eq(dp_vw, sw) {
+            j_hex_word(j_get(j_val(pre, k), K_BALANCE), bal);
+        }
+        k = k + 1;
+    }
+    return dp_put_fee_bal(sw, bal);
+}
+
+// "slot 0x20c0..00 keccak(pad32(addr) || pad32(9)) <bal>\n" (words).
+fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
+    dp_init();
+    let b = arena_alloc(64);
+    w_to_be(b, 0, addr_w);
+    let i = 32;
+    while i < 64 fuel 64 {
+        store8(b + i, 0);
+        i = i + 1;
+    }
+    store8(b + 63, 9);
+    let kw = w_new();
+    w_keccak(kw, b, 0, 64);
+    dp_puts(DP_SLOT);
+    put(' ');
+    put_s('0', 'x', '2', '0');
+    put_s('c', '0', '0', '0');
+    i = 0;
+    while i < 34 fuel 64 {
+        put('0');
+        i = i + 1;
+    }
+    put(' ');
+    put_word(kw);
+    put(' ');
+    put_word(bal);
+    put('\n');
+    return 0;
+}
+
+// A fee node, or 0 (printed 0x0) for Tempo-fork cases.
+fn dp_fee(free: u64, n: u64) -> u64 {
+    if free {
+        return 0;
+    }
+    return n;
+}
+
+// Writes the protocol for one case (st_name, st_d, st_g, st_v set); returns 1
+// when the harness cannot express it (EIP-7702 authorizations), 0 otherwise.
+fn dp_emit_case(test: u64, fork_buf: u64, fork_len: u64) -> u64 {
+    let tx = j_get(test, K_TX);
+    let tempo = fork_len > 0 && (load8(fork_buf) == 'T' || load8(fork_buf) == 'G');
+    let free = tempo && dp_fee_mode == 0;
+    dp_puts(DP_CASE);
+    put(' ');
+    let i = 0;
+    while i < fork_len fuel 64 {
+        put(load8(fork_buf + i));
+        i = i + 1;
+    }
+    put(' ');
+    st_put_name();
+    put(' ');
+    put_num(st_d);
+    put(' ');
+    put_num(st_g);
+    put(' ');
+    put_num(st_v);
+    put('\n');
+    dp_puts(DP_FORK);
+    put(' ');
+    i = 0;
+    while i < fork_len fuel 64 {
+        put(load8(fork_buf + i));
+        i = i + 1;
+    }
+    put('\n');
+    let pre = j_get(test, K_PRE);
+    let n = j_len(pre);
+    let k = 0;
+    while k < n fuel ST_ACCTS {
+        let acct = j_val(pre, k);
+        dp_puts(DP_ACCT);
+        put(' ');
+        dp_emit_addr_node(j_key(pre, k));
+        put(' ');
+        j_hex_word(j_get(acct, K_NONCE), dp_vw);
+        put_word(dp_vw);
+        put(' ');
+        j_hex_word(j_get(acct, K_BALANCE), dp_vw);
+        put_word(dp_vw);
+        put(' ');
+        let code = j_get(acct, K_CODE);
+        let cl = j_hex_len(code);
+        if cl == 0 {
+            put('-');
+        } else {
+            dp_put_bytes(j_hex_bytes(code), cl);
+        }
+        put('\n');
+        k = k + 1;
+    }
+    k = 0;
+    while k < n fuel ST_ACCTS {
+        let sto = j_get(j_val(pre, k), K_STORAGE);
+        let m = j_len(sto);
+        let s = 0;
+        while s < m fuel J_STEPS {
+            dp_puts(DP_SLOT);
+            put(' ');
+            dp_emit_addr_node(j_key(pre, k));
+            put(' ');
+            j_hex_word(j_key(sto, s), dp_vw);
+            put_word(dp_vw);
+            put(' ');
+            j_hex_word(j_val(sto, s), dp_vw);
+            put_word(dp_vw);
+            put('\n');
+            s = s + 1;
+        }
+        k = k + 1;
+    }
+    let env = j_get(test, K_ENV);
+    dp_kv(DP_ENV, DP_ENV0 + ENV_COINBASE);
+    if j_get(env, K_COINBASE) == 0 {
+        put('0');
+        put('x');
+        put('0');
+    } else {
+        dp_emit_addr_node(j_get(env, K_COINBASE));
+    }
+    put('\n');
+    dp_emit_word(DP_ENV, DP_ENV0 + ENV_NUMBER, j_get(env, K_NUMBER));
+    dp_emit_word(DP_ENV, DP_ENV0 + ENV_TIMESTAMP, j_get(env, K_TIMESTAMP));
+    dp_emit_word(DP_ENV, DP_ENV0 + ENV_GASLIMIT, j_get(env, K_GASLIMIT_ENV));
+    dp_emit_word(DP_ENV, DP_ENV0 + ENV_BASEFEE, dp_fee(free, j_get(env, K_BASEFEE)));
+    dp_emit_word(DP_ENV, DP_ENV0 + ENV_PREVRANDAO, j_get(env, K_RANDOM));
+    dp_emit_word(DP_ENV, DP_ENV0 + ENV_DIFFICULTY, j_get(env, K_DIFFICULTY));
+    dp_emit_word(DP_ENV, DP_ENV0 + ENV_EXCESS_BLOB_GAS, j_get(env, K_EXCESS_BLOB));
+    // transaction, typed as statetest.tl's st_load_tx types it
+    let ty = 0;
+    let al = j_at(j_get(tx, K_ACCESS), st_d);
+    if j_kind(al) == J_ARR {
+        ty = 1;
+    }
+    if j_get(tx, K_MAXFEE) != 0 {
+        ty = 2;
+    }
+    let bh = j_get(tx, K_BLOBHASHES);
+    if bh != 0 {
+        ty = 3;
+    }
+    let au = j_get(tx, K_AUTHS);
+    if au != 0 {
+        ty = 4;
+    }
+    dp_kv(DP_TX, DP_TYPE);
+    put('0');
+    put('x');
+    put_num(ty);
+    put('\n');
+    dp_kv(DP_TX, DP_FROM);
+    dp_emit_addr_node(j_get(tx, K_SENDER));
+    put('\n');
+    dp_kv(DP_TX, DP_TO);
+    let to = j_get(tx, K_TO);
+    if j_len(to) == 0 {
+        put('-');
+    } else {
+        dp_emit_addr_node(to);
+    }
+    put('\n');
+    dp_emit_word(DP_TX, DP_NONCE, j_get(tx, K_NONCE));
+    dp_emit_word(DP_TX, DP_VALUE, j_at(j_get(tx, K_VALUE), st_v));
+    dp_emit_word(DP_TX, DP_GAS, j_at(j_get(tx, K_GASLIMIT), st_g));
+    if j_get(tx, K_GASPRICE) != 0 {
+        dp_emit_word(DP_TX, DP_GASPRICE, dp_fee(free, j_get(tx, K_GASPRICE)));
+    }
+    if j_get(tx, K_MAXFEE) != 0 {
+        dp_emit_word(DP_TX, DP_MAXFEE, dp_fee(free, j_get(tx, K_MAXFEE)));
+    }
+    if j_get(tx, K_MAXPRIO) != 0 {
+        dp_emit_word(DP_TX, DP_MAXPRIO, dp_fee(free, j_get(tx, K_MAXPRIO)));
+    }
+    if j_get(tx, K_MAXBLOBFEE) != 0 {
+        dp_emit_word(DP_TX, DP_MAXBLOBFEE, dp_fee(free, j_get(tx, K_MAXBLOBFEE)));
+    }
+    let data = j_at(j_get(tx, K_DATA), st_d);
+    let dl = j_hex_len(data);
+    dp_kv(DP_TX, DP_DATA);
+    if dl == 0 {
+        put('-');
+    } else {
+        dp_put_bytes(j_hex_bytes(data), dl);
+    }
+    put('\n');
+    if ty >= 1 && j_kind(al) == J_ARR {
+        let na = j_len(al);
+        let a = 0;
+        while a < na fuel J_STEPS {
+            let e = j_at(al, a);
+            dp_kv(DP_TX, DP_ACCESS);
+            dp_emit_addr_node(j_get(e, K_ADDRESS));
+            put('\n');
+            let keys = j_get(e, K_KEYS);
+            let m = j_len(keys);
+            let q = 0;
+            while q < m fuel J_STEPS {
+                dp_emit_word(DP_TX, DP_KEY, j_at(keys, q));
+                q = q + 1;
+            }
+            a = a + 1;
+        }
+    }
+    if au != 0 {
+        let na = j_len(au);
+        let a = 0;
+        while a < na fuel J_STEPS {
+            let e = j_at(au, a);
+            let y = j_get(e, K_YPARITY);
+            if y == 0 {
+                y = j_get(e, K_V);
+            }
+            dp_kv(DP_TX, DP_AUTH);
+            dp_emit_hex(j_get(e, K_CHAINID));
+            put(' ');
+            dp_emit_addr_node(j_get(e, K_ADDRESS));
+            put(' ');
+            dp_emit_hex(j_get(e, K_NONCE));
+            put(' ');
+            dp_emit_hex(y);
+            put(' ');
+            dp_emit_hex(j_get(e, K_R));
+            put(' ');
+            dp_emit_hex(j_get(e, K_S));
+            put('\n');
+            a = a + 1;
+        }
+    }
+    if tempo && dp_fee_mode == 1 {
+        dp_emit_fee_bal(j_get(tx, K_SENDER), pre);
+    }
+    if bh != 0 {
+        let nb = j_len(bh);
+        let b = 0;
+        while b < nb fuel J_STEPS {
+            dp_emit_word(DP_TX, DP_BLOB, j_at(bh, b));
+            b = b + 1;
+        }
+    }
+    dp_puts(DP_RUN);
+    put('\n');
+    return 0;
+}
+
+// ---- protocol executor ----
+
+fn dp_word_id(p: u64, n: u64) -> u64 {
+    let i = 0;
+    let s = 0;
+    let k = 0;
+    while i < 512 fuel 600 {
+        let c = dp_pool[i];
+        if c == 0 {
+            break;
+        }
+        if c == '|' {
+            if i - s == n {
+                let j = 0;
+                let ok = 1;
+                while j < n fuel 64 {
+                    if dp_pool[s + j] != load8(p + j) {
+                        ok = 0;
+                        break;
+                    }
+                    j = j + 1;
+                }
+                if ok {
+                    return k + 1;
+                }
+            }
+            k = k + 1;
+            s = i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Splits [ls, le) at spaces into dp_ts / dp_tl (at most DP_MAXTOK tokens).
+fn dp_split(ls: u64, le: u64) -> u64 {
+    dp_nt = 0;
+    let i = ls;
+    while i < le && dp_nt < DP_MAXTOK fuel J_STEPS {
+        if load8(i) == ' ' {
+            i = i + 1;
+            continue;
+        }
+        let s = i;
+        while i < le && load8(i) != ' ' fuel J_STEPS {
+            i = i + 1;
+        }
+        dp_ts[dp_nt] = s;
+        dp_tl[dp_nt] = i - s;
+        dp_nt = dp_nt + 1;
+    }
+    return dp_nt;
+}
+
+fn dp_id(t: u64) -> u64 {
+    if t >= dp_nt {
+        return 0;
+    }
+    return dp_word_id(dp_ts[t], dp_tl[t]);
+}
+
+fn dp_hexv(c: u64) -> u64 {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return c - 'A' + 10;
+    }
+    return 0;
+}
+
+// Token t as a WORD (0x hex; "-" or absent: 0) into a fresh word.
+fn dp_word(t: u64) -> u64 {
+    let w = w_new();
+    if t >= dp_nt {
+        return w;
+    }
+    let p = dp_ts[t];
+    let n = dp_tl[t];
+    let i = 0;
+    if n >= 2 && load8(p) == '0' && load8(p + 1) == 'x' {
+        i = 2;
+    }
+    while i < n fuel J_STEPS {
+        let c = load8(p + i);
+        if c == '-' {
+            break;
+        }
+        let l0 = load64(w);
+        let l1 = load64(w + 8);
+        let l2 = load64(w + 16);
+        let l3 = load64(w + 24);
+        store64(w + 24, (l3 << 4) | (l2 >> 60));
+        store64(w + 16, (l2 << 4) | (l1 >> 60));
+        store64(w + 8, (l1 << 4) | (l0 >> 60));
+        store64(w, (l0 << 4) | dp_hexv(c));
+        i = i + 1;
+    }
+    return w;
+}
+
+// Token t as bytes: returns the buffer, length in dp_blen.
+fn dp_bytes(t: u64) -> u64 {
+    dp_blen = 0;
+    if t >= dp_nt {
+        return arena_alloc(8);
+    }
+    let p = dp_ts[t];
+    let n = dp_tl[t];
+    let i = 0;
+    if n >= 2 && load8(p) == '0' && load8(p + 1) == 'x' {
+        i = 2;
+    }
+    if n == 1 && load8(p) == '-' {
+        return arena_alloc(8);
+    }
+    let m = (n - i) / 2;
+    let b = arena_alloc(m + 8);
+    let k = 0;
+    while k < m fuel J_STEPS {
+        store8(b + k, dp_hexv(load8(p + i + 2 * k)) * 16 + dp_hexv(load8(p + i + 2 * k + 1)));
+        k = k + 1;
+    }
+    dp_blen = m;
+    return b;
+}
+
+fn dp_case_start(ls: u64, le: u64) -> u64 {
+    st_reset();
+    tx_reset();
+    let i = 0;
+    while i < ENV_N fuel 64 {
+        w_zero(dp_env + 32 * i);
+        i = i + 1;
+    }
+    dp_lastj = 0;
+    i = 0;
+    while i < TX_N fuel 64 {
+        w_zero(dp_txw + 32 * i);
+        i = i + 1;
+    }
+    dp_fork = FORK_CANCUN;
+    dp_tempo = 0;
+    // label: the line after "case "
+    dp_ls = ls;
+    dp_ll = 0;
+    if dp_nt > 1 {
+        dp_ls = dp_ts[1];
+        dp_ll = le - dp_ls;
+    }
+    return 0;
+}
+
+fn dp_set_fork() -> u64 {
+    let id = dp_id(1);
+    dp_tempo = 0;
+    if id == DP_CANCUN + 1 {
+        dp_fork = FORK_CANCUN;
+    } else if id == DP_PRAGUE + 1 {
+        dp_fork = FORK_PRAGUE;
+    } else if id == DP_OSAKA + 1 {
+        dp_fork = FORK_OSAKA;
+    } else {
+        dp_fork = FORK_OSAKA;
+        dp_tempo = dp_tempo_id(dp_ts[1], dp_tl[1]);
+    }
+    tx_set_tempo(dp_tempo);
+    return 0;
+}
+
+// TEMPO_x (gas.tl) for a fork name: T0, T1, T1A..T1C, T2..T15; Genesis runs as T0.
+fn dp_tempo_id(p: u64, n: u64) -> u64 {
+    if n == 0 || load8(p) != 'T' {
+        return TEMPO_T0;
+    }
+    let v = 0;
+    let i = 1;
+    while i < n && load8(p + i) >= '0' && load8(p + i) <= '9' fuel 8 {
+        v = v * 10 + load8(p + i) - '0';
+        i = i + 1;
+    }
+    if v == 0 {
+        return TEMPO_T0;
+    }
+    if v == 1 {
+        if i < n {
+            return TEMPO_T1 + load8(p + i) - 'A' + 1;
+        }
+        return TEMPO_T1;
+    }
+    return TEMPO_T2 + v - 2;
+}
+
+fn dp_txset(f: u64, w: u64) -> u64 {
+    w_copy(dp_txw + 32 * f, w);
+    return tx_set(f, w);
+}
+
+fn dp_tx_field() -> u64 {
+    let f = dp_id(1) - 1;
+    if f == DP_AUTH {
+        tx_add_auth(dp_word(2), dp_word(3), dp_word(4), dp_word(5), dp_word(6), dp_word(7));
+        return 0;
+    }
+    if f == DP_TO {
+        let c = w_new();
+        if dp_tl[2] == 1 && load8(dp_ts[2]) == '-' {
+            w_set64(c, 1);
+        } else {
+            dp_txset(TX_TO, dp_word(2));
+        }
+        dp_txset(TX_IS_CREATE, c);
+    } else if f == DP_DATA {
+        let b = dp_bytes(2);
+        tx_set_data(b, 0, dp_blen);
+    } else if f == DP_ACCESS {
+        dp_lastj = tx_add_access(dp_word(2));
+    } else if f == DP_KEY {
+        tx_add_access_key(dp_lastj, dp_word(2));
+    } else if f == DP_BLOB {
+        tx_add_blob_hash(dp_word(2));
+    } else if f == DP_TYPE {
+        dp_txset(TX_TYPE, dp_word(2));
+    } else if f == DP_FROM {
+        dp_txset(TX_SENDER, dp_word(2));
+    } else if f == DP_VALUE {
+        dp_txset(TX_VALUE, dp_word(2));
+    } else if f == DP_GAS {
+        dp_txset(TX_GASLIMIT, dp_word(2));
+    } else if f == DP_GASPRICE {
+        dp_txset(TX_GASPRICE, dp_word(2));
+    } else if f == DP_MAXFEE {
+        dp_txset(TX_MAX_FEE, dp_word(2));
+    } else if f == DP_MAXPRIO {
+        dp_txset(TX_MAX_PRIORITY, dp_word(2));
+    } else if f == DP_NONCE {
+        dp_txset(TX_NONCE, dp_word(2));
+    } else if f == DP_MAXBLOBFEE {
+        dp_txset(TX_MAX_BLOB_FEE, dp_word(2));
+    }
+    return 0;
+}
+
+// Sorts n u64 keys at arr by the WORD each one names, via key(i) -> word.
+// mode 0: account indices by address; mode 1: slot words (key at +0, value at +32).
+fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
+    if mode == 0 {
+        return w_lt(acct_addr(a), acct_addr(b));
+    }
+    return w_lt(a, b);
+}
+
+fn dp_sort(arr: u64, n: u64, mode: u64) -> u64 {
+    let i = 1;
+    while i < n fuel DP_SORT {
+        let x = load64(arr + 8 * i);
+        let j = i;
+        while j > 0 && dp_lt(mode, x, load64(arr + 8 * (j - 1))) fuel DP_SORT {
+            store64(arr + 8 * j, load64(arr + 8 * (j - 1)));
+            j = j - 1;
+        }
+        store64(arr + 8 * j, x);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Prints the canonical state dump (accounts and storage) then "end".
+fn dp_dump_state() -> u64 {
+    let c = acct_count();
+    let idx = arena_alloc(8 * c + 8);
+    let n = 0;
+    let i = 0;
+    while i < c fuel ST_ACCTS {
+        if acct_live(i) {
+            store64(idx + 8 * n, i);
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    dp_sort(idx, n, 0);
+    let k = 0;
+    while k < n fuel ST_ACCTS {
+        let a = load64(idx + 8 * k);
+        dp_puts(DP_ACCT);
+        put(' ');
+        dp_put_addr(acct_addr(a));
+        put(' ');
+        put_num(acct_nonce(a));
+        put(' ');
+        put_word(acct_balance(a));
+        put(' ');
+        keccak256(acct_code(a), acct_code_len(a), dp_hash);
+        let h = 0;
+        while h < 32 fuel 32 {
+            dp_put_byte(load8(dp_hash + h));
+            h = h + 1;
+        }
+        put('\n');
+        let m = sto_count_nonzero(a);
+        if m > 0 {
+            let sl = arena_alloc(8 * m + 8);
+            let q = 0;
+            while q < m fuel J_STEPS {
+                let kw = arena_alloc(64);
+                if sto_slot(a, q, kw, kw + 32) == 0 {
+                    break;
+                }
+                store64(sl + 8 * q, kw);
+                q = q + 1;
+            }
+            dp_sort(sl, q, 1);
+            let r = 0;
+            while r < q fuel J_STEPS {
+                let kw = load64(sl + 8 * r);
+                dp_puts(DP_SLOT);
+                put(' ');
+                dp_put_addr(acct_addr(a));
+                put(' ');
+                put_word(kw);
+                put(' ');
+                put_word(kw + 32);
+                put('\n');
+                r = r + 1;
+            }
+        }
+        k = k + 1;
+    }
+    put('e');
+    put('n');
+    put('d');
+    put('\n');
+    return 0;
+}
+
+fn dp_run() -> u64 {
+    let i = 0;
+    while i < ENV_N fuel 64 {
+        env_set(i, dp_env + 32 * i);
+        i = i + 1;
+    }
+    let cid = w_new();
+    w_set64(cid, 1);
+    env_set(ENV_CHAINID, cid);
+    tx_set_fork(dp_fork);
+    tx_set_tempo(dp_tempo);
+    evm_unsupported = 0;
+    // fee hook (drivers/diff_fee.tl: node handler.tl's fee payer and token;
+    // drivers/diff_nofee.tl: nothing); non-zero = the tx is invalid
+    let r = dp_fee_before();
+    if r == 0 {
+        r = tx_run();
+    }
+    dp_puts(DP_CASE);
+    put(' ');
+    i = 0;
+    while i < dp_ll fuel J_STEPS {
+        put(load8(dp_ls + i));
+        i = i + 1;
+    }
+    put('\n');
+    if evm_unsupported != 0 {
+        put_s('u', 'n', 's', 'u');
+        put_s('p', 'p', 'o', 'r');
+        put_s('t', 'e', 'd', ' ');
+        put_num(evm_unsupported);
+        put('\n');
+    } else if r != 0 {
+        put_s('i', 'n', 'v', 'a');
+        put_s('l', 'i', 'd', '\n');
+    } else {
+        put_s('s', 't', 'a', 't');
+        put_s('u', 's', ' ', 0);
+        put_num(tz_status);
+        put('\n');
+        dp_puts(DP_GAS);
+        put(' ');
+        put_num(tz_gas_used);
+        put('\n');
+        put_s('l', 'o', 'g', 's');
+        put(' ');
+        put_num(ev_logs + dp_fee_logs());
+        put('\n');
+    }
+    dp_dump_state();
+    flush();
+    return 0;
+}
+
+// Runs every protocol line in [p, p + n); returns the number of cases run.
+fn dp_exec(p: u64, n: u64) -> u64 {
+    let cases = 0;
+    let ls = p;
+    let e = p + n;
+    while ls < e fuel J_STEPS {
+        let le = ls;
+        while le < e && load8(le) != '\n' fuel J_STEPS {
+            le = le + 1;
+        }
+        dp_split(ls, le);
+        let id = dp_id(0);
+        if id == DP_CASE + 1 {
+            dp_case_start(ls, le);
+        } else if id == DP_FORK + 1 {
+            dp_set_fork();
+        } else if id == DP_ACCT + 1 {
+            let i = acct_get(dp_word(1));
+            acct_set_nonce(i, w_low64(dp_word(2)));
+            w_copy(acct_balance(i), dp_word(3));
+            let b = dp_bytes(4);
+            if dp_blen > 0 {
+                acct_set_code(i, b, 0, dp_blen);
+            }
+        } else if id == DP_SLOT + 1 {
+            sto_set(acct_get(dp_word(1)), dp_word(2), dp_word(3));
+        } else if id == DP_ENV + 1 {
+            let k = dp_id(1);
+            if k > DP_ENV0 && k <= DP_ENV0 + 8 {
+                w_copy(dp_env + 32 * (k - 1 - DP_ENV0), dp_word(2));
+            }
+        } else if id == DP_TX + 1 {
+            dp_tx_field();
+        } else if id == DP_RUN + 1 {
+            dp_run();
+            cases = cases + 1;
+        }
+        ls = le + 1;
+    }
+    return cases;
+}

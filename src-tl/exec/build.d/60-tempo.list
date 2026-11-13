@@ -1,0 +1,5 @@
+# Tempo semantics (owner: tl-exec2 tempo lane). tempo_iface_stub.tl stands in for
+# node/iface.tl seams in exec builds; a node build drops it, uses iface.tl
+# (without its exec_* stubs) and appends src-tl/exec/node_adapter.tl.
+src-tl/exec/tempo_iface_stub.tl
+src-tl/exec/tempo.tl

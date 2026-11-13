@@ -1,0 +1,247 @@
+// tl-exec node_adapter.tl: the execution seam of node/iface.tl
+// (na_exec_tx, called by node handler.tl's exec_tx / exec_block_begin / exec_block_end) over tl-exec's tx.tl.
+// Node build only: rt, node codec (rlp, codec, tempo, sig, sighash),
+// node/iface.tl without its exec_* stubs, the tl-exec lists without
+// tempo_iface_stub.tl, then this file.
+//
+// State: tl-exec runs on its in-memory state (state.tl), filled lazily:
+// with tp_miss on, state.tl's first sight of an account or storage slot
+// loads it from state_account / state_code / state_sload (tempo.tl
+// tp_miss_*). After each tx every live account and every changed storage
+// slot goes back through state_set_account / state_set_code / state_sstore;
+// accounts deleted in the tx go first through state_destroy (tempo.tl
+// tp_write_back). The EIP-7610 collision check asks state_has_storage for
+// addresses whose slots were never loaded.
+
+var na_inited: u64;
+var na_w: u64;            // scratch words na_w + 32k, k < 16
+var na_b: u64;            // 64 scratch bytes
+var na_logs: u64;         // 8 bytes: the empty log list
+var na_pre: u64;          // accounts preloaded this block (count)
+
+fn na_init() -> u64 {
+    if na_inited == 1 {
+        return 0;
+    }
+    na_inited = 1;
+    exec_init();                     // every tl-exec one-time allocation (init.tl)
+    tx_reset();
+    na_w = arena_alloc(32 * 16);
+    na_b = arena_alloc(64);
+    na_logs = arena_alloc(8);
+    return 0;
+}
+
+fn na_tw(k: u64) -> u64 {
+    return na_w + 32 * k;
+}
+
+// Word d from the big-endian span of codec slot f (K_UINT / K_FIX).
+fn na_span(d: u64, f: u64) -> u64 {
+    w_zero(d);
+    if pl[f] != 0 {
+        w_from_be(d, po[f], 0, pl[f]);
+    }
+    return d;
+}
+
+// Address word d from 20 bytes at a.
+fn na_addr(d: u64, a: u64) -> u64 {
+    w_from_be(d, a, 0, 20);
+    return d;
+}
+
+// Node hardfork ordinal (Genesis, T0, T1, T1A, ..., T13) to gas.tl TEMPO_x:
+// the same numbering from T0; Genesis runs T0 rules.
+fn na_tempo(hf: u64) -> u64 {
+    if hf == 0 {
+        return TEMPO_T0;
+    }
+    return hf;
+}
+
+fn exec_block_begin(env: u64) -> u64 {
+    tx_reset();
+    let w = na_tw(0);
+    w_set64(w, load64(env + TPE_NUMBER));
+    env_set(ENV_NUMBER, w);
+    w_set64(w, load64(env + TPE_TIMESTAMP));
+    env_set(ENV_TIMESTAMP, w);
+    w_set64(w, load64(env + TPE_GAS_LIMIT));
+    env_set(ENV_GASLIMIT, w);
+    w_set64(w, load64(env + TPE_BASE_FEE));
+    env_set(ENV_BASEFEE, w);
+    w_set64(w, load64(env + TPE_CHAIN_ID));
+    env_set(ENV_CHAINID, w);
+    w_from_be(w, env, TPE_COINBASE, 20);
+    env_set(ENV_COINBASE, w);
+    w_from_be(w, env, 104, 32);      // BE_PREVRANDAO
+    env_set(ENV_PREVRANDAO, w);
+    tx_set_fork(FORK_OSAKA);
+    tx_set_tempo(na_tempo(load64(env + TPE_HARDFORK)));
+    tempo_set_millis(load64(env + TPE_MILLIS));
+    tp_env_ext = env;
+    tp_miss = 0;
+    st_reset();
+    tp_miss = 1;                     // every first access loads from state_*
+    na_eip2935(env);
+    return IF_OK;
+}
+
+// EIP-2935 system write before the txs (reth runs it as a system call; on
+// Tempo it is the only state change of an empty block): history contract
+// 0x0000F90827F1C53a10cb7A02335B175320002935, slot (number - 1) % 8191 :=
+// parent hash. The system address is not touched. Written straight to the
+// node state, before any tx can load that slot into state.tl.
+fn na_eip2935(env: u64) -> u64 {
+    let n = load64(env + TPE_NUMBER);
+    if n == 0 {
+        return 0;
+    }
+    let a = na_tw(1);
+    let k = na_tw(2);
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(a + i, 0);
+        store8(k + i, 0);
+        i = i + 1;
+    }
+    // 20-byte address 00 00 f9 08 27 f1 c5 3a 10 cb 7a 02 33 5b 17 53 20 00 29 35
+    store8(a + 2, 0xf9); store8(a + 3, 0x08); store8(a + 4, 0x27); store8(a + 5, 0xf1);
+    store8(a + 6, 0xc5); store8(a + 7, 0x3a); store8(a + 8, 0x10); store8(a + 9, 0xcb);
+    store8(a + 10, 0x7a); store8(a + 11, 0x02); store8(a + 12, 0x33); store8(a + 13, 0x5b);
+    store8(a + 14, 0x17); store8(a + 15, 0x53); store8(a + 16, 0x20); store8(a + 17, 0x00);
+    store8(a + 18, 0x29); store8(a + 19, 0x35);
+    let slot = (n - 1) % 8191;
+    i = 0;
+    while i < 8 fuel 8 {
+        store8(k + 31 - i, (slot >> (8 * i)) & 255);
+        i = i + 1;
+    }
+    state_sstore(a, k, env + TPE_PARENT_HASH);
+    return 0;
+}
+
+// Tempo's end-of-block work arrives as system transactions in the body;
+// nothing else runs here yet.
+fn exec_block_end(env: u64) -> u64 {
+    return IF_OK;
+}
+
+// Loads addr (word) from the node state into state.tl unless already there.
+fn na_load(aw: u64) -> u64 {
+    sx_slot(aw);                     // tp_miss_acct loads it on first sight
+    return IF_OK;
+}
+
+fn sto_set_balance(i: u64, w: u64) -> u64 {
+    w_copy(acct_balance(i), w);
+    return 0;
+}
+
+// Field positions per type: nonce, gas price / max fee, max priority, gas
+// limit, to, value, data, access list (or 99 when absent), auth list.
+fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+    let ty = po[tx];
+    let s = pv[tx];
+    if ty == TX_TEMPO {
+        return IF_UNAVAILABLE;       // 0x76 batches: tp_aa_intrinsic exists, the call loop does not
+    }
+    let fn_ = 0;
+    let fgp = 1;
+    let fmp = 99;
+    let fgl = 2;
+    let fto = 3;
+    let fv = 4;
+    let fd = 5;
+    let fal = 99;
+    let fau = 99;
+    if ty == TX_2930 {
+        fn_ = 1; fgp = 2; fgl = 3; fto = 4; fv = 5; fd = 6; fal = 7;
+    } else if ty == TX_1559 || ty == TX_7702 {
+        fn_ = 1; fmp = 2; fgp = 3; fgl = 4; fto = 5; fv = 6; fd = 7; fal = 8;
+        if ty == TX_7702 {
+            fau = 9;
+        }
+    }
+    tx_reset();
+    let w = na_tw(0);
+    let sw = na_addr(na_tw(1), sender);
+    na_load(sw);
+    tx_set(TX_SENDER, sw);
+    w_set64(w, pv[fld(s, fn_)]);
+    tx_set(TX_NONCE, w);
+    w_set64(w, pv[fld(s, fgl)]);
+    tx_set(TX_GASLIMIT, w);
+    na_span(w, fld(s, fgp));
+    if ty >= TX_1559 {
+        tx_set(TX_MAX_FEE, w);
+        na_span(w, fld(s, fmp));
+        tx_set(TX_MAX_PRIORITY, w);
+    } else {
+        tx_set(TX_GASPRICE, w);
+    }
+    let tf = fld(s, fto);
+    if ty != TX_7702 && pp[tf] == 0 {
+        w_set64(w, 1);
+        tx_set(TX_IS_CREATE, w);
+    } else {
+        let tw = na_addr(na_tw(2), po[tf]);
+        na_load(tw);
+        tx_set(TX_TO, tw);
+    }
+    tx_set(TX_VALUE, na_span(w, fld(s, fv)));
+    let df = fld(s, fd);
+    tx_set_data(po[df], 0, pl[df]);
+    w_set64(w, ty);
+    tx_set(TX_TYPE, w);
+    if fal != 99 {
+        let al = fld(s, fal);
+        let k = 0;
+        while k < pl[al] fuel 4096 {
+            let it = fld(al, k);
+            let aw = na_addr(na_tw(3), po[fld(it, 0)]);
+            na_load(aw);
+            let j = tx_add_access(aw);
+            let ks = fld(it, 1);
+            let q = 0;
+            while q < pl[ks] fuel 65536 {
+                tx_add_access_key(j, na_span(na_tw(4), fld(ks, q)));
+                q = q + 1;
+            }
+            k = k + 1;
+        }
+    }
+    if fau != 99 {
+        let au = fld(s, fau);
+        let k = 0;
+        while k < pl[au] fuel 1024 {
+            let it = fld(au, k);
+            let nw = na_tw(5);
+            w_set64(nw, pv[fld(it, 2)]);
+            tx_add_auth(na_span(na_tw(6), fld(it, 0)), na_addr(na_tw(7), po[fld(it, 1)]), nw, na_span(na_tw(8), fld(it, 3)), na_span(na_tw(9), fld(it, 4)), na_span(na_tw(13), fld(it, 5)));
+            k = k + 1;
+        }
+    }
+    na_load(ev_env + 32 * ENV_COINBASE);
+    evm_unsupported = 0;
+    let r = tx_run();
+    if evm_unsupported != 0 {
+        return IF_UNAVAILABLE;
+    }
+    if r != 0 {
+        return IF_INVALID;
+    }
+    if_success = tz_status == EV_OK;
+    if_gas_used = tz_gas_used;
+    // Receipt-form RLP log list (logs.tl; tx_run already ran lg_sync).
+    if_logs_len = lg_rlp();
+    if_logs = lg_out;
+    return na_write_back();
+}
+
+// Writes the tx's effects back to the node state: tempo.tl tp_write_back
+// (deletions via state_destroy first, then live accounts and changed slots).
+fn na_write_back() -> u64 {
+    return tp_write_back();
+}

@@ -1,0 +1,992 @@
+// tl-exec word.tl: 256-bit EVM words (see abi.tl). A word is four u64
+// limbs, little-endian, at an arena address. Every function reads all of
+// its sources before it writes its destination, so a destination may alias
+// any source. Products use 32-bit halves (tl0's * traps on overflow);
+// division is Knuth's algorithm D over 32-bit digits (Hacker's Delight
+// divmnu), shared by DIV, MOD, ADDMOD (257-bit) and MULMOD (512-bit).
+
+const W_M32 = 4294967295;
+const W_B32 = 4294967296;
+const W_ONES = 18446744073709551615;
+
+// Scratch region (bytes): T0 0, T1 32, T2 64, T3 96 (temporary words),
+// P 128 (8-limb product), DU 192 (18 digits), DV 336 (8), DUN 400 (18),
+// DVN 544 (8), DQ 608 (17), DR 744 (8). Digits are u64 cells < 2^32.
+const W_T1 = 32;
+const W_T2 = 64;
+const W_T3 = 96;
+const W_P = 128;
+const W_DU = 192;
+const W_DV = 336;
+const W_DUN = 400;
+const W_DVN = 544;
+const W_DQ = 608;
+const W_DR = 744;
+
+var w_scr: u64;
+var w_c: u64;
+
+// Init phase (exec_init): the 1 KB division / multiplication scratch.
+fn w_init() -> u64 {
+    if w_scr == 0 {
+        w_scr = arena_alloc(1024);
+    }
+    return 0;
+}
+
+fn w_scratch() -> u64 {
+    return w_scr;
+}
+
+fn w_new() -> u64 {
+    return arena_alloc(32);
+}
+
+fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
+    store64(d, l0);
+    store64(d + 8, l1);
+    store64(d + 16, l2);
+    store64(d + 24, l3);
+    return 0;
+}
+
+fn w_zero(d: u64) -> u64 {
+    return w_store4(d, 0, 0, 0, 0);
+}
+
+fn w_copy(d: u64, a: u64) -> u64 {
+    return w_store4(d, load64(a), load64(a + 8), load64(a + 16), load64(a + 24));
+}
+
+fn w_set64(d: u64, v: u64) -> u64 {
+    return w_store4(d, v, 0, 0, 0);
+}
+
+fn w_low64(a: u64) -> u64 {
+    return load64(a);
+}
+
+fn w_fits64(a: u64) -> u64 {
+    return (load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+}
+
+fn w_is_zero(a: u64) -> u64 {
+    return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+}
+
+fn w_eq(a: u64, b: u64) -> u64 {
+    return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8))
+        | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
+}
+
+fn w_lt(a: u64, b: u64) -> u64 {
+    let k = 4;
+    while k > 0 fuel 4 {
+        k = k - 1;
+        let x = load64(a + 8 * k);
+        let y = load64(b + 8 * k);
+        if x < y {
+            return 1;
+        }
+        if x > y {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+fn w_gt(a: u64, b: u64) -> u64 {
+    return w_lt(b, a);
+}
+
+fn w_slt(a: u64, b: u64) -> u64 {
+    let sa = load64(a + 24) >> 63;
+    let sb = load64(b + 24) >> 63;
+    if sa != sb {
+        return sa;
+    }
+    return w_lt(a, b);
+}
+
+fn w_sgt(a: u64, b: u64) -> u64 {
+    return w_slt(b, a);
+}
+
+// d = a + b mod 2^256; returns the carry out.
+fn w_add_c(d: u64, a: u64, b: u64) -> u64 {
+    let a0 = load64(a);
+    let a1 = load64(a + 8);
+    let a2 = load64(a + 16);
+    let a3 = load64(a + 24);
+    let b0 = load64(b);
+    let b1 = load64(b + 8);
+    let b2 = load64(b + 16);
+    let b3 = load64(b + 24);
+    let r0 = wadd(a0, b0);
+    let c = r0 < a0;
+    let s1 = wadd(a1, b1);
+    let c1 = s1 < a1;
+    let r1 = wadd(s1, c);
+    c = c1 | (r1 < s1);
+    let s2 = wadd(a2, b2);
+    let c2 = s2 < a2;
+    let r2 = wadd(s2, c);
+    c = c2 | (r2 < s2);
+    let s3 = wadd(a3, b3);
+    let c3 = s3 < a3;
+    let r3 = wadd(s3, c);
+    c = c3 | (r3 < s3);
+    w_store4(d, r0, r1, r2, r3);
+    return c;
+}
+
+fn w_add(d: u64, a: u64, b: u64) -> u64 {
+    w_add_c(d, a, b);
+    return 0;
+}
+
+fn w_sub(d: u64, a: u64, b: u64) -> u64 {
+    let a0 = load64(a);
+    let a1 = load64(a + 8);
+    let a2 = load64(a + 16);
+    let a3 = load64(a + 24);
+    let b0 = load64(b);
+    let b1 = load64(b + 8);
+    let b2 = load64(b + 16);
+    let b3 = load64(b + 24);
+    let r0 = wsub(a0, b0);
+    let w = a0 < b0;
+    let s1 = wsub(a1, b1);
+    let w1 = a1 < b1;
+    let r1 = wsub(s1, w);
+    w = w1 | (s1 < w);
+    let s2 = wsub(a2, b2);
+    let w2 = a2 < b2;
+    let r2 = wsub(s2, w);
+    w = w2 | (s2 < w);
+    let s3 = wsub(a3, b3);
+    let r3 = wsub(s3, w);
+    return w_store4(d, r0, r1, r2, r3);
+}
+
+// d = 0 - a mod 2^256.
+fn w_neg(d: u64, a: u64) -> u64 {
+    let l0 = load64(a);
+    let l1 = load64(a + 8);
+    let l2 = load64(a + 16);
+    let l3 = load64(a + 24);
+    let r0 = wsub(0, l0);
+    let w = l0 != 0;
+    let r1 = wsub(wsub(0, l1), w);
+    w = (l1 | w) != 0;
+    let r2 = wsub(wsub(0, l2), w);
+    w = (l2 | w) != 0;
+    let r3 = wsub(wsub(0, l3), w);
+    return w_store4(d, r0, r1, r2, r3);
+}
+
+fn w_and(d: u64, a: u64, b: u64) -> u64 {
+    return w_store4(d, load64(a) & load64(b), load64(a + 8) & load64(b + 8),
+        load64(a + 16) & load64(b + 16), load64(a + 24) & load64(b + 24));
+}
+
+fn w_or(d: u64, a: u64, b: u64) -> u64 {
+    return w_store4(d, load64(a) | load64(b), load64(a + 8) | load64(b + 8),
+        load64(a + 16) | load64(b + 16), load64(a + 24) | load64(b + 24));
+}
+
+fn w_xor(d: u64, a: u64, b: u64) -> u64 {
+    return w_store4(d, load64(a) ^ load64(b), load64(a + 8) ^ load64(b + 8),
+        load64(a + 16) ^ load64(b + 16), load64(a + 24) ^ load64(b + 24));
+}
+
+fn w_not(d: u64, a: u64) -> u64 {
+    return w_store4(d, load64(a) ^ W_ONES, load64(a + 8) ^ W_ONES,
+        load64(a + 16) ^ W_ONES, load64(a + 24) ^ W_ONES);
+}
+
+// a * b: returns the low 64 bits, the high 64 bits go to w_c.
+fn w_mul64(a: u64, b: u64) -> u64 {
+    let a0 = a & W_M32;
+    let a1 = a >> 32;
+    let b0 = b & W_M32;
+    let b1 = b >> 32;
+    let p00 = a0 * b0;
+    let p01 = a0 * b1;
+    let p10 = a1 * b0;
+    let p11 = a1 * b1;
+    let mid = (p00 >> 32) + (p01 & W_M32) + (p10 & W_M32);
+    w_c = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    return (p00 & W_M32) | (mid << 32);
+}
+
+// The product a * b into the scratch P: all 8 limbs when full is 1, else
+// only the low 4 (mod 2^256). Returns P's address.
+fn w_mulp(a: u64, b: u64, full: u64) -> u64 {
+    let p = w_scratch() + W_P;
+    let i = 0;
+    while i < 8 fuel 8 {
+        store64(p + 8 * i, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        let ai = load64(a + 8 * i);
+        let lim = 4;
+        if full == 0 {
+            lim = 4 - i;
+        }
+        if ai != 0 {
+            let carry = 0;
+            let j = 0;
+            while j < lim fuel 4 {
+                let lo = w_mul64(ai, load64(b + 8 * j));
+                let hi = w_c;
+                let q = p + 8 * (i + j);
+                let s1 = wadd(load64(q), lo);
+                let c1 = s1 < lo;
+                let s2 = wadd(s1, carry);
+                let c2 = s2 < carry;
+                store64(q, s2);
+                carry = hi + c1 + c2;
+                j = j + 1;
+            }
+            if full != 0 {
+                store64(p + 8 * (i + 4), carry);
+            }
+        }
+        i = i + 1;
+    }
+    return p;
+}
+
+// d = a * b mod 2^256, straight-line over 32-bit digits (generated): column
+// k sums the low halves of the digit products a_i b_j with i + j = k and
+// the high halves of those with i + j = k - 1, then carries propagate.
+fn w_mul(d: u64, a: u64, b: u64) -> u64 {
+    let x0 = load64(a);
+    let x1 = load64(a + 8);
+    let x2 = load64(a + 16);
+    let x3 = load64(a + 24);
+    let a0 = x0 & W_M32;
+    let a1 = x0 >> 32;
+    let a2 = x1 & W_M32;
+    let a3 = x1 >> 32;
+    let a4 = x2 & W_M32;
+    let a5 = x2 >> 32;
+    let a6 = x3 & W_M32;
+    let a7 = x3 >> 32;
+    let y0 = load64(b);
+    let y1 = load64(b + 8);
+    let y2 = load64(b + 16);
+    let y3 = load64(b + 24);
+    let b0 = y0 & W_M32;
+    let b1 = y0 >> 32;
+    let b2 = y1 & W_M32;
+    let b3 = y1 >> 32;
+    let b4 = y2 & W_M32;
+    let b5 = y2 >> 32;
+    let b6 = y3 & W_M32;
+    let b7 = y3 >> 32;
+    let l0 = 0;
+    let l1 = 0;
+    let l2 = 0;
+    let l3 = 0;
+    let l4 = 0;
+    let l5 = 0;
+    let l6 = 0;
+    let l7 = 0;
+    let h1 = 0;
+    let h2 = 0;
+    let h3 = 0;
+    let h4 = 0;
+    let h5 = 0;
+    let h6 = 0;
+    let h7 = 0;
+    let p = 0;
+    p = a0 * b0;
+    l0 = l0 + (p & W_M32);
+    h1 = h1 + (p >> 32);
+    p = a0 * b1;
+    l1 = l1 + (p & W_M32);
+    h2 = h2 + (p >> 32);
+    p = a0 * b2;
+    l2 = l2 + (p & W_M32);
+    h3 = h3 + (p >> 32);
+    p = a0 * b3;
+    l3 = l3 + (p & W_M32);
+    h4 = h4 + (p >> 32);
+    p = a0 * b4;
+    l4 = l4 + (p & W_M32);
+    h5 = h5 + (p >> 32);
+    p = a0 * b5;
+    l5 = l5 + (p & W_M32);
+    h6 = h6 + (p >> 32);
+    p = a0 * b6;
+    l6 = l6 + (p & W_M32);
+    h7 = h7 + (p >> 32);
+    p = a0 * b7;
+    l7 = l7 + (p & W_M32);
+    p = a1 * b0;
+    l1 = l1 + (p & W_M32);
+    h2 = h2 + (p >> 32);
+    p = a1 * b1;
+    l2 = l2 + (p & W_M32);
+    h3 = h3 + (p >> 32);
+    p = a1 * b2;
+    l3 = l3 + (p & W_M32);
+    h4 = h4 + (p >> 32);
+    p = a1 * b3;
+    l4 = l4 + (p & W_M32);
+    h5 = h5 + (p >> 32);
+    p = a1 * b4;
+    l5 = l5 + (p & W_M32);
+    h6 = h6 + (p >> 32);
+    p = a1 * b5;
+    l6 = l6 + (p & W_M32);
+    h7 = h7 + (p >> 32);
+    p = a1 * b6;
+    l7 = l7 + (p & W_M32);
+    p = a2 * b0;
+    l2 = l2 + (p & W_M32);
+    h3 = h3 + (p >> 32);
+    p = a2 * b1;
+    l3 = l3 + (p & W_M32);
+    h4 = h4 + (p >> 32);
+    p = a2 * b2;
+    l4 = l4 + (p & W_M32);
+    h5 = h5 + (p >> 32);
+    p = a2 * b3;
+    l5 = l5 + (p & W_M32);
+    h6 = h6 + (p >> 32);
+    p = a2 * b4;
+    l6 = l6 + (p & W_M32);
+    h7 = h7 + (p >> 32);
+    p = a2 * b5;
+    l7 = l7 + (p & W_M32);
+    p = a3 * b0;
+    l3 = l3 + (p & W_M32);
+    h4 = h4 + (p >> 32);
+    p = a3 * b1;
+    l4 = l4 + (p & W_M32);
+    h5 = h5 + (p >> 32);
+    p = a3 * b2;
+    l5 = l5 + (p & W_M32);
+    h6 = h6 + (p >> 32);
+    p = a3 * b3;
+    l6 = l6 + (p & W_M32);
+    h7 = h7 + (p >> 32);
+    p = a3 * b4;
+    l7 = l7 + (p & W_M32);
+    p = a4 * b0;
+    l4 = l4 + (p & W_M32);
+    h5 = h5 + (p >> 32);
+    p = a4 * b1;
+    l5 = l5 + (p & W_M32);
+    h6 = h6 + (p >> 32);
+    p = a4 * b2;
+    l6 = l6 + (p & W_M32);
+    h7 = h7 + (p >> 32);
+    p = a4 * b3;
+    l7 = l7 + (p & W_M32);
+    p = a5 * b0;
+    l5 = l5 + (p & W_M32);
+    h6 = h6 + (p >> 32);
+    p = a5 * b1;
+    l6 = l6 + (p & W_M32);
+    h7 = h7 + (p >> 32);
+    p = a5 * b2;
+    l7 = l7 + (p & W_M32);
+    p = a6 * b0;
+    l6 = l6 + (p & W_M32);
+    h7 = h7 + (p >> 32);
+    p = a6 * b1;
+    l7 = l7 + (p & W_M32);
+    p = a7 * b0;
+    l7 = l7 + (p & W_M32);
+    let t = l0;
+    let r0 = t & W_M32;
+    t = (t >> 32) + l1 + h1;
+    let r1 = t & W_M32;
+    t = (t >> 32) + l2 + h2;
+    let r2 = t & W_M32;
+    t = (t >> 32) + l3 + h3;
+    let r3 = t & W_M32;
+    t = (t >> 32) + l4 + h4;
+    let r4 = t & W_M32;
+    t = (t >> 32) + l5 + h5;
+    let r5 = t & W_M32;
+    t = (t >> 32) + l6 + h6;
+    let r6 = t & W_M32;
+    t = (t >> 32) + l7 + h7;
+    let r7 = t & W_M32;
+    return w_store4(d, r0 | (r1 << 32), r2 | (r3 << 32), r4 | (r5 << 32), r6 | (r7 << 32));
+}
+
+// ---- digits (base 2^32) and Knuth D ----
+
+fn w_gd(base: u64, i: u64) -> u64 {
+    return load64(base + 8 * i);
+}
+
+fn w_sd(base: u64, i: u64, v: u64) -> u64 {
+    store64(base + 8 * i, v);
+    return 0;
+}
+
+// The 8 digits of word a at base.
+fn w_todig(base: u64, a: u64) -> u64 {
+    let k = 0;
+    while k < 4 fuel 4 {
+        let l = load64(a + 8 * k);
+        store64(base + 16 * k, l & W_M32);
+        store64(base + 16 * k + 8, l >> 32);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// d = the word of the 8 digits at base.
+fn w_fromdig(d: u64, base: u64) -> u64 {
+    return w_store4(d, w_gd(base, 0) | (w_gd(base, 1) << 32), w_gd(base, 2) | (w_gd(base, 3) << 32),
+        w_gd(base, 4) | (w_gd(base, 5) << 32), w_gd(base, 6) | (w_gd(base, 7) << 32));
+}
+
+// Number of significant digits among the first cnt at base.
+fn w_dlen(base: u64, cnt: u64) -> u64 {
+    let i = cnt;
+    while i > 0 fuel 18 {
+        if w_gd(base, i - 1) != 0 {
+            break;
+        }
+        i = i - 1;
+    }
+    return i;
+}
+
+fn w_zerodig(base: u64, cnt: u64) -> u64 {
+    let i = 0;
+    while i < cnt fuel 18 {
+        store64(base + 8 * i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Leading zeros of a non-zero 32-bit x.
+fn w_nlz32(x: u64) -> u64 {
+    let v = x;
+    let n = 0;
+    if v < 65536 {
+        n = n + 16;
+        v = v << 16;
+    }
+    if v < 16777216 {
+        n = n + 8;
+        v = v << 8;
+    }
+    if v < 268435456 {
+        n = n + 4;
+        v = v << 4;
+    }
+    if v < 1073741824 {
+        n = n + 2;
+        v = v << 2;
+    }
+    if v < 2147483648 {
+        n = n + 1;
+    }
+    return n;
+}
+
+// Leading zeros of a 64-bit x (64 for 0).
+fn w_clz64(x: u64) -> u64 {
+    if x == 0 {
+        return 64;
+    }
+    if (x >> 32) == 0 {
+        return 32 + w_nlz32(x);
+    }
+    return w_nlz32(x >> 32);
+}
+
+// DU holds m digits, DV n digits (m >= n >= 1, DV[n-1] != 0). Writes the
+// quotient to DQ (17 digits) and the remainder to DR (8 digits).
+fn w_divcore(m: u64, n: u64) -> u64 {
+    let s = w_scratch();
+    let u = s + W_DU;
+    let v = s + W_DV;
+    let un = s + W_DUN;
+    let vn = s + W_DVN;
+    let q = s + W_DQ;
+    let r = s + W_DR;
+    w_zerodig(q, 17);
+    w_zerodig(r, 8);
+    if n == 1 {
+        let v0 = load64(v + 8 * 0);
+        let k = 0;
+        let jj = m;
+        while jj > 0 fuel 18 {
+            let j = jj - 1;
+            let num = (k << 32) | load64(u + 8 * j);
+            let qq = num / v0;
+            store64(q + 8 * j, qq);
+            k = num - qq * v0;
+            jj = j;
+        }
+        store64(r + 8 * 0, k);
+        return 0;
+    }
+    let sh = w_nlz32(load64(v + 8 * (n - 1)));
+    let rs = 32 - sh;
+    let i = n - 1;
+    while i > 0 fuel 8 {
+        store64(vn + 8 * i, ((load64(v + 8 * i) << sh) & W_M32) | (load64(v + 8 * (i - 1)) >> rs));
+        i = i - 1;
+    }
+    store64(vn + 8 * 0, (load64(v + 8 * 0) << sh) & W_M32);
+    store64(un + 8 * m, load64(u + 8 * (m - 1)) >> rs);
+    i = m - 1;
+    while i > 0 fuel 18 {
+        store64(un + 8 * i, ((load64(u + 8 * i) << sh) & W_M32) | (load64(u + 8 * (i - 1)) >> rs));
+        i = i - 1;
+    }
+    store64(un + 8 * 0, (load64(u + 8 * 0) << sh) & W_M32);
+    let vtop = load64(vn + 8 * (n - 1));
+    let vsec = load64(vn + 8 * (n - 2));
+    let jj = m - n + 1;
+    while jj > 0 fuel 18 {
+        let j = jj - 1;
+        let num = (load64(un + 8 * (j + n)) << 32) | load64(un + 8 * (j + n - 1));
+        let qhat = num / vtop;
+        let rhat = num - qhat * vtop;
+        while qhat > W_M32 || qhat * vsec > ((rhat << 32) | load64(un + 8 * (j + n - 2))) fuel 4 {
+            qhat = qhat - 1;
+            rhat = rhat + vtop;
+            if rhat > W_M32 {
+                break;
+            }
+        }
+        let carry = 0;
+        let bw = 0;
+        i = 0;
+        while i < n fuel 8 {
+            let p = qhat * load64(vn + 8 * i) + carry;
+            carry = p >> 32;
+            let sub = (p & W_M32) + bw;
+            let x = load64(un + 8 * (i + j));
+            if x >= sub {
+                store64(un + 8 * (i + j), x - sub);
+                bw = 0;
+            } else {
+                store64(un + 8 * (i + j), x + W_B32 - sub);
+                bw = 1;
+            }
+            i = i + 1;
+        }
+        let sub2 = carry + bw;
+        let x2 = load64(un + 8 * (j + n));
+        let negf = 0;
+        if x2 >= sub2 {
+            store64(un + 8 * (j + n), x2 - sub2);
+        } else {
+            store64(un + 8 * (j + n), (x2 + W_B32 - sub2) & W_M32);
+            negf = 1;
+        }
+        if negf != 0 {
+            qhat = qhat - 1;
+            let c = 0;
+            i = 0;
+            while i < n fuel 8 {
+                let t = load64(un + 8 * (i + j)) + load64(vn + 8 * i) + c;
+                store64(un + 8 * (i + j), t & W_M32);
+                c = t >> 32;
+                i = i + 1;
+            }
+            store64(un + 8 * (j + n), (load64(un + 8 * (j + n)) + c) & W_M32);
+        }
+        store64(q + 8 * j, qhat);
+        jj = j;
+    }
+    i = 0;
+    while i < n fuel 8 {
+        store64(r + 8 * i, (load64(un + 8 * i) >> sh) | ((load64(un + 8 * (i + 1)) << rs) & W_M32));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// a / b and a % b into DQ and DR (b != 0); returns 1 when b is zero.
+fn w_udivmod(a: u64, b: u64) -> u64 {
+    let s = w_scratch();
+    w_todig(s + W_DU, a);
+    w_todig(s + W_DV, b);
+    let n = w_dlen(s + W_DV, 8);
+    if n == 0 {
+        return 1;
+    }
+    let m = w_dlen(s + W_DU, 8);
+    if m < n {
+        w_zerodig(s + W_DQ, 17);
+        let i = 0;
+        while i < 8 fuel 8 {
+            w_sd(s + W_DR, i, w_gd(s + W_DU, i));
+            i = i + 1;
+        }
+        return 0;
+    }
+    w_divcore(m, n);
+    return 0;
+}
+
+fn w_div(d: u64, a: u64, b: u64) -> u64 {
+    if w_fits64(a) != 0 && w_fits64(b) != 0 {
+        if load64(b) == 0 {
+            return w_zero(d);
+        }
+        return w_set64(d, load64(a) / load64(b));
+    }
+    if w_udivmod(a, b) != 0 {
+        return w_zero(d);
+    }
+    return w_fromdig(d, w_scratch() + W_DQ);
+}
+
+fn w_mod(d: u64, a: u64, b: u64) -> u64 {
+    if w_fits64(a) != 0 && w_fits64(b) != 0 {
+        if load64(b) == 0 {
+            return w_zero(d);
+        }
+        return w_set64(d, load64(a) % load64(b));
+    }
+    if w_udivmod(a, b) != 0 {
+        return w_zero(d);
+    }
+    return w_fromdig(d, w_scratch() + W_DR);
+}
+
+fn w_sdiv(d: u64, a: u64, b: u64) -> u64 {
+    let sa = load64(a + 24) >> 63;
+    let sb = load64(b + 24) >> 63;
+    let s = w_scratch();
+    let ta = s + W_T1;
+    let tb = s + W_T2;
+    if sa != 0 {
+        w_neg(ta, a);
+    } else {
+        w_copy(ta, a);
+    }
+    if sb != 0 {
+        w_neg(tb, b);
+    } else {
+        w_copy(tb, b);
+    }
+    w_div(d, ta, tb);
+    if sa != sb {
+        w_neg(d, d);
+    }
+    return 0;
+}
+
+fn w_smod(d: u64, a: u64, b: u64) -> u64 {
+    let sa = load64(a + 24) >> 63;
+    let sb = load64(b + 24) >> 63;
+    let s = w_scratch();
+    let ta = s + W_T1;
+    let tb = s + W_T2;
+    if sa != 0 {
+        w_neg(ta, a);
+    } else {
+        w_copy(ta, a);
+    }
+    if sb != 0 {
+        w_neg(tb, b);
+    } else {
+        w_copy(tb, b);
+    }
+    w_mod(d, ta, tb);
+    if sa != 0 {
+        w_neg(d, d);
+    }
+    return 0;
+}
+
+// d = (DU's first mmax digits) mod (DV's 8 digits); 0 when DV is zero.
+fn w_modfin(d: u64, mmax: u64) -> u64 {
+    let s = w_scratch();
+    let n = w_dlen(s + W_DV, 8);
+    if n == 0 {
+        return w_zero(d);
+    }
+    let m = w_dlen(s + W_DU, mmax);
+    if m < n {
+        return w_fromdig(d, s + W_DU);
+    }
+    w_divcore(m, n);
+    return w_fromdig(d, s + W_DR);
+}
+
+fn w_addmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
+    let s = w_scratch();
+    let c = w_add_c(s, a, b);
+    w_todig(s + W_DU, s);
+    w_sd(s + W_DU, 8, c);
+    w_todig(s + W_DV, n);
+    return w_modfin(d, 9);
+}
+
+fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
+    let s = w_scratch();
+    let p = w_mulp(a, b, 1);
+    w_todig(s + W_DU, p);
+    w_todig(s + W_DU + 64, p + 32);
+    w_todig(s + W_DV, n);
+    return w_modfin(d, 16);
+}
+
+// Number of significant bits of a.
+fn w_bitlen(a: u64) -> u64 {
+    let k = 4;
+    while k > 0 fuel 4 {
+        let l = load64(a + 8 * (k - 1));
+        if l != 0 {
+            return 64 * (k - 1) + 64 - w_clz64(l);
+        }
+        k = k - 1;
+    }
+    return 0;
+}
+
+fn w_exp(d: u64, base: u64, e: u64) -> u64 {
+    let s = w_scratch();
+    let r = s + W_T1;
+    let b = s + W_T2;
+    let x = s + W_T3;
+    w_copy(b, base);
+    w_copy(x, e);
+    w_set64(r, 1);
+    let nb = w_bitlen(x);
+    let i = 0;
+    while i < nb fuel 256 {
+        if ((load64(x + 8 * (i / 64)) >> (i % 64)) & 1) != 0 {
+            w_mul(r, r, b);
+        }
+        if i + 1 < nb {
+            w_mul(b, b, b);
+        }
+        i = i + 1;
+    }
+    return w_copy(d, r);
+}
+
+fn w_signext(d: u64, b: u64, x: u64) -> u64 {
+    if w_fits64(b) == 0 || load64(b) >= 31 {
+        return w_copy(d, x);
+    }
+    let bit = 8 * load64(b) + 7;
+    let k = bit / 64;
+    let pos = bit % 64;
+    let mask = W_ONES;
+    if pos < 63 {
+        mask = (1 << (pos + 1)) - 1;
+    }
+    let xk = load64(x + 8 * k);
+    let sign = (xk >> pos) & 1;
+    let fill = 0;
+    if sign != 0 {
+        fill = W_ONES;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        if i == k {
+            store64(d + 8 * i, (xk & mask) | (fill & (mask ^ W_ONES)));
+        } else if i > k {
+            store64(d + 8 * i, fill);
+        } else if d != x {
+            store64(d + 8 * i, load64(x + 8 * i));
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn w_byte(d: u64, i: u64, x: u64) -> u64 {
+    if w_fits64(i) == 0 || load64(i) >= 32 {
+        return w_zero(d);
+    }
+    let idx = 31 - load64(i);
+    let v = (load64(x + 8 * (idx / 8)) >> ((idx % 8) * 8)) & 255;
+    return w_set64(d, v);
+}
+
+fn w_pick(l0: u64, l1: u64, l2: u64, l3: u64, fill: u64, i: u64) -> u64 {
+    if i == 0 {
+        return l0;
+    }
+    if i == 1 {
+        return l1;
+    }
+    if i == 2 {
+        return l2;
+    }
+    if i == 3 {
+        return l3;
+    }
+    return fill;
+}
+
+fn w_shl(d: u64, shift: u64, v: u64) -> u64 {
+    if w_fits64(shift) == 0 || load64(shift) >= 256 {
+        return w_zero(d);
+    }
+    let sv = load64(shift);
+    let q = sv / 64;
+    let r = sv % 64;
+    let l0 = load64(v);
+    let l1 = load64(v + 8);
+    let l2 = load64(v + 16);
+    let l3 = load64(v + 24);
+    let k = 0;
+    while k < 4 fuel 4 {
+        let x = 0;
+        if k >= q {
+            x = w_pick(l0, l1, l2, l3, 0, k - q) << r;
+            if r > 0 && k > q {
+                x = x | (w_pick(l0, l1, l2, l3, 0, k - q - 1) >> (64 - r));
+            }
+        }
+        store64(d + 8 * k, x);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Logical (fill 0) or arithmetic (fill all ones) right shift.
+fn w_shr_fill(d: u64, shift: u64, v: u64, fill: u64) -> u64 {
+    if w_fits64(shift) == 0 || load64(shift) >= 256 {
+        return w_store4(d, fill, fill, fill, fill);
+    }
+    let sv = load64(shift);
+    let q = sv / 64;
+    let r = sv % 64;
+    let l0 = load64(v);
+    let l1 = load64(v + 8);
+    let l2 = load64(v + 16);
+    let l3 = load64(v + 24);
+    let k = 0;
+    while k < 4 fuel 4 {
+        let x = w_pick(l0, l1, l2, l3, fill, k + q) >> r;
+        if r > 0 {
+            x = x | (w_pick(l0, l1, l2, l3, fill, k + q + 1) << (64 - r));
+        }
+        store64(d + 8 * k, x);
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn w_shr(d: u64, shift: u64, v: u64) -> u64 {
+    return w_shr_fill(d, shift, v, 0);
+}
+
+fn w_sar(d: u64, shift: u64, v: u64) -> u64 {
+    let fill = 0;
+    if (load64(v + 24) >> 63) != 0 {
+        fill = W_ONES;
+    }
+    return w_shr_fill(d, shift, v, fill);
+}
+
+fn w_clz(d: u64, a: u64) -> u64 {
+    return w_set64(d, 256 - w_bitlen(a));
+}
+
+// Byte-reverses a u64 (big-endian load/store with load64/store64).
+fn w_bswap(x: u64) -> u64 {
+    let y = ((x & 0x00ff00ff00ff00ff) << 8) | ((x >> 8) & 0x00ff00ff00ff00ff);
+    y = ((y & 0x0000ffff0000ffff) << 16) | ((y >> 16) & 0x0000ffff0000ffff);
+    return (y << 32) | (y >> 32);
+}
+
+// The low r (< 8) bytes of x.
+fn w_lowbytes(x: u64, r: u64) -> u64 {
+    return x & ((1 << (8 * r)) - 1);
+}
+
+// d = the n (1..32) big-endian bytes ending at address e; reads up to 7
+// bytes before e - n (callers pad their buffers).
+fn w_push_be(d: u64, e: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < 4 fuel 4 {
+        let v = 0;
+        if 8 * (k + 1) <= n {
+            v = w_bswap(load64(e - 8 * (k + 1)));
+        } else if 8 * k < n {
+            v = w_lowbytes(w_bswap(load64(e - 8 * (k + 1))), n - 8 * k);
+        }
+        store64(d + 8 * k, v);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// d = the 32 big-endian bytes at p.
+fn w_load_be32(d: u64, p: u64) -> u64 {
+    let l3 = w_bswap(load64(p));
+    let l2 = w_bswap(load64(p + 8));
+    let l1 = w_bswap(load64(p + 16));
+    let l0 = w_bswap(load64(p + 24));
+    return w_store4(d, l0, l1, l2, l3);
+}
+
+// a as 32 big-endian bytes at p.
+fn w_store_be32(p: u64, a: u64) -> u64 {
+    let l0 = load64(a);
+    let l1 = load64(a + 8);
+    let l2 = load64(a + 16);
+    let l3 = load64(a + 24);
+    store64(p, w_bswap(l3));
+    store64(p + 8, w_bswap(l2));
+    store64(p + 16, w_bswap(l1));
+    store64(p + 24, w_bswap(l0));
+    return 0;
+}
+
+// d = the n (<= 32) big-endian bytes buf[off..off+n].
+fn w_from_be(d: u64, buf: u64, off: u64, n: u64) -> u64 {
+    if n == 32 {
+        return w_load_be32(d, buf + off);
+    }
+    let l0 = 0;
+    let l1 = 0;
+    let l2 = 0;
+    let l3 = 0;
+    let i = 0;
+    while i < n fuel 32 {
+        let p = n - 1 - i;
+        let x = load8(buf + off + i) << ((p % 8) * 8);
+        let k = p / 8;
+        if k == 0 {
+            l0 = l0 | x;
+        } else if k == 1 {
+            l1 = l1 | x;
+        } else if k == 2 {
+            l2 = l2 | x;
+        } else {
+            l3 = l3 | x;
+        }
+        i = i + 1;
+    }
+    return w_store4(d, l0, l1, l2, l3);
+}
+
+// a as 32 big-endian bytes at buf[off..].
+fn w_to_be(buf: u64, off: u64, a: u64) -> u64 {
+    return w_store_be32(buf + off, a);
+}
+
+// Number of significant bytes of a.
+fn w_bytelen(a: u64) -> u64 {
+    return (w_bitlen(a) + 7) / 8;
+}
+

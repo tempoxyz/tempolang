@@ -1,0 +1,699 @@
+// tl-exec tempo.tl: Tempo semantics on top of the Ethereum EVM (evm.tl,
+// tx.tl), gated on the Tempo hardfork (gas.tl's TEMPO_x; TEMPO_NONE is plain
+// Ethereum, which the state tests run). Reference: tempoxyz/tempo at 123d4f7
+// (evm2 66687c18). evm.tl calls into this file from a few one-line hooks:
+//   ev_env_op   0x4f MILLIS_TIMESTAMP          -> tp_op_millis()
+//   ev_step     0xef configurable account       -> tp_op_ef()
+//   ev_sstore   TIP-1060 storage credits (T7+)  -> tp_sstore_credits(owner, cur, new)
+//   ev_is_precompile / ev_precompile            -> tp_is_precompile(a) / tp_precompile(...)
+// tx.tl calls tp_settle_credits() after execution (T7+).
+//
+// Seams to other lanes (signatures match node/iface.tl; the exec build gets
+// stubs from tempo_iface_stub.tl, the node build from iface.tl):
+//   tempo_precompile_call(addr20, caller20, value32, inp, in_len, gas, env)
+//   tempo_account_call(account20, inp, in_len, gas, env)     (0xef shim, T14+)
+// both answering IF_OK / IF_UNAVAILABLE / IF_NOT_PRECOMPILE with if_pc_*.
+
+// Block-env record (same offsets as node/iface.tl's BE_*).
+const TPE_NUMBER = 0;
+const TPE_TIMESTAMP = 8;
+const TPE_MILLIS = 16;
+const TPE_GAS_LIMIT = 24;
+const TPE_BASE_FEE = 32;
+const TPE_CHAIN_ID = 56;
+const TPE_HARDFORK = 64;
+const TPE_COINBASE = 72;
+const TPE_PARENT_HASH = 136;   // 32 bytes (BE_PARENT_HASH)
+const TPE_SIZE = 200;
+
+const TP_CREDIT_VALUE = 245000;   // STORAGE_CREDIT_VALUE = SSTORE_CREATE_COST - SSTORE_SET_COST
+const TP_MAX = 18446744073709551615;
+
+var tp_inited: u64;
+var tp_millis: u64;       // header timestamp_millis_part (0..999)
+var tp_t: u64;            // scratch words tp_t + 32k, k < 16
+var tp_env: u64;          // TPE record handed to the precompile seams
+var tp_env_ext: u64;      // nonzero: a caller-owned env record (node adapter)
+var tp_cred: u64;         // STORAGE_CREDITS_ADDRESS 0x1060..00 as a word
+var tp_reg: [u8; 65536];  // configurable-account registration per account slot (SX_MAXA)
+var tp_caller: u64;       // 1 + account slot of the caller for a top-level precompile call, else 0
+var tp_unsup: u64;        // count of seam calls answered IF_UNAVAILABLE
+var tp_miss: u64;         // 1: state.tl misses load from state_* (node adapter)
+var tp_mb: u64;           // 128 scratch bytes for the miss hooks
+
+fn tp_init() -> u64 {
+    if tp_inited == 1 {
+        return 0;
+    }
+    tp_inited = 1;
+    tp_t = arena_alloc(32 * 16);
+    tp_env = arena_alloc(TPE_SIZE);
+    tp_mb = arena_alloc(128);
+    tp_cred = arena_alloc(32);
+    w_zero(tp_cred);
+    store64(tp_cred + 16, 0x10600000);
+    ev_io(0x4f, 0x4f, 0, 1);
+    ev_io(0xef, 0xef, 0, 0);
+    return 0;
+}
+
+fn tp_tw(k: u64) -> u64 {
+    return tp_t + 32 * k;
+}
+
+fn tempo_set_millis(m: u64) -> u64 {
+    tp_millis = m;
+    return 0;
+}
+
+// Marks the account at addr_w as a registered configurable account (its
+// account extension carries a non-zero config commitment), or clears it.
+fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
+    tp_reg[sx_slot(addr_w)] = on;
+    return 0;
+}
+
+// ---- 0x4f MILLIS_TIMESTAMP (T0..T1B; gas.tl gates op_valid) -------------
+// crates/evm/src/instructions.rs:24 millis_timestamp: gas 2 (op_gas), push
+// timestamp * 1000 + timestamp_millis_part, saturating
+// (crates/primitives/src/block.rs:35).
+fn tp_op_millis() -> u64 {
+    let d = tp_tw(0);
+    let m = tp_tw(1);
+    let ovf = tz_mul64(d, ev_env + 32 * ENV_TIMESTAMP, 1000);
+    w_set64(m, tp_millis);
+    if ovf == 0 {
+        ovf = tz_addc(d, d, m);
+    }
+    if ovf != 0 {
+        store64(d, TP_MAX);
+        store64(d + 8, TP_MAX);
+        store64(d + 16, TP_MAX);
+        store64(d + 24, TP_MAX);
+    }
+    return ev_pushw(d) + EV_CONT;
+}
+
+// ---- TIP-1060 storage credits (T7+) --------------------------------------
+// crates/precompiles/src/storage_credits/accounting.rs:110
+// sstore_storage_credits, run by the SSTORE override
+// (crates/evm/src/instructions.rs:84) after the slot write is journaled.
+// owner is the storage account slot, cur/val the slot's present and new
+// values (read before the write). Returns 1, or 0 when out of gas (the
+// frame halts; the journal undoes the credit writes).
+fn tp_sstore_credits(owner: u64, cur: u64, val: u64) -> u64 {
+    let pz = w_is_zero(cur);
+    let nz = w_is_zero(val);
+    if pz == nz {
+        return 1;
+    }
+    if w_eq(acct_addr(owner), tp_cred) {
+        return 1;
+    }
+    if ev_use(gp(GP_WARM)) == 0 {
+        return 0;
+    }
+    let ci = sx_slot(tp_cred);
+    let key = tp_tw(2);
+    w_copy(key, acct_addr(owner));   // StorageCredits::slot(owner) = left-padded address
+    let e = sx_sfind(0, ci, key, 1) - 1;
+    if sx_warm_slot(e) {
+        if ev_use(gp(GP_COLD_SLOAD) - gp(GP_WARM)) == 0 {
+            return 0;
+        }
+    }
+    let cw = sx_ent(e) + 40;
+    if w_fits64(cw) == 0 {
+        evm_unsupported = 30;        // invalid storage credits state: fatal in the reference
+        return 0;
+    }
+    let credit = w_low64(cw);
+    let changed = 0;
+    if pz == 0 {
+        // x -> 0 mints a credit (opcode path: minting on, no non-creditable key).
+        if credit != TP_MAX {
+            credit = credit + 1;
+        }
+        changed = 1;
+    } else {
+        let te = sx_sfind(1, ci, key, 1) - 1;
+        let tw = sx_tent(te) + 40;
+        let mode = load64(tw) & 255;
+        let budget = load64(tw + 8);
+        let pend = load64(tw + 24);
+        if mode > 2 {
+            evm_unsupported = 31;
+            return 0;
+        }
+        if mode == 2 && credit > 0 && budget > 0 {
+            credit = credit - 1;     // Direct: spend a credit for the 245k portion
+            changed = 1;
+            if budget != TP_MAX {
+                tp_tstate(te, mode, budget - 1, pend);
+            }
+        } else if mode == 0 {
+            if ev_use(TP_CREDIT_VALUE) == 0 {   // Refund: pay now, settle at the end
+                return 0;
+            }
+            if pend != TP_MAX {
+                pend = pend + 1;
+            }
+            tp_tstate(te, mode, budget, pend);
+        } else {
+            if ev_use(TP_CREDIT_VALUE) == 0 {   // Preserve, or Direct without credits
+                return 0;
+            }
+        }
+    }
+    if changed {
+        let nw = tp_tw(3);
+        w_set64(nw, credit);
+        let orig = sx_ent(e) + 72;
+        let clean = w_eq(cw, nw) == 0 && w_eq(orig, cw);
+        if w_eq(cw, nw) == 0 {
+            sx_sto_write(e, nw);
+        }
+        if clean {
+            // SstoreResetWithoutColdLoadCost = WARM_SSTORE_RESET - WARM_STORAGE_READ
+            // = 2800 (evm2 version/mod.rs:740): SstoreStatic's 100 is not paid here.
+            if ev_use(gp(GP_SSTORE_RESET) - gp(GP_WARM)) == 0 {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+// TransientState word: limbs [mode, budget, 0, pending_refunds]
+// (storage_credits/mod.rs:103).
+fn tp_tstate(te: u64, mode: u64, budget: u64, pend: u64) -> u64 {
+    let w = tp_tw(4);
+    store64(w, mode);
+    store64(w + 8, budget);
+    store64(w + 16, 0);
+    store64(w + 24, pend);
+    sx_t_write(te, w);
+    return 0;
+}
+
+// End-of-transaction settlement of Refund-mode creations
+// (crates/evm/src/handler/config.rs:445 settle_storage_credit_refunds): on
+// success, for every transient credit state of the credits account with
+// pending refunds, burn min(pending, balance) credits and refund 245k gas
+// each. Returns the gas refunded (already added to sx_refund).
+fn tp_settle_credits(success: u64) -> u64 {
+    if gas_tempo < TEMPO_T7 || success == 0 {
+        return 0;
+    }
+    let f = sx_lookup(tp_cred);
+    if f == 0 {
+        return 0;
+    }
+    let ci = f - 1;
+    let settled = 0;
+    let e = 0;
+    while e < sx_tn fuel SX_MAXT {   // sx_tn <= SX_MAXT (state.tl)
+        let a = sx_tent(e);
+        if load64(a) == ci {
+            let pend = load64(a + 40 + 24);
+            if pend != 0 {
+                let se = sx_sfind(0, ci, a + 8, 1) - 1;
+                let bw = sx_ent(se) + 40;
+                if w_fits64(bw) == 0 {
+                    evm_unsupported = 32;
+                    return settled;
+                }
+                let bal = w_low64(bw);
+                let c = pend;
+                if bal < c {
+                    c = bal;
+                }
+                if c != 0 {
+                    let nw = tp_tw(5);
+                    w_set64(nw, bal - c);
+                    sx_sto_write(se, nw);
+                    settled = settled + c;
+                }
+            }
+        }
+        e = e + 1;
+    }
+    if settled != 0 {
+        sx_refund_add(settled * TP_CREDIT_VALUE);
+    }
+    return settled * TP_CREDIT_VALUE;
+}
+
+// ---- 0xef configurable account (T14+; TIP-1114) --------------------------
+// crates/evm/src/instructions.rs:140 configurable_account: only when the
+// running code is exactly [0xef] and its code address is registered; else
+// OpcodeNotFound. Runs the account shim on the frame's input; its output is
+// the frame's return (or revert) data. tl has no separate code address, so
+// the registered check uses the frame's own account (CALL / STATICCALL).
+fn tp_op_ef() -> u64 {
+    if gas_tempo < TEMPO_T14 || cf_clen != 1 || load8(cf_code) != 0xef {
+        return EV_ERR;
+    }
+    // cf_code is the interpreter's padded copy (perf lane), so match on the
+    // frame's account: registered with code exactly [0xef]. A DELEGATECALL
+    // into a configurable account (code address != destination) is refused.
+    if tp_reg[cf_self] == 0 || sx_clen[cf_self] != 1 || load8(sx_code[cf_self]) != 0xef {
+        return EV_ERR;
+    }
+    let a20 = tp_addr20(acct_addr(cf_self), 0);
+    let r = tempo_account_call(a20, cf_data, cf_dlen, cf_gas, tp_env_rec());
+    if r != IF_OK {
+        tp_unsup = tp_unsup + 1;
+        evm_unsupported = 33;
+        return EV_ERR;
+    }
+    if if_pc_gas > cf_gas {
+        return EV_ERR;
+    }
+    cf_gas = cf_gas - if_pc_gas;
+    if if_pc_success == 2 {
+        return EV_ERR;               // halt (PrecompileError)
+    }
+    cf_oaddr = if_pc_out;
+    cf_olen = if_pc_out_len;
+    if if_pc_success == 1 {
+        return EV_OK;
+    }
+    return EV_REVERT;
+}
+
+// ---- Tempo precompile addresses ------------------------------------------
+// crates/primitives/src/address.rs:141 is_precompile: the TIP-20 prefix
+// 0x20C0 0000 0000 0000 0000 0000 (address.rs:6), or a SYSTEM_PRECOMPILES
+// entry active at the fork (crates/contracts/src/precompiles/mod.rs:71).
+// a is an address word: limb 2 holds bytes 0..3, limb 1 bytes 4..11, limb 0
+// bytes 12..19.
+fn tp_is_precompile(a: u64) -> u64 {
+    let t = gas_tempo;
+    if t == TEMPO_NONE || load64(a + 24) != 0 {
+        return 0;
+    }
+    let hi = load64(a + 16);
+    let mid = load64(a + 8);
+    let lo = load64(a);
+    if hi == 0x20C00000 && mid == 0 {
+        return 1;                    // TIP-20 token
+    }
+    if hi == 0x4E4F4E43 && mid == 0x4500000000000000 && lo == 0 {
+        return 1;                    // nonce 0x4E4F4E4345
+    }
+    if mid != 0 {
+        return 0;
+    }
+    if lo == 1 {
+        return hi == 0xCCCCCCCC;     // validator config v2
+    }
+    if lo != 0 {
+        return 0;
+    }
+    if hi == 0x403C0000 || hi == 0xFEEC0000 || hi == 0xDEC00000 || hi == 0xAAAAAAAA || hi == 0xCCCCCCCC || hi == 0x20FC0000 {
+        return 1;                    // Genesis
+    }
+    if t >= TEMPO_T3 && (hi == 0xFDC00000 || hi == 0x51653000) {
+        return 1;
+    }
+    if t >= TEMPO_T5 && hi == 0x4D505000 {
+        return 1;
+    }
+    if t >= TEMPO_T6 && hi == 0xB10C0000 {
+        return 1;
+    }
+    if t >= TEMPO_T7 && hi == 0x10600000 {
+        return 1;
+    }
+    if t >= TEMPO_T8 && hi == 0xC077E000 {
+        return 1;
+    }
+    if t >= TEMPO_T10 && hi == 0x5AF20000 {
+        return 1;
+    }
+    if t >= TEMPO_T13 && hi == 0x5A560000 {
+        return 1;
+    }
+    if t >= TEMPO_T14 && hi == 0xAACC0000 {
+        return 1;
+    }
+    return 0;
+}
+
+// 20 big-endian bytes of address word w in tp scratch k (0 or 1).
+fn tp_addr20(w: u64, k: u64) -> u64 {
+    let b = tp_tw(8 + 2 * k);
+    w_to_be(b, 0, w);
+    return b + 12;
+}
+
+fn tp_env_rec() -> u64 {
+    if tp_env_ext != 0 {
+        return tp_env_ext;
+    }
+    let e = tp_env;
+    store64(e + TPE_NUMBER, w_low64(ev_env + 32 * ENV_NUMBER));
+    store64(e + TPE_TIMESTAMP, w_low64(ev_env + 32 * ENV_TIMESTAMP));
+    store64(e + TPE_MILLIS, tp_millis);
+    store64(e + TPE_GAS_LIMIT, w_low64(ev_env + 32 * ENV_GASLIMIT));
+    store64(e + TPE_BASE_FEE, w_low64(ev_env + 32 * ENV_BASEFEE));
+    store64(e + TPE_CHAIN_ID, w_low64(ev_env + 32 * ENV_CHAINID));
+    store64(e + TPE_HARDFORK, gas_tempo);
+    w_to_be(e, TPE_COINBASE - 12, ev_env + 32 * ENV_COINBASE);
+    return e;
+}
+
+// A call to Tempo precompile account i with in[0..n) and gas: a frame status
+// with ev_r_* set, like ev_precompile. The caller is the running frame's
+// account (tp_caller for a top-level call); native value is always zero on
+// Tempo (no native balances), so value32 is zero. A DELEGATECALL/CALLCODE
+// into a precompile reverts in the reference (precompiles/src/lib.rs:288):
+// the seam sees caller = the delegating frame.
+// Call context for the node's tempo_precompile_call (globals, so the seam's
+// signature stays): tp_pc_is_static() is 1 inside STATICCALL (the
+// reference's mutate() rejects TIP-20 writes there), tp_pc_is_delegate() is
+// 1 for DELEGATECALL / CALLCODE into a precompile (DelegateCallNotAllowed).
+// A top-level tx call has both 0.
+fn tp_pc_is_static() -> u64 {
+    return ev_pc_static;
+}
+
+fn tp_pc_is_delegate() -> u64 {
+    return ev_pc_delegate;
+}
+
+// The reference's storage access (sload_journal / sstore) warms the account
+// whose storage it touches, so a later CALL to it costs 100. The node calls
+// this for every account its precompile code touches storage of (addr20 =
+// 20 big-endian bytes at an arena address).
+fn tp_warm_addr20(addr20: u64) -> u64 {
+    let w = tp_tw(15);
+    w_from_be(w, addr20, 0, 20);
+    sx_warm_acct(sx_slot(w));
+    return 0;
+}
+
+fn tp_precompile(i: u64, inp: u64, n: u64, gas: u64) -> u64 {
+    let caller = cf_self;
+    if tp_caller != 0 {
+        caller = tp_caller - 1;
+    }
+    let a20 = tp_addr20(acct_addr(i), 0);
+    let c20 = tp_addr20(acct_addr(caller), 1);
+    let v = tp_tw(12);
+    w_zero(v);
+    let r = tempo_precompile_call(a20, c20, v, inp, n, gas, tp_env_rec());
+    ev_r_out = 0;
+    ev_r_len = 0;
+    ev_r_gas = 0;
+    if r != IF_OK {
+        tp_unsup = tp_unsup + 1;
+        evm_unsupported = 34;
+        return EV_ERR;
+    }
+    if if_pc_gas > gas || if_pc_success == 2 {
+        return EV_ERR;
+    }
+    ev_r_gas = gas - if_pc_gas;
+    ev_r_len = if_pc_out_len;
+    ev_r_out = ev_alloc_nz(if_pc_out_len);
+    ev_move(ev_r_out, if_pc_out, if_pc_out_len);
+    if if_pc_success == 1 {
+        return EV_OK;
+    }
+    return EV_REVERT;
+}
+
+// ---- Ethereum built-in precompiles under Tempo ---------------------------
+// crates/precompiles/src/lib.rs:186 TempoPrecompiles::new: "Tempo used
+// Prague's built-ins before T1C and follows its configured EVM fork after
+// it" (Osaka: adds 0x100 P256VERIFY, EIP-7883 MODEXP pricing / EIP-7823
+// limits). The same set is the tx's precompile warm set (evm2
+// ethereum/mod.rs:478 warm_base_accounts -> warm_precompiles ->
+// TempoPrecompiles::warm_addresses = base only, lib.rs:260): Tempo
+// precompile addresses (TIP-20, fee manager, ...) are NOT prewarmed.
+// Returns the fork whose built-in precompile set and pricing apply.
+fn tp_pc_fork(fork: u64) -> u64 {
+    if gas_tempo != TEMPO_NONE && gas_tempo < TEMPO_T1C && fork > FORK_PRAGUE {
+        return FORK_PRAGUE;
+    }
+    return fork;
+}
+
+// Warms the built-in precompiles of the tx (fork = the EVM fork, Osaka on
+// Tempo): 1..pc_count, plus 0x100 when the base set has it. For the node
+// handler's 0x76 path (warm_aa_accounts, handler.rs:1644) too.
+fn tp_warm_precompiles(fork: u64) -> u64 {
+    let f = tp_pc_fork(fork);
+    let pw = tp_tw(14);
+    let p = 1;
+    while p <= pc_count(f) fuel 64 {
+        w_set64(pw, p);
+        sx_warm_acct(sx_slot(pw));
+        p = p + 1;
+    }
+    if pc_is_precompile(256, f) {
+        w_set64(pw, 256);
+        sx_warm_acct(sx_slot(pw));
+    }
+    pc_count(f);                     // leave pc_fork at the base fork
+    return 0;
+}
+
+// ---- T14 root-key retirement (TIP-1113) ----------------------------------
+// handler/configurable_account/mod.rs:414 validate_root_keys, run from
+// validate_state (mod.rs:171) by adjust_intrinsic_gas (config.rs:198) for
+// non-AA txs and by the 0x76 handler: at T14+, an account with a nonzero
+// config commitment (tempo_set_registered) can no longer sign with its bare
+// primitive key -> RootKeyRetired (tx invalid). The sender's check charges
+// no gas; on Tempo L1 zone_commitment_reads_gas is 0, and non-AA txs have no
+// configurable roles, so a non-AA tx's validation gas is always 0 and only
+// the validity check is observable.
+fn tp_root_key_retired(i: u64) -> u64 {
+    if gas_tempo < TEMPO_T14 {
+        return 0;
+    }
+    return tp_reg[i] != 0;
+}
+
+// 0x76 role check for a non-caller account slot i (key-authorization signer,
+// fee payer, access key; mod.rs:426): loads and warms it, and charges one
+// account access (100 warm / 2600 cold) unless it is the caller or
+// already charged (the caller dedups; pass charged = 1). Returns the gas, or
+// TP_MAX when the account's root key is retired (tx invalid).
+fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> u64 {
+    if gas_tempo < TEMPO_T14 {
+        return 0;
+    }
+    let cold = sx_warm_acct(i);
+    if tp_reg[i] != 0 {
+        return TP_MAX;
+    }
+    if i == caller || charged != 0 {
+        return 0;
+    }
+    if cold {
+        return gp(GP_COLD_ACCOUNT);
+    }
+    return gp(GP_WARM);
+}
+
+// ---- Tempo 0x76 (AA) intrinsic gas: per-call account access --------------
+// crates/evm/src/handler.rs:304 intrinsic_gas step 3. The 21k base covers
+// the first call's target. Pre-T14: COLD_ACCOUNT_ACCESS (2600) per further
+// call. T14+: per further call, WARM (100) when its target is the first
+// call's, already warm (tx prewarm set: sx_warm) or already counted, else
+// cold once. targets: ncalls address words; creates[k] = 1 for a CREATE
+// call (no target, no access charge).
+fn tp_aa_access_gas(targets: u64, creates: u64, ncalls: u64) -> u64 {
+    if ncalls <= 1 {
+        return 0;
+    }
+    let cold = gp(GP_COLD_ACCOUNT);
+    let warm = gp(GP_WARM);
+    if gas_tempo < TEMPO_T14 {
+        return cold * (ncalls - 1);
+    }
+    let g = 0;
+    let k = 1;
+    while k < ncalls fuel 65536 {
+        if load8(creates + k) == 0 {
+            let t = targets + 32 * k;
+            let same = 0;
+            if load8(creates) == 0 && w_eq(t, targets) {
+                same = 1;
+            }
+            let j = 1;
+            while same == 0 && j < k fuel 65536 {
+                if load8(creates + j) == 0 && w_eq(t, targets + 32 * j) {
+                    same = 1;
+                }
+                j = j + 1;
+            }
+            if same == 1 || sx_warm[sx_slot(t)] == 1 {
+                g = g + warm;
+            } else {
+                g = g + cold;
+            }
+        }
+        k = k + 1;
+    }
+    return g;
+}
+
+// Remaining AA intrinsic terms (handler.rs:304 steps 1, 2, 4, 6, 5-6):
+// base + signature gas + access + calldata tokens * 4 + creates (CREATE +
+// initcode words) + access list + EIP-7702 per-auth (+ NEW_ACCOUNT for
+// nonce 0 from T1). Calldata of call k is datas[k] (addr) / dlens[k] bytes.
+// Value must be zero (caller checks). Returns the regular gas.
+fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
+    let g = gp(GP_TX) + sig_gas + tp_aa_access_gas(targets, creates, ncalls);
+    let tokens = 0;
+    let k = 0;
+    while k < ncalls fuel 65536 {
+        let d = load64(datas + 8 * k);
+        let n = load64(dlens + 8 * k);
+        let i = 0;
+        while i < n fuel 16777216 {
+            if load8(d + i) == 0 {
+                tokens = tokens + 1;
+            } else {
+                tokens = tokens + 4;
+            }
+            i = i + 1;
+        }
+        if load8(creates + k) == 1 {
+            g = g + gp(GP_CREATE) + gp(GP_INITCODE_WORD) * ev_words(n);
+        }
+        k = k + 1;
+    }
+    g = g + tokens * gp(GP_TX_DATA_ZERO);
+    g = g + gp(GP_TX_ACCESS_ADDR) * nal + gp(GP_TX_ACCESS_KEY) * nkeys;
+    return g + nauth_gas;
+}
+
+// ---- lazy state (node build) ---------------------------------------------
+// state.tl calls these when it first sees an account slot or a storage
+// entry. With tp_miss on (node_adapter.tl), they fill it from the node's
+// state_account / state_code / state_sload, unjournaled, as pre-tx state.
+// An account with nonce 0, balance 0 and no code stays not live (EIP-161).
+fn tp_miss_acct(i: u64) -> u64 {
+    if tp_miss == 0 {
+        return 0;
+    }
+    let b = tp_mb;
+    w_to_be(b, 0, sx_addr + 32 * i);
+    if state_account(b + 12, b + 32, b + 64) != IF_OK {
+        return 0;
+    }
+    let bw = sx_bal + 32 * i;
+    w_from_be(bw, b, 32, 32);
+    sx_nonce[i] = if_nonce;
+    let empty = 1;
+    let k = 0;
+    while k < 32 fuel 32 {
+        if load8(b + 64 + k) != tp_empty_hash_byte(k) {
+            empty = 0;
+        }
+        k = k + 1;
+    }
+    if empty == 0 && state_code(b + 64) == IF_OK && if_code_len != 0 {
+        let c = sx_halloc(if_code_len);
+        ev_move(c, if_code, if_code_len);
+        sx_code[i] = c;
+        sx_clen[i] = if_code_len;
+    }
+    if if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0 {
+        sx_live[i] = 1;
+    }
+    return 0;
+}
+
+// keccak256("") = c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470
+fn tp_empty_hash_byte(k: u64) -> u64 {
+    let w = tp_tw(13);
+    store64(w + 24, 0xc5d2460186f7233c);
+    store64(w + 16, 0x927e7db2dcc703c0);
+    store64(w + 8, 0xe500b653ca82273b);
+    store64(w, 0x7bfad8045d85a470);
+    return (load64(w + 8 * (3 - k / 8)) >> (8 * (7 - k % 8))) & 255;
+}
+
+fn tp_miss_slot(e: u64) -> u64 {
+    if tp_miss == 0 {
+        return 0;
+    }
+    let a = sx_ent(e);
+    let b = tp_mb;
+    w_to_be(b, 0, sx_addr + 32 * load64(a));
+    w_to_be(b, 32, a + 8);
+    if state_sload(b + 12, b + 32, b + 64) != IF_OK {
+        return 0;
+    }
+    w_from_be(a + 40, b, 64, 32);
+    w_copy(a + 72, a + 40);
+    return 0;
+}
+
+// EIP-7610 collision check for account i once state.tl's cached slots show
+// no non-zero storage: with tp_miss on, slots never loaded are in the node
+// state (state_has_storage: storage root != empty). An account deleted
+// earlier in the block was already destroyed there. Known gap: slots the
+// running tx zeroed that the node still holds read as storage (the node is
+// written back only after the tx).
+fn tp_miss_has_storage(i: u64) -> u64 {
+    if tp_miss == 0 {
+        return 0;
+    }
+    if state_has_storage(tp_addr20(sx_addr + 32 * i, 0)) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// After a tx (node build: node_adapter.tl na_write_back; tempotest with the
+// stub's node state): accounts the tx deleted (EIP-6780 selfdestruct,
+// EIP-161 touched empty) are destroyed in the node state first (account and
+// all its storage, loaded or not), then every live account (balance, nonce,
+// code) and every storage slot whose value changed in the tx are written.
+fn tp_write_back() -> u64 {
+    let i = 0;
+    while i < acct_count() fuel 65536 {
+        if acct_gone(i) == 1 {
+            if state_destroy(tp_addr20(acct_addr(i), 0)) == IF_UNAVAILABLE {
+                return IF_UNAVAILABLE;
+            }
+            acct_clear_gone(i);
+        }
+        i = i + 1;
+    }
+    let bal = tp_mb;
+    let ch = tp_mb + 32;
+    i = 0;
+    while i < acct_count() fuel 65536 {
+        if acct_live(i) == 1 {
+            let a20 = tp_addr20(acct_addr(i), 0);
+            w_to_be(bal, 0, acct_balance(i));
+            keccak256(acct_code(i), acct_code_len(i), ch);
+            if state_set_code(a20, acct_code(i), acct_code_len(i)) == IF_UNAVAILABLE {
+                return IF_UNAVAILABLE;
+            }
+            state_set_account(a20, acct_nonce(i), bal, ch);
+        }
+        i = i + 1;
+    }
+    let k32 = tp_mb + 64;
+    let v32 = tp_mb + 96;
+    let e = 0;
+    while e < sx_sn fuel 524288 {
+        let a = sx_ent(e);
+        if w_eq(a + 40, a + 72) == 0 {
+            w_to_be(k32, 0, a + 8);
+            w_to_be(v32, 0, a + 40);
+            state_sstore(tp_addr20(acct_addr(load64(a)), 0), k32, v32);
+        }
+        e = e + 1;
+    }
+    return IF_OK;
+}
