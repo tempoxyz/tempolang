@@ -7,7 +7,10 @@
 // Tables (trie_db.tl's formats for 1-4; kv keys are a table byte and 0..64
 // key bytes, values <= 1024 B):
 //   1 HashedAccounts  key keccak(addr) (32) -> nonce (8, big-endian) |
-//                     balance 32 | storage root 32 | code hash 32 (104 B)
+//                     balance 32 | storage root 32 | code hash 32 (104 B),
+//                     then the TIP-1108 config commitment 32 when it is
+//                     non-zero (136 B; state.tl ST_A_CC, the leaf's
+//                     extension item)
 //   2 HashedStorages  key keccak(addr) | keccak(slot) (64, kv_putk) ->
 //                     value 32 (non-zero; a zero slot is deleted)
 //   3 AccountsTrie    trie_db.tl's branch nodes (td_stage)
@@ -74,6 +77,7 @@ const STKV_T_CHUNK = 6;
 const STKV_T_PRE = 7;
 const STKV_T_META = 9;
 const STKV_AVAL = 104;
+const STKV_AVAL_CC = 136;   // with a config commitment
 const STKV_C0 = 120;
 const STKV_FUEL = 1099511627776;
 
@@ -190,6 +194,7 @@ fn stkv_acct_leaf(a: u64, out: u64) -> u64 {
     p = p + rlp_put_uint_be(p, a + ST_A_BAL, 32);
     p = p + rlp_put_bytes(p, a + ST_A_SRNEW, 32);
     p = p + rlp_put_bytes(p, a + ST_A_CH, 32);
+    p = p + st_put_ext(p, a + ST_A_CC);
     return mpt_wrap(out, pay, p - pay);
 }
 
@@ -324,7 +329,12 @@ fn stkv_stage_acct(a: u64) -> u64 {
     st_cp32(b + 8, a + ST_A_BAL);
     st_cp32(b + 40, a + ST_A_SRNEW);
     st_cp32(b + 72, a + ST_A_CH);
-    stkv_put(STKV_T_ACCT, a + ST_A_HKEY, 32, b, STKV_AVAL);
+    if st_is_zero32(a + ST_A_CC) == 1 {
+        stkv_put(STKV_T_ACCT, a + ST_A_HKEY, 32, b, STKV_AVAL);
+    } else {
+        st_cp32(b + 104, a + ST_A_CC);
+        stkv_put(STKV_T_ACCT, a + ST_A_HKEY, 32, b, STKV_AVAL_CC);
+    }
     if load64(a + ST_A_PRE) == 0 {
         stkv_put(STKV_T_PRE, a + ST_A_HKEY, 32, a + ST_A_ADDR, 20);
         store64(a + ST_A_PRE, 1);
@@ -489,13 +499,17 @@ fn stkv_load_codes() -> u64 {
 
 fn stkv_load_accts() -> u64 {
     let key = stkv_buf + 128;
-    let b = stkv_buf;
+    let b = stkv_buf + 1024;
     let pre = stkv_buf + 256;
     if kv_seek(STKV_T_ACCT, stkv_zero) == 0 {
         return 0;
     }
     while 1 == 1 fuel STKV_FUEL {
-        if kv_cur_key(key) != 32 || kv_cur_val(b) != STKV_AVAL {
+        if kv_cur_key(key) != 32 {
+            return 5;
+        }
+        let vl = kv_cur_val(b);
+        if vl != STKV_AVAL && (vl != STKV_AVAL_CC || st_is_zero32(b + 104) == 1) {
             return 5;
         }
         if kv_get(STKV_T_PRE, key, pre) != 21 {
@@ -506,6 +520,9 @@ fn stkv_load_accts() -> u64 {
             return 9;
         }
         st_cp32(e + ST_A_SROOT, b + 40);
+        if vl == STKV_AVAL_CC {
+            st_load_cc(e, b + 104);
+        }
         store64(e + ST_A_PRE, 1);
         stkv_open_accts = stkv_open_accts + 1;
         if kv_next() == 0 {

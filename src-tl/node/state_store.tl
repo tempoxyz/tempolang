@@ -6,6 +6,12 @@
 // fall back to the trie; state_root applies every account and slot written
 // this block to the parent trie and rehashes, so the root is checked per
 // block without the full state (stateless, as reth's execution witness).
+// TIP-1108 config commitments (node/iface.tl state_config_commitment):
+// an account leaf may carry Tempo's extension item (0x00 || hash) after the
+// code hash; ws_acct_leaf decodes it into ws_cc under Tempo's rules and the
+// write-back re-encodes it, so a leaf with one hashes back identically. A
+// leaf whose extension Tempo would not decode (malformed, or any before
+// T14) reads as missing and makes the block's root unavailable.
 // Build: STATE_FILES="node/witness.tl node/state_store.tl".
 
 const SV_MAXA = 1048576;
@@ -17,6 +23,7 @@ const SVJ_NEWA = 2;   // account appended
 const SVJ_SLOT = 3;   // slot changed: old value saved
 const SVJ_NEWS = 4;   // slot appended
 const SVJ_FLAG = 5;   // account existence flags changed: old sv_st | sv_wiped << 8 | sv_set << 16 saved
+const SVJ_CC = 6;     // config commitment changed: old sv_cc in sj_w1, old sv_ccw in sj_nonce
 const SVS_PARENT = 0; // sv_st: as in the parent state (not created or destroyed this block)
 const SVS_LIVE = 1;   // sv_st: written or created this block, exists
 const SVS_GONE = 2;   // sv_st: destroyed this block and not recreated
@@ -26,6 +33,8 @@ var sv_n: u64;
 var sv_addr: u64;      // 20 per account
 var sv_bal: u64;       // 32 per account
 var sv_ch: u64;        // 32 per account
+var sv_cc: u64;        // 32 per account: config commitment written this block (sv_ccw)
+var sv_ccw: [u8; SV_MAXA];  // 1: sv_cc holds it (set, or cleared by state_destroy, this block)
 var sv_nonce: [u64; SV_MAXA];
 var sv_code: [u64; SV_MAXA];
 var sv_codelen: [u64; SV_MAXA];
@@ -51,6 +60,7 @@ fn sv_init() -> u64 {
     sv_addr = arena_alloc(SV_MAXA * 20);
     sv_bal = arena_alloc(SV_MAXA * 32);
     sv_ch = arena_alloc(SV_MAXA * 32);
+    sv_cc = arena_alloc(SV_MAXA * 32);
     ss_key = arena_alloc(SV_MAXS * 32);
     ss_val = arena_alloc(SV_MAXS * 32);
     sj_w1 = arena_alloc(SV_MAXJ * 32);
@@ -110,6 +120,7 @@ fn sv_add(addr20: u64) -> u64 {
     sv_code[i] = 0;
     sv_codelen[i] = 0;
     sv_set[i] = 0;
+    sv_ccw[i] = 0;
     sv_st[i] = SVS_PARENT;
     sv_wiped[i] = 0;
     sv_n = sv_n + 1;
@@ -247,6 +258,66 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     }
     ws_ptrie = wt_trie(ws_parent);
     ws_live = 1;
+    ws_ext_bad_blk = 0;
+    return IF_OK;
+}
+
+// Sets account i's commitment (journaled).
+fn sv_set_cc(i: u64, h32: u64) -> u64 {
+    ws_init();
+    if sv_loading == 0 {
+        let j = sj_push(SVJ_CC, i);
+        mem_copy(sj_w1 + j * 32, sv_cc + i * 32, 32);
+        sj_nonce[j] = sv_ccw[i];
+    }
+    mem_copy(sv_cc + i * 32, h32, 32);
+    sv_ccw[i] = 1;
+    return 0;
+}
+
+// node/iface.tl: the commitment written this block, else the parent leaf's
+// (zero when absent; a missing witness node is unavailable, an extension
+// Tempo would reject invalid). Prestate lines carry no extension, so
+// without the witness a T14+ commitment is unknown.
+fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+    sv_init();
+    ws_init();
+    sv_zero(out32, 32);
+    let i = sv_find(addr20);
+    if i != SV_NONE {
+        if sv_ccw[i] == 1 {
+            mem_copy(out32, sv_cc + i * 32, 32);
+            return IF_OK;
+        }
+        if sv_st[i] == SVS_GONE || sv_wiped[i] == 1 {
+            return IF_OK;
+        }
+    }
+    if ws_live == 0 {
+        if if_state_hf < IF_HF_T14 {
+            return IF_OK;
+        }
+        return IF_UNAVAILABLE;
+    }
+    let r = ws_acct_leaf(addr20);
+    if r == 0 {
+        return IF_OK;
+    }
+    if r != 1 {
+        if ws_leaf_bad == 1 {
+            return IF_INVALID;
+        }
+        return IF_UNAVAILABLE;
+    }
+    mem_copy(out32, ws_cc, 32);
+    return IF_OK;
+}
+
+fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+    sv_init();
+    let i = sv_get(addr20);
+    sv_live(i);
+    sv_set_cc(i, h32);
     return IF_OK;
 }
 
@@ -392,6 +463,9 @@ fn state_revert(cp: u64) -> u64 {
             sv_st[i] = sj_nonce[j] & 255;
             sv_wiped[i] = (sj_nonce[j] >> 8) & 255;
             sv_set[i] = (sj_nonce[j] >> 16) & 255;
+        } else if k == SVJ_CC {
+            mem_copy(sv_cc + i * 32, sj_w1 + j * 32, 32);
+            sv_ccw[i] = sj_nonce[j];
         } else {
             ss_n = i;
         }
@@ -434,6 +508,11 @@ var ws_nonce: u64;
 var ws_bal: u64;              // 32
 var ws_sroot: u64;            // 32
 var ws_ch: u64;               // 32
+var ws_cc: u64;               // 32: the leaf's config commitment (zero: no extension)
+var ws_leaf_bad: u64;         // 1: the last leaf ws_acct_leaf decoded has an extension Tempo rejects
+var ws_ext_bad: u64;          // such leaves seen (all blocks)
+var ws_ext_bad_blk: u64;      // 1: one was seen this block (state_root is unavailable)
+var ws_zero32: u64;           // 32 zero bytes
 var ws_val: u64;              // 32
 var ws_trimmed: u64;
 var ws_missing_blocks: u64;
@@ -457,6 +536,9 @@ fn ws_init() -> u64 {
     ws_bal = arena_alloc(32);
     ws_sroot = arena_alloc(32);
     ws_ch = arena_alloc(32);
+    ws_cc = arena_alloc(32);
+    ws_zero32 = arena_alloc(32);
+    sv_zero(ws_zero32, 32);
     ws_val = arena_alloc(32);
     ws_ready = 1;
     return 0;
@@ -493,9 +575,11 @@ fn ws_align(out32: u64, p: u64, n: u64) -> u64 {
 }
 
 // The parent trie's account leaf of addr20: 1 found (ws_nonce, ws_bal,
-// ws_sroot, ws_ch), 0 absent, 2 a node is missing from the witness.
+// ws_sroot, ws_ch, ws_cc), 0 absent, 2 a node is missing from the witness
+// or the leaf's extension is one Tempo rejects (ws_leaf_bad = 1).
 fn ws_acct_leaf(addr20: u64) -> u64 {
     ws_init();
+    ws_leaf_bad = 0;
     if ws_ptrie == 0 && ws_have == 0 {
         return 2;
     }
@@ -525,6 +609,28 @@ fn ws_acct_leaf(addr20: u64) -> u64 {
     mem_copy(ws_sroot, wt_ip, 32);
     q = wt_item(q, qe);
     mem_copy(ws_ch, wt_ip, 32);
+    sv_zero(ws_cc, 32);
+    if q < qe && ws_ext(q, qe) == 0 {
+        ws_leaf_bad = 1;
+        ws_ext_bad = ws_ext_bad + 1;
+        ws_ext_bad_blk = 1;
+        return 2;
+    }
+    return 1;
+}
+
+// The extension item at q (ending the leaf's list at qe) into ws_cc: 1 when
+// Tempo decodes it (alloy-trie: one non-empty byte string; Tempo's
+// decode_config_commitment: T14+, tag 0x00, 33 bytes, non-zero hash), 0
+// otherwise. Only the canonical 0xa1 header carries a 33-byte string.
+fn ws_ext(q: u64, qe: u64) -> u64 {
+    if if_state_hf < IF_HF_T14 || q + 34 != qe || load8(q) != 0xa1 || load8(q + 1) != 0 {
+        return 0;
+    }
+    if ws_is_zero(q + 2, 32) == 1 {
+        return 0;
+    }
+    mem_copy(ws_cc, q + 2, 32);
     return 1;
 }
 
@@ -616,6 +722,7 @@ fn state_destroy(addr20: u64) -> u64 {
     }
     sv_flag(i, SVS_GONE, 1);
     sv_set[i] = 1;   // journaled by sv_flag (restored on revert)
+    sv_set_cc(i, ws_zero32);
     return IF_OK;
 }
 
@@ -743,7 +850,7 @@ fn ws_root(out32: u64) -> u64 {
     let root = ws_ptrie;
     let i = 0;
     while i < sv_n fuel SV_MAXA {
-        let dirty = sv_set[i] + sv_wiped[i] + sv_st[i];
+        let dirty = sv_set[i] + sv_wiped[i] + sv_st[i] + sv_ccw[i];
         let s = 0;
         while s < ss_n fuel SV_MAXS {
             if ss_acct[s] == i && ss_dirty[s] == 1 {
@@ -808,7 +915,13 @@ fn ws_root(out32: u64) -> u64 {
                     bal = ws_bal;
                     ch = ws_ch;
                 }
-                if nonce == 0 && ws_is_zero(bal, 32) == 1 && mem_eq(ch, sv_empty_ch, 32) == 1 && mem_eq(ws_sroot, wt_empty_root, 32) == 1 {
+                let cc = ws_zero32;
+                if sv_ccw[i] == 1 {
+                    cc = sv_cc + i * 32;
+                } else if f == 1 && sv_wiped[i] == 0 {
+                    cc = ws_cc;
+                }
+                if nonce == 0 && ws_is_zero(bal, 32) == 1 && mem_eq(ch, sv_empty_ch, 32) == 1 && mem_eq(ws_sroot, wt_empty_root, 32) == 1 && ws_is_zero(cc, 32) == 1 {
                     let m1 = wt_need_n;
                     root = wt_del(root, ws_key, 64, 0);
                     if wt_need_n > m1 {
@@ -823,7 +936,14 @@ fn ws_root(out32: u64) -> u64 {
                     p = p + ws_word(p, bal);
                     p = p + wt_str(p, ws_sroot, 32);
                     p = p + wt_str(p, ch, 32);
-                    let v = wt_alloc(128);
+                    if ws_is_zero(cc, 32) == 0 {
+                        // Tempo's extension item: 0x00 || commitment
+                        store8(p, 0xa1);
+                        store8(p + 1, 0);
+                        mem_copy(p + 2, cc, 32);
+                        p = p + 34;
+                    }
+                    let v = wt_alloc(192);
                     let h = wt_hdr(v, 0xc0, p - pay);
                     mem_copy(v + h, pay, p - pay);
                     root = wt_put(root, ws_key, 64, 0, v, h + p - pay);
@@ -836,6 +956,10 @@ fn ws_root(out32: u64) -> u64 {
         i = i + 1;
     }
     wt_root(root, out32);
+    if ws_ext_bad_blk == 1 {
+        ws_missing_blocks = ws_missing_blocks + 1;
+        return IF_UNAVAILABLE;
+    }
     if wt_missing > m_reads {
         ws_missing_blocks = ws_missing_blocks + 1;
         return IF_UNAVAILABLE;

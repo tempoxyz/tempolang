@@ -49,6 +49,9 @@ const BE_SIZE = 200;
 // each [address, [topics...], data], as receipts encode them). IF_INVALID:
 // the tx is not includable (nonce, balance, gas limit), so the block is bad.
 var if_success: u64;
+var if_extra: u64;      // the block's header extra data (import.tl, before exec_block_end)
+var if_extra_len: u64;
+var if_epoch_len: u64;  // the chain's epoch length (the follower's E line; 0: 21600, presto)
 var if_txquiet: u64;   // 1: exec_tx prints no TXG debug lines (replay)
 var if_gas_used: u64;
 var if_logs: u64;
@@ -85,6 +88,55 @@ var if_pc_gas: u64;
 // an exceptional halt.
 // fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64
 
+// BLOCKHASH: the hashes of the last 256 blocks the node imported, by
+// number % 256 (node/import.tl's imp_advance puts each new head, and the
+// current block's parent hash from its header). The EVM only asks for
+// num-256 <= n < num (evm.tl op 0x40 answers 0 outside). exec's
+// node_adapter.tl tempo_blockhash answers from here, then from the EIP-2935
+// history slot in the node's state; a hash neither holds (a witness replay
+// or snapshot resume younger than 256 blocks) sets if_bh_miss, which makes
+// the block's execution unavailable rather than wrong.
+var if_bh: u64;               // 256 x 32 bytes
+var if_bh_num: [u64; 256];    // number + 1 of the hash in each slot, 0 empty
+var if_bh_miss: u64;
+
+fn if_bh_put(n: u64, h32: u64) -> u64 {
+    if if_bh == 0 {
+        if_bh = arena_alloc(256 * 32);
+    }
+    let s = n % 256;
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(if_bh + 32 * s + i, load8(h32 + i));
+        i = i + 1;
+    }
+    if_bh_num[s] = n + 1;
+    return 0;
+}
+
+// The hash of block n into out32: 1 when the ring holds it, else 0.
+fn if_bh_get(n: u64, out32: u64) -> u64 {
+    let s = n % 256;
+    if if_bh == 0 || if_bh_num[s] != n + 1 {
+        return 0;
+    }
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(out32 + i, load8(if_bh + 32 * s + i));
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn if_bh_reset() -> u64 {
+    let i = 0;
+    while i < 256 fuel 256 {
+        if_bh_num[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
 // --- state (lane tl-store, agent 48) --------------------------------------
 // state_begin_block opens a block's write set on top of the parent state
 // whose root is parent_root32. Reads see writes made since.
@@ -95,6 +147,33 @@ var if_pc_gas: u64;
 var if_nonce: u64;
 
 
+
+// TIP-1108 config commitment (T14+, TIP-1113 root-key retirement):
+// Tempo's account trie leaf carries it as alloy-trie's account extension, a
+// fifth RLP item present only when non-empty: the byte string 0x00 || h
+// (h a non-zero 32-byte hash; crates/primitives/src/account/mod.rs
+// encode_config_commitment / decode_config_commitment), so a leaf with one
+// is rlp([nonce, balance, storage_root, code_hash, 0x00 || h]).
+//
+// fn state_config_commitment(addr20, out32) -> status
+// The commitment of addr20 into out32: zero when it has none or does not
+// exist. IF_UNAVAILABLE when the backend cannot tell (a witness node is
+// missing; a prestate table at T14+, which never sees extensions);
+// IF_INVALID when the parent state's extension is not what Tempo decodes
+// (an empty fifth item, a tag other than 0x00, a length other than 33, an
+// explicit zero hash, extra items, or any extension before T14).
+//
+// fn state_set_config_commitment(addr20, h32) -> status
+// Sets it (a zero h32 clears it), journaled like state_set_account (a
+// revert restores the old one); a missing account is created (nonce 0,
+// balance 0, empty code). state_destroy clears it. Account writes
+// (state_set_account / state_set_code) keep it.
+//
+// The block's fork for the extension rule: node ordinal (HF_* in
+// import.tl, the BE_HARDFORK value), set by imp_block before
+// state_begin_block; IF_HF_T14 is T14's ordinal.
+var if_state_hf: u64;
+const IF_HF_T14 = 18;
 
 // Storage word of addr20 at slot32 into out32 (zero when unset).
 

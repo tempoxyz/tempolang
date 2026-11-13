@@ -204,6 +204,7 @@ fn np_auth_as(pid: u64, user20: u64, role: u64) -> u64 {
 // 1 (TOKEN_FILTER) or 2 (RECEIVE_POLICY); a block also reads the recovery
 // authority (third-party mode reads receive_policies[receiver] + 1).
 var np_recv_reason: u64;
+var np_recv_mode: u64;       // recovery mode of a block: 0 originator, 1 receiver, 2 third party
 
 fn np_recv_policy(tok20: u64, sender20: u64, recv20: u64) -> u64 {
     np_recv_reason = 0;
@@ -237,6 +238,7 @@ fn np_recv_policy(tok20: u64, sender20: u64, recv20: u64) -> u64 {
             np_recv_reason = 2;
         }
     }
+    np_recv_mode = mode;
     if np_recv_reason != 0 && mode == 2 {
         let kw = np_tw(42);
         w_from_be(kw, k, 0, 32);
@@ -446,33 +448,6 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
 // ---- other precompiles: not modelled yet -----------------------------------
 
 
-// ---- AddressRegistry 0xfdc0.. (address_registry/, T3+) --------------------
-
-fn np_registry(caller20: u64, inp: u64, n: u64) -> u64 {
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_nosel();
-    }
-    let sel = np_be(inp, 4);
-    if sel == 0xfbea9d67 || sel == 0xd501235a {
-        // resolveRecipient(address) -> address / isVirtualAddress(address) -> bool
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
-            return np_rev_empty();
-        }
-        let a = np_arg_addr(inp, 0);
-        if sel == 0xd501235a {
-            return np_ret64(np_is_virtual(a));
-        }
-        if gas_tempo >= TEMPO_T3 && np_is_virtual(a) {
-            return np_uns(61);                  // get_master lookup
-        }
-        return np_ret_addr(a);
-    }
-    return np_uns(61);
-}
 
 // ---- TIP403Registry views ----------------------------------------------------
 
@@ -571,6 +546,9 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 64;
         return NP_OK;
     }
+    if sel == 0xa783dc99 {
+        return np_403_migrate(inp, n);               // migrateTransferPolicyIds
+    }
     if sel == 0x71ec67a3 {
         return np_403_modify(caller20, inp, n, 0);   // modifyPolicyWhitelist
     }
@@ -604,6 +582,9 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_403_views(sel, np_pid);
     }
+    if sel == 0xdda03d86 { return gd_set_recv(caller20, inp, n); }   // pc_guard.tl
+    if sel == 0xe111e611 { return gd_recv_view(inp, n); }
+    if sel == 0xb72b0c59 { return gd_validate_view(inp, n); }
     return np_uns(62);
 }
 
@@ -616,6 +597,88 @@ fn np_403_since(sel: u64) -> u64 {
     if sel == 0xe111e611 || sel == 0xb72b0c59 || sel == 0xdda03d86 { return TEMPO_T6; }
     if sel == 0x23143aff || sel == 0xa783dc99 { return TEMPO_T9; }
     return 0;
+}
+
+// migrateTransferPolicyIds(address[] tokens) -> uint256 (TIP-1092, T9+):
+// for each deployed, unregistered TIP-20 the token's legacy policy id (slot 7,
+// bytes 4..11) moves to the registry binding token_transfer_policies[token]
+// (slot 4: policy id | is_set byte 23) and the legacy field is deleted (a
+// read-modify-write of slot 7). Other addresses are skipped.
+fn np_403_migrate(inp: u64, n: u64) -> u64 {
+    if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+        return np_rev_empty();
+    }
+    let off = np_be(np_arg(inp, 0) + 24, 8);
+    if off > n - 4 || n - 4 - off < 32 || hd_iszero(inp + 4 + off, 24) == 0 {
+        return np_rev_empty();
+    }
+    let a = inp + 4 + off;
+    let cnt = np_be(a + 24, 8);
+    if cnt > (n - 4 - off - 32) / 32 {
+        return np_rev_empty();
+    }
+    let i = 0;
+    while i < cnt fuel 65536 {
+        if hd_iszero(a + 32 + 32 * i, 12) == 0 {
+            return np_rev_empty();
+        }
+        i = i + 1;
+    }
+    let r = np_mut();
+    if r != NP_OK {
+        return r;
+    }
+    let k = np_pb(58);
+    let v = np_pb(59);
+    let k7 = np_pb(60);
+    let v7 = np_pb(61);
+    let migrated = 0;
+    i = 0;
+    while i < cnt fuel 65536 {
+        let tk = a + 32 + 32 * i + 12;
+        i = i + 1;
+        if np_is_tip20(tk) == 0 {
+            continue;
+        }
+        r = np_acct_code(tk);
+        if r != NP_OK {
+            return r;
+        }
+        if np_flag == 0 {
+            continue;
+        }
+        hd_map(k, tk, 20, 4);
+        r = np_sload(np_a_403, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        if load8(v + 23) != 0 {
+            continue;
+        }
+        np_u64_32(k7, 7);
+        r = np_sload(tk, k7, v7);
+        if r != NP_OK {
+            return r;
+        }
+        hd_zero(v, 32);
+        hd_copy(v + 24, v7 + 4, 8);
+        store8(v + 23, 1);
+        r = np_sstore(np_a_403, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        r = np_sload(tk, k7, v7);
+        if r != NP_OK {
+            return r;
+        }
+        hd_zero(v7 + 4, 8);
+        r = np_sstore(tk, k7, v7);
+        if r != NP_OK {
+            return r;
+        }
+        migrated = migrated + 1;
+    }
+    return np_ret64(migrated);
 }
 
 // policy_exists(pid) into np_flag.
@@ -1800,10 +1863,30 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 3) == 0 || np_arg_addr_ok(inp, 4) == 0 {
             return np_rev_empty();
         }
-        if tf_str(inp, n, 6) == 0 || tf_sl != 0 {
-            return np_uns(73);                  // logoURI validation / write
+        if tf_str(inp, n, 6) == 0 {
+            return np_uns(73);                  // non-canonical logoURI argument
         }
-        return tf_create(caller20, inp, n);
+        // create_token_with_logo: validate_logo_uri up front (no gas), then
+        // create_token, then write_logo_uri on the new token
+        let lp = tf_sp;
+        let ll = tf_sl;
+        if ll > 256 {
+            return np_rev(E_LOGO_LONG);
+        }
+        if ll > 0 && np_logo_ok(lp, ll) == 0 {
+            return np_rev(E_LOGO_BAD);
+        }
+        r = tf_create(caller20, inp, n);
+        if r != NP_OK || ll == 0 {
+            return r;
+        }
+        let tok = tf_w(30);
+        hd_copy(tok, np_out + 12, 20);
+        r = np_t20_write_logo(tok, caller20, lp, ll);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret_addr(tok);
     }
     if sel == 0x35ec42c9 {
         if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
@@ -1829,6 +1912,7 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret_addr(t);
     }
-    return np_uns(74);                          // pre-T5 logo overload, unknown selectors
+    // createToken(..., logoURI) before T5, or not in ITIP20Factory
+    return np_unknown_sel(sel);
 }
 

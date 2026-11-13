@@ -5,7 +5,9 @@
 //
 // Tables (kv's numbering):
 //   1 HashedAccounts  key keccak(address) (32) -> nonce (8, big-endian) |
-//                     balance (32) | storage root (32) | code hash (32)
+//                     balance (32) | storage root (32) | code hash (32),
+//                     then a TIP-1108 config commitment (32) when non-zero:
+//                     the leaf's fifth (extension) item 0x00 || commitment
 //   2 HashedStorages  key keccak(address) | keccak(slot) (64) -> value (32,
 //                     non-zero; a zero slot is deleted)
 //   3 AccountsTrie    key nibble path -> branch node
@@ -351,6 +353,13 @@ fn td_db_leaf(k: u64) -> u64 {
         p = p + rlp_put_uint_be(p, v + 8, 32);
         p = p + rlp_put_bytes(p, v + 40, 32);
         p = p + rlp_put_bytes(p, v + 72, 32);
+        if vl == 136 {
+            // a config commitment: the leaf's extension item (state_kv.tl)
+            store8(p, 0xa1);
+            store8(p + 1, 0);
+            rlp_copy(p + 2, v + 104, 32);
+            p = p + 34;
+        }
         let l = mpt_wrap(out, pay, p - pay);
         td_item_leaf(k, out, l);
         return 0;
@@ -1099,10 +1108,10 @@ fn td_full_root(out32: u64) -> u64 {
     let ok = tdb_seek(1, z, 32);
     let first = td_sp;
     while ok == 1 fuel 1099511627776 {
-        let e = td_alloc(136);
+        let e = td_alloc(176);
         tdb_key(td_dbk);
         rlp_copy(e, td_dbk, 32);
-        tdb_val(e + 32);
+        store64(e + 168, tdb_val(e + 32));
         n = n + 1;
         ok = tdb_next();
     }
@@ -1112,7 +1121,7 @@ fn td_full_root(out32: u64) -> u64 {
     let sroot = td_tmp + 192;
     i = 0;
     while i < n fuel 1099511627776 {
-        let e = first + 136 * i;
+        let e = first + 176 * i;
         let sm = mpt_mark();
         let k = td_kbuf;
         let j = 0;
@@ -1145,6 +1154,14 @@ fn td_full_root(out32: u64) -> u64 {
         p = p + rlp_put_uint_be(p, e + 40, 32);
         p = p + rlp_put_bytes(p, sroot, 32);
         p = p + rlp_put_bytes(p, e + 104, 32);
+        if load64(e + 168) == 136 {
+            // a TIP-1108 config commitment (state_kv.tl's 136-byte value):
+            // the leaf's extension item 0x00 || commitment
+            store8(p, 0xa1);
+            store8(p + 1, 0);
+            rlp_copy(p + 2, e + 136, 32);
+            p = p + 34;
+        }
         let l = mpt_wrap(acc, pay, p - pay);
         mpt_put(e, 32, acc, l);
         i = i + 1;

@@ -873,6 +873,7 @@ fn main() -> u64 {
     nfin_init();
     nfin_chain = 4217;
     epoch_len = 21600;
+    if_epoch_len = epoch_len;
     fol_init();
     let chain = 4217;
     let inited = 0;
@@ -883,7 +884,12 @@ fn main() -> u64 {
             break;
         }
         let tag = get_tag();
-        if tag == 'C' {
+        if tag == 'V' {
+            // V <fork ordinal> <activation timestamp | n>: the chain spec
+            if imp_v_line() != 0 {
+                exit(41);
+            }
+        } else if tag == 'C' {
             chain = get_dec();
             nfin_chain = chain;
         } else if tag == 'B' {
@@ -992,6 +998,7 @@ fn main() -> u64 {
             }
             if sn_epoch_len != 0 {
                 epoch_len = sn_epoch_len;
+                if_epoch_len = epoch_len;
             }
             snap_last = imp_p_number;
             fol_ring_save();
@@ -1007,6 +1014,7 @@ fn main() -> u64 {
             // a chain whose epoch length is given (scripts/mixnet's
             // devnets) gets tempo's CurrentCommittee boundary system call
             imp_epoch_len = epoch_len;
+            if_epoch_len = epoch_len;
         } else if tag == '#' {
             skip_line();
         } else {

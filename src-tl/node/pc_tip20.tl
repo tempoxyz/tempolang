@@ -96,8 +96,10 @@ fn np_t20_role(tok: u64, acct20: u64, role32: u64) -> u64 {
     return NP_OK;
 }
 
-// validate_inbound_or_block (T6+): np_recv_policy answers NP_UNS for a block.
+// validate_inbound_or_block (T6+): a block leaves gd_pend set (pc_guard.tl);
+// the transfer or mint then moves the funds to the guard and calls gd_store.
 fn np_t20_inbound(tok: u64, orig20: u64, to20: u64) -> u64 {
+    gd_pend = 0;
     if gas_tempo < TEMPO_T6 {
         return NP_OK;
     }
@@ -109,15 +111,77 @@ fn np_t20_inbound(tok: u64, orig20: u64, to20: u64) -> u64 {
         return r;
     }
     if np_recv_reason != 0 {
-        return np_uns(15);                   // blocked inbound -> ReceivePolicyGuard escrow
+        return gd_block(orig20, to20);
     }
     return NP_OK;
 }
 
-// Recipient::resolve + validate.
+// Recipient::resolve (TIP-1022, T3+): a virtual recipient resolves to its
+// registered master through AddressRegistry.data[masterId] (a metered SLOAD
+// of 0xfdc0..), VirtualAddressUnregistered() when there is none. np_rv = 1
+// then, with the master in np_rv_m (the Recipient's target: balances,
+// policies, receive policy) and the virtual address in np_rv_v (events:
+// Transfer(from, virtual), then the hop Transfer(virtual, master)).
+// np_t20_rto(to20) is the target to use after the call.
+var np_rv: u64;
+var np_rv_m: u64;
+var np_rv_v: u64;
+
 fn np_t20_recipient(to20: u64) -> u64 {
+    np_rv = 0;
     if gas_tempo >= TEMPO_T3 && np_is_virtual(to20) {
-        return np_uns(10);                   // virtual recipient (address registry)
+        if np_rv_m == 0 {
+            np_rv_m = arena_alloc(32);
+            np_rv_v = arena_alloc(32);
+        }
+        hd_copy(np_rv_v, to20, 20);
+        let r = np_reg_master(np_rv_v, np_rv_m);
+        if r != NP_OK {
+            return r;
+        }
+        if hd_iszero(np_rv_m, 20) {
+            return np_rev(RG_E_UNREG);
+        }
+        np_rv = 1;
+    }
+    return NP_OK;
+}
+
+// The Recipient's target after np_t20_recipient(to20).
+fn np_t20_rto(to20: u64) -> u64 {
+    if np_rv {
+        return np_rv_m;
+    }
+    return to20;
+}
+
+// The Transfer event's recipient for a credit to to20: the virtual address
+// when to20 is the resolved master buffer.
+fn np_t20_evto(to20: u64) -> u64 {
+    if np_rv && to20 == np_rv_m {
+        return np_rv_v;
+    }
+    return to20;
+}
+
+// The forwarding Transfer(virtual, master, amount) of a virtual recipient.
+fn np_t20_hop(tok: u64, amount: u64) -> u64 {
+    if np_rv == 0 {
+        return NP_OK;
+    }
+    return np_t20_ev(tok, np_t_transfer, np_rv_v, np_rv_m, 2, amount);
+}
+
+// Recipient::resolve for the paths that do not model a virtual recipient
+// yet (channel reserve payouts, guard releases).
+fn np_t20_recipient_direct(to20: u64) -> u64 {
+    let r = np_t20_recipient(to20);
+    if r != NP_OK {
+        return r;
+    }
+    if np_rv {
+        np_rv = 0;
+        return np_uns(10);                   // virtual recipient on this path
     }
     return NP_OK;
 }
@@ -130,11 +194,12 @@ fn np_t20_valid_to(to20: u64) -> u64 {
 }
 
 // validate_transfer(spender or 0, from, to, amount word).
-fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to20: u64, amount: u64) -> u64 {
-    let r = np_t20_recipient(to20);
+fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to0: u64, amount: u64) -> u64 {
+    let r = np_t20_recipient(to0);
     if r != NP_OK {
         return r;
     }
+    let to20 = np_t20_rto(to0);
     r = np_t20_paused(tok);
     if r != NP_OK {
         return r;
@@ -284,7 +349,7 @@ fn np_t20_move(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
             return r;
         }
     }
-    return np_t20_ev(tok, np_t_transfer, from20, to20, 2, amount);
+    return np_t20_ev(tok, np_t_transfer, from20, np_t20_evto(to20), 2, amount);
 }
 
 fn np_ret_true() -> u64 {
@@ -298,7 +363,22 @@ fn np_t20_transfer(tok: u64, from20: u64, spender20: u64, to20: u64, amount: u64
     if r != NP_OK {
         return r;
     }
-    r = np_t20_move(tok, from20, to20, amount);
+    if gd_pend {
+        r = np_t20_move(tok, from20, np_a_guard, amount);
+        if r != NP_OK {
+            return r;
+        }
+        r = gd_store(tok, amount, 0, memo32);
+        if r != NP_OK {
+            return r;
+        }
+        if ret {
+            return np_ret_true();
+        }
+        np_out_len = 0;
+        return NP_OK;
+    }
+    r = np_t20_move(tok, from20, np_t20_rto(to20), amount);
     if r != NP_OK {
         return r;
     }
@@ -307,6 +387,10 @@ fn np_t20_transfer(tok: u64, from20: u64, spender20: u64, to20: u64, amount: u64
         if r != NP_OK {
             return r;
         }
+    }
+    r = np_t20_hop(tok, amount);
+    if r != NP_OK {
+        return r;
     }
     if ret {
         return np_ret_true();
@@ -341,12 +425,13 @@ fn np_t20_approve(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
     return np_ret_true();
 }
 
-fn np_t20_mint(tok: u64, sender20: u64, to20: u64, amount: u64, memo32: u64) -> u64 {
+fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u64 {
     // validate_mint
-    let r = np_t20_recipient(to20);
+    let r = np_t20_recipient(to0);
     if r != NP_OK {
         return r;
     }
+    let to20 = np_t20_rto(to0);
     r = np_t20_role(tok, sender20, np_r_issuer);
     if r != NP_OK {
         return r;
@@ -388,6 +473,14 @@ fn np_t20_mint(tok: u64, sender20: u64, to20: u64, amount: u64, memo32: u64) -> 
     if r != NP_OK {
         return r;
     }
+    // a blocked mint goes to the guard: Transfer(0, guard), Mint(guard), TransferBlocked
+    let blk = gd_pend;
+    let mto = to20;
+    let mmemo = memo32;
+    if blk {
+        mto = np_a_guard;
+        mmemo = 0;
+    }
     // _mint
     let ns = np_tw(6);
     w_add(ns, ts, amount);
@@ -406,7 +499,7 @@ fn np_t20_mint(tok: u64, sender20: u64, to20: u64, amount: u64, memo32: u64) -> 
         return np_rev(E_SUPPLY_CAP);
     }
     if gas_tempo < TEMPO_T8 {
-        r = np_t20_rewards_mint(tok, to20, amount);
+        r = np_t20_rewards_mint(tok, mto, amount);
         if r != NP_OK {
             return r;
         }
@@ -417,25 +510,41 @@ fn np_t20_mint(tok: u64, sender20: u64, to20: u64, amount: u64, memo32: u64) -> 
     if r != NP_OK {
         return r;
     }
-    r = np_t20_credit(tok, to20, amount);
+    r = np_t20_credit(tok, mto, amount);
     if r != NP_OK {
         return r;
     }
     let z = np_tb(16);
     hd_zero(z, 32);
-    r = np_t20_ev(tok, np_t_transfer, z, to20, 2, amount);
+    r = np_t20_ev(tok, np_t_transfer, z, np_t20_evto(mto), 2, amount);
     if r != NP_OK {
         return r;
     }
-    if memo32 != 0 {
-        r = np_t20_ev_memo(tok, z, to20, amount, memo32);
+    if mmemo != 0 {
+        r = np_t20_ev_memo(tok, z, to0, amount, mmemo);
         if r != NP_OK {
             return r;
         }
     }
-    r = np_t20_ev(tok, np_t_mint, to20, 0, 1, amount);
+    let mev = to0;
+    if blk {
+        mev = np_a_guard;
+    }
+    r = np_t20_ev(tok, np_t_mint, mev, 0, 1, amount);
     if r != NP_OK {
         return r;
+    }
+    if blk == 0 {
+        r = np_t20_hop(tok, amount);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    if blk {
+        r = gd_store(tok, amount, 1, memo32);
+        if r != NP_OK {
+            return r;
+        }
     }
     np_out_len = 0;
     return NP_OK;
@@ -1248,7 +1357,7 @@ fn np_t20_move_pre_t8(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
         r = np_t20_credit(tok, to20, amount);
         if r != NP_OK { return r; }
     }
-    return np_t20_ev(tok, np_t_transfer, from20, to20, 2, amount);
+    return np_t20_ev(tok, np_t_transfer, from20, np_t20_evto(to20), 2, amount);
 }
 
 
@@ -1550,6 +1659,12 @@ fn np_t20_supply_sub(tok: u64, amount: u64) -> u64 {
 }
 
 fn np_t20_burn_blocked(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64 {
+    return np_t20_burn_blocked_x(tok, sender20, from20, amount, 1);
+}
+
+// burn_blocked(msg_sender, owner, amount, check_protected): without the
+// check (ReceivePolicyGuard burnBlockedReceipt) the funds burn from the guard.
+fn np_t20_burn_blocked_x(tok: u64, sender20: u64, from20: u64, amount: u64, chk: u64) -> u64 {
     let r = NP_OK;
     if gas_tempo >= TEMPO_T3 {
         r = np_t20_paused(tok);
@@ -1565,9 +1680,11 @@ fn np_t20_burn_blocked(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64
     if r != NP_OK {
         return r;
     }
-    r = np_t20_burn_addr(tok, from20);
-    if r != NP_OK {
-        return r;
+    if chk {
+        r = np_t20_burn_addr(tok, from20);
+        if r != NP_OK {
+            return r;
+        }
     }
     r = np_policy_id(tok);
     if r != NP_OK {
@@ -1582,7 +1699,11 @@ fn np_t20_burn_blocked(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64
     }
     let z = np_tb(16);
     hd_zero(z, 32);
-    r = np_t20_move(tok, from20, z, amount);
+    let bf = from20;
+    if chk == 0 {
+        bf = np_a_guard;
+    }
+    r = np_t20_move(tok, bf, z, amount);
     if r != NP_OK {
         return r;
     }
@@ -2049,6 +2170,7 @@ fn np_t20_complete_quote(tok: u64, caller20: u64) -> u64 {
 
 const E_PERMIT_EXPIRED = 0x1a15a3cc;     // PermitExpired()
 const E_INVALID_SIG = 0x8baa579f;        // InvalidSignature()
+const E_ROOT_RETIRED = 0x5eb7b977;       // RootKeyRetired(address)
 
 // storage.keccak256: 30 + 6 per word, then the hash.
 fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
@@ -2090,9 +2212,6 @@ fn np_t20_domain(tok: u64, out32: u64) -> u64 {
 
 // permit(owner, spender, value, deadline, v, r, s).
 fn np_t20_permit(tok: u64, inp: u64) -> u64 {
-    if gas_tempo >= TEMPO_T14 {
-        return np_uns(18);                   // T14 retired root keys
-    }
     let owner = np_arg_addr(inp, 0);
     let spender = np_arg_addr(inp, 1);
     let dl = np_rx(25);
@@ -2158,6 +2277,12 @@ fn np_t20_permit(tok: u64, inp: u64) -> u64 {
     }
     if hd_iszero(rec, 20) || hd_eq(rec, owner, 20) == 0 {
         return np_rev(E_INVALID_SIG);
+    }
+    // the signature proves the owner's root key: from T14 it must not be retired
+    r = np_retired_root(owner);
+    if r != NP_OK { return r; }
+    if np_flag {
+        return np_rev_addr(E_ROOT_RETIRED, owner);
     }
     let w = np_rx(25);
     w_from_be(w, nv, 0, 32);
@@ -2248,7 +2373,13 @@ fn np_t20_set_logo(tok: u64, caller20: u64, p: u64, l: u64) -> u64 {
     if l > 0 && np_logo_ok(p, l) == 0 {
         return np_rev(E_LOGO_BAD);
     }
-    r = tf_store_str(tok, 5, p, l);
+    return np_t20_write_logo(tok, caller20, p, l);
+}
+
+// write_logo_uri after validate_logo_uri: store the string, emit
+// LogoURIUpdated(updater, newLogoURI).
+fn np_t20_write_logo(tok: u64, caller20: u64, p: u64, l: u64) -> u64 {
+    let r = tf_store_str(tok, 5, p, l);
     if r != NP_OK { return r; }
     if np_t_logo == 0 {
         np_t_logo = np_c32(0x85e241dac85a2158, 0x68931b91ac54f59c, 0xbac1b80f05dbc678, 0xb4376e4f2ce4c835);

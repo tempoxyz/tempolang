@@ -91,7 +91,8 @@ const ST_A_DSL = 184;     // persist pass: changed slot list head
 const ST_A_PRE = 192;     // address preimage persisted (state_kv.tl)
 const ST_A_SROOT = 200;   // 32: committed storage root (persisted mode)
 const ST_A_SRNEW = 232;   // 32: storage root as of the last persist pass
-const ST_A_SIZE = 264;
+const ST_A_CC = 264;      // 32: TIP-1108 config commitment, zero when none
+const ST_A_SIZE = 296;
 
 const ST_S_ACCT = 0;      // table key (40 bytes): account record, slot
 const ST_S_RAW = 8;       // 32: the slot itself
@@ -106,7 +107,7 @@ const ST_S_SIZE = 144;
 
 const ST_C_SIZE = 48;     // hash 32, addr, len
 
-const ST_J_REC = 96;      // kind, rec, nonce, exists|wiped<<1, 32, 32
+const ST_J_REC = 128;     // kind, rec, nonce, exists|wiped<<1, 32, 32, commitment 32
 const ST_J_CAP = 524288;
 const ST_D_CAP = 1048576;
 const ST_CN_CAP = 65536;  // code entries created since the last commit
@@ -457,6 +458,7 @@ fn st_jacct(a: u64) -> u64 {
     store64(r + 24, load64(a + ST_A_EXISTS) | (load64(a + ST_A_WIPED) << 1));
     st_cp32(r + 32, a + ST_A_BAL);
     st_cp32(r + 64, a + ST_A_CH);
+    st_cp32(r + 96, a + ST_A_CC);
     return 0;
 }
 
@@ -476,6 +478,7 @@ fn st_undo(r: u64) -> u64 {
         store64(e + ST_A_WIPED, load64(r + 24) >> 1);
         st_cp32(e + ST_A_BAL, r + 32);
         st_cp32(e + ST_A_CH, r + 64);
+        st_cp32(e + ST_A_CC, r + 96);
         st_dirty_a(e);
     } else {
         if st_canary == 1 {
@@ -497,6 +500,7 @@ fn st_touch(a: u64) -> u64 {
     store64(a + ST_A_NONCE, 0);
     st_zero32(a + ST_A_BAL);
     st_cp32(a + ST_A_CH, st_kempty);
+    st_zero32(a + ST_A_CC);
     st_dirty_a(a);
     return 0;
 }
@@ -645,6 +649,50 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     return IF_OK;
 }
 
+// TIP-1108 config commitment (node/iface.tl): zero for a missing account.
+// The tables only hold what this node wrote, so there is nothing to
+// validate here (the extension rule applies where a leaf is decoded).
+fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+    if st_ready == 0 {
+        return IF_UNAVAILABLE;
+    }
+    let a = st_aget(addr20);
+    if a == 0 || load64(a + ST_A_EXISTS) == 0 {
+        st_zero32(out32);
+        return IF_OK;
+    }
+    st_cp32(out32, a + ST_A_CC);
+    return IF_OK;
+}
+
+fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+    if st_ready == 0 {
+        return IF_UNAVAILABLE;
+    }
+    let a = st_amk(addr20);
+    if a == ST_FULL {
+        return IF_UNAVAILABLE;
+    }
+    st_touch(a);
+    st_jacct(a);
+    st_cp32(a + ST_A_CC, h32);
+    st_dirty_a(a);
+    return IF_OK;
+}
+
+// The account leaf's extension item (alloy-trie account-ext, Tempo's
+// encode_config_commitment): nothing for a zero commitment, else the RLP
+// string 0x00 || cc32 (0xa1, 0x00, 32 bytes). Returns the bytes written.
+fn st_put_ext(p: u64, cc32: u64) -> u64 {
+    if st_is_zero32(cc32) == 1 {
+        return 0;
+    }
+    store8(p, 0xa1);
+    store8(p + 1, 0);
+    st_cp32(p + 2, cc32);
+    return 34;
+}
+
 // SELFDESTRUCT: remove addr20's account and all of its storage (see the
 // header). A missing account is left alone.
 fn state_destroy(addr20: u64) -> u64 {
@@ -664,6 +712,7 @@ fn state_destroy(addr20: u64) -> u64 {
     store64(a + ST_A_NONCE, 0);
     st_zero32(a + ST_A_BAL);
     st_cp32(a + ST_A_CH, st_kempty);
+    st_zero32(a + ST_A_CC);
     st_dirty_a(a);
     st_nwiped = st_nwiped + 1;
     if st_canary == 4 {
@@ -806,6 +855,7 @@ fn st_put_acct(a: u64) -> u64 {
         p = p + rlp_put_uint_be(p, a + ST_A_BAL, 32);
         p = p + rlp_put_bytes(p, sroot, 32);
         p = p + rlp_put_bytes(p, a + ST_A_CH, 32);
+        p = p + st_put_ext(p, a + ST_A_CC);
         let l = mpt_wrap(acc, pay, p - pay);
         mm_root_node = st_atrie;
         mm_put(st_nibbles(a + ST_A_HKEY), 64, acc, l);
@@ -885,6 +935,7 @@ fn state_root_full(out32: u64) -> u64 {
         let a = st_aslab + ST_A_SIZE * i;
         if load64(a + ST_A_EXISTS) == 1 {
             sr_account(a + ST_A_ADDR, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH);
+            sr_account_ext(a + ST_A_CC);
             let s = load64(a + ST_A_SLOTS);
             while s != 0 fuel 1099511627776 {
                 sr_slot(s + ST_S_RAW, s + ST_S_VAL);
@@ -992,7 +1043,15 @@ fn st_load_acct(addr20: u64, hkey32: u64, nonce: u64, bal32: u64, ch32: u64) -> 
     store64(e + ST_A_NONCE, nonce);
     st_cp32(e + ST_A_BAL, bal32);
     st_cp32(e + ST_A_CH, ch32);
+    st_zero32(e + ST_A_CC);
     return e;
+}
+
+// The config commitment of a record st_load_acct returned (loaders only:
+// no journal, no dirty mark).
+fn st_load_cc(e: u64, cc32: u64) -> u64 {
+    st_cp32(e + ST_A_CC, cc32);
+    return 0;
 }
 
 fn st_load_slot(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {

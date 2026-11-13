@@ -34,7 +34,7 @@ head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application
   --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$RPC" | jq -r .result)"; }
 {
   if [ "$NEXT" -gt 1 ]; then
-    gzip -dc "$R/tests/node/vectors/${NET}_genesis.txt.gz" | awk '/^[CE] / { print } /^B / { exit }'
+    gzip -dc "$R/tests/node/vectors/${NET}_genesis.txt.gz" | awk '/^[CEV] / { print } /^B / { exit }'
   else
     gzip -dc "$R/tests/node/vectors/${NET}_genesis.txt.gz" | awk '/^B [1-9]/ { exit } { print }'
   fi

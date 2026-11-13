@@ -461,6 +461,22 @@ trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
 
+Every backend carries an account's TIP-1108 config commitment (T14+): Tempo
+stores it as alloy-trie's account extension, a fifth leaf item 0x00 || hash
+present only when non-zero, so leaves with one decode from witnesses and
+re-encode byte for byte (`state_config_commitment` /
+`state_set_config_commitment` in `iface.tl`; tl-store keeps it in the
+account record, its journal, the voter overlays, the persisted 136-byte
+account value and `TLSNAP02` snapshots). An extension Tempo would not decode
+(malformed, or any before T14) reads as invalid and makes the block's root
+unavailable; the prestate table, which never sees extensions, answers
+unavailable from T14. tl-exec loads each account's registration from it at
+T14+ (`tempo.tl` `tp_cc_load`, behind `RootKeyRetired` and
+`tempo_registered`); an unknown commitment makes the tx unavailable. Writes
+come from the ConfigurableAccount precompile, which the node does not model
+yet. `tests/node/state` and `state_full` check the roots against
+alloy-trie's for leaves with extensions.
+
 Vectors are text lines: `fetch.sh` writes `B/T/F/R` (and with PRE=1 the
 prestate `A/S`), `genesis.sh` the chain and genesis alloc (`C/G/A/S`),
 `fetch_witness.sh` adds `W`, `fetch_state.sh` the post-state `H/X/Y/Z`
@@ -476,7 +492,20 @@ state roots. The fix pass repeats until no block lists a collapse sibling (a
 fetched sibling can unmask a deeper one).
 `tests/node/vectors/` pins presto and moderato blocks across the T1, T4 and T7
 forks, genesis ranges, an EIP-7702 block and TIP20ChannelReserve opens before
-T7, between T7 and T12 and from T12.
+T7, between T7 and T12 and from T12, and T13 blocks with witnesses that mix
+payment and non-payment txs (`presto_lanes_*`).
+
+Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
+non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
+T5 and v3 (32 trailing calldata bytes allowed on static payment calls) from
+T15; it stays in the non-shared section while its gas fits the gas limit
+less the shared gas limit and, unless a payment, the header's general gas
+limit, else it and every later tx spill into the incentive section, which
+from T4 rejects the block (`incentive_gas`). The import driver prints a
+`lanes` and a `classify` (every tx under v1, v2 and v3) summary, and on the
+first mixed block before and from T4 re-executes it with the general gas
+limit at the block's non-payment gas (must still pass) and one below it
+(`incentive_gas` from T4, accepted before).
 
 Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`
 (every driver over every vector plus gap, reorder, genesis and capacity
@@ -485,7 +514,14 @@ canaries, compared line by line with `expected.txt`), `fee`, `pc`,
 `genesis.sh` + `fetch.sh` range, a from-genesis replay), `snap`
 (snapshot, resume, equal end roots and corruption canaries), `fin`
 (certificates across an epoch boundary) and `paths` (factory, roles, FeeAMM
-and fee distribution checked for gas, receipts and post-state). Set
+and fee distribution checked for gas, receipts and post-state), `dkg`
+(`node/dkg.tl`, the T15 boundary DKG outcome check, over real presto and
+moderato boundary blocks with their ValidatorConfigV2 slots at N - 1, plus
+extra data, V2 state and SocketAddr / IpAddr canaries, and mainnet block
+48859199 through the importer with T15 scheduled by `K` lines, where the
+real outcome passes and mutated ones reject as `dkg_outcome`). import.tl
+runs the check before a T15 block's txs; `sources.sh` links `dkg.tl` with
+real exec and `dkg_stub.tl` (unavailable) otherwise. Set
 `WS_DEBUG = 1` in `state_store.tl` to print a block's write set and witness
 misses when a root differs.
 

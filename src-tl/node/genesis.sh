@@ -2,6 +2,7 @@
 # Genesis vectors for the import driver: block 0 of a chain with the
 # chainspec genesis it must match.
 #   C <chain id>
+#   V <fork ordinal> <timestamp>              per scheduled hardfork (forks.sh)
 #   G <nonce> <timestamp> <gas limit> <base fee> <extra data> <mix hash> <coinbase>
 #   B 0 <hash> 0
 #   A <addr> <balance32> <nonce> <code>     per genesis alloc account
@@ -19,6 +20,7 @@ jq -r '
   def num: if type == "number" then . else (ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 elif $c >= 65 then $c - 55 else $c - 48 end))) end;
   "C \(.config.chainId)",
   "G \(.nonce | pad) \(.timestamp | num) \(.gasLimit | num) \(.baseFeePerGas | num) \(.extraData // "0x") \(.mixHash // "0x00") \(.coinbase // "0x0000000000000000000000000000000000000000")"' "$G"
+sh "$D/forks.sh" "$G"
 sh "$D/fetch.sh" "$RPC" 0 1 > "$TMP"
 grep '^B' "$TMP"
 jq -r '

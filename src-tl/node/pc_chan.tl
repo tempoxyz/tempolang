@@ -3,11 +3,13 @@
 // crates/precompiles/src/tip20_channel_reserve/{mod.rs,dispatch.rs},
 // tip20/mod.rs channel_reserve_transfer, storage_credits/mod.rs.
 //
-// open on every fork (pre-T12: recipient-role check and
-// system_transfer_from; T12+: channel_reserve_transfer), with the
-// handler-seeded open context hash (handler.tl hd_chctx). T12+ paths
-// (mainnet since T12): topUp, requestClose, settle, close, withdraw and the
-// views. getChannelStatesBatch and the other pre-T12 paths answer NP_UNS.
+// open, topUp, requestClose, settle, close and withdraw on every fork
+// (pre-T12: ensure_authorized_as role checks, system_transfer_from into the
+// reserve and TIP20 transfer out of it, with the state write or delete
+// before the transfer; T12+: channel_reserve_transfer, state committed after
+// delivery), with the handler-seeded open context hash (handler.tl
+// hd_chctx), and the views. getChannelStatesBatch and getVoucherDigest
+// answer NP_UNS.
 //
 // Layout: channel_states 0 (mapping bytes32 -> PackedChannelState: settled
 // u96 bytes 20..32, deposit u96 bytes 8..20, close_requested_at u32 bytes
@@ -28,6 +30,7 @@ const CH_E_CAPTURE = 0xc91833a1;
 const CH_E_NOT_READY = 0x02b81e29;
 const CH_E_OVERFLOW = 0x1132981b;
 const CH_E_INVALID_TOKEN = 0xc1ab6dc1;   // TIP20Error::InvalidToken()
+const CH_E_ROOT_RETIRED = 0x5eb7b977;    // RootKeyRetired(address)
 
 var ch_inited: u64;
 var ch_a: u64;           // 0x4d50.. (20 bytes)
@@ -467,7 +470,32 @@ fn ch_delete(payer20: u64) -> u64 {
     return ch_credit_slots(payer20, ch_bal - before);
 }
 
-// ---- operations (T12+) -------------------------------------------------------
+// ---- operations ---------------------------------------------------------------
+// T12+ moves tokens with channel_reserve_transfer after the policy checks;
+// before T12 each operation keeps its legacy order: ensure_authorized_as,
+// the state write or delete, then TIP20 transfer(self, ...) (settle, close,
+// withdraw) or system_transfer_from (topUp).
+
+// ensure_authorized_as([(who, role)]) on token tok.
+fn ch_auth_as(tok: u64, who20: u64, role: u64) -> u64 {
+    let r = np_policy_id(tok);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_auth_as(np_pid, who20, role);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag == 0 {
+        return np_rev(E_POLICY_FORBIDS);
+    }
+    return NP_OK;
+}
+
+// TIP20 transfer(self, {to, amount}): the reserve sends amount word.
+fn ch_send(tok: u64, to20: u64, amount: u64) -> u64 {
+    return np_t20_transfer(tok, ch_a, 0, to20, amount, 0, 0);
+}
 
 // Common prologue: preserve, channel id, existing state.
 fn ch_prologue(inp: u64) -> u64 {
@@ -508,8 +536,17 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
     let dep = np_tw(51);
     ch_deposit(dep);
     if w_is_zero(add) == 0 {
-        if gas_tempo >= TEMPO_T14 {
-            return np_uns(86);                  // retired root check (TIP-1113)
+        // ensure_voucher_signer_active(expected_signer(descriptor))
+        let sg = ch_signer(inp);
+        if hd_iszero(sg, 20) {
+            sg = payer;
+        }
+        r = np_retired_root(sg);
+        if r != NP_OK {
+            return r;
+        }
+        if np_flag {
+            return np_rev_addr(CH_E_ROOT_RETIRED, sg);
         }
         w_add(dep, dep, add);
         if ch_fits96(dep) == 0 {
@@ -522,21 +559,37 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
             return r;
         }
         let payee = ch_payee(inp);
-        r = np_t20_recipient(payee);
+        r = np_t20_recipient_direct(payee);
         if r != NP_OK {
             return r;
         }
-        r = ch_xfer_auth(tok, caller20, payee);
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_recv_auth(tok, ch_rps(caller20), payee);
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_crt(tok, caller20, ch_a, add, caller20);
-        if r != NP_OK {
-            return r;
+        if gas_tempo >= TEMPO_T12 {
+            r = ch_xfer_auth(tok, caller20, payee);
+            if r != NP_OK {
+                return r;
+            }
+            r = ch_recv_auth(tok, ch_rps(caller20), payee);
+            if r != NP_OK {
+                return r;
+            }
+            r = ch_crt(tok, caller20, ch_a, add, caller20);
+            if r != NP_OK {
+                return r;
+            }
+        } else {
+            r = ch_auth_as(tok, payee, NP_ROLE_RECIPIENT);
+            if r != NP_OK {
+                return r;
+            }
+            // system_transfer_from(self, payer, additional)
+            r = np_t20_validate(tok, 0, caller20, ch_a, add);
+            if r != NP_OK {
+                return r;
+            }
+            r = np_t20_move(tok, caller20, ch_a, add);
+            if r != NP_OK {
+                return r;
+            }
         }
     }
     if had {
@@ -631,22 +684,38 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let payer = ch_payer(inp);
     let payee = ch_payee(inp);
-    r = np_t20_recipient(payee);
-    if r != NP_OK {
-        return r;
-    }
-    r = ch_xfer_auth(tok, payer, payee);
-    if r != NP_OK {
-        return r;
-    }
-    r = ch_crt(tok, ch_a, payee, delta, ch_rps(payer));
-    if r != NP_OK {
-        return r;
-    }
-    ch_put96(20, cum);
-    r = np_sstore(ch_a, ch_sk, ch_st);
-    if r != NP_OK {
-        return r;
+    if gas_tempo >= TEMPO_T12 {
+        r = np_t20_recipient_direct(payee);
+        if r != NP_OK {
+            return r;
+        }
+        r = ch_xfer_auth(tok, payer, payee);
+        if r != NP_OK {
+            return r;
+        }
+        r = ch_crt(tok, ch_a, payee, delta, ch_rps(payer));
+        if r != NP_OK {
+            return r;
+        }
+        ch_put96(20, cum);
+        r = np_sstore(ch_a, ch_sk, ch_st);
+        if r != NP_OK {
+            return r;
+        }
+    } else {
+        r = ch_auth_as(tok, payer, NP_ROLE_SENDER);
+        if r != NP_OK {
+            return r;
+        }
+        ch_put96(20, cum);
+        r = np_sstore(ch_a, ch_sk, ch_st);
+        if r != NP_OK {
+            return r;
+        }
+        r = ch_send(tok, payee, delta);
+        if r != NP_OK {
+            return r;
+        }
     }
     let d = ch_b + 640;
     w_to_be(d, 0, cum);
@@ -691,14 +760,41 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
     let refund = np_tw(55);
     w_sub(refund, dep, cap);
     let tok = ch_token(inp);
+    let payer = ch_payer(inp);
+    let payee = ch_payee(inp);
+    if gas_tempo < TEMPO_T12 {
+        r = ch_delete(payer);
+        if r != NP_OK {
+            return r;
+        }
+        r = ch_tok_ok(tok);
+        if r != NP_OK {
+            return r;
+        }
+        if w_is_zero(delta) == 0 {
+            r = ch_auth_as(tok, payer, NP_ROLE_SENDER);
+            if r != NP_OK {
+                return r;
+            }
+            r = ch_send(tok, payee, delta);
+            if r != NP_OK {
+                return r;
+            }
+        }
+        if w_is_zero(refund) == 0 {
+            r = ch_send(tok, payer, refund);
+            if r != NP_OK {
+                return r;
+            }
+        }
+        return ch_closed_ev(payer, payee, cap, refund);
+    }
     r = ch_tok_ok(tok);
     if r != NP_OK {
         return r;
     }
-    let payer = ch_payer(inp);
-    let payee = ch_payee(inp);
     if w_is_zero(delta) == 0 {
-        r = np_t20_recipient(payee);
+        r = np_t20_recipient_direct(payee);
         if r != NP_OK {
             return r;
         }
@@ -712,7 +808,7 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
         }
     }
     if w_is_zero(refund) == 0 {
-        r = np_t20_recipient(payer);
+        r = np_t20_recipient_direct(payer);
         if r != NP_OK {
             return r;
         }
@@ -725,10 +821,15 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    return ch_closed_ev(payer, payee, cap, refund);
+}
+
+// ChannelClosed(id, payer, payee; settledToPayee, refundedToPayer).
+fn ch_closed_ev(payer20: u64, payee20: u64, settled: u64, refund: u64) -> u64 {
     let d = ch_b + 640;
-    w_to_be(d, 0, cap);
+    w_to_be(d, 0, settled);
     w_to_be(d, 32, refund);
-    r = ch_emit(ch_t_closed, payer, payee, d, 64);
+    let r = ch_emit(ch_t_closed, payer20, payee20, d, 64);
     np_out_len = 0;
     return r;
 }
@@ -752,13 +853,31 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
     ch_settled(set);
     let refund = np_tw(55);
     w_sub(refund, dep, set);
+    if gas_tempo < TEMPO_T12 {
+        r = ch_delete(payer);
+        if r != NP_OK {
+            return r;
+        }
+        if w_is_zero(refund) == 0 {
+            let t = ch_token(inp);
+            r = ch_tok_ok(t);
+            if r != NP_OK {
+                return r;
+            }
+            r = ch_send(t, payer, refund);
+            if r != NP_OK {
+                return r;
+            }
+        }
+        return ch_closed_ev(payer, ch_payee(inp), set, refund);
+    }
     if w_is_zero(refund) == 0 {
         let tok = ch_token(inp);
         r = ch_tok_ok(tok);
         if r != NP_OK {
             return r;
         }
-        r = np_t20_recipient(payer);
+        r = np_t20_recipient_direct(payer);
         if r != NP_OK {
             return r;
         }
@@ -771,12 +890,7 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let d = ch_b + 640;
-    w_to_be(d, 0, set);
-    w_to_be(d, 32, refund);
-    r = ch_emit(ch_t_closed, payer, ch_payee(inp), d, 64);
-    np_out_len = 0;
-    return r;
+    return ch_closed_ev(payer, ch_payee(inp), set, refund);
 }
 
 // State words (settled, deposit, closeRequestedAt) of ch_st at out.
@@ -883,8 +997,17 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
     if w_is_zero(dep) {
         return np_rev(CH_E_ZERO_DEPOSIT);
     }
-    if gas_tempo >= TEMPO_T14 {
-        return np_uns(87);                      // retired root check (TIP-1113)
+    // ensure_voucher_signer_active(authorizedSigner, else msg_sender)
+    let sg = signer;
+    if hd_iszero(sg, 20) {
+        sg = caller20;
+    }
+    r = np_retired_root(sg);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag {
+        return np_rev_addr(CH_E_ROOT_RETIRED, sg);
     }
     // enclosing_channel_open_context_hash: t_read of slot 3
     r = np_use(gp(GP_WARM));
@@ -937,7 +1060,7 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
     if hd_iszero(tv, 32) == 0 {
         return np_rev(CH_E_EXISTS);
     }
-    r = np_t20_recipient(payee);                // Recipient::resolve(payee)
+    r = np_t20_recipient_direct(payee);                // Recipient::resolve(payee)
     if r != NP_OK {
         return r;
     }
@@ -1021,9 +1144,6 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let sel = np_be(inp, 4);
     if sel == 0xdc48471e || sel == 0x675402e5 || sel == 0x97fb5104 || sel == 0x73b57f74 || sel == 0x41e2c664 {
-        if gas_tempo < TEMPO_T12 {
-            return np_uns(80);                  // pre-T12 channel paths
-        }
         let na = 7;
         if sel == 0xdc48471e { na = 8; }
         if sel == 0x97fb5104 { na = 9; }
@@ -1124,6 +1244,55 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret32(ch_bw(31));
     }
-    return np_uns(88);                          // batch views, other selectors
+    if sel == 0x956c8327 {
+        return np_ret64(900);                   // CLOSE_GRACE_PERIOD()
+    }
+    if sel == 0x94739e87 {
+        return np_ret32(ch_vth);                // VOUCHER_TYPEHASH()
+    }
+    if sel == 0xf3b349e8 {
+        // getVoucherDigest(bytes32 channelId, uint96 cumulativeAmount)
+        if np_need(n, 2) == 0 || ch_u96_ok(inp, 1) == 0 {
+            return np_rev_empty();
+        }
+        r = ch_digest(np_arg(inp, 0), np_arg(inp, 1), ch_bw(31));
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret32(ch_bw(31));
+    }
+    if sel == 0xd1f4cda2 {
+        // getChannelStatesBatch(bytes32[]) -> ChannelState[] (3 words each)
+        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+            return np_rev_empty();
+        }
+        let off = np_be(np_arg(inp, 0) + 24, 8);
+        if off > n - 4 || n - 4 - off < 32 || hd_iszero(inp + 4 + off, 24) == 0 {
+            return np_rev_empty();
+        }
+        let cnt = np_be(inp + 4 + off + 24, 8);
+        if cnt > (n - 4 - off - 32) / 32 {
+            return np_rev_empty();
+        }
+        if 64 + 96 * cnt > NP_OUTCAP {
+            return np_uns(88);                  // past the output buffer
+        }
+        let i = 0;
+        while i < cnt fuel 65536 {
+            hd_copy(ch_id, inp + 4 + off + 32 + 32 * i, 32);
+            r = ch_load();
+            if r != NP_OK {
+                return r;
+            }
+            ch_state_out(np_out + 64 + 96 * i);
+            i = i + 1;
+        }
+        hd_zero(np_out, 64);
+        store8(np_out + 31, 32);
+        hd_put64be(np_out + 56, cnt);
+        np_out_len = 64 + 96 * cnt;
+        return NP_OK;
+    }
+    return np_unknown_sel(sel);
 }
 

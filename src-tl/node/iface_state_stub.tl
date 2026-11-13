@@ -29,6 +29,14 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
+fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
 fn state_destroy(addr20: u64) -> u64 {
     return IF_UNAVAILABLE;
 }

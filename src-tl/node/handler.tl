@@ -320,10 +320,13 @@ fn hd_sel(k: u64) -> u64 {
     return hd_get32be(hd_cdata[k]);
 }
 
+var hd_ut_read: u64;     // 1 when hd_resolve_token read user_tokens[fee_payer]
+
 // Resolves hd_fee_token for tx paid by hd_fee_payer (sender20 the signer),
 // max_fee32 = gas_limit * max_fee_per_gas scaled (32 bytes BE, word in
 // maxw). Returns IF_OK or IF_INVALID (no fallback token covers max_fee).
 fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
+    hd_ut_read = 0;
     let ty = po[tx];
     let aa = ty == TX_TEMPO;
     hd_calls_of(tx);
@@ -345,6 +348,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     hd_map(k, hd_fee_payer, 20, HD_FM_USER);
     let v = hd_tw(14);
     hd_sload(hd_a_fm, k, v);
+    hd_ut_read = 1;
     if hd_iszero(v, 32) == 0 {
         hd_copy(hd_fee_token, v + 12, 20);
         return IF_OK;
@@ -893,6 +897,12 @@ fn exec_start() -> u64 {
 
 fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let r = hd_exec_tx(tx, sender, env);
+    if tp_cc_bad != 0 {
+        // a T14+ account's config commitment (TIP-1113 root-key
+        // retirement) was unknown: the result may be wrong, not invalid
+        hd_aa_unsup = 90;
+        r = IF_UNAVAILABLE;
+    }
     if HD_TXDEBUG == 1 && if_txquiet == 0 {
         put(84); put(88); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(if_gas_used); put(32); put_num(r);
         if r == IF_UNAVAILABLE { put(32); put(85); put(32); put_num(hd_aa_unsup); put(32); put_num(evm_unsupported); }
@@ -960,8 +970,18 @@ fn hd_chctx_get() -> u64 {
 // bump and the warm set (evm2 eip1559.rs:86 before_execution), and after
 // refunds and the floor, before the journal closes (settle_transaction).
 fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
+    hd_aa_init();
+    hd_kc_transient(hd_sender);      // resolve_fee_context: set_tx_origin
     let coll = hd_tw(4);
     hd_spend(coll, gl, ev_price);
+    // resolve_fee_context runs inside the transaction's journal: the
+    // user_tokens[fee_payer] read (fee_manager.rs resolve_fee_token) leaves
+    // the slot warm. Non-0x76 txs resolve before sx_tx_begin, so warm it here.
+    if hd_ut_read == 1 && po[hd_ctx_tx] != TX_TEMPO {
+        let k = hd_tw(13);
+        hd_map(k, hd_fee_payer, 20, HD_FM_USER);
+        hd_sload(hd_a_fm, k, hd_tw(14));
+    }
     return hd_fee_pre(coll);
 }
 

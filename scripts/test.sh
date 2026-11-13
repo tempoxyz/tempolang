@@ -285,7 +285,7 @@ fi
 # The node's groups (tests/node/<group>/run.sh): chain vectors per area, the
 # TIP-20 precompile against the tl0 interpreter (pc), the DEX precompile
 # against chain receipts (pc/dex) and P-384 vectors (pc/p384.sh).
-for g in chan fee fin keychain paths state state_full pc pc/dex pc/p384; do
+for g in chan dkg fee fin keychain paths state state_full pc pc/dex pc/p384; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;

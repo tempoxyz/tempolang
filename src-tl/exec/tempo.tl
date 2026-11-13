@@ -36,6 +36,9 @@ var tp_env: u64;          // TPE record handed to the precompile seams
 var tp_env_ext: u64;      // nonzero: a caller-owned env record (node adapter)
 var tp_cred: u64;         // STORAGE_CREDITS_ADDRESS 0x1060..00 as a word
 var tp_reg: [u8; 65536];  // configurable-account registration per account slot (SX_MAXA)
+var tp_cc: u64;           // 32 * SX_MAXA: the slot's TIP-1108 config commitment as loaded (node build)
+var tp_cc_bad: u64;       // the node could not give a loaded account's commitment (state_config_commitment's
+                          // status, sticky until tempo_cc_reset): the embedder makes the block unavailable
 var tp_caller: u64;       // 1 + account slot of the caller for a top-level precompile call, else 0
 var tp_unsup: u64;        // count of seam calls answered IF_UNAVAILABLE
 var tp_miss: u64;         // 1: state.tl misses load from state_* (node adapter)
@@ -87,6 +90,56 @@ fn tempo_set_millis(m: u64) -> u64 {
 // account extension carries a non-zero config commitment), or clears it.
 fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
     tp_reg[sx_slot(addr_w)] = on;
+    return 0;
+}
+
+// 1 when the account at addr_w (loaded into state.tl if new) is a
+// registered configurable account: from T14 on, its root key is retired
+// (TIP-1113). The node fills tp_reg from the account's config commitment
+// when exec first loads it (tp_miss_acct); precompiles ask here.
+fn tempo_registered(addr_w: u64) -> u64 {
+    return tp_reg[sx_slot(addr_w)];
+}
+
+// Starts a block: forgets an earlier block's unavailable commitment.
+fn tempo_cc_reset() -> u64 {
+    tp_cc_bad = 0;
+    return 0;
+}
+
+// Slot i's registration from the node's config commitment (addr20, the
+// account's 20 bytes): before T14 no account has one, so the node is not
+// asked. The commitment is the account extension of Tempo's state
+// (node/iface.tl state_config_commitment); a status other than IF_OK
+// leaves the account unregistered and sets tp_cc_bad.
+fn tp_cc_load(i: u64, addr20: u64) -> u64 {
+    tp_reg[i] = 0;
+    if tz_tempo < TEMPO_T14 {
+        return 0;
+    }
+    if tp_cc == 0 {
+        tp_cc = arena_alloc(32 * 65536);
+    }
+    let c = tp_cc + 32 * i;
+    let st = state_config_commitment(addr20, c);
+    if st != IF_OK {
+        if tp_cc_bad == 0 {
+            tp_cc_bad = st;
+        }
+        let k = 0;
+        while k < 32 fuel 32 {
+            store8(c + k, 0);
+            k = k + 1;
+        }
+        return 0;
+    }
+    let k = 0;
+    while k < 32 fuel 32 {
+        if load8(c + k) != 0 {
+            tp_reg[i] = 1;
+        }
+        k = k + 1;
+    }
     return 0;
 }
 
@@ -747,6 +800,7 @@ fn tp_miss_acct(i: u64) -> u64 {
     }
     let b = tp_mb;
     w_to_be(b, 0, sx_addr + 32 * i);
+    tp_cc_load(i, b + 12);
     tp_load_failed = 0;
     tp_live_empty = 0;
     tp_cur = i;

@@ -24,14 +24,15 @@
 //       a truncated file or full slabs).
 //
 // File, little-endian u64 words:
-//   header (SN_HDR bytes): magic "TLSNAP01", chain, number, timestamp ms,
+//   header (SN_HDR bytes): magic "TLSNAP02" ("TLSNAP01" still loads:
+//     accounts without the commitment), chain, number, timestamp ms,
 //     gas limit, gas used, base fee, excess blob gas, blob gas used, epoch
 //     length, accounts, slots, codes, fin seen, fin round epoch, fin round
 //     view, fin next slot, fin valid[8], fin epoch[8], block hash (32),
 //     state root (32), fin identities (8 x 96)
 //   accounts (existing ones): address (32, zero padded), nonce, balance
-//     (32), code hash (32), slot count; then its nonzero slots: slot (32),
-//     value (32)
+//     (32), code hash (32), TIP-1108 config commitment (32, zero when
+//     none), slot count; then its nonzero slots: slot (32), value (32)
 //   codes (every code entry): hash (32), length, bytes (padded to 8)
 //   trailer: magic "TLSNAPEN", total bytes before it
 // Account and slot trie keys are re-hashed on load (not stored), so the
@@ -40,7 +41,8 @@
 
 const SN_HDR = 1096;
 const SN_BUF = 67108864;
-const SN_ACC = 112;
+const SN_ACC = 144;
+const SN_ACC1 = 112;   // TLSNAP01: no commitment
 
 var sn_ready: u64;
 var sn_buf: u64;       // write buffer
@@ -232,6 +234,9 @@ fn sn_magic(p: u64, last: u64) -> u64 {
     store8(p + 5, 'P');
     if last == 0 {
         store8(p + 6, '0');
+        store8(p + 7, '2');
+    } else if last == 2 {
+        store8(p + 6, '0');
         store8(p + 7, '1');
     } else {
         store8(p + 6, 'E');
@@ -309,6 +314,7 @@ fn snap_write(epoch_len: u64) -> u64 {
             sn_u64(load64(a + ST_A_NONCE));
             sn_b32(a + ST_A_BAL);
             sn_b32(a + ST_A_CH);
+            sn_b32(a + ST_A_CC);
             sn_u64(sn_nslots(a));
             let s = load64(a + ST_A_SLOTS);
             while s != 0 fuel 1099511627776 {
@@ -409,6 +415,11 @@ fn snap_load() -> u64 {
     syscall6(3, fd, 0, 0, 0, 0, 0);
     let mg = sn_scr;
     sn_magic(mg, 0);
+    let acc = SN_ACC;
+    if size >= 8 && st_eq(h, mg, 8) == 0 {
+        sn_magic(mg, 2);
+        acc = SN_ACC1;
+    }
     if got != size || size < SN_HDR + 16 || st_eq(h, mg, 8) == 0 {
         return sn_bad(0);
     }
@@ -428,7 +439,7 @@ fn snap_load() -> u64 {
     let hk = sn_scr + 32;
     let i = 0;
     while i < na fuel 1099511627776 {
-        if p + SN_ACC > end {
+        if p + acc > end {
             return sn_bad(num);
         }
         st_keccak256(p, 20, hk);
@@ -436,8 +447,11 @@ fn snap_load() -> u64 {
         if a == 0 {
             return sn_bad(num);
         }
-        let k = load64(p + 104);
-        p = p + SN_ACC;
+        let k = load64(p + acc - 8);
+        if acc == SN_ACC {
+            st_load_cc(a, p + 104);
+        }
+        p = p + acc;
         if k > (end - p) / 64 {
             return sn_bad(num);
         }

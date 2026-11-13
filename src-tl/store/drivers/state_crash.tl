@@ -6,7 +6,9 @@
 //     Each scenario: a fresh disk, state_open, a few random blocks of
 //     state_* ops (set_account, sstore incl. zeroing, set_code with codes
 //     up to 1000 B, state_destroy (incl. re-creation in the same block),
-//     EIP-161 deletes (st_eip161 = 1: empty account writes delete), nested
+//     EIP-161 deletes (st_eip161 = 1: empty account writes delete), TIP-1108
+//     config commitments (state_set_config_commitment: the leaf's
+//     extension item, a 136-byte account value in the store), nested
 //     checkpoint/revert, reads, mid-block roots, 1 in 5 blocks aborted)
 //     checked against a model; after every block also trie_db's root from
 //     scratch over the stored leaves (td_full_root, stored storage roots
@@ -118,8 +120,9 @@ fn sc_now_us() -> u64 {
 const SC_NA = 24;
 const SC_NS = 16;
 const SC_NC = 5;
-const SC_MREC = 592;     // exists, nonce, bal 32, ch 32, NS slots x 32
-const SC_MSZ = 14248;    // NA x MREC + NC code flags (8 each)
+const SC_MREC = 624;     // exists, nonce, bal 32, ch 32, NS slots x 32, config commitment 32
+const SC_MCC = 592;      // the commitment's offset in a record
+const SC_MSZ = 15016;    // NA x MREC + NC code flags (8 each)
 const SC_OREC = 96;
 const SC_OCAP = 8192;
 const SC_DEPTH = 8;
@@ -232,6 +235,9 @@ fn sc_apply(w: u64, o: u64) -> u64 {
         st_cp32(m + 80 + 32 * load64(o + 16), o + 32);
     } else if k == 4 {
         sc_mdestroy(m);
+    } else if k == 5 {
+        sc_mtouch(m);
+        st_cp32(m + SC_MCC, o + 32);
     } else {
         sc_mtouch(m);
         st_cp32(m + 48, sc_codeh + 32 * load64(o + 16));
@@ -256,6 +262,7 @@ fn sc_mroot(m: u64, out: u64) -> u64 {
         let r = m + SC_MREC * a;
         if load64(r) == 1 {
             sr_account(sc_addr + 32 * a, load64(r + 8), r + 16, r + 48);
+            sr_account_ext(r + SC_MCC);
             let s = 0;
             while s < SC_NS fuel SC_NS {
                 sr_slot(sc_slot + 32 * s, r + 80 + 32 * s);
@@ -283,6 +290,9 @@ fn sc_check(m: u64) -> u64 {
                 ok = 0;
             }
         } else if if_nonce != 0 || st_is_zero32(bal) == 0 || st_eq(ch, st_kempty, 32) == 0 {
+            ok = 0;
+        }
+        if state_config_commitment(sc_addr + 32 * a, v) != IF_OK || st_eq(v, r + SC_MCC, 32) == 0 {
             ok = 0;
         }
         if ok == 0 {
@@ -383,6 +393,13 @@ fn sc_op(kind: u64) -> u64 {
     } else if kind == 4 {
         state_destroy(addr);
         sc_n_destroys = sc_n_destroys + 1;
+    } else if kind == 5 {
+        if sc_below(4) == 0 {
+            st_zero32(o + 32);
+        } else {
+            sc_rand(o + 32, 32);
+        }
+        state_set_config_commitment(addr, o + 32);
     } else {
         let c = sc_below(SC_NC);
         store64(o + 16, c);
@@ -432,6 +449,8 @@ fn sc_block(maxops: u64, check: u64) -> u64 {
             if sc_depth > 0 {
                 sc_depth = sc_depth - 1;
             }
+        } else if r < 94 {
+            sc_op(5);
         } else {
             let got = sc_t + 544;
             state_root(got);

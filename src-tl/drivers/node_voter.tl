@@ -152,7 +152,12 @@ fn main() -> u64 {
         if tag == 0 {
             break;
         }
-        if tag == 'C' {
+        if tag == 'V' {
+            // V <fork ordinal> <activation timestamp | n>: the chain spec
+            if imp_v_line() != 0 {
+                exit(41);
+            }
+        } else if tag == 'C' {
             chain = get_dec();
         } else if tag == 'B' {
             if inited == 0 {

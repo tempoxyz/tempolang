@@ -333,6 +333,25 @@ fn np_acct_code(a20: u64) -> u64 {
     return NP_OK;
 }
 
+// is_retired_root(a) into np_flag (storage/thread_local.rs, TIP-1113): from
+// T14, with_loaded_account's gas (np_acct_code's), then a nonzero
+// configuration commitment in the account extension (exec's tp_reg, set
+// through tempo_set_registered). Before T14: false, no read, no gas.
+fn np_retired_root(a20: u64) -> u64 {
+    np_flag = 0;
+    if gas_tempo < TEMPO_T14 {
+        return NP_OK;
+    }
+    let r = np_acct_code(a20);
+    if r != NP_OK {
+        return r;
+    }
+    let aw = np_tw(62);
+    w_from_be(aw, a20, 0, 20);
+    np_flag = tp_root_key_retired(sx_slot(aw));
+    return NP_OK;
+}
+
 // Calldata decoding gas (lib.rs input_cost).
 fn np_input_cost(n: u64) -> u64 {
     let per = 6;
@@ -366,11 +385,32 @@ fn np_rev(sel: u64) -> u64 {
     return NP_REV;
 }
 
+// A revert with one address argument, such as RootKeyRetired(address).
+fn np_rev_addr(sel: u64, a20: u64) -> u64 {
+    np_rev(sel);
+    hd_zero(np_out + 4, 12);
+    hd_copy(np_out + 16, a20, 20);
+    np_out_len = 36;
+    return NP_REV;
+}
+
 fn np_rev_empty() -> u64 {
     np_out_len = 0;
     return NP_REV;
 }
 
+// A selector the precompile's interface lacks (dispatch.rs
+// unknown_selector_result): revert UnknownFunctionSelector(bytes4).
+fn np_unknown(sel: u64) -> u64 {
+    np_rev(0xaa4bc69a);
+    hd_zero(np_out + 4, 32);
+    store8(np_out + 4, (sel >> 24) & 255);
+    store8(np_out + 5, (sel >> 16) & 255);
+    store8(np_out + 6, (sel >> 8) & 255);
+    store8(np_out + 7, sel & 255);
+    np_out_len = 36;
+    return NP_REV;
+}
 
 // Calldata shorter than a selector (dispatch.rs missing_selector_result):
 // an empty revert from T1, an exceptional halt before.
@@ -430,18 +470,21 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_tip20(addr20, caller20, inp, n);
     }
     let hi = np_be(addr20, 4);
+    if hi == 0xcccccccc && hd_iszero(addr20 + 4, 15) && load8(addr20 + 19) == 1 {
+        return np_valconf2(caller20, inp, n);
+    }
     if hd_iszero(addr20 + 4, 16) {
         if hi == 0x51653000 {
             return np_sigver(caller20, inp, n);
         }
         if hi == 0xfdc00000 {
-            return np_registry(caller20, inp, n);
+            return np_registry2(caller20, inp, n);
         }
         if hi == 0x403c0000 {
             return np_tip403(caller20, inp, n);
         }
         if hi == 0x5af20000 {
-            return np_zone_factory(caller20, inp, n);
+            return np_zone_factory2(caller20, inp, n);
         }
         if hi == 0x5a560000 {
             return np_zone_verifier(caller20, inp, n);
@@ -463,6 +506,15 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         }
         if hi == 0xcccccccc {
             return np_valconf(caller20, inp, n);
+        }
+        if hi == 0xb10c0000 {
+            return np_guard(caller20, inp, n);
+        }
+        if hi == 0xc077e000 {
+            return np_committee(caller20, inp, n);
+        }
+        if hi == 0x10600000 {
+            return np_credits(caller20, inp, n);
         }
     }
     if np_is_nonce(addr20) {
