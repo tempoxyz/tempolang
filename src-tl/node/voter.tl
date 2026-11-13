@@ -1,0 +1,490 @@
+// Validator hooks of the Simplex voter (src-tl/consensus/simplex.tl) over
+// the node's block import (node/import.tl) and state hooks (node/iface.tl).
+//
+//   node_block(digest, bytes, len)      a block's bytes (the execution block's
+//                                       RLP, as tempo's consensus Block
+//                                       encodes it) arrived; kept when
+//                                       keccak(header) == digest
+//   node_verify(parent, digest)  -> 1   the block extends parent and imports:
+//                                       header, body, execution and every
+//                                       root match (and the consensus
+//                                       context, when the voter set it)
+//                                   0   invalid (an E_* import code, a parent
+//                                       that is not its parent, an invalid
+//                                       ancestor)
+//                                   2   pending: its bytes or an ancestor's
+//                                       are missing, or a hook or a capacity
+//                                       limit left it unavailable (U_*): the
+//                                       node abstains
+//   node_certify(digest)         -> 1   verified and its timestamp is not
+//                                       ahead of the local clock; 0 invalid;
+//                                       2 not yet
+//   node_finalized(digest, epoch, view, cert, certlen)
+//                                       the finalization certificate (when
+//                                       cert != 0) is checked (vt_cert_ok),
+//                                       then every block from the finalized
+//                                       tip to digest is applied for good
+//                                       (state_commit) and becomes the tip
+//   node_propose(parent, view, ts_ms, out) is in node/propose.tl.
+//
+// State. The committed state is the finalized tip's. A candidate is
+// verified over a per-candidate overlay: the state is rewound to the tip
+// (state_abort), each unfinalized ancestor and then the candidate are
+// applied in order, and the overlay is dropped again (state_abort). So
+// any number of candidates on different parents verify independently and
+// committed state changes only in node_finalized.
+//
+// Blocks live in VT_N slots keyed by digest; slots at or below the tip's
+// number are freed when the tip moves.
+
+const VT_N = 256;
+const VT_EMPTY = 0;
+const VT_HAVE = 1;     // bytes kept, not verified
+const VT_VALID = 2;
+const VT_INVALID = 3;
+const VT_NONE = 18446744073709551615;
+const VT_DEPTH = 256;
+
+var vt_ready: u64;
+var vt_dig: u64;            // VT_N * 32
+var vt_par: u64;            // VT_N * 32
+var vt_raw: [u64; VT_N];
+var vt_cap: [u64; VT_N];
+var vt_len: [u64; VT_N];
+var vt_num: [u64; VT_N];
+var vt_ms: [u64; VT_N];
+var vt_st: [u64; VT_N];
+var vt_code: [u64; VT_N];   // import code of the last verification
+var vt_chain: [u64; VT_DEPTH];
+
+var vt_have_tip: u64;
+var vt_tip: u64;            // 32: the finalized tip's digest
+var vt_tip_raw: u64;
+var vt_tip_cap: u64;
+var vt_tip_len: u64;
+var vt_tip_num: u64;
+var vt_ts: u64;             // 16: timespec
+var vt_h: u64;              // 32 scratch
+
+// Expected consensus context of the block being verified, set by the
+// voter glue before node_verify / node_certify (vt_ctx_on = 0: not checked).
+var vt_ctx_on: u64;
+var vt_ctx_epoch: u64;
+var vt_ctx_view: u64;
+var vt_ctx_pview: u64;
+var vt_ctx_leader: u64;     // 32: the leader's ed25519 key
+
+// Counters.
+var vt_n_block: u64;
+var vt_n_baddig: u64;
+var vt_n_full: u64;
+var vt_n_verify: u64;
+var vt_n_valid: u64;
+var vt_n_invalid: u64;
+var vt_n_pending: u64;
+var vt_n_final: u64;
+var vt_n_certbad: u64;
+var vt_n_finfail: u64;
+var vt_last_code: u64;
+
+fn vt_init() -> u64 {
+    if vt_ready == 1 {
+        return 0;
+    }
+    vt_dig = arena_alloc(VT_N * 32);
+    vt_par = arena_alloc(VT_N * 32);
+    vt_tip = arena_alloc(32);
+    vt_ts = arena_alloc(16);
+    vt_h = arena_alloc(32);
+    vt_ctx_leader = arena_alloc(32);
+    vt_ready = 1;
+    return 0;
+}
+
+fn vt_now_ms() -> u64 {
+    syscall6(228, 0, vt_ts, 0, 0, 0, 0);
+    return load64(vt_ts) * 1000 + load64(vt_ts + 8) / 1000000;
+}
+
+fn vt_find(d32: u64) -> u64 {
+    let i = 0;
+    while i < VT_N fuel VT_N {
+        if vt_st[i] != VT_EMPTY && mem_eq(vt_dig + i * 32, d32, 32) == 1 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return VT_NONE;
+}
+
+fn vt_free_slot() -> u64 {
+    let i = 0;
+    while i < VT_N fuel VT_N {
+        if vt_st[i] == VT_EMPTY {
+            return i;
+        }
+        i = i + 1;
+    }
+    return VT_NONE;
+}
+
+// Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
+// RLP_E_* or U_CAP otherwise.
+fn vt_decode(p: u64, n: u64) -> u64 {
+    pn = 1;
+    codec_err = 0;
+    cap_full = 0;
+    let e = dec_field(K_STRUCT, S_BLOCK, 0, p, p + n);
+    if e != 0 && cap_full != 0 {
+        return U_CAP;
+    }
+    if e != 0 {
+        return e;
+    }
+    if rd_end != p + n {
+        return RLP_E_LENGTH;
+    }
+    imp_seal(0);
+    return 0;
+}
+
+// Copies n bytes at p into a buffer of capacity *cap at *raw (grown in the
+// arena when too small); returns the buffer.
+fn vt_keep(old: u64, cap: u64, p: u64, n: u64) -> u64 {
+    let b = old;
+    if n > cap || b == 0 {
+        b = arena_alloc(n + 64);
+    }
+    mem_copy(b, p, n);
+    return b;
+}
+
+// ---- hooks ----
+
+fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    vt_init();
+    vt_n_block = vt_n_block + 1;
+    if vt_find(digest) != VT_NONE {
+        return 0;
+    }
+    if vt_decode(bytes, len) != 0 || mem_eq(imp_hash, digest, 32) == 0 {
+        vt_n_baddig = vt_n_baddig + 1;
+        return 0;
+    }
+    let hdr = fld(0, 0);
+    let num = imp_u(hdr, I_NUMBER);
+    if vt_have_tip == 1 && num <= vt_tip_num {
+        return 0;
+    }
+    let s = vt_free_slot();
+    if s == VT_NONE {
+        vt_n_full = vt_n_full + 1;
+        return 0;
+    }
+    let b = vt_keep(vt_raw[s], vt_cap[s], bytes, len);
+    if b != vt_raw[s] {
+        vt_raw[s] = b;
+        vt_cap[s] = len + 64;
+    }
+    vt_len[s] = len;
+    vt_num[s] = num;
+    vt_ms[s] = imp_ms(hdr);
+    mem_copy(vt_dig + s * 32, digest, 32);
+    mem_copy(vt_par + s * 32, po[fld(imp_inner(hdr), I_PARENT)], 32);
+    vt_st[s] = VT_HAVE;
+    vt_code[s] = 0;
+    return 0;
+}
+
+// Rewinds the state to the finalized tip and makes the tip the import's
+// parent record.
+fn vt_rewind() -> u64 {
+    state_abort();
+    if vt_have_tip == 0 {
+        imp_have_parent = 0;
+        return 0;
+    }
+    if vt_decode(vt_tip_raw, vt_tip_len) != 0 {
+        imp_have_parent = 0;
+        return 0;
+    }
+    imp_advance(0);
+    return 0;
+}
+
+// The consensus context in the decoded header (pool slot 0) against the
+// one the voter expects. 1 when it matches or is not checked.
+fn vt_ctx_ok() -> u64 {
+    if vt_ctx_on == 0 {
+        return 1;
+    }
+    let hdr = fld(0, 0);
+    if pl[hdr] < 5 {
+        return 0;
+    }
+    let c = fld(hdr, 4);
+    if pv[fld(c, 0)] != vt_ctx_epoch || pv[fld(c, 1)] != vt_ctx_view || pv[fld(c, 2)] != vt_ctx_pview {
+        return 0;
+    }
+    let pkf = fld(c, 3);
+    if pl[pkf] != 32 || mem_eq(po[pkf], vt_ctx_leader, 32) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// Imports slot s's block on the current parent record and state (applied,
+// not committed). 0 when every check and root matches.
+fn vt_apply(s: u64, check_ctx: u64) -> u64 {
+    let e = vt_decode(vt_raw[s], vt_len[s]);
+    if e == U_CAP {
+        return U_CAP;
+    }
+    if e != 0 {
+        return E_TX_INVALID;
+    }
+    if mem_eq(imp_hash, vt_dig + s * 32, 32) == 0 {
+        return E_PARENT_HASH;
+    }
+    let hdr = fld(0, 0);
+    if check_ctx == 1 && vt_ctx_ok() == 0 {
+        return E_EXTRA;
+    }
+    e = imp_header_alone(hdr);
+    if e != 0 {
+        return e;
+    }
+    if imp_have_parent == 1 {
+        e = imp_header_parent(hdr);
+        if e != 0 {
+            return e;
+        }
+    }
+    e = imp_body(0);
+    if e != 0 {
+        return e;
+    }
+    e = imp_execute(0);
+    if e != 0 {
+        return e;
+    }
+    imp_advance(0);
+    return 0;
+}
+
+// Fills vt_chain with the slots from the tip's child up to slot s (in
+// order); returns its length, VT_NONE when an ancestor is missing (or the
+// chain is deeper than VT_DEPTH), VT_INVALID + VT_DEPTH when an ancestor
+// is known invalid.
+fn vt_path(s: u64) -> u64 {
+    let n = 0;
+    let cur = s;
+    while 1 fuel VT_DEPTH {
+        if n == VT_DEPTH {
+            return VT_NONE;
+        }
+        vt_chain[n] = cur;
+        n = n + 1;
+        if vt_st[cur] == VT_INVALID {
+            return VT_DEPTH + VT_INVALID;
+        }
+        let pd = vt_par + cur * 32;
+        if vt_have_tip == 0 || mem_eq(pd, vt_tip, 32) == 1 {
+            break;
+        }
+        let p = vt_find(pd);
+        if p == VT_NONE {
+            return VT_NONE;
+        }
+        cur = p;
+    }
+    // reverse into application order
+    let i = 0;
+    while i < n / 2 fuel VT_DEPTH {
+        let t = vt_chain[i];
+        vt_chain[i] = vt_chain[n - 1 - i];
+        vt_chain[n - 1 - i] = t;
+        i = i + 1;
+    }
+    return n;
+}
+
+fn vt_verdict(e: u64) -> u64 {
+    if e == 0 {
+        return 1;
+    }
+    if e > 100 {
+        return 2;
+    }
+    return 0;
+}
+
+fn node_verify(parent: u64, digest: u64) -> u64 {
+    vt_init();
+    vt_n_verify = vt_n_verify + 1;
+    let s = vt_find(digest);
+    if s == VT_NONE {
+        vt_n_pending = vt_n_pending + 1;
+        return 2;
+    }
+    if mem_eq(vt_par + s * 32, parent, 32) == 0 {
+        vt_n_invalid = vt_n_invalid + 1;
+        return 0;
+    }
+    if vt_st[s] == VT_VALID && vt_ctx_on == 0 {
+        vt_n_valid = vt_n_valid + 1;
+        return 1;
+    }
+    if vt_st[s] == VT_INVALID {
+        vt_n_invalid = vt_n_invalid + 1;
+        return 0;
+    }
+    let n = vt_path(s);
+    if n == VT_NONE {
+        vt_n_pending = vt_n_pending + 1;
+        return 2;
+    }
+    if n == VT_DEPTH + VT_INVALID {
+        vt_st[s] = VT_INVALID;
+        vt_n_invalid = vt_n_invalid + 1;
+        return 0;
+    }
+    vt_rewind();
+    let e = 0;
+    let i = 0;
+    while i < n fuel VT_DEPTH {
+        let c = vt_chain[i];
+        let last = 0;
+        if i == n - 1 {
+            last = 1;
+        }
+        e = vt_apply(c, last);
+        let v = vt_verdict(e);
+        vt_code[c] = e;
+        if v == 0 {
+            vt_st[c] = VT_INVALID;
+            break;
+        }
+        if v == 2 {
+            break;
+        }
+        vt_st[c] = VT_VALID;
+        i = i + 1;
+    }
+    vt_rewind();
+    vt_last_code = e;
+    let r = vt_verdict(e);
+    if r == 1 {
+        vt_n_valid = vt_n_valid + 1;
+    } else if r == 0 {
+        vt_n_invalid = vt_n_invalid + 1;
+    } else {
+        vt_n_pending = vt_n_pending + 1;
+    }
+    return r;
+}
+
+fn node_certify(digest: u64) -> u64 {
+    vt_init();
+    let s = vt_find(digest);
+    if s == VT_NONE {
+        return 2;
+    }
+    if vt_st[s] == VT_INVALID {
+        return 0;
+    }
+    if vt_st[s] != VT_VALID {
+        return 2;
+    }
+    if vt_ms[s] > vt_now_ms() {
+        return 2;
+    }
+    return 1;
+}
+
+// Makes the decoded block in slot s the finalized tip.
+fn vt_set_tip(s: u64) -> u64 {
+    let b = vt_keep(vt_tip_raw, vt_tip_cap, vt_raw[s], vt_len[s]);
+    if b != vt_tip_raw {
+        vt_tip_raw = b;
+        vt_tip_cap = vt_len[s] + 64;
+    }
+    vt_tip_len = vt_len[s];
+    vt_tip_num = vt_num[s];
+    mem_copy(vt_tip, vt_dig + s * 32, 32);
+    vt_have_tip = 1;
+    return 0;
+}
+
+// Anchors the node at a block known final (genesis, or the first block of
+// a follow run) without executing it: its bytes become the tip.
+fn vt_anchor(bytes: u64, len: u64) -> u64 {
+    vt_init();
+    if vt_decode(bytes, len) != 0 {
+        return 1;
+    }
+    let b = vt_keep(vt_tip_raw, vt_tip_cap, bytes, len);
+    if b != vt_tip_raw {
+        vt_tip_raw = b;
+        vt_tip_cap = len + 64;
+    }
+    vt_tip_len = len;
+    vt_tip_num = imp_u(fld(0, 0), I_NUMBER);
+    mem_copy(vt_tip, imp_hash, 32);
+    vt_have_tip = 1;
+    state_commit();
+    imp_advance(0);
+    return 0;
+}
+
+fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    vt_init();
+    if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
+        vt_n_certbad = vt_n_certbad + 1;
+        return 0;
+    }
+    if vt_have_tip == 1 && mem_eq(digest, vt_tip, 32) == 1 {
+        return 0;
+    }
+    let s = vt_find(digest);
+    if s == VT_NONE {
+        vt_n_finfail = vt_n_finfail + 1;
+        return 0;
+    }
+    let n = vt_path(s);
+    if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
+        vt_n_finfail = vt_n_finfail + 1;
+        return 0;
+    }
+    vt_rewind();
+    let i = 0;
+    while i < n fuel VT_DEPTH {
+        let c = vt_chain[i];
+        let e = vt_apply(c, 0);
+        vt_code[c] = e;
+        if e != 0 {
+            // A finalized block that does not import here: the node has
+            // diverged (or lacks a hook); keep the tip and report it.
+            vt_last_code = e;
+            vt_n_finfail = vt_n_finfail + 1;
+            vt_rewind();
+            return 0;
+        }
+        state_commit();
+        vt_set_tip(c);
+        vt_st[c] = VT_VALID;
+        vt_n_final = vt_n_final + 1;
+        i = i + 1;
+    }
+    // Free every slot at or below the new tip.
+    let k = 0;
+    while k < VT_N fuel VT_N {
+        if vt_st[k] != VT_EMPTY && vt_num[k] <= vt_tip_num {
+            vt_st[k] = VT_EMPTY;
+        }
+        k = k + 1;
+    }
+    vt_rewind();
+    return 0;
+}
+

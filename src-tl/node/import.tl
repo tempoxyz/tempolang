@@ -1,0 +1,1216 @@
+// Block import pipeline (node lane), the part a replay follower runs per
+// decoded block. Mirrors tempoxyz/tempo crates/evm/src/consensus/mod.rs
+// (TempoConsensus) over reth's EthBeaconConsensus and
+// reth_consensus_common::validation:
+//
+//   imp_header_alone   validate_header: reth's standalone checks (extra data
+//                      <= 10 KiB, gas used <= gas limit, gas limit <= 2^63-1,
+//                      base fee present, post-merge difficulty 0, nonce 0,
+//                      ommers hash = keccak(rlp([])), Shanghai withdrawals
+//                      root, Cancun blob fields) then Tempo's: millis part
+//                      < 1000, shared gas limit and general gas limit as the
+//                      hardfork defines them.
+//   imp_header_parent  validate_header_against_parent: number = parent + 1,
+//                      parent hash = keccak(rlp(parent header)), gas limit
+//                      within parent/1024 and >= 5000, base fee per Tempo's
+//                      next_block_base_fee, excess blob gas, and
+//                      timestamp_millis strictly increasing.
+//   imp_body           validate_body_against_header: ommers hash of the body,
+//                      transactions root, withdrawals root (empty lists are
+//                      checked here; others through the trie_* hooks).
+//   imp_execute        senders, execution, gas used sum, receipts root, logs
+//                      bloom and state root through the iface.tl hooks.
+//
+// The consensus context (epoch, view, parent_view, proposer) is not checked:
+// TempoConsensus's header validation does not look at it.
+// Build after rt, hex, keccak, rlp, codec, tempo and node/iface.tl.
+
+// Result codes (0 = ok). Labels in the driver follow this order.
+const E_MILLIS = 1;
+const E_SHARED_GAS = 2;
+const E_GENERAL_GAS = 3;
+const E_EXTRA = 4;
+const E_GAS_USED = 5;
+const E_GAS_LIMIT_MAX = 6;
+const E_BASE_FEE_MISSING = 7;
+const E_DIFFICULTY = 8;
+const E_NONCE = 9;
+const E_OMMERS_HASH = 10;
+const E_WD_ROOT_MISSING = 11;
+const E_BLOB_FIELDS = 12;
+const E_PARENT_HASH = 13;
+const E_NUMBER = 14;
+const E_GAS_LIMIT_DELTA = 15;
+const E_GAS_LIMIT_MIN = 16;
+const E_BASE_FEE = 17;
+const E_EXCESS_BLOB = 18;
+const E_TIMESTAMP = 19;
+const E_OMMERS_BODY = 20;
+const E_TX_ROOT = 21;
+const E_WD_ROOT = 22;
+const E_TX_INVALID = 23;
+const E_GAS_SUM = 24;
+const E_RECEIPTS_ROOT = 25;
+const E_BLOOM = 26;
+const E_STATE_ROOT = 27;
+const E_SENDER = 28;
+const E_SYSTEM_TX = 29;   // system tx invalid, misplaced, missing or duplicated
+const E_SUBBLOCK_TX = 30; // a 0x76 tx with the subblock nonce key prefix (0x5b)
+const E_GENESIS = 31;     // block 0 differs from the chainspec genesis
+const E_GENESIS_STATE = 32; // block 0's state root differs from the alloc's
+const E_COUNT = 33;
+// imp_execute: a hook the stage needs is still a stub.
+const U_SENDER = 101;
+const U_STATE = 102;
+const U_EXEC = 103;
+const U_TRIE = 104;
+const U_STATE_ROOT = 105;
+const U_CAP = 106;        // a capacity limit was hit (cap_full)
+
+// Header field positions in alloy's Header (after the I_* in tempo.tl).
+const I_OMMERS = 1;
+const I_BLOOM = 6;
+const I_DIFFICULTY = 7;
+const I_EXTRA = 12;
+const I_MIX = 13;
+const I_NONCE = 14;
+const I_WD_ROOT = 16;
+const I_BLOB_USED = 17;
+const I_EXCESS_BLOB = 18;
+const I_BEACON_ROOT = 19;
+const B_TXS = 1;
+const B_OMMERS = 2;
+const B_WDS = 3;
+
+const MAX_EXTRA = 10240;
+const MAX_GAS_LIMIT = 9223372036854775807;
+const MIN_GAS_LIMIT = 5000;
+const GAS_LIMIT_DIV = 1024;
+const T0_BASE_FEE = 10000000000;
+const T1_BASE_FEE = 20000000000;
+const T7_FEE_CAP = 12000000000;
+const T7_FEE_FLOOR = 600000000;
+const T7_GAS_TARGET = 10000000;
+const T7_FEE_DENOM = 8;
+const T1_GENERAL_GAS = 30000000;
+
+// Tempo hardfork ordinals (crates/hardfork): Genesis, T0, T1, T1A, T1B,
+// T1C, T2..T13.
+const HF_T1 = 2;
+const HF_T4 = 8;
+const HF_T7 = 11;
+const HF_N = 18;
+var imp_hf_ts: [u64; HF_N];
+var imp_chain: u64;
+
+var imp_tmp: u64;        // 64 bytes scratch
+var imp_hash: u64;       // 32: keccak of the current header
+var imp_empty_ommers: u64; // 32: keccak(0xc0)
+var imp_empty_root: u64; // 32: keccak(0x80)
+var imp_env: u64;        // BE_SIZE
+var imp_senders: u64;    // 32 per tx
+var imp_bloom: u64;      // 256
+var imp_rbloom: u64;     // 256
+var imp_root: u64;       // 32
+var imp_sys: u64;        // 1 byte per tx: 1 for a Tempo system tx
+var imp_zero20: u64;     // 32 zero bytes
+var imp_ehash: u64;      // 32: keccak("")
+var imp_bal: u64;        // 32 scratch
+const IMP_MAX_TX = 65536;
+const SYSTEM_TX_COUNT = 1;
+const SUBBLOCK_NONCE_PREFIX = 0x5b;
+// Legacy tx fields (tempo.tl S_LEGACY).
+const LG_NONCE = 0;
+const LG_GAS_PRICE = 1;
+const LG_GAS = 2;
+const LG_TO = 3;
+const LG_VALUE = 4;
+const LG_DATA = 5;
+const LG_V = 6;
+const LG_R = 7;
+const LG_S = 8;
+const T_NONCE_KEY = 6;
+
+// The parent: the previous block imported (imp_have_parent = 1).
+var imp_have_parent: u64;
+var imp_p_hash: u64;     // 32
+var imp_p_state_root: u64; // 32
+var imp_p_number: u64;
+var imp_p_ms: u64;
+var imp_p_gas_limit: u64;
+var imp_p_gas_used: u64;
+var imp_p_base_fee: u64;
+var imp_p_excess: u64;
+var imp_p_blob_used: u64;
+
+// Per-block outcomes of imp_body and imp_execute.
+var imp_tx_root_checked: u64; // 1 when the tx root was verified
+var imp_exec_reached: u64;    // 0 none, 1 senders, 2 executed, 3 roots matched
+var imp_gas_sum: u64;
+
+fn imp_init(chain: u64) -> u64 {
+    imp_chain = chain;
+    exec_start();                // one-time exec start-up (idempotent)
+    trie_init();                 // ordered-trie allocations (idempotent)
+    imp_tmp = arena_alloc(64);
+    imp_hash = arena_alloc(32);
+    imp_empty_ommers = arena_alloc(32);
+    imp_empty_root = arena_alloc(32);
+    imp_env = arena_alloc(BE_SIZE);
+    imp_senders = arena_alloc(IMP_MAX_TX * 32);
+    imp_bloom = arena_alloc(256);
+    imp_rbloom = arena_alloc(256);
+    imp_root = arena_alloc(32);
+    imp_p_hash = arena_alloc(32);
+    imp_p_state_root = arena_alloc(32);
+    imp_sys = arena_alloc(IMP_MAX_TX);
+    imp_zero20 = arena_alloc(32);
+    imp_ehash = arena_alloc(32);
+    imp_bal = arena_alloc(32);
+    keccak256(imp_zero20, 0, imp_ehash);
+    store8(imp_tmp, 0xc0);
+    keccak256(imp_tmp, 1, imp_empty_ommers);
+    store8(imp_tmp, 0x80);
+    keccak256(imp_tmp, 1, imp_empty_root);
+    // crates/hardfork/src/constants.rs activation timestamps.
+    if chain == 42431 {
+        imp_hf_ts[1] = 1770303600;
+        imp_hf_ts[2] = 1770303600;
+        imp_hf_ts[3] = 1771858800;
+        imp_hf_ts[4] = 1771858800;
+        imp_hf_ts[5] = 1773068400;
+        imp_hf_ts[6] = 1774537200;
+        imp_hf_ts[7] = 1776780000;
+        imp_hf_ts[8] = 1778767200;
+        imp_hf_ts[9] = 1780495200;
+        imp_hf_ts[10] = 1781791200;
+        imp_hf_ts[11] = 1783000800;
+        imp_hf_ts[12] = 1785160800;
+        imp_hf_ts[13] = 1785938400;
+        imp_hf_ts[14] = 1787234400;
+        imp_hf_ts[15] = 1788962400;
+        imp_hf_ts[16] = 1791468000;
+        imp_hf_ts[17] = 1793286000;
+    } else if chain == 1337 {
+        // generate-localnet --hardfork T13 (scripts/node-devnet): every fork
+        // through T13 active at genesis, later ones unscheduled.
+        let f = 1;
+        while f < HF_N fuel HF_N {
+            imp_hf_ts[f] = 0;
+            f = f + 1;
+        }
+    } else {
+        imp_hf_ts[1] = 0;
+        imp_hf_ts[2] = 1770908400;
+        imp_hf_ts[3] = 1770908400;
+        imp_hf_ts[4] = 1771858800;
+        imp_hf_ts[5] = 1773327600;
+        imp_hf_ts[6] = 1774965600;
+        imp_hf_ts[7] = 1777298400;
+        imp_hf_ts[8] = 1779112800;
+        imp_hf_ts[9] = 1781013600;
+        imp_hf_ts[10] = 1782223200;
+        imp_hf_ts[11] = 1783605600;
+        imp_hf_ts[12] = 1785420000;
+        imp_hf_ts[13] = 1786024800;
+        imp_hf_ts[14] = 1787320800;
+        imp_hf_ts[15] = 1789048800;
+        imp_hf_ts[16] = 1791900000;
+        imp_hf_ts[17] = 1793718000;
+    }
+    imp_have_parent = 0;
+    exec_genesis_fork(imp_hf_at(0));   // forks active at genesis (tl-exec forks.tl)
+    return 0;
+}
+
+// The latest fork active at timestamp ts (seconds).
+fn imp_hf_at(ts: u64) -> u64 {
+    let f = HF_N - 1;
+    while f > 0 fuel HF_N {
+        if ts >= imp_hf_ts[f] {
+            return f;
+        }
+        f = f - 1;
+    }
+    return 0;
+}
+
+fn imp_inner(hdr: u64) -> u64 {
+    return fld(hdr, H_INNER);
+}
+
+// u64 field k of the alloy header inside TempoHeader slot hdr.
+fn imp_u(hdr: u64, k: u64) -> u64 {
+    return pv[fld(imp_inner(hdr), k)];
+}
+
+fn imp_has(hdr: u64, k: u64) -> u64 {
+    if k < pl[imp_inner(hdr)] {
+        return 1;
+    }
+    return 0;
+}
+
+fn imp_ms(hdr: u64) -> u64 {
+    return imp_u(hdr, I_TIMESTAMP) * 1000 + pv[fld(hdr, H_MILLIS)];
+}
+
+fn imp_zero(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 65536 {
+        if load8(a + i) != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// alloy BaseFeeParams::next_block_base_fee(gas_used, T7_GAS_TARGET, base)
+// with (denominator 8, elasticity 1), clamped to [floor, cap] (TIP-1067).
+// base * d / (target * 8) is split so it cannot overflow.
+fn imp_t7_base_fee(base: u64, used: u64) -> u64 {
+    let den = T7_GAS_TARGET * T7_FEE_DENOM;
+    let r = base;
+    if used > T7_GAS_TARGET {
+        let d = used - T7_GAS_TARGET;
+        let x = (base / den) * d + (base % den) * d / den;
+        if x < 1 {
+            x = 1;
+        }
+        r = base + x;
+    } else if used < T7_GAS_TARGET {
+        let d = T7_GAS_TARGET - used;
+        let x = (base / den) * d + (base % den) * d / den;
+        if x >= base {
+            r = 0;
+        } else {
+            r = base - x;
+        }
+    }
+    if r < T7_FEE_FLOOR {
+        r = T7_FEE_FLOOR;
+    }
+    if r > T7_FEE_CAP {
+        r = T7_FEE_CAP;
+    }
+    return r;
+}
+
+// TempoChainSpec::next_block_base_fee(parent, target timestamp).
+fn imp_next_base_fee(ts: u64) -> u64 {
+    let f = imp_hf_at(ts);
+    if f >= HF_T7 {
+        return imp_t7_base_fee(imp_p_base_fee, imp_p_gas_used);
+    }
+    if f >= HF_T1 {
+        return T1_BASE_FEE;
+    }
+    return T0_BASE_FEE;
+}
+
+fn imp_header_alone(hdr: u64) -> u64 {
+    let inner = imp_inner(hdr);
+    let gl = imp_u(hdr, I_GAS_LIMIT);
+    let ts = imp_u(hdr, I_TIMESTAMP);
+    // EthBeaconConsensus::validate_header
+    if pl[fld(inner, I_EXTRA)] > MAX_EXTRA {
+        return E_EXTRA;
+    }
+    if imp_u(hdr, I_GAS_USED) > gl {
+        return E_GAS_USED;
+    }
+    if gl > MAX_GAS_LIMIT {
+        return E_GAS_LIMIT_MAX;
+    }
+    if imp_has(hdr, I_BASE_FEE) == 0 {
+        return E_BASE_FEE_MISSING;
+    }
+    if pl[fld(inner, I_DIFFICULTY)] != 0 {
+        return E_DIFFICULTY;
+    }
+    if imp_zero(po[fld(inner, I_NONCE)], 8) == 0 {
+        return E_NONCE;
+    }
+    if mem_eq(po[fld(inner, I_OMMERS)], imp_empty_ommers, 32) == 0 {
+        return E_OMMERS_HASH;
+    }
+    if imp_has(hdr, I_WD_ROOT) == 0 {
+        return E_WD_ROOT_MISSING;
+    }
+    // Cancun: blob gas used, excess blob gas, parent beacon root present.
+    // Tempo has no blob transactions, so blob gas used must be 0 (the
+    // reference reaches the same through the body's blob gas sum).
+    if imp_has(hdr, I_BEACON_ROOT) == 0 || imp_u(hdr, I_BLOB_USED) != 0 {
+        return E_BLOB_FIELDS;
+    }
+    // TempoConsensus::validate_header
+    let ms = pv[fld(hdr, H_MILLIS)];
+    if ms >= 1000 {
+        return E_MILLIS;
+    }
+    let f = imp_hf_at(ts);
+    let shared = gl / 10;
+    if f >= HF_T4 {
+        shared = 0;
+    }
+    if pv[fld(hdr, H_SHARED_GAS)] != shared {
+        return E_SHARED_GAS;
+    }
+    let general = T1_GENERAL_GAS;
+    if f < HF_T1 {
+        general = (gl - shared) / 2;
+    }
+    if pv[fld(hdr, H_GENERAL_GAS)] != general {
+        return E_GENERAL_GAS;
+    }
+    return 0;
+}
+
+fn imp_header_parent(hdr: u64) -> u64 {
+    if imp_have_parent == 0 {
+        return 0;
+    }
+    let inner = imp_inner(hdr);
+    // validate_against_parent_hash_number
+    if imp_u(hdr, I_NUMBER) != imp_p_number + 1 {
+        return E_NUMBER;
+    }
+    if mem_eq(po[fld(inner, I_PARENT)], imp_p_hash, 32) == 0 {
+        return E_PARENT_HASH;
+    }
+    // validate_against_parent_gas_limit
+    let gl = imp_u(hdr, I_GAS_LIMIT);
+    if gl > imp_p_gas_limit {
+        if gl - imp_p_gas_limit >= imp_p_gas_limit / GAS_LIMIT_DIV {
+            return E_GAS_LIMIT_DELTA;
+        }
+    } else if imp_p_gas_limit - gl >= imp_p_gas_limit / GAS_LIMIT_DIV {
+        return E_GAS_LIMIT_DELTA;
+    }
+    if gl < MIN_GAS_LIMIT {
+        return E_GAS_LIMIT_MIN;
+    }
+    // validate_against_parent_eip1559_base_fee
+    if imp_u(hdr, I_BASE_FEE) != imp_next_base_fee(imp_u(hdr, I_TIMESTAMP)) {
+        return E_BASE_FEE;
+    }
+    // validate_against_parent_4844: with no blob gas in the parent the
+    // excess stays 0. (A parent with blob gas cannot pass imp_header_alone.)
+    if imp_p_excess == 0 && imp_p_blob_used == 0 {
+        if imp_u(hdr, I_EXCESS_BLOB) != 0 {
+            return E_EXCESS_BLOB;
+        }
+    }
+    // timestamp_millis strictly increasing (allow_equal_timestamps = false)
+    if imp_ms(hdr) <= imp_p_ms {
+        return E_TIMESTAMP;
+    }
+    return 0;
+}
+
+// Ordered-list root through the trie hooks for list slot lst, items
+// encoded by enc_tx_2718 (txs) or enc_field (others). IF_* status; the root
+// goes to out32.
+fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
+    let s = trie_begin();
+    if s != IF_OK {
+        return s;
+    }
+    let k = 0;
+    while k < pl[lst] fuel IMP_MAX_TX {
+        enc_init();
+        enc_u64(k);
+        let kl = wp;
+        if is_tx == 1 {
+            enc_tx_2718(pv[lst] + k);
+        } else {
+            enc_field(pv[lst] + k);
+        }
+        s = trie_put(wb, kl, wb + kl, wp - kl);
+        if s != IF_OK {
+            return s;
+        }
+        k = k + 1;
+    }
+    return trie_root(out32);
+}
+
+fn imp_body(blk: u64) -> u64 {
+    let hdr = fld(blk, 0);
+    let inner = imp_inner(hdr);
+    imp_tx_root_checked = 0;
+    // ommers: keccak(rlp(body.ommers)) == ommers hash (and it is empty, by
+    // imp_header_alone).
+    enc_init();
+    enc_field(fld(blk, B_OMMERS));
+    keccak256(wb, wp, imp_tmp);
+    if mem_eq(imp_tmp, po[fld(inner, I_OMMERS)], 32) == 0 {
+        return E_OMMERS_BODY;
+    }
+    // transactions root
+    let txs = fld(blk, B_TXS);
+    let txr = po[fld(inner, I_TX_ROOT)];
+    if pl[txs] == 0 {
+        if mem_eq(txr, imp_empty_root, 32) == 0 {
+            return E_TX_ROOT;
+        }
+        imp_tx_root_checked = 1;
+    } else if imp_list_root(txs, 1, imp_root) == IF_OK {
+        if mem_eq(txr, imp_root, 32) == 0 {
+            return E_TX_ROOT;
+        }
+        imp_tx_root_checked = 1;
+    }
+    // withdrawals root: the body must carry the list when the header has a
+    // root (Shanghai), and its root must match.
+    let wdr = po[fld(inner, I_WD_ROOT)];
+    if pl[blk] <= B_WDS {
+        return E_WD_ROOT;
+    }
+    let wds = fld(blk, B_WDS);
+    if pl[wds] == 0 {
+        if mem_eq(wdr, imp_empty_root, 32) == 0 {
+            return E_WD_ROOT;
+        }
+    } else if imp_list_root(wds, 0, imp_root) == IF_OK {
+        if mem_eq(wdr, imp_root, 32) == 0 {
+            return E_WD_ROOT;
+        }
+    }
+    return 0;
+}
+
+// All header and body checks that need no state; first failure or 0.
+fn imp_check(blk: u64) -> u64 {
+    let hdr = fld(blk, 0);
+    let e = imp_header_alone(hdr);
+    if e != 0 {
+        return e;
+    }
+    e = imp_header_parent(hdr);
+    if e != 0 {
+        return e;
+    }
+    return imp_body(blk);
+}
+
+// keccak(rlp(header)) into imp_hash.
+fn imp_seal(blk: u64) -> u64 {
+    enc_init();
+    enc_field(fld(blk, 0));
+    keccak256(wb, wp, imp_hash);
+    return 0;
+}
+
+fn imp_copy_span(dst: u64, slot: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 256 {
+        store8(dst + i, 0);
+        i = i + 1;
+    }
+    if pp[slot] == 1 {
+        mem_copy(dst, po[slot], pl[slot]);
+    }
+    return 0;
+}
+
+fn imp_block_env(hdr: u64) -> u64 {
+    let inner = imp_inner(hdr);
+    let ts = imp_u(hdr, I_TIMESTAMP);
+    store64(imp_env + BE_NUMBER, imp_u(hdr, I_NUMBER));
+    store64(imp_env + BE_TIMESTAMP, ts);
+    store64(imp_env + BE_MILLIS, pv[fld(hdr, H_MILLIS)]);
+    store64(imp_env + BE_GAS_LIMIT, imp_u(hdr, I_GAS_LIMIT));
+    store64(imp_env + BE_BASE_FEE, imp_u(hdr, I_BASE_FEE));
+    store64(imp_env + BE_GENERAL_GAS, pv[fld(hdr, H_GENERAL_GAS)]);
+    store64(imp_env + BE_SHARED_GAS, pv[fld(hdr, H_SHARED_GAS)]);
+    store64(imp_env + BE_CHAIN_ID, imp_chain);
+    store64(imp_env + BE_HARDFORK, imp_hf_at(ts));
+    imp_copy_span(imp_env + BE_COINBASE, fld(inner, I_BENEFICIARY), 32);
+    imp_copy_span(imp_env + BE_PREVRANDAO, fld(inner, I_MIX), 32);
+    imp_copy_span(imp_env + BE_PARENT_HASH, fld(inner, I_PARENT), 32);
+    imp_copy_span(imp_env + BE_BEACON_ROOT, fld(inner, I_BEACON_ROOT), 32);
+    return imp_env;
+}
+
+// Logs bloom: for the address and each topic of each log, three 11-bit
+// indices from keccak's first six bytes set bits in the 2048-bit filter.
+fn imp_bloom_add(bloom: u64, a: u64, n: u64) -> u64 {
+    keccak256(a, n, imp_tmp);
+    let i = 0;
+    while i < 6 fuel 3 {
+        let bit = (load8(imp_tmp + i) * 256 + load8(imp_tmp + i + 1)) & 2047;
+        let at = bloom + 255 - bit / 8;
+        store8(at, load8(at) | (1 << (bit % 8)));
+        i = i + 2;
+    }
+    return 0;
+}
+
+// Bloom of the RLP log list at p (lim end) into bloom (256 bytes, ORed).
+fn imp_logs_bloom(bloom: u64, p: u64, lim: u64) -> u64 {
+    if rlp_list(p, lim) != 0 {
+        return E_BLOOM;
+    }
+    let q = rd_off;
+    let end = rd_end;
+    while q < end fuel 1048576 {
+        if rlp_list(q, end) != 0 {
+            return E_BLOOM;
+        }
+        let next = rd_end;
+        let le = rd_end;
+        rlp_fixed(rd_off, le, 20);
+        imp_bloom_add(bloom, rd_off, 20);
+        if rlp_list(rd_end, le) != 0 {
+            return E_BLOOM;
+        }
+        let t = rd_off;
+        let te = rd_end;
+        while t < te fuel 1048576 {
+            rlp_fixed(t, te, 32);
+            imp_bloom_add(bloom, rd_off, 32);
+            t = rd_end;
+        }
+        q = next;
+    }
+    return 0;
+}
+
+// Receipt for tx k into the trie: 2718 type byte (not legacy), then
+// rlp([status, cumulative gas, bloom, logs]); ORs its bloom into imp_bloom.
+var imp_nologs: u64;
+
+fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
+    // An empty if_logs (no bytes) means no logs: the RLP empty list.
+    if if_logs_len == 0 {
+        if imp_nologs == 0 {
+            imp_nologs = arena_alloc(8);
+            store8(imp_nologs, 0xc0);
+        }
+        if_logs = imp_nologs;
+        if_logs_len = 1;
+    }
+    let i = 0;
+    while i < 256 fuel 256 {
+        store8(imp_rbloom + i, 0);
+        i = i + 1;
+    }
+    if imp_logs_bloom(imp_rbloom, if_logs, if_logs + if_logs_len) != 0 {
+        return E_BLOOM;
+    }
+    i = 0;
+    while i < 256 fuel 256 {
+        store8(imp_bloom + i, load8(imp_bloom + i) | load8(imp_rbloom + i));
+        i = i + 1;
+    }
+    enc_init();
+    enc_u64(k);
+    let kl = wp;
+    if po[t] != TX_LEGACY {
+        enc_byte(po[t]);
+    }
+    let s = enc_list_begin();
+    enc_u64(if_success);
+    enc_u64(cum);
+    enc_str(imp_rbloom, 256);
+    enc_copy(if_logs, if_logs_len);
+    enc_list_end(s);
+    if trie_put(wb, kl, wb + kl, wp - kl) != IF_OK {
+        return U_TRIE;
+    }
+    return 0;
+}
+
+
+// ---- Tempo system transactions --------------------------------------------
+// crates/primitives/src/transaction/envelope.rs: a system tx is a legacy tx
+// signed with TEMPO_SYSTEM_TX_SIGNATURE (r = 0, s = 0, even y parity); it
+// recovers to TEMPO_SYSTEM_TX_SENDER (0x0). Before T4 every block ends with
+// exactly SYSTEM_TX_COUNT (1) of them, the subblocks metadata tx to 0x0
+// (chainspec SYSTEM_TX_ADDRESSES); from T4 there are none.
+
+// y parity of a legacy v (27/28 or EIP-155 35 + 2 chain + parity); 2 = bad.
+fn imp_lg_parity(v: u64) -> u64 {
+    if v == 27 || v == 28 {
+        return v - 27;
+    }
+    if v >= 35 {
+        return (v - 35) % 2;
+    }
+    return 2;
+}
+
+// TempoTxEnvelope::is_system_tx.
+fn imp_is_system(t: u64) -> u64 {
+    if po[t] != TX_LEGACY {
+        return 0;
+    }
+    let c = pv[t];
+    if pl[fld(c, LG_R)] != 0 || pl[fld(c, LG_S)] != 0 {
+        return 0;
+    }
+    if imp_lg_parity(pv[fld(c, LG_V)]) != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// TempoTxEnvelope::is_valid_system_tx(chain_id): gas price, gas limit,
+// value and nonce zero, and an EIP-155 chain id equal to the chain's.
+fn imp_valid_system(t: u64) -> u64 {
+    let c = pv[t];
+    if pl[fld(c, LG_GAS_PRICE)] != 0 || pv[fld(c, LG_GAS)] != 0 {
+        return 0;
+    }
+    if pl[fld(c, LG_VALUE)] != 0 || pv[fld(c, LG_NONCE)] != 0 {
+        return 0;
+    }
+    let v = pv[fld(c, LG_V)];
+    if v < 35 || (v - 35) / 2 != imp_chain {
+        return 0;
+    }
+    return 1;
+}
+
+// tx.to().unwrap_or_default() is the zero address (a create counts too).
+fn imp_to_zero(t: u64) -> u64 {
+    let f = fld(pv[t], LG_TO);
+    if pp[f] == 0 {
+        return 1;
+    }
+    return imp_zero(po[f], 20);
+}
+
+fn imp_is_create(t: u64) -> u64 {
+    let f = fld(pv[t], LG_TO);
+    if pp[f] == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// TempoConsensus::validate_block_pre_execution (crates/evm/src/consensus):
+// every system tx is valid; the last expected_count txs hold exactly
+// expected_count system txs, addressed in SYSTEM_TX_ADDRESSES order.
+fn imp_pre_execution(blk: u64) -> u64 {
+    let hdr = fld(blk, 0);
+    let txs = fld(blk, B_TXS);
+    let n = pl[txs];
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        if load8(imp_sys + k) == 1 && imp_valid_system(pv[txs] + k) == 0 {
+            return E_SYSTEM_TX;
+        }
+        k = k + 1;
+    }
+    let expected = SYSTEM_TX_COUNT;
+    if imp_hf_at(imp_u(hdr, I_TIMESTAMP)) >= HF_T4 {
+        expected = 0;
+    }
+    let from = 0;
+    if n > expected {
+        from = n - expected;
+    }
+    let seen = 0;
+    k = from;
+    while k < n fuel IMP_MAX_TX {
+        if load8(imp_sys + k) == 1 {
+            if imp_to_zero(pv[txs] + k) == 0 {
+                return E_SYSTEM_TX;
+            }
+            seen = seen + 1;
+        }
+        k = k + 1;
+    }
+    if seen != expected {
+        return E_SYSTEM_TX;
+    }
+    return 0;
+}
+
+// Vec<SubBlockMetadata> (crates/primitives/src/subblock.rs, RlpDecodable):
+// a list of [version u8 = 1, validator B256, fee_recipient Address,
+// signature Bytes], each item's payload consumed exactly. 0 when it
+// decodes and ends at lim.
+fn imp_subblocks_metadata(p: u64, lim: u64) -> u64 {
+    if rlp_list(p, lim) != 0 {
+        return 1;
+    }
+    if rd_end != lim {
+        return 1;
+    }
+    let q = rd_off;
+    let end = rd_end;
+    while q < end fuel 1048576 {
+        if rlp_list(q, end) != 0 {
+            return 1;
+        }
+        let next = rd_end;
+        let ie = rd_end;
+        if rlp_uint(rd_off, ie, 1) != 0 || rd_val != 1 {
+            return 1;
+        }
+        if rlp_fixed(rd_end, ie, 32) != 0 {
+            return 1;
+        }
+        if rlp_fixed(rd_end, ie, 20) != 0 {
+            return 1;
+        }
+        if rlp_str(rd_end, ie) != 0 {
+            return 1;
+        }
+        if rd_end != ie {
+            return 1;
+        }
+        q = next;
+    }
+    return 0;
+}
+
+// TempoBlockExecutor::validate_system_tx: only the subblocks metadata tx
+// (to 0x0) exists, it is disabled from T4, and its input is the RLP
+// metadata list followed by the block number as a 32-byte big-endian word.
+fn imp_validate_system_tx(t: u64, hdr: u64) -> u64 {
+    if imp_to_zero(t) == 0 {
+        return E_SYSTEM_TX;
+    }
+    if imp_hf_at(imp_u(hdr, I_TIMESTAMP)) >= HF_T4 {
+        return E_SYSTEM_TX;
+    }
+    let d = fld(pv[t], LG_DATA);
+    let len = pl[d];
+    if len < 32 {
+        return E_SYSTEM_TX;
+    }
+    let a = po[d];
+    let num = imp_u(hdr, I_NUMBER);
+    let i = 0;
+    while i < 32 fuel 32 {
+        let want = 0;
+        if i >= 24 {
+            want = (num >> ((31 - i) * 8)) & 255;
+        }
+        if load8(a + len - 32 + i) != want {
+            return E_SYSTEM_TX;
+        }
+        i = i + 1;
+    }
+    if imp_subblocks_metadata(a, a + len - 32) != 0 {
+        return E_SYSTEM_TX;
+    }
+    return 0;
+}
+
+// Executes a validated system tx (handler/config.rs execute_legacy,
+// PreparedLegacy::System): a system call from 0x0 to its target with
+// SYSTEM_CALL_GAS_LIMIT that must succeed; gas used, refunds and the
+// receipt's gas are 0, and a call into an account without code changes no
+// state (the zero address has no code and no balance on Tempo). A target
+// with code needs the EVM's system call: U_EXEC until the exec lane has one.
+fn imp_exec_system_tx(t: u64) -> u64 {
+    if imp_is_create(t) == 1 {
+        return E_SYSTEM_TX;   // SystemTransactionMustBeCall
+    }
+    let s = state_account(po[fld(pv[t], LG_TO)], imp_bal, imp_tmp);
+    if s == IF_OK && mem_eq(imp_tmp, imp_ehash, 32) == 0 {
+        return U_EXEC;
+    }
+    if_success = 1;
+    if_gas_used = 0;
+    if_logs = 0;
+    if_logs_len = 0;
+    return 0;
+}
+
+
+// Runs the block's transactions through the hooks. 0 when the gas sum,
+// receipts root, logs bloom and state root all match the header; U_* when a
+// hook is still a stub; E_* when the block is invalid. Leaves the block's
+// state open: the caller commits (0) or aborts.
+var imp_trie_open: u64;
+
+// imp_execute1, reported U_CAP when a capacity limit was hit on the way
+// (the block is then neither valid nor invalid).
+fn imp_execute(blk: u64) -> u64 {
+    let e = imp_execute1(blk);
+    if cap_full != 0 {
+        return U_CAP;
+    }
+    return e;
+}
+
+fn imp_execute1(blk: u64) -> u64 {
+    // A block that failed after trie_begin left its receipts trie open:
+    // close it so trie nesting stays balanced.
+    if imp_trie_open == 1 {
+        trie_root(imp_tmp);
+        imp_trie_open = 0;
+    }
+    let hdr = fld(blk, 0);
+    let inner = imp_inner(hdr);
+    let txs = fld(blk, B_TXS);
+    let n = pl[txs];
+    imp_exec_reached = 0;
+    imp_gas_sum = 0;
+    if n > IMP_MAX_TX {
+        return E_TX_INVALID;
+    }
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let t0 = pv[txs] + k;
+        store8(imp_sys + k, imp_is_system(t0));
+        let s = recover_sender(t0, imp_senders + k * 32);
+        if s == IF_UNAVAILABLE {
+            return U_SENDER;
+        }
+        if s != IF_OK {
+            return E_SENDER;
+        }
+        k = k + 1;
+    }
+    imp_exec_reached = 1;
+    let pe = imp_pre_execution(blk);
+    if pe != 0 {
+        return pe;
+    }
+    let env = imp_block_env(hdr);
+    if state_begin_block(imp_u(hdr, I_NUMBER), imp_p_state_root) != IF_OK {
+        return U_STATE;
+    }
+    if exec_block_begin(env) != IF_OK {
+        return U_EXEC;
+    }
+    let i = 0;
+    while i < 256 fuel 256 {
+        store8(imp_bloom + i, 0);
+        i = i + 1;
+    }
+    if trie_begin() != IF_OK {
+        return U_TRIE;
+    }
+    imp_trie_open = 1;
+    let seen_sys = 0;
+    k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let t = pv[txs] + k;
+        let s = 0;
+        if load8(imp_sys + k) == 1 {
+            // validate_tx_pre_execution, then BlockSection: one system tx
+            // at most, and nothing after it.
+            let ve = imp_validate_system_tx(t, hdr);
+            if ve != 0 {
+                return ve;
+            }
+            if seen_sys == 1 {
+                return E_SYSTEM_TX;
+            }
+            seen_sys = 1;
+            ve = imp_exec_system_tx(t);
+            if ve != 0 {
+                return ve;
+            }
+        } else {
+            if po[t] == TX_TEMPO {
+                let nk = fld(pv[t], T_NONCE_KEY);
+                if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
+                    return E_SUBBLOCK_TX;
+                }
+            }
+            if seen_sys == 1 {
+                return E_SYSTEM_TX;
+            }
+            s = exec_tx(t, imp_senders + k * 32, env);
+        }
+        if s == IF_UNAVAILABLE {
+            return U_EXEC;
+        }
+        if s != IF_OK {
+            return E_TX_INVALID;
+        }
+        imp_gas_sum = imp_gas_sum + if_gas_used;
+        let e = imp_receipt_put(t, k, imp_gas_sum);
+        if e != 0 {
+            return e;
+        }
+        k = k + 1;
+    }
+    if exec_block_end(env) != IF_OK {
+        return U_EXEC;
+    }
+    imp_exec_reached = 2;
+    if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
+        return E_GAS_SUM;
+    }
+    imp_trie_open = 0;
+    if trie_root(imp_root) != IF_OK {
+        return U_TRIE;
+    }
+    if mem_eq(imp_root, po[fld(inner, I_RECEIPTS_ROOT)], 32) == 0 {
+        return E_RECEIPTS_ROOT;
+    }
+    if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 0 {
+        return E_BLOOM;
+    }
+    if state_root(imp_root) != IF_OK {
+        return U_STATE_ROOT;
+    }
+    if mem_eq(imp_root, po[fld(inner, I_STATE_ROOT)], 32) == 0 {
+        return E_STATE_ROOT;
+    }
+    imp_exec_reached = 3;
+    return 0;
+}
+
+
+// ---- genesis ----------------------------------------------------------------
+// reth does not validate block 0: it builds it from the chainspec's genesis
+// (crates/chainspec/src/genesis/{presto,moderato}.json). imp_genesis checks a
+// decoded block 0 against that: the pinned genesis hash of the chain, the
+// genesis.json header fields (G line), an empty body, and the state root of
+// the genesis alloc (A/S lines after B 0), computed through the trie hooks.
+var imp_g_have: u64;      // a G line was read
+var imp_g_nonce: u64;     // 8
+var imp_g_ts: u64;
+var imp_g_gl: u64;
+var imp_g_bf: u64;
+var imp_g_extra: u64;     // arena
+var imp_g_extra_len: u64;
+var imp_g_mix: u64;       // 32
+var imp_g_cb: u64;        // 20 (32)
+const IMP_G_ACCTS = 65536;
+const IMP_G_SLOTS = 1048576;
+var imp_g_acct: u64;      // per account: addr 32 | bal 32 | codehash 32 | nonce 8 | first slot 8 | slots 8
+var imp_g_slot: u64;      // per slot: key 32 | value 32
+var imp_g_na: u64;
+var imp_g_ns: u64;
+const IMP_GA = 120;
+var imp_genesis_root: u64; // 32: computed alloc root
+var imp_genesis_root_ok: u64; // 1 when the alloc root matched the header
+
+fn imp_g_alloc() -> u64 {
+    if imp_g_acct == 0 {
+        imp_g_nonce = arena_alloc(8);
+        imp_g_extra = arena_alloc(65536);
+        imp_g_mix = arena_alloc(32);
+        imp_g_cb = arena_alloc(32);
+        imp_g_acct = arena_alloc(IMP_G_ACCTS * IMP_GA);
+        imp_g_slot = arena_alloc(IMP_G_SLOTS * 64);
+        imp_genesis_root = arena_alloc(32);
+    }
+    return 0;
+}
+
+fn imp_genesis_header(nonce8: u64, ts: u64, gl: u64, bf: u64, extra: u64, extra_len: u64, mix32: u64, cb20: u64) -> u64 {
+    imp_g_alloc();
+    imp_g_have = 1;
+    mem_copy(imp_g_nonce, nonce8, 8);
+    imp_g_ts = ts;
+    imp_g_gl = gl;
+    imp_g_bf = bf;
+    mem_copy(imp_g_extra, extra, extra_len);
+    imp_g_extra_len = extra_len;
+    mem_copy(imp_g_mix, mix32, 32);
+    mem_copy(imp_g_cb, cb20, 20);
+    return 0;
+}
+
+fn imp_genesis_reset() -> u64 {
+    imp_g_alloc();
+    imp_g_na = 0;
+    imp_g_ns = 0;
+    return 0;
+}
+
+// One alloc account (balance 32 bytes big-endian, code bytes).
+fn imp_genesis_account(addr20: u64, bal32: u64, nonce: u64, code: u64, code_len: u64) -> u64 {
+    imp_g_alloc();
+    if imp_g_na == IMP_G_ACCTS {
+        exit(77);
+    }
+    let r = imp_g_acct + imp_g_na * IMP_GA;
+    mem_copy(r, addr20, 20);
+    mem_copy(r + 32, bal32, 32);
+    keccak256(code, code_len, r + 64);
+    store64(r + 96, nonce);
+    store64(r + 104, imp_g_ns);
+    store64(r + 112, 0);
+    imp_g_na = imp_g_na + 1;
+    return 0;
+}
+
+// One storage slot of the last account read (its A line came first).
+fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
+    if imp_g_na == 0 || imp_g_ns == IMP_G_SLOTS {
+        exit(78);
+    }
+    let r = imp_g_acct + (imp_g_na - 1) * IMP_GA;
+    if mem_eq(r, addr20, 20) == 0 {
+        exit(79);
+    }
+    mem_copy(imp_g_slot + imp_g_ns * 64, key32, 32);
+    mem_copy(imp_g_slot + imp_g_ns * 64 + 32, val32, 32);
+    imp_g_ns = imp_g_ns + 1;
+    store64(r + 112, load64(r + 112) + 1);
+    return 0;
+}
+
+// Leading zero bytes of a 32-byte word dropped (an RLP integer's bytes).
+fn imp_trim32(a: u64) -> u64 {
+    let i = 0;
+    while i < 32 && load8(a + i) == 0 fuel 32 {
+        i = i + 1;
+    }
+    return i;
+}
+
+// The state root of the alloc read since imp_genesis_reset into out32:
+// secure trie keccak(address) -> rlp([nonce, balance, storage root, code
+// hash]), storage tries keccak(slot) -> rlp(value), zero values skipped.
+fn imp_genesis_state_root(out32: u64) -> u64 {
+    let s = trie_begin();
+    if s != IF_OK {
+        return s;
+    }
+    let a = 0;
+    while a < imp_g_na fuel IMP_G_ACCTS {
+        let r = imp_g_acct + a * IMP_GA;
+        let first = load64(r + 104);
+        let cnt = load64(r + 112);
+        mem_copy(imp_root, imp_empty_root, 32);
+        if cnt > 0 {
+            trie_begin();
+            let puts = 0;
+            let k = 0;
+            while k < cnt fuel IMP_G_SLOTS {
+                let sl = imp_g_slot + (first + k) * 64;
+                let z = imp_trim32(sl + 32);
+                if z < 32 {
+                    keccak256(sl, 32, imp_tmp);
+                    enc_init();
+                    enc_str(sl + 32 + z, 32 - z);
+                    trie_put(imp_tmp, 32, wb, wp);
+                    puts = puts + 1;
+                }
+                k = k + 1;
+            }
+            trie_root(imp_root);
+            if puts == 0 {
+                mem_copy(imp_root, imp_empty_root, 32);
+            }
+        }
+        enc_init();
+        let l = enc_list_begin();
+        enc_u64(load64(r + 96));
+        let z = imp_trim32(r + 32);
+        enc_str(r + 32 + z, 32 - z);
+        enc_str(imp_root, 32);
+        enc_str(r + 64, 32);
+        enc_list_end(l);
+        keccak256(r, 20, imp_tmp);
+        trie_put(imp_tmp, 32, wb, wp);
+        a = a + 1;
+    }
+    return trie_root(out32);
+}
+
+// Pinned genesis hashes (block 0 of each public chain, as eth_getBlockByNumber
+// returns them and as reth's chainspec seals them).
+var imp_gh_presto: [u8; 64] = "49d7ec7085e77bf5a403d0fcb4cfc42a4084a89dfff60477579c5e09c9e03c54";
+var imp_gh_moderato: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115cf0527cada0b78e9e";
+
+fn imp_gh_eq(h: u64, chain: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let b = hex_val(imp_gh_presto[2 * i]) * 16 + hex_val(imp_gh_presto[2 * i + 1]);
+        if chain == 42431 {
+            b = hex_val(imp_gh_moderato[2 * i]) * 16 + hex_val(imp_gh_moderato[2 * i + 1]);
+        }
+        if load8(h + i) != b {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Block 0 (already sealed into imp_hash) against the chain's genesis. 0, or
+// E_GENESIS (hash, header or body) / E_GENESIS_STATE (alloc root); with no
+// A lines the state root is not checked (imp_genesis_root_ok stays 0).
+fn imp_genesis(blk: u64) -> u64 {
+    imp_g_alloc();
+    imp_genesis_root_ok = 0;
+    let hdr = fld(blk, 0);
+    let inner = imp_inner(hdr);
+    if imp_u(hdr, I_NUMBER) != 0 || imp_zero(po[fld(inner, I_PARENT)], 32) == 0 {
+        return E_GENESIS;
+    }
+    if (imp_chain == 4217 || imp_chain == 42431) && imp_gh_eq(imp_hash, imp_chain) == 0 {
+        return E_GENESIS;
+    }
+    if imp_g_have == 1 {
+        if mem_eq(po[fld(inner, I_NONCE)], imp_g_nonce, 8) == 0 {
+            return E_GENESIS;
+        }
+        if imp_u(hdr, I_TIMESTAMP) != imp_g_ts || imp_u(hdr, I_GAS_LIMIT) != imp_g_gl {
+            return E_GENESIS;
+        }
+        if imp_has(hdr, I_BASE_FEE) == 0 || imp_u(hdr, I_BASE_FEE) != imp_g_bf {
+            return E_GENESIS;
+        }
+        let ex = fld(inner, I_EXTRA);
+        if pl[ex] != imp_g_extra_len || mem_eq(po[ex], imp_g_extra, pl[ex]) == 0 {
+            return E_GENESIS;
+        }
+        if mem_eq(po[fld(inner, I_MIX)], imp_g_mix, 32) == 0 {
+            return E_GENESIS;
+        }
+        if mem_eq(po[fld(inner, I_BENEFICIARY)], imp_g_cb, 20) == 0 {
+            return E_GENESIS;
+        }
+    }
+    // Empty body and the roots of empty lists; no gas used, empty bloom.
+    if pl[fld(blk, B_TXS)] != 0 || pl[fld(blk, B_OMMERS)] != 0 {
+        return E_GENESIS;
+    }
+    if imp_u(hdr, I_GAS_USED) != 0 || imp_zero(po[fld(inner, I_BLOOM)], 256) == 0 {
+        return E_GENESIS;
+    }
+    if mem_eq(po[fld(inner, I_OMMERS)], imp_empty_ommers, 32) == 0 {
+        return E_GENESIS;
+    }
+    if mem_eq(po[fld(inner, I_TX_ROOT)], imp_empty_root, 32) == 0 {
+        return E_GENESIS;
+    }
+    if mem_eq(po[fld(inner, I_RECEIPTS_ROOT)], imp_empty_root, 32) == 0 {
+        return E_GENESIS;
+    }
+    if imp_g_na > 0 {
+        if imp_genesis_state_root(imp_genesis_root) != IF_OK {
+            return U_TRIE;
+        }
+        if mem_eq(imp_genesis_root, po[fld(inner, I_STATE_ROOT)], 32) == 0 {
+            return E_GENESIS_STATE;
+        }
+        imp_genesis_root_ok = 1;
+    }
+    return 0;
+}
+
+
+// Makes the block (already sealed into imp_hash) the parent of the next.
+fn imp_advance(blk: u64) -> u64 {
+    let hdr = fld(blk, 0);
+    imp_have_parent = 1;
+    mem_copy(imp_p_hash, imp_hash, 32);
+    mem_copy(imp_p_state_root, po[fld(imp_inner(hdr), I_STATE_ROOT)], 32);
+    imp_p_number = imp_u(hdr, I_NUMBER);
+    imp_p_ms = imp_ms(hdr);
+    imp_p_gas_limit = imp_u(hdr, I_GAS_LIMIT);
+    imp_p_gas_used = imp_u(hdr, I_GAS_USED);
+    imp_p_base_fee = imp_u(hdr, I_BASE_FEE);
+    imp_p_excess = imp_u(hdr, I_EXCESS_BLOB);
+    imp_p_blob_used = imp_u(hdr, I_BLOB_USED);
+    return 0;
+}

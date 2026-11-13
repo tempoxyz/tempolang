@@ -19,7 +19,7 @@ for f in statetest.tl dump.tl; do sed 's/\bK_TX\b/ST_K_TX/g' "$root/src-tl/exec/
 cd "$NODE"
 S=src-tl
 EXEC_DIR=$root/src-tl/exec CRYPTO_DIR=$root/src-tl/crypto . src-tl/node/sources.sh >/dev/null
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
     $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE \
     "$stage/statetest.tl" "$stage/dump.tl" "$root/src-tl/exec/drivers/diff_fee.tl" "$root/src-tl/exec/drivers/statedump.tl" -o "$OUTBIN"
 echo "node: $NODE $(git -C "$NODE" rev-parse --short HEAD)"

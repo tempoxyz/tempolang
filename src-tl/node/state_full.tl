@@ -1,0 +1,517 @@
+// Full node state from genesis (stateful node; validator and devnet
+// follower path): the state_* hooks of node/iface.tl kept across blocks,
+// with no A/S prestate or W witness lines after genesis. The tables,
+// journal and incremental state root are tl-store's state.tl (st_*: hashed
+// account / slot / code tables, one undo journal per block, mpt_mem tries
+// updated from dirty records); this file adds what the node needs on top:
+//
+//   genesis   prestate_account / prestate_slot lines before the first block
+//             (the genesis alloc of node/genesis.sh, block 0's A/S lines)
+//             load the state with st_load_*; the next prestate_reset (the
+//             B line of block 1) seals it. Later A/S lines and every W line
+//             are ignored: the state is the node's own. state.tl's
+//             state_begin_block compares the parent root the import passes
+//             (the parent header's state root) with the current root, so
+//             block 1 checks the genesis root and every block checks that
+//             its parent was applied exactly.
+//   exists    state_exists / state_has_storage (EIP-161, EIP-7610) over the
+//             account table and the account's slot list.
+//   overlays  candidate blocks for the voter, on different parents, that
+//             can be executed, kept and discarded without touching the
+//             committed state:
+//               ovl_head(d32)      digest of the committed head (genesis)
+//               ovl_open(d32)      position the state at parent d32 (the
+//                                  committed head or a sealed overlay);
+//                                  then state_begin_block / exec / state_root
+//               ovl_seal(d32)      keep the open block as overlay d32
+//               ovl_drop(d32)      discard overlay d32 and its descendants;
+//                                  ovl_drop(0) discards the open block
+//               ovl_commit(d32)    make overlay d32 (and its ancestors) the
+//                                  committed state; forks of it are dropped,
+//                                  its descendants stay
+//             A sealed overlay holds, per account / slot record its block
+//             changed, the value before and after (from the block's journal,
+//             first record = before). The state is always positioned on one
+//             path from the committed head: switching to another candidate
+//             writes the before values back down to the common ancestor and
+//             the after values up the new branch, marking each record dirty,
+//             so state_root follows (tries are canonical: the root depends
+//             only on the current values). Cost is proportional to the
+//             records the switched blocks touched, not to the state size.
+// Build note: tl-store's state.tl is linked with its state_begin_block
+// renamed st_begin_one (sources.sh stages the copy), since this file's
+// state_begin_block stacks blocks. sources.sh also generates
+// sf_exec_full(), which sets tl-exec's na_full_state when the exec seam
+// has it (the EIP-2935 write is skipped for a code-less history contract
+// only on a full state).
+// Memory mode only (state.tl's st_pmode 0): ovl_seal ends the block with
+// state_commit, whose persistence hook must be the no-op.
+// Build (sources.sh STATE_FILES): store mpt_mem.tl, state.tl,
+// drivers/state_kv_stub.tl, then this file.
+
+const SF_NONE = 18446744073709551615;
+const SF_OV_MAX = 1024;
+const SF_REC = 176;           // kind, rec, before (nonce, exists, 32, 32), after (same)
+const SF_POOL = 4294967296;   // record pool bytes (mmap, touched as used)
+const SF_SET = 2097152;       // capture set cells (>= 2 * journal cap)
+
+var sf_ready: u64;
+var sf_gen: u64;              // 1 until the genesis alloc is sealed
+var sf_gen_n: u64;            // accounts loaded from it
+var sf_tmp: u64;
+var sf_pool: u64;
+var sf_pn: u64;               // records used
+var sf_ov_live: [u8; SF_OV_MAX];
+var sf_ov_par: [u64; SF_OV_MAX];
+var sf_ov_rs: [u64; SF_OV_MAX];
+var sf_ov_rn: [u64; SF_OV_MAX];
+var sf_ov_dig: u64;           // 32 per overlay
+var sf_path: [u64; SF_OV_MAX];
+var sf_depth: u64;
+var sf_tp: [u64; SF_OV_MAX];
+var sf_open: u64;
+var sf_open_par: u64;
+var sf_head: u64;             // 32
+var sf_set_key: u64;          // capture set: record pointers
+var sf_set_ep: u64;           // capture set: epoch of each cell
+var sf_epoch: u64;
+var sf_applied: u64;          // records written by switches (stats)
+var sf_canary: u64;           // tests only: 1 seal loses a record, 2 drop leaves the dropped writes applied
+
+fn sf_init() -> u64 {
+    if sf_ready == 1 {
+        return 0;
+    }
+    st_init();
+    sf_tmp = arena_alloc(256);
+    sf_pool = mmap(SF_POOL);
+    sf_ov_dig = arena_alloc(32 * SF_OV_MAX);
+    sf_head = arena_alloc(32);
+    st_zero32(sf_head);
+    sf_set_key = mmap(8 * SF_SET);
+    sf_set_ep = mmap(8 * SF_SET);
+    sf_gen = 1;
+    sf_ready = 1;
+    return 0;
+}
+
+// ---- genesis (and the prestate hooks the import drivers call) ----
+
+fn prestate_reset() -> u64 {
+    sf_init();
+    if st_in_block == 1 && sf_open == 0 {
+        // a block the driver neither committed nor aborted (an unavailable
+        // seam after state_begin_block): drop it so the next can open
+        state_abort();
+    }
+    if sf_gen == 1 && sf_gen_n > 0 {
+        st_load_done(0);
+        sf_gen = 0;
+    }
+    return 0;
+}
+
+fn prestate_account(addr20: u64, bal32: u64, nonce: u64, code: u64, code_len: u64) -> u64 {
+    sf_init();
+    if sf_gen == 0 {
+        return 0;
+    }
+    let hk = sf_tmp;
+    let ch = sf_tmp + 32;
+    st_keccak256(addr20, 20, hk);
+    st_keccak256(code, code_len, ch);
+    if code_len > 0 {
+        let d = st_load_code(ch, code_len);
+        if d == 0 {
+            exit(90);
+        }
+        rlp_copy(d, code, code_len);
+    }
+    if st_load_acct(addr20, hk, nonce, bal32, ch) == 0 {
+        exit(90);
+    }
+    sf_gen_n = sf_gen_n + 1;
+    return 0;
+}
+
+fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
+    sf_init();
+    if sf_gen == 0 {
+        return 0;
+    }
+    let a = st_aget(addr20);
+    if a == 0 {
+        st_keccak256(addr20, 20, sf_tmp);
+        a = st_load_acct(addr20, sf_tmp, 0, sf_tmp + 64, st_kempty);
+        st_zero32(a + ST_A_BAL);
+        sf_gen_n = sf_gen_n + 1;
+    }
+    st_keccak256(key32, 32, sf_tmp + 32);
+    if st_load_slot(a, key32, sf_tmp + 32, val32) == 0 {
+        exit(90);
+    }
+    return 0;
+}
+
+fn witness_node(p: u64, n: u64) -> u64 {
+    return 0;
+}
+
+// ---- stacked blocks ----
+// The voter applies a candidate's unfinalized ancestors and then the
+// candidate itself, each with state_begin_block ... state_root, with no
+// commit in between, and then state_abort (all of them) or state_commit
+// (all of them). The first state_begin_block since the last commit or abort
+// opens the journal (tl-store's, st_begin_one); a later one stacks on it:
+// it checks the parent root against the root of everything applied so far
+// and keeps the journal, so state_root covers the committed state plus
+// every pending block, state_revert works per tx inside the top block and
+// state_abort / state_commit take every pending block.
+
+var sf_stacked: u64;          // blocks stacked on an open one (stats)
+
+fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+    sf_init();
+    sf_exec_full();
+    if st_in_block == 0 {
+        return st_begin_one(number, parent_root32);
+    }
+    if parent_root32 != 0 {
+        state_root(sf_tmp + 128);
+        if st_eq(sf_tmp + 128, parent_root32, 32) == 0 {
+            return IF_INVALID;
+        }
+    }
+    st_number = number;
+    sf_stacked = sf_stacked + 1;
+    return IF_OK;
+}
+
+// ---- existence ----
+
+fn state_exists(addr20: u64) -> u64 {
+    let a = st_aget(addr20);
+    if a == 0 {
+        return 0;
+    }
+    return load64(a + ST_A_EXISTS);
+}
+
+fn state_has_storage(addr20: u64) -> u64 {
+    let a = st_aget(addr20);
+    if a == 0 || load64(a + ST_A_EXISTS) == 0 {
+        return 0;
+    }
+    let s = load64(a + ST_A_SLOTS);
+    while s != 0 fuel 1099511627776 {
+        if st_is_zero32(s + ST_S_VAL) == 0 {
+            return 1;
+        }
+        s = load64(s + ST_S_NEXT);
+    }
+    return 0;
+}
+
+// ---- overlays ----
+
+fn sf_find(d32: u64) -> u64 {
+    let i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] == 1 && st_eq(sf_ov_dig + 32 * i, d32, 32) == 1 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return SF_NONE;
+}
+
+// Writes one side (0 before, 1 after) of record r back to its table record.
+fn sf_put(r: u64, side: u64) -> u64 {
+    let e = load64(r + 8);
+    let v = r + 16 + 80 * side;
+    if load64(r) == 1 {
+        store64(e + ST_A_NONCE, load64(v));
+        store64(e + ST_A_EXISTS, load64(v + 8));
+        st_cp32(e + ST_A_BAL, v + 16);
+        st_cp32(e + ST_A_CH, v + 48);
+        st_dirty_a(e);
+    } else {
+        st_cp32(e + ST_S_VAL, v + 16);
+        st_dirty_s(e);
+    }
+    sf_applied = sf_applied + 1;
+    return 0;
+}
+
+fn sf_unapply(i: u64) -> u64 {
+    let k = sf_ov_rn[i];
+    while k > 0 fuel 1099511627776 {
+        k = k - 1;
+        sf_put(sf_pool + SF_REC * (sf_ov_rs[i] + k), 0);
+    }
+    return 0;
+}
+
+fn sf_apply(i: u64) -> u64 {
+    let k = 0;
+    while k < sf_ov_rn[i] fuel 1099511627776 {
+        sf_put(sf_pool + SF_REC * (sf_ov_rs[i] + k), 1);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Positions the state at overlay x (SF_NONE: the committed head).
+fn sf_position(x: u64) -> u64 {
+    let n = 0;
+    let c = x;
+    while c != SF_NONE fuel SF_OV_MAX {
+        n = n + 1;
+        c = sf_ov_par[c];
+    }
+    c = x;
+    let k = n;
+    while c != SF_NONE fuel SF_OV_MAX {
+        k = k - 1;
+        sf_tp[k] = c;
+        c = sf_ov_par[c];
+    }
+    let p = 0;
+    while p < n && p < sf_depth && sf_path[p] == sf_tp[p] fuel SF_OV_MAX {
+        p = p + 1;
+    }
+    while sf_depth > p fuel SF_OV_MAX {
+        sf_depth = sf_depth - 1;
+        sf_unapply(sf_path[sf_depth]);
+    }
+    while sf_depth < n fuel SF_OV_MAX {
+        sf_apply(sf_tp[sf_depth]);
+        sf_path[sf_depth] = sf_tp[sf_depth];
+        sf_depth = sf_depth + 1;
+    }
+    return 0;
+}
+
+fn ovl_head(d32: u64) -> u64 {
+    sf_init();
+    st_cp32(sf_head, d32);
+    return IF_OK;
+}
+
+fn ovl_open(d32: u64) -> u64 {
+    sf_init();
+    if sf_gen == 1 && sf_gen_n > 0 {
+        st_load_done(0);
+        sf_gen = 0;
+    }
+    if st_in_block == 1 {
+        state_abort();
+    }
+    sf_open = 0;
+    let x = SF_NONE;
+    if d32 != 0 && st_eq(d32, sf_head, 32) == 0 {
+        x = sf_find(d32);
+        if x == SF_NONE {
+            return IF_INVALID;
+        }
+    }
+    sf_position(x);
+    sf_open = 1;
+    sf_open_par = x;
+    return IF_OK;
+}
+
+// 1 when record pointer e is new to the capture set this epoch.
+fn sf_set_add(e: u64) -> u64 {
+    let m = SF_SET - 1;
+    let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
+    let n = 0;
+    while n < SF_SET fuel SF_SET {
+        let q = 8 * h;
+        if load64(sf_set_ep + q) != sf_epoch {
+            store64(sf_set_ep + q, sf_epoch);
+            store64(sf_set_key + q, e);
+            return 1;
+        }
+        if load64(sf_set_key + q) == e {
+            return 0;
+        }
+        h = (h + 1) & m;
+        n = n + 1;
+    }
+    exit(91);
+    return 0;
+}
+
+fn ovl_seal(d32: u64) -> u64 {
+    sf_init();
+    if sf_open == 0 || st_in_block == 0 || sf_find(d32) != SF_NONE {
+        return IF_INVALID;
+    }
+    let slot = 0;
+    while slot < SF_OV_MAX && sf_ov_live[slot] == 1 fuel SF_OV_MAX {
+        slot = slot + 1;
+    }
+    if slot == SF_OV_MAX {
+        return IF_INVALID;
+    }
+    sf_epoch = sf_epoch + 1;
+    let rs = sf_pn;
+    let j = 0;
+    while j < st_jn fuel 1099511627776 {
+        let jr = st_j + ST_J_REC * j;
+        let e = load64(jr + 8);
+        if sf_set_add(e) == 1 {
+            if SF_REC * (sf_pn + 1) > SF_POOL {
+                exit(92);
+            }
+            let r = sf_pool + SF_REC * sf_pn;
+            let kind = load64(jr);
+            store64(r, kind);
+            store64(r + 8, e);
+            if kind == 1 {
+                store64(r + 16, load64(jr + 16));
+                store64(r + 24, load64(jr + 24) & 1);
+                st_cp32(r + 32, jr + 32);
+                st_cp32(r + 64, jr + 64);
+                store64(r + 96, load64(e + ST_A_NONCE));
+                store64(r + 104, load64(e + ST_A_EXISTS));
+                st_cp32(r + 112, e + ST_A_BAL);
+                st_cp32(r + 144, e + ST_A_CH);
+                if st_eq(r + 16, r + 96, 80) == 0 {
+                    sf_pn = sf_pn + 1;
+                }
+            } else {
+                st_cp32(r + 32, jr + 32);
+                st_cp32(r + 112, e + ST_S_VAL);
+                if st_eq(r + 32, r + 112, 32) == 0 {
+                    sf_pn = sf_pn + 1;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    if sf_canary == 1 && sf_pn > rs {
+        sf_pn = sf_pn - 1;
+    }
+    state_commit();
+    sf_ov_live[slot] = 1;
+    sf_ov_par[slot] = sf_open_par;
+    sf_ov_rs[slot] = rs;
+    sf_ov_rn[slot] = sf_pn - rs;
+    st_cp32(sf_ov_dig + 32 * slot, d32);
+    sf_path[sf_depth] = slot;
+    sf_depth = sf_depth + 1;
+    sf_open = 0;
+    return IF_OK;
+}
+
+// 1 when overlay i is x or descends from it.
+fn sf_under(i: u64, x: u64) -> u64 {
+    let c = i;
+    while c != SF_NONE fuel SF_OV_MAX {
+        if c == x {
+            return 1;
+        }
+        c = sf_ov_par[c];
+    }
+    return 0;
+}
+
+fn sf_gc() -> u64 {
+    let i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] == 1 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    sf_pn = 0;
+    return 0;
+}
+
+fn ovl_drop(d32: u64) -> u64 {
+    sf_init();
+    if d32 == 0 {
+        if st_in_block == 1 {
+            state_abort();
+        }
+        sf_open = 0;
+        return IF_OK;
+    }
+    let x = sf_find(d32);
+    if x == SF_NONE || st_in_block == 1 {
+        return IF_INVALID;
+    }
+    let p = 0;
+    while p < sf_depth && sf_path[p] != x fuel SF_OV_MAX {
+        p = p + 1;
+    }
+    while sf_depth > p fuel SF_OV_MAX {
+        sf_depth = sf_depth - 1;
+        if sf_canary != 2 {
+            sf_unapply(sf_path[sf_depth]);
+        }
+    }
+    let i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] == 1 && sf_under(i, x) == 1 {
+            sf_ov_live[i] = 2;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] == 2 {
+            sf_ov_live[i] = 0;
+        }
+        i = i + 1;
+    }
+    sf_gc();
+    return IF_OK;
+}
+
+fn ovl_commit(d32: u64) -> u64 {
+    sf_init();
+    let x = sf_find(d32);
+    if x == SF_NONE || st_in_block == 1 {
+        return IF_INVALID;
+    }
+    sf_position(x);
+    // live: 1 kept, 2 on the committed path, 3 a fork (dropped)
+    let i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] == 1 {
+            if sf_under(x, i) == 1 {
+                sf_ov_live[i] = 2;
+            } else if sf_under(i, x) == 0 {
+                sf_ov_live[i] = 3;
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] == 1 && sf_ov_par[i] != SF_NONE {
+            if sf_ov_live[sf_ov_par[i]] == 2 {
+                sf_ov_par[i] = SF_NONE;
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] > 1 {
+            sf_ov_live[i] = 0;
+        }
+        i = i + 1;
+    }
+    sf_depth = 0;
+    st_cp32(sf_head, d32);
+    sf_gc();
+    return IF_OK;
+}
+
+// Stats for reports.
+fn sf_stats_records() -> u64 { return sf_pn; }
+fn sf_stats_applied() -> u64 { return sf_applied; }

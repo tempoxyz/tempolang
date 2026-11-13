@@ -1,0 +1,1144 @@
+// node np_tip20.tl: the TIP-20 token precompile (0x20c0 prefix) for the
+// node (lane node2, child "pc"; storage context in node/pc.tl). Semantics
+// follow examples/tip20.tl (the checked TIP-20 ledger: each op's checks in
+// the reference's order) and tempoxyz/tempo 123d4f7
+// crates/precompiles/src/tip20/{dispatch,mod,roles}.rs for what the ledger
+// leaves out: storage reads that cost gas, events, keychain spending limits,
+// the TIP-403 and TIP-1028 reads. Post-T8 balance path only (pre-T8 forks
+// answer NP_UNS from _transfer).
+// Layout (#[contract], tip20/mod.rs:77): roles 0, role_admins 1, name 2,
+// symbol 3, currency 4, logo_uri 5, quote_token 6, next_quote_token 7
+// (| transfer_policy_id u64 at offset 20), total_supply 8, balances 9,
+// allowances 10, permit_nonces 11, paused 12, supply_cap 13.
+
+const T20_ROLES = 0;
+const T20_ROLE_ADMINS = 1;
+const T20_TOTAL = 8;
+const T20_BAL = 9;
+const T20_ALLOW = 10;
+const T20_NONCES = 11;
+const T20_PAUSED = 12;
+const T20_CAP = 13;
+
+// Error selectors (tempo-contracts precompiles/tip20.rs).
+const E_INSUFFICIENT_BALANCE = 0x832f98b5;
+const E_INSUFFICIENT_ALLOWANCE = 0x13be252b;
+const E_SUPPLY_CAP = 0xf58f733a;
+const E_POLICY_FORBIDS = 0x54cfe659;
+const E_INVALID_RECIPIENT = 0x9c8d2cd2;
+const E_PAUSED = 0xab35696f;
+const E_UNAUTHORIZED = 0x82b42900;
+const E_UNINITIALIZED = 0x1c72fad4;
+const E_UNDER_OVERFLOW = 0x1d341a33;
+const E_ADDRESS_RESERVED = 0x98387502;
+
+var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
+
+fn np_tb(k: u64) -> u64 {
+    return np_b + 2048 + 32 * k;   // k < 32 (np_pb is np_sys.tl's)
+}
+
+// Slot of a plain field (u64 index) into k32.
+fn np_slot(k32: u64, s: u64) -> u64 {
+    return np_u64_32(k32, s);
+}
+
+// TIP-1022 virtual address: bytes 4..14 are 0xfd.
+fn np_is_virtual(a20: u64) -> u64 {
+    let i = 4;
+    while i < 14 fuel 10 {
+        if load8(a20 + i) != 0xfd {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// balances[holder] slot into k32.
+fn np_bal_slot(k32: u64, holder20: u64) -> u64 {
+    return hd_map(k32, holder20, 20, T20_BAL);
+}
+
+// allowances[owner][spender] slot into k32.
+fn np_allow_slot(k32: u64, owner20: u64, spender20: u64) -> u64 {
+    let k1 = np_tb(31);
+    hd_map(k1, owner20, 20, T20_ALLOW);
+    return hd_map2(k32, spender20, 20, k1);
+}
+
+// np_flag = paused (check_not_paused reads it).
+fn np_t20_paused(tok: u64) -> u64 {
+    let k = np_tb(0);
+    let v = np_tb(1);
+    np_slot(k, T20_PAUSED);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    np_flag = load8(v + 31) != 0;
+    return NP_OK;
+}
+
+// check_role(account, role32).
+fn np_t20_role(tok: u64, acct20: u64, role32: u64) -> u64 {
+    let k1 = np_tb(2);
+    hd_map(k1, acct20, 20, T20_ROLES);
+    let k2 = np_tb(3);
+    hd_map2(k2, role32, 32, k1);
+    let v = np_tb(4);
+    let r = np_sload(tok, k2, v);
+    if r != NP_OK {
+        return r;
+    }
+    if load8(v + 31) == 0 {
+        return np_rev(E_UNAUTHORIZED);
+    }
+    return NP_OK;
+}
+
+// validate_inbound_or_block (T6+): np_recv_policy answers NP_UNS for a block.
+fn np_t20_inbound(tok: u64, orig20: u64, to20: u64) -> u64 {
+    if gas_tempo < TEMPO_T6 {
+        return NP_OK;
+    }
+    if hd_eq(to20, np_a_guard, 20) {
+        return np_rev(E_ADDRESS_RESERVED);
+    }
+    let r = np_recv_policy(tok, orig20, to20);
+    if r != NP_OK {
+        return r;
+    }
+    if np_recv_reason != 0 {
+        return np_uns(15);                   // blocked inbound -> ReceivePolicyGuard escrow
+    }
+    return NP_OK;
+}
+
+// Recipient::resolve + validate.
+fn np_t20_recipient(to20: u64) -> u64 {
+    if gas_tempo >= TEMPO_T3 && np_is_virtual(to20) {
+        return np_uns(10);                   // virtual recipient (address registry)
+    }
+    return NP_OK;
+}
+
+fn np_t20_valid_to(to20: u64) -> u64 {
+    if hd_iszero(to20, 20) || np_is_tip20(to20) {
+        return np_rev(E_INVALID_RECIPIENT);
+    }
+    return NP_OK;
+}
+
+// validate_transfer(spender or 0, from, to, amount word).
+fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+    let r = np_t20_recipient(to20);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_paused(tok);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag {
+        return np_rev(E_PAUSED);
+    }
+    r = np_t20_valid_to(to20);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_policy_id(tok);
+    if r != NP_OK {
+        return r;
+    }
+    let pid = np_pid;
+    r = np_auth_as(pid, from20, NP_ROLE_SENDER);
+    if r != NP_OK {
+        return r;
+    }
+    let s = np_flag;
+    if gas_tempo >= TEMPO_T2 && s == 0 {
+        return np_rev(E_POLICY_FORBIDS);
+    }
+    r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
+    if r != NP_OK {
+        return r;
+    }
+    if s == 0 || np_flag == 0 {
+        return np_rev(E_POLICY_FORBIDS);
+    }
+    if spender20 != 0 {
+        r = np_t20_consume(tok, from20, spender20, amount);
+    } else {
+        r = np_kc_authorize(from20, tok, amount);
+    }
+    if r != NP_OK {
+        return r;
+    }
+    return np_t20_inbound(tok, from20, to20);
+}
+
+// consume_allowance(owner, spender, amount).
+fn np_t20_consume(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
+    let k = np_tb(5);
+    np_allow_slot(k, owner20, spender20);
+    let v = np_tb(6);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let aw = np_tw(0);
+    w_from_be(aw, v, 0, 32);
+    if w_gt(amount, aw) {
+        return np_rev(E_INSUFFICIENT_ALLOWANCE);
+    }
+    if hd_is_max32(v) {
+        return NP_OK;
+    }
+    w_sub(aw, aw, amount);
+    w_to_be(v, 0, aw);
+    return np_sstore(tok, k, v);
+}
+
+// balances[holder] -= amount (sdec); InsufficientBalance(current, amount, token).
+fn np_t20_debit(tok: u64, holder20: u64, amount: u64) -> u64 {
+    let k = np_tb(7);
+    np_bal_slot(k, holder20);
+    let v = np_tb(8);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let bw = np_tw(1);
+    w_from_be(bw, v, 0, 32);
+    if w_lt(bw, amount) {
+        np_rev(E_INSUFFICIENT_BALANCE);
+        hd_copy(np_out + 4, v, 32);
+        w_to_be(np_out, 36, amount);
+        hd_zero(np_out + 68, 12);
+        hd_copy(np_out + 80, tok, 20);
+        np_out_len = 100;
+        return NP_REV;
+    }
+    w_sub(bw, bw, amount);
+    w_to_be(v, 0, bw);
+    return np_sstore(tok, k, v);
+}
+
+// balances[holder] += amount (sinc); overflow is SupplyCapExceeded.
+fn np_t20_credit(tok: u64, holder20: u64, amount: u64) -> u64 {
+    let k = np_tb(9);
+    np_bal_slot(k, holder20);
+    let v = np_tb(10);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let bw = np_tw(2);
+    w_from_be(bw, v, 0, 32);
+    let nw = np_tw(3);
+    w_add(nw, bw, amount);
+    if w_lt(nw, bw) {
+        return np_rev(E_SUPPLY_CAP);
+    }
+    w_to_be(v, 0, nw);
+    return np_sstore(tok, k, v);
+}
+
+// Event with indexed addresses a and b (b = 0 for one topic) and an amount.
+fn np_t20_ev(tok: u64, topic: u64, a20: u64, b20: u64, nadr: u64, amount: u64) -> u64 {
+    let tp = np_ev;
+    hd_copy(tp, topic, 32);
+    hd_zero(tp + 32, 64);
+    hd_copy(tp + 44, a20, 20);
+    if nadr == 2 {
+        hd_copy(tp + 76, b20, 20);
+    }
+    w_to_be(np_evd, 0, amount);
+    return np_emit(tok, 1 + nadr, tp, np_evd, 32);
+}
+
+// TransferWithMemo(from indexed, to indexed, amount, memo indexed).
+fn np_t20_ev_memo(tok: u64, from20: u64, to20: u64, amount: u64, memo32: u64) -> u64 {
+    let tp = np_ev;
+    hd_copy(tp, np_t_memo, 32);
+    hd_zero(tp + 32, 64);
+    hd_copy(tp + 44, from20, 20);
+    hd_copy(tp + 76, to20, 20);
+    hd_copy(tp + 96, memo32, 32);
+    w_to_be(np_evd, 0, amount);
+    return np_emit(tok, 4, tp, np_evd, 32);
+}
+
+// _transfer(from, to, amount), post-T8 path.
+fn np_t20_move(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+    if gas_tempo < TEMPO_T8 {
+        return np_t20_move_pre_t8(tok, from20, to20, amount);
+    }
+    let r = np_t20_debit(tok, from20, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(to20, 20) == 0 {
+        r = np_t20_credit(tok, to20, amount);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    return np_t20_ev(tok, np_t_transfer, from20, to20, 2, amount);
+}
+
+fn np_ret_true() -> u64 {
+    return np_ret64(1);
+}
+
+// ---- ops ---------------------------------------------------------------------
+
+fn np_t20_transfer(tok: u64, from20: u64, spender20: u64, to20: u64, amount: u64, memo32: u64, ret: u64) -> u64 {
+    let r = np_t20_validate(tok, spender20, from20, to20, amount);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_move(tok, from20, to20, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if memo32 != 0 {
+        r = np_t20_ev_memo(tok, from20, to20, amount, memo32);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    if ret {
+        return np_ret_true();
+    }
+    np_out_len = 0;
+    return NP_OK;
+}
+
+fn np_t20_approve(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
+    let k = np_tb(11);
+    np_allow_slot(k, owner20, spender20);
+    let v = np_tb(12);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let old = np_tw(4);
+    w_from_be(old, v, 0, 32);
+    r = np_kc_approve(owner20, tok, old, amount);
+    if r != NP_OK {
+        return r;
+    }
+    w_to_be(v, 0, amount);
+    r = np_sstore(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_ev(tok, np_t_approval, owner20, spender20, 2, amount);
+    if r != NP_OK {
+        return r;
+    }
+    return np_ret_true();
+}
+
+fn np_t20_mint(tok: u64, sender20: u64, to20: u64, amount: u64, memo32: u64) -> u64 {
+    // validate_mint
+    let r = np_t20_recipient(to20);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_role(tok, sender20, np_r_issuer);
+    if r != NP_OK {
+        return r;
+    }
+    let k = np_tb(13);
+    let v = np_tb(14);
+    np_slot(k, T20_TOTAL);
+    r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let ts = np_tw(5);
+    w_from_be(ts, v, 0, 32);
+    if gas_tempo >= TEMPO_T3 {
+        r = np_t20_paused(tok);
+        if r != NP_OK {
+            return r;
+        }
+        if np_flag {
+            return np_rev(E_PAUSED);
+        }
+        r = np_t20_valid_to(to20);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    r = np_policy_id(tok);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_auth_as(np_pid, to20, NP_ROLE_MINT);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag == 0 {
+        return np_rev(E_POLICY_FORBIDS);
+    }
+    r = np_t20_inbound(tok, sender20, to20);
+    if r != NP_OK {
+        return r;
+    }
+    // _mint
+    let ns = np_tw(6);
+    w_add(ns, ts, amount);
+    if w_lt(ns, ts) {
+        return np_rev(E_UNDER_OVERFLOW);
+    }
+    let cv = np_tb(15);
+    np_slot(k, T20_CAP);
+    r = np_sload(tok, k, cv);
+    if r != NP_OK {
+        return r;
+    }
+    let cw = np_tw(7);
+    w_from_be(cw, cv, 0, 32);
+    if w_gt(ns, cw) {
+        return np_rev(E_SUPPLY_CAP);
+    }
+    if gas_tempo < TEMPO_T8 {
+        r = np_t20_rewards_mint(tok, to20, amount);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    np_slot(k, T20_TOTAL);
+    w_to_be(v, 0, ns);
+    r = np_sstore(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_credit(tok, to20, amount);
+    if r != NP_OK {
+        return r;
+    }
+    let z = np_tb(16);
+    hd_zero(z, 32);
+    r = np_t20_ev(tok, np_t_transfer, z, to20, 2, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if memo32 != 0 {
+        r = np_t20_ev_memo(tok, z, to20, amount, memo32);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    r = np_t20_ev(tok, np_t_mint, to20, 0, 1, amount);
+    if r != NP_OK {
+        return r;
+    }
+    np_out_len = 0;
+    return NP_OK;
+}
+
+fn np_t20_burn(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
+    let r = NP_OK;
+    if gas_tempo >= TEMPO_T3 {
+        r = np_t20_paused(tok);
+        if r != NP_OK {
+            return r;
+        }
+        if np_flag {
+            return np_rev(E_PAUSED);
+        }
+    }
+    r = np_t20_role(tok, sender20, np_r_issuer);
+    if r != NP_OK {
+        return r;
+    }
+    let z = np_tb(16);
+    hd_zero(z, 32);
+    r = np_t20_move(tok, sender20, z, amount);
+    if r != NP_OK {
+        return r;
+    }
+    let k = np_tb(13);
+    let v = np_tb(14);
+    np_slot(k, T20_TOTAL);
+    r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let ts = np_tw(5);
+    w_from_be(ts, v, 0, 32);
+    if w_lt(ts, amount) {
+        np_rev(E_INSUFFICIENT_BALANCE);
+        hd_copy(np_out + 4, v, 32);
+        w_to_be(np_out, 36, amount);
+        hd_zero(np_out + 68, 12);
+        hd_copy(np_out + 80, tok, 20);
+        np_out_len = 100;
+        return NP_REV;
+    }
+    w_sub(ts, ts, amount);
+    w_to_be(v, 0, ts);
+    r = np_sstore(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    if memo32 != 0 {
+        r = np_t20_ev_memo(tok, sender20, z, amount, memo32);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    r = np_t20_ev(tok, np_t_burn, sender20, 0, 1, amount);
+    if r != NP_OK {
+        return r;
+    }
+    np_out_len = 0;
+    return NP_OK;
+}
+
+// A view of one plain slot, returned as the whole word.
+fn np_t20_view_slot(tok: u64, s: u64) -> u64 {
+    let k = np_tb(17);
+    let v = np_tb(18);
+    np_slot(k, s);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    return np_ret32(v);
+}
+
+// A string field (Solidity short / long string layout), ABI-encoded.
+fn np_t20_view_string(tok: u64, s: u64) -> u64 {
+    let k = np_tb(17);
+    let v = np_tb(18);
+    np_slot(k, s);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let last = load8(v + 31);
+    hd_zero(np_out, 64);
+    store8(np_out + 31, 32);
+    if (last & 1) == 0 {
+        let n = last / 2;
+        if n > 31 {
+            return np_uns(13);
+        }
+        store8(np_out + 63, n);
+        hd_zero(np_out + 64, 32);
+        hd_copy(np_out + 64, v, n);
+        np_out_len = 64;
+        if n > 0 {
+            np_out_len = 96;
+        }
+        return NP_OK;
+    }
+    let lw = np_tw(8);
+    w_from_be(lw, v, 0, 32);
+    if w_fits64(lw) == 0 {
+        return np_uns(14);
+    }
+    let n = (w_low64(lw) - 1) / 2;
+    if n > NP_OUTCAP - 128 {
+        return np_uns(14);
+    }
+    hd_put64be(np_out + 56, n);
+    let base = np_tb(19);
+    keccak256(k, 32, base);
+    let bw = np_tw(9);
+    w_from_be(bw, base, 0, 32);
+    let one = np_tw(10);
+    w_set64(one, 1);
+    let words = (n + 31) / 32;
+    let i = 0;
+    while i < words fuel 2048 {
+        w_to_be(k, 0, bw);
+        r = np_sload(tok, k, np_out + 64 + 32 * i);
+        if r != NP_OK {
+            return r;
+        }
+        w_add(bw, bw, one);
+        i = i + 1;
+    }
+    hd_zero(np_out + 64 + n, words * 32 - n);
+    np_out_len = 64 + words * 32;
+    return NP_OK;
+}
+
+// Calldata shorter than the call's static arguments, or a malformed
+// address word: alloy's decode fails -> empty revert.
+fn np_need(n: u64, nargs: u64) -> u64 {
+    return n >= 4 + 32 * nargs;
+}
+
+fn np_t20_opi(sel: u64) -> u64 {
+    if sel == 0xa9059cbb { return 0; }
+    if sel == 0x23b872dd { return 1; }
+    if sel == 0x95777d59 { return 2; }
+    if sel == 0x929c2539 { return 3; }
+    if sel == 0x095ea7b3 { return 4; }
+    if sel == 0x40c10f19 { return 5; }
+    if sel == 0xe44f0b12 { return 6; }
+    if sel == 0x42966c68 { return 7; }
+    if sel == 0x38f23b0b { return 8; }
+    if sel == 0x70a08231 { return 9; }
+    if sel == 0xdd62ed3e { return 10; }
+    if sel == 0x18160ddd { return 11; }
+    if sel == 0x8f770ad0 { return 12; }
+    if sel == 0x5c975abb { return 13; }
+    if sel == 0x9c4bad29 { return 14; }
+    if sel == 0x313ce567 { return 15; }
+    if sel == 0x06fdde03 { return 16; }
+    if sel == 0x95d89b41 { return 17; }
+    if sel == 0xe5a6b10f { return 18; }
+    if sel == 0x217a4b70 { return 19; }
+    if sel == 0x7d0819b7 { return 20; }
+    if sel == 0x7ecebe00 { return 21; }
+    if sel == 0xac4ab3fb { return 22; }
+    if sel == 0x248a9ca3 { return 23; }
+    if sel == 0x2f2ff15d { return 24; }
+    if sel == 0xd547741f { return 25; }
+    if sel == 0x8bb9c5bf { return 26; }
+    if sel == 0x1e4e0091 { return 27; }
+    return 63;
+}
+
+fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
+    let r = np_use(np_input_cost(n));
+    if r != NP_OK {
+        return r;
+    }
+    r = np_acct_code(tok);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag == 0 {
+        return np_rev(E_UNINITIALIZED);
+    }
+    if n < 4 {
+        if gas_tempo >= TEMPO_T1 {
+            return np_rev_empty();
+        }
+        return NP_OOG;
+    }
+    let sel = np_be(inp, 4);
+    let op = np_t20_opi(sel);
+    np_t20_ops[op] = np_t20_ops[op] + 1;
+    let am = np_tw(11);
+    if op == 0 || op == 2 {
+        // transfer(to, amount) / transferWithMemo(to, amount, memo)
+        let na = 2 + (op == 2);
+        if np_need(n, na) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        w_from_be(am, np_arg(inp, 1), 0, 32);
+        let memo = 0;
+        if op == 2 {
+            memo = np_arg(inp, 2);
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_transfer(tok, caller20, 0, np_arg_addr(inp, 0), am, memo, op == 0);
+    }
+    if op == 1 || op == 3 {
+        // transferFrom(from, to, amount) / transferFromWithMemo(from, to, amount, memo)
+        let nb = 3 + (op == 3);
+        if np_need(n, nb) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+            return np_rev_empty();
+        }
+        w_from_be(am, np_arg(inp, 2), 0, 32);
+        let memo2 = 0;
+        if op == 3 {
+            memo2 = np_arg(inp, 3);
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_transfer(tok, np_arg_addr(inp, 0), caller20, np_arg_addr(inp, 1), am, memo2, 1);
+    }
+    if op == 4 {
+        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        w_from_be(am, np_arg(inp, 1), 0, 32);
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_approve(tok, caller20, np_arg_addr(inp, 0), am);
+    }
+    if op == 5 || op == 6 {
+        let nc = 2 + (op == 6);
+        if np_need(n, nc) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        w_from_be(am, np_arg(inp, 1), 0, 32);
+        let memo3 = 0;
+        if op == 6 {
+            memo3 = np_arg(inp, 2);
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_mint(tok, caller20, np_arg_addr(inp, 0), am, memo3);
+    }
+    if op == 7 || op == 8 {
+        let nd = 1 + (op == 8);
+        if np_need(n, nd) == 0 {
+            return np_rev_empty();
+        }
+        w_from_be(am, np_arg(inp, 0), 0, 32);
+        let memo4 = 0;
+        if op == 8 {
+            memo4 = np_arg(inp, 1);
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_burn(tok, caller20, am, memo4);
+    }
+    let k = np_tb(20);
+    let v = np_tb(21);
+    if op == 9 {
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        np_bal_slot(k, np_arg_addr(inp, 0));
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret32(v);
+    }
+    if op == 10 {
+        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+            return np_rev_empty();
+        }
+        np_allow_slot(k, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret32(v);
+    }
+    if op == 11 {
+        return np_t20_view_slot(tok, T20_TOTAL);
+    }
+    if op == 12 {
+        return np_t20_view_slot(tok, T20_CAP);
+    }
+    if op == 13 {
+        np_slot(k, T20_PAUSED);
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(load8(v + 31) != 0);
+    }
+    if op == 14 {
+        r = np_policy_id(tok);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(np_pid);
+    }
+    if op == 15 {
+        return np_ret64(6);
+    }
+    if op == 16 {
+        return np_t20_view_string(tok, 2);
+    }
+    if op == 17 {
+        return np_t20_view_string(tok, 3);
+    }
+    if op == 18 {
+        return np_t20_view_string(tok, 4);
+    }
+    if op == 19 {
+        np_slot(k, 6);
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret_addr(v + 12);
+    }
+    if op == 20 {
+        np_slot(k, 7);
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret_addr(v + 12);
+    }
+    if op == 21 && gas_tempo >= TEMPO_T2 {
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        hd_map(k, np_arg_addr(inp, 0), 20, T20_NONCES);
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret32(v);
+    }
+    if op == 22 {
+        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let k1 = np_tb(22);
+        hd_map(k1, np_arg_addr(inp, 0), 20, T20_ROLES);
+        hd_map2(k, np_arg(inp, 1), 32, k1);
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(load8(v + 31) != 0);
+    }
+    if op == 23 {
+        if np_need(n, 1) == 0 {
+            return np_rev_empty();
+        }
+        hd_map(k, np_arg(inp, 0), 32, T20_ROLE_ADMINS);
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret32(v);
+    }
+    if op >= 24 && op <= 27 {
+        return np_t20_roles(tok, caller20, op, inp, n);
+    }
+    return np_uns(2);                        // selector not modelled
+}
+
+
+// ---- pre-T8 rewards (rewards.rs update_rewards / handle_rewards_on_*) ------
+// user_reward_info 17: { reward_recipient (+0), reward_per_token (+1),
+// reward_balance (+2) }, global_reward_per_token 15, opted_in_supply 16.
+
+const T20_GRPT = 15;
+const T20_OPTED = 16;
+const T20_URI = 17;
+
+var np_deleg: u64;          // 32 bytes: the delegate update_rewards returned
+
+// k32 = base32 + i.
+fn np_slot_add(k32: u64, base32: u64, i: u64) -> u64 {
+    let w = np_tw(12);
+    w_from_be(w, base32, 0, 32);
+    let a = np_tw(13);
+    w_set64(a, i);
+    w_add(w, w, a);
+    w_to_be(k32, 0, w);
+    return 0;
+}
+
+// update_rewards(holder): delegate (20 bytes) into out20.
+fn np_t20_update(tok: u64, holder20: u64, out20: u64) -> u64 {
+    let base = np_tb(23);
+    hd_map(base, holder20, 20, T20_URI);
+    let k = np_tb(24);
+    let rr = np_tb(25);
+    let rpt = np_tb(26);
+    let rb = np_tb(27);
+    let r = np_sload(tok, base, rr);
+    if r != NP_OK { return r; }
+    np_slot_add(k, base, 1);
+    r = np_sload(tok, k, rpt);
+    if r != NP_OK { return r; }
+    np_slot_add(k, base, 2);
+    r = np_sload(tok, k, rb);
+    if r != NP_OK { return r; }
+    hd_copy(out20, rr + 12, 20);
+    let g = np_tb(28);
+    np_slot(k, T20_GRPT);
+    r = np_sload(tok, k, g);
+    if r != NP_OK { return r; }
+    let gw = np_tw(14);
+    w_from_be(gw, g, 0, 32);
+    let uw = np_tw(15);
+    w_from_be(uw, rpt, 0, 32);
+    if w_lt(gw, uw) {
+        return np_rev(E_UNDER_OVERFLOW);
+    }
+    let dw = np_tw(16);
+    w_sub(dw, gw, uw);
+    if w_is_zero(dw) {
+        return NP_OK;
+    }
+    if hd_iszero(out20, 20) == 0 {
+        let bk = np_tb(29);
+        np_bal_slot(bk, holder20);
+        let bv = np_tb(30);
+        r = np_sload(tok, bk, bv);
+        if r != NP_OK { return r; }
+        let bw = np_tw(17);
+        w_from_be(bw, bv, 0, 32);
+        // reward = balance * delta / 1e18, checked
+        if w_is_zero(bw) == 0 && w_is_zero(dw) == 0 {
+            let q = np_tw(18);
+            w_mul(q, bw, dw);
+            let back = np_tw(19);
+            w_div(back, q, dw);
+            if w_eq(back, bw) == 0 {
+                return np_rev(E_UNDER_OVERFLOW);
+            }
+            w_copy(bw, q);
+        } else {
+            w_zero(bw);
+        }
+        let pw = np_tw(20);
+        w_set64(pw, 1000000000000000000);
+        w_div(bw, bw, pw);
+        if hd_eq(out20, holder20, 20) {
+            let rw = np_tw(21);
+            w_from_be(rw, rb, 0, 32);
+            let s2 = np_tw(22);
+            w_add(s2, rw, bw);
+            if w_lt(s2, rw) {
+                return np_rev(E_UNDER_OVERFLOW);
+            }
+            w_to_be(rb, 0, s2);
+        } else {
+            let db = np_tb(31);
+            hd_map(db, out20, 20, T20_URI);
+            let dv = np_tb(29);
+            let dk = np_tb(30);
+            // read the delegate's struct (3 slots), write it back
+            let d0 = np_pb(16);
+            let d1 = np_pb(17);
+            let d2 = np_pb(18);
+            r = np_sload(tok, db, d0);
+            if r != NP_OK { return r; }
+            np_slot_add(dk, db, 1);
+            r = np_sload(tok, dk, d1);
+            if r != NP_OK { return r; }
+            np_slot_add(dk, db, 2);
+            r = np_sload(tok, dk, d2);
+            if r != NP_OK { return r; }
+            let rw2 = np_tw(21);
+            w_from_be(rw2, d2, 0, 32);
+            let s3 = np_tw(22);
+            w_add(s3, rw2, bw);
+            if w_lt(s3, rw2) {
+                return np_rev(E_UNDER_OVERFLOW);
+            }
+            w_to_be(d2, 0, s3);
+            r = np_group_load(tok, db);
+            if r != NP_OK { return r; }
+            r = np_sstore(tok, db, d0);
+            if r != NP_OK { return r; }
+            np_slot_add(dk, db, 1);
+            r = np_sstore(tok, dk, d1);
+            if r != NP_OK { return r; }
+            np_slot_add(dk, db, 2);
+            r = np_sstore(tok, dk, d2);
+            if r != NP_OK { return r; }
+            hd_copy(dv, dv, 0);
+        }
+    }
+    hd_copy(rpt, g, 32);
+    r = np_group_load(tok, base);
+    if r != NP_OK { return r; }
+    r = np_sstore(tok, base, rr);
+    if r != NP_OK { return r; }
+    np_slot_add(k, base, 1);
+    r = np_sstore(tok, k, rpt);
+    if r != NP_OK { return r; }
+    np_slot_add(k, base, 2);
+    return np_sstore(tok, k, rb);
+}
+
+// opted_in_supply += amount (add = 1) or -= amount, u128 checked.
+fn np_t20_opted(tok: u64, amount: u64, add: u64) -> u64 {
+    let k = np_tb(24);
+    let v = np_tb(25);
+    np_slot(k, T20_OPTED);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    let w = np_tw(23);
+    w_zero(w);
+    w_from_be(w, v, 16, 16);
+    let n = np_tw(24);
+    if add == 1 {
+        w_add(n, w, amount);
+        if w_lt(n, w) { return np_rev(E_UNDER_OVERFLOW); }
+    } else {
+        if w_lt(w, amount) { return np_rev(E_UNDER_OVERFLOW); }
+        w_sub(n, w, amount);
+    }
+    let t = np_tb(26);
+    w_to_be(t, 0, n);
+    if hd_iszero(t, 16) == 0 {
+        return np_rev(E_UNDER_OVERFLOW);
+    }
+    return np_sstore(tok, k, t);
+}
+
+// handle_rewards_on_transfer(from, to, amount), pre-T8.
+fn np_t20_rewards_xfer(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+    let fd = np_pb(19);
+    let td = np_pb(20);
+    let r = np_t20_update(tok, from20, fd);
+    if r != NP_OK { return r; }
+    r = np_t20_update(tok, to20, td);
+    if r != NP_OK { return r; }
+    if hd_iszero(fd, 20) == 0 {
+        if hd_iszero(td, 20) {
+            return np_t20_opted(tok, amount, 0);
+        }
+        return NP_OK;
+    }
+    if hd_iszero(td, 20) == 0 {
+        return np_t20_opted(tok, amount, 1);
+    }
+    return NP_OK;
+}
+
+// handle_rewards_on_mint(to, amount), pre-T8.
+fn np_t20_rewards_mint(tok: u64, to20: u64, amount: u64) -> u64 {
+    let td = np_pb(20);
+    let r = np_t20_update(tok, to20, td);
+    if r != NP_OK { return r; }
+    if hd_iszero(td, 20) == 0 {
+        return np_t20_opted(tok, amount, 1);
+    }
+    return NP_OK;
+}
+
+// _transfer before T8: read-compare, rewards, write, credit, event.
+fn np_t20_move_pre_t8(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+    let k = np_tb(7);
+    np_bal_slot(k, from20);
+    let v = np_tb(8);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    let bw = np_tw(1);
+    w_from_be(bw, v, 0, 32);
+    if w_lt(bw, amount) {
+        np_rev(E_INSUFFICIENT_BALANCE);
+        hd_copy(np_out + 4, v, 32);
+        w_to_be(np_out, 36, amount);
+        hd_zero(np_out + 68, 12);
+        hd_copy(np_out + 80, tok, 20);
+        np_out_len = 100;
+        return NP_REV;
+    }
+    r = np_t20_rewards_xfer(tok, from20, to20, amount);
+    if r != NP_OK { return r; }
+    w_from_be(bw, v, 0, 32);
+    w_sub(bw, bw, amount);
+    let nv = np_tb(22);
+    w_to_be(nv, 0, bw);
+    np_bal_slot(k, from20);
+    r = np_sstore(tok, k, nv);
+    if r != NP_OK { return r; }
+    if hd_iszero(to20, 20) == 0 {
+        r = np_t20_credit(tok, to20, amount);
+        if r != NP_OK { return r; }
+    }
+    return np_t20_ev(tok, np_t_transfer, from20, to20, 2, amount);
+}
+
+
+// ---- roles (tip20/roles.rs grant_role, revoke_role, renounce_role,
+// set_role_admin) ---------------------------------------------------------------
+
+var np_t_rmu: u64;       // RoleMembershipUpdated(role, account, sender indexed, hasRole)
+var np_t_rau: u64;       // RoleAdminUpdated(role, newAdminRole, sender indexed)
+
+// roles[acct][role32] = has (bool), then RoleMembershipUpdated.
+fn np_t20_set_role(tok: u64, acct20: u64, role32: u64, sender20: u64, has: u64) -> u64 {
+    let k1 = np_tb(2);
+    hd_map(k1, acct20, 20, T20_ROLES);
+    let k2 = np_tb(3);
+    hd_map2(k2, role32, 32, k1);
+    let v = np_tb(4);
+    np_u64_32(v, has);
+    let r = np_sstore(tok, k2, v);
+    if r != NP_OK {
+        return r;
+    }
+    if np_t_rmu == 0 {
+        np_t_rmu = np_c32(0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_rmu, 32);
+    hd_copy(tp + 32, role32, 32);
+    hd_zero(tp + 64, 64);
+    hd_copy(tp + 76, acct20, 20);
+    hd_copy(tp + 108, sender20, 20);
+    np_u64_32(np_evd, has);
+    np_out_len = 0;
+    return np_emit(tok, 4, tp, np_evd, 32);
+}
+
+// op 24 grantRole, 25 revokeRole, 26 renounceRole, 27 setRoleAdmin.
+fn np_t20_roles(tok: u64, caller20: u64, op: u64, inp: u64, n: u64) -> u64 {
+    let na = 2;
+    if op == 26 {
+        na = 1;
+    }
+    if np_need(n, na) == 0 {
+        return np_rev_empty();
+    }
+    if (op == 24 || op == 25) && np_arg_addr_ok(inp, 1) == 0 {
+        return np_rev_empty();
+    }
+    let r = np_mut();
+    if r != NP_OK {
+        return r;
+    }
+    let role = np_tb(23);
+    hd_copy(role, np_arg(inp, 0), 32);
+    if op == 26 {
+        r = np_t20_role(tok, caller20, role);
+        if r != NP_OK {
+            return r;
+        }
+        return np_t20_set_role(tok, caller20, role, caller20, 0);
+    }
+    let k = np_tb(24);
+    hd_map(k, role, 32, T20_ROLE_ADMINS);
+    let adm = np_tb(25);
+    r = np_sload(tok, k, adm);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_role(tok, caller20, adm);
+    if r != NP_OK {
+        return r;
+    }
+    if op == 24 || op == 25 {
+        return np_t20_set_role(tok, np_arg_addr(inp, 1), role, caller20, op == 24);
+    }
+    let na32 = np_tb(26);
+    hd_copy(na32, np_arg(inp, 1), 32);
+    r = np_sstore(tok, k, na32);
+    if r != NP_OK {
+        return r;
+    }
+    if np_t_rau == 0 {
+        np_t_rau = np_c32(0x70d85637458e639f, 0x63e6106179309ead, 0xde21dacce320d954, 0x9168d49d0a9d6982);
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_rau, 32);
+    hd_copy(tp + 32, role, 32);
+    hd_copy(tp + 64, na32, 32);
+    hd_zero(tp + 96, 12);
+    hd_copy(tp + 108, caller20, 20);
+    np_out_len = 0;
+    return np_emit(tok, 4, tp, np_evd, 0);
+}
+

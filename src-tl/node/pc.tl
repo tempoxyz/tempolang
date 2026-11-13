@@ -1,0 +1,506 @@
+// node pc.tl: Tempo precompiles at the node level (lane node2, child "pc").
+// Defines tempo_precompile_call / tempo_account_call (node/iface.tl seam,
+// called by tl-exec's tempo.tl tp_precompile for a CALL into a Tempo
+// precompile address). Reference: tempoxyz/tempo 123d4f7
+// crates/precompiles: lib.rs (dispatch, input_cost), storage/evm.rs
+// (EvmPrecompileStorageProvider: metered sload/sstore/tload/emit_event,
+// with_account_info), tip20/, tip403_registry/, account_keychain/,
+// address_registry/, signature_verifier/.
+//
+// Gas: the call's gas runs through tl-exec's own counter (cf_gas is swapped
+// for the call), so ev_use and tp_sstore_credits meter exactly as the
+// opcode path does:
+//   SLOAD   100 (WarmStorageReadCost, T4+ precharged) + 2000 when cold
+//   SSTORE  the opcode's cost (cold 2100, SSTORE_SET/RESET/warm per gas.tl's
+//           fork table) + TIP-1060 credits (T7+); EIP-2200 stipend sentry
+//           (T12+); refunds recorded from T4 (sx_refund_add, journaled)
+//   TLOAD   100
+//   LOG     375 + 375 * topics + 8 * data bytes
+//   account info (is_initialized) 100 + 2500 when cold
+//   input   ceil(len / 32) * (6 before T11, 30 from T11)
+// Storage is state.tl's (sx_*): reads see the block's writes, writes are
+// journaled, so a revert or halt of the call (EV_REVERT / EV_ERR in
+// tp_precompile) undoes them, and logs go through the journaled log list
+// (hd_lg_add, the same record as logs.tl's lg_add).
+//
+// Status of every np_* step: NP_OK, NP_REV (revert, np_out holds the
+// revert data), NP_OOG (out of gas: exceptional halt, all gas consumed),
+// NP_UNS (a path not modelled yet: the seam answers IF_UNAVAILABLE so the
+// block counts as unavailable instead of wrong).
+//
+// Call context (tl-exec tempo.tl tp_pc_is_static / tp_pc_is_delegate, set
+// by its CALL path): a DELEGATECALL / CALLCODE into a precompile reverts
+// with DelegateCallNotAllowed() before any gas (lib.rs execute); inside a
+// static context every mutating entry point rejects once its arguments
+// decoded (dispatch.rs mutate: revert StaticCallNotAllowed() before T12,
+// exceptional halt from T12; np_mut), and a storage write that gets past
+// that halts (storage/evm.rs ensure_not_static in sstore and tstore).
+
+const NP_OK = 0;
+const NP_REV = 1;
+const NP_OOG = 2;
+const NP_UNS = 3;
+const NP_NOTPC = 4;
+
+const NP_DEBUG = 0;       // 1: print "PCG <addr> <selector> <gas used> <status>" per call
+
+const NP_OUTCAP = 65536;
+
+const E_STATIC_CALL = 0xbeaba5b7;     // StaticCallNotAllowed()
+const E_DELEGATE_CALL = 0x0d89438e;   // DelegateCallNotAllowed()
+
+var np_inited: u64;
+var np_w: u64;            // scratch words np_w + 32k, k < 64
+var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
+var np_out: u64;          // return / revert data
+var np_out_len: u64;
+var np_env: u64;          // BE_* block env of the call
+var np_flag: u64;         // boolean results of the np_* checks
+var np_pid: u64;          // transfer policy id result
+var np_nuns: u64;         // calls answered IF_UNAVAILABLE
+var np_nomint: u64;       // 1: TIP-1060 x->0 clears mint no credit (set_tip1060_storage_credit_minting(false))
+var np_uns_why: u64;      // reason code of the last NP_UNS
+var np_ncalls: u64;
+var np_a_403: u64;        // 20-byte constants
+var np_a_kc: u64;
+var np_a_guard: u64;
+var np_a_fdc0: u64;
+var np_t_transfer: u64;   // event topics (32 bytes each)
+var np_t_approval: u64;
+var np_t_mint: u64;
+var np_t_burn: u64;
+var np_t_memo: u64;
+var np_t_spend: u64;
+var np_r_issuer: u64;     // ISSUER_ROLE
+var np_ev: u64;           // event topics buffer (4 * 32)
+var np_evd: u64;          // event data buffer (256)
+var np_k: u64;            // 32-byte key scratch
+var np_v: u64;            // 32-byte value scratch
+
+fn np_init() -> u64 {
+    if np_inited == 1 {
+        return 0;
+    }
+    np_inited = 1;
+    hd_init();
+    np_w = arena_alloc(32 * 64);
+    np_b = arena_alloc(4096);
+    np_out = mmap(NP_OUTCAP);
+    np_a_403 = np_c20(0x403c0000);
+    np_a_kc = np_c20(0xaaaaaaaa);
+    np_a_guard = np_c20(0xb10c0000);
+    np_a_fdc0 = np_c20(0xfdc00000);
+    np_t_transfer = np_c32(0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
+    np_t_approval = np_c32(0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
+    np_t_mint = np_c32(0x0f6798a560793a54, 0xc3bcfe86a93cde1e, 0x73087d944c0ea205, 0x44137d4121396885);
+    np_t_burn = np_c32(0xcc16f5dbb4873280, 0x815c1ee09dbd0673, 0x6cffcc184412cf7a, 0x71a0fdb75d397ca5);
+    np_t_memo = np_c32(0x57bc7354aa85aed3, 0x39e000bccffabbc5, 0x29466af35f0772c8, 0xf8ee1145927de7f0);
+    np_t_spend = np_c32(0xe0815e3aaadddf4d, 0xd75bde97fc060f0c, 0x38afe18e87a169be, 0x86a3f5c28247f192);
+    np_r_issuer = np_c32(0x114e74f6ea3bd819, 0x998f78687bfcb11b, 0x140da08e9b7d222f, 0xa9c1f1ba1f2aa122);
+    np_ev = arena_alloc(160);
+    np_evd = arena_alloc(256);
+    np_k = arena_alloc(32);
+    np_v = arena_alloc(32);
+    return 0;
+}
+
+// 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
+fn np_c20(hi32: u64) -> u64 {
+    let a = arena_alloc(32);
+    hd_zero(a, 32);
+    store8(a, (hi32 >> 24) & 255);
+    store8(a + 1, (hi32 >> 16) & 255);
+    store8(a + 2, (hi32 >> 8) & 255);
+    store8(a + 3, hi32 & 255);
+    return a;
+}
+
+fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    let p = arena_alloc(32);
+    hd_put64be(p, a);
+    hd_put64be(p + 8, b);
+    hd_put64be(p + 16, c);
+    hd_put64be(p + 24, d);
+    return p;
+}
+
+fn np_tw(k: u64) -> u64 {
+    return np_w + 32 * k;
+}
+
+// Big-endian u64 of n bytes at p.
+fn np_be(p: u64, n: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < n fuel 8 {
+        v = (v << 8) | load8(p + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+fn np_is_tip20(a20: u64) -> u64 {
+    return load8(a20) == 0x20 && load8(a20 + 1) == 0xc0 && hd_iszero(a20 + 2, 10);
+}
+
+// ---- metered storage context (storage/evm.rs) ------------------------------
+
+fn np_use(g: u64) -> u64 {
+    if ev_use(g) == 0 {
+        return NP_OOG;
+    }
+    return NP_OK;
+}
+
+// SLOAD of a20 at k32 into out32 (sload_inner).
+fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+    if ev_use(gp(GP_WARM)) == 0 {
+        return NP_OOG;
+    }
+    let e = hd_ent(a20, k32);
+    let cold = np_warm(a20, e);
+    if NP_DEBUG == 2 {
+        put(32); put(83); put(32); hd_phex(a20, 4); put(32); hd_phex(k32, 32); put(32); put_num(cold); put(10);
+    }
+    if cold {
+        if ev_use(gp(GP_COLD_SLOAD) - gp(GP_WARM)) == 0 {
+            return NP_OOG;
+        }
+    }
+    w_to_be(out32, 0, sx_ent(e) + 40);
+    return NP_OK;
+}
+
+// SSTORE of v32 to a20 at k32 (sstore_inner): the opcode's gas, TIP-1060
+// credits, T4+ refund.
+fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+    if tp_pc_is_static() == 1 {
+        return NP_OOG;                       // ensure_not_static: halt
+    }
+    if gas_tempo >= TEMPO_T12 && cf_gas <= gp(GP_SSTORE_STIPEND) {
+        return NP_OOG;
+    }
+    let e = hd_ent(a20, k32);
+    let ea = sx_ent(e);
+    let cur = ea + 40;
+    let orig = ea + 72;
+    let val = np_tw(63);
+    w_from_be(val, v32, 0, 32);
+    let g = 0;
+    let cold = np_warm(a20, e);
+    if NP_DEBUG == 2 {
+        put(32); put(87); put(32); hd_phex(a20, 4); put(32); hd_phex(k32, 32); put(32); put_num(cold); put(10);
+    }
+    if cold {
+        g = gp(GP_COLD_SLOAD);
+    }
+    let warm = gp(GP_WARM);
+    let rf = 0;
+    if w_eq(cur, val) {
+        g = g + warm;
+    } else if w_eq(orig, cur) {
+        if w_is_zero(orig) {
+            g = g + gp(GP_SSTORE_SET);
+        } else {
+            g = g + gp(GP_SSTORE_RESET);
+            if w_is_zero(val) {
+                rf = gp(GP_SSTORE_CLEAR_REFUND);
+            }
+        }
+    } else {
+        g = g + warm;
+        if w_is_zero(orig) == 0 {
+            if w_is_zero(cur) {
+                rf = neg(gp(GP_SSTORE_CLEAR_REFUND));
+            } else if w_is_zero(val) {
+                rf = gp(GP_SSTORE_CLEAR_REFUND);
+            }
+        }
+        if w_eq(orig, val) {
+            if w_is_zero(orig) {
+                rf = wadd(rf, gp(GP_SSTORE_SET_REFUND));
+            } else {
+                rf = wadd(rf, gp(GP_SSTORE_RESET) - warm);
+            }
+        }
+    }
+    if ev_use(g) == 0 {
+        return NP_OOG;
+    }
+    if gas_tempo >= TEMPO_T7 {
+        let aw = np_tw(62);
+        w_from_be(aw, a20, 0, 20);
+        if np_nomint == 1 && w_is_zero(cur) == 0 && w_is_zero(val) {
+            if np_credit_read(aw) == 0 {
+                return NP_OOG;
+            }
+        } else if tp_sstore_credits(sx_slot(aw), cur, val) == 0 {
+            return NP_OOG;
+        }
+    }
+    if rf != 0 && gas_tempo >= TEMPO_T4 {
+        sx_refund_add(rf);
+    }
+    if w_eq(cur, val) == 0 {
+        sx_sto_write(e, val);
+    }
+    return NP_OK;
+}
+
+// sstore_storage_credits for an x -> 0 clear with minting off: the credit
+// balance of owner word aw is read (warm read, cold surcharge) and left as
+// is. 0 when out of gas.
+fn np_credit_read(aw: u64) -> u64 {
+    if w_eq(aw, tp_cred) {
+        return 1;
+    }
+    if ev_use(gp(GP_WARM)) == 0 {
+        return 0;
+    }
+    let e = sx_sfind(0, sx_slot(tp_cred), aw, 1) - 1;
+    if sx_warm_slot(e) {
+        if ev_use(gp(GP_COLD_SLOAD) - gp(GP_WARM)) == 0 {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Warms the account of a20 (free: storage access loads it) and slot e;
+// 1 when the slot was cold.
+fn np_warm(a20: u64, e: u64) -> u64 {
+    let aw = np_tw(60);
+    w_from_be(aw, a20, 0, 20);
+    sx_warm_acct(sx_slot(aw));
+    return sx_warm_slot(e);
+}
+
+// TLOAD of a20 at k32 into out32.
+fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+    if ev_use(gp(GP_WARM)) == 0 {
+        return NP_OOG;
+    }
+    let aw = np_tw(62);
+    w_from_be(aw, a20, 0, 20);
+    let kw = np_tw(61);
+    w_from_be(kw, k32, 0, 32);
+    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    w_to_be(out32, 0, sx_tent(te) + 40);
+    return NP_OK;
+}
+
+// emit_event: LOG gas, then the journaled log record.
+fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+    if ev_use(375 + 375 * ntop + 8 * n) == 0 {
+        return NP_OOG;
+    }
+    hd_lg_add(a20, ntop, topics, data, n);
+    return NP_OK;
+}
+
+// Before T4 a struct store loads each packed slot group first
+// (precompiles-macros storable.rs gen_store_impl; T4 starts the group from
+// zero): one more SLOAD of the group's slot k32 right before its SSTORE
+// (TIP-20 UserRewardInfo, FeeAMM Pool, TIP-403 PolicyData).
+var np_gl: u64;
+fn np_group_load(a20: u64, k32: u64) -> u64 {
+    if gas_tempo >= TEMPO_T4 {
+        return NP_OK;
+    }
+    if np_gl == 0 {
+        np_gl = arena_alloc(32);
+    }
+    return np_sload(a20, k32, np_gl);
+}
+
+// with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash).
+fn np_acct_code(a20: u64) -> u64 {
+    if ev_use(gp(GP_WARM)) == 0 {
+        return NP_OOG;
+    }
+    let aw = np_tw(62);
+    w_from_be(aw, a20, 0, 20);
+    let i = sx_slot(aw);
+    if sx_warm_acct(i) {
+        if ev_use(gp(GP_COLD_ACCOUNT) - gp(GP_WARM)) == 0 {
+            return NP_OOG;
+        }
+    }
+    np_flag = 0;
+    if acct_code_len(i) > 0 {
+        np_flag = 1;
+    }
+    return NP_OK;
+}
+
+// Calldata decoding gas (lib.rs input_cost).
+fn np_input_cost(n: u64) -> u64 {
+    let per = 6;
+    if gas_tempo >= TEMPO_T11 {
+        per = 30;
+    }
+    return (n + 31) / 32 * per;
+}
+
+// dispatch.rs mutate: NP_OK outside a static context; inside one, revert
+// StaticCallNotAllowed() before T12 and halt from T12. Each mutating entry
+// point calls it once its arguments decoded.
+fn np_mut() -> u64 {
+    if tp_pc_is_static() == 0 {
+        return NP_OK;
+    }
+    if gas_tempo >= TEMPO_T12 {
+        return NP_OOG;
+    }
+    return np_rev(E_STATIC_CALL);
+}
+
+// ---- results ---------------------------------------------------------------
+
+fn np_rev(sel: u64) -> u64 {
+    np_out_len = 4;
+    store8(np_out, (sel >> 24) & 255);
+    store8(np_out + 1, (sel >> 16) & 255);
+    store8(np_out + 2, (sel >> 8) & 255);
+    store8(np_out + 3, sel & 255);
+    return NP_REV;
+}
+
+fn np_rev_empty() -> u64 {
+    np_out_len = 0;
+    return NP_REV;
+}
+
+fn np_uns(why: u64) -> u64 {
+    np_uns_why = why;
+    return NP_UNS;
+}
+
+// Return one 32-byte word (big-endian at p).
+fn np_ret32(p: u64) -> u64 {
+    hd_copy(np_out, p, 32);
+    np_out_len = 32;
+    return NP_OK;
+}
+
+fn np_ret64(v: u64) -> u64 {
+    hd_zero(np_out, 24);
+    hd_put64be(np_out + 24, v);
+    np_out_len = 32;
+    return NP_OK;
+}
+
+fn np_ret_addr(a20: u64) -> u64 {
+    hd_zero(np_out, 12);
+    hd_copy(np_out + 12, a20, 20);
+    np_out_len = 32;
+    return NP_OK;
+}
+
+// ---- ABI arguments ---------------------------------------------------------
+
+// Argument i (32 bytes) of calldata inp.
+fn np_arg(inp: u64, i: u64) -> u64 {
+    return inp + 4 + 32 * i;
+}
+
+// 1 when argument i is a valid address word (upper 12 bytes zero).
+fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
+    return hd_iszero(np_arg(inp, i), 12);
+}
+
+fn np_arg_addr(inp: u64, i: u64) -> u64 {
+    return np_arg(inp, i) + 12;
+}
+
+// ---- the seam --------------------------------------------------------------
+
+fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
+    if np_is_tip20(addr20) {
+        return np_tip20(addr20, caller20, inp, n);
+    }
+    let hi = np_be(addr20, 4);
+    if hd_iszero(addr20 + 4, 16) {
+        if hi == 0x51653000 {
+            return np_sigver(caller20, inp, n);
+        }
+        if hi == 0xfdc00000 {
+            return np_registry(caller20, inp, n);
+        }
+        if hi == 0x403c0000 {
+            return np_tip403(caller20, inp, n);
+        }
+        if hi == 0x5af20000 {
+            return np_zone_factory(caller20, inp, n);
+        }
+        if hi == 0x5a560000 {
+            return np_zone_verifier(caller20, inp, n);
+        }
+        if hi == 0x4d505000 {
+            return np_chan(caller20, inp, n);
+        }
+        if hi == 0xaaaaaaaa {
+            return np_keychain(caller20, inp, n);
+        }
+        if hi == 0xfeec0000 {
+            return np_fee_manager(caller20, inp, n);
+        }
+        if hi == 0xdec00000 {
+            return np_dex(caller20, inp, n);
+        }
+        if hi == 0x20fc0000 {
+            return np_factory(caller20, inp, n);
+        }
+    }
+    return np_uns(1);
+}
+
+fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
+    np_init();
+    np_env = env;
+    np_ncalls = np_ncalls + 1;
+    np_nomint = 0;
+    let saved = cf_gas;
+    cf_gas = gas;
+    np_out_len = 0;
+    let st = NP_OK;
+    if tp_pc_is_delegate() == 1 {
+        st = np_rev(E_DELEGATE_CALL);      // lib.rs execute: destination != call target
+    } else {
+        st = np_dispatch(addr20, caller20, inp, in_len);
+    }
+    let left = cf_gas;
+    cf_gas = saved;
+    if NP_DEBUG >= 1 {
+        put(80); put(67); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); hd_phex(addr20, 20); put(32);
+        if in_len >= 4 { hd_phex(inp, 4); } else { put(45); }
+        put(32); put_num(gas - left); put(32); put_num(st); put(32); put_num(np_uns_why); put(10);
+    }
+    if st == NP_UNS {
+        np_nuns = np_nuns + 1;
+        return IF_UNAVAILABLE;
+    }
+    if st == NP_NOTPC {
+        return IF_NOT_PRECOMPILE;
+    }
+    if_pc_out = np_out;
+    if_pc_out_len = np_out_len;
+    if st == NP_OOG {
+        if_pc_gas = gas;
+        if_pc_out_len = 0;
+        if_pc_success = 2;
+        return IF_OK;
+    }
+    if_pc_gas = gas - left;
+    if st == NP_OK {
+        if_pc_success = 1;
+    } else {
+        if_pc_success = 0;
+    }
+    return IF_OK;
+}
+
+// TIP-1114 configurable accounts (T14+): not modelled.
+fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}

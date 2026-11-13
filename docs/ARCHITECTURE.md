@@ -246,6 +246,55 @@ voter treats it as opaque.
   translation validation; and the bootstrap. The one Rust crate left is
   `oracle/`, a thin shim around Tempo's own Rust precompiles.
 
+## Node
+
+`src-tl/node/` is a Tempo node in tl0: block import with Tempo's header and
+body rules, sender recovery, the Tempo transaction handler (0x76 fee token and
+FeeAMM, 2D nonces, keychain, key authorizations), the node-level precompiles
+(TIP-20 and its factory, TIP-403, fee manager, nonce, keychain, DEX, channel
+reserve, zone verifier), state roots, the validator hooks (`voter.tl`,
+`propose.tl`) and a live follower that BLS-verifies finalization certificates
+(`fin.tl`). Execution is tl-exec (`src-tl/exec`, through
+`node_adapter.tl`); `node/rlp.tl` keeps only the stream encoder over the
+shared `src-tl/rlp.tl` decoder. `node/sources.sh` picks the files for every
+build (crypto, store, exec, precompile, state and handler seams, with stubs when
+a lane is absent).
+
+State has two forms. `STATE_FILES=full` (`state_full.tl` over tl-store's
+`state.tl`) loads the genesis alloc and keeps the whole state, so a range
+replays from genesis with no prestate or proofs and every block's root must
+match. Without it the node is stateless: each block's parent state is the sparse
+trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
+miss a witness node see empty state, and only a node the write-back needs makes
+the root unavailable; a wrong root is a reject.
+
+Vectors are text lines: `fetch.sh` writes `B/T/F/R` (and with PRE=1 the
+prestate `A/S`), `genesis.sh` the chain and genesis alloc (`C/G/A/S`),
+`fetch_witness.sh` adds `W`, `fetch_state.sh` the post-state `H/X/Y/Z`
+and `fetch_witness_fix.sh` proofs for created contracts, precompile-written
+slots and branch-collapse siblings (`scripts/node-witness/fetch-recent.sh`
+runs all three inside the RPC's proof window, about 4500 blocks behind head on
+rpc.tempo.xyz). PROOF_BATCH sets the eth_getProof calls per batch request
+(default 40) and PROOF_JOBS the requests in flight (default 4).
+Ranges longer than the proof window are fetched while the chain produces them
+(`scripts/node-witness/fetch-rolling.sh`), and the live follower fetches the same
+witnesses per batch with `WITNESS=1 scripts/node-follow/run.sh`, so it checks
+state roots. The fix pass repeats until no block lists a collapse sibling (a
+fetched sibling can unmask a deeper one).
+`tests/node/vectors/` pins presto and moderato blocks across the T1, T4 and T7
+forks, genesis ranges, an EIP-7702 block and TIP20ChannelReserve opens before
+T7, between T7 and T12 and from T12.
+
+Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`
+(every driver over every vector plus gap, reorder, genesis and capacity
+canaries, compared line by line with `expected.txt`), `fee`, `pc`,
+`state`, `state_full` (genesis roots, overlay canaries and, given a
+`genesis.sh` + `fetch.sh` range, a from-genesis replay), `fin`
+(certificates across an epoch boundary) and `paths` (factory, roles, FeeAMM
+and fee distribution checked for gas, receipts and post-state). Set
+`WS_DEBUG = 1` in `state_store.tl` to print a block's write set and witness
+misses when a root differs.
+
 ## Verification
 
 - **Checker**: proof obligations per operation, alias case and path, plus

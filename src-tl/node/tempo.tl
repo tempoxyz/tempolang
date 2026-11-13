@@ -1,0 +1,311 @@
+// Tempo's block, header and transaction types as codec schemas, mirroring
+// tempoxyz/tempo crates/primitives: TempoHeader (header.rs), TempoTxEnvelope
+// (transaction/envelope.rs: legacy 0x00, EIP-2930 0x01, EIP-1559 0x02,
+// EIP-7702 0x04, Tempo 0x76) and TempoTransaction (tempo_transaction.rs).
+
+const TX_LEGACY = 0;
+const TX_2930 = 1;
+const TX_1559 = 2;
+const TX_7702 = 4;
+const TX_TEMPO = 0x76;
+
+var S_CTX: u64;
+var S_INNER: u64;
+var S_HEADER: u64;
+var S_ACCESS_ITEM: u64;
+var S_ACCESS_LIST: u64;
+var S_B32_LIST: u64;
+var S_LEGACY: u64;
+var S_2930: u64;
+var S_1559: u64;
+var S_7702: u64;
+var S_AUTH7702: u64;
+var S_AUTH7702_LIST: u64;
+var S_CALL: u64;
+var S_CALLS: u64;
+var S_VRS: u64;
+var S_TREE1: u64;
+var S_ADDR_LIST: u64;
+var S_SELRULE: u64;
+var S_SELRULES: u64;
+var S_CSCOPE: u64;
+var S_CSCOPES: u64;
+var S_W_NZ: u64;
+var S_TOKLIM: u64;
+var S_TOKLIMS: u64;
+var S_W_LIMITS: u64;
+var S_W_CALLS: u64;
+var S_W_B32: u64;
+var S_W_ONE: u64;
+var S_W_ADDR: u64;
+var S_KEYAUTH: u64;
+var S_SKA: u64;
+var S_TAUTH: u64;
+var S_TAUTH_LIST: u64;
+var S_CA_OWNER: u64;
+var S_CA_OWNERS: u64;
+var S_CA_CONFIG: u64;
+var S_PRIM_LIST: u64;
+var S_CA_SIG: u64;
+var S_TEMPO: u64;
+var S_TX1: u64;
+var S_WITHDRAWAL: u64;
+var S_WD1: u64;
+var S_HDR1: u64;
+var S_BLOCK: u64;
+
+// Field positions used by block import.
+const H_GENERAL_GAS = 0;
+const H_SHARED_GAS = 1;
+const H_MILLIS = 2;
+const H_INNER = 3;
+const H_CTX = 4;
+const I_PARENT = 0;
+const I_BENEFICIARY = 2;
+const I_STATE_ROOT = 3;
+const I_TX_ROOT = 4;
+const I_RECEIPTS_ROOT = 5;
+const I_NUMBER = 8;
+const I_GAS_LIMIT = 9;
+const I_GAS_USED = 10;
+const I_TIMESTAMP = 11;
+const I_BASE_FEE = 15;
+
+fn tempo_schemas() -> u64 {
+    // TempoConsensusContext { epoch, view, parent_view, proposer: ed25519 key }
+    S_CTX = sch_new(0);
+    sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_FIX, 32);
+    sch_all();
+    // alloy_consensus::Header: 15 required fields, then trailing options
+    // (base fee, withdrawals root, blob gas used, excess blob gas, parent
+    // beacon root, requests hash, block access list hash).
+    S_INNER = sch_new(15);
+    sch_f(K_FIX, 32); sch_f(K_FIX, 32); sch_f(K_FIX, 20); sch_f(K_FIX, 32);
+    sch_f(K_FIX, 32); sch_f(K_FIX, 32); sch_f(K_FIX, 256); sch_f(K_UINT, 32);
+    sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_U64, 0);
+    sch_f(K_BYTES, 0); sch_f(K_FIX, 32); sch_f(K_FIX, 8);
+    sch_f(K_U64, 0); sch_f(K_FIX, 32); sch_f(K_U64, 0); sch_f(K_U64, 0);
+    sch_f(K_FIX, 32); sch_f(K_FIX, 32); sch_f(K_FIX, 32);
+    // TempoHeader: [general_gas_limit, shared_gas_limit, timestamp_millis_part,
+    // inner, consensus_context?]
+    S_HEADER = sch_new(4);
+    sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_STRUCT, S_INNER);
+    sch_f(K_STRUCT, S_CTX);
+
+    S_B32_LIST = sch_new(1);
+    sch_f(K_FIX, 32);
+    S_ACCESS_ITEM = sch_new(0);
+    sch_f(K_FIX, 20); sch_f(K_LISTOF, S_B32_LIST);
+    sch_all();
+    S_ACCESS_LIST = sch_new(1);
+    sch_f(K_STRUCT, S_ACCESS_ITEM);
+
+    S_LEGACY = sch_new(0);
+    sch_f(K_U64, 0); sch_f(K_UINT, 16); sch_f(K_U64, 0); sch_f(K_OPTFIX, 20);
+    sch_f(K_UINT, 32); sch_f(K_BYTES, 0); sch_f(K_U64, 0); sch_f(K_UINT, 32);
+    sch_f(K_UINT, 32);
+    sch_all();
+    S_2930 = sch_new(0);
+    sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_UINT, 16); sch_f(K_U64, 0);
+    sch_f(K_OPTFIX, 20); sch_f(K_UINT, 32); sch_f(K_BYTES, 0);
+    sch_f(K_LISTOF, S_ACCESS_LIST); sch_f(K_BOOL, 0); sch_f(K_UINT, 32);
+    sch_f(K_UINT, 32);
+    sch_all();
+    S_1559 = sch_new(0);
+    sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_UINT, 16); sch_f(K_UINT, 16);
+    sch_f(K_U64, 0); sch_f(K_OPTFIX, 20); sch_f(K_UINT, 32); sch_f(K_BYTES, 0);
+    sch_f(K_LISTOF, S_ACCESS_LIST); sch_f(K_BOOL, 0); sch_f(K_UINT, 32);
+    sch_f(K_UINT, 32);
+    sch_all();
+    // EIP-7702 SignedAuthorization { chain_id: U256, address, nonce, y_parity: u8, r, s }
+    S_AUTH7702 = sch_new(0);
+    sch_f(K_UINT, 32); sch_f(K_FIX, 20); sch_f(K_U64, 0); sch_f(K_UINT, 1);
+    sch_f(K_UINT, 32); sch_f(K_UINT, 32);
+    sch_all();
+    S_AUTH7702_LIST = sch_new(1);
+    sch_f(K_STRUCT, S_AUTH7702);
+    S_7702 = sch_new(0);
+    sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_UINT, 16); sch_f(K_UINT, 16);
+    sch_f(K_U64, 0); sch_f(K_FIX, 20); sch_f(K_UINT, 32); sch_f(K_BYTES, 0);
+    sch_f(K_LISTOF, S_ACCESS_LIST); sch_f(K_LISTOF, S_AUTH7702_LIST);
+    sch_f(K_BOOL, 0); sch_f(K_UINT, 32); sch_f(K_UINT, 32);
+    sch_all();
+    // Tempo Call { to: TxKind, value: U256, input: Bytes }
+    S_CALL = sch_new(0);
+    sch_f(K_OPTFIX, 20); sch_f(K_UINT, 32); sch_f(K_BYTES, 0);
+    sch_all();
+    S_CALLS = sch_new(1);
+    sch_f(K_STRUCT, S_CALL);
+    // fee payer signature as [v (bool), r, s]
+    S_VRS = sch_new(0);
+    sch_f(K_BOOL, 0); sch_f(K_UINT, 32); sch_f(K_UINT, 32);
+    sch_all();
+    S_TREE1 = sch_new(1);
+    sch_f(K_TREE, 0);
+    // key_authorization.rs. SelectorRule { selector: [u8; 4], recipients: Vec<Address> }
+    S_ADDR_LIST = sch_new(1);
+    sch_f(K_FIX, 20);
+    S_SELRULE = sch_new(0);
+    sch_f(K_FIX, 4); sch_f(K_LISTOF, S_ADDR_LIST);
+    sch_all();
+    S_SELRULES = sch_new(1);
+    sch_f(K_STRUCT, S_SELRULE);
+    // CallScope { target, selector_rules }
+    S_CSCOPE = sch_new(0);
+    sch_f(K_FIX, 20); sch_f(K_LISTOF, S_SELRULES);
+    sch_all();
+    S_CSCOPES = sch_new(1);
+    sch_f(K_STRUCT, S_CSCOPE);
+    // Wrappers: the inner field of a trailing(canonical) option.
+    S_W_NZ = sch_new(1);
+    sch_f(K_NZU64, 0);
+    // TokenLimitWire trailing(canonical) { token, limit: U256, period?: NonZeroU64 }
+    S_TOKLIM = sch_new(2);
+    sch_f(K_FIX, 20); sch_f(K_UINT, 32); sch_f(K_TOPT, S_W_NZ);
+    S_TOKLIMS = sch_new(1);
+    sch_f(K_STRUCT, S_TOKLIM);
+    S_W_LIMITS = sch_new(1);
+    sch_f(K_LISTOF, S_TOKLIMS);
+    S_W_CALLS = sch_new(1);
+    sch_f(K_LISTOF, S_CSCOPES);
+    S_W_B32 = sch_new(1);
+    sch_f(K_FIX, 32);
+    S_W_ONE = sch_new(1);
+    sch_f(K_NZU64, 1);
+    S_W_ADDR = sch_new(1);
+    sch_f(K_FIX, 20);
+    // KeyAuthorizationWire trailing(canonical) { chain_id: u64, key_type:
+    // SignatureType (0..3), key_id, expiry?: NonZeroU64, limits?: [TokenLimit],
+    // allowed_calls?: [CallScope], witness?: B256, is_admin?: NonZeroU64 == 1,
+    // account?: Address }
+    S_KEYAUTH = sch_new(3);
+    sch_f(K_U64, 0); sch_f(K_ENUM, 3); sch_f(K_FIX, 20); sch_f(K_TOPT, S_W_NZ);
+    sch_f(K_TOPT, S_W_LIMITS); sch_f(K_TOPT, S_W_CALLS); sch_f(K_TOPT, S_W_B32);
+    sch_f(K_TOPT, S_W_ONE); sch_f(K_TOPT, S_W_ADDR);
+    // SignedKeyAuthorization { authorization, signature: AccountSignature bytes }
+    S_SKA = sch_new(0);
+    sch_f(K_STRUCT, S_KEYAUTH); sch_f(K_SIG, SIGM_ACCOUNT);
+    sch_all();
+    // tt_authorization.rs TempoSignedAuthorization { chain_id: U256, address,
+    // nonce: u64, signature: TempoSignature bytes }
+    S_TAUTH = sch_new(0);
+    sch_f(K_UINT, 32); sch_f(K_FIX, 20); sch_f(K_U64, 0); sch_f(K_SIG, SIGM_TEMPO);
+    sch_all();
+    S_TAUTH_LIST = sch_new(1);
+    sch_f(K_STRUCT, S_TAUTH);
+    // configurable_account: ConfigurableAccountSignature { account, config:
+    // { salt, version: u64, threshold: u8, owners: [{ owner, weight: u8 }] },
+    // signatures: [PrimitiveSignature bytes] }
+    S_CA_OWNER = sch_new(0);
+    sch_f(K_FIX, 20); sch_f(K_ENUM, 255);
+    sch_all();
+    S_CA_OWNERS = sch_new(1);
+    sch_f(K_STRUCT, S_CA_OWNER);
+    S_CA_CONFIG = sch_new(0);
+    sch_f(K_FIX, 32); sch_f(K_U64, 0); sch_f(K_ENUM, 255); sch_f(K_LISTOF, S_CA_OWNERS);
+    sch_all();
+    S_PRIM_LIST = sch_new(1);
+    sch_f(K_SIG, SIGM_PRIM);
+    S_CA_SIG = sch_new(0);
+    sch_f(K_FIX, 20); sch_f(K_STRUCT, S_CA_CONFIG); sch_f(K_LISTOF, S_PRIM_LIST);
+    sch_all();
+    // AASigned: [chain_id, max_priority_fee_per_gas, max_fee_per_gas,
+    // gas_limit, calls, access_list, nonce_key, nonce, valid_before,
+    // valid_after, fee_token?, fee_payer_signature?, tempo_authorization_list,
+    // key_authorization? (only when the next byte starts a list), signature bytes]
+    S_TEMPO = sch_new(0);
+    sch_f(K_U64, 0); sch_f(K_UINT, 16); sch_f(K_UINT, 16); sch_f(K_U64, 0);
+    sch_f(K_LISTOF, S_CALLS); sch_f(K_LISTOF, S_ACCESS_LIST); sch_f(K_UINT, 32);
+    sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_OPTFIX, 20);
+    sch_f(K_OPTSTRUCT, S_VRS); sch_f(K_LISTOF, S_TAUTH_LIST); sch_f(K_MAYBELIST, S_SKA);
+    sch_f(K_SIG, SIGM_TEMPO);
+    sch_all();
+
+    S_TX1 = sch_new(1);
+    sch_f(K_TX, 0);
+    S_WITHDRAWAL = sch_new(0);
+    sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_FIX, 20); sch_f(K_U64, 0);
+    sch_all();
+    S_WD1 = sch_new(1);
+    sch_f(K_STRUCT, S_WITHDRAWAL);
+    S_HDR1 = sch_new(1);
+    sch_f(K_STRUCT, S_HEADER);
+    // Block { header, body: [transactions, ommers, withdrawals?] }
+    S_BLOCK = sch_new(3);
+    sch_f(K_STRUCT, S_HEADER); sch_f(K_LISTOF, S_TX1); sch_f(K_LISTOF, S_HDR1);
+    sch_f(K_LISTOF, S_WD1);
+    return 0;
+}
+
+// Tempo field positions (S_TEMPO) used by sighash.tl.
+const T_FEE_TOKEN = 10;
+const T_FEE_PAYER = 11;
+const T_AUTHS = 12;
+const T_KEYAUTH = 13;
+const T_SIG = 14;
+
+// A transaction inside a block's list. Pool slot i: pv = first child (the
+// tx struct), po = type, pl = 1; the struct child holds the fields.
+// tx_off/tx_len keep the EIP-2718 bytes of the last decoded tx for hashing.
+fn dec_tx(i: u64, p: u64, lim: u64) -> u64 {
+    let e = rlp_hdr(p, lim);
+    if e != 0 {
+        return fail(e, p);
+    }
+    let c = pool_alloc(1);
+    pk[i] = K_TX;
+    pv[i] = c;
+    pl[i] = 1;
+    pp[i] = 1;
+    if rd_list == 1 {
+        po[i] = TX_LEGACY;
+        e = dec_struct(S_LEGACY, c, p, lim);
+        return e;
+    }
+    let end = rd_end;
+    let q = rd_off;
+    let qe = rd_end;
+    if q >= qe {
+        return fail(RLP_E_CUSTOM, p);
+    }
+    let ty = load8(q);
+    po[i] = ty;
+    let sc = 0;
+    if ty == TX_2930 {
+        sc = S_2930;
+    } else if ty == TX_1559 {
+        sc = S_1559;
+    } else if ty == TX_7702 {
+        sc = S_7702;
+    } else if ty == TX_TEMPO {
+        sc = S_TEMPO;
+    } else {
+        return fail(RLP_E_CUSTOM, q);
+    }
+    e = dec_struct(sc, c, q + 1, qe);
+    if e != 0 {
+        return e;
+    }
+    if rd_end != qe {
+        return fail(RLP_E_LENGTH, rd_end);
+    }
+    rd_end = end;
+    return 0;
+}
+
+// Writes the EIP-2718 encoding of tx slot i (no block-list wrapping).
+fn enc_tx_2718(i: u64) -> u64 {
+    if po[i] != TX_LEGACY {
+        enc_byte(po[i]);
+    }
+    return enc_field(pv[i]);
+}
+
+fn enc_tx(i: u64) -> u64 {
+    if po[i] == TX_LEGACY {
+        return enc_field(pv[i]);
+    }
+    let s = enc_list_begin();
+    enc_tx_2718(i);
+    return enc_wrap_end(s, 0x80);
+}

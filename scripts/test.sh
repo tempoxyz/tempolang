@@ -276,5 +276,25 @@ if [ -f tests/oracle/run.sh ] && want oracle; then
   if TL0C="$TL0C" bash tests/oracle/run.sh > "$T/oracle" 2>&1; then ok "oracle ($(grep -c '^PASS' "$T/oracle") checks)"; else bad oracle "$(grep '^FAIL' "$T/oracle" | head -n 3)"; fi
 fi
 
+# The node's offline import checks over the pinned chain vectors
+# (tests/node/run.sh; summaries must equal tests/node/expected.txt).
+if [ -f tests/node/run.sh ] && want node; then
+  if TL0C="$TL0C" sh tests/node/run.sh tests/crypto/tlc.sh > "$T/node.log" 2>&1; then ok "node ($(tail -n 1 "$T/node.log"))"; else bad node "$(tail -n 3 "$T/node.log" | tr '\n' ' ')"; fi
+fi
+
+# The node's groups (tests/node/<group>/run.sh): chain vectors per area, the
+# TIP-20 precompile against the tl0 interpreter (pc), the DEX precompile
+# against chain receipts (pc/dex) and P-384 vectors (pc/p384.sh).
+for g in chan fee fin keychain paths state state_full pc pc/dex pc/p384; do
+  case $g in
+    pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
+    pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
+    *) set -- sh "tests/node/$g/run.sh" "$ROOT/tests/crypto/tlc.sh" ;;
+  esac
+  [ -d "tests/node/${g%/p384}" ] && want "node/$g" || continue
+  l="$T/node_$(echo "$g" | tr / _).log"
+  if TL0C="$TL0C" "$@" > "$l" 2>&1; then ok "node/$g ($(tail -n 1 "$l"))"; else bad "node/$g" "$(tail -n 3 "$l" | tr '\n' ' ')"; fi
+done
+
 echo "summary: $pass passed, $fail failed"
 [ $fail = 0 ] || { echo "failed:$failed"; exit 1; }
