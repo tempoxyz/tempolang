@@ -14,8 +14,21 @@ description = "Reference shim of the differential oracle: Tempo's Rust TIP-20 pr
 tempo-precompiles = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false, features = ["test-utils"] }
 tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
 alloy-primitives = { version = "1.7.3", default-features = false }
+# ABI encoding of receipts and calls (already in the graph through tempo-precompiles).
+alloy-sol-types = { version = "1.7.3", default-features = false }
+# The precompile call result (configurable_account's ABI dispatch reverts).
+evm2 = { git = "https://github.com/alloy-rs/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475", default-features = false }
 # Signs permits for key-derived actors (already in the graph through alloy-consensus).
 k256 = { version = "=0.13.4", default-features = false, features = ["ecdsa"] }
+# tl-trie: the state root Tempo and reth compute (alloy-trie's HashBuilder).
+alloy-trie = { version = "0.9.9", default-features = false, features = ["std", "ethereum"] }
+alloy-rlp = { version = "0.3", default-features = false, features = ["std"] }
+# ABI types of the precompiles whose modules keep them private (ZoneFactory,
+# ConfigurableAccount).
+tempo-contracts = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
+# Ed25519 keys that sign ValidatorConfigV2's add and rotate messages.
+commonware-cryptography = { version = "=2026.10.0", default-features = false }
+commonware-codec = { version = "=2026.10.0", default-features = false }
 tempo-primitives = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
 
 [profile.release]

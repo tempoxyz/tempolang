@@ -20,6 +20,17 @@
 //   tip403_registry   oracle/gen_tip403_registry.tl
 //   nonce             oracle/gen_nonce.tl
 //   validator_config  oracle/gen_validator_config.tl
+//   stablecoin_dex    oracle/gen_stablecoin_dex.tl
+//   account_keychain  oracle/gen_account_keychain.tl
+//   tip20_factory     oracle/gen_tip20_factory.tl
+//   address_registry  oracle/gen_address_registry.tl
+//   receive_policy_guard  oracle/gen_receive_policy_guard.tl
+//   configurable_account  oracle/gen_configurable_account.tl
+//   current_committee oracle/gen_current_committee.tl
+//   zone_factory      oracle/gen_zone_factory.tl
+//   validator_config_v2 oracle/gen_validator_config_v2.tl
+//   storage_credits   oracle/gen_storage_credits.tl
+//   tip20_channel_reserve  oracle/gen_tip20_channel_reserve.tl
 //
 // The generator interface (each gen_<p>.tl defines these three):
 //
@@ -52,7 +63,7 @@ const LV_ACTORS = 4;
 const LV_T0 = 1750000000;
 const LV_MAX_CREATED = 10;
 const LV_N_W = 26;
-const LV_MSG_LEN = 867;
+const LV_MSG_LEN = 1050;
 const LV_MAX_U = 64;
 const LV_RB = 1048576;
 
@@ -64,7 +75,7 @@ const LV_R1 = 65545;
 const LV_ONE = 65546;
 const LV_X = 65547;
 
-var lv_msgs: [u8; LV_MSG_LEN] = "live: cannot write the trace\nlive: tl-ref closed its input\nlive: tl-ref sent no reply\nlive: tl-ref error: live: bad UNIVERSE reply\nlive: too many cells\nlive: the program lacks op live: the program lacks state live: NEW failed\nlive: T seed :  ops ( ok),  matched,  divergences,  env,  permits ( times\nlive:  ok)\ntransfertransfer_with_memotransfer_fromtransfer_from_with_memoapprovemintmint_with_memoburnburn_with_memoburn_blockedburn_atset_supply_cappauseunpausechange_transfer_policy_idgrant_rolerevoke_rolerenounce_roleset_role_adminpermitset_logo_uriset_next_quote_tokencomplete_quote_token_updatedistribute_rewardset_reward_recipientclaim_rewardsbalanceallowancetotal_supplysupply_capsendertokenurimemocreatecompoundmodifyvalidwrong_keywrong_noncewrong_deadlinebad_vflip_vtip20fee_managertip403_registrynoncevalidator_configfeeslive: no generator for this program\n";
+var lv_msgs: [u8; LV_MSG_LEN] = "live: cannot write the trace\nlive: tl-ref closed its input\nlive: tl-ref sent no reply\nlive: tl-ref error: live: bad UNIVERSE reply\nlive: too many cells\nlive: the program lacks op live: the program lacks state live: NEW failed\nlive: T seed :  ops ( ok),  matched,  divergences,  env,  permits ( times\nlive:  ok)\ntransfertransfer_with_memotransfer_fromtransfer_from_with_memoapprovemintmint_with_memoburnburn_with_memoburn_blockedburn_atset_supply_cappauseunpausechange_transfer_policy_idgrant_rolerevoke_rolerenounce_roleset_role_adminpermitset_logo_uriset_next_quote_tokencomplete_quote_token_updatedistribute_rewardset_reward_recipientclaim_rewardsbalanceallowancetotal_supplysupply_capsendertokenurimemocreatecompoundmodifyvalidwrong_keywrong_noncewrong_deadlinebad_vflip_vtip20fee_managertip403_registrynoncevalidator_configfeeslive: no generator for this program\nstablecoin_dexaccount_keychaintip20_factoryaddress_registryreceive_policy_guardconfigurable_accountcurrent_committeezone_factoryvalidator_config_v2storage_creditstip20_channel_reserve";
 
 fn lv_put(o: u64, n: u64) -> u64 {
     let i = 0;
@@ -440,7 +451,18 @@ const LV_FEES = 1;
 const LV_TIP403 = 2;
 const LV_NONCE = 3;
 const LV_VALCFG = 4;
-const LV_NPROG = 5;
+const LV_DEX = 5;
+const LV_KEYCHAIN = 6;
+const LV_FACTORY = 7;
+const LV_ADDRREG = 8;
+const LV_RPG = 9;
+const LV_CONFACCT = 10;
+const LV_COMMITTEE = 11;
+const LV_ZONES = 12;
+const LV_VALCFG2 = 13;
+const LV_STORE = 14;
+const LV_RESERVE = 15;
+const LV_NPROG = 16;
 var lv_prog: u64;
 var lv_skip: [u64; MAX_STATES];
 var lv_ctx: u64;
@@ -459,6 +481,39 @@ fn lv_pn_o(k: u64) -> u64 {
     if k == LV_VALCFG {
         return 811;
     }
+    if k == LV_DEX {
+        return 867;
+    }
+    if k == LV_KEYCHAIN {
+        return 881;
+    }
+    if k == LV_FACTORY {
+        return 897;
+    }
+    if k == LV_ADDRREG {
+        return 910;
+    }
+    if k == LV_RPG {
+        return 926;
+    }
+    if k == LV_CONFACCT {
+        return 946;
+    }
+    if k == LV_COMMITTEE {
+        return 966;
+    }
+    if k == LV_ZONES {
+        return 983;
+    }
+    if k == LV_VALCFG2 {
+        return 995;
+    }
+    if k == LV_STORE {
+        return 1014;
+    }
+    if k == LV_RESERVE {
+        return 1029;
+    }
     return 775;
 }
 
@@ -469,8 +524,32 @@ fn lv_pn_n(k: u64) -> u64 {
     if k == LV_TIP403 {
         return 15;
     }
-    if k == LV_VALCFG {
+    if k == LV_VALCFG || k == LV_KEYCHAIN || k == LV_ADDRREG {
         return 16;
+    }
+    if k == LV_FACTORY {
+        return 13;
+    }
+    if k == LV_RPG || k == LV_CONFACCT {
+        return 20;
+    }
+    if k == LV_DEX {
+        return 14;
+    }
+    if k == LV_COMMITTEE {
+        return 17;
+    }
+    if k == LV_ZONES {
+        return 12;
+    }
+    if k == LV_VALCFG2 {
+        return 19;
+    }
+    if k == LV_STORE {
+        return 15;
+    }
+    if k == LV_RESERVE {
+        return 21;
     }
     return 5;
 }
@@ -490,7 +569,7 @@ fn lv_prog_of_path(p: u64) -> u64 {
         e = e - 3;
     }
     let k = 0;
-    while k < LV_NPROG + 1 fuel 8 {
+    while k < LV_NPROG + 1 fuel 32 {
         let o = 827;
         let n = 4;
         let prog = LV_FEES;
@@ -681,6 +760,39 @@ fn lv_gen_init() -> u64 {
     if lv_prog == LV_VALCFG {
         return gen_validator_config_init();
     }
+    if lv_prog == LV_DEX {
+        return gen_stablecoin_dex_init();
+    }
+    if lv_prog == LV_KEYCHAIN {
+        return gen_account_keychain_init();
+    }
+    if lv_prog == LV_FACTORY {
+        return gen_tip20_factory_init();
+    }
+    if lv_prog == LV_ADDRREG {
+        return gen_address_registry_init();
+    }
+    if lv_prog == LV_RPG {
+        return gen_receive_policy_guard_init();
+    }
+    if lv_prog == LV_CONFACCT {
+        return gen_configurable_account_init();
+    }
+    if lv_prog == LV_COMMITTEE {
+        return gen_current_committee_init();
+    }
+    if lv_prog == LV_ZONES {
+        return gen_zone_factory_init();
+    }
+    if lv_prog == LV_VALCFG2 {
+        return gen_validator_config_v2_init();
+    }
+    if lv_prog == LV_STORE {
+        return gen_storage_credits_init();
+    }
+    if lv_prog == LV_RESERVE {
+        return gen_tip20_channel_reserve_init();
+    }
     return gen_tip20_init();
 }
 
@@ -697,6 +809,39 @@ fn lv_gen_start(seed: u64) -> u64 {
     if lv_prog == LV_VALCFG {
         return gen_validator_config_start(seed);
     }
+    if lv_prog == LV_DEX {
+        return gen_stablecoin_dex_start(seed);
+    }
+    if lv_prog == LV_KEYCHAIN {
+        return gen_account_keychain_start(seed);
+    }
+    if lv_prog == LV_FACTORY {
+        return gen_tip20_factory_start(seed);
+    }
+    if lv_prog == LV_ADDRREG {
+        return gen_address_registry_start(seed);
+    }
+    if lv_prog == LV_RPG {
+        return gen_receive_policy_guard_start(seed);
+    }
+    if lv_prog == LV_CONFACCT {
+        return gen_configurable_account_start(seed);
+    }
+    if lv_prog == LV_COMMITTEE {
+        return gen_current_committee_start(seed);
+    }
+    if lv_prog == LV_ZONES {
+        return gen_zone_factory_start(seed);
+    }
+    if lv_prog == LV_VALCFG2 {
+        return gen_validator_config_v2_start(seed);
+    }
+    if lv_prog == LV_STORE {
+        return gen_storage_credits_start(seed);
+    }
+    if lv_prog == LV_RESERVE {
+        return gen_tip20_channel_reserve_start(seed);
+    }
     return gen_tip20_start(seed);
 }
 
@@ -712,6 +857,39 @@ fn lv_gen_step(step: u64) -> u64 {
     }
     if lv_prog == LV_VALCFG {
         return gen_validator_config_step(step);
+    }
+    if lv_prog == LV_DEX {
+        return gen_stablecoin_dex_step(step);
+    }
+    if lv_prog == LV_KEYCHAIN {
+        return gen_account_keychain_step(step);
+    }
+    if lv_prog == LV_FACTORY {
+        return gen_tip20_factory_step(step);
+    }
+    if lv_prog == LV_ADDRREG {
+        return gen_address_registry_step(step);
+    }
+    if lv_prog == LV_RPG {
+        return gen_receive_policy_guard_step(step);
+    }
+    if lv_prog == LV_CONFACCT {
+        return gen_configurable_account_step(step);
+    }
+    if lv_prog == LV_COMMITTEE {
+        return gen_current_committee_step(step);
+    }
+    if lv_prog == LV_ZONES {
+        return gen_zone_factory_step(step);
+    }
+    if lv_prog == LV_VALCFG2 {
+        return gen_validator_config_v2_step(step);
+    }
+    if lv_prog == LV_STORE {
+        return gen_storage_credits_step(step);
+    }
+    if lv_prog == LV_RESERVE {
+        return gen_tip20_channel_reserve_step(step);
     }
     return gen_tip20_step(step);
 }

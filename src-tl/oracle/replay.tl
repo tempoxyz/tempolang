@@ -240,10 +240,11 @@ fn nm_byte(w: u64, i: u64) -> u64 {
     return (load64(w + (i / 8) * 8) >> ((i % 8) * 8)) & 255;
 }
 
-// Whether the name word at w spells src[s..e].
+// Whether the name word at w spells src[s..e] (a name longer than 32
+// bytes travels as its first 32, oracle/PROTOCOL.md).
 fn nm_eq(w: u64, s: u64, e: u64) -> u64 {
     if e - s > 32 {
-        return 0;
+        e = s + 32;
     }
     let i = 0;
     while i < 32 fuel 32 {

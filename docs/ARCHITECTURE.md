@@ -29,7 +29,7 @@ the compiler itself written in tempolang.
 | EVM execution and gas | tl-exec | every path terminates and is charged gas per the fork's schedule |
 | Consensus | tl-proto | safety invariants of the protocol's state machines over bounded instances; handlers never block |
 | Storage | tl-store | crash consistency under a fault model, bounded memory |
-| Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on `ct_` functions |
+| Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on the source of `ct_` and `ct-entry` functions and a check of the machine code emitted for `ct_` functions |
 | Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time |
 
 ### tl-ledger
@@ -313,8 +313,31 @@ misses when a root differs.
   programs, in the interpreter and as native code, against Tempo's own Rust
   precompiles (below).
 - **Crypto**: each primitive in `src-tl/crypto/` is checked against reference
-  test vectors (`tests/crypto/run.sh`), and its `ct_` functions pass the
-  constant-time lint (`ctlint.tl`).
+  test vectors: the published sets (RFC, NIST, Wycheproof, EIP) and random
+  vectors frozen from reference libraries under `tests/crypto/*/frozen/`
+  (gzipped when large), run by `scripts/test.sh` through
+  `src-tl/tests/crypto_*.tl` and by `tests/crypto/run.sh`, including the
+  x86_jit.tl generated code paths (keccak, sha256, SHA-NI, blake2b).
+  `tests/crypto/bench.sh` prints hash rates in CPU time. Constant time is
+  checked twice. `ctlint.tl` checks the source: `ct_` functions have no
+  branch, early return, secret loop bound, secret index or address, secret
+  division or call outside `ct_`; `// ct-entry` functions (the public
+  shells of signing, key agreement, AEAD and HMAC) may branch only on public
+  values; an argument passed where the callee's parameter is `ct-public`
+  must be public; and `tests/crypto/ctlint/required.tl` lists the secret
+  entry points that must stay checked. `ctx86.tl` runs tl0c's own passes on
+  every program that links the library (the crypto drivers, the validator,
+  the transport) and checks the emitted code of each `ct_` function: every
+  conditional jump goes to the trap or is a loop exit, and every call goes
+  to a `ct_` function, so neither the source nor the compiler's lowering
+  can add a data-dependent branch unseen.
+  BLS12-381 (`bls12381_*.tl`) keeps Fp on six 64-bit limbs (Montgomery
+  2^384, mulhi/adc), the tower lazily reduced with straight-line wide
+  products, and checks MinSig signatures as one two-pair Miller loop over
+  precomputed G2 lines with a shared final exponentiation; its vectors (RFC
+  9380, frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
+  without Python (`tests/crypto/bls`, `tests/crypto/eip2537`), and
+  `tests/crypto/bls/bench.sh` measures its throughput on process CPU time.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
   the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
   verification of votes and certificates (`verify.tl`). `simplex_dst` runs
@@ -342,6 +365,17 @@ sessions is tl0.
 | tip403_registry | examples/precompiles/tip403_registry.tl | TIP403Registry | 15 |
 | nonce | examples/precompiles/nonce.tl | NonceManager | 15 |
 | validator_config | examples/precompiles/validator_config.tl | ValidatorConfig | 15 |
+| stablecoin_dex | examples/precompiles/stablecoin_dex.tl | StablecoinDEX over real TIP-20 tokens and TIP-403 blacklists | 15 |
+| account_keychain | examples/precompiles/account_keychain.tl | AccountKeychain | 15 |
+| tip20_factory | examples/precompiles/tip20_factory.tl | TIP20Factory | 15 |
+| address_registry | examples/precompiles/address_registry.tl | AddressRegistry | 15 |
+| receive_policy_guard | examples/precompiles/receive_policy_guard.tl | ReceivePolicyGuard over pathUSD and TIP-403 receive policies | 15 |
+| configurable_account | examples/precompiles/configurable_account.tl | ConfigurableAccount (ABI dispatch for its private entry points) | 15 |
+| current_committee | examples/precompiles/current_committee.tl | CurrentCommittee | 15 |
+| zone_factory | examples/precompiles/zone_factory.tl | ZoneFactory over TIP-20 tokens and TIP-403 bindings | 15 |
+| validator_config_v2 | examples/precompiles/validator_config_v2.tl | ValidatorConfigV2, migrating from ValidatorConfig | 15 |
+| storage_credits | examples/precompiles/storage_credits.tl | StorageCredits and the TIP-1060 SSTORE hook | 15 |
+| tip20_channel_reserve | examples/precompiles/tip20_channel_reserve.tl | TIP20ChannelReserve over a real TIP-20 token, TIP-403 and TIP-1060 | 15 |
 
 ### Pieces
 
@@ -429,6 +463,41 @@ message).
   the next CELLS and EXTERNS2 carry. WITNESS arguments are those a program
   pins with a require to a cell the language can't key by yet (marked
   "// WITNESS"): the driver sends WITNESS and runs the op with the reply.
+  A name longer than 32 bytes (KeyAuthorizationWitnessAlreadyBurned)
+  travels as its first 32 bytes and is compared so.
+- stablecoin_dex (`precompiles/stablecoin_dex.rs`): genesis has pathUSD
+  (QUOTE) and tokens at the factory addresses 0x20c0..01 (BASE), ..02 and
+  ..03, BASE and pathUSD in the actors' wallets, each with a TIP-403
+  blacklist. UNIVERSE: actors, the DEX, the tokens, zero; bytes32 book words
+  0..4 (BOOK = 1, BASE against pathUSD); u64 order keys, tick ids (tick +
+  32768) and 2^64 - 1. Cells are the reference's (internal balances, orders,
+  book keys) except bid_escrow, a shim ghost: base_to_quote(amount, tick, Up)
+  at placement less each fill's quote paid out. EXTERNS2 takes the coming
+  OP's words: base/quote_wallet_short say the op pulls more from the
+  sender's wallet than it holds; base_ok/quote_ok are two-key
+  (ensure_transfer_authorized(from, to)). WITNESS fills the book of
+  create_pair, a bid's quote amount, a cancel's refund and maker, and the
+  head order (maker, id, amount) of a swap's best bid or ask. Modelling
+  bounds: a swap that would walk past the head order answers MultiOrderWalk,
+  a full fill of a flip order FlipNotModelled, without calling the
+  reference; a swap into an empty side is WitnessMismatch. swap_exact_out
+  fills (paying the ask's maker) before the taker pays, so a maker taking its
+  own ask pays from that credit; swap_exact_in takes the taker's input first.
+  ENV kinds: genesis, pause (token, 1/0), blacklist (token, account, 1/0).
+- account_keychain (`precompiles/account_keychain.rs`): UNIVERSE: actors,
+  zero, two key addresses; bytes32 words 0, three key-authorization
+  witnesses, then spending_limit_key(a, k) for every address pair; u64 limit
+  periods. Cells are the reference's raw storage (key rows, spending limits,
+  the scope tree's is_scoped and targets, burned witnesses, the transient
+  transaction_key and tx_origin). WITNESS fills limit_key (from sender and
+  key_id, or account and transaction_key) and a rollover's next period end.
+  apply_limit runs the reference's authorize_key with one TokenLimit on a
+  blank row under a reverted checkpoint and keeps only the limit's slots.
+  The verdict externs (invalid_parent, retired_root, valid_delegate,
+  scope_invalid) are probed on the reference; invalid_duplicate_tokens holds
+  only when the authorize enforces limits. ENV kinds: genesis, restrictions
+  (a = 1: the next authorize carries a duplicate token limit; b = 1: a scope
+  beside allow-any).
 
 ### Traces
 
@@ -475,7 +544,161 @@ front end that rejects them.
 `oracle_live PROGRAM TL-REF FORK SEED STEPS [SEEDS [TRACE]]` prints a
 divergence line per mismatch and a summary per seed, and exits 1 on any
 divergence. The program is named by its file: tip20, fees, tip403_registry,
-nonce, validator_config.
+nonce, validator_config, stablecoin_dex, account_keychain, tip20_factory,
+address_registry, receive_policy_guard, configurable_account,
+current_committee, zone_factory, validator_config_v2, storage_credits,
+tip20_channel_reserve.
+
+### Factory, registry, guard and configurable accounts
+
+**tip20_factory** (`oracle/src/precompiles/tip20_factory.rs`,
+`gen_tip20_factory.tl`). Genesis: an initialized TIP-403 registry and
+factory, no tokens; ENV genesis restarts it (one in 150 steps), since every
+derived id is created once. UNIVERSE: four actors; five salts, the currencies
+"USD", "EUR" and "" and four logo URIs as bytes32 words (their keccak256;
+the shim maps them back to strings); u64 ids 0, 1, 2, 3, 1023, 1024,
+2^64 - 1 and the derived id of every (actor, salt). WITNESS: token_id of the
+create ops (compute_tip20_address). ENV mode picks the quote token's address
+(prefixed, unprefixed, zero) and the reserved target's, which the externs
+quote_has_prefix, quote_is_zero and target_has_prefix report. Bound:
+create_token's AddressReserved needs a salt whose derived id is below 1024
+(a 2^-54 search), so sessions never reach it.
+
+**address_registry** (`address_registry.rs`, `gen_address_registry.tl`).
+Genesis: an empty registry. A registration needs a 32-bit proof of work, so
+the only registering pair is the one the reference mined (test_util's
+VIRTUAL_MASTER, actor 0, with VIRTUAL_SALT); it registers once per genesis
+and then collides. UNIVERSE: the actors, address(0), a virtual and a TIP-20
+address; the mined salt, 0 and two other words; the mined master id, 0, 1.
+WITNESS: master_id. ENV squat registers the mined id to another address
+(register_virtual_master_unchecked), so a collision can name another master.
+
+**receive_policy_guard** (`receive_policy_guard.rs`,
+`gen_receive_policy_guard.tl`). Genesis: pathUSD (actor 0 issuer, pauser,
+admin; actor 1 BURN_BLOCKED_ROLE) under a blacklist transfer policy, the
+address registry with VIRTUAL_MASTER registered, the guard and the keychain.
+store_blocked is pub(crate), so the shim drives it as TIP-20 does: per
+receipt nonce and kind a fixed inbound (originator, recipient, recovery
+authority, memo) whose recipient's receive policy blocks the token (reason
+1) or the sender (reason 2), sent by transfer_with_memo or mint_with_memo
+with the token unpaused and its transfer policy allow-all for that call.
+Receipt keys hash the block time, which this program keeps fixed, so the
+bytes32 domain holds every receipt key of nonces 1..=10 and 2^64 - 2 (by
+reason and kind) and the shim keeps their receipts for claim and burn.
+WITNESS: store_blocked's key. ENV nonce moves the nonce back into that
+window (the driver never re-stores an unclaimed receipt); ENV pause and
+black edit the token. Bounds: invalid reasons and kinds cannot reach the
+guard through TIP-20, receiver_invalid needs a master to unregister, and
+spending_limit_exceeded needs an access key: never drawn.
+
+**configurable_account** (`configurable_account.rs`,
+`gen_configurable_account.tl`). Genesis: the precompile alone. update_config
+and upgrade_account are private, so the shim encodes their ABI calls and runs
+Precompile::call; set_authority and register are called directly. The
+shim keeps the config it installed per account and reads config_version by
+hashing it against the stored commitment. UNIVERSE: four actors and
+address(0). ENV mode makes the next config invalid in one of nine ways (each
+maps to its own update_config error, the externs next_bad_owner and the five
+after it) or the current config stale; ENV code gives an account code.
+
+**current_committee** (examples/precompiles/current_committee.tl against
+CurrentCommittee, TIP-1070; oracle/src/precompiles/current_committee.rs,
+src-tl/oracle/gen_current_committee.tl). Genesis is the empty committee at
+epoch 0. UNIVERSE: four actors and the zero address; bytes32 words are the
+ids of a few committees (0 for the empty list, else keccak256 of the keys'
+concatenation; ids is read through getCommitteeMembers and hashed the same
+way); u64 ids are epochs at the edges. Half the calls come from the zero
+address (the system). No witnesses or ENV. The only check, sender == 0, is
+also the program's guard, so dropping it is rejected by the checker before
+the oracle sees it.
+
+**zone_factory** (examples/precompiles/zone_factory.tl against ZoneFactory,
+TIP-1091; zone_factory.rs, gen_zone_factory.tl). Genesis is the protocol's
+slot 0 (initial_zone_factory_config: next_zone_id 1, owner actor0) over
+pathUSD and three TIP-20 tokens: one bound to a TIP-403 policy, one created
+under T8 (no binding: tokens from T9 on are bound at creation), one bound
+with a name past 31 bytes. A config word is the id of one of the shim's
+createZone parameter sets (the token apart); zone_config[id] reads zones(id)
+and names the set whose modes, admin, sequencers, threshold and rpc URL the
+record holds (with its zoneId, portal and verifier checked). Externs: is_tip20
+and transfer_policy_set from the factory and the registry's getters; the
+metadata, closed-loop and sequencer-set verdicts are the reference's own
+(createZone on a scratch genesis with a passing partner). ENV genesis and
+ENV next_zone_id (the u32 counter's end); the counter only moves up within a
+genesis, since a zone id created twice answers AlreadyInitialized from portal
+storage the program leaves out. Not modelled: the portal's storage and code.
+
+**validator_config_v2** (examples/precompiles/validator_config_v2.tl
+against ValidatorConfigV2, with ValidatorConfig V1 in the same storage as
+the migration's source; validator_config_v2.rs, gen_validator_config_v2.tl).
+ENV genesis gives a fresh, uninitialized V2 over a V1 with 0..6 records the
+shim draws from a seed (keys mostly valid Ed25519, now and then a non-point
+or a repeat; ingresses mostly valid, now and then a hostname or a repeat; a
+quarter inactive); with none the driver initializes V2 at once, else it
+migrates. ENV block moves the block number (never 0). UNIVERSE: eight actors
+and the zero address; bytes32 words are ten Ed25519 public keys the shim
+holds the private keys of (it signs each add and rotate message), keys with
+a bad signature, a malformed signature and a non-point, the ingress keys of
+thirteen endpoints (the reference's keccak of the socket address; invalid
+ones by their string) and five egress strings. Endpoint and signature
+verdicts are the reference's (addValidator on a scratch genesis). Cells come
+from the getters (active_idx from getActiveValidators' order), ingress_holder
+checked against the raw active_ingress_ips, and the packed migration
+counters from config's slot. WITNESS: a record's address, the record in the
+last active slot, and V1 record idx's address, key and ingress key. Left out
+(read 0): a rotation snapshot's key, ingress, egress and fee recipient, and
+a migrated record's egress. A name word holds 32 bytes, so
+set_network_identity_rotation_epoch travels as its first 32 and tl-ref
+matches it by that prefix.
+
+### storage_credits
+
+Genesis is an initialized StorageCredits on a T15 provider whose
+NonCreditableSlots name actor 0 as fee payer of pathUSD with a keychain fee
+key. UNIVERSE: the four actors, the precompile, the fee token and the
+keychain; bytes32 words are storage slots: 0, 1, 0x33, each actor's pathUSD
+balance slot and each actor's keychain spending-limit slot (the two kinds of
+non-creditable slot). credits is the persistent word at uint256(account);
+credit_mode, budget and pending_refunds are limbs 0, 1 and 3 of the transient
+word there. sstore_clear and sstore_create are real SSTOREs through the
+provider, which runs sstore_storage_credits after each: the slot is set up
+(nonzero, or a zero scratch slot) and restored with accounting off, and only
+the write that crosses zero runs with it on. end_budget is with_budget(owner,
+1) around nothing: its reset to Preserve. Externs are the provider's
+verdicts (is_non_creditable_slot, the minting switch, which the provider
+keeps on). ENV: feectx (fee payer, keychain key or none, no fee token),
+credits and pending (raw edits to 2^64 - 1 and its neighbours, so the
+saturating adds are reached), endtx (transient storage clears). Not modelled:
+gas, so out-of-gas halts; a corrupt balance word (Fatal).
+
+### tip20_channel_reserve
+
+Genesis: pathUSD, the channel token TOKEN (0x20c0..01) from the factory with a
+TIP-403 blacklist as transfer policy, each actor minted 10^12; actors 0 and 2
+hold a TIP-1028 receive policy whose sender policy is a second blacklist;
+StorageCredits and the reserve initialized. NEW's first word is TOKEN (the
+replay driver sets the program's TOKEN constant from it). UNIVERSE: actors
+(key-derived: they sign vouchers), zero, TOKEN, the reserve, the receive
+policy guard and two signer keys; the bytes32 words are sixteen channel ids
+of fixed descriptors (channel i: payer actor i / 4, payee, operator,
+authorized signer and salt by i % 4, the same expiring-nonce hash), which
+the generator derives from the index as the shim does. Every op runs as the
+dispatcher runs it (preserve_storage_credits first, under a checkpoint),
+with the context hash seeded before each open unless open_context_unset.
+balance[reserve] reads 0 (the reserve's balance is reserve_balance); held is
+the supply less it; the channel cells come from getChannelState (escrow =
+deposit - settled, headroom = 2^96 - 1 - deposit while open); storage_credits
+is storageCredits(payer), which real TIP-1060 accounting moves through
+with_budget and track_minted_credits. voucher_ok and capture_above_voucher
+are priced on the coming OP (EXTERNS2): the shim signs the op's voucher
+(valid, another key or malformed, by ENV voucher, which also sets close's
+cumulative amount) and checks it with SignatureVerifier::recover. Other ENV
+kinds: pause, blacklist, rblock (the receive policies' sender blacklist),
+retire (a configuration commitment), newtx (transient storage clears, so a
+closed id reopens), context, credits (raw channel credits, with the
+reserve's own TIP-1060 balance kept backing them). Not modelled: virtual
+addresses (Recipient::resolve is the identity), mints to the reserve and
+payees that are the reserve, mints a receive policy diverts to the guard.
 
 ## Next
 
@@ -484,7 +707,7 @@ nonce, validator_config.
 - tl-exec, tl-proto and tl-store, each with its checker, interpreter and
   native backend.
 - The oracle extended to each new language, and to the remaining
-  precompiles (stablecoin_dex, account_keychain).
+  precompiles.
 
 ## Networking (src-tl/net)
 

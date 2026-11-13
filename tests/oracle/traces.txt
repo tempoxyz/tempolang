@@ -11,3 +11,14 @@ fee_manager-T12         examples/fees.tl                          3788  8/8
 tip403_registry-T15     examples/precompiles/tip403_registry.tl   3954  9/9
 nonce-T15               examples/precompiles/nonce.tl             4000  2/2
 validator_config-T15    examples/precompiles/validator_config.tl  4000  7/7
+stablecoin_dex-T15      examples/precompiles/stablecoin_dex.tl    4000  12/12
+account_keychain-T15    examples/precompiles/account_keychain.tl  3831  13/13
+tip20_factory-T15       examples/precompiles/tip20_factory.tl     4000  3/3
+address_registry-T15    examples/precompiles/address_registry.tl  4000  1/1
+configurable_account-T15 examples/precompiles/configurable_account.tl 4130 4/4
+receive_policy_guard-T15 examples/precompiles/receive_policy_guard.tl 4000 3/3
+current_committee-T15   examples/precompiles/current_committee.tl 4000  1/1
+zone_factory-T15        examples/precompiles/zone_factory.tl      4000  2/2
+validator_config_v2-T15 examples/precompiles/validator_config_v2.tl 4000 11/11
+storage_credits-T15     examples/precompiles/storage_credits.tl   4000  5/5
+tip20_channel_reserve-T15  examples/precompiles/tip20_channel_reserve.tl  4000  7/7
