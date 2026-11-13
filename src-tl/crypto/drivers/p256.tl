@@ -4,10 +4,12 @@
 //   P <hash> <r> <s> <x> <y> <expected>        p256_verify
 //   W <webauthn_data> <hash> <r> <s> <x> <y> <expected>   webauthn_verify
 //   D <webauthn_data> <hash> <reason> <digest or ->       webauthn digest only
+//   V <input> <output or ->     p256_verify_precompile (EIP-7951 P256VERIFY)
 //
 // with hex fields (32-byte ones exactly 64 digits, webauthn_data any even
 // length, "-" for empty) and decimal expectations (0 valid, 2 invalid; reason
-// as wa_digest returns it). Lines starting with '#' and blank lines are
+// as wa_digest returns it; for V the expected precompile output bytes, "-"
+// for empty). Lines starting with '#' and blank lines are
 // skipped. Prints one "bad <line> ..." per mismatch and a summary
 // "p256: <pass> / <total> passed"; exits 1 on any mismatch. With arguments
 // "bench N" it verifies the first P line N times.
@@ -160,6 +162,37 @@ fn main() -> u64 {
                 exit(5);
             }
             got = webauthn_verify(wa, wl, h, r, s, x, y);
+            ok = 1;
+        } else if c == 'V' {
+            let vin = m + 256;
+            let vexp = m + 9000;
+            let vout = m + 10000;
+            let vn = dv_hex(vin);
+            let ven = dv_hex(vexp);
+            if vn > 4096 || ven > 64 {
+                exit(5);
+            }
+            let vi = 0;
+            while vi < 64 fuel 64 {
+                store8(vout + vi, 170);
+                vi = vi + 1;
+            }
+            let vl = p256_verify_precompile(vin, vn, vout);
+            got = 0;
+            if vl != ven {
+                got = 1;
+            }
+            vi = 0;
+            while vi < 64 fuel 64 {
+                let want = 170;
+                if vi < ven {
+                    want = load8(vexp + vi);
+                }
+                if load8(vout + vi) != want {
+                    got = 1;
+                }
+                vi = vi + 1;
+            }
             ok = 1;
         } else if c == 'D' {
             let wl2 = dv_hex(wa);

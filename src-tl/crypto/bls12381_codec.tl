@@ -98,7 +98,7 @@ fn g1_decompress(d: u64, s: u64) -> u64 {
     ct_fp_sqr(t + 1, d);
     ct_fp_mul(t + 1, t + 1, d);
     ct_fp_add(t + 1, t + 1, S_B1M);
-    ct_fp_sqrt_cand(t + 2, t + 1);
+    fp_pow_pub(t + 2, t + 1, K_SQ);
     ct_fp_sqr(t + 3, t + 2);
     if ct_fp_eq(t + 3, t + 1) == 0 {
         return 0;
@@ -122,7 +122,7 @@ fn fp2_pow(d: u64, a: u64, e: u64) -> u64 {
     while i < NL fuel 14 {
         let w = fe[e * NL + 13 - i];
         let k = 0;
-        while k < LW fuel 28 {
+        while k < BFP_LW fuel 28 {
             ct_fp2_sqr(r, r);
             if ((w >> (27 - k)) & 1) == 1 {
                 ct_fp2_mul(r, r, a);
@@ -135,9 +135,57 @@ fn fp2_pow(d: u64, a: u64, e: u64) -> u64 {
     return 0;
 }
 
+// Square root in Fp2 by the norm (two public Fp powers instead of two Fp2
+// powers): n = a0^2 + a1^2, g = sqrt(n), delta = (a0 + g) / 2,
+// t = delta^((p-3)/4). If t^2 delta = 1, x = t delta + (a1 t / 2) u; else
+// delta is a non-square, the other root (a0 - g) / 2 = -a1^2 / (4 delta) is
+// the square and x = a1 t / 2 - (t delta) u. a1 = 0 falls back to
+// fp2_sqrt_gen. Returns 1 and d = sqrt(a) if a is a square, else 0.
+// Temps T_CODEC + 16 .. + 23.
+fn fp2_sqrt(d: u64, a: u64) -> u64 {
+    if ct_fp_is_zero(a + 1) == 1 {
+        return fp2_sqrt_gen(d, a);
+    }
+    let n = T_CODEC + 16;
+    let g = T_CODEC + 17;
+    let dl = T_CODEC + 18;
+    let tt2 = T_CODEC + 19;
+    let x = T_CODEC + 20;
+    let hh = T_CODEC + 22;
+    let c = T_CODEC + 23;
+    ct_fp_sqr(n, a);
+    ct_fp_sqr(g, a + 1);
+    ct_fp_add(n, n, g);
+    fp_pow_pub(g, n, K_SQ);
+    ct_fp_sqr(c, g);
+    if ct_fp_eq(c, n) == 0 {
+        return 0;
+    }
+    ct_fp_add(dl, a, g);
+    ct_fp_mul(dl, dl, S_HALFM);
+    fp_pow_pub(tt2, dl, S_PM34);
+    ct_fp_mul(dl, tt2, dl);
+    ct_fp_mul(c, dl, tt2);
+    ct_fp_mul(hh, a + 1, tt2);
+    ct_fp_mul(hh, hh, S_HALFM);
+    if ct_fp_eq(c, S_ONE) == 1 {
+        ct_fp_copy(x, dl);
+        ct_fp_copy(x + 1, hh);
+    } else {
+        ct_fp_copy(x, hh);
+        ct_fp_neg(x + 1, dl);
+    }
+    ct_fp2_sqr(n, x);
+    if ct_fp2_eq(n, a) == 0 {
+        return 0;
+    }
+    ct_fp2_copy(d, x);
+    return 1;
+}
+
 // Square root in Fp2 (p = 3 mod 4; Adj and Rodriguez-Henriquez, alg. 9).
 // Returns 1 and d = sqrt(a) if a is a square, else 0.
-fn fp2_sqrt(d: u64, a: u64) -> u64 {
+fn fp2_sqrt_gen(d: u64, a: u64) -> u64 {
     let a1 = T_CODEC + 4;
     let x0 = T_CODEC + 6;
     let al = T_CODEC + 8;

@@ -1,0 +1,6 @@
+rt.tl
+crypto/sha512.tl
+crypto/ed25519.tl
+crypto/drivers/ed25519_lib.tl
+crypto/drivers/ci_lib.tl
+tests/crypto_ed25519.tl

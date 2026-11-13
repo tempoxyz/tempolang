@@ -6,8 +6,12 @@
 // final exponentiation kills). The loop does not conjugate for the negative
 // x, matching py_ecc's pairing; blst/commonware's value is its conjugate
 // (inverse), which gives the same answer in every product-of-pairings check.
-// The final exponentiation is exact: (p^6 - 1)(p^2 + 1), then the hard part
-// (p^4 - p^2 + 1)/r = c (x + p)(x^2 + p^2 - 1) + 1 with c = (x - 1)^2 / 3.
+// Lines multiply into f sparsely (bp_fp12_mul_line); the final
+// exponentiation squares in the cyclotomic subgroup (Granger-Scott) and
+// raises to x with its 6-bit-weight addition chain. pairing() is exact:
+// (p^6 - 1)(p^2 + 1), then the hard part (p^4 - p^2 + 1)/r =
+// c (x + p)(x^2 + p^2 - 1) + 1 with c = (x - 1)^2 / 3; product checks
+// (pairing_check_multi, minsig_verify) use the cheaper cube of it.
 // Pairing inputs are public (verification), so this file may branch.
 
 const T_ML = 640;
@@ -18,14 +22,184 @@ const PAIR_Q = 910;
 const PAIR_T = 930;
 const S_G2GEN = 108;
 
+// ---- sparse line multiplication, cyclotomic squaring, final exponentiation
+
+const T_SP = 6400;
+const T_CY = 6440;
+const T_XP = 6480;
+const T_FX = 6500;
+const BLS_ABSX = 15132376222941642752;
+const BLS_Y3 = 5044125407647214251;
+
+// d = a * (c0 + c1 v) (Fp6 times a sparse Fp6); d may alias a.
+fn bp_fp6_mul01(d: u64, a: u64, c0: u64, c1: u64) -> u64 {
+    let aa = T_SP + 14;
+    let bb = T_SP + 16;
+    let x = T_SP + 18;
+    let y = T_SP + 20;
+    let r0 = T_SP + 22;
+    let r1 = T_SP + 24;
+    let r2 = T_SP + 26;
+    ct_fp2_mul(aa, a, c0);
+    ct_fp2_mul(bb, a + 2, c1);
+    // r0 = xi (c1 (a1 + a2) - bb) + aa
+    ct_fp2_add(x, a + 2, a + 4);
+    ct_fp2_mul(x, x, c1);
+    ct_fp2_sub(x, x, bb);
+    ct_fp2_mulxi(x, x);
+    ct_fp2_add(r0, x, aa);
+    // r2 = c0 (a0 + a2) - aa + bb
+    ct_fp2_add(x, a, a + 4);
+    ct_fp2_mul(x, x, c0);
+    ct_fp2_sub(x, x, aa);
+    ct_fp2_add(r2, x, bb);
+    // r1 = (c0 + c1)(a0 + a1) - aa - bb
+    ct_fp2_add(x, c0, c1);
+    ct_fp2_add(y, a, a + 2);
+    ct_fp2_mul(x, x, y);
+    ct_fp2_sub(x, x, aa);
+    ct_fp2_sub(r1, x, bb);
+    ct_fp2_copy(d, r0);
+    ct_fp2_copy(d + 2, r1);
+    ct_fp2_copy(d + 4, r2);
+    return 0;
+}
+
+// d = a * (c1 v); d may alias a.
+fn bp_fp6_mul1(d: u64, a: u64, c1: u64) -> u64 {
+    let r0 = T_SP + 28;
+    let r1 = T_SP + 30;
+    ct_fp2_mul(r0, a + 4, c1);
+    ct_fp2_mulxi(r0, r0);
+    ct_fp2_mul(r1, a, c1);
+    ct_fp2_mul(d + 4, a + 2, c1);
+    ct_fp2_copy(d, r0);
+    ct_fp2_copy(d + 2, r1);
+    return 0;
+}
+
+// f *= l for a Miller line l = c0 + c1 v + c3 v w (slots l, l + 2, l + 8):
+// 13 Fp2 multiplications instead of the dense 18.
+fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
+    let aa = T_SP;
+    let bb = T_SP + 6;
+    let o = T_SP + 12;
+    bp_fp6_mul01(aa, f, l, l + 2);
+    bp_fp6_mul1(bb, f + 6, l + 8);
+    ct_fp2_add(o, l + 8, l + 2);
+    ct_fp6_add(f + 6, f + 6, f);
+    bp_fp6_mul01(f + 6, f + 6, l, o);
+    ct_fp6_sub(f + 6, f + 6, aa);
+    ct_fp6_sub(f + 6, f + 6, bb);
+    ct_fp6_mulv(bb, bb);
+    ct_fp6_add(f, bb, aa);
+    return 0;
+}
+
+// (te + to s) = (za + zb s)^2 in Fp4 = Fp2[s]/(s^2 - xi).
+fn bp_fp4_sqr(te: u64, to: u64, za: u64, zb: u64) -> u64 {
+    let tmp = T_CY + 24;
+    let x = T_CY + 26;
+    let y = T_CY + 28;
+    ct_fp2_mul(tmp, za, zb);
+    ct_fp2_add(x, za, zb);
+    ct_fp2_mulxi(y, zb);
+    ct_fp2_add(y, y, za);
+    ct_fp2_mul(x, x, y);
+    ct_fp2_sub(x, x, tmp);
+    ct_fp2_mulxi(y, tmp);
+    ct_fp2_sub(te, x, y);
+    ct_fp2_add(to, tmp, tmp);
+    return 0;
+}
+
+// d = 3 t - 2 z (neg = 1) or 3 t + 2 z (neg = 0).
+fn bp_cy_out(d: u64, t: u64, z: u64, neg: u64) -> u64 {
+    if neg == 1 {
+        ct_fp2_sub(d, t, z);
+    } else {
+        ct_fp2_add(d, t, z);
+    }
+    ct_fp2_add(d, d, d);
+    ct_fp2_add(d, d, t);
+    return 0;
+}
+
+// d = a^2 for a in the cyclotomic subgroup (Granger-Scott: three Fp4
+// squarings, 18 Fp multiplications instead of 36); d may alias a.
+fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
+    let z = T_CY;
+    let t = T_CY + 12;
+    ct_fp12_copy(z, a);
+    // z0 = z, z4 = z+2, z3 = z+4, z2 = z+6, z1 = z+8, z5 = z+10
+    bp_fp4_sqr(t, t + 2, z, z + 8);
+    bp_fp4_sqr(t + 4, t + 6, z + 6, z + 4);
+    bp_fp4_sqr(t + 8, t + 10, z + 2, z + 10);
+    bp_cy_out(d, t, z, 1);
+    bp_cy_out(d + 8, t + 2, z + 8, 0);
+    ct_fp2_mulxi(t + 10, t + 10);
+    bp_cy_out(d + 6, t + 10, z + 6, 0);
+    bp_cy_out(d + 4, t + 8, z + 4, 1);
+    bp_cy_out(d + 2, t + 4, z + 2, 1);
+    bp_cy_out(d + 10, t + 6, z + 10, 0);
+    return 0;
+}
+
+// d = a^e for a cyclotomic a and a public e < 2^64 (e >= 1).
+fn bp_cyc_pow(d: u64, a: u64, e: u64) -> u64 {
+    let b = T_XP;
+    ct_fp12_copy(b, a);
+    ct_fp12_copy(d, a);
+    let k = 63;
+    while (e >> k) == 0 fuel 64 {
+        k = k - 1;
+    }
+    while k > 0 fuel 64 {
+        k = k - 1;
+        bp_cyc_sqr(d, d);
+        if ((e >> k) & 1) == 1 {
+            ct_fp12_mul(d, d, b);
+        }
+    }
+    return 0;
+}
+
+// d = f^((p^6 - 1)(p^2 + 1)), into the cyclotomic subgroup.
+fn bp_final_easy(d: u64, f: u64) -> u64 {
+    let t = T_FX;
+    ct_fp12_inv(t, f);
+    ct_fp12_conj(d, f);
+    ct_fp12_mul(d, d, t);
+    ct_fp12_frob(t, d, 2);
+    ct_fp12_mul(d, t, d);
+    return 0;
+}
+
+
 // The Miller loop accumulator is f (12 slots); lines go to l (12 slots).
 fn ml_line_zero(l: u64) -> u64 {
     ct_fp12_zero(l);
     return 0;
 }
 
+// l += P-dependence: the unscaled line c0 + c1' v + c3' v w (ml_dbl_u,
+// ml_add_u, a precomputed table) becomes c0 + (c1' xP) v + (c3' yP) v w.
+fn ml_scale(l: u64, p: u64) -> u64 {
+    ct_fp2_mulfp(l + 2, l + 2, p);
+    ct_fp2_mulfp(l + 8, l + 8, p + 1);
+    return 0;
+}
+
 // Doubling step on T (6 slots) with the tangent line at P into l.
 fn ml_dbl(t: u64, l: u64, p: u64) -> u64 {
+    ml_dbl_u(t, l);
+    ml_scale(l, p);
+    return 0;
+}
+
+// Doubling step on T with the unscaled tangent line (c1' = -E ZZ,
+// c3' = Z3 ZZ) into l.
+fn ml_dbl_u(t: u64, l: u64) -> u64 {
     let x = t;
     let y = t + 2;
     let z = t + 4;
@@ -53,15 +227,12 @@ fn ml_dbl(t: u64, l: u64, p: u64) -> u64 {
     ct_fp2_mul(z3, y, z);
     ct_fp2_add(z3, z3, z3);
     // line: c0 = E X - 2B, c1 = -(E ZZ) xP, c3 = (Z3 ZZ) yP
-    ml_line_zero(l);
     ct_fp2_mul(s, e, x);
     ct_fp2_sub(s, s, b);
     ct_fp2_sub(l, s, b);
     ct_fp2_mul(s, e, zz);
-    ct_fp2_mulfp(s, s, p);
     ct_fp2_neg(l + 2, s);
-    ct_fp2_mul(s, z3, zz);
-    ct_fp2_mulfp(l + 8, s, p + 1);
+    ct_fp2_mul(l + 8, z3, zz);
     // X3 = F - 2D, Y3 = E (D - X3) - 8C, Z3 = 2YZ
     ct_fp2_sub(x, f, d);
     ct_fp2_sub(x, x, d);
@@ -77,6 +248,13 @@ fn ml_dbl(t: u64, l: u64, p: u64) -> u64 {
 
 // Mixed addition T += Q (Q affine, 4 slots) with the line through T, Q at P.
 fn ml_add(t: u64, l: u64, q: u64, p: u64) -> u64 {
+    ml_add_u(t, l, q);
+    ml_scale(l, p);
+    return 0;
+}
+
+// Mixed addition with the unscaled line (c1' = -R, c3' = Z3) into l.
+fn ml_add_u(t: u64, l: u64, q: u64) -> u64 {
     let x = t;
     let y = t + 2;
     let z = t + 4;
@@ -113,18 +291,120 @@ fn ml_add(t: u64, l: u64, q: u64, p: u64) -> u64 {
     // Z3 = Z H
     ct_fp2_mul(z, z, h);
     // line: c0 = R xQ - yQ Z3, c1 = -R xP, c3 = Z3 yP
-    ml_line_zero(l);
     ct_fp2_mul(s, r, q);
     ct_fp2_mul(v, q + 2, z);
     ct_fp2_sub(l, s, v);
-    ct_fp2_mulfp(s, r, p);
-    ct_fp2_neg(l + 2, s);
-    ct_fp2_mulfp(l + 8, z, p + 1);
+    ct_fp2_neg(l + 2, r);
+    ct_fp2_copy(l + 8, z);
     return 0;
 }
 
+// ---- bls4: precomputed Miller lines. A line table holds the BL_NLINE
+// lines of f_{|x|,Q} in loop order (63 doublings and the 5 additions),
+// BL_LSZ slots each: c0, c1', c3' (Fp2), the line at P being
+// c0 + (c1' xP) v + (c3' yP) v w. BL_GEN (8192..8599) is the G2 generator's
+// table, built on first use; BL_CACHE (8704..12799) holds BL_NCACHE
+// per-public-key entries of BL_CSZ slots: the raw compressed key (2 slots),
+// its affine point (+2..+5), its line table (+8). BL_T (6648..6653) is
+// bl_precompute's T.
+const BL_NLINE = 68;
+const BL_LSZ = 6;
+const BL_GEN = 8192;
+const BL_CACHE = 8704;
+const BL_CSZ = 512;
+const BL_NCACHE = 8;
+const BL_T = 6648;
+var bl_lb: [u64; 4];
+var bl_cvalid: [u64; 8];
+var bl_cnext: u64;
+var bl_genready: u64;
+
+// Line table of the affine G2 point q (not infinity) into tab.
+fn bl_precompute(tab: u64, q: u64) -> u64 {
+    let l = T_ML + 24;
+    ct_fp2_copy(BL_T, q);
+    ct_fp2_copy(BL_T + 2, q + 2);
+    ct_fp2_copy(BL_T + 4, S_ONE2);
+    let li = 0;
+    let k = 63;
+    while k > 0 fuel 63 {
+        k = k - 1;
+        ml_dbl_u(BL_T, l);
+        bl_store(tab + BL_LSZ * li, l);
+        li = li + 1;
+        if ((BLS_ABSX >> k) & 1) == 1 {
+            ml_add_u(BL_T, l, q);
+            bl_store(tab + BL_LSZ * li, l);
+            li = li + 1;
+        }
+    }
+    return 0;
+}
+
+fn bl_store(d: u64, l: u64) -> u64 {
+    ct_fp2_copy(d, l);
+    ct_fp2_copy(d + 2, l + 2);
+    ct_fp2_copy(d + 4, l + 8);
+    return 0;
+}
+
+// Line li of table tab evaluated at affine P into l.
+fn bl_line(l: u64, src: u64, p: u64) -> u64 {
+    ct_fp2_copy(l, src);
+    ct_fp2_mulfp(l + 2, src + 2, p);
+    ct_fp2_mulfp(l + 8, src + 4, p + 1);
+    return 0;
+}
+
+// Make the G2 generator's table if it is not built yet.
+fn bl_gen_lines() -> u64 {
+    if bl_genready == 0 {
+        bl_precompute(BL_GEN, S_G2GEN);
+        bl_genready = 1;
+    }
+    return BL_GEN;
+}
+
+// Per-public-key line cache: the line table of the compressed G2 key at raw
+// slots pk, pk + 1 (decompressed and subgroup-checked on a miss, then kept
+// in one of BL_NCACHE round-robin entries), or 0 if pk is not a valid
+// non-infinity key. The table slot can be passed to minsig_verify_lines.
+fn bls_pk_lines(pk: u64) -> u64 {
+    let i = 0;
+    while i < BL_NCACHE fuel 8 {
+        let c = BL_CACHE + BL_CSZ * i;
+        if bl_cvalid[i] == 1 {
+            if ct_fp_eq(c, pk) == 1 && ct_fp_eq(c + 1, pk + 1) == 1 {
+                return c + 8;
+            }
+        }
+        i = i + 1;
+    }
+    let q = T_VF + 16;
+    let w = T_VF + 24;
+    if g2_decompress(q, pk) != 1 {
+        return 0;
+    }
+    ct_g2_from_affine(w, q);
+    if g2_in_subgroup(w) == 0 {
+        return 0;
+    }
+    let e = bl_cnext;
+    let c = BL_CACHE + BL_CSZ * e;
+    bl_cvalid[e] = 0;
+    ct_fp_copy(c, pk);
+    ct_fp_copy(c + 1, pk + 1);
+    ct_fp2_copy(c + 2, q);
+    ct_fp2_copy(c + 4, q + 2);
+    bl_precompute(c + 8, q);
+    bl_cvalid[e] = 1;
+    bl_cnext = (e + 1) % BL_NCACHE;
+    return c + 8;
+}
+
 // f = prod_i f_{|x|, Q_i}(P_i) for the n pairs at PAIR_P + 2i (affine G1)
-// and PAIR_Q + 4i (affine G2).
+// and PAIR_Q + 4i (affine G2); a pair with bl_lb[i] != 0 reads its lines
+// from that table instead (PAIR_Q unused). Clears bl_lb.
 fn miller_multi(f: u64, n: u64) -> u64 {
     let l = T_ML + 24;
     let i = 0;
@@ -135,21 +415,37 @@ fn miller_multi(f: u64, n: u64) -> u64 {
         i = i + 1;
     }
     ct_fp12_one(f);
+    let li = 0;
     let k = 63;
     while k > 0 fuel 63 {
         k = k - 1;
-        let bit = (fe[K_ABSX * NL + k / LW] >> (k % LW)) & 1;
+        let bit = (BLS_ABSX >> k) & 1;
         ct_fp12_sqr(f, f);
         i = 0;
         while i < n fuel 4 {
-            ml_dbl(PAIR_T + 6 * i, l, PAIR_P + 2 * i);
-            ct_fp12_mul(f, f, l);
+            let tb = bl_lb[i];
+            if tb == 0 {
+                ml_dbl(PAIR_T + 6 * i, l, PAIR_P + 2 * i);
+            } else {
+                bl_line(l, tb + BL_LSZ * li, PAIR_P + 2 * i);
+            }
+            bp_fp12_mul_line(f, l);
             if bit == 1 {
-                ml_add(PAIR_T + 6 * i, l, PAIR_Q + 4 * i, PAIR_P + 2 * i);
-                ct_fp12_mul(f, f, l);
+                if tb == 0 {
+                    ml_add(PAIR_T + 6 * i, l, PAIR_Q + 4 * i, PAIR_P + 2 * i);
+                } else {
+                    bl_line(l, tb + BL_LSZ * (li + 1), PAIR_P + 2 * i);
+                }
+                bp_fp12_mul_line(f, l);
             }
             i = i + 1;
         }
+        li = li + 1 + bit;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        bl_lb[i] = 0;
+        i = i + 1;
     }
     return 0;
 }
@@ -164,7 +460,7 @@ fn fp12_pow(d: u64, a: u64, e: u64, nbits: u64) -> u64 {
     while k > 0 fuel 392 {
         k = k - 1;
         ct_fp12_sqr(r, r);
-        if ((fe[e * NL + k / LW] >> (k % LW)) & 1) == 1 {
+        if ((fe[e * NL + k / BFP_LW] >> (k % BFP_LW)) & 1) == 1 {
             ct_fp12_mul(r, r, b);
         }
     }
@@ -177,7 +473,7 @@ fn fp_raw_bits(a: u64) -> u64 {
     let n = 0;
     let k = 0;
     while k < 392 fuel 392 {
-        if ((fe[a * NL + k / LW] >> (k % LW)) & 1) == 1 {
+        if ((fe[a * NL + k / BFP_LW] >> (k % BFP_LW)) & 1) == 1 {
             n = k + 1;
         }
         k = k + 1;
@@ -188,25 +484,27 @@ fn fp_raw_bits(a: u64) -> u64 {
 var pair_cbits: u64;
 var pair_xbits: u64;
 
+// Exact final exponentiation. Hard part: c (x + p)(x^2 + p^2 - 1) + 1 with
+// c = (x - 1)^2 / 3 = (|x| + 1) y, y = (|x| + 1) / 3 (x = -|x|, conj is
+// the inverse in the cyclotomic subgroup).
 fn final_exp(d: u64, f: u64) -> u64 {
     let f2 = T_FE + 24;
     let a = T_FE + 36;
     let b = T_FE + 48;
     let t = T_FE + 60;
-    // easy part: f^((p^6 - 1)(p^2 + 1))
-    ct_fp12_inv(t, f);
-    ct_fp12_conj(f2, f);
-    ct_fp12_mul(f2, f2, t);
-    ct_fp12_frob(t, f2, 2);
-    ct_fp12_mul(f2, t, f2);
-    // hard part
-    fp12_pow(a, f2, K_C, pair_cbits);
-    fp12_pow(b, a, K_ABSX, pair_xbits);
+    bp_final_easy(f2, f);
+    // a = (f2^|x| f2)^y = f2^c
+    bp_cyc_pow(a, f2, BLS_ABSX);
+    ct_fp12_mul(a, a, f2);
+    bp_cyc_pow(a, a, BLS_Y3);
+    // b = a^(x + p)
+    bp_cyc_pow(b, a, BLS_ABSX);
     ct_fp12_conj(b, b);
     ct_fp12_frob(t, a, 1);
     ct_fp12_mul(b, b, t);
-    fp12_pow(a, b, K_ABSX, pair_xbits);
-    fp12_pow(a, a, K_ABSX, pair_xbits);
+    // a = b^(x^2 + p^2 - 1)
+    bp_cyc_pow(a, b, BLS_ABSX);
+    bp_cyc_pow(a, a, BLS_ABSX);
     ct_fp12_frob(t, b, 2);
     ct_fp12_mul(a, a, t);
     ct_fp12_conj(t, b);
@@ -214,6 +512,50 @@ fn final_exp(d: u64, f: u64) -> u64 {
     ct_fp12_mul(d, a, f2);
     return 0;
 }
+
+// d = (final_exp f)^3, cheaper (no dense exponent; Hayashida-Hayasaka-
+// Teruya chain for 3 (p^4 - p^2 + 1) / r = (x-1)^2 (x+p)(x^2+p^2-1) + 3).
+// d == 1 exactly when final_exp(f) == 1 (3 does not divide r), so
+// product-of-pairings checks use it.
+fn final_exp_cube(d: u64, f: u64) -> u64 {
+    let r = T_FE + 24;
+    let y0 = T_FE + 36;
+    let y1 = T_FE + 48;
+    let y2 = T_FE + 60;
+    bp_final_easy(r, f);
+    bp_cyc_sqr(y0, r);
+    // y1 = r^(x - 1)
+    bp_cyc_pow(y1, r, BLS_ABSX);
+    ct_fp12_mul(y1, y1, r);
+    ct_fp12_conj(y1, y1);
+    // y1 = r^((x - 1)^2)
+    bp_cyc_pow(y2, y1, BLS_ABSX);
+    ct_fp12_mul(y1, y1, y2);
+    ct_fp12_conj(y1, y1);
+    // y1 = y1^(x + p)
+    bp_cyc_pow(y2, y1, BLS_ABSX);
+    ct_fp12_conj(y2, y2);
+    ct_fp12_frob(y1, y1, 1);
+    ct_fp12_mul(y1, y1, y2);
+    ct_fp12_mul(r, r, y0);
+    // y1 = y1^(x^2 + p^2 - 1)
+    bp_cyc_pow(y0, y1, BLS_ABSX);
+    bp_cyc_pow(y2, y0, BLS_ABSX);
+    ct_fp12_frob(y0, y1, 2);
+    ct_fp12_conj(y1, y1);
+    ct_fp12_mul(y1, y1, y2);
+    ct_fp12_mul(y1, y1, y0);
+    ct_fp12_mul(d, r, y1);
+    return 0;
+}
+
+// 1 if prod_i e(P_i, Q_i) == 1 for the n pairs loaded at PAIR_P / PAIR_Q.
+fn pairing_check_multi(n: u64) -> u64 {
+    miller_multi(T_VF, n);
+    final_exp_cube(T_VF, T_VF);
+    return ct_fp12_eq(T_VF, S_FP12ONE);
+}
+
 
 // d = e(P, Q) for affine P (2 slots) and Q (4 slots), not infinity.
 fn pairing(d: u64, p: u64, q: u64) -> u64 {
@@ -230,34 +572,32 @@ fn pairing(d: u64, p: u64, q: u64) -> u64 {
 // (96-byte compressed G2), h the affine G1 point H(m). Returns 1 if
 // e(sig, g2) == e(H(m), pk), checked as e(-sig, g2) e(H(m), pk) == 1.
 fn minsig_verify(sig: u64, pk: u64, h: u64) -> u64 {
-    let s = T_VF + 12;
-    let q = T_VF + 16;
-    let w = T_VF + 24;
-    if g1_decompress(s, sig) != 1 {
+    let lt = bls_pk_lines(pk);
+    if lt == 0 {
         return 0;
     }
-    if g2_decompress(q, pk) != 1 {
+    return minsig_verify_lines(sig, lt, h);
+}
+
+// minsig_verify with the key given as its line table (bls_pk_lines): the
+// G2 side of both pairings comes from precomputed lines.
+fn minsig_verify_lines(sig: u64, lt: u64, h: u64) -> u64 {
+    let s = T_VF + 12;
+    let w = T_VF + 24;
+    if g1_decompress(s, sig) != 1 {
         return 0;
     }
     ct_g1_from_affine(w, s);
     if g1_in_subgroup(w) == 0 {
         return 0;
     }
-    ct_g2_from_affine(w, q);
-    if g2_in_subgroup(w) == 0 {
-        return 0;
-    }
     ct_fp_copy(PAIR_P, s);
     ct_fp_neg(PAIR_P + 1, s + 1);
-    ct_fp2_copy(PAIR_Q, S_G2GEN);
-    ct_fp2_copy(PAIR_Q + 2, S_G2GEN + 2);
     ct_fp_copy(PAIR_P + 2, h);
     ct_fp_copy(PAIR_P + 3, h + 1);
-    ct_fp2_copy(PAIR_Q + 4, q);
-    ct_fp2_copy(PAIR_Q + 6, q + 2);
-    miller_multi(T_VF, 2);
-    final_exp(T_VF, T_VF);
-    return ct_fp12_eq(T_VF, S_FP12ONE);
+    bl_lb[0] = bl_gen_lines();
+    bl_lb[1] = lt;
+    return pairing_check_multi(2);
 }
 
 const S_FP12ONE = 960;

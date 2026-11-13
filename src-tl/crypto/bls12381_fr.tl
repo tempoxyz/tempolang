@@ -55,7 +55,7 @@ fn ct_fr_reduce_t(d: u64) -> u64 {
     while i < FRL fuel 10 {
         let v = frt[i] + 268435456 - rl[i] - b;
         frm[i] = v & LMASK;
-        b = 1 - (v >> LW);
+        b = 1 - (v >> BFP_LW);
         i = i + 1;
     }
     let m = wsub(0, b);
@@ -79,7 +79,7 @@ fn ct_fr_add(d: u64, a: u64, b: u64) -> u64 {
     while i < FRL fuel 10 {
         let v = fe[a * NL + i] + fe[b * NL + i] + c;
         frt[i] = v & LMASK;
-        c = v >> LW;
+        c = v >> BFP_LW;
         i = i + 1;
     }
     ct_fr_reduce_t(d);
@@ -93,7 +93,7 @@ fn ct_fr_sub(d: u64, a: u64, b: u64) -> u64 {
     while i < FRL fuel 10 {
         let v = fe[a * NL + i] + 268435456 - fe[b * NL + i] - w;
         frt[i] = v & LMASK;
-        w = 1 - (v >> LW);
+        w = 1 - (v >> BFP_LW);
         i = i + 1;
     }
     let m = wsub(0, w) & LMASK;
@@ -102,7 +102,7 @@ fn ct_fr_sub(d: u64, a: u64, b: u64) -> u64 {
     while i < FRL fuel 10 {
         let v = frt[i] + (rl[i] & m) + c;
         fe[d * NL + i] = v & LMASK;
-        c = v >> LW;
+        c = v >> BFP_LW;
         i = i + 1;
     }
     while i < NL fuel 4 {
@@ -128,7 +128,7 @@ fn ct_fr_mul(d: u64, a: u64, b: u64) -> u64 {
         acc = acc + fe[ao + i] * fe[bo];
         let m = wmul(acc, FR_PINV) & LMASK;
         frm[i] = m;
-        acc = (acc + m * rl[0]) >> LW;
+        acc = (acc + m * rl[0]) >> BFP_LW;
         i = i + 1;
     }
     i = FRL;
@@ -139,7 +139,7 @@ fn ct_fr_mul(d: u64, a: u64, b: u64) -> u64 {
             j = j + 1;
         }
         frt[i - FRL] = acc & LMASK;
-        acc = acc >> LW;
+        acc = acc >> BFP_LW;
         i = i + 1;
     }
     frt[9] = acc;
@@ -167,7 +167,7 @@ fn ct_fr_inv(d: u64, a: u64) -> u64 {
     while i < FRL fuel 10 {
         let w = fe[(H_K + HK_FR_RM2) * NL + 9 - i];
         let k = 0;
-        while k < LW fuel 28 {
+        while k < BFP_LW fuel 28 {
             ct_fr_mul(FR_T, FR_T, FR_T);
             ct_fr_mul(FR_T + 1, FR_T, a);
             ct_fp_select(FR_T, (w >> (27 - k)) & 1, FR_T + 1, FR_T);
@@ -188,9 +188,18 @@ fn fr_from_u64(d: u64, v: u64) -> u64 {
     return 0;
 }
 
-// Lagrange coefficients at 0 for x = th_x[0..n] into TH_LAM + i.
+// bls4 slot ranges: TH_PRE 6656..6911 (batch-inversion prefix products,
+// then the raw MSM scalars), TH_BKT 6912..7103 (64 G1 buckets), TH_MSMT
+// 7104..7115 (MSM accumulators).
+const TH_PRE = 6656;
+const TH_BKT = 6912;
+const TH_MSMT = 7104;
+
+// Lagrange coefficients at 0 for x = th_x[0..n] into TH_LAM + i:
+// lambda_i = P / (x_i prod_{j != i} (x_j - x_i)) with P = prod_j x_j, the
+// n denominators inverted together (Montgomery's trick: one ct_fr_inv).
 fn th_lagrange0(n: u64) -> u64 {
-    if n > TH_MAX {
+    if n > TH_MAX || n == 0 {
         return 0;
     }
     let i = 0;
@@ -198,33 +207,122 @@ fn th_lagrange0(n: u64) -> u64 {
         if th_x[i] == 0 {
             return 0;
         }
+        let j = 0;
+        while j < i fuel 256 {
+            if th_x[j] == th_x[i] {
+                return 0;
+            }
+            j = j + 1;
+        }
         fr_from_u64(TH_XS + i, th_x[i]);
         i = i + 1;
     }
-    let num = FR_T + 2;
+    let pp = FR_T + 2;
     let den = FR_T + 3;
     let t = FR_T + 4;
+    let inv = FR_T + 5;
+    ct_fr_to_mont(pp, S_RAW1);
     i = 0;
     while i < n fuel 256 {
-        ct_fr_to_mont(num, S_RAW1);
-        ct_fp_copy(den, num);
+        ct_fr_mul(pp, pp, TH_XS + i);
+        ct_fp_copy(den, TH_XS + i);
         let j = 0;
         while j < n fuel 256 {
             if j != i {
-                if th_x[j] == th_x[i] {
-                    return 0;
-                }
-                ct_fr_mul(num, num, TH_XS + j);
                 ct_fr_sub(t, TH_XS + j, TH_XS + i);
                 ct_fr_mul(den, den, t);
             }
             j = j + 1;
         }
-        ct_fr_inv(den, den);
-        ct_fr_mul(TH_LAM + i, num, den);
+        ct_fp_copy(TH_LAM + i, den);
+        if i == 0 {
+            ct_fp_copy(TH_PRE, den);
+        } else {
+            ct_fr_mul(TH_PRE + i, TH_PRE + i - 1, den);
+        }
         i = i + 1;
     }
+    ct_fr_inv(inv, TH_PRE + n - 1);
+    i = n - 1;
+    while i > 0 fuel 256 {
+        ct_fr_mul(t, inv, TH_PRE + i - 1);
+        ct_fr_mul(inv, inv, TH_LAM + i);
+        ct_fr_mul(TH_LAM + i, t, pp);
+        i = i - 1;
+    }
+    ct_fr_mul(TH_LAM, inv, pp);
     return 1;
+}
+
+// c bits of the raw slot k from bit pos (bits past 255 read as 0).
+fn th_bits(k: u64, pos: u64, c: u64) -> u64 {
+    let v = 0;
+    let b = 0;
+    while b < c fuel 8 {
+        let q = pos + b;
+        if q < 256 {
+            v = v | (((fe[k * NL + q / BFP_LW] >> (q % BFP_LW)) & 1) << b);
+        }
+        b = b + 1;
+    }
+    return v;
+}
+
+// d = sum_i k_i P_i (projective) for public affine P_i at TH_SIG + 2 i and
+// public raw scalars k_i < 2^255 at TH_PRE + i (Pippenger: c-bit windows,
+// 2^c - 1 buckets, running-sum bucket reduction).
+fn g1_msm_pub(d: u64, n: u64) -> u64 {
+    // c minimizing ceil(255 / c) (n + 2^(c+1)) for n <= TH_MAX.
+    let c = 5;
+    if n < 96 {
+        c = 4;
+    }
+    if n < 32 {
+        c = 3;
+    }
+    if n < 12 {
+        c = 2;
+    }
+    let nb = 1 << c;
+    let acc = TH_MSMT;
+    let run = TH_MSMT + 3;
+    let sum = TH_MSMT + 6;
+    let q = TH_MSMT + 9;
+    ct_g1_set_inf(acc);
+    let w = (255 + c - 1) / c;
+    while w > 0 fuel 128 {
+        w = w - 1;
+        let k = 0;
+        while k < c fuel 8 {
+            ct_g1_dbl(acc, acc);
+            k = k + 1;
+        }
+        let b = 1;
+        while b < nb fuel 64 {
+            ct_g1_set_inf(TH_BKT + 3 * b);
+            b = b + 1;
+        }
+        let i = 0;
+        while i < n fuel 256 {
+            let v = th_bits(TH_PRE + i, w * c, c);
+            if v != 0 {
+                ct_g1_from_affine(q, TH_SIG + 2 * i);
+                ct_g1_add(TH_BKT + 3 * v, TH_BKT + 3 * v, q);
+            }
+            i = i + 1;
+        }
+        ct_g1_set_inf(run);
+        ct_g1_set_inf(sum);
+        b = nb - 1;
+        while b > 0 fuel 64 {
+            ct_g1_add(run, run, TH_BKT + 3 * b);
+            ct_g1_add(sum, sum, run);
+            b = b - 1;
+        }
+        ct_g1_add(acc, acc, sum);
+    }
+    ct_g1_copy(d, acc);
+    return 0;
 }
 
 // d = k p (projective) for a public raw scalar slot k (256 bits scanned).
@@ -237,7 +335,7 @@ fn g1_mul_pub(d: u64, p: u64, k: u64) -> u64 {
     while i > 0 fuel 256 {
         i = i - 1;
         ct_g1_dbl(acc, acc);
-        if ((fe[k * NL + i / LW] >> (i % LW)) & 1) == 1 {
+        if ((fe[k * NL + i / BFP_LW] >> (i % BFP_LW)) & 1) == 1 {
             ct_g1_add(acc, acc, b);
         }
     }
@@ -249,19 +347,13 @@ fn threshold_recover(d: u64, n: u64) -> u64 {
     if th_lagrange0(n) == 0 {
         return 0;
     }
-    let s = TH_ACC;
-    let k = TH_ACC + 3;
-    let q = TH_ACC + 4;
-    ct_g1_set_inf(s);
     let i = 0;
     while i < n fuel 256 {
-        ct_fr_from_mont(k, TH_LAM + i);
-        ct_g1_from_affine(q, TH_SIG + 2 * i);
-        g1_mul_pub(q, q, k);
-        ct_g1_add(s, s, q);
+        ct_fr_from_mont(TH_PRE + i, TH_LAM + i);
         i = i + 1;
     }
-    ct_g1_copy(d, s);
+    g1_msm_pub(TH_ACC, n);
+    ct_g1_copy(d, TH_ACC);
     return 1;
 }
 

@@ -38,7 +38,7 @@ out.append('// Each constant is 96 hex chars (big-endian) at offset 96*K_<name>.
 out.append('const BLS_PINV = %d;' % pinv)
 for i,(n,_) in enumerate(consts):
     out.append('const K_%s = %d;' % (n,i))
-out.append('const K_COUNT = %d;' % len(consts))
+out.append('const BFP_K_COUNT = %d;' % len(consts))
 for i in range(14):
     out.append('const PL%d = %d;' % (i,(p>>(28*i))&((1<<28)-1)))
 out.append('var bls_khex: [u8; %d] = "%s";' % (len(hexs),hexs))

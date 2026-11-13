@@ -141,7 +141,7 @@ fn ct_{G}_mul(d: u64, p: u64, k: u64) -> u64 {
     while i < 10 fuel 10 {
         let w = fe[k * NL + 9 - i];
         let j = 0;
-        while j < LW fuel 28 {
+        while j < BFP_LW fuel 28 {
             ct_{G}_dbl(acc, acc);
             ct_{G}_add(tmp, acc, p);
             ct_{G}_select(acc, (w >> (27 - j)) & 1, tmp, acc);
@@ -179,9 +179,29 @@ fn {G}_on_curve(a: u64) -> u64 {
     return ct_{F}_eq(t, u);
 }
 
-// 1 if the projective point p is in the order-r subgroup (r * p = O).
-fn {G}_in_subgroup(p: u64) -> u64 {
-    let t = {TM} + 9 * {E};
-    ct_{G}_mul(t, p, K_ORD);
-    return {G}_is_inf(t);
+// d = |x| p, |x| = 0xd201000000010000 (public; branches on its bits).
+// d must not alias p.
+fn {G}_mul_absx(d: u64, p: u64) -> u64 {
+    ct_{G}_copy(d, p);
+    let k = 63;
+    while k > 0 fuel 63 {
+        k = k - 1;
+        ct_{G}_dbl(d, d);
+        if ((BLS_ABSX >> k) & 1) == 1 {
+            ct_{G}_add(d, d, p);
+        }
+    }
+    return 0;
 }
+
+// 1 if the projective point p is in the order-r subgroup, by the
+// endomorphism test ({ENDO}) instead of r * p = O.
+fn {G}_in_subgroup(p: u64) -> u64 {
+    let t = T_SG + {SG};
+    let u = t + 3 * {E};
+    let w = u + 3 * {E};
+{ENDOBODY}
+    ct_{G}_add(w, w, u);
+    return {G}_is_inf(w);
+}
+

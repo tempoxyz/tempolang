@@ -1,0 +1,969 @@
+// Simplex voter over real digests, views and epochs (tl-proto2 driver, tl0).
+//
+// The same voting rules as src-tl/proto/simplex.tl (the model), over 32-byte
+// payload digests and u64 views of one epoch, as commonware_consensus::simplex
+// 2026.10.0 runs them in Tempo (bls12381_threshold::vrf, n = 3f + 1):
+//   notarize(p)  p = (round, parent view, payload) in the current view: p was
+//                proposed by the view's leader (its notarize vote, or our own
+//                proposal), node_verify accepts it, its parent view holds a
+//                notarized proposal (or genesis, or the last finalized view)
+//                and every view strictly between is nullified (F1, F3);
+//   nullify(v)   on the view's timeout, or when node_certify rejects the
+//                notarized proposal of the view;
+//   finalize(p)  once p is notarized (2f+1 notarize votes or a certificate),
+//                certified, and only if we did not nullify the view (F2, F4);
+//   advance      to v + 1 when v is nullified or notarized, and jump past any
+//                later view that is nullified or notarized.
+// A proposal is finalized at 2f+1 finalize votes or a finalization
+// certificate; node_finalized then gets every newly finalized digest in view
+// order (ancestors first, walked through the parent views).
+//
+// Journal (persist before broadcast). Every own vote is appended to the
+// journal and journal_persist() is called before the vote enters the
+// outbound queue; sx_restore() rebuilds a crashed voter from its journal
+// alone, re-entering the latest view the journal shows (the model's
+// restored_view), so a restarted node never votes twice in one view.
+//
+// Votes: one notarize and one finalize per signer and view (an equivocating
+// second vote is dropped and counted), so a view holds at most 2n proposals.
+// On each deadline after the first in a view, the voter retransmits its own
+// journaled votes of that view and the SX_RETX views before it (sx_ob_re = 1),
+// so peers that lost votes (a crash drops what a node received) catch up.
+//
+// Handlers are total and non-blocking: sx_on_vote / sx_on_cert /
+// sx_on_timeout only read and write this instance's state, every loop has a
+// fuel bound tied to the view window (SX_W) or the committee (SX_NMAX), and
+// the outbound votes are left in the sx_ob_* queue for the caller.
+//
+// Instances: SX_NI voters live side by side (for the DST); sx_select(i)
+// picks the one every other function works on.
+//
+// Hooks (defined by the node, or by a stub driver):
+//   node_propose(parent, view, out) -> 1 wrote a 32-byte digest at out, 0 none
+//   node_verify(parent, digest)     -> 1 ok, 0 invalid, 2 pending
+//   node_certify(digest)            -> 1 ok, 0 nullify the view, 2 pending
+//   node_finalized(digest, view, cert, certlen) -> 0
+//   journal_persist(addr, len)      -> 0 (durable once it returns)
+// Digests are addresses of 32 bytes.
+
+const SX_NI = 4;
+const SX_NMAX = 16;
+const SX_W = 64;
+const SX_P = 32;
+const SX_W2 = 130;
+const SX_OBMAX = 64;
+const SX_RETX = 4;
+const SX_JREC = 64;
+const SX_JCAP = 1048576;
+
+const SX_NOTARIZE = 0;
+const SX_NULLIFY = 1;
+const SX_FINALIZE = 2;
+
+// Rejection / fault reasons counted in sx_faults.
+const SX_F_STALE = 0;
+const SX_F_EQUIV = 1;
+const SX_F_FULL = 2;
+const SX_F_SIGNER = 3;
+const SX_F_EPOCH = 4;
+const SX_NF = 5;
+
+// Planted bugs for the DST (sx_mutant = 0 is the protocol).
+const SXM_FIN_AFTER_NULL = 1;
+const SXM_QUORUM_2F = 2;
+const SXM_NO_GAP = 3;
+const SXM_NO_JOURNAL = 4;
+const SXM_NO_PARENT_NOTAR = 5;
+const SXM_N = 5;
+var sx_mutant: u64;
+
+var sx_inst: u64;
+var sx_ib: u64;
+var sx_ready: u64;
+var sx_mem: u64;
+
+// Per instance configuration.
+var sx_n: [u64; SX_NI];
+var sx_me: [u64; SX_NI];
+var sx_passive: [u64; SX_NI];
+var sx_epoch: [u64; SX_NI];
+var sx_loff: [u64; SX_NI];
+var sx_tmo: [u64; SX_NI];
+
+// Per instance state.
+var sx_view: [u64; SX_NI];
+var sx_deadline: [u64; SX_NI];
+var sx_now: [u64; SX_NI];
+var sx_finv: [u64; SX_NI];
+var sx_reported: [u64; SX_NI];
+var sx_proposed: [u64; SX_NI];
+var sx_faults: [u64; 20];
+
+// Per view slot (instance * SX_W + view % SX_W).
+var sv_view: [u64; 256];
+var sv_np: [u64; 256];
+var sv_cnotar: [u64; 256];
+var sv_cnull: [u64; 256];
+var sv_cfin: [u64; 256];
+var sv_mynotar: [u64; 256];
+var sv_mynull: [u64; 256];
+var sv_myfin: [u64; 256];
+var sv_certify: [u64; 256];
+var sv_rep: [u64; 256];
+// Per proposal (slot * SX_P + k).
+var sp_parent: [u64; 8192];
+var sp_prop: [u64; 8192];
+var sp_ver: [u64; 8192];
+// Per vote (slot * SX_NMAX + signer): proposal index + 1, or 1 for nullify.
+var vt_notar: [u64; 4096];
+var vt_null: [u64; 4096];
+var vt_fin: [u64; 4096];
+
+// Arena: digests (per proposal), genesis, finalized digest, journal, scratch.
+var sx_dig: u64;
+var sx_gen: [u64; SX_NI];
+var sx_findig: u64;
+var sx_jbuf: u64;
+var sx_jlen: [u64; SX_NI];
+var sx_tmp: u64;
+
+// Outbound queue (the last handler's own votes, in order).
+var sx_ob_n: u64;
+var sx_ob_kind: [u64; SX_OBMAX];
+var sx_ob_view: [u64; SX_OBMAX];
+var sx_ob_parent: [u64; SX_OBMAX];
+var sx_ob_re: [u64; SX_OBMAX];
+var sx_ob_dig: u64;
+// Finalized log of the last handler (views; digests are in the slots).
+var sx_fin_n: u64;
+var sx_fin_view: [u64; SX_OBMAX];
+var sx_fin_dig: u64;
+var sx_fin_total: [u64; SX_NI];
+
+fn sx_mem_init() -> u64 {
+    if sx_ready == 1 {
+        return 0;
+    }
+    sx_dig = arena_alloc(SX_NI * SX_W * SX_P * 32);
+    sx_findig = arena_alloc(SX_NI * 32);
+    sx_jbuf = arena_alloc(SX_NI * SX_JCAP);
+    sx_tmp = arena_alloc(256);
+    sx_ob_dig = arena_alloc(SX_OBMAX * 32);
+    sx_fin_dig = arena_alloc(SX_OBMAX * 32);
+    sx_mem = arena_alloc(SX_NI * 32);
+    sx_ready = 1;
+    return 0;
+}
+
+fn sx_select(i: u64) -> u64 {
+    sx_inst = i;
+    sx_ib = i * SX_W;
+    return 0;
+}
+
+fn sx_copy(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 4096 {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sx_eq(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 4096 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn sx_f() -> u64 {
+    return (sx_n[sx_inst] - 1) / 3;
+}
+
+fn sx_quorum() -> u64 {
+    if sx_mutant == SXM_QUORUM_2F {
+        return 2 * sx_f();
+    }
+    return sx_n[sx_inst] - sx_f();
+}
+
+fn sx_leader(v: u64) -> u64 {
+    return (v + sx_loff[sx_inst]) % sx_n[sx_inst];
+}
+
+fn sx_genesis() -> u64 {
+    return sx_mem + sx_inst * 32;
+}
+
+// Slot of view v if it is in the window and holds v, else SX_W * SX_NI.
+fn sx_slot(v: u64) -> u64 {
+    let s = sx_ib + v % SX_W;
+    if sv_view[s] == v && v != 0 {
+        return s;
+    }
+    return SX_W * SX_NI;
+}
+
+fn sx_slot_clear(s: u64, v: u64) -> u64 {
+    sv_view[s] = v;
+    sv_np[s] = 0;
+    sv_cnotar[s] = 0;
+    sv_cnull[s] = 0;
+    sv_cfin[s] = 0;
+    sv_mynotar[s] = 0;
+    sv_mynull[s] = 0;
+    sv_myfin[s] = 0;
+    sv_certify[s] = 0;
+    sv_rep[s] = 0;
+    let i = 0;
+    while i < SX_NMAX fuel SX_NMAX {
+        vt_notar[s * SX_NMAX + i] = 0;
+        vt_null[s * SX_NMAX + i] = 0;
+        vt_fin[s * SX_NMAX + i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Claim view v's slot: views more than SX_W below the current view, below
+// the finalized view, or more than SX_W above the current view, are refused
+// (returns SX_W * SX_NI). An older view in the slot is evicted only once it
+// is at or below the finalized view or out of the window.
+fn sx_claim(v: u64) -> u64 {
+    let cur = sx_view[sx_inst];
+    if v == 0 || v + SX_W <= cur || v >= cur + SX_W || v <= sx_finv[sx_inst] {
+        return SX_W * SX_NI;
+    }
+    let s = sx_ib + v % SX_W;
+    if sv_view[s] == v {
+        return s;
+    }
+    sx_slot_clear(s, v);
+    return s;
+}
+
+fn sx_pdig(s: u64, k: u64) -> u64 {
+    return sx_dig + (s * SX_P + k) * 32;
+}
+
+// Proposal index (+1) of (parent, digest) in slot s, adding it if new;
+// 0 when the slot is full.
+fn sx_find_prop(s: u64, parent: u64, dig: u64, add: u64) -> u64 {
+    let k = 0;
+    while k < sv_np[s] fuel SX_P {
+        if sp_parent[s * SX_P + k] == parent && sx_eq(sx_pdig(s, k), dig, 32) == 1 {
+            return k + 1;
+        }
+        k = k + 1;
+    }
+    if add == 0 || sv_np[s] >= SX_P {
+        return 0;
+    }
+    k = sv_np[s];
+    sv_np[s] = k + 1;
+    sp_parent[s * SX_P + k] = parent;
+    sp_prop[s * SX_P + k] = 0;
+    sp_ver[s * SX_P + k] = 0;
+    sx_copy(sx_pdig(s, k), dig, 32);
+    return k + 1;
+}
+
+fn sx_count_notar(s: u64, k1: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < sx_n[sx_inst] fuel SX_NMAX {
+        if vt_notar[s * SX_NMAX + i] == k1 {
+            c = c + 1;
+        }
+        i = i + 1;
+    }
+    return c;
+}
+
+fn sx_count_fin(s: u64, k1: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < sx_n[sx_inst] fuel SX_NMAX {
+        if vt_fin[s * SX_NMAX + i] == k1 {
+            c = c + 1;
+        }
+        i = i + 1;
+    }
+    return c;
+}
+
+fn sx_count_null(s: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < sx_n[sx_inst] fuel SX_NMAX {
+        c = c + vt_null[s * SX_NMAX + i];
+        i = i + 1;
+    }
+    return c;
+}
+
+// Certificate state from the votes of slot s.
+fn sx_tally(s: u64) -> u64 {
+    let q = sx_quorum();
+    if sv_cnull[s] == 0 && sx_count_null(s) >= q {
+        sv_cnull[s] = 1;
+    }
+    let k = 0;
+    while k < sv_np[s] fuel SX_P {
+        if sv_cnotar[s] == 0 && sx_count_notar(s, k + 1) >= q {
+            sv_cnotar[s] = k + 1;
+        }
+        if sv_cfin[s] == 0 && sx_count_fin(s, k + 1) >= q {
+            sv_cfin[s] = k + 1;
+            if sv_cnotar[s] == 0 {
+                sv_cnotar[s] = k + 1;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn sx_nullified(v: u64) -> u64 {
+    let s = sx_slot(v);
+    if s == SX_W * SX_NI {
+        return 0;
+    }
+    return sv_cnull[s];
+}
+
+// Digest of the notarized proposal at view pv (genesis at 0, the finalized
+// digest at the finalized view), or 0.
+fn sx_notarized_dig(pv: u64) -> u64 {
+    if pv == 0 {
+        return sx_genesis();
+    }
+    let s = sx_slot(pv);
+    if s != SX_W * SX_NI && sv_cnotar[s] != 0 {
+        return sx_pdig(s, sv_cnotar[s] - 1);
+    }
+    if pv == sx_finv[sx_inst] {
+        return sx_findig + sx_inst * 32;
+    }
+    return 0;
+}
+
+// The parent of proposal k at slot s is notarized and every view between is
+// nullified (the model's parent_ok). Returns the parent's digest or 0.
+fn sx_parent_ok(s: u64, k: u64) -> u64 {
+    let v = sv_view[s];
+    let pv = sp_parent[s * SX_P + k];
+    if pv >= v || pv < sx_finv[sx_inst] || v - pv > SX_W {
+        return 0;
+    }
+    let pd = sx_notarized_dig(pv);
+    if pd == 0 {
+        let sp = sx_slot(pv);
+        if sx_mutant != SXM_NO_PARENT_NOTAR || sp == SX_W * SX_NI || sv_np[sp] == 0 {
+            return 0;
+        }
+        pd = sx_pdig(sp, 0);
+    }
+    if sx_mutant == SXM_NO_GAP {
+        return pd;
+    }
+    let w = pv + 1;
+    while w < v fuel SX_W {
+        if sx_nullified(w) == 0 {
+            return 0;
+        }
+        w = w + 1;
+    }
+    return pd;
+}
+
+// --- journal and outbound -------------------------------------------------
+
+fn sx_put64(a: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        store8(a + i, (v >> (8 * i)) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sx_get64(a: u64) -> u64 {
+    let v = 0;
+    let i = 8;
+    while i > 0 fuel 8 {
+        i = i - 1;
+        v = (v << 8) | load8(a + i);
+    }
+    return v;
+}
+
+// Journal record (SX_JREC bytes): kind, epoch, view, parent, digest.
+fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
+    let j = sx_jlen[sx_inst];
+    if j + SX_JREC > SX_JCAP {
+        sx_faults[sx_inst * SX_NF + SX_F_FULL] = sx_faults[sx_inst * SX_NF + SX_F_FULL] + 1;
+        return 0;
+    }
+    let a = sx_jbuf + sx_inst * SX_JCAP + j;
+    sx_put64(a, kind);
+    sx_put64(a + 8, sx_epoch[sx_inst]);
+    sx_put64(a + 16, v);
+    sx_put64(a + 24, parent);
+    if dig != 0 {
+        sx_copy(a + 32, dig, 32);
+    } else {
+        let i = 0;
+        while i < 32 fuel 32 {
+            store8(a + 32 + i, 0);
+            i = i + 1;
+        }
+    }
+    if sx_mutant != SXM_NO_JOURNAL {
+        sx_jlen[sx_inst] = j + SX_JREC;
+    }
+    journal_persist(a, SX_JREC);
+    return 1;
+}
+
+fn sx_emit(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
+    if sx_journal(kind, v, parent, dig) == 0 {
+        return 0;
+    }
+    if sx_ob_n >= SX_OBMAX {
+        return 0;
+    }
+    return sx_queue(kind, v, parent, dig, 0);
+}
+
+// Outbound only (re = 1: a retransmission of a journaled vote).
+fn sx_queue(kind: u64, v: u64, parent: u64, dig: u64, re: u64) -> u64 {
+    if sx_ob_n >= SX_OBMAX {
+        return 0;
+    }
+    let o = sx_ob_n;
+    sx_ob_re[o] = re;
+    sx_ob_kind[o] = kind;
+    sx_ob_view[o] = v;
+    sx_ob_parent[o] = parent;
+    if dig != 0 {
+        sx_copy(sx_ob_dig + o * 32, dig, 32);
+    }
+    sx_ob_n = o + 1;
+    return 1;
+}
+
+// --- own actions ----------------------------------------------------------
+
+fn sx_enter(v: u64) -> u64 {
+    if v > sx_view[sx_inst] {
+        sx_view[sx_inst] = v;
+        sx_deadline[sx_inst] = sx_now[sx_inst] + sx_tmo[sx_inst];
+        sx_claim(v);
+    }
+    return 0;
+}
+
+fn sx_vote_notarize(s: u64, k: u64) -> u64 {
+    let me = sx_me[sx_inst];
+    sv_mynotar[s] = k + 1;
+    vt_notar[s * SX_NMAX + me] = k + 1;
+    sx_emit(SX_NOTARIZE, sv_view[s], sp_parent[s * SX_P + k], sx_pdig(s, k));
+    return 1;
+}
+
+fn sx_vote_nullify(s: u64) -> u64 {
+    let me = sx_me[sx_inst];
+    sv_mynull[s] = 1;
+    vt_null[s * SX_NMAX + me] = 1;
+    sx_emit(SX_NULLIFY, sv_view[s], 0, 0);
+    return 1;
+}
+
+fn sx_vote_finalize(s: u64, k: u64) -> u64 {
+    let me = sx_me[sx_inst];
+    sv_myfin[s] = k + 1;
+    vt_fin[s * SX_NMAX + me] = k + 1;
+    sx_emit(SX_FINALIZE, sv_view[s], sp_parent[s * SX_P + k], sx_pdig(s, k));
+    return 1;
+}
+
+// Latest view at or below v - 1 with a notarized proposal such that every
+// view after it up to v - 1 is nullified: the parent a leader of v extends.
+fn sx_pick_parent(v: u64) -> u64 {
+    let w = v - 1;
+    while w > 0 fuel SX_W2 {
+        if sx_notarized_dig(w) != 0 {
+            return w;
+        }
+        if w <= sx_finv[sx_inst] || w + SX_W <= v {
+            return v;
+        }
+        if sx_nullified(w) == 0 {
+            return v;
+        }
+        w = w - 1;
+    }
+    return 0;
+}
+
+// Leader-proposed, verified, parent-ok proposal to notarize in slot s.
+fn sx_try_notarize(s: u64) -> u64 {
+    if sv_mynotar[s] != 0 || sv_mynull[s] != 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < sv_np[s] fuel SX_P {
+        let i = s * SX_P + k;
+        if sp_prop[i] == 1 && sp_ver[i] != 3 {
+            let pd = sx_parent_ok(s, k);
+            if pd != 0 {
+                if sp_ver[i] == 0 || sp_ver[i] == 2 {
+                    let r = node_verify(pd, sx_pdig(s, k));
+                    if r == 1 {
+                        sp_ver[i] = 1;
+                    } else if r == 0 {
+                        sp_ver[i] = 3;
+                    } else {
+                        sp_ver[i] = 2;
+                    }
+                }
+                if sp_ver[i] == 1 {
+                    return sx_vote_notarize(s, k);
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn sx_try_propose(v: u64, s: u64) -> u64 {
+    if sx_leader(v) != sx_me[sx_inst] || sx_proposed[sx_inst] >= v || sv_mynull[s] != 0 {
+        return 0;
+    }
+    let pv = sx_pick_parent(v);
+    if pv >= v {
+        return 0;
+    }
+    let pd = sx_notarized_dig(pv);
+    if pd == 0 {
+        return 0;
+    }
+    if node_propose(pd, v, sx_tmp) != 1 {
+        return 0;
+    }
+    sx_proposed[sx_inst] = v;
+    let k1 = sx_find_prop(s, pv, sx_tmp, 1);
+    if k1 == 0 {
+        return 0;
+    }
+    sp_prop[s * SX_P + k1 - 1] = 1;
+    sp_ver[s * SX_P + k1 - 1] = 1;
+    return sx_vote_notarize(s, k1 - 1);
+}
+
+var sx_stack: [u64; SX_OBMAX];
+
+// Record newly finalized proposals, ancestors first, and hand them to the
+// node. Walks parent views back from view v's finalized proposal while they
+// are in the window and above the last reported view; sx_fin_view/sx_fin_dig
+// get (view, digest) per finalized proposal, oldest first.
+fn sx_report(v: u64) -> u64 {
+    let s = sx_slot(v);
+    if s == SX_W * SX_NI || sv_cfin[s] == 0 || sv_rep[s] != 0 {
+        return 0;
+    }
+    let n = 0;
+    let sw = s;
+    let k1 = sv_cfin[s];
+    while n < SX_OBMAX fuel SX_OBMAX {
+        sx_stack[n] = sw * SX_P + k1 - 1;
+        n = n + 1;
+        let pv = sp_parent[sw * SX_P + k1 - 1];
+        if pv == 0 || pv <= sx_reported[sx_inst] {
+            break;
+        }
+        sw = sx_slot(pv);
+        if sw == SX_W * SX_NI || sv_cnotar[sw] == 0 || sv_rep[sw] != 0 {
+            break;
+        }
+        k1 = sv_cnotar[sw];
+    }
+    let j = n;
+    while j > 0 fuel SX_OBMAX {
+        j = j - 1;
+        let pi = sx_stack[j];
+        let ps = pi / SX_P;
+        sv_rep[ps] = 1;
+        if sx_fin_n < SX_OBMAX {
+            sx_fin_view[sx_fin_n] = sv_view[ps];
+            sx_copy(sx_fin_dig + sx_fin_n * 32, sx_dig + pi * 32, 32);
+            node_finalized(sx_fin_dig + sx_fin_n * 32, sv_view[ps], 0, 0);
+            sx_fin_n = sx_fin_n + 1;
+        }
+        sx_fin_total[sx_inst] = sx_fin_total[sx_inst] + 1;
+    }
+    sx_reported[sx_inst] = v;
+    sx_copy(sx_findig + sx_inst * 32, sx_pdig(s, sv_cfin[s] - 1), 32);
+    if v > sx_finv[sx_inst] {
+        sx_finv[sx_inst] = v;
+    }
+    return n;
+}
+
+// Run every enabled own action until none is (bounded by the window).
+fn sx_step() -> u64 {
+    let rounds = 0;
+    while rounds < 4 * SX_W fuel 1024 {
+        rounds = rounds + 1;
+        let v = sx_view[sx_inst];
+        let s = sx_claim(v);
+        if s == SX_W * SX_NI {
+            return 0;
+        }
+        // Finalizations anywhere in the window (in view order).
+        let w = sx_finv[sx_inst] + 1;
+        if w + SX_W < v {
+            w = v - SX_W;
+        }
+        let lim = v + SX_W;
+        while w < lim fuel SX_W2 {
+            let sw = sx_slot(w);
+            if sw != SX_W * SX_NI && sv_cfin[sw] != 0 && sv_rep[sw] == 0 {
+                sx_report(w);
+            }
+            w = w + 1;
+        }
+        if sx_passive[sx_inst] == 0 {
+            sx_try_propose(v, s);
+            sx_try_notarize(s);
+        }
+        if sv_cnotar[s] != 0 {
+            let k = sv_cnotar[s] - 1;
+            let nl = sv_mynull[s];
+            if sx_mutant == SXM_FIN_AFTER_NULL {
+                nl = 0;
+            }
+            if sx_passive[sx_inst] == 0 && sv_myfin[s] == 0 && nl == 0 {
+                if sv_certify[s] == 0 || sv_certify[s] == 2 {
+                    let r = node_certify(sx_pdig(s, k));
+                    if r == 1 {
+                        sv_certify[s] = 1;
+                    } else if r == 0 {
+                        sv_certify[s] = 3;
+                    } else {
+                        sv_certify[s] = 2;
+                    }
+                }
+                if sv_certify[s] == 1 {
+                    sx_vote_finalize(s, k);
+                } else if sv_certify[s] == 3 {
+                    sx_vote_nullify(s);
+                }
+            }
+            if sx_passive[sx_inst] == 1 || sv_certify[s] != 2 {
+                sx_enter(v + 1);
+                continue;
+            }
+        }
+        if sv_cnull[s] != 0 {
+            sx_enter(v + 1);
+            continue;
+        }
+        // Jump past the latest later view that is notarized or nullified.
+        let best = 0;
+        w = v + 1;
+        while w < lim fuel SX_W {
+            let sw = sx_slot(w);
+            if sw != SX_W * SX_NI && (sv_cnotar[sw] != 0 || sv_cnull[sw] != 0) {
+                best = w;
+            }
+            w = w + 1;
+        }
+        if best != 0 {
+            sx_enter(best + 1);
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+// --- handlers -------------------------------------------------------------
+
+fn sx_begin(now: u64) -> u64 {
+    sx_ob_n = 0;
+    sx_fin_n = 0;
+    if now > sx_now[sx_inst] {
+        sx_now[sx_inst] = now;
+    }
+    return 0;
+}
+
+fn sx_fault(r: u64) -> u64 {
+    sx_faults[sx_inst * SX_NF + r] = sx_faults[sx_inst * SX_NF + r] + 1;
+    return 0;
+}
+
+// A vote that already passed signature verification. kind is SX_NOTARIZE,
+// SX_NULLIFY or SX_FINALIZE; parent and dig are ignored for nullify.
+// Returns the number of outbound votes (in sx_ob_*).
+fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
+    sx_begin(now);
+    if epoch != sx_epoch[sx_inst] {
+        sx_fault(SX_F_EPOCH);
+        return 0;
+    }
+    if signer >= sx_n[sx_inst] || signer == sx_me[sx_inst] {
+        sx_fault(SX_F_SIGNER);
+        return 0;
+    }
+    let s = sx_claim(v);
+    if s == SX_W * SX_NI {
+        sx_fault(SX_F_STALE);
+        return 0;
+    }
+    let i = s * SX_NMAX + signer;
+    if kind == SX_NULLIFY {
+        vt_null[i] = 1;
+    } else {
+        // One notarize and one finalize per signer and view: an equivocating
+        // second vote is dropped before it can add a proposal, so a slot
+        // holds at most 2 n proposals (SX_P = 2 SX_NMAX).
+        let k0 = sx_find_prop(s, parent, dig, 0);
+        if kind == SX_NOTARIZE && vt_notar[i] != 0 && vt_notar[i] != k0 {
+            sx_fault(SX_F_EQUIV);
+            return 0;
+        }
+        if kind == SX_FINALIZE && vt_fin[i] != 0 && vt_fin[i] != k0 {
+            sx_fault(SX_F_EQUIV);
+            return 0;
+        }
+        let k1 = sx_find_prop(s, parent, dig, 1);
+        if k1 == 0 {
+            sx_fault(SX_F_FULL);
+            return 0;
+        }
+        if kind == SX_NOTARIZE {
+            if vt_notar[i] != 0 && vt_notar[i] != k1 {
+                sx_fault(SX_F_EQUIV);
+                return 0;
+            }
+            vt_notar[i] = k1;
+            if signer == sx_leader(v) {
+                sp_prop[s * SX_P + k1 - 1] = 1;
+            }
+        } else {
+            if vt_fin[i] != 0 && vt_fin[i] != k1 {
+                sx_fault(SX_F_EQUIV);
+                return 0;
+            }
+            vt_fin[i] = k1;
+        }
+    }
+    sx_tally(s);
+    sx_step();
+    return sx_ob_n;
+}
+
+// A certificate that already passed verification: kind SX_NOTARIZE
+// (notarization), SX_NULLIFY (nullification) or SX_FINALIZE (finalization).
+fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
+    sx_begin(now);
+    if epoch != sx_epoch[sx_inst] {
+        sx_fault(SX_F_EPOCH);
+        return 0;
+    }
+    if v >= sx_view[sx_inst] + SX_W && sx_passive[sx_inst] == 1 && kind != SX_NULLIFY {
+        // A passive observer far behind skips ahead on a certificate.
+        sx_view[sx_inst] = v;
+        sx_deadline[sx_inst] = sx_now[sx_inst] + sx_tmo[sx_inst];
+    }
+    let s = sx_claim(v);
+    if s == SX_W * SX_NI {
+        sx_fault(SX_F_STALE);
+        return 0;
+    }
+    if kind == SX_NULLIFY {
+        sv_cnull[s] = 1;
+    } else {
+        let k1 = sx_find_prop(s, parent, dig, 1);
+        if k1 == 0 {
+            sx_fault(SX_F_FULL);
+            return 0;
+        }
+        if sv_cnotar[s] == 0 {
+            sv_cnotar[s] = k1;
+        }
+        if kind == SX_FINALIZE && sv_cfin[s] == 0 {
+            sv_cfin[s] = k1;
+        }
+    }
+    sx_step();
+    return sx_ob_n;
+}
+
+fn sx_rebroadcast(s: u64) -> u64 {
+    let k1 = sv_mynotar[s];
+    if k1 != 0 {
+        sx_queue(SX_NOTARIZE, sv_view[s], sp_parent[s * SX_P + k1 - 1], sx_pdig(s, k1 - 1), 1);
+    }
+    if sv_mynull[s] != 0 {
+        sx_queue(SX_NULLIFY, sv_view[s], 0, 0, 1);
+    }
+    k1 = sv_myfin[s];
+    if k1 != 0 {
+        sx_queue(SX_FINALIZE, sv_view[s], sp_parent[s * SX_P + k1 - 1], sx_pdig(s, k1 - 1), 1);
+    }
+    return 0;
+}
+
+// Timeout: nullify the current view once its deadline passed; on each
+// later deadline in the same view, retransmit its own votes.
+fn sx_on_timeout(now: u64) -> u64 {
+    sx_begin(now);
+    let v = sx_view[sx_inst];
+    let s = sx_claim(v);
+    if s == SX_W * SX_NI {
+        return 0;
+    }
+    if sx_passive[sx_inst] == 0 && now >= sx_deadline[sx_inst] {
+        if sv_mynull[s] == 0 && sv_myfin[s] == 0 {
+            sx_vote_nullify(s);
+            sx_tally(s);
+        } else {
+            // Still stuck: retransmit this view's votes and those of the
+            // SX_RETX views before it (commonware rebroadcasts its votes and
+            // latest certificates on later timeouts) so peers that lost them
+            // (a crash drops what a node received) can catch up.
+            let w = 1;
+            if v > SX_RETX {
+                w = v - SX_RETX;
+            }
+            while w <= v fuel SX_W {
+                let sw = sx_slot(w);
+                if sw != SX_W * SX_NI {
+                    sx_rebroadcast(sw);
+                }
+                w = w + 1;
+            }
+        }
+        sx_deadline[sx_inst] = now + sx_tmo[sx_inst];
+    }
+    sx_step();
+    return sx_ob_n;
+}
+
+// --- setup, crash and replay ------------------------------------------------
+
+fn sx_reset_state() -> u64 {
+    sx_view[sx_inst] = 0;
+    sx_finv[sx_inst] = 0;
+    sx_reported[sx_inst] = 0;
+    sx_proposed[sx_inst] = 0;
+    sx_deadline[sx_inst] = 0;
+    let s = 0;
+    while s < SX_W fuel SX_W {
+        sx_slot_clear(sx_ib + s, 0);
+        s = s + 1;
+    }
+    let r = 0;
+    while r < SX_NF fuel SX_NF {
+        sx_faults[sx_inst * SX_NF + r] = 0;
+        r = r + 1;
+    }
+    return 0;
+}
+
+// Configure instance i: n validators, own index me (n for an observer),
+// passive (1 = never vote), epoch, leader offset, timeout, 32-byte genesis.
+fn sx_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u64, genesis: u64) -> u64 {
+    sx_mem_init();
+    sx_select(i);
+    sx_n[i] = n;
+    sx_me[i] = me;
+    sx_passive[i] = passive;
+    sx_epoch[i] = epoch;
+    sx_loff[i] = loff;
+    sx_tmo[i] = tmo;
+    sx_now[i] = 0;
+    sx_jlen[i] = 0;
+    sx_fin_total[i] = 0;
+    sx_copy(sx_genesis(), genesis, 32);
+    sx_copy(sx_findig + i * 32, genesis, 32);
+    sx_reset_state();
+    sx_ob_n = 0;
+    sx_fin_n = 0;
+    sx_enter(1);
+    sx_deadline[i] = tmo;
+    return 0;
+}
+
+// Crash and restart from the journal alone: received votes, certificates and
+// finalization progress are lost; own votes are replayed and the voter
+// re-enters the latest view its journal shows (one past a view it voted
+// finalize in). The journal is kept as-is (replay appends nothing).
+fn sx_restore(now: u64) -> u64 {
+    sx_reset_state();
+    sx_now[sx_inst] = now;
+    sx_ob_n = 0;
+    sx_fin_n = 0;
+    let me = sx_me[sx_inst];
+    // First pass: the view to re-enter.
+    let r = 1;
+    let j = 0;
+    let base = sx_jbuf + sx_inst * SX_JCAP;
+    let jl = sx_jlen[sx_inst];
+    while j < jl fuel 16384 {
+        let a = base + j;
+        let kind = sx_get64(a);
+        let v = sx_get64(a + 16);
+        let c = v;
+        if kind == SX_FINALIZE {
+            c = v + 1;
+        }
+        if c > r {
+            r = c;
+        }
+        j = j + SX_JREC;
+    }
+    sx_view[sx_inst] = r;
+    sx_deadline[sx_inst] = now + sx_tmo[sx_inst];
+    // Second pass: own votes for views still in the window.
+    j = 0;
+    while j < jl fuel 16384 {
+        let a = base + j;
+        let kind = sx_get64(a);
+        let v = sx_get64(a + 16);
+        let parent = sx_get64(a + 24);
+        let s = sx_claim(v);
+        if s != SX_W * SX_NI {
+            if kind == SX_NULLIFY {
+                sv_mynull[s] = 1;
+                vt_null[s * SX_NMAX + me] = 1;
+            } else {
+                let k1 = sx_find_prop(s, parent, a + 32, 1);
+                if k1 != 0 {
+                    if kind == SX_NOTARIZE {
+                        sv_mynotar[s] = k1;
+                        vt_notar[s * SX_NMAX + me] = k1;
+                    } else {
+                        sv_myfin[s] = k1;
+                        vt_fin[s * SX_NMAX + me] = k1;
+                    }
+                }
+            }
+        }
+        if v >= sx_proposed[sx_inst] && kind == SX_NOTARIZE && sx_leader(v) == me {
+            sx_proposed[sx_inst] = v;
+        }
+        j = j + SX_JREC;
+    }
+    return r;
+}

@@ -11,6 +11,14 @@ for the tl0 driver src-tl/crypto/drivers/p256.tl:
 expected follows Tempo's verify_p256_signature_internal: s <= n/2, then
 ECDSA verification of the prehashed digest (here: OpenSSL through
 'cryptography', with r, s in [1, n-1] and the key on the curve).
+
+And 'V input output' lines for p256_verify_precompile (EIP-7951 P256VERIFY,
+no low-s rule; output "-" when empty): go-ethereum's p256Verify.json and the
+EIP's assets/eip-7951/test-vectors.json (downloaded as data), Wycheproof
+P1363 and DER with high s valid, random signatures with high s, wrong input
+lengths, the (0, 0) infinity key and R' = infinity. Expected outputs come from
+a pure-Python EIP-7951 reference (eip7951 below), cross-checked against the
+JSON vectors and against OpenSSL.
 """
 import hashlib, json, os, random, sys
 from cryptography.hazmat.primitives import hashes
@@ -38,6 +46,185 @@ def oracle(digest, r, s, x, y):
         return 0
     except InvalidSignature:
         return 2
+
+
+def ec_add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    (x1, y1), (x2, y2) = p1, p2
+    if x1 == x2:
+        if (y1 + y2) % P == 0:
+            return None
+        l = (3 * x1 * x1 - 3) * pow(2 * y1, -1, P) % P
+    else:
+        l = (y2 - y1) * pow(x2 - x1, -1, P) % P
+    x3 = (l * l - x1 - x2) % P
+    return (x3, (l * (x1 - x3) - y1) % P)
+
+
+def ec_mul(k, pt):
+    acc = None
+    while k:
+        if k & 1:
+            acc = ec_add(acc, pt)
+        pt = ec_add(pt, pt)
+        k >>= 1
+    return acc
+
+
+B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+     0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+
+
+def eip7951_ref(inp):
+    """EIP-7951 P256VERIFY in pure Python, step by step as the EIP's
+    pseudocode: output bytes (b'' on failure). Slow; cross-checks eip7951."""
+    if len(inp) != 160:
+        return b""
+    h, r, s, x, y = (int.from_bytes(inp[i:i + 32], "big") for i in range(0, 160, 32))
+    if not (0 < r < N and 0 < s < N):
+        return b""
+    if not (x < P and y < P):
+        return b""
+    if (y * y - (x * x * x - 3 * x + B)) % P != 0 or (x, y) == (0, 0):
+        return b""
+    w = pow(s, -1, N)
+    R = ec_add(ec_mul(h * w % N, G), ec_mul(r * w % N, (x, y)))
+    if R is None or R[0] % N != r:
+        return b""
+    return (1).to_bytes(32, "big")
+
+
+def eip7951(inp):
+    """EIP-7951 P256VERIFY: the EIP's input checks, then OpenSSL's ECDSA
+    verification of the prehashed digest (which accepts high s, rejects
+    R' = infinity and compares x(R') mod n with r)."""
+    if len(inp) != 160:
+        return b""
+    h, r, s, x, y = (int.from_bytes(inp[i:i + 32], "big") for i in range(0, 160, 32))
+    if not (0 < r < N and 0 < s < N) or not (x < P and y < P):
+        return b""
+    try:
+        pub = ec.EllipticCurvePublicNumbers(x, y, ec.SECP256R1()).public_key()
+    except ValueError:
+        return b""
+    try:
+        pub.verify(utils.encode_dss_signature(r, s), inp[:32],
+                   ec.ECDSA(utils.Prehashed(hashes.SHA256())))
+        return (1).to_bytes(32, "big")
+    except InvalidSignature:
+        return b""
+
+
+NREF = [0]
+
+
+def vline(inp, exp=None):
+    if exp is None:
+        exp = eip7951(inp)
+    NREF[0] += 1
+    if NREF[0] % 16 == 1:
+        assert eip7951_ref(inp) == exp, inp.hex()
+    return "V %s %s" % (inp.hex() or "-", exp.hex() or "-")
+
+
+def be(v):
+    return v.to_bytes(32, "big")
+
+
+def precompile(out, rng):
+    counts = {}
+    seen = set()
+    for name in ("geth_p256Verify.json", "eip7951_test_vectors.json"):
+        k = 0
+        for t in json.load(open(os.path.join(HERE, name))):
+            inp, exp = bytes.fromhex(t["Input"]), bytes.fromhex(t["Expected"])
+            assert eip7951(inp) == exp, (name, t["Name"])
+            if inp in seen:
+                continue
+            seen.add(inp)
+            out.append(vline(inp, exp))
+            k += 1
+        counts[name] = k
+    # Wycheproof without the low-s rule.
+    k = 0
+    for name, der in (("wycheproof_ecdsa_secp256r1_sha256_p1363_test.json", False),
+                      ("wycheproof_ecdsa_secp256r1_sha256_test.json", True)):
+        for g in json.load(open(os.path.join(HERE, name)))["testGroups"]:
+            x, y = int(g["publicKey"]["wx"], 16), int(g["publicKey"]["wy"], 16)
+            if x >= 2**256 or y >= 2**256:
+                continue
+            for t in g["tests"]:
+                sig = bytes.fromhex(t["sig"])
+                if der:
+                    try:
+                        r, s = utils.decode_dss_signature(sig)
+                    except Exception:
+                        continue
+                else:
+                    if len(sig) != 64:
+                        continue
+                    r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+                if r < 0 or s < 0 or r >= 2**256 or s >= 2**256:
+                    continue
+                d = hashlib.sha256(bytes.fromhex(t["msg"])).digest()
+                inp = d + be(r) + be(s) + be(x) + be(y)
+                exp = eip7951(inp)
+                if t["result"] == "valid":
+                    assert exp, ("wycheproof valid rejected", name, t["tcId"])
+                if t["result"] == "invalid" and not der:
+                    assert not exp, ("wycheproof invalid accepted", name, t["tcId"])
+                if inp in seen:
+                    continue
+                seen.add(inp)
+                out.append(vline(inp, exp))
+                k += 1
+    counts["wycheproof"] = k
+    # Random: high s is valid here; OpenSSL agrees.
+    k = 0
+    for i in range(60):
+        key = ec.derive_private_key(rng.randrange(1, N), ec.SECP256R1())
+        pn = key.public_key().public_numbers()
+        d = rng.randbytes(32)
+        r, s = utils.decode_dss_signature(key.sign(d, ec.ECDSA(utils.Prehashed(hashes.SHA256()))))
+        for ss in (s, N - s):
+            inp = d + be(r) + be(ss) + be(pn.x) + be(pn.y)
+            assert eip7951(inp) == be(1)
+            out.append(vline(inp))
+            k += 1
+        inp = d + be(r) + be(s) + be(pn.x) + be(pn.y)
+        v = i % 6
+        if v == 0:
+            out.append(vline(inp[:159]))
+            out.append(vline(inp + b"\x00"))
+        elif v == 1:
+            out.append(vline(inp + bytes(32)))
+            out.append(vline(b""))
+        elif v == 2:
+            out.append(vline(d + be(r) + be(s) + bytes(64)))   # infinity key
+        elif v == 3:
+            out.append(vline(d + be(r) + be(s) + be(pn.x) + be(pn.y + P if pn.y + P < 2**256 else pn.y)))
+        elif v == 4:
+            out.append(vline(d + be(r + N if r + N < 2**256 else N) + be(s) + be(pn.x) + be(pn.y)))
+        else:
+            out.append(vline(d + be(r) + be(s) + be(pn.x) + be(P - pn.y)))
+        k += 2 if v < 2 else 1
+    # R' = infinity: Q = q G and h = -r q (mod n) make h w G + r w Q = 0.
+    for i in range(8):
+        q = rng.randrange(1, N)
+        Q = ec_mul(q, G)
+        r = rng.randrange(1, N)
+        s = rng.randrange(1, N)
+        h = (-r * q) % N
+        inp = be(h) + be(r) + be(s) + be(Q[0]) + be(Q[1])
+        assert eip7951(inp) == b"" and eip7951_ref(inp) == b""
+        out.append(vline(inp))
+        k += 1
+    counts["random"] = k
+    return counts
 
 
 def line(digest, r, s, x, y, exp=None):
@@ -145,9 +332,10 @@ def main():
             assert oracle(bytes.fromhex(f[1]), *v) == 0 and f[6] == "0", ln
             out.append(ln.strip())
             nt += 1
+    pc = precompile(out, rng)
     with open(path, "w") as f:
         f.write("\n".join(out) + "\n")
-    print("wycheproof p1363 %d der %d, tempo %d, total %d" % (a, b, nt, len(out)))
+    print("wycheproof p1363 %d der %d, tempo %d, precompile %s, total %d" % (a, b, nt, pc, len(out)))
 
 
 main()
