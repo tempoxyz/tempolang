@@ -1,5 +1,8 @@
 #!/bin/sh
-# x86_crypto.tl encodings match GNU as on 1400 random instances of 14 forms.
+# x86_crypto.tl and x86_jit.tl encodings match GNU as on 3400 random
+# instances of 34 forms (1400 of x86_crypto.tl's 14, 2000 of x86_jit.tl's
+# 20); then x86_jit.tl's generated blake2b and sha256 functions run against
+# the tl0 references (drivers/x86_jit_rt.tl).
 # usage: tests/crypto/x86/run.sh [TLC]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -8,7 +11,8 @@ tlc=${1:-$root/tests/crypto/tlc.sh}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cd "$root/src-tl"
-"$tlc" build0 rt.tl x86.tl crypto/x86_crypto.tl crypto/drivers/x86_crypto.tl -o "$out/x" >/dev/null
+"$tlc" build0 rt.tl x86.tl crypto/x86_crypto.tl crypto/x86_jit.tl crypto/drivers/x86_crypto.tl -o "$out/x" >/dev/null
+"$tlc" build0 rt.tl crypto/sha256.tl crypto/blake2f.tl crypto/x86_jit.tl crypto/drivers/x86_jit_rt.tl -o "$out/rt" >/dev/null
 "$out/x" asm > "$out/a.s"
 "$out/x" hex > "$out/got.txt"
 as --64 -o "$out/a.o" "$out/a.s"
@@ -19,4 +23,5 @@ if ! cmp -s "$out/got.txt" "$out/want.txt"; then
   echo "x86_crypto: FAIL"
   exit 1
 fi
-echo "x86_crypto: $n encodings match GNU as (mulx adcx adox, AVX-512 IFMA/F zmm forms)"
+echo "x86_crypto: $n encodings match GNU as (mulx adcx adox, AVX-512 IFMA/F zmm forms; x86_jit ALU/mem/shift/imm/bswap/push/pop/dec/jnz rel32 forms)"
+"$out/rt"

@@ -1,0 +1,197 @@
+// BLAKE2b's compression function F (RFC 7693 section 3.2) as EIP-152
+// specifies it for the EVM's 0x09 precompile, in tl0: any number of rounds
+// (round i uses sigma[i mod 10]), caller-supplied state, message, offset
+// counter and final flag. Ported from the EVM lane's src-tl/exec/
+// precompile.tl into crypto ownership. Public data, not constant time.
+//
+// Build: crypto/blake2f.tl YOURS.tl (needs nothing else).
+// API:
+//   blake2f(rounds, h, m, t, f)      F on arena bytes: h = 64 bytes (8 LE
+//                                    u64, updated in place), m = 128 bytes
+//                                    (16 LE u64), t = 16 bytes (t0, t1 LE),
+//                                    f = 0 or 1 (final block); returns 0
+//   blake2f_precompile(in, n, out)   EIP-152: n must be 213 and the final
+//                                    byte in[212] 0 or 1, else returns 0
+//                                    and writes nothing; otherwise writes
+//                                    the 64-byte h at out and returns 64.
+//                                    rounds = BE u32 at in[0..4]; the gas
+//                                    (= rounds) is the caller's business
+//   b2f_rounds(r)                    r rounds on b2f_v (16 u64) with the
+//                                    message b2f_m (16 u64), in place
+//   b2f_jit                          0, or the address of generated code
+//                                    f(st, nblocks) running nblocks times
+//                                    the 10 rounds over st = v[0..16] ||
+//                                    m[0..16] (u64 words) || count (st +
+//                                    256), as crypto/x86_jit.tl's
+//                                    xj_blake2b_build() makes; when set,
+//                                    blake2f runs whole 10-round blocks
+//                                    there (call2) and the rest here.
+
+var b2f_v: [u64; 16];
+var b2f_m: [u64; 16];
+var b2f_jit: u64;
+var b2f_st: u64;
+// sigma, one hex digit each, 10 rows of 16
+var b2f_sigma: [u8; 161] = "0123456789abcdefea489fd61c02b753b8c052fdae3671947931dcbe265a40f8905724afe1bc683d2c6a0b834d75fe19c51fed4a0763928bdb7ec13950f4862a6fe9b308c2d714a5a2847615fb9e3cd0";
+var b2f_sg: [u64; 160];
+var b2f_ready: u64;
+
+fn b2f_iv(i: u64) -> u64 {
+    if i == 0 {
+        return 0x6a09e667f3bcc908;
+    }
+    if i == 1 {
+        return 0xbb67ae8584caa73b;
+    }
+    if i == 2 {
+        return 0x3c6ef372fe94f82b;
+    }
+    if i == 3 {
+        return 0xa54ff53a5f1d36f1;
+    }
+    if i == 4 {
+        return 0x510e527fade682d1;
+    }
+    if i == 5 {
+        return 0x9b05688c2b3e6c1f;
+    }
+    if i == 6 {
+        return 0x1f83d9abfb41bd6b;
+    }
+    return 0x5be0cd19137e2179;
+}
+
+fn b2f_init() -> u64 {
+    if b2f_ready == 1 {
+        return 0;
+    }
+    let i = 0;
+    while i < 160 fuel 160 {
+        let c = b2f_sigma[i];
+        if c >= 'a' {
+            b2f_sg[i] = c - 'a' + 10;
+        } else {
+            b2f_sg[i] = c - '0';
+        }
+        i = i + 1;
+    }
+    b2f_st = arena_alloc(512);
+    b2f_ready = 1;
+    return 0;
+}
+
+fn b2f_ror(x: u64, n: u64) -> u64 {
+    return (x >> n) | (x << (64 - n));
+}
+
+fn b2f_g(a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) -> u64 {
+    let va = wadd(wadd(b2f_v[a], b2f_v[b]), x);
+    let vd = b2f_ror(b2f_v[d] ^ va, 32);
+    let vc = wadd(b2f_v[c], vd);
+    let vb = b2f_ror(b2f_v[b] ^ vc, 24);
+    va = wadd(wadd(va, vb), y);
+    vd = b2f_ror(vd ^ va, 16);
+    vc = wadd(vc, vd);
+    b2f_v[b] = b2f_ror(vb ^ vc, 63);
+    b2f_v[a] = va;
+    b2f_v[c] = vc;
+    b2f_v[d] = vd;
+    return 0;
+}
+
+fn b2f_rounds(r: u64) -> u64 {
+    b2f_init();
+    let i = 0;
+    let s = 0;
+    while i < r fuel 4294967296 {
+        b2f_g(0, 4, 8, 12, b2f_m[b2f_sg[s]], b2f_m[b2f_sg[s + 1]]);
+        b2f_g(1, 5, 9, 13, b2f_m[b2f_sg[s + 2]], b2f_m[b2f_sg[s + 3]]);
+        b2f_g(2, 6, 10, 14, b2f_m[b2f_sg[s + 4]], b2f_m[b2f_sg[s + 5]]);
+        b2f_g(3, 7, 11, 15, b2f_m[b2f_sg[s + 6]], b2f_m[b2f_sg[s + 7]]);
+        b2f_g(0, 5, 10, 15, b2f_m[b2f_sg[s + 8]], b2f_m[b2f_sg[s + 9]]);
+        b2f_g(1, 6, 11, 12, b2f_m[b2f_sg[s + 10]], b2f_m[b2f_sg[s + 11]]);
+        b2f_g(2, 7, 8, 13, b2f_m[b2f_sg[s + 12]], b2f_m[b2f_sg[s + 13]]);
+        b2f_g(3, 4, 9, 14, b2f_m[b2f_sg[s + 14]], b2f_m[b2f_sg[s + 15]]);
+        s = s + 16;
+        if s == 160 {
+            s = 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn blake2f(rounds: u64, h: u64, m: u64, t: u64, f: u64) -> u64 {
+    b2f_init();
+    let i = 0;
+    while i < 8 fuel 8 {
+        b2f_v[i] = load64(h + 8 * i);
+        b2f_v[i + 8] = b2f_iv(i);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 16 fuel 16 {
+        b2f_m[i] = load64(m + 8 * i);
+        i = i + 1;
+    }
+    b2f_v[12] = b2f_v[12] ^ load64(t);
+    b2f_v[13] = b2f_v[13] ^ load64(t + 8);
+    if f == 1 {
+        b2f_v[14] = b2f_v[14] ^ 18446744073709551615;
+    }
+    let rest = rounds;
+    if b2f_jit != 0 && rounds >= 10 {
+        i = 0;
+        while i < 16 fuel 16 {
+            store64(b2f_st + 8 * i, b2f_v[i]);
+            store64(b2f_st + 128 + 8 * i, b2f_m[i]);
+            i = i + 1;
+        }
+        call2(b2f_jit, b2f_st, rounds / 10);
+        i = 0;
+        while i < 16 fuel 16 {
+            b2f_v[i] = load64(b2f_st + 8 * i);
+            i = i + 1;
+        }
+        rest = rounds % 10;
+    }
+    b2f_rounds(rest);
+    i = 0;
+    while i < 8 fuel 8 {
+        store64(h + 8 * i, load64(h + 8 * i) ^ b2f_v[i] ^ b2f_v[i + 8]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn blake2f_precompile(in: u64, n: u64, out: u64) -> u64 {
+    if n != 213 {
+        return 0;
+    }
+    let f = load8(in + 212);
+    if f > 1 {
+        return 0;
+    }
+    b2f_init();
+    let rounds = (load8(in) << 24) | (load8(in + 1) << 16) | (load8(in + 2) << 8) | load8(in + 3);
+    // h may overlap out or in: work on a private copy (b2f_st + 256..)
+    let hc = b2f_st + 264;
+    let i = 0;
+    while i < 8 fuel 8 {
+        store64(hc + 8 * i, load64(in + 4 + 8 * i));
+        i = i + 1;
+    }
+    let mc = b2f_st + 328;
+    i = 0;
+    while i < 18 fuel 18 {
+        store64(mc + 8 * i, load64(in + 68 + 8 * i));
+        i = i + 1;
+    }
+    blake2f(rounds, hc, mc, mc + 128, f);
+    i = 0;
+    while i < 8 fuel 8 {
+        store64(out + 8 * i, load64(hc + 8 * i));
+        i = i + 1;
+    }
+    return 64;
+}

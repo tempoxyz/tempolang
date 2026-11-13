@@ -1,0 +1,393 @@
+// Merkle Patricia Trie root (Ethereum's, as reth computes it with
+// alloy-trie's HashBuilder: sorted keys, nodes built bottom-up, a child
+// embedded when its RLP is under 32 bytes, else referenced by keccak) in tl0.
+// Prefix mpt_. Needs keccak.tl and rlp.tl before it.
+//
+// Usage: mpt_init() once; m = mpt_mark(); mpt_put(k, kl, v, vl) any number of
+// times (vl == 0 deletes; later puts of a key win); mpt_root(m, out) writes
+// the 32-byte root of the entries added since m; mpt_truncate(m) drops them.
+// Marks nest, so a storage trie can be rooted in the middle of collecting
+// the account trie.
+
+const MPT_CAP = 2097152;
+const MPT_DATA = 134217728;
+const MPT_SCRATCH = 134217728;
+
+var mpt_ready: u64;
+var mpt_n: u64;
+var mpt_key: u64;
+var mpt_klen: u64;
+var mpt_val: u64;
+var mpt_vlen: u64;
+var mpt_dmark: u64;
+var mpt_data: u64;
+var mpt_dp: u64;
+var mpt_scr: u64;
+var mpt_sp: u64;
+var mpt_srt: u64;
+var mpt_node_max: u64;
+var mpt_eroot: u64;
+
+fn mpt_init() -> u64 {
+    if mpt_ready == 1 {
+        return 0;
+    }
+    mpt_key = arena_alloc(8 * MPT_CAP);
+    mpt_klen = arena_alloc(8 * MPT_CAP);
+    mpt_val = arena_alloc(8 * MPT_CAP);
+    mpt_vlen = arena_alloc(8 * MPT_CAP);
+    mpt_dmark = arena_alloc(8 * (MPT_CAP + 1));
+    mpt_data = mmap(MPT_DATA);
+    mpt_scr = mmap(MPT_SCRATCH);
+    mpt_dp = mpt_data;
+    mpt_sp = mpt_scr;
+    mpt_n = 0;
+    store64(mpt_dmark, mpt_dp);
+    // the empty trie's root, keccak(0x80), hashed once
+    mpt_eroot = arena_alloc(32);
+    store8(mpt_eroot, 0x80);
+    st_keccak256(mpt_eroot, 1, mpt_eroot);
+    mpt_ready = 1;
+    return 0;
+}
+
+fn mpt_mark() -> u64 {
+    store64(mpt_dmark + 8 * mpt_n, mpt_dp);
+    return mpt_n;
+}
+
+fn mpt_truncate(m: u64) -> u64 {
+    mpt_dp = load64(mpt_dmark + 8 * m);
+    mpt_n = m;
+    return 0;
+}
+
+fn mpt_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
+    if mpt_n == MPT_CAP {
+        exit(70);
+    }
+    if mpt_dp + kl + vl > mpt_data + MPT_DATA {
+        exit(71);
+    }
+    store64(mpt_dmark + 8 * mpt_n, mpt_dp);
+    store64(mpt_key + 8 * mpt_n, mpt_dp);
+    store64(mpt_klen + 8 * mpt_n, kl);
+    rlp_copy(mpt_dp, k, kl);
+    mpt_dp = mpt_dp + kl;
+    store64(mpt_val + 8 * mpt_n, mpt_dp);
+    store64(mpt_vlen + 8 * mpt_n, vl);
+    rlp_copy(mpt_dp, v, vl);
+    mpt_dp = mpt_dp + vl;
+    mpt_n = mpt_n + 1;
+    store64(mpt_dmark + 8 * mpt_n, mpt_dp);
+    return 0;
+}
+
+// Scratch: a stack in mpt_scr; callers restore mpt_sp after use.
+fn mpt_alloc(n: u64) -> u64 {
+    let p = mpt_sp;
+    let n8 = (n + 7) / 8 * 8;
+    if mpt_sp + n8 > mpt_scr + MPT_SCRATCH {
+        exit(72);
+    }
+    mpt_sp = mpt_sp + n8;
+    return p;
+}
+
+// -1, 0, 1 as 0, 1, 2: keys by bytes (a prefix sorts first), then by entry
+// index (insertion order).
+fn mpt_cmp(a: u64, b: u64) -> u64 {
+    let ka = load64(mpt_key + 8 * a);
+    let kb = load64(mpt_key + 8 * b);
+    let la = load64(mpt_klen + 8 * a);
+    let lb = load64(mpt_klen + 8 * b);
+    let i = 0;
+    while i < la && i < lb fuel 1099511627776 {
+        let x = load8(ka + i);
+        let y = load8(kb + i);
+        if x < y {
+            return 0;
+        }
+        if x > y {
+            return 2;
+        }
+        i = i + 1;
+    }
+    if la < lb {
+        return 0;
+    }
+    if la > lb {
+        return 2;
+    }
+    if a < b {
+        return 0;
+    }
+    if a > b {
+        return 2;
+    }
+    return 1;
+}
+
+fn mpt_same_key(a: u64, b: u64) -> u64 {
+    let la = load64(mpt_klen + 8 * a);
+    if la != load64(mpt_klen + 8 * b) {
+        return 0;
+    }
+    let ka = load64(mpt_key + 8 * a);
+    let kb = load64(mpt_key + 8 * b);
+    let i = 0;
+    while i < la fuel 1099511627776 {
+        if load8(ka + i) != load8(kb + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Bottom-up merge sort of the u64 array a[0..n) with tmp space t.
+fn mpt_sort(a: u64, t: u64, n: u64) -> u64 {
+    let w = 1;
+    let src = a;
+    let dst = t;
+    while w < n fuel 64 {
+        let lo = 0;
+        while lo < n fuel 1099511627776 {
+            let mid = lo + w;
+            if mid > n {
+                mid = n;
+            }
+            let hi = lo + 2 * w;
+            if hi > n {
+                hi = n;
+            }
+            let i = lo;
+            let j = mid;
+            let o = lo;
+            while o < hi fuel 1099511627776 {
+                let take_i = 0;
+                if i < mid {
+                    if j >= hi {
+                        take_i = 1;
+                    } else if mpt_cmp(load64(src + 8 * i), load64(src + 8 * j)) <= 1 {
+                        take_i = 1;
+                    }
+                }
+                if take_i == 1 {
+                    store64(dst + 8 * o, load64(src + 8 * i));
+                    i = i + 1;
+                } else {
+                    store64(dst + 8 * o, load64(src + 8 * j));
+                    j = j + 1;
+                }
+                o = o + 1;
+            }
+            lo = hi;
+        }
+        let s = src;
+        src = dst;
+        dst = s;
+        w = w * 2;
+    }
+    if src != a {
+        rlp_copy(a, src, 8 * n);
+    }
+    return 0;
+}
+
+// Sorted entry i (after dedupe) and its key nibbles.
+fn mpt_e(i: u64) -> u64 {
+    return load64(mpt_srt + 8 * i);
+}
+
+fn mpt_kn(e: u64) -> u64 {
+    return 2 * load64(mpt_klen + 8 * e);
+}
+
+fn mpt_nib(e: u64, i: u64) -> u64 {
+    let b = load8(load64(mpt_key + 8 * e) + i / 2);
+    if i % 2 == 0 {
+        return b >> 4;
+    }
+    return b & 15;
+}
+
+// RLP string of the hex-prefix encoding of e's nibbles [s, t).
+fn mpt_hp(out: u64, e: u64, s: u64, t: u64, leaf: u64) -> u64 {
+    let save = mpt_sp;
+    let n = t - s;
+    let hp = mpt_alloc(n / 2 + 1);
+    let flag = 0;
+    if leaf == 1 {
+        flag = 2;
+    }
+    let i = s;
+    let o = 1;
+    if n % 2 == 1 {
+        store8(hp, ((flag + 1) << 4) | mpt_nib(e, s));
+        i = s + 1;
+    } else {
+        store8(hp, flag << 4);
+    }
+    while i < t fuel 1099511627776 {
+        store8(hp + o, (mpt_nib(e, i) << 4) | mpt_nib(e, i + 1));
+        o = o + 1;
+        i = i + 2;
+    }
+    let w = rlp_put_bytes(out, hp, o);
+    mpt_sp = save;
+    return w;
+}
+
+// Reference to a child node encoded at c (cl bytes): itself under 32 bytes,
+// else the RLP string of its keccak.
+fn mpt_ref(out: u64, c: u64, cl: u64) -> u64 {
+    if cl < 32 {
+        return rlp_copy(out, c, cl);
+    }
+    store8(out, 0xa0);
+    st_keccak256(c, cl, out + 1);
+    return 33;
+}
+
+// Wrap payload p[0..pl) as an RLP list at out.
+fn mpt_wrap(out: u64, p: u64, pl: u64) -> u64 {
+    let h = rlp_put_hdr(out, 0xc0, pl);
+    rlp_copy(out + h, p, pl);
+    return h + pl;
+}
+
+// The node for sorted entries [lo, hi), which share their first d nibbles,
+// encoded at out; returns its length.
+fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
+    let save = mpt_sp;
+    let pay = mpt_alloc(mpt_node_max);
+    let p = pay;
+    let first = mpt_e(lo);
+    if hi - lo == 1 {
+        p = p + mpt_hp(p, first, d, mpt_kn(first), 1);
+        p = p + rlp_put_bytes(p, load64(mpt_val + 8 * first), load64(mpt_vlen + 8 * first));
+        let w = mpt_wrap(out, pay, p - pay);
+        mpt_sp = save;
+        return w;
+    }
+    let last = mpt_e(hi - 1);
+    let c = d;
+    let kf = mpt_kn(first);
+    let kl = mpt_kn(last);
+    while c < kf && c < kl fuel 1099511627776 {
+        if mpt_nib(first, c) != mpt_nib(last, c) {
+            break;
+        }
+        c = c + 1;
+    }
+    if c > d {
+        let child = mpt_alloc(mpt_node_max);
+        let cl = mpt_build(lo, hi, c, child);
+        p = p + mpt_hp(p, first, d, c, 0);
+        p = p + mpt_ref(p, child, cl);
+        let w = mpt_wrap(out, pay, p - pay);
+        mpt_sp = save;
+        return w;
+    }
+    // branch at depth d
+    let value = 0;
+    let has_value = 0;
+    let i = lo;
+    if kf == d {
+        value = first;
+        has_value = 1;
+        i = lo + 1;
+    }
+    let child = mpt_alloc(mpt_node_max);
+    let nb = 0;
+    while nb < 16 fuel 16 {
+        let j = i;
+        while j < hi fuel 1099511627776 {
+            if mpt_nib(mpt_e(j), d) != nb {
+                break;
+            }
+            j = j + 1;
+        }
+        if j == i {
+            store8(p, 0x80);
+            p = p + 1;
+        } else {
+            let cl = mpt_build(i, j, d + 1, child);
+            p = p + mpt_ref(p, child, cl);
+        }
+        i = j;
+        nb = nb + 1;
+    }
+    if i != hi {
+        exit(73);
+    }
+    if has_value == 1 {
+        p = p + rlp_put_bytes(p, load64(mpt_val + 8 * value), load64(mpt_vlen + 8 * value));
+    } else {
+        store8(p, 0x80);
+        p = p + 1;
+    }
+    let w = mpt_wrap(out, pay, p - pay);
+    mpt_sp = save;
+    return w;
+}
+
+// Root of the entries [m, mpt_n) into out[0..32).
+fn mpt_root(m: u64, out: u64) -> u64 {
+    let save = mpt_sp;
+    let n = mpt_n - m;
+    let idx = mpt_alloc(8 * n + 8);
+    let tmp = mpt_alloc(8 * n + 8);
+    let i = 0;
+    while i < n fuel 1099511627776 {
+        store64(idx + 8 * i, m + i);
+        i = i + 1;
+    }
+    mpt_sort(idx, tmp, n);
+    // keep the last op per key, then drop deletes
+    let k = 0;
+    let vmax = 0;
+    let kmax = 0;
+    i = 0;
+    while i < n fuel 1099511627776 {
+        let e = load64(idx + 8 * i);
+        let is_last = 1;
+        if i + 1 < n {
+            if mpt_same_key(e, load64(idx + 8 * (i + 1))) == 1 {
+                is_last = 0;
+            }
+        }
+        let vl = load64(mpt_vlen + 8 * e);
+        if is_last == 1 && vl > 0 {
+            store64(tmp + 8 * k, e);
+            k = k + 1;
+            if vl > vmax {
+                vmax = vl;
+            }
+            let kl = load64(mpt_klen + 8 * e);
+            if kl > kmax {
+                kmax = kl;
+            }
+        }
+        i = i + 1;
+    }
+    let saved_srt = mpt_srt;
+    let saved_max = mpt_node_max;
+    mpt_srt = tmp;
+    if k == 0 {
+        rlp_copy(out, mpt_eroot, 32);
+        mpt_srt = saved_srt;
+        mpt_sp = save;
+        return 0;
+    }
+    mpt_node_max = 640 + vmax + kmax + 64;
+    let node = mpt_alloc(mpt_node_max);
+    let nl = mpt_build(0, k, 0, node);
+    st_keccak256(node, nl, out);
+    mpt_srt = saved_srt;
+    mpt_node_max = saved_max;
+    mpt_sp = save;
+    return 0;
+}
+

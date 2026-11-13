@@ -101,5 +101,9 @@ for st in "fp 6" "tower 1" "curve 2" "pairing 1" "h2c 2" "minsig 1" "fr 6" "thre
   set -- $st
   python3 "$here/bls/vectors.py" $1 $2 11 > "$d/$1.txt"
 done
+# ripemd160, blake2f, bn254: the runners' generators at a small size
+python3 "$here/ripemd160/vectors.py" "$(fz ripemd160)/random.txt" 40 7 >/dev/null
+python3 "$here/blake2f/vectors.py" "$(fz blake2f)/random.txt" 40 7 >/dev/null
+python3 "$here/bn254/vectors.py" "$(fz bn254)/random.txt" 12 13 >/dev/null
 du -sh "$here"/*/frozen
 

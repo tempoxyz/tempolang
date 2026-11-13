@@ -1,0 +1,316 @@
+// RLP (Ethereum's Recursive Length Prefix) in tl0, shared by the node and
+// tl-store: one strict decoder and in-place encoders over arena bytes.
+// Prefixes rlp_ (functions), rd_ (decoder results), RLP_E_ (errors).
+//
+// Decoder (from the node lane's rlp.tl, unchanged): mirrors alloy_rlp's
+// canonical rules, so a decode followed by an encode of the decoded fields
+// gives the input bytes back exactly, and anything alloy_rlp rejects is
+// rejected here:
+// - a single byte below 0x80 must be encoded as itself (0x81 0x05 is an error);
+// - a long-form length must be above 55 and have no leading zero bytes;
+// - an item must fit in its enclosing list;
+// - an integer has no leading zero bytes (0x00 is not zero: zero is 0x80).
+// Every decoder function returns 0 or an error code (RLP_E_*); results go to
+// rd_*. Addresses are absolute: an item at p must end by lim.
+//   rlp_hdr / rlp_list / rlp_str / rlp_fixed / rlp_uint / rlp_u64 / rlp_bool
+//   rlp_check(buf, off, end): buf[off..end) is exactly one well-formed item,
+//   every nested item too (depth at most 1024)
+//
+// Encoders (rlp_put_*) write at an arena address and return the number of
+// bytes written: rlp_put_hdr, rlp_put_bytes, rlp_put_uint_be, rlp_put_u64,
+// with helpers rlp_copy, rlp_be_len, rlp_wr_be, rlp_put_hdr_len. The node's
+// stream encoder (enc_*, with fault injection) stays in src-tl/node/rlp.tl.
+
+const RLP_E_SHORT = 1;      // input too short
+const RLP_E_NONCANON1 = 2;  // single byte < 0x80 wrapped as a string
+const RLP_E_NONCANONSZ = 3; // long form for a short length, or leading zero in a length
+const RLP_E_OVERFLOW = 4;   // length does not fit
+const RLP_E_LIST = 5;       // expected a string, found a list
+const RLP_E_STRING = 6;     // expected a list, found a string
+const RLP_E_LEADZERO = 7;   // integer with a leading zero byte
+const RLP_E_TOOBIG = 8;     // integer or fixed field longer than allowed
+const RLP_E_LENGTH = 9;     // fixed-size field of the wrong length, or trailing bytes
+const RLP_E_CUSTOM = 10;    // a type-level check failed (Tempo validation, bad tag)
+
+// The last item read: its payload span, whether it is a list, where the item
+// ends (the next item's start) and, for integers, its value.
+var rd_off: u64;
+var rd_len: u64;
+var rd_list: u64;
+var rd_end: u64;
+var rd_val: u64;
+
+// Reads the item header at p (items must end by lim).
+fn rlp_hdr(p: u64, lim: u64) -> u64 {
+    if p >= lim {
+        return RLP_E_SHORT;
+    }
+    let b = load8(p);
+    if b < 0x80 {
+        rd_off = p;
+        rd_len = 1;
+        rd_list = 0;
+        rd_end = p + 1;
+        return 0;
+    }
+    let list = 0;
+    let short_base = 0x80;
+    if b >= 0xc0 {
+        list = 1;
+        short_base = 0xc0;
+    }
+    let n = b - short_base;
+    let off = p + 1;
+    let len = 0;
+    if n <= 55 {
+        len = n;
+        if list == 0 && n == 1 {
+            if off >= lim {
+                return RLP_E_SHORT;
+            }
+            if load8(off) < 0x80 {
+                return RLP_E_NONCANON1;
+            }
+        }
+    } else {
+        let nl = n - 55;
+        if nl > 7 {
+            return RLP_E_OVERFLOW;
+        }
+        if off + nl > lim {
+            return RLP_E_SHORT;
+        }
+        if load8(off) == 0 {
+            return RLP_E_NONCANONSZ;
+        }
+        let i = 0;
+        while i < nl fuel 8 {
+            len = (len << 8) | load8(off + i);
+            i = i + 1;
+        }
+        if len <= 55 {
+            return RLP_E_NONCANONSZ;
+        }
+        off = off + nl;
+    }
+    if len > lim - off {
+        return RLP_E_SHORT;
+    }
+    if off > lim {
+        return RLP_E_SHORT;
+    }
+    rd_off = off;
+    rd_len = len;
+    rd_list = list;
+    rd_end = off + len;
+    return 0;
+}
+
+fn rlp_list(p: u64, lim: u64) -> u64 {
+    let e = rlp_hdr(p, lim);
+    if e != 0 {
+        return e;
+    }
+    if rd_list == 0 {
+        return RLP_E_STRING;
+    }
+    return 0;
+}
+
+fn rlp_str(p: u64, lim: u64) -> u64 {
+    let e = rlp_hdr(p, lim);
+    if e != 0 {
+        return e;
+    }
+    if rd_list != 0 {
+        return RLP_E_LIST;
+    }
+    return 0;
+}
+
+// A string of exactly n bytes (an address, a hash, a bloom).
+fn rlp_fixed(p: u64, lim: u64, n: u64) -> u64 {
+    let e = rlp_str(p, lim);
+    if e != 0 {
+        return e;
+    }
+    if rd_len != n {
+        return RLP_E_LENGTH;
+    }
+    return 0;
+}
+
+// A canonical unsigned integer of at most maxb bytes; the span stays in
+// rd_off/rd_len (empty for zero), and rd_val holds it when it fits in u64.
+fn rlp_uint(p: u64, lim: u64, maxb: u64) -> u64 {
+    let e = rlp_str(p, lim);
+    if e != 0 {
+        return e;
+    }
+    if rd_len > maxb {
+        return RLP_E_TOOBIG;
+    }
+    if rd_len > 0 && load8(rd_off) == 0 {
+        return RLP_E_LEADZERO;
+    }
+    rd_val = 0;
+    if rd_len <= 8 {
+        let i = 0;
+        while i < rd_len fuel 8 {
+            rd_val = (rd_val << 8) | load8(rd_off + i);
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+fn rlp_u64(p: u64, lim: u64) -> u64 {
+    return rlp_uint(p, lim, 8);
+}
+
+// A bool as alloy encodes it: 0x80 (false) or 0x01 (true).
+fn rlp_bool(p: u64, lim: u64) -> u64 {
+    let e = rlp_uint(p, lim, 1);
+    if e != 0 {
+        return e;
+    }
+    if rd_val > 1 {
+        return RLP_E_CUSTOM;
+    }
+    return 0;
+}
+
+// ---- in-place encoders ----
+
+// Copy n bytes (word at a time; regions must not overlap).
+fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
+    let i = 0;
+    while i + 8 <= n fuel 1099511627776 {
+        store64(dst + i, load64(src + i));
+        i = i + 8;
+    }
+    while i < n fuel 8 {
+        store8(dst + i, load8(src + i));
+        i = i + 1;
+    }
+    return n;
+}
+
+// Bytes needed for v big-endian with no leading zeros (0 for v == 0).
+fn rlp_be_len(v: u64) -> u64 {
+    let n = 0;
+    while v > 0 fuel 9 {
+        n = n + 1;
+        v = v >> 8;
+    }
+    return n;
+}
+
+fn rlp_wr_be(out: u64, v: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 8 {
+        store8(out + i, (v >> (8 * (n - 1 - i))) & 0xff);
+        i = i + 1;
+    }
+    return n;
+}
+
+// Header for a payload of len bytes; base is 0x80 (string) or 0xc0 (list).
+fn rlp_put_hdr(out: u64, base: u64, len: u64) -> u64 {
+    if len <= 55 {
+        store8(out, base + len);
+        return 1;
+    }
+    let ll = rlp_be_len(len);
+    store8(out, base + 55 + ll);
+    rlp_wr_be(out + 1, len, ll);
+    return 1 + ll;
+}
+
+fn rlp_put_hdr_len(len: u64) -> u64 {
+    if len <= 55 {
+        return 1;
+    }
+    return 1 + rlp_be_len(len);
+}
+
+// The string src[0..n].
+fn rlp_put_bytes(out: u64, src: u64, n: u64) -> u64 {
+    if n == 1 {
+        let b = load8(src);
+        if b < 0x80 {
+            store8(out, b);
+            return 1;
+        }
+    }
+    let h = rlp_put_hdr(out, 0x80, n);
+    rlp_copy(out + h, src, n);
+    return h + n;
+}
+
+// A big-endian unsigned integer src[0..n]: leading zero bytes are dropped
+// (zero encodes as the empty string 0x80).
+fn rlp_put_uint_be(out: u64, src: u64, n: u64) -> u64 {
+    let s = 0;
+    while s < n fuel 1099511627776 {
+        if load8(src + s) != 0 {
+            break;
+        }
+        s = s + 1;
+    }
+    return rlp_put_bytes(out, src + s, n - s);
+}
+
+fn rlp_put_u64(out: u64, v: u64) -> u64 {
+    if v == 0 {
+        store8(out, 0x80);
+        return 1;
+    }
+    if v < 0x80 {
+        store8(out, v);
+        return 1;
+    }
+    let n = rlp_be_len(v);
+    store8(out, 0x80 + n);
+    rlp_wr_be(out + 1, v, n);
+    return 1 + n;
+}
+
+// ---- whole-item validation ----
+
+const RLP_E_TRAILING = 11;  // bytes after the item
+const RLP_E_DEPTH = 12;     // lists nested deeper than 1024
+
+fn rlp_check_at(p: u64, lim: u64, depth: u64) -> u64 {
+    if depth > 1024 {
+        return RLP_E_DEPTH;
+    }
+    let e = rlp_hdr(p, lim);
+    if e != 0 {
+        return e;
+    }
+    if rd_end != lim {
+        return RLP_E_TRAILING;
+    }
+    if rd_list == 1 {
+        let q = rd_off;
+        let qe = rd_end;
+        while q < qe fuel 1099511627776 {
+            let e2 = rlp_hdr(q, qe);
+            if e2 != 0 {
+                return e2;
+            }
+            let nx = rd_end;
+            let e3 = rlp_check_at(q, nx, depth + 1);
+            if e3 != 0 {
+                return e3;
+            }
+            q = nx;
+        }
+    }
+    return 0;
+}
+
+fn rlp_check(buf: u64, off: u64, end: u64) -> u64 {
+    return rlp_check_at(buf + off, buf + end, 0);
+}

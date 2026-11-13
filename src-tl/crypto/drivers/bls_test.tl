@@ -291,7 +291,12 @@ fn run_op3(op: u64) -> u64 {
 // Bench ops: op 0x40 n a b: n Fp muls; 0x41 n P Q: n pairings;
 // 0x42 n sig pk H: n MinSig verifies; 0x43 n P k: n G1 ct scalar mults;
 // 0x44 n #msg: n hash_to_G1; 0x45 n sig pk #msg: n message-level MinSig
-// verifies (hash included); 0x46 n a: n Fp squarings.
+// verifies (hash included); 0x46 n a: n Fp squarings; 0x47 / 0x48 / 0x49
+// / 0x4a n a..: n Fp12 products, cyclotomic squarings, sparse line
+// products, Fp2 products (bls5 microbenches, accumulating into the temp);
+// 0x4b n sig pk H: n cold-key MinSig verifies (the key's line cache is
+// emptied before each, so every verify decompresses, subgroup-checks and
+// precomputes the key's lines).
 fn run_bench(op: u64) -> u64 {
     let a = D_IN;
     let t = D_TMP;
@@ -306,6 +311,18 @@ fn run_bench(op: u64) -> u64 {
         if op == 68 { hash_to_g1(t, bt_addr[0], bt_len[0], h2c_dstpop, 43); }
         if op == 69 { minsig_verify_msg(r + 1, r + 2, bt_addr[0], bt_len[0]); }
         if op == 70 { ct_fp_sqr(t, a + 1); }
+        if op == 71 { ct_fp12_mul(t, t, a + 1); }
+        if op == 72 { bp_cyc_sqr(t, t); }
+        if op == 73 { bp_fp12_mul_line(t, a + 1); }
+        if op == 74 { ct_fp2_mul(t, t, a + 1); }
+        if op == 75 {
+            let c = 0;
+            while c < BL_NCACHE fuel 8 {
+                bl_cvalid[c] = 0;
+                c = c + 1;
+            }
+            minsig_verify(r + 1, r + 2, a + 4);
+        }
         i = i + 1;
     }
     return 1;
