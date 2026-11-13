@@ -11,6 +11,8 @@
 //   C <kind> <epoch> <view> <parent> <payload> <certificate hex>
 //   M <vote hex> / K <certificate hex>    a recorded run in delivery order
 //   F <view> <payload>                    expected finalized, in order
+//                                         (finalization certificates
+//                                         reach node_finalized intact)
 // V and C lines are decoded, checked field by field, re-encoded byte for
 // byte, and mutated (truncated, extended, bad tag, non-canonical varint) to
 // check rejection; with verification linked in (drivers/simplex_cwv_on.tl)
@@ -38,6 +40,10 @@ var cwt_neg: u64;
 var cwt_ver: u64;
 var cwt_rep_msgs: u64;
 var cwt_exp_n: u64;
+var cwt_got_cert: u64;
+// "quick": with BLS linked in, verify only the first vote and the first
+// three certificates (the tampered one included), for the fast test.
+var cwt_quick: u64;
 var cwt_exp_view: [u64; 64];
 var cwt_exp_dig: u64;
 var cwt_got_n: u64;
@@ -183,7 +189,7 @@ fn cwt_do_vote() -> u64 {
         return cwt_bad(3);
     }
     cwt_rt = cwt_rt + 1;
-    if cwt_have_keys == 1 && cwt_verify_on() == 1 {
+    if cwt_have_keys == 1 && cwt_verify_on() == 1 && (cwt_quick == 0 || cwt_ver == 0) {
         if cwt_verify_vote(cwt_pks + 96 * signer) != 1 {
             return cwt_bad(4);
         }
@@ -226,7 +232,7 @@ fn cwt_do_cert() -> u64 {
         return cwt_bad(13);
     }
     cwt_rt = cwt_rt + 1;
-    if cwt_have_keys == 1 && cwt_verify_on() == 1 {
+    if cwt_have_keys == 1 && cwt_verify_on() == 1 && (cwt_quick == 0 || cwt_ver < 4) {
         if cwt_verify_cert(cwt_ident) != 1 {
             return cwt_bad(14);
         }
@@ -253,16 +259,16 @@ fn cwt_do_replay(cert: u64) -> u64 {
         if cw_decode_cert(cwt_tmp, n) != 1 {
             return cwt_bad(31);
         }
-        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_verify_cert(cwt_ident) != 1 {
+        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_cert(cwt_ident) != 1 {
             return cwt_bad(32);
         }
         sx_select(0);
-        sx_on_cert(cwt_now, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload);
+        sx_on_cert(cwt_now, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload, cwt_tmp, n);
     } else {
         if cw_decode_vote(cwt_tmp, n) != 1 {
             return cwt_bad(33);
         }
-        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_verify_vote(cwt_pks + 96 * cw_signer) != 1 {
+        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_vote(cwt_pks + 96 * cw_signer) != 1 {
             return cwt_bad(34);
         }
         sx_select(0);
@@ -271,7 +277,11 @@ fn cwt_do_replay(cert: u64) -> u64 {
     return 0;
 }
 
-fn node_propose(parent: u64, view: u64, out: u64) -> u64 {
+fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    return 0;
+}
+
+fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return 0;
 }
 
@@ -283,7 +293,18 @@ fn node_certify(digest: u64) -> u64 {
     return 1;
 }
 
-fn node_finalized(digest: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    // A finalization certificate handed over must be this view's, for this
+    // digest (and verify, with BLS linked in).
+    if cert != 0 {
+        cwt_got_cert = cwt_got_cert + 1;
+        if cw_decode_cert(cert, certlen) != 1 || cw_kind != CW_FINALIZE || cw_view != view || cw_epoch != epoch || sx_eq(cw_payload, digest, 32) != 1 {
+            return cwt_bad(41);
+        }
+        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_cert(cwt_ident) != 1 {
+            return cwt_bad(42);
+        }
+    }
     if cwt_got_n < 64 {
         cwt_got_view[cwt_got_n] = view;
         sx_copy(cwt_got_dig + 32 * cwt_got_n, digest, 32);
@@ -318,6 +339,9 @@ fn main() -> u64 {
     let from_stdin = 0;
     if argc() > 1 {
         argv(1, cwt_arg, 0, 8);
+        if cwt_arg[0] == 'q' {
+            cwt_quick = 1;
+        }
         if cwt_arg[0] == '-' {
             from_stdin = 1;
         }
@@ -332,13 +356,8 @@ fn main() -> u64 {
         }
         cwt_len = len;
     } else {
-        cwt_buf = arena_alloc(CWF_LEN + 8);
-        let i = 0;
-        while i < CWF_LEN fuel 1048576 {
-            store8(cwt_buf + i, cwf_text[i]);
-            i = i + 1;
-        }
-        cwt_len = CWF_LEN;
+        cwt_buf = arena_alloc(1048576);
+        cwt_len = cwf_load(cwt_buf, 1048576);
     }
     let g = arena_alloc(32);
     sx_init(0, 4, 4, 1, 1, 0, 1000, g);
@@ -394,6 +413,7 @@ fn main() -> u64 {
     cwt_word(0x796669726576); put_num(cwt_ver);
     cwt_word(0x79616c706572); put_num(cwt_rep_msgs);
     cwt_word(0x6c616e6966); put_num(matched); put('/'); put_num(cwt_exp_n);
+    cwt_word(0x7472656366); put_num(cwt_got_cert);
     if cwt_fail == 0 {
         put(' '); put('o'); put('k');
     }

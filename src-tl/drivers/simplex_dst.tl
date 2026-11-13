@@ -26,7 +26,15 @@
 // voter enters must be reachable by the model's advance, finalize or jump
 // actions. A crash applies the model's K_CRASH and clears j's knowledge.
 // Same schedule -> same votes: a voter vote the model forbids, or a view
-// the model cannot reach, is a differential failure.
+// the model cannot reach, is a differential failure. Both read 2f+1
+// finalize votes as a notarization (proto/simplex.tl notarized), so the
+// harness grants the model nothing.
+//
+// node_verify and node_certify answer pending (2) one time in four (their
+// own generator; counted in pend=): the voter must ask again later and
+// never block, and a view whose proposal stays pending times out. Each
+// node_verify / node_certify / node_propose also checks the voter's hook
+// context (sx_hook_*: epoch, view, parent view, leader; hk= counts them).
 //
 // Safety: every finalized digest any voter reports (ancestors included)
 // must sit on one chain: one block per height across all nodes.
@@ -57,7 +65,9 @@ var d_votes: u64;
 var d_fin: u64;
 var d_crash: u64;
 var d_deliv: u64;
-var d_inferred: u64;
+var d_pend: u64;
+var d_hook: u64;
+var d_prng: u64;
 var d_finat: [u64; MAXB];
 var d_dig: u64;
 var d_gen: u64;
@@ -99,7 +109,22 @@ fn blk_of(dig: u64) -> u64 {
 
 // --- hooks -------------------------------------------------------------------
 
-fn node_propose(parent: u64, view: u64, out: u64) -> u64 {
+// The voter's hook context (sx_hook_*) must name the call's view, the
+// parent's view and the view's leader (the model's leader; the voter itself
+// when proposing); a mismatch is a differential failure (code 70).
+fn dhook(v: u64, pv: u64, leader: u64) -> u64 {
+    d_hook = d_hook + 1;
+    if sx_hook_epoch != 0 || sx_hook_view != v || sx_hook_parent_view != pv || sx_hook_leader != leader {
+        diff_fail(70);
+    }
+    return 0;
+}
+
+fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if sx_me[sx_inst] != (view + loff) % N {
+        diff_fail(71);
+    }
+    dhook(view, b_view[blk_of(parent)], sx_me[sx_inst]);
     if view > dviews {
         return 0;
     }
@@ -115,7 +140,29 @@ fn node_propose(parent: u64, view: u64, out: u64) -> u64 {
     return 0;
 }
 
+// Pending answers (2) come from their own generator, so the schedule's
+// random stream does not depend on how often the voter asks again.
+fn dpending() -> u64 {
+    d_prng = wadd(d_prng, 0x9e3779b97f4a7c15);
+    let z = d_prng;
+    z = wmul(z ^ (z >> 30), 0xbf58476d1ce4e5b9);
+    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
+    z = z ^ (z >> 31);
+    if z % 4 == 0 {
+        d_pend = d_pend + 1;
+        return 1;
+    }
+    return 0;
+}
+
 fn node_verify(parent: u64, digest: u64) -> u64 {
+    let bv = blk_of(digest);
+    if bv != 0 && bv < nblocks {
+        dhook(b_view[bv], b_view[blk_of(parent)], (b_view[bv] + loff) % N);
+    }
+    if dpending() == 1 {
+        return 2;
+    }
     let b = blk_of(digest);
     if b == 0 || b >= nblocks || b_parent[b] != blk_of(parent) {
         return 0;
@@ -124,11 +171,22 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
 }
 
 fn node_certify(digest: u64) -> u64 {
+    let bc = blk_of(digest);
+    if bc != 0 && bc < nblocks {
+        dhook(b_view[bc], b_view[b_parent[bc]], (b_view[bc] + loff) % N);
+    }
+    if dpending() == 1 {
+        return 2;
+    }
     return 1;
 }
 
+fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    return 0;
+}
+
 // Safety oracle: b and its ancestors must agree with every earlier report.
-fn node_finalized(digest: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     d_fin = d_fin + 1;
     let x = blk_of(digest);
     if x >= nblocks || b_view[x] != view {
@@ -378,42 +436,7 @@ fn ddeliver(k: u64) -> u64 {
     }
     sx_select(j);
     sx_on_vote(dnow, kind, from, 0, v, parent, dig_of(b));
-    if j < H && kind == SX_FINALIZE {
-        dfin_implies_notar(j, b);
-    }
     dprocess(j);
-    return 0;
-}
-
-// The voter (like commonware) reads 2f+1 finalize votes for b as b being
-// notarized: 2f+1 finalizers include f+1 honest ones, each of which saw b
-// notarized. The model has no such inference (it needs the notarize votes
-// themselves), so the harness grants it: once j knows 2f+1 finalize votes
-// for b and not b's notarization, model j learns a notarize vote for b from
-// each of those finalizers. Counted in d_inferred.
-fn dfin_implies_notar(j: u64, b: u64) -> u64 {
-    kmode = 1;
-    kself = j;
-    if notarized(b) == 1 {
-        return 0;
-    }
-    let c = 0;
-    let i = 0;
-    while i < N fuel N {
-        c = c + k_fin(i, b);
-        i = i + 1;
-    }
-    if c < 3 {
-        return 0;
-    }
-    i = 0;
-    while i < N fuel N {
-        if i != j && k_fin(i, b) == 1 {
-            r_notar[(j * N + i) * MAXB + b] = 1;
-        }
-        i = i + 1;
-    }
-    d_inferred = d_inferred + 1;
     return 0;
 }
 
@@ -500,6 +523,7 @@ fn dcrash() -> u64 {
 
 fn dst_one(seed: u64, views: u64, m: u64, steps: u64) -> u64 {
     drng = seed;
+    d_prng = seed ^ 0x5bd1e9955bd1e995;
     dviews = views;
     sx_mutant = m;
     proto_setup(views, seed % 4, 0);
@@ -611,7 +635,8 @@ fn main() -> u64 {
             d_votes = 0;
             d_crash = 0;
             d_deliv = 0;
-            d_inferred = 0;
+            d_pend = 0;
+            d_hook = 0;
             let s = 0;
             while s < seeds fuel 1073741824 {
                 if dst_one(base + s, views, m, 20000) == 1 {
@@ -632,7 +657,8 @@ fn main() -> u64 {
             put(' '); put('v'); put('o'); put('t'); put('e'); put('s'); put('='); put_num(d_votes);
             put(' '); put('d'); put('e'); put('l'); put('='); put_num(d_deliv);
             put(' '); put('c'); put('r'); put('a'); put('s'); put('h'); put('='); put_num(d_crash);
-            put(' '); put('i'); put('n'); put('f'); put('='); put_num(d_inferred);
+            put(' '); put('p'); put('e'); put('n'); put('d'); put('='); put_num(d_pend);
+            put(' '); put('h'); put('k'); put('='); put_num(d_hook);
             if first != DNONE {
                 put(' '); put('s'); put('e'); put('e'); put('d'); put('='); put_num(first);
                 put(' '); put('c'); put('o'); put('d'); put('e'); put('='); put_num(code);

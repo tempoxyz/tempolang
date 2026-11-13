@@ -1,0 +1,193 @@
+// A blocking commonware-stream connection over a TCP socket (net/stream.tl
+// + net/sock.tl): the SAKE exchange as commonware_stream::sake::Sake does it
+// (prelude, Syn, SynAck, Ack, each frame bounded by its fixed size) and CUPS
+// records. Build after net/stream.tl and net/sock.tl. Names nc_.
+//   nc_dial(c, fd, sv, cv, sk, ns, nsn, peer) -> 0 | NS_E_* | NC_E_IO
+//   nc_listen(c, fd, sv, cv, sk, ns, nsn, want) -> 0 | ...  want: the
+//       expected dialer key (the bouncer), or 0 to accept any; the
+//       dialer's key is then at c + NS_PEER
+//   nc_send(c, fd, msg, n) -> 0 | NC_E_IO
+//   nc_recv(c, fd, out, cap, ms) -> length | NS_FAIL (error) | NC_TIMEOUT
+// Timestamps: a peer's must lie in [now - NC_AGE, now + NC_BOUND) as
+// commonware's Sake checks it (Tempo's defaults: handshake_stale_after and
+// synchrony_bound; 10 s and 5 s here). The ephemeral secret comes from
+// getrandom. Handshake reads time out after NC_HS_MS.
+
+const NC_E_IO = 7;
+const NC_TIMEOUT = 18446744073709551614;
+const NC_AGE = 10000;
+const NC_BOUND = 5000;
+const NC_HS_MS = 10000;
+
+var nc_esk: [u8; 32];
+var nc_buf: [u8; 512];
+var nc_msg: [u8; 512];
+
+fn nc_init(c: u64, sv: u64, cv: u64, sk: u64) -> u64 {
+    let now = sk_now_ms();
+    let lo = 0;
+    if now > NC_AGE {
+        lo = now - NC_AGE;
+    }
+    sk_random(bufaddr(nc_esk), 32);
+    ns_init(c, sv, cv, sk, now, lo, now + NC_BOUND, bufaddr(nc_esk));
+    return 0;
+}
+
+fn nc_send_frame(fd: u64, msg: u64, n: u64) -> u64 {
+    let k = ns_frame(bufaddr(nc_buf), msg, n);
+    return sk_write_all(fd, bufaddr(nc_buf), k);
+}
+
+// A handshake frame of exactly want bytes into nc_msg; 0 ok.
+fn nc_recv_frame(fd: u64, want: u64) -> u64 {
+    ns_vreset();
+    let i = 0;
+    while i < 5 fuel 5 {
+        if sk_read_exact(fd, bufaddr(nc_buf) + i, 1, NC_HS_MS) != 0 {
+            return NC_E_IO;
+        }
+        let r = ns_vfeed(nc_buf[i]);
+        i = i + 1;
+        if r == 2 {
+            return NS_E_FRAME;
+        }
+        if r == 1 {
+            if ns_vval != want {
+                return NS_E_FRAME;
+            }
+            if sk_read_exact(fd, bufaddr(nc_msg), want, NC_HS_MS) != 0 {
+                return NC_E_IO;
+            }
+            return 0;
+        }
+    }
+    return NS_E_FRAME;
+}
+
+fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: u64) -> u64 {
+    nc_init(c, sv, cv, sk);
+    if nc_send_frame(fd, c + NS_PK, 32) != 0 {
+        return NC_E_IO;
+    }
+    let syn = arena_alloc(NS_SYN);
+    ns_dial_start(c, ns, nsn, peer, syn);
+    if nc_send_frame(fd, syn, NS_SYN) != 0 {
+        return NC_E_IO;
+    }
+    let r = nc_recv_frame(fd, NS_SYNACK);
+    if r != 0 {
+        return r;
+    }
+    let ack = arena_alloc(NS_ACK);
+    r = ns_dial_end(c, bufaddr(nc_msg), ack);
+    if r != 0 {
+        return r;
+    }
+    if nc_send_frame(fd, ack, NS_ACK) != 0 {
+        return NC_E_IO;
+    }
+    return 0;
+}
+
+fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want: u64) -> u64 {
+    let r = nc_recv_frame(fd, 32);
+    if r != 0 {
+        return r;
+    }
+    let peer = arena_alloc(32);
+    ns_copy(peer, bufaddr(nc_msg), 32);
+    if want != 0 {
+        if ns_eq(peer, want, 32) == 0 {
+            return NS_E_PEER;
+        }
+    }
+    r = nc_recv_frame(fd, NS_SYN);
+    if r != 0 {
+        return r;
+    }
+    // the clock is read after the Syn arrives, as commonware does
+    nc_init(c, sv, cv, sk);
+    let sa = arena_alloc(NS_SYNACK);
+    r = ns_listen_start(c, ns, nsn, peer, bufaddr(nc_msg), sa);
+    if r != 0 {
+        return r;
+    }
+    if nc_send_frame(fd, sa, NS_SYNACK) != 0 {
+        return NC_E_IO;
+    }
+    r = nc_recv_frame(fd, NS_ACK);
+    if r != 0 {
+        return r;
+    }
+    return ns_listen_end(c, bufaddr(nc_msg));
+}
+
+var nc_out: u64;
+var nc_cap: u64;
+var nc_hdr: [u8; 32];
+
+fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
+    if nc_cap < n + 64 {
+        nc_cap = n + 65536;
+        nc_out = arena_alloc(nc_cap);
+    }
+    let k = ns_seal(c, msg, n, nc_out);
+    if sk_write_all(fd, nc_out, k) != 0 {
+        return NC_E_IO;
+    }
+    return 0;
+}
+
+// One record into out (cap bytes of plaintext at most); waits up to ms for
+// its first byte.
+fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
+    let w = sk_wait(fd, ms);
+    if w == 0 {
+        return NC_TIMEOUT;
+    }
+    if w == 2 {
+        return NS_FAIL;
+    }
+    let hdr = bufaddr(nc_hdr);
+    let n16 = 0;
+    if load64(c + NS_CV) == 0 {
+        ns_vreset();
+        let i = 0;
+        let done = 0;
+        while i < 5 && done == 0 fuel 5 {
+            if sk_read_exact(fd, hdr + i, 1, NC_HS_MS) != 0 {
+                return NS_FAIL;
+            }
+            let r = ns_vfeed(load8(hdr + i));
+            i = i + 1;
+            if r == 2 {
+                return NS_FAIL;
+            }
+            if r == 1 {
+                done = 1;
+            }
+        }
+        if done == 0 || ns_vval < 16 || ns_vval > cap + 16 {
+            return NS_FAIL;
+        }
+        n16 = ns_vval;
+    } else {
+        if sk_read_exact(fd, hdr, 20, NC_HS_MS) != 0 {
+            return NS_FAIL;
+        }
+        let n = ns_v1_open_hdr(c, hdr);
+        if n == NS_FAIL || n > cap {
+            return NS_FAIL;
+        }
+        n16 = n + 16;
+    }
+    if nc_cap < n16 + 64 {
+        nc_cap = n16 + 65536;
+        nc_out = arena_alloc(nc_cap);
+    }
+    if sk_read_exact(fd, nc_out, n16, NC_HS_MS) != 0 {
+        return NS_FAIL;
+    }
+    return ns_open_body(c, nc_out, n16, out);
+}
