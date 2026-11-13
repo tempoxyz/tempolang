@@ -12,6 +12,10 @@
 //   cwv_vote(pk)             the last cw_decode_vote'd vote, both signatures
 //   cwv_cert(identity)       the last cw_decode_cert'd certificate
 // Each returns 1 when both signatures verify. cwv_n counts pairings checks.
+// The two signatures of an attestation share the signer's key, so they are
+// checked together: e(s1 + r s2, g2) == e(H1 + r H2, pk) with r a 64-bit
+// coefficient bound to both signatures (sha256 of them), one two-pairing
+// check instead of two (cwv_n counts it once).
 
 const CWV_SIG = 8100;
 const CWV_SEED = 8101;
@@ -85,11 +89,95 @@ fn cwv_pair(sig: u64, pk: u64, k: u64, msg: u64, mlen: u64) -> u64 {
     return minsig_verify_ns(CWV_SIG, CWV_PK, cwv_ns + 64 * k, cwv_nslen[k], msg, mlen);
 }
 
-fn cwv_both(pk: u64) -> u64 {
-    if cwv_pair(cw_vsig, pk, cw_kind, cw_msg, cw_msglen) != 1 {
+// H(union_unique(ns_k, msg)) into H_T + 32 (affine G1), as minsig_verify_ns.
+fn cwv_hash(k: u64, msg: u64, mlen: u64) -> u64 {
+    let ns = cwv_ns + 64 * k;
+    let nslen = cwv_nslen[k];
+    let vb = h2c_buf + 512;
+    let v = nslen;
+    let n = 0;
+    while v >= 128 fuel 10 {
+        store8(vb + n, (v & 127) | 128);
+        v = v >> 7;
+        n = n + 1;
+    }
+    store8(vb + n, v);
+    let ub = h2c_buf + 256;
+    xmd3(vb, n + 1, ns, nslen, msg, mlen, h2c_dstpop, 43, 128, ub);
+    h2c_field_from_uniform(H_T + 30, ub);
+    h2c_finish(H_T + 32, H_T + 30);
+    return 0;
+}
+
+const CWV_S1 = 8150;
+const CWV_S2 = 8152;
+const CWV_J1 = 8154;
+const CWV_J2 = 8157;
+const CWV_J3 = 8160;
+const CWV_H1 = 8163;
+const CWV_SA = 8165;
+const CWV_HA = 8167;
+var cwv_rb: [u8; 96];
+
+// Decompress and subgroup-check the 48-byte signature at sig into affine a
+// and projective j; 1 ok.
+fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
+    cwv_load(CWV_SIG, sig, 48);
+    if g1_decompress(a, CWV_SIG) != 1 {
         return 0;
     }
-    return cwv_pair(cw_ssig, pk, 3, cw_round, cw_roundlen);
+    ct_g1_from_affine(j, a);
+    return g1_in_subgroup(j);
+}
+
+fn cwv_both(pk: u64) -> u64 {
+    cwv_load(CWV_PK, pk, 48);
+    cwv_load(CWV_PK + 1, pk + 48, 48);
+    let lt = bls_pk_lines(CWV_PK);
+    if lt == 0 {
+        return 0;
+    }
+    if cwv_g1(cw_vsig, CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig, CWV_S2, CWV_J2) != 1 {
+        return 0;
+    }
+    let i = 0;
+    while i < 48 fuel 48 {
+        cwv_rb[i] = load8(cw_vsig + i);
+        cwv_rb[48 + i] = load8(cw_ssig + i);
+        i = i + 1;
+    }
+    sha256_mem(bufaddr(cwv_rb), 96);
+    let r = 1;
+    i = 0;
+    while i < 8 fuel 8 {
+        r = (r << 8) | s2out[i];
+        i = i + 1;
+    }
+    r = r | 1;
+    // H1 + r H2
+    cwv_hash(cw_kind, cw_msg, cw_msglen);
+    ct_fp_copy(CWV_H1, H_T + 32);
+    ct_fp_copy(CWV_H1 + 1, H_T + 33);
+    cwv_hash(3, cw_round, cw_roundlen);
+    ct_g1_from_affine(CWV_J3, H_T + 32);
+    g1_mul_u64_pub(CWV_J3, CWV_J3, r);
+    ct_g1_from_affine(H_P + 6, CWV_H1);
+    ct_g1_add(H_P + 9, H_P + 6, CWV_J3);
+    ct_g1_to_affine(CWV_HA, H_P + 9);
+    // s1 + r s2
+    g1_mul_u64_pub(CWV_J2, CWV_J2, r);
+    ct_g1_add(H_P + 6, CWV_J1, CWV_J2);
+    if ct_g1_to_affine(CWV_SA, H_P + 6) == 1 {
+        return 0;
+    }
+    ct_fp_copy(PAIR_P, CWV_SA);
+    ct_fp_neg(PAIR_P + 1, CWV_SA + 1);
+    ct_fp_copy(PAIR_P + 2, CWV_HA);
+    ct_fp_copy(PAIR_P + 3, CWV_HA + 1);
+    bl_lb[0] = bl_gen_lines();
+    bl_lb[1] = lt;
+    cwv_n = cwv_n + 1;
+    return pairing_check_multi(2);
 }
 
 fn cwv_vote(pk: u64) -> u64 {
