@@ -265,6 +265,13 @@ fn state_destroy(addr20: u64) -> u64 {
     return IF_OK;
 }
 
+// node/iface.tl: 1 when addr20 exists (in the parent state and not
+// destroyed, or written this block), else 0. The stub answers 0, so an
+// empty account is treated as absent (as before state_exists).
+fn state_exists(addr20: u64) -> u64 {
+    return 0;
+}
+
 // node/iface.tl: 1 when addr20 has any non-zero storage slot (storage root
 // != empty root) in parent state + block writes, else 0 (missing too).
 fn state_has_storage(addr20: u64) -> u64 {

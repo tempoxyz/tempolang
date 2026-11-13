@@ -30,13 +30,12 @@ fn exec_init() -> u64 {
     ev_init();       // frame heap mmap, ev_* scratch, code-analysis cache
     tz_init();
     tp_init();
+    fk_init();       // forks.tl scratch and the Zone runtime decode buffer
     lg_init();
     pc_init();       // pc_out, pc_blk, the hash memo
     pcb_alloc();
     pcm_init();
     pck_init();
-    pcj_build();
-    pjs_build();
-    pjn_have();                      // builds the SHA-NI path and probes cpuid once
+    pc_jit_init();   // b2f_jit, xj_sha256, the SHA-NI path and its cpuid probe
     return 0;
 }

@@ -567,7 +567,7 @@ fn dp_bytes(t: u64) -> u64 {
 }
 
 fn dp_case_start(ls: u64, le: u64) -> u64 {
-    st_reset();
+    sx_reset();
     tx_reset();
     let i = 0;
     while i < ENV_N fuel 64 {

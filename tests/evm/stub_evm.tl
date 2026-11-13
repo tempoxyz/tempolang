@@ -54,7 +54,7 @@ var sb_n: u64;
 var sb_sto: u64;   // 72-byte records: account, key word, value word
 var sb_ns: u64;
 
-fn st_reset() -> u64 {
+fn sx_reset() -> u64 {
     if sb_acc == 0 {
         sb_acc = arena_alloc(SB_ACCTS * 96);
         sb_sto = arena_alloc(SB_SLOTS * 72);

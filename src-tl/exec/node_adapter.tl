@@ -14,6 +14,10 @@
 // addresses whose slots were never loaded.
 
 var na_inited: u64;
+var na_full_state: u64;    // 1 when the node answers account absence authoritatively (full state or witness):
+                           // enables the EIP-2935 skip and the fork-marker deploys
+var na_genesis_fork: u64;  // TEMPO_x of the chain's genesis timestamp, set by the node; 0 (unknown)
+                           // counts as pre-T13, so Zone runtime upgrades apply whenever live
 var na_w: u64;            // scratch words na_w + 32k, k < 16
 var na_b: u64;            // 64 scratch bytes
 var na_logs: u64;         // 8 bytes: the empty log list
@@ -82,9 +86,10 @@ fn exec_block_begin(env: u64) -> u64 {
     tempo_set_millis(load64(env + TPE_MILLIS));
     tp_env_ext = env;
     tp_miss = 0;
-    st_reset();
+    sx_reset();
     tp_miss = 1;                     // every first access loads from state_*
     na_eip2935(env);
+    na_fork_markers();
     return IF_OK;
 }
 
@@ -118,7 +123,43 @@ fn na_eip2935(env: u64) -> u64 {
         store8(k + 31 - i, (slot >> (8 * i)) & 255);
         i = i + 1;
     }
+    // The system call changes nothing when the history contract has no code
+    // (alloy-evm apply_blockhashes_contract_call; presto's early blocks).
+    // Only a node with the full state (na_full_state = 1, set by the node
+    // before exec_block_begin) can say the contract is absent; a prestate
+    // table answers 'empty' for anything it lacks, so there exec writes and
+    // the node reports the root as unavailable.
+    if na_full_state == 1 {
+        let bal = na_tw(3);
+        let ch = na_tw(4);
+        if state_account(a, bal, ch) == IF_OK {
+            let empty = 1;
+            i = 0;
+            while i < 32 && empty == 1 fuel 32 {
+                if load8(ch + i) != tp_empty_hash_byte(i) {
+                    empty = 0;
+                }
+                i = i + 1;
+            }
+            if empty == 1 {
+                return 0;
+            }
+        }
+    }
     state_sstore(a, k, env + TPE_PARENT_HASH);
+    return 0;
+}
+
+// Fork-boundary writes (forks.tl tempo_fork_markers: 0xef markers, the T10
+// zone factory, Zone runtime upgrades), every block. Chains starting at a
+// fork (devnets) need them on block 1. Absence must be authoritative, so
+// only with na_full_state. The fork is tz_tempo (tx_set_tempo of this
+// block); gas_tempo is only set when the first tx starts.
+fn na_fork_markers() -> u64 {
+    if na_full_state == 0 {
+        return 0;
+    }
+    tempo_fork_markers(tz_tempo, na_genesis_fork);
     return 0;
 }
 

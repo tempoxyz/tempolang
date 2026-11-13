@@ -1,5 +1,4 @@
 src-tl/exec/precompile.tl
-src-tl/exec/pc_fast.tl
 src-tl/exec/pc_jit.tl
 src-tl/exec/pc_bn.tl
 src-tl/exec/pc_modexp.tl
