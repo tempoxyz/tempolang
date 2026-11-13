@@ -295,6 +295,64 @@ and fee distribution checked for gas, receipts and post-state). Set
 `WS_DEBUG = 1` in `state_store.tl` to print a block's write set and witness
 misses when a root differs.
 
+## Mixed devnet
+
+`scripts/mixnet/` runs one Tempo devnet whose validators and followers are
+three clients: tempo (the Rust reference), the tempolang node and zempo
+(tempoxyz/zempo, the Zig node, built outside this repository). It is plain
+shell.
+
+- **genesis.sh**: a generate-localnet directory for any validator count,
+  base port, seed, hardfork and epoch length, built by tempo-xtask in a
+  box (or locally). Genesis carries the epoch-0 DKG outcome in its extraData
+  (public polynomial and players); each slot has an age-encrypted ed25519
+  key, its BLS share and its execution p2p key. Validators reshare at every
+  epoch boundary, and `--epoch-length` sets how often.
+- **up.sh / down.sh / node.sh**: `VALS="tempo tempo tempo tl tl zempo zempo"`
+  gives slot i to the i-th client, and `FOLS="tempo tl zempo"` adds a
+  follower of each. Every node goes into a registry
+  (`MIXNET/run/<name>/{kind,role,rpc,ports,log,cmd,pid}`), and node.sh
+  starts and stops each one as a process group. Rust followers run
+  `tempo node --follow ws://<validator>`. The tl follower
+  (`tl-follow.sh`) loads the genesis alloc into the full state
+  (`STATE_FILES=full`) and checks every finalized block from block 1: hash,
+  execution, receipts, the BLS finalization certificate and the state root.
+  A tl validator slot runs the full-state validator
+  (`scripts/node-devnet/tl-validator-full.sh`: it executes every block,
+  checks its roots, votes and proposes; `TL_VAL=stub` runs the header-only
+  `tl-validator.sh`). Its history comes from a tempo validator's RPC and is
+  cached next to its vote journal, so a restart fetches only the blocks
+  finalized since. zempo runs a validator with `tempo node` and a follower
+  with `zempo-dev devnet-follow` (`zempo-node.sh`).
+- node.sh records the pid of each node's session leader (setsid forks when
+  its caller leads a process group, so `$!` can be a parent that already
+  left, and a second start would run a second signer with the same share)
+  and sends its signals from a session of its own.
+- **check.sh**: one round reads every node's finalized head and compares the
+  block hash and state root at each height against the majority of the RPC
+  nodes. It also reads the tl follower's verdicts and maps the tl
+  validator's `F <view> <digest>` lines to heights. It counts mismatches,
+  unchecked heights and stalls into `MIXNET/metrics`.
+- **fault.sh / soak.sh**: kill, restart, pause, partition, isolate, delay
+  and loss for any registered node. Partitions put each node in its own
+  cgroup v2 and drop its traffic in an iptables chain. Delay and loss use
+  netem on lo. soak.sh runs a seeded random schedule and never takes down
+  more than f validators. quorum-test.sh shows that finalization depends on
+  a given validator: it watches a tempo validator that it does not stop
+  (a follower's head lags behind a stall) and times how long finality takes
+  to resume after the critical validator restarts.
+
+On a 7-slot devnet with 5 tempo and 2 tl validators, a tempo follower and a
+tl follower, every node agreed on every finalized hash and state root. With
+2 tempo validators stopped, the chain finalized only while both tl
+validators voted, and it stalled when one of them stopped. Known gaps:
+
+- sx_validator proposes nothing, so the views it leads are nullified.
+- It runs epoch 0 only.
+- After a restart it waits passively for a finalization, which deadlocks
+  when its own vote is needed for one.
+- The tl follower rebuilds its state from genesis on every restart.
+
 ## Verification
 
 - **Checker**: proof obligations per operation, alias case and path, plus
