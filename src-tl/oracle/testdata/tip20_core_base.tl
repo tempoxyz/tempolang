@@ -17,7 +17,7 @@
 //   set_supply_cap -> cap >= supply
 //                     (InvalidSupplyCap) and cap <= max_u128.
 //
-// Left out in v0: roles, pause, TIP-403 policies, recipient validation
+// Left out: roles, pause, TIP-403 policies, recipient validation
 // (zero or TIP-20 addresses), virtual addresses, memos, events, rewards.
 
 ledger tip20_core;

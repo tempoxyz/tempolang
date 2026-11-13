@@ -3,7 +3,7 @@
 //! operation with the expected error kind (and invariant and alias case when
 //! they matter). A second list holds mutations the checker is expected to
 //! ACCEPT because they break no declared invariant: they document its blind
-//! spots (allowance semantics are not invariants in v0), so a change that
+//! spots (allowance semantics are not invariants), so a change that
 //! starts rejecting them is noticed too. The runner is tempolang
 //! (src-tl/tests/canaries.tl over src-tl/tests/lib/canary_table.tl); these tests
 //! build it, run it and require its summary lines.

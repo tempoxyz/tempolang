@@ -182,15 +182,15 @@ op f(to: address, x: u256) {
     let (code, out) = run(tl0_dst(), src, &seeds_args(1, 4, 5_000));
     assert_eq!(code, Some(0), "{out}");
     let gen_tl = std::fs::read_to_string(Path::new(ROOT).join("src-tl/gen.tl")).unwrap();
-    let anchor = "        if op_nl[o] > 0 {
-            asm_xor_eax_eax();";
+    let anchor = "    if op_nl[o] != 0 {
+        asm_xor_eax_eax();";
     assert_eq!(gen_tl.matches(anchor).count(), 1);
     let exe = build_dst(
         "stale",
         Some(gen_tl.replace(
             anchor,
-            "        if 0 {
-            asm_xor_eax_eax();",
+            "    if 0 {
+        asm_xor_eax_eax();",
         )),
     );
     let (code, out) = run(&exe, src, &seeds_args(1, 1, 5_000));
@@ -934,5 +934,42 @@ fn tl0_dst_matches_the_rust_dst() {
             assert!(out.lines().any(|l| l == line), "{file} seed {seed:#x}: want '{line}' in\n{out}");
         }
         eprintln!("dst: tl0 DST matched the Rust DST on {file}, {} ops ({n_seeds} seeds)", n_seeds * n_ops);
+    }
+}
+
+/// gen.tl's batched entries (g_batch_op) equal n single calls on every op of
+/// examples/tip20_core.tl and examples/tip20.tl: the tl0 differential test
+/// src-tl/tests/batch.tl, built with stage0.
+#[test]
+fn batched_entry_equals_single_calls() {
+    let root = Path::new(ROOT);
+    let dir = std::env::temp_dir().join(format!("tl-dst-tl0-{}-batch", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files: Vec<PathBuf> = [
+        "rt",
+        "u256",
+        "num",
+        "lex",
+        "parse",
+        "interp",
+        "x86",
+        "gen",
+        "dst/rng",
+        "dst/store",
+        "dst/native",
+        "dst/modes",
+        "dst/main",
+        "tests/batch",
+    ]
+    .iter()
+    .map(|f| root.join(format!("src-tl/{f}.tl")))
+    .collect();
+    let exe = dir.join("batch");
+    let out = Command::new(env!("CARGO_BIN_EXE_tlc")).arg("build0").args(&files).arg("-o").arg(&exe).output().unwrap();
+    assert!(out.status.success(), "tlc build0 batch: {}", String::from_utf8_lossy(&out.stderr));
+    for program in [BASE, TIP20] {
+        let (code, text) = run(&exe, program, &[]);
+        assert_eq!(code, Some(0), "{text}");
+        assert!(text.starts_with("batch: runs=") && text.trim_end().ends_with(" ok"), "{text}");
     }
 }

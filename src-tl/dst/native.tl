@@ -13,6 +13,7 @@ var dst_code: u64;
 var dst_code_len: u64;
 var dst_op_off: [u64; DST_MAX_OPS];
 var dst_op_ns: [u64; DST_MAX_OPS];
+var dst_op_boff: [u64; DST_MAX_OPS];
 var dst_n_lops: u64;
 var dst_sl_st: [u64; 4096];
 var dst_sl_k0: [u64; 4096];
@@ -42,6 +43,7 @@ fn bytes_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
 // take each op's entry offset, cell slots and the error names from its
 // tables: no tlc gen, no listing. Exits 79 if compile refuses the program.
 fn load_gen() -> u64 {
+    g_batch = 1;
     if compile() != 0 {
         exit(79);
     }
@@ -52,6 +54,7 @@ fn load_gen() -> u64 {
     while op < n_ops fuel MAX_OPS {
         dst_op_off[op] = g_op_off[op];
         dst_op_ns[op] = g_op_ns[op];
+        dst_op_boff[op] = g_op_boff[op];
         let i = 0;
         while i < g_op_ns[op] fuel DST_MAX_SLOTS {
             let k = op * DST_MAX_SLOTS + i;
@@ -141,3 +144,43 @@ fn native_run(op: u64) -> u64 {
     return call2(dst_code + dst_op_off[op], dst_cellp, dst_args);
 }
 
+
+// --- Batched calls (gen.tl's g_batch_op) ---
+// A record is the op's cell pointers (8 bytes each, slot order) then its
+// arguments (32 bytes each); records are contiguous, dst_stride(op) apart.
+
+fn dst_stride(op: u64) -> u64 {
+    return 8 * dst_op_ns[op] + 32 * op_np[op];
+}
+
+// Write op's record for the store and arguments SL_ARG0.. (as native_run
+// sets them up) at rec.
+fn native_fill(op: u64, rec: u64) -> u64 {
+    let i = 0;
+    while i < dst_op_ns[op] fuel DST_MAX_SLOTS {
+        let k = op * DST_MAX_SLOTS + i;
+        let a = native_key(dst_sl_k0[k]);
+        let b = native_key(dst_sl_k1[k]);
+        store64(rec + i * 8, cell_addr(dst_sl_st[k], a, b));
+        i = i + 1;
+    }
+    let ap = rec + 8 * dst_op_ns[op];
+    let j = 0;
+    while j < op_np[op] * 4 fuel 32 {
+        store64(ap + j * 8, limb[SL_ARG0 * 4 + j]);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// One record through op's single entry: 0 or the 1-based error index.
+fn native_one(op: u64, rec: u64) -> u64 {
+    return call2(dst_code + dst_op_off[op], rec, rec + 8 * dst_op_ns[op]);
+}
+
+// n records at recs through op's batched entry: the index of the first
+// failing record (its error: native_one on it again, as a failing record
+// leaves its cells untouched), or n when all succeed.
+fn native_batch(op: u64, recs: u64, n: u64) -> u64 {
+    return call2(dst_code + dst_op_boff[op], recs, n);
+}

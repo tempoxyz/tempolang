@@ -65,8 +65,8 @@ The probe (`ORACLE_PROBE=1`, adding the zero address and pathUSD to the pool)
 finds the **recipient-validation gap**: the reference refuses a transfer,
 transfer_from or mint to the zero address or a TIP-20 token address with
 `InvalidRecipient`, checked before balance, allowance and cap, while
-tip20_core.tl credits them. tip20_core.tl leaves this out on purpose in v0; a
-drop-in would need it.
+tip20_core.tl credited them. tip20_core.tl now checks it first
+(invalid_recipient).
 
 `oracle_catches_checker_accepted_mutant` shows the oracle catches what the
 checker cannot: removing the infinite-allowance rule from transfer_from keeps
@@ -240,9 +240,6 @@ buffer; the cell list holds up to 65,536 cells.
 tests/selfhost_oracle.rs writes traces from tlc's Rust interpreter (genesis,
 then EXTERNS, OP and CELLS per step, an ENV step every 50) and requires 0
 divergences on faithful ones and exactly the two planted ones (a flipped
-outcome, a changed cell) on a mutated one. The tl0 parser does not take
-tip20.tl's bool, extern, bytes32, u64-key, constant and guard declarations
-yet, so those tests run on the pre-extern tip20_core.tl
-(src-tl/oracle/testdata/tip20_core_v0.tl); the tip20.tl and recorded-trace
-tests replay once the parser does, and meanwhile check the recorded traces'
-framing with --scan.
+outcome, a changed cell) on a mutated one. The tl0 replay runs tip20.tl,
+and all 4 recorded traces replay with 0 divergences; three older tests still
+use the pre-extern tip20_core.tl (src-tl/oracle/testdata/tip20_core_base.tl).

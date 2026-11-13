@@ -461,8 +461,8 @@ pub fn run_seed(prog: &Program, fork: TempoHardfork, seed: u64, ops: usize, acto
 
 /// Out-of-model actors for the recipient-validation probe: the zero address
 /// and a TIP-20 token address (pathUSD), which the reference refuses as
-/// recipients (Recipient::validate, tip20/mod.rs) and tip20_core.tl leaves
-/// out of v0.
+/// recipients (Recipient::validate, tip20/mod.rs) and the base tip20_core
+/// program (src-tl/oracle/testdata/tip20_core_base.tl) leaves out.
 pub fn probe_pool(actors: usize) -> Vec<Address> {
     let mut p = pool(actors);
     p.push(Address::ZERO);

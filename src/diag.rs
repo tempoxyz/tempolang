@@ -22,7 +22,7 @@ pub enum Kind {
     RequireAfterEffect,
     /// An invariant does not hold in the all-zero genesis state.
     Genesis,
-    /// The program exceeds a v0 checker bound.
+    /// The program exceeds a checker bound.
     Limit,
     /// An operation may not establish one of its ensures clauses.
     Ensures,

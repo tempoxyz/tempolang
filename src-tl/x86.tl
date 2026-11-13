@@ -180,6 +180,22 @@ fn asm_alu(opcode: u64, dst: u64, src_reg: u64) -> u64 {
     return 0;
 }
 
+// op dst, [base + disp]: the r64, r/m64 form of an ALU opcode given as its
+// r/m64, r64 form (ALU_ADD 01 -> 03, ADC 11 -> 13, SUB 29 -> 2b, SBB 19 ->
+// 1b, XOR 31 -> 33, OR 09 -> 0b).
+fn asm_alu_mem(opcode: u64, dst: u64, base: u64, disp: u64) -> u64 {
+    asm_rex(1, dst, base);
+    asm_byte(opcode + 2);
+    asm_mem(dst, base, disp);
+    return 0;
+}
+
+// mov dst, src (64-bit, 89 /r).
+fn asm_mov_rr(dst: u64, src_reg: u64) -> u64 {
+    asm_alu(0x89, dst, src_reg);
+    return 0;
+}
+
 // mov dst, imm: mov r32, imm32 (zero-extends) when it fits, else movabs.
 fn asm_mov_imm(dst: u64, v: u64) -> u64 {
     if v <= ASM_M32 {

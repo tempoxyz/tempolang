@@ -111,6 +111,22 @@ fn programs() -> Vec<(String, String)> {
     out
 }
 
+/// tlc gen's report without what depends on the code bytes: the code size
+/// and each op's offset and length.
+fn gen_listing(out: &[u8]) -> String {
+    let s = String::from_utf8_lossy(out);
+    let mut r = String::new();
+    for (i, line) in s.lines().enumerate() {
+        let l = match line.find(" bytes") {
+            Some(k) if i == 0 || line.trim_start().starts_with("0x") => &line[k..],
+            _ => line,
+        };
+        r.push_str(l);
+        r.push('\n');
+    }
+    r
+}
+
 #[test]
 fn check_and_gen_match_the_rust_tlc() {
     let tl = tlc_tl();
@@ -139,10 +155,17 @@ fn check_and_gen_match_the_rust_tlc() {
             if want.status.code() != Some(0) {
                 rejected += 1;
             }
+            // gen.tl's code is not byte-identical to src/x86.rs by design (it
+            // is faster): gen compares the listing without code sizes and
+            // offsets, and translation validation (tests/selfhost_gen.rs,
+            // scripts/tv.sh) and the DST carry the code's correctness.
             let same = want.status.code() == got.status.code()
-                && want.stdout == got.stdout
-                && want.stderr == got.stderr
-                && code_r == code_t;
+                && (if cmd == "gen" {
+                    gen_listing(&want.stdout) == gen_listing(&got.stdout) && code_r.is_some() == code_t.is_some()
+                } else {
+                    want.stdout == got.stdout && code_r == code_t
+                })
+                && want.stderr == got.stderr;
             if !same {
                 failures.push(format!(
                     "{name}: tlc {cmd}: exit {:?} vs {:?}\n--- rust stdout\n{}--- tl stdout\n{}--- rust stderr\n{}--- tl stderr\n{}",

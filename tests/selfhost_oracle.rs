@@ -306,7 +306,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 /// The pre-extern tip20_core.tl (6 ops), which the tl0 parser accepts.
-const CORE_V0: &str = "src-tl/oracle/testdata/tip20_core_v0.tl";
+const CORE_BASE: &str = "src-tl/oracle/testdata/tip20_core_base.tl";
 
 fn write_trace(prog_path: &str, tag: &str, seed: u64, steps: usize, m: Mutate) -> (PathBuf, usize) {
     let src = std::fs::read_to_string(root().join(prog_path)).unwrap();
@@ -320,8 +320,8 @@ fn write_trace(prog_path: &str, tag: &str, seed: u64, steps: usize, m: Mutate) -
 #[test]
 fn faithful_trace_replays_with_no_divergence() {
     let steps = 400;
-    let (trace, ops) = write_trace(CORE_V0, "faithful", 0x7e57_0001, steps, Mutate::default());
-    let (code, out) = replay(&root().join(CORE_V0), &trace);
+    let (trace, ops) = write_trace(CORE_BASE, "faithful", 0x7e57_0001, steps, Mutate::default());
+    let (code, out) = replay(&root().join(CORE_BASE), &trace);
     eprintln!("{out}");
     assert_eq!(code, 0, "{out}");
     let want = format!("replay: {ops} ops, {ops} matched, 0 divergences (0 cells)");
@@ -333,8 +333,8 @@ fn faithful_trace_replays_with_no_divergence() {
 #[test]
 fn several_seeds_replay_with_no_divergence() {
     for seed in 1..6u64 {
-        let (trace, ops) = write_trace(CORE_V0, &format!("seed{seed}"), seed * 0x1234_5678, 300, Mutate::default());
-        let (code, out) = replay(&root().join(CORE_V0), &trace);
+        let (trace, ops) = write_trace(CORE_BASE, &format!("seed{seed}"), seed * 0x1234_5678, 300, Mutate::default());
+        let (code, out) = replay(&root().join(CORE_BASE), &trace);
         assert_eq!(code, 0, "seed {seed}:\n{out}");
         assert!(out.contains(&format!("replay: {ops} ops, {ops} matched, 0 divergences")), "{out}");
         let _ = std::fs::remove_file(trace);
@@ -344,8 +344,8 @@ fn several_seeds_replay_with_no_divergence() {
 #[test]
 fn mutated_trace_reports_both_divergences() {
     let m = Mutate { flip: Some(123), cell: Some(201) };
-    let (trace, ops) = write_trace(CORE_V0, "mutated", 0x7e57_0001, 400, m);
-    let (code, out) = replay(&root().join(CORE_V0), &trace);
+    let (trace, ops) = write_trace(CORE_BASE, "mutated", 0x7e57_0001, 400, m);
+    let (code, out) = replay(&root().join(CORE_BASE), &trace);
     eprintln!("{out}");
     assert_eq!(code, 1, "{out}");
     let want = format!("replay: {ops} ops, {} matched, 2 divergences (1 cells)", ops - 2);
