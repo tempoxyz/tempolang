@@ -7,7 +7,7 @@
 #   (defaults 200 40 2 2; TLC selects the compiler, KV the store)
 set -u
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 KV=${KV:-src-tl/store/kv.tl}
 BLOCKS=${1:-200}
 MAXOPS=${2:-40}
@@ -40,6 +40,9 @@ while [ $s -le $CSEEDS ]; do
     echo "$out" | tail -n 3 | sed 's/^/trie_db /'; [ $rc -eq 0 ] || fail=1
     s=$((s+1))
 done
+# and one more crash seed where interrupted writes leave a prefix half the time
+out=$(run "$T/trie_db_dst" crash $BLOCKS $MAXOPS $((CSEEDS + 1)) 0 50); rc=$?
+echo "$out" | tail -n 3 | sed 's/^/trie_db partial /'; [ $rc -eq 0 ] || fail=1
 for c in 1 2 3 4; do
     out=$(run "$T/trie_db_dst" dst 60 $MAXOPS 1 $c | tail -n 1)
     m=$(printf '%s\n' "$out" | tr ' ' '\n' | sed -n 's/^mismatches=//p')

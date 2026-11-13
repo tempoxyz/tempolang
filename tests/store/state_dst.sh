@@ -4,10 +4,10 @@
 # DST against a replay model (incl. state_destroy and EIP-161 deletes), the
 # slab-full check, and its mutation canaries (each must be caught).
 # Usage: sh tests/store/state_dst.sh [blocks [maxops [seeds]]]
-#   (defaults 300 40 3; TLC selects the compiler, default target/release/tlc)
+#   (defaults 300 40 3; TLC selects the compiler, default tests/store/tlc, the seed)
 set -u
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 BLOCKS=${1:-300}
 MAXOPS=${2:-40}
 SEEDS=${3:-3}

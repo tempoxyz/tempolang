@@ -6,10 +6,10 @@
 # persisted state path over trie_db) are rebuilt against it, and at least
 # one must fail. The unmutated build must pass all three first.
 # Usage: sh tests/store/trie_db_canary.sh [blocks]   (default 60)
-#   TLC selects the compiler (default target/release/tlc).
+#   TLC selects the compiler (default tests/store/tlc, the seed).
 set -u
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 BLOCKS=${1:-60}
 T=${TMPDIR:-/tmp}/tl-store-tdcanary.$$
 mkdir -p "$T"

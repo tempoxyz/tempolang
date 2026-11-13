@@ -830,11 +830,12 @@ fn kv_free_node(s: u64) -> u64 {
 // First index whose key is >= sk; kv_found = 1 when it is equal.
 fn kv_leaf_lb(p: u64, sk: u64) -> u64 {
     let lo = 0;
-    let n = kv_n(p);
+    let n = (load64(p) >> 8) & 0xFFFF;
     let hi = n;
+    let d = p + KV_PH;
     while lo < hi fuel 64 {
         let mid = (lo + hi) / 2;
-        if kv_cmp(p + kv_dir(p, mid), sk) == 0 {
+        if kv_cmp(p + (load64(d + 2 * mid) & 0xFFFF), sk) == 0 {
             lo = mid + 1;
         } else {
             hi = mid;
@@ -852,10 +853,11 @@ fn kv_leaf_lb(p: u64, sk: u64) -> u64 {
 // The child of internal page p whose range holds sk.
 fn kv_int_ix(p: u64, sk: u64) -> u64 {
     let lo = 1;
-    let hi = kv_n(p);
+    let hi = (load64(p) >> 8) & 0xFFFF;
+    let k0 = p + KV_PH + 16;
     while lo < hi fuel 64 {
         let mid = (lo + hi) / 2;
-        if kv_cmp(kv_ikey(p, mid), sk) == 2 {
+        if kv_cmp(k0 + mid * KV_IE, sk) == 2 {
             hi = mid;
         } else {
             lo = mid + 1;
@@ -1268,6 +1270,14 @@ fn kv_cur_key(dst: u64) -> u64 {
     let e = kv_cur_ent();
     let kl = kv_klen(e);
     let b = 0;
+    // Whole words: the big-endian word's bytes, most significant first.
+    while b + 8 <= kl fuel 9 {
+        let x = load64(e + 16 + b);
+        x = ((x >> 8) & 0x00FF00FF00FF00FF) | ((x & 0x00FF00FF00FF00FF) << 8);
+        x = ((x >> 16) & 0x0000FFFF0000FFFF) | ((x & 0x0000FFFF0000FFFF) << 16);
+        store64(dst + b, (x >> 32) | (x << 32));
+        b = b + 8;
+    }
     while b < kl fuel 65 {
         store8(dst + b, (load64(e + 16 + (b & 0xF8)) >> (56 - (b & 7) * 8)) & 255);
         b = b + 1;
@@ -1812,6 +1822,10 @@ fn kv_commit(block: u64) -> u64 {
     if kv_canary != 1 {
         sd_fsync();
     }
+    // Applying the batch splits, merges and frees nodes: an open cursor's
+    // path would name stale pool slots (kv_next would read, and load
+    // children into, slots now holding other nodes).
+    kv_cur_ok = 0;
     kv_recs(kv_batch, kv_batch_len, kv_batch_n, 1);
     kv_seq = kv_seq + 1;
     kv_block = block;
@@ -2102,19 +2116,25 @@ fn kv_load_fl() -> u64 {
 }
 
 // 1 when the log sector at off starts a valid commit of a newer gen, or of
-// this gen with a seq beyond what replay reached. Commits are written one at
-// a time and fsynced before the next starts, so such a commit proves that a
-// durable, acknowledged commit before it was lost (bit rot, a misdirected
-// write, or a rotted newest superblock): recovery must report corruption,
-// not roll back silently, and must not truncate (a later commit would
-// otherwise line up with the stale suffix and resurrect it).
+// this or an older gen with a seq beyond what replay reached. Commits are
+// written one at a time and fsynced before the next starts, so such a commit
+// proves that a durable, acknowledged commit before it was lost (bit rot, a
+// misdirected write, or a rotted newest superblock): recovery must report
+// corruption, not roll back silently, and must not truncate (a later commit
+// would otherwise line up with the stale suffix and resurrect it). An older
+// gen's commit is covered by every superblock of a later gen (a checkpoint
+// covers every commit before it), so its seq is at most the superblock's;
+// one beyond it means the superblock is stale: e.g. recovery fell back past
+// a damaged newest superblock whose marker was never written, the store
+// went on committing under the older gen, and the damaged slot later
+// reverted to its once-valid contents.
 fn kv_stale_ahead(abs: u64, off: u64) -> u64 {
     if kv_rd(abs, off) == 0 {
         return 0;
     }
     let h = kv_cbuf;
     let g = load64(h + 8);
-    if g < kv_gen || (g == kv_gen && load64(h + 16) <= kv_seq) {
+    if g <= kv_gen && load64(h + 16) <= kv_seq {
         return 0;
     }
     if kv_commit_cs(h, load64(h + 32)) != load64(h + 48) {

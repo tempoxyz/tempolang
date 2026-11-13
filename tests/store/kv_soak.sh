@@ -17,7 +17,7 @@ cd "$(dirname "$0")/../.."
 SEEDS=${1:-100000}
 OPS=${2:-2000}
 SHARDS=${3:-$(nproc 2>/dev/null || echo 4)}
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 export TLC
 LOGDIR=${LOGDIR:-${TMPDIR:-/tmp}/kv_soak.$$}
 mkdir -p "$LOGDIR"

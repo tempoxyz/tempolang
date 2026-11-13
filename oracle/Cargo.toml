@@ -16,6 +16,9 @@ tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f7141
 alloy-primitives = { version = "1.7.3", default-features = false }
 # Signs permits for key-derived actors (already in the graph through alloy-consensus).
 k256 = { version = "=0.13.4", default-features = false, features = ["ecdsa"] }
+# tl-trie: the state root Tempo and reth compute (alloy-trie's HashBuilder).
+alloy-trie = { version = "0.9.9", default-features = false, features = ["std", "ethereum"] }
+alloy-rlp = { version = "0.3", default-features = false, features = ["std"] }
 tempo-primitives = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
 
 [profile.release]

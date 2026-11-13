@@ -1,7 +1,7 @@
 #!/bin/sh
 # Crash-consistency DST of src-tl/store/kv.tl on the simulated disk.
 # Usage: tests/store/kv_dst.sh [seeds [ops]]   (defaults 200 2000)
-# TLC selects the stage0 compiler (default target/release/tlc); KV the
+# TLC selects the stage0 compiler (default tests/store/tlc, the seed); KV the
 # store under test (default src-tl/store/kv.tl). MIX overrides the crash
 # mix "ckpt fsync partial rec" in percent (default "50 20 50 33"), ROT and
 # MIS the corruption pass's bit-rot and misdirected-write chances (10 10),
@@ -45,8 +45,13 @@
 #             page checksum verification, 8 superblock chain ignored, 9 a
 #             commit damaged in every log copy treated as torn (bit-rot,
 #             misdirection and detection-gap faults). Each runs when the
-#             store has it and must report violations > 0 (canary 6 is
-#             reported only once canary 9's checks exist, which subsume it).
+#             store has it and must report violations > 0. Canary 6 runs
+#             here only in a store without canary 9: with it, a damaged
+#             commit is reported (error 4) before the scan past the stop
+#             point matters, and random faults practically never erase
+#             both log copies of an acknowledged commit beyond recognition,
+#             so they never reach canary 6's hole; kv_scen.sh scenarios 6
+#             and 7 catch it deterministically instead.
 # A store with canary 9 claims to detect media damage, so then a silent
 # rollback (k < acked) is a violation in every pass (STRICT_RB=0|1
 # overrides).
@@ -57,7 +62,7 @@
 # or an uncaught canary.
 set -eu
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 KV=${KV:-src-tl/store/kv.tl}
 SEEDS=${1:-200}
 OPS=${2:-2000}
@@ -78,6 +83,7 @@ grep -q '^fn kv_verify' "$KV" || STUB=src-tl/store/drivers/kv_verify_stub.tl
 has() { grep -q "kv_canary [!=]= $1\b" "$KV"; }
 DEF="1 2 3 4"
 for c in 5 6 7 8 9; do has $c && DEF="$DEF $c"; done
+has 9 && DEF=$(echo "$DEF" | sed 's/ 6\b//')
 CANARIES=${CANARIES-$DEF}
 [ "$CANARIES" = none ] && CANARIES=
 STRICT=0
@@ -178,8 +184,6 @@ for m in $CANARIES; do
     v=$(field "$res" violations)
     if [ "$v" != 0 ]; then
         echo "canary $m caught: violations=$v"
-    elif [ $m = 6 ] && [ $STRICT = 1 ]; then
-        echo "WARN canary 6 not caught (subsumed by the checks of canaries 8/9)"
     else
         echo "FAIL canary $m not caught"; fail=1
     fi

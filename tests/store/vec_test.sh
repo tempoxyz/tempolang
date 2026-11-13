@@ -6,7 +6,7 @@
 # overrides the compiler path, OUT=dir keeps the generated .lines files).
 set -u
 cd "$(dirname "$0")/../.."
-TLC=${TLC:-target/release/tlc}
+TLC=${TLC:-tests/store/tlc}
 T=${TMPDIR:-/tmp}/tl-store-vec.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
