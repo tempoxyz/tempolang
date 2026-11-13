@@ -14,6 +14,10 @@
 #      consensus/codec.tl; the capture then feeds simplex_observe.
 # usage: tests/net/interop.sh [TLC]   (builds net-shim with cargo)
 set -eu
+if [ ! -d "$(dirname "$0")/../../net-shim" ]; then
+  echo "interop: skipped (net-shim, the test-only commonware reference peer, isn't in this tree)"
+  exit 0
+fi
 if ! command -v cargo >/dev/null 2>&1; then
   echo "interop: skipped (no cargo; net-shim is a test-only Rust reference)"
   exit 0
