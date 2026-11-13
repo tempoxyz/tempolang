@@ -5014,7 +5014,7 @@ dependencies = [
  "commonware-codec",
  "commonware-cryptography",
  "evm2",
- "k256 0.13.4",
+ "k256 0.14.0",
  "tempo-chainspec",
  "tempo-contracts",
  "tempo-precompiles",
