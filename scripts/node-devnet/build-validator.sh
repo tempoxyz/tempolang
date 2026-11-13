@@ -1,0 +1,42 @@
+#!/bin/sh
+# Builds the full-state voting validator: drivers/sx_validator.tl's networking
+# and consensus (src-tl/tests/sx_validator.files without the stub hooks) over
+# the node (node/voter.tl, node/propose.tl, full state from genesis:
+# sources.sh STATE_FILES=full), joined by node/val_glue.tl. voter.tl's and
+# propose.tl's hooks are linked from staged copies renamed vt_node_* (the
+# glue's node_* wrap them with the fetching, broadcasting and printing the
+# validator needs).
+# usage: scripts/node-devnet/build-validator.sh <tlc build0 reading stdin, e.g. seed/tlc> <out bin>   (from the repository root)
+# env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...)
+set -eu
+TLC=$1; O=$2
+S=src-tl
+export STATE_FILES=full
+. "$S/node/sources.sh" > /dev/null
+SD2=$(mktemp -d)
+for f in voter propose; do
+  sed 's/\bnode_\(block\|verify\|certify\|finalized\|propose\)\b/vt_node_\1/g' "$S/node/$f.tl" > "$SD2/$f.tl"
+done
+HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
+CODEC="$S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $SD2/voter.tl $SD2/propose.tl $S/node/vt_cert_none.tl"
+# the validator's list, minus what the node already links and the stub hooks
+SX=""
+for x in $(cat "$S/tests/sx_validator.files"); do
+  case "$x" in rt.tl|sys.tl|rlp.tl|consensus/hooks_stub.tl) continue;; esac
+  case " $NODE " in *" $S/$x "*) continue;; esac
+  # crypto files exec (or CRYPTO_DIR) already links under another path
+  case "$x" in crypto/*) case " $NODE " in *"/$(basename "$x") "*) continue;; esac;; esac
+  SX="$SX $S/$x"
+done
+# The validator's names that the node's also define (exec/state.tl's sx_*,
+# node/pc.tl's np_*, node/pc_nonce.tl's nc_init, node/pc_vc.tl's vc_init)
+# are renamed on the validator's side.
+REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; s/\bnc_init\b/ncv_init/g; s/\bvc_init\b/vcv_init/g'
+# each file, a newline and the 0x1c separator that scopes priv items (scripts/test.sh)
+{ for x in $HEAD $NODE; do cat "$x"; printf '\n\034'; done
+  for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl $S/node/val_glue.tl; do sed "$REN" "$x"; printf '\n\034'; done; } > "$SD2/all.tl"
+[ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
+"$TLC" build0 < "$SD2/all.tl" > "$O.tmp"
+chmod +x "$O.tmp"; mv "$O.tmp" "$O"
+[ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"; rm -rf "$SD2"

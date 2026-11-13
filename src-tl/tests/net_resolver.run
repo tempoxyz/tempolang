@@ -1,0 +1,4 @@
+# the marshal resolver over loopback TCP between tl peers (forked)
+loop
+# golden bytes: a live capture of channel 4 against Tempo v1.18.3 validators
+codec tests/net/resolver_p2p.txt => tests/net/resolver_p2p.expected

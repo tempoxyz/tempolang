@@ -13,6 +13,19 @@
 //   5 no finalize in an equivocated view
 //   6 a restart keeps the anchor and its nullified run
 //   7 votes, certificates and seeds at any u64 view are refused, not a trap
+//   8 a restart in a new epoch ignores the old epoch's journal records: it
+//     re-enters view 1 and votes for the new epoch's view-1 proposal
+//   9 a vote SX_W - 1 views ahead (same slot) does not evict the notarized,
+//     unfinalized view behind the current one: its votes stay, and a later
+//     timeout still retransmits our own vote there
+//  10 view 2 both notarized and nullified, then 78 nullified views: a
+//     leader that saw only view 2's nullification proposes on view 1, 80
+//     views back, and we (anchored at view 2) notarize it
+//  11 the same after a journal compaction and a restart: the older anchor
+//     and its run come back from the journal
+//  12 we never saw view 1's notarization (only its nullification); a
+//     proposal on view 1 far outside the window waits, and the fetched
+//     notarization of view 1 (a stale certificate) makes it valid
 // n = 4, node 0 under test, round-robin leaders (view v: v mod 4).
 
 var rg_ver: u64;
@@ -215,6 +228,114 @@ fn sc_huge_view() -> u64 {
     return rg_report(7, ok);
 }
 
+fn sc_restore_epoch() -> u64 {
+    rg_init();
+    rg_notarize_v1(19);
+    rg_nullify_to(40);
+    // the same journal, read back by the voter of epoch 1
+    let jl = sx_jlen[0];
+    sx_init(0, 4, 0, 0, 1, 0, 100, rg_g);
+    sx_jlen[0] = jl;
+    sx_restore(1000);
+    let ok = 1;
+    if sx_view[0] != 1 || sx_null_to[0] != 0 || sx_anc_v[0] != 0 {
+        ok = 0;
+    }
+    sx_on_vote(1001, SX_NOTARIZE, 1, 1, 1, 0, rg_dig(20));
+    if rg_sent(SX_NOTARIZE, 1) == 0 {
+        ok = 0;
+    }
+    return rg_report(8, ok);
+}
+
+fn sc_edge_evict() -> u64 {
+    rg_init();
+    rg_notarize_v1(21);
+    let ok = 1;
+    if sx_view[0] != 2 || sx_slot(1) == SX_W * SX_NI {
+        ok = 0;
+    }
+    // view 65 shares view 1's slot and is 63 views ahead of view 2
+    sx_on_vote(10, SX_NULLIFY, 3, 0, 65, 0, rg_g);
+    let s = sx_slot(1);
+    if s == SX_W * SX_NI || sv_cnotar[s] == 0 || sv_mynotar[s] == 0 {
+        ok = 0;
+    }
+    // stuck in view 2: the first deadline nullifies, the next retransmits
+    // view 1's notarize
+    sx_on_timeout(200);
+    sx_on_timeout(400);
+    if rg_sent(SX_NOTARIZE, 1) == 0 {
+        ok = 0;
+    }
+    return rg_report(9, ok);
+}
+
+// Views 1 and 2 notarized, view 2 also nullified (both certificates),
+// views 3 .. 80 nullified: we sit in view 81 (leader 1), anchored at 2.
+fn rg_both_setup() -> u64 {
+    rg_init();
+    rg_notarize_v1(31);
+    sx_on_cert(20, SX_NOTARIZE, 0, 2, 1, rg_dig(32), 0, 0);
+    sx_on_cert(21, SX_NULLIFY, 0, 2, 0, rg_g, 0, 0);
+    let v = 3;
+    while v <= 80 fuel 128 {
+        sx_on_cert(v * 10, SX_NULLIFY, 0, v, 0, rg_g, 0, 0);
+        v = v + 1;
+    }
+    return 0;
+}
+
+fn sc_both_older_parent() -> u64 {
+    rg_both_setup();
+    let ok = 1;
+    if sx_view[0] != 81 || sx_anc_v[0] != 2 || sx_null_to[0] != 80 {
+        ok = 0;
+    }
+    sx_on_vote(1000, SX_NOTARIZE, 1, 0, 81, 1, rg_dig(33));
+    if rg_sent(SX_NOTARIZE, 81) == 0 {
+        ok = 0;
+    }
+    return rg_report(10, ok);
+}
+
+fn sc_both_restart() -> u64 {
+    rg_both_setup();
+    sx_compact(0, sx_view[0] - SX_W);
+    sx_restore(1000);
+    let ok = 1;
+    if sx_anc_v[0] != 2 || sx_null_to[0] != 80 || sx_view[0] != 81 {
+        ok = 0;
+    }
+    sx_on_vote(1001, SX_NOTARIZE, 1, 0, 81, 1, rg_dig(34));
+    if rg_sent(SX_NOTARIZE, 81) == 0 {
+        ok = 0;
+    }
+    return rg_report(11, ok);
+}
+
+fn sc_fetched_older_parent() -> u64 {
+    rg_init();
+    sx_on_cert(10, SX_NULLIFY, 0, 1, 0, rg_g, 0, 0);
+    sx_on_cert(20, SX_NOTARIZE, 0, 2, 0, rg_dig(35), 0, 0);
+    sx_on_cert(21, SX_NULLIFY, 0, 2, 0, rg_g, 0, 0);
+    let v = 3;
+    while v <= 80 fuel 128 {
+        sx_on_cert(v * 10, SX_NULLIFY, 0, v, 0, rg_g, 0, 0);
+        v = v + 1;
+    }
+    let ok = 1;
+    sx_on_vote(1000, SX_NOTARIZE, 1, 0, 81, 1, rg_dig(36));
+    if sx_view[0] != 81 || rg_sent(SX_NOTARIZE, 81) == 1 || sx_have_notar(1) == 1 {
+        ok = 0;
+    }
+    sx_on_cert(1010, SX_NOTARIZE, 0, 1, 0, rg_dig(37), 0, 0);
+    if rg_sent(SX_NOTARIZE, 81) == 0 || sx_have_notar(1) == 0 {
+        ok = 0;
+    }
+    return rg_report(12, ok);
+}
+
 fn main() -> u64 {
     rg_d = arena_alloc(2048 * 32);
     rg_g = arena_alloc(64);
@@ -225,6 +346,11 @@ fn main() -> u64 {
     sc_equivocation();
     sc_restore_anchor();
     sc_huge_view();
+    sc_restore_epoch();
+    sc_edge_evict();
+    sc_both_older_parent();
+    sc_both_restart();
+    sc_fetched_older_parent();
     if rg_bad != 0 {
         return 1;
     }

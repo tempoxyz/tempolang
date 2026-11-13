@@ -1,0 +1,766 @@
+// The full-state node under drivers/sx_validator.tl (node lane): replaces
+// consensus/hooks_stub.tl so the validator's votes depend on its own
+// execution (scripts/node-devnet/build-validator.sh links it after
+// node/voter.tl and node/propose.tl, whose hooks are renamed vt_node_*).
+//
+// Start (node_start, before the voter): reads the node input on stdin,
+// in node/genesis.sh's format: C <chain id>, B 0 <hash> 0, the genesis
+// alloc as A/S lines (the full state), R <block 0>, which anchors the node
+// (vt_anchor) and becomes the voter's genesis digest; then, to catch up a
+// running chain, fetch.sh lines (B/R, no prestate) of finalized blocks
+// 1..N, each applied with node_block + node_finalized (no certificate:
+// they come from the operator's RPC, scripts/node-devnet/val-input.sh).
+// Prints "node: anchored ..." and "node: caught up ...". Without block 0
+// it exits 1 (fail 60).
+//
+// Hooks:
+//   node_block      vt_node_block; a block whose parent is neither the tip
+//                   nor held asks the resolver for the parent (backfill of
+//                   the blocks between the catch-up and the first
+//                   finalization seen), and a finalization that could not
+//                   be applied is retried.
+//   node_verify     the voter's context (sx_hook_*: epoch, view, parent
+//                   view, the leader's key) checked against the block's
+//                   TempoConsensusContext, then vt_node_verify: the block
+//                   and its unfinalized ancestors executed over the full
+//                   state, every root checked. Pending (2) asks the
+//                   resolver for the block, or its first missing ancestor.
+//                   A re-proposal of the epoch's last block (digest ==
+//                   parent at that height) is valid; a verified block at
+//                   the epoch's last height must carry the outcome we
+//                   compute (vg_check_boundary, the epoch section below).
+//   node_certify    vt_node_certify (verified, timestamp not ahead); the
+//                   committed tip (a re-proposed boundary) certifies.
+//   node_propose    re-proposes a parent at the epoch's last height; else
+//                   vt_node_propose with this validator's context: an empty
+//                   block on the parent with the real state root; its bytes
+//                   are broadcast on channel 3 (tempo's broadcaster: the
+//                   RLP block) and kept for the resolver. Prints
+//                   "P <view> <number> <digest>[ l| o| r]" (our dealer log,
+//                   the outcome, a re-proposal) or "P <view> fail <code>".
+//                   The extra data is the epoch section's (vt_extra).
+//   node_finalized  "F <view> <digest>[ *]" as the stub prints, then
+//                   vt_node_finalized commits every block up to it (each
+//                   block's state root checked, so a committed block is a
+//                   state-root match with the proposer's). Prints
+//                   " n=<number>" when the tip reached it, " pending" when
+//                   blocks are missing (fetched, retried), " fail=<code>"
+//                   when a block did not import.
+// A "node:" stats line goes to stderr at most every 10 s, on finalizations.
+
+var vg_lpk: [u8; 32];
+var vg_pfin: u64;            // 32: a finalized digest not yet applied
+var vg_pfin_on: u64;
+var vg_pfin_epoch: u64;
+var vg_pfin_view: u64;
+var vg_inrun: u64;
+var vg_anchored: u64;
+var vg_caught: u64;
+var vg_ver_ok: u64;
+var vg_ver_bad: u64;
+var vg_ver_pend: u64;
+var vg_prop_ok: u64;
+var vg_prop_fail: u64;
+var vg_fin_ok: u64;
+var vg_fin_pend: u64;
+var vg_fin_bad: u64;
+var vg_back: u64;
+var vg_last_stat: u64;
+var vg_m_node: [u8; 16] = "node:";
+var vg_m_anc: [u8; 32] = " anchored genesis ";
+var vg_m_cu: [u8; 32] = " caught up to ";
+var vg_m_cuf: [u8; 32] = " catch-up failed at ";
+var vg_m_tip: [u8; 8] = " tip ";
+var vg_m_ver: [u8; 32] = " verify ok/invalid/pending ";
+var vg_m_prop: [u8; 32] = " propose ok/fail ";
+var vg_m_fin: [u8; 32] = " final ok/pending/fail ";
+var vg_m_blk: [u8; 32] = " blocks committed ";
+var vg_m_back: [u8; 16] = " backfill ";
+var vg_m_code: [u8; 16] = " code ";
+
+fn vg_puts(s: u64) -> u64 {
+    let i = 0;
+    while load8(s + i) != 0 fuel 4096 {
+        put(load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn vg_hex32(a: u64) -> u64 {
+    vd_puthex(a, 32);
+    return 0;
+}
+
+fn vg_stats(force: u64) -> u64 {
+    let now = sk_now_ms();
+    if force == 0 && now < vg_last_stat + 10000 {
+        return 0;
+    }
+    vg_last_stat = now;
+    na_eputs(bufaddr(vg_m_node));
+    na_eputs(bufaddr(vg_m_tip));
+    na_enum(vt_tip_num);
+    na_eputs(bufaddr(vg_m_ver));
+    na_enum(vg_ver_ok);
+    na_eput(47);
+    na_enum(vg_ver_bad);
+    na_eput(47);
+    na_enum(vg_ver_pend);
+    na_eputs(bufaddr(vg_m_prop));
+    na_enum(vg_prop_ok);
+    na_eput(47);
+    na_enum(vg_prop_fail);
+    na_eputs(bufaddr(vg_m_fin));
+    na_enum(vg_fin_ok);
+    na_eput(47);
+    na_enum(vg_fin_pend);
+    na_eput(47);
+    na_enum(vg_fin_bad);
+    na_eputs(bufaddr(vg_m_blk));
+    na_enum(vt_n_final);
+    na_eputs(bufaddr(vg_m_back));
+    na_enum(vg_back);
+    na_eputs(bufaddr(vg_m_code));
+    na_enum(vt_last_code);
+    na_eput(10);
+    na_eflush();
+    return 0;
+}
+
+// Asks the resolver for digest d or the first missing block on its way
+// back to the tip; 1 when something was asked for.
+fn vg_want_missing(d: u64, at: u64) -> u64 {
+    let s = vt_find(d);
+    if s == VT_NONE {
+        if vg_inrun == 1 {
+            vd_wantv = vd_wantv + rv_want(d, at);
+        }
+        return 1;
+    }
+    let k = 0;
+    while k < VT_DEPTH fuel VT_DEPTH {
+        let pd = vt_par + s * 32;
+        if vt_have_tip == 1 && mem_eq(pd, vt_tip, 32) == 1 {
+            return 0;
+        }
+        let p = vt_find(pd);
+        if p == VT_NONE {
+            if vg_inrun == 1 {
+                vg_back = vg_back + rv_want(pd, at);
+            }
+            return 1;
+        }
+        s = p;
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn vg_try_fin() -> u64 {
+    if vg_pfin_on == 0 {
+        return 0;
+    }
+    vg_commit(vg_pfin, vg_pfin_epoch, vg_pfin_view, 0, 0);
+    if vt_have_tip == 1 && (mem_eq(vt_tip, vg_pfin, 32) == 1 || vt_find(vg_pfin) == VT_NONE) {
+        vg_pfin_on = 0;
+        put('F');
+        put(' ');
+        put_num(vg_pfin_view);
+        put(' ');
+        vg_hex32(vg_pfin);
+        put(' ');
+        put('n');
+        put('=');
+        put_num(vt_tip_num);
+        put(10);
+        flush();
+        vg_fin_ok = vg_fin_ok + 1;
+        return 1;
+    }
+    return 0;
+}
+
+// --- start ----------------------------------------------------------------------
+
+fn node_start(gen: u64) -> u64 {
+    tempo_schemas();
+    raw = arena_alloc(RAW_CAP);
+    bh = arena_alloc(64);
+    tmp = arena_alloc(64);
+    vg_pfin = arena_alloc(32);
+    let pa = arena_alloc(64);
+    let pb = arena_alloc(64);
+    let pc = arena_alloc(1048576);
+    pr_init();
+    // epoch boundaries write the committee (import.tl imp_committee)
+    imp_epoch_len = ep_len;
+    read_in();
+    let chain = 4217;
+    let inited = 0;
+    let num = 0;
+    while 1 fuel 100000000 {
+        let tag = get_tag();
+        if tag == 0 {
+            break;
+        }
+        if tag == 'C' {
+            chain = get_dec();
+        } else if tag == 'B' {
+            if inited == 0 {
+                imp_init(chain);
+                vt_init();
+                inited = 1;
+            }
+            num = get_dec();
+            get_hex(bh);
+            get_dec();
+            // ends the genesis load on the first block after it (st_load_done)
+            prestate_reset();
+        } else if tag == 'A' {
+            get_hex(pa);
+            get_hex(pb);
+            let pnonce = get_dec();
+            let cl = get_hex(pc);
+            prestate_account(pa, pb, pnonce, pc, cl);
+        } else if tag == 'S' {
+            get_hex(pa);
+            get_hex(pb);
+            get_hex(pc);
+            prestate_slot(pa, pb, pc);
+        } else if tag == 'R' {
+            let n = get_hex(raw);
+            if vg_anchored == 0 {
+                if num != 0 || vt_anchor(raw, n) != 0 {
+                    vd_die(60);
+                }
+                vg_anchored = 1;
+                mem_copy(gen, vt_tip, 32);
+                vg_puts(bufaddr(vg_m_node));
+                vg_puts(bufaddr(vg_m_anc));
+                vg_hex32(gen);
+                put(10);
+                flush();
+            } else {
+                vt_node_block(bh, raw, n);
+                vg_commit(bh, 0, num, 0, 0);
+                if mem_eq(vt_tip, bh, 32) == 0 {
+                    vg_puts(bufaddr(vg_m_node));
+                    vg_puts(bufaddr(vg_m_cuf));
+                    put_num(num);
+                    vg_puts(bufaddr(vg_m_code));
+                    put_num(vt_last_code);
+                    put(10);
+                    break;
+                }
+                vg_caught = vg_caught + 1;
+            }
+        } else {
+            skip_line();
+        }
+    }
+    if vg_anchored == 0 {
+        vd_die(60);
+    }
+    prestate_reset();
+    vg_puts(bufaddr(vg_m_node));
+    vg_puts(bufaddr(vg_m_cu));
+    put_num(vt_tip_num);
+    put(32);
+    vg_hex32(vt_tip);
+    put(10);
+    flush();
+    vg_inrun = 1;
+    return 0;
+}
+
+// --- hooks ------------------------------------------------------------------------
+
+fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    vt_node_block(digest, bytes, len);
+    let s = vt_find(digest);
+    if s != VT_NONE {
+        vg_want_missing(digest, sx_now[0]);
+    }
+    vg_try_fin();
+    return 0;
+}
+
+fn node_verify(parent: u64, digest: u64) -> u64 {
+    // the epoch's boundary block re-proposed in a later view (commonware
+    // marshal: no block past an epoch's last height)
+    if ep_len != 0 && mem_eq(digest, parent, 32) == 1 {
+        let ph = vg_height(digest);
+        if ph == U64_ALL {
+            vg_ver_pend = vg_ver_pend + 1;
+            vg_want_missing(digest, sx_now[0] + vd_fetch);
+            return 2;
+        }
+        if ph == ep_last(sx_hook_epoch) {
+            vg_n_repro = vg_n_repro + 1;
+            vg_ver_ok = vg_ver_ok + 1;
+            vd_ver_ok = vd_ver_ok + 1;
+            return 1;
+        }
+        vg_ver_bad = vg_ver_bad + 1;
+        vd_ver_no = vd_ver_no + 1;
+        return 0;
+    }
+    vt_ctx_on = 1;
+    vt_ctx_epoch = sx_hook_epoch;
+    vt_ctx_view = sx_hook_view;
+    vt_ctx_pview = sx_hook_parent_view;
+    if sx_participant_pk(sx_hook_leader, vt_ctx_leader) != 1 {
+        vg_ver_bad = vg_ver_bad + 1;
+        vt_ctx_on = 0;
+        return 0;
+    }
+    let r = vt_node_verify(parent, digest);
+    vt_ctx_on = 0;
+    if r == 1 {
+        r = vg_check_boundary(parent, digest);
+    }
+    if r == 1 {
+        vg_ver_ok = vg_ver_ok + 1;
+        vd_ver_ok = vd_ver_ok + 1;
+    } else if r == 0 {
+        vg_ver_bad = vg_ver_bad + 1;
+        vd_ver_no = vd_ver_no + 1;
+        put('X');
+        put(' ');
+        put_num(sx_hook_view);
+        put(' ');
+        put_num(vt_last_code);
+        put(' ');
+        vg_hex32(digest);
+        put(10);
+        flush();
+    } else {
+        vg_ver_pend = vg_ver_pend + 1;
+        vg_want_missing(digest, sx_now[0] + vd_fetch);
+    }
+    return r;
+}
+
+fn node_certify(digest: u64) -> u64 {
+    // a boundary block re-proposed after we committed it
+    if vt_have_tip == 1 && mem_eq(digest, vt_tip, 32) == 1 {
+        return 1;
+    }
+    return vt_node_certify(digest);
+}
+
+fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    vt_extra_n = 0;
+    let what = 0;
+    if ep_len != 0 {
+        let ph = vg_height(parent);
+        let e = sx_hook_epoch;
+        if ph != U64_ALL && ph == ep_last(e) {
+            // the parent is the epoch's last block: re-propose it
+            mem_copy(out, parent, 32);
+            vg_n_repro_prop = vg_n_repro_prop + 1;
+            put('P');
+            put(' ');
+            put_num(view);
+            put(' ');
+            put_num(ph);
+            put(' ');
+            vg_hex32(out);
+            put(' ');
+            put('r');
+            put(10);
+            flush();
+            return 1;
+        }
+        if ph != U64_ALL && ph + 1 == ep_last(e) {
+            let on = vg_outcome(parent, e, ph + 1);
+            if on == 0 {
+                vg_prop_fail = vg_prop_fail + 1;
+                vg_puts(bufaddr(vg_m_pnoout));
+                put_num(view);
+                put(10);
+                flush();
+                return 0;
+            }
+            vt_extra = vg_oc;
+            vt_extra_n = on;
+            what = 1;
+        } else if ph != U64_ALL && vg_can_log(e, ph + 1) == 1 {
+            vt_extra = vd_dlog;
+            vt_extra_n = vd_dlogn;
+            what = 2;
+        }
+    }
+    vt_ctx_epoch = sx_hook_epoch;
+    vt_ctx_pview = sx_hook_parent_view;
+    sx_participant_pk(vd_me, vt_ctx_leader);
+    let r = vt_node_propose(parent, view, ts_ms, out);
+    vt_extra_n = 0;
+    put('P');
+    put(' ');
+    put_num(view);
+    put(' ');
+    if r != 1 {
+        vg_prop_fail = vg_prop_fail + 1;
+        put('f');
+        put('a');
+        put('i');
+        put('l');
+        put(' ');
+        put_num(vt_propose_code);
+        put(10);
+        flush();
+        return 0;
+    }
+    let s = vt_find(out);
+    if s == VT_NONE {
+        vg_prop_fail = vg_prop_fail + 1;
+        return 0;
+    }
+    vg_prop_ok = vg_prop_ok + 1;
+    put_num(vt_num[s]);
+    put(' ');
+    vg_hex32(out);
+    if what == 1 {
+        vg_n_out_prop = vg_n_out_prop + 1;
+        put(' ');
+        put('o');
+    } else if what == 2 {
+        vg_n_log_prop = vg_n_log_prop + 1;
+        put(' ');
+        put('l');
+    }
+    put(10);
+    flush();
+    np_bcast(3, 0, vt_raw[s], vt_len[s]);
+    rv_store(out, vt_raw[s], vt_len[s]);
+    rv_have(out);
+    let e = sb_next % VD_NB;
+    sb_len[e] = 0;
+    if sb_parse(e, vt_raw[s], vt_len[s]) == 1 {
+        sb_num[e] = vt_num[s];
+        sb_next = sb_next + 1;
+    }
+    return 1;
+}
+
+fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    vd_fin = vd_fin + 1;
+    let s = sx_slot(view);
+    let mine = 0;
+    if s != SX_W * SX_NI && sv_myfin[s] != 0 {
+        mine = 1;
+        vd_fin_mine = vd_fin_mine + 1;
+    }
+    put('F');
+    put(' ');
+    put_num(view);
+    put(' ');
+    vd_puthex(digest, 32);
+    if mine == 1 {
+        put(' ');
+        put('*');
+    }
+    vg_commit(digest, epoch, view, cert, certlen);
+    if vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
+        vg_fin_ok = vg_fin_ok + 1;
+        vg_pfin_on = 0;
+        put(' ');
+        put('n');
+        put('=');
+        put_num(vt_tip_num);
+    } else if vt_find(digest) != VT_NONE && vt_code[vt_find(digest)] != 0 && vt_code[vt_find(digest)] < 100 {
+        vg_fin_bad = vg_fin_bad + 1;
+        put(' ');
+        put('f');
+        put('a');
+        put('i');
+        put('l');
+        put('=');
+        put_num(vt_last_code);
+    } else {
+        // bytes missing (here or an ancestor): fetch and retry on arrival
+        vg_fin_pend = vg_fin_pend + 1;
+        mem_copy(vg_pfin, digest, 32);
+        vg_pfin_on = 1;
+        vg_pfin_epoch = epoch;
+        vg_pfin_view = view;
+        vg_want_missing(digest, sx_now[0]);
+        put(' ');
+        put('p');
+        put('e');
+        put('n');
+        put('d');
+    }
+    put(10);
+    flush();
+    vg_stats(0);
+    return 0;
+}
+
+// --- epochs and the DKG (consensus/epoch.tl, dkg.tl, outcome.tl, vcfg.tl) ---
+//
+// Every committed block's extra data is kept (oc_keep): the epoch's dealer
+// logs, which the boundary's outcome is computed over. A proposal at the
+// epoch's last height carries that outcome (vg_outcome: the finalized logs,
+// then those on the unfinalized chain to the parent, observed over the
+// round; the next players and the rotation epoch read from the validator
+// config at the parent's state); one in the rest of the epoch carries our
+// signed dealer log once it is built at the midpoint (sx_validator's
+// vd_deal_tick), until a committed block of the epoch carries it (Tempo's
+// proposer does the same with its own log). A parent at the epoch's last
+// height is re-proposed. A boundary block a peer proposes is valid only
+// with the outcome we compute (as tempo's verify_boundary_outcome checks);
+// when we cannot compute one we abstain (2), as tempo does.
+
+var vg_va: u64;              // 20: the validator config V2 address
+var vg_nx: u64;              // the next players' set
+var vg_oc: u64;              // the outcome of a boundary on vg_oc_par
+var vg_oc_n: u64;
+var vg_oc_ep: u64;
+var vg_oc_par: u64;          // 32
+var vg_mylog_fin: u64;       // epoch + 1 whose committed blocks carry our log
+var vg_cs: [u64; VT_DEPTH];  // the blocks a commit covers: slots, heights
+var vg_ch: [u64; VT_DEPTH];
+var vg_n_repro: u64;
+var vg_n_repro_prop: u64;
+var vg_n_out_prop: u64;
+var vg_n_log_prop: u64;
+var vg_n_out_eq: u64;
+var vg_n_out_ne: u64;
+var vg_n_out_na: u64;
+var vg_n_kept: u64;
+var vg_m_pnoout: [u8; 48] = "P fail no-outcome view ";
+var vg_m_oeq: [u8; 8] = "O ";
+
+fn vg_ep_init() -> u64 {
+    if vg_va != 0 {
+        return 0;
+    }
+    vg_va = arena_alloc(32);
+    let i = 0;
+    while i < 20 fuel 20 {
+        store8(vg_va + i, 0);
+        i = i + 1;
+    }
+    store8(vg_va, 204);
+    store8(vg_va + 1, 204);
+    store8(vg_va + 2, 204);
+    store8(vg_va + 3, 204);
+    store8(vg_va + 19, 1);
+    vg_nx = arena_alloc(4096);
+    vg_oc = arena_alloc(EP_SCAP);
+    vg_oc_par = arena_alloc(32);
+    oc_init();
+    return 0;
+}
+
+// consensus/vcfg.tl reads the validator config through the node's state.
+fn vc_sload(slot32: u64, out32: u64) -> u64 {
+    vg_ep_init();
+    if state_sload(vg_va, slot32, out32) != IF_OK {
+        let i = 0;
+        while i < 32 fuel 32 {
+            store8(out32 + i, 0);
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// Height of the block with digest d (held by the driver or the node, or
+// the tip); U64_ALL when unknown.
+fn vg_height(d: u64) -> u64 {
+    let s = vt_find(d);
+    if s != VT_NONE {
+        return vt_num[s];
+    }
+    if vt_have_tip == 1 && mem_eq(d, vt_tip, 32) == 1 {
+        return vt_tip_num;
+    }
+    let e = sb_find(d);
+    if e != U64_ALL && sb_num[e] != U64_ALL {
+        return sb_num[e];
+    }
+    return U64_ALL;
+}
+
+// A committed block's extra data: kept for the outcome; our own log of the
+// round seen on chain.
+fn vg_keep_block(b: u64, n: u64) -> u64 {
+    if ep_len == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 {
+        return 0;
+    }
+    let h = ep_h_num;
+    if h == ep_last(ep_of(h)) {
+        return 0;
+    }
+    vg_ep_init();
+    vg_n_kept = vg_n_kept + oc_keep(h, ep_h_x, ep_h_xn);
+    if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_h_x, vd_mypk, 32) == 1 {
+        vg_mylog_fin = dk_epoch + 1;
+    }
+    return 0;
+}
+
+// vt_node_finalized, keeping the extra data of every block it commits.
+fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    let n = 0;
+    let s = vt_find(digest);
+    if s != VT_NONE {
+        n = vt_path(s);
+        if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
+            n = 0;
+        }
+    }
+    let i = 0;
+    while i < n fuel VT_DEPTH {
+        vg_cs[i] = vt_chain[i];
+        vg_ch[i] = vt_num[vt_chain[i]];
+        i = i + 1;
+    }
+    let tip0 = vt_tip_num;
+    vt_node_finalized(digest, epoch, view, cert, certlen);
+    i = 0;
+    while i < n fuel VT_DEPTH {
+        if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
+            vg_keep_block(vt_raw[vg_cs[i]], vt_len[vg_cs[i]]);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Our signed log goes into a proposal at height h of epoch e: built,
+// this epoch's round, not at the boundary, not yet on chain.
+fn vg_can_log(e: u64, h: u64) -> u64 {
+    if dk_d_on == 0 || vd_dealt == 0 || vd_dlogn == 0 || dk_epoch != e {
+        return 0;
+    }
+    if ep_of(h) != e || h >= ep_last(e) || vg_mylog_fin == e + 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// The outcome a boundary block at height h (epoch e) on parent carries, at
+// vg_oc (cached per parent); its length, 0 when it cannot be computed.
+fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
+    vg_ep_init();
+    if ep_len == 0 || dk_on == 0 || dk_epoch != e {
+        return 0;
+    }
+    if vg_oc_n != 0 && vg_oc_ep == e && mem_eq(vg_oc_par, parent, 32) == 1 {
+        return vg_oc_n;
+    }
+    let n = 0;
+    if vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0 {
+        let s = vt_find(parent);
+        if s == VT_NONE || vt_st[s] != VT_VALID {
+            return 0;
+        }
+        n = vt_path(s);
+        if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
+            return 0;
+        }
+    }
+    // logs: the committed blocks', then the unfinalized chain's (oldest
+    // first; a dealer's first log counts)
+    oc_begin();
+    oc_add_kept(e, h);
+    let i = 0;
+    while i < n fuel VT_DEPTH {
+        let c = vt_chain[i];
+        if ep_hdr(vt_raw[c], vt_len[c]) == 1 && ep_h_xn > 0 && ep_of(ep_h_num) == e && ep_h_num < h {
+            oc_add(ep_h_x, ep_h_xn);
+        }
+        i = i + 1;
+    }
+    // the parent's state: next players, rotation epoch
+    vt_rewind();
+    let ok = 1;
+    i = 0;
+    while i < n fuel VT_DEPTH {
+        if vt_apply(vt_chain[i], 0) != 0 {
+            ok = 0;
+            break;
+        }
+        i = i + 1;
+    }
+    let nn = 0;
+    let rot = 0;
+    if ok == 1 {
+        nn = vc_players(vg_nx);
+        rot = vc_rotation();
+    }
+    vt_rewind();
+    if nn == 0 {
+        return 0;
+    }
+    let full = 0;
+    if rot == e + 1 {
+        full = 1;
+    }
+    let len = oc_outcome(vg_oc, vd_cur, vd_curn, vg_nx, nn, full);
+    if len == 0 {
+        return 0;
+    }
+    vg_oc_n = len;
+    vg_oc_ep = e;
+    mem_copy(vg_oc_par, parent, 32);
+    return len;
+}
+
+// A verified block at the epoch's last height must carry our outcome:
+// 1 it does (or it is no boundary), 0 another one, 2 we cannot tell yet.
+// Prints "O <height> eq|ne|na <selected dealers> <bytes>".
+fn vg_check_boundary(parent: u64, digest: u64) -> u64 {
+    if ep_len == 0 {
+        return 1;
+    }
+    let s = vt_find(digest);
+    if s == VT_NONE {
+        return 1;
+    }
+    let h = vt_num[s];
+    let e = sx_hook_epoch;
+    if h != ep_last(e) {
+        return 1;
+    }
+    if ep_hdr(vt_raw[s], vt_len[s]) == 0 {
+        return 0;
+    }
+    let x = ep_h_x;
+    let xn = ep_h_xn;
+    let n = vg_outcome(parent, e, h);
+    let r = 1;
+    vg_puts(bufaddr(vg_m_oeq));
+    put_num(h);
+    put(' ');
+    if n == 0 {
+        vg_n_out_na = vg_n_out_na + 1;
+        r = 2;
+        put('n');
+        put('a');
+    } else if n == xn && mem_eq(vg_oc, x, n) == 1 {
+        vg_n_out_eq = vg_n_out_eq + 1;
+        put('e');
+        put('q');
+    } else {
+        vg_n_out_ne = vg_n_out_ne + 1;
+        r = 0;
+        put('n');
+        put('e');
+    }
+    put(' ');
+    put_num(oc_nsel);
+    put(' ');
+    put_num(n);
+    put('/');
+    put_num(xn);
+    put(10);
+    flush();
+    return r;
+}
+

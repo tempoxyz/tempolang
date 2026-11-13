@@ -102,6 +102,8 @@ const HF_T7 = 11;
 const HF_T13 = 17;
 const HF_N = 20;
 const HF_NEVER = 0xffffffffffffffff;   // not scheduled
+const HF_T5 = 9;
+const HF_T8 = 12;
 var imp_hf_ts: [u64; HF_N];
 var imp_chain: u64;
 
@@ -842,6 +844,138 @@ var imp_trie_open: u64;
 
 // imp_execute1, reported U_CAP when a capacity limit was hit on the way
 // (the block is then neither valid nor invalid).
+// Tempo's CurrentCommittee system call (crates/evm block.rs
+// apply_current_committee_system_call, from T8): after the transactions of
+// a block whose number + 1 is a multiple of the epoch length (an epoch's
+// last block), the epoch and the players of the DKG outcome in its extra
+// data (OnchainDkgOutcome: UInt epoch, then the Output: summary 32, mode
+// 1, total 4, UInt t, t G2 points, dealers set, players set, ...) are
+// written to 0xc077e0..: epoch at slot 0, the Vec<B256> of keys at slot 1
+// (its length; key i at keccak(1) + i; from T5 the tail of a longer
+// previous Vec is cleared). The system write is free (no gas, no receipt).
+// imp_epoch_len is the chain's epoch length, set by the node that knows it
+// (the validator glue reads genesis config.epochLength); 0 never writes.
+var imp_epoch_len: u64;
+var imp_cc: u64;           // 0xc077e0.. (32), then scratch words
+var imp_cc_p: u64;
+
+fn imp_cc_uint(x: u64, n: u64) -> u64 {
+    let v = 0;
+    let sh = 0;
+    while imp_cc_p < n && sh < 64 fuel 10 {
+        let b = load8(x + imp_cc_p);
+        imp_cc_p = imp_cc_p + 1;
+        v = v | ((b & 127) << sh);
+        if (b & 128) == 0 {
+            return v;
+        }
+        sh = sh + 7;
+    }
+    imp_cc_p = n + 1;
+    return 0;
+}
+
+// dst = base32 + i (256-bit big-endian).
+fn imp_cc_add(dst: u64, base32: u64, i: u64) -> u64 {
+    let c = i;
+    let k = 32;
+    while k > 0 fuel 32 {
+        k = k - 1;
+        let v = load8(base32 + k) + (c & 255);
+        store8(dst + k, v & 255);
+        c = (c >> 8) + (v >> 8);
+    }
+    return 0;
+}
+
+fn imp_cc_word(dst: u64, v: u64) -> u64 {
+    let k = 0;
+    while k < 32 fuel 32 {
+        store8(dst + k, 0);
+        k = k + 1;
+    }
+    k = 0;
+    while k < 8 fuel 8 {
+        store8(dst + 31 - k, (v >> (8 * k)) & 255);
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn imp_committee(hdr: u64) -> u64 {
+    if imp_epoch_len == 0 {
+        return 0;
+    }
+    let num = imp_u(hdr, I_NUMBER);
+    if (num + 1) % imp_epoch_len != 0 || imp_hf_at(imp_u(hdr, I_TIMESTAMP)) < HF_T8 {
+        return 0;
+    }
+    if imp_cc == 0 {
+        imp_cc = arena_alloc(32 * 6);
+        let z = 0;
+        while z < 32 fuel 32 {
+            store8(imp_cc + z, 0);
+            z = z + 1;
+        }
+        store8(imp_cc, 0xc0);
+        store8(imp_cc + 1, 0x77);
+        store8(imp_cc + 2, 0xe0);
+    }
+    let ex = fld(imp_inner(hdr), I_EXTRA);
+    let x = po[ex];
+    let n = pl[ex];
+    imp_cc_p = 0;
+    let epoch = imp_cc_uint(x, n);
+    imp_cc_p = imp_cc_p + 32 + 5;
+    let t = imp_cc_uint(x, n);
+    imp_cc_p = imp_cc_p + 96 * t;
+    let nd = imp_cc_uint(x, n);
+    imp_cc_p = imp_cc_p + 32 * nd;
+    let np = imp_cc_uint(x, n);
+    let keys = x + imp_cc_p;
+    if imp_cc_p + 32 * np > n || t > 4096 || nd > 4096 || np > 4096 {
+        return E_EXTRA;
+    }
+    let k = imp_cc + 32;
+    let v = imp_cc + 64;
+    let d = imp_cc + 96;
+    let s = imp_cc + 128;
+    imp_cc_word(k, 0);
+    imp_cc_word(v, epoch);
+    if state_sstore(imp_cc, k, v) != IF_OK {
+        return U_STATE;
+    }
+    imp_cc_word(k, 1);
+    keccak256(k, 32, d);
+    if state_sload(imp_cc, k, v) != IF_OK {
+        return U_STATE;
+    }
+    let prev = 0;
+    let j = 24;
+    while j < 32 fuel 8 {
+        prev = (prev << 8) | load8(v + j);
+        j = j + 1;
+    }
+    if imp_hf_at(imp_u(hdr, I_TIMESTAMP)) >= HF_T5 && prev > np {
+        imp_cc_word(v, 0);
+        let i = np;
+        while i < prev fuel 65536 {
+            imp_cc_add(s, d, i);
+            state_sstore(imp_cc, s, v);
+            i = i + 1;
+        }
+    }
+    imp_cc_word(v, np);
+    state_sstore(imp_cc, k, v);
+    let i = 0;
+    while i < np fuel 4096 {
+        imp_cc_add(s, d, i);
+        state_sstore(imp_cc, s, keys + 32 * i);
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn imp_execute(blk: u64) -> u64 {
     let e = imp_execute1(blk);
     if cap_full != 0 {
@@ -947,6 +1081,10 @@ fn imp_execute1(blk: u64) -> u64 {
     }
     if exec_block_end(env) != IF_OK {
         return U_EXEC;
+    }
+    let ce = imp_committee(hdr);
+    if ce != 0 {
+        return ce;
     }
     imp_exec_reached = 2;
     if imp_gas_sum != imp_u(hdr, I_GAS_USED) {

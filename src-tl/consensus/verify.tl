@@ -11,6 +11,7 @@
 //   cwv_init(ns, nslen)      once: crypto tables and the four namespaces
 //   cwv_vote(pk)             the last cw_decode_vote'd vote, both signatures
 //   cwv_cert(identity)       the last cw_decode_cert'd certificate
+//   cwv_seed(identity, epoch, view, seed)   a 48-byte seed signature alone
 // Each returns 1 when both signatures verify. cwv_n counts pairings checks.
 // The two signatures of an attestation share the signer's key, so they are
 // checked together: e(s1 + r s2, g2) == e(H1 + r H2, pk) with r a 64-bit
@@ -186,4 +187,13 @@ fn cwv_vote(pk: u64) -> u64 {
 
 fn cwv_cert(identity: u64) -> u64 {
     return cwv_both(identity);
+}
+
+// A seed signature (48 bytes at seed) of round (epoch, view) against the
+// identity: 1 when it verifies. A seed recovered from votes whose partials
+// were not checked yet must pass this before it elects a leader.
+var cwv_rnd: [u8; 32];
+fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
+    let n = cw_encode_round(bufaddr(cwv_rnd), 0, epoch, view);
+    return cwv_pair(seed, identity, 3, bufaddr(cwv_rnd), n);
 }

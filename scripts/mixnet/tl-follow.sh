@@ -5,7 +5,11 @@
 # streams finalized blocks from FIRST with their finalization certificates
 # (PRE=0: no prestate, so every state root is computed from genesis) into
 # drivers/node_follow.tl, which prints one "blk N <hash> ... state=.. fin=.."
-# line per block (state=ok: its own root equals the header's).
+# line per block (state=ok: its own root equals the header's; fin=ok: its
+# own certificate verified; fin=desc: it has none, and a later block's
+# verified certificate finalized it over the parent-hash chain, so its line
+# comes once that certificate arrived; fin=na: never proven, with a
+# "fin_proof ... result=<why>" line).
 # usage: scripts/mixnet/tl-follow.sh <genesis.json> <rpc url> [count, 0 = forever]
 # env: TL_FOLLOW_BIN (a built node_follow; default: build it with STATE_FILES=full into
 #      MIXNET/bin/node_follow_full), TLC (default tests/crypto/tlc.sh),

@@ -8,8 +8,13 @@
 #                  sampled heights (JSON-RPC batches)
 #   tl-follow      its log: "blk N 0xHASH ..." paired with the next line
 #                  holding " state=" (debug output may sit between); state=ok
-#                  means its own state root equals the header's; block 0 is
-#                  skipped
+#                  means its own state root equals the header's; fin=ok (its
+#                  own certificate verified) or fin=desc (finalized by a
+#                  descendant's certificate over the parent-hash chain) with
+#                  state=ok is checked, fin=na (no proof of finality) is
+#                  unchecked, fin=bad a mismatch (FIN); the follower holds a
+#                  block until it is proven, so its log is finalized blocks
+#                  only; block 0 is skipped
 #   tl-validator   its log: "F <view> <digest>" per finalized block, mapped
 #                  to a height with eth_getBlockByHash on a reference node
 #   zempo-follow   its log (zempo-node.sh follower): "blk <n> 0x<hash>
@@ -28,7 +33,7 @@
 # Per round one line in MIXNET/check.log (and on stdout):
 #   <ts> <node>=<head>(-<lag>[,stopped]) | <node>=down ... common=<min head
 #   of up nodes> pairs=<compared (node,height)> hash_mm=.. state_mm=..
-#   unchecked=<tl state=na> live=yes(+blocks)|STALL(<s>s)
+#   unchecked=<tl state=na or fin=na> live=yes(+blocks)|STALL(<s>s)
 # a detail line per mismatch in MIXNET/mismatch.log, cumulative counters in
 # MIXNET/metrics. live: the highest head passed last round's, or an up node
 # at the highest head advanced past its own previous head (a lagging
@@ -54,7 +59,7 @@ rpc() { curl -s -m "$RPC_TIMEOUT" -H 'content-type: application/json' -d "$2" "$
 # head_<kind> NAME   prints "height hash mode" (finalized | latest | log) or fails
 # rows_<kind> NAME HEIGHTS...   prints "height hash stateRoot verdict" for the
 #                    heights it knows (stateRoot "-" when it has none; verdict
-#                    ok | bad | na for tl-follow, "-" otherwise)
+#                    ok | bad | finbad | na for tl-follow, "-" otherwise)
 head_rpc() {
   local u r m=finalized n h
   u=$(reg_get "$1" rpc) || return 1
@@ -110,7 +115,10 @@ ingest_tl_follow() {
   [ "$LOGN" -gt 0 ] || return 0
   used=$(tail -c +$((LOGOFF + 1)) "$LOGF" | head -c "$LOGN" | awk -v tot="$LOGN" -v tbl="$C/$n.tbl" '
     function v(s, k,   i, t) { i = index(s, " " k "="); if (!i) return "na"; t = substr(s, i + length(k) + 2); sub(/[ \t].*$/, "", t); return t }
-    function emit(s) { if (ph > 0) print ph, phash, "-", v(s, "state") >> tbl; pend = 0 }
+    function ver(s,   st, f) { st = v(s, "state"); f = v(s, "fin")
+      if (st == "bad") return "bad"; if (f == "bad") return "finbad"
+      return (st == "ok" && (f == "ok" || f == "desc")) ? "ok" : "na" }
+    function emit(s) { if (ph > 0) print ph, phash, "-", ver(s) >> tbl; pend = 0 }
     { pos += length($0) + 1; if (pos > tot) exit }
     $1 == "blk" && $2 ~ /^[0-9]+$/ && $3 ~ /^0x[0-9a-f]+$/ {
       if (pend) emit("")
@@ -282,6 +290,7 @@ round() {
         if (sr[node, h] != R[2]) { sm[node]++; print ts, node, "height=" h, "STATEROOT", "got=" sr[node, h], "want=" R[2] >> mm } }
       else if (sr[node, h] != "-" && sr[node, h] != R[2]) { sm[node]++; print ts, node, "height=" h, "STATEROOT", "got=" sr[node, h], "want=" R[2] >> mm }
       else if (ver[node, h] == "bad") { sm[node]++; print ts, node, "height=" h, "STATE", "tl state=bad (its root differs from the header)", "hash=" hash[node, h] >> mm }
+      else if (ver[node, h] == "finbad") { sm[node]++; print ts, node, "height=" h, "FIN", "tl fin=bad (its finalization certificate failed)", "hash=" hash[node, h] >> mm }
       else if (ver[node, h] == "na") un[node]++ }
     END { for (x in seen) print x, pairs[x] + 0, hm[x] + 0, sm[x] + 0, un[x] + 0, (x in pend) ? pend[x] : -1, done_[x] + 0 }
   ' "$T/V" "$T/S" > "$T/res"
@@ -385,5 +394,5 @@ case ${1:-} in
     sleep "$S" & wait $!
   done ;;
 --summary) summary ;;
-*) sed -n '2,33p' "$0" >&2; exit 2 ;;
+*) sed -n '2,38p' "$0" >&2; exit 2 ;;
 esac

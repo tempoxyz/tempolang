@@ -311,5 +311,18 @@ if [ -f tests/store/run.sh ] && want store; then
   fi
 fi
 
+# The full-state validator offline (tests/node/val_full/run.sh): usage exit,
+# catch-up over 200 pinned devnet blocks, its canaries and propose_match.
+if [ -f tests/node/val_full/run.sh ] && want val_full; then
+  if TL0C="$TL0C" sh tests/node/val_full/run.sh "$TL0C" > "$T/val_full.log" 2>&1; then ok "val_full"; else bad val_full "$(tail -n 3 "$T/val_full.log" | tr '\n' ' ')"; fi
+fi
+
+# The live follower's finality through a descendant's certificate
+# (tests/node/fin/follow.sh): pinned devnet and presto streams with heights
+# lacking their own certificate, and its canaries.
+if [ -f tests/node/fin/follow.sh ] && want fin_follow; then
+  if TL0C="$TL0C" BIN= sh tests/node/fin/follow.sh tests/crypto/tlc.sh > "$T/fin_follow.log" 2>&1; then ok "fin_follow"; else bad fin_follow "$(tail -n 3 "$T/fin_follow.log" | tr '\n' ' ')"; fi
+fi
+
 echo "summary: $pass passed, $fail failed"
 [ $fail = 0 ] || { echo "failed:$failed"; exit 1; }

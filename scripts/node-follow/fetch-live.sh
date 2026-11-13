@@ -6,7 +6,9 @@
 #      BATCH (max blocks per fetch.sh call, default 10), PRE (default 1),
 #      FIN (default 1: follow finalized blocks only; before a block's R line
 #      emit "Z <certificate hex>", its consensus_getFinalization certificate,
-#      which the driver verifies; and first "K <extra data hex>", the DKG
+#      which the driver verifies (a height tempo finalized only through a
+#      later block's certificate has no Z line: the driver holds it until
+#      that certificate verifies, fin=desc); and first "K <extra data hex>", the DKG
 #      outcome in the boundary block before the first block's epoch (its
 #      last block, or genesis): that epoch's network identity),
 #      EPOCH (epoch length, default 21600).

@@ -107,6 +107,9 @@ const SX_FINALIZE = 2;
 // Journal record of the anchor (sx_anc_v): view field = sx_null_to, parent
 // field = sx_anc_v, digest = the anchor's digest.
 const SX_ANCHOR = 3;
+// Journal record of an older anchor: view field = the end of its run
+// (sa_to), parent field = its view, digest = its digest.
+const SX_ALTANC = 5;
 
 // Rejection / fault reasons counted in sx_faults.
 const SX_F_STALE = 0;
@@ -207,6 +210,7 @@ fn sx_mem_init() -> u64 {
     sx_fin_dig = arena_alloc(SX_OBMAX * 32);
     sx_mem = arena_alloc(SX_NI * 32);
     sx_anc_dig = arena_alloc(SX_NI * 32);
+    sa_dig = arena_alloc(SX_NI * SX_ALT * 32);
     sx_cert = arena_alloc(SX_NI * SX_W * SX_CMAX);
     sx_pks = arena_alloc(SX_NI * SX_NMAX * 32);
     sx_ready = 1;
@@ -340,8 +344,14 @@ fn sx_slot_clear(s: u64, v: u64) -> u64 {
 // finalized before the voter leaves it), or more than SX_W above the
 // current view, are refused (returns SX_W * SX_NI). Any u64 view is safe
 // here (a vote's view comes off the wire before its signature is checked).
-// An older view in the slot is evicted only once it is at or below the
-// finalized view or out of the window.
+// The window (2 SX_W - 1 views) is wider than the slots (SX_W), so two
+// views in it can share a slot: the one held is evicted only when it is
+// at or below the finalized view, out of the window, inside the anchor's
+// nullified run (the anchor keeps what it needs), or farther from the
+// current view than v. Otherwise v is refused: a vote SX_W - 1 views ahead
+// (anyone can send one) must not wipe the votes and certificates of the
+// view just behind the current one. The current view always gets its slot
+// (a view sharing it is SX_W away).
 fn sx_claim(v: u64) -> u64 {
     let cur = sx_view[sx_inst];
     if v == 0 || (v <= sx_finv[sx_inst] && v != cur) {
@@ -354,8 +364,26 @@ fn sx_claim(v: u64) -> u64 {
         return SX_W * SX_NI;
     }
     let s = sx_ib + v % SX_W;
-    if sv_view[s] == v {
+    let w = sv_view[s];
+    if w == v {
         return s;
+    }
+    if w != 0 && w > sx_finv[sx_inst] && (w <= sx_anc_v[sx_inst] || w > sx_null_to[sx_inst]) {
+        let dw = 0;
+        if w < cur {
+            dw = cur - w;
+        } else {
+            dw = w - cur;
+        }
+        let dv = 0;
+        if v < cur {
+            dv = cur - v;
+        } else {
+            dv = v - cur;
+        }
+        if dw < SX_W && (dw < dv || (dw == dv && w < v)) {
+            return SX_W * SX_NI;
+        }
     }
     sx_slot_clear(s, v);
     return s;
@@ -431,17 +459,41 @@ var sx_anc_v: [u64; SX_NI];
 var sx_null_to: [u64; SX_NI];
 var sx_anc_dig: u64;
 var sx_anc_jn: [u64; SX_NI];
+var sx_anc_ja: [u64; SX_NI];
+
+// Older anchors (SX_ALT per instance): notarized views below sx_anc_v, each
+// with its own nullified run (sa_to: every view in (sa_v, sa_to] is
+// nullified). A view can be both notarized and nullified, so honest nodes
+// can hold different anchors: one that saw the notarization of view y
+// anchors at y, one that saw only its nullification keeps an older x, and
+// commonware lets a leader build on x (every view between x and its
+// proposal is nullified, y included) at any distance. A previous anchor
+// keeps its run here when the anchor moves on, and a verified notarization
+// of a view below the anchor (a parent fetched for a proposal, perhaps far
+// outside the window) adds one; sx_parent_ok accepts a proposal on any of
+// them whose run reaches the proposal's view. Entries below the finalized
+// view are free; when full, the lowest view goes.
+const SX_ALT = 8;
+var sa_ok: [u64; 32];
+var sa_v: [u64; 32];
+var sa_to: [u64; 32];
+// sa_to as last journaled
+var sa_jto: [u64; 32];
+var sa_dig: u64;
 
 // Journal the anchor whenever it moves: certificates are not journaled, so
 // a restart would otherwise lose the only record of a view's certificate
 // (a notarization or nullification only this node assembled, or a long
 // nullified run), and once every holder restarted no leader could propose
-// again (commonware journals certificates for the same reason).
+// again (commonware journals certificates for the same reason). A new
+// anchor inside the nullified run (a view both notarized and nullified)
+// leaves sx_null_to as it was and is journaled too.
 fn sx_anc_journal() -> u64 {
     let a = sx_anc_v[sx_inst];
     let n = sx_null_to[sx_inst];
-    if n != sx_anc_jn[sx_inst] {
+    if n != sx_anc_jn[sx_inst] || a != sx_anc_ja[sx_inst] {
         sx_anc_jn[sx_inst] = n;
+        sx_anc_ja[sx_inst] = a;
         sx_journal(SX_ANCHOR, n, a, sx_anc_dig + sx_inst * 32);
     }
     return 0;
@@ -449,36 +501,184 @@ fn sx_anc_journal() -> u64 {
 
 fn sx_anc_reset() -> u64 {
     sx_anc_jn[sx_inst] = 0;
+    sx_anc_ja[sx_inst] = 0;
     sx_anc_v[sx_inst] = 0;
     sx_null_to[sx_inst] = 0;
     sx_copy(sx_anc_dig + sx_inst * 32, sx_genesis(), 32);
+    let a = 0;
+    while a < SX_ALT fuel SX_ALT {
+        sa_ok[sx_inst * SX_ALT + a] = 0;
+        a = a + 1;
+    }
     return 0;
 }
 
-// Extend the nullified run over the window's nullified slots.
+fn sx_alt_find(v: u64) -> u64 {
+    let a = 0;
+    while a < SX_ALT fuel SX_ALT {
+        let e = sx_inst * SX_ALT + a;
+        if sa_ok[e] == 1 && sa_v[e] == v {
+            return e;
+        }
+        a = a + 1;
+    }
+    return SX_NI * SX_ALT;
+}
+
+// The last view of a known nullified run through w (w >= 1): the anchor's
+// or an older anchor's run holding w, else w itself when its slot is
+// nullified, else w - 1 (w is not known nullified).
+fn sx_run_end(w: u64) -> u64 {
+    let e = w - 1;
+    if w > sx_anc_v[sx_inst] && w <= sx_null_to[sx_inst] {
+        e = sx_null_to[sx_inst];
+    }
+    let a = 0;
+    while a < SX_ALT fuel SX_ALT {
+        let x = sx_inst * SX_ALT + a;
+        if sa_ok[x] == 1 && w > sa_v[x] && w <= sa_to[x] && sa_to[x] > e {
+            e = sa_to[x];
+        }
+        a = a + 1;
+    }
+    if e < w {
+        let sw = sx_slot(w);
+        if sw != SX_W * SX_NI && sv_cnull[sw] != 0 {
+            e = w;
+        }
+    }
+    return e;
+}
+
+// Grow every older anchor's run over the runs and nullified slots after
+// it, journaling an entry (SX_ALTANC) while its run has not been journaled
+// past the anchor yet; beyond that, sx_restore joins it to the anchor's.
+fn sx_alt_extend() -> u64 {
+    let a = 0;
+    while a < SX_ALT fuel SX_ALT {
+        let x = sx_inst * SX_ALT + a;
+        if sa_ok[x] == 1 {
+            let n = 0;
+            while n < SX_W2 fuel SX_W2 {
+                let e = sx_run_end(sa_to[x] + 1);
+                if e <= sa_to[x] || e >= SX_VLIM {
+                    break;
+                }
+                sa_to[x] = e;
+                n = n + 1;
+            }
+            if sa_to[x] != sa_jto[x] && sa_jto[x] < sx_anc_v[sx_inst] {
+                sa_jto[x] = sa_to[x];
+                sx_journal(SX_ALTANC, sa_to[x], sa_v[x], sa_dig + x * 32);
+            }
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
+// Add (or widen) the older anchor v (below the anchor) with digest dig and
+// run to; jto: its run as journaled already. 1 when held.
+fn sx_alt_add(v: u64, dig: u64, to: u64, jto: u64) -> u64 {
+    if v >= sx_anc_v[sx_inst] || v < sx_finv[sx_inst] {
+        return 0;
+    }
+    let x = sx_alt_find(v);
+    if x != SX_NI * SX_ALT {
+        if to > sa_to[x] {
+            sa_to[x] = to;
+        }
+        if jto > sa_jto[x] {
+            sa_jto[x] = jto;
+        }
+        return 1;
+    }
+    let lo = SX_NI * SX_ALT;
+    let a = 0;
+    while a < SX_ALT fuel SX_ALT {
+        let y = sx_inst * SX_ALT + a;
+        if sa_ok[y] == 0 || sa_v[y] < sx_finv[sx_inst] {
+            lo = y;
+            break;
+        }
+        if lo == SX_NI * SX_ALT || sa_v[y] < sa_v[lo] {
+            lo = y;
+        }
+        a = a + 1;
+    }
+    if sa_ok[lo] == 1 && sa_v[lo] >= sx_finv[sx_inst] && sa_v[lo] > v {
+        return 0;
+    }
+    sa_ok[lo] = 1;
+    sa_v[lo] = v;
+    sa_to[lo] = to;
+    sa_jto[lo] = jto;
+    sx_copy(sa_dig + lo * 32, dig, 32);
+    return 1;
+}
+
+// The anchor moves to the notarized view v (above it): the previous anchor
+// and its run (journaled as the anchor) become an older anchor.
+fn sx_anc_move(v: u64, dig: u64) -> u64 {
+    let a = sx_anc_v[sx_inst];
+    let n = sx_null_to[sx_inst];
+    sx_anc_v[sx_inst] = v;
+    if v > n {
+        sx_null_to[sx_inst] = v;
+    }
+    sx_alt_add(a, sx_anc_dig + sx_inst * 32, n, sx_anc_jn[sx_inst]);
+    sx_copy(sx_anc_dig + sx_inst * 32, dig, 32);
+    // runs that already reach the new anchor are journaled again so a
+    // restart can join them to its run
+    let i = 0;
+    while i < SX_ALT fuel SX_ALT {
+        let x = sx_inst * SX_ALT + i;
+        if sa_ok[x] == 1 && sa_to[x] >= v && sa_jto[x] < v {
+            sa_jto[x] = sa_to[x];
+            sx_journal(SX_ALTANC, sa_to[x], sa_v[x], sa_dig + x * 32);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A notarized view below the anchor: an older anchor, journaled.
+fn sx_anc_older(v: u64, dig: u64) -> u64 {
+    if v >= sx_anc_v[sx_inst] || sx_alt_find(v) != SX_NI * SX_ALT {
+        return 0;
+    }
+    if sx_alt_add(v, dig, v, v) == 1 {
+        sx_journal(SX_ALTANC, v, v, dig);
+    }
+    return 0;
+}
+
+// Extend the nullified run over the window's nullified slots and the older
+// anchors' runs, then the older anchors' runs.
 fn sx_anc_extend() -> u64 {
     let n = 0;
-    while n < SX_W fuel SX_W {
-        let w = sx_null_to[sx_inst] + 1;
-        let sw = sx_slot(w);
-        if sw == SX_W * SX_NI || sv_cnull[sw] == 0 {
-            return 0;
+    while n < SX_W2 fuel SX_W2 {
+        let e = sx_run_end(sx_null_to[sx_inst] + 1);
+        if e <= sx_null_to[sx_inst] || e >= SX_VLIM {
+            break;
         }
-        sx_null_to[sx_inst] = w;
+        sx_null_to[sx_inst] = e;
         n = n + 1;
     }
+    sx_alt_extend();
     return 0;
 }
 
 // Slot s just became notarized and/or nullified.
 fn sx_anc_update(s: u64) -> u64 {
     let v = sv_view[s];
-    if sv_cnotar[s] != 0 && v > sx_anc_v[sx_inst] {
-        if v > sx_null_to[sx_inst] {
-            sx_null_to[sx_inst] = v;
+    if sv_cnotar[s] != 0 {
+        let d = sx_pdig(s, sv_cnotar[s] - 1);
+        if v > sx_anc_v[sx_inst] {
+            sx_anc_move(v, d);
+        } else {
+            sx_anc_older(v, d);
         }
-        sx_anc_v[sx_inst] = v;
-        sx_copy(sx_anc_dig + sx_inst * 32, sx_pdig(s, sv_cnotar[s] - 1), 32);
     }
     if sv_cnull[s] != 0 && v == sx_null_to[sx_inst] + 1 {
         sx_null_to[sx_inst] = v;
@@ -489,18 +689,25 @@ fn sx_anc_update(s: u64) -> u64 {
 }
 
 // A verified certificate moves the anchor even when its view is out of the
-// window (a node catching up fetches the nullifications it missed).
+// window (a node catching up fetches the nullifications it missed); a
+// notarization below the anchor adds an older anchor at any distance.
 fn sx_anc_cert(kind: u64, v: u64, dig: u64) -> u64 {
     if kind == SX_NULLIFY {
         if v == sx_null_to[sx_inst] + 1 {
             sx_null_to[sx_inst] = v;
         }
-    } else if v > sx_anc_v[sx_inst] {
-        sx_anc_v[sx_inst] = v;
-        sx_copy(sx_anc_dig + sx_inst * 32, dig, 32);
-        if v > sx_null_to[sx_inst] {
-            sx_null_to[sx_inst] = v;
+        let a = 0;
+        while a < SX_ALT fuel SX_ALT {
+            let x = sx_inst * SX_ALT + a;
+            if sa_ok[x] == 1 && v == sa_to[x] + 1 {
+                sa_to[x] = v;
+            }
+            a = a + 1;
         }
+    } else if v > sx_anc_v[sx_inst] {
+        sx_anc_move(v, dig);
+    } else {
+        sx_anc_older(v, dig);
     }
     sx_anc_extend();
     sx_anc_journal();
@@ -515,6 +722,19 @@ fn sx_anc_parent(v: u64) -> u64 {
         return a;
     }
     return v;
+}
+
+// Digest of the older anchor pv as the parent of a proposal at view v (its
+// run reaches v), or 0.
+fn sx_alt_parent(v: u64, pv: u64) -> u64 {
+    if pv < sx_finv[sx_inst] || pv >= v {
+        return 0;
+    }
+    let x = sx_alt_find(pv);
+    if x == SX_NI * SX_ALT || sa_to[x] + 1 < v {
+        return 0;
+    }
+    return sa_dig + x * 32;
 }
 
 // Certificate state from the votes of slot s.
@@ -550,14 +770,10 @@ fn sx_tally_votes(s: u64) -> u64 {
 }
 
 fn sx_nullified(v: u64) -> u64 {
-    if v > sx_anc_v[sx_inst] && v <= sx_null_to[sx_inst] {
-        return 1;
-    }
-    let s = sx_slot(v);
-    if s == SX_W * SX_NI {
+    if v == 0 || sx_run_end(v) < v {
         return 0;
     }
-    return sv_cnull[s];
+    return 1;
 }
 
 // Digest of the notarized proposal at view pv (genesis at 0, the finalized
@@ -576,6 +792,19 @@ fn sx_notarized_dig(pv: u64) -> u64 {
     if pv == sx_anc_v[sx_inst] {
         return sx_anc_dig + sx_inst * 32;
     }
+    let x = sx_alt_find(pv);
+    if x != SX_NI * SX_ALT && pv >= sx_finv[sx_inst] {
+        return sa_dig + x * 32;
+    }
+    return 0;
+}
+
+// 1 when this instance holds a notarization (or the anchor, genesis or the
+// finalized view) for view pv: a proposal on pv needs no fetch for it.
+fn sx_have_notar(pv: u64) -> u64 {
+    if sx_notarized_dig(pv) != 0 {
+        return 1;
+    }
     return 0;
 }
 
@@ -586,6 +815,12 @@ fn sx_parent_ok(s: u64, k: u64) -> u64 {
     let pv = sp_parent[s * SX_P + k];
     if pv < v && sx_anc_parent(v) == pv {
         return sx_anc_dig + sx_inst * 32;
+    }
+    if sx_mutant != SXM_NO_GAP {
+        let ad = sx_alt_parent(v, pv);
+        if ad != 0 {
+            return ad;
+        }
     }
     if pv >= v || pv < sx_finv[sx_inst] || v - pv > SX_W {
         return 0;
@@ -671,14 +906,30 @@ fn sx_get64(a: u64) -> u64 {
     return v;
 }
 
+// Set while sx_restore rebuilds the anchors from the journal: what it
+// derives is derived again from the same records, so nothing is appended.
+var sx_quiet: u64;
+
 // Journal record (SX_JREC bytes): kind, epoch, view, parent, digest.
 fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
+    if sx_quiet == 1 {
+        return 1;
+    }
     let j = sx_jlen[sx_inst];
     if j + SX_JREC > SX_JCAP {
         sx_faults[sx_inst * SX_NF + SX_F_FULL] = sx_faults[sx_inst * SX_NF + SX_F_FULL] + 1;
         return 0;
     }
     let a = sx_jbuf + sx_inst * SX_JCAP + j;
+    sx_jrec(a, kind, v, parent, dig);
+    if sx_mutant != SXM_NO_JOURNAL {
+        sx_jlen[sx_inst] = j + SX_JREC;
+    }
+    journal_persist(a, SX_JREC);
+    return 1;
+}
+
+fn sx_jrec(a: u64, kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
     sx_put64(a, kind);
     sx_put64(a + 8, sx_epoch[sx_inst]);
     sx_put64(a + 16, v);
@@ -692,11 +943,7 @@ fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
             i = i + 1;
         }
     }
-    if sx_mutant != SXM_NO_JOURNAL {
-        sx_jlen[sx_inst] = j + SX_JREC;
-    }
-    journal_persist(a, SX_JREC);
-    return 1;
+    return 0;
 }
 
 fn sx_emit(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
@@ -1111,8 +1358,11 @@ fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, ce
     }
     let s = sx_claim(v);
     if s == SX_W * SX_NI {
+        // outside the window: it may still have moved the anchor or added
+        // an older one, which a waiting proposal may name as its parent
         sx_fault(SX_F_STALE);
-        return 0;
+        sx_step();
+        return sx_ob_n;
     }
     let c0 = sv_cnotar[s];
     let n0 = sv_cnull[s];
@@ -1275,7 +1525,10 @@ fn sx_elector(i: u64, mode: u64) -> u64 {
 // Crash and restart from the journal alone: received votes, certificates and
 // finalization progress are lost; own votes are replayed and the voter
 // re-enters the latest view its journal shows (one past a view it voted
-// finalize in). The journal is kept as-is (replay appends nothing).
+// finalize in). The journal is kept as-is (replay appends nothing). Only
+// records of the instance's epoch count: views restart at 1 in each epoch,
+// so another epoch's votes would mark views of this one as voted (or put
+// the voter far ahead) and be rebroadcast as this epoch's votes.
 fn sx_restore(now: u64) -> u64 {
     sx_reset_state();
     sx_now[sx_inst] = now;
@@ -1287,10 +1540,15 @@ fn sx_restore(now: u64) -> u64 {
     let j = 0;
     let base = sx_jbuf + sx_inst * SX_JCAP;
     let jl = sx_jlen[sx_inst];
+    let ep = sx_epoch[sx_inst];
     while j < jl fuel 16384 {
         let a = base + j;
         let kind = sx_get64(a);
         let v = sx_get64(a + 16);
+        if sx_get64(a + 8) != ep {
+            kind = SX_ANCHOR + 1;
+            v = 0;
+        }
         let c = v;
         if kind == SX_FINALIZE {
             c = v + 1;
@@ -1302,13 +1560,32 @@ fn sx_restore(now: u64) -> u64 {
                 sx_anc_v[sx_inst] = sx_get64(a + 24);
                 sx_copy(sx_anc_dig + sx_inst * 32, a + 32, 32);
                 sx_anc_jn[sx_inst] = v;
+                sx_anc_ja[sx_inst] = sx_anc_v[sx_inst];
             }
+        }
+        if kind == SX_ALTANC {
+            c = 0;
         }
         if c > r && c < SX_VLIM {
             r = c;
         }
         j = j + SX_JREC;
     }
+    // Older anchors: every other anchor record and the older anchors'
+    // records, joined to the runs they reach.
+    sx_quiet = 1;
+    j = 0;
+    while j < jl fuel 16384 {
+        let a = base + j;
+        let kind = sx_get64(a);
+        let v = sx_get64(a + 16);
+        if sx_get64(a + 8) == ep && (kind == SX_ANCHOR || kind == SX_ALTANC) && v < SX_VLIM {
+            sx_alt_add(sx_get64(a + 24), a + 32, v, v);
+        }
+        j = j + SX_JREC;
+    }
+    sx_anc_extend();
+    sx_quiet = 0;
     // Past a journaled nullified run (its nullifications let the voter
     // leave every view in it).
     if sx_null_to[sx_inst] > sx_anc_v[sx_inst] && sx_null_to[sx_inst] + 1 > r {
@@ -1323,8 +1600,13 @@ fn sx_restore(now: u64) -> u64 {
         let kind = sx_get64(a);
         let v = sx_get64(a + 16);
         let parent = sx_get64(a + 24);
-        let s = sx_claim(v);
-        if kind == SX_ANCHOR {
+        let s = SX_W * SX_NI;
+        if sx_get64(a + 8) != ep {
+            kind = SX_ANCHOR;
+        } else {
+            s = sx_claim(v);
+        }
+        if kind == SX_ANCHOR || kind == SX_ALTANC {
             s = SX_W * SX_NI;
         }
         if s != SX_W * SX_NI {
@@ -1350,4 +1632,43 @@ fn sx_restore(now: u64) -> u64 {
         j = j + SX_JREC;
     }
     return r;
+}
+
+// Compact instance i's journal in place (sx_jbuf): own votes of views below
+// v0 and every anchor record go; the anchor and the older anchors are
+// written again as they stand (the restart that reads it rebuilds them).
+// Returns the new length; the caller writes it out (journal_persist is not
+// called).
+fn sx_compact(i: u64, v0: u64) -> u64 {
+    sx_select(i);
+    let base = sx_jbuf + i * SX_JCAP;
+    let jl = sx_jlen[i];
+    let w = 0;
+    let j = 0;
+    while j < jl fuel 16384 {
+        let kind = sx_get64(base + j);
+        if kind != SX_ANCHOR && kind != SX_ALTANC && sx_get64(base + j + 16) >= v0 {
+            if w != j {
+                sx_copy(base + w, base + j, SX_JREC);
+            }
+            w = w + SX_JREC;
+        }
+        j = j + SX_JREC;
+    }
+    sx_jrec(base + w, SX_ANCHOR, sx_null_to[i], sx_anc_v[i], sx_anc_dig + i * 32);
+    w = w + SX_JREC;
+    sx_anc_jn[i] = sx_null_to[i];
+    sx_anc_ja[i] = sx_anc_v[i];
+    let a = 0;
+    while a < SX_ALT fuel SX_ALT {
+        let x = i * SX_ALT + a;
+        if sa_ok[x] == 1 && sa_v[x] >= sx_finv[i] {
+            sx_jrec(base + w, SX_ALTANC, sa_to[x], sa_v[x], sa_dig + x * 32);
+            sa_jto[x] = sa_to[x];
+            w = w + SX_JREC;
+        }
+        a = a + 1;
+    }
+    sx_jlen[i] = w;
+    return w;
 }
