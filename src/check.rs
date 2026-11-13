@@ -36,8 +36,8 @@ use crate::num::{I512, U256};
 use crate::parse::{MAX_LOCALS, MAX_PARAMS, MAX_STATES, MAX_TERMS};
 use crate::prover::{self, Lin, MAX_VARS, Overflow};
 
-pub const MAX_FACTS: usize = 64;
-pub const MAX_ENTRIES: usize = 16;
+pub const MAX_FACTS: usize = 128;
+pub const MAX_ENTRIES: usize = 32;
 pub const MAX_PATH: usize = 16;
 const MAX_CMPS: usize = 8;
 /// At most this many != splits in one ensures proof (2^n cases).
@@ -52,6 +52,10 @@ enum AtomKind {
     Param(u8),
     Scalar(u8),
     Map(Key),
+    /// The pre-state value of sum(m), for a map an invariant sums: an
+    /// integer >= 0 with no upper bound (u256 entries may add up past
+    /// max_u256).
+    Sum(u8),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,9 +78,11 @@ struct Ctx<'a> {
     facts: Vec<Lin>,
     param_atom: [Option<u8>; MAX_PARAMS],
     scalar_atom: [u8; MAX_STATES],
-    scalars: [Lin; MAX_STATES],
+    scalars: Vec<Lin>,
+    /// The atom of sum(m)'s pre-state value, for each map an invariant sums.
+    sum_atom: [Option<u8>; MAX_STATES],
     entries: Vec<Entry>,
-    locals: [Lin; MAX_LOCALS],
+    locals: Vec<Lin>,
     effected: bool,
     /// Bit s: state s was written on this path.
     written: u32,
@@ -93,9 +99,10 @@ impl Ctx<'_> {
             facts: Vec::new(),
             param_atom: [None; MAX_PARAMS],
             scalar_atom: [0; MAX_STATES],
-            scalars: [Lin::default(); MAX_STATES],
+            scalars: vec![Lin::default(); MAX_STATES],
+            sum_atom: [None; MAX_STATES],
             entries: Vec::new(),
-            locals: [Lin::default(); MAX_LOCALS],
+            locals: vec![Lin::default(); MAX_LOCALS],
             effected: false,
             written: 0,
             path: Vec::new(),
@@ -376,6 +383,15 @@ impl<'a> Checker<'a> {
             ctx.scalar_atom[i] = a;
             ctx.scalars[i] = Lin::variable(a as usize);
         }
+        for m in summed_maps(self.prog) {
+            if ctx.atoms.len() >= MAX_VARS {
+                return Err(self.limit(&ctx, "the number of symbolic values"));
+            }
+            let a = ctx.atoms.len();
+            ctx.atoms.push(AtomKind::Sum(m));
+            self.add_fact(&mut ctx, Lin::variable(a))?;
+            ctx.sum_atom[m as usize] = Some(a as u8);
+        }
         for inv in &self.prog.invariants {
             let InvKind::Scalar(cond) = &inv.kind else { continue };
             for a in cond {
@@ -398,7 +414,7 @@ impl<'a> Checker<'a> {
         // Every value is a u256; a bool is 0 or 1.
         self.add_fact(ctx, Lin::variable(a))?;
         let state = match kind {
-            AtomKind::Param(_) => None,
+            AtomKind::Param(_) | AtomKind::Sum(_) => None,
             AtomKind::Scalar(s) => Some(s),
             AtomKind::Map(k) => Some(k.state),
         };
@@ -473,6 +489,24 @@ impl<'a> Checker<'a> {
             let mut ok = true;
             for e in &ctx.entries {
                 if e.key.state == map {
+                    match row.a[e.atom as usize].checked_sub(I512::from_i64(1)) {
+                        Some(v) => row.a[e.atom as usize] = v,
+                        None => ok = false,
+                    }
+                }
+            }
+            if ok {
+                rows.push(row);
+            }
+        }
+        // Likewise for every map an invariant sums: distinct entries add up
+        // to at most sum(m)'s pre-state value.
+        for (m, a) in ctx.sum_atom.iter().enumerate() {
+            let Some(a) = *a else { continue };
+            let mut row = Lin::variable(a as usize);
+            let mut ok = true;
+            for e in &ctx.entries {
+                if e.key.state as usize == m {
                     match row.a[e.atom as usize].checked_sub(I512::from_i64(1)) {
                         Some(v) => row.a[e.atom as usize] = v,
                         None => ok = false,
@@ -773,6 +807,7 @@ impl<'a> Checker<'a> {
                 Lin::variable(a as usize)
             }
             Expr::Local(l) => ctx.locals[l as usize],
+            Expr::Sum(_) => unreachable!("the parser allows sum() only in invariants"),
             Expr::Scalar(s) => ctx.scalars[s as usize],
             Expr::Map(m) => {
                 let e = self.entry(ctx, m)?;
@@ -817,6 +852,19 @@ impl<'a> Checker<'a> {
         match self.prog.exprs[id as usize] {
             Expr::Lit(v) => Ok(Lin::constant(I512::from_u256(v))),
             Expr::Scalar(s) => Ok(ctx.scalars[s as usize]),
+            Expr::Sum(m) => {
+                // sum(m) now: its pre-state value plus the change of every
+                // entry this path touched (other entries are unchanged).
+                let a = ctx.sum_atom[m as usize].expect("run_case makes an atom for every summed map");
+                let mut v = Lin::variable(a as usize);
+                for e in &ctx.entries {
+                    if e.key.state == m {
+                        let d = self.lin(ctx, e.value.sub(&Lin::variable(e.atom as usize)))?;
+                        v = self.lin(ctx, v.add(&d))?;
+                    }
+                }
+                Ok(v)
+            }
             Expr::Add(l, r) => {
                 let (l, r) = (self.eval_pure(ctx, l)?, self.eval_pure(ctx, r)?);
                 self.lin(ctx, l.add(&r))
@@ -1058,6 +1106,7 @@ impl<'a> Checker<'a> {
                 self.lin(ctx, l.sub(&r))?
             }
             Expr::Local(_) => unreachable!("ensures clauses come before any let"),
+            Expr::Sum(_) => unreachable!("the parser allows sum() only in invariants"),
         })
     }
 
@@ -1068,6 +1117,7 @@ impl<'a> Checker<'a> {
         match kind {
             AtomKind::Param(p) => op.params[p as usize].name.clone(),
             AtomKind::Scalar(s) => self.prog.states[s as usize].name.clone(),
+            AtomKind::Sum(m) => format!("sum({})", self.prog.states[m as usize].name),
             AtomKind::Map(k) => {
                 let st = &self.prog.states[k.state as usize].name;
                 if k.k1 == NO_TERM {
@@ -1142,9 +1192,38 @@ fn path_text(ctx: &Ctx<'_>) -> String {
 fn eval_const(prog: &Program, id: ExprId) -> Option<I512> {
     match prog.exprs[id as usize] {
         Expr::Lit(v) => Some(I512::from_u256(v)),
-        Expr::Scalar(_) => Some(I512::ZERO),
+        Expr::Scalar(_) | Expr::Sum(_) => Some(I512::ZERO),
         Expr::Add(l, r) => eval_const(prog, l)?.checked_add(eval_const(prog, r)?),
         Expr::Sub(l, r) => eval_const(prog, l)?.checked_sub(eval_const(prog, r)?),
         Expr::Param(_) | Expr::Local(_) | Expr::Map(_) => unreachable!("the parser allows none in invariants"),
     }
+}
+
+/// The maps a linear invariant sums, each once.
+fn summed_maps(prog: &Program) -> Vec<u8> {
+    fn walk(prog: &Program, id: ExprId, out: &mut Vec<u8>) {
+        match prog.exprs[id as usize] {
+            Expr::Sum(m) => {
+                if !out.contains(&m) {
+                    out.push(m);
+                }
+            }
+            Expr::Add(l, r) | Expr::Sub(l, r) => {
+                walk(prog, l, out);
+                walk(prog, r, out);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for inv in &prog.invariants {
+        let InvKind::Scalar(cond) = &inv.kind else { continue };
+        for a in cond {
+            if let Atom::Cmp { l, r, .. } = *a {
+                walk(prog, l, &mut out);
+                walk(prog, r, &mut out);
+            }
+        }
+    }
+    out
 }

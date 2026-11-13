@@ -293,7 +293,7 @@ fn tl0_gen_matches_tlc_gen() {
 #[test]
 fn tl0_gen_runs_its_examples_like_tlc_gen() {
     // The examples alone, through the binary: the quick smoke test.
-    for f in ["examples/tip20_core.tl", "examples/tip20.tl", "tests/cover.tl"] {
+    for f in ["examples/tip20_core.tl", "examples/tip20.tl", "examples/fees.tl", "tests/cover.tl"] {
         let src = std::fs::read_to_string(root().join(f)).unwrap();
         let got = run(src.as_bytes());
         assert_eq!(got.0, 0, "{f}");

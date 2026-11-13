@@ -258,6 +258,7 @@ fn fuzz_native_in_tl0() {
 
 // ---- the Rust DST (the Rust interpreter against the Rust backend), the
 // reference the tl0 DST must match, until the Rust compiler is deleted ----
+const FEES: &str = include_str!("../examples/fees.tl");
 
 /// A small key pool so from == to and other aliasing happen often. Its first
 /// ADDRS entries are addresses (0, a TIP-20-prefixed address and the largest
@@ -444,7 +445,9 @@ fn init_token(prog: &Program, pair: &mut Pair, r: &mut Rng) {
 /// protected, retired or reserved account, a cycle) holds rarely; any other extern bool
 /// (may_*, valid_*, a signature check) mostly holds.
 fn negative(name: &str) -> bool {
-    ["invalid", "protected", "retired", "reserved", "cycles", "too_long"].iter().any(|w| name.contains(w))
+    ["invalid", "protected", "retired", "reserved", "cycles", "too_long", "paused", "fails", "no_hop", "exceeded"]
+        .iter()
+        .any(|w| name.contains(w))
 }
 
 /// Redraw every extern cell from the environment: TIP-403 verdicts mostly
@@ -531,6 +534,7 @@ fn eval(prog: &Program, st: &State, id: ExprId, args: &[U256]) -> Option<U256> {
         }
         Expr::Add(l, r) => eval(prog, st, l, args)?.checked_add(eval(prog, st, r, args)?)?,
         Expr::Sub(l, r) => eval(prog, st, l, args)?.checked_sub(eval(prog, st, r, args)?)?,
+        Expr::Sum(_) => return None,
     })
 }
 
@@ -543,7 +547,7 @@ fn expr_mentions(prog: &Program, id: ExprId, p: u8) -> bool {
         Expr::Param(q) => q == p,
         Expr::Map(m) => key_mentions(m.k0, p) || key_mentions(m.k1, p),
         Expr::Add(l, r) | Expr::Sub(l, r) => expr_mentions(prog, l, p) || expr_mentions(prog, r, p),
-        Expr::Lit(_) | Expr::Local(_) | Expr::Scalar(_) => false,
+        Expr::Lit(_) | Expr::Local(_) | Expr::Scalar(_) | Expr::Sum(_) => false,
     }
 }
 
@@ -705,16 +709,49 @@ fn fail(seed: u64, i: u64, msg: String) -> String {
     format!("DST FAILURE seed={seed:#x} op#{i}: {msg}\nreplay: TL_SEED={seed:#x} cargo test --release --test dst")
 }
 
+/// The pool for a program: pool(), then any address constant it lacks (such
+/// as fees.tl's FEE_MANAGER), so constant keys resolve. tip20 programs add
+/// nothing, so their streams are unchanged.
+fn pool_for(prog: &Program) -> Vec<U256> {
+    let mut p = pool();
+    for c in &prog.consts {
+        if c.ty == Ty::Address && !p.contains(&c.value) {
+            p.push(c.value);
+        }
+    }
+    p
+}
+
+/// fees.tl: every holder starts with some balance of every token, and the
+/// ghost token_supply is their total, so sum(balance) + sum(fm_balance) ==
+/// token_supply holds from the start.
+fn init_fees(prog: &Program, pair: &mut Pair, r: &mut Rng) {
+    let (Some(balance), Some(supply)) = (prog.state("balance"), prog.state("token_supply")) else { return };
+    if prog.state("fm_balance").is_none() {
+        return;
+    }
+    let mut total = U256::ZERO;
+    for t in 0..ADDRS {
+        for h in 0..ADDRS {
+            let v = if r.below(4) == 0 { U256::ZERO } else { U256::from_u64(r.next() >> 16) };
+            put_at(pair, balance as u8, t, h, v);
+            total = total.checked_add(v).expect("small balances");
+        }
+    }
+    put_at(pair, supply as u8, 0, 0, total);
+}
+
 fn run_seed(prog: &Program, seed: u64, n_ops: u64) -> Result<Run, String> {
-    let pool = pool();
+    let pool = pool_for(prog);
     let mut r = Rng(seed);
     let mut pair = Pair::new(prog, &pool);
     let mut stats = Stats::default();
     let mut trace = Trace::new(seed);
     let transfer_from = prog.op("transfer_from");
-    let allowance = prog.state("allowance").expect("allowance state") as u8;
+    let allowance = prog.state("allowance").map_or(0, |a| a as u8);
     init_roles(prog, &mut pair);
     init_token(prog, &mut pair, &mut r);
+    init_fees(prog, &mut pair, &mut r);
     redraw_externs(prog, &mut pair, &mut r);
 
     for i in 0..n_ops {
@@ -837,8 +874,11 @@ fn dst_program(file: &str, prog: &Program) {
                 assert!(total.per_op_revert[i] > 0, "{} never reverted", op.name);
             }
         }
-        // Supply ops must succeed often enough to exercise their writes.
+        // TIP-20 supply ops must succeed often enough to exercise their writes.
         for name in ["mint", "burn", "burn_at"] {
+            if prog.state("total_supply").is_none() {
+                break;
+            }
             if let Some(i) = prog.op(name) {
                 let calls = total.per_op_ok[i] + total.per_op_revert[i];
                 assert!(
@@ -850,8 +890,15 @@ fn dst_program(file: &str, prog: &Program) {
         }
         assert!(total.alias_ok > 0);
         assert!(total.zero_amount_ok > 0);
-        assert!(total.infinite_allowance_ok > 0);
+        if prog.op("transfer_from").is_some() {
+            assert!(total.infinite_allowance_ok > 0);
+        }
     }
+}
+
+#[test]
+fn rust_dst_fees_interpreter_and_native_code_agree() {
+    dst_program("fees.tl", &parse(FEES).expect("fees.tl parses"));
 }
 
 #[test]

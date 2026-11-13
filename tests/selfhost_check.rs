@@ -20,6 +20,8 @@ use std::sync::OnceLock;
 
 #[path = "common/canaries.rs"]
 mod canaries;
+#[path = "common/fees_canaries.rs"]
+mod fees_canaries;
 #[path = "common/fuzzgen.rs"]
 mod fuzzgen;
 
@@ -103,6 +105,8 @@ fn programs() -> Vec<(String, String)> {
             .unwrap()
             .map(|e| e.unwrap().path())
             .filter(|p| p.extension().is_some_and(|x| x == "tl"))
+            // fees.tl and its canaries run on threads (tl0_checker_matches_the_rust_checker_on_fees).
+            .filter(|p| !p.ends_with("examples/fees.tl"))
             .collect();
         files.sort();
         for p in files {
@@ -190,6 +194,62 @@ fn tl0_checker_matches_the_rust_checker() {
     }
     eprintln!("checker programs matched: {matched} of {total}");
     assert!(bad.is_empty(), "{} of {total} programs differ", bad.len());
+}
+
+/// examples/fees.tl and every canary of tests/fees.rs: each check
+/// discharges thousands of obligations, so they run on threads.
+#[test]
+fn tl0_checker_matches_the_rust_checker_on_fees() {
+    let exe = match checker() {
+        Ok(e) => e,
+        Err(e) => panic!("{e}"),
+    };
+    let fees = std::fs::read_to_string(root().join("examples/fees.tl")).unwrap();
+    let mut progs: Vec<(String, String)> = vec![("examples/fees.tl".to_string(), fees.clone())];
+    for c in fees_canaries::CANARIES {
+        assert_eq!(fees.matches(c.find).count(), 1, "{} must match once", c.name);
+        progs.push((format!("fees canary: {}", c.name), fees.replacen(c.find, c.replace, 1)));
+    }
+    for &(name, find, replace, _) in fees_canaries::PARSE_CANARIES {
+        assert_eq!(fees.matches(find).count(), 1, "{name} must match once");
+        progs.push((format!("fees parse canary: {name}"), fees.replacen(find, replace, 1)));
+    }
+    assert_eq!(progs.len(), 28, "fees.tl and its 27 canaries");
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(progs.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut bad = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((name, src)) = progs.get(i) else { break };
+                        let want = rust_check(src);
+                        let got = run(exe, src.as_bytes());
+                        if got != want {
+                            bad.push(format!(
+                                "MISMATCH {name}: {}\n--- expected (exit {})\n{}--- got (exit {})\n{}",
+                                first_diff(&want.1, &got.1),
+                                want.0,
+                                want.1,
+                                got.0,
+                                got.1
+                            ));
+                        }
+                    }
+                    bad
+                })
+            })
+            .collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    for b in &bad {
+        eprintln!("{b}");
+    }
+    assert!(bad.is_empty(), "{} of {} fees programs differ", bad.len(), progs.len());
+    // fees.tl itself is accepted with tests/fees.rs's counts.
+    assert_eq!(rust_check(&fees), (0, "stats 8 235 339 4388\n".to_string()));
 }
 
 #[test]

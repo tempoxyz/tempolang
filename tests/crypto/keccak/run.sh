@@ -4,7 +4,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-tlc=${1:-$root/target/release/tlc}
+tlc=${1:-$root/tests/crypto/tlc.sh}
 nrand=${2:-300}
 mib=${3:-32}
 out=$(mktemp -d)

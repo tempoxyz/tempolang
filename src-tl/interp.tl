@@ -502,6 +502,10 @@ fn eval_inv(id: u64, d: u64) -> u64 {
         i_from_u256(d, IS_V);
         return 0;
     }
+    if k == 7 {
+        // sum(m): every entry of m added up (map_sum uses slot d + 1 too).
+        return map_sum(d, e_a[id]);
+    }
     if eval_inv(e_a[id], d) || eval_inv(e_b[id], d + 1) {
         return 1;
     }

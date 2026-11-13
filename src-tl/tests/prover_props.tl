@@ -20,8 +20,8 @@ const PP_MAXR = 16;
 const PP_FUEL = 100000000;
 // Spare I512 slots between prover.tl's scratch row and num.tl's
 // temporaries: the shifts of up to 4 variables, then the scale.
-const PP_SH = 204825;
-const PP_K = 204829;
+const PP_SH = 401457;
+const PP_K = 401461;
 
 var pp_state: u64;
 var pp_c: [u64; PP_MAXR];

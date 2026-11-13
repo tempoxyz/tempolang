@@ -5,7 +5,7 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-TLC=${1:-$root/target/release/tlc}
+TLC=${1:-$root/tests/crypto/tlc.sh}
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 s="$root/src-tl"

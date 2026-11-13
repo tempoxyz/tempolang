@@ -592,9 +592,9 @@ pub const TIP20_PARSE_CANARIES: &[(&str, &str, &str, Kind)] = &[
         Kind::Type,
     ),
     (
-        "the quote token as an address map",
+        "the quote token as a two-key address map",
         "state quote_token: address;\n",
-        "state quote_token: map[address] address;\n",
+        "state quote_token: map[address][address] address;\n",
         Kind::Type,
     ),
 ];

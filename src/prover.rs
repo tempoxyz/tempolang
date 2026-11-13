@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 use crate::num::I512;
 
-pub const MAX_VARS: usize = 24;
+pub const MAX_VARS: usize = 48;
 pub const MAX_ROWS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

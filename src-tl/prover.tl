@@ -1,19 +1,19 @@
 // tempolang::prover (src/prover.rs) in tl0: Fourier-Motzkin infeasible()
 // and prove_nonneg() over fixed tables, no heap. Build after rt.tl, u256.tl
-// and num.tl. A linear form c + sum(a[i] * x_i) is a row of 25 I512 slots
-// (c, then a[0..24]) in num.tl's pool: two tables of MAX_ROWS rows (the
+// and num.tl. A linear form c + sum(a[i] * x_i) is a row of 49 I512 slots
+// (c, then a[0..48]) in num.tl's pool: two tables of MAX_ROWS rows (the
 // current rows and the next round's), and a scratch row. Each answer is
 // "proved" (1) only when the Rust prover proves it too: the same variable
 // choice, row order, integer tightening, duplicate dropping, overflow and
 // MAX_ROWS cut-offs. Tested by tests/selfhost_prover.rs through
 // src-tl/drivers/prover.tl.
 
-const MAX_VARS = 24;
+const MAX_VARS = 48;
 const MAX_ROWS = 4096;
-const LW = 25;
-const TABLE = 102400;
+const LW = 49;
+const TABLE = 200704;
 // The scratch row, after both tables.
-const P_ROW = 204800;
+const P_ROW = 401408;
 const HS = 8192;
 const HS_MASK = 8191;
 
@@ -182,7 +182,7 @@ fn p_combine(pb: u64, nb: u64, v: u64) -> u64 {
 fn p_hash(b: u64) -> u64 {
     let h = 0;
     let j = 0;
-    while j < LW * 8 fuel 200 {
+    while j < LW * 8 fuel 392 {
         h = ((h << 5) | (h >> 59)) ^ w[b * 8 + j];
         j = j + 1;
     }
@@ -191,7 +191,7 @@ fn p_hash(b: u64) -> u64 {
 
 fn p_row_eq(a: u64, b: u64) -> u64 {
     let j = 0;
-    while j < LW * 8 fuel 200 {
+    while j < LW * 8 fuel 392 {
         if w[a * 8 + j] != w[b * 8 + j] {
             return 0;
         }
