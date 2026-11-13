@@ -143,10 +143,10 @@ fn interesting(d: u64) -> u64 {
     let ka = IS_ZERO;
     let kb = IS_ZERO;
     if st_kind[v] != 0 {
-        ka = SL_POOL + rng_below(DST_POOL);
+        ka = SL_POOL + rng_below(dst_pool);
     }
     if st_kind[v] == 2 {
-        kb = SL_POOL + rng_below(DST_POOL);
+        kb = SL_POOL + rng_below(dst_pool);
     }
     st_get(SL_EXIST, v, ka, kb);
     let c = rng_below(16);
@@ -190,6 +190,17 @@ fn address() -> u64 {
     return rng_below(DST_ADDRS);
 }
 
+// A u64 argument of tests/dst.rs: a numeric constant's pool index a
+// quarter of the time when the program has one, else a policy id.
+fn u64_arg() -> u64 {
+    if dst_n_u64x > 0 {
+        if rng_below(4) == 0 {
+            return dst_u64x[rng_below(dst_n_u64x)];
+        }
+    }
+    return rng_below(DST_U64S);
+}
+
 // role() of tests/dst.rs: DEFAULT_ADMIN_ROLE (0), a small id, or a role id.
 fn role() -> u64 {
     let c = rng_below(8);
@@ -199,12 +210,12 @@ fn role() -> u64 {
     if c == 2 {
         return 1 + rng_below(2);
     }
-    return DST_ADDRS + rng_below(DST_POOL - DST_ADDRS);
+    return DST_ADDRS + rng_below(DST_POOL_BASE - DST_ADDRS);
 }
 
 // ---- the TIP-20 environment of tests/dst.rs (mode 0) ----
 
-var dst_names: [u8; 320] = "pause renounce_role set_role_admin revoke_role set_supply_cap roles role_admins supply_cap reward_balance balance total_supply TOKEN SELF invalid_recipient invalid protected retired reserved cycles too_long timestamp transfer_from allowance ";
+var dst_names: [u8; 320] = "pause renounce_role set_role_admin revoke_role set_supply_cap roles role_admins supply_cap reward_balance balance total_supply TOKEN SELF invalid_recipient invalid protected retired reserved cycles too_long timestamp transfer_from allowance paused fails no_hop exceeded ";
 var dst_nm_s: [u64; 32];
 var dst_nm_n: [u64; 32];
 var dst_w: [u64; DST_MAX_OPS];
@@ -339,8 +350,8 @@ fn env_init() -> u64 {
         } else if st_bool[s] {
             c = 2;
             let w = 14;
-            while w <= 19 fuel 6 {
-                if nm_has(st_s[s], st_e[s], w) {
+            while w <= 26 fuel 13 {
+                if (w <= 19 || w >= 23) && nm_has(st_s[s], st_e[s], w) {
                     c = 1;
                 }
                 w = w + 1;
@@ -368,7 +379,7 @@ fn env_init() -> u64 {
         u_copy(SL_T, CN_SLOT + cn);
     }
     dst_me = 4;
-    let i = DST_POOL;
+    let i = dst_pool;
     while i > 0 fuel DST_POOL {
         i = i - 1;
         if u_cmp(SL_T, SL_POOL + i) == 1 {
@@ -396,11 +407,11 @@ fn init_roles() -> u64 {
     if dst_admins != NIL {
         u_zero(SL_T);
         let r = DST_ADDRS;
-        while r < DST_POOL - 1 fuel DST_POOL {
+        while r < DST_POOL_BASE - 1 fuel DST_POOL {
             put_at(dst_admins, r, 0, SL_T);
             r = r + 1;
         }
-        put_at(dst_admins, DST_POOL - 1, 0, SL_POOL + DST_POOL - 1);
+        put_at(dst_admins, DST_POOL_BASE - 1, 0, SL_POOL + DST_POOL_BASE - 1);
     }
     return 0;
 }
@@ -450,10 +461,10 @@ fn redraw_externs() -> u64 {
             let na = 1;
             let nb = 1;
             if k != 0 {
-                na = DST_POOL;
+                na = dst_pool;
             }
             if k == 2 {
-                nb = DST_POOL;
+                nb = dst_pool;
             }
             let c = dst_xc[st];
             let a = 0;
@@ -467,15 +478,30 @@ fn redraw_externs() -> u64 {
                     } else if c == 2 {
                         u_set(SL_T, rng_below(4) != 0, 0, 0, 0);
                     } else if c == 3 {
-                        u_set(SL_T, 1000000 + rng_below(16), 0, 0, 0);
+                        let base = 1000000;
+                        if dst_mode == 5 {
+                            base = s2_time();
+                        }
+                        u_set(SL_T, base + rng_below(16), 0, 0, 0);
                     } else if c == 4 {
-                        let x = rng_below(3 + DST_POOL - DST_ADDRS);
+                        let x = rng_below(3 + dst_pool - DST_ADDRS);
                         if x >= 3 {
                             x = x + DST_ADDRS - 3;
                         }
                         u_copy(SL_T, SL_POOL + x);
                     } else {
-                        u_copy(SL_T, SL_POOL + rng_below(DST_ADDRS));
+                        // A program constant (an id bound, say), a
+                        // quarter of the time when the pool has one.
+                        let x = DST_POOL;
+                        if dst_pool > DST_POOL_BASE {
+                            if rng_below(4) == 0 {
+                                x = DST_POOL_BASE + rng_below(dst_pool - DST_POOL_BASE);
+                            }
+                        }
+                        if x == DST_POOL {
+                            x = rng_below(DST_ADDRS);
+                        }
+                        u_copy(SL_T, SL_POOL + x);
                     }
                     put_at(st, a, b, SL_T);
                     b = b + 1;
@@ -484,6 +510,85 @@ fn redraw_externs() -> u64 {
             }
         }
         st = st + 1;
+    }
+    return 0;
+}
+
+// Limb slots for rewind_scalar_keys (free in dst/store.tl's SL_* range).
+const SL_RW = 65638;
+const SL_RWC = 65639;
+
+// Whether limb slot u's value is in the key pool.
+fn in_pool(u: u64) -> u64 {
+    let i = 0;
+    while i < dst_pool fuel DST_POOL {
+        if u_cmp(u, SL_POOL + i) == 1 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// rewind_scalar_keys (tests/dst.rs at lane/precompiles 6c13b26): a scalar
+// read as a key (KEY_SCALAR) must name a pool entry for the native side's
+// cell table. One that left the pool is rewound to a pool value of its key
+// type (a u64 key draws from the first DST_U64S, others from the first
+// DST_ADDRS) that keeps every invariant, at most 16 tries; failing that it
+// keeps its value and is returned as stuck (bit s).
+fn rewind_scalar_keys() -> u64 {
+    let stuck = 0;
+    let o = 0;
+    while o < n_ops fuel MAX_OPS {
+        let j = 0;
+        while j < op_nt[o] fuel MAX_TERMS {
+            let k = tm_k[op_t0[o] + j];
+            j = j + 1;
+            if k < KEY_SCALAR || k >= KEY_NODE {
+                continue;
+            }
+            let s = k - KEY_SCALAR;
+            st_get(SL_RW, s, IS_ZERO, IS_ZERO);
+            if in_pool(SL_RW) {
+                continue;
+            }
+            let n = DST_ADDRS;
+            if !st_addr[s] && !st_b32[s] {
+                n = DST_U64S;
+            }
+            let ok = 0;
+            let tries = 0;
+            while tries < 16 fuel 16 {
+                let cand = rng_below(n);
+                put_at(s, 0, 0, SL_POOL + cand);
+                if it_check_invariants() == NIL {
+                    ok = 1;
+                    break;
+                }
+                tries = tries + 1;
+            }
+            if !ok {
+                put_at(s, 0, 0, SL_RW);
+                stuck = stuck | (1 << s);
+            }
+        }
+        o = o + 1;
+    }
+    return stuck;
+}
+
+// Whether op o has a scalar key term whose bit is set in stuck.
+fn keyed_by_stuck(o: u64, stuck: u64) -> u64 {
+    if stuck == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < op_nt[o] fuel MAX_TERMS {
+        let k = tm_k[op_t0[o] + j];
+        if k >= KEY_SCALAR && k < KEY_NODE && ((stuck >> (k - KEY_SCALAR)) & 1) != 0 {
+            return 1;
+        }
+        j = j + 1;
     }
     return 0;
 }
@@ -556,8 +661,8 @@ fn compare_cells(i: u64, op: u64) -> u64 {
     let v = 0;
     while v < n_states fuel MAX_STATES {
         let k = st_kind[v];
-        let na = DST_POOL;
-        let nb = DST_POOL;
+        let na = dst_pool;
+        let nb = dst_pool;
         if k == 0 {
             na = 1;
         }
@@ -610,7 +715,12 @@ fn run_seed(seed: u64, n: u64) -> u64 {
     interp_reset();
     rng_seed(seed);
     tr_init(seed);
-    if dst_mode == 0 {
+    s2_now = 0;
+    s2_window = 0;
+    if dst_mode == 5 && (seed & 1) == 1 {
+        s2_window = n / 2;
+    }
+    if dst_mode == 0 || dst_mode == 5 {
         init_roles();
         init_token();
         redraw_externs();
@@ -620,20 +730,37 @@ fn run_seed(seed: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1000000000 {
         let op = 0;
-        if dst_mode == 0 {
+        if dst_mode == 0 || dst_mode == 5 {
+            s2_now = i;
             if rng_below(64) == 0 {
                 redraw_externs();
             }
             if rng_below(256) == 0 {
                 init_roles();
             }
+            if dst_mode == 5 {
+                s2_clear_transient();
+            }
+            let stuck = rewind_scalar_keys();
+            if dst_mode == 5 {
+                s2_genesis();
+            }
             op = draw_op();
+            let tries = 0;
+            while (keyed_by_stuck(op, stuck) || s2_early(op, i)) && tries < 64 fuel 64 {
+                op = draw_op();
+                tries = tries + 1;
+            }
+            if keyed_by_stuck(op, stuck) || s2_early(op, i) {
+                i = i + 1;
+                continue;
+            }
         } else {
             op = rng_below(n_ops);
         }
         let p0 = op_p0[op];
         let np = op_np[op];
-        if dst_mode != 0 {
+        if dst_mode != 0 && dst_mode != 5 {
             mode_args(op);
         } else {
             let j = 0;
@@ -644,13 +771,21 @@ fn run_seed(seed: u64, n: u64) -> u64 {
                 } else if ty == 3 {
                     md_set_addr(op, j, role());
                 } else if ty == 2 {
-                    md_set_addr(op, j, rng_below(DST_U64S));
+                    md_set_addr(op, j, u64_arg());
                 } else {
                     interesting(SL_ARG0 + j);
+                    // A u128 argument: the same draw cut to 128 bits.
+                    if ty == 4 {
+                        limb[(SL_ARG0 + j) * 4 + 2] = 0;
+                        limb[(SL_ARG0 + j) * 4 + 3] = 0;
+                    }
                 }
                 j = j + 1;
             }
             md_steer(op);
+            if dst_mode == 5 {
+                s2_force_verdicts(op);
+            }
         }
         u_zero(SL_PRE);
         if op == dst_tf && dst_allow != NIL {
@@ -795,6 +930,11 @@ fn dst_main(z1: u64, z2: u64, total: u64, ab: u64) -> u64 {
         fail(K_SYNTAX, lex_line);
     }
     program();
+    return dst_run(ab);
+}
+
+// The DST on the parsed program (dst/hand.tl patches the tables first).
+fn dst_run(ab: u64) -> u64 {
     pool_init();
     interp_init();
     load_gen();
@@ -880,6 +1020,62 @@ fn vacuous(s: u64, e: u64, op: u64) -> u64 {
     return 0;
 }
 
+var dst_sup: [u8; 48] = "mintburnburn_at:  ok of  calls, under 5%";
+
+// src[s1..e1] is dst_sup[s..s+n].
+fn sup_eq(s1: u64, e1: u64, s: u64, n: u64) -> u64 {
+    if e1 - s1 != n {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 16 {
+        if src[s1 + i] != dst_sup[s + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn sup_put(s: u64, e: u64) -> u64 {
+    let i = s;
+    while i < e fuel 48 {
+        put(dst_sup[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// tests/dst.rs: supply ops (mint, burn, burn_at) must succeed in at least
+// 5% of their calls: "DST VACUOUS: {name}: {ok} ok of {calls} calls,
+// under 5%", exit 3.
+fn supply_not_vacuous(s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n_ops fuel MAX_OPS {
+        if sup_eq(op_s[i], op_e[i], s, n) {
+            let calls = dst_ok[i] + dst_rev[i];
+            if dst_ok[i] * 20 < calls {
+                let k = 0;
+                while k < 13 fuel 13 {
+                    put(dst_vac[k]);
+                    k = k + 1;
+                }
+                put_src(op_s[i], op_e[i]);
+                sup_put(15, 17);
+                put_num(dst_ok[i]);
+                sup_put(17, 24);
+                put_num(calls);
+                sup_put(24, 40);
+                nl();
+                flush();
+                exit(3);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // tests/dst.rs's non-vacuity over a run of at least 10000 ops: every op
 // succeeded somewhere, every op that opens with a require reverted
 // somewhere, and successes with aliased addresses (when an op has two),
@@ -896,6 +1092,9 @@ fn not_vacuous() -> u64 {
         }
         i = i + 1;
     }
+    supply_not_vacuous(0, 4);
+    supply_not_vacuous(4, 4);
+    supply_not_vacuous(8, 7);
     // Aliasing can only happen in an op with two address parameters.
     let can_alias = 0;
     i = 0;

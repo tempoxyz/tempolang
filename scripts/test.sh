@@ -51,14 +51,16 @@ x86_asm    rt.tl x86.tl drivers/x86_asm.tl
 x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
-dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/main.tl dst/stdin.tl
+dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
 tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
 oracle_replay rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl oracle/replay.tl drivers/oracle_replay.tl
-tlc        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl prover.tl check.tl interp.tl x86.tl gen.tl drivers/interp.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/main.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/compile.tl tlc.tl
 '
+# tlc is built from src-tl/tlc.files, as the seed is.
+PROGRAMS="$PROGRAMS
+tlc        $(tr '\n' ' ' < src-tl/tlc.files)"
 echo "$PROGRAMS" | while read -r name files; do
   [ -n "$name" ] || continue
   set --; for f in $files; do set -- "$@" "src-tl/$f"; done
@@ -251,6 +253,12 @@ fi
 # tl0 interpreter), when present.
 if [ -f scripts/tv.sh ] && want tv; then
   if TL0C="$TL0C" bash scripts/tv.sh > "$T/tv" 2>&1; then ok tv; else bad tv "$(tail -n 3 "$T/tv")"; fi
+fi
+
+# HOOK: the tl-ledger language tests (scripts/lang2-test.sh: tests/lang2
+# against tests/golden-tl/lang2; FEES=1 adds the long fees programs).
+if [ -f scripts/lang2-test.sh ] && want lang2; then
+  if TL0C="$TL0C" OUT="$T/lang2" bash scripts/lang2-test.sh > "$T/lang2.log" 2>&1; then ok "lang2 ($(tail -n 1 "$T/lang2.log"))"; else bad lang2 "$(grep FAIL "$T/lang2.log" | head -5 | tr '\n' ' ') $(tail -n 1 "$T/lang2.log")"; fi
 fi
 
 echo "summary: $pass passed, $fail failed"

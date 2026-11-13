@@ -7,19 +7,19 @@
 // overflow where Rust returns None. Tested against tempolang::num by
 // tests/selfhost_num.rs through src-tl/drivers/num.tl.
 
-// The I512 pool: 2 * 4096 prover rows of 49 values, the prover's scratch
+// The I512 pool: 2 * 4096 prover rows of 65 values, the prover's scratch
 // row and 8 temporaries (W_SLOTS - 8 .. W_SLOTS - 1). num.tl uses the first
 // four temporaries (I_T0..I_T3); I_T4..I_T7 are free for callers.
-const W_SLOTS = 401472;
-const W_LIMBS = 3211776;
-const I_T0 = 401464;
-const I_T1 = 401465;
-const I_T2 = 401466;
-const I_T3 = 401467;
-const I_T4 = 401468;
-const I_T5 = 401469;
-const I_T6 = 401470;
-const I_T7 = 401471;
+const W_SLOTS = 532560;
+const W_LIMBS = 4260480;
+const I_T0 = 532552;
+const I_T1 = 532553;
+const I_T2 = 532554;
+const I_T3 = 532555;
+const I_T4 = 532556;
+const I_T5 = 532557;
+const I_T6 = 532558;
+const I_T7 = 532559;
 // U256 scratch slot, the last of u256.tl's pool.
 const U_TD = 65599;
 const TOP_BIT = 9223372036854775808;
@@ -188,14 +188,8 @@ fn i_is_neg(a: u64) -> u64 {
 }
 
 fn i_is_zero(a: u64) -> u64 {
-    let i = 0;
-    while i < 8 fuel 8 {
-        if w[a * 8 + i] != 0 {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    let o = a * 8;
+    return (w[o] | w[o + 1] | w[o + 2] | w[o + 3] | w[o + 4] | w[o + 5] | w[o + 6] | w[o + 7]) == 0;
 }
 
 fn i_is_pos(a: u64) -> u64 {
@@ -218,8 +212,12 @@ fn i_wadd(d: u64, a: u64, b: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        w[d * 8 + i] = add64(w[a * 8 + i], w[b * 8 + i], c);
-        c = u_carry;
+        let x = w[a * 8 + i];
+        let s = wadd(x, w[b * 8 + i]);
+        let c1 = s < x;
+        let t = wadd(s, c);
+        w[d * 8 + i] = t;
+        c = c1 | (t < s);
         i = i + 1;
     }
     return 0;
@@ -230,8 +228,13 @@ fn i_wsub(d: u64, a: u64, b: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        w[d * 8 + i] = sub64(w[a * 8 + i], w[b * 8 + i], c);
-        c = u_carry;
+        let x = w[a * 8 + i];
+        let y = w[b * 8 + i];
+        let s = wsub(x, y);
+        let c1 = x < y;
+        let t = wsub(s, c);
+        w[d * 8 + i] = t;
+        c = c1 | (s < c);
         i = i + 1;
     }
     return 0;
@@ -317,8 +320,58 @@ fn i_len(a: u64) -> u64 {
     return n;
 }
 
+// 1 if a fits an i64 (limbs 1..7 sign-extend limb 0).
+fn i_fits64(a: u64) -> u64 {
+    let fill = 0;
+    if w[a * 8] >> 63 {
+        fill = U64_MAX;
+    }
+    let i = 1;
+    while i < 8 fuel 7 {
+        if w[a * 8 + i] != fill {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// d = a * b for a, b fitting an i64: the product fits 127 bits.
+fn i_mul_small(d: u64, a: u64, b: u64) -> u64 {
+    let x = w[a * 8];
+    let y = w[b * 8];
+    let sa = x >> 63;
+    let sb = y >> 63;
+    if sa {
+        x = wsub(0, x);
+    }
+    if sb {
+        y = wsub(0, y);
+    }
+    let lo = mul64(x, y);
+    let hi = m_hi;
+    let fill = 0;
+    if sa != sb && (lo != 0 || hi != 0) {
+        let nz = lo != 0;
+        lo = wsub(0, lo);
+        hi = wsub(wsub(0, hi), nz);
+        fill = U64_MAX;
+    }
+    w[d * 8] = lo;
+    w[d * 8 + 1] = hi;
+    let i = 2;
+    while i < 8 fuel 6 {
+        w[d * 8 + i] = fill;
+        i = i + 1;
+    }
+    return 0;
+}
+
 // I512::checked_mul: d = a * b; 1 on overflow.
 fn i_mul(d: u64, a: u64, b: u64) -> u64 {
+    if i_fits64(a) && i_fits64(b) {
+        return i_mul_small(d, a, b);
+    }
     let neg = i_is_neg(a) != i_is_neg(b);
     i_mag(I_T0, a);
     i_mag(I_T1, b);

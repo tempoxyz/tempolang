@@ -24,8 +24,8 @@
 
 // Slots 65600..65615 hold parse.tl's constants (CN_SLOT); 65616..65663 the
 // DST's (dst/store.tl's SL_*).
-const U_POOL = 65664;
-const U_LIMBS = 262656;
+const U_POOL = 65728;
+const U_LIMBS = 262912;
 const M32 = 4294967295;
 const U64_MAX = 18446744073709551615;
 

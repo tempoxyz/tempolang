@@ -2,7 +2,7 @@
 // drivers/parse_tables.tl): the canonical AST dump of stdin, then the tables
 // it leaves out (state flags and key types, constants, guards, op key terms
 // and op guard instances), which tests/selfhost_parse.rs rebuilds from
-// tempolang::ast::Program.
+// tempolang::ast::Program; then the lang2 tables (lang2_tables).
 
 fn tables() -> u64 {
     let i = 0;
@@ -89,6 +89,59 @@ fn tables() -> u64 {
             nl();
             dump_atoms(og_a0[g], og_n[g], 2);
             k = k + 1;
+        }
+        i = i + 1;
+    }
+    lang2_tables();
+    return 0;
+}
+
+// The lang2 tables, printed only where present so older programs' output
+// is unchanged: "u128 s" per u128 state, "kn n st k0 k1" per key node,
+// "invv i vty" per keyed invariant.
+fn lang2_tables() -> u64 {
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if st_u128[i] == 2 {
+            put_word(W_U64);
+            sp();
+            put_num(i);
+            nl();
+        } else if st_u128[i] {
+            put_word(W_U128);
+            sp();
+            put_num(i);
+            nl();
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_kn fuel MAX_KNODES {
+        put('k');
+        put('n');
+        sp();
+        put_num(i);
+        sp();
+        put_num(kn_st[i]);
+        sp();
+        put_key(kn_k0[i]);
+        sp();
+        put_key(kn_k1[i]);
+        nl();
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_invs fuel MAX_INVS {
+        if inv_kind[i] == 2 {
+            put('i');
+            put('n');
+            put('v');
+            put('v');
+            sp();
+            put_num(i);
+            sp();
+            put_num(inv_vty[i]);
+            nl();
         }
         i = i + 1;
     }

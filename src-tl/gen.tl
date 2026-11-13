@@ -166,18 +166,7 @@ fn g_sl_k1(sl: u64) -> u64 {
 // A key as Program::key_text renders it: a param or const by name, a cell
 // as state[param].
 fn g_put_key(op: u64, k: u64) -> u64 {
-    if k >= KEY_CELL {
-        let c = k - KEY_CELL;
-        put_src(st_s[c / 8], st_e[c / 8]);
-        put('[');
-        put_src(pa_s[op_p0[op] + (c & 7)], pa_e[op_p0[op] + (c & 7)]);
-        put(']');
-    } else if k >= KEY_CONST {
-        put_src(cn_s[k - KEY_CONST], cn_e[k - KEY_CONST]);
-    } else if k != NO_KEY {
-        put_src(pa_s[op_p0[op] + k], pa_e[op_p0[op] + k]);
-    }
-    return 0;
+    return put_keyref(op, k);
 }
 
 // A slot as tlc gen's listing prints it: the state's name, or
@@ -208,6 +197,8 @@ fn g_collect_expr(id: u64) -> u64 {
     } else if k == 5 || k == 6 {
         g_collect_expr(e_a[id]);
         g_collect_expr(e_b[id]);
+    } else if k == 9 || k == 10 {
+        g_collect_expr(e_a[id]);
     }
     return 0;
 }
@@ -584,11 +575,24 @@ fn g_eq_chain(a: u64, b: u64) -> u64 {
 }
 
 fn g_compound(id: u64) -> u64 {
-    return ek[id] == 5 || ek[id] == 6;
+    let k = ek[id];
+    return k == 5 || k == 6 || k == 9 || k == 10;
+}
+
+// l, or a frame temp holding it when l is RES (whose registers the mul and
+// div chains use).
+fn g_unres(l: u64) -> u64 {
+    if l == G_RES {
+        let t = g_temp();
+        g_store_res(t);
+        return t;
+    }
+    return l;
 }
 
 // The operand of the right side after the left side l: spills l to a
-// temporary first when the right side is a sum or difference too.
+// temporary first when the right side is a sum, difference, product or
+// quotient too.
 fn g_eval2(l: u64, rid: u64) -> u64 {
     if l == G_RES && g_compound(rid) {
         let t = g_temp();
@@ -596,6 +600,64 @@ fn g_eval2(l: u64, rid: u64) -> u64 {
         return t;
     }
     return l;
+}
+
+// A frame temp = l * c for a u64 immediate c: a mul chain from the low
+// limb (rdx:rax = limb * c, plus the carry in r10), trapping when a carry
+// leaves the top limb. It uses rax, rcx, rdx, r10 and r11, so a RES operand
+// is spilled first, a cell's pointer is held in r9, and the result
+// registers and rdx's pointer are forgotten.
+fn g_mul_imm(l: u64, c: u64) -> u64 {
+    l = g_unres(l);
+    let t = g_temp();
+    let v = t & ASM_M32;
+    let p = G_NOPTR;
+    if l / G_2_32 == G_CELL {
+        p = g_ptr(l, RDX);
+    }
+    asm_alu(ALU_XOR, R10, R10);
+    asm_alu(ALU_XOR, R11, R11);
+    let i = 0;
+    while i < 4 fuel 4 {
+        g_limb(RAX, l, i, p);
+        asm_mov_imm(RCX, c);
+        asm_mul_rcx();
+        asm_alu(ALU_ADD, RAX, R10);
+        asm_alu(ALU_ADC, RDX, R11);
+        asm_store(RBP, asm_off32(v, 8 * i), RAX);
+        asm_alu(ALU_MOV, R10, RDX);
+        i = i + 1;
+    }
+    g_pcd = 0;
+    g_rd_op = 0;
+    asm_alu(ALU_OR, R10, R10);
+    asm_jcc(CC_NE, g_trap);
+    return t;
+}
+
+// A frame temp = floor(l / d) for a u64 immediate d > 0: four chained
+// div r64 from the top limb, the remainder carried in rdx. Registers as
+// g_mul_imm.
+fn g_div_imm(l: u64, d: u64) -> u64 {
+    l = g_unres(l);
+    let t = g_temp();
+    let v = t & ASM_M32;
+    let p = G_NOPTR;
+    if l / G_2_32 == G_CELL {
+        p = g_ptr(l, RDX);
+    }
+    asm_mov_imm(RCX, d);
+    asm_xor_edx_edx();
+    let i = 4;
+    while i > 0 fuel 4 {
+        i = i - 1;
+        g_limb(RAX, l, i, p);
+        asm_div_rcx();
+        asm_store(RBP, asm_off32(v, 8 * i), RAX);
+    }
+    g_pcd = 0;
+    g_rd_op = 0;
+    return t;
 }
 
 fn g_eval(id: u64) -> u64 {
@@ -614,6 +676,12 @@ fn g_eval(id: u64) -> u64 {
     }
     if k == 4 {
         return g_opnd(G_CELL, g_slot_of(g_map_slot(e_a[id], e_b[id], e_c[id])));
+    }
+    if k == 9 {
+        return g_mul_imm(g_eval(e_a[id]), limb[e_b[id] * 4]);
+    }
+    if k == 10 {
+        return g_div_imm(g_eval(e_a[id]), limb[e_b[id] * 4]);
     }
     let l = g_eval2(g_eval(e_a[id]), e_b[id]);
     let r = g_eval(e_b[id]);
@@ -688,6 +756,12 @@ fn g_stmts(st: u64) -> u64 {
                 if !(g_rd_op == 2 - add && g_rd_l == cell && g_rd_r == v) {
                     g_arith(add, cell, v);
                 }
+            }
+            // A u128 cell: trap when limb 2 or 3 of the value is nonzero.
+            if st_u128[s_b[st]] {
+                asm_alu(ALU_MOV, G_SCR, R10);
+                asm_alu(ALU_OR, G_SCR, R11);
+                asm_jcc(CC_NE, g_trap);
             }
             g_store_res(cell);
         } else {

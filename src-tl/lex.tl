@@ -30,6 +30,8 @@ const T_GT = 21;
 const T_ANDAND = 22;
 const T_BANG = 23;
 const T_EOF = 24;
+const T_STAR = 25;
+const T_SLASH = 26;
 
 var tk_tag: [u64; MAX_TOKS];
 var tk_s: [u64; MAX_TOKS];
@@ -85,6 +87,8 @@ fn single(c: u64) -> u64 {
     if c == '<' { return T_LT; }
     if c == '>' { return T_GT; }
     if c == '!' { return T_BANG; }
+    if c == '*' { return T_STAR; }
+    if c == '/' { return T_SLASH; }
     return 99;
 }
 

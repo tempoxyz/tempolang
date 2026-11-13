@@ -10,5 +10,6 @@ dst/rng.tl
 dst/store.tl
 dst/native.tl
 dst/modes.tl
+dst/steer2.tl
 dst/main.tl
 dst/stdin.tl

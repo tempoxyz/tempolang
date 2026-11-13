@@ -1,19 +1,31 @@
 // tempolang::prover (src/prover.rs) in tl0: Fourier-Motzkin infeasible()
 // and prove_nonneg() over fixed tables, no heap. Build after rt.tl, u256.tl
-// and num.tl. A linear form c + sum(a[i] * x_i) is a row of 49 I512 slots
-// (c, then a[0..48]) in num.tl's pool: two tables of MAX_ROWS rows (the
+// and num.tl. A linear form c + sum(a[i] * x_i) is a row of 65 I512 slots
+// (c, then a[0..64]) in num.tl's pool: two tables of MAX_ROWS rows (the
 // current rows and the next round's), and a scratch row. Each answer is
 // "proved" (1) only when the Rust prover proves it too: the same variable
 // choice, row order, integer tightening, duplicate dropping, overflow and
 // MAX_ROWS cut-offs. Tested by tests/selfhost_prover.rs through
 // src-tl/drivers/prover.tl.
+//
+// Scaling (lang2 feature i): callers load rows LW wide; infeasible() first
+// compacts them to the columns in use (p_nv columns, rows p_lw = p_nv + 1
+// wide, kept in their original order), then sets aside "bound-only"
+// variables: a variable all of whose rows mention no other variable and
+// whose every pair of opposite rows combines to a non-negative constant.
+// Rust eliminates such a variable in some round without changing any other
+// row, so its rows only count towards MAX_ROWS while it is alive; the
+// rounds replay Rust's choice (fewest new rows, then the lowest original
+// index) among the remaining columns and the set-aside variables to keep
+// that count, and the answer is the same as with every row present.
 
-const MAX_VARS = 48;
+const MAX_VARS = 64;
 const MAX_ROWS = 4096;
-const LW = 49;
-const TABLE = 200704;
+const LW = 65;
+const LW8 = 520;
+const TABLE = 266240;
 // The scratch row, after both tables.
-const P_ROW = 401408;
+const P_ROW = 532480;
 const HS = 8192;
 const HS_MASK = 8191;
 
@@ -24,12 +36,40 @@ var ga_lo: u64;
 var ga_hi: u64;
 var gb_lo: u64;
 var gb_hi: u64;
+// 1 while infeasible() works on compacted rows p_lw wide (p_nv columns).
+var p_cmp: u64;
+var p_lw: u64;
+var p_nv: u64;
+// The original column of each compacted column.
+var p_col: [u64; MAX_VARS];
+var p_keep: [u64; MAX_VARS];
+// Set-aside variables: Rust's cost pos * neg, original column, row count,
+// 1 while Rust has not eliminated it yet.
+var ph_cost: [u64; MAX_VARS];
+var ph_col: [u64; MAX_VARS];
+var ph_rows: [u64; MAX_VARS];
+var ph_alive: [u64; MAX_VARS];
+var n_ph: u64;
+var ph_live_rows: u64;
+// The rounds keep rows in a bump arena over both tables (and the scratch
+// row's slots): p_cl lists the current rows' first slots, p_nl the next
+// round's; a kept row is not copied. Rows are listed in increasing slot
+// order, so sliding them down to the start (p_gc) is safe.
+var p_cl: [u64; MAX_ROWS];
+var p_nl: [u64; MAX_ROWS];
+// The duplicate filter's used slots, cleared after each round.
+var p_hu: [u64; MAX_ROWS];
+var p_nh: u64;
 
 // The first slot of row r of table t.
 fn p_row(t: u64, r: u64) -> u64 {
+    if p_cmp {
+        return t * TABLE + r * p_lw;
+    }
     return t * TABLE + r * LW;
 }
 
+// Zero a full-width (LW) row: callers load rows before infeasible().
 fn p_zero_row(b: u64) -> u64 {
     let e = 0;
     while e < LW fuel LW {
@@ -41,7 +81,7 @@ fn p_zero_row(b: u64) -> u64 {
 
 fn p_copy_row(d: u64, a: u64) -> u64 {
     let e = 0;
-    while e < LW fuel LW {
+    while e < p_lw fuel LW {
         i_copy(d + e, a + e);
         e = e + 1;
     }
@@ -50,7 +90,7 @@ fn p_copy_row(d: u64, a: u64) -> u64 {
 
 fn p_is_constant(b: u64) -> u64 {
     let i = 0;
-    while i < MAX_VARS fuel MAX_VARS {
+    while i < p_nv fuel MAX_VARS {
         if !i_is_zero(b + 1 + i) {
             return 0;
         }
@@ -117,11 +157,12 @@ fn p_gcd() -> u64 {
 
 // tighten: divide row b by the gcd of its coefficients and floor the
 // constant, when every coefficient fits an i128 and 1 < gcd < 2^64.
+// Zero coefficients (dropped columns) change nothing.
 fn p_tighten(b: u64) -> u64 {
     ga_lo = 0;
     ga_hi = 0;
     let i = 0;
-    while i < MAX_VARS fuel MAX_VARS {
+    while i < p_nv fuel MAX_VARS {
         let s = b + 1 + i;
         if !i_fits128(s) {
             return 0;
@@ -150,29 +191,46 @@ fn p_tighten(b: u64) -> u64 {
     }
     let g = ga_lo;
     i = 0;
-    while i < MAX_VARS fuel MAX_VARS {
-        i_div_floor(b + 1 + i, b + 1 + i, g);
+    while i < p_nv fuel MAX_VARS {
+        if !i_is_zero(b + 1 + i) {
+            i_div_floor(b + 1 + i, b + 1 + i, g);
+        }
         i = i + 1;
     }
     i_div_floor(b, b, g);
     return 1;
 }
 
-// P_ROW = p * -n.a[v] + n * p.a[v]; 1 on overflow.
-fn p_combine(pb: u64, nb: u64, v: u64) -> u64 {
+// Row d = p * -n.a[v] + n * p.a[v]; 1 on overflow. A zero factor makes a
+// zero term, which neither overflows nor changes the sum.
+fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
     if i_neg(I_T4, nb + 1 + v) {
         return 1;
     }
     let e = 0;
-    while e < LW fuel LW {
-        if i_mul(P_ROW + e, pb + e, I_T4) {
-            return 1;
-        }
-        if i_mul(I_T5, nb + e, pb + 1 + v) {
-            return 1;
-        }
-        if i_add(P_ROW + e, P_ROW + e, I_T5) {
-            return 1;
+    while e < p_lw fuel LW {
+        let zx = i_is_zero(pb + e);
+        let zy = i_is_zero(nb + e);
+        if zx {
+            if zy {
+                i_zero(d + e);
+            } else if i_mul(d + e, nb + e, pb + 1 + v) {
+                return 1;
+            }
+        } else if zy {
+            if i_mul(d + e, pb + e, I_T4) {
+                return 1;
+            }
+        } else {
+            if i_mul(d + e, pb + e, I_T4) {
+                return 1;
+            }
+            if i_mul(I_T5, nb + e, pb + 1 + v) {
+                return 1;
+            }
+            if i_add(d + e, d + e, I_T5) {
+                return 1;
+            }
         }
         e = e + 1;
     }
@@ -182,7 +240,8 @@ fn p_combine(pb: u64, nb: u64, v: u64) -> u64 {
 fn p_hash(b: u64) -> u64 {
     let h = 0;
     let j = 0;
-    while j < LW * 8 fuel 392 {
+    let n = p_lw * 8;
+    while j < n fuel LW8 {
         h = ((h << 5) | (h >> 59)) ^ w[b * 8 + j];
         j = j + 1;
     }
@@ -191,7 +250,8 @@ fn p_hash(b: u64) -> u64 {
 
 fn p_row_eq(a: u64, b: u64) -> u64 {
     let j = 0;
-    while j < LW * 8 fuel 392 {
+    let n = p_lw * 8;
+    while j < n fuel LW8 {
         if w[a * 8 + j] != w[b * 8 + j] {
             return 0;
         }
@@ -200,23 +260,212 @@ fn p_row_eq(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-// Record P_ROW as row n of table t unless an equal new row is there:
-// 1 if it is new (HashSet::insert).
-fn p_insert(t: u64, n: u64) -> u64 {
-    let h = p_hash(P_ROW);
+// Record row b as next row n unless an equal new row is there: 1 if it is
+// new (HashSet::insert).
+fn p_insert(b: u64, n: u64) -> u64 {
+    let h = p_hash(b);
     while p_hs[h] != 0 fuel HS {
-        if p_row_eq(p_row(t, p_hs[h] - 1), P_ROW) {
+        if p_row_eq(p_nl[p_hs[h] - 1], b) {
             return 0;
         }
         h = (h + 1) & HS_MASK;
     }
     p_hs[h] = n + 1;
+    p_hu[p_nh] = h;
+    p_nh = p_nh + 1;
     return 1;
 }
 
-// 1 only if rows 0..n of table 0 (each "row >= 0") have no integer
-// solution. The rows are consumed.
-fn infeasible(n: u64) -> u64 {
+fn p_clear_hs() -> u64 {
+    let i = 0;
+    while i < p_nh fuel MAX_ROWS {
+        p_hs[p_hu[i]] = 0;
+        i = i + 1;
+    }
+    p_nh = 0;
+    return 0;
+}
+
+// Rewrite rows 0..n of table 0 from old width ow (old column c at slot
+// 1 + c) to the columns k with p_keep[k], in order, p_lw wide; rows with a
+// nonzero dropped column whose p_keep is 2 are removed. Returns the new
+// row count. In place: every slot moves down, never up.
+fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
+    let nw = 1;
+    let k = 0;
+    while k < onv fuel MAX_VARS {
+        if p_keep[k] == 1 {
+            nw = nw + 1;
+        }
+        k = k + 1;
+    }
+    let m = 0;
+    let r = 0;
+    while r < n fuel MAX_ROWS {
+        let a = r * ow;
+        let drop = 0;
+        k = 0;
+        while k < onv fuel MAX_VARS {
+            if p_keep[k] == 2 && !i_is_zero(a + 1 + k) {
+                drop = 1;
+                break;
+            }
+            k = k + 1;
+        }
+        if !drop {
+            let d = m * nw;
+            i_copy(d, a);
+            let j = 1;
+            k = 0;
+            while k < onv fuel MAX_VARS {
+                if p_keep[k] == 1 {
+                    i_copy(d + j, a + 1 + k);
+                    j = j + 1;
+                }
+                k = k + 1;
+            }
+            m = m + 1;
+        }
+        r = r + 1;
+    }
+    p_lw = nw;
+    p_nv = nw - 1;
+    return m;
+}
+
+// Compact rows 0..n of table 0 (LW wide) to the columns in use.
+fn p_compact(n: u64) -> u64 {
+    let k = 0;
+    while k < MAX_VARS fuel MAX_VARS {
+        p_keep[k] = 0;
+        k = k + 1;
+    }
+    let r = 0;
+    while r < n fuel MAX_ROWS {
+        let b = r * LW;
+        k = 0;
+        while k < MAX_VARS fuel MAX_VARS {
+            if !p_keep[k] && !i_is_zero(b + 1 + k) {
+                p_keep[k] = 1;
+            }
+            k = k + 1;
+        }
+        r = r + 1;
+    }
+    let j = 0;
+    k = 0;
+    while k < MAX_VARS fuel MAX_VARS {
+        if p_keep[k] {
+            p_col[j] = k;
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    p_repack(n, LW, MAX_VARS);
+    p_cmp = 1;
+    return 0;
+}
+
+// Set aside the bound-only variables of rows 0..n (compacted, tightened):
+// returns the new row count.
+fn p_set_aside(n: u64) -> u64 {
+    n_ph = 0;
+    ph_live_rows = 0;
+    let any = 0;
+    let u = 0;
+    while u < p_nv fuel MAX_VARS {
+        p_keep[u] = 1;
+        let pos = 0;
+        let neg = 0;
+        let ok = 1;
+        let r = 0;
+        while r < n && ok fuel MAX_ROWS {
+            let b = p_row(0, r);
+            if !i_is_zero(b + 1 + u) {
+                let k = 0;
+                while k < p_nv fuel MAX_VARS {
+                    if k != u && !i_is_zero(b + 1 + k) {
+                        ok = 0;
+                        break;
+                    }
+                    k = k + 1;
+                }
+                if i_is_neg(b + 1 + u) {
+                    neg = neg + 1;
+                } else {
+                    pos = pos + 1;
+                }
+            }
+            r = r + 1;
+        }
+        if ok && pos + neg != 0 {
+            let p = 0;
+            while p < n && ok fuel MAX_ROWS {
+                let pb = p_row(0, p);
+                if i_is_pos(pb + 1 + u) {
+                    let q = 0;
+                    while q < n && ok fuel MAX_ROWS {
+                        let nb = p_row(0, q);
+                        if i_is_neg(nb + 1 + u) {
+                            if p_combine(P_ROW, pb, nb, u) {
+                                ok = 0;
+                            } else {
+                                p_tighten(P_ROW);
+                                if !p_is_constant(P_ROW) || i_is_neg(P_ROW) {
+                                    ok = 0;
+                                }
+                            }
+                        }
+                        q = q + 1;
+                    }
+                }
+                p = p + 1;
+            }
+            if ok {
+                p_keep[u] = 2;
+                ph_cost[n_ph] = pos * neg;
+                ph_col[n_ph] = p_col[u];
+                ph_rows[n_ph] = pos + neg;
+                ph_alive[n_ph] = 1;
+                ph_live_rows = ph_live_rows + pos + neg;
+                n_ph = n_ph + 1;
+                any = 1;
+            }
+        }
+        u = u + 1;
+    }
+    if !any {
+        return n;
+    }
+    let j = 0;
+    u = 0;
+    while u < p_nv fuel MAX_VARS {
+        if p_keep[u] == 1 {
+            p_col[j] = p_col[u];
+            j = j + 1;
+        }
+        u = u + 1;
+    }
+    return p_repack(n, p_lw, p_nv);
+}
+
+// Rust eliminates, before column v of cost c, every alive set-aside
+// variable of lower (cost, original column).
+fn p_retire(c: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < n_ph fuel MAX_VARS {
+        if ph_alive[i] && (ph_cost[i] < c || (ph_cost[i] == c && ph_col[i] < p_col[v])) {
+            ph_alive[i] = 0;
+            ph_live_rows = ph_live_rows - ph_rows[i];
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The Rust algorithm on the compacted rows.
+fn p_infeasible(n: u64) -> u64 {
+    p_compact(n);
     let k = 0;
     let r = 0;
     while r < n fuel MAX_ROWS {
@@ -234,8 +483,13 @@ fn infeasible(n: u64) -> u64 {
         }
         r = r + 1;
     }
-    let cur = 0;
-    let nr = k;
+    let nr = p_set_aside(k);
+    r = 0;
+    while r < nr fuel MAX_ROWS {
+        p_cl[r] = r * p_lw;
+        r = r + 1;
+    }
+    let top = nr * p_lw;
     let round = 0;
     while round < MAX_VARS fuel MAX_VARS {
         if nr == 0 {
@@ -245,12 +499,12 @@ fn infeasible(n: u64) -> u64 {
         let best = MAX_VARS;
         let best_cost = U64_MAX;
         let v = 0;
-        while v < MAX_VARS fuel MAX_VARS {
+        while v < p_nv fuel MAX_VARS {
             let pos = 0;
             let neg = 0;
             r = 0;
             while r < nr fuel MAX_ROWS {
-                let s = p_row(cur, r) + 1 + v;
+                let s = p_cl[r] + 1 + v;
                 if i_is_neg(s) {
                     neg = neg + 1;
                 } else if !i_is_zero(s) {
@@ -268,44 +522,53 @@ fn infeasible(n: u64) -> u64 {
             return 0;
         }
         v = best;
-        let nt = 1 - cur;
+        p_retire(best_cost, v);
+        // Room for MAX_ROWS new rows and a scratch row, else slide the
+        // current rows down.
+        if top + (MAX_ROWS + 1) * p_lw > P_ROW + LW {
+            r = 0;
+            while r < nr fuel MAX_ROWS {
+                let d = r * p_lw;
+                if d != p_cl[r] {
+                    p_copy_row(d, p_cl[r]);
+                    p_cl[r] = d;
+                }
+                r = r + 1;
+            }
+            top = nr * p_lw;
+        }
         let nn = 0;
         r = 0;
         while r < nr fuel MAX_ROWS {
-            let b = p_row(cur, r);
-            if i_is_zero(b + 1 + v) {
-                p_copy_row(p_row(nt, nn), b);
+            if i_is_zero(p_cl[r] + 1 + v) {
+                p_nl[nn] = p_cl[r];
                 nn = nn + 1;
             }
             r = r + 1;
         }
-        let i = 0;
-        while i < HS fuel HS {
-            p_hs[i] = 0;
-            i = i + 1;
-        }
         let p = 0;
         while p < nr fuel MAX_ROWS {
-            let pb = p_row(cur, p);
+            let pb = p_cl[p];
             if i_is_pos(pb + 1 + v) {
                 let q = 0;
                 while q < nr fuel MAX_ROWS {
-                    let nb = p_row(cur, q);
+                    let nb = p_cl[q];
                     if i_is_neg(nb + 1 + v) {
-                        if p_combine(pb, nb, v) {
+                        if p_combine(top, pb, nb, v) {
                             return 0;
                         }
-                        p_tighten(P_ROW);
-                        if p_is_constant(P_ROW) {
-                            if i_is_neg(P_ROW) {
+                        p_tighten(top);
+                        if p_is_constant(top) {
+                            if i_is_neg(top) {
                                 return 1;
                             }
-                        } else if p_insert(nt, nn) {
-                            if nn >= MAX_ROWS {
+                        } else if p_insert(top, nn) {
+                            if nn + ph_live_rows >= MAX_ROWS {
                                 return 0;
                             }
-                            p_copy_row(p_row(nt, nn), P_ROW);
+                            p_nl[nn] = top;
                             nn = nn + 1;
+                            top = top + p_lw;
                         }
                     }
                     q = q + 1;
@@ -313,11 +576,25 @@ fn infeasible(n: u64) -> u64 {
             }
             p = p + 1;
         }
-        cur = nt;
+        p_clear_hs();
+        r = 0;
+        while r < nn fuel MAX_ROWS {
+            p_cl[r] = p_nl[r];
+            r = r + 1;
+        }
         nr = nn;
         round = round + 1;
     }
     return 0;
+}
+
+// 1 only if rows 0..n of table 0 (each "row >= 0", LW wide) have no
+// integer solution. The rows are consumed.
+fn infeasible(n: u64) -> u64 {
+    let res = p_infeasible(n);
+    p_clear_hs();
+    p_cmp = 0;
+    return res;
 }
 
 // 1 only if facts (rows 0..n of table 0) imply goal >= 0, the goal being
