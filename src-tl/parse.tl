@@ -18,7 +18,7 @@ const KEY_CONST = 256;
 const KEY_CELL = 512;
 // Constant values live in the U256 limb pool at slot CN_SLOT + c.
 const CN_SLOT = 65600;
-const MAX_PARAMS = 6;
+const MAX_PARAMS = 8;
 const MAX_LOCALS = 8;
 const MAX_OPS = 4096;
 const MAX_INVS = 4096;
@@ -188,7 +188,8 @@ var a_y: [u64; MAX_ATOMS];
 var a_z: [u64; MAX_ATOMS];
 var n_atoms: u64;
 
-// Expression kinds: 0 lit, 1 param, 2 local, 3 scalar, 4 map, 5 add, 6 sub.
+// Expression kinds: 0 lit, 1 param, 2 local, 3 scalar, 4 map, 5 add, 6 sub,
+// 7 sum(m) (e_a the map; only in invariants).
 var ek: [u64; MAX_EXPRS];
 var e_a: [u64; MAX_EXPRS];
 var e_b: [u64; MAX_EXPRS];
@@ -589,7 +590,7 @@ fn state() -> u64 {
     let boolean = is_kw(vt, W_BOOL);
     let b32 = is_kw(vt, W_BYTES32);
     let addr = is_kw(vt, W_ADDRESS);
-    if addr && kind != 0 {
+    if addr && kind == 2 {
         fail(K_TYPE, tk_line[vt]);
     }
     if boolean || b32 || addr {
@@ -804,12 +805,13 @@ fn invariant() -> u64 {
     let kind = 0;
     let a = 0;
     let b = 0;
-    if is_kw(pos, W_SUM) {
+    let exact_sum_first = is_kw(pos, W_SUM) && tk_tag[peek_at(4)] == T_EQ && tk_tag[peek_at(5)] == T_IDENT && tk_tag[peek_at(6)] == T_SEMI;
+    if exact_sum_first {
         a = sum();
         expect(T_EQ);
         b = scalar_name();
         kind = 1;
-    } else if tk_tag[pos] == T_IDENT && tk_tag[peek_at(1)] == T_EQ && is_kw(peek_at(2), W_SUM) {
+    } else if tk_tag[pos] == T_IDENT && tk_tag[peek_at(1)] == T_EQ && is_kw(peek_at(2), W_SUM) && tk_tag[peek_at(6)] == T_SEMI {
         b = scalar_name();
         expect(T_EQ);
         a = sum();
@@ -1115,10 +1117,15 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
     if find_local(s, e) == NIL {
         let st = find_state(s, e);
         if st != NIL {
-            if st_kind[st] != 0 || st_opaque(st) != ty {
+            if st_opaque(st) != ty || st_kind[st] == 2 {
                 fail(K_TYPE, tk_line[vt]);
             }
             pos = pos + 1;
+            if st_kind[st] == 1 {
+                // A map cell of the same type, copied whole: hop[t] = quote_token[t].
+                map_keys(st);
+                return add_expr(4, st, mk0, mk1);
+            }
             return add_expr(3, st, 0, 0);
         }
     }
@@ -1168,7 +1175,8 @@ fn key(ty: u64) -> u64 {
         if st == NIL {
             fail(K_NAME, tk_line[t]);
         }
-        if !st_b32[st] || st_kind[st] != 1 || ty != 3 {
+        let fits = (st_b32[st] && ty == 3) || (st_addr[st] && ty == 0);
+        if !fits || st_kind[st] != 1 {
             fail(K_TYPE, tk_line[t]);
         }
         let inner = st_k0ty[st];
@@ -1339,6 +1347,11 @@ fn term() -> u64 {
         let e = expr();
         expect(T_RPAREN);
         return e;
+    }
+    if tag == T_IDENT && !in_op && is_kw(t, W_SUM) {
+        // sum(m) in a linear invariant: the sum of every entry of m.
+        let m = sum();
+        return add_expr(7, m, 0, 0);
     }
     if tag == T_IDENT {
         pos = pos + 1;
@@ -1646,6 +1659,10 @@ fn dump() -> u64 {
             put_key(e_b[i]);
             sp();
             put_key(e_c[i]);
+        } else if k == 7 {
+            put_word(W_SUM);
+            sp();
+            put_num(e_a[i]);
         } else {
             if k == 5 {
                 put_word(W_ADD);

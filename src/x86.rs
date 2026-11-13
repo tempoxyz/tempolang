@@ -384,6 +384,7 @@ impl Gen<'_> {
             Expr::Local(l) => self.local(l),
             Expr::Scalar(s) => Opnd::Cell(self.slot(Slot::Scalar(s))),
             Expr::Map(m) => Opnd::Cell(self.slot(Slot::Map(m))),
+            Expr::Sum(_) => unreachable!("the parser allows sum() only in invariants"),
             Expr::Add(a, b) | Expr::Sub(a, b) => {
                 let add = matches!(self.prog.exprs[id as usize], Expr::Add(..));
                 let l = self.eval(a);
@@ -501,7 +502,7 @@ pub fn collect_slots(prog: &Program, op: &Op) -> Vec<Slot> {
                 expr(prog, b, out);
                 return;
             }
-            Expr::Lit(_) | Expr::Param(_) | Expr::Local(_) => return,
+            Expr::Lit(_) | Expr::Param(_) | Expr::Local(_) | Expr::Sum(_) => return,
         };
         if !out.contains(&s) {
             out.push(s);

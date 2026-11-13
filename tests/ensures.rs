@@ -310,7 +310,7 @@ fn eval(prog: &Program, args: &[U256], pre: &State, post: &State, id: u32) -> I5
         Expr::Map(m) => I512::from_u256(st.get(&key(prog, args, pre, m.state, m.k0, m.k1))),
         Expr::Add(l, r) => eval(prog, args, pre, post, l).checked_add(eval(prog, args, pre, post, r)).unwrap(),
         Expr::Sub(l, r) => eval(prog, args, pre, post, l).checked_sub(eval(prog, args, pre, post, r)).unwrap(),
-        Expr::Local(_) => unreachable!(),
+        Expr::Local(_) | Expr::Sum(_) => unreachable!(),
     }
 }
 

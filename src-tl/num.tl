@@ -7,19 +7,19 @@
 // overflow where Rust returns None. Tested against tempolang::num by
 // tests/selfhost_num.rs through src-tl/drivers/num.tl.
 
-// The I512 pool: 2 * 4096 prover rows of 25 values, the prover's scratch
+// The I512 pool: 2 * 4096 prover rows of 49 values, the prover's scratch
 // row and 8 temporaries (W_SLOTS - 8 .. W_SLOTS - 1). num.tl uses the first
 // four temporaries (I_T0..I_T3); I_T4..I_T7 are free for callers.
-const W_SLOTS = 204864;
-const W_LIMBS = 1638912;
-const I_T0 = 204856;
-const I_T1 = 204857;
-const I_T2 = 204858;
-const I_T3 = 204859;
-const I_T4 = 204860;
-const I_T5 = 204861;
-const I_T6 = 204862;
-const I_T7 = 204863;
+const W_SLOTS = 401472;
+const W_LIMBS = 3211776;
+const I_T0 = 401464;
+const I_T1 = 401465;
+const I_T2 = 401466;
+const I_T3 = 401467;
+const I_T4 = 401468;
+const I_T5 = 401469;
+const I_T6 = 401470;
+const I_T7 = 401471;
 // U256 scratch slot, the last of u256.tl's pool.
 const U_TD = 65599;
 const TOP_BIT = 9223372036854775808;

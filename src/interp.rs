@@ -195,6 +195,7 @@ impl<'p> Interp<'p> {
             Expr::Map(m) => self.state.get(&self.map_key(f, m)),
             Expr::Add(l, r) => self.eval(f, l)?.checked_add(self.eval(f, r)?).ok_or(Stop::Fault("overflow"))?,
             Expr::Sub(l, r) => self.eval(f, l)?.checked_sub(self.eval(f, r)?).ok_or(Stop::Fault("underflow"))?,
+            Expr::Sum(_) => unreachable!("the parser allows sum() only in invariants"),
         })
     }
 }
@@ -243,6 +244,7 @@ fn eval_inv(prog: &Program, view: &impl View, id: ExprId) -> Option<I512> {
         Expr::Scalar(s) => Some(I512::from_u256(view.scalar(s))),
         Expr::Add(l, r) => eval_inv(prog, view, l)?.checked_add(eval_inv(prog, view, r)?),
         Expr::Sub(l, r) => eval_inv(prog, view, l)?.checked_sub(eval_inv(prog, view, r)?),
+        Expr::Sum(m) => Some(view.sum(m)),
         Expr::Param(_) | Expr::Local(_) | Expr::Map(_) => unreachable!("the parser allows none in invariants"),
     }
 }

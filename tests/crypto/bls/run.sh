@@ -5,7 +5,7 @@
 # throughput benches. Usage: tests/crypto/bls/run.sh [TLC] [scale] [nobench]
 set -e
 cd "$(dirname "$0")/../../.."
-TLC=${1:-$(pwd)/target/release/tlc}
+TLC=${1:-$(pwd)/tests/crypto/tlc.sh}
 N=${2:-1}
 NOBENCH=${3:-}
 OUT=$(mktemp -d)

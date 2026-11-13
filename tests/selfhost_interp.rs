@@ -210,7 +210,7 @@ fn tl0_interp_matches_the_rust_interp() {
     let n_seeds = env_u64("TL_SEEDS").unwrap_or(8);
     let n_ops = env_u64("TL_OPS").unwrap_or(10_000);
     let mut total = Stats::default();
-    for name in ["examples/tip20_core.tl", "examples/tip20.tl", "tests/cover.tl"] {
+    for name in ["examples/tip20_core.tl", "examples/tip20.tl", "examples/fees.tl", "tests/cover.tl"] {
         let (src, prog) = program(name);
         let mut stats = Stats::default();
         for s in 0..n_seeds {

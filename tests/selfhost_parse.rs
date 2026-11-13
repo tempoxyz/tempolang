@@ -14,6 +14,8 @@ use tempolang::num::U256;
 
 #[path = "common/canaries.rs"]
 mod canaries;
+#[path = "common/fees_canaries.rs"]
+mod fees_canaries;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -170,6 +172,16 @@ fn tl0_parser_matches_the_rust_parser() {
     let canaries = canaries(&base);
     assert_eq!(canaries.len(), 12, "every canary of tests/canaries.rs");
     inputs.extend(canaries);
+    // Every canary of tests/fees.rs on examples/fees.tl.
+    let fees = std::fs::read_to_string(root().join("examples/fees.tl")).unwrap();
+    for c in fees_canaries::CANARIES {
+        assert_eq!(fees.matches(c.find).count(), 1, "fees canary '{}'", c.name);
+        inputs.push((format!("fees canary: {}", c.name), fees.replacen(c.find, c.replace, 1)));
+    }
+    for &(name, find, replace, _) in fees_canaries::PARSE_CANARIES {
+        assert_eq!(fees.matches(find).count(), 1, "fees parse canary '{name}'");
+        inputs.push((format!("fees parse canary: {name}"), fees.replacen(find, replace, 1)));
+    }
     let edge = [
         "",
         "ledger x;",

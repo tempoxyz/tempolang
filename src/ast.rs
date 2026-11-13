@@ -154,6 +154,9 @@ pub enum Expr {
     Map(MapRef),
     Add(ExprId, ExprId),
     Sub(ExprId, ExprId),
+    /// sum(m): every entry of a u256 map added up, read as an integer. Only
+    /// in invariants.
+    Sum(u8),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -384,7 +387,13 @@ impl Program {
             KeyRef::None => Ty::U256,
             KeyRef::Param(p) => op.params[p as usize].ty,
             KeyRef::Const(c) => self.consts[c as usize].ty,
-            KeyRef::Cell { .. } => Ty::Bytes32,
+            KeyRef::Cell { state, .. } => {
+                if self.states[state as usize].addr {
+                    Ty::Address
+                } else {
+                    Ty::Bytes32
+                }
+            }
         }
     }
 
@@ -425,6 +434,7 @@ impl Program {
             Expr::Local(l) => op.unwrap().locals[l as usize].clone(),
             Expr::Scalar(s) => self.states[s as usize].name.clone(),
             Expr::Map(m) => self.map_text(op.unwrap(), m),
+            Expr::Sum(m) => format!("sum({})", self.states[m as usize].name),
             Expr::Add(l, r) | Expr::Sub(l, r) => {
                 let sym = if matches!(self.exprs[id as usize], Expr::Add(..)) { " + " } else { " - " };
                 let right = self.render(op, r);
@@ -519,6 +529,7 @@ impl Program {
                 Expr::Map(m) => format!("map {} {} {}", m.state, m.k0, m.k1),
                 Expr::Add(l, r) => format!("add {l} {r}"),
                 Expr::Sub(l, r) => format!("sub {l} {r}"),
+                Expr::Sum(m) => format!("sum {m}"),
             };
             out.push('\n');
         }

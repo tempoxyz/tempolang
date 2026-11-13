@@ -218,24 +218,33 @@ fn tlc_inv_text(i: u64) -> u64 {
 
 // Atom a of the record's Ctx, as Checker::atom_name.
 fn tlc_atom(op: u64, a: u64) -> u64 {
-    let k = tlc_f(864 + 8 * a);
-    let x = tlc_f(1056 + 8 * a);
+    let k = tlc_f(CK_R_ATK + 8 * a);
+    let x = tlc_f(CK_R_ATX + 8 * a);
     if k == 0 {
         return tlc_param(op, x);
+    }
+    if k == 3 {
+        put('s');
+        put('u');
+        put('m');
+        put('(');
+        put_src(st_s[x], st_e[x]);
+        put(')');
+        return 0;
     }
     put_src(st_s[x], st_e[x]);
     if k == 1 {
         return 0;
     }
     let e = 0;
-    while e < tlc_f(216) fuel 16 {
-        if tlc_f(736 + 8 * e) == a {
+    while e < tlc_f(216) fuel CK_MAX_ENTRIES {
+        if tlc_f(CK_R_AT + 8 * e) == a {
             put('[');
-            put_term(op, tlc_f(480 + 8 * e));
+            put_term(op, tlc_f(CK_R_K0 + 8 * e));
             put(']');
-            if tlc_f(608 + 8 * e) != NO_KEY {
+            if tlc_f(CK_R_K1 + 8 * e) != NO_KEY {
                 put('[');
-                put_term(op, tlc_f(608 + 8 * e));
+                put_term(op, tlc_f(CK_R_K1 + 8 * e));
                 put(']');
             }
             return 0;
@@ -266,7 +275,7 @@ fn tlc_abs_dec() -> u64 {
 fn tlc_lin(op: u64, lo: u64) -> u64 {
     let any = 0;
     let i = 0;
-    while i < tlc_f(208) fuel 24 {
+    while i < tlc_f(208) fuel CK_MAX_ATOMS {
         tlc_lv(lo, i + 1);
         if !i_is_zero(I_T4) {
             let neg = i_is_neg(I_T4);
@@ -414,11 +423,11 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_s(TS_SUM);
         put_src(st_s[inv_a[inv]], st_e[inv_a[inv]]);
         tlc_s(TS_CHG);
-        tlc_lin(op, 1248);
+        tlc_lin(op, CK_R_ML1);
         tlc_s(TS_BUT);
         put_src(st_s[inv_b[inv]], st_e[inv_b[inv]]);
         tlc_s(TS_CHG2);
-        tlc_lin(op, 2848);
+        tlc_lin(op, CK_R_ML2);
     } else if kind == DK_GUARD {
         tlc_g(1);
         put_src(st_s[s_b[s]], st_e[s_b[s]]);

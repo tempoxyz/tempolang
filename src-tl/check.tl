@@ -13,30 +13,32 @@
 // condition comparisons, and a fork copies depth d to d + 1. A rejection
 // (Rust's Err(Rejected)) is a return value of 1, propagated up to check_op.
 
-const CK_MAX_FACTS = 64;
-const CK_MAX_ENTRIES = 16;
+const CK_MAX_FACTS = 128;
+const CK_MAX_ENTRIES = 32;
 const CK_MAX_PATH = 16;
 const CK_MAX_CMPS = 8;
-const CK_MAX_ATOMS = 24;
+const CK_MAX_ATOMS = 48;
+// Slots of a Lin: its constant, then CK_MAX_ATOMS coefficients.
+const CK_LS = 49;
 const CK_DEPTHS = 18;
-const CK_LW = 200;
-// Lins of one depth: 64 facts, 32 scalars, 16 entry values, 8 locals, 8
+const CK_LW = 392;
+// Lins of one depth: 128 facts, 32 scalars, 32 entry values, 8 locals, 8
 // comparison pairs.
-const CK_PER = 136;
-const CK_SC = 64;
-const CK_EN = 96;
-const CK_LO = 112;
-const CK_CM = 120;
+const CK_PER = 216;
+const CK_SC = 128;
+const CK_EN = 160;
+const CK_LO = 192;
+const CK_CM = 200;
 // Temporaries after the depths, used as a stack by eval; the last is
 // max_u256.
-const CK_T0 = 2448;
+const CK_T0 = 3888;
 const CK_NT = 1023;
-const CK_MAXL = 3471;
-const CK_NLINS = 3472;
-const CK_WORDS = 694400;
+const CK_MAXL = 4911;
+const CK_NLINS = 4912;
+const CK_WORDS = 1925504;
 // Key terms of one operation (check.rs N_TERMS): its parameters 0..6, then
-// its constant and cell keys 6..14 (op_t0/op_nt into tm_k).
-const CK_NTERMS = 14;
+// its constant and cell keys 8..16 (op_t0/op_nt into tm_k).
+const CK_NTERMS = 16;
 const CK_KST = 4096;
 
 // Diagnostic kinds (diag::Kind).
@@ -58,18 +60,21 @@ var ck_tsp: u64;
 
 // Per depth.
 var c_natoms: [u64; CK_DEPTHS];
-var c_atk: [u64; 432];
-var c_atx: [u64; 432];
+var c_atk: [u64; 864];
+var c_atx: [u64; 864];
 var c_nfacts: [u64; CK_DEPTHS];
-var c_patom: [u64; 108];
+var c_patom: [u64; 144];
 var c_satom: [u64; 576];
+// The atom of sum(m)'s pre-state value for each map m an invariant sums,
+// else NIL (Ctx::sum_atom).
+var c_sumat: [u64; 576];
 // Bit s: state s was written on this path.
 var c_wr: [u64; CK_DEPTHS];
 var c_nent: [u64; CK_DEPTHS];
-var c_est: [u64; 288];
-var c_ek0: [u64; 288];
-var c_ek1: [u64; 288];
-var c_eat: [u64; 288];
+var c_est: [u64; 576];
+var c_ek0: [u64; 576];
+var c_ek1: [u64; 576];
+var c_eat: [u64; 576];
 var c_eff: [u64; CK_DEPTHS];
 var c_npath: [u64; CK_DEPTHS];
 var c_pst: [u64; 288];
@@ -105,7 +110,21 @@ var ck_out: u64;
 // statement being executed, ck_mexpr the failing expression plus one (0 for
 // a statement), ck_mwhat the limit's subject (0 a coefficient), ck_ml1 and
 // ck_ml2 a conservation diagnostic's sum and scalar deltas.
-const CK_REC_WORDS = 640;
+// Byte offsets in a record: header words 0..9, path 224.. and 352..,
+// entries' keys and atoms, atoms' kinds and payloads, the two conservation
+// Lins, then the alias case.
+const CK_R_K0 = 480;
+const CK_R_K1 = 736;
+const CK_R_AT = 992;
+const CK_R_ATK = 1248;
+const CK_R_ATX = 1632;
+const CK_R_ML1 = 2016;
+const CK_R_ML2 = 5152;
+const CK_R_NT = 8288;
+const CK_R_CLS = 8296;
+const CK_R_TID = 8424;
+const CK_R_TTY = 8552;
+const CK_REC_WORDS = 1088;
 var ck_rec: u64;
 var ck_recs: [u64; 8192];
 var ck_nrec: u64;
@@ -237,7 +256,7 @@ fn v_cmp(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-// ---- Lins: Lin L's value j (0 the constant, 1 + i coefficient i) is slot L * 25 + j ----
+// ---- Lins: Lin L's value j (0 the constant, 1 + i coefficient i) is slot L * CK_LS + j ----
 
 fn l_zero(d: u64) -> u64 {
     let i = 0;
@@ -262,7 +281,7 @@ fn l_copy(d: u64, a: u64) -> u64 {
 
 fn l_var(d: u64, v: u64) -> u64 {
     l_zero(d);
-    ck_lw[(d * 25 + 1 + v) * 8] = 1;
+    ck_lw[(d * CK_LS + 1 + v) * 8] = 1;
     return 0;
 }
 
@@ -279,8 +298,8 @@ fn l_lit(d: u64, e: u64) -> u64 {
 
 fn l_add(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
-    while j < 25 fuel 25 {
-        if v_add(d * 25 + j, a * 25 + j, b * 25 + j) {
+    while j < CK_LS fuel CK_LS {
+        if v_add(d * CK_LS + j, a * CK_LS + j, b * CK_LS + j) {
             return 1;
         }
         j = j + 1;
@@ -290,8 +309,8 @@ fn l_add(d: u64, a: u64, b: u64) -> u64 {
 
 fn l_sub(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
-    while j < 25 fuel 25 {
-        if v_sub(d * 25 + j, a * 25 + j, b * 25 + j) {
+    while j < CK_LS fuel CK_LS {
+        if v_sub(d * CK_LS + j, a * CK_LS + j, b * CK_LS + j) {
             return 1;
         }
         j = j + 1;
@@ -315,15 +334,15 @@ fn l_dec(d: u64, a: u64) -> u64 {
     let t = ck_push();
     l_zero(t);
     ck_lw[t * CK_LW] = 1;
-    let r = v_sub(d * 25, d * 25, t * 25);
+    let r = v_sub(d * CK_LS, d * CK_LS, t * CK_LS);
     ck_pop();
     return r;
 }
 
 fn l_is_constant(a: u64) -> u64 {
     let j = 1;
-    while j < 25 fuel 25 {
-        if !v_is_zero(a * 25 + j) {
+    while j < CK_LS fuel CK_LS {
+        if !v_is_zero(a * CK_LS + j) {
             return 0;
         }
         j = j + 1;
@@ -486,12 +505,12 @@ fn ck_put_key(op: u64, k: u64) -> u64 {
 // Restore a record's alias case (ck_record's words 560..) for put_alias.
 fn ck_alias_load(r: u64) -> u64 {
     ck_op = load64(r + 16);
-    ck_nt = load64(r + 4480);
+    ck_nt = load64(r + CK_R_NT);
     let i = 0;
     while i < CK_NTERMS fuel CK_NTERMS {
-        ck_cls[i] = load64(r + 4488 + 8 * i);
-        ck_tid[i] = load64(r + 4600 + 8 * i);
-        ck_tty[i] = load64(r + 4712 + 8 * i);
+        ck_cls[i] = load64(r + CK_R_CLS + 8 * i);
+        ck_tid[i] = load64(r + CK_R_TID + 8 * i);
+        ck_tty[i] = load64(r + CK_R_TTY + 8 * i);
         i = i + 1;
     }
     return 0;
@@ -532,12 +551,12 @@ fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
     }
     // Word 8 holds 2 when the case has an aliasing text (tlc.tl prints it).
     store64(r + 64, 2 * ck_alias_any());
-    store64(r + 4480, ck_nt);
+    store64(r + CK_R_NT, ck_nt);
     let i = 0;
     while i < CK_NTERMS fuel CK_NTERMS {
-        store64(r + 4488 + 8 * i, ck_cls[i]);
-        store64(r + 4600 + 8 * i, ck_tid[i]);
-        store64(r + 4712 + 8 * i, ck_tty[i]);
+        store64(r + CK_R_CLS + 8 * i, ck_cls[i]);
+        store64(r + CK_R_TID + 8 * i, ck_tid[i]);
+        store64(r + CK_R_TTY + 8 * i, ck_tty[i]);
         i = i + 1;
     }
     if d == NIL {
@@ -547,25 +566,29 @@ fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
     store64(r + 208, c_natoms[d]);
     store64(r + 216, c_nent[d]);
     i = 0;
-    while i < 16 fuel 16 {
+    while i < CK_MAX_PATH fuel CK_MAX_PATH {
         store64(r + 224 + 8 * i, c_pst[d * 16 + i]);
         store64(r + 352 + 8 * i, c_ptk[d * 16 + i]);
-        store64(r + 480 + 8 * i, c_ek0[d * 16 + i]);
-        store64(r + 608 + 8 * i, c_ek1[d * 16 + i]);
-        store64(r + 736 + 8 * i, c_eat[d * 16 + i]);
         i = i + 1;
     }
     i = 0;
-    while i < 24 fuel 24 {
-        store64(r + 864 + 8 * i, c_atk[d * 24 + i]);
-        store64(r + 1056 + 8 * i, c_atx[d * 24 + i]);
+    while i < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
+        store64(r + CK_R_K0 + 8 * i, c_ek0[d * CK_MAX_ENTRIES + i]);
+        store64(r + CK_R_K1 + 8 * i, c_ek1[d * CK_MAX_ENTRIES + i]);
+        store64(r + CK_R_AT + 8 * i, c_eat[d * CK_MAX_ENTRIES + i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < CK_MAX_ATOMS fuel CK_MAX_ATOMS {
+        store64(r + CK_R_ATK + 8 * i, c_atk[d * CK_MAX_ATOMS + i]);
+        store64(r + CK_R_ATX + 8 * i, c_atx[d * CK_MAX_ATOMS + i]);
         i = i + 1;
     }
     if kind == DK_CONSERVATION {
         i = 0;
         while i < CK_LW fuel CK_LW {
-            store64(r + 1248 + 8 * i, ck_lw[ck_ml1 * CK_LW + i]);
-            store64(r + 2848 + 8 * i, ck_lw[ck_ml2 * CK_LW + i]);
+            store64(r + CK_R_ML1 + 8 * i, ck_lw[ck_ml1 * CK_LW + i]);
+            store64(r + CK_R_ML2 + 8 * i, ck_lw[ck_ml2 * CK_LW + i]);
             i = i + 1;
         }
     }
@@ -626,7 +649,7 @@ fn eval_const(id: u64, d: u64) -> u64 {
         l_lit(d, id);
         return 0;
     }
-    if k == 3 {
+    if k == 3 || k == 7 {
         l_zero(d);
         return 0;
     }
@@ -640,9 +663,9 @@ fn eval_const(id: u64, d: u64) -> u64 {
     } else {
         l_zero(d);
         if k == 5 {
-            r = v_add(d * 25, t * 25, u * 25);
+            r = v_add(d * CK_LS, t * CK_LS, u * CK_LS);
         } else {
-            r = v_sub(d * 25, t * 25, u * 25);
+            r = v_sub(d * CK_LS, t * CK_LS, u * CK_LS);
         }
     }
     ck_pop();
@@ -652,7 +675,7 @@ fn eval_const(id: u64, d: u64) -> u64 {
 
 // CmpOp::holds on the constants of Lins l and r (0 Le 1 Lt 2 Ge 3 Gt 4 Eq 5 Ne).
 fn cmp_holds(op: u64, l: u64, r: u64) -> u64 {
-    let c = v_cmp(l * 25, r * 25);
+    let c = v_cmp(l * CK_LS, r * CK_LS);
     if op == 0 {
         return c != 2;
     }
@@ -731,8 +754,8 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
         return ck_limit(d);
     }
     let a = c_natoms[d];
-    c_atk[d * 24 + a] = k;
-    c_atx[d * 24 + a] = x;
+    c_atk[d * CK_MAX_ATOMS + a] = k;
+    c_atx[d * CK_MAX_ATOMS + a] = x;
     c_natoms[d] = a + 1;
     let t = ck_push();
     l_var(t, a);
@@ -810,7 +833,7 @@ fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
     let r1 = key_rep(k1);
     let i = 0;
     while i < c_nent[d] fuel CK_MAX_ENTRIES {
-        let b = d * 16 + i;
+        let b = d * CK_MAX_ENTRIES + i;
         if c_est[b] == st && c_ek0[b] == r0 && c_ek1[b] == r1 {
             ck_out = i;
             return 0;
@@ -826,7 +849,7 @@ fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
     }
     let a = ck_out;
     let n = c_nent[d];
-    let b = d * 16 + n;
+    let b = d * CK_MAX_ENTRIES + n;
     c_est[b] = st;
     c_ek0[b] = r0;
     c_ek1[b] = r1;
@@ -888,7 +911,7 @@ fn copy_to_row(r: u64, l: u64) -> u64 {
 fn prove(d: u64, goal: u64) -> u64 {
     st_obl = st_obl + 1;
     if l_is_constant(goal) {
-        return !v_neg_sign(goal * 25);
+        return !v_neg_sign(goal * CK_LS);
     }
     let n = 0;
     let i = 0;
@@ -908,10 +931,38 @@ fn prove(d: u64, goal: u64) -> u64 {
             let ok = 1;
             let e = 0;
             while e < c_nent[d] fuel CK_MAX_ENTRIES {
-                let b = d * 16 + e;
+                let b = d * CK_MAX_ENTRIES + e;
                 if c_est[b] == inv_a[i] {
-                    let s = t * 25 + 1 + c_eat[b];
-                    if v_sub(s, s, one * 25) {
+                    let s = t * CK_LS + 1 + c_eat[b];
+                    if v_sub(s, s, one * CK_LS) {
+                        ok = 0;
+                    }
+                }
+                e = e + 1;
+            }
+            if ok {
+                if n + 1 >= MAX_ROWS {
+                    exit(8);
+                }
+                copy_to_row(n, t);
+                n = n + 1;
+            }
+        }
+        i = i + 1;
+    }
+    // Likewise for every map an invariant sums: distinct entries add up to
+    // at most sum(m)'s pre-state value.
+    i = 0;
+    while i < 32 fuel 32 {
+        if c_sumat[d * 32 + i] != NIL {
+            l_var(t, c_sumat[d * 32 + i]);
+            let ok = 1;
+            let e = 0;
+            while e < c_nent[d] fuel CK_MAX_ENTRIES {
+                let b = d * CK_MAX_ENTRIES + e;
+                if c_est[b] == i {
+                    let s = t * CK_LS + 1 + c_eat[b];
+                    if v_sub(s, s, one * CK_LS) {
                         ok = 0;
                     }
                 }
@@ -953,7 +1004,7 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
                 return 0;
             }
         }
-        let pi = d * 6 + p;
+        let pi = d * MAX_PARAMS + p;
         if c_patom[pi] == NIL {
             if new_atom(d, 0, p) {
                 return 1;
@@ -1012,6 +1063,64 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
     return res;
 }
 
+// sum(m) now on Ctx d into dst: its pre-state atom plus the change of every
+// entry of m the path touched (other entries are unchanged).
+fn sum_now(d: u64, m: u64, dst: u64) -> u64 {
+    l_var(dst, c_sumat[d * 32 + m]);
+    let t = ck_push();
+    let dd = ck_push();
+    let res = 0;
+    let e = 0;
+    while e < c_nent[d] fuel CK_MAX_ENTRIES {
+        let b = d * CK_MAX_ENTRIES + e;
+        if c_est[b] == m && !res {
+            l_var(t, c_eat[b]);
+            if l_sub(dd, d * CK_PER + CK_EN + e, t) {
+                res = ck_limit(d);
+            } else if l_add(dst, dst, dd) {
+                res = ck_limit(d);
+            }
+        }
+        e = e + 1;
+    }
+    ck_pop();
+    ck_pop();
+    return res;
+}
+
+// The maps a linear invariant's expression id sums, each once, in order:
+// an atom for each into c_sumat of Ctx 0 (Checker::run_case).
+fn sum_atoms(id: u64) -> u64 {
+    let k = ek[id];
+    if k == 7 {
+        let m = e_a[id];
+        if c_sumat[m] != NIL {
+            return 0;
+        }
+        if c_natoms[0] >= CK_MAX_ATOMS {
+            ck_mwhat = 1;
+            return ck_limit(0);
+        }
+        let a = c_natoms[0];
+        c_atk[a] = 3;
+        c_atx[a] = m;
+        c_natoms[0] = a + 1;
+        let t = ck_push();
+        l_var(t, a);
+        let r = add_fact(0, t);
+        ck_pop();
+        c_sumat[m] = a;
+        return r;
+    }
+    if k == 5 || k == 6 {
+        if sum_atoms(e_a[id]) {
+            return 1;
+        }
+        return sum_atoms(e_b[id]);
+    }
+    return 0;
+}
+
 // An invariant expression (scalars and literals) of Ctx d into dst.
 fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
     let k = ek[id];
@@ -1022,6 +1131,9 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
     if k == 3 {
         l_copy(dst, d * CK_PER + CK_SC + e_a[id]);
         return 0;
+    }
+    if k == 7 {
+        return sum_now(d, e_a[id], dst);
     }
     let l = ck_push();
     let r = ck_push();
@@ -1136,8 +1248,8 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     c_natoms[e] = c_natoms[d];
     let i = 0;
     while i < c_natoms[d] fuel CK_MAX_ATOMS {
-        c_atk[e * 24 + i] = c_atk[d * 24 + i];
-        c_atx[e * 24 + i] = c_atx[d * 24 + i];
+        c_atk[e * CK_MAX_ATOMS + i] = c_atk[d * CK_MAX_ATOMS + i];
+        c_atx[e * CK_MAX_ATOMS + i] = c_atx[d * CK_MAX_ATOMS + i];
         i = i + 1;
     }
     c_nfacts[e] = c_nfacts[d];
@@ -1147,23 +1259,24 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < 6 fuel 6 {
-        c_patom[e * 6 + i] = c_patom[d * 6 + i];
+    while i < MAX_PARAMS fuel MAX_PARAMS {
+        c_patom[e * MAX_PARAMS + i] = c_patom[d * MAX_PARAMS + i];
         i = i + 1;
     }
     i = 0;
     while i < n_states fuel 32 {
         c_satom[e * 32 + i] = c_satom[d * 32 + i];
+        c_sumat[e * 32 + i] = c_sumat[d * 32 + i];
         l_copy(e * CK_PER + CK_SC + i, d * CK_PER + CK_SC + i);
         i = i + 1;
     }
     c_nent[e] = c_nent[d];
     i = 0;
     while i < c_nent[d] fuel CK_MAX_ENTRIES {
-        c_est[e * 16 + i] = c_est[d * 16 + i];
-        c_ek0[e * 16 + i] = c_ek0[d * 16 + i];
-        c_ek1[e * 16 + i] = c_ek1[d * 16 + i];
-        c_eat[e * 16 + i] = c_eat[d * 16 + i];
+        c_est[e * CK_MAX_ENTRIES + i] = c_est[d * CK_MAX_ENTRIES + i];
+        c_ek0[e * CK_MAX_ENTRIES + i] = c_ek0[d * CK_MAX_ENTRIES + i];
+        c_ek1[e * CK_MAX_ENTRIES + i] = c_ek1[d * CK_MAX_ENTRIES + i];
+        c_eat[e * CK_MAX_ENTRIES + i] = c_eat[d * CK_MAX_ENTRIES + i];
         l_copy(e * CK_PER + CK_EN + i, d * CK_PER + CK_EN + i);
         i = i + 1;
     }
@@ -1536,7 +1649,7 @@ fn check_conserve(d: u64, inv: u64) -> u64 {
     l_zero(dmap);
     let e = 0;
     while e < c_nent[d] fuel CK_MAX_ENTRIES {
-        let b = d * 16 + e;
+        let b = d * CK_MAX_ENTRIES + e;
         if c_est[b] == inv_a[inv] && !res {
             l_var(t, c_eat[b]);
             if l_sub(dd, d * CK_PER + CK_EN + e, t) {
@@ -1557,7 +1670,7 @@ fn check_conserve(d: u64, inv: u64) -> u64 {
         } else {
             let zero = 0;
             if l_is_constant(dd) {
-                zero = v_is_zero(dd * 25);
+                zero = v_is_zero(dd * CK_LS);
             }
             if !zero {
                 let up = prove(d, dd);
@@ -1591,13 +1704,14 @@ fn run_case() -> u64 {
     c_wr[0] = 0;
     c_npath[0] = 0;
     let i = 0;
-    while i < 6 fuel 6 {
+    while i < MAX_PARAMS fuel MAX_PARAMS {
         c_patom[i] = NIL;
         i = i + 1;
     }
     i = 0;
     while i < 32 fuel 32 {
         c_satom[i] = 0;
+        c_sumat[i] = NIL;
         l_zero(CK_SC + i);
         i = i + 1;
     }
@@ -1614,6 +1728,24 @@ fn run_case() -> u64 {
             }
             c_satom[i] = ck_out;
             l_var(CK_SC + i, ck_out);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_invs fuel MAX_INVS {
+        if inv_kind[i] == 0 {
+            let k = inv_a[i];
+            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+                if ak[k] == 0 {
+                    if sum_atoms(a_y[k]) {
+                        return 1;
+                    }
+                    if sum_atoms(a_z[k]) {
+                        return 1;
+                    }
+                }
+                k = k + 1;
+            }
         }
         i = i + 1;
     }
@@ -1778,7 +1910,11 @@ fn check_op(o: u64) -> u64 {
             ck_tty[ck_nt] = cn_ty[k - KEY_CONST];
             ck_tcv[ck_nt] = k - KEY_CONST;
         } else {
+            // A cell of a map[..] address keys an address, else a bytes32.
             ck_tty[ck_nt] = 3;
+            if st_addr[(k - KEY_CELL) >> 3] {
+                ck_tty[ck_nt] = 0;
+            }
             ck_tcv[ck_nt] = NIL;
         }
         ck_nt = ck_nt + 1;

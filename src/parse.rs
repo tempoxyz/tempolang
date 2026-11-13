@@ -107,7 +107,7 @@ pub struct Token {
 
 /// Bounds of v0: they keep the checker's work small and bounded.
 pub const MAX_STATES: usize = 32;
-pub const MAX_PARAMS: usize = 6;
+pub const MAX_PARAMS: usize = 8;
 pub const MAX_LOCALS: usize = 8;
 pub const MAX_CONSTS: usize = 16;
 /// Constants and state cells one operation may use as map keys.
@@ -402,8 +402,13 @@ impl<'s> Parser<'s> {
         let boolean = self.is_word(vt, "bool");
         let bytes32 = self.is_word(vt, "bytes32");
         let addr = self.is_word(vt, "address");
-        if addr && kind != StateKind::Scalar {
-            return self.fail(Kind::Type, vt.line, format!("'{name}': an address state is a scalar"));
+        if addr && kind == StateKind::Map2 {
+            // An address cell is read only whole or as a key, through one key.
+            return self.fail(
+                Kind::Type,
+                vt.line,
+                format!("'{name}': an address state is a scalar or a map[k] address"),
+            );
         }
         if boolean || bytes32 || addr {
             self.pos += 1;
@@ -565,13 +570,18 @@ impl<'s> Parser<'s> {
         let name = self.new_name()?;
         self.expect(Tag::Colon)?;
         let start = self.peek().start;
-        let kind = if self.is_word(self.peek(), "sum") {
+        let exact_sum_first = self.is_word(self.peek(), "sum")
+            && self.peek_at(4).tag == Tag::Eq
+            && self.peek_at(5).tag == Tag::Ident
+            && self.peek_at(6).tag == Tag::Semicolon;
+        let kind = if exact_sum_first {
             let m = self.sum()?;
             self.expect(Tag::Eq)?;
             InvKind::Conserve { map: m, scalar: self.scalar_name()? }
         } else if self.peek().tag == Tag::Ident
             && self.peek_at(1).tag == Tag::Eq
             && self.is_word(self.peek_at(2), "sum")
+            && self.peek_at(6).tag == Tag::Semicolon
         {
             let s = self.scalar_name()?;
             self.expect(Tag::Eq)?;
@@ -851,7 +861,7 @@ impl<'s> Parser<'s> {
             p.fail(
                 Kind::Type,
                 vt.line,
-                format!("{} '{tname}' takes only '=' a {} parameter, constant or scalar", ty.name(), ty.name()),
+                format!("{} '{tname}' takes only '=' a {} parameter, constant or cell", ty.name(), ty.name()),
             )
         };
         if op != AssignOp::Set || vt.tag != Tag::Ident {
@@ -877,10 +887,15 @@ impl<'s> Parser<'s> {
             && let Some(st) = self.find_state(n)
         {
             let s = &self.states[st as usize];
-            if s.kind != StateKind::Scalar || s.opaque() != Some(ty) {
+            if s.opaque() != Some(ty) || s.kind == StateKind::Map2 {
                 return fail(self);
             }
             self.pos += 1;
+            if s.kind == StateKind::Map1 {
+                // A map cell of the same type, copied whole: hop[t] = quote_token[t].
+                let m = self.map_keys(st)?;
+                return Ok(self.add_expr(Expr::Map(m)));
+            }
             return Ok(self.add_expr(Expr::Scalar(st)));
         }
         fail(self)
@@ -905,11 +920,12 @@ impl<'s> Parser<'s> {
                 return self.fail(Kind::Name, t.line, format!("unknown state '{n}' in a map key"));
             };
             let s = &self.states[st as usize];
-            if !s.bytes32 || s.kind != StateKind::Map1 || ty != Ty::Bytes32 {
+            let fits = (s.bytes32 && ty == Ty::Bytes32) || (s.addr && ty == Ty::Address);
+            if !fits || s.kind != StateKind::Map1 {
                 return self.fail(
                     Kind::Type,
                     t.line,
-                    format!("map key '{n}[..]' must be a cell of a map[..] bytes32, keying a bytes32"),
+                    format!("map key '{n}[..]' must be a cell of a map[..] {}, keying a {}", ty.name(), ty.name()),
                 );
             }
             let inner = s.keys[0];
@@ -1061,6 +1077,11 @@ impl<'s> Parser<'s> {
                 let e = self.expr()?;
                 self.expect(Tag::RParen)?;
                 Ok(e)
+            }
+            Tag::Ident if !self.in_op && self.is_word(t, "sum") => {
+                // sum(m) in a linear invariant: the sum of every entry of m.
+                let m = self.sum()?;
+                Ok(self.add_expr(Expr::Sum(m)))
             }
             Tag::Ident => {
                 self.pos += 1;

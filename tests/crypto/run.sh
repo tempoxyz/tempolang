@@ -3,7 +3,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-tlc=${1:-$root/target/release/tlc}
+tlc=${1:-$root/tests/crypto/tlc.sh}
 fail=0
 for t in ctlint keccak sha256 x86 secp256k1 hooks p256 webauthn bls; do
   if [ -x "$here/$t/run.sh" ]; then
