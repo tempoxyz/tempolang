@@ -893,7 +893,7 @@ fn exec_start() -> u64 {
 
 fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let r = hd_exec_tx(tx, sender, env);
-    if HD_TXDEBUG == 1 {
+    if HD_TXDEBUG == 1 && if_txquiet == 0 {
         put(84); put(88); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(if_gas_used); put(32); put_num(r);
         if r == IF_UNAVAILABLE { put(32); put(85); put(32); put_num(hd_aa_unsup); put(32); put_num(evm_unsupported); }
         put(10);
@@ -1286,6 +1286,18 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         nkeys = nkeys + pl[fld(fld(al, k), 1)];
         k = k + 1;
     }
+    // T14 batch-target access reads the prewarm set (tempo.tl tp_pw_*): the
+    // caller, the first call's target, the base precompiles, the access list.
+    tp_pw_reset();
+    tp_pw_add20(sender);
+    if hd_cto[0] != 0 {
+        tp_pw_add20(hd_cto[0]);
+    }
+    k = 0;
+    while k < nal fuel 4096 {
+        tp_pw_add20(po[fld(fld(al, k), 0)]);
+        k = k + 1;
+    }
     // intrinsic (pre-T14 order: before the warm set)
     let intr = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, hd_cd, hd_cl, n, nal, nkeys, 0);
     let tokens = 0;
@@ -1348,19 +1360,24 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     w_from_be(sw, sender, 0, 20);
     let si = sx_slot(sw);
     ev_origin = si;
+    // CREATE with a 2D or expiring nonce key from a caller whose account nonce is
+    // zero creates the caller: NewAccountCost on top of intrinsic (handler.rs
+    // validate_aa_tx, after the nonce gas), checked against the gas limit again.
+    if w_is_zero(nkw) == 0 && load8(hd_ccr) == 1 && sx_nonce[si] == 0 {
+        intr = intr + gp(GP_NEW_ACCOUNT);
+        if gl < intr {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(10);
+        }
+    }
     w_copy(ev_price, price);
     // warm_aa_accounts + warm_beneficiary
     sx_warm_acct(si);
     if load8(hd_ccr) == 0 {
         sx_warm_acct(sx_slot(hd_ctw));
     }
-    let pw = hd_xw(13);
-    let p = 1;
-    while p <= pc_count(FORK_OSAKA) fuel 64 {
-        w_set64(pw, p);
-        sx_warm_acct(sx_slot(pw));
-        p = p + 1;
-    }
+    tp_warm_precompiles(FORK_OSAKA);    // the base set: Prague's before T1C, Osaka's (0x100) after
     k = 0;
     while k < nal fuel 4096 {
         let it = fld(al, k);
@@ -1377,6 +1394,28 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             q = q + 1;
         }
         k = k + 1;
+    }
+    // T14 validate_state (configurable_account/mod.rs:171) runs after the
+    // warm set above and before the beneficiary is warm: root-key retirement
+    // and the role / granted-key account access gas, part of intrinsic gas.
+    if gas_tempo >= TEMPO_T14 {
+        if keychain == 0 && tp_root_key_retired(si) {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(70);       // RootKeyRetired (sender)
+        }
+        let rg = hd_t14_roles(si, keychain, has_ka, pp[fld(s, T_FEE_PAYER)] != 0);
+        if rg == TP_MAX {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(70);       // RootKeyRetired
+        }
+        intr = intr + rg;
+        if gl < intr {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(10);
+        }
     }
     sx_warm_acct(sx_slot(ev_env + 32 * ENV_COINBASE));
     hd_kc_transient(sender);
@@ -1425,10 +1464,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             hd_copy(hd_buf + wp, sender, 20);
             keccak256(hd_buf, wp + 20, hh);
         } else {
-            hd_aa_unsup = 4;         // pre-T1B replay hash = tx hash
-            jr_revert(0);
-            sx_tx_end();
-            return IF_UNAVAILABLE;
+            // pre-T1B replay hash: the transaction hash (envelope.tx_hash)
+            enc_init();
+            enc_tx_2718(tx);
+            keccak256(wb, wp, hh);
         }
         if hd_expiring(hh, vb, now) != 0 {
             jr_revert(0);
@@ -1648,6 +1687,78 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
 const HD_DEBUG = 0;
 var hd_dbg: u64;
 var hd_inv_last: u64;
+// T14 validate_root_keys + granted_key_access_gas (configurable_account/
+// mod.rs:414-489), after the tx warm set and before the beneficiary's: the
+// key-authorization signer, the fee payer (sponsored) and the access key
+// (keychain) are each loaded and warmed, and each distinct non-caller one
+// pays an account access (tempo.tl tp_root_key_gas); then the granted key,
+// unless it is the caller or already charged. TP_MAX: a role's root key is
+// retired (tx invalid). Configurable-account roles are unsupported here.
+var hd_rk_w: u64;        // 4 words: the role accounts so far
+var hd_rk_n: u64;
+
+fn hd_rk_seen(w: u64) -> u64 {
+    let j = 0;
+    while j < hd_rk_n fuel 4 {
+        if w_eq(w, hd_rk_w + 32 * j) {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn hd_rk_role(a20: u64, si: u64) -> u64 {
+    let w = hd_rk_w + 32 * hd_rk_n;
+    w_from_be(w, a20, 0, 20);
+    let g = tp_root_key_gas(sx_slot(w), si, hd_rk_seen(w));
+    hd_rk_n = hd_rk_n + 1;
+    return g;
+}
+
+fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
+    if hd_rk_w == 0 {
+        hd_rk_w = arena_alloc(32 * 4);
+    }
+    hd_rk_n = 0;
+    let g = 0;
+    let r = 0;
+    if has_ka {
+        r = hd_rk_role(hd_ka_signer, si);
+        if r == TP_MAX {
+            return TP_MAX;
+        }
+        g = g + r;
+    }
+    if sponsored {
+        r = hd_rk_role(hd_fee_payer, si);
+        if r == TP_MAX {
+            return TP_MAX;
+        }
+        g = g + r;
+    }
+    if keychain {
+        r = hd_rk_role(hd_kid, si);
+        if r == TP_MAX {
+            return TP_MAX;
+        }
+        g = g + r;
+    }
+    if has_ka {
+        let w = hd_rk_w + 32 * hd_rk_n;
+        w_from_be(w, hd_ka_kid, 0, 20);
+        let i = sx_slot(w);
+        if i != si && hd_rk_seen(w) == 0 {
+            if sx_warm_acct(i) {
+                g = g + gp(GP_COLD_ACCOUNT);
+            } else {
+                g = g + gp(GP_WARM);
+            }
+        }
+    }
+    return g;
+}
+
 fn hd_inv(k: u64) -> u64 {
     hd_inv_last = k;
     if HD_DEBUG == 1 && hd_dbg < 40 {
@@ -1922,6 +2033,20 @@ fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
     }
     let rem = hd_xw(7);
     hd_sload(hd_a_kc, st, rem);
+    if gas_tempo < TEMPO_T3 {
+        // pre-T3 verify_and_update_spending: the row is only its remaining
+        // word (no period) and no AccessKeySpend event is emitted
+        let r0 = hd_xw(4);
+        w_from_be(r0, rem, 0, 32);
+        if w_gt(amount, r0) {
+            return 1;
+        }
+        w_sub(r0, r0, amount);
+        let o0 = hd_xw(3);
+        w_to_be(o0, 0, r0);
+        hd_sstore(hd_a_kc, st, o0);
+        return 0;
+    }
     let st1 = hd_xw(6);
     hd_add32(st1, st, 1);
     let pk = hd_xw(5);
@@ -1999,6 +2124,20 @@ fn hd_kc_refund(sender20: u64, token20: u64, amount: u64) -> u64 {
     }
     let rem = hd_xw(7);
     hd_sload(hd_a_kc, st, rem);
+    if gas_tempo < TEMPO_T3 {
+        // pre-T3 refund_spending_limit: remaining saturating_add amount
+        let r0 = hd_xw(4);
+        w_from_be(r0, rem, 0, 32);
+        let c0 = hd_xw(3);
+        w_add(c0, r0, amount);
+        if w_lt(c0, r0) {
+            store64(c0, TP_MAX); store64(c0 + 8, TP_MAX); store64(c0 + 16, TP_MAX); store64(c0 + 24, TP_MAX);
+        }
+        let o0 = hd_xw(1);
+        w_to_be(o0, 0, c0);
+        hd_sstore(hd_a_kc, st, o0);
+        return 0;
+    }
     let st1 = hd_xw(6);
     hd_add32(st1, st, 1);
     let pk = hd_xw(5);
@@ -2326,10 +2465,6 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
             return hd_inv(53);       // key authorization account mismatch
         }
     }
-    if gas_tempo >= TEMPO_T1 && gas_tempo < TEMPO_T1B {
-        hd_aa_unsup = 24;            // T1/T1A metered authorization
-        return IF_UNAVAILABLE;
-    }
     // signer
     let h = hd_kb(0);
     enc_init();
@@ -2424,6 +2559,31 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         hd_ka_gas = g;
     } else {
         hd_ka_gas = 27000 + sg + 22000 * nlim;
+        if gas_tempo >= TEMPO_T1 {
+            // T1/T1A (apply_key_authorization metered): authorize_key runs
+            // with every gas parameter zero but SstoreSetWithoutLoadCost and
+            // WarmStorageReadCost, its gas added to the intrinsic gas: TLOAD
+            // transaction_key, SLOAD of the key row, the pre-T4 group load,
+            // one SSTORE set per new row (the key, each nonzero limit) and
+            // KeyAuthorized's LOG base (375).
+            let ss = gp(GP_SSTORE_SET) - gp(GP_WARM);
+            let rows = 1;
+            let j2 = 0;
+            while j2 < nlim fuel 65536 {
+                let af = fld(fld(lim, j2), 1);
+                let k2 = 0;
+                let nz = 0;
+                while k2 < pl[af] fuel 64 {
+                    if load8(po[af] + k2) != 0 {
+                        nz = 1;
+                    }
+                    k2 = k2 + 1;
+                }
+                rows = rows + nz;
+                j2 = j2 + 1;
+            }
+            hd_ka_gas = hd_ka_gas + 3 * gp(GP_WARM) + 375 + ss * rows;
+        }
     }
     return IF_OK;
 }

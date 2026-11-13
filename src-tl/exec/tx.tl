@@ -5,10 +5,10 @@
 // coinbase and finalize (EIP-6780 deletions, EIP-161 touched-empty).
 
 const TZ_DATACAP = 16777216;
-const TZ_MAXAL = 8192;     // EIP-7825 cap 2^24 gas / 2400 per address < 7000
+const TZ_MAXAL = 65536;    // Tempo's 30M tx cap (T7+) / 2400 per address = 12500; Ethereum forks without a cap up to 157M gas
 const TZ_MAXKEYS = 65536;
 const TZ_M32 = 4294967295;
-const TZ_MAXAUTH = 1024;
+const TZ_MAXAUTH = 16384;  // Tempo's 30M tx cap / 25000 per tuple = 1200; Ethereum forks without a cap up to 409M gas
 
 var tz_inited: u64;
 var tz_w: u64;          // TX_N words

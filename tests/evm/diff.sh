@@ -9,7 +9,7 @@
 # has no Tempo semantics yet, so their divergences count as tempo-<class>.
 # Environment:
 #   FORKS="Cancun Prague Osaka T0 T15"   forks to run (any of Cancun Prague Osaka Genesis T0..T15)
-#   TLC=stage0 compiler (as tests/evm/run.sh finds it)
+#   TL0C=the tl0 compiler (default seed/tlc, as tests/evm/run.sh)
 #   REF=reference binary (default tests/evm/ref/target/release/tl-evm-ref;
 #       BUILD_REF=1 builds it with cargo first: only on the box runner)
 #   JOBS=4 TIMEOUT=60 (seconds per file and side)
@@ -36,12 +36,10 @@ COUNT=${COUNT:-500}
 EVMTESTS=${EVMTESTS:-$HOME/.cache/tl-exec/evmtests}
 REF=${REF:-$root/tests/evm/ref/target/release/tl-evm-ref}
 
-if [ -z "${TLC:-}" ]; then
-    for c in "$root/../tl-exec/target/release/tlc" "$HOME/pyramid-workspace/wt/tl-exec/target/release/tlc" "$root/target/release/tlc"; do
-        if [ -x "$c" ]; then TLC=$c; break; fi
-    done
-fi
-[ -x "${TLC:-}" ] || { echo "no stage0 tlc: set TLC" >&2; exit 2; }
+# The tl side builds with the seed (scripts/build0.sh, $TL0C default seed/tlc).
+TL0C=${TL0C:-$root/seed/tlc}
+export TL0C
+b0() { local o=$1; shift; scripts/build0.sh -o "$o" "$@" > /dev/null; }
 if [ "${BUILD_REF:-0}" = 1 ]; then
     cargo build --release -q --manifest-path tests/evm/ref/Cargo.toml
 fi
@@ -51,13 +49,13 @@ OUT=${OUT:-$(mktemp -d /tmp/tl-exec-diff.XXXXXX)}
 mkdir -p "$OUT/files"
 x=src-tl/exec
 FEES=${FEES:-0}
-"$TLC" build0 $(tests/evm/files.sh $x/dump.tl $x/drivers/diff_nofee.tl $x/drivers/statedump.tl) -o "$OUT/statedump" >/dev/null
-"$TLC" build0 $(tests/evm/files.sh $x/drivers/diff.tl) -o "$OUT/diff" >/dev/null
-"$TLC" build0 $(tests/evm/files.sh $x/dump.tl $x/drivers/diff_nofee.tl $x/drivers/diffgen.tl) -o "$OUT/diffgen" >/dev/null
+b0 "$OUT/statedump" $(tests/evm/files.sh $x/dump.tl $x/drivers/diff_nofee.tl $x/drivers/statedump.tl)
+b0 "$OUT/diff" $(tests/evm/files.sh $x/drivers/diff.tl)
+b0 "$OUT/diffgen" $(tests/evm/files.sh src-tl/crypto/secp256k1_sign.tl $x/dump.tl $x/drivers/diff_nofee.tl $x/drivers/diffgen.tl)
 RUNNER=$OUT/statedump
 FEEARG=
 if [ "$FEES" = 1 ]; then
-    tests/evm/diff_fee_build.sh "$TLC" "$OUT/statedump_fee" >/dev/null
+    tests/evm/diff_fee_build.sh "$TL0C" "$OUT/statedump_fee" >/dev/null
     RUNNER=$OUT/statedump_fee
     FEEARG=fee
 fi

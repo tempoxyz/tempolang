@@ -297,6 +297,99 @@ fn tn_vectors() -> u64 {
     chk(1311, tz_status == EV_OK, 0);
     chk(1312, tn_acct(y), 0);
     chk(1313, tn_acct(sender()), 1000 + 10 * 1000000 + 2);   // price 0: balance unchanged
+
+    // (14) Tempo forks have no EIP-7610 storage collision (evm2
+    // create_account checks nonce and code hash only), and evm2 reads the
+    // created account's storage as empty for the rest of the tx, committing
+    // only slots left non-zero (revm CacheAccount::newly_created keeps the
+    // database's other slots). Factory G: PUSH11 init, MSTORE at 0,
+    // CREATE2(value 0, offset 21, size 11, salt 0), slot 0 := address.
+    // init 60 01 54 60 0a 55 60 00 60 02 55 00: slot 10 := SLOAD(1), slot 2
+    // := 0. T has node slots 1 = 1 and 2 = 7, never loaded before the
+    // create (the node's lazy loads, tp_miss_slot). Ref values from
+    // tests/evm/ref over the same code (tests/evm/diffvec.txt).
+    let gi = arena_alloc(24);
+    store8(gi, 0x60); store8(gi + 1, 0x01); store8(gi + 2, 0x54); store8(gi + 3, 0x60);
+    store8(gi + 4, 0x0a); store8(gi + 5, 0x55); store8(gi + 6, 0x60); store8(gi + 7, 0x00);
+    store8(gi + 8, 0x60); store8(gi + 9, 0x02); store8(gi + 10, 0x55);
+    let gc = arena_alloc(40);
+    store8(gc, 0x6a);
+    let q = 0;
+    while q < 11 fuel 11 {
+        store8(gc + 1 + q, load8(gi + q));
+        q = q + 1;
+    }
+    store8(gc + 12, 0x60); store8(gc + 13, 0x00); store8(gc + 14, 0x52);
+    store8(gc + 15, 0x60); store8(gc + 16, 0x00); store8(gc + 17, 0x60); store8(gc + 18, 0x0b);
+    store8(gc + 19, 0x60); store8(gc + 20, 0x15); store8(gc + 21, 0x60); store8(gc + 22, 0x00);
+    store8(gc + 23, 0xf5); store8(gc + 24, 0x60); store8(gc + 25, 0x00); store8(gc + 26, 0x55);
+    store8(gc + 27, 0x00);
+    let g = wl(0, 0x6a6a6a6a, 0, 8);
+    tn_begin();
+    tx_set_tempo(TEMPO_T0);
+    gas_set_fork(FORK_OSAKA, TEMPO_T0);
+    tn_put(g, 1, 0, gc, 28);
+    let tg = tn_c2addr(g, gi, 11);
+    tn_sset(tg, 1, 1);
+    tn_sset(tg, 2, 7);
+    tp_miss = 1;
+    chk(1401, tn_tx(g, 0, 0, 0, 0, 1), 0);
+    chk(1402, tz_status, EV_OK);
+    chk(1403, tn_sget(g, 0) == w_low64(tg), 1);
+    chk(1404, tn_acct(tg), 1001);
+    chk(1405, tn_sget(tg, 10), 0);       // SLOAD(1) read empty
+    chk(1406, tn_sget(tg, 1), 1);        // untouched: kept
+    chk(1407, tn_sget(tg, 2), 7);        // set to zero over empty: never committed
+    // A later tx of the block sees the node's values again.
+    let si = acct_get(tg);
+    let se1 = sx_sfind(0, si, w64(1), 1);
+    chk(1408, w_low64(sx_ent(se1 - 1) + 40), 1);
+    tx_set_tempo(TEMPO_NONE);
+    gas_set_fork(FORK_OSAKA, TEMPO_NONE);
+
+    // (15) The state cache is per block and only grew: a block touching
+    // more accounts than its table holds (65536; 2400 gas each through
+    // access lists, far less than a 500M-gas block) ended the process with
+    // exit 96. tp_write_back now drops the cache once it is over half full;
+    // what the earlier txs wrote is read back from the node state.
+    tn_begin();
+    let ca = wl(0, 0xcace0000, 0, 9);
+    tn_put(ca, 1, 0, 0, 0);
+    tn_sset(ca, 5, 9);
+    tp_miss = 1;
+    sx_tx_begin();
+    let cai = sx_slot(ca);
+    let cae = sx_sfind(0, cai, w64(5), 1) - 1;
+    chk(1501, w_low64(sx_ent(cae) + 40), 9);
+    sx_sto_write(cae, w64(11));
+    sx_tx_end();
+    chk(1502, tp_write_back(), IF_OK);
+    chk(1503, tn_sget(ca, 5), 11);
+    tp_miss = 0;                         // fresh addresses: nothing to load
+    let round = 0;
+    let maxn = 0;
+    while round < 6 fuel 6 {
+        sx_tx_begin();
+        let k = 0;
+        while k < 20000 fuel 20000 {
+            sx_slot(wl(0, 0xf1e5f1e5, round, k));
+            k = k + 1;
+        }
+        if acct_count() > maxn {
+            maxn = acct_count();
+        }
+        sx_tx_end();
+        chk(1504, tp_write_back(), IF_OK);
+        round = round + 1;
+    }
+    chk(1505, maxn < 65536, 1);
+    chk(1506, acct_count() < 32768, 1);
+    tp_miss = 1;
+    sx_tx_begin();
+    let cai2 = sx_slot(ca);
+    chk(1507, w_low64(sx_ent(sx_sfind(0, cai2, w64(5), 1) - 1) + 40), 11);
+    chk(1508, acct_nonce(cai2), 1);
+    sx_tx_end();
     tp_miss = 0;
     tns_on = 0;
     return 0;
@@ -543,6 +636,30 @@ fn main() -> u64 {
     store8(cf + 2, 1);               // third call is a CREATE: no access charge
     sx_tx_begin();
     chk(504, tp_aa_access_gas(tg, cf, 4), 2600 + 100);
+    // T14 armed prewarm set (handler.rs:322 prewarm_set): journal warmth of
+    // B (a validate_state load) does not count; the list and base
+    // precompiles do; one-shot.
+    store8(cf + 2, 0);
+    sx_tx_begin();
+    sx_warm_acct(sx_slot(b));
+    tp_pw_reset();
+    tp_pw_addw(a);
+    chk(505, tp_aa_access_gas(tg, cf, 4), 2600 + 100 + 100);
+    chk(506, tp_aa_access_gas(tg, cf, 4), 300);
+    tp_pw_reset();
+    tp_pw_addw(b);
+    chk(507, tp_aa_access_gas(tg, cf, 4), 300);
+    w_copy(tg + 32, w64(1));         // [A, ecrecover, B, A]: base precompile is prewarmed
+    tp_pw_reset();
+    chk(508, tp_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
+    w_copy(tg + 32, w64(256));       // P256VERIFY: in the base set from T1C
+    tp_pw_reset();
+    chk(509, tp_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
+    setup(FORK_OSAKA, TEMPO_T13);
+    tp_pw_reset();
+    chk(510, tp_aa_access_gas(tg, cf, 4), 3 * 2600);
+    chk(511, tp_pw_on, 0);
+    w_copy(tg + 32, b);
 
     // (6) EIP-7702 type-4: auths (key 1, chain 1), (key 2, chain 0), (key 1
     // again: nonce now stale, skipped). Signatures from coincurve over
@@ -711,6 +828,66 @@ fn main() -> u64 {
     chk(1003, tx_run(), 0);
     let abi = acct_get(ab);
     chk(1004, acct_live(abi) * 10 + acct_nonce(abi), 11);
+
+    // (11) Zone schedule (gas_params.rs apply_zone, TIP-1154): from T14 a
+    // zone's cold account access and access-list address pay
+    // L1_COMMITMENT_READ_GAS (10000) more; Tempo L1 never does.
+    gas_set_zone(1);
+    gas_set_fork(FORK_OSAKA, TEMPO_T13);
+    chk(1501, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 2600 * 100000 + 2400);
+    gas_set_fork(FORK_OSAKA, TEMPO_T14);
+    chk(1502, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 12600 * 100000 + 12400);
+    gas_set_fork(FORK_OSAKA, TEMPO_T15);
+    chk(1503, gp(GP_COLD_ACCOUNT), 12600);
+    chk(1504, gp(GP_WARM), 100);
+    // BALANCE(TIP-20 token) as in 808, on a T14 zone: cold 12600.
+    setup(FORK_OSAKA, TEMPO_T14);
+    mk(c, pt, 23);
+    call(c, 0, 0, 100000, 0);
+    chk(1505, tz_gas_used, 21000 + 3 + 12600 + 2);
+    setup(FORK_OSAKA, TEMPO_T13);
+    mk(c, pt, 23);
+    call(c, 0, 0, 100000, 0);
+    chk(1506, tz_gas_used, 21000 + 3 + 2600 + 2);
+    // zone_commitment_reads_gas (configurable_account/mod.rs:268): sender
+    // 12600, +10000 for a first target that is a valid native account.
+    let zs = wl(0, 0x5e5e0000, 0, 7);
+    let za = wl(0, 0xaaaa0000, 0, 5);
+    gas_set_fork(FORK_OSAKA, TEMPO_T14);
+    chk(1510, tp_zone_reads_gas(zs, za, 1), 22600);
+    chk(1511, tp_zone_reads_gas(zs, za, 0), 12600);
+    chk(1512, tp_zone_reads_gas(zs, zs, 1), 12600);
+    chk(1513, tp_zone_reads_gas(zs, wl(0, 0x20c00000, 0, 1), 1), 12600);   // TIP-20
+    chk(1514, tp_zone_reads_gas(zs, w64(1), 1), 12600);                    // ecrecover
+    chk(1515, tp_zone_reads_gas(zs, w64(256), 1), 12600);                  // P256VERIFY
+    chk(1516, tp_zone_reads_gas(zs, wl(0, 0x5ad00000, 0, 1), 1), 12600);   // zone portal id 1
+    chk(1517, tp_zone_reads_gas(zs, wl(0, 0x5ad00000, 0, 0), 1), 22600);   // portal prefix, id 0
+    chk(1518, tp_zone_reads_gas(zs, wl(0, 0x12345678, 0xfdfdfdfdfdfdfdfd, 0xfdfd000000000001), 1), 12600);  // virtual
+    chk(1519, tp_zone_reads_gas(zs, wl(0, 0, 0, 0), 1), 12600);            // zero address
+    chk(1520, tp_zone_reads_gas(zs, wl(0, 0xaacc0000, 0, 0), 1), 12600);   // ConfigurableAccount (T14)
+    gas_set_fork(FORK_OSAKA, TEMPO_T13);
+    chk(1521, tp_zone_reads_gas(zs, za, 1), 0);
+    gas_set_zone(0);
+    gas_set_fork(FORK_OSAKA, TEMPO_T14);
+    chk(1528, tp_zone_reads_gas(zs, za, 1), 0);
+    chk(1507, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 2600 * 100000 + 2400);
+    // (16) Access lists and authorization lists past tx.tl's old capacity
+    // (8192 addresses, 1024 tuples) fit Tempo's 30M tx gas cap (T7+): the
+    // extra entries were dropped and the intrinsic gas came out short
+    // (19681800 instead of 21621000 for 9000 addresses, Tempo's EVM).
+    setup(FORK_OSAKA, TEMPO_T7);
+    let ac = wl(0, 0xacce55, 0, 0);
+    mk(ac, bytes(1, 0x00, 0, 0, 0, 0), 1);
+    tx_reset();
+    let q16 = 0;
+    while q16 < 9000 fuel 9000 {
+        tx_add_access(wl(0, 0, 0, 0x100000 + q16));
+        q16 = q16 + 1;
+    }
+    evm_unsupported = 0;
+    chk(1601, call(ac, 0, 0, 30000000, 1), 0);
+    chk(1602, tz_gas_used, 21000 + 9000 * 2400);
+    chk(1603, evm_unsupported, 0);
 
     tn_vectors();
     tf_vectors();

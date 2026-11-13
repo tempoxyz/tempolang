@@ -91,6 +91,20 @@ var op_valid: [u8; 256];
 var op_dyn: [u8; 256];
 var gas_fork: u64;
 var gas_tempo: u64;
+var gas_zone: u64;      // 1: a zone's schedule (gas_set_zone), 0: Tempo L1 / Ethereum
+
+// TIP-1154 (crates/hardfork/src/constants.rs L1_COMMITMENT_READ_GAS): a zone
+// reads the Tempo commitment of every account it loads from T14.
+const L1_COMMITMENT_READ_GAS = 10000;
+
+// Selects the zone schedule (1) or not (0) for every later gas_set_fork:
+// gas_params.rs apply_zone, applied by zones/evm/src/lib.rs after the
+// hardfork's schedule. Tempo L1 never applies it. Opt-in: nothing in exec
+// or node sets it; a zone build calls gas_set_zone(1) once.
+fn gas_set_zone(on: u64) -> u64 {
+    gas_zone = on;
+    return 0;
+}
 
 fn gp(i: u64) -> u64 {
     return gp_tab[i];
@@ -257,6 +271,13 @@ fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
         gp_tab[GP_SSTORE_SET_REFUND] = 5000;  // apply_t7 SstoreSetRefund
         gp_tab[GP_SSTORE_CLEAR_REFUND] = 0;
         gp_tab[GP_MAX_REFUND_QUOTIENT] = 1;
+    }
+    // apply_zone (TIP-1154): from T14 a zone's cold account access
+    // (ColdAccountAdditionalCost: every cold account load, the handler's
+    // account_access_gas) and each access-list address pay the commitment read.
+    if gas_zone == 1 && tempo >= TEMPO_T14 {
+        gp_tab[GP_COLD_ACCOUNT] = gp_tab[GP_COLD_ACCOUNT] + L1_COMMITMENT_READ_GAS;
+        gp_tab[GP_TX_ACCESS_ADDR] = gp_tab[GP_TX_ACCESS_ADDR] + L1_COMMITMENT_READ_GAS;
     }
     op_gas[0xf0] = gp_tab[GP_CREATE];
     op_gas[0xf5] = gp_tab[GP_CREATE];

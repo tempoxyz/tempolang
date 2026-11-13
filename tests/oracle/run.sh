@@ -63,6 +63,11 @@ if [ -n "${TL_REF:-}" ]; then
   # shellcheck disable=SC2086
   build live $CORE $S/oracle/live.tl $S/oracle/gen_tip20.tl $S/oracle/gen_fee_manager.tl \
     $S/oracle/gen_tip403_registry.tl $S/oracle/gen_nonce.tl $S/oracle/gen_validator_config.tl \
+    $S/oracle/gen_stablecoin_dex.tl $S/oracle/gen_account_keychain.tl \
+    $S/oracle/gen_tip20_factory.tl $S/oracle/gen_address_registry.tl \
+    $S/oracle/gen_receive_policy_guard.tl $S/oracle/gen_configurable_account.tl \
+    $S/oracle/gen_current_committee.tl $S/oracle/gen_zone_factory.tl $S/oracle/gen_validator_config_v2.tl \
+    $S/oracle/gen_storage_credits.tl $S/oracle/gen_tip20_channel_reserve.tl \
     $S/drivers/oracle_live.tl || exit 1
 fi
 
@@ -196,7 +201,10 @@ if [ -n "${TL_REF:-}" ] && want live; then
     "$T/live" "$m" "$TL_REF" 15 0x7e577000 1500 < /dev/null > "$T/out" 2>&1
     if [ $? = 1 ]; then ok "live mutant $name"; else bad "live mutant $name" "survives: $(tail -n 1 "$T/out")"; fi
   done < "$D/mutants.txt"
-  for p in fees nonce validator_config tip403_registry; do
+  for p in fees nonce validator_config tip403_registry stablecoin_dex account_keychain \
+    tip20_factory address_registry receive_policy_guard configurable_account \
+    current_committee zone_factory validator_config_v2 \
+    storage_credits tip20_channel_reserve; do
     f=examples/precompiles/$p.tl; [ $p = fees ] && f=examples/fees.tl
     "$T/live" "$ROOT/$f" "$TL_REF" 15 0x7e578000 400 2 < /dev/null > "$T/out" 2>&1
     CODE=$?

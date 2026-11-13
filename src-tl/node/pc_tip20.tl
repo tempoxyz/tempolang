@@ -29,7 +29,6 @@ const E_INVALID_RECIPIENT = 0x9c8d2cd2;
 const E_PAUSED = 0xab35696f;
 const E_UNAUTHORIZED = 0x82b42900;
 const E_UNINITIALIZED = 0x1c72fad4;
-const E_UNDER_OVERFLOW = 0x1d341a33;
 const E_ADDRESS_RESERVED = 0x98387502;
 
 var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
@@ -393,7 +392,7 @@ fn np_t20_mint(tok: u64, sender20: u64, to20: u64, amount: u64, memo32: u64) -> 
     let ns = np_tw(6);
     w_add(ns, ts, amount);
     if w_lt(ns, ts) {
-        return np_rev(E_UNDER_OVERFLOW);
+        return np_t20_ovf();
     }
     let cv = np_tb(15);
     np_slot(k, T20_CAP);
@@ -606,7 +605,52 @@ fn np_t20_opi(sel: u64) -> u64 {
     if sel == 0xd547741f { return 25; }
     if sel == 0x8bb9c5bf { return 26; }
     if sel == 0x1e4e0091 { return 27; }
+    if sel == 0xfd5e9420 { return 28; }
+    if sel == 0xb6a3f59a { return 29; }
+    if sel == 0x8456cb59 { return 30; }
+    if sel == 0x3f4ba83a { return 31; }
+    if sel == 0xec0cf3dc { return 32; }
+    if sel == 0x389ed267 { return 33; }
+    if sel == 0x309756fb { return 34; }
+    if sel == 0x82aefa24 { return 35; }
+    if sel == 0x32ad9be8 { return 36; }
+    if sel == 0xc6990381 { return 37; }
+    if sel == 0x9803f216 { return 38; }
+    if sel == 0x6bb38b28 { return 39; }
+    if sel == 0xc30ff6df { return 40; }
+    if sel == 0x4593223f { return 41; }
+    if sel == 0x638bc4a3 { return 42; }
+    if sel == 0xd505accf { return 43; }
+    if sel == 0x3644e515 { return 44; }
+    if sel == 0x940a4e45 { return 45; }
+    if sel == 0xe521136f { return 46; }
+    if sel == 0x372500ab { return 47; }
+    if sel == 0x8ef39dce { return 48; }
+    if sel == 0x726ce324 { return 49; }
+    if sel == 0x360b8ed9 { return 50; }
+    if sel == 0xf6ed2017 { return 51; }
     return 63;
+}
+
+// The fork an op's selector is dispatched from (dispatch.rs #[schedule(since
+// = ..)]); before it the selector is unknown. 0: every fork.
+fn np_t20_since(op: u64) -> u64 {
+    if op == 21 || op == 43 || op == 44 { return TEMPO_T2; }
+    if op == 39 || op == 40 { return TEMPO_T5; }
+    if op == 37 || op == 38 { return TEMPO_T12; }
+    return 0;
+}
+
+// UnknownFunctionSelector(bytes4 selector) (dispatch.rs unknown_selector_result).
+fn np_unknown_sel(sel: u64) -> u64 {
+    np_rev(0xaa4bc69a);
+    hd_zero(np_out + 4, 32);
+    store8(np_out + 4, (sel >> 24) & 255);
+    store8(np_out + 5, (sel >> 16) & 255);
+    store8(np_out + 6, (sel >> 8) & 255);
+    store8(np_out + 7, sel & 255);
+    np_out_len = 36;
+    return NP_REV;
 }
 
 fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
@@ -616,6 +660,12 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     r = np_acct_code(tok);
     if r != NP_OK {
+        // tip20/dispatch.rs: before T4 a failed is_initialized (too little
+        // gas for the account read) counts as an uninitialized token: a
+        // revert that keeps the rest of the gas, not a halt
+        if r == NP_OOG && gas_tempo < TEMPO_T4 {
+            return np_rev(E_UNINITIALIZED);
+        }
         return r;
     }
     if np_flag == 0 {
@@ -630,6 +680,9 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     let sel = np_be(inp, 4);
     let op = np_t20_opi(sel);
     np_t20_ops[op] = np_t20_ops[op] + 1;
+    if op == 63 || gas_tempo < np_t20_since(op) {
+        return np_unknown_sel(sel);
+    }
     let am = np_tw(11);
     if op == 0 || op == 2 {
         // transfer(to, amount) / transferWithMemo(to, amount, memo)
@@ -781,7 +834,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret_addr(v + 12);
     }
-    if op == 21 && gas_tempo >= TEMPO_T2 {
+    if op == 21 {
         if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
@@ -818,6 +871,153 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op >= 24 && op <= 27 {
         return np_t20_roles(tok, caller20, op, inp, n);
+    }
+    if op == 28 {
+        // changeTransferPolicyId(uint64)
+        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+            return np_rev_empty();
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_set_policy(tok, caller20, np_be(np_arg(inp, 0) + 24, 8));
+    }
+    if op == 29 {
+        // setSupplyCap(uint256)
+        if np_need(n, 1) == 0 {
+            return np_rev_empty();
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_set_cap(tok, caller20, np_arg(inp, 0));
+    }
+    if op == 30 || op == 31 {
+        // pause() / unpause()
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_set_paused(tok, caller20, op == 30);
+    }
+    if op == 32 || op == 38 {
+        // burnBlocked(from, amount) / burnAt(from, amount)
+        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        w_from_be(am, np_arg(inp, 1), 0, 32);
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        if op == 38 {
+            return np_t20_burn_at(tok, caller20, np_arg_addr(inp, 0), am);
+        }
+        return np_t20_burn_blocked(tok, caller20, np_arg_addr(inp, 0), am);
+    }
+    if op >= 33 && op <= 37 {
+        // PAUSE_ROLE() UNPAUSE_ROLE() ISSUER_ROLE() BURN_BLOCKED_ROLE() BURN_AT_ROLE()
+        np_t20_role_consts();
+        if op == 33 { return np_ret32(np_t_prole); }
+        if op == 34 { return np_ret32(np_t_urole); }
+        if op == 35 { return np_ret32(np_r_issuer); }
+        if op == 36 { return np_ret32(np_r_bblocked); }
+        return np_ret32(np_r_burnat);
+    }
+    if op == 39 {
+        return np_t20_view_string(tok, 5);   // logoURI()
+    }
+    if op == 40 {
+        // setLogoURI(string)
+        tf_init();
+        if tf_str(inp, n, 0) == 0 {
+            return np_uns(19);               // non-canonical string argument
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_set_logo(tok, caller20, tf_sp, tf_sl);
+    }
+    if op == 41 {
+        // setNextQuoteToken(address)
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_set_next_quote(tok, caller20, np_arg_addr(inp, 0));
+    }
+    if op == 42 || op == 47 {
+        // completeQuoteTokenUpdate() / claimRewards()
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        if op == 42 {
+            return np_t20_complete_quote(tok, caller20);
+        }
+        return np_t20_claim(tok, caller20);
+    }
+    if op == 43 {
+        // permit(owner, spender, value, deadline, uint8 v, r, s)
+        if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || hd_iszero(np_arg(inp, 4), 31) == 0 {
+            return np_rev_empty();
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_permit(tok, inp);
+    }
+    if op == 44 {
+        r = np_t20_domain(tok, v);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret32(v);
+    }
+    if op == 45 {
+        // distributeReward(uint256)
+        if np_need(n, 1) == 0 {
+            return np_rev_empty();
+        }
+        w_from_be(am, np_arg(inp, 0), 0, 32);
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_distribute(tok, caller20, am);
+    }
+    if op == 46 {
+        // setRewardRecipient(address)
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let ms = np_mut();
+        if ms != NP_OK {
+            return ms;
+        }
+        return np_t20_set_rr(tok, caller20, np_arg_addr(inp, 0));
+    }
+    if op == 48 {
+        return np_t20_view_opted(tok);
+    }
+    if op == 49 {
+        return np_t20_view_slot(tok, T20_GRPT);
+    }
+    if op == 50 || op == 51 {
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        if op == 50 {
+            return np_t20_view_uri(tok, np_arg_addr(inp, 0));
+        }
+        return np_t20_view_pending(tok, np_arg_addr(inp, 0));
     }
     return np_uns(2);                        // selector not modelled
 }
@@ -870,7 +1070,7 @@ fn np_t20_update(tok: u64, holder20: u64, out20: u64) -> u64 {
     let uw = np_tw(15);
     w_from_be(uw, rpt, 0, 32);
     if w_lt(gw, uw) {
-        return np_rev(E_UNDER_OVERFLOW);
+        return np_t20_ovf();
     }
     let dw = np_tw(16);
     w_sub(dw, gw, uw);
@@ -892,7 +1092,7 @@ fn np_t20_update(tok: u64, holder20: u64, out20: u64) -> u64 {
             let back = np_tw(19);
             w_div(back, q, dw);
             if w_eq(back, bw) == 0 {
-                return np_rev(E_UNDER_OVERFLOW);
+                return np_t20_ovf();
             }
             w_copy(bw, q);
         } else {
@@ -907,7 +1107,7 @@ fn np_t20_update(tok: u64, holder20: u64, out20: u64) -> u64 {
             let s2 = np_tw(22);
             w_add(s2, rw, bw);
             if w_lt(s2, rw) {
-                return np_rev(E_UNDER_OVERFLOW);
+                return np_t20_ovf();
             }
             w_to_be(rb, 0, s2);
         } else {
@@ -932,7 +1132,7 @@ fn np_t20_update(tok: u64, holder20: u64, out20: u64) -> u64 {
             let s3 = np_tw(22);
             w_add(s3, rw2, bw);
             if w_lt(s3, rw2) {
-                return np_rev(E_UNDER_OVERFLOW);
+                return np_t20_ovf();
             }
             w_to_be(d2, 0, s3);
             r = np_group_load(tok, db);
@@ -973,15 +1173,15 @@ fn np_t20_opted(tok: u64, amount: u64, add: u64) -> u64 {
     let n = np_tw(24);
     if add == 1 {
         w_add(n, w, amount);
-        if w_lt(n, w) { return np_rev(E_UNDER_OVERFLOW); }
+        if w_lt(n, w) { return np_t20_ovf(); }
     } else {
-        if w_lt(w, amount) { return np_rev(E_UNDER_OVERFLOW); }
+        if w_lt(w, amount) { return np_t20_ovf(); }
         w_sub(n, w, amount);
     }
     let t = np_tb(26);
     w_to_be(t, 0, n);
     if hd_iszero(t, 16) == 0 {
-        return np_rev(E_UNDER_OVERFLOW);
+        return np_t20_ovf();
     }
     return np_sstore(tok, k, t);
 }
@@ -1085,6 +1285,160 @@ fn np_t20_set_role(tok: u64, acct20: u64, role32: u64, sender20: u64, has: u64) 
 }
 
 // op 24 grantRole, 25 revokeRole, 26 renounceRole, 27 setRoleAdmin.
+// changeTransferPolicyId (tip20/mod.rs change_transfer_policy_id): the
+// caller holds DEFAULT_ADMIN_ROLE; the policy exists (built-in 0 and 1, or
+// below TIP-403's policy_id_counter), else InvalidTransferPolicyId; T9+ the
+// registry's token_transfer_policies[token] = { pid, is_set }, before T9 the
+// token's slot 7 offset 20 (read-modify-write); TransferPolicyUpdate(updater
+// indexed, newPolicyId indexed). Mainnet block 2354501 is the first.
+const E_INVALID_POLICY = 0x7b94a16b;
+var np_t_tpu: u64;
+
+fn np_t20_set_policy(tok: u64, caller20: u64, pid: u64) -> u64 {
+    let z = np_tb(5);
+    hd_zero(z, 32);
+    let r = np_t20_role(tok, caller20, z);
+    if r != NP_OK {
+        return r;
+    }
+    if pid >= 2 {
+        r = np_403_counter();
+        if r != NP_OK {
+            return r;
+        }
+        if pid >= np_pid {
+            return np_rev(E_INVALID_POLICY);
+        }
+    }
+    let k = np_tb(6);
+    let v = np_tb(7);
+    if gas_tempo >= TEMPO_T9 {
+        hd_map(k, tok, 20, 4);
+        np_u64_32(v, pid);
+        store8(v + 23, 1);
+        r = np_sstore(np_a_403, k, v);
+    } else {
+        np_u64_32(k, 7);
+        r = np_sload(tok, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        let w = np_tb(8);
+        np_u64_32(w, pid);
+        hd_copy(v + 4, w + 24, 8);
+        r = np_sstore(tok, k, v);
+    }
+    if r != NP_OK {
+        return r;
+    }
+    if np_t_tpu == 0 {
+        np_t_tpu = np_c32(0xa870ab07b4f8e8e9, 0x2e8876245ea0ec66, 0x6bc09ccf6814a1fb, 0x6a8e6984b1932cce);
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_tpu, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, caller20, 20);
+    np_u64_32(tp + 64, pid);
+    np_out_len = 0;
+    return np_emit(tok, 3, tp, np_evd, 0);
+}
+
+// setSupplyCap (tip20/mod.rs set_supply_cap): DEFAULT_ADMIN_ROLE; a cap
+// below total_supply is InvalidSupplyCap, above u128 max SupplyCapExceeded;
+// supply_cap 13 written; SupplyCapUpdate(updater indexed, cap indexed).
+// Mainnet block 2357271 is the first.
+const E_INVALID_CAP = 0xc0d76d92;
+var np_t_scu: u64;
+var np_t_psu: u64;
+var np_t_prole: u64;
+var np_t_urole: u64;
+
+fn np_t20_set_cap(tok: u64, caller20: u64, cap32: u64) -> u64 {
+    let z = np_tb(5);
+    hd_zero(z, 32);
+    let r = np_t20_role(tok, caller20, z);
+    if r != NP_OK {
+        return r;
+    }
+    let k = np_tb(6);
+    let v = np_tb(7);
+    np_slot(k, T20_TOTAL);
+    r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let tw = np_tw(11);
+    w_from_be(tw, v, 0, 32);
+    let cw = np_tw(12);
+    w_from_be(cw, cap32, 0, 32);
+    if w_lt(cw, tw) {
+        return np_rev(E_INVALID_CAP);
+    }
+    if hd_iszero(cap32, 16) == 0 {
+        return np_rev(E_SUPPLY_CAP);
+    }
+    np_slot(k, T20_CAP);
+    hd_copy(v, cap32, 32);
+    r = np_sstore(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    if np_t_scu == 0 {
+        np_t_scu = np_c32(0x6d7e6630766134be, 0x7e051b11b8882e6f, 0x47926ddd2fd1268b, 0xebd168c30f055c4f);
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_scu, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, caller20, 20);
+    hd_copy(tp + 64, cap32, 32);
+    np_out_len = 0;
+    return np_emit(tok, 3, tp, np_evd, 0);
+}
+
+// pause / unpause (tip20/mod.rs): PAUSE_ROLE / UNPAUSE_ROLE; paused 12
+// written; PauseStateUpdate(updater indexed, bool isPaused).
+var np_r_bblocked: u64;  // BURN_BLOCKED_ROLE
+var np_r_burnat: u64;    // BURN_AT_ROLE
+
+// The role and event constants, made once.
+fn np_t20_role_consts() -> u64 {
+    if np_t_psu == 0 {
+        np_t_psu = np_c32(0xf79595a776ff7135, 0x6be9e7ff196226a1, 0x6d0f4d637ff39031, 0x256c0eafd7af6b5e);
+        np_t_prole = np_c32(0x139c2898040ef169, 0x10dc9f44dc697df7, 0x9363da767d8bc92f, 0x2e310312b816e46d);
+        np_t_urole = np_c32(0x265b220c5a8891ef, 0xdd9e1b1b7fa72f25, 0x7bd5169f8d87e319, 0xcf3dad6ff52b94ae);
+        np_r_bblocked = np_c32(0x7408fdc0d31c7bcb, 0x349eab611f5d1168, 0xacd4303574993f8c, 0xdc98b1cd18c41cae);
+        np_r_burnat = np_c32(0x39f6ee57cf2acaf8, 0xeab1056c2dcc3068, 0xf1f3d6a61e4777cf, 0x2bfdad7b1df90a27);
+    }
+    return 0;
+}
+
+fn np_t20_set_paused(tok: u64, caller20: u64, on: u64) -> u64 {
+    np_t20_role_consts();
+    let role = np_t_urole;
+    if on == 1 {
+        role = np_t_prole;
+    }
+    let r = np_t20_role(tok, caller20, role);
+    if r != NP_OK {
+        return r;
+    }
+    let k = np_tb(6);
+    let v = np_tb(7);
+    np_slot(k, T20_PAUSED);
+    np_u64_32(v, on);
+    r = np_sstore(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_psu, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, caller20, 20);
+    np_u64_32(np_evd, on);
+    np_out_len = 0;
+    return np_emit(tok, 2, tp, np_evd, 32);
+}
+
 fn np_t20_roles(tok: u64, caller20: u64, op: u64, inp: u64, n: u64) -> u64 {
     let na = 2;
     if op == 26 {
@@ -1142,3 +1496,816 @@ fn np_t20_roles(tok: u64, caller20: u64, op: u64, inp: u64, n: u64) -> u64 {
     return np_emit(tok, 4, tp, np_evd, 0);
 }
 
+
+// ---- burnBlocked / burnAt (tip20/mod.rs burn_blocked, burn_at,
+// check_burn_address) ------------------------------------------------------------
+// burnBlocked: T3+ not paused; BURN_BLOCKED_ROLE; from not protected; from
+// NOT authorized as a sender under the token's policy (else PolicyForbids);
+// _transfer(from, 0, amount); total_supply -= amount (InsufficientBalance);
+// BurnBlocked(from indexed, amount). Mainnet block 3348675 is the first.
+
+const E_PROTECTED = 0xe1320079;          // ProtectedAddress()
+var np_t_bblk: u64;                       // BurnBlocked(address,uint256)
+
+// check_burn_address: PROTECTED (fee manager, DEX; T5 the channel reserve;
+// T6 the receive-policy guard), T5 the token itself, T12 a zone portal.
+fn np_t20_burn_addr(tok: u64, from20: u64) -> u64 {
+    let hi = np_be(from20, 4);
+    let low0 = hd_iszero(from20 + 4, 16);
+    let prot = 0;
+    if low0 && (hi == 0xfeec0000 || hi == 0xdec00000) { prot = 1; }
+    if gas_tempo >= TEMPO_T5 && low0 && hi == 0x4d505000 { prot = 1; }
+    if gas_tempo >= TEMPO_T6 && hd_eq(from20, np_a_guard, 20) { prot = 1; }
+    if gas_tempo >= TEMPO_T5 && hd_eq(from20, tok, 20) { prot = 1; }
+    if gas_tempo >= TEMPO_T12 && hi == 0x5ad00000 && hd_iszero(from20 + 4, 8) { prot = 1; }
+    if prot {
+        return np_rev(E_PROTECTED);
+    }
+    return NP_OK;
+}
+
+// total_supply -= amount, or InsufficientBalance(total, amount, token).
+fn np_t20_supply_sub(tok: u64, amount: u64) -> u64 {
+    let k = np_tb(13);
+    let v = np_tb(14);
+    np_slot(k, T20_TOTAL);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let ts = np_tw(5);
+    w_from_be(ts, v, 0, 32);
+    if w_lt(ts, amount) {
+        np_rev(E_INSUFFICIENT_BALANCE);
+        hd_copy(np_out + 4, v, 32);
+        w_to_be(np_out, 36, amount);
+        hd_zero(np_out + 68, 12);
+        hd_copy(np_out + 80, tok, 20);
+        np_out_len = 100;
+        return NP_REV;
+    }
+    w_sub(ts, ts, amount);
+    w_to_be(v, 0, ts);
+    return np_sstore(tok, k, v);
+}
+
+fn np_t20_burn_blocked(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64 {
+    let r = NP_OK;
+    if gas_tempo >= TEMPO_T3 {
+        r = np_t20_paused(tok);
+        if r != NP_OK {
+            return r;
+        }
+        if np_flag {
+            return np_rev(E_PAUSED);
+        }
+    }
+    np_t20_role_consts();
+    r = np_t20_role(tok, sender20, np_r_bblocked);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_burn_addr(tok, from20);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_policy_id(tok);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_auth_as(np_pid, from20, NP_ROLE_SENDER);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag {
+        return np_rev(E_POLICY_FORBIDS);
+    }
+    let z = np_tb(16);
+    hd_zero(z, 32);
+    r = np_t20_move(tok, from20, z, amount);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_supply_sub(tok, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if np_t_bblk == 0 {
+        np_t_bblk = np_c32(0xeff07194896bfa62, 0x54e521809f217f70, 0xdbdd9cefa6b894f5, 0x326af3ce8402c320);
+    }
+    np_out_len = 0;
+    return np_t20_ev(tok, np_t_bblk, from20, 0, 1, amount);
+}
+
+// ---- rewards (tip20/rewards.rs distribute_reward, set_reward_recipient,
+// claim_rewards and the views) ----------------------------------------------------
+// distributeReward and setRewardRecipient are no-ops from T7; update_rewards
+// is one from T8 (zero delegate, no reads). Mainnet: claimRewards 10129394,
+// setRewardRecipient 10130301, distributeReward 10301482.
+
+const E_INVALID_AMOUNT = 0x2c5211c6;     // InvalidAmount()
+const E_NO_OPTED = 0xe845980e;           // NoOptedInSupply()
+var np_rwa: u64;
+var np_t_rdist: u64;                      // RewardDistributed(address,uint256)
+var np_t_rrset: u64;                      // RewardRecipientSet(address,address)
+
+// Scratch words / buffers of these ops, k < 32.
+fn np_rx(k: u64) -> u64 {
+    if np_rwa == 0 {
+        np_rwa = arena_alloc(32 * 32);
+    }
+    return np_rwa + 32 * k;
+}
+
+// update_rewards with its T8 gate: the delegate into out20.
+fn np_t20_upd(tok: u64, holder20: u64, out20: u64) -> u64 {
+    if gas_tempo >= TEMPO_T8 {
+        hd_zero(out20, 20);
+        return NP_OK;
+    }
+    return np_t20_update(tok, holder20, out20);
+}
+
+// user_reward_info[a] (3 slots) into b, b + 32, b + 64; its base key into kb.
+fn np_t20_uri_rd(tok: u64, a20: u64, kb: u64, b: u64) -> u64 {
+    hd_map(kb, a20, 20, T20_URI);
+    let k = np_rx(1);
+    let r = np_sload(tok, kb, b);
+    if r != NP_OK { return r; }
+    np_slot_add(k, kb, 1);
+    r = np_sload(tok, k, b + 32);
+    if r != NP_OK { return r; }
+    np_slot_add(k, kb, 2);
+    return np_sload(tok, k, b + 64);
+}
+
+// user_reward_info write of b, b + 32, b + 64 at base key kb.
+fn np_t20_uri_wr(tok: u64, kb: u64, b: u64) -> u64 {
+    let k = np_rx(1);
+    let r = np_group_load(tok, kb);
+    if r != NP_OK { return r; }
+    r = np_sstore(tok, kb, b);
+    if r != NP_OK { return r; }
+    np_slot_add(k, kb, 1);
+    r = np_sstore(tok, k, b + 32);
+    if r != NP_OK { return r; }
+    np_slot_add(k, kb, 2);
+    return np_sstore(tok, k, b + 64);
+}
+
+fn np_t20_bal_rd(tok: u64, a20: u64, out32: u64) -> u64 {
+    let k = np_rx(2);
+    np_bal_slot(k, a20);
+    return np_sload(tok, k, out32);
+}
+
+fn np_t20_bal_wr(tok: u64, a20: u64, v32: u64) -> u64 {
+    let k = np_rx(2);
+    np_bal_slot(k, a20);
+    return np_sstore(tok, k, v32);
+}
+
+fn np_t20_not_paused(tok: u64) -> u64 {
+    let r = np_t20_paused(tok);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag {
+        return np_rev(E_PAUSED);
+    }
+    return NP_OK;
+}
+
+// claimRewards() -> uint256.
+fn np_t20_claim(tok: u64, sender20: u64) -> u64 {
+    let r = np_t20_not_paused(tok);
+    if r != NP_OK { return r; }
+    r = ch_xfer_auth(tok, tok, sender20);
+    if r != NP_OK { return r; }
+    let rr = np_rx(0);
+    r = np_t20_upd(tok, sender20, rr);
+    if r != NP_OK { return r; }
+    let kb = np_rx(3);
+    let b = np_rx(4);                    // 4, 5, 6
+    r = np_t20_uri_rd(tok, sender20, kb, b);
+    if r != NP_OK { return r; }
+    let aw = np_rx(7);
+    w_from_be(aw, b + 64, 0, 32);
+    let cb = np_rx(8);
+    r = np_t20_bal_rd(tok, tok, cb);
+    if r != NP_OK { return r; }
+    let cw = np_rx(9);
+    w_from_be(cw, cb, 0, 32);
+    let mx = np_rx(10);
+    if w_lt(aw, cw) {
+        w_copy(mx, aw);
+    } else {
+        w_copy(mx, cw);
+    }
+    let nw = np_rx(11);
+    w_sub(nw, aw, mx);
+    w_to_be(b + 64, 0, nw);
+    r = np_t20_uri_wr(tok, kb, b);
+    if r != NP_OK { return r; }
+    if w_is_zero(mx) == 0 {
+        w_sub(nw, cw, mx);
+        let v = np_rx(12);
+        w_to_be(v, 0, nw);
+        r = np_t20_bal_wr(tok, tok, v);
+        if r != NP_OK { return r; }
+        r = np_t20_bal_rd(tok, sender20, v);
+        if r != NP_OK { return r; }
+        let sw = np_rx(13);
+        w_from_be(sw, v, 0, 32);
+        w_add(nw, sw, mx);
+        if w_lt(nw, sw) {
+            return np_t20_ovf();
+        }
+        w_to_be(v, 0, nw);
+        r = np_t20_bal_wr(tok, sender20, v);
+        if r != NP_OK { return r; }
+        if hd_iszero(rr, 20) == 0 {
+            r = np_t20_opted(tok, mx, 1);
+            if r != NP_OK { return r; }
+        }
+        r = np_t20_ev(tok, np_t_transfer, tok, sender20, 2, mx);
+        if r != NP_OK { return r; }
+    }
+    w_to_be(np_out, 0, mx);
+    np_out_len = 32;
+    return NP_OK;
+}
+
+// setRewardRecipient(recipient).
+fn np_t20_set_rr(tok: u64, sender20: u64, rcpt20: u64) -> u64 {
+    np_out_len = 0;
+    if gas_tempo >= TEMPO_T7 {
+        return NP_OK;
+    }
+    let r = np_t20_not_paused(tok);
+    if r != NP_OK { return r; }
+    if gas_tempo >= TEMPO_T3 && np_is_virtual(rcpt20) {
+        return np_rev(E_INVALID_RECIPIENT);
+    }
+    let rz = hd_iszero(rcpt20, 20);
+    if rz == 0 {
+        r = ch_xfer_auth(tok, sender20, rcpt20);
+        if r != NP_OK { return r; }
+    }
+    let fd = np_rx(0);
+    r = np_t20_upd(tok, sender20, fd);
+    if r != NP_OK { return r; }
+    let hb = np_rx(8);
+    r = np_t20_bal_rd(tok, sender20, hb);
+    if r != NP_OK { return r; }
+    let hw = np_rx(9);
+    w_from_be(hw, hb, 0, 32);
+    if hd_iszero(fd, 20) == 0 {
+        if rz {
+            r = np_t20_opted(tok, hw, 0);
+            if r != NP_OK { return r; }
+        }
+    } else if rz == 0 {
+        r = np_t20_opted(tok, hw, 1);
+        if r != NP_OK { return r; }
+    }
+    let kb = np_rx(3);
+    let b = np_rx(4);
+    r = np_t20_uri_rd(tok, sender20, kb, b);
+    if r != NP_OK { return r; }
+    hd_zero(b, 12);
+    hd_copy(b + 12, rcpt20, 20);
+    r = np_t20_uri_wr(tok, kb, b);
+    if r != NP_OK { return r; }
+    if np_t_rrset == 0 {
+        np_t_rrset = np_c32(0xbbf8c20751167a65, 0xb38d4dd87c3eba00, 0xbfae01d85fb809a8, 0x9eee1ba842673b98);
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_rrset, 32);
+    hd_zero(tp + 32, 64);
+    hd_copy(tp + 44, sender20, 20);
+    hd_copy(tp + 76, rcpt20, 20);
+    np_out_len = 0;
+    return np_emit(tok, 3, tp, np_evd, 0);
+}
+
+// distributeReward(amount).
+fn np_t20_distribute(tok: u64, sender20: u64, amount: u64) -> u64 {
+    np_out_len = 0;
+    if gas_tempo >= TEMPO_T7 {
+        return NP_OK;
+    }
+    let r = np_t20_not_paused(tok);
+    if r != NP_OK { return r; }
+    if w_is_zero(amount) {
+        return np_rev(E_INVALID_AMOUNT);
+    }
+    r = ch_xfer_auth(tok, sender20, tok);
+    if r != NP_OK { return r; }
+    r = np_kc_authorize(sender20, tok, amount);
+    if r != NP_OK { return r; }
+    r = np_t20_move(tok, sender20, tok, amount);
+    if r != NP_OK { return r; }
+    let k = np_rx(1);
+    let v = np_rx(8);
+    np_slot(k, T20_OPTED);
+    r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    let ow = np_rx(9);
+    w_zero(ow);
+    w_from_be(ow, v, 16, 16);
+    if w_is_zero(ow) {
+        return np_rev(E_NO_OPTED);
+    }
+    // delta = amount * 1e18 / opted, checked
+    let pw = np_rx(10);
+    w_set64(pw, 1000000000000000000);
+    let q = np_rx(11);
+    w_mul(q, amount, pw);
+    let back = np_rx(12);
+    w_div(back, q, pw);
+    if w_eq(back, amount) == 0 {
+        return np_t20_ovf();
+    }
+    w_div(q, q, ow);
+    np_slot(k, T20_GRPT);
+    r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    let gw = np_rx(13);
+    w_from_be(gw, v, 0, 32);
+    let nw = np_rx(14);
+    w_add(nw, gw, q);
+    if w_lt(nw, gw) {
+        return np_t20_ovf();
+    }
+    w_to_be(v, 0, nw);
+    r = np_sstore(tok, k, v);
+    if r != NP_OK { return r; }
+    if np_t_rdist == 0 {
+        np_t_rdist = np_c32(0xe34918ff1c708497, 0x0068b53fd71ad6d8, 0xb04e9f15d3886cbf, 0x006443e6cdc52ea6);
+    }
+    np_out_len = 0;
+    return np_t20_ev(tok, np_t_rdist, sender20, 0, 1, amount);
+}
+
+// optedInSupply() -> uint128.
+fn np_t20_view_opted(tok: u64) -> u64 {
+    let k = np_rx(1);
+    let v = np_rx(8);
+    np_slot(k, T20_OPTED);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    hd_zero(v, 16);
+    return np_ret32(v);
+}
+
+// userRewardInfo(account) -> (address, uint256, uint256).
+fn np_t20_view_uri(tok: u64, a20: u64) -> u64 {
+    let kb = np_rx(3);
+    let b = np_rx(4);
+    let r = np_t20_uri_rd(tok, a20, kb, b);
+    if r != NP_OK { return r; }
+    hd_zero(np_out, 12);
+    hd_copy(np_out + 12, b + 12, 20);
+    hd_copy(np_out + 32, b + 32, 64);
+    np_out_len = 96;
+    return NP_OK;
+}
+
+// getPendingRewards(account) -> uint128.
+fn np_t20_view_pending(tok: u64, a20: u64) -> u64 {
+    let kb = np_rx(3);
+    let b = np_rx(4);
+    let r = np_t20_uri_rd(tok, a20, kb, b);
+    if r != NP_OK { return r; }
+    let pw = np_rx(7);
+    w_from_be(pw, b + 64, 0, 32);
+    if gas_tempo < TEMPO_T8 && hd_eq(b + 12, a20, 20) {
+        let hb = np_rx(8);
+        r = np_t20_bal_rd(tok, a20, hb);
+        if r != NP_OK { return r; }
+        let hw = np_rx(9);
+        w_from_be(hw, hb, 0, 32);
+        if w_is_zero(hw) == 0 {
+            let k = np_rx(1);
+            let g = np_rx(10);
+            np_slot(k, T20_GRPT);
+            r = np_sload(tok, k, g);
+            if r != NP_OK { return r; }
+            let gw = np_rx(11);
+            w_from_be(gw, g, 0, 32);
+            let uw = np_rx(12);
+            w_from_be(uw, b + 32, 0, 32);
+            if w_lt(gw, uw) {
+                return np_t20_ovf();
+            }
+            let dw = np_rx(13);
+            w_sub(dw, gw, uw);
+            if w_is_zero(dw) == 0 {
+                let q = np_rx(14);
+                w_mul(q, hw, dw);
+                let back = np_rx(15);
+                w_div(back, q, dw);
+                if w_eq(back, hw) == 0 {
+                    return np_t20_ovf();
+                }
+                let e18 = np_rx(16);
+                w_set64(e18, 1000000000000000000);
+                w_div(q, q, e18);
+                let s = np_rx(17);
+                w_add(s, pw, q);
+                if w_lt(s, pw) {
+                    return np_t20_ovf();
+                }
+                w_copy(pw, s);
+            }
+        }
+    }
+    let o = np_rx(18);
+    w_to_be(o, 0, pw);
+    if hd_iszero(o, 16) == 0 {
+        return np_t20_ovf();
+    }
+    return np_ret32(o);
+}
+
+// ---- quote token (tip20/mod.rs set_next_quote_token,
+// complete_quote_token_update) -----------------------------------------------------
+// Mainnet: both first revert Unauthorized at 10277232 / 10277731; first
+// succeed at 41850367 / 41964524.
+
+const E_INVALID_QUOTE = 0xd15b4fe2;      // InvalidQuoteToken()
+const E_INVALID_TOKEN = 0xc1ab6dc1;      // InvalidToken()
+var np_t_nqts: u64;                       // NextQuoteTokenSet(address,address)
+var np_t_qtu: u64;                        // QuoteTokenUpdate(address,address)
+
+// currency slot 4 of tok into np_flag: 1 "USD", 0 another short string.
+fn np_t20_is_usd(tok: u64) -> u64 {
+    let k = np_rx(1);
+    let v = np_rx(8);
+    np_slot(k, 4);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    if (load8(v + 31) & 1) != 0 {
+        return np_uns(16);                   // long currency string
+    }
+    np_flag = load8(v + 31) == 6 && load8(v) == 0x55 && load8(v + 1) == 0x53 && load8(v + 2) == 0x44;
+    return NP_OK;
+}
+
+// An address event with two indexed addresses and no data.
+fn np_t20_ev_aa(tok: u64, topic: u64, a20: u64, b20: u64) -> u64 {
+    let tp = np_ev;
+    hd_copy(tp, topic, 32);
+    hd_zero(tp + 32, 64);
+    hd_copy(tp + 44, a20, 20);
+    hd_copy(tp + 76, b20, 20);
+    np_out_len = 0;
+    return np_emit(tok, 3, tp, np_evd, 0);
+}
+
+fn np_t20_set_next_quote(tok: u64, caller20: u64, q20: u64) -> u64 {
+    let z = np_rx(5);
+    hd_zero(z, 32);
+    let r = np_t20_role(tok, caller20, z);
+    if r != NP_OK { return r; }
+    if np_be(tok, 4) == 0x20c00000 && hd_iszero(tok + 4, 16) {
+        return np_rev(E_INVALID_QUOTE);      // pathUSD
+    }
+    if np_is_tip20(q20) == 0 {
+        return np_rev(E_INVALID_QUOTE);
+    }
+    r = np_acct_code(q20);
+    if r != NP_OK { return r; }
+    if np_flag == 0 {
+        return np_rev(E_INVALID_QUOTE);
+    }
+    r = np_t20_is_usd(tok);
+    if r != NP_OK { return r; }
+    if np_flag {
+        r = np_t20_is_usd(q20);
+        if r != NP_OK { return r; }
+        if np_flag == 0 {
+            return np_rev(E_INVALID_QUOTE);
+        }
+    }
+    let k = np_rx(1);
+    let v = np_rx(8);
+    np_slot(k, 7);
+    r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    hd_copy(v + 12, q20, 20);
+    r = np_sstore(tok, k, v);
+    if r != NP_OK { return r; }
+    if np_t_nqts == 0 {
+        np_t_nqts = np_c32(0x509c22f85ddeb1f3, 0xa347c45d225acd96, 0xafb87104e38b781e, 0x22a9376f0842a83a);
+    }
+    return np_t20_ev_aa(tok, np_t_nqts, caller20, q20);
+}
+
+fn np_t20_complete_quote(tok: u64, caller20: u64) -> u64 {
+    let z = np_rx(5);
+    hd_zero(z, 32);
+    let r = np_t20_role(tok, caller20, z);
+    if r != NP_OK { return r; }
+    let k = np_rx(1);
+    let v = np_rx(8);
+    np_slot(k, 7);
+    r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    let nx = np_rx(9);
+    hd_zero(nx, 32);
+    hd_copy(nx, v + 12, 20);
+    let cur = np_rx(10);
+    hd_zero(cur, 32);
+    hd_copy(cur, nx, 20);
+    let i = 0;
+    while (np_be(cur, 4) == 0x20c00000 && hd_iszero(cur + 4, 16)) == 0 fuel 4096 {
+        if hd_eq(cur, tok, 20) {
+            return np_rev(E_INVALID_QUOTE);
+        }
+        if np_is_tip20(cur) == 0 {
+            return np_rev(E_INVALID_TOKEN);
+        }
+        np_slot(k, 6);
+        r = np_sload(cur, k, v);
+        if r != NP_OK { return r; }
+        hd_copy(cur, v + 12, 20);
+        i = i + 1;
+    }
+    np_slot(k, 6);
+    hd_zero(v, 12);
+    hd_copy(v + 12, nx, 20);
+    r = np_sstore(tok, k, v);
+    if r != NP_OK { return r; }
+    if np_t_qtu == 0 {
+        np_t_qtu = np_c32(0xa2bc96949c0ac82a, 0x2c9b213d46c45d74, 0x5e1e2567d1496b5e, 0x117d9c808ef004f3);
+    }
+    return np_t20_ev_aa(tok, np_t_qtu, caller20, nx);
+}
+
+// ---- EIP-2612 (tip20/mod.rs domain_separator, permit; T2+) -------------------
+// Mainnet: permit first at 12295027 (pathUSD).
+
+const E_PERMIT_EXPIRED = 0x1a15a3cc;     // PermitExpired()
+const E_INVALID_SIG = 0x8baa579f;        // InvalidSignature()
+
+// storage.keccak256: 30 + 6 per word, then the hash.
+fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
+    let r = np_use(30 + 6 * ((n + 31) / 32));
+    if r != NP_OK {
+        return r;
+    }
+    keccak256(p, n, out32);
+    return NP_OK;
+}
+
+// domain_separator() into out32: name (short string) hashed, then the
+// 5-word EIP-712 domain.
+fn np_t20_domain(tok: u64, out32: u64) -> u64 {
+    let k = np_rx(1);
+    let v = np_rx(19);
+    np_slot(k, 2);
+    let r = np_sload(tok, k, v);
+    if r != NP_OK { return r; }
+    if (load8(v + 31) & 1) != 0 {
+        return np_uns(17);                   // long token name
+    }
+    let b = np_rx(20);                       // 20..24
+    r = np_t20_keccak(v, load8(v + 31) / 2, b + 32);
+    if r != NP_OK { return r; }
+    hd_put64be(b, 0x8b73c3c69bb8fe3d);
+    hd_put64be(b + 8, 0x512ecc4cf759cc79);
+    hd_put64be(b + 16, 0x239f7b179b0ffaca);
+    hd_put64be(b + 24, 0xa9a75d522b39400f);
+    hd_put64be(b + 64, 0xc89efdaa54c0f20c);
+    hd_put64be(b + 72, 0x7adf612882df0950);
+    hd_put64be(b + 80, 0xf5a951637e0307cd);
+    hd_put64be(b + 88, 0xcb4c672f298b8bc6);
+    np_u64_32(b + 96, load64(np_env + BE_CHAIN_ID));
+    hd_zero(b + 128, 12);
+    hd_copy(b + 140, tok, 20);
+    return np_t20_keccak(b, 160, out32);
+}
+
+// permit(owner, spender, value, deadline, v, r, s).
+fn np_t20_permit(tok: u64, inp: u64) -> u64 {
+    if gas_tempo >= TEMPO_T14 {
+        return np_uns(18);                   // T14 retired root keys
+    }
+    let owner = np_arg_addr(inp, 0);
+    let spender = np_arg_addr(inp, 1);
+    let dl = np_rx(25);
+    w_from_be(dl, np_arg(inp, 3), 0, 32);
+    let now = np_rx(26);
+    w_set64(now, load64(np_env + BE_TIMESTAMP));
+    if w_gt(now, dl) {
+        return np_rev(E_PERMIT_EXPIRED);
+    }
+    let nk = np_rx(27);
+    hd_map(nk, owner, 20, T20_NONCES);
+    let nv = np_rx(28);
+    let r = np_sload(tok, nk, nv);
+    if r != NP_OK { return r; }
+    let b = np_tb(16);                       // scratch 16..21 (192 bytes)
+    hd_put64be(b, 0x6e71edae12b1b97f);
+    hd_put64be(b + 8, 0x4d1f60370fef1010);
+    hd_put64be(b + 16, 0x5fa2faae0126114a);
+    hd_put64be(b + 24, 0x169c64845d6126c9);
+    hd_zero(b + 32, 12);
+    hd_copy(b + 44, owner, 20);
+    hd_zero(b + 64, 12);
+    hd_copy(b + 76, spender, 20);
+    hd_copy(b + 96, np_arg(inp, 2), 32);
+    hd_copy(b + 128, nv, 32);
+    hd_copy(b + 160, np_arg(inp, 3), 32);
+    let sh = np_rx(29);
+    r = np_t20_keccak(b, 192, sh);
+    if r != NP_OK { return r; }
+    let d = np_tb(22);                       // 22..24 (66 bytes)
+    store8(d, 0x19);
+    store8(d + 1, 0x01);
+    r = np_t20_domain(tok, d + 2);
+    if r != NP_OK { return r; }
+    hd_copy(d + 34, sh, 32);
+    let dg = np_rx(30);
+    r = np_t20_keccak(d, 66, dg);
+    if r != NP_OK { return r; }
+    r = np_use(3000);
+    if r != NP_OK { return r; }
+    let vv = load8(np_arg(inp, 4) + 31);
+    if vv != 27 && vv != 28 {
+        return np_rev(E_INVALID_SIG);
+    }
+    let sp = np_arg(inp, 6);
+    // low s: s <= n/2
+    let sw = np_rx(25);
+    w_from_be(sw, sp, 0, 32);
+    let hn = np_rx(26);
+    let hb = np_rx(31);
+    hd_put64be(hb, 0x7fffffffffffffff);
+    hd_put64be(hb + 8, 0xffffffffffffffff);
+    hd_put64be(hb + 16, 0x5d576e7357a4501d);
+    hd_put64be(hb + 24, 0xdfe92f46681b20a0);
+    w_from_be(hn, hb, 0, 32);
+    if w_gt(sw, hn) {
+        return np_rev(E_INVALID_SIG);
+    }
+    let rec = np_rx(31);
+    hd_zero(rec, 32);
+    if secp256k1_recover(dg, vv - 27, np_arg(inp, 5), sp, rec) != 0 {
+        return np_rev(E_INVALID_SIG);
+    }
+    if hd_iszero(rec, 20) || hd_eq(rec, owner, 20) == 0 {
+        return np_rev(E_INVALID_SIG);
+    }
+    let w = np_rx(25);
+    w_from_be(w, nv, 0, 32);
+    let one = np_rx(26);
+    w_set64(one, 1);
+    let w2 = np_rx(29);
+    w_add(w2, w, one);
+    if w_lt(w2, w) {
+        return np_t20_ovf();
+    }
+    w_to_be(nv, 0, w2);
+    r = np_sstore(tok, nk, nv);
+    if r != NP_OK { return r; }
+    let ak = np_rx(27);
+    np_allow_slot(ak, owner, spender);
+    r = np_sstore(tok, ak, np_arg(inp, 2));
+    if r != NP_OK { return r; }
+    let am = np_rx(28);
+    w_from_be(am, np_arg(inp, 2), 0, 32);
+    r = np_t20_ev(tok, np_t_approval, owner, spender, 2, am);
+    if r != NP_OK { return r; }
+    np_out_len = 0;
+    return NP_OK;
+}
+
+// ---- TIP-1026 logo URI (tip20/mod.rs set_logo_uri; T5+) ----------------------
+// Mainnet: setLogoURI first at 24543827.
+
+const E_LOGO_LONG = 0x8d2727af;          // LogoURITooLong()
+const E_LOGO_BAD = 0xbc2579ba;           // InvalidLogoURI()
+var np_t_logo: u64;                       // LogoURIUpdated(address,string)
+
+fn np_lc(c: u64) -> u64 {
+    if c >= 0x41 && c <= 0x5a {
+        return c + 32;
+    }
+    return c;
+}
+
+// is_allowed_logo_uri(p, l): scheme before the first ':' is ALPHA *(ALNUM /
+// + - .) and one of https, http, ipfs, data (ASCII case-insensitive).
+fn np_logo_ok(p: u64, l: u64) -> u64 {
+    let i = 0;
+    while i < l && load8(p + i) != 0x3a fuel 16384 {
+        i = i + 1;
+    }
+    if i == l || i == 0 {
+        return 0;
+    }
+    let c0 = np_lc(load8(p));
+    if c0 < 0x61 || c0 > 0x7a {
+        return 0;
+    }
+    let j = 1;
+    while j < i fuel 16384 {
+        let c = np_lc(load8(p + j));
+        let ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x2b || c == 0x2d || c == 0x2e;
+        if ok == 0 {
+            return 0;
+        }
+        j = j + 1;
+    }
+    // https 68 74 74 70 73, http, ipfs 69 70 66 73, data 64 61 74 61
+    if i == 5 && np_lc(load8(p)) == 0x68 && np_lc(load8(p + 1)) == 0x74 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x70 && np_lc(load8(p + 4)) == 0x73 {
+        return 1;
+    }
+    if i == 4 && np_lc(load8(p)) == 0x68 && np_lc(load8(p + 1)) == 0x74 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x70 {
+        return 1;
+    }
+    if i == 4 && np_lc(load8(p)) == 0x69 && np_lc(load8(p + 1)) == 0x70 && np_lc(load8(p + 2)) == 0x66 && np_lc(load8(p + 3)) == 0x73 {
+        return 1;
+    }
+    if i == 4 && np_lc(load8(p)) == 0x64 && np_lc(load8(p + 1)) == 0x61 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x61 {
+        return 1;
+    }
+    return 0;
+}
+
+// setLogoURI(string): tf_sp / tf_sl hold the decoded argument.
+fn np_t20_set_logo(tok: u64, caller20: u64, p: u64, l: u64) -> u64 {
+    let z = np_rx(5);
+    hd_zero(z, 32);
+    let r = np_t20_role(tok, caller20, z);
+    if r != NP_OK { return r; }
+    if l > 256 {
+        return np_rev(E_LOGO_LONG);
+    }
+    if l > 0 && np_logo_ok(p, l) == 0 {
+        return np_rev(E_LOGO_BAD);
+    }
+    r = tf_store_str(tok, 5, p, l);
+    if r != NP_OK { return r; }
+    if np_t_logo == 0 {
+        np_t_logo = np_c32(0x85e241dac85a2158, 0x68931b91ac54f59c, 0xbac1b80f05dbc678, 0xb4376e4f2ce4c835);
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_logo, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, caller20, 20);
+    // data: offset 32, length, bytes padded (l <= 256: fits tf_d)
+    let dd = tf_d;
+    np_u64_32(dd, 32);
+    np_u64_32(dd + 32, l);
+    let w = (l + 31) / 32 * 32;
+    hd_zero(dd + 64, w);
+    hd_copy(dd + 64, p, l);
+    np_out_len = 0;
+    return np_emit(tok, 2, tp, dd, 64 + w);
+}
+
+// burnAt(from, amount) (T12+): not paused, BURN_AT_ROLE, from not protected,
+// the keychain spending limit of from, _transfer to 0, total supply, BurnAt.
+var np_t_bat: u64;                        // BurnAt(address,address,uint256)
+
+fn np_t20_burn_at(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64 {
+    let r = np_t20_not_paused(tok);
+    if r != NP_OK { return r; }
+    np_t20_role_consts();
+    r = np_t20_role(tok, sender20, np_r_burnat);
+    if r != NP_OK { return r; }
+    r = np_t20_burn_addr(tok, from20);
+    if r != NP_OK { return r; }
+    r = np_kc_authorize(from20, tok, amount);
+    if r != NP_OK { return r; }
+    let z = np_tb(16);
+    hd_zero(z, 32);
+    r = np_t20_move(tok, from20, z, amount);
+    if r != NP_OK { return r; }
+    r = np_t20_supply_sub(tok, amount);
+    if r != NP_OK { return r; }
+    if np_t_bat == 0 {
+        np_t_bat = np_c32(0x9272a54543b703f7, 0x620d2c151ff14b83, 0x0f777d251b5f5667, 0x8d191a9009ee9f35);
+    }
+    let tp = np_ev;
+    hd_copy(tp, np_t_bat, 32);
+    hd_zero(tp + 32, 64);
+    hd_copy(tp + 44, sender20, 20);
+    hd_copy(tp + 76, from20, 20);
+    w_to_be(tp + 96, 0, amount);
+    np_out_len = 0;
+    return np_emit(tok, 4, tp, np_evd, 0);
+}
+
+// TempoPrecompileError::under_overflow(): Panic(0x11).
+fn np_t20_ovf() -> u64 {
+    np_rev(0x4e487b71);
+    hd_zero(np_out + 4, 32);
+    store8(np_out + 35, 0x11);
+    np_out_len = 36;
+    return NP_REV;
+}

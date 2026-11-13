@@ -17,6 +17,7 @@ var if_pc_gas: u64;
 var tps_mode: u64;        // 0: unavailable; 1: echo input, gas tps_gas; 2: revert
 var tps_gas: u64;
 var tps_calls: u64;
+var tps_pre_fail: u64;    // nonzero: tempo_tx_pre rejects the tx (fee collection failed)
 
 fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
     tps_calls = tps_calls + 1;
@@ -320,6 +321,9 @@ fn state_has_storage(addr20: u64) -> u64 {
 // tempo_tx_pre: collect the max fee before execution; non-zero = invalid tx
 // (must not write before failing). tempo_tx_post: settle after refunds.
 fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
+    if tps_pre_fail != 0 {
+        return 1;
+    }
     return 0;
 }
 

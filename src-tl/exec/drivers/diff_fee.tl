@@ -61,7 +61,16 @@ fn dp_fee_before() -> u64 {
     }
     let maxw = w_new();
     hd_spend(maxw, w_low64(dp_txw + 32 * TX_GASLIMIT), maxp);
-    return df_resolve(maxw);
+    let r = df_resolve(maxw);
+    if r != 0 {
+        return r;
+    }
+    // the rest of resolve_fee_context, as hd_exec_tx runs it: TIP-20 USD fee
+    // token and balance >= max fee (not only the effective-price collection)
+    if hd_fee_check(maxw) != IF_OK {
+        return TXERR_FUNDS;
+    }
+    return 0;
 }
 
 fn w_le64(a: u64, v: u64) -> u64 {

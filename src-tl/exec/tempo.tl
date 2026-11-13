@@ -314,6 +314,15 @@ fn tp_is_precompile(a: u64) -> u64 {
     if ext != 2 {
         return ext;
     }
+    return tp_l1_precompile(a, t);
+}
+
+// Tempo L1's is_precompile(spec) for address word a at Tempo fork t,
+// whatever the build's precompile set (zones use it for account namespaces).
+fn tp_l1_precompile(a: u64, t: u64) -> u64 {
+    if load64(a + 24) != 0 {
+        return 0;
+    }
     let hi = load64(a + 16);
     let mid = load64(a + 8);
     let lo = load64(a);
@@ -360,6 +369,61 @@ fn tp_is_precompile(a: u64) -> u64 {
         return 1;
     }
     return 0;
+}
+
+// chainspec native_account.rs is_valid_native_account(a, t): not zero, not
+// a TIP-1022 virtual address (bytes 4..13 = 0xFD), not a Tempo precompile,
+// not an Ethereum base precompile (Osaka's set: Tempo forks map to Osaka),
+// not a zone portal id (0x5AD0 0000 0000 0000 0000 0000 prefix, id != 0).
+fn tp_valid_native_account(a: u64, t: u64) -> u64 {
+    if load64(a + 24) != 0 {
+        return 1;
+    }
+    let hi = load64(a + 16);
+    let mid = load64(a + 8);
+    let lo = load64(a);
+    if hi == 0 && mid == 0 && lo == 0 {
+        return 0;
+    }
+    if mid == 0xFDFDFDFDFDFDFDFD && (lo >> 48) == 0xFDFD {
+        return 0;
+    }
+    if tp_l1_precompile(a, t) {
+        return 0;
+    }
+    if hi == 0 && mid == 0 {
+        let pf = pc_fork;
+        let base = pc_is_precompile(lo, FORK_OSAKA);
+        pc_fork = pf;
+        if base {
+            return 0;
+        }
+    }
+    if hi == 0x5AD00000 && mid == 0 && lo != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// TIP-1154 zone_commitment_reads_gas (configurable_account/mod.rs:268), part
+// of every zone tx's intrinsic gas from T14 (validate_state, for 0x76 and
+// the other types alike): a full cold account access for the sender, plus
+// L1_COMMITMENT_READ_GAS for the first call's target unless it is the
+// sender, not a valid native account, or one of the build's precompiles.
+// 0 on Tempo L1 (gas_zone 0) and before T14. Opt-in helper for a zone
+// build's intrinsic seam; tx.tl does not call it.
+fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> u64 {
+    if gas_zone == 0 || gas_tempo < TEMPO_T14 {
+        return 0;
+    }
+    let g = gp(GP_COLD_ACCOUNT);
+    if has_to == 0 || w_eq(to_w, sender_w) {
+        return g;
+    }
+    if tp_valid_native_account(to_w, gas_tempo) && tp_is_precompile(to_w) == 0 {
+        g = g + L1_COMMITMENT_READ_GAS;
+    }
+    return g;
 }
 
 // 20 big-endian bytes of address word w in tp scratch k (0 or 1).
@@ -520,14 +584,85 @@ fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> u64 {
     return gp(GP_WARM);
 }
 
+// ---- T14 AA prewarm set (handler.rs warm_aa_accounts) --------------------
+// From T14 intrinsic_gas reads evm2's prewarm set (state().prewarm_set()),
+// not the journal: the caller, the first call's target, the base
+// precompiles (tp_warm_precompiles' set) and the access-list addresses.
+// Accounts validate_state loads (fee payer, keys) are warm in the journal
+// but not in that set, and the beneficiary is warmed only after intrinsic
+// gas. tp_pw_reset arms an explicit list for the next tp_aa_access_gas
+// call (one-shot), so a caller can compute intrinsic gas before it builds
+// the journal's warm set; unarmed, tp_aa_access_gas reads sx_warm.
+const TP_PW_MAX = 8194;          // caller, first target, access list (TZ_MAXAL)
+var tp_pw: u64;                  // TP_PW_MAX words
+var tp_pw_n: u64;
+var tp_pw_on: u64;
+
+fn tp_pw_reset() -> u64 {
+    if tp_pw == 0 {
+        tp_pw = arena_alloc(32 * TP_PW_MAX);
+    }
+    tp_pw_n = 0;
+    tp_pw_on = 1;
+    return 0;
+}
+
+// Adds the 20-byte big-endian address at a20.
+fn tp_pw_add20(a20: u64) -> u64 {
+    if tp_pw_n < TP_PW_MAX {
+        w_from_be(tp_pw + 32 * tp_pw_n, a20, 0, 20);
+        tp_pw_n = tp_pw_n + 1;
+    }
+    return 0;
+}
+
+// Adds the address word w.
+fn tp_pw_addw(w: u64) -> u64 {
+    if tp_pw_n < TP_PW_MAX {
+        w_copy(tp_pw + 32 * tp_pw_n, w);
+        tp_pw_n = tp_pw_n + 1;
+    }
+    return 0;
+}
+
+// 1 when address word t is in the armed prewarm set.
+fn tp_pw_has(t: u64) -> u64 {
+    let f = tp_pc_fork(FORK_OSAKA);
+    let pw = tp_tw(14);
+    let p = 1;
+    while p <= pc_count(f) fuel 64 {
+        w_set64(pw, p);
+        if w_eq(t, pw) {
+            return 1;
+        }
+        p = p + 1;
+    }
+    if pc_is_precompile(256, f) {
+        w_set64(pw, 256);
+        if w_eq(t, pw) {
+            return 1;
+        }
+    }
+    let k = 0;
+    while k < tp_pw_n fuel TP_PW_MAX {
+        if w_eq(t, tp_pw + 32 * k) {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 // ---- Tempo 0x76 (AA) intrinsic gas: per-call account access --------------
 // crates/evm/src/handler.rs:304 intrinsic_gas step 3. The 21k base covers
 // the first call's target. Pre-T14: COLD_ACCOUNT_ACCESS (2600) per further
 // call. T14+: per further call, WARM (100) when its target is the first
-// call's, already warm (tx prewarm set: sx_warm) or already counted, else
-// cold once. targets: ncalls address words; creates[k] = 1 for a CREATE
-// call (no target, no access charge).
+// call's, in the tx prewarm set (armed tp_pw_* list, else sx_warm) or
+// already counted, else cold once. targets: ncalls address words;
+// creates[k] = 1 for a CREATE call (no target, no access charge).
 fn tp_aa_access_gas(targets: u64, creates: u64, ncalls: u64) -> u64 {
+    let armed = tp_pw_on;
+    tp_pw_on = 0;
     if ncalls <= 1 {
         return 0;
     }
@@ -552,7 +687,14 @@ fn tp_aa_access_gas(targets: u64, creates: u64, ncalls: u64) -> u64 {
                 }
                 j = j + 1;
             }
-            if same == 1 || sx_warm[sx_slot(t)] == 1 {
+            if same == 0 {
+                if armed == 1 {
+                    same = tp_pw_has(t);
+                } else {
+                    same = sx_warm[sx_slot(t)] == 1;
+                }
+            }
+            if same == 1 {
                 g = g + warm;
             } else {
                 g = g + cold;
@@ -792,5 +934,24 @@ fn tp_write_back() -> u64 {
         }
         e = e + 1;
     }
+    tp_cache_bound();
     return IF_OK;
+}
+
+// state.tl's cache lives for a block (node_adapter exec_block_begin resets
+// it) and only grows, while a 500M-gas block can touch far more accounts
+// (2400 gas each through access lists) than its tables hold, which ended
+// the process (exit 96/97) on a valid block. Once the tx is written back
+// the node state holds everything the cache does, so over half of any
+// table the cache starts over and later txs load from the node state again.
+// A tx alone stays far below half: the tx gas cap bounds it.
+fn tp_cache_bound() -> u64 {
+    if sx_over_half() == 0 {
+        return 0;
+    }
+    let m = tp_miss;
+    tp_miss = 0;
+    sx_reset();
+    tp_miss = m;
+    return 0;
 }

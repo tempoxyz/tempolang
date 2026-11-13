@@ -1,0 +1,24 @@
+// Start-up switch for the generated hash code (build: ... crypto/keccak.tl
+// crypto/keccak_f.tl crypto/sha256.tl crypto/x86_jit.tl crypto/keccak_jit.tl
+// crypto/sha256_shani.tl crypto/hash_jit.tl YOURS.tl). Programs that hash a
+// lot (tl-exec's exec_init through pc_jit_init, the node drivers) call
+// hash_use_jit() once at start-up.
+//   hash_use_jit()       keccak256 / keccak_permute on x86_jit.tl's
+//                        keccak-f[1600] (plain x86-64: every CPU the
+//                        compiler targets runs it) and sha256 on SHA-NI when
+//                        cpuid has it, else on x86_jit.tl's plain x86-64
+//                        rounds; returns 3 (SHA-NI) or 2 (plain sha256)
+//   hash_use_generic()   back to the tl0 code for both; returns 0
+// The digests are the same either way (tests/crypto/keccak, sha256 and x86
+// run every frozen vector on both paths).
+
+fn hash_use_jit() -> u64 {
+    keccak_use_jit();
+    return 1 + sha256_use_jit();
+}
+
+fn hash_use_generic() -> u64 {
+    keccak_use_generic();
+    sha256_use_generic();
+    return 0;
+}

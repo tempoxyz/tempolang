@@ -1719,6 +1719,9 @@ fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, de
         return EV_ERR;
     }
     let snap = jr_n;
+    if gas_tempo != TEMPO_NONE {
+        sx_mask_created(t);
+    }
     sx_mark_new(t);
     sx_set_nonce(t, 1);
     sx_touch_j(t);
@@ -1834,7 +1837,13 @@ fn ev_selfdestruct() -> u64 {
     if cf_static {
         return EV_ERR;
     }
-    if ev_cold_acct_skip(0, gp(GP_WARM)) {
+    // A warm beneficiary costs nothing past the base 5000 (EIP-2929 adds
+    // only the cold surcharge), so only a cold one needs gas left here.
+    let pre = gp(GP_WARM);
+    if cf_gas < pre {
+        pre = 0;
+    }
+    if ev_cold_acct_skip(0, pre) {
         return EV_ERR;
     }
     let b = ev_addr_arg(0);

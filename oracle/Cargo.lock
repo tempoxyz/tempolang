@@ -4807,9 +4807,14 @@ version = "0.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
+ "alloy-sol-types",
  "alloy-trie",
+ "commonware-codec",
+ "commonware-cryptography",
+ "evm2",
  "k256 0.13.4",
  "tempo-chainspec",
+ "tempo-contracts",
  "tempo-precompiles",
  "tempo-primitives",
 ]

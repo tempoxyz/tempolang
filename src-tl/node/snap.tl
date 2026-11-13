@@ -1,0 +1,527 @@
+// Snapshots of the full-state follower (node lane): the whole committed
+// state of node/state_full.tl (tl-store's state.tl tables) plus what
+// node/import.tl needs to take the snapshot's block as the parent of the
+// next one and node/fin.tl's identities and last verified round, in one
+// binary file, loaded back instead of the genesis. Build after node/fin.tl,
+// node/import.tl and node/follow.tl, with STATE_FILES=full
+// (scripts/node-follow/build.sh links node/snap_stub.tl otherwise).
+//
+//   snap_get_path(load)  the path token of the current input line: the
+//       file snap_write writes (load 0) or snap_load reads (load 1)
+//   snap_write(epoch_len)  the state as of the last committed block
+//       (imp_p_*: its number, hash, state root, timestamp, gas, base fee,
+//       blob fields) to <path>.tmp, fsync, then rename to <path> (atomic).
+//       Prints "snapshot <number> bytes= accounts= slots= codes= us=
+//       root=".
+//       0 written, 1 failed (prints write_fail).
+//   snap_load()  reads <path> into the empty state (before any block):
+//       accounts, nonzero slots and code through st_load_*, the parent
+//       fields, the fin state; rebuilds every trie and checks the state
+//       root against the snapshot's header root. Prints "snapshot_load
+//       <number> accounts= slots= codes= bytes= us= root=
+//       snapshot_root=ok|bad".
+//       0 ok (imp_have_parent = 1), 1 bad (root, code hash, chain, magic,
+//       a truncated file or full slabs).
+//
+// File, little-endian u64 words:
+//   header (SN_HDR bytes): magic "TLSNAP01", chain, number, timestamp ms,
+//     gas limit, gas used, base fee, excess blob gas, blob gas used, epoch
+//     length, accounts, slots, codes, fin seen, fin round epoch, fin round
+//     view, fin next slot, fin valid[8], fin epoch[8], block hash (32),
+//     state root (32), fin identities (8 x 96)
+//   accounts (existing ones): address (32, zero padded), nonce, balance
+//     (32), code hash (32), slot count; then its nonzero slots: slot (32),
+//     value (32)
+//   codes (every code entry): hash (32), length, bytes (padded to 8)
+//   trailer: magic "TLSNAPEN", total bytes before it
+// Account and slot trie keys are re-hashed on load (not stored), so the
+// root check covers addresses and slots too; code is checked against its
+// hash.
+
+const SN_HDR = 1096;
+const SN_BUF = 67108864;
+const SN_ACC = 112;
+
+var sn_ready: u64;
+var sn_buf: u64;       // write buffer
+var sn_n: u64;
+var sn_fd: u64;
+var sn_err: u64;
+var sn_total: u64;
+var sn_path: u64;      // arena 4096: NUL-terminated path
+var sn_tmp: u64;       // arena 4096: path.tmp
+var sn_lpath: u64;     // arena 4096: the snapshot to load
+var sn_scr: u64;       // arena 256
+var sn_stat: u64;      // arena 256: struct stat
+var sn_epoch_len: u64; // from the last snap_load
+var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root ";
+
+fn sn_init() -> u64 {
+    if sn_ready == 1 {
+        return 0;
+    }
+    sn_buf = mmap(SN_BUF);
+    sn_path = arena_alloc(4096);
+    sn_tmp = arena_alloc(4096);
+    sn_lpath = arena_alloc(4096);
+    sn_scr = arena_alloc(256);
+    sn_stat = arena_alloc(256);
+    sn_ready = 1;
+    return 0;
+}
+
+fn sn_word(k: u64) -> u64 {
+    let i = 0;
+    while k > 0 fuel 160 {
+        if sn_w[i] == ' ' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    while sn_w[i] != ' ' fuel 160 {
+        put(sn_w[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// " root=0x<32 bytes at p>"
+fn sn_root(p: u64) -> u64 {
+    put(' ');
+    sn_word(12);
+    put('=');
+    put('0');
+    put('x');
+    let i = 0;
+    while i < 32 fuel 32 {
+        let b = load8(p + i);
+        let d = b / 16;
+        if d < 10 {
+            put('0' + d);
+        } else {
+            put('a' + d - 10);
+        }
+        d = b % 16;
+        if d < 10 {
+            put('0' + d);
+        } else {
+            put('a' + d - 10);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sn_kv(k: u64, v: u64) -> u64 {
+    put(' ');
+    sn_word(k);
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+// The path token of the current input line: the snapshot to write
+// (load 0: sn_path, and <path>.tmp in sn_tmp) or to load (load 1:
+// sn_lpath); its length.
+fn snap_get_path(load: u64) -> u64 {
+    sn_init();
+    skip_sp();
+    let n = 0;
+    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && inb[ip] != '\r' && n < 4000 fuel 4096 {
+        if load == 1 {
+            store8(sn_lpath + n, inb[ip]);
+        } else {
+            store8(sn_path + n, inb[ip]);
+            store8(sn_tmp + n, inb[ip]);
+        }
+        ip = ip + 1;
+        n = n + 1;
+    }
+    if load == 1 {
+        store8(sn_lpath + n, 0);
+        return n;
+    }
+    store8(sn_path + n, 0);
+    store8(sn_tmp + n, '.');
+    store8(sn_tmp + n + 1, 't');
+    store8(sn_tmp + n + 2, 'm');
+    store8(sn_tmp + n + 3, 'p');
+    store8(sn_tmp + n + 4, 0);
+    return n;
+}
+
+fn sn_flush() -> u64 {
+    let k = 0;
+    while k < sn_n fuel 1073741824 {
+        let r = syscall6(1, sn_fd, sn_buf + k, sn_n - k, 0, 0, 0);
+        if slt(r, 0) == 1 || r == 0 {
+            if r != wsub(0, 4) {
+                sn_err = 1;
+                sn_n = 0;
+                return 0;
+            }
+        } else {
+            k = k + r;
+        }
+    }
+    sn_total = sn_total + sn_n;
+    sn_n = 0;
+    return 0;
+}
+
+fn sn_room(n: u64) -> u64 {
+    if sn_n + n > SN_BUF {
+        sn_flush();
+    }
+    return 0;
+}
+
+fn sn_u64(v: u64) -> u64 {
+    sn_room(8);
+    store64(sn_buf + sn_n, v);
+    sn_n = sn_n + 8;
+    return 0;
+}
+
+fn sn_b32(p: u64) -> u64 {
+    sn_room(32);
+    st_cp32(sn_buf + sn_n, p);
+    sn_n = sn_n + 32;
+    return 0;
+}
+
+// n bytes at p, padded with zeros to a multiple of 8.
+fn sn_bytes(p: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel 1099511627776 {
+        let c = n - k;
+        if c > SN_BUF / 2 {
+            c = SN_BUF / 2;
+        }
+        sn_room(c + 8);
+        rlp_copy(sn_buf + sn_n, p + k, c);
+        sn_n = sn_n + c;
+        k = k + c;
+    }
+    while sn_n % 8 != 0 fuel 8 {
+        store8(sn_buf + sn_n, 0);
+        sn_n = sn_n + 1;
+    }
+    return 0;
+}
+
+fn sn_nslots(a: u64) -> u64 {
+    let c = 0;
+    let s = load64(a + ST_A_SLOTS);
+    while s != 0 fuel 1099511627776 {
+        if st_is_zero32(s + ST_S_VAL) == 0 {
+            c = c + 1;
+        }
+        s = load64(s + ST_S_NEXT);
+    }
+    return c;
+}
+
+// "TLSNAP01" (last 0) or "TLSNAPEN" (last 1) at p.
+fn sn_magic(p: u64, last: u64) -> u64 {
+    store8(p, 'T');
+    store8(p + 1, 'L');
+    store8(p + 2, 'S');
+    store8(p + 3, 'N');
+    store8(p + 4, 'A');
+    store8(p + 5, 'P');
+    if last == 0 {
+        store8(p + 6, '0');
+        store8(p + 7, '1');
+    } else {
+        store8(p + 6, 'E');
+        store8(p + 7, 'N');
+    }
+    return 0;
+}
+
+fn snap_write(epoch_len: u64) -> u64 {
+    sn_init();
+    sf_init();
+    let t0 = fol_now_us();
+    if st_in_block == 1 {
+        state_abort();
+    }
+    sn_err = 0;
+    sn_total = 0;
+    sn_n = 0;
+    sn_fd = syscall6(2, sn_tmp, 577, 420, 0, 0, 0);
+    if slt(sn_fd, 0) == 1 {
+        sn_word(10);
+        put('\n');
+        flush();
+        return 1;
+    }
+    let na = 0;
+    let ns = 0;
+    let i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
+        if load64(a + ST_A_EXISTS) == 1 {
+            na = na + 1;
+            ns = ns + sn_nslots(a);
+        }
+        i = i + 1;
+    }
+    let h = sn_buf;
+    i = 0;
+    while i < SN_HDR fuel SN_HDR {
+        store64(h + i, 0);
+        i = i + 8;
+    }
+    sn_magic(h, 0);
+    store64(h + 8, imp_chain);
+    store64(h + 16, imp_p_number);
+    store64(h + 24, imp_p_ms);
+    store64(h + 32, imp_p_gas_limit);
+    store64(h + 40, imp_p_gas_used);
+    store64(h + 48, imp_p_base_fee);
+    store64(h + 56, imp_p_excess);
+    store64(h + 64, imp_p_blob_used);
+    store64(h + 72, epoch_len);
+    store64(h + 80, na);
+    store64(h + 88, ns);
+    store64(h + 96, st_cn);
+    store64(h + 104, nfin_seen);
+    store64(h + 112, nfin_r_epoch);
+    store64(h + 120, nfin_r_view);
+    store64(h + 128, nfin_next);
+    i = 0;
+    while i < NFIN_SLOTS fuel NFIN_SLOTS {
+        store64(h + 136 + 8 * i, nfin_valid[i]);
+        store64(h + 200 + 8 * i, nfin_ep[i]);
+        i = i + 1;
+    }
+    st_cp32(h + 264, imp_p_hash);
+    st_cp32(h + 296, imp_p_state_root);
+    rlp_copy(h + 328, nfin_ids, 96 * NFIN_SLOTS);
+    sn_n = SN_HDR;
+    i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
+        if load64(a + ST_A_EXISTS) == 1 {
+            sn_b32(a + ST_A_ADDR);
+            sn_u64(load64(a + ST_A_NONCE));
+            sn_b32(a + ST_A_BAL);
+            sn_b32(a + ST_A_CH);
+            sn_u64(sn_nslots(a));
+            let s = load64(a + ST_A_SLOTS);
+            while s != 0 fuel 1099511627776 {
+                if st_is_zero32(s + ST_S_VAL) == 0 {
+                    sn_room(64);
+                    st_cp32(sn_buf + sn_n, s + ST_S_RAW);
+                    st_cp32(sn_buf + sn_n + 32, s + ST_S_VAL);
+                    sn_n = sn_n + 64;
+                }
+                s = load64(s + ST_S_NEXT);
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < st_cn fuel 1099511627776 {
+        let e = st_cslab + ST_C_SIZE * i;
+        sn_b32(e);
+        sn_u64(load64(e + 40));
+        sn_bytes(load64(e + 32), load64(e + 40));
+        i = i + 1;
+    }
+    sn_room(16);
+    sn_magic(sn_buf + sn_n, 1);
+    store64(sn_buf + sn_n + 8, sn_total + sn_n);
+    sn_n = sn_n + 16;
+    sn_flush();
+    if sn_err == 0 && slt(syscall6(74, sn_fd, 0, 0, 0, 0, 0), 0) == 1 {
+        sn_err = 1;
+    }
+    syscall6(3, sn_fd, 0, 0, 0, 0, 0);
+    if sn_err == 0 && slt(syscall6(82, sn_tmp, sn_path, 0, 0, 0, 0), 0) == 1 {
+        sn_err = 1;
+    }
+    if sn_err == 1 {
+        sn_word(10);
+        put('\n');
+        flush();
+        return 1;
+    }
+    sn_word(0);
+    put(' ');
+    put_num(imp_p_number);
+    sn_kv(2, sn_total);
+    sn_kv(3, na);
+    sn_kv(4, ns);
+    sn_kv(5, st_cn);
+    sn_kv(6, fol_now_us() - t0);
+    sn_root(imp_p_state_root);
+    put('\n');
+    flush();
+    return 0;
+}
+
+// ---- load ----
+
+fn sn_bad(at: u64) -> u64 {
+    sn_word(1);
+    put(' ');
+    put_num(at);
+    put(' ');
+    sn_word(7);
+    put('=');
+    sn_word(9);
+    put('\n');
+    flush();
+    return 1;
+}
+
+fn snap_load() -> u64 {
+    sn_init();
+    sf_init();
+    let t0 = fol_now_us();
+    let fd = syscall6(2, sn_lpath, 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        sn_word(11);
+        put('\n');
+        flush();
+        return 1;
+    }
+    // fstat(2): st_size at offset 48
+    syscall6(5, fd, sn_stat, 0, 0, 0, 0);
+    let size = load64(sn_stat + 48);
+    let h = mmap(size + 8);
+    let got = 0;
+    while got < size fuel 1073741824 {
+        let r = syscall6(0, fd, h + got, size - got, 0, 0, 0);
+        if slt(r, 0) == 1 {
+            if r != wsub(0, 4) {
+                break;
+            }
+        } else if r == 0 {
+            break;
+        } else {
+            got = got + r;
+        }
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    let mg = sn_scr;
+    sn_magic(mg, 0);
+    if got != size || size < SN_HDR + 16 || st_eq(h, mg, 8) == 0 {
+        return sn_bad(0);
+    }
+    let num = load64(h + 16);
+    sn_magic(mg, 1);
+    if st_eq(h + size - 16, mg, 8) == 0 || load64(h + size - 8) != size - 16 {
+        return sn_bad(num);
+    }
+    if load64(h + 8) != imp_chain {
+        return sn_bad(num);
+    }
+    let na = load64(h + 80);
+    let ns = load64(h + 88);
+    let nc = load64(h + 96);
+    let p = h + SN_HDR;
+    let end = h + size - 16;
+    let hk = sn_scr + 32;
+    let i = 0;
+    while i < na fuel 1099511627776 {
+        if p + SN_ACC > end {
+            return sn_bad(num);
+        }
+        st_keccak256(p, 20, hk);
+        let a = st_load_acct(p, hk, load64(p + 32), p + 40, p + 72);
+        if a == 0 {
+            return sn_bad(num);
+        }
+        let k = load64(p + 104);
+        p = p + SN_ACC;
+        if k > (end - p) / 64 {
+            return sn_bad(num);
+        }
+        let j = 0;
+        while j < k fuel 1099511627776 {
+            st_keccak256(p, 32, hk);
+            if st_load_slot(a, p, hk, p + 32) == 0 {
+                return sn_bad(num);
+            }
+            p = p + 64;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < nc fuel 1099511627776 {
+        if p + 40 > end {
+            return sn_bad(num);
+        }
+        let cl = load64(p + 32);
+        if cl > end - p - 40 {
+            return sn_bad(num);
+        }
+        st_keccak256(p + 40, cl, hk);
+        if st_eq(hk, p, 32) == 0 {
+            return sn_bad(num);
+        }
+        let d = st_load_code(p, cl);
+        if d == 0 {
+            return sn_bad(num);
+        }
+        rlp_copy(d, p + 40, cl);
+        p = p + 40 + ((cl + 7) / 8) * 8;
+        i = i + 1;
+    }
+    if p != end {
+        return sn_bad(num);
+    }
+    sf_gen = 0;
+    st_load_done(num);
+    let root = sn_scr + 64;
+    state_root(root);
+    let ok = st_eq(root, h + 296, 32);
+    // the snapshot's block as the parent of the next one
+    imp_have_parent = ok;
+    imp_p_number = num;
+    imp_p_ms = load64(h + 24);
+    imp_p_gas_limit = load64(h + 32);
+    imp_p_gas_used = load64(h + 40);
+    imp_p_base_fee = load64(h + 48);
+    imp_p_excess = load64(h + 56);
+    imp_p_blob_used = load64(h + 64);
+    sn_epoch_len = load64(h + 72);
+    st_cp32(imp_p_hash, h + 264);
+    st_cp32(imp_p_state_root, h + 296);
+    nfin_seen = load64(h + 104);
+    nfin_r_epoch = load64(h + 112);
+    nfin_r_view = load64(h + 120);
+    nfin_next = load64(h + 128);
+    i = 0;
+    while i < NFIN_SLOTS fuel NFIN_SLOTS {
+        nfin_valid[i] = load64(h + 136 + 8 * i);
+        nfin_ep[i] = load64(h + 200 + 8 * i);
+        i = i + 1;
+    }
+    rlp_copy(nfin_ids, h + 328, 96 * NFIN_SLOTS);
+    sn_word(1);
+    put(' ');
+    put_num(num);
+    sn_kv(3, na);
+    sn_kv(4, ns);
+    sn_kv(5, nc);
+    sn_kv(2, size);
+    sn_kv(6, fol_now_us() - t0);
+    sn_root(h + 296);
+    put(' ');
+    sn_word(7);
+    put('=');
+    if ok == 1 {
+        sn_word(8);
+    } else {
+        sn_word(9);
+    }
+    put('\n');
+    flush();
+    return 1 - ok;
+}

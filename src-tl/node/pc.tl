@@ -371,6 +371,16 @@ fn np_rev_empty() -> u64 {
     return NP_REV;
 }
 
+
+// Calldata shorter than a selector (dispatch.rs missing_selector_result):
+// an empty revert from T1, an exceptional halt before.
+fn np_nosel() -> u64 {
+    if gas_tempo >= TEMPO_T1 {
+        return np_rev_empty();
+    }
+    return NP_OOG;
+}
+
 fn np_uns(why: u64) -> u64 {
     np_uns_why = why;
     return NP_UNS;
@@ -451,6 +461,12 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         if hi == 0x20fc0000 {
             return np_factory(caller20, inp, n);
         }
+        if hi == 0xcccccccc {
+            return np_valconf(caller20, inp, n);
+        }
+    }
+    if np_is_nonce(addr20) {
+        return np_nonce(caller20, inp, n);
     }
     return np_uns(1);
 }

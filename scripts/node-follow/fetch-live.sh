@@ -53,8 +53,16 @@ fins() {
   until r=$(curl -sf -m 60 -X POST -H 'content-type: application/json' --data "$req]" "$RPC"); do
     n=$((n+1)); [ "$n" -lt 20 ] || { echo "rpc fins failed" >&2; exit 1; }; sleep 1
   done
-  printf '%s' "$r" | jq -r 'sort_by(.id) | reduce .[] as $x ({ok: true, out: []};
-      if .ok and ($x.result.certificate // null) != null then .out += ["\($x.id) \($x.result.certificate) \($x.result.block.header.parentHash)"] else .ok = false end) | .out[]'
+  # A height finalized only through a descendant's certificate has none of
+  # its own (tempo answers "consensus subservice was not available"): up to
+  # the last height of the batch that has one, or the whole batch when the
+  # node's finalized head is past it, such heights get "-" (no Z line).
+  fh=$(rpc eth_getBlockByNumber '["finalized",false]' | jq -r '.number // "0x0"'); fh=$(printf '%d' "$fh")
+  printf '%s' "$r" | jq -r --argjson fh "$fh" 'sort_by(.id)
+      | (map(select((.result.certificate // null) != null) | .id) | max // -1) as $last
+      | (if $fh >= (map(.id) | max) then (map(.id) | max) else $last end) as $upto
+      | .[] | select(.id <= $upto)
+      | if (.result.certificate // null) != null then "\(.id) \(.result.certificate) \(.result.block.header.parentHash)" else "\(.id) - -" end'
 }
 seen() { if [ -f "$H/$1" ]; then cat "$H/$1"; else echo none; fi; }
 if [ "$FIRST" = head ]; then NEXT=$(head_num); else NEXT=$FIRST; fi
@@ -72,7 +80,7 @@ while [ "$END" = 0 ] || [ "$NEXT" -lt "$END" ]; do
     fins "$NEXT" "$N" > "$H/fins"
     N=$(wc -l < "$H/fins")
     if [ "$N" -eq 0 ]; then sleep "$POLL"; continue; fi
-    PH=$(head -1 "$H/fins" | cut -d' ' -f3)
+    PH=$(head -1 "$H/fins" | cut -d' ' -f3); [ "$PH" != - ] || PH=
   else
     HEAD=$(head_num)
     if [ "$NEXT" -gt "$HEAD" ]; then sleep "$POLL"; continue; fi
@@ -97,7 +105,7 @@ while [ "$END" = 0 ] || [ "$NEXT" -lt "$END" ]; do
   fi
   if [ "$FIN" = 1 ]; then
     awk -v F="$H/fins" 'BEGIN { while ((getline l < F) > 0) { split(l, a, " "); c[a[1]] = a[2] } }
-      $1 == "B" { n = $2 } $1 == "R" { print "Z " c[n] } { print }' "$H/raw" > "$H/batch"
+      $1 == "B" { n = $2 } $1 == "R" && c[n] != "-" { print "Z " c[n] } { print }' "$H/raw" > "$H/batch"
   else
     mv "$H/raw" "$H/batch"
   fi

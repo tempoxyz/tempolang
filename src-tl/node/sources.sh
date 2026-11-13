@@ -12,10 +12,15 @@ if [ -f "$C/hooks.tl" ]; then
   if [ -f "$C/p256.tl" ]; then CRYPTO="$CRYPTO $C/p256.tl"; fi
   if [ -f "$C/webauthn.tl" ]; then CRYPTO="$CRYPTO $C/webauthn.tl"; fi
   CRYPTO="$CRYPTO $C/hooks.tl"
+  # Generated x86-64 keccak-f[1600] and sha256 (crypto/hash_jit.tl's
+  # hash_use_jit, which the node drivers call at start-up).
+  if [ -f "$C/hash_jit.tl" ]; then CRYPTO="$CRYPTO $C/x86_jit.tl $C/keccak_jit.tl $C/sha256_shani.tl $C/hash_jit.tl"; fi
   grep -q '^fn p256_verify' $CRYPTO || CRYPTO="$CRYPTO $S/node/crypto_stub_p256.tl"
   echo "crypto: $C"
 else
   CRYPTO="$S/node/keccak.tl $S/node/crypto_stub.tl $S/node/crypto_stub_p256.tl"
+  HJ=$(mktemp -d); echo 'fn hash_use_jit() -> u64 { return 0; }' > "$HJ/hash_jit_stub.tl"
+  CRYPTO="$CRYPTO $HJ/hash_jit_stub.tl"
   echo "crypto: stubs"
 fi
 if [ -f "$T/trie_iface.tl" ]; then
