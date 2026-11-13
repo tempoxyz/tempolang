@@ -57,7 +57,7 @@ fn mv_start(s: u64, e: u64) -> u64 {
 }
 
 fn main() -> u64 {
-    mpt_init();
+    sr_init();
     mv_kb = arena_alloc(4194304);
     mv_vb = arena_alloc(4194304);
     mv_hb = arena_alloc(64);

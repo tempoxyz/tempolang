@@ -1,8 +1,11 @@
-// Keccak check: st_keccak256 against published digests, and the unrolled
-// permutation (st_kperm) against the round loop (st_kperm_ref) on random
-// inputs of every length 0..600 (block boundaries 135/136/137, 271/272).
+// Keccak check: st_keccak256 (mpt.tl: word-wise sponge over crypto's unrolled
+// ct_keccak_f) against published digests, and on random inputs of every
+// length 0..600 (block boundaries 135/136/137, 271/272) against crypto's
+// keccak256 twice: its byte-wise sponge with the reference round loop
+// (ct_keccak_f_ref) and with the unrolled permutation.
 //   keccak_test    prints "keccak vectors=<n> compared=<n> bad=<n>"; exit 0 iff bad == 0
-// Build: keccak.tl lines.tl drivers/keccak_test.tl
+// Build: crypto/keccak.tl crypto/keccak_f.tl rlp.tl store/mpt.tl store/lines.tl
+//        store/drivers/keccak_test.tl
 
 var kt_rng: u64;
 
@@ -29,6 +32,7 @@ fn main() -> u64 {
     let buf = arena_alloc(1024);
     let o1 = arena_alloc(64);
     let o2 = arena_alloc(64);
+    let o3 = arena_alloc(64);
     let w = arena_alloc(64);
     let bad = 0;
     let vec = 0;
@@ -53,12 +57,13 @@ fn main() -> u64 {
             store8(buf + i, kt_next() & 255);
             i = i + 1;
         }
-        st_kuse_ref = 0;
+        k_use_ref = 0;
         st_keccak256(buf, n, o1);
-        st_kuse_ref = 1;
-        st_keccak256(buf, n, o2);
-        st_kuse_ref = 0;
-        if kt_eq(o1, o2, 32) == 0 {
+        k_use_ref = 1;
+        keccak256(buf, n, o2);
+        k_use_ref = 0;
+        keccak256(buf, n, o3);
+        if kt_eq(o1, o2, 32) == 0 || kt_eq(o1, o3, 32) == 0 {
             bad = bad + 1;
         }
         cmp = cmp + 1;

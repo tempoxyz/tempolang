@@ -1,10 +1,11 @@
 // State root from a full account listing (Ethereum's secure state trie:
 // keccak(address) -> RLP[nonce, balance, storage_root, code_hash], each
 // storage trie keccak(slot) -> RLP(minimal big-endian value), zero slots
-// left out). Prefix sr_. Build after store/keccak.tl, rlp.tl,
-// store/mpt.tl.
+// left out). Prefix sr_. Build after crypto/keccak.tl, crypto/keccak_f.tl,
+// rlp.tl, store/mpt.tl.
 //
-//   sr_begin()
+//   sr_init()           once at startup (allocates; calls mpt_init)
+//   sr_begin()          no allocation; exit 78 before sr_init
 //   per account: sr_account(addr20, nonce, bal32, codehash32), then
 //                sr_slot(slot32, val32) for each of its storage slots
 //   sr_root(out32)
@@ -17,11 +18,19 @@ var sr_mark: u64;
 var sr_smark: u64;
 var sr_open: u64;
 
-fn sr_begin() -> u64 {
+// Startup only (a second call is a no-op).
+fn sr_init() -> u64 {
     mpt_init();
     if sr_ready == 0 {
         sr_buf = arena_alloc(4096);
         sr_ready = 1;
+    }
+    return 0;
+}
+
+fn sr_begin() -> u64 {
+    if sr_ready == 0 {
+        exit(78);
     }
     sr_open = 0;
     sr_mark = mpt_mark();

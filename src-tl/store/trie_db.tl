@@ -10,7 +10,8 @@
 //                     non-zero; a zero slot is deleted)
 //   3 AccountsTrie    key nibble path -> branch node
 //   4 StoragesTrie    key keccak(address) | nibble path -> branch node
-//   5 Bytecodes       key code hash | chunk index (40) -> chunk (state.tl)
+//   5-9               not trie_db's: state_kv.tl keeps code (5, 6),
+//                     preimages (7) and Meta (9) there
 // A nibble path is stored one byte per nibble as nibble + 1, so zero
 // padding sorts a path before its extensions (paths are at most 32
 // nibbles: deeper branches need 2^128 keys).

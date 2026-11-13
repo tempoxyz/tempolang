@@ -3,13 +3,18 @@
 // if_code, if_code_len) so it builds without node/iface.tl.
 //
 //   state_dst dst [blocks] [maxops] [seed] [canary]
-//     random blocks of random ops (set_account, sstore incl. zeroing,
-//     set_code, nested checkpoint/revert, reads, mid-block roots, whole
+//     random blocks of random ops (set_account incl. empty accounts,
+//     sstore incl. zeroing, set_code, state_destroy incl. re-creation in
+//     the same block, EIP-161 deletes on odd seeds (st_eip161 = 1: empty
+//     account writes delete), nested checkpoint/revert, reads, mid-block roots, whole
 //     block aborts) on state.tl and on a model (plain arrays: committed C,
 //     working W; no journal: a revert rebuilds W from C by replaying the
 //     block's op log). After every block every account, slot and code read
 //     is compared, and state_root (incremental) and state_root_full must
-//     both equal sr_* recomputed over the model. canary 1..3 sets st_canary.
+//     both equal sr_* recomputed over the model. canary 1..4 sets st_canary.
+//   state_dst slab
+//     tiny slabs (st_config): writes past a full account, slot or code slab
+//     get IF_UNAVAILABLE and change nothing; the rest keeps working.
 //   state_dst genesis < lines   (A/K/R lines of drivers/genesis_vec.tl)
 //     loads the accounts through state_*, compares state_root and
 //     state_root_full with R.
@@ -25,7 +30,7 @@ var if_nonce: u64;
 var if_code: u64;
 var if_code_len: u64;
 
-var sd_words: [u8; 256] = "state_dst|blocks|ops|root_checks|read_checks|mismatches|canary|genesis|ok|FAIL|perf|dirty|accounts|slots|MISMATCH|seed|block|root|read|code|reverts|aborts|full|compactions|";
+var sd_words: [u8; 256] = "state_dst|blocks|ops|root_checks|read_checks|mismatches|canary|genesis|ok|FAIL|perf|dirty|accounts|slots|MISMATCH|seed|block|root|read|code|reverts|aborts|full|compactions|destroys|slab|unavailable|";
 var sd_arg: [u8; 64];
 
 fn sd_word(k: u64) -> u64 {
@@ -158,10 +163,27 @@ fn sd_mtouch(m: u64) -> u64 {
     return 0;
 }
 
+// Model of state_destroy / an EIP-161 delete: the account and its slots.
+fn sd_mdestroy(m: u64) -> u64 {
+    let i = 0;
+    while i < SD_MREC fuel SD_MREC {
+        store64(m + i, 0);
+        i = i + 8;
+    }
+    st_cp32(m + 48, st_kempty);
+    return 0;
+}
+
+var sd_destroys: u64;
+
 fn sd_apply(w: u64, o: u64) -> u64 {
     let k = load64(o);
     let m = w + SD_MREC * load64(o + 8);
-    if k == 1 {
+    if k == 1 && st_eip161 == 1 && load64(o + 24) == 0 && st_is_zero32(o + 32) == 1 && st_eq(o + 64, st_kempty, 32) == 1 {
+        sd_mdestroy(m);
+    } else if k == 4 {
+        sd_mdestroy(m);
+    } else if k == 1 {
         store64(m, 1);
         store64(m + 8, load64(o + 24));
         st_cp32(m + 16, o + 32);
@@ -302,7 +324,6 @@ fn sd_op(kind: u64) -> u64 {
                 n = n & 255;
             }
         }
-        store64(o + 24, n);
         sd_val(o + 32);
         let c = sd_below(4);
         if c == 0 {
@@ -312,12 +333,21 @@ fn sd_op(kind: u64) -> u64 {
         } else {
             st_cp32(o + 64, sd_codeh + 32 * sd_below(SD_NC));
         }
+        if sd_below(8) == 0 {
+            n = 0;
+            st_zero32(o + 32);
+            st_cp32(o + 64, st_kempty);
+        }
+        store64(o + 24, n);
         state_set_account(addr, n, o + 32, o + 64);
     } else if kind == 2 {
         let s = sd_below(SD_NS);
         store64(o + 16, s);
         sd_val(o + 32);
         state_sstore(addr, sd_slot + 32 * s, o + 32);
+    } else if kind == 4 {
+        state_destroy(addr);
+        sd_destroys = sd_destroys + 1;
     } else {
         let c = sd_below(SD_NC);
         store64(o + 16, c);
@@ -334,6 +364,7 @@ fn sd_dst() -> u64 {
     let maxops = sd_argnum(3, 40);
     sd_seed = sd_argnum(4, 1);
     st_canary = sd_argnum(5, 0);
+    st_eip161 = sd_seed & 1;
     store64(sd_rng, 0);
     kvr_seed(sd_rng, sd_seed);
     sd_addr = arena_alloc(32 * SD_NA);
@@ -392,12 +423,14 @@ fn sd_dst() -> u64 {
         let j = 0;
         while j < n fuel 1099511627776 {
             let r = sd_below(100);
-            if r < 15 {
+            if r < 14 {
                 sd_op(1);
-            } else if r < 55 {
+            } else if r < 51 {
                 sd_op(2);
-            } else if r < 62 {
+            } else if r < 58 {
                 sd_op(3);
+            } else if r < 62 {
+                sd_op(4);
             } else if r < 72 {
                 if sd_depth < SD_DEPTH {
                     sd_cps[sd_depth] = state_checkpoint();
@@ -453,6 +486,7 @@ fn sd_dst() -> u64 {
     sd_kv(20, reverts);
     sd_kv(21, aborts);
     sd_kv(23, compacts);
+    sd_kv(24, sd_destroys);
     sd_kv(3, sd_roots);
     sd_kv(4, sd_reads);
     sd_kv(12, st_stats_accounts());
@@ -642,14 +676,103 @@ fn sd_perf() -> u64 {
     return 0;
 }
 
+// Tiny slabs: 8 accounts, 16 slots, 2 codes, 64 code bytes.
+fn sd_slab() -> u64 {
+    let a = sd_t;
+    let v = sd_t + 64;
+    let k = sd_t + 128;
+    st_zero32(v);
+    store8(v + 31, 9);
+    state_begin_block(1, 0);
+    let unav = 0;
+    let i = 0;
+    while i < 10 fuel 10 {
+        st_zero32(a);
+        store8(a, 1 + i);
+        if state_set_account(a, 1, v, st_kempty) == IF_UNAVAILABLE {
+            unav = unav + 1;
+        }
+        i = i + 1;
+    }
+    if unav != 2 || st_stats_accounts() != 8 {
+        sd_mismatch(25);
+    }
+    // the refused accounts read as missing
+    st_zero32(a);
+    store8(a, 10);
+    state_account(a, k, k + 32);
+    if if_nonce != 0 || st_is_zero32(k) == 0 {
+        sd_mismatch(25);
+    }
+    unav = 0;
+    st_zero32(a);
+    store8(a, 1);
+    i = 0;
+    while i < 20 fuel 20 {
+        st_zero32(k);
+        store8(k + 31, i);
+        if state_sstore(a, k, v) == IF_UNAVAILABLE {
+            unav = unav + 1;
+        }
+        i = i + 1;
+    }
+    if unav != 4 || st_stats_slots() != 16 {
+        sd_mismatch(25);
+    }
+    st_zero32(k);
+    store8(k + 31, 19);
+    state_sload(a, k, v + 32);
+    if st_is_zero32(v + 32) == 0 {
+        sd_mismatch(25);
+    }
+    // code: 40 + 24 bytes fit, then the byte slab is full
+    let c = sd_t + 1024;
+    sd_rand(c, 128);
+    if state_set_code(a, c, 40) != IF_OK || state_set_code(a, c + 1, 24) != IF_OK {
+        sd_mismatch(25);
+    }
+    let r1 = state_set_code(a, c + 2, 8);
+    state_account(a, k, k + 32);
+    st_keccak256(c + 1, 24, k + 64);
+    if r1 != IF_UNAVAILABLE || st_eq(k + 32, k + 64, 32) == 0 {
+        sd_mismatch(25);
+    }
+    // the state still works: root, commit, root = full root
+    state_root(k);
+    state_commit();
+    state_root_full(k + 32);
+    if st_eq(k, k + 32, 32) == 0 {
+        sd_mismatch(17);
+    }
+    sd_word(25);
+    sd_kv(12, st_stats_accounts());
+    sd_kv(13, st_stats_slots());
+    sd_kv(26, st_stats_full());
+    sd_kv(5, sd_bad);
+    mv_put('
+');
+    mv_flush();
+    if sd_bad == 0 {
+        return 0;
+    }
+    return 1;
+}
+
 fn main() -> u64 {
-    st_init();
-    sd_rng = arena_alloc(8);
-    sd_t = arena_alloc(8192);
     let mode = 'd';
     if argc() > 1 {
         argv(1, sd_arg, 0, 64);
         mode = sd_arg[0];
+    }
+    if mode == 's' {
+        st_config(8, 16, 2, 64);
+    }
+    st_init();
+    sd_rng = arena_alloc(8);
+    sd_t = arena_alloc(8192);
+    store64(sd_rng, 0);
+    if mode == 's' {
+        return sd_slab();
     }
     if mode == 'g' {
         return sd_genesis();

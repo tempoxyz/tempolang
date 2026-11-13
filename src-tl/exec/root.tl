@@ -7,18 +7,14 @@
 
 var er_buf: u64;
 
-// store/mpt.tl and store/state_root.tl hash with st_keccak256; exec builds
-// without store/keccak.tl and routes it to crypto/keccak.tl.
-fn st_keccak256(src: u64, n: u64, dst: u64) -> u64 {
-    return keccak256(src, n, dst);
-}
+// store/mpt.tl defines st_keccak256 over crypto/keccak.tl.
 
-// Init phase: er_buf, and tl-store's one-time allocations (mpt_init and
-// sr_begin's sr_buf; sr_begin is idempotent apart from them).
+// Init phase: er_buf, and tl-store's one-time allocations (sr_init runs
+// mpt_init and allocates sr_buf; sr_begin exits 78 without it).
 fn er_init() -> u64 {
     if er_buf == 0 {
         er_buf = arena_alloc(256);
-        sr_begin();
+        sr_init();
     }
     return 0;
 }
