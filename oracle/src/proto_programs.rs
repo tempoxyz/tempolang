@@ -19,7 +19,24 @@ use crate::proto::{
 use crate::{addr_to_tl, fees, from_tl, precompiles, to_tl};
 
 /// NEW's program names; tip20 is the default when NEW has no program word.
-pub const PROGRAMS: [&str; 5] = ["tip20", "fee_manager", "tip403_registry", "nonce", "validator_config"];
+pub const PROGRAMS: [&str; 16] = [
+    "tip20",
+    "fee_manager",
+    "tip403_registry",
+    "nonce",
+    "validator_config",
+    "stablecoin_dex",
+    "account_keychain",
+    "tip20_factory",
+    "address_registry",
+    "receive_policy_guard",
+    "configurable_account",
+    "current_committee",
+    "zone_factory",
+    "validator_config_v2",
+    "storage_credits",
+    "tip20_channel_reserve",
+];
 
 type Cell = (u8, TlU256, TlU256);
 
@@ -33,7 +50,7 @@ pub enum Alt {
         program: &'static str,
         prog: Program,
         h: Box<dyn precompiles::Harness>,
-        ext_keys: Vec<(u8, TlU256)>,
+        ext_keys: Vec<(u8, TlU256, TlU256)>,
     },
 }
 
@@ -79,7 +96,7 @@ impl Alt {
                 let prog = precompiles::load(program);
                 let h = precompiles::harness(program, seed);
                 let ext_keys = precompiles::extern_keys(&prog, h.universe());
-                let mut out = vec![TlU256::ZERO];
+                let mut out = vec![h.token()];
                 out.extend(h.universe().addrs.iter().map(|a| addr_to_tl(a.0)));
                 Ok((Alt::Pre { program, prog, h, ext_keys }, out))
             }
@@ -166,8 +183,8 @@ impl Alt {
                 Ok(rf.externs(prog, u, &price))
             }
             Alt::Pre { prog, h, ext_keys, .. } => {
-                let vals = h.externs(prog, ext_keys);
-                Ok(ext_keys.iter().zip(vals).map(|(k, v)| (k.0, k.1, TlU256::ZERO, v)).collect())
+                let vals = h.externs_op(prog, ext_keys, opw);
+                Ok(ext_keys.iter().zip(vals).map(|(k, v)| (k.0, k.1, k.2, v)).collect())
             }
         }
     }
@@ -189,6 +206,7 @@ impl Alt {
                     out[1 + param] = h.read(prog, &[(s, k, TlU256::ZERO)])[0];
                 }
             }
+            h.witness(prog, &prog.ops[i].name.clone(), &mut out[1..]);
         }
         Ok(out)
     }
@@ -200,6 +218,8 @@ impl Alt {
                 let op_name = unname(*w.first().ok_or("OP takes a name")?);
                 let prog = self.prog();
                 let op = prog.op(&op_name).ok_or_else(|| format!("no op {op_name}"))?;
+                // The op's whole name (a name word holds its first 32 bytes).
+                let op_name = prog.ops[op].name.clone();
                 let np = prog.ops[op].params.len();
                 if w.len() < np + 1 {
                     return Err(format!("{op_name} takes {np} args"));

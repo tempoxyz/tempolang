@@ -21,9 +21,20 @@
 //! next CELLS carries to both tl sides. Sessions are drawn by the tl0 live
 //! driver (src-tl/oracle/gen_<program>.tl); the shim draws nothing.
 
+pub mod account_keychain;
+pub mod address_registry;
+pub mod configurable_account;
+pub mod current_committee;
 pub mod nonce;
+pub mod receive_policy_guard;
+pub mod stablecoin_dex;
+pub mod storage_credits;
+pub mod tip20_channel_reserve;
+pub mod tip20_factory;
 pub mod tip403;
 pub mod validator_config;
+pub mod validator_config_v2;
+pub mod zone_factory;
 
 use alloy_primitives::{Address, U256, keccak256};
 use tempo_chainspec::hardfork::TempoHardfork;
@@ -40,7 +51,22 @@ use crate::{addr_to_tl, from_tl, full::reason, to_tl};
 pub const FORK: TempoHardfork = TempoHardfork::T15;
 
 /// The programs, by name (ORACLE_PROGRAM).
-pub const PROGRAMS: [&str; 3] = ["tip403_registry", "nonce", "validator_config"];
+pub const PROGRAMS: [&str; 14] = [
+    "tip403_registry",
+    "nonce",
+    "validator_config",
+    "stablecoin_dex",
+    "account_keychain",
+    "tip20_factory",
+    "address_registry",
+    "receive_policy_guard",
+    "configurable_account",
+    "current_committee",
+    "zone_factory",
+    "validator_config_v2",
+    "storage_credits",
+    "tip20_channel_reserve",
+];
 
 pub type Res = Result<(), String>;
 /// (state, k0, k1); for an extern, (state, key, value).
@@ -124,17 +150,20 @@ pub fn cell_list(prog: &Program, u: &Universe) -> Vec<Cell> {
     out
 }
 
-/// Every (extern state, key) the harness must source, over the universe.
-pub fn extern_keys(prog: &Program, u: &Universe) -> Vec<(u8, TlU256)> {
+/// Every (extern state, key, key) the harness must source, over the universe
+/// (k1 is 0 for a scalar or a one-key extern).
+pub fn extern_keys(prog: &Program, u: &Universe) -> Vec<(u8, TlU256, TlU256)> {
     let mut out = Vec::new();
     for (i, s) in prog.states.iter().enumerate() {
         if !s.ext {
             continue;
         }
-        assert!(s.kind != StateKind::Map2, "extern {} is a scalar or a map with one key", s.name);
-        let keys = if s.kind == StateKind::Scalar { vec![TlU256::ZERO] } else { u.domain(s.keys[0]) };
-        for k in keys {
-            out.push((i as u8, k));
+        let d0 = if s.kind == StateKind::Scalar { vec![TlU256::ZERO] } else { u.domain(s.keys[0]) };
+        let d1 = if s.kind == StateKind::Map2 { u.domain(s.keys[1]) } else { vec![TlU256::ZERO] };
+        for k0 in &d0 {
+            for k1 in &d1 {
+                out.push((i as u8, *k0, *k1));
+            }
         }
     }
     out
@@ -233,6 +262,18 @@ pub trait Harness {
     fn read(&mut self, prog: &Program, cells: &[Cell]) -> Vec<TlU256>;
     /// The reference's value of each extern (state, key).
     fn externs(&mut self, prog: &Program, keys: &[(u8, TlU256)]) -> Vec<TlU256>;
+    /// The reference's value of each extern (state, k0, k1), priced on the
+    /// coming OP's words when EXTERNS2 carries them (empty otherwise).
+    /// Programs whose externs are one-key and need no OP words keep the
+    /// default.
+    fn externs_op(&mut self, prog: &Program, keys: &[(u8, TlU256, TlU256)], _opw: &[TlU256]) -> Vec<TlU256> {
+        let one: Vec<(u8, TlU256)> = keys.iter().map(|k| (k.0, k.1)).collect();
+        self.externs(prog, &one)
+    }
+    /// WITNESS: replace the program's WITNESS arguments of op (args without
+    /// the op name) by the reference's values. The default leaves them to
+    /// proto_programs' static WITNESSES table (one cell read each).
+    fn witness(&mut self, _prog: &Program, _op: &str, _args: &mut [TlU256]) {}
     /// ENV: an edge-state edit the live driver asks for (a raw-storage edit
     /// or a fresh genesis, docs/ARCHITECTURE.md, Oracle); Err for an unknown kind.
     fn env(&mut self, kind: &str, _a: TlU256, _b: TlU256, _c: TlU256) -> Result<(), String> {
@@ -240,6 +281,11 @@ pub trait Harness {
     }
     /// TIME: the block timestamp the reference runs at.
     fn set_time(&mut self, _ts: u64) {}
+    /// NEW's first reply word: the token a program's TOKEN constant names
+    /// (the replay driver sets TOKEN from it), 0 for programs without one.
+    fn token(&self) -> TlU256 {
+        TlU256::ZERO
+    }
     /// Run tl operation name with tl's arguments on the reference.
     fn call(&mut self, name: &str, args: &[TlU256]) -> Res;
 }
@@ -249,6 +295,17 @@ pub fn harness(program: &str, seed: u64) -> Box<dyn Harness> {
         "tip403_registry" => Box::new(tip403::Tip403::new(seed)),
         "nonce" => Box::new(nonce::Nonce::new(seed)),
         "validator_config" => Box::new(validator_config::Validators::new(seed)),
+        "stablecoin_dex" => Box::new(stablecoin_dex::Dex::new(seed)),
+        "account_keychain" => Box::new(account_keychain::Keychain::new(seed)),
+        "tip20_factory" => Box::new(tip20_factory::Factory::new(seed)),
+        "address_registry" => Box::new(address_registry::Registry::new(seed)),
+        "receive_policy_guard" => Box::new(receive_policy_guard::Guard::new(seed)),
+        "configurable_account" => Box::new(configurable_account::Accounts::new(seed)),
+        "current_committee" => Box::new(current_committee::Committee::new(seed)),
+        "zone_factory" => Box::new(zone_factory::Zones::new(seed)),
+        "validator_config_v2" => Box::new(validator_config_v2::V2::new(seed)),
+        "storage_credits" => Box::new(storage_credits::Credits::new(seed)),
+        "tip20_channel_reserve" => Box::new(tip20_channel_reserve::Reserve::new(seed)),
         other => panic!("no precompile program {other}"),
     }
 }

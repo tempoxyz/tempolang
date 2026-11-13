@@ -52,10 +52,11 @@ impl Frame {
     }
 }
 
-/// A name packed into a word: byte i of the name is byte i of the word.
+/// A name packed into a word: byte i of the name is byte i of the word; a
+/// name longer than 32 bytes (such as the revert reason
+/// KeyAuthorizationWitnessAlreadyBurned) is its first 32 bytes.
 pub fn name(s: &str) -> TlU256 {
-    let b = s.as_bytes();
-    assert!(b.len() <= 32, "name longer than 32 bytes: {s}");
+    let b = &s.as_bytes()[..s.len().min(32)];
     let mut bytes = [0u8; 32];
     bytes[..b.len()].copy_from_slice(b);
     word_from_bytes(&bytes)

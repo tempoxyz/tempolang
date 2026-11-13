@@ -2,7 +2,13 @@
 // prover.tl check.tl interp.tl sys.tl x86.tl gen.tl oracle/native.tl
 // oracle/replay.tl oracle/live.tl oracle/gen_tip20.tl
 // oracle/gen_fee_manager.tl oracle/gen_tip403_registry.tl oracle/gen_nonce.tl
-// oracle/gen_validator_config.tl drivers/oracle_live.tl):
+// oracle/gen_validator_config.tl oracle/gen_stablecoin_dex.tl
+// oracle/gen_account_keychain.tl oracle/gen_tip20_factory.tl
+// oracle/gen_address_registry.tl oracle/gen_receive_policy_guard.tl
+// oracle/gen_configurable_account.tl oracle/gen_current_committee.tl
+// oracle/gen_zone_factory.tl oracle/gen_validator_config_v2.tl
+// oracle/gen_storage_credits.tl oracle/gen_tip20_channel_reserve.tl
+// drivers/oracle_live.tl):
 //
 //   oracle_live PROGRAM.tl TL-REF FORK SEED STEPS [SEEDS [TRACE]]
 //
@@ -10,7 +16,10 @@
 // reference shim, oracle/src/bin/tl-ref.rs), and for SEEDS seeds from SEED
 // (default 1) runs a STEPS-step random session on FORK through oracle/live.tl
 // with the generator of PROGRAM's file name (tip20, fees = fee_manager,
-// tip403_registry, nonce, validator_config), comparing it on interp.tl and
+// tip403_registry, nonce, validator_config, stablecoin_dex,
+// account_keychain, tip20_factory, address_registry, receive_policy_guard,
+// configurable_account, current_committee, zone_factory,
+// validator_config_v2, storage_credits, tip20_channel_reserve), comparing it on interp.tl and
 // gen.tl's native code with Tempo's
 // reference after every op. Numbers are decimal or 0x hex. With TRACE the
 // whole session is also written there as a v2 trace, which oracle_replay

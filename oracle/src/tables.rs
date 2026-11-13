@@ -187,3 +187,305 @@ pub const VALIDATOR_CONFIG: Table = Table {
         ("set_next_full_dkg_ceremony", &[Ty::Address, Ty::U64]),
     ],
 };
+
+/// examples/precompiles/stablecoin_dex.tl (v1)
+pub const STABLECOIN_DEX: Table = Table {
+    states: &[
+        ("base_bal", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("quote_bal", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("base_bal_total", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("quote_bal_total", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("ask_rem", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("bid_rem", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("bid_escrow", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("ask_total", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("bid_total", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("order_maker", StateKind::Map2, [Ty::U64, Ty::Address], false),
+        ("order_flip", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("order_seq", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("book_keys_len", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("book_pos", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("paused", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("base_ok", StateKind::Map2, [Ty::Address, Ty::Address], true),
+        ("quote_ok", StateKind::Map2, [Ty::Address, Ty::Address], true),
+        ("base_may_send", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("base_may_receive", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("quote_may_send", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("quote_may_receive", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("base_wallet_short", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("quote_wallet_short", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("is_tip20", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("pair_not_usd", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("price_ok", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("misaligned", StateKind::Map1, [Ty::U64, Ty::U256], true),
+    ],
+    ops: &[
+        ("create_pair", &[Ty::Address, Ty::Bytes32]),
+        ("set_book_index", &[Ty::U64]),
+        ("place_ask", &[Ty::Address, Ty::U256, Ty::U64]),
+        ("place_bid", &[Ty::Address, Ty::U256, Ty::U64, Ty::U256]),
+        ("place_flip_ask", &[Ty::Address, Ty::U256, Ty::U64, Ty::U64]),
+        ("place_flip_bid", &[Ty::Address, Ty::U256, Ty::U64, Ty::U64, Ty::U256]),
+        ("cancel", &[Ty::Address, Ty::U64, Ty::U256]),
+        ("cancel_stale_order", &[Ty::U64, Ty::Address, Ty::U256]),
+        ("withdraw_base", &[Ty::Address, Ty::U256]),
+        ("withdraw_quote", &[Ty::Address, Ty::U256]),
+        ("swap_exact_in_bid", &[Ty::Address, Ty::Address, Ty::U64, Ty::U256, Ty::U256, Ty::U256]),
+        ("swap_exact_out_ask", &[Ty::Address, Ty::Address, Ty::U64, Ty::U256, Ty::U256, Ty::U256]),
+    ],
+};
+
+/// examples/precompiles/account_keychain.tl
+pub const ACCOUNT_KEYCHAIN: Table = Table {
+    states: &[
+        ("key_sig_type", StateKind::Map2, [Ty::Address, Ty::Address], false),
+        ("key_expiry", StateKind::Map2, [Ty::Address, Ty::Address], false),
+        ("key_enforce", StateKind::Map2, [Ty::Address, Ty::Address], false),
+        ("key_revoked", StateKind::Map2, [Ty::Address, Ty::Address], false),
+        ("key_admin", StateKind::Map2, [Ty::Address, Ty::Address], false),
+        ("limit_remaining", StateKind::Map2, [Ty::Bytes32, Ty::Address], false),
+        ("limit_max", StateKind::Map2, [Ty::Bytes32, Ty::Address], false),
+        ("limit_period", StateKind::Map2, [Ty::Bytes32, Ty::Address], false),
+        ("limit_period_end", StateKind::Map2, [Ty::Bytes32, Ty::Address], false),
+        ("is_scoped", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("scope_target", StateKind::Map2, [Ty::Bytes32, Ty::Address], false),
+        ("witnesses", StateKind::Map2, [Ty::Address, Ty::Bytes32], false),
+        ("transaction_key", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("tx_origin", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("invalid_parent", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("valid_delegate", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("retired_root", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("invalid_duplicate_tokens", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("invalid_allow_any_with_scopes", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("scope_invalid", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("block_timestamp", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+    ],
+    ops: &[
+        ("authorize_key", &[Ty::Address, Ty::Address, Ty::U256, Ty::U256, Ty::U256]),
+        ("authorize_key_with_witness", &[Ty::Address, Ty::Address, Ty::U256, Ty::U256, Ty::U256, Ty::Bytes32]),
+        ("set_transaction_key", &[Ty::Address]),
+        ("set_tx_origin", &[Ty::Address]),
+        ("apply_limit", &[Ty::Bytes32, Ty::Address, Ty::U256, Ty::U64]),
+        ("burn_key_authorization_witness", &[Ty::Address, Ty::Bytes32]),
+        ("revoke_key", &[Ty::Address, Ty::Address]),
+        ("update_spending_limit", &[Ty::Address, Ty::Address, Ty::Bytes32, Ty::Address, Ty::U256]),
+        ("set_allowed_calls", &[Ty::Address, Ty::Address, Ty::Bytes32, Ty::Address]),
+        ("remove_allowed_calls", &[Ty::Address, Ty::Address, Ty::Bytes32, Ty::Address]),
+        ("authorize_transfer", &[Ty::Address, Ty::Bytes32, Ty::Address, Ty::U256, Ty::U256]),
+        ("authorize_approve", &[Ty::Address, Ty::Bytes32, Ty::Address, Ty::U256, Ty::U256, Ty::U256]),
+        ("refund_spending_limit", &[Ty::Address, Ty::Bytes32, Ty::Address, Ty::U256]),
+    ],
+};
+
+/// examples/precompiles/tip20_factory.tl
+pub const TIP20_FACTORY: Table = Table {
+    states: &[
+        ("is_tip20", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("derived_id", StateKind::Map2, [Ty::Address, Ty::Bytes32], true),
+        ("quote_has_prefix", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("quote_is_zero", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("target_has_prefix", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("usd_token", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("logo_uri_too_long", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+        ("logo_uri_invalid", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+    ],
+    ops: &[
+        ("create_token", &[Ty::Address, Ty::Bytes32, Ty::U64, Ty::U64, Ty::Bytes32]),
+        ("create_token_with_logo", &[Ty::Address, Ty::Bytes32, Ty::U64, Ty::U64, Ty::Bytes32, Ty::Bytes32]),
+        ("create_token_reserved_address", &[Ty::U64, Ty::U64, Ty::Bytes32]),
+    ],
+};
+
+/// examples/precompiles/address_registry.tl
+pub const ADDRESS_REGISTRY: Table = Table {
+    states: &[
+        ("registered", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("master_of", StateKind::Map2, [Ty::U64, Ty::Address], false),
+        ("valid_master", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("pow_ok", StateKind::Map2, [Ty::Address, Ty::Bytes32], true),
+        ("master_id_of", StateKind::Map2, [Ty::Address, Ty::Bytes32], true),
+    ],
+    ops: &[("register_virtual_master", &[Ty::Address, Ty::Bytes32, Ty::U64])],
+};
+
+/// examples/precompiles/receive_policy_guard.tl
+pub const RECEIVE_POLICY_GUARD: Table = Table {
+    states: &[
+        ("nonce", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("balances", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("escrowed", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("receipt_key", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("receipt_invalid", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("receiver_invalid", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("is_recovery_authority", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("token_paused", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("virtual_destination_invalid", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("destination_invalid", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("release_forbidden", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("spending_limit_exceeded", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("may_burn_blocked", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("owner_may_send", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+    ],
+    ops: &[
+        ("store_blocked", &[Ty::Bytes32, Ty::U256, Ty::U256, Ty::U256]),
+        ("claim", &[Ty::Address, Ty::Address, Ty::Bytes32]),
+        ("burn_blocked_receipt", &[Ty::Address, Ty::Bytes32]),
+    ],
+};
+
+/// examples/precompiles/configurable_account.tl
+pub const CONFIGURABLE_ACCOUNT: Table = Table {
+    states: &[
+        ("configurable", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("config_version", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("tx_origin", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("directly_authorized_account", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("upgrade_eligibility", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("current_matches", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("next_config_invalid", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("next_bad_owner", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("next_too_many_owners", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("next_bad_threshold", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("next_bad_weight", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("next_duplicate_owner", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("next_bad_order", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("next_hash_invalid", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("invalid_code", StateKind::Map1, [Ty::Address, Ty::U256], true),
+    ],
+    ops: &[
+        ("update_config", &[Ty::Address, Ty::U64]),
+        ("set_authority", &[Ty::Address, Ty::Address, Ty::U64]),
+        ("upgrade_account", &[Ty::Address]),
+        ("register", &[Ty::Address, Ty::U64]),
+    ],
+};
+
+/// examples/precompiles/current_committee.tl
+pub const CURRENT_COMMITTEE: Table = Table {
+    states: &[
+        ("epoch", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("ids", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+    ],
+    ops: &[("set_committee_members", &[Ty::Address, Ty::U64, Ty::Bytes32])],
+};
+
+/// examples/precompiles/zone_factory.tl
+pub const ZONE_FACTORY: Table = Table {
+    states: &[
+        ("owner", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("next_zone_id", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("zone_config", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("is_tip20", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("transfer_policy_set", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("metadata_too_long", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("closed_loop_invalid", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+        ("admin_zero", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+        ("sequencer_set_invalid", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+    ],
+    ops: &[
+        ("transfer_ownership", &[Ty::Address, Ty::Address]),
+        ("create_zone", &[Ty::Address, Ty::Address, Ty::Bytes32]),
+    ],
+};
+
+
+/// examples/precompiles/validator_config_v2.tl
+pub const VALIDATOR_CONFIG_V2: Table = Table {
+    states: &[
+        ("owner", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("is_init", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("validator_count", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("active_count", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("v_pubkey", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("v_ingress", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("v_egress", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("v_fee", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("v_active_idx", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("v_deactivated", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("v_live", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("addr_index", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("addr_active", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("pubkey_index", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("ingress_holder", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("cfg", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("env", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("endpoint_error", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+        ("signature_error", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+        ("v1_config", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("v1_is_owner", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("v1_at", StateKind::Map2, [Ty::U64, Ty::Address], true),
+        ("v1_ingress_is", StateKind::Map2, [Ty::U64, Ty::Bytes32], true),
+        ("v1_record", StateKind::Map2, [Ty::U64, Ty::Bytes32], true),
+    ],
+    ops: &[
+        ("initialize", &[Ty::Address]),
+        ("add_validator", &[Ty::Address, Ty::Address, Ty::Bytes32, Ty::Bytes32, Ty::Bytes32, Ty::Bytes32]),
+        ("transfer_ownership", &[Ty::Address, Ty::Address]),
+        ("set_network_identity_rotation_epoch", &[Ty::Address, Ty::U64]),
+        ("deactivate_validator", &[Ty::Address, Ty::U64, Ty::Address, Ty::U64]),
+        ("rotate_validator", &[Ty::Address, Ty::U64, Ty::Bytes32, Ty::Bytes32, Ty::Bytes32, Ty::Address]),
+        ("set_fee_recipient", &[Ty::Address, Ty::U64, Ty::Bytes32, Ty::Address]),
+        ("set_ip_addresses", &[Ty::Address, Ty::U64, Ty::Bytes32, Ty::Bytes32, Ty::Address]),
+        ("transfer_validator_ownership", &[Ty::Address, Ty::U64, Ty::Address, Ty::Address]),
+        ("migrate_validator", &[Ty::Address, Ty::U64, Ty::Address, Ty::Bytes32, Ty::Bytes32]),
+        ("initialize_if_migrated", &[Ty::Address]),
+    ],
+};
+
+/// examples/precompiles/storage_credits.tl
+pub const STORAGE_CREDITS: Table = Table {
+    states: &[
+        ("credits", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("credit_mode", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("budget", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("pending_refunds", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("non_creditable", StateKind::Map2, [Ty::Address, Ty::Bytes32], true),
+        ("minting_enabled", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+    ],
+    ops: &[
+        ("set_mode", &[Ty::Address, Ty::U256]),
+        ("set_budget", &[Ty::Address, Ty::U64]),
+        ("end_budget", &[Ty::Address]),
+        ("sstore_clear", &[Ty::Address, Ty::Bytes32]),
+        ("sstore_create", &[Ty::Address]),
+    ],
+};
+
+/// examples/precompiles/tip20_channel_reserve.tl
+pub const TIP20_CHANNEL_RESERVE: Table = Table {
+    states: &[
+        ("balance", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("held", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("reserve_balance", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("ch_open", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("settled", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("escrow", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("headroom", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("close_requested_at", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("opened_this_tx", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
+        ("storage_credits", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("paused", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("may_receive", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("transfer_forbidden", StateKind::Map2, [Ty::Address, Ty::Address], true),
+        ("receive_blocked", StateKind::Map2, [Ty::Address, Ty::Address], true),
+        ("invalid_recipient", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("reserved_recipient", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("invalid_payee", StateKind::Map2, [Ty::Address, Ty::Address], true),
+        ("is_zero", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("signer_retired", StateKind::Map2, [Ty::Address, Ty::Address], true),
+        ("open_context_unset", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("voucher_ok", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+        ("capture_above_voucher", StateKind::Map1, [Ty::Bytes32, Ty::U256], true),
+        ("now", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+    ],
+    ops: &[
+        ("mint", &[Ty::Address, Ty::U256]),
+        ("open", &[Ty::Address, Ty::Address, Ty::Address, Ty::Address, Ty::Bytes32, Ty::U256]),
+        ("settle", &[Ty::Address, Ty::Address, Ty::Address, Ty::Address, Ty::Bytes32, Ty::U256]),
+        ("top_up", &[Ty::Address, Ty::Address, Ty::Address, Ty::Address, Ty::Bytes32, Ty::U256]),
+        ("request_close", &[Ty::Address, Ty::Address, Ty::Bytes32]),
+        ("close", &[Ty::Address, Ty::Address, Ty::Address, Ty::Address, Ty::Bytes32, Ty::U256]),
+        ("withdraw", &[Ty::Address, Ty::Address, Ty::Bytes32]),
+    ],
+};
+

@@ -67,8 +67,10 @@ impl Table {
 }
 
 impl Program {
+    /// The op of a name word: a name of more than 32 bytes travels as its
+    /// first 32 (set_network_identity_rotation_epoch), as the drivers match it.
     pub fn op(&self, name: &str) -> Option<usize> {
-        self.ops.iter().position(|o| o.name == name)
+        self.ops.iter().position(|o| o.name == name || (name.len() == 32 && o.name.starts_with(name)))
     }
 
     pub fn state(&self, name: &str) -> Option<usize> {
@@ -84,6 +86,17 @@ pub fn program(name: &str) -> Option<Program> {
         "tip403_registry" => &crate::tables::TIP403_REGISTRY,
         "nonce" => &crate::tables::NONCE,
         "validator_config" => &crate::tables::VALIDATOR_CONFIG,
+        "stablecoin_dex" => &crate::tables::STABLECOIN_DEX,
+        "account_keychain" => &crate::tables::ACCOUNT_KEYCHAIN,
+        "tip20_factory" => &crate::tables::TIP20_FACTORY,
+        "address_registry" => &crate::tables::ADDRESS_REGISTRY,
+        "receive_policy_guard" => &crate::tables::RECEIVE_POLICY_GUARD,
+        "configurable_account" => &crate::tables::CONFIGURABLE_ACCOUNT,
+        "current_committee" => &crate::tables::CURRENT_COMMITTEE,
+        "zone_factory" => &crate::tables::ZONE_FACTORY,
+        "validator_config_v2" => &crate::tables::VALIDATOR_CONFIG_V2,
+        "storage_credits" => &crate::tables::STORAGE_CREDITS,
+        "tip20_channel_reserve" => &crate::tables::TIP20_CHANNEL_RESERVE,
         _ => return None,
     };
     Some(t.program())
