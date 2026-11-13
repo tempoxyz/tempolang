@@ -38,13 +38,45 @@
 // Instances: SX_NI voters live side by side (for the DST); sx_select(i)
 // picks the one every other function works on.
 //
-// Hooks (defined by the node, or by a stub driver):
-//   node_propose(parent, view, out) -> 1 wrote a 32-byte digest at out, 0 none
+// Hooks (defined by the node, or by a stub driver; frozen with node2):
+//   node_propose(parent, view, ts_ms, out) -> 1 wrote a 32-byte digest at
+//                                   out, 0 none (ts_ms: the handler's now)
 //   node_verify(parent, digest)     -> 1 ok, 0 invalid, 2 pending
 //   node_certify(digest)            -> 1 ok, 0 nullify the view, 2 pending
-//   node_finalized(digest, view, cert, certlen) -> 0
+//   node_block(digest, bytes, len)  -> 0: block bytes for digest arrived
+//                                   (sx_on_block passes them on)
+//   node_finalized(digest, epoch, view, cert, certlen) -> 0; cert is the
+//                                   finalization certificate's bytes as
+//                                   sx_on_cert got them, or 0 when the voter
+//                                   holds none (finalized by votes, or an
+//                                   ancestor): the node fetches it
 //   journal_persist(addr, len)      -> 0 (durable once it returns)
-// Digests are addresses of 32 bytes.
+// Before each node_verify, node_certify and node_propose call the voter sets
+// sx_hook_epoch, sx_hook_view, sx_hook_parent_view and sx_hook_leader (the
+// view's leader as a participant index; the voter itself for node_propose),
+// and sx_participant_pk(i, out) copies participant i's 32-byte ed25519 key
+// from the table sx_participants(inst, pks) installed, so the node can check
+// a block's TempoConsensusContext (epoch, view, parent_view, proposer) as
+// tempo's verify_header does and build it when proposing.
+// Digests are addresses of 32 bytes. A pending (2) verify or certify never
+// blocks: the proposal stays unverified (or the notarization uncertified)
+// and the hook is asked again on the next sx_on_vote, sx_on_cert,
+// sx_on_block, sx_on_seed or sx_on_timeout, before a timeout nullifies.
+//
+// Leader election (sx_elector): Tempo runs commonware's elector::Random
+// with Sha256 (crates/consensus/src/epoch/manager/actor.rs; V0 before T12,
+// V1 from T12). View 1's leader is (epoch + 1) mod n; the leader of view
+// v + 1 is modulo(seed, n) (V0) or modulo(sha256(seed), n) (V1), where seed
+// is the 48-byte compressed VRF seed signature of view v's certificate
+// (commonware sets it from the first notarization, nullification or
+// finalization of v; the seed is the threshold signature of the round, the
+// same in all three) and modulo reads the bytes big-endian. sx_on_cert
+// takes it from the certificate bytes (the commonware encoding ends with
+// the vote and seed signatures, 48 bytes each); sx_on_seed takes one the
+// node recovered from votes. Until it is known the view has no leader:
+// nobody is taken as its proposer and the view times out. SX_EL_RR, the
+// round-robin (v + loff) mod n, is the model's leader (proto/simplex.tl)
+// and drives the differential DST.
 
 const SX_NI = 4;
 const SX_NMAX = 16;
@@ -55,6 +87,16 @@ const SX_OBMAX = 64;
 const SX_RETX = 4;
 const SX_JREC = 64;
 const SX_JCAP = 1048576;
+// Finalization certificate bytes kept per view slot (larger ones are not
+// kept: node_finalized then gets cert = 0).
+const SX_CMAX = 256;
+const SX_SEEDLEN = 48;
+const SX_NOLEADER = 18446744073709551615;
+
+// Leader election (sx_elect per instance).
+const SX_EL_RR = 0;
+const SX_EL_V0 = 1;
+const SX_EL_V1 = 2;
 
 const SX_NOTARIZE = 0;
 const SX_NULLIFY = 1;
@@ -89,6 +131,7 @@ var sx_passive: [u64; SX_NI];
 var sx_epoch: [u64; SX_NI];
 var sx_loff: [u64; SX_NI];
 var sx_tmo: [u64; SX_NI];
+var sx_elect: [u64; SX_NI];
 
 // Per instance state.
 var sx_view: [u64; SX_NI];
@@ -110,9 +153,14 @@ var sv_mynull: [u64; 256];
 var sv_myfin: [u64; 256];
 var sv_certify: [u64; 256];
 var sv_rep: [u64; 256];
-// Per proposal (slot * SX_P + k).
+// Leader + 1 of the view (0: not known yet; Random electors only).
+var sv_leader: [u64; 256];
+// Length of the finalization certificate kept at sx_cert + slot * SX_CMAX.
+var sv_certlen: [u64; 256];
+// Per proposal (slot * SX_P + k). A proposal counts as proposed when the
+// view's leader voted notarize for it (vt_notar), checked when it is read,
+// so a leader learned later (a seed) applies to votes already received.
 var sp_parent: [u64; 8192];
-var sp_prop: [u64; 8192];
 var sp_ver: [u64; 8192];
 // Per vote (slot * SX_NMAX + signer): proposal index + 1, or 1 for nullify.
 var vt_notar: [u64; 4096];
@@ -126,6 +174,7 @@ var sx_findig: u64;
 var sx_jbuf: u64;
 var sx_jlen: [u64; SX_NI];
 var sx_tmp: u64;
+var sx_cert: u64;
 
 // Outbound queue (the last handler's own votes, in order).
 var sx_ob_n: u64;
@@ -151,6 +200,8 @@ fn sx_mem_init() -> u64 {
     sx_ob_dig = arena_alloc(SX_OBMAX * 32);
     sx_fin_dig = arena_alloc(SX_OBMAX * 32);
     sx_mem = arena_alloc(SX_NI * 32);
+    sx_cert = arena_alloc(SX_NI * SX_W * SX_CMAX);
+    sx_pks = arena_alloc(SX_NI * SX_NMAX * 32);
     sx_ready = 1;
     return 0;
 }
@@ -192,8 +243,53 @@ fn sx_quorum() -> u64 {
     return sx_n[sx_inst] - sx_f();
 }
 
+// commonware_utils::modulo: the bytes as a big-endian integer, mod n.
+fn sx_modulo(a: u64, len: u64, n: u64) -> u64 {
+    let r = 0;
+    let i = 0;
+    while i < len fuel 64 {
+        r = ((r << 8) | load8(a + i)) % n;
+        i = i + 1;
+    }
+    return r;
+}
+
+// elector::Random::select_leader for a 48-byte seed signature, n < 2^32
+// (version SX_EL_V0 or SX_EL_V1).
+fn sx_elect_seed(mode: u64, seed: u64, n: u64) -> u64 {
+    if mode == SX_EL_V0 {
+        return sx_modulo(seed, SX_SEEDLEN, n);
+    }
+    sha256_to(seed, SX_SEEDLEN, sx_tmp + 128);
+    return sx_modulo(sx_tmp + 128, 32, n);
+}
+
+// Leader of view v, or SX_NOLEADER while its seed is unknown.
 fn sx_leader(v: u64) -> u64 {
-    return (v + sx_loff[sx_inst]) % sx_n[sx_inst];
+    let n = sx_n[sx_inst];
+    if sx_elect[sx_inst] == SX_EL_RR {
+        return (v + sx_loff[sx_inst]) % n;
+    }
+    if v == 1 {
+        return wadd(sx_epoch[sx_inst], 1) % n;
+    }
+    let s = sx_slot(v);
+    if s == SX_W * SX_NI || sv_leader[s] == 0 {
+        return SX_NOLEADER;
+    }
+    return sv_leader[s] - 1;
+}
+
+// Proposal k of slot s was proposed: the view's leader voted notarize for it.
+fn sx_proposed_by_leader(s: u64, k: u64) -> u64 {
+    let l = sx_leader(sv_view[s]);
+    if l >= SX_NMAX {
+        return 0;
+    }
+    if vt_notar[s * SX_NMAX + l] == k + 1 {
+        return 1;
+    }
+    return 0;
 }
 
 fn sx_genesis() -> u64 {
@@ -220,6 +316,8 @@ fn sx_slot_clear(s: u64, v: u64) -> u64 {
     sv_myfin[s] = 0;
     sv_certify[s] = 0;
     sv_rep[s] = 0;
+    sv_leader[s] = 0;
+    sv_certlen[s] = 0;
     let i = 0;
     while i < SX_NMAX fuel SX_NMAX {
         vt_notar[s * SX_NMAX + i] = 0;
@@ -267,7 +365,6 @@ fn sx_find_prop(s: u64, parent: u64, dig: u64, add: u64) -> u64 {
     k = sv_np[s];
     sv_np[s] = k + 1;
     sp_parent[s * SX_P + k] = parent;
-    sp_prop[s * SX_P + k] = 0;
     sp_ver[s * SX_P + k] = 0;
     sx_copy(sx_pdig(s, k), dig, 32);
     return k + 1;
@@ -380,6 +477,45 @@ fn sx_parent_ok(s: u64, k: u64) -> u64 {
         w = w + 1;
     }
     return pd;
+}
+
+// --- hook context ---------------------------------------------------------
+
+var sx_hook_epoch: u64;
+var sx_hook_view: u64;
+var sx_hook_parent_view: u64;
+var sx_hook_leader: u64;
+var sx_pks: u64;
+var sx_npks: [u64; SX_NI];
+
+fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
+    sx_hook_epoch = sx_epoch[sx_inst];
+    sx_hook_view = v;
+    sx_hook_parent_view = pv;
+    sx_hook_leader = leader;
+    return 0;
+}
+
+// The epoch's participants of instance i: n 32-byte ed25519 public keys at
+// pks, in commonware's participant order (sorted keys: the elector's index).
+fn sx_participants(i: u64, pks: u64, n: u64) -> u64 {
+    sx_mem_init();
+    if n > SX_NMAX {
+        return 0;
+    }
+    sx_copy(sx_pks + i * SX_NMAX * 32, pks, n * 32);
+    sx_npks[i] = n;
+    return 1;
+}
+
+// Participant i's key (32 bytes) of the selected instance at out: 1, or 0
+// when i is not in the table.
+fn sx_participant_pk(i: u64, out: u64) -> u64 {
+    if i >= sx_npks[sx_inst] {
+        return 0;
+    }
+    sx_copy(out, sx_pks + (sx_inst * SX_NMAX + i) * 32, 32);
+    return 1;
 }
 
 // --- journal and outbound -------------------------------------------------
@@ -520,10 +656,11 @@ fn sx_try_notarize(s: u64) -> u64 {
     let k = 0;
     while k < sv_np[s] fuel SX_P {
         let i = s * SX_P + k;
-        if sp_prop[i] == 1 && sp_ver[i] != 3 {
+        if sp_ver[i] != 3 && sx_proposed_by_leader(s, k) == 1 {
             let pd = sx_parent_ok(s, k);
             if pd != 0 {
                 if sp_ver[i] == 0 || sp_ver[i] == 2 {
+                    sx_set_hook(sv_view[s], sp_parent[i], sx_leader(sv_view[s]));
                     let r = node_verify(pd, sx_pdig(s, k));
                     if r == 1 {
                         sp_ver[i] = 1;
@@ -544,7 +681,7 @@ fn sx_try_notarize(s: u64) -> u64 {
 }
 
 fn sx_try_propose(v: u64, s: u64) -> u64 {
-    if sx_leader(v) != sx_me[sx_inst] || sx_proposed[sx_inst] >= v || sv_mynull[s] != 0 {
+    if sx_leader(v) != sx_me[sx_inst] || sx_proposed[sx_inst] >= v || sv_mynull[s] != 0 || sv_mynotar[s] != 0 {
         return 0;
     }
     let pv = sx_pick_parent(v);
@@ -555,7 +692,8 @@ fn sx_try_propose(v: u64, s: u64) -> u64 {
     if pd == 0 {
         return 0;
     }
-    if node_propose(pd, v, sx_tmp) != 1 {
+    sx_set_hook(v, pv, sx_me[sx_inst]);
+    if node_propose(pd, v, sx_now[sx_inst], sx_tmp) != 1 {
         return 0;
     }
     sx_proposed[sx_inst] = v;
@@ -563,7 +701,6 @@ fn sx_try_propose(v: u64, s: u64) -> u64 {
     if k1 == 0 {
         return 0;
     }
-    sp_prop[s * SX_P + k1 - 1] = 1;
     sp_ver[s * SX_P + k1 - 1] = 1;
     return sx_vote_notarize(s, k1 - 1);
 }
@@ -604,7 +741,13 @@ fn sx_report(v: u64) -> u64 {
         if sx_fin_n < SX_OBMAX {
             sx_fin_view[sx_fin_n] = sv_view[ps];
             sx_copy(sx_fin_dig + sx_fin_n * 32, sx_dig + pi * 32, 32);
-            node_finalized(sx_fin_dig + sx_fin_n * 32, sv_view[ps], 0, 0);
+            let ca = 0;
+            let cl = 0;
+            if ps == s && sv_certlen[s] != 0 {
+                ca = sx_cert + s * SX_CMAX;
+                cl = sv_certlen[s];
+            }
+            node_finalized(sx_fin_dig + sx_fin_n * 32, sx_epoch[sx_inst], sv_view[ps], ca, cl);
             sx_fin_n = sx_fin_n + 1;
         }
         sx_fin_total[sx_inst] = sx_fin_total[sx_inst] + 1;
@@ -652,6 +795,7 @@ fn sx_step() -> u64 {
             }
             if sx_passive[sx_inst] == 0 && sv_myfin[s] == 0 && nl == 0 {
                 if sv_certify[s] == 0 || sv_certify[s] == 2 {
+                    sx_set_hook(v, sp_parent[s * SX_P + k], sx_leader(v));
                     let r = node_certify(sx_pdig(s, k));
                     if r == 1 {
                         sv_certify[s] = 1;
@@ -756,9 +900,6 @@ fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64,
                 return 0;
             }
             vt_notar[i] = k1;
-            if signer == sx_leader(v) {
-                sp_prop[s * SX_P + k1 - 1] = 1;
-            }
         } else {
             if vt_fin[i] != 0 && vt_fin[i] != k1 {
                 sx_fault(SX_F_EQUIV);
@@ -772,9 +913,26 @@ fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64,
     return sx_ob_n;
 }
 
+// The leader of view v + 1 from view v's seed signature (48 bytes at seed),
+// for the Random electors; the first seed of a view wins (they are equal).
+fn sx_seed(v: u64, seed: u64) -> u64 {
+    if sx_elect[sx_inst] == SX_EL_RR {
+        return 0;
+    }
+    let s = sx_claim(v + 1);
+    if s == SX_W * SX_NI || sv_leader[s] != 0 {
+        return 0;
+    }
+    sv_leader[s] = sx_elect_seed(sx_elect[sx_inst], seed, sx_n[sx_inst]) + 1;
+    return 1;
+}
+
 // A certificate that already passed verification: kind SX_NOTARIZE
-// (notarization), SX_NULLIFY (nullification) or SX_FINALIZE (finalization).
-fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
+// (notarization), SX_NULLIFY (nullification) or SX_FINALIZE (finalization),
+// with its commonware-encoded bytes (cert, certlen; cert = 0 when the caller
+// has none). The bytes end with the seed signature, which sets the leader
+// of view v + 1; a finalization's bytes are kept for node_finalized.
+fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -804,7 +962,33 @@ fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64) ->
         if kind == SX_FINALIZE && sv_cfin[s] == 0 {
             sv_cfin[s] = k1;
         }
+        if kind == SX_FINALIZE && cert != 0 && certlen <= SX_CMAX && sv_certlen[s] == 0 && sv_cfin[s] == k1 {
+            sx_copy(sx_cert + s * SX_CMAX, cert, certlen);
+            sv_certlen[s] = certlen;
+        }
     }
+    if cert != 0 && certlen >= 2 * SX_SEEDLEN {
+        sx_seed(v, cert + certlen - SX_SEEDLEN);
+    }
+    sx_step();
+    return sx_ob_n;
+}
+
+// A seed signature of view v (48 bytes) the node recovered from 2f+1 votes'
+// partial seed signatures (commonware's batcher does this when it builds a
+// certificate): sets the leader of view v + 1.
+fn sx_on_seed(now: u64, v: u64, seed: u64) -> u64 {
+    sx_begin(now);
+    sx_seed(v, seed);
+    sx_step();
+    return sx_ob_n;
+}
+
+// Block bytes for digest arrived (from the network or the node's store):
+// handed to node_block, then pending verifications are asked again.
+fn sx_on_block(now: u64, digest: u64, bytes: u64, len: u64) -> u64 {
+    sx_begin(now);
+    node_block(digest, bytes, len);
     sx_step();
     return sx_ob_n;
 }
@@ -828,6 +1012,9 @@ fn sx_rebroadcast(s: u64) -> u64 {
 // later deadline in the same view, retransmit its own votes.
 fn sx_on_timeout(now: u64) -> u64 {
     sx_begin(now);
+    // Ask pending verifications and certifications again first: one that
+    // resolved may move the view on before its deadline nullifies it.
+    sx_step();
     let v = sx_view[sx_inst];
     let s = sx_claim(v);
     if s == SX_W * SX_NI {
@@ -892,6 +1079,7 @@ fn sx_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u6
     sx_epoch[i] = epoch;
     sx_loff[i] = loff;
     sx_tmo[i] = tmo;
+    sx_elect[i] = SX_EL_RR;
     sx_now[i] = 0;
     sx_jlen[i] = 0;
     sx_fin_total[i] = 0;
@@ -902,6 +1090,13 @@ fn sx_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u6
     sx_fin_n = 0;
     sx_enter(1);
     sx_deadline[i] = tmo;
+    return 0;
+}
+
+// Leader election of instance i (SX_EL_RR, SX_EL_V0 or SX_EL_V1), after
+// sx_init; Tempo's voter uses SX_EL_V0 / SX_EL_V1 (by the epoch's hardfork).
+fn sx_elector(i: u64, mode: u64) -> u64 {
+    sx_elect[i] = mode;
     return 0;
 }
 

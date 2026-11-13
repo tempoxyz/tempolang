@@ -151,14 +151,18 @@ fn ob_msg(cert: u64) -> u64 {
     }
     sx_select(0);
     if cert == 1 {
-        sx_on_cert(ob_n_in, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload);
+        sx_on_cert(ob_n_in, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload, ob_tmp, n);
     } else {
         sx_on_vote(ob_n_in, cw_kind, cw_signer, cw_epoch, cw_view, cw_parent, cw_payload);
     }
     return 0;
 }
 
-fn node_propose(parent: u64, view: u64, out: u64) -> u64 {
+fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    return 0;
+}
+
+fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return 0;
 }
 
@@ -170,7 +174,7 @@ fn node_certify(digest: u64) -> u64 {
     return 1;
 }
 
-fn node_finalized(digest: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     ob_n_fin = ob_n_fin + 1;
     put('f'); put('i'); put('n'); put(' ');
     put_num(view); put(' ');
