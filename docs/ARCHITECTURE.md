@@ -1090,7 +1090,26 @@ above the target back (marking them dirty), `state_root` brings the tries
 to it (checked against the block header's root) and `sfh_home` writes the
 after values forward again (the head's root must come back, else exit 93).
 On the dev chain a proof 120 blocks back costs about 5 ms; a block whose
-records the ring overwrote answers "state unavailable". The
+records the ring overwrote answers "state unavailable". Calls and state
+reads at an older block use the same positioning (`node/rpc.tl` rh_goto,
+from the block param of eth_call, eth_estimateGas, eth_createAccessList,
+trace_call, trace_callMany, debug_traceCall, eth_getCode, eth_getStorageAt
+and eth_getTransactionCount): within the 5000-block window the state is
+positioned at the block (its root checked), imp_env becomes that block's
+env (number, timestamp, base fee, fork), the request runs as it does at the
+head, and rpc_one goes home after it; beyond the window, on the witness
+build or past the ring it answers "historical state unavailable" as
+before, and an unknown hash or a future number reth's -32001 "block not
+found: ..". tests/node/rpc's devnet_dev `hist_*` files
+(`scripts/node-rpc/hist_queries.sh`, tempo v1.18.3's answers on the
+imported chain) hold 3226 such requests (each block's first and last
+transaction as a call at the block and its parent through all six call
+methods, each block's transactions as one trace_callMany at its parent,
+the senders' and targets' state, block ids by number, bare hash,
+{blockHash}, {blockNumber} and earliest, unknown and future blocks): 3226
+match. 500 eth_call transfers cost 0.03 ms each at 1 block back, 0.10 ms
+at 25, 0.24 ms at 60 and 0.42 ms at 119 over 0.02 ms at the head (the
+records written back and forth plus two state_root walks). The
 witness build (`rpc_proof_sparse.tl`) walks the head block's post-state
 trie, which `state_store.tl` keeps after the block's state_root (the parent
 trie of its W lines with the block's writes applied, until the next block

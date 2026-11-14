@@ -10,9 +10,9 @@
 //   debug_traceCall [call, block, opts]   (opts.stateOverrides, blockOverrides)
 //   trace_call      [call, types, block, stateOverrides, blockOverrides]
 //   trace_callMany  [[[call, types], ...], block]   (below)
-// The follower keeps the head state only: another block answers
-// "historical state unavailable" (eth_call's answer), an unknown one
-// reth's not-found error.
+// An older block runs on the state positioned there (node/rpc.tl rh_goto,
+// as eth_call); one the history does not reach answers "historical state
+// unavailable", an unknown one reth's not-found error.
 
 var rn_dtCall: [u8; 16] = "debug_traceCall";
 var rn_trCall: [u8; 16] = "trace_call";
@@ -58,7 +58,7 @@ fn trc_block(i: u64, nf: u64) -> u64 {
     if i >= rpc_np || (rpc_pl[i] == 4 && load8(rpc_pa[i]) == 'n') {
         return 0;
     }
-    let s = rpc_sel_tag(rpc_pa[i], rpc_pl[i]);
+    let s = rpc_sel_id(rpc_pa[i], rpc_pl[i]);
     if rpc_bad == 1 {
         return rpc_inv();
     }
@@ -69,7 +69,7 @@ fn trc_block(i: u64, nf: u64) -> u64 {
         return trc_nf(nf);
     }
     if rpc_sel_num != rs_head {
-        return rpc_fail(1, 32000, rm_hist);
+        return rh_goto(s, rpc_sel_num);       // node/rpc.tl's historical state
     }
     return 0;
 }

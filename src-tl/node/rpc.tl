@@ -1681,18 +1681,100 @@ fn rpc_head_state(i: u64) -> u64 {
         return rpc_fail(1, 32000, rm_nostate);
     }
     if i < rpc_np {
-        let s = rpc_sel_tag(rpc_pa[i], rpc_pl[i]);
+        let s = rpc_sel_id(rpc_pa[i], rpc_pl[i]);
         if rpc_bad == 1 {
             return rpc_inv();
         }
-        if s == RS_NONE && rpc_sel_hash == 1 {
-            return rpc_fail(1, 32000, rm_unknown_block);
+        if s == RS_NONE && (rpc_sel_hash == 1 || rpc_sel_num > rs_head) {
+            return rh_nf();
         }
         if rpc_sel_num != rs_head {
-            return rpc_fail(1, 32000, rm_hist);
+            return rh_goto(s, rpc_sel_num);
         }
     }
     return 0;
+}
+
+// A block id (reth's BlockId): a tag, number or {"blockHash"|"blockNumber"}
+// as rpc_sel_tag reads it, or a bare 32-byte hash.
+fn rpc_sel_id(a: u64, n: u64) -> u64 {
+    if n == 68 && load8(a) == '"' && load8(a + 1) == '0' && (load8(a + 2) == 'x' || load8(a + 2) == 'X') {
+        rpc_sel_hash = 1;
+        rpc_sel_pend = 0;
+        let s = rpc_sel_hashv(a, n);
+        if s != RS_NONE {
+            rpc_sel_num = load64(rs_rec(s));
+        }
+        return s;
+    }
+    return rpc_sel_tag(a, n);
+}
+
+// reth's -32001 "block not found: <number>" / "block not found: hash <hash>"
+// for the block rpc_sel_id did not find.
+fn rh_nf() -> u64 {
+    pf_buf_init();
+    let m = pf_cat(0, rm_pf_nf);
+    if rpc_sel_hash == 1 {
+        m = pf_cat(m, rm_pf_hash);
+        m = pf_cat_hex(m, rs_tmp, 32);
+    } else {
+        m = pf_cat_qty(m, rpc_sel_num);
+    }
+    return rpc_fail_buf(1, 32001, pf_msg, m);
+}
+
+// Historical state. A state read or call at an older block within
+// PF_WINDOW of the head (eth_getBalance, eth_getCode, eth_getStorageAt,
+// eth_getTransactionCount, eth_call, eth_estimateGas, eth_createAccessList,
+// trace_call, trace_callMany, debug_traceCall) runs on the state positioned
+// at that block, as eth_getProof does (node/rpc_proof.tl's seam: pf_goto
+// writes the history ring's before values back and checks the header's
+// root; the witness build answers unavailable), with that block's env in
+// imp_env (so the call's simulated block is the one after it, with its
+// number, timestamp, base fee and fork). rpc_one goes back to the head after
+// each request (rh_home). Anything the history does not reach answers
+// "historical state unavailable", as before.
+var rh_on: u64;
+var rh_env: [u8; 256];          // the head's env, put back by rh_home
+var rh_hf: u64;
+var rpc_n_hist: u64;            // requests answered at an older block (stats)
+
+// Positions the state at block b (slot s): 0 done, else 1 with the error set.
+fn rh_goto(s: u64, b: u64) -> u64 {
+    if b == rs_head {
+        return 0;
+    }
+    if rh_on == 1 || s == RS_NONE || b > rs_head || rs_head - b > PF_WINDOW {
+        return rpc_fail(1, 32000, rm_hist);
+    }
+    let save = pn;
+    if rpc_open(s) == 0 {
+        pn = save;
+        return rpc_fail(1, 32000, rm_hist);
+    }
+    let hdr = fld(rpc_root, 0);
+    let sr = fld(imp_inner(hdr), 3);
+    if pl[sr] != 32 || pf_ready() != 0 || pf_goto(b, po[sr]) != 0 {
+        pn = save;
+        return rpc_fail(1, 32000, rm_hist);
+    }
+    mem_copy(bufaddr(rh_env), imp_env, BE_SIZE);
+    rh_hf = if_state_hf;
+    imp_block_env(hdr);
+    pn = save;
+    rh_on = 1;
+    rpc_n_hist = rpc_n_hist + 1;
+    return 0;
+}
+
+fn rh_home() -> u64 {
+    if rh_on == 1 {
+        mem_copy(imp_env, bufaddr(rh_env), BE_SIZE);
+        if_state_hf = rh_hf;
+        rh_on = 0;
+    }
+    return pf_home();
 }
 
 var rpc_a20: [u8; 32];
@@ -2297,6 +2379,7 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
             rj_key(rk_result);
             ro_reset();
             r = rpc_dispatch(mo, mn);
+            rh_home();
         }
     }
     if rj_full == 1 {
