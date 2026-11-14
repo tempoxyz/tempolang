@@ -1,0 +1,15 @@
+fn die line 12 cost 3 traps 1 unproven 0 raw 1 @trusted
+fn push line 16 cost 10 traps 3 unproven 0 raw 0 @total
+fn sum line 25 cost 53 traps 5 unproven 0 raw 0 @total
+fn pair line 35 cost 4 traps 6 unproven 0 raw 0 @total
+fn small line 42 cost 4 traps 3 unproven 0 raw 0 @total
+fn lo4 line 51 cost 2 traps 1 unproven 0 raw 0 @total
+fn pick line 55 cost 5 traps 2 unproven 0 raw 0 @total
+fn byte line 59 cost 2 traps 3 unproven 0 raw 0 @total
+fn main line 63 cost 99 traps 6 unproven 4 raw 0
+site 13 kind 15
+site 66 kind 1
+site 66 kind 1
+site 66 kind 1
+site 66 kind 2
+summary fns 9 bounded 9 recursive 0 unbounded 0 bound_attr 0 total_attr 7 traps 30 unproven 4 raw 1 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 1 dropped 0
