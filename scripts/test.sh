@@ -19,11 +19,12 @@
 #   GROUP=a,b  run only these groups (CI runs one per job): core (the
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
-#              and its groups but state_full), state_full, store, val_full,
-#              sync_bench, fin_follow; tlnet runs only when named (its
+#              and its groups but fee and state_full), fee, state_full,
+#              store, val_full, sync_bench, fin_follow; tlnet runs only when named (its
 #              five validators run for minutes: CI gives it its own job)
-#   SHARD=i/n  only the i-th of n slices of src-tl/tests and of the
-#              oracle's traces and mutants (tests/oracle/run.sh)
+#   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
+#              traces and mutants (tests/oracle/run.sh), both balanced by
+#              scripts/weights/, and of store's checks (tests/store/run.sh)
 #   BUILD_JOBS=n  parallel builds (default: the CPU count)
 set -u
 cd "$(dirname "$0")/.."
@@ -290,6 +291,8 @@ fi
 # directory of the programs built above, such as $B/check and $B/tlc).
 # Without NAME.run, NAME runs once with no arguments. TL_HEAVY=1 also runs
 # the lines of NAME.heavy (longer runs, same format).
+# SHARD=i/n splits them by scripts/weights/drivers.txt (scripts/shard.sh):
+# a shard runs its drivers one after another, so their seconds add up.
 B=$T
 drivers=; i=0
 if grp drivers; then
@@ -297,10 +300,13 @@ if grp drivers; then
     [ -f "$fl" ] || continue
     nm=$(basename "$fl" .files)
     want "tests/$nm" || continue
-    i=$((i + 1))
-    case ${SHARD:-} in */*) [ $(( (i - 1) % ${SHARD#*/} + 1 )) = "${SHARD%/*}" ] || continue ;; esac
-    drivers="$drivers $nm"
-  done
+    i=$((i + 1)); echo "$i $nm"
+  done > "$T/drivers.all"
+  case ${SHARD:-} in
+    */*) sh scripts/shard.sh scripts/weights/drivers.txt "${SHARD#*/}" < "$T/drivers.all" > "$T/drivers.map" || exit 1
+      drivers=$(awk -v s="${SHARD%/*}" 'NR == FNR { if ($2 == s) m[$1] = 1; next } $1 in m { print $2 }' "$T/drivers.map" "$T/drivers.all") ;;
+    *) drivers=$(cut -d' ' -f2 "$T/drivers.all") ;;
+  esac
 fi
 for nm in $drivers; do
   { set --; for f in $(bash scripts/list.sh "src-tl/tests/$nm.files"); do set -- "$@" "src-tl/$f"; done
@@ -451,7 +457,7 @@ for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_tx senders s
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
     *) set -- sh "tests/node/$g/run.sh" "$ROOT/tests/crypto/tlc.sh" ;;
   esac
-  case $g in state_full) gg=state_full ;; *) gg=node ;; esac
+  case $g in state_full|fee) gg=$g ;; *) gg=node ;; esac
   [ -d "tests/node/${g%/p384}" ] && grp $gg && want "node/$g" || continue
   l="$T/node_$(echo "$g" | tr / _).log"
   if TL0C="$TL0C" "$@" > "$l" 2>&1; then ok "node/$g ($(tail -n 1 "$l"))"; else bad "node/$g" "$(tail -n 3 "$l" | tr '\n' ' ')"; fi
@@ -466,8 +472,8 @@ done
 if [ -f tests/store/run.sh ] && grp store && want store; then
   kvd=${STORE_KV_DST:-40 2000}
   [ -z "${TL_HEAVY:-}" ] || kvd=${STORE_KV_DST:-200 2000}
-  if TL0C="$TL0C" ORACLE=off JOBS=2 KV_DST="$kvd" sh tests/store/run.sh > "$T/store" 2>&1; then
-    ok "store ($(grep -c -E ' ok| caught|: ok$|ok$' "$T/store") checks)"
+  if TL0C="$TL0C" ORACLE=off JOBS=2 KV_DST="$kvd" SHARD="${SHARD:-}" sh tests/store/run.sh > "$T/store" 2>&1; then
+    ok "store ($(grep -c -E ' ok| caught|: ok$|ok$' "$T/store") checks${SHARD:+, shard $SHARD})"
   else
     bad store "$(grep -E 'FAIL|crashed' "$T/store" | head -n 3 | tr '\n' ' ')"
   fi
