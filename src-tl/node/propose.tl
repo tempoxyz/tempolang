@@ -103,6 +103,11 @@ var vt_propose_code: u64;
 const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
 const PR_MAXTX = 16384;              // selected txs a block (the 300 ms build deadline ends it sooner)
 const PR_TRIES = 24;
+const PR_CC = 4096;                 // selection balance cache entries (power of 2)
+const PR_CC_W = 48;                 // entry: token 20, holder 20, generation 8
+var pr_cck: u64;
+var pr_ccv: u64;                    // PR_CC x 32: the balances
+var pr_ccgen: u64;                  // this selection's generation (0 never used)
 const PR_FUEL = 26;
 var pr_sel: [u64; PR_MAXTX];       // the block's mempool slots, in order
 var pr_sel2: [u64; PR_MAXTX];      // the last build's, to compare
@@ -151,6 +156,7 @@ var pr_selcap: u64;                // the last selection's cap (0: none)
 var vt_n_sel_full: u64;            // selections that stopped with the block full
 var vt_n_sel_cap: u64;             // selections that stopped at the time-fitted cap
 var vt_n_sel_slow: u64;            // selections that stopped at vt_sel_ms
+var vt_n_sel_cc: u64;              // balance reads the selection cache saved
 // Per mempool slot (pr_classify): its sender (pr_hs 1: recovered), its
 // nonce lane (pr_nchk PR_N_*, pr_non the nonce, pr_nkey a 2D key), the 0x76
 // validity window, an expiring nonce's replay hash and the fee check
@@ -298,6 +304,9 @@ fn pr_init() -> u64 {
     pr_tok = arena_alloc(32);
     pr_w = arena_alloc(64);
     pr_bw = arena_alloc(64);
+    pr_cck = arena_alloc(PR_CC * PR_CC_W);
+    pr_ccv = arena_alloc(PR_CC * 32);
+    pr_ccgen = 1;
     hd_aa_init();
     mp_init();
     if vt_fee_recipient == 0 {
@@ -1204,12 +1213,45 @@ fn pr_covers(tok20: u64, holder20: u64, w: u64) -> u64 {
     if hd_is_tip20(tok20) == 0 {
         return 1;                    // not a TIP-20: execution decides
     }
-    hd_map(pr_k, holder20, 20, HD_T20_BALANCES);
-    if state_sload(tok20, pr_k, pr_v) != IF_OK {
-        return 1;
+    // the parent's state does not change within a selection: each
+    // (token, holder) balance is read once (pr_cc_find)
+    let c = pr_cc_find(tok20, holder20);
+    if load64(pr_cck + c * PR_CC_W + 40) != pr_ccgen {
+        hd_map(pr_k, holder20, 20, HD_T20_BALANCES);
+        if state_sload(tok20, pr_k, pr_v) != IF_OK {
+            return 1;
+        }
+        mem_copy(pr_cck + c * PR_CC_W, tok20, 20);
+        mem_copy(pr_cck + c * PR_CC_W + 20, holder20, 20);
+        store64(pr_cck + c * PR_CC_W + 40, pr_ccgen);
+        mem_copy(pr_ccv + c * 32, pr_v, 32);
+    } else {
+        vt_n_sel_cc = vt_n_sel_cc + 1;
     }
-    w_from_be(pr_bw, pr_v, 0, 32);
+    w_from_be(pr_bw, pr_ccv + c * 32, 0, 32);
     return w_lt(pr_bw, w) == 0;
+}
+
+// The balance cache's slot for (tok20, holder20): the entry holding that
+// pair when it is of this selection (pr_ccgen), else the slot to fill (a
+// colliding older pair is overwritten: the cache only saves reads).
+fn pr_cc_find(tok20: u64, holder20: u64) -> u64 {
+    let h = wmul(load64(holder20) ^ load64(holder20 + 12) ^ load64(tok20 + 12), 0x9e3779b97f4a7c15);
+    let c = (h >> 40) & (PR_CC - 1);
+    let i = 0;
+    while i < 4 fuel 4 {
+        let e = pr_cck + c * PR_CC_W;
+        if load64(e + 40) != pr_ccgen {
+            return c;
+        }
+        if mem_eq(e, tok20, 20) == 1 && mem_eq(e + 20, holder20, 20) == 1 {
+            return c;
+        }
+        c = (c + 1) & (PR_CC - 1);
+        i = i + 1;
+    }
+    store64(pr_cck + c * PR_CC_W + 40, 0);
+    return c;
 }
 
 // 1 when TIP-20 tok20's currency at the parent is "USD" (hd_usd_peek).
@@ -1742,6 +1784,7 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
 
 fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_nsel = 0;
+    pr_ccgen = pr_ccgen + 1;            // a new parent: no cached balance holds
     if mp_live == 0 {
         return 0;
     }
