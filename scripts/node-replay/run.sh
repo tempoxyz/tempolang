@@ -13,6 +13,8 @@
 # usage: scripts/node-replay/run.sh <tlc> <rpc url> [last block|head] [follow: 1|0]
 # env: NET (presto, default; moderato), EVERY (default 100000), LIVE_GAP
 #      (default 2000), BIN (a built follower), JOBS, CHUNK, CACHE (fetch.sh)
+#      ROOT_EVERY: check the state root only on blocks divisible by it and at
+#      the end (default 1: every block; see drivers/node_follow.tl's Q line)
 #      SNAP: a snapshot file (src-tl/node/snap.tl): written every SNAP_EVERY
 #      blocks (default 50000), at the end, and at a stop on a bad block that
 #      committed nothing (its parent); when SNAP exists at start the replay
@@ -38,7 +40,7 @@ head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application
   else
     gzip -dc "$R/tests/node/vectors/${NET}_genesis.txt.gz" | awk '/^B [1-9]/ { exit } { print }'
   fi
-  echo "Q $EVERY 1"
+  echo "Q $EVERY 1 ${ROOT_EVERY:-1}"
   if [ -n "$SNAP" ]; then echo "P $SNAP_EVERY $SNAP"; fi
   if [ "$NEXT" -gt 1 ]; then echo "U $SNAP"; fi
   while :; do

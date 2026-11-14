@@ -618,6 +618,38 @@ fn state_code(codehash32: u64) -> u64 {
     return IF_OK;
 }
 
+// 1 when account record a already has exactly this code: empty code under
+// the empty code hash, or the code table's entry for its code hash holding
+// these bytes (every entry is stored under its bytes' keccak).
+fn st_code_same(a: u64, code: u64, code_len: u64) -> u64 {
+    if load64(a + ST_A_EXISTS) == 0 {
+        return 0;
+    }
+    if code_len == 0 {
+        return st_eq(a + ST_A_CH, st_kempty, 32);
+    }
+    let h = st_probe(st_ctab, st_ccap, a + ST_A_CH, 32);
+    let e = load64(st_ctab + 8 * h);
+    if e == 0 || load64(e + 40) != code_len {
+        return 0;
+    }
+    let c = load64(e + 32);
+    let i = 0;
+    while i + 8 <= code_len fuel 1099511627776 {
+        if load64(c + i) != load64(code + i) {
+            return 0;
+        }
+        i = i + 8;
+    }
+    while i < code_len fuel 8 {
+        if load8(c + i) != load8(code + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
 fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
@@ -627,7 +659,13 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
         return IF_UNAVAILABLE;
     }
     let ch = st_tmp + 320;
-    st_keccak256(code, code_len, ch);
+    if st_code_same(a, code, code_len) == 1 {
+        // the account's code again (exec writes back every account it
+        // loaded): its hash, without hashing the code again
+        st_cp32(ch, a + ST_A_CH);
+    } else {
+        st_keccak256(code, code_len, ch);
+    }
     if code_len > 0 {
         let h = st_probe(st_ctab, st_ccap, ch, 32);
         if load64(st_ctab + 8 * h) == 0 {

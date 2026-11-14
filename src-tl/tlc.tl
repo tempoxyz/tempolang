@@ -11,6 +11,8 @@
 //                          a forked child instead of read from stdin
 //   tlc build0             tl0c (tl0c/compile.tl): a tl0 program on stdin,
 //                          its static x86-64 ELF on stdout
+//   tlc build0 syms        the same program's function addresses, one
+//                          "<hex address> <name>" line each
 //   tlc check0             the same program's safety report (tl0c/safety.tl:
 //                          cost bounds, trap sites, allocation in run)
 //   tlc bench              not yet (exit 2)
@@ -1033,6 +1035,12 @@ fn tlc_dst() -> u64 {
     return dst_main(n, n, n, 2);
 }
 
+// 1 if argument string a is "syms" (tlc build0 syms: tl0c/compile.tl's
+// tl0c_syms, the function addresses instead of the ELF).
+fn tlc_syms_arg(a: u64) -> u64 {
+    return load8(a) == 's' && load8(a + 1) == 'y' && load8(a + 2) == 'm' && load8(a + 3) == 's' && load8(a + 4) == 0;
+}
+
 // 1 if argument string a is "cost".
 fn tlc_cost_cmd(a: u64) -> u64 {
     return load8(a) == 'c' && load8(a + 1) == 'o' && load8(a + 2) == 's' && load8(a + 3) == 't' && load8(a + 4) == 0;
@@ -1046,6 +1054,9 @@ fn main() -> u64 {
     let cmd = sys_argv(1);
     if tlc_is(cmd, TS_C_BUILD0) && argc() == 2 {
         return tl0c_main();
+    }
+    if tlc_is(cmd, TS_C_BUILD0) && argc() == 3 && tlc_syms_arg(sys_argv(2)) {
+        return tl0c_syms();
     }
     if sf_is_check0(cmd) && argc() == 2 {
         return tl0c_check0();

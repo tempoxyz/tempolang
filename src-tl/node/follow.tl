@@ -60,6 +60,16 @@ fn fol_line() -> u64 {
         if fol_scan < ip {
             fol_scan = ip;
         }
+        // eight bytes at a time while none is a newline (a zero byte of
+        // x ^ 0x0a.. sets its top bit in (x - 0x01..) & ~x & 0x80..)
+        let base = bufaddr(inb);
+        while fol_scan + 8 <= in_len fuel IN_CAP {
+            let x = load64(base + fol_scan) ^ 0x0a0a0a0a0a0a0a0a;
+            if (wsub(x, 0x0101010101010101) & not(x) & 0x8080808080808080) != 0 {
+                break;
+            }
+            fol_scan = fol_scan + 8;
+        }
         while fol_scan < in_len fuel IN_CAP {
             if inb[fol_scan] == '\n' {
                 return 1;

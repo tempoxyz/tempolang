@@ -306,6 +306,26 @@ fn recover_sender(t: u64, out20: u64) -> u64 {
     if sh_hash == 0 {
         sh_hash = arena_alloc(32);
     }
+    if po[t] == TX_LEGACY && pl[fld(pv[t], 7)] == 0 && pl[fld(pv[t], 8)] == 0 {
+        // The system signature (below) recovers without its signing hash:
+        // only v's parity matters, as tx_sighash derives it.
+        let v = pv[fld(pv[t], 6)];
+        if v == 27 || (v >= 35 && (v - 35) % 2 == 0) {
+            sh_recid = 0;
+            sh_chain = 0;
+            if v >= 35 {
+                sh_chain = (v - 35) / 2;
+            }
+            pad32(fld(pv[t], 7), sh_r);
+            pad32(fld(pv[t], 8), sh_s);
+            let k = 0;
+            while k < 20 fuel 20 {
+                store8(out20 + k, 0);
+                k = k + 1;
+            }
+            return 0;
+        }
+    }
     let e = tx_sighash(t, sh_hash);
     if e != 0 {
         return e;

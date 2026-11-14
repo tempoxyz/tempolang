@@ -151,6 +151,13 @@ const T_NONCE_KEY = 6;
 var imp_have_parent: u64;
 var imp_p_hash: u64;     // 32
 var imp_p_state_root: u64; // 32
+// Deferred state roots (a bulk replay, the follower's Q line): with
+// imp_root_every > 1 only a block whose number is a multiple of it computes
+// and checks the state root, which then covers every block since the last
+// check, as a pipeline sync checks only its target's root; the others commit
+// with imp_root_deferred = 1 and skip their parent-root check.
+var imp_root_every: u64;
+var imp_root_deferred: u64;
 var imp_p_number: u64;
 var imp_p_ms: u64;
 var imp_p_gas_limit: u64;
@@ -1461,7 +1468,12 @@ fn imp_execute1(blk: u64) -> u64 {
         if_bh_put(imp_u(hdr, I_NUMBER) - 1, env + BE_PARENT_HASH);
     }
     if_bh_miss = 0;
-    if state_begin_block(imp_u(hdr, I_NUMBER), imp_p_state_root) != IF_OK {
+    // after a deferred root the parent's root was never computed
+    let proot = imp_p_state_root;
+    if imp_root_deferred == 1 {
+        proot = 0;
+    }
+    if state_begin_block(imp_u(hdr, I_NUMBER), proot) != IF_OK {
         return U_STATE;
     }
     // apply_pre_execution_changes: from T15 a boundary block's DKG outcome
@@ -1588,6 +1600,12 @@ fn imp_execute1(blk: u64) -> u64 {
     if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 0 {
         return E_BLOOM;
     }
+    if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
+        imp_root_deferred = 1;
+        imp_exec_reached = 3;
+        return 0;
+    }
+    imp_root_deferred = 0;
     if state_root(imp_root) != IF_OK {
         return U_STATE_ROOT;
     }

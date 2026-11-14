@@ -72,7 +72,9 @@
 // and fin_pend (held now), the payment lane classification of every
 // executed tx (pay, nonpay, sys), the T15 boundary DKG outcomes compared
 // (dkg_checked) and the epoch boundary blocks whose state root matched
-// (boundary_ok: the CurrentCommittee system call wrote what the chain did).
+// (boundary_ok: the CurrentCommittee system call wrote what the chain did),
+// the header gas_used summed over executed blocks (gas_used) and that gas
+// over wall time (mgas_per_s_x100).
 
 const SUMMARY_EVERY = 100;
 const PEND_MAX = 256;          // blocks held for a descendant's proof
@@ -81,7 +83,7 @@ const PEND_BYTES = 1048576;    // their blk lines
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw2: [u8; 128] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n ";
-var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok ";
+var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok gas_used mgas_per_s_x100 deferred_root state_deferred root_every ";
 
 var n_blocks: u64;
 var n_hash_ok: u64;
@@ -98,6 +100,8 @@ var n_all_ok: u64;
 var n_reorg: u64;
 var n_gap: u64;
 var n_txs: u64;
+var n_state_def: u64;  // blocks committed with their state root deferred (Q's root every)
+var n_gas: u64;        // header gas_used summed over executed blocks
 var t_first: u64;
 var t_last: u64;
 var sum_us: u64;
@@ -163,15 +167,58 @@ fn wch(which: u64, i: u64) -> u64 {
     return fw[i];
 }
 
-fn put_word(which: u64, k: u64) -> u64 {
-    let i = 0;
-    while k > 0 fuel 512 {
-        if wch(which, i) == ' ' {
-            k = k - 1;
-        }
-        i = i + 1;
+// Word k of table which, through pw_off (each table's word starts, filled
+// on first use; a word past the table's text prints nothing).
+const PW_MAX = 128;
+var pw_off: [u64; 512];
+var pw_n: [u64; 4];
+var pw_ready: u64;
+
+fn pw_len(which: u64) -> u64 {
+    if which == 0 {
+        return 512;
     }
-    while wch(which, i) != ' ' fuel 512 {
+    if which == 1 || which == 3 {
+        return 128;
+    }
+    return 512;
+}
+
+fn pw_init() -> u64 {
+    let which = 0;
+    while which < 4 fuel 4 {
+        let n = 0;
+        let i = 0;
+        let len = pw_len(which);
+        let start = 1;
+        while i < len && wch(which, i) != 0 fuel 512 {
+            if start == 1 && n < PW_MAX {
+                pw_off[which * PW_MAX + n] = i;
+                n = n + 1;
+            }
+            start = 0;
+            if wch(which, i) == ' ' {
+                start = 1;
+            }
+            i = i + 1;
+        }
+        pw_n[which] = n;
+        which = which + 1;
+    }
+    pw_ready = 1;
+    return 0;
+}
+
+fn put_word(which: u64, k: u64) -> u64 {
+    if pw_ready == 0 {
+        pw_init();
+    }
+    if k >= pw_n[which] {
+        return 0;
+    }
+    let i = pw_off[which * PW_MAX + k];
+    let len = pw_len(which);
+    while i < len && wch(which, i) != ' ' fuel 512 {
         put(wch(which, i));
         i = i + 1;
     }
@@ -280,6 +327,15 @@ fn summary() -> u64 {
     kv(58, imp_lane_sys);
     kv(59, imp_dkg_checked);
     kv(60, n_bnd_ok);
+    kv(61, n_gas);
+    if imp_root_every > 1 {
+        kv(64, n_state_def);
+        kv(65, imp_root_every);
+    }
+    if n_blocks > 1 && t_last > t_first {
+        // gas per wall microsecond is Mgas/s
+        kv(62, n_gas * 100 / (t_last - t_first));
+    }
     put('\n');
     flush();
     return 0;
@@ -497,6 +553,31 @@ fn line_head(num: u64) -> u64 {
     return 0;
 }
 
+// After a deferred state root (Q's root every), the root of the state now
+// (block num's) against block num's header, before a snapshot and at EOF:
+// prints "deferred_root <num> ok|bad"; a bad one stops snapshots. Returns 1
+// when the state's root is checked (also when nothing was deferred).
+fn root_settle(num: u64) -> u64 {
+    if imp_root_deferred == 0 {
+        return 1;
+    }
+    let ok = 0;
+    if state_root(tmp) == IF_OK && mem_eq(tmp, imp_p_state_root, 32) == 1 {
+        ok = 1;
+    }
+    imp_root_deferred = 0;
+    w(63);
+    put(' ');
+    put_num(num);
+    put(' ');
+    w(16 - ok);
+    put('\n');
+    if ok == 0 {
+        snap_bad = 1;
+    }
+    return ok;
+}
+
 fn do_block(num: u64, rawlen: u64) -> u64 {
     let t0 = fol_now_us();
     rep_unlink = 0;
@@ -643,6 +724,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if r >= 2 {
         exec_v = 0;
         n_exec = n_exec + 1;
+        n_gas = n_gas + imp_u(hdr, I_GAS_USED);
         if ntx > 0 {
             n_exec_tx = n_exec_tx + 1;
         }
@@ -676,7 +758,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let bloom_v = v;
     v = 2;
-    if e == 0 {
+    if e == 0 && imp_root_deferred == 1 {
+        n_state_def = n_state_def + 1;
+    } else if e == 0 {
         v = 0;
         n_state_ok = n_state_ok + 1;
         let bel = epoch_len;
@@ -739,52 +823,57 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         // room for the whole line
         flush();
     }
-    let lmark = n_out;
-    line_head(num);
-    kv(1, ntx);
-    put(' ');
-    w(2);
-    put('=');
-    w(lk);
-    if lk == 18 || lk == 19 {
-        put(':');
-        put_num(larg);
-    }
-    verdict(3, hdr_v);
-    verdict(4, body_v);
-    verdict(5, txr_v);
-    verdict(6, send_v);
-    verdict(7, exec_v);
-    verdict(8, gas_v);
-    verdict(9, rcpt_v);
-    verdict(10, bloom_v);
-    verdict(11, state_v);
-    let vpos = 0;
-    if held == 1 {
-        put(' ');
-        w(43);
-        put('=');
-        vpos = n_out - lmark;
-        w2(0);
-    } else {
-        verdict(43, fin_v);
-    }
-    put(' ');
-    w(12);
-    put('=');
-    put_code(first);
-    kv(13, t1 - t0);
-    kv(14, lag);
-    put('\n');
     let all_ok = gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 && fin_v != 1;
+    // Replay mode prints no line for a block that is all ok and not held,
+    // so none is built.
+    let lmark = n_out;
+    let vpos = 0;
+    let ln = 0;
+    if held == 1 || quiet == 0 || all_ok == 0 {
+        line_head(num);
+        kv(1, ntx);
+        put(' ');
+        w(2);
+        put('=');
+        w(lk);
+        if lk == 18 || lk == 19 {
+            put(':');
+            put_num(larg);
+        }
+        verdict(3, hdr_v);
+        verdict(4, body_v);
+        verdict(5, txr_v);
+        verdict(6, send_v);
+        verdict(7, exec_v);
+        verdict(8, gas_v);
+        verdict(9, rcpt_v);
+        verdict(10, bloom_v);
+        verdict(11, state_v);
+        if held == 1 {
+            put(' ');
+            w(43);
+            put('=');
+            vpos = n_out - lmark;
+            w2(0);
+        } else {
+            verdict(43, fin_v);
+        }
+        put(' ');
+        w(12);
+        put('=');
+        put_code(first);
+        kv(13, t1 - t0);
+        kv(14, lag);
+        put('\n');
+        ln = n_out - lmark;
+        pend_copy(linebuf, bufaddr(out) + lmark, ln);
+        n_out = lmark;
+    }
     // The line (out[lmark..n_out]) waits in linebuf while the held run is
     // dealt with, so the lines of older blocks come first: the run given up
     // when this block broke its chain, the blocks a reorg replaced dropped,
     // or the run finalized by this block's certificate. Then this block's
     // line, or the block held until it is proven.
-    let ln = n_out - lmark;
-    pend_copy(linebuf, bufaddr(out) + lmark, ln);
-    n_out = lmark;
     if rep_unlink == 1 && pend_n > 0 {
         pend_release(pend_n, 0, num, 8);
     }
@@ -810,7 +899,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
             i = i + 1;
         }
     }
-    if all_ok == 0 && snap_on == 1 && snap_bad == 0 && stop_bad == 1 && committed == 0 && linked == 1 && snap_last != num - 1 && pend_before == 0 {
+    if all_ok == 0 && snap_on == 1 && snap_bad == 0 && stop_bad == 1 && committed == 0 && linked == 1 && snap_last != num - 1 && pend_before == 0 && imp_root_every <= 1 {
         // The block changed no committed state: snapshot its parent (from
         // the ring, the fin round as before its certificate), where a
         // replay resumes once the block imports after a fix.
@@ -831,14 +920,14 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         summary();
         exit(7);
     }
-    if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && num % snap_every == 0 {
+    if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && num % snap_every == 0 && root_settle(num) == 1 {
         if pend_n == 0 {
             snap_write(epoch_len);
             snap_last = num;
         } else {
             snap_due = 1;
         }
-    } else if snap_due == 1 && all_ok && pend_n == 0 && snap_on == 1 && snap_bad == 0 {
+    } else if snap_due == 1 && all_ok && pend_n == 0 && snap_on == 1 && snap_bad == 0 && root_settle(num) == 1 {
         snap_write(epoch_len);
         snap_last = num;
         snap_due = 0;
@@ -966,8 +1055,9 @@ fn main() -> u64 {
             get_hex(tmp);
             imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
         } else if tag == 'Q' {
-            // Q <summary every> <stop at the first bad block: 0|1>: replay
-            // mode, a blk line only for a block that is not all ok, no TXG lines.
+            // Q <summary every> <stop at the first bad block: 0|1> [<root
+            // every>]: replay mode, a blk line only for a block that is not
+            // all ok, no TXG lines.
             quiet = 1;
             if_txquiet = 1;
             sum_every = get_dec();
@@ -975,6 +1065,9 @@ fn main() -> u64 {
                 sum_every = SUMMARY_EVERY;
             }
             stop_bad = get_dec();
+            // optional third number: check the state root only every that
+            // many blocks (import.tl imp_root_every; 0 or 1: every block)
+            imp_root_every = get_dec();
         } else if tag == 'L' {
             // L: live (after a replay): one blk line per block again,
             // a summary every SUMMARY_EVERY blocks.
@@ -1043,6 +1136,9 @@ fn main() -> u64 {
     let held_eof = pend_n;
     if pend_n > 0 {
         pend_release(pend_n, 0, b_last, 10);
+    }
+    if imp_have_parent == 1 {
+        root_settle(imp_p_number);
     }
     if snap_on == 1 && snap_bad == 0 && imp_have_parent == 1 && snap_last != imp_p_number && held_eof == 0 {
         snap_write(epoch_len);

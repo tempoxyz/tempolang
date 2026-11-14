@@ -770,6 +770,27 @@ real exec and `dkg_stub.tl` (unavailable) otherwise. Set
 `WS_DEBUG = 1` in `state_store.tl` to print a block's write set and witness
 misses when a root differs.
 
+### Replay speed and profiling
+
+The follower's summary carries gas_used (header gas of the executed
+blocks) and mgas_per_s_x100 next to blocks_per_s_x100. A replay can
+defer state roots like a pipeline sync: Q <every> <stop> <root every>
+(ROOT_EVERY= for scripts/node-replay/run.sh) checks the state root only
+on blocks divisible by it, before each snapshot and at EOF
+(deferred_root <n> ok|bad); the blocks between commit with state=na
+(counted as state_deferred), and the next checked root covers them all,
+as reth's merkle stage checks only its target. Gas, receipts and bloom are
+still checked on every block (tests/node/snap section 5).
+
+tlc build0 syms compiles the same program but prints one "<hex address>
+<name>" line per function (the addresses of the ELF of the same input), and
+TL_SYMS=1 makes tests/crypto/tlc.sh write OUT.syms next to OUT.
+scripts/prof.sh record <bin> <perf.data> < input samples a tl0 program with
+perf (cpu-clock, frame-pointer stacks: tl0c keeps rbp frames) and
+scripts/prof.sh report <bin.syms> <perf.data> prints the top functions by
+self and inclusive time. Code that x86_jit.tl generates at run time (keccak,
+SHA-256) runs in mmap'd pages outside the map, without frame pointers.
+
 ## Mixed devnet
 
 `scripts/mixnet/` runs one Tempo devnet whose validators and followers are
