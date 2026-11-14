@@ -152,6 +152,7 @@ var vt_build_ms_max: u64;          // the slowest build (ms)
 const PR_EST_MIN = 256;
 var pr_xns: u64;
 var pr_zns: u64;
+var pr_mns: u64;                   // the selection's merge per transaction taken (ns)
 var pr_selcap: u64;                // the last selection's cap (0: none)
 var vt_n_sel_full: u64;            // selections that stopped with the block full
 var vt_n_sel_cap: u64;             // selections that stopped at the time-fitted cap
@@ -1884,6 +1885,23 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     if imp_now_ms() + vt_sel_ms / 2 > sd {
         sd = imp_now_ms() + vt_sel_ms / 2;
     }
+    // The cap again with what the classification left of the deadline:
+    // each transaction the merge takes costs its own step, its execution
+    // and its share of the seal (a cap fitted before a classification of
+    // 60 ms selected what the execution's deadline then cut).
+    if vt_build_ms > 0 && pr_xns > 0 {
+        let el2 = imp_now_ms() - pr_t0;
+        let left2 = 0;
+        if vt_build_ms > el2 {
+            left2 = vt_build_ms - el2;
+        }
+        let c2 = left2 * 1000000 / (pr_xns + pr_zns + pr_mns) * 9 / 8 + 64;
+        if c2 < maxn {
+            maxn = c2;
+            pr_selcap = c2;
+        }
+    }
+    let tm0 = imp_now_ms();
     let it = 0;
     while pr_nh > 0 && pr_nsel < maxn fuel PR_STEPS {
         // full: no transaction's gas or bytes fit any more
@@ -1913,6 +1931,14 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     }
     if pr_nsel >= maxn && maxn < PR_MAXTX {
         vt_n_sel_cap = vt_n_sel_cap + 1;
+    }
+    if pr_nsel >= PR_EST_MIN {
+        let ms = (imp_now_ms() - tm0) * 1000000 / pr_nsel;
+        if pr_mns == 0 {
+            pr_mns = ms;
+        } else {
+            pr_mns = (pr_mns * 3 + ms) / 4;
+        }
     }
     return pr_nsel;
 }
@@ -2264,3 +2290,4 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     }
     return 1;
 }
+
