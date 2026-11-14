@@ -681,6 +681,11 @@ fn np_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
 }
 
 fn np_bcast(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+    return np_bcast_skip(ch, epoch, msg, n, 0);
+}
+
+// np_bcast to every member whose bit (1 << index) is clear in skip.
+fn np_bcast_skip(ch: u64, epoch: u64, msg: u64, n: u64, skip: u64) -> u64 {
     let mn = np_build(ch, epoch, msg, n);
     if mn == 0 {
         return 0;
@@ -688,7 +693,7 @@ fn np_bcast(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < np_n fuel NP_MAX {
-        if i != np_me {
+        if i != np_me && (i >= 64 || ((skip >> i) & 1) == 0) {
             c = c + np_send_framed(i, np_txbuf(), mn);
         }
         i = i + 1;

@@ -3,10 +3,12 @@
 # 200 devnet blocks of tests/node/val_full (with test finalizations) from
 # PEERS forked tl peers over loopback TCP, each answer DELAY ms after its
 # request (src-tl/drivers/sync_bench.tl), once by walking missing parents
-# (MODE 0) and once with the Finalized{h} window (MODE 1), then the window
-# again with peer 1 corrupting the finalizations it serves at heights 5 and
-# 7 mod 10 (refused, fetched from another peer); prints the three lines and
-# fails when one does not reach block 200 (or the third refused none).
+# (MODE 0), with the Finalized{h} window (MODE 1) and with the window
+# checking only each run's top finalization (MODE 2), the two window modes
+# also with peer 1 corrupting the finalizations it serves at heights 5 and
+# 7 mod 10 (refused, fetched from another peer, or dropped by the deferred
+# check); prints the five lines and fails when one does not reach block 200
+# (or a corrupt run refused none).
 # usage: tests/node/sync_bench/run.sh <tlc> [DELAY [PEERS [LIMIT]]]   (from the repository root)
 set -eu
 TLC=$1; DELAY=${2:-20}; PEERS=${3:-4}; LIMIT=${4:-0}
@@ -25,17 +27,21 @@ for x in crypto/sha256.tl crypto/bls12381_consts.tl crypto/bls12381_h2c_consts.t
   NET="$NET $S/$x"
 done
 # as scripts/node-devnet/build-validator.sh: the node's sx_* and np_* names
-REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; s/\bnc_init\b/ncv_init/g; s/\bvc_init\b/vcv_init/g'
+REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; s/\b\(nc\|vc\)_init\b/\1v_init/g'
 { for x in $HEAD $NODE; do cat "$x"; printf '\n\034'; done
   for x in $NET; do sed "$REN" "$x"; printf '\n\034'; done; } > "$OUT/all.tl"
 "$TLC" build0 < "$OUT/all.tl" > "$OUT/bench"
 chmod +x "$OUT/bench"
 gzip -dc tests/node/val_full/devnet200.txt.gz > "$OUT/in.txt"
 fail=0
-for m in "0 0" "1 0" "1 1"; do
+for m in "0 0" "1 0" "1 1" "2 0" "2 1"; do
   set -- $m
   if ! "$OUT/bench" $1 "$DELAY" "$PEERS" "$LIMIT" "$OUT" $2 < "$OUT/in.txt" > "$OUT/o" 2> "$OUT/e"; then fail=1; fi
   grep '^sync_bench' "$OUT/o" || { tail -n 5 "$OUT/o" "$OUT/e"; fail=1; }
-  if [ $2 = 1 ] && grep -q ' bad 0 ' "$OUT/o"; then echo "corrupt finalizations not refused"; fail=1; fi
+  # a corrupt finalization is refused: by the run's check (bad), or, below
+  # a run's top, by the deferred check (dv_bad)
+  if [ $2 = 1 ] && grep -q ' bad 0 .* dv_bad 0 ' "$OUT/o"; then echo "corrupt finalizations not refused"; fail=1; fi
+  if [ $1 = 2 ] && [ $2 = 0 ] && ! grep -q ' dv_bad 0 ' "$OUT/o"; then echo "a good deferred finalization refused"; fail=1; fi
+  if [ $1 = 2 ] && grep -q ' dv_ok 0 ' "$OUT/o"; then echo "no deferred finalization stored"; fail=1; fi
 done
 if [ $fail = 0 ]; then echo "sync_bench: ok"; else echo "sync_bench: FAIL"; exit 1; fi

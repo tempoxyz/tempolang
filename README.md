@@ -29,6 +29,10 @@ code is tested against it.
   Tempo's own Rust precompiles ([oracle/](oracle) is the reference shim; the
   drivers are tl0 under [src-tl/oracle/](src-tl/oracle)).
 
+- **Mixed devnet**: [scripts/mixnet/](scripts/mixnet) runs one devnet whose
+  validators and followers are tempo (Rust), the tempolang node and zempo, and
+  compares every node's finalized hashes and state roots under faults.
+
 ## Build and test
 
     sh scripts/bootstrap.sh       seed/tlc rebuilds itself from src-tl/
@@ -36,6 +40,7 @@ code is tested against it.
     scripts/build0.sh -o tlc $(sed 's|^|src-tl/|' src-tl/tlc.files)
     ./tlc check examples/tip20.tl
     tests/oracle/run.sh           the oracle's gate (TL_REF=oracle/target/release/tl-ref adds live runs)
+    scripts/mixnet/up.sh DIR      a mixed tempo/tl/zempo devnet from a localnet; check.sh, soak.sh
 
 After a change to src-tl/, sh scripts/bootstrap.sh --update rebuilds the seed.
 The Rust left is test-only: oracle/ (Tempo's reference behind tl-ref) and

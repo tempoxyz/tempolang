@@ -274,6 +274,19 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   assembled (the highest finalization, the last 1024 views' notarizations
   and nullifications); Error otherwise. The stats line counts both sides
   ("sxres req/resp/err/tmo/bad/got/unres/fed/want", "ch2 in/ok/err").
+  Live, Rust fetching from it: on a 7-slot epoch-120 devnet (6 tempo,
+  this validator as participant 6) one Rust validator (v0) was cut off
+  from the other five by iptables (its traffic to their consensus and
+  execution ports dropped) while this validator stayed connected to all,
+  started with DROP1=1 (sx_validator's fault for live tests: channel-1
+  certificates of the kinds in DROP1K, default notarizations and
+  finalizations, are not sent to the members in the mask), so v0 heard
+  only this validator's votes and nullifications. Over 105 s (epochs 7
+  to 9) v0 asked it for 128 certificates over channel 2, all answered
+  (ch2 in/ok 128/128; v0's simplex resolver fetch_duration_count 11 in
+  epoch 7 and 16 in epoch 8) and 261 marshal requests, all answered; v0
+  crossed both boundaries and stayed within 3 to 16 blocks of the
+  others. When this validator was stopped, v0 stopped advancing.
   simplex_long_dst's fetch mode 2 runs every nullification fetch through
   the same code (encode, decode, sq_check, a peer's sq store), the lagging
   leader serving what its proposal rests on; mode 3 is mode 2 without the
@@ -363,6 +376,39 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   dropping answers past 8 per second as Tempo's marshal quota does, 23 and
   33; with one peer serving corrupt finalizations, 73 (its answers refused,
   the peer not asked again).
+  A run's finalizations are not all BLS-checked while catching up: only
+  the top one is. Soundness: the run's blocks were each hashed to the
+  digest their finalization names and link by parent hash from the
+  committed tip up to the top block (rv_sy_run), so the top block's digest
+  commits to every block below it (keccak256 collision resistance). A
+  valid finalization of the top block is a quorum's threshold signature;
+  honest validators vote to finalize a block only on a notarized chain
+  whose ancestors they verified, and with fewer than a third faulty no
+  conflicting block is finalized at any height. So the blocks below the
+  top are the finalized ones at their heights, exactly what checking their
+  own finalizations would commit, and committing them needs nothing more.
+  Their finalizations still have to be valid before the store serves them
+  as Finalized (a Rust peer that gets a bad one blocks the sender), so they
+  are kept unchecked (resolver.tl rv_dv_*, 256 at most, the store holding
+  their blocks as ancestors meanwhile) and checked as one batch when no run
+  is ready (vd_dv_tick: 32 at a time while catching up, 4 every 200 ms
+  while voting); a bad one is dropped and its block stays an ancestor.
+  When the top one fails the whole run is checked as before. Offline
+  (sync_bench MODE 2, the merged 64-bit-limb crypto): BLS time for the
+  200 blocks 176 ms against 595 ms checking every finalization in
+  batches (about 3 ms each, 7 ms alone), the deferred 173 checked later
+  in 529 ms; with a peer serving corrupt finalizations 20 were dropped by
+  the deferred check. Catch-up is no longer BLS-bound: both modes reach
+  about 100 blocks/s with 4 unthrottled peers (at 0 or 20 ms round
+  trip), the per-peer request pacing being the limit; against Rust
+  validators each peer's marshal quota (8 requests per second) sets it.
+  A batch's own cost: each signature is still decompressed and
+  subgroup-checked alone, each message hashed to the curve and left before
+  cofactor clearing, and the batch is two bucket-method sums with a random
+  64-bit coefficient per signature, one cofactor clearing and one
+  two-pairing check: about 1.3 ms of CPU per finalization in a batch of 26
+  against 2.4 before (src-tl/tests/cwv_batch bench); in sync_bench MODE 1
+  2.7 ms against 3.2 per block, its batches averaging 7.
   scripts/node-devnet/tl-validator-full.sh runs it in a devnet slot;
   tests/node/val_full checks the catch-up over 200 pinned devnet blocks.
   Live on the 7-validator mixed devnet (4 tempo, 1 zempo, the stub tl
@@ -407,6 +453,49 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   were finalized, no verify was invalid, the 14 failed proposal
   attempts all came before its first block arrived, and 721 of 736
   finalizations carry its vote (759 of 787 before the change).
+  A restart several epochs late: the node commits the blocks it missed
+  (the operator's RPC at start, or the Finalized window) before the voter
+  catches up, so it keeps what the voter needs to follow it (val_glue
+  node_boundary, node_logs): each committed boundary block's digest and
+  outcome (1024 epochs) and every dealer log of the epochs at or above
+  the voter's (outcome.tl oc_floor, set from the journal's epoch before
+  the node input is read; 4096 logs, each in an allocation sized to it
+  and reused, so memory follows the logs held; 32 epochs and 256 logs
+  in fixed 16 KiB slots before). The voter enters each epoch from the
+  committed boundary at once instead of walking back to it block by block
+  over the resolver, and each round's logs are fed to its DKG, so a
+  dealer's revealed share for a player that missed the round (it was down)
+  is used and the share carries on. A later epoch's verified finalization
+  (vd_cert_later) now sends the node over the window from its tip
+  (node_sync_later) rather than starting the walk, which is kept only for
+  a boundary the node no longer holds or a window that stalls 10 s; the
+  parent walk by digest (vg_want_missing) pauses while the window runs.
+  On the 7-slot epoch-120 devnet (6 tempo and this validator), stopped
+  300 s (about 6 epochs) and restarted with its journal: before, 4 epochs
+  entered without a share (no share, reason 3: the missed rounds' logs
+  were not held), first finalization with its vote 70 s after start, 503
+  of 571 finalizations in the next 300 s with its vote; after, every
+  epoch entered with its share (5 transitions within 0.3 s of start,
+  18-29 ms each), first finalization with its vote 7 s after start, 626
+  of 629 with its vote, verify invalid 0.
+  Over the window alone (the node input cut at the height it stopped
+  at, LAST, so every later block comes as Finalized{h}): stopped at
+  height 1150 (epoch 9) for 4.5 minutes and restarted at chain height
+  1662, it fetched 531 blocks across 4 boundaries, entered epochs 10 to
+  13 with its share (transitions 13-32 ms) and was voting in epoch 14
+  within 20 s of start (21 of the next 22 finalizations with its vote).
+  Past the old bounds: stopped 37 minutes at height 3713 (epoch 30) and
+  restarted at chain height 7926, it fetched 4412 blocks over the window
+  in 94 s (about 47 per second) and entered epochs 31 to 67 each with its
+  share (transitions 11-19 ms), more than the 32 boundaries and 256 logs
+  kept before. In the epoch where it caught up it then lost its share at
+  the next boundary (no share, reason 3): that round's dealer logs were in
+  blocks the node committed after the voter had entered the epoch, which
+  only node_logs at entry fed to the round. The node now hands every log
+  of the running round it commits to the round as well (val_glue
+  vg_keep_block); stopped 10 minutes and restarted, it caught up 1251
+  blocks across 10 boundaries in 28 s and kept its share in every epoch
+  after (69 to 82).
   consensus/outcome.tl computes that outcome as commonware's observe and
   Tempo's boundary_outcome do: the round's logs (a dealer's first log in a
   committed block of the epoch, then the oldest on the unfinalized chain
@@ -650,10 +739,6 @@ validators voted, and it stalled when one of them stopped. Known gaps:
   leads are nullified and its dealings are never selected; the full-state
   validator proposes, carries its dealer log and writes the boundary
   outcome.
-- After a restart it misses the reshare rounds of the epochs it walks
-  through to reach the tip and holds no share (it does not vote) until the
-  round of the epoch it caught up in: about five epochs after a 2 minute
-  outage on a 50-block epoch devnet.
 - The tl follower rebuilds its state from genesis on every restart, and
   reads one RPC: it starts over whenever that node is down.
 

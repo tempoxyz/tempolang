@@ -460,7 +460,7 @@ fn dk_on_log(x: u64, n: u64) -> u64 {
         return 0;
     }
     let d = ep_set_find(dk_dealers, dk_nd, x);
-    if d == U64_ALL {
+    if d == U64_ALL || dk_logseen[d] == 1 {
         return 0;
     }
     let t = dk_uint(x, 32, n);

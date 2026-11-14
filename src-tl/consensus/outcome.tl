@@ -56,8 +56,8 @@
 //                               malformed input
 
 const OC_LCAP = 16384;
-const OC_NK = 64;
-const OC_NK1 = 65;
+const OC_NK = 4096;
+const OC_NK1 = 4097;
 const OC_ACC = 8650;
 const OC_P = 8656;
 const OC_Q = 8662;
@@ -68,9 +68,15 @@ var oc_ready: u64;
 var oc_dl: u64;                  // DK_MAXD logs of the round
 var oc_dln: [u64; DK_MAXD];
 var oc_dok: [u64; DK_MAXD];      // 0 unchecked, 1 usable, 2 unusable
-var oc_kb: u64;                  // kept extra data
+// the lowest epoch whose kept logs are not dropped (the voter's: a node
+// ahead of it keeps the logs of the epochs the voter has yet to enter)
+var oc_floor: u64;
 var oc_kn: [u64; OC_NK];
 var oc_kh: [u64; OC_NK];
+// each kept log in its own allocation (oc_kp, oc_kc bytes), reused by later
+// logs that fit: memory follows the logs held, not OC_NK * OC_LCAP
+var oc_kp: [u64; OC_NK];
+var oc_kc: [u64; OC_NK];
 var oc_tmp: u64;
 var oc_e1: u64;
 var oc_e2: u64;
@@ -98,7 +104,6 @@ fn oc_init() -> u64 {
         return 0;
     }
     oc_dl = arena_alloc(DK_MAXD * OC_LCAP);
-    oc_kb = arena_alloc(OC_NK * OC_LCAP);
     oc_tmp = arena_alloc(64);
     oc_e1 = arena_alloc(96);
     oc_e2 = arena_alloc(96);
@@ -228,7 +233,7 @@ fn oc_keep(h: u64, x: u64, n: u64) -> u64 {
             if oc_kh[i] == h {
                 return 0;
             }
-            if ep_of(oc_kh[i]) + 1 < e {
+            if ep_of(oc_kh[i]) + 1 < e && ep_of(oc_kh[i]) < oc_floor {
                 oc_kn[i] = 0;
             }
         }
@@ -240,7 +245,12 @@ fn oc_keep(h: u64, x: u64, n: u64) -> u64 {
     if free == U64_ALL {
         return 0;
     }
-    ep_cpy(oc_kb + OC_LCAP * free, x, n);
+    if oc_kc[free] < n {
+        let c = (n + 2047) & 0xfffffffffffff800;
+        oc_kp[free] = arena_alloc(c);
+        oc_kc[free] = c;
+    }
+    ep_cpy(oc_kp[free], x, n);
     oc_kn[free] = n;
     oc_kh[free] = h;
     return 1;
@@ -271,7 +281,7 @@ fn oc_add_kept(e: u64, below: u64) -> u64 {
         } else {
             last = oc_kh[best];
             first = 0;
-            got = got + oc_add(oc_kb + OC_LCAP * best, oc_kn[best]);
+            got = got + oc_add(oc_kp[best], oc_kn[best]);
         }
     }
     return got;

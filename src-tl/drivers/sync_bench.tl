@@ -23,6 +23,10 @@
 //           of held heights' finalizations checked as one batch
 //           (cwv_batch_*, payload) and their blocks committed in height
 //           order, as sx_validator's vd_sync
+//   MODE 2  the window, only each run's top finalization BLS-checked, the
+//           others deferred (rv_sy_done_anc) and checked as batches while
+//           no run is ready and after the last block (dv_*), as
+//           sx_validator's vd_sync and vd_dv_tick
 // Prints "sync_bench mode M peers P delay D limit L blocks N ms T bps B
 // bls_us U exec_us E req R tmo T err E bad B batches K batchfail F" and
 // exits 0 when the tip is block N.
@@ -31,7 +35,7 @@ var sb_ns: [u8; 8] = "tl-rv";
 var sb_tns: [u8; 8] = "TEMPO";
 var sb_ext: [u8; 32] = "/sync-bench.blocks";
 var sb_ext2: [u8; 32] = "/sync-bench-node.blocks";
-var sb_m: [u8; 128] = "sync_bench mode peers delay limit blocks ms bps bls_us exec_us req tmo err bad batches batchfail ";
+var sb_m: [u8; 160] = "sync_bench mode peers delay limit blocks ms bps bls_us exec_us req tmo err bad batches batchfail dv_ok dv_bad dv_us ";
 var sb_m_sign: [u8; 32] = "sync_bench: signing ms ";
 var sb_tsb: [u8; 16];
 var sb_sa: [u8; 16];
@@ -66,14 +70,14 @@ fn sb_num(p: u64) -> u64 {
 // " word v": word k of sb_m and v.
 fn sb_kv(k: u64, v: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 128 {
+    while k > 0 fuel 160 {
         if sb_m[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
     put(' ');
-    while sb_m[i] != ' ' fuel 128 {
+    while sb_m[i] != ' ' fuel 160 {
         put(sb_m[i]);
         i = i + 1;
     }
@@ -373,6 +377,139 @@ fn sb_walk(t0: u64) -> u64 {
     return 0;
 }
 
+// MODE 2: a run whose top finalization checks commits every block of it,
+// the ones below deferred; 1 at block N.
+var sb_top: u64;
+var sb_dv_ok: u64;
+var sb_dv_bad: u64;
+var sb_dv_us: u64;
+fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
+    let t = sb_us();
+    let good = 1;
+    let i = 0;
+    while i < k fuel SB_BATCH {
+        rv_sy_pick_at(i);
+        let c = cb + 256 * i;
+        sb_len[i] = rv_sy_cl + 1;
+        store8(c, CW_FINALIZE);
+        rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
+        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, rv_sy_d, 32) == 0 {
+            good = 0;
+        }
+        i = i + 1;
+    }
+    sb_batches = sb_batches + 1;
+    let ok = 0;
+    if good == 1 {
+        rv_sy_pick_at(k - 1);
+        if cw_decode_cert(cb + 256 * (k - 1), sb_len[k - 1]) == 1 && cwv_cert(sb_ident) == 1 {
+            ok = k;
+        }
+    }
+    if ok == 0 {
+        // one by one, up to the first bad one
+        sb_bfail = sb_bfail + 1;
+        while ok < k fuel SB_BATCH {
+            rv_sy_pick_at(ok);
+            let c = cb + 256 * ok;
+            if cw_decode_cert(c, sb_len[ok]) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(sb_ident) != 1 {
+                break;
+            }
+            ok = ok + 1;
+        }
+    }
+    sb_bls_us = sb_bls_us + sb_us() - t;
+    if ok == 0 {
+        rv_sy_done(0, now);
+        return 0;
+    }
+    let topok = 0;
+    if ok == k && good == 1 {
+        topok = 1;
+    }
+    i = 0;
+    while i < ok fuel SB_BATCH {
+        rv_sy_pick_at(0);
+        let c = cb + 256 * i;
+        cw_decode_cert(c, sb_len[i]);
+        let cl = sb_len[i];
+        if topok == 1 && i + 1 < ok {
+            cl = 0;
+        }
+        let done = sb_commit(rv_sy_d, rv_sy_b, rv_sy_bl, cw_view, c, cl);
+        if done == 0 {
+            rv_sy_done(0, now);
+            return 0;
+        }
+        if cl == 0 {
+            rv_sy_done_anc(now);
+        } else {
+            rv_sy_done(1, now);
+        }
+        if vt_tip_num == sb_n {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Deferred finalizations, as sx_validator's vd_dv_tick: up to SB_BATCH as
+// one batch, one by one when it fails.
+fn sb_dv_tick() -> u64 {
+    let n = rv_dv_count();
+    if n == 0 {
+        return 0;
+    }
+    if n > SB_BATCH {
+        n = SB_BATCH;
+    }
+    let cb = sb_dvb;
+    cwv_batch_reset();
+    let good = 1;
+    let i = 0;
+    while i < n fuel SB_BATCH {
+        let d = rv_dv_at(i);
+        let c = cb + 256 * i;
+        sb_len[i] = 0;
+        if d != 0 && rv_dv_ccl + 1 <= 256 {
+            store8(c, CW_FINALIZE);
+            rv_cpy(c + 1, rv_dv_c, rv_dv_ccl);
+            sb_len[i] = rv_dv_ccl + 1;
+        }
+        if sb_len[i] == 0 {
+            good = 0;
+        } else if cw_decode_cert(c, sb_len[i]) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, d, 32) == 0 || cwv_batch_add() != 1 {
+            good = 0;
+        }
+        i = i + 1;
+    }
+    let all = 0;
+    if good == 1 && cwv_batch_check(sb_ident) == 1 {
+        all = 1;
+    }
+    i = 0;
+    while i < n fuel SB_BATCH {
+        let ok = all;
+        if all == 0 && sb_len[i] != 0 {
+            let d = rv_dv_at(i);
+            let c = cb + 256 * i;
+            if cw_decode_cert(c, sb_len[i]) == 1 && cw_kind == CW_FINALIZE && mem_eq(cw_payload, d, 32) == 1 && cwv_cert(sb_ident) == 1 {
+                ok = 1;
+            }
+        }
+        if ok == 1 && rv_dv_store(i) == 1 {
+            sb_dv_ok = sb_dv_ok + 1;
+        } else if ok == 0 {
+            sb_dv_bad = sb_dv_bad + 1;
+        }
+        i = i + 1;
+    }
+    rv_dv_pop(n);
+    return n;
+}
+var sb_dvb: u64;
+
 // MODE 1: the window, runs of held heights checked as one batch, as
 // sx_validator's vd_sync.
 const SB_BATCH = 32;
@@ -390,7 +527,17 @@ fn sb_window(t0: u64) -> u64 {
         }
         now = sk_now_ms();
         let k = rv_sy_run(now, SB_BATCH);
-        if k > 0 {
+        if k == 0 && sb_top == 1 {
+            let t = sb_us();
+            sb_dv_tick();
+            sb_dv_us = sb_dv_us + sb_us() - t;
+        }
+        if k > 0 && sb_top == 1 {
+            if sb_run_top(cb, k, now) == 1 {
+                return 1;
+            }
+            rv_sy_set(vt_tip_num + 1, vt_tip);
+        } else if k > 0 {
             let t = sb_us();
             cwv_batch_reset();
             let good = 1;
@@ -525,12 +672,22 @@ fn main() -> u64 {
     if mode == 0 {
         ok = sb_walk(t0);
     } else {
+        if mode == 2 {
+            sb_top = 1;
+        }
+        sb_dvb = arena_alloc(256 * SB_BATCH);
         ok = sb_window(t0);
     }
     let ms = sk_now_ms() - t0;
     if ms == 0 {
         ms = 1;
     }
+    // the deferred finalizations left, checked after the last block
+    let tdv = sb_us();
+    while rv_dv_count() > 0 fuel 1000 {
+        sb_dv_tick();
+    }
+    sb_dv_us = sb_dv_us + sb_us() - tdv;
     put('s'); put('y'); put('n'); put('c'); put('_'); put('b'); put('e'); put('n'); put('c'); put('h');
     sb_kv(1, mode);
     sb_kv(2, npeer);
@@ -547,6 +704,9 @@ fn main() -> u64 {
     sb_kv(13, rv_bad + rv_sy_bad);
     sb_kv(14, sb_batches);
     sb_kv(15, sb_bfail);
+    sb_kv(16, sb_dv_ok);
+    sb_kv(17, sb_dv_bad);
+    sb_kv(18, sb_dv_us);
     put(10);
     flush();
     na_eputs(bufaddr(sb_m_sign));

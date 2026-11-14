@@ -30,6 +30,8 @@ const H_P = 1160;
 // sqrt(-Z) (h2c_init) and the powers xd^j of map_to_curve_g1_proj.
 const H_SQMZ = 1145;
 const H_XDP = 12808;
+// the two map outputs of h2c_q (projective)
+const H_Q = 1172;
 
 var h2c_buf: u64;
 var h2c_dstpop: u64;
@@ -316,15 +318,34 @@ fn g1_mul_u64_pub(d: u64, p: u64, k: u64) -> u64 {
 
 const H_EFF_G1 = 0xd201000000010001;
 
+// Affine (x, y) of the projective point p into d, d+1 for public p (one
+// variable-time exponentiation); returns 1 if p is infinity (then d = 0).
+fn h2c_to_affine_pub(d: u64, p: u64) -> u64 {
+    let zi = H_T + 56;
+    let inf = ct_fp_eq(p + 2, S_ZERO);
+    fp_pow_pub(zi, p + 2, K_PM2);
+    ct_fp_mul(d, p, zi);
+    ct_fp_mul(d + 1, p + 1, zi);
+    return inf;
+}
+
+// The sum of the two maps of u0, u1 (slots u, u+1), projective at d (3
+// slots, not in H_Q..H_Q+5): H(m) before cofactor clearing. Clearing is
+// linear, so a batch sums these with its coefficients and clears once.
+fn h2c_q(d: u64, u: u64) -> u64 {
+    map_to_curve_g1_proj(H_Q, u);
+    map_to_curve_g1_proj(H_Q + 3, u + 1);
+    ct_g1_add(d, H_Q, H_Q + 3);
+    return 0;
+}
+
 // Affine H(m) at d, d+1 from u0, u1 at slots u, u+1; returns 1 if the
 // result is the point at infinity (negligible probability).
 fn h2c_finish(d: u64, u: u64) -> u64 {
     let q = H_P + 6;
-    map_to_curve_g1_proj(q, u);
-    map_to_curve_g1_proj(q + 3, u + 1);
-    ct_g1_add(q, q, q + 3);
+    h2c_q(q, u);
     g1_mul_u64_pub(q, q, H_EFF_G1);
-    return ct_g1_to_affine(d, q);
+    return h2c_to_affine_pub(d, q);
 }
 
 fn hash_to_g1(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {

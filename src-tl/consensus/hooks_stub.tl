@@ -65,6 +65,22 @@ fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certl
     return 0;
 }
 
+fn node_sync_later(vep: u64, later: u64, now: u64) -> u64 {
+    return 0;
+}
+
+fn node_floor(e: u64) -> u64 {
+    return 0;
+}
+
+fn node_logs(e: u64) -> u64 {
+    return 0;
+}
+
+fn node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 {
+    return 0;
+}
+
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     return 0;
 }
