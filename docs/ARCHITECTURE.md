@@ -2089,6 +2089,25 @@ with 0 state-root mismatches, and tl-audit.sh found every one of the
 tempo node, with no fork. The tl follower re-executed every block it
 reached with every root and certificate ok.
 
+A second run on main, with partitions that cut every open connection,
+`soak.sh --cool 30` and `load.sh` at 10 tx/s (half the senders only in
+the tl validators' mempools). The five tl validators started on an older
+build (f00ba625, before the block store) and were rolled one at a time to
+the current one mid-run; each finalized its own blocks again 6 to 11 s
+after its restart. Over 0.84 h of seeded faults (50: 12 delays, 11
+partitions, 11 loss, 9 pauses, 7 kills; before them 0.29 h and 18 faults
+with the older partial partitions) finality never stalled; check.sh
+compared 137045 (node, height) pairs up to block 21774 with 0 hash or
+state-root mismatches, no tl validator counted a sync gap, and tl-audit.sh
+found all 117576 digests the five tl validators finalized (heights 1 to
+23595) on a tempo node, with no fork. Every F line of the current build
+ended in w=. With both tempo validators stopped and each tl validator in
+turn the critical one (90 s windows): +144, +108, +112, +113 and +121
+blocks with it, none without, and finality resumed 15, 20, 15, 25 and 45 s
+after it restarted (from its block store, 128 to 285 blocks). No tempo
+validator stopped importing; the tempo follower logged "no consensus
+updates" only while both tempo validators were stopped.
+
 What the run found outside the consensus code. A tempo validator paused
 for 36 s stopped importing (no consensus updates, 25 minutes, until it was
 restarted) while still answering RPC. check.sh looked up tl digests on the
