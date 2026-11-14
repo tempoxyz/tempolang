@@ -2,7 +2,8 @@
 // guard that ends in a function that never returns, so the global counter
 // n_it gets the inferred range n_it <= CAP (every store keeps it); a loop
 // bounded by that counter; x + K < n; an else that leaves; a call's result
-// range; a u8 parameter.
+// range; a u8 parameter; a priv function's parameter, in the range its
+// callers (all in this file) pass.
 // Runs: exit 0.
 const CAP = 16;
 var n_it: u64;
@@ -60,9 +61,17 @@ var it_w: [u64; CAP];
     return it_w[b >> 4];
 }
 
+@total priv fn slot(i: u64) -> u64 {
+    return it_w[i];
+}
+
+@total fn slots() -> u64 {
+    return (slot(3) & 255) + (slot(15) & 255);
+}
+
 fn main() -> u64 {
     push(3);
     push(4);
-    return sum() + pair(0) + small(2) + pick(9) + byte(200) - 14;
+    return sum() + pair(0) + small(2) + pick(9) + byte(200) + slots() - 14;
 }
 @legacy;
