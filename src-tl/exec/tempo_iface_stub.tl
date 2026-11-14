@@ -342,3 +342,4 @@ fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
 fn tempo_tx_post(sender: u64, used: u64, gl: u64) -> u64 {
     return 0;
 }
+@legacy;

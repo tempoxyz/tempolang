@@ -13,11 +13,11 @@ fn rlp_span line 228 cost 12 traps 3 unproven 0 raw 0 run @total
 fn rlp_be line 247 cost 81 traps 8 unproven 0 raw 0 run @total
 fn rlp_next line 284 cost 264 traps 10 unproven 0 raw 0 run @run @bound=300 @total
 fn rlp_count line 337 cost 279561 traps 3 unproven 0 raw 0 run @run @bound=300000 @total
-fn put4 line 372 cost 6 traps 13 unproven 12 raw 0
-fn test_ring line 380 cost 375 traps 11 unproven 1 raw 0
-fn test_map line 410 cost 3482070 traps 15 unproven 2 raw 0
-fn test_rlp line 436 cost 1123469 traps 12 unproven 4 raw 0
-fn admit line 495 cost 229435 traps 4 unproven 3 raw 0 run @run @bound=240000
-fn test_admit line 513 cost 2064945 traps 10 unproven 8 raw 0
-fn main line 523 cost 6670874 traps 1 unproven 0 raw 0
+fn put4 line 373 cost 6 traps 13 unproven 12 raw 0
+fn test_ring line 381 cost 375 traps 11 unproven 1 raw 0
+fn test_map line 411 cost 3482070 traps 15 unproven 2 raw 0
+fn test_rlp line 437 cost 1123469 traps 12 unproven 4 raw 0
+fn admit line 496 cost 229435 traps 4 unproven 3 raw 0 run @run @bound=240000
+fn test_admit line 514 cost 2064945 traps 10 unproven 8 raw 0
+fn main line 524 cost 6670874 traps 1 unproven 0 raw 0
 summary fns 22 bounded 22 recursive 0 unbounded 0 bound_attr 10 total_attr 8 traps 133 unproven 48 raw 18 alloc_fns 0 run_reach 16 alloc_in_run 0 violations 0

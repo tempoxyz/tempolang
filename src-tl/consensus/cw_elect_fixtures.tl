@@ -13,3 +13,4 @@ fn cwe_load(dst: u64, cap: u64) -> u64 {
     cwe_len = sys_read_file(bufaddr(cwe_path), dst, cap);
     return cwe_len;
 }
+@legacy;

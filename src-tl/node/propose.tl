@@ -1967,3 +1967,4 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     }
     return 1;
 }
+@legacy;

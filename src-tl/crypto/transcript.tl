@@ -153,3 +153,4 @@ fn tr_noise_seek(t: u64, label: u64, n: u64, seek: u64, out: u64, outn: u64) -> 
 fn tr_noise(t: u64, label: u64, n: u64, out: u64, outn: u64) -> u64 {
     return tr_noise_seek(t, label, n, 0, out, outn);
 }
+@legacy;

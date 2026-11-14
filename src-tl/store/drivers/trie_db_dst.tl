@@ -1032,3 +1032,4 @@ fn tq_genesis() -> u64 {
     return 1;
 }
 
+@legacy;

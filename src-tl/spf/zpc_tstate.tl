@@ -242,3 +242,4 @@ fn zts_call(inp: u64, n: u64, caller: u64) -> u64 {
 
 // TempoState::initialize(header_rlp) (genesis): not reached by the SPF.
 
+@legacy;

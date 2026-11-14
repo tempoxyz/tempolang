@@ -328,3 +328,4 @@ fn main() -> u64 {
     bt_check();
     return 0;
 }
+@legacy;

@@ -2433,3 +2433,4 @@ fn fl_wraps_atom() -> u64 {
     fl_used = 1;
     return 1;
 }
+@legacy;

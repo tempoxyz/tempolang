@@ -653,3 +653,4 @@ fn mm_root_of(n: u64, out: u64) -> u64 {
     st_keccak256(n + 8 * MM_REF, rl, out);
     return 0;
 }
+@legacy;

@@ -425,3 +425,4 @@ fn proto_ample() -> u64 {
     }
     return 0;
 }
+@legacy;

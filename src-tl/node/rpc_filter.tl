@@ -621,3 +621,4 @@ fn rpc_filters(m: u64, mn: u64) -> u64 {
     return 0;
 }
 
+@legacy;

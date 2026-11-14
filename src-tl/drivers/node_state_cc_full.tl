@@ -232,3 +232,4 @@ fn put_str_cf() -> u64 {
     }
     return 0;
 }
+@legacy;

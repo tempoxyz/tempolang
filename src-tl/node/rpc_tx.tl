@@ -678,3 +678,4 @@ fn rpc_tx_hash(t: u64, out32: u64) -> u64 {
     enc_tx_2718(t);
     return keccak256(wb, wp, out32);
 }
+@legacy;

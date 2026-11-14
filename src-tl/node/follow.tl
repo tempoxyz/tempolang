@@ -184,3 +184,4 @@ fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

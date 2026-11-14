@@ -46,3 +46,4 @@ fn spi_parse(a: u64, n: u64) -> u64 {
 fn spi_blk(i: u64) -> u64 {
     return i & 0;
 }
+@legacy;

@@ -2064,3 +2064,4 @@ fn imp_advance(blk: u64) -> u64 {
     imp_p_blob_used = imp_u(hdr, I_BLOB_USED);
     return 0;
 }
+@legacy;

@@ -222,3 +222,4 @@ fn zl_vec_len(s: u64, out: u64) -> u64 {
     store64(out, load64(v));
     return 0;
 }
+@legacy;

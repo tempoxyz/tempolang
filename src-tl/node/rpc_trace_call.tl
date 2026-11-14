@@ -582,3 +582,4 @@ fn rpc_tcall_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_trCall) == 1 { rpc_extra_ret = m_ptrace_call(); return 1; }
     return 0;
 }
+@legacy;

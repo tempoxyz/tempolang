@@ -135,3 +135,4 @@ fn main() -> u64 {
     }
     return io_write_test();
 }
+@legacy;

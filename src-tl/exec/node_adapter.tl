@@ -446,3 +446,4 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
 fn na_write_back() -> u64 {
     return tp_write_back();
 }
+@legacy;

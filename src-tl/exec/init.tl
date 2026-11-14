@@ -39,3 +39,4 @@ fn exec_init() -> u64 {
     pc_jit_init();   // b2f_jit, xj_sha256, the SHA-NI path and its cpuid probe
     return 0;
 }
+@legacy;

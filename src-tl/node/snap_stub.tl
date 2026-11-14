@@ -31,3 +31,4 @@ fn snap_track_begin() -> u64 {
 }
 
 var sn_lpath: u64;
+@legacy;

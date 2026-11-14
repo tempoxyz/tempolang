@@ -4,3 +4,4 @@ fn main() -> u64 { // trailing
  return 0; // done
 }
 // end
+@legacy;

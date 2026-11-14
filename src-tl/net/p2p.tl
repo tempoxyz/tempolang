@@ -124,3 +124,4 @@ fn pp_mux(buf: u64, n: u64) -> u64 {
     pp_len = n - pp_pos;
     return 1;
 }
+@legacy;

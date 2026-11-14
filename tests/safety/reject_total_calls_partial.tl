@@ -28,3 +28,4 @@ fn main() -> u64 {
     transfer(0, 2, 7);
     return bal[2];
 }
+@legacy;

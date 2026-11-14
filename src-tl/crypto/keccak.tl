@@ -616,3 +616,4 @@ fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
 fn sha3_256_mem(addr: u64, len: u64) -> u64 {
     return keccak_sponge_mem(addr, len, 0x06);
 }
+@legacy;

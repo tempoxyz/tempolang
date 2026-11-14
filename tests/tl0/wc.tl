@@ -40,3 +40,4 @@ fn main() -> u64 {
     print(lines);
     return 0;
 }
+@legacy;

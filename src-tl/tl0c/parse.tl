@@ -586,8 +586,11 @@ fn decls() -> u64 {
     data_size = 8;
     tp = 0;
     while tok_kind[tp] != TK_EOF fuel MAX_TOK {
-        // @attributes before a fn (tl0c/safety.tl).
-        sf_attrs();
+        // @attributes before a fn (tl0c/safety.tl), or a module attribute
+        // (tl0c/checked.tl).
+        if sf_attrs() {
+            continue;
+        }
         // priv: the item is file-private (tl0c/scope.tl renamed it).
         if scope_priv_at(tp) {
             tp = tp + 1;
@@ -644,3 +647,4 @@ fn decls() -> u64 {
     }
     return 0;
 }
+@legacy;

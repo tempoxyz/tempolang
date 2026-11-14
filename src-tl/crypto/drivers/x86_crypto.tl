@@ -1093,3 +1093,4 @@ fn xjz_case(k: u64, asm: u64) -> u64 {
     }
     return xj_asm_rr64(XJ_SUB, g, a % 16);
 }
+@legacy;

@@ -15,3 +15,4 @@ fn main() -> u64 {
     }
     return sha256_drv_main();
 }
+@legacy;

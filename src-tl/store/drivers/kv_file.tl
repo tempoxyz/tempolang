@@ -328,3 +328,4 @@ fn main() -> u64 {
     exit(64);
     return 0;
 }
+@legacy;

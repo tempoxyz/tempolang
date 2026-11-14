@@ -2105,3 +2105,4 @@ fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
     np_out_len = p - o;
     return NP_OK;
 }
+@legacy;

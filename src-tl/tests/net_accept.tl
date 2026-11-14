@@ -71,3 +71,4 @@ fn main() -> u64 {
     flush();
     return 1;
 }
+@legacy;

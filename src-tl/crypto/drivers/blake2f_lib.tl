@@ -253,3 +253,4 @@ fn blake2f_drv_main() -> u64 {
     }
     return b2fd_run();
 }
+@legacy;

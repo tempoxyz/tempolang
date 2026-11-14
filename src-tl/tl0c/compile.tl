@@ -90,3 +90,4 @@ fn t0_sym_line(pos: u64, s: u64) -> u64 {
     put(10);
     return 0;
 }
+@legacy;

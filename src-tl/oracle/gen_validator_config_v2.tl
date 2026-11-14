@@ -490,3 +490,4 @@ fn gen_validator_config_v2_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
+@legacy;

@@ -19,6 +19,12 @@ code is tested against it.
   code generator and ELF writer, written in tl0 under [src-tl/](src-tl), with
   tl0's own compiler (src-tl/tl0c). The committed seed (seed/tlc, a fixed
   point) builds it; there is no Rust in the build.
+- **Checks on by default (in progress)**: tl0c checks every function as
+  `@total` (trap sites proven unreachable) unless it is `@trusted("reason")`
+  or its file still carries the transitional `@legacy;` marker. Today 0.1%
+  of src-tl function lines are checked and 99.9% are legacy; tl-ledger and
+  tl0 are still two languages. `scripts/meter.sh` measures it and CI holds
+  the ratchet (docs/ARCHITECTURE.md, "Checks on by default").
 - **DST**: deterministic simulation runs the interpreter and the native code side
   by side from a seed, plus native fuzzing and checker fuzzing.
 - **Crypto in tl0**: keccak, SHA-256, secp256k1, P-256, WebAuthn and BLS12-381

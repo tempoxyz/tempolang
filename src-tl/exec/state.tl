@@ -757,3 +757,4 @@ fn sx_tx_end() -> u64 {
     }
     return 0;
 }
+@legacy;

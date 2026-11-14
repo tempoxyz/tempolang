@@ -912,3 +912,4 @@ fn dkg_boundary_check(number: u64, epoch_len: u64, extra: u64, extra_len: u64) -
     }
     return DKG_OK;
 }
+@legacy;

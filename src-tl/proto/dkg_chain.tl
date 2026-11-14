@@ -669,3 +669,4 @@ fn proto_put_action(a: u64) -> u64 {
     put_word(0x65636e61766461);
     return 0;
 }
+@legacy;

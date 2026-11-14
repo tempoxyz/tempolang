@@ -721,3 +721,4 @@ fn tx_run() -> u64 {
     sx_tx_end();
     return 0;
 }
+@legacy;

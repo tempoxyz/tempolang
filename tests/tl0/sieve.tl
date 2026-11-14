@@ -40,3 +40,4 @@ fn main() -> u64 {
     print(primes[count - 1]);
     return 0;
 }
+@legacy;

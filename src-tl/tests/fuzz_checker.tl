@@ -855,3 +855,4 @@ fn main() -> u64 {
     }
     return fc_run();
 }
+@legacy;

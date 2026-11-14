@@ -412,3 +412,4 @@ fn ct_f25_tobytes(out: u64, d: u64) -> u64 {
     store64(out + 24, f25_v[d * 4 + 3]);
     return 0;
 }
+@legacy;

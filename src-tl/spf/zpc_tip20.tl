@@ -1462,3 +1462,4 @@ fn zt_rewards_on_transfer(tok: u64, from: u64, to: u64, amount: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

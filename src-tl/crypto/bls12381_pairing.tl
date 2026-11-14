@@ -748,3 +748,4 @@ fn pairing_init() -> u64 {
     pair_xbits = fp_raw_bits(K_ABSX);
     return 0;
 }
+@legacy;

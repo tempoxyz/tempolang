@@ -1161,3 +1161,4 @@ fn tp_cache_bound() -> u64 {
     tp_miss = m;
     return 0;
 }
+@legacy;

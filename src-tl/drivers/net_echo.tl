@@ -146,3 +146,4 @@ fn main() -> u64 {
     na_eflush();
     return 0;
 }
+@legacy;

@@ -680,3 +680,4 @@ fn tr_frame_end(st: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

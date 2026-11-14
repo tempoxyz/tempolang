@@ -830,3 +830,4 @@ fn sfh_oldest() -> u64 {
 // Stats for reports.
 fn sf_stats_records() -> u64 { return sf_pn; }
 fn sf_stats_applied() -> u64 { return sf_applied; }
+@legacy;

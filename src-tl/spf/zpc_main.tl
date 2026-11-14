@@ -340,3 +340,4 @@ fn zpc_call(a: u64, caller: u64, inp: u64, n: u64, gas: u64, is_static: u64, is_
     zpc_out_len = zc_out_len;
     return st;
 }
+@legacy;

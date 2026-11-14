@@ -3696,3 +3696,4 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
     return 0;
 }
 
+@legacy;

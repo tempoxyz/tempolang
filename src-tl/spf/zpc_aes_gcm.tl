@@ -50,3 +50,4 @@ fn zpc_aes_gcm_gas(ct_len: u64, aad_len: u64) -> u64 {
 fn zpc_aes_gcm_decrypt(key: u64, nonce: u64, ct: u64, ct_len: u64, aad: u64, aad_len: u64, tag: u64, out: u64) -> u64 {
     return ag_open(key, 32, nonce, aad, aad_len, ct, ct_len, tag, out);
 }
+@legacy;

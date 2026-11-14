@@ -4,3 +4,4 @@
 fn kv_verify() -> u64 {
     return 0;
 }
+@legacy;

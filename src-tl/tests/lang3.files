@@ -23,5 +23,6 @@ tl0c/scope.tl
 tl0c/parse.tl
 tl0c/gen.tl
 tl0c/safety.tl
+tl0c/checked.tl
 tl0c/compile.tl
 tlc.tl

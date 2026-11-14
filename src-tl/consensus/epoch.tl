@@ -433,3 +433,4 @@ fn ep_load(path: u64) -> u64 {
     ep_s_outn = on;
     return 1;
 }
+@legacy;

@@ -2078,3 +2078,4 @@ fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
     rj_qty(hi);
     return 0;
 }
+@legacy;

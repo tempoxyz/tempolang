@@ -991,3 +991,4 @@ fn np_abi_lossy(p: u64, len: u64) -> u64 {
     np_abi_lossy_len = o;
     return pa_lossy;
 }
+@legacy;

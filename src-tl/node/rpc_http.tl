@@ -309,3 +309,4 @@ fn rh_serve(fd: u64) -> u64 {
     }
     return rh_write(fd, rj, rj_n);
 }
+@legacy;

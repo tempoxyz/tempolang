@@ -665,3 +665,4 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
+@legacy;

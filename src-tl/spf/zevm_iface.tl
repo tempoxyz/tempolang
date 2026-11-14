@@ -563,3 +563,4 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
 fn state_destroy(addr20: u64) -> u64 {
     return IF_OK;
 }
+@legacy;

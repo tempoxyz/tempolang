@@ -690,3 +690,4 @@ fn cwv_batch_check(identity: u64) -> u64 {
     }
     return cwv_pcheck(lt);
 }
+@legacy;

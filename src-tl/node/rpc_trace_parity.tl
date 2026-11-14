@@ -997,3 +997,4 @@ fn rpc_ptrace_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_trFilter) == 1 { rpc_extra_ret = m_ptrace_filter(); return 1; }
     return 0;
 }
+@legacy;

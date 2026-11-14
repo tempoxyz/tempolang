@@ -71,7 +71,7 @@ that reports them.
 | Consensus | tl-proto | safety invariants of the protocol's state machines over bounded instances; handlers never block |
 | Storage | tl-store | crash consistency under a fault model, bounded memory |
 | Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on the source of `ct_` and `ct-entry` functions and a check of the machine code emitted for `ct_` functions |
-| Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time |
+| Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time; checks are on by default but 99.9% of function lines are still in `@legacy;` files (see "Checks on by default") |
 
 ### tl-ledger
 
@@ -192,10 +192,76 @@ allocation), so a program without them compiles as before:
   most N, with a cost bound through it;
 - `@pre(...)`: preconditions assumed in the body and proven at each call;
   `@range(N)` on a var: every store is proven to keep it at most N;
-- `@trusted`: audited primitives (`src-tl/lib/mem.tl`'s typed arena
-  accessors) that `@total` code may call.
+- `@trusted("reason")`: audited primitives (`src-tl/lib/mem.tl`'s typed
+  arena accessors) that `@total` and checked code may call; the reason is
+  required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts.
+
+#### Checks on by default
+
+tl0 is becoming one language, tl, whose checker proves what tl-ledger
+proves. The spine (`src-tl/tl0c/checked.tl`): every function is checked
+unless it opts out. A checked function gets the `@total` checks: every trap
+site proven unreachable (65; raw `load64`/`store64`/`syscall6` sites
+count), calls only to checked or `@trusted` functions (66), no recursion
+without a proven `@rec` depth (67). Further passes (range and overflow
+beyond traps, invariants, atomic reverts, cost bounds, information flow,
+sum types, typed regions, units, type-state) run from `sf_passes` on the
+functions where `sf_is_checked(i)`, each in its own file.
+
+The opt-outs are explicit and counted:
+
+- `@trusted("reason")` before a fn, or `@trusted("reason");` as a module
+  attribute (an attribute followed by `;`, at item level, for the whole
+  file; its `@total` functions are still checked);
+- `@legacy;`, the transitional module marker: every tl0 file that existed
+  before checks went on carries it as its last line (so no line number
+  moved) and is counted as unchecked. Its `@total` functions count as
+  checked. Coverage grows by removing the marker once a file passes, or
+  function by function with `@total`.
+
+Regressions (tests/safety, built and reported by `src-tl/tests/safety.run`):
+`reject_default_rec.tl` is #133's bug (a checker walking expression trees
+by plain recursion trapped on deep nesting) with no attributes at all, now
+error 67; `ok_default_rec.tl`, the fix's depth-bounded walk, compiles.
+`reject_default_index.tl` (65), `reject_default_calls_legacy.tl` (66, a
+checked file calling a `@legacy` one), `reject_trusted_noreason.tl` and
+`reject_legacy_item.tl` (60), and `ok_default_index.tl`, `ok_trusted.tl`,
+`ok_module_trusted.tl` pin the rest.
+
+The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
+lines (first attribute or `fn` to the closing brace) of every tl0 file
+under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
+with `--check`: it fails if the checked share drops below the ratchet line
+below (lowering it is an edit here, with a reason) or if the `@trusted`
+functions differ from the trusted table.
+
+Ratchet: checked >= 0.1% of src-tl function lines.
+
+| src-tl function lines | lines | share |
+|---|---|---|
+| checked (by default or `@total`) | 251 | 0.1% |
+| `@trusted` | 32 | 0.0% |
+| legacy, unchecked (`@legacy;` files) | 221,557 | 99.9% |
+| total | 221,840 | |
+
+That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
+u256.tl's `@total` functions, the node, compiler and runtime only check
+names and types at compile time and trap at run time.
+
+Trusted functions (`scripts/meter.sh --rows` prints these rows):
+
+<!-- trusted:begin -->
+| file | function | reason |
+|---|---|---|
+| `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
+| `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
+| `src-tl/lib/mem.tl` | `mem_ld64` | raw arena load; @pre and a halting check keep i inside the span |
+| `src-tl/lib/mem.tl` | `mem_st64` | raw arena store; @pre and a halting check keep i inside the span |
+| `src-tl/lib/mem.tl` | `mem_ld8` | raw arena load; @pre and a halting check keep i inside the span |
+| `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
+<!-- trusted:end -->
 
 ### Consensus (src-tl/consensus, src-tl/proto)
 

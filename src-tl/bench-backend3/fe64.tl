@@ -171,3 +171,4 @@ fn fe64_mul(d: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
+@legacy;
