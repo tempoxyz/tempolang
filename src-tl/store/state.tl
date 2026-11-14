@@ -879,9 +879,9 @@ fn st_put_slot(s: u64) -> u64 {
     return 0;
 }
 
-// Account record a into the account trie (missing deletes), its storage
-// root recomputed from the storage trie's cached references.
-// The account leaf of existing record a at acc; returns its length.
+// The account leaf of existing record a at acc; returns its length. Its
+// storage root comes from the storage trie root's cached reference, so an
+// account whose storage did not change re-encodes nothing there.
 fn st_acct_enc(a: u64, acc: u64) -> u64 {
     let sroot = st_tmp + 1024;
     let pay = st_tmp + 1088;
@@ -895,6 +895,7 @@ fn st_acct_enc(a: u64, acc: u64) -> u64 {
     return mpt_wrap(acc, pay, p - pay);
 }
 
+// Account record a into the account trie (missing deletes).
 fn st_put_acct(a: u64) -> u64 {
     let acc = st_tmp + 1280;
     if load64(a + ST_A_EXISTS) == 1 {
@@ -951,75 +952,27 @@ fn st_compact() -> u64 {
     let saved = mpt_node_max;
     mpt_node_max = 1024;
     mm_reset();
-    mm_bulk_init();
     st_atrie = 0;
     st_dan = 0;
     st_dsn = 0;
-    // each storage trie built at once from its nonzero slots sorted by
-    // hashed slot (mpt_mem.tl mm_bld: the trie the inserts would leave)
     let i = 0;
     while i < st_an fuel 1099511627776 {
         let a = st_aslab + ST_A_SIZE * i;
         store64(a + ST_A_DIRTY, 0);
         store64(a + ST_A_SNODE, 0);
-        let ex = load64(a + ST_A_EXISTS);
-        let n = 0;
-        let vp = mm_bvs;
         let s = load64(a + ST_A_SLOTS);
         while s != 0 fuel 1099511627776 {
             store64(s + ST_S_DIRTY, 0);
-            if ex == 1 {
-                let w = rlp_put_uint_be(vp, s + ST_S_VAL, 32);
-                if w != 1 || load8(vp) != 0x80 {
-                    if n == MM_BCAP {
-                        exit(83);
-                    }
-                    store64(mm_bk + 8 * n, s + ST_S_HSLOT);
-                    store64(mm_bv + 8 * n, vp);
-                    store64(mm_bl + 8 * n, w);
-                    n = n + 1;
-                    vp = vp + 40;
-                }
+            if load64(a + ST_A_EXISTS) == 1 {
+                st_put_slot(s);
             }
             s = load64(s + ST_S_NEXT);
         }
-        if n > 0 {
-            mm_bsort(n);
-            store64(a + ST_A_SNODE, mm_bld(n));
-        }
-        i = i + 1;
-    }
-    // all of their nodes hashed together, then the account trie the same way
-    mm_flush_begin();
-    i = 0;
-    while i < st_an fuel 1099511627776 {
-        let a = st_aslab + ST_A_SIZE * i;
         if load64(a + ST_A_EXISTS) == 1 {
-            mm_flush_add(load64(a + ST_A_SNODE));
+            st_put_acct(a);
         }
         i = i + 1;
     }
-    mm_flush_run();
-    let n = 0;
-    let vp = mm_bvs;
-    i = 0;
-    while i < st_an fuel 1099511627776 {
-        let a = st_aslab + ST_A_SIZE * i;
-        if load64(a + ST_A_EXISTS) == 1 {
-            if n == MM_BCAP {
-                exit(83);
-            }
-            let l = st_acct_enc(a, vp);
-            store64(mm_bk + 8 * n, a + ST_A_HKEY);
-            store64(mm_bv + 8 * n, vp);
-            store64(mm_bl + 8 * n, l);
-            n = n + 1;
-            vp = vp + (l + 7) / 8 * 8;
-        }
-        i = i + 1;
-    }
-    mm_bsort(n);
-    st_atrie = mm_bld(n);
     mpt_node_max = saved;
     st_root_ok = 0;
     return 0;

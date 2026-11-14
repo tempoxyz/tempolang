@@ -372,27 +372,6 @@ fn sc_batch(out: u64) -> u64 {
     return 0;
 }
 
-// The root of the live keys built by mm_bld (entries added in model order,
-// so mm_bsort does the sorting) into out; 1.
-fn sc_bulk(out: u64) -> u64 {
-    mm_bulk_init();
-    let n = 0;
-    let i = 0;
-    while i < sc_nk fuel SC_MAXK {
-        let vl = load64(sc_vlen + 8 * i);
-        if vl > 0 {
-            store64(mm_bk + 8 * n, sc_keys + 32 * i);
-            store64(mm_bv + 8 * n, sc_vals + SC_VMAX * i);
-            store64(mm_bl + 8 * n, vl);
-            n = n + 1;
-        }
-        i = i + 1;
-    }
-    mm_bsort(n);
-    mm_root_at(mm_bld(n), out);
-    return 1;
-}
-
 fn sc_root_dst() -> u64 {
     let seeds = sc_argnum(2, 200);
     let rounds = sc_argnum(3, 12);
@@ -401,7 +380,6 @@ fn sc_root_dst() -> u64 {
     sc_vlen = arena_alloc(SC_MAXK * 8);
     let ri = sc_buf + 1024;
     let rb = sc_buf + 1056;
-    let rk = sc_buf + 1088;
     let s = 1;
     while s <= seeds fuel 1099511627776 {
         kvr_seed(sc_rng, s);
@@ -425,12 +403,6 @@ fn sc_root_dst() -> u64 {
             mm_root(ri);
             sc_batch(rb);
             sc_check(sc_eq(ri, rb, 32), 7, s, r);
-            // the same live set built at once from sorted keys (mm_bld),
-            // the incremental trie left as it was
-            let keep = mm_root_node;
-            sc_check(sc_bulk(rk), 1, s, r);
-            sc_check(sc_eq(rk, rb, 32), 8, s, r);
-            mm_root_node = keep;
             r = r + 1;
         }
         s = s + 1;
