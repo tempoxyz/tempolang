@@ -148,6 +148,14 @@ fn lg_t20_extern(s: u64, k0: u64) -> u64 {
             return 0;
         }
         r = np_auth_as(np_pid, lg_t20_to, NP_ROLE_MINT);
+    } else if s == tlg_tip20_S_protected {
+        // burn_blocked: the reference's own check (np_t20_burn_addr) and
+        // its revert, so a protected owner aborts with that revert
+        r = np_t20_burn_addr(lg_t20_tok, lg_t20_from);
+        if r != NP_OK {
+            lg_t20_abort = r;
+        }
+        return 0;
     } else if s == tlg_tip20_S_reserved_recipient {
         if lg_t20_op == tlg_tip20_O_transfer {
             r = np_kc_authorize(lg_t20_from, lg_t20_tok, lg_t20_amt);
@@ -229,6 +237,20 @@ fn lg_t20_load(s: u64, k0: u64, k1: u64) -> u64 {
     if lg_t20_abort != 0 {
         return 0;
     }
+    if s == tlg_tip20_S_allowance && lg_t20_op == tlg_tip20_O_approve {
+        // approve: the reference loads the old allowance for the access
+        // key's spending limit (np_kc_approve), then stores the new one
+        let ea = lg_t20_load(s, k0, k1);
+        if lg_t20_abort != 0 {
+            return 0;
+        }
+        let ra = np_kc_approve(lg_t20_from, lg_t20_tok, ea + 80, v);
+        if ra != NP_OK {
+            lg_t20_abort = ra;
+            return 0;
+        }
+        return lg_t20_store(s, k0, k1, v);
+    }
     if s == tlg_tip20_S_allowance {
         // stored at its load (lg_t20_pre 2), with this value
         let e0 = lg_t20_ent(lg_t20_find(s, k0, k1));
@@ -239,9 +261,14 @@ fn lg_t20_load(s: u64, k0: u64, k1: u64) -> u64 {
         return 0;
     }
     if s != tlg_tip20_S_balance && s != tlg_tip20_S_total_supply {
-        lg_t20_abort = NP_OOG;       // transfer and mint write no other cell
+        lg_t20_abort = NP_OOG;       // the linked ops write no other cell
         return 0;
     }
+    return lg_t20_store(s, k0, k1, v);
+}
+
+// Cell (s, k0, k1) = word v, stored (and charged); the next get loads again.
+fn lg_t20_store(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     let e = lg_t20_ent(lg_t20_find(s, k0, k1));
     lr_copy(e + 80, v);
     w_to_be(e + 112, 0, v);
@@ -444,4 +471,140 @@ fn np_t20_mint_lg(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -
     return NP_OK;
 }
 
+
+// approve(spender, amount) by owner20 (pc_tip20.tl np_t20_approve), from T8:
+// the program's one store, the old allowance loaded for the access key's
+// spending limit in the put hook, then the Approval event.
+fn np_t20_approve_lg(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
+    lg_t20_init(tlg_tip20_O_approve, tok, owner20, spender20, amount);
+    let a = lg_t20_a;
+    hd_zero(lg_t20_b, 12);
+    hd_copy(lg_t20_b + 12, owner20, 20);
+    w_from_be(a, lg_t20_b, 0, 32);
+    hd_copy(lg_t20_b + 12, spender20, 20);
+    w_from_be(a + 32, lg_t20_b, 0, 32);
+    lr_copy(a + 64, amount);
+    let e = tlg_tip20_approve(a);
+    if lg_t20_abort != 0 {
+        return lg_t20_abort;
+    }
+    if e != 0 {
+        return NP_OOG;               // approve has no require: unreachable
+    }
+    let r = np_t20_ev(tok, np_t_approval, owner20, spender20, 2, amount);
+    if r != NP_OK {
+        return r;
+    }
+    return np_ret_true();
+}
+
+// InsufficientBalance(current, amount, token), current the cached cell.
+fn lg_t20_insufficient(tok: u64, s: u64, k: u64, amount: u64) -> u64 {
+    let c = lg_t20_ent(lg_t20_find(s, k, lg_t20_z));
+    np_rev(E_INSUFFICIENT_BALANCE);
+    hd_copy(np_out + 4, c + 112, 32);
+    w_to_be(np_out, 36, amount);
+    hd_zero(np_out + 68, 12);
+    hd_copy(np_out + 80, tok, 20);
+    np_out_len = 100;
+    return NP_REV;
+}
+
+// burn(amount) / burnWithMemo by sender20 (np_t20_burn), from T8.
+fn np_t20_burn_lg(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
+    lg_t20_init(tlg_tip20_O_burn, tok, sender20, sender20, amount);
+    let a = lg_t20_a;
+    hd_zero(lg_t20_b, 12);
+    hd_copy(lg_t20_b + 12, sender20, 20);
+    w_from_be(a, lg_t20_b, 0, 32);
+    lr_copy(a + 32, amount);
+    let e = 0;
+    if memo32 != 0 {
+        lg_t20_op = tlg_tip20_O_burn_with_memo;
+        w_from_be(a + 64, memo32, 0, 32);
+        e = tlg_tip20_burn_with_memo(a);
+    } else {
+        e = tlg_tip20_burn(a);
+    }
+    if lg_t20_abort != 0 {
+        return lg_t20_abort;
+    }
+    if e == tlg_tip20_E_ContractPaused {
+        return np_rev(E_PAUSED);
+    }
+    if e == tlg_tip20_E_Unauthorized {
+        return np_rev(E_UNAUTHORIZED);
+    }
+    if e == tlg_tip20_E_InsufficientBalance {
+        return lg_t20_insufficient(tok, tlg_tip20_S_balance, a, amount);
+    }
+    if e != 0 {
+        // LR_FAULT: total supply below a balance, which the invariants rule
+        // out; the reference's supply check reports it
+        return lg_t20_insufficient(tok, tlg_tip20_S_total_supply, lg_t20_z, amount);
+    }
+    let z = lg_t20_b + 64;
+    hd_zero(z, 32);
+    let r = np_t20_ev(tok, np_t_transfer, sender20, np_t20_evto(z), 2, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if memo32 != 0 {
+        r = np_t20_ev_memo(tok, sender20, z, amount, memo32);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    r = np_t20_ev(tok, np_t_burn, sender20, 0, 1, amount);
+    if r != NP_OK {
+        return r;
+    }
+    np_out_len = 0;
+    return NP_OK;
+}
+
+// burnBlocked(from, amount) by sender20 with the protected check
+// (np_t20_burn_blocked_x chk 1), from T8; the guard's receipt burn stays
+// hand-written.
+fn np_t20_burn_blocked_lg(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64 {
+    np_t20_role_consts();
+    lg_t20_init(tlg_tip20_O_burn_blocked, tok, from20, from20, amount);
+    let a = lg_t20_a;
+    hd_zero(lg_t20_b, 12);
+    hd_copy(lg_t20_b + 12, sender20, 20);
+    w_from_be(a, lg_t20_b, 0, 32);
+    hd_copy(lg_t20_b + 12, from20, 20);
+    w_from_be(a + 32, lg_t20_b, 0, 32);
+    lr_copy(a + 64, amount);
+    let e = tlg_tip20_burn_blocked(a);
+    if lg_t20_abort != 0 {
+        return lg_t20_abort;
+    }
+    if e == tlg_tip20_E_ContractPaused {
+        return np_rev(E_PAUSED);
+    }
+    if e == tlg_tip20_E_Unauthorized {
+        return np_rev(E_UNAUTHORIZED);
+    }
+    if e == tlg_tip20_E_PolicyForbids {
+        return np_rev(E_POLICY_FORBIDS);
+    }
+    if e == tlg_tip20_E_InsufficientBalance {
+        return lg_t20_insufficient(tok, tlg_tip20_S_balance, a + 32, amount);
+    }
+    if e != 0 {
+        return lg_t20_insufficient(tok, tlg_tip20_S_total_supply, lg_t20_z, amount);
+    }
+    let z = lg_t20_b + 64;
+    hd_zero(z, 32);
+    let r = np_t20_ev(tok, np_t_transfer, from20, np_t20_evto(z), 2, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if np_t_bblk == 0 {
+        np_t_bblk = np_c32(0xeff07194896bfa62, 0x54e521809f217f70, 0xdbdd9cefa6b894f5, 0x326af3ce8402c320);
+    }
+    np_out_len = 0;
+    return np_t20_ev(tok, np_t_bblk, from20, 0, 1, amount);
+}
 @legacy;
