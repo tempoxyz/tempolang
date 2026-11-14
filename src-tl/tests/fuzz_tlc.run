@@ -36,3 +36,10 @@ sgarble $B 0x5a750000 300 $B/tlc
 # checker on + chains of ~10000 terms (now a limit past 256 levels) and
 # on more than 2^20 tokens (now a limit).
 deep $B 0xdee90000 200 $B/tlc
+# Garbled ledger programs: tlc check exits 0 or 1, and what it accepts runs
+# the same in the interpreter and native code. Two that check accepts with
+# no ops, on which dst exited 2 (mode 0) and trapped in rng_below(0)
+# (mode 2).
+lgarble $B 0x16a00000 1000 $B/tlc
+lgarble $B 380640828 1 $B/tlc
+lgarble $B 380638128 3 $B/tlc

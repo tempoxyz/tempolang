@@ -39,6 +39,10 @@
 //   fuzz_tlc lstress DIR SEED N TLC
 //       ledger with tg_stress (long ops, deep terms and if / else chains,
 //       edge constants); fuzz_tlc lsgen SEED prints one.
+//   fuzz_tlc lgarble DIR SEED N TLC
+//       ledger with each program garbled first (garble's edits): TLC check
+//       exits 0 or 1, and what it accepts runs the same in the
+//       interpreter and native code.
 //   fuzz_tlc deep DIR SEED N TLC
 //       Programs nested past what a recursive descent follows, 1 to
 //       100000 levels, in one of 20 shapes. 14 tl0 shapes (parentheses,
@@ -618,6 +622,9 @@ fn tf_dstr(v: u64) -> u64 {
 var tf_check: [u8; 8] = "check";
 var tf_dstw: [u8; 8] = "dst";
 
+// lgarble: tf_ledger garbles each program first (tf_garble).
+var tf_lgarble: u64;
+
 fn tf_ledger() -> u64 {
     tf_dir = sys_argv(2);
     tf_dn = sys_n;
@@ -630,6 +637,9 @@ fn tf_ledger() -> u64 {
     let i = 0;
     while i < n fuel 100000000 {
         lg_program(seed + i);
+        if tf_lgarble != 0 {
+            tf_garble();
+        }
         tf_write_prog();
         let av = arena_alloc(32);
         store64(av, tlc);
@@ -952,6 +962,13 @@ fn main() -> u64 {
     }
     if c == 'g' && load8(m + 1) == 'e' {
         return tf_gen(tf_num(sys_argv(2)));
+    }
+    if c == 'l' && load8(m + 1) == 'g' && load8(m + 2) == 'a' {
+        if argc() < 6 {
+            exit(2);
+        }
+        tf_lgarble = 1;
+        return tf_ledger();
     }
     if c == 'l' && load8(m + 1) == 'g' {
         lg_program(tf_num(sys_argv(2)));

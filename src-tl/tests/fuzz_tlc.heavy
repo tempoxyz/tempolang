@@ -6,3 +6,4 @@ stress $B 0x57e60000 5000 $B/tlc $ROOT/seed/tlc
 lstress $B 0x15760000 1000 $B/tlc
 sgarble $B 0x5a760000 5000 $B/tlc
 deep $B 0xdee80000 2000 $B/tlc
+lgarble $B 0x16a10000 20000 $B/tlc
