@@ -1507,13 +1507,9 @@ at their Validator Config address, once per peer per 5 s and backing off
 to 60 s after failures; the handshake reads of such a dial give up after
 1 s, since a stopped peer accepts and never answers. And at genesis no
 certificate comes in when tempolang validators are the quorum, so in
-epoch 0 a validator that saw none for two timeouts votes anyway.
-tests/node/tlnet runs 5 of a 7-slot localnet's validators (no tempo
-node; epoch length 20) from genesis on loopback: they finalize block 45
-in about 50 s through two DKG reshares among themselves, every one of
-them proposing, stall with 4, and resume within 20 s when the fifth
-restarts from its journal and catches up from its peers. Before these
-two changes the same five finalized nothing.
+epoch 0 a validator that saw none for two timeouts votes anyway. Before
+these two changes five tempolang validators alone finalized nothing;
+tests/node/tlnet (below) runs them.
 
 A validator restarted after journaling its notarize vote for a view never
 verified that view's block (sx_try_notarize skips a view it already voted
@@ -1523,8 +1519,10 @@ verifies a block it only held (tests/node/val_full: certify_held), and
 tlnet passed 10 of 10 runs locally (the restarted fifth validator brings
 finality back in 10 to 16 s) and runs as its own CI job.
 
-A reshare among tempolang validators only. tlnet now runs with epoch
-length 40 and a sixth validator, slot 7 (a fresh key, no share), and puts
+tlnet: a reshare among tempolang validators only. tests/node/tlnet runs
+5 of a 7-slot localnet's validators (no tempo node) from genesis on
+loopback, every one of them needed (5 of 7), with epoch length 40 and a
+sixth validator, slot 7 (a fresh key, no share), and puts
 two pre-signed Validator Config V2 owner transactions (tests/node/tlnet/
 txs.txt: addValidator of slot 7's key, deactivateValidator of slot 6) into
 every validator's mempool file at genesis. The outcome at block 39 names
@@ -1550,6 +1548,13 @@ for its peers (vc_ingress read only the active records), so restarted it
 was dialed by nobody (its key sorts last) and the chain stalled; vc_ingress
 now falls back to its record. Locally (load 10 to 20, a prebuilt
 validator) a run takes 107 to 119 s; 10 of 10 passed with all three fixes.
+Last, slot 7, by then needed for the quorum, restarts without its block
+store and from the genesis-only input, more than two epochs behind: it
+catches up from its peers' stores over Finalized{h} and finality resumes
+(in about 10 s). A peer answers Finalized{h} only for a stored block with
+its finalization; the commit now stores the finalized block with the
+certificate it was finalized with (vg_commit through rv_cert), so a block
+the commit stored first never waits on the resolver for it.
 
 A tempolang majority. On a 7-slot devnet (epoch length 120) with 5
 full-state tl validators, 2 tempo validators, a tempo follower and the tl

@@ -30,7 +30,12 @@
 #     round) with one, and slot 6 that epoch with none, saying it was
 #     removed.
 #  4. slot 6 stopped: the other five, slot 7 among them, finalize 10 more
-#     blocks; all agree on every digest, and every F line is whole.
+#     blocks.
+#  5. slot 7, which the quorum now needs, restarted without its block store
+#     and from the genesis-only input (more than two epochs behind): it
+#     catches up from its peers (Finalized{h}, which they answer from their
+#     stores) and finality resumes; all agree on every digest, and every F
+#     line is whole.
 # txs.txt was made with tempo v1.18.3 and cast 1.8.7 (both deterministic:
 # RFC 8032 and RFC 6979 signatures), key7 holding 0x and slot 7's key:
 #   sig=$(tempo consensus create-add-validator-signature \
@@ -47,7 +52,7 @@
 #     127.0.0.1:8700 127.0.0.1 0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f $sig
 #   cast mktx (the same, --nonce 1) ... 'deactivateValidator(uint64)' 6
 # usage: tests/node/tlnet/run.sh <tlc>   (from the repository root)
-# env: BIN (a validator already built from this tree), KEEP (a directory
+# env: TLNET_BIN (a validator already built from this tree), KEEP (a directory
 #      to copy the validators' logs and journals into on failure)
 # Exits 1 on any failure.
 set -eu
@@ -56,7 +61,7 @@ D=$(pwd)/tests/node/tlnet
 OUT=$(mktemp -d)
 PIDS=""
 trap 'for p in $PIDS; do kill $p 2> /dev/null || :; done; rm -rf "$OUT"' EXIT
-V=${BIN:-}
+V=${TLNET_BIN:-}
 if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
@@ -80,7 +85,7 @@ high() { m=0; for i in $SLOTS; do f=$(fin $i); [ "$f" -gt "$m" ] && m=$f; done; 
 # every slot reaches height $1 within $2 seconds: the seconds it took, or fails
 reach() { t=0; while [ "$(low)" -lt "$1" ]; do [ $t -lt "$2" ] || return 1; sleep 1; t=$((t + 1)); done; echo $t; }
 # heights at which two validators finalized different digests
-disagree() { cat "$OUT"/o? | awk '$1 == "F" { n = ""; for (i = 4; i <= NF; i++) if ($i ~ /^n=/) n = substr($i, 3); if (n == "") next; if (n in d && d[n] != $3) { bad++; print "tlnet: height " n ": " d[n] " and " $3 > "/dev/stderr" } d[n] = $3 } END { print bad + 0 }'; }
+disagree() { cat "$OUT"/o* | awk '$1 == "F" { n = ""; for (i = 4; i <= NF; i++) if ($i ~ /^n=/) n = substr($i, 3); if (n == "") next; if (n in d && d[n] != $3) { bad++; print "tlnet: height " n ": " d[n] " and " $3 > "/dev/stderr" } d[n] = $3 } END { print bad + 0 }'; }
 # slot $1 entered epoch $2 with (share) or without (noshare) a share
 # ("E <epoch> <boundary digest> share <index>|noshare")
 entered() { cat "$OUT/o$1" "$OUT/e$1" | awk -v e="$2" -v s="$3" '$1 == "E" && $2 == e && $4 == s { f = 1 } END { exit !f }'; }
@@ -115,9 +120,13 @@ entered 6 $k noshare && grep -q 'removed, following' "$OUT/e6" && echo "slot 6 r
 kill $P6; wait $P6 2> /dev/null || :
 SLOTS="2 3 4 5 7"; c=$(high)
 if x=$(reach $((c + 10)) 60); then echo "slot 6 gone, 5 of 7 finalize: ok"; echo "  took ${x}s" >&2; else echo "slot 6 gone, 5 of 7 finalize: FAIL (lowest $(low), from $c)"; fail=1; fi
+kill $P7; wait $P7 2> /dev/null || :
+rm -f "$OUT/j7.blocks"; d=$(high); mv "$OUT/o7" "$OUT/o7.1"
+start 7
+if x=$(reach $((d + 10)) 180); then echo "slot 7 back from genesis, caught up from its peers: ok"; echo "  took ${x}s from block $d" >&2; else echo "slot 7 back from genesis, caught up from its peers: FAIL (lowest $(low), from $d)"; fail=1; fi
 bad=$(disagree); [ "$bad" = 0 ] && echo "digests agree: ok" || { echo "digests agree: FAIL ($bad heights)"; fail=1; }
 # every F line whole: nothing printed while a block commits lands in it
-nf=$(cat "$OUT"/o? | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pend| fail=[0-9]+) w=[0-9]{13}$' || :)
+nf=$(cat "$OUT"/o* | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pend| fail=[0-9]+) w=[0-9]{13}$' || :)
 [ "$nf" = 0 ] && echo "F lines whole: ok" || { echo "F lines whole: FAIL ($nf)"; fail=1; }
 echo "tlnet: finalized $(low)..$(high), disagreements $bad" >&2
 [ $fail = 0 ] && echo "tlnet: ok" || { echo "tlnet: FAIL"; [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$OUT"/j? "$OUT"/m? "$KEEP"/ 2> /dev/null || :; }; }
