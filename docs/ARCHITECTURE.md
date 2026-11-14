@@ -909,6 +909,25 @@ prestate build (`rpc_proof_sparse.tl`) answers "state unavailable".
 accounts, key forms, block tags and errors); `tests/node/rpc`'s devnet_dev
 `proof_*` files hold 100 of them with the Rust answers.
 
+eth_createAccessList (`node/rpc_access.tl`) prepares the request as eth_call
+does (`rpc_call.tl` rc_prepare) and runs it once with an access-list
+inspector, `exec/alist.tl`, the counterpart of evm2's AccessListInspector:
+evm.tl's dispatch loop calls its step hook only while ev_trace is 2 (inside
+the existing trace test and on the out-of-gas exit, so before an opcode's
+gas, as the inspector's step runs), and it records SLOAD / SSTORE keys under
+the storage context and the addresses BALANCE, EXTCODE*, SELFDESTRUCT and
+the CALLs name, except the sender, the destination and the fork's built-in
+precompiles (Tempo's own precompiles are listed, as tempo lists them). The
+request's own list seeds it (pruned of the excluded addresses). A run that
+reverts or halts answers the list, its gas and eth_call's error message
+(a Tempo precompile error as tempo's Debug form of the ErrorObject);
+otherwise the request runs again with the list and gasUsed is that run's. A
+0x76 request excludes and prunes nothing: tempo runs its calls without the
+inspector's depth-0 frame hook. `tests/node/rpc_access` (`regen.sh`) holds
+1132 requests on the `rpc_call` chain (its eth_call requests, plus opcode
+probes, seeds, 0x76 batches, underflows and gas limits around SLOAD and
+SSTORE) with the Rust answers, matched byte for byte in `tests/node/rpc`.
+
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
 T5 and v3 (32 trailing calldata bytes allowed on static payment calls) from

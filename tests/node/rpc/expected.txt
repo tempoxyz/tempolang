@@ -128,3 +128,4 @@ devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
 rpc_call: eth_call 1054/1054
 rpc_call: eth_estimateGas 1054/1054
+rpc_access: eth_createAccessList 1132/1132

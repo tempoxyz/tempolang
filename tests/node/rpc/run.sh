@@ -89,6 +89,18 @@ done
 gzip -dc tests/node/rpc_call/expected.jsonl.gz > "$OUT/rc_ref"
 gzip -dc tests/node/rpc_call/input.txt.gz | sed -n 's/^J //p' | jq -r .method > "$OUT/rc_m"
 paste -d '\t' "$OUT/rc_m" "$OUT/rc_ref" "$OUT/rc_tl" | awk -F '\t' '{ t[$1]++; if ($2 == $3) m[$1]++ } END { for (k in t) printf "rpc_call: %s %d/%d\n", k, m[k], t[k] | "sort" }' >> "$OUT/actual"
+# eth_createAccessList (node/rpc_access.tl): tests/node/rpc_access's
+# requests on the same chain, the "0x5" ones after block 5 and the rest
+# after block 9; every answer must equal the Rust node's byte for byte.
+gzip -dc tests/node/rpc_access/requests.jsonl.gz > "$OUT/al_q"
+grep '"0x5"\]}$' "$OUT/al_q" > "$OUT/al_mid" || true
+grep -v '"0x5"\]}$' "$OUT/al_q" > "$OUT/al_fin" || true
+{ echo "H 0"; gzip -dc tests/node/rpc_call/input.txt.gz | awk -v M="$OUT/al_mid" -v F="$OUT/al_fin" '
+    /^J / { if (!m) { m = 1; while ((getline l < M) > 0) print "J " l } next }
+    { print }
+    END { while ((getline l < F) > 0) print "J " l }'; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/al_tl"
+cat "$OUT/al_mid" "$OUT/al_fin" | jq -r .method > "$OUT/al_m"
+gzip -dc tests/node/rpc_access/rust.jsonl.gz | paste -d '\t' "$OUT/al_m" - "$OUT/al_tl" | awk -F '\t' '{ t[$1]++; if ($2 == $3) m[$1]++; else if (bad++ < 3) print "rpc_access mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (k in t) printf "rpc_access: %s %d/%d\n", k, m[k], t[k] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo
