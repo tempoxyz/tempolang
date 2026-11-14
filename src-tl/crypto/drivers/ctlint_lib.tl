@@ -935,3 +935,4 @@ fn ctlint_drv_main() -> u64 {
     }
     return 0;
 }
+@legacy;

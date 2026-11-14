@@ -5,3 +5,4 @@
 var a: [u64; 8];
 fn small(x: u64) -> u64 { if x == 0 { return 1000; } return x & 1; }
 fn main() -> u64 { return a[small(0)]; }
+@legacy;

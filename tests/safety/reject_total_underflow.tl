@@ -9,3 +9,4 @@
 fn main() -> u64 {
     return fee_refund(10, 3);
 }
+@legacy;

@@ -2434,3 +2434,4 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     return np_unknown_sel(sel);
 }
 
+@legacy;

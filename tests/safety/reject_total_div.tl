@@ -9,3 +9,4 @@
 fn main() -> u64 {
     return avg_fee(100, 4);
 }
+@legacy;

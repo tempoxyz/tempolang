@@ -705,3 +705,4 @@ fn sa_assemble(i: u64, parent: u64, state_root: u64, out: u64) -> u64 {
     store64(out + SH_FLAGS, flags);
     return 0;
 }
+@legacy;

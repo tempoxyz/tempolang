@@ -20,3 +20,4 @@ fn kvr_next(st: u64) -> u64 {
 fn kvr_below(st: u64, n: u64) -> u64 {
     return kvr_next(st) % n;
 }
+@legacy;

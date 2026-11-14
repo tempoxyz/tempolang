@@ -4,3 +4,4 @@ fn vt_cert_ok(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u6
     return 1;
 }
 
+@legacy;

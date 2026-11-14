@@ -163,3 +163,4 @@ fn wsf_unmask(p: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

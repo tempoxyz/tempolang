@@ -165,3 +165,4 @@ fn t0_scope() -> u64 {
     }
     return 0;
 }
+@legacy;

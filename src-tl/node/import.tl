@@ -106,7 +106,7 @@ const HF_N = 20;
 const HF_NEVER = 0xffffffffffffffff;   // not scheduled
 const HF_T5 = 9;
 const HF_T8 = 12;
-var imp_hf_ts: [u64; HF_N];
+var imp_hf_ts: [Timestamp; HF_N];
 // imp_hf_at's one-entry cache: every writer of imp_hf_ts bumps imp_hf_gen,
 // and a cached answer holds only for its generation and for timestamps in
 // [imp_hf_c_lo, imp_hf_c_hi), the range over which the scan gives it.
@@ -123,7 +123,7 @@ var imp_chain: u64;
 // schedule: mainnet, Moderato, and 1337 (T13 at genesis); with V lines,
 // forks they leave out are not scheduled.
 var imp_cfg_set: [u64; HF_N];
-var imp_cfg_ts: [u64; HF_N];
+var imp_cfg_ts: [Timestamp; HF_N];
 var imp_cfg_any: u64;     // a V line was read
 var imp_inited: u64;
 
@@ -173,10 +173,10 @@ var imp_p_state_root: u64; // 32
 // with imp_root_deferred = 1 and skip their parent-root check.
 var imp_root_every: u64;
 var imp_root_deferred: u64;
-var imp_p_number: u64;
+var imp_p_number: BlockNum;
 var imp_p_ms: Millis;
-var imp_p_gas_limit: u64;
-var imp_p_gas_used: u64;
+var imp_p_gas_limit: Gas;
+var imp_p_gas_used: Gas;
 var imp_p_base_fee: u64;
 var imp_p_excess: u64;
 var imp_p_blob_used: u64;
@@ -290,7 +290,7 @@ fn imp_init(chain: u64) -> u64 {
 
 // Fork f (node ordinal 1 = T0 .. HF_N - 1 = T15) activates at timestamp ts
 // (HF_NEVER: not scheduled). 1 for an ordinal out of range.
-fn imp_cfg_fork(f: u64, ts: u64) -> u64 {
+fn imp_cfg_fork(f: u64, ts: Timestamp) -> u64 {
     if f == 0 || f >= HF_N {
         return 1;
     }
@@ -308,7 +308,7 @@ fn imp_cfg_fork(f: u64, ts: u64) -> u64 {
 // Schedules fork ordinal f at timestamp ts (seconds) over the chain's
 // schedule (K lines, tests only): test vectors run a rule of an unscheduled
 // fork (such as T15's boundary check) on real blocks.
-fn imp_set_fork(f: u64, ts: u64) -> u64 {
+fn imp_set_fork(f: u64, ts: Timestamp) -> u64 {
     if f > 0 && f < HF_N {
         imp_hf_ts[f] = ts;
         imp_hf_gen = imp_hf_gen + 1;
@@ -333,7 +333,7 @@ fn imp_v_line() -> u64 {
 // The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
 // f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
 // so it keeps their least activation as the cache's upper bound.
-fn imp_hf_at(ts: u64) -> u64 {
+fn imp_hf_at(ts: Timestamp) -> u64 {
     if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
         return imp_hf_c_f;
     }
@@ -423,7 +423,7 @@ fn imp_t7_base_fee(base: u64, used: u64) -> u64 {
 }
 
 // TempoChainSpec::next_block_base_fee(parent, target timestamp).
-fn imp_next_base_fee(ts: u64) -> u64 {
+fn imp_next_base_fee(ts: Timestamp) -> u64 {
     let f = imp_hf_at(ts);
     if f >= HF_T7 {
         return imp_t7_base_fee(imp_p_base_fee, imp_p_gas_used);
@@ -775,7 +775,7 @@ var imp_kept_logs: u64;
 var imp_kept_n: u64;
 var imp_kept_used: u64;
 var imp_kept_over: u64;
-var imp_kept_num: u64;
+var imp_kept_num: BlockNum;
 
 fn imp_keep_tx(k: u64) -> u64 {
     let r = imp_kept + k * 32;
@@ -1821,7 +1821,7 @@ fn imp_execute1(blk: u64) -> u64 {
 // the genesis alloc (A/S lines after B 0), computed through the trie hooks.
 var imp_g_have: u64;      // a G line was read
 var imp_g_nonce: u64;     // 8
-var imp_g_ts: u64;
+var imp_g_ts: Timestamp;
 var imp_g_gl: u64;
 var imp_g_bf: u64;
 var imp_g_extra: u64;     // arena
@@ -1851,7 +1851,7 @@ fn imp_g_alloc() -> u64 {
     return 0;
 }
 
-fn imp_genesis_header(nonce8: u64, ts: u64, gl: u64, bf: u64, extra: u64, extra_len: u64, mix32: u64, cb20: u64) -> u64 {
+fn imp_genesis_header(nonce8: u64, ts: Timestamp, gl: Gas, bf: u64, extra: u64, extra_len: u64, mix32: u64, cb20: u64) -> u64 {
     imp_g_alloc();
     imp_g_have = 1;
     mem_copy(imp_g_nonce, nonce8, 8);
@@ -2064,3 +2064,4 @@ fn imp_advance(blk: u64) -> u64 {
     imp_p_blob_used = imp_u(hdr, I_BLOB_USED);
     return 0;
 }
+@legacy;

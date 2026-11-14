@@ -339,3 +339,4 @@ fn blake3_drv_main() -> u64 {
     }
     return bd_run();
 }
+@legacy;

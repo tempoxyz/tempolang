@@ -24,7 +24,7 @@
 //   P_get(d, s, k0, k1)        word at d = cell (state s, keys at k0, k1;
 //                              a scalar's keys and a missing key are 0)
 //   P_put(s, k0, k1, v)        cell (state s, keys k0, k1) = word at v
-// with words as above. The arithmetic is src-tl/lib/ledger_rt.tl's lr_*
+// with words as above. The arithmetic is src-tl/node/pc_lg.tl's lr_*
 // (over exec/word.tl). Statements run in source order with interp.tl's
 // semantics (a require's atoms short-circuit left to right; an assignment
 // evaluates its value, then its keys, then reads the cell for += and -=;
@@ -650,6 +650,18 @@ fn gen0(px: u64, path: u64) -> u64 {
     g0_nl();
     g0_f(6);
     g0_nl();
+    // The module is legacy tl0 until gen0 emits checked code
+    // (tl0c/checked.tl): tlc build0 compiles it with checks off.
+    put('@');
+    put('l');
+    put('e');
+    put('g');
+    put('a');
+    put('c');
+    put('y');
+    put(';');
+    g0_nl();
     flush();
     return 0;
 }
+@legacy;

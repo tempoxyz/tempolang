@@ -31,3 +31,4 @@ fn main() -> u64 {
     }
     return gen0(sys_argv(2), path);
 }
+@legacy;

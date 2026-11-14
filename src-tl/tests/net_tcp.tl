@@ -133,3 +133,4 @@ fn main() -> u64 {
     flush();
     return tt_fail != 0;
 }
+@legacy;

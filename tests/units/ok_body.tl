@@ -37,3 +37,4 @@ fn main() -> u64 {
     rv_body_good = 1;
     return rv_on_answer(0, 0) - 2;
 }
+@legacy;

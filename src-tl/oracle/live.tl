@@ -1059,3 +1059,4 @@ fn lv_done() -> u64 {
     return rp_div + rn_div;
 }
 
+@legacy;

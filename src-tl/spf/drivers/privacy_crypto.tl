@@ -342,3 +342,4 @@ fn pd_vec() -> u64 {
 fn main() -> u64 {
     return pd_run();
 }
+@legacy;

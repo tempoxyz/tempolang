@@ -42,3 +42,4 @@ fn main() -> u64 {
     transfer(0, 1, 50);
     return bal[2] + bal[1];
 }
+@legacy;

@@ -8,3 +8,4 @@ priv fn four() -> u64 {
 fn main() -> u64 {
     return A + four();
 }
+@legacy;

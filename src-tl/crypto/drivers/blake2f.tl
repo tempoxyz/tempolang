@@ -252,3 +252,4 @@ fn main() -> u64 {
     }
     return b2fd_run();
 }
+@legacy;

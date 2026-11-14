@@ -146,3 +146,4 @@ fn pf_slot_nodes(addr20: u64, key32: u64) -> u64 {
     }
     return pf_walk(load64(a + ST_A_SNODE), key32, 32);
 }
+@legacy;

@@ -35,3 +35,4 @@ fn main() -> u64 {
     }
     return propose(1) % 256;
 }
+@legacy;

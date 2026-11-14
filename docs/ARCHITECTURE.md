@@ -38,26 +38,32 @@ document until it has them.
 | Mixed devnet (4 tempo + 3 tl) throughput ramp | every tx landed up to 6,000 tx/s; 5,187.0 tx/s at 7,000 (328,654 of 425,270) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: scripts/mixnet/ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | Validator CPU per landed tx at 6,000 tx/s | tl 144 us (0.77 cores) vs tempo 162 us (0.87 cores) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
+| Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | MERGE | CI on that commit: `tlc check0`'s units line, tests/units |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | EEST blockchain tests (vendored smoke subset) | every test passes, every importer mutant caught | [#79](https://github.com/tempoxyz/tempolang/pull/79) | [f67dc0e482](https://github.com/tempoxyz/tempolang/commit/f67dc0e482) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) (job evm-bc) |
 | Follower synced from peers over devp2p alone (eth/68 blocks, tempo/1 certificates), no RPC | tlnet: 121 blocks from genesis all ok, every one finalized (own or descendant certificate), hashes equal the validators'; tempo v1.18.3 devnet: 1,273 blocks all ok, live lag p50 848 ms / p90 1.07 s | [#276](https://github.com/tempoxyz/tempolang/pull/276) | (next docs change) | CI `test (tlnet)` (tests/node/tlnet/p2p.sh) |
+| EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | (next docs change) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
 
 Unreferenced (no number here, or no run on record):
 
-- EEST v5.4.0 state tests in full: #38's description (d1693949ef) gives
-  Cancun 16,847/16,847, Prague 18,869/18,869, Osaka 19,517/19,517 from
-  tests/evm/eest.sh on a 12-core box; the 60,309/60,309 quoted elsewhere is
-  not recorded in either document and CI runs only the smoke subset.
-- #258 (5806ffaa9d, fused PUSH/DUP/SWAP superinstructions): no measured
-  number is recorded.
-- Box runs have no job IDs on record; the command and box are as their
-  section gives.
+- #258 (5806ffaa9d, fused PUSH/DUP/SWAP superinstructions): the squash
+  landed only its scripts/test.sh hook, not the fusion code, so main has
+  nothing to measure; its before/after on the 100,000-block post-T8 range
+  goes in a row with the change that lands the code.
+- The box rows above predate scripts/run-id.sh and carry no job ID; their
+  command and box are as their section gives, and the next run of each
+  records one.
 
-Keeping it: a pull request that adds or changes a headline number adds or
+Keeping it: lanes adding a headline number update its Results row in the
+same PR. A pull request that adds or changes a headline number adds or
 updates its row in the same change (the merge commit is filled in by the
-next docs change). Each row is computed as: the PR and merge commit from
+next docs change). A box run's Run cell names the box's plan, the boxctl
+job ID run_job returned and the run line its script printed first
+(scripts/run-id.sh: run id, commit, host, cores, cpu, start; box-run.sh
+keeps it at the head of $D/A.log and in $D/runs.txt, ramp.sh and soak.sh
+in $MIXNET, eest.sh in $OUTROOT). Each row is computed as: the PR and merge commit from
 `git log origin/main --format='%H %s' -S'<number>' -- docs/ARCHITECTURE.md`
 (oldest hit); the CI run from `gh run list --commit <sha> --workflow test`
 (conclusion success); for box numbers, the command line of the section
@@ -72,7 +78,7 @@ that reports them.
 | Consensus | tl-proto | safety invariants of the protocol's state machines over bounded instances; handlers never block |
 | Storage | tl-store | crash consistency under a fault model, bounded memory |
 | Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on the source of `ct_` and `ct-entry` functions and a check of the machine code emitted for `ct_` functions |
-| Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time |
+| Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time; checks are on by default but 99.9% of function lines are still in `@legacy;` files (see "Checks on by default") |
 
 ### tl-ledger
 
@@ -161,15 +167,24 @@ two functions the embedder defines, `PREFIX_get(d, s, k0, k1)` and
 slots; named constants are words the embedder may set (`PREFIX_const(c)`:
 TOKEN, a TIP-20's own address). Statements run in source order with
 interp.tl's semantics, so cells are read in the interpreter's order, which
-follows the reference's. The arithmetic is `src-tl/lib/ledger_rt.tl` over
+follows the reference's. The arithmetic is `src-tl/node/pc_lg.tl` over
 exec/word.tl. `tests/oracle/run.sh` checks every module against Tempo's
 Rust precompiles: `src-tl/oracle/native_g0.tl` runs the module as the
 replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
-nonce module diverges on 502 of its 4,000 ops). The node does not link
-these modules yet: its precompiles are still the hand-written
-`src-tl/node/pc_*.tl` and `handler.tl`, checked against the same
-reference only by the pcvec vectors and replay.
+nonce module diverges on 502 of its 4,000 ops).
+
+The node links one so far: `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
+the committed file is not gen0's output for the program as it stands).
+handler.tl maps its cells onto the Nonce precompile's storage slots and
+runs the 0x76 handler's 2D nonce increment (increment_nonce, every fork)
+and, from T11 (the fork nonce.tl models), the expiring-nonce check and ring
+update (check_and_mark_expiring_nonce, its witness the ring pointer)
+through it; the pre-T11 expiring path (30 s window, 300,000-entry ring)
+stays hand-written. Every other precompile is still the hand-written
+`src-tl/node/pc_*.tl`, checked against the reference only by the pcvec
+vectors, the oracle traces of its program and replay.
 
 ### tl0
 
@@ -216,8 +231,9 @@ allocation), so a program without them compiles as before:
   most N, with a cost bound through it;
 - `@pre(...)`: preconditions assumed in the body and proven at each call;
   `@range(N)` on a var: every store is proven to keep it at most N;
-- `@trusted`: audited primitives (`src-tl/lib/mem.tl`'s typed arena
-  accessors) that `@total` code may call.
+- `@trusted("reason")`: audited primitives (`src-tl/lib/mem.tl`'s typed
+  arena accessors) that `@total` and checked code may call; the reason is
+  required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts.
 
@@ -253,16 +269,131 @@ each ok_X.tl the fixed one and must build):
 |---|---|---|---|
 | transactions signed for another chain were executed | #145 | exec/tx.tl: tz_apply takes a `ChainOk` only tz_chain_ok makes (115), and only once checked (116) | reject_chain_skipped, reject_chain_unchecked |
 | a second path applies a transaction without the checks | (class) | tz_apply takes a `TxValid` only tx_run makes (115) | reject_tx_bypass |
-| the resolver took a block whose body a peer changed | #225 | the take step takes a `BodyOk` only the hash and body check makes (115) | reject_body_unchecked (a model: net/resolver.tl is not converted yet) |
-| gas mixed with timestamps, ms with s, nonces or block numbers | (class) | units, 110 to 113 | reject_units_* |
+| the resolver took a block whose body a peer changed | #225 | net/resolver.tl: rv_take, rv_sy_keep and rv_ncl_ok (every path that takes a peer's block) take a `BodyOk` only rv_body_ok makes (115) | reject_body_unchecked |
+| a 0x76 tx for another chain was charged and run | #145 | node/handler.tl: hd_aa collects the fee through hd_aa_collect, which takes an `AaChainOk` only hd_chain_ok makes, checked first (115, 116) | reject_aa_chain_late |
+| a certificate sent before its signature verified | (class) | consensus/certs.tl: cct_keep (record and send) takes a `CertOk` only consensus/verify.tl's cwv_cert makes (115) | reject_cert_unverified |
+| gas mixed with timestamps, ms with s, nonces or block numbers | (class) | units, 110 to 113 | reject_units_* (reject_units_nonce_height: a block number stored as a nonce) |
 
-Applied in the node (the program scripts/node-follow/build.sh builds): 7
-types (2 sealed), 35 annotations (exec/abi.tl's units; gas in evm.tl's
-frames and calls, precompile.tl, tempo.tl, trace.tl, tx.tl,
-tempo_iface_stub.tl, node/pc.tl and node/handler.tl's fee hooks; Millis in
-node/import.tl), 211 checked sites. It proves only these units and this
-type-state: a check inside tx_run that is wrong or missing, other than the
-chain id, is still caught only by EEST, replay and the oracle.
+Applied in the node: the follower (scripts/node-follow/build.sh) has 9
+types (4 sealed), 66 annotations and 449 checked sites (211 before
+BlockNum, Timestamp and Gas on node/import.tl's parent header, fork
+timestamps and genesis; Nonce on exec/state.tl's and node/state_*.tl's
+accounts; Gas in handler.tl's 0x76 path and propose.tl; AaChainOk and
+CertOk); the validator (scripts/node-devnet/build-validator.sh) has 10
+types (5 sealed, with BodyOk), 68 annotations and 495 checked sites (235
+before). It proves only these units and this type-state: a check inside
+tx_run, hd_aa or rv_body_ok that is wrong or missing, other than the chain
+id, is still caught only by EEST, replay and the oracle.
+
+#### Checks on by default
+
+tl0 is becoming one language, tl, whose checker proves what tl-ledger
+proves. The spine (`src-tl/tl0c/checked.tl`): every function is checked
+unless it opts out. A checked function gets the `@total` checks: every trap
+site proven unreachable (65; raw `load64`/`store64`/`syscall6` sites
+count), calls only to checked or `@trusted` functions (66), no recursion
+without a proven `@rec` depth (67). Further passes (range and overflow
+beyond traps, invariants, atomic reverts, cost bounds, information flow,
+sum types, typed regions, units, type-state) run from `sf_passes` on the
+functions where `sf_is_checked(i)`, each in its own file.
+
+The opt-outs are explicit and counted:
+
+- `@trusted("reason")` before a fn, or `@trusted("reason");` as a module
+  attribute (an attribute followed by `;`, at item level, for the whole
+  file; its `@total` functions are still checked);
+- `@legacy;`, the transitional module marker: every tl0 file that existed
+  before checks went on carries it as its last line (so no line number
+  moved) and is counted as unchecked. Its `@total` functions count as
+  checked. Coverage grows by removing the marker once a file passes, or
+  function by function with `@total`.
+
+Regressions (tests/safety, built and reported by `src-tl/tests/safety.run`):
+`reject_default_rec.tl` is #133's bug (a checker walking expression trees
+by plain recursion trapped on deep nesting) with no attributes at all, now
+error 67; `ok_default_rec.tl`, the fix's depth-bounded walk, compiles.
+`reject_default_index.tl` (65), `reject_default_calls_legacy.tl` (66, a
+checked file calling a `@legacy` one), `reject_trusted_noreason.tl` and
+`reject_legacy_item.tl` (60), and `ok_default_index.tl`, `ok_trusted.tl`,
+`ok_module_trusted.tl` pin the rest.
+
+The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
+lines (first attribute or `fn` to the closing brace) of every tl0 file
+under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
+with `--check`: it fails if the checked share drops below the ratchet line
+below (lowering it is an edit here, with a reason) or if the `@trusted`
+functions differ from the trusted table.
+
+Ratchet: checked >= 0.1% of src-tl function lines.
+
+| src-tl function lines | lines | share |
+|---|---|---|
+| checked (by default or `@total`) | 251 | 0.1% |
+| `@trusted` | 32 | 0.0% |
+| legacy, unchecked (`@legacy;` files) | 221,557 | 99.9% |
+| total | 221,840 | |
+
+That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
+u256.tl's `@total` functions, the node, compiler and runtime only check
+names and types at compile time and trap at run time.
+
+Trusted functions (`scripts/meter.sh --rows` prints these rows):
+
+<!-- trusted:begin -->
+| file | function | reason |
+|---|---|---|
+| `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
+| `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
+| `src-tl/lib/mem.tl` | `mem_ld64` | raw arena load; @pre and a halting check keep i inside the span |
+| `src-tl/lib/mem.tl` | `mem_st64` | raw arena store; @pre and a halting check keep i inside the span |
+| `src-tl/lib/mem.tl` | `mem_ld8` | raw arena load; @pre and a halting check keep i inside the span |
+| `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
+<!-- trusted:end -->
+
+#### tl0 sum types: enums, exhaustive match and enum-indexed tables
+
+`src-tl/tl0c/enum.tl` is a token rewrite between the lexer and the file
+scopes, on by default (a program that never spells `enum` is left as it
+is, so its code is unchanged: the seed built with it rebuilds byte for
+byte). `enum Halt { None, Revert, OutOfGas, ... }` declares the consts
+`Halt.None` = 0, ... (explicit `= expr` values allowed), `Halt.count`,
+and with a string after each variant the table `Halt.names`; `Halt` in a
+type is a u64 at run time and `Halt(x)` casts a u64. `match h { Halt.A |
+Halt.B => { } _ => { } }` compiles to the if/else chain one would write
+(the last arm of a match that covers every variant is a plain else), and
+`var msgs: [u8; Halt] = { Halt.A => "..", ... };` is a '|'-separated byte
+table in value order whatever the order of its arms. Compile errors, each
+naming the enums and variants involved (`tests/tl0/enum_*.tl` pin every
+message with `// expect: error`):
+
+- 80: a match without `_`, or a table, misses a variant;
+- 81: a variant in two arms; 83: no such variant; 85: an unreachable arm;
+- 82: kinds mixed: an argument, return, let or assignment of an enum-typed
+  place given another enum, a number or plain const, or an untyped u64
+  (which needs the cast); a match arm of another enum or a match on an
+  untyped value; `==`/`!=` between two enums or an enum and a number;
+- 86, 87, 88: an enum name reused, two variants with one value, names on
+  an enum with explicit values.
+
+What it catches is the class behind the trace halts: the halt of a frame
+was a plain `TRH_*` number and its three RPC spellings (revm's
+InstructionResult, geth's error, parity's error) were positional
+`|`-strings kept in step by hand, so a halt added or recorded under the
+wrong number printed another halt's name (a bad JUMP once traced as a stack
+underflow, fixed at run time in #148). Now `exec/trace.tl`'s `Halt` is an
+enum, `tr_fail` takes a `Halt` (10 call sites checked: a number, a
+TRH-style const or another kind is error 82), `trl_halt` returns one, and
+`rte_msgs`, `rpt_errs` and `trl_halts` are `[u8; Halt]` tables (48
+entries, each checked to cover every halt once; the bytes equal the old
+strings). A frame's kind is the enum `TraceKind` the same way: `tr_enter`
+takes one (6 call sites; CREATE/CREATE2 chosen by arithmetic take the
+explicit cast) and `rtk_names`, `rpt_kinds` and `rpt_types` are
+`[u8; TraceKind]` tables, which found that the two parity tables had no
+entry for SelfDestruct (unreachable there today: a self-destruct is not a
+frame; they now say `suicide` as parity does). It checks kinds where values are named; the halt a frame gets
+is still decided at run time (`tr_halt` reads the failing op and stack),
+so which halt is right stays a test (`tests/node/rpc_trace_edge` against
+Rust), not a proof.
 
 ### Consensus (src-tl/consensus, src-tl/proto)
 
@@ -1178,6 +1309,28 @@ the block ring's 1563, so the default 65536-block window needs about 228 MiB
 of capture. On the shared hosted Hand the follower trailed by 5 blocks
 (median; p95 8) and 2.8 s (p95 4.4 s), importing a block in 62 us (median;
 p95 1 ms).
+
+Read workers (`node/rpc_workers.tl`): `H <port> <ring> <code> <k>` forks k
+worker processes that accept and answer HTTP requests in parallel, each from a
+copy-on-write image of the follower at its newest block. Before the follower
+next waits for input after a block it retires that generation (closing the
+pipe its workers watch: each finishes its request and exits) and forks a fresh
+one, so every answer reads one committed head and none waits on an import. A
+worker keeps HTTP/1.1 connections open (head and body in one writev); a
+retiring worker hands its idle ones to the follower over a Unix socket
+(SCM_RIGHTS), which passes each to a worker of the new generation. WebSocket
+upgrades and requests that touch the follower's own changing state (filters,
+the pool, subscriptions, `pending`) go to the follower the same way, with the
+bytes read, and it answers them as before. `tests/node/rpc` asks devnet_dev's
+11969 requests over HTTP of a follower with 4 workers (`drivers/rpc_bench.tl`
+dump mode; 11969 of 11969 Rust answers), then keeps 8 connections of head
+reads busy while a fresh follower imports the chain a generation per block.
+`scripts/node-rpc/bench.sh` measures latency under load against a tempo node
+on the same machine: a request mix from the newest blocks (full blocks,
+receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call,
+debug_traceTransaction with callTracer, eth_getProof, eth_sendRawTransaction
+of included txs) driven by `drivers/rpc_bench.tl` (a closed loop of C
+kept-alive connections), p50 / p99 per method, mixed and alone.
 
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's

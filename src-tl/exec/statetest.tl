@@ -782,3 +782,4 @@ fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
     }
     return 1;
 }
+@legacy;

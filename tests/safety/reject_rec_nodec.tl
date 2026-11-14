@@ -5,3 +5,4 @@
     return a(d);
 }
 fn main() -> u64 { return a(20); }
+@legacy;

@@ -330,3 +330,4 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
     }
     return 2;
 }
+@legacy;

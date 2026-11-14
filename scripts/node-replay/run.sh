@@ -22,6 +22,7 @@
 #      LIVE_RPC: the RPC followed live (default the same RPC)
 #      SENDERS: n > 0 recovers the senders of the replayed blocks in n
 #      drivers/node_senders.tl processes beside the follower
+#      HTTP: serve the JSON-RPC on 127.0.0.1:<HTTP> (an H line; scripts/node-rpc/bench.sh)
 #      (scripts/node-replay/senders.sh; SBIN: a built one); default 0.
 set -eu
 TLC=$1; RPC=$2; LAST=${3:-head}; FOLLOW=${4:-1}
@@ -51,6 +52,7 @@ head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application
   fi
   echo "Q $EVERY 1 ${ROOT_EVERY:-1}"
   if [ -n "$SNAP" ]; then echo "P $SNAP_EVERY $SNAP"; fi
+  if [ -n "${HTTP:-}" ]; then echo "H $HTTP"; fi
   if [ "$NEXT" -gt 1 ]; then echo "U $SNAP"; fi
   while :; do
     H=$(head_num)

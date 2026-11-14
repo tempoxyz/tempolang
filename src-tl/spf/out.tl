@@ -224,3 +224,4 @@ fn so_line_err() -> u64 {
     so_byte('\n');
     return 0;
 }
+@legacy;

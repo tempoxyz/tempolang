@@ -51,6 +51,7 @@ export VALS=${VALS:-tempo tempo tempo tempo tl tl tl} FOLS=${FOLS-}
 ACCOUNTS=${ACCOUNTS:-200}; FIRST=${FIRST:-10}; MP=${MP:-1}; SETTLE=${SETTLE:-20}; LOADERS=${LOADERS:-1}
 export RESYNC=${RESYNC:-60} MAXFEE=${MAXFEE:-20000000000}
 W=$MIXNET/ramp; mkdir -p "$W"
+sh "$D/../run-id.sh" "$W/runs.txt"
 cleanup() { [ "${KEEP_NET:-0}" = 1 ] || RESET=1 sh "$D/down.sh" > /dev/null 2>&1; }
 trap cleanup EXIT
 sh "$D/up.sh" "$L" > "$W/up.log" 2>&1 || { echo "ramp: up.sh failed"; cat "$W/up.log"; exit 1; }

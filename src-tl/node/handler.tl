@@ -1082,7 +1082,7 @@ fn hd_prices(tx: u64, env: u64, d: u64, m: u64) -> u64 {
     return 0;
 }
 
-fn hd_gas_limit(tx: u64) -> u64 {
+fn hd_gas_limit(tx: u64) -> Gas {
     let ty = po[tx];
     let s = pv[tx];
     if ty == TX_LEGACY {
@@ -1371,8 +1371,74 @@ fn hd_nonce_slot(out32: u64, acct20: u64, key32: u64) -> u64 {
     return hd_map2(out32, key32, 32, base);
 }
 
-// check_and_mark_expiring_nonce (nonce/mod.rs:123) for hash32; 0 ok, 1 invalid.
+// The Nonce precompile's checked tl-ledger program (examples/precompiles/
+// nonce.tl) as the module gen0 generates from it (node/pc_lg_nonce.tl,
+// prefix tlg_nonce): its cells on the precompile's storage at mod.rs's
+// slots (nonces 0, expiring_nonce_seen 1, expiring_nonce_ring 2,
+// expiring_nonce_ring_ptr 3), its extern block_timestamp from hd_lnow.
+var hd_ln: u64;          // 4 scratch words: key bytes, value, slot, map base
+var hd_la: u64;          // 3 argument words
+var hd_lnow: u64;
+
+fn hd_ln_init() -> u64 {
+    if hd_ln == 0 {
+        hd_ln = arena_alloc(32 * 4);
+        hd_la = arena_alloc(32 * 3);
+    }
+    return 0;
+}
+
+// The storage slot (32 bytes, big-endian) of module cell (s, k0, k1).
+fn hd_ln_slot(s: u64, k0: u64, k1: u64) -> u64 {
+    let ks = hd_ln;
+    let sl = hd_ln + 64;
+    if s == tlg_nonce_S_nonces {
+        w_to_be(ks, 0, k0);
+        hd_map(hd_ln + 96, ks + 12, 20, HD_NONCE);
+        w_to_be(ks, 0, k1);
+        hd_map2(sl, ks, 32, hd_ln + 96);
+    } else if s == tlg_nonce_S_expiring_nonce_seen {
+        w_to_be(ks, 0, k0);
+        hd_map(sl, ks, 32, HD_SEEN);
+    } else if s == tlg_nonce_S_expiring_nonce_ring {
+        w_to_be(ks, 0, k0);
+        hd_map(sl, ks, 32, HD_RING);
+    } else {
+        hd_u64_32(sl, HD_RING_PTR);
+    }
+    return sl;
+}
+
+fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_nonce_S_block_timestamp {
+        return lr_set(d, hd_lnow, 0, 0, 0);
+    }
+    let sl = hd_ln_slot(s, k0, k1);
+    hd_sload(hd_a_nonce, sl, hd_ln + 32);
+    return w_from_be(d, hd_ln + 32, 0, 32);
+}
+
+fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    let sl = hd_ln_slot(s, k0, k1);
+    w_to_be(hd_ln + 32, 0, v);
+    return hd_sstore(hd_a_nonce, sl, hd_ln + 32);
+}
+
+// check_and_mark_expiring_nonce (nonce/mod.rs:123) for hash32; 0 ok, 1
+// invalid. T11 on (the fork nonce.tl models): the checked program's
+// check_and_mark_expiring_nonce, its witness the ring pointer.
 fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
+    if gas_tempo >= TEMPO_T11 {
+        hd_ln_init();
+        hd_lnow = now;
+        w_from_be(hd_la, hash32, 0, 32);
+        lr_set(hd_la + 32, vb, 0, 0, 0);
+        tlg_nonce_get(hd_la + 64, tlg_nonce_S_expiring_nonce_ring_ptr, hd_ln, hd_ln);
+        if tlg_nonce_check_and_mark_expiring_nonce(hd_la) != 0 {
+            return 1;
+        }
+        return 0;
+    }
     let maxs = 30;
     let cap = 300000;
     if gas_tempo >= TEMPO_T11 {
@@ -1544,6 +1610,24 @@ fn hd_kc_version_bad() -> u64 {
     return sg_type == SG_KEYCHAIN2 && gas_tempo < TEMPO_T1C;
 }
 
+// validate_chain_id (handler.rs:1464): a 0x76 tx's chain id (field 0 of
+// its signed list s) is this chain's; simulations (hd_rpc) skip it. 1: it
+// passes, 0: InvalidTransaction 20. An AaChainOk comes only from here
+// (tl0c/units.tl), and hd_aa collects the fee only with one, so no path
+// charges or runs a 0x76 tx without the check.
+sealed AaChainOk = hd_chain_ok;
+
+fn hd_chain_ok(s: u64, env: u64) -> AaChainOk {
+    if hd_rpc == 0 && pv[fld(s, 0)] != load64(env + BE_CHAIN_ID) {
+        return 0;
+    }
+    return 1;
+}
+
+fn hd_aa_collect(cok: AaChainOk, coll: u64) -> u64 {
+    return hd_fee_pre(coll);
+}
+
 fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     let s = pv[tx];
@@ -1558,7 +1642,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     // verification gas and, from T1, NewAccountCost when its nonce is 0
     let auths = fld(s, T_AUTHS);
     let nau = pl[auths];
-    let au_gas = 0;
+    let au_gas: Gas = 0;
     let ai0 = 0;
     while ai0 < nau fuel 4096 {
         let au = fld(auths, ai0);
@@ -1581,13 +1665,13 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
         ai0 = ai0 + 1;
     }
-    // validate_chain_id (handler.rs:1464): the tx's chain id is this chain's
-    if hd_rpc == 0 && pv[fld(s, 0)] != load64(env + BE_CHAIN_ID) {
+    let cok = hd_chain_ok(s, env);
+    if cok == 0 {
         return hd_inv(20);
     }
     let ka = fld(s, T_KEYAUTH);
     let has_ka = pp[ka] != 0;
-    let gl = pv[fld(s, 3)];
+    let gl: Gas = pv[fld(s, 3)];
     let prio = hd_xw(0);
     let maxf = hd_xw(1);
     let price = hd_xw(2);
@@ -1717,7 +1801,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         hd_kc_on = 1;
     }
     // key authorization: validated statelessly, its gas is intrinsic
-    let ka_gas = 0;
+    let ka_gas: Gas = 0;
     let same_tx = 0;
     if has_ka {
         let kr = hd_ka_check(ka, sender, load64(env + BE_CHAIN_ID));   // the host's chain (handler.rs:573)
@@ -2047,13 +2131,19 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             sx_tx_end();
             return hd_inv(18);
         }
-        if nonce == 18446744073709551615 {
+        // The checked program's increment_nonce: NonceOverflow at 2^64 - 1
+        // (the key is nonzero here, so not InvalidNonceKey).
+        hd_ln_init();
+        hd_zero(hd_ln, 12);
+        hd_copy(hd_ln + 12, sender, 20);
+        w_from_be(hd_la, hd_ln, 0, 32);
+        w_from_be(hd_la + 32, kb, 0, 32);
+        if tlg_nonce_increment_nonce(hd_la) != 0 {
             jr_revert(0);
             sx_tx_end();
             return hd_inv(25);       // NonceOverflowInTransaction
         }
         hd_u64_32(v, nonce + 1);
-        hd_sstore(hd_a_nonce, ns, v);
         // NonceIncremented(account indexed, nonceKey indexed, newNonce)
         let tp = hd_b + 256;
         hd_copy(tp, hd_ntopic, 32);
@@ -2103,7 +2193,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if hd_rpc == 1 {
         w_zero(coll);
     }
-    if hd_fee_pre(coll) != 0 {
+    if hd_aa_collect(cok, coll) != 0 {
         jr_revert(0);
         sx_tx_end();
         return hd_inv(19);
@@ -2185,7 +2275,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if tr_on == 1 && st == EV_OK {
         // tempo's handler runs the calls one level below the transaction,
         // so tracers nest them under one root (handler.rs execute_batch)
-        tr_enter(TRK_CALL, acct_addr(si), zero, 0, 0, 0, remaining);   // exec/trace.tl
+        tr_enter(TraceKind.Call, acct_addr(si), zero, 0, 0, 0, remaining);   // exec/trace.tl
         tr_batch = 1;
     }
     k = 0;
@@ -2216,7 +2306,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             }
             let pre = tz_is_precompile_addr(tw) || tp_is_precompile(tw);
             if tr_on == 1 {
-                tr_enter(TRK_CALL, acct_addr(si), acct_addr(t), zero, d, dl, remaining);
+                tr_enter(TraceKind.Call, acct_addr(si), acct_addr(t), zero, d, dl, remaining);
                 if pre {
                     tr_mark_pre();
                 }
@@ -2452,7 +2542,7 @@ const HD_KC_SCOPES = 2;
 
 var hd_a_kc: u64;        // 0xaaaaaaaa00.. (20 bytes)
 var hd_kid: u64;         // access key id (20 bytes)
-var hd_sc_gas: u64;      // gas the walk used
+var hd_sc_gas: Gas;      // gas the walk used
 var hd_sc_fail: u64;     // 0 allowed, 1 CallNotAllowed (revert)
 
 // SLOAD of keychain slot k32 into v32, metered.
@@ -2974,7 +3064,7 @@ fn hd_rw_fee(tok: u64, holder20: u64, amount: u64, add: u64) -> u64 {
 
 var hd_kab: u64;         // 40 scratch 32-byte buffers
 var hd_kaw: u64;         // 4 scratch words
-var hd_ka_gas: u64;      // intrinsic gas of the last checked authorization
+var hd_ka_gas: Gas;      // intrinsic gas of the last checked authorization
 var hd_ka_kid: u64;      // its key id (20 bytes)
 var hd_ka_root: u64;     // 1: signed by the sender (root), 0: by an admin key (T6)
 var hd_ka_signer: u64;   // 20: the account that signed it
@@ -3696,3 +3786,4 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
     return 0;
 }
 
+@legacy;

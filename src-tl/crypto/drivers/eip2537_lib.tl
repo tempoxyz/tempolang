@@ -357,3 +357,4 @@ fn eip2537_drv_main() -> u64 {
     }
     return 0;
 }
+@legacy;

@@ -11,3 +11,4 @@ fn dvf_load(dst: u64, cap: u64) -> u64 {
     dvf_len = sys_read_file(bufaddr(dvf_path), dst, cap);
     return dvf_len;
 }
+@legacy;

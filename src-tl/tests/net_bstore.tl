@@ -1049,3 +1049,4 @@ fn main() -> u64 {
     syscall6(87, full, 0, 0, 0, 0, 0);
     return tb_fail != 0;
 }
+@legacy;

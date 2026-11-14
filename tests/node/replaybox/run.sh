@@ -56,6 +56,7 @@ ok "$( [ "$(ls "$D/snaps")" = "$(printf "snap-20.bin")" ] && echo 1)" "snapshots
 D=$D RPC=http://stub FOLLOW=0 SENDERS=2 SNAP_EVERY=10 KEEP=2 sh scripts/node-replay/box-run.sh 39 2> "$OUT/r2.err" || true
 ok "$(grep -q 'resuming from .* at block 21' "$D/A.log" && grep -q '^snapshot_load .*snapshot_root=ok' "$D/A.log" && sm | grep -q ' all_ok=19 ' && echo 1)" "resumed from block 20: 21..39 all ok ($(sm | grep -o 'all_ok=[0-9]*'))"
 ok "$( [ "$(sh scripts/node-replay/box-run.sh block "$D/snap.bin")" = 39 ] && [ "$(ls "$D/snaps")" = "$(printf "snap-20.bin\nsnap-39.bin")" ] && echo 1)" "snapshot at block 39, newest 2 kept: $(ls "$D/snaps" | tr '\n' ' ')"
+ok "$( [ "$(grep -c '^run [^ ]* commit [0-9a-f]' "$D/runs.txt")" = 2 ] && head -1 "$D/A.log" | grep -q '^run ' && echo 1)" "each run recorded its run line (runs.txt, A.log)"
 sh scripts/node-replay/box-run.sh keep "$D/snap.bin" "$D/snaps" 1
 ok "$( [ "$(ls "$D/snaps")" = snap-39.bin ] && echo 1)" "keep 1: $(ls "$D/snaps" | tr "\n" " ")"
 [ "$fail" = 0 ] || { tail -n 5 "$D/A.log" "$OUT"/r*.err >&2; exit 1; }

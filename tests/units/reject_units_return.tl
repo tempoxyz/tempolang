@@ -7,3 +7,4 @@ fn deadline(t: Timestamp) -> Gas {
 fn main() -> u64 {
     return deadline(1);
 }
+@legacy;

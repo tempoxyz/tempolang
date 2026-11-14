@@ -29,3 +29,4 @@ fn main() -> u64 {
     ci_expect(bufaddr(tg_l2), bufaddr(tg_rexp), 0, 0);
     return ci_done(bufaddr(tg_l3));
 }
+@legacy;

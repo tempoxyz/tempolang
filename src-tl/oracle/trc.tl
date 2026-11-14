@@ -161,3 +161,4 @@ fn tc_enc(rq: u64, tag: u64, n: u64, w: u64) -> u64 {
     tc_w = tc_ow;
     return 0;
 }
+@legacy;

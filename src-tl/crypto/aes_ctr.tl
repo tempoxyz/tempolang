@@ -117,3 +117,4 @@ fn ax_ecb(ctx: u64, src: u64, dst: u64) -> u64 {
     aes_encrypt_block(src, dst);
     return 0;
 }
+@legacy;

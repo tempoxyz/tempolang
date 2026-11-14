@@ -77,3 +77,4 @@ fn gen_address_registry_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
+@legacy;

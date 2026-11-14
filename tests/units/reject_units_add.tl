@@ -5,3 +5,4 @@ fn main() -> u64 {
     let g: Gas = 21; let t: Timestamp = 5;
     return g + t;
 }
+@legacy;

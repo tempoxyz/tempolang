@@ -478,3 +478,4 @@ fn p2_fsub(d: u64, a: u64, b: u64) -> u64 {
     p2f[d * 8 + 7] = v & P2_M32;
     return 0;
 }
+@legacy;

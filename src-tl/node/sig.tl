@@ -363,3 +363,4 @@ fn sig_encode() -> u64 {
     }
     return sig_enc_prim();
 }
+@legacy;

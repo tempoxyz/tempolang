@@ -596,3 +596,4 @@ fn gen_tip20_start(seed: u64) -> u64 {
     lv_time();
     return 0;
 }
+@legacy;

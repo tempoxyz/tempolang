@@ -216,3 +216,4 @@ fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
     }
     return ns_open_body(c, nc_out, n16, out);
 }
+@legacy;

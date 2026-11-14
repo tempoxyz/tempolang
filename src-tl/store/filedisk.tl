@@ -342,3 +342,4 @@ fn sd_crash() -> u64 {
 fn sd_corrupted() -> u64 {
     return 0;
 }
+@legacy;

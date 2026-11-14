@@ -86,3 +86,4 @@ fn main() -> u64 {
     print(arr[small(0)]);
     return 0;
 }
+@legacy;

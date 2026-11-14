@@ -283,3 +283,4 @@ fn td_vec() -> u64 {
 fn main() -> u64 {
     return td_run();
 }
+@legacy;

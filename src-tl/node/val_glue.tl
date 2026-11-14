@@ -1635,3 +1635,4 @@ fn node_stop(path: u64) -> u64 {
     store8(sn_tmp + n + 4, 0);
     return snap_write(ep_len);
 }
+@legacy;

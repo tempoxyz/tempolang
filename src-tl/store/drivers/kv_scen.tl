@@ -226,3 +226,4 @@ fn main() -> u64 {
     if sc_bad != 0 { return 1; }
     return 0;
 }
+@legacy;

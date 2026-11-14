@@ -1017,3 +1017,4 @@ fn zst_storage(addr20: u64, slot32: u64, out32: u64) -> u64 {
     w_to_be(out32, 0, sx_ent(e) + 40);
     return 0;
 }
+@legacy;

@@ -12,3 +12,4 @@ var t8: [u64; 8];
     return wadd(v, wadd(w, y));
 }
 fn main() -> u64 { return fe(1, 2, 3); }
+@legacy;

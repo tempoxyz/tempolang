@@ -20,3 +20,4 @@ fn main() -> u64 {
     }
     return left;
 }
+@legacy;

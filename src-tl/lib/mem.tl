@@ -11,22 +11,22 @@
 const MEM_BAD = 70;
 
 // Spans, at init: n words or n bytes.
-@init fn mem_alloc64(n: u64) -> u64 {
+@init @trusted("arena allocation at init") fn mem_alloc64(n: u64) -> u64 {
     return arena_alloc(n * 8);
 }
 
-@init fn mem_alloc8(n: u64) -> u64 {
+@init @trusted("arena allocation at init") fn mem_alloc8(n: u64) -> u64 {
     return arena_alloc(n);
 }
 
-@trusted @pre(i < n) fn mem_ld64(base: u64, n: u64, i: u64) -> u64 {
+@trusted("raw arena load; @pre and a halting check keep i inside the span") @pre(i < n) fn mem_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         exit(MEM_BAD);
     }
     return load64(base + i * 8);
 }
 
-@trusted @pre(i < n) fn mem_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@trusted("raw arena store; @pre and a halting check keep i inside the span") @pre(i < n) fn mem_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         exit(MEM_BAD);
     }
@@ -34,14 +34,14 @@ const MEM_BAD = 70;
     return 0;
 }
 
-@trusted @pre(i < n) fn mem_ld8(base: u64, n: u64, i: u64) -> u64 {
+@trusted("raw arena load; @pre and a halting check keep i inside the span") @pre(i < n) fn mem_ld8(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         exit(MEM_BAD);
     }
     return load8(base + i);
 }
 
-@trusted @pre(i < n && v <= 255) fn mem_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@trusted("raw arena store; @pre and a halting check keep i inside the span") @pre(i < n && v <= 255) fn mem_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 {
         exit(MEM_BAD);
     }

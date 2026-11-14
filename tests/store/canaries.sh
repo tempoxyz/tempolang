@@ -74,6 +74,8 @@ mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = mm_w\(n, 0\);\n)    mm_set
 # height below are written (parents embed stale child references).
 # A rebuild's grouped insert loses slots (every one lands on the first).
 mutant compact_group_scatter state.tl 's/store64\(st_srt2 \+ 8 \* at, s\);/store64(st_srt2 + 8 * at, load64(st_srt));/'
+# A parallel rebuild's subtries keep their first nibble (keys of 64, not 63).
+mutant par_subtrie_nibble state.tl 's/mm_put\(st_nibbles\(s2 \+ ST_S_HSLOT\) \+ 1, 63, v, w\);/mm_put(st_nibbles(s2 + ST_S_HSLOT), 64, v, w);/'
 mutant flush_level_order mpt_mem.tl 's/        mm_hash_batch\(\);\n        lo = hi;/        lo = hi;/'
 # RLP: the declared length is not checked against the bytes present.
 mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'

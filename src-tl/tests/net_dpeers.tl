@@ -632,3 +632,4 @@ fn main() -> u64 {
 }
 
 var tc_fk: [u8; 32] = "forks 0 t0,t1,b0";
+@legacy;

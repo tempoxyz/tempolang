@@ -508,3 +508,4 @@ fn oc_outcome(out: u64, cur: u64, curn: u64, next: u64, nn: u64, full: u64) -> u
     store8(out + p, full);
     return p + 1;
 }
+@legacy;

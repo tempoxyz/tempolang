@@ -185,3 +185,4 @@ fn ct_keccak_f() -> u64 {
     kst[24] = a24;
     return 0;
 }
+@legacy;

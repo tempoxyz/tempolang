@@ -739,3 +739,4 @@ fn sha256_to(src: u64, n: u64, dst: u64) -> u64 {
     store64(dst + 24, load64(out + 24));
     return 0;
 }
+@legacy;

@@ -5,3 +5,4 @@ fn main() -> u64 {
     arena_alloc(8);
     return 0;
 }
+@legacy;

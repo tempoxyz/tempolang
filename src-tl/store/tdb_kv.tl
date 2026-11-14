@@ -49,3 +49,4 @@ fn tdb_open() -> u64 {
 
 fn tdb_entries() -> u64 { return 0; }
 
+@legacy;

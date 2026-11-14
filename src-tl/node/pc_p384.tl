@@ -2632,3 +2632,4 @@ fn s384_iv() -> u64 {
     s384h[7] = 0x47b5481dbefa4fa4;
     return 0;
 }
+@legacy;

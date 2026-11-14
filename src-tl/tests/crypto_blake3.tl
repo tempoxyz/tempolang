@@ -22,3 +22,4 @@ fn main() -> u64 {
     tb3_one(bufaddr(tb3_f1));
     return ci_done(bufaddr(tb3_lab));
 }
+@legacy;

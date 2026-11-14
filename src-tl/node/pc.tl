@@ -716,3 +716,4 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64)
     }
     return IF_OK;
 }
+@legacy;

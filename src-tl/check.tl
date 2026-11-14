@@ -4085,3 +4085,4 @@ fn check() -> u64 {
     put('\n');
     return 0;
 }
+@legacy;

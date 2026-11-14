@@ -1008,3 +1008,4 @@ fn smdiff(seed: u64, count: u64) -> u64 {
     }
     return bad == 0;
 }
+@legacy;

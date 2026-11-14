@@ -3,7 +3,9 @@
 # header the "tl0c: error N line L" build0 stops with (its .out); each
 # ok_X.tl is the fixed shape and builds (its "Runs: exit 0" was checked by
 # running the binary).
+!1 build0 < tests/units/reject_aa_chain_late.tl => tests/units/reject_aa_chain_late.out
 !1 build0 < tests/units/reject_body_unchecked.tl => tests/units/reject_body_unchecked.out
+!1 build0 < tests/units/reject_cert_unverified.tl => tests/units/reject_cert_unverified.out
 !1 build0 < tests/units/reject_chain_skipped.tl => tests/units/reject_chain_skipped.out
 !1 build0 < tests/units/reject_chain_unchecked.tl => tests/units/reject_chain_unchecked.out
 !1 build0 < tests/units/reject_tx_bypass.tl => tests/units/reject_tx_bypass.out
@@ -11,7 +13,9 @@
 !1 build0 < tests/units/reject_units_arg.tl => tests/units/reject_units_arg.out
 !1 build0 < tests/units/reject_units_dup.tl => tests/units/reject_units_dup.out
 !1 build0 < tests/units/reject_units_millis.tl => tests/units/reject_units_millis.out
+!1 build0 < tests/units/reject_units_nonce_height.tl => tests/units/reject_units_nonce_height.out
 !1 build0 < tests/units/reject_units_return.tl => tests/units/reject_units_return.out
 !1 build0 < tests/units/reject_units_store.tl => tests/units/reject_units_store.out
+build0 < tests/units/ok_aa_cert.tl
 build0 < tests/units/ok_body.tl
 build0 < tests/units/ok_tx.tl

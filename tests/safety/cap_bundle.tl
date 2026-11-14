@@ -356,6 +356,7 @@ var rlp_plen: u64;
     }
     return RLP_ERR;
 }
+@legacy;
 
 
 // Functional test of src-tl/lib/cap.tl. tests/safety/cap_bundle.tl is
@@ -529,3 +530,4 @@ fn main() -> u64 {
     if r != 0 { return r; }
     return test_admit();
 }
+@legacy;

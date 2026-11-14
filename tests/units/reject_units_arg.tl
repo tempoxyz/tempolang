@@ -8,3 +8,4 @@ fn main() -> u64 {
     let n: BlockNum = 7;
     return refund(n);
 }
+@legacy;
