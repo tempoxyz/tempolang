@@ -1277,6 +1277,19 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
     return imp_tip1045_call(fld(c, ito), fld(c, iin), maxtr);
 }
 
+// The gas limit field of decoded tx t.
+fn imp_tx_gaslim(t: u64) -> u64 {
+    let ty = po[t];
+    let c = pv[t];
+    if ty == TX_LEGACY {
+        return pv[fld(c, 2)];
+    }
+    if ty == TX_2930 || ty == TX_TEMPO {
+        return pv[fld(c, 3)];
+    }
+    return pv[fld(c, 4)];
+}
+
 fn imp_lanes_begin(hdr: u64) -> u64 {
     imp_section = SEC_START;
     let gl = imp_u(hdr, I_GAS_LIMIT);
@@ -1703,6 +1716,18 @@ fn imp_execute1(blk: u64) -> u64 {
             }
             if seen_sys == 1 {
                 return E_SYSTEM_TX;
+            }
+            // building: a tx whose gas limit no longer fits the gas the
+            // block has left (its non-shared gas, and the general gas for a
+            // non-payment tx) ends the block, as reth's builder checks the
+            // gas used so far plus the tx's limit; the rest stay for a later
+            // block. The proposer selects past the limit on gas limits alone.
+            if skipping == 1 && (imp_tx_gaslim(t) > imp_nonshared_left || (load8(imp_pay + k) == 0 && imp_tx_gaslim(t) > imp_nonpay_left)) {
+                imp_b_cut = k;
+                store8(imp_skip + k, 1);
+                imp_n_skip = imp_n_skip + 1;
+                k = k + 1;
+                continue;
             }
             s = exec_tx(t, imp_senders + k * 32, env);
             ran = ran + 1;

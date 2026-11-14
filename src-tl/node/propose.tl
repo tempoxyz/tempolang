@@ -102,6 +102,8 @@ const PR_FUEL = 26;
 var pr_sel: [u64; PR_MAXTX];       // the block's mempool slots, in order
 var pr_sel2: [u64; PR_MAXTX];      // the last build's, to compare
 const PR_ROUNDS = 3;               // builds again after struck txs
+const PR_GAS_OVER = 4;             // selection: gas limits up to 4 blocks' worth
+var pr_strict: u64;                // 1: select by gas limits exactly (fallback)
 var pr_nsel: u64;
 var pr_g: [u64; MP_N];             // per mempool slot: gas limit,
 var pr_pay: [u64; MP_N];           // is_payment and the fork it was
@@ -1064,7 +1066,16 @@ fn pr_try(s: u64) -> u64 {
         return 0;
     }
     let g = pr_g[s];
-    if g > pr_glim || pr_sum + g > pr_glim || (pr_pay[s] == 0 && pr_npsum + g > pr_gen) || pr_bytes + mp_len[s] + 8 > pr_budget {
+    // gas limits overstate the gas a tx uses (the load's transfers use a
+    // few tenths of theirs), so the selection takes up to PR_GAS_OVER
+    // blocks' worth of them and the build execution ends the block when
+    // the next tx's limit no longer fits the gas left (import.tl); the
+    // fallback, which executes without leaving any out, selects exactly
+    let over = PR_GAS_OVER;
+    if pr_strict == 1 {
+        over = 1;
+    }
+    if g > pr_glim || pr_sum + g > pr_glim * over || (pr_pay[s] == 0 && pr_npsum + g > pr_gen * over) || pr_bytes + mp_len[s] + 8 > pr_budget {
         vt_n_build_gas = vt_n_build_gas + 1;
         return 0;
     }
@@ -1471,8 +1482,10 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         if ae != 0 {
             return pr_fail(ae);
         }
+        pr_strict = 1;
         pr_select(ts, view);
         e = pr_build_retry(ts, view, n);
+        pr_strict = 0;
         if e != 0 {
             return pr_fail(e);
         }

@@ -88,6 +88,15 @@
 #     struck (build_skip=0, mp_strike=0; before, every build executed it
 #     and struck it until it was dropped: build_skip=3, mp_strike=1), as
 #     tempo's pool keeps it queued until the base fee comes down.
+#     The same blocks with gaslim.txt sent before block 20: 60 EIP-1559
+#     transfers (node_load, accounts 5 and 6, nonces 0..29) with a 25M gas
+#     limit each, so 20 of them fill the block's 500M by their limits while
+#     they use about 1.5M. The selection takes them up to 4 blocks' worth
+#     of limits and the build ends a block only when the next tx's limit no
+#     longer fits the gas left, so every proposal from block 20 on carries
+#     all 60 (txs_built=8160 over the 136 proposals; 2720, 20 a block, when
+#     the selection stopped at one block of limits), each verifies
+#     (propose_ok=150) and none is left out or struck.
 #     The node journal of a block holds what its transactions wrote back:
 #     each tx writes only the accounts it changed (exec/tempo.tl
 #     tp_write_back), not every account the block touched so far, so the
@@ -156,6 +165,8 @@ STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests
 grep -q ' valid=200 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50 .* certify_held_tried=25 certify_held=25 nonce_stale=0 nonce_gap=0 ' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
 awk -v f=$D/lowfee.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) print l } { print }' "$OUT/in.txt" | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' propose_match=150 .* mp_in=1 .* mp_strike=0 .* build_skip=0 .* build_basefee=1' "$OUT/v" || { echo "base fee hold: FAIL"; fail=1; }
+awk -v f=$D/gaslim.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) print l } { print }' "$OUT/in.txt" | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
+grep -q ' finfail=0 .* txs_built=8160 .* mp_in=60 .* mp_strike=0 .* build_skip=0 build_cut=0 .* propose_ok=150 ' "$OUT/v" || { echo "gas limit selection: FAIL"; fail=1; }
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_inc=215 mp_bad=218 mp_seen=241 mp_strike=0 build_empty=0 certify_held_tried=48 certify_held=48 nonce_stale=284 nonce_gap=206 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=0 build_fallback=0 propose_ok=285 .* decoy_tried=36 decoy_built=36 decoy_match=36 .* journal_max=44$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
 # each block executes once: our own builds are kept verified with their
