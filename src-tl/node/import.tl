@@ -1588,7 +1588,7 @@ var imp_px_st: [u8; 16];    // wait4 status word
 var imp_px_rep: u64;        // records replayed
 var imp_px_run: u64;        // txs run on the committer in a parallel block
 var imp_px_blocks: u64;
-var imp_px_lbl: [u8; 112] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us= par_wr= par_wx= par_cr= par_cw=";
+var imp_px_lbl: [u8; 128] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us= par_wr= par_wx= par_cr= par_cw= par_skip= par_chk=";
 var imp_px_tw: u64;         // committer time waiting for records (us)
 var imp_px_tc: u64;         // checking and replaying records
 var imp_px_tl: u64;         // running txs itself
@@ -1627,6 +1627,10 @@ fn imp_px_summary() -> u64 {
     put_num(exec_par_stat(0));
     imp_px_put(s + 96, 8);
     put_num(exec_par_stat(1));
+    imp_px_put(s + 104, 10);
+    put_num(exec_par_stat(2));
+    imp_px_put(s + 114, 9);
+    put_num(exec_par_stat(3));
     return 0;
 }
 
@@ -1776,6 +1780,9 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         w = w + 1;
     }
     imp_px_blocks = imp_px_blocks + 1;
+    if imp_px_nk > 0 {
+        exec_par_begin(1);
+    }
     return imp_px_nk;
 }
 
@@ -1805,6 +1812,7 @@ fn imp_px_stop() -> u64 {
         w = w + 1;
     }
     imp_px_nk = 0;
+    exec_par_begin(0);
     return 0;
 }
 

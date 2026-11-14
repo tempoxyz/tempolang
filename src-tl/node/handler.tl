@@ -1240,12 +1240,75 @@ fn px_now() -> u64 {
     return load64(bufaddr(px_clk)) * 1000000 + load64(bufaddr(px_clk) + 8) / 1000;
 }
 
-// The committer's split timers for the summary: 0 reads, 1 writes.
+// The committer's split timers for the summary: 0 reads, 1 writes; 2
+// reads skipped (no tx of the block wrote the key).
 fn exec_par_stat(i: u64) -> u64 {
     if i == 0 {
         return px_c1;
     }
+    if i == 2 {
+        return px_skip;
+    }
+    if i == 3 {
+        return px_nchk;
+    }
     return px_c2;
+}
+var px_skip: u64;
+var px_nchk: u64;     // reads checked
+
+// The committer starts (on 1) or ends (0) a block run in parallel: from
+// the workers' fork on it notes every node write (exec/tempo.tl px_wnote).
+fn exec_par_begin(on: u64) -> u64 {
+    if px_fd == 0 {
+        px_fd = arena_alloc(96 * PX_FDMAX);
+    }
+    px_fdn = 0;
+    return px_wbegin(on);
+}
+
+// Deferred delta-window slots (exec_par_commit): a20 (24), slot (32),
+// value (32) each; written to the node by px_fd_flush.
+const PX_FDMAX = 16;
+var px_fd: u64;
+var px_fdn: u64;
+
+fn px_fd_find(a20: u64, k32: u64) -> u64 {
+    let j = 0;
+    while j < px_fdn fuel PX_FDMAX {
+        let e = px_fd + 96 * j;
+        if load64(e) == load64(a20) && load64(e + 8) == load64(a20 + 8) && load64(e + 12) == load64(a20 + 12) && load64(e + 24) == load64(k32) && load64(e + 32) == load64(k32 + 8) && load64(e + 40) == load64(k32 + 16) && load64(e + 48) == load64(k32 + 24) {
+            return e;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// 1 when a deferred slot belongs to the account (whose existence or
+// storage a record reads: px_fd_flush first; slot reads use px_fd_find).
+fn px_fd_on(a20: u64) -> u64 {
+    let j = 0;
+    while j < px_fdn fuel PX_FDMAX {
+        let e = px_fd + 96 * j;
+        if load64(e) == load64(a20) && load64(e + 8) == load64(a20 + 8) && load64(e + 12) == load64(a20 + 12) {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn px_fd_flush() -> u64 {
+    let j = 0;
+    while j < px_fdn fuel PX_FDMAX {
+        let e = px_fd + 96 * j;
+        state_sstore(e, e + 24, e + 56);
+        j = j + 1;
+    }
+    px_fdn = 0;
+    px_dirty = 1;
+    return 0;
 }
 var px_dirty: u64;    // a replay wrote the node behind exec's caches
 
@@ -1295,6 +1358,25 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
+        if k < PX_W_DESTROY && px_canary != 3 {
+            // a key no tx of this block wrote reads as the workers saw it
+            let a = p + 8;
+            let s = 0;
+            if k == PX_R_SLOT {
+                a = p + 16;
+                s = p + 40;
+            }
+            let kind = k;
+            if k == PX_R_ACCT && load64(p + 32) != IF_OK {
+                kind = PX_R_EXISTS;      // a slot write may make a missing account
+            }
+            if px_wread(kind, a, s) == 0 {
+                k = 0;
+                px_skip = px_skip + 1;
+            } else {
+                px_nchk = px_nchk + 1;
+            }
+        }
         if k == PX_R_ACCT {
             tp_load_failed = 0;
             tp_live_empty = 0;
@@ -1306,7 +1388,13 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 return px_why(p);
             }
         } else if k == PX_R_SLOT {
-            let st = state_sload(p + 16, p + 40, t);
+            let st = IF_OK;
+            let e = px_fd_find(p + 16, p + 40);
+            if e != 0 {
+                ev_move(t, e + 56, 32);
+            } else {
+                st = state_sload(p + 16, p + 40, t);
+            }
             if st != load64(p + 72) {
                 return px_why(p);
             }
@@ -1330,10 +1418,16 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 return px_why(p);
             }
         } else if k == PX_R_EXISTS {
+            if px_fdn != 0 && px_fd_on(p + 8) == 1 {
+                px_fd_flush();
+            }
             if state_exists(p + 8) != load64(p + 32) {
                 return px_why(p);
             }
         } else if k == PX_R_HASST {
+            if px_fdn != 0 && px_fd_on(p + 8) == 1 {
+                px_fd_flush();
+            }
             if state_has_storage(p + 8) != load64(p + 32) {
                 return px_why(p);
             }
@@ -1351,21 +1445,29 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
         if k == PX_W_DESTROY {
+            px_wnote(p + 8, 0, 1);
+            if px_fdn != 0 {
+                px_fd_flush();
+            }
             if state_destroy(p + 8) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_CODE {
+            px_wnote(p + 8, 0, 0);
             if state_set_code(p + 8, p + 40, load64(p + 32)) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_ACCT {
+            px_wnote(p + 8, 0, 0);
             state_set_account(p + 8, load64(p + 32), p + 40, p + 72);
         } else if k == PX_W_CC {
+            px_wnote(p + 8, 0, 2);
             if state_set_config_commitment(p + 8, p + 32) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_SLOT {
             let v = p + 64;
+            let dl = 0;
             let j = 0;
             while j < px_dn fuel 16 {
                 let d = dk + 96 * j;
@@ -1375,10 +1477,26 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                     w_add(t + 64, t + 64, t + 96);
                     w_to_be(t, 0, t + 64);
                     v = t;
+                    dl = 1;
                 }
                 j = j + 1;
             }
-            state_sstore(p + 8, p + 32, v);
+            px_wnote(p + 8, p + 32, 0);
+            let e = px_fd_find(p + 8, p + 32);
+            if e == 0 && dl == 1 && px_fdn < PX_FDMAX {
+                // a delta-window slot (fee accounting every tx adds to):
+                // kept here and written once, before exec next reads the
+                // node (exec_par_sync)
+                e = px_fd + 96 * px_fdn;
+                ev_move(e, p + 8, 24);
+                ev_move(e + 24, p + 32, 32);
+                px_fdn = px_fdn + 1;
+            }
+            if e != 0 {
+                ev_move(e + 56, v, 32);
+            } else {
+                state_sstore(p + 8, p + 32, v);
+            }
         }
         p = p + px_oplen(p);
     }
@@ -1401,9 +1519,13 @@ fn px_skip_reads(p: u64) -> u64 {
     return p;
 }
 
-// Before exec runs on the committer: drops exec's caches when a replay
-// wrote the node state behind them.
+// Before exec runs on the committer: writes the deferred delta-window
+// slots and drops exec's caches when a replay wrote the node state behind
+// them.
 fn exec_par_sync() -> u64 {
+    if px_fdn != 0 {
+        px_fd_flush();
+    }
     if px_dirty == 1 {
         tp_miss = 0;
         sx_reset();

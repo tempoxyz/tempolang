@@ -64,7 +64,10 @@ var if_logs_len: u64;
 // exec_par_commit(rec, env) -> IF_OK after replaying a record whose reads
 // still hold (if_success, if_gas_used and if_logs set as exec_tx would),
 // IF_INVALID when one does not (nothing written), IF_UNAVAILABLE when a
-// write failed; and exec_par_sync() before it runs exec itself.
+// write failed; exec_par_sync() before it runs exec itself; and
+// exec_par_begin(1) once the workers forked, exec_par_begin(0) after the
+// block (from then to there it notes every node write, so a record's read
+// of a key no tx of the block wrote needs no check).
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 
