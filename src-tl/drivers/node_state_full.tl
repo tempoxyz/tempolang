@@ -417,6 +417,42 @@ fn main() -> u64 {
         }
         round = round + 1;
     }
+    // one block past tl-store's old journal cap (524288 records, which
+    // blocks of a few thousand transactions reached on a devnet at 400
+    // tx/s): 1048576 writes over 8 accounts' 4096 slots, sealed as an
+    // overlay; home gives the head's root again, the overlay reopened
+    // gives the block's, and committed it is the head
+    let bd = arena_alloc(64);
+    let br = arena_alloc(32);
+    store64(bd, 0x6b636f6c62676962);
+    store64(bd + 8, steps);
+    ovl_open(0);
+    if state_begin_block(steps + 4, d_head_root) != IF_OK {
+        d_fail('B', 0);
+    }
+    let w = d_tmp + 128;
+    let i = 0;
+    while i < 1048576 fuel 2097152 {
+        st_zero32(w);
+        st_zero32(w + 32);
+        store64(w, i + 1);
+        store64(w + 32, i % 4096);
+        state_sstore(d_addrs + 20 * (i % 8), w + 32, w);
+        i = i + 1;
+    }
+    state_root(br);
+    if ovl_seal(bd) != IF_OK {
+        d_fail('S', 0);
+    }
+    ovl_home();
+    d_check(d_head_root, 'H', 0);
+    ovl_open(bd);
+    d_check(br, 'O', 0);
+    if ovl_commit(bd) != IF_OK {
+        d_fail('C', 0);
+    }
+    st_cp32(d_head_root, br);
+    d_check(d_head_root, 'K', 0);
     let t4 = d_now_us();
     put_w(0);
     put_num(ga);

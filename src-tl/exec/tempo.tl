@@ -68,6 +68,18 @@ var tp_chp: [u64; 65536];    // the code buffer it describes
 var tp_chl: [u64; 65536];    // its length
 var tp_chh: u64;             // 32 * SX_MAXA: the hash
 var tp_code_retry: u64;      // 1 while tp_code_load asks the iface to report the missing code
+// What tp_write_back last wrote for slot i (valid while tp_wbv[i] is 1:
+// cleared when the slot is made or reused, tp_miss_acct, and when the
+// account goes): an account a later tx of the block did not change is not
+// written again. state.tl's cache lives for the block, so before this every
+// tx wrote back every account the block had touched so far, which made a
+// block's node journal grow with the square of its transactions.
+var tp_wbv: [u8; 65536];
+var tp_wbn: [u64; 65536];    // nonce
+var tp_wbc: [u64; 65536];    // code buffer
+var tp_wbl: [u64; 65536];    // code length
+var tp_wbb: u64;             // 32 * SX_MAXA: balance (word)
+var tp_n_wb_skip: u64;       // accounts not written again (stats)
 var tp_spend: [u8; 524288];  // SX_MAXS
 
 fn tp_init() -> u64 {
@@ -869,6 +881,7 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
 fn tp_miss_acct(i: u64) -> u64 {
     tp_chv[i] = 0;
+    tp_wbv[i] = 0;
     if tp_miss == 0 {
         tp_cc_fresh(i);
         return 0;
@@ -1052,14 +1065,22 @@ fn tp_write_back() -> u64 {
             }
             acct_clear_gone(i);
             tp_chv[i] = 0;
+            tp_wbv[i] = 0;
         }
         i = i + 1;
     }
     let bal = tp_mb;
     let ch = tp_mb + 32;
     i = 0;
+    if tp_wbb == 0 {
+        tp_wbb = arena_alloc(32 * 65536);
+    }
     while i < acct_count() fuel 65536 {
-        if acct_live(i) == 1 {
+        if acct_live(i) == 0 {
+            tp_wbv[i] = 0;
+        } else if tp_wbv[i] == 1 && tp_wbn[i] == acct_nonce(i) && tp_wbc[i] == acct_code(i) && tp_wbl[i] == acct_code_len(i) && w_eq(tp_wbb + 32 * i, acct_balance(i)) == 1 {
+            tp_n_wb_skip = tp_n_wb_skip + 1;
+        } else {
             let a20 = tp_addr20(acct_addr(i), 0);
             w_to_be(bal, 0, acct_balance(i));
             if tp_chv[i] == 1 && tp_chp[i] == acct_code(i) && tp_chl[i] == acct_code_len(i) {
@@ -1081,6 +1102,11 @@ fn tp_write_back() -> u64 {
                 tp_chv[i] = 1;
             }
             state_set_account(a20, acct_nonce(i), bal, ch);
+            tp_wbv[i] = 1;
+            tp_wbn[i] = acct_nonce(i);
+            tp_wbc[i] = acct_code(i);
+            tp_wbl[i] = acct_code_len(i);
+            w_copy(tp_wbb + 32 * i, acct_balance(i));
         }
         i = i + 1;
     }

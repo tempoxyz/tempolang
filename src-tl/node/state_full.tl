@@ -74,7 +74,7 @@ const SF_OV_MAX = 1024;
 const SF_REC = 240;           // kind, rec, before (nonce, exists, balance 32, code hash 32, commitment 32), after (same)
 const SF_SIDE = 112;          // one side of a record
 const SF_POOL = 4294967296;   // record pool bytes (mmap, touched as used)
-const SF_SET = 2097152;       // capture set cells (>= 2 * journal cap)
+const SF_SET = 8388608;       // capture set cells (>= 2 * journal cap)
 
 var sf_ready: u64;
 var sf_gen: u64;              // 1 until the genesis alloc is sealed

@@ -80,6 +80,29 @@
 #     build_retry=1, mp_strike=5); the setUserToken one is dropped for its
 #     used nonce once the account's real tx lands (nonce_stale=94), and
 #     every block's transactions still come out (nocontext_same=90).
+#     The 200 devnet blocks again with lowfee.txt sent to this validator
+#     before block 20: an EIP-1559 transfer from a funded account at its
+#     next nonce with a max fee of 1 wei, below every block's base fee
+#     (node_load, chain 1337, "test ... junk" account 5). It is held
+#     (build_basefee=1) and stays in the mempool, never executed or
+#     struck (build_skip=0, mp_strike=0; before, every build executed it
+#     and struck it until it was dropped: build_skip=3, mp_strike=1), as
+#     tempo's pool keeps it queued until the base fee comes down.
+#     The same blocks with gaslim.txt sent before block 20: 60 EIP-1559
+#     transfers (node_load, accounts 5 and 6, nonces 0..29) with a 25M gas
+#     limit each, so 20 of them fill the block's 500M by their limits while
+#     they use about 1.5M. The selection takes them up to 4 blocks' worth
+#     of limits and the build ends a block only when the next tx's limit no
+#     longer fits the gas left, so every proposal from block 20 on carries
+#     all 60 (txs_built=8160 over the 136 proposals; 2720, 20 a block, when
+#     the selection stopped at one block of limits), each verifies
+#     (propose_ok=150) and none is left out or struck.
+#     The node journal of a block holds what its transactions wrote back:
+#     each tx writes only the accounts it changed (exec/tempo.tl
+#     tp_write_back), not every account the block touched so far, so the
+#     longest block journal is journal_max=33 records on t15 and 61 on the
+#     mixnet run (57 and 121 when every tx wrote all of them; 56,083 on a
+#     replay of a 400 tx/s devnet's mempool, 6,696 now).
 #     Then the same driver over a mixed devnet run (mix.txt.gz,
 #     scripts/mixnet/up.sh on a 7-slot localnet at T13: 5 tempo validators
 #     and this validator in slot 5, scripts/node-devnet/load.sh with
@@ -140,8 +163,12 @@ if grep -q 'sx_validator: fail 60' "$OUT/e"; then echo "canary no genesis: caugh
 STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 "$OUT/voter" < "$OUT/in.txt" | grep '^voter ' | tee "$OUT/v"
 grep -q ' valid=200 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50 .* certify_held_tried=25 certify_held=25 nonce_stale=0 nonce_gap=0 ' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
+awk -v f=$D/lowfee.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) print l } { print }' "$OUT/in.txt" | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
+grep -q ' propose_match=150 .* mp_in=1 .* mp_strike=0 .* build_skip=0 .* build_basefee=1' "$OUT/v" || { echo "base fee hold: FAIL"; fail=1; }
+awk -v f=$D/gaslim.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) print l } { print }' "$OUT/in.txt" | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
+grep -q ' finfail=0 .* txs_built=8160 .* mp_in=60 .* mp_strike=0 .* build_skip=0 build_cut=0 .* propose_ok=150 ' "$OUT/v" || { echo "gas limit selection: FAIL"; fail=1; }
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_inc=215 mp_bad=218 mp_seen=241 mp_strike=0 build_empty=0 certify_held_tried=48 certify_held=48 nonce_stale=284 nonce_gap=206 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=0 build_fallback=0 propose_ok=285 .* decoy_tried=36 decoy_built=36 decoy_match=36 ' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
+grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_inc=215 mp_bad=218 mp_seen=241 mp_strike=0 build_empty=0 certify_held_tried=48 certify_held=48 nonce_stale=284 nonce_gap=206 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=0 build_fallback=0 propose_ok=285 .* decoy_tried=36 decoy_built=36 decoy_match=36 .* journal_max=33$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
 # each block executes once: our own builds are kept verified with their
 # build's state (self_kept: 285 proposals and 36 decoys), and verifying the
 # 95 held blocks and the 285 state-root mutants executes only them on
@@ -163,7 +190,7 @@ gzip -dc $D/mix.txt.gz > "$OUT/mix.txt"
 m=$(awk 'NR == FNR { h[$1] = "0x" $2; t[$1] = $3; next } $1 == "B" && ($2 in h) && h[$2] == $3 { n++; if (t[$2] > 0) { w++; x += t[$2] } } END { print n + 0, w + 0, x + 0 }' $D/mix_tl.txt "$OUT/mix.txt")
 if [ "$m" = "183 77 235" ]; then echo "mixnet tl-built blocks in the chain: ok"; else echo "mixnet tl-built blocks in the chain: FAIL ($m)"; fail=1; fi
 "$OUT/voter" < "$OUT/mix.txt" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=1200 finfail=0 .* propose_tried=900 propose_match=900 propose_held=300 propose_held_match=300 txblock_tried=383 txblock_match=383 txs_built=646 build_retry=0 .* build_empty=0 certify_held_tried=150 certify_held=150 nonce_stale=506 nonce_gap=376 build_skip=0 .* build_fallback=0 propose_ok=900 .* decoy_tried=68 decoy_built=68 decoy_match=68 ' "$OUT/v" || { echo "mixnet builder: FAIL"; fail=1; }
+grep -q ' final=1200 finfail=0 .* propose_tried=900 propose_match=900 propose_held=300 propose_held_match=300 txblock_tried=383 txblock_match=383 txs_built=646 build_retry=0 .* build_empty=0 certify_held_tried=150 certify_held=150 nonce_stale=506 nonce_gap=376 build_skip=0 .* build_fallback=0 propose_ok=900 .* decoy_tried=68 decoy_built=68 decoy_match=68 .* journal_max=61$' "$OUT/v" || { echo "mixnet builder: FAIL"; fail=1; }
 # 6: the snapshot after SECONDS (exit 3 on removal writes the same one)
 awk '/^B 151 /{exit} {print}' "$OUT/in.txt" > "$OUT/in150.txt"
 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/j" < "$OUT/in150.txt" > "$OUT/o" 2> "$OUT/e" || true

@@ -108,8 +108,8 @@ const ST_S_SIZE = 144;
 const ST_C_SIZE = 48;     // hash 32, addr, len
 
 const ST_J_REC = 128;     // kind, rec, nonce, exists|wiped<<1, 32, 32, commitment 32
-const ST_J_CAP = 524288;
-const ST_D_CAP = 1048576;
+const ST_J_CAP = 4194304;
+const ST_D_CAP = 4194304;
 const ST_CN_CAP = 65536;  // code entries created since the last commit
 const ST_FULL = 0;        // record allocators: slab full
 
@@ -137,6 +137,7 @@ var st_cbytes: u64;   // code byte slab
 var st_cbn: u64;      // bytes used
 var st_j: u64;
 var st_jn: u64;
+var st_jmax: u64;             // the longest journal a block reached (stats)
 var st_da: u64;       // dirty accounts
 var st_dan: u64;
 var st_ds: u64;       // dirty slots
@@ -460,6 +461,9 @@ fn st_jrec() -> u64 {
     }
     let r = st_j + ST_J_REC * st_jn;
     st_jn = st_jn + 1;
+    if st_jn > st_jmax {
+        st_jmax = st_jn;
+    }
     return r;
 }
 
