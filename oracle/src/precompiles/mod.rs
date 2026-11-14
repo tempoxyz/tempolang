@@ -257,6 +257,33 @@ where
     })
 }
 
+/// ENV whale (inside StorageCtx::enter): when sweep, every one of others'
+/// balances of token moves to holder (raw balance slots, total supply
+/// unchanged), then admin mints holder the room left under the supply cap,
+/// so the token's supply is exactly its cap (u128::MAX unless set lower) and
+/// holder holds all of it that others and the rest of the chain do not.
+pub fn whale(
+    token: Address,
+    holder: Address,
+    others: &[Address],
+    sweep: bool,
+    admin: Address,
+) -> Result<(), TempoPrecompileError> {
+    use tempo_precompiles::tip20::{ITIP20, TIP20Token};
+    let mut t = TIP20Token::from_address(token)?;
+    if sweep {
+        for a in others.iter().filter(|a| **a != holder) {
+            let b = t.balance_of(ITIP20::balanceOfCall { account: *a })?;
+            if !b.is_zero() {
+                t.decrement_balance(*a, b)?;
+                t.increment_balance(holder, b)?;
+            }
+        }
+    }
+    let room = t.supply_cap()? - t.total_supply()?;
+    if room.is_zero() { Ok(()) } else { t.mint(admin, ITIP20::mintCall { to: holder, amount: room }) }
+}
+
 // ------------------------------------------------------------ the harness
 
 /// One program's reference.

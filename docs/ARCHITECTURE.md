@@ -2034,10 +2034,20 @@ message).
   are zero, the guard or a token; first deposits at 2 * MIN_LIQUIDITY + 1;
   mints of one LP token; fee transactions that drain a pool's validator
   reserve to 0; burns from such a pool, or down to exactly the pending
-  reservation.
+  reservation. ENV whale (token, holder, 1) moves every actor's balance of
+  the token to the holder (raw balance slots) and mints it the room left
+  under the token's u128::MAX supply cap, so the holder holds all of the
+  supply the fee manager does not; the driver reloads the ghosts after it.
+  Seeds 2 and 3 open with it (gen_fee_manager.tl's gf_whale), at the u128
+  bounds: a first deposit of max_u128, then reserve + deposit exactly
+  max_u128; a fee of max_u128 paid and spent through a pool holding nearly
+  max_u128. fee_manager-T15-2 is `oracle_live examples/fees.tl tl-ref 15 2 300 2
+  TRACE` (seeds 2 and 3).
 - Precompile programs: TIME sets the block timestamp; ENV kinds are edge
   states set in the reference's raw storage (nonce: ring_ptr, nonce;
-  validator_config: genesis; tip403_registry: genesis, counter), whose effect
+  validator_config: genesis; tip403_registry: genesis, counter, legacy: a
+  created policy's stored type made 255, as create_policy stored COMPOUND
+  and __Invalid before T1), whose effect
   the next CELLS and EXTERNS2 carry. WITNESS arguments are those a program
   pins with a require to a cell the language can't key by yet (marked
   "// WITNESS"): the driver sends WITNESS and runs the op with the reply.
@@ -2071,7 +2081,15 @@ message).
   down to 1 base left, cancelled by the maker or as stale once its policy
   blocks it; swaps pulling more than the taker's wallet holds.
   stablecoin_dex-T15-1 is `oracle_live examples/precompiles/stablecoin_dex.tl
-  tl-ref 15 1 2000 1 TRACE`.
+  tl-ref 15 1 2000 1 TRACE`. ENV whale (BASE or pathUSD, holder, 1) is
+  fee_manager's: the token's supply filled to u128::MAX in the holder's
+  wallet after sweeping the actors' wallets to it. Seed 2 then runs a
+  second opening (gd_whale): makers with an internal balance (an order
+  placed and cancelled) pull their whole wallet, exactly max_u128 less
+  the DEX's holdings, as a bid, a flip ask, a flip bid and an ask, and as
+  a taker selling into and buying from such orders.
+  stablecoin_dex-T15-2 is `oracle_live examples/precompiles/stablecoin_dex.tl
+  tl-ref 15 2 200 1 TRACE`.
 - account_keychain (`precompiles/account_keychain.rs`): UNIVERSE: actors,
   zero, two key addresses; bytes32 words 0, three key-authorization
   witnesses, then spending_limit_key(a, k) for every address pair; u64 limit
@@ -2567,7 +2585,15 @@ holds the dispatch: the canonical-portal check, the Nitro configuration
 with a non-empty proof, else the no-proof fallback with an empty one. The
 Nitro checks themselves (AWS root, PCRs, freshness, the batch's EIP-712
 commitment in the user data) are the extern attested[zone][proof], the
-reference's own answer, which no universe proof passes.
+reference's own answer. Proof 5 is a real one: the AWS Nitro attestation
+zone 1's portal handed the verifier on mainnet in transaction
+0xe7ad4f294b85f2e16ebadd886b522f737f93bb585017dbeae524a0705441d909 (block
+47250843), which answered true (oracle/src/precompiles/zone_verifier_mainnet.hex
+is that verify call). With it the shim's batch is that call's (zone id and
+configuration aside) and its chain id mainnet's, so from zone 1's portal
+under the Nitro configuration at that block's time (1793718001, the time
+zone_verifier-T15-1's seed 1 runs at: `oracle_live
+examples/precompiles/zone_verifier.tl tl-ref 15 1 400 1 TRACE`) it attests.
 
 ## Next
 

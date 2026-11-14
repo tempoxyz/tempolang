@@ -32,7 +32,9 @@
 //! of tl's counter branches (stored counter below 2 or not) run. The harness
 //! starts a fresh genesis when the counter leaves the universe's ids, and
 //! sometimes sets the stored counter to 2^64 - 2 or 2^64 - 1 (an edit), so
-//! creates reach UnderOverflow.
+//! creates reach UnderOverflow. ENV legacy (a = a created policy's id)
+//! stores its type as 255, the record create_policy wrote for COMPOUND and
+//! __Invalid before T1.
 
 use alloy_primitives::{Address, B256, U256};
 use tempo_chainspec::hardfork::TempoHardfork;
@@ -257,6 +259,16 @@ impl Harness for Tip403 {
                 StorageCtx::enter(&mut self.storage, || {
                     sstore_field(REG, slots::POLICY_ID_COUNTER, slots::POLICY_ID_COUNTER_OFFSET, 8, to)
                 });
+                Ok(())
+            }
+            "legacy" => {
+                // A pre-T2 record: create_policy before T1 stored COMPOUND
+                // and __Invalid as policy type 255.
+                let id = from_tl(a);
+                if id < U256::from(2) || id >= U256::from(StorageCtx::enter(&mut self.storage, stored_counter).max(2)) {
+                    return Err("legacy: no such policy".into());
+                }
+                StorageCtx::enter(&mut self.storage, || sstore_field(REG, record(id), 0, 1, U256::from(255)));
                 Ok(())
             }
             k => Err(format!("unknown ENV kind {k}")),

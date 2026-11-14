@@ -250,6 +250,10 @@ pub enum FeeEnv {
     Blacklist { account: Option<usize>, set: bool },
     /// Pause or unpause token i.
     Pause { token: usize, pause: bool },
+    /// Token i's supply filled to its cap, minted to actor holder, after
+    /// (sweep) moving every other actor's balance of it to holder
+    /// (precompiles::whale).
+    Whale { token: usize, holder: usize, sweep: bool },
 }
 
 impl FeeRef {
@@ -338,6 +342,9 @@ impl FeeRef {
                 FeeEnv::Pause { token, pause } => TIP20Token::from_address(tokens[token]).and_then(|mut t| {
                     if pause { t.pause(admin, ITIP20::pauseCall {}) } else { t.unpause(admin, ITIP20::unpauseCall {}) }
                 }),
+                FeeEnv::Whale { token, holder, sweep } => {
+                    crate::precompiles::whale(tokens[token], actors[holder], actors, sweep, admin)
+                }
             };
             match r {
                 Ok(()) => {

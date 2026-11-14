@@ -22,7 +22,9 @@
 // not exist yet (PolicyNotFound, ahead of the admin check); a member removed
 // from a whitelist and from a blacklist by the admin of the policy holding
 // it; a compound policy whose sender policy is the id the counter would
-// assign next.
+// assign next. Seed 2 then makes the opening's blacklist policy a pre-T2
+// record (ENV legacy: its stored type 255) and its admin edits it as a
+// blacklist and as a whitelist (InvalidPolicyType).
 //
 // The universe (UNIVERSE's reply): addresses actor0..3, zero, a virtual
 // address, the fee manager, pathUSD, legacy tokens A and B (their policy
@@ -31,12 +33,12 @@
 // tl side right after a CELLS reply, so they are the reference's.
 
 const GT_X = 65548;
-const GT_MSG_LEN = 309;
+const GT_MSG_LEN = 315;
 const GT_N_OPS = 9;
 const GT_CAP = 24;
 const GT_OPEN = 8;
 
-var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\n";
+var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacy";
 var gt_op: [u64; GT_N_OPS];
 var gt_wt: [u64; GT_N_OPS];
 var gt_ready: u64;
@@ -47,6 +49,7 @@ var gt_counter: u64;
 var gt_nexist: u64;
 var gt_edits: u64;
 var gt_open_id: u64;
+var gt_seed: u64;
 
 fn gt_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
     if e - s != n {
@@ -148,6 +151,7 @@ fn gen_tip403_registry_start(seed: u64) -> u64 {
         lv_die(2);
     }
     gt_episode = seed;
+    gt_seed = seed;
     lv_ask(T_CELLS, lv_list());
     return 0;
 }
@@ -328,6 +332,19 @@ fn gt_open(i: u64) -> u64 {
 fn gen_tip403_registry_step(step: u64) -> u64 {
     if step < GT_OPEN {
         return gt_open(step);
+    }
+    if gt_seed == 2 && step < GT_OPEN + 3 {
+        // ENV legacy: the opening's blacklist policy becomes a pre-T2
+        // record (type 255), then its admin edits it as a blacklist and as
+        // a whitelist (InvalidPolicyType ahead of the type match).
+        if step == GT_OPEN {
+            return gt_env(309, 6, gt_open_id);
+        }
+        lv_wcopy(lv_arg(0), gt_addr(0));
+        lv_wsmall(lv_arg(1), gt_open_id);
+        lv_wcopy(lv_arg(2), gt_addr(3));
+        lv_wsmall(lv_arg(3), 1);
+        return gt_run(4 + (step == GT_OPEN + 1));
     }
     lv_get(GT_X, gt_st_counter, lv_zw, lv_zw);
     let stored = limb[GT_X * 4];
