@@ -16,6 +16,13 @@
 //   - or an op drawn by weight: EXTERNS2, OP, CELLS. Policy ids are an
 //     existing one three times in four, else any id of the universe; the
 //     sender of an admin-gated op is the policy's admin half the time.
+// Each seed opens with a fixed sequence (gt_open, GT_OPEN steps) at checks a
+// draw rarely reaches: ENV genesis of an even episode (no policies yet),
+// then set_policy_admin and modify_policy_whitelist on policy 2, which does
+// not exist yet (PolicyNotFound, ahead of the admin check); a member removed
+// from a whitelist and from a blacklist by the admin of the policy holding
+// it; a compound policy whose sender policy is the id the counter would
+// assign next.
 //
 // The universe (UNIVERSE's reply): addresses actor0..3, zero, a virtual
 // address, the fee manager, pathUSD, legacy tokens A and B (their policy
@@ -27,6 +34,7 @@ const GT_X = 65548;
 const GT_MSG_LEN = 309;
 const GT_N_OPS = 9;
 const GT_CAP = 24;
+const GT_OPEN = 8;
 
 var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\n";
 var gt_op: [u64; GT_N_OPS];
@@ -38,6 +46,7 @@ var gt_episode: u64;
 var gt_counter: u64;
 var gt_nexist: u64;
 var gt_edits: u64;
+var gt_open_id: u64;
 
 fn gt_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
     if e - s != n {
@@ -242,7 +251,84 @@ fn gt_env(o: u64, n: u64, a: u64) -> u64 {
     return 0;
 }
 
+// EXTERNS2, OP k with lv_args, CELLS.
+fn gt_run(k: u64) -> u64 {
+    let op = gt_op[k];
+    lv_ask(T_EXTERNS2, 0);
+    lv_name_src(rq_w, op_s[op], op_e[op]);
+    let p = 0;
+    while p < op_np[op] fuel MAX_PARAMS {
+        lv_wcopy(rq_w + (p + 1) * 32, lv_arg(p));
+        p = p + 1;
+    }
+    if lv_ask(T_OP, op_np[op] + 1) == 0 {
+        lv_ops_ok = lv_ops_ok + 1;
+    }
+    lv_ask(T_CELLS, 0);
+    return 0;
+}
+
+// The tl side's effective policy counter, max(stored, 2).
+fn gt_next_id() -> u64 {
+    lv_get(GT_X, gt_st_counter, lv_zw, lv_zw);
+    let c = limb[GT_X * 4];
+    if c < 2 {
+        c = 2;
+    }
+    return c;
+}
+
+// Step i of the opening (see the header).
+fn gt_open(i: u64) -> u64 {
+    if i == 0 {
+        // ENV genesis of an even episode: an odd one creates policies 2 and 3.
+        gt_episode = wadd(gt_episode, gt_episode & 1);
+        return gt_env(222, 7, gt_episode);
+    }
+    if i == 1 {
+        // set_policy_admin(actor0, 2, actor3)
+        lv_wcopy(lv_arg(0), gt_addr(0));
+        lv_wsmall(lv_arg(1), 2);
+        lv_wcopy(lv_arg(2), gt_addr(3));
+        return gt_run(3);
+    }
+    if i == 2 {
+        // modify_policy_whitelist(actor0, 2, actor1, 1)
+        lv_wcopy(lv_arg(0), gt_addr(0));
+        lv_wsmall(lv_arg(1), 2);
+        lv_wcopy(lv_arg(2), gt_addr(1));
+        lv_wsmall(lv_arg(3), 1);
+        return gt_run(4);
+    }
+    if i == 3 || i == 5 {
+        // create_policy_with_accounts(actor0, actor0, WHITELIST / BLACKLIST, actor1 / actor2)
+        gt_open_id = gt_next_id();
+        lv_wcopy(lv_arg(0), gt_addr(0));
+        lv_wcopy(lv_arg(1), gt_addr(0));
+        lv_wsmall(lv_arg(2), (i - 3) / 2);
+        lv_wcopy(lv_arg(3), gt_addr(1 + (i - 3) / 2));
+        return gt_run(1);
+    }
+    if i == 4 || i == 6 {
+        // modify_policy_whitelist / _blacklist(actor0, that id, its member, 0)
+        lv_wcopy(lv_arg(0), gt_addr(0));
+        lv_wsmall(lv_arg(1), gt_open_id);
+        lv_wcopy(lv_arg(2), gt_addr(1 + (i - 4) / 2));
+        lv_wsmall(lv_arg(3), 0);
+        return gt_run(4 + (i - 4) / 2);
+    }
+    // create_compound_policy(actor0, the next id, 0, 1)
+    lv_wcopy(lv_arg(0), gt_addr(0));
+    lv_wsmall(lv_arg(1), gt_next_id());
+    lv_wsmall(lv_arg(2), 0);
+    lv_wsmall(lv_arg(3), 1);
+    return gt_run(2);
+}
+
 fn gen_tip403_registry_step(step: u64) -> u64 {
+    if step < GT_OPEN {
+        return gt_open(step);
+    }
     lv_get(GT_X, gt_st_counter, lv_zw, lv_zw);
     let stored = limb[GT_X * 4];
     if limb[GT_X * 4 + 1] != 0 || limb[GT_X * 4 + 2] != 0 || limb[GT_X * 4 + 3] != 0 {

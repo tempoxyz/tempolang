@@ -28,6 +28,9 @@ native|fm-burn-jcc|examples/fees.tl|fee_manager-T15|burn|1
 source|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require policy_admin[policy_id][sender] else Unauthorized;|
 source|r-create-type-lt|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require requested_type <= BLACKLIST else IncompatiblePolicyType;|    require requested_type < BLACKLIST else IncompatiblePolicyType;
 source|r-binding-no-set|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    binding_is_set[token] = true;|
+source|r-whitelist-no-remove|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|        policy_set[policy_id][account] = false;|
+source|r-admin-exists-gt|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|    if policy_id >= FIRST_POLICY_ID {|    if policy_id > FIRST_POLICY_ID {
+source|r-compound-next-id|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|        require sender_policy_id < policy_id_counter else PolicyNotFound;|        require sender_policy_id <= policy_id_counter else PolicyNotFound;
 source|n-no-key-check|examples/precompiles/nonce.tl|nonce-T15|    require nonce_key != 0 else InvalidNonceKey;|
 source|n-expiry-lt|examples/precompiles/nonce.tl|nonce-T15|    require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;|    require valid_before - block_timestamp < MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
 source|n-no-seen-write|examples/precompiles/nonce.tl|nonce-T15|    expiring_nonce_seen[hash] = valid_before;|
@@ -78,6 +81,7 @@ source|rg-no-authority|examples/precompiles/receive_policy_guard.tl|receive_poli
 source|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] >= 0 else InvalidReceipt;
 source|rg-no-nonce-write|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|        nonce += 1;|
 source|rg-claim-gt1|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] > 1 else InvalidReceipt;
+source|rg-no-spending-limit|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15-1|    require !spending_limit_exceeded else SpendingLimitExceeded;|
 native|rg-claim-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|claim|0
 native|rg-store-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|store_blocked|1
 source|ca-no-primitive-root|examples/precompiles/configurable_account.tl|configurable_account-T15|    require upgrade_eligibility == PRIMITIVE_ROOT else PrimitiveRootRequired;|
@@ -169,6 +173,7 @@ live|ar-no-registered-write|examples/precompiles/address_registry.tl|-|    regis
 live|ar-valid-reason|examples/precompiles/address_registry.tl|-|    require valid_master[sender] else InvalidMasterAddress;|    require valid_master[sender] else ProofOfWorkFailed;
 live|rg-no-authority|examples/precompiles/receive_policy_guard.tl|-|    require is_recovery_authority[sender] else UnauthorizedClaimer;|
 live|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|-|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] >= 0 else InvalidReceipt;
+live|rg-no-spending-limit|examples/precompiles/receive_policy_guard.tl|-|    require !spending_limit_exceeded else SpendingLimitExceeded;|
 live|ca-no-primitive-root|examples/precompiles/configurable_account.tl|-|    require upgrade_eligibility == PRIMITIVE_ROOT else PrimitiveRootRequired;|
 live|ca-version-le|examples/precompiles/configurable_account.tl|-|    require current_version < U64_MAX else InvalidConfig;|    require current_version <= U64_MAX else InvalidConfig;
 live|cc-epoch-off|examples/precompiles/current_committee.tl|-|    epoch = new_epoch;|    epoch = new_epoch / 2;
