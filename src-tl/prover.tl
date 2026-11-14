@@ -60,6 +60,14 @@ var p_nl: [u64; MAX_ROWS];
 // The duplicate filter's used slots, cleared after each round.
 var p_hu: [u64; MAX_ROWS];
 var p_nh: u64;
+// 1 once an input outgrew the tables: rows past MAX_ROWS given to
+// infeasible() or prove_nonneg(), or a row a caller would load past them
+// (p_row_fits). Such a call answers 0 (not proved) without reading or
+// writing the tables, and the caller (check.tl) reports it as a limit and
+// clears it. Inputs within the tables bound the rest: a round lists at
+// most MAX_ROWS rows in p_cl, p_nl and p_hu (the new-row cut-off), and
+// HS > MAX_ROWS leaves p_hs an empty slot for every probe.
+var p_over: u64;
 
 // The first slot of row r of table t.
 fn p_row(t: u64, r: u64) -> u64 {
@@ -67,6 +75,15 @@ fn p_row(t: u64, r: u64) -> u64 {
         return t * TABLE + r * p_lw;
     }
     return t * TABLE + r * LW;
+}
+
+// 1 if table 0 has row r, for a caller about to load it; else p_over.
+fn p_row_fits(r: u64) -> u64 {
+    if r >= MAX_ROWS {
+        p_over = 1;
+        return 0;
+    }
+    return 1;
 }
 
 // Zero a full-width (LW) row: callers load rows before infeasible().
@@ -589,8 +606,13 @@ fn p_infeasible(n: u64) -> u64 {
 }
 
 // 1 only if rows 0..n of table 0 (each "row >= 0", LW wide) have no
-// integer solution. The rows are consumed.
+// integer solution. The rows are consumed. More rows than the tables
+// hold: 0, with p_over.
 fn infeasible(n: u64) -> u64 {
+    if n > MAX_ROWS {
+        p_over = 1;
+        return 0;
+    }
     let res = p_infeasible(n);
     p_clear_hs();
     p_cmp = 0;
@@ -598,8 +620,13 @@ fn infeasible(n: u64) -> u64 {
 }
 
 // 1 only if facts (rows 0..n of table 0) imply goal >= 0, the goal being
-// row n: adds -goal - 1 >= 0 and asks infeasible. n < MAX_ROWS.
+// row n: adds -goal - 1 >= 0 and asks infeasible. n >= MAX_ROWS: 0, with
+// p_over.
 fn prove_nonneg(n: u64) -> u64 {
+    if n >= MAX_ROWS {
+        p_over = 1;
+        return 0;
+    }
     let g = p_row(0, n);
     let e = 0;
     while e < LW fuel LW {

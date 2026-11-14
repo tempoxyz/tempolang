@@ -1,7 +1,7 @@
 // tlc_caps PROGRAM ARGS...: runs PROGRAM with ARGS (execve, the same stdin,
 // stdout and stderr), for src-tl/tests/tlc_caps.run's runs of $B/tlc_caps:
 // tlc built by scripts/test.sh with check.tl's capacity bounds lowered
-// (CK_NT, CK_NREC, CK_KEYS, CK_KST, CK_ROWS), so that small programs reach
+// (CK_NT, CK_NREC, CK_KEYS, CK_KST, CK_ROWS) and prover.tl's (MAX_ROWS), so that small programs reach
 // each limit diagnostic a real program's size does not.
 
 fn main() -> u64 {

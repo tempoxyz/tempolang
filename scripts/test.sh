@@ -98,17 +98,34 @@ while read -r line; do
     FAIL*) l=${line#FAIL }; bad "${l%%:*}" "${l#*: }" ;;
   esac
 done < "$T/builds"
-# tlc_caps: tlc with check.tl's capacity bounds lowered, for the runs of
-# src-tl/tests/tlc_caps.run (each limit diagnostic on a small program).
-# Every one of the five "const NAME = N;" edits must apply.
-CAPS='CK_NT=40 CK_NREC=3 CK_KEYS=1 CK_KST=12 CK_ROWS=24' perl -pe 'BEGIN { for (split / /, $ENV{CAPS}) { /(\w+)=(\d+)/; $v{$1} = $2 } } s/^const (\w+) = \d+;/exists $v{$1} ? "const $1 = $v{$1};" : $&/e' src-tl/check.tl > "$T/caps_check.tl"
-ncaps=$(diff src-tl/check.tl "$T/caps_check.tl" | grep -c '^>')
-set --; for f in $(cat src-tl/tlc.files); do
-  if [ "$f" = check.tl ]; then set -- "$@" "$T/caps_check.tl"; else set -- "$@" "src-tl/$f"; fi
+# tlc_caps: tlc with check.tl's and prover.tl's capacity bounds lowered,
+# for the runs of src-tl/tests/tlc_caps.run (each limit diagnostic on a
+# small program). Every one of the six "const NAME = N;" edits must apply.
+ncaps=0
+for f in check prover; do
+  CAPS='CK_NT=40 CK_NREC=3 CK_KEYS=1 CK_KST=12 CK_ROWS=24 MAX_ROWS=22' perl -pe 'BEGIN { for (split / /, $ENV{CAPS}) { /(\w+)=(\d+)/; $v{$1} = $2 } } s/^const (\w+) = \d+;/exists $v{$1} ? "const $1 = $v{$1};" : $&/e' "src-tl/$f.tl" > "$T/caps_$f.tl"
+  ncaps=$((ncaps + $(diff "src-tl/$f.tl" "$T/caps_$f.tl" | grep -c '^>')))
 done
-if [ "$ncaps" != 5 ]; then bad "build tlc_caps" "$ncaps of 5 bound edits applied"
+set --; for f in $(cat src-tl/tlc.files); do
+  case $f in check.tl|prover.tl) set -- "$@" "$T/caps_$f" ;; *) set -- "$@" "src-tl/$f" ;; esac
+done
+if [ "$ncaps" != 6 ]; then bad "build tlc_caps" "$ncaps of 6 bound edits applied"
 elif build tlc_caps "$@"; then ! grp core || ok "build tlc_caps"
 else bad "build tlc_caps" "$(head -c 300 "$T/tlc_caps.err")"; fi
+# tlc_pcaps: tlc with parse.tl's and lex.tl's table bounds lowered (each
+# parser limit on a small program, src-tl/tests/tlc_caps.run); all nine
+# edits must apply.
+ncaps=0
+for f in parse lex; do
+  CAPS='MAX_EXPRS=128 MAX_ATOMS=16 MAX_STMTS=32 MAX_OGS=8 MAX_OPS=4 MAX_INVS=4 MAX_GUARDS=4 MAX_KNODES=4 MAX_TOKS=513' perl -pe 'BEGIN { for (split / /, $ENV{CAPS}) { /(\w+)=(\d+)/; $v{$1} = $2 } } s/^const (\w+) = \d+;/exists $v{$1} ? "const $1 = $v{$1};" : $&/e' "src-tl/$f.tl" > "$T/pcaps_$f.tl"
+  ncaps=$((ncaps + $(diff "src-tl/$f.tl" "$T/pcaps_$f.tl" | grep -c '^>')))
+done
+set --; for f in $(cat src-tl/tlc.files); do
+  case $f in parse.tl|lex.tl) set -- "$@" "$T/pcaps_$f" ;; *) set -- "$@" "src-tl/$f" ;; esac
+done
+if [ "$ncaps" != 9 ]; then bad "build tlc_pcaps" "$ncaps of 9 bound edits applied"
+elif build tlc_pcaps "$@"; then ! grp core || ok "build tlc_pcaps"
+else bad "build tlc_pcaps" "$(head -c 300 "$T/tlc_pcaps.err")"; fi
 took builds
 fi
 
