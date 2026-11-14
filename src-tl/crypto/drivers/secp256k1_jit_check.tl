@@ -425,6 +425,92 @@ fn sjc_bail() -> u64 {
 
 // All checks on the generated code (built here; kj_adx_off picks the plain
 // mul forms).
+// The mod-n split (the form secp256k1.tl had before its 64-bit exact one),
+// for sjc_split.
+// d = round(a * g / 2^384) (a, g < 2^256; the result is < 2^129).
+fn sjc_mulshift(d: u64, a: u64, g: u64) -> u64 {
+    ct_sk_mulraw(a, g);
+    let v = sk_t[12] + (sk_t[11] >> 31);
+    skf[d * 8] = v & SK_M32;
+    let c = v >> 32;
+    let i = 1;
+    while i < 5 fuel 4 {
+        v = sk_t[12 + i] + c;
+        skf[d * 8 + i] = v & SK_M32;
+        c = v >> 32;
+        i = i + 1;
+    }
+    while i < 8 fuel 3 {
+        skf[d * 8 + i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// k = r1 + r2 * lambda (mod n), libsecp256k1's secp256k1_scalar_split_lambda;
+// then each half is replaced by n - half when above n/2, its bit in the
+// result (1 for r1, 2 for r2) saying the point must be negated. Both halves
+// end up <= 2^128.
+fn sjc_split_ref(k: u64, r1: u64, r2: u64) -> u64 {
+    sjc_mulshift(SK_C1, k, SK_G1);
+    sjc_mulshift(SK_C2, k, SK_G2);
+    ct_sc_mul(SK_C1, SK_C1, SK_MB1);
+    ct_sc_mul(SK_C2, SK_C2, SK_MB2);
+    ct_sc_add(r2, SK_C1, SK_C2);
+    ct_sc_mul(r1, r2, SK_LAM);
+    ct_sc_sub(r1, k, r1);
+    let neg = 0;
+    if ct_sk_lt(SK_NH, r1) == 1 {
+        ct_sc_sub(r1, SK_ZERO, r1);
+        neg = 1;
+    }
+    if ct_sk_lt(SK_NH, r2) == 1 {
+        ct_sc_sub(r2, SK_ZERO, r2);
+        neg = neg | 2;
+    }
+    return neg;
+}
+
+// ec_split (exact, 64-bit) against the mod-n split on edge scalars (0, 1,
+// n - 1, lambda, n - lambda, 2^255, ...) and random ones: same halves, same
+// negation bits.
+fn sjc_split1(k: u64) -> u64 {
+    let f1 = ec_split(k, 211, 212);
+    let f2 = sjc_split_ref(k, 213, 214);
+    return sjc_check(f1 == f2 && ct_sk_eq(211, 213) && ct_sk_eq(212, 214), 8);
+}
+
+fn sjc_split(n: u64) -> u64 {
+    sjc_split1(SK_LAM);
+    ct_sc_sub(210, SK_ZERO, SK_LAM);
+    sjc_split1(210);
+    ct_sc_sub(210, SK_ZERO, SK_NH);
+    sjc_split1(210);
+    sjc_split1(SK_NH);
+    let i = 0;
+    while i < n fuel 100000 {
+        sjc_nedge(3, i & 15);
+        if i >= 64 {
+            sjc_nedge(3, 8);
+        }
+        let j = 0;
+        while j < 8 fuel 8 {
+            skf[210 * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
+            j = j + 1;
+        }
+        if (i & 32) != 0 {
+            // full 256-bit scalars below n
+            skf[210 * 8 + 7] = skf[210 * 8 + 7] | 0x80000000;
+            if ct_sk_lt(210, SK_N) == 0 {
+                skf[210 * 8 + 7] = 0x7fffffff;
+            }
+        }
+        sjc_split1(210);
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Inversions mod p and mod n (the safegcd binv) against the tl0 ones on
 // every edge, a = 2^k and 2^k - 1 for each k, and random operands: the
 // variable-time step and batch count differ for each.
@@ -506,6 +592,7 @@ fn sjc_main() -> u64 {
     }
     sjc_field(3000);
     sjc_inv(1024);
+    sjc_split(4096);
     sjc_points(256);
     sjc_recover(300);
     sjc_bail();
