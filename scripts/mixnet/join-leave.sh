@@ -50,14 +50,16 @@ log() { echo "$(now) fin=$(fin) $*" | tee -a "$L"; }
 bad=0
 fail() { log "FAIL: $*"; bad=1; }
 # wait_log NAME REGEX [FROM_LINE]: until the node's log has a line matching
-# REGEX after line FROM_LINE; prints its line number
+# REGEX after line FROM_LINE; sets K to its line number. It runs in this
+# shell (no command substitution) and sleeps in the background, so a TERM
+# reaches the trap at once.
 wait_log() { local f t0 k
-  f=$(reg_get "$1" log); t0=$(date +%s)
+  f=$(reg_get "$1" log); t0=$(date +%s); K=
   while :; do
     k=$(tail -n +"$((${3:-0} + 1))" "$f" 2> /dev/null | grep -a -n -m1 -E "$2" | cut -d: -f1)
-    [ -n "$k" ] && { echo $((${3:-0} + k)); return 0; }
+    [ -n "$k" ] && { K=$((${3:-0} + k)); return 0; }
     [ $(($(date +%s) - t0)) -ge "$TMO" ] && return 1
-    sleep 5
+    sleep 5 & wait $!
   done; }
 # the slot directory from the node's cmd (up.sh's tl branch)
 slot_of() { grep -o 'tl-validator-full.sh [^ ]*' "$RUN/$1/cmd" | cut -d' ' -f2; }
@@ -71,7 +73,8 @@ cleanup() {
 }
 trap 'log interrupted; cleanup; exit 1' INT TERM
 
-cast wallet private-key "$MNEMONIC" 0 > "$W/admin.key"; chmod 600 "$W/admin.key"
+# tempo consensus reads --wallet-key as bare hex: no 0x, no newline
+printf '%s' "$(cast wallet private-key "$MNEMONIC" 0 | sed 's/^0x//')" > "$W/admin.key"; chmod 600 "$W/admin.key"
 log "start leave=$LEAVE rpcs=$RPCS rate=$RATE soak_seed=${SOAK_SEED:-none}"
 FIRST=1 RATE=$RATE sh "$R/scripts/node-devnet/load.sh" "$RPCS" 0 > "$W/load.out" 2>&1 &
 LPID=$!
@@ -89,10 +92,10 @@ PK=$(grep -oE '[0-9a-f]{64}' <<< "$PK" | tail -1)
 n0=$(wc -l < "$(reg_get "$LEAVE" log)")
 out=$("$T" consensus deactivate-validator "0x$PK" --rpc-url "$(rpc0)" --wallet-key "$W/admin.key" -y 2>&1); st=$?
 log "deactivate-validator 0x$PK exit $st: $(tail -2 <<< "$out" | tr '\n' ' ')"
-[ $st = 0 ] || fail "deactivate-validator"
+[ $st = 0 ] || { fail "deactivate-validator"; cleanup; exit 1; }
 LL=$(reg_get "$LEAVE" log)
-if k=$(wait_log "$LEAVE" '; removed, following' "$n0"); then log "$LEAVE: $(sed -n "${k}p" "$LL")"
-  if k=$(wait_log "$LEAVE" '^tl-validator-full: removed; following' "$k") && k=$(wait_log "$LEAVE" '^blk [0-9]+ .* state=ok' "$k"); then
+if wait_log "$LEAVE" "; removed, following" "$n0"; then k=$K; log "$LEAVE: $(sed -n "${k}p" "$LL")"
+  if wait_log "$LEAVE" "^tl-validator-full: removed; following" "$k" && wait_log "$LEAVE" "^blk [0-9]+ .* state=ok" "$K"; then k=$K;
     log "$LEAVE follows from the RPC: $(sed -n "${k}p" "$LL" | cut -c1-120)"
   else fail "$LEAVE did not switch to the RPC follower within ${TMO}s"; fi
 else fail "$LEAVE not removed within ${TMO}s"; fi
@@ -113,17 +116,17 @@ log "add-validator 0x$JPK $JA 127.0.0.1:$JPORT exit $st: $(tail -2 <<< "$out" | 
 "$D/node.sh" start "$JOIN" > /dev/null
 log "started $JOIN"
 JL=$(reg_get "$JOIN" log)
-if k=$(wait_log "$JOIN" '^E [0-9]+ [0-9a-fx]+ share$'); then
+if wait_log "$JOIN" "^E [0-9]+ [0-9a-fx]+ share\$"; then k=$K
   log "$JOIN took a share: $(sed -n "${k}p" "$JL")"
   t0=$(date +%s); v=0
   while :; do
     v=$(tail -n +"$k" "$JL" | grep -a -c '^F ')
     [ "$v" -ge "$VOTES" ] && break
     [ $(($(date +%s) - t0)) -ge "$TMO" ] && break
-    sleep 10
+    sleep 10 & wait $!
   done
   if [ "$v" -ge "$VOTES" ]; then log "$JOIN: $v finalized digests since its share"; else fail "$JOIN: only $v finalized digests since its share"; fi
-  if k2=$(wait_log "$JOIN" 'dealt in epoch' "$k"); then log "$JOIN: $(sed -n "${k2}p" "$JL")"; else fail "$JOIN never dealt"; fi
+  if wait_log "$JOIN" "dealt in epoch" "$k"; then k2=$K; log "$JOIN: $(sed -n "${k2}p" "$JL")"; else fail "$JOIN never dealt"; fi
 else fail "$JOIN took no share within ${TMO}s"; fi
 
 cleanup

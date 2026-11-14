@@ -39,7 +39,10 @@
 # a detail line per mismatch in MIXNET/mismatch.log, cumulative counters in
 # MIXNET/metrics. live: the highest head passed last round's, or an up node
 # at the highest head advanced past its own previous head (a lagging
-# follower catching up doesn't count).
+# follower catching up doesn't count). A round with no progress is a stall
+# only once STALL_S seconds passed since the last round that saw progress
+# (two rounds a moment apart, as the soak's last ones, are no stall); the
+# stall is counted from that round.
 # usage: check.sh                one round; exit 1 on any mismatch in it
 #        check.sh --watch SECS   a round every SECS until killed; exits 1 if
 #                                any round had a mismatch
@@ -47,7 +50,8 @@
 # env: MIXNET (~/mixnet), CAP (128), PEND_ROUNDS (5: rounds a tl-validator
 #      digest may stay unknown to the reference before it is a mismatch),
 #      RPC_TIMEOUT (5 s), LOOKUP_BATCH (100: tl-validator digests per
-#      eth_getBlockByHash batch), QUIET=1 (no round line on stdout)
+#      eth_getBlockByHash batch), STALL_S (10), QUIET=1 (no round line on
+#      stdout)
 set -u
 export LC_ALL=C
 D=$(cd "$(dirname "$0")" && pwd)
@@ -55,6 +59,7 @@ D=$(cd "$(dirname "$0")" && pwd)
 C=$MIXNET/chk; mkdir -p "$C"
 CHECKLOG=$MIXNET/check.log; MMLOG=$MIXNET/mismatch.log; METRICS=$MIXNET/metrics
 CAP=${CAP:-128}; PEND_ROUNDS=${PEND_ROUNDS:-5}; RPC_TIMEOUT=${RPC_TIMEOUT:-5}; LOOKUP_BATCH=${LOOKUP_BATCH:-100}
+STALL_S=${STALL_S:-10}
 
 rpc() { curl -s -m "$RPC_TIMEOUT" -H 'content-type: application/json' -d "$2" "$1"; }
 
@@ -359,15 +364,17 @@ round() {
     fi
   done
   for n in "${!HEAD[@]}"; do M[n.$n.prev]=${HEAD[$n]}; done
-  if [ -z "${M[g.last_ts]:-}" ]; then lv="live=first"
+  if [ -z "${M[g.last_ts]:-}" ]; then lv="live=first"; M[g.adv_ts]=$tse
   elif [ $live = 1 ]; then
-    lv="live=yes(+$adv)"
+    lv="live=yes(+$adv)"; M[g.adv_ts]=$tse
     if [ "${M[g.stall_since]:-0}" != 0 ]; then
       d=$((tse - M[g.stall_since])); [ $d -gt "${M[g.longest_stall_s]:-0}" ] && M[g.longest_stall_s]=$d
       M[g.stall_since]=0
     fi
+  elif [ "${M[g.stall_since]:-0}" = 0 ] && [ $((tse - ${M[g.adv_ts]:-${M[g.last_ts]}})) -lt "$STALL_S" ]; then
+    lv="live=same($((tse - ${M[g.adv_ts]:-${M[g.last_ts]}}))s)"
   else
-    if [ "${M[g.stall_since]:-0}" = 0 ]; then M[g.stall_since]=${M[g.last_ts]}; M[g.stalls]=$((${M[g.stalls]:-0} + 1)); fi
+    if [ "${M[g.stall_since]:-0}" = 0 ]; then M[g.stall_since]=${M[g.adv_ts]:-${M[g.last_ts]}}; M[g.stalls]=$((${M[g.stalls]:-0} + 1)); fi
     d=$((tse - M[g.stall_since])); [ $d -gt "${M[g.longest_stall_s]:-0}" ] && M[g.longest_stall_s]=$d
     lv="live=STALL(${d}s)"
   fi
