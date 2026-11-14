@@ -70,3 +70,4 @@ fn main() -> u64 {
     if hits(0, 0, 0) != 0 { return 25; }
     return 0;
 }
+@legacy;

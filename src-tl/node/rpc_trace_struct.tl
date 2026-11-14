@@ -365,3 +365,4 @@ fn trf_struct() -> u64 {
     rj_end_arr();
     return rj_end_obj();
 }
+@legacy;

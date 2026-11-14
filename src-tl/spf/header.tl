@@ -384,3 +384,4 @@ fn sh_hash(rec: u64, out32: u64) -> u64 {
     keccak256(buf, n, out32);
     return 0;
 }
+@legacy;

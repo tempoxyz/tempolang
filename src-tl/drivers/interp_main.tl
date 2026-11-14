@@ -5,3 +5,4 @@ fn main() -> u64 {
     read_all();
     return ir_go();
 }
+@legacy;

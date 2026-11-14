@@ -13,3 +13,4 @@ fn main() -> u64 {
     if s != 6 || carry() != 0 { return 2; }
     return 0;
 }
+@legacy;

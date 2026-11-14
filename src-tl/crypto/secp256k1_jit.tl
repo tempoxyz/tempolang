@@ -1292,3 +1292,4 @@ fn secp256k1_use_generic() -> u64 {
     k6j_shamir = 0;
     return 0;
 }
+@legacy;

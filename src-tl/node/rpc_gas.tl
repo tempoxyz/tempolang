@@ -207,3 +207,4 @@ fn rpc_gas_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_blobBaseFee) == 1 { rpc_gas_ret = m_blob_base_fee(); return 1; }
     return 0;
 }
+@legacy;

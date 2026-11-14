@@ -382,3 +382,4 @@ fn zp_resolve(d: u64, to: u64) -> u64 {
 fn zc_rpg_originator(d: u64) -> u64 {
     return w_zero(d);
 }
+@legacy;

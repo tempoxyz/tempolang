@@ -362,3 +362,4 @@ fn rh_serve(fd: u64) -> u64 {
     }
     return 4 * ka;
 }
+@legacy;

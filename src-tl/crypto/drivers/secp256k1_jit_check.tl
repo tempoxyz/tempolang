@@ -446,3 +446,4 @@ fn sjc_main() -> u64 {
     flush();
     return sjc_ok != sjc_total;
 }
+@legacy;

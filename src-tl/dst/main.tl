@@ -1129,3 +1129,4 @@ fn not_vacuous() -> u64 {
     }
     return 0;
 }
+@legacy;

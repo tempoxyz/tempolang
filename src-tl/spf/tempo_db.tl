@@ -89,3 +89,4 @@ fn tdb_read_storage(account20: u64, slot32: u64, block: u64, out32: u64) -> u64 
     return 1;
 }
 
+@legacy;

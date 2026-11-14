@@ -642,3 +642,4 @@ fn gen_account_keychain_step(step: u64) -> u64 {
     gk_run(k, wit);
     return 0;
 }
+@legacy;

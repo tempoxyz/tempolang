@@ -10,3 +10,4 @@ fn p256_verify(hash32: u64, r32: u64, s32: u64, x32: u64, y32: u64) -> u64 {
 fn webauthn_verify(wa: u64, wa_len: u64, hash32: u64, r32: u64, s32: u64, x32: u64, y32: u64) -> u64 {
     return 1;
 }
+@legacy;

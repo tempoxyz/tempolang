@@ -399,3 +399,4 @@ fn ci_done(label: u64) -> u64 {
     flush();
     return ci_fail != 0;
 }
+@legacy;

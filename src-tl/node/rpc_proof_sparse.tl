@@ -242,3 +242,4 @@ fn pf_slot_nodes(addr20: u64, key32: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

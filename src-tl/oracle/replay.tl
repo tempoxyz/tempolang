@@ -967,3 +967,4 @@ fn scan(path: u64) -> u64 {
     put_msg(633, 9); // " permits\n"
     return 0;
 }
+@legacy;

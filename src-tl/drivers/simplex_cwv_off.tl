@@ -14,3 +14,4 @@ fn cwt_verify_vote(pk: u64) -> u64 {
 fn cwt_verify_cert(identity: u64) -> u64 {
     return 1;
 }
+@legacy;

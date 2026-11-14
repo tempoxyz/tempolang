@@ -103,3 +103,4 @@ var ztx_ka_calls_n: u64;
 var ztx_ka_rule_nrecip: u64;
 fn ztx_ka_call(i: u64, t: u64) -> u64 { return 0; }
 fn ztx_ka_rule(i: u64, j: u64) -> u64 { return 0; }
+@legacy;

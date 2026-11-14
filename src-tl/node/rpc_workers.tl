@@ -402,3 +402,4 @@ fn rwp_fresh() -> u64 {
     rwp_gen = rpc_n_blocks + 1;
     return 0;
 }
+@legacy;

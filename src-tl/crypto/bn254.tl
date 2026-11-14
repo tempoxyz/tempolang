@@ -1113,3 +1113,4 @@ fn bn_init() -> u64 {
     return 0;
 }
 
+@legacy;

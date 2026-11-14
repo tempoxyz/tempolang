@@ -118,3 +118,4 @@ fn zpc_unauthorized_revert(out4: u64) -> u64 {
     store8(out4 + 3, 0x00);
     return 4;
 }
+@legacy;

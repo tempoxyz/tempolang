@@ -90,3 +90,4 @@ fn na_enum(v: u64) -> u64 {
     na_eput(48 + v % 10);
     return 0;
 }
+@legacy;

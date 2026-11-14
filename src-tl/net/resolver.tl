@@ -2135,3 +2135,4 @@ fn rv_dv_pop(k: u64) -> u64 {
     return 0;
 }
 
+@legacy;

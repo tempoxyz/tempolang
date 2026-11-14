@@ -27,3 +27,4 @@ var q_len: u64;
 fn main() -> u64 {
     return on_response(7);
 }
+@legacy;

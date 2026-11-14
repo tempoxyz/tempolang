@@ -24,3 +24,4 @@ fn main() -> u64 {
     tx2_one(bufaddr(tx2_f2));
     return ci_done(bufaddr(tx2_lab));
 }
+@legacy;

@@ -22,3 +22,4 @@ fn main() -> u64 {
     exit(127);
     return 0;
 }
+@legacy;

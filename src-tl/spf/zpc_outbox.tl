@@ -1153,3 +1153,4 @@ fn zw_get_pending() -> u64 {
     }
     return 0;
 }
+@legacy;

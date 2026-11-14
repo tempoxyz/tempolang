@@ -454,3 +454,4 @@ fn cp_open(key: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, n: u64, out: u64
     cp_stream(1, ct, m, out);
     return m;
 }
+@legacy;

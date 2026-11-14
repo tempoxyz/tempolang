@@ -2611,3 +2611,4 @@ fn r384_consts() -> u64 {
     return 0;
 }
 
+@legacy;

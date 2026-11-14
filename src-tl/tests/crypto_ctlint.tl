@@ -100,3 +100,4 @@ fn main() -> u64 {
     ci_self(bufaddr(tc_l2), ok, tc_nf);
     return ci_done(bufaddr(tc_l3));
 }
+@legacy;

@@ -162,3 +162,4 @@ fn nat_call(op: u64) -> u64 {
     nat_stop_e = g_err_e[r - 1];
     return STOP_REVERT;
 }
+@legacy;

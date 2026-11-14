@@ -169,3 +169,4 @@ fn main() -> u64 {
     if r != 0 { return r; }
     return test_admit();
 }
+@legacy;

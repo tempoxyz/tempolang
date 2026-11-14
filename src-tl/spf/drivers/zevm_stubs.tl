@@ -263,3 +263,4 @@ fn zpc_keychain_set_tx_key(k: u64) -> u64 { return 0; }
 fn zpc_keychain_authorize(c: u64, g: u64) -> u64 { return 0; }
 fn zpc_keychain_authorize_transfer(p: u64, t: u64, a: u64) -> u64 { return 0; }
 fn zpc_keychain_call_scopes(u: u64, k: u64, g: u64) -> u64 { zpc_kc_gas_used = 0; return 0; }
+@legacy;

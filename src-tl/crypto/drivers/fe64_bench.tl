@@ -188,3 +188,4 @@ fn f6d_bench_all(old: u64) -> u64 {
     return 0;
 }
 
+@legacy;

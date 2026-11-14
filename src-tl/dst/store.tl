@@ -441,3 +441,4 @@ fn store_invariants() -> u64 {
     return NIL;
 }
 
+@legacy;

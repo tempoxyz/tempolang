@@ -31,3 +31,4 @@ fn main() -> u64 {
     if z != 3 || carry() != 0 { return 5; }
     return 0;
 }
+@legacy;

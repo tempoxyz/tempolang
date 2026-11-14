@@ -23,3 +23,4 @@ fn trie_put(key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
 fn trie_root(out32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
+@legacy;

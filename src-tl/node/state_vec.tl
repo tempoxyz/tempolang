@@ -516,3 +516,4 @@ fn ovl_open(d32: u64) -> u64 { return IF_INVALID; }
 fn ovl_seal(d32: u64) -> u64 { return IF_INVALID; }
 fn ovl_drop(d32: u64) -> u64 { return IF_INVALID; }
 fn ovl_commit(d32: u64) -> u64 { return IF_INVALID; }
+@legacy;

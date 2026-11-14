@@ -192,3 +192,4 @@ fn tx_add_access_key(j: u64, k: u64) -> u64 { return 0; }
 fn tx_add_blob_hash(w: u64) -> u64 { return 0; }
 fn tx_set_fork(f: u64) -> u64 { return 0; }
 fn tx_run() -> u64 { return TXERR_OTHER; }
+@legacy;

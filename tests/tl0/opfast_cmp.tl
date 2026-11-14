@@ -50,3 +50,4 @@ fn main() -> u64 {
     if store64(p + 8, a + b) != 12 || load64(p + 8) != 12 { return 8; }
     return 0;
 }
+@legacy;

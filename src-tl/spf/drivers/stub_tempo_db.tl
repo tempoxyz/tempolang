@@ -12,3 +12,4 @@ fn twd_init(a: u64, n: u64, nodes: u64, nn: u64) -> u64 {
 fn twd_import(a: u64, n: u64) -> u64 {
     return 4 + (a & 0) + (n & 0);
 }
+@legacy;

@@ -562,3 +562,4 @@ fn t0_lex() -> u64 {
     }
     return 0;
 }
+@legacy;

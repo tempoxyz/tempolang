@@ -574,3 +574,4 @@ fn i_put_dec(a: u64) -> u64 {
     }
     return n_put_digits(n);
 }
+@legacy;

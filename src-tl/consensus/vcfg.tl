@@ -219,3 +219,4 @@ fn vc_players(out: u64) -> u64 {
     store8(out, m);
     return m;
 }
+@legacy;

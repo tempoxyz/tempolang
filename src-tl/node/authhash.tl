@@ -133,3 +133,4 @@ fn keyauth_signer(ska: u64, out20: u64) -> u64 {
 
 // configurable_account_digest and the owner quorum (ca_digest, ca_verify)
 // are in node/sighash.tl, which sender recovery links everywhere.
+@legacy;

@@ -259,3 +259,4 @@ fn shm_entry(h: u64, i: u64) -> u64 {
     }
     return e;
 }
+@legacy;

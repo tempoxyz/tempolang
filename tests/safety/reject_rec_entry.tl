@@ -7,3 +7,4 @@
 fn main() -> u64 {
     return a(21);
 }
+@legacy;

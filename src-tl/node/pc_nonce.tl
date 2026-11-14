@@ -74,3 +74,4 @@ fn np_nonce(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     return np_ret64(np_be(v + 24, 8));
 }
+@legacy;

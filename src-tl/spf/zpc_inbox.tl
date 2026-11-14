@@ -1090,3 +1090,4 @@ fn zi_call(inp: u64, n: u64, caller: u64) -> u64 {
     }
     return zc_unknown_selector(inp);
 }
+@legacy;

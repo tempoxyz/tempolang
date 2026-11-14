@@ -919,3 +919,4 @@ fn snap_track_begin() -> u64 {
     st_track_begin();
     return 0;
 }
+@legacy;

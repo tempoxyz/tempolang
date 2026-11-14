@@ -121,3 +121,4 @@ fn ro_check() -> u64 { return 0; }
 fn ro_apply() -> u64 { return 0; }
 fn ro_begin(num: u64) -> u64 { return 0; }
 fn ro_end() -> u64 { return 0; }
+@legacy;

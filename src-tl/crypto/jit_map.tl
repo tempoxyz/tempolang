@@ -230,3 +230,4 @@ fn jm_page(base: u64, end: u64, names: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

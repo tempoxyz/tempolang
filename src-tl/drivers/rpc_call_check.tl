@@ -1144,3 +1144,4 @@ fn main() -> u64 {
     summary();
     return 0;
 }
+@legacy;

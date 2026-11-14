@@ -625,3 +625,4 @@ fn bls_init() -> u64 {
     ct_fp2_inv(S_PSIY, S_GAM + 6);
     return 0;
 }
+@legacy;

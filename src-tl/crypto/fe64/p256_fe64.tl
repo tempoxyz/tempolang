@@ -517,3 +517,4 @@ fn ct_p64_to32(s: u64, d: u64) -> u64 {
     p2f[s * 8 + 7] = p64_v[d * 4 + 3] >> 32;
     return 0;
 }
+@legacy;

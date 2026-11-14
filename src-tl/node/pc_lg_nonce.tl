@@ -158,3 +158,4 @@ fn tlg_nonce_call(op: u64, a: u64) -> u64 {
     }
     return LR_FAULT;
 }
+@legacy;

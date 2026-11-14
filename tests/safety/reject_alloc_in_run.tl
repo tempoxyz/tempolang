@@ -29,3 +29,4 @@ fn main() -> u64 {
     }
     return inv_n % 256;
 }
+@legacy;

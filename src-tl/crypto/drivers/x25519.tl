@@ -280,3 +280,4 @@ fn main() -> u64 {
     }
     return xd_run();
 }
+@legacy;

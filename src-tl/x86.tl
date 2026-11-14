@@ -822,3 +822,4 @@ fn asm_fuel_step(fd: u64, trap: u64) -> u64 {
     asm_frame_store(fd);
     return 0;
 }
+@legacy;

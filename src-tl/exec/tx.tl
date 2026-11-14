@@ -747,3 +747,4 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
     sx_tx_end();
     return 0;
 }
+@legacy;

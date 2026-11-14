@@ -23,3 +23,4 @@ fn hash_use_generic() -> u64 {
     sha256_use_generic();
     return 0;
 }
+@legacy;

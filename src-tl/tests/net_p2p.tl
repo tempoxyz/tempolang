@@ -105,3 +105,4 @@ fn main() -> u64 {
     flush();
     return tp_fail != 0;
 }
+@legacy;

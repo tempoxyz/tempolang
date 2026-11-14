@@ -289,3 +289,4 @@ fn main() -> u64 {
     flush();
     return ud_fail != 0;
 }
+@legacy;

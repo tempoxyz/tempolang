@@ -183,3 +183,4 @@ fn gen_configurable_account_step(step: u64) -> u64 {
     lv_wsmall(lv_arg(1), v);
     return gca_run(3);
 }
+@legacy;

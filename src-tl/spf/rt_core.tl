@@ -38,3 +38,4 @@ fn put_num(v: u64) -> u64 {
 fn flush() -> u64 {
     return 0;
 }
+@legacy;

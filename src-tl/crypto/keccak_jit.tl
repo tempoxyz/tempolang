@@ -75,3 +75,4 @@ fn keccak_use_generic() -> u64 {
     k_jit8 = 0;
     return 0;
 }
+@legacy;

@@ -7,3 +7,4 @@ fn main() -> u64 {
     used = n;
     return 0;
 }
+@legacy;

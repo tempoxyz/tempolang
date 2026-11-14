@@ -437,3 +437,4 @@ fn sign_hash(hash32: u64, key32: u64, out65: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

@@ -2197,3 +2197,4 @@ fn bnj_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
     store8(out + 31, bnj_eqn(acc, BJS_ONE, 1) & bnj_is0(acc + 1, 11));
     return 32;
 }
+@legacy;
