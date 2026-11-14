@@ -1157,7 +1157,16 @@ message).
   fees, open escrow) plus balance[t][FEE_MANAGER] (the rest). FEE_MANAGER as
   a payer is refused ahead of the precompile by the handler's caller
   contract (REVERT FeeManagerPays or FeeAccounting). The ghosts fee_escrow
-  and token_supply read 0 and the sum of all balances.
+  and token_supply read 0 and the sum of all balances. The generator
+  (`gen_fee_manager.tl`) opens every session with a fixed sequence that
+  reaches distribute_fees' edges (a validator owed exactly 1, or all the
+  fee manager holds in a token; a paused token; the guard as validator)
+  and a blacklisted first deposit, then draws aimed at the rare checks,
+  more often in the first 420 steps the gate replays: beneficiaries that
+  are zero, the guard or a token; first deposits at 2 * MIN_LIQUIDITY + 1;
+  mints of one LP token; fee transactions that drain a pool's validator
+  reserve to 0; burns from such a pool, or down to exactly the pending
+  reservation.
 - Precompile programs: TIME sets the block timestamp; ENV kinds are edge
   states set in the reference's raw storage (nonce: ring_ptr, nonce;
   validator_config: genesis; tip403_registry: genesis, counter), whose effect
@@ -1213,7 +1222,7 @@ v3 is v2 with compaction: an OK reply to CELLS, EXTERNS or EXTERNS2 whose
 words mostly repeat the previous OK reply to the same request may be written
 with status 3, DELTA, as (index, value) pairs patching that previous reply.
 Replies to those requests are the whole state or every extern cell, so this
-takes the fee manager's 3,788-op session from 411 MB to 2.8 MB (142 KB
+takes the fee manager's 3,766-op session from 409 MB to 2.7 MB (133 KB
 gzipped). tl-ref never sends DELTA.
 
 Replaying: CELLS after an OP are compared with the tl side's state after
