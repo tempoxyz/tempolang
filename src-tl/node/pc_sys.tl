@@ -1237,12 +1237,12 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
         if load8(sig + 129) != 0 {
             h = np_pb(26);
             if sha256(hash32, 32, h) != 0 {
-                return np_uns(63);
+                return np_uns(63);              // unreachable: only node/crypto_stub.tl's sha256 fails
             }
         }
         let e = p256_verify(h, sig + 1, sig + 33, sig + 65, sig + 97);
         if e == 1 {
-            return np_uns(63);
+            return np_uns(63);                  // unreachable: only node/crypto_stub_p256.tl answers 1
         }
         if e != 0 {
             return np_rev(0x8baa579f);
@@ -1262,7 +1262,7 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
         let q = sig + 1 + m - 128;
         let e2 = webauthn_verify(sig + 1, m - 128, hash32, q, q + 32, q + 64, q + 96);
         if e2 == 1 {
-            return np_uns(63);                  // P256 unavailable in this build
+            return np_uns(63);                  // unreachable: only node/crypto_stub_p256.tl answers 1
         }
         if e2 != 0 {
             return np_rev(0x8baa579f);
