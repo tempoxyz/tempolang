@@ -13,7 +13,9 @@
 # TRIE_DST="seeds ops" scales the trie DST, TRIE_ORACLE="tests seed" the
 # oracle run, TRIE_ORACLE_DB="blocks maxops seeds" the trie_db block run,
 # TL_TRIE the tl-trie binary, ORACLE=off skips it), KV_DST="seeds ops" the
-# KV crash DST, STATE_KILL="seeds restarts" the real-process kill DST.
+# KV crash DST, STATE_KILL="seeds restarts" the real-process kill DST,
+# SHARD=i/n only the checks of slice i (part K below: (K - 1) % n + 1 = i;
+# CI runs two, each about half the time).
 set -u
 cd "$(dirname "$0")/../.."
 TLC=${TLC:-tests/store/tlc}
@@ -23,6 +25,8 @@ trap 'rm -rf "$T"' EXIT
 S=src-tl/store
 V=tests/store/vectors
 fail=0
+part() { case ${SHARD:-} in */*) [ $(( ($1 - 1) % ${SHARD#*/} + 1 )) = "${SHARD%/*}" ] ;; esac; }
+if part 1; then
 build() { out=$1; shift; "$TLC" build0 "$@" -o "$T/$out" >/dev/null || { echo "store build $out FAILED"; exit 1; }; }
 build trie_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/trie_vec.tl
 build genesis_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl
@@ -147,25 +151,27 @@ out=$(run "$T/trie_dst" ${TRIE_DST:-100 100}); rc=$?
 echo "store $out"; [ $rc -eq 0 ] || fail=1
 out=$(run "$T/mm_pool"); rc=$?
 echo "store $out (exit $rc)"; [ $rc -eq 0 ] || fail=1
-if [ -f tests/store/state_dst.sh ]; then
+fi
+# The DSTs and canaries, as two parts of about equal time with the above.
+if part 1 && [ -f tests/store/state_dst.sh ]; then
     sh tests/store/state_dst.sh || fail=1
 fi
-if [ -f tests/store/trie_db_dst.sh ]; then
+if part 1 && [ -f tests/store/trie_db_dst.sh ]; then
     sh tests/store/trie_db_dst.sh ${TRIE_DB_DST:-60 30 1 1} || fail=1
 fi
-if [ -f tests/store/kv_file.sh ]; then
+if part 1 && [ -f tests/store/kv_file.sh ]; then
     sh tests/store/kv_file.sh ${KV_FILE:-5 5000} || fail=1
 fi
-[ -f tests/store/trie_db_canary.sh ] && { sh tests/store/trie_db_canary.sh || fail=1; }
-[ -f tests/store/canaries.sh ] && { sh tests/store/canaries.sh || fail=1; }
-[ -f tests/store/root_bench.sh ] && { sh tests/store/root_bench.sh || fail=1; }
+part 1 && [ -f tests/store/trie_db_canary.sh ] && { sh tests/store/trie_db_canary.sh || fail=1; }
+part 2 && [ -f tests/store/canaries.sh ] && { sh tests/store/canaries.sh || fail=1; }
+part 2 && [ -f tests/store/root_bench.sh ] && { sh tests/store/root_bench.sh || fail=1; }
 for t in kv_keys kv_scen; do
-    [ -f tests/store/$t.sh ] && { sh tests/store/$t.sh || fail=1; }
+    part 1 && [ -f tests/store/$t.sh ] && { sh tests/store/$t.sh || fail=1; }
 done
-[ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh || fail=1; }
+part 2 && [ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh || fail=1; }
 # STATE_KILL="seeds restarts" scales the real-process kill DST.
-[ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${STATE_KILL:-2 4} || fail=1; }
-if [ -f $S/drivers/kv_dst.tl ] && [ -f tests/store/kv_dst.sh ]; then
+part 2 && [ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${STATE_KILL:-2 4} || fail=1; }
+if part 2 && [ -f $S/drivers/kv_dst.tl ] && [ -f tests/store/kv_dst.sh ]; then
     sh tests/store/kv_dst.sh ${KV_DST:-} || fail=1
 fi
 [ $fail -eq 0 ] && echo "store: all ok" || echo "store: FAILED"

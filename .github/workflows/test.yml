@@ -15,8 +15,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # scripts/test.sh's groups as parallel jobs (GROUP, SHARD); core includes
-  # the bootstrap (seed == stage1 == stage2).
+  # scripts/test.sh's groups as parallel jobs (GROUP, SHARD), each about a
+  # minute; core includes the bootstrap (seed == stage1 == stage2). The
+  # drivers and oracle shards are weight-balanced (scripts/weights/). No
+  # shared build job: a seed build takes well under a second, so a job that
+  # built once and uploaded would only add its own start-up to every job.
   test:
     name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -30,12 +33,17 @@ jobs:
         include:
           - { name: core, group: core, shard: "" }
           - { name: tv lang2 evm, group: "tv,lang2,evm", shard: "" }
-          - { name: drivers 1/2, group: drivers, shard: 1/2 }
-          - { name: drivers 2/2, group: drivers, shard: 2/2 }
-          - { name: oracle 1/2, group: oracle, shard: 1/2 }
-          - { name: oracle 2/2, group: oracle, shard: 2/2 }
-          - { name: node, group: "node,state_full", shard: "" }
-          - { name: store, group: "store,val_full,sync_bench,fin_follow", shard: "" }
+          - { name: drivers 1/4, group: drivers, shard: 1/4 }
+          - { name: drivers 2/4, group: drivers, shard: 2/4 }
+          - { name: drivers 3/4, group: drivers, shard: 3/4 }
+          - { name: drivers 4/4, group: drivers, shard: 4/4 }
+          - { name: oracle 1/3, group: oracle, shard: 1/3 }
+          - { name: oracle 2/3, group: oracle, shard: 2/3 }
+          - { name: oracle 3/3, group: oracle, shard: 3/3 }
+          - { name: node, group: node, shard: "" }
+          - { name: fee state_full val_full, group: "fee,state_full,val_full", shard: "" }
+          - { name: store 1/2 sync_bench fin_follow, group: "store,sync_bench,fin_follow", shard: 1/2 }
+          - { name: store 2/2, group: store, shard: 2/2 }
           - { name: tlnet, group: tlnet, shard: "" }
     steps:
       - name: Secure runner

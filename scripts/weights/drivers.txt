@@ -1,0 +1,21 @@
+# src-tl/tests drivers: seconds each on a CI runner (scripts/test.sh's
+# "slowest drivers" line), for scripts/shard.sh. Remeasure when a shard
+# runs long.
+0.5 *
+48 fuzz_tlc
+18 dst
+15 fuzz_native
+13 proto_ext_mc
+12 proto_dkg_reshare
+5 net_sxres
+5 net_resolver
+5 crypto_bls
+4 proto_ext_dst
+4 proto_dst
+4 store_kv_every
+3 tlc
+2 crypto_x25519
+2 simplex_long_dst
+2 dkg_outcome
+2 net_peers
+2 fuzz_checker

@@ -25,7 +25,8 @@
 #   TL_REF=path  tl-ref, for the live checks
 #   JOBS=n       traces and mutants checked at once (default: the CPU
 #                count); their lines still print in list order
-#   SHARD=i/n    only every n-th of those checks, from the i-th
+#   SHARD=i/n    only the i-th of n weight-balanced slices of those checks
+#                (scripts/weights/oracle.txt)
 #   LIST=1       build and run nothing: print each of those checks this
 #                shard would run, as "K NAME" (scripts/test.sh checks the
 #                shards cover every check once)
@@ -118,11 +119,18 @@ summary() { grep -E '^(error|cover|replay|native)' "$O" | tr '\n' ' ' | cut -c1-
 # once: job K prints its PASS, FAIL and SKIP lines to $T/r.K (shown and
 # counted in order once all are done) and replays into $T/o.K. Each job's
 # traces are unpacked before it starts, so no two jobs write one file.
-# With SHARD=i/n (as CI's oracle jobs set it), job K runs only on shard
-# (K - 1) % n + 1; job NAME fails for a check another shard runs, and for
-# every check under LIST, after printing the ones this shard runs.
+# With SHARD=i/n (as CI's oracle jobs set it), job K runs only on its shard,
+# picked by scripts/shard.sh from every check's milliseconds in
+# scripts/weights/oracle.txt so the shards take about as long; job NAME
+# fails for a check another shard runs, and for every check under LIST,
+# after printing the ones this shard runs.
 nj=0
-mine() { case ${SHARD:-} in */*) [ $(( ($1 - 1) % ${SHARD#*/} + 1 )) = "${SHARD%/*}" ] ;; esac; }
+declare -A SH=()
+case ${SHARD:-} in
+  */*) LIST=1 SHARD= bash "$D/run.sh" | sh "$ROOT/scripts/shard.sh" "$ROOT/scripts/weights/oracle.txt" "${SHARD#*/}" > "$T/shard.map" || exit 1
+    while read -r k s; do SH[$k]=$s; done < "$T/shard.map" ;;
+esac
+mine() { case ${SHARD:-} in */*) [ "${SH[$1]:-}" = "${SHARD%/*}" ] ;; esac; }
 job() {
   nj=$((nj + 1)); O=$T/o.$nj
   mine $nj || return 1
