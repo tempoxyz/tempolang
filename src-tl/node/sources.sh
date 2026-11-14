@@ -16,7 +16,7 @@ if [ -f "$C/hooks.tl" ]; then
   CRYPTO="$CRYPTO $C/hooks.tl"
   # Generated x86-64 keccak-f[1600] and sha256 (crypto/hash_jit.tl's
   # hash_use_jit, which the node drivers call at start-up).
-  if [ -f "$C/hash_jit.tl" ]; then CRYPTO="$CRYPTO $C/x86_jit.tl $C/keccak_jit.tl $C/sha256_shani.tl $C/hash_jit.tl"; fi
+  if [ -f "$C/hash_jit.tl" ]; then CRYPTO="$CRYPTO $C/jit_map.tl $C/x86_jit.tl $C/keccak_jit.tl $C/sha256_shani.tl $C/hash_jit.tl"; fi
   grep -q '^fn p256_verify' $CRYPTO || CRYPTO="$CRYPTO $S/node/crypto_stub_p256.tl"
   echo "crypto: $C"
 else

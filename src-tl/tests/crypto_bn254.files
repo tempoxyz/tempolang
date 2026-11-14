@@ -1,5 +1,6 @@
 rt.tl
 crypto/bn254.tl
+crypto/jit_map.tl
 crypto/bn254_jit.tl
 crypto/bn254_precompile.tl
 crypto/drivers/bn254_lib.tl

@@ -2034,6 +2034,93 @@ fn bj_cpuid7_ebx() -> u64 {
     return r;
 }
 
+// Names the page's routines and entries in the perf map (jit_map.tl).
+var bj_jm_names: [u8; 956] = "bls_ibatch bls_mul bls_sqr bls_mul2 bls_mull bls_sqrl bls_red bls_add bls_sub bls_addnr bls_fp2add bls_fp2sub bls_fp2mul bls_fp2sqr bls_fp2xi bls_fp6add bls_fp6sub bls_fp6v bls_fp6mul bls_fp6m01 bls_fp6m1 bls_fp12mul bls_fp12sqr bls_cpair0 bls_cpair1 bls_add2z bls_sub2z bls_cycsqr bls_mulline bls_g1add bls_g1dbl bls_g2add bls_g2dbl bls_inv bls_sqrt bls_pm34 bls_jdbl bls_jmadd bls_x2 bls_mldbl bls_mladd bls_mul_entry bls_sqr_entry bls_mul2_entry bls_add_entry bls_sub_entry bls_addnr_entry bls_fp2mul_entry bls_fp2sqr_entry bls_fp6mul_entry bls_fp12mul_entry bls_fp12sqr_entry bls_cycsqr_entry bls_mulline_entry bls_g1add_entry bls_g1dbl_entry bls_g2add_entry bls_g2dbl_entry bls_inv_entry bls_sqrt_entry bls_pm34_entry bls_x2_entry bls_mldbl_entry bls_mladd_entry bls_j2dbl bls_j2madd bls_xq bls_xq_entry bls_hjdbl1 bls_hjdbl2 bls_hjadd1 bls_hjadd2 bls_hmul1 bls_hmul2 bls_hmul1_entry bls_hmul2_entry bls_lk1 bls_lk2 bls_lk1_entry bls_lk2_entry";
+
+fn bj_jm() -> u64 {
+    jm_mark(bj_r_ibatch);
+    jm_mark(bj_r_mul);
+    jm_mark(bj_r_sqr);
+    jm_mark(bj_r_mul2);
+    jm_mark(bj_r_mull);
+    jm_mark(bj_r_sqrl);
+    jm_mark(bj_r_red);
+    jm_mark(bj_r_add);
+    jm_mark(bj_r_sub);
+    jm_mark(bj_r_addnr);
+    jm_mark(bj_r_fp2add);
+    jm_mark(bj_r_fp2sub);
+    jm_mark(bj_r_fp2mul);
+    jm_mark(bj_r_fp2sqr);
+    jm_mark(bj_r_fp2xi);
+    jm_mark(bj_r_fp6add);
+    jm_mark(bj_r_fp6sub);
+    jm_mark(bj_r_fp6v);
+    jm_mark(bj_r_fp6mul);
+    jm_mark(bj_r_fp6m01);
+    jm_mark(bj_r_fp6m1);
+    jm_mark(bj_r_fp12mul);
+    jm_mark(bj_r_fp12sqr);
+    jm_mark(bj_r_cpair0);
+    jm_mark(bj_r_cpair1);
+    jm_mark(bj_r_add2z);
+    jm_mark(bj_r_sub2z);
+    jm_mark(bj_r_cycsqr);
+    jm_mark(bj_r_mulline);
+    jm_mark(bj_r_g1add);
+    jm_mark(bj_r_g1dbl);
+    jm_mark(bj_r_g2add);
+    jm_mark(bj_r_g2dbl);
+    jm_mark(bj_r_inv);
+    jm_mark(bj_r_sqrt);
+    jm_mark(bj_r_pm34);
+    jm_mark(bj_r_jdbl);
+    jm_mark(bj_r_jmadd);
+    jm_mark(bj_r_x2);
+    jm_mark(bj_r_mldbl);
+    jm_mark(bj_r_mladd);
+    jm_mark(bj_f_mul - bj_code);
+    jm_mark(bj_f_sqr - bj_code);
+    jm_mark(bj_f_mul2 - bj_code);
+    jm_mark(bj_f_add - bj_code);
+    jm_mark(bj_f_sub - bj_code);
+    jm_mark(bj_f_addnr - bj_code);
+    jm_mark(bj_f_fp2mul - bj_code);
+    jm_mark(bj_f_fp2sqr - bj_code);
+    jm_mark(bj_f_fp6mul - bj_code);
+    jm_mark(bj_f_fp12mul - bj_code);
+    jm_mark(bj_f_fp12sqr - bj_code);
+    jm_mark(bj_f_cycsqr - bj_code);
+    jm_mark(bj_f_mulline - bj_code);
+    jm_mark(bj_f_g1add - bj_code);
+    jm_mark(bj_f_g1dbl - bj_code);
+    jm_mark(bj_f_g2add - bj_code);
+    jm_mark(bj_f_g2dbl - bj_code);
+    jm_mark(bj_f_inv - bj_code);
+    jm_mark(bj_f_sqrt - bj_code);
+    jm_mark(bj_f_pm34 - bj_code);
+    jm_mark(bj_f_x2 - bj_code);
+    jm_mark(bj_f_mldbl - bj_code);
+    jm_mark(bj_f_mladd - bj_code);
+    jm_mark(bj_r_j2dbl);
+    jm_mark(bj_r_j2madd);
+    jm_mark(bj_r_xq);
+    jm_mark(bj_f_xq - bj_code);
+    jm_mark(bj_r_hjdbl1);
+    jm_mark(bj_r_hjdbl2);
+    jm_mark(bj_r_hjadd1);
+    jm_mark(bj_r_hjadd2);
+    jm_mark(bj_r_hmul1);
+    jm_mark(bj_r_hmul2);
+    jm_mark(bj_f_hmul1 - bj_code);
+    jm_mark(bj_f_hmul2 - bj_code);
+    jm_mark(bj_r_lk1);
+    jm_mark(bj_r_lk2);
+    jm_mark(bj_f_lk1 - bj_code);
+    jm_mark(bj_f_lk2 - bj_code);
+    return jm_page(bj_code, bj_pos, bufaddr(bj_jm_names));
+}
+
 // Writes the page once when the CPU has BMI2 (leaf 7 ebx bit 8) and ADX
 // (bit 19), then sets bj_on; returns bj_on.
 fn bj_init() -> u64 {
@@ -2138,6 +2225,9 @@ fn bj_init() -> u64 {
     bj_gen_sm();
     if bj_pos > BJ_PAGE {
         exit(91);
+    }
+    if jm_on() == 1 {
+        bj_jm();
     }
     mprotect(bj_code, BJ_PAGE, 5);
     bj_on = 1;

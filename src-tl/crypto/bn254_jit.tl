@@ -1745,6 +1745,70 @@ fn bnj_khex(d: u64, k: u64) -> u64 {
     return 0;
 }
 
+// Names the page's routines and entries in the perf map (jit_map.tl).
+var bnj_jm_names: [u8; 823] = "bn254_mul bn254_add bn254_sub bn254_f2add bn254_f2sub bn254_f2mul bn254_f2sqr bn254_f2xi bn254_f2mfp bn254_f2conj bn254_f6add bn254_f6sub bn254_f6v bn254_f6mul bn254_f6m01 bn254_f6m0 bn254_f12mul bn254_f12sqr bn254_cpair0 bn254_cpair1 bn254_add2z bn254_sub2z bn254_cycsqr bn254_mulline bn254_frob bn254_conj12 bn254_psi bn254_g1add bn254_g1dbl bn254_g2add bn254_g2dbl bn254_mldbl bn254_mladd bn254_mul_entry bn254_add_entry bn254_sub_entry bn254_f2add_entry bn254_f2sub_entry bn254_f2mul_entry bn254_f2sqr_entry bn254_f2xi_entry bn254_f6add_entry bn254_f6sub_entry bn254_f6v_entry bn254_f6mul_entry bn254_f12mul_entry bn254_f12sqr_entry bn254_cycsqr_entry bn254_frob_entry bn254_conj12_entry bn254_psi_entry bn254_g1add_entry bn254_g1dbl_entry bn254_g2add_entry bn254_g2dbl_entry bn254_mldbl_entry bn254_mladd_entry";
+
+fn bnj_jm() -> u64 {
+    jm_mark(bnj_r_mul);
+    jm_mark(bnj_r_add);
+    jm_mark(bnj_r_sub);
+    jm_mark(bnj_r_f2add);
+    jm_mark(bnj_r_f2sub);
+    jm_mark(bnj_r_f2mul);
+    jm_mark(bnj_r_f2sqr);
+    jm_mark(bnj_r_f2xi);
+    jm_mark(bnj_r_f2mfp);
+    jm_mark(bnj_r_f2conj);
+    jm_mark(bnj_r_f6add);
+    jm_mark(bnj_r_f6sub);
+    jm_mark(bnj_r_f6v);
+    jm_mark(bnj_r_f6mul);
+    jm_mark(bnj_r_f6m01);
+    jm_mark(bnj_r_f6m0);
+    jm_mark(bnj_r_f12mul);
+    jm_mark(bnj_r_f12sqr);
+    jm_mark(bnj_r_cpair0);
+    jm_mark(bnj_r_cpair1);
+    jm_mark(bnj_r_add2z);
+    jm_mark(bnj_r_sub2z);
+    jm_mark(bnj_r_cycsqr);
+    jm_mark(bnj_r_mulline);
+    jm_mark(bnj_r_frob);
+    jm_mark(bnj_r_conj12);
+    jm_mark(bnj_r_psi);
+    jm_mark(bnj_r_g1add);
+    jm_mark(bnj_r_g1dbl);
+    jm_mark(bnj_r_g2add);
+    jm_mark(bnj_r_g2dbl);
+    jm_mark(bnj_r_mldbl);
+    jm_mark(bnj_r_mladd);
+    jm_mark(bnj_f_mul - bnj_code);
+    jm_mark(bnj_f_add - bnj_code);
+    jm_mark(bnj_f_sub - bnj_code);
+    jm_mark(bnj_f_f2add - bnj_code);
+    jm_mark(bnj_f_f2sub - bnj_code);
+    jm_mark(bnj_f_f2mul - bnj_code);
+    jm_mark(bnj_f_f2sqr - bnj_code);
+    jm_mark(bnj_f_f2xi - bnj_code);
+    jm_mark(bnj_f_f6add - bnj_code);
+    jm_mark(bnj_f_f6sub - bnj_code);
+    jm_mark(bnj_f_f6v - bnj_code);
+    jm_mark(bnj_f_f6mul - bnj_code);
+    jm_mark(bnj_f_f12mul - bnj_code);
+    jm_mark(bnj_f_f12sqr - bnj_code);
+    jm_mark(bnj_f_cycsqr - bnj_code);
+    jm_mark(bnj_f_frob - bnj_code);
+    jm_mark(bnj_f_conj12 - bnj_code);
+    jm_mark(bnj_f_psi - bnj_code);
+    jm_mark(bnj_f_g1add - bnj_code);
+    jm_mark(bnj_f_g1dbl - bnj_code);
+    jm_mark(bnj_f_g2add - bnj_code);
+    jm_mark(bnj_f_g2dbl - bnj_code);
+    jm_mark(bnj_f_mldbl - bnj_code);
+    jm_mark(bnj_f_mladd - bnj_code);
+    return jm_page(bnj_code, bnj_pos, bufaddr(bnj_jm_names));
+}
+
 // Writes the page once when the CPU has BMI2 (leaf 7 ebx bit 8) and ADX
 // (bit 19), then sets bnj_on; returns bnj_on.
 fn bnj_init() -> u64 {
@@ -1826,6 +1890,9 @@ fn bnj_init() -> u64 {
     bnj_f_mladd = bnj_entry(3, bnj_r_mladd);
     if bnj_pos > BNJ_PAGE {
         exit(92);
+    }
+    if jm_on() == 1 {
+        bnj_jm();
     }
     mprotect(bnj_code, BNJ_PAGE, 5);
     // constants: R^2, 0, raw 1, then the curve and tower constants in

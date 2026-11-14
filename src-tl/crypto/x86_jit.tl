@@ -254,6 +254,10 @@ fn xj_asm_ret() -> u64 {
 // packed so xj_end can restore it (xj_code/xj_pos are saved in globals).
 var xj_saved_code: u64;
 var xj_saved_pos: u64;
+// The code size of the function xj_end last closed.
+var xj_len: u64;
+// The builders' names in the perf map (jit_map.tl), by xj_end site.
+var xj_jm_names: [u8; 128] = "jit_blake2b jit_sha256 jit_shani_probe jit_sha256_ni jit_keccak jit_xgetbv jit_keccak_avx512 jit_keccak_avx512_x8";
 
 fn xj_begin() -> u64 {
     xj_saved_code = xj_code;
@@ -265,6 +269,7 @@ fn xj_begin() -> u64 {
 
 fn xj_end() -> u64 {
     let f = xj_code;
+    xj_len = xj_pos;
     mprotect(f, XJ_PAGE, 5);
     xj_code = xj_saved_code;
     xj_pos = xj_saved_pos;
@@ -384,6 +389,7 @@ fn xj_blake2b_build() -> u64 {
     }
     xj_asm_ret();
     xj_b2_fn = xj_end();
+    jm_fn(xj_b2_fn, xj_len, bufaddr(xj_jm_names), 0);
     return xj_b2_fn;
 }
 
@@ -500,6 +506,7 @@ fn xj_sha256_build() -> u64 {
     xj_asm_pop(XJ_EBX);
     xj_asm_ret();
     xj_s2_fn = xj_end();
+    jm_fn(xj_s2_fn, xj_len, bufaddr(xj_jm_names), 1);
     return xj_s2_fn;
 }
 
@@ -646,6 +653,7 @@ fn xjn_probe_build() -> u64 {
     xj_asm_ret();
     xjn_probe_len = xj_pos;
     xjn_probe = xj_end();
+    jm_fn(xjn_probe, xj_len, bufaddr(xj_jm_names), 2);
     return xjn_probe;
 }
 
@@ -753,6 +761,7 @@ fn xjn_sha256_build() -> u64 {
     xj_asm_ret();
     xjn_len = xj_pos;
     xjn_code = xj_end();
+    jm_fn(xjn_code, xj_len, bufaddr(xj_jm_names), 3);
     return xjn_code;
 }
 
@@ -863,6 +872,7 @@ fn xj_keccak_build() -> u64 {
     }
     xj_asm_ret();
     xj_kc_fn = xj_end();
+    jm_fn(xj_kc_fn, xj_len, bufaddr(xj_jm_names), 4);
     return xj_kc_fn;
 }
 
@@ -1213,6 +1223,7 @@ fn xjk_xgetbv_build() -> u64 {
     xj_asm_m32(XJ_MOV, XJ_EDX, XJ_RDI, 4);
     xj_asm_ret();
     xjk_xg = xj_end();
+    jm_fn(xjk_xg, xj_len, bufaddr(xj_jm_names), 5);
     return xjk_xg;
 }
 
@@ -1540,6 +1551,7 @@ fn xjk_build() -> u64 {
     }
     xjk_len = xj_pos;
     xjk_fn = xj_end();
+    jm_fn(xjk_fn, xj_len, bufaddr(xj_jm_names), 6);
     return xjk_fn;
 }
 
@@ -1614,5 +1626,6 @@ fn xjk8_build() -> u64 {
     }
     xjk8_len = xj_pos;
     xjk8_fn = xj_end();
+    jm_fn(xjk8_fn, xj_len, bufaddr(xj_jm_names), 7);
     return xjk8_fn;
 }
