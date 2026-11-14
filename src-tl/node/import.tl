@@ -535,7 +535,7 @@ fn imp_header_parent(hdr: u64) -> u64 {
 }
 
 // Ordered-list root through the trie hooks for list slot lst, items
-// encoded by enc_tx_2718 (txs) or enc_field (others). IF_* status; the root
+// encoded by enc_tx_2718_2 (txs) or enc_field2 (others). IF_* status; the root
 // goes to out32.
 fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
     let s = trie_begin();
@@ -548,9 +548,9 @@ fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
         enc_u64(k);
         let kl = wp;
         if is_tx == 1 {
-            enc_tx_2718(pv[lst] + k);
+            enc_tx_2718_2(pv[lst] + k);
         } else {
-            enc_field(pv[lst] + k);
+            enc_field2(pv[lst] + k);
         }
         s = trie_put(wb, kl, wb + kl, wp - kl);
         if s != IF_OK {
@@ -631,7 +631,7 @@ fn imp_check(blk: u64) -> u64 {
 // keccak(rlp(header)) into imp_hash.
 fn imp_seal(blk: u64) -> u64 {
     enc_init();
-    enc_field(fld(blk, 0));
+    enc_field2(fld(blk, 0));
     keccak256(wb, wp, imp_hash);
     return 0;
 }

@@ -155,7 +155,7 @@ fn get_tag() -> u64 {
 }
 
 // Output words, numbered by position: put_lbl(k) prints word k.
-var lbl: [u8; 128] = "blocks decoded identical hash_ok ctx txs tx_hash_ok fail dec tail bytes hash ntx txh type ";
+var lbl: [u8; 128] = "blocks decoded identical hash_ok ctx txs tx_hash_ok fail dec tail bytes hash ntx txh type enc2 ";
 
 fn put_lbl(k: u64) -> u64 {
     let i = 0;
