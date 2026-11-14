@@ -425,6 +425,12 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
         if r4 != NP_OK {
             return r4;
         }
+        // pre-T4 the struct store loads the packed group (max, period,
+        // period_end) before writing it
+        let rg = np_group_load(np_a_kc, st1);
+        if rg != NP_OK {
+            return rg;
+        }
         let r5 = np_sstore(np_a_kc, st1, pk);
         if r5 != NP_OK {
             return r5;

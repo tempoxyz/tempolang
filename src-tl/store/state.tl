@@ -180,16 +180,16 @@ fn st_init() -> u64 {
     mm_init();
     sr_init();
     if st_cfg_acc == 0 {
-        st_cfg_acc = 262144;
+        st_cfg_acc = 4194304;
     }
     if st_cfg_slots == 0 {
-        st_cfg_slots = 1048576;
+        st_cfg_slots = 16777216;
     }
     if st_cfg_codes == 0 {
-        st_cfg_codes = 16384;
+        st_cfg_codes = 262144;
     }
     if st_cfg_cbytes == 0 {
-        st_cfg_cbytes = 67108864;
+        st_cfg_cbytes = 1073741824;
     }
     st_acap = st_pow2(2 * st_cfg_acc);
     st_atab = mmap(8 * st_acap);
