@@ -13,7 +13,8 @@
 //!   signatures of every (actor, key) over H1 (the key the actor's own root
 //!   or keyA, keyB, keyP), V1 ones, primitive secp256k1 and P256 signatures,
 //!   and malformed bytes (empty, wrong lengths, unknown type, a truncated
-//!   keychain, r = s = 0, a P256 signature off the curve). The externs are
+//!   keychain, r = s = 0, a P256 signature off the curve), and last a
+//!   keychain V2 whose inner signature is a configurable account. The externs are
 //!   what the reference's parsers and recovery make of them: prim_* through
 //!   PrimitiveSignature::from_bytes and recover_signer, the rest through
 //!   TempoSignature::from_bytes, its keychain parts and the inner
@@ -40,6 +41,9 @@ use tempo_precompiles::{
     account_keychain::AccountKeychain,
     signature_verifier::SignatureVerifier,
     storage::{ConfigCommitmentWriteGas, StorageCtx, hashmap::HashMapStorageProvider},
+};
+use tempo_primitives::transaction::configurable_account::{
+    ConfigurableAccountConfig, ConfigurableAccountOwner, ConfigurableAccountSignature, configurable_account_digest,
 };
 use tempo_primitives::transaction::tt_signature::{
     AccountSignature, KeychainSignature, PrimitiveSignature, SIGNATURE_TYPE_KEYCHAIN_V2, SIGNATURE_TYPE_P256,
@@ -181,7 +185,25 @@ pub fn sigs() -> Vec<(Vec<u8>, String)> {
     off.push(SIGNATURE_TYPE_P256);
     off.extend_from_slice(&[0x33u8; 129]);
     out.push((off, "kc_p256_off_curve".into()));
+    // Keychain V2 of actor0 whose inner signature is a configurable account
+    // (owner keyA), over H1: verifyKeychainAdmin's InvalidFormat for a
+    // non-primitive inner signature. The generator never sends it to
+    // verifyKeychain (its T14 delegate path is not modelled).
+    out.push((keychain_configurable(ss[0].0.addr(), &ss[ACTORS].0, h(1)), "kc(actor0,cfg(keyA))".into()));
     out
+}
+
+fn keychain_configurable(user: Address, owner: &Signer, hash: B256) -> Vec<u8> {
+    let config = ConfigurableAccountConfig {
+        salt: B256::ZERO,
+        version: 0,
+        threshold: 1,
+        owners: vec![ConfigurableAccountOwner { owner: owner.addr(), weight: 1 }],
+    };
+    let account = config.derive_account().expect("a configurable account");
+    let digest = configurable_account_digest(KeychainSignature::signing_hash(hash, user), account, 0);
+    let inner = ConfigurableAccountSignature::try_new(account, config, vec![owner.sign(digest)]).expect("a configurable signature");
+    TempoSignature::Keychain(KeychainSignature::new(user, inner)).to_bytes().to_vec()
 }
 
 pub fn universe() -> Universe {

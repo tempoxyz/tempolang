@@ -135,6 +135,8 @@ source|sv-verify-ne|examples/precompiles/signature_verifier.tl|signature_verifie
 native|sv-kc-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|verify_keychain|5
 native|sv-admin-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|verify_keychain_admin|5
 native|sv-recover-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|recover|0
+source|sv-kc-expiry-one|examples/precompiles/signature_verifier.tl|signature_verifier-T15-1|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 0 {|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 1 {
+source|sv-admin-inner-reason|examples/precompiles/signature_verifier.tl|signature_verifier-T15-1|op verify_keychain_admin(sender: address, account: address, hash: bytes32, sig: u64) {|op verify_keychain_admin(sender: address, account: address, hash: bytes32, sig: u64) { if keychain[sig] && !legacy[sig] { require inner_primitive[sig] else InvalidSignature; }
 source|zv-portal-ne|examples/precompiles/zone_verifier.tl|zone_verifier-T15|    if sender == portal_of[zone_id] {|    if sender != portal_of[zone_id] {
 source|zv-no-proof-any|examples/precompiles/zone_verifier.tl|zone_verifier-T15|            if config_no_proof[config] && proof_empty[proof] {|            if config_no_proof[config] {
 source|zv-verdict-stays|examples/precompiles/zone_verifier.tl|zone_verifier-T15|    verdict = 0;|
@@ -173,6 +175,7 @@ live|cr-close-capture-lt|examples/precompiles/tip20_channel_reserve.tl|-|    req
 live|cr-withdraw-grace-off|examples/precompiles/tip20_channel_reserve.tl|-|    require now - CLOSE_GRACE_PERIOD >= close_requested_at[channel] else CloseNotReady;|    require now - CLOSE_GRACE_PERIOD > close_requested_at[channel] else CloseNotReady;
 live|sv-kc-no-revoked|examples/precompiles/signature_verifier.tl|-|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 0 {|        if key_expiry[account][kc_key[sig][hash]] != 0 {
 live|sv-kc-expiry-le|examples/precompiles/signature_verifier.tl|-|            if block_timestamp < key_expiry[account][kc_key[sig][hash]] {|            if block_timestamp <= key_expiry[account][kc_key[sig][hash]] {
+live|sv-kc-expiry-one|examples/precompiles/signature_verifier.tl|-|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 0 {|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 1 {
 live|zv-portal-ne|examples/precompiles/zone_verifier.tl|-|    if sender == portal_of[zone_id] {|    if sender != portal_of[zone_id] {
 live|zv-no-proof-any|examples/precompiles/zone_verifier.tl|-|            if config_no_proof[config] && proof_empty[proof] {|            if config_no_proof[config] {
 native|n-increment-jcc|examples/precompiles/nonce.tl|nonce-T15|increment_nonce|2

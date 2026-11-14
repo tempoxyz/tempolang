@@ -3,7 +3,11 @@
 // SignatureVerifier (oracle/src/precompiles/signature_verifier.rs). After NEW
 // and UNIVERSE: CELLS (genesis), TIME (T0 + seed % 4096), then ENV key rows
 // that make most universe signatures verify (every actor's root, keyA as
-// secp256k1 and keyP as P256, 300..1300 s from now), CELLS; then per step
+// secp256k1 and keyP as P256, 300..1300 s from now), CELLS; then an
+// opening: step 0 sets the clock to 0, actor0's keyA row to expire at 1 and
+// probes it with verify_keychain (an expiry of 1 is live at time 0), then
+// sets the clock back and renews the row; step 1 is verify_keychain_admin of
+// signature 32 (when the universe has it); then per step
 //   - one step in 150: ENV genesis, CELLS;
 //   - one in 5: ENV key: the row a keychain signature of ids 0..15 needs
 //     (its actor and key; one time in 8 each any address instead) with the
@@ -20,12 +24,15 @@
 //   - an op: verify_keychain (45%), verify_keychain_admin (25%), recover
 //     (15%) or verify (15%), mostly with a signature, account and hash that
 //     go together (the signature's user, the hash it signs, the signer it
-//     recovers), else any; EXTERNS2, OP, CELLS.
+//     recovers), else any; verify_keychain_admin one time in 10 with
+//     signature 32; EXTERNS2, OP, CELLS.
 // Signature ids (signature_verifier.rs SIGS): 0..15 keychain V2 signatures
 // of actor i / 4 by its root, keyA, keyB, keyP (i % 4) over H1; 16, 17 V1
 // ones (actor0 by keyA, actor1 by keyB); 18, 19 V2 over H2 (actor0 by keyA,
 // actor1 by keyP); 20..23 primitive (keyA, actor0, keyP over H1; keyA over
-// H2); 24..31 malformed. Addresses: actors 0..3, zero 4, keyA 5, keyB 6,
+// H2); 24..31 malformed; 32 V2 of actor0 whose inner signature is a
+// configurable account (owner keyA), never sent to verify_keychain, whose T14
+// delegate path is not modelled. Addresses: actors 0..3, zero 4, keyA 5, keyB 6,
 // keyP 7; words 0, H1, H2, H3.
 
 const GSV_MSG_LEN = 65;
@@ -118,7 +125,7 @@ fn gsv_user(s: u64) -> u64 {
     if s < 16 {
         return s / 4;
     }
-    if s == 16 || s == 18 {
+    if s == 16 || s == 18 || s == GSV_NSIG {
         return 0;
     }
     if s == 17 || s == 19 {
@@ -154,6 +161,40 @@ fn gsv_any_addr() -> u64 {
 }
 
 fn gen_signature_verifier_step(step: u64) -> u64 {
+    if step == 0 {
+        // Opening: at block time 0, actor0's keyA row expiring at 1 (live:
+        // a nonzero expiry after now) probed with keyA's signature; then the
+        // clock back and the row renewed.
+        let ts = lv_ts;
+        lv_ts = 0;
+        lv_time();
+        gsv_key(0, 5, 0, 1, 0, 0, 0);
+        lv_cells();
+        lv_wcopy(lv_arg(0), lv_addr);
+        lv_wcopy(lv_arg(1), lv_addr);
+        lv_wcopy(lv_arg(2), lv_b32 + 32);
+        lv_wsmall(lv_arg(3), 1);
+        lv_externs2(gsv_kc, 0);
+        lv_op(gsv_kc, 0);
+        lv_cells();
+        lv_ts = ts;
+        lv_time();
+        gsv_key(0, 5, 0, lv_ts + 600, 0, 0, 0);
+        lv_cells();
+        return 0;
+    }
+    if step == 1 && lv_npol > GSV_NSIG {
+        // verifyKeychainAdmin of the keychain signature with a configurable
+        // account inside (id 32, when the universe has it).
+        lv_wcopy(lv_arg(0), lv_addr);
+        lv_wcopy(lv_arg(1), lv_addr);
+        lv_wcopy(lv_arg(2), lv_b32 + 32);
+        lv_wsmall(lv_arg(3), GSV_NSIG);
+        lv_externs2(gsv_admin, 0);
+        lv_op(gsv_admin, 0);
+        lv_cells();
+        return 0;
+    }
     if lv_below(150) == 0 {
         gsv_name(rq_w, 49, 7);
         lv_wzero(rq_w + 32);
@@ -267,6 +308,9 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
     let s = lv_below(16);
     if lv_below(10) < 3 {
         s = lv_below(GSV_NSIG);
+    }
+    if op == gsv_admin && lv_npol > GSV_NSIG && lv_below(10) == 0 {
+        s = GSV_NSIG;
     }
     let a = gsv_user(s);
     if a == 8 || lv_below(4) == 0 {
