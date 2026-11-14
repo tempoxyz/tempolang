@@ -1,4 +1,5 @@
-// Generated x86-64 code for the hash precompiles. blake2f (0x09) runs on
+// Generated x86-64 code for the hash precompiles (and, through
+// crypto/bn254_jit.tl, for 0x06-0x08 unless pc_jit_mode is 2). blake2f (0x09) runs on
 // crypto/x86_jit.tl's xj_blake2b_build() through crypto/blake2f.tl's
 // b2f_jit; sha256 (0x02) runs whole blocks on the SHA extensions when cpuid
 // has them (crypto/x86_jit.tl's xjn_sha256_build), else on its
@@ -20,6 +21,7 @@ fn pc_jit_init() -> u64 {
     bnp_setup();     // crypto/bn254_precompile.tl's scratch (0x06-0x08)
     if pc_jit_mode == 2 {
         b2f_jit = 0;
+        bnj_off = 1;     // 0x06-0x08 on crypto/bn254.tl too
         return 0;
     }
     b2f_jit = xj_blake2b_build();
