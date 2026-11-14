@@ -534,11 +534,22 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   nonce (from T1) must have valid_before after the block's timestamp and
   at most 30 s ahead (300 s from T11) and a replay hash the NonceManager
   has not seen; any 0x76 transaction waits for valid_after and is dropped
-  at valid_before. The fee payer's balance in the fee token must cover
-  ceil(gas_limit * max_fee_per_gas / 1e12), the token resolved as the
-  handler does where that needs no fee manager or DEX calldata (the 0x76
-  fee_token, the payer's stored token, the TIP-20 its transfers name,
-  else pathUSD, from T13 pathUSD or OUSD); an entry that fails waits.
+  at valid_before. The fee payer (the sender, or the account a 0x76
+  fee_payer_signature recovers; an invalid or, from T2, self-sponsored
+  one is refused) must hold ceil(gas_limit * max_fee_per_gas / 1e12) of
+  the fee token, resolved as the handler and tempo's pool do (the 0x76
+  fee_token, the token a non-0x76 setUserToken call to the fee manager
+  sets, read from its calldata, the payer's stored token, the TIP-20 its
+  transfers name, a DEX swap's tokenIn, else pathUSD, from T13 pathUSD or
+  OUSD). A keychain-signed 0x76 transaction's access key must be stored
+  for the sender, unrevoked, unexpired at the block's timestamp and of the
+  signature's type, and when the sender pays, the fee collected
+  (effective gas price at the block's base fee) must be within the key's
+  spending limit for the fee token (periodic limits reset as
+  authorize_transfer resets them), or within the transaction's own key
+  authorization's limit when it authorizes the key it is signed with. An
+  entry that fails waits (build_fee); one whose key is revoked or expired
+  is dropped once the parent is the finalized tip.
   Senders are recovered once per entry and passed to the execution as
   sender hints. The block is executed once over the parent's overlay in
   build mode (import.tl imp_build with imp_b_skip: no header comparisons):
@@ -567,7 +578,17 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transactions in order, with 37 adjacent same-sender pairs fed in
   swapped order and the previous block's 26 nonce-key transactions fed
   again (dropped for a used 2D nonce, a seen or expired expiring nonce),
-  none executed and left out. The mixed-devnet soak with the tl load
+  none executed and left out. Its 5 sponsored, 6 existing-key and 1
+  self-authorizing keychain transactions and its setUserToken call pass
+  the fee pre-check; six more sent to the validator alone
+  (tests/node/val_full/fee_held.txt: sponsored by an empty account, signed
+  by a never-authorized key, over the 1-unit pathUSD limit of its own key
+  authorization, setUserToken of a token nobody holds by an account whose
+  stored token would pay, a DEX swap and a setValidatorToken by empty
+  accounts) are all held (build_fee 2 to 8) and none executed, where the
+  pre-check that skipped sponsors, keychain keys and fee manager or DEX
+  calls executed them 16 times (build_skip=16, build_retry=1, 5 struck
+  out); all 90 proposals still carry their blocks' transactions. The mixed-devnet soak with the tl load
   generator found that the mempool dropped a block's transactions as soon
   as the block was verified (our own proposals included), so a nullified
   tl proposal lost its mempool-only transactions for good and stalled

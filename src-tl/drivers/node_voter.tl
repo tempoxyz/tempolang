@@ -29,7 +29,8 @@
 // remembered hashes), which the selection must drop for its used nonce
 // (nonce_stale) unless it is a 0x76 tx with a nonce key. The summary
 // counts these builds (txblock_tried, txblock_match) and the mempool's
-// counters.
+// counters. A "P <hex>" line adds those bytes to the mempool right away (a
+// transaction only sent to this validator, ahead of the next block's).
 
 var wv: [u8; 704] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same decoy_tried decoy_built decoy_match self_kept exec cached ";
 var pout: u64;
@@ -573,6 +574,9 @@ fn main() -> u64 {
             witness_node(pc, wl);
         } else if tag == 'H' || tag == 'X' || tag == 'Y' || tag == 'Z' || tag == 'G' {
             skip_line();
+        } else if tag == 'P' {
+            let pn = get_hex(pc);
+            mp_add(pc, pn);
         } else if tag == 'F' {
             get_hex(tmp);
         } else if tag == 'R' {

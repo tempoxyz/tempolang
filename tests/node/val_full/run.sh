@@ -65,6 +65,21 @@
 #     for its NonceManager nonce (in nonce_stale), a seen or expired
 #     expiring nonce for its replay hash or valid_before (build_expired),
 #     all before execution (build_skip=0, build_retry=0).
+#     The same stream again with fee_held.txt's six transactions sent to
+#     this validator alone before block 4 (P lines; made with cast mktx on
+#     chain 1337 from the "test ... junk" accounts, the key authorization
+#     with cast key-authorization sign and the tx re-signed around it):
+#     a 0x76 tx sponsored by an account that holds nothing, a keychain tx
+#     whose access key was never authorized, one whose own key
+#     authorization limits pathUSD to 1 unit, setUserToken of a TIP-20
+#     nobody holds by an account whose stored token (AlphaUSD) would pay,
+#     a DEX swap of AlphaUSD and a setValidatorToken by accounts that hold
+#     nothing. Each is held by the fee pre-check (build_fee=8, 2 without
+#     them) and never executed (build_skip=0, build_retry=0, mp_strike=0;
+#     the pre-check before them executed them: build_skip=16,
+#     build_retry=1, mp_strike=5); the setUserToken one is dropped for its
+#     used nonce once the account's real tx lands (nonce_stale=94), and
+#     every block's transactions still come out (nocontext_same=90).
 #     Then the same driver over a mixed devnet run (mix.txt.gz,
 #     scripts/mixnet/up.sh on a 7-slot localnet at T13: 5 tempo validators
 #     and this validator in slot 5, scripts/node-devnet/load.sh with
@@ -142,6 +157,8 @@ gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" 1 | grep '^voter ' | tee "$
 grep -q ' final=380 finfail=0 .* propose_tried=285 .* build_skip=0 build_cut=28 .* build_fallback=0 propose_ok=285 ' "$OUT/v" || { echo "builder cut: FAIL"; fail=1; }
 gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=120 finfail=0 .* propose_tried=90 .* txblock_tried=49 txblock_match=0 txs_built=328 build_retry=0 .* nonce_stale=92 nonce_gap=74 build_skip=0 build_cut=0 build_fee=2 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 fed_swapped=37 fed_again=26 nocontext_tried=90 nocontext_same=90 decoy_tried=7 decoy_built=7 ' "$OUT/v" || { echo "builder dev chain: FAIL"; fail=1; }
+gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | awk -v f=$D/fee_held.txt '$1 == "B" { b = $2 } $1 == "R" && b == 4 { while ((getline l < f) > 0) print l } { print }' | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
+grep -q ' final=120 finfail=0 .* propose_tried=90 .* txs_built=328 build_retry=0 .* mp_strike=0 .* nonce_stale=94 nonce_gap=74 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 .* nocontext_tried=90 nocontext_same=90 ' "$OUT/v" || { echo "builder fee pre-check: FAIL"; fail=1; }
 gzip -dc $D/mix.txt.gz > "$OUT/mix.txt"
 m=$(awk 'NR == FNR { h[$1] = "0x" $2; t[$1] = $3; next } $1 == "B" && ($2 in h) && h[$2] == $3 { n++; if (t[$2] > 0) { w++; x += t[$2] } } END { print n + 0, w + 0, x + 0 }' $D/mix_tl.txt "$OUT/mix.txt")
 if [ "$m" = "183 77 235" ]; then echo "mixnet tl-built blocks in the chain: ok"; else echo "mixnet tl-built blocks in the chain: FAIL ($m)"; fail=1; fi

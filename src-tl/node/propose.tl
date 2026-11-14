@@ -42,14 +42,26 @@
 //     (else held), nonce 0 before T12, and the replay hash not seen in
 //     NonceManager (else skipped, dropped as above); any 0x76 tx: held before valid_after,
 //     dropped from valid_before;
-//   the fee: the fee payer's balance in the fee token covers max_fee =
-//     ceil(gas_limit * max_fee_per_gas / 1e12) (handler.tl hd_fee_check),
-//     the token resolved as hd_resolve_token does where that needs no
-//     calldata of the fee manager or the DEX: the 0x76 fee_token, else the
-//     payer's stored token, else the TIP-20 its transfers name, else
-//     pathUSD (from T13 pathUSD or OUSD, whichever covers). An entry that
-//     fails is held. A sponsored 0x76 tx and calls to the fee manager or
-//     the DEX are not checked here.
+//   the fee: the fee payer (the sender, or the account a 0x76
+//     fee_payer_signature recovers; an invalid one, or from T2 the
+//     sender's own, is refused) has a balance in the fee token that covers
+//     max_fee = ceil(gas_limit * max_fee_per_gas / 1e12) (handler.tl
+//     hd_fee_check), the token resolved as hd_resolve_token does: the 0x76
+//     fee_token, else the token a setUserToken call to the fee manager sets
+//     (not 0x76), else the payer's stored token, else the TIP-20 its
+//     transfers name (a 0x76 tx's only when the sender pays), else a DEX
+//     swap's tokenIn (a 0x76 tx's only call), else pathUSD (from T13
+//     pathUSD or OUSD, whichever covers). An entry that fails is held;
+//   the access key of a keychain-signed 0x76 tx (prepare_keychain): one
+//     the tx authorizes itself has the fee within its inline limit for the
+//     fee token; any other is stored for the sender, not revoked, not
+//     expired at the block's timestamp and of the signature's type, and
+//     when it enforces limits and the sender pays, the fee collected
+//     (ceil(gas_limit * effective gas price / 1e12) at the block's base
+//     fee) is within its spending limit for the fee token (periodic
+//     limits as authorize_transfer resets them). An entry that fails is
+//     held, one with a revoked or expired key dropped as for nonces
+//     (vt_n_build_fee counts both checks).
 //
 // Build (pr_build): the block is executed once over the parent's overlay
 // (vt_rewind, then the unfinalized ancestors) in build mode (import.tl
@@ -128,6 +140,15 @@ const PR_F_NONE = 0;               // not checked
 const PR_F_FIXED = 1;              // the token in pr_ftok
 const PR_F_INFER = 2;              // the stored token, else pr_ftok, else the fallback
 const PR_F_FALL = 3;               // the stored token, else the fallback
+const PR_F_DEX = 4;                // the stored token, else pr_ftok (a DEX swap's tokenIn), else the fallback
+// The access key check (pr_kc PR_K_*): an existing key of the sender's
+// (pr_kid, its signature type pr_kty, pr_kka 1 with a key authorization),
+// or a key the tx authorizes itself with inline limits (pr_kl entries of
+// pr_klim: token, limit word).
+const PR_K_NONE = 0;
+const PR_K_KEY = 1;
+const PR_K_INLINE = 2;
+const PR_KL = 4;
 var pr_from: u64;                  // MP_N * 32
 var pr_hs: [u64; MP_N];
 var pr_nchk: [u64; MP_N];
@@ -139,6 +160,17 @@ var pr_xh: u64;                    // MP_N * 32
 var pr_fk: [u64; MP_N];
 var pr_ftok: u64;                  // MP_N * 32
 var pr_maxw: u64;                  // MP_N * 32: a word
+var pr_payer: u64;                 // MP_N * 32: the fee payer
+var pr_kc: [u64; MP_N];
+var pr_kid: u64;                   // MP_N * 32
+var pr_kty: [u64; MP_N];
+var pr_kka: [u64; MP_N];
+var pr_kl: [u64; MP_N];
+var pr_klim: u64;                  // MP_N * PR_KL * 64
+var pr_mfw: u64;                   // MP_N * 32: max fee per gas (a word)
+var pr_prw: u64;                   // MP_N * 32: max priority fee per gas
+var pr_base: u64;                  // the block's base fee
+var pr_tok_ok: u64;                // 1: pr_fee_ok resolved pr_tok
 var pr_mark: [u64; MP_N];
 var pr_gapc: [u64; MP_N];          // 1: counted in vt_n_build_gap
 var pr_feec: [u64; MP_N];          // 1: counted in vt_n_build_fee
@@ -204,6 +236,11 @@ fn pr_init() -> u64 {
     pr_xh = arena_alloc(MP_N * 32);
     pr_ftok = arena_alloc(MP_N * 32);
     pr_maxw = arena_alloc(MP_N * 32);
+    pr_payer = arena_alloc(MP_N * 32);
+    pr_kid = arena_alloc(MP_N * 32);
+    pr_klim = arena_alloc(MP_N * PR_KL * 64);
+    pr_mfw = arena_alloc(MP_N * 32);
+    pr_prw = arena_alloc(MP_N * 32);
     pr_xbuf = arena_alloc(MP_MAXTX + 64);
     pr_k = arena_alloc(32);
     pr_v = arena_alloc(32);
@@ -421,8 +458,12 @@ fn pr_is_max(f: u64) -> u64 {
     return 1;
 }
 
-// The fee check of entry s (decoded tx t, its sender recovered) under hf:
-// max fee into pr_maxw, how its token resolves into pr_fk / pr_ftok.
+// The fee check of entry s (decoded tx t, its sender recovered) under hf
+// (fee_manager.rs resolve_fee_token, handler/config.rs resolve_fee_context):
+// max fee into pr_maxw, the fee payer into pr_payer (the sender, or the
+// account a 0x76 fee_payer_signature recovers), how the token resolves into
+// pr_fk / pr_ftok. Returns 2 when the fee payer signature is invalid or,
+// from T2, the sender's own (the tx never imports), else 1.
 fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
     pr_fk[s] = PR_F_NONE;
     let ty = po[t];
@@ -435,41 +476,58 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
     }
     na_span(pr_w, fld(c, pf));
     hd_spend(pr_maxw + s * 32, pr_g[s], pr_w);
+    let snd = pr_from + s * 32;
+    let pay = pr_payer + s * 32;
+    mem_copy(pay, snd, 20);
     let tk = pr_ftok + s * 32;
-    if ty == TX_TEMPO {
+    let aa = ty == TX_TEMPO;
+    if aa && pp[fld(c, T_FEE_PAYER)] != 0 {
+        if tx_fee_payer_hash(t, snd, pr_k) != 0 {
+            return 1;
+        }
+        let e = secp256k1_recover(pr_k, sh_recid, sh_r, sh_s, pay);
+        if e == 1 {
+            return 1;                // the crypto hook is unavailable: not checked
+        }
+        if e != 0 {
+            return 2;                // InvalidFeePayerSignature
+        }
+        if hf >= TEMPO_T2 && mem_eq(pay, snd, 20) == 1 {
+            return 2;                // SelfSponsoredFeePayer
+        }
+    }
+    let self_pay = mem_eq(pay, snd, 20);
+    if aa {
         let ft = fld(c, T_FEE_TOKEN);
         if pp[ft] != 0 {
             if pl[ft] != 20 {
-                return 0;
+                return 1;
             }
             mem_copy(tk, po[ft], 20);
             pr_fk[s] = PR_F_FIXED;
-            return 0;
-        }
-        if pp[fld(c, T_FEE_PAYER)] != 0 {
-            return 0;                // sponsored: another payer
+            return 1;
         }
     }
     hd_calls_of(t);
     if hd_ncalls == 0 {
-        return 0;
+        return 1;
     }
-    // a call to the fee manager or the DEX can name the token
-    let j = 0;
-    while j < hd_ncalls fuel 1024 {
-        let to = hd_cto[j];
-        if to != 0 && (hd_eq(to, hd_a_fm, 20) || hd_eq(to, hd_a_dex, 20)) {
-            return 0;
-        }
-        j = j + 1;
-    }
-    // TIP-20 transfers to one token name it
     let to0 = hd_cto[0];
+    // setUserToken(token) to the fee manager (not 0x76, the sender pays):
+    // the token it sets, read from the calldata (alloy's abi_decode: the
+    // low 20 bytes of the word, trailing bytes allowed)
+    if aa == 0 && to0 != 0 && hd_eq(to0, hd_a_fm, 20) == 1 && hd_clen[0] >= 36 && hd_sel(0) == 0xe7897444 {
+        mem_copy(tk, hd_cdata[0] + 16, 20);
+        pr_fk[s] = PR_F_FIXED;
+        return 1;
+    }
+    // TIP-20 transfers to one token name it (a 0x76 tx's only when its
+    // sender pays)
     let can = 1;
-    if to0 == 0 || hd_is_tip20(to0) == 0 {
+    if to0 == 0 || hd_is_tip20(to0) == 0 || (aa && self_pay == 0) {
         can = 0;
     }
-    j = 0;
+    let j = 0;
     while can == 1 && j < hd_ncalls fuel 1024 {
         let sl = hd_sel(j);
         if hd_cto[j] == 0 || hd_eq(hd_cto[j], to0, 20) == 0 {
@@ -484,9 +542,65 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
     if can == 1 {
         mem_copy(tk, to0, 20);
         pr_fk[s] = PR_F_INFER;
-        return 0;
+        return 1;
+    }
+    // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
+    // uint128) on the DEX (a 0x76 tx's only call): tokenIn
+    if to0 != 0 && hd_eq(to0, hd_a_dex, 20) == 1 && (aa == 0 || hd_ncalls == 1) && hd_clen[0] >= 132 {
+        let sw = hd_sel(0);
+        if sw == 0xf8856c0f || sw == 0xf0122b75 {
+            mem_copy(tk, hd_cdata[0] + 16, 20);
+            pr_fk[s] = PR_F_DEX;
+            return 1;
+        }
     }
     pr_fk[s] = PR_F_FALL;
+    return 1;
+}
+
+// The access key check of keychain-signed entry s (decoded 0x76 tx t, key
+// pr_kid, signature type ot): a key the tx authorizes itself is checked
+// against the authorization's limits (prepare_keychain's same-tx path),
+// any other against its stored row.
+fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
+    let c = pv[t];
+    pr_kc[s] = PR_K_KEY;
+    pr_kty[s] = ot;
+    pr_kka[s] = 0;
+    pr_kl[s] = 0;
+    na_span(pr_mfw + s * 32, fld(c, 2));
+    na_span(pr_prw + s * 32, fld(c, 1));
+    let ka = fld(c, T_KEYAUTH);
+    if pp[ka] == 0 {
+        return 0;
+    }
+    pr_kka[s] = 1;
+    let a = fld(ka, 0);
+    let kf = fld(a, 2);
+    if pl[kf] != 20 || mem_eq(po[kf], pr_kid + s * 32, 20) == 0 {
+        return 0;
+    }
+    // same-tx authorization: its limits (none: unlimited)
+    pr_kc[s] = PR_K_NONE;
+    let lim = hd_ka_optf(a, 4);
+    if lim == 0 || pl[lim] > PR_KL {
+        return 0;
+    }
+    let j = 0;
+    while j < pl[lim] fuel PR_KL {
+        let it = fld(lim, j);
+        let o = pr_klim + (s * PR_KL + j) * 64;
+        let tf = fld(it, 0);
+        let lf = fld(it, 1);
+        if pl[tf] != 20 || pl[lf] > 32 {
+            return 0;
+        }
+        mem_copy(o, po[tf], 20);
+        na_span(o + 32, lf);
+        j = j + 1;
+    }
+    pr_kl[s] = pl[lim];
+    pr_kc[s] = PR_K_INLINE;
     return 0;
 }
 
@@ -536,6 +650,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     pr_hs[s] = 0;
     pr_nchk[s] = PR_N_NONE;
     pr_fk[s] = PR_F_NONE;
+    pr_kc[s] = PR_K_NONE;
     pr_va[s] = 0;
     pr_vb[s] = 0;
     pr_gapc[s] = 0;
@@ -558,6 +673,18 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     }
     if rs == IF_OK {
         pr_hs[s] = 1;
+        // a keychain signature: its access key (recover_sender left it in
+        // sh_buf + 64) and its inner signature type
+        let kc = 0;
+        let ot = 0;
+        if ty == TX_TEMPO && sg_user != 0 {
+            mem_copy(pr_kid + s * 32, sh_buf + 64, 20);
+            kc = 1;
+            ot = sg_prim;
+            if ot == SG_CONFIG {
+                ot = 3;
+            }
+        }
         let nf = 1;
         if ty == TX_LEGACY {
             nf = 0;
@@ -596,7 +723,13 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
                 }
             }
         }
-        pr_fee_class(t, s, hf);
+        if pr_fee_class(t, s, hf) == 2 {
+            mp_reject(s);            // no valid fee payer: never imports
+            return 0;
+        }
+        if kc == 1 {
+            pr_key_class(t, s, ot);
+        }
     }
     mp_st[s] = MP_OK;
     return 1;
@@ -682,35 +815,146 @@ fn pr_usd(tok20: u64) -> u64 {
 }
 
 // 1 when entry s's fee payer can pay its max fee (pr_fee_class), as far as
-// the parent state tells.
+// the parent state tells; the token it resolved into pr_tok (pr_tok_ok 1).
 fn pr_fee_ok(s: u64) -> u64 {
+    pr_tok_ok = 0;
     let k = pr_fk[s];
     if k == PR_F_NONE {
         return 1;
     }
-    let payer = pr_from + s * 32;
+    let payer = pr_payer + s * 32;
     let w = pr_maxw + s * 32;
+    let tk = pr_ftok + s * 32;
+    pr_tok_ok = 1;
     if k == PR_F_FIXED {
-        return pr_covers(pr_ftok + s * 32, payer, w);
+        mem_copy(pr_tok, tk, 20);
+        return pr_covers(pr_tok, payer, w);
     }
     hd_map(pr_k, payer, 20, HD_FM_USER);
     if state_sload(hd_a_fm, pr_k, pr_v) != IF_OK {
+        pr_tok_ok = 0;
         return 1;
     }
     if hd_iszero(pr_v, 32) == 0 {
         mem_copy(pr_tok, pr_v + 12, 20);
         return pr_covers(pr_tok, payer, w);
     }
-    if k == PR_F_INFER && pr_usd(pr_ftok + s * 32) == 1 {
-        return pr_covers(pr_ftok + s * 32, payer, w);
+    if (k == PR_F_INFER || (k == PR_F_DEX && hd_is_tip20(tk) == 1)) && pr_usd(tk) == 1 {
+        mem_copy(pr_tok, tk, 20);
+        return pr_covers(pr_tok, payer, w);
     }
+    mem_copy(pr_tok, hd_a_path, 20);
     if pr_shf < TEMPO_T13 || w_is_zero(w) {
-        return pr_covers(hd_a_path, payer, w);
+        return pr_covers(pr_tok, payer, w);
     }
-    if pr_covers(hd_a_path, payer, w) == 1 {
+    if pr_covers(pr_tok, payer, w) == 1 {
         return 1;
     }
-    return pr_covers(hd_a_ousd, payer, w);
+    mem_copy(pr_tok, hd_a_ousd, 20);
+    return pr_covers(pr_tok, payer, w);
+}
+
+// The access key check of keychain entry s (pr_key_class) at the parent, as
+// prepare_keychain and the fee's spend (authorize_transfer) make it: 1 ok,
+// 0 held (no such key yet, another signature type, or the fee over its
+// spending limit for pr_tok), 2 for good (the key is revoked or expired at
+// the block's timestamp). The spend is the fee collected, ceil(gas_limit *
+// effective gas price / 1e12) at the block's base fee, and only when the
+// sender pays.
+fn pr_key_ok(s: u64) -> u64 {
+    let k = pr_kc[s];
+    if k == PR_K_NONE {
+        return 1;
+    }
+    let snd = pr_from + s * 32;
+    let kid = pr_kid + s * 32;
+    let lim = 1;
+    if k == PR_K_KEY {
+        hd_map(pr_k, snd, 20, HD_KC_KEYS);
+        hd_map2(pr_k, kid, 20, pr_k);
+        if state_sload(hd_a_kc, pr_k, pr_v) != IF_OK {
+            return 1;
+        }
+        if load8(pr_v + 21) != 0 {
+            return 2;                // KeyAlreadyRevoked
+        }
+        let expiry = 0;
+        let i = 23;
+        while i < 31 fuel 8 {
+            expiry = (expiry << 8) | load8(pr_v + i);
+            i = i + 1;
+        }
+        if expiry == 0 {
+            return 0;                // KeyNotFound: it may be authorized later
+        }
+        if pr_now >= expiry {
+            return 2;                // KeyExpired
+        }
+        if (pr_kka[s] == 1 || pr_shf >= TEMPO_T1) && load8(pr_v + 31) != pr_kty[s] && pr_kty[s] != 3 {
+            return 0;                // SignatureTypeMismatch
+        }
+        lim = load8(pr_v + 22);      // enforce_limits
+    }
+    if lim == 0 || pr_tok_ok == 0 || mem_eq(pr_payer + s * 32, snd, 20) == 0 {
+        return 1;
+    }
+    // the fee collected
+    w_set64(pr_bw, pr_base);
+    w_add(pr_bw, pr_bw, pr_prw + s * 32);
+    if w_lt(pr_mfw + s * 32, pr_bw) {
+        w_copy(pr_bw, pr_mfw + s * 32);
+    }
+    hd_spend(pr_w, pr_g[s], pr_bw);
+    if w_is_zero(pr_w) {
+        return 1;
+    }
+    if k == PR_K_INLINE {
+        // the last entry for the token, else 0
+        let j = pr_kl[s];
+        while j > 0 fuel PR_KL {
+            j = j - 1;
+            let o = pr_klim + (s * PR_KL + j) * 64;
+            if mem_eq(o, pr_tok, 20) == 1 {
+                return w_gt(pr_w, o + 32) == 0;
+            }
+        }
+        return 0;
+    }
+    // spending_limits[keccak(account || key)][token]: remaining, then
+    // (from T3) max | period << 128 | period_end << 192
+    mem_copy(pr_xbuf, snd, 20);
+    mem_copy(pr_xbuf + 20, kid, 20);
+    keccak256(pr_xbuf, 40, pr_k);
+    hd_map(pr_k, pr_k, 32, HD_KC_LIMITS);
+    hd_map2(pr_k, pr_tok, 20, pr_k);
+    if state_sload(hd_a_kc, pr_k, pr_v) != IF_OK {
+        return 1;
+    }
+    w_from_be(pr_bw, pr_v, 0, 32);
+    if pr_shf >= TEMPO_T3 {
+        let rmax = hd_is_max32(pr_v);
+        hd_add32(pr_k, pr_k, 1);
+        if state_sload(hd_a_kc, pr_k, pr_v) != IF_OK {
+            return 1;
+        }
+        if hd_iszero(pr_v + 8, 8) == 0 {
+            // periodic: an exhausted one is stored as max from T7; past
+            // its period end it starts again at max
+            if pr_shf >= TEMPO_T7 && rmax == 1 {
+                w_zero(pr_bw);
+            }
+            let pend = 0;
+            let i = 0;
+            while i < 8 fuel 8 {
+                pend = (pend << 8) | load8(pr_v + i);
+                i = i + 1;
+            }
+            if pr_now >= pend {
+                w_from_be(pr_bw, pr_v, 16, 16);
+            }
+        }
+    }
+    return w_gt(pr_w, pr_bw) == 0;
 }
 
 // 1 when expiring entry s's replay hash is marked seen at the parent
@@ -767,10 +1011,21 @@ fn pr_try(s: u64) -> u64 {
         }
         return 0;
     }
+    let fk = 1;
     if pr_fee_ok(s) == 0 {
+        fk = 0;
+    } else {
+        fk = pr_key_ok(s);
+    }
+    if fk != 1 {
         if pr_feec[s] == 0 {
             pr_feec[s] = 1;
             vt_n_build_fee = vt_n_build_fee + 1;
+        }
+        // a revoked or expired key: for good when the parent is the
+        // finalized tip (else an unfinalized ancestor may have done it)
+        if fk == 2 && pr_nanc == 0 {
+            mp_drop(s);
         }
         return 0;
     }
@@ -818,6 +1073,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     let hf = imp_hf_at(ts_ms / 1000);
     pr_now = ts_ms / 1000;
     pr_shf = hf;
+    pr_base = imp_next_base_fee(pr_now);
     let gl = imp_p_gas_limit;
     let general = T1_GENERAL_GAS;
     if hf < HF_T1 {
