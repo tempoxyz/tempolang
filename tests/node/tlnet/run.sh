@@ -118,6 +118,11 @@ if [ $k = 3 ] && [ $fail = 0 ]; then echo "  epoch 1's round failed; waiting for
 bad=$(disagree); [ "$bad" = 0 ] && echo "digests agree: ok" || { echo "digests agree: FAIL ($bad heights)"; fail=1; }
 np=0; for i in $GEN; do [ "$(grep -c '^P ' "$OUT/o$i")" -gt 0 ] && np=$((np + 1)); done
 [ $np = 5 ] && echo "proposers: 5 of 5" || { echo "proposers: FAIL ($np of 5)"; fail=1; }
+# speculative builds (node/propose.tl pr_spec): some validator proposed a
+# block it built on a verified parent before its view (the digests above
+# agree, so the others took them)
+nsp=0; for i in $GEN; do u=$(grep -ao 'spec built/used [0-9]*/[0-9]*' "$OUT/e$i" | tail -1 | sed 's/.*\///'); nsp=$((nsp + ${u:-0})); done
+[ $nsp -gt 0 ] && echo "speculative blocks proposed: ok" || { echo "speculative blocks proposed: FAIL"; fail=1; }
 ne=0; for i in $GEN; do grep -q '^EPOCH 0 ' "$OUT/e$i" && grep -q '^EPOCH 1 ' "$OUT/e$i" && ne=$((ne + 1)); done
 [ $ne = 5 ] && echo "epochs 0 and 1 ended: 5 of 5" || { echo "epochs 0 and 1 ended: FAIL ($ne of 5)"; fail=1; }
 entered 7 0 noshare && entered 7 1 noshare && entered 7 $k share && echo "slot 7 added: ok" || { echo "slot 7 added: FAIL"; fail=1; }
