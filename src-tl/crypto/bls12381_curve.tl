@@ -23,6 +23,7 @@ fn ct_g2_mulb3(d: u64, a: u64) -> u64 {
 }
 
 fn curve_init() -> u64 {
+    bj_init();
     ct_fp_copy(S_ZERO2, S_ZERO);
     ct_fp_copy(S_ZERO2 + 1, S_ZERO);
     ct_fp_copy(S_ONE2, S_ONE);
@@ -79,7 +80,7 @@ fn ct_g1_neg(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d p q
-fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
+fn ct_g1_add_tl(d: u64, p: u64, q: u64) -> u64 {
     let x1 = p;
     let y1 = p + 1;
     let z1 = p + 2 * 1;
@@ -132,7 +133,7 @@ fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
 }
 
 // ct-public: d p
-fn ct_g1_dbl(d: u64, p: u64) -> u64 {
+fn ct_g1_dbl_tl(d: u64, p: u64) -> u64 {
     let x = p;
     let y = p + 1;
     let z = p + 2 * 1;
@@ -291,7 +292,7 @@ fn ct_g2_neg(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d p q
-fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
+fn ct_g2_add_tl(d: u64, p: u64, q: u64) -> u64 {
     let x1 = p;
     let y1 = p + 2;
     let z1 = p + 2 * 2;
@@ -344,7 +345,7 @@ fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
 }
 
 // ct-public: d p
-fn ct_g2_dbl(d: u64, p: u64) -> u64 {
+fn ct_g2_dbl_tl(d: u64, p: u64) -> u64 {
     let x = p;
     let y = p + 2;
     let z = p + 2 * 2;

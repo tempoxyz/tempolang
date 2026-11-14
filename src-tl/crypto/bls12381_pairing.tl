@@ -104,7 +104,7 @@ fn bp_fp6_mul1w(w: u64, a: u64, c1: u64) -> u64 {
 
 // f *= l for a Miller line l = c0 + c1 v + c3 v w (slots l, l + 2, l + 8):
 // 13 Fp2 products kept wide, 12 reductions.
-fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
+fn bp_fp12_mul_line_tl(f: u64, l: u64) -> u64 {
     let aa = BW_LN;
     let bb = BW_LN + 6;
     let s = BW_LN + 12;
@@ -130,7 +130,7 @@ const BW_CY = 80;
 // (T = za zb, X = (za + zb)(za + xi zb)), each finished with -/+ 2z. Fp
 // temps T_CY..T_CY+11. Output k reads only z_k = a + k after every pair is
 // done, so d may alias a.
-fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
+fn bp_cyc_sqr_tl(d: u64, a: u64) -> u64 {
     // z0 = a, z4 = a+2, z3 = a+4, z2 = a+6, z1 = a+8, z5 = a+10
     ct_bp_cyc_pair(T_CY, a, a + 8, 0);
     ct_bp_cyc_pair(T_CY + 4, a + 6, a + 4, 0);

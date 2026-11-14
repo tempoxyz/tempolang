@@ -398,6 +398,9 @@ fn run_op4(op: u64) -> u64 {
         ct_fr_inv(t + 2, t);
         return ok & fr_raw_check(t + 2, r + 5);
     }
+    if op == 160 {
+        return jitdiff(rawv(0), rawv(1));
+    }
     if op == 87 {
         // n, n participant indices, n compressed partials, expected, ok
         let n = rawv(0);
@@ -419,3 +422,171 @@ fn run_op4(op: u64) -> u64 {
     return 0;
 }
 
+
+// ---- op a0 "seed count": the generated kernels of bls12381_jit.tl against
+// their tl0 bodies (bj_on 1 vs 0), count random cases per kernel (one in
+// eight an edge value: 0, 1, the largest input the kernel allows), each
+// also with the output aliasing the first input; outputs must match limb
+// for limb. Passes trivially (prints "jitdiff off") without BMI2 / ADX.
+
+const JD_IN = 7400;
+const JD_X = 7440;
+const JD_Y = 7460;
+var jd_seed: u64;
+
+fn jd_rand() -> u64 {
+    jd_seed = wadd(jd_seed, 11400714819323198485);
+    let z = jd_seed;
+    z = wmul(z ^ (z >> 30), 13787848793156543929);
+    z = wmul(z ^ (z >> 27), 10723151780598845931);
+    return z ^ (z >> 31);
+}
+
+// Slot s = a value below (k + 1) p: a random element (or an edge one) plus
+// k p for a random k <= kmax.
+fn jd_fill(s: u64, kmax: u64) -> u64 {
+    let o = s * NL;
+    let e = jd_rand() & 7;
+    let i = 0;
+    while i < 5 fuel 5 {
+        fe[o + i] = jd_rand();
+        i = i + 1;
+    }
+    fe[o + 5] = jd_rand() % BFP_P5;
+    let k = jd_rand() % (kmax + 1);
+    if e == 0 {
+        // p - 1 + kmax p: the largest allowed
+        fe[o + 0] = BFP_P0 - 1;
+        fe[o + 1] = BFP_P1;
+        fe[o + 2] = BFP_P2;
+        fe[o + 3] = BFP_P3;
+        fe[o + 4] = BFP_P4;
+        fe[o + 5] = BFP_P5;
+        k = kmax;
+    }
+    if e == 1 || e == 2 {
+        i = 0;
+        while i < 6 fuel 6 {
+            fe[o + i] = 0;
+            i = i + 1;
+        }
+        fe[o] = e - 1;
+        k = 0;
+    }
+    while k > 0 fuel 8 {
+        fe[o + 0] = adc(fe[o + 0], BFP_P0, 0);
+        fe[o + 1] = adc(fe[o + 1], BFP_P1, carry());
+        fe[o + 2] = adc(fe[o + 2], BFP_P2, carry());
+        fe[o + 3] = adc(fe[o + 3], BFP_P3, carry());
+        fe[o + 4] = adc(fe[o + 4], BFP_P4, carry());
+        fe[o + 5] = adc(fe[o + 5], BFP_P5, carry());
+        k = k - 1;
+    }
+    return 0;
+}
+
+// Slots of the first input, and of the output, per kernel kind.
+fn jd_nin(kind: u64) -> u64 {
+    if kind <= 5 { return 1; }
+    if kind <= 7 { return 2; }
+    if kind == 8 || kind == 15 || kind == 16 { return 6; }
+    if kind == 13 || kind == 14 { return 3; }
+    if kind >= 17 { return 1; }
+    return 12;
+}
+
+// Kernel kind on the inputs at JD_IN.. (the second input at JD_IN + 12)
+// into d (alias: d = the first input, copied there first; the Miller line
+// product always works in place).
+fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
+    let a = JD_IN;
+    let b = JD_IN + 12;
+    if alias == 1 || kind == 12 {
+        let i = 0;
+        while i < jd_nin(kind) fuel 12 {
+            ct_fp_copy(d + i, a + i);
+            i = i + 1;
+        }
+        a = d;
+    }
+    if kind == 0 { ct_fp_mul(d, a, b); }
+    if kind == 1 { ct_fp_sqr(d, a); }
+    if kind == 2 { ct_fp_mul2(d, a, b, b + 1, b + 2); }
+    if kind == 3 { ct_fp_add(d, a, b); }
+    if kind == 4 { ct_fp_sub(d, a, b); }
+    if kind == 5 { ct_fp_addnr(d, a, b); }
+    if kind == 6 { ct_fp2_mul(d, a, b); }
+    if kind == 7 { ct_fp2_sqr(d, a); }
+    if kind == 8 { ct_fp6_mul(d, a, b); }
+    if kind == 9 { ct_fp12_mul(d, a, b); }
+    if kind == 10 { ct_fp12_sqr(d, a); }
+    if kind == 11 { bp_cyc_sqr(d, a); }
+    if kind == 12 { bp_fp12_mul_line(d, b); }
+    if kind == 13 { ct_g1_add(d, a, b); }
+    if kind == 14 { ct_g1_dbl(d, a); }
+    if kind == 15 { ct_g2_add(d, a, b); }
+    if kind == 16 { ct_g2_dbl(d, a); }
+    if kind == 17 { ct_fp_inv(d, a); }
+    if kind == 18 { ct_fp_sqrt_cand(d, a); }
+    if kind == 19 { fp_pow_pub(d, a, S_PM34); }
+    if kind == 20 { fp_pow_pub(d, a, K_PM2); }
+    if kind == 21 { fp_pow_pub(d, a, K_SQ); }
+    return 0;
+}
+
+const JD_NK = 22;
+
+// Input bounds per kind (inputs below (k + 1) p): products take up to 4p
+// (one product) or 2p (two, addnr); b1 of the Fp2 product reduced.
+fn jd_kmax(kind: u64, i: u64) -> u64 {
+    if kind <= 1 { return 3; }
+    if kind == 2 || kind == 5 { return 1; }
+    if kind == 6 && i != 13 { return 1; }
+    return 0;
+}
+
+fn jd_nout(kind: u64) -> u64 {
+    if kind <= 5 { return 1; }
+    return jd_nin(kind);
+}
+
+fn jitdiff(seed: u64, count: u64) -> u64 {
+    if bj_on == 0 {
+        put('j'); put('i'); put('t'); put('d'); put('i'); put('f'); put('f'); put(' ');
+        put('o'); put('f'); put('f'); put(10);
+        return 1;
+    }
+    jd_seed = seed;
+    let bad = 0;
+    let kind = 0;
+    while kind < JD_NK fuel 64 {
+        let n = 0;
+        while n < count fuel 1000000 {
+            let i = 0;
+            while i < 24 fuel 24 {
+                jd_fill(JD_IN + i, jd_kmax(kind, i));
+                i = i + 1;
+            }
+            let alias = n & 1;
+            bj_on = 1;
+            jd_op(kind, JD_X, alias);
+            bj_on = 0;
+            jd_op(kind, JD_Y, alias);
+            bj_on = 1;
+            let m = jd_nout(kind) * NL;
+            i = 0;
+            while i < m fuel 128 {
+                if fe[JD_X * NL + i] != fe[JD_Y * NL + i] {
+                    bad = bad + 1;
+                    put('j'); put('i'); put('t'); put(' '); put_num(kind); put(' '); put_num(n); put(10);
+                    i = m;
+                } else {
+                    i = i + 1;
+                }
+            }
+            n = n + 1;
+        }
+        kind = kind + 1;
+    }
+    return bad == 0;
+}
