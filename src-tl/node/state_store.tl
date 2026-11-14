@@ -1042,3 +1042,16 @@ fn ws_dbg_acct(i: u64, tag: u64, mm: u64) -> u64 {
     flush();
     return 0;
 }
+
+// No candidate overlays on this state (node/state_full.tl keeps them):
+// node/voter.tl applies a candidate's ancestors again instead.
+fn ovl_on() -> u64 { return 0; }
+fn ovl_has(d32: u64) -> u64 { return 0; }
+fn ovl_max() -> u64 { return 0; }
+fn ovl_nth(i: u64) -> u64 { return 0; }
+fn ovl_home() -> u64 { return IF_OK; }
+fn ovl_head(d32: u64) -> u64 { return IF_OK; }
+fn ovl_open(d32: u64) -> u64 { return IF_INVALID; }
+fn ovl_seal(d32: u64) -> u64 { return IF_INVALID; }
+fn ovl_drop(d32: u64) -> u64 { return IF_INVALID; }
+fn ovl_commit(d32: u64) -> u64 { return IF_INVALID; }

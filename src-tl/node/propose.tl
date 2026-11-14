@@ -70,6 +70,7 @@ var vt_extra: u64;          // extra data of the next proposal (set by the glue)
 var vt_extra_n: u64;
 var vt_build_ms: u64;       // build deadline in ms (0: none; set by the glue)
 var vt_build_maxtx: u64;    // seal after this many executed txs (0: no cap; drivers)
+var vt_self_check: u64;     // 1: verify each own block as a peer's (drivers)
 var pr_buf: u64;
 var pr_p: u64;
 var pr_stk: [u64; 16];
@@ -879,19 +880,11 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     return pr_nsel;
 }
 
-// The state at the parent again: the tip, then the n ancestors in vt_chain.
+// The state at the parent again: the tip, then the n ancestors in vt_chain
+// (on the full state from the deepest one kept as an overlay: node/voter.tl
+// vt_at).
 fn pr_reapply(n: u64) -> u64 {
-    vt_rewind();
-    let i = 0;
-    while i < n fuel VT_DEPTH {
-        let ae = vt_apply(vt_chain[i], 0);
-        if ae != 0 {
-            vt_rewind();
-            return ae;
-        }
-        i = i + 1;
-    }
-    return 0;
+    return vt_at(n, 0, 0);
 }
 
 // The senders pr_classify recovered, as import.tl sender hints.
@@ -1038,10 +1031,40 @@ fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
     return U_CAP;
 }
 
-// Seals the block built (pr_sel, roots in pr_*) and verifies it as a
-// peer's: 1 valid (digest at out), else 0 with vt_propose_code set.
+// Seals the block built (pr_sel, roots in pr_*): 1 valid (digest at out),
+// else 0 with vt_propose_code set. An execution that struck no transaction
+// executed exactly the sealed block on the parent, so its roots are the
+// block's: with the header and body checks it is kept verified (and, on
+// the full state, the open block becomes its overlay), and node_verify
+// of it checks the consensus context only. Else it is verified as a
+// peer's.
 fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     let len = pr_block(ts, view, pr_sr, pr_txroot, pr_rr, pr_bl, pr_gas);
+    if pr_skipped == 0 && vt_self_check == 0 && vt_decode(pr_buf, len) == 0 {
+        let hdr = fld(0, 0);
+        let e = imp_header_alone(hdr);
+        if e == 0 && imp_have_parent == 1 {
+            e = imp_header_parent(hdr);
+        }
+        if e == 0 {
+            e = imp_body(0);
+        }
+        if e == 0 {
+            mem_copy(out, imp_hash, 32);
+            node_block(out, pr_buf, len);
+            let s = vt_find(out);
+            if s != VT_NONE && mem_eq(vt_par + s * 32, parent, 32) == 1 {
+                if vt_st[s] != VT_VALID && ovl_on() == 1 {
+                    ovl_seal(out);
+                }
+                vt_st[s] = VT_VALID;
+                vt_code[s] = 0;
+                vt_n_self = vt_n_self + 1;
+                vt_rewind();
+                return 1;
+            }
+        }
+    }
     vt_rewind();
     let de = vt_decode(pr_buf, len);
     if de != 0 {
@@ -1062,6 +1085,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
 }
 
 fn pr_fail(code: u64) -> u64 {
+    vt_rewind();
     vt_propose_code = code;
     vt_n_propose_fail = vt_n_propose_fail + 1;
     pr_ms = imp_now_ms() - pr_t0;

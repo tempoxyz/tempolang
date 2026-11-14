@@ -1009,15 +1009,9 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
         i = i + 1;
     }
     // the parent's state: next players, rotation epoch
-    vt_rewind();
     let ok = 1;
-    i = 0;
-    while i < n fuel VT_DEPTH {
-        if vt_apply(vt_chain[i], 0) != 0 {
-            ok = 0;
-            break;
-        }
-        i = i + 1;
+    if vt_at(n, 0, 0) != 0 {
+        ok = 0;
     }
     let nn = 0;
     let rot = 0;

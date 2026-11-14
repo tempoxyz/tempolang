@@ -34,6 +34,20 @@
 // any number of candidates on different parents verify independently and
 // committed state changes only in node_finalized.
 //
+// On the full state (node/state_full.tl, ovl_on() == 1) each block that
+// executes is kept as an overlay keyed by its digest (its post-state as
+// the records it changed), so a candidate is executed once: vt_at positions
+// the state at the deepest block of its chain with an overlay (writing
+// records, not executing) and executes only the blocks above it. A block
+// this validator built is kept with the overlay of its build's execution
+// and marked verified (node/propose.tl pr_seal), so node_verify of our own
+// proposal checks its consensus context and nothing else. node_finalized
+// commits the overlays (ovl_commit) instead of executing the blocks again;
+// with the JSON-RPC on (vt_wants_receipts) each finalized block is
+// executed once more on the committed state for its receipts. Between
+// hooks the state is always the committed tip's (vt_rewind: ovl_home), as
+// the RPC, the pool and the glue read it.
+//
 // Blocks live in VT_N slots keyed by digest; slots at or below the tip's
 // number are freed when the tip moves.
 
@@ -87,6 +101,11 @@ var vt_n_final: u64;
 var vt_n_certbad: u64;
 var vt_n_finfail: u64;
 var vt_last_code: u64;
+var vt_at_i: u64;           // vt_at: the index of the block that failed
+var vt_n_exec: u64;         // blocks executed by vt_at (stats)
+var vt_n_cached: u64;       // blocks vt_at positioned on from an overlay
+var vt_n_self: u64;         // own blocks kept verified from their build
+var vt_n_rx: u64;           // finalized blocks executed again for receipts
 
 fn vt_init() -> u64 {
     if vt_ready == 1 {
@@ -226,6 +245,7 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
 // parent record.
 fn vt_rewind() -> u64 {
     state_abort();
+    ovl_home();
     if vt_have_tip == 0 {
         imp_have_parent = 0;
         return 0;
@@ -335,6 +355,114 @@ fn vt_path(s: u64) -> u64 {
     return n;
 }
 
+// The parent record at block vt_chain[k - 1] (k == 0: the tip) without
+// executing: the block hashes of the chain below it, then its header.
+fn vt_parent_at(k: u64) -> u64 {
+    let i = 0;
+    while i + 1 < k fuel VT_DEPTH {
+        let c = vt_chain[i];
+        if_bh_put(vt_num[c], vt_dig + c * 32);
+        i = i + 1;
+    }
+    let e = 0;
+    if k == 0 {
+        e = vt_decode(vt_tip_raw, vt_tip_len);
+    } else {
+        e = vt_decode(vt_raw[vt_chain[k - 1]], vt_len[vt_chain[k - 1]]);
+    }
+    if e != 0 {
+        return e;
+    }
+    imp_advance(0);
+    return 0;
+}
+
+// Positions the state and the parent record at the post-state of
+// vt_chain[0..n) (n == 0: the tip), with a block open on it for the next
+// execution. On the full state the blocks below the deepest one with an
+// overlay are not executed, and each block executed is kept as its
+// overlay. mark 1: each executed block's verdict goes to vt_st / vt_code
+// (node_verify); ctx 1: the last one's consensus context is checked.
+// 0, else the import code of the block that failed (index vt_at_i) with
+// the state rewound to the tip.
+fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
+    let k = 0;
+    let ov = 0;
+    if ovl_on() == 1 && vt_have_tip == 1 {
+        k = n;
+        while k > 0 && ovl_has(vt_dig + vt_chain[k - 1] * 32) == 0 fuel VT_DEPTH {
+            k = k - 1;
+        }
+        let at = vt_tip;
+        if k > 0 {
+            at = vt_dig + vt_chain[k - 1] * 32;
+        }
+        state_abort();
+        if ovl_open(at) == IF_OK && vt_parent_at(k) == 0 {
+            ov = 1;
+            vt_n_cached = vt_n_cached + k;
+        } else {
+            k = 0;
+        }
+    }
+    if ov == 0 {
+        vt_rewind();
+    }
+    let i = k;
+    while i < n fuel VT_DEPTH {
+        let c = vt_chain[i];
+        let cx = 0;
+        if ctx == 1 && i + 1 == n {
+            cx = 1;
+        }
+        let e = vt_apply(c, cx);
+        vt_n_exec = vt_n_exec + 1;
+        if mark == 1 {
+            vt_code[c] = e;
+            let v = vt_verdict(e);
+            if v == 0 {
+                vt_st[c] = VT_INVALID;
+            } else if v == 1 {
+                vt_st[c] = VT_VALID;
+            }
+        }
+        if e != 0 {
+            vt_at_i = i;
+            vt_rewind();
+            return e;
+        }
+        // kept, then the next block opens on it; a block that cannot be
+        // kept (no overlay slot left) stays open and the rest stack on it
+        if ov == 1 {
+            if ovl_seal(vt_dig + c * 32) == IF_OK {
+                ovl_open(vt_dig + c * 32);
+            } else {
+                ov = 0;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Drops the overlays whose block left the slots (evicted, or a fork below
+// the tip) or never verified.
+fn vt_prune() -> u64 {
+    let m = ovl_max();
+    let i = 0;
+    while i < m fuel 65536 {
+        let d = ovl_nth(i);
+        if d != 0 {
+            let s = vt_find(d);
+            if s == VT_NONE || vt_st[s] != VT_VALID {
+                ovl_drop(d);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn vt_verdict(e: u64) -> u64 {
     if e == 0 {
         return 1;
@@ -357,11 +485,26 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         vt_n_invalid = vt_n_invalid + 1;
         return 0;
     }
-    if vt_st[s] == VT_VALID && vt_ctx_on == 0 {
-        vt_n_valid = vt_n_valid + 1;
-        return 1;
-    }
     if vt_st[s] == VT_INVALID {
+        vt_n_invalid = vt_n_invalid + 1;
+        return 0;
+    }
+    // executed already (verified, kept as an overlay, or our own build):
+    // only the consensus context is left to check
+    if vt_st[s] == VT_VALID || ovl_has(digest) == 1 {
+        let ok = 1;
+        if vt_ctx_on == 1 {
+            ok = 0;
+            if vt_decode(vt_raw[s], vt_len[s]) == 0 && vt_ctx_ok() == 1 {
+                ok = 1;
+            }
+        }
+        if ok == 1 {
+            vt_st[s] = VT_VALID;
+            vt_n_valid = vt_n_valid + 1;
+            return 1;
+        }
+        vt_last_code = E_EXTRA;
         vt_n_invalid = vt_n_invalid + 1;
         return 0;
     }
@@ -375,28 +518,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         vt_n_invalid = vt_n_invalid + 1;
         return 0;
     }
-    vt_rewind();
-    let e = 0;
-    let i = 0;
-    while i < n fuel VT_DEPTH {
-        let c = vt_chain[i];
-        let last = 0;
-        if i == n - 1 {
-            last = 1;
-        }
-        e = vt_apply(c, last);
-        let v = vt_verdict(e);
-        vt_code[c] = e;
-        if v == 0 {
-            vt_st[c] = VT_INVALID;
-            break;
-        }
-        if v == 2 {
-            break;
-        }
-        vt_st[c] = VT_VALID;
-        i = i + 1;
-    }
+    let e = vt_at(n, 1, 1);
     vt_rewind();
     vt_last_code = e;
     let r = vt_verdict(e);
@@ -468,7 +590,76 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     mem_copy(vt_tip, imp_hash, 32);
     vt_have_tip = 1;
     state_commit();
+    ovl_head(vt_tip);
     imp_advance(0);
+    return 0;
+}
+
+// Frees every slot at or below the new tip.
+fn vt_free_below() -> u64 {
+    let k = 0;
+    while k < VT_N fuel VT_N {
+        if vt_st[k] != VT_EMPTY && vt_num[k] <= vt_tip_num {
+            vt_st[k] = VT_EMPTY;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// node_finalized on the full state: the n blocks of vt_chain are committed
+// from their overlays (executing those that have none), each executed once
+// more on the committed state when the RPC wants its receipts.
+fn vt_fin_ovl(n: u64) -> u64 {
+    let e = vt_at(n, 0, 0);
+    let rx = vt_wants_receipts();
+    let i = 0;
+    while e == 0 && i < n fuel VT_DEPTH {
+        let c = vt_chain[i];
+        let d = vt_dig + c * 32;
+        if rx == 1 || ovl_has(d) == 0 {
+            // on the committed state: kept again when it had no overlay
+            // (none was free), else executed for its receipts only
+            state_abort();
+            if ovl_open(vt_tip) != IF_OK {
+                e = U_CAP;
+            } else {
+                e = vt_parent_at(0);
+            }
+            if e == 0 {
+                e = vt_apply(c, 0);
+                vt_n_rx = vt_n_rx + 1;
+            }
+            if e == 0 && ovl_has(d) == 0 && ovl_seal(d) != IF_OK {
+                e = U_CAP;
+            }
+            state_abort();
+        }
+        if e == 0 && ovl_commit(d) != IF_OK {
+            e = U_CAP;
+        }
+        if e != 0 {
+            break;
+        }
+        vt_code[c] = 0;
+        if vt_decode(vt_raw[c], vt_len[c]) == 0 {
+            mp_seen(0);
+        }
+        vt_set_tip(c);
+        vt_st[c] = VT_VALID;
+        vt_n_final = vt_n_final + 1;
+        vt_committed(c);
+        i = i + 1;
+    }
+    if e != 0 {
+        // a finalized block that does not import here: the node has
+        // diverged (or lacks a hook); keep the tip and report it
+        vt_last_code = e;
+        vt_n_finfail = vt_n_finfail + 1;
+    }
+    vt_free_below();
+    vt_prune();
+    vt_rewind();
     return 0;
 }
 
@@ -490,6 +681,9 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
         vt_n_finfail = vt_n_finfail + 1;
         return 0;
+    }
+    if ovl_on() == 1 {
+        return vt_fin_ovl(n);
     }
     vt_rewind();
     let i = 0;

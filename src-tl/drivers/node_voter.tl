@@ -31,7 +31,7 @@
 // counts these builds (txblock_tried, txblock_match) and the mempool's
 // counters.
 
-var wv: [u8; 640] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same decoy_tried decoy_built decoy_match ";
+var wv: [u8; 704] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same decoy_tried decoy_built decoy_match self_kept exec cached ";
 var pout: u64;
 var pdec: u64;              // a decoy proposal's digest
 var n_dtry: u64;
@@ -89,6 +89,69 @@ var bt: u64;                // the block's tx hashes (BT_N * 32)
 var sa: u64;
 var sb: u64;
 var vargs: [u8; 32];
+// Argument 2: finalize each block that many blocks late (lag), so every
+// verification and proposal runs on a chain of unfinalized ancestors, as
+// on a loaded validator. Each real verification and proposal is timed
+// (the "bench" line: p50 / p99 / max in microseconds).
+const VO_TN = 8192;
+var lag: u64;
+var first: u64;
+var head: u64;              // the last block given (verified or held)
+var parb: u64;              // 32: its copy, the parent
+var ring: u64;              // 256 * 32: digests by number
+var vo_clk: u64;            // 16
+var vo_vt: u64;              // VO_TN samples
+var vo_vn: u64;
+var vo_bt: u64;
+var vo_bn: u64;
+var vo_nt: u64;             // the state-root mutants' verifications: a block
+var vo_nn: u64;             // executed in full on its ancestors
+var vo_t0: u64;
+
+fn vo_us() -> u64 {
+    syscall6(228, 1, vo_clk, 0, 0, 0, 0);
+    return load64(vo_clk) * 1000000 + load64(vo_clk + 8) / 1000;
+}
+
+// Sorts a[0..n) and prints " <name>_n= <name>_p50_us= _p99_us= _max_us=".
+fn vo_pct(a: u64, n: u64, c0: u64, c1: u64) -> u64 {
+    let i = 1;
+    while i < n fuel VO_TN {
+        let v = load64(a + 8 * i);
+        let j = i;
+        while j > 0 && load64(a + 8 * (j - 1)) > v fuel VO_TN {
+            store64(a + 8 * j, load64(a + 8 * (j - 1)));
+            j = j - 1;
+        }
+        store64(a + 8 * j, v);
+        i = i + 1;
+    }
+    let k = 0;
+    while k < 4 fuel 4 {
+        put(' '); put(c0); put(c1); put('_');
+        let v = 0;
+        if k == 0 {
+            put('n'); v = n;
+        } else if n > 0 {
+            let q = n - 1;
+            if k == 1 {
+                put('p'); put('5'); put('0'); q = (n - 1) / 2;
+            } else if k == 2 {
+                put('p'); put('9'); put('9'); q = (n - 1) * 99 / 100;
+            } else {
+                put('m'); put('a'); put('x');
+            }
+            v = load64(a + 8 * q);
+        }
+        if k > 0 {
+            put('_'); put('u'); put('s');
+        }
+        put('=');
+        put_num(v);
+        k = k + 1;
+    }
+    return 0;
+}
 
 // 1 when decoded tx t uses its sender's account nonce (not a 0x76 nonce key).
 fn vo_acct(t: u64) -> u64 {
@@ -100,13 +163,13 @@ fn vo_acct(t: u64) -> u64 {
 
 fn wvw(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 512 {
+    while k > 0 fuel 704 {
         if wv[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while wv[i] != ' ' fuel 512 {
+    while wv[i] != ' ' fuel 704 {
         put(wv[i]);
         i = i + 1;
     }
@@ -126,12 +189,17 @@ fn do_block(num: u64, len: u64) -> u64 {
     if anchored == 0 {
         if vt_anchor(raw, len) == 0 {
             anchored = 1;
+            first = num;
         }
         return 0;
     }
     par = vt_tip;
     if held_on == 1 {
         par = held;
+    }
+    if lag > 0 && num > first + 1 {
+        mem_copy(parb, head, 32);
+        par = parb;
     }
     mem_copy(dg2, bh, 32);
     store8(dg2 + 31, load8(dg2 + 31) ^ 1);
@@ -147,7 +215,12 @@ fn do_block(num: u64, len: u64) -> u64 {
             mem_copy(dg2, imp_hash, 32);
             node_block(dg2, raw2, len);
             n_neg = n_neg + 1;
+            let tn = vo_us();
             let r2 = node_verify(par, dg2);
+            if vo_nn < VO_TN {
+                store64(vo_nt + 8 * vo_nn, vo_us() - tn);
+                vo_nn = vo_nn + 1;
+            }
             if r2 == 0 {
                 n_neg_ok = n_neg_ok + 1;
             } else {
@@ -285,7 +358,12 @@ fn do_block(num: u64, len: u64) -> u64 {
                 decoy = 1;
             }
         }
+        let t0 = vo_us();
         let pr = node_propose(par, pview, ms, pout);
+        if vo_bn < VO_TN {
+            store64(vo_bt + 8 * vo_bn, vo_us() - t0);
+            vo_bn = vo_bn + 1;
+        }
         vt_extra_n = 0;
         if pr == 1 {
             n_pok = n_pok + 1;
@@ -333,6 +411,8 @@ fn do_block(num: u64, len: u64) -> u64 {
         }
     }
     node_block(bh, raw, len);
+    mem_copy(head, bh, 32);
+    mem_copy(ring + (num % 256) * 32, bh, 32);
     if num % 4 == 1 {
         mem_copy(held, bh, 32);
         held_on = 1;
@@ -344,7 +424,23 @@ fn do_block(num: u64, len: u64) -> u64 {
         }
         return 0;
     }
+    // with the consensus context the voter sets (the block's own), as a
+    // validator verifies a proposal, its own included
+    if vt_decode(raw, len) == 0 && pl[fld(0, 0)] >= 5 {
+        let c = fld(fld(0, 0), 4);
+        vt_ctx_epoch = pv[fld(c, 0)];
+        vt_ctx_view = pv[fld(c, 1)];
+        vt_ctx_pview = pv[fld(c, 2)];
+        mem_copy(vt_ctx_leader, po[fld(c, 3)], 32);
+        vt_ctx_on = 1;
+    }
+    let tv = vo_us();
     let r = node_verify(par, bh);
+    vt_ctx_on = 0;
+    if vo_vn < VO_TN {
+        store64(vo_vt + 8 * vo_vn, vo_us() - tv);
+        vo_vn = vo_vn + 1;
+    }
     held_on = 0;
     if r == 1 {
         n_ok = n_ok + 1;
@@ -361,7 +457,11 @@ fn do_block(num: u64, len: u64) -> u64 {
     if node_certify(bh) == 1 {
         n_cert = n_cert + 1;
     }
-    node_finalized(bh, 0, num, 0, 0);
+    if lag == 0 {
+        node_finalized(bh, 0, num, 0, 0);
+    } else if num > first + lag {
+        node_finalized(ring + ((num - lag) % 256) * 32, 0, num - lag, 0, 0);
+    }
     return 0;
 }
 
@@ -394,6 +494,23 @@ fn main() -> u64 {
         vt_build_maxtx = vt_build_maxtx * 10 + vargs[ai] - '0';
         ai = ai + 1;
     }
+    an = 0;
+    if argc() > 2 {
+        an = argv(2, vargs, 0, 31);
+    }
+    ai = 0;
+    while ai < an fuel 32 {
+        lag = lag * 10 + vargs[ai] - '0';
+        ai = ai + 1;
+    }
+    head = arena_alloc(32);
+    parb = arena_alloc(32);
+    ring = arena_alloc(256 * 32);
+    vo_clk = arena_alloc(16);
+    vo_vt = arena_alloc(8 * VO_TN);
+    vo_bt = arena_alloc(8 * VO_TN);
+    vo_nt = arena_alloc(8 * VO_TN);
+    vo_t0 = vo_us();
     junk[0] = 0x02;
     junk[1] = 0xc1;
     junk[2] = 0xff;
@@ -511,6 +628,17 @@ fn main() -> u64 {
     kv(45, n_dtry);
     kv(46, n_dbuilt);
     kv(47, n_dmatch);
+    kv(48, vt_n_self);
+    kv(49, vt_n_exec);
+    kv(50, vt_n_cached);
+    put('\n');
+    put('b'); put('e'); put('n'); put('c'); put('h'); put(' '); put('l'); put('a'); put('g'); put('=');
+    put_num(lag);
+    vo_pct(vo_vt, vo_vn, 'v', 'f');
+    vo_pct(vo_bt, vo_bn, 'b', 'd');
+    vo_pct(vo_nt, vo_nn, 'n', 'v');
+    put(' '); put('m'); put('s'); put('=');
+    put_num((vo_us() - vo_t0) / 1000);
     put('\n');
     flush();
     return 0;
