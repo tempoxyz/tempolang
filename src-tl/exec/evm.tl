@@ -850,11 +850,87 @@ fn ev_run() -> u64 {
         // A fused PUSH, DUP or SWAP whose next op is itself a PUSH, DUP or
         // SWAP goes round again, so a run of them (PUSH1 PUSH1 SHL, SWAP1
         // DUP2 ...) is one step, each op checked as its pair checks it; nf: the
-        // step ended inside (the next step starts at cf_pc).
+        // step ended inside (the next step starts at cf_pc). After a
+        // JUMPDEST, a jump that lands (its JUMPDEST taken with it), a JUMPI
+        // not taken and a folded PUSH1 PUSH1 SHL, the op at the new pc runs
+        // in this step too when its own static gas and stack checks pass
+        // (o, tn below), up to 16 ops a step. JUMP and JUMPI run only here.
         let nf = 0;
         let ch = 0;
-        while op >= 0x5f && op < 0xa0 && ch < 16 fuel 32 {
+        while (ch < 16 && ((op >= 0x5f && op < 0xa0) || op == 0x5b)) || op == 0x56 || op == 0x57 fuel 32 {
             ch = ch + 1;
+            if op == 0x5b {
+                pc = pc + 1;
+                cf_pc = pc;
+                let o = load8(code + pc);
+                let tn = ev_tab[o];
+                if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
+                    cf_gas = cf_gas - (tn & EV_M32);
+                    op = o;
+                    continue;
+                }
+                nf = 1;
+                break;
+            }
+            if op == 0x56 || op == 0x57 {
+                let d = top - 32;
+                if op == 0x57 {
+                    cf_sp = sp - 2;
+                    let c = top - 64;
+                    if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) == 0 {
+                        pc = pc + 1;
+                        cf_pc = pc;
+                        sp = sp - 2;
+                        top = c;
+                        let o = load8(code + pc);
+                        let tn = ev_tab[o];
+                        if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
+                            cf_gas = cf_gas - (tn & EV_M32);
+                            op = o;
+                            continue;
+                        }
+                        nf = 1;
+                        break;
+                    }
+                } else {
+                    cf_sp = sp - 1;
+                }
+                // a bad destination halts with the stack as it was, so the
+                // halt reads as InvalidJump, not a stack underflow
+                if (load64(d + 8) | load64(d + 16) | load64(d + 24)) != 0 {
+                    cf_sp = sp;
+                    return EV_ERR;
+                }
+                let x = load64(d);
+                if x >= cf_clen {
+                    cf_sp = sp;
+                    return EV_ERR;
+                }
+                if load8(cf_jd + x) != 1 {
+                    cf_sp = sp;
+                    return EV_ERR;
+                }
+                let gj = ev_tab[0x5b] & EV_M32;
+                if ev_trace != 0 || cf_gas < gj {
+                    cf_pc = x;
+                    nf = 1;
+                    break;
+                }
+                cf_gas = cf_gas - gj;    // the JUMPDEST landed on, as its own step would
+                pc = x + 1;
+                cf_pc = pc;
+                sp = cf_sp;
+                top = cf_stk + 32 * sp;
+                let o = load8(code + pc);
+                let tn = ev_tab[o];
+                if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
+                    cf_gas = cf_gas - (tn & EV_M32);
+                    op = o;
+                    continue;
+                }
+                nf = 1;
+                break;
+            }
             if op >= 0x80 && op < 0xa0 {
                 // DUP1..DUP16 and SWAP1..SWAP16, fused with the next op like a
                 // PUSH (below)
@@ -906,6 +982,42 @@ fn ev_run() -> u64 {
                 let p2 = pc + 1 + n;
                 let f = load8(cf_jd + pc);
                 let fused = 0;
+                if f == 255 - 0x60 && n == 1 && load8(code + pc + 4) == 0x1b && ev_trace == 0 {
+                    // PUSH1 a PUSH1 b SHL: pushes a << b when both ops'
+                    // static checks pass, then the op after it runs in this
+                    // step when its own checks pass
+                    let t2 = ev_tab[0x60];
+                    let t3 = ev_tab[0x1b];
+                    let gf = (t2 & EV_M32) + (t3 & EV_M32);
+                    if cf_gas >= gf && sp + 1 <= (t2 >> 40) && sp + 2 >= ((t3 >> 32) & 255) && sp + 2 <= (t3 >> 40) {
+                        cf_gas = cf_gas - gf;
+                        let a = load8(code + pc + 1);
+                        let b = load8(code + pc + 3);
+                        store64(top, 0);
+                        store64(top + 8, 0);
+                        store64(top + 16, 0);
+                        store64(top + 24, 0);
+                        let k = b & 63;
+                        store64(top + 8 * (b >> 6), a << k);
+                        if k != 0 && b < 192 {
+                            store64(top + 8 * (b >> 6) + 8, a >> (64 - k));
+                        }
+                        sp = sp + 1;
+                        top = top + 32;
+                        pc = pc + 5;
+                        cf_sp = sp;
+                        cf_pc = pc;
+                        let o = load8(code + pc);
+                        let tn = ev_tab[o];
+                        if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
+                            cf_gas = cf_gas - (tn & EV_M32);
+                            op = o;
+                            continue;
+                        }
+                        nf = 1;
+                        break;
+                    }
+                }
                 if f != 0 && ev_trace == 0 {
                     let o2 = 255 - f;
                     let t2 = ev_tab[o2];
@@ -927,17 +1039,39 @@ fn ev_run() -> u64 {
                                 cf_sp = sp - 1;
                                 let c = top - 32;
                                 if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) == 0 {
-                                    cf_pc = p2 + 1;
+                                    // not taken (code is padded with STOP)
+                                    pc = p2 + 1;
+                                    cf_pc = pc;
+                                    sp = sp - 1;
+                                    top = c;
+                                    let o = load8(code + pc);
+                                    let tn = ev_tab[o];
+                                    if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
+                                        cf_gas = cf_gas - (tn & EV_M32);
+                                        op = o;
+                                        continue;
+                                    }
                                     nf = 1;
                                     break;
                                 }
                             }
                             let gj = ev_tab[0x5b] & EV_M32;
-                            if cf_gas >= gj {
-                                cf_gas = cf_gas - gj;    // the JUMPDEST landed on, as its own step would
-                                cf_pc = x + 1;
-                            } else {
+                            if cf_gas < gj {
                                 cf_pc = x;
+                                nf = 1;
+                                break;
+                            }
+                            cf_gas = cf_gas - gj;    // the JUMPDEST landed on, as its own step would
+                            pc = x + 1;
+                            cf_pc = pc;
+                            sp = cf_sp;
+                            top = cf_stk + 32 * sp;
+                            let o = load8(code + pc);
+                            let tn = ev_tab[o];
+                            if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
+                                cf_gas = cf_gas - (tn & EV_M32);
+                                op = o;
+                                continue;
                             }
                             nf = 1;
                             break;
@@ -1039,42 +1173,6 @@ fn ev_run() -> u64 {
         } else if op >= 0x50 {
             if op == 0x5b {
                 cf_pc = pc + 1;
-                continue;
-            }
-            if op == 0x56 || op == 0x57 {
-                let d = top - 32;
-                if op == 0x57 {
-                    cf_sp = sp - 2;
-                    let c = top - 64;
-                    if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) == 0 {
-                        cf_pc = pc + 1;
-                        continue;
-                    }
-                } else {
-                    cf_sp = sp - 1;
-                }
-                // a bad destination halts with the stack as it was, so the
-                // halt reads as InvalidJump, not a stack underflow
-                if (load64(d + 8) | load64(d + 16) | load64(d + 24)) != 0 {
-                    cf_sp = sp;
-                    return EV_ERR;
-                }
-                let x = load64(d);
-                if x >= cf_clen {
-                    cf_sp = sp;
-                    return EV_ERR;
-                }
-                if load8(cf_jd + x) != 1 {
-                    cf_sp = sp;
-                    return EV_ERR;
-                }
-                let gj = ev_tab[0x5b] & EV_M32;
-                if ev_trace == 0 && cf_gas >= gj {
-                    cf_gas = cf_gas - gj;    // the JUMPDEST landed on, as its own step would
-                    cf_pc = x + 1;
-                } else {
-                    cf_pc = x;
-                }
                 continue;
             }
             if op == 0x50 {
