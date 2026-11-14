@@ -125,6 +125,7 @@ var vt_n_build_skip: u64;          // left out by the execution (struck)
 var vt_n_build_cut: u64;           // left for a later block by the deadline
 var vt_n_build_fee: u64;           // held: the fee token balance (once each)
 var vt_n_build_time: u64;          // held: valid_after / expiring window (once each)
+var vt_n_build_basefee: u64;       // held: max fee per gas below the base fee (once each)
 var vt_n_build_expired: u64;       // dropped: valid_before passed, expiring replay
 var vt_n_build_fallback: u64;      // builds done again by re-execution
 var vt_build_ms_max: u64;          // the slowest build (ms)
@@ -174,6 +175,8 @@ var pr_tok_ok: u64;                // 1: pr_fee_ok resolved pr_tok
 var pr_mark: [u64; MP_N];
 var pr_gapc: [u64; MP_N];          // 1: counted in vt_n_build_gap
 var pr_feec: [u64; MP_N];          // 1: counted in vt_n_build_fee
+var pr_mf: [u64; MP_N];            // max fee per gas (a legacy or 2930 tx's gas price), saturated
+var pr_bfc: [u64; MP_N];           // 1: counted in vt_n_build_basefee
 var pr_timec: [u64; MP_N];         // 1: counted in vt_n_build_time
 var pr_nxt: [u64; MP_N];           // the next entry parked on its lane
 var pr_bid: u64;                   // selections made
@@ -442,6 +445,24 @@ fn pr_tx_gas(t: u64) -> u64 {
     }
     return pv[fld(c, 4)];
 }
+// The max fee per gas field of a decoded transaction (a legacy or 2930
+// one's gas price; handler.tl hd_prices), 2^64 - 1 when wider than 8 bytes.
+fn pr_tx_maxfee(t: u64) -> u64 {
+    let ty = po[t];
+    let c = pv[t];
+    let pf = 3;
+    if ty == TX_LEGACY {
+        pf = 1;
+    } else if ty == TX_2930 || ty == TX_TEMPO {
+        pf = 2;
+    }
+    na_span(pr_w, fld(c, pf));
+    if w_fits64(pr_w) == 0 {
+        return 18446744073709551615;
+    }
+    return w_low64(pr_w);
+}
+
 // 1 when the field (a nonce key) is 32 bytes of 0xff.
 fn pr_is_max(f: u64) -> u64 {
     if pl[f] != 32 {
@@ -645,6 +666,8 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         }
     }
     pr_g[s] = pr_tx_gas(t);
+    pr_mf[s] = pr_tx_maxfee(t);
+    pr_bfc[s] = 0;
     pr_pay[s] = imp_is_payment(t, hf);
     pr_hf[s] = hf + 1;
     pr_hs[s] = 0;
@@ -1008,6 +1031,17 @@ fn pr_try(s: u64) -> u64 {
         if pr_timec[s] == 0 {
             pr_timec[s] = 1;
             vt_n_build_time = vt_n_build_time + 1;
+        }
+        return 0;
+    }
+    // a max fee per gas below the block's base fee does not import here
+    // (handler.tl hd_inv(1)); tempo's pool keeps such a transaction queued
+    // until the base fee comes down, so it is held, never executed and
+    // struck (under load the base fee rises past the max fee of many)
+    if pr_mf[s] < pr_base {
+        if pr_bfc[s] == 0 {
+            pr_bfc[s] = 1;
+            vt_n_build_basefee = vt_n_build_basefee + 1;
         }
         return 0;
     }

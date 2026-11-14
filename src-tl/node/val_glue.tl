@@ -133,7 +133,7 @@ var vg_m_mp: [u8; 48] = " mempool live/in/seen/strike/bad/old ";
 // Build deadline (node/propose.tl vt_build_ms): what executed by then is
 // sealed, so a proposal leaves well inside its view.
 const VG_BUILD_MS = 300;
-var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms ";
+var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
 fn vg_puts(s: u64) -> u64 {
     let i = 0;
@@ -227,6 +227,8 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_build_fallback);
         na_eput(47);
         na_enum(vt_build_ms_max);
+        na_eput(47);
+        na_enum(vt_n_build_basefee);
     }
     na_eput(10);
     na_eflush();
