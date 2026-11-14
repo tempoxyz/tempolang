@@ -252,8 +252,6 @@ fn tr_set(i: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
 }
 
 fn tr_snappy() -> u64 {
-    let s = bufaddr(tr_sv);
-    let o = bufaddr(tr_sb);
     // empty, a literal, overlapping copies with 1, 2 and 4-byte offsets
     tr_sv[0] = 0;
     tr_check(tr_sd(1) == 0, 101);

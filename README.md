@@ -18,7 +18,11 @@ code is tested against it.
 - **Self-hosted compiler**: tlc's lexer, parser, checker, prover, interpreter,
   code generator and ELF writer, written in tl0 under [src-tl/](src-tl), with
   tl0's own compiler (src-tl/tl0c). The committed seed (seed/tlc, a fixed
-  point) builds it; there is no Rust in the build.
+  point) builds it; there is no Rust in the build. tl0 programs are checked
+  for names and types; two bug classes are compile errors in every build
+  (a dropped result of a pure function, and overlapping or unowned slots of
+  a shared scratch array that declares @slots regions); the other safety
+  checks are opt-in attributes (docs/ARCHITECTURE.md, "tl0 safety").
 - **DST**: deterministic simulation runs the interpreter and the native code side
   by side from a seed, plus native fuzzing and checker fuzzing.
 - **Crypto in tl0**: keccak, SHA-256, secp256k1, P-256, WebAuthn and BLS12-381

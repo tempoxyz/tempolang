@@ -282,7 +282,6 @@ fn trf_struct() -> u64 {
     }
     while i < n fuel TR_MAXST {
         let r = tr_sr(i);
-        let r2 = tr_sr2(i);
         let op = load64(r + 8);
         rj_obj();
         rj_key(rk_pc);

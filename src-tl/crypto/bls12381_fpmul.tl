@@ -755,9 +755,9 @@ fn ct_fp_redcw(d: u64, w: u64) -> u64 {
     let q = mulhi((v12 << 58) | (v11 >> 6), BFP_QM); let qp0 = wmul(q, BFP_P0); let qp1 = wmul(q, BFP_P1);
     let qp2 = wmul(q, BFP_P2); let qp3 = wmul(q, BFP_P3); let qp4 = wmul(q, BFP_P4); let qp5 = wmul(q, BFP_P5);
     let qh0 = mulhi(q, BFP_P0); let qh1 = mulhi(q, BFP_P1); let qh2 = mulhi(q, BFP_P2);
-    let qh3 = mulhi(q, BFP_P3); let qh4 = mulhi(q, BFP_P4); let qh5 = mulhi(q, BFP_P5);
+    let qh3 = mulhi(q, BFP_P3); let qh4 = mulhi(q, BFP_P4);
     let u1 = adc(qp1, qh0, 0); let u2 = adc(qp2, qh1, carry()); let u3 = adc(qp3, qh2, carry());
-    let u4 = adc(qp4, qh3, carry()); let u5 = adc(qp5, qh4, carry()); let u6 = wadd(qh5, carry());
+    let u4 = adc(qp4, qh3, carry()); let u5 = adc(qp5, qh4, carry());
     let r0 = sbb(v6, qp0, 0); let r1 = sbb(v7, u1, carry()); let r2 = sbb(v8, u2, carry());
     let r3 = sbb(v9, u3, carry()); let r4 = sbb(v10, u4, carry()); let r5 = sbb(v11, u5, carry());
     let s0 = sbb(r0, BFP_P0, 0); let s1 = sbb(r1, BFP_P1, carry()); let s2 = sbb(r2, BFP_P2, carry());

@@ -66,10 +66,10 @@ const KJ_OAND = 0x21;
 const KJ_OXOR = 0x31;
 const KJ_OMOV = 0x89;
 
-const KJ_T = 16;      // scratch slots 16..31
-const KJ_PSL = 37;    // p
-const KJ_NSL = 38;    // n
-const KJ_W = 39;      // k6v[KJ_W * 4] pointer argument, k6v[KJ_W * 4 + 1] count
+@slots(k6v, 16, K6_T) const KJ_T = 16;      // scratch slots 16..31
+@slots(k6v, 1) const KJ_PSL = 37;    // p
+@slots(k6v, 1) const KJ_NSL = 38;    // n
+@slots(k6v, 1) const KJ_W = 39;      // k6v[KJ_W * 4] pointer argument, k6v[KJ_W * 4 + 1] count
 
 var kj_epi: [u64; 8];   // forward jumps to the current entry's epilogue
 var kj_nepi: u64;
@@ -196,12 +196,12 @@ fn kj_patch(at: u64) -> u64 {
 
 // ---- field operations on k6v slots (rbx = k6v) ----
 
-fn kj_ds(s: u64) -> u64 {
+@slots(k6v, s) fn kj_ds(s: u64) -> u64 {
     return 32 * s;
 }
 
 // r8..r11 = slot a.
-fn kj_load4(a: u64) -> u64 {
+@slots(k6v, a) fn kj_load4(a: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
         kj_m(KJ_OMOV + 2, KJ_R8 + i, KJ_RBX, kj_ds(a) + 8 * i);
@@ -211,7 +211,7 @@ fn kj_load4(a: u64) -> u64 {
 }
 
 // slot d = r8..r11.
-fn kj_store4(d: u64) -> u64 {
+@slots(k6v, d) fn kj_store4(d: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
         kj_m(KJ_OMOV, KJ_R8 + i, KJ_RBX, kj_ds(d) + 8 * i);
@@ -231,13 +231,13 @@ fn kj_copym(dbase: u64, ddisp: u64, abase: u64, adisp: u64) -> u64 {
     return 0;
 }
 
-fn kj_copy(d: u64, a: u64) -> u64 {
+@slots(k6v, d, a) fn kj_copy(d: u64, a: u64) -> u64 {
     return kj_copym(KJ_RBX, kj_ds(d), KJ_RBX, kj_ds(a));
 }
 
 // d = a + b mod p: s = a + b (carry c); s + 2^32 + 977 when c or that sum
 // carries (s + 2^256 c >= p).
-fn kj_add(d: u64, a: u64, b: u64) -> u64 {
+@slots(k6v, d, a, b) fn kj_add(d: u64, a: u64, b: u64) -> u64 {
     kj_load4(a);
     kj_m(KJ_OADD + 2, KJ_R8, KJ_RBX, kj_ds(b));
     kj_m(KJ_OADC + 2, KJ_R8 + 1, KJ_RBX, kj_ds(b) + 8);
@@ -262,7 +262,7 @@ fn kj_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a - b mod p: a borrow subtracts 2^32 + 977 (adds p mod 2^256).
-fn kj_sub(d: u64, a: u64, b: u64) -> u64 {
+@slots(k6v, d, a, b) fn kj_sub(d: u64, a: u64, b: u64) -> u64 {
     kj_load4(a);
     kj_m(KJ_OSUB + 2, KJ_R8, KJ_RBX, kj_ds(b));
     kj_m(KJ_OSBB + 2, KJ_R8 + 1, KJ_RBX, kj_ds(b) + 8);
@@ -277,14 +277,14 @@ fn kj_sub(d: u64, a: u64, b: u64) -> u64 {
     return kj_store4(d);
 }
 
-fn kj_mul(d: u64, a: u64, b: u64) -> u64 {
+@slots(k6v, d, a, b) fn kj_mul(d: u64, a: u64, b: u64) -> u64 {
     kj_lea(KJ_RSI, KJ_RBX, kj_ds(a));
     kj_lea(KJ_RCX, KJ_RBX, kj_ds(b));
     kj_lea(KJ_RDI, KJ_RBX, kj_ds(d));
     return kj_call(kj_off_mul);
 }
 
-fn kj_sqr(d: u64, a: u64) -> u64 {
+@slots(k6v, d, a) fn kj_sqr(d: u64, a: u64) -> u64 {
     kj_lea(KJ_RSI, KJ_RBX, kj_ds(a));
     kj_lea(KJ_RDI, KJ_RBX, kj_ds(d));
     return kj_call(kj_off_sqr);
