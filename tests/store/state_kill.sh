@@ -15,7 +15,11 @@
 # A last process with no kill checks the final state. Canaries (each must
 # be caught): the driver acknowledging a block before state_commit, and
 # state_kv's canaries 1-4 (split commit, zero slots kept, code lost,
-# destroy not wiped). A SIGKILL keeps the page cache: process crash, not
+# destroy not wiped). A canary's chains use self-kills only, so whether
+# it is caught is a function of its seeds alone, not of where the
+# runner's timing puts a timed kill: the split commit is caught only by a
+# kill between its two kv commits, and with timed kills all three seeds
+# missed it in 2 of 90 runs. A SIGKILL keeps the page cache: process crash, not
 # power loss (state_crash.sh covers power loss on the simulated disk).
 # Usage: sh tests/store/state_kill.sh [seeds [restarts]]   (defaults 4 6)
 # FIRST the first seed (1), KILLOPS the self-kill range in disk ops
@@ -49,7 +53,7 @@ chain() {
     while [ $r -le "$RESTARTS" ]; do
         if [ $r -eq "$RESTARTS" ]; then
             blk=0 kill=0 mode=final
-        elif [ $(( ($1 + r) % 2 )) -eq 1 ]; then
+        elif [ "$2$3" != 00 ] || [ $(( ($1 + r) % 2 )) -eq 1 ]; then
             blk=$BIG kill=$KILLOPS mode=self
         else
             blk=$BIG kill=0 mode=timed

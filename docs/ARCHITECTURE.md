@@ -2286,6 +2286,17 @@ state-gas reservoir.
   accepted operation the native code must match the interpreter from random
   and extreme states. Checker fuzzing and prover property tests cover the
   checker itself.
+- **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
+  committing blocks to state_kv over kv.tl and restarts it on the same file,
+  half the kills timed (0.01..1 s), half by the driver at a disk op drawn
+  from (seed, run); five canaries (an early ack, a block split into two kv
+  commits, zero slots kept, code lost, destroy not wiped) must each be
+  caught within three seeds. The canaries' chains use only the driver's own
+  kills, so each run is a function of its arguments: the split commit is
+  caught only by a kill between its two commits, and with timed kills seed 1
+  missed it in 18 of 90 local runs and all three seeds in 2 of 90 (the CI
+  failure "ack=0 stkv=1 not caught"); with self-kills 250 of 250 runs caught
+  every canary at seed 1, identically.
 - **Oracle**: every operation of tip20.tl, fees.tl and the precompile
   programs, in the interpreter and as native code, against Tempo's own Rust
   precompiles (below).
