@@ -12,8 +12,8 @@ export FIN=1
 # snapshots (P / U lines) need the full state
 case " $ST " in *"/state_full.tl "*) SNAP=$S/node/snap.tl;; *) SNAP=$S/node/snap_stub.tl;; esac
 # the JSON-RPC (node/rpc*.tl; "H <port>" / "J <request>" lines)
-case " $ST " in *"/state_full.tl "*) RST="$S/node/rpc_state_full.tl $S/node/rpc_proof_full.tl";; *) RST="$S/node/rpc_state_sparse.tl $S/node/rpc_proof_sparse.tl";; esac
-RPC="$S/node/rpc_json.tl $S/node/rpc.tl $RST $S/node/rpc_tx.tl $S/node/rpc_call.tl $S/node/rpc_fee.tl $S/node/rpc_proof.tl $S/node/rpc_filter.tl $S/node/rpc_pool.tl $S/node/rpc_access.tl $S/crypto/sha1.tl $S/node/ws.tl $S/node/rpc_ws.tl $S/node/rpc_gas.tl $S/node/rpc_http.tl"
+. "$S/node/rpc_files.sh"
+RPC="$RPC_FILES $S/node/rpc_sink_none.tl"
 # tracing (node/rpc_trace.tl): the state backend's definitions are renamed
 # bk_state_* in staged copies and node/rpc_trace_state.tl answers the
 # iface.tl state calls in front of them (per-block capture and replay)

@@ -91,6 +91,11 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
 }
 
 // No state to snapshot.
+// Between network polls (val_glue: serves the JSON-RPC, node/val_rpc.tl).
+fn node_idle(now: u64) -> u64 {
+    return 0;
+}
+
 fn node_stop(path: u64) -> u64 {
     return 0;
 }

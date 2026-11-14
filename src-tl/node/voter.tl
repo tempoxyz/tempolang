@@ -510,6 +510,9 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
         vt_n_final = vt_n_final + 1;
+        // committed: the JSON-RPC's head moves (node/val_rpc.tl; no-op in
+        // node/val_rpc_none.tl)
+        vt_committed(c);
         i = i + 1;
     }
     // Free every slot at or below the new tip.

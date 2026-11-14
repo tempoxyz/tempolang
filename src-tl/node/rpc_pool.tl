@@ -29,6 +29,16 @@
 // the ones it included and the ones whose nonce it used. A transaction
 // entering pending is announced to pending filters (rpc_pending_add).
 //
+// Block builder hand-off: each transaction entering pending also goes to
+// pl_sink_add(raw, len, hash), and one replaced by a higher-priced one at
+// its nonce to pl_sink_del(hash). The follower links node/rpc_sink_none.tl
+// (no builder); a validator links node/val_rpc.tl, whose sink is its block
+// builder's mempool (node/mempool.tl mp_add), so transactions sent over
+// RPC reach node_propose once their nonce chain is complete (a queued one
+// never burns a build). After every block the pending entries are offered
+// again (rpool_on_block), so one the builder dropped comes back while the
+// pool still holds it.
+//
 // Entries keep their raw bytes (PL_N slots of PL_TXCAP) and are decoded
 // again to be written. Names pl_.
 
@@ -1074,7 +1084,17 @@ fn rpool_on_block() -> u64 {
         i = i + 1;
     }
     pl_classify();
-    return pl_announce_new();
+    pl_announce_new();
+    // every pending entry again: the builder may have dropped one (its
+    // strikes, its time to live, a full ring) that the pool still holds
+    let j = 0;
+    while j < PL_N fuel PL_N {
+        if pl_used[j] == 1 && pl_sub[j] == PL_PENDING {
+            pl_sink_add(pl_raw + j * PL_TXCAP, pl_len[j], pl_hash + j * 32);
+        }
+        j = j + 1;
+    }
+    return 0;
 }
 
 // ---- eth_sendRawTransaction ------------------------------------------------------
@@ -1124,6 +1144,8 @@ fn m_send_raw() -> u64 {
             rs_pool_release();
             return rpc_fail(1, 32000, pm_repl);
         }
+        // the replaced transaction leaves the block builder too
+        pl_sink_del(pl_hash + i * 32);
     } else {
         i = pl_free_slot();
     }
@@ -1259,6 +1281,7 @@ var pla_pos: u64;
 // only those; a promotion reaches the hash listener alone).
 var pl_direct: u64;                // the entry m_send_raw just added + 1
 fn pl_announce(i: u64) -> u64 {
+    pl_sink_add(pl_raw + i * PL_TXCAP, pl_len[i], pl_hash + i * 32);
     if pl_direct != i + 1 {
         rpc_pending_add(pl_hash + i * 32, 0);
         return 0;
