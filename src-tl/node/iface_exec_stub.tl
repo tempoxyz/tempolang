@@ -17,6 +17,19 @@ fn exec_block_end(env: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
+// No parallel execution without tl-exec: every tx runs on the committer.
+fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_commit(rec: u64, env: u64) -> u64 {
+    return IF_INVALID;
+}
+
+fn exec_par_sync() -> u64 {
+    return 0;
+}
+
 // The chain's genesis hardfork; nothing to tell a stub exec.
 fn exec_genesis_fork(hf: u64) -> u64 {
     return 0;
