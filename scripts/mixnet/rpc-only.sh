@@ -53,7 +53,12 @@ until [ -n "$(q "$TLRPC" eth_blockNumber)" ] && grep -q '^P [0-9]* [0-9]* ' "$LO
 done
 echo "rpc-only: $TL serves $TLRPC and proposes after ${t}s; tempo finalized $(fin "$TEMPO")"
 P0=$(grep -c '^P [0-9]* [0-9]* ' "$LOG")
-LOAD_DIR=$W/load KEEP=1 RATE=$RATE ACCOUNTS=$ACCOUNTS bash "$D/load.sh" "$TLRPC" "$SECS" > "$W/load.log" 2>&1
+# No nonce resync during the load (RESYNC past its end): only the tl
+# validator's own blocks carry these transactions, so a sender's nonce can
+# stand still longer than load.sh's 20 s while its transaction waits for
+# the next tl view, and a resync would re-sign that nonce as a different
+# transaction, which the pool refuses (replacement transaction underpriced).
+LOAD_DIR=$W/load KEEP=1 RESYNC=$((SECS + 60)) RATE=$RATE ACCOUNTS=$ACCOUNTS bash "$D/load.sh" "$TLRPC" "$SECS" > "$W/load.log" 2>&1
 grep '^load summary\|^load:' "$W/load.log"
 [ -s "$W/load/sent" ] || { echo "rpc-only: nothing sent"; tail -5 "$W/load.log"; exit 1; }
 awk '{ print $5 }' "$W/load/sent" | while read -r x; do cast keccak "$x"; done > "$W/hashes"
