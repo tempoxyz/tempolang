@@ -906,7 +906,7 @@ nodes' answers per method (results exactly after jq -S, errors by code).
 counts: mainnet and moderato windows on the prestate build, a mainnet window
 read with its finalization certificates (consensus_getFinalization), and a
 tempo --dev chain from genesis on the full state (every account and slot the
-blocks touched), 10731 calls matching all 10731 Rust answers, and
+blocks touched), 10831 calls matching all 10831 Rust answers, and
 head-relative calls on that chain at every height (`devnet_heads`: the gas
 price oracle and the tags latest, pending, safe, finalized and earliest,
 answered by a Rust node whose head was that height, `heads.sh` and
