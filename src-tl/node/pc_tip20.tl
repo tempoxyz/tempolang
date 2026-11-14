@@ -148,7 +148,7 @@ fn np_t20_recipient(to20: u64) -> u64 {
 }
 
 // The Recipient's target after np_t20_recipient(to20).
-fn np_t20_rto(to20: u64) -> u64 {
+@total fn np_t20_rto(to20: u64) -> u64 {
     if np_rv {
         return np_rv_m;
     }
@@ -157,7 +157,7 @@ fn np_t20_rto(to20: u64) -> u64 {
 
 // The Transfer event's recipient for a credit to to20: the virtual address
 // when to20 is the resolved master buffer.
-fn np_t20_evto(to20: u64) -> u64 {
+@total fn np_t20_evto(to20: u64) -> u64 {
     if np_rv && to20 == np_rv_m {
         return np_rv_v;
     }
@@ -710,7 +710,7 @@ fn np_need(n: u64, nargs: u64) -> u64 {
     return np_abi_bad == 0 && n >= 4 + 32 * nargs;
 }
 
-fn np_t20_opi(sel: u64) -> u64 {
+@total fn np_t20_opi(sel: u64) -> u64 {
     if sel == 0xa9059cbb { return 0; }
     if sel == 0x23b872dd { return 1; }
     if sel == 0x95777d59 { return 2; }
@@ -768,7 +768,7 @@ fn np_t20_opi(sel: u64) -> u64 {
 
 // The fork an op's selector is dispatched from (dispatch.rs #[schedule(since
 // = ..)]); before it the selector is unknown. 0: every fork.
-fn np_t20_since(op: u64) -> u64 {
+@total fn np_t20_since(op: u64) -> u64 {
     if op == 21 || op == 43 || op == 44 { return TEMPO_T2; }
     if op == 39 || op == 40 { return TEMPO_T5; }
     if op == 37 || op == 38 { return TEMPO_T12; }
@@ -2348,7 +2348,7 @@ const E_LOGO_LONG = 0x8d2727af;          // LogoURITooLong()
 const E_LOGO_BAD = 0xbc2579ba;           // InvalidLogoURI()
 var np_t_logo: u64;                       // LogoURIUpdated(address,string)
 
-fn np_lc(c: u64) -> u64 {
+@total fn np_lc(c: u64) -> u64 {
     if c >= 0x41 && c <= 0x5a {
         return c + 32;
     }

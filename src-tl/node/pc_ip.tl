@@ -44,7 +44,7 @@ fn ip_init() -> u64 {
 }
 
 // char::to_digit(radix) of byte c, or IP_FAIL.
-fn ip_digit(c: u64, radix: u64) -> u64 {
+@total fn ip_digit(c: u64, radix: u64) -> u64 {
     if c >= 48 && c <= 57 {
         return c - 48;
     }

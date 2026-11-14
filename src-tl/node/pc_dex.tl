@@ -822,7 +822,7 @@ fn dx_key_for_index(index: u64, out32: u64) -> u64 {
 
 // Field location of remaining (f 0), prev (f 1), next (f 2) by version:
 // slot offset into dx_u, byte offset into dx_has.
-fn dx_oloc(ver: u64, f: u64) -> u64 {
+@total fn dx_oloc(ver: u64, f: u64) -> u64 {
     if ver == 0 {
         if f == 0 {
             dx_u = 4;
@@ -887,7 +887,7 @@ fn dx_omaker(id: u64, out20: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_oslots(ver: u64) -> u64 {
+@total fn dx_oslots(ver: u64) -> u64 {
     if ver == 0 {
         return 6;
     }

@@ -380,7 +380,7 @@ fn kc_burn(caller20: u64, wit32: u64) -> u64 {
 // uint8 its low byte, a bytes4 its first 4, a bool is any nonzero word.
 // From T11 strict decoding rejects a dirty word (empty revert). Offsets
 // and lengths are checked at every fork (as_offset).
-fn kc_strict() -> u64 {
+@total fn kc_strict() -> u64 {
     return gas_tempo >= TEMPO_T11;
 }
 
@@ -832,7 +832,7 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
 
 // The fork window of each IAccountKeychain selector: 1 when dispatched now,
 // 0 when outside it, 2 when not a selector of it.
-fn kc_scheduled(sel: u64) -> u64 {
+@total fn kc_scheduled(sel: u64) -> u64 {
     let t = gas_tempo;
     if sel == 0x54063a55 || sel == 0x5ae7ab32 || sel == 0xcbbb4480 || sel == 0xbc298553 || sel == 0xb07fbc1a {
         return 1;

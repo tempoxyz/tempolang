@@ -267,11 +267,11 @@ fn rs_fifo_push(s: u64, o: u64) -> u64 {
 // current ones; returns the root slot or RS_NONE. The caller restores pn
 // (rs_pool_mark / rs_pool_release) once done with it.
 var rs_pn_save: u64;
-fn rs_pool_mark() -> u64 {
+@total fn rs_pool_mark() -> u64 {
     rs_pn_save = pn;
     return 0;
 }
-fn rs_pool_release() -> u64 {
+@total fn rs_pool_release() -> u64 {
     pn = rs_pn_save;
     return 0;
 }
@@ -927,18 +927,18 @@ fn rpc_block_json(full: u64) -> u64 {
 
 // Field positions per type: gas price (legacy, 0x1) or max fee, priority
 // fee (99: none), to (99: the first call's), nonce.
-fn rpc_f_price(ty: u64) -> u64 {
+@total fn rpc_f_price(ty: u64) -> u64 {
     if ty == TX_LEGACY { return 1; }
     if ty == TX_2930 { return 2; }
     if ty == TX_TEMPO { return 2; }
     return 3;
 }
-fn rpc_f_prio(ty: u64) -> u64 {
+@total fn rpc_f_prio(ty: u64) -> u64 {
     if ty == TX_LEGACY || ty == TX_2930 { return 99; }
     if ty == TX_TEMPO { return 1; }
     return 2;
 }
-fn rpc_f_nonce(ty: u64) -> u64 {
+@total fn rpc_f_nonce(ty: u64) -> u64 {
     if ty == TX_LEGACY { return 0; }
     if ty == TX_TEMPO { return 7; }
     return 1;

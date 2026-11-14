@@ -2536,7 +2536,7 @@ fn sha384(src: u64, n: u64, out48: u64) -> u64 {
     return 0;
 }
 
-fn s384_consts() -> u64 {
+@total fn s384_consts() -> u64 {
     s384k[0] = 0x428a2f98d728ae22;
     s384k[1] = 0x7137449123ef65cd;
     s384k[2] = 0xb5c0fbcfec4d3b2f;
@@ -2621,7 +2621,7 @@ fn s384_consts() -> u64 {
     return 0;
 }
 
-fn s384_iv() -> u64 {
+@total fn s384_iv() -> u64 {
     s384h[0] = 0xcbbb9d5dc1059ed8;
     s384h[1] = 0x629a292a367cd507;
     s384h[2] = 0x9159015a3070dd17;

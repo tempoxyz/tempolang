@@ -1,6 +1,6 @@
 // Hex helpers for node drivers (input lines of hex, output of hashes).
 
-fn hex_val(c: u64) -> u64 {
+@total fn hex_val(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }

@@ -99,7 +99,7 @@ fn ro_init() -> u64 {
     return 0;
 }
 
-fn ro_block_clear() -> u64 {
+@total fn ro_block_clear() -> u64 {
     ro_b_on = 0;
     ro_has_num = 0;
     ro_has_time = 0;
@@ -120,7 +120,7 @@ fn ro_reset() -> u64 {
     return ro_block_clear();
 }
 
-fn ro_any() -> u64 {
+@total fn ro_any() -> u64 {
     return ro_n != 0 || ro_b_on != 0 || ro_bh_n != 0;
 }
 
