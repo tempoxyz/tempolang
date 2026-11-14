@@ -28,7 +28,17 @@
 //                                  ovl_drop(0) discards the open block
 //               ovl_commit(d32)    make overlay d32 (and its ancestors) the
 //                                  committed state; forks of it are dropped,
-//                                  its descendants stay
+//                                  its descendants stay, and the records of
+//                                  the overlays left move to the front of
+//                                  the pool (sf_compact), so a validator
+//                                  that always holds some never runs out
+//               ovl_home()         drop the open block and position the
+//                                  state at the committed head (readers of
+//                                  the committed state between candidates)
+//               ovl_has(d32)       1 when overlay d32 is kept
+//               ovl_nth(i)         the digest of overlay slot i (0: free),
+//                                  i < ovl_max()
+//               ovl_on()           1 (the other state files' stubs: 0)
 //             A sealed overlay holds, per account / slot record its block
 //             changed, the value before and after (from the block's journal,
 //             first record = before). The state is always positioned on one
@@ -77,6 +87,8 @@ var sf_set_key: u64;          // capture set: record pointers
 var sf_set_ep: u64;           // capture set: epoch of each cell
 var sf_epoch: u64;
 var sf_applied: u64;          // records written by switches (stats)
+var sf_cm: [u64; SF_OV_MAX];  // sf_compact's marks
+var sf_cgen: u64;
 var sf_canary: u64;           // tests only: 1 seal loses a record, 2 drop leaves the dropped writes applied
 
 fn sf_init() -> u64 {
@@ -513,6 +525,78 @@ fn ovl_commit(d32: u64) -> u64 {
     sf_depth = 0;
     st_cp32(sf_head, d32);
     sf_gc();
+    sf_compact();
+    return IF_OK;
+}
+
+// Moves the live overlays' records to the front of the pool, in pool order
+// (each moves down, so a forward word copy is safe), and frees the rest.
+fn sf_compact() -> u64 {
+    sf_cgen = sf_cgen + 1;
+    let to = 0;
+    let r = 0;
+    while r < SF_OV_MAX fuel SF_OV_MAX {
+        r = r + 1;
+        let m = SF_NONE;
+        let i = 0;
+        while i < SF_OV_MAX fuel SF_OV_MAX {
+            if sf_ov_live[i] == 1 && sf_cm[i] != sf_cgen && (m == SF_NONE || sf_ov_rs[i] < sf_ov_rs[m]) {
+                m = i;
+            }
+            i = i + 1;
+        }
+        if m == SF_NONE {
+            break;
+        }
+        sf_cm[m] = sf_cgen;
+        if sf_ov_rs[m] != to {
+            let d = sf_pool + SF_REC * to;
+            let s = sf_pool + SF_REC * sf_ov_rs[m];
+            let w = 0;
+            let nb = SF_REC * sf_ov_rn[m];
+            while w < nb fuel 1099511627776 {
+                store64(d + w, load64(s + w));
+                w = w + 8;
+            }
+            sf_ov_rs[m] = to;
+        }
+        to = to + sf_ov_rn[m];
+    }
+    sf_pn = to;
+    return 0;
+}
+
+fn ovl_on() -> u64 { return 1; }
+
+fn ovl_has(d32: u64) -> u64 {
+    sf_init();
+    if sf_find(d32) == SF_NONE {
+        return 0;
+    }
+    return 1;
+}
+
+fn ovl_max() -> u64 { return SF_OV_MAX; }
+
+fn ovl_nth(i: u64) -> u64 {
+    sf_init();
+    if i >= SF_OV_MAX || sf_ov_live[i] != 1 {
+        return 0;
+    }
+    return sf_ov_dig + 32 * i;
+}
+
+fn ovl_home() -> u64 {
+    sf_init();
+    if sf_gen == 1 && sf_gen_n > 0 {
+        st_load_done(0);
+        sf_gen = 0;
+    }
+    if st_in_block == 1 {
+        state_abort();
+    }
+    sf_open = 0;
+    sf_position(SF_NONE);
     return IF_OK;
 }
 

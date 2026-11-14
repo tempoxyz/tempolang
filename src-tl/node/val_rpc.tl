@@ -61,6 +61,12 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
     return rpc_after_block(raw, n, 0, 0);
 }
 
+// 1 when each committed block's receipts must come from its own
+// execution on the committed state (node/voter.tl vt_fin_ovl).
+fn vt_wants_receipts() -> u64 {
+    return vr_on;
+}
+
 fn vt_committed(s: u64) -> u64 {
     if vr_on == 0 {
         return 0;

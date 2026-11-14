@@ -583,6 +583,29 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transactions), builds took 9-10 ms at p50, 62-70 ms at p99 and 175 ms at
   most, 3 of 4,797 views were nullified, and the restarted validator made
   its first proposal 13 s after it was stopped.
+  Kept state. A loaded validator finalizes a few blocks behind the
+  candidates it verifies and builds on; each verification and build
+  applied every unfinalized ancestor again from the committed state, and
+  node_verify of its own proposal (the voter checks the consensus context)
+  executed the whole chain once more. Now, on the full state, every block
+  that executes is kept as an overlay keyed by its digest (state_full.tl
+  ovl_*: the records it changed, before and after), node/voter.tl vt_at
+  positions the state at the deepest kept ancestor by writing records and
+  executes only the blocks above it, and node_finalized commits the
+  overlays (ovl_commit; it executes a block again only for the JSON-RPC's
+  receipts). A block the builder executed without striking a transaction
+  is kept verified with its build's overlay after the header and body
+  checks, so verifying it checks only the context. Between hooks the
+  state is the committed tip's, as the RPC and the glue read it. On the
+  val_full fixtures (drivers/node_voter.tl times each verification and
+  build; its argument 2 finalizes every block 3 behind), t15 at lag 3:
+  build p50 1.92 ms to 0.42 ms, p99 4.85 to 1.22; a peer block's
+  verification (the state-root mutants) p50 0.81 to 0.24 ms; our own
+  block's verification p50 0.86 ms to 2 us; the whole run 1.28 s to
+  0.30 s. The mixnet run (mix.txt.gz) at lag 3: build p50 1.27 to
+  0.09 ms, p99 4.63 to 1.59; peer verification p50 0.43 to 0.05 ms. Every
+  block executes once (self_kept=321, exec=380 on t15 at lag 0 and 3) and
+  every block is still rebuilt byte for byte.
   On a mixed devnet (scripts/mixnet/up.sh, a 7-slot localnet at T13
   with 5 tempo v1.18.3 validators and the tl validator in slot 5) the
   tempo validators accept its blocks: the tempo pool includes a pending
