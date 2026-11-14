@@ -49,6 +49,9 @@ fn np_nonce(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_nosel();                   // a halt before T1
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_NONCE, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel != 0x89535803 {
         return np_unknown_sel(sel);
     }

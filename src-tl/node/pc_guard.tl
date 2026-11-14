@@ -470,6 +470,9 @@ fn np_guard(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_GUARD, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0x78415365 {
         // balanceOf(bytes receipt)
         if np_need(n, 1) == 0 || np_arg_bytes(inp, n, 0) == 0 {

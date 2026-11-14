@@ -34,6 +34,9 @@ fn np_zone_factory2(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
+        if np_abi_ok(PA_ZF, inp, n) == 0 {
+            return np_rev_empty();
+        }
         return zc_create(caller20, inp, n);
     }
     if sel != 0xf2fde38b {
@@ -45,6 +48,9 @@ fn np_zone_factory2(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     // transferOwnership(address)
+    if np_abi_ok(PA_ZF, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
