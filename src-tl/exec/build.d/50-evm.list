@@ -1,3 +1,2 @@
 src-tl/exec/evm.tl
-src-tl/exec/alist.tl
 src-tl/exec/tx.tl

@@ -25,8 +25,8 @@
 const RC_GASCAP = 50000000;     // reth RPC_DEFAULT_GAS_CAP (--rpc.gascap)
 const RC_DCAP = 16777216;       // call data bytes
 const RC_OUTCAP = 16777216;     // return data bytes
-const RC_ALMAX = 4096;          // access list addresses (a request's: 64; node/rpc_access.tl's answers more)
-const RC_AKMAX = 16384;         // access list keys
+const RC_ALMAX = 64;            // access list addresses
+const RC_AKMAX = 4096;          // access list keys
 const RC_STIPEND = 2300;        // CALL_STIPEND_GAS (estimate's optimistic limit)
 const RC_MIN_GAS = 21000;       // MIN_TRANSACTION_GAS
 const RC_CMAX = 64;             // calls of an AA request
@@ -1014,9 +1014,7 @@ fn rc_take_out(p: u64, n: u64) -> u64 {
 }
 
 // Runs the request with gas limit gl on the latest state, which is left as
-// it was; returns RC_*. rc_trace 2: with exec/alist.tl's access-list step
-// hook (node/rpc_access.tl).
-var rc_trace: u64;
+// it was; returns RC_*.
 fn rc_exec(gl: u64) -> u64 {
     rc_on = 0;
     rc_used = 0;
@@ -1044,12 +1042,7 @@ fn rc_exec(gl: u64) -> u64 {
     ev_r_len = 0;
     na_txerr = 0;
     hd_fc_last = 0;
-    let et = ev_trace;
-    if rc_trace != 0 {
-        ev_trace = rc_trace;
-    }
     let r = exec_tx(t, rc_from, rc_env);
-    ev_trace = et;
     if_txquiet = rc_save_q;
     let k = RC_NA;
     if r == IF_OK {
@@ -1637,11 +1630,9 @@ var rc_m_panic: [u8; 8] = "panic: ";
 var rc_m_unk: [u8; 16] = "unknown code";
 
 // The revert error (code 3, data the revert bytes) of rc_out / rc_on.
-var rc_rev_tempo: u64;          // the last revert read as a Tempo precompile error
 fn rc_fail_revert() -> u64 {
     let d = rc_out;
     let n = rc_on;
-    rc_rev_tempo = 0;
     rc_m_reset();
     rc_m_lit(rc_m_rev);
     let done = 0;
@@ -1655,7 +1646,6 @@ fn rc_fail_revert() -> u64 {
                 rc_m_lit(rc_m_colon);
                 if rc_m_tempo_err(e, d, n) == 1 {
                     done = 1;
-                    rc_rev_tempo = 1;
                 } else {
                     rc_mn = m0;
                     done = 2;
@@ -1786,11 +1776,7 @@ fn rc_allowance(gl: u64) -> u64 {
 
 // ---- eth_call ------------------------------------------------------------------
 
-// The request at o..oe parsed and checked, and its gas limit (rc_gl) set as
-// reth's prepare_call_env sets it for eth_call and eth_createAccessList
-// (node/rpc_access.tl); 1 when an error was set.
-var rc_gl: u64;
-fn rc_prepare(o: u64, oe: u64) -> u64 {
+fn rpc_eth_call(o: u64, oe: u64) -> u64 {
     if rc_parse(o, oe) != 0 {
         return 1;
     }
@@ -1819,15 +1805,6 @@ fn rc_prepare(o: u64, oe: u64) -> u64 {
     if rc_value_check() != 0 {
         return 1;
     }
-    rc_gl = gl;
-    return 0;
-}
-
-fn rpc_eth_call(o: u64, oe: u64) -> u64 {
-    if rc_prepare(o, oe) != 0 {
-        return 1;
-    }
-    let gl = rc_gl;
     let k = rc_exec(gl);
     if k == RC_OK {
         rj_hex(rc_out, rc_on);

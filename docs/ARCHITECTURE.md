@@ -879,7 +879,19 @@ feePayer). eth_feeHistory follows reth's headers path: base fees ending
 with the next block's (T7's adjusting fee from `import.tl`), blob fees,
 rewards by effective tip at each percentile of the block's gas, and the
 gas-used ratios as serde_json writes an f64 (the shortest digits that read
-back as the same double, found on 160-bit integers). State answers come
+back as the same double, found on 160-bit integers); a range a live Rust
+node holds in its FeeHistoryCache (the newest block within 10 minutes of the
+wall clock, at most 1124 blocks below the head) takes reth's cache path
+instead: a reward row per block even for an empty percentile list, each
+percentile rounded to 0.25. eth_gasPrice, eth_maxPriorityFeePerGas and
+eth_blobBaseFee (`rpc_gas.tl`) follow reth's GasPriceOracle with tempo's
+settings (ignore price 0, default tip 0): the 3 lowest effective tips of
+each of the last 20 blocks with txs (a 0 per empty block on the way, at
+most 2048 blocks back), their 60th percentile capped at 500 gwei, cached
+per head and per block; the gas price adds the head's base fee, the blob
+base fee is the next block's. "pending" has no block (tempo builds none):
+the block methods answer null (debug_getRaw* -32001) and the state, fee
+and log methods read the head. State answers come
 from the head's state only; the prestate
 build (`rpc_state_sparse.tl`) answers "state unavailable" for anything the
 last block did not touch rather than empty state. `scripts/node-rpc/`
@@ -891,7 +903,11 @@ nodes' answers per method (results exactly after jq -S, errors by code).
 counts: mainnet and moderato windows on the prestate build, a mainnet window
 read with its finalization certificates (consensus_getFinalization), and a
 tempo --dev chain from genesis on the full state (every account and slot the
-blocks touched), 6495 calls matching all 6495 Rust answers (the
+blocks touched), 6495 calls matching all 6495 Rust answers, and
+head-relative calls on that chain at every height (`devnet_heads`: the gas
+price oracle and the tags latest, pending, safe, finalized and earliest,
+answered by a Rust node whose head was that height, `heads.sh` and
+`heights.sh`), 6888 of 6888 (the
 `more_*` files: the calls `queries.sh` gained after a window was recorded,
 recorded with `ONLY=more`, the dev chain's from its blocks imported into a
 fresh Rust node with `devnet.sh import`); plus the
@@ -962,25 +978,6 @@ Notifications are written in their own buffer, so one raised while a request
 is answered (a sendRawTransaction's announcement) leaves its response intact.
 `tests/node/rpc_ws` drives the follower with `drivers/ws_client.tl` over
 a recorded dev chain (61 of 61 frames as tempo sent them, by subscription).
-
-eth_createAccessList (`node/rpc_access.tl`) prepares the request as eth_call
-does (`rpc_call.tl` rc_prepare) and runs it once with an access-list
-inspector, `exec/alist.tl`, the counterpart of evm2's AccessListInspector:
-evm.tl's dispatch loop calls its step hook only while ev_trace is 2 (inside
-the existing trace test and on the out-of-gas exit, so before an opcode's
-gas, as the inspector's step runs), and it records SLOAD / SSTORE keys under
-the storage context and the addresses BALANCE, EXTCODE*, SELFDESTRUCT and
-the CALLs name, except the sender, the destination and the fork's built-in
-precompiles (Tempo's own precompiles are listed, as tempo lists them). The
-request's own list seeds it (pruned of the excluded addresses). A run that
-reverts or halts answers the list, its gas and eth_call's error message
-(a Tempo precompile error as tempo's Debug form of the ErrorObject);
-otherwise the request runs again with the list and gasUsed is that run's. A
-0x76 request excludes and prunes nothing: tempo runs its calls without the
-inspector's depth-0 frame hook. `tests/node/rpc_access` (`regen.sh`) holds
-1132 requests on the `rpc_call` chain (its eth_call requests, plus opcode
-probes, seeds, 0x76 batches, underflows and gas limits around SLOAD and
-SSTORE) with the Rust answers, matched byte for byte in `tests/node/rpc`.
 
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from

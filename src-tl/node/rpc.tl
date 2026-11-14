@@ -565,14 +565,24 @@ var rt_requireCanonical: [u8; 24] = "requireCanonical";
 // ---- block selectors --------------------------------------------------------
 // A block tag or number (a JSON value): its slot, RS_NONE when unknown;
 // rpc_bad = 1 when the value is malformed (invalid params). rpc_sel_num:
-// the number asked for (or the head for a tag).
+// the number asked for (or the head for a tag). "pending" has no block
+// (tempo builds no local pending block: PendingBlockKind::None), so it is
+// RS_NONE with rpc_sel_pend = 1 and rpc_sel_num the head, whose state
+// the state methods read for it, as the Rust node does.
 var rpc_bad: u64;
 var rpc_sel_num: u64;
 var rpc_sel_hash: u64;       // 1: selected by hash (EIP-1898)
+var rpc_sel_pend: u64;       // 1: "pending"
 fn rpc_sel_tag(a: u64, n: u64) -> u64 {
     rpc_bad = 0;
     rpc_sel_hash = 0;
-    if rq_is_str(a, n, rt_latest) == 1 || rq_is_str(a, n, rt_finalized) == 1 || rq_is_str(a, n, rt_safe) == 1 || rq_is_str(a, n, rt_pending) == 1 {
+    rpc_sel_pend = 0;
+    if rq_is_str(a, n, rt_pending) == 1 {
+        rpc_sel_pend = 1;
+        rpc_sel_num = rs_head;
+        return RS_NONE;
+    }
+    if rq_is_str(a, n, rt_latest) == 1 || rq_is_str(a, n, rt_finalized) == 1 || rq_is_str(a, n, rt_safe) == 1 {
         if rs_have == 0 {
             rpc_sel_num = 0;
             return RS_NONE;
@@ -1755,6 +1765,9 @@ fn m_raw_block(header_only: u64) -> u64 {
         return rpc_inv();
     }
     if s == RS_NONE {
+        if rpc_sel_pend == 1 {
+            return rpc_fail(1, 32001, rm_blocknf);
+        }
         return rj_null();
     }
     let rec = rs_rec(s);
@@ -2141,7 +2154,6 @@ fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_call) == 1 { return m_call(0); }
     if rq_eq(m, mn, rn_estimateGas) == 1 { return m_call(1); }
     if rq_eq(m, mn, rn_getProof) == 1 { return m_get_proof(); }
-    if rq_eq(m, mn, rn_createAccessList) == 1 { return m_create_access_list(); }
     if rq_eq(m, mn, rn_netVersion) == 1 { return m_net_version(); }
     if rq_eq(m, mn, rn_syncing) == 1 { return rj_bool(0); }
     if rq_eq(m, mn, rn_sha3) == 1 { return m_sha3(); }
@@ -2151,6 +2163,7 @@ fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if rpc_filters(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_pool(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_ws_methods(m, mn) == 1 { return rpc_extra_ret; }
+    if rpc_gas_dispatch(m, mn) == 1 { return rpc_gas_ret; }
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
     return rpc_fail(1, 32601, rm_nometh);
 }
