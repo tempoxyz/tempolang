@@ -5,6 +5,8 @@
 # exchange Hello and eth/68 Status and stay connected SECS seconds. With
 # MODE=tx or MODE=ann it also gossips a transaction signed by cast (the dev
 # chain's first mnemonic account) and checks that the node holds it.
+# scripts/mixnet/devp2p.sh runs it against a localnet tempo validator
+# (RPC=..., DIAL_IP=127.0.0.1).
 #
 #   tests/net/rlpx_live.sh [SECS]          env: TEMPO (binary), RPC (an
 #                                          existing node's HTTP URL), MODE,
