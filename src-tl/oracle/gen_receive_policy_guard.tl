@@ -8,7 +8,11 @@
 //     or 2^64 - 2 / 2^64 - 1 one time in eight), CELLS;
 //   - one step in 300: ENV genesis; one in 40: ENV pause (on a quarter of
 //     the time); one in 30: ENV black (an actor on pathUSD's blacklist a
-//     third of the time, else off); each followed by CELLS;
+//     third of the time, else off); one in 20 (one in 4 in the first 100
+//     steps): ENV akey (back to the main key a third of the time, else an
+//     access key of an actor with a pathUSD limit of 0, 1, below 1000 or
+//     2^64, so reroute claims by that actor as recovery authority meet
+//     SpendingLimitExceeded); each followed by CELLS;
 //   - an op drawn by weight (store_blocked 5, claim 5, burn_blocked_receipt
 //     2). store_blocked: reason 1..2, kind 0..1, an amount (0, 1, small, 2^64,
 //     2^95); its receipt must not be unclaimed already (the nonce went back),
@@ -25,9 +29,9 @@
 // GRP_WINDOW + 1, 2^64 - 2, 2^64 - 1.
 
 const GRP_WINDOW = 10;
-const GRP_MSG_LEN = 89;
+const GRP_MSG_LEN = 93;
 
-var grp_msgs: [u8; GRP_MSG_LEN] = "store_blockedclaimburn_blocked_receiptnoncebalancesgenesispauseblackis_recovery_authority";
+var grp_msgs: [u8; GRP_MSG_LEN] = "store_blockedclaimburn_blocked_receiptnoncebalancesgenesispauseblackis_recovery_authorityakey";
 var grp_op: [u64; 3];
 var grp_wt: [u64; 3];
 var grp_st_nonce: u64;
@@ -184,6 +188,28 @@ fn grp_release(k: u64, kw: u64) -> u64 {
     return 0;
 }
 
+// ENV akey: the main key again, or an actor's access key with a limit.
+fn grp_akey() -> u64 {
+    grp_name(rq_w, 89, 4);
+    lv_wzero(rq_w + 32);
+    lv_wzero(rq_w + 64);
+    lv_wzero(rq_w + 96);
+    if lv_below(3) != 0 {
+        lv_wcopy(rq_w + 32, lv_addr + lv_below(lv_na) * 32);
+        let r = lv_below(4);
+        if r == 1 {
+            lv_wsmall(rq_w + 64, 1);
+        } else if r == 2 {
+            lv_wsmall(rq_w + 64, lv_below(1000));
+        } else if r == 3 {
+            store64(rq_w + 72, 1);
+        }
+    }
+    lv_env4();
+    lv_cells();
+    return 0;
+}
+
 fn gen_receive_policy_guard_step(step: u64) -> u64 {
     let n = grp_nonce();
     if (n > GRP_WINDOW && n < U64_MAX - 1) || (n == U64_MAX && lv_below(4) == 0) {
@@ -206,6 +232,13 @@ fn gen_receive_policy_guard_step(step: u64) -> u64 {
         lv_wzero(rq_w + 96);
         lv_env4();
         lv_cells();
+    }
+    let ak = 20;
+    if step < 100 {
+        ak = 4;
+    }
+    if lv_below(ak) == 0 {
+        grp_akey();
     }
     let x = lv_below(grp_wt[0] + grp_wt[1] + grp_wt[2]);
     let k = 0;

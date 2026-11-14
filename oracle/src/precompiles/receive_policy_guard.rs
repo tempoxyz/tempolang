@@ -41,6 +41,11 @@
 //!   whose master is not, and pathUSD. pathUSD's transfer policy is a
 //!   blacklist; ENV black (a = actor, b = 1/0) edits it, ENV pause (a = 1/0)
 //!   pauses the token, ENV genesis starts over.
+//! - ENV akey (a = account, b = limit) authorizes a fresh access key of a
+//!   with a one-time pathUSD spending limit b and makes it the transaction's
+//!   key (tx_origin a), so a reroute claim by a meters it; a = 0 goes back
+//!   to the main key. store_blocked runs with the main key (the inbound is
+//!   another transaction).
 
 use std::collections::HashMap;
 
@@ -48,7 +53,7 @@ use alloy_primitives::{Address, B256, Bytes, U256, fixed_bytes, keccak256};
 use alloy_sol_types::SolValue;
 use tempo_precompiles::{
     PATH_USD_ADDRESS, RECEIVE_POLICY_GUARD_ADDRESS,
-    account_keychain::AccountKeychain,
+    account_keychain::{AccountKeychain, KeyRestrictions, SignatureType, TokenLimit},
     address_registry::{AddressRegistry, MasterId},
     error::TempoPrecompileError,
     receive_policy_guard::{IReceivePolicyGuard::ClaimReceiptV1, InboundKind, ReceivePolicyGuard, slots},
@@ -117,6 +122,15 @@ pub struct Guard {
     pub now: u64,
     pub blacklist: u64,
     pub receipts: HashMap<B256, ClaimReceiptV1>,
+    /// The transaction's (origin, access key) set by ENV akey, and the keys made.
+    pub akey: Option<(Address, Address)>,
+    pub nkeys: u32,
+}
+
+fn set_tx(origin: Address, key: Address) -> Result<(), TempoPrecompileError> {
+    let mut kc = AccountKeychain::new();
+    kc.set_tx_origin(origin)?;
+    kc.set_transaction_key(key)
 }
 
 fn genesis(now: u64) -> (HashMapStorageProvider, u64) {
@@ -177,7 +191,7 @@ impl Guard {
         }
         let mut ids: Vec<u64> = (0..=WINDOW + 1).collect();
         ids.extend([u64::MAX - 1, u64::MAX]);
-        Guard { storage: st, u: Universe { addrs, words, ids }, now, blacklist, receipts }
+        Guard { storage: st, u: Universe { addrs, words, ids }, now, blacklist, receipts, akey: None, nkeys: 0 }
     }
 }
 
@@ -321,6 +335,7 @@ impl Harness for Guard {
                 let (s, p) = genesis(self.now);
                 self.storage = s;
                 self.blacklist = p;
+                self.akey = None;
                 return Ok(());
             }
             "nonce" => {
@@ -347,6 +362,31 @@ impl Harness for Guard {
                     )
                 })
             }
+            "akey" => {
+                let (acct, limit) = (tl_addr(a), from_tl(b));
+                if acct.is_zero() {
+                    self.akey = None;
+                    StorageCtx::enter(&mut self.storage, || set_tx(Address::ZERO, Address::ZERO))
+                } else {
+                    self.nkeys += 1;
+                    let mut kb = [0xa5u8; 20];
+                    kb[16..].copy_from_slice(&self.nkeys.to_be_bytes());
+                    let key = Address::from(kb);
+                    self.akey = Some((acct, key));
+                    StorageCtx::enter(&mut self.storage, || {
+                        set_tx(acct, Address::ZERO)?;
+                        let lim = KeyRestrictions {
+                            expiry: u64::MAX,
+                            enforceLimits: true,
+                            limits: vec![TokenLimit { token: TOKEN, amount: limit, period: 0 }],
+                            allowAnyCalls: true,
+                            allowedCalls: vec![],
+                        };
+                        AccountKeychain::new().authorize_key(acct, key, SignatureType::Secp256k1, lim, None)?;
+                        set_tx(acct, key)
+                    })
+                }
+            }
             k => return Err(format!("unknown ENV kind {k}")),
         };
         self.storage.events.clear();
@@ -358,50 +398,64 @@ impl Harness for Guard {
         let a = a.to_vec();
         let a0 = actor(0);
         let receipts = self.receipts.clone();
+        let akey = self.akey;
         call_ref(&mut self.storage, move || match name.as_str() {
             "store_blocked" => {
-                let (amount, r, k) = (from_tl(a[1]), tl_u64(a[2]), tl_u64(a[3]));
-                assert!((r == 1 || r == 2) && k <= 1, "store_blocked takes reason 1..2 and kind 0..1");
-                let n = raw_nonce().max(1);
-                let (orig, recip, auth, _) = inbound(n, k);
-                let mut t = TIP20Token::from_address(TOKEN)?;
-                let mut reg = TIP403Registry::new();
-                let (pol, paused) = (t.transfer_policy_id()?, t.paused()?);
-                if pol != 1 {
-                    t.change_transfer_policy_id(a0, ITIP20::changeTransferPolicyIdCall { newPolicyId: 1 })?;
+                // The inbound is its own transaction, with the main key.
+                if akey.is_some() {
+                    set_tx(Address::ZERO, Address::ZERO)?;
                 }
-                if paused {
-                    t.unpause(a0, ITIP20::unpauseCall {})?;
+                let r = store(a0, &a);
+                if let Some((o, k)) = akey {
+                    set_tx(o, k)?;
                 }
-                if k == 0 {
-                    reg.set_receive_policy(
-                        orig,
-                        ITIP403Registry::setReceivePolicyCall { senderPolicyId: 1, tokenFilterId: 1, recoveryAuthority: Address::ZERO },
-                    )?;
-                    t.mint(a0, ITIP20::mintCall { to: orig, amount })?;
-                }
-                let (sp, tf) = if r == 1 { (1, 0) } else { (0, 1) };
-                reg.set_receive_policy(
-                    recip,
-                    ITIP403Registry::setReceivePolicyCall { senderPolicyId: sp, tokenFilterId: tf, recoveryAuthority: auth },
-                )?;
-                let memo = B256::from(U256::from(n));
-                if k == 1 {
-                    t.mint_with_memo(a0, ITIP20::mintWithMemoCall { to: recip, amount, memo })?;
-                } else {
-                    t.transfer_with_memo(orig, ITIP20::transferWithMemoCall { to: recip, amount, memo })?;
-                }
-                if paused {
-                    t.pause(a0, ITIP20::pauseCall {})?;
-                }
-                if pol != 1 {
-                    t.change_transfer_policy_id(a0, ITIP20::changeTransferPolicyIdCall { newPolicyId: pol })?;
-                }
-                Ok(())
+                r
             }
             "claim" => ReceivePolicyGuard::new().claim(tl_addr(a[0]), tl_addr(a[1]), bytes_of(&receipts, a[2])),
             "burn_blocked_receipt" => ReceivePolicyGuard::new().burn_blocked_receipt(tl_addr(a[0]), bytes_of(&receipts, a[1])),
             other => panic!("no reference entry point for receive_policy_guard.tl op {other}"),
         })
     }
+}
+
+/// store_blocked through TIP-20: the inbound of receipt nonce max(nonce, 1).
+fn store(a0: Address, a: &[TlU256]) -> Result<(), TempoPrecompileError> {
+    let (amount, r, k) = (from_tl(a[1]), tl_u64(a[2]), tl_u64(a[3]));
+    assert!((r == 1 || r == 2) && k <= 1, "store_blocked takes reason 1..2 and kind 0..1");
+    let n = raw_nonce().max(1);
+    let (orig, recip, auth, _) = inbound(n, k);
+    let mut t = TIP20Token::from_address(TOKEN)?;
+    let mut reg = TIP403Registry::new();
+    let (pol, paused) = (t.transfer_policy_id()?, t.paused()?);
+    if pol != 1 {
+        t.change_transfer_policy_id(a0, ITIP20::changeTransferPolicyIdCall { newPolicyId: 1 })?;
+    }
+    if paused {
+        t.unpause(a0, ITIP20::unpauseCall {})?;
+    }
+    if k == 0 {
+        reg.set_receive_policy(
+            orig,
+            ITIP403Registry::setReceivePolicyCall { senderPolicyId: 1, tokenFilterId: 1, recoveryAuthority: Address::ZERO },
+        )?;
+        t.mint(a0, ITIP20::mintCall { to: orig, amount })?;
+    }
+    let (sp, tf) = if r == 1 { (1, 0) } else { (0, 1) };
+    reg.set_receive_policy(
+        recip,
+        ITIP403Registry::setReceivePolicyCall { senderPolicyId: sp, tokenFilterId: tf, recoveryAuthority: auth },
+    )?;
+    let memo = B256::from(U256::from(n));
+    if k == 1 {
+        t.mint_with_memo(a0, ITIP20::mintWithMemoCall { to: recip, amount, memo })?;
+    } else {
+        t.transfer_with_memo(orig, ITIP20::transferWithMemoCall { to: recip, amount, memo })?;
+    }
+    if paused {
+        t.pause(a0, ITIP20::pauseCall {})?;
+    }
+    if pol != 1 {
+        t.change_transfer_policy_id(a0, ITIP20::changeTransferPolicyIdCall { newPolicyId: pol })?;
+    }
+    Ok(())
 }

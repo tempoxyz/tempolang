@@ -1856,7 +1856,25 @@ equivalent edit; `N=n SEED=s` samples sites, `JOBS` runs them in parallel.
 What a full ledger run leaves, per program, and why each survivor cannot
 be caught: an equivalent edit (no outcome or cell can change) or one the
 reference's state space never reaches. nonce, storage_credits,
-zone_factory, address_registry and current_committee have no survivors.
+zone_factory, address_registry and current_committee have no survivors;
+caught is killed plus rejected, of the mutants that parse.
+
+**configurable_account** (caught 64/68): unreachable: next_hash_invalid
+(lines 76 and 94, dropped or naming the next error), since a config whose
+commitment hashes to 0 is a keccak256 preimage of 0.
+
+**receive_policy_guard** (caught 73/85): receive_policy_guard-T15-1's access
+keys (ENV akey) pin line 102. Equivalent: `<=` on line 75 or 83 (at nonce 1
+both branches check receipt_key[1] and store nonce 2); line 75 made false
+(receipt_key[0] is receipt_key[1], the key being built at max(nonce, 1));
+line 109 dropped (an undecodable receipt has no balance, so line 111 answers
+the same InvalidReceipt). Unreachable: line 74 dropped or naming UnderOverflow
+(store_blocked is pub(crate) and TIP-20 passes only the enums' values); `<`
+on line 82 or naming InvalidClaimAddress (the escrow is at most the token's
+supply, below u128::MAX, so amount never equals max_u256 - escrowed); lines
+95 and 110 dropped or naming the next error (receiver_invalid: the address
+registry never unregisters a master and TIP-20 refuses an inbound to an
+unregistered virtual address, so a stored receipt's recipient resolves).
 
 **signature_verifier** (caught 65/71): equivalent: dropping the tempo_ok
 require of verify_keychain or verify_keychain_admin (lines 87, 105), since
@@ -1896,6 +1914,15 @@ create_token_with_logo's AddressReserved require (lines 66, 82: `>` for
 exactly 1024), a keccak256 search over 54 bits or more. Equivalent:
 create_token_with_logo's `if logo_uri != EMPTY_STRING` made always true
 (line 72), since validate_logo_uri accepts the empty URI.
+
+**tip403_registry** (caught 197/204): tip403_registry-T15-1 opens with the
+checks a draw rarely reaches (gen_tip403_registry.tl's header): policy 2
+before it exists, members removed from a whitelist and a blacklist, a
+compound policy naming the next id. Equivalent: `<=` on lines 98, 113 and
+141 (at counter 2 both branches write policy 2 and leave the counter at 3).
+Unreachable: lines 176 and 191 dropped or naming the next error
+(InvalidPolicyType: from T2 on a record stores only WHITELIST, BLACKLIST or
+COMPOUND; 255 is a pre-T2 record's).
 
 **validator_config** (caught 111/113): unreachable: line 86's require naming
 ValidatorNotFound (validator_count at 2^64 - 1: the shim resets genesis at
@@ -1965,9 +1992,12 @@ bytes32 domain holds every receipt key of nonces 1..=10 and 2^64 - 2 (by
 reason and kind) and the shim keeps their receipts for claim and burn.
 WITNESS: store_blocked's key. ENV nonce moves the nonce back into that
 window (the driver never re-stores an unclaimed receipt); ENV pause and
-black edit the token. Bounds: invalid reasons and kinds cannot reach the
-guard through TIP-20, receiver_invalid needs a master to unregister, and
-spending_limit_exceeded needs an access key: never drawn.
+black edit the token; ENV akey makes an actor's new access key, with a
+one-time pathUSD spending limit, the transaction's key (or the main key
+again), so reroute claims by that recovery authority are metered;
+store_blocked runs with the main key. Bounds: invalid reasons and kinds
+cannot reach the guard through TIP-20, and receiver_invalid needs a master
+to unregister: never drawn.
 
 **configurable_account** (`configurable_account.rs`,
 `gen_configurable_account.tl`). Genesis: the precompile alone. update_config

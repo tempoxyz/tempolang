@@ -10,6 +10,7 @@
 5089 trace fee_manager-T12
 5543 trace fee_manager-T15
 3106 trace tip403_registry-T15
+800 trace tip403_registry-T15-1
 303 trace nonce-T15
 347 trace validator_config-T15
 19020 trace stablecoin_dex-T15
@@ -18,6 +19,7 @@
 318 trace address_registry-T15
 354 trace configurable_account-T15
 549 trace receive_policy_guard-T15
+300 trace receive_policy_guard-T15-1
 208 trace current_committee-T15
 252 trace zone_factory-T15
 5226 trace validator_config_v2-T15
@@ -45,6 +47,9 @@
 3524 mutant r-set-admin-no-auth
 3938 mutant r-create-type-lt
 2462 mutant r-binding-no-set
+1200 mutant r-whitelist-no-remove
+1200 mutant r-admin-exists-gt
+1200 mutant r-compound-next-id
 307 mutant n-no-key-check
 339 mutant n-expiry-lt
 423 mutant n-no-seen-write
@@ -84,6 +89,7 @@
 592 mutant rg-no-authority
 667 mutant rg-claim-ge
 626 mutant rg-no-nonce-write
+600 mutant rg-no-spending-limit
 633 mutant rg-claim-jcc
 615 mutant rg-store-jcc
 500 mutant ca-no-primitive-root
