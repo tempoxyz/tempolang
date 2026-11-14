@@ -1,0 +1,47 @@
+#!/bin/sh
+# ev_run's fused pairs (src-tl/exec/drivers/evm_fuse.tl: fused against
+# unfused on random programs at every gas limit, and fixed vectors; and
+# drivers/evm_pac.tl, the JUMPDEST map with its marks), then
+# each mutant below is applied to a temporary copy of src-tl/exec/evm.tl and
+# the driver, rebuilt against it, must fail: a fused op that skips its gas,
+# a jump that takes a fused mark as a JUMPDEST, a fused jump to a value that
+# is not a JUMPDEST, a JUMPDEST landed on without its gas, and pairs fused
+# past the stack limit.
+#   sh tests/evm/fuse.sh        TL0C selects the compiler (default seed/tlc)
+set -u
+cd "$(dirname "$0")/../.."
+TL0C=${TL0C:-seed/tlc}
+T=${TMPDIR:-/tmp}/tl-evm-fuse.$$
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT
+E=src-tl/exec/evm.tl
+build() {   # build OUT EVM [DRIVER]
+    for f in $(tests/evm/files.sh ${3:-src-tl/exec/drivers/evm_fuse.tl}); do
+        [ "$f" = $E ] && f=$2
+        cat "$f"; printf '\n\034'
+    done | "$TL0C" build0 > "$1" && chmod +x "$1"
+}
+build "$T/ok" $E || { echo "evm_fuse: build failed"; exit 1; }
+out=$("$T/ok" 2>&1) || { echo "evm_fuse FAIL: $out" | head -5; exit 1; }
+echo "$out"
+# the JUMPDEST map with its fused marks against a reference walk
+# (src-tl/exec/drivers/evm_pac.tl)
+build "$T/pac" $E src-tl/exec/drivers/evm_pac.tl || { echo "evm_pac: build failed"; exit 1; }
+"$T/pac" > "$T/pac.out" 2>&1 || { echo "evm_pac FAIL: $(head -3 "$T/pac.out")"; exit 1; }
+cat "$T/pac.out"
+fail=0
+mutant() {  # mutant NAME K FROM TO: FROM's K-th occurrence (one line each) becomes TO
+    awk -v k="$2" -v a="$3" -v b="$4" 'index($0, a) && ++c == k { i = index($0, a); $0 = substr($0, 1, i - 1) b substr($0, i + length(a)) } { print }' $E > "$T/m.tl"
+    if cmp -s $E "$T/m.tl"; then echo "mutant $1: no change (stale)"; fail=1; return; fi
+    if ! build "$T/m" "$T/m.tl"; then echo "mutant $1: does not build"; fail=1; return; fi
+    if "$T/m" > /dev/null 2>&1; then echo "mutant $1: NOT caught"; fail=1; else echo "mutant $1: caught"; fi
+}
+mutant dup_gas 1 'cf_gas = cf_gas - (t2 & EV_M32);' ''
+mutant push_gas 2 'cf_gas = cf_gas - (t2 & EV_M32);' ''
+mutant mark_as_dest 1 'if load8(cf_jd + x) != 1 {' 'if load8(cf_jd + x) == 0 {'
+mutant fused_dest 1 'if d < n && load8(jd + d) == 1 {' 'if d < n {'
+mutant fused_landing_gas 1 'cf_gas = cf_gas - gj;' ''
+mutant jump_landing_gas 2 'cf_gas = cf_gas - gj;' ''
+mutant push_bound 1 's2 <= (t2 >> 40)' '1 == 1'
+mutant dup_bound 1 '|| sp > (t2 >> 40)' ''
+exit $fail
