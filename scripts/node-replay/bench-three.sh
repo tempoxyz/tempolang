@@ -18,8 +18,10 @@
 #    and CPU time (GNU time).
 # 4. zempo-dev replay of B+1..B+N from a copy of zdb0 on the same pinned
 #    core (each block's gas, receipts root, bloom and state root checked).
-#    It fetches each batch of blocks over RPC between executions, so its
-#    time is the sum of its replay-timing phases: execute, state root, write.
+#    It fetches each batch of blocks over RPC between executions, from tempo
+#    node on $W/rdb (which holds them after the import; its --follow points
+#    nowhere, so it serves debug_getRawBlock and syncs nothing), so its time
+#    is the sum of its replay-timing phases: execute, state root, write.
 # 5. Startup and live follow, the three at once for FOLLOW_S seconds with
 #    nothing else running: tempo node --follow on $W/rdb (at B+N after the
 #    import), zempo's tempo node --follow on its replayed datadir, and the
@@ -97,21 +99,33 @@ if [ ! -e "$W/zdb0.ok" ]; then
   rm -rf "$W/rdb.copy"; touch "$W/zdb0.ok"
 fi
 
-# 3. tl and tempo (bench-later.sh)
-RSS=$W/rss.txt; : > "$RSS"
-W=$W RUNS=${RUNS:-3} CPU=$CPU SNAP=$SNAP TEMPO=$TEMPO RSS=$RSS sh "$R/scripts/node-replay/bench-later.sh" "$TLC" "$N" | sed 's/^/three later /'
+# 3. tl and tempo (bench-later.sh; LATER=0 skips it on a rerun)
+RSS=$W/rss.txt
+if [ "${LATER:-1}" = 1 ]; then
+  : > "$RSS"
+  W=$W RUNS=${RUNS:-3} CPU=$CPU SNAP=$SNAP TEMPO=$TEMPO RSS=$RSS sh "$R/scripts/node-replay/bench-later.sh" "$TLC" "$N" | sed 's/^/three later /'
+fi
 sed 's/^/three /' "$RSS"
 echo "three disk tempo_rdb_mb=$(mb "$W/rdb") tl_snap_mb=$(mb "$W/tl-$B.snap")"
 
-# 4. zempo
+# 4. zempo, its blocks from tempo node on the imported datadir
+"$TEMPO" node --chain mainnet --datadir "$W/rdb" --follow http://127.0.0.1:9 --http --http.addr 127.0.0.1 \
+  --http.port 18645 --http.api eth,debug --port 30333 --discovery.port 30333 --authrpc.port 18651 \
+  --disable-discovery > "$W/src.log" 2>&1 &
+SP=$!
+SRC=http://127.0.0.1:18645
+until curl -sf -m 2 -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"debug_getRawBlock","params":["'"$(printf '0x%x' "$LAST")"'"]}' "$SRC" | grep -q '"result":"0x'; do
+  kill -0 "$SP" 2> /dev/null || { echo "three: tempo source node exited" >&2; tail -3 "$W/src.log" >&2; exit 1; }; sleep 1
+done
 rm -rf "$W/zdb1"; cp -a "$W/zdb0" "$W/zdb1"
 /usr/bin/time -o "$W/zr.time" -f "maxrss_kb=%M user_s=%U sys_s=%S wall_s=%e" \
-  taskset -c "$CPU" "$ZD" replay --datadir "$W/zdb1" --rpc "$RPC" --to "$LAST" --report 10000 --timings 1 > "$W/zr.log" 2>&1 \
+  taskset -c "$CPU" "$ZD" replay --datadir "$W/zdb1" --rpc "$SRC" --to "$LAST" --report 10000 --timings 1 > "$W/zr.log" 2>&1 \
   || { echo "three: zempo replay failed" >&2; tail -3 "$W/zr.log" >&2; exit 1; }
 grep -q "replay: done at $LAST: $N blocks" "$W/zr.log" || { echo "three: zempo replay did not reach $LAST" >&2; tail -2 "$W/zr.log" >&2; exit 1; }
 awk '/replay-timing:/ { n++; g += $(NF-4); x += $(NF-2); r += $(NF-1); w += $NF }
   END { printf "three zempo_replay blocks=%d gas=%d execute_ms=%d root_ms=%d write_ms=%d total_ms=%d\n", n, g, x / 1000, r / 1000, w / 1000, (x + r + w) / 1000 }' "$W/zr.log"
 echo "three zempo_replay $(cat "$W/zr.time") disk_mb=$(mb "$W/zdb1")"
+kill "$SP"; wait "$SP" 2> /dev/null || :
 
 # 5. startup and live follow
 [ "$FOLLOW_S" != 0 ] || exit 0
