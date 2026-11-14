@@ -1170,7 +1170,9 @@ same error.
   input and writes only the output and memory the driver reserved
   (`arena_alloc`, bump-only). No core file uses `syscall6`, `argv`, `argc`,
   `mmap`, `mprotect`, `exit`, `read`, `write`, clocks or randomness
-  (`tests/spf/purity.sh`); there is no JIT (`pc_nojit.tl` replaces
+  (`tests/spf/purity.sh`), and `call2` only through a generated-code entry
+  global no core file assigns (the shared crypto's `*_jit.tl` hooks, which
+  stay 0, so the tl0 path runs); there is no JIT (`pc_nojit.tl` replaces
   `exec/pc_jit.tl`), disk store or JSON. `rt_core.tl` stands in for `rt.tl`
   (`rt_fatal` traps). The core reuses `src-tl/exec/`, `src-tl/crypto/` and
   `src-tl/store/` by listing their files.
@@ -1286,6 +1288,8 @@ check and the assembler unit tests, then every fixture, and prints
 `spf: N/M fixtures pass`. `tests/spf/privacy/run.sh` checks the privacy crypto
 against FIPS-197, GCM and zones vectors, and `src-tl/spf/drivers/trie_test.sh`
 checks the trie and header code against zones' `StatelessSparseTrie`.
+`tests/spf/drivers.sh` builds the lane drivers in `src-tl/spf/drivers` and runs
+the self-contained ones. CI runs all four as `scripts/test.sh`'s `spf` group.
 
 To regenerate every fixture (deterministic: two runs give identical bytes):
 

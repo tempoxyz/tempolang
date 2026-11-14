@@ -45,6 +45,7 @@ jobs:
           - { name: store 1/2 sync_bench fin_follow, group: "store,sync_bench,fin_follow", shard: 1/2 }
           - { name: store 2/2, group: store, shard: 2/2 }
           - { name: tlnet, group: tlnet, shard: "" }
+          - { name: spf, group: spf, shard: "" }
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@763efe11a9d8333bcbf0bb2f5ab80f21961c48fd # 2026-11-02T08-44-18Z-763efe11

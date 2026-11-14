@@ -43,3 +43,19 @@ fn ztx_call_input(i: u64) -> u64 {
 fn ztx_call_input_len(i: u64) -> u64 {
     return 0;
 }
+
+// Call scopes (none in the probe scripts: ztx_ka_calls_n stays 0).
+var ztx_ka_rule_nrecip: u64;
+
+fn ztx_ka_call(i: u64, target_w: u64) -> u64 {
+    return 0;
+}
+
+fn ztx_ka_rule(i: u64, j: u64) -> u64 {
+    ztx_ka_rule_nrecip = 0;
+    return 0;
+}
+
+fn ztx_ka_recipient(i: u64, j: u64, k: u64, w: u64) -> u64 {
+    return 0;
+}

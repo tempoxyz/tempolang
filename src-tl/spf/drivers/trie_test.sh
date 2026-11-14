@@ -7,7 +7,7 @@
 #    on random, sparse and adversarial witnesses, and TempoHeader decode / encode / hash_slow.
 #    Regenerate: copy zones' Cargo.lock next to trie_vecgen/Cargo.toml, cargo build --release -j2,
 #    then (spfvec trie N SEED; spfvec adv N SEED; spfvec header N SEED) | gzip > trie_vec.txt.gz.
-# 2. trie_input: every tests/spf/fixtures/*.spfw except malformed_* parses, its parent header
+# 2. trie_input: every $FX/*.spfw (default tests/spf/fixtures) except malformed_* parses, its parent header
 #    re-encodes to its bytes, every strict prefix and the file plus one byte are MalformedInput.
 set -uo pipefail
 if [ -z "${TLC:-}" ]; then TLC=tests/spf/tlc.sh; fi
@@ -21,7 +21,7 @@ r=$(zcat $S/spf/drivers/trie_vec.txt.gz | $T/trie_mpt)
 echo "trie vectors: $(echo "$r" | tail -1)"
 echo "$r" | tail -1 | grep -q ' fail 0$' || { echo "$r" | head -20; fail=1; }
 n=0; bad=0
-for f in tests/spf/fixtures/*.spfw; do
+for f in "${FX:-tests/spf/fixtures}"/*.spfw; do
     [ -e "$f" ] || continue
     name=$(basename "$f" .spfw)
     out=$($T/trie_input < "$f")

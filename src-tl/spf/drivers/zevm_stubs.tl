@@ -25,9 +25,23 @@ const SH_BLOB_GAS_USED = 72;
 const SH_EXCESS_BLOB_GAS = 80;
 const SH_SIZE = 808;
 const SH_HAS_BASE_FEE = 1;
+const SH_HAS_BLOB_GAS_USED = 4;
 const SH_HAS_EXCESS_BLOB_GAS = 8;
 
 var spi_cfg: u64;
+// No blob schedule (reth's None), so zevm never prices blobs: assemble.tl's
+// blob fee helpers are never reached.
+fn scfg_blob_params(t: u64) -> u64 {
+    return 0;
+}
+var sa_fee_lo: u64;
+var sa_fee_hi: u64;
+fn sa_next_excess(bp: u64, excess: u64, used: u64, base_fee: u64) -> u64 {
+    return 0;
+}
+fn sa_blob_fee(bp: u64, excess: u64) -> u64 {
+    return 0;
+}
 var spi_cfg_len: u64;
 var zt_blk: u64;
 fn spi_blk(i: u64) -> u64 {
