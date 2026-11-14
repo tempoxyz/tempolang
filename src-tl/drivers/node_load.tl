@@ -45,11 +45,11 @@
 // another sender, so no two are equal. Priority fee 0, max fee <max fee>,
 // gas limit <gas>; 0x76 signatures are 65 bytes r || s || 27 + parity.
 
-const LD_MAXK = 256;
+const LD_MAXK = 1024;
 var ld_key: [u64; LD_MAXK];     // arena: private key (32 bytes)
 var ld_addr: [u64; LD_MAXK];    // arena: address (20 bytes)
 var ld_nonce: [u64; LD_MAXK];
-var ld_nk: [u64; 1280];         // 2D nonces: [k * 5 + j], j = 1..4
+var ld_nk: [u64; 5120];         // 2D nonces: [k * 5 + j], j = 1..4
 var ld_fresh: [u64; LD_MAXK];
 var ld_akey: [u64; LD_MAXK];    // arena: access key (32 bytes), 0 = none
 var ld_aaddr: [u64; LD_MAXK];   // arena: its address (20 bytes)

@@ -20,8 +20,9 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
-#              store, val_full, sync_bench, fin_follow, spf; tlnet runs only when named (its
-#              five validators run for minutes: CI gives it its own job)
+#              store, val_full, sync_bench, fin_follow, spf; tlnet and rpconly run only when named
+#              (their validators run for minutes; tlnet also runs rpconly,
+#              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
 #              traces and mutants (tests/oracle/run.sh), both balanced by
 #              scripts/weights/, and of store's checks (tests/store/run.sh)
@@ -571,6 +572,15 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
   fi
+fi
+
+# Transactions sent only to a tempolang validator's RPC land in its blocks
+# on a devnet of five tempo v1.18.3 validators (tests/node/rpconly/run.sh,
+# scripts/mixnet/rpc-only.sh); it downloads the tempo release, so it runs
+# only when named, or with tlnet (CI's tlnet job runs both).
+if [ -f tests/node/rpconly/run.sh ] && case ",${GROUP:-}," in *,rpconly,*|*,tlnet,*) true ;; *) false ;; esac && want rpconly; then
+  if sh tests/node/rpconly/run.sh "$TL0C" > "$T/rpconly.log" 2>&1; then ok "rpconly ($(grep '^rpc-only sent' "$T/rpconly.log"))"; else bad rpconly "$(grep -E 'FAIL|rpc-only' "$T/rpconly.log" | tail -n 3 | tr '\n' ' ')"; fi
+  took rpconly
 fi
 
 # Catch-up over the resolver (tests/node/sync_bench/run.sh): the node at
