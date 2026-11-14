@@ -1199,6 +1199,12 @@ fn main() -> u64 {
         } else if tag == 'W' {
             let wl = get_hex(pc);
             witness_node(pc, wl);
+        } else if tag == 'M' {
+            // M <rlp trie node hex>: a node of the head block's post-state
+            // from upstream's eth_getProof (node/state_store.tl
+            // witness_more), for a proof whose path the witness left
+            let ml = get_hex(pc);
+            witness_more(pc, ml);
         } else if tag == 'F' {
             get_hex(tmp);
         } else if tag == 'G' {

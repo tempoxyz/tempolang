@@ -169,10 +169,17 @@ devnet_dev: rpc parity 11969/11969
 devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
 presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992 rpc_oldest=48965097 trace_oldest=48965097 trace_blocks=1 trace_bytes=9600 trace_code_bytes=24616 rpc_blocks=1 rpc_bytes=7065
-presto_wit: eth_getProof 12/21
-presto_wit: rpc parity 12/21
-presto_wit_call: eth_getProof 12/21
-presto_wit_call: rpc parity 12/21
+presto_wit: eth_getProof 21/21
+presto_wit: rpc parity 21/21
+presto_wit2: summary blocks=1 first=49005803 last=49005803 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=2 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=2 sys=0 dkg_checked=0 boundary_ok=0 gas_used=509674 rpc_oldest=49005803 trace_oldest=49005803 trace_blocks=1 trace_bytes=21720 trace_code_bytes=117032 rpc_blocks=1 rpc_bytes=6831
+presto_wit2: eth_getProof 60/60
+presto_wit2: rpc parity 60/60
+presto_wit_witness_only: eth_getProof 12/21 proof_miss=9
+presto_wit_forged: eth_getProof 12/21 proof_miss=9
+presto_wit2_witness_only: eth_getProof 27/60 proof_miss=33
+presto_wit2_forged: eth_getProof 27/60 proof_miss=33
+presto_wit_call: eth_getProof 21/21
+presto_wit_call: rpc parity 21/21
 devnet_heads: debug_getRawBlock(finalized) 10/10
 devnet_heads: debug_getRawBlock(latest) 10/10
 devnet_heads: debug_getRawBlock(pending) 120/120

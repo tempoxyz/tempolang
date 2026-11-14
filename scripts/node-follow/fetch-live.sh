@@ -16,6 +16,14 @@
 #      state root, through node/fetch_witness.sh, fetch_state.sh and
 #      fetch_witness_fix.sh, keeping B/T/F/A/S/W/R; needs TLC and the
 #      crypto sources as scripts/node-witness/fetch-recent.sh).
+#      PROOFS (with WITNESS=1): a file the follower's proof_miss lines are
+#      appended to (scripts/node-follow/run.sh does): before each poll,
+#      the new ones at the last block sent are asked upstream
+#      (scripts/node-witness/fetch-proofs.sh) and their nodes sent as M
+#      lines, so the follower's eth_getProof answers them from then on;
+#      and after each batch the last PROOFS_KEEP (default 64) distinct
+#      missed address/key sets are asked again at its last block, so a
+#      key a client keeps asking for proves at every new head.
 # Reorgs: before each batch the parent hash of the next block is checked
 # against the hash this script last emitted for the block before it; on a
 # mismatch it walks back to the newest block whose hash still matches and
@@ -67,6 +75,21 @@ fins() {
       | if (.result.certificate // null) != null then "\(.id) \(.result.certificate) \(.result.block.header.parentHash)" else "\(.id) - -" end'
 }
 seen() { if [ -f "$H/$1" ]; then cat "$H/$1"; else echo none; fi; }
+PROOFS=${PROOFS:-}; PSEEN=0; LAST=; : > "$H/want"
+FP=$D/../../scripts/node-witness/fetch-proofs.sh
+proofs() { # the new proof_miss lines: remembered, and those at LAST asked now
+  [ -n "$PROOFS" ] && [ -f "$PROOFS" ] && [ -n "$LAST" ] || return 0
+  pn=$(wc -l < "$PROOFS"); [ "$pn" -gt "$PSEEN" ] || return 0
+  sed -n "$((PSEEN + 1)),${pn}p" "$PROOFS" > "$H/new"; PSEEN=$pn
+  sed 's/^proof_miss //' "$H/new" | jq -c '.params[0:2]' 2> /dev/null | cat "$H/want" - | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) if (!s[l[i]]++) o[++n] = l[i]; for (i = (n < K ? n : K); i > 0; i--) print o[i] }' K="${PROOFS_KEEP:-64}" > "$H/want2"
+  mv "$H/want2" "$H/want"
+  grep -F ",\"$(printf '0x%x' "$LAST")\"]}" "$H/new" | sh "$FP" "$RPC" || echo "fetch: upstream proofs failed" >&2
+}
+again() { # every remembered miss at LAST
+  [ -s "$H/want" ] && [ -n "$LAST" ] || return 0
+  jq -c --arg b "$(printf '0x%x' "$LAST")" '{jsonrpc: "2.0", id: 1, method: "eth_getProof", params: (. + [$b])}' "$H/want" |
+    sh "$FP" "$RPC" || echo "fetch: upstream proofs failed" >&2
+}
 if [ "$FIRST" = head ]; then NEXT=$(head_num); else NEXT=$FIRST; fi
 END=0; if [ "$COUNT" -gt 0 ]; then END=$((NEXT + COUNT)); fi
 HELD=
@@ -75,6 +98,7 @@ if [ "$FIN" = 1 ]; then
   echo "K $(field_of "$KB" extraData | sed 's/^0x//')"
 fi
 while [ "$END" = 0 ] || [ "$NEXT" -lt "$END" ]; do
+  proofs
   N=$BATCH
   if [ "$END" != 0 ] && [ $((NEXT + N)) -gt "$END" ]; then N=$((END - NEXT)); fi
   if [ "$FIN" = 1 ]; then
@@ -127,5 +151,7 @@ while [ "$END" = 0 ] || [ "$NEXT" -lt "$END" ]; do
   fi
   awk '$1 == "B" { print $2, $3 }' "$H/batch" | while read -r b h; do printf '%s' "$h" > "$H/$b"; rm -f "$H/$((b - 1100))"; done
   cat "$H/batch"
+  LAST=$(awk '$1 == "B" { n = $2 } END { print n }' "$H/batch")
+  again
   NEXT=$((NEXT + N))
 done

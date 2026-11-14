@@ -13,6 +13,23 @@ fn rpc_sim_missed() -> u64 {
     return wt_missing > ws_beg_miss;
 }
 
+// An M line (drivers/node_follow.tl): one RLP trie node of the head
+// block's post-state that upstream's eth_getProof returned
+// (scripts/node-witness/fetch-proofs.sh) for a path the block's witness
+// did not carry. It only joins the witness table (node/witness.tl), keyed
+// by each node's keccak: a trie reaches a node only through the hash its
+// parent holds, from the post-state root node/rpc_proof_sparse.tl checks
+// against the block header, so a node that is not the block's state is
+// never read.
+var ws_more_n: u64;           // M lines read
+
+fn witness_more(p: u64, n: u64) -> u64 {
+    ws_init();
+    wt_add(p, n);
+    ws_more_n = ws_more_n + 1;
+    return 0;
+}
+
 fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
     sv_init();
     let a = sv_find(a20);

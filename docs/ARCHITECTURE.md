@@ -1115,8 +1115,23 @@ trie, which `state_store.tl` keeps after the block's state_root (the parent
 trie of its W lines with the block's writes applied, until the next block
 opens): every account and slot the head block touched
 proves exactly, and so does an absent key whose path ends inside revealed
-nodes; a path into a node the witness did not carry, or a follower without
-W lines, answers "state unavailable", and so does an older block. A
+nodes. A path into a node the witness did not carry answers "state
+unavailable" and prints `proof_miss <eth_getProof request>` (the address
+and keys as words, at the block's number); the fetcher asks upstream the
+same request (`scripts/node-witness/fetch-proofs.sh`) and sends every node
+of the answer back as `M <rlp node>` lines, which only join the witness
+table: it is keyed by keccak, so a node is read only through the hash its
+parent holds, from the post-state root, which the proof seam checks
+against the head header's state root before serving anything (a forged or
+foreign node is never reached). Live, `scripts/node-follow/run.sh`
+(WITNESS=1) tees the misses to fetch-live.sh (PROOFS), which answers the
+ones at its last block before its next poll and asks the last 64 distinct
+missed address/key sets again after every batch, so a key a client keeps
+asking for proves at each new head: on mainnet, every answer the follower
+served matched rpc.tempo.xyz at the same block (13 of 16 asks of two
+untouched accounts; the other 3 were a new key's first asks, -32000 until
+the fetcher's round trip). A follower without W lines answers "state
+unavailable", and so does an older block. A
 simulated block (eth_call, estimateGas, the pool's checks: parent root 0
 on the block after the kept one) leaves that trie in place: its nodes go
 above a mark that state_abort returns to, so proofs still answer after it
@@ -1124,10 +1139,17 @@ above a mark that state_abort returns to, so proofs still answer after it
 cannot execute this call" when the run read state the witness did not
 carry (it used to read as zero, and the call's null parent root crashed
 the witness build). `presto_wit` checks it on a mainnet
-block against rpc.tempo.xyz (12 of 21 match: all 9 touched accounts with
-their slots and 3 empty-storage probes; the other 9 are absent keys whose
-paths end in subtries no witness of the block carried, which only more
-proof data from upstream could answer).
+block against rpc.tempo.xyz: 21 of 21 match (from the witness alone 12:
+all 9 touched accounts with their slots and 3 empty-storage probes; the
+other 9 print proof_miss and prove from upstream's 68 nodes), and
+`presto_wit2` on block 49005803 with 60 probes (its 20 touched accounts
+with three absent slots each, 20 untouched or absent accounts with five
+slots each): 60 of 60 (27 from the witness alone; 33 misses, 258 upstream
+nodes, about 1 s for their one batch to rpc.tempo.xyz). Both also run
+without M lines and with every M node's last byte changed, which must
+give the witness-only counts. On the hosted Hand a proof costs about
+75 us (6000 of presto_wit2's requests, 4.5 keys each, in 0.44 s after
+the import) and an M line about 2 us.
 `scripts/node-rpc/proof_queries.sh` writes the requests for a chain's head
 (every account and slot its blocks touched with absent slots, absent
 accounts, key forms, block tags and errors); `tests/node/rpc`'s devnet_dev

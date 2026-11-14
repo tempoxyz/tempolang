@@ -566,6 +566,7 @@ var ws_first: u64;            // the next W line is the block's root node
 var ws_have: u64;
 var ws_wroot: u64;            // 32: root of the first W line
 var ws_parent: u64;           // 32: the parent state root
+var ws_post_root: u64;        // 32: ws_post's root (rpc_proof_sparse.tl checks it against the header)
 var ws_ptrie: u64;            // parent trie node id
 var ws_key: u64;              // 64 nibbles
 var ws_skey: u64;             // 64 nibbles
@@ -596,6 +597,7 @@ fn ws_init() -> u64 {
     wt_init();
     ws_wroot = arena_alloc(32);
     ws_parent = arena_alloc(32);
+    ws_post_root = arena_alloc(32);
     ws_key = arena_alloc(64);
     ws_skey = arena_alloc(64);
     ws_buf = arena_alloc(256);
@@ -1037,6 +1039,7 @@ fn ws_root(out32: u64) -> u64 {
         return IF_UNAVAILABLE;
     }
     ws_post = root;
+    mem_copy(ws_post_root, out32, 32);
     ws_post_gen = ws_gen;
     ws_post_ok = 1;
     return IF_OK;
