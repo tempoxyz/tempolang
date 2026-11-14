@@ -63,7 +63,9 @@ var sn_lpath: u64;     // arena 4096: the snapshot to load
 var sn_scr: u64;       // arena 256
 var sn_stat: u64;      // arena 256: struct stat
 var sn_epoch_len: u64; // from the last snap_load
-var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root yoff ";
+var sn_par: u64;       // the U line's workers: tries built in that many processes
+var sn_split: u64;     // and its split size (0: the default)
+var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root yoff trie_us workers ";
 var sn_keep: u64;      // P's keep flag: each snapshot to <path>.<number> (2: deltas)
 var sn_plen: u64;      // the length of P's path
 var sn_yoff: u64;      // a Y file's offset after the last block, plus 1 (0: none)
@@ -589,6 +591,9 @@ fn snap_load() -> u64 {
             return sn_bad(num);
         }
         let k = load64(p + acc - 8);
+        if sn_par > 1 {
+            st_load_count(a, k);
+        }
         if acc == SN_ACC {
             st_load_cc(a, p + 104);
         }
@@ -668,9 +673,14 @@ fn snap_load() -> u64 {
         return sn_bad(num);
     }
     sf_gen = 0;
+    let t1 = fol_now_us();
+    st_par_w = sn_par;
+    st_par_split = sn_split;
     st_load_done(num);
+    st_par_w = 0;
     let root = sn_scr + 64;
     state_root(root);
+    let tt = fol_now_us() - t1;
     let ok = st_eq(root, h + 296, 32);
     sn_apply_header(h, ok);
     sn_word(1);
@@ -681,6 +691,10 @@ fn snap_load() -> u64 {
     sn_kv(5, nc);
     sn_kv(2, size);
     sn_kv(6, fol_now_us() - t0);
+    sn_kv(14, tt);
+    if sn_par > 1 {
+        sn_kv(15, sn_par);
+    }
     sn_root(h + 296);
     put(' ');
     sn_word(7);

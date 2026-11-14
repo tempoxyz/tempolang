@@ -1438,15 +1438,20 @@ fn main() -> u64 {
                 snap_track_begin();
             }
         } else if tag == 'U' {
-            // U <path>: resume from a snapshot instead of the genesis (no
-            // G / block 0 lines); its state root must match its header
-            // (snapshot_root=ok) or the run stops (exit 9). The next R line
-            // is the snapshot block's child.
+            // U <path> [workers [split]]: resume from a snapshot instead of the
+            // genesis (no G / block 0 lines); its state root must match its
+            // header (snapshot_root=ok) or the run stops (exit 9). The next
+            // R line is the snapshot block's child. workers > 1 builds the
+            // storage tries in that many forked processes (store/state.tl
+            // st_compact_par; an account with split slots or more, 65536 by
+            // default, as 16 subtries); the state is the same.
             if inited == 0 {
                 imp_init(chain);
                 inited = 1;
             }
             snap_get_path(1);
+            sn_par = get_dec();
+            sn_split = get_dec();
             if snap_load() != 0 {
                 exit(9);
             }
