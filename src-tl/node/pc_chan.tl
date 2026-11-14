@@ -171,9 +171,61 @@ fn ch_desc_ok(inp: u64) -> u64 {
     return np_arg_addr_ok(inp, 0) && np_arg_addr_ok(inp, 1) && np_arg_addr_ok(inp, 2) && np_arg_addr_ok(inp, 3) && np_arg_addr_ok(inp, 5);
 }
 
-// A uint96 argument word: upper 20 bytes zero.
+// A uint96 argument word: upper 20 bytes zero (from T11; before it the
+// word was truncated by ch_canon).
 fn ch_u96_ok(inp: u64, i: u64) -> u64 {
+    if gas_tempo < TEMPO_T11 {
+        return 1;
+    }
     return hd_iszero(np_arg(inp, i), 20);
+}
+
+// Before T11 alloy decodes without validation: an address keeps its low 20
+// bytes and a uint96 its low 12, and Rust re-encodes them clean into the
+// channel-id preimage, the digest, events, storage and echoed descriptors.
+// The static head words of sel are copied to ch_cin with those high bytes
+// zeroed (bit i of am: address word i, of um: uint96 word i), so every
+// raw-word use reads the decoded value; dynamic bytes stay at ch_raw.
+var ch_cin: u64;
+var ch_raw: u64;
+
+fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
+    ch_raw = inp;
+    let nw = 0;
+    let am = 0;
+    let um = 0;
+    if sel == 0xdc48471e || sel == 0x675402e5 || sel == 0x97fb5104 || sel == 0x73b57f74 || sel == 0x41e2c664 || sel == 0xeef95313 || sel == 0x185eeeac {
+        nw = 7;
+        am = 0x2f;                             // payer, payee, operator, token, signer
+        if sel == 0xdc48471e { nw = 8; um = 0x80; }
+        if sel == 0x97fb5104 { nw = 8; um = 0x80; }
+        if sel == 0x73b57f74 { nw = 9; um = 0x180; }
+    } else if sel == 0xedc53b00 {
+        nw = 6;
+        am = 0x27;                             // payee, operator, token, signer
+        um = 0x08;                             // deposit
+    } else if sel == 0xf3b349e8 {
+        nw = 2;
+        um = 0x02;
+    }
+    if nw == 0 || gas_tempo >= TEMPO_T11 || n < 4 + 32 * nw {
+        return inp;
+    }
+    if ch_cin == 0 {
+        ch_cin = arena_alloc(4 + 32 * 10);
+    }
+    hd_copy(ch_cin, inp, 4 + 32 * nw);
+    let i = 0;
+    while i < nw fuel 10 {
+        if (am >> i) & 1 {
+            hd_zero(ch_cin + 4 + 32 * i, 12);
+        }
+        if (um >> i) & 1 {
+            hd_zero(ch_cin + 4 + 32 * i, 20);
+        }
+        i = i + 1;
+    }
+    return ch_cin;
 }
 
 // compute_channel_id_inner over 7 words at w7 into ch_id.
@@ -405,7 +457,7 @@ fn ch_digest(id32: u64, cum32: u64, out32: u64) -> u64 {
 // validate_voucher: the signature (bytes argument at head index si) over
 // (ch_id, cum32) must recover the expected signer.
 fn ch_voucher(inp: u64, n: u64, si: u64, cum32: u64) -> u64 {
-    if np_arg_bytes(inp, n, si) == 0 {
+    if np_arg_bytes(ch_raw, n, si) == 0 {
         return np_rev_empty();
     }
     let dg = ch_bw(26);
@@ -1175,6 +1227,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_CHAN, inp, n) == 0 {
         return np_rev_empty();
     }
+    inp = ch_canon(inp, n, sel);
     if sel == 0xdc48471e || sel == 0x675402e5 || sel == 0x97fb5104 || sel == 0x73b57f74 || sel == 0x41e2c664 {
         let na = 7;
         if sel == 0xdc48471e { na = 8; }
@@ -1192,10 +1245,10 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         // the whole call decodes before anything runs: the voucher
         // signature's bytes (settle head 8, close head 9) too, even when
         // close skips the voucher
-        if sel == 0x97fb5104 && np_arg_bytes(inp, n, 8) == 0 {
+        if sel == 0x97fb5104 && np_arg_bytes(ch_raw, n, 8) == 0 {
             return np_rev_empty();
         }
-        if sel == 0x73b57f74 && np_arg_bytes(inp, n, 9) == 0 {
+        if sel == 0x73b57f74 && np_arg_bytes(ch_raw, n, 9) == 0 {
             return np_rev_empty();
         }
         let ms = np_mut();
