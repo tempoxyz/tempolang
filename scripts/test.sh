@@ -475,7 +475,8 @@ if [ -f tests/store/run.sh ] && grp store && want store; then
 fi
 
 # The full-state validator offline (tests/node/val_full/run.sh): usage exit,
-# catch-up over 200 pinned devnet blocks, its canaries and propose_match.
+# catch-up over 200 pinned devnet blocks, its canaries, propose_match and the
+# builder over the t15 and mixed devnet runs.
 if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
   if TL0C="$TL0C" sh tests/node/val_full/run.sh "$TL0C" > "$T/val_full.log" 2>&1; then ok "val_full"; else bad val_full "$(tail -n 3 "$T/val_full.log" | tr '\n' ' ')"; fi
   took val_full

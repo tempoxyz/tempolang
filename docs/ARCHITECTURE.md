@@ -460,10 +460,18 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   with gas limits: the block's gas limits sum within its gas limit, and
   those of non-payments (is_payment v1, v2 from T5, v3 from T15) within
   the general gas limit, so no transaction spills into the incentive
-  section. The block is executed over the parent's overlay in build mode
+  section. As tempo's pool offers a sender's transactions only at its next
+  nonce, an entry on the account nonce (all but 0x76 transactions with a
+  nonce key) is taken only at its sender's nonce in the parent state plus
+  the sender's entries already taken: below it the entry is dropped (its
+  nonce was used), above it it waits, and the selection passes over the
+  mempool again (up to 8 times) when an entry taken may be the nonce one
+  waited for. Senders are recovered once per entry and passed to the
+  executions as sender hints. The block is executed over the parent's overlay in build mode
   (import.tl imp_build: no header comparisons, the failing tx's index
   kept): a transaction that does not import (signature, nonce, fee, or
-  one the node cannot execute) is struck, left out and the block executed
+  one the node cannot execute) is struck and the selection made again
+  without it (so a replacement at its nonce is taken), then executed
   again; three strikes drop it. The transactions root, gas used, receipts
   root, logs bloom and state root of the last execution are sealed in, and
   the block is verified like a peer's. tests/node/val_full rebuilds the
@@ -474,6 +482,27 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   an included tx: all 285 proposals, 216 with transactions (241 txs), are
   the Rust-built blocks byte for byte; t15b and t15c give 675 of 675
   (23 with transactions) and 450 of 450 (15).
+  On a mixed devnet (scripts/mixnet/up.sh, a 7-slot localnet at T13
+  with 5 tempo v1.18.3 validators and the tl validator in slot 5) the
+  tempo validators accept its blocks: the tempo pool includes a pending
+  transaction within a block or two, before the feed's copy reaches the
+  tl mempool, so scripts/node-devnet/load.sh with MEMPOOL_OUT signs the
+  sends of half its accounts itself and appends them to the tl
+  validator's mempool file only, as if submitted to the tl node; those
+  land only in blocks the tl validator builds. scripts/mixnet/proposals.sh
+  matches each "P" line against a tempo RPC's chain. In 1200 blocks the
+  tl validator proposed 183 blocks, all finalized as built (77 with
+  transactions, 235 in all, every receipt successful on the tempo
+  nodes), none nullified or replaced; mix.txt.gz and mix_tl.txt in
+  tests/node/val_full pin that run, and the voter driver rebuilds all
+  1200 of its blocks byte for byte. A burst of 300 transactions appended
+  at once, from senders whose earlier transactions were still pending at
+  the same nonces, first cost every stale one an execution: 24 retries,
+  then an empty block too late for its view, nullified (4 proposals
+  replaced, then 8 that failed for want of a verified parent while the
+  validator caught up). With the nonce selection the same burst is two
+  blocks of 252 and 46 transactions, no retry, both finalized with every
+  receipt successful.
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and

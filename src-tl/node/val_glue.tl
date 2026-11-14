@@ -287,6 +287,8 @@ fn node_start(gen: u64) -> u64 {
     let pc = arena_alloc(1048576);
     pr_init();
     nfin_init();
+    // no per-transaction TXG debug lines (every block is executed here)
+    if_txquiet = 1;
     // epoch boundaries write the committee (node_adapter.tl na_committee)
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
