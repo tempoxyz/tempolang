@@ -19,7 +19,7 @@ const EV_MAXDEPTH = 1024;
 const EV_FUEL = 1099511627776;
 
 var evm_unsupported: u64;
-var ev_trace: u64;     // nonzero: print depth pc op gas sp per step (debug drivers)
+var ev_trace: u64;     // 1: print depth pc op gas sp per step (debug drivers); 2: alist.tl's access-list step hook
 var ev_inited: u64;
 var ev_fh: u64;
 var ev_ftop: u64;
@@ -688,19 +688,26 @@ fn ev_run() -> u64 {
         }
         let g = t & EV_M32;
         if cf_gas < g {
+            if ev_trace == 2 {
+                ev_al_step(op);        // alist.tl: the step hook runs before gas
+            }
             return EV_ERR;
         }
         if ev_trace != 0 {
-            put_num(cf_depth);
-            put(' ');
-            put_num(pc);
-            put(' ');
-            put_num(op);
-            put(' ');
-            put_num(cf_gas);
-            put(' ');
-            put_num(cf_sp);
-            put('\n');
+            if ev_trace == 2 {
+                ev_al_step(op);        // alist.tl
+            } else {
+                put_num(cf_depth);
+                put(' ');
+                put_num(pc);
+                put(' ');
+                put_num(op);
+                put(' ');
+                put_num(cf_gas);
+                put(' ');
+                put_num(cf_sp);
+                put('\n');
+            }
         }
         cf_gas = cf_gas - g;
         let sp = cf_sp;
@@ -779,14 +786,19 @@ fn ev_run() -> u64 {
                 } else {
                     cf_sp = sp - 1;
                 }
+                // a bad destination halts with the stack as it was, so the
+                // halt reads as InvalidJump, not a stack underflow
                 if (load64(d + 8) | load64(d + 16) | load64(d + 24)) != 0 {
+                    cf_sp = sp;
                     return EV_ERR;
                 }
                 let x = load64(d);
                 if x >= cf_clen {
+                    cf_sp = sp;
                     return EV_ERR;
                 }
                 if load8(cf_jd + x) == 0 {
+                    cf_sp = sp;
                     return EV_ERR;
                 }
                 cf_pc = x;
@@ -1322,6 +1334,7 @@ fn ev_flow(op: u64) -> u64 {
         let d = ev_a(0);
         cf_sp = cf_sp - 1;
         if ev_jump_ok(d) == 0 {
+            cf_sp = cf_sp + 1;
             return EV_ERR;
         }
         return EV_CONT;
@@ -1335,6 +1348,7 @@ fn ev_flow(op: u64) -> u64 {
             return EV_CONT;
         }
         if ev_jump_ok(d) == 0 {
+            cf_sp = cf_sp + 2;
             return EV_ERR;
         }
         return EV_CONT;
