@@ -24,6 +24,7 @@ receive_policy_guard-T15-1 examples/precompiles/receive_policy_guard.tl 1000 3/3
 current_committee-T15   examples/precompiles/current_committee.tl 4000  1/1
 zone_factory-T15        examples/precompiles/zone_factory.tl      4000  2/2
 validator_config_v2-T15 examples/precompiles/validator_config_v2.tl 4000 11/11
+validator_config_v2-T15-1 examples/precompiles/validator_config_v2.tl 403 11/11
 storage_credits-T15     examples/precompiles/storage_credits.tl   4000  5/5
 tip20_channel_reserve-T15  examples/precompiles/tip20_channel_reserve.tl  4000  7/7
 tip20_channel_reserve-T15-1  examples/precompiles/tip20_channel_reserve.tl  1000  7/7
