@@ -42,6 +42,7 @@ document until it has them.
 | Validator CPU per landed tx at 6,000 tx/s | tl 144 us (0.77 cores) vs tempo 162 us (0.87 cores) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
 | Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
+| Units on the catch-up store, fee collection, resolver certificates and fee amounts; units run from sf_passes | follower 771 sites (from 449), validator 835 (from 495); 11 bug shapes (tests/units reject_*) are compile errors | PR | MERGE | CI on that commit: `tlc check0`'s units line, tests/units |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -287,8 +288,13 @@ return of B from a function of A, 114 a unit declared twice, 115 a plain
 u64 turned into a sealed type outside its validator, 116 a sealed value
 passed on before its 0 (invalid) case was ruled out (it must be a name X
 under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). Struct
-fields are not tracked yet. `tlc check0` ends with "units: D types (S
-sealed), A annotations, C checked sites".
+fields are not tracked yet (the tree has one struct; node records are
+`pv`/`fld` arrays, typed at their accessors). The pass runs from
+`sf_passes` (below) in every function, checked, `@trusted` or `@legacy`
+alike: in a checked function its errors go through `sf_viol`, so `tlc
+check0` lists them with the other violations. `tlc check0` ends with
+"units: D types (S sealed), A annotations, C checked sites (K in checked
+functions)".
 
 Past bugs it rejects (tests/units, run by src-tl/tests/units.run: each
 reject_X.tl is the buggy shape and must stop with its error and line,
@@ -302,6 +308,11 @@ each ok_X.tl the fixed one and must build):
 | a 0x76 tx for another chain was charged and run | #145 | node/handler.tl: hd_aa collects the fee through hd_aa_collect, which takes an `AaChainOk` only hd_chain_ok makes, checked first (115, 116) | reject_aa_chain_late |
 | a certificate sent before its signature verified | (class) | consensus/certs.tl: cct_keep (record and send) takes a `CertOk` only consensus/verify.tl's cwv_cert makes (115) | reject_cert_unverified |
 | gas mixed with timestamps, ms with s, nonces or block numbers | (class) | units, 110 to 113 | reject_units_* (reject_units_nonce_height: a block number stored as a nonce) |
+| a peer's block stored as Finalized on catch-up without its body check | #225 | net/resolver.tl: rv_sy_store takes a slot's `BodyOk` (written with the block by rv_sy_keep or rv_sy_keep_fin, from rv_fin_split's check) and checks it (116) | reject_body_catchup |
+| fees collected for a transaction of another chain | #145 | exec/tx.tl: tempo_tx_pre (handler.tl, the stub, the zone's wrapper) takes tz_apply's checked `ChainOk` (115) | reject_chain_fee |
+| a certificate served to peers that nobody verified | (class) | net/resolver.tl: rv_cert takes a `CertOk`; verify.tl makes one in cwv_cert or cwv_known, which matches bytes cwv_cert or a verified batch checked (the last 64), so val_glue's vg_commit and every forward pass one without a second pairing | reject_cert_unverified |
+| a fee amount, price and token address passed in the wrong order | (class) | exec/abi.tl `AmountW`, `PriceW`, `Addr20` (addresses of words and 20-byte accounts) on handler.tl's fee paths (112) | reject_fee_args |
+| a units error in a checked function lost from check0's report | (class) | units run from sf_passes and report through sf_viol | reject_units_checked (tlc check0) |
 
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before
@@ -312,7 +323,14 @@ CertOk); the validator (scripts/node-devnet/build-validator.sh) has 10
 types (5 sealed, with BodyOk), 68 annotations and 495 checked sites (235
 before). It proves only these units and this type-state: a check inside
 tx_run, hd_aa or rv_body_ok that is wrong or missing, other than the chain
-id, is still caught only by EEST, replay and the oracle.
+id, is still caught only by EEST, replay and the oracle. With the catch-up
+store, fee collection, the resolver's certificates and the fee amounts
+typed (`AmountW`, `PriceW`, `Addr20`), the follower has 12 types (4
+sealed), 124 annotations and 771 checked sites, the validator 13 types (5
+sealed), 131 annotations and 835 checked sites; both ELFs are byte for
+byte the ones built without the fee annotations. None of these sites is in
+a checked function yet ("0 in checked functions"): the node's files are
+`@legacy`, and the meter's checked share is 0.4%.
 
 #### Checks on by default
 
