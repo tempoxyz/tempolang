@@ -579,6 +579,21 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   validator caught up). With the nonce selection the same burst is two
   blocks of 252 and 46 transactions, no retry, both finalized with every
   receipt successful.
+  At a higher rate, scripts/mixnet/load.sh signs in tempolang
+  (drivers/node_load.tl): EIP-1559 TIP-20 transfers and 0x76
+  transactions on the protocol nonce, reused and fresh 2D nonce keys,
+  the expiring nonce key and a non-default fee token, half of the senders
+  only into the tl validators' mempool files. One hour on 4 tempo and 3 tl
+  validators (one shared, overloaded host) at 20 tx/s with five bursts of
+  300 (one in reverse nonce order) and a tl validator restarted mid-burst:
+  19.7 tx/s landed (blocks of up to 230 transactions, 0.47 s apart); of
+  4068 tl proposals 4017 were finalized as built and 48 were nullified,
+  arriving after the view's timeout (no tempo validator refused one; Rust
+  leaders lost 45 views the same way); build time p50 38 ms, p99 under
+  700 ms; the restarted validator finalized again after about 100 s. Every
+  transaction sent to the tempo RPC landed; 93% of the mempool-only ones
+  did, as a candidate's transactions leave the mempool when it is verified
+  and do not come back if that candidate is nullified.
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
