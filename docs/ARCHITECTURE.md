@@ -1368,6 +1368,22 @@ debug_traceTransaction with callTracer, eth_getProof, eth_sendRawTransaction
 of included txs) driven by `drivers/rpc_bench.tl` (a closed loop of C
 kept-alive connections), p50 / p99 per method, mixed and alone.
 
+Encoded answers (`node/rpc_cache.tl`): each stored block's eth_getBlockBy*
+objects (hashes and full), its receipts and its logs are kept as the exact
+bytes the writer produced, in a 1 GiB ring, written on first read and, with
+workers, for the head and as many older blocks as 4 ms allows before each
+generation's fork, so every worker starts with them.
+eth_getTransactionReceipt and eth_getBlockReceipts copy receipts; eth_getLogs
+copies a block's whole log run when unfiltered, skips a block whose logs bloom
+has none of the filter's addresses, and otherwise matches the kept addresses
+and topics without decoding the block. `tests/node/rpc` asks each fixture's
+block, receipt and log requests twice with and without the cache (the `H`
+line's fifth number 1) and requires identical bytes (3748 answers); replaying
+devnet_dev's 1092 such requests 30 times takes 4.1 s with it and 9.8 s
+without (import included). With workers the summary line adds rwp_gens,
+rwp_warm_us, rwp_fork_us and rwp_fork_max_us (per generation: the warm-up,
+the forks, the worst forks).
+
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's
 default is 0): an older block is error 4444, a later one, an unknown hash
