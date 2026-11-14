@@ -51,25 +51,25 @@ var sx_dead: [u8; SX_MAXA];
 var sx_touch: [u8; SX_MAXA];
 var sx_cmask: [u8; SX_MAXA];  // created over pre-existing storage this tx (sx_mask_created)
 var sx_gone: [u8; SX_MAXA];   // deleted by sx_tx_end and not yet written back (node_adapter)
-var sx_n: u64;
+@range(65536) var sx_n: u64;
 @range(140737488355328) var sx_sto: u64;
 @range(140737488355328) var sx_shash: u64;
-var sx_sn: u64;
+@range(524288) var sx_sn: u64;
 @range(140737488355328) var sx_ts: u64;
 @range(140737488355328) var sx_thash: u64;
-var sx_tn: u64;
+@range(2097152) var sx_tn: u64;
 @range(140737488355328) var sx_heap: u64;
-var sx_htop: u64;
+@range(1073741824) var sx_htop: u64;
 @range(140737488355328) var sx_zero: u64;
 var jr_k: [u8; SX_JMAX];
 var jr_a: [u64; SX_JMAX];
 var jr_b: [u64; SX_JMAX];
 @range(140737488355328) var jr_w: u64;
-var jr_n: u64;
+@range(4194304) var jr_n: u64;
 var sx_refund: u64;
 var sx_gen: u64;           // bumped by sx_reset: code addresses are stable within one
 
-fn sx_init() -> u64 {
+@trusted("allocates the state tables from the arena, once") fn sx_init() -> u64 {
     if sx_inited == 1 {
         return 0;
     }
@@ -97,7 +97,7 @@ fn sx_init() -> u64 {
     return 0;
 }
 
-fn sx_wzero(d: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wzero(d: u64) -> u64 {
     store64(d, 0);
     store64(d + 8, 0);
     store64(d + 16, 0);
@@ -113,6 +113,15 @@ fn sx_wzero(d: u64) -> u64 {
     return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
 }
 
+@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wget64(a: u64) -> u64 {
+    return load64(a);
+}
+
+@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wset64(d: u64, v: u64) -> u64 {
+    store64(d, v);
+    return 0;
+}
+
 @total fn sx_mix(x: u64) -> u64 {
     let h = wmul(x ^ (x >> 31), SX_K1);
     h = wmul(h ^ (h >> 29), SX_K2);
@@ -126,17 +135,22 @@ fn sx_wzero(d: u64) -> u64 {
 }
 
 // Bytes on the state heap (code); reset by sx_reset.
-fn sx_halloc(n: u64) -> u64 {
-    let m = (n + 7) / 8 * 8;
-    if sx_htop + m > SX_HEAP {
-        rt_fatal(97);
+@total fn sx_halloc(n: u64) -> u64 {
+    let t = sx_htop;
+    let room = SX_HEAP - t;
+    if n > room {
+        rt_fatal(97); return 0;
     }
-    let a = sx_heap + sx_htop;
-    sx_htop = sx_htop + m;
+    let m = (n + 7) / 8 * 8;
+    if m > room {
+        rt_fatal(97); return 0;
+    }
+    let a = sx_heap + t;
+    sx_htop = SX_HEAP - (room - m);
     return a;
 }
 
-fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
+@trusted("raw byte copy: callers pass an n-byte source and destination") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     while i + 8 <= n fuel 1073741824 {
         store64(d + i, load64(s + i));
@@ -159,33 +173,81 @@ fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
     return sx_weq(sx_addr + 32 * i, w);
 }
 
+// Raw slots and entry fields of the state tables. sx_init allocates
+// sx_ahash, sx_shash and sx_thash with mask + 1 words and sx_sto / sx_ts
+// with SX_MAXS / SX_MAXT entries, so an index the @pre bounds stays inside
+// its table; every caller is checked.
+@trusted("raw load: sx_ahash holds SX_AMASK + 1 words") @pre(h <= SX_AMASK) fn sx_ah(h: u64) -> u64 {
+    return load64(sx_ahash + 8 * h);
+}
+@trusted("raw store: sx_ahash holds SX_AMASK + 1 words") @pre(h <= SX_AMASK) fn sx_ah_set(h: u64, v: u64) -> u64 {
+    store64(sx_ahash + 8 * h, v);
+    return 0;
+}
+@trusted("raw load: sx_shash holds SX_SMASK + 1 words") @pre(h <= SX_SMASK) fn sx_sh(h: u64) -> u64 {
+    return load64(sx_shash + 8 * h);
+}
+@trusted("raw store: sx_shash holds SX_SMASK + 1 words") @pre(h <= SX_SMASK) fn sx_sh_set(h: u64, v: u64) -> u64 {
+    store64(sx_shash + 8 * h, v);
+    return 0;
+}
+@trusted("raw load: sx_thash holds SX_TMASK + 1 words") @pre(h <= SX_TMASK) fn sx_th(h: u64) -> u64 {
+    return load64(sx_thash + 8 * h);
+}
+@trusted("raw store: sx_thash holds SX_TMASK + 1 words") @pre(h <= SX_TMASK) fn sx_th_set(h: u64, v: u64) -> u64 {
+    store64(sx_thash + 8 * h, v);
+    return 0;
+}
+@trusted("raw load: sx_sto holds SX_MAXS entries of SX_SE bytes") @pre(e < SX_MAXS && f < 24) fn sx_ef(e: u64, f: u64) -> u64 {
+    return load64(sx_sto + SX_SE * e + 8 * f);
+}
+@trusted("raw store: sx_sto holds SX_MAXS entries of SX_SE bytes") @pre(e < SX_MAXS && f < 24) fn sx_ef_set(e: u64, f: u64, v: u64) -> u64 {
+    store64(sx_sto + SX_SE * e + 8 * f, v);
+    return 0;
+}
+@trusted("raw load: sx_ts holds SX_MAXT entries of SX_TE bytes") @pre(e < SX_MAXT && f < 10) fn sx_tf(e: u64, f: u64) -> u64 {
+    return load64(sx_ts + SX_TE * e + 8 * f);
+}
+@trusted("raw store: sx_ts holds SX_MAXT entries of SX_TE bytes") @pre(e < SX_MAXT && f < 10) fn sx_tf_set(e: u64, f: u64, v: u64) -> u64 {
+    store64(sx_ts + SX_TE * e + 8 * f, v);
+    return 0;
+}
+
 // index + 1 of the slot for address w, or 0 when it never had one.
-fn sx_lookup(w: u64) -> u64 {
-    let h = sx_ahash_of(w);
-    while 1 fuel 131072 {
-        let e = load64(sx_ahash + 8 * h);
+@total fn sx_lookup(w: u64) -> u64 {
+    let h0 = sx_ahash_of(w) & SX_AMASK;
+    let p = 0;
+    while p < 131072 fuel 131072 {
+        let h = (h0 + p) & SX_AMASK;
+        let e = sx_ah(h);
         if e == 0 {
             return 0;
+        }
+        if e > SX_MAXA {
+            rt_fatal(96); return 0;
         }
         if sx_aeq(e - 1, w) {
             return e;
         }
-        h = (h + 1) & SX_AMASK;
+        p = p + 1;
     }
+    rt_fatal(96);
     return 0;
 }
 
 // The slot for address w, allocated (not live) when new.
 fn sx_slot(w: u64) -> u64 {
-    let h = sx_ahash_of(w);
-    while 1 fuel 131072 {
-        let e = load64(sx_ahash + 8 * h);
+    let h0 = sx_ahash_of(w) & SX_AMASK;
+    let p = 0;
+    while p < 131072 fuel 131072 {
+        let h = (h0 + p) & SX_AMASK;
+        let e = sx_ah(h);
         if e == 0 {
             let i = sx_n;
-            if i == SX_MAXA {
-                rt_fatal(96);
+            if i >= SX_MAXA {
+                rt_fatal(96); return 0;
             }
-            sx_n = sx_n + 1;
+            sx_n = i + 1;
             sx_wcopy(sx_addr + 32 * i, w);
             sx_wzero(sx_bal + 32 * i);
             sx_nonce[i] = 0;
@@ -199,22 +261,26 @@ fn sx_slot(w: u64) -> u64 {
             sx_gone[i] = 0;
             sx_cmask[i] = 0;
             sx_aslot[i] = h;
-            store64(sx_ahash + 8 * h, i + 1);
+            sx_ah_set(h, i + 1);
             tp_miss_acct(i);         // tempo.tl: lazy load from the node state (off in state tests)
             return i;
+        }
+        if e > SX_MAXA {
+            rt_fatal(96); return 0;
         }
         if sx_aeq(e - 1, w) {
             tp_hit_acct(e - 1);      // tempo.tl: retry a failed soft load
             return e - 1;
         }
-        h = (h + 1) & SX_AMASK;
+        p = p + 1;
     }
+    rt_fatal(96);
     return 0;
 }
 
-fn acct_find(w: u64) -> u64 {
+@total fn acct_find(w: u64) -> u64 {
     let e = sx_lookup(w);
-    if e != 0 && sx_live[e - 1] == 1 {
+    if e != 0 && e <= SX_MAXA && sx_live[e - 1] == 1 {
         return e;
     }
     return 0;
@@ -222,6 +288,9 @@ fn acct_find(w: u64) -> u64 {
 
 fn acct_get(w: u64) -> u64 {
     let i = sx_slot(w);
+    if i >= SX_MAXA {
+        rt_fatal(96); return 0;
+    }
     sx_live[i] = 1;
     return i;
 }
@@ -243,7 +312,7 @@ fn acct_get(w: u64) -> u64 {
     return 0;
 }
 
-fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
+@trusted("raw pointer offset: buf + off is inside the caller's buffer") @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
     let a = sx_halloc(n);
     sx_bytes_copy(a, buf + off, n);
     sx_code[i] = a;
@@ -290,67 +359,90 @@ fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
 }
 
 // Entry index + 1 of (acct i, key k) in table t; with create, made (zero) when absent.
+// The storage (t = 0) or transient (t = 1) entry for (account i, key k):
+// index + 1, or 0 when absent and create is 0.
 fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
-    let base = sx_sto;
-    let hash = sx_shash;
-    let mask = SX_SMASK;
-    let es = SX_SE;
     if t == 1 {
-        base = sx_ts;
-        hash = sx_thash;
-        mask = SX_TMASK;
-        es = SX_TE;
+        return sx_tfind(i, k, create);
     }
-    let h = sx_shash_of(i, k) & mask;
-    while 1 fuel 1048576 {
-        let e = load64(hash + 8 * h);
+    return sx_sfind_s(i, k, create);
+}
+
+fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
+    let h0 = sx_shash_of(i, k) & SX_SMASK;
+    let p = 0;
+    while p < 1048576 fuel 1048576 {
+        let h = (h0 + p) & SX_SMASK;
+        let e = sx_sh(h);
         if e == 0 {
             if create == 0 {
                 return 0;
             }
             let n = sx_sn;
-            if t == 1 {
-                n = sx_tn;
-                if n == SX_MAXT {
-                    rt_fatal(95);
-                }
-                sx_tn = sx_tn + 1;
-            } else {
-                if n == SX_MAXS {
-                    rt_fatal(95);
-                }
-                sx_sn = sx_sn + 1;
+            if n >= SX_MAXS {
+                rt_fatal(95); return 0;
             }
-            let a = base + es * n;
-            store64(a, i);
+            sx_sn = n + 1;
+            let a = (sx_sto + SX_SE * n);
+            sx_ef_set(n, 0, i);
             sx_wcopy(a + 8, k);
             sx_wzero(a + 40);
-            if t == 1 {
-                store64(a + 72, h);
-            } else {
-                sx_wzero(a + 72);
-                store64(a + 104, 0);
-                store64(a + 112, h);
-                store64(a + 120, 0);
-            }
-            store64(hash + 8 * h, n + 1);
-            if t == 0 {
-                tp_miss_slot(n);     // tempo.tl: lazy load from the node state
-                if sx_cmask[i] == 1 {
-                    sx_mask_ent(a);
-                }
+            sx_wzero(a + 72);
+            sx_ef_set(n, 13, 0);
+            sx_ef_set(n, 14, h);
+            sx_ef_set(n, 15, 0);
+            sx_sh_set(h, n + 1);
+            tp_miss_slot(n);     // tempo.tl: lazy load from the node state
+            if i < SX_MAXA && sx_cmask[i] == 1 {
+                sx_mask_ent(n);
             }
             return n + 1;
         }
-        let ea = base + es * (e - 1);
-        if load64(ea) == i && sx_weq(ea + 8, k) {
-            if t == 0 {
-                tp_hit_slot(e - 1);  // tempo.tl: retry a failed soft load
-            }
+        if e > SX_MAXS {
+            rt_fatal(95); return 0;
+        }
+        if sx_ef(e - 1, 0) == i && sx_weq((sx_sto + SX_SE * (e - 1)) + 8, k) {
+            tp_hit_slot(e - 1);  // tempo.tl: retry a failed soft load
             return e;
         }
-        h = (h + 1) & mask;
+        p = p + 1;
     }
+    rt_fatal(95);
+    return 0;
+}
+
+@total fn sx_tfind(i: u64, k: u64, create: u64) -> u64 {
+    let h0 = sx_shash_of(i, k) & SX_TMASK;
+    let p = 0;
+    while p < 1048576 fuel 1048576 {
+        let h = (h0 + p) & SX_TMASK;
+        let e = sx_th(h);
+        if e == 0 {
+            if create == 0 {
+                return 0;
+            }
+            let n = sx_tn;
+            if n >= SX_MAXT {
+                rt_fatal(95); return 0;
+            }
+            sx_tn = n + 1;
+            let a = (sx_ts + SX_TE * n);
+            sx_tf_set(n, 0, i);
+            sx_wcopy(a + 8, k);
+            sx_wzero(a + 40);
+            sx_tf_set(n, 9, h);
+            sx_th_set(h, n + 1);
+            return n + 1;
+        }
+        if e > SX_MAXT {
+            rt_fatal(95); return 0;
+        }
+        if sx_tf(e - 1, 0) == i && sx_weq((sx_ts + SX_TE * (e - 1)) + 8, k) {
+            return e;
+        }
+        p = p + 1;
+    }
+    rt_fatal(95);
     return 0;
 }
 
@@ -363,8 +455,11 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
 }
 
 fn sto_set(i: u64, k: u64, v: u64) -> u64 {
-    let e = sx_sfind(0, i, k, 1) - 1;
-    let a = sx_ent(e);
+    let e1 = sx_sfind(0, i, k, 1);
+    if e1 == 0 || e1 > SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    let a = (sx_sto + SX_SE * (e1 - 1));
     sx_wcopy(a + 40, v);
     sx_wcopy(a + 72, v);
     return 0;
@@ -376,35 +471,44 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
         sx_wzero(out);
         return 0;
     }
-    sx_wcopy(out, sx_ent(e - 1) + 40);
+    if e > SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    sx_wcopy(out, (sx_sto + SX_SE * (e - 1)) + 40);
     return 0;
 }
 
-fn sto_count_nonzero(i: u64) -> u64 {
+@total fn sto_count_nonzero(i: u64) -> u64 {
     let c = 0;
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        let a = sx_ent(e);
-        if load64(a) == i && sx_wiszero(a + 40) == 0 {
-            c = c + 1;
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        let a = (sx_sto + SX_SE * e);
+        if sx_ef(e, 0) == i && sx_wiszero(a + 40) == 0 {
+            if c < SX_MAXS {
+                c = c + 1;
+            }
         }
         e = e + 1;
     }
     return c;
 }
 
-fn sto_slot(i: u64, k: u64, key_out: u64, val_out: u64) -> u64 {
+@total fn sto_slot(i: u64, k: u64, key_out: u64, val_out: u64) -> u64 {
     let c = 0;
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        let a = sx_ent(e);
-        if load64(a) == i && sx_wiszero(a + 40) == 0 {
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        let a = (sx_sto + SX_SE * e);
+        if sx_ef(e, 0) == i && sx_wiszero(a + 40) == 0 {
             if c == k {
                 sx_wcopy(key_out, a + 8);
                 sx_wcopy(val_out, a + 40);
                 return 1;
             }
-            c = c + 1;
+            if c < SX_MAXS {
+                c = c + 1;
+            }
         }
         e = e + 1;
     }
@@ -415,9 +519,10 @@ fn sto_slot(i: u64, k: u64, key_out: u64, val_out: u64) -> u64 {
 // tp_miss on, slots never loaded live in the node state (tempo.tl).
 fn sx_has_storage(i: u64) -> u64 {
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        let a = sx_ent(e);
-        if load64(a) == i && sx_wiszero(a + 40) == 0 {
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        let a = (sx_sto + SX_SE * e);
+        if sx_ef(e, 0) == i && sx_wiszero(a + 40) == 0 {
             return 1;
         }
         e = e + 1;
@@ -425,26 +530,29 @@ fn sx_has_storage(i: u64) -> u64 {
     return tp_miss_has_storage(i);
 }
 
-fn sx_tclear() -> u64 {
+@total fn sx_tclear() -> u64 {
     let e = 0;
-    while e < sx_tn fuel SX_MAXT {
-        store64(sx_thash + 8 * load64(sx_tent(e) + 72), 0);
+    let en = sx_tn;
+    while e < en fuel SX_MAXT {
+        sx_th_set(sx_tf(e, 9) & SX_TMASK, 0);
         e = e + 1;
     }
     sx_tn = 0;
     return 0;
 }
 
-fn sx_reset() -> u64 {
+@total fn sx_reset() -> u64 {
     let i = 0;
-    while i < sx_n fuel SX_MAXA {
-        store64(sx_ahash + 8 * sx_aslot[i], 0);
+    let n = sx_n;
+    while i < n fuel SX_MAXA {
+        sx_ah_set(sx_aslot[i] & SX_AMASK, 0);
         i = i + 1;
     }
     sx_n = 0;
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        store64(sx_shash + 8 * load64(sx_ent(e) + 112), 0);
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        sx_sh_set(sx_ef(e, 14) & SX_SMASK, 0);
         e = e + 1;
     }
     sx_sn = 0;
@@ -452,7 +560,7 @@ fn sx_reset() -> u64 {
     sx_htop = 0;
     jr_n = 0;
     sx_refund = 0;
-    sx_gen = sx_gen + 1;
+    sx_gen = wadd(sx_gen, 1);
     return 0;
 }
 
@@ -471,79 +579,118 @@ fn sx_reset() -> u64 {
 }
 
 fn jr_revert(snap: u64) -> u64 {
-    while jr_n > snap fuel SX_JMAX {
-        jr_n = jr_n - 1;
+    let c = 0;
+    while c < SX_JMAX fuel SX_JMAX {
         let j = jr_n;
+        if j <= snap {
+            return 0;
+        }
+        j = j - 1;
+        jr_n = j;
         let k = jr_k[j];
         let a = jr_a[j];
         let b = jr_b[j];
         let w = jr_w + 32 * j;
         if k == J_BAL {
+            if a >= SX_MAXA {
+                rt_fatal(94); return 0;
+            }
             sx_wcopy(sx_bal + 32 * a, w);
         } else if k == J_NONCE {
+            if a >= SX_MAXA {
+                rt_fatal(94); return 0;
+            }
             sx_nonce[a] = b;
         } else if k == J_CODE {
+            if a >= SX_MAXA {
+                rt_fatal(94); return 0;
+            }
             sx_code[a] = b;
-            sx_clen[a] = load64(w);
+            sx_clen[a] = sx_wget64(w);
         } else if k == J_STO {
-            sx_wcopy(sx_ent(a) + 40, w);
+            if a >= SX_MAXS {
+                rt_fatal(94); return 0;
+            }
+            sx_wcopy((sx_sto + SX_SE * a) + 40, w);
         } else if k == J_TSTO {
-            sx_wcopy(sx_tent(a) + 40, w);
+            if a >= SX_MAXT {
+                rt_fatal(94); return 0;
+            }
+            sx_wcopy((sx_ts + SX_TE * a) + 40, w);
         } else if k == J_WARMA {
+            if a >= SX_MAXA {
+                rt_fatal(94); return 0;
+            }
             sx_warm[a] = 0;
         } else if k == J_WARMS {
-            store64(sx_ent(a) + 104, 0);
+            if a >= SX_MAXS {
+                rt_fatal(94); return 0;
+            }
+            sx_ef_set(a, 13, 0);
         } else if k == J_LIVE {
+            if a >= SX_MAXA {
+                rt_fatal(94); return 0;
+            }
             sx_live[a] = b & 1;
-            sx_new[a] = b >> 1;
+            sx_new[a] = (b >> 1) & 1;
         } else if k == J_DEAD {
+            if a >= SX_MAXA {
+                rt_fatal(94); return 0;
+            }
             sx_dead[a] = 0;
         } else if k == J_TOUCH {
+            if a >= SX_MAXA {
+                rt_fatal(94); return 0;
+            }
             sx_touch[a] = 0;
         } else if k == J_REFUND {
             sx_refund = b;
         } else if k == J_CMASK {
+            if a >= SX_MAXA {
+                rt_fatal(94); return 0;
+            }
             sx_unmask(a, 0);
         } else if k == J_CC {
             tp_cc_undo(a, b, w);
         }
+        c = c + 1;
     }
     return 0;
 }
 
 // ---- journaled setters (used while a transaction runs) ----
 
-@pre(i < SX_MAXA) fn sx_set_bal(i: u64, w: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_set_bal(i: u64, w: u64) -> u64 {
     let jw = jr_push(J_BAL, i, 0);
     sx_wcopy(jw, sx_bal + 32 * i);
     sx_wcopy(sx_bal + 32 * i, w);
     return 0;
 }
 
-@pre(i < SX_MAXA) fn sx_set_nonce(i: u64, n: Nonce) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_set_nonce(i: u64, n: Nonce) -> u64 {
     jr_push(J_NONCE, i, sx_nonce[i]);
     sx_nonce[i] = n;
     return 0;
 }
 
-fn sx_set_code(i: u64, a: u64, n: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_set_code(i: u64, a: u64, n: u64) -> u64 {
     let jw = jr_push(J_CODE, i, sx_code[i]);
-    store64(jw, sx_clen[i]);
+    sx_wset64(jw, sx_clen[i]);
     sx_code[i] = a;
     sx_clen[i] = n;
     return 0;
 }
 
-fn sx_sto_write(e: u64, w: u64) -> u64 {
-    let a = sx_ent(e) + 40;
+@total @pre(e < SX_MAXS) fn sx_sto_write(e: u64, w: u64) -> u64 {
+    let a = (sx_sto + SX_SE * e) + 40;
     let jw = jr_push(J_STO, e, 0);
     sx_wcopy(jw, a);
     sx_wcopy(a, w);
     return 0;
 }
 
-fn sx_t_write(e: u64, w: u64) -> u64 {
-    let a = sx_tent(e) + 40;
+@total @pre(e < SX_MAXT) fn sx_t_write(e: u64, w: u64) -> u64 {
+    let a = (sx_ts + SX_TE * e) + 40;
     let jw = jr_push(J_TSTO, e, 0);
     sx_wcopy(jw, a);
     sx_wcopy(a, w);
@@ -551,7 +698,7 @@ fn sx_t_write(e: u64, w: u64) -> u64 {
 }
 
 // Marks account i warm; returns 1 when it was cold.
-@pre(i < SX_MAXA) fn sx_warm_acct(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_warm_acct(i: u64) -> u64 {
     if sx_warm[i] == 1 {
         return 0;
     }
@@ -560,17 +707,16 @@ fn sx_t_write(e: u64, w: u64) -> u64 {
     return 1;
 }
 
-fn sx_warm_slot(e: u64) -> u64 {
-    let a = sx_ent(e) + 104;
-    if load64(a) == 1 {
+@total @pre(e < SX_MAXS) fn sx_warm_slot(e: u64) -> u64 {
+    if sx_ef(e, 13) == 1 {
         return 0;
     }
     jr_push(J_WARMS, e, 0);
-    store64(a, 1);
+    sx_ef_set(e, 13, 1);
     return 1;
 }
 
-@pre(i < SX_MAXA) fn sx_make_live(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_make_live(i: u64) -> u64 {
     if sx_live[i] == 1 {
         return 0;
     }
@@ -580,7 +726,7 @@ fn sx_warm_slot(e: u64) -> u64 {
 }
 
 // Created in this transaction (EIP-6780).
-@pre(i < SX_MAXA) fn sx_mark_new(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_mark_new(i: u64) -> u64 {
     jr_push(J_LIVE, i, sx_live[i] | (sx_new[i] << 1));
     sx_live[i] = 1;
     sx_new[i] = 1;
@@ -595,8 +741,9 @@ fn sx_warm_slot(e: u64) -> u64 {
 // self-destruct wipes them all). Each slot's prior values are kept at
 // +128/+160 with the mark at +120; slots loaded later are masked as they
 // load (sx_sfind).
-fn sx_mask_ent(a: u64) -> u64 {
-    store64(a + 120, 1);
+@total @pre(e < SX_MAXS) fn sx_mask_ent(e: u64) -> u64 {
+    let a = (sx_sto + SX_SE * e);
+    sx_ef_set(e, 15, 1);
     sx_wcopy(a + 128, a + 40);
     sx_wcopy(a + 160, a + 72);
     sx_wzero(a + 40);
@@ -604,17 +751,18 @@ fn sx_mask_ent(a: u64) -> u64 {
     return 0;
 }
 
-fn sx_mask_created(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_mask_created(i: u64) -> u64 {
     if sx_cmask[i] == 1 {
         return 0;
     }
     jr_push(J_CMASK, i, 0);
     sx_cmask[i] = 1;
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        let a = sx_ent(e);
-        if load64(a) == i && load64(a + 120) == 0 {
-            sx_mask_ent(a);
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        let a = (sx_sto + SX_SE * e);
+        if sx_ef(e, 0) == i && sx_ef(e, 15) == 0 {
+            sx_mask_ent(e);
         }
         e = e + 1;
     }
@@ -626,13 +774,14 @@ fn sx_mask_created(i: u64) -> u64 {
 // at zero gets its prior value back (it was never committed), one it left
 // non-zero keeps it; originals return to the prior ones either way, so a
 // node write-back sees what changed.
-fn sx_unmask(i: u64, keep: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_unmask(i: u64, keep: u64) -> u64 {
     sx_cmask[i] = 0;
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        let a = sx_ent(e);
-        if load64(a) == i && load64(a + 120) == 1 {
-            store64(a + 120, 0);
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        let a = (sx_sto + SX_SE * e);
+        if sx_ef(e, 0) == i && sx_ef(e, 15) == 1 {
+            sx_ef_set(e, 15, 0);
             if keep == 0 || sx_wiszero(a + 40) {
                 sx_wcopy(a + 40, a + 128);
             }
@@ -643,7 +792,7 @@ fn sx_unmask(i: u64, keep: u64) -> u64 {
     return 0;
 }
 
-@pre(i < SX_MAXA) fn sx_mark_dead(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_mark_dead(i: u64) -> u64 {
     if sx_dead[i] == 1 {
         return 0;
     }
@@ -652,7 +801,7 @@ fn sx_unmask(i: u64, keep: u64) -> u64 {
     return 0;
 }
 
-@pre(i < SX_MAXA) fn sx_touch_j(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_touch_j(i: u64) -> u64 {
     if sx_touch[i] == 1 {
         return 0;
     }
@@ -662,13 +811,13 @@ fn sx_unmask(i: u64, keep: u64) -> u64 {
 }
 
 // sx_refund += d (two's complement, may go negative inside a transaction).
-fn sx_refund_add(d: u64) -> u64 {
+@total fn sx_refund_add(d: u64) -> u64 {
     jr_push(J_REFUND, 0, sx_refund);
     sx_refund = wadd(sx_refund, d);
     return 0;
 }
 
-fn sx_delete(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
     sx_live[i] = 0;
     sx_gone[i] = 1;
     sx_nonce[i] = 0;
@@ -676,9 +825,10 @@ fn sx_delete(i: u64) -> u64 {
     sx_clen[i] = 0;
     sx_wzero(sx_bal + 32 * i);
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        let a = sx_ent(e);
-        if load64(a) == i {
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        let a = (sx_sto + SX_SE * e);
+        if sx_ef(e, 0) == i {
             sx_wzero(a + 40);
             sx_wzero(a + 72);
         }
@@ -688,21 +838,22 @@ fn sx_delete(i: u64) -> u64 {
 }
 
 // Start of a transaction: originals := current, nothing warm, transient cleared.
-fn sx_clear_marks(i: u64) -> u64 {
+@total fn sx_clear_marks(i: u64) -> u64 {
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        let a = sx_ent(e);
-        if load64(a) == i {
-            store64(a + 120, 0);
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        if sx_ef(e, 0) == i {
+            sx_ef_set(e, 15, 0);
         }
         e = e + 1;
     }
     return 0;
 }
 
-fn sx_tx_begin() -> u64 {
+@total fn sx_tx_begin() -> u64 {
     let i = 0;
-    while i < sx_n fuel SX_MAXA {
+    let n = sx_n;
+    while i < n fuel SX_MAXA {
         sx_warm[i] = 0;
         sx_new[i] = 0;
         sx_dead[i] = 0;
@@ -710,10 +861,11 @@ fn sx_tx_begin() -> u64 {
         i = i + 1;
     }
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        let a = sx_ent(e);
+    let en = sx_sn;
+    while e < en fuel SX_MAXS {
+        let a = (sx_sto + SX_SE * e);
         sx_wcopy(a + 72, a + 40);
-        store64(a + 104, 0);
+        sx_ef_set(e, 13, 0);
         e = e + 1;
     }
     sx_tclear();
@@ -728,7 +880,8 @@ fn sx_tx_end() -> u64 {
         tr_state_pre();              // trace.tl
     }
     let i = 0;
-    while i < sx_n fuel SX_MAXA {
+    let n = sx_n;
+    while i < n fuel SX_MAXA {
         if sx_live[i] == 1 {
             if sx_dead[i] == 1 {
                 sx_delete(i);
@@ -739,7 +892,7 @@ fn sx_tx_end() -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < sx_n fuel SX_MAXA {
+    while i < n fuel SX_MAXA {
         if sx_cmask[i] == 1 {
             if sx_live[i] == 1 {
                 sx_unmask(i, 1);
