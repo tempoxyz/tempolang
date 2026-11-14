@@ -30,11 +30,10 @@
 //!   is priced on the coming OP's words).
 //! - apply_limit (one TokenLimit of the authorizing call; the reference's
 //!   apply_key_authorization_restrictions is private) runs the reference's
-//!   authorize_key for (account, key_id) with that one limit under a
-//!   checkpoint, on a blank row of that key, and keeps only the
-//!   spending_limits[limit_key][token] slots it wrote: the reference computes
-//!   period_end and the u128 cap (InvalidSpendingLimit); the rest of the
-//!   checkpoint is reverted.
+//!   authorize_key for (account, key_id) with that one limit on a fresh
+//!   genesis at the current time (a blank row, no ENV account edits), and
+//!   keeps only the spending_limits[limit_key][token] slots it wrote: the
+//!   reference computes period_end and the u128 cap (InvalidSpendingLimit).
 //! - Externs are the reference's verdicts, probed under a reverted
 //!   checkpoint: invalid_parent[a] (authorize_key(a, key 0) answers
 //!   InvalidKeyId, not ZeroPublicKey), retired_root[k] (is_retired_root),
@@ -43,16 +42,20 @@
 //!   InvalidCallScope).
 //! - ENV kinds: genesis (a fresh genesis), restrictions (a = 1: the next
 //!   authorize carries a duplicate token limit; b = 1: a scope beside
-//!   allow-any; both cleared by that authorize).
+//!   allow-any; both cleared by that authorize), account (address a: b = 1
+//!   migrates it, a configuration commitment with the configurable account
+//!   code; 2 a commitment beside other code; 3 contract code without one).
+//!   The verdicts are probed again on a genesis with the same edits, so
+//!   retired_root, invalid_parent and valid_delegate follow them.
 
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, B256, Bytes, U256};
 use tempo_precompiles::{
     ACCOUNT_KEYCHAIN_ADDRESS,
     account_keychain::{
         AccountKeychain, CallScope, KeyRestrictions, SignatureType, TokenLimit, removeAllowedCallsCall,
         revokeKeyCall, setAllowedCallsCall, slots, updateSpendingLimitCall, burnKeyAuthorizationWitnessCall,
     },
-    storage::{StorageCtx, hashmap::HashMapStorageProvider},
+    storage::{ConfigCommitmentWriteGas, StorageCtx, hashmap::HashMapStorageProvider},
 };
 use crate::meta::Program;
 use crate::word::U256 as TlU256;
@@ -114,6 +117,26 @@ pub struct Keychain {
     pub restrict: (bool, bool),
     /// Probed extern verdicts by address: (invalid_parent, retired_root, valid_delegate, scope_invalid).
     pub verdicts: Vec<(bool, bool, bool, bool)>,
+    /// ENV account edits since genesis, in order: (address, mode).
+    pub edits: Vec<(Address, u8)>,
+}
+
+/// ENV account's edit of a's account (inside StorageCtx::enter): 1 a
+/// configuration commitment (the configurable account code with it), 2 a
+/// commitment beside other code, 3 contract code alone.
+fn edit_account(a: Address, mode: u8) -> Result<(), String> {
+    let commit = || {
+        StorageCtx
+            .set_config_commitment(a, B256::repeat_byte(0x5a), ConfigCommitmentWriteGas::Precompile)
+            .map_err(|e| format!("commitment: {e:?}"))
+    };
+    let code = |c: &'static [u8]| StorageCtx.set_code(a, Bytes::from_static(c)).map_err(|e| format!("code: {e:?}"));
+    match mode {
+        1 => commit(),
+        2 => commit().and_then(|()| code(&[0xfe])),
+        3 => code(&[0x60, 0x00]),
+        m => Err(format!("ENV account: no mode {m}")),
+    }
 }
 
 fn genesis(now: u64) -> HashMapStorageProvider {
@@ -164,11 +187,14 @@ fn restrictions(expiry: u64, enforce: bool, limits: Vec<TokenLimit>, scope: bool
     }
 }
 
-fn probe_verdicts(u: &Universe) -> Vec<(bool, bool, bool, bool)> {
+fn probe_verdicts(u: &Universe, edits: &[(Address, u8)]) -> Vec<(bool, bool, bool, bool)> {
     let mut storage = genesis(T0);
     let far = u64::MAX;
     let other = Address::repeat_byte(0x5c);
     StorageCtx::enter(&mut storage, || {
+        for (a, mode) in edits {
+            edit_account(*a, *mode).expect("ENV account edit");
+        }
         u.addrs
             .iter()
             .map(|(a, _)| {
@@ -218,8 +244,8 @@ impl Keychain {
     pub fn new(seed: u64) -> Self {
         let now = T0 + seed % 4096;
         let u = universe();
-        let verdicts = probe_verdicts(&u);
-        Keychain { storage: genesis(now), u, now, restrict: (false, false), verdicts }
+        let verdicts = probe_verdicts(&u, &[]);
+        Keychain { storage: genesis(now), u, now, restrict: (false, false), verdicts, edits: vec![] }
     }
 
     /// (account, key_id) of a universe limit key.
@@ -348,6 +374,18 @@ impl Harness for Keychain {
             "genesis" => {
                 self.storage = genesis(self.now);
                 self.restrict = (false, false);
+                if !self.edits.is_empty() {
+                    self.edits.clear();
+                    self.verdicts = probe_verdicts(&self.u, &[]);
+                }
+                Ok(())
+            }
+            "account" => {
+                let (acct, mode) = (tl_addr(a), from_tl(b));
+                let mode = if mode > U256::from(255) { 0 } else { mode.to::<u8>() };
+                StorageCtx::enter(&mut self.storage, || edit_account(acct, mode))?;
+                self.edits.push((acct, mode));
+                self.verdicts = probe_verdicts(&self.u, &self.edits);
                 Ok(())
             }
             "restrictions" => {
@@ -399,22 +437,22 @@ impl Harness for Keychain {
                 let (account, key) = self.pair_of(a[0]).ok_or("apply_limit: limit_key outside the universe")?;
                 let (token, amount, period) = (ad(1), from_tl(a[2]), u64_arg(a[3])?);
                 let lk = from_tl(a[0]);
+                // The authorizing call, on a blank row of a fresh genesis at
+                // this time (so ENV account's edits cannot fail it): only its
+                // limit slots are kept.
+                let mut scratch = genesis(self.now);
+                let r = StorageCtx::enter(&mut scratch, || {
+                    set_tx(account, Address::ZERO);
+                    let r = AccountKeychain::new().authorize_key(
+                        account,
+                        key,
+                        SignatureType::Secp256k1,
+                        restrictions(u64::MAX, true, vec![TokenLimit { token, amount, period }], false),
+                        None,
+                    );
+                    r.map(|()| (sload(ADDR, limit_slot(lk, token)), sload(ADDR, limit_slot(lk, token) + U256::ONE)))
+                });
                 StorageCtx::enter(&mut self.storage, || {
-                    // The authorizing call, on a blank row, under a checkpoint
-                    // reverted after its limit slots are read.
-                    let r = {
-                        let _g = StorageCtx.checkpoint();
-                        sstore(ADDR, row_slot(account, key), U256::ZERO);
-                        set_tx(account, Address::ZERO);
-                        let r = AccountKeychain::new().authorize_key(
-                            account,
-                            key,
-                            SignatureType::Secp256k1,
-                            restrictions(u64::MAX, true, vec![TokenLimit { token, amount, period }], false),
-                            None,
-                        );
-                        r.map(|()| (sload(ADDR, limit_slot(lk, token)), sload(ADDR, limit_slot(lk, token) + U256::ONE)))
-                    };
                     match r {
                         Ok((s0, s1)) => {
                             sstore(ADDR, limit_slot(lk, token), s0);

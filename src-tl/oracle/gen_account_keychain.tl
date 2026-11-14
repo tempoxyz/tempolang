@@ -1,8 +1,18 @@
 // account_keychain's generator for the live driver (oracle/live.tl's
 // interface). examples/precompiles/account_keychain.tl against
 // AccountKeychain (oracle/src/precompiles/account_keychain.rs).
-// After NEW and UNIVERSE: CELLS (genesis), TIME (T0 + seed % 4096); then per
-// step
+// After NEW and UNIVERSE: CELLS (genesis), TIME (T0 + seed % 4096), then a
+// fixed opening (gk_open) aimed at checks a uniform draw rarely reaches:
+// the verdict externs flipped by ENV account (a sender with an invalid
+// configuration, a delegate with foreign code, a migrated key), delegate
+// grants with a witness over an existing or revoked row, key management
+// under another access key, every edge of the spending paths (an amount of
+// exactly what is left or the cap, the T7 sentinel, rollovers at exactly
+// period_end, refunds at the sentinel, past the cap and past u256, with a
+// zero cap, of a non-origin account) and every op at exactly a key's
+// expiry; then ENV genesis and per step
+//   - one step in 200: ENV account (an address other than zero migrated,
+//     given a commitment beside other code, or contract code), CELLS;
 //   - one step in 300: ENV genesis (keys can be authorized once per account:
 //     revoked rows never come back), CELLS;
 //   - one in 40: ENV restrictions (the next authorize carries a duplicate
@@ -13,7 +23,8 @@
 //     set_transaction_key 2, set_tx_origin 2, apply_limit 5,
 //     burn_key_authorization_witness 2, revoke_key 2, update_spending_limit
 //     4, set_allowed_calls 3, remove_allowed_calls 2, authorize_transfer 7,
-//     authorize_approve 4, refund_spending_limit 3). The key-management ops
+//     authorize_approve 4, refund_spending_limit 3; a spending op's amount
+//     is now and then exactly what its limit has left). The key-management ops
 //     are mostly preceded by set_tx_origin(sender) and set_transaction_key(0)
 //     ops (the handler's transient writes) so they pass ensure_admin_caller;
 //     the spending ops mostly run as the transaction's origin with an
@@ -26,9 +37,9 @@
 // periods.
 
 const GK_NOPS = 13;
-const GK_MSG_LEN = 315;
+const GK_MSG_LEN = 322;
 
-var gk_msgs: [u8; GK_MSG_LEN] = "authorize_keyauthorize_key_with_witnessset_transaction_keyset_tx_originapply_limitburn_key_authorization_witnessrevoke_keyupdate_spending_limitset_allowed_callsremove_allowed_callsauthorize_transferauthorize_approverefund_spending_limitkey_expirykey_revokedtransaction_keytx_originlimit_remaininggenesisrestrictions";
+var gk_msgs: [u8; GK_MSG_LEN] = "authorize_keyauthorize_key_with_witnessset_transaction_keyset_tx_originapply_limitburn_key_authorization_witnessrevoke_keyupdate_spending_limitset_allowed_callsremove_allowed_callsauthorize_transferauthorize_approverefund_spending_limitkey_expirykey_revokedtransaction_keytx_originlimit_remaininggenesisrestrictionsaccount";
 var gk_op: [u64; GK_NOPS];
 var gk_wt: [u64; GK_NOPS];
 var gk_st_exp: u64;
@@ -38,6 +49,7 @@ var gk_st_or: u64;
 var gk_st_rem: u64;
 var gk_cand: [u64; LV_MAX_U];
 var gk_tw: u64;
+var gk_tw2: u64;
 
 fn gk_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
@@ -100,6 +112,7 @@ fn gen_account_keychain_init() -> u64 {
     gk_name(rq_w, 281, 15);
     gk_st_rem = lv_need_state_w(rq_w);
     gk_tw = arena_alloc(32);
+    gk_tw2 = arena_alloc(32);
     return 0;
 }
 
@@ -107,6 +120,7 @@ fn gen_account_keychain_start(seed: u64) -> u64 {
     lv_ask(T_CELLS, lv_list());
     lv_ts = LV_T0 + seed % 4096;
     lv_time();
+    gk_open();
     return 0;
 }
 
@@ -236,6 +250,201 @@ fn gk_set(k: u64, a: u64) -> u64 {
     return gk_run(k, 0);
 }
 
+// ENV kind (name at o, n bytes) with the words a (an address index, or
+// none past lv_naddr) and b, then CELLS.
+fn gk_env(o: u64, n: u64, a: u64, b: u64) -> u64 {
+    gk_name(rq_w, o, n);
+    lv_wzero(rq_w + 32);
+    if a < lv_naddr {
+        lv_wcopy(rq_w + 32, gk_addr(a));
+    }
+    lv_wsmall(rq_w + 64, b);
+    lv_wzero(rq_w + 96);
+    lv_env4();
+    lv_cells();
+    return 0;
+}
+
+// The handler's transient words: tx_origin o, transaction_key k.
+fn gk_tx2(o: u64, k: u64) -> u64 {
+    gk_set(3, o);
+    gk_set(2, k);
+    return 0;
+}
+
+// w = v, or max_u256 when v is U64_MAX.
+fn gk_word(w: u64, v: u64) -> u64 {
+    lv_wsmall(w, v);
+    if v == U64_MAX {
+        store64(w + 8, U64_MAX);
+        store64(w + 16, U64_MAX);
+        store64(w + 24, U64_MAX);
+    }
+    return 0;
+}
+
+// authorize_key (wi = 0) or authorize_key_with_witness with witness word
+// wi - 1, by s of key with sig, expiry exp and enforce.
+fn gk_auth(wi: u64, s: u64, key: u64, sig: u64, exp: u64, enforce: u64) -> u64 {
+    gk_clear_args();
+    lv_wcopy(lv_arg(0), gk_addr(s));
+    lv_wcopy(lv_arg(1), gk_addr(key));
+    lv_wsmall(lv_arg(2), sig);
+    lv_wsmall(lv_arg(3), exp);
+    lv_wsmall(lv_arg(4), enforce);
+    let k = 0;
+    if wi != 0 {
+        k = 1;
+        lv_wcopy(lv_arg(5), lv_b32 + (wi - 1) * 32);
+    }
+    return gk_run(k, 0);
+}
+
+// apply_limit on the limit key of (a, key): token tok, amount, period id p.
+fn gk_apply(a: u64, key: u64, tok: u64, amount: u64, p: u64) -> u64 {
+    gk_clear_args();
+    gk_lk(lv_arg(0), a, key);
+    lv_wcopy(lv_arg(1), gk_addr(tok));
+    lv_wsmall(lv_arg(2), amount);
+    lv_wcopy(lv_arg(3), lv_pol + p * 32);
+    return gk_run(4, 0);
+}
+
+// revoke_key (6), update_spending_limit (7: token x, new limit v),
+// set_allowed_calls / remove_allowed_calls (8, 9: target x) by s of key.
+fn gk_admin(k: u64, s: u64, key: u64, x: u64, v: u64) -> u64 {
+    gk_clear_args();
+    lv_wcopy(lv_arg(0), gk_addr(s));
+    lv_wcopy(lv_arg(1), gk_addr(key));
+    if k >= 7 {
+        lv_wcopy(lv_arg(3), gk_addr(x));
+    }
+    if k == 7 {
+        gk_word(lv_arg(4), v);
+    }
+    return gk_run(k, k >= 7);
+}
+
+// authorize_transfer (10: amount x), authorize_approve (11: old x, new y),
+// refund_spending_limit (12: amount x) of account a in token tok.
+fn gk_spend(k: u64, a: u64, tok: u64, x: u64, y: u64) -> u64 {
+    gk_clear_args();
+    lv_wcopy(lv_arg(0), gk_addr(a));
+    lv_wcopy(lv_arg(2), gk_addr(tok));
+    gk_word(lv_arg(3), x);
+    if k == 11 {
+        gk_word(lv_arg(4), y);
+    }
+    return gk_run(k, 1);
+}
+
+fn gk_at(ts: u64) -> u64 {
+    lv_ts = ts;
+    lv_time();
+    return 0;
+}
+
+// The opening. Universe indices: actors 0..3, zero 4, keyA 5, keyB 6;
+// period ids 0, 1, 60 at 0, 1, 2.
+fn gk_open() -> u64 {
+    let t = lv_ts;
+    let far = t + 100000;
+    // ENV account: actor 3 a commitment beside other code (invalid_parent),
+    // keyB migrated (retired_root), keyA contract code (no delegate).
+    gk_env(315, 7, 3, 2);
+    gk_env(315, 7, 6, 1);
+    gk_env(315, 7, 5, 3);
+    gk_tx2(3, 4);
+    gk_auth(0, 3, 5, 0, far, 0);
+    gk_auth(2, 3, 5, 0, far, 0);
+    gk_tx2(0, 4);
+    gk_auth(0, 0, 5, 3, far, 0);
+    gk_auth(2, 0, 5, 3, far, 0);
+    gk_auth(0, 0, 6, 0, far, 0);
+    gk_auth(2, 0, 6, 1, far, 0);
+    gk_auth(0, 0, 6, 3, far, 0);
+    // A migrated account's own key is no admin key.
+    gk_tx2(6, 6);
+    gk_auth(0, 6, 5, 0, far, 0);
+    gk_env(296, 7, lv_naddr, 0);
+    // Delegate grants with a witness: again, then over the revoked row.
+    gk_tx2(0, 4);
+    gk_auth(2, 0, 5, 3, far, 1);
+    gk_auth(3, 0, 5, 3, far, 1);
+    gk_admin(6, 0, 5, 0, 0);
+    gk_auth(3, 0, 5, 3, far, 1);
+    // Actor 1's keys: keyA expiring next second, keyB; then scope edits
+    // under the access key keyB (UnauthorizedCaller).
+    gk_tx2(1, 4);
+    gk_auth(0, 1, 5, 0, t + 1, 1);
+    gk_auth(0, 1, 6, 0, far, 1);
+    gk_tx2(1, 6);
+    gk_admin(8, 1, 6, 0, 0);
+    gk_admin(9, 1, 6, 0, 0);
+    // keyB's limits: token 0 periodic (60 s), 1 plain, 2 periodic with a
+    // zero cap, 3 plain with a zero cap, 4 and 6 periodic, 5 a 1 s period.
+    gk_apply(1, 6, 0, 100, 2);
+    gk_apply(1, 6, 1, 100, 0);
+    gk_apply(1, 6, 2, 0, 2);
+    gk_apply(1, 6, 3, 0, 0);
+    gk_apply(1, 6, 4, 100, 2);
+    gk_apply(1, 6, 5, 100, 1);
+    gk_apply(1, 6, 6, 100, 2);
+    gk_apply(1, 5, 0, 100, 0);
+    // Within the period: down to the sentinel, at it, refunds at it.
+    gk_spend(10, 1, 0, 30, 0);
+    gk_spend(10, 1, 0, 70, 0);
+    gk_spend(10, 1, 0, 0, 0);
+    gk_spend(10, 1, 0, 5, 0);
+    gk_spend(12, 1, 0, 150, 0);
+    gk_spend(11, 1, 0, 0, 40);
+    gk_spend(11, 1, 0, 10, 70);
+    gk_spend(11, 1, 0, 0, 1);
+    gk_spend(12, 1, 0, 7, 0);
+    gk_spend(11, 1, 0, 0, 8);
+    gk_spend(11, 1, 1, 0, 100);
+    gk_spend(12, 1, 1, 30, 0);
+    gk_spend(12, 1, 1, U64_MAX, 0);
+    gk_spend(12, 1, 3, 5, 0);
+    gk_spend(12, 1, 3, U64_MAX, 0);
+    gk_spend(10, 1, 2, 0, 0);
+    gk_spend(12, 1, 2, 9, 0);
+    gk_spend(10, 1, 5, 100, 0);
+    gk_spend(12, 1, 5, 7, 0);
+    gk_set(2, 5);
+    gk_spend(10, 1, 0, 30, 0);
+    // At keyA's expiry exactly.
+    gk_at(t + 1);
+    gk_spend(10, 1, 0, 10, 0);
+    gk_spend(11, 1, 0, 0, 10);
+    gk_spend(12, 1, 0, 10, 0);
+    gk_set(2, 4);
+    gk_admin(7, 1, 5, 0, 50);
+    gk_admin(8, 1, 5, 0, 0);
+    gk_admin(9, 1, 5, 0, 0);
+    // Rollovers at period_end exactly: spending part, all, past the cap.
+    gk_at(t + 60);
+    gk_set(2, 6);
+    gk_spend(10, 1, 0, 10, 0);
+    gk_spend(11, 1, 6, 0, 30);
+    gk_spend(10, 1, 4, 100, 0);
+    gk_at(t + 120);
+    gk_spend(11, 1, 0, 0, 101);
+    gk_spend(11, 1, 0, 0, 100);
+    // A refund of an account that is not the origin.
+    gk_set(3, 0);
+    gk_spend(12, 1, 0, 5, 0);
+    return 0;
+}
+
+// The limit actor a's key k has left in the token at tokw, into w.
+fn gk_rem(w: u64, a: u64, k: u64, tokw: u64) -> u64 {
+    gk_lk(gk_tw2, a, k);
+    lv_get(LV_X, gk_st_rem, gk_tw2, tokw);
+    lv_wslot(w, LV_X);
+    return 0;
+}
+
 fn gen_account_keychain_step(step: u64) -> u64 {
     if lv_below(300) == 0 {
         gk_name(rq_w, 296, 7);
@@ -252,6 +461,13 @@ fn gen_account_keychain_step(step: u64) -> u64 {
         lv_wzero(rq_w + 96);
         lv_env4();
         lv_cells();
+    }
+    if lv_below(200) == 0 {
+        let ea = lv_below(lv_naddr - 1);
+        if ea >= 4 {
+            ea = ea + 1;
+        }
+        gk_env(315, 7, ea, 1 + lv_below(3));
     }
     let ts = lv_ts;
     if lv_below(3) == 0 {
@@ -411,6 +627,15 @@ fn gen_account_keychain_step(step: u64) -> u64 {
         } else {
             // refund_spending_limit(account, limit_key W, token, amount)
             gk_amount(lv_arg(3), 1500);
+        }
+        if k <= 11 && tk < lv_naddr && lv_below(5) == 0 {
+            // Exactly what the limit has left (an increase of it from 0).
+            if k == 10 {
+                gk_rem(lv_arg(3), a, tk, lv_arg(2));
+            } else {
+                lv_wzero(lv_arg(3));
+                gk_rem(lv_arg(4), a, tk, lv_arg(2));
+            }
         }
         wit = 1;
     }
