@@ -19,6 +19,18 @@
 // f64 (they differ only when total * p / 100 lands within an f64 rounding
 // of an integer).
 //
+// A live Rust node answers recent ranges from its FeeHistoryCache (the
+// blocks it saw arrive, at most 1124 below its head): there each block has
+// a reward row even for an empty percentile list, and each percentile is
+// rounded to the cache's resolution (0.25) first (approximate_percentile);
+// older ranges, and every range on a node that imported its blocks, come
+// from the headers, without rows for an empty list. The follower takes the
+// cache path when the newest block's timestamp is within RF_LIVE_S of its
+// wall clock and the range starts at most RF_CACHE blocks below its head:
+// a live follower beside a long-running Rust node; the recorded windows
+// replayed by tests/node/rpc are old, so they take the headers path, as
+// the Rust node did when they were recorded.
+//
 // f64 values (gasUsedRatio, blobGasUsedRatio) are written as serde_json
 // writes them (ryu): the shortest decimal that reads back as the same
 // double, "0.000205884", "1.0", "1.5e-6". rf_ratio rounds u / d to the
@@ -31,6 +43,9 @@ const RF_PSCALE = 1000000;     // percentiles as integers * 10^6
 const RF_BLOB_FRAC = 5007716;  // Prague blob base fee update fraction
 const RF_BLOB_TARGET = 786432; // Prague target blob gas per block
 const RF_BLOB_MAX = 1179648;   // Prague max blob gas per block
+const RF_CACHE = 1124;         // FeeHistoryCacheConfig max_blocks
+const RF_RES = 4;              // FeeHistoryCacheConfig resolution
+const RF_LIVE_S = 600;
 
 // ---- 160-bit naturals: 5 limbs of 32 bits, little-endian, in u64 cells ----
 const RFB_L = 5;
@@ -544,6 +559,10 @@ fn m_fee_history() -> u64 {
     if rpc_bad == 1 {
         return rpc_inv();
     }
+    // pending reads as latest
+    if rpc_sel_pend == 1 && rs_have == 1 {
+        s0 = rs_slot(rs_head);
+    }
     let has_p = 0;
     rf_np = 0;
     let pnull = 1;
@@ -668,10 +687,20 @@ fn m_fee_history() -> u64 {
     while i < cnt fuel RF_MAXB { rf_ratio(rf_bu[i], RF_BLOB_MAX); i = i + 1; }
     rj_end_arr();
     rj_key(rk_oldestBlock); rj_qty(start);
+    let cached = rs_head < start + RF_CACHE && fol_now_us() / 1000000 < rf_ts + RF_LIVE_S;
+    if cached == 1 {
+        // approximate_percentile: round to the nearest 1 / RF_RES
+        i = 0;
+        while i < rf_np fuel RF_MAXP {
+            let q = (rf_pct[i] * RF_RES + RF_PSCALE / 2) / RF_PSCALE;
+            rf_pct[i] = q * (RF_PSCALE / RF_RES);
+            i = i + 1;
+        }
+    }
     if has_p == 1 {
         rj_key(rk_reward);
         rj_arr();
-        if rf_np > 0 {
+        if rf_np > 0 || cached == 1 {
             i = 0;
             while i < cnt fuel RF_MAXB {
                 rs_pool_mark();

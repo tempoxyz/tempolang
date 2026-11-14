@@ -35,6 +35,14 @@
 #               stages) is left out
 #   Each also checks tempo_forkSchedule against Rust's recorded answer,
 #   read at the follower's head timestamp.
+#   devnet_heads: head-relative calls on the devnet_dev chain at every
+#               height H: the requests scripts/node-rpc/heads.sh makes for
+#               H (eth_gasPrice, eth_maxPriorityFeePerGas, eth_blobBaseFee,
+#               and the block, receipt, log, fee and state methods under
+#               latest, pending, safe, finalized and earliest) with the
+#               answers of a tempo v1.18.3 whose head was H (its blocks
+#               1..H imported: scripts/node-rpc/heights.sh), asked right
+#               after block H's R line; counted per method(tag)
 # The per-method counts must equal tests/node/rpc/expected.txt (UPDATE=1
 # rewrites it), so a lost match fails and a new one is recorded.
 # usage: tests/node/rpc/run.sh <tlc>        (from the repository root)
@@ -82,6 +90,16 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev; do
     echo "$fx: eth_blockNumber $r/1" >> "$OUT/actual"
   fi
 done
+# devnet_heads: each height's requests after its block's R line
+gzip -dc $D/devnet_heads/requests.txt.gz > "$OUT/hq"
+gzip -dc $D/devnet_dev/stream.txt.gz | awk -v Q="$OUT/hq" '
+  BEGIN { while ((getline l < Q) > 0) { i = index(l, " "); h = substr(l, 1, i - 1); r[h] = r[h] "J " substr(l, i + 1) "\n" } }
+  { print } $1 == "B" { n = $2 } $1 == "R" && (n in r) { printf "%s", r[n] }' > "$OUT/hs"
+{ echo "H 0"; echo "Q 1000000 0"; cat "$OUT/hs"; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/h_tl"
+cut -d' ' -f2- "$OUT/hq" | jq -c '(.params | tostring | [match("latest|pending|safe|finalized|earliest"; "g").string] | unique | join(","))
+  as $t | .method += (if $t == "" then "" else "(" + $t + ")" end)' > "$OUT/hq_lab"
+gzip -dc $D/devnet_heads/rust.jsonl.gz > "$OUT/h_ref"
+MAX=3 sh scripts/node-rpc/compare.sh "$OUT/hq_lab" "$OUT/h_ref" "$OUT/h_tl" 2>> "$OUT/mis" | sed 's|^|devnet_heads: |' >> "$OUT/actual" || true
 # eth_call / eth_estimateGas through the follower's dispatcher: the
 # tests/node/rpc_call fixture (a dev chain with J lines between its blocks)
 # with "H 0" first; every answer must equal the Rust node's byte for byte.

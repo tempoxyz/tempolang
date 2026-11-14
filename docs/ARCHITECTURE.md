@@ -879,7 +879,19 @@ feePayer). eth_feeHistory follows reth's headers path: base fees ending
 with the next block's (T7's adjusting fee from `import.tl`), blob fees,
 rewards by effective tip at each percentile of the block's gas, and the
 gas-used ratios as serde_json writes an f64 (the shortest digits that read
-back as the same double, found on 160-bit integers). State answers come
+back as the same double, found on 160-bit integers); a range a live Rust
+node holds in its FeeHistoryCache (the newest block within 10 minutes of the
+wall clock, at most 1124 blocks below the head) takes reth's cache path
+instead: a reward row per block even for an empty percentile list, each
+percentile rounded to 0.25. eth_gasPrice, eth_maxPriorityFeePerGas and
+eth_blobBaseFee (`rpc_gas.tl`) follow reth's GasPriceOracle with tempo's
+settings (ignore price 0, default tip 0): the 3 lowest effective tips of
+each of the last 20 blocks with txs (a 0 per empty block on the way, at
+most 2048 blocks back), their 60th percentile capped at 500 gwei, cached
+per head and per block; the gas price adds the head's base fee, the blob
+base fee is the next block's. "pending" has no block (tempo builds none):
+the block methods answer null (debug_getRaw* -32001) and the state, fee
+and log methods read the head. State answers come
 from the head's state only; the prestate
 build (`rpc_state_sparse.tl`) answers "state unavailable" for anything the
 last block did not touch rather than empty state. `scripts/node-rpc/`
@@ -891,7 +903,11 @@ nodes' answers per method (results exactly after jq -S, errors by code).
 counts: mainnet and moderato windows on the prestate build, a mainnet window
 read with its finalization certificates (consensus_getFinalization), and a
 tempo --dev chain from genesis on the full state (every account and slot the
-blocks touched), 6495 calls matching all 6495 Rust answers (the
+blocks touched), 6495 calls matching all 6495 Rust answers, and
+head-relative calls on that chain at every height (`devnet_heads`: the gas
+price oracle and the tags latest, pending, safe, finalized and earliest,
+answered by a Rust node whose head was that height, `heads.sh` and
+`heights.sh`), 6888 of 6888 (the
 `more_*` files: the calls `queries.sh` gained after a window was recorded,
 recorded with `ONLY=more`, the dev chain's from its blocks imported into a
 fresh Rust node with `devnet.sh import`); plus the
