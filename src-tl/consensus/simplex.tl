@@ -101,9 +101,6 @@ const SX_EL_RR = 0;
 const SX_EL_V0 = 1;
 const SX_EL_V1 = 2;
 
-const SX_NOTARIZE = 0;
-const SX_NULLIFY = 1;
-const SX_FINALIZE = 2;
 // Journal record of the anchor (sx_anc_v): view field = sx_null_to, parent
 // field = sx_anc_v, digest = the anchor's digest.
 const SX_ANCHOR = 3;
@@ -691,8 +688,8 @@ fn sx_anc_update(s: u64) -> u64 {
 // A verified certificate moves the anchor even when its view is out of the
 // window (a node catching up fetches the nullifications it missed); a
 // notarization below the anchor adds an older anchor at any distance.
-fn sx_anc_cert(kind: u64, v: u64, dig: u64) -> u64 {
-    if kind == SX_NULLIFY {
+fn sx_anc_cert(kind: VoteKind, v: u64, dig: u64) -> u64 {
+    if kind == VoteKind.Nullify {
         if v == sx_null_to[sx_inst] + 1 {
             sx_null_to[sx_inst] = v;
         }
@@ -946,7 +943,7 @@ fn sx_jrec(a: u64, kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
     return 0;
 }
 
-fn sx_emit(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
+fn sx_emit(kind: VoteKind, v: u64, parent: u64, dig: u64) -> u64 {
     if sx_journal(kind, v, parent, dig) == 0 {
         return 0;
     }
@@ -957,7 +954,7 @@ fn sx_emit(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
 }
 
 // Outbound only (re = 1: a retransmission of a journaled vote).
-fn sx_queue(kind: u64, v: u64, parent: u64, dig: u64, re: u64) -> u64 {
+fn sx_queue(kind: VoteKind, v: u64, parent: u64, dig: u64, re: u64) -> u64 {
     if sx_ob_n >= SX_OBMAX {
         return 0;
     }
@@ -988,7 +985,7 @@ fn sx_vote_notarize(s: u64, k: u64) -> u64 {
     let me = sx_me[sx_inst];
     sv_mynotar[s] = k + 1;
     vt_notar[s * SX_NMAX + me] = k + 1;
-    sx_emit(SX_NOTARIZE, sv_view[s], sp_parent[s * SX_P + k], sx_pdig(s, k));
+    sx_emit(VoteKind.Notarize, sv_view[s], sp_parent[s * SX_P + k], sx_pdig(s, k));
     return 1;
 }
 
@@ -996,7 +993,7 @@ fn sx_vote_nullify(s: u64) -> u64 {
     let me = sx_me[sx_inst];
     sv_mynull[s] = 1;
     vt_null[s * SX_NMAX + me] = 1;
-    sx_emit(SX_NULLIFY, sv_view[s], 0, 0);
+    sx_emit(VoteKind.Nullify, sv_view[s], 0, 0);
     return 1;
 }
 
@@ -1004,7 +1001,7 @@ fn sx_vote_finalize(s: u64, k: u64) -> u64 {
     let me = sx_me[sx_inst];
     sv_myfin[s] = k + 1;
     vt_fin[s * SX_NMAX + me] = k + 1;
-    sx_emit(SX_FINALIZE, sv_view[s], sp_parent[s * SX_P + k], sx_pdig(s, k));
+    sx_emit(VoteKind.Finalize, sv_view[s], sp_parent[s * SX_P + k], sx_pdig(s, k));
     return 1;
 }
 
@@ -1253,10 +1250,10 @@ fn sx_fault(r: u64) -> u64 {
     return 0;
 }
 
-// A vote that already passed signature verification. kind is SX_NOTARIZE,
-// SX_NULLIFY or SX_FINALIZE; parent and dig are ignored for nullify.
+// A vote that already passed signature verification. kind is VoteKind.Notarize,
+// VoteKind.Nullify or VoteKind.Finalize; parent and dig are ignored for nullify.
 // Returns the number of outbound votes (in sx_ob_*).
-fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
+fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1276,18 +1273,18 @@ fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64,
         return 0;
     }
     let i = s * SX_NMAX + signer;
-    if kind == SX_NULLIFY {
+    if kind == VoteKind.Nullify {
         vt_null[i] = 1;
     } else {
         // One notarize and one finalize per signer and view: an equivocating
         // second vote is dropped before it can add a proposal, so a slot
         // holds at most 2 n proposals (SX_P = 2 SX_NMAX).
         let k0 = sx_find_prop(s, parent, dig, 0);
-        if kind == SX_NOTARIZE && vt_notar[i] != 0 && vt_notar[i] != k0 {
+        if kind == VoteKind.Notarize && vt_notar[i] != 0 && vt_notar[i] != k0 {
             sx_fault(SX_F_EQUIV);
             return 0;
         }
-        if kind == SX_FINALIZE && vt_fin[i] != 0 && vt_fin[i] != k0 {
+        if kind == VoteKind.Finalize && vt_fin[i] != 0 && vt_fin[i] != k0 {
             sx_fault(SX_F_EQUIV);
             return 0;
         }
@@ -1296,7 +1293,7 @@ fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64,
             sx_fault(SX_F_FULL);
             return 0;
         }
-        if kind == SX_NOTARIZE {
+        if kind == VoteKind.Notarize {
             if vt_notar[i] != 0 && vt_notar[i] != k1 {
                 sx_fault(SX_F_EQUIV);
                 return 0;
@@ -1332,12 +1329,12 @@ fn sx_seed(v: u64, seed: u64) -> u64 {
     return 1;
 }
 
-// A certificate that already passed verification: kind SX_NOTARIZE
-// (notarization), SX_NULLIFY (nullification) or SX_FINALIZE (finalization),
+// A certificate that already passed verification: kind VoteKind.Notarize
+// (notarization), VoteKind.Nullify (nullification) or VoteKind.Finalize (finalization),
 // with its commonware-encoded bytes (cert, certlen; cert = 0 when the caller
 // has none). The bytes end with the seed signature, which sets the leader
 // of view v + 1; a finalization's bytes are kept for node_finalized.
-fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
+fn sx_on_cert(now: u64, kind: VoteKind, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1366,7 +1363,7 @@ fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, ce
     }
     let c0 = sv_cnotar[s];
     let n0 = sv_cnull[s];
-    if kind == SX_NULLIFY {
+    if kind == VoteKind.Nullify {
         sv_cnull[s] = 1;
     } else {
         let k1 = sx_find_prop(s, parent, dig, 1);
@@ -1377,10 +1374,10 @@ fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, ce
         if sv_cnotar[s] == 0 {
             sv_cnotar[s] = k1;
         }
-        if kind == SX_FINALIZE && sv_cfin[s] == 0 {
+        if kind == VoteKind.Finalize && sv_cfin[s] == 0 {
             sv_cfin[s] = k1;
         }
-        if kind == SX_FINALIZE && cert != 0 && certlen <= SX_CMAX && sv_certlen[s] == 0 && sv_cfin[s] == k1 {
+        if kind == VoteKind.Finalize && cert != 0 && certlen <= SX_CMAX && sv_certlen[s] == 0 && sv_cfin[s] == k1 {
             sx_copy(sx_cert + s * SX_CMAX, cert, certlen);
             sv_certlen[s] = certlen;
         }
@@ -1417,14 +1414,14 @@ fn sx_on_block(now: u64, digest: u64, bytes: u64, len: u64) -> u64 {
 fn sx_rebroadcast(s: u64) -> u64 {
     let k1 = sv_mynotar[s];
     if k1 != 0 {
-        sx_queue(SX_NOTARIZE, sv_view[s], sp_parent[s * SX_P + k1 - 1], sx_pdig(s, k1 - 1), 1);
+        sx_queue(VoteKind.Notarize, sv_view[s], sp_parent[s * SX_P + k1 - 1], sx_pdig(s, k1 - 1), 1);
     }
     if sv_mynull[s] != 0 {
-        sx_queue(SX_NULLIFY, sv_view[s], 0, 0, 1);
+        sx_queue(VoteKind.Nullify, sv_view[s], 0, 0, 1);
     }
     k1 = sv_myfin[s];
     if k1 != 0 {
-        sx_queue(SX_FINALIZE, sv_view[s], sp_parent[s * SX_P + k1 - 1], sx_pdig(s, k1 - 1), 1);
+        sx_queue(VoteKind.Finalize, sv_view[s], sp_parent[s * SX_P + k1 - 1], sx_pdig(s, k1 - 1), 1);
     }
     return 0;
 }
@@ -1550,7 +1547,7 @@ fn sx_restore(now: u64) -> u64 {
             v = 0;
         }
         let c = v;
-        if kind == SX_FINALIZE {
+        if kind == VoteKind.Finalize {
             c = v + 1;
         }
         if kind == SX_ANCHOR {
@@ -1610,13 +1607,13 @@ fn sx_restore(now: u64) -> u64 {
             s = SX_W * SX_NI;
         }
         if s != SX_W * SX_NI {
-            if kind == SX_NULLIFY {
+            if kind == VoteKind.Nullify {
                 sv_mynull[s] = 1;
                 vt_null[s * SX_NMAX + me] = 1;
             } else {
                 let k1 = sx_find_prop(s, parent, a + 32, 1);
                 if k1 != 0 {
-                    if kind == SX_NOTARIZE {
+                    if kind == VoteKind.Notarize {
                         sv_mynotar[s] = k1;
                         vt_notar[s * SX_NMAX + me] = k1;
                     } else {
@@ -1626,7 +1623,7 @@ fn sx_restore(now: u64) -> u64 {
                 }
             }
         }
-        if v >= sx_proposed[sx_inst] && kind == SX_NOTARIZE && sx_leader(v) == me {
+        if v >= sx_proposed[sx_inst] && kind == VoteKind.Notarize && sx_leader(v) == me {
             sx_proposed[sx_inst] = v;
         }
         j = j + SX_JREC;

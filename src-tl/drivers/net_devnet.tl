@@ -309,7 +309,7 @@ fn nd_check(port: u64) -> u64 {
         }
         nd_tok2();
         let mn = nd_unhex(nd_ts, nd_tl, msg);
-        if cw_decode_cert(msg, mn) == 0 || cw_kind != CW_FINALIZE {
+        if cw_decode_cert(msg, mn) == 0 || cw_kind != VoteKind.Finalize {
             continue;
         }
         let h = nd_height(port, cw_payload);
@@ -544,7 +544,7 @@ fn nd_replay(cap: u64, expf: u64) -> u64 {
         }
         let ok = cwv_cert(ident);
         certs_ok = certs_ok + ok;
-        if cw_kind == CW_FINALIZE {
+        if cw_kind == VoteKind.Finalize {
             fins = fins + 1;
             fins_ok = fins_ok + nd_expected(cw_view, cw_payload);
         }

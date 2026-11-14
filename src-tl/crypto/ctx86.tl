@@ -166,6 +166,7 @@ fn main() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
+    t0_enum();
     t0_scope();
     decls();
     gen_program();

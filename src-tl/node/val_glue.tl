@@ -1280,7 +1280,7 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
         }
         i = i + 1;
     }
-    if cert != 0 && certlen > 1 && load8(cert) == CW_FINALIZE && vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
+    if cert != 0 && certlen > 1 && load8(cert) == VoteKind.Finalize && vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
         let e = bs_by_dig(digest);
         if e != U64_ALL && bs_ecl(e) == 0 {
             rv_cert(cert, certlen);

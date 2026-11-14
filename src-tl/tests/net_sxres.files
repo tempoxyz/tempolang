@@ -27,7 +27,7 @@ net/conn.tl
 net/args.tl
 net/p2p.tl
 net/peers.tl
-consensus/codec.tl
+consensus/vote.tl consensus/codec.tl
 consensus/verify.tl
 net/sxres.tl
 tests/net_sxres.tl
