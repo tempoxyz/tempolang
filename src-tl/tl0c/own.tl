@@ -120,7 +120,8 @@ fn ow_read() -> u64 {
         ow_fa[f] = a + 1;
         while eat_p(P_COMMA) fuel 64 {
             let w = p_ident();
-            if gv_def[w] != 0 {
+            // A parameter's name wins over a global array's.
+            if gv_def[w] != 0 && ow_param(fl_tok[sf_fi[f] - 1], w) == SF_NONE {
                 if ow_fb[f] != 0 || w == a {
                     fail_at(60, line);
                 }
