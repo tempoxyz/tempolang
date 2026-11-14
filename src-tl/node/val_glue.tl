@@ -1007,7 +1007,7 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
         vg_fin_ok = vg_fin_ok + 1;
         // committed: its certificate to the devp2p peers (tempo/1), as
         // consensus_getFinalization's bytes (without the certificate tag)
-        if cert != 0 && certlen > 1 && load8(cert) == CW_FINALIZE {
+        if cert != 0 && certlen > 1 && VoteKind(load8(cert)) == VoteKind.Finalize {
             dw_fin(cert + 1, certlen - 1);
         }
         vg_pfin_on = 0;
@@ -1280,7 +1280,7 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
         }
         i = i + 1;
     }
-    if cert != 0 && certlen > 1 && load8(cert) == VoteKind.Finalize && vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
+    if cert != 0 && certlen > 1 && VoteKind(load8(cert)) == VoteKind.Finalize && vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
         let e = bs_by_dig(digest);
         if e != U64_ALL && bs_ecl(e) == 0 {
             rv_cert(cert, certlen);
