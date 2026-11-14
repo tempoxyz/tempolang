@@ -146,6 +146,12 @@ if [ -n "${GOSSIP:-}" ]; then
   { echo "$GOSSIP" | tr , '\n' | sed '/^$/d; s/^/G /'; cat "$J.node"; } > "$J.node.g" && mv "$J.node.g" "$J.node"
   echo "tl-validator-full: gossip to $(echo "$GOSSIP" | tr , '\n' | grep -c .) peer(s)" >&2
 fi
+# STREAM (a build budget in ms, 0 the default one: "Z <ms>", so each
+# proposal's selection goes to the GOSSIP peers before it executes and they
+# rebuild the block meanwhile, node/val_glue.tl)
+if [ -n "${STREAM:-}" ]; then
+  { echo "Z $STREAM"; cat "$J.node"; } > "$J.node.z" && mv "$J.node.z" "$J.node"
+fi
 PORT=${SLOT##*:}
 if [ "${DEVP2P:-0}" = 1 ]; then
   # every *Block and *Time activation in the genesis config, and the genesis
