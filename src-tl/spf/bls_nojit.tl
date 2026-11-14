@@ -101,3 +101,14 @@ fn ml_dbl(t: u64, l: u64, p: u64) -> u64 {
 fn ml_add(t: u64, l: u64, q: u64, p: u64) -> u64 {
     return ml_add_tl(t, l, q, p);
 }
+
+fn g2_mul_absx_jac(d: u64, a: u64, t: u64) -> u64 {
+    return g2_mul_absx_jac_tl(d, a, t);
+}
+
+fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
+    if lvl == 1 {
+        return h2c_mul_jac_tl(1, d, b, H_EFF_G1);
+    }
+    return h2c_mul_jac_tl(2, d, b, BLS_ABSX);
+}

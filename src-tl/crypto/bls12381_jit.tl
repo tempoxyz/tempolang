@@ -1218,6 +1218,381 @@ fn bj_setex(kind: u64) -> u64 {
     return 0;
 }
 
+// ---- Fp inversion by safegcd (ct_fp_inv; tl0 body: bls12381_fp.tl's
+// ct_fp_inv_tl, step for step) ----
+// The routine keeps f, g, d, e (7 signed 62-bit limbs each) and zeta in its
+// frame and calls the batch routine 15 times; a batch runs 59 divsteps on
+// the low limbs of f and g in registers (masks, no branches: f r8, g r9,
+// u v q r r10..r13, zeta r14, the swap mask r15), then applies the matrix
+// with one-operand imul (signed 64 x 64 -> 128). The batch has no frame of
+// its own: the caller's is at rsp + 8. Data (p in 62-bit limbs, p^-1 mod
+// 2^62, R^3 mod p) sits in the page before the code, read RIP-relative.
+const BJ_IF = 64;
+const BJ_IG = 120;
+const BJ_ID = 176;
+const BJ_IE = 232;
+const BJ_IZ = 288;
+const BJ_IX = 296;
+const BJ_IFRAME = 384;
+var bj_r_ibatch: u64;
+var bj_c_ip: u64;
+var bj_c_ir3: u64;
+var bj_iw: [u64; 8];
+
+// imul qword [base + disp]: rdx:rax = rax [base + disp], signed.
+fn bj_imul1m(base: u64, disp: u64) -> u64 {
+    bj_rexw(0, base);
+    bj_b(0xf7);
+    return bj_mem(5, base, disp);
+}
+
+// shrd dst, src, n
+fn bj_ishrd(dst: u64, src: u64, n: u64) -> u64 {
+    bj_rexw(src, dst);
+    bj_b(0x0f);
+    bj_b(0xac);
+    bj_modrr(src, dst);
+    return bj_b(n);
+}
+
+// shl (ext 4), shr (5) or sar (7) r, n
+fn bj_ishift(ext: u64, r: u64, n: u64) -> u64 {
+    bj_rexw(0, r);
+    bj_b(0xc1);
+    bj_modrr(ext, r);
+    return bj_b(n);
+}
+
+// R^3 mod p (R = 2^384) into bj_iw by 1152 doublings of 1 mod p.
+fn bj_ir3() -> u64 {
+    let i = 0;
+    while i < 6 fuel 6 {
+        bj_iw[i] = 0;
+        i = i + 1;
+    }
+    bj_iw[0] = 1;
+    let k = 0;
+    while k < 1152 fuel 1152 {
+        let c = 0;
+        i = 0;
+        while i < 6 fuel 6 {
+            let w = bj_iw[i];
+            bj_iw[i] = (w << 1) | c;
+            c = w >> 63;
+            i = i + 1;
+        }
+        bj_iw[6] = sbb(bj_iw[0], BFP_P0, 0);
+        bj_iw[7] = sbb(bj_iw[1], BFP_P1, carry());
+        let s2 = sbb(bj_iw[2], BFP_P2, carry());
+        let s3 = sbb(bj_iw[3], BFP_P3, carry());
+        let s4 = sbb(bj_iw[4], BFP_P4, carry());
+        let s5 = sbb(bj_iw[5], BFP_P5, carry());
+        if carry() == 0 {
+            bj_iw[0] = bj_iw[6];
+            bj_iw[1] = bj_iw[7];
+            bj_iw[2] = s2;
+            bj_iw[3] = s3;
+            bj_iw[4] = s4;
+            bj_iw[5] = s5;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The data words: p's 62-bit limbs and p^-1 mod 2^62 (ct_bfi_load's
+// bfi_p) at bj_c_ip, R^3 mod p at bj_c_ir3.
+fn bj_gen_idata() -> u64 {
+    ct_bfi_load(S_ZERO);
+    bj_c_ip = bj_pos;
+    let i = 0;
+    while i < 8 fuel 8 {
+        bj_q64(bfi_p[i]);
+        i = i + 1;
+    }
+    bj_ir3();
+    bj_c_ir3 = bj_pos;
+    i = 0;
+    while i < 6 fuel 6 {
+        bj_q64(bj_iw[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// acc (lo, hi) (+)= rax [base + disp] through rdx (first: mov instead).
+fn bj_imac(lo: u64, hi: u64, x: u64, base: u64, disp: u64, first: u64) -> u64 {
+    bj_mov(BJ_RAX, x);
+    bj_imul1m(base, disp);
+    if first == 1 {
+        bj_mov(lo, BJ_RAX);
+        return bj_mov(hi, BJ_RDX);
+    }
+    bj_alu(BJ_ADD, lo, BJ_RAX);
+    return bj_alu(BJ_ADC, hi, BJ_RDX);
+}
+
+// (lo, hi) >>= 62, arithmetic.
+fn bj_ishr(lo: u64, hi: u64) -> u64 {
+    bj_ishrd(lo, hi, 62);
+    return bj_ishift(7, hi, 62);
+}
+
+// [rsp + off] = lo & M62 (rsi), through rbx.
+fn bj_istm(off: u64, lo: u64) -> u64 {
+    bj_mov(BJ_RBX, lo);
+    bj_alu(BJ_AND, BJ_RBX, BJ_RSI);
+    return bj_st(BJ_RSP, off, BJ_RBX);
+}
+
+// One batch (ct_bfi_divsteps, ct_bfi_fg, ct_bfi_de) on the caller's frame.
+fn bj_gen_ribatch() -> u64 {
+    let f = bj_pos;
+    let o = 8;
+    bj_ld(8, BJ_RSP, o + BJ_IF);
+    bj_ld(9, BJ_RSP, o + BJ_IG);
+    bj_ld(14, BJ_RSP, o + BJ_IZ);
+    bj_movi(10, 8);
+    bj_alu(BJ_XOR, 11, 11);
+    bj_alu(BJ_XOR, 12, 12);
+    bj_movi(13, 8);
+    let i = 0;
+    while i < BFI_NS fuel 59 {
+        // r15 = zeta < 0; f, u, v negated by it into rdx rsi rdi (off
+        // g's chain: when g is even the masked sums below drop them)
+        bj_mov(15, 14);
+        bj_ishift(7, 15, 63);
+        bj_mov(BJ_RDX, 8);
+        bj_alu(BJ_XOR, BJ_RDX, 15);
+        bj_alu(BJ_SUB, BJ_RDX, 15);
+        bj_mov(BJ_RSI, 10);
+        bj_alu(BJ_XOR, BJ_RSI, 15);
+        bj_alu(BJ_SUB, BJ_RSI, 15);
+        bj_mov(BJ_RDI, 11);
+        bj_alu(BJ_XOR, BJ_RDI, 15);
+        bj_alu(BJ_SUB, BJ_RDI, 15);
+        // rax = m2 (g odd), r15 = c (g odd and zeta < 0)
+        bj_mov(BJ_RAX, 9);
+        bj_immop(4, BJ_RAX, 1);
+        bj_neg(BJ_RAX);
+        bj_alu(BJ_AND, 15, BJ_RAX);
+        // g += (c ? -f : f) & m2, q, r likewise from u, v
+        bj_alu(BJ_AND, BJ_RDX, BJ_RAX);
+        bj_alu(BJ_ADD, 9, BJ_RDX);
+        bj_alu(BJ_AND, BJ_RSI, BJ_RAX);
+        bj_alu(BJ_ADD, 12, BJ_RSI);
+        bj_alu(BJ_AND, BJ_RDI, BJ_RAX);
+        bj_alu(BJ_ADD, 13, BJ_RDI);
+        // zeta = (zeta ^ c) - 1
+        bj_alu(BJ_XOR, 14, 15);
+        bj_immop(5, 14, 1);
+        // f += g & c, u += q & c, v += r & c
+        bj_mov(BJ_RDX, 9);
+        bj_alu(BJ_AND, BJ_RDX, 15);
+        bj_alu(BJ_ADD, 8, BJ_RDX);
+        bj_mov(BJ_RSI, 12);
+        bj_alu(BJ_AND, BJ_RSI, 15);
+        bj_alu(BJ_ADD, 10, BJ_RSI);
+        bj_mov(BJ_RDI, 13);
+        bj_alu(BJ_AND, BJ_RDI, 15);
+        bj_alu(BJ_ADD, 11, BJ_RDI);
+        // g >>= 1, u <<= 1, v <<= 1
+        bj_ishift(5, 9, 1);
+        bj_alu(BJ_ADD, 10, 10);
+        bj_alu(BJ_ADD, 11, 11);
+        i = i + 1;
+    }
+    bj_st(BJ_RSP, o + BJ_IZ, 14);
+    bj_movi(BJ_RSI, BFI_M62);
+    // (f, g): cf r8:r9, cg r14:r15
+    i = 0;
+    while i < 7 fuel 7 {
+        let fi = o + BJ_IF + 8 * i;
+        let gi = o + BJ_IG + 8 * i;
+        bj_imac(8, 9, 10, BJ_RSP, fi, i == 0);
+        bj_imac(8, 9, 11, BJ_RSP, gi, 0);
+        bj_imac(14, 15, 12, BJ_RSP, fi, i == 0);
+        bj_imac(14, 15, 13, BJ_RSP, gi, 0);
+        if i > 0 {
+            bj_istm(fi - 8, 8);
+            bj_istm(gi - 8, 14);
+        }
+        bj_ishr(8, 9);
+        bj_ishr(14, 15);
+        i = i + 1;
+    }
+    bj_st(BJ_RSP, o + BJ_IF + 48, 8);
+    bj_st(BJ_RSP, o + BJ_IG + 48, 14);
+    // (d, e): md rbp, me rdi (sd, se: the signs of d and e)
+    bj_ld(BJ_RBP, BJ_RSP, o + BJ_ID + 48);
+    bj_ishift(7, BJ_RBP, 63);
+    bj_ld(BJ_RDI, BJ_RSP, o + BJ_IE + 48);
+    bj_ishift(7, BJ_RDI, 63);
+    bj_mov(BJ_RBX, 10);
+    bj_alu(BJ_AND, BJ_RBX, BJ_RBP);
+    bj_mov(BJ_RCX, 11);
+    bj_alu(BJ_AND, BJ_RCX, BJ_RDI);
+    bj_alu(BJ_ADD, BJ_RBX, BJ_RCX);
+    bj_alu(BJ_AND, BJ_RBP, 12);
+    bj_alu(BJ_AND, BJ_RDI, 13);
+    bj_alu(BJ_ADD, BJ_RDI, BJ_RBP);
+    bj_mov(BJ_RBP, BJ_RBX);
+    i = 0;
+    while i < 7 fuel 7 {
+        let di = o + BJ_ID + 8 * i;
+        let ei = o + BJ_IE + 8 * i;
+        bj_imac(8, 9, 10, BJ_RSP, di, i == 0);
+        bj_imac(8, 9, 11, BJ_RSP, ei, 0);
+        bj_imac(14, 15, 12, BJ_RSP, di, i == 0);
+        bj_imac(14, 15, 13, BJ_RSP, ei, 0);
+        if i == 0 {
+            // md -= (pinv cd + md) & M62, me likewise
+            bj_mov(BJ_RBX, 8);
+            bj_imulm(BJ_RBX, BJ_RIP, bj_c_ip + 56);
+            bj_alu(BJ_ADD, BJ_RBX, BJ_RBP);
+            bj_alu(BJ_AND, BJ_RBX, BJ_RSI);
+            bj_alu(BJ_SUB, BJ_RBP, BJ_RBX);
+            bj_mov(BJ_RBX, 14);
+            bj_imulm(BJ_RBX, BJ_RIP, bj_c_ip + 56);
+            bj_alu(BJ_ADD, BJ_RBX, BJ_RDI);
+            bj_alu(BJ_AND, BJ_RBX, BJ_RSI);
+            bj_alu(BJ_SUB, BJ_RDI, BJ_RBX);
+        }
+        bj_imac(8, 9, BJ_RBP, BJ_RIP, bj_c_ip + 8 * i, 0);
+        bj_imac(14, 15, BJ_RDI, BJ_RIP, bj_c_ip + 8 * i, 0);
+        if i > 0 {
+            bj_istm(di - 8, 8);
+            bj_istm(ei - 8, 14);
+        }
+        bj_ishr(8, 9);
+        bj_ishr(14, 15);
+        i = i + 1;
+    }
+    bj_st(BJ_RSP, o + BJ_ID + 48, 8);
+    bj_st(BJ_RSP, o + BJ_IE + 48, 14);
+    bj_b(0xc3);
+    return f;
+}
+
+// r8..r13 += [rip + BJ_CP] & rax (r14 += carry when top), through rbx rcx
+// rdx rsi rdi rbp (r15 = 0).
+fn bj_iaddp(top: u64) -> u64 {
+    bj_s[0] = BJ_RBX;
+    bj_s[1] = BJ_RCX;
+    bj_s[2] = BJ_RDX;
+    bj_s[3] = BJ_RSI;
+    bj_s[4] = BJ_RDI;
+    bj_s[5] = BJ_RBP;
+    let i = 0;
+    while i < 6 fuel 6 {
+        bj_ld(bj_s[i], BJ_RIP, BJ_CP + 8 * i);
+        bj_alu(BJ_AND, bj_s[i], BJ_RAX);
+        i = i + 1;
+    }
+    bj_alu(BJ_ADD, 8, bj_s[0]);
+    i = 1;
+    while i < 6 fuel 6 {
+        bj_alu(BJ_ADC, 8 + i, bj_s[i]);
+        i = i + 1;
+    }
+    if top == 1 {
+        bj_alu(BJ_ADC, 14, 15);
+    }
+    return 0;
+}
+
+// d = 1 / a as ct_fp_inv_tl.
+fn bj_gen_rinv() -> u64 {
+    bj_gen_idata();
+    bj_r_ibatch = bj_gen_ribatch();
+    let f = bj_rbegin(BJ_IFRAME);
+    // g = a mod p in 62-bit limbs
+    bj_tload(BJ_RSI, 0);
+    bj_condsub();
+    bj_movi(BJ_RSI, BFI_M62);
+    bj_mov(BJ_RAX, 8);
+    bj_alu(BJ_AND, BJ_RAX, BJ_RSI);
+    bj_st(BJ_RSP, BJ_IG, BJ_RAX);
+    let i = 1;
+    while i < 6 fuel 5 {
+        bj_mov(BJ_RAX, 7 + i);
+        bj_ishrd(BJ_RAX, 8 + i, 64 - 2 * i);
+        bj_alu(BJ_AND, BJ_RAX, BJ_RSI);
+        bj_st(BJ_RSP, BJ_IG + 8 * i, BJ_RAX);
+        i = i + 1;
+    }
+    bj_mov(BJ_RAX, 13);
+    bj_ishift(5, BJ_RAX, 52);
+    bj_st(BJ_RSP, BJ_IG + 48, BJ_RAX);
+    // f = p, d = 0, e = 1, zeta = -1
+    bj_alu(BJ_XOR, BJ_RDX, BJ_RDX);
+    i = 0;
+    while i < 7 fuel 7 {
+        bj_ld(BJ_RAX, BJ_RIP, bj_c_ip + 8 * i);
+        bj_st(BJ_RSP, BJ_IF + 8 * i, BJ_RAX);
+        bj_st(BJ_RSP, BJ_ID + 8 * i, BJ_RDX);
+        bj_st(BJ_RSP, BJ_IE + 8 * i, BJ_RDX);
+        i = i + 1;
+    }
+    bj_movi(BJ_RAX, 1);
+    bj_st(BJ_RSP, BJ_IE, BJ_RAX);
+    bj_movi(BJ_RAX, ALL1);
+    bj_st(BJ_RSP, BJ_IZ, BJ_RAX);
+    i = 0;
+    while i < BFI_NB fuel 15 {
+        bj_call(bj_r_ibatch);
+        i = i + 1;
+    }
+    // d as 7 two's complement words in r8..r14
+    // (word i = d_i >> 2i + d_{i+1} << (62 - 2i), the bits disjoint)
+    i = 0;
+    while i < 6 fuel 6 {
+        bj_ld(8 + i, BJ_RSP, BJ_ID + 8 * i + 8);
+        bj_ishift(4, 8 + i, 62 - 2 * i);
+        bj_ld(BJ_RAX, BJ_RSP, BJ_ID + 8 * i);
+        if i > 0 {
+            bj_ishift(5, BJ_RAX, 2 * i);
+        }
+        bj_alu(BJ_ADD, 8 + i, BJ_RAX);
+        i = i + 1;
+    }
+    bj_ld(14, BJ_RSP, BJ_ID + 48);
+    bj_ishift(7, 14, 12);
+    bj_alu(BJ_XOR, 15, 15);
+    // + p if negative
+    bj_mov(BJ_RAX, 14);
+    bj_ishift(7, BJ_RAX, 63);
+    bj_iaddp(1);
+    // negated if f < 0: (w ^ n) - n
+    bj_ld(BJ_RAX, BJ_RSP, BJ_IF + 48);
+    bj_ishift(7, BJ_RAX, 63);
+    i = 0;
+    while i < 7 fuel 7 {
+        bj_alu(BJ_XOR, 8 + i, BJ_RAX);
+        i = i + 1;
+    }
+    bj_alu(BJ_SUB, 8, BJ_RAX);
+    i = 1;
+    while i < 7 fuel 6 {
+        bj_alu(BJ_SBB, 8 + i, BJ_RAX);
+        i = i + 1;
+    }
+    // + p if negative
+    bj_mov(BJ_RAX, 14);
+    bj_ishift(7, BJ_RAX, 63);
+    bj_iaddp(0);
+    i = 0;
+    while i < 6 fuel 6 {
+        bj_st(BJ_RSP, BJ_IX + 8 * i, 8 + i);
+        i = i + 1;
+    }
+    // d = x R^3 / R
+    bj_mont(1, BJ_RSP, BJ_IX, BJ_RIP, bj_c_ir3, 0, 0, 0, 0);
+    bj_tstore(0, BJ_SD, 0);
+    bj_rend(BJ_IFRAME);
+    return f;
+}
+
 // ---- x^2 a on G1 in Jacobian coordinates (the subgroup check's chain) ----
 
 const BJ_OR = 0x09;
@@ -1229,9 +1604,103 @@ fn bj_neg(r: u64) -> u64 {
     return bj_modrr(3, r);
 }
 
+// The chain's Fp values are lazy: below 2p, never reduced in between (4p <
+// 2^384): products without their final subtractions, sums and differences
+// brought back below 2p against 2p (bj_c2p: its page offset); the chain
+// reduces X, Y, Z once at the end, so its result is the tl0 body's.
+var bj_c2p: u64;
+
+// t0..t5 = t0..t5 - the constant at page offset off when that does not
+// borrow (bj_condsub against any constant), through rax rdi rsi rbx rcx rbp.
+fn bj_condsubk(off: u64) -> u64 {
+    bj_s[0] = BJ_RAX;
+    bj_s[1] = BJ_RDI;
+    bj_s[2] = BJ_RSI;
+    bj_s[3] = BJ_RBX;
+    bj_s[4] = BJ_RCX;
+    bj_s[5] = BJ_RBP;
+    let i = 0;
+    while i < 6 fuel 6 {
+        bj_mov(bj_s[i], bj_t[i]);
+        i = i + 1;
+    }
+    bj_alum(BJ_SUB, bj_s[0], BJ_RIP, off);
+    i = 1;
+    while i < 6 fuel 6 {
+        bj_alum(BJ_SBB, bj_s[i], BJ_RIP, off + 8 * i);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 6 fuel 6 {
+        bj_cmov(3, bj_t[i], bj_s[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// t = t - [base + disp], plus 2p when that borrows (both below 2p: the
+// result is too), through rax rdi rdx r14 r15 rcx rbp.
+fn bj_tsub2p(base: u64, disp: u64) -> u64 {
+    bj_tchain(BJ_SUB, base, disp);
+    bj_alu(BJ_SBB, BJ_RAX, BJ_RAX);
+    bj_s[0] = BJ_RDI;
+    bj_s[1] = BJ_RDX;
+    bj_s[2] = BJ_R14;
+    bj_s[3] = BJ_R15;
+    bj_s[4] = BJ_RCX;
+    bj_s[5] = BJ_RBP;
+    let i = 0;
+    while i < 6 fuel 6 {
+        bj_ld(bj_s[i], BJ_RIP, bj_c2p + 8 * i);
+        bj_alu(BJ_AND, bj_s[i], BJ_RAX);
+        i = i + 1;
+    }
+    bj_alu(BJ_ADD, bj_t[0], bj_s[0]);
+    i = 1;
+    while i < 6 fuel 6 {
+        bj_alu(BJ_ADC, bj_t[i], bj_s[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Lazy d = a op b over Fp, inline: op 0 mul, 1 add, 2 sub, 3 sqr (b
+// unused); inputs and output below 2p.
+fn bj_lfop(op: u64, d: u64, a: u64, b: u64) -> u64 {
+    bj_obase(a, BJ_RSI);
+    if op == 0 || op == 3 {
+        let ab = bj_ob;
+        let ad = bj_od;
+        if op == 0 {
+            bj_obase(b, BJ_RBX);
+        }
+        bj_lazy = 1;
+        bj_mont(1, ab, ad, bj_ob, bj_od, 0, 0, 0, 0);
+        bj_lazy = 0;
+        return bj_ostore(d);
+    }
+    bj_tload(bj_ob, bj_od);
+    bj_obase(b, BJ_RBX);
+    if op == 1 {
+        bj_tchain(BJ_ADD, bj_ob, bj_od);
+        bj_condsubk(bj_c2p);
+    } else {
+        bj_tsub2p(bj_ob, bj_od);
+    }
+    return bj_ostore(d);
+}
+
 // Doubling dbl-2009-l (2M + 5S) in place on the state at rdi (X, Y, Z),
-// as g1_mul_x2_jac_tl.
+// as g1_mul_x2_jac_tl, on lazy values. 2p, the lazy sums' constant, goes
+// into the page ahead of it (data between routines).
 fn bj_gen_rjdbl() -> u64 {
+    bj_c2p = bj_pos;
+    bj_q64(BFP_P0 << 1);
+    bj_q64((BFP_P1 << 1) | (BFP_P0 >> 63));
+    bj_q64((BFP_P2 << 1) | (BFP_P1 >> 63));
+    bj_q64((BFP_P3 << 1) | (BFP_P2 >> 63));
+    bj_q64((BFP_P4 << 1) | (BFP_P3 >> 63));
+    bj_q64((BFP_P5 << 1) | (BFP_P4 >> 63));
     let f = bj_rbegin(448);
     let x = 0;
     let y = BJ_E1;
@@ -1242,35 +1711,35 @@ fn bj_gen_rjdbl() -> u64 {
     let t3 = bj_tt(BJ_E1, 3);
     let t4 = bj_tt(BJ_E1, 4);
     let t5 = bj_tt(BJ_E1, 5);
-    bj_fop(1, 0, t5, y, z);
-    bj_fop(1, 1, z, t5, t5);
-    bj_fop(1, 3, t0, x, 0);
-    bj_fop(1, 3, t1, y, 0);
-    bj_fop(1, 3, t2, t1, 0);
-    bj_fop(1, 1, t3, x, t1);
-    bj_fop(1, 3, t3, t3, 0);
-    bj_fop(1, 2, t3, t3, t0);
-    bj_fop(1, 2, t3, t3, t2);
-    bj_fop(1, 1, t3, t3, t3);
-    bj_fop(1, 1, t4, t0, t0);
-    bj_fop(1, 1, t4, t4, t0);
-    bj_fop(1, 3, t5, t4, 0);
-    bj_fop(1, 2, x, t5, t3);
-    bj_fop(1, 2, x, x, t3);
-    bj_fop(1, 2, t3, t3, x);
-    bj_fop(1, 0, y, t4, t3);
-    bj_fop(1, 1, t2, t2, t2);
-    bj_fop(1, 1, t2, t2, t2);
-    bj_fop(1, 1, t2, t2, t2);
-    bj_fop(1, 2, y, y, t2);
+    bj_lfop(0, t5, y, z);
+    bj_lfop(1, z, t5, t5);
+    bj_lfop(3, t0, x, 0);
+    bj_lfop(3, t1, y, 0);
+    bj_lfop(3, t2, t1, 0);
+    bj_lfop(1, t3, x, t1);
+    bj_lfop(3, t3, t3, 0);
+    bj_lfop(2, t3, t3, t0);
+    bj_lfop(2, t3, t3, t2);
+    bj_lfop(1, t3, t3, t3);
+    bj_lfop(1, t4, t0, t0);
+    bj_lfop(1, t4, t4, t0);
+    bj_lfop(3, t5, t4, 0);
+    bj_lfop(2, x, t5, t3);
+    bj_lfop(2, x, x, t3);
+    bj_lfop(2, t3, t3, x);
+    bj_lfop(0, y, t4, t3);
+    bj_lfop(1, t2, t2, t2);
+    bj_lfop(1, t2, t2, t2);
+    bj_lfop(1, t2, t2, t2);
+    bj_lfop(2, y, y, t2);
     bj_rend(448);
     return f;
 }
 
 // Mixed addition madd-2007-bl (7M + 4S) of the affine point at rsi to the
 // state at rdi (X, Y, Z, then a counter word at 3 slots), as
-// g1_mul_x2_jac_tl: the counter counts the additions that met
-// x_a Z^2 == X (the exceptional case).
+// g1_mul_x2_jac_tl, on lazy values: the counter counts the additions that
+// met x_a Z^2 == X (the exceptional case: the lazy difference is 0 or p).
 fn bj_gen_rjmadd() -> u64 {
     let f = bj_rbegin(448);
     let x = 0;
@@ -1285,16 +1754,18 @@ fn bj_gen_rjmadd() -> u64 {
     let t4 = bj_tt(BJ_E1, 4);
     let t5 = bj_tt(BJ_E1, 5);
     let t6 = bj_tt(BJ_E1, 6);
-    bj_fop(1, 3, t0, z, 0);
-    bj_fop(1, 0, t1, ax, t0);
-    bj_fop(1, 0, t2, ay, z);
-    bj_fop(1, 0, t2, t2, t0);
-    bj_fop(1, 2, t1, t1, x);
-    // counter += (t1 == 0)
-    bj_ld(BJ_RAX, BJ_RSP, BJ_ST + BJ_E1);
+    bj_lfop(3, t0, z, 0);
+    bj_lfop(0, t1, ax, t0);
+    bj_lfop(0, t2, ay, z);
+    bj_lfop(0, t2, t2, t0);
+    bj_lfop(2, t1, t1, x);
+    // counter += (t1 == 0 mod p): reduce a copy, then or its limbs
+    bj_tload(BJ_RSP, BJ_ST + BJ_E1);
+    bj_condsub();
+    bj_mov(BJ_RAX, bj_t[0]);
     let i = 1;
     while i < 6 fuel 5 {
-        bj_alum(BJ_OR, BJ_RAX, BJ_RSP, BJ_ST + BJ_E1 + 8 * i);
+        bj_alu(BJ_OR, BJ_RAX, bj_t[i]);
         i = i + 1;
     }
     bj_neg(BJ_RAX);
@@ -1304,32 +1775,33 @@ fn bj_gen_rjmadd() -> u64 {
     bj_immop(0, BJ_RCX, 1);
     bj_alu(BJ_ADD, BJ_RCX, BJ_RAX);
     bj_st(BJ_RDX, 3 * BJ_E1, BJ_RCX);
-    bj_fop(1, 3, t3, t1, 0);
-    bj_fop(1, 1, t4, t3, t3);
-    bj_fop(1, 1, t4, t4, t4);
-    bj_fop(1, 0, t5, t1, t4);
-    bj_fop(1, 2, t2, t2, y);
-    bj_fop(1, 1, t2, t2, t2);
-    bj_fop(1, 0, t6, x, t4);
-    bj_fop(1, 1, z, z, t1);
-    bj_fop(1, 3, z, z, 0);
-    bj_fop(1, 2, z, z, t0);
-    bj_fop(1, 2, z, z, t3);
-    bj_fop(1, 3, x, t2, 0);
-    bj_fop(1, 2, x, x, t5);
-    bj_fop(1, 2, x, x, t6);
-    bj_fop(1, 2, x, x, t6);
-    bj_fop(1, 2, t6, t6, x);
-    bj_fop(1, 0, t6, t2, t6);
-    bj_fop(1, 0, t5, y, t5);
-    bj_fop(1, 1, t5, t5, t5);
-    bj_fop(1, 2, y, t6, t5);
+    bj_lfop(3, t3, t1, 0);
+    bj_lfop(1, t4, t3, t3);
+    bj_lfop(1, t4, t4, t4);
+    bj_lfop(0, t5, t1, t4);
+    bj_lfop(2, t2, t2, y);
+    bj_lfop(1, t2, t2, t2);
+    bj_lfop(0, t6, x, t4);
+    bj_lfop(1, z, z, t1);
+    bj_lfop(3, z, z, 0);
+    bj_lfop(2, z, z, t0);
+    bj_lfop(2, z, z, t3);
+    bj_lfop(3, x, t2, 0);
+    bj_lfop(2, x, x, t5);
+    bj_lfop(2, x, x, t6);
+    bj_lfop(2, x, x, t6);
+    bj_lfop(2, t6, t6, x);
+    bj_lfop(0, t6, t2, t6);
+    bj_lfop(0, t5, y, t5);
+    bj_lfop(1, t5, t5, t5);
+    bj_lfop(2, y, t6, t5);
     bj_rend(448);
     return f;
 }
 
 // The chain: d = (a_x, a_y, 1), counter 0, then for bit i = 126 .. 0 of
-// x^2 one doubling and, where the bit is set, one mixed addition of a.
+// x^2 one doubling and, where the bit is set, one mixed addition of a, then
+// one reduction of the lazy X, Y, Z.
 fn bj_gen_rx2() -> u64 {
     let f = bj_rbegin(64);
     bj_copy(0, BJ_PK, 12);
@@ -1350,6 +1822,15 @@ fn bj_gen_rx2() -> u64 {
         if bit == 1 {
             bj_c3(bj_r_jmadd, 0, BJ_PK, 0);
         }
+    }
+    // X, Y, Z below 2p: reduce
+    let c = 0;
+    while c < 3 fuel 3 {
+        bj_ld(BJ_RSI, BJ_RSP, BJ_SD);
+        bj_tload(BJ_RSI, c * BJ_E1);
+        bj_condsub();
+        bj_tstore(0, BJ_SD, c * BJ_E1);
+        c = c + 1;
     }
     bj_rend(64);
     return f;
@@ -1564,12 +2045,12 @@ fn bj_init() -> u64 {
     // declaration order; check both ends of fe through it, else stay off.
     bj_fe = bufaddr(bfp_fe_at) + 8;
     let k0 = fe[0];
-    let k1 = fe[79871];
+    let k1 = fe[98303];
     fe[0] = 0x5a5a1234;
-    fe[79871] = 0xa5a54321;
-    let ok = load64(bj_fe) == 0x5a5a1234 && load64(bj_fe + 79871 * 8) == 0xa5a54321;
+    fe[98303] = 0xa5a54321;
+    let ok = load64(bj_fe) == 0x5a5a1234 && load64(bj_fe + 98303 * 8) == 0xa5a54321;
     fe[0] = k0;
-    fe[79871] = k1;
+    fe[98303] = k1;
     if ok == 0 {
         return 0;
     }
@@ -1619,8 +2100,7 @@ fn bj_init() -> u64 {
     bj_r_g1dbl = bj_gen_rpdbl(1);
     bj_r_g2add = bj_gen_rpadd(2);
     bj_r_g2dbl = bj_gen_rpdbl(2);
-    bj_setex(0);
-    bj_r_inv = bj_gen_rpow();
+    bj_r_inv = bj_gen_rinv();
     bj_setex(1);
     bj_r_sqrt = bj_gen_rpow();
     bj_setex(2);
@@ -1653,6 +2133,8 @@ fn bj_init() -> u64 {
     bj_f_x2 = bj_entry(1, bj_r_x2);
     bj_f_mldbl = bj_entry(2, bj_r_mldbl);
     bj_f_mladd = bj_entry(3, bj_r_mladd);
+    bj_gen_g2sg();
+    bj_init_h2c();
     if bj_pos > BJ_PAGE {
         exit(91);
     }
@@ -1989,3 +2471,342 @@ fn ml_add(t: u64, l: u64, q: u64, p: u64) -> u64 {
     return ml_add_tl(t, l, q, p);
 }
 
+
+
+// ---- |x| a on G2 in Jacobian coordinates (the G2 subgroup check's chain) ----
+
+var bj_r_j2dbl: u64;
+var bj_r_j2madd: u64;
+var bj_r_xq: u64;
+var bj_f_xq: u64;
+
+// Doubling dbl-2009-l (2M + 5S) over Fp2 in place on the state at rdi (X,
+// Y, Z), as g2_mul_absx_jac_tl.
+fn bj_gen_rj2dbl() -> u64 {
+    let f = bj_rbegin(704);
+    let e = BJ_E2;
+    let x = 0;
+    let y = e;
+    let z = 2 * e;
+    let t0 = bj_tt(e, 0);
+    let t1 = bj_tt(e, 1);
+    let t2 = bj_tt(e, 2);
+    let t3 = bj_tt(e, 3);
+    let t4 = bj_tt(e, 4);
+    let t5 = bj_tt(e, 5);
+    bj_fop(2, 0, t5, y, z);
+    bj_fop(2, 1, z, t5, t5);
+    bj_fop(2, 3, t0, x, 0);
+    bj_fop(2, 3, t1, y, 0);
+    bj_fop(2, 3, t2, t1, 0);
+    bj_fop(2, 1, t3, x, t1);
+    bj_fop(2, 3, t3, t3, 0);
+    bj_fop(2, 2, t3, t3, t0);
+    bj_fop(2, 2, t3, t3, t2);
+    bj_fop(2, 1, t3, t3, t3);
+    bj_fop(2, 1, t4, t0, t0);
+    bj_fop(2, 1, t4, t4, t0);
+    bj_fop(2, 3, t5, t4, 0);
+    bj_fop(2, 2, x, t5, t3);
+    bj_fop(2, 2, x, x, t3);
+    bj_fop(2, 2, t3, t3, x);
+    bj_fop(2, 0, y, t4, t3);
+    bj_fop(2, 1, t2, t2, t2);
+    bj_fop(2, 1, t2, t2, t2);
+    bj_fop(2, 1, t2, t2, t2);
+    bj_fop(2, 2, y, y, t2);
+    bj_rend(704);
+    return f;
+}
+
+// Mixed addition madd-2007-bl (7M + 4S) over Fp2 of the affine point at
+// rsi to the state at rdi (X, Y, Z, then a counter word at 6 slots), as
+// g2_mul_absx_jac_tl: the counter counts the additions that met
+// x_a Z^2 == X (the exceptional case).
+fn bj_gen_rj2madd() -> u64 {
+    let f = bj_rbegin(768);
+    let e = BJ_E2;
+    let x = 0;
+    let y = e;
+    let z = 2 * e;
+    let ax = BJ_PK;
+    let ay = BJ_PK + e;
+    let t0 = bj_tt(e, 0);
+    let t1 = bj_tt(e, 1);
+    let t2 = bj_tt(e, 2);
+    let t3 = bj_tt(e, 3);
+    let t4 = bj_tt(e, 4);
+    let t5 = bj_tt(e, 5);
+    let t6 = bj_tt(e, 6);
+    bj_fop(2, 3, t0, z, 0);
+    bj_fop(2, 0, t1, ax, t0);
+    bj_fop(2, 0, t2, ay, z);
+    bj_fop(2, 0, t2, t2, t0);
+    bj_fop(2, 2, t1, t1, x);
+    // counter += (t1 == 0), t1's 12 words at the frame temp
+    bj_ld(BJ_RAX, BJ_RSP, BJ_ST + e);
+    let i = 1;
+    while i < 12 fuel 11 {
+        bj_alum(BJ_OR, BJ_RAX, BJ_RSP, BJ_ST + e + 8 * i);
+        i = i + 1;
+    }
+    bj_neg(BJ_RAX);
+    bj_alu(BJ_SBB, BJ_RAX, BJ_RAX);
+    bj_ld(BJ_RDX, BJ_RSP, BJ_SD);
+    bj_ld(BJ_RCX, BJ_RDX, 3 * e);
+    bj_immop(0, BJ_RCX, 1);
+    bj_alu(BJ_ADD, BJ_RCX, BJ_RAX);
+    bj_st(BJ_RDX, 3 * e, BJ_RCX);
+    bj_fop(2, 3, t3, t1, 0);
+    bj_fop(2, 1, t4, t3, t3);
+    bj_fop(2, 1, t4, t4, t4);
+    bj_fop(2, 0, t5, t1, t4);
+    bj_fop(2, 2, t2, t2, y);
+    bj_fop(2, 1, t2, t2, t2);
+    bj_fop(2, 0, t6, x, t4);
+    bj_fop(2, 1, z, z, t1);
+    bj_fop(2, 3, z, z, 0);
+    bj_fop(2, 2, z, z, t0);
+    bj_fop(2, 2, z, z, t3);
+    bj_fop(2, 3, x, t2, 0);
+    bj_fop(2, 2, x, x, t5);
+    bj_fop(2, 2, x, x, t6);
+    bj_fop(2, 2, x, x, t6);
+    bj_fop(2, 2, t6, t6, x);
+    bj_fop(2, 0, t6, t2, t6);
+    bj_fop(2, 0, t5, y, t5);
+    bj_fop(2, 1, t5, t5, t5);
+    bj_fop(2, 2, y, t6, t5);
+    bj_rend(768);
+    return f;
+}
+
+// The chain: d = (a_x, a_y, 1), counter 0, then for bit i = 62 .. 0 of |x|
+// one doubling and, where the bit is set, one mixed addition of a.
+fn bj_gen_rxq() -> u64 {
+    let f = bj_rbegin(64);
+    bj_copy(0, BJ_PK, 24);
+    bj_copy(2 * BJ_E2, BJ_AK + S_ONE2 * BJ_E1, 12);
+    bj_ld(BJ_RDX, BJ_RSP, BJ_SD);
+    bj_alu(BJ_XOR, BJ_RAX, BJ_RAX);
+    bj_st(BJ_RDX, 3 * BJ_E2, BJ_RAX);
+    let i = 63;
+    while i > 0 fuel 63 {
+        i = i - 1;
+        bj_c3(bj_r_j2dbl, 0, 0, 0);
+        if ((BLS_ABSX >> i) & 1) == 1 {
+            bj_c3(bj_r_j2madd, 0, BJ_PK, 0);
+        }
+    }
+    bj_rend(64);
+    return f;
+}
+
+// This section's routines and entry (bj_init).
+fn bj_gen_g2sg() -> u64 {
+    bj_r_j2dbl = bj_gen_rj2dbl();
+    bj_r_j2madd = bj_gen_rj2madd();
+    bj_r_xq = bj_gen_rxq();
+    bj_f_xq = bj_entry(1, bj_r_xq);
+    return 0;
+}
+
+// d..d+5 = |x| a in Jacobian coordinates (X, Y, Z over Fp2) for the affine
+// G2 point a, by one double-and-add chain over |x| (64 bits) adding a in
+// mixed form; returns 0 when an addition met acc = +-a (x_a Z^2 == X), else
+// 1. Temps t..t+13 for the tl0 body; slot d + 6 holds the kernel's counter.
+// Public inputs.
+fn g2_mul_absx_jac(d: u64, a: u64, t: u64) -> u64 {
+    if bj_on == 1 {
+        call2(bj_f_xq, d, a);
+        return fe[(d + 6) * NL] == 0;
+    }
+    return g2_mul_absx_jac_tl(d, a, t);
+}
+ 
+// ---- hash to curve: the cofactor clearing chains (bls12381_h2c.tl's
+// h2c_mul_jac_tl, h2c_jdbl_tl, h2c_jadd_tl) ----
+
+var bj_r_hjdbl1: u64;
+var bj_r_hjdbl2: u64;
+var bj_r_hjadd1: u64;
+var bj_r_hjadd2: u64;
+var bj_r_hmul1: u64;
+var bj_r_hmul2: u64;
+var bj_f_hmul1: u64;
+var bj_f_hmul2: u64;
+
+// Doubling dbl-2009-l in place on the Jacobian state at rdi over Fp (lvl
+// 1) or Fp2 (lvl 2) on reduced values, as h2c_jdbl_tl (bj_gen_rjdbl's
+// routine works on lazy values, which h2c_jadd's exceptional-case count
+// can't take).
+fn bj_gen_rhjdbl(lvl: u64) -> u64 {
+    let e = BJ_E1 * lvl;
+    let fr = 64 + 6 * e;
+    let f = bj_rbegin(fr);
+    let x = 0;
+    let y = e;
+    let z = 2 * e;
+    let t0 = bj_tt(e, 0);
+    let t1 = bj_tt(e, 1);
+    let t2 = bj_tt(e, 2);
+    let t3 = bj_tt(e, 3);
+    let t4 = bj_tt(e, 4);
+    let t5 = bj_tt(e, 5);
+    bj_fop(lvl, 0, t5, y, z);
+    bj_fop(lvl, 1, z, t5, t5);
+    bj_fop(lvl, 3, t0, x, 0);
+    bj_fop(lvl, 3, t1, y, 0);
+    bj_fop(lvl, 3, t2, t1, 0);
+    bj_fop(lvl, 1, t3, x, t1);
+    bj_fop(lvl, 3, t3, t3, 0);
+    bj_fop(lvl, 2, t3, t3, t0);
+    bj_fop(lvl, 2, t3, t3, t2);
+    bj_fop(lvl, 1, t3, t3, t3);
+    bj_fop(lvl, 1, t4, t0, t0);
+    bj_fop(lvl, 1, t4, t4, t0);
+    bj_fop(lvl, 3, t5, t4, 0);
+    bj_fop(lvl, 2, x, t5, t3);
+    bj_fop(lvl, 2, x, x, t3);
+    bj_fop(lvl, 2, t3, t3, x);
+    bj_fop(lvl, 0, y, t4, t3);
+    bj_fop(lvl, 1, t2, t2, t2);
+    bj_fop(lvl, 1, t2, t2, t2);
+    bj_fop(lvl, 1, t2, t2, t2);
+    bj_fop(lvl, 2, y, y, t2);
+    bj_rend(fr);
+    return f;
+}
+
+// Addition add-2007-bl of the Jacobian point at rsi to the state at rdi
+// (X, Y, Z, then the counter word at 3 elements) with Z2^2, Z2^3 at rbx, as
+// h2c_jadd_tl: the counter counts the additions whose Z3 came out 0.
+fn bj_gen_rhjadd(lvl: u64) -> u64 {
+    let e = BJ_E1 * lvl;
+    let fr = 64 + 8 * e;
+    let f = bj_rbegin(fr);
+    let x1 = 0;
+    let y1 = e;
+    let z1 = 2 * e;
+    let x2 = BJ_PK;
+    let y2 = BJ_PK + e;
+    let z2 = BJ_PK + 2 * e;
+    let zz2 = 2 * BJ_PK;
+    let zzz2 = 2 * BJ_PK + e;
+    let t0 = bj_tt(e, 0);
+    let t1 = bj_tt(e, 1);
+    let t2 = bj_tt(e, 2);
+    let t3 = bj_tt(e, 3);
+    let t4 = bj_tt(e, 4);
+    let t5 = bj_tt(e, 5);
+    let t6 = bj_tt(e, 6);
+    let t7 = bj_tt(e, 7);
+    bj_fop(lvl, 0, t0, x1, zz2);
+    bj_fop(lvl, 3, t1, z1, 0);
+    bj_fop(lvl, 0, t2, x2, t1);
+    bj_fop(lvl, 0, t3, y1, zzz2);
+    bj_fop(lvl, 0, t4, y2, z1);
+    bj_fop(lvl, 0, t4, t4, t1);
+    bj_fop(lvl, 2, t2, t2, t0);
+    bj_fop(lvl, 2, t4, t4, t3);
+    bj_fop(lvl, 1, t4, t4, t4);
+    bj_fop(lvl, 1, t5, t2, t2);
+    bj_fop(lvl, 3, t5, t5, 0);
+    bj_fop(lvl, 0, t6, t2, t5);
+    bj_fop(lvl, 0, t0, t0, t5);
+    bj_fop(lvl, 0, t7, z1, z2);
+    bj_fop(lvl, 0, t7, t7, t2);
+    bj_fop(lvl, 1, z1, t7, t7);
+    bj_fop(lvl, 3, t1, t4, 0);
+    bj_fop(lvl, 2, t1, t1, t6);
+    bj_fop(lvl, 2, t1, t1, t0);
+    bj_fop(lvl, 2, x1, t1, t0);
+    bj_fop(lvl, 2, t0, t0, x1);
+    bj_fop(lvl, 0, t0, t4, t0);
+    bj_fop(lvl, 0, t3, t3, t6);
+    bj_fop(lvl, 1, t3, t3, t3);
+    bj_fop(lvl, 2, y1, t0, t3);
+    // counter += (Z3 == 0): rax = Z3's limbs or'ed, then 0 - (rax != 0)
+    bj_ld(BJ_RDX, BJ_RSP, BJ_SD);
+    bj_ld(BJ_RAX, BJ_RDX, z1);
+    let i = 1;
+    while i < 6 * lvl fuel 11 {
+        bj_alum(BJ_OR, BJ_RAX, BJ_RDX, z1 + 8 * i);
+        i = i + 1;
+    }
+    bj_neg(BJ_RAX);
+    bj_alu(BJ_SBB, BJ_RAX, BJ_RAX);
+    bj_ld(BJ_RCX, BJ_RDX, 3 * e);
+    bj_immop(0, BJ_RCX, 1);
+    bj_alu(BJ_ADD, BJ_RCX, BJ_RAX);
+    bj_st(BJ_RDX, 3 * e, BJ_RCX);
+    bj_rend(fr);
+    return f;
+}
+
+// d (rdi) = k b (b at rsi, Jacobian) by one double-and-add chain from the
+// top bit of the 64-bit k, the counter at 3 elements past d, as
+// h2c_mul_jac_tl.
+fn bj_gen_rhmul(lvl: u64, k: u64) -> u64 {
+    let e = BJ_E1 * lvl;
+    let fr = 64 + 2 * e;
+    let f = bj_rbegin(fr);
+    bj_copy(0, BJ_PK, 18 * lvl);
+    bj_ld(BJ_RDX, BJ_RSP, BJ_SD);
+    bj_alu(BJ_XOR, BJ_RAX, BJ_RAX);
+    bj_st(BJ_RDX, 3 * e, BJ_RAX);
+    let zz = bj_tt(e, 0);
+    bj_fop(lvl, 3, zz, BJ_PK + 2 * e, 0);
+    bj_fop(lvl, 0, bj_tt(e, 1), zz, BJ_PK + 2 * e);
+    let dbl = bj_r_hjdbl1;
+    let add = bj_r_hjadd1;
+    if lvl == 2 {
+        dbl = bj_r_hjdbl2;
+        add = bj_r_hjadd2;
+    }
+    let i = 63;
+    while ((k >> i) & 1) == 0 fuel 64 {
+        i = i - 1;
+    }
+    while i > 0 fuel 64 {
+        i = i - 1;
+        bj_c3(dbl, 0, 0, 0);
+        if ((k >> i) & 1) == 1 {
+            bj_c3(add, 0, BJ_PK, zz);
+        }
+    }
+    bj_rend(fr);
+    return f;
+}
+
+// The chains of h2c_mul_jac: h_eff (G1, RFC 9380) and |x| (G2).
+fn bj_init_h2c() -> u64 {
+    bj_r_hjdbl1 = bj_gen_rhjdbl(1);
+    bj_r_hjdbl2 = bj_gen_rhjdbl(2);
+    bj_r_hjadd1 = bj_gen_rhjadd(1);
+    bj_r_hjadd2 = bj_gen_rhjadd(2);
+    bj_r_hmul1 = bj_gen_rhmul(1, H_EFF_G1);
+    bj_r_hmul2 = bj_gen_rhmul(2, BLS_ABSX);
+    bj_f_hmul1 = bj_entry(1, bj_r_hmul1);
+    bj_f_hmul2 = bj_entry(1, bj_r_hmul2);
+    return 0;
+}
+
+// d = h_eff b on G1 (lvl 1; h_eff = 0xd201000000010001) or |x| b on G2
+// (lvl 2), Jacobian, for the Jacobian point b (d must not alias b), the
+// count of exceptional additions in limb 0 of slot d + 3 lvl; returns 1
+// when there were none (bls12381_h2c.tl's h2c_mul_jac_tl). Public inputs.
+fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
+    if bj_on == 1 {
+        if lvl == 1 {
+            call2(bj_f_hmul1, d, b);
+        } else {
+            call2(bj_f_hmul2, d, b);
+        }
+        return fe[(d + 3 * lvl) * NL] == 0;
+    }
+    if lvl == 1 {
+        return h2c_mul_jac_tl(1, d, b, H_EFF_G1);
+    }
+    return h2c_mul_jac_tl(2, d, b, BLS_ABSX);
+}

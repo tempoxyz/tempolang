@@ -401,6 +401,43 @@ fn run_op4(op: u64) -> u64 {
     if op == 160 {
         return jitdiff(rawv(0), rawv(1));
     }
+    if op == 161 {
+        return jd_inv(rawv(0), rawv(1));
+    }
+    if op == 150 {
+        // G1 x y want: g1_in_subgroup on (x : y : 1) and on (y x : y y : y)
+        // against want, and want against r (x, y) == O (ct_g1_mul)
+        if g1_on_curve(a) == 0 {
+            return 0;
+        }
+        let want = rawv(2);
+        ct_g1_from_affine(t, a);
+        let ok = g1_in_subgroup(t) == want;
+        ct_fp_mul(t + 3, a, a + 1);
+        ct_fp_mul(t + 4, a + 1, a + 1);
+        ct_fp_copy(t + 5, a + 1);
+        ok = ok & (g1_in_subgroup(t + 3) == want);
+        ct_g1_mul(t + 6, t, K_ORD);
+        return ok & (g1_is_inf(t + 6) == want);
+    }
+    if op == 151 {
+        // G2 x0 x1 y0 y1 want, as op 150 with the scale y
+        if g2_on_curve(a) == 0 {
+            return 0;
+        }
+        let want = rawv(4);
+        ct_g2_from_affine(t, a);
+        let ok = g2_in_subgroup(t) == want;
+        ct_fp2_mul(t + 6, a, a + 2);
+        ct_fp2_mul(t + 8, a + 2, a + 2);
+        ct_fp2_copy(t + 10, a + 2);
+        ok = ok & (g2_in_subgroup(t + 6) == want);
+        ct_g2_mul(t + 12, t, K_ORD);
+        return ok & (g2_is_inf(t + 12) == want);
+    }
+    if op == 162 {
+        return clear_check(rawv(0), rawv(1));
+    }
     if op == 87 {
         // n, n participant indices, n compressed partials, expected, ok
         let n = rawv(0);
@@ -492,7 +529,10 @@ fn jd_nin(kind: u64) -> u64 {
     if kind == 8 || kind == 15 || kind == 16 { return 6; }
     if kind == 13 || kind == 14 { return 3; }
     if kind == 22 { return 4; }
+    if kind == 26 { return 3; }
+    if kind == 27 { return 6; }
     if kind == 23 || kind == 24 { return 6; }
+    if kind == 25 { return 7; }
     if kind >= 17 { return 1; }
     return 12;
 }
@@ -550,10 +590,23 @@ fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
         if kind == 23 { ml_dbl(d, d + 6, JD_IN + 6); }
         if kind == 24 { ml_add(d, d + 6, JD_IN + 6, JD_IN + 10); }
     }
+    if kind == 25 {
+        // |x| a on G2 (Jacobian) and the verdict in slot d + 6
+        let ok = g2_mul_absx_jac(d, a, 12900);
+        ct_fp_copy(d + 6, S_ZERO);
+        fe[(d + 6) * NL] = ok;
+    }
+    if kind == 26 || kind == 27 {
+        // the cofactor chains on the Jacobian point at JD_IN (never
+        // aliased), the counter in limb 0 of the slot after the point
+        let lvl = kind - 25;
+        ct_fp_copy(d + 3 * lvl, S_ZERO);
+        h2c_mul_jac(lvl, d, JD_IN);
+    }
     return 0;
 }
 
-const JD_NK = 25;
+const JD_NK = 28;
 
 // Input bounds per kind (inputs below (k + 1) p): products take up to 4p
 // (one product) or 2p (two, addnr); b1 of the Fp2 product reduced.
@@ -567,6 +620,8 @@ fn jd_kmax(kind: u64, i: u64) -> u64 {
 fn jd_nout(kind: u64) -> u64 {
     if kind <= 5 { return 1; }
     if kind == 23 || kind == 24 { return 18; }
+    if kind == 26 { return 4; }
+    if kind == 27 { return 7; }
     return jd_nin(kind);
 }
 
@@ -609,4 +664,211 @@ fn jitdiff(seed: u64, count: u64) -> u64 {
         kind = kind + 1;
     }
     return bad == 0;
+}
+
+
+// ---- op a1 "seed count": ct_fp_inv (the safegcd kernel of
+// bls12381_jit.tl, else its tl0 body) against its tl0 body and against the
+// p - 2 power chain (ct_fp_pow), with a 1/a = 1, on edge inputs (0, 1, 2^k
+// and p - 2^k for every k < 381, p - 1, (p - 1) / 2, (p + 1) / 2, p - 2^k -
+// 1, all ones below 2^k) and count random ones, each also plus p (inputs
+// below 2p).
+
+// Slot s = p (raw limbs).
+fn jdi_p(s: u64) -> u64 {
+    let o = s * NL;
+    fe[o + 0] = BFP_P0;
+    fe[o + 1] = BFP_P1;
+    fe[o + 2] = BFP_P2;
+    fe[o + 3] = BFP_P3;
+    fe[o + 4] = BFP_P4;
+    fe[o + 5] = BFP_P5;
+    return 0;
+}
+
+// Slot d = a - b (raw limbs, no borrow out expected).
+fn jdi_sub(d: u64, a: u64, b: u64) -> u64 {
+    let x = a * NL;
+    let y = b * NL;
+    let o = d * NL;
+    fe[o + 0] = sbb(fe[x + 0], fe[y + 0], 0);
+    fe[o + 1] = sbb(fe[x + 1], fe[y + 1], carry());
+    fe[o + 2] = sbb(fe[x + 2], fe[y + 2], carry());
+    fe[o + 3] = sbb(fe[x + 3], fe[y + 3], carry());
+    fe[o + 4] = sbb(fe[x + 4], fe[y + 4], carry());
+    fe[o + 5] = sbb(fe[x + 5], fe[y + 5], carry());
+    return 0;
+}
+
+// Slot d = a + b (raw limbs).
+fn jdi_add(d: u64, a: u64, b: u64) -> u64 {
+    let x = a * NL;
+    let y = b * NL;
+    let o = d * NL;
+    fe[o + 0] = adc(fe[x + 0], fe[y + 0], 0);
+    fe[o + 1] = adc(fe[x + 1], fe[y + 1], carry());
+    fe[o + 2] = adc(fe[x + 2], fe[y + 2], carry());
+    fe[o + 3] = adc(fe[x + 3], fe[y + 3], carry());
+    fe[o + 4] = adc(fe[x + 4], fe[y + 4], carry());
+    fe[o + 5] = adc(fe[x + 5], fe[y + 5], carry());
+    return 0;
+}
+
+// Slot s = 2^k (raw).
+fn jdi_pow2(s: u64, k: u64) -> u64 {
+    fp_zero_raw(s);
+    fe[s * NL + k / 64] = 1 << (k % 64);
+    return 0;
+}
+
+// Inverts the input at JD_IN (< p) and JD_IN + p: kernel, tl0 body and
+// power chain must agree limb for limb, and a 1/a = 1 unless a = 0.
+fn jdi_one(n: u64) -> u64 {
+    let a = JD_IN;
+    jdi_p(JD_IN + 2);
+    jdi_add(JD_IN + 1, a, JD_IN + 2);
+    let ok = 1;
+    let v = 0;
+    while v < 2 fuel 2 {
+        let x = a + v;
+        let on = bj_on;
+        ct_fp_inv(JD_X, x);
+        bj_on = 0;
+        ct_fp_inv(JD_X + 1, x);
+        bj_on = on;
+        ct_fp_pow(JD_X + 2, x, K_PM2);
+        ct_fp_mul(JD_X + 3, x, JD_X);
+        let good = ct_fp_eq(JD_X, JD_X + 1) & ct_fp_eq(JD_X, JD_X + 2);
+        if ct_fp_is_zero(a) == 1 {
+            good = good & ct_fp_is_zero(JD_X);
+        } else {
+            good = good & ct_fp_eq(JD_X + 3, S_ONE);
+        }
+        if good == 0 {
+            put('i'); put('n'); put('v'); put(' '); put_num(n); put(' '); put_num(v); put(10);
+            ok = 0;
+        }
+        v = v + 1;
+    }
+    return ok;
+}
+
+fn jd_inv(seed: u64, count: u64) -> u64 {
+    jd_seed = seed;
+    let ok = 1;
+    let n = 0;
+    // 0, 1, p - 1, (p - 1) / 2, (p + 1) / 2
+    fp_zero_raw(JD_IN);
+    ok = ok & jdi_one(n);
+    n = n + 1;
+    jdi_pow2(JD_IN, 0);
+    ok = ok & jdi_one(n);
+    n = n + 1;
+    jdi_p(JD_IN + 3);
+    jdi_pow2(JD_IN + 4, 0);
+    jdi_sub(JD_IN, JD_IN + 3, JD_IN + 4);
+    ok = ok & jdi_one(n);
+    n = n + 1;
+    jdi_p(JD_IN + 3);
+    let i = 0;
+    while i < 6 fuel 6 {
+        let hi = 0;
+        if i < 5 {
+            hi = fe[(JD_IN + 3) * NL + i + 1] << 63;
+        }
+        fe[JD_IN * NL + i] = (fe[(JD_IN + 3) * NL + i] >> 1) | hi;
+        i = i + 1;
+    }
+    ok = ok & jdi_one(n);
+    n = n + 1;
+    jdi_pow2(JD_IN + 4, 0);
+    jdi_add(JD_IN, JD_IN, JD_IN + 4);
+    ok = ok & jdi_one(n);
+    n = n + 1;
+    // 2^k, p - 2^k, p - 2^k - 1, 2^k - 1
+    let k = 1;
+    while k < 381 fuel 380 {
+        jdi_pow2(JD_IN, k);
+        ok = ok & jdi_one(n);
+        n = n + 1;
+        jdi_p(JD_IN + 3);
+        jdi_pow2(JD_IN + 4, k);
+        jdi_sub(JD_IN, JD_IN + 3, JD_IN + 4);
+        ok = ok & jdi_one(n);
+        n = n + 1;
+        jdi_pow2(JD_IN + 4, 0);
+        jdi_sub(JD_IN, JD_IN, JD_IN + 4);
+        ok = ok & jdi_one(n);
+        n = n + 1;
+        jdi_pow2(JD_IN + 3, k);
+        jdi_sub(JD_IN, JD_IN + 3, JD_IN + 4);
+        ok = ok & jdi_one(n);
+        n = n + 1;
+        k = k + 1;
+    }
+    // random elements below p
+    let c = 0;
+    while c < count fuel 1000000 {
+        jd_fill(JD_IN, 0);
+        ok = ok & jdi_one(n);
+        n = n + 1;
+        c = c + 1;
+    }
+    return ok;
+}
+
+// ---- op a2 "seed count": h2c_clear_affine (bls12381_h2c.tl's Jacobian
+// chain) against the complete-formula chain (g1_mul_u64_pub), with the
+// kernels and with the tl0 bodies: on count points q = map(u0) + map(u1)
+// for random u0, u1, on q + T for T = (0, 2) of order 3 (3 divides h_eff,
+// so the same result), and on T itself (infinity, reached through the
+// exceptional addition the chain meets and its fallback).
+
+const CC = 7500;
+
+fn clear_same(q: u64, want: u64, winf: u64) -> u64 {
+    let a = CC + 20;
+    let inf = h2c_clear_affine(a, q);
+    if inf != winf {
+        return 0;
+    }
+    if inf == 1 {
+        return 1;
+    }
+    return ct_fp_eq(a, want) & ct_fp_eq(a + 1, want + 1);
+}
+
+fn clear_check(seed: u64, count: u64) -> u64 {
+    let jit = bj_on;
+    let t = CC;
+    let q = CC + 4;
+    let u = CC + 8;
+    let r = CC + 12;
+    let w = CC + 16;
+    ct_fp_copy(t, S_ZERO);
+    ct_fp_add(t + 1, S_ONE, S_ONE);
+    ct_fp_copy(t + 2, S_ONE);
+    jd_seed = seed;
+    let ok = 1;
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        bj_on = jit * (1 - pass);
+        let n = 0;
+        while n < count fuel 4096 {
+            jd_fill(u, 0);
+            jd_fill(u + 1, 0);
+            h2c_q(q, u);
+            ct_g1_copy(w, q);
+            g1_mul_u64_pub(w, w, H_EFF_G1);
+            let winf = h2c_to_affine_pub(r, w);
+            ok = ok & clear_same(q, r, winf);
+            ct_g1_add(w, q, t);
+            ok = ok & clear_same(w, r, winf);
+            n = n + 1;
+        }
+        ok = ok & clear_same(t, r, 1);
+        pass = pass + 1;
+    }
+    bj_on = jit;
+    return ok;
 }

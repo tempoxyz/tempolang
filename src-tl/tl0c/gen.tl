@@ -56,7 +56,7 @@ var n_loops: u64;
 // A local's displacement + 1, or 0 when s is not a local.
 fn gen_local(s: u64) -> u64 {
     let i = n_loc;
-    while i > 0 fuel MAX_LOC {
+    while i > il_lb fuel MAX_LOC {
         i = i - 1;
         if loc_sym[i] == s {
             return loc_disp[i] + 1;
@@ -2354,8 +2354,279 @@ fn t0_push_simple() -> u64 {
     return 1;
 }
 
+// ---- inlining ----
+// A call to a small function is compiled in place: its body's tokens are
+// compiled again where the call is, as a block whose returns jump to its
+// end. A function is inlined (il_scan) when its body has at most IL_MAX
+// tokens, counting those of the calls inlined in it, and no typed let; at
+// a call site it is inlined only when it comes before the function being
+// compiled in the source (il_cur), so the inlined code was already
+// compiled once on its own (any compile error is still reported where it
+// was) and inlining cannot recurse. The arguments are evaluated in order,
+// each exactly once, into fresh frame slots that bind the parameters (an
+// argument that is a lone local of the caller, for a parameter the body
+// never assigns, binds the parameter to that local itself: nothing in the
+// arguments or the body can change it). The body sees only its own locals
+// (il_lb hides the caller's), the bounds it learns are dropped after it,
+// and every trap is the same ud2. The call's depth guard is kept: before
+// the body (after the last argument's value), depth + level > MAX_DEPTH
+// traps, and a real call inside an inlined body raises the counter by the
+// inline level around it, so every depth trap fires where it did.
+
+const IL_MAX = 64;
+const IL_SMALL = 24;
+const IL_STK = 4096;
+// Per function symbol: its expanded body tokens (0: not inlined), its
+// index in fl_* + 1, the parameters its body assigns (bit k).
+var il_cost: [u64; SYM_CAP];
+var il_fi: [u64; SYM_CAP];
+var il_asg: [u64; SYM_CAP];
+var il_on: u64;
+// The first local of the body being compiled, the index of the function
+// whose body it is, and the inline nesting level.
+var il_lb: u64;
+var il_cur: u64;
+var il_lvl: u64;
+// The bound arguments of the calls being inlined: displacement, bound
+// (T0_NOB for an alias of a caller's local), alias.
+var il_sd: [u64; IL_STK];
+var il_su: [u64; IL_STK];
+var il_sa: [u64; IL_STK];
+var il_sn: u64;
+// Returns compiled as a jump (gen_stmt's and il_call's).
+var t0_nret: u64;
+
+// The token of parameter k of function i (fl index).
+fn il_ptok(i: u64, k: u64) -> u64 {
+    let t = fl_tok[i] + 1;
+    let j = 0;
+    let depth = 0;
+    while j < k fuel MAX_TOK {
+        if tok_kind[t] == TK_P {
+            let v = tok_val[t];
+            if v == P_LS {
+                depth = depth + 1;
+            } else if v == P_RS {
+                depth = depth - 1;
+            } else if v == P_COMMA && depth == 0 {
+                j = j + 1;
+            } else if v == P_RP && depth == 0 {
+                return t;
+            }
+        }
+        t = t + 1;
+    }
+    return t;
+}
+
+// The parameters of function i (fl index) named v, as bits.
+fn il_pmask(i: u64, v: u64) -> u64 {
+    let m = 0;
+    let k = 0;
+    while k < fn_np[fl_sym[i]] fuel 64 {
+        let t = il_ptok(i, k);
+        if tok_kind[t] == TK_IDENT && tok_val[t] == v {
+            m = m | (1 << k);
+        }
+        k = k + 1;
+    }
+    return m;
+}
+
+// Which functions are inlined (before pass 2 compiles any).
+fn il_scan() -> u64 {
+    il_on = ASM_DEPTH_ADDR < 0x80000000 && ASM_MAX_DEPTH < 0x80000000 && ASM_MAX_DEPTH > 1024;
+    let i = 0;
+    while i < n_fl fuel MAX_FN {
+        let s = fl_sym[i];
+        il_fi[s] = i + 1;
+        il_cost[s] = 0;
+        il_asg[s] = 0;
+        let b = t0_find_lb(fl_tok[i]);
+        let e = t0_block_end(b);
+        let cost = e - b - 2;
+        let ok = il_on && e > b + 1 && cost <= IL_MAX && fn_np[s] <= 64;
+        let t = b + 1;
+        while ok && t + 1 < e fuel MAX_TOK {
+            if tok_kind[t] == TK_IDENT && tok_val[t] > S_CONTINUE && tok_kind[t + 1] == TK_P {
+                let v = tok_val[t];
+                let nv = tok_val[t + 1];
+                if nv == P_LP && fn_def[v] && il_cost[v] != 0 && il_fi[v] <= i {
+                    cost = cost + il_cost[v];
+                    if cost > IL_MAX {
+                        ok = 0;
+                    }
+                } else if nv == P_EQ {
+                    il_asg[s] = il_asg[s] | il_pmask(i, v);
+                }
+            }
+            if tok_kind[t] == TK_IDENT && tok_val[t] == S_LET && tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_COLON {
+                ok = 0;
+            }
+            t = t + 1;
+        }
+        if ok {
+            il_cost[s] = cost;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether the call of n (after its "(") is compiled in place.
+fn il_can(n: u64) -> u64 {
+    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_fi[n] <= il_cur && il_sn + fn_np[n] <= IL_STK;
+}
+
+// The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
+// (cmp qword [addr], MAX_DEPTH - lv + 1; jae trap).
+fn il_guard(lv: u64) -> u64 {
+    asm_b2(0x48, 0x81);
+    asm_b2(0x3c, 0x25);
+    asm_u32(ASM_DEPTH_ADDR);
+    asm_u32(ASM_MAX_DEPTH - lv + 1);
+    asm_jcc(CC_AE, t0_g_trap);
+    return 0;
+}
+
+// add (ext 0) or sub (ext 5) qword [depth], lv.
+fn il_bump(ext: u64, lv: u64) -> u64 {
+    asm_b2(0x48, 0x83);
+    asm_b2(0x04 | (ext << 3), 0x25);
+    asm_u32(ASM_DEPTH_ADDR);
+    asm_byte(lv);
+    return 0;
+}
+
+// The call of function n after its "(", compiled in place; rax = its result.
+fn il_call(n: u64) -> u64 {
+    let fi = il_fi[n] - 1;
+    let np = fn_np[n];
+    let s0 = n_slots;
+    let st = il_sn;
+    let na = 0;
+    let guarded = 0;
+    while eat_p(P_RP) == 0 fuel MAX_TOK {
+        let alias = 0;
+        let e = tok_val[tp + 1];
+        if na < np && tok_kind[tp] == TK_IDENT && tok_val[tp] > S_CONTINUE && tok_kind[tp + 1] == TK_P && (e == P_COMMA || e == P_RP) && ((il_asg[n] >> na) & 1) == 0 {
+            let d = gen_local(tok_val[tp]);
+            if d != 0 {
+                il_sd[il_sn] = d - 1;
+                il_su[il_sn] = T0_NOB;
+                il_sa[il_sn] = 1;
+                il_sn = il_sn + 1;
+                tp = tp + 1;
+                alias = 1;
+            }
+        }
+        if alias == 0 {
+            gen_arg(gen_expr(1));
+            let u = t0_ub_get();
+            if na + 1 == np && tk_is_p(P_RP) {
+                // The guard after the last argument's value, before its
+                // store (unobservable), so the body's first load of it can
+                // be dropped.
+                il_guard(il_lvl + 1);
+                guarded = 1;
+            }
+            let d = gen_slot();
+            t0_loc_store(d);
+            if na < np {
+                il_sd[il_sn] = d;
+                il_su[il_sn] = u;
+                il_sa[il_sn] = 0;
+                il_sn = il_sn + 1;
+            }
+        }
+        na = na + 1;
+        if eat_p(P_COMMA) == 0 {
+            want_p(P_RP);
+            break;
+        }
+    }
+    if na != np {
+        t0_fail(44);
+    }
+    if guarded == 0 {
+        il_guard(il_lvl + 1);
+    }
+    let tp0 = tp;
+    let nl = n_loc;
+    let lb = il_lb;
+    let ret = g_ret;
+    let stp = t0_stmt_tp;
+    let bm = bm_n;
+    let cur = il_cur;
+    let ex = t0_exit;
+    let r0 = t0_nret;
+    il_lvl = il_lvl + 1;
+    il_lb = n_loc;
+    let k = 0;
+    while k < np fuel 64 {
+        let j = st + k;
+        gen_push_local(tok_val[il_ptok(fi, k)], il_sd[j]);
+        if il_sa[j] == 0 {
+            t0_bm_set(il_sd[j], il_su[j]);
+        }
+        k = k + 1;
+    }
+    il_sn = st;
+    il_cur = fi;
+    tp = t0_find_lb(fl_tok[fi]);
+    want_p(P_LB);
+    g_ret = asm_label();
+    // A return that ends the body falls through to its end.
+    let fell = 1;
+    while eat_p(P_RB) == 0 fuel MAX_TOK {
+        fell = 1;
+        if tk_is_kw(S_RETURN) {
+            t0_stmt_tp = tp;
+            tp = tp + 1;
+            if eat_p(P_SEMI) {
+                asm_movabs_rax(0);
+            } else {
+                gen_value(gen_expr(1));
+                want_p(P_SEMI);
+            }
+            fell = 0;
+            if tk_is_p(P_RB) == 0 {
+                asm_jmp(g_ret);
+                t0_nret = t0_nret + 1;
+            }
+        } else {
+            gen_stmt();
+        }
+    }
+    if fell {
+        asm_movabs_rax(0);
+    }
+    if t0_nret != r0 {
+        // Other paths join here: what rax was known to be no longer holds.
+        asm_bind(g_ret);
+        t0_cc_end = 0;
+        t0_ub_end = 0;
+        t0_ea_end = 0;
+    }
+    t0_nret = r0;
+    tp = tp0;
+    n_loc = nl;
+    il_lb = lb;
+    g_ret = ret;
+    t0_stmt_tp = stp;
+    bm_n = bm;
+    il_cur = cur;
+    t0_exit = ex;
+    n_slots = s0;
+    il_lvl = il_lvl - 1;
+    return 0;
+}
+
 // A call after "(": an intrinsic or a function; rax = its result.
 fn gen_call(n: u64) -> u64 {
+    if il_can(n) {
+        return il_call(n);
+    }
     // 0 a function, 1 one argument, 2 two (rax, rcx), 3 (x, buf, y, z), 4 argc,
     // 5 three pushed (mprotect, call2), 6 seven pushed (syscall6), 7 a buffer
     // (bufaddr).
@@ -2399,6 +2670,9 @@ fn gen_call(n: u64) -> u64 {
     // 1: rax, rcx loaded directly; 2: rax, rcx, rdx; 3: and rdx = carry();
     // 4, 5: rax, rcx and a carry-in that is the number 0, 1 (no rdx).
     let fast = 0;
+    // A bound of a two-argument intrinsic's second argument (store8's
+    // value: at most 255 needs no check).
+    let u1 = T0_NOB;
     if kind == 2 || (kind == 5 && (n == S_ADC || n == S_SBB)) {
         let e0 = t0_arg_end(tp);
         if tok_kind[e0] == TK_P && tok_val[e0] == P_COMMA && e0 > tp {
@@ -2407,6 +2681,11 @@ fn gen_call(n: u64) -> u64 {
                 gen_value(gen_expr(1));
                 want_p(P_COMMA);
                 t0_load_simple(a1, P_RP, 1);
+                if sa_k == 1 {
+                    u1 = sa_v;
+                } else {
+                    u1 = t0_bm_get(sa_v);
+                }
                 tp = a1 + 2;
                 na = 2;
                 fast = 1;
@@ -2460,6 +2739,9 @@ fn gen_call(n: u64) -> u64 {
                 gen_arg(k);
             } else {
                 gen_value(k);
+                if kind == 2 && na == 1 {
+                    u1 = t0_ub_get();
+                }
             }
             if kind == 0 || kind == 3 || kind == 5 || kind == 6 || (kind == 2 && na == 0) {
                 asm_push_rax();
@@ -2540,10 +2822,13 @@ fn gen_call(n: u64) -> u64 {
             asm_b3(0x48, 0x89, 0x08);
             asm_b3(0x48, 0x89, 0xc8);
         } else {
-            // cmp rcx, 255; ja trap; mov [rax], cl; mov rax, rcx
-            asm_b3(0x48, 0x81, 0xf9);
-            asm_u32(255);
-            asm_jcc(ASM_CC_A, t0_g_trap);
+            // cmp rcx, 255; ja trap (unless the value is known to be at
+            // most 255); mov [rax], cl; mov rax, rcx
+            if u1 > 255 {
+                asm_b3(0x48, 0x81, 0xf9);
+                asm_u32(255);
+                asm_jcc(ASM_CC_A, t0_g_trap);
+            }
             asm_b2(0x88, 0x08);
             asm_b3(0x48, 0x89, 0xc8);
         }
@@ -2673,7 +2958,14 @@ fn gen_call(n: u64) -> u64 {
         if na != fn_np[n] {
             t0_fail(44);
         }
+        // Inside an inlined body the counter is short by the inline level.
+        if il_lvl != 0 {
+            il_bump(0, il_lvl);
+        }
         asm_call_args(fn_label[n], na);
+        if il_lvl != 0 {
+            il_bump(5, il_lvl);
+        }
     }
     if vol {
         rc_save_vol(0, vol == 2);
@@ -2786,10 +3078,14 @@ fn gen_while() -> u64 {
     let s0 = bm_n;
     asm_bind(head);
     t0_stmt_tp = tp;
+    // The condition and the fuel step run every iteration: their locals
+    // are counted at the body's depth (registers, rc_use).
+    n_loops = n_loops + 1;
     t0_cond(end);
     want_kw(S_FUEL);
     tp = tp + 1;
     t0_loc_fuel(fd);
+    n_loops = n_loops - 1;
     t0_cond_marks(c0, j);
     if n_loops == MAX_LOOPS {
         t0_fail(45);
@@ -2840,6 +3136,7 @@ fn gen_stmt() -> u64 {
             want_p(P_SEMI);
         }
         asm_jmp(g_ret);
+        t0_nret = t0_nret + 1;
         return 0;
     }
     if eat_kw(S_BREAK) {
@@ -3066,6 +3363,7 @@ fn t0_update(d: u64) -> u64 {
 fn gen_func(i: u64) -> u64 {
     let s = fl_sym[i];
     asm_bind(fn_label[s]);
+    il_cur = i;
     // Pass 1 counts local accesses; its code is rewound.
     let a_len = asm_len;
     let a_labels = asm_n_labels;
@@ -3135,6 +3433,8 @@ fn gen_func_body(i: u64) -> u64 {
     let frame_at = asm_prologue();
     t0_depth_guard();
     n_loc = 0;
+    il_lb = 0;
+    il_lvl = 0;
     bm_n = 0;
     bm_off = 0;
     t0_ub_end = 0;
@@ -3318,6 +3618,7 @@ fn gen_program() -> u64 {
     if rt_used {
         gen_runtime();
     }
+    il_scan();
     let i = 0;
     while i < n_fl fuel MAX_FN {
         gen_func(i);

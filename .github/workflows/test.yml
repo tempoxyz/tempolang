@@ -29,12 +29,14 @@ jobs:
       matrix:
         include:
           - { name: core, group: core, shard: "" }
-          - { name: tv lang2, group: "tv,lang2", shard: "" }
+          - { name: tv lang2 evm, group: "tv,lang2,evm", shard: "" }
           - { name: drivers 1/2, group: drivers, shard: 1/2 }
           - { name: drivers 2/2, group: drivers, shard: 2/2 }
-          - { name: evm oracle, group: "evm,oracle", shard: "" }
+          - { name: oracle 1/2, group: oracle, shard: 1/2 }
+          - { name: oracle 2/2, group: oracle, shard: 2/2 }
           - { name: node, group: "node,state_full", shard: "" }
           - { name: store, group: "store,val_full,sync_bench,fin_follow", shard: "" }
+          - { name: tlnet, group: tlnet, shard: "" }
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@763efe11a9d8333bcbf0bb2f5ab80f21961c48fd # 2026-11-02T08-44-18Z-763efe11

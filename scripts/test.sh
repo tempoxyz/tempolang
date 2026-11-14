@@ -21,8 +21,9 @@
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but state_full), state_full, store, val_full,
 #              sync_bench, fin_follow; tlnet runs only when named (its
-#              digest check fails intermittently, so CI leaves it out)
-#   SHARD=i/n  only the i-th of n slices of src-tl/tests
+#              five validators run for minutes: CI gives it its own job)
+#   SHARD=i/n  only the i-th of n slices of src-tl/tests and of the
+#              oracle's traces and mutants (tests/oracle/run.sh)
 #   BUILD_JOBS=n  parallel builds (default: the CPU count)
 set -u
 cd "$(dirname "$0")/.."
@@ -414,8 +415,21 @@ fi
 # The oracle's gate (tests/oracle/run.sh): every trace of tests/oracle
 # replayed on interp.tl and on native code, the trace mutator and the
 # planted bugs of tests/oracle/mutants.txt.
+# Its shards (CI runs two) are disjoint and together the whole list, for
+# 2 and 3 shards (LIST=1 prints a shard's checks without running them).
+if [ -f tests/oracle/run.sh ] && grp oracle && want oracle/shards; then
+  LIST=1 SHARD= ONLY= bash tests/oracle/run.sh | sort > "$T/osh.all"
+  r=""
+  for n in 2 3; do
+    i=0; : > "$T/osh.$n"
+    while [ $i -lt $n ]; do i=$((i + 1)); LIST=1 SHARD=$i/$n ONLY= bash tests/oracle/run.sh >> "$T/osh.$n"; done
+    sort "$T/osh.$n" | cmp -s - "$T/osh.all" || r="$r $n"
+  done
+  if [ -s "$T/osh.all" ] && [ -z "$r" ]; then ok "oracle/shards ($(wc -l < "$T/osh.all") checks in 2 and 3 shards)"; else bad oracle/shards "the shards of$r are not the whole list once"; fi
+  took oracle/shards
+fi
 if [ -f tests/oracle/run.sh ] && grp oracle && want oracle; then
-  if TL0C="$TL0C" bash tests/oracle/run.sh > "$T/oracle" 2>&1; then ok "oracle ($(grep -c '^PASS' "$T/oracle") checks)"; else bad oracle "$(grep '^FAIL' "$T/oracle" | head -n 3)"; fi
+  if TL0C="$TL0C" bash tests/oracle/run.sh > "$T/oracle" 2>&1; then ok "oracle ($(grep -c '^PASS' "$T/oracle") checks${SHARD:+, shard $SHARD})"; else bad oracle "$(grep '^FAIL' "$T/oracle" | head -n 3)"; fi
   took oracle
 fi
 
@@ -431,7 +445,7 @@ fi
 # TIP-20 precompile against the tl0 interpreter (pc), the DEX precompile
 # against chain receipts (pc/dex), P-384 vectors (pc/p384.sh) and
 # eth_call / eth_estimateGas against the Rust node's answers (rpc_call).
-for g in ca chan devnet dkg fee fin keychain paths rpc_call rpc_tx senders state state_full pc pc/dex pc/p384 pcvec; do
+for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_tx senders state state_full pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;

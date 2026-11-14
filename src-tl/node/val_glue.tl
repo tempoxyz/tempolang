@@ -46,7 +46,8 @@
 //                   vt_node_finalized commits every block up to it (each
 //                   block's state root checked, so a committed block is a
 //                   state-root match with the proposer's). Prints
-//                   " n=<number>" when the tip reached it, " pending" when
+//                   " n=<number>" (the block's height) when the tip
+//                   reached it, " pending" when
 //                   blocks are missing (fetched, retried), " fail=<code>"
 //                   when a block did not import.
 //   node_stop       the committed state (the finalized tip's, every
@@ -230,7 +231,12 @@ fn vg_try_fin() -> u64 {
         put(' ');
         put('n');
         put('=');
-        put_num(vt_tip_num);
+        // the block's own height (the tip may be past it already)
+        if ph != U64_ALL {
+            put_num(ph);
+        } else {
+            put_num(vt_tip_num);
+        }
         put(10);
         flush();
         vg_fin_ok = vg_fin_ok + 1;
@@ -451,12 +457,34 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     return r;
 }
 
+var vg_cpar: [u8; 32];
+
 fn node_certify(digest: u64) -> u64 {
     // a boundary block re-proposed after we committed it
     if vt_have_tip == 1 && mem_eq(digest, vt_tip, 32) == 1 {
         return 1;
     }
-    return vt_node_certify(digest);
+    // A notarized block we never verified: our notarize vote came from the
+    // journal (we restarted after voting) or its bytes came late. Verify it
+    // here with the view's context when its leader is known (the voter set
+    // sx_hook_*), else vt_node_certify verifies its execution alone; a
+    // block that is missing (or its ancestors) is fetched.
+    let s = vt_find(digest);
+    if s == VT_NONE {
+        vg_want_missing(digest, sx_now[0] + vd_fetch);
+        return 2;
+    }
+    if vt_st[s] == VT_HAVE && sx_hook_leader != SX_NOLEADER {
+        mem_copy(bufaddr(vg_cpar), vt_par + s * 32, 32);
+        if node_verify(bufaddr(vg_cpar), digest) == 0 {
+            return 0;
+        }
+    }
+    let r = vt_node_certify(digest);
+    if r == 2 {
+        vg_want_missing(digest, sx_now[0] + vd_fetch);
+    }
+    return r;
 }
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
