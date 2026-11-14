@@ -646,7 +646,11 @@ reserve, zone verifier), state roots, the validator hooks (`voter.tl`,
 `node_adapter.tl`); `node/rlp.tl` keeps only the stream encoder over the
 shared `src-tl/rlp.tl` decoder. `node/sources.sh` picks the files for every
 build (crypto, store, exec, precompile, state and handler seams, with stubs when
-a lane is absent).
+a lane is absent). Every precompile entry point first asks `pc_abi.tl` for
+alloy's decoding verdict on its calldata, from the Solidity signature of each
+selector: lax before T11 (bounds and offsets only), strict and exact at T11
+(canonical words, offsets and padding, UTF-8, no trailing bytes), strict with
+trailing bytes allowed from T12, and a 16 MiB decoder memory limit throughout.
 
 State has two forms. `STATE_FILES=full` (`state_full.tl` over tl-store's
 `state.tl`) loads the genesis alloc and keeps the whole state, so a range
@@ -743,8 +747,14 @@ checks it call by call against a Rust node: `queries.sh` writes requests for
 a block range (every block, tx, receipt, log filter and touched account and
 slot), `record.sh` records a node's answers and `compare.sh` matches two
 nodes' answers per method (results exactly after jq -S, errors by code).
-`tests/node/rpc` replays recorded mainnet windows offline and pins the
-per-method counts.
+`tests/node/rpc` replays recorded windows offline and pins the per-method
+counts: mainnet and moderato windows on the prestate build, a mainnet window
+read with its finalization certificates (consensus_getFinalization), and a
+tempo --dev chain from genesis on the full state (every account and slot the
+blocks touched), 4913 calls matching all 4913 Rust answers; plus the
+`tests/node/rpc_call` fixture through the follower's dispatcher (2108 of
+2108 byte for byte). Transaction objects come from `rpc_tx.tl`; a block
+body's consensus form drops their block fields.
 
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
@@ -930,6 +940,22 @@ share 3 at the epoch 8 boundary, voted on all 50 of epoch 8's
 finalizations and dealt in epochs 8 and 9 (5 of 5 acks); every round of
 check.sh compared 0 hash and 0 state mismatches across the 7 nodes.
 
+A network of tempolang validators only. Tempo's validators dial the
+players of the epoch and tempolang validators only listen, so two of
+them never met: each tempolang validator now also dials the unconnected
+peers whose key sorts after its own (every peer while it is no player),
+at their Validator Config address, once per peer per 5 s and backing off
+to 60 s after failures; the handshake reads of such a dial give up after
+1 s, since a stopped peer accepts and never answers. And at genesis no
+certificate comes in when tempolang validators are the quorum, so in
+epoch 0 a validator that saw none for two timeouts votes anyway.
+tests/node/tlnet runs 5 of a 7-slot localnet's validators (no tempo
+node; epoch length 20) from genesis on loopback: they finalize block 45
+in about 50 s through two DKG reshares among themselves, every one of
+them proposing, stall with 4, and resume within 20 s when the fifth
+restarts from its journal and catches up from its peers. Before these
+two changes the same five finalized nothing.
+
 ## Zone SPF
 
 `src-tl/spf/` is the Tempo Zones stateless proof function
@@ -1093,6 +1119,11 @@ state-gas reservoir.
   (gzipped when large), run by `scripts/test.sh` through
   `src-tl/tests/crypto_*.tl` and by `tests/crypto/run.sh`, including the
   x86_jit.tl generated code paths (keccak, sha256, SHA-NI, blake2b).
+  Keccak-f[1600] has two generated forms, picked by cpuid: on AVX-512
+  (F + VL) the 25 lanes live in xmm0..31 for the whole sponge (pi is a
+  register renaming at generation time, chi and theta's D one vpternlogq per
+  lane), else plain x86-64 with the state in memory; the keccak vectors run
+  on both (the plain one forced with `xjk_ok = 2`).
   `tests/crypto/bench.sh` prints hash rates in CPU time. Constant time is
   checked twice. `ctlint.tl` checks the source: `ct_` functions have no
   branch, early return, secret loop bound, secret index or address, secret
@@ -1109,8 +1140,16 @@ state-gas reservoir.
   BLS12-381 (`bls12381_*.tl`) keeps Fp on six 64-bit limbs (Montgomery
   2^384, mulhi/adc), the tower lazily reduced with straight-line wide
   products, and checks MinSig signatures as one two-pair Miller loop over
-  precomputed G2 lines with a shared final exponentiation; its vectors (RFC
-  9380, frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
+  precomputed G2 lines with a shared final exponentiation. On a CPU with
+  BMI2 and ADX, `bls12381_jit.tl` writes the hot slot functions once as
+  straight-line mulx / adcx / adox code in an mmap'd page (Montgomery
+  products, the Fp2 / Fp6 / Fp12 tower, the cyclotomic squaring, the Miller
+  line product and the Miller doubling and addition steps, G1 / G2
+  complete addition and doubling, the G1 subgroup check's x^2 chain, and
+  the chains for p - 2, (p + 1) / 4 and (p - 3) / 4) and the tl0 bodies
+  stay as the reference: `jitdiff` in `tests/crypto/bls` checks every
+  kernel against them on random and edge inputs. Its vectors (RFC 9380,
+  frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
   without Python (`tests/crypto/bls`, `tests/crypto/eip2537`), and
   `tests/crypto/bls/bench.sh` measures its throughput on process CPU time.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),

@@ -74,6 +74,9 @@ fn np_credits(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_CREDITS, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0x70a08231 || sel == 0x13668995 || sel == 0x7865e71f {
         // balanceOf(address) / modeOf(address) / budgetOf(address)
         if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {

@@ -660,6 +660,69 @@ fn rpc_tx_obj(k: u64) -> u64 {
     return rpc_tx_json(rpc_tx_slot(k), e + 32, e, rpc_rec + 32, load64(rpc_rec), rpc_ts(), k, rpc_basefee());
 }
 
+// The consensus form of a tx object written at rj + at..rj_n: drops its
+// top-level blockHash, blockNumber, blockTimestamp, transactionIndex, from
+// and gasPrice (what a block body's transactions lack), in place.
+var rsb_k1: [u8; 16] = "blockHash";
+var rsb_k2: [u8; 16] = "blockNumber";
+var rsb_k3: [u8; 16] = "blockTimestamp";
+var rsb_k4: [u8; 24] = "transactionIndex";
+var rsb_k5: [u8; 8] = "from";
+var rsb_k6: [u8; 16] = "gasPrice";
+var rsb_tmp: u64;
+fn rpc_strip_block_fields(at: u64) -> u64 {
+    if rsb_tmp == 0 {
+        rsb_tmp = mmap(RJ_CAP);
+    }
+    let p = rj + at;
+    let e = rj + rj_n;
+    // the object may follow a comma
+    while p < e && load8(p) != '{' fuel 8 {
+        p = p + 1;
+    }
+    if p >= e {
+        return 0;
+    }
+    let o = 0;
+    store8(rsb_tmp, '{');
+    o = 1;
+    let q = rq_ws(p + 1, e);
+    let first = 1;
+    while q < e && load8(q) == '"' fuel 4096 {
+        let ke = rq_str_end(q, e);
+        if ke == 0 {
+            return 0;
+        }
+        let kn = ke - q - 2;
+        let c = rq_ws(ke, e);
+        let vs = rq_ws(c + 1, e);
+        let ve = rq_skip(vs, e);
+        if ve == 0 {
+            return 0;
+        }
+        let drop = rq_eq(q + 1, kn, rsb_k1) | rq_eq(q + 1, kn, rsb_k2) | rq_eq(q + 1, kn, rsb_k3) | rq_eq(q + 1, kn, rsb_k4) | rq_eq(q + 1, kn, rsb_k5) | rq_eq(q + 1, kn, rsb_k6);
+        if drop == 0 {
+            if first == 0 {
+                store8(rsb_tmp + o, ',');
+                o = o + 1;
+            }
+            mem_copy(rsb_tmp + o, q, ve - q);
+            o = o + (ve - q);
+            first = 0;
+        }
+        q = rq_ws(ve, e);
+        if q < e && load8(q) == ',' {
+            q = rq_ws(q + 1, e);
+        }
+    }
+    store8(rsb_tmp + o, '}');
+    o = o + 1;
+    let base = p - rj;
+    mem_copy(rj + base, rsb_tmp, o);
+    rj_n = base + o;
+    return 0;
+}
+
 // The block object of eth_getBlockBy*, or with full == 2 the
 // consensus_getFinalization form: the header without hash, size and
 // timestampMillis, and body {transactions (consensus form), ommers,
@@ -720,7 +783,9 @@ fn rpc_block_json(full: u64) -> u64 {
         let k2 = 0;
         rpc_tx_mode = 1;
         while k2 < n2 fuel IMP_MAX_TX {
+            let at = rj_n;
             rpc_tx_obj(k2);
+            rpc_strip_block_fields(at);
             k2 = k2 + 1;
         }
         rpc_tx_mode = 0;
