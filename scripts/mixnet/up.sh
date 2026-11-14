@@ -30,12 +30,15 @@
 #      TL_VAL (full or stub; default full when this tree has
 #      scripts/node-devnet/tl-validator-full.sh), TL_VAL_BIN (a prebuilt
 #      full-state validator; a BIN set in the environment is ignored),
-#      NO_START=1 (register only)
+#      NO_START=1 (register only), TL_HTTP (1: each full-state tl validator
+#      serves its JSON-RPC on its slot's HTTP port p+5, recorded in
+#      MIXNET/run/<name>/http; transactions sent there reach only its own
+#      block builder)
 set -eu
 L=$(cd "$1" && pwd); G=$L/genesis.json
 D=$(cd "$(dirname "$0")" && pwd)
 export MIXNET=${MIXNET:-$HOME/mixnet/net}
-VALS=${VALS:-tempo tempo tempo tl tl zempo zempo}; FOLS=${FOLS:-tempo tl zempo}
+VALS=${VALS:-tempo tempo tempo tl tl zempo zempo}; FOLS=${FOLS-tempo tl zempo}
 FBASE=${FBASE:-11000}; T=${TEMPO_BIN:-$HOME/devnet/bin/tempo}; R=$(cd "$D/../.." && pwd)
 # full where this tree has the full-state validator, else the stub
 TL_VAL=${TL_VAL:-$([ -f "$R/scripts/node-devnet/tl-validator-full.sh" ] && echo full || echo stub)}
@@ -65,8 +68,9 @@ for d in $SLOTS; do
   tl)
     [ -n "$RPC0" ] || { echo "up.sh: a tl validator needs a tempo validator in an earlier slot" >&2; exit 2; }
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else c="exec env RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
-    "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null;;
+    else c="exec env ${TL_HTTP:+HTTP=$((p + 5))} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
+    if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
     [ -n "$RPC0" ] || { echo "up.sh: tlfull needs a tempo validator in an earlier slot (its RPC)" >&2; exit 2; }
     "$N" add "$nm" tl-validator validator - "$p" - "exec env RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
