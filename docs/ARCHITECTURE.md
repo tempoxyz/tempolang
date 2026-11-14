@@ -1769,7 +1769,18 @@ message).
   scope_invalid) are probed on the reference; invalid_duplicate_tokens holds
   only when the authorize enforces limits. ENV kinds: genesis, restrictions
   (a = 1: the next authorize carries a duplicate token limit; b = 1: a scope
-  beside allow-any).
+  beside allow-any), account (address a: b = 1 gives it a configuration
+  commitment with the configurable account code, 2 a commitment beside other
+  code, 3 contract code alone; the verdicts are probed again on a genesis
+  with the same edits). apply_limit runs on a fresh genesis, so those edits
+  never fail it. The generator (`gen_account_keychain.tl`) opens every
+  session with a fixed sequence: senders and keys under each ENV account
+  edit, delegate grants with a witness over an existing and a revoked row,
+  scope edits under another access key, every op at exactly a key's expiry,
+  and limits driven to their edges (an amount of exactly what is left or the
+  cap, the T7 sentinel and refunds at it, rollovers at exactly period_end,
+  refunds past the cap, past u256 and with a zero cap, a 1 s period, a
+  refund of an account that is not the origin); then ENV genesis.
 
 ### Traces
 
@@ -1857,6 +1868,22 @@ What a full ledger run leaves, per program, and why each survivor cannot
 be caught: an equivalent edit (no outcome or cell can change) or one the
 reference's state space never reaches. nonce, storage_credits,
 zone_factory, address_registry and current_committee have no survivors.
+
+**account_keychain** (caught 418/436): 92 former survivors fall to
+account_keychain-T15-1, `oracle_live examples/precompiles/account_keychain.tl
+tl-ref 15 2 1200 1 TRACE`, whose opening (above) reaches them. All 18 left
+are equivalent. A fresh row is all zero (a key that ever existed keeps
+expiry != 0 or its revoked flag, and nothing sets key_admin), so dropping
+lines 141, 143, 144, 176, 178 and 179 (enforce, revoked and admin written
+false) and line 227 (revoke's admin false) changes nothing. Lines 132 and
+166's `<` for `<=`: that branch has sig_type != 3. Line 200's `<` for
+`<=`: at block_timestamp = U64_MAX - period both branches store U64_MAX.
+Line 265's `if` made true: only set_allowed_calls sets a scope target,
+together with is_scoped, and nothing clears is_scoped. Line 358's `!= 1`:
+an expiry of 1 is never above the block time. Lines 363, 370 and 375's `<`
+for `<=`: at equality both branches store the same amount. Line 385's `<`
+for `<=`, its `if` made false and line 386 dropped: limit_max is a u128, so
+`max_u256 <= limit_max` never holds.
 
 **signature_verifier** (caught 65/71): equivalent: dropping the tempo_ok
 require of verify_keychain or verify_keychain_admin (lines 87, 105), since

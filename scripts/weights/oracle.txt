@@ -14,6 +14,7 @@
 347 trace validator_config-T15
 19020 trace stablecoin_dex-T15
 921 trace account_keychain-T15
+950 trace account_keychain-T15-1
 496 trace tip20_factory-T15
 318 trace address_registry-T15
 354 trace configurable_account-T15
@@ -70,6 +71,14 @@
 1022 mutant kc-expiry-ge
 1284 mutant kc-revoke-jcc
 1875 mutant kc-authorize-jcc
+1100 mutant kc-invalid-parent
+1100 mutant kc-delegate-code
+1100 mutant kc-retired-key
+1100 mutant kc-sentinel-spend
+1100 mutant kc-period-end-gt
+1100 mutant kc-refund-zero-cap
+1100 mutant kc-expiry-boundary
+1100 mutant kc-approve-rollover-cap
 558 mutant tf-usd-no-check
 835 mutant tf-reserved-le
 536 mutant tf-no-logo-check
