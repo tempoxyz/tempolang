@@ -40,6 +40,11 @@ echo "built $D/bin/node_follow $D/bin/node_senders $D/bin/node_snapconv"
 mkdir -p "$D/tempo"
 echo "download-start $(date +%s)" >> "$D/download.log"
 "$D/tempo-bin" download --chain mainnet --datadir "$D/tempo" -y --with-txs >> "$D/download.log" 2>&1
+# then the default components into the same datadir: without their recent
+# changesets tempo node finds the static files inconsistent and stops (an
+# unwind to block 0); this download adds them and then exits 1 on files the
+# first one wrote (os error 17), which is expected
+"$D/tempo-bin" download --chain mainnet --datadir "$D/tempo" -y >> "$D/download.log" 2>&1 || :
 echo "download-done $(date +%s)" >> "$D/download.log"
 nohup "$D/tempo-bin" node --chain mainnet --datadir "$D/tempo" --follow --http --http.addr 127.0.0.1 --http.port 8545 \
   --http.api debug,eth --disable-discovery --max-outbound-peers 0 --max-inbound-peers 0 \
