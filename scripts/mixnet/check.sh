@@ -17,6 +17,8 @@
 #                  only; block 0 is skipped
 #   tl-validator   its log: "F <view> <digest>" per finalized block, mapped
 #                  to a height with eth_getBlockByHash on a reference node
+#                  (after "tl-validator-full: removed; following", the
+#                  launcher's switch to an RPC follower: as tl-follow)
 #   zempo-follow   its log (zempo-node.sh follower): "blk <n> 0x<hash>
 #                  state_root=0x<root> ok" per verified block (hash and
 #                  stateRoot both compared); "blk <n> FAIL <error>" is a
@@ -188,7 +190,15 @@ ingest_tl_validator() {
     { print >> np }' "$C/$n.res" "$C/$n.pend"
   mv "$C/$n.pend.new" "$C/$n.pend"
 }
-head_tl-validator() { ingest_tl_validator "$1"; local r; r=$(tbl_head "$1") || return 1; echo "$r log"; }
+# a removed tl validator that switched to following from an RPC
+# (tl-validator-full.sh) logs as a tl follower from then on
+head_tl-validator() {
+  local r
+  if [ -f "$C/$1.follow" ] || grep -q -m1 '^tl-validator-full: removed; following' "$(reg_get "$1" log)" 2> /dev/null; then
+    : > "$C/$1.follow"; ingest_tl_follow "$1"
+  else ingest_tl_validator "$1"; fi
+  r=$(tbl_head "$1") || return 1; echo "$r log"
+}
 rows_tl-validator() { tbl_rows "$@"; }
 
 # ---- metrics: "key value" lines (g.* global, n.<node>.* per node) -------------

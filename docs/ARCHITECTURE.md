@@ -815,8 +815,25 @@ in epochs 5 and 6, and its 233 finalized digests (blocks 481 to 713)
 matched tempo's. `deactivate-validator` at block 717 dropped it from
 the next players of epoch 6, which it still voted on (120 of 120
 finalized with its vote); at epoch 7, neither a player nor a next
-player, it printed "not a player or next player of epoch 7; removed,
-exiting" and exited 0, and the 5 tempo validators kept finalizing.
+player, it was removed, and the 5 tempo validators kept finalizing.
+
+A removed tl validator keeps following: it prints "not a player or next
+player of epoch E; removed, following" and stays on as an observer while
+peers feed it finalizations. Tempo's validators drop a deactivated key,
+so once it has had no connected peer, or no finalization or catch-up
+block, for 20 s it prints "removed, no peers or progress for 20000 ms;
+following from the RPC" and exits 3, and `tl-validator-full.sh` then runs
+the tl follower (`scripts/mixnet/tl-follow.sh`, snapshot JOURNAL.snap) on
+its RPC list; check.sh reads its log as a follower's from that line on.
+On a 5-slot devnet (4 tempo, the genesis tl validator, a tl follower;
+epoch length 50): `deactivate-validator` at block 168 (epoch 3) removed
+it at epoch 5 (block 250); 20 s later it switched to the RPC follower,
+which re-executed blocks 1 onwards (every state root and finalization
+ok) and kept up with the tip. A fresh key added at block 184 and started
+with no share at block 325 (mid epoch 6, so it missed that round) took
+share 3 at the epoch 8 boundary, voted on all 50 of epoch 8's
+finalizations and dealt in epochs 8 and 9 (5 of 5 acks); every round of
+check.sh compared 0 hash and 0 state mismatches across the 7 nodes.
 
 ## Zone SPF
 
