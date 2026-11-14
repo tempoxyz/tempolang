@@ -34,12 +34,13 @@
 @slots(k6v, 1, K6_T) const EH_ZI = 35;
 @slots(k6v, 1, K6_T) const EH_X = 36;
 @slots(k6v, 1, K6_T) const EH_Y = 34;      // the scalar's slot, once the ladder is done
-const EH_SK = 505;    // skf: the scalar, then the affine x and y
-const EH_SX = 506;
-const EH_SY = 507;
+@slots(skf, 1) const EH_SK = 505;    // skf: the scalar, then the affine x and y
+@slots(skf, 1) const EH_SX = 506;
+@slots(skf, 1) const EH_SY = 507;
 
 // Big-endian 32 bytes at arena address a -> skf slot d.
 // ct-public: d a
+@slots(skf, d)
 fn ct_ecdh_load_be(d: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -52,6 +53,7 @@ fn ct_ecdh_load_be(d: u64, a: u64) -> u64 {
 
 // skf slot s -> big-endian 32 bytes at arena address a.
 // ct-public: s a
+@slots(skf, s)
 fn ct_ecdh_store_be(s: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {

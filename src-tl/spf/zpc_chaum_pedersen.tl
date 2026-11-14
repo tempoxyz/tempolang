@@ -208,6 +208,7 @@ fn zpv_shamir(u1: u64, u2: u64) -> u64 {
 }
 
 // slot d = the 32 big-endian bytes at a (not reduced).
+@slots(skf, d)
 fn zpv_ld(d: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -239,6 +240,7 @@ fn zpv_st(a: u64, i: u64, from_slot: u64) -> u64 {
     return 0;
 }
 
+@slots(skf, slot)
 fn zpv_save(i: u64, slot: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -248,6 +250,7 @@ fn zpv_save(i: u64, slot: u64) -> u64 {
     return 0;
 }
 
+@slots(skf, slot)
 fn zpv_restore(slot: u64, i: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {

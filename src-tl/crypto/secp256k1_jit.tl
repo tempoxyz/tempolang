@@ -560,7 +560,7 @@ fn kj_prologue(base: u64) -> u64 {
 }
 
 // Returns 1 from the entry when slot h is zero.
-fn kj_bail(h: u64) -> u64 {
+@slots(k6v, h) fn kj_bail(h: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(h));
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 8);
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 16);
@@ -770,7 +770,7 @@ fn kj_jmp(target: u64) -> u64 {
 }
 
 // rax, rcx, rdx, rsi = slot m's limbs and rbp (rbp = 0 or all ones).
-fn kj_masked(m: u64) -> u64 {
+@slots(k6v, m) fn kj_masked(m: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(m));
     kj_rr(KJ_OAND, KJ_RAX, KJ_RBP);
     kj_m(KJ_OMOV + 2, KJ_RCX, KJ_RBX, kj_ds(m) + 8);
@@ -782,7 +782,7 @@ fn kj_masked(m: u64) -> u64 {
 }
 
 // slot x = x / 2 mod m (x < m, m odd at slot m): (x + (m if x odd)) >> 1.
-fn kj_halve(x: u64, m: u64) -> u64 {
+@slots(k6v, x, m) fn kj_halve(x: u64, m: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RBP, KJ_RBX, kj_ds(x));
     kj_i8(4, KJ_RBP, 1);
     kj_neg(KJ_RBP);
@@ -802,7 +802,7 @@ fn kj_halve(x: u64, m: u64) -> u64 {
 }
 
 // slot d = d - b mod m (d, b < m).
-fn kj_msub(d: u64, b: u64, m: u64) -> u64 {
+@slots(k6v, d, b, m) fn kj_msub(d: u64, b: u64, m: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(d));
     kj_m(KJ_OSUB + 2, KJ_RAX, KJ_RBX, kj_ds(b));
     kj_m(KJ_OMOV + 2, KJ_RCX, KJ_RBX, kj_ds(d) + 8);

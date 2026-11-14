@@ -37,6 +37,9 @@ var ow_nf: u64;
 var ow_ri: [u64; SYM_CAP];
 var ow_fa: [u64; SYM_CAP];
 var ow_fm: [u64; SYM_CAP];
+// A second array's slot parameters (@slots(A, p, B, q)).
+var ow_fb: [u64; SYM_CAP];
+var ow_fq: [u64; SYM_CAP];
 var ow_nck: u64;
 var ow_nun: u64;
 
@@ -110,11 +113,23 @@ fn ow_read() -> u64 {
         tp = tp + 1;
         ow_fa[f] = a + 1;
         while eat_p(P_COMMA) fuel 64 {
-            let k = ow_param(fl_tok[sf_fi[f] - 1], p_ident());
-            if k >= 64 {
-                fail_at(60, line);
+            let w = p_ident();
+            if gv_def[w] != 0 {
+                if ow_fb[f] != 0 || w == a {
+                    fail_at(60, line);
+                }
+                ow_fb[f] = w + 1;
+            } else {
+                let k = ow_param(fl_tok[sf_fi[f] - 1], w);
+                if k >= 64 {
+                    fail_at(60, line);
+                }
+                if ow_fb[f] == 0 {
+                    ow_fm[f] = ow_fm[f] | (1 << k);
+                } else {
+                    ow_fq[f] = ow_fq[f] | (1 << k);
+                }
             }
-            ow_fm[f] = ow_fm[f] | (1 << k);
         }
         want_p(P_RP);
         i = i + 1;
@@ -161,21 +176,116 @@ fn ow_num(t: u64) -> u64 {
     return SF_NONE;
 }
 
-// A slot argument of array a in tokens s..e.
-fn ow_arg(a: u64, s: u64, e: u64, line: u64) -> u64 {
-    let n = e - s;
-    if !(n == 1 || (n == 3 && sf_isp(s + 1, P_PLUS))) || (tok_kind[s] != TK_NUM && !(tok_kind[s] == TK_IDENT && cn_def[tok_val[s]])) {
-        ow_nun = ow_nun + 1;
+// Whether token t names a slot parameter of array a of function i.
+fn ow_pslot(i: u64, a: u64, t: u64) -> u64 {
+    let f = fl_sym[i];
+    let m = ow_fm[f];
+    if ow_fb[f] == a + 1 {
+        m = ow_fq[f];
+    } else if ow_fa[f] != a + 1 {
         return 0;
     }
-    ow_nck = ow_nck + 1;
-    let r = 0;
-    if tok_kind[s] == TK_IDENT {
-        r = ow_ri[tok_val[s]];
+    if tok_kind[t] != TK_IDENT {
+        return 0;
     }
-    if r == 0 || ow_ra[r - 1] != a {
-        sf_viol(99, line);
+    let k = ow_param(fl_tok[i], tok_val[t]);
+    return k < 64 && ((m >> k) & 1) == 1;
+}
+
+// The first token of local t's initializer in function i's body: its
+// binding is the nearest let before t in a block around t, and nothing in
+// the body assigns that name again; else SF_NONE.
+fn ow_let(i: u64, t: u64) -> u64 {
+    let v = tok_val[t];
+    let u = sf_bs[i];
+    while u < sf_be[i] fuel MAX_TOK {
+        if tok_kind[u] == TK_IDENT && tok_val[u] == v && sf_isp(u + 1, P_EQ) && !(tok_kind[u - 1] == TK_IDENT && tok_val[u - 1] == S_LET) {
+            return SF_NONE;
+        }
+        u = u + 1;
     }
+    u = t;
+    let d = 0;
+    while u > sf_bs[i] fuel MAX_TOK {
+        u = u - 1;
+        if sf_isp(u, P_RB) {
+            d = d + 1;
+        } else if sf_isp(u, P_LB) && d > 0 {
+            d = d - 1;
+        } else if d == 0 && tok_kind[u] == TK_IDENT && tok_val[u] == v && tok_kind[u - 1] == TK_IDENT && tok_val[u - 1] == S_LET {
+            let w = u + 1;
+            if sf_isp(w, P_COLON) {
+                w = w + 2;
+            }
+            if sf_isp(w, P_EQ) {
+                return w + 1;
+            }
+            return SF_NONE;
+        }
+    }
+    return SF_NONE;
+}
+
+// Whether a slot argument of array a in tokens s..e of function i's body
+// can be followed: a literal or const (99 unless a region of a), R + K or
+// R + any expression (R a region of a; the offset is its owner's), i's own
+// slot parameter of a alone or + anything (its callers are checked), or a
+// local let once from one of these and never assigned again.
+fn ow_ok(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
+    let s = s0;
+    let e = e0;
+    let d = 0;
+    while d < 8 fuel 8 {
+        let n = e - s;
+        let plus = n == 1 || sf_isp(s + 1, P_PLUS);
+        if ow_pslot(i, a, s) && plus {
+            return 1;
+        }
+        let lone = n == 1 || (n == 3 && sf_isp(s + 1, P_PLUS));
+        if tok_kind[s] == TK_IDENT && ow_ri[tok_val[s]] != 0 && n >= 3 && sf_isp(s + 1, P_PLUS) {
+            lone = 1;
+        }
+        if lone && (tok_kind[s] == TK_NUM || (tok_kind[s] == TK_IDENT && cn_def[tok_val[s]])) {
+            let r = 0;
+            if tok_kind[s] == TK_IDENT {
+                r = ow_ri[tok_val[s]];
+            }
+            if r == 0 || ow_ra[r - 1] != a {
+                sf_viol(99, line);
+            }
+            return 1;
+        }
+        if tok_kind[s] != TK_IDENT || !plus {
+            return 0;
+        }
+        let v = ow_let(i, s);
+        if v == SF_NONE {
+            return 0;
+        }
+        s = v;
+        e = v;
+        while e < sf_be[i] && !sf_isp(e, P_SEMI) fuel MAX_TOK {
+            if sf_isp(e, P_LP) || sf_isp(e, P_LS) {
+                e = sf_match(e);
+            }
+            e = e + 1;
+        }
+        d = d + 1;
+    }
+    return 0;
+}
+
+// A slot argument (ow_ok): one that cannot be followed is 100 outside
+// @trusted functions, where it is counted.
+fn ow_arg(i: u64, a: u64, s: u64, e: u64, line: u64) -> u64 {
+    if ow_ok(i, a, s, e, line) {
+        ow_nck = ow_nck + 1;
+        return 0;
+    }
+    if (sf_attr[fl_sym[i]] & SF_A_TRUSTED) == 0 {
+        sf_viol(100, line);
+    }
+    ow_nun = ow_nun + 1;
     return 0;
 }
 
@@ -195,6 +305,7 @@ fn ow_body(i: u64) -> u64 {
             let f = tok_val[t];
             let a = ow_fa[f] - 1;
             let m = ow_fm[f];
+            let q = ow_fq[f];
             let close = sf_match(t + 1);
             let s = t + 2;
             let k = 0;
@@ -202,7 +313,9 @@ fn ow_body(i: u64) -> u64 {
             while u <= close fuel MAX_TOK {
                 if u == close || sf_isp(u, P_COMMA) {
                     if k < 64 && ((m >> k) & 1) == 1 && u > s {
-                        ow_arg(a, s, u, tok_line[t]);
+                        ow_arg(i, a, s, u, tok_line[t]);
+                    } else if k < 64 && ((q >> k) & 1) == 1 && u > s {
+                        ow_arg(i, ow_fb[f] - 1, s, u, tok_line[t]);
                     }
                     k = k + 1;
                     s = u + 1;
