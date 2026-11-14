@@ -3023,6 +3023,10 @@ fn dx_withdraw(user20: u64, tok20: u64, amt: u64) -> u64 {
 // uint128 argument i into w; 0 when the word is not a valid uint128.
 fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
+    if gas_tempo < TEMPO_T11 {
+        w_from_be(w, p, 16, 16);               // lax decoding: the low 16 bytes
+        return 1;
+    }
     if hd_iszero(p, 16) == 0 {
         return 0;
     }
@@ -3034,6 +3038,10 @@ fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
 fn dx_arg_i16(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     let hi = load8(p + 30);
+    if gas_tempo < TEMPO_T11 {
+        dx_u = ((hi << 8) | load8(p + 31)) ^ 0x8000;   // lax: the low 2 bytes
+        return 1;
+    }
     let fill = 0;
     if hi >= 128 {
         fill = 255;
@@ -3051,6 +3059,10 @@ fn dx_arg_i16(inp: u64, i: u64) -> u64 {
 
 fn dx_arg_bool(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
+    if gas_tempo < TEMPO_T11 {
+        dx_has = hd_iszero(p, 32) == 0;          // lax: any nonzero word is true
+        return 1;
+    }
     if hd_iszero(p, 31) == 0 || load8(p + 31) > 1 {
         dx_has = 2;
         return 0;
@@ -3451,6 +3463,10 @@ fn dx_cancel_stale(id: u64) -> u64 {
 // uint32 argument into dx_u; 0 when invalid.
 fn dx_arg_u32(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
+    if gas_tempo < TEMPO_T11 {
+        dx_u = np_be(p + 28, 4);                 // lax: the low 4 bytes
+        return 1;
+    }
     if hd_iszero(p, 28) == 0 {
         return 0;
     }

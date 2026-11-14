@@ -1,0 +1,75 @@
+#!/bin/sh
+# The follower's JSON-RPC (node/rpc.tl) against the Rust node, call by call,
+# offline. Each fixture is a block stream for drivers/node_follow.tl, the
+# requests scripts/node-rpc/queries.sh made for it and the Rust node's
+# answers to them (scripts/node-rpc/record.sh): the follower imports the
+# blocks ("H 0" keeps them for the RPC), answers every request as a
+# "J <request>" line, and scripts/node-rpc/compare.sh matches each answer
+# with Rust's (results exactly, after jq -S; errors by code).
+#   presto_40m: mainnet blocks 40000000..40000039 (prestate lines, PRE=1;
+#               25 txs: 0x76 TIP-20 transfers with memos, a 0x2 and two
+#               legacy txs), state queries on the last block's accounts
+#   moderato_43m: testnet blocks 43905946..43905955 (54 txs: 0x0, 0x2 and
+#               0x76, sponsored ones among them, contract calls with logs)
+#   presto_fin: mainnet blocks 48952906..48952935 as the live follower
+#               reads them (scripts/node-follow/fetch-live.sh, FIN=1: each
+#               block's finalization certificate, BLS-verified), with
+#               consensus_getFinalization for every height
+#   devnet_dev: a tempo v1.18.3 --dev chain (scripts/node-rpc/devnet.sh and
+#               traffic.sh) from genesis to block 120, replayed with the full
+#               state (STATE_FILES=full): 399 txs of every type (legacy with
+#               and without EIP-155, 0x1, 0x2, 0x4 delegations, creates, 0x76
+#               with fee tokens, nonce keys, expiring nonces, batches, a
+#               sponsor, access keys), reverts mined with status 0, TIP-20,
+#               fee AMM and DEX calls; state queries on every account and
+#               slot the blocks touched, at the head
+#   Each also checks tempo_forkSchedule against Rust's recorded answer,
+#   read at the follower's head timestamp.
+# The per-method counts must equal tests/node/rpc/expected.txt (UPDATE=1
+# rewrites it), so a lost match fails and a new one is recorded.
+# usage: tests/node/rpc/run.sh <tlc>        (from the repository root)
+set -eu
+TLC=$1
+D=tests/node/rpc
+OUT=$(mktemp -d)
+trap 'rm -rf "$OUT"' EXIT
+sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_pre" > /dev/null
+STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_full" > /dev/null
+: > "$OUT/actual"
+for fx in presto_40m moderato_43m presto_fin devnet_dev; do
+  bin=$OUT/follow_pre
+  case $fx in devnet_*) bin=$OUT/follow_full;; esac
+  gzip -dc "$D/$fx/requests.jsonl.gz" > "$OUT/q"
+  gzip -dc "$D/$fx/rust.jsonl.gz" > "$OUT/ref"
+  { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; sed 's/^/J /' "$OUT/q"; } | "$bin" > "$OUT/log"
+  grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl"
+  grep '^summary' "$OUT/log" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max|[a-z_]*_us|[a-z_]*_ms)=[0-9]+//g' | sed "s|^|$fx: |" >> "$OUT/actual"
+  MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/tl" 2> "$OUT/mis" | sed "s|^|$fx: |" >> "$OUT/actual" || true
+  # tempo_forkSchedule: Rust's answer (recorded at its own head) as it reads
+  # at the follower's head timestamp: forks past it inactive, without an id
+  if [ -f "$D/$fx/fork_schedule.json" ]; then
+    { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"
+      echo 'J {"jsonrpc":"2.0","id":1,"method":"tempo_forkSchedule","params":[]}'
+      echo 'J {"jsonrpc":"2.0","id":2,"method":"eth_getBlockByNumber","params":["latest",false]}'; } | "$bin" | grep '^rpc ' | cut -c5- > "$OUT/fs"
+    ts=$(sed -n 2p "$OUT/fs" | jq -r '.result.timestamp' | xargs printf '%d')
+    jq -cS --argjson ts "$ts" '.schedule |= map(if .activationTime > $ts then (.active = false | del(.forkId)) else . end)
+      | .active = ([.schedule[] | select(.active) | .name] | last)' "$D/$fx/fork_schedule.json" > "$OUT/fs_ref"
+    if [ "$(sed -n 1p "$OUT/fs" | jq -cS .result)" = "$(cat "$OUT/fs_ref")" ]; then r=1; else r=0; fi
+    echo "$fx: tempo_forkSchedule $r/1" >> "$OUT/actual"
+    # eth_blockNumber: the last block of the stream (the Rust node's head at
+    # that block; scripts/node-rpc/live.sh measures the live lag)
+    last=$(gzip -dc "$D/$fx/stream.txt.gz" | awk '$1 == "B" { n = $2 } END { print n }')
+    if [ "$(sed -n 2p "$OUT/fs" | jq -r '.result.number')" = "$(printf '0x%x' "$last")" ]; then r=1; else r=0; fi
+    echo "$fx: eth_blockNumber $r/1" >> "$OUT/actual"
+  fi
+done
+# eth_call / eth_estimateGas through the follower's dispatcher: the
+# tests/node/rpc_call fixture (a dev chain with J lines between its blocks)
+# with "H 0" first; every answer must equal the Rust node's byte for byte.
+{ echo "H 0"; gzip -dc tests/node/rpc_call/input.txt.gz; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/rc_tl"
+gzip -dc tests/node/rpc_call/expected.jsonl.gz > "$OUT/rc_ref"
+gzip -dc tests/node/rpc_call/input.txt.gz | sed -n 's/^J //p' | jq -r .method > "$OUT/rc_m"
+paste -d '\t' "$OUT/rc_m" "$OUT/rc_ref" "$OUT/rc_tl" | awk -F '\t' '{ t[$1]++; if ($2 == $3) m[$1]++ } END { for (k in t) printf "rpc_call: %s %d/%d\n", k, m[k], t[k] | "sort" }' >> "$OUT/actual"
+if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
+if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
+grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo
