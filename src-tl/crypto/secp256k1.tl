@@ -2793,6 +2793,9 @@ fn sk_bit(a: u64, k: u64) -> u64 {
 // R, 3R, ..., 15R in Jacobian form, built per call. Digits are odd and
 // signed; a negative digit adds the point with Y negated.
 
+// ec_naf_at sits just before ec_naf (as k6v_at before k6v), so
+// secp256k1_jit.tl's shamir entry finds it.
+var ec_naf_at: [u8; 8];
 var ec_naf: [u64; 1056];
 
 // wNAF of the low nb bits of slot a (a < 2^(nb - 2)) with window w into
@@ -2920,6 +2923,11 @@ const K6_X223 = 14;
 const K6_XT = 15;
 const K6_T = 16;      // point temporaries, 16..39
 const K6_V = 40;      // ecrecover locals, 40..55
+const K6_AX = 47;     // k6_shamir's result in affine x, y (generated code)
+const K6_AY = 48;
+// the shamir entry's loop state, 32, and sign flips, 33 (K6_T's tl0
+// temporaries, unused during the call)
+const K6_SH = 32;
 const K6_ACC = 56;    // accumulator X, Y, Z
 const K6_RP = 60;     // R: x, y, 1
 const K6_RD = 64;     // 2R
@@ -2943,6 +2951,8 @@ var k6j_mul: u64;
 var k6j_sqrn: u64;
 var k6j_binv: u64;
 var k6j_rtab: u64;
+var k6j_shamir: u64;
+var k6j_naf: u64;
 var k6j_vbase: u64;
 var k6j_nbase: u64;
 
@@ -5323,6 +5333,47 @@ fn k6_rtab(e: u64) -> u64 {
     return ct_k6_copy(e + 4, K6_ACC + 2);
 }
 
+// 1 when k6_shamir left its result's affine x, y in K6_AX, K6_AY too.
+var k6_aff: u64;
+// Times the generated shamir loop handed an addition with h = 0 back
+// (tests).
+var k6_nbail: u64;
+// The lambda halves' sign flips (ec_split's), streams 0..3 of ec_naf.
+var k6_flip: [u64; 4];
+
+// The additions of k6_shamir's loop at digit position k, streams j0..3.
+fn k6_adds(k: u64, j0: u64) -> u64 {
+    let j = j0;
+    while j < 4 fuel 4 {
+        let c = ec_naf[264 * j + k];
+        if c != 0 {
+            let y = 2 + ((c & 1) ^ k6_flip[j]);
+            if j < 2 {
+                let e = K6_GTAB + 4 * (c >> 2);
+                k6_pmadd(e + j, e + y);
+            } else {
+                let f = K6_RTAB + 5 * (c >> 2);
+                k6_pjadd(f + j - 2, f + y, f + 4);
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// k6_shamir's loop from digit position k down (doubling first when d).
+fn k6_steps(k: u64, d: u64) -> u64 {
+    let i = 0;
+    while i <= k fuel 133 {
+        if (i > 0 || d == 1) && k6_inf == 0 {
+            k6_pdbl(K6_ACC, K6_ACC);
+        }
+        k6_adds(k - i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
 // K6_ACC = u1 G + u2 R (skf scalar slots; R affine in K6_RP); returns 1 when
 // the result is the point at infinity. GLV: u1 = a1 + a2 lambda and
 // u2 = b1 + b2 lambda with halves of at most 128 bits, so one pass of ~130
@@ -5359,37 +5410,39 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
         k = k + 1;
     }
     k6_inf = 1;
-    let ga = ng & 1;
-    let gb = ng >> 1;
-    let ra = nr & 1;
-    let rb = nr >> 1;
-    let i = 0;
-    while i <= top fuel 133 {
-        k = top - i;
-        if k6_inf == 0 {
-            k6_pdbl(K6_ACC, K6_ACC);
-        }
-        let c = ec_naf[k];
-        if c != 0 {
-            let e = K6_GTAB + 4 * (c >> 2);
-            k6_pmadd(e, e + 2 + ((c & 1) ^ ga));
-        }
-        c = ec_naf[264 + k];
-        if c != 0 {
-            let e = K6_GTAB + 4 * (c >> 2);
-            k6_pmadd(e + 1, e + 2 + ((c & 1) ^ gb));
-        }
-        c = ec_naf[528 + k];
-        if c != 0 {
-            let f = K6_RTAB + 5 * (c >> 2);
-            k6_pjadd(f, f + 2 + ((c & 1) ^ ra), f + 4);
-        }
-        c = ec_naf[792 + k];
-        if c != 0 {
-            let f = K6_RTAB + 5 * (c >> 2);
-            k6_pjadd(f + 1, f + 2 + ((c & 1) ^ rb), f + 4);
-        }
-        i = i + 1;
+    k6_aff = 0;
+    k6_flip[0] = ng & 1;
+    k6_flip[1] = ng >> 1;
+    k6_flip[2] = nr & 1;
+    k6_flip[3] = nr >> 1;
+    if k6j_shamir == 0 || top == 0 {
+        k6_steps(top, 0);
+        return k6_inf;
+    }
+    // the generated code's shamir entry below the first position (the
+    // additions into infinity there stay here)
+    k6_adds(top, 0);
+    if k6_inf == 1 {
+        k6_steps(top - 1, 0);
+        return k6_inf;
+    }
+    k6v[K6_SH * 4] = top;
+    k6v[K6_SH * 4 + 3] = k6j_naf;
+    k6v[K6_SH * 4 + 4] = k6_flip[0];
+    k6v[K6_SH * 4 + 5] = k6_flip[1];
+    k6v[K6_SH * 4 + 6] = k6_flip[2];
+    k6v[K6_SH * 4 + 7] = k6_flip[3];
+    let r = call2(k6j_shamir, k6j_naf, top);
+    if r == 0 {
+        k6_aff = 1;
+        return 0;
+    }
+    // an addition with h = 0: it and the rest on the dispatch above
+    k6_nbail = k6_nbail + 1;
+    k = (r - 1) >> 2;
+    k6_adds(k, (r - 1) & 3);
+    if k > 0 {
+        k6_steps(k - 1, 1);
     }
     return k6_inf;
 }
@@ -5441,6 +5494,11 @@ fn ec_recover(recid: u64) -> u64 {
     ct_sc_mul(u2, EC_S, rinv);
     if k6_shamir(u1, u2) == 1 {
         return 0;
+    }
+    if k6_aff == 1 {
+        ct_k6_to32(EC_QX, K6_AX);
+        ct_k6_to32(EC_QY, K6_AY);
+        return 1;
     }
     let zi = K6_V + 4;
     let zi2 = K6_V + 5;

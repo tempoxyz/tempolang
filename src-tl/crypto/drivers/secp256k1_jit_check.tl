@@ -378,6 +378,51 @@ fn sjc_recover(n: u64) -> u64 {
     return 0;
 }
 
+// ecrecover where the generated shamir loop meets an addition with h = 0
+// below its first digit position and hands it back: R = +-32 G (r = x(32 G),
+// whose y is odd: v 28 is 32 G, v 27 is -32 G), u1 = 2^10 (+ 1), u2 = 2^5, so
+// the accumulator is 32 G at position 5 when R is added: a doubling (Q =
+// 2048 G) and infinity (Q = G). Each must reach the hand-back.
+fn sjc_bail() -> u64 {
+    sk_init();
+    skf[EC_R * 8 + 0] = 0x07143e65;
+    skf[EC_R * 8 + 1] = 0x75d0dbd4;
+    skf[EC_R * 8 + 2] = 0x9904a61d;
+    skf[EC_R * 8 + 3] = 0xdacffcb8;
+    skf[EC_R * 8 + 4] = 0xe2f378ce;
+    skf[EC_R * 8 + 5] = 0x47b6e054;
+    skf[EC_R * 8 + 6] = 0x4fb5a22d;
+    skf[EC_R * 8 + 7] = 0xd30199d7;
+    let t = 203;
+    let zs = 204;
+    let ss = 205;
+    let c = 0;
+    while c < 2 fuel 2 {
+        let j = 0;
+        while j < 8 fuel 8 {
+            skf[t * 8 + j] = 0;
+            j = j + 1;
+        }
+        skf[t * 8] = 1024 + c;
+        ct_sc_mul(zs, t, EC_R);
+        ct_sc_sub(zs, SK_ZERO, zs);
+        skf[t * 8] = 32;
+        ct_sc_mul(ss, t, EC_R);
+        sjc_store_in(zs, 0);
+        sjc_store_in(EC_R, 32);
+        sjc_store_in(ss, 64);
+        let b0 = k6_nbail;
+        sjc_check(sjc_rec1(28 - c), 23);
+        let hit = 0;
+        if k6_nbail == b0 + 1 {
+            hit = 1;
+        }
+        sjc_check(hit, 24 + c);
+        c = c + 1;
+    }
+    return 0;
+}
+
 // All checks on the generated code (built here; kj_adx_off picks the plain
 // mul forms).
 fn sjc_main() -> u64 {
@@ -388,6 +433,7 @@ fn sjc_main() -> u64 {
     sjc_field(3000);
     sjc_points(256);
     sjc_recover(300);
+    sjc_bail();
     let i = 0;
     while sjc_lab[i] != 0 fuel 16 {
         put(sjc_lab[i]);
