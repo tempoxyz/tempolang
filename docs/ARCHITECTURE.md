@@ -45,6 +45,7 @@ document until it has them.
 | EEST blockchain tests (vendored smoke subset) | every test passes, every importer mutant caught | [#79](https://github.com/tempoxyz/tempolang/pull/79) | [f67dc0e482](https://github.com/tempoxyz/tempolang/commit/f67dc0e482) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) (job evm-bc) |
 | Follower synced from peers over devp2p alone (eth/68 blocks, tempo/1 certificates), no RPC | tlnet: 121 blocks from genesis all ok, every one finalized (own or descendant certificate), hashes equal the validators'; tempo v1.18.3 devnet: 1,273 blocks all ok, live lag p50 848 ms / p90 1.07 s | [#276](https://github.com/tempoxyz/tempolang/pull/276) | (next docs change) | CI `test (tlnet)` (tests/node/tlnet/p2p.sh) |
 | EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | (next docs change) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
+| secp256k1 inversion (1/Z mod p, 1/r mod n), variable-time safegcd | 1.5 us vs 3.6-4.1 us binary Euclid; ecrecover 15.1k vs 13.5k /s best of 7 (shared Hand, nice 15) | perf/secp-safegcd | (next docs change) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 
 Unreferenced (no number here, or no run on record):
 
