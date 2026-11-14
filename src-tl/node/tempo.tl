@@ -301,6 +301,45 @@ fn enc_tx_2718(i: u64) -> u64 {
     return enc_field(pv[i]);
 }
 
+// enc_len of tx slot i in its block-list form (enc_tx: a typed tx wrapped
+// as a string); enc_plen[i] = its EIP-2718 length.
+fn enc_tx_len(i: u64) -> u64 {
+    let n = enc_len(pv[i]);
+    if po[i] == TX_LEGACY {
+        enc_plen[i] = n;
+        return n;
+    }
+    n = n + 1;
+    enc_plen[i] = n;
+    return hdr_size(n) + n;
+}
+
+// enc_put of tx slot i after enc_tx_len: the bytes enc_tx writes.
+fn enc_tx_put(i: u64) -> u64 {
+    if po[i] == TX_LEGACY {
+        return enc_put(pv[i]);
+    }
+    enc_put_hdr(0x80, enc_plen[i]);
+    store8(wb + wp, po[i]);
+    wp = wp + 1;
+    return enc_put(pv[i]);
+}
+
+// The bytes enc_tx_2718(i) writes, two-pass (codec.tl enc_field2).
+fn enc_tx_2718_2(i: u64) -> u64 {
+    if enc_fault != 0 {
+        return enc_tx_2718(i);
+    }
+    if wp + 1 + enc_len(pv[i]) > ENC_CAP {
+        return enc_tx_2718(i);   // the checked writers mark the buffer full
+    }
+    if po[i] != TX_LEGACY {
+        store8(wb + wp, po[i]);
+        wp = wp + 1;
+    }
+    return enc_put(pv[i]);
+}
+
 fn enc_tx(i: u64) -> u64 {
     if po[i] == TX_LEGACY {
         return enc_field(pv[i]);

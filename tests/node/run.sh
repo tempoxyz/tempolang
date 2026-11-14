@@ -23,6 +23,7 @@ SIG="$S/node/sighash.tl $S/node/authhash.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/drivers/node_replay.tl -o "$OUT/replay" > /dev/null
 "$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/drivers/node_canary.tl -o "$OUT/canary" > /dev/null
 "$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/drivers/node_sighash.tl -o "$OUT/sighash" > /dev/null
+"$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/drivers/node_enc2.tl -o "$OUT/enc2" > /dev/null
 "$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl -o "$OUT/import" > /dev/null
 
 # One driver over one vector file: its lines except per-tx sighash/feepay
@@ -32,6 +33,9 @@ run() { name=$1; drv=$2; file=$3
   grep -vE '^(sighash|feepay|TXG|x|y|wx|wy) |^LC[BE]$' "$OUT/log" | sed "s|^|$name $drv: |" >> "$OUT/actual"
 }
 : > "$OUT/actual"
+# The two-pass encoder against enc_field at every header boundary (the
+# replay driver compares them over every vector block too: enc2=).
+run bounds enc2 /dev/null
 for gz in $D/vectors/*.txt.gz; do
   n=$(basename "$gz" .txt.gz)
   gzip -dc "$gz" > "$OUT/$n.txt"

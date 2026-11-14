@@ -1,3 +1,4 @@
+bounds enc2: enc2 bounds checks=1354 mismatches=0
 devnet_blockhash import: blocks=257 decoded=257 hash_ok=257 header_valid=257 with_parent=256 linked=256 body_valid=257 tx_root=257 senders=257 executed=257 matched=1 gas_ok=257 receipts_ok=257 exec_with_txs=3 txs=3 genesis=0 genesis_root=0 unlinked=0
 devnet_blockhash import: unavailable sender=0 state=0 exec=0 trie=0 state_root=256
 devnet_blockhash import: lanes payment=0 non_payment=3 system=0 np_gas_max=15000000 incentive_blocks=0
@@ -16,7 +17,7 @@ devnet_blockhash import: canary nonce tried=100 rejected=100
 devnet_blockhash import: canary tx_root tried=100 rejected=100
 devnet_blockhash import: canary wd_root tried=100 rejected=100
 devnet_blockhash import: canary extra tried=100 rejected=100
-devnet_blockhash replay: blocks=257 decoded=257 identical=257 hash_ok=257 ctx=257 txs=3 tx_hash_ok=3
+devnet_blockhash replay: blocks=257 decoded=257 identical=257 hash_ok=257 ctx=257 txs=3 tx_hash_ok=3 enc2=517
 devnet_blockhash replay: type 2 3 0
 devnet_blockhash canary: canary_blocks=257 mutants=9034 rejected=9034 accepted=0 skipped=0
 devnet_blockhash sighash: blocks=257 bad=0 txs=3 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -41,7 +42,7 @@ moderato_chan_virtual_close import: canary nonce tried=0 rejected=0
 moderato_chan_virtual_close import: canary tx_root tried=0 rejected=0
 moderato_chan_virtual_close import: canary wd_root tried=0 rejected=0
 moderato_chan_virtual_close import: canary extra tried=0 rejected=0
-moderato_chan_virtual_close replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4
+moderato_chan_virtual_close replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4 enc2=6
 moderato_chan_virtual_close replay: type 2 2 0
 moderato_chan_virtual_close replay: type 118 2 0
 moderato_chan_virtual_close canary: canary_blocks=1 mutants=99 rejected=99 accepted=0 skipped=0
@@ -68,7 +69,7 @@ moderato_chan_virtual_open import: canary nonce tried=0 rejected=0
 moderato_chan_virtual_open import: canary tx_root tried=0 rejected=0
 moderato_chan_virtual_open import: canary wd_root tried=0 rejected=0
 moderato_chan_virtual_open import: canary extra tried=0 rejected=0
-moderato_chan_virtual_open replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+moderato_chan_virtual_open replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 moderato_chan_virtual_open replay: type 2 1 0
 moderato_chan_virtual_open replay: type 118 1 0
 moderato_chan_virtual_open canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -95,7 +96,7 @@ moderato_chan_virtual_settle import: canary nonce tried=0 rejected=0
 moderato_chan_virtual_settle import: canary tx_root tried=0 rejected=0
 moderato_chan_virtual_settle import: canary wd_root tried=0 rejected=0
 moderato_chan_virtual_settle import: canary extra tried=0 rejected=0
-moderato_chan_virtual_settle replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4
+moderato_chan_virtual_settle replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4 enc2=6
 moderato_chan_virtual_settle replay: type 2 3 0
 moderato_chan_virtual_settle replay: type 118 1 0
 moderato_chan_virtual_settle canary: canary_blocks=1 mutants=95 rejected=95 accepted=0 skipped=0
@@ -122,7 +123,7 @@ moderato_chan_virtual_topup import: canary nonce tried=0 rejected=0
 moderato_chan_virtual_topup import: canary tx_root tried=0 rejected=0
 moderato_chan_virtual_topup import: canary wd_root tried=0 rejected=0
 moderato_chan_virtual_topup import: canary extra tried=0 rejected=0
-moderato_chan_virtual_topup replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6
+moderato_chan_virtual_topup replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6 enc2=8
 moderato_chan_virtual_topup replay: type 2 1 0
 moderato_chan_virtual_topup replay: type 118 5 0
 moderato_chan_virtual_topup canary: canary_blocks=1 mutants=72 rejected=72 accepted=0 skipped=0
@@ -149,7 +150,7 @@ moderato_dex_cancel_bigid import: canary nonce tried=0 rejected=0
 moderato_dex_cancel_bigid import: canary tx_root tried=0 rejected=0
 moderato_dex_cancel_bigid import: canary wd_root tried=0 rejected=0
 moderato_dex_cancel_bigid import: canary extra tried=0 rejected=0
-moderato_dex_cancel_bigid replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=18 tx_hash_ok=18
+moderato_dex_cancel_bigid replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=18 tx_hash_ok=18 enc2=20
 moderato_dex_cancel_bigid replay: type 0 10 0
 moderato_dex_cancel_bigid replay: type 2 4 0
 moderato_dex_cancel_bigid replay: type 118 4 0
@@ -181,7 +182,7 @@ moderato_factory_logo import: canary nonce tried=0 rejected=0
 moderato_factory_logo import: canary tx_root tried=0 rejected=0
 moderato_factory_logo import: canary wd_root tried=0 rejected=0
 moderato_factory_logo import: canary extra tried=0 rejected=0
-moderato_factory_logo replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+moderato_factory_logo replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 moderato_factory_logo replay: type 2 1 0
 moderato_factory_logo replay: type 118 2 0
 moderato_factory_logo canary: canary_blocks=1 mutants=86 rejected=86 accepted=0 skipped=0
@@ -210,7 +211,7 @@ moderato_factory_oldsel import: canary nonce tried=0 rejected=0
 moderato_factory_oldsel import: canary tx_root tried=0 rejected=0
 moderato_factory_oldsel import: canary wd_root tried=0 rejected=0
 moderato_factory_oldsel import: canary extra tried=0 rejected=0
-moderato_factory_oldsel replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=15 tx_hash_ok=15
+moderato_factory_oldsel replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=15 tx_hash_ok=15 enc2=17
 moderato_factory_oldsel replay: type 0 4 0
 moderato_factory_oldsel replay: type 2 2 0
 moderato_factory_oldsel replay: type 118 9 0
@@ -250,7 +251,7 @@ moderato_genesis import: canary nonce tried=9 rejected=9
 moderato_genesis import: canary tx_root tried=9 rejected=9
 moderato_genesis import: canary wd_root tried=9 rejected=9
 moderato_genesis import: canary extra tried=9 rejected=9
-moderato_genesis replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=0 txs=9 tx_hash_ok=9
+moderato_genesis replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=0 txs=9 tx_hash_ok=9 enc2=29
 moderato_genesis replay: type 0 9 0
 moderato_genesis canary: canary_blocks=10 mutants=390 rejected=390 accepted=0 skipped=0
 moderato_genesis sighash: blocks=10 bad=0 txs=9 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -274,7 +275,7 @@ moderato_guard_virtual_block import: canary nonce tried=0 rejected=0
 moderato_guard_virtual_block import: canary tx_root tried=0 rejected=0
 moderato_guard_virtual_block import: canary wd_root tried=0 rejected=0
 moderato_guard_virtual_block import: canary extra tried=0 rejected=0
-moderato_guard_virtual_block replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=35 tx_hash_ok=35
+moderato_guard_virtual_block replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=35 tx_hash_ok=35 enc2=37
 moderato_guard_virtual_block replay: type 0 3 0
 moderato_guard_virtual_block replay: type 2 26 0
 moderato_guard_virtual_block replay: type 118 6 0
@@ -306,7 +307,7 @@ moderato_guard_virtual_claim import: canary nonce tried=0 rejected=0
 moderato_guard_virtual_claim import: canary tx_root tried=0 rejected=0
 moderato_guard_virtual_claim import: canary wd_root tried=0 rejected=0
 moderato_guard_virtual_claim import: canary extra tried=0 rejected=0
-moderato_guard_virtual_claim replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=22 tx_hash_ok=22
+moderato_guard_virtual_claim replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=22 tx_hash_ok=22 enc2=24
 moderato_guard_virtual_claim replay: type 0 1 0
 moderato_guard_virtual_claim replay: type 2 15 0
 moderato_guard_virtual_claim replay: type 118 6 0
@@ -338,7 +339,7 @@ moderato_kc_auth_maxexpiry import: canary nonce tried=0 rejected=0
 moderato_kc_auth_maxexpiry import: canary tx_root tried=0 rejected=0
 moderato_kc_auth_maxexpiry import: canary wd_root tried=0 rejected=0
 moderato_kc_auth_maxexpiry import: canary extra tried=0 rejected=0
-moderato_kc_auth_maxexpiry replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=22 tx_hash_ok=22
+moderato_kc_auth_maxexpiry replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=22 tx_hash_ok=22 enc2=24
 moderato_kc_auth_maxexpiry replay: type 0 7 0
 moderato_kc_auth_maxexpiry replay: type 2 5 0
 moderato_kc_auth_maxexpiry replay: type 118 10 0
@@ -370,7 +371,7 @@ moderato_kc_genesis_expiry import: canary nonce tried=0 rejected=0
 moderato_kc_genesis_expiry import: canary tx_root tried=0 rejected=0
 moderato_kc_genesis_expiry import: canary wd_root tried=0 rejected=0
 moderato_kc_genesis_expiry import: canary extra tried=0 rejected=0
-moderato_kc_genesis_expiry replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=8 tx_hash_ok=8
+moderato_kc_genesis_expiry replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=8 tx_hash_ok=8 enc2=10
 moderato_kc_genesis_expiry replay: type 0 2 0
 moderato_kc_genesis_expiry replay: type 2 2 0
 moderato_kc_genesis_expiry replay: type 118 4 0
@@ -399,7 +400,7 @@ moderato_kc_getcalls_37377378 import: canary nonce tried=0 rejected=0
 moderato_kc_getcalls_37377378 import: canary tx_root tried=0 rejected=0
 moderato_kc_getcalls_37377378 import: canary wd_root tried=0 rejected=0
 moderato_kc_getcalls_37377378 import: canary extra tried=0 rejected=0
-moderato_kc_getcalls_37377378 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=7 tx_hash_ok=7
+moderato_kc_getcalls_37377378 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=7 tx_hash_ok=7 enc2=9
 moderato_kc_getcalls_37377378 replay: type 0 3 0
 moderato_kc_getcalls_37377378 replay: type 2 2 0
 moderato_kc_getcalls_37377378 replay: type 118 2 0
@@ -428,7 +429,7 @@ moderato_kc_getcalls_37910443 import: canary nonce tried=0 rejected=0
 moderato_kc_getcalls_37910443 import: canary tx_root tried=0 rejected=0
 moderato_kc_getcalls_37910443 import: canary wd_root tried=0 rejected=0
 moderato_kc_getcalls_37910443 import: canary extra tried=0 rejected=0
-moderato_kc_getcalls_37910443 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6
+moderato_kc_getcalls_37910443 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6 enc2=8
 moderato_kc_getcalls_37910443 replay: type 0 3 0
 moderato_kc_getcalls_37910443 replay: type 2 1 0
 moderato_kc_getcalls_37910443 replay: type 118 2 0
@@ -457,7 +458,7 @@ moderato_kc_getcalls_39355424 import: canary nonce tried=0 rejected=0
 moderato_kc_getcalls_39355424 import: canary tx_root tried=0 rejected=0
 moderato_kc_getcalls_39355424 import: canary wd_root tried=0 rejected=0
 moderato_kc_getcalls_39355424 import: canary extra tried=0 rejected=0
-moderato_kc_getcalls_39355424 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=5 tx_hash_ok=5
+moderato_kc_getcalls_39355424 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=5 tx_hash_ok=5 enc2=7
 moderato_kc_getcalls_39355424 replay: type 0 1 0
 moderato_kc_getcalls_39355424 replay: type 2 2 0
 moderato_kc_getcalls_39355424 replay: type 118 2 0
@@ -486,7 +487,7 @@ moderato_kc_rmcalls_14995147 import: canary nonce tried=0 rejected=0
 moderato_kc_rmcalls_14995147 import: canary tx_root tried=0 rejected=0
 moderato_kc_rmcalls_14995147 import: canary wd_root tried=0 rejected=0
 moderato_kc_rmcalls_14995147 import: canary extra tried=0 rejected=0
-moderato_kc_rmcalls_14995147 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=24 tx_hash_ok=24
+moderato_kc_rmcalls_14995147 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=24 tx_hash_ok=24 enc2=26
 moderato_kc_rmcalls_14995147 replay: type 0 14 0
 moderato_kc_rmcalls_14995147 replay: type 2 8 0
 moderato_kc_rmcalls_14995147 replay: type 118 2 0
@@ -515,7 +516,7 @@ moderato_kc_rmcalls_18211334 import: canary nonce tried=0 rejected=0
 moderato_kc_rmcalls_18211334 import: canary tx_root tried=0 rejected=0
 moderato_kc_rmcalls_18211334 import: canary wd_root tried=0 rejected=0
 moderato_kc_rmcalls_18211334 import: canary extra tried=0 rejected=0
-moderato_kc_rmcalls_18211334 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=18 tx_hash_ok=18
+moderato_kc_rmcalls_18211334 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=18 tx_hash_ok=18 enc2=20
 moderato_kc_rmcalls_18211334 replay: type 0 8 0
 moderato_kc_rmcalls_18211334 replay: type 2 3 0
 moderato_kc_rmcalls_18211334 replay: type 118 7 0
@@ -544,7 +545,7 @@ moderato_kc_rmcalls_23372169 import: canary nonce tried=0 rejected=0
 moderato_kc_rmcalls_23372169 import: canary tx_root tried=0 rejected=0
 moderato_kc_rmcalls_23372169 import: canary wd_root tried=0 rejected=0
 moderato_kc_rmcalls_23372169 import: canary extra tried=0 rejected=0
-moderato_kc_rmcalls_23372169 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=22 tx_hash_ok=22
+moderato_kc_rmcalls_23372169 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=22 tx_hash_ok=22 enc2=24
 moderato_kc_rmcalls_23372169 replay: type 2 13 0
 moderato_kc_rmcalls_23372169 replay: type 118 9 0
 moderato_kc_rmcalls_23372169 canary: canary_blocks=1 mutants=97 rejected=97 accepted=0 skipped=0
@@ -571,7 +572,7 @@ moderato_kc_rmcalls_34492527 import: canary nonce tried=0 rejected=0
 moderato_kc_rmcalls_34492527 import: canary tx_root tried=0 rejected=0
 moderato_kc_rmcalls_34492527 import: canary wd_root tried=0 rejected=0
 moderato_kc_rmcalls_34492527 import: canary extra tried=0 rejected=0
-moderato_kc_rmcalls_34492527 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=11 tx_hash_ok=11
+moderato_kc_rmcalls_34492527 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=11 tx_hash_ok=11 enc2=13
 moderato_kc_rmcalls_34492527 replay: type 0 1 0
 moderato_kc_rmcalls_34492527 replay: type 2 3 0
 moderato_kc_rmcalls_34492527 replay: type 118 7 0
@@ -600,7 +601,7 @@ moderato_kc_rmcalls_34629325 import: canary nonce tried=0 rejected=0
 moderato_kc_rmcalls_34629325 import: canary tx_root tried=0 rejected=0
 moderato_kc_rmcalls_34629325 import: canary wd_root tried=0 rejected=0
 moderato_kc_rmcalls_34629325 import: canary extra tried=0 rejected=0
-moderato_kc_rmcalls_34629325 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=13 tx_hash_ok=13
+moderato_kc_rmcalls_34629325 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=13 tx_hash_ok=13 enc2=15
 moderato_kc_rmcalls_34629325 replay: type 0 4 0
 moderato_kc_rmcalls_34629325 replay: type 2 5 0
 moderato_kc_rmcalls_34629325 replay: type 118 4 0
@@ -629,7 +630,7 @@ moderato_kc_rmcalls_37407231 import: canary nonce tried=0 rejected=0
 moderato_kc_rmcalls_37407231 import: canary tx_root tried=0 rejected=0
 moderato_kc_rmcalls_37407231 import: canary wd_root tried=0 rejected=0
 moderato_kc_rmcalls_37407231 import: canary extra tried=0 rejected=0
-moderato_kc_rmcalls_37407231 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4
+moderato_kc_rmcalls_37407231 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4 enc2=6
 moderato_kc_rmcalls_37407231 replay: type 0 1 0
 moderato_kc_rmcalls_37407231 replay: type 2 2 0
 moderato_kc_rmcalls_37407231 replay: type 118 1 0
@@ -658,7 +659,7 @@ moderato_kc_rmcalls_unauth import: canary nonce tried=0 rejected=0
 moderato_kc_rmcalls_unauth import: canary tx_root tried=0 rejected=0
 moderato_kc_rmcalls_unauth import: canary wd_root tried=0 rejected=0
 moderato_kc_rmcalls_unauth import: canary extra tried=0 rejected=0
-moderato_kc_rmcalls_unauth replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6
+moderato_kc_rmcalls_unauth replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6 enc2=8
 moderato_kc_rmcalls_unauth replay: type 2 4 0
 moderato_kc_rmcalls_unauth replay: type 118 2 0
 moderato_kc_rmcalls_unauth canary: canary_blocks=1 mutants=65 rejected=65 accepted=0 skipped=0
@@ -685,7 +686,7 @@ moderato_pre_newsender import: canary nonce tried=0 rejected=0
 moderato_pre_newsender import: canary tx_root tried=0 rejected=0
 moderato_pre_newsender import: canary wd_root tried=0 rejected=0
 moderato_pre_newsender import: canary extra tried=0 rejected=0
-moderato_pre_newsender replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=35 tx_hash_ok=35
+moderato_pre_newsender replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=35 tx_hash_ok=35 enc2=37
 moderato_pre_newsender replay: type 0 7 0
 moderato_pre_newsender replay: type 2 20 0
 moderato_pre_newsender replay: type 118 8 0
@@ -714,7 +715,7 @@ moderato_sv_kcadmin_access import: canary nonce tried=0 rejected=0
 moderato_sv_kcadmin_access import: canary tx_root tried=0 rejected=0
 moderato_sv_kcadmin_access import: canary wd_root tried=0 rejected=0
 moderato_sv_kcadmin_access import: canary extra tried=0 rejected=0
-moderato_sv_kcadmin_access replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+moderato_sv_kcadmin_access replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 moderato_sv_kcadmin_access replay: type 2 2 0
 moderato_sv_kcadmin_access replay: type 118 1 0
 moderato_sv_kcadmin_access canary: canary_blocks=1 mutants=82 rejected=82 accepted=0 skipped=0
@@ -741,7 +742,7 @@ moderato_sv_kcadmin_badformat import: canary nonce tried=0 rejected=0
 moderato_sv_kcadmin_badformat import: canary tx_root tried=0 rejected=0
 moderato_sv_kcadmin_badformat import: canary wd_root tried=0 rejected=0
 moderato_sv_kcadmin_badformat import: canary extra tried=0 rejected=0
-moderato_sv_kcadmin_badformat replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=13 tx_hash_ok=13
+moderato_sv_kcadmin_badformat replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=13 tx_hash_ok=13 enc2=15
 moderato_sv_kcadmin_badformat replay: type 0 4 0
 moderato_sv_kcadmin_badformat replay: type 2 3 0
 moderato_sv_kcadmin_badformat replay: type 118 6 0
@@ -770,7 +771,7 @@ moderato_sv_kcadmin_false import: canary nonce tried=0 rejected=0
 moderato_sv_kcadmin_false import: canary tx_root tried=0 rejected=0
 moderato_sv_kcadmin_false import: canary wd_root tried=0 rejected=0
 moderato_sv_kcadmin_false import: canary extra tried=0 rejected=0
-moderato_sv_kcadmin_false replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+moderato_sv_kcadmin_false replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 moderato_sv_kcadmin_false replay: type 2 1 0
 moderato_sv_kcadmin_false replay: type 118 1 0
 moderato_sv_kcadmin_false canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -796,7 +797,7 @@ moderato_sv_kcadmin_root import: canary nonce tried=0 rejected=0
 moderato_sv_kcadmin_root import: canary tx_root tried=0 rejected=0
 moderato_sv_kcadmin_root import: canary wd_root tried=0 rejected=0
 moderato_sv_kcadmin_root import: canary extra tried=0 rejected=0
-moderato_sv_kcadmin_root replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+moderato_sv_kcadmin_root replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 moderato_sv_kcadmin_root replay: type 2 2 0
 moderato_sv_kcadmin_root replay: type 118 1 0
 moderato_sv_kcadmin_root canary: canary_blocks=1 mutants=82 rejected=82 accepted=0 skipped=0
@@ -823,7 +824,7 @@ moderato_sv_kcadmin_v1 import: canary nonce tried=0 rejected=0
 moderato_sv_kcadmin_v1 import: canary tx_root tried=0 rejected=0
 moderato_sv_kcadmin_v1 import: canary wd_root tried=0 rejected=0
 moderato_sv_kcadmin_v1 import: canary extra tried=0 rejected=0
-moderato_sv_kcadmin_v1 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=8 tx_hash_ok=8
+moderato_sv_kcadmin_v1 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=8 tx_hash_ok=8 enc2=10
 moderato_sv_kcadmin_v1 replay: type 0 1 0
 moderato_sv_kcadmin_v1 replay: type 2 6 0
 moderato_sv_kcadmin_v1 replay: type 118 1 0
@@ -852,7 +853,7 @@ moderato_sv_kcadmin_webauthn import: canary nonce tried=0 rejected=0
 moderato_sv_kcadmin_webauthn import: canary tx_root tried=0 rejected=0
 moderato_sv_kcadmin_webauthn import: canary wd_root tried=0 rejected=0
 moderato_sv_kcadmin_webauthn import: canary extra tried=0 rejected=0
-moderato_sv_kcadmin_webauthn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=8 tx_hash_ok=8
+moderato_sv_kcadmin_webauthn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=8 tx_hash_ok=8 enc2=10
 moderato_sv_kcadmin_webauthn replay: type 0 2 0
 moderato_sv_kcadmin_webauthn replay: type 2 5 0
 moderato_sv_kcadmin_webauthn replay: type 118 1 0
@@ -881,7 +882,7 @@ moderato_sv_kcadmin_webauthn_badsig import: canary nonce tried=0 rejected=0
 moderato_sv_kcadmin_webauthn_badsig import: canary tx_root tried=0 rejected=0
 moderato_sv_kcadmin_webauthn_badsig import: canary wd_root tried=0 rejected=0
 moderato_sv_kcadmin_webauthn_badsig import: canary extra tried=0 rejected=0
-moderato_sv_kcadmin_webauthn_badsig replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=14 tx_hash_ok=14
+moderato_sv_kcadmin_webauthn_badsig replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=14 tx_hash_ok=14 enc2=16
 moderato_sv_kcadmin_webauthn_badsig replay: type 0 3 0
 moderato_sv_kcadmin_webauthn_badsig replay: type 2 9 0
 moderato_sv_kcadmin_webauthn_badsig replay: type 118 2 0
@@ -910,7 +911,7 @@ moderato_sv_kcadmin_webauthn_false import: canary nonce tried=0 rejected=0
 moderato_sv_kcadmin_webauthn_false import: canary tx_root tried=0 rejected=0
 moderato_sv_kcadmin_webauthn_false import: canary wd_root tried=0 rejected=0
 moderato_sv_kcadmin_webauthn_false import: canary extra tried=0 rejected=0
-moderato_sv_kcadmin_webauthn_false replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=10 tx_hash_ok=10
+moderato_sv_kcadmin_webauthn_false replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=10 tx_hash_ok=10 enc2=12
 moderato_sv_kcadmin_webauthn_false replay: type 0 2 0
 moderato_sv_kcadmin_webauthn_false replay: type 2 2 0
 moderato_sv_kcadmin_webauthn_false replay: type 118 6 0
@@ -939,7 +940,7 @@ moderato_t2_create import: canary nonce tried=0 rejected=0
 moderato_t2_create import: canary tx_root tried=0 rejected=0
 moderato_t2_create import: canary wd_root tried=0 rejected=0
 moderato_t2_create import: canary extra tried=0 rejected=0
-moderato_t2_create replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=26 tx_hash_ok=26
+moderato_t2_create replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=26 tx_hash_ok=26 enc2=28
 moderato_t2_create replay: type 0 3 0
 moderato_t2_create replay: type 2 12 0
 moderato_t2_create replay: type 118 11 0
@@ -975,7 +976,7 @@ moderato_t4 import: canary nonce tried=9 rejected=9
 moderato_t4 import: canary tx_root tried=9 rejected=9
 moderato_t4 import: canary wd_root tried=9 rejected=9
 moderato_t4 import: canary extra tried=9 rejected=9
-moderato_t4 replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=5 txs=260 tx_hash_ok=260
+moderato_t4 replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=5 txs=260 tx_hash_ok=260 enc2=280
 moderato_t4 replay: type 0 58 0
 moderato_t4 replay: type 2 40 0
 moderato_t4 replay: type 118 162 0
@@ -1004,7 +1005,7 @@ moderato_t7 import: canary nonce tried=9 rejected=9
 moderato_t7 import: canary tx_root tried=9 rejected=9
 moderato_t7 import: canary wd_root tried=9 rejected=9
 moderato_t7 import: canary extra tried=9 rejected=9
-moderato_t7 replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=10 txs=73 tx_hash_ok=73
+moderato_t7 replay: blocks=10 decoded=10 identical=10 hash_ok=10 ctx=10 txs=73 tx_hash_ok=73 enc2=93
 moderato_t7 replay: type 0 7 0
 moderato_t7 replay: type 2 32 0
 moderato_t7 replay: type 118 34 0
@@ -1038,7 +1039,7 @@ moderato_tip403_migrate import: canary nonce tried=0 rejected=0
 moderato_tip403_migrate import: canary tx_root tried=0 rejected=0
 moderato_tip403_migrate import: canary wd_root tried=0 rejected=0
 moderato_tip403_migrate import: canary extra tried=0 rejected=0
-moderato_tip403_migrate replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=5 tx_hash_ok=5
+moderato_tip403_migrate replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=5 tx_hash_ok=5 enc2=7
 moderato_tip403_migrate replay: type 0 1 0
 moderato_tip403_migrate replay: type 2 2 0
 moderato_tip403_migrate replay: type 118 2 0
@@ -1069,7 +1070,7 @@ presto_7702 import: canary nonce tried=0 rejected=0
 presto_7702 import: canary tx_root tried=0 rejected=0
 presto_7702 import: canary wd_root tried=0 rejected=0
 presto_7702 import: canary extra tried=0 rejected=0
-presto_7702 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_7702 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_7702 replay: type 4 1 0
 presto_7702 canary: canary_blocks=1 mutants=64 rejected=64 accepted=0 skipped=0
 presto_7702 sighash: auth 0xff130fef9d8304d18d806069aacd9e12563ae85fd446ddc62557340b94b818eb 0 0x2bfe10e7044cabae5af4addaecb63bff601f5122
@@ -1095,7 +1096,7 @@ presto_aa_create_burn import: canary nonce tried=0 rejected=0
 presto_aa_create_burn import: canary tx_root tried=0 rejected=0
 presto_aa_create_burn import: canary wd_root tried=0 rejected=0
 presto_aa_create_burn import: canary extra tried=0 rejected=0
-presto_aa_create_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_aa_create_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_aa_create_burn replay: type 0 1 0
 presto_aa_create_burn replay: type 118 1 0
 presto_aa_create_burn canary: canary_blocks=1 mutants=58 rejected=58 accepted=0 skipped=0
@@ -1124,7 +1125,7 @@ presto_chan_close import: canary nonce tried=0 rejected=0
 presto_chan_close import: canary tx_root tried=0 rejected=0
 presto_chan_close import: canary wd_root tried=0 rejected=0
 presto_chan_close import: canary extra tried=0 rejected=0
-presto_chan_close replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_chan_close replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_chan_close replay: type 2 1 0
 presto_chan_close replay: type 118 1 0
 presto_chan_close canary: canary_blocks=1 mutants=72 rejected=72 accepted=0 skipped=0
@@ -1152,7 +1153,7 @@ presto_chan_reqclose import: canary nonce tried=0 rejected=0
 presto_chan_reqclose import: canary tx_root tried=0 rejected=0
 presto_chan_reqclose import: canary wd_root tried=0 rejected=0
 presto_chan_reqclose import: canary extra tried=0 rejected=0
-presto_chan_reqclose replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chan_reqclose replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_chan_reqclose replay: type 118 1 0
 presto_chan_reqclose canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_chan_reqclose sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1177,7 +1178,7 @@ presto_chan_settle import: canary nonce tried=0 rejected=0
 presto_chan_settle import: canary tx_root tried=0 rejected=0
 presto_chan_settle import: canary wd_root tried=0 rejected=0
 presto_chan_settle import: canary extra tried=0 rejected=0
-presto_chan_settle replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_chan_settle replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_chan_settle replay: type 2 1 0
 presto_chan_settle replay: type 118 1 0
 presto_chan_settle canary: canary_blocks=1 mutants=72 rejected=72 accepted=0 skipped=0
@@ -1205,7 +1206,7 @@ presto_chan_settle_close_t7 import: canary nonce tried=0 rejected=0
 presto_chan_settle_close_t7 import: canary tx_root tried=0 rejected=0
 presto_chan_settle_close_t7 import: canary wd_root tried=0 rejected=0
 presto_chan_settle_close_t7 import: canary extra tried=0 rejected=0
-presto_chan_settle_close_t7 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_chan_settle_close_t7 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_chan_settle_close_t7 replay: type 118 2 0
 presto_chan_settle_close_t7 canary: canary_blocks=1 mutants=73 rejected=73 accepted=0 skipped=0
 presto_chan_settle_close_t7 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1230,7 +1231,7 @@ presto_chan_topup import: canary nonce tried=0 rejected=0
 presto_chan_topup import: canary tx_root tried=0 rejected=0
 presto_chan_topup import: canary wd_root tried=0 rejected=0
 presto_chan_topup import: canary extra tried=0 rejected=0
-presto_chan_topup replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chan_topup replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_chan_topup replay: type 118 1 0
 presto_chan_topup canary: canary_blocks=1 mutants=58 rejected=58 accepted=0 skipped=0
 presto_chan_topup sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1255,7 +1256,7 @@ presto_chan_withdraw import: canary nonce tried=0 rejected=0
 presto_chan_withdraw import: canary tx_root tried=0 rejected=0
 presto_chan_withdraw import: canary wd_root tried=0 rejected=0
 presto_chan_withdraw import: canary extra tried=0 rejected=0
-presto_chan_withdraw replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chan_withdraw replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_chan_withdraw replay: type 2 1 0
 presto_chan_withdraw canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_chan_withdraw sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1279,7 +1280,7 @@ presto_chopen_t12 import: canary nonce tried=0 rejected=0
 presto_chopen_t12 import: canary tx_root tried=0 rejected=0
 presto_chopen_t12 import: canary wd_root tried=0 rejected=0
 presto_chopen_t12 import: canary extra tried=0 rejected=0
-presto_chopen_t12 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chopen_t12 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_chopen_t12 replay: type 118 1 0
 presto_chopen_t12 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_chopen_t12 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1304,7 +1305,7 @@ presto_chopen_t5 import: canary nonce tried=0 rejected=0
 presto_chopen_t5 import: canary tx_root tried=0 rejected=0
 presto_chopen_t5 import: canary wd_root tried=0 rejected=0
 presto_chopen_t5 import: canary extra tried=0 rejected=0
-presto_chopen_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chopen_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_chopen_t5 replay: type 118 1 0
 presto_chopen_t5 canary: canary_blocks=1 mutants=58 rejected=58 accepted=0 skipped=0
 presto_chopen_t5 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1329,7 +1330,7 @@ presto_chopen_t7 import: canary nonce tried=0 rejected=0
 presto_chopen_t7 import: canary tx_root tried=0 rejected=0
 presto_chopen_t7 import: canary wd_root tried=0 rejected=0
 presto_chopen_t7 import: canary extra tried=0 rejected=0
-presto_chopen_t7 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_chopen_t7 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_chopen_t7 replay: type 118 1 0
 presto_chopen_t7 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_chopen_t7 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1354,7 +1355,7 @@ presto_create_expiring_newacct import: canary nonce tried=0 rejected=0
 presto_create_expiring_newacct import: canary tx_root tried=0 rejected=0
 presto_create_expiring_newacct import: canary wd_root tried=0 rejected=0
 presto_create_expiring_newacct import: canary extra tried=0 rejected=0
-presto_create_expiring_newacct replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_create_expiring_newacct replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_create_expiring_newacct replay: type 118 1 0
 presto_create_expiring_newacct canary: canary_blocks=1 mutants=57 rejected=57 accepted=0 skipped=0
 presto_create_expiring_newacct sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1379,7 +1380,7 @@ presto_dex_quoteout import: canary nonce tried=0 rejected=0
 presto_dex_quoteout import: canary tx_root tried=0 rejected=0
 presto_dex_quoteout import: canary wd_root tried=0 rejected=0
 presto_dex_quoteout import: canary extra tried=0 rejected=0
-presto_dex_quoteout replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_dex_quoteout replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_dex_quoteout replay: type 0 1 0
 presto_dex_quoteout replay: type 2 1 0
 presto_dex_quoteout canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -1406,7 +1407,7 @@ presto_expiring_t1a import: canary nonce tried=0 rejected=0
 presto_expiring_t1a import: canary tx_root tried=0 rejected=0
 presto_expiring_t1a import: canary wd_root tried=0 rejected=0
 presto_expiring_t1a import: canary extra tried=0 rejected=0
-presto_expiring_t1a replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_expiring_t1a replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_expiring_t1a replay: type 0 1 0
 presto_expiring_t1a replay: type 118 1 0
 presto_expiring_t1a canary: canary_blocks=1 mutants=69 rejected=69 accepted=0 skipped=0
@@ -1434,7 +1435,7 @@ presto_factory_utf8 import: canary nonce tried=0 rejected=0
 presto_factory_utf8 import: canary tx_root tried=0 rejected=0
 presto_factory_utf8 import: canary wd_root tried=0 rejected=0
 presto_factory_utf8 import: canary extra tried=0 rejected=0
-presto_factory_utf8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_factory_utf8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_factory_utf8 replay: type 0 2 0
 presto_factory_utf8 canary: canary_blocks=1 mutants=50 rejected=50 accepted=0 skipped=0
 presto_factory_utf8 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1458,7 +1459,7 @@ presto_fee_burn import: canary nonce tried=0 rejected=0
 presto_fee_burn import: canary tx_root tried=0 rejected=0
 presto_fee_burn import: canary wd_root tried=0 rejected=0
 presto_fee_burn import: canary extra tried=0 rejected=0
-presto_fee_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_burn replay: type 0 1 0
 presto_fee_burn replay: type 118 1 0
 presto_fee_burn canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -1486,7 +1487,7 @@ presto_fee_burn_t1c import: canary nonce tried=0 rejected=0
 presto_fee_burn_t1c import: canary tx_root tried=0 rejected=0
 presto_fee_burn_t1c import: canary wd_root tried=0 rejected=0
 presto_fee_burn_t1c import: canary extra tried=0 rejected=0
-presto_fee_burn_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_burn_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_burn_t1c replay: type 0 1 0
 presto_fee_burn_t1c replay: type 118 1 0
 presto_fee_burn_t1c canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -1514,7 +1515,7 @@ presto_fee_burn_t3 import: canary nonce tried=0 rejected=0
 presto_fee_burn_t3 import: canary tx_root tried=0 rejected=0
 presto_fee_burn_t3 import: canary wd_root tried=0 rejected=0
 presto_fee_burn_t3 import: canary extra tried=0 rejected=0
-presto_fee_burn_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_fee_burn_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_burn_t3 replay: type 0 1 0
 presto_fee_burn_t3 replay: type 118 1 0
 presto_fee_burn_t3 canary: canary_blocks=1 mutants=64 rejected=64 accepted=0 skipped=0
@@ -1543,7 +1544,7 @@ presto_fee_burn_t5 import: canary nonce tried=0 rejected=0
 presto_fee_burn_t5 import: canary tx_root tried=0 rejected=0
 presto_fee_burn_t5 import: canary wd_root tried=0 rejected=0
 presto_fee_burn_t5 import: canary extra tried=0 rejected=0
-presto_fee_burn_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+presto_fee_burn_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 presto_fee_burn_t5 replay: type 118 3 0
 presto_fee_burn_t5 canary: canary_blocks=1 mutants=106 rejected=106 accepted=0 skipped=0
 presto_fee_burn_t5 sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=3 sig_reenc_bad=0 keyauth=1 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=1 keyauth_bad=0 keyauth_unavail=0
@@ -1569,7 +1570,7 @@ presto_fee_dist import: canary nonce tried=0 rejected=0
 presto_fee_dist import: canary tx_root tried=0 rejected=0
 presto_fee_dist import: canary wd_root tried=0 rejected=0
 presto_fee_dist import: canary extra tried=0 rejected=0
-presto_fee_dist replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_dist replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_dist replay: type 0 1 0
 presto_fee_dist replay: type 2 1 0
 presto_fee_dist canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -1596,7 +1597,7 @@ presto_fee_dist_t3 import: canary nonce tried=0 rejected=0
 presto_fee_dist_t3 import: canary tx_root tried=0 rejected=0
 presto_fee_dist_t3 import: canary wd_root tried=0 rejected=0
 presto_fee_dist_t3 import: canary extra tried=0 rejected=0
-presto_fee_dist_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_dist_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_dist_t3 replay: type 0 1 0
 presto_fee_dist_t3 replay: type 2 1 0
 presto_fee_dist_t3 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -1623,7 +1624,7 @@ presto_fee_dist_t5 import: canary nonce tried=0 rejected=0
 presto_fee_dist_t5 import: canary tx_root tried=0 rejected=0
 presto_fee_dist_t5 import: canary wd_root tried=0 rejected=0
 presto_fee_dist_t5 import: canary extra tried=0 rejected=0
-presto_fee_dist_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_fee_dist_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_fee_dist_t5 replay: type 2 1 0
 presto_fee_dist_t5 canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_fee_dist_t5 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1648,7 +1649,7 @@ presto_fee_dist_t8 import: canary nonce tried=0 rejected=0
 presto_fee_dist_t8 import: canary tx_root tried=0 rejected=0
 presto_fee_dist_t8 import: canary wd_root tried=0 rejected=0
 presto_fee_dist_t8 import: canary extra tried=0 rejected=0
-presto_fee_dist_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+presto_fee_dist_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 presto_fee_dist_t8 replay: type 118 3 0
 presto_fee_dist_t8 canary: canary_blocks=1 mutants=92 rejected=92 accepted=0 skipped=0
 presto_fee_dist_t8 sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=3 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1673,7 +1674,7 @@ presto_fee_mint import: canary nonce tried=0 rejected=0
 presto_fee_mint import: canary tx_root tried=0 rejected=0
 presto_fee_mint import: canary wd_root tried=0 rejected=0
 presto_fee_mint import: canary extra tried=0 rejected=0
-presto_fee_mint replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_mint replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_mint replay: type 0 1 0
 presto_fee_mint replay: type 2 1 0
 presto_fee_mint canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -1700,7 +1701,7 @@ presto_fee_mint_t1c import: canary nonce tried=0 rejected=0
 presto_fee_mint_t1c import: canary tx_root tried=0 rejected=0
 presto_fee_mint_t1c import: canary wd_root tried=0 rejected=0
 presto_fee_mint_t1c import: canary extra tried=0 rejected=0
-presto_fee_mint_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_mint_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_mint_t1c replay: type 0 1 0
 presto_fee_mint_t1c replay: type 118 1 0
 presto_fee_mint_t1c canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -1729,7 +1730,7 @@ presto_fee_mint_t3 import: canary nonce tried=0 rejected=0
 presto_fee_mint_t3 import: canary tx_root tried=0 rejected=0
 presto_fee_mint_t3 import: canary wd_root tried=0 rejected=0
 presto_fee_mint_t3 import: canary extra tried=0 rejected=0
-presto_fee_mint_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_fee_mint_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_mint_t3 replay: type 118 2 0
 presto_fee_mint_t3 canary: canary_blocks=1 mutants=73 rejected=73 accepted=0 skipped=0
 presto_fee_mint_t3 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1754,7 +1755,7 @@ presto_fee_mint_t5 import: canary nonce tried=0 rejected=0
 presto_fee_mint_t5 import: canary tx_root tried=0 rejected=0
 presto_fee_mint_t5 import: canary wd_root tried=0 rejected=0
 presto_fee_mint_t5 import: canary extra tried=0 rejected=0
-presto_fee_mint_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_fee_mint_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_fee_mint_t5 replay: type 118 1 0
 presto_fee_mint_t5 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_fee_mint_t5 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1780,7 +1781,7 @@ presto_fee_mint_t8 import: canary nonce tried=0 rejected=0
 presto_fee_mint_t8 import: canary tx_root tried=0 rejected=0
 presto_fee_mint_t8 import: canary wd_root tried=0 rejected=0
 presto_fee_mint_t8 import: canary extra tried=0 rejected=0
-presto_fee_mint_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+presto_fee_mint_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 presto_fee_mint_t8 replay: type 2 1 0
 presto_fee_mint_t8 replay: type 118 2 0
 presto_fee_mint_t8 canary: canary_blocks=1 mutants=90 rejected=90 accepted=0 skipped=0
@@ -1808,7 +1809,7 @@ presto_fee_rebal import: canary nonce tried=0 rejected=0
 presto_fee_rebal import: canary tx_root tried=0 rejected=0
 presto_fee_rebal import: canary wd_root tried=0 rejected=0
 presto_fee_rebal import: canary extra tried=0 rejected=0
-presto_fee_rebal replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_rebal replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_rebal replay: type 0 1 0
 presto_fee_rebal replay: type 2 1 0
 presto_fee_rebal canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -1835,7 +1836,7 @@ presto_fee_rebal_t1c import: canary nonce tried=0 rejected=0
 presto_fee_rebal_t1c import: canary tx_root tried=0 rejected=0
 presto_fee_rebal_t1c import: canary wd_root tried=0 rejected=0
 presto_fee_rebal_t1c import: canary extra tried=0 rejected=0
-presto_fee_rebal_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_rebal_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_rebal_t1c replay: type 0 1 0
 presto_fee_rebal_t1c replay: type 118 1 0
 presto_fee_rebal_t1c canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -1864,7 +1865,7 @@ presto_fee_rebal_t3 import: canary nonce tried=0 rejected=0
 presto_fee_rebal_t3 import: canary tx_root tried=0 rejected=0
 presto_fee_rebal_t3 import: canary wd_root tried=0 rejected=0
 presto_fee_rebal_t3 import: canary extra tried=0 rejected=0
-presto_fee_rebal_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_fee_rebal_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_fee_rebal_t3 replay: type 0 1 0
 presto_fee_rebal_t3 replay: type 2 1 0
 presto_fee_rebal_t3 replay: type 118 1 0
@@ -1895,7 +1896,7 @@ presto_fee_rebal_t5 import: canary nonce tried=0 rejected=0
 presto_fee_rebal_t5 import: canary tx_root tried=0 rejected=0
 presto_fee_rebal_t5 import: canary wd_root tried=0 rejected=0
 presto_fee_rebal_t5 import: canary extra tried=0 rejected=0
-presto_fee_rebal_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_fee_rebal_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_fee_rebal_t5 replay: type 118 1 0
 presto_fee_rebal_t5 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_fee_rebal_t5 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1920,7 +1921,7 @@ presto_fee_rebal_t8 import: canary nonce tried=0 rejected=0
 presto_fee_rebal_t8 import: canary tx_root tried=0 rejected=0
 presto_fee_rebal_t8 import: canary wd_root tried=0 rejected=0
 presto_fee_rebal_t8 import: canary extra tried=0 rejected=0
-presto_fee_rebal_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_fee_rebal_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_fee_rebal_t8 replay: type 118 1 0
 presto_fee_rebal_t8 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_fee_rebal_t8 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -1945,7 +1946,7 @@ presto_fee_user_t1c import: canary nonce tried=0 rejected=0
 presto_fee_user_t1c import: canary tx_root tried=0 rejected=0
 presto_fee_user_t1c import: canary wd_root tried=0 rejected=0
 presto_fee_user_t1c import: canary extra tried=0 rejected=0
-presto_fee_user_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_user_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_user_t1c replay: type 0 1 0
 presto_fee_user_t1c replay: type 2 1 0
 presto_fee_user_t1c canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -1972,7 +1973,7 @@ presto_fee_user_t3 import: canary nonce tried=0 rejected=0
 presto_fee_user_t3 import: canary tx_root tried=0 rejected=0
 presto_fee_user_t3 import: canary wd_root tried=0 rejected=0
 presto_fee_user_t3 import: canary extra tried=0 rejected=0
-presto_fee_user_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_fee_user_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_user_t3 replay: type 0 1 0
 presto_fee_user_t3 replay: type 2 1 0
 presto_fee_user_t3 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -1999,7 +2000,7 @@ presto_fee_user_t5 import: canary nonce tried=0 rejected=0
 presto_fee_user_t5 import: canary tx_root tried=0 rejected=0
 presto_fee_user_t5 import: canary wd_root tried=0 rejected=0
 presto_fee_user_t5 import: canary extra tried=0 rejected=0
-presto_fee_user_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_fee_user_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_fee_user_t5 replay: type 4 1 0
 presto_fee_user_t5 canary: canary_blocks=1 mutants=57 rejected=57 accepted=0 skipped=0
 presto_fee_user_t5 sighash: auth 0x15cf30fdf7a9875067989e34a3bd6a7e44793e5ca625b9293f48d1873073fdbe 0 0x222c4f009c63e24ce9176c0f7f3b64e7da0f0699
@@ -2025,7 +2026,7 @@ presto_fee_user_t8 import: canary nonce tried=0 rejected=0
 presto_fee_user_t8 import: canary tx_root tried=0 rejected=0
 presto_fee_user_t8 import: canary wd_root tried=0 rejected=0
 presto_fee_user_t8 import: canary extra tried=0 rejected=0
-presto_fee_user_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_fee_user_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_user_t8 replay: type 2 1 0
 presto_fee_user_t8 replay: type 118 1 0
 presto_fee_user_t8 canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -2053,7 +2054,7 @@ presto_fee_val_t1c import: canary nonce tried=0 rejected=0
 presto_fee_val_t1c import: canary tx_root tried=0 rejected=0
 presto_fee_val_t1c import: canary wd_root tried=0 rejected=0
 presto_fee_val_t1c import: canary extra tried=0 rejected=0
-presto_fee_val_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=4 tx_hash_ok=4
+presto_fee_val_t1c replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=4 tx_hash_ok=4 enc2=6
 presto_fee_val_t1c replay: type 0 2 0
 presto_fee_val_t1c replay: type 2 2 0
 presto_fee_val_t1c canary: canary_blocks=1 mutants=78 rejected=78 accepted=0 skipped=0
@@ -2081,7 +2082,7 @@ presto_fee_val_t5 import: canary nonce tried=0 rejected=0
 presto_fee_val_t5 import: canary tx_root tried=0 rejected=0
 presto_fee_val_t5 import: canary wd_root tried=0 rejected=0
 presto_fee_val_t5 import: canary extra tried=0 rejected=0
-presto_fee_val_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_fee_val_t5 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_fee_val_t5 replay: type 4 1 0
 presto_fee_val_t5 replay: type 118 1 0
 presto_fee_val_t5 canary: canary_blocks=1 mutants=80 rejected=80 accepted=0 skipped=0
@@ -2110,7 +2111,7 @@ presto_fee_val_t8 import: canary nonce tried=0 rejected=0
 presto_fee_val_t8 import: canary tx_root tried=0 rejected=0
 presto_fee_val_t8 import: canary wd_root tried=0 rejected=0
 presto_fee_val_t8 import: canary extra tried=0 rejected=0
-presto_fee_val_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_fee_val_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_fee_val_t8 replay: type 2 1 0
 presto_fee_val_t8 canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_fee_val_t8 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2173,7 +2174,7 @@ presto_genesis import: canary nonce tried=39 rejected=39
 presto_genesis import: canary tx_root tried=39 rejected=39
 presto_genesis import: canary wd_root tried=39 rejected=39
 presto_genesis import: canary extra tried=39 rejected=39
-presto_genesis replay: blocks=40 decoded=40 identical=40 hash_ok=40 ctx=0 txs=39 tx_hash_ok=39
+presto_genesis replay: blocks=40 decoded=40 identical=40 hash_ok=40 ctx=0 txs=39 tx_hash_ok=39 enc2=119
 presto_genesis replay: type 0 39 0
 presto_genesis canary: canary_blocks=40 mutants=1590 rejected=1590 accepted=0 skipped=0
 presto_genesis sighash: blocks=40 bad=0 txs=39 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2196,7 +2197,7 @@ presto_guard_blocked import: canary nonce tried=0 rejected=0
 presto_guard_blocked import: canary tx_root tried=0 rejected=0
 presto_guard_blocked import: canary wd_root tried=0 rejected=0
 presto_guard_blocked import: canary extra tried=0 rejected=0
-presto_guard_blocked replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_guard_blocked replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_guard_blocked replay: type 118 1 0
 presto_guard_blocked canary: canary_blocks=1 mutants=58 rejected=58 accepted=0 skipped=0
 presto_guard_blocked sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2222,7 +2223,7 @@ presto_guard_burn import: canary nonce tried=0 rejected=0
 presto_guard_burn import: canary tx_root tried=0 rejected=0
 presto_guard_burn import: canary wd_root tried=0 rejected=0
 presto_guard_burn import: canary extra tried=0 rejected=0
-presto_guard_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_guard_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_guard_burn replay: type 118 2 0
 presto_guard_burn canary: canary_blocks=1 mutants=92 rejected=92 accepted=0 skipped=0
 presto_guard_burn sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2247,7 +2248,7 @@ presto_guard_claim import: canary nonce tried=0 rejected=0
 presto_guard_claim import: canary tx_root tried=0 rejected=0
 presto_guard_claim import: canary wd_root tried=0 rejected=0
 presto_guard_claim import: canary extra tried=0 rejected=0
-presto_guard_claim replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_guard_claim replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_guard_claim replay: type 118 1 0
 presto_guard_claim canary: canary_blocks=1 mutants=58 rejected=58 accepted=0 skipped=0
 presto_guard_claim sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2272,7 +2273,7 @@ presto_guard_memo import: canary nonce tried=0 rejected=0
 presto_guard_memo import: canary tx_root tried=0 rejected=0
 presto_guard_memo import: canary wd_root tried=0 rejected=0
 presto_guard_memo import: canary extra tried=0 rejected=0
-presto_guard_memo replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_guard_memo replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_guard_memo replay: type 118 2 0
 presto_guard_memo canary: canary_blocks=1 mutants=77 rejected=77 accepted=0 skipped=0
 presto_guard_memo sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2297,7 +2298,7 @@ presto_guard_reroute import: canary nonce tried=0 rejected=0
 presto_guard_reroute import: canary tx_root tried=0 rejected=0
 presto_guard_reroute import: canary wd_root tried=0 rejected=0
 presto_guard_reroute import: canary extra tried=0 rejected=0
-presto_guard_reroute replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_guard_reroute replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_guard_reroute replay: type 118 1 0
 presto_guard_reroute canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_guard_reroute sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2323,7 +2324,7 @@ presto_guard_tokfilter_orig import: canary nonce tried=0 rejected=0
 presto_guard_tokfilter_orig import: canary tx_root tried=0 rejected=0
 presto_guard_tokfilter_orig import: canary wd_root tried=0 rejected=0
 presto_guard_tokfilter_orig import: canary extra tried=0 rejected=0
-presto_guard_tokfilter_orig replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_guard_tokfilter_orig replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_guard_tokfilter_orig replay: type 2 1 0
 presto_guard_tokfilter_orig replay: type 118 1 0
 presto_guard_tokfilter_orig canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -2351,7 +2352,7 @@ presto_kc_auth_admin import: canary nonce tried=0 rejected=0
 presto_kc_auth_admin import: canary tx_root tried=0 rejected=0
 presto_kc_auth_admin import: canary wd_root tried=0 rejected=0
 presto_kc_auth_admin import: canary extra tried=0 rejected=0
-presto_kc_auth_admin replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_kc_auth_admin replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_auth_admin replay: type 2 1 0
 presto_kc_auth_admin replay: type 118 1 0
 presto_kc_auth_admin canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -2379,7 +2380,7 @@ presto_kc_auth_legacy import: canary nonce tried=0 rejected=0
 presto_kc_auth_legacy import: canary tx_root tried=0 rejected=0
 presto_kc_auth_legacy import: canary wd_root tried=0 rejected=0
 presto_kc_auth_legacy import: canary extra tried=0 rejected=0
-presto_kc_auth_legacy replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_auth_legacy replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_auth_legacy replay: type 0 1 0
 presto_kc_auth_legacy replay: type 118 1 0
 presto_kc_auth_legacy canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -2407,7 +2408,7 @@ presto_kc_auth_legacy2 import: canary nonce tried=0 rejected=0
 presto_kc_auth_legacy2 import: canary tx_root tried=0 rejected=0
 presto_kc_auth_legacy2 import: canary wd_root tried=0 rejected=0
 presto_kc_auth_legacy2 import: canary extra tried=0 rejected=0
-presto_kc_auth_legacy2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_kc_auth_legacy2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_kc_auth_legacy2 replay: type 0 2 0
 presto_kc_auth_legacy2 replay: type 118 1 0
 presto_kc_auth_legacy2 canary: canary_blocks=1 mutants=69 rejected=69 accepted=0 skipped=0
@@ -2435,7 +2436,7 @@ presto_kc_auth_p256 import: canary nonce tried=0 rejected=0
 presto_kc_auth_p256 import: canary tx_root tried=0 rejected=0
 presto_kc_auth_p256 import: canary wd_root tried=0 rejected=0
 presto_kc_auth_p256 import: canary extra tried=0 rejected=0
-presto_kc_auth_p256 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_auth_p256 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_auth_p256 replay: type 0 1 0
 presto_kc_auth_p256 replay: type 118 1 0
 presto_kc_auth_p256 canary: canary_blocks=1 mutants=66 rejected=66 accepted=0 skipped=0
@@ -2464,7 +2465,7 @@ presto_kc_auth_t12 import: canary nonce tried=0 rejected=0
 presto_kc_auth_t12 import: canary tx_root tried=0 rejected=0
 presto_kc_auth_t12 import: canary wd_root tried=0 rejected=0
 presto_kc_auth_t12 import: canary extra tried=0 rejected=0
-presto_kc_auth_t12 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_kc_auth_t12 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_auth_t12 replay: type 118 2 0
 presto_kc_auth_t12 canary: canary_blocks=1 mutants=80 rejected=80 accepted=0 skipped=0
 presto_kc_auth_t12 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=2 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2489,7 +2490,7 @@ presto_kc_auth_t3 import: canary nonce tried=0 rejected=0
 presto_kc_auth_t3 import: canary tx_root tried=0 rejected=0
 presto_kc_auth_t3 import: canary wd_root tried=0 rejected=0
 presto_kc_auth_t3 import: canary extra tried=0 rejected=0
-presto_kc_auth_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_auth_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_auth_t3 replay: type 0 1 0
 presto_kc_auth_t3 replay: type 118 1 0
 presto_kc_auth_t3 canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -2517,7 +2518,7 @@ presto_kc_auth_t4 import: canary nonce tried=0 rejected=0
 presto_kc_auth_t4 import: canary tx_root tried=0 rejected=0
 presto_kc_auth_t4 import: canary wd_root tried=0 rejected=0
 presto_kc_auth_t4 import: canary extra tried=0 rejected=0
-presto_kc_auth_t4 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_kc_auth_t4 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_kc_auth_t4 replay: type 2 1 0
 presto_kc_auth_t4 canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_kc_auth_t4 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2542,7 +2543,7 @@ presto_kc_auth_t8 import: canary nonce tried=0 rejected=0
 presto_kc_auth_t8 import: canary tx_root tried=0 rejected=0
 presto_kc_auth_t8 import: canary wd_root tried=0 rejected=0
 presto_kc_auth_t8 import: canary extra tried=0 rejected=0
-presto_kc_auth_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_kc_auth_t8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_auth_t8 replay: type 2 1 0
 presto_kc_auth_t8 replay: type 118 1 0
 presto_kc_auth_t8 canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -2570,7 +2571,7 @@ presto_kc_burn import: canary nonce tried=0 rejected=0
 presto_kc_burn import: canary tx_root tried=0 rejected=0
 presto_kc_burn import: canary wd_root tried=0 rejected=0
 presto_kc_burn import: canary extra tried=0 rejected=0
-presto_kc_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_kc_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_kc_burn replay: type 118 1 0
 presto_kc_burn canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_kc_burn sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2595,7 +2596,7 @@ presto_kc_getkey import: canary nonce tried=0 rejected=0
 presto_kc_getkey import: canary tx_root tried=0 rejected=0
 presto_kc_getkey import: canary wd_root tried=0 rejected=0
 presto_kc_getkey import: canary extra tried=0 rejected=0
-presto_kc_getkey replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_kc_getkey replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_kc_getkey replay: type 118 1 0
 presto_kc_getkey canary: canary_blocks=1 mutants=102 rejected=102 accepted=0 skipped=0
 presto_kc_getkey sighash: sender_bad keyauth 0xdd0306f601d282cdc904a4e1e239e731a116fc9f6594885d555107b1a2f35e35 0
@@ -2621,7 +2622,7 @@ presto_kc_getkey_static import: canary nonce tried=0 rejected=0
 presto_kc_getkey_static import: canary tx_root tried=0 rejected=0
 presto_kc_getkey_static import: canary wd_root tried=0 rejected=0
 presto_kc_getkey_static import: canary extra tried=0 rejected=0
-presto_kc_getkey_static replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_getkey_static replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_getkey_static replay: type 0 1 0
 presto_kc_getkey_static replay: type 118 1 0
 presto_kc_getkey_static canary: canary_blocks=1 mutants=70 rejected=70 accepted=0 skipped=0
@@ -2649,7 +2650,7 @@ presto_kc_group_load import: canary nonce tried=0 rejected=0
 presto_kc_group_load import: canary tx_root tried=0 rejected=0
 presto_kc_group_load import: canary wd_root tried=0 rejected=0
 presto_kc_group_load import: canary extra tried=0 rejected=0
-presto_kc_group_load replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_group_load replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_group_load replay: type 0 1 0
 presto_kc_group_load replay: type 118 1 0
 presto_kc_group_load canary: canary_blocks=1 mutants=62 rejected=62 accepted=0 skipped=0
@@ -2677,7 +2678,7 @@ presto_kc_limit import: canary nonce tried=0 rejected=0
 presto_kc_limit import: canary tx_root tried=0 rejected=0
 presto_kc_limit import: canary wd_root tried=0 rejected=0
 presto_kc_limit import: canary extra tried=0 rejected=0
-presto_kc_limit replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_kc_limit replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_kc_limit replay: type 0 1 0
 presto_kc_limit replay: type 4 1 0
 presto_kc_limit replay: type 118 1 0
@@ -2710,7 +2711,7 @@ presto_kc_limit_t3 import: canary nonce tried=0 rejected=0
 presto_kc_limit_t3 import: canary tx_root tried=0 rejected=0
 presto_kc_limit_t3 import: canary wd_root tried=0 rejected=0
 presto_kc_limit_t3 import: canary extra tried=0 rejected=0
-presto_kc_limit_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_kc_limit_t3 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_kc_limit_t3 replay: type 0 1 0
 presto_kc_limit_t3 replay: type 2 1 0
 presto_kc_limit_t3 replay: type 118 1 0
@@ -2741,7 +2742,7 @@ presto_kc_limit_t7 import: canary nonce tried=0 rejected=0
 presto_kc_limit_t7 import: canary tx_root tried=0 rejected=0
 presto_kc_limit_t7 import: canary wd_root tried=0 rejected=0
 presto_kc_limit_t7 import: canary extra tried=0 rejected=0
-presto_kc_limit_t7 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_kc_limit_t7 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_kc_limit_t7 replay: type 118 1 0
 presto_kc_limit_t7 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_kc_limit_t7 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2766,7 +2767,7 @@ presto_kc_revoke_ka import: canary nonce tried=0 rejected=0
 presto_kc_revoke_ka import: canary tx_root tried=0 rejected=0
 presto_kc_revoke_ka import: canary wd_root tried=0 rejected=0
 presto_kc_revoke_ka import: canary extra tried=0 rejected=0
-presto_kc_revoke_ka replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_revoke_ka replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_revoke_ka replay: type 0 1 0
 presto_kc_revoke_ka replay: type 118 1 0
 presto_kc_revoke_ka canary: canary_blocks=1 mutants=73 rejected=73 accepted=0 skipped=0
@@ -2794,7 +2795,7 @@ presto_kc_revoke_t1 import: canary nonce tried=0 rejected=0
 presto_kc_revoke_t1 import: canary tx_root tried=0 rejected=0
 presto_kc_revoke_t1 import: canary wd_root tried=0 rejected=0
 presto_kc_revoke_t1 import: canary extra tried=0 rejected=0
-presto_kc_revoke_t1 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_revoke_t1 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_revoke_t1 replay: type 0 1 0
 presto_kc_revoke_t1 replay: type 118 1 0
 presto_kc_revoke_t1 canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -2822,7 +2823,7 @@ presto_kc_revoke_t2 import: canary nonce tried=0 rejected=0
 presto_kc_revoke_t2 import: canary tx_root tried=0 rejected=0
 presto_kc_revoke_t2 import: canary wd_root tried=0 rejected=0
 presto_kc_revoke_t2 import: canary extra tried=0 rejected=0
-presto_kc_revoke_t2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_revoke_t2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_revoke_t2 replay: type 0 1 0
 presto_kc_revoke_t2 replay: type 118 1 0
 presto_kc_revoke_t2 canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -2850,7 +2851,7 @@ presto_kc_scope_warm import: canary nonce tried=0 rejected=0
 presto_kc_scope_warm import: canary tx_root tried=0 rejected=0
 presto_kc_scope_warm import: canary wd_root tried=0 rejected=0
 presto_kc_scope_warm import: canary extra tried=0 rejected=0
-presto_kc_scope_warm replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_kc_scope_warm replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_kc_scope_warm replay: type 0 1 0
 presto_kc_scope_warm replay: type 118 1 0
 presto_kc_scope_warm canary: canary_blocks=1 mutants=124 rejected=124 accepted=0 skipped=0
@@ -2878,7 +2879,7 @@ presto_kc_setcalls import: canary nonce tried=0 rejected=0
 presto_kc_setcalls import: canary tx_root tried=0 rejected=0
 presto_kc_setcalls import: canary wd_root tried=0 rejected=0
 presto_kc_setcalls import: canary extra tried=0 rejected=0
-presto_kc_setcalls replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_kc_setcalls replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_kc_setcalls replay: type 118 1 0
 presto_kc_setcalls canary: canary_blocks=1 mutants=62 rejected=62 accepted=0 skipped=0
 presto_kc_setcalls sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2904,7 +2905,7 @@ presto_lanes_multicall import: canary nonce tried=0 rejected=0
 presto_lanes_multicall import: canary tx_root tried=0 rejected=0
 presto_lanes_multicall import: canary wd_root tried=0 rejected=0
 presto_lanes_multicall import: canary extra tried=0 rejected=0
-presto_lanes_multicall replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+presto_lanes_multicall replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 presto_lanes_multicall replay: type 118 3 0
 presto_lanes_multicall canary: canary_blocks=1 mutants=100 rejected=100 accepted=0 skipped=0
 presto_lanes_multicall sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=3 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -2931,7 +2932,7 @@ presto_lanes_t13 import: canary nonce tried=0 rejected=0
 presto_lanes_t13 import: canary tx_root tried=0 rejected=0
 presto_lanes_t13 import: canary wd_root tried=0 rejected=0
 presto_lanes_t13 import: canary extra tried=0 rejected=0
-presto_lanes_t13 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_lanes_t13 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_lanes_t13 replay: type 2 1 0
 presto_lanes_t13 replay: type 118 1 0
 presto_lanes_t13 canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -2960,7 +2961,7 @@ presto_lanes_trailing import: canary nonce tried=0 rejected=0
 presto_lanes_trailing import: canary tx_root tried=0 rejected=0
 presto_lanes_trailing import: canary wd_root tried=0 rejected=0
 presto_lanes_trailing import: canary extra tried=0 rejected=0
-presto_lanes_trailing replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_lanes_trailing replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_lanes_trailing replay: type 2 1 0
 presto_lanes_trailing replay: type 118 1 0
 presto_lanes_trailing canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -2989,7 +2990,7 @@ presto_reg_master import: canary nonce tried=0 rejected=0
 presto_reg_master import: canary tx_root tried=0 rejected=0
 presto_reg_master import: canary wd_root tried=0 rejected=0
 presto_reg_master import: canary extra tried=0 rejected=0
-presto_reg_master replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_reg_master replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_reg_master replay: type 0 1 0
 presto_reg_master replay: type 118 2 0
 presto_reg_master canary: canary_blocks=1 mutants=81 rejected=81 accepted=0 skipped=0
@@ -3017,7 +3018,7 @@ presto_sigver_webauthn import: canary nonce tried=0 rejected=0
 presto_sigver_webauthn import: canary tx_root tried=0 rejected=0
 presto_sigver_webauthn import: canary wd_root tried=0 rejected=0
 presto_sigver_webauthn import: canary extra tried=0 rejected=0
-presto_sigver_webauthn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_sigver_webauthn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_sigver_webauthn replay: type 0 1 0
 presto_sigver_webauthn replay: type 118 1 0
 presto_sigver_webauthn canary: canary_blocks=1 mutants=63 rejected=63 accepted=0 skipped=0
@@ -3045,7 +3046,7 @@ presto_sv_webauthn_recover import: canary nonce tried=0 rejected=0
 presto_sv_webauthn_recover import: canary tx_root tried=0 rejected=0
 presto_sv_webauthn_recover import: canary wd_root tried=0 rejected=0
 presto_sv_webauthn_recover import: canary extra tried=0 rejected=0
-presto_sv_webauthn_recover replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_sv_webauthn_recover replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_sv_webauthn_recover replay: type 118 2 0
 presto_sv_webauthn_recover canary: canary_blocks=1 mutants=72 rejected=72 accepted=0 skipped=0
 presto_sv_webauthn_recover sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3069,7 +3070,7 @@ presto_sv_webauthn_verify import: canary nonce tried=0 rejected=0
 presto_sv_webauthn_verify import: canary tx_root tried=0 rejected=0
 presto_sv_webauthn_verify import: canary wd_root tried=0 rejected=0
 presto_sv_webauthn_verify import: canary extra tried=0 rejected=0
-presto_sv_webauthn_verify replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_sv_webauthn_verify replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_sv_webauthn_verify replay: type 118 1 0
 presto_sv_webauthn_verify canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_sv_webauthn_verify sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3093,7 +3094,7 @@ presto_sv_webauthn_verify2 import: canary nonce tried=0 rejected=0
 presto_sv_webauthn_verify2 import: canary tx_root tried=0 rejected=0
 presto_sv_webauthn_verify2 import: canary wd_root tried=0 rejected=0
 presto_sv_webauthn_verify2 import: canary extra tried=0 rejected=0
-presto_sv_webauthn_verify2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_sv_webauthn_verify2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_sv_webauthn_verify2 replay: type 2 1 0
 presto_sv_webauthn_verify2 replay: type 118 1 0
 presto_sv_webauthn_verify2 canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -3139,7 +3140,7 @@ presto_t1 import: canary nonce tried=19 rejected=19
 presto_t1 import: canary tx_root tried=19 rejected=19
 presto_t1 import: canary wd_root tried=19 rejected=19
 presto_t1 import: canary extra tried=19 rejected=19
-presto_t1 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=0 txs=20 tx_hash_ok=20
+presto_t1 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=0 txs=20 tx_hash_ok=20 enc2=60
 presto_t1 replay: type 0 20 0
 presto_t1 canary: canary_blocks=20 mutants=800 rejected=800 accepted=0 skipped=0
 presto_t1 sighash: blocks=20 bad=0 txs=20 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3162,7 +3163,7 @@ presto_t20_dirty_addr import: canary nonce tried=0 rejected=0
 presto_t20_dirty_addr import: canary tx_root tried=0 rejected=0
 presto_t20_dirty_addr import: canary wd_root tried=0 rejected=0
 presto_t20_dirty_addr import: canary extra tried=0 rejected=0
-presto_t20_dirty_addr replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_t20_dirty_addr replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_t20_dirty_addr replay: type 0 1 0
 presto_t20_dirty_addr replay: type 118 1 0
 presto_t20_dirty_addr canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -3190,7 +3191,7 @@ presto_t20_logo_tail import: canary nonce tried=0 rejected=0
 presto_t20_logo_tail import: canary tx_root tried=0 rejected=0
 presto_t20_logo_tail import: canary wd_root tried=0 rejected=0
 presto_t20_logo_tail import: canary extra tried=0 rejected=0
-presto_t20_logo_tail replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_t20_logo_tail replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_t20_logo_tail replay: type 2 1 0
 presto_t20_logo_tail canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_t20_logo_tail sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3225,7 +3226,7 @@ presto_t4 import: canary nonce tried=19 rejected=19
 presto_t4 import: canary tx_root tried=19 rejected=19
 presto_t4 import: canary wd_root tried=19 rejected=19
 presto_t4 import: canary extra tried=19 rejected=19
-presto_t4 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=10 txs=17 tx_hash_ok=17
+presto_t4 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=10 txs=17 tx_hash_ok=17 enc2=57
 presto_t4 replay: type 0 10 0
 presto_t4 replay: type 2 5 0
 presto_t4 replay: type 118 2 0
@@ -3255,7 +3256,7 @@ presto_t7 import: canary nonce tried=19 rejected=19
 presto_t7 import: canary tx_root tried=19 rejected=19
 presto_t7 import: canary wd_root tried=19 rejected=19
 presto_t7 import: canary extra tried=19 rejected=19
-presto_t7 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=20 txs=14 tx_hash_ok=14
+presto_t7 replay: blocks=20 decoded=20 identical=20 hash_ok=20 ctx=20 txs=14 tx_hash_ok=14 enc2=54
 presto_t7 replay: type 118 14 0
 presto_t7 canary: canary_blocks=20 mutants=963 rejected=963 accepted=0 skipped=0
 presto_t7 sighash: blocks=20 bad=0 txs=14 sig_reenc_ok=14 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3280,7 +3281,7 @@ presto_t7_noncred_fee import: canary nonce tried=0 rejected=0
 presto_t7_noncred_fee import: canary tx_root tried=0 rejected=0
 presto_t7_noncred_fee import: canary wd_root tried=0 rejected=0
 presto_t7_noncred_fee import: canary extra tried=0 rejected=0
-presto_t7_noncred_fee replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_t7_noncred_fee replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_t7_noncred_fee replay: type 0 1 0
 presto_t7_noncred_fee canary: canary_blocks=1 mutants=45 rejected=45 accepted=0 skipped=0
 presto_t7_noncred_fee sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3304,7 +3305,7 @@ presto_tip20_burnat import: canary nonce tried=0 rejected=0
 presto_tip20_burnat import: canary tx_root tried=0 rejected=0
 presto_tip20_burnat import: canary wd_root tried=0 rejected=0
 presto_tip20_burnat import: canary extra tried=0 rejected=0
-presto_tip20_burnat replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip20_burnat replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_tip20_burnat replay: type 118 1 0
 presto_tip20_burnat canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_tip20_burnat sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3330,7 +3331,7 @@ presto_tip20_burnat_pret12 import: canary nonce tried=0 rejected=0
 presto_tip20_burnat_pret12 import: canary tx_root tried=0 rejected=0
 presto_tip20_burnat_pret12 import: canary wd_root tried=0 rejected=0
 presto_tip20_burnat_pret12 import: canary extra tried=0 rejected=0
-presto_tip20_burnat_pret12 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=4 tx_hash_ok=4
+presto_tip20_burnat_pret12 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=4 tx_hash_ok=4 enc2=6
 presto_tip20_burnat_pret12 replay: type 0 2 0
 presto_tip20_burnat_pret12 replay: type 2 2 0
 presto_tip20_burnat_pret12 canary: canary_blocks=1 mutants=78 rejected=78 accepted=0 skipped=0
@@ -3357,7 +3358,7 @@ presto_tip20_burnblocked import: canary nonce tried=0 rejected=0
 presto_tip20_burnblocked import: canary tx_root tried=0 rejected=0
 presto_tip20_burnblocked import: canary wd_root tried=0 rejected=0
 presto_tip20_burnblocked import: canary extra tried=0 rejected=0
-presto_tip20_burnblocked replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_burnblocked replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_tip20_burnblocked replay: type 0 1 0
 presto_tip20_burnblocked replay: type 118 1 0
 presto_tip20_burnblocked canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -3385,7 +3386,7 @@ presto_tip20_cap import: canary nonce tried=0 rejected=0
 presto_tip20_cap import: canary tx_root tried=0 rejected=0
 presto_tip20_cap import: canary wd_root tried=0 rejected=0
 presto_tip20_cap import: canary extra tried=0 rejected=0
-presto_tip20_cap replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_cap replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_tip20_cap replay: type 0 1 0
 presto_tip20_cap replay: type 2 1 0
 presto_tip20_cap canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -3412,7 +3413,7 @@ presto_tip20_claim import: canary nonce tried=0 rejected=0
 presto_tip20_claim import: canary tx_root tried=0 rejected=0
 presto_tip20_claim import: canary wd_root tried=0 rejected=0
 presto_tip20_claim import: canary extra tried=0 rejected=0
-presto_tip20_claim replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=5 tx_hash_ok=5
+presto_tip20_claim replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=5 tx_hash_ok=5 enc2=7
 presto_tip20_claim replay: type 0 2 0
 presto_tip20_claim replay: type 2 1 0
 presto_tip20_claim replay: type 118 2 0
@@ -3443,7 +3444,7 @@ presto_tip20_completequote import: canary nonce tried=0 rejected=0
 presto_tip20_completequote import: canary tx_root tried=0 rejected=0
 presto_tip20_completequote import: canary wd_root tried=0 rejected=0
 presto_tip20_completequote import: canary extra tried=0 rejected=0
-presto_tip20_completequote replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip20_completequote replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_tip20_completequote replay: type 0 1 0
 presto_tip20_completequote canary: canary_blocks=1 mutants=45 rejected=45 accepted=0 skipped=0
 presto_tip20_completequote sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3467,7 +3468,7 @@ presto_tip20_distribute import: canary nonce tried=0 rejected=0
 presto_tip20_distribute import: canary tx_root tried=0 rejected=0
 presto_tip20_distribute import: canary wd_root tried=0 rejected=0
 presto_tip20_distribute import: canary extra tried=0 rejected=0
-presto_tip20_distribute replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_distribute replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_tip20_distribute replay: type 0 1 0
 presto_tip20_distribute replay: type 118 1 0
 presto_tip20_distribute canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
@@ -3496,7 +3497,7 @@ presto_tip20_distribute_fail import: canary nonce tried=0 rejected=0
 presto_tip20_distribute_fail import: canary tx_root tried=0 rejected=0
 presto_tip20_distribute_fail import: canary wd_root tried=0 rejected=0
 presto_tip20_distribute_fail import: canary extra tried=0 rejected=0
-presto_tip20_distribute_fail replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=4 tx_hash_ok=4
+presto_tip20_distribute_fail replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=4 tx_hash_ok=4 enc2=6
 presto_tip20_distribute_fail replay: type 0 2 0
 presto_tip20_distribute_fail replay: type 2 1 0
 presto_tip20_distribute_fail replay: type 118 1 0
@@ -3528,7 +3529,7 @@ presto_tip20_issuer_role import: canary nonce tried=0 rejected=0
 presto_tip20_issuer_role import: canary tx_root tried=0 rejected=0
 presto_tip20_issuer_role import: canary wd_root tried=0 rejected=0
 presto_tip20_issuer_role import: canary extra tried=0 rejected=0
-presto_tip20_issuer_role replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_tip20_issuer_role replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_tip20_issuer_role replay: type 0 1 0
 presto_tip20_issuer_role replay: type 2 2 0
 presto_tip20_issuer_role canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -3555,7 +3556,7 @@ presto_tip20_logo import: canary nonce tried=0 rejected=0
 presto_tip20_logo import: canary tx_root tried=0 rejected=0
 presto_tip20_logo import: canary wd_root tried=0 rejected=0
 presto_tip20_logo import: canary extra tried=0 rejected=0
-presto_tip20_logo replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip20_logo replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_tip20_logo replay: type 2 1 0
 presto_tip20_logo canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_tip20_logo sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3580,7 +3581,7 @@ presto_tip20_nextquote import: canary nonce tried=0 rejected=0
 presto_tip20_nextquote import: canary tx_root tried=0 rejected=0
 presto_tip20_nextquote import: canary wd_root tried=0 rejected=0
 presto_tip20_nextquote import: canary extra tried=0 rejected=0
-presto_tip20_nextquote replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+presto_tip20_nextquote replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 presto_tip20_nextquote replay: type 0 1 0
 presto_tip20_nextquote replay: type 118 2 0
 presto_tip20_nextquote canary: canary_blocks=1 mutants=91 rejected=91 accepted=0 skipped=0
@@ -3608,7 +3609,7 @@ presto_tip20_permit import: canary nonce tried=0 rejected=0
 presto_tip20_permit import: canary tx_root tried=0 rejected=0
 presto_tip20_permit import: canary wd_root tried=0 rejected=0
 presto_tip20_permit import: canary extra tried=0 rejected=0
-presto_tip20_permit replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_tip20_permit replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_tip20_permit replay: type 0 3 0
 presto_tip20_permit canary: canary_blocks=1 mutants=60 rejected=60 accepted=0 skipped=0
 presto_tip20_permit sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3632,7 +3633,7 @@ presto_tip20_policy import: canary nonce tried=0 rejected=0
 presto_tip20_policy import: canary tx_root tried=0 rejected=0
 presto_tip20_policy import: canary wd_root tried=0 rejected=0
 presto_tip20_policy import: canary extra tried=0 rejected=0
-presto_tip20_policy replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_policy replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_tip20_policy replay: type 0 1 0
 presto_tip20_policy replay: type 2 1 0
 presto_tip20_policy canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -3659,7 +3660,7 @@ presto_tip20_quote_unauth import: canary nonce tried=0 rejected=0
 presto_tip20_quote_unauth import: canary tx_root tried=0 rejected=0
 presto_tip20_quote_unauth import: canary wd_root tried=0 rejected=0
 presto_tip20_quote_unauth import: canary extra tried=0 rejected=0
-presto_tip20_quote_unauth replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_tip20_quote_unauth replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_tip20_quote_unauth replay: type 0 3 0
 presto_tip20_quote_unauth canary: canary_blocks=1 mutants=60 rejected=60 accepted=0 skipped=0
 presto_tip20_quote_unauth sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3683,7 +3684,7 @@ presto_tip20_role_views import: canary nonce tried=0 rejected=0
 presto_tip20_role_views import: canary tx_root tried=0 rejected=0
 presto_tip20_role_views import: canary wd_root tried=0 rejected=0
 presto_tip20_role_views import: canary extra tried=0 rejected=0
-presto_tip20_role_views replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip20_role_views replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_tip20_role_views replay: type 118 1 0
 presto_tip20_role_views canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
 presto_tip20_role_views sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3708,7 +3709,7 @@ presto_tip20_setrr import: canary nonce tried=0 rejected=0
 presto_tip20_setrr import: canary tx_root tried=0 rejected=0
 presto_tip20_setrr import: canary wd_root tried=0 rejected=0
 presto_tip20_setrr import: canary extra tried=0 rejected=0
-presto_tip20_setrr replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=5 tx_hash_ok=5
+presto_tip20_setrr replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=5 tx_hash_ok=5 enc2=7
 presto_tip20_setrr replay: type 0 1 0
 presto_tip20_setrr replay: type 2 3 0
 presto_tip20_setrr replay: type 118 1 0
@@ -3739,7 +3740,7 @@ presto_tip20_unknownsel import: canary nonce tried=0 rejected=0
 presto_tip20_unknownsel import: canary tx_root tried=0 rejected=0
 presto_tip20_unknownsel import: canary wd_root tried=0 rejected=0
 presto_tip20_unknownsel import: canary extra tried=0 rejected=0
-presto_tip20_unknownsel replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=6 tx_hash_ok=6
+presto_tip20_unknownsel replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=6 tx_hash_ok=6 enc2=8
 presto_tip20_unknownsel replay: type 0 1 0
 presto_tip20_unknownsel replay: type 2 5 0
 presto_tip20_unknownsel canary: canary_blocks=1 mutants=110 rejected=110 accepted=0 skipped=0
@@ -3766,7 +3767,7 @@ presto_tip20_virtual import: canary nonce tried=0 rejected=0
 presto_tip20_virtual import: canary tx_root tried=0 rejected=0
 presto_tip20_virtual import: canary wd_root tried=0 rejected=0
 presto_tip20_virtual import: canary extra tried=0 rejected=0
-presto_tip20_virtual replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip20_virtual replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_tip20_virtual replay: type 0 1 0
 presto_tip20_virtual replay: type 2 1 0
 presto_tip20_virtual canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -3793,7 +3794,7 @@ presto_tip403_compound import: canary nonce tried=0 rejected=0
 presto_tip403_compound import: canary tx_root tried=0 rejected=0
 presto_tip403_compound import: canary wd_root tried=0 rejected=0
 presto_tip403_compound import: canary extra tried=0 rejected=0
-presto_tip403_compound replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip403_compound replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_tip403_compound replay: type 2 1 0
 presto_tip403_compound canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_tip403_compound sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3817,7 +3818,7 @@ presto_tip403_compound_pret2 import: canary nonce tried=0 rejected=0
 presto_tip403_compound_pret2 import: canary tx_root tried=0 rejected=0
 presto_tip403_compound_pret2 import: canary wd_root tried=0 rejected=0
 presto_tip403_compound_pret2 import: canary extra tried=0 rejected=0
-presto_tip403_compound_pret2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_tip403_compound_pret2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_tip403_compound_pret2 replay: type 0 1 0
 presto_tip403_compound_pret2 replay: type 2 1 0
 presto_tip403_compound_pret2 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -3844,7 +3845,7 @@ presto_tip403_policyexists import: canary nonce tried=0 rejected=0
 presto_tip403_policyexists import: canary tx_root tried=0 rejected=0
 presto_tip403_policyexists import: canary wd_root tried=0 rejected=0
 presto_tip403_policyexists import: canary extra tried=0 rejected=0
-presto_tip403_policyexists replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip403_policyexists replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_tip403_policyexists replay: type 2 1 0
 presto_tip403_policyexists canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_tip403_policyexists sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3869,7 +3870,7 @@ presto_tip403_setrecv import: canary nonce tried=0 rejected=0
 presto_tip403_setrecv import: canary tx_root tried=0 rejected=0
 presto_tip403_setrecv import: canary wd_root tried=0 rejected=0
 presto_tip403_setrecv import: canary extra tried=0 rejected=0
-presto_tip403_setrecv replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+presto_tip403_setrecv replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3 enc2=5
 presto_tip403_setrecv replay: type 2 1 0
 presto_tip403_setrecv replay: type 118 2 0
 presto_tip403_setrecv canary: canary_blocks=1 mutants=87 rejected=87 accepted=0 skipped=0
@@ -3897,7 +3898,7 @@ presto_tip403_ttpid import: canary nonce tried=0 rejected=0
 presto_tip403_ttpid import: canary tx_root tried=0 rejected=0
 presto_tip403_ttpid import: canary wd_root tried=0 rejected=0
 presto_tip403_ttpid import: canary extra tried=0 rejected=0
-presto_tip403_ttpid replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_tip403_ttpid replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_tip403_ttpid replay: type 2 1 0
 presto_tip403_ttpid canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_tip403_ttpid sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3921,7 +3922,7 @@ presto_vc2_add import: canary nonce tried=0 rejected=0
 presto_vc2_add import: canary tx_root tried=0 rejected=0
 presto_vc2_add import: canary wd_root tried=0 rejected=0
 presto_vc2_add import: canary extra tried=0 rejected=0
-presto_vc2_add replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc2_add replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_vc2_add replay: type 0 2 0
 presto_vc2_add canary: canary_blocks=1 mutants=50 rejected=50 accepted=0 skipped=0
 presto_vc2_add sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3945,7 +3946,7 @@ presto_vc2_deactivate2 import: canary nonce tried=0 rejected=0
 presto_vc2_deactivate2 import: canary tx_root tried=0 rejected=0
 presto_vc2_deactivate2 import: canary wd_root tried=0 rejected=0
 presto_vc2_deactivate2 import: canary extra tried=0 rejected=0
-presto_vc2_deactivate2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_vc2_deactivate2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_vc2_deactivate2 replay: type 2 1 0
 presto_vc2_deactivate2 canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_vc2_deactivate2 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -3969,7 +3970,7 @@ presto_vc2_feerecip import: canary nonce tried=0 rejected=0
 presto_vc2_feerecip import: canary tx_root tried=0 rejected=0
 presto_vc2_feerecip import: canary wd_root tried=0 rejected=0
 presto_vc2_feerecip import: canary extra tried=0 rejected=0
-presto_vc2_feerecip replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_vc2_feerecip replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_vc2_feerecip replay: type 0 1 0
 presto_vc2_feerecip replay: type 2 2 0
 presto_vc2_feerecip canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -3996,7 +3997,7 @@ presto_vc2_init import: canary nonce tried=0 rejected=0
 presto_vc2_init import: canary tx_root tried=0 rejected=0
 presto_vc2_init import: canary wd_root tried=0 rejected=0
 presto_vc2_init import: canary extra tried=0 rejected=0
-presto_vc2_init replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_vc2_init replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_vc2_init replay: type 0 1 0
 presto_vc2_init replay: type 2 2 0
 presto_vc2_init canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -4023,7 +4024,7 @@ presto_vc2_migrate import: canary nonce tried=0 rejected=0
 presto_vc2_migrate import: canary tx_root tried=0 rejected=0
 presto_vc2_migrate import: canary wd_root tried=0 rejected=0
 presto_vc2_migrate import: canary extra tried=0 rejected=0
-presto_vc2_migrate replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc2_migrate replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_vc2_migrate replay: type 0 1 0
 presto_vc2_migrate replay: type 2 1 0
 presto_vc2_migrate canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -4050,7 +4051,7 @@ presto_vc2_migrate_skip import: canary nonce tried=0 rejected=0
 presto_vc2_migrate_skip import: canary tx_root tried=0 rejected=0
 presto_vc2_migrate_skip import: canary wd_root tried=0 rejected=0
 presto_vc2_migrate_skip import: canary extra tried=0 rejected=0
-presto_vc2_migrate_skip replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc2_migrate_skip replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_vc2_migrate_skip replay: type 0 1 0
 presto_vc2_migrate_skip replay: type 2 1 0
 presto_vc2_migrate_skip canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -4077,7 +4078,7 @@ presto_vc2_rotate import: canary nonce tried=0 rejected=0
 presto_vc2_rotate import: canary tx_root tried=0 rejected=0
 presto_vc2_rotate import: canary wd_root tried=0 rejected=0
 presto_vc2_rotate import: canary extra tried=0 rejected=0
-presto_vc2_rotate replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_vc2_rotate replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_vc2_rotate replay: type 2 1 0
 presto_vc2_rotate canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_vc2_rotate sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -4102,7 +4103,7 @@ presto_vc2_setip import: canary nonce tried=0 rejected=0
 presto_vc2_setip import: canary tx_root tried=0 rejected=0
 presto_vc2_setip import: canary wd_root tried=0 rejected=0
 presto_vc2_setip import: canary extra tried=0 rejected=0
-presto_vc2_setip replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_vc2_setip replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2 enc2=4
 presto_vc2_setip replay: type 2 1 0
 presto_vc2_setip replay: type 118 1 0
 presto_vc2_setip canary: canary_blocks=1 mutants=72 rejected=72 accepted=0 skipped=0
@@ -4131,7 +4132,7 @@ presto_vc2_transfer import: canary nonce tried=0 rejected=0
 presto_vc2_transfer import: canary tx_root tried=0 rejected=0
 presto_vc2_transfer import: canary wd_root tried=0 rejected=0
 presto_vc2_transfer import: canary extra tried=0 rejected=0
-presto_vc2_transfer replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3
+presto_vc2_transfer replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=3 tx_hash_ok=3 enc2=5
 presto_vc2_transfer replay: type 0 1 0
 presto_vc2_transfer replay: type 2 2 0
 presto_vc2_transfer canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
@@ -4158,7 +4159,7 @@ presto_vc_add import: canary nonce tried=0 rejected=0
 presto_vc_add import: canary tx_root tried=0 rejected=0
 presto_vc_add import: canary wd_root tried=0 rejected=0
 presto_vc_add import: canary extra tried=0 rejected=0
-presto_vc_add replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc_add replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_vc_add replay: type 0 1 0
 presto_vc_add replay: type 2 1 0
 presto_vc_add canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -4185,7 +4186,7 @@ presto_vc_owner import: canary nonce tried=0 rejected=0
 presto_vc_owner import: canary tx_root tried=0 rejected=0
 presto_vc_owner import: canary wd_root tried=0 rejected=0
 presto_vc_owner import: canary extra tried=0 rejected=0
-presto_vc_owner replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc_owner replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_vc_owner replay: type 0 1 0
 presto_vc_owner replay: type 2 1 0
 presto_vc_owner canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -4212,7 +4213,7 @@ presto_vc_status import: canary nonce tried=0 rejected=0
 presto_vc_status import: canary tx_root tried=0 rejected=0
 presto_vc_status import: canary wd_root tried=0 rejected=0
 presto_vc_status import: canary extra tried=0 rejected=0
-presto_vc_status replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_vc_status replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2 enc2=4
 presto_vc_status replay: type 0 1 0
 presto_vc_status replay: type 2 1 0
 presto_vc_status canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
@@ -4239,7 +4240,7 @@ presto_zone_batch import: canary nonce tried=0 rejected=0
 presto_zone_batch import: canary tx_root tried=0 rejected=0
 presto_zone_batch import: canary wd_root tried=0 rejected=0
 presto_zone_batch import: canary extra tried=0 rejected=0
-presto_zone_batch replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_zone_batch replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_zone_batch replay: type 118 1 0
 presto_zone_batch canary: canary_blocks=1 mutants=53 rejected=53 accepted=0 skipped=0
 presto_zone_batch sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -4264,7 +4265,7 @@ presto_zone_create import: canary nonce tried=0 rejected=0
 presto_zone_create import: canary tx_root tried=0 rejected=0
 presto_zone_create import: canary wd_root tried=0 rejected=0
 presto_zone_create import: canary extra tried=0 rejected=0
-presto_zone_create replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_zone_create replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_zone_create replay: type 2 1 0
 presto_zone_create canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_zone_create sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -4288,7 +4289,7 @@ presto_zone_e6504 import: canary nonce tried=0 rejected=0
 presto_zone_e6504 import: canary tx_root tried=0 rejected=0
 presto_zone_e6504 import: canary wd_root tried=0 rejected=0
 presto_zone_e6504 import: canary extra tried=0 rejected=0
-presto_zone_e6504 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_zone_e6504 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_zone_e6504 replay: type 118 1 0
 presto_zone_e6504 canary: canary_blocks=1 mutants=53 rejected=53 accepted=0 skipped=0
 presto_zone_e6504 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
@@ -4313,7 +4314,7 @@ presto_zone_owner import: canary nonce tried=0 rejected=0
 presto_zone_owner import: canary tx_root tried=0 rejected=0
 presto_zone_owner import: canary wd_root tried=0 rejected=0
 presto_zone_owner import: canary extra tried=0 rejected=0
-presto_zone_owner replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_zone_owner replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
 presto_zone_owner replay: type 2 1 0
 presto_zone_owner canary: canary_blocks=1 mutants=49 rejected=49 accepted=0 skipped=0
 presto_zone_owner sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0

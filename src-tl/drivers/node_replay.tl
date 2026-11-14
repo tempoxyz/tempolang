@@ -9,8 +9,10 @@
 //
 // decodes each block into typed Tempo fields, re-encodes it from those
 // fields, and checks: re-encoded bytes == raw bytes, keccak(header) == block
-// hash, keccak(each tx's EIP-2718 bytes) == its hash. Prints one line per
-// failure and a summary line.
+// hash, keccak(each tx's EIP-2718 bytes) == its hash; and that the two-pass
+// encoder (codec.tl enc_field2, tempo.tl enc_tx_2718_2) writes the same bytes
+// as enc_field for the block, its header and each tx (enc2, one per item).
+// Prints one line per failure and a summary line.
 
 var n_blocks: u64;
 var n_decoded: u64;
@@ -19,6 +21,8 @@ var n_hash_ok: u64;
 var n_txs: u64;
 var n_tx_hash_ok: u64;
 var n_ctx: u64;
+var n_enc2: u64;
+var old: u64;       // arena: the last enc_field output, ENC_CAP bytes
 var cnt_ty: [u64; 256];
 var bad_ty: [u64; 256];
 
@@ -33,6 +37,22 @@ fn report(num: u64, what: u64, a: u64, b: u64) -> u64 {
     put(' ');
     put_num(b);
     put('\n');
+    return 0;
+}
+
+// Copies the encoder's output aside (old) and returns its length.
+fn keep_old() -> u64 {
+    mem_copy(old, wb, wp);
+    return wp;
+}
+
+// The encoder's output against the n bytes kept by keep_old.
+fn enc2_cmp(num: u64, n: u64) -> u64 {
+    if wp == n && mem_eq(wb, old, n) == 1 {
+        n_enc2 = n_enc2 + 1;
+    } else {
+        report(num, 15, wp, n);
+    }
     return 0;
 }
 
@@ -54,11 +74,15 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     // whole block
     enc_init();
     enc_field(0);
+    let no = keep_old();
     if wp == rawlen && mem_eq(wb, raw, rawlen) == 1 {
         n_identical = n_identical + 1;
     } else {
         report(num, 10, wp, rawlen);
     }
+    enc_init();
+    enc_field2(0);
+    enc2_cmp(num, no);
     // header hash
     let hdr = fld(0, 0);
     if pl[hdr] > H_CTX {
@@ -66,7 +90,11 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     }
     enc_init();
     enc_field(hdr);
-    keccak256(wb, wp, tmp);
+    no = keep_old();
+    enc_init();
+    enc_field2(hdr);
+    enc2_cmp(num, no);
+    keccak256(old, no, tmp);
     if mem_eq(tmp, bh, 32) == 1 {
         n_hash_ok = n_hash_ok + 1;
     } else {
@@ -86,7 +114,11 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
         n_txs = n_txs + 1;
         enc_init();
         enc_tx_2718(t);
-        keccak256(wb, wp, tmp);
+        no = keep_old();
+        enc_init();
+        enc_tx_2718_2(t);
+        enc2_cmp(num, no);
+        keccak256(old, no, tmp);
         if mem_eq(tmp, txh + k * 32, 32) == 1 {
             n_tx_hash_ok = n_tx_hash_ok + 1;
         } else {
@@ -113,6 +145,7 @@ fn main() -> u64 {
     tmp = arena_alloc(64);
     bh = arena_alloc(64);
     txh = arena_alloc(MAX_TX * 32);
+    old = arena_alloc(ENC_CAP);
     read_in();
     let num = 0;
     let ntx = 0;
@@ -156,6 +189,7 @@ fn main() -> u64 {
     kv(4, n_ctx);
     kv(5, n_txs);
     kv(6, n_tx_hash_ok);
+    kv(15, n_enc2);
     put('\n');
     let t = 0;
     while t < 256 fuel 256 {

@@ -368,6 +368,204 @@ fn enc_children(i: u64) -> u64 {
     return 0;
 }
 
+// ---- two-pass encoding ----
+// enc_field writes each list's payload after a 9-byte reservation and moves
+// it down when the list closes (enc_wrap_end), so a nested value moves once
+// per enclosing list. enc_field2 writes the same bytes with no move: a first
+// pass (enc_len) computes every list's payload length into enc_plen, and a
+// second (enc_put) writes each header with its known length, then the
+// payload in place. A fault armed (enc_fault, the canaries) changes header
+// sizes, so then enc_field2 is enc_field.
+var enc_plen: [u64; POOL];
+
+// Encoded size of the RLP string of the n bytes at a (enc_str).
+fn str_len(a: u64, n: u64) -> u64 {
+    if n == 1 && load8(a) < 0x80 {
+        return 1;
+    }
+    return hdr_size(n) + n;
+}
+
+// Encoded size of tree_enc's output for the item at p.
+fn tree_len(p: u64, lim: u64) -> u64 {
+    rlp_hdr(p, lim);
+    if rd_list == 0 {
+        return str_len(rd_off, rd_len);
+    }
+    let q = rd_off;
+    let end = rd_end;
+    let s = 0;
+    while q < end fuel 67108864 {
+        s = s + tree_len(q, end);
+        q = rd_end;
+    }
+    rd_end = end;
+    return hdr_size(s) + s;
+}
+
+// Encoded size of slot i (what enc_field writes); a list's payload length
+// goes to enc_plen.
+fn enc_len(i: u64) -> u64 {
+    let kind = pk[i];
+    if kind == K_FIX || kind == K_UINT || kind == K_BYTES || kind == K_SIG {
+        let n = pl[i];
+        if n == 1 && load8(po[i]) < 0x80 {
+            return 1;
+        }
+        if n <= 55 {
+            return 1 + n;
+        }
+        return 1 + be_len(n) + n;
+    }
+    if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
+        let v = pv[i];
+        if v < 0x80 {
+            return 1;
+        }
+        return 1 + be_len(v);
+    }
+    if kind == K_BOOL {
+        return 1;
+    }
+    if kind == K_OPTFIX {
+        if pp[i] == 0 {
+            return 1;
+        }
+        return str_len(po[i], pl[i]);
+    }
+    if kind == K_TOPT {
+        if pp[i] == 0 {
+            return 1;
+        }
+        return enc_len(pv[i]);
+    }
+    if kind == K_OPTSTRUCT || kind == K_MAYBELIST {
+        if pp[i] == 0 {
+            if kind == K_OPTSTRUCT {
+                return 1;
+            }
+            return 0;
+        }
+    }
+    if kind == K_TREE {
+        return tree_len(po[i], po[i] + pl[i]);
+    }
+    if kind == K_TX {
+        return enc_tx_len(i);
+    }
+    let c = pv[i];
+    let e = c + pl[i];
+    let s = 0;
+    while c < e fuel 67108864 {
+        s = s + enc_len(c);
+        c = c + 1;
+    }
+    enc_plen[i] = s;
+    if s <= 55 {
+        return 1 + s;
+    }
+    return 1 + be_len(s) + s;
+}
+
+// A header for a payload of len bytes at wp, written straight to the buffer
+// (enc_field2 checked the room first; no fault: enc_field2 runs none).
+fn enc_put_hdr(base: u64, len: u64) -> u64 {
+    let d = wb + wp;
+    if len <= 55 {
+        store8(d, base + len);
+        wp = wp + 1;
+        return 0;
+    }
+    let nl = be_len(len);
+    store8(d, base + 55 + nl);
+    let k = 0;
+    while k < nl fuel 8 {
+        store8(d + nl - k, (len >> (k * 8)) & 255);
+        k = k + 1;
+    }
+    wp = wp + 1 + nl;
+    return 0;
+}
+
+// Writes slot i after enc_len(i): lists as a header of enc_plen bytes, then
+// their children in place; leaves as enc_field writes them.
+fn enc_put(i: u64) -> u64 {
+    let kind = pk[i];
+    if kind == K_FIX || kind == K_UINT || kind == K_BYTES || kind == K_SIG || (kind == K_OPTFIX && pp[i] == 1) {
+        let a = po[i];
+        let n = pl[i];
+        if n == 1 && load8(a) < 0x80 {
+            store8(wb + wp, load8(a));
+            wp = wp + 1;
+            return 0;
+        }
+        enc_put_hdr(0x80, n);
+        let d = wb + wp;
+        let j = 0;
+        while j + 8 <= n fuel 67108864 {
+            store64(d + j, load64(a + j));
+            j = j + 8;
+        }
+        while j < n fuel 8 {
+            store8(d + j, load8(a + j));
+            j = j + 1;
+        }
+        wp = wp + n;
+        return 0;
+    }
+    if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
+        let v = pv[i];
+        let d = wb + wp;
+        if v == 0 {
+            store8(d, 0x80);
+            wp = wp + 1;
+            return 0;
+        }
+        if v < 0x80 {
+            store8(d, v);
+            wp = wp + 1;
+            return 0;
+        }
+        let nb = be_len(v);
+        store8(d, 0x80 + nb);
+        let k = 0;
+        while k < nb fuel 8 {
+            store8(d + nb - k, (v >> (k * 8)) & 255);
+            k = k + 1;
+        }
+        wp = wp + 1 + nb;
+        return 0;
+    }
+    if kind == K_STRUCT || kind == K_LISTOF || ((kind == K_OPTSTRUCT || kind == K_MAYBELIST) && pp[i] == 1) {
+        enc_put_hdr(0xc0, enc_plen[i]);
+        let c = pv[i];
+        let e = c + pl[i];
+        while c < e fuel 67108864 {
+            enc_put(c);
+            c = c + 1;
+        }
+        return 0;
+    }
+    if kind == K_TX {
+        return enc_tx_put(i);
+    }
+    if kind == K_TOPT && pp[i] == 1 {
+        return enc_put(pv[i]);
+    }
+    return enc_field(i);
+}
+
+// The bytes enc_field(i) writes, written once each.
+fn enc_field2(i: u64) -> u64 {
+    if enc_fault != 0 {
+        return enc_field(i);
+    }
+    if wp + enc_len(i) > ENC_CAP {
+        return enc_field(i);   // the checked writers mark the buffer full
+    }
+    return enc_put(i);
+}
+
 // Child k of struct slot i.
 fn fld(i: u64, k: u64) -> u64 {
     return pv[i] + k;
