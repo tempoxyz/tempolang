@@ -45,6 +45,9 @@
 // that does not drain is disconnected. Targets are redialed every 5 s while
 // no connection (either way) carries their key. Memory is fixed per slot
 // (DW_MAX connections: 4 MiB in, 8 MiB out, the RLPx contexts reused).
+// scripts/mixnet/up.sh (TL_DEVP2P, default 1) gives each full-state tl
+// validator its slot's key and port and every other slot's enode;
+// scripts/mixnet/devp2p.sh checks the shared mempool.
 
 const DW_MAX = 16;
 const DW_TGT = 16;
