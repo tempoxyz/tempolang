@@ -2,15 +2,15 @@
 // classes as compile errors"): a function that does something only some
 // callers may do names it, and every direct caller must hold it.
 //
-//     @cap(name)      calling this function is the effect name: every
-//                     function that calls it must carry @cap(name) too
+//     @effect(name)      calling this function is the effect name: every
+//                     function that calls it must carry @effect(name) too
 //                     (the effect passes up) or @grant(name) (90)
 //     @grant(name)    this function is where name is allowed: it checked
 //                     what the effect needs (a finalized block, a dealing
 //                     that matches the one acked), and its callers need
 //                     nothing
 //
-// A function carries at most one @cap and one @grant (a second, or a name
+// A function carries at most one @effect and one @grant (a second, or a name
 // that is not one identifier, is 60). The check is over the direct call
 // graph (call2 through a function pointer is a raw site, as for @total), so
 // every path to an effect passes through a grant: the grants are the audit
@@ -20,15 +20,15 @@
 // the block was verified, not finalized (a nullified block lost them), and
 // a dealer's dealing that differs from the one we acked got that ack again.
 
-var ef_cap: [u64; SYM_CAP];     // @cap name symbol + 1 per function
+var ef_cap: [u64; SYM_CAP];     // @effect name symbol + 1 per function
 var ef_grant: [u64; SYM_CAP];   // @grant name symbol + 1 per function
 var ef_pc: u64;                 // pending, while pass 1 reads them
 var ef_pg: u64;
-var ef_ncap: u64;               // functions with @cap
+var ef_ncap: u64;               // functions with @effect
 var ef_ngrant: u64;             // functions with @grant
-var ef_nsite: u64;              // call sites of @cap functions checked
+var ef_nsite: u64;              // call sites of @effect functions checked
 
-// sf_attrs read @cap (g 0) or @grant (g 1); tp is at its "(".
+// sf_attrs read @effect (g 0) or @grant (g 1); tp is at its "(".
 fn ef_attr(g: u64) -> u64 {
     if eat_p(P_LP) == 0 || tok_kind[tp] != TK_IDENT {
         t0_fail(60);
@@ -44,7 +44,7 @@ fn ef_attr(g: u64) -> u64 {
     return 0;
 }
 
-// decl_fn: function name's @cap and @grant.
+// decl_fn: function name's @effect and @grant.
 fn ef_attr_fn(name: u64) -> u64 {
     ef_cap[name] = ef_pc;
     ef_grant[name] = ef_pg;
@@ -59,8 +59,8 @@ fn ef_attr_fn(name: u64) -> u64 {
     return 0;
 }
 
-// After sf_graph: every call to a @cap(c) function is in a function with
-// @cap(c) or @grant(c), else 90 at the call's line.
+// After sf_graph: every call to a @effect(c) function is in a function with
+// @effect(c) or @grant(c), else 90 at the call's line.
 fn ef_check() -> u64 {
     if ef_ncap == 0 {
         return 0;
@@ -105,7 +105,7 @@ fn ef_putw(w: u64) -> u64 {
     return 0;
 }
 
-// tlc check0's line for programs that use @cap or @grant.
+// tlc check0's line for programs that use @effect or @grant.
 fn ef_report() -> u64 {
     if ef_ncap == 0 && ef_ngrant == 0 {
         return 0;

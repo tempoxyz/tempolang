@@ -349,7 +349,7 @@ fn dk_sign_ack(d: u64, c: u64, n: u64) -> u64 {
     return 0;
 }
 
-@cap(ack) fn dk_put_ack(d: u64) -> u64 {
+@effect(ack) fn dk_put_ack(d: u64) -> u64 {
     store8(dk_reply, 1);
     ep_cpy(dk_reply + 1, dk_ack + 64 * d, 64);
     return 65;

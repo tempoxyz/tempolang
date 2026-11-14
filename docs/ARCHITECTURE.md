@@ -436,9 +436,9 @@ Rust), not a proof.
 
 #### Effect capabilities
 
-Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@cap(name)` on a
+Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@effect(name)` on a
 function makes calling it the effect name, and every direct caller must carry
-`@cap(name)` too or `@grant(name)`, the function that checked what the effect
+`@effect(name)` too or `@grant(name)`, the function that checked what the effect
 needs; the grants are the audit list. Two consensus logic bugs are compile
 errors this way, each reverted on the real tree by `scripts/test.sh`'s bugrev
 checks (the validator build must stop with error 90) and pinned by
@@ -446,20 +446,40 @@ checks (the validator build must stop with error 90) and pinned by
 
 | bug | runtime fix | rule | checked |
 |---|---|---|---|
-| a verified block's transactions left the mempool; a nullified block lost them | #177 | `@cap(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed; `@grant(final)` only on the finalization hook (node/voter.tl node_finalized) | 9 call sites in the validator |
-| a dealer's message got our ack again without matching the held dealing | #227 | `@cap(ack)` on dk_put_ack; `@grant(ack)` on dk_reack (match check) and dk_fresh (dealing checked and kept) | 2 call sites |
+| a verified block's transactions left the mempool; a nullified block lost them | #177 | `@effect(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed; `@grant(final)` only on the finalization hook (node/voter.tl node_finalized) | 9 call sites in the validator |
+| a dealer's message got our ack again without matching the held dealing | #227 | `@effect(ack)` on dk_put_ack; `@grant(ack)` on dk_reack (match check) and dk_fresh (dealing checked and kept) | 2 call sites |
+| a run's top finalization failed above a gap block: the base was asked again and the bad top held forever (catch-up stalled) | #192, #211 | model check, not an attribute: cons_fuzz part D over the real rv_sy_* code, every gap and failing-answer pattern; bugrev/sync_stall | 2,048 cases (992 stall with the fix reverted) |
 
 `tlc check0` prints `effects caps N grants N sites N`. A syscall6 whose number
 is a const (SYS_WRITE) no longer counts as allocation. `@run` (nothing
-reachable allocates) now holds on dk_on_msg, dk_on_log, dk_on_ack,
-rv_sy_run, rv_sy_done, rv_sy_fail_at and rv_sy_trim (the last two also
-`@bound`). Not yet: sx_on_* reach about 100 lazy initializers through the
-node hooks (execution's first-use arena_alloc), and rv_on_msg / rv_sy_tick /
-rv_sy_resp reach np_txbuf and mpt_init; the catch-up stalls (#192, #211)
-are window logic no current rule expresses and stay covered only by
-sync_bench's GAP mode and tlnet. In the full validator build check0 counts
-4,105 functions, 55,728 trap sites, 25,914 of them unproven: `@total` on
-the consensus handlers is far off.
+reachable allocates) holds on dk_on_msg, dk_on_log, dk_on_ack, rv_on_msg,
+rv_sy_tick, rv_sy_resp, rv_sy_run, rv_sy_done, rv_sy_fail_at and rv_sy_trim
+(the last two also `@bound`): the resolver's send buffer (np_txbuf) and
+the trie its body check builds into (mpt_init) are made at init (np_init,
+rv_init), and rv_list_root refuses rather than allocate. Not yet: sx_on_*
+reach 102 allocation sites through the node hooks (execution's first-use
+initializers, about 55 of them, plus growth in mp_add, vt_keep, oc_keep and
+the RPC paths). In the full validator build check0 counts 4,127 functions,
+55,967 trap sites, 26,016 of them unproven: `@total` on the consensus
+handlers is far off.
+
+The catch-up stalls (#192, #211) are window logic no attribute expresses, so
+they are model-checked instead: cons_fuzz's part D runs the real resolver
+code (rv_sy_tick, rv_sy_resp, rv_sy_run, rv_sy_trim, rv_sy_fail_at,
+rv_sy_done) under the node's take loop for a 6-block chain over every set of
+gap heights crossed with every set of heights whose first finalization
+answer fails its check: 2,048 cases, each must reach the top within 60
+simulated seconds (0 stalls, about 10 s). `scripts/test.sh`'s
+bugrev/sync_stall reverts the #211 fix (a failing run above a gap fails the
+base again with rv_sy_done(0) instead of rv_sy_fail_at on the failing top)
+and requires a stall: 992 of the 2,048 cases stall, and the first found ends
+the run. The voter gets the same treatment: simplex_dst's exhaustive mode
+(argv 7 = depth) replays the real sx_on_* handlers against proto/simplex.tl
+for every prefix of the first D harness choices (a step is one of deliver,
+timeouts, byzantine step, crash; any other draw takes its extremes). At
+depth 8 (2,048 runs, 2 views, about 4 s, in tests/simplex_dst.run) honest
+runs are clean and all 5 voter mutants are caught; depth 10 is 13,056 runs
+with the same result.
 
 ### Consensus (src-tl/consensus, src-tl/proto)
 

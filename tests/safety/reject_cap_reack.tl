@@ -1,10 +1,10 @@
-// @cap: a message from a dealer whose dealing we hold gets our ack again
+// @effect: a message from a dealer whose dealing we hold gets our ack again
 // without checking that it is the same dealing (consensus/dkg.tl's
 // dk_on_msg before the ack moved behind the check).
 // Expected: tl0c: error 90 line 21
 var got: [u64; 4];
 var held: [u64; 4];
-@cap(ack) fn put_ack(d: u64) -> u64 {
+@effect(ack) fn put_ack(d: u64) -> u64 {
     return d + 1;
 }
 @grant(ack) fn reack(d: u64, m: u64) -> u64 {

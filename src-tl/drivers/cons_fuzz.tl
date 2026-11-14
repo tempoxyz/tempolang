@@ -65,7 +65,7 @@ var cf_cert: u64;
 var cf_clen: [u64; CF_MAXB];
 var cf_ident: u64;
 var cf_fail: u64;
-var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body tampered body_bad dkg_msgs dkg_acc dkg_refused ";
+var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body tampered body_bad dkg_msgs dkg_acc dkg_refused sync_cases sync_stalls ";
 var cf_m_fail: [u8; 32] = "cons_fuzz: FAIL seed ";
 var cf_m_what: [u8; 16] = " check ";
 var cf_ns: [u8; 8] = "TEMPO";
@@ -537,6 +537,11 @@ fn np_send(peer: u64, ch: u64, ep: u64, m: u64, n: u64) -> u64 {
     if peer >= np_n || peer == np_me {
         return 0;
     }
+    if cf_ex == 1 {
+        // part D: every request answered at once, in order
+        cf_enq(peer, m, n, 0);
+        return 1;
+    }
     // the network: 5% lost, 5% twice, up to 400 ms
     if cf_below(20) == 0 {
         return 1;
@@ -615,6 +620,10 @@ fn cf_answer(p: u64, m: u64, n: u64) -> u64 {
     }
     if (role & 16) != 0 && cf_below(3) == 0 && k > 1 {
         k = 1 + cf_below(k - 1);
+    }
+    if (role & 1024) != 0 && rv_ksub == 1 && bh >= 1 && bh <= cf_n && ((cf_exbad >> bh) & 1) == 1 && ((cf_exused >> bh) & 1) == 0 {
+        cf_exused = cf_exused | (1 << bh);
+        cf_sigflip(k, bh);
     }
     rv_on_msg(p, cf_resp, k, cf_now);
     if (role & 128) != 0 {
@@ -845,6 +854,139 @@ fn cf_part_b(seed: u64) -> u64 {
     cf_gaps = cf_gaps + rv_sy_gap - g0;
     rv_dv_pop(rv_dv_count());
     rv_sy_set(0, 0);
+    return 0;
+}
+
+// --- part D: catch-up, every fault pattern -------------------------------------------
+// Bounded exhaustive check of the resolver's catch-up (net/resolver.tl's
+// rv_sy_tick, rv_sy_resp, rv_sy_run, rv_sy_trim, rv_sy_fail_at, rv_sy_done,
+// the real code) under cf_take, the node's take loop: for a chain of
+// CF_DN blocks, every set of gap heights (no finalization: 1 .. CF_DN - 1)
+// crossed with every set of heights whose first finalization answer fails
+// its check (a flipped byte in its signature; the next answer is honest),
+// 2^(CF_DN - 1) * 2^CF_DN cases, two peers, a network that answers at
+// once. Each case must commit the chain's blocks up to CF_DN within
+// CF_DT simulated ms (the first case that does not ends the part, its
+// seed gaps * 128 + bad): failing the base instead of the failing top
+// (rv_sy_done(0) above a gap) holds the bad top forever and stalls.
+const CF_DN = 6;
+const CF_DT = 60000;
+const CF_DG = 64;
+const CF_DB = 128;
+var cf_ex: u64;
+var cf_exbad: u64;
+var cf_exused: u64;
+var cf_dcases: u64;
+var cf_dstall: u64;
+
+// The finalization for height bh inside the answer (k bytes in cf_resp):
+// its last byte flipped, so it decodes as before but fails its check.
+fn cf_sigflip(k: u64, bh: u64) -> u64 {
+    let c = cf_cert + 256 * bh + 1;
+    let cl = cf_clen[bh] - 1;
+    if cl == 0 || k < cl {
+        return 0;
+    }
+    let i = 0;
+    while i + cl <= k fuel CF_RESP {
+        if cf_eqn(cf_resp + i, c, cl) == 1 {
+            store8(cf_resp + i + cl - 1, load8(cf_resp + i + cl - 1) ^ 1);
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn cf_dcase(gmask: u64, bmask: u64) -> u64 {
+    sys_close(bs_fd);
+    syscall6(87, cf_path, 0, 0, 0, 0, 0);
+    if bs_open(cf_path, 4096) != 1 {
+        cf_bad(0, 11);
+        return 0;
+    }
+    let h = 1;
+    while h <= cf_n fuel CF_MAXB {
+        let cl = cf_clen[h] - 1;
+        if ((gmask >> h) & 1) == 1 {
+            cl = 0;
+        }
+        bs_put(h, cf_bdig + 32 * h, cf_cert + 256 * h + 1, cl, cf_bbuf + cf_boff[h], cf_blen[h]);
+        h = h + 1;
+    }
+    let i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        np_fd[i] = U64_ALL;
+        cf_role[i] = 0;
+        cf_lastn[i] = 0;
+        rv_sy_pin[i] = 0;
+        rv_sy_shun[i] = 0;
+        rv_sy_lim[i] = 0;
+        rv_sy_rate[i] = 0;
+        rv_sy_tok[i] = 0;
+        rv_sy_tt[i] = 0;
+        i = i + 1;
+    }
+    np_fd[0] = 1;
+    np_fd[1] = 1;
+    cf_role[0] = 1024;
+    cf_role[1] = 1024;
+    np_n = 3;
+    np_me = 2;
+    i = 0;
+    while i < CF_Q fuel CF_Q {
+        cf_qon[i] = 0;
+        i = i + 1;
+    }
+    cf_exbad = bmask;
+    cf_exused = 0;
+    let tip = cf_hb;
+    rv_cpy(tip, cf_bdig, 32);
+    rv_sy_set(0, 0);
+    rv_sy_set(1, tip);
+    let t0 = cf_now;
+    let done = 0;
+    while cf_now < t0 + CF_DT fuel 100000000 {
+        rv_sy_tick(cf_now);
+        cf_deliver();
+        cf_take(gmask * 128 + bmask);
+        if cf_stop == 1 {
+            cf_stop = 0;
+            break;
+        }
+        if rv_sy_base > cf_n {
+            done = 1;
+            break;
+        }
+        cf_now = cf_now + 5;
+    }
+    cf_dcases = cf_dcases + 1;
+    if done == 0 {
+        cf_dstall = cf_dstall + 1;
+        cf_bad(gmask * 128 + bmask, 12);
+    }
+    rv_dv_pop(rv_dv_count());
+    rv_sy_set(0, 0);
+    return done;
+}
+
+fn cf_part_d() -> u64 {
+    let n0 = cf_n;
+    cf_n = CF_DN;
+    cf_ex = 1;
+    let g = 0;
+    while g < CF_DG fuel CF_DG {
+        let b = 0;
+        while (g & 1) == 0 && b < CF_DB fuel CF_DB {
+            if (b & 1) == 0 && cf_dstall == 0 {
+                cf_dcase(g, b);
+            }
+            b = b + 1;
+        }
+        g = g + 1;
+    }
+    cf_ex = 0;
+    cf_n = n0;
     return 0;
 }
 
@@ -1271,6 +1413,7 @@ fn main() -> u64 {
         cf_part_c(base + s);
         s = s + 1;
     }
+    cf_part_d();
     syscall6(87, cf_path, 0, 0, 0, 0, 0);
     put('c'); put('o'); put('n'); put('s'); put('_'); put('f'); put('u'); put('z'); put('z');
     cf_kv(1, seeds);
@@ -1295,6 +1438,8 @@ fn main() -> u64 {
         cf_kv(19, cf_dkg_acc);
         cf_kv(20, cf_dkg_ref);
     }
+    cf_kv(21, cf_dcases);
+    cf_kv(22, cf_dstall);
     put(10);
     flush();
     if cf_fail != 0 {

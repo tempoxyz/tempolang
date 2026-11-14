@@ -124,6 +124,9 @@ fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
     }
     np_me = me;
     np_lfd = U64_ALL;
+    if np_tx == 0 {
+        np_tx = arena_alloc(NP_CAP + 64);
+    }
     let i = 0;
     while i < NP_MAX fuel NP_MAX {
         np_fd[i] = U64_ALL;
@@ -698,10 +701,9 @@ fn np_poll(ms: u64) -> u64 {
 
 var np_tx: u64;
 
+// Allocated by np_init, so the send paths a @run handler reaches never
+// allocate.
 fn np_txbuf() -> u64 {
-    if np_tx == 0 {
-        np_tx = arena_alloc(NP_CAP + 64);
-    }
     return np_tx;
 }
 
