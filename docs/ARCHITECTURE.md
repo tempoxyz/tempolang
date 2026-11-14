@@ -2220,9 +2220,8 @@ tempo v1.18.3 gossips transactions only over reth's devp2p (eth/68 over
 RLPx, the --trusted-peers enodes), and its commonware network registers
 channels 0..5 only and drops a connection that sends on another, so
 commonware gossip is tl to tl only and a tempo validator must never be
-named in a "G" line. tl speaks devp2p too (Networking, devp2p below: the
-handshake, Hello, eth/68 Status and transaction gossip into a tempo pool,
-live), but the validator does not dial tempo's enodes with it yet. tests/node/tlnet/rpc.sh (CI's
+named in a "G" line. A tl validator shares tempo's mempool over devp2p
+instead (Networking, devp2p below: net/dpeers.tl, scripts/mixnet/devp2p.sh). tests/node/tlnet/rpc.sh (CI's
 tlnet job, after run.sh on the same validator build) runs the five tl
 validators with "G *": its nine transactions (legacy, 0x1, 0x2, 0x76 with
 a fee token, a 2D nonce key and an expiring nonce, a nonce gap filled and a
@@ -3382,20 +3381,31 @@ checks a validator's share file against the polynomial.
 ### devp2p (RLPx, eth/68)
 
 A devp2p client in tl0, so a tl node can hand transactions to reth-based
-tempo pools the way tempo's own nodes do. Initiator side for live use;
-the recipient side (read auth, write ack) exists for the vectors and
-loopback tests.
+tempo pools the way tempo's own nodes do, and the validator's peer set on
+it (net/dpeers.tl), both roles, so tempo and tl validators share one
+mempool.
 
 - **crypto/aes_ctr.tl**: several AES keys at once over aes.tl's single
   schedule (each context keeps its 120-word fixsliced schedule), CTR with
   a 128-bit big-endian counter, single-block ECB.
 - **crypto/keccak_stream.tl**: running Keccak-256 states whose digest is
   read without ending them (RLPx's egress and ingress MACs).
-- **net/ecies.tl**: secp256k1 ECDH (secp256k1.tl's k6_shamir with u1 = 0,
-  the point checked on the curve first) and devp2p's ECIES: concat-KDF over
-  SHA-256, AES-128-CTR, HMAC-SHA256 over iv || c || the EIP-8 size prefix.
-  The multiplication is not a constant-time ladder: fine for ephemeral and
-  per-run keys, not for a long-lived key on a shared host.
+- **crypto/secp256k1_ecdh.tl**: constant-time k * P for ECDH: a
+  Montgomery ladder over all 256 scalar bits with masked swaps, each step
+  one complete addition and one complete doubling in homogeneous
+  projective coordinates (Renes, Costello and Batina, algorithms 7 and 9
+  for a = 0), then a Fermat inversion; ct_ throughout on secp256k1.tl's
+  ct_k6 field, so ctlint (ecdh_mul is a required entry) and ctx86 (on
+  net_rlpx's build) check it. It keeps clear of k6 slots 37..39, where
+  secp256k1_jit.tl holds p and n: the first version cleared them and the
+  JIT's inversion in the next ecrecover never ended (a tl validator at 100%
+  CPU on its first inbound handshake; net_rlpx now checks the slots).
+  0.30 ms a multiplication against 0.095 ms for the variable-time u1 G +
+  u2 R path it replaced (2000 each, 'net_rlpx bench').
+- **net/ecies.tl**: secp256k1 ECDH (crypto/secp256k1_ecdh.tl, the point
+  checked on the curve first) and devp2p's ECIES: concat-KDF over SHA-256,
+  AES-128-CTR, HMAC-SHA256 over iv || c || the EIP-8 size prefix, one
+  AES context reused for every packet.
 - **net/rlpx.tl**: auth / ack in EIP-8 form (signature over
   static-shared-secret ^ nonce with secp256k1_sign.tl, recovery with
   ecrecover; extra list elements and padding ignored), the secrets
@@ -3417,6 +3427,35 @@ loopback tests.
   and optional gossip of one raw transaction: Transactions (0x12), or
   NewPooledTransactionHashes (0x18) then PooledTransactions (0x1a) for the
   peer's GetPooledTransactions (0x19).
+- **net/dpeers.tl**: the validator's devp2p peers, polled from node_idle
+  between the commonware network's polls, without blocking: non-blocking
+  connect and accept, every socket read and written with MSG_DONTWAIT,
+  auth / ack (both roles), Hello and Status as per-connection state
+  machines over fixed buffers (16 slots, 4 MiB in and 8 MiB out each, the
+  RLPx cipher and MAC contexts reused across connections: aes_ctr.tl's
+  ax_init, keccak_stream.tl's kx_init). Node input "D" lines: "key PATH"
+  (64 hex digits, reth's --p2p-secret-key format: the localnet slot's
+  enode.key, created with mode 0600 when missing, so the enode survives
+  restarts), "port N", "peer enode://...", "forks GTIME b0,t...,..."
+  (EIP-2124 from the genesis config) and "net N". It dials every peer
+  line no connection carries (every 5 s) and listens on the slot's
+  execution p2p port, which the tempo validators' --trusted-peers already
+  name, so they dial in too; a second connection to a live key is
+  refused (Disconnect 5), and so is a Status with another genesis,
+  network or an incompatible fork id. Each transaction the RPC pool turns
+  pending (pl_sink_add, not one a devp2p peer sent) is announced to every
+  live peer in the next poll's NewPooledTransactionHashes and served from
+  the mempool (else the RPC pool) for GetPooledTransactions (2 MiB a
+  reply); the peers' Transactions and PooledTransactions enter the RPC
+  pool through rpool_gossip_in, and their announcements are requested
+  (256 hashes a request) unless the mempool holds or included the hash or
+  it was asked for in the last 10 s. Ping every 15 s, Pong to theirs,
+  empty answers to header, body and receipt requests, a peer silent for
+  90 s or whose output does not drain for 30 s dropped. The "node:" stats
+  line counts peers (live/ever/dropped/dup/bad) and hashes and
+  transactions both ways. up.sh's TL_DEVP2P (default 1) gives each
+  full-state tl validator its slot's key and port and every other slot's
+  enode; gossip.sh runs with it off.
 
 Gates:
 
@@ -3433,13 +3472,41 @@ Gates:
   (20000 zeros: under 1000 bytes); EIP-2124's 14 mainnet and 4 Goerli fork
   ids, its 15 validation cases and 3 RLP encodings, timestamp forks;
   EIP-8's Hello with extra elements; Hello and Status round trips;
-  Disconnect forms. 87 checks in 0.02 s.
+  Disconnect forms; the ladder against the variable-time path on small,
+  edge and 96 pseudo-random scalars, 0, n, 2^256 - 1 and points off the
+  curve refused, both ECDH directions equal, k6 slots 37..39 untouched.
+  204 checks in 0.2 s.
+- **net_dpeers** (CI drivers): net/dpeers.tl over loopback in one process,
+  the remote side written step by step with the blocking rlpx / devp2p
+  calls while dw_poll is pumped: the node key created (mode 0600), read
+  back the same, a bad or zero key file refused; inbound handshake, Hello
+  and Status; Transactions (a typed and a legacy one) byte for byte;
+  NewPooledTransactionHashes answered by GetPooledTransactions for the two
+  hashes the pool lacks, PooledTransactions taken, the same announcement
+  not asked again; GetPooledTransactions served with the unknown hash left
+  out; GetBlockHeaders answered empty; our announcement's [types, sizes,
+  hashes]; 300 transactions of 3000 bytes in one message; a second
+  connection with a live key and a Status with another genesis
+  disconnected; Disconnect from the peer; three silent connections that
+  hold up no poll and go at the handshake deadline; an outbound "peer"
+  dialed once, handshaken as recipient here and not redialed while live.
+  35 checks in 0.2 s.
 - **tests/net/rlpx_live.sh** (by hand: needs a tempo binary, cast and jq):
   starts tempo v1.18.3 --dev (or uses RPC=...), reads enode, genesis,
   head, network id and every *Block / *Time activation from
   admin_nodeInfo, builds rlpx_dial with the seed and runs it; MODE=tx or
   MODE=ann also gossips a 0x2 transfer cast signs and checks
-  eth_getTransactionByHash on the node.
+  eth_getTransactionByHash on the node; DIAL_IP dials another address
+  than the enode's (a localnet node advertises its public IP).
+- **scripts/mixnet/devp2p.sh** (by hand, under flock ~/lanes/tlnet.lock):
+  the 7-slot localnet with 4 tempo and 2 tl validators (TL_HTTP=1), the
+  tl validators' RPC mempool feed off: load.sh (10 tx/s, 45 s) to a tempo
+  validator's RPC alone, then to the first tl validator's alone, every
+  transaction finalized with status 1; with devp2p, some must land in
+  tl-built blocks and some in tempo-built ones. Then 30 0x2 transfers one
+  at a time alternating between the two RPCs, each timed until its
+  receipt on the RPC it was sent to, and rlpx_live.sh MODE=ann against the
+  first tempo validator.
 
 Live against tempo v1.18.3 --dev (chain 1337, every fork at 0, fork id
 3be4c53e next 0 on both sides): the handshake takes 2 ms and Hello plus
@@ -3452,3 +3519,28 @@ tempo answered the announcement with GetPooledTransactions (36 bytes),
 took the PooledTransactions reply and held the transaction. (Tempo's
 intrinsic gas for that transfer is 271000, so the script signs with a
 500000 limit.)
+
+Mixed devnet, devp2p.sh on the hosted Hand (localnet with t14Time set a
+day ahead, so the fork id has a next): every tl validator held 5 live
+devp2p peers (the 4 tempo validators and the other tl validator; its
+"dropped" count is the refused dials to the 7th slot, which stays off),
+and 0 duplicate or bad connections. Each run sent about 455 transactions
+each way, and all of them landed with status 1 and were finalized.
+
+| run | sent to tempo: in tl blocks | sent to tl: in tempo blocks | latency via tempo (median / mean / max ms) | via tl |
+|---|---|---|---|---|
+| no sharing (no devp2p, no RPC feed) | 0 / 456 | 0 / 457 | 555 / 1371 / 2634 | 1063 / 2847 / 9743 |
+| RPC feed only (MEMPOOL=1, the old default) | 40 / 451 | 0 / 455 | 543 / 1412 / 2584 | 1115 / 2844 / 9766 |
+| devp2p (MEMPOOL=0) | 84 / 453 | 395 / 457 | 491 / 868 / 2574 | 529 / 1346 / 4115 |
+
+Before devp2p a transaction sent to a tl validator waited for one of the
+2 tl leaders among 6 (median 1.1 s, mean 2.8 s); with devp2p it went
+into whichever block came next (12 of the 15 timed ones in tempo blocks;
+median 0.53 s, mean 1.35 s), and one sent to tempo reached tl blocks
+twice as often as through the RPC feed, which only copies what a poll
+finds. tl's devp2p counters in the devp2p run: the loaded validator
+announced 2345 hashes and served 2017 pooled transactions to tempo; the
+two took in 930 and 2953 transactions, 465 and 601 of them new to their
+pools. rlpx_live.sh against the localnet's first tempo validator: fork id
+914a36db next 1794761896 on both sides (valid), the handshake in 2 ms and
+Status by 3 ms, the announced transaction fetched and held.
