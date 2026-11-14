@@ -1613,8 +1613,17 @@ TL_SYMS=1 makes tests/crypto/tlc.sh write OUT.syms next to OUT.
 scripts/prof.sh record <bin> <perf.data> < input samples a tl0 program with
 perf (cpu-clock, frame-pointer stacks: tl0c keeps rbp frames) and
 scripts/prof.sh report <bin.syms> <perf.data> prints the top functions by
-self and inclusive time. Code that x86_jit.tl generates at run time (keccak,
-SHA-256) runs in mmap'd pages outside the map, without frame pointers.
+self and inclusive time. Code generated at run time (x86_jit.tl's keccak,
+SHA-256 and blake2b, secp256k1_jit.tl, bls12381_jit.tl, bn254_jit.tl) runs
+in mmap'd pages outside the map; with TL_PERFMAP=1 in its environment a
+program writes each generated function's address, size and name to
+/tmp/perf-<pid>.map as it builds it (crypto/jit_map.tl, perf's format for
+JIT code, read once from /proc/self/environ; off by default), and the
+report names those samples and sums them by function (JITMAP= reads another
+map; scripts/prof.sh attach <pid> <perf.data> <s> samples a running one).
+The BLS and secp256k1 kernels use rbp as a register, so their samples carry
+no callers (keccak's and sha256's do); tests/crypto/x86/run.sh
+checks that a built function's map line covers its address.
 
 ## Mixed devnet
 

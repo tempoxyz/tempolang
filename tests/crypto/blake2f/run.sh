@@ -18,7 +18,7 @@ vec() { case $1 in *.gz) gzip -dc "$1" ;; *) cat "$1" ;; esac; }
 "$tlc" build0 rt.tl crypto/blake2f.tl crypto/drivers/blake2f.tl -o "$out/d" >/dev/null
 sed 's/^    return b2fd_run();/    b2f_jit = xj_blake2b_build();\n    return b2fd_run();/' crypto/drivers/blake2f.tl > "$out/jit.tl"
 grep -q 'b2f_jit = xj_blake2b_build' "$out/jit.tl" || { echo "blake2f: driver changed shape"; exit 1; }
-"$tlc" build0 rt.tl crypto/blake2f.tl crypto/x86_jit.tl "$out/jit.tl" -o "$out/j" >/dev/null
+"$tlc" build0 rt.tl crypto/blake2f.tl crypto/jit_map.tl crypto/x86_jit.tl "$out/jit.tl" -o "$out/j" >/dev/null
 fail=0
 one() { # BIN FILE TAG
   r=$(vec "$2" | "$1") || { printf '%s\n' "$r" | head -5; echo "blake2f: FAIL on $(basename "$2") ($3)"; fail=1; return 0; }

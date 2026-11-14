@@ -21,10 +21,10 @@ vec() { case $1 in *.gz) gzip -dc "$1" ;; *) cat "$1" ;; esac; }
 # the same driver on x86_jit.tl's generated permutation (keccak_use_jit)
 sed 's/^fn main() -> u64 {/fn main() -> u64 {\n    keccak_use_jit();/' crypto/drivers/keccak.tl > "$out/jit.tl"
 grep -q 'keccak_use_jit' "$out/jit.tl" || { echo "keccak: driver changed shape"; exit 1; }
-"$tlc" build0 rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/x86_jit.tl crypto/keccak_jit.tl "$out/jit.tl" -o "$out/keccakjit" >/dev/null
+"$tlc" build0 rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/keccak_jit.tl "$out/jit.tl" -o "$out/keccakjit" >/dev/null
 # and on the plain x86-64 code even where cpuid reports AVX-512 (xjk_ok = 2)
 sed 's/^fn main() -> u64 {/fn main() -> u64 {\n    xjk_ok = 2;\n    keccak_use_jit();/' crypto/drivers/keccak.tl > "$out/plain.tl"
-"$tlc" build0 rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/x86_jit.tl crypto/keccak_jit.tl "$out/plain.tl" -o "$out/keccakplain" >/dev/null
+"$tlc" build0 rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/keccak_jit.tl "$out/plain.tl" -o "$out/keccakplain" >/dev/null
 vec "$here/frozen/msgs.txt.gz" | "$out/keccak" > "$out/got.txt" || { echo "keccak: driver failed"; exit 1; }
 if ! cmp -s "$out/got.txt" "$here/frozen/expected.txt"; then
   diff "$out/got.txt" "$here/frozen/expected.txt" | head -5

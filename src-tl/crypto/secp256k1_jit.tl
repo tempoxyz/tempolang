@@ -1036,6 +1036,9 @@ fn kj_have_adx() -> u64 {
     return 0;
 }
 
+// The page's routines in the perf map (jit_map.tl), in jm_mark order.
+var kj_jm_names: [u8; 96] = "secp_sqr secp_mul secp_dbl secp_madd secp_jadd secp_mulentry secp_sqrn secp_binv secp_rtab";
+
 fn secp256k1_use_jit() -> u64 {
     sk_init();
     k6_init();
@@ -1075,6 +1078,18 @@ fn secp256k1_use_jit() -> u64 {
         let o_binv = kj_gen_binv(base);
         let o_rtab = kj_gen_rtab(base);
         kj_page = xj_end();
+        if jm_on() == 1 {
+            jm_mark(kj_off_sqr);
+            jm_mark(kj_off_mul);
+            jm_mark(o_dbl);
+            jm_mark(o_madd);
+            jm_mark(o_jadd);
+            jm_mark(o_mul);
+            jm_mark(o_sqrn);
+            jm_mark(o_binv);
+            jm_mark(o_rtab);
+            jm_page(kj_page, xj_len, bufaddr(kj_jm_names));
+        }
         kj_e_rtab = kj_page + o_rtab;
         kj_e_binv = kj_page + o_binv;
         kj_e_dbl = kj_page + o_dbl;

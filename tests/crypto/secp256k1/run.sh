@@ -36,7 +36,7 @@ build() { # out files...
 if [ "${1:-}" = bench ]; then
     TLC=${TLC:-$root/tests/crypto/tlc.sh}
     build "$OUT/bench" rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/secp256k1.tl \
-        crypto/ecrecover.tl crypto/x86_jit.tl crypto/secp256k1_jit.tl \
+        crypto/ecrecover.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/secp256k1_jit.tl \
         crypto/drivers/ecrecover_bench.tl
     "$OUT/bench" "${2:-2000}" < "$here/frozen/bench.txt"
     "$OUT/bench" "${2:-2000}" jit < "$here/frozen/bench.txt"
