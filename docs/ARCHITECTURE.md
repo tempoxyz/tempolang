@@ -21,6 +21,47 @@ the compiler itself written in tempolang.
    its source by translation validation: the native code must agree with the
    interpreter.
 
+## Results
+
+Every headline number of this document and README.md, with the pull request
+that put it here, its merge commit on main and the run that produced it: a
+CI run (the `test` workflow on that commit, or on the latest main commit for
+checks CI repeats) or the box command its section gives. A number without
+all three is listed under Unreferenced and is not quoted outside this
+document until it has them.
+
+| Claim | Number | PR | Merge commit | Run |
+|---|---|---|---|---|
+| Mainnet full-state replay from genesis | every block through 48,997,119 matched (state root, receipts root, bloom, gas), 1,817 epoch boundaries after 9.75M ok, ~35.4M txs, 50 min | [#219](https://github.com/tempoxyz/tempolang/pull/219) | [4982ef97e4](https://github.com/tempoxyz/tempolang/commit/4982ef97e4) | box: scripts/node-replay/box-setup, box-run; CI [43606106452](https://github.com/tempoxyz/tempolang/actions/runs/43606106452) |
+| Live follow of mainnet | 93 min, 10,421 blocks all ok, 10,393 with their own certificate verified, 28 through a descendant's | [#219](https://github.com/tempoxyz/tempolang/pull/219) | [4982ef97e4](https://github.com/tempoxyz/tempolang/commit/4982ef97e4) | box: box-run; CI [43606106452](https://github.com/tempoxyz/tempolang/actions/runs/43606106452) |
+| Single core, 100,000 post-T8 blocks 48,901,293..49,001,292 (EPYC 4245P) | tl 8.35 s, all roots checked (3 runs 8.354-8.369 s) vs tempo v1.18.3 Execution 10.0 s (no roots), MerkleExecute 3.77 s, import 28.7 s: 1.20x / 1.65x / 3.44x | [#256](https://github.com/tempoxyz/tempolang/pull/256) | [4cd78fccbe](https://github.com/tempoxyz/tempolang/commit/4cd78fccbe) | box: node-replay bench (Node, "Measured again after #228"); CI [43639643861](https://github.com/tempoxyz/tempolang/actions/runs/43639643861) |
+| Mixed devnet (4 tempo + 3 tl) throughput ramp | every tx landed up to 6,000 tx/s; 5,187.0 tx/s at 7,000 (328,654 of 425,270) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: scripts/mixnet/ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
+| Validator CPU per landed tx at 6,000 tx/s | tl 144 us (0.77 cores) vs tempo 162 us (0.87 cores) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
+| tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
+| RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
+| Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
+| Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
+| EEST blockchain tests (vendored smoke subset) | every test passes, every importer mutant caught | [#79](https://github.com/tempoxyz/tempolang/pull/79) | [f67dc0e482](https://github.com/tempoxyz/tempolang/commit/f67dc0e482) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) (job evm-bc) |
+
+Unreferenced (no number here, or no run on record):
+
+- EEST v5.4.0 state tests in full: #38's description (d1693949ef) gives
+  Cancun 16,847/16,847, Prague 18,869/18,869, Osaka 19,517/19,517 from
+  tests/evm/eest.sh on a 12-core box; the 60,309/60,309 quoted elsewhere is
+  not recorded in either document and CI runs only the smoke subset.
+- #258 (5806ffaa9d, fused PUSH/DUP/SWAP superinstructions): no measured
+  number is recorded.
+- Box runs have no job IDs on record; the command and box are as their
+  section gives.
+
+Keeping it: a pull request that adds or changes a headline number adds or
+updates its row in the same change (the merge commit is filled in by the
+next docs change). Each row is computed as: the PR and merge commit from
+`git log origin/main --format='%H %s' -S'<number>' -- docs/ARCHITECTURE.md`
+(oldest hit); the CI run from `gh run list --commit <sha> --workflow test`
+(conclusion success); for box numbers, the command line of the section
+that reports them.
+
 ## Languages by layer
 
 | Layer | Language | What its compiler checks |
