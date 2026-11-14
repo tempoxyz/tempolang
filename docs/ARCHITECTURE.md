@@ -1216,6 +1216,14 @@ Replies to those requests are the whole state or every extern cell, so this
 takes the fee manager's 3,788-op session from 411 MB to 2.8 MB (142 KB
 gzipped). tl-ref never sends DELTA.
 
+The tip20-T<fork>-<seed> traces are `oracle_live examples/tip20.tl tl-ref
+FORK SEED 985 1 TRACE` for forks 7 and 15 and seeds 0 and 1 (985 steps keep
+tip20-T15-0 at the 878 ops the gate's mutator check counts). Beside its
+uniform draws, gen_tip20.tl aims some at checks a uniform draw rarely
+reaches (its header lists them): reserved recipients, protected burn
+targets with a role holder as sender, a mint of max_u256 - total_supply, and
+the token paying out part of its own reward pool before a claim.
+
 Replaying: CELLS after an OP are compared with the tl side's state after
 running that op with the preceding EXTERNS or EXTERNS2 loaded (outcome first,
 then every cell); CELLS after anything else are loaded. A mismatch prints one

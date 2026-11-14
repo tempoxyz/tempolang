@@ -12,9 +12,20 @@
 //     parity; deadlines at the clock's edge half the time], EXTERNS, OP,
 //     CELLS.
 // It reads the state it needs (total_supply, supply_cap, balances,
-// allowances) from the tl side right after a CELLS reply was loaded or
-// compared, so it sees the reference's values. Names are in live.tl's
-// lv_msgs.
+// allowances, roles, the last EXTERNS) from the tl side right after a CELLS
+// reply was loaded or compared, so it sees the reference's values. Names
+// are in live.tl's lv_msgs and in g20_msgs.
+//
+// Draws aimed at checks a uniform draw rarely reaches: a recipient (to)
+// the last EXTERNS marked reserved one time in five, and a burn_at or
+// burn_blocked owner (from) marked protected one time in four, with a holder
+// of the op's role as sender half the time; a mint of exactly
+// max_u256 - total_supply (passes the overflow check, fails the cap); a
+// reserved recipient of transfer_from(_with_memo) with amount 0 half the
+// time (past the allowance check); and a transfer(_with_memo) sent by the
+// token itself one time in ten, half of those paying out part of its own
+// balance, so a later claim_rewards meets a pool smaller than the reward
+// owed and pays the rest.
 
 var lv_wop: [u64; LV_N_W];
 var lv_wwt: [u64; LV_N_W];
@@ -32,6 +43,144 @@ var lv_st_bal: u64;
 var lv_st_allow: u64;
 var lv_st_supply: u64;
 var lv_st_cap: u64;
+var g20_op_t: u64;
+var g20_op_tm: u64;
+var g20_st_roles: u64;
+var g20_st_reserved: u64;
+var g20_st_protected: u64;
+var g20_to_reserved: u64;
+var g20_tok_sender: u64;
+
+var g20_msgs: [u8; 43] = "toreserved_recipientprotectedfromrolesTOKEN";
+
+fn g20_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
+    if e - s != n {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 32 {
+        if src[s + i] != g20_msgs[o + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn g20_state(o: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g20_src_is(st_s[i], st_e[i], o, n) {
+            return i;
+        }
+        i = i + 1;
+    }
+    lv_put(179, 30);
+    let j = 0;
+    while j < n fuel 32 {
+        put(g20_msgs[o + j]);
+        j = j + 1;
+    }
+    put('\n');
+    lv_die(2);
+    return NIL;
+}
+
+// The universe address at w is the token itself (the constant TOKEN, which
+// NEW's reply set).
+fn g20_is_token(w: u64) -> u64 {
+    let c = 0;
+    while c < n_consts fuel MAX_CONSTS {
+        if g20_src_is(cn_s[c], cn_e[c], 38, 5) {
+            return slot_eq_word(CN_SLOT + c, w);
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+// A universe address whose one-key bool extern s holds as last loaded,
+// uniformly; NIL when none does (before the first EXTERNS).
+fn g20_flagged(s: u64) -> u64 {
+    let n = 0;
+    let i = 0;
+    while i < lv_naddr fuel LV_MAX_U {
+        lv_get(LV_R1, s, lv_addr + i * 32, lv_zw);
+        if !u_is_zero(LV_R1) {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    if n == 0 {
+        return NIL;
+    }
+    let k = lv_below(n);
+    i = 0;
+    while i < lv_naddr fuel LV_MAX_U {
+        lv_get(LV_R1, s, lv_addr + i * 32, lv_zw);
+        if !u_is_zero(LV_R1) {
+            if k == 0 {
+                return lv_addr + i * 32;
+            }
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
+// An actor holding the role whose id's top limb is top, uniformly; NIL when
+// none does.
+fn g20_holder(top: u64) -> u64 {
+    let role = NIL;
+    let r = 0;
+    while r < lv_nrole fuel LV_MAX_U {
+        if load64(lv_role + r * 32 + 24) == top {
+            role = lv_role + r * 32;
+        }
+        r = r + 1;
+    }
+    if role == NIL {
+        return NIL;
+    }
+    let n = 0;
+    let i = 0;
+    while i < lv_na fuel LV_MAX_U {
+        lv_get(LV_R1, g20_st_roles, lv_addr + i * 32, role);
+        if !u_is_zero(LV_R1) {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    if n == 0 {
+        return NIL;
+    }
+    let k = lv_below(n);
+    i = 0;
+    while i < lv_na fuel LV_MAX_U {
+        lv_get(LV_R1, g20_st_roles, lv_addr + i * 32, role);
+        if !u_is_zero(LV_R1) {
+            if k == 0 {
+                return lv_addr + i * 32;
+            }
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
+// The token's own address in the universe; NIL when absent.
+fn g20_token() -> u64 {
+    let i = 0;
+    while i < lv_naddr fuel LV_MAX_U {
+        if g20_is_token(lv_addr + i * 32) {
+            return lv_addr + i * 32;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
 
 fn lv_wset(i: u64, o: u64, n: u64, wt: u64) -> u64 {
     let op = lv_find_op(o, n);
@@ -90,6 +239,11 @@ fn gen_tip20_init() -> u64 {
     lv_st_allow = lv_need_state(656, 9);
     lv_st_supply = lv_need_state(665, 12);
     lv_st_cap = lv_need_state(677, 10);
+    g20_op_t = lv_find_op(311, 8);
+    g20_op_tm = lv_find_op(319, 18);
+    g20_st_roles = g20_state(33, 5);
+    g20_st_reserved = g20_state(2, 18);
+    g20_st_protected = g20_state(20, 9);
     return 0;
 }
 
@@ -175,13 +329,32 @@ fn lv_gen_op() -> u64 {
     }
     let p0 = op_p0[op];
     let np = op_np[op];
+    g20_to_reserved = 0;
+    g20_tok_sender = 0;
     let p = 0;
     while p < np fuel MAX_PARAMS {
         let q = p0 + p;
         let ty = pa_ty[q];
         let w = lv_arg(p);
         lv_wzero(w);
-        if lv_param_is(q, 687, 6) {
+        let special = NIL;
+        if lv_param_is(q, 687, 6) && (op == g20_op_t || op == g20_op_tm) && lv_below(10) == 0 {
+            // The token pays from its own balance (the reward pool).
+            special = g20_token();
+            g20_tok_sender = special != NIL;
+        } else if lv_param_is(q, 687, 6) && op == lv_op_ba && lv_below(2) == 0 {
+            special = g20_holder(0x39f6ee57cf2acaf8);
+        } else if lv_param_is(q, 687, 6) && op == lv_op_bb && lv_below(2) == 0 {
+            special = g20_holder(0x7408fdc0d31c7bcb);
+        } else if ty == 0 && g20_src_is(pa_s[q], pa_e[q], 0, 2) && lv_below(5) == 0 {
+            special = g20_flagged(g20_st_reserved);
+            g20_to_reserved = special != NIL;
+        } else if ty == 0 && (op == lv_op_ba || op == lv_op_bb) && g20_src_is(pa_s[q], pa_e[q], 29, 4) && lv_below(4) == 0 {
+            special = g20_flagged(g20_st_protected);
+        }
+        if special != NIL {
+            lv_wcopy(w, special);
+        } else if lv_param_is(q, 687, 6) {
             // msg.sender: the admin a third of the time, so role-gated ops run.
             let r = lv_below(16);
             if r <= 4 {
@@ -236,7 +409,12 @@ fn lv_gen_op() -> u64 {
                     lv_amount(d, 1);
                 }
             } else if op == lv_op_mint || op == lv_op_mintm {
-                if lv_below(3) == 0 {
+                let r = lv_below(9);
+                if r == 0 {
+                    // max_u256 - total_supply: no overflow, over the cap.
+                    lv_max(d);
+                    u_sub(d, d, LV_SUP);
+                } else if r <= 3 {
                     u_set(d, lv_next(), 0, 0, 0);
                 } else {
                     lv_sat_sub(LV_R0, LV_CAP, LV_SUP);
@@ -249,10 +427,21 @@ fn lv_gen_op() -> u64 {
                     lv_get(LV_R0, lv_st_bal, lv_arg(0), lv_zw);
                     lv_amount(d, 1);
                 }
+            } else if (op == lv_op_tf || op == lv_op_tfm) && g20_to_reserved && lv_below(2) == 0 {
+                // Within any allowance, so the reserved check is reached.
+                u_zero(d);
             } else if op == lv_op_tf || op == lv_op_tfm {
                 lv_get(LV_R0, lv_st_allow, lv_arg(1), lv_arg(0));
                 lv_get(LV_R1, lv_st_bal, lv_arg(1), lv_zw);
                 lv_amount(d, 2);
+            } else if g20_tok_sender && lv_below(2) == 0 {
+                // Part of the pool: claims after it pay what is left.
+                lv_get(LV_R0, lv_st_bal, lv_arg(0), lv_zw);
+                let lo = limb[LV_R0 * 4];
+                if limb[LV_R0 * 4 + 1] != 0 || limb[LV_R0 * 4 + 2] != 0 || limb[LV_R0 * 4 + 3] != 0 || lo == U64_MAX {
+                    lo = U64_MAX - 1;
+                }
+                u_set(d, lv_below(lo + 1), 0, 0, 0);
             } else if op == lv_op_bb || op == lv_op_ba {
                 lv_get(LV_R0, lv_st_bal, lv_arg(1), lv_zw);
                 lv_amount(d, 1);
