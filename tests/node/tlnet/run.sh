@@ -122,8 +122,10 @@ ne=0; for i in $GEN; do grep -q '^EPOCH 0 ' "$OUT/e$i" && grep -q '^EPOCH 1 ' "$
 [ $ne = 5 ] && echo "epochs 0 and 1 ended: 5 of 5" || { echo "epochs 0 and 1 ended: FAIL ($ne of 5)"; fail=1; }
 entered 7 0 noshare && entered 7 1 noshare && entered 7 $k share && echo "slot 7 added: ok" || { echo "slot 7 added: FAIL"; fail=1; }
 # each genesis dealer built epoch 1's log from 5 acks before the epoch's
-# midpoint (block 60), not at it ("dealt in epoch 1 acks 5/7 ... at height H")
-nd=0; for i in $GEN; do awk '/dealt in epoch 1 acks/ { split($7, a, "/"); if (a[1] >= 5 && $NF + 0 < 60) f = 1 } END { exit !f }' "$OUT/e$i" && nd=$((nd + 1)); done
+# first block (it deals on entering the epoch and builds the log once every
+# player it is connected to acked; it used to take until around block 60):
+# "dealt in epoch 1 acks 5/7 ... at height H", H the finalized height then
+nd=0; for i in $GEN; do awk '/dealt in epoch 1 acks/ { split($7, a, "/"); if (a[1] >= 5 && $NF + 0 < 40) f = 1 } END { exit !f }' "$OUT/e$i" && nd=$((nd + 1)); done
 [ $nd = 5 ] && echo "early logs: 5 of 5" || { echo "early logs: FAIL ($nd of 5)"; fail=1; }
 echo "  slot 7 a player from epoch $k: $(grep -c '^V ' "$OUT/o7") votes, $(grep -c '^P ' "$OUT/o7") proposals" >&2
 entered 6 $k noshare && grep -q 'removed, following' "$OUT/e6" && echo "slot 6 removed: ok" || { echo "slot 6 removed: FAIL"; fail=1; }
