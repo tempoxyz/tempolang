@@ -614,7 +614,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
             if hd_cto[j] == 0 || hd_eq(hd_cto[j], to, 20) == 0 {
                 can = 0;
             } else if s != 0xa9059cbb && s != 0x95777d59 {
-                if gas_tempo >= TEMPO_T7 || s != 0x940a4e45 {
+                if gas_tempo >= Fork.T7 || s != 0x940a4e45 {
                     can = 0;
                 }
             }
@@ -641,7 +641,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
             return IF_OK;
         }
     }
-    if gas_tempo < TEMPO_T13 || w_is_zero(maxw) {
+    if gas_tempo < Fork.T13 || w_is_zero(maxw) {
         hd_copy(hd_fee_token, hd_a_path, 20);
         return IF_OK;
     }
@@ -818,7 +818,7 @@ fn hd_fee_pre(coll: u64) -> u64 {
     if hd_fee_reserve() != 0 {
         return 1;
     }
-    if gas_tempo >= TEMPO_T7 {
+    if gas_tempo >= Fork.T7 {
         hd_noncred_set();
     }
     return 0;
@@ -987,7 +987,7 @@ fn hd_fee_route(user20: u64, val20: u64, max: u64) -> u64 {
     if hd_pool_enough(user20, val20, out) {
         return 1;
     }
-    if gas_tempo < TEMPO_T5 {
+    if gas_tempo < Fork.T5 {
         return 0;
     }
     let k = hd_fpw(9);
@@ -1022,7 +1022,7 @@ const HD_FM_RESV = 6;
 const HD_FM_HOP = 7;
 
 fn hd_fee_reserve() -> u64 {
-    if gas_tempo < TEMPO_T1C || hd_eq(hd_fee_token, hd_val_tok, 20) {
+    if gas_tempo < Fork.T1C || hd_eq(hd_fee_token, hd_val_tok, 20) {
         return 0;
     }
     if hd_iszero(hd_fp_hop, 20) {
@@ -1790,7 +1790,7 @@ fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 // invalid. T11 on (the fork nonce.tl models): the checked program's
 // check_and_mark_expiring_nonce, its witness the ring pointer.
 fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         hd_ln_init();
         hd_lnow = now;
         w_from_be(hd_la, hash32, 0, 32);
@@ -1803,7 +1803,7 @@ fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
     }
     let maxs = 30;
     let cap = 300000;
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         maxs = 300;
         cap = 3000000;
     }
@@ -1966,10 +1966,10 @@ fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
 // sig_parse just read: a V1 keychain (0x03) from T1C, or a V2 keychain (0x04)
 // before T1C, makes the tx invalid.
 @total fn hd_kc_version_bad() -> u64 {
-    if sg_type == SG_KEYCHAIN && gas_tempo >= TEMPO_T1C {
+    if sg_type == SG_KEYCHAIN && gas_tempo >= Fork.T1C {
         return 1;
     }
-    return sg_type == SG_KEYCHAIN2 && gas_tempo < TEMPO_T1C;
+    return sg_type == SG_KEYCHAIN2 && gas_tempo < Fork.T1C;
 }
 
 // validate_chain_id (handler.rs:1464): a 0x76 tx's chain id (field 0 of
@@ -2022,7 +2022,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         if sg_user != 0 {
             au_gas = au_gas + HD_KC_GAS;
         }
-        if gas_tempo >= TEMPO_T1 && pv[fld(au, 2)] == 0 {
+        if gas_tempo >= Fork.T1 && pv[fld(au, 2)] == 0 {
             au_gas = au_gas + gp(GP_NEW_ACCOUNT);
         }
         ai0 = ai0 + 1;
@@ -2074,10 +2074,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         return hd_inv(4);
     }
     let expiring = 0;
-    if load64(nkw) == TP_MAX && load64(nkw + 8) == TP_MAX && load64(nkw + 16) == TP_MAX && load64(nkw + 24) == TP_MAX && gas_tempo >= TEMPO_T1 {
+    if load64(nkw) == TP_MAX && load64(nkw + 8) == TP_MAX && load64(nkw + 16) == TP_MAX && load64(nkw + 24) == TP_MAX && gas_tempo >= Fork.T1 {
         expiring = 1;
     }
-    if expiring == 1 && gas_tempo < TEMPO_T12 && nonce != 0 {
+    if expiring == 1 && gas_tempo < Fork.T12 && nonce != 0 {
         return hd_inv(5);
     }
     // calls
@@ -2127,7 +2127,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     }
     let sg = hd_prim_sig_gas();
     if sg_prim == SG_CONFIG {
-        if gas_tempo < TEMPO_T14 {
+        if gas_tempo < Fork.T14 {
             return hd_inv(71);       // ConfigurableAccountError::UnsupportedContext
         }
         // TempoSignature::ConfigurableAccount, or a keychain signature by a
@@ -2146,7 +2146,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         return hd_inv(23);
     }
     // T3+: an access key may not CREATE in the first call (handler.rs:1429)
-    if gas_tempo >= TEMPO_T3 && keychain && hd_cto[0] == 0 {
+    if gas_tempo >= Fork.T3 && keychain && hd_cto[0] == 0 {
         return hd_inv(24);
     }
     let otype = sg_prim;             // the tx's (inner) signature type
@@ -2175,16 +2175,16 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         // validate_key_authorization (handler.rs), the access-key parts
         if keychain {
             if hd_eq(hd_ka_kid, hd_kid, 20) {
-                if gas_tempo >= TEMPO_T3 && pv[fld(fld(ka, 0), 1)] != otype {
+                if gas_tempo >= Fork.T3 && pv[fld(fld(ka, 0), 1)] != otype {
                     return hd_inv(55);   // key_type does not match the keychain signature type
                 }
-                if gas_tempo >= TEMPO_T6 && hd_ka_root == 0 {
+                if gas_tempo >= Fork.T6 && hd_ka_root == 0 {
                     return hd_inv(56);   // admin-signed: the tx key must be the signer
                 }
                 same_tx = 1;             // the key exists only after authorization
                 hd_kc_on = 0;
             } else {
-                if gas_tempo < TEMPO_T6 {
+                if gas_tempo < Fork.T6 {
                     return hd_inv(57);   // AccessKeyCannotAuthorizeOtherKeys
                 }
                 if hd_ka_root {
@@ -2244,7 +2244,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     let ng = 0;
     if expiring == 1 {
         ng = HD_EXP_GAS;
-    } else if gas_tempo >= TEMPO_T1 && nonce == 0 {
+    } else if gas_tempo >= Fork.T1 && nonce == 0 {
         ng = HD_NEW_ACCT;
     } else if w_is_zero(nkw) == 0 {
         if nonce == 0 {
@@ -2252,7 +2252,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         } else {
             ng = 2100 + 2900;
         }
-        if gas_tempo >= TEMPO_T2 {
+        if gas_tempo >= Fork.T2 {
             ng = ng + 200;
         }
     }
@@ -2272,7 +2272,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         if secp256k1_recover(h, sh_recid, sh_r, sh_s, hd_fee_payer) != 0 {
             return hd_inv(11);
         }
-        if gas_tempo >= TEMPO_T2 && hd_eq(hd_fee_payer, sender, 20) {
+        if gas_tempo >= Fork.T2 && hd_eq(hd_fee_payer, sender, 20) {
             return hd_inv(12);       // SelfSponsoredFeePayer
         }
     }
@@ -2325,7 +2325,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     // T14 validate_state (configurable_account/mod.rs:171) runs after the
     // warm set above and before the beneficiary is warm: root-key retirement
     // and the role / granted-key account access gas, part of intrinsic gas.
-    if gas_tempo >= TEMPO_T14 {
+    if gas_tempo >= Fork.T14 {
         // validate_configurable_roles: a keychain tx's registered sender
         // must carry the marker; the outer configurable role is checked
         // against its account's state and pays for its registration
@@ -2435,7 +2435,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     }
     // apply_nonce: from T14 a registered configurable sender carries the
     // [0xef] marker and may still send owner- or keychain-signed txs
-    let ca_sender = gas_tempo >= TEMPO_T14 && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(sx_code[si]) == 0xef;
+    let ca_sender = gas_tempo >= Fork.T14 && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(sx_code[si]) == 0xef;
     if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 && hd_rpc == 0 {
         jr_revert(0);
         sx_tx_end();
@@ -2465,7 +2465,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             return hd_inv(16);
         }
         let hh = hd_xw(17);
-        if gas_tempo >= TEMPO_T1B {
+        if gas_tempo >= Fork.T1B {
             tx_sighash(tx, hh);
             hd_copy(hd_buf, wb, wp);
             hd_copy(hd_buf + wp, sender, 20);
@@ -2616,7 +2616,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     let snap = jr_n;
     let remaining = gl - intr;
     let st = EV_OK;
-    if keychain && gas_tempo >= TEMPO_T3 {
+    if keychain && gas_tempo >= Fork.T3 {
         hd_scopes(sender);
         if hd_sc_gas > remaining {
             st = EV_ERR;
@@ -3106,7 +3106,7 @@ fn hd_kc_validate(sender20: u64, now: u64, otype: u64, has_ka: u64) -> u64 {
     if now >= expiry {
         return 62;                   // KeyExpired
     }
-    if (has_ka || gas_tempo >= TEMPO_T1) && load8(v + 31) != otype {
+    if (has_ka || gas_tempo >= Fork.T1) && load8(v + 31) != otype {
         // accepts_signature_type: a primitive key also takes its migrated
         // delegate's owner quorum (a nonzero commitment, read now; T14)
         let kw = hd_xw(9);
@@ -3117,7 +3117,7 @@ fn hd_kc_validate(sender20: u64, now: u64, otype: u64, has_ka: u64) -> u64 {
     }
     if has_ka {
         let adm = load8(v + 20) != 0;
-        if gas_tempo >= TEMPO_T14 {
+        if gas_tempo >= Fork.T14 {
             adm = 0;
         }
         if adm == 0 {
@@ -3150,7 +3150,7 @@ fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
     }
     let rem = hd_xw(7);
     hd_sload(hd_a_kc, st, rem);
-    if gas_tempo < TEMPO_T3 {
+    if gas_tempo < Fork.T3 {
         // pre-T3 verify_and_update_spending: the row is only its remaining
         // word (no period) and no AccessKeySpend event is emitted
         let r0 = hd_xw(4);
@@ -3172,7 +3172,7 @@ fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
     let rw = hd_xw(4);
     w_from_be(rw, rem, 0, 32);
     if periodic {
-        if gas_tempo >= TEMPO_T7 && hd_is_max32(rem) {
+        if gas_tempo >= Fork.T7 && hd_is_max32(rem) {
             w_zero(rw);
         }
         let pend = (load8(pk) << 56) | (load8(pk + 1) << 48) | (load8(pk + 2) << 40) | (load8(pk + 3) << 32) | (load8(pk + 4) << 24) | (load8(pk + 5) << 16) | (load8(pk + 6) << 8) | load8(pk + 7);
@@ -3208,7 +3208,7 @@ fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
     w_to_be(out, 0, rw);
     let ev = hd_b + 320;
     hd_copy(ev + 32, out, 32);
-    if periodic && gas_tempo >= TEMPO_T7 && w_is_zero(rw) {
+    if periodic && gas_tempo >= Fork.T7 && w_is_zero(rw) {
         let i = 0;
         while i < 32 fuel 32 {
             store8(out + i, 255);
@@ -3232,7 +3232,7 @@ fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
 }
 
 fn hd_kc_refund(sender20: u64, token20: u64, amount: u64) -> u64 {
-    if gas_tempo < TEMPO_T1C || w_is_zero(amount) {
+    if gas_tempo < Fork.T1C || w_is_zero(amount) {
         return 0;
     }
     let st = hd_xw(8);
@@ -3241,7 +3241,7 @@ fn hd_kc_refund(sender20: u64, token20: u64, amount: u64) -> u64 {
     }
     let rem = hd_xw(7);
     hd_sload(hd_a_kc, st, rem);
-    if gas_tempo < TEMPO_T3 {
+    if gas_tempo < Fork.T3 {
         // pre-T3 refund_spending_limit: remaining saturating_add amount
         let r0 = hd_xw(4);
         w_from_be(r0, rem, 0, 32);
@@ -3262,7 +3262,7 @@ fn hd_kc_refund(sender20: u64, token20: u64, amount: u64) -> u64 {
     let periodic = hd_iszero(pk + 8, 8) == 0;
     let rw = hd_xw(4);
     w_from_be(rw, rem, 0, 32);
-    if gas_tempo >= TEMPO_T7 && periodic && hd_is_max32(rem) {
+    if gas_tempo >= Fork.T7 && periodic && hd_is_max32(rem) {
         w_copy(rw, amount);
     } else {
         let c = hd_xw(3);
@@ -3401,7 +3401,7 @@ fn hd_rw_opted(tok: u64, amount: u64, add: u64) -> u64 {
 
 // The fee path's rewards step for holder moving amount (add = 1: refund in).
 fn hd_rw_fee(tok: u64, holder20: u64, amount: u64, add: u64) -> u64 {
-    if gas_tempo >= TEMPO_T8 {
+    if gas_tempo >= Fork.T8 {
         return 0;
     }
     let d = hd_b + 448;
@@ -3534,7 +3534,7 @@ fn hd_ka_scope_slots(c: u64) -> u64 {
         j = j + 1;
     }
     hd_ka_extra = 5000 + 7000 * n + 7000 * sels + 5000 * recips;
-    if gas_tempo >= TEMPO_T4 {
+    if gas_tempo >= Fork.T4 {
         return 1 + n * 2 + 1 + sels * 2 + sets + cons + recips * 2;
     }
     return 1 + n * 3 + sels * 3 + cons + recips * 2;
@@ -3547,10 +3547,10 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
     let cid = pv[fld(a, 0)];
-    if cid != chain && (cid != 0 || gas_tempo >= TEMPO_T1C) {
+    if cid != chain && (cid != 0 || gas_tempo >= Fork.T1C) {
         return hd_inv(40);
     }
-    if pv[fld(a, 1)] > 3 || (pv[fld(a, 1)] == 3 && gas_tempo < TEMPO_T14) {
+    if pv[fld(a, 1)] > 3 || (pv[fld(a, 1)] == 3 && gas_tempo < Fork.T14) {
         return hd_inv(50);           // UnsupportedContext / InvalidSignatureType
     }
     hd_copy(hd_ka_kid, po[fld(a, 2)], 20);
@@ -3558,22 +3558,22 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         return hd_inv(41);           // ZeroPublicKey
     }
     let wit = hd_ka_has(a, 6);
-    if wit && gas_tempo < TEMPO_T5 {
+    if wit && gas_tempo < Fork.T5 {
         return hd_inv(48);
     }
     let adm = hd_ka_has(a, 7);
     if adm {
-        if gas_tempo < TEMPO_T6 || hd_ka_has(a, 3) || hd_ka_has(a, 4) || hd_ka_has(a, 5) || hd_eq(hd_ka_kid, sender, 20) {
+        if gas_tempo < Fork.T6 || hd_ka_has(a, 3) || hd_ka_has(a, 4) || hd_ka_has(a, 5) || hd_eq(hd_ka_kid, sender, 20) {
             return hd_inv(49);
         }
-        if gas_tempo >= TEMPO_T14 {
+        if gas_tempo >= Fork.T14 {
             return hd_inv(51);       // TIP-1137 authorize_admin_key: InvalidKeyId
         }
     }
     let acct = fld(a, 8);
     let has_acct = hd_ka_has(a, 8);
     if has_acct {
-        if gas_tempo < TEMPO_T6 {
+        if gas_tempo < Fork.T6 {
             return hd_inv(52);       // T6 key authorization fields before T6
         }
         if hd_eq(po[pv[acct]], sender, 20) == 0 {
@@ -3594,7 +3594,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     if sg_prim == SG_CONFIG {
         // a configurable account's owner quorum (T14): its full
         // verification gas; the grant role is checked in validate_state
-        if gas_tempo < TEMPO_T14 {
+        if gas_tempo < Fork.T14 {
             return hd_inv(71);       // ConfigurableAccountError::UnsupportedContext
         }
         hd_ka_ca = sg_ca;
@@ -3626,7 +3626,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     hd_copy(hd_ka_signer, who, 20);
     hd_ka_root = hd_eq(who, sender, 20);
     if hd_ka_root == 0 {
-        if gas_tempo < TEMPO_T6 {
+        if gas_tempo < Fork.T6 {
             return hd_inv(44);       // KeyAuthorizationNotSignedByRoot
         }
         if has_acct == 0 {
@@ -3641,45 +3641,45 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         nlim = pl[lim];
         let j = 0;
         while j < nlim fuel 65536 {
-            if hd_ka_has(fld(lim, j), 2) && gas_tempo < TEMPO_T3 {
+            if hd_ka_has(fld(lim, j), 2) && gas_tempo < Fork.T3 {
                 return hd_inv(45);
             }
             j = j + 1;
         }
     }
     let calls = hd_ka_optf(a, 5);
-    if calls != 0 && gas_tempo < TEMPO_T3 {
+    if calls != 0 && gas_tempo < Fork.T3 {
         return hd_inv(46);
     }
-    if gas_tempo >= TEMPO_T1B {
+    if gas_tempo >= Fork.T1B {
         let sload = gp(GP_COLD_SLOAD);
         let slots = nlim;
-        if gas_tempo >= TEMPO_T3 {
+        if gas_tempo >= Fork.T3 {
             slots = nlim * 2;
         }
         let ns = 1 + slots;
         let sc = hd_ka_scope_slots(calls);
-        if gas_tempo >= TEMPO_T3 {
+        if gas_tempo >= Fork.T3 {
             ns = ns + sc;
         }
         let ss = gp(GP_SSTORE_SET) - gp(GP_WARM);   // SstoreSetWithoutLoadCost
-        if gas_tempo >= TEMPO_T7 {
+        if gas_tempo >= Fork.T7 {
             ss = ss + 245000;        // STORAGE_CREDIT_VALUE
         }
         let g = sg + sload + ss * ns + 2000;
         if wit {
             g = g + sload + 1500;    // KEY_AUTH_EXTRA_EVENT_BUFFER
         }
-        if adm && gas_tempo >= TEMPO_T6 {
+        if adm && gas_tempo >= Fork.T6 {
             g = g + 1500;
         }
-        if gas_tempo >= TEMPO_T4 {
+        if gas_tempo >= Fork.T4 {
             g = g + hd_ka_extra;
         }
         hd_ka_gas = g;
     } else {
         hd_ka_gas = 27000 + sg + 22000 * nlim;
-        if gas_tempo >= TEMPO_T1 {
+        if gas_tempo >= Fork.T1 {
             // T1/T1A (apply_key_authorization metered): authorize_key runs
             // with every gas parameter zero but SstoreSetWithoutLoadCost and
             // WarmStorageReadCost, its gas added to the intrinsic gas: TLOAD
@@ -3926,7 +3926,7 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
     if ef != 0 {
         expiry = pv[ef];
     }
-    if gas_tempo >= TEMPO_T14 {
+    if gas_tempo >= Fork.T14 {
         // with_warm_caller_info: a caller with a commitment carries [0xef]
         let cw = hd_kb(35);
         w_from_be(cw, sender, 0, 20);
@@ -3948,7 +3948,7 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
             return 2;                // retired root: InvalidSignatureType
         }
     }
-    if gas_tempo >= TEMPO_T0 && gas_genesis == 0 && expiry <= now {
+    if gas_tempo >= Fork.T0 && gas_genesis == 0 && expiry <= now {
         return 2;                    // ExpiryInPast (is_t0(): not under Genesis)
     }
     let old = hd_kb(4);
@@ -3957,7 +3957,7 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
         return 2;                    // KeyAlreadyExists / KeyAlreadyRevoked
     }
     let lim = hd_ka_optf(a, 4);
-    if lim != 0 && gas_tempo >= TEMPO_T3 {
+    if lim != 0 && gas_tempo >= Fork.T3 {
         // seen_tokens: a token twice is InvalidSpendingLimit
         let j0 = 0;
         while j0 < pl[lim] fuel 65536 {
@@ -4010,7 +4010,7 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
             let af = fld(it, 1);
             hd_copy(am + 32 - pl[af], po[af], pl[af]);
             hd_sstore(hd_a_kc, st, am);
-            if gas_tempo >= TEMPO_T3 {
+            if gas_tempo >= Fork.T3 {
                 if hd_iszero(am, 16) == 0 {
                     return 2;        // InvalidSpendingLimit (> u128)
                 }
@@ -4037,7 +4037,7 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
             j = j + 1;
         }
     }
-    if gas_tempo >= TEMPO_T3 && adm == 0 {
+    if gas_tempo >= Fork.T3 && adm == 0 {
         // replace_allowed_calls: key_scopes[lk] = { is_scoped, targets (Set,
         // 2 slots), target_scopes }
         let base = hd_kb(13);
@@ -4102,7 +4102,7 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
                     hd_map2(sv, sel, 4, ssb);
                     if pl[rl] != 0 {
                         r = hd_set_write(sv, rl);
-                    } else if gas_tempo < TEMPO_T4 {
+                    } else if gas_tempo < Fork.T4 {
                         r = hd_set_del(sv, 20);
                     }
                     if r != 0 {

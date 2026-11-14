@@ -85,7 +85,7 @@ fn cpush_addr(w: u64) -> u64 {
 
 // ---- state and tx helpers ----
 
-fn setup(fork: u64, tempo: u64) -> u64 {
+fn setup(fork: u64, tempo: Fork) -> u64 {
     tx_reset();
     sx_reset();
     tx_set_fork(fork);
@@ -203,7 +203,7 @@ fn batch_call_memory_starts_empty() -> u64 {
     cb2(0x60, 0x40); cb2(0x60, 0x00); cb(0xf3);
     let n2 = cz_n;
     // call 2 alone
-    setup(FORK_OSAKA, TEMPO_T0);
+    setup(FORK_OSAKA, Fork.T0);
     let ti = mk(t, 0, 0);
     top_begin(ti);
     chk(101, top_frame(ti, c2, n2, 100000), EV_OK);
@@ -211,7 +211,7 @@ fn batch_call_memory_starts_empty() -> u64 {
     chk(102, ev_r_len, 64);
     chk(103, out_nonzero(), 0);
     // call 1 then call 2 in one transaction
-    setup(FORK_OSAKA, TEMPO_T0);
+    setup(FORK_OSAKA, Fork.T0);
     ti = mk(t, 0, 0);
     top_begin(ti);
     chk(104, top_frame(ti, c1, n1, 100000), EV_OK);
@@ -229,7 +229,7 @@ fn batch_call_memory_starts_empty() -> u64 {
 // equals one rebuilt from the expected accounts ----
 
 fn destroyed_account_refunded_keeps_storage_wiped() -> u64 {
-    setup(FORK_CANCUN, TEMPO_NONE);
+    setup(FORK_CANCUN, Fork.None);
     let s = acct_get(sender());
     let aw = w_new();
     ev_create_addr(aw, s, 1);
@@ -291,7 +291,7 @@ fn warm_contracts() -> u64 {
 }
 
 fn warm_set_reverts_with_frame_and_resets_per_tx() -> u64 {
-    setup(FORK_CANCUN, TEMPO_NONE);
+    setup(FORK_CANCUN, Fork.None);
     warm_contracts();
     chk(301, txrun(cz_C, w64(0), 1000000, w64(0), 0, 0), 0);
     chk(302, tz_status, EV_OK);
@@ -301,7 +301,7 @@ fn warm_set_reverts_with_frame_and_resets_per_tx() -> u64 {
     chk(305, sto(cz_C, 0), 2607);
     // A tx rejected after its warm set was built (Tempo fee collection
     // failing) leaves no warm marks and no nonce bump behind.
-    setup(FORK_OSAKA, TEMPO_T0);
+    setup(FORK_OSAKA, Fork.T0);
     warm_contracts();
     tps_pre_fail = 1;
     tx_reset();
@@ -424,9 +424,9 @@ fn upfront_cost_overflow_is_invalid_tx() -> u64 {
     let tempo = 0;
     while tempo < 2 fuel 2 {
         if tempo == 0 {
-            setup(FORK_CANCUN, TEMPO_NONE);
+            setup(FORK_CANCUN, Fork.None);
         } else {
-            setup(FORK_OSAKA, TEMPO_T0);     // fees via the fee manager: no balance check
+            setup(FORK_OSAKA, Fork.T0);     // fees via the fee manager: no balance check
         }
         w_copy(acct_balance(acct_get(sender())), wmax());
         upfront_overflow_case(500 + 10 * tempo, price, w64(0), TXERR_FUNDS);
@@ -556,7 +556,7 @@ fn sb_code(items: u64, op: u64) -> u64 {
 
 // 1 when the frame was an exceptional halt that used all its gas.
 fn sb_halt(ti: u64, items: u64, op: u64) -> u64 {
-    setup(FORK_CANCUN, TEMPO_NONE);
+    setup(FORK_CANCUN, Fork.None);
     let t = acct_addr(ti);
     let c = sb_code(items, op);
     let n = cz_n;
@@ -571,7 +571,7 @@ fn sb_halt(ti: u64, items: u64, op: u64) -> u64 {
 
 fn stack_bounds_of_every_opcode() -> u64 {
     let t = wl(0, 0x57ac0000, 0, 1);
-    setup(FORK_CANCUN, TEMPO_NONE);
+    setup(FORK_CANCUN, Fork.None);
     let ti = mk(t, 0, 0);
     let op = 0;
     while op < 256 fuel 256 {
@@ -592,7 +592,7 @@ fn stack_bounds_of_every_opcode() -> u64 {
 // test or block that follows another one in the same process) ----
 
 fn reused_slot_starts_empty() -> u64 {
-    setup(FORK_CANCUN, TEMPO_NONE);
+    setup(FORK_CANCUN, Fork.None);
     let x = acct_get(wl(0, 0x5107a000, 0, 1));
     w_set64(acct_balance(x), 7);
     acct_set_nonce(x, 9);
@@ -600,7 +600,7 @@ fn reused_slot_starts_empty() -> u64 {
     cb(0x00);
     acct_set_code(x, c, 0, 1);
     sto_set(x, w64(1), w64(5));
-    setup(FORK_CANCUN, TEMPO_NONE);
+    setup(FORK_CANCUN, Fork.None);
     let y = sx_slot(wl(0, 0x5107b000, 0, 2));   // looked at, not created (acct_get marks it live)
     chk(900, y, x);                         // the same slot, reused
     chk(901, w_is_zero(acct_balance(y)), 1);

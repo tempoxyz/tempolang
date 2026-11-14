@@ -38,7 +38,7 @@ fn np_u64_32(p: u64, v: u64) -> u64 {
 fn np_policy_id(tok20: u64) -> u64 {
     let k = np_pb(40);
     let v = np_pb(41);
-    if gas_tempo >= TEMPO_T9 {
+    if gas_tempo >= Fork.T9 {
         hd_map(k, tok20, 20, 4);
         let r = np_sload(np_a_403, k, v);
         if r != NP_OK {
@@ -69,7 +69,7 @@ fn np_policy_data(pid: u64, out32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo >= TEMPO_T2 && hd_iszero(out32, 32) {
+    if gas_tempo >= Fork.T2 && hd_iszero(out32, 32) {
         let c = np_pb(44);
         np_u64_32(k, 0);
         let r2 = np_sload(np_a_403, k, c);
@@ -116,7 +116,7 @@ fn np_simple_inner(pid: u64, user20: u64, ptype: u64) -> u64 {
 // Panic(0x11) before T2; from T2 InvalidPolicyType past COMPOUND and, when
 // cmp_incompat, IncompatiblePolicyType for COMPOUND itself.
 fn np_403_bad_type(ptype: u64, cmp_incompat: u64) -> u64 {
-    if gas_tempo < TEMPO_T2 {
+    if gas_tempo < Fork.T2 {
         return np_t20_ovf();
     }
     if ptype == 2 && cmp_incompat == 1 {
@@ -149,7 +149,7 @@ fn np_simple(pid: u64, user20: u64, ptype: u64) -> u64 {
 
 // is_authorized_as(pid, user, role) into np_flag.
 fn np_auth_as(pid: u64, user20: u64, role: u64) -> u64 {
-    if gas_tempo >= TEMPO_T6 && hd_eq(user20, np_a_guard, 20) {
+    if gas_tempo >= Fork.T6 && hd_eq(user20, np_a_guard, 20) {
         np_flag = 1;
         return NP_OK;
     }
@@ -191,7 +191,7 @@ fn np_auth_as(pid: u64, user20: u64, role: u64) -> u64 {
             if r3 != NP_OK {
                 return r3;
             }
-            if gas_tempo >= TEMPO_T2 && np_flag == 0 {
+            if gas_tempo >= Fork.T2 && np_flag == 0 {
                 return NP_OK;
             }
             let sa = np_flag;
@@ -371,7 +371,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     if r2 != NP_OK {
         return r2;
     }
-    if gas_tempo < TEMPO_T3 {
+    if gas_tempo < Fork.T3 {
         // pre-T3: the row is only its remaining word, and no AccessKeySpend
         let r0 = np_tw(33);
         w_from_be(r0, rem, 0, 32);
@@ -394,7 +394,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     let rw = np_tw(33);
     w_from_be(rw, rem, 0, 32);
     if periodic {
-        if gas_tempo >= TEMPO_T7 && hd_is_max32(rem) {
+        if gas_tempo >= Fork.T7 && hd_is_max32(rem) {
             w_zero(rw);
         }
         if now >= pend {
@@ -428,7 +428,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     w_to_be(evd, 0, amount);
     hd_copy(evd + 32, out, 32);
     if periodic {
-        if gas_tempo >= TEMPO_T7 && w_is_zero(rw) {
+        if gas_tempo >= Fork.T7 && w_is_zero(rw) {
             let i = 0;
             while i < 32 fuel 32 {
                 store8(out + i, 255);
@@ -474,7 +474,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
 // uint64 argument i into np_pid (its low 8 bytes); 0 = bad: from T11
 // (strict decoding) the word must fit.
 fn np_arg_u64(inp: u64, i: u64) -> u64 {
-    if gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, i), 24) == 0 {
+    if gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, i), 24) == 0 {
         return 0;
     }
     np_pid = np_be(np_arg(inp, i) + 24, 8);
@@ -500,11 +500,11 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
     let role = 0;
     if sel == 0x55a1179e {
         role = NP_ROLE_TRANSFER;
-    } else if sel == 0x14abd81d && gas_tempo >= TEMPO_T2 {
+    } else if sel == 0x14abd81d && gas_tempo >= Fork.T2 {
         role = NP_ROLE_SENDER;
-    } else if sel == 0x6fbc13d6 && gas_tempo >= TEMPO_T2 {
+    } else if sel == 0x6fbc13d6 && gas_tempo >= Fork.T2 {
         role = NP_ROLE_RECIPIENT;
-    } else if sel == 0xb389e305 && gas_tempo >= TEMPO_T2 {
+    } else if sel == 0xb389e305 && gas_tempo >= Fork.T2 {
         role = NP_ROLE_MINT;
     }
     if role != 0 {
@@ -517,7 +517,7 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret64(np_flag);
     }
-    if sel == 0xb72b0c59 && gas_tempo >= TEMPO_T6 {
+    if sel == 0xb72b0c59 && gas_tempo >= Fork.T6 {
         // validateReceivePolicy(token, sender, receiver) -> (bool, BlockedReason)
         if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 {
             return np_rev_empty();
@@ -532,7 +532,7 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 64;
         return NP_OK;
     }
-    if sel == 0x23143aff && gas_tempo >= TEMPO_T9 {
+    if sel == 0x23143aff && gas_tempo >= Fork.T9 {
         // tokenTransferPolicyId(token) -> (bool isSet, uint64 policyId)
         if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
             return np_rev_empty();
@@ -615,11 +615,11 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
 // The fork each ITIP403Registry selector is dispatched from
 // (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
 @total fn np_403_since(sel: u64) -> u64 {
-    if sel == 0x3cc32f9c || sel == 0x330f5637 || sel == 0x50214329 || sel == 0x55a1179e { return TEMPO_T0; }
-    if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return TEMPO_T0; }
-    if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 || sel == 0xb6266019 || sel == 0x5da414ee { return TEMPO_T2; }
-    if sel == 0xe111e611 || sel == 0xb72b0c59 || sel == 0xdda03d86 { return TEMPO_T6; }
-    if sel == 0x23143aff || sel == 0xa783dc99 { return TEMPO_T9; }
+    if sel == 0x3cc32f9c || sel == 0x330f5637 || sel == 0x50214329 || sel == 0x55a1179e { return Fork.T0; }
+    if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return Fork.T0; }
+    if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 || sel == 0xb6266019 || sel == 0x5da414ee { return Fork.T2; }
+    if sel == 0xe111e611 || sel == 0xb72b0c59 || sel == 0xdda03d86 { return Fork.T6; }
+    if sel == 0x23143aff || sel == 0xa783dc99 { return Fork.T9; }
     return 0;
 }
 
@@ -645,7 +645,7 @@ fn np_403_migrate(inp: u64, n: u64) -> u64 {
         return np_uns(74);                   // unreachable: 16 MB of calldata
     }
     let i = 0;
-    while i < cnt && gas_tempo >= TEMPO_T11 fuel TF_MAXW {
+    while i < cnt && gas_tempo >= Fork.T11 fuel TF_MAXW {
         // address elements keep their low 20 bytes before T11
         if hd_iszero(a + 32 + 32 * i, 12) == 0 {
             return np_rev_empty();
@@ -736,7 +736,7 @@ fn np_403_views(sel: u64, pid: u64) -> u64 {
     let d = np_pb(59);
     if sel == 0x50214329 {
         // policyData(pid) -> (PolicyType, address admin)
-        if gas_tempo >= TEMPO_T2 {
+        if gas_tempo >= Fork.T2 {
             if pid < 2 {
                 hd_zero(np_out, 64);
                 store8(np_out + 31, pid);
@@ -757,7 +757,7 @@ fn np_403_views(sel: u64, pid: u64) -> u64 {
             return r;
         }
         let ty = load8(d + 31);
-        if ty > 2 || (gas_tempo < TEMPO_T2 && ty == 2) {
+        if ty > 2 || (gas_tempo < Fork.T2 && ty == 2) {
             return np_403_bad_type(ty, 0);   // pre-T2 Panic(0x11), T2+ InvalidPolicyType
         }
         hd_zero(np_out, 64);
@@ -951,7 +951,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x90b7f6fd {
         // zones(uint32 id) -> ZoneInfo
         // uint32: the low 4 bytes (the rest must be zero from T11)
-        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 28) == 0) {
+        if np_need(n, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 0), 28) == 0) {
             return np_rev_empty();
         }
         let kb = np_pb(22);
@@ -1127,7 +1127,7 @@ fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
         if r == NP_OK && np_flag == 0 {
             forbid = 1;
         }
-        if r == NP_OK && gas_tempo < TEMPO_T8 && (gas_tempo < TEMPO_T2 || np_flag == 1) {
+        if r == NP_OK && gas_tempo < Fork.T8 && (gas_tempo < Fork.T2 || np_flag == 1) {
             r = np_auth_as(pid, hd_a_fm, NP_ROLE_RECIPIENT);
             if r == NP_OK && np_flag == 0 {
                 forbid = 1;
@@ -1139,7 +1139,7 @@ fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
             forbid = 1;
         }
         np_t20_paused(tok20);
-        if gas_tempo < TEMPO_T8 {
+        if gas_tempo < Fork.T8 {
             // transfer_fee_pre_tx's update_rewards(payer) reads (no state change modelled)
             let b = np_pb(61);
             hd_map(b, payer20, 20, 17);
@@ -1309,7 +1309,7 @@ fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u
     let inner = sig + 21;
     let il = len - 21;
     if il != 65 && il >= 2 && load8(inner) == 5 {
-        if admin == 0 && gas_tempo >= TEMPO_T14 {
+        if admin == 0 && gas_tempo >= Fork.T14 {
             return np_sv_delegate(acct20, hash32, sig, len);
         }
         return np_rev(0x257aa23b);
@@ -1352,10 +1352,10 @@ fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u
     if load8(v + 21) != 0 || expiry == 0 || kc_now() >= expiry {
         return NP_OK;
     }
-    if gas_tempo >= TEMPO_T14 && load8(v + 31) != sigty {
+    if gas_tempo >= Fork.T14 && load8(v + 31) != sigty {
         return NP_OK;                            // SignatureTypeMismatch
     }
-    if admin != 0 && (gas_tempo >= TEMPO_T14 || load8(v + 20) == 0) {
+    if admin != 0 && (gas_tempo >= Fork.T14 || load8(v + 20) == 0) {
         return NP_OK;
     }
     np_flag = 1;
@@ -1420,7 +1420,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     if n > 4 + 32 * 4 + 2080 {
         // T14: verifyKeychain / verifyConfigurableAccount input is bounded by its decoder
         let big = 0;
-        if gas_tempo >= TEMPO_T14 && n >= 4 {
+        if gas_tempo >= Fork.T14 && n >= 4 {
             let s0 = np_be(inp, 4);
             big = s0 == 0x6c0c731e || s0 == 0x8a4c1645;
         }
@@ -1458,7 +1458,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret64(hd_eq(a, np_arg_addr(inp, 0), 20));
     }
-    if (sel == 0x6c0c731e || sel == 0x5f6fc5b7) && gas_tempo >= TEMPO_T6 {
+    if (sel == 0x6c0c731e || sel == 0x5f6fc5b7) && gas_tempo >= Fork.T6 {
         // verifyKeychain / verifyKeychainAdmin(address account, bytes32 hash, bytes signature) -> bool
         if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 2) == 0 {
             return np_rev_empty();
@@ -1469,7 +1469,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret64(np_flag);
     }
-    if sel == 0x8a4c1645 && gas_tempo >= TEMPO_T14 {
+    if sel == 0x8a4c1645 && gas_tempo >= Fork.T14 {
         // verifyConfigurableAccount(address account, bytes32 hash, bytes signature) -> bool (T14)
         if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 2) == 0 {
             return np_rev_empty();
@@ -1514,7 +1514,7 @@ fn np_403_init() -> u64 {
 // 1 when argument i is a valid bool word: any word before T11 (alloy's
 // Bool detokenize is word != 0), 0 or 1 from T11 (strict decoding).
 fn np_arg_bool_ok(inp: u64, i: u64) -> u64 {
-    if gas_tempo < TEMPO_T11 {
+    if gas_tempo < Fork.T11 {
         return 1;
     }
     return hd_iszero(np_arg(inp, i), 31) && load8(np_arg(inp, i) + 31) <= 1;
@@ -1578,7 +1578,7 @@ fn np_403_modify(caller20: u64, inp: u64, n: u64, want: u64) -> u64 {
     }
     let acct = np_arg_addr(inp, 1);
     let val = hd_iszero(np_arg(inp, 2), 32) == 0;
-    if gas_tempo >= TEMPO_T3 && np_is_virtual(acct) {
+    if gas_tempo >= Fork.T3 && np_is_virtual(acct) {
         return np_rev(0x83d22f77);           // VirtualAddressNotAllowed()
     }
     let d = np_pb(57);
@@ -1590,7 +1590,7 @@ fn np_403_modify(caller20: u64, inp: u64, n: u64, want: u64) -> u64 {
         return np_rev(0x82b42900);           // Unauthorized()
     }
     let ty = load8(d + 31);
-    if ty > 2 || (gas_tempo < TEMPO_T2 && ty == 2) {
+    if ty > 2 || (gas_tempo < Fork.T2 && ty == 2) {
         return np_403_bad_type(ty, 0);       // pre-T2 Panic(0x11), T2+ InvalidPolicyType
     }
     if ty != want {
@@ -1666,14 +1666,14 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
     if np_need(n, na) == 0 || np_arg_addr_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
-    if gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 1), 31) == 0 {
+    if gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 1), 31) == 0 {
         return np_rev_empty();
     }
     // PolicyType enum: the word's low byte (Uint<8> detokenize); a value
     // past 2 decodes to __Invalid (255); strict decoding (T11+) rejects it,
     // which pc_abi.tl's decoder answers first
     let ty = load8(np_arg(inp, 1) + 31);
-    if ty > 2 && gas_tempo >= TEMPO_T11 {
+    if ty > 2 && gas_tempo >= Fork.T11 {
         return np_uns(69);                   // unreachable: pc_abi.tl rejects it first
     }
     let adm = np_arg_addr(inp, 0);
@@ -1702,7 +1702,7 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
         }
         ap = lp + 32;
         let j = 0;
-        while j < cnt && gas_tempo >= TEMPO_T11 fuel TF_MAXW {
+        while j < cnt && gas_tempo >= Fork.T11 fuel TF_MAXW {
             // address elements keep their low 20 bytes before T11
             if hd_iszero(ap + 32 * j, 12) == 0 {
                 return np_rev_empty();
@@ -1718,12 +1718,12 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
         return ms;
     }
     if ty >= 2 {
-        if gas_tempo >= TEMPO_T2 {
+        if gas_tempo >= Fork.T2 {
             return np_rev(0xf1011ef5);       // IncompatiblePolicyType()
         }
         ty = 255;
     }
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         let jv = 0;
         while jv < cnt fuel TF_MAXW {
             if np_is_virtual(ap + 32 * jv + 12) {
@@ -1908,13 +1908,13 @@ fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
     if l > TF_MAXL {
         return 2;
     }
-    if gas_tempo >= TEMPO_T11 && 4 + off + 32 + (l + 31) / 32 * 32 > n {
+    if gas_tempo >= Fork.T11 && 4 + off + 32 + (l + 31) / 32 * 32 > n {
         return 2;
     }
     tf_sp = lp + 32;
     tf_sl = l;
     if tf_utf8(lp + 32, l) == 0 {
-        if gas_tempo >= TEMPO_T11 {
+        if gas_tempo >= Fork.T11 {
             return 2;
         }
         // String detokenize before T11: String::from_utf8_lossy
@@ -2053,7 +2053,7 @@ fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
     let v = tf_w(1);
     np_u64_32(k, s);
     let r = NP_OK;
-    if gas_tempo >= TEMPO_T5 {
+    if gas_tempo >= Fork.T5 {
         r = np_sload(tok, k, v);
         if r != NP_OK {
             return r;
@@ -2195,7 +2195,7 @@ fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin2
     if r != NP_OK {
         return r;
     }
-    if gas_tempo >= TEMPO_T9 {
+    if gas_tempo >= Fork.T9 {
         hd_map(k, tok, 20, 4);
         hd_zero(v, 32);
         store8(v + 23, 1);
@@ -2370,7 +2370,7 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x68130445 {
         return tf_create(caller20, inp, n);
     }
-    if sel == 0x5323d222 && gas_tempo >= TEMPO_T5 {
+    if sel == 0x5323d222 && gas_tempo >= Fork.T5 {
         // createToken(..., logoURI): an empty logoURI is createToken.
         if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 3) == 0 || np_arg_addr_ok(inp, 4) == 0 {
             return np_rev_empty();

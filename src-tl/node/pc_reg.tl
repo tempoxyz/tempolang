@@ -131,7 +131,7 @@ fn np_registry2(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0xd84ab166 {
         // getMaster(bytes4)
         // bytes4: its first 4 bytes; the zero tail is checked from T11
-        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0) + 4, 28) == 0) {
+        if np_need(n, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 0) + 4, 28) == 0) {
             return np_rev_empty();
         }
         let m = rg_w(4);
@@ -141,7 +141,7 @@ fn np_registry2(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret_addr(m);
     }
-    if sel == 0xa8da6aa7 && gas_tempo < TEMPO_T5 {
+    if sel == 0xa8da6aa7 && gas_tempo < Fork.T5 {
         return np_unknown_sel(sel);
     }
     if sel == 0xfbea9d67 || sel == 0xe2fc56ef || sel == 0xd501235a || sel == 0xb35d6fb9 || sel == 0xa8da6aa7 {
@@ -171,7 +171,7 @@ fn np_registry2(caller20: u64, inp: u64, n: u64) -> u64 {
             np_out_len = 96;
             return NP_OK;
         }
-        if sel == 0xfbea9d67 && gas_tempo < TEMPO_T3 {
+        if sel == 0xfbea9d67 && gas_tempo < Fork.T3 {
             return np_ret_addr(a);
         }
         if virt == 0 {

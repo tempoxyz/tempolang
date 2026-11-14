@@ -110,7 +110,7 @@ fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
 // outer configurable signature's account, or 0 for none) and the
 // UpgradeEligibility of the transaction. Only from T14.
 fn ca_seed(origin20: u64, direct20: u64, elig: u64) -> u64 {
-    if gas_tempo < TEMPO_T14 {
+    if gas_tempo < Fork.T14 {
         return 0;
     }
     ca_init();

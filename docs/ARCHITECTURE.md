@@ -499,6 +499,21 @@ is still decided at run time (`tr_halt` reads the failing op and stack),
 so which halt is right stays a test (`tests/node/rpc_trace_edge` against
 Rust), not a proof.
 
+Tempo's forks are the enum `Fork` (`exec/gas.tl`: None for plain Ethereum,
+T0, T1, T1A, T1B, T1C, T2..T15, the old `TEMPO_*` values unchanged), and
+comparisons check `< > <= >=` too: `gas_tempo`, `tz_tempo`, the Zone EVM's
+`zv_tempo` and the dump driver's fork are Fork-typed, so 395 fork gates
+(`gas_tempo >= Fork.T11` and the like, 603 Fork uses in 49 files) are
+checked to compare a Fork with a Fork: a gate against a number or another
+kind is error 82. A block's hardfork ordinal is not a Fork (ordinal 0 is
+Genesis, Fork 0 is plain Ethereum): it becomes one only through the cast in
+`na_tempo` and the Zone EVM's `zv_tempo_of`, where Genesis runs T0's rules;
+passing an ordinal where a Fork is expected is error 82
+(`tests/tl0/enum_fork_*.tl`). What the enum does not catch is a gate that
+is missing or lossy: Genesis folded into T0 still needs `gas_genesis` for
+the checks T0 makes and Genesis skips (#104), and the lax pre-T11 decoding
+(#88, #99-#102) stays a vector test.
+
 #### Effect capabilities
 
 Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@effect(name)` on a

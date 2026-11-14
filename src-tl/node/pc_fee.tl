@@ -113,7 +113,7 @@ fn fe_set_user(caller20: u64, tok: u64) -> u64 {
     let k = fe_bw(2);
     hd_map(k, caller20, 20, 1);
     let v = fe_bw(3);
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         r = np_sload(hd_a_fm, k, v);
         if r != NP_OK {
             return r;
@@ -188,7 +188,7 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo >= TEMPO_T8 {
+    if gas_tempo >= Fork.T8 {
         r = np_policy_id(ut);
         if r != NP_OK {
             return r;
@@ -573,7 +573,7 @@ fn fe_mul_ok(d: u64, a: u64, b: u64) -> u64 {
 // pending_fee_swap_reservation[pid] (transient, slot 6) into out word (T1C+).
 fn fe_reserved(pid32: u64, out: u64) -> u64 {
     w_zero(out);
-    if gas_tempo < TEMPO_T1C {
+    if gas_tempo < Fork.T1C {
         return NP_OK;
     }
     let k = fe_bw(25);
@@ -714,7 +714,7 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo >= TEMPO_T8 {
+    if gas_tempo >= Fork.T8 {
         r = np_policy_id(ut);
         if r != NP_OK {
             return r;

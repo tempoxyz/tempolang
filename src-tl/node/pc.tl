@@ -160,7 +160,7 @@ fn np_use(g: u64) -> u64 {
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
 fn np_cold_skip(a20: u64, k32: u64) -> u64 {
-    if gas_tempo < TEMPO_T4 || cf_gas >= gp(GP_COLD_SLOAD) - gp(GP_WARM) {
+    if gas_tempo < Fork.T4 || cf_gas >= gp(GP_COLD_SLOAD) - gp(GP_WARM) {
         return 0;
     }
     let aw = np_tw(60);
@@ -204,10 +204,10 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
-    if gas_tempo >= TEMPO_T12 && cf_gas <= gp(GP_SSTORE_STIPEND) {
+    if gas_tempo >= Fork.T12 && cf_gas <= gp(GP_SSTORE_STIPEND) {
         return NP_OOG;
     }
-    if gas_tempo >= TEMPO_T4 {
+    if gas_tempo >= Fork.T4 {
         // the static part first; a cold load the rest cannot pay is skipped
         if ev_use(gp(GP_WARM)) == 0 {
             return NP_OOG;
@@ -269,12 +269,12 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     // charge runs out of gas is written anyway. Both show only where the
     // OOG is swallowed with no checkpoint revert: the DEX's pre-T1A flip.
     if ev_use(warm) == 0 || ev_use(g - warm) == 0 {
-        if gas_tempo < TEMPO_T4 && w_eq(cur, val) == 0 {
+        if gas_tempo < Fork.T4 && w_eq(cur, val) == 0 {
             sx_sto_write(e, val);
         }
         return NP_OOG;
     }
-    if gas_tempo >= TEMPO_T7 {
+    if gas_tempo >= Fork.T7 {
         let aw = np_tw(62);
         w_from_be(aw, a20, 0, 20);
         if w_is_zero(cur) == 0 && w_is_zero(val) && (np_nomint == 1 || np_noncred(a20, k32) == 1) {
@@ -285,7 +285,7 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
             return NP_OOG;
         }
     }
-    if rf != 0 && gas_tempo >= TEMPO_T4 {
+    if rf != 0 && gas_tempo >= Fork.T4 {
         sx_refund_add(rf);
     }
     if w_eq(cur, val) == 0 {
@@ -406,7 +406,7 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 // (TIP-20 UserRewardInfo, FeeAMM Pool, TIP-403 PolicyData).
 var np_gl: u64;
 fn np_group_load(a20: u64, k32: u64) -> u64 {
-    if gas_tempo >= TEMPO_T4 {
+    if gas_tempo >= Fork.T4 {
         return NP_OK;
     }
     if np_gl == 0 {
@@ -442,7 +442,7 @@ fn np_acct_code(a20: u64) -> u64 {
 // through tempo_set_registered). Before T14: false, no read, no gas.
 fn np_retired_root(a20: u64) -> u64 {
     np_flag = 0;
-    if gas_tempo < TEMPO_T14 {
+    if gas_tempo < Fork.T14 {
         return NP_OK;
     }
     let r = np_acct_code(a20);
@@ -458,7 +458,7 @@ fn np_retired_root(a20: u64) -> u64 {
 // Calldata decoding gas (lib.rs input_cost).
 fn np_input_cost(n: u64) -> u64 {
     let per = 6;
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         per = 30;
     }
     return (n + 31) / 32 * per;
@@ -471,7 +471,7 @@ fn np_mut() -> u64 {
     if tp_pc_is_static() == 0 {
         return NP_OK;
     }
-    if gas_tempo >= TEMPO_T12 {
+    if gas_tempo >= Fork.T12 {
         return NP_OOG;
     }
     return np_rev(E_STATIC_CALL);
@@ -518,7 +518,7 @@ fn np_unknown(sel: u64) -> u64 {
 // Calldata shorter than a selector (dispatch.rs missing_selector_result):
 // an empty revert from T1, an exceptional halt before.
 @total fn np_nosel() -> u64 {
-    if gas_tempo >= TEMPO_T1 {
+    if gas_tempo >= Fork.T1 {
         return np_rev_empty();
     }
     return NP_OOG;
@@ -563,7 +563,7 @@ fn np_arg(inp: u64, i: u64) -> u64 {
 // abi_decoder_config_for_spec); before it alloy keeps the low 20 bytes.
 // Mainnet block 10,751,624 approves spender 0xaa..aa padded with 0xaa.
 fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
-    if gas_tempo < TEMPO_T11 {
+    if gas_tempo < Fork.T11 {
         return 1;
     }
     return hd_iszero(np_arg(inp, i), 12);

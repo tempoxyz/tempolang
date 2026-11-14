@@ -16,7 +16,7 @@
 var na_inited: u64;
 var na_full_state: u64;    // 1 when the node answers account absence authoritatively (full state or witness):
                            // enables the EIP-2935 skip and the fork-marker deploys
-var na_genesis_fork: u64;  // TEMPO_x of the chain's genesis timestamp, set by the node; 0 (unknown)
+var na_genesis_fork: u64;  // Fork of the chain's genesis timestamp, set by the node; 0 (unknown)
                            // counts as pre-T13, so Zone runtime upgrades apply whenever live
 @range(140737488355328) var na_w: u64;            // scratch words na_w + 32k, k < 16
 @range(140737488355328) var na_b: u64;            // 64 scratch bytes
@@ -57,13 +57,13 @@ fn na_addr(d: u64, a: u64) -> u64 {
     return d;
 }
 
-// Node hardfork ordinal (Genesis, T0, T1, T1A, ..., T13) to gas.tl TEMPO_x:
+// Node hardfork ordinal (Genesis, T0, T1, T1A, ..., T13) to gas.tl Fork:
 // the same numbering from T0; Genesis runs T0 rules.
-@total fn na_tempo(hf: u64) -> u64 {
+@total fn na_tempo(hf: u64) -> Fork {
     if hf == 0 {
-        return TEMPO_T0;
+        return Fork.T0;
     }
-    return hf;
+    return Fork(hf);       // a hardfork ordinal past Genesis is the Fork of the same number
 }
 
 fn exec_block_begin(env: u64) -> u64 {
@@ -276,7 +276,7 @@ fn na_keyset(buf: u64) -> u64 {
 }
 
 fn na_committee(env: u64) -> u64 {
-    if tz_tempo < TEMPO_T8 {
+    if tz_tempo < Fork.T8 {
         return IF_OK;
     }
     let el = if_epoch_len;

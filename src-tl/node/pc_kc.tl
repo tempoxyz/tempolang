@@ -159,7 +159,7 @@ fn kc_is_admin(acct20: u64, key20: u64) -> u64 {
     if load8(v + 21) != 0 || expiry == 0 || kc_now() >= expiry {
         return NP_OK;
     }
-    if gas_tempo >= TEMPO_T14 {
+    if gas_tempo >= Fork.T14 {
         return NP_OK;
     }
     np_flag = load8(v + 20) != 0;
@@ -176,7 +176,7 @@ fn kc_admin_caller(caller20: u64) -> u64 {
         return r;
     }
     if hd_iszero(tk, 32) == 0 {
-        if gas_tempo < TEMPO_T6 {
+        if gas_tempo < Fork.T6 {
             return np_rev(KC_E_UNAUTHORIZED);
         }
         r = kc_is_admin(caller20, tk + 12);
@@ -187,7 +187,7 @@ fn kc_admin_caller(caller20: u64) -> u64 {
             return np_rev(KC_E_UNAUTHORIZED);
         }
     }
-    if gas_tempo >= TEMPO_T2 {
+    if gas_tempo >= Fork.T2 {
         np_u64_32(k, 5);
         let org = kc_w(2);
         r = np_tload(np_a_kc, k, org);
@@ -214,7 +214,7 @@ fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
     if load8(v32 + 21) != 0 {
         return np_rev(KC_E_REVOKED);
     }
-    if gas_tempo >= TEMPO_T14 {
+    if gas_tempo >= Fork.T14 {
         store8(v32 + 20, 0);
     }
     let expiry = np_be(v32 + 23, 8);
@@ -272,7 +272,7 @@ fn kc_update_limit(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if load8(v + 20) != 0 && gas_tempo < TEMPO_T14 {
+    if load8(v + 20) != 0 && gas_tempo < Fork.T14 {
         return np_rev(KC_E_BAD_KEY_ID);
     }
     if load8(v + 22) == 0 {
@@ -284,7 +284,7 @@ fn kc_update_limit(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
     }
     let ls = kc_w(6);
     kc_limit_slot(caller20, key20, tok20, ls);
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         let l0 = kc_w(7);
         r = np_sload(np_a_kc, ls, l0);
         if r != NP_OK {
@@ -381,7 +381,7 @@ fn kc_burn(caller20: u64, wit32: u64) -> u64 {
 // From T11 strict decoding rejects a dirty word (empty revert). Offsets
 // and lengths are checked at every fork (as_offset).
 @total fn kc_strict() -> u64 {
-    return gas_tempo >= TEMPO_T11;
+    return gas_tempo >= Fork.T11;
 }
 
 // A bool word: 1 when any byte is nonzero.
@@ -496,7 +496,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     if r != NP_OK {
         return r;
     }
-    if gas_tempo >= TEMPO_T14 {
+    if gas_tempo >= Fork.T14 {
         // with_warm_caller_info (no gas): a caller with a configuration
         // commitment must carry the configurable account code [0xef]
         let cw = kc_w(6);
@@ -507,7 +507,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         }
     }
     // TIP-1111 delegate grant: a ConfigurableAccount keyId from T14
-    let deleg = sigty == 3 && gas_tempo >= TEMPO_T14;
+    let deleg = sigty == 3 && gas_tempo >= Fork.T14;
     if hd_iszero(key20, 20) {
         return np_rev(KC_E_ZERO_KEY);
     }
@@ -532,7 +532,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     }
     // is_t0(): not under Genesis (gas_genesis), where an expiry of 0 or in
     // the past is stored as given
-    if gas_tempo >= TEMPO_T0 && gas_genesis == 0 && expiry <= kc_now() {
+    if gas_tempo >= Fork.T0 && gas_genesis == 0 && expiry <= kc_now() {
         return np_rev(KC_E_PAST);
     }
     let ks = kc_w(3);
@@ -558,7 +558,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
             return np_rev(KC_E_BAD_SIGTYPE);
         }
     }
-    if sigty > 3 || (sigty == 3 && gas_tempo < TEMPO_T14) {
+    if sigty > 3 || (sigty == 3 && gas_tempo < Fork.T14) {
         return np_rev(KC_E_BAD_SIGTYPE);        // try_from / ConfigurableAccount before T14
     }
     let lim = kc_ka_limits;
@@ -567,12 +567,12 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         nlim = np_be(lim + 24, 8);
     }
     let lw = 32 * kc_ka_lw;
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         if enforce == 1 && kc_first_dup(lim + 44, nlim, lw, 20) < nlim {
             return np_rev(KC_E_BAD_LIMIT);      // a token twice (HashSet)
         }
         if kc_ka_any == 1 {
-            if gas_tempo >= TEMPO_T5 && kc_ka_calls != 0 {
+            if gas_tempo >= Fork.T5 && kc_ka_calls != 0 {
                 return np_rev(KC_E_BAD_SCOPE);
             }
         }
@@ -612,7 +612,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
                 let e = lim + 32 + lw * i3;
                 let ls = kc_w(6);
                 kc_limit_slot(caller20, key20, e + 12, ls);
-                if gas_tempo >= TEMPO_T3 {
+                if gas_tempo >= Fork.T3 {
                     if hd_iszero(e + 32, 16) == 0 {
                         return np_rev(KC_E_BAD_LIMIT);
                     }
@@ -644,7 +644,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
                 i3 = i3 + 1;
             }
         }
-        if gas_tempo >= TEMPO_T3 {
+        if gas_tempo >= Fork.T3 {
             // replace_allowed_calls: clear_all_target_scopes (targets.read,
             // targets.delete), then is_scoped.write
             let ak = kc_w(14);
@@ -746,7 +746,7 @@ fn kc_get_key(acct20: u64, key20: u64) -> u64 {
 // periodEnd).
 fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     hd_zero(np_out, 64);
-    if gas_tempo >= TEMPO_T3 && hd_iszero(key20, 20) {
+    if gas_tempo >= Fork.T3 && hd_iszero(key20, 20) {
         return NP_OK;
     }
     let ks = kc_w(3);
@@ -761,7 +761,7 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     if load8(v + 21) != 0 || expiry == 0 {
         return NP_OK;
     }
-    if gas_tempo >= TEMPO_T3 && now >= expiry {
+    if gas_tempo >= Fork.T3 && now >= expiry {
         return NP_OK;
     }
     let ls = kc_w(6);
@@ -771,7 +771,7 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo < TEMPO_T3 {
+    if gas_tempo < Fork.T3 {
         hd_copy(np_out, rem, 32);
         return NP_OK;
     }
@@ -795,7 +795,7 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
         }
         i = i + 1;
     }
-    if gas_tempo >= TEMPO_T7 && sentinel == 1 {
+    if gas_tempo >= Fork.T7 && sentinel == 1 {
         hd_zero(rem, 32);
     }
     r = np_sload(np_a_kc, ls1, l1);
@@ -838,19 +838,19 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
         return 1;
     }
     if sel == 0x980a6025 || sel == 0xf5456703 || sel == 0xf3941811 || sel == 0xa7f72cab || sel == 0x0163e7ec {
-        return t >= TEMPO_T3;
+        return t >= Fork.T3;
     }
     if sel == 0xe3c154d2 || sel == 0xcff31c46 || sel == 0x8e6c7e11 {
-        return t >= TEMPO_T5;
+        return t >= Fork.T5;
     }
     if sel == 0x9a424307 {
-        return t >= TEMPO_T6 && t < TEMPO_T14;
+        return t >= Fork.T6 && t < Fork.T14;
     }
     if sel == 0x9009a18d {
-        return t >= TEMPO_T6;
+        return t >= Fork.T6;
     }
     if sel == 0x63b4290d {
-        return t < TEMPO_T3;
+        return t < Fork.T3;
     }
     return 2;
 }
@@ -866,7 +866,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let sel = np_be(inp, 4);
     let isauth = sel == 0x54063a55 || sel == 0x980a6025 || sel == 0xe3c154d2 || sel == 0x9a424307;
-    if isauth && gas_tempo >= TEMPO_T11 && gas_tempo < TEMPO_T14 && n >= 68 {
+    if isauth && gas_tempo >= Fork.T11 && gas_tempo < Fork.T14 && n >= 68 {
         // rejects_configurable_account_type: signatureType word == 3
         if hd_iszero(inp + 36, 31) && load8(inp + 67) == 3 {
             return np_rev_empty();
@@ -899,7 +899,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
         // before T11 the low byte; above 3 it is __Invalid, which reverts
         // InvalidSignatureType at try_from in kc_authorize
         let sigty = load8(np_arg(inp, 1) + 31);
-        if gas_tempo >= TEMPO_T11 && sigty > 3 {
+        if gas_tempo >= Fork.T11 && sigty > 3 {
             return np_rev_empty();              // strict enum decoding
         }
         let expiry = 0xffffffffffffffff;
@@ -923,7 +923,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
                 i = i + 1;
             }
             kc_ka_limits = lim;
-            if gas_tempo >= TEMPO_T3 {
+            if gas_tempo >= Fork.T3 {
                 r = np_rev(KC_E_LEGACY_SEL);
                 hd_zero(np_out + 4, 32);
                 store8(np_out + 4, 0x98);
@@ -1019,7 +1019,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 {
             return np_rev_empty();
         }
-        if sel == 0x63b4290d && gas_tempo < TEMPO_T2 {
+        if sel == 0x63b4290d && gas_tempo < Fork.T2 {
             // pre-T2: the raw stored remaining amount
             let ls = kc_w(6);
             kc_limit_slot(np_arg_addr(inp, 0), np_arg_addr(inp, 1), np_arg_addr(inp, 2), ls);
@@ -1284,7 +1284,7 @@ fn kc_first_dup(p: u64, n: u64, stride: u64, klen: u64) -> u64 {
 // has_duplicates_metered: T11+ 20 gas per item; np_flag = 1 on a duplicate
 // among n items of klen bytes at p, p + stride, ...
 fn kc_dups(p: u64, n: u64, stride: u64, klen: u64) -> u64 {
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         let r = np_use(20 * n);
         if r != NP_OK {
             return r;
@@ -1305,7 +1305,7 @@ fn kc_validate_scope(sc: u64) -> u64 {
         return NP_OK;
     }
     let r = NP_OK;
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         r = np_use(20 * nr);
         if r != NP_OK {
             return r;
@@ -1319,7 +1319,7 @@ fn kc_validate_scope(sc: u64) -> u64 {
         i = i + 1;
     }
     let fd = kc_dd_first(nr, 4);
-    if fd < nr && gas_tempo >= TEMPO_T11 {
+    if fd < nr && gas_tempo >= Fork.T11 {
         return np_rev(KC_E_BAD_SCOPE);
     }
     // pre-T11: the duplicate is found when its second copy is reached
@@ -1345,7 +1345,7 @@ fn kc_validate_rules_upto(sc: u64, rules: u64, stop: u64) -> u64 {
             }
             if tip20 == 2 {
                 tip20 = np_is_tip20(sc + 12);
-                if tip20 == 1 && gas_tempo < TEMPO_T4 {
+                if tip20 == 1 && gas_tempo < Fork.T4 {
                     let r0 = np_acct_code(sc + 12);
                     if r0 != NP_OK {
                         return r0;
@@ -1382,7 +1382,7 @@ fn kc_validate_rules_upto(sc: u64, rules: u64, stop: u64) -> u64 {
 fn kc_validate_scopes(l: u64, end: u64) -> u64 {
     let n = kc_u64w(l);
     let r = NP_OK;
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         r = np_use(20 * n);
         if r != NP_OK {
             return r;
@@ -1395,7 +1395,7 @@ fn kc_validate_scopes(l: u64, end: u64) -> u64 {
         i = i + 1;
     }
     let fd = kc_dd_first(n, 20);
-    if fd < n && gas_tempo >= TEMPO_T11 {
+    if fd < n && gas_tempo >= Fork.T11 {
         return np_rev(KC_E_BAD_SCOPE);
     }
     let i2 = 0;
@@ -1404,7 +1404,7 @@ fn kc_validate_scopes(l: u64, end: u64) -> u64 {
         if i2 == fd {
             return np_rev(KC_E_BAD_SCOPE);      // pre-T11: its second copy
         }
-        if gas_tempo >= TEMPO_T4 {
+        if gas_tempo >= Fork.T4 {
             r = kc_validate_scope(sc);
             if r != NP_OK {
                 return r;
@@ -1482,7 +1482,7 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
 // upsert_target_scope(ak, scope) under kc_sbase.
 fn kc_upsert(sc: u64) -> u64 {
     let r = NP_OK;
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         r = kc_validate_scope(sc);
         if r != NP_OK {
             return r;
@@ -1518,7 +1518,7 @@ fn kc_upsert(sc: u64) -> u64 {
         let rc = kc_recips(ru);
         let n = kc_u64w(rc);
         if n == 0 {
-            if gas_tempo < TEMPO_T4 {
+            if gas_tempo < Fork.T4 {
                 r = kc_set_delete(ss, 20);
                 if r != NP_OK {
                     return r;
@@ -1616,7 +1616,7 @@ fn kc_set_allowed(caller20: u64, key20: u64, l: u64, end: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if load8(v + 20) != 0 && gas_tempo < TEMPO_T14 {
+    if load8(v + 20) != 0 && gas_tempo < Fork.T14 {
         return np_rev(KC_E_BAD_KEY_ID);
     }
     let ak = kc_w(14);
@@ -1877,7 +1877,7 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if load8(v + 20) != 0 && gas_tempo < TEMPO_T14 {
+    if load8(v + 20) != 0 && gas_tempo < Fork.T14 {
         return np_rev(KC_E_BAD_KEY_ID);
     }
     np_out_len = 0;

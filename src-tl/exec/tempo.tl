@@ -1,5 +1,5 @@
 // tl-exec tempo.tl: Tempo semantics on top of the Ethereum EVM (evm.tl,
-// tx.tl), gated on the Tempo hardfork (gas.tl's TEMPO_x; TEMPO_NONE is plain
+// tx.tl), gated on the Tempo hardfork (gas.tl's Fork; Fork.None is plain
 // Ethereum, which the state tests run). Reference: tempoxyz/tempo at 123d4f7
 // (evm2 66687c18). evm.tl calls into this file from a few one-line hooks:
 //   ev_env_op   0x4f MILLIS_TIMESTAMP          -> tp_op_millis()
@@ -246,7 +246,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
     }
     tp_reg[i] = 0;
     tp_ccd[i] = 0;
-    if tz_tempo < TEMPO_T14 {
+    if tz_tempo < Fork.T14 {
         return 0;
     }
     tp_cc_alloc();
@@ -397,7 +397,7 @@ fn tp_tstate(te: u64, mode: u64, budget: u64, pend: u64) -> u64 {
 // pending refunds, burn min(pending, balance) credits and refund 245k gas
 // each. Returns the gas refunded (already added to sx_refund).
 fn tp_settle_credits(success: u64) -> u64 {
-    if gas_tempo < TEMPO_T7 || success == 0 {
+    if gas_tempo < Fork.T7 || success == 0 {
         return 0;
     }
     let f = sx_lookup(tp_cred);
@@ -446,7 +446,7 @@ fn tp_settle_credits(success: u64) -> u64 {
 // the frame's return (or revert) data. tl has no separate code address, so
 // the registered check uses the frame's own account (CALL / STATICCALL).
 fn tp_op_ef() -> u64 {
-    if gas_tempo < TEMPO_T14 || cf_clen != 1 || load8(cf_code) != 0xef {
+    if gas_tempo < Fork.T14 || cf_clen != 1 || load8(cf_code) != 0xef {
         return EV_ERR;
     }
     // cf_code is the interpreter's padded copy (perf lane), so match on the
@@ -485,7 +485,7 @@ fn tp_op_ef() -> u64 {
 // bytes 12..19.
 fn tp_is_precompile(a: u64) -> u64 {
     let t = gas_tempo;
-    if t == TEMPO_NONE || load64(a + 24) != 0 {
+    if t == Fork.None || load64(a + 24) != 0 {
         return 0;
     }
     let ext = tempo_precompile_set(a);   // seam: 0 / 1 decided by the build (zone EVM), 2 the L1 list below
@@ -522,28 +522,28 @@ fn tp_l1_precompile(a: u64, t: u64) -> u64 {
     if hi == 0x403C0000 || hi == 0xFEEC0000 || hi == 0xDEC00000 || hi == 0xAAAAAAAA || hi == 0xCCCCCCCC || hi == 0x20FC0000 {
         return 1;                    // Genesis
     }
-    if t >= TEMPO_T3 && (hi == 0xFDC00000 || hi == 0x51653000) {
+    if t >= Fork.T3 && (hi == 0xFDC00000 || hi == 0x51653000) {
         return 1;
     }
-    if t >= TEMPO_T5 && hi == 0x4D505000 {
+    if t >= Fork.T5 && hi == 0x4D505000 {
         return 1;
     }
-    if t >= TEMPO_T6 && hi == 0xB10C0000 {
+    if t >= Fork.T6 && hi == 0xB10C0000 {
         return 1;
     }
-    if t >= TEMPO_T7 && hi == 0x10600000 {
+    if t >= Fork.T7 && hi == 0x10600000 {
         return 1;
     }
-    if t >= TEMPO_T8 && hi == 0xC077E000 {
+    if t >= Fork.T8 && hi == 0xC077E000 {
         return 1;
     }
-    if t >= TEMPO_T10 && hi == 0x5AF20000 {
+    if t >= Fork.T10 && hi == 0x5AF20000 {
         return 1;
     }
-    if t >= TEMPO_T13 && hi == 0x5A560000 {
+    if t >= Fork.T13 && hi == 0x5A560000 {
         return 1;
     }
-    if t >= TEMPO_T14 && hi == 0xAACC0000 {
+    if t >= Fork.T14 && hi == 0xAACC0000 {
         return 1;
     }
     return 0;
@@ -591,7 +591,7 @@ fn tp_valid_native_account(a: u64, t: u64) -> u64 {
 // 0 on Tempo L1 (gas_zone 0) and before T14. Opt-in helper for a zone
 // build's intrinsic seam; tx.tl does not call it.
 fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> u64 {
-    if gas_zone == 0 || gas_tempo < TEMPO_T14 {
+    if gas_zone == 0 || gas_tempo < Fork.T14 {
         return 0;
     }
     let g = gp(GP_COLD_ACCOUNT);
@@ -698,7 +698,7 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
 // precompile addresses (TIP-20, fee manager, ...) are NOT prewarmed.
 // Returns the fork whose built-in precompile set and pricing apply.
 @total fn tp_pc_fork(fork: u64) -> u64 {
-    if gas_tempo != TEMPO_NONE && gas_tempo < TEMPO_T1C && fork > FORK_PRAGUE {
+    if gas_tempo != Fork.None && gas_tempo < Fork.T1C && fork > FORK_PRAGUE {
         return FORK_PRAGUE;
     }
     return fork;
@@ -734,7 +734,7 @@ fn tp_warm_precompiles(fork: u64) -> u64 {
 // configurable roles, so a non-AA tx's validation gas is always 0 and only
 // the validity check is observable.
 @total @pre(i < SX_MAXA) fn tp_root_key_retired(i: u64) -> u64 {
-    if gas_tempo < TEMPO_T14 {
+    if gas_tempo < Fork.T14 {
         return 0;
     }
     return tp_reg[i] != 0;
@@ -746,7 +746,7 @@ fn tp_warm_precompiles(fork: u64) -> u64 {
 // already charged (the caller dedups; pass charged = 1). Returns the gas, or
 // TP_MAX when the account's root key is retired (tx invalid).
 fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> u64 {
-    if gas_tempo < TEMPO_T14 {
+    if gas_tempo < Fork.T14 {
         return 0;
     }
     let cold = sx_warm_acct(i);
@@ -846,7 +846,7 @@ fn tp_aa_access_gas(targets: u64, creates: u64, ncalls: u64) -> u64 {
     }
     let cold = gp(GP_COLD_ACCOUNT);
     let warm = gp(GP_WARM);
-    if gas_tempo < TEMPO_T14 {
+    if gas_tempo < Fork.T14 {
         return cold * (ncalls - 1);
     }
     let g = 0;

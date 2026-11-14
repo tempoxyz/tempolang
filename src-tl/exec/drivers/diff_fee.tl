@@ -36,7 +36,7 @@ fn df_sel(data: u64, n: u64) -> u64 {
 }
 
 fn dp_fee_before() -> u64 {
-    if dp_tempo == TEMPO_NONE {
+    if dp_tempo == Fork.None {
         return 0;
     }
     df_init();
@@ -102,7 +102,7 @@ fn df_resolve(maxw: u64) -> u64 {
     if to != 0 {
         let s = df_sel(tz_data, tz_dlen);
         let ok = s == 0xa9059cbb || s == 0x95777d59;
-        if gas_tempo < TEMPO_T7 && s == 0x940a4e45 {
+        if gas_tempo < Fork.T7 && s == 0x940a4e45 {
             ok = 1;
         }
         if ok {
@@ -123,7 +123,7 @@ fn df_resolve(maxw: u64) -> u64 {
     if dx == 1 {
         return 0;
     }
-    if gas_tempo < TEMPO_T13 || w_is_zero(maxw) {
+    if gas_tempo < Fork.T13 || w_is_zero(maxw) {
         hd_copy(hd_fee_token, hd_a_path, 20);
         return 0;
     }
@@ -147,7 +147,7 @@ fn df_resolve(maxw: u64) -> u64 {
 // The fee Transfer(payer, fee manager, actual) log handler.tl appends to
 // the receipt (hd_logs_build) after the tx's own logs.
 fn dp_fee_logs() -> u64 {
-    if dp_tempo == TEMPO_NONE {
+    if dp_tempo == Fork.None {
         return 0;
     }
     return hd_fee_log;

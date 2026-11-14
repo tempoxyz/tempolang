@@ -260,7 +260,7 @@ fn dx_sstore(k: u64, v: u64) -> u64 {
 
 // A struct's packed slot group store: before T4 the group is loaded first.
 fn dx_sstore_group(k: u64, v: u64) -> u64 {
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         let t = dx_alloc(32);
         let r = dx_sload(k, t);
         if r != NP_OK {
@@ -329,7 +329,7 @@ fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
         return r;
     }
     let s = np_flag;
-    if gas_tempo >= TEMPO_T2 && s == 0 {
+    if gas_tempo >= Fork.T2 && s == 0 {
         return dx_rev(E_POLICY_FORBIDS);
     }
     r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
@@ -451,7 +451,7 @@ fn dx_lvl_read(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
     }
     store64(lv + 8, dx_u);
     w_zero(lv + 32);
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         let k1 = dx_alloc(32);
         dx_add(k1, k, 1);
         r = dx_sload(k1, v);
@@ -475,7 +475,7 @@ fn dx_lvl_write(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         let k1 = dx_alloc(32);
         dx_add(k1, k, 1);
         let v1 = dx_alloc(32);
@@ -492,7 +492,7 @@ fn dx_lvl_delete(bk: u64, tb: u64, is_bid: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         let k1 = dx_alloc(32);
         dx_add(k1, k, 1);
         return dx_sstore(k1, z);
@@ -684,7 +684,7 @@ fn dx_oslot_i(base: u64, i: u64) -> u64 {
 // version byte (offset 31) into dx_u; before T8 Legacy without a load.
 fn dx_oversion(base: u64, v: u64) -> u64 {
     hd_zero(v, 32);
-    if gas_tempo < TEMPO_T8 {
+    if gas_tempo < Fork.T8 {
         dx_u = 0;
         return NP_OK;
     }
@@ -903,7 +903,7 @@ fn dx_owrite(o: u64, book_id: u64) -> u64 {
     let id = load64(o);
     let base = dx_oslot(id);
     let a = dx_w();
-    if gas_tempo < TEMPO_T8 {
+    if gas_tempo < Fork.T8 {
         let v0 = dx_k64(id);
         let r0 = dx_sstore_group(base, v0);
         if r0 != NP_OK {
@@ -1136,7 +1136,7 @@ fn dx_preserve() -> u64 {
     if ms != NP_OK {
         return ms;
     }
-    if gas_tempo < TEMPO_T7 {
+    if gas_tempo < Fork.T7 {
         return NP_OK;
     }
     let r = dx_cred_tload();
@@ -1220,7 +1220,7 @@ fn dx_cslot(user20: u64) -> u64 {
 
 // credit_dex_storage_slots(user, slots).
 fn dx_credit_slots(user20: u64, slots: u64) -> u64 {
-    if slots == 0 || gas_tempo < TEMPO_T7 {
+    if slots == 0 || gas_tempo < Fork.T7 {
         return NP_OK;
     }
     let v = dx_alloc(32);
@@ -1253,7 +1253,7 @@ fn dx_credit_slots(user20: u64, slots: u64) -> u64 {
 
 // track_minted_credits(DEX, delete order) -> minted into dx_u (0 before T7).
 fn dx_delete_tracked(id: u64) -> u64 {
-    if gas_tempo < TEMPO_T7 {
+    if gas_tempo < Fork.T7 {
         dx_u = 0;
         return dx_odelete(id);
     }
@@ -1675,7 +1675,7 @@ fn dx_transfer(tok20: u64, to20: u64, amt: u64) -> u64 {
 // (implicit approval list), before transfer_from with the DEX as spender.
 fn dx_transfer_from(tok20: u64, from20: u64, amt: u64) -> u64 {
     let r = 0;
-    if gas_tempo >= TEMPO_T5 {
+    if gas_tempo >= Fork.T5 {
         r = np_t20_transfer(tok20, from20, 0, dx_a, amt, 0, 0);
     } else {
         r = np_t20_transfer(tok20, from20, dx_a, dx_a, amt, 0, 0);
@@ -1696,7 +1696,7 @@ fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
         return r;
     }
     if w_lt(ub, amt) == 0 {
-        if check_pause && gas_tempo >= TEMPO_T4 {
+        if check_pause && gas_tempo >= Fork.T4 {
             r = dx_not_paused(tok20);
             if r != NP_OK {
                 return r;
@@ -1750,7 +1750,7 @@ fn dx_commit(o: u64, charge: u64) -> u64 {
             return r;
         }
     } else {
-        if gas_tempo >= TEMPO_T8 {
+        if gas_tempo >= Fork.T8 {
             r = dx_ofield_write64(prev_tail, 2, id);
         } else {
             let po = dx_order_new();
@@ -1767,7 +1767,7 @@ fn dx_commit(o: u64, charge: u64) -> u64 {
         store64(o + 192, prev_tail);
         store64(lv + 8, id);
     }
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         w_add(lv + 32, lv + 32, o + 160);
         if dx_fits128(lv + 32) == 0 {
             return dx_overflow();
@@ -1777,10 +1777,10 @@ fn dx_commit(o: u64, charge: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if charge && gas_tempo >= TEMPO_T7 {
+    if charge && gas_tempo >= Fork.T7 {
         return dx_owrite_spending(o, book_id);
     }
-    if charge == 0 && gas_tempo >= TEMPO_T8 {
+    if charge == 0 && gas_tempo >= Fork.T8 {
         r = dx_rewrite_tracked(o, book_id);
         if r != NP_OK {
             return r;
@@ -1901,7 +1901,7 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
         if (ftb - DX_MIN_TB) % 10 != 0 {
             return dx_rev(DXE_INVALID_FLIP);
         }
-        if (ftb == tb && gas_tempo < TEMPO_T5) || (is_bid && ftb < tb) || (is_bid == 0 && ftb > tb) {
+        if (ftb == tb && gas_tempo < Fork.T5) || (is_bid && ftb < tb) || (is_bid == 0 && ftb > tb) {
             return dx_rev(DXE_INVALID_FLIP);
         }
     }
@@ -1921,7 +1921,7 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
     if r != NP_OK {
         return r;
     }
-    if gas_tempo >= TEMPO_T4 {
+    if gas_tempo >= Fork.T4 {
         r = dx_not_paused(non20);
         if r != NP_OK {
             return r;
@@ -1932,7 +1932,7 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
         if r != NP_OK {
             return r;
         }
-        if gas_tempo >= TEMPO_T4 {
+        if gas_tempo >= Fork.T4 {
             r = dx_not_paused(esc20);
             if r != NP_OK {
                 return r;
@@ -1958,7 +1958,7 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
         return r;
     }
     let id = dx_u;
-    if is_flip && gas_tempo >= TEMPO_T1C {
+    if is_flip && gas_tempo >= Fork.T1C {
         r = dx_set_next_id(id + 1);
     } else {
         r = dx_next_id();
@@ -2040,7 +2040,7 @@ fn dx_create_pair(base20: u64) -> u64 {
     let lk = dx_k64(DX_KEYS);
     let lv = dx_alloc(32);
     let book_id = 0;
-    if gas_tempo >= TEMPO_T8 {
+    if gas_tempo >= Fork.T8 {
         r = dx_sload(lk, lv);
         if r != NP_OK {
             return r;
@@ -2124,7 +2124,7 @@ fn dx_partial_fill(bk: u64, o: u64, lv: u64, fill: u64, taker20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         if w_lt(lv + 32, fill) {
             return dx_overflow();
         }
@@ -2222,7 +2222,7 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
     let keep = 0;
     if load64(o + 24) {
         let fr = 0;
-        if gas_tempo >= TEMPO_T5 {
+        if gas_tempo >= Fork.T5 {
             let snap = jr_n;
             fr = dx_flip_in_place(o, b2, b2 + 32);
             if fr != NP_OK {
@@ -2235,14 +2235,14 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
         // place_flip's OutOfGas is swallowed like a business error (its
         // checkpoint reverted; the failed charge spent nothing, as
         // deduct_gas) and the fill goes on
-        if fr == NP_UNS || (fr == NP_OOG && gas_tempo >= TEMPO_T1A) {
+        if fr == NP_UNS || (fr == NP_OOG && gas_tempo >= Fork.T1A) {
             return fr;
         }
         if fr != NP_OK {
-            if dx_panic && gas_tempo >= TEMPO_T1A {
+            if dx_panic && gas_tempo >= Fork.T1A {
                 return fr;
             }
-            if gas_tempo >= TEMPO_T5 {
+            if gas_tempo >= Fork.T5 {
                 let sel = 0;
                 if np_out_len >= 4 {
                     sel = np_be(np_out, 4);
@@ -2255,7 +2255,7 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
                     return r;
                 }
             }
-        } else if gas_tempo >= TEMPO_T5 {
+        } else if gas_tempo >= Fork.T5 {
             keep = 1;
         }
     }
@@ -2315,7 +2315,7 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
     store64(lv, next);
     // orders[next].prev().delete() under track_minted_credits.
     let before = 0;
-    if gas_tempo >= TEMPO_T7 {
+    if gas_tempo >= Fork.T7 {
         r = dx_cred_bal();
         if r != NP_OK {
             return r;
@@ -2327,7 +2327,7 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
         return r;
     }
     let minted = 0;
-    if gas_tempo >= TEMPO_T7 {
+    if gas_tempo >= Fork.T7 {
         r = dx_cred_bal();
         if r != NP_OK {
             return r;
@@ -2337,7 +2337,7 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
         }
         minted = dx_u - before;
     }
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         if w_lt(lv + 32, fill) {
             return dx_overflow();
         }
@@ -2373,7 +2373,7 @@ fn dx_place_inner_flip(o: u64, base20: u64, quote20: u64) -> u64 {
     r = dx_place_inner(o + 64, base20, q, key, o + 128, load64(o + 8) == 0, load64(o + 32), 1, load64(o + 16), 1);
     // place_flip's checkpoint (StorageCtx::checkpoint) is a no-op before
     // T1C: a failure that fill_order swallows keeps the writes made so far
-    if r != NP_OK && gas_tempo >= TEMPO_T1C {
+    if r != NP_OK && gas_tempo >= Fork.T1C {
         jr_revert(snap);
     }
     return r;
@@ -2475,7 +2475,7 @@ fn dx_build_route(p: u64, n: u64) -> u64 {
             return dx_rev(E_INVALID_TOKEN_T20);
         }
         let r = 0;
-        if gas_tempo >= TEMPO_T3 {
+        if gas_tempo >= Fork.T3 {
             r = dx_not_paused(tin);
             if r != NP_OK {
                 return r;
@@ -2730,7 +2730,7 @@ fn dx_next_after(bk: u64, o: u64, is_bid: u64) -> u64 {
 }
 
 fn dx_quote_walk(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) -> u64 {
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         return dx_quote_tick(out, key32, is_bid, amount, exact_in);
     }
     let bk = dx_book_new(key32);
@@ -2864,7 +2864,7 @@ fn dx_cancel_active(o: u64) -> u64 {
         store64(lv + 8, prev);
     }
     let changed = 1;
-    if gas_tempo >= TEMPO_T12 {
+    if gas_tempo >= Fork.T12 {
         changed = prev == 0 || next == 0;
     } else {
         if w_lt(lv + 32, o + 160) {
@@ -2941,7 +2941,7 @@ fn dx_cancel_active(o: u64) -> u64 {
 fn dx_unlink(id: u64, f: u64, x: u64) -> u64 {
     let before = 0;
     let r = 0;
-    if gas_tempo >= TEMPO_T7 {
+    if gas_tempo >= Fork.T7 {
         r = dx_cred_bal();
         if r != NP_OK {
             return r;
@@ -2952,7 +2952,7 @@ fn dx_unlink(id: u64, f: u64, x: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo < TEMPO_T7 {
+    if gas_tempo < Fork.T7 {
         return NP_OK;
     }
     r = dx_cred_bal();
@@ -3023,7 +3023,7 @@ fn dx_withdraw(user20: u64, tok20: u64, amt: u64) -> u64 {
 // uint128 argument i into w; 0 when the word is not a valid uint128.
 fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
-    if gas_tempo < TEMPO_T11 {
+    if gas_tempo < Fork.T11 {
         w_from_be(w, p, 16, 16);               // lax decoding: the low 16 bytes
         return 1;
     }
@@ -3038,7 +3038,7 @@ fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
 fn dx_arg_i16(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     let hi = load8(p + 30);
-    if gas_tempo < TEMPO_T11 {
+    if gas_tempo < Fork.T11 {
         dx_u = ((hi << 8) | load8(p + 31)) ^ 0x8000;   // lax: the low 2 bytes
         return 1;
     }
@@ -3059,7 +3059,7 @@ fn dx_arg_i16(inp: u64, i: u64) -> u64 {
 
 fn dx_arg_bool(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
-    if gas_tempo < TEMPO_T11 {
+    if gas_tempo < Fork.T11 {
         dx_has = hd_iszero(p, 32) == 0;          // lax: any nonzero word is true
         return 1;
     }
@@ -3101,7 +3101,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        if gas_tempo >= TEMPO_T1 {
+        if gas_tempo >= Fork.T1 {
             return np_rev_empty();
         }
         return NP_OOG;
@@ -3271,7 +3271,7 @@ fn dx_view_level(base20: u64, tb: u64, is_bid: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo >= TEMPO_T12 {
+    if gas_tempo >= Fork.T12 {
         w_zero(lv + 32);
         let id = load64(lv);
         let o = dx_order_new();
@@ -3403,7 +3403,7 @@ fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
     if r == NP_REV && np_out_len >= 4 {
         let sel = np_be(np_out, 4);
         let lookup = 0;
-        if gas_tempo >= TEMPO_T2 {
+        if gas_tempo >= Fork.T2 {
             lookup = sel == 0x720caa4f || sel == 0xcb9f942f;
         } else if sel == 0x4e487b71 && np_out_len >= 36 {
             lookup = hd_iszero(np_out + 4, 31) && load8(np_out + 35) == 0x11;
@@ -3442,7 +3442,7 @@ fn dx_cancel_stale(id: u64) -> u64 {
         return r;
     }
     let ok = np_flag;
-    if ok && gas_tempo >= TEMPO_T4 {
+    if ok && gas_tempo >= Fork.T4 {
         r = dx_auth_token(tout, o + 64, NP_ROLE_RECIPIENT);
         if r != NP_OK {
             return r;
@@ -3463,7 +3463,7 @@ fn dx_cancel_stale(id: u64) -> u64 {
 // uint32 argument into dx_u; 0 when invalid.
 fn dx_arg_u32(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
-    if gas_tempo < TEMPO_T11 {
+    if gas_tempo < Fork.T11 {
         dx_u = np_be(p + 28, 4);                 // lax: the low 4 bytes
         return 1;
     }
@@ -3504,7 +3504,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             return np_rev_empty();
         }
         let tb = dx_u;
-        if gas_tempo >= TEMPO_T2 {
+        if gas_tempo >= Fork.T2 {
             // tick % 10 != 0 (sign-independent)
             let t = tb;
             if t < 32768 {
@@ -3533,7 +3533,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             return dx_rev_tick(DXE_TICK_OOB, tv ^ 0x8000);
         }
         let tb2 = price - 67232;
-        if gas_tempo >= TEMPO_T2 && (tb2 - DX_MIN_TB) % 10 != 0 {
+        if gas_tempo >= Fork.T2 && (tb2 - DX_MIN_TB) % 10 != 0 {
             return dx_rev(DXE_INVALID_TICK);
         }
         return dx_ret_tick(tb2);
@@ -3578,7 +3578,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x4d65338b {
         // storageCredits(user), T7+
-        if gas_tempo < TEMPO_T7 {
+        if gas_tempo < Fork.T7 {
             return dx_unknown(sel);
         }
         if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
@@ -3593,7 +3593,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x61285475 || sel == 0x3c047a7a || sel == 0xaecbd005 {
         // bookIndexForKey(bytes32) / bookKeyForIndex(uint32) / setBookIndex(uint32), T8+
-        if gas_tempo < TEMPO_T8 {
+        if gas_tempo < Fork.T8 {
             return dx_unknown(sel);
         }
         if sel == 0x61285475 {
