@@ -410,7 +410,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
             recover_sender(t, e);
         }
         mem_copy(e + 64, e, 20);
-        if po[t] == TX_TEMPO && pp[fld(pv[t], T_FEE_PAYER)] == 1 {
+        if TxType(po[t]) == TxType.Tempo && pp[fld(pv[t], T_FEE_PAYER)] == 1 {
             if tx_fee_payer_hash(t, e, rs_tmp) == 0 {
                 secp256k1_recover(rs_tmp, sh_recid, sh_r, sh_s, e + 64);
             }
@@ -927,20 +927,20 @@ fn rpc_block_json(full: u64) -> u64 {
 
 // Field positions per type: gas price (legacy, 0x1) or max fee, priority
 // fee (99: none), to (99: the first call's), nonce.
-fn rpc_f_price(ty: u64) -> u64 {
-    if ty == TX_LEGACY { return 1; }
-    if ty == TX_2930 { return 2; }
-    if ty == TX_TEMPO { return 2; }
+fn rpc_f_price(ty: TxType) -> u64 {
+    if ty == TxType.Legacy { return 1; }
+    if ty == TxType.Eip2930 { return 2; }
+    if ty == TxType.Tempo { return 2; }
     return 3;
 }
-fn rpc_f_prio(ty: u64) -> u64 {
-    if ty == TX_LEGACY || ty == TX_2930 { return 99; }
-    if ty == TX_TEMPO { return 1; }
+fn rpc_f_prio(ty: TxType) -> u64 {
+    if ty == TxType.Legacy || ty == TxType.Eip2930 { return 99; }
+    if ty == TxType.Tempo { return 1; }
     return 2;
 }
-fn rpc_f_nonce(ty: u64) -> u64 {
-    if ty == TX_LEGACY { return 0; }
-    if ty == TX_TEMPO { return 7; }
+fn rpc_f_nonce(ty: TxType) -> u64 {
+    if ty == TxType.Legacy { return 0; }
+    if ty == TxType.Tempo { return 7; }
     return 1;
 }
 
@@ -961,7 +961,7 @@ fn rpc_su64(f: u64) -> u64 {
 // Effective gas price of tx slot t at base fee bf (reth's
 // effective_gas_price): the gas price, or min(max fee, bf + priority).
 fn rpc_eff_price(t: u64, bf: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let s = pv[t];
     let mf = rpc_su64(fld(s, rpc_f_price(ty)));
     let fp = rpc_f_prio(ty);
@@ -980,17 +980,17 @@ fn rpc_eff_price(t: u64, bf: u64) -> u64 {
 
 // "to" of tx slot t into out20: 1 when it has one, 0 for a create.
 fn rpc_tx_to(t: u64, out20: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let s = pv[t];
     let f = 99;
-    if ty == TX_LEGACY { f = 3; }
-    if ty == TX_2930 { f = 4; }
-    if ty == TX_1559 || ty == TX_7702 { f = 5; }
-    if ty == TX_7702 {
+    if ty == TxType.Legacy { f = 3; }
+    if ty == TxType.Eip2930 { f = 4; }
+    if ty == TxType.Eip1559 || ty == TxType.Eip7702 { f = 5; }
+    if ty == TxType.Eip7702 {
         mem_copy(out20, po[fld(s, 5)], 20);
         return 1;
     }
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         let calls = fld(s, 4);
         if pl[calls] == 0 {
             return 0;
@@ -1139,7 +1139,7 @@ fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
         enc_init();
         let ls = enc_list_begin();
         enc_str(e, 20);
-        enc_u64(pv[fld(pv[t], rpc_f_nonce(po[t]))]);
+        enc_u64(pv[fld(pv[t], rpc_f_nonce(TxType(po[t])))]);
         enc_list_end(ls);
         keccak256(wb, wp, rs_tmp);
         rj_hex(rs_tmp + 12, 20);

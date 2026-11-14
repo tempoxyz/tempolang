@@ -46,14 +46,14 @@ fn enc_range(s: u64, from: u64, to: u64) -> u64 {
 }
 
 // Fields before the signature in each typed tx's list.
-fn unsigned_n(ty: u64) -> u64 {
-    if ty == TX_2930 {
+fn unsigned_n(ty: TxType) -> u64 {
+    if ty == TxType.Eip2930 {
         return 8;
     }
-    if ty == TX_1559 {
+    if ty == TxType.Eip1559 {
         return 9;
     }
-    if ty == TX_7702 {
+    if ty == TxType.Eip7702 {
         return 10;
     }
     return 6;
@@ -87,11 +87,11 @@ fn enc_tempo_fields(s: u64, skip_fee_token: u64, fp_mode: u64, a: u64) -> u64 {
 // (secp256k1 types; for 0x76 r/s come from sig_parse).
 fn tx_sighash(t: u64, out: u64) -> u64 {
     sh_init();
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let s = pv[t];
     enc_init();
     sh_chain = 0;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         let v = pv[fld(s, 6)];
         let b = enc_list_begin();
         enc_range(s, 0, 6);
@@ -109,8 +109,8 @@ fn tx_sighash(t: u64, out: u64) -> u64 {
         enc_list_end(b);
         pad32(fld(s, 7), sh_r);
         pad32(fld(s, 8), sh_s);
-    } else if ty == TX_TEMPO {
-        enc_byte(TX_TEMPO);
+    } else if ty == TxType.Tempo {
+        enc_byte(TxType.Tempo);
         enc_tempo_fields(s, pp[fld(s, T_FEE_PAYER)], 0, 0);
     } else {
         let n = unsigned_n(ty);
@@ -132,7 +132,7 @@ fn tx_sighash(t: u64, out: u64) -> u64 {
 fn tx_fee_payer_hash(t: u64, sender: u64, out: u64) -> u64 {
     sh_init();
     let s = pv[t];
-    if po[t] != TX_TEMPO || pp[fld(s, T_FEE_PAYER)] == 0 {
+    if TxType(po[t]) != TxType.Tempo || pp[fld(s, T_FEE_PAYER)] == 0 {
         return 1;
     }
     enc_init();
@@ -306,7 +306,7 @@ fn recover_sender(t: u64, out20: u64) -> u64 {
     if sh_hash == 0 {
         sh_hash = arena_alloc(32);
     }
-    if po[t] == TX_LEGACY && pl[fld(pv[t], 7)] == 0 && pl[fld(pv[t], 8)] == 0 {
+    if TxType(po[t]) == TxType.Legacy && pl[fld(pv[t], 7)] == 0 && pl[fld(pv[t], 8)] == 0 {
         // The system signature (below) recovers without its signing hash:
         // only v's parity matters, as tx_sighash derives it.
         let v = pv[fld(pv[t], 6)];
@@ -330,7 +330,7 @@ fn recover_sender(t: u64, out20: u64) -> u64 {
     if e != 0 {
         return e;
     }
-    if po[t] == TX_LEGACY && pl[fld(pv[t], 7)] == 0 && pl[fld(pv[t], 8)] == 0 && sh_recid == 0 {
+    if TxType(po[t]) == TxType.Legacy && pl[fld(pv[t], 7)] == 0 && pl[fld(pv[t], 8)] == 0 && sh_recid == 0 {
         // envelope.rs: TEMPO_SYSTEM_TX_SIGNATURE (r = s = 0, even parity)
         // recovers to TEMPO_SYSTEM_TX_SENDER, the zero address.
         let i = 0;
@@ -340,7 +340,7 @@ fn recover_sender(t: u64, out20: u64) -> u64 {
         }
         return 0;
     }
-    if po[t] != TX_TEMPO {
+    if TxType(po[t]) != TxType.Tempo {
         return secp256k1_recover(sh_hash, sh_recid, sh_r, sh_s, out20);
     }
     let f = fld(pv[t], T_SIG);

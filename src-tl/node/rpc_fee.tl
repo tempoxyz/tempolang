@@ -813,8 +813,8 @@ fn m_raw_receipts() -> u64 {
             imp_logs_bloom(rs_bloom, lp, lp + ln);
         }
         enc_init();
-        let ty = po[rpc_tx_slot(k)];
-        if ty != TX_LEGACY {
+        let ty = TxType(po[rpc_tx_slot(k)]);
+        if ty != TxType.Legacy {
             enc_byte(ty);
         }
         let ls = enc_list_begin();
