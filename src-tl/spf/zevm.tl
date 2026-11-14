@@ -46,7 +46,7 @@ var zv_gas_limit: u64;
 var zv_beneficiary: u64;              // 20 bytes
 var zv_zero32: u64;
 var zv_spec: u64;                     // TempoHardfork index (0 Genesis .. 18 T14)
-var zv_tempo: u64;                    // gas.tl TEMPO_x
+var zv_tempo: Fork;                   // gas.tl Fork
 var zv_chain_id: u64;
 var zv_prague: u64;
 var zv_cancun: u64;
@@ -167,11 +167,11 @@ fn zv_tempo_hardfork_at(t: u64) -> u64 {
 
 // gas.tl's Tempo fork for a TempoHardfork index: the same numbering from T0;
 // Genesis runs T0's rules (as the node adapter).
-fn zv_tempo_of(i: u64) -> u64 {
+fn zv_tempo_of(i: u64) -> Fork {
     if i == 0 {
-        return TEMPO_T0;
+        return Fork.T0;
     }
-    return i;
+    return Fork(i);
 }
 
 // ---- results ----
@@ -644,7 +644,7 @@ fn zevm_execute_block(bi: u64, ph: u64) -> u64 {
         if zv_logs_have_withdrawal_request() {
             return zv_fail(SE_BlockPostExecution);
         }
-        if zv_tempo >= TEMPO_T13 && zv_logs_have_processed_deposit() {
+        if zv_tempo >= Fork.T13 && zv_logs_have_processed_deposit() {
             return zv_fail(SE_BlockPostExecution);
         }
     }

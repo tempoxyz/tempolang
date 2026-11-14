@@ -37,7 +37,7 @@ fn zp_tw(k: u64) -> u64 {
 
 // AuthRole::sender() etc. (pre-T2: Transfer).
 fn zp_role(r: u64) -> u64 {
-    if gas_tempo >= TEMPO_T2 {
+    if gas_tempo >= Fork.T2 {
         return r;
     }
     return ZP_ROLE_TRANSFER;
@@ -66,7 +66,7 @@ fn zp_set_token_policy(token: u64, policy: u64) -> u64 {
     let s = zp_tw(0);
     zc_map64(s, token, 4);
     let v = zp_tw(1);
-    if gas_tempo >= TEMPO_T4 {
+    if gas_tempo >= Fork.T4 {
         w_zero(v);
     } else {
         let r = zs_sload(zp_reg, s, v);
@@ -116,7 +116,7 @@ fn zp_policy_data(id: u64) -> u64 {
     let a = zp_tw(6);
     zc_extract(a, v, 1, 20);
     zp_pdefault = zp_ptype == 0 && w_is_zero(a);
-    if gas_tempo >= TEMPO_T2 && zp_pdefault {
+    if gas_tempo >= Fork.T2 && zp_pdefault {
         let cnt = zp_tw(7);
         let r2 = zp_counter(cnt);
         if r2 != 0 {
@@ -131,7 +131,7 @@ fn zp_policy_data(id: u64) -> u64 {
 
 // PolicyData::policy_type() validity: 0 ok (zp_ptype in 0..2), else error.
 fn zp_check_type() -> u64 {
-    let t2 = gas_tempo >= TEMPO_T2;
+    let t2 = gas_tempo >= Fork.T2;
     if zp_ptype <= 2 && (t2 || zp_ptype < 2) {
         return 0;
     }
@@ -188,7 +188,7 @@ fn zp_simple(id: u64, user: u64) -> u64 {
 
 // is_authorized_as(policy_id, user, role); result in zp_res.
 fn zp_is_authorized_as(id: u64, user: u64, role: u64) -> u64 {
-    if gas_tempo >= TEMPO_T6 && zc_addr_eq3(user, 0xB10C0000, 0, 0) {
+    if gas_tempo >= Fork.T6 && zc_addr_eq3(user, 0xB10C0000, 0, 0) {
         zp_res = 1;
         return 0;
     }
@@ -230,7 +230,7 @@ fn zp_is_authorized_as(id: u64, user: u64, role: u64) -> u64 {
             return r3;
         }
         let sa = zp_res;
-        if gas_tempo >= TEMPO_T2 && sa == 0 {
+        if gas_tempo >= Fork.T2 && sa == 0 {
             zp_res = 0;
             return 0;
         }
@@ -350,7 +350,7 @@ var zp_virtual: u64;
 fn zp_resolve(d: u64, to: u64) -> u64 {
     zp_virtual = 0;
     w_copy(d, to);
-    if gas_tempo < TEMPO_T3 {
+    if gas_tempo < Fork.T3 {
         return 0;
     }
     // bytes 4..14 == 0xFD * 10: limb1 (bytes 4..11) all FD, limb0 top 2 bytes (12, 13) FD.

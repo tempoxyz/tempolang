@@ -174,7 +174,7 @@ fn ch_desc_ok(inp: u64) -> u64 {
 // A uint96 argument word: upper 20 bytes zero (from T11; before it the
 // word was truncated by ch_canon).
 fn ch_u96_ok(inp: u64, i: u64) -> u64 {
-    if gas_tempo < TEMPO_T11 {
+    if gas_tempo < Fork.T11 {
         return 1;
     }
     return hd_iszero(np_arg(inp, i), 20);
@@ -216,7 +216,7 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
         nw = 2;
         um = 0x02;
     }
-    if nw == 0 || gas_tempo >= TEMPO_T11 || n < 4 + 32 * nw {
+    if nw == 0 || gas_tempo >= Fork.T11 || n < 4 + 32 * nw {
         return inp;
     }
     ch_cin_once();
@@ -288,7 +288,7 @@ fn ch_fits96(w: u64) -> u64 {
 
 // preserve_storage_credits(self) (T7+).
 fn ch_preserve() -> u64 {
-    if gas_tempo < TEMPO_T7 {
+    if gas_tempo < Fork.T7 {
         return NP_OK;
     }
     return ch_credit_mode(ch_a, 1, 0);
@@ -314,7 +314,7 @@ fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
         return r;
     }
     let s = np_flag;
-    if gas_tempo >= TEMPO_T2 && s == 0 {
+    if gas_tempo >= Fork.T2 && s == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
@@ -558,7 +558,7 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
 fn ch_delete(payer20: u64) -> u64 {
     let z = ch_bw(30);
     hd_zero(z, 32);
-    if gas_tempo < TEMPO_T7 {
+    if gas_tempo < Fork.T7 {
         return np_sstore(ch_a, ch_sk, z);
     }
     let r = ch_credit_balance(ch_a);
@@ -673,7 +673,7 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
             return r;
         }
         let payee = ch_target(ch_payee(inp));
-        if gas_tempo >= TEMPO_T12 {
+        if gas_tempo >= Fork.T12 {
             r = ch_xfer_auth(tok, caller20, payee);
             if r != NP_OK {
                 return r;
@@ -794,7 +794,7 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let payer = ch_payer(inp);
     let payee = ch_payee(inp);
-    if gas_tempo >= TEMPO_T12 {
+    if gas_tempo >= Fork.T12 {
         r = ch_payout(tok, payee, delta, ch_rps(payer), payer);
         if r != NP_OK {
             return r;
@@ -864,7 +864,7 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
     let tok = ch_token(inp);
     let payer = ch_payer(inp);
     let payee = ch_payee(inp);
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         r = ch_delete(payer);
         if r != NP_OK {
             return r;
@@ -943,7 +943,7 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
     ch_settled(set);
     let refund = np_tw(55);
     w_sub(refund, dep, set);
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         r = ch_delete(payer);
         if r != NP_OK {
             return r;
@@ -1006,7 +1006,7 @@ var ch_ow: u64;          // 7 id words (224) + event data (192)
 
 // write_channel_state_spending_credit(payer, ch_id slot ch_sk, ch_st).
 fn ch_write_spending(payer20: u64) -> u64 {
-    if gas_tempo < TEMPO_T7 {
+    if gas_tempo < Fork.T7 {
         return np_sstore(ch_a, ch_sk, ch_st);
     }
     let k = ch_bw(18);
@@ -1151,7 +1151,7 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
         return r;
     }
     let pt = ch_target(payee);
-    if gas_tempo >= TEMPO_T12 {
+    if gas_tempo >= Fork.T12 {
         r = ch_xfer_auth(tok, caller20, pt);
         if r != NP_OK {
             return r;
@@ -1190,7 +1190,7 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
     }
     hd_zero(ch_st, 32);
     ch_put96(8, dep);
-    if gas_tempo >= TEMPO_T12 {
+    if gas_tempo >= Fork.T12 {
         store8(ch_st + 3, 1);
     }
     r = ch_write_spending(caller20);
@@ -1316,7 +1316,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 320;
         return NP_OK;
     }
-    if sel == 0x4d65338b && gas_tempo >= TEMPO_T7 {
+    if sel == 0x4d65338b && gas_tempo >= Fork.T7 {
         // storageCredits(address)
         if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
             return np_rev_empty();

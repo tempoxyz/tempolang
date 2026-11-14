@@ -9,7 +9,7 @@
 //   acct <addr40> <nonce dec> <balance 0x> <codehash64>   (live, address order)
 //   slot <addr40> <key 0x> <value 0x>                     (non-zero, key order)
 //   end
-// Tempo forks (Genesis, T0..T15) run as Osaka with tx_set_tempo(TEMPO_x).
+// Tempo forks (Genesis, T0..T15) run as Osaka with tx_set_tempo(Fork).
 // dp_emit_case zeroes the fees of Tempo-fork cases (base fee, gas price, max
 // fees): Tempo charges fees in TIP-20 tokens, which state tests do not set up
 // and the exec build's fee seam (tempo_tx_pre/post) does not settle. Fee mode
@@ -57,7 +57,7 @@ var dp_blen: u64;
 @range(140737488355328) var dp_env: u64;          // ENV_N words
 var dp_lastj: u64;
 var dp_fork: u64;
-var dp_tempo: u64;        // TEMPO_x of the case (TEMPO_NONE on Ethereum forks)
+var dp_tempo: Fork;       // the Fork of the case (Fork.None on Ethereum forks)
 var dp_ls: u64;           // label bytes of the current case
 var dp_ll: u64;
 var dp_kw: u64;           // scratch words for dumps
@@ -582,7 +582,7 @@ fn dp_bytes(t: u64) -> u64 {
         i = i + 1;
     }
     dp_fork = FORK_CANCUN;
-    dp_tempo = 0;
+    dp_tempo = Fork.None;
     // label: the line after "case "
     dp_ls = ls;
     dp_ll = 0;
@@ -595,7 +595,7 @@ fn dp_bytes(t: u64) -> u64 {
 
 fn dp_set_fork() -> u64 {
     let id = dp_id(1);
-    dp_tempo = 0;
+    dp_tempo = Fork.None;
     if id == DP_CANCUN + 1 {
         dp_fork = FORK_CANCUN;
     } else if id == DP_PRAGUE + 1 {
@@ -610,10 +610,10 @@ fn dp_set_fork() -> u64 {
     return 0;
 }
 
-// TEMPO_x (gas.tl) for a fork name: T0, T1, T1A..T1C, T2..T15; Genesis runs as T0.
-fn dp_tempo_id(p: u64, n: u64) -> u64 {
+// Fork (gas.tl) for a fork name: T0, T1, T1A..T1C, T2..T15; Genesis runs as T0.
+fn dp_tempo_id(p: u64, n: u64) -> Fork {
     if n == 0 || load8(p) != 'T' {
-        return TEMPO_T0;
+        return Fork.T0;
     }
     let v = 0;
     let i = 1;
@@ -622,15 +622,15 @@ fn dp_tempo_id(p: u64, n: u64) -> u64 {
         i = i + 1;
     }
     if v == 0 {
-        return TEMPO_T0;
+        return Fork.T0;
     }
     if v == 1 {
         if i < n {
-            return TEMPO_T1 + load8(p + i) - 'A' + 1;
+            return Fork(Fork.T1 + load8(p + i) - 'A' + 1);
         }
-        return TEMPO_T1;
+        return Fork.T1;
     }
-    return TEMPO_T2 + v - 2;
+    return Fork(Fork.T2 + v - 2);
 }
 
 fn dp_txset(f: u64, w: u64) -> u64 {
