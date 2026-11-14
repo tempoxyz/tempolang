@@ -27,6 +27,9 @@
 # env: MIXNET (registry and data, default ~/mixnet/net), VALS (default
 #      "tempo tempo tempo tl tl zempo zempo"), FOLS (default "tempo tl zempo"),
 #      FBASE (default 11000), TEMPO_BIN (default ~/devnet/bin/tempo),
+#      TEMPO_BLOCK_MS (tempo validators' --consensus.target-block-time in
+#      ms; default tempo's own, 550), RECW, SPEC, BUILD_MS (each full-state
+#      tl validator's, scripts/node-devnet/tl-validator-full.sh),
 #      TL_VAL (full or stub; default full when this tree has
 #      scripts/node-devnet/tl-validator-full.sh), TL_VAL_BIN (a prebuilt
 #      full-state validator; a BIN set in the environment is ignored),
@@ -96,20 +99,20 @@ for d in $SLOTS; do
  --port $((p + 1)) --discovery.port $((p + 1)) --discovery.v5.port $((p + 4)) --p2p-secret-key $d/enode.key --authrpc.port $((p + 3)) \
  --http --http.addr 127.0.0.1 --http.port $((p + 5)) --http.api admin,eth,net,web3,debug,txpool,consensus \
  --ws --ws.addr 127.0.0.1 --ws.port $((p + 6)) --ws.api eth,net,web3,consensus --rpc.eth-proof-window 1000000 \
- --consensus.use-local-defaults --consensus.bypass-ip-check --tempo.bootnodes-endpoint none"
+ --consensus.use-local-defaults --consensus.bypass-ip-check --tempo.bootnodes-endpoint none${TEMPO_BLOCK_MS:+ --consensus.target-block-time ${TEMPO_BLOCK_MS}ms}"
     "$N" add "$nm" tempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - "$cmd" > /dev/null
     RPCS="$RPCS${RPCS:+,}http://127.0.0.1:$((p + 5))"
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
   tl)
     [ -n "$RPC0" ] || { echo "up.sh: a tl validator needs a tempo validator in an earlier slot" >&2; exit 2; }
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
     [ -n "$RPC0" ] || { echo "up.sh: tlfull needs a tempo validator in an earlier slot (its RPC)" >&2; exit 2; }
     gk=$(gkeys "$d"); dp=$(dpeers "$d")
-    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
+    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
       "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;

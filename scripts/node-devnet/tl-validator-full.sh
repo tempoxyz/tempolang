@@ -41,6 +41,12 @@
 #      turns pending go to those peers on commonware channel 6 and reach
 #      their pools; name only tempolang validators: a tempo validator
 #      drops a connection that sends on channel 6; default none),
+#      RECW (a number: "W <n>" on the node input, the validator's sender
+#      recovery workers for its mempool, 0 for none; default the
+#      validator's 2),
+#      SPEC ("P <n>": 2 speculative builds in a forked child, the default;
+#      1 between messages on the validator's thread; 0 none), BUILD_MS
+#      ("K <ms>": the build deadline, default 300; selection a third),
 #      DEVP2P (1: "D" lines, so the validator speaks devp2p eth/68 to tempo
 #      nodes: its node key is the slot's enode.key (created when missing),
 #      it listens on the slot's execution p2p port (consensus port + 1, the
@@ -141,6 +147,15 @@ if [ "$MEMPOOL" = 1 ] || [ "$MEMPOOL" = 2 ]; then
 fi
 if [ -n "${HTTP:-}" ]; then
   { echo "H $HTTP"; cat "$J.node"; } > "$J.node.h" && mv "$J.node.h" "$J.node"
+fi
+if [ -n "${SPEC:-}" ]; then
+  { echo "P $SPEC"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
+fi
+if [ -n "${BUILD_MS:-}" ]; then
+  { echo "K $BUILD_MS"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
+fi
+if [ -n "${RECW:-}" ]; then
+  { echo "W $RECW"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
 fi
 if [ -n "${GOSSIP:-}" ]; then
   { echo "$GOSSIP" | tr , '\n' | sed '/^$/d; s/^/G /'; cat "$J.node"; } > "$J.node.g" && mv "$J.node.g" "$J.node"

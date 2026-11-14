@@ -2865,6 +2865,31 @@ duplicates. At 4,000 the 32,768 ring overflowed with devp2p on (3,292 tx/s
 landed against 3,961 without); with 131,072 entries and devp2p on no
 entry was refused at 6,000-7,000.
 
+Pipelined building. What sets a mixed devnet's cadence: tempo v1.18.3
+paces its own proposals to --consensus.target-block-time (550 ms by
+default) less a learned network reservation (50 to 300 ms), so a tempo
+leader returns its block 250 to 500 ms into its view at any load; with 4
+of 7 views tempo's that alone holds the network near 2.6 blocks/s however
+fast the tl views are (TEMPO_BLOCK_MS in up.sh sets the flag for a
+devnet's tempo validators). A tl leader proposes as soon as the parent is
+notarized, then builds for up to 300 ms (VG_BUILD_MS). The next view's
+leader is drawn from the notarization's seed, so it is known only then:
+a speculative build on the verified parent (pr_spec) has to run on every
+validator for every view, and between messages it held back each
+validator's votes and verification for the length of the build. Now a
+forked child builds it (node/propose.tl pr_fork) and leaves the block and
+its overlay's write set (state_full ovl_dump: per changed account or slot,
+its key and new value) in a shared mapping; the leader waits for the child
+if it is still building, stores the block and seals the overlay from the
+write set (ovl_load) without executing it. The node input's "P 1" builds
+on the validator's thread instead, "P 0" not at all, "K <ms>" sets the
+build deadline. In tlnet (5 tl validators, CI) 26 of 108 blocks were
+proposed from 143 children, none lost, every digest agreeing. The bound
+that remains: a block's build on its leader and its verification on a
+quorum run one after the other on one core each, about 75 us a
+transaction each (exec_us_tx), and the child's head start is only the gap
+between this validator's verification of the parent and its notarization.
+
 Transaction gossip between tempolang validators. Each transaction a tl
 validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)
 is sent on commonware channel 6 to the peers its node input names ("G *"
