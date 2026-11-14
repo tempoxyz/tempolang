@@ -367,13 +367,13 @@ fn lbcast(from: u64, kind: u64, v: u64, parent: u64, b: u64) -> u64 {
 }
 
 // The vote's wire bytes must decode to the same vote.
-fn lcodec(kind: u64, v: u64, parent: u64, dig: u64, signer: u64) -> u64 {
+fn lcodec(kind: VoteKind, v: u64, parent: u64, dig: u64, signer: u64) -> u64 {
     let n = cw_encode_vote(lenc, kind, 0, v, parent, dig, signer, lgen, lgen);
     if cw_decode_vote(lenc, n) != 1 || cw_kind != kind || cw_view != v || cw_signer != signer || cw_epoch != 0 {
         lfail(7);
         return 0;
     }
-    if kind != CW_NULLIFY && (cw_parent != parent || sx_eq(cw_payload, dig, 32) == 0) {
+    if kind != VoteKind.Nullify && (cw_parent != parent || sx_eq(cw_payload, dig, 32) == 0) {
         lfail(7);
     }
     return 0;
@@ -383,11 +383,11 @@ fn lcodec(kind: u64, v: u64, parent: u64, dig: u64, signer: u64) -> u64 {
 fn lout(j: u64) -> u64 {
     let o = 0;
     while o < sx_ob_n fuel SX_OBMAX {
-        let kind = sx_ob_kind[o];
+        let kind = VoteKind(sx_ob_kind[o]);
         let v = sx_ob_view[o];
         let parent = sx_ob_parent[o];
         let b = 0;
-        if kind != SX_NULLIFY {
+        if kind != VoteKind.Nullify {
             b = lblk(sx_ob_dig + o * 32);
             lcodec(kind, v, parent, sx_ob_dig + o * 32, j);
         } else {
@@ -395,22 +395,22 @@ fn lout(j: u64) -> u64 {
         }
         if v < VCAP {
             let key = j * VCAP + v;
-            if kind != SX_NULLIFY && (b >= bl_n || bl_view[b] != v || bl_view[bl_parent[b]] != parent) {
+            if kind != VoteKind.Nullify && (b >= bl_n || bl_view[b] != v || bl_view[bl_parent[b]] != parent) {
                 lfail(2);
             } else if sx_ob_re[o] == 1 {
-                if kind == SX_NOTARIZE && g_notar[key] != b + 1 {
+                if kind == VoteKind.Notarize && g_notar[key] != b + 1 {
                     lfail(6);
-                } else if kind == SX_NULLIFY && g_null[key] != 1 {
+                } else if kind == VoteKind.Nullify && g_null[key] != 1 {
                     lfail(6);
-                } else if kind == SX_FINALIZE && g_fin[key] != b + 1 {
+                } else if kind == VoteKind.Finalize && g_fin[key] != b + 1 {
                     lfail(6);
                 }
-            } else if kind == SX_NOTARIZE {
+            } else if kind == VoteKind.Notarize {
                 if g_notar[key] != 0 && g_notar[key] != b + 1 {
                     lfail(1);
                 }
                 g_notar[key] = b + 1;
-            } else if kind == SX_NULLIFY {
+            } else if kind == VoteKind.Nullify {
                 if g_fin[key] != 0 {
                     lfail(3);
                 }
@@ -459,17 +459,17 @@ fn lcert_slot(j: u64, s: u64, all: u64) -> u64 {
         }
     }
     if sv_cnull[s] != 0 && (all == 1 || (have & 1) == 0) {
-        lbcast(j, 3 + SX_NULLIFY, v, 0, 0);
+        lbcast(j, 3 + VoteKind.Nullify, v, 0, 0);
         have = have | 1;
     }
     if sv_cnotar[s] != 0 && (all == 1 || (have & 2) == 0) {
         let k = sv_cnotar[s] - 1;
-        lbcast(j, 3 + SX_NOTARIZE, v, sp_parent[s * SX_P + k], lblk(sx_pdig(s, k)));
+        lbcast(j, 3 + VoteKind.Notarize, v, sp_parent[s * SX_P + k], lblk(sx_pdig(s, k)));
         have = have | 2;
     }
     if sv_cfin[s] != 0 && (all == 1 || (have & 4) == 0) {
         let k = sv_cfin[s] - 1;
-        lbcast(j, 3 + SX_FINALIZE, v, sp_parent[s * SX_P + k], lblk(sx_pdig(s, k)));
+        lbcast(j, 3 + VoteKind.Finalize, v, sp_parent[s * SX_P + k], lblk(sx_pdig(s, k)));
         have = have | 4;
     }
     g_cert[key] = have;
@@ -548,11 +548,11 @@ fn ldeliver(k: u64) -> u64 {
     }
     sx_select(j);
     if kind < 3 {
-        if kind == SX_NOTARIZE && from == LBYZ && b < bl_n && bl_lag[b] != 0 && v < VCAP && g_lagt[j * VCAP + v] == 0 && post == 1 {
+        if kind == VoteKind.Notarize && from == LBYZ && b < bl_n && bl_lag[b] != 0 && v < VCAP && g_lagt[j * VCAP + v] == 0 && post == 1 {
             g_lagt[j * VCAP + v] = lnow + 1;
         }
-        sx_on_vote(lnow, kind, from, 0, v, parent, ldig_of(b));
-        if lfmode >= 1 && kind == SX_NOTARIZE {
+        sx_on_vote(lnow, VoteKind(kind), from, 0, v, parent, ldig_of(b));
+        if lfmode >= 1 && kind == VoteKind.Notarize {
             if lparent_want(j, from, v, parent, b) == 2 {
                 llag_check(j, v, b);
             }
@@ -563,7 +563,7 @@ fn ldeliver(k: u64) -> u64 {
             l_far = l_far + 1;
             sx_passive[j] = 1;
         }
-        sx_on_cert(lnow, kind - 3, 0, v, parent, ldig_of(b), 0, 0);
+        sx_on_cert(lnow, VoteKind(kind - 3), 0, v, parent, ldig_of(b), 0, 0);
         sx_passive[j] = pas;
     }
     lafter(j);
@@ -594,7 +594,7 @@ fn lfetch(j: u64) -> u64 {
     if lfmode == 0 && sx_anc_v[i] > sx_anc_v[j] && sx_anc_v[i] < w {
         let a0 = lblk(sx_anc_dig + i * 32);
         if a0 < bl_n {
-            lsend(j, i, 3 + SX_NOTARIZE, sx_anc_v[i], bl_view[bl_parent[a0]], a0);
+            lsend(j, i, 3 + VoteKind.Notarize, sx_anc_v[i], bl_view[bl_parent[a0]], a0);
         }
     }
     if ltrace == j + 1 {
@@ -604,7 +604,7 @@ fn lfetch(j: u64) -> u64 {
     if lfmode == 0 && w <= sx_anc_v[i] {
         let a = lblk(sx_anc_dig + i * 32);
         if a < bl_n {
-            lsend(j, i, 3 + SX_NOTARIZE, sx_anc_v[i], bl_view[bl_parent[a]], a);
+            lsend(j, i, 3 + VoteKind.Notarize, sx_anc_v[i], bl_view[bl_parent[a]], a);
         }
         w = sx_anc_v[i] + 1;
     }
@@ -638,21 +638,21 @@ fn lfetched(j: u64, i: u64, w0: u64, n: u64) -> u64 {
         let parent = 0;
         let b = 0;
         if s != SX_W * SX_NI && sv_cnull[s] != 0 {
-            kind = SX_NULLIFY;
+            kind = VoteKind.Nullify;
         } else if s != SX_W * SX_NI && sv_cnotar[s] != 0 {
             let k = sv_cnotar[s] - 1;
-            kind = SX_NOTARIZE;
+            kind = VoteKind.Notarize;
             parent = sp_parent[s * SX_P + k];
             b = lblk(sx_pdig(s, k));
         } else if w > sx_anc_v[i] && w <= sx_null_to[i] {
-            kind = SX_NULLIFY;
+            kind = VoteKind.Nullify;
         }
         if ltrace == j + 1 {
             put('A'); put_num(w); put(' '); put_num(kind); put(' '); put_num(sx_null_to[j]); put(10);
         }
         if kind != 9 {
             sx_select(j);
-            sx_on_cert(lnow, kind, 0, w, parent, ldig_of(b), 0, 0);
+            sx_on_cert(lnow, VoteKind(kind), 0, w, parent, ldig_of(b), 0, 0);
             lafter(j);
         }
         w = w + 1;
@@ -719,11 +719,11 @@ fn lparent_fetched(j: u64, i: u64, v: u64, pv: u64, pb: u64) -> u64 {
         sx_select(j);
         if sx_have_notar(pv) == 0 {
             l_pfok = l_pfok + 1;
-            sx_on_cert(lnow, SX_NOTARIZE, 0, pv, bl_view[bl_parent[b]], ldig_of(b), 0, 0);
+            sx_on_cert(lnow, VoteKind.Notarize, 0, pv, bl_view[bl_parent[b]], ldig_of(b), 0, 0);
             lafter(j);
             if lfmode >= 2 {
                 sq_select(j);
-                sq_cert(lsq_buf, lsq_enc(SX_NOTARIZE, pv, bl_view[bl_parent[b]], b));
+                sq_cert(lsq_buf, lsq_enc(VoteKind.Notarize, pv, bl_view[bl_parent[b]], b));
             }
         }
     }
@@ -737,7 +737,7 @@ fn lparent_fetched(j: u64, i: u64, v: u64, pv: u64, pb: u64) -> u64 {
         if (g_held[key + w] & 1) == 0 {
             full = 0;
         } else if sx_nullified(w) == 0 {
-            sx_on_cert(lnow, SX_NULLIFY, 0, w, 0, ldig_of(0), 0, 0);
+            sx_on_cert(lnow, VoteKind.Nullify, 0, w, 0, ldig_of(0), 0, 0);
             lafter(j);
         }
         w = w + 1;
@@ -754,8 +754,8 @@ var lrq: u64;
 
 // Certificate bytes (epoch 0, zero signatures) of kind at view v (parent
 // view pv, block b) into lsq_buf; its length.
-fn lsq_enc(kind: u64, v: u64, pv: u64, b: u64) -> u64 {
-    if kind == SX_NULLIFY {
+fn lsq_enc(kind: VoteKind, v: u64, pv: u64, b: u64) -> u64 {
+    if kind == VoteKind.Nullify {
         return cw_encode_cert(lsq_buf, kind, 0, v, 0, lgen, lsq_z, lsq_z);
     }
     return cw_encode_cert(lsq_buf, kind, 0, v, pv, ldig_of(b), lsq_z, lsq_z);
@@ -767,13 +767,13 @@ fn lsq_hold(j: u64, s: u64, key: u64) -> u64 {
     let v = sv_view[s];
     sq_select(j);
     if sv_cnull[s] != 0 && (g_held[key] & 1) == 0 {
-        sq_cert(lsq_buf, lsq_enc(SX_NULLIFY, v, 0, 0));
+        sq_cert(lsq_buf, lsq_enc(VoteKind.Nullify, v, 0, 0));
     }
     if sv_cnotar[s] != 0 && (g_held[key] & 2) == 0 {
         let k = sv_cnotar[s] - 1;
         let b = lblk(sx_pdig(s, k));
         if b < bl_n {
-            sq_cert(lsq_buf, lsq_enc(SX_NOTARIZE, v, sp_parent[s * SX_P + k], b));
+            sq_cert(lsq_buf, lsq_enc(VoteKind.Notarize, v, sp_parent[s * SX_P + k], b));
         }
     }
     if sv_cfin[s] != 0 && (g_held[key] & 4) == 0 {
@@ -781,7 +781,7 @@ fn lsq_hold(j: u64, s: u64, key: u64) -> u64 {
         let k = sv_cfin[s] - 1;
         let b = lblk(sx_pdig(s, k));
         if b < bl_n {
-            sq_cert(lsq_buf, lsq_enc(SX_FINALIZE, v, sp_parent[s * SX_P + k], b));
+            sq_cert(lsq_buf, lsq_enc(VoteKind.Finalize, v, sp_parent[s * SX_P + k], b));
         }
     }
     return 0;
@@ -817,7 +817,7 @@ fn lsq_lagserve(j: u64, w: u64, id: u64) -> u64 {
     }
     let n = 0;
     if w < VCAP && lheld_any(w, 1) == 1 {
-        n = sq_resp(sq_tx, id, lsq_buf, lsq_enc(SX_NULLIFY, w, 0, 0));
+        n = sq_resp(sq_tx, id, lsq_buf, lsq_enc(VoteKind.Nullify, w, 0, 0));
     } else {
         n = sq_err(sq_tx, id);
     }
@@ -855,7 +855,7 @@ fn lsq_answer(j: u64, i: u64, slot: u64, n: u64) -> u64 {
     if lcatch == 1 && v >= sx_view[j] + SX_W {
         sx_passive[j] = 1;
     }
-    if kind == SX_NULLIFY {
+    if kind == VoteKind.Nullify {
         sx_on_cert(lnow, kind, 0, v, 0, ldig_of(0), 0, 0);
     } else {
         sx_on_cert(lnow, kind, 0, v, par, ldig_of(b), 0, 0);
@@ -888,7 +888,7 @@ fn lsq_apply(j: u64, x: u64, chk: u64) -> u64 {
             let c = sq_held(0, w);
             if c != 0 {
                 l_sqfed = l_sqfed + 1;
-                sx_on_cert(lnow, SX_NULLIFY, 0, w, 0, ldig_of(0), 0, 0);
+                sx_on_cert(lnow, VoteKind.Nullify, 0, w, 0, ldig_of(0), 0, 0);
                 lafter(j);
                 sx_select(j);
                 sq_select(j);
@@ -1177,7 +1177,7 @@ fn byz_vote(to: u64, kind: u64, v: u64) -> u64 {
     if v == 0 {
         return 0;
     }
-    if kind == SX_NULLIFY {
+    if kind == VoteKind.Nullify {
         lsend(to, LBYZ, kind, v, 0, 0);
         return 0;
     }
@@ -1230,7 +1230,7 @@ fn byz_step() -> u64 {
                 }
                 let i = 0;
                 while i < NN - 1 fuel NN {
-                    lsend(i, LBYZ, SX_NOTARIZE, tv, x, b);
+                    lsend(i, LBYZ, VoteKind.Notarize, tv, x, b);
                     i = i + 1;
                 }
             }
@@ -1254,9 +1254,9 @@ fn byz_step() -> u64 {
                             let i = 0;
                             while i < NN - 1 fuel NN {
                                 if lbelow(2) == 0 {
-                                    lsend(i, LBYZ, SX_NOTARIZE, tv, pv, b1);
+                                    lsend(i, LBYZ, VoteKind.Notarize, tv, pv, b1);
                                 } else {
-                                    lsend(i, LBYZ, SX_NOTARIZE, tv, pv, b2);
+                                    lsend(i, LBYZ, VoteKind.Notarize, tv, pv, b2);
                                 }
                                 i = i + 1;
                             }

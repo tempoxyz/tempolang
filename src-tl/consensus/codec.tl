@@ -21,11 +21,8 @@
 // an error) into the cw_* fields below, with the message slices the
 // signatures cover; they return 1 on success, 0 on any malformed input.
 
-const CW_NOTARIZE = 0;
-const CW_NULLIFY = 1;
-const CW_FINALIZE = 2;
 
-var cw_kind: u64;
+var cw_kind: VoteKind;
 var cw_cert: u64;
 var cw_epoch: u64;
 var cw_view: u64;
@@ -168,9 +165,9 @@ fn cw_begin(buf: u64, len: u64) -> u64 {
         cw_err = 1;
         return 0;
     }
-    cw_kind = mem_ld8(buf, len, 0);
+    cw_kind = VoteKind(mem_ld8(buf, len, 0));
     cw_pos = 1;
-    if cw_kind > 2 {
+    if cw_kind > VoteKind.Finalize {
         cw_err = 1;
     }
     return 0;
@@ -189,7 +186,7 @@ fn cw_decode_vote(buf: u64, len: u64) -> u64 {
     if cw_err != 0 {
         return 0;
     }
-    if cw_kind == CW_NULLIFY {
+    if cw_kind == VoteKind.Nullify {
         cw_read_round(buf);
         cw_msg = cw_round;
         cw_msglen = cw_roundlen;
@@ -207,7 +204,7 @@ fn cw_decode_cert(buf: u64, len: u64) -> u64 {
     if cw_err != 0 {
         return 0;
     }
-    if cw_kind == CW_NULLIFY {
+    if cw_kind == VoteKind.Nullify {
         cw_read_round(buf);
         cw_msg = cw_round;
         cw_msglen = cw_roundlen;
@@ -271,13 +268,10 @@ fn cw_encode_proposal(out: u64, pos: u64, epoch: u64, view: u64, parent: u64, pa
 }
 
 // Vote bytes into out; returns the length. parent/payload unused for nullify.
-fn cw_encode_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, signer: u64, vsig: u64, ssig: u64) -> u64 {
-    if kind > 255 {
-        rt_fatal(70);
-    }
-    mem_st8(out, 1, 0, kind & 255);
+fn cw_encode_vote(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, payload: u64, signer: u64, vsig: u64, ssig: u64) -> u64 {
+    mem_st8(out, 1, 0, kind);
     let p = 1;
-    if kind == CW_NULLIFY {
+    if kind == VoteKind.Nullify {
         p = cw_encode_round(out, p, epoch, view);
     } else {
         p = cw_encode_proposal(out, p, epoch, view, parent, payload);
@@ -287,13 +281,10 @@ fn cw_encode_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, paylo
     return cw_put_bytes(out, p, ssig, 48);
 }
 
-fn cw_encode_cert(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, vsig: u64, ssig: u64) -> u64 {
-    if kind > 255 {
-        rt_fatal(70);
-    }
-    mem_st8(out, 1, 0, kind & 255);
+fn cw_encode_cert(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, payload: u64, vsig: u64, ssig: u64) -> u64 {
+    mem_st8(out, 1, 0, kind);
     let p = 1;
-    if kind == CW_NULLIFY {
+    if kind == VoteKind.Nullify {
         p = cw_encode_round(out, p, epoch, view);
     } else {
         p = cw_encode_proposal(out, p, epoch, view, parent, payload);

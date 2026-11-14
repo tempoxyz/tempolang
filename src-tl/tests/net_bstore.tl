@@ -231,9 +231,9 @@ fn tb_build() -> u64 {
         tb_check(rv_block_hash(tb_blk + off, tb_len[h], tb_dig + 32 * h), 1);
         off = off + tb_len[h];
         tb_sig(h, 2, s);
-        tb_clen[h] = cw_encode_cert(tb_cert + TB_CCAP * h, CW_FINALIZE, 0, h + 10, h + 9, tb_dig + 32 * h, s, s + 48);
+        tb_clen[h] = cw_encode_cert(tb_cert + TB_CCAP * h, VoteKind.Finalize, 0, h + 10, h + 9, tb_dig + 32 * h, s, s + 48);
         tb_sig(h, 0, s);
-        tb_nclen[h] = cw_encode_cert(tb_ncert + TB_CCAP * h, CW_NOTARIZE, 0, h + 10, h + 9, tb_dig + 32 * h, s, s + 48);
+        tb_nclen[h] = cw_encode_cert(tb_ncert + TB_CCAP * h, VoteKind.Notarize, 0, h + 10, h + 9, tb_dig + 32 * h, s, s + 48);
         h = h + 1;
     }
     return off;
@@ -358,7 +358,7 @@ fn tb_history(nf: u64, nb: u64, seed: u64) -> u64 {
         let r = tb_ask(tb_req_fin(1000 + i, h), 1000 + i);
         if r == 1 {
             tb_fin_ok = tb_fin_ok + 1;
-            if tb_has[h] == 1 && tb_exact_pair(h, tb_cert + TB_CCAP * h, tb_clen[h], CW_FINALIZE) == 1 {
+            if tb_has[h] == 1 && tb_exact_pair(h, tb_cert + TB_CCAP * h, tb_clen[h], VoteKind.Finalize) == 1 {
                 tb_exact = tb_exact + 1;
             }
         } else if r == 2 && tb_has[h] == 0 {
@@ -542,7 +542,7 @@ fn tb_ancestors(t: u64, resp: u64, alt: u64, altc: u64, sig: u64) -> u64 {
         let n = 0;
         if pr == 1 && h == 1219 {
             tb_sig(h, 6, sig);
-            let cl = cw_encode_cert(altc, CW_FINALIZE, 0, h + 10, h + 9, tb_dig + 32 * h, sig, sig + 48);
+            let cl = cw_encode_cert(altc, VoteKind.Finalize, 0, h + 10, h + 9, tb_dig + 32 * h, sig, sig + 48);
             n = tb_bf_resp(resp, altc, cl, b, bl);
         } else if pr == 1 && h == 1215 {
             // the last extra data byte flipped: same parent and height
@@ -551,7 +551,7 @@ fn tb_ancestors(t: u64, resp: u64, alt: u64, altc: u64, sig: u64) -> u64 {
             let ad = arena_tmp32();
             rv_block_hash(alt, bl, ad);
             tb_sig(h, 2, sig);
-            let cl = cw_encode_cert(altc, CW_FINALIZE, 0, h + 10, h + 9, ad, sig, sig + 48);
+            let cl = cw_encode_cert(altc, VoteKind.Finalize, 0, h + 10, h + 9, ad, sig, sig + 48);
             n = tb_bf_resp(resp, altc, cl, alt, bl);
         } else {
             n = tb_bf_resp(resp, tb_cert + TB_CCAP * h, tb_clen[h], b, bl);
@@ -577,7 +577,7 @@ fn tb_ancestors(t: u64, resp: u64, alt: u64, altc: u64, sig: u64) -> u64 {
     h = 1201;
     while h <= 1220 fuel 20 {
         if tb_ask(tb_req_fin(30000 + h, h), 30000 + h) == 1 {
-            ex = ex + tb_exact_pair(h, tb_cert + TB_CCAP * h, tb_clen[h], CW_FINALIZE);
+            ex = ex + tb_exact_pair(h, tb_cert + TB_CCAP * h, tb_clen[h], VoteKind.Finalize);
         }
         h = h + 1;
     }
@@ -727,7 +727,7 @@ fn tb_backfill(dir: u64, dl: u64) -> u64 {
         if first == 1 && h == 1100 {
             // forged certificate: other signature bytes
             tb_sig(h, 5, sig);
-            let cl = cw_encode_cert(altc, CW_FINALIZE, 0, h + 10, h + 9, tb_dig + 32 * h, sig, sig + 48);
+            let cl = cw_encode_cert(altc, VoteKind.Finalize, 0, h + 10, h + 9, tb_dig + 32 * h, sig, sig + 48);
             n = tb_bf_resp(resp, altc, cl, b, bl);
         } else if first == 1 && h == 1090 {
             // the block is not the payload
@@ -741,7 +741,7 @@ fn tb_backfill(dir: u64, dl: u64) -> u64 {
             let ad = arena_tmp32();
             rv_block_hash(alt, al, ad);
             tb_sig(h, 2, sig);
-            let cl = cw_encode_cert(altc, CW_FINALIZE, 0, h + 10, h + 9, ad, sig, sig + 48);
+            let cl = cw_encode_cert(altc, VoteKind.Finalize, 0, h + 10, h + 9, ad, sig, sig + 48);
             n = tb_bf_resp(resp, altc, cl, alt, al);
         } else if first == 1 && h == 1070 {
             // height 1069's finalization and block
@@ -775,7 +775,7 @@ fn tb_backfill(dir: u64, dl: u64) -> u64 {
     h = 1001;
     while h <= 1100 fuel 100 {
         if tb_ask(tb_req_fin(20000 + h, h), 20000 + h) == 1 {
-            ex = ex + tb_exact_pair(h, tb_cert + TB_CCAP * h, tb_clen[h], CW_FINALIZE);
+            ex = ex + tb_exact_pair(h, tb_cert + TB_CCAP * h, tb_clen[h], VoteKind.Finalize);
         }
         h = h + 1;
     }
@@ -906,7 +906,7 @@ fn main() -> u64 {
         let r = tb_ask(tb_req_not(9000 + i, 0, h + 10), 9000 + i);
         if r == 1 {
             nok = nok + 1;
-            nex = nex + tb_exact_pair(h, tb_ncert + TB_CCAP * h, tb_nclen[h], CW_NOTARIZE);
+            nex = nex + tb_exact_pair(h, tb_ncert + TB_CCAP * h, tb_nclen[h], VoteKind.Notarize);
         } else if r == 2 && i >= 200 {
             nerr = nerr + 1;
         }

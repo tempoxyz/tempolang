@@ -153,7 +153,7 @@ fn wf_voter(cert: u64, n: u64) -> u64 {
 
 // One consensus message case (cert 0 vote, 1 certificate).
 fn wf_consensus(c: u64, cert: u64) -> u64 {
-    let kind = wf_below(3);
+    let kind = VoteKind(wf_below(3));
     let epoch = wf_val(64);
     let view = wf_val(64);
     let parent = wf_val(64);

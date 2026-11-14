@@ -162,14 +162,14 @@ fn cws_sign(k: u64, msg: u64, mlen: u64, out: u64) -> u64 {
     return 1;
 }
 
-fn cws_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, dig: u64, me: u64) -> u64 {
+fn cws_vote(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, dig: u64, me: u64) -> u64 {
     if cws_msg == 0 {
         cws_msg = mem_alloc8(256);
     }
     let vs = mem_at(cws_msg, 256, 128);
     let ss = mem_at(cws_msg, 256, 176);
     let mlen = 0;
-    if kind == CW_NULLIFY {
+    if kind == VoteKind.Nullify {
         mlen = cw_encode_round(cws_msg, 0, epoch, view);
     } else {
         mlen = cw_encode_proposal(cws_msg, 0, epoch, view, parent, dig);

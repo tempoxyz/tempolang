@@ -165,7 +165,7 @@ fn ce_props(w: u64) -> u64 {
     let c = 0;
     let o = 0;
     while o < sx_ob_n fuel SX_OBMAX {
-        if sx_ob_kind[o] == SX_NOTARIZE && sx_ob_view[o] == w && sx_ob_re[o] == 0 {
+        if sx_ob_kind[o] == VoteKind.Notarize && sx_ob_view[o] == w && sx_ob_re[o] == 0 {
             c = c + 1;
         }
         o = o + 1;
@@ -175,7 +175,7 @@ fn ce_props(w: u64) -> u64 {
 
 // Feed view v's certificate to voter i and check it enters v + 1 led by l,
 // proposing there exactly when it leads it.
-fn ce_run(i: u64, kind: u64, e: u64, v: u64, parent: u64, dig: u64, len: u64, l: u64) -> u64 {
+fn ce_run(i: u64, kind: VoteKind, e: u64, v: u64, parent: u64, dig: u64, len: u64, l: u64) -> u64 {
     sx_select(i);
     if sx_leader(v + 1) != SX_NOLEADER {
         return ce_bad(20 + i);
@@ -184,7 +184,7 @@ fn ce_run(i: u64, kind: u64, e: u64, v: u64, parent: u64, dig: u64, len: u64, l:
     if sx_leader(v + 1) != l {
         return ce_bad(30 + i);
     }
-    if kind == SX_NULLIFY && sx_view[i] != v + 1 {
+    if kind == VoteKind.Nullify && sx_view[i] != v + 1 {
         return ce_bad(40 + i);
     }
     let want = 0;
@@ -224,7 +224,7 @@ fn ce_line_e() -> u64 {
     let l0 = ce_num();
     let l1 = ce_num();
     let n = ce_hex(ce_tmp);
-    if cw_decode_cert(ce_tmp, n) != 1 || cw_kind != CW_NULLIFY || cw_epoch != e || cw_view != v {
+    if cw_decode_cert(ce_tmp, n) != 1 || cw_kind != VoteKind.Nullify || cw_epoch != e || cw_view != v {
         return ce_bad(3);
     }
     if sx_elect_seed(SX_EL_V0, cw_ssig, 4) != l0 || sx_elect_seed(SX_EL_V1, cw_ssig, 4) != l1 {
@@ -236,8 +236,8 @@ fn ce_line_e() -> u64 {
             ce_voter(1, e, SX_EL_V0);
             ce_voter(2, e, SX_EL_V1);
         }
-        ce_run(1, SX_NULLIFY, e, v, 0, 0, n, l0);
-        ce_run(2, SX_NULLIFY, e, v, 0, 0, n, l1);
+        ce_run(1, VoteKind.Nullify, e, v, 0, 0, n, l0);
+        ce_run(2, VoteKind.Nullify, e, v, 0, 0, n, l1);
     }
     return 0;
 }
@@ -265,12 +265,12 @@ fn ce_line_z() -> u64 {
     let pay = ce_tmp + 2048;
     ce_hex(pay);
     let n = ce_hex(ce_tmp);
-    if cw_decode_cert(ce_tmp, n) != 1 || cw_kind != CW_FINALIZE || cw_view != v || cw_parent != p || sx_eq(cw_payload, pay, 32) != 1 {
+    if cw_decode_cert(ce_tmp, n) != 1 || cw_kind != VoteKind.Finalize || cw_view != v || cw_parent != p || sx_eq(cw_payload, pay, 32) != 1 {
         return ce_bad(7);
     }
     ce_voter(3, e, SX_EL_V1);
     ce_fin_n = 0;
-    ce_run(3, SX_FINALIZE, e, v, p, pay, n, l1);
+    ce_run(3, VoteKind.Finalize, e, v, p, pay, n, l1);
     if ce_fin_n != 1 || ce_fin_epoch != e || ce_fin_view != v || ce_fin_len != n || sx_eq(ce_fin_cert, ce_tmp, n) != 1 || sx_eq(ce_fin_dig, pay, 32) != 1 {
         return ce_bad(8);
     }
@@ -278,9 +278,9 @@ fn ce_line_z() -> u64 {
     ce_voter(3, e, SX_EL_V1);
     sx_select(3);
     ce_fin_n = 0;
-    sx_on_vote(1, SX_FINALIZE, 1, e, v, p, pay);
-    sx_on_vote(2, SX_FINALIZE, 2, e, v, p, pay);
-    sx_on_vote(3, SX_FINALIZE, 3, e, v, p, pay);
+    sx_on_vote(1, VoteKind.Finalize, 1, e, v, p, pay);
+    sx_on_vote(2, VoteKind.Finalize, 2, e, v, p, pay);
+    sx_on_vote(3, VoteKind.Finalize, 3, e, v, p, pay);
     if ce_fin_n != 1 || ce_fin_len != 0 || ce_fin_view != v {
         return ce_bad(9);
     }
