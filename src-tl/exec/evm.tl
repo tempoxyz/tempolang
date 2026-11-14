@@ -516,8 +516,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
     let vw = ev_vals + 32 * depth;
     w_copy(vw, value);
     let mark = ev_ftop;
-    if depth == 0 {
+    if depth == 0 && ev_tab_ver != gas_ver + 1 {
         ev_tab_build();
+        ev_tab_ver = gas_ver + 1;
     }
     ev_analyze(code, clen);
     if ev_trace == 3 && tr_st_vm == 1 {
@@ -575,13 +576,15 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
 }
 
 // Opcode table for the dispatch loop, rebuilt from gas.tl's op_gas /
-// op_valid / op_dyn and ev_in / ev_out at each top-level frame: static gas
+// op_valid / op_dyn and ev_in / ev_out at a top-level frame after
+// gas_set_fork changed them (gas_ver; ev_in / ev_out never change): static gas
 // in bits 0..31, items popped in bits 32..39, the highest stack height the
 // op may start at (1024 + in - out) in bits 40..51; EV_TBAD marks opcodes
 // that halt exceptionally (undefined, INVALID).
 const EV_TBAD = 4611686018427387904;
 const EV_M32 = 4294967295;
 var ev_tab: [u64; 256];
+var ev_tab_ver: u64;             // gas_ver + 1 of the tables ev_tab was built from
 
 fn ev_tab_build() -> u64 {
     let op = 0;

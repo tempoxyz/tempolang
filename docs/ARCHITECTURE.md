@@ -1329,6 +1329,27 @@ re-execute does not run from a snapshot datadir (it reads zero balances
 below the range and stops at the first block), so the later range has no
 re-execute number.
 
+Where the EVM's code analyses come from, counted on the import driver over
+1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
+Mgas, every state root matched): 1,009 frames, 999 of them on a copy
+kept by code hash (evm.tl ev_pac_get), 88 analyses of distinct codes (726
+KB, built once per run; 83 of them run), 2 of code a CREATE installed in
+the same transaction and 2 of init code. From genesis to block 999,999 the
+follower ran 161 frames: 51 on kept copies, 9 distinct codes, 104 init
+codes (deployments). So no path rebuilds an analysis per transaction any
+more; what is left is one build per distinct code, about 1.7 cycles per
+byte (0.1% of that run; scanning eight bytes at a time was slower, since
+PUSHes are too dense in real code). gas_set_fork now keeps its tables
+when a transaction sets the schedule already in force, and the dispatch
+table (ev_tab) is rebuilt only when they change instead of at every
+top-level frame; the account load tests the empty code hash with four
+word compares. On that workload: 4,089.9M to 4,051.8M user instructions
+(-0.9%, perf stat), outputs identical. The interpreter's own loop (ev_run)
+is 2.9% there; the rest of execution is Tempo precompiles, signature
+recovery, the attestation's P-384 and state access
+(src-tl/exec/drivers/evm_pac.tl checks the analyses against a reference
+walk and that the dispatch table follows every schedule change).
+
 tlc build0 syms compiles the same program but prints one "<hex address>
 <name>" line per function (the addresses of the ELF of the same input), and
 TL_SYMS=1 makes tests/crypto/tlc.sh write OUT.syms next to OUT.

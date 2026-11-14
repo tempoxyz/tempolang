@@ -130,7 +130,21 @@ fn op_range(lo: u64, hi: u64, g: u64) -> u64 {
     return 0;
 }
 
+// The tables depend only on (fork, tempo, gas_zone) and nothing else
+// writes them, so setting the same schedule again (every transaction) keeps
+// them; gas_ver changes whenever they are rebuilt (evm.tl's dispatch table
+// follows it).
+var gas_ver: u64;
+var gas_set_key: u64;
+var gas_set_tempo: u64;
+
 fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
+    if gas_ver != 0 && gas_set_key == fork * 2 + gas_zone && gas_set_tempo == tempo {
+        return 0;
+    }
+    gas_ver = gas_ver + 1;
+    gas_set_key = fork * 2 + gas_zone;
+    gas_set_tempo = tempo;
     gas_fork = fork;
     gas_tempo = tempo;
     let i = 0;
