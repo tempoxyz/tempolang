@@ -288,10 +288,10 @@ var bnd_g2gen: [u8; 256] = "198e9393920d483a7260bfb731fb5d25f1aa493335a9e71297e4
 // a twist point outside G2 (order a multiple of r and of cofactor primes)
 var bnd_t0: [u8; 256] = "23445bb31738f7d93d9c172411e20b8f6b0d549b6f03675a1600a35a099950d80dbd9d7381e74ef5e8e25d940ed904759531985d5d9dc9f81818e811892f902b2b1b84bfc21e1beb24c243d78e7708c13fe099648e4d401260947b0f23311ae8089640eb115c71746298ca6700be9c43b81165b9020638372942fd8b929a1fbf";
 // slots of crypto/bn254.tl (callers' range) for the G2 pool
-const BND_Q = 500;
-const BND_J = 506;
-const BND_K = 512;
-const BND_A = 518;
+@slots(bnf, 6) const BND_Q = 500;
+@slots(bnf, 6) const BND_J = 506;
+@slots(bnf, 6) const BND_K = 512;
+@slots(bnf, 4) const BND_A = 518;
 
 fn bnd_rand() -> u64 {
     let x = bnd_rs;
@@ -371,6 +371,7 @@ fn bnd_case(c: u64, n: u64) -> u64 {
 }
 
 // Encoding of crypto/bn254.tl's affine twist point (slots s .. s+3) at d.
+@slots(bnf, s)
 fn bnd_put_g2(d: u64, s: u64) -> u64 {
     bn_fp_to_be(d, s + 1);
     bn_fp_to_be(d + 32, s);
@@ -380,6 +381,7 @@ fn bnd_put_g2(d: u64, s: u64) -> u64 {
 }
 
 // Slots s .. s+5 = the Jacobian twist point encoded at a (valid hex).
+@slots(bnf, s)
 fn bnd_get_g2(s: u64, a: u64) -> u64 {
     bn_fp_from_be(s + 1, a);
     bn_fp_from_be(s, a + 32);
@@ -401,6 +403,7 @@ fn bnd_hexbytes(d: u64, h: u64) -> u64 {
 
 // G2 pool entry k = [m] g (g: Jacobian slots, m < 2^64) encoded, through
 // crypto/bn254.tl; m = 0 gives the encoding of infinity (zeros).
+@slots(bnf, g)
 fn bnd_g2mul(d: u64, g: u64, m: u64) -> u64 {
     let kb = bnd_alloc(8);
     let i = 0;

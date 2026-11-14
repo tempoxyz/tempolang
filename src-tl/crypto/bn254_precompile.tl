@@ -15,13 +15,13 @@
 //   bn254_pairing_precompile(in, n, out) -> 32 (out = 32-byte 0/1 word), or 0
 // Uses bn254.tl slots 440..479 (callers' range).
 
-const BNP_B1 = 440;   // Fp2 (3, 0): the G1 curve constant
-const BNP_P = 442;    // G1 affine x, y (Fp)
-const BNP_Q = 444;    // G2 affine x, y (Fp2)
-const BNP_J1 = 450;   // Jacobian points
-const BNP_J2 = 456;
-const BNP_J3 = 462;
-const BNP_A = 468;
+@slots(bnf, 2) const BNP_B1 = 440;   // Fp2 (3, 0): the G1 curve constant
+@slots(bnf, 2) const BNP_P = 442;    // G1 affine x, y (Fp)
+@slots(bnf, 4) const BNP_Q = 444;    // G2 affine x, y (Fp2)
+@slots(bnf, 6) const BNP_J1 = 450;   // Jacobian points
+@slots(bnf, 6) const BNP_J2 = 456;
+@slots(bnf, 6) const BNP_J3 = 462;
+@slots(bnf, 4) const BNP_A = 468;
 
 var bnp_buf: u64;   // arena, 192 bytes
 
@@ -50,6 +50,7 @@ fn bnp_load(inp: u64, n: u64, s: u64, m: u64) -> u64 {
 }
 
 // G1 point at bnp_buf[o..o+64) into Jacobian slot j; 0 when invalid.
+@slots(bnf, j)
 fn bnp_g1(o: u64, j: u64) -> u64 {
     let a = bnp_buf;
     if bn_fp_from_be(BNP_P, a + o) == 0 || bn_fp_from_be(BNP_P + 1, a + o + 32) == 0 {
@@ -67,6 +68,7 @@ fn bnp_g1(o: u64, j: u64) -> u64 {
     return bn_on_curve(j, BNP_B1);
 }
 
+@slots(bnf, j)
 fn bnp_out_g1(j: u64, out: u64) -> u64 {
     let i = 0;
     while i < 64 fuel 64 {
