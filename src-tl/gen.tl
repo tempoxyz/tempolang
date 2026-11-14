@@ -378,6 +378,20 @@ fn g_ptr(o: u64, avoid: u64) -> u64 {
     return r;
 }
 
+// Cell operand o's pointer in r9, for the mul and div chains that use rdx:
+// moved there when rdx already holds it, since g_ptr's avoid only steers a
+// load.
+fn g_ptr9(o: u64) -> u64 {
+    let p = g_ptr(o, RDX);
+    if p == RDX {
+        asm_mov_rr(R9, RDX);
+        g_pc9 = g_pcd;
+        g_pc_last = R9;
+        return R9;
+    }
+    return p;
+}
+
 // Pointers for both operands of a binary form into g_pl and g_pr.
 fn g_prep2(l: u64, r: u64) -> u64 {
     g_pl = G_NOPTR;
@@ -613,7 +627,7 @@ fn g_mul_imm(l: u64, c: u64) -> u64 {
     let v = t & ASM_M32;
     let p = G_NOPTR;
     if l / G_2_32 == G_CELL {
-        p = g_ptr(l, RDX);
+        p = g_ptr9(l);
     }
     asm_alu(ALU_XOR, R10, R10);
     asm_alu(ALU_XOR, R11, R11);
@@ -644,7 +658,7 @@ fn g_div_imm(l: u64, d: u64) -> u64 {
     let v = t & ASM_M32;
     let p = G_NOPTR;
     if l / G_2_32 == G_CELL {
-        p = g_ptr(l, RDX);
+        p = g_ptr9(l);
     }
     asm_mov_imm(RCX, d);
     asm_xor_edx_edx();
