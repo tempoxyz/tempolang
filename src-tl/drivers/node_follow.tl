@@ -59,6 +59,9 @@
 // learned outcome prints
 //   fin_identity <at block|0 for K> epoch=<e> kind=<new|reshare|full|bad>
 // (reshare: same identity as epoch e - 1; full: a new one).
+// "Y <path>" imports every block of a file of concatenated block RLPs (the
+// file tempo import takes) as R lines alone would bring them (exit 42 when
+// the file cannot be opened, ends inside a block or holds a non-list).
 // Snapshots (node/snap.tl, full-state builds): "P <every> <path>" writes
 // one after every block number divisible by every and at EOF (and, with
 // Q's stop, the parent of the first bad block when that block committed
@@ -582,6 +585,98 @@ fn root_settle(num: u64) -> u64 {
         snap_bad = 1;
     }
     return ok;
+}
+
+// ---- Y: blocks from an RLP chain file ----
+const YF_CAP = 134217728;   // file bytes buffered at a time (a block fits: RAW_CAP)
+var yf_buf: u64;            // arena YF_CAP
+var yf_path: u64;           // arena 4096: NUL-terminated path
+var yf_fd: u64;
+var yf_s: u64;              // yf_buf[yf_s..yf_e) holds unread file bytes
+var yf_e: u64;
+var yf_eof: u64;
+
+// Until yf_buf holds n unread bytes (moving them to its start first when
+// they would not fit); 0 if the file ends before.
+fn yf_need(n: u64) -> u64 {
+    if yf_s + n > YF_CAP {
+        mem_copy(yf_buf, yf_buf + yf_s, yf_e - yf_s);
+        yf_e = yf_e - yf_s;
+        yf_s = 0;
+    }
+    while yf_e - yf_s < n fuel 1099511627776 {
+        if yf_eof == 1 {
+            return 0;
+        }
+        let r = syscall6(0, yf_fd, yf_buf + yf_e, YF_CAP - yf_e, 0, 0, 0);
+        if r == 0 || slt(r, 0) == 1 {
+            yf_eof = 1;
+        } else {
+            yf_e = yf_e + r;
+        }
+    }
+    return 1;
+}
+
+// The Y line: opens the path after the tag and imports each block in turn
+// (do_block, no B line: the number and hash come from the header). 0 at the
+// end of the file; 1 when it cannot be opened, ends inside a block or holds
+// something other than a list.
+fn yf_import() -> u64 {
+    if yf_buf == 0 {
+        yf_buf = arena_alloc(YF_CAP);
+        yf_path = arena_alloc(4096);
+    }
+    skip_sp();
+    let n = 0;
+    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && inb[ip] != '\r' && n < 4000 fuel 4096 {
+        store8(yf_path + n, inb[ip]);
+        ip = ip + 1;
+        n = n + 1;
+    }
+    store8(yf_path + n, 0);
+    yf_fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
+    if slt(yf_fd, 0) == 1 {
+        return 1;
+    }
+    yf_s = 0;
+    yf_e = 0;
+    yf_eof = 0;
+    while yf_need(1) == 1 fuel 1099511627776 {
+        let b = load8(yf_buf + yf_s);
+        let total = 0;
+        if b >= 0xf8 {
+            let ll = b - 0xf7;
+            if yf_need(1 + ll) == 0 {
+                return 1;
+            }
+            let len = 0;
+            let k = 0;
+            while k < ll fuel 8 {
+                len = (len << 8) | load8(yf_buf + yf_s + 1 + k);
+                k = k + 1;
+            }
+            if len > RAW_CAP {
+                return 1;
+            }
+            total = 1 + ll + len;
+        } else if b >= 0xc0 {
+            total = 1 + b - 0xc0;
+        } else {
+            return 1;
+        }
+        if total > RAW_CAP || yf_need(total) == 0 {
+            return 1;
+        }
+        mem_copy(raw, yf_buf + yf_s, total);
+        yf_s = yf_s + total;
+        prestate_reset();
+        have_b = 0;
+        do_block(0, total);
+        flush();
+    }
+    syscall6(3, yf_fd, 0, 0, 0, 0, 0);
+    return 0;
 }
 
 fn do_block(num: u64, rawlen: u64) -> u64 {
@@ -1116,6 +1211,16 @@ fn main() -> u64 {
             do_block(num, n);
             imp_hint_n = 0;
             flush();
+        } else if tag == 'Y' {
+            // Y <path>: every block of a file of concatenated block RLPs
+            // (the file tempo import reads), each as an R line alone
+            if inited == 0 {
+                imp_init(chain);
+                inited = 1;
+            }
+            if yf_import() != 0 {
+                exit(42);
+            }
         } else if tag == 'P' {
             // P <every> <path>: write snapshots (node/snap.tl) to path after
             // every block number divisible by every (0: none) and at EOF,

@@ -792,6 +792,10 @@ on blocks divisible by it, before each snapshot and at EOF
 (counted as state_deferred), and the next checked root covers them all,
 as reth's merkle stage checks only its target. Gas, receipts and bloom are
 still checked on every block (tests/node/snap section 5).
+"Y <file>" imports every block of a file of block RLPs back to back (the
+file tempo import takes) as R lines alone would bring them, without the hex
+lines' decoding (tests/node/snap section 6); a replay benchmark feeds tl and
+tempo the same file.
 
 tlc build0 syms compiles the same program but prints one "<hex address>
 <name>" line per function (the addresses of the ELF of the same input), and

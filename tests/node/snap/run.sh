@@ -20,6 +20,9 @@
 #     (state=na; the block fails on its hash), on block 30 stops there
 #     (state=bad, exit 7), on the last block 39 (its B line dropped, so no
 #     hash to fail) reads "deferred_root 39 bad" and writes no end snapshot.
+#  6. "Y <file>": blocks 1..39 from tests/node/vectors/presto_1_39.rlp (their
+#     RLPs back to back, what tempo import reads) give the same lines as the
+#     R lines alone; a truncated file and a missing one exit 42.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -90,4 +93,14 @@ if { head -1 "$OUT/g.txt"; echo "Q 100 1 10"; tail -n +2 "$OUT/g30.txt"; } | "$O
 flipb 39 | awk '/^B 39 /{k=1; next} k && /^T /{next} {k=0; print}' > "$OUT/g39.txt"
 { head -1 "$OUT/g.txt"; echo "Q 100 1 10"; echo "P 0 $OUT/d39.snap"; tail -n +2 "$OUT/g39.txt"; } | "$OUT/nf" > "$OUT/d39.log" || true
 grep -q '^deferred_root 39 bad$' "$OUT/d39.log" && [ ! -f "$OUT/d39.snap" ] && ok 1 "deferred roots: a bad root on the last block fails at EOF, no snapshot" || ok 0 "deferred roots: a bad root on the last block fails at EOF, no snapshot"
+# 6: blocks from an RLP chain file
+nob() { awk '/^B [1-9]/{k=1} k && /^[BT] /{next} {print}' "$OUT/g.txt"; }
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; nob | tail -n +2; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g' > "$OUT/yr.log"
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; awk '/^B [1-9]/{exit} {print}' "$OUT/g.txt" | tail -n +2; echo "Y tests/node/vectors/presto_1_39.rlp"; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g' > "$OUT/yy.log"
+allok "$OUT/yy.log" 40 && cmp -s "$OUT/yr.log" "$OUT/yy.log" && ok 1 "Y file: blocks 1..39 as the R lines" || ok 0 "Y file: blocks 1..39 as the R lines"
+head -c 30000 tests/node/vectors/presto_1_39.rlp > "$OUT/trunc.rlp"
+for y in "$OUT/trunc.rlp" "$OUT/missing.rlp"; do
+  if { head -1 "$OUT/g.txt"; awk '/^B [1-9]/{exit} {print}' "$OUT/g.txt" | tail -n +2; echo "Y $y"; } | "$OUT/nf" > "$OUT/yb.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 42 ] && ok 1 "Y file: $(basename "$y") exits 42" || ok 0 "Y file: $(basename "$y") exits 42 (exit $st)"
+done
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }
