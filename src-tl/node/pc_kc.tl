@@ -375,6 +375,30 @@ fn kc_burn(caller20: u64, wit32: u64) -> u64 {
 
 // ---- ABI decoding of the authorize calls -----------------------------------
 
+// Value words before T11 decode laxly (dispatch.rs: alloy without
+// validation): an address keeps its low 20 bytes, a uint64 its low 8, a
+// uint8 its low byte, a bytes4 its first 4, a bool is any nonzero word.
+// From T11 strict decoding rejects a dirty word (empty revert). Offsets
+// and lengths are checked at every fork (as_offset).
+fn kc_strict() -> u64 {
+    return gas_tempo >= TEMPO_T11;
+}
+
+// A bool word: 1 when any byte is nonzero.
+fn kc_boolw(p: u64) -> u64 {
+    return hd_iszero(p, 32) == 0;
+}
+
+// 1 when the bool word at p decodes (any word before T11, 0 or 1 from T11).
+fn kc_bool_ok(p: u64) -> u64 {
+    return kc_strict() == 0 || (hd_iszero(p, 31) && load8(p + 31) <= 1);
+}
+
+// 1 when the word at p decodes as a value of its low n bytes.
+fn kc_val_ok(p: u64, n: u64) -> u64 {
+    return kc_strict() == 0 || hd_iszero(p, 32 - n);
+}
+
 // The u64 of word p, or ~0 when its upper 24 bytes are not zero.
 fn kc_u64w(p: u64) -> u64 {
     if hd_iszero(p, 24) == 0 {
@@ -410,7 +434,7 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
         return 0;
     }
     let c = base + off;
-    if hd_iszero(c, 24) == 0 || hd_iszero(c + 32, 31) == 0 || load8(c + 63) > 1 || hd_iszero(c + 96, 31) == 0 || load8(c + 127) > 1 {
+    if kc_val_ok(c, 8) == 0 || kc_bool_ok(c + 32) == 0 || kc_bool_ok(c + 96) == 0 {
         return 0;
     }
     let lim = kc_arr(c, end, c + 64, 3);
@@ -420,7 +444,7 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
     let i = 0;
     while i < kc_len fuel KC_FUEL {
         let e = lim + 32 + 96 * i;
-        if hd_iszero(e, 12) == 0 || hd_iszero(e + 64, 24) == 0 {
+        if kc_val_ok(e, 20) == 0 || kc_val_ok(e + 64, 8) == 0 {
             return 0;
         }
         i = i + 1;
@@ -432,7 +456,7 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
         return 0;
     }
     kc_ka_calls = kc_len;
-    kc_ka_any = load8(c + 127);
+    kc_ka_any = kc_boolw(c + 96);
     if kc_scopes_ok(calls, end) == 0 {
         return 0;
     }
@@ -553,7 +577,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     } else {
         let i2 = 0;
         while i2 < nlim fuel KC_FUEL {
-            if kc_ka_lw == 3 && hd_iszero(lim + 32 + lw * i2 + 64, 32) == 0 {
+            if kc_ka_lw == 3 && hd_iszero(lim + 32 + lw * i2 + 88, 8) == 0 {
                 return np_rev(KC_E_BAD_LIMIT);
             }
             i2 = i2 + 1;
@@ -864,9 +888,11 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
         } else if sel == 0xe3c154d2 {
             nh = 4;
         }
-        if np_need(n, nh) == 0 || np_arg_addr_ok(inp, 0) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
+        if np_need(n, nh) == 0 || np_arg_addr_ok(inp, 0) == 0 || kc_val_ok(np_arg(inp, 1), 1) == 0 {
             return np_rev_empty();
         }
+        // before T11 the low byte; above 3 it is __Invalid, which reverts
+        // InvalidSignatureType at try_from in kc_authorize
         let sigty = load8(np_arg(inp, 1) + 31);
         if gas_tempo >= TEMPO_T11 && sigty > 3 {
             return np_rev_empty();              // strict enum decoding
@@ -875,18 +901,18 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
         let enforce = 0;
         let is_admin = 0;
         if sel == 0x54063a55 {
-            expiry = kc_u64w(np_arg(inp, 2));
-            if hd_iszero(np_arg(inp, 2), 24) == 0 || np_arg_bool_ok(inp, 3) == 0 {
+            expiry = np_be(np_arg(inp, 2) + 24, 8);
+            if kc_val_ok(np_arg(inp, 2), 8) == 0 || kc_bool_ok(np_arg(inp, 3)) == 0 {
                 return np_rev_empty();
             }
-            enforce = load8(np_arg(inp, 3) + 31);
+            enforce = kc_boolw(np_arg(inp, 3));
             let lim = kc_arr(a, end, np_arg(inp, 4), 2);
             if lim == 0 {
                 return np_rev_empty();
             }
             let i = 0;
             while i < kc_len fuel KC_FUEL {
-                if hd_iszero(lim + 32 + 64 * i, 12) == 0 {
+                if kc_val_ok(lim + 32 + 64 * i, 20) == 0 {
                     return np_rev_empty();
                 }
                 i = i + 1;
@@ -911,7 +937,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
                 return np_rev_empty();
             }
             expiry = np_be(c + 24, 8);
-            enforce = load8(c + 63);
+            enforce = kc_boolw(c + 32);
             if sel == 0xe3c154d2 {
                 kc_ka_wit = np_arg(inp, 3);
             }
@@ -1086,7 +1112,7 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
     let i = 0;
     while i < n fuel KC_FUEL {
         let sc = kc_elem(l, end, i, 2);
-        if sc == 0 || hd_iszero(sc, 12) == 0 {
+        if sc == 0 || kc_val_ok(sc, 20) == 0 {
             return 0;
         }
         let rules = kc_arr(sc, end, sc + 32, 0);
@@ -1097,7 +1123,7 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
         let j = 0;
         while j < nr fuel KC_FUEL {
             let ru = kc_elem(rules, end, j, 2);
-            if ru == 0 || hd_iszero(ru + 4, 28) == 0 {
+            if ru == 0 || (kc_strict() && hd_iszero(ru + 4, 28) == 0) {
                 return 0;
             }
             let rc = kc_arr(ru, end, ru + 32, 1);
@@ -1106,7 +1132,7 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
             }
             let nrc = kc_len;
             let k = 0;
-            while k < nrc fuel KC_FUEL {
+            while k < nrc && kc_strict() fuel KC_FUEL {
                 if hd_iszero(rc + 32 + 32 * k, 12) == 0 {
                     return 0;
                 }
@@ -1533,7 +1559,9 @@ fn kc_upsert(sc: u64) -> u64 {
                 }
                 let es = kc_sw(9);
                 kc_add(es, d, k);
-                r = np_sstore(np_a_kc, es, rc + 32 + 32 * k);
+                hd_zero(v, 12);                 // the address, canonical
+                hd_copy(v + 12, rc + 44 + 32 * k, 20);
+                r = np_sstore(np_a_kc, es, v);
                 if r != NP_OK {
                     return r;
                 }
