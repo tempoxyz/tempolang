@@ -101,8 +101,13 @@ fn np_credits(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(np_be(sc_w(1) + 16, 8));
     }
     if sel == 0x21175b4a {
-        // setMode(Mode): a uint8 word
+        // setMode(Mode): a uint8 word; from T11 strict decoding rejects a
+        // reserved mode (above 2) before the static check, while before
+        // T11 it decodes (__Invalid) and set_mode reverts InvalidMode
         if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 31) == 0 {
+            return np_rev_empty();
+        }
+        if gas_tempo >= TEMPO_T11 && load8(np_arg(inp, 0) + 31) > 2 {
             return np_rev_empty();
         }
         r = np_mut();

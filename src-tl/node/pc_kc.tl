@@ -202,7 +202,9 @@ fn kc_admin_caller(caller20: u64) -> u64 {
 }
 
 // load_active_key(account, key, now): the row into v32 (slot ks32), or the
-// revert KeyAlreadyRevoked / KeyNotFound / KeyExpired.
+// revert KeyAlreadyRevoked / KeyNotFound / KeyExpired. From T14 (TIP-1137)
+// the loaded copy has is_admin cleared, and update_spending_limit writes
+// that copy back.
 fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
     kc_key_slot(acct20, key20, ks32);
     let r = np_sload(np_a_kc, ks32, v32);
@@ -211,6 +213,9 @@ fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
     }
     if load8(v32 + 21) != 0 {
         return np_rev(KC_E_REVOKED);
+    }
+    if gas_tempo >= TEMPO_T14 {
+        store8(v32 + 20, 0);
     }
     let expiry = np_be(v32 + 23, 8);
     if expiry == 0 {
@@ -413,7 +418,7 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
         return 0;
     }
     let i = 0;
-    while i < kc_len fuel 65536 {
+    while i < kc_len fuel KC_FUEL {
         let e = lim + 32 + 96 * i;
         if hd_iszero(e, 12) == 0 || hd_iszero(e + 64, 24) == 0 {
             return 0;
@@ -436,18 +441,23 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
     return c;
 }
 
+var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
+
 // valid_account_code(code_hash, commitment) of slot i: no code without a
-// commitment, else exactly [0xef]; for code the witness left out, its hash
-// against keccak256([0xef]).
+// commitment, else exactly [0xef]; for code the witness left out (its code
+// hash is never the empty one), that hash against keccak256([0xef]). Shared
+// with pc_ca.tl.
 fn kc_code_ok(i: u64) -> u64 {
     if tp_cmiss[i] == 1 {
         if hd_iszero(tp_cc_ptr(i), 32) {
             return 0;
         }
-        let h = kc_w(7);
-        store8(kc_w(8), 0xef);
-        keccak256(kc_w(8), 1, h);
-        return hd_eq(h, tp_cmiss_h + 32 * i, 32);
+        if kc_efh == 0 {
+            kc_efh = arena_alloc(33);
+            store8(kc_efh + 32, 0xef);
+            keccak256(kc_efh + 32, 1, kc_efh);
+        }
+        return hd_eq(kc_efh, tp_cmiss_h + 32 * i, 32);
     }
     if hd_iszero(tp_cc_ptr(i), 32) {
         return acct_code_len(i) == 0;
@@ -468,7 +478,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         let cw = kc_w(6);
         w_from_be(cw, caller20, 0, 20);
         let ci = sx_slot(cw);
-        if tp_root_key_retired(ci) && (acct_code_len(ci) != 1 || load8(sx_code[ci]) != 0xef) {
+        if tp_root_key_retired(ci) && kc_code_ok(ci) == 0 {
             return np_rev(KC_E_BAD_KEY_ID);
         }
     }
@@ -532,18 +542,8 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     }
     let lw = 32 * kc_ka_lw;
     if gas_tempo >= TEMPO_T3 {
-        if enforce == 1 {
-            let i = 0;
-            while i < nlim fuel 65536 {
-                let j = i + 1;
-                while j < nlim fuel 65536 {
-                    if hd_eq(lim + 44 + lw * i, lim + 44 + lw * j, 20) {
-                        return np_rev(KC_E_BAD_LIMIT);
-                    }
-                    j = j + 1;
-                }
-                i = i + 1;
-            }
+        if enforce == 1 && kc_first_dup(lim + 44, nlim, lw, 20) < nlim {
+            return np_rev(KC_E_BAD_LIMIT);      // a token twice (HashSet)
         }
         if kc_ka_any == 1 {
             if gas_tempo >= TEMPO_T5 && kc_ka_calls != 0 {
@@ -552,7 +552,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         }
     } else {
         let i2 = 0;
-        while i2 < nlim fuel 65536 {
+        while i2 < nlim fuel KC_FUEL {
             if kc_ka_lw == 3 && hd_iszero(lim + 32 + lw * i2 + 64, 32) == 0 {
                 return np_rev(KC_E_BAD_LIMIT);
             }
@@ -582,7 +582,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         let now = kc_now();
         if enforce == 1 {
             let i3 = 0;
-            while i3 < nlim fuel 65536 {
+            while i3 < nlim fuel KC_FUEL {
                 let e = lim + 32 + lw * i3;
                 let ls = kc_w(6);
                 kc_limit_slot(caller20, key20, e + 12, ls);
@@ -649,7 +649,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
                     return r;
                 }
                 let si = 0;
-                while si < kc_ka_calls fuel 4096 {
+                while si < kc_ka_calls fuel KC_FUEL {
                     r = kc_upsert(kc_scope(kc_ka_cptr, kc_ka_end, si));
                     if r != NP_OK {
                         return r;
@@ -885,7 +885,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
                 return np_rev_empty();
             }
             let i = 0;
-            while i < kc_len fuel 65536 {
+            while i < kc_len fuel KC_FUEL {
                 if hd_iszero(lim + 32 + 64 * i, 12) == 0 {
                     return np_rev_empty();
                 }
@@ -1084,7 +1084,7 @@ fn kc_elem(arr: u64, end: u64, i: u64, hw: u64) -> u64 {
 fn kc_scopes_ok(l: u64, end: u64) -> u64 {
     let n = kc_u64w(l);
     let i = 0;
-    while i < n fuel 4096 {
+    while i < n fuel KC_FUEL {
         let sc = kc_elem(l, end, i, 2);
         if sc == 0 || hd_iszero(sc, 12) == 0 {
             return 0;
@@ -1095,7 +1095,7 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
         }
         let nr = kc_len;
         let j = 0;
-        while j < nr fuel 4096 {
+        while j < nr fuel KC_FUEL {
             let ru = kc_elem(rules, end, j, 2);
             if ru == 0 || hd_iszero(ru + 4, 28) == 0 {
                 return 0;
@@ -1106,7 +1106,7 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
             }
             let nrc = kc_len;
             let k = 0;
-            while k < nrc fuel 65536 {
+            while k < nrc fuel KC_FUEL {
                 if hd_iszero(rc + 32 + 32 * k, 12) == 0 {
                     return 0;
                 }
@@ -1135,6 +1135,121 @@ fn kc_is_constrained(sel4: u64) -> u64 {
     return s == 0xa9059cbb || s == 0x095ea7b3 || s == 0x95777d59;
 }
 
+// ---- duplicate detection: a heap sort of (key, index) entries ----------
+// kc_dd_put(i, key) for i < n, then kc_dd_first(n, klen): the index of the
+// first key equal to an earlier one (where the pre-T11 HashSet insert
+// fails), n when all are distinct. O(n log n) over a buffer grown to the
+// largest n asked for (calldata-bounded).
+var kc_dd: u64;          // 16 bytes per entry: key pointer, index
+var kc_ddcap: u64;
+var kc_ddk: u64;         // key length (at most 32)
+
+fn kc_dd_reserve(n: u64) -> u64 {
+    if n > kc_ddcap {
+        let c = n;
+        if c < 2 * kc_ddcap {
+            c = 2 * kc_ddcap;
+        }
+        if c < 256 {
+            c = 256;
+        }
+        kc_dd = arena_alloc(16 * c);
+        kc_ddcap = c;
+    }
+    return 0;
+}
+
+fn kc_dd_put(i: u64, key: u64) -> u64 {
+    store64(kc_dd + 16 * i, key);
+    store64(kc_dd + 16 * i + 8, i);
+    return 0;
+}
+
+// 1 when entry a orders before entry b: key bytes, then index.
+fn kc_dd_lt(a: u64, b: u64) -> u64 {
+    let pa = load64(kc_dd + 16 * a);
+    let pb = load64(kc_dd + 16 * b);
+    let k = 0;
+    while k < kc_ddk fuel 32 {
+        let x = load8(pa + k);
+        let y = load8(pb + k);
+        if x != y {
+            return x < y;
+        }
+        k = k + 1;
+    }
+    return load64(kc_dd + 16 * a + 8) < load64(kc_dd + 16 * b + 8);
+}
+
+fn kc_dd_swap(a: u64, b: u64) -> u64 {
+    let x = load64(kc_dd + 16 * a);
+    let y = load64(kc_dd + 16 * a + 8);
+    store64(kc_dd + 16 * a, load64(kc_dd + 16 * b));
+    store64(kc_dd + 16 * a + 8, load64(kc_dd + 16 * b + 8));
+    store64(kc_dd + 16 * b, x);
+    store64(kc_dd + 16 * b + 8, y);
+    return 0;
+}
+
+fn kc_dd_sift(start: u64, end: u64) -> u64 {
+    let root = start;
+    while 2 * root + 1 < end fuel 64 {
+        let c = 2 * root + 1;
+        if c + 1 < end && kc_dd_lt(c, c + 1) {
+            c = c + 1;
+        }
+        if kc_dd_lt(root, c) == 0 {
+            return 0;
+        }
+        kc_dd_swap(root, c);
+        root = c;
+    }
+    return 0;
+}
+
+fn kc_dd_first(n: u64, klen: u64) -> u64 {
+    if n < 2 {
+        return n;
+    }
+    kc_ddk = klen;
+    let s = n / 2;
+    while s > 0 fuel KC_FUEL {
+        s = s - 1;
+        kc_dd_sift(s, n);
+    }
+    let e = n;
+    while e > 1 fuel KC_FUEL {
+        e = e - 1;
+        kc_dd_swap(0, e);
+        kc_dd_sift(0, e);
+    }
+    // sorted by (key, index): an entry equal to the one before it repeats
+    // an earlier key; the smallest such index is the first repeat
+    let best = n;
+    let i = 1;
+    while i < n fuel KC_FUEL {
+        if hd_eq(load64(kc_dd + 16 * i), load64(kc_dd + 16 * (i - 1)), klen) {
+            let idx = load64(kc_dd + 16 * i + 8);
+            if idx < best {
+                best = idx;
+            }
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+// The first repeat among n keys of klen bytes at p, p + stride, ...
+fn kc_first_dup(p: u64, n: u64, stride: u64, klen: u64) -> u64 {
+    kc_dd_reserve(n);
+    let i = 0;
+    while i < n fuel KC_FUEL {
+        kc_dd_put(i, p + stride * i);
+        i = i + 1;
+    }
+    return kc_dd_first(n, klen);
+}
+
 // has_duplicates_metered: T11+ 20 gas per item; np_flag = 1 on a duplicate
 // among n items of klen bytes at p, p + stride, ...
 fn kc_dups(p: u64, n: u64, stride: u64, klen: u64) -> u64 {
@@ -1144,19 +1259,7 @@ fn kc_dups(p: u64, n: u64, stride: u64, klen: u64) -> u64 {
             return r;
         }
     }
-    np_flag = 0;
-    let i = 0;
-    while i < n fuel 4096 {
-        let j = i + 1;
-        while j < n fuel 4096 {
-            if hd_eq(p + stride * i, p + stride * j, klen) {
-                np_flag = 1;
-                return NP_OK;
-            }
-            j = j + 1;
-        }
-        i = i + 1;
-    }
+    np_flag = kc_first_dup(p, n, stride, klen) < n;
     return NP_OK;
 }
 
@@ -1172,37 +1275,33 @@ fn kc_validate_scope(sc: u64) -> u64 {
     }
     let r = NP_OK;
     if gas_tempo >= TEMPO_T11 {
-        // selectors of the rules: compare through their element pointers
         r = np_use(20 * nr);
         if r != NP_OK {
             return r;
         }
     }
+    // the rules' selectors, through their element pointers
+    kc_dd_reserve(nr);
     let i = 0;
-    while i < nr fuel 4096 {
-        let j = i + 1;
-        while j < nr fuel 4096 {
-            if hd_eq(kc_elem(rules, 0xffffffffffffffff, i, 2), kc_elem(rules, 0xffffffffffffffff, j, 2), 4) {
-                if gas_tempo >= TEMPO_T11 {
-                    return np_rev(KC_E_BAD_SCOPE);
-                }
-                // pre-T11: the duplicate is found when its second copy is reached
-                return kc_validate_rules_upto(sc, rules, j);
-            }
-            j = j + 1;
-        }
+    while i < nr fuel KC_FUEL {
+        kc_dd_put(i, kc_elem(rules, 0xffffffffffffffff, i, 2));
         i = i + 1;
     }
-    return kc_validate_rules_upto(sc, rules, nr + 1);
+    let fd = kc_dd_first(nr, 4);
+    if fd < nr && gas_tempo >= TEMPO_T11 {
+        return np_rev(KC_E_BAD_SCOPE);
+    }
+    // pre-T11: the duplicate is found when its second copy is reached
+    return kc_validate_rules_upto(sc, rules, fd);
 }
 
 // The per-rule checks of validate_selector_rules for rules 0..stop-1 (stop
-// = a duplicate's index: revert there; nr + 1: none).
+// = a duplicate's index: revert there; nr: none).
 fn kc_validate_rules_upto(sc: u64, rules: u64, stop: u64) -> u64 {
     let nr = kc_u64w(rules);
     let tip20 = 2;                  // unknown until asked
     let i = 0;
-    while i < nr fuel 4096 {
+    while i < nr fuel KC_FUEL {
         if i == stop {
             return np_rev(KC_E_BAD_SCOPE);
         }
@@ -1227,7 +1326,7 @@ fn kc_validate_rules_upto(sc: u64, rules: u64, stop: u64) -> u64 {
                 return np_rev(KC_E_BAD_SCOPE);
             }
             let k = 0;
-            while k < n fuel 65536 {
+            while k < n fuel KC_FUEL {
                 if hd_iszero(rc + 44 + 32 * k, 20) {
                     return np_rev(KC_E_BAD_SCOPE);
                 }
@@ -1257,29 +1356,22 @@ fn kc_validate_scopes(l: u64, end: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let i = 0;
-        while i < n fuel 4096 {
-            let j = i + 1;
-            while j < n fuel 4096 {
-                if hd_eq(kc_scope(l, end, i) + 12, kc_scope(l, end, j) + 12, 20) {
-                    return np_rev(KC_E_BAD_SCOPE);
-                }
-                j = j + 1;
-            }
-            i = i + 1;
-        }
+    }
+    kc_dd_reserve(n);
+    let i = 0;
+    while i < n fuel KC_FUEL {
+        kc_dd_put(i, kc_scope(l, end, i) + 12);
+        i = i + 1;
+    }
+    let fd = kc_dd_first(n, 20);
+    if fd < n && gas_tempo >= TEMPO_T11 {
+        return np_rev(KC_E_BAD_SCOPE);
     }
     let i2 = 0;
-    while i2 < n fuel 4096 {
+    while i2 < n fuel KC_FUEL {
         let sc = kc_scope(l, end, i2);
-        if gas_tempo < TEMPO_T11 {
-            let j2 = 0;
-            while j2 < i2 fuel 4096 {
-                if hd_eq(kc_scope(l, end, j2) + 12, sc + 12, 20) {
-                    return np_rev(KC_E_BAD_SCOPE);
-                }
-                j2 = j2 + 1;
-            }
+        if i2 == fd {
+            return np_rev(KC_E_BAD_SCOPE);      // pre-T11: its second copy
         }
         if gas_tempo >= TEMPO_T4 {
             r = kc_validate_scope(sc);
@@ -1327,7 +1419,9 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
         return r;
     }
     if klen <= 16 && len >= 0xffffffff / klen {
-        return np_uns(97);                      // Fatal: Vec is at max capacity
+        // Rust's Fatal("Vec is at max capacity"), a block abort; unreachable:
+        // a bytes4 set must first hold 2^30 - 1 selectors
+        return np_uns(97);
     }
     let d = kc_sw(14);
     keccak256(len32, 32, d);
@@ -1382,7 +1476,7 @@ fn kc_upsert(sc: u64) -> u64 {
     let ts2 = kc_sw(3);
     kc_add(ts2, ts, 2);
     let i = 0;
-    while i < nr fuel 4096 {
+    while i < nr fuel KC_FUEL {
         let ru = kc_elem(rules, 0xffffffffffffffff, i, 2);
         r = kc_set_insert(ts, ru, 4);
         if r != NP_OK {
@@ -1429,7 +1523,7 @@ fn kc_upsert(sc: u64) -> u64 {
                 k0 = k0 + 1;
             }
             let k = 0;
-            while k < n fuel 65536 {
+            while k < n fuel KC_FUEL {
                 let ps = kc_sw(8);
                 hd_map2(ps, rc + 44 + 32 * k, 20, p1);
                 np_u64_32(v, k + 1);
@@ -1505,7 +1599,7 @@ fn kc_set_allowed(caller20: u64, key20: u64, l: u64, end: u64) -> u64 {
         return r;
     }
     let i = 0;
-    while i < n fuel 4096 {
+    while i < n fuel KC_FUEL {
         r = kc_upsert(kc_scope(l, end, i));
         if r != NP_OK {
             return r;
@@ -1523,19 +1617,15 @@ fn kc_set_allowed(caller20: u64, key20: u64, l: u64, end: u64) -> u64 {
 // Set (storage/types/set.rs) over the slots above: len() = load_checked_len
 // (u32), values[i] the packed / full element, positions u32 words.
 
-var kc_r: u64;           // 14 scratch words
+var kc_r: u64;           // 20 scratch words
 var kc_n: u64;           // length of the last kc_vlen
-var kc_selbuf: u64;      // selectors of one target (4 bytes each)
-var kc_tbuf: u64;        // targets of one key (20 bytes each)
 
-const KC_MAXSET = 4096;
-const KC_FUEL = 0xffffffff;      // set loops: bounded by gas
+// Calldata and set loops: bounded by the calldata's length or by gas.
+const KC_FUEL = 0xffffffff;
 
 fn kc_rw(k: u64) -> u64 {
     if kc_r == 0 {
         kc_r = arena_alloc(32 * 20);
-        kc_selbuf = arena_alloc(4 * KC_MAXSET);
-        kc_tbuf = arena_alloc(20 * KC_MAXSET);
     }
     return kc_r + 32 * k;
 }
@@ -1792,7 +1882,9 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
     }
     let len = kc_n;
     if len == 0 || pos > len || hd_iszero(pv, 28) == 0 {
-        return np_uns(97);                      // broken set invariant
+        // a broken set invariant (Rust: a debug_assert); unreachable, only
+        // this precompile writes these slots
+        return np_uns(97);
     }
     let last = len - 1;
     let d = kc_w(19);
@@ -1886,17 +1978,21 @@ fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
         return r;
     }
     let nt = kc_n;
+    // np_uns(99), past the 16 MiB output buffer: unreachable, the ~524k
+    // words it takes cost far more cold SLOADs than any transaction's gas
     let cap = o + NP_OUTCAP;
     let heads = o + 96;
     if heads + 32 * nt > cap {
-        return np_uns(99);                      // past the output buffer
+        return np_uns(99);
     }
     np_u64_32(o + 64, nt);
-    // the targets, read in order into the scopes' first words later
+    // targets.read(): every target read (metered) first, each taken again
+    // unmetered (kc_vpeek) as its scope is written
+    let tg = kc_w(18);
+    let sel = kc_w(19);
     let i = 0;
-    let tb = kc_tbuf;
-    while i < nt fuel 4096 {
-        r = kc_vget(tl, i, 20, tb + 20 * i);
+    while i < nt fuel KC_FUEL {
+        r = kc_vget(tl, i, 20, tg);
         if r != NP_OK {
             return r;
         }
@@ -1907,15 +2003,16 @@ fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
     let ts2 = kc_w(16);
     let ss = kc_w(17);
     i = 0;
-    while i < nt fuel 4096 {
+    while i < nt fuel KC_FUEL {
         if p + 96 > cap {
-            return np_uns(99);
+            return np_uns(99);                  // unreachable: see above
         }
+        kc_vpeek(tl, i, 20, tg);
         np_u64_32(heads + 32 * i, p - heads);
         hd_zero(p, 12);
-        hd_copy(p + 12, tb + 20 * i, 20);
+        hd_copy(p + 12, tg, 20);
         np_u64_32(p + 32, 0x40);
-        kc_ts_slot(tb + 20 * i, ts);
+        kc_ts_slot(tg, ts);
         r = kc_vlen(ts);
         if r != NP_OK {
             return r;
@@ -1924,11 +2021,11 @@ fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
         np_u64_32(p + 64, m);
         let rh = p + 96;
         if rh + 32 * m > cap {
-            return np_uns(99);
+            return np_uns(99);                  // unreachable: see above
         }
         let j = 0;
-        while j < m fuel 4096 {
-            r = kc_vget(ts, j, 4, kc_selbuf + 4 * j);
+        while j < m fuel KC_FUEL {
+            r = kc_vget(ts, j, 4, sel);         // selectors.read()
             if r != NP_OK {
                 return r;
             }
@@ -1937,15 +2034,16 @@ fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
         kc_add(ts2, ts, 2);
         let q = rh + 32 * m;
         j = 0;
-        while j < m fuel 4096 {
+        while j < m fuel KC_FUEL {
             if q + 96 > cap {
-                return np_uns(99);
+                return np_uns(99);              // unreachable: see above
             }
+            kc_vpeek(ts, j, 4, sel);
             np_u64_32(rh + 32 * j, q - rh);
             hd_zero(q, 32);
-            hd_copy(q, kc_selbuf + 4 * j, 4);
+            hd_copy(q, sel, 4);
             np_u64_32(q + 32, 0x40);
-            hd_map2(ss, kc_selbuf + 4 * j, 4, ts2);
+            hd_map2(ss, sel, 4, ts2);
             r = kc_vlen(ss);
             if r != NP_OK {
                 return r;
@@ -1953,10 +2051,10 @@ fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
             let k = kc_n;
             np_u64_32(q + 64, k);
             if q + 96 + 32 * k > cap {
-                return np_uns(99);
+                return np_uns(99);              // unreachable: see above
             }
             let x = 0;
-            while x < k fuel 4096 {
+            while x < k fuel KC_FUEL {
                 let w = q + 96 + 32 * x;
                 hd_zero(w, 12);
                 r = kc_vget(ss, x, 20, w + 12);

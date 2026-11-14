@@ -317,3 +317,21 @@ T 2 - 4cceba2d7d2b4fdce4304d3e09a1fea9fbeb1528 I 54
 # R's primitive tx with a key authorization the unregistered U's quorum signed: not R's (invalid)
 T 2 - 4cceba2d7d2b4fdce4304d3e09a1fea9fbeb1528 I 54
 X 0
+# ---- code a lazy witness left out (U): judged by its code hash ----
+# upgradeAccount by a delegated EOA whose code is missing: AccountHasCode, as with its code
+R 0 3100 c58bc5b5
+# upgradeAccount by a registered account whose [0xef] code is missing: AccountAlreadyConfigurable
+R 0 3100 f699bd5c
+# the same with its code (a new tx): AccountAlreadyConfigurable, the same gas
+R 0 3100 f699bd5c
+# authorizeKey(K, Secp256k1) by a registered caller whose [0xef] code is missing: authorized
+R 1 264042 -
+L 7c46af0758d3eca5e8195833bff1e5153f6249fc0f2968a878fd28544315a03c 0000000000000000000000009300000000000000000000000000000000000093 000000000000000000000000000000000000000000000000000000000000beef 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000077359400
+# the same by a registered caller with its code (a new tx): the same gas
+R 1 264042 -
+L 7c46af0758d3eca5e8195833bff1e5153f6249fc0f2968a878fd28544315a03c 0000000000000000000000009400000000000000000000000000000000000094 000000000000000000000000000000000000000000000000000000000000beef 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000077359400
+# ---- T3: a TIP-20 target whose code is missing is a TIP-20 (is_tip20: code hash) ----
+# setAllowedCalls(K1, [T5 transfer [R1]]) with T5's code missing: scoped
+R 1 2527578 -
+# the same for T6 with its code (a new tx): the same gas
+R 1 2527578 -
