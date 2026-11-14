@@ -38,9 +38,12 @@
 //                   each finalization), with its real roots; its bytes
 //                   are broadcast on channel 3 (tempo's broadcaster: the
 //                   RLP block) and kept for the resolver. Prints
-//                   "P <view> <number> <digest>[ l| o| r][ t=<txs>]" (our
-//                   dealer log, the outcome, a re-proposal; the block's
-//                   transaction count) or "P <view> fail <code>".
+//                   "P <view> <number> <digest>[ t=<txs>] b=<ms>[ l| o]"
+//                   (the block's transaction count, the build's time in
+//                   ms, our dealer log or the outcome), "P <view>
+//                   <number> <digest> r" (a re-proposal) or "P <view>
+//                   fail <code>". The build seals what executed by
+//                   VG_BUILD_MS.
 //                   The extra data is the epoch section's (vt_extra).
 //   node_finalized  "F <view> <digest>[ *]" as the stub prints, then
 //                   vt_node_finalized commits every block up to it (each
@@ -100,7 +103,10 @@ var vg_m_mpb: [u8; 24] = " dup/bad ";
 var vg_m_ok: [u8; 8] = " ok";
 var vg_m_fail: [u8; 8] = " fail";
 var vg_m_mp: [u8; 48] = " mempool live/in/seen/strike/bad/old ";
-var vg_m_bt: [u8; 48] = " built txs/blocks/retry/empty ";
+// Build deadline (node/propose.tl vt_build_ms): what executed by then is
+// sealed, so a proposal leaves well inside its view.
+const VG_BUILD_MS = 300;
+var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms ";
 
 fn vg_puts(s: u64) -> u64 {
     let i = 0;
@@ -174,6 +180,18 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_build_retry);
         na_eput(47);
         na_enum(vt_n_build_empty);
+        na_eput(47);
+        na_enum(vt_n_build_skip);
+        na_eput(47);
+        na_enum(vt_n_build_cut);
+        na_eput(47);
+        na_enum(vt_n_build_fee);
+        na_eput(47);
+        na_enum(vt_n_build_expired);
+        na_eput(47);
+        na_enum(vt_n_build_fallback);
+        na_eput(47);
+        na_enum(vt_build_ms_max);
     }
     na_eput(10);
     na_eflush();
@@ -535,6 +553,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_ctx_epoch = sx_hook_epoch;
     vt_ctx_pview = sx_hook_parent_view;
     sx_participant_pk(vd_me, vt_ctx_leader);
+    vt_build_ms = VG_BUILD_MS;
     let r = vt_node_propose(parent, view, ts_ms, out);
     vt_extra_n = 0;
     if r != 1 {
@@ -583,6 +602,10 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         put('=');
         put_num(pr_nsel);
     }
+    put(' ');
+    put('b');
+    put('=');
+    put_num(pr_ms);
     if what == 1 {
         vg_n_out_prop = vg_n_out_prop + 1;
         put(' ');

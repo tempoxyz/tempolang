@@ -14,37 +14,60 @@
 // mix hash, nonce and parent beacon root; empty withdrawals; requests hash
 // of no requests (sha256 of the empty string); consensus context
 // (vt_ctx_epoch, view, vt_ctx_pview, vt_ctx_leader = this validator's key).
+// No subblock section: tempo removed subblocks (tempo #7449), and from T4
+// its executor refuses the subblocks metadata system tx and every tx on a
+// subblock nonce key, so the mempool refuses those too.
 //
-// Transactions come from the mempool (node/mempool.tl), in arrival order.
-// Each new entry is decoded once on its own (it must be one transaction
-// whose EIP-2718 encoding is its bytes, neither a system nor a subblock
-// tx). An entry is taken while the block's gas fits as tempo's builder
-// checks it: the sum of the taken transactions' gas limits stays within
-// the block gas limit, and that of the non-payments (is_payment v1, v2
-// from T5, v3 from T15) within the general gas limit, so no transaction
-// can spill into the incentive section; and the block stays under PR_CAP
-// bytes. The block is then executed over the parent's overlay (vt_rewind,
-// then the unfinalized ancestors) in build mode (import.tl imp_build): a
-// transaction that does not import (bad signature, nonce, fee, a tx the
-// node cannot execute) is struck (mp_strike) and left out, and the block
-// is executed again without it, up to PR_TRIES times (then the block is
-// built empty). As tempo's pool offers only a sender's next nonce, an
-// entry on the account nonce (any tx but a 0x76 one with a nonce key) is
-// taken only at the nonce its sender's account has in the parent state
-// plus the sender's entries taken before it: one below the account's is
-// dropped (its nonce was used), one ahead waits for a later block, and a
-// selection takes up to PR_PASSES passes so an entry that arrived before
-// the one at its sender's nonce is taken after it; a struck entry is left
-// out of the selection made again, so another entry at its nonce (a
-// replacement) is taken. Each entry's sender is
-// recovered once (pr_classify) and handed to the executions as import.tl
-// sender hints, so a retry recovers no signature again. The transactions root, gas used, receipts root, logs bloom
-// and state root of the last execution are sealed into the header, and the
-// block goes through node_verify like a peer's.
+// Selection (pr_select), one pass over the mempool in arrival order. Each
+// new entry is decoded once on its own (pr_classify: one transaction whose
+// EIP-2718 encoding is its bytes, neither a system nor a subblock tx); its
+// sender is recovered once and handed to the execution as an import.tl
+// sender hint. An entry is taken while the block's gas fits as tempo's
+// builder checks it: the sum of the taken transactions' gas limits within
+// the block gas limit, that of the non-payments (is_payment v1, v2 from
+// T5, v3 from T15) within the general gas limit, and the block under
+// PR_CAP bytes. Before that, the checks tempo's pool makes from state, read
+// at the parent, so such an entry is never executed:
+//   nonce lanes: the account nonce (any tx but a 0x76 one with a nonce
+//     key) or a 2D nonce (0x76 with a nonce key: NonceManager
+//     nonces[sender][key]). An entry is taken at its lane's nonce plus the
+//     lane's entries taken before it; one below the lane's nonce in the
+//     parent state is dropped (used), one ahead is parked on its lane,
+//     sorted by nonce, and taken right after the entry before it (so
+//     entries that arrive in any order go in in nonce order, in one pass);
+//   expiring nonces (0x76, nonce key 2^256-1, from T1): valid_before set,
+//     after the block's timestamp and at most 30 s (300 s from T11) ahead
+//     (else held), nonce 0 before T12, and the replay hash not seen in
+//     NonceManager (else dropped); any 0x76 tx: held before valid_after,
+//     dropped from valid_before;
+//   the fee: the fee payer's balance in the fee token covers max_fee =
+//     ceil(gas_limit * max_fee_per_gas / 1e12) (handler.tl hd_fee_check),
+//     the token resolved as hd_resolve_token does where that needs no
+//     calldata of the fee manager or the DEX: the 0x76 fee_token, else the
+//     payer's stored token, else the TIP-20 its transfers name, else
+//     pathUSD (from T13 pathUSD or OUSD, whichever covers). An entry that
+//     fails is held. A sponsored 0x76 tx and calls to the fee manager or
+//     the DEX are not checked here.
+//
+// Build (pr_build): the block is executed once over the parent's overlay
+// (vt_rewind, then the unfinalized ancestors) in build mode (import.tl
+// imp_build with imp_b_skip): a transaction that does not import is left
+// out (struck in the mempool, mp_strike) and execution goes on, as tempo's
+// builder skips one; from the first transaction that starts after the
+// build deadline (vt_build_ms after node_propose began, 0 none) the rest
+// wait for a later block. The block is sealed with the transactions that
+// executed and the gas used, receipts root, logs bloom and state root of
+// that execution, and goes through node_verify like a peer's. Should a
+// block with skipped transactions not verify, or the execution fail, it is
+// built again the old way (pr_build_retry: strike the bad tx and execute
+// again without it, up to PR_TRIES times, then empty; vt_n_build_fallback).
+// pr_ms is the last build's time in ms.
 
 var vt_fee_recipient: u64;  // 20 bytes (zero by default)
 var vt_extra: u64;          // extra data of the next proposal (set by the glue)
 var vt_extra_n: u64;
+var vt_build_ms: u64;       // build deadline in ms (0: none; set by the glue)
+var vt_build_maxtx: u64;    // seal after this many executed txs (0: no cap; drivers)
 var pr_buf: u64;
 var pr_p: u64;
 var pr_stk: [u64; 16];
@@ -62,6 +85,8 @@ const PR_MAXTX = 4096;
 const PR_TRIES = 24;
 const PR_FUEL = 26;
 var pr_sel: [u64; PR_MAXTX];       // the block's mempool slots, in order
+var pr_sel2: [u64; PR_MAXTX];      // the last build's, to compare
+const PR_ROUNDS = 3;               // builds again after struck txs
 var pr_nsel: u64;
 var pr_g: [u64; MP_N];             // per mempool slot: gas limit,
 var pr_pay: [u64; MP_N];           // is_payment and the fork it was
@@ -71,34 +96,81 @@ var pr_sr: u64;                    // 32: built state root
 var pr_rr: u64;                    // 32: built receipts root
 var pr_bl: u64;                    // 256: built logs bloom
 var pr_gas: u64;
+var pr_t0: u64;                    // node_propose's start (imp_now_ms)
+var pr_ms: u64;                    // the last build's time (ms)
+var pr_skipped: u64;               // txs the last execution struck
 var vt_n_prop_tx: u64;             // transactions in blocks built
 var vt_n_prop_txblk: u64;          // blocks built with transactions
 var vt_n_build_retry: u64;         // executions repeated without a struck tx
 var vt_n_build_empty: u64;         // builds that fell back to an empty block
 var vt_n_build_gas: u64;           // entries left out for gas (per build)
-var vt_n_build_stale: u64;         // dropped: nonce below the sender's account
-var vt_n_build_gap: u64;           // entries left for a later block: nonce ahead
-// Per mempool slot (pr_classify): its sender (pr_hs 1: recovered) and, on
-// the account nonce, its nonce (pr_nchk 1); pr_mark: pr_bid when taken.
+var vt_n_build_stale: u64;         // dropped: nonce below its lane's
+var vt_n_build_gap: u64;           // entries parked for a nonce ahead (once each)
+var vt_n_build_skip: u64;          // left out by the execution (struck)
+var vt_n_build_cut: u64;           // left for a later block by the deadline
+var vt_n_build_fee: u64;           // held: the fee token balance (once each)
+var vt_n_build_time: u64;          // held: valid_after / expiring window (once each)
+var vt_n_build_expired: u64;       // dropped: valid_before passed, expiring replay
+var vt_n_build_fallback: u64;      // builds done again by re-execution
+var vt_build_ms_max: u64;          // the slowest build (ms)
+// Per mempool slot (pr_classify): its sender (pr_hs 1: recovered), its
+// nonce lane (pr_nchk PR_N_*, pr_non the nonce, pr_nkey a 2D key), the 0x76
+// validity window, an expiring nonce's replay hash and the fee check
+// (pr_fk PR_F_*, pr_ftok, pr_maxw); pr_mark: pr_bid when taken.
+const PR_N_NONE = 0;
+const PR_N_ACCT = 1;
+const PR_N_2D = 2;
+const PR_N_EXP = 3;
+const PR_F_NONE = 0;               // not checked
+const PR_F_FIXED = 1;              // the token in pr_ftok
+const PR_F_INFER = 2;              // the stored token, else pr_ftok, else the fallback
+const PR_F_FALL = 3;               // the stored token, else the fallback
 var pr_from: u64;                  // MP_N * 32
 var pr_hs: [u64; MP_N];
 var pr_nchk: [u64; MP_N];
 var pr_non: [u64; MP_N];
+var pr_nkey: u64;                  // MP_N * 32
+var pr_va: [u64; MP_N];
+var pr_vb: [u64; MP_N];
+var pr_xh: u64;                    // MP_N * 32
+var pr_fk: [u64; MP_N];
+var pr_ftok: u64;                  // MP_N * 32
+var pr_maxw: u64;                  // MP_N * 32: a word
 var pr_mark: [u64; MP_N];
 var pr_gapc: [u64; MP_N];          // 1: counted in vt_n_build_gap
+var pr_feec: [u64; MP_N];          // 1: counted in vt_n_build_fee
+var pr_timec: [u64; MP_N];         // 1: counted in vt_n_build_time
+var pr_nxt: [u64; MP_N];           // the next entry parked on its lane
 var pr_bid: u64;                   // selections made
 var pr_out: [u64; MP_N];           // pr_pid when struck while building it
 var pr_pid: u64;                   // proposals built
-// The senders of one selection (open addressing; pr_hg == pr_bid: in use):
-// the slot of an entry of theirs, the account nonce in the parent state
-// (MP_NONE: not readable) and the next nonce the block takes.
+// The nonce lanes of one selection (open addressing; pr_hg == pr_bid: in
+// use): the slot of an entry of theirs, the kind, the nonce in the parent
+// state (MP_NONE: not readable), the next nonce the block takes and the
+// entries parked ahead (MP_NONE: none).
 const PR_HN = 8192;
-const PR_PASSES = 8;
 var pr_hk: [u64; PR_HN];
+var pr_hkd: [u64; PR_HN];
 var pr_hst: [u64; PR_HN];
 var pr_hv: [u64; PR_HN];
 var pr_hg: [u64; PR_HN];
+var pr_hpk: [u64; PR_HN];
 var pr_acct: u64;                  // 64 scratch (state_account)
+var pr_xbuf: u64;                  // MP_MAXTX + 64 scratch
+var pr_k: u64;                     // 32 scratch
+var pr_v: u64;                     // 32 scratch
+var pr_tok: u64;                   // 32 scratch
+var pr_w: u64;                     // word scratch
+var pr_bw: u64;                    // word scratch
+// One selection's limits and sums.
+var pr_now: u64;                   // the block's timestamp (s)
+var pr_shf: u64;                   // its fork
+var pr_glim: u64;
+var pr_gen: u64;
+var pr_budget: u64;
+var pr_sum: u64;
+var pr_npsum: u64;
+var pr_bytes: u64;
 // vt_propose_code when no block was built (import codes otherwise):
 // the parent is not held, held but its chain to the tip is incomplete
 // (pending), invalid, or an ancestor is missing.
@@ -124,6 +196,17 @@ fn pr_init() -> u64 {
     pr_bl = arena_alloc(256);
     pr_from = arena_alloc(MP_N * 32);
     pr_acct = arena_alloc(64);
+    pr_nkey = arena_alloc(MP_N * 32);
+    pr_xh = arena_alloc(MP_N * 32);
+    pr_ftok = arena_alloc(MP_N * 32);
+    pr_maxw = arena_alloc(MP_N * 32);
+    pr_xbuf = arena_alloc(MP_MAXTX + 64);
+    pr_k = arena_alloc(32);
+    pr_v = arena_alloc(32);
+    pr_tok = arena_alloc(32);
+    pr_w = arena_alloc(64);
+    pr_bw = arena_alloc(64);
+    hd_aa_init();
     mp_init();
     if vt_fee_recipient == 0 {
         vt_fee_recipient = arena_alloc(32);
@@ -318,6 +401,90 @@ fn pr_tx_gas(t: u64) -> u64 {
     }
     return pv[fld(c, 4)];
 }
+// 1 when the field (a nonce key) is 32 bytes of 0xff.
+fn pr_is_max(f: u64) -> u64 {
+    if pl[f] != 32 {
+        return 0;
+    }
+    let p = po[f];
+    let i = 0;
+    while i < 32 fuel 32 {
+        if load8(p + i) != 0xff {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The fee check of entry s (decoded tx t, its sender recovered) under hf:
+// max fee into pr_maxw, how its token resolves into pr_fk / pr_ftok.
+fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
+    pr_fk[s] = PR_F_NONE;
+    let ty = po[t];
+    let c = pv[t];
+    let pf = 3;
+    if ty == TX_LEGACY {
+        pf = 1;
+    } else if ty == TX_2930 || ty == TX_TEMPO {
+        pf = 2;
+    }
+    na_span(pr_w, fld(c, pf));
+    hd_spend(pr_maxw + s * 32, pr_g[s], pr_w);
+    let tk = pr_ftok + s * 32;
+    if ty == TX_TEMPO {
+        let ft = fld(c, T_FEE_TOKEN);
+        if pp[ft] != 0 {
+            if pl[ft] != 20 {
+                return 0;
+            }
+            mem_copy(tk, po[ft], 20);
+            pr_fk[s] = PR_F_FIXED;
+            return 0;
+        }
+        if pp[fld(c, T_FEE_PAYER)] != 0 {
+            return 0;                // sponsored: another payer
+        }
+    }
+    hd_calls_of(t);
+    if hd_ncalls == 0 {
+        return 0;
+    }
+    // a call to the fee manager or the DEX can name the token
+    let j = 0;
+    while j < hd_ncalls fuel 1024 {
+        let to = hd_cto[j];
+        if to != 0 && (hd_eq(to, hd_a_fm, 20) || hd_eq(to, hd_a_dex, 20)) {
+            return 0;
+        }
+        j = j + 1;
+    }
+    // TIP-20 transfers to one token name it
+    let to0 = hd_cto[0];
+    let can = 1;
+    if to0 == 0 || hd_is_tip20(to0) == 0 {
+        can = 0;
+    }
+    j = 0;
+    while can == 1 && j < hd_ncalls fuel 1024 {
+        let sl = hd_sel(j);
+        if hd_cto[j] == 0 || hd_eq(hd_cto[j], to0, 20) == 0 {
+            can = 0;
+        } else if sl != 0xa9059cbb && sl != 0x95777d59 {
+            if hf >= TEMPO_T7 || sl != 0x940a4e45 {
+                can = 0;
+            }
+        }
+        j = j + 1;
+    }
+    if can == 1 {
+        mem_copy(tk, to0, 20);
+        pr_fk[s] = PR_F_INFER;
+        return 0;
+    }
+    pr_fk[s] = PR_F_FALL;
+    return 0;
+}
 
 // Decodes mempool entry s alone (a block holding only it) and classifies
 // it under fork hf: 1 usable, 0 refused (and dropped).
@@ -325,12 +492,13 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if mp_st[s] == MP_OK && pr_hf[s] == hf + 1 {
         return 1;
     }
-    // (pr_select is filling pr_sel: keep its first entry)
+    // (pr_select is filling pr_sel: keep its first entry and count)
     let keep = pr_sel[0];
+    let keepn = pr_nsel;
     pr_sel[0] = s;
     pr_nsel = 1;
     let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
-    pr_nsel = 0;
+    pr_nsel = keepn;
     pr_sel[0] = keep;
     if vt_decode(pr_buf, len) != 0 {
         mp_reject(s);
@@ -349,8 +517,10 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         mp_reject(s);
         return 0;
     }
-    if po[t] == TX_TEMPO {
-        let nk = fld(pv[t], T_NONCE_KEY);
+    let ty = po[t];
+    let c = pv[t];
+    if ty == TX_TEMPO {
+        let nk = fld(c, T_NONCE_KEY);
         if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
             mp_reject(s);
             return 0;
@@ -360,49 +530,270 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     pr_pay[s] = imp_is_payment(t, hf);
     pr_hf[s] = hf + 1;
     pr_hs[s] = 0;
-    pr_nchk[s] = 0;
+    pr_nchk[s] = PR_N_NONE;
+    pr_fk[s] = PR_F_NONE;
+    pr_va[s] = 0;
+    pr_vb[s] = 0;
     pr_gapc[s] = 0;
-    if recover_sender(t, pr_from + s * 32) == IF_OK {
+    pr_feec[s] = 0;
+    pr_timec[s] = 0;
+    if ty == TX_TEMPO {
+        let fb = fld(c, 8);
+        let fa = fld(c, 9);
+        if pl[fb] <= 8 {
+            pr_vb[s] = pv[fb];
+        }
+        if pl[fa] <= 8 {
+            pr_va[s] = pv[fa];
+        }
+    }
+    let rs = recover_sender(t, pr_from + s * 32);
+    if rs != IF_OK && rs != IF_UNAVAILABLE {
+        mp_reject(s);                // no valid signature: never imports
+        return 0;
+    }
+    if rs == IF_OK {
         pr_hs[s] = 1;
         let nf = 1;
-        let acct = 1;
-        if po[t] == TX_LEGACY {
+        if ty == TX_LEGACY {
             nf = 0;
-        } else if po[t] == TX_TEMPO {
+        } else if ty == TX_TEMPO {
             nf = 7;
-            if pl[fld(pv[t], T_NONCE_KEY)] != 0 {
-                acct = 0;
+        }
+        let f = fld(c, nf);
+        if pl[f] <= 8 {
+            pr_non[s] = pv[f];
+            pr_nchk[s] = PR_N_ACCT;
+            if ty == TX_TEMPO {
+                let nk = fld(c, T_NONCE_KEY);
+                if pl[nk] > 32 {
+                    pr_nchk[s] = PR_N_NONE;
+                } else if pl[nk] != 0 && pr_is_max(nk) == 1 && hf >= TEMPO_T1 {
+                    // the replay hash (handler.tl hd_aa): from T1B
+                    // keccak(signing encoding || sender), before the tx hash
+                    pr_nchk[s] = PR_N_EXP;
+                    let o = pr_xh + s * 32;
+                    if hf >= TEMPO_T1B {
+                        if tx_sighash(t, o) != 0 || wp + 20 > MP_MAXTX + 64 {
+                            pr_nchk[s] = PR_N_NONE;
+                        } else {
+                            mem_copy(pr_xbuf, wb, wp);
+                            mem_copy(pr_xbuf + wp, pr_from + s * 32, 20);
+                            keccak256(pr_xbuf, wp + 20, o);
+                        }
+                    } else {
+                        mem_copy(o, mp_h + s * 32, 32);
+                    }
+                } else if pl[nk] != 0 {
+                    pr_nchk[s] = PR_N_2D;
+                    let kp = pr_nkey + s * 32;
+                    hd_zero(kp, 32);
+                    mem_copy(kp + 32 - pl[nk], po[nk], pl[nk]);
+                }
             }
         }
-        let f = fld(pv[t], nf);
-        if acct == 1 && pl[f] <= 8 {
-            pr_nchk[s] = 1;
-            pr_non[s] = pv[f];
-        }
+        pr_fee_class(t, s, hf);
     }
     mp_st[s] = MP_OK;
     return 1;
 }
 
-// The selection's record of entry s's sender (made on first sight, with
-// the account nonce read from the state at the parent).
-fn pr_sender(s: u64) -> u64 {
+// The selection's nonce lane of entry s (made on first sight, with the
+// nonce read from the state at the parent).
+fn pr_lane(s: u64) -> u64 {
     let a = pr_from + s * 32;
-    let h = (load64(a) ^ load64(a + 8) ^ load8(a + 19)) % PR_HN;
+    let kd = pr_nchk[s];
+    let kp = pr_nkey + s * 32;
+    let x = load64(a) ^ load64(a + 8) ^ load8(a + 19) ^ kd;
+    if kd == PR_N_2D {
+        x = x ^ load64(kp) ^ load64(kp + 8) ^ load64(kp + 16) ^ load64(kp + 24);
+    }
+    let h = x % PR_HN;
     while pr_hg[h] == pr_bid fuel PR_HN {
-        if mem_eq(pr_from + pr_hk[h] * 32, a, 20) == 1 {
+        let o = pr_hk[h];
+        if pr_hkd[h] == kd && mem_eq(pr_from + o * 32, a, 20) == 1 && (kd != PR_N_2D || mem_eq(pr_nkey + o * 32, kp, 32) == 1) {
             return h;
         }
         h = (h + 1) % PR_HN;
     }
     pr_hg[h] = pr_bid;
     pr_hk[h] = s;
+    pr_hkd[h] = kd;
+    pr_hpk[h] = MP_NONE;
     pr_hst[h] = MP_NONE;
-    if state_account(a, pr_acct, pr_acct + 32) == IF_OK {
-        pr_hst[h] = if_nonce;
+    if kd == PR_N_ACCT {
+        if state_account(a, pr_acct, pr_acct + 32) == IF_OK {
+            pr_hst[h] = if_nonce;
+        }
+    } else {
+        hd_nonce_slot(pr_k, a, kp);
+        if state_sload(hd_a_nonce, pr_k, pr_v) == IF_OK && hd_iszero(pr_v, 24) == 1 {
+            pr_hst[h] = hd_be64(pr_v);
+        }
     }
     pr_hv[h] = pr_hst[h];
     return h;
+}
+
+// Parks entry s on lane h, in nonce order.
+fn pr_park(h: u64, s: u64) -> u64 {
+    if pr_hpk[h] == MP_NONE || pr_non[pr_hpk[h]] >= pr_non[s] {
+        pr_nxt[s] = pr_hpk[h];
+        pr_hpk[h] = s;
+        return 0;
+    }
+    let p = pr_hpk[h];
+    while pr_nxt[p] != MP_NONE && pr_non[pr_nxt[p]] < pr_non[s] fuel MP_N {
+        p = pr_nxt[p];
+    }
+    pr_nxt[s] = pr_nxt[p];
+    pr_nxt[p] = s;
+    return 0;
+}
+
+// 1 when holder20's balance of TIP-20 tok20 at the parent covers word w.
+fn pr_covers(tok20: u64, holder20: u64, w: u64) -> u64 {
+    if hd_is_tip20(tok20) == 0 {
+        return 1;                    // not a TIP-20: execution decides
+    }
+    hd_map(pr_k, holder20, 20, HD_T20_BALANCES);
+    if state_sload(tok20, pr_k, pr_v) != IF_OK {
+        return 1;
+    }
+    w_from_be(pr_bw, pr_v, 0, 32);
+    return w_lt(pr_bw, w) == 0;
+}
+
+// 1 when TIP-20 tok20's currency at the parent is "USD" (hd_usd_peek).
+fn pr_usd(tok20: u64) -> u64 {
+    hd_zero(pr_k, 32);
+    store8(pr_k + 31, HD_T20_CURRENCY);
+    if state_sload(tok20, pr_k, pr_v) != IF_OK {
+        return 0;
+    }
+    if load8(pr_v) != 0x55 || load8(pr_v + 1) != 0x53 || load8(pr_v + 2) != 0x44 || load8(pr_v + 31) != 6 {
+        return 0;
+    }
+    return hd_iszero(pr_v + 3, 28);
+}
+
+// 1 when entry s's fee payer can pay its max fee (pr_fee_class), as far as
+// the parent state tells.
+fn pr_fee_ok(s: u64) -> u64 {
+    let k = pr_fk[s];
+    if k == PR_F_NONE {
+        return 1;
+    }
+    let payer = pr_from + s * 32;
+    let w = pr_maxw + s * 32;
+    if k == PR_F_FIXED {
+        return pr_covers(pr_ftok + s * 32, payer, w);
+    }
+    hd_map(pr_k, payer, 20, HD_FM_USER);
+    if state_sload(hd_a_fm, pr_k, pr_v) != IF_OK {
+        return 1;
+    }
+    if hd_iszero(pr_v, 32) == 0 {
+        mem_copy(pr_tok, pr_v + 12, 20);
+        return pr_covers(pr_tok, payer, w);
+    }
+    if k == PR_F_INFER && pr_usd(pr_ftok + s * 32) == 1 {
+        return pr_covers(pr_ftok + s * 32, payer, w);
+    }
+    if pr_shf < TEMPO_T13 || w_is_zero(w) {
+        return pr_covers(hd_a_path, payer, w);
+    }
+    if pr_covers(hd_a_path, payer, w) == 1 {
+        return 1;
+    }
+    return pr_covers(hd_a_ousd, payer, w);
+}
+
+// 1 when expiring entry s's replay hash is marked seen at the parent
+// (NonceManager expiring_nonce_seen[hash] after the block's timestamp).
+fn pr_seen(s: u64) -> u64 {
+    hd_map(pr_k, pr_xh + s * 32, 32, HD_SEEN);
+    if state_sload(hd_a_nonce, pr_k, pr_v) != IF_OK {
+        return 0;
+    }
+    let v = hd_be64(pr_v);
+    return v != 0 && v > pr_now;
+}
+
+// Takes entry s (at its lane's nonce) into the block if it passes its
+// time, expiring nonce and fee checks and fits: 1 taken.
+fn pr_try(s: u64) -> u64 {
+    let now = pr_now;
+    if pr_vb[s] != 0 && now >= pr_vb[s] {
+        vt_n_build_expired = vt_n_build_expired + 1;
+        mp_drop(s);
+        return 0;
+    }
+    let wait = 0;
+    if pr_va[s] != 0 && now < pr_va[s] {
+        wait = 1;
+    }
+    if pr_nchk[s] == PR_N_EXP {
+        if pr_vb[s] == 0 || (pr_shf < TEMPO_T12 && pr_non[s] != 0) || pr_seen(s) == 1 {
+            vt_n_build_expired = vt_n_build_expired + 1;
+            mp_drop(s);
+            return 0;
+        }
+        let maxs = 30;
+        if pr_shf >= TEMPO_T11 {
+            maxs = 300;
+        }
+        if pr_vb[s] > now + maxs {
+            wait = 1;
+        }
+    }
+    if wait == 1 {
+        if pr_timec[s] == 0 {
+            pr_timec[s] = 1;
+            vt_n_build_time = vt_n_build_time + 1;
+        }
+        return 0;
+    }
+    if pr_fee_ok(s) == 0 {
+        if pr_feec[s] == 0 {
+            pr_feec[s] = 1;
+            vt_n_build_fee = vt_n_build_fee + 1;
+        }
+        return 0;
+    }
+    let g = pr_g[s];
+    if g > pr_glim || pr_sum + g > pr_glim || (pr_pay[s] == 0 && pr_npsum + g > pr_gen) || pr_bytes + mp_len[s] + 8 > pr_budget {
+        vt_n_build_gas = vt_n_build_gas + 1;
+        return 0;
+    }
+    pr_sum = pr_sum + g;
+    if pr_pay[s] == 0 {
+        pr_npsum = pr_npsum + g;
+    }
+    pr_bytes = pr_bytes + mp_len[s] + 8;
+    pr_sel[pr_nsel] = s;
+    pr_nsel = pr_nsel + 1;
+    pr_mark[s] = pr_bid;
+    return 1;
+}
+
+// After lane h took its next nonce: the entries parked at the nonces that
+// follow, in order.
+fn pr_drain(h: u64) -> u64 {
+    while pr_hpk[h] != MP_NONE && pr_nsel < PR_MAXTX fuel MP_N {
+        let p = pr_hpk[h];
+        if pr_non[p] > pr_hv[h] {
+            return 0;
+        }
+        pr_hpk[h] = pr_nxt[p];
+        if pr_non[p] == pr_hv[h] && mp_st[p] != MP_FREE && pr_mark[p] != pr_bid {
+            if pr_try(p) == 0 {
+                return 0;
+            }
+            pr_hv[h] = pr_hv[h] + 1;
+        }
+    }
+    return 0;
 }
 
 // Picks the block's transactions from the mempool into pr_sel.
@@ -412,6 +803,8 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         return 0;
     }
     let hf = imp_hf_at(ts_ms / 1000);
+    pr_now = ts_ms / 1000;
+    pr_shf = hf;
     let gl = imp_p_gas_limit;
     let general = T1_GENERAL_GAS;
     if hf < HF_T1 {
@@ -421,73 +814,52 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         }
         general = (gl - shared) / 2;
     }
-    let budget = PR_CAP - 65536 - vt_extra_n;
-    let sum = 0;
-    let npsum = 0;
-    let bytes = 0;
-    let sel = 0;
+    pr_glim = gl;
+    pr_gen = general;
+    pr_budget = PR_CAP - 65536 - vt_extra_n;
+    pr_sum = 0;
+    pr_npsum = 0;
+    pr_bytes = 0;
     pr_bid = pr_bid + 1;
-    let pass = 0;
-    let more = 1;
-    while more == 1 && pass < PR_PASSES fuel PR_PASSES {
-        more = 0;
-        let took = 0;
-        let gap = 0;
-        let q = mp_head;
-        while q < mp_tail && sel < PR_MAXTX fuel MP_N {
-            let s = mp_slot(q);
-            q = q + 1;
-            if mp_st[s] == MP_FREE || pr_mark[s] == pr_bid || pr_out[s] == pr_pid || pr_classify(s, ts_ms, view, hf) == 0 {
-                continue;
-            }
-            let h = PR_HN;
-            if pr_nchk[s] == 1 {
-                h = pr_sender(s);
-                if pr_hst[h] == MP_NONE {
-                    h = PR_HN;
-                } else if pr_non[s] < pr_hst[h] {
-                    vt_n_build_stale = vt_n_build_stale + 1;
-                    mp_drop(s);
-                    continue;
-                } else if pr_non[s] != pr_hv[h] {
-                    if pr_non[s] > pr_hv[h] {
-                        gap = gap + 1;
-                        if pr_gapc[s] == 0 {
-                            pr_gapc[s] = 1;
-                            vt_n_build_gap = vt_n_build_gap + 1;
-                        }
-                    }
-                    continue;
-                }
-            }
-            let g = pr_g[s];
-            if g > gl || sum + g > gl || (pr_pay[s] == 0 && npsum + g > general) || bytes + mp_len[s] + 8 > budget {
-                if pass == 0 {
-                    vt_n_build_gas = vt_n_build_gas + 1;
-                }
-                continue;
-            }
-            sum = sum + g;
-            if pr_pay[s] == 0 {
-                npsum = npsum + g;
-            }
-            bytes = bytes + mp_len[s] + 8;
-            pr_sel[sel] = s;
-            sel = sel + 1;
-            pr_mark[s] = pr_bid;
-            if h != PR_HN {
-                pr_hv[h] = pr_hv[h] + 1;
-            }
-            took = took + 1;
+    let q = mp_head;
+    while q < mp_tail && pr_nsel < PR_MAXTX fuel MP_N {
+        let s = mp_slot(q);
+        q = q + 1;
+        if mp_st[s] == MP_FREE || pr_mark[s] == pr_bid || pr_out[s] == pr_pid || pr_classify(s, ts_ms, view, hf) == 0 {
+            continue;
         }
-        // a taken entry may be the nonce an entry ahead waited for
-        if gap > 0 && took > 0 && sel < PR_MAXTX {
-            more = 1;
+        let kd = pr_nchk[s];
+        if kd != PR_N_ACCT && kd != PR_N_2D {
+            pr_try(s);
+            continue;
         }
-        pass = pass + 1;
+        let h = pr_lane(s);
+        if pr_hst[h] == MP_NONE {
+            pr_try(s);
+            continue;
+        }
+        if pr_non[s] < pr_hst[h] {
+            vt_n_build_stale = vt_n_build_stale + 1;
+            mp_drop(s);
+            continue;
+        }
+        if pr_non[s] > pr_hv[h] {
+            if pr_gapc[s] == 0 {
+                pr_gapc[s] = 1;
+                vt_n_build_gap = vt_n_build_gap + 1;
+            }
+            pr_park(h, s);
+            continue;
+        }
+        if pr_non[s] < pr_hv[h] {
+            continue;                // its nonce is taken already
+        }
+        if pr_try(s) == 1 {
+            pr_hv[h] = pr_hv[h] + 1;
+            pr_drain(h);
+        }
     }
-    pr_nsel = sel;
-    return sel;
+    return pr_nsel;
 }
 
 // The state at the parent again: the tip, then the n ancestors in vt_chain.
@@ -505,37 +877,109 @@ fn pr_reapply(n: u64) -> u64 {
     return 0;
 }
 
-// Executes the block of pr_sel in build mode until it imports, leaving
-// out each transaction that does not. 0 with the roots in pr_*, else the
-// import code (the state rewound).
-fn pr_build(ts: u64, view: u64, n: u64) -> u64 {
+// The senders pr_classify recovered, as import.tl sender hints.
+fn pr_hints() -> u64 {
+    let k = 0;
+    while k < pr_nsel fuel PR_MAXTX {
+        let s = pr_sel[k];
+        if pr_hs[s] == 1 {
+            store8(imp_hint + k * 21, 0);
+            mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
+        } else {
+            store8(imp_hint + k * 21, 1);
+        }
+        k = k + 1;
+    }
+    imp_hint_n = pr_nsel;
+    return 0;
+}
+
+// The transactions root of pr_sel into pr_txroot: 0, else an import code.
+fn pr_root(ts: u64, view: u64) -> u64 {
+    if pr_nsel == 0 {
+        mem_copy(pr_txroot, pr_eroot, 32);
+        return 0;
+    }
+    let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+    let e = vt_decode(pr_buf, len);
+    if e != 0 {
+        return e;
+    }
+    if imp_list_root(fld(0, B_TXS), 1, pr_txroot) != IF_OK {
+        return U_TRIE;
+    }
+    return 0;
+}
+
+// Executes the block of pr_sel once in build mode, leaving out each
+// transaction that does not import and, after the deadline, the rest:
+// 0 with pr_sel the transactions that executed and the roots in pr_*,
+// else the import code.
+fn pr_build(ts: u64, view: u64) -> u64 {
+    pr_skipped = 0;
+    let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+    let e = vt_decode(pr_buf, len);
+    if e != 0 {
+        return e;
+    }
+    pr_hints();
+    imp_build = 1;
+    imp_b_skip = 1;
+    imp_b_deadline = 0;
+    if vt_build_ms > 0 {
+        imp_b_deadline = pr_t0 + vt_build_ms;
+    }
+    imp_b_maxtx = vt_build_maxtx;
+    e = imp_execute(0);
+    imp_build = 0;
+    imp_b_skip = 0;
+    imp_b_deadline = 0;
+    imp_b_maxtx = 0;
+    if e != 0 {
+        return e;
+    }
+    mem_copy(pr_sr, imp_root, 32);
+    mem_copy(pr_rr, imp_b_rroot, 32);
+    mem_copy(pr_bl, imp_bloom, 256);
+    pr_gas = imp_b_gas;
+    if imp_n_skip > 0 {
+        let j = 0;
+        let k = 0;
+        while k < pr_nsel fuel PR_MAXTX {
+            let s = pr_sel[k];
+            if load8(imp_skip + k) == 1 {
+                if k < imp_b_cut {
+                    mp_strike(s);
+                    pr_out[s] = pr_pid;
+                    pr_skipped = pr_skipped + 1;
+                    vt_n_build_skip = vt_n_build_skip + 1;
+                } else {
+                    vt_n_build_cut = vt_n_build_cut + 1;
+                }
+            } else {
+                pr_sel[j] = s;
+                j = j + 1;
+            }
+            k = k + 1;
+        }
+        pr_nsel = j;
+    }
+    return pr_root(ts, view);
+}
+
+// The fallback: executes the block of pr_sel in build mode until it
+// imports, leaving out each transaction that does not, each time executing
+// again. 0 with the roots in pr_*, else the import code (the state rewound).
+fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
     let tries = 0;
     while 1 fuel PR_FUEL {
-        let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
-        let e = vt_decode(pr_buf, len);
-        if e == 0 && pr_nsel > 0 {
-            e = imp_list_root(fld(0, B_TXS), 1, pr_txroot);
-            if e != IF_OK {
-                e = U_TRIE;
-            }
+        let e = pr_root(ts, view);
+        if e == 0 {
+            let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+            e = vt_decode(pr_buf, len);
         }
         if e == 0 {
-            if pr_nsel == 0 {
-                mem_copy(pr_txroot, pr_eroot, 32);
-            }
-            // the senders pr_classify recovered (import.tl sender hints)
-            let k = 0;
-            while k < pr_nsel fuel PR_MAXTX {
-                let s = pr_sel[k];
-                if pr_hs[s] == 1 {
-                    store8(imp_hint + k * 21, 0);
-                    mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
-                } else {
-                    store8(imp_hint + k * 21, 1);
-                }
-                k = k + 1;
-            }
-            imp_hint_n = pr_nsel;
+            pr_hints();
             imp_build = 1;
             e = imp_execute(0);
             imp_build = 0;
@@ -577,9 +1021,40 @@ fn pr_build(ts: u64, view: u64, n: u64) -> u64 {
     return U_CAP;
 }
 
+// Seals the block built (pr_sel, roots in pr_*) and verifies it as a
+// peer's: 1 valid (digest at out), else 0 with vt_propose_code set.
+fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+    let len = pr_block(ts, view, pr_sr, pr_txroot, pr_rr, pr_bl, pr_gas);
+    vt_rewind();
+    let de = vt_decode(pr_buf, len);
+    if de != 0 {
+        vt_propose_code = de;
+        return 0;
+    }
+    mem_copy(out, imp_hash, 32);
+    node_block(out, pr_buf, len);
+    let save = vt_ctx_on;
+    vt_ctx_on = 0;
+    let v = node_verify(parent, out);
+    vt_ctx_on = save;
+    if v != 1 {
+        vt_propose_code = vt_last_code;
+        return 0;
+    }
+    return 1;
+}
+
+fn pr_fail(code: u64) -> u64 {
+    vt_propose_code = code;
+    vt_n_propose_fail = vt_n_propose_fail + 1;
+    pr_ms = imp_now_ms() - pr_t0;
+    return 0;
+}
+
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_init();
     pr_init();
+    pr_t0 = imp_now_ms();
     vt_n_propose = vt_n_propose + 1;
     // State and parent record at parent: the tip, or a verified candidate
     // with its unfinalized ancestors applied.
@@ -587,9 +1062,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0 {
         let s = vt_find(parent);
         if s == VT_NONE {
-            vt_propose_code = PR_NOPARENT;
-            vt_n_propose_fail = vt_n_propose_fail + 1;
-            return 0;
+            return pr_fail(PR_NOPARENT);
         }
         if vt_st[s] != VT_VALID {
             // a parent that arrived after its view (fetched, or a block
@@ -600,26 +1073,20 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             vt_ctx_on = save;
             s = vt_find(parent);
             if pv != 1 || s == VT_NONE || vt_st[s] != VT_VALID {
-                vt_propose_code = PR_UNVERIFIED;
                 if pv == 0 {
-                    vt_propose_code = PR_INVALID;
+                    return pr_fail(PR_INVALID);
                 }
-                vt_n_propose_fail = vt_n_propose_fail + 1;
-                return 0;
+                return pr_fail(PR_UNVERIFIED);
             }
         }
         n = vt_path(s);
         if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
-            vt_propose_code = PR_NOPATH;
-            vt_n_propose_fail = vt_n_propose_fail + 1;
-            return 0;
+            return pr_fail(PR_NOPATH);
         }
     }
     let ae = pr_reapply(n);
     if ae != 0 {
-        vt_propose_code = ae;
-        vt_n_propose_fail = vt_n_propose_fail + 1;
-        return 0;
+        return pr_fail(ae);
     }
     let ts = ts_ms;
     if ts <= imp_p_ms {
@@ -629,36 +1096,67 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     // include), then execute to learn the roots, and seal them in.
     pr_pid = pr_pid + 1;
     pr_select(ts, view);
-    let e = pr_build(ts, view, n);
-    vt_propose_code = e;
-    if e != 0 {
-        vt_n_propose_fail = vt_n_propose_fail + 1;
-        return 0;
+    let e = pr_build(ts, view);
+    // A struck tx may have held back another at its nonce (a replacement):
+    // select again without it, and execute again only when that changes
+    // the block.
+    let rounds = 0;
+    while e == 0 && pr_skipped > 0 && rounds < PR_ROUNDS fuel PR_ROUNDS {
+        rounds = rounds + 1;
+        let n2 = pr_nsel;
+        let i = 0;
+        while i < n2 fuel PR_MAXTX {
+            pr_sel2[i] = pr_sel[i];
+            i = i + 1;
+        }
+        ae = pr_reapply(n);
+        if ae != 0 {
+            return pr_fail(ae);
+        }
+        pr_select(ts, view);
+        let same = pr_nsel == n2;
+        i = 0;
+        while same && i < n2 fuel PR_MAXTX {
+            if pr_sel[i] != pr_sel2[i] {
+                same = 0;
+            }
+            i = i + 1;
+        }
+        if same {
+            break;
+        }
+        vt_n_build_retry = vt_n_build_retry + 1;
+        e = pr_build(ts, view);
     }
-    let len = pr_block(ts, view, pr_sr, pr_txroot, pr_rr, pr_bl, pr_gas);
-    let ntx = pr_nsel;
-    vt_rewind();
-    let de = vt_decode(pr_buf, len);
-    if de != 0 {
-        vt_propose_code = de;
-        vt_n_propose_fail = vt_n_propose_fail + 1;
-        return 0;
+    let v = 0;
+    if e == 0 {
+        v = pr_seal(parent, ts, view, out);
     }
-    mem_copy(out, imp_hash, 32);
-    node_block(out, pr_buf, len);
-    // Our own block goes through the same verification as a peer's.
-    let save = vt_ctx_on;
-    vt_ctx_on = 0;
-    let v = node_verify(parent, out);
-    vt_ctx_on = save;
+    if e != 0 || (v != 1 && pr_skipped > 0) {
+        // built again by re-execution
+        vt_n_build_fallback = vt_n_build_fallback + 1;
+        ae = pr_reapply(n);
+        if ae != 0 {
+            return pr_fail(ae);
+        }
+        pr_select(ts, view);
+        e = pr_build_retry(ts, view, n);
+        if e != 0 {
+            return pr_fail(e);
+        }
+        v = pr_seal(parent, ts, view, out);
+    }
     if v != 1 {
-        vt_propose_code = vt_last_code;
-        vt_n_propose_fail = vt_n_propose_fail + 1;
-        return 0;
+        return pr_fail(vt_propose_code);
     }
-    if ntx > 0 {
-        vt_n_prop_tx = vt_n_prop_tx + ntx;
+    vt_propose_code = 0;
+    if pr_nsel > 0 {
+        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
         vt_n_prop_txblk = vt_n_prop_txblk + 1;
+    }
+    pr_ms = imp_now_ms() - pr_t0;
+    if pr_ms > vt_build_ms_max {
+        vt_build_ms_max = pr_ms;
     }
     return 1;
 }
