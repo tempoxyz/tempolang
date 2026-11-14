@@ -420,6 +420,15 @@ fn node_certify(digest: u64) -> u64 {
     if vt_st[s] == VT_INVALID {
         return 0;
     }
+    // held, never verified (notarized by others while our own notarize
+    // vote came from the journal): verify it on its parent now
+    if vt_st[s] == VT_HAVE {
+        mem_copy(vt_h, vt_par + s * 32, 32);
+        let r = node_verify(vt_h, digest);
+        if r != 1 {
+            return r;
+        }
+    }
     if vt_st[s] != VT_VALID {
         return 2;
     }

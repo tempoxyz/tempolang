@@ -110,7 +110,19 @@ keeps its name private to its file. Intrinsic names (the syscalls, the arena,
 `mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, ...) are
 reserved. An argument naming a global array or struct passes its address.
 tl0c keeps each function's nine hottest locals in registers (rbx, r12-r15,
-r8-r11), weighted by loop depth, and the adc/sbb carry in r11.
+r8-r11), weighted by loop depth (a loop's condition and fuel counter count
+as inside it), and the adc/sbb carry in r11. It inlines small functions
+(`src-tl/tl0c/gen.tl`, inlining): a body of at most 24 tokens, or 64 at a
+call inside a loop (calls it inlines included), is compiled again at the
+call site when it comes earlier in the source than the caller, so it was
+already compiled on its own and inlining cannot recurse. Arguments run once
+each, in order, into fresh slots (a lone local for a parameter the body never
+assigns is used as it is), the body sees only its own locals and the bounds
+it learns end with it, and the call's depth guard stays: depth + inline
+level is checked before the body, and a real call inside it raises the
+counter by the level, so every trap fires where it did. `tests/tl0/inline*.tl`
+pin argument order, traps inside inlined bodies, nested inlining and the
+depth limit.
 
 #### tl0 safety: past bug classes as compile errors
 
@@ -732,6 +744,37 @@ forks, genesis ranges, an EIP-7702 block and TIP20ChannelReserve opens before
 T7, between T7 and T12 and from T12, and T13 blocks with witnesses that mix
 payment and non-payment txs (`presto_lanes_*`).
 
+The follower serves Ethereum JSON-RPC (`node/rpc.tl`, `rpc_json.tl`,
+`rpc_http.tl`). An `H <port>` line keeps every imported block in a 256 MiB
+ring (raw block, tx hashes, senders, fee payers, and the receipts and log
+lists the import computed, `import.tl` imp_keep) indexed by number, block
+hash and tx hash, and listens on 127.0.0.1:port (0: none); a `J <request>`
+line is answered on stdout as `rpc <response>` between the blk lines, and
+HTTP requests are served while the input is idle. It answers eth_chainId,
+eth_blockNumber, eth_getBlockBy{Number,Hash}, the tx and uncle counts,
+eth_getTransactionBy{Hash,BlockNumberAndIndex,BlockHashAndIndex},
+eth_getTransactionReceipt, eth_getBlockReceipts, eth_getLogs (address and
+topic filters, ranges, block hash), eth_getBalance (tempo's placeholder),
+eth_getCode, eth_getStorageAt, eth_getTransactionCount, eth_call and
+eth_estimateGas (`rpc_call.tl`), net_version, web3_sha3 and
+debug_getRaw{Block,Header,Transaction} with tempo's field names (Tempo
+header fields, consensusContext, timestampMillis, receipts' feeToken and
+feePayer). State answers come from the head's state only; the prestate
+build (`rpc_state_sparse.tl`) answers "state unavailable" for anything the
+last block did not touch rather than empty state. `scripts/node-rpc/`
+checks it call by call against a Rust node: `queries.sh` writes requests for
+a block range (every block, tx, receipt, log filter and touched account and
+slot), `record.sh` records a node's answers and `compare.sh` matches two
+nodes' answers per method (results exactly after jq -S, errors by code).
+`tests/node/rpc` replays recorded windows offline and pins the per-method
+counts: mainnet and moderato windows on the prestate build, a mainnet window
+read with its finalization certificates (consensus_getFinalization), and a
+tempo --dev chain from genesis on the full state (every account and slot the
+blocks touched), 4913 calls matching all 4913 Rust answers; plus the
+`tests/node/rpc_call` fixture through the follower's dispatcher (2108 of
+2108 byte for byte). Transaction objects come from `rpc_tx.tl`; a block
+body's consensus form drops their block fields.
+
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
 T5 and v3 (32 trailing calldata bytes allowed on static payment calls) from
@@ -796,6 +839,15 @@ still checked on every block (tests/node/snap section 5).
 file tempo import takes) as R lines alone would bring them, without the hex
 lines' decoding (tests/node/snap section 6); a replay benchmark feeds tl and
 tempo the same file.
+Mainnet blocks 1..1,000,000 that way, one core of an AMD EPYC 4244P (every
+state root, receipts root, bloom and gas checked): 6.42 s, 156k blocks/s,
+21 Mgas/s; tempo v1.18.3 on the same file and box takes 13.45 s to
+re-execute with one task (no state roots) and 32.0 s to import (all stages,
+12 threads). keccak is a third of tl's time there (header seal, the
+transactions root of each block's one system tx), so store/trie_iface.tl
+keeps the roots of the last four one-entry tries by their bytes: a
+receipts root of one receipt without logs repeats block after block
+(src-tl/tests/store_trie_memo.tl checks it against mpt_root).
 
 tlc build0 syms compiles the same program but prints one "<hex address>
 <name>" line per function (the addresses of the ELF of the same input), and
@@ -1141,13 +1193,24 @@ state-gas reservoir.
   BLS12-381 (`bls12381_*.tl`) keeps Fp on six 64-bit limbs (Montgomery
   2^384, mulhi/adc), the tower lazily reduced with straight-line wide
   products, and checks MinSig signatures as one two-pair Miller loop over
-  precomputed G2 lines with a shared final exponentiation. On a CPU with
+  precomputed G2 lines with a shared final exponentiation. Secret-scalar
+  multiplication (`ct_g1_mul`, `ct_g2_mul`) splits the scalar with the
+  endomorphisms (GLV on G1, four-way GLS on G2, by constant-time division
+  by |x|), recodes each part into signed fixed windows and reads the table
+  of odd multiples whole, so every scalar costs the same. On a CPU with
   BMI2 and ADX, `bls12381_jit.tl` writes the hot slot functions once as
   straight-line mulx / adcx / adox code in an mmap'd page (Montgomery
   products, the Fp2 / Fp6 / Fp12 tower, the cyclotomic squaring, the Miller
   line product and the Miller doubling and addition steps, G1 / G2
-  complete addition and doubling, the G1 subgroup check's x^2 chain, and
-  the chains for p - 2, (p + 1) / 4 and (p - 3) / 4) and the tl0 bodies
+  complete addition and doubling, the scalar multiplications' table
+  lookups, the subgroup checks' Jacobian chains
+  (x^2 on G1, |x| on G2, for Scott's endomorphism tests sigma(P) = -x^2 P
+  and psi(Q) = x Q, compared projectively without an inversion), the
+  hash-to-curve cofactor clearing chains in Jacobian coordinates (h_eff on
+  G1, x on G2, falling back to the complete formulas on an exceptional
+  addition), the chains for (p + 1) / 4 and (p - 3) / 4, and Fp inversion
+  by safegcd: 885 Bernstein-Yang divsteps in batches of 59 with masks, no
+  branches, as in the tl0 body) and the tl0 bodies
   stay as the reference: `jitdiff` in `tests/crypto/bls` checks every
   kernel against them on random and edge inputs. Its vectors (RFC 9380,
   frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run

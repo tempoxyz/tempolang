@@ -62,14 +62,7 @@ fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
 
 // 1 when the 32 bytes at ch are keccak256("").
 fn fk_empty(ch: u64) -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        if load8(ch + i) != tp_empty_hash_byte(i) {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return tp_empty_hash_at(ch);
 }
 
 fn fk_eq32(a: u64, b: u64) -> u64 {

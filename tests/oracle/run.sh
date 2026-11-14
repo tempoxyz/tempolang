@@ -25,6 +25,10 @@
 #   TL_REF=path  tl-ref, for the live checks
 #   JOBS=n       traces and mutants checked at once (default: the CPU
 #                count); their lines still print in list order
+#   SHARD=i/n    only every n-th of those checks, from the i-th
+#   LIST=1       build and run nothing: print each of those checks this
+#                shard would run, as "K NAME" (scripts/test.sh checks the
+#                shards cover every check once)
 set -u
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
@@ -32,7 +36,7 @@ D=$ROOT/tests/oracle
 if [ -z "${TL0C:-}" ]; then
   if [ -x seed/tlc ]; then TL0C=$ROOT/seed/tlc; else TL0C=$ROOT/target/release/tlc; fi
 fi
-[ -x "$TL0C" ] || { echo "FAIL no compiler: TL0C=$TL0C"; exit 1; }
+[ -n "${LIST:-}" ] || [ -x "$TL0C" ] || { echo "FAIL no compiler: TL0C=$TL0C"; exit 1; }
 FRONT=${FRONT:-$ROOT/src-tl}
 HEAD=${HEAD:-400}
 T=$(mktemp -d "${TMPDIR:-/tmp}/tloracle.XXXXXX")
@@ -60,6 +64,7 @@ S=$ROOT/src-tl
 CORE="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/oracle/native.tl $S/oracle/replay.tl"
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done; }
+if [ -z "${LIST:-}" ]; then
 # shellcheck disable=SC2086
 build replay $CORE $S/drivers/oracle_replay.tl > "$T/b.replay" &
 build mutate $FRONT/rt.tl $S/sys.tl $S/oracle/trc.tl $S/drivers/oracle_mutate.tl > "$T/b.mutate" &
@@ -77,6 +82,7 @@ if [ -n "${TL_REF:-}" ]; then
     $S/oracle/gen_current_committee.tl $S/oracle/gen_zone_factory.tl $S/oracle/gen_validator_config_v2.tl \
     $S/oracle/gen_storage_credits.tl $S/oracle/gen_tip20_channel_reserve.tl \
     $S/drivers/oracle_live.tl || exit 1
+fi
 fi
 
 # The trace NAME unpacked (TRC), and its first HEAD ops (TRC_HEAD).
@@ -112,8 +118,16 @@ summary() { grep -E '^(error|cover|replay|native)' "$O" | tr '\n' ' ' | cut -c1-
 # once: job K prints its PASS, FAIL and SKIP lines to $T/r.K (shown and
 # counted in order once all are done) and replays into $T/o.K. Each job's
 # traces are unpacked before it starts, so no two jobs write one file.
+# With SHARD=i/n (as CI's oracle jobs set it), job K runs only on shard
+# (K - 1) % n + 1; job NAME fails for a check another shard runs, and for
+# every check under LIST, after printing the ones this shard runs.
 nj=0
-job() { nj=$((nj + 1)); O=$T/o.$nj; }
+mine() { case ${SHARD:-} in */*) [ $(( ($1 - 1) % ${SHARD#*/} + 1 )) = "${SHARD%/*}" ] ;; esac; }
+job() {
+  nj=$((nj + 1)); O=$T/o.$nj
+  mine $nj || return 1
+  [ -z "${LIST:-}" ] || { echo "$nj $1"; return 1; }
+}
 
 # ---- the traces ----
 while read -r name prog ops cover; do
@@ -121,7 +135,7 @@ while read -r name prog ops cover; do
   want "trace $name" || continue
   full=1
   case $name in tip20-*|v1-tip20-*) ;; *) [ -n "${TL_HEAVY:-}" ] || full=0 ;; esac
-  job
+  job "trace $name" || continue
   if ! trace "$name"; then bad "trace $name" "cannot unpack" > "$T/r.$nj"; continue; fi
   if [ $full = 0 ] && ! trace_head "$name"; then bad "trace $name" "head $HEAD: $(cat "$T/$name.mh.out")" > "$T/r.$nj"; continue; fi
   {
@@ -143,8 +157,7 @@ while read -r name prog ops cover; do
 done < "$D/traces.txt"
 
 # ---- the trace mutator, on tip20-T15-0 ----
-if want mutator && trace tip20-T15-0; then
-  job
+if want mutator && job mutator && trace tip20-T15-0; then
   {
   P=$ROOT/examples/tip20.tl
   "$T/mutate" "$TRC" "$T/m.trc" 123 201 7 < /dev/null > "$T/m.out"
@@ -181,7 +194,7 @@ edit() {
 while IFS='|' read -r kind name prog tr a b; do
   case $kind in source|native) ;; *) continue ;; esac
   want "mutant $name" || continue
-  job
+  job "mutant $name" || continue
   case $tr in tip20-*) trace "$tr" && t=$TRC ;; *) [ -n "${TL_HEAVY:-}" ] && trace "$tr" && t=$TRC || { trace_head "$tr" && t=$TRC_HEAD; } ;; esac ||
     { bad "mutant $name" "no trace $tr" > "$T/r.$nj"; continue; }
   {
@@ -205,10 +218,12 @@ while IFS='|' read -r kind name prog tr a b; do
   } > "$T/r.$nj" &
   throttle
 done < "$D/mutants.txt"
+[ -z "${LIST:-}" ] || exit 0
 wait
 k=0
 while [ $k -lt $nj ]; do
   k=$((k + 1))
+  mine $k || continue
   [ -f "$T/r.$k" ] || { bad "job $k" "printed nothing"; continue; }
   while IFS= read -r line; do
     echo "$line"
@@ -228,7 +243,7 @@ O=$T/out
 LIVE_PROGS="fees nonce validator_config tip403_registry stablecoin_dex account_keychain
   tip20_factory address_registry receive_policy_guard configurable_account
   current_committee zone_factory validator_config_v2 storage_credits tip20_channel_reserve"
-if want "canary coverage"; then
+if want "canary coverage" && case ${SHARD:-1/1} in 1/*) true ;; *) false ;; esac; then
   miss=""
   for p in tip20 $LIVE_PROGS; do
     f=examples/precompiles/$p.tl; [ $p = fees ] && f=examples/fees.tl; [ $p = tip20 ] && f=examples/tip20.tl

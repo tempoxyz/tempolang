@@ -757,10 +757,13 @@ fn ep_map_g1(inp: u64, n: u64, out: u64) -> u64 {
         ep_err = 2;
         return 0;
     }
-    map_to_curve_g1(E_T + 22, E_T + 20);
-    ct_g1_from_affine(E_A, E_T + 22);
-    g1_mul_u64_pub(E_A, E_A, H_EFF_G1);
-    ep_g1_out(out, E_A);
+    map_to_curve_g1_proj(E_A, E_T + 20);
+    if h2c_clear_affine(E_T + 22, E_A) == 1 {
+        ep_zero(out, 128);
+    } else {
+        ep_fp_out(out, E_T + 22);
+        ep_fp_out(out + 64, E_T + 23);
+    }
     return 128;
 }
 
@@ -773,8 +776,7 @@ fn ep_map_g2(inp: u64, n: u64, out: u64) -> u64 {
         ep_err = 2;
         return 0;
     }
-    h2g_map(E_T + 22, E_T + 20);
-    ct_g2_from_affine(E_A, E_T + 22);
+    h2g_map_proj(E_A, E_T + 20);
     h2g_clear(E_A, E_A);
     ep_g2_out(out, E_A);
     return 256;

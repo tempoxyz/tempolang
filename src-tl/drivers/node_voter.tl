@@ -8,7 +8,11 @@
 //   node_block + node_verify(tip, digest) of the block    -> 1 expected
 //   node_certify(digest)                                  -> 1 expected
 //   node_finalized(digest, 0, number, 0, 0)               -> tip moves
-// and prints one summary line (plus "vbad <number> <verify> <code>" for a
+// Every eighth block (number 1 mod 8) is only held and then certified:
+// node_certify verifies a held block itself (a restarted validator's
+// notarize vote comes from its journal, so it never verified the block it
+// must certify) and must give 1 (certify_held of certify_held_tried).
+// It prints one summary line (plus "vbad <number> <verify> <code>" for a
 // real block that did not verify, "vneg <number> <verify>" for a mutant
 // that was not rejected).
 //
@@ -23,7 +27,7 @@
 // (already included: refused). The summary counts these builds
 // (txblock_tried, txblock_match) and the mempool's counters.
 
-var wv: [u8; 512] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty ";
+var wv: [u8; 512] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held ";
 var pout: u64;
 var n_ptry: u64;
 var n_pmatch: u64;
@@ -47,6 +51,8 @@ var held_on: u64;
 var par: u64;
 var n_phtry: u64;
 var n_phmatch: u64;
+var n_chtry: u64;
+var n_chold: u64;
 
 var n_txtry: u64;
 var n_txmatch: u64;
@@ -196,6 +202,12 @@ fn do_block(num: u64, len: u64) -> u64 {
     if num % 4 == 1 {
         mem_copy(held, bh, 32);
         held_on = 1;
+        if num % 8 == 1 {
+            n_chtry = n_chtry + 1;
+            if node_certify(bh) == 1 {
+                n_chold = n_chold + 1;
+            }
+        }
         return 0;
     }
     let r = node_verify(par, bh);
@@ -329,6 +341,8 @@ fn main() -> u64 {
     kv(27, mp_n_seen);
     kv(28, mp_n_strike);
     kv(29, vt_n_build_empty);
+    kv(30, n_chtry);
+    kv(31, n_chold);
     put('\n');
     flush();
     return 0;

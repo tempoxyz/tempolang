@@ -534,12 +534,20 @@ fn imp_body(blk: u64) -> u64 {
     let inner = imp_inner(hdr);
     imp_tx_root_checked = 0;
     // ommers: keccak(rlp(body.ommers)) == ommers hash (and it is empty, by
-    // imp_header_alone).
-    enc_init();
-    enc_field(fld(blk, B_OMMERS));
-    keccak256(wb, wp, imp_tmp);
-    if mem_eq(imp_tmp, po[fld(inner, I_OMMERS)], 32) == 0 {
-        return E_OMMERS_BODY;
+    // imp_header_alone). An empty list is rlp 0xc0, whose hash is
+    // imp_empty_ommers.
+    let om = fld(blk, B_OMMERS);
+    if pl[om] == 0 {
+        if mem_eq(imp_empty_ommers, po[fld(inner, I_OMMERS)], 32) == 0 {
+            return E_OMMERS_BODY;
+        }
+    } else {
+        enc_init();
+        enc_field(om);
+        keccak256(wb, wp, imp_tmp);
+        if mem_eq(imp_tmp, po[fld(inner, I_OMMERS)], 32) == 0 {
+            return E_OMMERS_BODY;
+        }
     }
     // transactions root
     let txs = fld(blk, B_TXS);
@@ -687,17 +695,17 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         if_logs_len = 1;
     }
     let i = 0;
-    while i < 256 fuel 256 {
-        store8(imp_rbloom + i, 0);
-        i = i + 1;
+    while i < 256 fuel 32 {
+        store64(imp_rbloom + i, 0);
+        i = i + 8;
     }
     if imp_logs_bloom(imp_rbloom, if_logs, if_logs + if_logs_len) != 0 {
         return E_BLOOM;
     }
     i = 0;
-    while i < 256 fuel 256 {
-        store8(imp_bloom + i, load8(imp_bloom + i) | load8(imp_rbloom + i));
-        i = i + 1;
+    while i < 256 fuel 32 {
+        store64(imp_bloom + i, load64(imp_bloom + i) | load64(imp_rbloom + i));
+        i = i + 8;
     }
     enc_init();
     enc_u64(k);
@@ -717,6 +725,37 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     return 0;
 }
 
+
+// Receipts kept for the RPC (node/rpc.tl sets imp_keep and allocates the
+// buffers): per executed tx k, 32 bytes at imp_kept + 32 k (status,
+// cumulative gas, gas used, offset of its log list in imp_kept_logs) and
+// the receipt's RLP log list appended to imp_kept_logs. imp_kept_num is
+// the executing block's number + 1, imp_kept_n its txs kept so far;
+// imp_kept_over: the log lists outgrew IMP_KEPT_CAP (none kept).
+const IMP_KEPT_CAP = 67108864;
+var imp_keep: u64;
+var imp_kept: u64;
+var imp_kept_logs: u64;
+var imp_kept_n: u64;
+var imp_kept_used: u64;
+var imp_kept_over: u64;
+var imp_kept_num: u64;
+
+fn imp_keep_tx(k: u64) -> u64 {
+    let r = imp_kept + k * 32;
+    store64(r, if_success);
+    store64(r + 8, imp_gas_sum);
+    store64(r + 16, if_gas_used);
+    store64(r + 24, imp_kept_used);
+    if imp_kept_used + if_logs_len > IMP_KEPT_CAP {
+        imp_kept_over = 1;
+    } else {
+        mem_copy(imp_kept_logs + imp_kept_used, if_logs, if_logs_len);
+        imp_kept_used = imp_kept_used + if_logs_len;
+    }
+    imp_kept_n = k + 1;
+    return 0;
+}
 
 // ---- Tempo system transactions --------------------------------------------
 // crates/primitives/src/transaction/envelope.rs: a system tx is a legacy tx
@@ -1442,6 +1481,10 @@ fn imp_execute1(blk: u64) -> u64 {
         hinted = 1;
     }
     imp_hint_n = 0;
+    imp_kept_n = 0;
+    imp_kept_used = 0;
+    imp_kept_over = 0;
+    imp_kept_num = imp_u(hdr, I_NUMBER) + 1;
     if n > IMP_MAX_TX {
         return E_TX_INVALID;
     }
@@ -1578,6 +1621,9 @@ fn imp_execute1(blk: u64) -> u64 {
         let e = imp_receipt_put(t, k, imp_gas_sum);
         if e != 0 {
             return e;
+        }
+        if imp_keep == 1 {
+            imp_keep_tx(k);
         }
         k = k + 1;
     }
