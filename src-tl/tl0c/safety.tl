@@ -2090,7 +2090,6 @@ fn sf_sccs() -> u64 {
 fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
-    ef_check();
     sf_dfs();
     sf_sccs();
     let k = 0;
