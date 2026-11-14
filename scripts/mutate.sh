@@ -5,6 +5,7 @@
 #   scripts/mutate.sh run AREA [N [SEED]]   N sampled mutants of AREA
 #   scripts/mutate.sh areas                 the areas and their files
 #   scripts/mutate.sh report OUT            summary of a (stopped) run
+#   scripts/mutate.sh ledger [PROGRAM...]   every mutant of the oracle programs (below)
 #
 # A site is one operator, literal or statement on one line of a function
 # body: == != < <= > >= && || + - * / << >> & | swapped (eq ne lt le gt ge
@@ -350,9 +351,174 @@ report() {
   echo "$2: $tot mutants, killed $k, survived $s, unbuilt $u (dropped at compile: $d); kill rate $(( tot ? 100 * k / tot : 0 ))%" | tee "$O/summary"
 }
 
+# ---- ledger programs (scripts/mutate.sh ledger) ----
+# The precompile programs (examples/tip20.tl, examples/fees.tl and
+# examples/precompiles/*.tl, the programs of tests/oracle/traces.txt) are
+# tl-ledger, not tl0: the oracle's replay driver reads the program at run
+# time, so a ledger mutant is the program with one line rewritten, replayed
+# on every recorded trace of that program (whole), with no rebuild. A site
+# is one line of an op body: a require, an if, a let or an assignment, with
+# the operators above swapped, a literal made N+1 or N-1, a ! dropped (not),
+# += and -= swapped (aug), an if made true or false (if1 if0), a require or
+# an assignment dropped (del), and a require's error replaced by the next
+# error name the program uses (err); witness checks (WitnessMismatch, which
+# the reference never returns) are not sites. A mutant is KILLED when a
+# trace shows a divergence (interp.tl's or gen.tl's native side), REJECTED
+# when the checker refuses it (a diagnostic: the prover caught it),
+# STILLBORN when it does not parse or type (not counted), else SURVIVED (with TL_REF, a survivor also runs LIVE_SEEDS live
+# sessions of LIVE_STEPS steps against tl-ref: LIVE-KILLED on a divergence).
+LEDGER_AWK='
+function nth(s, pat, k,   i, p, off) {
+  off = 0
+  for (i = 1; i <= k; i++) { p = index(substr(s, off + 1), pat); if (p == 0) return 0; off += p }
+  return off
+}
+function count(s, pat,   n, p) {
+  n = 0
+  while ((p = index(s, pat)) > 0) { n++; s = substr(s, p + length(pat)) }
+  return n
+}
+function repl(s, pat, rep, k,   p) {
+  p = nth(s, pat, k); if (p == 0) return s
+  return substr(s, 1, p - 1) rep substr(s, p + length(pat))
+}
+function lits(s,   i, c, prev, n, st) {
+  n = 0; i = 1
+  while (i <= length(s)) {
+    c = substr(s, i, 1); prev = (i > 1) ? substr(s, i - 1, 1) : " "
+    if (c ~ /[0-9]/ && prev !~ /[A-Za-z0-9_]/) {
+      st = i; while (i <= length(s) && substr(s, i, 1) ~ /[0-9]/) i++
+      if (substr(s, i, 1) !~ /[A-Za-z_x]/ && i - st < 15) { n++; LS[n] = st; LE[n] = i - 1 }
+      continue
+    }
+    i++
+  }
+  return n
+}
+function emit(op, k, line) { printf "%s\t%d\t%s\t%d\t%s\n", FILENAME, FNR, op, k, line }
+# every operator, literal and ! site of the text x at [a, b) of line s
+function ops(s, a, b,   x, i, n, k, v, p, q, pre, post) {
+  pre = substr(s, 1, a - 1); x = substr(s, a, b - a); post = substr(s, b)
+  for (i = 1; i <= NOP; i++) {
+    n = count(x, OPF[i])
+    for (k = 1; k <= n; k++) emit(OPN[i], k, pre repl(x, OPF[i], OPT[i], k) post)
+  }
+  n = lits(x)
+  for (k = 1; k <= n; k++) {
+    v = substr(x, LS[k], LE[k] - LS[k] + 1) + 0
+    emit("litp", k, pre substr(x, 1, LS[k] - 1) (v + 1) substr(x, LE[k] + 1) post)
+    if (v > 0) emit("litm", k, pre substr(x, 1, LS[k] - 1) (v - 1) substr(x, LE[k] + 1) post)
+  }
+  k = 0; q = 0
+  for (p = 1; p <= length(x); p++) if (substr(x, p, 1) == "!" && substr(x, p + 1, 1) != "=") {
+    k++; emit("not", k, pre substr(x, 1, p - 1) substr(x, p + 1) post)
+  }
+}
+BEGIN {
+  split("eq ne lt le gt ge and or add sub mul div", OPN, " ")
+  split(" == @ != @ < @ <= @ > @ >= @ && @ || @ + @ - @ * @ / ", OPF, "@")
+  split(" != @ == @ <= @ < @ >= @ > @ || @ && @ - @ + @ + @ * ", OPT, "@")
+  NOP = 12
+}
+FNR == 1 {
+  depth = 0; inop = 0; prevend = "{"; nerr = 0; delete ERRS; delete ERRI
+  # the error names the program uses, in order of first use
+  while ((getline l < FILENAME) > 0) if (match(l, /else [A-Z][A-Za-z0-9]*;/)) {
+    e = substr(l, RSTART + 5, RLENGTH - 6); if (e != "WitnessMismatch" && !(e in ERRI)) { nerr++; ERRS[nerr] = e; ERRI[e] = nerr }
+  }
+  close(FILENAME)
+}
+{
+  line = $0
+  code = line; p = index(code, "//"); if (p > 0) code = substr(code, 1, p - 1)
+  sub(/[ \t]+$/, "", code)
+  if (code == "") next
+  t = code; opens = gsub(/\{/, "{", t); closes = gsub(/\}/, "}", t)
+  if (depth == 0 && code ~ /^op [a-z_]/) inop = 1
+  boundary = (prevend == "{" || prevend == "}" || prevend == ";")
+  if (inop && depth > 0 && boundary && index(line, "\"") == 0) {
+    match(code, /^[ ]*/); ind = RLENGTH; body = substr(code, ind + 1); L = length(code)
+    if (body ~ / else WitnessMismatch;$/) {
+      # a witness check: the reference fills witnesses, so it never fails
+    } else if (body ~ /^require .* else [A-Z][A-Za-z0-9]*;$/) {
+      q = nth(code, " else ", count(code, " else "))
+      ops(code, ind + 9, q)
+      emit("del", 1, "")
+      e = substr(code, q + 6, L - q - 6)
+      if (nerr > 1 && (e in ERRI)) emit("err", 1, substr(code, 1, q + 5) ERRS[ERRI[e] % nerr + 1] ";")
+    } else if (body ~ /^(\} else )?if .* \{$/) {
+      a = index(code, "if ") + 3
+      ops(code, a, L - 1)
+      emit("if0", 1, substr(code, 1, a - 1) "1 == 0 {")
+      emit("if1", 1, substr(code, 1, a - 1) "0 == 0 {")
+    } else if (body ~ /^let [a-z_][a-z_0-9]* = .*;$/) {
+      ops(code, index(code, " = ") + 3, L)
+    } else if (body ~ /^[a-z_][^=;]* (=|[+]=|-=) .*;$/ && opens == 0 && closes == 0) {
+      if (index(code, " += ") > 0) { emit("aug", 1, repl(code, " += ", " -= ", 1)); a = index(code, " += ") + 4 }
+      else if (index(code, " -= ") > 0) { emit("aug", 1, repl(code, " -= ", " += ", 1)); a = index(code, " -= ") + 4 }
+      else a = index(code, " = ") + 3
+      ops(code, a, L)
+      emit("del", 1, "")
+    }
+  }
+  depth += opens - closes
+  if (depth <= 0) { depth = 0; inop = 0 }
+  prevend = substr(code, length(code), 1)
+}'
+
+ledger_sites() { awk "$LEDGER_AWK" "$@"; }
+
+# ledger_one ID FILE LINE: mutant ID (FILE's LINE replaced by the site's
+# text) against FILE's traces; prints ID STATUS DETAIL.
+ledger_one() {
+  local id=$1 f=$2 ln=$3 d=$OUT/m/$1 tr st=SURVIVED det= code n
+  mkdir -p "$d"
+  awk -F'\t' -v id="$id" 'NR == id { print $5 }' "$OUT/chosen.tsv" > "$d/line"
+  awk -v l="$ln" -v lf="$d/line" 'BEGIN { getline s < lf } FNR == l { print s; next } { print }' "$ROOT/$f" > "$d/$(basename "$f")"
+  for tr in $(awk -v p="$f" '$2 == p { print $1 }' "$ROOT/tests/oracle/traces.txt"); do
+    timeout "$TIMEOUT" "$MB/replay" "$d/$(basename "$f")" "$OUT/traces/$tr.trc" < /dev/null > "$d/out" 2>&1
+    code=$?
+    if [ $code != 0 ] && ! grep -q '^replay: ' "$d/out"; then
+      if grep -q '^diag' "$d/out"; then st=REJECTED; det=$(grep -m1 '^diag' "$d/out" | cut -c1-80)
+      elif grep -q '^error ' "$d/out"; then st=STILLBORN; det=$(grep -m1 '^error ' "$d/out" | cut -c1-80)
+      else st=KILLED; det="$tr exit $code"; fi
+      break
+    fi
+    n=$(grep -E '^(replay|native): ' "$d/out" | sed -n 's/.* \([0-9]*\) divergences.*/\1/p' | sort -n | tail -n 1)
+    if [ $code != 0 ] || [ "${n:-0}" -gt 0 ]; then st=KILLED; det="$tr ${n:-?} divergent ops"; break; fi
+  done
+  if [ $st = SURVIVED ] && [ -n "${TL_REF:-}" ]; then
+    local s=1
+    while [ $s -le "${LIVE_SEEDS:-2}" ]; do
+      timeout "$TIMEOUT" "$MB/live" "$d/$(basename "$f")" "$TL_REF" 15 $((0x7e579000 + s)) "${LIVE_STEPS:-1500}" < /dev/null > "$d/out" 2>&1
+      [ $? = 1 ] && { st=LIVE-KILLED; det="seed $((0x7e579000 + s))"; break; }
+      s=$((s + 1))
+    done
+  fi
+  [ $st = SURVIVED ] || rm -rf "$d"
+  printf '%s\t%s\t%s\n' "$id" "$st" "$det"
+}
+
+ledger_report() { # OUT
+  local O=$1
+  sort -n "$O/results.tsv" -o "$O/results.tsv"
+  awk -F'\t' 'NR == FNR { st[$1] = $2 "\t" $3; next }
+    { printf "%d\t%s\t%s:%s\t%s#%s\t%s\n", FNR, (FNR in st) ? st[FNR] : "NOTRUN\t", $1, $2, $3, $4, $5 }' \
+    "$O/results.tsv" "$O/chosen.tsv" > "$O/report.tsv"
+  awk -F'\t' '{ split($4, a, ":"); p = a[1]; sub(/.*\//, "", p); sub(/\.tl$/, "", p)
+      n[p]++; c[p, $2]++; N++; C[$2]++ }
+    END {
+      for (p in n) printf "ledger %s: %d mutants, killed %d, rejected %d, live-killed %d, survived %d (stillborn %d)\n", p, n[p] - c[p, "STILLBORN"], c[p, "KILLED"], c[p, "REJECTED"], c[p, "LIVE-KILLED"], c[p, "SURVIVED"], c[p, "STILLBORN"] | "sort"
+      close("sort")
+      caught = C["KILLED"] + C["REJECTED"] + C["LIVE-KILLED"]; M = N - C["STILLBORN"]
+      printf "ledger: %d mutants, killed %d, rejected %d, live-killed %d, survived %d, not run %d (stillborn %d); caught %d%%\n", M, C["KILLED"], C["REJECTED"], C["LIVE-KILLED"], C["SURVIVED"], C["NOTRUN"], C["STILLBORN"], M ? int(100 * caught / M) : 0
+    }' "$O/report.tsv" | tee "$O/summary"
+}
+
 case ${1:-} in
   sites) shift; sites "$@" ;;
-  areas) for a in exec fee store tl0c gen consensus; do area $a; echo "$a: $MFILES"; done ;;
+  areas) for a in exec fee store tl0c gen consensus; do area $a; echo "$a: $MFILES"; done
+    echo "ledger: the programs of tests/oracle/traces.txt (scripts/mutate.sh ledger)" ;;
   run)
     AREA=${2:?area}; N=${3:-60}; SEED=${4:-1}
     area "$AREA"
@@ -424,5 +590,44 @@ case ${1:-} in
     report "$OUT" "area $AREA seed $SEED"
     ;;
   report) report "${2:?OUT}" "${2##*/}" ;;
+  ledger-sites) shift; ledger_sites "$@" ;;
+  ledger)
+    # ledger [PROGRAM...]: every site of the programs (default: those of
+    # tests/oracle/traces.txt); N=n samples n of them by SEED.
+    shift
+    PROGS_L="$*"; [ -n "$PROGS_L" ] || PROGS_L=$(awk '$1 !~ /^#/ && NF >= 2 { print $2 }' tests/oracle/traces.txt | awk '!s[$0]++')
+    OUT=${OUT:-${TMPDIR:-/tmp}/tlmut.ledger}
+    rm -rf "$OUT"; mkdir -p "$OUT/traces" "$OUT/m"; MB=$OUT/bin; mkdir -p "$MB"
+    S=$ROOT/src-tl
+    CORE="rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl x86.tl gen.tl oracle/trc.tl oracle/native.tl oracle/replay.tl"
+    # shellcheck disable=SC2086
+    for f in $CORE drivers/oracle_replay.tl; do cat "$S/$f"; echo; done > "$OUT/replay.src"
+    "$TL0C" build0 < "$OUT/replay.src" > "$MB/replay" 2> "$OUT/replay.err" || { echo "mutate: build replay: $(head -c 300 "$OUT/replay.err")"; exit 1; }
+    chmod +x "$MB/replay"
+    if [ -n "${TL_REF:-}" ]; then
+      # shellcheck disable=SC2086
+      for f in $CORE oracle/live.tl $(cd "$S" && ls oracle/gen_*.tl) drivers/oracle_live.tl; do cat "$S/$f"; echo; done > "$OUT/live.src"
+      "$TL0C" build0 < "$OUT/live.src" > "$MB/live" 2> "$OUT/live.err" || { echo "mutate: build live: $(head -c 300 "$OUT/live.err")"; exit 1; }
+      chmod +x "$MB/live"
+    fi
+    for tr in $(awk '$1 !~ /^#/ && NF >= 2 { print $1 }' tests/oracle/traces.txt); do
+      gzip -dc "tests/oracle/$tr.trc.gz" > "$OUT/traces/$tr.trc" || exit 1
+    done
+    # shellcheck disable=SC2086
+    ledger_sites $PROGS_L > "$OUT/sites.tsv"
+    if [ -n "${N:-}" ]; then sample "$OUT/sites.tsv" "$N" "${SEED:-1}" > "$OUT/chosen.tsv"; else cp "$OUT/sites.tsv" "$OUT/chosen.tsv"; fi
+    # the unmutated programs replay clean
+    for f in $PROGS_L; do
+      for tr in $(awk -v p="$f" '$2 == p { print $1 }' tests/oracle/traces.txt); do
+        "$MB/replay" "$f" "$OUT/traces/$tr.trc" < /dev/null > "$OUT/base.out" 2>&1 || { echo "mutate: $f fails on $tr unmutated: $(tail -n 2 "$OUT/base.out")"; exit 1; }
+      done
+    done
+    export -f ledger_one; export OUT MB ROOT TIMEOUT TL_REF LIVE_SEEDS LIVE_STEPS
+    : > "$OUT/results.tsv"
+    awk -F'\t' '{ print NR, $1, $2 }' "$OUT/chosen.tsv" |
+      xargs -P "$JOBS" -n 3 bash -c 'ledger_one "$1" "$2" "$3" >> "$OUT/results.tsv"' _
+    ledger_report "$OUT"
+    ;;
+  ledger-report) ledger_report "${2:?OUT}" ;;
   *) sed -n '2,28p' "$0"; exit 2 ;;
 esac
