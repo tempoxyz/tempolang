@@ -960,6 +960,11 @@ fn dst_run(ab: u64) -> u64 {
     if argc() > ab + 5 {
         dst_dbg = arg_num(ab + 5);
     }
+    // A program without ops (tlc check accepts one) has nothing to draw:
+    // no seed runs, rather than draw_op's exit or rng_below(0)'s trap.
+    if n_ops == 0 {
+        seeds = 0;
+    }
     mode_init();
     let s = 0;
     while s < seeds fuel 1000000 {

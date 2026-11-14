@@ -6,7 +6,9 @@
 # one pinned core (the fastest of RUNS runs); then tempo on the same file:
 # import (all stages) into a fresh datadir, and re-execute of blocks
 # 1..LAST with one task (pinned) and with its default task count (neither
-# computes state roots). Prints one line per run and the ratios.
+# computes state roots); and tl in PAR chunks at once, one follower per
+# chunk from its own snapshot (scripts/node-replay/bench-par.sh), against
+# re-execute's default task count. Prints one line per run and the ratios.
 # usage: scripts/node-replay/bench-rust.sh <tlc> [LAST]   (from the repo
 #        root; default 999999; <tlc> as for scripts/node-replay/run.sh,
 #        e.g. tests/crypto/tlc.sh)
@@ -20,6 +22,7 @@
 #      CPU    the core single-core runs are pinned to (default 2)
 #      BLOCKS an existing file of blocks 1..LAST (default: fetched)
 #      RUNS   follower runs (default 3); RUST=0 skips tempo
+#      PAR    chunks for the parallel tl run (default nproc; 0 skips it)
 set -eu
 TLC=$1; LAST=${2:-999999}; N=$(( LAST + 1 ))
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -52,6 +55,12 @@ while [ "$i" -le "$RUNS" ]; do
   i=$((i + 1))
 done
 echo "tl: wall_ms=$best"
+PAR=${PAR:-$(nproc)}; par=
+if [ "$PAR" != 0 ]; then
+  W=$W BLOCKS=$F BIN=$BIN JOBS=$PAR RUNS=$RUNS sh "$R/scripts/node-replay/bench-par.sh" "$TLC" "$LAST" > "$W/par.out"
+  cat "$W/par.out"
+  par=$(sed -n 's/^tl par .* wall_ms=//p' "$W/par.out")
+fi
 [ "${RUST:-1}" != 0 ] || exit 0
 TEMPO=${TEMPO:-}
 if [ -z "$TEMPO" ]; then
@@ -69,3 +78,4 @@ echo "tempo re-execute 1 task: wall_ms=$t1"
 t0=$(ms); "$TEMPO" re-execute --chain mainnet --datadir "$W/rdb" --from 1 --to "$LAST" > "$W/reexec.log" 2>&1; tn=$(( $(ms) - t0 ))
 echo "tempo re-execute $(nproc) cores: wall_ms=$tn"
 awk -v tl="$best" -v i="$ti" -v a="$t1" -v b="$tn" 'BEGIN { printf "tempo/tl wall: import %.2fx, re-execute 1 task %.2fx, re-execute all cores %.2fx\n", i / tl, a / tl, b / tl }'
+[ -z "$par" ] || awk -v p="$par" -v b="$tn" -v j="$PAR" 'BEGIN { printf "tempo re-execute all cores / tl %d chunks: %.2fx\n", j, b / p }'

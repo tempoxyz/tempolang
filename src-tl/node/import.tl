@@ -107,6 +107,14 @@ const HF_NEVER = 0xffffffffffffffff;   // not scheduled
 const HF_T5 = 9;
 const HF_T8 = 12;
 var imp_hf_ts: [u64; HF_N];
+// imp_hf_at's one-entry cache: every writer of imp_hf_ts bumps imp_hf_gen,
+// and a cached answer holds only for its generation and for timestamps in
+// [imp_hf_c_lo, imp_hf_c_hi), the range over which the scan gives it.
+var imp_hf_gen: u64;
+var imp_hf_c_gen: u64;   // generation of the cached answer (0: none)
+var imp_hf_c_lo: u64;
+var imp_hf_c_hi: u64;
+var imp_hf_c_f: u64;
 var imp_chain: u64;
 // The chainspec's fork schedule (genesis.json config t0Time .. t15Time; the
 // drivers' V lines): imp_cfg_fork sets one fork's activation over the
@@ -196,6 +204,8 @@ fn imp_init(chain: u64) -> u64 {
     imp_p_hash = arena_alloc(32);
     imp_p_state_root = arena_alloc(32);
     imp_sys = arena_alloc(IMP_MAX_TX);
+    imp_skip = arena_alloc(IMP_MAX_TX);
+    imp_clk = arena_alloc(16);
     imp_pay = arena_alloc(IMP_MAX_TX);
     imp_zero20 = arena_alloc(32);
     imp_ehash = arena_alloc(32);
@@ -270,6 +280,7 @@ fn imp_init(chain: u64) -> u64 {
         }
         c = c + 1;
     }
+    imp_hf_gen = imp_hf_gen + 1;
     imp_inited = 1;
     imp_have_parent = 0;
     if_bh_reset();
@@ -288,6 +299,7 @@ fn imp_cfg_fork(f: u64, ts: u64) -> u64 {
     imp_cfg_any = 1;
     if imp_inited == 1 {
         imp_hf_ts[f] = ts;
+        imp_hf_gen = imp_hf_gen + 1;
         exec_genesis_fork(imp_hf_at(0));
     }
     return 0;
@@ -299,6 +311,7 @@ fn imp_cfg_fork(f: u64, ts: u64) -> u64 {
 fn imp_set_fork(f: u64, ts: u64) -> u64 {
     if f > 0 && f < HF_N {
         imp_hf_ts[f] = ts;
+        imp_hf_gen = imp_hf_gen + 1;
     }
     return 0;
 }
@@ -317,15 +330,34 @@ fn imp_v_line() -> u64 {
 }
 
 // The latest fork active at timestamp ts (seconds).
+// The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
+// f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
+// so it keeps their least activation as the cache's upper bound.
 fn imp_hf_at(ts: u64) -> u64 {
+    if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
+        return imp_hf_c_f;
+    }
+    let hi = HF_NEVER;
     let f = HF_N - 1;
     while f > 0 fuel HF_N {
-        if ts >= imp_hf_ts[f] {
-            return f;
+        let a = imp_hf_ts[f];
+        if ts >= a {
+            break;
+        }
+        if a < hi {
+            hi = a;
         }
         f = f - 1;
     }
-    return 0;
+    let lo = 0;
+    if f > 0 {
+        lo = imp_hf_ts[f];
+    }
+    imp_hf_c_gen = imp_hf_gen;
+    imp_hf_c_lo = lo;
+    imp_hf_c_hi = hi;
+    imp_hf_c_f = f;
+    return f;
 }
 
 fn imp_inner(hdr: u64) -> u64 {
@@ -1450,16 +1482,47 @@ fn imp_committee(hdr: u64) -> u64 {
 
 // Build mode (imp_build = 1, node/propose.tl): the header's gas used,
 // receipts root, logs bloom and state root are not compared but left in
-// imp_b_gas, imp_b_rroot, imp_bloom and imp_root for the builder to seal;
-// a transaction that is invalid (sender, validation, a system or subblock
-// tx) leaves its index in imp_bad_tx.
+// imp_b_gas, imp_b_rroot, imp_bloom and imp_root for the builder to seal.
+// A transaction that is invalid (sender, validation, a system or subblock
+// tx) leaves its index in imp_bad_tx; with imp_b_skip = 1 it is left out
+// instead, as tempo's builder skips a transaction that fails to execute
+// (imp_skip[k] = 1, counted in imp_n_skip): an invalid transaction returns
+// before it writes, so execution goes on with the next one, its receipt
+// at the next index, and the builder seals the block without the
+// transactions skipped. From the first transaction that starts after
+// imp_b_deadline (a CLOCK_MONOTONIC ms, 0 none) or past imp_b_maxtx
+// executed (0 none), the rest are left out too (imp_b_cut: the index of
+// the first, else the count): the block seals what executed so far.
 var imp_build: u64;
 var imp_bad_tx: u64;
 var imp_b_gas: u64;
 var imp_b_rroot: u64;     // 32
+var imp_b_skip: u64;
+var imp_b_deadline: u64;
+var imp_b_maxtx: u64;
+var imp_b_cut: u64;
+var imp_skip: u64;        // 1 byte per tx
+var imp_n_skip: u64;
+var imp_clk: u64;         // 16
+
+fn imp_now_ms() -> u64 {
+    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
+    return load64(imp_clk) * 1000 + load64(imp_clk + 8) / 1000000;
+}
+
+// Build mode with skipping: leaves out tx k.
+fn imp_skip_tx(k: u64) -> u64 {
+    if imp_bad_tx == 18446744073709551615 {
+        imp_bad_tx = k;
+    }
+    store8(imp_skip + k, 1);
+    imp_n_skip = imp_n_skip + 1;
+    return 0;
+}
 
 fn imp_execute(blk: u64) -> u64 {
     imp_bad_tx = 18446744073709551615;
+    imp_n_skip = 0;
     let e = imp_execute1(blk);
     if cap_full != 0 {
         return U_CAP;
@@ -1492,9 +1555,15 @@ fn imp_execute1(blk: u64) -> u64 {
     if n > IMP_MAX_TX {
         return E_TX_INVALID;
     }
+    let skipping = 0;
+    if imp_build == 1 && imp_b_skip == 1 {
+        skipping = 1;
+    }
+    imp_b_cut = n;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let t0 = pv[txs] + k;
+        store8(imp_skip + k, 0);
         store8(imp_sys + k, imp_is_system(t0));
         let s = IF_OK;
         if hinted == 1 && load8(imp_hint + k * 21) == 0 {
@@ -1507,8 +1576,11 @@ fn imp_execute1(blk: u64) -> u64 {
             return U_SENDER;
         }
         if s != IF_OK {
-            imp_bad_tx = k;
-            return E_SENDER;
+            if skipping == 0 {
+                imp_bad_tx = k;
+                return E_SENDER;
+            }
+            imp_skip_tx(k);
         }
         k = k + 1;
     }
@@ -1574,12 +1646,30 @@ fn imp_execute1(blk: u64) -> u64 {
     imp_trie_open = 1;
     imp_lanes_begin(hdr);
     let seen_sys = 0;
+    let kk = 0;                  // the receipt's index (k less the skipped)
+    let ran = 0;
     k = 0;
     while k < n fuel IMP_MAX_TX {
         let t = pv[txs] + k;
         let s = 0;
+        if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && imp_now_ms() >= imp_b_deadline)) {
+            imp_b_cut = k;
+        }
+        if skipping == 1 && (k >= imp_b_cut || load8(imp_skip + k) == 1) {
+            if load8(imp_skip + k) == 0 {
+                store8(imp_skip + k, 1);
+                imp_n_skip = imp_n_skip + 1;
+            }
+            k = k + 1;
+            continue;
+        }
         if load8(imp_sys + k) == 1 {
             if imp_build == 1 {
+                if skipping == 1 {
+                    imp_skip_tx(k);
+                    k = k + 1;
+                    continue;
+                }
                 imp_bad_tx = k;
                 return E_SYSTEM_TX;
             }
@@ -1602,6 +1692,11 @@ fn imp_execute1(blk: u64) -> u64 {
             if po[t] == TX_TEMPO {
                 let nk = fld(pv[t], T_NONCE_KEY);
                 if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
+                    if skipping == 1 {
+                        imp_skip_tx(k);
+                        k = k + 1;
+                        continue;
+                    }
                     imp_bad_tx = k;
                     return E_SUBBLOCK_TX;
                 }
@@ -1610,11 +1705,17 @@ fn imp_execute1(blk: u64) -> u64 {
                 return E_SYSTEM_TX;
             }
             s = exec_tx(t, imp_senders + k * 32, env);
+            ran = ran + 1;
         }
         if s == IF_UNAVAILABLE {
             return U_EXEC;
         }
         if s != IF_OK {
+            if skipping == 1 {
+                imp_skip_tx(k);
+                k = k + 1;
+                continue;
+            }
             imp_bad_tx = k;
             return E_TX_INVALID;
         }
@@ -1622,13 +1723,14 @@ fn imp_execute1(blk: u64) -> u64 {
             imp_lanes_tx(load8(imp_pay + k), if_gas_used);
         }
         imp_gas_sum = imp_gas_sum + if_gas_used;
-        let e = imp_receipt_put(t, k, imp_gas_sum);
+        let e = imp_receipt_put(t, kk, imp_gas_sum);
         if e != 0 {
             return e;
         }
-        if imp_keep == 1 {
+        if imp_keep == 1 && imp_build == 0 {
             imp_keep_tx(k);
         }
+        kk = kk + 1;
         k = k + 1;
     }
     let le = imp_lanes_end(hf, seen_sys);

@@ -405,6 +405,17 @@ var bl_lb: [u64; 4];
 var bl_cvalid: [u64; 8];
 var bl_cnext: u64;
 var bl_genready: u64;
+// Every entry bls_pk_lines builds is also saved outside the slot pool (its
+// BL_CUSED slots: key, point, 68 lines) in one of BL_NSAVE round-robin
+// saved entries, and a key found there is copied back into a slot entry
+// instead of being decompressed, checked and precomputed again: a validator
+// set larger than BL_NCACHE (mainnet's 18 share keys and the identity)
+// verifies votes with every key in turn.
+const BL_CUSED = 416;
+const BL_NSAVE = 64;
+var bl_save: [u64; 159744];
+var bl_svalid: [u64; 64];
+var bl_snext: u64;
 
 // Line table of the affine G2 point q (not infinity) into tab.
 fn bl_precompute(tab: u64, q: u64) -> u64 {
@@ -467,6 +478,23 @@ fn bls_pk_lines(pk: u64) -> u64 {
         }
         i = i + 1;
     }
+    let s = 0;
+    while s < BL_NSAVE fuel 64 {
+        if bl_svalid[s] == 1 && bl_save_is(s, pk) == 1 {
+            let e = bl_cnext;
+            let c = BL_CACHE + BL_CSZ * e;
+            bl_cvalid[e] = 0;
+            let j = 0;
+            while j < BL_CUSED * NL fuel 2496 {
+                fe[c * NL + j] = bl_save[s * BL_CUSED * NL + j];
+                j = j + 1;
+            }
+            bl_cvalid[e] = 1;
+            bl_cnext = (e + 1) % BL_NCACHE;
+            return c + 8;
+        }
+        s = s + 1;
+    }
     let q = T_VF + 16;
     let w = T_VF + 24;
     if g2_decompress(q, pk) != 1 {
@@ -486,7 +514,28 @@ fn bls_pk_lines(pk: u64) -> u64 {
     bl_precompute(c + 8, q);
     bl_cvalid[e] = 1;
     bl_cnext = (e + 1) % BL_NCACHE;
+    let v = bl_snext;
+    bl_svalid[v] = 0;
+    let j = 0;
+    while j < BL_CUSED * NL fuel 2496 {
+        bl_save[v * BL_CUSED * NL + j] = fe[c * NL + j];
+        j = j + 1;
+    }
+    bl_svalid[v] = 1;
+    bl_snext = (v + 1) % BL_NSAVE;
     return c + 8;
+}
+
+// 1 when saved entry s holds the raw key pk, pk + 1.
+fn bl_save_is(s: u64, pk: u64) -> u64 {
+    let j = 0;
+    while j < 2 * NL fuel 12 {
+        if bl_save[s * BL_CUSED * NL + j] != fe[pk * NL + j] {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
 }
 
 // f = prod_i f_{|x|, Q_i}(P_i) for the n pairs at PAIR_P + 2i (affine G1)

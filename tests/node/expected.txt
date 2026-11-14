@@ -4606,6 +4606,46 @@ spec_t7 import: canary tx_root tried=0 rejected=0
 spec_t7 import: canary wd_root tried=0 rejected=0
 spec_t7 import: canary extra tried=0 rejected=0
 spec_bad import: import exited 41
+fork_mid import: canary 20636955 gas_limit_delta shared_gas
+fork_mid import: canary 20636956 gas_limit_delta shared_gas
+fork_mid import: canary 20636957 gas_limit_delta shared_gas
+fork_mid import: canary 20636958 gas_limit_delta shared_gas
+fork_mid import: canary 20636959 gas_limit_delta shared_gas
+fork_mid import: canary 20636960 gas_limit_delta shared_gas
+fork_mid import: reject 20636961 header_valid shared_gas
+fork_mid import: reject 20636961 linked base_fee
+fork_mid import: reject 20636962 header_valid shared_gas
+fork_mid import: reject 20636962 linked number
+fork_mid import: reject 20636963 header_valid shared_gas
+fork_mid import: reject 20636963 linked number
+fork_mid import: reject 20636964 linked number
+fork_mid import: reject 20636965 linked number
+fork_mid import: reject 20636966 linked number
+fork_mid import: reject 20636967 linked number
+fork_mid import: reject 20636968 linked number
+fork_mid import: reject 20636969 linked number
+fork_mid import: reject 20636970 linked number
+fork_mid import: reject 20636971 linked number
+fork_mid import: reject 20636972 linked number
+fork_mid import: reject 20636973 linked number
+fork_mid import: blocks=20 decoded=20 hash_ok=20 header_valid=17 with_parent=19 linked=6 body_valid=7 tx_root=7 senders=7 executed=7 matched=0 gas_ok=7 receipts_ok=7 exec_with_txs=7 txs=17 genesis=0 genesis_root=0 unlinked=13
+fork_mid import: unavailable sender=0 state=0 exec=0 trie=0 state_root=7
+fork_mid import: lanes payment=0 non_payment=0 system=7 np_gas_max=0 incentive_blocks=0
+fork_mid import: classify txs=0 payment_v1=0 payment_v2=0 payment_v3=0
+fork_mid import: canary parent_hash tried=6 rejected=6
+fork_mid import: canary number tried=6 rejected=6
+fork_mid import: canary gas_used tried=6 rejected=6
+fork_mid import: canary millis tried=6 rejected=6
+fork_mid import: canary timestamp tried=6 rejected=6
+fork_mid import: canary base_fee tried=6 rejected=6
+fork_mid import: canary general_gas tried=6 rejected=6
+fork_mid import: canary shared_gas tried=6 rejected=6
+fork_mid import: canary gas_limit_delta tried=6 rejected=0
+fork_mid import: canary ommers_hash tried=6 rejected=6
+fork_mid import: canary nonce tried=6 rejected=6
+fork_mid import: canary tx_root tried=6 rejected=6
+fork_mid import: canary wd_root tried=6 rejected=6
+fork_mid import: canary extra tried=6 rejected=6
 bh_short import: blocks=11 decoded=11 hash_ok=11 header_valid=11 with_parent=10 linked=10 body_valid=11 tx_root=11 senders=11 executed=10 matched=0 gas_ok=10 receipts_ok=10 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 bh_short import: unavailable sender=0 state=0 exec=1 trie=0 state_root=10
 bh_short import: lanes payment=0 non_payment=2 system=0 np_gas_max=15000000 incentive_blocks=0
