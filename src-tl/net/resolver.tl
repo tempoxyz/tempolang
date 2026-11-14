@@ -39,7 +39,9 @@
 //   rv_local() -> 1              the next block rv_want found in the store:
 //                                rv_lblk, rv_llen its bytes (kept in the
 //                                ring too), rv_got_dig its digest; the
-//                                caller feeds it as a fetched block
+//                                caller feeds it as a fetched block, at
+//                                most RV_LOCAL_TICK per turn of its loop
+//                                (feeding one can queue its parent)
 //   rv_have(d)                   d arrived by other means: stop fetching it
 //   rv_want_notar(ep, v, at)     fetch Notarized(ep, v): the notarization
 //                                of a round and its block (a proposal's
@@ -174,6 +176,7 @@ var rv_astored: u64;
 var rv_open_ms: u64;
 // blocks rv_want found in the store (entry indexes), for rv_local
 const RV_NL = 16;
+const RV_LOCAL_TICK = 16;
 var rv_lq: [u64; RV_NL];
 var rv_lqh: u64;
 var rv_lqt: u64;

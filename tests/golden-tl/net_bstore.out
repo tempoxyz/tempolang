@@ -26,4 +26,4 @@ backfill refused 2
 backfill answered exact 20
 real blocks read 18
 real blocks chained 17
-net_bstore 2045/2045
+net_bstore 2047/2047
