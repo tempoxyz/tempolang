@@ -2,7 +2,9 @@
 # EIP-2537 precompiles and hash_to_G2 (no Python): builds the driver and runs
 # the official EIP-2537 vectors (ethereum/EIPs assets/eip-2537/*.json),
 # go-ethereum's core/vm/testdata/precompiles/bls*.json (geth-*.json; the big
-# MSM sets gzipped) and the RFC 9380 J.10.1 vectors (rfc9380_g2.txt).
+# MSM sets gzipped), the RFC 9380 J.10.1 vectors (rfc9380_g2.txt) and
+# pippenger-msm_G*.json (MSM edge cases and up to 160 points, frozen
+# from the Straus-only MSM so the Pippenger path must give the same sums).
 # Usage: tests/crypto/eip2537/run.sh [TLC]
 set -e
 cd "$(dirname "$0")/../../.."

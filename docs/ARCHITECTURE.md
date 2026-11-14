@@ -1251,7 +1251,14 @@ state-gas reservoir.
   multiplication (`ct_g1_mul`, `ct_g2_mul`) splits the scalar with the
   endomorphisms (GLV on G1, four-way GLS on G2, by constant-time division
   by |x|), recodes each part into signed fixed windows and reads the table
-  of odd multiples whole, so every scalar costs the same. On a CPU with
+  of odd multiples whole, so every scalar costs the same. The EIP-2537
+  MSM precompiles split each scalar with the endomorphism (two 128-bit
+  digits on G1, four 64-bit on G2) and sum the terms with Straus below 16
+  (G1) / 8 (G2) points, else with Pippenger's signed-window buckets, filled
+  in batch-affine rounds that share one inversion; the frozen
+  `tests/crypto/eip2537/pippenger-msm_G*.json` sums (edge scalars,
+  infinity, duplicates, P + (-P), up to 160 points) come from the Straus
+  code, so both paths must agree. On a CPU with
   BMI2 and ADX, `bls12381_jit.tl` writes the hot slot functions once as
   straight-line mulx / adcx / adox code in an mmap'd page (Montgomery
   products, the Fp2 / Fp6 / Fp12 tower, the cyclotomic squaring, the Miller

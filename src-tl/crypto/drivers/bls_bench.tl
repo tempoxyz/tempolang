@@ -17,9 +17,9 @@ var bb_mask: u64;
 var bb_target: u64;
 var bb_seed: u64;
 var bb_msg: [u8; 64] = "tempo block 0000000000000000000000000000000000000000000000000000";
-var bb_names: [u8; 1024] = "fp_mul fp_sqr fp_inv fp2_mul fp12_mul cyc_sqr g1_ct_mul g2_ct_mul g1_subgroup g2_subgroup g1_decompress g2_decompress pairing hash_to_g1 minsig_verify(H-given) minsig_verify(H-given,cold-key) minsig_verify(msg) eip2537_pairing_check(2) eip2537_g1msm(1) eip2537_g1msm(8) eip2537_g1msm(128) eip2537_g2msm(1) eip2537_g2msm(8) eip2537_g2msm(128) eip2537_map_g2 miller_loop(2,lines) final_exp_cube fp_add fp2_sqr eip2537_map_g1 hash_to_g2 ";
+var bb_names: [u8; 1024] = "fp_mul fp_sqr fp_inv fp2_mul fp12_mul cyc_sqr g1_ct_mul g2_ct_mul g1_subgroup g2_subgroup g1_decompress g2_decompress pairing hash_to_g1 minsig_verify(H-given) minsig_verify(H-given,cold-key) minsig_verify(msg) eip2537_pairing_check(2) eip2537_g1msm(1) eip2537_g1msm(8) eip2537_g1msm(128) eip2537_g2msm(1) eip2537_g2msm(8) eip2537_g2msm(128) eip2537_map_g2 miller_loop(2,lines) final_exp_cube fp_add fp2_sqr eip2537_map_g1 hash_to_g2 eip2537_g1msm(2) eip2537_g1msm(4) eip2537_g1msm(16) eip2537_g1msm(32) eip2537_g1msm(64) eip2537_g2msm(2) eip2537_g2msm(4) eip2537_g2msm(16) eip2537_g2msm(32) eip2537_g2msm(64) ";
 
-const BB_NOPS = 31;
+const BB_NOPS = 41;
 var bb_lt: u64;
 // Slots (free in every layer): scalars and points.
 const BB_SK = 13000;
@@ -39,6 +39,8 @@ var bb_pin: u64;
 var bb_g1in: u64;
 var bb_g2in: u64;
 var bb_out: u64;
+// The point counts of the eip2537_g1msm / g2msm ops 31..40.
+var bb_msmk: [u64; 5];
 
 fn bb_now() -> u64 {
     if syscall6(228, 2, bufaddr(bb_ts), 0, 0, 0, 0) != 0 {
@@ -144,6 +146,8 @@ fn bb_run(op: u64, n: u64) -> u64 {
         if op == 28 { ct_fp2_sqr(BB_X + 2, BB_X + 2); }
         if op == 29 { bls2537_call(16, bb_in, 64, bb_out); }
         if op == 30 { hash_to_g2(BB_PJ, bufaddr(bb_msg), 64, h2c_dstpop, 43); }
+        if op >= 31 && op <= 35 { bls2537_call(12, bb_g1in, 160 * bb_msmk[op - 31], bb_out); }
+        if op >= 36 && op <= 40 { bls2537_call(14, bb_g2in, 288 * bb_msmk[op - 36], bb_out); }
         i = i + 1;
     }
     return 0;
@@ -299,6 +303,11 @@ fn main() -> u64 {
             k1 = k1 + 1;
         }
     }
+    bb_msmk[0] = 2;
+    bb_msmk[1] = 4;
+    bb_msmk[2] = 16;
+    bb_msmk[3] = 32;
+    bb_msmk[4] = 64;
     bb_mask = 0;
     if argc() > 2 {
         let n = argv(2, bb_arg, 0, 16);
