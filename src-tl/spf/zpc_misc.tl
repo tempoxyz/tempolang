@@ -479,10 +479,10 @@ fn zk_call(inp: u64, n: u64, caller: u64) -> u64 {
     }
     if sel == 0x63b4290d || sel == 0xa7f72cab {
         let gated_until_t3 = sel == 0x63b4290d;
-        if gated_until_t3 && gas_tempo >= TEMPO_T3 {
+        if gated_until_t3 && gas_tempo >= Fork.T3 {
             return zc_unknown_selector(inp);
         }
-        if gated_until_t3 == 0 && gas_tempo < TEMPO_T3 {
+        if gated_until_t3 == 0 && gas_tempo < Fork.T3 {
             return zc_unknown_selector(inp);
         }
         if za_check(ZA_ADDR | (ZA_ADDR << 4) | (ZA_ADDR << 8), 3) != 0 {
@@ -491,7 +491,7 @@ fn zk_call(inp: u64, n: u64, caller: u64) -> u64 {
         return zk_remaining(sel == 0xa7f72cab);
     }
     if sel == 0x8e6c7e11 {
-        if gas_tempo < TEMPO_T5 {
+        if gas_tempo < Fork.T5 {
             return zc_unknown_selector(inp);
         }
         if za_check(ZA_ADDR | (ZA_B32 << 4), 2) != 0 {
@@ -514,7 +514,7 @@ fn zk_call(inp: u64, n: u64, caller: u64) -> u64 {
         return zo_u64(w_is_zero(v2) == 0);
     }
     if sel == 0x9009a18d {
-        if gas_tempo < TEMPO_T6 {
+        if gas_tempo < Fork.T6 {
             return zc_unknown_selector(inp);
         }
         if za_check(ZA_ADDR | (ZA_ADDR << 4), 2) != 0 {
@@ -574,7 +574,7 @@ fn zk_remaining(with_period: u64) -> u64 {
     let rem = zf_tw(13);
     w_zero(rem);
     let pend = 0;
-    if gas_tempo < TEMPO_T2 {
+    if gas_tempo < Fork.T2 {
         let base0 = zf_tw(14);
         zk_limit_slot(base0, acct, key, tok);
         let r0 = zs_sload(zk_kc, base0, rem);
@@ -584,7 +584,7 @@ fn zk_remaining(with_period: u64) -> u64 {
         zo_reset();
         return zo_word(rem);
     }
-    if (w_is_zero(key) && gas_tempo >= TEMPO_T3) == 0 {
+    if (w_is_zero(key) && gas_tempo >= Fork.T3) == 0 {
         let kv = zf_tw(7);
         let r = zk_read_key(acct, key, kv);
         if r != 0 {
@@ -596,14 +596,14 @@ fn zk_remaining(with_period: u64) -> u64 {
         zc_extract(f, kv, 10, 1);
         let rev = load64(f) != 0;
         let now = zc_timestamp();
-        if rev == 0 && expiry != 0 && (now < expiry || gas_tempo < TEMPO_T3) {
+        if rev == 0 && expiry != 0 && (now < expiry || gas_tempo < Fork.T3) {
             let base = zf_tw(14);
             zk_limit_slot(base, acct, key, tok);
             let r1 = zs_sload(zk_kc, base, rem);
             if r1 != 0 {
                 return r1;
             }
-            if gas_tempo >= TEMPO_T3 {
+            if gas_tempo >= Fork.T3 {
                 let s1 = zf_tw(15);
                 zc_add64(s1, base, 1);
                 let g = zf_tw(9);
@@ -616,7 +616,7 @@ fn zk_remaining(with_period: u64) -> u64 {
                     let allf = zf_tw(10);
                     w_zero(allf);
                     w_not(allf, allf);
-                    if gas_tempo >= TEMPO_T7 && w_eq(rem, allf) {
+                    if gas_tempo >= Fork.T7 && w_eq(rem, allf) {
                         w_zero(rem);
                     }
                     let s2 = zf_tw(15);
@@ -1204,7 +1204,7 @@ fn zr_burn(caller: u64, bp: u64, bl: u64) -> u64 {
 // TIP20Token::burn_blocked(msg_sender, owner, amount, check_protected = false): burns from the
 // guard's balance.
 fn zt_burn_blocked_guard(tok: u64, sender: u64, owner: u64, amt: u64) -> u64 {
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         let r = zt_paused(tok);
         if r != 0 {
             return r;
@@ -1399,7 +1399,7 @@ fn zpc_expiring_nonce_check(hash32: u64, vb: u64) -> u64 {
 fn zn_expiring(hash32: u64, vb: u64) -> u64 {
     let cap = 300000;
     let maxs = 30;
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         cap = 3000000;
         maxs = 300;
     }

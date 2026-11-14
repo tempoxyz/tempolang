@@ -3,7 +3,7 @@ fn main() -> u64 {
     exec_init();
     zpc_init();
     sx_reset();
-    gas_set_fork(FORK_OSAKA, TEMPO_T12);
+    gas_set_fork(FORK_OSAKA, Fork.T12);
     zc_gas_begin(1000000, 0);
     let a = w_new();
     zc_addr3(a, 0x20C00000, 0, 1);

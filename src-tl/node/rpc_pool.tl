@@ -409,7 +409,7 @@ fn pl_intrinsic(t: u64) -> u64 {
             k2 = k2 + 1;
         }
     }
-    if na_tempo(load64(pl_env + BE_HARDFORK)) >= TEMPO_T1 {
+    if na_tempo(load64(pl_env + BE_HARDFORK)) >= Fork.T1 {
         g = g + gp(GP_NEW_ACCOUNT) * newacc;
     }
     pl_ireq = g;
@@ -717,7 +717,7 @@ var pm_replay: [u8; 48] = "expiring nonce transaction already included";
 fn pl_fail_expiring() -> u64 {
     let now = load64(pl_env + BE_TIMESTAMP);
     let maxs = 30;
-    if na_tempo(load64(pl_env + BE_HARDFORK)) >= TEMPO_T11 {
+    if na_tempo(load64(pl_env + BE_HARDFORK)) >= Fork.T11 {
         maxs = 300;
     }
     pl_m_reset();

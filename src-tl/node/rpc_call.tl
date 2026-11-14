@@ -1267,7 +1267,7 @@ var rc_m_replay: [u8; 48] = "expiring nonce transaction already included";
 fn rc_fail_expiring() -> u64 {
     let now = load64(rc_benv + BE_TIMESTAMP);
     let maxs = 30;
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         maxs = 300;
     }
     rc_m_reset();

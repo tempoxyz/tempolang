@@ -104,7 +104,7 @@ fn zpc_is_precompile(a: u64) -> u64 {
 
 fn zc_input_cost(n: u64) -> u64 {
     let per = 6;
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         per = 30;
     }
     return (n + 31) / 32 * per;
@@ -117,7 +117,7 @@ fn zc_charge_input(n: u64) -> u64 {
 
 // missing_selector_result: revert with empty data from T1, else halt.
 fn zc_missing_selector() -> u64 {
-    if gas_tempo >= TEMPO_T1 {
+    if gas_tempo >= Fork.T1 {
         return zq_rev_empty();
     }
     zq_kind = ZQ_HALT;
@@ -135,7 +135,7 @@ fn zc_unknown_selector(inp: u64) -> u64 {
 
 // typed::mutate's static-call rejection.
 fn zc_reject_static() -> u64 {
-    if gas_tempo < TEMPO_T12 {
+    if gas_tempo < Fork.T12 {
         return zq_sel(0xbeaba5b7);       // StaticCallNotAllowed()
     }
     zq_kind = ZQ_STATIC;
@@ -325,7 +325,7 @@ fn zpc_call(a: u64, caller: u64, inp: u64, n: u64, gas: u64, is_static: u64, is_
         }
         zm_out_err();
     }
-    if from_admit == 0 && st == ZPC_OK && gas_tempo >= TEMPO_T4 {
+    if from_admit == 0 && st == ZPC_OK && gas_tempo >= Fork.T4 {
         zpc_refund = zc_refund;
     }
     zpc_gas_used = zc_gas_used();
