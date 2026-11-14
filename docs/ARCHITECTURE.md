@@ -2108,10 +2108,12 @@ node_gossip_tx), and one received there enters the receiver's RPC pool
 through eth_sendRawTransaction's admission (rpool_gossip_in) without being
 sent on, so the next proposer holds it whichever validator it was sent to.
 tempo v1.18.3 gossips transactions only over reth's devp2p (eth/68 over
-RLPx, the --trusted-peers enodes), which the tl node does not speak, and
-its commonware network registers channels 0..5 only and drops a
-connection that sends on another, so gossip is tl to tl only and a tempo
-validator must never be named in a "G" line. tests/node/tlnet/rpc.sh (CI's
+RLPx, the --trusted-peers enodes), and its commonware network registers
+channels 0..5 only and drops a connection that sends on another, so
+commonware gossip is tl to tl only and a tempo validator must never be
+named in a "G" line. tl speaks devp2p too (Networking, devp2p below: the
+handshake, Hello, eth/68 Status and transaction gossip into a tempo pool,
+live), but the validator does not dial tempo's enodes with it yet. tests/node/tlnet/rpc.sh (CI's
 tlnet job, after run.sh on the same validator build) runs the five tl
 validators with "G *": its nine transactions (legacy, 0x1, 0x2, 0x76 with
 a fee token, a 2D nonce key and an expiring nonce, a nonce gap filled and a
@@ -3247,3 +3249,77 @@ net_devnet's capture also carries the genesis polynomial ("P"), so the
 replay gate BLS-checks every captured vote against its signer's share key
 (19 of 19) and a vote signed by sign.tl. 'net_devnet share GENESIS SHARE'
 checks a validator's share file against the polynomial.
+
+### devp2p (RLPx, eth/68)
+
+A devp2p client in tl0, so a tl node can hand transactions to reth-based
+tempo pools the way tempo's own nodes do. Initiator side for live use;
+the recipient side (read auth, write ack) exists for the vectors and
+loopback tests.
+
+- **crypto/aes_ctr.tl**: several AES keys at once over aes.tl's single
+  schedule (each context keeps its 120-word fixsliced schedule), CTR with
+  a 128-bit big-endian counter, single-block ECB.
+- **crypto/keccak_stream.tl**: running Keccak-256 states whose digest is
+  read without ending them (RLPx's egress and ingress MACs).
+- **net/ecies.tl**: secp256k1 ECDH (secp256k1.tl's k6_shamir with u1 = 0,
+  the point checked on the curve first) and devp2p's ECIES: concat-KDF over
+  SHA-256, AES-128-CTR, HMAC-SHA256 over iv || c || the EIP-8 size prefix.
+  The multiplication is not a constant-time ladder: fine for ephemeral and
+  per-run keys, not for a long-lived key on a shared host.
+- **net/rlpx.tl**: auth / ack in EIP-8 form (signature over
+  static-shared-secret ^ nonce with secp256k1_sign.tl, recovery with
+  ecrecover; extra list elements and padding ignored), the secrets
+  (ephemeral-key, shared, aes and mac secrets) and the frame codec
+  (header c2 80 80, AES-256-CTR both ways under aes-secret, header and
+  frame MACs as keccak updates seeded by AES-256(mac-secret, digest[:16])).
+- **net/snappy.tl**: snappy block format; a strict decoder (offset 0 or
+  before the output's start, a total that differs from the header, a
+  truncated element: refused) and a greedy 4-byte-hash encoder (literals,
+  1- and 2-byte-offset copies).
+- **net/forkid.tl**: EIP-2124 CRC32 fork ids with block and timestamp
+  forks (zero and genesis-time forks skipped) and the validation rules
+  (FI_OK, FI_STALE, FI_INCOMPAT).
+- **net/devp2p.tl**: framing with snappy after Hello (p2p v5), Hello with
+  the single capability eth/68 (so eth's ids start at 0x10), Status,
+  Disconnect reasons, Ping and Pong. Messages are capped at 4 MiB.
+- **net/rlpx_dial.tl**: the live client: dial, Hello, Status (genesis,
+  network id and fork id checked), Ping every 5 s and Pong to the peer's,
+  and optional gossip of one raw transaction: Transactions (0x12), or
+  NewPooledTransactionHashes (0x18) then PooledTransactions (0x1a) for the
+  peer's GetPooledTransactions (0x19).
+
+Gates:
+
+- **net_rlpx** (CI drivers): tests/net/rlpx_vectors.txt holds EIP-8's
+  handshake vectors. B decrypts Auth2 and Auth3 (EIP-8, the second with
+  extra elements) and recovers A's ephemeral key; A decrypts Ack2 and
+  Ack3; both derive EIP-8's aes-secret and mac-secret and B's
+  ingress-mac("foo") (A's egress MAC gives the same). Then an auth / ack
+  round trip between tl peers, 50 frame sizes (0..1000) each way, a
+  tampered header and body refused, ECIES with wrong shared data or key
+  refused; snappy: hand-made elements of all four tags (overlapping
+  copies, a 1-byte-length literal), seven malformed inputs, and encode /
+  decode round trips of zeros, text, noise and runs up to 20000 bytes
+  (20000 zeros: under 1000 bytes); EIP-2124's 14 mainnet and 4 Goerli fork
+  ids, its 15 validation cases and 3 RLP encodings, timestamp forks;
+  EIP-8's Hello with extra elements; Hello and Status round trips;
+  Disconnect forms. 87 checks in 0.02 s.
+- **tests/net/rlpx_live.sh** (by hand: needs a tempo binary, cast and jq):
+  starts tempo v1.18.3 --dev (or uses RPC=...), reads enode, genesis,
+  head, network id and every *Block / *Time activation from
+  admin_nodeInfo, builds rlpx_dial with the seed and runs it; MODE=tx or
+  MODE=ann also gossips a 0x2 transfer cast signs and checks
+  eth_getTransactionByHash on the node.
+
+Live against tempo v1.18.3 --dev (chain 1337, every fork at 0, fork id
+3be4c53e next 0 on both sides): the handshake takes 2 ms and Hello plus
+Status at most 1 ms more on loopback; tempo's Hello is
+tempo/v1.18.3-5c71a4c/x86_64-unknown-linux-gnu, p2p v5, with eth/68. Over
+120 s the client sent 23 Pings and got 23 Pongs, answered tempo's 2 Pings
+and was never disconnected. MODE=tx: the transaction sent as Transactions
+entered tempo's pool and the next dev block (txs=1, peers=1). MODE=ann:
+tempo answered the announcement with GetPooledTransactions (36 bytes),
+took the PooledTransactions reply and held the transaction. (Tempo's
+intrinsic gas for that transfer is 271000, so the script signs with a
+500000 limit.)
