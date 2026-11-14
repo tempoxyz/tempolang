@@ -15,9 +15,11 @@
 # key, address 0x2361..1E8f, ingress 127.0.0.1:8700) and "remove"
 # (deactivateValidator(6), slot 6's V2 index). The outcome at block 39
 # names slots 0..5 and 7 the next players, epoch 1's round (all five
-# genesis dealers' logs needed: at 20 blocks an epoch's second half often
-# lacks a proposal from one of them, so the round fails and the players
-# carry over) deals slot 7 a share, and from epoch 2 the players are
+# genesis dealers' logs needed, each in a block its dealer proposes: every
+# dealer builds its log once its five live players acked, early in the
+# epoch, and must lead a view before the boundary; at 20 blocks one of them
+# still often leads none, so the round fails and the players carry over)
+# deals slot 7 a share, and from epoch 2 the players are
 # slots 0..5 and 7: 5 live of 7, so nothing finalizes without slot 7's
 # votes, and slot 6 is removed.
 #  1. slot 6 stopped in epoch 0: finality stalls (4 of 7).
@@ -115,6 +117,10 @@ np=0; for i in $GEN; do [ "$(grep -c '^P ' "$OUT/o$i")" -gt 0 ] && np=$((np + 1)
 ne=0; for i in $GEN; do grep -q '^EPOCH 0 ' "$OUT/e$i" && grep -q '^EPOCH 1 ' "$OUT/e$i" && ne=$((ne + 1)); done
 [ $ne = 5 ] && echo "epochs 0 and 1 ended: 5 of 5" || { echo "epochs 0 and 1 ended: FAIL ($ne of 5)"; fail=1; }
 entered 7 0 noshare && entered 7 1 noshare && entered 7 $k share && echo "slot 7 added: ok" || { echo "slot 7 added: FAIL"; fail=1; }
+# each genesis dealer built epoch 1's log from 5 acks before the epoch's
+# midpoint (block 60), not at it ("dealt in epoch 1 acks 5/7 ... at height H")
+nd=0; for i in $GEN; do awk '/dealt in epoch 1 acks/ { split($7, a, "/"); if (a[1] >= 5 && $NF + 0 < 60) f = 1 } END { exit !f }' "$OUT/e$i" && nd=$((nd + 1)); done
+[ $nd = 5 ] && echo "early logs: 5 of 5" || { echo "early logs: FAIL ($nd of 5)"; fail=1; }
 echo "  slot 7 a player from epoch $k: $(grep -c '^V ' "$OUT/o7") votes, $(grep -c '^P ' "$OUT/o7") proposals" >&2
 entered 6 $k noshare && grep -q 'removed, following' "$OUT/e6" && echo "slot 6 removed: ok" || { echo "slot 6 removed: FAIL"; fail=1; }
 kill $P6; wait $P6 2> /dev/null || :

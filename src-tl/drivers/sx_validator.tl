@@ -261,6 +261,7 @@ var vd_dlogn: u64;           // our signed log once built (our proposals carry i
 var vd_m_deal: [u8; 64] = "sx_validator: dealt in epoch ";
 var vd_m_dacks: [u8; 16] = " acks ";
 var vd_m_dlog: [u8; 32] = " log bytes ";
+var vd_m_dath: [u8; 16] = " at height ";
 var vd_m_epn: [u8; 16] = " epoch ";
 var vd_m_dkg: [u8; 32] = " dkg ch5/deal/ack/logs/ourack ";
 var vd_mk: u64;
@@ -1913,21 +1914,58 @@ fn vd_transition(now: u64, c: u64) -> u64 {
     return 1;
 }
 
-// Our dealing to every player that has not acked it, each second of the
-// epoch's first half; at its midpoint, our signed log (checked as a log).
-const VD_DEAL_DELAY = 3000;
+// Our dealing to every player that has not acked it, each second until
+// our signed log (checked as a log) is built. Tempo's dealer builds it at
+// the epoch's midpoint (the first finalized block of the Midpoint phase)
+// whatever acks it has, but its verify takes a dealer's log in any block
+// of the epoch but the boundary, checking only that the block's proposer
+// is the dealer and the log's signature (application verify,
+// verify_dealer_log: no phase, no ack count), and its players record logs
+// from every finalized block of the epoch (record_finalized_header). So we
+// build it once it carries our dealing (at most max_reveals = (n - 1) / 3
+// players unacked; more makes it a TooManyReveals log, which no round can
+// use) and either every player acked, or the acks stopped (none new for
+// VD_LOG_QUIET ms of resending), or the midpoint passed. Finalizations
+// arrive in bursts, so the midpoint can pass before the dealing even
+// started (VD_DEAL_DELAY after entry): we then keep dealing and build the
+// log when the acks are in, up to the boundary. An early log gives our
+// dealing every view we lead before the boundary; it is the log the
+// midpoint would build unless a player acks after it (its share is then
+// revealed, as for one that never acks, and the log still counts).
+const VD_DEAL_DELAY = 500;
+const VD_LOG_QUIET = 1200;
 var vd_deal_due: u64;
+var vd_dack_n: u64;
+var vd_dack_at: u64;
 fn vd_deal_tick(now: u64) -> u64 {
     if vd_deal_due != 0 && now >= vd_deal_due {
         vd_deal_due = 0;
         if vd_hasshare == 1 {
             dk_deal_start(vd_share);
+            vd_dack_n = dk_n_dacks;
+            vd_dack_at = now;
         }
     }
     if dk_d_on == 0 || vd_dealt == 1 || ep_len == 0 {
         return 0;
     }
+    if dk_n_dacks != vd_dack_n {
+        vd_dack_n = dk_n_dacks;
+        vd_dack_at = now;
+    }
+    let mid = 0;
     if vd_ep_h >= ep_first(vd_epoch) + ep_len / 2 && vd_ep_h != U64_ALL {
+        mid = 1;
+    }
+    let build = 0;
+    if dk_n_dacks >= dk_np {
+        build = 1;
+    } else if dk_np - dk_n_dacks <= (dk_np - 1) / 3 {
+        if mid == 1 || (vd_deal_last != 0 && now >= vd_dack_at + VD_LOG_QUIET) {
+            build = 1;
+        }
+    }
+    if build == 1 {
         vd_dealt = 1;
         if vd_dlog == 0 {
             vd_dlog = arena_alloc(65536);
@@ -1945,6 +1983,8 @@ fn vd_deal_tick(now: u64) -> u64 {
         na_enum(ln);
         na_eput(47);
         na_enum(ok);
+        na_eputs(bufaddr(vd_m_dath));
+        na_enum(vd_ep_h);
         na_eput(10);
         na_eflush();
         return 0;
