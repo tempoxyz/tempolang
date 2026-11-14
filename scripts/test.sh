@@ -473,6 +473,21 @@ bugrev() { # name file expr error
 bugrev mempool_on_verify node/voter.tl 's/(    imp_advance\(0\);\n)(    return 0;\n\}\n)/$1    mp_seen(0);\n$2/' 90
 # A held dealer's message gets our ack again without the match check.
 bugrev reack_unchecked consensus/dkg.tl 's/        return dk_reack\(d, m, n\);/        dk_n_ack = dk_n_ack + 1;\n        return dk_put_ack(d);/' 90
+# The same for the catch-up stall: cons_fuzz's part D (every gap and
+# failing-finalization pattern on a short chain, the real resolver code)
+# with a failing run above a gap failing the base again (rv_sy_done(0))
+# instead of the failing top must stall.
+if want bugrev/sync_stall; then
+  d=$T/bugrev_sync_stall; rm -rf "$d"; mkdir -p "$d/run"; cp -rs "$ROOT/src-tl" "$d/src-tl"
+  f=drivers/cons_fuzz.tl; rm "$d/src-tl/$f"
+  perl -0pe 's/rv_sy_fail_at\(bad, cf_now\);/rv_sy_done(0, cf_now);/' "$ROOT/src-tl/$f" > "$d/src-tl/$f"
+  if cmp -s "$ROOT/src-tl/$f" "$d/src-tl/$f"; then bad bugrev/sync_stall "edit did not apply"
+  elif ! (cd "$d" && TL0C="$TL0C" sh "$ROOT/scripts/build0.sh" -o "$d/cf" $(sed 's|^|src-tl/|' src-tl/tests/cons_fuzz.files)) > "$d/log" 2>&1; then
+    bad bugrev/sync_stall "build: $(tail -n 1 "$d/log" | cut -c1-200)"
+  elif "$d/cf" 0 "$d/run" < /dev/null > "$d/out" 2>&1; then bad bugrev/sync_stall "the reverted fix did not stall"
+  elif grep -q 'sync_stalls [1-9]' "$d/out"; then ok "bugrev/sync_stall ($(grep -m1 'FAIL' "$d/out"))"
+  else bad bugrev/sync_stall "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
+fi
 took bugrev
 fi
 
