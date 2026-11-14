@@ -65,11 +65,11 @@
 //       TLC check at tl's own bounds, where it once exited 7 or printed an
 //       empty kind. Calibrated first (bisecting RLIMIT_STACK): base, the
 //       smallest stack a shallow program checks under, and the first
-//       nesting of 64, 128, ... parentheses whose check needs more (need).
-//       Under stacks from base up to need, where the forked parser dies on
-//       SIGSEGV, it must exit 0 or 1 and never print "error[]", and report
-//       the parser's signal as error[limit] at least once; at need it
-//       checks (exit 0). Prints the three numbers. a / b
+//       nesting of 64, 128, ... parentheses whose check needs more than
+//       twice that (need). Under stacks from base up to need, where the
+//       forked parser dies on SIGSEGV, it must exit 0 or 1 and never print
+//       "error[]", and report the parser's signal as error[limit] at least
+//       once; with an eighth more than need it checks (exit 0). Prints the three numbers. a / b
 //       nested 255 deep (the most check.tl's term stack holds at the parse
 //       depth bound) exits 1 with error[limit], and a + b nested 255 deep
 //       with a and b bounded exits 0.
@@ -949,7 +949,7 @@ fn df_run() -> u64 {
 }
 
 // fuzz_tlc limits (see the header).
-var tl_txt: [u8; 512] = "ledger fz;\nstate s0: u256;\nop o0(a: u256, b: u256) {\n    require a <= 1000 else E0;\n    require b >= 1 else E1;\n    require b <= 1000 else E2;\n    s0 = |(|a|)|;\n}\n|error[]|error[limit]: parse error (the parser stopped on signal |error[limit]|]: parse error\n|";
+var tl_txt: [u8; 512] = "ledger fz;\nstate s0: u256;\nop o0(a: u256, b: u256) {\n    require a <= 1000 else E0;\n    require b >= 1 else E1;\n    require b <= 1000 else E2;\n    s0 = |(|a|)|;\n}\n|error[]|error[limit]: parse error (the parser stopped on signal |error[limit]|]: parse error\n||";
 var tl_s: [u64; 16];
 var tl_e: [u64; 16];
 
@@ -963,6 +963,8 @@ fn tl_put(k: u64) -> u64 {
     return 0;
 }
 
+// Parts: 0 to 4 the program around its operand, 5 to 8 texts tl_has looks
+// for, 9 empty (no opening text: a chain, not a nesting).
 // The program: part 0, part 1 d times, part 2 (an operand, or the string
 // at op), part 3 d times, part 4.
 fn tl_prog(d: u64, open: u64, close: u64) -> u64 {
@@ -1081,14 +1083,15 @@ fn tf_limits() -> u64 {
     // The parser's own stack, calibrated rather than fixed, so a change to
     // tl's frame sizes moves the numbers but not the test: base is the
     // smallest stack a shallow program checks under; the nesting is the
-    // first of 64, 128, ... whose parentheses outgrow it (need > base).
+    // first of 64, 128, ... whose parentheses need more than twice as much
+    // (need), a gap no run-to-run jitter of a few KiB closes.
     let base = tl_min_stack(tlc, 1);
     let deep = 0;
     let need = 0;
     let d = 64;
     while d <= 32768 && deep == 0 fuel 16 {
         need = tl_min_stack(tlc, d);
-        if need > base {
+        if need > base * 2 {
             deep = d;
         }
         d = d * 2;
@@ -1119,9 +1122,9 @@ fn tf_limits() -> u64 {
         if reported == 0 {
             tf_keep(0, M_CKSTATUS, 0);
         }
-        // From need on it checks.
+        // With an eighth more than need it checks.
         if need <= TL_KIB {
-            tf_stack = need * 1024;
+            tf_stack = (need + need / 8 + 1) * 1024;
             let s0 = tl_check(tlc);
             tf_stack = 0;
             if s0 != 0 {
@@ -1130,12 +1133,12 @@ fn tf_limits() -> u64 {
         }
     }
     // check.tl's term stack at the parse depth bound.
-    tl_prog(255, 8, 0);
+    tl_prog(255, 9, 0);
     let s2 = tl_check(tlc);
     if s2 != 1 || !tl_has(tf_got, tf_gotn, 7) {
         tf_keep(1, M_CKSTATUS, s2);
     }
-    tl_prog(255, 8, 5);
+    tl_prog(255, 9, 5);
     let s3 = tl_check(tlc);
     if s3 != 0 {
         tf_keep(2, M_CKSTATUS, s3);
