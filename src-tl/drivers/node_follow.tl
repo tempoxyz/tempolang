@@ -59,11 +59,16 @@
 // learned outcome prints
 //   fin_identity <at block|0 for K> epoch=<e> kind=<new|reshare|full|bad>
 // (reshare: same identity as epoch e - 1; full: a new one).
-// "Y <path>" imports every block of a file of concatenated block RLPs (the
-// file tempo import takes) as R lines alone would bring them (exit 42 when
-// the file cannot be opened, ends inside a block or holds a non-list).
-// Snapshots (node/snap.tl, full-state builds): "P <every> <path>" writes
-// one after every block number divisible by every and at EOF (and, with
+// "Y <path> [<offset> <count>]" imports every block of a file of
+// concatenated block RLPs (the file tempo import takes) as R lines alone
+// would bring them, or count blocks from byte offset (exit 42 when the file
+// cannot be opened, ends inside a block or before count blocks, or holds a
+// non-list). A snapshot written while a Y file imports gives yoff=, the
+// offset of the next block: scripts/node-replay/bench-par.sh runs one
+// follower per chunk of the file, each from the snapshot before it.
+// Snapshots (node/snap.tl, full-state builds): "P <every> <path> [keep]"
+// writes one (keep 1: to <path>.<number>, each kept) after every block
+// number divisible by every and at EOF (and, with
 // Q's stop, the parent of the first bad block when that block committed
 // nothing), atomically, while every block was all ok; "U <path>" loads one
 // instead of the genesis, checks its state root (snapshot_root=ok|bad,
@@ -595,12 +600,14 @@ var yf_fd: u64;
 var yf_s: u64;              // yf_buf[yf_s..yf_e) holds unread file bytes
 var yf_e: u64;
 var yf_eof: u64;
+var yf_base: u64;           // the file offset of yf_buf[0]
 
 // Until yf_buf holds n unread bytes (moving them to its start first when
 // they would not fit); 0 if the file ends before.
 fn yf_need(n: u64) -> u64 {
     if yf_s + n > YF_CAP {
         mem_copy(yf_buf, yf_buf + yf_s, yf_e - yf_s);
+        yf_base = yf_base + yf_s;
         yf_e = yf_e - yf_s;
         yf_s = 0;
     }
@@ -635,14 +642,23 @@ fn yf_import() -> u64 {
         n = n + 1;
     }
     store8(yf_path + n, 0);
+    // optional: the byte offset of the first block to import (a snapshot
+    // line's yoff=) and how many blocks to import (0: to the end)
+    let off = get_dec();
+    let cnt = get_dec();
     yf_fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
     if slt(yf_fd, 0) == 1 {
         return 1;
     }
+    if off != 0 && syscall6(8, yf_fd, off, 0, 0, 0, 0) != off {
+        return 1;
+    }
+    yf_base = off;
     yf_s = 0;
     yf_e = 0;
     yf_eof = 0;
-    while yf_need(1) == 1 fuel 1099511627776 {
+    let done = 0;
+    while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
         let b = load8(yf_buf + yf_s);
         let total = 0;
         if b >= 0xf8 {
@@ -670,12 +686,18 @@ fn yf_import() -> u64 {
         }
         mem_copy(raw, yf_buf + yf_s, total);
         yf_s = yf_s + total;
+        sn_yoff = yf_base + yf_s + 1;
         prestate_reset();
         have_b = 0;
         do_block(0, total);
         flush();
+        done = done + 1;
     }
     syscall6(3, yf_fd, 0, 0, 0, 0, 0);
+    sn_yoff = 0;
+    if cnt != 0 && done < cnt {
+        return 1;
+    }
     return 0;
 }
 
@@ -1228,11 +1250,13 @@ fn main() -> u64 {
                 exit(42);
             }
         } else if tag == 'P' {
-            // P <every> <path>: write snapshots (node/snap.tl) to path after
-            // every block number divisible by every (0: none) and at EOF,
-            // while every block so far was all ok.
+            // P <every> <path> [keep]: write snapshots (node/snap.tl) to path
+            // after every block number divisible by every (0: none) and at
+            // EOF, while every block so far was all ok; keep 1: each to
+            // <path>.<number> instead of replacing one file.
             snap_every = get_dec();
             snap_get_path(0);
+            sn_keep = get_dec();
             snap_on = 1;
         } else if tag == 'U' {
             // U <path>: resume from a snapshot instead of the genesis (no
