@@ -632,6 +632,22 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   0.09 ms, p99 4.63 to 1.59; peer verification p50 0.43 to 0.05 ms. Every
   block executes once (self_kept=321, exec=380 on t15 at lag 0 and 3) and
   every block is still rebuilt byte for byte.
+  The same mixed devnet with the kept-state validator (4 tempo and 3 tl
+  validators on the shared hosted Hand, next to another agent's devnet;
+  no box was free for an hour's run): 10 min offered at 30 tx/s, then
+  10 min at 50 tx/s with two bursts of 300 and a tl validator restarted
+  in the middle of a burst, 48 senders, half of them only in the tl
+  mempools. The tl validators proposed 2,779 blocks, every one finalized
+  as built (none replaced, 4 still pending at the end of the first
+  phase), builds took 2-3 ms at p50, 32-37 ms at p99 and 55 ms at most
+  (62-70 ms p99 and 175 ms at most at 20 tx/s before), and no view was
+  nullified in 3,839 (the restarted validator missed 6 finalizations
+  while it was down). The restarted validator finalized and proposed
+  again 9 s after the restart. Blocks carried 16.7 tx/s and 28.2 tx/s:
+  most of the 48 load accounts are not funded in that localnet's
+  genesis, so a third of the offered load was refused for its balance
+  or a stale nonce, and the validators' ceiling is still to be found on
+  a box with funded senders.
   On a mixed devnet (scripts/mixnet/up.sh, a 7-slot localnet at T13
   with 5 tempo v1.18.3 validators and the tl validator in slot 5) the
   tempo validators accept its blocks: the tempo pool includes a pending
