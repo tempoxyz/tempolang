@@ -2097,8 +2097,76 @@ each must land in a block the tl validator printed as its own proposal,
 finalized by the tempo validators. With the kept-state validator, 90 s at
 10 tx/s (the 0x76 mix, 8 senders): 902 sent, 0 refused, 902 landed with
 status 1, all in 20 tl-built blocks (of 43 it proposed meanwhile), all
-finalized; the run takes about 4 minutes. It needs the tempo binary and a
-generate-localnet directory, which CI does not have, so it runs by hand.
+finalized; the run takes about 4 minutes. CI runs it in the tlnet job
+(tests/node/rpconly): the seed-1 localnet is committed
+(localnet.tar.gz; the tl slot's key in plain hex, so no age), tempo
+v1.18.3 comes from its public release and cast from foundry's when the
+runner has none; 45 s at 10 tx/s, all landed in tl-built blocks.
+
+Throughput. scripts/mixnet/fund.sh funds any number of mnemonic accounts
+in a localnet genesis (balances of the four TIP-20 tokens and their total
+supply; only the alloc changes), and scripts/mixnet/ramp.sh brings up VALS
+and steps the offered rate, reading back from the chain per step: landed
+tx/s in the blocks of the load's window, transactions per block, blocks/s,
+nullified views (view - parentView - 1 of each block), the tl validators'
+build p50/p99 (P lines) and tempo WARN/ERROR lines about invalid blocks.
+On the hosted Hand (5 shared cores, other devnets on it; no box was free),
+a 7-slot localnet with 1000 funded accounts, 800 senders, 60 s steps, max
+fee 20 gwei, half the senders only in the tl validators' mempools:
+
+| offered tx/s | 4 tempo + 3 tl: landed | blocks/s | txs/block mean, max | tl build p50/p99 ms | 7 tempo: landed | blocks/s | txs/block mean, max |
+|---|---|---|---|---|---|---|---|
+| 50 | 49.5 | 3.25 | 15, 207 | 0 / 48 | 49.9 | 1.93 | 26, 52 |
+| 100 | 100.0 | 2.98 | 34, 311 | 6 / 88 | 100.0 | 1.98 | 50, 109 |
+| 200 | 201.9 | 3.07 | 66, 417 | 7 / 129 | 203.1 | 1.97 | 103, 356 |
+| 400 | 400.1 | 2.92 | 137, 827 | 27 / 190 | 402.6 | 1.95 | 206, 558 |
+| 800 | 788.5 (791.6) | 2.30 (2.83) | 343, 1340 | 110 / 332 (50 / 237) | 796.9 | 1.92 | 416, 1104 |
+| 1600 | 856.7 (1134.8) | 2.38 (2.59) | 360, 3658 (439, 4206) | 2 / 334 (6 / 338) | 999.7 | 1.96 | 511, 1589 |
+
+No view was nullified and no tempo validator refused a block in any step.
+Up to 800 tx/s every transaction landed on both networks. At 1600 the
+generator on the shared Hand reached 1250-1440 tx/s and both fell behind:
+the all-tempo network landed 1000 tx/s and every transaction within 30 s
+after the load; the mixed one landed 857 tx/s, the transactions sent over
+RPC all in tempo-built blocks but the mempool-only half only a third. In
+parentheses: 800 with the write-back change below, 1600 also with the
+gas-limit selection: 1135 tx/s, 78% of all landed (the mempool-only ones in tl blocks of up to 2565
+transactions, now cut by the 300 ms build deadline).
+
+What the steps found, each fixed with a test:
+- At 400 tx/s all three tl validators exited 82 within 4 s and the chain
+  stalled for want of a quorum: tl-store's per-block journal (524,288
+  records) overflowed on blocks of a few thousand transactions. The
+  journal and dirty lists now hold 4M records (mmapped, touched as used;
+  the overlay capture set 8M cells); tests/node/state_full writes one
+  block of 1,048,576 records, seals, reopens and commits it.
+- tp_write_back (exec/tempo.tl) wrote back after every transaction every
+  account the block's cache had loaded so far, so a block's journal grew
+  with the square of its transactions (15% of the validator's samples at
+  800 tx/s, 3.6% after). It now writes only accounts that changed since
+  its last write: the longest block journal on a replay of the 400 tx/s
+  mempool fell from 105,920 records to 7,146 (44 and 75 on val_full's
+  t15 and mixnet runs, 92 and 195 before; val_full checks journal_max).
+- With load.sh's default max fee (twice eth_gasPrice) the base fee rose
+  past it under load; tempo's pool keeps such transactions queued, while
+  the tl builder executed and struck them until they were dropped (28,576
+  executions at 800 tx/s, 72% landed). The builder now holds a
+  transaction whose max fee is below the block's base fee
+  (build_basefee; val_full's lowfee.txt).
+- The tl builder selected by gas limits, so blocks of the load's
+  transfers (300k limit, about 60k used) stopped at 1,666 transactions
+  while tempo's held 4,000 and more. It now selects up to 4 blocks' worth
+  of limits and the build execution ends the block when the next
+  transaction's limit no longer fits the gas left, as reth's builder does
+  (val_full's gaslim.txt: 60 transactions of 25M limit, 20 a block before,
+  60 now; the fallback re-execution still selects exactly).
+- load.sh signs for up to 1024 senders (node_load held 256).
+A profile of a tl validator at 800 tx/s (perf on the running process,
+scripts/prof.sh) shows it using about 16% of a core: block verification
+(execution) a third of its samples, generated keccak and BLS code another
+third, the mempool's lookups (mp_seen, mp_find) 6%. The overlay
+positioning between hooks did not show up (ovl_seal and sf_set_add under
+2%), so it stays as it is.
 
 Transaction gossip between tempolang validators. Each transaction a tl
 validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)
