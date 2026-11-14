@@ -5,7 +5,8 @@
 // time (clock_gettime CLOCK_PROCESS_CPUTIME_ID): the call count doubles until
 // a run takes >= bb_target ns, best of three such runs. Prints
 // "bench <name> <ops/s> <ns/op>". Usage: bls_bench [quick] (quick: 50 ms
-// runs instead of 300 ms); a second argument, a decimal bit mask of the ops
+// runs instead of 300 ms; a t in that argument, as in "t" or "qt", times
+// the tl0 bodies instead of bls12381_jit.tl's kernels); a second argument, a decimal bit mask of the ops
 // (bit i: op i in bb_names), runs only those. Build and run:
 // tests/crypto/bls/bench.sh.
 
@@ -280,9 +281,16 @@ fn main() -> u64 {
     bls2537_init();
     bb_target = 300000000;
     if argc() > 1 {
-        argv(1, bb_arg, 0, 16);
-        if bb_arg[0] == 'q' {
-            bb_target = 50000000;
+        let n1 = argv(1, bb_arg, 0, 16);
+        let k1 = 0;
+        while k1 < n1 fuel 16 {
+            if bb_arg[k1] == 'q' {
+                bb_target = 50000000;
+            }
+            if bb_arg[k1] == 't' {
+                bj_on = 0;
+            }
+            k1 = k1 + 1;
         }
     }
     bb_mask = 0;

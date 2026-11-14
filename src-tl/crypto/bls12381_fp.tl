@@ -54,7 +54,12 @@ const BFP_PT = 6624;
 const BFW_LIMBS = 13;
 const BFW_NSLOT = 100;
 
+// bfp_fe_at: laid out right before fe (zeroed vars follow declaration
+// order, 8-aligned), so fe starts at bufaddr(bfp_fe_at) + 8 and bfw at
+// bufaddr(bfp_bfw_at) + 8; bls12381_jit.tl checks that before relying on it.
+var bfp_fe_at: [u8; 8];
 var fe: [u64; 79872];
+var bfp_bfw_at: [u8; 8];
 var bfw: [u64; 1300];
 
 // ct-public: d a
@@ -158,7 +163,7 @@ fn ct_fp_pow(d: u64, a: u64, e: u64) -> u64 {
 // d = a^e for public a and e (decompression, verification): 4-bit fixed
 // windows with a direct table index, skipping zero windows and the leading
 // squarings. Uses BFP_PT..BFP_PT+16; d may alias a.
-fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
+fn fp_pow_pub_tl(d: u64, a: u64, e: u64) -> u64 {
     let acc = BFP_PT + 16;
     ct_fp_copy(BFP_PT + 1, a);
     let j = 2;
@@ -195,14 +200,14 @@ fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
 }
 
 // ct-public: d a
-fn ct_fp_inv(d: u64, a: u64) -> u64 {
+fn ct_fp_inv_tl(d: u64, a: u64) -> u64 {
     ct_fp_pow(d, a, K_PM2);
     return 0;
 }
 
 // a^((p+1)/4): the square root of a when a is a square.
 // ct-public: d a
-fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
+fn ct_fp_sqrt_cand_tl(d: u64, a: u64) -> u64 {
     ct_fp_pow(d, a, K_SQ);
     return 0;
 }

@@ -1,6 +1,7 @@
 # Crypto the core needs (src-tl/crypto, reused as is), each file once:
 # keccak (everyone), exec's precompile crypto (src-tl/exec/build.d/20-crypto.list order, without
-# x86_jit.tl: no generated code in the core),
+# x86_jit.tl: no generated code in the core; spf/bls_nojit.tl in place of
+# crypto/bls12381_jit.tl),
 # hmac / AES / AES-GCM (privacy lane), sha512 / ed25519 (header.tl's proposer key check).
 src-tl/crypto/keccak.tl
 src-tl/crypto/keccak_f.tl
@@ -15,6 +16,7 @@ src-tl/crypto/bls12381_consts.tl
 src-tl/crypto/bls12381_h2c_consts.tl
 src-tl/crypto/bls12381_fp.tl
 src-tl/crypto/bls12381_fpmul.tl
+src-tl/spf/bls_nojit.tl
 src-tl/crypto/bls12381_tower.tl
 src-tl/crypto/bls12381_curve.tl
 src-tl/crypto/bls12381_codec.tl
