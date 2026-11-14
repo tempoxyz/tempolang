@@ -35,6 +35,9 @@ sed -f "$OUT/ids.sed" "$OUT/in" > "$OUT/in2"
 sed -f "$OUT/ids.sed" "$OUT/rust" > "$OUT/rust2"
 { echo "H 0"; cat "$OUT/in2"; } | "$OUT/follow" > "$OUT/log"
 grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl" || true
+# a valid_after bound is the node's wall clock + 120 s when it answered
+VA='s/is too far in the future (max allowed: [0-9]*)/is too far in the future (max allowed: <wall clock + 120>)/'
+sed -i "$VA" "$OUT/tl" "$OUT/rust2"
 blocks=$(grep -c '^blk [1-9]' "$OUT/log" || true)
 sok=$(grep -c '^blk [1-9].* state=ok' "$OUT/log" || true)
 nt=$(wc -l < "$OUT/tl"); nr=$(wc -l < "$OUT/rust2")

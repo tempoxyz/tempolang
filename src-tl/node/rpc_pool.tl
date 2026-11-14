@@ -820,6 +820,90 @@ var pl_from20: [u8; 32];
 
 // Validates the decoded tx pl_t of n bytes from pl_from20; 0 admitted (by
 // validation), else the error is set.
+// Tempo's pool-only limits on a 0x76 transaction's fields (validator.rs
+// ensure_authorization_list_size, ensure_aa_field_limits), in its order;
+// writes the message and returns 1 when one is exceeded.
+const PL_MAX_AUTHS = 16;
+const PL_MAX_CALLS = 32;
+const PL_MAX_CALL_IN = 131072;
+const PL_MAX_AL = 256;
+const PL_MAX_AL_KEYS = 256;
+const PL_MAX_AL_TOTAL = 2048;
+const PL_VA_MAX = 120;              // DEFAULT_AA_VALID_AFTER_MAX_SECS
+var pm_auths: [u8; 48] = "Too many authorizations in AA transaction: ";
+var pm_calls: [u8; 40] = "Too many calls in AA transaction: ";
+var pm_exceeds: [u8; 32] = " exceeds maximum allowed ";
+var pm_cin: [u8; 24] = "Call input size ";
+var pm_cin2: [u8; 24] = " bytes (call index: ";
+var pm_alacc: [u8; 40] = "Too many access list accounts: ";
+var pm_alkey: [u8; 48] = "Too many storage keys in access list entry ";
+var pm_altot: [u8; 56] = "Too many total storage keys in access list: ";
+var pm_va1: [u8; 16] = "'valid_after' ";
+var pm_va2: [u8; 48] = " is too far in the future (max allowed: ";
+fn pl_lim_msg(a: u64, count: u64, mx: u64) -> u64 {
+    pl_m_reset();
+    pl_m_lit(a);
+    pl_m_dec(count);
+    pl_m_lit(bufaddr(pm_exceeds));
+    pl_m_dec(mx);
+    return 1;
+}
+
+fn pl_aa_limits(s: u64) -> u64 {
+    let na = pl[fld(s, T_AUTHS)];
+    if na > PL_MAX_AUTHS {
+        return pl_lim_msg(bufaddr(pm_auths), na, PL_MAX_AUTHS);
+    }
+    let calls = fld(s, 4);
+    let nc = pl[calls];
+    if nc > PL_MAX_CALLS {
+        return pl_lim_msg(bufaddr(pm_calls), nc, PL_MAX_CALLS);
+    }
+    let k = 0;
+    while k < nc fuel PL_MAX_CALLS {
+        let ci = pl[fld(fld(calls, k), 2)];
+        if ci > PL_MAX_CALL_IN {
+            pl_m_reset();
+            pl_m_lit(bufaddr(pm_cin));
+            pl_m_dec(ci);
+            pl_m_lit(bufaddr(pm_exceeds));
+            pl_m_dec(PL_MAX_CALL_IN);
+            pl_m_lit(bufaddr(pm_cin2));
+            pl_m_dec(k);
+            pl_m_lit(bufaddr(pm_close));
+            return 1;
+        }
+        k = k + 1;
+    }
+    let al = fld(s, 5);
+    let nal = pl[al];
+    if nal > PL_MAX_AL {
+        return pl_lim_msg(bufaddr(pm_alacc), nal, PL_MAX_AL);
+    }
+    let tot = 0;
+    k = 0;
+    while k < nal fuel PL_MAX_AL {
+        let nk = pl[fld(fld(al, k), 1)];
+        if nk > PL_MAX_AL_KEYS {
+            pl_m_reset();
+            pl_m_lit(bufaddr(pm_alkey));
+            pl_m_dec(k);
+            pl_m_b(':');
+            pl_m_b(' ');
+            pl_m_dec(nk);
+            pl_m_lit(bufaddr(pm_exceeds));
+            pl_m_dec(PL_MAX_AL_KEYS);
+            return 1;
+        }
+        tot = tot + nk;
+        k = k + 1;
+    }
+    if tot > PL_MAX_AL_TOTAL {
+        return pl_lim_msg(bufaddr(pm_altot), tot, PL_MAX_AL_TOTAL);
+    }
+    return 0;
+}
+
 fn pl_validate(n: u64) -> u64 {
     let t = pl_t;
     let s = pv[t];
@@ -836,6 +920,9 @@ fn pl_validate(n: u64) -> u64 {
         pl_m_dec(PL_MAXIN);
         return pl_fail_msg(32000);
     }
+    if ty == TX_TEMPO && pl_aa_limits(s) != 0 {
+        return pl_fail_msg(32000);
+    }
     if ty == TX_TEMPO && plf_vb != 0 {
         let ts = load64(pl_env + BE_TIMESTAMP);
         if plf_vb <= ts + 3 {
@@ -844,6 +931,20 @@ fn pl_validate(n: u64) -> u64 {
             pl_m_dec(plf_vb);
             pl_m_lit(bufaddr(pm_vb2));
             pl_m_dec(ts + 3);
+            pl_m_lit(bufaddr(pm_close));
+            return pl_fail_msg(32000);
+        }
+    }
+    // valid_after at most PL_VA_MAX s past the wall clock (not the tip: a
+    // lagging node must not refuse what will soon be valid)
+    if ty == TX_TEMPO && plf_va != 0 {
+        let mx = fol_now_us() / 1000000 + PL_VA_MAX;
+        if plf_va > mx {
+            pl_m_reset();
+            pl_m_lit(bufaddr(pm_va1));
+            pl_m_dec(plf_va);
+            pl_m_lit(bufaddr(pm_va2));
+            pl_m_dec(mx);
             pl_m_lit(bufaddr(pm_close));
             return pl_fail_msg(32000);
         }
