@@ -3287,8 +3287,8 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
             return 2;                // retired root: InvalidSignatureType
         }
     }
-    if gas_tempo >= TEMPO_T0 && expiry <= now {
-        return 2;                    // ExpiryInPast
+    if gas_tempo >= TEMPO_T0 && gas_genesis == 0 && expiry <= now {
+        return 2;                    // ExpiryInPast (is_t0(): not under Genesis)
     }
     let old = hd_kb(4);
     hd_sload(hd_a_kc, ks, old);
