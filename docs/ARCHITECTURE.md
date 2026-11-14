@@ -2209,6 +2209,88 @@ third, the mempool's lookups (mp_seen, mp_find) 6%. The overlay
 positioning between hooks did not show up (ovl_seal and sf_set_add under
 2%), so it stays as it is.
 
+The second ramp, on a box (m4-metal-small, 12 cores, nothing else on it):
+ramp.sh with LOADERS=6 (8 above 4,000) load.sh side by side, 800 senders
+(960 above 4,000), 60 s steps, MAXFEE 20 gwei, half the senders only in
+the tl validators' mempools:
+
+| offered tx/s | 4 tempo + 3 tl: landed | txs/block mean, max | tl build p50/p99 ms (selection p50) | tl cores, us/tx | 7 tempo: landed | nullified views |
+|---|---|---|---|---|---|---|
+| 1600 | 1588.3 (all 96,091 sent) | 524, 3371 | 29 / 193 (1) | 0.20, 124 | 1615.9 | 0 / 69 |
+| 2400 | 2374.7 (all 144,868) | 869, 4752 | 67 / 301 (6) | 0.30, 127 | 2425.6 | 0 / 65 |
+| 3200 | 3213.3 (all 194,398) | 1518, 5558 | 149 / 346 (34) | 0.39, 120 | 3254.0 | 0 / 50 |
+| 4000 | 3982.8 (242,537 of 242,552) | 1959, 5059 | 213 / 333 (73) | 0.48, 122 | 4028.6 | 0 / 60 |
+| 5000 | 3852.5 (234,643 of 304,305) | 1778, 5957 | 281 / 456 (99) | 0.51, 133 | 5023.3 | 0 / 68 |
+| 6000 | 4072.2 (247,575 of 364,707) | 2468, 10339 | 320 / 1185 (203) | 0.64, 159 | 6016.9 | 1 / 65 |
+| 7000 | 3694.4 (240,832 of 425,066) | 3634, 11122 | 488 / 1311 (470) | 0.65, 175 | 6993.3 | 5 / 48 |
+
+(nullified: mixed / all-tempo; "landed" counts transactions in blocks
+built during the load, the step's total includes the settle.) The mixed
+network sustains about 4,000 tx/s with every transaction landing; the
+all-tempo one 7,000 and more (every transaction at 7,000). Above 4,000 the tl validators' mempools fill
+(347,093 entries dropped for a full ring at 5,000-7,000: what arrives
+faster than tl-built blocks finalize it), selection grows with the backlog
+and builds overrun the 300 ms deadline (p99 1.2 s at 6,000). The all-tempo
+network nullifies a view every few seconds at any rate (50-69 a step);
+the mixed one none up to 5,000. The same box with the validator from
+before this change (#214's) lost 4,720 of 144,253 transactions at 2,400
+(the 4,096-entry ring); on the shared Hand it landed 1,135 of about 1,400
+offered and now lands 1,962 at 2,000 with none lost.
+
+What the ramp found, each fixed:
+- The tl mempool held 4,096 entries in a ring that every lookup walked
+  (mp_find, and mp_was_included over 8,192 included hashes): at 1,600 tx/s
+  (the mempool feed copies the tempo pool's pending transactions too) it
+  held under 3 s, dropped the oldest and broke the senders' nonce chains.
+  It now holds 32,768, live entries and the last 65,536 included hashes
+  in hash tables (linear probing, deletion by backward shift; expiry
+  walks only the oldest). tests/node/mempool checks both tables against a
+  scan of the ring through a full ring, drops, re-adds, the included
+  ring's eviction, mp_unseen and expiry. mp_find and mp_seen now take
+  under 1% of a validator's samples (6% before at a fifth of the rate).
+- The build's selection classified each new entry (decode, sender
+  recovery) inside the 300 ms deadline: at 1,200 tx/s on the Hand 74 of a
+  build's 79 ms, so blocks stopped at about 2,500 transactions. Entries
+  are now classified after each finalized block (pr_preclassify, at most
+  40 ms each time, VG_PRECLASS_MS); the selection took 10 ms there and 1
+  to 73 ms on the box up to 4,000 tx/s, and the selection cap went from
+  4,096 to 16,384 transactions. The P lines carry the build's selection
+  and execution ms (s=, x=; ramp.sh's sel_p50 and exec_us_tx): execution
+  is 35 to 50 us a transaction on the box.
+- Verifying a block recovered every sender again; it now takes the sender
+  of each transaction the builder already classified from the mempool
+  (vt_mempool_hints: same bytes, same fork), 212,547 of 365,488 at the box's
+  mixed ramp. val_full's dev chain stream checks it (mphint, every block
+  valid).
+- load.sh signed with twice eth_gasPrice, which the base fee passed within
+  a minute at 1,000 tx/s, so every validator held the load (build_basefee
+  14,000 entries on the Hand); ramp.sh signs with 20 gwei. Its nonce
+  resync every 20 s re-signed nonces of transactions still waiting for a
+  tl view as conflicting duplicates; ramp.sh resyncs every 60 s, rpc-only.sh
+  not at all (the tlnet job's "replacement transaction underpriced").
+  Expired 0x76 expiring nonces were the backlog's: none were lost once
+  nothing waited 60 s.
+
+The deadline: tempo v1.18.3's builder targets a 550 ms block, returns a
+proposal 50 to 300 ms before it (network reservation), and stops a build
+when its projected work (x1.35) plus the validators' projected replay of
+it reaches that budget, so a build gets about 200 ms of execution. The
+tl builder's 300 ms covers selection, execution and sealing, and its
+validators replay a block in about the time it took to build; it stays.
+
+CPU at 3,200 tx/s on the box (perf at 2,000 Hz for 20 s on one tl
+validator, scripts/prof.sh and the generated code split by mapping): 0.39
+cores, 120 us a landed transaction (a tempo validator: 0.55 cores, 170 us).
+Of its samples, block verification (vt_node_verify: execution of peers'
+blocks) 39%, its own builds 11%, finalization 7% (mempool classification
+4.6% of it), receiving and decrypting peer messages (cp_open, ChaCha20-
+Poly1305) 10%, sender recovery 6% (pr_classify and the senders the
+mempool did not have), and the mempool's lookups and reads under 2%
+(mp_poll 0.8%, mp_seen 0.9%, mp_find 0.2%). 41% of all samples are in
+generated code (keccak, the BLS12-381 pairings of vote and certificate
+verification, sha256), which perf cannot attribute to callers: keccak256's
+visible callers are 7.5%.
+
 Transaction gossip between tempolang validators. Each transaction a tl
 validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)
 is sent on commonware channel 6 to the peers its node input names ("G *"
