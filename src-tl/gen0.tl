@@ -650,6 +650,17 @@ fn gen0(px: u64, path: u64) -> u64 {
     g0_nl();
     g0_f(6);
     g0_nl();
+    // The module is legacy tl0 until gen0 emits checked code
+    // (tl0c/checked.tl): tlc build0 compiles it with checks off.
+    put('@');
+    put('l');
+    put('e');
+    put('g');
+    put('a');
+    put('c');
+    put('y');
+    put(';');
+    g0_nl();
     flush();
     return 0;
 }

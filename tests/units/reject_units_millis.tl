@@ -12,3 +12,4 @@ fn main() -> u64 {
     let s: Timestamp = 4;
     return s <= p;
 }
+@legacy;

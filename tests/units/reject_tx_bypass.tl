@@ -39,3 +39,4 @@ fn main() -> u64 {
     env_chain = 4217;
     return tx_run();
 }
+@legacy;
