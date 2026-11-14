@@ -2125,6 +2125,26 @@ mean 2325 ms, max 4317 ms, 1.8 blocks, and 35 of 48 transactions landed in
 a block another validator proposed (the run checks at least one does). A
 run takes about 2 minutes.
 
+In the mixed devnet, up.sh gives each full-state tl validator a "G <key>"
+line for every other full-state tl validator (TL_GOSSIP, default 1): it
+reads each tl slot's ed25519 public key with `tempo consensus
+show-verification-key` (the slot's age-encrypted signing.key and the
+localnet passphrase), and tl-validator-full.sh turns its GOSSIP list into
+the lines. tempo and zempo validators are never named.
+scripts/mixnet/gossip.sh checks it: 4 tempo and 2 tl validators of the
+7-slot localnet with TL_HTTP=1, load.sh against the first tl validator's
+RPC alone, then every receipt read on a tempo validator and mapped to the
+tl validator whose "P" line proposed its block. It also reads each tempo
+validator's consensus metrics, where commonware counts a message on an
+unregistered channel as messages_received{message="invalid"} before it
+drops the connection (tempo logs that only at debug level). 90 s at
+10 tx/s: 901 sent, 901 landed with status 1 and finalized, 678 in the
+target's blocks and 223 in the other tl validator's (gossip out/in/new
+901/901/901), 0 invalid messages on the tempo validators, 139 blocks
+finalized during the load; the run takes 133 s. As a control, the same
+run with "G *" (the tempo validators named too) counted 72 invalid
+messages on the tempo validators, and the check failed.
+
 ## Zone SPF
 
 `src-tl/spf/` is the Tempo Zones stateless proof function
