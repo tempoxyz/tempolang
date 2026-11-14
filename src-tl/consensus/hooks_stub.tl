@@ -90,6 +90,11 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     return 0;
 }
 
+// No state to snapshot.
+fn node_stop(path: u64) -> u64 {
+    return 0;
+}
+
 fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = vd_fin + 1;
     let s = sx_slot(view);

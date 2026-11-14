@@ -834,10 +834,17 @@ A removed tl validator keeps following: it prints "not a player or next
 player of epoch E; removed, following" and stays on as an observer while
 peers feed it finalizations. Tempo's validators drop a deactivated key,
 so once it has had no connected peer, or no finalization or catch-up
-block, for 20 s it prints "removed, no peers or progress for 20000 ms;
-following from the RPC" and exits 3, and `tl-validator-full.sh` then runs
-the tl follower (`scripts/mixnet/tl-follow.sh`, snapshot JOURNAL.snap) on
-its RPC list; check.sh reads its log as a follower's from that line on.
+block, for ALONE_MS (default 20 s) it prints "removed, no peers or
+progress for 20000 ms; following from the RPC", writes its committed
+state (the finalized tip's, with the network identities of genesis and
+every committed boundary, node/fin.tl) as a node/snap.tl snapshot to
+JOURNAL.snap and exits 3, and `tl-validator-full.sh` then runs the tl
+follower (`scripts/mixnet/tl-follow.sh`, snapshot JOURNAL.snap) on its RPC
+list, which resumes after that tip instead of re-executing from genesis;
+check.sh reads its log as a follower's from that line on. The validator
+writes the same snapshot when SECONDS runs out (tests/node/val_full step
+6: a snapshot at block 150 loads in the follower and 151..200 import all
+ok).
 On a 5-slot devnet (4 tempo, the genesis tl validator, a tl follower;
 epoch length 50): `deactivate-validator` at block 168 (epoch 3) removed
 it at epoch 5 (block 250); 20 s later it switched to the RPC follower,
