@@ -1531,6 +1531,16 @@ fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
     return rf;
 }
 
+// TempoSignature::validate_version (tt_signature.rs:1003) for the signature
+// sig_parse just read: a V1 keychain (0x03) from T1C, or a V2 keychain (0x04)
+// before T1C, makes the tx invalid.
+fn hd_kc_version_bad() -> u64 {
+    if sg_type == SG_KEYCHAIN && gas_tempo >= TEMPO_T1C {
+        return 1;
+    }
+    return sg_type == SG_KEYCHAIN2 && gas_tempo < TEMPO_T1C;
+}
+
 fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     let s = pv[tx];
@@ -1556,6 +1566,9 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         if sg_prim == SG_CONFIG {
             return hd_inv(75);       // ConfigurableAccountError::InvalidSignatureContext
         }
+        if hd_kc_version_bad() {
+            return hd_inv(23);
+        }
         au_gas = au_gas + gp(GP_AUTH_EMPTY) + hd_prim_sig_gas();
         if sg_user != 0 {
             au_gas = au_gas + HD_KC_GAS;
@@ -1564,6 +1577,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             au_gas = au_gas + gp(GP_NEW_ACCOUNT);
         }
         ai0 = ai0 + 1;
+    }
+    // validate_chain_id (handler.rs:1464): the tx's chain id is this chain's
+    if hd_rpc == 0 && pv[fld(s, 0)] != load64(env + BE_CHAIN_ID) {
+        return hd_inv(20);
     }
     let ka = fld(s, T_KEYAUTH);
     let has_ka = pp[ka] != 0;
@@ -1585,6 +1602,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_gprice = price;
     if gl > load64(env + BE_GAS_LIMIT) && hd_rpc == 0 {
         return hd_inv(2);
+    }
+    // validate_tx_gas_limit_cap (handler.rs:1465): the fork's per-tx cap
+    if hd_rpc == 0 && gp(GP_TX_GAS_CAP) != 0 && gl > gp(GP_TX_GAS_CAP) {
+        return hd_inv(21);
     }
     let nk = fld(s, 6);
     let nkw = hd_xw(4);
@@ -1640,6 +1661,9 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             if nau != 0 {
                 return hd_inv(76);  // validate_calls: no CREATE with an authorization list
             }
+            if hd_clen[k] > gp(GP_MAX_INITCODE) {
+                return hd_inv(22);  // validate_create_initcode (EIP-3860)
+            }
         } else {
             w_from_be(hd_ctw + 32 * k, hd_cto[k], 0, 20);
         }
@@ -1669,6 +1693,13 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         sg = ca_sig_vgas(sg_ca) - 3000;
     }
     let keychain = sg_user != 0;
+    if hd_kc_version_bad() {
+        return hd_inv(23);
+    }
+    // T3+: an access key may not CREATE in the first call (handler.rs:1429)
+    if gas_tempo >= TEMPO_T3 && keychain && hd_cto[0] == 0 {
+        return hd_inv(24);
+    }
     let otype = sg_prim;             // the tx's (inner) signature type
     if otype == SG_CONFIG {
         otype = 3;                   // SignatureType::ConfigurableAccount
@@ -1686,7 +1717,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     let ka_gas = 0;
     let same_tx = 0;
     if has_ka {
-        let kr = hd_ka_check(ka, sender, pv[fld(s, 0)]);
+        let kr = hd_ka_check(ka, sender, load64(env + BE_CHAIN_ID));   // the host's chain (handler.rs:573)
         if kr != IF_OK {
             return kr;
         }

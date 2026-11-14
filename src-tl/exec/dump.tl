@@ -19,7 +19,7 @@
 // node handler.tl (drivers/diff_fee.tl) instead of drivers/diff_nofee.tl.
 // EIP-7702: "tx auth <chain> <addr> <nonce> <y> <r> <s>" per tuple (type 4).
 
-var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|";
+var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|";
 const DP_CASE = 0;
 const DP_FORK = 1;
 const DP_ENV = 2;
@@ -46,6 +46,7 @@ const DP_CANCUN = 29;
 const DP_PRAGUE = 30;
 const DP_OSAKA = 31;
 const DP_AUTH = 32;
+const DP_CHAINID = 33;    // "tx chainid <v>": the tx names chain v (the case's chain is 1)
 const DP_MAXTOK = 8;
 const DP_SORT = 1048576;
 
@@ -678,6 +679,11 @@ fn dp_tx_field() -> u64 {
         dp_txset(TX_NONCE, dp_word(2));
     } else if f == DP_MAXBLOBFEE {
         dp_txset(TX_MAX_BLOB_FEE, dp_word(2));
+    } else if f == DP_CHAINID {
+        dp_txset(TX_CHAIN, dp_word(2));
+        let one = w_new();
+        w_set64(one, 1);
+        dp_txset(TX_HAS_CHAIN, one);
     }
     return 0;
 }

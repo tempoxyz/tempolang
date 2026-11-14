@@ -8,8 +8,10 @@
 //!   env <coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas> <v>
 //!   acct <addr> <nonce> <balance> <code>
 //!   slot <addr> <key> <value>
-//!   tx <type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob> <v>
-//!       (to "-" creates; "key" adds a storage key to the last "access" address)
+//!   tx <type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|chainid> <v>
+//!       (to "-" creates; "key" adds a storage key to the last "access" address;
+//!       chainid: the tx's chain id, by default 1 for typed txs and none for
+//!       legacy, against the chain's 1)
 //!   tx auth <chain> <addr> <nonce> <y> <r> <s>   one EIP-7702 tuple (type 4 txs)
 //!   run                          executes and prints the dump
 //! Output per case:
@@ -61,6 +63,8 @@ struct Tx {
     access: Vec<AccessListItem>,
     blobs: Vec<B256>,
     auths: Vec<SignedAuthorization>,
+    /// "tx chainid": the transaction's chain id (default: 1 typed, none legacy)
+    chain: Option<U256>,
     /// an authorization field does not fit its type (nonce > u64, y > u8): invalid tx
     bad_auth: bool,
 }
@@ -92,15 +96,21 @@ fn bytes(s: &str) -> Bytes {
 fn u64_of(v: U256) -> Option<u64> { v.try_into().ok() }
 fn u128_of(v: U256) -> Option<u128> { v.try_into().ok() }
 
+/// The typed tx's chain id: "tx chainid" (None when it does not fit u64), else 1.
+fn chain_of(t: &Tx) -> Option<u64> {
+    t.chain.map_or(Some(1), u64_of)
+}
+
 fn eth_tx(t: &Tx) -> Option<TxEnvelope> {
     let (to, gas_limit, nonce, value, input) =
         (t.to.map_or(TxKind::Create, TxKind::Call), u64_of(t.gas)?, u64_of(t.nonce)?, t.value, t.data.clone());
     let access_list = AccessList(t.access.clone());
+    let legacy_chain = match t.chain { None => None, Some(v) => Some(u64_of(v)?) };
     Some(match t.ty {
-        0 => TxEnvelope::Legacy(TxLegacy { chain_id: None, nonce, gas_price: u128_of(t.gasprice)?, gas_limit, to, value, input }),
-        1 => TxEnvelope::Eip2930(TxEip2930 { chain_id: 1, nonce, gas_price: u128_of(t.gasprice)?, gas_limit, to, value, access_list, input }),
+        0 => TxEnvelope::Legacy(TxLegacy { chain_id: legacy_chain, nonce, gas_price: u128_of(t.gasprice)?, gas_limit, to, value, input }),
+        1 => TxEnvelope::Eip2930(TxEip2930 { chain_id: chain_of(t)?, nonce, gas_price: u128_of(t.gasprice)?, gas_limit, to, value, access_list, input }),
         2 => TxEnvelope::Eip1559(TxEip1559 {
-            chain_id: 1, nonce, gas_limit, max_fee_per_gas: u128_of(t.maxfee)?,
+            chain_id: chain_of(t)?, nonce, gas_limit, max_fee_per_gas: u128_of(t.maxfee)?,
             max_priority_fee_per_gas: u128_of(t.maxprio)?, to, value, access_list, input,
         }),
         3 => TxEnvelope::Eip4844(TxEip4844Variant::TxEip4844(TxEip4844 {
@@ -118,7 +128,7 @@ fn tx7702(t: &Tx) -> Option<TxEip7702> {
         return None;
     }
     Some(TxEip7702 {
-        chain_id: 1, nonce: u64_of(t.nonce)?, gas_limit: u64_of(t.gas)?, max_fee_per_gas: u128_of(t.maxfee)?,
+        chain_id: chain_of(t)?, nonce: u64_of(t.nonce)?, gas_limit: u64_of(t.gas)?, max_fee_per_gas: u128_of(t.maxfee)?,
         max_priority_fee_per_gas: u128_of(t.maxprio)?, to: t.to?, value: t.value,
         access_list: AccessList(t.access.clone()), authorization_list: t.auths.clone(), input: t.data.clone(),
     })
@@ -270,6 +280,7 @@ fn main() -> io::Result<()> {
                     "access" => t.access.push(AccessListItem { address: addr(s), storage_keys: vec![] }),
                     "key" => t.access.last_mut().expect("key before access").storage_keys.push(B256::from(num(s).to_be_bytes::<32>())),
                     "blob" => t.blobs.push(B256::from(num(s).to_be_bytes::<32>())),
+                    "chainid" => t.chain = Some(num(s)),
                     "auth" => {
                         let (nonce, y) = (u64_of(num(arg(4))), u64_of(num(arg(5))).filter(|y| *y <= 255));
                         t.bad_auth |= nonce.is_none() || y.is_none();
