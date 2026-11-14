@@ -787,7 +787,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     enc_init();
     enc_u64(k);
     let kl = wp;
-    if po[t] != TX_LEGACY {
+    if TxType(po[t]) != TxType.Legacy {
         enc_byte(po[t]);
     }
     let s = enc_list_begin();
@@ -854,7 +854,7 @@ fn imp_lg_parity(v: u64) -> u64 {
 
 // TempoTxEnvelope::is_system_tx.
 fn imp_is_system(t: u64) -> u64 {
-    if po[t] != TX_LEGACY {
+    if TxType(po[t]) != TxType.Legacy {
         return 0;
     }
     let c = pv[t];
@@ -1253,23 +1253,23 @@ fn imp_to_tip20(to: u64) -> u64 {
 
 // TempoBlockExecutor::is_payment for tx slot t under fork hf.
 fn imp_is_payment(t: u64, hf: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
     // (to, input, access list, 7702 authorization list) field indexes
     let ito = 3;
     let iin = 5;
     let ial = 0;
     let iau = 0;
-    if ty == TX_2930 {
+    if ty == TxType.Eip2930 {
         ito = 4; iin = 6; ial = 7;
-    } else if ty == TX_1559 {
+    } else if ty == TxType.Eip1559 {
         ito = 5; iin = 7; ial = 8;
-    } else if ty == TX_7702 {
+    } else if ty == TxType.Eip7702 {
         ito = 5; iin = 7; ial = 8; iau = 9;
     }
     if hf < HF_T5 {
         // is_payment_v1: the TIP-20 prefix on to; every call for a 0x76 tx.
-        if ty == TX_TEMPO {
+        if ty == TxType.Tempo {
             let cs = fld(c, 4);
             let k = 0;
             while k < pl[cs] fuel IMP_MAX_TX {
@@ -1286,7 +1286,7 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
     if hf >= HF_T15 {
         maxtr = MAX_PAYMENT_TRAILING;
     }
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         let cs = fld(c, 4);
         if pl[cs] == 0 || pl[fld(c, 5)] != 0 || pl[fld(c, T_AUTHS)] != 0 {
             return 0;
@@ -1320,12 +1320,12 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
 
 // The gas limit field of decoded tx t.
 fn imp_tx_gaslim(t: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         return pv[fld(c, 2)];
     }
-    if ty == TX_2930 || ty == TX_TEMPO {
+    if ty == TxType.Eip2930 || ty == TxType.Tempo {
         return pv[fld(c, 3)];
     }
     return pv[fld(c, 4)];
@@ -2727,7 +2727,7 @@ fn imp_execute1(blk: u64) -> u64 {
                 return ve;
             }
         } else {
-            if po[t] == TX_TEMPO {
+            if TxType(po[t]) == TxType.Tempo {
                 let nk = fld(pv[t], T_NONCE_KEY);
                 if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
                     if skipping == 1 {

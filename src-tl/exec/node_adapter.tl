@@ -325,9 +325,9 @@ fn sto_set_balance(i: u64, w: u64) -> u64 {
 // Field positions per type: nonce, gas price / max fee, max priority, gas
 // limit, to, value, data, access list (or 99 when absent), auth list.
 fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
-    let ty = po[tx];
+    let ty = TxType(po[tx]);
     let s = pv[tx];
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         return IF_UNAVAILABLE;       // 0x76 batches: tp_aa_intrinsic exists, the call loop does not
     }
     let fn_ = 0;
@@ -339,11 +339,11 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let fd = 5;
     let fal = 99;
     let fau = 99;
-    if ty == TX_2930 {
+    if ty == TxType.Eip2930 {
         fn_ = 1; fgp = 2; fgl = 3; fto = 4; fv = 5; fd = 6; fal = 7;
-    } else if ty == TX_1559 || ty == TX_7702 {
+    } else if ty == TxType.Eip1559 || ty == TxType.Eip7702 {
         fn_ = 1; fmp = 2; fgp = 3; fgl = 4; fto = 5; fv = 6; fd = 7; fal = 8;
-        if ty == TX_7702 {
+        if ty == TxType.Eip7702 {
             fau = 9;
         }
     }
@@ -360,7 +360,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     w_set64(w, pv[fld(s, fgl)]);
     tx_set(TX_GASLIMIT, w);
     na_span(w, fld(s, fgp));
-    if ty >= TX_1559 {
+    if ty >= TxType.Eip1559 {
         tx_set(TX_MAX_FEE, w);
         na_span(w, fld(s, fmp));
         tx_set(TX_MAX_PRIORITY, w);
@@ -368,7 +368,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         tx_set(TX_GASPRICE, w);
     }
     let tf = fld(s, fto);
-    if ty != TX_7702 && pp[tf] == 0 {
+    if ty != TxType.Eip7702 && pp[tf] == 0 {
         w_set64(w, 1);
         tx_set(TX_IS_CREATE, w);
     } else {
@@ -381,7 +381,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     tx_set_data(po[df], 0, pl[df]);
     // the chain id: typed field 0; legacy v = 35 + 2 * chain + parity (EIP-155), else none
     let hc = 1;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         let v = pv[fld(s, 6)];
         w_zero(w);
         hc = 0;
