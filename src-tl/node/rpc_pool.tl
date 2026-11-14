@@ -1212,6 +1212,29 @@ fn m_send_raw() -> u64 {
     if n == 0 {
         return rpc_fail(1, 32602, pm_empty);
     }
+    if pl_admit(n) != 0 {
+        return 1;
+    }
+    return rj_hex(pl_tw(14), 32);
+}
+
+// A transaction a peer gossiped (node/val_rpc.tl): admitted as
+// eth_sendRawTransaction admits it, nothing answered. 1 admitted.
+fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
+    pl_init();
+    if n == 0 || n > PL_BUFCAP {
+        return 0;
+    }
+    mem_copy(pl_buf, raw, n);
+    if pl_admit(n) != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// Admits the n bytes at pl_buf (their hash at pl_tw(14)): 0, else 1 with
+// the error set (rpc_fail).
+fn pl_admit(n: u64) -> u64 {
     if pl_head_env() != 0 {
         return rpc_fail(1, 32000, pm_nostate);
     }
@@ -1256,7 +1279,7 @@ fn m_send_raw() -> u64 {
     pl_classify();
     pl_announce_new();
     pl_direct = 0;
-    return rj_hex(h, 32);
+    return 0;
 }
 
 

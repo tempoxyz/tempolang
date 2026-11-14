@@ -269,6 +269,11 @@ fn do_extra(ms: u64) -> u64 {
     return 0;
 }
 
+// No peers to gossip to (node/val_rpc.tl).
+fn node_gossip_tx(p: u64, n: u64) -> u64 {
+    return 0;
+}
+
 fn main() -> u64 {
     tempo_schemas();
     raw = arena_alloc(RAW_CAP);

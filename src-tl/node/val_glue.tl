@@ -18,6 +18,13 @@
 // every committed block is appended to the store (vg_commit).
 // Prints "node: anchored ...", "node: from the block store ..." and
 // "node: caught up ...". Without block 0 it exits 1 (fail 60).
+// "G *" (every peer) or "G <ed25519 key>" (that peer; one line each) names
+// the tempolang peers the transactions the RPC pool turns pending are
+// gossiped to on channel 6 (node_gossip_tx); a transaction gossiped to us
+// (node_tx_in) enters the RPC pool as eth_sendRawTransaction's do, without
+// being sent on again, so the next proposer holds it whichever validator
+// it was sent to. tempo validators must not be named: they register no
+// channel 6 and drop the connection.
 //
 // Hooks:
 //   node_block      vt_node_block; a block whose parent is neither the tip
@@ -96,6 +103,14 @@ var vg_prop_wait: u64;       // proposals on a parent not held or verified yet
 var vg_pf_view: u64;         // the last proposal failure printed
 var vg_pf_code: u64;
 var vg_last_stat: u64;
+const VG_GMAX = 16;
+var vg_g_all: u64;           // "G *": gossip to every peer
+var vg_g_keys: u64;          // VG_GMAX x 32: the "G <key>" peers
+var vg_g_n: u64;
+var vg_n_gout: u64;          // transactions gossiped (messages queued)
+var vg_n_gin: u64;           // gossiped to us
+var vg_n_gnew: u64;          // of those, admitted to the pool
+var vg_m_gos: [u8; 32] = " gossip out/in/new ";
 var vg_m_node: [u8; 16] = "node:";
 var vg_m_anc: [u8; 32] = " anchored genesis ";
 var vg_m_cu: [u8; 32] = " caught up to ";
@@ -171,6 +186,14 @@ fn vg_stats(force: u64) -> u64 {
     na_enum(vt_n_full);
     na_eput(47);
     na_enum(vt_n_evict);
+    if vg_n_gout + vg_n_gin > 0 {
+        na_eputs(bufaddr(vg_m_gos));
+        na_enum(vg_n_gout);
+        na_eput(47);
+        na_enum(vg_n_gin);
+        na_eput(47);
+        na_enum(vg_n_gnew);
+    }
     if mp_on == 1 {
         na_eputs(bufaddr(vg_m_mp));
         na_enum(mp_live);
@@ -348,6 +371,8 @@ fn node_start(gen: u64) -> u64 {
             chain = get_dec();
         } else if tag == 'M' {
             vg_mempool_open();
+        } else if tag == 'G' {
+            vg_gossip_line();
         } else if tag == 'H' {
             let port = get_dec();
             vg_puts(bufaddr(vg_m_node));
@@ -450,6 +475,57 @@ fn node_start(gen: u64) -> u64 {
     flush();
     vg_inrun = 1;
     return 0;
+}
+
+// --- transaction gossip (channel 6) -------------------------------------------------
+
+fn vg_gossip_line() -> u64 {
+    while ip < in_len && inb[ip] == ' ' fuel IN_CAP {
+        ip = ip + 1;
+    }
+    if ip < in_len && inb[ip] == '*' {
+        vg_g_all = 1;
+        ip = ip + 1;
+        return 0;
+    }
+    if vg_g_keys == 0 {
+        vg_g_keys = arena_alloc(32 * VG_GMAX);
+    }
+    if get_hex(tmp) == 32 && vg_g_n < VG_GMAX {
+        mem_copy(vg_g_keys + 32 * vg_g_n, tmp, 32);
+        vg_g_n = vg_g_n + 1;
+    }
+    return 0;
+}
+
+fn node_gossip_tx(p: u64, n: u64) -> u64 {
+    let k = 0;
+    if vg_g_all == 1 {
+        k = np_bcast(6, 0, p, n);
+    } else {
+        let j = 0;
+        while j < vg_g_n fuel VG_GMAX {
+            let i = np_index(vg_g_keys + 32 * j);
+            if i != U64_ALL && i != np_me {
+                k = k + np_send(i, 6, 0, p, n);
+            }
+            j = j + 1;
+        }
+    }
+    vg_n_gout = vg_n_gout + k;
+    return k;
+}
+
+fn node_tx_in(p: u64, n: u64) -> u64 {
+    vg_n_gin = vg_n_gin + 1;
+    let a = 0;
+    if vr_on == 1 {
+        a = vr_gossip_in(p, n);
+    } else if mp_on == 1 {
+        a = mp_add(p, n);
+    }
+    vg_n_gnew = vg_n_gnew + a;
+    return a;
 }
 
 // --- hooks ------------------------------------------------------------------------

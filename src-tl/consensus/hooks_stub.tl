@@ -101,6 +101,11 @@ fn node_idle(now: u64) -> u64 {
     return 0;
 }
 
+// A transaction a tempolang peer gossiped (channel 6): no pool here.
+fn node_tx_in(p: u64, n: u64) -> u64 {
+    return 0;
+}
+
 fn node_stop(path: u64) -> u64 {
     return 0;
 }

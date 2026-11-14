@@ -559,10 +559,18 @@ fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
 # from genesis on loopback stall with 4 and resume when the fifth comes
-# back, then a reshare adds a sixth and removes one of the five.
+# back, then a reshare adds a sixth and removes one of the five. Then
+# tests/node/tlnet/rpc.sh on the same validator: transactions sent over
+# JSON-RPC, gossiped between the five and included by another's proposal.
 if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *) false ;; esac && want tlnet; then
-  if sh tests/node/tlnet/run.sh "$TL0C" > "$T/tlnet.log" 2>&1; then ok "tlnet ($(grep -c ': ok$\|of 5$' "$T/tlnet.log") checks)"; else bad tlnet "$(grep FAIL "$T/tlnet.log" | head -n 3 | tr '\n' ' ')"; fi
-  took tlnet
+  if sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_val" > "$T/tlnet_build.log" 2>&1; then
+    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/run.sh "$TL0C" > "$T/tlnet.log" 2>&1; then ok "tlnet ($(grep -c ': ok$\|of 5$' "$T/tlnet.log") checks)"; else bad tlnet "$(grep FAIL "$T/tlnet.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet
+    if BIN=$T/tlnet_val sh tests/node/tlnet/rpc.sh "$TL0C" > "$T/tlnet_rpc.log" 2>&1; then ok "tlnet_rpc ($(grep -c ': ok$' "$T/tlnet_rpc.log") checks; $(grep '^latency:' "$T/tlnet_rpc.log" | cut -c10-))"; else bad tlnet_rpc "$(grep FAIL "$T/tlnet_rpc.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_rpc
+  else
+    bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
+  fi
 fi
 
 # Catch-up over the resolver (tests/node/sync_bench/run.sh): the node at

@@ -1908,13 +1908,39 @@ brings up 5 tempo validators and one full-state tl validator of the
 and tl-validator-full.sh puts "H <port>" on its node input, so it serves
 the JSON-RPC and eth_sendRawTransaction feeds its builder), runs load.sh
 against the tl validator's RPC alone and then reads every transaction's
-receipt on a tempo validator: the tl node gossips no transactions, so
+receipt on a tempo validator: the tl node gossips no transactions to
+tempo validators (below), so
 each must land in a block the tl validator printed as its own proposal,
 finalized by the tempo validators. With the kept-state validator, 90 s at
 10 tx/s (the 0x76 mix, 8 senders): 902 sent, 0 refused, 902 landed with
 status 1, all in 20 tl-built blocks (of 43 it proposed meanwhile), all
 finalized; the run takes about 4 minutes. It needs the tempo binary and a
 generate-localnet directory, which CI does not have, so it runs by hand.
+
+Transaction gossip between tempolang validators. Each transaction a tl
+validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)
+is sent on commonware channel 6 to the peers its node input names ("G *"
+for every peer, "G <ed25519 key>" per peer; node/val_glue.tl
+node_gossip_tx), and one received there enters the receiver's RPC pool
+through eth_sendRawTransaction's admission (rpool_gossip_in) without being
+sent on, so the next proposer holds it whichever validator it was sent to.
+tempo v1.18.3 gossips transactions only over reth's devp2p (eth/68 over
+RLPx, the --trusted-peers enodes), which the tl node does not speak, and
+its commonware network registers channels 0..5 only and drops a
+connection that sends on another, so gossip is tl to tl only and a tempo
+validator must never be named in a "G" line. tests/node/tlnet/rpc.sh (CI's
+tlnet job, after run.sh on the same validator build) runs the five tl
+validators with "G *": its nine transactions (legacy, 0x1, 0x2, 0x76 with
+a fee token, a 2D nonce key and an expiring nonce, a nonce gap filled and a
+queued replacement), signed by drivers/tx_sign.tl (byte for byte cast
+mktx's for the same fields), and then a latency run of 0x2 transfers sent
+one at a time to each slot in turn, each receipt awaited on the validator
+it was sent to. With NLAT=40, without gossip (GOSSIP=0) a transfer waited
+for its own validator's view: median 4402 ms, mean 6088 ms, max 26042 ms,
+6.3 blocks from the send's head on average; with gossip median 2127 ms,
+mean 2325 ms, max 4317 ms, 1.8 blocks, and 35 of 48 transactions landed in
+a block another validator proposed (the run checks at least one does). A
+run takes about 2 minutes.
 
 ## Zone SPF
 
