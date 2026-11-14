@@ -948,11 +948,13 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x90b7f6fd {
         // zones(uint32 id) -> ZoneInfo
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 28) == 0 {
+        // uint32: the low 4 bytes (the rest must be zero from T11)
+        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 28) == 0) {
             return np_rev_empty();
         }
         let kb = np_pb(22);
-        hd_copy(kb, np_arg(inp, 0), 32);
+        hd_zero(kb, 28);
+        hd_copy(kb + 28, np_arg(inp, 0) + 28, 4);
         let base = np_pb(23);
         hd_map(base, kb, 32, 1);
         let bw = np_tw(36);
