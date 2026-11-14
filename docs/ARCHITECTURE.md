@@ -1551,10 +1551,20 @@ validator) a run takes 107 to 119 s; 10 of 10 passed with all three fixes.
 Last, slot 7, by then needed for the quorum, restarts without its block
 store and from the genesis-only input, more than two epochs behind: it
 catches up from its peers' stores over Finalized{h} and finality resumes
-(in about 10 s). A peer answers Finalized{h} only for a stored block with
-its finalization; the commit now stores the finalized block with the
-certificate it was finalized with (vg_commit through rv_cert), so a block
-the commit stored first never waits on the resolver for it.
+(in about 10 s). In 3 of 13 runs it never did: a block finalized only as
+the ancestor of a later finalized one (here height 9, around slot 6's
+restart) has no finalization anywhere, every peer answers Finalized{9}
+with Error, and the window stayed at 9, asking again every 500 ms (the
+errors past the chain's head made up the rest of the thousands counted).
+Now a height every member answered Error for, with the height above it
+held, is asked for by digest (the parent hash of that block, Block key),
+and the block is committed without a finalization inside the run whose top
+finalization is checked, as every block below a run's top already is
+(resolver.tl rv_sy_bd, "sync gap" in the stats; vd_sync); a run of such
+heights fills from the top down. 8 of 8 runs passed with it, one of them
+through a gap (9 s from block 97). The commit also stores the finalized
+block with the certificate it was finalized with (vg_commit through
+rv_cert), so the store answers Finalized{h} for it at once.
 
 A tempolang majority. On a 7-slot devnet (epoch length 120) with 5
 full-state tl validators, 2 tempo validators, a tempo follower and the tl

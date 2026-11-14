@@ -1012,12 +1012,38 @@ fn vd_sync(now: u64) -> u64 {
         return 0;
     }
     let h0 = rv_sy_base;
+    // gap blocks (rv_sy_gap: heights no member has a finalization for,
+    // fetched by digest from the block above) have none: the run ends at
+    // its last finalization, whose check vouches for every block below it
+    let gap = 0;
+    let last = 0;
+    let j = 0;
+    while j < k fuel VD_SY_BATCH {
+        rv_sy_pick_at(j);
+        if rv_sy_cl == 0 {
+            gap = 1;
+        } else {
+            last = j + 1;
+        }
+        j = j + 1;
+    }
+    if gap == 1 {
+        if last == 0 {
+            return 0;
+        }
+        k = last;
+    }
     // the finalizations, tagged; each names its block
     let good = 1;
     let i = 0;
     while i < k fuel VD_SY_BATCH {
         rv_sy_pick_at(i);
         let c = vd_sybuf + 256 * i;
+        if rv_sy_cl == 0 {
+            vd_sylen[i] = 0;
+            i = i + 1;
+            continue;
+        }
         vd_sylen[i] = rv_sy_cl + 1;
         if rv_sy_cl + 1 > 256 {
             k = i;
@@ -1044,6 +1070,11 @@ fn vd_sync(now: u64) -> u64 {
             top = 1;
             vd_sync_top = vd_sync_top + 1;
         }
+    }
+    if ok == 0 && gap == 1 {
+        vd_cert_bad = vd_cert_bad + 1;
+        rv_sy_done(0, now);
+        return 0;
     }
     if ok == 0 {
         cwv_batch_reset();
@@ -1082,9 +1113,13 @@ fn vd_sync(now: u64) -> u64 {
         }
         rv_sy_pick_at(0);
         let c = vd_sybuf + 256 * i;
-        cw_decode_cert(c, vd_sylen[i]);
-        let ep = cw_epoch;
-        let v = cw_view;
+        let ep = 0;
+        let v = 0;
+        if vd_sylen[i] != 0 {
+            cw_decode_cert(c, vd_sylen[i]);
+            ep = cw_epoch;
+            v = cw_view;
+        }
         vd_on_block(now, rv_sy_b, rv_sy_bl);
         // below a checked top: committed without its certificate, which
         // is checked later

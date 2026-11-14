@@ -123,11 +123,11 @@ if x=$(reach $((c + 10)) 60); then echo "slot 6 gone, 5 of 7 finalize: ok"; echo
 kill $P7; wait $P7 2> /dev/null || :
 rm -f "$OUT/j7.blocks"; d=$(high); mv "$OUT/o7" "$OUT/o7.1"
 start 7
-if x=$(reach $((d + 10)) 180); then echo "slot 7 back from genesis, caught up from its peers: ok"; echo "  took ${x}s from block $d" >&2; else echo "slot 7 back from genesis, caught up from its peers: FAIL (lowest $(low), from $d)"; fail=1; fi
+if x=$(reach $((d + 10)) 180); then echo "slot 7 back from genesis, caught up from its peers: ok"; echo "  took ${x}s from block $d ($(grep -o 'sync gap [0-9]*' "$OUT/e7" | tail -n 1 || :))" >&2; else echo "slot 7 back from genesis, caught up from its peers: FAIL (lowest $(low), from $d)"; fail=1; fi
 bad=$(disagree); [ "$bad" = 0 ] && echo "digests agree: ok" || { echo "digests agree: FAIL ($bad heights)"; fail=1; }
 # every F line whole: nothing printed while a block commits lands in it
 nf=$(cat "$OUT"/o* | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pend| fail=[0-9]+) w=[0-9]{13}$' || :)
 [ "$nf" = 0 ] && echo "F lines whole: ok" || { echo "F lines whole: FAIL ($nf)"; fail=1; }
 echo "tlnet: finalized $(low)..$(high), disagreements $bad" >&2
-[ $fail = 0 ] && echo "tlnet: ok" || { echo "tlnet: FAIL"; [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$OUT"/j? "$OUT"/m? "$KEEP"/ 2> /dev/null || :; }; }
+[ $fail = 0 ] && echo "tlnet: ok" || { echo "tlnet: FAIL"; [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o* "$OUT"/e? "$OUT"/j? "$OUT"/j?.blocks "$OUT"/m? "$KEEP"/ 2> /dev/null || :; }; }
 exit $fail

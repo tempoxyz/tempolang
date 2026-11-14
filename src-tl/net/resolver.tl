@@ -1242,6 +1242,10 @@ fn rv_stats() -> u64 {
         na_enum(rv_sy_bad);
         na_eput(47);
         na_enum(rv_sy_app);
+        if rv_sy_gap != 0 {
+            na_eputs(bufaddr(rv_m_sygap));
+            na_enum(rv_sy_gap);
+        }
     }
     return 0;
 }
@@ -1385,6 +1389,15 @@ fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
 //                                at base + i
 // Counters: rv_sy_req, rv_sy_got, rv_sy_err, rv_sy_tmo, rv_sy_bad,
 // rv_sy_app (applied).
+//
+// A height no member holds a finalization for (finalized only as an
+// ancestor of a later finalized block, so no finalization of it exists:
+// every member answers Error) while the height above it is held: its
+// digest is the parent hash of that block, so the slot asks for the block
+// by digest (Block key) instead, and a block that hashes to the digest at
+// the height is held without a finalization (rv_sy_scl 0). The caller
+// commits it only inside a run whose top finalization it checks, as it
+// commits every block below a run's top (counter rv_sy_gap).
 
 const RV_SY_W = 64;
 const RV_SY_PINF = 16;
@@ -1418,6 +1431,11 @@ const RV_SY_RAMP = 500;
 const RV_SY_FREE = 448;
 const RV_SY_LATE = 300;
 var rv_sy_hat: [u64; RV_SY_W];
+var rv_sy_bd: [u64; RV_SY_W];      // 1: asked by digest (rv_sy_dig), no finalization
+var rv_sy_round: [u64; RV_SY_W];   // times every member was asked
+var rv_sy_gap: u64;
+var rv_sy_hb: u64;                 // 32: a gap block's hash
+var rv_m_sygap: [u8; 16] = " sync gap ";
 const RV_SY_HOLD = 50;
 var rv_sy_c: u64;
 var rv_sy_cl: u64;
@@ -1453,6 +1471,7 @@ fn rv_sy_set(base: u64, tip: u64) -> u64 {
         rv_sy_buf = arena_alloc(RV_SY_SLOT * RV_SY_W);
         rv_sy_dig = arena_alloc(32 * RV_SY_W);
         rv_sy_tip = arena_alloc(32);
+        rv_sy_hb = arena_alloc(32);
     }
     rv_sy_on = 1;
     rv_sy_base = base;
@@ -1547,6 +1566,7 @@ fn rv_sy_pick(s: u64, now: u64) -> u64 {
     if open == 0 {
         rv_sy_tried[s] = 0;
         rv_sy_at[s] = now + RV_SY_BACK;
+        rv_sy_round[s] = rv_sy_round[s] + 1;
     }
     return best;
 }
@@ -1596,12 +1616,32 @@ fn rv_sy_tick(now: u64) -> u64 {
             rv_sy_st[s] = 1;
             rv_sy_at[s] = now;
             rv_sy_tried[s] = 0;
+            rv_sy_bd[s] = 0;
+            rv_sy_round[s] = 0;
+        }
+        // a height no member has a finalization for, the height above it
+        // held: ask for its block by digest (a run of such heights fills
+        // from the top down)
+        if k + 1 < RV_SY_W && rv_sy_st[s] == 1 && rv_sy_bd[s] == 0 && rv_sy_round[s] > 0 {
+            let s1 = (h + 1) % RV_SY_W;
+            let p1 = rv_sy_buf + RV_SY_SLOT * s1;
+            if rv_sy_st[s1] == 3 && rv_sy_h[s1] == h + 1 && rv_binfo(p1 + rv_sy_scl[s1], rv_sy_sbl[s1]) == 1 && rv_bh == h + 1 {
+                rv_cpy(rv_sy_dig + 32 * s, rv_bpar, 32);
+                rv_sy_bd[s] = 1;
+                rv_sy_tried[s] = 0;
+                rv_sy_at[s] = now;
+            }
         }
         if rv_sy_st[s] == 1 && now >= rv_sy_at[s] {
             let p = rv_sy_pick(s, now);
             if p != U64_ALL {
                 rv_nid = rv_nid + 1;
-                let n = rv_req_fin(rv_tx, rv_nid, h);
+                let n = 0;
+                if rv_sy_bd[s] == 1 {
+                    n = rv_req_block(rv_tx, rv_nid, rv_sy_dig + 32 * s);
+                } else {
+                    n = rv_req_fin(rv_tx, rv_nid, h);
+                }
                 if rv_send(p, rv_tx, n) == 1 {
                     rv_sy_spend(p, now);
                     rv_sy_req = rv_sy_req + 1;
@@ -1651,6 +1691,24 @@ fn rv_sy_resp(from: u64, m: u64, now: u64) -> u64 {
         return 1;
     }
     let d = rv_sy_dig + 32 * s;
+    if rv_sy_bd[s] == 1 {
+        // a block by digest: it hashes to the digest and is at the height
+        let b = m + rv_off;
+        if rv_kind != 1 || rv_len > RV_BMAX || rv_block_hash(b, rv_len, rv_sy_hb) == 0 || rv_eq(rv_sy_hb, d) == 0 || rv_binfo(b, rv_len) == 0 || rv_bh != rv_sy_h[s] {
+            rv_sy_bad = rv_sy_bad + 1;
+            rv_sy_shun_peer(s);
+            rv_sy_fail(s, now);
+            return 1;
+        }
+        rv_cpy(rv_sy_buf + RV_SY_SLOT * s, b, rv_len);
+        rv_sy_scl[s] = 0;
+        rv_sy_sbl[s] = rv_len;
+        rv_sy_st[s] = 3;
+        rv_sy_hat[s] = now;
+        rv_sy_got = rv_sy_got + 1;
+        rv_sy_gap = rv_sy_gap + 1;
+        return 1;
+    }
     let ncl = rv_fin_split(m, rv_sy_h[s], d);
     if ncl == 0 || ncl > RV_CMAX || rv_len - ncl > RV_BMAX {
         rv_sy_bad = rv_sy_bad + 1;
@@ -1796,7 +1854,9 @@ fn rv_sy_done_anc(now: u64) -> u64 {
     }
     let p = rv_sy_buf + RV_SY_SLOT * s;
     bs_put(rv_sy_base, rv_sy_dig + 32 * s, p, 0, p + rv_sy_scl[s], rv_sy_sbl[s]);
-    if rv_sy_scl[s] <= RV_DV_CL {
+    if rv_sy_scl[s] == 0 {
+        // a gap block: no finalization to check later
+    } else if rv_sy_scl[s] <= RV_DV_CL {
         if rv_dv_buf == 0 {
             rv_dv_buf = arena_alloc(RV_DV_CL * RV_DV_N);
         }
