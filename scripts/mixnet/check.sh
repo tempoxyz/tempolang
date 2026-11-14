@@ -46,14 +46,15 @@
 #        check.sh --summary      the metrics as a few lines
 # env: MIXNET (~/mixnet), CAP (128), PEND_ROUNDS (5: rounds a tl-validator
 #      digest may stay unknown to the reference before it is a mismatch),
-#      RPC_TIMEOUT (5 s), QUIET=1 (no round line on stdout)
+#      RPC_TIMEOUT (5 s), LOOKUP_BATCH (100: tl-validator digests per
+#      eth_getBlockByHash batch), QUIET=1 (no round line on stdout)
 set -u
 export LC_ALL=C
 D=$(cd "$(dirname "$0")" && pwd)
 . "$D/reg.sh"
 C=$MIXNET/chk; mkdir -p "$C"
 CHECKLOG=$MIXNET/check.log; MMLOG=$MIXNET/mismatch.log; METRICS=$MIXNET/metrics
-CAP=${CAP:-128}; PEND_ROUNDS=${PEND_ROUNDS:-5}; RPC_TIMEOUT=${RPC_TIMEOUT:-5}
+CAP=${CAP:-128}; PEND_ROUNDS=${PEND_ROUNDS:-5}; RPC_TIMEOUT=${RPC_TIMEOUT:-5}; LOOKUP_BATCH=${LOOKUP_BATCH:-100}
 
 rpc() { curl -s -m "$RPC_TIMEOUT" -H 'content-type: application/json' -d "$2" "$1"; }
 
@@ -175,16 +176,23 @@ ingest_tl_validator() {
   [ -s "$C/$n.pend" ] || return 0
   ref=$(ref_node) || return 0
   u=$(reg_get "$ref" rpc)
+  # LOOKUP_BATCH digests per request: after a long gap between rounds one
+  # request for every pending digest is refused or times out
+  : > "$C/$n.res"
   while read -r d r0; do
     req="$req${req:+,}{\"jsonrpc\":\"2.0\",\"id\":$i,\"method\":\"eth_getBlockByHash\",\"params\":[\"$d\",false]}"; i=$((i + 1))
+    if [ $((i % LOOKUP_BATCH)) = 0 ]; then
+      rpc "$u" "[$req]" | jq -r '.[]? | select(.result != null) | "\(.result.hash) \(.result.number)"' >> "$C/$n.res" 2> /dev/null || true
+      req=""
+    fi
   done < "$C/$n.pend"
-  rpc "$u" "[$req]" | jq -r '.[]? | select(.result != null) | "\(.result.hash) \(.result.number)"' > "$C/$n.res" 2> /dev/null || true
+  [ -z "$req" ] || rpc "$u" "[$req]" | jq -r '.[]? | select(.result != null) | "\(.result.hash) \(.result.number)"' >> "$C/$n.res" 2> /dev/null || true
   awk -v R="$ROUND" -v P="$PEND_ROUNDS" -v tbl="$C/$n.tbl" -v vm="$C/vmm" -v np="$C/$n.pend.new" -v n="$n" -v ref="$ref" -v ts="$(now)" '
     function dec(h,   i, v) { v = 0; h = tolower(h); sub(/^0x/, "", h)
       for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1
       return v }
     BEGIN { printf "" > np }
-    NR == FNR { num[$1] = $2; next }
+    FILENAME == ARGV[1] { num[$1] = $2; next }
     ($1 in num) { printf "%d %s - -\n", dec(num[$1]), $1 >> tbl; next }
     R - $2 >= P { print ts, n, "kind=tl-validator digest=" $1, "finalized but unknown to reference " ref " after " P " rounds" >> vm; next }
     { print >> np }' "$C/$n.res" "$C/$n.pend"
