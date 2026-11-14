@@ -26,10 +26,18 @@
 #      BIN    a built follower (default: built here with STATE_FILES=full)
 #      JOBS   chunks and processes (default nproc; at most 64)
 #      RUNS   timed runs (default 3)
+#      LOADW  workers building the snapshot's tries ("U <path> <n>",
+#             default JOBS; 0 one process)
+#      PIPE   instead of chunks: pipelined verification ("O PIPE <log> JOBS":
+#             one executor deferring the root to every PIPE-th block and
+#             forking a verifier there for the next PIPE blocks, at most
+#             JOBS at once); wall_ms of the whole run, executor_ms its own;
+#             needs no prep
 set -eu
 TLC=$1; LAST=${2:-999999}
 R=$(cd "$(dirname "$0")/../.." && pwd)
 W=${W:-$R/target/bench-rust}; JOBS=${JOBS:-$(nproc)}; RUNS=${RUNS:-3}; BIN=${BIN:-}
+LOADW=${LOADW:-$JOBS}; PIPE=${PIPE:-}
 F=${BLOCKS:-$W/blocks-$LAST.rlp}
 [ -s "$F" ] || { echo "bench-par: no block file $F (scripts/node-replay/bench-rust.sh fetches it)" >&2; exit 1; }
 B=${B:-0}
@@ -44,11 +52,31 @@ gzip -dc "$R/tests/node/vectors/presto_genesis.txt.gz" | awk '/^B [1-9]/ { exit 
 # the base: the genesis (block 0, counted in every chunk's summary) or the
 # snapshot
 if [ -n "${TLSNAP:-}" ]; then
-  base() { awk '/^[CEV] / { print }' "$W/genesis.txt"; echo "Q 1000000000 1"; echo "U $TLSNAP"; }
+  base() { awk '/^[CEV] / { print }' "$W/genesis.txt"; echo "Q 1000000000 1"; echo "U $TLSNAP $LOADW"; }
   G0=0
 else
   base() { cat "$W/genesis.txt"; echo "Q 1000000000 1"; }
   G0=1
+fi
+if [ -n "$PIPE" ]; then
+  # pipelined: one executor (roots every PIPE blocks) and its verifiers
+  best=
+  i=1
+  while [ "$i" -le "$RUNS" ]; do
+    rm -rf "$W/par/v"; mkdir -p "$W/par/v"
+    t0=$(ms)
+    { base; echo "O $PIPE $W/par/v/v $JOBS"; echo "Y $F 0 $LAST"; } | "$BIN" > "$W/par/pipe.log" 2>&1 \
+      || { echo "bench-par: pipe exit $?" >&2; grep '^pipe ' "$W/par/pipe.log" >&2; exit 1; }
+    t=$(( $(ms) - t0 ))
+    ab=$(cat "$W/par/v"/v.* | awk '/^summary/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "blocks") b += kv[2]; if (kv[1] == "all_ok") a += kv[2] } } END { print a + 0, b + 0 }')
+    [ "$ab" = "$LAST $LAST" ] || { echo "bench-par: verifiers all_ok/blocks $ab of $LAST" >&2; exit 1; }
+    ex=$(grep '^summary ' "$W/par/pipe.log" | tail -1 | tr ' ' '\n' | sed -n 's/^wall_ms=//p')
+    echo "tl pipe run $i: every=$PIPE jobs=$JOBS blocks=$LAST wall_ms=$t executor_ms=$ex $(grep '^pipe ' "$W/par/pipe.log")"
+    if [ -z "$best" ] || [ "$t" -lt "$best" ]; then best=$t; fi
+    i=$((i + 1))
+  done
+  echo "tl pipe every=$PIPE jobs=$JOBS: wall_ms=$best"
+  exit 0
 fi
 C=$(( (LAST + JOBS - 1) / JOBS ))
 stamp="$B $LAST $C $(wc -c < "$F") $(cksum < "$BIN") ${TLSNAP:-}"

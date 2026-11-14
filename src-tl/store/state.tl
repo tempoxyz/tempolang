@@ -829,7 +829,7 @@ fn state_root(out32: u64) -> u64 {
         if st_pmode == 1 {
             st_persist_root(st_root);
         } else {
-            if mm_pp - mm_pool > MM_POOL / 4 * 3 {
+            if mm_pp - mm_pool - mm_gap > MM_POOL / 4 * 3 {
                 st_compact();
             }
             let saved = mpt_node_max;
@@ -1041,6 +1041,26 @@ fn st_compact() -> u64 {
     st_atrie = 0;
     st_dan = 0;
     st_dsn = 0;
+    if st_need_hash == 1 {
+        if st_par_w < 2 || st_sfd == 0 || st_par_hash(st_par_w) != 0 {
+            st_hash_range(0, st_sn);
+        }
+        st_need_hash = 0;
+    }
+    if st_par_w > 1 && st_pcnt != 0 && st_compact_par() == 0 {
+        let j = 0;
+        while j < st_an fuel 1099511627776 {
+            let a = st_aslab + ST_A_SIZE * j;
+            if load64(a + ST_A_EXISTS) == 1 {
+                st_put_acct(a);
+            }
+            j = j + 1;
+        }
+        mpt_node_max = saved;
+        st_root_ok = 0;
+        return 0;
+    }
+    mm_reset();
     // every storage trie first, then all of their dirty nodes hashed as
     // one flush (8 at a time across tries), then the accounts
     mm_flush_begin();
@@ -1074,6 +1094,478 @@ fn st_compact() -> u64 {
     }
     mpt_node_max = saved;
     st_root_ok = 0;
+    return 0;
+}
+
+// --- parallel rebuild (memory mode, a snapshot load) ------------------------
+// st_par_w > 1 workers (set by a loader that gave every account's slot count
+// with st_load_count) make the next st_compact build the storage tries in
+// forked processes: the node pool is mapped shared (a memfd) over
+// [mm_pool, mm_pool + the regions) while they run, each worker inserts and
+// hashes its tasks' tries in a region of its own, and the parent then maps
+// the same pages private again (copy on write from here on, as for the
+// forked replay chunks) and takes each trie's root from a shared result.
+// A task is one account's trie, or one of the 16 subtries under the root
+// branch of an account with ST_PAR_SPLIT slots or more (its keys without
+// their first nibble: the same nodes as in the whole trie, whose root the
+// parent makes as a branch over them), handed to the least loaded worker.
+// The account trie is built after them in the parent. A failed worker (a
+// full region) falls back to the serial build; the tries are the same.
+const ST_PAR_SPLIT = 65536;
+var st_par_split: u64;      // the split size (0: ST_PAR_SPLIT; tests use small ones)
+const ST_PAR_MAX = 64;
+const ST_PAR_BPS = 640;     // pool bytes per slot a region gets (about 2x)
+var st_par_w: u64;
+var st_pcnt: u64;           // 8 per account record: its slot count
+var st_tk: u64;             // shared: 4 words per task: account, nibble (16: whole), owner, root
+var st_tkn: u64;
+var st_preg: [u64; 64];     // region starts, then (shared st_pres) bytes used
+var st_plen: [u64; 64];
+var st_ppid: [u64; 64];
+var st_pload: [u64; 64];  // slots per worker
+var st_pres: u64;           // shared: 8 per worker, bytes used + 1 (0: failed)
+
+// A loader that leaves the slots' trie keys unhashed (st_need_hash, the
+// parallel path) has them hashed by st_compact first: in st_par_w forked
+// workers over contiguous ranges of the slot slab, which st_share_slab
+// maps shared (a memfd) before the load's first slot, or here in one
+// process. The slab is mapped private again after the rebuild.
+var st_need_hash: u64;
+var st_sfd: u64;            // the slab's memfd while shared (0: private)
+var st_slen: u64;
+var st_hsrc: u64;           // 8 x SN-sized batches of keccak256_many
+var st_hlen: u64;
+var st_hdst: u64;
+const ST_HB = 4096;
+
+// 0: the slot slab is shared until st_unshare_slab; 1: not (left private).
+fn st_share_slab() -> u64 {
+    if st_sfd != 0 || st_sn != 0 {
+        return 1;
+    }
+    let len = (ST_S_SIZE * st_cfg_slots + 8 + 4095) / 4096 * 4096;
+    let nm = st_tmp + 1536;
+    store64(nm, 0x62616c7374736c74);
+    store64(nm + 8, 0);
+    let fd = syscall6(319, nm, 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 1;
+    }
+    if syscall6(77, fd, len, 0, 0, 0, 0) != 0 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    // MAP_SHARED | MAP_FIXED
+    if syscall6(9, st_sslab, len, 3, 0x11, fd, 0) != st_sslab {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    st_sfd = fd;
+    st_slen = len;
+    return 0;
+}
+
+fn st_unshare_slab() -> u64 {
+    if st_sfd == 0 {
+        return 0;
+    }
+    // MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE: the same pages, copy on write
+    syscall6(9, st_sslab, st_slen, 3, 0x4012, st_sfd, 0);
+    syscall6(3, st_sfd, 0, 0, 0, 0, 0);
+    syscall6(28, st_sslab, st_slen, 14, 0, 0, 0);
+    st_sfd = 0;
+    return 0;
+}
+
+// keccak(slot) into the slot records lo..hi of the slab.
+fn st_hash_range(lo: u64, hi: u64) -> u64 {
+    if st_hsrc == 0 {
+        st_hsrc = mmap(24 * ST_HB);
+        st_hlen = st_hsrc + 8 * ST_HB;
+        st_hdst = st_hlen + 8 * ST_HB;
+    }
+    let i = lo;
+    while i < hi fuel 1099511627776 {
+        let m = hi - i;
+        if m > ST_HB {
+            m = ST_HB;
+        }
+        let q = 0;
+        while q < m fuel ST_HB {
+            let s = st_sslab + ST_S_SIZE * (i + q);
+            store64(st_hsrc + 8 * q, s + ST_S_RAW);
+            store64(st_hlen + 8 * q, 32);
+            store64(st_hdst + 8 * q, s + ST_S_HSLOT);
+            q = q + 1;
+        }
+        keccak256_many(m, st_hsrc, st_hlen, st_hdst);
+        i = i + m;
+    }
+    return 0;
+}
+
+// 0: every slot hashed by nw workers.
+fn st_par_hash(nw: u64) -> u64 {
+    if nw > ST_PAR_MAX {
+        nw = ST_PAR_MAX;
+    }
+    let ok = 1;
+    let w = 0;
+    while w < nw fuel ST_PAR_MAX {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            st_hash_range(st_sn * w / nw, st_sn * (w + 1) / nw);
+            syscall6(231, 0, 0, 0, 0, 0, 0);
+        }
+        if slt(pid, 0) == 1 {
+            ok = 0;
+            st_ppid[w] = 0;
+        } else {
+            st_ppid[w] = pid;
+        }
+        w = w + 1;
+    }
+    let st = st_tmp + 1600;
+    w = 0;
+    while w < nw fuel ST_PAR_MAX {
+        if st_ppid[w] != 0 {
+            store64(st, 0);
+            while syscall6(61, st_ppid[w], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            if (load64(st) & 65535) != 0 {
+                ok = 0;
+            }
+        }
+        w = w + 1;
+    }
+    return 1 - ok;
+}
+
+fn st_load_count(a: u64, k: u64) -> u64 {
+    if st_pcnt == 0 {
+        st_pcnt = mmap(8 * st_cfg_acc + 8);
+    }
+    store64(st_pcnt + 8 * ((a - st_aslab) / ST_A_SIZE), k);
+    return 0;
+}
+
+// Slots of account a whose trie key's first nibble is in mask (bit g) into
+// subtries keyed by the other 63 nibbles; task t0 + g gets subtrie g's root.
+fn st_put_sub(a: u64, mask: u64, t0: u64) -> u64 {
+    let n = 0;
+    let s = load64(a + ST_A_SLOTS);
+    while s != 0 fuel 1099511627776 {
+        if ((mask >> (load8(s + ST_S_HSLOT) >> 4)) & 1) == 1 {
+            store64(st_srt + 8 * n, s);
+            n = n + 1;
+        }
+        s = load64(s + ST_S_NEXT);
+    }
+    // grouped by the first 16 bits of the key (so by the first nibble)
+    st_zero(st_scnt, 8 * 65536);
+    let j = 0;
+    while j < n fuel 1099511627776 {
+        let s2 = load64(st_srt + 8 * j);
+        let b = (load8(s2 + ST_S_HSLOT) << 8) | load8(s2 + ST_S_HSLOT + 1);
+        store64(st_scnt + 8 * b, load64(st_scnt + 8 * b) + 1);
+        j = j + 1;
+    }
+    let acc = 0;
+    j = 0;
+    while j < 65536 fuel 65536 {
+        let c = load64(st_scnt + 8 * j);
+        store64(st_scnt + 8 * j, acc);
+        acc = acc + c;
+        j = j + 1;
+    }
+    j = 0;
+    while j < n fuel 1099511627776 {
+        let s2 = load64(st_srt + 8 * j);
+        let b = (load8(s2 + ST_S_HSLOT) << 8) | load8(s2 + ST_S_HSLOT + 1);
+        let at = load64(st_scnt + 8 * b);
+        store64(st_srt2 + 8 * at, s2);
+        store64(st_scnt + 8 * b, at + 1);
+        j = j + 1;
+    }
+    let v = st_tmp + 512;
+    let cur = 16;
+    mm_root_node = 0;
+    j = 0;
+    while j < n fuel 1099511627776 {
+        let s2 = load64(st_srt2 + 8 * j);
+        let g = load8(s2 + ST_S_HSLOT) >> 4;
+        if g != cur {
+            if cur != 16 {
+                store64(st_tk + 32 * (t0 + cur) + 24, mm_root_node);
+            }
+            cur = g;
+            mm_root_node = 0;
+        }
+        let w = rlp_put_uint_be(v, s2 + ST_S_VAL, 32);
+        if w == 1 && load8(v) == 0x80 {
+            w = 0;
+        }
+        mm_put(st_nibbles(s2 + ST_S_HSLOT) + 1, 63, v, w);
+        j = j + 1;
+    }
+    if cur != 16 {
+        store64(st_tk + 32 * (t0 + cur) + 24, mm_root_node);
+    }
+    return 0;
+}
+
+// Worker w: its tasks' tries in its region, hashed in one flush.
+fn st_par_work(w: u64) -> u64 {
+    mm_pp = st_preg[w];
+    mm_hw = mm_pp;
+    mm_lim = mm_pp + st_plen[w];
+    mm_flush_begin();
+    let t = 0;
+    while t < st_tkn fuel 1099511627776 {
+        let e = st_tk + 32 * t;
+        let a = load64(e);
+        if load64(e + 8) == 16 {
+            if load64(e + 16) == w {
+                store64(a + ST_A_SNODE, 0);
+                let s = load64(a + ST_A_SLOTS);
+                let n = 0;
+                while s != 0 fuel 1099511627776 {
+                    store64(st_srt + 8 * n, s);
+                    n = n + 1;
+                    s = load64(s + ST_S_NEXT);
+                }
+                st_put_slots(n);
+                store64(e + 24, load64(a + ST_A_SNODE));
+                mm_flush_add(load64(a + ST_A_SNODE));
+            }
+            t = t + 1;
+        } else {
+            // the 16 tasks of a split account, together
+            let mask = 0;
+            let g = 0;
+            while g < 16 fuel 16 {
+                if load64(st_tk + 32 * (t + g) + 16) == w {
+                    mask = mask | (1 << g);
+                }
+                g = g + 1;
+            }
+            if mask != 0 {
+                st_put_sub(a, mask, t);
+                g = 0;
+                while g < 16 fuel 16 {
+                    let r = load64(st_tk + 32 * (t + g) + 24);
+                    if ((mask >> g) & 1) == 1 && r != 0 {
+                        mm_flush_add(r);
+                    }
+                    g = g + 1;
+                }
+            }
+            t = t + 16;
+        }
+    }
+    mm_flush_run();
+    store64(st_pres + 8 * w, mm_pp - st_preg[w] + 1);
+    return 0;
+}
+
+// 0 done; 1 not done (nothing changed that st_compact does not redo).
+fn st_compact_par() -> u64 {
+    let nw = st_par_w;
+    if nw > ST_PAR_MAX {
+        nw = ST_PAR_MAX;
+    }
+    let split = st_par_split;
+    if split == 0 {
+        split = ST_PAR_SPLIT;
+    }
+    // the tasks
+    let nt = 0;
+    let i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
+        let k = load64(st_pcnt + 8 * i);
+        store64(a + ST_A_DIRTY, 0);
+        store64(a + ST_A_SNODE, 0);
+        if load64(a + ST_A_EXISTS) == 1 && k > 0 {
+            if k >= split {
+                nt = nt + 16;
+            } else {
+                nt = nt + 1;
+            }
+        }
+        i = i + 1;
+    }
+    // MAP_SHARED | MAP_ANONYMOUS
+    let tsz = 32 * nt + 8 * ST_PAR_MAX + 64;
+    st_tk = syscall6(9, 0, tsz, 3, 0x21, wsub(0, 1), 0);
+    if slt(st_tk, 0) == 1 {
+        return 1;
+    }
+    st_pres = st_tk + 32 * nt;
+    let w = 0;
+    while w < nw fuel ST_PAR_MAX {
+        st_pload[w] = 0;
+        w = w + 1;
+    }
+    // each task to the least loaded worker, in record order
+    st_tkn = 0;
+    i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
+        let k = load64(st_pcnt + 8 * i);
+        if load64(a + ST_A_EXISTS) == 1 && k > 0 {
+            let parts = 1;
+            if k >= split {
+                parts = 16;
+            }
+            let g = 0;
+            while g < parts fuel 16 {
+                let best = 0;
+                w = 1;
+                while w < nw fuel ST_PAR_MAX {
+                    if st_pload[w] < st_pload[best] {
+                        best = w;
+                    }
+                    w = w + 1;
+                }
+                st_pload[best] = st_pload[best] + k / parts + 1;
+                let e = st_tk + 32 * st_tkn;
+                store64(e, a);
+                if parts == 1 {
+                    store64(e + 8, 16);
+                } else {
+                    store64(e + 8, g);
+                }
+                store64(e + 16, best);
+                store64(e + 24, 0);
+                st_tkn = st_tkn + 1;
+                g = g + 1;
+            }
+        }
+        i = i + 1;
+    }
+    // the regions, at most MM_POOL in all
+    let tot = 0;
+    w = 0;
+    while w < nw fuel ST_PAR_MAX {
+        st_preg[w] = mm_pool + tot;
+        let len = (st_pload[w] * ST_PAR_BPS + 16777216) / 2097152 * 2097152;
+        st_plen[w] = len;
+        tot = tot + len;
+        w = w + 1;
+    }
+    if tot > MM_POOL {
+        syscall6(11, st_tk, tsz, 0, 0, 0, 0);
+        return 1;
+    }
+    // memfd_create, ftruncate, then mapped shared over the pool's start
+    let nm = st_tmp + 1536;
+    store64(nm, 0x6c6f6f706d6d6c74);
+    store64(nm + 8, 0);
+    let fd = syscall6(319, nm, 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        syscall6(11, st_tk, tsz, 0, 0, 0, 0);
+        return 1;
+    }
+    syscall6(77, fd, tot, 0, 0, 0, 0);
+    // MAP_SHARED | MAP_FIXED
+    syscall6(9, mm_pool, tot, 3, 0x11, fd, 0);
+    let ok = 1;
+    w = 0;
+    while w < nw fuel ST_PAR_MAX {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            st_par_work(w);
+            syscall6(231, 0, 0, 0, 0, 0, 0);
+        }
+        if slt(pid, 0) == 1 {
+            ok = 0;
+            st_ppid[w] = 0;
+        } else {
+            st_ppid[w] = pid;
+        }
+        w = w + 1;
+    }
+    let st = st_tmp + 1600;
+    w = 0;
+    while w < nw fuel ST_PAR_MAX {
+        if st_ppid[w] != 0 {
+            store64(st, 0);
+            while syscall6(61, st_ppid[w], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            if (load64(st) & 65535) != 0 || load64(st_pres + 8 * w) == 0 {
+                ok = 0;
+            }
+        }
+        w = w + 1;
+    }
+    // the same pages private again: MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE
+    syscall6(9, mm_pool, tot, 3, 0x4012, fd, 0);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    syscall6(28, mm_pool, tot, 14, 0, 0, 0);
+    if ok == 0 {
+        // the pool past tot is untouched; mm_reset in st_compact starts over
+        mm_hw = mm_pool + tot;
+        syscall6(11, st_tk, tsz, 0, 0, 0, 0);
+        return 1;
+    }
+    // the parent's allocations after the last region's used bytes
+    let gap = 0;
+    w = 0;
+    while w + 1 < nw fuel ST_PAR_MAX {
+        gap = gap + st_plen[w] - (load64(st_pres + 8 * w) - 1);
+        w = w + 1;
+    }
+    mm_pp = st_preg[nw - 1] + load64(st_pres + 8 * (nw - 1)) - 1;
+    mm_gap = gap;
+    if mm_hw < mm_pool + tot {
+        mm_hw = mm_pool + tot;
+    }
+    // every storage trie's root: a whole trie's, or a branch over 16 subtries
+    mm_flush_begin();
+    let t = 0;
+    while t < st_tkn fuel 1099511627776 {
+        let e = st_tk + 32 * t;
+        let a = load64(e);
+        if load64(e + 8) == 16 {
+            store64(a + ST_A_SNODE, load64(e + 24));
+            t = t + 1;
+        } else {
+            let all = 1;
+            let g = 0;
+            while g < 16 fuel 16 {
+                if load64(st_tk + 32 * (t + g) + 24) == 0 {
+                    all = 0;
+                }
+                g = g + 1;
+            }
+            if all == 1 {
+                let b = mm_node(MM_BRANCH);
+                g = 0;
+                while g < 16 fuel 16 {
+                    mm_set(b, MM_CH + g, load64(st_tk + 32 * (t + g) + 24));
+                    g = g + 1;
+                }
+                store64(a + ST_A_SNODE, b);
+            } else {
+                // a nibble with no slot: the whole trie here
+                store64(a + ST_A_SNODE, 0);
+                let s = load64(a + ST_A_SLOTS);
+                let n = 0;
+                while s != 0 fuel 1099511627776 {
+                    store64(st_srt + 8 * n, s);
+                    n = n + 1;
+                    s = load64(s + ST_S_NEXT);
+                }
+                st_put_slots(n);
+            }
+            mm_flush_add(load64(a + ST_A_SNODE));
+            t = t + 16;
+        }
+    }
+    mm_flush_run();
+    syscall6(11, st_tk, tsz, 0, 0, 0, 0);
+    st_tk = 0;
     return 0;
 }
 
@@ -1245,6 +1737,7 @@ fn st_load_done(number: u64) -> u64 {
     if st_pmode == 0 {
         st_compact();
     }
+    st_unshare_slab();
     st_root_ok = 0;
     return 0;
 }

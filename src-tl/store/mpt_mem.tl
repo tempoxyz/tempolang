@@ -39,11 +39,18 @@ var mm_pool: u64;
 var mm_pp: u64;
 var mm_root_node: u64;
 var mm_hw: u64;        // the highest pool address ever allocated (zero above)
+// The pool is mapped twice MM_POOL (MAP_NORESERVE: untouched pages cost
+// nothing) so a parallel build (store/state.tl st_compact_par) can leave
+// gaps between its workers' regions: mm_gap counts them, and the
+// compaction trigger (state_root) counts only the bytes in use.
+const MM_MAP = 17179869184;
+var mm_lim: u64;       // allocations stop here (a worker: its region's end)
+var mm_gap: u64;       // unused bytes below mm_pp (a parallel build's gaps)
 
 fn mm_alloc(n: u64) -> u64 {
     let p = mm_pp;
     let n8 = (n + 7) / 8 * 8;
-    if mm_pp + n8 > mm_pool + MM_POOL {
+    if mm_pp + n8 > mm_lim {
         exit(80);
     }
     mm_pp = mm_pp + n8;
@@ -56,10 +63,16 @@ fn mm_alloc(n: u64) -> u64 {
 // Startup only: maps the node pool once (a second call is a no-op).
 fn mm_init() -> u64 {
     if mm_pool == 0 {
-        mm_pool = mmap(MM_POOL);
+        // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
+        mm_pool = syscall6(9, 0, MM_MAP, 3, 0x4022, wsub(0, 1), 0);
+        if slt(mm_pool, 0) == 1 {
+            exit(80);
+        }
         // huge pages where the kernel has them (MADV_HUGEPAGE)
-        syscall6(28, mm_pool, MM_POOL, 14, 0, 0, 0);
+        syscall6(28, mm_pool, MM_MAP, 14, 0, 0, 0);
     }
+    mm_lim = mm_pool + MM_MAP;
+    mm_gap = 0;
     mm_pp = mm_pool;
     mm_root_node = 0;
     return 0;
@@ -70,6 +83,8 @@ fn mm_reset() -> u64 {
     if mm_pool == 0 {
         exit(81);
     }
+    mm_lim = mm_pool + MM_MAP;
+    mm_gap = 0;
     mm_pp = mm_pool;
     mm_root_node = 0;
     return 0;
