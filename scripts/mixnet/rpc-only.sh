@@ -6,7 +6,9 @@
 # it serves the JSON-RPC on its slot's HTTP port), waits until the tl
 # validator answers RPC and proposes, then runs scripts/mixnet/load.sh
 # against the tl validator's RPC alone (signed in tempolang, RATE tx/s for
-# SECS seconds, KEEP=1). The tl node gossips no transactions, so one can
+# SECS seconds, KEEP=1). The tl node gossips no transactions (TL_DEVP2P=0:
+# devp2p would share them with the tempo pools, scripts/mixnet/devp2p.sh
+# checks that), so one can
 # only be included in a block the tl validator proposes. After the load
 # (and up to WAIT seconds more) every transaction sent must have a receipt
 # with status 1 on a tempo validator's RPC, in a block whose digest the tl
@@ -26,7 +28,7 @@ set -u
 D=$(cd "$(dirname "$0")" && pwd)
 L=${1:?usage: rpc-only.sh <localnet dir> [seconds]}; SECS=${2:-60}
 export MIXNET=${MIXNET:-$(mktemp -d /tmp/rpc-only.XXXXXX)}
-export VALS=${VALS:-tempo tempo tempo tempo tempo tl} FOLS=${FOLS-} TL_HTTP=1
+export VALS=${VALS:-tempo tempo tempo tempo tempo tl} FOLS=${FOLS-} TL_HTTP=1 TL_DEVP2P=0
 RATE=${RATE:-10}; ACCOUNTS=${ACCOUNTS:-8}; WAIT=${WAIT:-90}
 W=$MIXNET/rpc-only; mkdir -p "$W"
 cleanup() { [ "${KEEP_NET:-0}" = 1 ] || RESET=1 sh "$D/down.sh" > /dev/null 2>&1; }
