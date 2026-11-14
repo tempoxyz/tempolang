@@ -783,7 +783,12 @@ without hints and that a flipped hint changes the block's verdict.
 STRIDE-th block and the first blocks of each fork, each imported alone with
 its prestate (`fetch.sh` PRE=1), gas, receipts and bloom compared, and its
 write set against the block's post-state diff (`fetch_state.sh` X/Y lines,
-`src-tl/node/writeset.awk`, which tests/node/paths also uses). Without it the node is stateless: each block's parent state is the sparse
+`src-tl/node/writeset.awk`, which tests/node/paths also uses); BLOCKS=<file>
+checks a listed set instead. Moderato so far: the full-state replay matched
+every block, root included, from genesis to 360000 (over 9M txs; the
+follower's RSS was 8.5 GB at about 375000, with 9.7M slots), and sample.sh
+matched 2596 blocks spread over 10007..44091122 and the T1..T13 activations
+(82,101 txs; 287,142 written slots and 77,518 accounts checked). Without it the node is stateless: each block's parent state is the sparse
 trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
