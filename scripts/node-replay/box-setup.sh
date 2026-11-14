@@ -13,7 +13,9 @@
 #    transactions into $D/tempo (tempo download --with-txs; about 5 minutes
 #    on a box) and starts tempo node --follow on it, serving eth and debug
 #    (debug_getRawBlock) on 127.0.0.1:8545: the replay's block source, with
-#    no rate limit (box-run.sh uses it when it answers). Its log is
+#    no rate limit (box-run.sh uses it when it answers), and eth over
+#    WebSocket on 127.0.0.1:8547 (scripts/node-rpc/bench.sh's newHeads
+#    delivery, its TWS). Its log is
 #    $D/node.log; $D/download.log times the download.
 # Then scripts/node-replay/box-run.sh replays or follows.
 # env: D (default /data), TEMPO_VERSION (default 1.18.3), NODE (default 0),
@@ -47,6 +49,6 @@ echo "download-start $(date +%s)" >> "$D/download.log"
 "$D/tempo-bin" download --chain mainnet --datadir "$D/tempo" -y >> "$D/download.log" 2>&1 || :
 echo "download-done $(date +%s)" >> "$D/download.log"
 nohup "$D/tempo-bin" node --chain mainnet --datadir "$D/tempo" --follow --http --http.addr 127.0.0.1 --http.port 8545 \
-  --http.api debug,eth --disable-discovery --max-outbound-peers 0 --max-inbound-peers 0 \
+  --http.api debug,eth --ws --ws.addr 127.0.0.1 --ws.port 8547 --ws.api eth --disable-discovery --max-outbound-peers 0 --max-inbound-peers 0 \
   --rpc.max-response-size 1000 --rpc.max-connections 2000 > "$D/node.log" 2>&1 &
-echo "tempo node started (pid $!), serving 127.0.0.1:8545"
+echo "tempo node started (pid $!), serving 127.0.0.1:8545 (ws 8547)"
