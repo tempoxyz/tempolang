@@ -738,7 +738,18 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
             pr_va[s] = pv[fa];
         }
     }
-    let rs = recover_sender(t, pr_from + s * 32);
+    // the sender: a worker's (rcw_worker ran recover_sender on the same
+    // bytes), else recovered here
+    let rs = 0;
+    let wk = rcw_state(s) == 1;
+    if wk {
+        rs = load64(rcw_res + 24);
+        mem_copy(pr_from + s * 32, rcw_res + 32, 20);
+        vt_n_rcw_hit = vt_n_rcw_hit + 1;
+    } else {
+        rs = recover_sender(t, pr_from + s * 32);
+    }
+    rcw_jp[s] = 0;
     if rs != IF_OK && rs != IF_UNAVAILABLE {
         mp_reject(s);                // no valid signature: never imports
         return 0;
@@ -749,13 +760,19 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         // sh_buf + 64) and its inner signature type
         let kc = 0;
         let ot = 0;
-        if ty == TX_TEMPO && sg_user != 0 {
+        if wk {
+            if load8(rcw_res + 56) == 1 {
+                mem_copy(pr_kid + s * 32, rcw_res + 64, 20);
+                kc = 1;
+                ot = load8(rcw_res + 57);
+            }
+        } else if ty == TX_TEMPO && sg_user != 0 {
             mem_copy(pr_kid + s * 32, sh_buf + 64, 20);
             kc = 1;
             ot = sg_prim;
-            if ot == SG_CONFIG {
-                ot = 3;
-            }
+        }
+        if kc == 1 && ot == SG_CONFIG {
+            ot = 3;
         }
         let nf = 1;
         if ty == TX_LEGACY {
@@ -1459,6 +1476,223 @@ fn pr_try(s: u64) -> u64 {
     return 1;
 }
 
+// --- sender recovery workers -------------------------------------------------
+// Classification's cost is the sender's recovery (secp256k1, 55 us a
+// transaction): on one core with the build, the verification of peers'
+// blocks and the network, a validator classified a few thousand arrivals a
+// second, so at 6,000 tx/s builds found their entries unclassified and the
+// selection spent its whole budget recovering senders. rcw_start forks
+// rcw_n worker processes that share one anonymous mapping with the
+// validator: a ring of RCW_N jobs of RCW_SZ bytes. rcw_dispatch copies each
+// new mempool entry (up to RCW_PAY bytes) into the next job; worker w takes
+// the jobs at positions w, w + rcw_n, ... in order, decodes the transaction
+// and recovers its sender with the same code pr_classify runs
+// (recover_sender: what it returns is a function of the bytes alone), and
+// pr_classify takes the result instead of recovering again when the job
+// holds the entry's hash. A job is reused only once its worker is done
+// with it; with no free job the entry is classified here as before.
+// Job layout: 0 posted (position + 1), 8 done (position + 1), 16 length,
+// 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
+// inner signature type, 64 access key id (20), 96 hash (32), 128 bytes.
+const RCW_N = 16384;
+const RCW_SZ = 1024;
+const RCW_HDR = 128;
+const RCW_PAY = 896;               // RCW_SZ - RCW_HDR
+const RCW_MAXW = 16;
+const RCW_WAIT_MS = 100;           // a job older than this is not waited for
+var rcw_n: u64;                    // workers (0: none)
+var rcw_base: u64;                 // the shared ring
+var rcw_post: u64;                 // next position to post at
+var rcw_q: u64;                    // mempool ring position dispatched up to
+var rcw_jp: [u64; MP_N];           // entry: its job's position + 1, 0 none
+var rcw_ts: u64;                   // nanosleep's timespec
+var vt_n_rcw_post: u64;            // jobs posted
+var vt_n_rcw_hit: u64;             // classifications that took a worker's sender
+var vt_n_rcw_full: u64;            // entries not posted: no free job
+var vt_n_sel_wait: u64;           // selections that left recent arrivals to the workers
+
+fn rcw_job(p: u64) -> u64 {
+    return rcw_base + (p % RCW_N) * RCW_SZ;
+}
+
+// Worker w: runs the jobs of its positions until the validator exits.
+fn rcw_worker(w: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);          // PR_SET_PDEATHSIG, SIGKILL
+    if imp_p_hash == 0 {
+        imp_p_hash = arena_alloc(32);         // forked before imp_init
+    }
+    let p = w;
+    let idle = 0;
+    while 1 fuel 1000000000000 {
+        let j = rcw_job(p);
+        if load64(j) != p + 1 {
+            idle = idle + 1;
+            if idle % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) == 1 {
+                syscall6(60, 0, 0, 0, 0, 0, 0);
+            }
+            store64(rcw_ts, 0);
+            store64(rcw_ts + 8, 200000);       // 0.2 ms
+            syscall6(35, rcw_ts, 0, 0, 0, 0, 0);
+            continue;
+        }
+        idle = 0;
+        let len = load64(j + 16);
+        mp_raw[0] = j + RCW_HDR;
+        mp_len[0] = len;
+        let keep = pr_sel[0];
+        let keepn = pr_nsel;
+        pr_sel[0] = 0;
+        pr_nsel = 1;
+        let bl = pr_block(0, 0, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+        pr_nsel = keepn;
+        pr_sel[0] = keep;
+        let rc = 2;
+        store8(j + 56, 0);
+        store8(j + 57, 0);
+        if vt_decode(pr_buf, bl) == 0 {
+            let txs = fld(0, B_TXS);
+            if pl[txs] == 1 {
+                let t = pv[txs];
+                rc = recover_sender(t, j + 32);
+                if po[t] == TX_TEMPO && rc == IF_OK && sg_user != 0 {
+                    store8(j + 56, 1);
+                    store8(j + 57, sg_prim);
+                    mem_copy(j + 64, sh_buf + 64, 20);
+                }
+            }
+        }
+        store64(j + 24, rc);
+        store64(j + 8, p + 1);
+        p = p + rcw_n;
+    }
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Forks n workers (at most RCW_MAXW) over a fresh shared ring: n started.
+fn rcw_start(n: u64) -> u64 {
+    if n == 0 || rcw_n != 0 {
+        return 0;
+    }
+    if n > RCW_MAXW {
+        n = RCW_MAXW;
+    }
+    pr_init();
+    let b = syscall6(9, 0, RCW_N * RCW_SZ, 3, 0x21, 18446744073709551615, 0);
+    if b > 18446744073709547520 {
+        return 0;                    // mmap failed: classify here
+    }
+    rcw_base = b;
+    rcw_ts = arena_alloc(16);
+    rcw_n = n;
+    let i = 0;
+    while i < n fuel RCW_MAXW {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            rcw_worker(i);
+        }
+        if pid > 18446744073709547520 {
+            // a worker that did not start leaves its positions unserved:
+            // the validator classifies them itself after RCW_WAIT_MS
+            rcw_n = i;
+            if i == 0 {
+                rcw_base = 0;
+            }
+            return i;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// Posts the mempool's new entries to the workers.
+fn rcw_dispatch() -> u64 {
+    if rcw_n == 0 {
+        return 0;
+    }
+    let q = rcw_q;
+    if q < mp_head {
+        q = mp_head;
+    }
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY {
+            let p = rcw_post;
+            let j = rcw_job(p);
+            if p >= RCW_N && load64(j + 8) != p - RCW_N + 1 {
+                vt_n_rcw_full = vt_n_rcw_full + 1;
+                break;                   // its worker is a ring behind
+            }
+            mem_copy(j + RCW_HDR, mp_raw[s], mp_len[s]);
+            store64(j + 16, mp_len[s]);
+            mem_copy(j + 96, mp_h + s * 32, 32);
+            store64(j, p + 1);
+            rcw_jp[s] = p + 1;
+            rcw_post = p + 1;
+            vt_n_rcw_post = vt_n_rcw_post + 1;
+        }
+        q = q + 1;
+    }
+    rcw_q = q;
+    return 0;
+}
+
+// Waits (at most 5 s) until the workers finished every job posted: for
+// drivers whose proposals must come out the same with workers.
+fn rcw_drain() -> u64 {
+    if rcw_n == 0 || rcw_post == 0 {
+        return 1;
+    }
+    let t0 = imp_now_ms();
+    let w = 0;
+    while w < rcw_n && w < rcw_post fuel RCW_MAXW {
+        let p = rcw_post - 1 - w;
+        while load64(rcw_job(p) + 8) != p + 1 fuel 100000000 {
+            if imp_now_ms() > t0 + 5000 {
+                return 0;
+            }
+            store64(rcw_ts, 0);
+            store64(rcw_ts + 8, 50000);
+            syscall6(35, rcw_ts, 0, 0, 0, 0, 0);
+        }
+        w = w + 1;
+    }
+    return 1;
+}
+
+// Entry s's job: 0 none (or another entry's by now), 1 done (rcw_res its
+// job), 2 still with its worker.
+var rcw_res: u64;
+fn rcw_state(s: u64) -> u64 {
+    let jp = rcw_jp[s];
+    if rcw_n == 0 || jp == 0 {
+        return 0;
+    }
+    let p = jp - 1;
+    if p + RCW_N < rcw_post {
+        return 0;
+    }
+    let j = rcw_job(p);
+    if load64(j) != jp || mem_eq(j + 96, mp_h + s * 32, 32) == 0 {
+        return 0;
+    }
+    if load64(j + 8) != jp {
+        return 2;
+    }
+    rcw_res = j;
+    return 1;
+}
+
+// 1 when entry s waits on a worker that should finish soon: the
+// classification passes stop there rather than recover it themselves.
+fn rcw_pending(s: u64, now: u64) -> u64 {
+    if mp_st[s] != MP_NEW || rcw_state(s) != 2 {
+        return 0;
+    }
+    return now < mp_t[s] + RCW_WAIT_MS;
+}
+
+
 // Picks the block's transactions from the mempool into pr_sel.
 // Classifies (decodes, recovers the sender of, pr_classify) the entries
 // that arrived since the last call, in arrival order, for up to max_ms: the
@@ -1483,8 +1717,12 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
         q = mp_head;
     }
     let n = 0;
+    rcw_dispatch();
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
+        if rcw_pending(s, t0) == 1 {
+            break;                   // its worker is on it
+        }
         if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
             pr_classify(s, ts_ms, 0, hf);
             n = n + 1;
@@ -1561,8 +1799,15 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         q = mp_head;
     }
     let nc = 0;
+    rcw_dispatch();
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
+        if rcw_pending(s, st0) == 1 {
+            // arrived in the last RCW_WAIT_MS and its worker is on it: it
+            // and what arrived after it wait for the next block
+            vt_n_sel_wait = vt_n_sel_wait + 1;
+            break;
+        }
         q = q + 1;
         if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
             pr_classify(s, ts_ms, view, hf);

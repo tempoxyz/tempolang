@@ -158,6 +158,12 @@ const VG_IDLE_PRE_MS = 10;
 var vg_idle_t: u64;
 // The selection's own budget (node/propose.tl vt_sel_ms).
 const VG_SEL_MS = 100;
+// Sender recovery workers (propose.tl rcw_start): the node input's
+// "W <n>" line, 0 for none.
+const VG_RECW = 2;
+var vg_recw: u64;
+var vg_m_rw: [u8; 24] = "recovery workers ";
+var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
@@ -297,6 +303,14 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_sel_cap);
         na_eput(47);
         na_enum(vt_n_sel_slow);
+        na_eputs(bufaddr(vg_m_rws));
+        na_enum(vt_n_rcw_post);
+        na_eput(47);
+        na_enum(vt_n_rcw_hit);
+        na_eput(47);
+        na_enum(vt_n_rcw_full);
+        na_eput(47);
+        na_enum(vt_n_sel_wait);
     }
     na_eput(10);
     na_eflush();
@@ -428,6 +442,7 @@ fn node_start(gen: u64) -> u64 {
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
     read_in();
+    vg_recw = VG_RECW;
     let chain = 4217;
     let inited = 0;
     let num = 0;
@@ -441,6 +456,8 @@ fn node_start(gen: u64) -> u64 {
             chain = get_dec();
         } else if tag == 'M' {
             vg_mempool_open();
+        } else if tag == 'W' {
+            vg_recw = get_dec();
         } else if tag == 'G' {
             vg_gossip_line();
         } else if tag == 'D' {
@@ -553,6 +570,15 @@ fn node_start(gen: u64) -> u64 {
     }
     if dw_cfg == 1 {
         dw_start(gen, chain);
+    }
+    if mp_fd != 0 || vr_on == 1 {
+        // sender recovery workers for the mempool (propose.tl rcw_start)
+        flush();
+        let nw = rcw_start(vg_recw);
+        vg_puts(bufaddr(vg_m_node));
+        vg_puts(bufaddr(vg_m_rw));
+        put_num(nw);
+        put(10);
     }
     flush();
     vg_inrun = 1;
@@ -715,6 +741,7 @@ fn node_idle(now: u64) -> u64 {
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t + VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
+        rcw_dispatch();
         if pr_ready == 1 {
             pr_preclassify(now, VG_IDLE_PRE_MS);
         }
