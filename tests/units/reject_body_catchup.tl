@@ -35,3 +35,4 @@ fn main() -> u64 {
     rv_sy_resp(1, 0, 0);
     return rv_sy_done(1) - 1;
 }
+@legacy;

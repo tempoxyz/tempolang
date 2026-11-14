@@ -22,3 +22,4 @@ fn hd_fee_post(refund: AmountW, tok: Addr20, payer: Addr20, price: PriceW) -> u6
 fn main() -> u64 {
     return hd_fee_post(64, 128, 192, 256);
 }
+@legacy;

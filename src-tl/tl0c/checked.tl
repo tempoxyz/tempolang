@@ -97,6 +97,9 @@ fn sf_is_checked(i: u64) -> u64 {
 
 // The passes over checked functions after safety.tl's (one call each).
 fn sf_passes() -> u64 {
+    // units and sealed types (tl0c/units.tl): in every function, reported
+    // through sf_viol in the checked ones
+    un_check();
     return 0;
 }
 

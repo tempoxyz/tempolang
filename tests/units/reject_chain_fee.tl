@@ -33,3 +33,4 @@ fn main() -> u64 {
     tz_apply(c, 1, 21000);
     return zone_pre(1, 21000);
 }
+@legacy;
