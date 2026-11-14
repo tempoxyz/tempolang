@@ -66,7 +66,8 @@
 // instead of the genesis, checks its state root (snapshot_root=ok|bad,
 // exit 9 on bad) and links the next R line to its block.
 // Every SUMMARY_EVERY blocks and at EOF a summary line gives the counts,
-// blocks/s over wall time and the mean import time and lag, then fin_bad,
+// blocks/s over wall time and the mean import time and lag (in replay mode
+// over one block in TIME_EVERY), then fin_bad,
 // fin_na, the mean and largest certificate verification time (fin_us_avg,
 // fin_us_max; included in us=), fin_desc (finalized through a descendant)
 // and fin_pend (held now), the payment lane classification of every
@@ -106,6 +107,8 @@ var t_first: u64;
 var t_last: u64;
 var sum_us: u64;
 var sum_lag: u64;
+var n_timed: u64;      // blocks whose import was timed (sum_us, sum_lag)
+const TIME_EVERY = 64;
 var b_first: u64;
 var b_last: u64;
 var pa: u64;
@@ -306,13 +309,16 @@ fn summary() -> u64 {
     kv(34, n_gap);
     kv(39, n_txs);
     kv(44, n_fin_ok);
+    if quiet == 1 && n_blocks > 0 {
+        t_last = fol_now_us();
+    }
     kv(35, (t_last - t_first) / 1000);
     if n_blocks > 1 && t_last > t_first {
         kv(36, (n_blocks - 1) * 100000000 / (t_last - t_first));
     }
     if n_blocks > 0 {
-        kv(37, sum_us / n_blocks);
-        kv(38, sum_lag / n_blocks);
+        kv(37, sum_us / (n_timed + (n_timed == 0)));
+        kv(38, sum_lag / (n_timed + (n_timed == 0)));
     }
     kv(45, n_fin_bad);
     kv(46, n_fin_na);
@@ -579,7 +585,13 @@ fn root_settle(num: u64) -> u64 {
 }
 
 fn do_block(num: u64, rawlen: u64) -> u64 {
-    let t0 = fol_now_us();
+    // replay mode times one block in TIME_EVERY (two clock syscalls each)
+    let timed = quiet == 0 || n_blocks % TIME_EVERY == 0;
+    let t0 = 0;
+    if timed {
+        t0 = fol_now_us();
+    }
+    let sealed = 0;
     rep_unlink = 0;
     rep_drop_n = 0;
     pn = 1;
@@ -594,6 +606,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if e == 0 && rd_end == raw + rawlen {
             num = imp_u(fld(0, 0), I_NUMBER);
             imp_seal(0);
+            sealed = 1;
             mem_copy(bh, imp_hash, 32);
         }
     }
@@ -625,7 +638,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     let inner = imp_inner(hdr);
     let ntx = pl[fld(0, B_TXS)];
     n_txs = n_txs + ntx;
-    imp_seal(0);
+    if sealed == 0 {
+        imp_seal(0);
+    }
     let hash_ok = mem_eq(imp_hash, bh, 32);
     n_hash_ok = n_hash_ok + hash_ok;
     if imp_u(hdr, I_NUMBER) == 0 {
@@ -810,15 +825,19 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     imp_advance(0);
     fol_ring_save();
-    let t1 = fol_now_us();
-    t_last = t1;
-    sum_us = sum_us + (t1 - t0);
-    let bms = imp_ms(hdr);
+    let t1 = 0;
     let lag = 0;
-    if t1 / 1000 > bms {
-        lag = t1 / 1000 - bms;
+    if timed {
+        t1 = fol_now_us();
+        t_last = t1;
+        sum_us = sum_us + (t1 - t0);
+        let bms = imp_ms(hdr);
+        if t1 / 1000 > bms {
+            lag = t1 / 1000 - bms;
+        }
+        sum_lag = sum_lag + lag;
+        n_timed = n_timed + 1;
     }
-    sum_lag = sum_lag + lag;
     if n_out + 4096 > OUT_CAP {
         // room for the whole line
         flush();
