@@ -35,6 +35,9 @@ const MAX_INVS = 4096;
 const MAX_ALL_PARAMS = 49152;
 const MAX_ALL_LOCALS = 32768;
 const MAX_EXPRS = 65536;
+// Deeper + - * / trees are a limit error: the checker walks them by
+// recursion, which would reach the call depth's trap.
+const MAX_EDEPTH = 256;
 const MAX_STMTS = 65536;
 const MAX_ATOMS = 65536;
 const NIL = 4294967295;
@@ -232,6 +235,8 @@ var ek: [u64; MAX_EXPRS];
 var e_a: [u64; MAX_EXPRS];
 var e_b: [u64; MAX_EXPRS];
 var e_c: [u64; MAX_EXPRS];
+// The depth of each expression's tree (0 for a leaf), at most MAX_EDEPTH.
+var e_dep: [u64; MAX_EXPRS];
 var n_exprs: u64;
 
 var mk0: u64;
@@ -536,8 +541,24 @@ fn add_expr(kind: u64, a: u64, b: u64, c: u64) -> u64 {
     e_a[n_exprs] = a;
     e_b[n_exprs] = b;
     e_c[n_exprs] = c;
+    e_dep[n_exprs] = 0;
     n_exprs = n_exprs + 1;
     return n_exprs - 1;
+}
+
+// The binary expression kind over l and r (expr and factor), one deeper
+// than the deeper of them.
+fn add_bin(kind: u64, l: u64, r: u64) -> u64 {
+    let n = add_expr(kind, l, r, 0);
+    let dep = e_dep[l];
+    if e_dep[r] > dep {
+        dep = e_dep[r];
+    }
+    if dep >= MAX_EDEPTH {
+        fail(K_LIMIT, tk_line[pos]);
+    }
+    e_dep[n] = dep + 1;
+    return n;
 }
 
 fn add_atom(kind: u64, x: u64, y: u64, z: u64) -> u64 {
@@ -1702,7 +1723,7 @@ fn expr() -> u64 {
         }
         pos = pos + 1;
         let r = factor();
-        l = add_expr(kind, l, r, 0);
+        l = add_bin(kind, l, r);
     }
     return l;
 }
@@ -1723,10 +1744,10 @@ fn factor() -> u64 {
         pos = pos + 1;
         if in_op && !scale_operand(pos) {
             let r = term();
-            l = add_expr(kind + 2, l, r, 0);
+            l = add_bin(kind + 2, l, r);
         } else {
             let r = scale_const();
-            l = add_expr(kind, l, r, 0);
+            l = add_bin(kind, l, r);
         }
     }
     return l;

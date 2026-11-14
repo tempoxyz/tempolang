@@ -39,6 +39,16 @@
 //   fuzz_tlc lstress DIR SEED N TLC
 //       ledger with tg_stress (long ops, deep terms and if / else chains,
 //       edge constants); fuzz_tlc lsgen SEED prints one.
+//   fuzz_tlc deep DIR SEED N TLC
+//       Programs nested past what a recursive descent follows, 1 to
+//       100000 levels, in one of 20 shapes. 14 tl0 shapes (parentheses,
+//       unary !, sums, nested calls, a const, array types, conditions,
+//       indexes, &&, if, while, blocks with lets, else if chains, @total)
+//       go to TLC build0: it exits 0 or 1, never on a signal (tl0c's error
+//       48 past its depth), compiles every one up to 512 levels, and what
+//       it compiles exits 1 (0 for an odd run of !). 6 ledger shapes (sums,
+//       products, parentheses either side, else if chains, nested ifs) go
+//       to TLC check: exit 0 or 1, never a signal.
 //   fuzz_tlc ledger DIR SEED N TLC
 //       Each ledger program goes to TLC check (exit 0 or 1, never a signal);
 //       one it accepts runs TLC dst from seed SEED + i, 2 seeds of 2000 ops
@@ -753,6 +763,144 @@ fn tf_reduce() -> u64 {
     return 0;
 }
 
+// ---- deep ----
+// Each shape is 5 parts ended by '|': a prefix, a part repeated d times, a
+// middle, a part repeated d times and a suffix.
+var df_txt: [u8; 4096] = "fn main() -> u64 { return |(|1|)|; }\n|fn main() -> u64 { return |!|1||; }\n|fn main() -> u64 { return |(|1| + 0)|; }\n|fn id(a: u64) -> u64 { return a; }\nfn main() -> u64 { return |id(|1|)|; }\n|const C = |(|1|)|;\nfn main() -> u64 { return C; }\n|var g: |[|u64|; 1]|;\nfn main() -> u64 { return 1; }\n|fn main() -> u64 { let x = 1;\nif |(|x == 1|)| { x = 2; }\nreturn x - 1; }\n|var a: [u64; 4];\nfn main() -> u64 { return 1 + |a[|0|]|; }\n|fn main() -> u64 { let x = 1;\nif |(x == 1 && |x == 1|)| { x = 2; }\nreturn x - 1; }\n|fn main() -> u64 { let x = 0;\n|if x == 0 { |x = 1;\n|} |return x; }\n|fn main() -> u64 { let x = 0;\n|while x < 1 fuel 2 { |x = x + 1;\n|} |return x; }\n|fn main() -> u64 { let x = 0;\n|if x == 0 { let y = 1; |x = y;\n|} |return x; }\n|fn main() -> u64 { let x = 3;\nif x == 0 { x = 1; }| else if x == 0 { x = 2; }|||\nreturn 1; }\n|@total\nfn main() -> u64 { return |(|1|)|; }\n|ledger fz;\nstate m: map[address] u256;\nstate s0: u256;\ninvariant i0: sum(m) == s0;\nop o0(p: address, a: u64) {\n    require a| + a||| >= 0 else E0;\n}\n|ledger fz;\nstate m: map[address] u256;\nstate s0: u256;\ninvariant i0: sum(m) == s0;\nop o0(p: address, a: u64) {\n    require |(|a| + 1)| >= 0 else E0;\n}\n|ledger fz;\nstate m: map[address] u256;\nstate s0: u256;\ninvariant i0: sum(m) == s0;\nop o0(p: address, a: u64) {\n    require |a + (|a|)| >= 0 else E0;\n}\n|ledger fz;\nstate m: map[address] u256;\nstate s0: u256;\ninvariant i0: sum(m) == s0;\nop o0(p: address, a: u64) {\n    if a == 0 { s0 = s0; }| else if a == 1 { s0 = s0; }|||\n}\n|ledger fz;\nstate m: map[address] u256;\nstate s0: u256;\ninvariant i0: sum(m) == s0;\nop o0(p: address, a: u64) {\n|    if a > 0 {\n|    s0 = s0;\n|    }\n|}\n|ledger fz;\nstate m: map[address] u256;\nstate s0: u256;\ninvariant i0: sum(m) == s0;\nop o0(p: address, a: u64) {\n    require a| * a||| >= 0 else E0;\n}\n|";
+// Shapes 0 to 13 are tl0 for tlc build0, 14 to 19 ledger for tlc check.
+const DF_TL0 = 14;
+const DF_SHAPES = 20;
+var df_s: [u64; 128];
+var df_e: [u64; 128];
+
+fn df_init() -> u64 {
+    let i = 0;
+    let k = 0;
+    let st = 0;
+    while df_txt[i] != 0 fuel 4096 {
+        if df_txt[i] == '|' {
+            df_s[k] = st;
+            df_e[k] = i;
+            k = k + 1;
+            st = i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn df_len(k: u64) -> u64 {
+    return df_e[k] - df_s[k];
+}
+
+// Part k of df_txt onto the program.
+fn df_put(k: u64) -> u64 {
+    let i = df_s[k];
+    while i < df_e[k] fuel 4096 {
+        tg_p[tg_pn] = df_txt[i];
+        tg_pn = tg_pn + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Program SEED: shape SEED % DF_SHAPES, nested d deep, a quarter of them
+// under 64 and the rest up to 4000, 16000 or 100000 (cut to fit TG_PCAP).
+// Returns d.
+fn df_program(seed: u64) -> u64 {
+    tg_rs = seed;
+    tg_pn = 0;
+    let r = tg_below(4);
+    let d = tg_below(64) + 1;
+    if r == 1 {
+        d = tg_below(4000) + 1;
+    } else if r == 2 {
+        d = tg_below(16000) + 1;
+    } else if r == 3 {
+        d = tg_below(100000) + 1;
+    }
+    let b = seed % DF_SHAPES * 5;
+    let per = df_len(b + 1) + df_len(b + 3);
+    let fixed = df_len(b) + df_len(b + 2) + df_len(b + 4);
+    if fixed + d * per + 1 > TG_PCAP {
+        d = (TG_PCAP - fixed - 1) / per;
+    }
+    df_put(b);
+    let i = 0;
+    while i < d fuel 100001 {
+        df_put(b + 1);
+        i = i + 1;
+    }
+    df_put(b + 2);
+    i = 0;
+    while i < d fuel 100001 {
+        df_put(b + 3);
+        i = i + 1;
+    }
+    df_put(b + 4);
+    return d;
+}
+
+fn df_run() -> u64 {
+    tf_dir = sys_argv(2);
+    tf_dn = sys_n;
+    let seed = tf_num(sys_argv(3));
+    let n = tf_num(sys_argv(4));
+    tf_paths();
+    df_init();
+    let tlc = sys_argv(5);
+    let compiled = 0;
+    let rejected = 0;
+    let i = 0;
+    while i < n fuel 100000000 {
+        let s = seed + i;
+        let d = df_program(s);
+        tf_write_prog();
+        if s % DF_SHAPES >= DF_TL0 {
+            let av = arena_alloc(32);
+            store64(av, tlc);
+            store64(av + 8, bufaddr(tf_check));
+            store64(av + 16, tf_ptl);
+            store64(av + 24, 0);
+            let cs = tf_spawn(av, tf_null, tf_pout, tf_perr, 120);
+            if cs == 0 {
+                compiled = compiled + 1;
+            } else if cs == 1 {
+                rejected = rejected + 1;
+            } else {
+                tf_keep(s, M_CKSTATUS, cs);
+            }
+            i = i + 1;
+            continue;
+        }
+        let st = tf_compile(tlc, 0);
+        if st == 1 && d > 512 {
+            rejected = rejected + 1;
+        } else if st == 0 {
+            compiled = compiled + 1;
+            let want = 1;
+            if s % DF_SHAPES == 1 && d % 2 == 1 {
+                want = 0;
+            }
+            let av = tf_av2(tf_bin[0], 0);
+            let rs = tf_spawn(av, tf_null, tf_pout, tf_perr, 20);
+            if rs != want {
+                tf_keep(s, M_RSTATUS, rs);
+            }
+        } else {
+            tf_keep(s, M_CSTATUS, st);
+        }
+        i = i + 1;
+    }
+    tf_count(M_PROGRAMS, n);
+    tf_count(M_COMPILED, compiled);
+    tf_count(M_REJECTED, rejected);
+    tf_count(M_FAIL, tf_fail);
+    put(10);
+    flush();
+    return tf_fail != 0;
+}
+
 fn main() -> u64 {
     tf_init_msg();
     if argc() < 3 {
@@ -795,6 +943,12 @@ fn main() -> u64 {
             exit(2);
         }
         return tf_run(0);
+    }
+    if c == 'd' {
+        if argc() < 6 {
+            exit(2);
+        }
+        return df_run();
     }
     if c == 'g' && load8(m + 1) == 'e' {
         return tf_gen(tf_num(sys_argv(2)));

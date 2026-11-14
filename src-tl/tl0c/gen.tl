@@ -1951,6 +1951,7 @@ fn t0_rot_at(min: u64) -> u64 {
 // Precedence climbing (levels shifted by one: gen_expr(1) is stage0's
 // expr(0)); a lazy result.
 fn gen_expr(min: u64) -> u64 {
+    t0_deep();
     // The left of && holds while its right runs: the bounds its conjuncts
     // give (t0_cond_marks) last until a || or the end, and so do bounds
     // learned in a right operand (it may not run).
@@ -2111,6 +2112,7 @@ fn gen_expr(min: u64) -> u64 {
 
 // "!" unary, a number, ( expr ), a call or a name, then postfix [i] and .f.
 fn gen_unary() -> u64 {
+    t0_deep();
     if eat_p(P_BANG) {
         gen_value(gen_unary());
         asm_not();
@@ -2999,6 +3001,7 @@ fn gen_block() -> u64 {
 
 // After "if": cond, block, then else block or else if.
 fn gen_if() -> u64 {
+    t0_deep();
     let f = asm_label();
     let end = asm_label();
     let c0 = tp;
@@ -3045,6 +3048,7 @@ fn gen_if() -> u64 {
 
 // After "while": cond "fuel" (number | const) block.
 fn gen_while() -> u64 {
+    t0_deep();
     let j = tp;
     while !(tok_kind[j] == TK_IDENT && tok_val[j] == S_FUEL) fuel MAX_TOK {
         if tok_kind[j] == TK_EOF {
