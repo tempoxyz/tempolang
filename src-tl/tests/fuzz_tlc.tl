@@ -192,9 +192,14 @@ fn tf_paths() -> u64 {
     return 0;
 }
 
+// 1 when a signal ended tf_spawn's last child: its status is then 128 +
+// the signal, while an exit status of 129 to 255 (exit(641) is 129) is a
+// plain exit.
+var tf_sig: u64;
+
 // Spawn argv av with stdin from path ip, stdout to op (created 0755),
 // stderr to ep, killed by SIGALRM after secs; its status (128 + signal
-// when a signal ended it).
+// when a signal ended it, with tf_sig set).
 fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
     flush();
     let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
@@ -216,7 +221,15 @@ fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
         syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
         exit(127);
     }
-    return sys_wait(pid);
+    let st = arena_alloc(8);
+    while syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+    }
+    let s = load64(st) & 65535;
+    tf_sig = (s & 127) != 0;
+    if tf_sig == 0 {
+        return (s >> 8) & 255;
+    }
+    return 128 + (s & 127);
 }
 
 fn tf_av2(a: u64, b: u64) -> u64 {
@@ -542,9 +555,9 @@ fn tf_garble_run() -> u64 {
                 compiled = compiled + 1;
                 let av = tf_av2(tf_bin[0], 0);
                 let rs = tf_spawn(av, tf_null, tf_pout, tf_perr, 5);
-                if rs == 142 {
+                if tf_sig == 1 && rs == 142 {
                     timeouts = timeouts + 1;
-                } else if rs > 128 && rs != 132 {
+                } else if tf_sig == 1 && rs != 132 {
                     tf_keep(seed + i, M_RSTATUS, rs);
                 }
             } else if st >= 128 {

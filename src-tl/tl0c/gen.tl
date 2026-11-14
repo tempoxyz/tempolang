@@ -2777,6 +2777,11 @@ fn gen_while() -> u64 {
     // What the loop assigns loses its bound for the whole loop; the
     // condition's bounds hold in the body; all undone after it.
     let c0 = tp;
+    // The body is a block: t0_block_end scans from its "{" (from anything
+    // else it would meet the function's "}" at depth 0).
+    if !(tok_kind[j + 2] == TK_P && tok_val[j + 2] == P_LB) {
+        t0_fail(10);
+    }
     t0_bm_loop(c0, t0_block_end(j + 2));
     let s0 = bm_n;
     asm_bind(head);

@@ -7,6 +7,11 @@ total $B 0x707a0000 200 $B/tlc
 # Garbled sources: tlc exits 0 or 1 (never a signal or a hang), and what it
 # compiles exits or traps (never another signal).
 garble $B 0x9a7b0000 300 $B/tlc
+# Two garbled programs of the 10x heavy run: a while body that is not a
+# block (tlc once trapped on it), and a build that exits 641 (status 129,
+# a plain exit, not a signal).
+garble $B 2591843346 1 $B/tlc
+garble $B 2591848656 1 $B/tlc
 # Ledger programs: tlc check never dies on a signal; what it accepts runs
 # the same in the interpreter and native code (tlc dst, modes 0 to 3).
 ledger $B 0x1ed90000 150 $B/tlc
