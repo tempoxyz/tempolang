@@ -2182,7 +2182,11 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
         } else {
             fr = dx_place_inner_flip(o, b2, b2 + 32);
         }
-        if fr == NP_OOG || fr == NP_UNS {
+        // system errors propagate only from T1A: before it the internal
+        // place_flip's OutOfGas is swallowed like a business error (its
+        // checkpoint reverted; the failed charge spent nothing, as
+        // deduct_gas) and the fill goes on
+        if fr == NP_UNS || (fr == NP_OOG && gas_tempo >= TEMPO_T1A) {
             return fr;
         }
         if fr != NP_OK {
@@ -2318,7 +2322,9 @@ fn dx_place_inner_flip(o: u64, base20: u64, quote20: u64) -> u64 {
     dx_book_key(key, base20, q);
     let snap = jr_n;
     r = dx_place_inner(o + 64, base20, q, key, o + 128, load64(o + 8) == 0, load64(o + 32), 1, load64(o + 16), 1);
-    if r != NP_OK {
+    // place_flip's checkpoint (StorageCtx::checkpoint) is a no-op before
+    // T1C: a failure that fill_order swallows keeps the writes made so far
+    if r != NP_OK && gas_tempo >= TEMPO_T1C {
         jr_revert(snap);
     }
     return r;

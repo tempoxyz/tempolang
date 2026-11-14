@@ -1039,7 +1039,9 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
 // payer's sender authorization (T8+; transfer authorization to the fee
 // manager before), and paused. handler.tl's hd_fee_pre calls this before
 // it moves the fee (its own balance and keychain reads warm their slots).
-// Unmetered: the gas counter is swapped for an unlimited one.
+// Unmetered: the gas counter is swapped for an unlimited one. Returns 0, or
+// 1 when the fee token's policy forbids the payer (the transaction is
+// invalid), or 2 when tl cannot model the policy lookup.
 fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
     np_init();
     let saved = cf_gas;
@@ -1048,12 +1050,31 @@ fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
     let v = np_pb(63);
     hd_map(k, coinbase20, 20, 0);
     np_sload(hd_a_fm, k, v);
+    let forbid = 0;
     if np_is_tip20(tok20) {
-        np_policy_id(tok20);
+        // ensure_authorized_as(payer, sender) from T8, else
+        // ensure_transfer_authorized(payer, fee manager) (T2+: the recipient
+        // check is skipped once the sender fails): PolicyForbids or a policy
+        // lookup error makes the transaction invalid (1); 2 when tl cannot
+        // model the lookup (NP_UNS).
+        let r = np_policy_id(tok20);
         let pid = np_pid;
-        np_auth_as(pid, payer20, NP_ROLE_SENDER);
-        if gas_tempo < TEMPO_T8 && (gas_tempo < TEMPO_T2 || np_flag == 1) {
-            np_auth_as(pid, hd_a_fm, NP_ROLE_RECIPIENT);
+        if r == NP_OK {
+            r = np_auth_as(pid, payer20, NP_ROLE_SENDER);
+        }
+        if r == NP_OK && np_flag == 0 {
+            forbid = 1;
+        }
+        if r == NP_OK && gas_tempo < TEMPO_T8 && (gas_tempo < TEMPO_T2 || np_flag == 1) {
+            r = np_auth_as(pid, hd_a_fm, NP_ROLE_RECIPIENT);
+            if r == NP_OK && np_flag == 0 {
+                forbid = 1;
+            }
+        }
+        if r == NP_UNS {
+            forbid = 2;
+        } else if r != NP_OK {
+            forbid = 1;
         }
         np_t20_paused(tok20);
         if gas_tempo < TEMPO_T8 {
@@ -1070,7 +1091,7 @@ fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
         }
     }
     cf_gas = saved;
-    return 0;
+    return forbid;
 }
 
 // ---- SignatureVerifier 0x5165300000.. (signature_verifier/, T3+) ----------
