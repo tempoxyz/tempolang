@@ -5,7 +5,7 @@
 // answers it catches up from (net/resolver.tl's Finalized{h} window with
 // the by-digest gap fill, committed as vd_sync commits them).
 //
-//   cons_fuzz SEEDS DIR [BASE [N]]
+//   cons_fuzz SEEDS DIR [BASE [N]] [< src-tl/consensus/fixtures/epoch_dkg.txt]
 //
 // The chain is N blocks (100; at most CF_MAXB - 1) in the shape the
 // resolver reads (cf_chain), each with a finalization (view h, parent
@@ -38,10 +38,15 @@
 // on arrival, rv_body_ok, never committed: body), and the node reaches N
 // within 300 simulated seconds.
 //
+// Part C, per seed, when the epoch_dkg fixture is on stdin: the DKG
+// messages of a live round (dealings, logs, acks) with mutants, duplicates,
+// wrong keys and wrong rounds (cf_part_c below).
+//
 // Prints "cons_fuzz seeds S certs C cert_acc A votes V vote_acc W batches B
 // gap G runs R commits K wrong 0 stalls 0 bad X err E tmo T body 0
 // tampered M body_bad Z" (M answers with changed transactions sent, Z
-// answers the resolver refused for their body) and exits 1 on
+// answers the resolver refused for their body), with the fixture
+// " dkg_msgs D dkg_acc T dkg_refused R", and exits 1 on
 // any check failure (the seed and part are printed).
 
 const CF_MAXB = 160;
@@ -60,7 +65,7 @@ var cf_cert: u64;
 var cf_clen: [u64; CF_MAXB];
 var cf_ident: u64;
 var cf_fail: u64;
-var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body tampered body_bad ";
+var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body tampered body_bad dkg_msgs dkg_acc dkg_refused ";
 var cf_m_fail: [u8; 32] = "cons_fuzz: FAIL seed ";
 var cf_m_what: [u8; 16] = " check ";
 var cf_ns: [u8; 8] = "TEMPO";
@@ -336,14 +341,14 @@ fn cf_mutate(b: u64, n: u64, other: u64, on: u64) -> u64 {
         } else if op == 3 {
             n = i;
         } else if op == 4 {
-            if n < 300 {
+            if n < 4000 {
                 store8(b + n, cf_below(256));
                 n = n + 1;
             }
         } else if op == 5 {
-            if n < 300 {
+            if n < 4000 {
                 let j = n;
-                while j > i fuel 400 {
+                while j > i fuel 4096 {
                     store8(b + j, load8(b + j - 1));
                     j = j - 1;
                 }
@@ -352,7 +357,7 @@ fn cf_mutate(b: u64, n: u64, other: u64, on: u64) -> u64 {
             }
         } else if op == 6 {
             let j = i;
-            while j + 1 < n fuel 400 {
+            while j + 1 < n fuel 4096 {
                 store8(b + j, load8(b + j + 1));
                 j = j + 1;
             }
@@ -843,6 +848,381 @@ fn cf_part_b(seed: u64) -> u64 {
     return 0;
 }
 
+// --- part C: DKG messages ------------------------------------------------------------
+// With the epoch_dkg fixture on stdin (src-tl/consensus/fixtures/
+// epoch_dkg.txt: a live devnet round as the tl player in slot 4 saw it),
+// per seed: the round's 5 dealings and 4 dealer logs, each sent once or
+// twice, mixed in random order with mutants of them (cf_mutate), a
+// dealing sent under another dealer's key or a stranger's, and Ack-tagged
+// junk, into consensus/dkg.tl's player (dk_on_msg, dk_on_log). Checks: a
+// dealing taken (a new ack) or a log taken is the original from that
+// dealer byte for byte; every ack sent for a dealer is the same bytes; the
+// boundary's share (dk_finish) is the clean run's. Then the original logs
+// and mutants under another round's summary (epochs e - 1, e + 1, e + 2)
+// are all refused, and as the dealer of the next round (dk_deal_start with
+// that share) acks mutated or from the wrong player, or of the wrong
+// length, are all refused: only our own player's ack counts.
+
+const CF_DKM = 16;
+var cf_dk: u64;
+var cf_dsk: u64;
+var cf_dpk: u64;
+var cf_do: u64;
+var cf_don: u64;
+var cf_dnb: u64;
+var cf_dnbn: u64;
+var cf_kd: u64;
+var cf_km: u64;
+var cf_kn: [u64; CF_DKM];
+var cf_kc: u64;
+var cf_xb: u64;
+var cf_xn: [u64; CF_DKM];
+var cf_xc: u64;
+var cf_e0: u64;
+var cf_dref: u64;
+var cf_dacks: u64;
+var cf_dackn: [u64; 64];
+var cf_dmb: u64;
+var cf_dko: u64;
+var cf_evk: [u64; 128];
+var cf_evi: [u64; 128];
+var cf_dkg_msgs: u64;
+var cf_dkg_acc: u64;
+var cf_dkg_ref: u64;
+
+fn cf_nib(c: u64) -> u64 {
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    return 16;
+}
+
+fn cf_hex(p: u64, end: u64, dst: u64) -> u64 {
+    let n = 0;
+    while p + 2 * n + 1 < end && cf_nib(load8(p + 2 * n)) < 16 && cf_nib(load8(p + 2 * n + 1)) < 16 fuel 1048576 {
+        store8(dst + n, cf_nib(load8(p + 2 * n)) * 16 + cf_nib(load8(p + 2 * n + 1)));
+        n = n + 1;
+    }
+    return n;
+}
+
+fn cf_skip(p: u64, end: u64) -> u64 {
+    let q = p;
+    while q < end && load8(q) != 32 && load8(q) != 10 fuel 1048576 {
+        q = q + 1;
+    }
+    while q < end && load8(q) == 32 fuel 16 {
+        q = q + 1;
+    }
+    return q;
+}
+
+// The round of epoch e over the fixture's outcome (O).
+fn cf_dk_round(e: u64) -> u64 {
+    ep_outcome(cf_do, cf_don);
+    return dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_o_coef, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
+}
+
+fn cf_dk_finish() -> u64 {
+    ep_outcome(cf_dnb, cf_dnbn);
+    return dk_finish(ep_o_coef, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers);
+}
+
+// Reads the fixture from stdin; 1 when the clean round gives a share.
+fn cf_dk_load() -> u64 {
+    let cap = 1048576;
+    let in = arena_alloc(cap);
+    let inn = 0;
+    while inn < cap fuel 1048576 {
+        let r = syscall6(SYS_READ, 0, in + inn, cap - inn, 0, 0, 0);
+        if slt(r, 0) == 1 || r == 0 {
+            break;
+        }
+        inn = inn + r;
+    }
+    if inn == 0 {
+        return 0;
+    }
+    cf_dsk = arena_alloc(32);
+    cf_dpk = arena_alloc(32);
+    cf_do = arena_alloc(32768);
+    cf_dnb = arena_alloc(32768);
+    cf_kd = arena_alloc(32 * CF_DKM);
+    cf_km = arena_alloc(1024 * CF_DKM);
+    cf_xb = arena_alloc(4096 * CF_DKM);
+    cf_dref = arena_alloc(32);
+    cf_dacks = arena_alloc(65 * 64);
+    cf_dmb = arena_alloc(8192);
+    cf_dko = arena_alloc(64);
+    let tmp = arena_alloc(32768);
+    let end = in + inn;
+    let p = in;
+    while p < end fuel 4096 {
+        let c = load8(p);
+        let a = cf_skip(p, end);
+        if c == 'S' {
+            cf_hex(a, end, cf_dsk);
+        } else if c == 'O' {
+            cf_don = cf_hex(a, end, cf_do);
+        } else if c == 'K' && cf_kc < CF_DKM {
+            cf_hex(a, end, cf_kd + 32 * cf_kc);
+            cf_kn[cf_kc] = cf_hex(cf_skip(a, end), end, cf_km + 1024 * cf_kc);
+            cf_kc = cf_kc + 1;
+        } else if c == 'X' {
+            let n = cf_hex(cf_skip(a, end), end, tmp);
+            if ep_outcome(tmp, n) == 1 {
+                ep_cpy(cf_dnb, tmp, n);
+                cf_dnbn = n;
+            } else if cf_xc < CF_DKM && n <= 4096 {
+                ep_cpy(cf_xb + 4096 * cf_xc, tmp, n);
+                cf_xn[cf_xc] = n;
+                cf_xc = cf_xc + 1;
+            }
+        }
+        while p < end && load8(p) != 10 fuel 1048576 {
+            p = p + 1;
+        }
+        p = p + 1;
+    }
+    fr_init();
+    ed25519_pubkey(cf_dsk, cf_dpk);
+    dk_init(cf_dsk, cf_dpk);
+    if cf_kc == 0 || cf_xc == 0 || cf_dnbn == 0 || ep_outcome(cf_do, cf_don) != 1 {
+        return 0;
+    }
+    cf_e0 = ep_o_epoch;
+    // the clean round
+    cf_dk_round(cf_e0);
+    let k = 0;
+    while k < cf_kc fuel CF_DKM {
+        dk_on_msg(cf_kd + 32 * k, cf_km + 1024 * k, cf_kn[k]);
+        k = k + 1;
+    }
+    k = 0;
+    while k < cf_xc fuel CF_DKM {
+        dk_on_log(cf_xb + 4096 * k, cf_xn[k]);
+        k = k + 1;
+    }
+    if cf_dk_finish() != 1 {
+        return 0;
+    }
+    ep_cpy(cf_dref, dk_share, 32);
+    return 1;
+}
+
+// A dealing (n bytes at m) from key: taken only as the original of that
+// key, the same ack each time.
+fn cf_dk_deal(seed: u64, from: u64, m: u64, n: u64) -> u64 {
+    cf_dkg_msgs = cf_dkg_msgs + 1;
+    let r = dk_on_msg(from, m, n);
+    let d = ep_set_find(dk_dealers, dk_nd, from);
+    if dk_new == 1 {
+        cf_dkg_acc = cf_dkg_acc + 1;
+        let ok = 0;
+        let k = 0;
+        while k < cf_kc fuel CF_DKM {
+            if ep_eq(cf_kd + 32 * k, from, 32) == 1 && cf_kn[k] == n && cf_eqn(cf_km + 1024 * k, m, n) == 1 {
+                ok = 1;
+            }
+            k = k + 1;
+        }
+        if ok == 0 {
+            cf_bad(seed, 11);
+        }
+    } else if r == 0 {
+        cf_dkg_ref = cf_dkg_ref + 1;
+    }
+    if r == 65 && d != U64_ALL && d < 64 {
+        if cf_dackn[d] == 0 {
+            ep_cpy(cf_dacks + 65 * d, dk_reply, 65);
+            cf_dackn[d] = 1;
+        } else if cf_eqn(cf_dacks + 65 * d, dk_reply, 65) == 0 {
+            cf_bad(seed, 12);
+        }
+    }
+    return 0;
+}
+
+// A log (n bytes at x): taken only as an original.
+fn cf_dk_log(seed: u64, x: u64, n: u64, want: u64) -> u64 {
+    cf_dkg_msgs = cf_dkg_msgs + 1;
+    if dk_on_log(x, n) == 1 {
+        cf_dkg_acc = cf_dkg_acc + 1;
+        let ok = 0;
+        let k = 0;
+        while k < cf_xc fuel CF_DKM {
+            if cf_xn[k] == n && cf_eqn(cf_xb + 4096 * k, x, n) == 1 {
+                ok = 1;
+            }
+            k = k + 1;
+        }
+        if ok == 0 || want == 0 {
+            cf_bad(seed, 13);
+        }
+    } else {
+        cf_dkg_ref = cf_dkg_ref + 1;
+    }
+    return 0;
+}
+
+fn cf_part_c(seed: u64) -> u64 {
+    if cf_dk == 0 {
+        return 0;
+    }
+    cf_dk_round(cf_e0);
+    let i = 0;
+    while i < 64 fuel 64 {
+        cf_dackn[i] = 0;
+        i = i + 1;
+    }
+    // events: kind 0 dealing k, 1 a mutant of it, 2 it under another
+    // dealer's key, 3 under a stranger's key, 4 Ack-tagged junk; 5 log k,
+    // 6 a mutant of it
+    let ne = 0;
+    let k = 0;
+    while k < cf_kc fuel CF_DKM {
+        let c = 1 + cf_below(2);
+        while c > 0 fuel 2 {
+            cf_evk[ne] = 0;
+            cf_evi[ne] = k;
+            ne = ne + 1;
+            c = c - 1;
+        }
+        c = cf_below(4);
+        while c > 0 fuel 4 {
+            cf_evk[ne] = 1 + cf_below(4);
+            cf_evi[ne] = k;
+            ne = ne + 1;
+            c = c - 1;
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < cf_xc fuel CF_DKM {
+        let c = 1 + cf_below(2);
+        while c > 0 fuel 2 {
+            cf_evk[ne] = 5;
+            cf_evi[ne] = k;
+            ne = ne + 1;
+            c = c - 1;
+        }
+        c = cf_below(3);
+        while c > 0 fuel 3 {
+            cf_evk[ne] = 6;
+            cf_evi[ne] = k;
+            ne = ne + 1;
+            c = c - 1;
+        }
+        k = k + 1;
+    }
+    // shuffled
+    i = ne;
+    while i > 1 fuel 128 {
+        let j = cf_below(i);
+        i = i - 1;
+        let tk = cf_evk[i];
+        let ti = cf_evi[i];
+        cf_evk[i] = cf_evk[j];
+        cf_evi[i] = cf_evi[j];
+        cf_evk[j] = tk;
+        cf_evi[j] = ti;
+    }
+    i = 0;
+    while i < ne fuel 128 {
+        let kind = cf_evk[i];
+        k = cf_evi[i];
+        if kind <= 4 {
+            let m = cf_km + 1024 * k;
+            let n = cf_kn[k];
+            let from = cf_kd + 32 * k;
+            rv_cpy(cf_dmb, m, n);
+            if kind == 1 {
+                let o = cf_below(cf_kc);
+                n = cf_mutate(cf_dmb, n, cf_km + 1024 * o, cf_kn[o]);
+            } else if kind == 2 {
+                from = cf_kd + 32 * ((k + 1 + cf_below(cf_kc - 1)) % cf_kc);
+                if cf_kc == 1 {
+                    from = cf_kd;
+                }
+            } else if kind == 3 {
+                from = cf_dko;
+                let b = 0;
+                while b < 32 fuel 32 {
+                    store8(cf_dko + b, cf_below(256));
+                    b = b + 1;
+                }
+            } else if kind == 4 {
+                store8(cf_dmb, 1);
+                n = cf_below(80);
+            }
+            cf_dk_deal(seed, from, cf_dmb, n);
+        } else {
+            let x = cf_xb + 4096 * k;
+            let n = cf_xn[k];
+            rv_cpy(cf_dmb, x, n);
+            if kind == 6 {
+                let o = cf_below(cf_xc);
+                n = cf_mutate(cf_dmb, n, cf_xb + 4096 * o, cf_xn[o]);
+            }
+            cf_dk_log(seed, cf_dmb, n, 1);
+        }
+        i = i + 1;
+    }
+    // the boundary's share
+    if cf_dk_finish() != 1 || ep_eq(dk_share, cf_dref, 32) == 0 {
+        cf_bad(seed, 14);
+    }
+    // another round's summary: no log of this one
+    let e = cf_e0 + 1 + cf_below(2);
+    if cf_below(3) == 0 {
+        e = cf_e0 - 1;
+    }
+    cf_dk_round(e);
+    k = 0;
+    while k < cf_xc fuel CF_DKM {
+        let x = cf_xb + 4096 * k;
+        let n = cf_xn[k];
+        rv_cpy(cf_dmb, x, n);
+        if cf_below(2) == 0 {
+            n = cf_mutate(cf_dmb, n, x, cf_xn[k]);
+        }
+        cf_dk_log(seed, cf_dmb, n, 0);
+        k = k + 1;
+    }
+    // the dealer of the next round: only our own player's ack counts
+    ep_outcome(cf_dnb, cf_dnbn);
+    dk_round(cf_e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_o_coef, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
+    if dk_deal_start(cf_dref) != 1 || dk_n_dacks != 1 {
+        cf_bad(seed, 15);
+        return 0;
+    }
+    let a = 0;
+    while a < 6 fuel 6 {
+        let j = cf_below(dk_np);
+        store8(cf_dmb, 1);
+        rv_cpy(cf_dmb + 1, dk_dack + 64 * dk_me, 64);
+        let n = 65;
+        let kind = cf_below(3);
+        if kind == 0 {
+            n = cf_mutate(cf_dmb, 65, cf_dmb, 65);
+        } else if kind == 1 {
+            j = (dk_me + 1 + cf_below(dk_np - 1)) % dk_np;
+        }
+        cf_dkg_msgs = cf_dkg_msgs + 1;
+        let from = ep_set_key(dk_players, j);
+        let r = dk_on_msg(from, cf_dmb, n);
+        if dk_n_dacks != 1 || r != 0 {
+            cf_bad(seed, 16);
+        }
+        cf_dkg_ref = cf_dkg_ref + 1;
+        a = a + 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     if argc() < 3 {
         return 2;
@@ -882,11 +1262,13 @@ fn main() -> u64 {
     cf_cb = arena_alloc(256 * 32);
     cf_hb = arena_alloc(32);
     cf_now = 1000;
+    cf_dk = cf_dk_load();
     let s = 0;
     while s < seeds fuel 1000000 {
         cf_rng = base + s;
         cf_part_a(base + s);
         cf_part_b(base + s);
+        cf_part_c(base + s);
         s = s + 1;
     }
     syscall6(87, cf_path, 0, 0, 0, 0, 0);
@@ -908,6 +1290,11 @@ fn main() -> u64 {
     cf_kv(15, cf_body);
     cf_kv(16, cf_tamper);
     cf_kv(17, rv_body_bad);
+    if cf_dk == 1 {
+        cf_kv(18, cf_dkg_msgs);
+        cf_kv(19, cf_dkg_acc);
+        cf_kv(20, cf_dkg_ref);
+    }
     put(10);
     flush();
     if cf_fail != 0 {
