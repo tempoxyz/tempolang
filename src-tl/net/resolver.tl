@@ -1793,6 +1793,44 @@ fn rv_sy_pick_at(k: u64) -> u64 {
     return s;
 }
 
+// The run of k held heights from the base cut after its last
+// finalization: gap blocks (rv_sy_scl 0) are committed only below a
+// finalization whose check vouches for them. The new length, 0 when the
+// run holds none; rv_sy_rgap 1 when the cut run holds a gap block.
+var rv_sy_rgap: u64;
+fn rv_sy_trim(k: u64) -> u64 {
+    let last = 0;
+    let j = 0;
+    while j < k fuel RV_SY_W {
+        if rv_sy_scl[(rv_sy_base + j) % RV_SY_W] != 0 {
+            last = j + 1;
+        }
+        j = j + 1;
+    }
+    rv_sy_rgap = 0;
+    j = 0;
+    while j < last fuel RV_SY_W {
+        if rv_sy_scl[(rv_sy_base + j) % RV_SY_W] == 0 {
+            rv_sy_rgap = 1;
+        }
+        j = j + 1;
+    }
+    return last;
+}
+
+// The held height base + k answered badly (its finalization fails): its
+// peer is shunned and the height asked again. 1 when it was held.
+fn rv_sy_fail_at(k: u64, now: u64) -> u64 {
+    let s = (rv_sy_base + k) % RV_SY_W;
+    if rv_sy_on == 0 || k >= RV_SY_W || rv_sy_st[s] != 3 || rv_sy_h[s] != rv_sy_base + k {
+        return 0;
+    }
+    rv_sy_bad = rv_sy_bad + 1;
+    rv_sy_shun_peer(s);
+    rv_sy_fail(s, now);
+    return 1;
+}
+
 fn rv_sy_done(ok: u64, now: u64) -> u64 {
     let s = rv_sy_base % RV_SY_W;
     if rv_sy_on == 0 || rv_sy_st[s] != 3 {
