@@ -212,3 +212,4 @@ devnet_heads: eth_maxPriorityFeePerGas 120/120
 devnet_heads: rpc parity 6888/6888
 rpc_call: eth_call 1054/1054
 rpc_call: eth_estimateGas 1054/1054
+rpc_access: eth_createAccessList 1132/1132

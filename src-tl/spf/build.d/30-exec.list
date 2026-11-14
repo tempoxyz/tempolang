@@ -15,6 +15,7 @@ src-tl/exec/pc_kzg.tl
 src-tl/exec/pc_p256.tl
 src-tl/exec/pc_bls.tl
 src-tl/exec/evm.tl
+src-tl/exec/alist.tl
 src-tl/exec/tx.tl
 src-tl/exec/tempo.tl
 src-tl/exec/zone_runtimes.tl
