@@ -105,7 +105,24 @@ fn np_simple_inner(pid: u64, user20: u64, ptype: u64) -> u64 {
         np_flag = inset == 0;
         return NP_OK;
     }
-    return np_uns(40);                       // compound / invalid type here
+    // PolicyData::policy_type: before T2 any other type is UnderOverflow;
+    // from T2 a COMPOUND here is IncompatiblePolicyType, a type past 2 (a
+    // policy created before T2 with an invalid type stores 255)
+    // InvalidPolicyType
+    return np_403_bad_type(ptype, 1);
+}
+
+// policy_type() of a stored type that is neither WHITELIST nor BLACKLIST:
+// Panic(0x11) before T2; from T2 InvalidPolicyType past COMPOUND and, when
+// cmp_incompat, IncompatiblePolicyType for COMPOUND itself.
+fn np_403_bad_type(ptype: u64, cmp_incompat: u64) -> u64 {
+    if gas_tempo < TEMPO_T2 {
+        return np_t20_ovf();
+    }
+    if ptype == 2 && cmp_incompat == 1 {
+        return np_rev(0xf1011ef5);           // IncompatiblePolicyType()
+    }
+    return np_rev(0xcb9f942f);               // InvalidPolicyType()
 }
 
 // is_authorized_simple(pid, user, cache): builtin ids, else the type from
@@ -193,9 +210,6 @@ fn np_auth_as(pid: u64, user20: u64, role: u64) -> u64 {
             sub = np_be(c + 8, 8);
         }
         return np_simple(sub, user20, 256);
-    }
-    if gas_tempo >= TEMPO_T2 && ty > 2 {
-        return np_uns(41);
     }
     return np_simple_inner(pid, user20, ty);
 }
@@ -591,7 +605,7 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0xdda03d86 { return gd_set_recv(caller20, inp, n); }   // pc_guard.tl
     if sel == 0xe111e611 { return gd_recv_view(inp, n); }
     if sel == 0xb72b0c59 { return gd_validate_view(inp, n); }
-    return np_uns(62);
+    return np_unknown_sel(sel);              // unreachable: np_403_since lists exactly these
 }
 
 // The fork each ITIP403Registry selector is dispatched from
@@ -623,8 +637,11 @@ fn np_403_migrate(inp: u64, n: u64) -> u64 {
     if cnt > (n - 4 - off - 32) / 32 {
         return np_rev_empty();
     }
+    if cnt > TF_MAXW {
+        return np_uns(74);                   // unreachable: 16 MB of calldata
+    }
     let i = 0;
-    while i < cnt fuel 65536 {
+    while i < cnt fuel TF_MAXW {
         if hd_iszero(a + 32 + 32 * i, 12) == 0 {
             return np_rev_empty();
         }
@@ -640,7 +657,7 @@ fn np_403_migrate(inp: u64, n: u64) -> u64 {
     let v7 = np_pb(61);
     let migrated = 0;
     i = 0;
-    while i < cnt fuel 65536 {
+    while i < cnt fuel TF_MAXW {
         let tk = a + 32 + 32 * i + 12;
         i = i + 1;
         if np_is_tip20(tk) == 0 {
@@ -736,7 +753,7 @@ fn np_403_views(sel: u64, pid: u64) -> u64 {
         }
         let ty = load8(d + 31);
         if ty > 2 || (gas_tempo < TEMPO_T2 && ty == 2) {
-            return np_uns(67);               // invalid / pre-T2 compound policy type
+            return np_403_bad_type(ty, 0);   // pre-T2 Panic(0x11), T2+ InvalidPolicyType
         }
         hd_zero(np_out, 64);
         store8(np_out + 31, ty);
@@ -1500,14 +1517,8 @@ fn np_403_modify(caller20: u64, inp: u64, n: u64, want: u64) -> u64 {
         return np_rev(0x82b42900);           // Unauthorized()
     }
     let ty = load8(d + 31);
-    if ty > 2 {
-        if gas_tempo >= TEMPO_T2 {
-            return np_rev(0xcb9f942f);       // InvalidPolicyType()
-        }
-        return np_uns(68);                   // pre-T2 UnderOverflow panic
-    }
-    if gas_tempo < TEMPO_T2 && ty == 2 {
-        return np_uns(68);
+    if ty > 2 || (gas_tempo < TEMPO_T2 && ty == 2) {
+        return np_403_bad_type(ty, 0);       // pre-T2 Panic(0x11), T2+ InvalidPolicyType
     }
     if ty != want {
         return np_rev(0xf1011ef5);           // IncompatiblePolicyType()
@@ -1582,22 +1593,13 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
     if np_need(n, na) == 0 || np_arg_addr_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
-    // PolicyType enum: strict decoding rejects values > 2 (__Invalid) as bad ABI
     if hd_iszero(np_arg(inp, 1), 31) == 0 {
         return np_rev_empty();
     }
+    // PolicyType enum: a value past 2 decodes to __Invalid (255); strict
+    // decoding (T11+) rejects it, which pc_abi.tl's decoder answers first
     let ty = load8(np_arg(inp, 1) + 31);
-    if ty > 2 {
-        return np_uns(69);                   // __Invalid decoding: not modelled
-    }
-    let ms = np_mut();
-    if ms != NP_OK {
-        return ms;
-    }
-    if ty == 2 {
-        if gas_tempo >= TEMPO_T2 {
-            return np_rev(0xf1011ef5);       // IncompatiblePolicyType()
-        }
+    if ty > 2 && gas_tempo >= TEMPO_T11 {
         return np_uns(69);
     }
     let adm = np_arg_addr(inp, 0);
@@ -1621,16 +1623,38 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
         if cnt > (n - 4 - o - 32) / 32 {
             return np_rev_empty();
         }
+        if cnt > TF_MAXW {
+            return np_uns(74);               // unreachable: 16 MB of calldata
+        }
         ap = lp + 32;
         let j = 0;
-        while j < cnt fuel 1048576 {
+        while j < cnt fuel TF_MAXW {
             if hd_iszero(ap + 32 * j, 12) == 0 {
                 return np_rev_empty();
             }
-            if gas_tempo >= TEMPO_T3 && np_is_virtual(ap + 32 * j + 12) {
-                return np_rev(0x83d22f77);
-            }
             j = j + 1;
+        }
+    }
+    // the whole call decoded: mutate's static check, then ensure_is_simple
+    // (COMPOUND and __Invalid: IncompatiblePolicyType from T2, stored as
+    // type 255 before), then the T3 scan for virtual accounts
+    let ms = np_mut();
+    if ms != NP_OK {
+        return ms;
+    }
+    if ty >= 2 {
+        if gas_tempo >= TEMPO_T2 {
+            return np_rev(0xf1011ef5);       // IncompatiblePolicyType()
+        }
+        ty = 255;
+    }
+    if gas_tempo >= TEMPO_T3 {
+        let jv = 0;
+        while jv < cnt fuel TF_MAXW {
+            if np_is_virtual(ap + 32 * jv + 12) {
+                return np_rev(0x83d22f77);   // VirtualAddressNotAllowed()
+            }
+            jv = jv + 1;
         }
     }
     let r = np_403_counter();
@@ -1662,7 +1686,7 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
     }
     np_403_init();
     let i = 0;
-    while i < cnt fuel 1048576 {
+    while i < cnt fuel TF_MAXW {
         let a = ap + 32 * i + 12;
         let pb = np_pb(45);
         np_u64_32(pb, pid);
@@ -1675,6 +1699,11 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
         r = np_sstore(np_a_403, k2, one);
         if r != NP_OK {
             return r;
+        }
+        if ty == 255 {
+            // pre-T2 COMPOUND / __Invalid: the account is set, then the
+            // event match reverts
+            return np_rev(0xf1011ef5);       // IncompatiblePolicyType()
         }
         let t = np_t_wl;
         if ty == 1 {
@@ -1710,18 +1739,22 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
 // T9 the TIP-403 token_transfer_policies[token] = { ALLOW_ALL, is_set },
 // supply_cap 13 = u128 max, role_admins[UNGRANTABLE] = UNGRANTABLE, then
 // roles[admin][DEFAULT_ADMIN] = true with RoleMembershipUpdated, and the
-// factory's TokenCreated. Calldata the strict happy-path decoder below
-// does not accept (non-canonical offsets, non-ASCII strings, a long quote
-// currency) answers NP_UNS.
+// factory's TokenCreated. Strings have no length cap (only the calldata
+// bounds them); the verdicts only strict decoding (T11+) gives come from
+// pc_abi.tl's decoder first, and answer NP_UNS here.
 
 const TF_E_RESERVED = 0x98387502;    // AddressReserved()
 const TF_E_QUOTE = 0xd15b4fe2;       // InvalidQuoteToken()
 const TF_E_EXISTS = 0x15ef3a57;      // TokenAlreadyExists(address)
-const TF_MAXIN = 16384;
+const TF_MAXL = 16777216;            // longest string argument (NP_OUTCAP)
+const TF_MAXW = 524288;              // its data words
 
 var tf_inited: u64;
 var tf_b: u64;           // scratch words tf_b + 32k, k < 32
-var tf_d: u64;           // event data (TF_MAXIN + 512)
+var tf_d: u64;           // event data, tf_dcap bytes (tf_dneed grows it)
+var tf_dcap: u64;
+var tf_spa: [u64; 8];    // decoded string argument i: data address, length
+var tf_sla: [u64; 8];
 var tf_t_created: u64;
 var tf_t_role: u64;
 var tf_a: u64;           // factory address
@@ -1732,7 +1765,8 @@ fn tf_init() -> u64 {
     }
     tf_inited = 1;
     tf_b = arena_alloc(1024);
-    tf_d = arena_alloc(TF_MAXIN + 512);
+    tf_dcap = 16384;
+    tf_d = arena_alloc(tf_dcap);
     tf_t_created = np_c32(0x44f7b8011db3e364, 0x7a530b4ff635726d, 0xe5fafc8fa8ad10f0, 0xf31c0eb9dd52fc65);
     tf_t_role = np_c32(0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
     tf_a = np_c20(0x20fc0000);
@@ -1759,9 +1793,23 @@ fn tf_addr(sender20: u64, salt32: u64, out20: u64) -> u64 {
     return np_be(h, 8);
 }
 
-// One dynamic string argument i of inp (n bytes): its data address into
-// tf_sp and length into tf_sl. 1 when it is canonical (offset fits, data and
-// padding inside the calldata, ASCII), else 0.
+// tf_d holds at least sz bytes (a larger mapping when it does not yet).
+fn tf_dneed(sz: u64) -> u64 {
+    if sz > tf_dcap {
+        tf_dcap = (sz + 1048575) / 1048576 * 1048576;
+        tf_d = mmap(tf_dcap);
+    }
+    return 0;
+}
+
+// One dynamic string argument i of inp (n bytes), decoded as alloy does
+// (take_indirection, a length word, take_padded_slice): its data address
+// into tf_sp and tf_spa[i], its length into tf_sl and tf_sla[i]. 1:
+// decoded. 0: a decode error (empty revert): an offset or length word past
+// usize, or data past the calldata. 2: a verdict only strict decoding
+// (T11+) gives, which pc_abi.tl's decoder answers before this runs: the
+// tail's padding past the calldata; also invalid UTF-8 (lossy before T11);
+// and a string past TF_MAXL (calldata past 16 MB of memory).
 var tf_sp: u64;
 var tf_sl: u64;
 fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
@@ -1778,14 +1826,22 @@ fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
         return 0;
     }
     let l = np_be(lp + 24, 8);
-    if l > TF_MAXIN || 4 + off + 32 + (l + 31) / 32 * 32 > n {
+    if l > n || 4 + off + 32 + l > n {
         return 0;
     }
+    if l > TF_MAXL {
+        return 2;
+    }
+    if gas_tempo >= TEMPO_T11 && 4 + off + 32 + (l + 31) / 32 * 32 > n {
+        return 2;
+    }
     if tf_utf8(lp + 32, l) == 0 {
-        return 0;
+        return 2;
     }
     tf_sp = lp + 32;
     tf_sl = l;
+    tf_spa[i] = tf_sp;
+    tf_sla[i] = l;
     return 1;
 }
 
@@ -1794,7 +1850,7 @@ fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
 // a token named "Quoicou\u00e8rge".
 fn tf_utf8(p: u64, l: u64) -> u64 {
     let j = 0;
-    while j < l fuel TF_MAXIN {
+    while j < l fuel TF_MAXL {
         let c = load8(p + j);
         let k = 0;
         let lo = 0x80;
@@ -1847,15 +1903,17 @@ fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
         }
         if (load8(v + 31) & 1) != 0 {
             // a long prior value: zero its data slots past the new length
-            if hd_iszero(v, 24) == 0 {
-                return np_uns(70);              // a length past u64
+            if hd_iszero(v, 24) == 0 || (np_be(v + 24, 8) - 1) / 2 > 0xffffffff {
+                return np_t20_ovf();            // calc_string_length: past u32::MAX
             }
             let pc = ((np_be(v + 24, 8) - 1) / 2 + 31) / 32;
             let nc = 0;
             if l > 31 {
                 nc = (l + 31) / 32;
             }
-            if pc > TF_MAXIN {
+            if pc > TF_MAXW {
+                // unreachable: the prior value is a fresh token's empty slot
+                // or a logo URI of at most 256 bytes
                 return np_uns(70);
             }
             if pc > nc {
@@ -1869,7 +1927,7 @@ fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
                 w_set64(cs, 1);
                 hd_zero(v, 32);
                 let j = nc;
-                while j < pc fuel TF_MAXIN {
+                while j < pc fuel TF_MAXW {
                     w_to_be(k, 0, cw);
                     r = np_sstore(tok, k, v);
                     if r != NP_OK {
@@ -1900,7 +1958,7 @@ fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
     let one = np_tw(31);
     w_set64(one, 1);
     let i = 0;
-    while i * 32 < l fuel TF_MAXIN {
+    while i * 32 < l fuel TF_MAXW {
         w_to_be(k, 0, bw);
         hd_zero(v, 32);
         let c = l - i * 32;
@@ -1944,8 +2002,7 @@ fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin2
     sx_set_code(ai, cb, 1);
     let i = 0;
     while i < 3 fuel 3 {
-        tf_str(inp, n, i);
-        r = tf_store_str(tok, 2 + i, tf_sp, tf_sl);
+        r = tf_store_str(tok, 2 + i, tf_spa[i], tf_sla[i]);
         if r != NP_OK {
             return r;
         }
@@ -2031,18 +2088,45 @@ fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin2
     return np_emit(tok, 4, tp, v, 32);
 }
 
+// Decodes the string arguments name, symbol, currency (and with lg the
+// logoURI, argument 6) into tf_spa / tf_sla: NP_OK, a decode error's empty
+// revert, or NP_UNS for a strict-only verdict (tf_str 2).
+fn tf_args(inp: u64, n: u64, lg: u64) -> u64 {
+    let c = 0;
+    let bad = 0;
+    let i = 0;
+    while i < 4 fuel 4 {
+        let a = i;
+        if i == 3 {
+            a = 6;
+        }
+        if i < 3 || lg == 1 {
+            c = tf_str(inp, n, a);
+            if c == 0 {
+                return np_rev_empty();
+            }
+            if c == 2 {
+                bad = 1;
+            }
+        }
+        i = i + 1;
+    }
+    if bad == 1 {
+        return np_uns(71);                      // strict-only string verdict
+    }
+    return NP_OK;
+}
+
 fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
     if np_need(n, 6) == 0 || np_arg_addr_ok(inp, 3) == 0 || np_arg_addr_ok(inp, 4) == 0 {
         return np_rev_empty();
     }
     let i = 0;
-    while i < 3 fuel 3 {
-        if tf_str(inp, n, i) == 0 {
-            return np_uns(71);                  // non-canonical string argument
-        }
-        i = i + 1;
+    let ms = tf_args(inp, n, 0);
+    if ms != NP_OK {
+        return ms;
     }
-    let ms = np_mut();
+    ms = np_mut();
     if ms != NP_OK {
         return ms;
     }
@@ -2072,19 +2156,13 @@ fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
     if np_flag == 0 {
         return np_rev(TF_E_QUOTE);
     }
-    tf_str(inp, n, 2);
-    if tf_sl == 3 && load8(tf_sp) == 0x55 && load8(tf_sp + 1) == 0x53 && load8(tf_sp + 2) == 0x44 {
-        let k = tf_w(11);
-        let v = tf_w(12);
-        np_u64_32(k, 4);
-        r = np_sload(quote, k, v);
+    let cp = tf_spa[2];
+    if tf_sla[2] == 3 && load8(cp) == 0x55 && load8(cp + 1) == 0x53 && load8(cp + 2) == 0x44 {
+        r = np_t20_is_usd(quote);
         if r != NP_OK {
             return r;
         }
-        if (load8(v + 31) & 1) != 0 {
-            return np_uns(72);                  // long quote currency
-        }
-        if load8(v + 31) != 6 || load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 {
+        if np_flag == 0 {
             return np_rev(TF_E_QUOTE);
         }
     }
@@ -2097,12 +2175,12 @@ fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
     }
     // TokenCreated(token indexed, name, symbol, currency, quoteToken, admin, salt)
     let at = 6 * 32;
+    tf_dneed(at + 3 * 32 + (tf_sla[0] + 31) / 32 * 32 + (tf_sla[1] + 31) / 32 * 32 + (tf_sla[2] + 31) / 32 * 32);
     hd_zero(tf_d, at);
     i = 0;
     while i < 3 fuel 3 {
-        tf_str(inp, n, i);
         np_u64_32(tf_d + 32 * i, at);
-        at = at + tf_put_str(at, tf_sp, tf_sl);
+        at = at + tf_put_str(at, tf_spa[i], tf_sla[i]);
         i = i + 1;
     }
     hd_copy(tf_d + 96 + 12, quote, 20);
@@ -2137,13 +2215,19 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 3) == 0 || np_arg_addr_ok(inp, 4) == 0 {
             return np_rev_empty();
         }
-        if tf_str(inp, n, 6) == 0 {
-            return np_uns(73);                  // non-canonical logoURI argument
+        r = tf_args(inp, n, 1);
+        if r != NP_OK {
+            return r;
         }
-        // create_token_with_logo: validate_logo_uri up front (no gas), then
-        // create_token, then write_logo_uri on the new token
-        let lp = tf_sp;
-        let ll = tf_sl;
+        // mutate rejects a static call first; create_token_with_logo then
+        // runs validate_logo_uri up front (no gas), create_token, and
+        // write_logo_uri on the new token
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        let lp = tf_spa[6];
+        let ll = tf_sla[6];
         if ll > 256 {
             return np_rev(E_LOGO_LONG);
         }

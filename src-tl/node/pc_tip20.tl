@@ -4,8 +4,8 @@
 // the reference's order) and tempoxyz/tempo 123d4f7
 // crates/precompiles/src/tip20/{dispatch,mod,roles}.rs for what the ledger
 // leaves out: storage reads that cost gas, events, keychain spending limits,
-// the TIP-403 and TIP-1028 reads. Post-T8 balance path only (pre-T8 forks
-// answer NP_UNS from _transfer).
+// the TIP-403 and TIP-1028 reads. Both balance paths: pre-T8 _transfer
+// (with handle_rewards_on_transfer) and T8+.
 // Layout (#[contract], tip20/mod.rs:77): roles 0, role_admins 1, name 2,
 // symbol 3, currency 4, logo_uri 5, quote_token 6, next_quote_token 7
 // (| transfer_policy_id u64 at offset 20), total_supply 8, balances 9,
@@ -607,61 +607,100 @@ fn np_t20_view_slot(tok: u64, s: u64) -> u64 {
     return np_ret32(v);
 }
 
-// A string field (Solidity short / long string layout), ABI-encoded.
-fn np_t20_view_string(tok: u64, s: u64) -> u64 {
-    let k = np_tb(17);
-    let v = np_tb(18);
+// ---- string fields (storage/types/bytes_like.rs load_bytes_like) ----------
+
+const NP_STR_MAX = 16777088;             // NP_OUTCAP - 128: longest string read
+const NP_STR_MAXW = 524284;              // its data words
+var np_sl: u64;                           // length of the last np_t20_load_str
+var np_ls: u64;                           // its scratch: key, value, 2 words, 1 chunk
+var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
+
+// load_bytes_like of the string at slot s of tok: the base SLOAD, then for a
+// long string ceil(len / 32) chunk SLOADs at keccak(slot) + i (each metered,
+// whatever the caller keeps). The first cap bytes (cap a multiple of 32, or
+// at least len) land at dst; the length goes to np_sl. A long length past
+// u32::MAX reverts Panic(0x11) (calc_string_length); one past NP_STR_MAX
+// (storing it takes 500k SSTOREs) is metered without being kept, which
+// runs out of gas first. Not reachable on a valid chain, so NP_UNS: a
+// short length past 31 (tampered state, Rust's Fatal) and more than
+// NP_STR_MAXW chunk reads (52M gas at 100 each).
+fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
+    if np_ls == 0 {
+        np_ls = arena_alloc(32 * 5);
+    }
+    let k = np_ls;
+    let v = np_ls + 32;
     np_slot(k, s);
     let r = np_sload(tok, k, v);
     if r != NP_OK {
         return r;
     }
     let last = load8(v + 31);
-    hd_zero(np_out, 64);
-    store8(np_out + 31, 32);
     if (last & 1) == 0 {
-        let n = last / 2;
-        if n > 31 {
+        let sn = last / 2;
+        if sn > 31 {
             return np_uns(13);
         }
-        store8(np_out + 63, n);
-        hd_zero(np_out + 64, 32);
-        hd_copy(np_out + 64, v, n);
-        np_out_len = 64;
-        if n > 0 {
-            np_out_len = 96;
+        np_sl = sn;
+        if sn > cap {
+            sn = cap;
         }
+        hd_copy(dst, v, sn);
         return NP_OK;
     }
-    let lw = np_tw(8);
+    let lw = np_ls + 64;
     w_from_be(lw, v, 0, 32);
-    if w_fits64(lw) == 0 {
-        return np_uns(14);
+    if w_fits64(lw) == 0 || (w_low64(lw) - 1) / 2 > 0xffffffff {
+        return np_t20_ovf();
     }
     let n = (w_low64(lw) - 1) / 2;
-    if n > NP_OUTCAP - 128 {
-        return np_uns(14);
+    if n > NP_STR_MAX {
+        cap = 0;                             // metered until out of gas, kept nowhere
     }
-    hd_put64be(np_out + 56, n);
-    let base = np_tb(19);
-    keccak256(k, 32, base);
-    let bw = np_tw(9);
-    w_from_be(bw, base, 0, 32);
-    let one = np_tw(10);
+    let bw = np_ls + 96;
+    keccak256(k, 32, v);
+    w_from_be(bw, v, 0, 32);
+    let one = np_ls + 64;
     w_set64(one, 1);
     let words = (n + 31) / 32;
+    let lim = words;
+    if lim > NP_STR_MAXW {
+        lim = NP_STR_MAXW;
+    }
     let i = 0;
-    while i < words fuel 2048 {
+    while i < lim fuel NP_STR_MAXW {
         w_to_be(k, 0, bw);
-        r = np_sload(tok, k, np_out + 64 + 32 * i);
+        let at = v;
+        if 32 * i < cap {
+            at = dst + 32 * i;
+        }
+        r = np_sload(tok, k, at);
         if r != NP_OK {
             return r;
         }
         w_add(bw, bw, one);
         i = i + 1;
     }
-    hd_zero(np_out + 64 + n, words * 32 - n);
-    np_out_len = 64 + words * 32;
+    if words > lim {
+        return np_uns(14);                   // more than 52M gas of SLOADs
+    }
+    np_sl = n;
+    return NP_OK;
+}
+
+// A string field (Solidity short / long string layout), ABI-encoded.
+fn np_t20_view_string(tok: u64, s: u64) -> u64 {
+    hd_zero(np_out, 64);
+    store8(np_out + 31, 32);
+    let r = np_t20_load_str(tok, s, np_out + 64, NP_OUTCAP - 64);
+    if r != NP_OK {
+        return r;
+    }
+    let n = np_sl;
+    hd_put64be(np_out + 56, n);
+    let w = (n + 31) / 32 * 32;
+    hd_zero(np_out + 64 + n, w - n);
+    np_out_len = 64 + w;
     return NP_OK;
 }
 
@@ -1027,8 +1066,15 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     if op == 40 {
         // setLogoURI(string)
         tf_init();
-        if tf_str(inp, n, 0) == 0 {
-            return np_uns(19);               // non-canonical string argument
+        let sc = 0;
+        if np_need(n, 1) == 1 {
+            sc = tf_str(inp, n, 0);
+        }
+        if sc == 0 {
+            return np_rev_empty();           // decode error
+        }
+        if sc == 2 {
+            return np_uns(19);               // strict-only verdict (pc_abi.tl answers first)
         }
         let ms = np_mut();
         if ms != NP_OK {
@@ -2046,17 +2092,17 @@ const E_INVALID_TOKEN = 0xc1ab6dc1;      // InvalidToken()
 var np_t_nqts: u64;                       // NextQuoteTokenSet(address,address)
 var np_t_qtu: u64;                        // QuoteTokenUpdate(address,address)
 
-// currency slot 4 of tok into np_flag: 1 "USD", 0 another short string.
+// currency() == "USD" of tok into np_flag: the whole string read (every
+// chunk of a long one metered), then compared. Also the fee manager's and
+// the DEX's validate_usd_currency.
 fn np_t20_is_usd(tok: u64) -> u64 {
-    let k = np_rx(1);
-    let v = np_rx(8);
-    np_slot(k, 4);
-    let r = np_sload(tok, k, v);
-    if r != NP_OK { return r; }
-    if (load8(v + 31) & 1) != 0 {
-        return np_uns(16);                   // long currency string
+    if np_ls == 0 {
+        np_ls = arena_alloc(32 * 5);
     }
-    np_flag = load8(v + 31) == 6 && load8(v) == 0x55 && load8(v + 1) == 0x53 && load8(v + 2) == 0x44;
+    let c = np_ls + 128;
+    let r = np_t20_load_str(tok, 4, c, 32);
+    if r != NP_OK { return r; }
+    np_flag = np_sl == 3 && load8(c) == 0x55 && load8(c + 1) == 0x53 && load8(c + 2) == 0x44;
     return NP_OK;
 }
 
@@ -2168,19 +2214,16 @@ fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
     return NP_OK;
 }
 
-// domain_separator() into out32: name (short string) hashed, then the
-// 5-word EIP-712 domain.
+// domain_separator() into out32: name() (the whole string) hashed, then
+// the 5-word EIP-712 domain.
 fn np_t20_domain(tok: u64, out32: u64) -> u64 {
-    let k = np_rx(1);
-    let v = np_rx(19);
-    np_slot(k, 2);
-    let r = np_sload(tok, k, v);
-    if r != NP_OK { return r; }
-    if (load8(v + 31) & 1) != 0 {
-        return np_uns(17);                   // long token name
+    if np_sbuf == 0 {
+        np_sbuf = mmap(NP_OUTCAP);
     }
+    let r = np_t20_load_str(tok, 2, np_sbuf, NP_OUTCAP);
+    if r != NP_OK { return r; }
     let b = np_rx(20);                       // 20..24
-    r = np_t20_keccak(v, load8(v + 31) / 2, b + 32);
+    r = np_t20_keccak(np_sbuf, np_sl, b + 32);
     if r != NP_OK { return r; }
     hd_put64be(b, 0x8b73c3c69bb8fe3d);
     hd_put64be(b + 8, 0x512ecc4cf759cc79);

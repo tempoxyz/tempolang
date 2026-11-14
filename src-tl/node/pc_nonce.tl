@@ -46,7 +46,7 @@ fn np_nonce(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        return np_rev_empty();
+        return np_nosel();                   // a halt before T1
     }
     let sel = np_be(inp, 4);
     if sel != 0x89535803 {
