@@ -18,13 +18,24 @@
 #   sendRaw            eth_sendRawTransaction of each tx's own bytes (already
 #                      included: both answer an error after decoding,
 #                      recovering and checking it)
+# Then newHeads delivery over WebSocket: rpc_bench ws subscribes on both
+# nodes at once for WSS seconds (ws.tl / ws.tempo: "N <block> <recv unix
+# ms> <block time ms>") and, over the blocks both delivered, prints per node
+# p50 / p99 / max of recv - block time (timestampMillis) in milliseconds,
+# then the per-block tl recv - tempo recv p50 / p99 with the p50's winner
+# (negative: tl first). The follower serves WebSocket on its HTTP port;
+# tempo on its --ws.port (scripts/node-replay/box-setup.sh starts it with
+# --ws on 8547).
 # usage: scripts/node-rpc/bench.sh <rpc_bench binary> <tl port> <tempo port> <out dir>
 # env: W (window, default 200 blocks), C (connections, default 32),
 #      N (requests per run, default 20000), ALONE (1, the default: also each
-#      method alone with N/4 requests), SEED (shuffle, default 1)
+#      method alone with N/4 requests), SEED (shuffle, default 1),
+#      WSS (WebSocket seconds, default 60; 0 skips it), TLWS (the follower's
+#      WebSocket port, default the tl port), TWS (tempo's, default 8547)
 set -eu
 RB=$1; TLP=$2; TP=$3; OUT=$4
 W=${W:-200}; C=${C:-32}; N=${N:-20000}; ALONE=${ALONE:-1}; SEED=${SEED:-1}
+WSS=${WSS:-60}; TLWS=${TLWS:-$TLP}; TWS=${TWS:-8547}
 mkdir -p "$OUT"
 rpc() { curl -sf -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$1"; }
 bn() { rpc "$1" '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' | jq -r .result; }
@@ -80,4 +91,22 @@ if [ "$ALONE" = 1 ]; then
     grep "^$t " "$OUT/mixed.txt" > "$OUT/alone-$t.txt"
     run "alone-$t" "$OUT/alone-$t.txt" $(( N / 4 ))
   done
+fi
+if [ "$WSS" != 0 ]; then
+  echo "bench: newHeads over WebSocket for ${WSS}s (tl :$TLWS, tempo :$TWS)" >&2
+  "$RB" ws "$TLWS" "$WSS" > "$OUT/ws.tl" & p1=$!
+  "$RB" ws "$TWS" "$WSS" > "$OUT/ws.tempo" & p2=$!
+  wait $p1 || echo "bench: rpc_bench ws on :$TLWS failed" >&2
+  wait $p2 || echo "bench: rpc_bench ws on :$TWS failed" >&2
+  echo "# ws newHeads node n p50 p99 max of recv - block time; tl-tempo: per-block recv difference; milliseconds"
+  awk 'function srt(x, n,  i, j, v) { for (i = 2; i <= n; i++) { v = x[i]; for (j = i - 1; j >= 1 && x[j] > v; j--) x[j + 1] = x[j]; x[j + 1] = v } }
+    function q(x, n, p) { return x[int((n - 1) * p / 100) + 1] }
+    FNR == NR { if ($1 == "N" && $4 > 0 && !($2 in a)) { a[$2] = $3; at[$2] = $4 }; next }
+    $1 == "N" && $4 > 0 && ($2 in a) && !($2 in b) { b[$2] = 1; n++; l1[n] = a[$2] - at[$2]; l2[n] = $3 - $4; d[n] = a[$2] - $3 }
+    END { if (n == 0) { print "ws newHeads: no block both nodes delivered"; exit }
+      srt(l1, n); srt(l2, n); srt(d, n)
+      printf "ws newHeads %-5s n=%-5d p50 %6d  p99 %6d  max %6d\n", "tl", n, q(l1, n, 50), q(l1, n, 99), l1[n]
+      printf "ws newHeads %-5s n=%-5d p50 %6d  p99 %6d  max %6d\n", "tempo", n, q(l2, n, 50), q(l2, n, 99), l2[n]
+      w = q(d, n, 50); printf "ws newHeads tl-tempo recv p50 %6d  p99 %6d %s\n", w, q(d, n, 99), (w < 0) ? "tl" : (w > 0) ? "tempo" : "tie" }' \
+    "$OUT/ws.tl" "$OUT/ws.tempo"
 fi
