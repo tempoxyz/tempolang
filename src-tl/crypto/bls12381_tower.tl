@@ -8,19 +8,20 @@
 // Each function owns a fixed temp range and calls only lower layers or
 // functions with disjoint temps, so outputs may alias inputs.
 
-const T2M = 128;
-const T2S = 132;
-const T2X = 136;
-const T2I = 140;
-const T6M = 144;
-const T6V = 164;
-const T6I = 170;
-const T12M = 192;
-const T12S = 216;
-const T12I = 240;
-const T12F = 264;
+@slots(fe, 4) const T2M = 128;
+@slots(fe, 4) const T2S = 132;
+@slots(fe, 4) const T2X = 136;
+@slots(fe, 4) const T2I = 140;
+@slots(fe, 20) const T6M = 144;
+@slots(fe, 6) const T6V = 164;
+@slots(fe, 22) const T6I = 170;
+@slots(fe, 24) const T12M = 192;
+@slots(fe, 24) const T12S = 216;
+@slots(fe, 24) const T12I = 240;
+@slots(fe, 2) const T12F = 264;
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp2_copy(d: u64, a: u64) -> u64 {
     ct_fp_copy(d, a);
     ct_fp_copy(d + 1, a + 1);
@@ -28,6 +29,7 @@ fn ct_fp2_copy(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp2_add(d: u64, a: u64, b: u64) -> u64 {
     ct_fp_add(d, a, b);
     ct_fp_add(d + 1, a + 1, b + 1);
@@ -35,6 +37,7 @@ fn ct_fp2_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp2_sub(d: u64, a: u64, b: u64) -> u64 {
     ct_fp_sub(d, a, b);
     ct_fp_sub(d + 1, a + 1, b + 1);
@@ -42,6 +45,7 @@ fn ct_fp2_sub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp2_neg(d: u64, a: u64) -> u64 {
     ct_fp_neg(d, a);
     ct_fp_neg(d + 1, a + 1);
@@ -49,6 +53,7 @@ fn ct_fp2_neg(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp2_conj(d: u64, a: u64) -> u64 {
     ct_fp_copy(d, a);
     ct_fp_neg(d + 1, a + 1);
@@ -57,6 +62,7 @@ fn ct_fp2_conj(d: u64, a: u64) -> u64 {
 
 // c0 = a0 b0 + a1 (-b1), c1 = a0 b1 + a1 b0, each one fused ct_fp_mul2.
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp2_mul_tl(d: u64, a: u64, b: u64) -> u64 {
     ct_fp_neg(T2M, b + 1);
     ct_fp_mul2(T2M + 1, a, b + 1, a + 1, b);
@@ -66,6 +72,7 @@ fn ct_fp2_mul_tl(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp2_sqr_tl(d: u64, a: u64) -> u64 {
     ct_fp_addnr(T2S, a, a + 1);
     ct_fp_sub(T2S + 1, a, a + 1);
@@ -77,6 +84,7 @@ fn ct_fp2_sqr_tl(d: u64, a: u64) -> u64 {
 
 // d = a * s, s an Fp slot not aliasing d.
 // ct-public: d a s
+@slots(fe, d, a, s)
 fn ct_fp2_mulfp(d: u64, a: u64, s: u64) -> u64 {
     ct_fp_mul(d, a, s);
     ct_fp_mul(d + 1, a + 1, s);
@@ -85,6 +93,7 @@ fn ct_fp2_mulfp(d: u64, a: u64, s: u64) -> u64 {
 
 // d = a * (u + 1).
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp2_mulxi(d: u64, a: u64) -> u64 {
     ct_fp_sub(T2X, a, a + 1);
     ct_fp_add(d + 1, a, a + 1);
@@ -93,6 +102,7 @@ fn ct_fp2_mulxi(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp2_inv(d: u64, a: u64) -> u64 {
     ct_fp_sqr(T2I, a);
     ct_fp_sqr(T2I + 1, a + 1);
@@ -105,11 +115,13 @@ fn ct_fp2_inv(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: a b
+@slots(fe, a, b)
 fn ct_fp2_eq(a: u64, b: u64) -> u64 {
     return ct_fp_eq(a, b) & ct_fp_eq(a + 1, b + 1);
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp2_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
     ct_fp_select(d, bit, a, b);
     ct_fp_select(d + 1, bit, a + 1, b + 1);
@@ -119,6 +131,7 @@ fn ct_fp2_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
 // ---- Fp6 ----
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp6_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 6 fuel 6 {
@@ -129,6 +142,7 @@ fn ct_fp6_copy(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp6_add(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 6 fuel 6 {
@@ -139,6 +153,7 @@ fn ct_fp6_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp6_sub(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 6 fuel 6 {
@@ -149,6 +164,7 @@ fn ct_fp6_sub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp6_neg(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 6 fuel 6 {
@@ -168,11 +184,12 @@ fn ct_fp6_neg(d: u64, a: u64) -> u64 {
 const W6 = 0;
 const W6O = 8;
 const W12 = 16;
-const T6W = 266;
-const T12W = 270;
+@slots(fe, 4) const T6W = 266;
+@slots(fe, 12) const T12W = 270;
 
 // Fp2 sum into d without the final reduction (< 4p for inputs < 2p).
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp2_addnr(d: u64, a: u64, b: u64) -> u64 {
     ct_fp_addnr(d, a, b);
     ct_fp_addnr(d + 1, a + 1, b + 1);
@@ -183,6 +200,7 @@ fn ct_fp2_addnr(d: u64, a: u64, b: u64) -> u64 {
 
 // d..d+5 = the 6 wide slots w..w+5 reduced.
 // ct-public: d w
+@slots(fe, d)
 fn ct_fp_redcw6(d: u64, w: u64) -> u64 {
     let i = 0;
     while i < 6 fuel 6 {
@@ -223,6 +241,7 @@ fn ct_fpw6_addv(w: u64, x: u64, y: u64) -> u64 {
 
 // Karatsuba with lazy reduction: six reductions.
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp6_mul_tl(d: u64, a: u64, b: u64) -> u64 {
     ct_fp6_mulw(W6O, a, b);
     ct_fp_redcw6(d, W6O);
@@ -231,6 +250,7 @@ fn ct_fp6_mul_tl(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a * v = (xi a2, a0, a1).
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp6_mulv(d: u64, a: u64) -> u64 {
     ct_fp2_mulxi(T6V, a + 4);
     ct_fp2_copy(T6V + 2, a);
@@ -240,6 +260,7 @@ fn ct_fp6_mulv(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp6_inv(d: u64, a: u64) -> u64 {
     let c0 = T6I;
     let c1 = T6I + 2;
@@ -277,6 +298,7 @@ fn ct_fp6_inv(d: u64, a: u64) -> u64 {
 // ---- Fp12 ----
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp12_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 12 fuel 12 {
@@ -287,6 +309,7 @@ fn ct_fp12_copy(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d
+@slots(fe, d)
 fn ct_fp12_one(d: u64) -> u64 {
     let i = 0;
     while i < 12 fuel 12 {
@@ -298,6 +321,7 @@ fn ct_fp12_one(d: u64) -> u64 {
 }
 
 // ct-public: d
+@slots(fe, d)
 fn ct_fp12_zero(d: u64) -> u64 {
     let i = 0;
     while i < 12 fuel 12 {
@@ -310,6 +334,7 @@ fn ct_fp12_zero(d: u64) -> u64 {
 // Karatsuba over Fp6 with every product kept wide: 18 Fp2 products and
 // 12 reductions.
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp12_mul_tl(d: u64, a: u64, b: u64) -> u64 {
     let t0 = W12;
     let t1 = W12 + 6;
@@ -329,6 +354,7 @@ fn ct_fp12_mul_tl(d: u64, a: u64, b: u64) -> u64 {
 
 // (A + Bw)^2 = (A+B)(A+vB) - t - vt + 2t w, t = AB, products kept wide.
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp12_sqr_tl(d: u64, a: u64) -> u64 {
     let t = W12;
     let s = W12 + 6;
@@ -350,6 +376,7 @@ fn ct_fp12_sqr_tl(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp12_conj(d: u64, a: u64) -> u64 {
     ct_fp6_copy(d, a);
     ct_fp6_neg(d + 6, a + 6);
@@ -357,6 +384,7 @@ fn ct_fp12_conj(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp12_inv(d: u64, a: u64) -> u64 {
     let t0 = T12I;
     let t1 = T12I + 6;
@@ -372,6 +400,7 @@ fn ct_fp12_inv(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: a b
+@slots(fe, a, b)
 fn ct_fp12_eq(a: u64, b: u64) -> u64 {
     let r = 1;
     let i = 0;
@@ -385,6 +414,7 @@ fn ct_fp12_eq(a: u64, b: u64) -> u64 {
 // d = a^(p^n), n in 1..3: coefficient g of w^k becomes g' * gamma_{n,k},
 // g' = conj(g) for odd n.
 // ct-public: d a n
+@slots(fe, d, a)
 fn ct_fp12_frob(d: u64, a: u64, n: u64) -> u64 {
     let odd = n & 1;
     let j = 0;

@@ -26,9 +26,9 @@
 // Slots: constants at H2G_K (47), temps H2G_T..H2G_T+59, points
 // H2G_P..H2G_P+59 (all inside 3720..3899, owned by this file).
 
-const H2G_K = 3720;
-const H2G_T = 3770;
-const H2G_P = 3840;
+@slots(fe, 47) const H2G_K = 3720;
+@slots(fe, 60) const H2G_T = 3770;
+@slots(fe, 60) const H2G_P = 3840;
 const H2G_ABSX = 0xd201000000010000;
 
 var h2g_ready: u64;
@@ -56,6 +56,7 @@ fn h2g_init() -> u64 {
 }
 
 // sgn0 of an Fp2 slot pair (RFC 9380 4.1).
+@slots(fe, a)
 fn fp2_sgn0(a: u64) -> u64 {
     let s0 = fp_sgn0(a);
     let z0 = ct_fp_is_zero(a);
@@ -64,6 +65,7 @@ fn fp2_sgn0(a: u64) -> u64 {
 }
 
 // d = x^3 + A' x + B' on E2' (d may not alias x).
+@slots(fe, d, x)
 fn h2g_gx(d: u64, x: u64) -> u64 {
     ct_fp2_sqr(d, x);
     ct_fp2_add(d, d, H2G_K + H2K_A);
@@ -73,6 +75,7 @@ fn h2g_gx(d: u64, x: u64) -> u64 {
 }
 
 // Horner over the 4 Fp2 coefficients at H2G_K + base (ascending degree).
+@slots(fe, d, x)
 fn h2g_poly(d: u64, base: u64, x: u64) -> u64 {
     ct_fp2_copy(d, H2G_K + base + 6);
     let i = 3;
@@ -87,8 +90,8 @@ fn h2g_poly(d: u64, base: u64, x: u64) -> u64 {
 // sqrt(-N(Z)) in Fp (h2g_init; N(Z) = Z0^2 + Z1^2 is not a square in Fp,
 // Z not being one in Fp2, so -N(Z) is) and the map's temps (H2G_MT, 32
 // slots): bls12381_h2c.tl's range.
-const H2G_C = 15150;
-const H2G_MT = 15152;
+@slots(fe, 2) const H2G_C = 15150;
+@slots(fe, 32) const H2G_MT = 15152;
 
 // sqrt_ratio over Fp2 (RFC 9380 F.2.1 for SSWU): y = sqrt(U / V) and 1 when
 // U / V is a square, else y = sqrt(Z U / V) and 0 (V != 0; public inputs).
@@ -101,6 +104,7 @@ const H2G_MT = 15152;
 // t^2 = +-1 / (e n^3), so (e n t)^2 = +-delta and 1 / (e n t) = +-t n^2,
 // giving y = (e n t) + (A1 t n / 2) i when e n is a square, else
 // y = -(A1 t n / 2) + (e n t) i.
+@slots(fe, y, u, v)
 fn h2g_sqrt_ratio(y: u64, u: u64, v: u64) -> u64 {
     let a = H2G_MT;
     let n = H2G_MT + 2;
@@ -153,6 +157,7 @@ fn h2g_sqrt_ratio(y: u64, u: u64, v: u64) -> u64 {
 
 // d = sum_i k_i xn^i xd^(3-i) over the 4 Fp2 coefficients at H2G_K + base
 // (ascending), xd^2 and xd^3 given (d may not alias xn).
+@slots(fe, d, xn, xd, xd2, xd3)
 fn h2g_hpoly(d: u64, base: u64, xn: u64, xd: u64, xd2: u64, xd3: u64) -> u64 {
     let t = H2G_MT + 9;
     ct_fp2_copy(d, H2G_K + base + 6);
@@ -175,6 +180,7 @@ fn h2g_hpoly(d: u64, base: u64, xn: u64, xd: u64, xd2: u64, xd3: u64) -> u64 {
 // (x = Z u^2 x1 and y = Z u^3 sqrt(Z U / V) when g(x1) is not a square),
 // and the isogeny evaluated on (xn, xd) homogeneously:
 // (xn' / xd', y yn' / yd') = (xn' yd' : y yn' xd' : xd' yd').
+@slots(fe, d, u)
 fn h2g_map_proj(d: u64, u: u64) -> u64 {
     let tv1 = H2G_MT + 12;
     let tv2 = H2G_MT + 14;
@@ -230,8 +236,9 @@ fn h2g_map_proj(d: u64, u: u64) -> u64 {
 
 // The map as an affine point (bls12381_h2c.tl's slots H2G_Q.. hold the
 // projective one).
-const H2G_Q = 15144;
+@slots(fe, 6) const H2G_Q = 15144;
 
+@slots(fe, d, u)
 fn h2g_map(d: u64, u: u64) -> u64 {
     h2g_map_proj(H2G_Q, u);
     ct_g2_to_affine(d, H2G_Q);
@@ -239,6 +246,7 @@ fn h2g_map(d: u64, u: u64) -> u64 {
 }
 
 // d = psi(p), projective: (c1 conj(X), c2 conj(Y), conj(Z)); d may alias p.
+@slots(fe, d, p)
 fn g2_psi(d: u64, p: u64) -> u64 {
     ct_fp2_conj(d, p);
     ct_fp2_mul(d, d, H2G_K + H2K_PSIX);
@@ -249,6 +257,7 @@ fn g2_psi(d: u64, p: u64) -> u64 {
 }
 
 // d = k p (projective, 6 slots) for a public 64-bit k; d may alias p.
+@slots(fe, d, p)
 fn g2_mul_u64_pub(d: u64, p: u64, k: u64) -> u64 {
     let acc = H2G_P + 48;
     let b = H2G_P + 54;
@@ -267,6 +276,7 @@ fn g2_mul_u64_pub(d: u64, p: u64, k: u64) -> u64 {
 }
 
 // d = x p with x = -0xd201000000010000 (the BLS parameter).
+@slots(fe, d, p)
 fn g2_mul_x(d: u64, p: u64) -> u64 {
     g2_mul_u64_pub(d, p, H2G_ABSX);
     ct_g2_neg(d, d);
@@ -277,6 +287,7 @@ fn g2_mul_x(d: u64, p: u64) -> u64 {
 // Jacobian chain (bls12381_h2c.tl's h2c_mul_jac); g2_mul_x's complete-
 // formula chain when p is infinity or the Jacobian chain meets an
 // exceptional addition (p of small order).
+@slots(fe, d, p)
 fn h2g_mul_x(d: u64, p: u64) -> u64 {
     let b = H_JB;
     let s = H_JS;
@@ -299,6 +310,7 @@ fn h2g_mul_x(d: u64, p: u64) -> u64 {
 }
 
 // h_eff p = [x^2 - x - 1] p + [x - 1] psi(p) + psi^2(2 p) (RFC 9380 G.3).
+@slots(fe, d, p)
 fn h2g_clear(d: u64, p: u64) -> u64 {
     let t1 = H2G_P;
     let t2 = H2G_P + 6;
@@ -325,16 +337,19 @@ fn h2g_clear(d: u64, p: u64) -> u64 {
 
 // 1 if the on-curve projective G1 point p is in G1: phi(p) == -x^2 p, by
 // bls12381_curve.tl's g1_in_subgroup (one Jacobian chain over x^2).
+@slots(fe, p)
 fn g1_in_g1(p: u64) -> u64 {
     return g1_in_subgroup(p);
 }
 
 // 1 if the on-curve projective G2 point p is in G2: psi(p) == x p, by
 // bls12381_curve.tl's g2_in_subgroup (one Jacobian chain over |x|).
+@slots(fe, p)
 fn g2_in_g2(p: u64) -> u64 {
     return g2_in_subgroup(p);
 }
 
+@slots(fe, d)
 fn hash_to_g2(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
     let ub = h2c_buf + 256;
     let u = H2G_T + 40;

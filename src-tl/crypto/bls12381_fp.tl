@@ -18,31 +18,31 @@ const BFP_LW = 64;
 const ALL1 = 18446744073709551615;
 const NSLOT = 16384;
 
-const S_ONE = 52;
-const S_ZERO = 53;
-const S_B1M = 54;
-const S_B31M = 55;
-const S_B2M = 56;
-const S_B32M = 58;
-const S_RAW1 = 60;
-const S_NEG1 = 61;
-const S_GAM = 64;
+@slots(fe, 1) const S_ONE = 52;
+@slots(fe, 1) const S_ZERO = 53;
+@slots(fe, 1) const S_B1M = 54;
+@slots(fe, 1) const S_B31M = 55;
+@slots(fe, 2) const S_B2M = 56;
+@slots(fe, 2) const S_B32M = 58;
+@slots(fe, 1) const S_RAW1 = 60;
+@slots(fe, 1) const S_NEG1 = 61;
+@slots(fe, 36) const S_GAM = 64;
 // Endomorphism constants (bls_init): beta = gamma_{2,2} (a cube root of
 // unity in Fp, sigma(x, y) = (beta x, y) on G1) and the psi coefficients
 // 1/gamma_{1,2}, 1/gamma_{1,3} (psi(x, y) = (conj(x) / gamma_{1,2},
 // conj(y) / gamma_{1,3}) on the twist).
-const S_BETA = 114;
-const S_PSIX = 116;
-const S_PSIY = 118;
+@slots(fe, 1) const S_BETA = 114;
+@slots(fe, 2) const S_PSIX = 116;
+@slots(fe, 2) const S_PSIY = 118;
 
 // Fp temps (used only by the functions in this file).
-const S_FPT = 112;
+@slots(fe, 2) const S_FPT = 112;
 // bls4: raw (p - 3) / 4 (fp2_sqrt), Montgomery 1/2, and the pow tables:
 // BFP_TAB 6608..6623 (ct_fp_pow), BFP_PT 6624..6640 (fp_pow_pub).
-const S_PM34 = 120;
-const S_HALFM = 121;
-const BFP_TAB = 6608;
-const BFP_PT = 6624;
+@slots(fe, 1) const S_PM34 = 120;
+@slots(fe, 1) const S_HALFM = 121;
+@slots(fe, 16) const BFP_TAB = 6608;
+@slots(fe, 17) const BFP_PT = 6624;
 // Slots 12800..12807: bls12381_fpmul.tl's temps; 12808..12823:
 // bls12381_h2c.tl's (H_XDP); 12824..13311 are free for drivers;
 // 13312..14751: bls12381_eip2537.tl's Pippenger points, products and temps
@@ -68,12 +68,14 @@ var bfp_bfw_at: [u8; 8];
 var bfw: [u64; 1300];
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_neg(d: u64, a: u64) -> u64 {
     ct_fp_sub(d, S_ZERO, a);
     return 0;
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_dbl(d: u64, a: u64) -> u64 {
     ct_fp_add(d, a, a);
     return 0;
@@ -84,6 +86,7 @@ fn ct_fp_dbl(d: u64, a: u64) -> u64 {
 
 // 1 if a == b (limbwise; both reduced).
 // ct-public: a b
+@slots(fe, a, b)
 fn ct_fp_eq(a: u64, b: u64) -> u64 {
     let x = 0;
     let i = 0;
@@ -96,6 +99,7 @@ fn ct_fp_eq(a: u64, b: u64) -> u64 {
 }
 
 // ct-public: a
+@slots(fe, a)
 fn ct_fp_is_zero(a: u64) -> u64 {
     return ct_fp_eq(a, S_ZERO);
 }
@@ -103,6 +107,7 @@ fn ct_fp_is_zero(a: u64) -> u64 {
 // d = table[idx] for the 16 slots table..table+15, reading every entry
 // (masked), so the address pattern does not depend on idx.
 // ct-public: d table
+@slots(fe, d, table)
 fn ct_fp_lookup16(d: u64, table: u64, idx: u64) -> u64 {
     let r0 = 0;
     let r1 = 0;
@@ -136,6 +141,7 @@ fn ct_fp_lookup16(d: u64, table: u64, idx: u64) -> u64 {
 // in 96 fixed 4-bit windows (4 squarings, one masked table lookup and one
 // multiplication each). Uses S_FPT, S_FPT+1 and BFP_TAB..BFP_TAB+15.
 // ct-public: d a e
+@slots(fe, d, a, e)
 fn ct_fp_pow(d: u64, a: u64, e: u64) -> u64 {
     ct_fp_copy(BFP_TAB, S_ONE);
     ct_fp_copy(BFP_TAB + 1, a);
@@ -168,6 +174,7 @@ fn ct_fp_pow(d: u64, a: u64, e: u64) -> u64 {
 // d = a^e for public a and e (decompression, verification): 4-bit fixed
 // windows with a direct table index, skipping zero windows and the leading
 // squarings. Uses BFP_PT..BFP_PT+16; d may alias a.
+@slots(fe, d, a, e)
 fn fp_pow_pub_tl(d: u64, a: u64, e: u64) -> u64 {
     let acc = BFP_PT + 16;
     ct_fp_copy(BFP_PT + 1, a);
@@ -267,6 +274,7 @@ fn ct_bfi_shr(k: u64) -> u64 {
 // f = p, g = a mod p (a < 2p: one conditional subtraction), d = 0, e = 1,
 // and bfi_p.
 // ct-public: a
+@slots(fe, a)
 fn ct_bfi_load(a: u64) -> u64 {
     let o = a * NL;
     let x0 = fe[o + 0];
@@ -426,6 +434,7 @@ fn ct_bfi_de() -> u64 {
 // d as 7 two's complement words, + p if negative, negated if f < 0, + p
 // if negative.
 // ct-public: s
+@slots(fe, s)
 fn ct_bfi_out(s: u64) -> u64 {
     let w0 = bfi_d[0] | (bfi_d[1] << 62);
     let w1 = (bfi_d[1] >> 2) | (bfi_d[2] << 60);
@@ -470,6 +479,7 @@ fn ct_bfi_out(s: u64) -> u64 {
 // d = 1 / a (Montgomery in and out: safegcd gives (a R)^-1, two products
 // by the raw R^2 make it a^-1 R); 0 for a = 0. a < 2p; d may alias a.
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_inv_tl(d: u64, a: u64) -> u64 {
     ct_bfi_load(a);
     let z = wsub(0, 1);
@@ -488,24 +498,28 @@ fn ct_fp_inv_tl(d: u64, a: u64) -> u64 {
 
 // a^((p+1)/4): the square root of a when a is a square.
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_sqrt_cand_tl(d: u64, a: u64) -> u64 {
     ct_fp_pow(d, a, K_SQ);
     return 0;
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_to_mont(d: u64, a: u64) -> u64 {
     ct_fp_mul(d, a, K_R2);
     return 0;
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_from_mont(d: u64, a: u64) -> u64 {
     ct_fp_mul(d, a, S_RAW1);
     return 0;
 }
 
 // Raw slot compare: 1 if a > b (both raw or both Montgomery-decoded).
+@slots(fe, a, b)
 fn fp_raw_gt(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < NL fuel 6 {
@@ -522,6 +536,7 @@ fn fp_raw_gt(a: u64, b: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d)
 fn fp_zero_raw(d: u64) -> u64 {
     let i = 0;
     while i < NL fuel 6 {
@@ -532,6 +547,7 @@ fn fp_zero_raw(d: u64) -> u64 {
 }
 
 // x = x * 16 + h on a raw slot (h < 16; the top 4 bits fall off).
+@slots(fe, d)
 fn fp_push_hex(d: u64, h: u64) -> u64 {
     let c = h;
     let i = 0;
@@ -545,11 +561,13 @@ fn fp_push_hex(d: u64, h: u64) -> u64 {
 }
 
 // Byte j (little endian, j < 48) of raw slot a.
+@slots(fe, a)
 fn fp_raw_byte(a: u64, j: u64) -> u64 {
     return (fe[a * NL + j / 8] >> (8 * (j % 8))) & 255;
 }
 
 // Bit i (i < 384) of raw slot a.
+@slots(fe, a)
 fn fp_raw_bit(a: u64, i: u64) -> u64 {
     return (fe[a * NL + i / 64] >> (i % 64)) & 1;
 }
@@ -568,6 +586,7 @@ fn hexval(c: u64) -> u64 {
 }
 
 // Raw value of constant K into slot d.
+@slots(fe, d)
 fn fp_load_k(d: u64, k: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -579,6 +598,7 @@ fn fp_load_k(d: u64, k: u64) -> u64 {
 }
 
 // Print a raw slot as 96 hex chars (384 bits).
+@slots(fe, a)
 fn fp_put_hex_raw(a: u64) -> u64 {
     let i = 0;
     while i < 96 fuel 96 {
@@ -597,7 +617,7 @@ fn fp_put_hex_raw(a: u64) -> u64 {
 fn bls_init() -> u64 {
     let i = 0;
     while i < BFP_K_COUNT fuel 64 {
-        fp_load_k(i, i);
+        fp_load_k(K_RAW + i, i);
         i = i + 1;
     }
     fp_zero_raw(S_ZERO);
