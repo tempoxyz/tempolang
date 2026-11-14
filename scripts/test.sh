@@ -467,6 +467,13 @@ if [ -f tests/evm/blocktest.sh ] && grp evm && want evm-bc; then
   took evm-bc
 fi
 
+# ev_run's fused pairs against unfused runs on random programs at every gas
+# limit, and each planted mutant of them caught (tests/evm/fuse.sh).
+if [ -f tests/evm/fuse.sh ] && grp evm && want evm-fuse; then
+  if TL0C="$TL0C" sh tests/evm/fuse.sh > "$T/evm-fuse.log" 2>&1; then ok "evm-fuse ($(grep -c ': caught' "$T/evm-fuse.log") mutants caught, $(sed -n 's/^evm_fuse ok //p' "$T/evm-fuse.log"))"; else bad evm-fuse "$(grep -v ': caught' "$T/evm-fuse.log" | head -5 | tr '\n' ' ')"; fi
+  took evm-fuse
+fi
+
 # The oracle's gate (tests/oracle/run.sh): every trace of tests/oracle
 # replayed on interp.tl and on native code, the trace mutator and the
 # planted bugs of tests/oracle/mutants.txt.
