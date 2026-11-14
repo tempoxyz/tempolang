@@ -43,6 +43,10 @@ var kc: [u64; 5];
 var k_jit_fn: u64;   // 0: ct_keccak_f; else x86_jit.tl's xj_keccak_build()
 var k_jit_st: u64;   // its state (lanes || scratch || krc || count), then
                      // a 136-byte block at + 608 and zeros at + 744
+var k_jit_avx: u64;  // 0, or x86_jit.tl's AVX-512 xjk_build(): f(ctl, src)
+var k_jit_ctl: u64;  // its control block (XJK_CTL bytes: iterations, dst,
+                     // krc, the padded last block at + 208, mode, the
+                     // last block's address, zeros at + 360)
 
 fn keccak_init() -> u64 {
     krc[0] = 0x0000000000000001;
@@ -146,7 +150,8 @@ fn keccak_permute() -> u64 {
     return ct_keccak_f();
 }
 
-// kst through the generated code: in, absorb the zero block, out.
+// kst through the generated code: in, permute (AVX-512) or absorb the
+// zero block and permute (plain), out.
 fn keccak_permute_jit() -> u64 {
     let st = k_jit_st;
     let i = 0;
@@ -154,8 +159,17 @@ fn keccak_permute_jit() -> u64 {
         store64(st + 8 * i, kst[i]);
         i = i + 1;
     }
-    store64(st + 600, 1);
-    call2(k_jit_fn, st, st + 744);
+    if k_jit_avx != 0 {
+        let c = k_jit_ctl;
+        store64(c, 1);
+        store64(c + 8, st);
+        store64(c + 344, 1);
+        store64(c + 352, c + 360);
+        call2(k_jit_avx, c, 0);
+    } else {
+        store64(st + 600, 1);
+        call2(k_jit_fn, st, st + 744);
+    }
     i = 0;
     while i < 25 fuel 25 {
         kst[i] = load64(st + 8 * i);
@@ -167,6 +181,9 @@ fn keccak_permute_jit() -> u64 {
 // keccak256(src, n, dst) on the generated code: the whole blocks straight
 // from src, then the padded last block, built at st + 608.
 fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
+    if k_jit_avx != 0 {
+        return keccak_jit_sponge(src, n, dst, 0x01);
+    }
     let st = k_jit_st;
     let i = 0;
     while i < 25 fuel 25 {
@@ -203,6 +220,44 @@ fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
     store64(dst + 8, load64(st + 8));
     store64(dst + 16, load64(st + 16));
     store64(dst + 24, load64(st + 24));
+    return 0;
+}
+
+// The sponge (pad 0x01 keccak256, 0x06 sha3-256) on xjk_build()'s code
+// (mode 0), 32 digest bytes to arena dst: the state never leaves registers;
+// here only the padded last block: its whole words, the tail bytes with
+// the pad byte, zeros, and 0x80 on the last byte.
+fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
+    let c = k_jit_ctl;
+    let nb = n / KECCAK_RATE;
+    store64(c, nb + 1);
+    store64(c + 8, dst);
+    store64(c + 344, 0);
+    store64(c + 352, c + 208);
+    let off = nb * KECCAK_RATE;
+    let rem = n - off;
+    let w = rem / 8;
+    let p = src + off;
+    let blk = c + 208;
+    let i = 0;
+    while i < w fuel 17 {
+        store64(blk + 8 * i, load64(p + 8 * i));
+        i = i + 1;
+    }
+    let t = 0;
+    let j = rem;
+    while j > 8 * w fuel 8 {
+        j = j - 1;
+        t = (t << 8) | load8(p + j);
+    }
+    store64(blk + 8 * w, t ^ (pad << (8 * (rem - 8 * w))));
+    i = w + 1;
+    while i < 17 fuel 17 {
+        store64(blk + 8 * i, 0);
+        i = i + 1;
+    }
+    store64(blk + 128, load64(blk + 128) ^ 0x8000000000000000);
+    call2(k_jit_avx, c, src);
     return 0;
 }
 
@@ -256,7 +311,30 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
     return 0;
 }
 
+// kh[j] = lane j of kout read big-endian (after keccak_jit_sponge).
+fn keccak_kh_from_kout() -> u64 {
+    let j = 0;
+    while j < 4 fuel 4 {
+        let be = 0;
+        let k = 0;
+        while k < 8 fuel 8 {
+            be = (be << 8) | kout[8 * j + k];
+            k = k + 1;
+        }
+        kh[j] = be;
+        j = j + 1;
+    }
+    return 0;
+}
+
 fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
+    if k_jit_avx != 0 && k_use_ref == 0 {
+        if k_ready == 0 {
+            keccak_init();
+        }
+        keccak_jit_sponge(addr, len, bufaddr(kout), pad);
+        return keccak_kh_from_kout();
+    }
     keccak_reset();
     let pos = 0;
     while len - pos >= KECCAK_RATE fuel 1099511627776 {
@@ -291,6 +369,10 @@ fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
 }
 
 fn keccak_sponge_buf(off: u64, len: u64, pad: u64) -> u64 {
+    if k_jit_avx != 0 && k_use_ref == 0 {
+        keccak_jit_sponge(bufaddr(kmsg) + off, len, bufaddr(kout), pad);
+        return keccak_kh_from_kout();
+    }
     keccak_reset();
     let pos = 0;
     while len - pos >= KECCAK_RATE fuel KMSG_CAP {

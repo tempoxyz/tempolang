@@ -8,7 +8,7 @@
 var tb_path: [u8; 64];
 var tb_dir: [u8; 32] = "tests/crypto/bls/frozen/";
 var tb_rfc: [u8; 64] = "tests/crypto/bls/rfc9380_g1.txt";
-var tb_names: [u8; 80] = "fp tower curve pairing h2c minsig fr threshold commonware_minsig ";
+var tb_names: [u8; 80] = "fp tower curve pairing h2c minsig fr threshold commonware_minsig jitdiff ";
 var tb_lab: [u8; 40];
 var tb_l0: [u8; 16] = "bls rfc9380";
 var tb_all: [u8; 16] = "bls";

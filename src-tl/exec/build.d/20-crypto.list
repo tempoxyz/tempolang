@@ -13,6 +13,7 @@ src-tl/crypto/bls12381_consts.tl
 src-tl/crypto/bls12381_h2c_consts.tl
 src-tl/crypto/bls12381_fp.tl
 src-tl/crypto/bls12381_fpmul.tl
+src-tl/crypto/bls12381_jit.tl
 src-tl/crypto/bls12381_tower.tl
 src-tl/crypto/bls12381_curve.tl
 src-tl/crypto/bls12381_codec.tl

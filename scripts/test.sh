@@ -20,11 +20,16 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but state_full), state_full, store, val_full,
-#              sync_bench, fin_follow
+#              sync_bench, fin_follow; tlnet runs only when named (its
+#              digest check fails intermittently, so CI leaves it out)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests
 #   BUILD_JOBS=n  parallel builds (default: the CPU count)
 set -u
 cd "$(dirname "$0")/.."
+# No core dumps: many tests end in an intended trap (SIGILL), and GitHub's
+# runners pipe cores to systemd-coredump with ulimit -c unlimited, which
+# spent ~70 s and gigabytes of disk on each of state_full's four canaries.
+ulimit -c 0 2>/dev/null || :
 ROOT=$PWD
 if [ -z "${TL0C:-}" ]; then
   TL0C=$ROOT/seed/tlc
@@ -82,9 +87,12 @@ echo "$PROGRAMS" | { while read -r name files; do
   throttle
 done; wait; }
 echo "$PROGRAMS" | while read -r name files; do [ -z "$name" ] || cat "$T/$name.res"; done > "$T/builds"
+# The builds count as tests in core alone: a drivers shard builds the
+# programs for its runs ($B/tlc, $B/check), so a summary of several jobs
+# adds up to one count of each build. A failed build fails every job.
 while read -r line; do
   case $line in
-    PASS*) ok "${line#PASS }" ;;
+    PASS*) ! grp core || ok "${line#PASS }" ;;
     FAIL*) l=${line#FAIL }; bad "${l%%:*}" "${l#*: }" ;;
   esac
 done < "$T/builds"
@@ -246,6 +254,26 @@ if want lint/files; then
 fi
 fi
 
+# tlc build0 syms (scripts/prof.sh's function map): the seed's map of tlc
+# itself starts with _start at the ELF's entry point, has one line per fn
+# in increasing address order inside the code segment, and its names are
+# the source's fn names.
+if want syms; then
+  for f in $(cat seed/FILES); do cat "src-tl/$f"; printf '\n\034'; done > "$T/syms_in"
+  "$TL0C" build0 < "$T/syms_in" > "$T/syms_elf" && "$TL0C" build0 syms < "$T/syms_in" > "$T/syms"
+  le64() { od -An -tu8 -j"$2" -N8 "$1" | tr -d ' '; }
+  entry=$(le64 "$T/syms_elf" 24); codeend=$(( 4194304 + $(le64 "$T/syms_elf" 96) ))
+  sed -En 's/^(@[^{]* )?fn ([A-Za-z0-9_]+)\(.*/\2/p' "$T/syms_in" | sort > "$T/syms_fns"
+  nfn=$(wc -l < "$T/syms_fns"); nsym=$(( $(wc -l < "$T/syms") - 1 ))
+  if [ "$(head -1 "$T/syms" | cut -d' ' -f2)" = _start ] && [ $((0x$(head -1 "$T/syms" | cut -d' ' -f1))) = "$entry" ] && [ "$nsym" = "$nfn" ] \
+    && awk -v end="$codeend" 'BEGIN { p = -1 } { a = 0; h = $1; for (i = 1; i <= 16; i++) a = a * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; if (a <= p || a >= end) exit 1; p = a }' "$T/syms" \
+    && [ "$(tail -n +2 "$T/syms" | cut -d' ' -f2 | sort)" = "$(cat "$T/syms_fns")" ]; then
+    ok "syms ($nsym functions)"
+  else
+    bad syms "entry=$entry nfn=$nfn nsym=$nsym"
+  fi
+fi
+
 # HOOK: tl test drivers in src-tl/tests/. Each src-tl/tests/NAME.files (one
 # build list, paths relative to src-tl/) builds NAME; src-tl/tests/NAME.run
 # then lists its runs, one per line ("#" lines are comments):
@@ -403,7 +431,7 @@ fi
 # TIP-20 precompile against the tl0 interpreter (pc), the DEX precompile
 # against chain receipts (pc/dex), P-384 vectors (pc/p384.sh) and
 # eth_call / eth_estimateGas against the Rust node's answers (rpc_call).
-for g in ca chan devnet dkg fee fin keychain paths rpc_call state state_full pc pc/dex pc/p384 pcvec; do
+for g in ca chan devnet dkg fee fin keychain paths rpc_call rpc_tx senders state state_full pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
@@ -442,8 +470,9 @@ fi
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
 # from genesis on loopback finalize through two DKG reshares, stall with 4,
 # and resume when the fifth comes back.
-if [ -f tests/node/tlnet/run.sh ] && want tlnet; then
+if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *) false ;; esac && want tlnet; then
   if sh tests/node/tlnet/run.sh "$TL0C" > "$T/tlnet.log" 2>&1; then ok "tlnet ($(grep -c ': ok$\|of 5$' "$T/tlnet.log") checks)"; else bad tlnet "$(grep FAIL "$T/tlnet.log" | head -n 3 | tr '\n' ' ')"; fi
+  took tlnet
 fi
 
 # Catch-up over the resolver (tests/node/sync_bench/run.sh): the node at

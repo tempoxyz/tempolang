@@ -55,27 +55,91 @@ fn get_dec() -> u64 {
     return v;
 }
 
-// Hex token into dst; returns its byte count. Accepts an optional 0x.
+// Hex token into dst; returns its byte count. Accepts an optional 0x. The
+// token ends at a space or newline; any other non-hex byte, or an odd digit
+// count, exits 5. Digits decode through hexv_t (255: not a hex digit).
+var hexv_t: [u8; 256];
+var hexv_ready: u64;
+
+fn hexv_init() -> u64 {
+    let c = 0;
+    while c < 256 fuel 256 {
+        hexv_t[c] = hex_val(c);
+        c = c + 1;
+    }
+    hexv_ready = 1;
+    return 0;
+}
+
+// Sixteen ASCII hex digits (x the first eight, little-endian, y the next)
+// as eight bytes, when every one is 0-9 or a-f (hex16_ok = 1); else
+// hex16_ok = 0 and get_hex takes those digits one pair at a time.
+var hex16_ok: u64;
+
+fn hex4(x: u64) -> u64 {
+    let hi = 0x8080808080808080;
+    if (x & hi) != 0 {
+        hex16_ok = 0;
+        return 0;
+    }
+    // per byte, top bit: c >= '0', c <= '9', c >= 'a', c <= 'f' (no byte
+    // borrows from its neighbour: every byte is below 0x80)
+    let dig = ((x | hi) - 0x3030303030303030) & (0xb9b9b9b9b9b9b9b9 - x) & hi;
+    let alpha = ((x | hi) - 0x6161616161616161) & (0xe6e6e6e6e6e6e6e6 - x) & hi;
+    if (dig | alpha) != hi {
+        hex16_ok = 0;
+        return 0;
+    }
+    let v = (x & 0x0f0f0f0f0f0f0f0f) + 9 * (alpha >> 7);
+    // byte pairs (first digit high) into the low byte of each 16-bit lane,
+    // then the four lanes' bytes together
+    let p = ((v & 0x000f000f000f000f) << 4) | ((v & 0x0f000f000f000f00) >> 8);
+    p = (p | (p >> 8)) & 0x0000ffff0000ffff;
+    return (p | (p >> 16)) & 0xffffffff;
+}
+
+fn hex16(x: u64, y: u64) -> u64 {
+    hex16_ok = 1;
+    let a = hex4(x);
+    let b = hex4(y);
+    return a | (b << 32);
+}
+
 fn get_hex(dst: u64) -> u64 {
     skip_sp();
     if ip + 1 < in_len && inb[ip] == '0' && inb[ip + 1] == 'x' {
         ip = ip + 2;
     }
-    let s = ip;
-    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' fuel IN_CAP {
-        ip = ip + 1;
+    if hexv_ready == 0 {
+        hexv_init();
     }
     let n = 0;
-    let k = s;
-    while k < ip fuel IN_CAP {
-        let h = hex_val(inb[k]);
-        let l = hex_val(inb[k + 1]);
+    let base = bufaddr(inb);
+    while ip + 16 <= in_len fuel IN_CAP {
+        let w = hex16(load64(base + ip), load64(base + ip + 8));
+        if hex16_ok == 0 {
+            break;
+        }
+        store64(dst + n, w);
+        n = n + 8;
+        ip = ip + 16;
+    }
+    while ip < in_len fuel IN_CAP {
+        let c = inb[ip];
+        if c == ' ' || c == '\n' {
+            break;
+        }
+        if ip + 1 >= in_len {
+            exit(5);
+        }
+        let h = hexv_t[c];
+        let l = hexv_t[inb[ip + 1]];
         if h > 15 || l > 15 {
             exit(5);
         }
         store8(dst + n, h * 16 + l);
         n = n + 1;
-        k = k + 2;
+        ip = ip + 2;
     }
     return n;
 }

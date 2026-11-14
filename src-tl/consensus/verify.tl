@@ -157,89 +157,17 @@ var cwv_rb: [u8; 96];
 // Subgroup check of the affine point a (on the curve, not infinity): the
 // endomorphism test of g1_in_subgroup, sigma(a) = -x^2 a, with x^2 a in
 // Jacobian coordinates (cheaper doublings) by one double-and-add chain over
-// x^2 (128 bits) adding a in mixed form. Doubling has no exceptional case
-// (G1's curve has no point of order 2); an addition acc + a is exceptional
-// only when acc = k a = +-a or infinity for some 1 < k < 2^128, which no
-// point of order r allows, so such a point is refused there. 1 ok.
+// x^2 adding a in mixed form (g1_mul_x2_jac, which refuses the points that
+// meet an exceptional addition: none of order r does). 1 ok.
 const CWV_SG = T_SG + 30;
-const CWV_X2H = 0xac45a4010001a402;
-const CWV_X2L = 0x0000000100000000;
 fn cwv_in_subgroup(a: u64) -> u64 {
     let x = CWV_SG;
     let y = CWV_SG + 1;
     let z = CWV_SG + 2;
     let t0 = CWV_SG + 3;
     let t1 = CWV_SG + 4;
-    let t2 = CWV_SG + 5;
-    let t3 = CWV_SG + 6;
-    let t4 = CWV_SG + 7;
-    let t5 = CWV_SG + 8;
-    let t6 = CWV_SG + 9;
-    ct_fp_copy(x, a);
-    ct_fp_copy(y, a + 1);
-    ct_fp_copy(z, S_ONE);
-    let i = 127;
-    while i > 0 fuel 127 {
-        i = i - 1;
-        // dbl-2009-l: 2M + 5S
-        ct_fp_mul(t5, y, z);
-        ct_fp_add(z, t5, t5);
-        ct_fp_sqr(t0, x);
-        ct_fp_sqr(t1, y);
-        ct_fp_sqr(t2, t1);
-        ct_fp_add(t3, x, t1);
-        ct_fp_sqr(t3, t3);
-        ct_fp_sub(t3, t3, t0);
-        ct_fp_sub(t3, t3, t2);
-        ct_fp_add(t3, t3, t3);
-        ct_fp_add(t4, t0, t0);
-        ct_fp_add(t4, t4, t0);
-        ct_fp_sqr(t5, t4);
-        ct_fp_sub(x, t5, t3);
-        ct_fp_sub(x, x, t3);
-        ct_fp_sub(t3, t3, x);
-        ct_fp_mul(y, t4, t3);
-        ct_fp_add(t2, t2, t2);
-        ct_fp_add(t2, t2, t2);
-        ct_fp_add(t2, t2, t2);
-        ct_fp_sub(y, y, t2);
-        let bit = 0;
-        if i >= 64 {
-            bit = (CWV_X2H >> (i - 64)) & 1;
-        } else {
-            bit = (CWV_X2L >> i) & 1;
-        }
-        if bit == 1 {
-            // madd-2007-bl: 7M + 4S
-            ct_fp_sqr(t0, z);
-            ct_fp_mul(t1, a, t0);
-            ct_fp_mul(t2, a + 1, z);
-            ct_fp_mul(t2, t2, t0);
-            ct_fp_sub(t1, t1, x);
-            if ct_fp_is_zero(t1) == 1 {
-                return 0;
-            }
-            ct_fp_sqr(t3, t1);
-            ct_fp_add(t4, t3, t3);
-            ct_fp_add(t4, t4, t4);
-            ct_fp_mul(t5, t1, t4);
-            ct_fp_sub(t2, t2, y);
-            ct_fp_add(t2, t2, t2);
-            ct_fp_mul(t6, x, t4);
-            ct_fp_add(z, z, t1);
-            ct_fp_sqr(z, z);
-            ct_fp_sub(z, z, t0);
-            ct_fp_sub(z, z, t3);
-            ct_fp_sqr(x, t2);
-            ct_fp_sub(x, x, t5);
-            ct_fp_sub(x, x, t6);
-            ct_fp_sub(x, x, t6);
-            ct_fp_sub(t6, t6, x);
-            ct_fp_mul(t6, t2, t6);
-            ct_fp_mul(t5, y, t5);
-            ct_fp_add(t5, t5, t5);
-            ct_fp_sub(y, t6, t5);
-        }
+    if g1_mul_x2_jac(x, a, t0) == 0 {
+        return 0;
     }
     if ct_fp_is_zero(z) == 1 {
         return 0;

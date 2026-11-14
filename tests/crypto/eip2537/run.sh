@@ -11,7 +11,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 S=src-tl/crypto
 $TLC build0 src-tl/rt.tl $S/sha256.tl $S/bls12381_consts.tl $S/bls12381_h2c_consts.tl \
-  $S/bls12381_fp.tl $S/bls12381_fpmul.tl $S/bls12381_tower.tl $S/bls12381_curve.tl $S/bls12381_codec.tl \
+  $S/bls12381_fp.tl $S/bls12381_fpmul.tl $S/bls12381_jit.tl $S/bls12381_tower.tl $S/bls12381_curve.tl $S/bls12381_codec.tl \
   $S/bls12381_pairing.tl $S/bls12381_h2c.tl $S/bls12381_fr.tl $S/bls12381_h2c_g2_consts.tl \
   $S/bls12381_h2c_g2.tl $S/bls12381_eip2537.tl $S/drivers/eip2537.tl -o "$OUT/eip2537" >/dev/null
 pass=0

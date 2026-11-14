@@ -658,7 +658,11 @@ reserve, zone verifier), state roots, the validator hooks (`voter.tl`,
 `node_adapter.tl`); `node/rlp.tl` keeps only the stream encoder over the
 shared `src-tl/rlp.tl` decoder. `node/sources.sh` picks the files for every
 build (crypto, store, exec, precompile, state and handler seams, with stubs when
-a lane is absent).
+a lane is absent). Every precompile entry point first asks `pc_abi.tl` for
+alloy's decoding verdict on its calldata, from the Solidity signature of each
+selector: lax before T11 (bounds and offsets only), strict and exact at T11
+(canonical words, offsets and padding, UTF-8, no trailing bytes), strict with
+trailing bytes allowed from T12, and a 16 MiB decoder memory limit throughout.
 
 State has two forms. `STATE_FILES=full` (`state_full.tl` over tl-store's
 `state.tl`) loads the genesis alloc and keeps the whole state, so a range
@@ -669,7 +673,14 @@ next block's header checks and the fin identities, written to `<path>.tmp`
 and renamed; `U <path>` resumes from one instead of genesis, re-hashing every
 key and code and checking the rebuilt root against the snapshot's
 (`snapshot_root=ok|bad`). `SNAP=<file> scripts/node-replay/run.sh` writes
-one every `SNAP_EVERY` blocks and resumes from it on the next start. Without it the node is stateless: each block's parent state is the sparse
+one every `SNAP_EVERY` blocks and resumes from it on the next start;
+`SENDERS=<n>` recovers the replayed blocks' senders in n
+`drivers/node_senders.tl` processes beside the follower
+(`scripts/node-replay/senders.sh`: line k to worker k mod n, merged back in
+order), each block arriving as `N <hints> <raw block>` (per tx a status byte
+and the sender; import.tl `imp_hint`), and the follower recovers only the
+txs whose hint failed. `tests/node/senders` checks equal verdicts with and
+without hints and that a flipped hint changes the block's verdict. Without it the node is stateless: each block's parent state is the sparse
 trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
@@ -781,6 +792,31 @@ runs the check before a T15 block's txs; `sources.sh` links `dkg.tl` with
 real exec and `dkg_stub.tl` (unavailable) otherwise. Set
 `WS_DEBUG = 1` in `state_store.tl` to print a block's write set and witness
 misses when a root differs.
+
+### Replay speed and profiling
+
+The follower's summary carries gas_used (header gas of the executed
+blocks) and mgas_per_s_x100 next to blocks_per_s_x100. A replay can
+defer state roots like a pipeline sync: Q <every> <stop> <root every>
+(ROOT_EVERY= for scripts/node-replay/run.sh) checks the state root only
+on blocks divisible by it, before each snapshot and at EOF
+(deferred_root <n> ok|bad); the blocks between commit with state=na
+(counted as state_deferred), and the next checked root covers them all,
+as reth's merkle stage checks only its target. Gas, receipts and bloom are
+still checked on every block (tests/node/snap section 5).
+"Y <file>" imports every block of a file of block RLPs back to back (the
+file tempo import takes) as R lines alone would bring them, without the hex
+lines' decoding (tests/node/snap section 6); a replay benchmark feeds tl and
+tempo the same file.
+
+tlc build0 syms compiles the same program but prints one "<hex address>
+<name>" line per function (the addresses of the ELF of the same input), and
+TL_SYMS=1 makes tests/crypto/tlc.sh write OUT.syms next to OUT.
+scripts/prof.sh record <bin> <perf.data> < input samples a tl0 program with
+perf (cpu-clock, frame-pointer stacks: tl0c keeps rbp frames) and
+scripts/prof.sh report <bin.syms> <perf.data> prints the top functions by
+self and inclusive time. Code that x86_jit.tl generates at run time (keccak,
+SHA-256) runs in mmap'd pages outside the map, without frame pointers.
 
 ## Mixed devnet
 
@@ -1096,6 +1132,11 @@ state-gas reservoir.
   (gzipped when large), run by `scripts/test.sh` through
   `src-tl/tests/crypto_*.tl` and by `tests/crypto/run.sh`, including the
   x86_jit.tl generated code paths (keccak, sha256, SHA-NI, blake2b).
+  Keccak-f[1600] has two generated forms, picked by cpuid: on AVX-512
+  (F + VL) the 25 lanes live in xmm0..31 for the whole sponge (pi is a
+  register renaming at generation time, chi and theta's D one vpternlogq per
+  lane), else plain x86-64 with the state in memory; the keccak vectors run
+  on both (the plain one forced with `xjk_ok = 2`).
   `tests/crypto/bench.sh` prints hash rates in CPU time. Constant time is
   checked twice. `ctlint.tl` checks the source: `ct_` functions have no
   branch, early return, secret loop bound, secret index or address, secret
@@ -1112,10 +1153,27 @@ state-gas reservoir.
   BLS12-381 (`bls12381_*.tl`) keeps Fp on six 64-bit limbs (Montgomery
   2^384, mulhi/adc), the tower lazily reduced with straight-line wide
   products, and checks MinSig signatures as one two-pair Miller loop over
-  precomputed G2 lines with a shared final exponentiation; its vectors (RFC
-  9380, frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
+  precomputed G2 lines with a shared final exponentiation. On a CPU with
+  BMI2 and ADX, `bls12381_jit.tl` writes the hot slot functions once as
+  straight-line mulx / adcx / adox code in an mmap'd page (Montgomery
+  products, the Fp2 / Fp6 / Fp12 tower, the cyclotomic squaring, the Miller
+  line product and the Miller doubling and addition steps, G1 / G2
+  complete addition and doubling, the G1 subgroup check's x^2 chain, and
+  the chains for p - 2, (p + 1) / 4 and (p - 3) / 4) and the tl0 bodies
+  stay as the reference: `jitdiff` in `tests/crypto/bls` checks every
+  kernel against them on random and edge inputs. Its vectors (RFC 9380,
+  frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
   without Python (`tests/crypto/bls`, `tests/crypto/eip2537`), and
   `tests/crypto/bls/bench.sh` measures its throughput on process CPU time.
+  secp256k1 recovery (ecrecover, transaction senders) is public data, so it
+  may run variable time: `secp256k1_jit.tl` (opt-in, `secp256k1_use_jit()`)
+  generates x86-64 for its doublings and additions (field mul/sqr with
+  mulx/adcx/adox when cpuid has BMI2 and ADX), the square root, and a binary
+  extended-Euclid inverse for 1/Z mod p and 1/r mod n, about 28k recoveries/s
+  against 7.6k on the tl0 code (`tests/crypto/secp256k1/run.sh bench`);
+  every vector runs on both, and `drivers/secp256k1_jit_check.tl` compares
+  the generated routines with the tl0 ones. Signing stays constant time on
+  the tl0 code.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
   the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
   verification of votes and certificates (`verify.tl`). `simplex_dst` runs
@@ -1364,6 +1422,26 @@ nonce, validator_config, stablecoin_dex, account_keychain, tip20_factory,
 address_registry, receive_policy_guard, configurable_account,
 current_committee, zone_factory, validator_config_v2, storage_credits,
 tip20_channel_reserve.
+
+Every program of the live gate (and tip20.tl) carries planted bugs of all
+three kinds in mutants.txt, a source edit its trace catches, a flipped jump
+only the native side reports and a source edit a live session catches, and
+the gate's "canary coverage" check fails when a program lacks one.
+
+### Mutants of the programs
+
+`scripts/mutate.sh ledger [PROGRAM...]` measures how much of each program
+the oracle pins down. The programs are tl-ledger and the replay driver reads
+them at run time, so a mutant is the program with one line of an op body
+rewritten (operators, literals, a dropped `!`, `+=` for `-=`, an `if` made
+constant, a dropped require or assignment, a require naming the next error
+of the program), replayed whole on every trace of that program. KILLED: a
+divergence on either side; REJECTED: the checker's diagnostic (the prover
+caught it); STILLBORN: it does not parse or type, and is not counted;
+SURVIVED: the traces never tell. With TL_REF a survivor also runs live
+sessions. Witness checks are not sites, since the reference fills witnesses.
+A survivor is a generator gap (no session reaches the check) or an
+equivalent edit; `N=n SEED=s` samples sites, `JOBS` runs them in parallel.
 
 ### Node precompile vectors
 

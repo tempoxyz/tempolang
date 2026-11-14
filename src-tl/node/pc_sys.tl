@@ -471,9 +471,10 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
 
 // ---- TIP403Registry views ----------------------------------------------------
 
-// uint64 argument i (strict: the word must fit), into np_pid; 0 = bad.
+// uint64 argument i into np_pid (its low 8 bytes); 0 = bad: from T11
+// (strict decoding) the word must fit.
 fn np_arg_u64(inp: u64, i: u64) -> u64 {
-    if hd_iszero(np_arg(inp, i), 24) == 0 {
+    if gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, i), 24) == 0 {
         return 0;
     }
     np_pid = np_be(np_arg(inp, i) + 24, 8);
@@ -492,6 +493,9 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
     let since = np_403_since(sel);
     if since == 0 || gas_tempo < since {
         return np_unknown_sel(sel);          // not in ITIP403Registry, or before its fork
+    }
+    if np_abi_ok(PA_TIP403, inp, n) == 0 {
+        return np_rev_empty();
     }
     let role = 0;
     if sel == 0x55a1179e {
@@ -641,7 +645,8 @@ fn np_403_migrate(inp: u64, n: u64) -> u64 {
         return np_uns(74);                   // unreachable: 16 MB of calldata
     }
     let i = 0;
-    while i < cnt fuel TF_MAXW {
+    while i < cnt && gas_tempo >= TEMPO_T11 fuel TF_MAXW {
+        // address elements keep their low 20 bytes before T11
         if hd_iszero(a + 32 + 32 * i, 12) == 0 {
             return np_rev_empty();
         }
@@ -911,6 +916,9 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let a = np_zf_a();
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_ZF, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let k = np_pb(20);
     let v = np_pb(21);
     if sel == 0x266db436 || sel == 0x8da5cb5b || sel == 0x01b290d3 {
@@ -942,11 +950,13 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x90b7f6fd {
         // zones(uint32 id) -> ZoneInfo
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 28) == 0 {
+        // uint32: the low 4 bytes (the rest must be zero from T11)
+        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 28) == 0) {
             return np_rev_empty();
         }
         let kb = np_pb(22);
-        hd_copy(kb, np_arg(inp, 0), 32);
+        hd_zero(kb, 28);
+        hd_copy(kb + 28, np_arg(inp, 0) + 28, 4);
         let base = np_pb(23);
         hd_map(base, kb, 32, 1);
         let bw = np_tw(36);
@@ -1423,6 +1433,9 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let sel = np_be(inp, 4);
     let a = np_pb(25);
+    if np_abi_ok(PA_SIGVER, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0x19045a25 {
         // recover(bytes32 hash, bytes signature) -> address
         if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
@@ -1498,8 +1511,12 @@ fn np_403_init() -> u64 {
     return 0;
 }
 
-// 1 when argument i is a valid bool word (strict ABI).
+// 1 when argument i is a valid bool word: any word before T11 (alloy's
+// Bool detokenize is word != 0), 0 or 1 from T11 (strict decoding).
 fn np_arg_bool_ok(inp: u64, i: u64) -> u64 {
+    if gas_tempo < TEMPO_T11 {
+        return 1;
+    }
     return hd_iszero(np_arg(inp, i), 31) && load8(np_arg(inp, i) + 31) <= 1;
 }
 
@@ -1560,7 +1577,7 @@ fn np_403_modify(caller20: u64, inp: u64, n: u64, want: u64) -> u64 {
         return ms;
     }
     let acct = np_arg_addr(inp, 1);
-    let val = load8(np_arg(inp, 2) + 31);
+    let val = hd_iszero(np_arg(inp, 2), 32) == 0;
     if gas_tempo >= TEMPO_T3 && np_is_virtual(acct) {
         return np_rev(0x83d22f77);           // VirtualAddressNotAllowed()
     }
@@ -1649,14 +1666,15 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
     if np_need(n, na) == 0 || np_arg_addr_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
-    if hd_iszero(np_arg(inp, 1), 31) == 0 {
+    if gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 1), 31) == 0 {
         return np_rev_empty();
     }
-    // PolicyType enum: a value past 2 decodes to __Invalid (255); strict
-    // decoding (T11+) rejects it, which pc_abi.tl's decoder answers first
+    // PolicyType enum: the word's low byte (Uint<8> detokenize); a value
+    // past 2 decodes to __Invalid (255); strict decoding (T11+) rejects it,
+    // which pc_abi.tl's decoder answers first
     let ty = load8(np_arg(inp, 1) + 31);
     if ty > 2 && gas_tempo >= TEMPO_T11 {
-        return np_uns(69);
+        return np_uns(69);                   // unreachable: pc_abi.tl rejects it first
     }
     let adm = np_arg_addr(inp, 0);
     let cnt = 0;
@@ -1684,7 +1702,8 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
         }
         ap = lp + 32;
         let j = 0;
-        while j < cnt fuel TF_MAXW {
+        while j < cnt && gas_tempo >= TEMPO_T11 fuel TF_MAXW {
+            // address elements keep their low 20 bytes before T11
             if hd_iszero(ap + 32 * j, 12) == 0 {
                 return np_rev_empty();
             }
@@ -1891,13 +1910,94 @@ fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
     if gas_tempo >= TEMPO_T11 && 4 + off + 32 + (l + 31) / 32 * 32 > n {
         return 2;
     }
-    if tf_utf8(lp + 32, l) == 0 {
-        return 2;
-    }
     tf_sp = lp + 32;
     tf_sl = l;
+    if tf_utf8(lp + 32, l) == 0 {
+        if gas_tempo >= TEMPO_T11 {
+            return 2;
+        }
+        // String detokenize before T11: String::from_utf8_lossy
+        if tf_lossy(lp + 32, l, i) == 0 {
+            return 2;
+        }
+    }
     tf_spa[i] = tf_sp;
-    tf_sla[i] = l;
+    tf_sla[i] = tf_sl;
+    return 1;
+}
+
+// String::from_utf8_lossy of p[0..l) into argument i's buffer (tf_lbuf[i],
+// grown as needed): each maximal invalid subpart (a byte that cannot start
+// a sequence, or a sequence's valid prefix cut short by a bad or missing
+// continuation byte) becomes U+FFFD (EF BF BD). Sets tf_sp / tf_sl; 0 when
+// the result would pass TF_MAXL.
+var tf_lbuf: [u64; 8];
+var tf_lcap: [u64; 8];
+fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
+    if l > TF_MAXL / 3 {
+        return 0;
+    }
+    if tf_lcap[i] < 3 * l {
+        tf_lcap[i] = (3 * l + 65535) / 65536 * 65536;
+        tf_lbuf[i] = mmap(tf_lcap[i]);
+    }
+    let o = tf_lbuf[i];
+    let m = 0;
+    let j = 0;
+    while j < l fuel TF_MAXL {
+        let c = load8(p + j);
+        let k = 0;
+        let lo = 0x80;
+        let hi = 0xbf;
+        let bad = 0;
+        if c < 0x80 {
+            k = 0;
+        } else if c >= 0xc2 && c <= 0xdf {
+            k = 1;
+        } else if c >= 0xe0 && c <= 0xef {
+            k = 2;
+            if c == 0xe0 { lo = 0xa0; }
+            if c == 0xed { hi = 0x9f; }
+        } else if c >= 0xf0 && c <= 0xf4 {
+            k = 3;
+            if c == 0xf0 { lo = 0x90; }
+            if c == 0xf4 { hi = 0x8f; }
+        } else {
+            bad = 1;
+        }
+        let t = 1;                           // bytes taken: lead + valid continuations
+        while bad == 0 && t <= k fuel 4 {
+            if j + t >= l {
+                bad = 1;
+            } else {
+                let d = load8(p + j + t);
+                let dlo = 0x80;
+                let dhi = 0xbf;
+                if t == 1 {
+                    dlo = lo;
+                    dhi = hi;
+                }
+                if d < dlo || d > dhi {
+                    bad = 1;
+                } else {
+                    t = t + 1;
+                }
+            }
+        }
+        if bad == 1 {
+            store8(o + m, 0xef);
+            store8(o + m + 1, 0xbf);
+            store8(o + m + 2, 0xbd);
+            m = m + 3;
+            j = j + t;
+        } else {
+            hd_copy(o + m, p + j, k + 1);
+            m = m + k + 1;
+            j = j + k + 1;
+        }
+    }
+    tf_sp = o;
+    tf_sl = m;
     return 1;
 }
 
@@ -2168,7 +2268,7 @@ fn tf_args(inp: u64, n: u64, lg: u64) -> u64 {
         i = i + 1;
     }
     if bad == 1 {
-        return np_uns(71);                      // strict-only string verdict
+        return np_uns(71);                      // unreachable: pc_abi.tl rejects these first
     }
     return NP_OK;
 }
@@ -2263,6 +2363,9 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_nosel();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_FACTORY, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0x68130445 {
         return tf_create(caller20, inp, n);
     }
