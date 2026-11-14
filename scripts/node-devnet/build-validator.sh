@@ -19,6 +19,14 @@ export STATE_FILES=full
 # move its head)
 . "$S/node/rpc_files.sh"
 RPC="$RPC_FILES $S/node/rpc_trace_none.tl $S/node/val_rpc.tl"
+# devp2p to tempo nodes ("D" lines: net/dpeers.tl, when this tree has it),
+# less what the node links already
+DP=""
+[ -f "$S/net/dpeers.tl" ] && for x in crypto/hmac_sha256.tl crypto/aes.tl crypto/aes_ctr.tl crypto/keccak_stream.tl crypto/secp256k1_sign.tl crypto/secp256k1_ecdh.tl \
+  net/ecies.tl net/rlpx.tl net/snappy.tl net/forkid.tl net/devp2p.tl net/dpeers.tl; do
+  case " $CRYPTO " in *"/$(basename "$x") "*) continue;; esac
+  DP="$DP $S/$x"
+done
 SD2=$(mktemp -d)
 for f in voter propose; do
   sed 's/\bnode_\(block\|verify\|certify\|finalized\|propose\)\b/vt_node_\1/g' "$S/node/$f.tl" > "$SD2/$f.tl"
@@ -42,7 +50,7 @@ REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; 
 # each file, a newline and the 0x1c separator that scopes priv items (scripts/test.sh)
 { for x in $HEAD $NODE; do cat "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$REN" "$x"; printf '\n\034'; done
-  for x in $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $RPC; do cat "$x"; printf '\n\034'; done
+  for x in $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $RPC $DP; do cat "$x"; printf '\n\034'; done
   sed "$REN" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 "$TLC" build0 < "$SD2/all.tl" > "$O.tmp"

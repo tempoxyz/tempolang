@@ -37,7 +37,14 @@
 #      lines, or "G *", on the node input, so the transactions its RPC pool
 #      turns pending go to those peers on commonware channel 6 and reach
 #      their pools; name only tempolang validators: a tempo validator
-#      drops a connection that sends on channel 6; default none)
+#      drops a connection that sends on channel 6; default none),
+#      DEVP2P (1: "D" lines, so the validator speaks devp2p eth/68 to tempo
+#      nodes: its node key is the slot's enode.key (created when missing),
+#      it listens on the slot's execution p2p port (consensus port + 1, the
+#      address the other validators' --trusted-peers name) and its fork id
+#      comes from the genesis config; default 0), DEVP2P_PEERS
+#      (comma-separated enode:// URLs it dials and keeps dialed, such as the
+#      tempo validators' --trusted-peers; default none)
 set -eu
 SLOT=$1; G=$2
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -132,6 +139,16 @@ if [ -n "${GOSSIP:-}" ]; then
   echo "tl-validator-full: gossip to $(echo "$GOSSIP" | tr , '\n' | grep -c .) peer(s)" >&2
 fi
 PORT=${SLOT##*:}
+if [ "${DEVP2P:-0}" = 1 ]; then
+  # every *Block and *Time activation in the genesis config, and the genesis
+  # timestamp (EIP-2124 skips forks at or before it)
+  GT=$(jq -r '.timestamp // "0x0"' "$G"); GT=$(printf '%d' "$GT")
+  FK=$(jq -r '.config | to_entries[] | select((.key|test("(Block|Time)$")) and (.value|type=="number"))
+    | (if (.key|test("Time$")) then "t" else "b" end) + (.value|tostring)' "$G" | paste -sd, -)
+  { echo "D key $SLOT/enode.key"; echo "D port $((PORT + 1))"; echo "D forks $GT ${FK:-b0}"
+    echo "${DEVP2P_PEERS:-}" | tr , '\n' | sed '/^$/d; s/^/D peer /'; cat "$J.node"; } > "$J.node.d" && mv "$J.node.d" "$J.node"
+  echo "tl-validator-full: devp2p on port $((PORT + 1)), $(echo "${DEVP2P_PEERS:-}" | tr , '\n' | grep -c .) peer(s) to dial" >&2
+fi
 trap '' PIPE
 # no share (a validator that joins through a reshare): "-"
 SHARE=$SLOT/signing.share; [ -f "$SHARE" ] || SHARE=-
