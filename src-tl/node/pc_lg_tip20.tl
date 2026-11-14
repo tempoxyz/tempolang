@@ -80,8 +80,9 @@ const tlg_tip20_C_BURN_AT_ROLE = 5;
 const tlg_tip20_C_TOKEN = 6;
 const tlg_tip20_N_OPS = 26;
 
-fn tlg_tip20_transfer(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_transfer(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -141,8 +142,9 @@ fn tlg_tip20_transfer(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_transfer_with_memo(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_transfer_with_memo(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -202,8 +204,9 @@ fn tlg_tip20_transfer_with_memo(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_transfer_from(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_transfer_from(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -284,8 +287,9 @@ fn tlg_tip20_transfer_from(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_transfer_from_with_memo(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_transfer_from_with_memo(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -366,15 +370,17 @@ fn tlg_tip20_transfer_from_with_memo(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_approve(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_approve(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     tlg_tip20_put(1, a, a + 32, a + 64);
     return 0;
 }
 
-fn tlg_tip20_permit(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_permit(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 20, w, w);
@@ -420,8 +426,9 @@ fn tlg_tip20_permit(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_mint(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_mint(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 640);
@@ -502,8 +509,9 @@ fn tlg_tip20_mint(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_mint_with_memo(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_mint_with_memo(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 640);
@@ -584,8 +592,9 @@ fn tlg_tip20_mint_with_memo(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_burn(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_burn(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -625,8 +634,9 @@ fn tlg_tip20_burn(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_burn_with_memo(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_burn_with_memo(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -666,8 +676,9 @@ fn tlg_tip20_burn_with_memo(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_burn_blocked(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_burn_blocked(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -723,8 +734,9 @@ fn tlg_tip20_burn_blocked(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_burn_at(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_burn_at(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -772,8 +784,9 @@ fn tlg_tip20_burn_at(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_set_supply_cap(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_set_supply_cap(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 544);
@@ -804,8 +817,9 @@ fn tlg_tip20_set_supply_cap(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_pause(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_pause(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 576);
@@ -821,8 +835,9 @@ fn tlg_tip20_pause(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_unpause(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_unpause(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 608);
@@ -837,8 +852,9 @@ fn tlg_tip20_unpause(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_change_transfer_policy_id(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_change_transfer_policy_id(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 544);
@@ -862,8 +878,9 @@ fn tlg_tip20_change_transfer_policy_id(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_set_logo_uri(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_set_logo_uri(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 544);
@@ -894,8 +911,9 @@ fn tlg_tip20_set_logo_uri(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_set_next_quote_token(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_set_next_quote_token(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 544);
@@ -919,8 +937,9 @@ fn tlg_tip20_set_next_quote_token(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_complete_quote_token_update(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_complete_quote_token_update(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, w + 544);
@@ -944,20 +963,23 @@ fn tlg_tip20_complete_quote_token_update(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_distribute_reward(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_distribute_reward(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     return 0;
 }
 
-fn tlg_tip20_set_reward_recipient(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_set_reward_recipient(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     return 0;
 }
 
-fn tlg_tip20_claim_rewards(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_claim_rewards(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 4, w, w);
@@ -1026,8 +1048,9 @@ fn tlg_tip20_claim_rewards(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_grant_role(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_grant_role(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 7, a + 32, w);
@@ -1044,8 +1067,9 @@ fn tlg_tip20_grant_role(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_revoke_role(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_revoke_role(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 7, a + 32, w);
@@ -1061,8 +1085,9 @@ fn tlg_tip20_revoke_role(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_renounce_role(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_renounce_role(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 6, a, a + 32);
@@ -1077,8 +1102,9 @@ fn tlg_tip20_renounce_role(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_tip20_set_role_admin(a: u64) -> u64 {
-    let w = tlg_tip20_ws();
+@pre(a < 140737488355328) fn tlg_tip20_set_role_admin(a: u64) -> u64 {
+    tlg_tip20_ws();
+    let w = tlg_tip20_w;
     let c = 0;
     c = 0;
     tlg_tip20_get(w + 1056, 7, a + 32, w);
@@ -1094,28 +1120,32 @@ fn tlg_tip20_set_role_admin(a: u64) -> u64 {
     return 0;
 }
 
-var tlg_tip20_w: u64;
+@range(140737488355328) var tlg_tip20_w: u64;
 
 fn tlg_tip20_ws() -> u64 {
     if tlg_tip20_w == 0 {
-        tlg_tip20_w = arena_alloc(1184);
-        lr_zero(tlg_tip20_w);
-        lr_set(tlg_tip20_w + 544, 0, 0, 0, 0);
-        lr_set(tlg_tip20_w + 576, 3328444978536309869, 10620572548717070639, 1215021117587684855, 1413049016455721321);
-        lr_set(tlg_tip20_w + 608, 14933282635796681902, 8923063111234609945, 15969231133622087461, 2763840232775782895);
-        lr_set(tlg_tip20_w + 640, 12232323844604076322, 1444987589810266671, 11065195199624687899, 1247062750668773401);
-        lr_set(tlg_tip20_w + 672, 15895650379246083246, 12453631875733864332, 3791656369918906728, 8361211712830733259);
-        lr_set(tlg_tip20_w + 704, 3169880457034140199, 17434514591442237391, 16911304037935886440, 4176787765337967352);
-        lr_set(tlg_tip20_w + 736, 1, 0, 549453824, 0);
+        let p = lr_alloc(1184);
+        if p < 140737488355328 {
+            tlg_tip20_w = p;
+            lr_zero(p);
+            lr_set(p + 544, 0, 0, 0, 0);
+            lr_set(p + 576, 3328444978536309869, 10620572548717070639, 1215021117587684855, 1413049016455721321);
+            lr_set(p + 608, 14933282635796681902, 8923063111234609945, 15969231133622087461, 2763840232775782895);
+            lr_set(p + 640, 12232323844604076322, 1444987589810266671, 11065195199624687899, 1247062750668773401);
+            lr_set(p + 672, 15895650379246083246, 12453631875733864332, 3791656369918906728, 8361211712830733259);
+            lr_set(p + 704, 3169880457034140199, 17434514591442237391, 16911304037935886440, 4176787765337967352);
+            lr_set(p + 736, 1, 0, 549453824, 0);
+        }
     }
     return tlg_tip20_w;
 }
 
-fn tlg_tip20_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_tip20_ws();
+@pre(c < 7) fn tlg_tip20_const(c: u64) -> u64 {
+    tlg_tip20_ws();
+    return tlg_tip20_w + 544 + 32 * c;
 }
 
-fn tlg_tip20_call(op: u64, a: u64) -> u64 {
+@pre(a < 140737488355328) fn tlg_tip20_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_tip20_transfer(a);
     }

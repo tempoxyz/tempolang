@@ -18,8 +18,9 @@ const tlg_nonce_C_MAX_EXPIRY_SECS = 1;
 const tlg_nonce_C_CAPACITY = 2;
 const tlg_nonce_N_OPS = 2;
 
-fn tlg_nonce_increment_nonce(a: u64) -> u64 {
-    let w = tlg_nonce_ws();
+@pre(a < 140737488355328) fn tlg_nonce_increment_nonce(a: u64) -> u64 {
+    tlg_nonce_ws();
+    let w = tlg_nonce_w;
     let c = 0;
     c = 0;
     if lr_cmp(a + 32, w) != 1 {
@@ -46,8 +47,9 @@ fn tlg_nonce_increment_nonce(a: u64) -> u64 {
     return 0;
 }
 
-fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
-    let w = tlg_nonce_ws();
+@pre(a < 140737488355328) fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
+    tlg_nonce_ws();
+    let w = tlg_nonce_w;
     let c = 0;
     c = 0;
     tlg_nonce_get(w + 1056, 4, w, w);
@@ -132,24 +134,28 @@ fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
     return 0;
 }
 
-var tlg_nonce_w: u64;
+@range(140737488355328) var tlg_nonce_w: u64;
 
 fn tlg_nonce_ws() -> u64 {
     if tlg_nonce_w == 0 {
-        tlg_nonce_w = arena_alloc(1184);
-        lr_zero(tlg_nonce_w);
-        lr_set(tlg_nonce_w + 544, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_nonce_w + 576, 300, 0, 0, 0);
-        lr_set(tlg_nonce_w + 608, 3000000, 0, 0, 0);
+        let p = lr_alloc(1184);
+        if p < 140737488355328 {
+            tlg_nonce_w = p;
+            lr_zero(p);
+            lr_set(p + 544, 18446744073709551615, 0, 0, 0);
+            lr_set(p + 576, 300, 0, 0, 0);
+            lr_set(p + 608, 3000000, 0, 0, 0);
+        }
     }
     return tlg_nonce_w;
 }
 
-fn tlg_nonce_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_nonce_ws();
+@pre(c < 3) fn tlg_nonce_const(c: u64) -> u64 {
+    tlg_nonce_ws();
+    return tlg_nonce_w + 544 + 32 * c;
 }
 
-fn tlg_nonce_call(op: u64, a: u64) -> u64 {
+@pre(a < 140737488355328) fn tlg_nonce_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_nonce_increment_nonce(a);
     }
@@ -158,4 +164,3 @@ fn tlg_nonce_call(op: u64, a: u64) -> u64 {
     }
     return LR_FAULT;
 }
-@legacy;

@@ -84,7 +84,7 @@ fn g0n_in(q: u64, p: u64) -> u64 {
 // The module's cells (called inside nat_call, where the tables are swapped
 // already), keys and value through slots IS_K0, IS_K1 and IS_V (st_grow
 // uses IS_T2 and IS_CUR).
-fn g0m_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@trusted("hook: the oracle replay cell a checked gen0 module reads") fn g0m_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     g0n_in(IS_K0, k0);
     g0n_in(IS_K1, k1);
     st_get(IS_V, s, IS_K0, IS_K1);
@@ -96,7 +96,7 @@ fn g0m_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return 0;
 }
 
-fn g0m_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@trusted("hook: the oracle replay cell a checked gen0 module writes") fn g0m_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     g0n_in(IS_K0, k0);
     g0n_in(IS_K1, k1);
     g0n_in(IS_V, v);
