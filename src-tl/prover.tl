@@ -122,7 +122,7 @@ fn p_is_constant(b: u64) -> u64 {
     return 0;
 }
 
-fn p_shr_b() -> u64 {
+@total fn p_shr_b() -> u64 {
     gb_lo = (gb_lo >> 1) | (gb_hi << 63);
     gb_hi = gb_hi >> 1;
     return 0;

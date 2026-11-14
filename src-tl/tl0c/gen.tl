@@ -521,21 +521,21 @@ var t0_ea_s: u64;
 var t0_ea_d: u64;
 
 // rax's value is at most v (until the next byte is emitted).
-fn t0_ub_set(v: u64) -> u64 {
+@total fn t0_ub_set(v: u64) -> u64 {
     t0_ub = v;
     t0_ub_end = asm_len;
     return 0;
 }
 
 // An upper bound of rax's value, or T0_NOB.
-fn t0_ub_get() -> u64 {
+@total fn t0_ub_get() -> u64 {
     if t0_ub_end != 0 && t0_ub_end == asm_len {
         return t0_ub;
     }
     return T0_NOB;
 }
 
-fn t0_min(a: u64, b: u64) -> u64 {
+@total fn t0_min(a: u64, b: u64) -> u64 {
     if a < b {
         return a;
     }
@@ -1033,7 +1033,7 @@ fn t0_store(tk: u64) -> u64 {
 // it either runs to its end or traps (every trap is the same ud2), and it
 // makes no syscall in between; and every access it scans runs once the
 // check does. The scan reads tokens from t; 1 when it emitted the check.
-fn t0_pure_call(s: u64) -> u64 {
+@total fn t0_pure_call(s: u64) -> u64 {
     return s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_MULHI || s == S_ADC || s == S_SBB || s == S_CARRY || s == S_ROTL || s == S_ROTR || s == S_NOT;
 }
 fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
@@ -1426,7 +1426,7 @@ fn t0_simple_rhs(lv: u64) -> u64 {
 }
 
 // The REX.W opcode of op rax, r/m64 (mem form) for op, or 0.
-fn t0_op_rm(op: u64) -> u64 {
+@total fn t0_op_rm(op: u64) -> u64 {
     if op == P_PLUS {
         return 0x03;
     }
@@ -1449,7 +1449,7 @@ fn t0_op_rm(op: u64) -> u64 {
 }
 
 // The condition code of a comparison operator, or 99.
-fn t0_op_cc(op: u64) -> u64 {
+@total fn t0_op_cc(op: u64) -> u64 {
     if op == P_EQEQ {
         return CC_E;
     }
@@ -1874,7 +1874,7 @@ fn t0_gen_rhs2() -> u64 {
 }
 
 // The condition code cc with its operands swapped (a cc b == b cc' a).
-fn t0_cc_swap(cc: u64) -> u64 {
+@total fn t0_cc_swap(cc: u64) -> u64 {
     if cc == CC_B {
         return ASM_CC_A;
     }

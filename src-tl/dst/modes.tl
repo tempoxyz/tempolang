@@ -242,7 +242,7 @@ fn md_expr_local(id: u64) -> u64 {
 }
 
 // KeyRef k names parameter p: the parameter itself or a cell keyed by it.
-fn md_key_mentions(k: u64, p: u64) -> u64 {
+@total fn md_key_mentions(k: u64, p: u64) -> u64 {
     if k < KEY_CONST {
         return k == p;
     }

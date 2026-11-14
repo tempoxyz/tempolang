@@ -94,7 +94,7 @@ var ck_limline: u64;
 var ck_ovf: u64;
 
 // The first limit an op reaches: its subject and line.
-fn ck_hit(what: u64) -> u64 {
+@total fn ck_hit(what: u64) -> u64 {
     if ck_lim == 0 {
         ck_lim = what;
         ck_limline = ck_line;
@@ -1210,7 +1210,7 @@ fn assume_cmp(d: u64, op: u64, l: u64, r: u64) -> u64 {
 
 // A prover call whose rows outgrew prover.tl's tables (p_over, reachable
 // only with its MAX_ROWS below CK_ROWS): a limit of its own.
-fn ck_prover_lim() -> u64 {
+@total fn ck_prover_lim() -> u64 {
     if p_over {
         p_over = 0;
         ck_hit(CK_LIM_TABLES);
@@ -2328,7 +2328,7 @@ fn sum_now(d: u64, m: u64, dst: u64) -> u64 {
 
 // (hi, lo) = x * c for u64 x, c: returns lo, hi in ck_mhi.
 var ck_mhi: u64;
-fn mulw(x: u64, c: u64) -> u64 {
+@total fn mulw(x: u64, c: u64) -> u64 {
     let xl = x & M32;
     let xh = x >> 32;
     let cl = c & M32;
@@ -2579,7 +2579,7 @@ fn eval_cond(d: u64, a0: u64, n: u64) -> u64 {
     return res;
 }
 
-fn negate(op: u64) -> u64 {
+@total fn negate(op: u64) -> u64 {
     if op == 0 {
         return 3;
     }

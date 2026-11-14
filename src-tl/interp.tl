@@ -85,7 +85,7 @@ fn interp_reset() -> u64 {
 
 // ---- the state store ----
 
-fn mix(h: u64, v: u64) -> u64 {
+@total fn mix(h: u64, v: u64) -> u64 {
     return wmul(h ^ v, FNV_PRIME);
 }
 

@@ -237,14 +237,38 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 0.1% of src-tl function lines.
+Ratchet: checked >= 0.6% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 251 | 0.1% |
+| checked (by default or `@total`) | 1,349 | 0.6% |
 | `@trusted` | 32 | 0.0% |
-| legacy, unchecked (`@legacy;` files) | 221,557 | 99.9% |
-| total | 221,840 | |
+| legacy, unchecked (`@legacy;` files) | 221,240 | 99.4% |
+| total | 222,621 | |
+
+Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
+with intervals per local, and now also: scalar globals tracked like locals
+inside a function until a call; inferred ranges for globals without an
+initializer or `@range` (a global indexing arrays of length up to L gets
+the candidate `<= L`, an array whose elements index such arrays the
+element range; walks drop every candidate some store can break until none
+breaks, so the rest hold inductively in that build); an invariant for each
+local a loop assigns (one quiet walk of the body from any state); guards
+that end in a function that never returns (`if n == CAP { t0_fail(45); }`),
+and an else that leaves; `x + K op e` comparisons; each function's return
+interval at its calls; u8 parameters; and a `priv` function's parameters
+in the range its callers (all in its file) pass. `tlc check0` lists every
+unproven site as `site L kind K` and the summary ends `inferred N dropped
+M`. On src-tl/tlc.files the unproven sites went from 6,847 to 6,407 of
+9,488; the rest are mostly indexes by token, node and symbol ids (3,296)
+and counters stored without a capacity guard, which no range can bound.
+`ok_range_facts.tl` and `reject_range_unguarded.tl` (65) pin it.
+
+`scripts/autototal.sh LIST[:LIST...] [REGEX]` reports, per file, the share
+of trap sites proven, the blockers of unchecked functions by kind and the
+functions one or two sites short; with `--apply` it marks `@total` every
+function that checks in every listed build. Applied to the compiler's
+builds it marked 28 more functions (checked 1,094 to 1,349 lines).
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check

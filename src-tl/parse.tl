@@ -665,7 +665,7 @@ fn is_lang2_word(t: u64) -> u64 {
     return src[s] == 'l' && src[s + 1] == 'a' && src[s + 2] == 'n' && src[s + 3] == 'g' && src[s + 4] == '2';
 }
 
-fn term_cap() -> u64 {
+@total fn term_cap() -> u64 {
     if lang2 {
         return 16;
     }
