@@ -5,7 +5,9 @@
 // drivers/simplex_dst.tl. argv: seeds (default 100), views (default 4, at
 // most 6), base seed, only mutant (default 99 = all), byzantine (1: node 3
 // is byzantine, 0: node 3 is a fourth honest voter), mutants that must be
-// caught (default DSX_EXPECT). Prints one line per mutant with its first
+// caught (default DSX_EXPECT), depth D (default 0: random; D > 0 runs
+// every prefix of the first D choices, bounded exhaustive, see dchoice)
+// and values per draw (default 2). Prints one line per mutant with its first
 // failing seed and code (1..3 a vote the model forbids, 10+ a finalize the
 // model would not send, 20+ a bad retransmission, 50/60 crash, 100+v a view
 // the model cannot reach), replayable with: simplex_dst 1 <views> <seed> <m>.
@@ -86,7 +88,60 @@ fn drnd() -> u64 {
     return z ^ (z >> 31);
 }
 
+// Exhaustive mode (argv 7 = depth D > 0): the first D choices of a run
+// are enumerated instead of drawn, depth first by replay from the start
+// (no state is copied: each run starts over and follows the prefix), the
+// rest drawn from the seed as before. A step's action (deliver, timeouts,
+// a byzantine step, a crash) is one choice of 4; any other draw below n
+// is one of dx_b values spread over [0, n) (0 and n - 1 at dx_b 2: both
+// sides of every threshold the harness tests).
+const DXD = 40;
+var dx_on: u64;
+var dx_b: u64;
+var dx_d: u64;
+var dx_pos: u64;
+var dx_len: u64;
+var dx_v: [u64; DXD];
+var dx_n: [u64; DXD];
+
+fn dchoice(m: u64) -> u64 {
+    if dx_pos >= dx_d {
+        return drnd() % m;
+    }
+    let c = 0;
+    if dx_pos < dx_len {
+        c = dx_v[dx_pos];
+    }
+    dx_v[dx_pos] = c;
+    dx_n[dx_pos] = m;
+    dx_pos = dx_pos + 1;
+    return c;
+}
+
+// The next prefix after a run (dx_pos choices made); 0 when every prefix
+// of depth dx_d was run.
+fn dx_next() -> u64 {
+    let i = dx_pos;
+    while i > 0 fuel DXD {
+        i = i - 1;
+        if dx_v[i] + 1 < dx_n[i] {
+            dx_v[i] = dx_v[i] + 1;
+            dx_len = i + 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 fn dbelow(n: u64) -> u64 {
+    if dx_on == 1 && n > 1 && dx_pos < dx_d {
+        let m = n;
+        if m > dx_b {
+            m = dx_b;
+        }
+        let c = dchoice(m);
+        return c * (n - 1) / (m - 1);
+    }
     return drnd() % n;
 }
 
@@ -614,7 +669,21 @@ fn dst_one(seed: u64, views: u64, m: u64, steps: u64) -> u64 {
     let st = 0;
     while st < steps fuel 1048576 {
         st = st + 1;
-        let r = dbelow(1000);
+        let r = 0;
+        if dx_on == 1 && dx_pos < dx_d {
+            // deliver, timeouts, a byzantine step, a crash
+            r = 30;
+            let a = dchoice(4);
+            if a == 1 {
+                r = 14;
+            } else if a == 2 {
+                r = 29;
+            } else if a == 3 {
+                r = 0;
+            }
+        } else {
+            r = dbelow(1000);
+        }
         if r < 2 && crashes < 2 {
             crashes = crashes + 1;
             dcrash();
@@ -661,6 +730,17 @@ fn main() -> u64 {
     let only = darg(4, 99);
     dbyz = darg(5, 1);
     let expect = darg(6, DSX_EXPECT);
+    dx_d = darg(7, 0);
+    dx_b = darg(8, 2);
+    if dx_d > DXD {
+        dx_d = DXD;
+    }
+    if dx_d > 0 {
+        dx_on = 1;
+    }
+    if dx_b < 2 {
+        dx_b = 2;
+    }
     d_dig = arena_alloc(64);
     d_gen = arena_alloc(64);
     let caught = 0;
@@ -678,8 +758,19 @@ fn main() -> u64 {
             d_pend = 0;
             d_hook = 0;
             let s = 0;
-            while s < seeds fuel 1073741824 {
-                if dst_one(base + s, views, m, 20000) == 1 {
+            dx_len = 0;
+            let more = 1;
+            while more == 1 && (s < seeds || dx_on == 1) fuel 1073741824 {
+                dx_pos = 0;
+                let sd = base + s;
+                if dx_on == 1 {
+                    sd = base;
+                }
+                let one = dst_one(sd, views, m, 20000);
+                if dx_on == 1 {
+                    more = dx_next();
+                }
+                if one == 1 {
                     bad = bad + 1;
                     if first == DNONE {
                         first = base + s;
@@ -692,7 +783,7 @@ fn main() -> u64 {
                 s = s + 1;
             }
             put('m'); put_num(m); put(' ');
-            put_word(0x203d646162); put_num(bad); put('/'); put_num(seeds);
+            put_word(0x203d646162); put_num(bad); put('/'); put_num(s);
             put(' '); put('f'); put('i'); put('n'); put('='); put_num(d_fin);
             put(' '); put('v'); put('o'); put('t'); put('e'); put('s'); put('='); put_num(d_votes);
             put(' '); put('d'); put('e'); put('l'); put('='); put_num(d_deliv);
