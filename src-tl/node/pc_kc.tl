@@ -530,7 +530,9 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
             return np_rev(KC_E_BAD_KEY_ID);
         }
     }
-    if gas_tempo >= TEMPO_T0 && expiry <= kc_now() {
+    // is_t0(): not under Genesis (gas_genesis), where an expiry of 0 or in
+    // the past is stored as given
+    if gas_tempo >= TEMPO_T0 && gas_genesis == 0 && expiry <= kc_now() {
         return np_rev(KC_E_PAST);
     }
     let ks = kc_w(3);
