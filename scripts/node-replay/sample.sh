@@ -10,7 +10,9 @@
 # are that replay's job.
 # usage: scripts/node-replay/sample.sh <tlc> <rpc url> <first> <last> <stride> [out dir]
 # env: IMP (a built import driver), JOBS (streams, default 3), REQ (blocks per
-#      request, default 4), BOUNDARY (default 4; 0: no fork blocks)
+#      request, default 4), BOUNDARY (default 4; 0: no fork blocks),
+#      BLOCKS (a file of block numbers, one per line, checked instead of
+#      the strided and fork blocks)
 # Prints "<block> <txs> match|unavailable|FAIL <slots> <accounts> <bad>" per
 # block, then a summary;
 # a failing block's vector and import output stay in <out dir>. Exits 1 on a
@@ -27,6 +29,7 @@ CHAIN=$(printf '%d' "$(rpc '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","para
 ts() { printf '%d' "$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBlockByNumber\",\"params\":[\"$(printf '0x%x' "$1")\",false]}" | jq -r .result.timestamp)"; }
 # the block list: strided, then each fork's first blocks inside first..last
 n=$FIRST; : > "$OUT/blocks"
+if [ -n "${BLOCKS:-}" ]; then cp "$BLOCKS" "$OUT/blocks"; BOUNDARY=0; n=$((LAST + 1)); fi
 while [ "$n" -le "$LAST" ]; do echo "$n" >> "$OUT/blocks"; n=$((n + STRIDE)); done
 if [ "$BOUNDARY" -gt 0 ]; then
   for t in $(rpc '{"jsonrpc":"2.0","id":1,"method":"tempo_forkSchedule","params":[]}' | jq -r '.result.schedule[].activationTime' | sort -un); do
