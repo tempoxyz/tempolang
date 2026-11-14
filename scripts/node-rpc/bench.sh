@@ -79,12 +79,12 @@ run() { # <label> <file> <n>
   "$RB" "$TLP" "$C" "$3" < "$2" > "$OUT/$1.tl"
   "$RB" "$TP" "$C" "$3" < "$2" > "$OUT/$1.tempo"
   awk -v lab="$1" 'FNR == NR { if ($1 == "L") a[$2] = $0; if ($1 == "T") rt = $4; next }
-    $1 == "L" && ($2 in a) { split(a[$2], t, " "); printf "%s %-16s n=%-6s err=%s/%s p50 %8s %8s  p99 %9s %9s  max %9s %9s %s\n",
-      lab, $2, $3, t[4], $4, t[5], $5, t[7], $7, t[8], $8, (t[7] + 0 < $7 + 0) ? "tl" : "tempo" }
+    $1 == "L" && ($2 in a) { split(a[$2], t, " "); printf "%s %-16s n=%-6s err=%s/%s p50 %8s %8s  p99 %9s %9s  max %9s %9s  x%.2f %s\n",
+      lab, $2, $3, t[4], $4, t[5], $5, t[7], $7, t[8], $8, ($7 + 0) / (t[7] + (t[7] == 0)), (2 * t[7] <= $7 + 0) ? "2x" : (t[7] + 0 < $7 + 0) ? "tl" : "tempo" }
     $1 == "T" { r = $4 }
     END { printf "%s req/s tl %s tempo %s\n", lab, rt, r }' "$OUT/$1.tl" "$OUT/$1.tempo"
 }
-echo "# run tag n err(tl/tempo) p50(tl tempo) p99(tl tempo) max(tl tempo) p99-winner, microseconds"
+echo "# run tag n err(tl/tempo) p50(tl tempo) p99(tl tempo) max(tl tempo) tempo-p99/tl-p99 verdict (2x: tl p99 at most half of tempo's; else the faster), microseconds"
 run mixed "$OUT/mixed.txt" "$N"
 if [ "$ALONE" = 1 ]; then
   for t in $(cut -d' ' -f1 "$OUT/all.txt" | sort -u); do
