@@ -1021,6 +1021,37 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transaction sent to the tempo RPC landed; 93% of the mempool-only ones
   did, as a candidate's transactions leave the mempool when it is verified
   and do not come back if that candidate is nullified.
+- **Streamed selections** (tl to tl only): a verifier normally executes
+  a proposal only once the whole block arrives, after the leader has
+  executed it, so every view pays for execution twice, one run after the
+  other. With "Z <ms>" on the node input, node_propose is split in two
+  (node/propose.tl pr_begin: the state at the parent and the selection;
+  pr_end: execute and seal). Between the halves val_glue sends the gossip
+  peers the selection: epoch, view, parent view, timestamp, parent digest,
+  leader key, fee recipient, extra data and the transactions' hashes in
+  order (tag 0xf5 on channel 6). A peer that holds every transaction
+  rebuilds the block while the leader executes it (pr_spec: the same
+  parent, header fields and transactions, executed and sealed as our own
+  build is, kept verified with its overlay). When the leader's block has
+  the digest the peer built, the keccak of the header covers every root
+  and the transactions root, so the block verifies at once, with no
+  second execution and no wait for its bytes. Anything that differs (a
+  transaction the peer lacks, an overrun cut, a struck transaction the
+  leader selected around) gives another digest, and the block is then
+  verified as usual, so no validity rule changes. To keep the two builds
+  the same, a streaming leader selects only what its measured work per
+  transaction fits in the budget and executes all of it (vt_stream: no
+  9/8 slack, and the deadline cuts only past twice the budget). Tempo
+  v1.18.3 registers channels 0..5 only and drops a connection that sends
+  on another, and its verifier waits for the full block from marshal, so
+  tempo validators are never sent one: in a mixed network it shortens
+  tl-led views (the leader's tl peers vote as soon as its proposal is
+  seen, so notarization waits on the second-fastest tempo verifier, not
+  the fourth-fastest of six). tests/node/tlnet/rpc.sh runs with it on
+  (STREAM=1, the default): on the five tl validators, 10 proposals with
+  transactions were streamed, the other four rebuilt each (40 of 40) and
+  all 40 verified as the block they had rebuilt, with every digest the
+  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
