@@ -48,7 +48,7 @@ var fc_ckst: u64;
 var fc_dk: [u64; FC_MAXD];
 var fc_ds: [u64; FC_MAXD];
 var fc_de: [u64; FC_MAXD];
-var fc_nd: u64;
+@capacity(FC_MAXD, fatal) var fc_nd: u64;
 var fc_txt: u64;
 var fc_txn: u64;
 

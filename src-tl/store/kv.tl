@@ -175,7 +175,7 @@ var kv_pend: u64;
 var kv_npend: u64;
 var kv_used: u64;
 var kv_root: u64;
-var kv_height: u64;
+@capacity(KV_MAXH, fatal) var kv_height: u64;
 var kv_ent: u64;
 var kv_sk: u64;
 var kv_sep: u64;
@@ -242,11 +242,11 @@ var kv_n_wal_bytes: u64;
 var kv_vcount: u64;
 var kv_dbuf: u64;
 var kv_dpg: u64;
-var kv_dn: u64;
+@capacity(KV_CDN, drop) var kv_dn: u64;
 var kv_soft: u64;
 var kv_runb: u64;
 var kv_run_pg: u64;
-var kv_run_n: u64;
+@capacity(KV_RUN, fatal) var kv_run_n: u64;
 var kv_n_runs: u64;
 var kv_pcs: u64;
 var kv_pinf: u64;
@@ -1112,10 +1112,10 @@ fn kv_ix_put(table: u64, key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
         sd_copy(kv_ikey(p, 1), kv_sep, KV_KS);
         kv_set_n(p, 2);
         kv_root = nr;
-        kv_height = kv_height + 1;
-        if kv_height > KV_MAXH {
+        if kv_height == KV_MAXH {
             exit(82);
         }
+        kv_height = kv_height + 1;
     }
     return 0;
 }
@@ -1575,6 +1575,9 @@ fn kv_wout(pg: u64) -> u64 {
     }
     if kv_run_n == 0 {
         kv_run_pg = pg;
+    }
+    if kv_run_n == KV_RUN {
+        exit(88);
     }
     sd_copy(kv_runb + kv_run_n * KV_PAGE, kv_wbuf, KV_PAGE);
     kv_run_n = kv_run_n + 1;
@@ -2557,7 +2560,11 @@ fn kv_open1() -> u64 {
     }
     if best != 0 {
         kv_gen = best;
-        kv_height = load64(kv_sbuf + 32);
+        let hgt = load64(kv_sbuf + 32);
+        if hgt > KV_MAXH {
+            exit(82);
+        }
+        kv_height = hgt;
         kv_hw = load64(kv_sbuf + 104);
         let rpg = load64(kv_sbuf + 24);
         let rcs = load64(kv_sbuf + 80);

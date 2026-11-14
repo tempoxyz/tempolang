@@ -97,6 +97,7 @@ fn sf_is_checked(i: u64) -> u64 {
 
 // The passes over checked functions after safety.tl's (one call each).
 fn sf_passes() -> u64 {
+    sf_roots();
     return 0;
 }
 
@@ -110,7 +111,7 @@ var mt_l1: [u64; SF_FN];
 var mt_sym: [u64; SF_FN];
 var mt_tot: [u8; SF_FN];
 var mt_tr: [u64; SF_FN];
-var mt_n: u64;
+@capacity(SF_FN, fatal) var mt_n: u64;
 var mt_w: [u8; 16] = "meter0";
 
 // Whether the NUL-terminated argument at a is "meter0".

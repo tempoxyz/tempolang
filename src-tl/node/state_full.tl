@@ -636,7 +636,7 @@ var sfh_rs: [u64; SFH_N];       // its first record (in sfh_w's count)
 var sfh_rn: [u64; SFH_N];
 var sfh_top: u64;              // number + 1 of the last block filed
 var sfh_chain: [u64; SFH_N];    // sfh_goto's blocks, newest first
-var sfh_cn: u64;
+@capacity(SFH_N, full) var sfh_cn: u64;
 var sfh_pos: u64;              // 1 while positioned at an older block
 var sfh_blocks: u64;           // blocks filed (stats)
 
@@ -757,7 +757,7 @@ fn state_commit() -> u64 {
 // state_root, its tries): 0 done, 1 unavailable (a block open, an overlay
 // positioned, b not below the last filed block, or a block between them
 // overwritten or never filed). sfh_home() goes back.
-fn sfh_goto(b: u64) -> u64 {
+@must fn sfh_goto(b: u64) -> u64 {
     sf_init();
     if sfh_top == 0 || sfh_pos == 1 || st_in_block == 1 || sf_depth != 0 || b + 1 >= sfh_top {
         return 1;

@@ -63,7 +63,7 @@ var dc_t: u64;
 var dc_rcv: [u64; 16];
 var dc_cur: [u64; 4];
 var dc_dealt: [u64; 4];
-var dc_h: u64;
+@capacity(DC_L, drop) var dc_h: u64;
 var dc_cand: u64;
 var dc_present: u64;
 var dc_epoch: u64;
@@ -208,7 +208,11 @@ fn proto_unpack(addr: u64) -> u64 {
         dc_dealt[i] = (w >> (40 + i * 2)) & 3;
         i = i + 1;
     }
-    dc_h = (w >> 48) & 3;
+    let h = (w >> 48) & 3;
+    dc_h = DC_L;
+    if h < DC_L {
+        dc_h = h;
+    }
     dc_cand = (w >> 50) & 15;
     dc_present = (w >> 54) & 1;
     dc_epoch = (w >> 55) & 1;
@@ -519,7 +523,9 @@ fn proto_apply(a: u64) -> u64 {
             }
             d = d + 1;
         }
-        dc_h = dc_h + 1;
+        if dc_h < DC_L {
+            dc_h = dc_h + 1;
+        }
         dc_present = 0;
         dc_cand = 0;
         if dc_h == DC_L {

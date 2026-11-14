@@ -112,7 +112,7 @@ var st_s: [u64; MAX_STATES];
 var st_e: [u64; MAX_STATES];
 var st_kind: [u64; MAX_STATES];
 var st_line: [u64; MAX_STATES];
-var n_states: u64;
+@capacity(MAX_STATES, drop) var n_states: u64;
 // State flags (0/1) and key types (0 address, 1 u256 where there is no key,
 // 2 u64, 3 bytes32).
 var st_bool: [u64; MAX_STATES];
@@ -129,8 +129,8 @@ var st_u128: [u64; MAX_STATES];
 var kn_st: [u64; MAX_KNODES];
 var kn_k0: [u64; MAX_KNODES];
 var kn_k1: [u64; MAX_KNODES];
-var n_kn: u64;
-var kdepth: u64;
+@capacity(MAX_KNODES, drop) var n_kn: u64;
+@capacity(MAX_KDEPTH, drop) var kdepth: u64;
 
 // The bound variable of the keyed invariant being parsed (kb_on).
 var kb_on: u64;
@@ -143,7 +143,7 @@ var cn_s: [u64; MAX_CONSTS];
 var cn_e: [u64; MAX_CONSTS];
 var cn_ty: [u64; MAX_CONSTS];
 var cn_line: [u64; MAX_CONSTS];
-var n_consts: u64;
+@capacity(MAX_CONSTS, drop) var n_consts: u64;
 
 // Guards: name, line, condition text, guarded states (bit s), and the token
 // position of the condition, parsed again per writing op.
@@ -154,7 +154,7 @@ var gd_ts: [u64; MAX_GUARDS];
 var gd_te: [u64; MAX_GUARDS];
 var gd_mask: [u64; MAX_GUARDS];
 var gd_at: [u64; MAX_GUARDS];
-var n_guards: u64;
+@capacity(MAX_GUARDS, drop) var n_guards: u64;
 
 // Op key terms (KeyRef codes of constants and cells): op o's are
 // tm_k[op_t0[o] .. op_t0[o] + op_nt[o]], op_t0[o] = o * MAX_TERMS.
@@ -166,7 +166,7 @@ var cur_nt: u64;
 var og_g: [u64; MAX_OGS];
 var og_a0: [u64; MAX_OGS];
 var og_n: [u64; MAX_OGS];
-var n_og: u64;
+@capacity(MAX_OGS, drop) var n_og: u64;
 
 var inv_s: [u64; MAX_INVS];
 var inv_e: [u64; MAX_INVS];
@@ -180,13 +180,13 @@ var inv_b: [u64; MAX_INVS];
 var inv_vty: [u64; MAX_INVS];
 var inv_vs: [u64; MAX_INVS];
 var inv_ve: [u64; MAX_INVS];
-var n_invs: u64;
+@capacity(MAX_INVS, drop) var n_invs: u64;
 
 var op_s: [u64; MAX_OPS];
 var op_e: [u64; MAX_OPS];
 var op_line: [u64; MAX_OPS];
 var op_p0: [u64; MAX_OPS];
-var op_np: [u64; MAX_OPS];
+@range(MAX_PARAMS) var op_np: [u64; MAX_OPS];
 var op_l0: [u64; MAX_OPS];
 var op_nl: [u64; MAX_OPS];
 var op_body: [u64; MAX_OPS];
@@ -194,7 +194,7 @@ var op_t0: [u64; MAX_OPS];
 var op_nt: [u64; MAX_OPS];
 var op_g0: [u64; MAX_OPS];
 var op_ng: [u64; MAX_OPS];
-var n_ops: u64;
+@capacity(MAX_OPS, drop) var n_ops: u64;
 
 var pa_s: [u64; MAX_ALL_PARAMS];
 var pa_e: [u64; MAX_ALL_PARAMS];
@@ -204,9 +204,9 @@ var la_s: [u64; MAX_ALL_LOCALS];
 var la_e: [u64; MAX_ALL_LOCALS];
 var n_la: u64;
 var cur_p0: u64;
-var cur_np: u64;
+@capacity(MAX_PARAMS, drop) var cur_np: u64;
 var cur_l0: u64;
-var cur_nl: u64;
+@capacity(MAX_LOCALS, drop) var cur_nl: u64;
 
 // Statement kinds: 0 require, 1 let, 2 assign, 3 if.
 var sk: [u64; MAX_STMTS];
@@ -220,14 +220,14 @@ var s_d: [u64; MAX_STMTS];
 var s_e: [u64; MAX_STMTS];
 var s_f: [u64; MAX_STMTS];
 var s_next: [u64; MAX_STMTS];
-var n_stmts: u64;
+@capacity(MAX_STMTS, drop) var n_stmts: u64;
 
 // Atom kinds: 0 cmp (op, l, r), 1 addr (eq, a, b).
 var ak: [u64; MAX_ATOMS];
 var a_x: [u64; MAX_ATOMS];
 var a_y: [u64; MAX_ATOMS];
 var a_z: [u64; MAX_ATOMS];
-var n_atoms: u64;
+@capacity(MAX_ATOMS, drop) var n_atoms: u64;
 
 // Expression kinds: 0 lit, 1 param, 2 local, 3 scalar, 4 map, 5 add, 6 sub,
 // 7 sum(m) (e_a the map; only in invariants).
@@ -237,7 +237,7 @@ var e_b: [u64; MAX_EXPRS];
 var e_c: [u64; MAX_EXPRS];
 // The depth of each expression's tree (0 for a leaf), at most MAX_EDEPTH.
 var e_dep: [u64; MAX_EXPRS];
-var n_exprs: u64;
+@capacity(MAX_EXPRS, drop) var n_exprs: u64;
 
 var mk0: u64;
 var mk1: u64;
@@ -249,7 +249,7 @@ const MAX_ZONES = 32;
 var fl_used: u64;
 var zn_s: [u64; MAX_ZONES];
 var zn_e: [u64; MAX_ZONES];
-var n_zones: u64;
+@capacity(MAX_ZONES, drop) var n_zones: u64;
 var st_lab: [u64; MAX_STATES];
 var pa_lab: [u64; MAX_ALL_PARAMS];
 var op_zone: [u64; MAX_OPS];

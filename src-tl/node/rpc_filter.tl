@@ -611,7 +611,7 @@ fn rpc_pending_add(h32: u64, t: u64) -> u64 {
 
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is a filter method, its
 // answer's return in rpc_extra_ret.
-fn rpc_filters(m: u64, mn: u64) -> u64 {
+@roots(report) fn rpc_filters(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_newFilter) == 1 { rpc_extra_ret = m_new_filter(); return 1; }
     if rq_eq(m, mn, rn_newBlockFilter) == 1 { rpc_extra_ret = m_new_block_filter(); return 1; }
     if rq_eq(m, mn, rn_newPendingFilter) == 1 { rpc_extra_ret = m_new_pending_filter(); return 1; }

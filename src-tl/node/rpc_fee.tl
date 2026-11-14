@@ -837,7 +837,7 @@ fn m_raw_receipts() -> u64 {
 
 // Called from rpc_extra (node/rpc.tl): 1 when m is one of these methods,
 // its answer's return in rpc_extra_ret.
-fn rpc_more(m: u64, mn: u64) -> u64 {
+@roots(report) fn rpc_more(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_feeHistory) == 1 { rpc_extra_ret = m_fee_history(); return 1; }
     if rq_eq(m, mn, rn_headerByNumber) == 1 { rpc_extra_ret = m_header_by(0); return 1; }
     if rq_eq(m, mn, rn_headerByHash) == 1 { rpc_extra_ret = m_header_by(1); return 1; }

@@ -853,9 +853,9 @@ const J_NAMES = 256;
 var j_in: u64;      // input bytes (js_in once read)
 var j_n: u64;       // input length
 var j_nodes: u64;   // node table (address)
-var j_count: u64;
+@capacity(J_NODE_CAP, fatal) var j_count: u64;
 var j_stk: u64;     // pending child ids (address)
-var j_sp: u64;
+@capacity(J_STACK_CAP, fatal) var j_sp: u64;
 var j_kaddr: [u64; J_NAMES];
 var j_klen: [u64; J_NAMES];
 var j_nk: u64;
@@ -953,6 +953,9 @@ fn j_push(id: u64) -> u64 {
 
 // Pops the ids pushed since base into a fresh arena array.
 fn j_pop_to(base: u64) -> u64 {
+    if base > j_sp {
+        j_fail(JE_NODES, js_pos);
+    }
     let n = j_sp - base;
     let arr = arena_alloc(n * 8 + 8);
     let i = 0;

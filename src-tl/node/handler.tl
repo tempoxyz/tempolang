@@ -45,7 +45,7 @@ var hd_chctx: u64;      // 32: channel open context hash of the current tx
 var hd_ctx_tx: u64;     // its tx slot and sender, hashed on first use
 var hd_ctx_snd: u64;
 var hd_ctx_ok: u64;
-var hd_fr_n: u64;       // resolve_fee_context reads of the current tx (hd_fsload)
+@capacity(HD_FR_MAX, drop) var hd_fr_n: u64;       // resolve_fee_context reads of the current tx (hd_fsload)
 var hd_fr_a: u64;       // their accounts, 20 bytes each (HD_FR_MAX)
 var hd_fr_k: u64;       // their slots, 32 bytes each
 var hd_uk: u64;         // 96 scratch bytes of hd_usd
@@ -1217,7 +1217,7 @@ fn exec_start() -> u64 {
     return IF_OK;
 }
 
-fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+@roots(report) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let r = hd_exec_tx(tx, sender, env);
     if tp_cc_bad != 0 {
         // a T14+ account's config commitment (TIP-1113 root-key
@@ -1442,6 +1442,9 @@ fn hd_lg_add(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     let p = r + 44 + 32 * ntop + n;
     if tr_on == 1 {
         tr_log(lg_n, r);             // exec/trace.tl
+    }
+    if lg_n == LG_MAX {
+        rt_fatal(93);
     }
     lg_n = lg_n + 1;
     lg_hp = (p - lg_heap + 7) / 8 * 8;

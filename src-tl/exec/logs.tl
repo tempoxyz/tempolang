@@ -38,7 +38,7 @@ const LG_RTOP = 1073741800;   // LG_HEAP - 24: past it no record header fits
 const LG_KEEP = 0xffffffffffffffff;   // jpos of an lg_append log
 
 var lg_ready: u64;
-var lg_n: u64;
+@capacity(LG_MAX, fatal) var lg_n: u64;
 var lg_tab: u64;    // record offsets, LG_MAX + 1 words
 var lg_heap: u64;
 var lg_hp: u64;     // bytes used

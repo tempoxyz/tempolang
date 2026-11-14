@@ -14,9 +14,9 @@
 // (u64_extra).
 const DST_POOL = 32;
 const DST_POOL_BASE = 12;
-var dst_pool: u64;
+@capacity(DST_POOL, fatal) var dst_pool: u64;
 var dst_u64x: [u64; MAX_CONSTS];
-var dst_n_u64x: u64;
+@capacity(MAX_CONSTS, drop) var dst_n_u64x: u64;
 const DST_ADDRS = 6;
 const DST_U64S = 4;
 // Limb slots past parse.tl's expression literals (0..65535), interp.tl's
@@ -35,7 +35,7 @@ const DW_SLOTS = 64;
 
 var dst_cells: u64;
 var dst_wide: [u64; 384];
-var dst_wsp: u64;
+@capacity(DW_SLOTS, fatal) var dst_wsp: u64;
 
 // The pool of tests/dst.rs: 0, 1, 2, 3, a TIP-20-prefixed address and the
 // largest address; then PAUSE_ROLE, UNPAUSE_ROLE, ISSUER_ROLE,
@@ -68,7 +68,7 @@ fn pool_init() -> u64 {
                 u_copy(SL_POOL + dst_pool, CN_SLOT + c);
                 dst_pool = dst_pool + 1;
             }
-            if numeric {
+            if numeric && dst_n_u64x < MAX_CONSTS {
                 dst_u64x[dst_n_u64x] = at;
                 dst_n_u64x = dst_n_u64x + 1;
             }

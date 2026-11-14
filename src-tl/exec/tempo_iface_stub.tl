@@ -70,9 +70,9 @@ const TNS_MAXS = 256;
 const TNS_SE = 72;        // slot: account index, key32, val32
 var tns_on: u64;
 @range(140737488355328) var tns_a: u64;
-var tns_na: u64;
+@capacity(TNS_MAXA, fatal) var tns_na: u64;
 @range(140737488355328) var tns_s: u64;
-var tns_ns: u64;
+@capacity(TNS_MAXS, fatal) var tns_ns: u64;
 @range(140737488355328) var tns_eh: u64;          // keccak256("")
 var tns_destroys: u64;    // state_destroy calls
 @range(140737488355328) var tns_dl: u64;          // addr20 of the last state_destroy

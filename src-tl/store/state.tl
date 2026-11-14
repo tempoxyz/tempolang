@@ -136,12 +136,12 @@ var st_cslab: u64;
 var st_cbytes: u64;   // code byte slab
 var st_cbn: u64;      // bytes used
 var st_j: u64;
-var st_jn: u64;
+@capacity(ST_J_CAP, fatal) var st_jn: u64;
 var st_jmax: u64;             // the longest journal a block reached (stats)
 var st_da: u64;       // dirty accounts
-var st_dan: u64;
+@capacity(ST_D_CAP, fatal) var st_dan: u64;
 var st_ds: u64;       // dirty slots
-var st_dsn: u64;
+@capacity(ST_D_CAP, fatal) var st_dsn: u64;
 var st_tmp: u64;      // scratch
 var st_kempty: u64;   // keccak("")
 var st_atrie: u64;    // account trie root node
@@ -151,7 +151,7 @@ var st_in_block: u64;
 var st_number: u64;
 var st_nib: u64;
 var st_cnew: u64;     // code entries created since the last commit
-var st_cnewn: u64;
+@capacity(ST_CN_CAP, drop) var st_cnewn: u64;
 var st_nwiped: u64;   // state_destroy calls this block
 var st_n_full: u64;   // writes refused for a full slab
 var st_srt: u64;      // st_compact: an account's slot records

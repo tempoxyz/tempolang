@@ -21,7 +21,7 @@ const WK_BRANCH = 3;
 const WK_HASH = 4;
 
 var wt_ready: u64;
-var wn_n: u64;
+@capacity(WT_MAXN, fatal) var wn_n: u64;
 var wn_kind: [u8; WT_MAXN];
 var wn_a: [u64; WT_MAXN];     // leaf/ext: path (one nibble per byte); branch: 16 child ids; hash: 32 bytes
 var wn_b: [u64; WT_MAXN];     // leaf/ext: path length
@@ -45,7 +45,7 @@ var wt_need: u64;             // WT_NEEDS x 64 nibbles: paths of the missing col
 var wt_need_l: [u64; WT_NEEDS];   // their path lengths
 var wt_need_t: [u64; WT_NEEDS];   // a tag the caller sets (state_store: account index * 2 + storage)
 var wt_need_len: u64;         // the last one's path length (at wt_need + 64 * (wt_need_n - 1))
-var wt_need_n: u64;           // missing collapse siblings this block (may exceed WT_NEEDS)
+@capacity(WT_NEEDS, trusted) var wt_need_n: u64;           // missing collapse siblings this block (may exceed WT_NEEDS) // trusted: counts misses past WT_NEEDS on purpose; only the first WT_NEEDS get a slot, guarded at the store
 var wt_debug: u64;
 var wt_gv: u64;               // wt_get result value
 var wt_gvl: u64;

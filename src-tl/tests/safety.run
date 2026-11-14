@@ -116,3 +116,47 @@ check0 < tests/safety/ok_cap_mempool_final.tl => tests/safety/ok_cap_mempool_fin
 check0 < tests/safety/ok_cap_reack.tl => tests/safety/ok_cap_reack.report
 build0 < tests/safety/ok_cap_mempool_final.tl
 build0 < tests/safety/ok_cap_reack.tl
+!1 build0 < tests/safety/reject_cap_full_silent.tl => tests/safety/reject_cap_full_silent.out
+!1 check0 < tests/safety/reject_cap_full_silent.tl => tests/safety/reject_cap_full_silent.report
+!1 build0 < tests/safety/reject_cap_journal.tl => tests/safety/reject_cap_journal.out
+!1 check0 < tests/safety/reject_cap_journal.tl => tests/safety/reject_cap_journal.report
+!1 build0 < tests/safety/reject_cap_limit.tl => tests/safety/reject_cap_limit.out
+!1 check0 < tests/safety/reject_cap_limit.tl => tests/safety/reject_cap_limit.report
+!1 build0 < tests/safety/reject_cap_unchecked.tl => tests/safety/reject_cap_unchecked.out
+!1 check0 < tests/safety/reject_cap_unchecked.tl => tests/safety/reject_cap_unchecked.report
+!1 build0 < tests/safety/reject_cap_silent.tl => tests/safety/reject_cap_silent.out
+!1 check0 < tests/safety/reject_cap_silent.tl => tests/safety/reject_cap_silent.report
+build0 < tests/safety/ok_cap_journal.tl
+check0 < tests/safety/ok_cap_journal.tl => tests/safety/ok_cap_journal.report
+build0 < tests/safety/ok_cap_limit.tl
+check0 < tests/safety/ok_cap_limit.tl => tests/safety/ok_cap_limit.report
+build0 < tests/safety/ok_cap_silent.tl
+check0 < tests/safety/ok_cap_silent.tl => tests/safety/ok_cap_silent.report
+build0 < tests/safety/ok_cap_unchecked.tl
+check0 < tests/safety/ok_cap_unchecked.tl => tests/safety/ok_cap_unchecked.report
+# @roots (mandatory bounds on dispatchers' roots, 78) and the perf bugs it
+# turns into compile errors (#214 write-back, #183 struct log, #202 Zone runtime).
+!1 build0 < tests/safety/reject_roots_unbound.tl => tests/safety/reject_roots_unbound.out
+!1 check0 < tests/safety/reject_roots_unbound.tl => tests/safety/reject_roots_unbound.report
+!1 build0 < tests/safety/reject_roots_attr.tl => tests/safety/reject_roots_attr.out
+!1 check0 < tests/safety/reject_roots_attr.tl => tests/safety/reject_roots_attr.report
+!1 build0 < tests/safety/reject_bound_write_back.tl => tests/safety/reject_bound_write_back.out
+!1 check0 < tests/safety/reject_bound_write_back.tl => tests/safety/reject_bound_write_back.report
+!1 build0 < tests/safety/reject_bound_struct_log.tl => tests/safety/reject_bound_struct_log.out
+!1 check0 < tests/safety/reject_bound_struct_log.tl => tests/safety/reject_bound_struct_log.report
+!1 build0 < tests/safety/reject_bound_fork_runtime.tl => tests/safety/reject_bound_fork_runtime.out
+!1 check0 < tests/safety/reject_bound_fork_runtime.tl => tests/safety/reject_bound_fork_runtime.report
+build0 < tests/safety/ok_roots.tl
+check0 < tests/safety/ok_roots.tl => tests/safety/ok_roots.report
+build0 < tests/safety/ok_bound_write_back.tl
+check0 < tests/safety/ok_bound_write_back.tl => tests/safety/ok_bound_write_back.report
+build0 < tests/safety/ok_bound_struct_log.tl
+check0 < tests/safety/ok_bound_struct_log.tl => tests/safety/ok_bound_struct_log.report
+build0 < tests/safety/ok_bound_fork_runtime.tl
+check0 < tests/safety/ok_bound_fork_runtime.tl => tests/safety/ok_bound_fork_runtime.report
+build0 < tests/safety/ok_roots_report.tl
+!1 check0 < tests/safety/ok_roots_report.tl => tests/safety/ok_roots_report.report
+!1 build0 < tests/safety/reject_ring_overwrite.tl => tests/safety/reject_ring_overwrite.out
+!1 check0 < tests/safety/reject_ring_overwrite.tl => tests/safety/reject_ring_overwrite.report
+build0 < tests/safety/ok_ring_evict.tl
+check0 < tests/safety/ok_ring_evict.tl => tests/safety/ok_ring_evict.report

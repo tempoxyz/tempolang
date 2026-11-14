@@ -453,7 +453,7 @@ fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
 // phi(s) and phi(Q). Digits are drawn per window and point in
 // cwv_batch_check (cwv_dg, window j's at j n).
 const CWV_BMAX = 64;
-var cwv_bn: u64;
+@capacity(CWV_BMAX, full) var cwv_bn: u64;
 var cwv_bp: [u64; 9216];
 var cwv_dg: [u8; 8192];
 var cwv_bw: [u64; 32];
@@ -484,8 +484,10 @@ fn cwv_get(s: u64, e: u64) -> u64 {
     return 0;
 }
 
+@must
 fn cwv_batch_add() -> u64 {
-    if cwv_bn >= CWV_BMAX {
+    let bn = cwv_bn;
+    if bn >= CWV_BMAX {
         return 0;
     }
     if cwv_g1(cw_vsig, CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig, CWV_S2, CWV_J2) != 1 {
@@ -493,7 +495,7 @@ fn cwv_batch_add() -> u64 {
     }
     cwv_hashq(cw_kind, cw_msg, cw_msglen, CWV_J3);
     cwv_hashq(3, cw_round, cw_roundlen, CWV_Q2);
-    let e = 4 * cwv_bn;
+    let e = 4 * bn;
     cwv_put(e, CWV_J1);
     cwv_phi(CWV_BT, CWV_J1);
     cwv_put(e + 1, CWV_BT);
@@ -506,7 +508,7 @@ fn cwv_batch_add() -> u64 {
     cwv_put(256 + e + 2, CWV_Q2);
     cwv_phi(CWV_BT, CWV_Q2);
     cwv_put(256 + e + 3, CWV_BT);
-    cwv_bn = cwv_bn + 1;
+    cwv_bn = bn + 1;
     return 1;
 }
 

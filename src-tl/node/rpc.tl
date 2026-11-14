@@ -41,7 +41,7 @@ var rs_len: [u64; RS_SLOTS];
 var rs_fifo_s: [u64; RS_SLOTS];  // slots in write order (ring)
 var rs_fifo_o: [u64; RS_SLOTS];  // their offsets when written
 var rs_fifo_t: u64;          // oldest
-var rs_fifo_n: u64;
+@capacity(RS_SLOTS, evict) var rs_fifo_n: u64;
 var rs_ht_key: u64;          // RS_HT u64 (first 8 bytes of the hash, | 1)
 var rs_ht_num: u64;          // RS_HT u64: block number
 var rs_tx_key: u64;          // RS_TXHT u64
@@ -2277,7 +2277,7 @@ fn m_get_latest() -> u64 {
 // Tempo's own methods (rpc_extra: 1 when it handled m, rpc_extra_ret its
 // status).
 var rpc_extra_ret: u64;
-fn rpc_extra(m: u64, mn: u64) -> u64 {
+@roots(report) fn rpc_extra(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_forkSchedule) == 1 {
         rpc_extra_ret = m_fork_schedule();
         return 1;
@@ -2294,7 +2294,7 @@ fn rpc_extra(m: u64, mn: u64) -> u64 {
 }
 
 // ---- dispatch -----------------------------------------------------------------
-fn rpc_dispatch(m: u64, mn: u64) -> u64 {
+@roots(report) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_chainId) == 1 { return rj_qty(imp_chain); }
     if rq_eq(m, mn, rn_blockNumber) == 1 {
         if rs_have == 0 { return rj_qty(0); }

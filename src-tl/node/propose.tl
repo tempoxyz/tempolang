@@ -232,7 +232,7 @@ var pr_lv: [u64; PR_LMAX];         // the next nonce the block takes
 var pr_lcur: [u64; PR_LMAX];       // its next entry (the heap's)
 var pr_lact: [u64; PR_LMAX];       // the lanes holding entries
 var pr_nact: u64;
-var pr_nl: u64;                    // lanes in use
+@capacity(PR_LMAX, drop) var pr_nl: u64;                    // lanes in use
 var pr_lhf: u64;                   // the fork + 1 the linked entries were classified under
 var pr_eln: [u64; MP_N];           // per entry: its lane + 1 (0: not linked)
 var pr_enx: [u64; MP_N];
@@ -1673,7 +1673,7 @@ fn pr_root(ts: u64, view: u64) -> u64 {
 // transaction that does not import and, after the deadline, the rest:
 // 0 with pr_sel the transactions that executed and the roots in pr_*,
 // else the import code.
-fn pr_build(ts: u64, view: u64) -> u64 {
+@roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
     pr_skipped = 0;
     let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
     let e = vt_decode(pr_buf, len);

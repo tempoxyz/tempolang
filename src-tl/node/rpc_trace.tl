@@ -459,7 +459,7 @@ fn m_trace_block(by_hash: u64) -> u64 {
     return r;
 }
 
-fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
+@roots(report) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
     if rpc_ptrace_dispatch(m, mn) == 1 {
         return 1;
     }

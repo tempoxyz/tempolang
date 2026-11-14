@@ -240,6 +240,37 @@ allocation), so a program without them compiles as before:
 - `@trusted("reason")`: audited primitives (`src-tl/lib/mem.tl`'s typed
   arena accessors) that `@total` and checked code may call; the reason is
   required (bare `@trusted` is error 60).
+- `@capacity(N, policy)` on a global u64 (`src-tl/tl0c/capck.tl`): the fill
+  counter of a fixed-capacity buffer carries its bound. The prover tracks it
+  like a local in every function (in [0, N] on entry and after a call to a
+  function that may store it, from per-function write summaries), so every
+  store must be proven to keep it at most N (73): an insert needs the room
+  check the code already writes (`if n == CAP { ... }` that exits or
+  returns, or `if n < CAP { ... }`; a call to a function that never returns
+  leaves like a return). Each increment's function must carry out the
+  declared policy for a full buffer (74): `full`, it is `@must`, so the
+  caller has to handle the full answer (64); `fatal`, it calls exit or a
+  function that never returns; `drop`, the insert is shed on purpose;
+  `trusted`, stores are not proven (counted; two: tl0c's block marks
+  restored from saved copies and the safety checker's own violation count).
+  `evict`, a ring: the function also drops the oldest record (stores
+  `n = n - ...`), so 73 proves the slot it writes is dead rather than a live
+  record it would overwrite (the RPC block ring's FIFO). A counter's
+  interval is joined across an if's branches. Every global u64 that a
+  function increments by a literal and compares with a bare const but that
+  has no `@capacity` is error 76, in build0 and check0: every program
+  declares its fill counters.
+- `@roots` on a dispatcher (an RPC method switch, a block pipeline driver):
+  every function it calls directly is a root, found from the call graph, and
+  a root must carry `@bound` or be `@roots` itself (a nested dispatcher),
+  else 78. A handler or stage added to a dispatcher therefore needs a bound
+  or the build stops; nobody has to remember to mark it. `@roots(report)`
+  lists the missing bounds in `tlc check0` (78, and a line `roots
+  dispatchers D roots R bound B nested N unbound U finite F`) without
+  stopping build0. Bounds are written in the program's real limits
+  (`@bound(TX_COST * MAX_TXS)`, each loop on the path fuelled by such a
+  const), so a loop over the block nested in the transaction loop costs
+  MAX_TXS^2 and is 62; a giant fuel on the path blows the bound the same way.
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
 2,397 of 16,799 (14.3%) of function lines are checked and 529 are `@trusted`:
@@ -263,6 +294,43 @@ checked form ran 30% slower on 256-bit DIV). What still traps at run time
 is the interpreter (evm.tl, raw `cf_stk` stack access), json/rlp/keccak
 callees and the `rt_mmap`'d trace tables. `sx_sfind` and `sto_get`/`sto_set`
 stay unchecked: in the SPF build they recurse through `state_sload`.
+
+Capacity counters (`@capacity`) are declared and proven in tlc itself (45
+counters: every parser, prover, checker, assembler and tl0c table, with
+their limit errors as the fatal policy), rt.tl's output buffer and
+tl-store's journal, dirty lists and new-code list: 51 counters, 53
+increments and every other store to them checked at compile time (24
+fatal, 25 drop, 2 trusted). Proving tlc's tables found one unchecked
+insert: tl0c bumped its loop depth for a while's condition before the
+MAX_LOOPS check (now checked first). Each past bug has a regression in
+tests/safety (the buggy shape refused with its error, the fix accepted):
+
+| bug | fixed at runtime by | compile-time rule | regression |
+|-----|---------------------|-------------------|------------|
+| journal cap exit(82) killed every tl validator at 400 tx/s | #214 (caps raised) | 74: a full journal's insert must be `@must` (shed the tx), not halt | reject/ok_cap_journal |
+| trace code table silently stopped once full | #230 | 76: an undeclared fill counter is listed; 74: a full table's insert must report it | reject_cap_silent, reject_cap_full_silent, ok_cap_silent |
+| tlc's fixed tables overflowing or failing with the wrong exit | #175, #184, #194 | 73: an insert without a proven room check | reject/ok_cap_limit |
+| tl0c loop depth bumped before its MAX_LOOPS check | (found by 73) | 73 | reject/ok_cap_unchecked |
+| tp_write_back rewrote every cached account after every tx (journal quadratic in txs) | #214 | 62 on the pipeline's execution root, `@bound(TX_COST * MAX_TXS)` | reject/ok_bound_write_back |
+| struct logger rescanned every earlier step at each SLOAD/SSTORE (O(steps^2)) | #183 | 62 on the RPC method root, `@bound(STEP_COST * MAX_STEPS)` | reject/ok_bound_struct_log |
+| every block re-decoded and re-hashed ~26 KB of Zone runtime hex | #202 | 62 on the fork-marker stage, `@bound(MARKER_COST)`; the decode moves to `@init` | reject/ok_bound_fork_runtime |
+| an entry point added without a bound | (the class above) | 78 | reject_roots_unbound, ok_roots, ok_roots_report |
+
+Not covered yet: ring eviction overwriting live records (#226) and the
+mempool ring's nonce chains (a policy says a ring evicts, not that what it
+evicts is dead); counters bounded by a runtime size (rs_cap, tc_code_cap)
+rather than a const; the 40 counters check0 lists in the validator build
+(and those of the other drivers), not yet annotated. The node's dispatchers
+are `@roots(report)`: rpc_dispatch and its seven nested method switches,
+voter.tl vt_apply (verify and import), propose.tl pr_build (build),
+import.tl imp_execute1 (a block's stages) and handler.tl exec_tx (a
+transaction's). In the validator build check0 counts 12 dispatchers, 96
+roots: 11 bound (import.tl's constant-time stages, `IMP_STEP_COST`), 8
+nested, 77 not yet (30 with a finite cost, held up by generic helpers whose
+fuel is the largest input any caller passes, such as mem_eq's 67108864: a
+cost is per function, not per call; 47 unbounded because they reach the
+build's recursive functions: the EVM's frames, the RLP codec, the trie and
+the JSON reader).
 
 #### Units and sealed types
 

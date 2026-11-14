@@ -100,12 +100,12 @@ const TR_SS = 104;           // slot: account index | key 32 @8 | pre 32 @40 | p
 var tr_on: u64;
 var tr_ready: u64;
 var tr_f: u64;
-var tr_nf: u64;
+@capacity(TR_MAXF, fatal) var tr_nf: u64;
 var tr_cur: u64;             // open frame + 1
 var tr_heap: u64;
 var tr_hp: u64;
 var tr_l: u64;
-var tr_nl: u64;
+@capacity(TR_MAXL, drop) var tr_nl: u64;
 var tr_over: u64;            // a table filled up: the trace is incomplete
 var tr_tw: u64;              // scratch
 var tr_a: u64;               // account records
@@ -471,7 +471,7 @@ const TRSF_PEND = 8;         // a cold SLOAD's value still to read
 
 var tr_st: u64;              // step records
 var tr_st2: u64;
-var tr_nst: u64;
+@capacity(TR_MAXST, drop) var tr_nst: u64;
 var tr_st_stack: u64;        // options: record the stack, memory, return data
 var tr_st_mem: u64;
 var tr_st_rd: u64;

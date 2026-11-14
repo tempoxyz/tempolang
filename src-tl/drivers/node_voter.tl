@@ -102,11 +102,11 @@ var parb: u64;              // 32: its copy, the parent
 var ring: u64;              // 256 * 32: digests by number
 var vo_clk: u64;            // 16
 var vo_vt: u64;              // VO_TN samples
-var vo_vn: u64;
+@capacity(VO_TN, drop) var vo_vn: u64;
 var vo_bt: u64;
-var vo_bn: u64;
+@capacity(VO_TN, drop) var vo_bn: u64;
 var vo_nt: u64;             // the state-root mutants' verifications: a block
-var vo_nn: u64;             // executed in full on its ancestors
+@capacity(VO_TN, drop) var vo_nn: u64;            // executed in full on its ancestors
 var vo_t0: u64;
 
 fn vo_us() -> u64 {
