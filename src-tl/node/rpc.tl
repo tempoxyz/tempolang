@@ -2166,6 +2166,7 @@ fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if rpc_ws_methods(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_gas_dispatch(m, mn) == 1 { return rpc_gas_ret; }
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
+    if rpc_trace_dispatch(m, mn) == 1 { return rpc_extra_ret; }   // node/rpc_trace.tl
     return rpc_fail(1, 32601, rm_nometh);
 }
 

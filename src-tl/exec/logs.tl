@@ -124,6 +124,9 @@ fn lg_put(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64, keep: u64) -> 
         i = i + 1;
     }
     p = p + n;
+    if tr_on == 1 && keep == 0 {
+        tr_log(lg_n, r);             // trace.tl
+    }
     lg_n = lg_n + 1;
     lg_hp = (p - lg_heap + 7) / 8 * 8;
     store64(lg_tab + 8 * lg_n, lg_hp);

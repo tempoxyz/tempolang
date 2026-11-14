@@ -33,6 +33,10 @@
 #               a fresh tempo v1.18.3 (scripts/node-rpc/devnet.sh import) for
 #               devnet_dev, whose eth_syncing (an imported node reports its
 #               stages) is left out
+#   trace_*: debug_traceTransaction / debug_traceBlockByNumber / ByHash with
+#               callTracer (withLog, onlyTopCall), prestateTracer (diffMode,
+#               disableCode / disableStorage), 4byteTracer and noopTracer
+#               (queries.sh ONLY=trace), recorded the same way
 #   Each also checks tempo_forkSchedule against Rust's recorded answer,
 #   read at the follower's head timestamp.
 #   devnet_heads: head-relative calls on the devnet_dev chain at every
@@ -62,7 +66,9 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev; do
   # the requests added after a fixture was recorded (queries.sh ONLY=more)
   # with the Rust node's answers, recorded the same way
   # (more_*), and eth_getProof at the head (proof_*: scripts/node-rpc/proof_queries.sh)
-  for x in more proof; do
+  # and debug_trace* (trace_*: queries.sh ONLY=trace, every held block
+  # re-executed over the state its import read, node/rpc_trace.tl)
+  for x in more proof trace; do
     if [ -f "$D/$fx/${x}_requests.jsonl.gz" ]; then
       gzip -dc "$D/$fx/${x}_requests.jsonl.gz" >> "$OUT/q"
       gzip -dc "$D/$fx/${x}_rust.jsonl.gz" >> "$OUT/ref"

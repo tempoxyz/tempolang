@@ -903,7 +903,7 @@ nodes' answers per method (results exactly after jq -S, errors by code).
 counts: mainnet and moderato windows on the prestate build, a mainnet window
 read with its finalization certificates (consensus_getFinalization), and a
 tempo --dev chain from genesis on the full state (every account and slot the
-blocks touched), 6495 calls matching all 6495 Rust answers, and
+blocks touched), 8553 calls matching all 8553 Rust answers, and
 head-relative calls on that chain at every height (`devnet_heads`: the gas
 price oracle and the tags latest, pending, safe, finalized and earliest,
 answered by a Rust node whose head was that height, `heads.sh` and
@@ -1028,6 +1028,38 @@ Debug form, from the ERROR_REGISTRY order), halts name their InstrStop, and
 fee-token and nonce errors print as tempo's. `tests/node/rpc_call` replays a
 Rust dev chain (blocks 1..9) with 2108 requests after blocks 5 and 9 and
 requires every response byte for byte (`regen.sh` rebuilds it).
+
+debug_traceTransaction and debug_traceBlockBy{Number,Hash}
+(`node/rpc_trace.tl`) re-execute any block the RPC keeps. With "H" the
+follower captures each block's prestate as it imports it
+(`node/rpc_trace_state.tl`): the build renames the state backend's
+definitions `bk_state_*` (staged copies, `scripts/node-follow/build.sh`)
+and the seam in front of them records the first answer to every account,
+slot, config commitment, existence and storage-emptiness read of the block
+(a key written before it is read is not recorded), filed under the block at
+state_commit in a 128 MiB ring, with code by hash beside it. A replay answers
+reads from those records and keeps its writes in an overlay, so it runs on the
+sparse and the full build alike and never touches the backend; it runs the
+block's txs in order, each on a fresh tl-exec state cache (so state.tl at the
+tx's end holds exactly what it loaded, as revm's per-tx state), with the
+import's BLOCKHASH window and env, checks each tx's status and gas against
+the kept receipt, and answers "historical state unavailable" when the records
+are gone or a read misses them. The tracer (`exec/trace.tl`) is off unless
+`tr_on`: evm.tl's call / create / selfdestruct paths, the top-level call in
+tx.tl, each 0x76 call in handler.tl (under one root, as tempo's handler runs
+the batch one level down) and logs.tl / handler.tl's log writers call it with
+one flag test per frame or log, never per opcode; sx_tx_end hands it the
+tx's accounts and slots with their pre values (the journal's first old value)
+and post values. Results follow revm-inspectors' geth builders: callTracer
+(withLog, onlyTopCall; the root carries the tx gas limit and receipt gas, a
+failed non-revert frame uses all its gas and drops its output, geth's error
+strings and Error / Panic revert reasons), prestateTracer (accounts empty
+before the tx left out, diffMode's retain_changed / zero-slot / created-account
+rules; tl-exec's internal looks at Tempo precompiles and EIP-7702 delegates
+whose code never ran are left out as revm never loads them), 4byteTracer
+(Ethereum precompiles skipped, Tempo's counted) and noopTracer.
+`tests/node/rpc`'s `trace_*` files (queries.sh ONLY=trace) hold 2058 of
+these calls over the four windows, all matching Rust.
 
 Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`
 (every driver over every vector plus gap, reorder, genesis and capacity

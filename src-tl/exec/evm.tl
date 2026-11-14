@@ -552,6 +552,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
             ev_halt_gas = cf_gas;
             ev_halt_sp = cf_sp;
         }
+        if tr_on == 1 {
+            tr_halt(load8(cf_code + cf_pc), cf_gas, cf_sp, cf_static, cf_stk, cf_rdlen);   // trace.tl
+        }
         left = 0;
         ol = 0;
     }
@@ -1555,6 +1558,25 @@ fn ev_precompile(i: u64, inp: u64, n: u64, gas: u64) -> u64 {
     return EV_OK;
 }
 
+// The tracer's frame for a call (trace.tl, revm's call inspector): from the
+// running contract to the target for CALL / STATICCALL, from the running
+// contract to the code's address for DELEGATECALL / CALLCODE; a
+// DELEGATECALL carries the running frame's value.
+fn ev_tr_call(op: u64, target: u64, vw: u64, inp: u64, n: u64, gas: u64) -> u64 {
+    let kind = TRK_CALL;
+    let v = vw;
+    if op == 0xfa {
+        kind = TRK_STATIC;
+        v = 0;
+    } else if op == 0xf4 {
+        kind = TRK_DELEGATE;
+        v = cf_value;
+    } else if op == 0xf2 {
+        kind = TRK_CALLCODE;
+    }
+    return tr_enter(kind, acct_addr(cf_self), acct_addr(target), v, inp, n, gas);
+}
+
 // CALL CALLCODE DELEGATECALL STATICCALL.
 fn ev_call(op: u64) -> u64 {
     let has_value = op == 0xf1 || op == 0xf2;
@@ -1628,9 +1650,18 @@ fn ev_call(op: u64) -> u64 {
     let value = vw;
     let stat = cf_static;
     let pre = ev_is_precompile(target);
+    if tr_on == 1 {
+        ev_tr_call(op, target, vw, cf_mem + ioff, isz, send);
+        if pre {
+            tr_mark_pre();
+        }
+    }
     if op == 0xf1 {
         if sx_live[target] == 0 {
             if pre == 0 && nz == 0 {
+                if tr_on == 1 {
+                    tr_exit(EV_OK, send, 0, 0);
+                }
                 cf_gas = cf_gas + send;
                 return ev_push64(1) + EV_CONT;
             }
@@ -1666,6 +1697,9 @@ fn ev_call(op: u64) -> u64 {
     }
     if st != EV_OK {
         jr_revert(snap);
+    }
+    if tr_on == 1 {
+        tr_exit(st, ev_r_gas, ev_r_out, ev_r_len);
     }
     cf_gas = cf_gas + ev_r_gas;
     cf_rd = ev_r_out;
@@ -1741,11 +1775,30 @@ fn ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
 // what the new frame gets. Shared by CREATE/CREATE2 and create transactions.
 // The caller did the nonce bump and warmed t. Returns the status; ev_r_gas
 // is the gas left; on success t holds the code and ev_r_len is 0.
+var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's frame kind)
+
 fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, depth: u64) -> u64 {
+    if tr_on == 1 {
+        tr_enter(TRK_CREATE + ev_tr_c2, acct_addr(sender), acct_addr(t), value, init, n, gas);
+        let st = ev_do_create1(sender, t, value, init, n, gas, depth);
+        if st == EV_OK {
+            tr_exit(st, ev_r_gas, sx_code[t], sx_clen[t]);
+        } else {
+            tr_exit(st, ev_r_gas, ev_r_out, ev_r_len);
+        }
+        return st;
+    }
+    return ev_do_create1(sender, t, value, init, n, gas, depth);
+}
+
+fn ev_do_create1(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, depth: u64) -> u64 {
     // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
     if sx_nonce[t] != 0 || sx_clen[t] != 0 || (gas_tempo == TEMPO_NONE && sx_has_storage(t)) {
+        if tr_on == 1 {
+            tr_fail(TRH_COLLISION);
+        }
         ev_r_gas = 0;
         ev_r_out = 0;
         ev_r_len = 0;
@@ -1780,6 +1833,15 @@ fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, de
         if bad != 0 {
             if depth == 0 {
                 ev_halt_create = bad;
+            }
+            if tr_on == 1 {
+                if bad == 1 {
+                    tr_fail(TRH_CSIZE);
+                } else if bad == 2 {
+                    tr_fail(TRH_CEF);
+                } else {
+                    tr_fail(TRH_OOG);
+                }
             }
             st = EV_ERR;
             ev_r_gas = 0;
@@ -1856,7 +1918,9 @@ fn ev_create(op: u64) -> u64 {
     // value word must survive the child frame: keep it per depth
     let v2 = ev_vals + 32 * (EV_MAXDEPTH + 1);
     w_copy(v2, vw);
+    ev_tr_c2 = op == 0xf5;
     let st = ev_do_create(cf_self, t, v2, cf_mem + off, n, gas, cf_depth + 1);
+    ev_tr_c2 = 0;
     cf_gas = cf_gas + ev_r_gas;
     if st == EV_REVERT {
         cf_rd = ev_r_out;
@@ -1896,6 +1960,9 @@ fn ev_selfdestruct() -> u64 {
         return EV_ERR;
     }
     cf_sp = cf_sp - 1;
+    if tr_on == 1 {
+        tr_selfdestruct(acct_addr(b), bal);
+    }
     sx_make_live(b);
     sx_touch_j(b);
     if b != cf_self {
