@@ -703,6 +703,37 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
 }
 
 
+// Receipts kept for the RPC (node/rpc.tl sets imp_keep and allocates the
+// buffers): per executed tx k, 32 bytes at imp_kept + 32 k (status,
+// cumulative gas, gas used, offset of its log list in imp_kept_logs) and
+// the receipt's RLP log list appended to imp_kept_logs. imp_kept_num is
+// the executing block's number + 1, imp_kept_n its txs kept so far;
+// imp_kept_over: the log lists outgrew IMP_KEPT_CAP (none kept).
+const IMP_KEPT_CAP = 67108864;
+var imp_keep: u64;
+var imp_kept: u64;
+var imp_kept_logs: u64;
+var imp_kept_n: u64;
+var imp_kept_used: u64;
+var imp_kept_over: u64;
+var imp_kept_num: u64;
+
+fn imp_keep_tx(k: u64) -> u64 {
+    let r = imp_kept + k * 32;
+    store64(r, if_success);
+    store64(r + 8, imp_gas_sum);
+    store64(r + 16, if_gas_used);
+    store64(r + 24, imp_kept_used);
+    if imp_kept_used + if_logs_len > IMP_KEPT_CAP {
+        imp_kept_over = 1;
+    } else {
+        mem_copy(imp_kept_logs + imp_kept_used, if_logs, if_logs_len);
+        imp_kept_used = imp_kept_used + if_logs_len;
+    }
+    imp_kept_n = k + 1;
+    return 0;
+}
+
 // ---- Tempo system transactions --------------------------------------------
 // crates/primitives/src/transaction/envelope.rs: a system tx is a legacy tx
 // signed with TEMPO_SYSTEM_TX_SIGNATURE (r = 0, s = 0, even y parity); it
@@ -1422,6 +1453,10 @@ fn imp_execute1(blk: u64) -> u64 {
     let n = pl[txs];
     imp_exec_reached = 0;
     imp_gas_sum = 0;
+    imp_kept_n = 0;
+    imp_kept_used = 0;
+    imp_kept_over = 0;
+    imp_kept_num = imp_u(hdr, I_NUMBER) + 1;
     if n > IMP_MAX_TX {
         return E_TX_INVALID;
     }
@@ -1547,6 +1582,9 @@ fn imp_execute1(blk: u64) -> u64 {
         let e = imp_receipt_put(t, k, imp_gas_sum);
         if e != 0 {
             return e;
+        }
+        if imp_keep == 1 {
+            imp_keep_tx(k);
         }
         k = k + 1;
     }

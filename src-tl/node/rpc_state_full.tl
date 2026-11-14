@@ -1,0 +1,9 @@
+// node/rpc.tl over the full state (node/state_full.tl): every account and
+// slot of the head is known.
+fn rpc_acct_known(a20: u64) -> u64 {
+    return 1;
+}
+
+fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
+    return 1;
+}
