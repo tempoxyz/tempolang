@@ -17,9 +17,10 @@
 #              with the tl driver's output; only after a reviewed change to
 #              what a driver prints
 #   GROUP=a,b  run only these groups (CI runs one per job): core (the
-#              programs, goldens, tl0, bootstrap, list lint, mutants, tv,
-#              lang2), drivers (src-tl/tests), evm, oracle, node (tests/node
-#              and its groups), store, val_full, sync_bench, fin_follow
+#              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
+#              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
+#              and its groups but state_full), state_full, store, val_full,
+#              sync_bench, fin_follow
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests
 #   BUILD_JOBS=n  parallel builds (default: the CPU count)
 set -u
@@ -347,20 +348,22 @@ if [ -f src-tl/tests/dst.files ]; then
         if kind == G_FRAME {/' "0x5eed0001 1 1000" examples/tip20_core.tl "^DST FAILURE seed=0x5eed0001 op#"
 fi
 
+took mutants
+fi
+
 # HOOK: translation validation (lane backend's scripts/tv.sh: every op of
 # examples, tests/*.tl and tests/golden/gen/*.in, gen.tl's code against the
 # tl0 interpreter), when present.
-if [ -f scripts/tv.sh ] && want tv; then
+if [ -f scripts/tv.sh ] && grp tv && want tv; then
   if TL0C="$TL0C" bash scripts/tv.sh > "$T/tv" 2>&1; then ok tv; else bad tv "$(tail -n 3 "$T/tv")"; fi
+  took tv
 fi
 
 # HOOK: the tl-ledger language tests (scripts/lang2-test.sh: tests/lang2
 # against tests/golden-tl/lang2; FEES=1 adds the long fees programs).
-if [ -f scripts/lang2-test.sh ] && want lang2; then
+if [ -f scripts/lang2-test.sh ] && grp lang2 && want lang2; then
   if TL0C="$TL0C" OUT="$T/lang2" bash scripts/lang2-test.sh > "$T/lang2.log" 2>&1; then ok "lang2 ($(tail -n 1 "$T/lang2.log"))"; else bad lang2 "$(grep FAIL "$T/lang2.log" | head -5 | tr '\n' ' ') $(tail -n 1 "$T/lang2.log")"; fi
-fi
-
-took mutants+tv+lang2
+  took lang2
 fi
 
 # tl-exec against the vendored GeneralStateTests subset (tests/evm/run.sh):
@@ -397,7 +400,8 @@ for g in ca chan devnet dkg fee fin keychain paths state state_full pc pc/dex pc
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
     *) set -- sh "tests/node/$g/run.sh" "$ROOT/tests/crypto/tlc.sh" ;;
   esac
-  [ -d "tests/node/${g%/p384}" ] && grp node && want "node/$g" || continue
+  case $g in state_full) gg=state_full ;; *) gg=node ;; esac
+  [ -d "tests/node/${g%/p384}" ] && grp $gg && want "node/$g" || continue
   l="$T/node_$(echo "$g" | tr / _).log"
   if TL0C="$TL0C" "$@" > "$l" 2>&1; then ok "node/$g ($(tail -n 1 "$l"))"; else bad "node/$g" "$(tail -n 3 "$l" | tr '\n' ' ')"; fi
   took "node/$g"

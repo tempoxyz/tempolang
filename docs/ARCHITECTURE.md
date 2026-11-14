@@ -1081,10 +1081,11 @@ every program has a build list:
   copies tl-exec's list instead of `@exec`.
 
 `scripts/test.sh` runs everything by default. `GROUP` picks groups (`core`:
-the programs, goldens, tl0, bootstrap, list lint, mutants, tv, lang2;
-`drivers`: `src-tl/tests`; `evm`, `oracle`, `node`, `store`, `val_full`,
+the programs, goldens, tl0, bootstrap, list lint, mutants; `tv`, `lang2`;
+`drivers`: `src-tl/tests`; `evm`, `oracle`; `node`: `tests/node` and its
+groups but `state_full`, its longest; `state_full`; `store`, `val_full`,
 `sync_bench`, `fin_follow`) and `SHARD=i/n` a slice of the drivers; CI runs
-the groups as parallel jobs. Builds run in parallel (a seed build takes well
+them as eight parallel jobs, none much over five minutes. Builds run in parallel (a seed build takes well
 under a second, so they are not cached), and the runner ends with each
 section's seconds and the slowest drivers.
 
