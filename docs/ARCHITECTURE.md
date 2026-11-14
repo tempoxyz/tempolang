@@ -48,15 +48,25 @@ Unreferenced (no number here, or no run on record):
 - EEST v5.4.0 state tests in full: #38's description (d1693949ef) gives
   Cancun 16,847/16,847, Prague 18,869/18,869, Osaka 19,517/19,517 from
   tests/evm/eest.sh on a 12-core box; the 60,309/60,309 quoted elsewhere is
-  not recorded in either document and CI runs only the smoke subset.
-- #258 (5806ffaa9d, fused PUSH/DUP/SWAP superinstructions): no measured
-  number is recorded.
-- Box runs have no job IDs on record; the command and box are as their
-  section gives.
+  not recorded in either document. The eest workflow
+  (.github/workflows/eest.yml, on demand and weekly) now runs the full
+  suite; its row lands with its first run.
+- #258 (5806ffaa9d, fused PUSH/DUP/SWAP superinstructions): the squash
+  landed only its scripts/test.sh hook, not the fusion code, so main has
+  nothing to measure; its before/after on the 100,000-block post-T8 range
+  goes in a row with the change that lands the code.
+- The box rows above predate scripts/run-id.sh and carry no job ID; their
+  command and box are as their section gives, and the next run of each
+  records one.
 
-Keeping it: a pull request that adds or changes a headline number adds or
+Keeping it: lanes adding a headline number update its Results row in the
+same PR. A pull request that adds or changes a headline number adds or
 updates its row in the same change (the merge commit is filled in by the
-next docs change). Each row is computed as: the PR and merge commit from
+next docs change). A box run's Run cell names the box's plan, the boxctl
+job ID run_job returned and the run line its script printed first
+(scripts/run-id.sh: run id, commit, host, cores, cpu, start; box-run.sh
+keeps it at the head of $D/A.log and in $D/runs.txt, ramp.sh and soak.sh
+in $MIXNET, eest.sh in $OUTROOT). Each row is computed as: the PR and merge commit from
 `git log origin/main --format='%H %s' -S'<number>' -- docs/ARCHITECTURE.md`
 (oldest hit); the CI run from `gh run list --commit <sha> --workflow test`
 (conclusion success); for box numbers, the command line of the section
