@@ -395,7 +395,7 @@ case ${1:-} in
       case $spec in
         @exec:*) list=$(exec_list; echo "${spec#@exec:}") ;;
         @tlc) list=$(for f in $(cat seed/FILES); do echo "src-tl/$f"; done) ;;
-        @tests:*) list=$(for f in $(cat "src-tl/tests/${spec#@tests:}.files"); do echo "src-tl/$f"; done) ;;
+        @tests:*) list=$(for f in $(bash scripts/list.sh "src-tl/tests/${spec#@tests:}.files"); do echo "src-tl/$f"; done) ;;
         *) list=$(echo "$spec" | tr ',' '\n' | sed 's|^|src-tl/|') ;;
       esac
       echo "$list" >> "$OUT/built"

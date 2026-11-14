@@ -15,21 +15,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # scripts/test.sh's groups as parallel jobs (GROUP, SHARD); core includes
+  # the bootstrap (seed == stage1 == stage2).
   test:
+    name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: core, group: core, shard: "" }
+          - { name: drivers 1/3, group: drivers, shard: 1/3 }
+          - { name: drivers 2/3, group: drivers, shard: 2/3 }
+          - { name: drivers 3/3, group: drivers, shard: 3/3 }
+          - { name: evm oracle, group: "evm,oracle", shard: "" }
+          - { name: node, group: node, shard: "" }
+          - { name: store, group: "store,val_full,sync_bench,fin_follow", shard: "" }
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@763efe11a9d8333bcbf0bb2f5ab80f21961c48fd # 2026-11-02T08-44-18Z-763efe11
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: bootstrap (seed == stage1 == stage2)
-        run: sh scripts/bootstrap.sh
       - name: test
+        env:
+          GROUP: ${{ matrix.group }}
+          SHARD: ${{ matrix.shard }}
         run: bash scripts/test.sh
 
   ci-gate:
