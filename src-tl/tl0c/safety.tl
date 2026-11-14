@@ -2252,8 +2252,10 @@ fn tl0c_check0() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
+    t0_enum();
     t0_scope();
     decls();
+    en_post();
     gen_program();
     sf_check();
     sf_report();
