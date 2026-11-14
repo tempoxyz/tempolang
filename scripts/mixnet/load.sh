@@ -116,7 +116,8 @@ send() { # send <X lines>
     { print "T " $4 > mf; m++ }
     END { printf "]" > rf; print n + 0, m + 0 }' "$1" > "$W/nm"
   read -r nr nm < "$W/nm"
-  for f in $MP; do cat "$W/m" >> "$f"; done
+  # whole lines under the file's lock: several load.sh may feed one mempool
+  for f in $MP; do { flock 9; cat "$W/m" >> "$f"; } 9> "$f.lock"; done
   if [ "$nr" -gt 0 ]; then
     rpc "$W/r.json" 30 > "$W/resp" || echo '[{"error":{"message":"batch failed"}}]' > "$W/resp"
     e=$(jq -r '.[] | .error.message // empty' "$W/resp" 2> /dev/null | tee -a "$W/errors" | wc -l)

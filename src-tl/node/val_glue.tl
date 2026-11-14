@@ -129,14 +129,10 @@ var vg_m_mpb: [u8; 24] = " dup/bad ";
 var vg_m_rpc: [u8; 8] = " rpc ";
 var vg_m_ok: [u8; 8] = " ok";
 var vg_m_fail: [u8; 8] = " fail";
-var vg_m_mp: [u8; 48] = " mempool live/in/seen/strike/bad/old/full ";
+var vg_m_mp: [u8; 48] = " mempool live/in/seen/strike/bad/old ";
 // Build deadline (node/propose.tl vt_build_ms): what executed by then is
 // sealed, so a proposal leaves well inside its view.
 const VG_BUILD_MS = 300;
-// Mempool classification after each finalized block (pr_preclassify): at
-// most this long, as a peer's block arrives meanwhile.
-const VG_PRECLASS_MS = 40;
-var vg_m_pre: [u8; 48] = " preclassified/senders from mempool ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
 fn vg_puts(s: u64) -> u64 {
@@ -211,8 +207,6 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(mp_n_bad);
         na_eput(47);
         na_enum(mp_n_old);
-        na_eput(47);
-        na_enum(mp_n_full);
         na_eputs(bufaddr(vg_m_bt));
         na_enum(vt_n_prop_tx);
         na_eput(47);
@@ -235,10 +229,6 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_build_ms_max);
         na_eput(47);
         na_enum(vt_n_build_basefee);
-        na_eputs(bufaddr(vg_m_pre));
-        na_enum(vt_n_preclass);
-        na_eput(47);
-        na_enum(vt_n_mphint);
     }
     na_eput(10);
     na_eflush();
@@ -758,15 +748,6 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     put('b');
     put('=');
     put_num(pr_ms);
-    // of it: the selection's and the build execution's ms
-    put(' ');
-    put('s');
-    put('=');
-    put_num(pr_ms_sel);
-    put(' ');
-    put('x');
-    put('=');
-    put_num(pr_ms_exec);
     if what == 1 {
         vg_n_out_prop = vg_n_out_prop + 1;
         put(' ');
@@ -849,9 +830,6 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     put(10);
     flush();
     vg_stats(0);
-    // what arrived meanwhile, classified now rather than in our next build
-    mp_poll(sk_now_ms());
-    pr_preclassify(sk_now_ms(), VG_PRECLASS_MS);
     return 0;
 }
 
