@@ -920,6 +920,30 @@ dropped. `tests/node/rpc_filter` replays a dev chain mined a block per
 transaction with the requests between its blocks, ids mapped from Rust's to
 the follower's (113 of 113 byte for byte).
 
+The transaction pool (`rpc_pool.tl`) serves eth_sendRawTransaction,
+txpool_status / content / contentFrom / inspect, pooled transactions for
+eth_getTransactionByHash and eth_getTransactionCount at "pending", and the
+pending filters' announcements. A raw transaction must decode as exactly one
+transaction; then come Tempo's pool-only checks (no system transaction, 128
+KiB, the valid_before buffer of 3 s past the head), the chain id, the
+intrinsic gas (counted before the fee token, as the Rust pool's
+validate_tx does), and the transaction run by `exec_tx` in a block opened on
+the head state with the head's env and base fee 0, its sender's nonce (or 2D
+key) set to the transaction's, and dropped; an invalid run maps to tempo's
+errors (fee token -32003 with data, InsufficientFunds in fee token units,
+expiring nonce windows, the gas cap), then nonce too low against the head.
+A known hash is "already known"; a transaction at a pooled one's sender, key
+and nonce replaces it only with both fee caps 10% higher. Entries are
+pending when their nonce chain from the head is complete (expiring nonces
+always) and their fee cap reaches the head's base fee, else queued, and are
+classified again after every block, which drops the included and the used
+ones (`rpc_after_block` calls `rpool_on_block`, which returns at once
+for an empty pool). Pending filters get every hash that turns pending; full
+ones only transactions pending as they were added (reth's full listener
+misses promotions), kept in an announcement ring so they outlive the pool
+entry. `tests/node/rpc_pool` replays a chain mined a block per transaction
+(70 of 70) and one that mines nothing (33 of 33), byte for byte.
+
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
 T5 and v3 (32 trailing calldata bytes allowed on static payment calls) from

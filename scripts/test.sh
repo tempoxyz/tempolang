@@ -470,10 +470,10 @@ fi
 # T15 devnet from genesis through the live follower (devnet), the
 # TIP-20 precompile against the tl0 interpreter (pc), the DEX precompile
 # against chain receipts (pc/dex), P-384 vectors (pc/p384.sh) and
-# eth_call / eth_estimateGas and polling filters against the Rust node's
-# answers (rpc_call, rpc_filter), and the follower's snapshots, block
-# files and chunks (snap).
-for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_filter rpc_tx senders snap state state_full pc pc/dex pc/p384 pcvec; do
+# eth_call / eth_estimateGas, polling filters and the transaction pool
+# against the Rust node's answers (rpc_call, rpc_filter, rpc_pool), and the
+# follower's snapshots, block files and chunks (snap).
+for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_filter rpc_pool rpc_tx senders snap state state_full pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
