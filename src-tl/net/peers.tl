@@ -10,12 +10,13 @@
 //   np_grow(n)               the committee grew to n keys (appended to
 //                            keys: a reshare's new players)
 //   np_listen(port)          1 listening, 0 not
-//   np_dial(i, ip, port)     dial member i at ip:port (the connect waits
-//                            up to NP_CONN_MS, the handshake as net/conn.tl's
-//                            nc_dial): 1 connected. A lookup peer dials only
-//                            the players of its tracked sets, so a validator
-//                            that is not one (a next player a reshare adds)
-//                            dials them.
+//   np_dial(i, ip, port)     dial member i at ip:port (the connect and
+//                            each handshake read wait up to NP_CONN_MS: the
+//                            loop blocks meanwhile): 1 connected. A lookup
+//                            peer dials the players of its tracked sets, so
+//                            the validator dials the members it would
+//                            otherwise never hear from: the other
+//                            tempolang validators, which only listen too.
 //   np_poll(ms)              1 when a message arrived (within ms): np_from
 //                            (the sender's participant index), np_ch and
 //                            np_msg/np_len (the payload; for the per-epoch
@@ -156,7 +157,7 @@ fn np_grow(n: u64) -> u64 {
     return 0;
 }
 
-const NP_CONN_MS = 2000;
+const NP_CONN_MS = 1000;
 var np_tv: [u8; 16];
 var np_dials: u64;
 var np_dfails: u64;
@@ -179,7 +180,12 @@ fn np_dial(i: u64, ip: u64, port: u64) -> u64 {
         return 0;
     }
     let c = np_hc;
-    if nc_dial(c, fd, 0, 0, np_sk, np_ns, np_nsn, np_keys + 32 * i) != 0 {
+    // a peer that accepted but is stopped (SIGSTOP) never answers: the
+    // handshake reads give up after NP_CONN_MS rather than conn.tl's 10 s
+    nc_hs_ms = NP_CONN_MS;
+    let hr = nc_dial(c, fd, 0, 0, np_sk, np_ns, np_nsn, np_keys + 32 * i);
+    nc_hs_ms = 0;
+    if hr != 0 {
         sys_close(fd);
         np_dfails = np_dfails + 1;
         return 0;

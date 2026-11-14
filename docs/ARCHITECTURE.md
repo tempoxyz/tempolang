@@ -905,6 +905,22 @@ share 3 at the epoch 8 boundary, voted on all 50 of epoch 8's
 finalizations and dealt in epochs 8 and 9 (5 of 5 acks); every round of
 check.sh compared 0 hash and 0 state mismatches across the 7 nodes.
 
+A network of tempolang validators only. Tempo's validators dial the
+players of the epoch and tempolang validators only listen, so two of
+them never met: each tempolang validator now also dials the unconnected
+peers whose key sorts after its own (every peer while it is no player),
+at their Validator Config address, once per peer per 5 s and backing off
+to 60 s after failures; the handshake reads of such a dial give up after
+1 s, since a stopped peer accepts and never answers. And at genesis no
+certificate comes in when tempolang validators are the quorum, so in
+epoch 0 a validator that saw none for two timeouts votes anyway.
+tests/node/tlnet runs 5 of a 7-slot localnet's validators (no tempo
+node; epoch length 20) from genesis on loopback: they finalize block 45
+in about 50 s through two DKG reshares among themselves, every one of
+them proposing, stall with 4, and resume within 20 s when the fifth
+restarts from its journal and catches up from its peers. Before these
+two changes the same five finalized nothing.
+
 ## Zone SPF
 
 `src-tl/spf/` is the Tempo Zones stateless proof function
