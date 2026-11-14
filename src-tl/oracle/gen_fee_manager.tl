@@ -6,8 +6,9 @@
 // Session (docs/ARCHITECTURE.md, Oracle, fee_manager): after NEW and UNIVERSE,
 // gen_fee_manager_start loads the ghost cells (fee_escrow, token_supply) with
 // one CELLS and sets the compared list (every other own cell over the
-// universe) with a second; then the opening (gf_open, steps 0..GF_OPEN - 1),
-// then per step either
+// universe) with a second; then the opening (gf_open, steps 0..GF_OPEN1 - 1,
+// and gf_open2, at the pools' reserve edges, up to GF_OPEN - 1), then per
+// step either
 //   - outside a transaction, one step in sixteen (eight in the first
 //     GF_EARLY steps): ENV blacklist (an actor, or the fee manager one time
 //     in five; restrict one time in three, in two early) or ENV pause
@@ -62,7 +63,8 @@ const GF_V = 65556;
 const GF_W = 65557;
 const GF_MSG_LEN = 319;
 const GF_EARLY = 420;
-const GF_OPEN = 16;
+const GF_OPEN1 = 16;
+const GF_OPEN = 54;
 const GF_N_OPS = 8;
 const GF_MAXH = 64;
 
@@ -720,7 +722,7 @@ fn gf_open_post(small: u64) -> u64 {
     return gf_op[7];
 }
 
-// The opening, steps 0..GF_OPEN - 1 (the pause of B at 6 and 8 and the
+// The opening's first part, steps 0..GF_OPEN1 - 1 (the pause of B at 6 and 8 and the
 // blacklist of actor 1 at 13 and 15 are gen_fee_manager_step's), so the
 // gate's first ops reach distribute_fees' and the first deposit's rare
 // checks: actor 2 takes token B as validator token and is paid all the fee
@@ -765,6 +767,233 @@ fn gf_open(step: u64) -> u64 {
     lv_wcopy(lv_arg(0), v);
     lv_wcopy(lv_arg(1), b);
     return gf_op[2];
+}
+
+// GF_X = the max_amount whose fee swap takes pool (x, y)'s validator reserve
+// down to t: ceil((V - t) * 10000 / 9970), so price_out is exactly V - t
+// (1 when V <= t).
+fn gf_drain_to(x: u64, y: u64, t: u64) -> u64 {
+    lv_get(GF_T, gf_st_rv, x, y);
+    u_set(GF_U, t, 0, 0, 0);
+    if u_cmp(GF_T, GF_U) != 2 {
+        u_set(GF_X, 1, 0, 0, 0);
+        return 0;
+    }
+    u_sub(GF_T, GF_T, GF_U);
+    gf_mul64(GF_X, GF_T, 10000);
+    u_set(GF_U, 9969, 0, 0, 0);
+    u_add(GF_X, GF_X, GF_U);
+    gf_div64(GF_X, GF_X, 9970);
+    return 0;
+}
+
+// pre_tx (payer, token; the beneficiary's validator token; max GF_X).
+fn gf_pre(payer: u64, tok: u64, ben: u64) -> u64 {
+    lv_wcopy(lv_arg(0), payer);
+    lv_wcopy(lv_arg(1), tok);
+    lv_wcopy(gf_ben, ben);
+    gf_vt(lv_arg(2), gf_ben);
+    lv_wslot(lv_arg(3), GF_X);
+    lv_wsmall(lv_arg(4), 0);
+    gf_drain = 0;
+    return gf_op[6];
+}
+
+// post_tx of the open transaction with refund r and actual the rest of max;
+// distribute_fees(actor 0, pathUSD) when the pre_tx failed.
+fn gf_post(r: u64) -> u64 {
+    if !gf_tx {
+        lv_wcopy(lv_arg(0), lv_addr);
+        lv_wcopy(lv_arg(1), gf_tok);
+        return gf_op[2];
+    }
+    slot_from(GF_M, gf_txw + 96);
+    u_set(GF_U, r, 0, 0, 0);
+    lv_sat_sub(GF_X, GF_M, GF_U);
+    u_sub(GF_U, GF_M, GF_X);
+    lv_wcopy(lv_arg(0), gf_txw);
+    lv_wcopy(lv_arg(1), gf_txw + 32);
+    gf_vt(lv_arg(2), gf_txw + 64);
+    lv_wcopy(lv_arg(3), gf_txw + 64);
+    lv_wslot(lv_arg(4), GF_X);
+    lv_wslot(lv_arg(5), GF_U);
+    lv_wcopy(gf_ben, gf_txw + 64);
+    return gf_op[7];
+}
+
+// Fills the arguments of mint, burn (amount GF_X; op 3 or 4) or
+// rebalance_swap (amount_out GF_X; op 5) on the pair (u, v); returns the op.
+fn gf_amm(op: u64, s: u64, u: u64, v: u64, to: u64) -> u64 {
+    lv_wcopy(lv_arg(0), s);
+    lv_wcopy(lv_arg(1), u);
+    lv_wcopy(lv_arg(2), v);
+    if op == 5 {
+        lv_wslot(lv_arg(3), GF_X);
+        lv_wcopy(lv_arg(4), to);
+    } else {
+        lv_wcopy(lv_arg(3), gf_pid(u, v));
+        lv_wslot(lv_arg(4), GF_X);
+        lv_wcopy(lv_arg(5), to);
+    }
+    return gf_op[op];
+}
+
+// The opening's second part, steps GF_OPEN1..GF_OPEN - 1 (s counts from 0),
+// at the edges of the pools' reserves (P pathUSD, A, B; B's quote token is
+// A, so B -> pathUSD routes through A): the validator reserves of (B -> A)
+// and (A -> P) are drained to 1; a fee of 2 on a direct pool holding exactly
+// 1 (pre_tx's V > 0 check); two-hop fees whose legs take exactly a hop's
+// whole validator reserve (pre_tx's hop checks and post_tx's, with a
+// rebalance of 2 that adds exactly 2); a rebalance and then a burn that each
+// pay out all the fee manager holds in B; (P -> B) deposited, drained, its
+// fees distributed and burnt from with nothing held in B; rebalances of
+// MAX_REBALANCE_OUT and of rebalance_in = max_u128, and to the guard; a
+// post_tx in a token that is not a TIP-20 (no escrow, nothing to settle); a
+// burn past a pending reservation; first deposits of 2002 (one LP token) and
+// 2001.
+fn gf_open2(s: u64) -> u64 {
+    let p = gf_tok;
+    let a = gf_tok + 32;
+    let b = gf_tok + 2 * 32;
+    let a0 = lv_addr;
+    let a1 = lv_addr + 32;
+    let a2 = lv_addr + 2 * 32;
+    let a3 = lv_addr + (3 % lv_na) * 32;
+    lv_wzero(gf_ben);
+    if s == 1 || s == 3 || s == 7 || s == 11 || s == 17 || s == 19 || s == 28 {
+        return gf_post(0);
+    }
+    if s == 5 {
+        return gf_post(1);
+    }
+    if s == 0 {
+        gf_drain_to(b, a, 1);
+        return gf_pre(a0, b, a3);
+    }
+    if s == 2 {
+        gf_drain_to(a, p, 1);
+        return gf_pre(a0, a, a0);
+    }
+    if s == 16 {
+        gf_drain_to(p, b, 1);
+        return gf_pre(a0, p, a2);
+    }
+    if s == 26 {
+        gf_drain_to(p, a, 10);
+        return gf_pre(a0, p, a3);
+    }
+    // Small fees: 2 on (B -> A) holding 1, two-hop through it holding 1,
+    // 1 with (B -> A) empty, 3 through (B -> A) and (A -> P) holding 2 and 1,
+    // 1 with (A -> P) empty, 2 on (P -> B) holding 1.
+    if s == 4 || s == 6 || s == 8 || s == 10 || s == 13 || s == 18 {
+        u_set(GF_X, 2, 0, 0, 0);
+        if s == 8 || s == 13 {
+            u_set(GF_X, 1, 0, 0, 0);
+        }
+        if s == 10 {
+            u_set(GF_X, 3, 0, 0, 0);
+        }
+        if s == 4 {
+            return gf_pre(a0, b, a3);
+        }
+        if s == 18 {
+            return gf_pre(a0, p, a2);
+        }
+        return gf_pre(a0, b, a0);
+    }
+    if s == 9 {
+        u_set(GF_X, 2, 0, 0, 0);
+        return gf_amm(5, a0, b, a, a0);
+    }
+    if s == 12 {
+        lv_get(GF_X, gf_st_ru, b, a);
+        return gf_amm(5, a0, b, a, a0);
+    }
+    if s == 14 {
+        u_set(GF_X, 1000, 0, 0, 0);
+        return gf_amm(4, a1, b, a, a1);
+    }
+    if s == 15 {
+        u_set(GF_X, 10000, 0, 0, 0);
+        return gf_amm(3, a0, p, b, a0);
+    }
+    if s == 20 {
+        lv_wcopy(lv_arg(0), a2);
+        lv_wcopy(lv_arg(1), b);
+        return gf_op[2];
+    }
+    if s == 21 {
+        u_set(GF_X, 1000, 0, 0, 0);
+        return gf_amm(4, a0, p, b, a0);
+    }
+    if s == 22 || s == 31 {
+        // MAX_REBALANCE_OUT, and one past it.
+        lv_max(GF_T);
+        u_set(GF_U, 9985, 0, 0, 0);
+        u_div256(GF_X, GF_T, GF_U);
+        if s == 31 {
+            u_set(GF_U, 1, 0, 0, 0);
+            u_add(GF_X, GF_X, GF_U);
+        }
+        return gf_amm(5, a0, p, a, a0);
+    }
+    if s == 23 {
+        // ceil((max_u128 - 1) * 10000 / 9985): rebalance_in is max_u128.
+        u_set(GF_T, U64_MAX - 1, U64_MAX, 0, 0);
+        gf_mul64(GF_X, GF_T, 10000);
+        u_set(GF_U, 9984, 0, 0, 0);
+        u_add(GF_X, GF_X, GF_U);
+        gf_div64(GF_X, GF_X, 9985);
+        return gf_amm(5, a0, p, a, a0);
+    }
+    if s == 24 {
+        u_set(GF_X, 1000, 0, 0, 0);
+        return gf_amm(5, a0, a, p, lv_addr + (lv_na + 1) * 32);
+    }
+    if s == 25 {
+        lv_wcopy(lv_arg(0), a0);
+        lv_wcopy(lv_arg(1), a1);
+        lv_wcopy(gf_ben, a0);
+        gf_vt(lv_arg(2), gf_ben);
+        lv_wcopy(lv_arg(3), a0);
+        lv_wzero(lv_arg(4));
+        lv_wzero(lv_arg(5));
+        return gf_op[7];
+    }
+    if s == 27 {
+        lv_get(GF_T, gf_st_lpb, gf_pid(p, a), a1);
+        gf_div64(GF_X, GF_T, 2);
+        return gf_amm(4, a1, p, a, a1);
+    }
+    if s == 29 {
+        u_set(GF_X, 2002, 0, 0, 0);
+        return gf_amm(3, a0, a, b, a0);
+    }
+    if s == 30 {
+        u_set(GF_X, 2001, 0, 0, 0);
+        return gf_amm(3, a0, b, p, a0);
+    }
+    // (32 and 34 pause and unpause pathUSD.) First deposits into (B -> P):
+    // while pathUSD is paused, then of one more than the sender holds, then
+    // of all it holds.
+    if s == 33 {
+        u_set(GF_X, 5000, 0, 0, 0);
+        return gf_amm(3, a2, b, p, a2);
+    }
+    if s == 35 || s == 36 {
+        gf_bal(GF_X, p, a2);
+        if s == 35 {
+            u_set(GF_U, 1, 0, 0, 0);
+            u_add(GF_X, GF_X, GF_U);
+        }
+        return gf_amm(3, a2, b, p, a2);
+    }
+    if s == 37 {
+        // A burn paying the guard (AddressReserved after the pool checks).
+        u_set(GF_X, 1000, 0, 0, 0);
+        return gf_amm(4, a1, b, a, lv_addr + (lv_na + 1) * 32);
+    }
+    return gf_post(0);
 }
 
 // Draw an op (fees::gen_op): its arguments into lv_args, the beneficiary
@@ -1022,6 +1251,15 @@ fn gen_fee_manager_step(step: u64) -> u64 {
         lv_ask(T_CELLS, 0);
         return 0;
     }
+    if step == GF_OPEN1 + 32 || step == GF_OPEN1 + 34 {
+        // The opening's pause of pathUSD, and its lifting.
+        gf_env4(209, 5, gf_tok, step == GF_OPEN1 + 32);
+        gf_pz[0] = step == GF_OPEN1 + 32;
+        lv_envs = lv_envs + 1;
+        gf_envs = gf_envs + 1;
+        lv_ask(T_CELLS, 0);
+        return 0;
+    }
     if step == 13 || step == 15 {
         // The opening's blacklist of actor 1, and its lifting.
         gf_env4(200, 9, lv_addr + 32, step == 13);
@@ -1060,8 +1298,10 @@ fn gen_fee_manager_step(step: u64) -> u64 {
         return 0;
     }
     let op = NIL;
-    if step < GF_OPEN {
+    if step < GF_OPEN1 {
         op = gf_open(step);
+    } else if step < GF_OPEN {
+        op = gf_open2(step - GF_OPEN1);
     } else {
         op = gf_gen();
     }

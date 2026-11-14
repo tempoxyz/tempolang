@@ -1842,7 +1842,17 @@ message).
   (`gen_fee_manager.tl`) opens every session with a fixed sequence that
   reaches distribute_fees' edges (a validator owed exactly 1, or all the
   fee manager holds in a token; a paused token; the guard as validator)
-  and a blacklisted first deposit, then draws aimed at the rare checks,
+  and a blacklisted first deposit, then the pools' reserve edges: fee
+  transactions that drain a validator reserve to exactly 1, small fees on
+  a direct pool holding 1 and through two hops whose legs take exactly a
+  hop's whole reserve (and through an empty hop), a rebalance and a burn
+  that pay out all the fee manager holds in a token, a burn from an empty
+  validator reserve with nothing else held in its token, rebalances of
+  MAX_REBALANCE_OUT, one past it and of rebalance_in = max_u128, a
+  rebalance and a burn paying the guard, a post_tx in a token that is not
+  a TIP-20, a burn past a pending reservation, and first deposits of 2002,
+  2001, while the validator token is paused, and of one more than and all
+  the sender holds. It then draws aimed at the rare checks,
   more often in the first 420 steps the gate replays: beneficiaries that
   are zero, the guard or a token; first deposits at 2 * MIN_LIQUIDITY + 1;
   mints of one LP token; fee transactions that drain a pool's validator
@@ -2031,6 +2041,36 @@ an expiry of 1 is never above the block time. Lines 363, 370 and 375's `<`
 for `<=`: at equality both branches store the same amount. Line 385's `<`
 for `<=`, its `if` made false and line 386 dropped: limit_max is a u128, so
 `max_u256 <= limit_max` never holds.
+
+**fee_manager** (caught 380/478): 21 former survivors (lines 215, 217,
+237, 272, 273, 276, 291, 293, 308, 332, 339, 340, 361, 372 and 375) fall to
+fee_manager-T15-1, `oracle_live examples/fees.tl tl-ref 15 1 1200 1
+TRACE`, whose generator's opening drives the pools to their reserve edges
+(see the wire protocol's fee_manager notes). Unreachable: TIP-20 caps a
+token's supply at u128::MAX and the shim's genesis mints about 10^10 of
+each, so no amount, reserve, LP supply or sum of two of them in one token
+comes near max_u128, MAX_FEE_IN or max_u256: every survivor of lines 213,
+218 to 221, 238 to 241, 260, 261, 266, 294, 331, 371, 373, 374, 376, 377,
+388, 390 and 391 (61). Lines 230 and 231 (7: a pool with V = 0 and U <= 2,
+or V = 1 and U <= 1): every op keeps (V + floor(9985 * U / 10000)) /
+lp_supply at least the first deposit's 2, with lp_supply at least the 1000
+locked, so a pool with reserves holds V + 0.9985 U >= 2000. Line 185 (2):
+fees are only collected in a validator token, which set_validator_token
+checks is a TIP-20 (as is the default, pathUSD). Lines 298 and 303 (4): a
+pool with a token that is not a TIP-20 has no reserves, so line 295 fails
+first. Line 328 (2): the shim models no AccountKeychain limit
+(spending_limit_exceeded is false). Equivalent: requires no reachable state
+fails, so naming another error or `<` changes nothing: solvency (lines
+190, 273, 276, 308 and 362 naming another error), the reservation's backing
+(line 296's three, line 372 naming another error), a burn's liquidity below
+lp_supply (lines 262 and 267 naming another error; line 265's two, implied
+by line 259); line 212's `>=`, `> 2000` and drop and line 214's three
+(up to 2001 a first deposit mints 0 LP and line 214 fails with the same
+InsufficientLiquidity, from 2002 at least 1); line 292's `<` (rebalance_in
+= max_u128 needs amount_out > max_u128: line 293 fails with the same
+InvalidAmount) and line 293's `<` (amount_out = max_u128 fails line 295
+with the same InvalidAmount); line 338 dropped (without a hop, line 339
+reads the direct pool or the zero address's pools and fails the same).
 
 **signature_verifier** (caught 65/71): equivalent: dropping the tempo_ok
 require of verify_keychain or verify_keychain_admin (lines 87, 105), since
