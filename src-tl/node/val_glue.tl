@@ -493,6 +493,13 @@ fn node_start(gen: u64) -> u64 {
                     nfin_learn(ep_h_x, ep_h_xn);
                 }
                 mem_copy(gen, vt_tip, 32);
+                // block 0 for the devp2p peers (node_dw_block)
+                if n <= VG_GEN_MAX {
+                    vg_gen_raw = arena_alloc(n);
+                    mem_copy(vg_gen_raw, raw, n);
+                    vg_gen_n = n;
+                    mem_copy(bufaddr(vg_gen_h), gen, 32);
+                }
                 vg_puts(bufaddr(vg_m_node));
                 vg_puts(bufaddr(vg_m_anc));
                 vg_hex32(gen);
@@ -664,7 +671,15 @@ fn node_dw_live(i: u64) -> u64 {
 // length returned (0: not held).
 var vg_dwb: u64;
 const VG_DWB = 16777216;
+const VG_GEN_MAX = 1048576;
+var vg_gen_raw: u64;    // block 0 (the store holds finalized blocks only)
+var vg_gen_n: u64;
+var vg_gen_h: [u8; 32];
 fn node_dw_block(h32: u64, num: u64) -> u64 {
+    if vg_gen_n != 0 && ((h32 == 0 && num == 0) || (h32 != 0 && mem_eq(h32, bufaddr(vg_gen_h), 32) == 1)) {
+        dw_gp = vg_gen_raw;
+        return vg_gen_n;
+    }
     let e = U64_ALL;
     if h32 != 0 {
         e = bs_by_dig(h32);
@@ -990,8 +1005,11 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     }
     if vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
         vg_fin_ok = vg_fin_ok + 1;
-        // committed: its certificate to the devp2p peers (tempo/1)
-        dw_fin(cert, certlen);
+        // committed: its certificate to the devp2p peers (tempo/1), as
+        // consensus_getFinalization's bytes (without the certificate tag)
+        if cert != 0 && certlen > 1 && load8(cert) == CW_FINALIZE {
+            dw_fin(cert + 1, certlen - 1);
+        }
         vg_pfin_on = 0;
         put(' ');
         put('n');

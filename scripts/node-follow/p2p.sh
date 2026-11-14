@@ -42,7 +42,8 @@ if [ -n "$RESUME" ]; then
   NEXT=$(( $(od -An -tu8 -j16 -N8 "$RESUME" | tr -d ' ') + 1 ))
 else
   NEXT=1
-  "$FETCH" "$GENESIS" "$NET" "$FORKS" 0 "$PEERS" 120 1 > "$W/block0" 2> "$W/block0.log"
+  # (it stops at the first certified block from 0: keep block 0's lines)
+  "$FETCH" "$GENESIS" "$NET" "$FORKS" 0 "$PEERS" 120 1 2> "$W/block0.log" | awk '/^B / { if (b++) exit } { print }' > "$W/block0"
   grep -q '^R ' "$W/block0" || { echo "p2p: no block 0 from the peers" >&2; tail -n 3 "$W/block0.log" >&2; exit 1; }
 fi
 echo "p2p: from block $NEXT over $(echo "$PEERS" | tr , '\n' | wc -l) peers" >&2

@@ -569,13 +569,18 @@ fi
 # from genesis on loopback stall with 4 and resume when the fifth comes
 # back, then a reshare adds a sixth and removes one of the five. Then
 # tests/node/tlnet/rpc.sh on the same validator: transactions sent over
-# JSON-RPC, gossiped between the five and included by another's proposal.
+# JSON-RPC, gossiped between the five and included by another's proposal,
+# and tests/node/tlnet/p2p.sh: a follower synced from their devp2p alone.
 if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *) false ;; esac && want tlnet; then
   if sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_val" > "$T/tlnet_build.log" 2>&1; then
     if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/run.sh "$TL0C" > "$T/tlnet.log" 2>&1; then ok "tlnet ($(grep -c ': ok$\|of 5$' "$T/tlnet.log") checks)"; else bad tlnet "$(grep FAIL "$T/tlnet.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet
     if BIN=$T/tlnet_val sh tests/node/tlnet/rpc.sh "$TL0C" > "$T/tlnet_rpc.log" 2>&1; then ok "tlnet_rpc ($(grep -c ': ok$' "$T/tlnet_rpc.log") checks; $(grep '^latency:' "$T/tlnet_rpc.log" | cut -c10-))"; else bad tlnet_rpc "$(grep FAIL "$T/tlnet_rpc.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_rpc
+    # tests/node/tlnet/p2p.sh: the follower syncs from the five over devp2p
+    # alone (eth/68 blocks, tempo/1 certificates), every block checked
+    if BIN=$T/tlnet_val sh tests/node/tlnet/p2p.sh "$TL0C" > "$T/tlnet_p2p.log" 2>&1; then ok "tlnet_p2p ($(grep -c ': ok$' "$T/tlnet_p2p.log") checks; $(grep '^sync:' "$T/tlnet_p2p.log" | cut -c7-))"; else bad tlnet_p2p "$(grep FAIL "$T/tlnet_p2p.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_p2p
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
   fi

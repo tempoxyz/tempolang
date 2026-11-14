@@ -53,9 +53,8 @@ for i in $SLOTS; do
 done
 fail=0
 check() { if [ "$2" = ok ]; then echo "$1: ok"; else echo "$1: FAIL ${3:-}"; fail=1; fi; }
-fin_of() { grep -h '^F .* n=' "$OUT/o$1" 2> /dev/null | tail -n 1 | sed 's/.* n=\([0-9]*\).*/\1/'; }
-t=0; while [ "$(fin_of 3)" -lt "$CATCH" ] 2> /dev/null || [ -z "$(fin_of 3)" ]; do
-  [ $t -lt 600 ] || break; sleep 1; t=$((t + 1)); done
+fin_of() { x=$(grep -h '^F .* n=' "$OUT/o$1" 2> /dev/null | tail -n 1 | sed 's/.* n=\([0-9]*\).*/\1/'); echo "${x:-0}"; }
+t=0; while [ "$(fin_of 3)" -lt "$CATCH" ] && [ $t -lt 600 ]; do sleep 1; t=$((t + 1)); done
 PEERS=""
 for i in $SLOTS; do
   e=$(grep -ho 'enode://[0-9a-f]*' "$OUT/o$i" "$OUT/e$i" | head -n 1)

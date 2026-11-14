@@ -35,7 +35,8 @@
 //   p2p_fetch GENESISHEX NETID FORKS FIRST PEERS [SECS [COUNT [BATCH]]]
 // GENESISHEX "-": the first peer's. FORKS: "-" or bN / tN activations (as rlpx_dial). PEERS: comma-separated
 // enode://<128 hex>@<ipv4>:<port>. SECS: stop after that many seconds (0:
-// never); COUNT: after that many blocks (0: never); BATCH: blocks a
+// never); COUNT: after that many blocks, at the first with its own
+// certificate (0: never); BATCH: blocks a
 // request (default 256, at most 1024). Exits 0 at SECS or COUNT, 1 on bad
 // arguments.
 
@@ -776,7 +777,9 @@ fn pf_batch_run() -> u64 {
         pf_next = pf_next + 1;
         pf_n_blocks = pf_n_blocks + 1;
         i = i + 1;
-        if pf_count != 0 && pf_n_blocks >= pf_count {
+        // COUNT: stop at the first certified block from then on, so the
+        // follower holds nothing unproven at the end
+        if pf_count != 0 && pf_n_blocks >= pf_count && z != 0 {
             flush();
             pf_stat();
             exit(0);
