@@ -6,7 +6,7 @@
 //   [block], trace_filter [{fromBlock, toBlock, fromAddress, toAddress,
 //   after, count}], trace_replayTransaction [hash, types] and
 //   trace_replayBlockTransactions [block, types] (types: "trace",
-//   "stateDiff"; "vmTrace" answers null).
+//   "stateDiff", "vmTrace").
 // Calls to Ethereum precompiles without value are left out (and from their
 // parent's subtraces), a self-destruct adds a "suicide" trace after its
 // frame's children, a 0x76 batch runs under an all-zero root, and the root's
@@ -482,8 +482,168 @@ fn rpt_replay_result(block: u64) -> u64 {
     rj_key(rk_transactionHash);
     rj_hex(trp_e + 32, 32);
     rj_key(rk_vmTrace);
-    rj_null();
+    if rpt_vm == 1 {
+        rpt_vm_root();
+    } else {
+        rj_null();
+    }
     return rj_end_obj();
+}
+
+// ---- vmTrace -------------------------------------------------------------------------
+// The struct log steps (exec/trace.tl, with tr_st_vm) of each frame as
+// revm-inspectors' make_vm_trace nests them: {code, ops: [{cost, ex: {used,
+// push, mem, store} (null for a halting step), pc, sub (the frame a call or
+// create step entered), op}]}. Steps rejected before they ran (undefined
+// opcode, INVALID, stack under/overflow) and the implicit STOP past the end
+// of the code are left out; a 0x76 batch's root has no steps.
+
+var rk_ops: [u8; 4] = "ops";
+var rk_cost: [u8; 8] = "cost";
+var rk_ex: [u8; 4] = "ex";
+var rk_used: [u8; 8] = "used";
+var rk_push: [u8; 8] = "push";
+var rk_mem: [u8; 4] = "mem";
+var rk_off: [u8; 4] = "off";
+var rk_store: [u8; 8] = "store";
+var rk_key2: [u8; 4] = "key";
+var rk_val: [u8; 4] = "val";
+var rk_sub: [u8; 4] = "sub";
+
+fn rpt_vm_root() -> u64 {
+    if tr_nf == 0 || tr_batch == 1 {
+        rj_obj();
+        rj_key(rk_tcode);
+        rj_hex(rpt_zero, 0);
+        rj_key(rk_ops);
+        rj_arr();
+        rj_end_arr();
+        return rj_end_obj();
+    }
+    return rpt_vm_frame(0, 0);
+}
+
+// The frame child of f whose call step is step s, or TR_MAXF.
+fn rpt_vm_child(f: u64, s: u64) -> u64 {
+    let c = load64(tr_fr(f) + TRF_FIRST);
+    while c != 0 fuel TR_MAXF {
+        if load64(tr_fr(c - 1) + TRF_CSTEP) == s + 1 {
+            return c - 1;
+        }
+        c = load64(tr_fr(c - 1) + TRF_NEXT);
+    }
+    return TR_MAXF;
+}
+
+fn rpt_vm_frame(f: u64, from: u64) -> u64 {
+    trl_init();
+    let r = tr_fr(f);
+    let clen = load64(r + TRF_CODE_LEN);
+    rj_obj();
+    rj_key(rk_tcode);
+    rj_hex(tr_heap + load64(r + TRF_CODE_OFF), clen);
+    rj_key(rk_ops);
+    rj_arr();
+    let i = from;
+    while i < tr_nst fuel TR_MAXST {
+        let s = tr_sr(i);
+        let s2 = tr_sr2(i);
+        if load64(s2 + 104) == f + 1 {
+            let op = load64(s + 8);
+            let h = trl_halt(i);
+            let rejected = h == TRH_NOTFOUND || h == TRH_FE || h == TRH_UNDER || h == TRH_OVER || load64(s) >= clen;
+            if rejected == 0 {
+                rj_obj();
+                rj_key(rk_cost);
+                if h == TRH_OOG {
+                    rj_num(load64(s + 16));
+                } else {
+                    rj_num(load64(s + 24));
+                }
+                rj_key(rk_ex);
+                if h != TRH_NONE {
+                    rj_null();
+                } else {
+                    rj_obj();
+                    rj_key(rk_used);
+                    rj_num(load64(s2 + 144));
+                    rj_key(rk_push);
+                    rj_arr();
+                    let k = 0;
+                    while k < load64(s2 + 136) fuel 1025 {
+                        trl_word_qty(tr_heap + load64(s2 + 128) + 32 * k);
+                        k = k + 1;
+                    }
+                    rj_end_arr();
+                    rj_key(rk_mem);
+                    if load64(s2 + 120) != TRS_NONE {
+                        rj_obj();
+                        rj_key(rk_off);
+                        rj_num(load64(s2 + 112));
+                        rj_key(rk_data2);
+                        rpt_vm_mem(s2);
+                        rj_end_obj();
+                    } else {
+                        rj_null();
+                    }
+                    rj_key(rk_store);
+                    if op == 0x55 {
+                        rj_obj();
+                        rj_key(rk_key2);
+                        rj_qty_be(s2 + 8, 32);
+                        rj_key(rk_val);
+                        rj_qty_be(s2 + 40, 32);
+                        rj_end_obj();
+                    } else {
+                        rj_null();
+                    }
+                    rj_end_obj();
+                }
+                rj_key(rk_pc);
+                rj_num(load64(s));
+                rj_key(rk_sub);
+                let c = TR_MAXF;
+                if h == TRH_NONE && (op == 0xf0 || op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xf5 || op == 0xfa) {
+                    c = rpt_vm_child(f, i);
+                }
+                if c == TR_MAXF {
+                    rj_null();
+                } else {
+                    rpt_vm_frame(c, i + 1);
+                }
+                rj_key(rk_op);
+                rj_str(bufaddr(trl_ops) + trl_off[op], trl_off[op + 1] - trl_off[op] - 1);
+                rj_end_obj();
+            }
+        }
+        i = i + 1;
+    }
+    rj_end_arr();
+    return rj_end_obj();
+}
+
+// The bytes a step wrote, zero past the memory it had then.
+fn rpt_vm_mem(s2: u64) -> u64 {
+    let n = load64(s2 + 120);
+    let have = load64(s2 + 160);
+    // tr_bytes copied only what memory held: the rest reads as zero
+    let p = tr_heap + load64(s2 + 152);
+    rj_pre();
+    rj_b('"');
+    rj_b('0');
+    rj_b('x');
+    let k = 0;
+    while k < n fuel 268435456 {
+        let b = 0;
+        if k < have {
+            b = load8(p + k);
+        }
+        rj_nib(b >> 4);
+        rj_nib(b & 15);
+        k = k + 1;
+    }
+    rj_b('"');
+    return 0;
 }
 
 // ---- methods ---------------------------------------------------------------------------
@@ -573,9 +733,6 @@ fn m_ptrace_tx(mode: u64) -> u64 {
     }
     let s = rs_tx_by_hash(rs_tmp);
     if s == RS_NONE {
-        if mode == 2 {
-            return rpc_fail(1, 32000, rm_txnf);
-        }
         return rj_null();
     }
     let k = rs_found_idx;

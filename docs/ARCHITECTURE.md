@@ -1081,13 +1081,15 @@ The parity namespace (`node/rpc_trace_parity.tl`) writes the same replays
 as reth's trace_* do: trace_transaction, trace_get (by trace address),
 trace_block, trace_filter (from / to addresses, after, count, at most 100
 blocks), trace_replayTransaction and trace_replayBlockTransactions with
-"trace" and "stateDiff" ("vmTrace" answers null). Calls to Ethereum
+"trace", "stateDiff" and "vmTrace" (the struct log steps with tr_st_vm:
+each step's gas left, pushed words, the memory it wrote and the slot it
+stored, nested under the call that entered each frame). Calls to Ethereum
 precompiles without value are left out, a self-destruct adds a suicide
 trace after its frame's children, a 0x76 batch runs under an all-zero root,
 the root's gasUsed is its frame's, and stateDiff marks accounts born (+),
 destroyed (-), changed (*) or unchanged (=) as revm-inspectors'
 populate_state_diff does.
-`tests/node/rpc`'s `trace_*` files (queries.sh ONLY=trace) hold 4236 of
+`tests/node/rpc`'s `trace_*` files (queries.sh ONLY=trace) hold 4336 of
 these calls over the four windows, all matching Rust.
 
 Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`

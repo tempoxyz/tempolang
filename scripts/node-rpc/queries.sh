@@ -31,8 +31,8 @@
 #      return data but no stack, and without storage, for the first),
 #      trace_block and trace_replayBlockTransactions (trace, stateDiff) per
 #      block, trace_transaction and trace_get ([0], []) per tx,
-#      trace_replayTransaction (trace for the first two txs, stateDiff for
-#      the first), trace_filter by the first tx's from and to and with after
+#      trace_replayTransaction (trace for the first two txs, stateDiff and
+#      vmTrace for the first), trace_filter by the first tx's from and to and with after
 #      and count, and unknown tx / block errors)
 set -eu
 RPC=$1; FIRST=$2; LAST=$3
@@ -184,7 +184,8 @@ jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/trac
               q("trace_get"; [$t.hash, ["0x0"]]),
               q("trace_get"; [$t.hash, []])),
           ($b.transactions[:2][] | q("trace_replayTransaction"; [.hash, ["trace"]])),
-          ($b.transactions[:1][] | q("trace_replayTransaction"; [.hash, ["stateDiff"]]))),
+          ($b.transactions[:1][] | q("trace_replayTransaction"; [.hash, ["stateDiff"]]),
+            q("trace_replayTransaction"; [.hash, ["vmTrace"]]))),
       ([$fn, $ln - 49] | max | hx) as $f50
       | ([$bs[] | .transactions[0] // empty] | .[-1:][]
         | q("trace_filter"; [{fromBlock: $f50, toBlock: $last, fromAddress: [.from]}]),
@@ -192,6 +193,7 @@ jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/trac
       q("trace_filter"; [{fromBlock: $f50, toBlock: $last, after: 1, count: 3}]),
       q("trace_filter"; [{fromBlock: ($ln - 200 | hx), toBlock: $last}]),
       q("trace_transaction"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef"]),
+      q("trace_replayTransaction"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", ["trace"]]),
       q("trace_block"; [($ln + 1000000000 | hx)]),
       q("debug_traceTransaction"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", {tracer: "callTracer"}]),
       q("debug_traceBlockByHash"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", {tracer: "callTracer"}]),

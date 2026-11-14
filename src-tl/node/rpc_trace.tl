@@ -231,9 +231,18 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         if on {
             tr_begin();
             tr_on = 1;
+            tr_st_vm = 0;
             if trq_t == TRQ_STRUCT {
                 tr_steps_init();
                 ev_trace = 3;            // the struct logger's steps (node/rpc_trace_struct.tl)
+            }
+            if trq_t == TRQ_PARITY && rpt_vm == 1 {
+                tr_steps_init();         // vmTrace (node/rpc_trace_parity.tl)
+                tr_st_vm = 1;
+                tr_st_stack = 0;
+                tr_st_mem = 0;
+                tr_st_rd = 0;
+                ev_trace = 3;
             }
         }
         let r = IF_OK;

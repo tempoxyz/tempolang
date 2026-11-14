@@ -520,6 +520,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
         ev_tab_build();
     }
     ev_analyze(code, clen);
+    if ev_trace == 3 && tr_st_vm == 1 {
+        tr_frame_code(code, clen);   // trace.tl: vmTrace's code
+    }
     cf_code = ev_an_code;
     cf_clen = clen;
     cf_jd = ev_an_jd;
