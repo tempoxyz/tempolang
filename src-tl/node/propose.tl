@@ -96,7 +96,7 @@ var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
 const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
-const PR_MAXTX = 4096;
+const PR_MAXTX = 16384;              // selected txs a block (the 300 ms build deadline ends it sooner)
 const PR_TRIES = 24;
 const PR_FUEL = 26;
 var pr_sel: [u64; PR_MAXTX];       // the block's mempool slots, in order
