@@ -2097,10 +2097,38 @@ limit. Skipping unwritten keys and deferring the delta-window slots cut
 the reads checked per record on block 749 from 80 to 3 (par_skip 315,394,
 par_chk 12,286) and the committer's time at TL_PAR=4 from 238 ms to 102
 ms (same build, TL_PAR_CANARY=3 vs default, back to back on a Hand at
-load 11). Chains of
-transactions from one sender (a faucet) still rerun on the committer
-(30,741 of 38,967 in that capture), since every one after the first reads
-the nonce the previous one wrote.
+load 11).
+
+Sender affinity (TL_PAR_AFF=1, the default) keeps a sender's chain of
+transactions in one worker. The workers first recover the senders still
+due (worker w takes txs w, w + n, ...; a built block's senders come
+hinted from the selection), wait until every tx's sender is known, then
+each computes the same assignment: a sender's txs go to the worker its
+first tx went to, and a new sender goes to the worker with the fewest txs
+so far. Each worker runs its own txs in order and keeps their writes in its
+own state (exec_par_keep), so the second tx of a sender reads the nonce
+and balance the first one wrote. The committer still takes every record
+in block order and checks it, so the block is the sequential one. A
+worker whose write the committer did not take as recorded (a rerun, or a
+tx the builder left out) no longer matches the committer's state, so its
+later records get every read checked (exec_par_full, counted in par_div).
+A worker that finished its own txs exits; only a worker that stops short
+(a signal or an exit code), or all of them exiting, sends the remaining
+txs to the committer. On the 750-block capture at TL_PAR=2, the
+transactions the committer ran itself went from 30,741 (round robin,
+TL_PAR_AFF=0) to 8,043, and the records replayed from 8,226 to 30,924,
+with every blk line identical to the sequential run (all_ok=751; loaded
+Hand, no timings claimed).
+
+Building runs in parallel too (TL_PAR_BUILD=1, the default with TL_PAR).
+node_propose's build (imp_build) uses the same workers and committer. The
+committer leaves out exactly what sequential building leaves out: a tx
+that fails, the cut at the deadline or the gas limit, and subblock txs.
+tests/node/par/run.sh also runs the voter driver (tests/node/val_full)
+with TL_PAR=2 and 3: every proposal over the t15 run and the mixed devnet
+run is the same block byte for byte as built sequentially
+(propose_match=285 txblock_match=216, propose_match=900
+txblock_match=383), with par_rep>0.
 
 ## Mixed devnet
 

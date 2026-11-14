@@ -67,7 +67,9 @@ var if_logs_len: u64;
 // write failed; exec_par_sync() before it runs exec itself; and
 // exec_par_begin(1) once the workers forked, exec_par_begin(0) after the
 // block (from then to there it notes every node write, so a record's read
-// of a key no tx of the block wrote needs no check).
+// of a key no tx of the block wrote needs no check). Sender affinity:
+// exec_par_keep(1) in a worker keeps its txs' writes in its own state;
+// exec_par_full(1) before a commit checks every read of that record.
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 
