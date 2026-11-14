@@ -6,7 +6,8 @@
 #
 #   - each trace of traces.txt replays with every op matched on interp.tl
 #     and on gen.tl's native code, and its cover line as listed (the
-#     programs beyond tip20 replay their first HEAD ops unless TL_HEAVY);
+#     programs beyond tip20 replay their first HEAD ops unless TL_HEAVY
+#     or the trace holds no more);
 #   - the trace mutator's flipped outcome and flipped cell are reported as
 #     exactly those two divergences, and HEAD and identity keep a verdict;
 #   - every planted bug of mutants.txt is caught: a source edit diverges on
@@ -142,7 +143,7 @@ while read -r name prog ops cover; do
   case $name in ""|"#"*) continue ;; esac
   want "trace $name" || continue
   full=1
-  case $name in tip20-*|v1-tip20-*) ;; *) [ -n "${TL_HEAVY:-}" ] || full=0 ;; esac
+  case $name in tip20-*|v1-tip20-*) ;; *) [ -n "${TL_HEAVY:-}" ] || [ "$ops" -le "$HEAD" ] || full=0 ;; esac
   job "trace $name" || continue
   if ! trace "$name"; then bad "trace $name" "cannot unpack" > "$T/r.$nj"; continue; fi
   if [ $full = 0 ] && ! trace_head "$name"; then bad "trace $name" "head $HEAD: $(cat "$T/$name.mh.out")" > "$T/r.$nj"; continue; fi

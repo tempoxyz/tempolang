@@ -49,7 +49,10 @@
 //! reference's InsufficientLiquidity, is tl's WitnessMismatch (no head order).
 //!
 //! ENV kinds: genesis; pause (a = token, b = 1 pause, 0 unpause); blacklist
-//! (a = token, BASE or pathUSD; b = account; c = 1 restrict, 0 clear).
+//! (a = token, BASE or pathUSD; b = account; c = 1 restrict, 0 clear); whale
+//! (a = token, BASE or pathUSD; b = holder; c = 1: first sweep every actor's
+//! wallet balance of it to the holder): the token's supply filled to its
+//! u128::MAX cap, minted to the holder (precompiles::whale).
 
 use std::collections::HashMap;
 
@@ -499,6 +502,15 @@ impl Harness for Dex {
                         ITIP403Registry::modifyPolicyBlacklistCall { policyId: p, account: acct, restricted: on },
                     )
                 })
+            }
+            "whale" => {
+                let t = tl_addr(a);
+                if t != base() && t != PATH_USD_ADDRESS {
+                    return Err("whale: token is BASE or pathUSD".into());
+                }
+                let (h, sweep, admin) = (tl_addr(b), !from_tl(c).is_zero(), self.admin);
+                let actors: Vec<Address> = (0..ACTORS).map(|i| Address::repeat_byte(0x11 * (i as u8 + 1))).collect();
+                call_ref(&mut self.storage, move || super::whale(t, h, &actors, sweep, admin))
             }
             k => Err(format!("unknown ENV kind {k}")),
         }

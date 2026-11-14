@@ -23,15 +23,19 @@
 // UNIVERSE (stablecoin_dex.rs): addresses actor0..3, the DEX, pathUSD,
 // tokens 0x20c0..01 (BASE), ..02, ..03 (EUR), zero; bytes32 book words 0..4;
 // u64 ids: order keys 0..GD_CAP + 1, then ticks (offset by 32768), then
-// 2^64 - 1.
+// 2^64 - 1. Seed 2 runs a second opening after the first (gd_whale): the
+// wallet pulls at the u128 cap, through ENV whale.
 
 const GD_NOPS = 12;
 const GD_CAP = 38;
 const GD_OPEN = 27;
 const GD_MIN = 100000000;
-const GD_MSG_LEN = 242;
+const GD_MSG_LEN = 294;
+const GD_WN = 30;
+const GD_A = 65548;
+const GD_B = 65549;
 
-var gd_msgs: [u8; GD_MSG_LEN] = "create_pairset_book_indexplace_askplace_bidplace_flip_askplace_flip_bidcancelcancel_stale_orderwithdraw_basewithdraw_quoteswap_exact_in_bidswap_exact_out_askbase_balquote_balask_rembid_remorder_makerorder_seqbook_keys_lengenesispauseblacklist";
+var gd_msgs: [u8; GD_MSG_LEN] = "create_pairset_book_indexplace_askplace_bidplace_flip_askplace_flip_bidcancelcancel_stale_orderwithdraw_basewithdraw_quoteswap_exact_in_bidswap_exact_out_askbase_balquote_balask_rembid_remorder_makerorder_seqbook_keys_lengenesispauseblacklistbase_bal_totalquote_bal_totalask_totalbid_totalwhale";
 var gd_op: [u64; GD_NOPS];
 var gd_wt: [u64; GD_NOPS];
 var gd_st_bb: u64;
@@ -50,6 +54,11 @@ var gd_maker: [u64; LV_MAX_U];
 var gd_nlive: u64;
 var gd_pz: [u64; 2];
 var gd_bl: [u64; 16];
+var gd_seed: u64;
+var gd_st_bbt: u64;
+var gd_st_qbt: u64;
+var gd_st_at: u64;
+var gd_st_bt: u64;
 
 fn gd_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
@@ -112,6 +121,14 @@ fn gen_stablecoin_dex_init() -> u64 {
     gd_st_seq = lv_need_state_w(rq_w);
     gd_name(rq_w, 208, 13);
     gd_st_bk = lv_need_state_w(rq_w);
+    gd_name(rq_w, 242, 14);
+    gd_st_bbt = lv_need_state_w(rq_w);
+    gd_name(rq_w, 256, 15);
+    gd_st_qbt = lv_need_state_w(rq_w);
+    gd_name(rq_w, 271, 9);
+    gd_st_at = lv_need_state_w(rq_w);
+    gd_name(rq_w, 280, 9);
+    gd_st_bt = lv_need_state_w(rq_w);
     return 0;
 }
 
@@ -145,6 +162,7 @@ fn gen_stablecoin_dex_start(seed: u64) -> u64 {
         i = i + 1;
     }
     gd_reset();
+    gd_seed = seed;
     lv_ask(T_CELLS, lv_list());
     lv_ts = LV_T0 + seed % 4096;
     lv_time();
@@ -301,7 +319,8 @@ fn gd_open_bl(bt: u64, a: u64, on: u64) -> u64 {
     return 0;
 }
 
-// One opening op k by actor s: places of amount (max_u128 when big) at offset
+// One opening op k by actor s: places of amount (max_u128 when big is 1,
+// slot GD_A when 2) at offset
 // tick t (flip tick f), swaps of amount against the head order with no
 // limit, cancels of order key id; then WITNESS, EXTERNS2, OP, CELLS.
 fn gd_open_op(k: u64, s: u64, big: u64, amount: u64, t: u64, f: u64, id: u64) -> u64 {
@@ -314,14 +333,20 @@ fn gd_open_op(k: u64, s: u64, big: u64, amount: u64, t: u64, f: u64, id: u64) ->
         lv_wsmall(lv_arg(0), id);
     } else {
         lv_wcopy(lv_arg(0), gd_addr(s));
-        if big {
+        if big == 2 {
+            lv_wslot(lv_arg(1), GD_A);
+        } else if big {
             store64(lv_arg(1), U64_MAX);
             store64(lv_arg(1) + 8, U64_MAX);
         } else {
             lv_wsmall(lv_arg(1), amount);
         }
         if k >= 10 {
-            lv_wsmall(lv_arg(3), amount);
+            if big == 2 {
+                lv_wslot(lv_arg(3), GD_A);
+            } else {
+                lv_wsmall(lv_arg(3), amount);
+            }
             lv_wzero(lv_arg(1));
             if k == 11 {
                 lv_max(LV_X);
@@ -417,9 +442,153 @@ fn gd_open(step: u64) -> u64 {
     return gd_open_op(11, 0, 0, 3000000000, 0, 0, 0);
 }
 
+// ENV genesis (bt 2) or ENV whale of BASE (bt 0) or pathUSD (bt 1) to actor
+// a, sweeping every actor's wallet to it, then CELLS.
+fn gd_open_env(bt: u64, a: u64) -> u64 {
+    let tw = lv_args + 7 * 32;
+    if bt == 2 {
+        gd_name(rq_w, 221, 7);
+        lv_wzero(tw);
+        gd_env(tw, tw, tw);
+        return gd_reset();
+    }
+    gd_name(rq_w, 289, 5);
+    lv_wcopy(lv_arg(0), gd_addr(6 - bt));
+    lv_wcopy(lv_arg(1), gd_addr(a));
+    lv_wsmall(lv_arg(2), 1);
+    return gd_env(lv_arg(0), lv_arg(1), lv_arg(2));
+}
+
+// Slot GD_A = max_u128 less the DEX's holdings of BASE (bt 0: base_bal_total
+// + ask_total) or pathUSD (bt 1: quote_bal_total + bid_total), plus actor
+// a's internal balance of it: after ENV whale to a, all a holds of the token.
+fn gd_room(bt: u64, a: u64) -> u64 {
+    let sb = gd_st_bb;
+    let st = gd_st_bbt;
+    let se = gd_st_at;
+    if bt == 1 {
+        sb = gd_st_qb;
+        st = gd_st_qbt;
+        se = gd_st_bt;
+    }
+    u_set(GD_A, U64_MAX, U64_MAX, 0, 0);
+    lv_get(GD_B, st, lv_zw, lv_zw);
+    u_sub(GD_A, GD_A, GD_B);
+    lv_get(GD_B, se, lv_zw, lv_zw);
+    u_sub(GD_A, GD_A, GD_B);
+    lv_get(GD_B, sb, gd_addr(a), lv_zw);
+    u_add(GD_A, GD_A, GD_B);
+    return 0;
+}
+
+// Seed 2's second opening, steps GD_OPEN..GD_OPEN + GD_WN - 1: the u128
+// cap of the wallet pulls. Each part starts from ENV genesis, gives its
+// makers internal balances (an order of GD_MIN placed and cancelled), then
+// ENV whale fills a token's supply to u128::MAX and sweeps it to one actor,
+// whose next op pulls its whole wallet, so the pull is exactly max_u128
+// less the DEX's holdings, with its internal balance taken first: a bid by
+// pathUSD's whale, BASE's whale selling into it; a flip ask by BASE's whale,
+// pathUSD's whale buying part of it; a flip bid and an ask.
+fn gd_whale(j: u64) -> u64 {
+    let m = GD_MIN;
+    if j == 0 || j == 9 || j == 20 || j == 29 {
+        return gd_open_env(2, 0);
+    }
+    // Part A: id 0 bid of 2, id 1 ask of 1, both cancelled; id 2 the whale bid.
+    if j == 1 {
+        return gd_open_op(3, 2, 0, m, 32768, 0, 0);
+    }
+    if j == 2 {
+        return gd_open_op(6, 2, 0, 0, 0, 0, 0);
+    }
+    if j == 3 {
+        return gd_open_op(2, 1, 0, m, 32768, 0, 0);
+    }
+    if j == 4 {
+        return gd_open_op(6, 1, 0, 0, 0, 0, 1);
+    }
+    if j == 5 {
+        return gd_open_env(1, 2);
+    }
+    if j == 6 {
+        gd_room(1, 2);
+        return gd_open_op(3, 2, 2, 0, 32768, 0, 0);
+    }
+    if j == 7 {
+        return gd_open_env(0, 1);
+    }
+    if j == 8 {
+        gd_room(0, 1);
+        return gd_open_op(10, 1, 2, 0, 0, 0, 0);
+    }
+    // Part B: ids 0..2 cancelled (an ask of 3, bids of 0 and 1); id 3 the
+    // whale's flip ask.
+    if j == 10 {
+        return gd_open_op(2, 3, 0, m, 32768, 0, 0);
+    }
+    if j == 11 {
+        return gd_open_op(6, 3, 0, 0, 0, 0, 0);
+    }
+    if j == 12 {
+        return gd_open_op(3, 0, 0, m, 32768, 0, 0);
+    }
+    if j == 13 {
+        return gd_open_op(6, 0, 0, 0, 0, 0, 1);
+    }
+    if j == 14 {
+        return gd_open_op(3, 1, 0, m, 32768, 0, 0);
+    }
+    if j == 15 {
+        return gd_open_op(6, 1, 0, 0, 0, 0, 2);
+    }
+    if j == 16 {
+        return gd_open_env(0, 3);
+    }
+    if j == 17 {
+        gd_room(0, 3);
+        return gd_open_op(4, 3, 2, 0, 32768, 30778, 0);
+    }
+    if j == 18 {
+        return gd_open_env(1, 0);
+    }
+    if j == 19 {
+        gd_room(1, 0);
+        return gd_open_op(11, 0, 2, 0, 0, 0, 0);
+    }
+    // Part C: id 0 bid of 1, id 1 ask of 0, cancelled; id 2 the flip bid,
+    // id 3 the ask.
+    if j == 21 {
+        return gd_open_op(3, 1, 0, m, 32768, 0, 0);
+    }
+    if j == 22 {
+        return gd_open_op(6, 1, 0, 0, 0, 0, 0);
+    }
+    if j == 23 {
+        return gd_open_op(2, 0, 0, m, 32778, 0, 0);
+    }
+    if j == 24 {
+        return gd_open_op(6, 0, 0, 0, 0, 0, 1);
+    }
+    if j == 25 {
+        return gd_open_env(1, 1);
+    }
+    if j == 26 {
+        gd_room(1, 1);
+        return gd_open_op(5, 1, 2, 0, 32768, 32778, 0);
+    }
+    if j == 27 {
+        return gd_open_env(0, 0);
+    }
+    gd_room(0, 0);
+    return gd_open_op(2, 0, 2, 0, 32778, 0, 0);
+}
+
 fn gen_stablecoin_dex_step(step: u64) -> u64 {
     if step < GD_OPEN {
         return gd_open(step);
+    }
+    if gd_seed == 2 && step < GD_OPEN + GD_WN {
+        return gd_whale(step - GD_OPEN);
     }
     let tw = lv_args + 7 * 32;
     if gd_cell(gd_st_seq, lv_zw, lv_zw) >= GD_CAP {

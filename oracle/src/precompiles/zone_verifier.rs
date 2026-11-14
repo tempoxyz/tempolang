@@ -7,8 +7,16 @@
 //! - The batch's fields are fixed (the reference's own test batch) but for
 //!   zoneId; CONFIGS and PROOFS are the byte strings the u64 ids config and
 //!   proof name: configurations empty, [1] (Nitro V1), [2] (no proof), [1, 0]
-//!   and [3]; proofs empty, one byte, a CBOR-looking tag, 4 KB of zeros and
-//!   one past MAX_DOCUMENT_SIZE (the dispatch's calldata cap).
+//!   and [3]; proofs empty, one byte, a CBOR-looking tag, 4 KB of zeros, one
+//!   past MAX_DOCUMENT_SIZE (the dispatch's calldata cap) and (id 5) a real
+//!   AWS Nitro attestation: the proof of the verify call zone 1's portal made
+//!   on mainnet in transaction
+//!   0xe7ad4f294b85f2e16ebadd886b522f737f93bb585017dbeae524a0705441d909
+//!   (block 47250843, time 1793718001), which answered true. Its calldata is
+//!   zone_verifier_mainnet.hex; with that proof a batch carries that call's
+//!   fields (but for zoneId and the configuration), and the chain id is
+//!   mainnet's, so at that block time the attestation verifies for zone 1
+//!   under the Nitro configuration.
 //! - Externs: portal_of[z] is zone_factory::portal_address(z); config_nitro,
 //!   config_no_proof and proof_empty compare the bytes; attested[z][p] is
 //!   the reference's own verify from z's portal with the Nitro configuration
@@ -36,6 +44,14 @@ use crate::meta::Program;
 use crate::word::U256 as TlU256;
 
 pub const T0: u64 = 1_750_000_000;
+/// Mainnet's chain id, which the batch commitment of the recorded attestation names.
+const CHAIN_ID: u64 = 4217;
+
+/// The verify call of zone_verifier_mainnet.hex (mainnet, accepted).
+pub fn mainnet() -> IZoneVerifier::verifyCall {
+    let bytes = alloy_primitives::hex::decode(include_str!("zone_verifier_mainnet.hex").trim()).expect("fixture hex");
+    IZoneVerifier::verifyCall::abi_decode(&bytes).expect("fixture verify call")
+}
 const ZONES: [u32; 3] = [1, 7, u32::MAX];
 /// tempo_nitro_attestation::MAX_DOCUMENT_SIZE.
 const MAX_DOCUMENT_SIZE: usize = 24_576;
@@ -47,7 +63,7 @@ pub fn configs() -> Vec<Vec<u8>> {
 pub fn proofs() -> Vec<Vec<u8>> {
     let mut tag = vec![0x84u8, 0x44, 0xa1, 0x01, 0x38, 0x22];
     tag.extend_from_slice(&[0u8; 58]);
-    vec![vec![], vec![0], tag, vec![0u8; 4096], vec![7u8; MAX_DOCUMENT_SIZE + 4096]]
+    vec![vec![], vec![0], tag, vec![0u8; 4096], vec![7u8; MAX_DOCUMENT_SIZE + 4096], mainnet().proof.to_vec()]
 }
 
 pub fn universe() -> Universe {
@@ -62,6 +78,10 @@ pub fn universe() -> Universe {
 }
 
 fn batch(zone: u32, config: Vec<u8>, proof: Vec<u8>) -> IZoneVerifier::verifyCall {
+    let m = mainnet();
+    if proof == m.proof.as_ref() {
+        return IZoneVerifier::verifyCall { zoneId: zone, verifierConfig: Bytes::from(config), ..m };
+    }
     IZoneVerifier::verifyCall {
         zoneId: zone,
         tempoBlockNumber: 1,
@@ -95,7 +115,7 @@ pub struct Verifier {
 impl Verifier {
     pub fn new(seed: u64) -> Self {
         let now = T0 + seed % 4096;
-        let mut storage = HashMapStorageProvider::new_with_spec(1, FORK);
+        let mut storage = HashMapStorageProvider::new_with_spec(CHAIN_ID, FORK);
         storage.set_timestamp(U256::from(now));
         Verifier { storage, u: universe(), now, verdict: false, attested: HashMap::new() }
     }

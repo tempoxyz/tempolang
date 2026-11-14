@@ -346,6 +346,13 @@ impl Alt {
                         let token = rf.tokens.iter().position(|x| *x == t).ok_or("not a token")?;
                         rf.env(fees::FeeEnv::Pause { token, pause: small(w[2])? == 1 }, &actors)
                     }
+                    "whale" => {
+                        let t = tl_to_addr(w[1]);
+                        let token = rf.tokens.iter().position(|x| *x == t).ok_or("not a token")?;
+                        let a = tl_to_addr(w[2]);
+                        let holder = actors.iter().position(|x| *x == a).ok_or("holder not an actor")?;
+                        rf.env(fees::FeeEnv::Whale { token, holder, sweep: small(w[3])? == 1 }, &actors)
+                    }
                     "endtx" => {
                         rf.clear_transient();
                         Ok(())

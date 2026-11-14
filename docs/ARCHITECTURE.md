@@ -2075,10 +2075,20 @@ message).
   are zero, the guard or a token; first deposits at 2 * MIN_LIQUIDITY + 1;
   mints of one LP token; fee transactions that drain a pool's validator
   reserve to 0; burns from such a pool, or down to exactly the pending
-  reservation.
+  reservation. ENV whale (token, holder, 1) moves every actor's balance of
+  the token to the holder (raw balance slots) and mints it the room left
+  under the token's u128::MAX supply cap, so the holder holds all of the
+  supply the fee manager does not; the driver reloads the ghosts after it.
+  Seeds 2 and 3 open with it (gen_fee_manager.tl's gf_whale), at the u128
+  bounds: a first deposit of max_u128, then reserve + deposit exactly
+  max_u128; a fee of max_u128 paid and spent through a pool holding nearly
+  max_u128. fee_manager-T15-2 is `oracle_live examples/fees.tl tl-ref 15 2 300 2
+  TRACE` (seeds 2 and 3).
 - Precompile programs: TIME sets the block timestamp; ENV kinds are edge
   states set in the reference's raw storage (nonce: ring_ptr, nonce;
-  validator_config: genesis; tip403_registry: genesis, counter), whose effect
+  validator_config: genesis; tip403_registry: genesis, counter, legacy: a
+  created policy's stored type made 255, as create_policy stored COMPOUND
+  and __Invalid before T1), whose effect
   the next CELLS and EXTERNS2 carry. WITNESS arguments are those a program
   pins with a require to a cell the language can't key by yet (marked
   "// WITNESS"): the driver sends WITNESS and runs the op with the reply.
@@ -2112,7 +2122,15 @@ message).
   down to 1 base left, cancelled by the maker or as stale once its policy
   blocks it; swaps pulling more than the taker's wallet holds.
   stablecoin_dex-T15-1 is `oracle_live examples/precompiles/stablecoin_dex.tl
-  tl-ref 15 1 2000 1 TRACE`.
+  tl-ref 15 1 2000 1 TRACE`. ENV whale (BASE or pathUSD, holder, 1) is
+  fee_manager's: the token's supply filled to u128::MAX in the holder's
+  wallet after sweeping the actors' wallets to it. Seed 2 then runs a
+  second opening (gd_whale): makers with an internal balance (an order
+  placed and cancelled) pull their whole wallet, exactly max_u128 less
+  the DEX's holdings, as a bid, a flip ask, a flip bid and an ask, and as
+  a taker selling into and buying from such orders.
+  stablecoin_dex-T15-2 is `oracle_live examples/precompiles/stablecoin_dex.tl
+  tl-ref 15 2 200 1 TRACE`.
 - account_keychain (`precompiles/account_keychain.rs`): UNIVERSE: actors,
   zero, two key addresses; bytes32 words 0, three key-authorization
   witnesses, then spending_limit_key(a, k) for every address pair; u64 limit
@@ -2224,25 +2242,9 @@ equivalent edit; `N=n SEED=s` samples sites, `JOBS` runs them in parallel.
 What a full ledger run leaves, per program, and why each survivor cannot
 be caught: an equivalent edit (no outcome or cell can change) or one the
 reference's state space never reaches. nonce, storage_credits,
-zone_factory, address_registry and current_committee have no survivors;
+zone_factory, zone_verifier, address_registry and current_committee have
+no survivors;
 caught is killed plus rejected, of the mutants that parse.
-
-**configurable_account** (caught 64/68): unreachable: next_hash_invalid
-(lines 76 and 94, dropped or naming the next error), since a config whose
-commitment hashes to 0 is a keccak256 preimage of 0.
-
-**receive_policy_guard** (caught 73/85): receive_policy_guard-T15-1's access
-keys (ENV akey) pin line 102. Equivalent: `<=` on line 75 or 83 (at nonce 1
-both branches check receipt_key[1] and store nonce 2); line 75 made false
-(receipt_key[0] is receipt_key[1], the key being built at max(nonce, 1));
-line 109 dropped (an undecodable receipt has no balance, so line 111 answers
-the same InvalidReceipt). Unreachable: line 74 dropped or naming UnderOverflow
-(store_blocked is pub(crate) and TIP-20 passes only the enums' values); `<`
-on line 82 or naming InvalidClaimAddress (the escrow is at most the token's
-supply, below u128::MAX, so amount never equals max_u256 - escrowed); lines
-95 and 110 dropped or naming the next error (receiver_invalid: the address
-registry never unregisters a master and TIP-20 refuses an inbound to an
-unregistered virtual address, so a stored receipt's recipient resolves).
 
 **account_keychain** (caught 418/436): 92 former survivors fall to
 account_keychain-T15-1, `oracle_live examples/precompiles/account_keychain.tl
@@ -2260,16 +2262,22 @@ for `<=`: at equality both branches store the same amount. Line 385's `<`
 for `<=`, its `if` made false and line 386 dropped: limit_max is a u128, so
 `max_u256 <= limit_max` never holds.
 
-**fee_manager** (caught 380/478): 21 former survivors (lines 215, 217,
+**configurable_account** (caught 64/68): unreachable: next_hash_invalid
+(lines 76 and 94, dropped or naming the next error), since a config whose
+commitment hashes to 0 is a keccak256 preimage of 0.
+
+**fee_manager** (caught 388/478): 21 former survivors (lines 215, 217,
 237, 272, 273, 276, 291, 293, 308, 332, 339, 340, 361, 372 and 375) fall to
 fee_manager-T15-1, `oracle_live examples/fees.tl tl-ref 15 1 1200 1
 TRACE`, whose generator's opening drives the pools to their reserve edges
-(see the wire protocol's fee_manager notes). Unreachable: TIP-20 caps a
-token's supply at u128::MAX and the shim's genesis mints about 10^10 of
-each, so no amount, reserve, LP supply or sum of two of them in one token
-comes near max_u128, MAX_FEE_IN or max_u256: every survivor of lines 213,
-218 to 221, 238 to 241, 260, 261, 266, 294, 331, 371, 373, 374, 376, 377,
-388, 390 and 391 (61). Lines 230 and 231 (7: a pool with V = 0 and U <= 2,
+(see the wire protocol's fee_manager notes), and eight more (`<` on
+lines 218, 219, 239, 293, 390 and 391, line 294's `+` and its error renamed)
+to fee_manager-T15-2, whose whale openings put exactly max_u128 of a token
+in one wallet and then in one pool. Unreachable: TIP-20 caps a token's
+supply at u128::MAX, so no amount, reserve or sum of two of them in one
+token passes max_u128, and no LP supply nears MAX_FEE_IN or max_u256:
+every other survivor of lines 213, 218 to 221, 238 to 241, 260, 261, 266,
+294, 331, 371, 373, 374, 376, 377, 388, 390 and 391 (55). Lines 230 and 231 (7: a pool with V = 0 and U <= 2,
 or V = 1 and U <= 1): every op keeps (V + floor(9985 * U / 10000)) /
 lp_supply at least the first deposit's 2, with lp_supply at least the 1000
 locked, so a pool with reserves holds V + 0.9985 U >= 2000. Line 185 (2):
@@ -2286,9 +2294,21 @@ by line 259); line 212's `>=`, `> 2000` and drop and line 214's three
 (up to 2001 a first deposit mints 0 LP and line 214 fails with the same
 InsufficientLiquidity, from 2002 at least 1); line 292's `<` (rebalance_in
 = max_u128 needs amount_out > max_u128: line 293 fails with the same
-InvalidAmount) and line 293's `<` (amount_out = max_u128 fails line 295
-with the same InvalidAmount); line 338 dropped (without a hop, line 339
+InvalidAmount); line 338 dropped (without a hop, line 339
 reads the direct pool or the zero address's pools and fails the same).
+
+**receive_policy_guard** (caught 73/85): receive_policy_guard-T15-1's access
+keys (ENV akey) pin line 102. Equivalent: `<=` on line 75 or 83 (at nonce 1
+both branches check receipt_key[1] and store nonce 2); line 75 made false
+(receipt_key[0] is receipt_key[1], the key being built at max(nonce, 1));
+line 109 dropped (an undecodable receipt has no balance, so line 111 answers
+the same InvalidReceipt). Unreachable: line 74 dropped or naming UnderOverflow
+(store_blocked is pub(crate) and TIP-20 passes only the enums' values); `<`
+on line 82 or naming InvalidClaimAddress (the escrow is at most the token's
+supply, below u128::MAX, so amount never equals max_u256 - escrowed); lines
+95 and 110 dropped or naming the next error (receiver_invalid: the address
+registry never unregisters a master and TIP-20 refuses an inbound to an
+unregistered virtual address, so a stored receipt's recipient resolves).
 
 **signature_verifier** (caught 65/71): equivalent: dropping the tempo_ok
 require of verify_keychain or verify_keychain_admin (lines 87, 105), since
@@ -2301,7 +2321,7 @@ account inner signature fails, and that one takes T14's delegate path, which
 the program leaves out (the generator sends signature 32 only to
 verify_keychain_admin, whose line 108 it pins).
 
-**stablecoin_dex** (caught 522/560): 20 former survivors fall to
+**stablecoin_dex** (caught 531/560): 20 former survivors fall to
 stablecoin_dex-T15-1, whose opening (above) reaches them. Equivalent: `<=`
 for `<` in the internal-balance ifs (lines 179, 188, 220, 229, 262, 271, 305,
 314, 413, 427, 464, 472): at equality the op pulls nothing from the wallet,
@@ -2312,11 +2332,10 @@ or `> 1`, lines 168, 206, 250, 291 naming the next error), which needs
 2^32 - 1 books, and there the reference's book_keys push fails Fatal, not a
 revert; the order id bound (lines 182, 223, 265, 308 naming the next error),
 which needs 2^64 - 1 orders and is the program's own u64 bound (the
-reference's ids are u128); the u128 cap clause of the wallet pulls (`<` on
+reference's ids are u128). The u128 cap clause of the wallet pulls (`<` on
 lines 180, 221, 263, 306, 414, 465, `+` for the first `-` on lines 221, 306,
-465), which is implied by the wallet verdict, since a wallet holding the pull
-plus the DEX's holdings are at most the token's supply, and genesis supplies
-are near 10^10, far below u128::MAX.
+465, nine) falls to stablecoin_dex-T15-2, whose whale opening pulls exactly
+the cap.
 
 **tip20** (caught 282/284): unreachable: line 178's require naming another
 error than UnderOverflow, since a permit nonce moves by one per permit from
@@ -2346,14 +2365,13 @@ exactly 1024), a keccak256 search over 54 bits or more. Equivalent:
 create_token_with_logo's `if logo_uri != EMPTY_STRING` made always true
 (line 72), since validate_logo_uri accepts the empty URI.
 
-**tip403_registry** (caught 197/204): tip403_registry-T15-1 opens with the
+**tip403_registry** (caught 201/204): tip403_registry-T15-1 opens with the
 checks a draw rarely reaches (gen_tip403_registry.tl's header): policy 2
 before it exists, members removed from a whitelist and a blacklist, a
 compound policy naming the next id. Equivalent: `<=` on lines 98, 113 and
 141 (at counter 2 both branches write policy 2 and leave the counter at 3).
-Unreachable: lines 176 and 191 dropped or naming the next error
-(InvalidPolicyType: from T2 on a record stores only WHITELIST, BLACKLIST or
-COMPOUND; 255 is a pre-T2 record's).
+tip403_registry-T15-2's pre-T2 record (ENV legacy, type 255) catches
+lines 176 and 191 dropped or naming the next error.
 
 **validator_config** (caught 111/113): unreachable: line 86's require naming
 ValidatorNotFound (validator_count at 2^64 - 1: the shim resets genesis at
@@ -2385,13 +2403,6 @@ before initialization, the owner is V1's owner and cfg[V1_COUNT] V1's
 count, so both branches check and write the same); line 374's `<=` (at
 skipped == count line 375 answers the same InvalidMigrationIndex); line
 422's `<=` (at skipped == count the check holds).
-
-**zone_verifier** (caught 12/18): all six sit on the Nitro branch (line 40's
-condition with the proof's emptiness negated or made false, line 41's
-attested check made false, line 42's verdict = 1 written as 2, as 0 or
-dropped), which differs only when attested[zone][proof] holds: that needs an
-AWS-signed Nitro attestation committing to the batch, which no proof handed
-to the reference has, and with attested false both branches answer 0.
 
 ### Node precompile vectors
 
@@ -2608,7 +2619,15 @@ holds the dispatch: the canonical-portal check, the Nitro configuration
 with a non-empty proof, else the no-proof fallback with an empty one. The
 Nitro checks themselves (AWS root, PCRs, freshness, the batch's EIP-712
 commitment in the user data) are the extern attested[zone][proof], the
-reference's own answer, which no universe proof passes.
+reference's own answer. Proof 5 is a real one: the AWS Nitro attestation
+zone 1's portal handed the verifier on mainnet in transaction
+0xe7ad4f294b85f2e16ebadd886b522f737f93bb585017dbeae524a0705441d909 (block
+47250843), which answered true (oracle/src/precompiles/zone_verifier_mainnet.hex
+is that verify call). With it the shim's batch is that call's (zone id and
+configuration aside) and its chain id mainnet's, so from zone 1's portal
+under the Nitro configuration at that block's time (1793718001, the time
+zone_verifier-T15-1's seed 1 runs at: `oracle_live
+examples/precompiles/zone_verifier.tl tl-ref 15 1 400 1 TRACE`) it attests.
 
 ## Next
 

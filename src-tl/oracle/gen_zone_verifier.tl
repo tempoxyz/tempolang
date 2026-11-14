@@ -7,12 +7,16 @@
 // the zone that portal's mostly, else any u64 id of the universe (0..5, 7,
 // 2^32 - 1); the configuration [2] (no proof) two times in five, [1] (Nitro)
 // three in ten, else any of zone_verifier.rs's five; the proof empty half the
-// time, else any of its five.
+// time, else any of its five. Seed 1 runs at block time 1793718001, that of
+// the mainnet batch whose AWS Nitro attestation is proof 5 (zone_verifier.rs),
+// and draws that proof one non-empty time in two: under the Nitro
+// configuration from zone 1's portal it attests.
 
 const GZV_MSG_LEN = 6;
 
 var gzv_msgs: [u8; GZV_MSG_LEN] = "verify";
 var gzv_verify: u64;
+var gzv_seed: u64;
 
 fn gen_zone_verifier_init() -> u64 {
     lv_wzero(rq_w);
@@ -28,6 +32,10 @@ fn gen_zone_verifier_init() -> u64 {
 fn gen_zone_verifier_start(seed: u64) -> u64 {
     lv_ask(T_CELLS, lv_list());
     lv_ts = LV_T0 + seed % 4096;
+    gzv_seed = seed;
+    if seed == 1 {
+        lv_ts = 1793718001;
+    }
     lv_time();
     return 0;
 }
@@ -59,6 +67,9 @@ fn gen_zone_verifier_step(step: u64) -> u64 {
     let proof = 0;
     if lv_below(2) == 0 {
         proof = lv_below(5);
+        if gzv_seed == 1 && lv_below(2) == 0 {
+            proof = 5;
+        }
     }
     lv_wsmall(lv_arg(3), proof);
     lv_externs2(gzv_verify, 0);

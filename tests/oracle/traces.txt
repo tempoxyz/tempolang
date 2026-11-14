@@ -10,12 +10,15 @@ v1-tip20-T15-0          examples/tip20.tl                         864   25/26
 fee_manager-T12         examples/fees.tl                          3766  8/8
 fee_manager-T15         examples/fees.tl                          3821  8/8
 fee_manager-T15-1       examples/fees.tl                          1124  8/8
+fee_manager-T15-2       examples/fees.tl                          544   7/8
 tip403_registry-T15     examples/precompiles/tip403_registry.tl   3954  9/9
 tip403_registry-T15-1   examples/precompiles/tip403_registry.tl   986   9/9
+tip403_registry-T15-2   examples/precompiles/tip403_registry.tl   591   9/9
 nonce-T15               examples/precompiles/nonce.tl             4000  2/2
 validator_config-T15    examples/precompiles/validator_config.tl  4000  7/7
 stablecoin_dex-T15      examples/precompiles/stablecoin_dex.tl    4000  12/12
 stablecoin_dex-T15-1    examples/precompiles/stablecoin_dex.tl    1994  12/12
+stablecoin_dex-T15-2    examples/precompiles/stablecoin_dex.tl    184   12/12
 account_keychain-T15    examples/precompiles/account_keychain.tl  3831  13/13
 account_keychain-T15-1  examples/precompiles/account_keychain.tl  2090  13/13
 tip20_factory-T15       examples/precompiles/tip20_factory.tl     4000  3/3
@@ -33,3 +36,4 @@ tip20_channel_reserve-T15-1  examples/precompiles/tip20_channel_reserve.tl  1000
 signature_verifier-T15   examples/precompiles/signature_verifier.tl 4000  4/4
 signature_verifier-T15-1 examples/precompiles/signature_verifier.tl 1000  4/4
 zone_verifier-T15        examples/precompiles/zone_verifier.tl      4000  1/1
+zone_verifier-T15-1      examples/precompiles/zone_verifier.tl      400   1/1

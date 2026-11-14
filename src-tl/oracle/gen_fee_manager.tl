@@ -61,14 +61,15 @@ const GF_ONE = 65554;
 const GF_M = 65555;
 const GF_V = 65556;
 const GF_W = 65557;
-const GF_MSG_LEN = 319;
+const GF_MSG_LEN = 324;
+const GF_WN = 5;
 const GF_EARLY = 420;
 const GF_OPEN1 = 16;
 const GF_OPEN = 54;
 const GF_N_OPS = 8;
 const GF_MAXH = 64;
 
-var gf_msgs: [u8; GF_MSG_LEN] = "set_validator_tokenset_user_tokendistribute_feesmintburnrebalance_swapcollect_fee_pre_txcollect_fee_post_txbalancevalidator_tokensreserve_validatorreserve_userlp_balancelp_supplyfee_escrowtoken_supplyblacklistpauseendtxgen_fee_manager: the program lacks gen_fee_manager: bad universe\ncollected_feesreservationfm_balance";
+var gf_msgs: [u8; GF_MSG_LEN] = "set_validator_tokenset_user_tokendistribute_feesmintburnrebalance_swapcollect_fee_pre_txcollect_fee_post_txbalancevalidator_tokensreserve_validatorreserve_userlp_balancelp_supplyfee_escrowtoken_supplyblacklistpauseendtxgen_fee_manager: the program lacks gen_fee_manager: bad universe\ncollected_feesreservationfm_balancewhale";
 var gf_op: [u64; GF_N_OPS];
 var gf_ready: u64;
 var gf_st_bal: u64;
@@ -99,6 +100,7 @@ var gf_pz: [u64; 4];
 var gf_step: u64;
 var gf_drain: u64;
 var gf_edge: [u64; GF_MAXH];
+var gf_seed: u64;
 
 fn gf_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
     if e - s != n {
@@ -243,6 +245,7 @@ fn gen_fee_manager_start(seed: u64) -> u64 {
         lv_die(2);
     }
     gf_tok = lv_addr + (lv_na + 2) * 32;
+    gf_seed = seed;
     gf_fm = lv_addr + (lv_na + 6) * 32;
     gf_tx = 0;
     gf_drain = 0;
@@ -1240,7 +1243,87 @@ fn gf_env4(o: u64, n: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn gen_fee_manager_step(step: u64) -> u64 {
+// ENV whale: token t's supply filled to u128::MAX, every actor's balance of
+// it swept to actor a first; then CELLS of the ghosts (token_supply moved)
+// and of the compared list again.
+fn gf_whale_env(t: u64, a: u64) -> u64 {
+    gf_name(rq_w, 319, 5);
+    lv_wcopy(rq_w + 32, t);
+    lv_wcopy(rq_w + 64, a);
+    lv_wsmall(rq_w + 96, 1);
+    lv_ask(T_ENV, 4);
+    lv_envs = lv_envs + 1;
+    gf_envs = gf_envs + 1;
+    lv_ask(T_CELLS, gf_list(1));
+    lv_ask(T_CELLS, gf_list(0));
+    return NIL;
+}
+
+// Seeds 2 and 3 open with GF_WN steps at the u128 bounds (then run as any
+// seed does, GF_WN steps late). B is no pool's validator token at genesis,
+// so the fee manager holds none of it, and after ENV whale actor 2 holds
+// exactly max_u128 of B. Seed 2: actor 2 makes the first deposit of
+// max_u128 into (A -> B) (mint's amount and reserve bounds at equality),
+// burns 1000 LP and deposits all it got back (reserve + amount = max_u128
+// on a pool with reserves). Seed 3: actor 3, A's whale, deposits all its A
+// into (B -> A), then actor 2 pays a fee of max_u128 in B to actor 3 (whose
+// validator token is A) and spends all of it (post_tx's u128 bounds at
+// equality, with B's user reserve 0). Returns the op, or NIL after an ENV.
+fn gf_whale(j: u64) -> u64 {
+    let a = gf_tok + 32;
+    let b = gf_tok + 2 * 32;
+    let a2 = lv_addr + 2 * 32;
+    let a3 = lv_addr + 3 * 32;
+    lv_wzero(gf_ben);
+    if gf_seed == 2 {
+        if j == 0 {
+            return gf_whale_env(b, a2);
+        }
+        if j == 1 {
+            u_set(GF_X, U64_MAX, U64_MAX, 0, 0);
+            return gf_amm(3, a2, a, b, a2);
+        }
+        if j == 2 {
+            u_set(GF_X, 1000, 0, 0, 0);
+            return gf_amm(4, a2, a, b, a2);
+        }
+        if j == 3 {
+            gf_bal(GF_X, b, a2);
+            return gf_amm(3, a2, a, b, a2);
+        }
+        lv_wcopy(lv_arg(0), a2);
+        lv_wcopy(lv_arg(1), b);
+        return gf_op[2];
+    }
+    if j == 0 {
+        return gf_whale_env(a, a3);
+    }
+    if j == 1 {
+        gf_bal(GF_X, a, a3);
+        return gf_amm(3, a3, b, a, a3);
+    }
+    if j == 2 {
+        return gf_whale_env(b, a2);
+    }
+    if j == 3 {
+        gf_bal(GF_X, b, a2);
+        return gf_pre(a2, b, a3);
+    }
+    return gf_post(0);
+}
+
+fn gen_fee_manager_step(step0: u64) -> u64 {
+    let step = step0;
+    if gf_seed == 2 || gf_seed == 3 {
+        if step0 < GF_WN {
+            let wop = gf_whale(step0);
+            if wop == NIL {
+                return 0;
+            }
+            return gf_run(wop);
+        }
+        step = step0 - GF_WN;
+    }
     gf_step = step;
     if step == 6 || step == 8 {
         // The opening's pause of B, and its lifting.
@@ -1305,6 +1388,13 @@ fn gen_fee_manager_step(step: u64) -> u64 {
     } else {
         op = gf_gen();
     }
+    return gf_run(op);
+}
+
+// EXTERNS2, OP and CELLS of op with the arguments at lv_args; a pre_tx that
+// succeeds opens the transaction, a post_tx or a failed pre_tx ends it
+// (ENV endtx, CELLS).
+fn gf_run(op: u64) -> u64 {
     lv_ask(T_EXTERNS2, gf_words(op));
     let n = gf_words(op);
     lv_wcopy(rq_w + n * 32, gf_ben);
