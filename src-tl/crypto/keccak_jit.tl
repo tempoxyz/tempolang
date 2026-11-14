@@ -8,7 +8,9 @@
 //                         the state in registers throughout) when
 //                         xjk_have() says the CPU and OS support it, else
 //                         the plain x86-64 xj_keccak_build(); returns 2
-//                         (AVX-512) or 1 (plain)
+//                         (AVX-512) or 1 (plain). On AVX-512 it also
+//                         builds xjk8_build()'s 8-way code, which
+//                         keccak256_many then uses
 //   keccak_use_generic()  back to ct_keccak_f; returns 0
 // Set xjk_ok = 2 before keccak_use_jit() to force the plain code. All paths
 // are constant time and give the same digests (tests/crypto/keccak/run.sh
@@ -28,13 +30,14 @@ fn keccak_use_jit() -> u64 {
     }
     k_jit_fn = xj_keccak_build();
     k_jit_avx = 0;
+    k_jit8 = 0;
     if xjk_have() != 1 {
         return 1;
     }
     if k_jit_ctl == 0 {
         k_jit_ctl = arena_alloc(XJK_CTL);
         let i = 0;
-        while i < XJK_CTL / 8 fuel 62 {
+        while i < XJK_CTL / 8 fuel 109 {
             store64(k_jit_ctl + 8 * i, 0);
             i = i + 1;
         }
@@ -43,13 +46,32 @@ fn keccak_use_jit() -> u64 {
             store64(k_jit_ctl + 16 + 8 * i, krc[i]);
             i = i + 1;
         }
+        store8(k_jit_ctl + 608, 0x01);
+        store8(k_jit_ctl + 815, 0x80);
     }
     k_jit_avx = xjk_build();
+    if k8_ctl == 0 {
+        k8_ctl = arena_alloc(K8_SIZE);
+        let i = 0;
+        while i < K8_SIZE / 8 fuel 855 {
+            store64(k8_ctl + 8 * i, 0);
+            i = i + 1;
+        }
+        i = 0;
+        while i < 24 fuel 24 {
+            store64(k8_ctl + 16 + 8 * i, krc[i]);
+            i = i + 1;
+        }
+        store8(k8_ctl + 2480, 0x01);
+        store8(k8_ctl + 2687, 0x80);
+    }
+    k_jit8 = xjk8_build();
     return 2;
 }
 
 fn keccak_use_generic() -> u64 {
     k_jit_fn = 0;
     k_jit_avx = 0;
+    k_jit8 = 0;
     return 0;
 }

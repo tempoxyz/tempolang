@@ -56,6 +56,7 @@ const XJ_OR = 0x09;
 const XJ_AND = 0x21;
 const XJ_XOR = 0x31;
 const XJ_MOV = 0x89;
+const XJ_SUB = 0x29;
 const XJ_ROL = 0;
 const XJ_ROR = 1;
 const XJ_SHL = 4;
@@ -898,7 +899,8 @@ fn xj_keccak_build() -> u64 {
 // No branch but the mode and the public block loop, no data-dependent
 // address: constant time. One 24-round body, about 18 KB.
 //
-// EVEX forms (W1, L'L 00, no masking; [base + disp32] memory operands):
+// EVEX forms (W1; L'L from xjk_ll: 00 xmm, 10 zmm for the 8-way code; no
+// masking; [base + disp32] memory operands; {1to2} is {1to8} on zmm):
 //   xjk_vpxorq(d, a, b)              EVEX.66.0F EF      d = a ^ b
 //   xjk_vpxorq_bc(d, a, base, disp)  same, b = the u64 at [base+disp]{1to2}
 //   xjk_vpternlogq(d, a, b, imm)     EVEX.66.0F3A 25 ib
@@ -909,17 +911,22 @@ fn xj_keccak_build() -> u64 {
 // and xjk_xgetbv() (0F 01 D0), xj_asm_jz32(target) (0F 84 rel32),
 // xj_asm_test64(a, b) (REX.W 85).
 
-const XJK_CTL = 496;
+const XJK_CTL = 872;
 
 var xjk_ok: u64;
 var xjk_xg: u64;
 var xjk_fn: u64;
+var xjk_len: u64;          // its code size
 var xjk_lr: [u64; 25];     // register of lane i
 var xjk_nl: [u64; 25];     // chi's output registers, then xjk_lr
 var xjk_bv: [u64; 25];     // after rho and pi: register of B[j]
 var xjk_used: [u64; 32];   // 1 while the register holds a lane or C/D
 var xjk_c: [u64; 5];
 var xjk_d: [u64; 5];
+var xjk_ll: u64;           // EVEX L'L: 0 xmm (xjk_build), 2 zmm (xjk8_build)
+var xjk_aaa: u64;          // EVEX opmask register (0: none)
+var xjk_z: u64;            // EVEX z: 1 zeroes the masked-off elements
+var xjk_w0: u64;           // 1: EVEX.W0 (vmovdqu8), else W1
 
 fn xjk_evex(reg: u64, v: u64, rm: u64, mem: u64, mm: u64, pp: u64, bc: u64) -> u64 {
     xj_b(0x62);
@@ -928,8 +935,8 @@ fn xjk_evex(reg: u64, v: u64, rm: u64, mem: u64, mm: u64, pp: u64, bc: u64) -> u
         x = ((rm >> 4) & 1) ^ 1;
     }
     xj_b(((((reg >> 3) & 1) ^ 1) << 7) | (x << 6) | ((((rm >> 3) & 1) ^ 1) << 5) | ((((reg >> 4) & 1) ^ 1) << 4) | mm);
-    xj_b(0x80 | (((v & 15) ^ 15) << 3) | 4 | pp);
-    return xj_b((bc << 4) | ((((v >> 4) & 1) ^ 1) << 3));
+    xj_b(((1 - xjk_w0) << 7) | (((v & 15) ^ 15) << 3) | 4 | pp);
+    return xj_b((xjk_z << 7) | (xjk_ll << 5) | (bc << 4) | ((((v >> 4) & 1) ^ 1) << 3) | xjk_aaa);
 }
 
 fn xjk_vpxorq(d: u64, a: u64, b: u64) -> u64 {
@@ -1011,6 +1018,189 @@ fn xjk_land(at: u64) -> u64 {
     return 0;
 }
 
+// A forward jmp/call (op 0xe9/0xe8, rel32) whose target xjk_land5 sets.
+fn xjk_fwd5(op: u64) -> u64 {
+    let at = xj_pos;
+    xj_b(op);
+    xj_d32(0);
+    return at;
+}
+
+fn xjk_land5(at: u64) -> u64 {
+    let rel = xj_pos - (at + 5);
+    let i = 0;
+    while i < 4 fuel 4 {
+        store8(xj_code + at + 1 + i, (rel >> (8 * i)) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// jb rel32 (0F 82), jmp rel32 (E9), call rel32 (E8) to buffer offset
+// target.
+fn xj_asm_jb32(target: u64) -> u64 {
+    xj_b(0x0f);
+    xj_b(0x82);
+    return xj_d32(wsub(target, xj_pos + 4));
+}
+
+fn xj_asm_jmp32(target: u64) -> u64 {
+    xj_b(0xe9);
+    return xj_d32(wsub(target, xj_pos + 4));
+}
+
+fn xj_asm_call32(target: u64) -> u64 {
+    xj_b(0xe8);
+    return xj_d32(wsub(target, xj_pos + 4));
+}
+
+// ALU op /ext with an immediate on a 64-bit register (low 32 bits of imm,
+// sign-extended): 83 /ext ib when it fits a signed byte, the short rax
+// form (ext << 3 | 5) id, else 81 /ext id. ext: 1 or, 5 sub, 7 cmp.
+fn xj_alui64(ext: u64, r: u64, imm: u64) -> u64 {
+    let v = imm & 4294967295;
+    xj_rex(1, 0, r);
+    if v < 128 || v >= 4294967168 {
+        xj_b(0x83);
+        xj_modrm_rr(ext, r);
+        return xj_b(v);
+    }
+    if r == 0 {
+        xj_b((ext << 3) | 5);
+    } else {
+        xj_b(0x81);
+        xj_modrm_rr(ext, r);
+    }
+    return xj_d32(v);
+}
+
+fn xj_asm_ori64(r: u64, imm: u64) -> u64 {
+    return xj_alui64(1, r, imm);
+}
+
+fn xj_asm_subi64(r: u64, imm: u64) -> u64 {
+    return xj_alui64(5, r, imm);
+}
+
+fn xj_asm_cmpi64(r: u64, imm: u64) -> u64 {
+    return xj_alui64(7, r, imm);
+}
+
+// cmovb d, s (REX.W 0F 42).
+fn xj_asm_cmovb64(d: u64, s: u64) -> u64 {
+    xj_rex(1, d, s);
+    xj_b(0x0f);
+    xj_b(0x42);
+    return xj_modrm_rr(d, s);
+}
+
+// bzhi d, s, idx (BMI2, VEX.LZ.0F38.W1 F5): d = s with bits idx.. cleared.
+fn xj_asm_bzhi64(d: u64, s: u64, idx: u64) -> u64 {
+    xj_b(0xc4);
+    xj_b(((((d >> 3) & 1) ^ 1) << 7) | 0x40 | ((((s >> 3) & 1) ^ 1) << 5) | 2);
+    xj_b(0x80 | ((idx ^ 15) << 3));
+    xj_b(0xf5);
+    return xj_modrm_rr(d, s);
+}
+
+// kmovq k, r64 (VEX.L0.F2.0F.W1 92).
+fn xjk_kmovq_kr(k: u64, r: u64) -> u64 {
+    xj_b(0xc4);
+    xj_b(0xc0 | ((((r >> 3) & 1) ^ 1) << 5) | 1);
+    xj_b(0xfb);
+    xj_b(0x92);
+    return xj_modrm_rr(k, r);
+}
+
+// kxnorw d, a, b (VEX.L1.0F.W0 46; k registers).
+fn xjk_kxnorw(d: u64, a: u64, b: u64) -> u64 {
+    xj_b(0xc5);
+    xj_b(0x80 | ((a ^ 15) << 3) | 4);
+    xj_b(0x46);
+    return xj_modrm_rr(d, b);
+}
+
+// kmovw k, [base + disp32] (VEX.L0.0F.W0 90).
+fn xjk_kmovw_load(k: u64, base: u64, disp: u64) -> u64 {
+    if base < 8 {
+        xj_b(0xc5);
+        xj_b(0xf8);
+    } else {
+        xj_b(0xc4);
+        xj_b(0xc1);
+        xj_b(0x78);
+    }
+    xj_b(0x90);
+    return xj_modrm_m(k, base, disp);
+}
+
+fn xjk_vzeroupper() -> u64 {
+    xj_b(0xc5);
+    xj_b(0xf8);
+    return xj_b(0x77);
+}
+
+// vmovdqu8 zmm x{k}{z}, [base + disp32] (EVEX.512.F2.0F.W0 6F, AVX512BW).
+fn xjk_vmovdqu8_load_kz(x: u64, k: u64, base: u64, disp: u64) -> u64 {
+    let ll = xjk_ll;
+    xjk_ll = 2;
+    xjk_aaa = k;
+    xjk_z = 1;
+    xjk_w0 = 1;
+    xjk_evex(x, 0, base, 1, 1, 3, 0);
+    xjk_aaa = 0;
+    xjk_z = 0;
+    xjk_w0 = 0;
+    xjk_ll = ll;
+    xj_b(0x6f);
+    return xj_modrm_m(x, base, disp);
+}
+
+// vpxorq zmm d, zmm a, [base + disp32] (EVEX.512.66.0F.W1 EF, 64 bytes).
+fn xjk_vpxorq_m(d: u64, a: u64, base: u64, disp: u64) -> u64 {
+    let ll = xjk_ll;
+    xjk_ll = 2;
+    xjk_evex(d, a, base, 1, 1, 1, 0);
+    xjk_ll = ll;
+    xj_b(0xef);
+    return xj_modrm_m(d, base, disp);
+}
+
+// vmovdqu64 zmm x, [base + disp32] (EVEX.512.F3.0F.W1 6F).
+fn xjk_vmovdqu64_load(x: u64, base: u64, disp: u64) -> u64 {
+    let ll = xjk_ll;
+    xjk_ll = 2;
+    xjk_evex(x, 0, base, 1, 1, 2, 0);
+    xjk_ll = ll;
+    xj_b(0x6f);
+    return xj_modrm_m(x, base, disp);
+}
+
+// vmovdqu64 [base + disp32]{k}, zmm x (EVEX.512.F3.0F.W1 7F; k 0: all).
+fn xjk_vmovdqu64_store_k(base: u64, disp: u64, x: u64, k: u64) -> u64 {
+    let ll = xjk_ll;
+    xjk_ll = 2;
+    xjk_aaa = k;
+    xjk_evex(x, 0, base, 1, 1, 2, 0);
+    xjk_aaa = 0;
+    xjk_ll = ll;
+    xj_b(0x7f);
+    return xj_modrm_m(x, base, disp);
+}
+
+// vpgatherqq zmm d{k}, [base + zmm idx * 1 + disp32] (EVEX.512.66.0F38.W1
+// 91 /vsib); clears k. d, idx and k distinct, k != 0.
+fn xjk_vpgatherqq(d: u64, k: u64, base: u64, idx: u64, disp: u64) -> u64 {
+    xj_b(0x62);
+    xj_b(((((d >> 3) & 1) ^ 1) << 7) | ((((idx >> 3) & 1) ^ 1) << 6) | ((((base >> 3) & 1) ^ 1) << 5) | ((((d >> 4) & 1) ^ 1) << 4) | 2);
+    xj_b(0xfd);
+    xj_b(0x40 | ((((idx >> 4) & 1) ^ 1) << 3) | k);
+    xj_b(0x91);
+    xj_b(0x80 | ((d & 7) << 3) | 4);
+    xj_b(((idx & 7) << 3) | (base & 7));
+    return xj_d32(disp);
+}
+
 // f(out): XCR0 as u32 LE at out[0..8] (eax, edx of xgetbv 0).
 fn xjk_xgetbv_build() -> u64 {
     if xjk_xg != 0 {
@@ -1046,7 +1236,8 @@ fn xjk_have() -> u64 {
     }
     call2(f, 7, xjn_cpu);
     let b7 = xjn_get32(xjn_cpu + 4);
-    if ((b7 >> 16) & 1) == 0 || ((b7 >> 31) & 1) == 0 {
+    // AVX512F, AVX512BW (xjk_tail's vmovdqu8), AVX512VL, BMI2 (bzhi)
+    if ((b7 >> 16) & 1) == 0 || ((b7 >> 30) & 1) == 0 || ((b7 >> 31) & 1) == 0 || ((b7 >> 8) & 1) == 0 {
         return xjk_ok;
     }
     call2(xjk_xgetbv_build(), xjn_cpu, 0);
@@ -1214,39 +1405,17 @@ fn xjk_home() -> u64 {
     return 0;
 }
 
-fn xjk_build() -> u64 {
-    if xjk_fn != 0 {
-        return xjk_fn;
-    }
-    xj_begin();
+// The 24 rounds and the move back to register i, as a subroutine (call
+// it with lane i in register i; krc at [rdi + 16]; xjk_ll picks xmm or
+// zmm).
+fn xjk_perm_emit() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         xjk_used[i] = 0;
         if i < 25 {
             xjk_lr[i] = i;
             xjk_used[i] = 1;
-            xjk_vpxorq(i, i, i);
         }
-        i = i + 1;
-    }
-    xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 344);
-    xj_asm_test64(XJ_ECX, XJ_ECX);
-    let j0 = xjk_fwd(0x84);                       // hash: start from zero
-    xj_asm_m64(XJ_MOV + 2, XJ_EAX, XJ_RDI, 8);
-    i = 0;
-    while i < 25 fuel 25 {
-        xjk_vmovq_load(i, XJ_EAX, 8 * i);
-        i = i + 1;
-    }
-    xjk_land(j0);
-    let top = xj_pos;
-    xj_asm_dec64_m(XJ_RDI, 0);
-    let j1 = xjk_fwd(0x85);                       // not the last block yet
-    xj_asm_m64(XJ_MOV + 2, XJ_RSI, XJ_RDI, 352);
-    xjk_land(j1);
-    i = 0;
-    while i < 17 fuel 17 {
-        xjk_vpxorq_bc(i, i, XJ_RSI, 8 * i);
         i = i + 1;
     }
     let r = 0;
@@ -1254,29 +1423,196 @@ fn xjk_build() -> u64 {
         xjk_round(r, XJ_RDI, 16);
         r = r + 1;
     }
-    xjk_home();
-    xj_asm_addi64(XJ_RSI, 136);
-    xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 0);
+    return xjk_home();
+}
+
+// The padded last block of a message, built at [rdi + blk] (192 bytes
+// written; the sponge reads 136): rsi = the tail, rcx = its length rem <
+// 136. Three zero-masked byte loads (masks bzhi(-1, rem), bzhi(-1, rem -
+// 64), bzhi(-1, rem - 128), counts clamped at 0) touch no byte past the
+// message; each is xored with the 64 bytes at [rdi + zoff + 200 - rem + 64
+// i] (zoff: 400 zero bytes but the pad byte at + 200, so the pad lands at
+// byte rem) and the last also with the 64 bytes at [rdi + coff] (0x80 at
+// byte 7: byte 135 of the block). No narrow store follows the wide ones,
+// so the block's word loads forward from them. Clobbers rax rdx r8..r11,
+// k1..k3 and zmm25..27.
+fn xjk_tail(blk: u64, zoff: u64, coff: u64) -> u64 {
+    xj_asm_ori64(XJ_EAX, wsub(0, 1));
+    xj_asm_rr64(XJ_MOV, XJ_EDX, XJ_ECX);
+    xj_asm_bzhi64(8, XJ_EAX, XJ_EDX);
+    xj_asm_rr32(XJ_XOR, 9, 9);
+    xj_asm_subi64(XJ_EDX, 64);
+    xj_asm_cmovb64(XJ_EDX, 9);
+    xj_asm_bzhi64(10, XJ_EAX, XJ_EDX);
+    xj_asm_subi64(XJ_EDX, 64);
+    xj_asm_cmovb64(XJ_EDX, 9);
+    xj_asm_bzhi64(11, XJ_EAX, XJ_EDX);
+    xjk_kmovq_kr(1, 8);
+    xjk_kmovq_kr(2, 10);
+    xjk_kmovq_kr(3, 11);
+    xj_asm_rr64(XJ_MOV, XJ_EAX, XJ_RDI);
+    xj_asm_rr64(XJ_SUB, XJ_EAX, XJ_ECX);
+    let i = 0;
+    while i < 3 fuel 3 {
+        xjk_vmovdqu8_load_kz(25 + i, 1 + i, XJ_RSI, 64 * i);
+        xjk_vpxorq_m(25 + i, 25 + i, XJ_EAX, zoff + 200 + 64 * i);
+        i = i + 1;
+    }
+    xjk_vpxorq_m(27, 27, XJ_RDI, coff);
+    i = 0;
+    while i < 3 fuel 3 {
+        xjk_vmovdqu64_store_k(XJ_RDI, blk + 64 * i, 25 + i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// xjk_build() -> f, f(ctl, src); ctl XJK_CTL bytes: + 0 n, + 8 dst, + 16
+// krc[0..24], + 208 the last block (192 bytes), + 400 mode, + 408
+// xjk_tail's pad window (400 bytes: the pad byte at + 608, else zeros),
+// + 808 its 64 bytes with 0x80 at byte 7 (+ 815). Mode 0 hashes the n bytes at src (each
+// whole block straight from src, then xjk_tail's padded block) into 32
+// bytes at dst; mode 1 permutes the 25 u64 lanes at dst in place. The
+// state stays in xmm0..24 (lane i in register i between permutations).
+fn xjk_build() -> u64 {
+    if xjk_fn != 0 {
+        return xjk_fn;
+    }
+    xj_begin();
+    let j0 = xjk_fwd5(0xe9);                      // over the subroutine
+    let perm = xj_pos;
+    xjk_perm_emit();
+    xj_asm_ret();
+    xjk_land5(j0);
+    let i = 0;
+    while i < 25 fuel 25 {
+        xjk_vpxorq(i, i, i);
+        i = i + 1;
+    }
+    xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 400);
     xj_asm_test64(XJ_ECX, XJ_ECX);
-    xj_asm_jnz32(top);
+    let j1 = xjk_fwd(0x84);                       // mode 0: hash
+    xj_asm_m64(XJ_MOV + 2, XJ_EAX, XJ_RDI, 8);
+    i = 0;
+    while i < 25 fuel 25 {
+        xjk_vmovq_load(i, XJ_EAX, 8 * i);
+        i = i + 1;
+    }
+    xj_asm_call32(perm);
+    xj_asm_m64(XJ_MOV + 2, XJ_EAX, XJ_RDI, 8);
+    i = 0;
+    while i < 25 fuel 25 {
+        xjk_vmovq_store(XJ_EAX, 8 * i, i);
+        i = i + 1;
+    }
+    xj_asm_ret();
+    xjk_land(j1);
+    xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 0);
+    let top = xj_pos;
+    xj_asm_cmpi64(XJ_ECX, 136);
+    let j2 = xjk_fwd(0x82);                       // under a block left
+    i = 0;
+    while i < 17 fuel 17 {
+        xjk_vpxorq_bc(i, i, XJ_RSI, 8 * i);
+        i = i + 1;
+    }
+    xj_asm_call32(perm);
+    xj_asm_addi64(XJ_RSI, 136);
+    xj_asm_subi64(XJ_ECX, 136);
+    xj_asm_jmp32(top);
+    xjk_land(j2);
+    xjk_tail(208, 408, 808);
+    i = 0;
+    while i < 17 fuel 17 {
+        xjk_vpxorq_bc(i, i, XJ_RDI, 208 + 8 * i);
+        i = i + 1;
+    }
+    xj_asm_call32(perm);
     xj_asm_m64(XJ_MOV + 2, XJ_EAX, XJ_RDI, 8);
     i = 0;
     while i < 4 fuel 4 {
         xjk_vmovq_store(XJ_EAX, 8 * i, i);
         i = i + 1;
     }
-    xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 344);
-    xj_asm_test64(XJ_ECX, XJ_ECX);
-    let j2 = xjk_fwd(0x84);                       // hash: the digest only
-    while i < 25 fuel 21 {
-        xjk_vmovq_store(XJ_EAX, 8 * i, i);
-        i = i + 1;
-    }
-    xjk_land(j2);
     xj_asm_ret();
     if xj_pos > XJ_PAGE {
         exit(20);
     }
+    xjk_len = xj_pos;
     xjk_fn = xj_end();
     return xjk_fn;
+}
+
+// ---- 8-way keccak-f[1600]: one message per 64-bit lane of a zmm register
+//
+// xjk8_build() -> f, f(ctl): ctl (XJK8_CTL bytes, then the step table) =
+// step count S (u64, counted down) || the step table's address T ||
+// krc[0..24] (at + 16) || the digest words at + 208 (word i of lane m at
+// + 208 + 64 i + 8 m) || 8 lane tails at + 480 (lane m: its last block's
+// address and length < 136, 16 bytes) || 8 padded last blocks at + 608
+// (192 bytes each, built by xjk_tail first) || a zero block at + 2144
+// (136 bytes) || xjk_tail's pad window at + 2280 (0x01 at + 2480) and
+// 0x80 vector at + 2680. Step b's table entry (T + 128
+// b): the 8 lanes' block addresses (u64 each), then a u16 mask of the
+// lanes whose last block that is. Each step xors the 17 words at each
+// lane's block address into its state (gathers), permutes, and stores
+// state words 0..3 of the masked lanes. The caller points a lane's last
+// step at its padded block and the steps after at the zero block (an
+// unused lane: tail length 0, every step the zero block).
+
+const XJK8_CTL = 2744;
+
+var xjk8_fn: u64;
+var xjk8_len: u64;         // its code size
+
+fn xjk8_build() -> u64 {
+    if xjk8_fn != 0 {
+        return xjk8_fn;
+    }
+    xj_begin();
+    let i = 0;
+    while i < 8 fuel 8 {
+        xj_asm_m64(XJ_MOV + 2, XJ_RSI, XJ_RDI, 480 + 16 * i);
+        xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 488 + 16 * i);
+        xjk_tail(608 + 192 * i, 2280, 2680);
+        i = i + 1;
+    }
+    xjk_ll = 2;
+    i = 0;
+    while i < 25 fuel 25 {
+        xjk_vpxorq(i, i, i);
+        i = i + 1;
+    }
+    xj_asm_rr32(XJ_XOR, XJ_EAX, XJ_EAX);
+    xj_asm_m64(XJ_MOV + 2, XJ_RSI, XJ_RDI, 8);
+    let top = xj_pos;
+    xjk_vmovdqu64_load(25, XJ_RSI, 0);
+    i = 0;
+    while i < 17 fuel 17 {
+        let t = 26 + i % 6;
+        let k = 1 + i % 3;
+        xjk_kxnorw(k, 0, 0);
+        xjk_vpgatherqq(t, k, XJ_EAX, 25, 8 * i);
+        xjk_vpxorq(i, i, t);
+        i = i + 1;
+    }
+    xjk_perm_emit();
+    xjk_kmovw_load(4, XJ_RSI, 64);
+    i = 0;
+    while i < 4 fuel 4 {
+        xjk_vmovdqu64_store_k(XJ_RDI, 208 + 64 * i, i, 4);
+        i = i + 1;
+    }
+    xj_asm_addi64(XJ_RSI, 128);
+    xj_asm_dec64_m(XJ_RDI, 0);
+    xj_asm_jnz32(top);
+    xjk_vzeroupper();
+    xj_asm_ret();
+    xjk_ll = 0;
+    if xj_pos > XJ_PAGE {
+        exit(20);
+    }
+    xjk8_len = xj_pos;
+    xjk8_fn = xj_end();
+    return xjk8_fn;
 }

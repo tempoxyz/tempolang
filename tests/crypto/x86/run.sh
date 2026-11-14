@@ -1,8 +1,10 @@
 #!/bin/sh
-# x86_crypto.tl and x86_jit.tl encodings match GNU as on 5700 random
-# instances of 57 forms (1400 of x86_crypto.tl's 14, 4300 of x86_jit.tl's
-# 43: 20 general-register forms, 13 SHA-extension xmm/cpuid forms and 10
-# forms of the AVX-512 keccak code: EVEX xmm0..31, xgetbv, jz, test); then
+# x86_crypto.tl and x86_jit.tl encodings match GNU as on 7800 random
+# instances of 78 forms (1400 of x86_crypto.tl's 14, 6400 of x86_jit.tl's
+# 64: 20 general-register forms, 13 SHA-extension xmm/cpuid forms, 10
+# forms of the AVX-512 keccak code: EVEX xmm0..31, xgetbv, jz, test, and 21
+# of the 8-way and padding code: EVEX zmm, gathers, opmask loads and
+# stores, k-register forms, bzhi, cmovb, ALU imm, jb/jmp/call); then
 # x86_jit.tl's generated blake2b, sha256 and SHA-NI sha256 functions run
 # against the tl0 references (drivers/x86_jit_rt.tl; SHA-NI only when cpuid
 # reports it).
@@ -26,7 +28,7 @@ if ! cmp -s "$out/got.txt" "$out/want.txt"; then
   echo "x86_crypto: FAIL"
   exit 1
 fi
-echo "x86_crypto: $n encodings match GNU as (mulx adcx adox, AVX-512 IFMA/F zmm forms; x86_jit ALU/mem/shift/imm/bswap/push/pop/dec/jnz rel32 forms; SHA-NI sha256rnds2/msg1/msg2, pshufb pshufd palignr pblendw paddd punpckhqdq movdqa movdqu, cpuid; EVEX xmm vpxorq vpternlogq vprolq vmovdqa64 vmovq, xgetbv, jz rel32, test)"
+echo "x86_crypto: $n encodings match GNU as (mulx adcx adox, AVX-512 IFMA/F zmm forms; x86_jit ALU/mem/shift/imm/bswap/push/pop/dec/jnz rel32 forms; SHA-NI sha256rnds2/msg1/msg2, pshufb pshufd palignr pblendw paddd punpckhqdq movdqa movdqu, cpuid; EVEX xmm vpxorq vpternlogq vprolq vmovdqa64 vmovq, xgetbv, jz rel32, test; EVEX zmm vpxorq vpternlogq vprolq vmovdqa64 vmovdqu64 vmovdqu8 vpgatherqq, kxnorw kmovw kmovq vzeroupper, bzhi cmovb or/sub/cmp imm, jb jmp call rel32, sub)"
 "$out/rt"
 "$out/rt" z | grep -q '^sha-ni: skipped (no cpu support)$' || { echo "x86_jit: forced no-SHA-NI path failed"; exit 1; }
 
