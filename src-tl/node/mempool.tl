@@ -17,14 +17,21 @@
 // transactions seen in blocks are kept, so one that reaches the mempool
 // after its block (the feed lags the pool) is refused at once. A
 // duplicate of a live entry is refused too.
+//
+// Both lookups are hash tables keyed by a hash's first 8 bytes (linear
+// probing, deletion by backward shift): mp_ix maps live entries to their
+// slot, mp_incx holds the included ring's keys. Before, each lookup walked
+// the whole ring (6% of a validator's samples at 800 tx/s).
 
-const MP_N = 4096;
+const MP_N = 32768;               // a power of two (mp_slot)
 const MP_NONE = 18446744073709551615;
 const MP_MAXTX = 131072;          // a larger transaction is refused
 const MP_LB = 1048576;            // line buffer (a longer line is dropped)
 const MP_STRIKES = 3;
 const MP_TTL_MS = 120000;
-const MP_INC = 8192;
+const MP_INC = 65536;
+const MP_IXN = 65536;             // mp_ix: 2 * MP_N
+const MP_INCXN = 131072;          // mp_incx: 2 * MP_INC
 const MP_FREE = 0;
 const MP_NEW = 1;                 // not decoded yet
 const MP_OK = 2;                  // decodes as a transaction (node_propose)
@@ -45,6 +52,8 @@ var mp_tail: u64;
 var mp_live: u64;
 var mp_inc: [u64; MP_INC];        // first 8 hash bytes of included txs
 var mp_inc_n: u64;
+var mp_ix: [u64; MP_IXN];         // live entries: slot + 1, 0 empty
+var mp_incx: [u64; MP_INCXN];     // included keys, 0 empty
 var mp_lb: u64;
 var mp_ll: u64;
 var mp_skip: u64;                 // dropping the rest of an overlong line
@@ -61,6 +70,103 @@ var mp_n_seen: u64;               // dropped: a block included it
 var mp_n_strike: u64;             // dropped: failed MP_STRIKES builds
 var mp_n_old: u64;                // dropped: older than MP_TTL_MS
 var mp_n_full: u64;               // dropped: the ring was full
+
+// The table index a key starts its probe at (keys are hash bytes: their
+// low bits are as good as any).
+fn mp_home(k: u64, n: u64) -> u64 {
+    return (k ^ (k >> 29)) & (n - 1);
+}
+
+fn mp_ix_put(s: u64) -> u64 {
+    let i = mp_home(mp_h64[s], MP_IXN);
+    while mp_ix[i] != 0 fuel MP_IXN {
+        i = (i + 1) & (MP_IXN - 1);
+    }
+    mp_ix[i] = s + 1;
+    return 0;
+}
+
+// Removes table cell i, shifting back the cells after it that probed past it.
+fn mp_ix_hole(i0: u64) -> u64 {
+    let i = i0;
+    let j = i;
+    while 1 fuel MP_IXN {
+        j = (j + 1) & (MP_IXN - 1);
+        let v = mp_ix[j];
+        if v == 0 {
+            break;
+        }
+        let k = mp_home(mp_h64[v - 1], MP_IXN);
+        // v may move to i when its home is not in (i, j] (cyclically)
+        if (i <= j && (k <= i || k > j)) || (i > j && k <= i && k > j) {
+            mp_ix[i] = v;
+            i = j;
+        }
+    }
+    mp_ix[i] = 0;
+    return 0;
+}
+
+fn mp_ix_del(s: u64) -> u64 {
+    let i = mp_home(mp_h64[s], MP_IXN);
+    while mp_ix[i] != 0 fuel MP_IXN {
+        if mp_ix[i] == s + 1 {
+            mp_ix_hole(i);
+            return 0;
+        }
+        i = (i + 1) & (MP_IXN - 1);
+    }
+    return 0;
+}
+
+// The included set: key k (nonzero) present, 1.
+fn mp_incx_has(k: u64) -> u64 {
+    let i = mp_home(k, MP_INCXN);
+    while mp_incx[i] != 0 fuel MP_INCXN {
+        if mp_incx[i] == k {
+            return 1;
+        }
+        i = (i + 1) & (MP_INCXN - 1);
+    }
+    return 0;
+}
+
+fn mp_incx_put(k: u64) -> u64 {
+    let i = mp_home(k, MP_INCXN);
+    while mp_incx[i] != 0 fuel MP_INCXN {
+        if mp_incx[i] == k {
+            return 0;
+        }
+        i = (i + 1) & (MP_INCXN - 1);
+    }
+    mp_incx[i] = k;
+    return 0;
+}
+
+fn mp_incx_del(k: u64) -> u64 {
+    let i = mp_home(k, MP_INCXN);
+    while mp_incx[i] != 0 fuel MP_INCXN {
+        if mp_incx[i] == k {
+            let j = i;
+            while 1 fuel MP_INCXN {
+                j = (j + 1) & (MP_INCXN - 1);
+                let v = mp_incx[j];
+                if v == 0 {
+                    break;
+                }
+                let h = mp_home(v, MP_INCXN);
+                if (i <= j && (h <= i || h > j)) || (i > j && h <= i && h > j) {
+                    mp_incx[i] = v;
+                    i = j;
+                }
+            }
+            mp_incx[i] = 0;
+            return 0;
+        }
+        i = (i + 1) & (MP_INCXN - 1);
+    }
+    return 0;
+}
 
 fn mp_init() -> u64 {
     if mp_ready == 1 {
@@ -94,13 +200,14 @@ fn mp_enable() -> u64 {
 }
 
 fn mp_slot(q: u64) -> u64 {
-    return q % MP_N;
+    return q & (MP_N - 1);
 }
 
 fn mp_drop(s: u64) -> u64 {
     if mp_st[s] != MP_FREE {
         mp_st[s] = MP_FREE;
         mp_live = mp_live - 1;
+        mp_ix_del(s);
     }
     while mp_head < mp_tail && mp_st[mp_slot(mp_head)] == MP_FREE fuel MP_N {
         mp_head = mp_head + 1;
@@ -111,37 +218,33 @@ fn mp_drop(s: u64) -> u64 {
 // The live entry with hash h32, or MP_NONE.
 fn mp_find(h32: u64) -> u64 {
     let k = load64(h32);
-    let q = mp_head;
-    while q < mp_tail fuel MP_N {
-        let s = mp_slot(q);
-        if mp_st[s] != MP_FREE && mp_h64[s] == k && mem_eq(mp_h + s * 32, h32, 32) == 1 {
+    let i = mp_home(k, MP_IXN);
+    while mp_ix[i] != 0 fuel MP_IXN {
+        let s = mp_ix[i] - 1;
+        if mp_h64[s] == k && mem_eq(mp_h + s * 32, h32, 32) == 1 {
             return s;
         }
-        q = q + 1;
+        i = (i + 1) & (MP_IXN - 1);
     }
     return MP_NONE;
 }
 
 fn mp_was_included(h32: u64) -> u64 {
     let k = load64(h32);
-    let n = mp_inc_n;
-    if n > MP_INC {
-        n = MP_INC;
+    if k == 0 {
+        return 0;
     }
-    let i = 0;
-    while i < n fuel MP_INC {
-        if mp_inc[i] == k {
-            return 1;
-        }
-        i = i + 1;
-    }
-    return 0;
+    return mp_incx_has(k);
 }
 
 // Forgets that the transaction with hash h32 was included (drivers: one
 // included longer ago than the last MP_INC).
 fn mp_unseen(h32: u64) -> u64 {
     let k = load64(h32);
+    if k == 0 || mp_incx_has(k) == 0 {
+        return 0;
+    }
+    mp_incx_del(k);
     let i = 0;
     while i < MP_INC fuel MP_INC {
         if mp_inc[i] == k {
@@ -189,6 +292,7 @@ fn mp_add(p: u64, n: u64) -> u64 {
     mp_t[s] = mp_now;
     mp_h64[s] = load64(mp_hh);
     mem_copy(mp_h + s * 32, mp_hh, 32);
+    mp_ix_put(s);
     mp_live = mp_live + 1;
     mp_n_in = mp_n_in + 1;
     return 1;
@@ -245,17 +349,21 @@ fn mp_line(p: u64, n: u64) -> u64 {
     return mp_add(mp_tx, m);
 }
 
-// Drops entries past MP_TTL_MS (now: ms).
+// Drops entries past MP_TTL_MS (now: ms). Entries arrive in time order,
+// so only the oldest live ones can be past it.
 fn mp_expire(now: u64) -> u64 {
     mp_now = now;
-    let q = mp_head;
-    while q < mp_tail fuel MP_N {
-        let s = mp_slot(q);
-        if mp_st[s] != MP_FREE && now > mp_t[s] + MP_TTL_MS {
-            mp_n_old = mp_n_old + 1;
-            mp_drop(s);
+    while mp_head < mp_tail fuel MP_N {
+        let s = mp_slot(mp_head);
+        if mp_st[s] == MP_FREE {
+            mp_head = mp_head + 1;
+            continue;
         }
-        q = q + 1;
+        if now <= mp_t[s] + MP_TTL_MS {
+            break;
+        }
+        mp_n_old = mp_n_old + 1;
+        mp_drop(s);               // advances mp_head past free slots
     }
     return 0;
 }
@@ -317,18 +425,31 @@ fn mp_seen(blk: u64) -> u64 {
         enc_init();
         enc_tx_2718(pv[txs] + k);
         keccak256(wb, wp, mp_hh);
-        if mp_was_included(mp_hh) == 0 {
-            mp_inc[mp_inc_n % MP_INC] = load64(mp_hh);
-            mp_inc_n = mp_inc_n + 1;
-        }
-        if mp_live > 0 {
-            let s = mp_find(mp_hh);
-            if s != MP_NONE {
-                mp_n_seen = mp_n_seen + 1;
-                mp_drop(s);
-            }
-        }
+        mp_include(mp_hh);
         k = k + 1;
+    }
+    return 0;
+}
+
+// The transaction with hash h32 was included: remember it (the last MP_INC)
+// and drop its live entry.
+fn mp_include(h32: u64) -> u64 {
+    let hk = load64(h32);
+    if hk != 0 && mp_incx_has(hk) == 0 {
+        let r = mp_inc_n % MP_INC;
+        if mp_inc[r] != 0 {
+            mp_incx_del(mp_inc[r]);
+        }
+        mp_inc[r] = hk;
+        mp_incx_put(hk);
+        mp_inc_n = mp_inc_n + 1;
+    }
+    if mp_live > 0 {
+        let s = mp_find(h32);
+        if s != MP_NONE {
+            mp_n_seen = mp_n_seen + 1;
+            mp_drop(s);
+        }
     }
     return 0;
 }
