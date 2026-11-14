@@ -8,6 +8,7 @@ src-tl/crypto/keccak_f.tl
 src-tl/crypto/secp256k1.tl
 src-tl/crypto/ecrecover.tl
 src-tl/crypto/bn254.tl
+src-tl/spf/bn254_nojit.tl
 src-tl/crypto/bn254_precompile.tl
 src-tl/crypto/sha256.tl
 src-tl/crypto/ripemd160.tl

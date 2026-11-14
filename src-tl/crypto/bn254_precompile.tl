@@ -6,7 +6,9 @@
 // shorter than 128 / 96 bytes are right-padded with zeros and longer ones
 // truncated; the ecMul scalar is the full 256-bit word (not reduced, never an
 // error). Pairing input must be a multiple of 192 bytes; empty is a product
-// of one. Gas is not computed here. Public data, not constant time.
+// of one. Gas is not computed here. Public data, not constant time. With
+// crypto/bn254_jit.tl's generated code available (bnj_ready) all three run
+// there, with the same validation and results.
 // API (in, out: arena addresses; n input bytes):
 //   bn254_add_precompile(in, n, out) -> 64, or 0 on invalid input
 //   bn254_mul_precompile(in, n, out) -> 64, or 0
@@ -81,6 +83,9 @@ fn bnp_out_g1(j: u64, out: u64) -> u64 {
 }
 
 fn bn254_add_precompile(inp: u64, n: u64, out: u64) -> u64 {
+    if bnj_ready() == 1 {
+        return bnj_add_precompile(inp, n, out);
+    }
     bnp_setup();
     bnp_load(inp, n, 0, 128);
     if bnp_g1(0, BNP_J1) == 0 || bnp_g1(64, BNP_J2) == 0 {
@@ -91,6 +96,9 @@ fn bn254_add_precompile(inp: u64, n: u64, out: u64) -> u64 {
 }
 
 fn bn254_mul_precompile(inp: u64, n: u64, out: u64) -> u64 {
+    if bnj_ready() == 1 {
+        return bnj_mul_precompile(inp, n, out);
+    }
     bnp_setup();
     bnp_load(inp, n, 0, 96);
     if bnp_g1(0, BNP_J1) == 0 {
@@ -101,6 +109,9 @@ fn bn254_mul_precompile(inp: u64, n: u64, out: u64) -> u64 {
 }
 
 fn bn254_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
+    if bnj_ready() == 1 {
+        return bnj_pairing_precompile(inp, n, out);
+    }
     if n % 192 != 0 {
         return 0;
     }
