@@ -425,12 +425,87 @@ fn sjc_bail() -> u64 {
 
 // All checks on the generated code (built here; kj_adx_off picks the plain
 // mul forms).
+// Inversions mod p and mod n (the safegcd binv) against the tl0 ones on
+// every edge, a = 2^k and 2^k - 1 for each k, and random operands: the
+// variable-time step and batch count differ for each.
+fn sjc_inv1(a: u64) -> u64 {
+    let d1 = K6_V + 2;
+    let d2 = K6_V + 3;
+    if k6_iszero(a) == 1 {
+        return 0;
+    }
+    k6_vinv(d1, a);
+    ct_k6_inv(d2, a);
+    return sjc_check(k6_eq(d1, d2), 5);
+}
+
+fn sjc_ninv1() -> u64 {
+    if (k6n[3 * 4] | k6n[3 * 4 + 1] | k6n[3 * 4 + 2] | k6n[3 * 4 + 3]) == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < 8 fuel 8 {
+        skf[200 * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
+        j = j + 1;
+    }
+    k6_scinv(201, 200);
+    let save = k6j_binv;
+    k6j_binv = 0;
+    k6_scinv(202, 200);
+    k6j_binv = save;
+    return sjc_check(ct_sk_eq(201, 202), 7);
+}
+
+fn sjc_inv(n: u64) -> u64 {
+    let a = K6_V;
+    let k = 0;
+    while k < 256 fuel 256 {
+        let w = k >> 6;
+        let i = 0;
+        while i < 4 fuel 4 {
+            k6v[a * 4 + i] = 0;
+            k6n[3 * 4 + i] = 0;
+            if i < w {
+                k6v[a * 4 + i] = SK_ONES;
+                k6n[3 * 4 + i] = SK_ONES;
+            }
+            i = i + 1;
+        }
+        // 2^k - 1, then 2^k
+        k6v[a * 4 + w] = (1 << (k & 63)) - 1;
+        k6n[3 * 4 + w] = (1 << (k & 63)) - 1;
+        sjc_inv1(a);
+        sjc_ninv1();
+        i = 0;
+        while i < 4 fuel 4 {
+            k6v[a * 4 + i] = 0;
+            k6n[3 * 4 + i] = 0;
+            i = i + 1;
+        }
+        k6v[a * 4 + w] = 1 << (k & 63);
+        k6n[3 * 4 + w] = 1 << (k & 63);
+        sjc_inv1(a);
+        sjc_ninv1();
+        k = k + 1;
+    }
+    let i = 0;
+    while i < n fuel 100000 {
+        sjc_edge(a, i & 31);
+        sjc_inv1(a);
+        sjc_nedge(3, i & 15);
+        sjc_ninv1();
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn sjc_main() -> u64 {
     sjc_rng = 0x9e3779b97f4a7c15;
     if secp256k1_use_jit() != 1 {
         return 2;
     }
     sjc_field(3000);
+    sjc_inv(1024);
     sjc_points(256);
     sjc_recover(300);
     sjc_bail();
