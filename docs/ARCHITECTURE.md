@@ -744,10 +744,17 @@ eth_getTransactionBy{Hash,BlockNumberAndIndex,BlockHashAndIndex},
 eth_getTransactionReceipt, eth_getBlockReceipts, eth_getLogs (address and
 topic filters, ranges, block hash), eth_getBalance (tempo's placeholder),
 eth_getCode, eth_getStorageAt, eth_getTransactionCount, eth_call and
-eth_estimateGas (`rpc_call.tl`), net_version, web3_sha3 and
-debug_getRaw{Block,Header,Transaction} with tempo's field names (Tempo
+eth_estimateGas (`rpc_call.tl`), net_version, web3_sha3, eth_syncing,
+debug_getRaw{Block,Header,Transaction,Receipts}, and (`rpc_fee.tl`)
+eth_feeHistory, eth_getHeaderBy{Number,Hash} and
+eth_getUncleBy{BlockNumber,BlockHash}AndIndex, with tempo's field names (Tempo
 header fields, consensusContext, timestampMillis, receipts' feeToken and
-feePayer). State answers come from the head's state only; the prestate
+feePayer). eth_feeHistory follows reth's headers path: base fees ending
+with the next block's (T7's adjusting fee from `import.tl`), blob fees,
+rewards by effective tip at each percentile of the block's gas, and the
+gas-used ratios as serde_json writes an f64 (the shortest digits that read
+back as the same double, found on 160-bit integers). State answers come
+from the head's state only; the prestate
 build (`rpc_state_sparse.tl`) answers "state unavailable" for anything the
 last block did not touch rather than empty state. `scripts/node-rpc/`
 checks it call by call against a Rust node: `queries.sh` writes requests for
@@ -758,7 +765,9 @@ nodes' answers per method (results exactly after jq -S, errors by code).
 counts: mainnet and moderato windows on the prestate build, a mainnet window
 read with its finalization certificates (consensus_getFinalization), and a
 tempo --dev chain from genesis on the full state (every account and slot the
-blocks touched), 4913 calls matching all 4913 Rust answers; plus the
+blocks touched), 5530 calls matching all 5530 Rust answers (the
+`more_*` files: the calls `queries.sh` gained after a window was recorded,
+recorded with `ONLY=more`); plus the
 `tests/node/rpc_call` fixture through the follower's dispatcher (2108 of
 2108 byte for byte). Transaction objects come from `rpc_tx.tl`; a block
 body's consensus form drops their block fields.

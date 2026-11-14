@@ -41,6 +41,12 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev; do
   case $fx in devnet_*) bin=$OUT/follow_full;; esac
   gzip -dc "$D/$fx/requests.jsonl.gz" > "$OUT/q"
   gzip -dc "$D/$fx/rust.jsonl.gz" > "$OUT/ref"
+  # the requests added after a fixture was recorded (queries.sh ONLY=more)
+  # with the Rust node's answers, recorded the same way
+  if [ -f "$D/$fx/more_requests.jsonl.gz" ]; then
+    gzip -dc "$D/$fx/more_requests.jsonl.gz" >> "$OUT/q"
+    gzip -dc "$D/$fx/more_rust.jsonl.gz" >> "$OUT/ref"
+  fi
   { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; sed 's/^/J /' "$OUT/q"; } | "$bin" > "$OUT/log"
   grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl"
   grep '^summary' "$OUT/log" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max|[a-z_]*_us|[a-z_]*_ms)=[0-9]+//g' | sed "s|^|$fx: |" >> "$OUT/actual"
