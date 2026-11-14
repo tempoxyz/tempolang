@@ -22,6 +22,7 @@ var na_w: u64;            // scratch words na_w + 32k, k < 16
 var na_b: u64;            // 64 scratch bytes
 var na_logs: u64;         // 8 bytes: the empty log list
 var na_pre: u64;          // accounts preloaded this block (count)
+var na_txerr: u64;        // tx.tl's TXERR_* of the last na_exec_tx that was not includable (0 otherwise)
 
 fn na_init() -> u64 {
     if na_inited == 1 {
@@ -416,6 +417,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if evm_unsupported != 0 {
         return IF_UNAVAILABLE;
     }
+    na_txerr = r;
     if r != 0 {
         return IF_INVALID;
     }

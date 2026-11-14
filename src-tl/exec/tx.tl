@@ -27,6 +27,11 @@ var tz_nauth: u64;
 var tz_ab: u64;         // 128 bytes: authorization signing message
 var tz_gas_used: u64;   // of the last applied transaction
 var tz_status: u64;     // frame status of the last applied transaction
+var tz_refund: u64;     // gas refund applied to the last transaction (after the cap)
+// 1: an eth_call / eth_estimateGas simulation (reth prepare_call_env,
+// node/rpc_call.tl): no block gas limit, transaction gas cap, base fee or
+// EIP-3607 sender-code checks.
+var tz_rpc: u64;
 
 fn tz_init() -> u64 {
     if tz_inited == 1 {
@@ -412,10 +417,10 @@ fn tx_run() -> u64 {
         return TXERR_GASLIMIT;
     }
     let gl = w_low64(tz_f(TX_GASLIMIT));
-    if w_lt(ev_env + 32 * ENV_GASLIMIT, tz_f(TX_GASLIMIT)) {
+    if tz_rpc == 0 && w_lt(ev_env + 32 * ENV_GASLIMIT, tz_f(TX_GASLIMIT)) {
         return TXERR_GASLIMIT;
     }
-    if gp(GP_TX_GAS_CAP) != 0 && gl > gp(GP_TX_GAS_CAP) {
+    if tz_rpc == 0 && gp(GP_TX_GAS_CAP) != 0 && gl > gp(GP_TX_GAS_CAP) {
         return TXERR_GASLIMIT;
     }
     // fees
@@ -425,7 +430,7 @@ fn tx_run() -> u64 {
         if w_gt(tz_f(TX_MAX_PRIORITY), tz_f(TX_MAX_FEE)) {
             return TXERR_FEE;
         }
-        if w_lt(tz_f(TX_MAX_FEE), basefee) {
+        if tz_rpc == 0 && w_lt(tz_f(TX_MAX_FEE), basefee) {
             return TXERR_FEE;
         }
         w_copy(maxfee, tz_f(TX_MAX_FEE));
@@ -436,7 +441,7 @@ fn tx_run() -> u64 {
             w_copy(ev_price, maxfee);
         }
     } else {
-        if w_lt(tz_f(TX_GASPRICE), basefee) {
+        if tz_rpc == 0 && w_lt(tz_f(TX_GASPRICE), basefee) {
             return TXERR_FEE;
         }
         w_copy(maxfee, tz_f(TX_GASPRICE));
@@ -457,7 +462,7 @@ fn tx_run() -> u64 {
     if tempo && tp_root_key_retired(sender) {
         return TXERR_OTHER;
     }
-    if sx_clen[sender] != 0 && ev_delegate(sender) == 0 {
+    if tz_rpc == 0 && sx_clen[sender] != 0 && ev_delegate(sender) == 0 {
         return TXERR_SENDER_CODE;
     }
     // intrinsic gas
@@ -670,6 +675,7 @@ fn tx_run() -> u64 {
     if rf > cap {
         rf = cap;
     }
+    tz_refund = rf;
     used = used - rf;
     if used < floor {
         used = floor;
