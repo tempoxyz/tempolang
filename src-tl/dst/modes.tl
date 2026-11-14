@@ -16,7 +16,10 @@
 //              pool [7, 8, 9, MAX_ADDRESS], seeds 0xc0de0000 + seed, and its
 //              non-vacuity check at the end (every op succeeded somewhere;
 //              the number of distinct (op, error) reverts, which must be 13
-//              for tests/cover.tl).
+//              for tests/cover.tl). Mode 4 checks tests/cover.tl only:
+//              any other program fails the non-vacuity check (an op with no
+//              require has no revert to see, so the count is not 13) and
+//              exits 1 by design. Fuzzing uses modes 0 to 3.
 //
 // Needs rt.tl, u256.tl, num.tl, parse.tl, interp.tl, dst/rng.tl,
 // dst/store.tl and dst/native.tl; build before dst/main.tl.
