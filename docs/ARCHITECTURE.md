@@ -1317,6 +1317,23 @@ address_registry, receive_policy_guard, configurable_account,
 current_committee, zone_factory, validator_config_v2, storage_credits,
 tip20_channel_reserve.
 
+### Node precompile vectors
+
+`tests/node/pcvec/run.sh` checks the node's own precompiles
+(`src-tl/node/pc*.tl`, through the fee-mode statedump with `handler.tl`)
+against Tempo's EVM. Each `tests/node/pcvec/<name>.txt` holds cases in
+tl-evm-ref's line protocol (`oracle/evm-ref/src/main.rs`): fork, accounts,
+slots, block env and one transaction. `<name>.ref` is the reference's dump
+of the same cases: status, gas, logs, and every account and slot after the
+transaction. A case that calls a precompile through a proxy contract also
+pins the return or revert data, since the proxy stores success,
+returndatasize, keccak(returndata) and the first returned word. CI only
+compares; with `EVM_REF=oracle/target/release/tl-evm-ref` the script first
+rewrites the refs from the reference.
+
+    (cd oracle && cargo build --release -p tl-evm-ref -j2)
+    EVM_REF=oracle/target/release/tl-evm-ref sh tests/node/pcvec/run.sh x dispatch
+
 ### Factory, registry, guard and configurable accounts
 
 **tip20_factory** (`oracle/src/precompiles/tip20_factory.rs`,
