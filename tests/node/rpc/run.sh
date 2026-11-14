@@ -11,6 +11,14 @@
 #               legacy txs), state queries on the last block's accounts
 #   moderato_43m: testnet blocks 43905946..43905955 (54 txs: 0x0, 0x2 and
 #               0x76, sponsored ones among them, contract calls with logs)
+#   devnet_dev: a tempo v1.18.3 --dev chain (scripts/node-rpc/devnet.sh and
+#               traffic.sh) from genesis to block 120, replayed with the full
+#               state (STATE_FILES=full): 399 txs of every type (legacy with
+#               and without EIP-155, 0x1, 0x2, 0x4 delegations, creates, 0x76
+#               with fee tokens, nonce keys, expiring nonces, batches, a
+#               sponsor, access keys), reverts mined with status 0, TIP-20,
+#               fee AMM and DEX calls; state queries on every account and
+#               slot the blocks touched, at the head
 #   Each also checks tempo_forkSchedule against Rust's recorded answer,
 #   read at the follower's head timestamp.
 # The per-method counts must equal tests/node/rpc/expected.txt (UPDATE=1
@@ -22,9 +30,11 @@ D=tests/node/rpc
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_pre" > /dev/null
+STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_full" > /dev/null
 : > "$OUT/actual"
-for fx in presto_40m moderato_43m; do
+for fx in presto_40m moderato_43m devnet_dev; do
   bin=$OUT/follow_pre
+  case $fx in devnet_*) bin=$OUT/follow_full;; esac
   gzip -dc "$D/$fx/requests.jsonl.gz" > "$OUT/q"
   gzip -dc "$D/$fx/rust.jsonl.gz" > "$OUT/ref"
   { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; sed 's/^/J /' "$OUT/q"; } | "$bin" > "$OUT/log"

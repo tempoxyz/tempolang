@@ -1076,6 +1076,43 @@ state-gas reservoir.
   live network also needs the commonware stream handshake and framed
   transport, and a peer slot in the validators' tracked set.
 
+### Build lists and the test runner
+
+A tl program is the concatenation of its files (each followed by a newline
+and the 0x1c separator that scopes `priv` items) fed to `tlc build0`, so
+every program has a build list:
+
+- **tl-exec**: `src-tl/exec/build.d/NN-name.list`, repo-relative paths, one
+  per line (`#` comments), concatenated in file-name order by
+  `tests/evm/files.sh`, which then appends the driver's own files. One list
+  per owner, so parallel work never edits the same file: `10-core` (rt, abi,
+  keccak, word, hash, gas, state), `20-crypto` (precompile crypto:
+  secp256k1, ecrecover, bn254, ...), `30-store` (state root and logs hash
+  from tl-store), `40-precompile` (`precompile.tl` and its `pc_*` files),
+  `50-evm` (`evm.tl`, `tx.tl`), `60-tempo` (Tempo semantics,
+  `node_adapter.tl`), `65-init` (`init.tl`: every one-time allocation, at
+  startup), `70-json` (`json.tl`, `statetest.tl`).
+- **SPF core**: `src-tl/spf/build.d/NN-name.list` the same way, through
+  `tests/spf/files.sh` (Zone SPF below); every file listed there is core and
+  must pass `tests/spf/purity.sh`: `00-rt` (`rt_core.tl`, `out.tl`),
+  `10-crypto`, `20-input` (SPFW input, RLP, headers, the zone and Tempo
+  witness databases), `30-exec` (tl-exec, `pc_nojit.tl` in place of
+  `pc_jit.tl`), `40-zpc` (zone precompiles and privacy crypto), `50-zevm`,
+  `90-spf` (`assemble.tl`, `spf.tl`).
+- **Test drivers**: `src-tl/tests/NAME.files`, paths relative to `src-tl/`,
+  printed by `scripts/list.sh`. The word `@exec` stands for tl-exec's whole
+  list, so the exec tests name only their drivers and follow `build.d`;
+  `scripts/test.sh`'s `lint/files` fails a list that names a missing file or
+  copies tl-exec's list instead of `@exec`.
+
+`scripts/test.sh` runs everything by default. `GROUP` picks groups (`core`:
+the programs, goldens, tl0, bootstrap, list lint, mutants, tv, lang2;
+`drivers`: `src-tl/tests`; `evm`, `oracle`, `node`, `store`, `val_full`,
+`sync_bench`, `fin_follow`) and `SHARD=i/n` a slice of the drivers; CI runs
+the groups as parallel jobs. Builds run in parallel (a seed build takes well
+under a second, so they are not cached), and the runner ends with each
+section's seconds and the slowest drivers.
+
 ## Oracle
 
 The oracle runs tempolang programs against Tempo's own Rust precompiles and
