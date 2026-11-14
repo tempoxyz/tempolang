@@ -11,7 +11,13 @@ export FIN=1
 . "$S/node/sources.sh" > /dev/null
 # snapshots (P / U lines) need the full state
 case " $ST " in *"/state_full.tl "*) SNAP=$S/node/snap.tl;; *) SNAP=$S/node/snap_stub.tl;; esac
+# the JSON-RPC (node/rpc*.tl; "H <port>" / "J <request>" lines): the
+# transaction objects and eth_call where their files exist, else placeholders
+RTX=$S/node/rpc_tx.tl; [ -f "$RTX" ] || RTX=$S/node/rpc_tx_stub.tl
+RCALL=$S/node/rpc_call.tl; [ -f "$RCALL" ] || RCALL=$S/node/rpc_call_stub.tl
+case " $ST " in *"/state_full.tl "*) RST=$S/node/rpc_state_full.tl;; *) RST=$S/node/rpc_state_sparse.tl;; esac
+RPC="$S/node/rpc_json.tl $S/node/rpc.tl $RST $RTX $RCALL $S/node/rpc_http.tl"
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
   $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl \
-  $S/node/follow.tl $SNAP $S/drivers/node_follow.tl -o "$OUTB" > /dev/null
+  $S/node/follow.tl $SNAP $RPC $S/drivers/node_follow.tl -o "$OUTB" > /dev/null
 echo "built $OUTB"

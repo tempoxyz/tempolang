@@ -1,0 +1,108 @@
+#!/bin/sh
+# JSON-RPC requests for checking the tl follower's RPC against a Rust node,
+# one per line, for blocks FIRST..LAST of the chain behind RPC (which must
+# still serve them): per block eth_getBlockByNumber (hashes and full txs),
+# eth_getBlockByHash, the tx and uncle counts, eth_getBlockReceipts and the
+# raw block and header; per tx eth_getTransactionByHash, both by-index
+# forms, eth_getTransactionReceipt and debug_getRawTransaction; eth_getLogs
+# over the range, per block hash, per emitting address and per first topic
+# (and both, and a null-topic wildcard); state at LAST (eth_getBalance,
+# eth_getCode, eth_getTransactionCount for every sender, recipient, log
+# address and created contract, eth_getStorageAt for every slot the blocks'
+# prestate traces show); chain id, blocks past LAST and unknown hashes
+# (null) and malformed params (errors).
+# usage: scripts/node-rpc/queries.sh <rpc url> <first> <last> > requests.jsonl
+# env: STATE (all: the state queries cover every block's accounts and slots;
+#      last: only the last block's, for a follower that keeps only the last
+#      block's prestate; none), SLOTS (max eth_getStorageAt requests, 400)
+set -eu
+RPC=$1; FIRST=$2; LAST=$3
+STATE=${STATE:-all}; SLOTS=${SLOTS:-400}
+H=$(mktemp -d); trap 'rm -rf "$H"' EXIT
+post() { # body-file -> response on stdout, retried
+  n=0
+  until curl -sf -m 120 -X POST -H 'content-type: application/json' --data @"$1" "$RPC" > "$H/resp" && jq -e 'type == "array"' "$H/resp" > /dev/null; do
+    n=$((n+1)); [ "$n" -lt 30 ] || { echo "queries: rpc failed" >&2; exit 1; }; sleep 2
+  done
+  cat "$H/resp"
+}
+# blocks (full txs) and receipts, 20 blocks per request
+: > "$H/blocks"; : > "$H/rcpts"; : > "$H/traces"
+b=$FIRST
+while [ "$b" -le "$LAST" ]; do
+  e=$((b + 19)); [ "$e" -le "$LAST" ] || e=$LAST
+  req="["; sep=""; k=$b
+  while [ "$k" -le "$e" ]; do
+    x=$(printf '0x%x' "$k")
+    req="$req$sep{\"jsonrpc\":\"2.0\",\"id\":$k,\"method\":\"eth_getBlockByNumber\",\"params\":[\"$x\",true]}"
+    sep=","; k=$((k + 1))
+  done
+  echo "$req]" > "$H/req"; post "$H/req" | jq -c 'sort_by(.id) | .[].result' >> "$H/blocks"
+  req="["; sep=""; k=$b
+  while [ "$k" -le "$e" ]; do
+    x=$(printf '0x%x' "$k")
+    req="$req$sep{\"jsonrpc\":\"2.0\",\"id\":$k,\"method\":\"eth_getBlockReceipts\",\"params\":[\"$x\"]}"
+    sep=","; k=$((k + 1))
+  done
+  echo "$req]" > "$H/req"; post "$H/req" | jq -c 'sort_by(.id) | .[].result' >> "$H/rcpts"
+  if [ "$STATE" = all ] || { [ "$STATE" = last ] && [ "$e" = "$LAST" ]; }; then
+    req="["; sep=""; k=$b; [ "$STATE" = all ] || k=$LAST
+    while [ "$k" -le "$e" ]; do
+      x=$(printf '0x%x' "$k")
+      req="$req$sep{\"jsonrpc\":\"2.0\",\"id\":$k,\"method\":\"debug_traceBlockByNumber\",\"params\":[\"$x\",{\"tracer\":\"prestateTracer\"}]}"
+      sep=","; k=$((k + 1))
+    done
+    echo "$req]" > "$H/req"; post "$H/req" | jq -c '.[].result // [] | .[] | .result // {}' >> "$H/traces"
+  fi
+  b=$((e + 1))
+done
+LASTX=$(printf '0x%x' "$LAST")
+jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/traces" \
+   --arg last "$LASTX" --arg state "$STATE" --argjson slots "$SLOTS" '
+  def q($m; $p): {jsonrpc: "2.0", method: $m, params: $p};
+  ($B | map(select(. != null))) as $bs
+  | ($R | map(select(. != null)) | add // []) as $rs
+  | [ q("eth_chainId"; []),
+      ($bs[] | . as $b
+        | q("eth_getBlockByNumber"; [$b.number, false]),
+          q("eth_getBlockByNumber"; [$b.number, true]),
+          q("eth_getBlockByHash"; [$b.hash, false]),
+          q("eth_getBlockByHash"; [$b.hash, true]),
+          q("eth_getBlockTransactionCountByNumber"; [$b.number]),
+          q("eth_getBlockTransactionCountByHash"; [$b.hash]),
+          q("eth_getUncleCountByBlockNumber"; [$b.number]),
+          q("eth_getUncleCountByBlockHash"; [$b.hash]),
+          q("eth_getBlockReceipts"; [$b.number]),
+          q("debug_getRawBlock"; [$b.number]),
+          q("debug_getRawHeader"; [$b.number]),
+          ($b.transactions[] | . as $t
+            | q("eth_getTransactionByHash"; [$t.hash]),
+              q("eth_getTransactionByBlockNumberAndIndex"; [$t.blockNumber, $t.transactionIndex]),
+              q("eth_getTransactionByBlockHashAndIndex"; [$t.blockHash, $t.transactionIndex]),
+              q("eth_getTransactionReceipt"; [$t.hash]),
+              q("debug_getRawTransaction"; [$t.hash])),
+          q("eth_getTransactionByBlockNumberAndIndex"; [$b.number, "0x\($b.transactions | length | tostring)"]),
+          q("eth_getLogs"; [{blockHash: $b.hash}])),
+      ($bs | first.number) as $f
+      | q("eth_getLogs"; [{fromBlock: $f, toBlock: $last}]),
+      ([$rs[].logs[].address] | unique | .[:24][] | q("eth_getLogs"; [{fromBlock: $f, toBlock: $last, address: .}])),
+      ([$rs[].logs[] | .topics[0] // empty] | unique | .[:24][] | q("eth_getLogs"; [{fromBlock: $f, toBlock: $last, topics: [.]}])),
+      ([$rs[].logs[] | select((.topics | length) > 1) | {a: .address, t0: .topics[0], t1: .topics[1]}] | unique | .[:24][]
+        | q("eth_getLogs"; [{fromBlock: $f, toBlock: $last, address: [.a], topics: [[.t0], .t1]}]),
+          q("eth_getLogs"; [{fromBlock: $f, toBlock: $last, topics: [null, .t1]}])),
+      (if $state == "none" then empty else
+        ((if $state == "all" then [$rs[] | .from, .to, .contractAddress, (.logs[].address)] else [] end) + [$T[] | keys[]]
+          | map(select(. != null) | ascii_downcase) | unique | .[:200][]
+          | q("eth_getBalance"; [., $last]), q("eth_getCode"; [., $last]), q("eth_getTransactionCount"; [., $last])),
+        ([$T[] | to_entries[] | .key as $a | (.value.storage // {}) | keys[] | [($a | ascii_downcase), .]] | unique | .[:$slots][]
+          | q("eth_getStorageAt"; [.[0], .[1], $last]))
+      end),
+      q("eth_getBlockByNumber"; ["0x\((($last | ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end))) + 1000) | tostring)", false]),
+      q("eth_getBlockByHash"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", false]),
+      q("eth_getTransactionByHash"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef"]),
+      q("eth_getTransactionReceipt"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef"]),
+      q("eth_getBlockByNumber"; ["0xzz", false]),
+      q("eth_getTransactionByHash"; ["0x12"]),
+      q("eth_getBalance"; ["0x12", $last])
+    ]
+  | to_entries[] | .value + {id: (.key + 1)}'

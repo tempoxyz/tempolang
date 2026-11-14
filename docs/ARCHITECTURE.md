@@ -691,6 +691,31 @@ forks, genesis ranges, an EIP-7702 block and TIP20ChannelReserve opens before
 T7, between T7 and T12 and from T12, and T13 blocks with witnesses that mix
 payment and non-payment txs (`presto_lanes_*`).
 
+The follower serves Ethereum JSON-RPC (`node/rpc.tl`, `rpc_json.tl`,
+`rpc_http.tl`). An `H <port>` line keeps every imported block in a 256 MiB
+ring (raw block, tx hashes, senders, fee payers, and the receipts and log
+lists the import computed, `import.tl` imp_keep) indexed by number, block
+hash and tx hash, and listens on 127.0.0.1:port (0: none); a `J <request>`
+line is answered on stdout as `rpc <response>` between the blk lines, and
+HTTP requests are served while the input is idle. It answers eth_chainId,
+eth_blockNumber, eth_getBlockBy{Number,Hash}, the tx and uncle counts,
+eth_getTransactionBy{Hash,BlockNumberAndIndex,BlockHashAndIndex},
+eth_getTransactionReceipt, eth_getBlockReceipts, eth_getLogs (address and
+topic filters, ranges, block hash), eth_getBalance (tempo's placeholder),
+eth_getCode, eth_getStorageAt, eth_getTransactionCount, eth_call and
+eth_estimateGas (`rpc_call.tl`), net_version, web3_sha3 and
+debug_getRaw{Block,Header,Transaction} with tempo's field names (Tempo
+header fields, consensusContext, timestampMillis, receipts' feeToken and
+feePayer). State answers come from the head's state only; the prestate
+build (`rpc_state_sparse.tl`) answers "state unavailable" for anything the
+last block did not touch rather than empty state. `scripts/node-rpc/`
+checks it call by call against a Rust node: `queries.sh` writes requests for
+a block range (every block, tx, receipt, log filter and touched account and
+slot), `record.sh` records a node's answers and `compare.sh` matches two
+nodes' answers per method (results exactly after jq -S, errors by code).
+`tests/node/rpc` replays recorded mainnet windows offline and pins the
+per-method counts.
+
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
 T5 and v3 (32 trailing calldata bytes allowed on static payment calls) from

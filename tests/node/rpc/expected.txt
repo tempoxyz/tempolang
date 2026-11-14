@@ -1,0 +1,22 @@
+presto_40m: summary blocks=40 first=40000000 last=40000039 hash_ok=40 linked=39 executed=40 exec_with_txs=14 gas_ok=40 rcpt_ok=40 bloom_ok=40 state_ok=0 all_ok=40 reorgs=0 gaps=0 txs_total=25 fin_ok=0 fin_bad=0 fin_na=40 fin_desc=0 fin_pend=0 pay=24 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0
+presto_40m: debug_getRawBlock 40/40
+presto_40m: debug_getRawHeader 40/40
+presto_40m: debug_getRawTransaction 25/25
+presto_40m: eth_chainId 1/1
+presto_40m: eth_getBalance 5/5
+presto_40m: eth_getBlockByHash 67/81
+presto_40m: eth_getBlockByNumber 68/82
+presto_40m: eth_getBlockReceipts 40/40
+presto_40m: eth_getBlockTransactionCountByHash 40/40
+presto_40m: eth_getBlockTransactionCountByNumber 40/40
+presto_40m: eth_getCode 4/4
+presto_40m: eth_getLogs 98/98
+presto_40m: eth_getStorageAt 16/16
+presto_40m: eth_getTransactionByBlockHashAndIndex 0/25
+presto_40m: eth_getTransactionByBlockNumberAndIndex 40/65
+presto_40m: eth_getTransactionByHash 2/27
+presto_40m: eth_getTransactionCount 4/4
+presto_40m: eth_getTransactionReceipt 26/26
+presto_40m: eth_getUncleCountByBlockHash 40/40
+presto_40m: eth_getUncleCountByBlockNumber 40/40
+presto_40m: rpc parity 636/739

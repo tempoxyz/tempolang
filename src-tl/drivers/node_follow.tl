@@ -896,6 +896,7 @@ fn main() -> u64 {
     let num = 0;
     let nt = 0;
     while 1 fuel 1000000000 {
+        rh_wait();
         if fol_line() == 0 {
             break;
         }
@@ -991,6 +992,7 @@ fn main() -> u64 {
                 prestate_reset();
             }
             do_block(num, n);
+            rpc_after_block(raw, n);
             flush();
         } else if tag == 'P' {
             // P <every> <path>: write snapshots (node/snap.tl) to path after
@@ -1032,6 +1034,16 @@ fn main() -> u64 {
             // (exec's na_committee, from if_epoch_len)
             imp_epoch_len = epoch_len;
             if_epoch_len = epoch_len;
+        } else if tag == 'H' {
+            // H <port>: keep every block for the JSON-RPC (node/rpc.tl) and
+            // listen on 127.0.0.1:port (0: no listener, J lines only)
+            if rh_listen(get_dec()) != 0 {
+                exit(42);
+            }
+        } else if tag == 'J' {
+            // J <one-line JSON-RPC request or batch>: answered on stdout
+            // as "rpc <response>" between the blk lines
+            rpc_line();
         } else if tag == '#' {
             skip_line();
         } else {
