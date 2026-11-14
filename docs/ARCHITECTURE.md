@@ -110,7 +110,19 @@ keeps its name private to its file. Intrinsic names (the syscalls, the arena,
 `mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, ...) are
 reserved. An argument naming a global array or struct passes its address.
 tl0c keeps each function's nine hottest locals in registers (rbx, r12-r15,
-r8-r11), weighted by loop depth, and the adc/sbb carry in r11.
+r8-r11), weighted by loop depth (a loop's condition and fuel counter count
+as inside it), and the adc/sbb carry in r11. It inlines small functions
+(`src-tl/tl0c/gen.tl`, inlining): a body of at most 24 tokens, or 64 at a
+call inside a loop (calls it inlines included), is compiled again at the
+call site when it comes earlier in the source than the caller, so it was
+already compiled on its own and inlining cannot recurse. Arguments run once
+each, in order, into fresh slots (a lone local for a parameter the body never
+assigns is used as it is), the body sees only its own locals and the bounds
+it learns end with it, and the call's depth guard stays: depth + inline
+level is checked before the body, and a real call inside it raises the
+counter by the level, so every trap fires where it did. `tests/tl0/inline*.tl`
+pin argument order, traps inside inlined bodies, nested inlining and the
+depth limit.
 
 #### tl0 safety: past bug classes as compile errors
 
