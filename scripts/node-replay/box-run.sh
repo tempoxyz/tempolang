@@ -19,7 +19,8 @@
 # behind the block's timestamp (lag_ms), and a summary every 100.
 # The follower's log is $D/A.log (its last line "exit=<status> <time>"). Every
 # snapshot written is copied to $D/snaps/snap-<block>.bin, the newest KEEP.
-# env: D (default /data), START, RPC, LIVE_RPC, FOLLOW (default 1),
+# env: D (default /data), NET (run.sh's; moderato: its public RPC is
+#      https://rpc.moderato.tempo.xyz), START, RPC, LIVE_RPC, FOLLOW (default 1),
 #      SENDERS (default 4), JOBS, REQ, SNAP_EVERY (default 250000), EVERY
 #      (default 100000), KEEP (default 4), LIVE_GAP, BATCH (fetch-live.sh)
 # helpers (no network; tests/node/replaybox):
@@ -39,7 +40,7 @@ keep) keep "$2" "$3" "$4"; exit 0 ;;
 esac
 LAST=${1:-head}
 D=${D:-/data}; START=${START:-resume}; FOLLOW=${FOLLOW:-1}; KEEP=${KEEP:-4}
-PUB=https://rpc.tempo.xyz
+PUB=https://rpc.tempo.xyz; [ "${NET:-presto}" = presto ] || PUB=https://rpc.$NET.tempo.xyz
 rpc() { curl -s -m 30 -X POST -H 'content-type: application/json' --data "$2" "$1"; }
 if [ -z "${RPC:-}" ]; then
   if [ -e "$D/node.log" ]; then

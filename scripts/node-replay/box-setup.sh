@@ -9,7 +9,7 @@
 # 2. Builds with the seed (tests/crypto/tlc.sh): drivers/node_follow.tl with
 #    the full state ($D/bin/node_follow), drivers/node_senders.tl
 #    ($D/bin/node_senders) and drivers/node_snapconv.tl ($D/bin/node_snapconv).
-# 3. NODE=1: downloads tempo's newest mainnet snapshot with every block's
+# 3. NODE=1: downloads tempo's newest snapshot of NET's chain with every block's
 #    transactions into $D/tempo (tempo download --with-txs; about 5 minutes
 #    on a box) and starts tempo node --follow on it, serving eth and debug
 #    (debug_getRawBlock) on 127.0.0.1:8545: the replay's block source, with
@@ -17,9 +17,11 @@
 #    $D/node.log; $D/download.log times the download.
 # Then scripts/node-replay/box-run.sh replays or follows.
 # env: D (default /data), TEMPO_VERSION (default 1.18.3), NODE (default 0),
-#      SUDO (default sudo when not root)
+#      SUDO (default sudo when not root), NET (presto, default: tempo
+#      mainnet; moderato: the moderato testnet's release and snapshot)
 set -eu
-D=${D:-/data}; TV=${TEMPO_VERSION:-1.18.3}; NODE=${NODE:-0}
+D=${D:-/data}; TV=${TEMPO_VERSION:-1.18.3}; NODE=${NODE:-0}; NET=${NET:-presto}
+CHAIN=mainnet; [ "$NET" = presto ] || CHAIN=$NET
 if [ -z "${SUDO+x}" ]; then SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo; fi
 [ -d "$D" ] || $SUDO mkdir -p "$D"
 [ -w "$D" ] || $SUDO chown "$(id -u):$(id -g)" "$D"
@@ -39,14 +41,14 @@ echo "built $D/bin/node_follow $D/bin/node_senders $D/bin/node_snapconv"
 [ "$NODE" = 1 ] || exit 0
 mkdir -p "$D/tempo"
 echo "download-start $(date +%s)" >> "$D/download.log"
-"$D/tempo-bin" download --chain mainnet --datadir "$D/tempo" -y --with-txs >> "$D/download.log" 2>&1
+"$D/tempo-bin" download --chain "$CHAIN" --datadir "$D/tempo" -y --with-txs >> "$D/download.log" 2>&1
 # then the default components into the same datadir: without their recent
 # changesets tempo node finds the static files inconsistent and stops (an
 # unwind to block 0); this download adds them and then exits 1 on files the
 # first one wrote (os error 17), which is expected
-"$D/tempo-bin" download --chain mainnet --datadir "$D/tempo" -y >> "$D/download.log" 2>&1 || :
+"$D/tempo-bin" download --chain "$CHAIN" --datadir "$D/tempo" -y >> "$D/download.log" 2>&1 || :
 echo "download-done $(date +%s)" >> "$D/download.log"
-nohup "$D/tempo-bin" node --chain mainnet --datadir "$D/tempo" --follow --http --http.addr 127.0.0.1 --http.port 8545 \
+nohup "$D/tempo-bin" node --chain "$CHAIN" --datadir "$D/tempo" --follow --http --http.addr 127.0.0.1 --http.port 8545 \
   --http.api debug,eth --disable-discovery --max-outbound-peers 0 --max-inbound-peers 0 \
   --rpc.max-response-size 1000 --rpc.max-connections 2000 > "$D/node.log" 2>&1 &
 echo "tempo node started (pid $!), serving 127.0.0.1:8545"
