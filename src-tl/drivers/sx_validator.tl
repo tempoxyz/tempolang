@@ -1,7 +1,7 @@
 // A voting Simplex validator over src-tl/net: joins a Tempo validator set
 // under one committee member's keys and votes with its BLS share.
 //
-//   sx_validator PORT SK SHARE GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS]]]]]]
+//   sx_validator PORT SK SHARE GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS [DROP1 [DROP1K]]]]]]]]
 //
 // PORT is the member's registered consensus address (the others dial it),
 // SK its ed25519 secret (hex), SHARE its signing.share file ("0x" index
@@ -54,7 +54,12 @@
 // while we were down, or before we joined) are backfilled in the
 // background with Finalized{h} requests, whose finalizations are
 // BLS-checked against the identity before they are stored. DROP3 = 1
-// ignores channel 3 (every block then comes through fetching).
+// ignores channel 3 (every block then comes through fetching). DROP1, a
+// mask of participant indices (bit i for participant i), is a fault for live
+// tests: the channel-1 certificates of the kinds in DROP1K (bit 0
+// notarization, 1 nullification, 2 finalization; default 5) are not sent
+// to those members, so a member that hears no other peer has to fetch them
+// over channel 2 (counted as "ch1 drop").
 //
 // Epochs (consensus/epoch.tl, consensus/dkg.tl): Tempo runs one Simplex
 // instance per epoch of genesis config.epochLength blocks. Each block that
@@ -119,7 +124,7 @@ var vd_ident: u64;
 var vd_faulty: [u64; 16];
 var vd_epoch: u64;
 
-var vd_m_use: [u8; 128] = "usage: sx_validator PORT SK SHARE GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS]]]]]]";
+var vd_m_use: [u8; 128] = "usage: sx_validator PORT SK SHARE GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS [DROP1 [DROP1K]]]]]]]]";
 var vd_m_fetch: [u8; 64] = " fetch req/resp/err/tmo/bad/got/late/wantv ";
 var vd_m_serve: [u8; 32] = " serve in/ok/err ";
 var vd_m_sr: [u8; 64] = " sxres req/resp/err/tmo/bad/got/unres/fed/want ";
@@ -128,6 +133,10 @@ var vd_fetch: u64;
 const VD_FETCH_CERT = 1000;
 var vd_wantv: u64;
 var vd_drop3: u64;
+var vd_drop1: u64;
+var vd_drop1k: u64;
+var vd_drop1n: u64;
+var vd_m_d1: [u8; 16] = " ch1 drop ";
 var vd_sent: [u64; 3];
 var vd_vin: u64;
 var vd_bls_ok: u64;
@@ -183,6 +192,12 @@ var vd_jpath: u64;
 var vd_dpath: u64;
 var vd_epath: u64;
 var vd_chase_on: u64;
+var vd_sy_later: u64;        // a later epoch the node catches up to over the window
+var vd_bdd: u64;             // 32: a boundary the node committed
+var vd_bdx: u64;             // its extra data (VD_OCAP)
+var vd_bd_node: u64;         // epochs entered from the node's boundaries
+var vd_logs_node: u64;       // dealer logs taken from the node's blocks
+var vd_m_later: [u8; 64] = "sx_validator: behind; catching up over the window from epoch ";
 var vd_chase: u64;
 var vd_epochs: u64;
 var vd_eother: u64;
@@ -905,32 +920,51 @@ fn vd_on_bf(now: u64, m: u64) -> u64 {
 
 // Catch-up (rv_sy_*): while the node is behind (node_sync: the next height
 // it applies, 0 when not), Finalized{h} answers are taken in height order,
-// a run of up to VD_SY_BATCH held heights that link up at a time: their
-// finalizations (each naming its block) BLS-checked against the identity
-// as one batch (cwv_batch_*; one by one when the batch fails, up to the
-// first bad one), then each block fed as a fetched one and committed
-// (node_sync_commit, 1 when it became the tip, or the tip is already past
-// its height).
+// a run of up to VD_SY_BATCH held heights that link up by hash from the
+// tip at a time. The run's top finalization alone is BLS-checked: it
+// finalizes the blocks below it, which its block commits to by hash
+// (docs/ARCHITECTURE.md, catch-up). Their own finalizations (each naming
+// its block) are kept unchecked (rv_sy_done_anc) and checked later as one
+// batch (vd_dv_tick) before the store serves them. When the top one fails,
+// the whole run's are checked as one batch (cwv_batch_*; one by one when
+// the batch fails, up to the first bad one). Then each block is fed as a
+// fetched one and committed (node_sync_commit, 1 when it became the tip,
+// or the tip is already past its height).
 const VD_SY_BATCH = 32;
 var vd_sytip: u64;
 var vd_sybuf: u64;
 var vd_sylen: [u64; VD_SY_BATCH];
 var vd_sync_ok: u64;
 var vd_sync_batches: u64;
+var vd_sync_top: u64;
+var vd_dv_ok: u64;
+var vd_dv_bad: u64;
+var vd_dv_last: u64;
 fn vd_sync(now: u64) -> u64 {
     if vd_sytip == 0 {
         vd_sytip = arena_alloc(32);
         vd_sybuf = arena_alloc(256 * VD_SY_BATCH);
     }
+    if vd_sy_later != 0 && vd_sy_later <= vd_epoch {
+        vd_sy_later = 0;
+        node_sync_later(vd_epoch, 0, now);
+    }
     rv_sy_set(node_sync(vd_sytip, now), vd_sytip);
     rv_sy_tick(now);
     let k = rv_sy_run(now, VD_SY_BATCH);
     if k == 0 {
+        // checks deferred finalizations while nothing is ready: a full
+        // batch while catching up, a few at a time while voting
+        if rv_sy_on == 1 {
+            vd_dv_tick(VD_SY_BATCH);
+        } else if now >= vd_dv_last + 200 {
+            vd_dv_last = now;
+            vd_dv_tick(4);
+        }
         return 0;
     }
     let h0 = rv_sy_base;
-    // the finalizations, tagged, checked as one batch
-    cwv_batch_reset();
+    // the finalizations, tagged; each names its block
     let good = 1;
     let i = 0;
     while i < k fuel VD_SY_BATCH {
@@ -943,29 +977,54 @@ fn vd_sync(now: u64) -> u64 {
         }
         store8(c, CW_FINALIZE);
         sx_copy(c + 1, rv_sy_c, rv_sy_cl);
-        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_batch_add() != 1 {
+        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 {
             good = 0;
         }
         i = i + 1;
     }
+    if k == 0 {
+        rv_sy_done(0, now);
+        return 0;
+    }
     vd_sync_batches = vd_sync_batches + 1;
     let ok = 0;
-    if good == 1 && k > 0 && cwv_batch_check(vd_ident) == 1 {
-        ok = k;
-    } else {
-        // one by one, up to the first bad one
-        while ok < k fuel VD_SY_BATCH {
-            rv_sy_pick_at(ok);
-            let c = vd_sybuf + 256 * ok;
-            if cw_decode_cert(c, vd_sylen[ok]) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(vd_ident) != 1 {
-                break;
-            }
-            ok = ok + 1;
+    let top = 0;
+    if good == 1 {
+        rv_sy_pick_at(k - 1);
+        if cw_decode_cert(vd_sybuf + 256 * (k - 1), vd_sylen[k - 1]) == 1 && cwv_cert(vd_ident) == 1 {
+            ok = k;
+            top = 1;
+            vd_sync_top = vd_sync_top + 1;
         }
-        if ok == 0 {
-            vd_cert_bad = vd_cert_bad + 1;
-            rv_sy_done(0, now);
-            return 0;
+    }
+    if ok == 0 {
+        cwv_batch_reset();
+        i = 0;
+        while i < k && good == 1 fuel VD_SY_BATCH {
+            rv_sy_pick_at(i);
+            cw_decode_cert(vd_sybuf + 256 * i, vd_sylen[i]);
+            if cwv_batch_add() != 1 {
+                good = 0;
+            }
+            i = i + 1;
+        }
+        if good == 1 && cwv_batch_check(vd_ident) == 1 {
+            ok = k;
+        } else {
+            // one by one, up to the first bad one
+            while ok < k fuel VD_SY_BATCH {
+                rv_sy_pick_at(ok);
+                let c = vd_sybuf + 256 * ok;
+                if cw_decode_cert(c, vd_sylen[ok]) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(vd_ident) != 1 {
+                    break;
+                }
+                ok = ok + 1;
+            }
+            if ok == 0 {
+                vd_cert_bad = vd_cert_bad + 1;
+                rv_sy_done(0, now);
+                return 0;
+            }
         }
     }
     i = 0;
@@ -979,15 +1038,85 @@ fn vd_sync(now: u64) -> u64 {
         let ep = cw_epoch;
         let v = cw_view;
         vd_on_block(now, rv_sy_b, rv_sy_bl);
-        if node_sync_commit(rv_sy_d, rv_sy_base, ep, v, c, vd_sylen[i]) == 0 {
+        // below a checked top: committed without its certificate, which
+        // is checked later
+        let cl = vd_sylen[i];
+        if top == 1 && i + 1 < ok {
+            cl = 0;
+        }
+        if node_sync_commit(rv_sy_d, rv_sy_base, ep, v, c, cl) == 0 {
             rv_sy_done(0, now);
             return i;
         }
-        rv_sy_done(1, now);
+        if cl == 0 {
+            rv_sy_done_anc(now);
+        } else {
+            rv_sy_done(1, now);
+        }
         vd_sync_ok = vd_sync_ok + 1;
         i = i + 1;
     }
     return ok;
+}
+
+// Up to max deferred finalizations (rv_dv_*), oldest first, BLS-checked
+// as one batch (one by one when it fails) and stored with their blocks;
+// a bad one is dropped (the store keeps its block as an ancestor).
+fn vd_dv_tick(max: u64) -> u64 {
+    let n = rv_dv_count();
+    if n == 0 {
+        return 0;
+    }
+    if n > max {
+        n = max;
+    }
+    if n > VD_SY_BATCH {
+        n = VD_SY_BATCH;
+    }
+    cwv_batch_reset();
+    let good = 1;
+    let i = 0;
+    while i < n fuel VD_SY_BATCH {
+        let d = rv_dv_at(i);
+        let c = vd_sybuf + 256 * i;
+        vd_sylen[i] = 0;
+        if d != 0 && rv_dv_ccl + 1 <= 256 {
+            store8(c, CW_FINALIZE);
+            sx_copy(c + 1, rv_dv_c, rv_dv_ccl);
+            vd_sylen[i] = rv_dv_ccl + 1;
+        }
+        if vd_sylen[i] == 0 {
+            good = 0;
+        } else if cw_decode_cert(c, vd_sylen[i]) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, d, 32) == 0 || cwv_batch_add() != 1 {
+            good = 0;
+        }
+        i = i + 1;
+    }
+    let all = 0;
+    if good == 1 && cwv_batch_check(vd_ident) == 1 {
+        all = 1;
+    }
+    i = 0;
+    while i < n fuel VD_SY_BATCH {
+        let ok = all;
+        if all == 0 {
+            let d = rv_dv_at(i);
+            let c = vd_sybuf + 256 * i;
+            if vd_sylen[i] != 0 {
+                if cw_decode_cert(c, vd_sylen[i]) == 1 && cw_kind == CW_FINALIZE && ns_eq(cw_payload, d, 32) == 1 && cwv_cert(vd_ident) == 1 {
+                    ok = 1;
+                }
+            }
+        }
+        if ok == 1 && rv_dv_store(i) == 1 {
+            vd_dv_ok = vd_dv_ok + 1;
+        } else if ok == 0 {
+            vd_dv_bad = vd_dv_bad + 1;
+        }
+        i = i + 1;
+    }
+    rv_dv_pop(n);
+    return n;
 }
 
 fn vd_on_cert(now: u64) -> u64 {
@@ -1056,7 +1185,12 @@ fn vd_on_cert(now: u64) -> u64 {
 
 // Certificates we assembled (consensus/certs.tl) or forward, on channel 1.
 fn cert_send(buf: u64, len: u64) -> u64 {
-    np_bcast(1, vd_epoch, buf, len);
+    let skip = 0;
+    if vd_drop1 != 0 && ((vd_drop1k >> load8(buf)) & 1) == 1 {
+        skip = vd_drop1;
+        vd_drop1n = vd_drop1n + 1;
+    }
+    np_bcast_skip(1, vd_epoch, buf, len, skip);
     rv_cert(buf, len);
     sq_cert(buf, len);
     return 0;
@@ -1246,6 +1380,10 @@ fn vd_cert_later(now: u64) -> u64 {
     if cw_epoch <= vd_epoch || ep_len == 0 || cw_kind == CW_NULLIFY {
         return 0;
     }
+    // already catching up over the window to this epoch or a later one
+    if vd_sy_later >= cw_epoch && node_sync_later(vd_epoch, vd_sy_later, now) == 1 {
+        return 0;
+    }
     if vd_chase_on == 1 || vd_cand_auth != U64_ALL {
         return 0;
     }
@@ -1253,6 +1391,21 @@ fn vd_cert_later(now: u64) -> u64 {
         vd_cert_bad = vd_cert_bad + 1;
         return 0;
     }
+    // the node catches up from its tip over the Finalized window, across
+    // the boundaries; the voter follows it (vd_epoch_tick)
+    if node_sync_later(vd_epoch, cw_epoch, now) == 1 {
+        if vd_sy_later == 0 {
+            na_eputs(bufaddr(vd_m_later));
+            na_enum(vd_epoch);
+            na_eput(32);
+            na_enum(cw_epoch);
+            na_eput(10);
+            na_eflush();
+        }
+        vd_sy_later = cw_epoch;
+        return 0;
+    }
+    vd_sy_later = 0;
     vd_chase_on = 1;
     vd_chase_ep = cw_epoch;
     ep_cpy(vd_chase, cw_payload, 32);
@@ -1307,6 +1460,9 @@ fn vd_rescan_logs(epoch: u64) -> u64 {
         }
         s = s + 1;
     }
+    // and the logs of the blocks the node committed (it may be epochs
+    // ahead: a restart, a catch-up)
+    vd_logs_node = vd_logs_node + node_logs(epoch);
     return 0;
 }
 
@@ -1409,6 +1565,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_track(ep_o_players, ep_o_nplayers);
     vd_track(ep_o_next, ep_o_nnext);
     vd_epoch = epoch;
+    node_floor(epoch);
     ep_cpy(vd_bound, bound, 32);
     vd_poly = ep_o_coef;
     vd_t = ep_o_t;
@@ -1712,6 +1869,18 @@ fn vd_epoch_tick(now: u64) -> u64 {
     if c == U64_ALL {
         c = vd_cand_auth;
     }
+    // a boundary the node committed (finalized, or from the operator's
+    // RPC at start): no walk back needed
+    if c == U64_ALL && vd_bdx != 0 {
+        let xn = node_boundary(vd_epoch, vd_bdd, vd_bdx, VD_OCAP);
+        if xn > 0 {
+            vd_cand_add(vd_bdd, vd_bdx, xn);
+            c = vd_cand_find(vd_bdd);
+            if c != U64_ALL {
+                vd_bd_node = vd_bd_node + 1;
+            }
+        }
+    }
     if c != U64_ALL {
         vd_transition(now, c);
         return 1;
@@ -1824,6 +1993,10 @@ fn vd_stats() -> u64 {
     na_enum(sq_served);
     na_eput(47);
     na_enum(sq_serr);
+    if vd_drop1 != 0 {
+        na_eputs(bufaddr(vd_m_d1));
+        na_enum(vd_drop1n);
+    }
     rv_stats();
     na_eputs(bufaddr(vd_m_epn));
     na_enum(vd_epoch);
@@ -1882,6 +2055,13 @@ fn main() -> u64 {
     if argc() > 10 {
         vd_fetch = na_num(10);
     }
+    vd_drop1k = 5;
+    if argc() > 11 {
+        vd_drop1 = na_num(11);
+    }
+    if argc() > 12 {
+        vd_drop1k = na_num(12);
+    }
     // genesis: epoch 0's outcome (polynomial and players) and the epoch length
     vd_cur = arena_alloc(VD_OCAP);
     vd_nxt = arena_alloc(VD_OCAP);
@@ -1893,6 +2073,8 @@ fn main() -> u64 {
     vd_bound = arena_alloc(32);
     vd_lastfd = arena_alloc(32);
     vd_chase = arena_alloc(32);
+    vd_bdd = arena_alloc(32);
+    vd_bdx = arena_alloc(VD_OCAP);
     vd_mk = arena_alloc(96);
     vd_share = arena_alloc(32);
     vd_spk = arena_alloc(96 * 16);
@@ -2016,8 +2198,6 @@ fn main() -> u64 {
     dk_init(sk, vd_mypk);
     // the epoch to start in: the state file's, else epoch 0 from genesis
     let gen = arena_alloc(32);
-    node_start(gen);
-    let now = sk_now_ms();
     if jpath != 0 {
         vd_jpath = jpath;
         vd_epath = ep_path(jpath, bufaddr(vd_t_ep), 0);
@@ -2026,7 +2206,13 @@ fn main() -> u64 {
         vd_dpath = ep_path(jpath, bufaddr(vd_t_dkg), 0);
         store8(vd_dpath + ep_strlen(vd_dpath) - 1, 0);
         vd_dbuf = arena_alloc(VD_DCAP);
+        // the node keeps the dealer logs from the epoch we resume in
+        if ep_load(vd_epath) == 1 {
+            node_floor(ep_s_epoch);
+        }
     }
+    node_start(gen);
+    let now = sk_now_ms();
     if vd_epath != 0 && ep_load(vd_epath) == 1 && ep_s_epoch > 0 && ep_s_outn <= VD_OCAP {
         ep_cpy(vd_cur, ep_s_out, ep_s_outn);
         vd_curn = ep_s_outn;

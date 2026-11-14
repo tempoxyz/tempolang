@@ -15,8 +15,10 @@
 #          TL_VAL=stub scripts/mixnet/tl-validator.sh (votes on headers only);
 #          follower: scripts/mixnet/tl-follow.sh (full state from genesis,
 #          every state root checked)
-#   tlfull validator only: the full-state validator whatever TL_VAL says,
-#          with TL_VERBOSE its VERBOSE (default 2: epoch and DKG lines)
+#   tlfull validator only: scripts/node-devnet/tl-validator-full.sh (the
+#          full-state validator: executes, proposes; needs a tempo
+#          validator in an earlier slot for its catch-up RPC; TL_VERBOSE
+#          its VERBOSE, default 2)
 #   zempo  scripts/mixnet/zempo-node.sh validator|follower (ZEMPO_BIN,
 #          ZEMPO_DEV_BIN)
 # Ports: a slot's own (p consensus, p+1 execution p2p, p+2 metrics, p+3

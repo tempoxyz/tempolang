@@ -61,6 +61,7 @@ var vg_ver_bad: u64;
 var vg_ver_pend: u64;
 var vg_prop_ok: u64;
 var vg_prop_fail: u64;
+var vg_n_fed: u64;          // round logs fed from committed blocks
 var vg_fin_ok: u64;
 var vg_fin_pend: u64;
 var vg_fin_bad: u64;
@@ -136,6 +137,10 @@ fn vg_stats(force: u64) -> u64 {
 // Asks the resolver for digest d or the first missing block on its way
 // back to the tip; 1 when something was asked for.
 fn vg_want_missing(d: u64, at: u64) -> u64 {
+    // the window brings the blocks above the tip in height order
+    if vg_sy_run == 1 {
+        return 0;
+    }
     let s = vt_find(d);
     if s == VT_NONE {
         if vg_inrun == 1 {
@@ -616,16 +621,24 @@ fn vg_height(d: u64) -> u64 {
 
 // A committed block's extra data: kept for the outcome; our own log of the
 // round seen on chain.
-fn vg_keep_block(b: u64, n: u64) -> u64 {
+fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
     if ep_len == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 {
         return 0;
     }
     let h = ep_h_num;
     if h == ep_last(ep_of(h)) {
+        vg_bd_keep(ep_of(h), d, ep_h_x, ep_h_xn);
         return 0;
     }
     vg_ep_init();
     vg_n_kept = vg_n_kept + oc_keep(h, ep_h_x, ep_h_xn);
+    // a log of the round the voter runs, committed after it entered the
+    // epoch (the node commits catch-up blocks itself, not through the
+    // voter's block path): the round needs it now (a reveal for a round we
+    // missed); node_logs only feeds what was held at entry
+    if dk_on == 1 && ep_of(h) == dk_epoch {
+        vg_n_fed = vg_n_fed + dk_on_log(ep_h_x, ep_h_xn);
+    }
     if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_h_x, vd_mypk, 32) == 1 {
         vg_mylog_fin = dk_epoch + 1;
     }
@@ -653,7 +666,7 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
     i = 0;
     while i < n fuel VT_DEPTH {
         if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
-            vg_keep_block(vt_raw[vg_cs[i]], vt_len[vg_cs[i]]);
+            vg_keep_block(vt_raw[vg_cs[i]], vt_len[vg_cs[i]], vt_dig + 32 * vg_cs[i]);
         }
         i = i + 1;
     }
@@ -794,6 +807,84 @@ fn vg_check_boundary(parent: u64, digest: u64) -> u64 {
 
 
 
+// --- epochs the node is ahead of the voter in -----------------------------------
+//
+// A node that commits blocks the voter has not finalized (the operator's
+// RPC at start, a restart several epochs behind, the catch-up window)
+// keeps what the voter needs to follow it epoch by epoch without walking
+// back over the network: each committed boundary block (the epoch's last
+// height: its digest and extra data, the next epoch's outcome; VG_NBD
+// epochs) and every dealer log (oc_keep, not dropped for epochs at or
+// above the voter's, node_floor).
+//   node_floor(e)                 the voter's epoch: logs of e and above
+//                                 are kept
+//   node_logs(e) -> k             every kept dealer log of epoch e fed to
+//                                 the DKG round (dk_on_log)
+//   node_boundary(e, d, x, cap)   the committed boundary of epoch e: its
+//                                 digest into d, its extra data into x;
+//                                 the extra data's length, 0 when none
+const VG_NBD = 1024;
+const VG_BDCAP = 16384;
+var vg_bd_ep: [u64; VG_NBD];
+var vg_bd_n: [u64; VG_NBD];
+var vg_bd_p: [u64; VG_NBD];     // each one's own allocation, vg_bd_c bytes
+var vg_bd_c: [u64; VG_NBD];
+var vg_bd_dig: u64;
+var vg_n_bd: u64;
+
+fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
+    if xn == 0 || xn > VG_BDCAP {
+        return 0;
+    }
+    if vg_bd_dig == 0 {
+        vg_bd_dig = arena_alloc(32 * VG_NBD);
+    }
+    let i = e % VG_NBD;
+    if vg_bd_c[i] < xn {
+        let c = (xn + 2047) & 0xfffffffffffff800;
+        vg_bd_p[i] = arena_alloc(c);
+        vg_bd_c[i] = c;
+    }
+    mem_copy(vg_bd_dig + 32 * i, d, 32);
+    mem_copy(vg_bd_p[i], x, xn);
+    vg_bd_ep[i] = e;
+    vg_bd_n[i] = xn;
+    vg_n_bd = vg_n_bd + 1;
+    return 1;
+}
+
+fn node_floor(e: u64) -> u64 {
+    oc_floor = e;
+    return 0;
+}
+
+fn node_logs(e: u64) -> u64 {
+    if ep_len == 0 {
+        return 0;
+    }
+    oc_init();
+    let k = 0;
+    let i = 0;
+    while i < OC_NK fuel OC_NK {
+        let h = oc_kh[i];
+        if oc_kn[i] != 0 && ep_of(h) == e && h < ep_last(e) {
+            k = k + dk_on_log(oc_kp[i], oc_kn[i]);
+        }
+        i = i + 1;
+    }
+    return k;
+}
+
+fn node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 {
+    let i = e % VG_NBD;
+    if vg_bd_n[i] == 0 || vg_bd_ep[i] != e || vg_bd_n[i] > cap {
+        return 0;
+    }
+    mem_copy(d, vg_bd_dig + 32 * i, 32);
+    mem_copy(x, vg_bd_p[i], vg_bd_n[i]);
+    return vg_bd_n[i];
+}
+
 // --- catch-up (sx_validator's vd_sync over the resolver's rv_sy_*) ---------
 //
 // node_sync: the next height to fetch with its finalization (Finalized{h}),
@@ -803,23 +894,65 @@ fn vg_check_boundary(parent: u64, digest: u64) -> u64 {
 // certificate was checked by the driver): 1 when it is the tip, or the tip
 // is already past its height.
 const VG_SY_WAIT = 500;
+const VG_SY_STALL = 10000;
 var vg_sy_since: u64;
 var vg_synced: u64;
+var vg_sy_run: u64;          // the window runs: no walks back by digest
+var vg_sy_later: u64;        // a later epoch's finalization was seen
+var vg_sy_lat_t: u64;
+var vg_sy_lat_h: u64;
 
 fn node_sync(tip: u64, now: u64) -> u64 {
-    if vg_inrun == 0 || vt_have_tip == 0 || vg_pfin_on == 0 {
+    vg_sy_run = 0;
+    if vg_inrun == 0 || vt_have_tip == 0 || (vg_pfin_on == 0 && vg_sy_later == 0) {
         vg_sy_since = 0;
         return 0;
     }
     if vg_sy_since == 0 {
         vg_sy_since = now;
     }
-    let ph = vg_height(vg_pfin);
-    if now < vg_sy_since + VG_SY_WAIT && (ph == U64_ALL || ph <= vt_tip_num + 2) {
-        return 0;
+    if vg_sy_later == 0 {
+        let ph = vg_height(vg_pfin);
+        if now < vg_sy_since + VG_SY_WAIT && (ph == U64_ALL || ph <= vt_tip_num + 2) {
+            return 0;
+        }
     }
+    vg_sy_run = 1;
     mem_copy(tip, vt_tip, 32);
     return vt_tip_num + 1;
+}
+
+// The voter (in epoch vep) verified a finalization of epoch later > vep:
+// 1 when the node catches up over the window from its tip, the voter
+// following it across the boundaries it commits (node_boundary); 0 when
+// the voter should walk back instead: no tip, the boundary of vep already
+// behind the tip but not kept, or VG_SY_STALL ms without the tip moving.
+// later 0: the voter reached the network's epoch.
+fn node_sync_later(vep: u64, later: u64, now: u64) -> u64 {
+    if later == 0 {
+        vg_sy_later = 0;
+        return 0;
+    }
+    if vg_inrun == 0 || vt_have_tip == 0 || ep_len == 0 {
+        vg_sy_later = 0;
+        return 0;
+    }
+    let i = vep % VG_NBD;
+    if vt_tip_num >= ep_last(vep) && (vg_bd_n[i] == 0 || vg_bd_ep[i] != vep) {
+        vg_sy_later = 0;
+        return 0;
+    }
+    if vg_sy_later == 0 || vt_tip_num > vg_sy_lat_h {
+        vg_sy_later = 1;
+        vg_sy_lat_t = now;
+        vg_sy_lat_h = vt_tip_num;
+        return 1;
+    }
+    if now > vg_sy_lat_t + VG_SY_STALL {
+        vg_sy_later = 0;
+        return 0;
+    }
+    return 1;
 }
 
 fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {

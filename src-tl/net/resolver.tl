@@ -1758,3 +1758,105 @@ fn rv_sy_done(ok: u64, now: u64) -> u64 {
     return 1;
 }
 
+
+// --- deferred finalizations --------------------------------------------------------
+
+// rv_sy_done_anc(now) applies the block at base as rv_sy_done(1) does but
+// stores it as an ancestor (it answers Block, not Finalized) and keeps its
+// finalization here, unchecked: a run's top finalization finalizes the
+// blocks below it (they link by hash), so the caller BLS-checks only the
+// top one while catching up and these later, as one batch, when it has
+// time. RV_DV_N are kept, the oldest dropped past that (the store then
+// holds them without a certificate).
+//   rv_dv_count()                finalizations waiting
+//   rv_dv_at(i) -> d             the i-th oldest: rv_dv_c (rv_dv_ccl
+//                                bytes, without its tag), its height
+//                                rv_dv_hh; d the digest stored at that
+//                                height (the payload it must name), 0 when
+//                                the store lost it
+//   rv_dv_store(i) -> 1          stores the i-th with its finalization
+//                                (checked by the caller)
+//   rv_dv_pop(k)                 drops the k oldest
+const RV_DV_N = 256;
+const RV_DV_CL = 256;
+var rv_dv_buf: u64;
+var rv_dv_h: [u64; RV_DV_N];
+var rv_dv_cl: [u64; RV_DV_N];
+var rv_dv_head: u64;
+var rv_dv_tail: u64;
+var rv_dv_drop: u64;
+var rv_dv_c: u64;
+var rv_dv_ccl: u64;
+var rv_dv_hh: u64;
+
+fn rv_sy_done_anc(now: u64) -> u64 {
+    let s = rv_sy_base % RV_SY_W;
+    if rv_sy_on == 0 || rv_sy_st[s] != 3 {
+        return 0;
+    }
+    let p = rv_sy_buf + RV_SY_SLOT * s;
+    bs_put(rv_sy_base, rv_sy_dig + 32 * s, p, 0, p + rv_sy_scl[s], rv_sy_sbl[s]);
+    if rv_sy_scl[s] <= RV_DV_CL {
+        if rv_dv_buf == 0 {
+            rv_dv_buf = arena_alloc(RV_DV_CL * RV_DV_N);
+        }
+        if rv_dv_head - rv_dv_tail == RV_DV_N {
+            rv_dv_tail = rv_dv_tail + 1;
+            rv_dv_drop = rv_dv_drop + 1;
+        }
+        let j = rv_dv_head % RV_DV_N;
+        rv_cpy(rv_dv_buf + RV_DV_CL * j, p, rv_sy_scl[s]);
+        rv_dv_cl[j] = rv_sy_scl[s];
+        rv_dv_h[j] = rv_sy_base;
+        rv_dv_head = rv_dv_head + 1;
+    } else {
+        rv_dv_drop = rv_dv_drop + 1;
+    }
+    rv_bf_stored(rv_sy_base);
+    rv_cpy(rv_sy_tip, rv_sy_dig + 32 * s, 32);
+    rv_sy_st[s] = 0;
+    rv_sy_base = rv_sy_base + 1;
+    rv_sy_app = rv_sy_app + 1;
+    return 1;
+}
+
+fn rv_dv_count() -> u64 {
+    return rv_dv_head - rv_dv_tail;
+}
+
+fn rv_dv_at(i: u64) -> u64 {
+    let j = (rv_dv_tail + i) % RV_DV_N;
+    rv_dv_c = rv_dv_buf + RV_DV_CL * j;
+    rv_dv_ccl = rv_dv_cl[j];
+    rv_dv_hh = rv_dv_h[j];
+    let e = bs_by_height(rv_dv_hh);
+    if e == U64_ALL {
+        return 0;
+    }
+    return bs_edig + 32 * e;
+}
+
+fn rv_dv_store(i: u64) -> u64 {
+    let d = rv_dv_at(i);
+    if d == 0 {
+        return 0;
+    }
+    let e = bs_by_height(rv_dv_hh);
+    if bs_read(e, rv_lbuf) == 0 {
+        return 0;
+    }
+    if bs_put(rv_dv_hh, rv_lbuf + 24, rv_dv_c, rv_dv_ccl, rv_lbuf + BS_HDR + bs_cl, bs_bl) == 1 {
+        rv_fstored = rv_fstored + 1;
+        return 1;
+    }
+    return 0;
+}
+
+fn rv_dv_pop(k: u64) -> u64 {
+    if k > rv_dv_head - rv_dv_tail {
+        k = rv_dv_head - rv_dv_tail;
+    }
+    rv_dv_tail = rv_dv_tail + k;
+    return 0;
+}
+

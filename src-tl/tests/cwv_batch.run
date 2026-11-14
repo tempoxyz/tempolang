@@ -1,0 +1,2 @@
+# Certificate batches (cwv_batch_*) over the commonware fixture run: every certificate alone, all as one batch, and batches with one bad certificate (wrong message, swapped or foreign signature) refused
+check
