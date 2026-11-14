@@ -395,3 +395,4 @@ fn zpc_cp_verify(eph_x: u64, eph_par: u64, ss_x: u64, ss_par: u64, seq_x: u64, s
     ct_sc_reduce(ZPV_S1, ZPV_S0);
     return ct_sk_eq(ZPV_S1, ZPV_SC);
 }
+@legacy;

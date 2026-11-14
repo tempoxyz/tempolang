@@ -128,3 +128,4 @@ fn elf_write() -> u64 {
     }
     return 0;
 }
+@legacy;

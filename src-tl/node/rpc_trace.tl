@@ -52,10 +52,35 @@ var rm_block: [u8; 8] = "block ";
 var rm_notfound: [u8; 16] = " not found";
 var rm_mismatch: [u8; 40] = "replay differs from the imported block";
 var rm_tracer: [u8; 32] = "JS Tracer is not enabled";  // any other tracer name (-32603)
-// '|'-separated tables (trs_nth): frame kinds (TRK_*), geth error strings
-// (TRH_*), geth panic strings (by trp_panic's index)
-var rtk_names: [u8; 96] = "CALL|STATICCALL|DELEGATECALL|CALLCODE|CREATE|CREATE2|SELFDESTRUCT|";
-var rte_msgs: [u8; 512] = "|execution reverted|out of gas|invalid opcode|invalid opcode: INVALID|stack underflow|Out of stack|invalid jump destination|write protection|max code size exceeded|invalid code: must not begin with 0xef|contract address collision|max call depth exceeded|insufficient balance for transfer|return data out of bounds|nonce uint64 overflow|";
+// '|'-separated tables (trs_nth): frame kinds (TraceKind), geth error strings
+// (Halt), geth panic strings (by trp_panic's index)
+var rtk_names: [u8; TraceKind] = {
+    TraceKind.Call => "CALL",
+    TraceKind.StaticCall => "STATICCALL",
+    TraceKind.DelegateCall => "DELEGATECALL",
+    TraceKind.CallCode => "CALLCODE",
+    TraceKind.Create => "CREATE",
+    TraceKind.Create2 => "CREATE2",
+    TraceKind.SelfDestruct => "SELFDESTRUCT",
+};
+var rte_msgs: [u8; Halt] = {
+    Halt.None => "",
+    Halt.Revert => "execution reverted",
+    Halt.OutOfGas => "out of gas",
+    Halt.OpcodeNotFound => "invalid opcode",
+    Halt.InvalidFE => "invalid opcode: INVALID",
+    Halt.StackUnderflow => "stack underflow",
+    Halt.StackOverflow => "Out of stack",
+    Halt.InvalidJump => "invalid jump destination",
+    Halt.StaticChange => "write protection",
+    Halt.CodeSizeLimit => "max code size exceeded",
+    Halt.StartsWithEF => "invalid code: must not begin with 0xef",
+    Halt.Collision => "contract address collision",
+    Halt.CallTooDeep => "max call depth exceeded",
+    Halt.OutOfFunds => "insufficient balance for transfer",
+    Halt.OutOfOffset => "return data out of bounds",
+    Halt.NonceOverflow => "nonce uint64 overflow",
+};
 var rtp_msgs: [u8; 400] = "generic panic|assert(false)|arithmetic underflow or overflow|division or modulo by zero|enum overflow|invalid encoded storage byte array accessed|out-of-bounds array access; popping on an empty array|out-of-bounds access of an array or bytesN|out of memory|uninitialized function|";
 var rtp_unknown: [u8; 24] = "unknown panic code: 0x";
 
@@ -580,7 +605,7 @@ fn trf_call_root() -> u64 {
 
 fn trf_call(f: u64, root: u64) -> u64 {
     let r = tr_fr(f);
-    let kind = load64(r + TRF_KIND);
+    let kind = TraceKind(load64(r + TRF_KIND));
     let st = load64(r + TRF_ST);
     if root == 1 && tr_batch == 1 {
         st = EV_OK;
@@ -598,15 +623,15 @@ fn trf_call(f: u64, root: u64) -> u64 {
     rj_qty(gas);
     rj_key(rk_gasUsed);
     let used = load64(r + TRF_GAS) - load64(r + TRF_LEFT);
-    let h = load64(r + TRF_HALT);
-    if ok == 0 && rev == 0 && h != TRH_FUNDS && h != TRH_DEPTH {
+    let h = Halt(load64(r + TRF_HALT));
+    if ok == 0 && rev == 0 && h != Halt.OutOfFunds && h != Halt.CallTooDeep {
         used = load64(r + TRF_GAS);  // a halt spends it all; a call refused before its frame spends none
     }
     if root == 1 {
         used = if_gas_used;
     }
     rj_qty(used);
-    if ok == 1 || (kind != TRK_CREATE && kind != TRK_CREATE2) {
+    if ok == 1 || (kind != TraceKind.Create && kind != TraceKind.Create2) {
         rj_key(rk_to);
         rj_hex(r + TRF_TO, 20);
     }
@@ -634,7 +659,7 @@ fn trf_call(f: u64, root: u64) -> u64 {
         if sd == 1 {
             rj_obj();
             rj_key(rk_from);
-            if kind == TRK_DELEGATE || kind == TRK_CALLCODE {
+            if kind == TraceKind.DelegateCall || kind == TraceKind.CallCode {
                 rj_hex(r + TRF_FROM, 20);
             } else {
                 rj_hex(r + TRF_TO, 20);
@@ -650,7 +675,7 @@ fn trf_call(f: u64, root: u64) -> u64 {
             rj_key(rk_value);
             rj_qty_be(r + TRF_SDVAL, 32);
             rj_key(rk_type);
-            trs_nth(bufaddr(rtk_names), TRK_SELFDESTRUCT);
+            trs_nth(bufaddr(rtk_names), TraceKind.SelfDestruct);
             rj_end_obj();
         }
         rj_end_arr();
@@ -685,7 +710,7 @@ fn trf_call(f: u64, root: u64) -> u64 {
         }
         rj_end_arr();
     }
-    if kind != TRK_STATIC {
+    if kind != TraceKind.StaticCall {
         rj_key(rk_value);
         rj_qty_be(r + TRF_VAL, 32);
     }
@@ -705,7 +730,7 @@ fn trf_4byte() -> u64 {
         let k = load64(r + TRF_KIND);
         // evm2's precompile set is Ethereum's: calls to Tempo's precompiles count
         let std = load64(r + TRF_PRE) == 1 && hd_iszero(r + TRF_TO, 18) == 1;
-        if load64(r + TRF_INN) >= 4 && std == 0 && k != TRK_CREATE && k != TRK_CREATE2 {
+        if load64(r + TRF_INN) >= 4 && std == 0 && k != TraceKind.Create && k != TraceKind.Create2 {
             store64(trp_idx + 8 * n, f);
             n = n + 1;
         }
@@ -1168,3 +1193,4 @@ fn trf_diff() -> u64 {
     }
     return rj_end_obj();
 }
+@legacy;

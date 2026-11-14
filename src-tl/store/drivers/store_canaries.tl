@@ -300,6 +300,42 @@ fn sc_root() -> u64 {
     state_root_full(f2);
     sc_check(sc_eq(r1, f2, 32), 9, 3, 5);
     state_commit();
+    // 4. The same rebuild in 3 forked workers (st_compact_par, a snapshot
+    //    load's), the 5,064-slot trie split into 16 subtries (split 1000):
+    //    the same root, and blocks after it (writes into the pages the
+    //    workers built, private again) still agree.
+    i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
+        let n = 0;
+        let s = load64(a + ST_A_SLOTS);
+        while s != 0 fuel 1099511627776 {
+            n = n + 1;
+            s = load64(s + ST_S_NEXT);
+        }
+        st_load_count(a, n);
+        i = i + 1;
+    }
+    st_par_w = 3;
+    st_par_split = 1000;
+    st_compact();
+    st_par_w = 0;
+    sc_check(mm_gap > 0, 9, 4, 1);
+    state_root(r2);
+    sc_check(sc_eq(r2, r1, 32), 9, 4, 2);
+    sc_check(state_begin_block(5, r2) == IF_OK, 9, 4, 3);
+    i = 0;
+    while i < 64 fuel 64 {
+        sc_word32(slot, i * 7919 + 3);
+        sc_word32(val, i + 77);
+        state_sstore(addr, slot, val);
+        i = i + 1;
+    }
+    state_root(r1);
+    state_root_full(f2);
+    sc_check(sc_eq(r1, f2, 32), 9, 4, 4);
+    sc_check(1 - sc_eq(r1, r2, 32), 9, 4, 5);
+    state_commit();
     return sc_summary(0);
 }
 
@@ -556,3 +592,4 @@ fn main() -> u64 {
     }
     return sc_root();
 }
+@legacy;

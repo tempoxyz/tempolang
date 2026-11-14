@@ -875,3 +875,4 @@ fn dp_exec(p: u64, n: u64) -> u64 {
     }
     return cases;
 }
+@legacy;

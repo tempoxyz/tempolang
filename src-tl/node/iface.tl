@@ -216,3 +216,4 @@ var if_code_len: u64;
 // Makes this block's writes the new parent state (after the roots matched).
 
 // Drops this block's writes (block rejected).
+@legacy;

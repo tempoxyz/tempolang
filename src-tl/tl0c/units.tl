@@ -1,0 +1,735 @@
+// tl0c units and sealed types: nominal u64 types checked at compile time,
+// with no effect on the code (docs/ARCHITECTURE.md, "Units and sealed
+// types"). Two top-level items declare them:
+//
+//     unit Gas;          a quantity: a Gas value mixes freely with plain
+//                        u64 (literals, unannotated code), but adding,
+//                        subtracting, comparing or passing it where a
+//                        different unit is expected is an error
+//     unit Wei = Gas * GasPrice;
+//                        a unit that is a product: Gas * GasPrice (either
+//                        order) is Wei, Wei / Gas is GasPrice and
+//                        Wei / GasPrice is Gas
+//     sealed TxValid = tx_run;
+//                        a type-state token: a plain u64 can become one
+//                        only inside tx_run (its validator), so a function
+//                        that takes a TxValid runs only on a path through
+//                        tx_run's checks; "sealed T;" lets T's own file
+//                        make them instead
+//
+// A unit's name is accepted wherever a type is (p_ty maps it to u64), so
+// the ELF is byte for byte what the same program with u64 written in its
+// place compiles to. The check is on by default and costs nothing for a
+// program that declares no units. Each expression has a unit (0: plain):
+// a local has its annotation's, else its initializer's; a param, a global
+// var (or its array's elements) and a call's result have their declared
+// one. Rules, with the error code:
+//
+//     110  storing into a local or global of unit A a value of unit B
+//     111  A + B, A - B or A compared with B, for two different units
+//     112  a call's argument of unit B for a parameter of unit A
+//     113  return of unit B from a function that returns A
+//     114  a unit declared twice
+//     115  a plain u64 turned into a sealed type outside its validator
+//     116  a sealed value passed as an argument before it is checked: it
+//          must be a name X under "if X != 0 {", "if X == 1 {" or
+//          "if X {", or after "if X == 0 { ... return/break/continue; }"
+//          with no assignment to X since (the validator returns 0 for
+//          invalid; inside the validator itself anything goes)
+//
+// Plain into a unit and a unit into plain are allowed (gradual adoption);
+// arithmetic on a sealed value is plain (a handle plus an offset is an
+// address). A unit times or divided by plain keeps the unit, shifts keep
+// the left side's, a product or ratio of two units is their declared
+// product unit (or quotient) if there is one and else plain, and & | ^
+// && || ! and comparisons are plain. Struct fields are not tracked.
+
+// Per symbol: 1 a unit, 2 a sealed type; the token of its declaration.
+var un_kind: [u8; SYM_CAP];
+// Product units: un_px[k] = un_py[k] * un_pz[k] (symbols + 1).
+const UN_PR = 4096;
+var un_px: [u64; UN_PR];
+var un_py: [u64; UN_PR];
+var un_pz: [u64; UN_PR];
+var un_npr: u64;
+var un_dtok: [u64; SYM_CAP];
+// A sealed type's validator: its function's symbol + 1 (0: its file).
+var un_mint: [u64; SYM_CAP];
+var un_any: u64;
+var un_text: [u8; 16] = "unitsealed";
+// Symbols of the words "unit" and "sealed", + 1 (0: never spelled).
+var un_wunit: u64;
+var un_wseal: u64;
+// Per symbol: a function's params' units at un_pu[un_pb[s]..], its result
+// unit; a global var's unit (scalar) and its array elements' unit.
+var un_isfn: [u8; SYM_CAP];
+var un_pb: [u64; SYM_CAP];
+var un_ret: [u64; SYM_CAP];
+var un_gv: [u64; SYM_CAP];
+var un_gve: [u64; SYM_CAP];
+const UN_PU = 1048576;
+var un_pu: [u64; UN_PU];
+var un_npu: u64;
+// Locals of the function being checked: their unit, whether a local, and
+// the undo log that ends a block's lets.
+var un_lu: [u64; SYM_CAP];
+var un_isl: [u8; SYM_CAP];
+const UN_LOG = 65536;
+var un_ls: [u64; UN_LOG];
+var un_lo: [u64; UN_LOG];
+var un_li: [u64; UN_LOG];
+var un_lc: [u8; UN_LOG];
+// Per symbol: whether the sealed value it holds is known checked (116).
+var un_chk: [u8; SYM_CAP];
+// The last expression's symbol + 1 when it was one name alone, else 0.
+var un_rname: u64;
+// Whether the last statement of the last block left it (return, break,
+// continue).
+var un_lastx: u64;
+var un_nlog: u64;
+// The function being checked: its symbol and file.
+var un_cfn: u64;
+var un_cf: u64;
+// The symbol named by the last primary (for a[i]), or SYM_CAP.
+var un_base: u64;
+// For tlc check0: checked sites (stores, arguments, returns and
+// operations with a unit or sealed value on either side), annotations
+// (params, results, vars and lets with a unit type) and declared types.
+var un_sites: u64;
+var un_text2: [u8; 64] = " types (| sealed), | annotations, | checked sites|";
+var un_nann: u64;
+var un_ndecl: u64;
+var un_nseal: u64;
+
+fn un_word(y: u64, off: u64, n: u64) -> u64 {
+    if sym_len[y] != n {
+        return 0;
+    }
+    let k = 0;
+    while k < n && sym_pool[sym_start[y] + k] == un_text[off + k] fuel 16 {
+        k = k + 1;
+    }
+    return k == n;
+}
+
+// The length in tokens of the item at t if it is "unit NAME;",
+// "unit NAME = A * B;", "sealed NAME;" or "sealed NAME = f;" (at the top
+// level), else 0.
+fn un_item_at(t: u64) -> u64 {
+    if un_wunit == 0 && un_wseal == 0 {
+        return 0;
+    }
+    if tok_kind[t] != TK_IDENT || tok_kind[t + 1] != TK_IDENT {
+        return 0;
+    }
+    if tok_val[t] + 1 != un_wunit && tok_val[t] + 1 != un_wseal {
+        return 0;
+    }
+    if tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_SEMI {
+        return 3;
+    }
+    if tok_kind[t + 2] != TK_P || tok_val[t + 2] != P_EQ || tok_kind[t + 3] != TK_IDENT {
+        return 0;
+    }
+    if tok_val[t] + 1 == un_wseal {
+        if tok_kind[t + 4] == TK_P && tok_val[t + 4] == P_SEMI {
+            return 5;
+        }
+        return 0;
+    }
+    if tok_kind[t + 4] != TK_P || tok_val[t + 4] != P_STAR {
+        return 0;
+    }
+    if tok_kind[t + 5] != TK_IDENT || tok_kind[t + 6] != TK_P || tok_val[t + 6] != P_SEMI {
+        return 0;
+    }
+    return 7;
+}
+
+// Before pass 1: find the unit and sealed items so p_ty knows their names
+// wherever they are used.
+fn un_scan() -> u64 {
+    let y = S_NW_LAST + 1;
+    while y < n_sym fuel SYM_CAP {
+        if un_word(y, 0, 4) {
+            un_wunit = y + 1;
+        } else if un_word(y, 4, 6) {
+            un_wseal = y + 1;
+        }
+        y = y + 1;
+    }
+    if un_wunit == 0 && un_wseal == 0 {
+        return 0;
+    }
+    let d = 0;
+    let t = 0;
+    while tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if tok_kind[t] == TK_P && tok_val[t] == P_LB {
+            d = d + 1;
+        } else if tok_kind[t] == TK_P && tok_val[t] == P_RB && d > 0 {
+            d = d - 1;
+        } else if d == 0 && un_item_at(t) != 0 {
+            let len = un_item_at(t);
+            let n = tok_val[t + 1];
+            if n <= S_NW_LAST || un_kind[n] != 0 {
+                fail_at(114, tok_line[t]);
+            }
+            un_kind[n] = 1;
+            if tok_val[t] + 1 == un_wseal {
+                un_kind[n] = 2;
+                if len == 5 {
+                    un_mint[n] = tok_val[t + 3] + 1;
+                }
+            }
+            un_dtok[n] = t;
+            un_any = 1;
+            un_ndecl = un_ndecl + 1;
+            un_nseal = un_nseal + (un_kind[n] == 2);
+            if len == 7 {
+                if un_npr == UN_PR {
+                    t0_fail(45);
+                }
+                un_px[un_npr] = n + 1;
+                un_py[un_npr] = tok_val[t + 3] + 1;
+                un_pz[un_npr] = tok_val[t + 5] + 1;
+                un_npr = un_npr + 1;
+            }
+            t = t + len - 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The file (index) of token t.
+fn un_file_of(t: u64) -> u64 {
+    let f = 0;
+    while f < n_fs && fs_tok[f] <= t fuel MAX_FILES {
+        f = f + 1;
+    }
+    return f;
+}
+
+// The unit a type at tp names (a scalar one), skipping the type: 0 for
+// u64, u8, arrays and structs.
+fn un_ty() -> u64 {
+    if tk_is_p(P_LS) {
+        let d = 0;
+        while 1 fuel MAX_TOK {
+            if tk_is_p(P_LS) {
+                d = d + 1;
+            } else if tk_is_p(P_RS) {
+                d = d - 1;
+                if d == 0 {
+                    tp = tp + 1;
+                    return 0;
+                }
+            }
+            tp = tp + 1;
+        }
+    }
+    let n = tok_val[tp];
+    tp = tp + 1;
+    if tok_kind[tp - 1] == TK_IDENT && un_kind[n] != 0 {
+        return n + 1;
+    }
+    return 0;
+}
+
+// The unit of the elements of an array type at token t ("[" Unit ";" ...).
+fn un_elem_at(t: u64) -> u64 {
+    if tok_kind[t] == TK_P && tok_val[t] == P_LS && tok_kind[t + 1] == TK_IDENT && un_kind[tok_val[t + 1]] != 0 {
+        return tok_val[t + 1] + 1;
+    }
+    return 0;
+}
+
+// Signatures' and global vars' units.
+fn un_sigs() -> u64 {
+    let i = 0;
+    while i < n_fl fuel MAX_FN {
+        let s = fl_sym[i];
+        tp = fl_tok[i];
+        want_p(P_LP);
+        un_isfn[s] = 1;
+        un_pb[s] = un_npu;
+        while eat_p(P_RP) == 0 fuel MAX_TOK {
+            p_ident();
+            want_p(P_COLON);
+            if un_npu == UN_PU {
+                t0_fail(45);
+            }
+            un_pu[un_npu] = un_ty();
+            un_nann = un_nann + (un_pu[un_npu] != 0);
+            un_npu = un_npu + 1;
+            if eat_p(P_COMMA) == 0 {
+                want_p(P_RP);
+                break;
+            }
+        }
+        un_ret[s] = 0;
+        if eat_p(P_ARROW) {
+            un_ret[s] = un_ty();
+            un_nann = un_nann + (un_ret[s] != 0);
+        }
+        i = i + 1;
+    }
+    let d = 0;
+    let t = 0;
+    while tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if tok_kind[t] == TK_P && tok_val[t] == P_LB {
+            d = d + 1;
+        } else if tok_kind[t] == TK_P && tok_val[t] == P_RB && d > 0 {
+            d = d - 1;
+        } else if d == 0 && tok_kind[t] == TK_IDENT && tok_val[t] == S_VAR {
+            let n = tok_val[t + 1];
+            tp = t + 3;
+            un_gve[n] = un_elem_at(tp);
+            un_gv[n] = un_ty();
+            un_nann = un_nann + (un_gv[n] != 0 || un_gve[n] != 0);
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// A value of unit src goes where unit dst is expected (else error code).
+fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
+    if dst == 0 && src == 0 {
+        return 0;
+    }
+    un_sites = un_sites + 1;
+    if dst == src || dst == 0 {
+        return 0;
+    }
+    if src == 0 {
+        if un_kind[dst - 1] == 1 {
+            return 0;
+        }
+        let m = un_mint[dst - 1];
+        if m != 0 && m == un_cfn + 1 {
+            return 0;
+        }
+        if m == 0 && un_file_of(un_dtok[dst - 1]) == un_cf {
+            return 0;
+        }
+        fail_at(115, line);
+    }
+    fail_at(code, line);
+    return 0;
+}
+
+fn un_sealed(u: u64) -> u64 {
+    return u != 0 && un_kind[u - 1] == 2;
+}
+
+// The product unit of a * b, or 0.
+fn un_prod(a: u64, b: u64) -> u64 {
+    let k = 0;
+    while k < un_npr fuel UN_PR {
+        if (un_py[k] == a && un_pz[k] == b) || (un_py[k] == b && un_pz[k] == a) {
+            return un_px[k];
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The quotient unit of a / b, or 0.
+fn un_quot(a: u64, b: u64) -> u64 {
+    let k = 0;
+    while k < un_npr fuel UN_PR {
+        if un_px[k] == a && un_py[k] == b {
+            return un_pz[k];
+        }
+        if un_px[k] == a && un_pz[k] == b {
+            return un_py[k];
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn un_binop(op: u64, a: u64, b: u64, line: u64) -> u64 {
+    let cmp = op == P_EQEQ || op == P_NE || op == P_LT || op == P_LE || op == P_GT || op == P_GE;
+    if cmp || op == P_PLUS || op == P_MINUS {
+        if a != 0 || b != 0 {
+            un_sites = un_sites + 1;
+        }
+        if a != 0 && b != 0 && a != b && un_sealed(a) == 0 && un_sealed(b) == 0 {
+            fail_at(111, line);
+        }
+        if cmp || un_sealed(a) || un_sealed(b) {
+            return 0;
+        }
+        if a != 0 {
+            return a;
+        }
+        return b;
+    }
+    if un_sealed(a) || un_sealed(b) {
+        return 0;
+    }
+    if op == P_STAR {
+        if a == 0 {
+            return b;
+        }
+        if b == 0 {
+            return a;
+        }
+        return un_prod(a, b);
+    }
+    if op == P_SLASH || op == P_PCT {
+        if b == 0 {
+            return a;
+        }
+        if op == P_PCT && a == b {
+            return a;
+        }
+        if op == P_SLASH && a != 0 {
+            return un_quot(a, b);
+        }
+        return 0;
+    }
+    if op == P_SHL || op == P_SHR {
+        return a;
+    }
+    return 0;
+}
+
+fn un_expr(min: u64) -> u64 {
+    t0_deep();
+    let s0 = tp;
+    let u = un_unary();
+    while 1 fuel MAX_TOK {
+        let lv = gen_binop();
+        if lv == 0 || lv < min {
+            break;
+        }
+        let op = tok_val[tp];
+        let line = tok_line[tp];
+        tp = tp + 1;
+        let v = un_expr(lv + 1);
+        u = un_binop(op, u, v, line);
+    }
+    un_rname = 0;
+    if tp == s0 + 1 && tok_kind[s0] == TK_IDENT {
+        un_rname = tok_val[s0] + 1;
+    }
+    return u;
+}
+
+fn un_unary() -> u64 {
+    t0_deep();
+    if eat_p(P_BANG) {
+        un_unary();
+        return 0;
+    }
+    let u = 0;
+    let b = SYM_CAP;
+    if tok_kind[tp] == TK_NUM || tok_kind[tp] == TK_STR {
+        tp = tp + 1;
+    } else if eat_p(P_LP) {
+        u = un_expr(1);
+        want_p(P_RP);
+    } else {
+        let n = p_ident();
+        if eat_p(P_LP) {
+            u = un_call(n);
+        } else if un_isl[n] {
+            u = un_lu[n];
+        } else {
+            u = un_gv[n];
+            b = n;
+        }
+    }
+    while 1 fuel MAX_TOK {
+        if eat_p(P_LS) {
+            un_expr(1);
+            want_p(P_RS);
+            u = 0;
+            if b != SYM_CAP {
+                u = un_gve[b];
+            }
+            b = SYM_CAP;
+        } else if eat_p(P_DOT) {
+            p_ident();
+            u = 0;
+            b = SYM_CAP;
+        } else {
+            return u;
+        }
+    }
+    return u;
+}
+
+// A call after "(": each argument against its parameter's unit.
+fn un_call(n: u64) -> u64 {
+    let line = tok_line[tp - 1];
+    let user = un_isfn[n] != 0 && (n < S_EXIT || n > S_NW_LAST);
+    let k = 0;
+    while eat_p(P_RP) == 0 fuel MAX_TOK {
+        let a = un_expr(1);
+        if user && k < fn_np[n] {
+            let d = un_pu[un_pb[n] + k];
+            un_into(d, a, 112, line);
+            if un_sealed(d) && un_mint[d - 1] != un_cfn + 1 && (un_rname == 0 || un_chk[un_rname - 1] == 0) {
+                fail_at(116, line);
+            }
+        }
+        k = k + 1;
+        if eat_p(P_COMMA) == 0 {
+            want_p(P_RP);
+            break;
+        }
+    }
+    if user {
+        return un_ret[n];
+    }
+    return 0;
+}
+
+// Log symbol n's local state so the enclosing block's end restores it.
+fn un_log(n: u64) -> u64 {
+    if un_nlog == UN_LOG {
+        t0_fail(45);
+    }
+    un_ls[un_nlog] = n;
+    un_lo[un_nlog] = un_lu[n];
+    un_li[un_nlog] = un_isl[n];
+    un_lc[un_nlog] = un_chk[n];
+    un_nlog = un_nlog + 1;
+    return 0;
+}
+
+fn un_bind(n: u64, u: u64) -> u64 {
+    un_log(n);
+    un_lu[n] = u;
+    un_isl[n] = 1;
+    un_chk[n] = 0;
+    return 0;
+}
+
+fn un_set_chk(n: u64, c: u64) -> u64 {
+    un_log(n);
+    un_chk[n] = c;
+    return 0;
+}
+
+fn un_undo(m: u64) -> u64 {
+    while un_nlog > m fuel UN_LOG {
+        un_nlog = un_nlog - 1;
+        let n = un_ls[un_nlog];
+        un_lu[n] = un_lo[un_nlog];
+        un_isl[n] = un_li[un_nlog];
+        un_chk[n] = un_lc[un_nlog];
+    }
+    return 0;
+}
+
+fn un_stmt() -> u64 {
+    let line = tok_line[tp];
+    un_lastx = 0;
+    if eat_kw(S_LET) {
+        let n = p_ident();
+        let has = 0;
+        let d = 0;
+        if eat_p(P_COLON) {
+            has = 1;
+            d = un_ty();
+        }
+        want_p(P_EQ);
+        let u = un_expr(1);
+        want_p(P_SEMI);
+        if has {
+            un_nann = un_nann + (d != 0);
+            un_into(d, u, 110, line);
+            u = d;
+        }
+        un_bind(n, u);
+        return 0;
+    }
+    if eat_kw(S_IF) {
+        un_if();
+        un_lastx = 0;
+        return 0;
+    }
+    if eat_kw(S_WHILE) {
+        un_expr(1);
+        want_kw(S_FUEL);
+        tp = tp + 1;
+        un_block();
+        un_lastx = 0;
+        return 0;
+    }
+    if eat_kw(S_RETURN) {
+        if eat_p(P_SEMI) == 0 {
+            let u = un_expr(1);
+            want_p(P_SEMI);
+            un_into(un_ret[un_cfn], u, 113, line);
+        }
+        un_lastx = 1;
+        return 0;
+    }
+    if eat_kw(S_BREAK) || eat_kw(S_CONTINUE) {
+        want_p(P_SEMI);
+        un_lastx = 1;
+        return 0;
+    }
+    let l = un_expr(1);
+    if eat_p(P_EQ) {
+        let x = un_rname;
+        let u = un_expr(1);
+        un_into(l, u, 110, line);
+        if x != 0 && un_chk[x - 1] != 0 {
+            un_set_chk(x - 1, 0);
+        }
+    }
+    want_p(P_SEMI);
+    return 0;
+}
+
+fn un_block() -> u64 {
+    t0_deep();
+    let m = un_nlog;
+    want_p(P_LB);
+    let lx = 0;
+    while eat_p(P_RB) == 0 fuel MAX_TOK {
+        un_stmt();
+        lx = un_lastx;
+    }
+    un_undo(m);
+    un_lastx = lx;
+    return 0;
+}
+
+fn un_isp(t: u64, p: u64) -> u64 {
+    return tok_kind[t] == TK_P && tok_val[t] == p;
+}
+
+fn un_isnum(t: u64, v: u64) -> u64 {
+    return tok_kind[t] == TK_NUM && tok_val[t] == v;
+}
+
+// After "if": a guard on a name X (116) is "X != 0", "X == 1" or "X"
+// (X is checked in the then block) or "X == 0" (X is checked after an if
+// with no else whose then block leaves).
+fn un_if() -> u64 {
+    t0_deep();
+    let c = tp;
+    let pos = 0;
+    let neg = 0;
+    if tok_kind[c] == TK_IDENT {
+        if un_isp(c + 1, P_LB) {
+            pos = 1;
+        } else if un_isp(c + 3, P_LB) && ((un_isp(c + 1, P_NE) && un_isnum(c + 2, 0)) || (un_isp(c + 1, P_EQEQ) && un_isnum(c + 2, 1))) {
+            pos = 1;
+        } else if un_isp(c + 3, P_LB) && un_isp(c + 1, P_EQEQ) && un_isnum(c + 2, 0) {
+            neg = 1;
+        }
+    }
+    un_expr(1);
+    let m = un_nlog;
+    if pos {
+        un_set_chk(tok_val[c], 1);
+    }
+    un_block();
+    let lx = un_lastx;
+    un_undo(m);
+    if neg && lx && tk_is_kw(S_ELSE) == 0 {
+        un_set_chk(tok_val[c], 1);
+        return 0;
+    }
+    if eat_kw(S_ELSE) {
+        if eat_kw(S_IF) {
+            un_if();
+        } else {
+            un_block();
+        }
+    }
+    return 0;
+}
+
+fn un_func(i: u64) -> u64 {
+    let s = fl_sym[i];
+    un_cfn = s;
+    un_cf = un_file_of(fl_tok[i]);
+    tp = fl_tok[i];
+    want_p(P_LP);
+    let k = 0;
+    while eat_p(P_RP) == 0 fuel MAX_TOK {
+        let p = p_ident();
+        want_p(P_COLON);
+        un_ty();
+        un_bind(p, un_pu[un_pb[s] + k]);
+        k = k + 1;
+        if eat_p(P_COMMA) == 0 {
+            want_p(P_RP);
+            break;
+        }
+    }
+    if eat_p(P_ARROW) {
+        un_ty();
+    }
+    un_block();
+    un_undo(0);
+    return 0;
+}
+
+// After pass 2 and the attribute checks: every function's units.
+fn un_check() -> u64 {
+    if un_any == 0 {
+        return 0;
+    }
+    un_sigs();
+    let i = 0;
+    while i < n_fl fuel MAX_FN {
+        un_func(i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// tlc check0's line for units: "units: D types (S sealed), A annotations,
+// C checked sites" (nothing for a program that declares none).
+fn un_report() -> u64 {
+    if un_any == 0 {
+        return 0;
+    }
+    put('u');
+    put('n');
+    put('i');
+    put('t');
+    put('s');
+    put(':');
+    put(' ');
+    put_num(un_ndecl);
+    un_say(un_text2, 0);
+    put_num(un_nseal);
+    un_say(un_text2, 1);
+    put_num(un_nann);
+    un_say(un_text2, 2);
+    put_num(un_sites);
+    un_say(un_text2, 3);
+    put(10);
+    flush();
+    return 0;
+}
+
+// Piece k of a "|"-separated text.
+fn un_say(t: u64, k: u64) -> u64 {
+    let i = 0;
+    let n = 0;
+    while n < k && i < 64 fuel 64 {
+        if load8(t + i) == '|' {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    while i < 64 && load8(t + i) != '|' fuel 64 {
+        put(load8(t + i));
+        i = i + 1;
+    }
+    return 0;
+}
+@legacy;

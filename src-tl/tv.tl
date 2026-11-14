@@ -1406,3 +1406,4 @@ fn tv_op(o: u64) -> u64 {
     }
     return 1;
 }
+@legacy;

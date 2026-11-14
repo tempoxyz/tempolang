@@ -984,3 +984,4 @@ fn sp_check_abi_lists() -> u64 {
     }
     return 0;
 }
+@legacy;

@@ -575,3 +575,4 @@ fn main() -> u64 {
     flush();
     return tr_fail != 0;
 }
+@legacy;

@@ -148,3 +148,4 @@ fn mv_unhex(dst: u64) -> u64 {
     return o;
 }
 
+@legacy;

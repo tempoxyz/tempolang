@@ -2472,3 +2472,4 @@ fn rpc_line() -> u64 {
     flush();
     return 0;
 }
+@legacy;

@@ -1506,3 +1506,4 @@ fn zn_expiring(hash32: u64, vb: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

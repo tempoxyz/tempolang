@@ -231,3 +231,4 @@ fn tempo_fork_markers(fork: u64, genesis: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

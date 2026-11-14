@@ -149,3 +149,4 @@ fn asm_vmovdqu64_store(base: u64, disp: u64, src: u64) -> u64 {
     asm_byte(0x7f);
     return asm_modrm_disp32(src, base, disp);
 }
+@legacy;

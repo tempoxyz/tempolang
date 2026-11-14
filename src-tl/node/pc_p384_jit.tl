@@ -1164,3 +1164,4 @@ fn p384_jit_init() -> u64 {
     p384j_binvn = fbn;
     return 1;
 }
+@legacy;

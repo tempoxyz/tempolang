@@ -349,3 +349,4 @@ fn hash_to_g2(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
     return ct_g2_to_affine(d, q);
 }
 
+@legacy;

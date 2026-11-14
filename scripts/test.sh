@@ -73,7 +73,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/units.tl tl0c/checked.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -208,16 +208,18 @@ fi
 took golden
 
 # tl0 programs: tests/tl0/*.tl with "// expect:" headers (exit N, stdout "..",
-# stdin "..", args .., trap, reject), BUILD_JOBS at once; tl0_one FILE prints
+# stdin "..", args .., trap, reject, error TEXT: rejected with TEXT in the
+# message), BUILD_JOBS at once; tl0_one FILE prints
 # its PASS or FAIL line.
 tl0_one() {
-  local f=$1 name b line code exp_exit=0 exp_out= has_out=0 stdin= args= mode=run
+  local f=$1 name b line code exp_exit=0 exp_out= has_out=0 stdin= args= mode=run exp_err=
   b=${f##*/}; b=tl0_${b%.tl}; name=tl0/${b#tl0_}
   while IFS= read -r line; do
     case $line in
       "// expect: exit "*) exp_exit=${line#// expect: exit } ;;
       "// expect: trap"*) mode=trap ;;
       "// expect: reject"*) mode=reject ;;
+      "// expect: error "*) mode=reject; exp_err=${line#// expect: error } ;;
       "// expect: args "*) args=${line#// expect: args } ;;
       "// expect: stdout "*) has_out=1; exp_out=${line#// expect: stdout }; exp_out=${exp_out#\"}; exp_out=${exp_out%\"} ;;
       "// expect: stdin "*) stdin=${line#// expect: stdin }; stdin=${stdin#\"}; stdin=${stdin%\"} ;;
@@ -226,7 +228,12 @@ tl0_one() {
   if build "$b" "$f"; then
     [ $mode = reject ] && { echo "FAIL $name: compiled, expected reject"; return; }
   else
-    [ $mode = reject ] && { echo "PASS $name"; return; }
+    if [ $mode = reject ]; then
+      if [ -n "$exp_err" ] && ! grep -qF -- "$exp_err" "$T/$b.err"; then
+        echo "FAIL $name: rejected without \"$exp_err\": $(head -c 200 "$T/$b.err" | tr '\n' ' ')"; return
+      fi
+      echo "PASS $name"; return
+    fi
     echo "FAIL $name: compile failed: $(head -c 200 "$T/$b.err" | tr '\n' ' ')"; return
   fi
   printf '%b' "$stdin" > "$T/$b.stdin"
@@ -282,6 +289,17 @@ if want lint/files; then
   done
   if [ -z "$lbad" ]; then ok "lint/files ($nl lists)"; else bad lint/files "$(echo $lbad | cut -c1-300)"; fi
   took lint
+fi
+
+# The checked-lines ratchet (scripts/meter.sh): the checked share of src-tl
+# function lines stays at or above ARCHITECTURE.md's ratchet, and its
+# trusted table lists every @trusted function.
+if want meter; then
+  if TL0C="$TL0C" sh scripts/meter.sh --check > "$T/meter" 2>&1; then
+    ok "meter ($(sed -n 's/^checked [0-9]* //p' "$T/meter") checked)"
+  else
+    bad meter "$(grep 'FAIL' "$T/meter" | head -3 | cut -c1-300)"
+  fi
 fi
 
 # Every np_uns call in the node precompiles (src-tl/node/pc*.tl) says why no

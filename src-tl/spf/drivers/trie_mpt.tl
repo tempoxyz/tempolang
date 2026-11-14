@@ -506,3 +506,4 @@ fn tv_dump() -> u64 {
     }
     return 0;
 }
+@legacy;

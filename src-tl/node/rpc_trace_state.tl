@@ -991,3 +991,4 @@ fn state_destroy(addr20: u64) -> u64 {
     }
     return bk_state_destroy(addr20);
 }
+@legacy;

@@ -3744,3 +3744,4 @@ fn dx_quote_tick(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
     return NP_OK;
 }
 
+@legacy;

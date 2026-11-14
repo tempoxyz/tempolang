@@ -17,6 +17,8 @@ fn snap_load() -> u64 {
 }
 
 var sn_epoch_len: u64;
+var sn_par: u64;
+var sn_split: u64;
 var sn_keep: u64;
 var sn_yoff: u64;
 
@@ -31,3 +33,4 @@ fn snap_track_begin() -> u64 {
 }
 
 var sn_lpath: u64;
+@legacy;

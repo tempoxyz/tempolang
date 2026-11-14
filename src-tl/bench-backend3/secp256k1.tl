@@ -3176,3 +3176,4 @@ fn ecrecover_bytes(v: u64) -> u64 {
     sk_store_be(EC_QY, 32);
     return 1;
 }
+@legacy;

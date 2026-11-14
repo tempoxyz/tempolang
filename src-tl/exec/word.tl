@@ -990,3 +990,4 @@ fn w_bytelen(a: u64) -> u64 {
     return (w_bitlen(a) + 7) / 8;
 }
 
+@legacy;

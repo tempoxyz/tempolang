@@ -364,3 +364,4 @@ fn recover_sender(t: u64, out20: u64) -> u64 {
     mem_copy(out20, user, 20);
     return e;
 }
+@legacy;

@@ -19,6 +19,8 @@ var rh_pfd: [u8; 1040];      // stdin, the listener, then node/rpc_ws.tl's conne
 var rh_pmap: [u64; 130];     // pollfd slot -> WebSocket connection
 var rh_hdr: u64;             // 256 bytes response header
 var rh_n_conn: u64;
+var rh_iov: [u8; 32];
+var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
 
 fn rh_bad(r: u64) -> u64 {
     return r >= 0xfffffffffffff000;
@@ -51,7 +53,7 @@ fn rh_listen(port: u64) -> u64 {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 1;
     }
-    if rh_bad(syscall6(50, fd, 64, 0, 0, 0, 0)) {
+    if rh_bad(syscall6(50, fd, 1024, 0, 0, 0, 0)) {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 1;
     }
@@ -91,8 +93,15 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
         fd0 = 4294967295;    // -1: the slot is ignored
     }
     store64(bufaddr(rh_pfd), fd0 | (1 << 32));
-    store64(bufaddr(rh_pfd) + 8, (rh_lfd - 1) | (1 << 32));
-    let np = 2;
+    // with read workers (node/rpc_workers.tl) they accept, the follower
+    // serves what they hand it
+    if rwp_n == 0 {
+        store64(bufaddr(rh_pfd) + 8, (rh_lfd - 1) | (1 << 32));
+    } else {
+        store64(bufaddr(rh_pfd) + 8, 4294967295 | (1 << 32));
+    }
+    let np = 2 + rwp_poll_add(bufaddr(rh_pfd) + 16);
+    let nk = np;
     let w = 0;
     while w < RW_N fuel RW_N {
         if rw_fd[w] != 0 {
@@ -106,7 +115,8 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     if rh_bad(r) || r == 0 {
         return 0;
     }
-    let pi = 2;
+    rwp_poll_done(bufaddr(rh_pfd) + 16);
+    let pi = nk;
     while pi < np fuel RW_N {
         if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
             rws_readable(rh_pmap[pi]);
@@ -137,6 +147,7 @@ fn rh_wait() -> u64 {
     if rh_line_ready() == 1 {
         return 0;
     }
+    rwp_fresh();
     while 1 fuel 1000000000000 {
         if rh_step(1, 4294967295) == 1 {
             return 0;
@@ -177,6 +188,7 @@ fn rh_ieq(p: u64, s: u64) -> u64 {
 var rh_cl: [u8; 24] = "content-length:";
 // Response heads, '|' standing for CRLF (rh_crlf writes them).
 var rh_ok: [u8; 96] = "HTTP/1.1 200 OK|Content-Type: application/json|Connection: close|Content-Length: ";
+var rh_ok_ka: [u8; 80] = "HTTP/1.1 200 OK|Content-Type: application/json|Content-Length: ";
 var rh_bad_req: [u8; 96] = "HTTP/1.1 400 Bad Request|Content-Length: 0|Connection: close||";
 
 // The literal s into dst with each '|' as CRLF; returns the bytes written.
@@ -229,18 +241,12 @@ fn rh_serve(fd: u64) -> u64 {
     store64(bufaddr(rh_tv), 5);
     store64(bufaddr(rh_tv) + 8, 0);
     syscall6(54, fd, 1, 20, bufaddr(rh_tv), 16, 0);
-    let n = 0;
+    // bytes a read worker already read (node/rpc_workers.tl rwp_recv)
+    let n = rh_pre;
+    rh_pre = 0;
     let body = 0;
     let clen = 0;
     while body == 0 fuel 65536 {
-        if n >= 65536 {
-            return rh_send_bad(fd);
-        }
-        let r = syscall6(0, fd, rh_buf + n, RH_BUF - n, 0, 0, 0);
-        if rh_bad(r) || r == 0 {
-            return 1;
-        }
-        n = n + r;
         let i = 3;
         while i < n fuel RH_BUF {
             if load8(rh_buf + i) == 10 && load8(rh_buf + i - 1) == 13 && load8(rh_buf + i - 2) == 10 && load8(rh_buf + i - 3) == 13 {
@@ -249,6 +255,21 @@ fn rh_serve(fd: u64) -> u64 {
             }
             i = i + 1;
         }
+        if body != 0 {
+            break;
+        }
+        if n >= 65536 {
+            return rh_send_bad(fd);
+        }
+        let r = syscall6(0, fd, rh_buf + n, RH_BUF - n, 0, 0, 0);
+        if rh_bad(r) || r == 0 {
+            return 1;
+        }
+        n = n + r;
+    }
+    // a read worker hands WebSocket upgrades to the follower
+    if rwp_role == 1 && rwp_upgrade(body) == 1 {
+        return rwp_handoff(fd, n);
     }
     if rws_try_upgrade(fd, rh_buf, body, rh_buf + body, n - body) == 1 {
         return 2;
@@ -279,8 +300,24 @@ fn rh_serve(fd: u64) -> u64 {
         }
         n = n + r2;
     }
+    // and the methods that change or read the follower's own pool, filters
+    // or subscriptions
+    if rwp_role == 1 && rwp_main_only(rh_buf + body, clen) == 1 {
+        return rwp_handoff(fd, n);
+    }
+    // a read worker keeps an HTTP/1.1 connection open (4) unless it asked
+    // for Connection: close
+    let ka = 0;
+    if rwp_role == 1 {
+        ka = rwp_keep(body);
+    }
     rpc_handle(rh_buf + body, clen);
-    let h = rh_crlf(rh_hdr, bufaddr(rh_ok));
+    let h = 0;
+    if ka == 1 {
+        h = rh_crlf(rh_hdr, bufaddr(rh_ok_ka));
+    } else {
+        h = rh_crlf(rh_hdr, bufaddr(rh_ok));
+    }
     // decimal length + CRLF CRLF
     let v = rj_n;
     let d = 0;
@@ -304,8 +341,25 @@ fn rh_serve(fd: u64) -> u64 {
     store8(rh_hdr + h + 2, 13);
     store8(rh_hdr + h + 3, 10);
     h = h + 4;
-    if rh_write(fd, rh_hdr, h) != 0 {
+    // head and body in one writev (20), so a kept connection's response
+    // leaves in one go rather than its body waiting on the head's ACK
+    store64(bufaddr(rh_iov), rh_hdr);
+    store64(bufaddr(rh_iov) + 8, h);
+    store64(bufaddr(rh_iov) + 16, rj);
+    store64(bufaddr(rh_iov) + 24, rj_n);
+    let w = syscall6(20, fd, bufaddr(rh_iov), 2, 0, 0, 0);
+    if rh_bad(w) {
         return 1;
     }
-    return rh_write(fd, rj, rj_n);
+    if w < h {
+        if rh_write(fd, rh_hdr + w, h - w) != 0 {
+            return 1;
+        }
+        w = h;
+    }
+    if rh_write(fd, rj + (w - h), rj_n - (w - h)) != 0 {
+        return 1;
+    }
+    return 4 * ka;
 }
+@legacy;

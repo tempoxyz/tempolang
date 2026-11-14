@@ -128,3 +128,4 @@ fn main() -> u64 {
     hd_patch();
     return dst_run(0);
 }
+@legacy;

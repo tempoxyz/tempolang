@@ -9,3 +9,4 @@
     return s >> 32;
 }
 fn main() -> u64 { limb[0] = 5; return addl(0, 1); }
+@legacy;

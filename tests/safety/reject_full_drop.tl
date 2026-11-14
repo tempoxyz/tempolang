@@ -34,3 +34,4 @@ fn main() -> u64 {
     }
     return q_len;
 }
+@legacy;

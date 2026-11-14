@@ -45,3 +45,4 @@ fn er_root(out32: u64) -> u64 {
     sr_root(out32);
     return 0;
 }
+@legacy;

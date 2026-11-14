@@ -31,3 +31,4 @@ fn main() -> u64 {
     height[1] = 1; height[2] = 2; height[3] = 3; height[4] = 2; height[5] = 3;
     return ancestor(3, 5);
 }
+@legacy;

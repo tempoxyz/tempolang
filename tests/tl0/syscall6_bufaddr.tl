@@ -9,3 +9,4 @@ fn main() -> u64 {
     syscall6(3, fd, 0, 0, 0, 0, 0);
     return w;
 }
+@legacy;

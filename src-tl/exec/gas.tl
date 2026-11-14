@@ -336,3 +336,4 @@ fn gas_op_count() -> u64 {
     }
     return 0;
 }
+@legacy;

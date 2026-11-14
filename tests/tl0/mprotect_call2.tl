@@ -9,3 +9,4 @@ fn main() -> u64 {
     mprotect(p, 4096, 5);
     return f(p, 1, 2) + call2(p, 0, 1);
 }
+@legacy;

@@ -176,3 +176,4 @@ fn pc_kzg(buf: u64, off: u64, len: u64) -> u64 {
     return 0;
 }
 
+@legacy;

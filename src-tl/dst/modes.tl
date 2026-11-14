@@ -687,3 +687,4 @@ fn mode_report() -> u64 {
     return 0;
 }
 
+@legacy;

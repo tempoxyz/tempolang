@@ -195,3 +195,4 @@ fn ripemd160_precompile(in: u64, n: u64, out: u64) -> u64 {
     store8(out + 11, 0);
     return 32;
 }
+@legacy;

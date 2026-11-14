@@ -51,3 +51,4 @@ fn main() -> u64 {
     on_ping();
     return shed * 10 + q_len;
 }
+@legacy;

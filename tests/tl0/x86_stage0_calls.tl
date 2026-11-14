@@ -10,3 +10,4 @@ fn main() -> u64 {
     write(1, buf, 0, 1);
     return add(2, 3);
 }
+@legacy;

@@ -52,6 +52,15 @@
 //   tx_run() -> 0 when applied, else a TXERR_x (the tx is invalid; the
 //   state is left as it was before tx_run)
 
+// Units (tl0c/units.tl): u64 quantities that mixing is a compile error
+// for (Gas + Timestamp, a BlockNum where a Nonce goes, ...). Plain u64
+// still mixes with each; Wei amounts are 256-bit words, not u64.
+unit Gas;
+unit Nonce;
+unit BlockNum;
+unit Timestamp;
+unit Millis;
+
 const FORK_CANCUN = 0;
 const FORK_PRAGUE = 1;
 const FORK_OSAKA = 2;
@@ -92,3 +101,4 @@ const TXERR_INITCODE = 7;    // EIP-3860 initcode too large
 const TXERR_BLOB = 8;
 const TXERR_TYPE = 9;        // tx type not enabled in the fork
 const TXERR_OTHER = 10;
+@legacy;

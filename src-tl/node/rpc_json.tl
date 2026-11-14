@@ -543,3 +543,4 @@ fn rq_is_str(a: u64, n: u64, s: u64) -> u64 {
     }
     return rq_eq(a + 1, n - 2, s);
 }
+@legacy;

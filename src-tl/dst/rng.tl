@@ -102,3 +102,4 @@ fn put_hex(v: u64) -> u64 {
     return 0;
 }
 
+@legacy;

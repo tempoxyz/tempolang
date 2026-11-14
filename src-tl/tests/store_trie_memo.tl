@@ -153,3 +153,4 @@ fn main() -> u64 {
     flush();
     return bad != 0;
 }
+@legacy;

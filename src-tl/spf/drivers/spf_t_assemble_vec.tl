@@ -222,3 +222,4 @@ fn main() -> u64 {
     flush();
     return bad;
 }
+@legacy;

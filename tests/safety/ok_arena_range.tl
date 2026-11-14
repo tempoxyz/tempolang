@@ -12,3 +12,4 @@ fn main() -> u64 {
     store64(slot(1023), 7);
     return load64(slot(1023)) - 7;
 }
+@legacy;

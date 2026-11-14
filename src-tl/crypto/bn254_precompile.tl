@@ -157,3 +157,4 @@ fn bn254_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
     store8(out + 31, bn_pair_check());
     return 32;
 }
+@legacy;

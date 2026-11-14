@@ -33,3 +33,4 @@ fn main() -> u64 {
     if k != 2 { return 1; }
     return c1 * 10 + c2;
 }
+@legacy;

@@ -26,8 +26,25 @@ var rk_enableMemory: [u8; 16] = "enableMemory";
 var rk_enableReturnData: [u8; 24] = "enableReturnData";
 var rk_dstorage: [u8; 16] = "disableStorage";
 var trl_ops: [u8; 1900] = "STOP|ADD|MUL|SUB|DIV|SDIV|MOD|SMOD|ADDMOD|MULMOD|EXP|SIGNEXTEND|Unknown|Unknown|Unknown|Unknown|LT|GT|SLT|SGT|EQ|ISZERO|AND|OR|XOR|NOT|BYTE|SHL|SHR|SAR|CLZ|Unknown|KECCAK256|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|ADDRESS|BALANCE|ORIGIN|CALLER|CALLVALUE|CALLDATALOAD|CALLDATASIZE|CALLDATACOPY|CODESIZE|CODECOPY|GASPRICE|EXTCODESIZE|EXTCODECOPY|RETURNDATASIZE|RETURNDATACOPY|EXTCODEHASH|BLOCKHASH|COINBASE|TIMESTAMP|NUMBER|DIFFICULTY|GASLIMIT|CHAINID|SELFBALANCE|BASEFEE|BLOBHASH|BLOBBASEFEE|Unknown|Unknown|Unknown|Unknown|Unknown|POP|MLOAD|MSTORE|MSTORE8|SLOAD|SSTORE|JUMP|JUMPI|PC|MSIZE|GAS|JUMPDEST|TLOAD|TSTORE|MCOPY|PUSH0|PUSH1|PUSH2|PUSH3|PUSH4|PUSH5|PUSH6|PUSH7|PUSH8|PUSH9|PUSH10|PUSH11|PUSH12|PUSH13|PUSH14|PUSH15|PUSH16|PUSH17|PUSH18|PUSH19|PUSH20|PUSH21|PUSH22|PUSH23|PUSH24|PUSH25|PUSH26|PUSH27|PUSH28|PUSH29|PUSH30|PUSH31|PUSH32|DUP1|DUP2|DUP3|DUP4|DUP5|DUP6|DUP7|DUP8|DUP9|DUP10|DUP11|DUP12|DUP13|DUP14|DUP15|DUP16|SWAP1|SWAP2|SWAP3|SWAP4|SWAP5|SWAP6|SWAP7|SWAP8|SWAP9|SWAP10|SWAP11|SWAP12|SWAP13|SWAP14|SWAP15|SWAP16|LOG0|LOG1|LOG2|LOG3|LOG4|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|Unknown|CREATE|CALL|CALLCODE|RETURN|DELEGATECALL|CREATE2|Unknown|Unknown|Unknown|Unknown|STATICCALL|Unknown|Unknown|REVERT|INVALID|SELFDESTRUCT|";
-// revm InstructionResult names of trace.tl's TRH_* halts
-var trl_halts: [u8; 400] = "|Revert|OutOfGas|OpcodeNotFound|InvalidFEOpcode|StackUnderflow|StackOverflow|InvalidJump|StateChangeDuringStaticCall|CreateContractSizeLimit|CreateContractStartingWithEF|CreateCollision|CallTooDeep|OutOfFunds|OutOfOffset|NonceOverflow|";
+// revm InstructionResult names of trace.tl's Halt halts
+var trl_halts: [u8; Halt] = {
+    Halt.None => "",
+    Halt.Revert => "Revert",
+    Halt.OutOfGas => "OutOfGas",
+    Halt.OpcodeNotFound => "OpcodeNotFound",
+    Halt.InvalidFE => "InvalidFEOpcode",
+    Halt.StackUnderflow => "StackUnderflow",
+    Halt.StackOverflow => "StackOverflow",
+    Halt.InvalidJump => "InvalidJump",
+    Halt.StaticChange => "StateChangeDuringStaticCall",
+    Halt.CodeSizeLimit => "CreateContractSizeLimit",
+    Halt.StartsWithEF => "CreateContractStartingWithEF",
+    Halt.Collision => "CreateCollision",
+    Halt.CallTooDeep => "CallTooDeep",
+    Halt.OutOfFunds => "OutOfFunds",
+    Halt.OutOfOffset => "OutOfOffset",
+    Halt.NonceOverflow => "NonceOverflow",
+};
 var trl_some: [u8; 8] = "Some(";
 var trl_off: [u64; 257];
 var trl_ready: u64;
@@ -217,18 +234,18 @@ fn trl_change(i: u64) -> u64 {
     if (load64(tr_sr2(i)) & (TRSF_SLOAD | TRSF_SSTORE)) == 0 {
         return 0;
     }
-    return trl_halt(i) == TRH_NONE;
+    return trl_halt(i) == Halt.None;
 }
 
-// The halt of step i (TRH_NONE unless it ended its frame exceptionally).
-fn trl_halt(i: u64) -> u64 {
+// The halt of step i (Halt.None unless it ended its frame exceptionally).
+fn trl_halt(i: u64) -> Halt {
     let r2 = tr_sr2(i);
     if load64(r2 + 96) != 1 || load64(r2 + 104) == 0 {
-        return TRH_NONE;
+        return Halt.None;
     }
-    let h = load64(tr_fr(load64(r2 + 104) - 1) + TRF_HALT);
-    if h == TRH_REVERT {
-        return TRH_NONE;
+    let h = Halt(load64(tr_fr(load64(r2 + 104) - 1) + TRF_HALT));
+    if h == Halt.Revert {
+        return Halt.None;
     }
     return h;
 }
@@ -294,15 +311,15 @@ fn trf_struct() -> u64 {
         // revm spends all the gas of a step that runs out of it
         let h = trl_halt(i);
         rj_key(rk_gasCost);
-        if h == TRH_OOG {
+        if h == Halt.OutOfGas {
             rj_num(load64(r + 16));
         } else {
             rj_num(load64(r + 24));
         }
         rj_key(rk_depth);
         rj_num(load64(r + 32));
-        if h != TRH_NONE {
-            if h != TRH_REVERT {
+        if h != Halt.None {
+            if h != Halt.Revert {
                 let b = trl_buf + 128;
                 let n = 0;
                 while n < 5 fuel 5 {
@@ -365,3 +382,4 @@ fn trf_struct() -> u64 {
     rj_end_arr();
     return rj_end_obj();
 }
+@legacy;

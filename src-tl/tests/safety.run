@@ -88,3 +88,21 @@ check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
 !1 check0 < tests/safety/reject_range_fn.tl => tests/safety/reject_range_fn.report
 !1 build0 < tests/safety/reject_pre.tl => tests/safety/reject_pre.out
 !1 check0 < tests/safety/reject_pre.tl => tests/safety/reject_pre.report
+!1 build0 < tests/safety/reject_default_rec.tl => tests/safety/reject_default_rec.out
+!1 check0 < tests/safety/reject_default_rec.tl => tests/safety/reject_default_rec.report
+!1 build0 < tests/safety/reject_default_index.tl => tests/safety/reject_default_index.out
+!1 check0 < tests/safety/reject_default_index.tl => tests/safety/reject_default_index.report
+!1 build0 < tests/safety/reject_default_calls_legacy.tl => tests/safety/reject_default_calls_legacy.out
+!1 check0 < tests/safety/reject_default_calls_legacy.tl => tests/safety/reject_default_calls_legacy.report
+!1 build0 < tests/safety/reject_trusted_noreason.tl => tests/safety/reject_trusted_noreason.out
+!1 check0 < tests/safety/reject_trusted_noreason.tl => tests/safety/reject_trusted_noreason.report
+!1 build0 < tests/safety/reject_legacy_item.tl => tests/safety/reject_legacy_item.out
+!1 check0 < tests/safety/reject_legacy_item.tl => tests/safety/reject_legacy_item.report
+build0 < tests/safety/ok_default_rec.tl
+check0 < tests/safety/ok_default_rec.tl => tests/safety/ok_default_rec.report
+build0 < tests/safety/ok_default_index.tl
+check0 < tests/safety/ok_default_index.tl => tests/safety/ok_default_index.report
+build0 < tests/safety/ok_trusted.tl
+check0 < tests/safety/ok_trusted.tl => tests/safety/ok_trusted.report
+build0 < tests/safety/ok_module_trusted.tl
+check0 < tests/safety/ok_module_trusted.tl => tests/safety/ok_module_trusted.report

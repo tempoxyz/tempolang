@@ -3596,3 +3596,4 @@ fn p256_verify_precompile(in_addr: u64, n: u64, out_addr: u64) -> u64 {
     store8(out_addr + 31, 1);
     return 32;
 }
+@legacy;

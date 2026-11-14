@@ -402,3 +402,4 @@ fn ct_fp12_frob(d: u64, a: u64, n: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

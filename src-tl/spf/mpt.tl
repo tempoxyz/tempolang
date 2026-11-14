@@ -2114,3 +2114,4 @@ fn smt_upd_root(t: u64, out32: u64) -> u64 {
     }
     return smt_root_hash(load64(t), out32);
 }
+@legacy;

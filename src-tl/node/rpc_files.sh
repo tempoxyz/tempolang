@@ -4,4 +4,4 @@
 # scripts/node-witness/build-valrpc.sh, which add node/val_rpc.tl).
 # Sourced with S set (and ST, sources.sh's state files); sets RPC_FILES.
 case " ${ST:-} " in *"/state_full.tl "*) RST="$S/node/rpc_state_full.tl $S/node/rpc_proof_full.tl";; *) RST="$S/node/rpc_state_sparse.tl $S/node/rpc_proof_sparse.tl";; esac
-RPC_FILES="$S/node/rpc_json.tl $S/node/rpc.tl $RST $S/node/rpc_tx.tl $S/node/rpc_call.tl $S/node/rpc_override.tl $S/node/rpc_fee.tl $S/node/rpc_proof.tl $S/node/rpc_filter.tl $S/node/rpc_pool.tl $S/node/rpc_access.tl $S/crypto/sha1.tl $S/node/ws.tl $S/node/rpc_ws.tl $S/node/rpc_gas.tl $S/node/rpc_http.tl"
+RPC_FILES="$S/node/rpc_json.tl $S/node/rpc.tl $RST $S/node/rpc_tx.tl $S/node/rpc_call.tl $S/node/rpc_override.tl $S/node/rpc_fee.tl $S/node/rpc_proof.tl $S/node/rpc_filter.tl $S/node/rpc_pool.tl $S/node/rpc_access.tl $S/crypto/sha1.tl $S/node/ws.tl $S/node/rpc_ws.tl $S/node/rpc_gas.tl $S/node/rpc_http.tl $S/node/rpc_workers.tl"

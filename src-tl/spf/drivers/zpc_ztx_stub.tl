@@ -59,3 +59,4 @@ fn ztx_ka_rule(i: u64, j: u64) -> u64 {
 fn ztx_ka_recipient(i: u64, j: u64, k: u64, w: u64) -> u64 {
     return 0;
 }
+@legacy;

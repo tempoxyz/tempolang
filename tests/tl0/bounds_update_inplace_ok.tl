@@ -6,3 +6,4 @@ fn main() -> u64 {
     i = i + 8;
     return a[i];
 }
+@legacy;

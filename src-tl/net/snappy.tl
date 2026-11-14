@@ -235,3 +235,4 @@ fn sn_encode(src: u64, n: u64, dst: u64) -> u64 {
     }
     return sn_lit(src, lit, n, dst, o);
 }
+@legacy;

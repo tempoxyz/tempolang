@@ -286,3 +286,4 @@ fn lg_hash(out32: u64) -> u64 {
     keccak256(lg_out, n, out32);
     return 0;
 }
+@legacy;

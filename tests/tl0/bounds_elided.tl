@@ -24,3 +24,4 @@ fn main() -> u64 {
     s = s + guard(7) + guard(9);
     return (s + t) % 256;
 }
+@legacy;

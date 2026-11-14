@@ -24,3 +24,4 @@ fn main() -> u64 {
     }
     return (p.x | (buf[0] & 1)) ^ 2;
 }
+@legacy;

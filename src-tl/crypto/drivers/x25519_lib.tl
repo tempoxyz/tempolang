@@ -281,3 +281,4 @@ fn x25519_drv_main() -> u64 {
     }
     return xd_run();
 }
+@legacy;

@@ -120,3 +120,4 @@ fn ct_g1_lookup(d: u64, t: u64, b: u64) -> u64 {
 fn ct_g2_lookup(d: u64, t: u64, b: u64) -> u64 {
     return ct_sm_lookup_tl(d, t, b, 8, 6);
 }
+@legacy;

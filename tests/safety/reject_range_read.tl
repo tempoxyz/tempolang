@@ -4,3 +4,4 @@
 fn main() -> u64 {
     return read(0, digits, 0, 16);
 }
+@legacy;

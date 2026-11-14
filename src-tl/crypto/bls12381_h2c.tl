@@ -605,3 +605,4 @@ fn minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64)
     return minsig_verify(sig, pk, H_T + 32);
 }
 
+@legacy;

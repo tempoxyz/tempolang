@@ -64,6 +64,8 @@ build() {
 
 S=$ROOT/src-tl
 CORE="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/oracle/native.tl $S/oracle/replay.tl"
+# The replay with gen0's module as its native side (tests below add the module).
+CORE_G0="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/exec/word.tl $S/node/pc_lg.tl"
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done; }
 if [ -z "${LIST:-}" ]; then
@@ -71,9 +73,10 @@ if [ -z "${LIST:-}" ]; then
 build replay $CORE $S/drivers/oracle_replay.tl > "$T/b.replay" &
 build mutate $FRONT/rt.tl $S/sys.tl $S/oracle/trc.tl $S/drivers/oracle_mutate.tl > "$T/b.mutate" &
 wait
-cat "$T/b.replay" "$T/b.mutate"
-grep -q '^PASS' "$T/b.replay" && grep -q '^PASS' "$T/b.mutate" || exit 1
-pass=$((pass + 2))
+build gen0 $FRONT/rt.tl $S/sys.tl $FRONT/u256.tl $FRONT/num.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/prover.tl $FRONT/check.tl $S/flow.tl $FRONT/x86.tl $FRONT/gen.tl $S/gen0.tl $S/drivers/gen0.tl > "$T/b.gen0"
+cat "$T/b.replay" "$T/b.mutate" "$T/b.gen0"
+grep -q '^PASS' "$T/b.replay" && grep -q '^PASS' "$T/b.mutate" && grep -q '^PASS' "$T/b.gen0" || exit 1
+pass=$((pass + 3))
 if [ -n "${TL_REF:-}" ]; then
   # shellcheck disable=SC2086
   build live $CORE $S/oracle/live.tl $S/oracle/gen_tip20.tl $S/oracle/gen_fee_manager.tl \
@@ -227,6 +230,48 @@ while IFS='|' read -r kind name prog tr a b; do
   } > "$T/r.$nj" &
   throttle
 done < "$D/mutants.txt"
+
+# ---- gen0 modules: the tl0 module the node links, per program ----
+# gen0 (src-tl/gen0.tl) turns each checked program into a tl0 module;
+# oracle/native_g0.tl runs it as the replay's native side, so every trace of
+# the program (its first HEAD ops unless TL_HEAVY; tip20's whole) checks the
+# generated code against the reference too.
+for prog in $(awk '!/^#/ && NF { print $2 }' "$D/traces.txt" | sort -u); do
+  b=$(basename "$prog" .tl)
+  want "gen0 $b" || continue
+  job "gen0 $b" || continue
+  ts=""
+  for name in $(awk -v p="$prog" '!/^#/ && $2 == p { print $1 "," $3 }' "$D/traces.txt"); do
+    ops=${name#*,}; name=${name%,*}
+    case $name in tip20-*|v1-tip20-*) trace "$name" && t=$TRC ;; *) { [ -n "${TL_HEAVY:-}" ] || [ "$ops" -le "$HEAD" ]; } && trace "$name" && t=$TRC || { trace_head "$name" && t=$TRC_HEAD; } ;; esac ||
+      { t=; break; }
+    ts="$ts $name=$t"
+  done
+  [ -n "$ts" ] && [ -n "$t" ] || { bad "gen0 $b" "cannot unpack its traces" > "$T/r.$nj"; continue; }
+  {
+  G=$T/g0.$nj; mkdir -p "$G"
+  if ! "$T/gen0" "$ROOT/$prog" g0m > "$G/mod.tl"; then
+    bad "gen0 $b" "gen0 rejects $prog"; exit
+  fi
+  # A module the node links (node/pc_lg_<b>.tl, prefix tlg_<b>) is gen0's
+  # output for the program as it stands.
+  if [ -f "$S/node/pc_lg_$b.tl" ] && ! (cd "$ROOT" && "$T/gen0" "$prog" "tlg_$b" | cmp -s - "$S/node/pc_lg_$b.tl"); then
+    bad "gen0 $b" "src-tl/node/pc_lg_$b.tl is stale: regenerate it with gen0 $prog tlg_$b"; exit
+  fi
+  T=$G build replay $CORE_G0 "$G/mod.tl" $S/oracle/native_g0.tl $S/oracle/replay.tl $S/drivers/oracle_replay.tl > "$G/b.out"
+  grep -q '^PASS' "$G/b.out" || { bad "gen0 $b" "build: $(tail -c 300 "$G/b.out")"; exit; }
+  n=0; okall=1
+  for nt in $ts; do
+    "$G/replay" "$ROOT/$prog" "${nt#*=}" < /dev/null > "$G/out" 2>&1
+    c=$?
+    l=$(grep '^native: ' "$G/out")
+    set -- $(echo "$l" | tr -c '0-9\n' ' ')
+    if [ $c = 0 ] && [ -n "${1:-}" ] && [ "$1" = "$2" ] && [ "$3" = 0 ]; then n=$((n + $1)); else okall=0; echo "FAIL gen0 $b: ${nt%%=*}: exit $c: $l"; fi
+  done
+  if [ $okall = 1 ]; then ok "gen0 $b ($n ops over$(echo "$ts" | sed 's/=[^ ]*//g'))"; fi
+  } > "$T/r.$nj" &
+  throttle
+done
 [ -z "${LIST:-}" ] || exit 0
 wait
 k=0

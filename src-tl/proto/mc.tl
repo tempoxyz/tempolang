@@ -361,3 +361,4 @@ fn put_word(w: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

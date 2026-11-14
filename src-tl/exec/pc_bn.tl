@@ -59,3 +59,4 @@ fn pc_ecrecover(buf: u64, off: u64, len: u64) -> u64 {
     return 0;
 }
 
+@legacy;

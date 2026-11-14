@@ -9,3 +9,4 @@ fn main() -> u64 {
     tab = arena_alloc(32 * 1024);
     return slot(1) - tab - 32;
 }
+@legacy;

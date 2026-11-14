@@ -539,3 +539,4 @@ fn threshold_recover_bytes(d: u64, n: u64) -> u64 {
     return 1;
 }
 
+@legacy;

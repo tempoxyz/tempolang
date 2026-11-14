@@ -326,3 +326,4 @@ fn nat_call(op: u64) -> u64 {
     return STOP_REVERT;
 }
 
+@legacy;

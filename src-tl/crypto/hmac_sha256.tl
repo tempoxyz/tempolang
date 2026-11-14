@@ -160,3 +160,4 @@ fn hk_expand(prk: u64, prk_n: u64, info: u64, info_n: u64, l: u64, out: u64) -> 
     }
     return 0;
 }
+@legacy;

@@ -25,9 +25,9 @@ var tz_tempo: u64;      // TEMPO_x (gas.tl); TEMPO_NONE for Ethereum
 @range(140737488355328) var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
 var tz_nauth: u64;
 @range(140737488355328) var tz_ab: u64;         // 128 bytes: authorization signing message
-var tz_gas_used: u64;   // of the last applied transaction
+var tz_gas_used: Gas;   // of the last applied transaction
 var tz_status: u64;     // frame status of the last applied transaction
-var tz_refund: u64;     // gas refund applied to the last transaction (after the cap)
+var tz_refund: Gas;     // gas refund applied to the last transaction (after the cap)
 // 1: an eth_call / eth_estimateGas simulation (reth prepare_call_env,
 // node/rpc_call.tl): no block gas limit, transaction gas cap, base fee or
 // EIP-3607 sender-code checks.
@@ -391,6 +391,20 @@ fn tz_is_precompile_addr(w: u64) -> u64 {
     return pc_is_precompile(load64(w), tp_pc_fork(tz_fork));
 }
 
+// Type-state (tl0c/units.tl): a transaction is applied only with these.
+sealed TxValid = tx_run;
+sealed ChainOk = tz_chain_ok;
+
+// validate_chain_id (evm2 ethereum/mod.rs:367, TX_CHAIN_ID_CHECK): a typed
+// or EIP-155 legacy tx must name this chain; a pre-EIP-155 legacy tx names
+// none. Simulations (tz_rpc) skip it. 1: it passes, 0: TXERR_OTHER.
+fn tz_chain_ok() -> ChainOk {
+    if tz_rpc == 0 && w_low64(tz_f(TX_HAS_CHAIN)) == 1 && w_eq(tz_f(TX_CHAIN), ev_env + 32 * ENV_CHAINID) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
 fn tx_run() -> u64 {
     gas_set_fork(tz_fork, tz_tempo);
     ev_fork = tz_fork;
@@ -406,7 +420,8 @@ fn tx_run() -> u64 {
     // validate_chain_id (evm2 ethereum/mod.rs:367, TX_CHAIN_ID_CHECK): a
     // typed or EIP-155 legacy tx must name this chain; a pre-EIP-155 legacy
     // tx names none. Simulations (tz_rpc) skip it.
-    if tz_rpc == 0 && w_low64(tz_f(TX_HAS_CHAIN)) == 1 && w_eq(tz_f(TX_CHAIN), ev_env + 32 * ENV_CHAINID) == 0 {
+    let chain = tz_chain_ok();
+    if chain == 0 {
         return TXERR_OTHER;
     }
     // Tempo has no native value (handler/config.rs:562 validate_no_native_value,
@@ -579,6 +594,17 @@ fn tx_run() -> u64 {
     }
 
     // ---- apply ----
+    let v: TxValid = 1;
+    return tz_apply(v, chain, sender, nonce, gl, intr, floor, blobgas, is_create);
+}
+
+// The validity checks tx_run made (tx_run alone makes a TxValid; a
+// ChainOk comes only from tz_chain_ok), so no path applies a transaction
+// that skipped them (tl0c/units.tl).
+fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> u64 {
+    let tempo = tz_tempo != TEMPO_NONE;
+    let basefee = ev_env + 32 * ENV_BASEFEE;
+    let t2 = tz_tw(3);
     sx_tx_begin();
     ev_ftop = 0;
     ev_origin = sender;
@@ -650,7 +676,7 @@ fn tx_run() -> u64 {
         let snap = jr_n;
         let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tp_is_precompile(tz_f(TX_TO)));
         if tr_on == 1 {
-            tr_enter(TRK_CALL, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
+            tr_enter(TraceKind.Call, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
             if pre {
                 tr_mark_pre();
             }
@@ -721,3 +747,4 @@ fn tx_run() -> u64 {
     sx_tx_end();
     return 0;
 }
+@legacy;

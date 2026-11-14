@@ -47,3 +47,4 @@ fn sh_decode(a: u64, n: u64, rec: u64) -> u64 {
 fn sh_hash(rec: u64, out: u64) -> u64 {
     return (rec & 0) + (out & 0);
 }
+@legacy;

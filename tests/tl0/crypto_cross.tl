@@ -68,3 +68,4 @@ fn main() -> u64 {
     if e != 0 { return 30 + e; }
     return 0;
 }
+@legacy;

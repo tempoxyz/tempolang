@@ -487,3 +487,4 @@ fn mp_reject(s: u64) -> u64 {
     mp_drop(s);
     return 0;
 }
+@legacy;

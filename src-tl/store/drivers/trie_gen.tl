@@ -286,3 +286,4 @@ fn main() -> u64 {
     mv_flush();
     return 0;
 }
+@legacy;

@@ -1945,3 +1945,4 @@ fn bt_mutants() -> u64 {
     return 0;
 }
 
+@legacy;

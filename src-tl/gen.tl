@@ -1151,3 +1151,4 @@ fn compile() -> u64 {
     asm_finish();
     return 0;
 }
+@legacy;

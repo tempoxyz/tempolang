@@ -885,3 +885,4 @@ fn proto_put_action(a: u64) -> u64 {
     let r = a % per;
     return put_act(a / per, r / nblocks, r % nblocks);
 }
+@legacy;
