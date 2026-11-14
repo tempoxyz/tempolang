@@ -9,6 +9,7 @@
 1304 trace v1-tip20-T15-0
 5089 trace fee_manager-T12
 5543 trace fee_manager-T15
+1700 trace fee_manager-T15-1
 3106 trace tip403_registry-T15
 800 trace tip403_registry-T15-1
 303 trace nonce-T15
@@ -47,6 +48,11 @@
 3506 mutant fm-rebalance-jcc
 8481 mutant fm-mint-jcc
 6418 mutant fm-burn-jcc
+1500 mutant fm-post-tx-no-token-check
+1500 mutant fm-two-hop-strict-first-leg
+1500 mutant fm-rebalance-strict-fm-balance
+1500 mutant fm-rebalance-strict-max-out
+1500 mutant fm-burn-no-reserved-check
 3524 mutant r-set-admin-no-auth
 3938 mutant r-create-type-lt
 2462 mutant r-binding-no-set

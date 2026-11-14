@@ -25,6 +25,11 @@ native|fm-pre-tx-jcc|examples/fees.tl|fee_manager-T15|collect_fee_pre_tx|0
 native|fm-rebalance-jcc|examples/fees.tl|fee_manager-T15|rebalance_swap|0
 native|fm-mint-jcc|examples/fees.tl|fee_manager-T15|mint|0
 native|fm-burn-jcc|examples/fees.tl|fee_manager-T15|burn|1
+source|fm-post-tx-no-token-check|examples/fees.tl|fee_manager-T15-1|    require is_tip20[fee_token] else InvalidToken;|
+source|fm-two-hop-strict-first-leg|examples/fees.tl|fee_manager-T15-1|            require reserve_validator[user_token][quote_token[user_token]] > 0 && reserve_validator[user_token][quote_token[user_token]] >= price_out else InsufficientLiquidity;|            require reserve_validator[user_token][quote_token[user_token]] > 0 && reserve_validator[user_token][quote_token[user_token]] > price_out else InsufficientLiquidity;
+source|fm-rebalance-strict-fm-balance|examples/fees.tl|fee_manager-T15-1|    require amount_out <= fm_balance[user_token] else InsufficientBalance;|    require amount_out < fm_balance[user_token] else InsufficientBalance;
+source|fm-rebalance-strict-max-out|examples/fees.tl|fee_manager-T15-1|    require amount_out <= MAX_REBALANCE_OUT else UnderOverflow;|    require amount_out < MAX_REBALANCE_OUT else UnderOverflow;
+source|fm-burn-no-reserved-check|examples/fees.tl|fee_manager-T15-1|    require !reserved_recipient[to] else AddressReserved;|
 source|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require policy_admin[policy_id][sender] else Unauthorized;|
 source|r-create-type-lt|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require requested_type <= BLACKLIST else IncompatiblePolicyType;|    require requested_type < BLACKLIST else IncompatiblePolicyType;
 source|r-binding-no-set|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    binding_is_set[token] = true;|
