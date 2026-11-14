@@ -79,7 +79,7 @@ var ck_tsp: u64;
 
 // tl's own capacity limits (Rust's checker has none): when one is reached
 // the op is rejected with a limit diagnostic whose subject (ck_mwhat) is
-// ck_lim, CK_LIM_STACK..CK_LIM_KIND, and checking goes on without exiting.
+// ck_lim, CK_LIM_STACK..CK_LIM_TABLES, and checking goes on without exiting.
 // Past a full stack, ck_push answers CK_TSPARE and ck_ovf counts the pushes
 // ck_pop owes; the op's later arithmetic is meaningless but stays in
 // bounds, and every diagnostic it reports becomes the limit (ck_fail).
@@ -88,6 +88,7 @@ const CK_LIM_KEY = 7;
 const CK_LIM_ROWS = 8;
 const CK_LIM_BRANCH = 9;
 const CK_LIM_KIND = 10;
+const CK_LIM_TABLES = 11;
 var ck_lim: u64;
 var ck_limline: u64;
 var ck_ovf: u64;
@@ -1207,7 +1208,20 @@ fn assume_cmp(d: u64, op: u64, l: u64, r: u64) -> u64 {
     return res;
 }
 
+// A prover call whose rows outgrew prover.tl's tables (p_over, reachable
+// only with its MAX_ROWS below CK_ROWS): a limit of its own.
+fn ck_prover_lim() -> u64 {
+    if p_over {
+        p_over = 0;
+        ck_hit(CK_LIM_TABLES);
+    }
+    return 0;
+}
+
 fn copy_to_row(r: u64, l: u64) -> u64 {
+    if !p_row_fits(r) {
+        return 0;
+    }
     let b = p_row(0, r) * 8;
     let i = 0;
     while i < CK_LW fuel CK_LW {
@@ -1225,7 +1239,9 @@ fn prove(d: u64, goal: u64) -> u64 {
     }
     let n = ck_rows(d);
     copy_to_row(n, goal);
-    return prove_nonneg(n);
+    let res = prove_nonneg(n);
+    ck_prover_lim();
+    return res;
 }
 
 // The prover rows of Ctx d's facts (and the sum bounds) into table 0:
@@ -1869,7 +1885,9 @@ fn feasible2(d: u64, l1: u64, v1: u64, l2: u64, v2: u64) -> u64 {
     if !res {
         return 0;
     }
-    return !infeasible(n);
+    res = !infeasible(n);
+    ck_prover_lim();
+    return res;
 }
 
 fn cx_set(kind: u64, a: u64, b: u64, va: u64, vb: u64) -> u64 {

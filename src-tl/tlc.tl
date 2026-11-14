@@ -435,10 +435,10 @@ fn tlc_inv_named(inv: u64) -> u64 {
 // cost's.
 var tlc_l3s: [u8; 320] = "division_by_zero\0cost\0` is nonzero in `\0`: the worst path does \0 storage operations (\0 reads, \0 writes) but the op declares cost \0\n    counterexample: \0 = \0, \0 storage operations on the worst path (\0 writes)\0; declared cost \0 (incomplete: the op is rejected)\0";
 
-// tl's own capacity limits (check.tl's CK_LIM_STACK.. as ck_mwhat 6..10),
+// tl's own capacity limits (check.tl's CK_LIM_STACK.. as ck_mwhat 6..11),
 // then the texts of the dropped diagnostics' and a failed parse's limit
 // lines, NUL-separated.
-var tlc_caps: [u8; 320] = "the depth of its expressions\0a key reference\0the number of prover rows\0the nesting of branches\0an expression kind\0: error[limit]: \0 more diagnostics exceed the tl checker's bounds\n\0parse error (the parser stopped on signal \0parse error (the parser exited with status \0";
+var tlc_caps: [u8; 320] = "the depth of its expressions\0a key reference\0the number of prover rows\0the nesting of branches\0an expression kind\0the prover's row count\0: error[limit]: \0 more diagnostics exceed the tl checker's bounds\n\0parse error (the parser stopped on signal \0parse error (the parser exited with status \0";
 
 fn tlc_cap(n: u64) -> u64 {
     let i = 0;
@@ -464,9 +464,9 @@ fn tlc_lost(path: u64) -> u64 {
         return 0;
     }
     tlc_z(path);
-    tlc_cap(5);
-    put_num(ck_nlost);
     tlc_cap(6);
+    put_num(ck_nlost);
+    tlc_cap(7);
     tlc_eflush();
     return ck_nlost;
 }
@@ -935,12 +935,12 @@ fn tlc_load(path: u64) -> u64 {
         // limit, with no line to report.
         tlc_z(path);
         if st > 128 {
-            tlc_cap(5);
-            tlc_cap(7);
+            tlc_cap(6);
+            tlc_cap(8);
             put_num(st - 128);
         } else {
-            tlc_cap(5);
-            tlc_cap(8);
+            tlc_cap(6);
+            tlc_cap(9);
             put_num(st);
         }
         put(')');
