@@ -597,6 +597,8 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     if np_is_nonce(addr20) {
         return np_nonce(caller20, inp, n);
     }
+    // unreachable: the EVM calls in only for tp_is_precompile addresses
+    // (exec/tempo.tl), each dispatched above
     return np_uns(1);
 }
 

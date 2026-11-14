@@ -715,7 +715,9 @@ fn v2_verify(pk32: u64, sig: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64
         return np_rev(V2_E_SIG_FMT);
     }
     if il > 255 || el > 255 {
-        return np_uns(147);                     // Rust panics here (IpAddrWithPort::len expect): no valid block has it
+        // Rust panics here (IpAddrWithPort::len expect); unreachable: no
+        // valid block has it
+        return np_uns(147);
     }
     let m = v2_ev;
     hd_put64be(m, load64(np_env + BE_CHAIN_ID));
