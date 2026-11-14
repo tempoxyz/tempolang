@@ -1607,6 +1607,26 @@ blocks short of the boundary and stopped there for 5.5 minutes, until
 another node passing through that epoch served the rest (the chain
 stalled meanwhile, since it was needed for the quorum).
 
+join-leave.sh on current main, on that devnet (the tl validator leaving,
+a fresh tl key joining, load.sh at 10 tx/s on the tempo validators, a
+soak.sh schedule with --cool 30): deactivate-validator at block 3496
+removed the tl validator at the epoch 71 boundary, which followed from
+the RPC 25 s later; a fresh key added at block 3597 took share 4 at the
+epoch 74 boundary, had 66 finalized digests within 31 s and dealt 5 of 5;
+PASS in 2 min 46 s, 2645 pairs, 0 mismatches, load 900 sent and 0
+refused. Then a 50-minute soak (seed 12, max-down 1, --cool 30; 26 faults:
+6 kills, 5 pauses, 8 partitions, 2 delays, 5 loss) under 10 tx/s, the
+joined tl validator one of the 5 players (quorum 4): heights 4119 to
+9503, 98 check rounds, 32175 pairs compared, 0 hash and 0 state root
+mismatches, no stall, every node at the tip 1 s after the final heal;
+load.sh sent 13500 transactions with 0 refused (the nonce it counts per
+account; cast send's pending-count lookup had 16% refused). It also hit
+the epoch-boundary catch-up stop again: a tempo validator partitioned 53
+s caught up to block 8792, 7 short of the boundary, and stopped there for
+about 4.5 minutes; the cooldown kept its max-down budget spent the whole
+time (each decision in between was skipped), so no second fault left the
+others below a quorum.
+
 A network of tempolang validators only. Tempo's validators dial the
 players of the epoch and tempolang validators only listen, so two of
 them never met: each tempolang validator now also dials the unconnected
