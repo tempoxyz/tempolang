@@ -251,7 +251,17 @@ fn np_t20_consume(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
 }
 
 // balances[holder] -= amount (sdec); InsufficientBalance(current, amount, token).
+// Both are delta windows (exec/tempo.tl px_dval).
 fn np_t20_debit(tok: u64, holder20: u64, amount: u64) -> u64 {
+    let pf = px_fee;
+    px_fee = 2;
+    px_fee_amt(amount);
+    let r = np_t20_debit_w(tok, holder20, amount);
+    px_fee = pf;
+    return r;
+}
+
+fn np_t20_debit_w(tok: u64, holder20: u64, amount: u64) -> u64 {
     let k = np_tb(7);
     np_bal_slot(k, holder20);
     let v = np_tb(8);
@@ -261,7 +271,9 @@ fn np_t20_debit(tok: u64, holder20: u64, amount: u64) -> u64 {
     }
     let bw = np_tw(1);
     w_from_be(bw, v, 0, 32);
+    px_dval(tok, k, bw);
     if w_lt(bw, amount) {
+        px_dfail(tok, k);
         np_rev(E_INSUFFICIENT_BALANCE);
         hd_copy(np_out + 4, v, 32);
         w_to_be(np_out, 36, amount);
@@ -271,12 +283,22 @@ fn np_t20_debit(tok: u64, holder20: u64, amount: u64) -> u64 {
         return NP_REV;
     }
     w_sub(bw, bw, amount);
+    px_dval(tok, k, bw);
     w_to_be(v, 0, bw);
     return np_sstore(tok, k, v);
 }
 
 // balances[holder] += amount (sinc); overflow is SupplyCapExceeded.
 fn np_t20_credit(tok: u64, holder20: u64, amount: u64) -> u64 {
+    let pf = px_fee;
+    px_fee = 2;
+    px_fee_amt(amount);
+    let r = np_t20_credit_w(tok, holder20, amount);
+    px_fee = pf;
+    return r;
+}
+
+fn np_t20_credit_w(tok: u64, holder20: u64, amount: u64) -> u64 {
     let k = np_tb(9);
     np_bal_slot(k, holder20);
     let v = np_tb(10);
@@ -286,11 +308,14 @@ fn np_t20_credit(tok: u64, holder20: u64, amount: u64) -> u64 {
     }
     let bw = np_tw(2);
     w_from_be(bw, v, 0, 32);
+    px_dval(tok, k, bw);
     let nw = np_tw(3);
     w_add(nw, bw, amount);
     if w_lt(nw, bw) {
+        px_dfail(tok, k);
         return np_rev(E_SUPPLY_CAP);
     }
+    px_dval(tok, k, nw);
     w_to_be(v, 0, nw);
     return np_sstore(tok, k, v);
 }

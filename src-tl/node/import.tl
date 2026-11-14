@@ -1588,6 +1588,32 @@ var imp_px_st: [u8; 16];    // wait4 status word
 var imp_px_rep: u64;        // records replayed
 var imp_px_run: u64;        // txs run on the committer in a parallel block
 var imp_px_blocks: u64;
+var imp_px_lbl: [u8; 40] = " par_blocks= par_rep= par_run=";
+
+// The summary's parallel fields (with TL_PAR only): blocks run in parallel,
+// records replayed, txs run on the committer.
+fn imp_px_summary() -> u64 {
+    if imp_px_w == 0 {
+        return 0;
+    }
+    let s = bufaddr(imp_px_lbl);
+    imp_px_put(s, 12);
+    put_num(imp_px_blocks);
+    imp_px_put(s + 12, 9);
+    put_num(imp_px_rep);
+    imp_px_put(s + 21, 9);
+    put_num(imp_px_run);
+    return 0;
+}
+
+fn imp_px_put(p: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 64 {
+        put(load8(p + i));
+        i = i + 1;
+    }
+    return 0;
+}
 var imp_px_env: [u8; 24] = "/proc/self/environ";
 var imp_px_k1: [u8; 8] = "TL_PAR=";
 var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
