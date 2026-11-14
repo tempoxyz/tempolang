@@ -167,17 +167,23 @@ delay() {
   case $ms$jit$per in *[!0-9]*) die "delay: ms, jitter and PERIOD are integers" ;; esac
   [ $((ms + jit)) -lt "$per" ] || die "delay: ms + jitter must stay below PERIOD ($per ms)"
   undelay_one "$n" quiet
-  p=$(reg_get "$n" pid) || die "$n is not running"
+  p=$(reg_leader "$n") || die "$n is not running"
+  # the loop signals the group only while its leader is the process it
+  # started on (same start time): a node killed meanwhile ends the loop
+  # instead of stopping whoever gets its pid next
+  st=$(cut -d' ' -f22 "/proc/$p/stat" 2> /dev/null) || die "$n is not running"
   setsid bash -c '
-    p=$1; ms=$2; jit=$3; per=$4
-    trap "kill -CONT -- -$p 2> /dev/null; exit 0" TERM INT
-    while kill -0 "$p" 2> /dev/null; do
+    p=$1; ms=$2; jit=$3; per=$4; st=$5
+    same() { [ "$(cut -d" " -f22 "/proc/$p/stat" 2> /dev/null)" = "$st" ]; }
+    trap "same && kill -CONT -- -$p 2> /dev/null; exit 0" TERM INT
+    while same; do
       d=$ms; [ "$jit" -gt 0 ] && d=$((ms - jit + RANDOM % (2 * jit + 1))); [ $d -lt 0 ] && d=0
+      same || break
       kill -STOP -- "-$p" 2> /dev/null
       sleep "$(printf %d.%03d $((d / 1000)) $((d % 1000)))"
-      kill -CONT -- "-$p" 2> /dev/null
+      same && kill -CONT -- "-$p" 2> /dev/null
       r=$((per - d)); sleep "$(printf %d.%03d $((r / 1000)) $((r % 1000)))"
-    done' delay "$p" "$ms" "$jit" "$per" > /dev/null 2>&1 < /dev/null &
+    done' delay "$p" "$ms" "$jit" "$per" "$st" > /dev/null 2>&1 < /dev/null &
   echo "$n $! $ms $jit $per" >> "$S/delays"
   log "delay $n ${ms}ms jitter ${jit}ms every ${per}ms (stop/cont duty cycle, pid $!)"
 }
@@ -210,7 +216,7 @@ loss() {
 
 sig() { # SIGNAL NAME: the whole group and every pid of the node
   local p x
-  p=$(reg_get "$2" pid) || return 0
+  p=$(reg_leader "$2") || return 0
   kill -"$1" -- "-$p" 2> /dev/null || true
   for x in $(reg_pids "$2"); do kill -"$1" "$x" 2> /dev/null || true; done
 }

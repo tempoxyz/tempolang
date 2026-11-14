@@ -69,6 +69,7 @@ fins() {
 seen() { if [ -f "$H/$1" ]; then cat "$H/$1"; else echo none; fi; }
 if [ "$FIRST" = head ]; then NEXT=$(head_num); else NEXT=$FIRST; fi
 END=0; if [ "$COUNT" -gt 0 ]; then END=$((NEXT + COUNT)); fi
+HELD=
 if [ "$FIN" = 1 ]; then
   L=${EPOCH:-21600}; EP=$((NEXT / L)); KB=0; [ "$EP" -eq 0 ] || KB=$((EP * L - 1))
   echo "K $(field_of "$KB" extraData | sed 's/^0x//')"
@@ -93,10 +94,23 @@ while [ "$END" = 0 ] || [ "$NEXT" -lt "$END" ]; do
   if [ "$S" != none ] && [ -z "$PH" ]; then PH=$(field_of $NEXT parentHash); fi
   if [ "$S" != none ] && [ "$PH" != "$S" ]; then
     K=$P
-    while [ "$K" -gt 0 ] && [ "$(seen $K)" != none ] && [ "$(field_of $K hash)" != "$(seen $K)" ]; do K=$((K-1)); done
+    while [ "$K" -gt 0 ] && [ "$(seen $K)" != none ]; do
+      KH=$(field_of $K hash)
+      [ "$KH" != null ] || { K=-1; break; }
+      [ "$KH" != "$(seen $K)" ] || break
+      K=$((K-1))
+    done
+    if [ "$K" -lt 0 ] || [ "$K" = "$P" ]; then
+      # no reorg: block P as sent is still on the chain (or the RPC can't
+      # say), so the parent hash read for NEXT came from an RPC that does
+      # not hold NEXT yet (null) or answered for another chain; wait for it
+      [ "$HELD" = "$NEXT" ] || echo "fetch: parent of $NEXT is $PH, not the hash sent for $P: waiting for the RPC" >&2
+      HELD=$NEXT; sleep "$POLL"; continue
+    fi
     echo "fetch: reorg at $NEXT, re-sending from $((K+1))" >&2
     NEXT=$((K + 1)); continue
   fi
+  HELD=
   if [ "$WITNESS" = 1 ]; then
     sh "$D/fetch_witness.sh" "$RPC" "$NEXT" "$N" > "$H/w"
     sh "$D/fetch_state.sh" "$RPC" "$H/w" > "$H/s"

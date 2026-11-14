@@ -9,7 +9,26 @@ IPT=${IPT:-/usr/sbin/iptables}
 reg_names() { for _d in "$RUN"/*/; do [ -f "$_d/kind" ] || continue; _d=${_d%/}; echo "${_d##*/}"; done; return 0; }
 reg_get() { _v=; [ -s "$RUN/$1/$2" ] && IFS= read -r _v < "$RUN/$1/$2"; [ -n "$_v" ] && echo "$_v"; }
 reg_managed() { [ -f "$RUN/$1/cmd" ]; }
-reg_alive() { _p=$(reg_get "$1" pid) && [ -n "$_p" ] && kill -0 "$_p" 2> /dev/null; }
+# the pid of a managed node's wrapper, only while that pid still is it: a
+# live process group leader (node.sh start runs it under setsid) whose argv
+# names this node's pid file. A pid file left by a node that died, whose
+# number the kernel gave to another process since, or a wrapper that shares
+# the caller's group, yields nothing, so nothing outside the node is ever
+# signalled.
+reg_leader() {
+  _p=$(reg_get "$1" pid) || return 1
+  case $_p in "" | *[!0-9]*) return 1 ;; esac
+  kill -0 "$_p" 2> /dev/null || return 1
+  _g=$(ps -o pgid= -p "$_p" 2> /dev/null | tr -d ' ')
+  [ "$_g" = "$_p" ] || return 1
+  [ "$_g" != "$(ps -o pgid= -p $$ 2> /dev/null | tr -d ' ')" ] || return 1
+  [ -r "/proc/$_p/cmdline" ] || return 1
+  tr '\000' '\n' < "/proc/$_p/cmdline" 2> /dev/null | while IFS= read -r _a; do
+    [ -n "$_a" ] && [ "$_a" -ef "$RUN/$1/pid" ] && { echo y; break; }
+  done | grep -q . || return 1
+  echo "$_p"
+}
+reg_alive() { reg_leader "$1" > /dev/null; }
 reg_is_rpc() { case $(reg_get "$1" kind) in tempo | zempo) return 0 ;; esac; return 1; }
 # its p2p ports, space separated (may be empty)
 reg_ports() { reg_get "$1" ports || true; }
@@ -21,7 +40,7 @@ reg_lports() { echo $(reg_ports "$1") $(reg_rpcport "$1"); }
 # under setsid, so pid is the group leader), their descendants, and whatever
 # already sits in its cgroup
 reg_pids() {
-  _p=$(reg_get "$1" pid) || return 0
+  _p=$(reg_leader "$1") || return 0
   { ps -eo pid=,ppid=,pgid= | awk -v g="$_p" '
       { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3 }
       END { in_[g] = 1; ch = 1
