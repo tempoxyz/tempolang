@@ -42,6 +42,7 @@ document until it has them.
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | EEST blockchain tests (vendored smoke subset) | every test passes, every importer mutant caught | [#79](https://github.com/tempoxyz/tempolang/pull/79) | [f67dc0e482](https://github.com/tempoxyz/tempolang/commit/f67dc0e482) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) (job evm-bc) |
+| Follower synced from peers over devp2p alone (eth/68 blocks, tempo/1 certificates), no RPC | tlnet: 121 blocks from genesis all ok, every one finalized (own or descendant certificate), hashes equal the validators'; tempo v1.18.3 devnet: 1,273 blocks all ok, live lag p50 848 ms / p90 1.07 s | [#276](https://github.com/tempoxyz/tempolang/pull/276) | (next docs change) | CI `test (tlnet)` (tests/node/tlnet/p2p.sh) |
 
 Unreferenced (no number here, or no run on record):
 
