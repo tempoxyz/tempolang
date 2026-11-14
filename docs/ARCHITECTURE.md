@@ -2300,6 +2300,42 @@ generated code (keccak, the BLS12-381 pairings of vote and certificate
 verification, sha256), which perf cannot attribute to callers: keccak256's
 visible callers are 7.5%.
 
+With the perf map (TL_PERFMAP=1, Profiling above) a tl validator of the
+local mixed devnet at 1,500 tx/s (ramp.sh, LOADERS=2, 400 senders; perf at
+2,000 Hz for 40 s on one of the three, 0.26 cores each on the shared Hand)
+has 44% of its samples in generated code: secp256k1 20.2% (sender
+recovery: field mul 9.2, sqr 4.6, inversion 3.5, point steps 2.9), BLS12-381
+15.3% (Fp2 mul, sqr, add and sub 7.7, G1 add and double 5.7, Fp 1.1: the
+kernels call each other, so the Miller loops, final exponentiations,
+threshold recoveries (MSM) and hash-to-curve show as these primitives),
+keccak 8.6% and sha256 under 0.1%. The BLS and secp256k1 kernels keep no
+frame pointer, so their callers come from the tl frames around them: of
+secp256k1, the mempool's classification (pr_classify, after finalization
+and at selection) about 60% and the verification of peers' blocks
+(senders the mempool did not have) about 40% (an instrumented cache of
+recovered senders found 10% of recoveries repeated); of BLS, the votes'
+checks (vq_check) 57%, certificate assembly (cct_try: Lagrange recovery
+and the check of the result) 36%, received certificates and seeds the
+rest; by function the pairing checks 43% (Miller loops 17, final
+exponentiations 10) and threshold recovery 19%. keccak, which keeps its
+frames: block verification 5.1 (execution 3.2, state root 1.1), the
+validator's own builds 1.2, finalization 0.9, the mempool 1.1 (mp_add
+0.6, mp_seen 0.3, vt_mempool_hints 0.25), the RLPx frame MACs
+(kx_digest) 0.7.
+
+Each received vote was BLS-checked when the loop was idle, after
+certificate assembly had already used it. Now a queued vote whose
+partials (vote and seed) built a verified certificate is proven by it,
+and one whose (view, kind) already has a verified certificate is not
+checked at all, as commonware's voter drops such votes
+(consensus/certs.tl cct_proven, cct_moot). At the same load each tl
+validator checks about 1,650 of 6,200 votes instead of all of them (29%
+proven, 46% late; a check is one two-pairing check, 0.53 ms in bls_bench's
+minsig_verify: the Miller loop 0.22 ms, the final exponentiation 0.26 ms),
+the BLS share falls from 15.3% to 9.9% of samples and
+the validators from 0.258 to 0.245 cores (every transaction landed, no
+view nullified, no bad vote).
+
 Transaction gossip between tempolang validators. Each transaction a tl
 validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)
 is sent on commonware channel 6 to the peers its node input names ("G *"

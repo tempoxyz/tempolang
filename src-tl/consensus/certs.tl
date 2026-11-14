@@ -7,7 +7,15 @@
 // cwv_cert against the identity before it leaves, so a bad partial (votes
 // are BLS-checked later, when the loop is idle) never yields a bad
 // certificate: the failing signer set is remembered and cct_drop of a signer
-// found faulty tries again without it. Each (view, kind) goes out once:
+// found faulty tries again without it. A queued vote whose partials built a
+// verified certificate (the same bytes, both the vote's and the seed's) is
+// proven by it and skips its own check (cct_proven): a bad partial changes
+// the recovered signature, so only bad partials of one mask cancelling each
+// other could pass, and the certificate is valid either way. A queued vote
+// whose (view, kind) already has a verified certificate (made, or received)
+// is not checked at all (cct_moot): its partials can no longer build one,
+// and commonware's voter drops such votes too.
+// Each (view, kind) goes out once:
 // assembled, or the first verified certificate received (forwarded, as
 // commonware broadcasts whatever certificate it holds, once).
 //
@@ -16,6 +24,10 @@
 //   cct_vote(msg, len)             a received or own vote (commonware bytes)
 //   cct_got(kind, view, msg, len)  a verified certificate from the network
 //   cct_drop(signer)               the signer is faulty: forget its partials
+//   cct_proven()                   1 when the last cw_decode_vote'd vote's
+//                                 partials built a verified certificate
+//   cct_moot()                     1 when its (view, kind) has a verified
+//                                 certificate
 //   cct_drain(now)                 hand queued certificates to the voter
 //                                 (sx_on_cert); only between handlers,
 //                                 never while the voter's outbound queue
@@ -53,6 +65,11 @@ var cct_made: [u64; 3];
 var cct_fwd: [u64; 3];
 var cct_vok: u64;
 var cct_vbad: u64;
+// The signers whose vote partials built entry i's certificate, whose seed
+// partials built slot e's seed signature, and the entry holding those.
+var cct_ok: [u64; CT_E];
+var cct_sok: [u64; CT_W];
+var cct_si: [u64; CT_W];
 
 fn cct_init(ident: u64, t: u64, epoch: u64) -> u64 {
     cct_ident = ident;
@@ -97,8 +114,10 @@ fn cct_entry(v: u64, near: u64) -> u64 {
     }
     cct_view[e] = v;
     cct_seedok[e] = 0;
+    cct_sok[e] = 0;
     let k = 0;
     while k < 3 fuel 3 {
+        cct_ok[e * 3 + k] = 0;
         cct_mask[e * 3 + k] = 0;
         cct_fail[e * 3 + k] = 0;
         cct_done[e * 3 + k] = 0;
@@ -183,7 +202,8 @@ fn cct_try(i: u64, c: u64) -> u64 {
         return 0;
     }
     // one seed signature per view, whatever the kind
-    if cct_seedok[e] == 0 {
+    let fresh = cct_seedok[e] == 0;
+    if fresh == 1 {
         if cct_recover(i, m, 80, CT_SS, cct_seed + 48 * e) == 0 {
             cct_vbad = cct_vbad + 1;
             return 0;
@@ -199,6 +219,11 @@ fn cct_try(i: u64, c: u64) -> u64 {
         return 0;
     }
     cct_seedok[e] = 1;
+    cct_ok[i] = m;
+    if fresh == 1 {
+        cct_sok[e] = m;
+        cct_si[e] = i;
+    }
     cct_vok = cct_vok + 1;
     cct_done[i] = 1;
     cct_made[kind] = cct_made[kind] + 1;
@@ -237,6 +262,48 @@ fn cct_vote(msg: u64, len: u64) -> u64 {
     cct_par[i * CT_N + s] = cw_parent;
     cct_mask[i] = cct_mask[i] | (1 << s);
     return cct_try(i, s);
+}
+
+fn cct_eq(a: u64, b: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 48 {
+        if load8(a + j) != load8(b + j) {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+fn cct_proven() -> u64 {
+    if cct_t == 0 || cw_epoch != cct_epoch || cw_signer >= CT_N || cw_kind > 2 {
+        return 0;
+    }
+    let e = cw_view % CT_W;
+    if cct_view[e] != cw_view {
+        return 0;
+    }
+    let i = e * 3 + cw_kind;
+    let s = cw_signer;
+    if ((cct_ok[i] >> s) & 1) == 0 || ((cct_sok[e] >> s) & 1) == 0 {
+        return 0;
+    }
+    let r = cct_rec(i, s);
+    if cct_par[i * CT_N + s] != cw_parent || cct_same(r, cw_payload) == 0 || cct_eq(r + 32, cw_vsig, 48) == 0 {
+        return 0;
+    }
+    return cct_eq(cct_rec(cct_si[e], s) + 80, cw_ssig, 48);
+}
+
+fn cct_moot() -> u64 {
+    if cct_t == 0 || cw_epoch != cct_epoch || cw_kind > 2 {
+        return 0;
+    }
+    let e = cw_view % CT_W;
+    if cct_view[e] != cw_view {
+        return 0;
+    }
+    return cct_done[e * 3 + cw_kind];
 }
 
 fn cct_got(kind: u64, view: u64, msg: u64, len: u64) -> u64 {
