@@ -17,8 +17,7 @@
 //   isKeyAuthorizationWitnessBurned  T5+
 //   isAdminKey                       T6+
 // A selector outside its window reverts UnknownFunctionSelector. Not
-// modelled (NP_UNS): removeAllowedCalls, getAllowedCalls, call-scope rows
-// left over from earlier keys or targets,
+// modelled (NP_UNS): call-scope rows left over from earlier keys or targets,
 // and T14 (TIP-1113 retired roots, TIP-1137, ConfigurableAccount grants).
 //
 // Storage (#[contract] field order):
@@ -437,6 +436,25 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
     return c;
 }
 
+// valid_account_code(code_hash, commitment) of slot i: no code without a
+// commitment, else exactly [0xef]; for code the witness left out, its hash
+// against keccak256([0xef]).
+fn kc_code_ok(i: u64) -> u64 {
+    if tp_cmiss[i] == 1 {
+        if hd_iszero(tp_cc_ptr(i), 32) {
+            return 0;
+        }
+        let h = kc_w(7);
+        store8(kc_w(8), 0xef);
+        keccak256(kc_w(8), 1, h);
+        return hd_eq(h, tp_cmiss_h + 32 * i, 32);
+    }
+    if hd_iszero(tp_cc_ptr(i), 32) {
+        return acct_code_len(i) == 0;
+    }
+    return acct_code_len(i) == 1 && load8(acct_code(i)) == 0xef;
+}
+
 // authorize_key_internal(msg_sender, keyId, signatureType, expiry,
 // enforceLimits, limits / allowedCalls in kc_ka_*, witness, is_admin).
 fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64, is_admin: u64) -> u64 {
@@ -453,15 +471,30 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         if tp_root_key_retired(ci) && (acct_code_len(ci) != 1 || load8(sx_code[ci]) != 0xef) {
             return np_rev(KC_E_BAD_KEY_ID);
         }
-        if sigty == 3 {
-            return np_uns(93);                  // ConfigurableAccount delegate grant (TIP-1111)
-        }
     }
+    // TIP-1111 delegate grant: a ConfigurableAccount keyId from T14
+    let deleg = sigty == 3 && gas_tempo >= TEMPO_T14;
     if hd_iszero(key20, 20) {
         return np_rev(KC_E_ZERO_KEY);
     }
-    if is_admin == 1 && hd_eq(key20, caller20, 20) {
+    if (is_admin == 1 || deleg) && hd_eq(key20, caller20, 20) {
         return np_rev(KC_E_BAD_KEY_ID);
+    }
+    if deleg {
+        // valid_account (no read), then with_account_info's gas and
+        // valid_account_code(code_hash, commitment)
+        let dw = kc_w(6);
+        w_from_be(dw, key20, 0, 20);
+        if tp_valid_native_account(dw, gas_tempo) == 0 {
+            return np_rev(KC_E_BAD_KEY_ID);
+        }
+        r = np_acct_code(key20);
+        if r != NP_OK {
+            return r;
+        }
+        if kc_code_ok(sx_slot(dw)) == 0 {
+            return np_rev(KC_E_BAD_KEY_ID);
+        }
     }
     if gas_tempo >= TEMPO_T0 && expiry <= kc_now() {
         return np_rev(KC_E_PAST);
@@ -480,14 +513,16 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         return np_rev(KC_E_REVOKED);
     }
     // TIP-1111: a migrated (retired) key only takes ConfigurableAccount grants
-    r = np_retired_root(key20);
-    if r != NP_OK {
-        return r;
+    if deleg == 0 {
+        r = np_retired_root(key20);
+        if r != NP_OK {
+            return r;
+        }
+        if np_flag {
+            return np_rev(KC_E_BAD_SIGTYPE);
+        }
     }
-    if np_flag {
-        return np_rev(KC_E_BAD_SIGTYPE);
-    }
-    if sigty >= 3 {
+    if sigty > 3 || (sigty == 3 && gas_tempo < TEMPO_T14) {
         return np_rev(KC_E_BAD_SIGTYPE);        // try_from / ConfigurableAccount before T14
     }
     let lim = kc_ka_limits;
@@ -590,25 +625,9 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
             kc_ak(caller20, key20, ak);
             let base = kc_w(15);
             hd_map(base, ak, 32, 2);
-            let tl = kc_w(16);
-            kc_add(tl, base, 1);
-            let tv = kc_w(17);
-            r = np_sload(np_a_kc, tl, tv);
-            if r != NP_OK {
-                return r;
-            }
-            if hd_iszero(tv, 32) == 0 {
-                return np_uns(95);              // stale scope rows
-            }
-            r = np_sload(np_a_kc, tl, tv);
-            if r != NP_OK {
-                return r;
-            }
-            r = np_sload(np_a_kc, tl, tv);
-            if r != NP_OK {
-                return r;
-            }
-            r = np_sstore(np_a_kc, tl, tv);
+            kc_sw(0);
+            hd_copy(kc_sbase, base, 32);
+            r = kc_clear_all();
             if r != NP_OK {
                 return r;
             }
@@ -962,7 +981,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
             }
             return np_ret64(np_flag);
         }
-        return np_uns(96);                      // getAllowedCalls
+        return kc_get_allowed(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
     }
     if sel == 0x63b4290d || sel == 0xa7f72cab {
         // getRemainingLimit / getRemainingLimitWithPeriod (account, keyId, token)
@@ -1019,7 +1038,15 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return kc_set_allowed(caller20, np_arg_addr(inp, 0), l, end);
     }
-    return np_uns(90);                          // removeAllowedCalls
+    // removeAllowedCalls(address keyId, address target)
+    if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        return np_rev_empty();
+    }
+    r = np_mut();
+    if r != NP_OK {
+        return r;
+    }
+    return kc_remove_allowed(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
 }
 
 // ---- call scopes (TIP-1011: replace_allowed_calls, set_allowed_calls) ------
@@ -1283,10 +1310,11 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if hd_iszero(v, 24) == 0 {
-        return np_uns(97);
+    // load_checked_len past u32, then checked_position(len): UnderOverflow
+    if hd_iszero(v, 28) == 0 || np_be(v + 28, 4) == 0xffffffff {
+        return kc_panic11();
     }
-    let len = np_be(v + 24, 8);
+    let len = np_be(v + 28, 4);
     let pv = kc_sw(13);
     np_u64_32(pv, len + 1);
     r = np_sstore(np_a_kc, ps, pv);
@@ -1297,6 +1325,9 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
     r = np_sload(np_a_kc, len32, v);
     if r != NP_OK {
         return r;
+    }
+    if klen <= 16 && len >= 0xffffffff / klen {
+        return np_uns(97);                      // Fatal: Vec is at max capacity
     }
     let d = kc_sw(14);
     keccak256(len32, 32, d);
@@ -1323,34 +1354,6 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
     return np_sstore(np_a_kc, len32, pv);
 }
 
-// SetHandler::delete of an empty set at len32 (the reads of Set::read
-// before it when pre_read): NP_UNS when it is not empty.
-fn kc_set_clear_empty(len32: u64, pre_read: u64) -> u64 {
-    let v = kc_sw(12);
-    let r = NP_OK;
-    if pre_read == 1 {
-        r = np_sload(np_a_kc, len32, v);
-        if r != NP_OK {
-            return r;
-        }
-        if hd_iszero(v, 32) == 0 {
-            return np_uns(98);                  // stale scope rows
-        }
-    }
-    r = np_sload(np_a_kc, len32, v);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(v, 32) == 0 {
-        return np_uns(98);
-    }
-    r = np_sload(np_a_kc, len32, v);
-    if r != NP_OK {
-        return r;
-    }
-    return np_sstore(np_a_kc, len32, v);
-}
-
 // upsert_target_scope(ak, scope) under kc_sbase.
 fn kc_upsert(sc: u64) -> u64 {
     let r = NP_OK;
@@ -1370,7 +1373,7 @@ fn kc_upsert(sc: u64) -> u64 {
     kc_add(t3, kc_sbase, 3);
     let ts = kc_sw(2);
     hd_map2(ts, sc + 12, 20, t3);
-    r = kc_set_clear_empty(ts, 1);              // clear_target_selectors
+    r = kc_clear_target(sc + 12);               // clear_target_selectors
     if r != NP_OK {
         return r;
     }
@@ -1391,25 +1394,40 @@ fn kc_upsert(sc: u64) -> u64 {
         let n = kc_u64w(rc);
         if n == 0 {
             if gas_tempo < TEMPO_T4 {
-                r = kc_set_clear_empty(ss, 0);
+                r = kc_set_delete(ss, 20);
                 if r != NP_OK {
                     return r;
                 }
             }
         } else {
-            // Set::write(recipients) over an empty set
+            // Set::write(recipients): the old values' positions cleared,
+            // the new values and positions, the length, the stale tail
             let v = kc_sw(5);
-            r = np_sload(np_a_kc, ss, v);
+            r = kc_vlen(ss);
             if r != NP_OK {
                 return r;
             }
-            if hd_iszero(v, 32) == 0 {
-                return np_uns(98);
-            }
+            let old = kc_n;
             let p1 = kc_sw(6);
             kc_add(p1, ss, 1);
             let d = kc_sw(7);
             keccak256(ss, 32, d);
+            let z = kc_sw(15);
+            hd_zero(z, 32);
+            let k0 = 0;
+            while k0 < old fuel KC_FUEL {
+                r = kc_vget(ss, k0, 20, v);
+                if r != NP_OK {
+                    return r;
+                }
+                let ops = kc_sw(8);
+                hd_map2(ops, v, 20, p1);
+                r = np_sstore(np_a_kc, ops, z);
+                if r != NP_OK {
+                    return r;
+                }
+                k0 = k0 + 1;
+            }
             let k = 0;
             while k < n fuel 65536 {
                 let ps = kc_sw(8);
@@ -1431,6 +1449,16 @@ fn kc_upsert(sc: u64) -> u64 {
             r = np_sstore(np_a_kc, ss, v);
             if r != NP_OK {
                 return r;
+            }
+            k = n;
+            while k < old fuel KC_FUEL {
+                let ts9 = kc_sw(9);
+                kc_add(ts9, d, k);
+                r = np_sstore(np_a_kc, ts9, z);
+                if r != NP_OK {
+                    return r;
+                }
+                k = k + 1;
             }
         }
         i = i + 1;
@@ -1490,3 +1518,459 @@ fn kc_set_allowed(caller20: u64, key20: u64, l: u64, end: u64) -> u64 {
 }
 
 
+
+// ---- removeAllowedCalls / getAllowedCalls (T3+) ----------------------------
+// Set (storage/types/set.rs) over the slots above: len() = load_checked_len
+// (u32), values[i] the packed / full element, positions u32 words.
+
+var kc_r: u64;           // 14 scratch words
+var kc_n: u64;           // length of the last kc_vlen
+var kc_selbuf: u64;      // selectors of one target (4 bytes each)
+var kc_tbuf: u64;        // targets of one key (20 bytes each)
+
+const KC_MAXSET = 4096;
+const KC_FUEL = 0xffffffff;      // set loops: bounded by gas
+
+fn kc_rw(k: u64) -> u64 {
+    if kc_r == 0 {
+        kc_r = arena_alloc(32 * 20);
+        kc_selbuf = arena_alloc(4 * KC_MAXSET);
+        kc_tbuf = arena_alloc(20 * KC_MAXSET);
+    }
+    return kc_r + 32 * k;
+}
+
+// VecHandler::len of the vector whose length slot is len32 into kc_n.
+fn kc_vlen(len32: u64) -> u64 {
+    let v = kc_rw(0);
+    let r = np_sload(np_a_kc, len32, v);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(v, 28) == 0 {
+        return kc_panic11();                    // load_checked_len: past u32
+    }
+    kc_n = np_be(v + 28, 4);
+    return NP_OK;
+}
+
+// TempoPrecompileError::under_overflow(): Panic(0x11).
+fn kc_panic11() -> u64 {
+    np_rev(0x4e487b71);
+    hd_zero(np_out + 4, 32);
+    store8(np_out + 35, 0x11);
+    np_out_len = 36;
+    return NP_REV;
+}
+
+// The current value of keychain slot k32 into out32, unmetered: a slot
+// this call already read (a set element read again).
+fn kc_peek(k32: u64, out32: u64) -> u64 {
+    w_to_be(out32, 0, sx_ent(hd_ent(np_a_kc, k32)) + 40);
+    return 0;
+}
+
+// kc_vget without gas, for an element kc_vget already read.
+fn kc_vpeek(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
+    let d = kc_rw(16);
+    keccak256(len32, 32, d);
+    let es = kc_rw(17);
+    let v = kc_rw(19);
+    if klen == 4 {
+        kc_add(es, d, i / 8);
+        kc_peek(es, v);
+        hd_copy(out, v + 28 - (i % 8) * 4, 4);
+        return 0;
+    }
+    kc_add(es, d, i);
+    kc_peek(es, v);
+    hd_copy(out, v + 12, 20);
+    return 0;
+}
+
+// values[i].read() of the set at len32 (klen 4: bytes4 packed eight to a
+// word from the right; 20: an address per word) into out (klen bytes).
+fn kc_vget(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
+    let d = kc_rw(1);
+    keccak256(len32, 32, d);
+    let es = kc_rw(2);
+    let v = kc_rw(3);
+    if klen == 4 {
+        kc_add(es, d, i / 8);
+        let r = np_sload(np_a_kc, es, v);
+        if r != NP_OK {
+            return r;
+        }
+        hd_copy(out, v + 28 - (i % 8) * 4, 4);
+        return NP_OK;
+    }
+    kc_add(es, d, i);
+    let r2 = np_sload(np_a_kc, es, v);
+    if r2 != NP_OK {
+        return r2;
+    }
+    hd_copy(out, v + 12, 20);
+    return NP_OK;
+}
+
+// SetHandler::delete of the set at len32: every position cleared, then the
+// vector (Vec::delete: length re-read, zeroed, data slots zeroed).
+fn kc_set_delete(len32: u64, klen: u64) -> u64 {
+    let r = kc_vlen(len32);
+    if r != NP_OK {
+        return r;
+    }
+    let n = kc_n;
+    let p1 = kc_rw(4);
+    kc_add(p1, len32, 1);
+    let e = kc_rw(5);
+    let ps = kc_rw(6);
+    let z = kc_rw(7);
+    hd_zero(z, 32);
+    let i = 0;
+    while i < n fuel KC_FUEL {
+        r = kc_vget(len32, i, klen, e);
+        if r != NP_OK {
+            return r;
+        }
+        hd_map2(ps, e, klen, p1);
+        r = np_sstore(np_a_kc, ps, z);
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    r = kc_vlen(len32);
+    if r != NP_OK {
+        return r;
+    }
+    let n2 = kc_n;
+    r = np_sstore(np_a_kc, len32, z);
+    if r != NP_OK {
+        return r;
+    }
+    let slots = n2;
+    if klen == 4 {
+        slots = (n2 + 7) / 8;
+    }
+    let d = kc_rw(8);
+    keccak256(len32, 32, d);
+    let es = kc_rw(9);
+    i = 0;
+    while i < slots fuel KC_FUEL {
+        kc_add(es, d, i);
+        r = np_sstore(np_a_kc, es, z);
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    return NP_OK;
+}
+
+// target_scopes[target] base slot (selectors Set) under kc_sbase into ts32.
+fn kc_ts_slot(target20: u64, ts32: u64) -> u64 {
+    let t3 = kc_rw(10);
+    kc_add(t3, kc_sbase, 3);
+    hd_map2(ts32, target20, 20, t3);
+    return 0;
+}
+
+// clear_target_selectors(ak, target): selectors.read(), each selector's
+// recipients deleted, then the selectors set deleted.
+fn kc_clear_target(target20: u64) -> u64 {
+    let ts = kc_rw(11);
+    kc_ts_slot(target20, ts);
+    let r = kc_vlen(ts);
+    if r != NP_OK {
+        return r;
+    }
+    let n = kc_n;
+    let sel = kc_rw(18);
+    let i = 0;
+    while i < n fuel KC_FUEL {
+        r = kc_vget(ts, i, 4, sel);             // Set::read
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    let ts2 = kc_rw(12);                        // ts + 2: selector_scopes
+    kc_add(ts2, ts, 2);
+    let ss = kc_rw(13);
+    i = 0;
+    while i < n fuel KC_FUEL {
+        kc_vpeek(ts, i, 4, sel);
+        hd_map2(ss, sel, 4, ts2);
+        r = kc_set_delete(ss, 20);
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    return kc_set_delete(ts, 4);
+}
+
+// clear_all_target_scopes under kc_sbase: targets.read() (length, each
+// target), clear_target_selectors of each, then targets.delete().
+fn kc_clear_all() -> u64 {
+    let tl = kc_rw(14);
+    kc_add(tl, kc_sbase, 1);
+    let r = kc_vlen(tl);
+    if r != NP_OK {
+        return r;
+    }
+    let n = kc_n;
+    let t = kc_rw(15);
+    let i = 0;
+    while i < n fuel KC_FUEL {
+        r = kc_vget(tl, i, 20, t);
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n fuel KC_FUEL {
+        kc_vpeek(tl, i, 20, t);
+        r = kc_clear_target(t);
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    return kc_set_delete(tl, 20);
+}
+
+// remove_allowed_calls(msg_sender, keyId, target).
+fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
+    let r = kc_admin_caller(caller20);
+    if r != NP_OK {
+        return r;
+    }
+    let ks = kc_w(3);
+    let v = kc_w(5);
+    r = kc_active(caller20, key20, ks, v);
+    if r != NP_OK {
+        return r;
+    }
+    if load8(v + 20) != 0 && gas_tempo < TEMPO_T14 {
+        return np_rev(KC_E_BAD_KEY_ID);
+    }
+    np_out_len = 0;
+    let ak = kc_w(14);
+    kc_ak(caller20, key20, ak);
+    kc_sw(0);
+    hd_map(kc_sbase, ak, 32, 2);
+    let sv = kc_rw(0);
+    r = np_sload(np_a_kc, kc_sbase, sv);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(sv, 32) {
+        return NP_OK;                           // not scoped
+    }
+    // targets.remove(&target): swap-and-pop
+    let tl = kc_w(15);
+    kc_add(tl, kc_sbase, 1);
+    let tp = kc_w(16);
+    kc_add(tp, kc_sbase, 2);
+    let ps = kc_w(17);
+    hd_map2(ps, target20, 20, tp);
+    let pv = kc_w(18);
+    r = np_sload(np_a_kc, ps, pv);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(pv, 32) {
+        return NP_OK;
+    }
+    let pos = np_be(pv + 28, 4);
+    r = kc_vlen(tl);
+    if r != NP_OK {
+        return r;
+    }
+    let len = kc_n;
+    if len == 0 || pos > len || hd_iszero(pv, 28) == 0 {
+        return np_uns(97);                      // broken set invariant
+    }
+    let last = len - 1;
+    let d = kc_w(19);
+    keccak256(tl, 32, d);
+    let es = kc_w(20);
+    let lv = kc_w(21);
+    if pos - 1 != last {
+        kc_add(es, d, last);
+        r = np_sload(np_a_kc, es, lv);
+        if r != NP_OK {
+            return r;
+        }
+        let lps = kc_w(22);
+        hd_map2(lps, lv + 12, 20, tp);
+        r = np_sstore(np_a_kc, lps, pv);
+        if r != NP_OK {
+            return r;
+        }
+        let lcopy = kc_rw(5);
+        hd_zero(lcopy, 12);
+        hd_copy(lcopy + 12, lv + 12, 20);
+        kc_add(es, d, pos - 1);
+        r = np_sstore(np_a_kc, es, lcopy);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    let z = kc_rw(7);
+    hd_zero(z, 32);
+    kc_add(es, d, last);
+    r = np_sstore(np_a_kc, es, z);
+    if r != NP_OK {
+        return r;
+    }
+    np_u64_32(lv, last);
+    r = np_sstore(np_a_kc, tl, lv);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_sstore(np_a_kc, ps, z);
+    if r != NP_OK {
+        return r;
+    }
+    r = kc_clear_target(target20);
+    if r == NP_OK {
+        np_out_len = 0;
+    }
+    return r;
+}
+
+// get_allowed_calls(account, keyId) -> (bool isScoped, CallScope[] scopes),
+// ABI-encoded into np_out as it is read (targets, then per target its
+// selectors, then per selector its recipients).
+fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
+    let o = np_out;
+    hd_zero(o, 96);
+    store8(o + 63, 0x40);
+    np_out_len = 96;
+    if hd_iszero(key20, 20) {
+        return NP_OK;                           // (false, [])
+    }
+    let ks = kc_w(3);
+    kc_key_slot(acct20, key20, ks);
+    let v = kc_w(5);
+    let r = np_sload(np_a_kc, ks, v);
+    if r != NP_OK {
+        return r;
+    }
+    let expiry = np_be(v + 23, 8);
+    if expiry == 0 || load8(v + 21) != 0 || kc_now() >= expiry {
+        store8(o + 31, 1);                      // (true, [])
+        return NP_OK;
+    }
+    let ak = kc_w(14);
+    kc_ak(acct20, key20, ak);
+    kc_sw(0);
+    hd_map(kc_sbase, ak, 32, 2);
+    let sv = kc_rw(0);
+    r = np_sload(np_a_kc, kc_sbase, sv);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(sv, 32) {
+        return NP_OK;                           // (false, [])
+    }
+    store8(o + 31, 1);
+    let tl = kc_w(15);
+    kc_add(tl, kc_sbase, 1);
+    r = kc_vlen(tl);
+    if r != NP_OK {
+        return r;
+    }
+    let nt = kc_n;
+    let cap = o + NP_OUTCAP;
+    let heads = o + 96;
+    if heads + 32 * nt > cap {
+        return np_uns(99);                      // past the output buffer
+    }
+    np_u64_32(o + 64, nt);
+    // the targets, read in order into the scopes' first words later
+    let i = 0;
+    let tb = kc_tbuf;
+    while i < nt fuel 4096 {
+        r = kc_vget(tl, i, 20, tb + 20 * i);
+        if r != NP_OK {
+            return r;
+        }
+        i = i + 1;
+    }
+    let p = heads + 32 * nt;
+    let ts = kc_rw(11);
+    let ts2 = kc_w(16);
+    let ss = kc_w(17);
+    i = 0;
+    while i < nt fuel 4096 {
+        if p + 96 > cap {
+            return np_uns(99);
+        }
+        np_u64_32(heads + 32 * i, p - heads);
+        hd_zero(p, 12);
+        hd_copy(p + 12, tb + 20 * i, 20);
+        np_u64_32(p + 32, 0x40);
+        kc_ts_slot(tb + 20 * i, ts);
+        r = kc_vlen(ts);
+        if r != NP_OK {
+            return r;
+        }
+        let m = kc_n;
+        np_u64_32(p + 64, m);
+        let rh = p + 96;
+        if rh + 32 * m > cap {
+            return np_uns(99);
+        }
+        let j = 0;
+        while j < m fuel 4096 {
+            r = kc_vget(ts, j, 4, kc_selbuf + 4 * j);
+            if r != NP_OK {
+                return r;
+            }
+            j = j + 1;
+        }
+        kc_add(ts2, ts, 2);
+        let q = rh + 32 * m;
+        j = 0;
+        while j < m fuel 4096 {
+            if q + 96 > cap {
+                return np_uns(99);
+            }
+            np_u64_32(rh + 32 * j, q - rh);
+            hd_zero(q, 32);
+            hd_copy(q, kc_selbuf + 4 * j, 4);
+            np_u64_32(q + 32, 0x40);
+            hd_map2(ss, kc_selbuf + 4 * j, 4, ts2);
+            r = kc_vlen(ss);
+            if r != NP_OK {
+                return r;
+            }
+            let k = kc_n;
+            np_u64_32(q + 64, k);
+            if q + 96 + 32 * k > cap {
+                return np_uns(99);
+            }
+            let x = 0;
+            while x < k fuel 4096 {
+                let w = q + 96 + 32 * x;
+                hd_zero(w, 12);
+                r = kc_vget(ss, x, 20, w + 12);
+                if r != NP_OK {
+                    return r;
+                }
+                x = x + 1;
+            }
+            q = q + 96 + 32 * k;
+            j = j + 1;
+        }
+        p = q;
+        i = i + 1;
+    }
+    np_out_len = p - o;
+    return NP_OK;
+}

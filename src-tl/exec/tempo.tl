@@ -37,6 +37,7 @@ var tp_env_ext: u64;      // nonzero: a caller-owned env record (node adapter)
 var tp_cred: u64;         // STORAGE_CREDITS_ADDRESS 0x1060..00 as a word
 var tp_reg: [u8; 65536];  // configurable-account registration per account slot (SX_MAXA)
 var tp_cc: u64;           // 32 * SX_MAXA: the slot's TIP-1108 config commitment as loaded (node build)
+var tp_ccd: [u8; 65536];  // the slot's commitment was written (tp_cc_set) since it was loaded or written back
 var tp_cc_bad: u64;       // the node could not give a loaded account's commitment (state_config_commitment's
                           // status, sticky until tempo_cc_reset): the embedder makes the block unavailable
 var tp_caller: u64;       // 1 + account slot of the caller for a top-level precompile call, else 0
@@ -107,6 +108,69 @@ fn tempo_cc_reset() -> u64 {
     return 0;
 }
 
+// The TIP-1108 config commitment of account slot i (32 bytes, zero when
+// it has none): as loaded by tp_cc_load, or as tp_cc_set last wrote it.
+fn tp_cc_ptr(i: u64) -> u64 {
+    if tp_cc == 0 {
+        tp_cc = arena_alloc(32 * 65536);
+    }
+    return tp_cc + 32 * i;
+}
+
+// 1 when the n bytes at a and b are equal.
+fn tp_beq(a: u64, b: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel 4096 {
+        if load8(a + k) != load8(b + k) {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// A slot state.tl first sees without the node's lazy loads: no commitment.
+fn tp_cc_fresh(i: u64) -> u64 {
+    tp_ccd[i] = 0;
+    if tp_cc != 0 {
+        let c = tp_cc + 32 * i;
+        let k = 0;
+        while k < 32 fuel 32 {
+            store8(c + k, 0);
+            k = k + 1;
+        }
+    }
+    return 0;
+}
+
+// Journaled commitment write (storage/evm.rs set_config_commitment's
+// set_extension): slot i's commitment := h32 (32 bytes), its registration
+// follows; a revert restores both (state.tl J_CC). tp_write_back gives it
+// to the node (state_set_config_commitment).
+fn tp_cc_set(i: u64, h32: u64) -> u64 {
+    let c = tp_cc_ptr(i);
+    let jw = jr_push(J_CC, i, tp_reg[i]);
+    ev_move(jw, c, 32);
+    ev_move(c, h32, 32);
+    let on = 0;
+    let k = 0;
+    while k < 32 fuel 32 {
+        if load8(c + k) != 0 {
+            on = 1;
+        }
+        k = k + 1;
+    }
+    tp_reg[i] = on;
+    tp_ccd[i] = 1;
+    return 0;
+}
+
+fn tp_cc_undo(i: u64, reg: u64, w: u64) -> u64 {
+    ev_move(tp_cc_ptr(i), w, 32);
+    tp_reg[i] = reg;
+    return 0;
+}
+
 // Slot i's registration from the node's config commitment (addr20, the
 // account's 20 bytes): before T14 no account has one, so the node is not
 // asked. The commitment is the account extension of Tempo's state
@@ -114,6 +178,7 @@ fn tempo_cc_reset() -> u64 {
 // leaves the account unregistered and sets tp_cc_bad.
 fn tp_cc_load(i: u64, addr20: u64) -> u64 {
     tp_reg[i] = 0;
+    tp_ccd[i] = 0;
     if tz_tempo < TEMPO_T14 {
         return 0;
     }
@@ -796,6 +861,7 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
 fn tp_miss_acct(i: u64) -> u64 {
     if tp_miss == 0 {
+        tp_cc_fresh(i);
         return 0;
     }
     let b = tp_mb;
@@ -973,6 +1039,24 @@ fn tp_write_back() -> u64 {
                 return IF_UNAVAILABLE;
             }
             state_set_account(a20, acct_nonce(i), bal, ch);
+        }
+        i = i + 1;
+    }
+    // TIP-1108 commitments the tx wrote, after the accounts (so each exists
+    // first); a write the journal undid back to the node's value is not
+    // written again.
+    i = 0;
+    while i < acct_count() fuel 65536 {
+        if tp_ccd[i] == 1 {
+            tp_ccd[i] = 0;
+            let a20 = tp_addr20(acct_addr(i), 0);
+            let cur = tp_mb + 64;
+            let st = state_config_commitment(a20, cur);
+            if st != IF_OK || tp_beq(cur, tp_cc_ptr(i), 32) == 0 {
+                if state_set_config_commitment(a20, tp_cc_ptr(i)) == IF_UNAVAILABLE {
+                    return IF_UNAVAILABLE;
+                }
+            }
         }
         i = i + 1;
     }

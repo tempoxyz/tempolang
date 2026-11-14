@@ -34,6 +34,7 @@ const J_DEAD = 9;
 const J_TOUCH = 10;
 const J_REFUND = 11;
 const J_CMASK = 12;
+const J_CC = 13;      // TIP-1108 config commitment (tempo.tl tp_cc_set): b = old registration, w = old 32 bytes
 
 var sx_inited: u64;
 var sx_addr: u64;
@@ -503,6 +504,8 @@ fn jr_revert(snap: u64) -> u64 {
             sx_refund = b;
         } else if k == J_CMASK {
             sx_unmask(a, 0);
+        } else if k == J_CC {
+            tp_cc_undo(a, b, w);
         }
     }
     return 0;

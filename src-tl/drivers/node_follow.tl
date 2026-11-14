@@ -69,7 +69,10 @@
 // blocks/s over wall time and the mean import time and lag, then fin_bad,
 // fin_na, the mean and largest certificate verification time (fin_us_avg,
 // fin_us_max; included in us=), fin_desc (finalized through a descendant)
-// and fin_pend (held now).
+// and fin_pend (held now), the payment lane classification of every
+// executed tx (pay, nonpay, sys), the T15 boundary DKG outcomes compared
+// (dkg_checked) and the epoch boundary blocks whose state root matched
+// (boundary_ok: the CurrentCommittee system call wrote what the chain did).
 
 const SUMMARY_EVERY = 100;
 const PEND_MAX = 256;          // blocks held for a descendant's proof
@@ -78,7 +81,7 @@ const PEND_BYTES = 1048576;    // their blk lines
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw2: [u8; 128] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n ";
-var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis ";
+var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok ";
 
 var n_blocks: u64;
 var n_hash_ok: u64;
@@ -121,6 +124,7 @@ var have_b: u64;       // a B line came since the last R line
 var g_extra: u64;      // arena: G line extra data
 var g_bad: u64;        // block 0 failed its genesis checks
 var n_genesis_ok: u64; // block 0 matched the chainspec genesis and its alloc root
+var n_bnd_ok: u64;     // executed epoch boundary blocks (DKG check, CurrentCommittee call) with the state root matched
 var snap_on: u64;      // P line: snapshots enabled
 var snap_every: u64;   // P line: a snapshot after every block number divisible by it (0: at EOF only)
 var snap_bad: u64;     // a block was not all ok: no more snapshots
@@ -271,6 +275,11 @@ fn summary() -> u64 {
     }
     kv2(2, n_fin_desc);
     kv2(3, pend_n);
+    kv(56, imp_lane_pay);
+    kv(57, imp_lane_nonpay);
+    kv(58, imp_lane_sys);
+    kv(59, imp_dkg_checked);
+    kv(60, n_bnd_ok);
     put('\n');
     flush();
     return 0;
@@ -670,6 +679,13 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if e == 0 {
         v = 0;
         n_state_ok = n_state_ok + 1;
+        let bel = epoch_len;
+        if bel == 0 {
+            bel = 21600;
+        }
+        if (num + 1) % bel == 0 {
+            n_bnd_ok = n_bnd_ok + 1;
+        }
     } else if e == E_STATE_ROOT {
         v = 1;
     }
@@ -1013,6 +1029,7 @@ fn main() -> u64 {
             epoch_len = get_dec();
             // a chain whose epoch length is given (scripts/mixnet's
             // devnets) gets tempo's CurrentCommittee boundary system call
+            // (exec's na_committee, from if_epoch_len)
             imp_epoch_len = epoch_len;
             if_epoch_len = epoch_len;
         } else if tag == '#' {

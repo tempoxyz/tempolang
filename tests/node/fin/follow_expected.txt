@@ -110,7 +110,7 @@ devnet: blk 796 0x1699361ba9b32d36ef3c13f71df406a37367d38cf71463b96a938cbc650e2c
 devnet: blk 797 0x18ebc44d51ed3734aeb78ff7118f336214e2c376f13c077fafea4227feb1f86e txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 devnet: blk 798 0x1dcb716e8c00d58fb3e7422ec1172b494840dae80beaceb99edc458fc4e9d613 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 devnet: blk 799 0xfca79f459f8a099b2757bb737440066bff72e64fbeab253872986a4979f82603 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-devnet: summary blocks=100 first=700 last=799 hash_ok=100 linked=99 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=100 reorgs=0 gaps=0 txs_total=0 fin_ok=76 fin_bad=0 fin_na=0 fin_desc=24 fin_pend=0
+devnet: summary blocks=100 first=700 last=799 hash_ok=100 linked=99 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=100 reorgs=0 gaps=0 txs_total=0 fin_ok=76 fin_bad=0 fin_na=0 fin_desc=24 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 devnet: blk 800 0xc92575d72a8646159f09b923b9e6592447a375ab1ca0c1f1ace6a2672d45522d txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=desc code=u_state_root
 devnet: blk 801 0x87ffda8be907a54c390605f73c67eb188234ee2f57c4caff26db3fb02a2d9268 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=desc code=u_state_root
 devnet: fin_proof first=800 last=801 n=2 by=802 result=ok
@@ -139,7 +139,7 @@ devnet: blk 821 0xeccab00be6a6d5594a615960df951a81bb55ef5dfa3eb90b04ff8a7d0d75f9
 devnet: blk 822 0xa72131f2cdf3b8a6bf05e5a668357484c6b3200352f66fed92f92f0d4a003279 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 devnet: blk 823 0xbb874376c3dd93447ff3d7bf71fa06ca7306c53def043c1a4fe12c1ddcea81b8 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 devnet: blk 824 0xf6b0681f1d4ee230e3f9b3579a4acda12806ba7ff38b3baea5048ed57e6d537b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-devnet: summary blocks=125 first=700 last=824 hash_ok=125 linked=124 executed=125 exec_with_txs=0 gas_ok=125 rcpt_ok=125 bloom_ok=125 state_ok=0 all_ok=125 reorgs=0 gaps=0 txs_total=0 fin_ok=95 fin_bad=0 fin_na=0 fin_desc=30 fin_pend=0
+devnet: summary blocks=125 first=700 last=824 hash_ok=125 linked=124 executed=125 exec_with_txs=0 gas_ok=125 rcpt_ok=125 bloom_ok=125 state_ok=0 all_ok=125 reorgs=0 gaps=0 txs_total=0 fin_ok=95 fin_bad=0 fin_na=0 fin_desc=30 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 bad_desc: fin_identity 0 epoch=0 kind=new
 bad_desc: blk 700 0x4517e689c9074690ac270d568134165a248fec95b4bc2a5ca089ea54b11e55c4 txs=0 link=anchor hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 bad_desc: blk 701 0x06be29f451dae40e8169a56720bc0478bbb721497cf4b8af561b8be5542fc020 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
@@ -253,7 +253,7 @@ bad_desc: blk 796 0x1699361ba9b32d36ef3c13f71df406a37367d38cf71463b96a938cbc650e
 bad_desc: blk 797 0x18ebc44d51ed3734aeb78ff7118f336214e2c376f13c077fafea4227feb1f86e txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 bad_desc: blk 798 0x1dcb716e8c00d58fb3e7422ec1172b494840dae80beaceb99edc458fc4e9d613 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 bad_desc: blk 799 0xfca79f459f8a099b2757bb737440066bff72e64fbeab253872986a4979f82603 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-bad_desc: summary blocks=100 first=700 last=799 hash_ok=100 linked=99 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=100 reorgs=0 gaps=0 txs_total=0 fin_ok=75 fin_bad=1 fin_na=0 fin_desc=24 fin_pend=0
+bad_desc: summary blocks=100 first=700 last=799 hash_ok=100 linked=99 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=100 reorgs=0 gaps=0 txs_total=0 fin_ok=75 fin_bad=1 fin_na=0 fin_desc=24 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 bad_desc: blk 800 0xc92575d72a8646159f09b923b9e6592447a375ab1ca0c1f1ace6a2672d45522d txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=desc code=u_state_root
 bad_desc: blk 801 0x87ffda8be907a54c390605f73c67eb188234ee2f57c4caff26db3fb02a2d9268 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=desc code=u_state_root
 bad_desc: fin_proof first=800 last=801 n=2 by=802 result=ok
@@ -282,7 +282,7 @@ bad_desc: blk 821 0xeccab00be6a6d5594a615960df951a81bb55ef5dfa3eb90b04ff8a7d0d75
 bad_desc: blk 822 0xa72131f2cdf3b8a6bf05e5a668357484c6b3200352f66fed92f92f0d4a003279 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 bad_desc: blk 823 0xbb874376c3dd93447ff3d7bf71fa06ca7306c53def043c1a4fe12c1ddcea81b8 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 bad_desc: blk 824 0xf6b0681f1d4ee230e3f9b3579a4acda12806ba7ff38b3baea5048ed57e6d537b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-bad_desc: summary blocks=125 first=700 last=824 hash_ok=125 linked=124 executed=125 exec_with_txs=0 gas_ok=125 rcpt_ok=125 bloom_ok=125 state_ok=0 all_ok=125 reorgs=0 gaps=0 txs_total=0 fin_ok=94 fin_bad=1 fin_na=0 fin_desc=30 fin_pend=0
+bad_desc: summary blocks=125 first=700 last=824 hash_ok=125 linked=124 executed=125 exec_with_txs=0 gas_ok=125 rcpt_ok=125 bloom_ok=125 state_ok=0 all_ok=125 reorgs=0 gaps=0 txs_total=0 fin_ok=94 fin_bad=1 fin_na=0 fin_desc=30 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 bad_desc_eof: fin_identity 0 epoch=0 kind=new
 bad_desc_eof: blk 700 0x4517e689c9074690ac270d568134165a248fec95b4bc2a5ca089ea54b11e55c4 txs=0 link=anchor hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 bad_desc_eof: blk 701 0x06be29f451dae40e8169a56720bc0478bbb721497cf4b8af561b8be5542fc020 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
@@ -340,7 +340,7 @@ bad_desc_eof: blk 746 0xa1e177db82c5137112b737c7a605e4f4e36ed44c1effa70ad5a54483
 bad_desc_eof: blk 747 0x07caf81710f65b59f98a6cb532c9010a10fe82fc4c6f4219c245d1477dc97e5f txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=na code=u_state_root
 bad_desc_eof: blk 748 0x29700369c5281a6bbaab602223abcc6f016717f94367ffc685e9dd1a2167b85b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=na code=u_state_root
 bad_desc_eof: fin_proof first=739 last=748 n=10 by=749 result=eof
-bad_desc_eof: summary blocks=50 first=700 last=749 hash_ok=50 linked=49 executed=50 exec_with_txs=0 gas_ok=50 rcpt_ok=50 bloom_ok=50 state_ok=0 all_ok=50 reorgs=0 gaps=0 txs_total=0 fin_ok=32 fin_bad=1 fin_na=10 fin_desc=7 fin_pend=0
+bad_desc_eof: summary blocks=50 first=700 last=749 hash_ok=50 linked=49 executed=50 exec_with_txs=0 gas_ok=50 rcpt_ok=50 bloom_ok=50 state_ok=0 all_ok=50 reorgs=0 gaps=0 txs_total=0 fin_ok=32 fin_bad=1 fin_na=10 fin_desc=7 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 broken_link: fin_identity 0 epoch=0 kind=new
 broken_link: blk 700 0x4517e689c9074690ac270d568134165a248fec95b4bc2a5ca089ea54b11e55c4 txs=0 link=anchor hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 broken_link: blk 701 0x06be29f451dae40e8169a56720bc0478bbb721497cf4b8af561b8be5542fc020 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
@@ -454,7 +454,7 @@ broken_link: blk 796 0x1699361ba9b32d36ef3c13f71df406a37367d38cf71463b96a938cbc6
 broken_link: blk 797 0x18ebc44d51ed3734aeb78ff7118f336214e2c376f13c077fafea4227feb1f86e txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 broken_link: blk 798 0x1dcb716e8c00d58fb3e7422ec1172b494840dae80beaceb99edc458fc4e9d613 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 broken_link: blk 799 0xfca79f459f8a099b2757bb737440066bff72e64fbeab253872986a4979f82603 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-broken_link: summary blocks=100 first=700 last=799 hash_ok=99 linked=97 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=98 reorgs=0 gaps=0 txs_total=0 fin_ok=76 fin_bad=0 fin_na=3 fin_desc=21 fin_pend=0
+broken_link: summary blocks=100 first=700 last=799 hash_ok=99 linked=97 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=98 reorgs=0 gaps=0 txs_total=0 fin_ok=76 fin_bad=0 fin_na=3 fin_desc=21 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 broken_link: blk 800 0xc92575d72a8646159f09b923b9e6592447a375ab1ca0c1f1ace6a2672d45522d txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=desc code=u_state_root
 broken_link: blk 801 0x87ffda8be907a54c390605f73c67eb188234ee2f57c4caff26db3fb02a2d9268 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=desc code=u_state_root
 broken_link: fin_proof first=800 last=801 n=2 by=802 result=ok
@@ -483,7 +483,7 @@ broken_link: blk 821 0xeccab00be6a6d5594a615960df951a81bb55ef5dfa3eb90b04ff8a7d0
 broken_link: blk 822 0xa72131f2cdf3b8a6bf05e5a668357484c6b3200352f66fed92f92f0d4a003279 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 broken_link: blk 823 0xbb874376c3dd93447ff3d7bf71fa06ca7306c53def043c1a4fe12c1ddcea81b8 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 broken_link: blk 824 0xf6b0681f1d4ee230e3f9b3579a4acda12806ba7ff38b3baea5048ed57e6d537b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-broken_link: summary blocks=125 first=700 last=824 hash_ok=124 linked=122 executed=125 exec_with_txs=0 gas_ok=125 rcpt_ok=125 bloom_ok=125 state_ok=0 all_ok=123 reorgs=0 gaps=0 txs_total=0 fin_ok=95 fin_bad=0 fin_na=3 fin_desc=27 fin_pend=0
+broken_link: summary blocks=125 first=700 last=824 hash_ok=124 linked=122 executed=125 exec_with_txs=0 gas_ok=125 rcpt_ok=125 bloom_ok=125 state_ok=0 all_ok=123 reorgs=0 gaps=0 txs_total=0 fin_ok=95 fin_bad=0 fin_na=3 fin_desc=27 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 gap: fin_identity 0 epoch=0 kind=new
 gap: blk 700 0x4517e689c9074690ac270d568134165a248fec95b4bc2a5ca089ea54b11e55c4 txs=0 link=anchor hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 gap: blk 701 0x06be29f451dae40e8169a56720bc0478bbb721497cf4b8af561b8be5542fc020 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
@@ -596,7 +596,7 @@ gap: blk 796 0x1699361ba9b32d36ef3c13f71df406a37367d38cf71463b96a938cbc650e2cea 
 gap: blk 797 0x18ebc44d51ed3734aeb78ff7118f336214e2c376f13c077fafea4227feb1f86e txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 gap: blk 798 0x1dcb716e8c00d58fb3e7422ec1172b494840dae80beaceb99edc458fc4e9d613 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 gap: blk 799 0xfca79f459f8a099b2757bb737440066bff72e64fbeab253872986a4979f82603 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-gap: summary blocks=100 first=700 last=800 hash_ok=100 linked=98 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=100 reorgs=0 gaps=1 txs_total=0 fin_ok=76 fin_bad=0 fin_na=5 fin_desc=18 fin_pend=1
+gap: summary blocks=100 first=700 last=800 hash_ok=100 linked=98 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=100 reorgs=0 gaps=1 txs_total=0 fin_ok=76 fin_bad=0 fin_na=5 fin_desc=18 fin_pend=1 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 gap: blk 800 0xc92575d72a8646159f09b923b9e6592447a375ab1ca0c1f1ace6a2672d45522d txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=desc code=u_state_root
 gap: blk 801 0x87ffda8be907a54c390605f73c67eb188234ee2f57c4caff26db3fb02a2d9268 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=desc code=u_state_root
 gap: fin_proof first=800 last=801 n=2 by=802 result=ok
@@ -625,7 +625,7 @@ gap: blk 821 0xeccab00be6a6d5594a615960df951a81bb55ef5dfa3eb90b04ff8a7d0d75f9d8 
 gap: blk 822 0xa72131f2cdf3b8a6bf05e5a668357484c6b3200352f66fed92f92f0d4a003279 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 gap: blk 823 0xbb874376c3dd93447ff3d7bf71fa06ca7306c53def043c1a4fe12c1ddcea81b8 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 gap: blk 824 0xf6b0681f1d4ee230e3f9b3579a4acda12806ba7ff38b3baea5048ed57e6d537b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-gap: summary blocks=124 first=700 last=824 hash_ok=124 linked=122 executed=124 exec_with_txs=0 gas_ok=124 rcpt_ok=124 bloom_ok=124 state_ok=0 all_ok=124 reorgs=0 gaps=1 txs_total=0 fin_ok=95 fin_bad=0 fin_na=5 fin_desc=24 fin_pend=0
+gap: summary blocks=124 first=700 last=824 hash_ok=124 linked=122 executed=124 exec_with_txs=0 gas_ok=124 rcpt_ok=124 bloom_ok=124 state_ok=0 all_ok=124 reorgs=0 gaps=1 txs_total=0 fin_ok=95 fin_bad=0 fin_na=5 fin_desc=24 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 reorg: fin_identity 0 epoch=0 kind=new
 reorg: blk 700 0x4517e689c9074690ac270d568134165a248fec95b4bc2a5ca089ea54b11e55c4 txs=0 link=anchor hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 reorg: blk 701 0x06be29f451dae40e8169a56720bc0478bbb721497cf4b8af561b8be5542fc020 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
@@ -736,7 +736,7 @@ reorg: fin_proof first=793 last=793 n=1 by=794 result=ok
 reorg: blk 794 0x4dfafb774ff8409d5ddfdb3ab5cc9208ac8e11119006b3f784e7520d295c0d20 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 reorg: blk 795 0xfa047e39007340bb41c6f9781bb6386368fe1bc959e7197335f591f68ae33a08 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 reorg: blk 796 0x1699361ba9b32d36ef3c13f71df406a37367d38cf71463b96a938cbc650e2cea txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-reorg: summary blocks=100 first=700 last=796 hash_ok=100 linked=99 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=100 reorgs=1 gaps=0 txs_total=0 fin_ok=73 fin_bad=0 fin_na=3 fin_desc=24 fin_pend=0
+reorg: summary blocks=100 first=700 last=796 hash_ok=100 linked=99 executed=100 exec_with_txs=0 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=0 all_ok=100 reorgs=1 gaps=0 txs_total=0 fin_ok=73 fin_bad=0 fin_na=3 fin_desc=24 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 reorg: blk 797 0x18ebc44d51ed3734aeb78ff7118f336214e2c376f13c077fafea4227feb1f86e txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 reorg: blk 798 0x1dcb716e8c00d58fb3e7422ec1172b494840dae80beaceb99edc458fc4e9d613 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 reorg: blk 799 0xfca79f459f8a099b2757bb737440066bff72e64fbeab253872986a4979f82603 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
@@ -768,7 +768,7 @@ reorg: blk 821 0xeccab00be6a6d5594a615960df951a81bb55ef5dfa3eb90b04ff8a7d0d75f9d
 reorg: blk 822 0xa72131f2cdf3b8a6bf05e5a668357484c6b3200352f66fed92f92f0d4a003279 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 reorg: blk 823 0xbb874376c3dd93447ff3d7bf71fa06ca7306c53def043c1a4fe12c1ddcea81b8 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 reorg: blk 824 0xf6b0681f1d4ee230e3f9b3579a4acda12806ba7ff38b3baea5048ed57e6d537b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-reorg: summary blocks=128 first=700 last=824 hash_ok=128 linked=127 executed=128 exec_with_txs=0 gas_ok=128 rcpt_ok=128 bloom_ok=128 state_ok=0 all_ok=128 reorgs=1 gaps=0 txs_total=0 fin_ok=95 fin_bad=0 fin_na=3 fin_desc=30 fin_pend=0
+reorg: summary blocks=128 first=700 last=824 hash_ok=128 linked=127 executed=128 exec_with_txs=0 gas_ok=128 rcpt_ok=128 bloom_ok=128 state_ok=0 all_ok=128 reorgs=1 gaps=0 txs_total=0 fin_ok=95 fin_bad=0 fin_na=3 fin_desc=30 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
 boundary: fin_identity 0 epoch=2255 kind=new
 boundary: blk 48729592 0x54975f39b91bb449500ce3d7feb10116db7a140987b5d3d51cbe54753b4b9880 txs=1 link=anchor hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 boundary: blk 48729593 0xb81fd8540ae013845613a38ef81089b1726bf94b6af8d36f20cd4f5b864200ac txs=2 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
@@ -786,7 +786,7 @@ boundary: blk 48729602 0x623d6771885c69cc48709caab177d8f9103057207a51dadb88d7074
 boundary: blk 48729603 0x6d3f9876cb89458971e5aa957db49708d73a2a594764257998d04b8a22e3484b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 boundary: blk 48729604 0x7c383e9ddbb10cf44d88bf53be1982451e05a24723158359fcb449bb2d9465a9 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 boundary: blk 48729605 0x3305222d7352b5c7bf3195e7b4c4a7eb7371058402f8b5523e7bc6453a6a263c txs=1 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-boundary: summary blocks=14 first=48729592 last=48729605 hash_ok=14 linked=13 executed=14 exec_with_txs=4 gas_ok=14 rcpt_ok=14 bloom_ok=14 state_ok=0 all_ok=14 reorgs=0 gaps=0 txs_total=5 fin_ok=7 fin_bad=0 fin_na=0 fin_desc=7 fin_pend=0
+boundary: summary blocks=14 first=48729592 last=48729605 hash_ok=14 linked=13 executed=14 exec_with_txs=4 gas_ok=14 rcpt_ok=14 bloom_ok=14 state_ok=0 all_ok=14 reorgs=0 gaps=0 txs_total=5 fin_ok=7 fin_bad=0 fin_na=0 fin_desc=7 fin_pend=0 pay=3 nonpay=2 sys=0 dkg_checked=0 boundary_ok=0
 boundary_gap: fin_identity 0 epoch=2255 kind=new
 boundary_gap: blk 48729592 0x54975f39b91bb449500ce3d7feb10116db7a140987b5d3d51cbe54753b4b9880 txs=1 link=anchor hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 boundary_gap: blk 48729593 0xb81fd8540ae013845613a38ef81089b1726bf94b6af8d36f20cd4f5b864200ac txs=2 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
@@ -803,7 +803,7 @@ boundary_gap: blk 48729602 0x623d6771885c69cc48709caab177d8f9103057207a51dadb88d
 boundary_gap: blk 48729603 0x6d3f9876cb89458971e5aa957db49708d73a2a594764257998d04b8a22e3484b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 boundary_gap: blk 48729604 0x7c383e9ddbb10cf44d88bf53be1982451e05a24723158359fcb449bb2d9465a9 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 boundary_gap: blk 48729605 0x3305222d7352b5c7bf3195e7b4c4a7eb7371058402f8b5523e7bc6453a6a263c txs=1 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-boundary_gap: summary blocks=13 first=48729592 last=48729605 hash_ok=13 linked=11 executed=13 exec_with_txs=3 gas_ok=13 rcpt_ok=13 bloom_ok=13 state_ok=0 all_ok=13 reorgs=0 gaps=1 txs_total=4 fin_ok=7 fin_bad=0 fin_na=5 fin_desc=1 fin_pend=0
+boundary_gap: summary blocks=13 first=48729592 last=48729605 hash_ok=13 linked=11 executed=13 exec_with_txs=3 gas_ok=13 rcpt_ok=13 bloom_ok=13 state_ok=0 all_ok=13 reorgs=0 gaps=1 txs_total=4 fin_ok=7 fin_bad=0 fin_na=5 fin_desc=1 fin_pend=0 pay=2 nonpay=2 sys=0 dkg_checked=0 boundary_ok=0
 boundary_newid: fin_identity 0 epoch=2255 kind=new
 boundary_newid: blk 48729592 0x54975f39b91bb449500ce3d7feb10116db7a140987b5d3d51cbe54753b4b9880 txs=1 link=anchor hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=bad code=u_state_root
 boundary_newid: blk 48729593 0xb81fd8540ae013845613a38ef81089b1726bf94b6af8d36f20cd4f5b864200ac txs=2 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=bad code=u_state_root
@@ -822,4 +822,4 @@ boundary_newid: blk 48729602 0x623d6771885c69cc48709caab177d8f9103057207a51dadb8
 boundary_newid: blk 48729603 0x6d3f9876cb89458971e5aa957db49708d73a2a594764257998d04b8a22e3484b txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 boundary_newid: blk 48729604 0x7c383e9ddbb10cf44d88bf53be1982451e05a24723158359fcb449bb2d9465a9 txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
 boundary_newid: blk 48729605 0x3305222d7352b5c7bf3195e7b4c4a7eb7371058402f8b5523e7bc6453a6a263c txs=1 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=na fin=ok code=u_state_root
-boundary_newid: summary blocks=14 first=48729592 last=48729605 hash_ok=14 linked=13 executed=14 exec_with_txs=4 gas_ok=14 rcpt_ok=14 bloom_ok=14 state_ok=0 all_ok=14 reorgs=0 gaps=0 txs_total=5 fin_ok=5 fin_bad=2 fin_na=0 fin_desc=7 fin_pend=0
+boundary_newid: summary blocks=14 first=48729592 last=48729605 hash_ok=14 linked=13 executed=14 exec_with_txs=4 gas_ok=14 rcpt_ok=14 bloom_ok=14 state_ok=0 all_ok=14 reorgs=0 gaps=0 txs_total=5 fin_ok=5 fin_bad=2 fin_na=0 fin_desc=7 fin_pend=0 pay=3 nonpay=2 sys=0 dkg_checked=0 boundary_ok=0

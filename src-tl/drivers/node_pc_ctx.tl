@@ -6,6 +6,7 @@
 //   static + mutating entry: StaticCallNotAllowed() revert before T12,
 //     exceptional halt from T12 (dispatch.rs mutate)
 //   static + view: answers as outside a static context
+//   TIP20ChannelReserve domainSeparator() on chains other than 4217 / 42431
 // tests/node/pc/run.sh builds and runs it; prints
 // "pc_ctx checks=<n> failed=<f>" and exits 1 on any failure.
 
@@ -109,6 +110,24 @@ fn px_fork(base: u64, fork: u64) -> u64 {
     return 0;
 }
 
+// domainSeparator() of TIP20ChannelReserve on chain c: the reference's
+// domain_separator_inner (cast keccak of the ABI-encoded EIP-712 domain).
+fn px_domain(id: u64, c: u64, want: u64) -> u64 {
+    gas_set_fork(FORK_OSAKA, TEMPO_T13);
+    store64(px_env + BE_CHAIN_ID, c);
+    let ch = arena_alloc(32);
+    hd_zero(ch, 32);
+    store8(ch, 0x4d);
+    store8(ch + 1, 0x50);
+    store8(ch + 2, 0x50);
+    px_sel(0xf698da25);
+    px_ck(id, px_call(ch, 4, 0, 0), IF_OK);
+    px_ck(id + 1, if_pc_success, 1);
+    px_ck(id + 2, if_pc_out_len == 32 && hd_eq(if_pc_out, want, 32), 1);
+    store64(px_env + BE_CHAIN_ID, 4217);
+    return 0;
+}
+
 fn main() -> u64 {
     na_init();
     np_init();
@@ -135,6 +154,8 @@ fn main() -> u64 {
     sx_set_code(sx_slot(tw), b, 1);
     px_fork(100, TEMPO_T11);
     px_fork(200, TEMPO_T12);
+    px_domain(300, 1, np_c32(0x81e5e802efcf5812, 0xec0924cd4eb96940, 0xecb40b4ba8a677b8, 0xa4d23ff82547e5d4));
+    px_domain(310, 1337, np_c32(0x7f014a95f48406de, 0x96efe01417f4c286, 0x73401fe97be7abd0, 0x6e287f294702792d));
     put(112); put(99); put(95); put(99); put(116); put(120);
     put(32); put(99); put(104); put(101); put(99); put(107); put(115); put(61); put_num(px_n);
     put(32); put(102); put(97); put(105); put(108); put(101); put(100); put(61); put_num(px_bad); put(10);

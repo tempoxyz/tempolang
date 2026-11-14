@@ -44,7 +44,10 @@ const NP_NOTPC = 4;
 
 const NP_DEBUG = 0;       // 1: print "PCG <addr> <selector> <gas used> <status>" per call
 
-const NP_OUTCAP = 65536;
+// Return or revert data: mmap reserves it and pages fill in as written, so the
+// cap only bounds outputs no block gas limit could pay for (getAllowedCalls
+// reads one storage slot per word it returns).
+const NP_OUTCAP = 16777216;
 
 const E_STATIC_CALL = 0xbeaba5b7;     // StaticCallNotAllowed()
 const E_DELEGATE_CALL = 0x0d89438e;   // DelegateCallNotAllowed()
@@ -455,7 +458,14 @@ fn np_arg(inp: u64, i: u64) -> u64 {
 }
 
 // 1 when argument i is a valid address word (upper 12 bytes zero).
+// An address argument's 12 high bytes must be zero only from T11, where
+// precompile ABI decoding turns strict (dispatch.rs
+// abi_decoder_config_for_spec); before it alloy keeps the low 20 bytes.
+// Mainnet block 10,751,624 approves spender 0xaa..aa padded with 0xaa.
 fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
+    if gas_tempo < TEMPO_T11 {
+        return 1;
+    }
     return hd_iszero(np_arg(inp, i), 12);
 }
 
@@ -516,6 +526,9 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         if hi == 0x10600000 {
             return np_credits(caller20, inp, n);
         }
+        if hi == 0xaacc0000 {
+            return np_ca(caller20, inp, n);
+        }
     }
     if np_is_nonce(addr20) {
         return np_nonce(caller20, inp, n);
@@ -568,7 +581,34 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
     return IF_OK;
 }
 
-// TIP-1114 configurable accounts (T14+): not modelled.
+// TIP-1114 configurable accounts (T14+): the [0xef] account code's shim
+// (pc_ca.tl ca_shim) in account20's frame, answered like a precompile call.
 fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
-    return IF_UNAVAILABLE;
+    np_init();
+    np_env = env;
+    let saved = cf_gas;
+    cf_gas = gas;
+    np_out_len = 0;
+    let st = ca_shim(account20, inp, in_len);
+    let left = cf_gas;
+    cf_gas = saved;
+    if st == NP_UNS {
+        np_nuns = np_nuns + 1;
+        return IF_UNAVAILABLE;
+    }
+    if_pc_out = np_out;
+    if_pc_out_len = np_out_len;
+    if st == NP_OOG {
+        if_pc_gas = gas;
+        if_pc_out_len = 0;
+        if_pc_success = 2;
+        return IF_OK;
+    }
+    if_pc_gas = gas - left;
+    if st == NP_OK {
+        if_pc_success = 1;
+    } else {
+        if_pc_success = 0;
+    }
+    return IF_OK;
 }

@@ -30,6 +30,7 @@ build rlp_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/rlp_vec.tl
 build trie src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/state_root.tl $S/lines.tl $S/drivers/trie.tl
 build rlp src-tl/rlp.tl $S/lines.tl $S/drivers/rlp.tl
 build trie_dst src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/trie_dst.tl
+build mm_pool src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/mm_pool.tl
 build trie_gen $S/lines.tl $S/drivers/trie_gen.tl
 build keccak_test src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/drivers/keccak_test.tl
 # run BIN [args] < input, retrying a freshly written binary that is busy
@@ -144,6 +145,8 @@ if [ -f $V/alloy_trie_roots.txt ]; then
 fi
 out=$(run "$T/trie_dst" ${TRIE_DST:-100 100}); rc=$?
 echo "store $out"; [ $rc -eq 0 ] || fail=1
+out=$(run "$T/mm_pool"); rc=$?
+echo "store $out (exit $rc)"; [ $rc -eq 0 ] || fail=1
 if [ -f tests/store/state_dst.sh ]; then
     sh tests/store/state_dst.sh || fail=1
 fi
