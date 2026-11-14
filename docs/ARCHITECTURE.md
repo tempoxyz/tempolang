@@ -1337,6 +1337,26 @@ address_registry, receive_policy_guard, configurable_account,
 current_committee, zone_factory, validator_config_v2, storage_credits,
 tip20_channel_reserve.
 
+Every program of the live gate (and tip20.tl) carries planted bugs of all
+three kinds in mutants.txt, a source edit its trace catches, a flipped jump
+only the native side reports and a source edit a live session catches, and
+the gate's "canary coverage" check fails when a program lacks one.
+
+### Mutants of the programs
+
+`scripts/mutate.sh ledger [PROGRAM...]` measures how much of each program
+the oracle pins down. The programs are tl-ledger and the replay driver reads
+them at run time, so a mutant is the program with one line of an op body
+rewritten (operators, literals, a dropped `!`, `+=` for `-=`, an `if` made
+constant, a dropped require or assignment, a require naming the next error
+of the program), replayed whole on every trace of that program. KILLED: a
+divergence on either side; REJECTED: the checker's diagnostic (the prover
+caught it); STILLBORN: it does not parse or type, and is not counted;
+SURVIVED: the traces never tell. With TL_REF a survivor also runs live
+sessions. Witness checks are not sites, since the reference fills witnesses.
+A survivor is a generator gap (no session reaches the check) or an
+equivalent edit; `N=n SEED=s` samples sites, `JOBS` runs them in parallel.
+
 ### Node precompile vectors
 
 `tests/node/pcvec/run.sh` checks the node's own precompiles
