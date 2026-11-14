@@ -115,7 +115,7 @@ fn fz_gen(code: u64) -> u64 {
     let steps = 20 + fz_next() % 120;
     let k = 0;
     while k < steps fuel 200 {
-        let r = fz_next() % 24;
+        let r = fz_next() % 28;
         if r < 4 {
             let w = 1;
             let q = fz_next() % 6;
@@ -186,7 +186,15 @@ fn fz_gen(code: u64) -> u64 {
             }
             n = fz_b(code, n, 0x56 + fz_next() % 2);
         } else if r == 19 {
-            // a dynamic jump: DUP then JUMP or JUMPI
+            // a dynamic jump: DUP then JUMP or JUMPI, half the time of a
+            // JUMPDEST pushed just before (a chain the jump ends)
+            if fz_next() % 2 == 0 && nf < 64 {
+                n = fz_b(code, n, 0x61);
+                fz_fix[nf] = n;
+                nf = nf + 1;
+                n = fz_b(code, n, 0);
+                n = fz_b(code, n, 0);
+            }
             n = fz_b(code, n, 0x80 + fz_next() % 3);
             n = fz_b(code, n, 0x56 + fz_next() % 2);
         } else if r == 20 {

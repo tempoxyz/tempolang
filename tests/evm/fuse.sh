@@ -49,7 +49,7 @@ mutant dup_bound 1 '|| sp > (t2 >> 40)' ''
 mutant cmp_jump_gas 3 'cf_gas = cf_gas - g;' ''
 mutant cmp_jump_fall 1 'cf_pc = q + n + 2;' 'cf_pc = q + n + 1;'
 mutant cmp_jump_landing_gas 3 'cf_gas = cf_gas - gj;' ''
-mutant and_jump 1 'v = ((load64(a) & load64(b)) | (load64(a + 8) & load64(b + 8))' 'v = ((load64(a) & load64(b)) | (load64(a + 8) | load64(b + 8))'
+mutant and_jump 1 '| (load64(a + 16) & load64(b + 16)) | (load64(a + 24) & load64(b + 24))) != 0;' '| (load64(a + 16) & load64(b + 16)) | (load64(a + 24) & load64(b + 24))) == 0;'
 mutant or_jump 1 '| load64(a + 16) | load64(b + 16) | load64(a + 24) | load64(b + 24)) != 0;' '| load64(a + 16) | load64(b + 16) | load64(a + 24) | load64(b + 24)) == 0;'
 mutant cmp_jump_dup 1 'if o1 < 0x5f || o1 > 0x63 {' 'if o1 < 0x5f {'
 exit $fail
