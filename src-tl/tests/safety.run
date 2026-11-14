@@ -82,3 +82,13 @@ check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
 !1 check0 < tests/safety/reject_range_fn.tl => tests/safety/reject_range_fn.report
 !1 build0 < tests/safety/reject_pre.tl => tests/safety/reject_pre.out
 !1 check0 < tests/safety/reject_pre.tl => tests/safety/reject_pre.report
+!1 build0 < tests/safety/reject_cap_mempool_verify.tl => tests/safety/reject_cap_mempool_verify.out
+!1 check0 < tests/safety/reject_cap_mempool_verify.tl => tests/safety/reject_cap_mempool_verify.report
+!1 build0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.out
+!1 check0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.report
+!1 build0 < tests/safety/reject_cap_name.tl => tests/safety/reject_cap_name.out
+!1 check0 < tests/safety/reject_cap_name.tl => tests/safety/reject_cap_name.report
+check0 < tests/safety/ok_cap_mempool_final.tl => tests/safety/ok_cap_mempool_final.report
+check0 < tests/safety/ok_cap_reack.tl => tests/safety/ok_cap_reack.report
+build0 < tests/safety/ok_cap_mempool_final.tl
+build0 < tests/safety/ok_cap_reack.tl

@@ -431,7 +431,7 @@ fn mp_poll(now: u64) -> u64 {
 
 // The transactions of the decoded block in pool slot blk were included:
 // drop them and remember their hashes.
-fn mp_seen(blk: u64) -> u64 {
+@cap(final) fn mp_seen(blk: u64) -> u64 {
     if mp_on == 0 {
         return 0;
     }
