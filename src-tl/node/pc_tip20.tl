@@ -415,6 +415,9 @@ fn np_t20_approve(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
 }
 
 fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u64 {
+    if gas_tempo >= TEMPO_T8 {
+        return np_t20_mint_lg(tok, sender20, to0, amount, memo32);   // pc_t20lg.tl
+    }
     // validate_mint
     let r = np_t20_recipient(to0);
     if r != NP_OK {
@@ -462,6 +465,15 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     if r != NP_OK {
         return r;
     }
+    return np_t20_mint_rest(tok, to0, to20, amount, memo32, ts);
+}
+
+// The rest of mint after validate_inbound_or_block, with ts the total
+// supply loaded before it.
+fn np_t20_mint_rest(tok: u64, to0: u64, to20: u64, amount: u64, memo32: u64, ts: u64) -> u64 {
+    let k = np_tb(13);
+    let v = np_tb(14);
+    let r = NP_OK;
     // a blocked mint goes to the guard: Transfer(0, guard), Mint(guard), TransferBlocked
     let blk = gd_pend;
     let mto = to20;
