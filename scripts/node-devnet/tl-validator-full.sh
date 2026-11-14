@@ -32,7 +32,12 @@
 #      builds its proposals from them; 0: empty proposals),
 #      HTTP (a port: "H <port>" on the node input, so the validator serves
 #      the JSON-RPC on 127.0.0.1:HTTP and its eth_sendRawTransaction feeds
-#      its block builder; default none)
+#      its block builder; default none),
+#      GOSSIP (comma-separated ed25519 public keys in hex, or "*": "G <key>"
+#      lines, or "G *", on the node input, so the transactions its RPC pool
+#      turns pending go to those peers on commonware channel 6 and reach
+#      their pools; name only tempolang validators: a tempo validator
+#      drops a connection that sends on channel 6; default none)
 set -eu
 SLOT=$1; G=$2
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -121,6 +126,10 @@ if [ "${MEMPOOL:-1}" = 1 ]; then
 fi
 if [ -n "${HTTP:-}" ]; then
   { echo "H $HTTP"; cat "$J.node"; } > "$J.node.h" && mv "$J.node.h" "$J.node"
+fi
+if [ -n "${GOSSIP:-}" ]; then
+  { echo "$GOSSIP" | tr , '\n' | sed '/^$/d; s/^/G /'; cat "$J.node"; } > "$J.node.g" && mv "$J.node.g" "$J.node"
+  echo "tl-validator-full: gossip to $(echo "$GOSSIP" | tr , '\n' | grep -c .) peer(s)" >&2
 fi
 PORT=${SLOT##*:}
 trap '' PIPE

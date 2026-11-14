@@ -33,7 +33,13 @@
 #      NO_START=1 (register only), TL_HTTP (1: each full-state tl validator
 #      serves its JSON-RPC on its slot's HTTP port p+5, recorded in
 #      MIXNET/run/<name>/http; transactions sent there reach only its own
-#      block builder)
+#      block builder; with TL_GOSSIP also every other tl validator's
+#      pool), TL_GOSSIP (1, the default: each full-state tl validator gets
+#      "G <ed25519 key>" lines naming every other full-state tl validator,
+#      so the transactions its RPC pool turns pending reach theirs on
+#      commonware channel 6; never a tempo or zempo validator, whose
+#      network registers channels 0..5 only and drops a connection that
+#      sends on another; 0: none)
 set -eu
 L=$(cd "$1" && pwd); G=$L/genesis.json
 D=$(cd "$(dirname "$0")" && pwd)
@@ -48,6 +54,22 @@ SLOTS=$(ls -d "$L"/*:* | sort -t: -k2 -n)
 PEERS=""
 for d in $SLOTS; do p=${d##*:}; ip=${d##*/}; ip=${ip%:*}
   PEERS="$PEERS${PEERS:+,}enode://$(cat "$d/enode.identity")@$ip:$((p + 1))"; done
+# the ed25519 public key of each full-state tl validator slot ("<slot dir>
+# <key>" lines), for the others' "G" lines
+GK=$MIXNET/gossip-keys; : > "$GK"
+if [ "${TL_GOSSIP:-1}" = 1 ]; then
+  set -- $VALS
+  for d in $SLOTS; do
+    [ $# -gt 0 ] || break; k=$1; shift
+    case $k in tl) [ "$TL_VAL" != stub ] || continue ;; tlfull) ;; *) continue ;; esac
+    if head -c 2 "$d/signing.key" | grep -q '^0x'; then sec=; else sec="--secret $MIXNET/secret"; fi
+    pk=$($T consensus show-verification-key -p "$d/signing.key" $sec 2> /dev/null < /dev/null | sed -n 's/^public key: *\(0x\)\{0,1\}\([0-9a-fA-F]\{64\}\)$/\2/p')
+    [ -n "$pk" ] || { echo "up.sh: no ed25519 public key for $d (TL_GOSSIP=0 to run without gossip)" >&2; exit 2; }
+    echo "$d $pk" >> "$GK"
+  done
+fi
+# the keys of every full-state tl validator but slot $1, comma-separated
+gkeys() { awk -v d="$1" '$1 != d { printf "%s%s", (n++ ? "," : ""), $2 }' "$GK"; }
 set -- $VALS; i=0; RPC0=; WS0=; RPCS=; names=
 for d in $SLOTS; do
   [ $# -gt 0 ] || break; k=$1; shift
@@ -68,12 +90,13 @@ for d in $SLOTS; do
   tl)
     [ -n "$RPC0" ] || { echo "up.sh: a tl validator needs a tempo validator in an earlier slot" >&2; exit 2; }
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else c="exec env ${TL_HTTP:+HTTP=$((p + 5))} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${gk:+GOSSIP=$gk} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
     [ -n "$RPC0" ] || { echo "up.sh: tlfull needs a tempo validator in an earlier slot (its RPC)" >&2; exit 2; }
-    "$N" add "$nm" tl-validator validator - "$p" - "exec env RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
+    gk=$(gkeys "$d")
+    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
       "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;
