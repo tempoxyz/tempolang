@@ -1,0 +1,17 @@
+# tlc check's limit diagnostics past check.tl's own capacity bounds, which no
+# program of a real size reaches: $B/tlc_caps is tlc with them lowered
+# (scripts/test.sh: CK_NT 40, CK_NREC 3, CK_KEYS 1, CK_KST 12, CK_ROWS 24).
+# Each is error[limit] with exit 1; tlc.run checks the same programs with
+# the real bounds.
+# The term stack (CK_NT): a sum nested 30 deep.
+!1 $B/tlc_caps check tests/tlc/caps_stack.tl => tests/golden-tl/tlc/caps_stack.out
+# The kept records (CK_NREC): 5 diagnostics, 3 kept and 2 counted.
+!1 $B/tlc_caps check tests/tlc/caps_records.tl => tests/golden-tl/tlc/caps_records.out
+# key_rep (CK_KEYS): a second constant key.
+!1 $B/tlc_caps check tests/tlc/caps_key.tl => tests/golden-tl/tlc/caps_key.out
+# The prover rows (CK_ROWS): tip20's transfer_from.
+!1 $B/tlc_caps check tests/tlc/caps_rows.tl => tests/golden-tl/tlc/caps_rows.out
+# The branch continuations (CK_KST): ifs nested 6 deep, each with a statement after it.
+!1 $B/tlc_caps check tests/tlc/caps_branch.tl => tests/golden-tl/tlc/caps_branch.out
+# A program within every lowered bound checks as with the real ones.
+$B/tlc_caps check tests/tlc/conj_ok.tl => tests/golden-tl/tlc/conj_ok.out

@@ -53,7 +53,11 @@ Errors name the operation, the invariant, the alias case and the path.
 Where check.tl reaches one of its own fixed capacities (its term stack, its
 8192 kept diagnostics, the parser's stack in the forked child that parses),
 the program is rejected with an error[limit] diagnostic and exit status 1,
-like the other bounds, rather than a crash or a bare exit status.
+like the other bounds, rather than a crash or a bare exit status. tlc_caps
+(scripts/test.sh: tlc with check.tl's CK_ bounds lowered) keeps each of
+these paths under test. Every parse error names its construct in
+src/parse.rs's style (`error[type]: * and / in an invariant need a numeric
+constant, found 'r'`); none prints a bare "parse error".
 What tl-ledger expresses beyond scalars, maps and linear arithmetic:
 
 - Value types: u256, u128 (bounded on every write), bool, and opaque

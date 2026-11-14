@@ -1,0 +1,3 @@
+tests/tlc/caps_rows.tl:10: error[limit]: op `transfer_from`: the number of prover rows exceeds the tl checker's bounds
+    aliasing: spender == from == to
+tests/tlc/caps_rows.tl: rejected (1 error(s))
