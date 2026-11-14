@@ -5,7 +5,7 @@
 //       tl validator, "Q < PEER HEX" received from the Rust validators),
 //       re-encodes it byte for byte, pairs responses with requests by
 //       (peer, id) and checks that each Block response hashes to its
-//       requested digest and its body matches its header (rv_block_ok);
+//       requested digest and its body matches its header (rv_block_hash, rv_body_ok);
 //       plus malformed messages that must not decode. Prints the counts.
 //   net_resolver body FILE    real Tempo blocks (FILE: "HEIGHT 0xRLP" lines,
 //       debug_getRawBlock) pass rv_body_ok, and mutants keeping each one's
@@ -172,7 +172,7 @@ fn tr_codec(path: u64) -> u64 {
                     if found == U64_ALL {
                         unp = unp + 1;
                     } else if rv_kind == 1 && tq_sub[found] == 0 {
-                        if rv_block_ok(m + rv_off, rv_len, h) == 1 && rv_eq(h, tq_dig + 32 * found) == 1 {
+                        if rv_block_hash(m + rv_off, rv_len, h) == 1 && rv_body_ok(m + rv_off, rv_len) == 1 && rv_eq(h, tq_dig + 32 * found) == 1 {
                             hok = hok + 1;
                         }
                     }
