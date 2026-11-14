@@ -62,10 +62,13 @@
 //       accepted and rejected counts.
 //   fuzz_tlc limits DIR TLC
 //       TLC check at tl's own bounds, where it once exited 7 or printed an
-//       empty kind: a ledger expression 250 parentheses deep under stacks
-//       of 16 to 64 KiB (RLIMIT_STACK), where the forked parser dies on
-//       SIGSEGV, must exit 0 or 1 and never print "error[]", and at least
-//       one run must report the parser's signal as error[limit]; a / b
+//       empty kind. Calibrated first (bisecting RLIMIT_STACK): base, the
+//       smallest stack a shallow program checks under, and the first
+//       nesting of 64, 128, ... parentheses whose check needs more (need).
+//       Under stacks from base up to need, where the forked parser dies on
+//       SIGSEGV, it must exit 0 or 1 and never print "error[]", and report
+//       the parser's signal as error[limit] at least once; at need it
+//       checks (exit 0). Prints the three numbers. a / b
 //       nested 255 deep (the most check.tl's term stack holds at the parse
 //       depth bound) exits 1 with error[limit], and a + b nested 255 deep
 //       with a and b bounded exits 0.
@@ -85,9 +88,9 @@ var tf_got: u64;
 var tf_ref: u64;
 var tf_cmp: u64;
 var tf_fail: u64;
-var tf_msg: [u8; 640] = "programs |slow |repairs |traps |ok |fail |seed |ELF differs from the first compiler's: |compile status |run status |expected |stdout differs|rejected |compiled |run_timeouts |garbled |crashes |odd_status |the safety checker accepted @total functions that trap or break a @pre or @range (1) |accepted |check status |dst status |";
-var tf_ms: [u64; 24];
-var tf_me: [u64; 24];
+var tf_msg: [u8; 640] = "programs |slow |repairs |traps |ok |fail |seed |ELF differs from the first compiler's: |compile status |run status |expected |stdout differs|rejected |compiled |run_timeouts |garbled |crashes |odd_status |the safety checker accepted @total functions that trap or break a @pre or @range (1) |accepted |check status |dst status |base_stack_kib |depth |deep_stack_kib |";
+var tf_ms: [u64; 32];
+var tf_me: [u64; 32];
 
 const TF_CAP = 16777216;
 const M_PROGRAMS = 0;
@@ -112,6 +115,9 @@ const M_UNSOUND = 18;
 const M_ACCEPTED = 19;
 const M_CKSTATUS = 20;
 const M_DSTSTATUS = 21;
+const M_BASE = 22;
+const M_DEPTH = 23;
+const M_NEED = 24;
 
 fn tf_init_msg() -> u64 {
     let i = 0;
@@ -951,13 +957,13 @@ fn tl_prog(d: u64, open: u64, close: u64) -> u64 {
     tg_pn = 0;
     tl_put(0);
     let i = 0;
-    while i < d fuel 1024 {
+    while i < d fuel 65536 {
         tl_put(open);
         i = i + 1;
     }
     tl_put(2);
     i = 0;
-    while i < d fuel 1024 {
+    while i < d fuel 65536 {
         if close == 3 {
             tl_put(3);
         } else {
@@ -996,7 +1002,9 @@ fn tl_has(a: u64, n: u64, k: u64) -> u64 {
 
 // TLC check on tg_p: its status, with its stderr in tf_got (tf_gotn bytes).
 var tf_gotn: u64;
+var tl_runs: u64;
 fn tl_check(tlc: u64) -> u64 {
+    tl_runs = tl_runs + 1;
     tf_write_prog();
     let av = arena_alloc(32);
     store64(av, tlc);
@@ -1009,6 +1017,30 @@ fn tl_check(tlc: u64) -> u64 {
         tf_gotn = 0;
     }
     return st;
+}
+
+// The largest stack tl_min_stack tries (KiB).
+const TL_KIB = 8192;
+
+// The smallest RLIMIT_STACK in KiB, 4 .. TL_KIB, under which TLC checks
+// the parenthesized program d deep with exit 0 (bisection: the stack a
+// check needs grows with d); TL_KIB + 1 when none is enough.
+fn tl_min_stack(tlc: u64, d: u64) -> u64 {
+    tl_prog(d, 1, 3);
+    let lo = 4;
+    let hi = TL_KIB + 1;
+    while lo < hi fuel 32 {
+        let mid = (lo + hi) / 2;
+        tf_stack = mid * 1024;
+        let s = tl_check(tlc);
+        tf_stack = 0;
+        if s == 0 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    return lo;
 }
 
 fn tf_limits() -> u64 {
@@ -1028,22 +1060,56 @@ fn tf_limits() -> u64 {
         }
         i = i + 1;
     }
-    // The parser's own stack: parentheses 250 deep.
-    let reported = 0;
-    let kib = 16;
-    while kib <= 64 fuel 8 {
-        tl_prog(250, 1, 3);
-        tf_stack = kib * 1024;
-        let s1 = tl_check(tlc);
-        tf_stack = 0;
-        if (s1 != 0 && s1 != 1) || tl_has(tf_got, tf_gotn, 5) {
-            tf_keep(kib, M_CKSTATUS, s1);
+    // The parser's own stack, calibrated rather than fixed, so a change to
+    // tl's frame sizes moves the numbers but not the test: base is the
+    // smallest stack a shallow program checks under; the nesting is the
+    // first of 64, 128, ... whose parentheses outgrow it (need > base).
+    let base = tl_min_stack(tlc, 1);
+    let deep = 0;
+    let need = 0;
+    let d = 64;
+    while d <= 32768 && deep == 0 fuel 16 {
+        need = tl_min_stack(tlc, d);
+        if need > base {
+            deep = d;
         }
-        reported = reported + tl_has(tf_got, tf_gotn, 6);
-        kib = kib + 8;
+        d = d * 2;
     }
-    if reported == 0 {
-        tf_keep(0, M_CKSTATUS, 0);
+    tf_count(M_BASE, base);
+    tf_count(M_DEPTH, deep);
+    tf_count(M_NEED, need);
+    let reported = 0;
+    if base > TL_KIB || deep == 0 {
+        tf_keep(3, M_CKSTATUS, base);
+    } else {
+        // Between the two the forked parser dies on SIGSEGV: tlc exits 0
+        // or 1, never prints "error[]", and reports the signal as
+        // error[limit] at least once (at base, where it must fail).
+        tl_prog(deep, 1, 3);
+        let k = 0;
+        while k < 4 fuel 4 {
+            let kib = base + (need - base) * k / 4;
+            tf_stack = kib * 1024;
+            let s1 = tl_check(tlc);
+            tf_stack = 0;
+            if (s1 != 0 && s1 != 1) || tl_has(tf_got, tf_gotn, 5) {
+                tf_keep(kib, M_CKSTATUS, s1);
+            }
+            reported = reported + tl_has(tf_got, tf_gotn, 6);
+            k = k + 1;
+        }
+        if reported == 0 {
+            tf_keep(0, M_CKSTATUS, 0);
+        }
+        // From need on it checks.
+        if need <= TL_KIB {
+            tf_stack = need * 1024;
+            let s0 = tl_check(tlc);
+            tf_stack = 0;
+            if s0 != 0 {
+                tf_keep(need, M_CKSTATUS, s0);
+            }
+        }
     }
     // check.tl's term stack at the parse depth bound.
     tl_prog(255, 8, 0);
@@ -1056,7 +1122,7 @@ fn tf_limits() -> u64 {
     if s3 != 0 {
         tf_keep(2, M_CKSTATUS, s3);
     }
-    tf_count(M_PROGRAMS, 9);
+    tf_count(M_PROGRAMS, tl_runs);
     tf_count(M_REJECTED, reported);
     tf_count(M_FAIL, tf_fail);
     put(10);
