@@ -43,7 +43,8 @@
 //   dk_on_msg(from, m, n)       a channel-5 message from the member with key
 //                               from: the Ack reply's length (0 none), the
 //                               reply at dk_reply; dk_new = 1 for a new
-//                               dealing
+//                               dealing; a dealer's dealing again gets the
+//                               same ack, a different one from it none
 //   dk_jfd                      where dealings are appended (fdatasync)
 //                               before their ack goes out (0: nowhere);
 //                               dk_replay(b, n) reapplies a journal's
@@ -412,6 +413,13 @@ fn dk_on_msg(from: u64, m: u64, n: u64) -> u64 {
     }
     dk_n_deal = dk_n_deal + 1;
     if dk_got[d] == 1 {
+        // the dealing again (a dealer resends until it has our ack): the
+        // same ack; any other dealing from it gets none
+        let pl = dk_publen[d];
+        if n != 1 + pl + 32 || ep_eq(m + 1, dk_pub + DK_PUBCAP * d, pl) == 0 || ep_eq(m + 1 + pl, dk_priv + 32 * d, 32) == 0 {
+            dk_n_bad = dk_n_bad + 1;
+            return 0;
+        }
         dk_n_ack = dk_n_ack + 1;
         return dk_put_ack(d);
     }

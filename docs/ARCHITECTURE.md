@@ -1916,6 +1916,25 @@ Moderato block 2,780,000 (530 transactions) and six mutants that keep its
 header; offline it passed all 544 blocks of tests/node's inputs and 8
 Moderato blocks of 241 to 530 transactions (2564 in all, 25 ms with 48
 mutants).
+cons_fuzz also fuzzes the DKG messages (part C, with
+src-tl/consensus/fixtures/epoch_dkg.txt on stdin: a live devnet round as
+the tl player in slot 4 saw it). Per seed the round's 5 dealings and 4
+dealer logs, each once or twice, go to consensus/dkg.tl's player in random
+order mixed with mutants of them, a dealing under another dealer's key or
+a stranger's, and Ack-tagged junk: a dealing or log taken must be the
+original from that dealer byte for byte, every ack sent for a dealer the
+same bytes, and the boundary's share the clean run's. Then the logs and
+mutants of them under the summary of another round (epoch e - 1, e + 1 or
+e + 2) must all be refused, and as the dealer of the next round, acks
+mutated, from the wrong player or of the wrong length must all be refused.
+It found that a dealer's second, different dealing got the ack of its
+first (dk_on_msg answered any dealing from a dealer it already acked):
+harmless, since the ack signs the first commitment, but a player should
+not answer an equivocating dealer, so only the same dealing again gets the
+ack now. 2000 seeds (151 s with parts A and B): 69959 DKG messages, 16000
+taken (every one an original), 46529 refused, none forged; with the log's
+signature check, the dealing's scalar check or the ack's signature check
+switched off, 40 seeds fail.
 
 A tempolang majority. On a 7-slot devnet (epoch length 120) with 5
 full-state tl validators, 2 tempo validators, a tempo follower and the tl
