@@ -107,6 +107,14 @@ const HF_NEVER = 0xffffffffffffffff;   // not scheduled
 const HF_T5 = 9;
 const HF_T8 = 12;
 var imp_hf_ts: [u64; HF_N];
+// imp_hf_at's one-entry cache: every writer of imp_hf_ts bumps imp_hf_gen,
+// and a cached answer holds only for its generation and for timestamps in
+// [imp_hf_c_lo, imp_hf_c_hi), the range over which the scan gives it.
+var imp_hf_gen: u64;
+var imp_hf_c_gen: u64;   // generation of the cached answer (0: none)
+var imp_hf_c_lo: u64;
+var imp_hf_c_hi: u64;
+var imp_hf_c_f: u64;
 var imp_chain: u64;
 // The chainspec's fork schedule (genesis.json config t0Time .. t15Time; the
 // drivers' V lines): imp_cfg_fork sets one fork's activation over the
@@ -270,6 +278,7 @@ fn imp_init(chain: u64) -> u64 {
         }
         c = c + 1;
     }
+    imp_hf_gen = imp_hf_gen + 1;
     imp_inited = 1;
     imp_have_parent = 0;
     if_bh_reset();
@@ -288,6 +297,7 @@ fn imp_cfg_fork(f: u64, ts: u64) -> u64 {
     imp_cfg_any = 1;
     if imp_inited == 1 {
         imp_hf_ts[f] = ts;
+        imp_hf_gen = imp_hf_gen + 1;
         exec_genesis_fork(imp_hf_at(0));
     }
     return 0;
@@ -299,6 +309,7 @@ fn imp_cfg_fork(f: u64, ts: u64) -> u64 {
 fn imp_set_fork(f: u64, ts: u64) -> u64 {
     if f > 0 && f < HF_N {
         imp_hf_ts[f] = ts;
+        imp_hf_gen = imp_hf_gen + 1;
     }
     return 0;
 }
@@ -317,15 +328,34 @@ fn imp_v_line() -> u64 {
 }
 
 // The latest fork active at timestamp ts (seconds).
+// The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
+// f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
+// so it keeps their least activation as the cache's upper bound.
 fn imp_hf_at(ts: u64) -> u64 {
+    if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
+        return imp_hf_c_f;
+    }
+    let hi = HF_NEVER;
     let f = HF_N - 1;
     while f > 0 fuel HF_N {
-        if ts >= imp_hf_ts[f] {
-            return f;
+        let a = imp_hf_ts[f];
+        if ts >= a {
+            break;
+        }
+        if a < hi {
+            hi = a;
         }
         f = f - 1;
     }
-    return 0;
+    let lo = 0;
+    if f > 0 {
+        lo = imp_hf_ts[f];
+    }
+    imp_hf_c_gen = imp_hf_gen;
+    imp_hf_c_lo = lo;
+    imp_hf_c_hi = hi;
+    imp_hf_c_f = f;
+    return f;
 }
 
 fn imp_inner(hdr: u64) -> u64 {

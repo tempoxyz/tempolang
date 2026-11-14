@@ -83,6 +83,11 @@ V 17 1793718000"
 run spec_same import "$OUT/spec_same.txt"
 run spec_t7 import "$OUT/spec_t7.txt"
 run spec_bad import "$OUT/spec_bad.txt"
+# A fork scheduled between two blocks of the same second (K line, imp_set_fork):
+# T7 at 1779112798, after 20636960 and before 20636961 (both in that second),
+# applies to 20636961 even though imp_hf_at last answered for that timestamp.
+awk '/^B 20636961 /{print "K 11 1779112798"} {print}' "$P" > "$OUT/fork_mid.txt"
+run fork_mid import "$OUT/fork_mid.txt"
 
 # BLOCKHASH: devnet_blockhash is 256 blocks then one whose CREATE stores
 # BLOCKHASH(n-1, n-2, n-128, n-256) and that of n-257 and n (zero) in its
