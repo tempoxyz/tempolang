@@ -10,6 +10,12 @@
 //   np_grow(n)               the committee grew to n keys (appended to
 //                            keys: a reshare's new players)
 //   np_listen(port)          1 listening, 0 not
+//   np_dial(i, ip, port)     dial member i at ip:port (the connect waits
+//                            up to NP_CONN_MS, the handshake as net/conn.tl's
+//                            nc_dial): 1 connected. A lookup peer dials only
+//                            the players of its tracked sets, so a validator
+//                            that is not one (a next player a reshare adds)
+//                            dials them.
 //   np_poll(ms)              1 when a message arrived (within ms): np_from
 //                            (the sender's participant index), np_ch and
 //                            np_msg/np_len (the payload; for the per-epoch
@@ -148,6 +154,46 @@ fn np_grow(n: u64) -> u64 {
         np_n = n;
     }
     return 0;
+}
+
+const NP_CONN_MS = 2000;
+var np_tv: [u8; 16];
+var np_dials: u64;
+var np_dfails: u64;
+
+fn np_dial(i: u64, ip: u64, port: u64) -> u64 {
+    if i >= np_n || i == np_me || np_fd[i] != U64_ALL {
+        return 0;
+    }
+    let fd = syscall6(SK_SOCKET, 2, 1, 0, 0, 0, 0);
+    if sk_bad(fd) {
+        return 0;
+    }
+    // SO_SNDTIMEO bounds the connect (sends are MSG_DONTWAIT)
+    store64(bufaddr(np_tv), NP_CONN_MS / 1000);
+    store64(bufaddr(np_tv) + 8, 0);
+    syscall6(54, fd, 1, 21, bufaddr(np_tv), 16, 0);
+    if sk_bad(syscall6(SK_CONNECT, fd, sk_sockaddr(ip, port), 16, 0, 0, 0)) {
+        sys_close(fd);
+        np_dfails = np_dfails + 1;
+        return 0;
+    }
+    let c = np_hc;
+    if nc_dial(c, fd, 0, 0, np_sk, np_ns, np_nsn, np_keys + 32 * i) != 0 {
+        sys_close(fd);
+        np_dfails = np_dfails + 1;
+        return 0;
+    }
+    np_drop(i);
+    ns_copy(np_c[i], c, NS_BYTES);
+    np_fd[i] = fd;
+    np_oprog[i] = sk_now_ms();
+    if np_rb[i] == 0 {
+        np_rb[i] = arena_alloc(NP_RCAP);
+        np_ob[i] = arena_alloc(NP_OCAP);
+    }
+    np_dials = np_dials + 1;
+    return 1;
 }
 
 fn np_listen(port: u64) -> u64 {

@@ -41,8 +41,10 @@ if [ "$have" -lt 0 ]; then
   sh "$S/genesis.sh" "$G" "$RPC" 1 > "$CACHE.part"; mv "$CACHE.part" "$CACHE"; have=0
 fi
 if [ "$LAST" -gt "$have" ]; then
+  # into a copy renamed over the cache, so a reader or a kill never sees
+  # half a block
   sh "$S/fetch.sh" "$RPC" $((have + 1)) $((LAST - have)) > "$CACHE.part"
-  cat "$CACHE.part" >> "$CACHE"; rm -f "$CACHE.part"
+  cat "$CACHE" "$CACHE.part" > "$CACHE.new"; mv "$CACHE.new" "$CACHE"; rm -f "$CACHE.part"
 fi
 echo "val-input: blocks 1..$have cached, $((LAST > have ? LAST - have : 0)) fetched" >&2
 cat "$CACHE"

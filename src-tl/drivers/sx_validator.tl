@@ -124,7 +124,7 @@ var vd_ident: u64;
 var vd_faulty: [u64; 16];
 var vd_epoch: u64;
 
-var vd_m_use: [u8; 128] = "usage: sx_validator PORT SK SHARE GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS [DROP1 [DROP1K]]]]]]]]";
+var vd_m_use: [u8; 128] = "usage: sx_validator PORT SK SHARE|- GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS [DROP1 [DROP1K]]]]]]]]";
 var vd_m_fetch: [u8; 64] = " fetch req/resp/err/tmo/bad/got/late/wantv ";
 var vd_m_serve: [u8; 32] = " serve in/ok/err ";
 var vd_m_sr: [u8; 64] = " sxres req/resp/err/tmo/bad/got/unres/fed/want ";
@@ -170,6 +170,22 @@ var vd_m_why: [u8; 32] = "sx_validator: no share, reason ";
 var vd_m_chase: [u8; 64] = "sx_validator: behind; walking back from a later epoch's block";
 var vd_m_eps2: [u8; 16] = " epochs ";
 var vd_m_track: [u8; 32] = "sx_validator: tracking peer ";
+var vd_m_join: [u8; 64] = "sx_validator: no share; following from epoch ";
+var vd_m_left: [u8; 64] = "sx_validator: not a player or next player of epoch ";
+var vd_m_left2: [u8; 32] = "; removed, exiting";
+// The node input's last epoch boundary (node_start of node/val_glue.tl
+// fills it): a validator without a share starts in the epoch it begins
+// (vd_in_ep, its outcome at vd_in_x, the boundary block's digest).
+var vd_in_ep: u64;
+var vd_in_n: u64;
+var vd_in_x: u64;
+var vd_in_dig: u64;
+// we were a player of an epoch entered (a later one without us: removed)
+var vd_was_player: u64;
+// not a player: dial the peers (node_peer_addr) every VD_DIAL_MS
+const VD_DIAL_MS = 5000;
+var vd_dial_last: u64;
+var vd_m_dial: [u8; 32] = "sx_validator: dialed peer ";
 var vd_t_e: [u8; 4] = "e";
 var vd_t_dkg: [u8; 4] = "dkg";
 var vd_t_ep: [u8; 8] = "epoch";
@@ -1539,6 +1555,11 @@ fn vd_track(s: u64, n: u64) -> u64 {
         }
         if have == 0 && vd_npeer < NP_MAX {
             ep_cpy(vd_keys + 32 * vd_npeer, key, 32);
+            // our own key (a validator that joins through a reshare):
+            // never dialed, nothing sent to it
+            if ns_eq(key, vd_mypk, 32) == 1 {
+                np_me = vd_npeer;
+            }
             vd_npeer = vd_npeer + 1;
             np_grow(vd_npeer);
             na_eputs(bufaddr(vd_m_track));
@@ -1574,6 +1595,21 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_n = n;
     let pset = ep_o_players;
     vd_me = ep_set_find(pset, n, vd_mypk);
+    // removed by a reshare: neither a player nor a next player of this
+    // epoch after being a player (the others stop tracking our key; we
+    // hold no share and have nothing to deal)
+    if vd_me != U64_ALL {
+        vd_was_player = 1;
+    } else if vd_was_player == 1 && ep_set_find(ep_o_next, ep_o_nnext, vd_mypk) == U64_ALL {
+        na_eputs(bufaddr(vd_m_left));
+        na_enum(epoch);
+        na_eputs(bufaddr(vd_m_left2));
+        na_eput(10);
+        na_eflush();
+        vd_stats();
+        flush();
+        exit(0);
+    }
     let i = 0;
     while i < 16 fuel 16 {
         vd_pmap[i] = U64_ALL;
@@ -1897,6 +1933,30 @@ fn vd_epoch_tick(now: u64) -> u64 {
     return 0;
 }
 
+// Not a player of this epoch (an observer, or a next player a reshare
+// adds): tempo's peers dial only players, so dial every peer we hold no
+// connection to, at its address in the validator config.
+fn vd_dial_tick(now: u64) -> u64 {
+    if vd_me != U64_ALL || now < vd_dial_last + VD_DIAL_MS {
+        return 0;
+    }
+    vd_dial_last = now;
+    let i = 0;
+    while i < vd_npeer fuel 16 {
+        if i != np_me && np_fd[i] == U64_ALL {
+            let a = node_peer_addr(vd_keys + 32 * i);
+            if a != U64_ALL && np_dial(i, a >> 16, a & 65535) == 1 {
+                na_eputs(bufaddr(vd_m_dial));
+                na_enum(i);
+                na_eput(10);
+                na_eflush();
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn vd_stats() -> u64 {
     na_eputs(bufaddr(vd_m_stat));
     na_eputs(bufaddr(vd_m_conn));
@@ -2127,20 +2187,34 @@ fn main() -> u64 {
         }
         i = i + 1;
     }
-    if gme == U64_ALL {
-        vd_die(4);
+    // share: "-" or a missing file is none (a validator that joins
+    // through a reshare follows as an observer until a round deals it one);
+    // a share needs our key among the genesis players
+    let hs = 1;
+    if load8(sharep) == 45 && load8(sharep + 1) == 0 {
+        hs = 0;
     }
-    // share
     let sh = arena_alloc(256);
-    let shn = sys_read_file(sharep, sh, 255);
-    if shn < 68 {
-        vd_die(5);
-    }
     let raw = arena_alloc(40);
-    vd_unhex(sh + 2, 66, raw);
-    if load8(raw) != gme {
-        vd_die(6);
+    if hs == 1 {
+        let shn = sys_read_file(sharep, sh, 255);
+        if shn == U64_ALL {
+            hs = 0;
+        } else {
+            if gme == U64_ALL {
+                vd_die(4);
+            }
+            if shn < 68 {
+                vd_die(5);
+            }
+            vd_unhex(sh + 2, 66, raw);
+            if load8(raw) != gme {
+                vd_die(6);
+            }
+        }
     }
+    vd_in_x = arena_alloc(VD_OCAP);
+    vd_in_dig = arena_alloc(32);
     let nsb = bufaddr(vd_ns);
     cwv_init(nsb, 5);
     na_eputs(bufaddr(vd_m_me));
@@ -2224,11 +2298,25 @@ fn main() -> u64 {
         let b = arena_alloc(32);
         ep_cpy(b, ep_s_bound, 32);
         vd_enter(ep_s_epoch, b, ss, now, 1);
-    } else {
+    } else if hs == 1 {
         vd_enter(0, gen, raw + 1, now, 1);
         if vd_hasshare == 0 {
             vd_die(7);
         }
+    } else {
+        // no share: from the node input's last boundary (its blocks are
+        // final), else from genesis
+        if vd_in_n != 0 && vd_in_n <= VD_OCAP && ep_outcome(vd_in_x, vd_in_n) == 1 && ep_o_epoch == vd_in_ep && ep_o_nplayers <= 16 {
+            ep_cpy(vd_cur, vd_in_x, vd_in_n);
+            vd_curn = vd_in_n;
+            vd_enter(vd_in_ep, vd_in_dig, 0, now, 1);
+        } else {
+            vd_enter(0, gen, 0, now, 1);
+        }
+        na_eputs(bufaddr(vd_m_join));
+        na_enum(vd_epoch);
+        na_eput(10);
+        na_eflush();
     }
     let start = now;
     let last_stat = now;
@@ -2307,6 +2395,7 @@ fn main() -> u64 {
             vd_flush();
         }
         vd_deal_tick(now);
+        vd_dial_tick(now);
         // Start voting at the first finalization or verified certificate
         // (either gives the current view), or, after a restart that
         // restored the journal, once two timeouts passed without either:

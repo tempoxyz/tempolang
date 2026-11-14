@@ -13,6 +13,11 @@ fn node_start(gen: u64) -> u64 {
     return 0;
 }
 
+// No validator config to read peer addresses from.
+fn node_peer_addr(key: u64) -> u64 {
+    return U64_ALL;
+}
+
 var vd_lpk: [u8; 32];
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {

@@ -20,6 +20,10 @@
 //                       0 when the contract lists none (or more than
 //                       EP_MAXSET)
 //   vc_rotation()       the rotation epoch
+//   vc_ingress(key)     an active validator's ingress address (its record's
+//                       third field, "a.b.c.d:port" as a short string) as
+//                       (ip << 16) | port; U64_ALL when key is no active
+//                       validator's or the address is not IPv4:port
 
 var vc_buf: u64;
 
@@ -76,6 +80,72 @@ fn vc_rotation() -> u64 {
     vc_small(4, vc_buf + 64);
     vc_sload(vc_buf + 64, vc_buf + 96);
     return vc_u64(vc_buf + 96, 0);
+}
+
+// "a.b.c.d:port" (n bytes at s) as (ip << 16) | port; U64_ALL if not one.
+fn vc_ingress_addr(s: u64, n: u64) -> u64 {
+    let ip = 0;
+    let v = 0;
+    let parts = 0;
+    let digits = 0;
+    let i = 0;
+    while i < n fuel 32 {
+        let ch = load8(s + i);
+        if ch >= 48 && ch <= 57 {
+            v = v * 10 + ch - 48;
+            digits = digits + 1;
+            if v > 65535 {
+                return U64_ALL;
+            }
+        } else if (ch == 46 && parts < 3) || (ch == 58 && parts == 3) {
+            if digits == 0 || v > 255 {
+                return U64_ALL;
+            }
+            ip = (ip << 8) | v;
+            parts = parts + 1;
+            v = 0;
+            digits = 0;
+        } else {
+            return U64_ALL;
+        }
+        i = i + 1;
+    }
+    if parts != 4 || digits == 0 || v == 0 {
+        return U64_ALL;
+    }
+    return (ip << 16) | v;
+}
+
+fn vc_ingress(key: u64) -> u64 {
+    vc_init();
+    vc_small(6, vc_buf + 64);
+    vc_sload(vc_buf + 64, vc_buf + 96);
+    let n = vc_u64(vc_buf + 96, 0);
+    if n > 4 * EP_MAXSET {
+        return U64_ALL;
+    }
+    let k = 0;
+    while k < n fuel 1024 {
+        vc_dyn(6, k / 4, vc_buf + 64);
+        vc_sload(vc_buf + 64, vc_buf + 96);
+        let idx = vc_u64(vc_buf + 96, k % 4);
+        if idx > 0 {
+            vc_dyn(1, 6 * (idx - 1), vc_buf + 64);
+            vc_sload(vc_buf + 64, vc_buf + 128);
+            if ep_eq(vc_buf + 128, key, 32) == 1 {
+                vc_dyn(1, 6 * (idx - 1) + 2, vc_buf + 64);
+                vc_sload(vc_buf + 64, vc_buf + 128);
+                // a short string: the bytes, then 2 * length in the last byte
+                let l = load8(vc_buf + 159);
+                if (l & 1) == 1 || l / 2 > 31 {
+                    return U64_ALL;
+                }
+                return vc_ingress_addr(vc_buf + 128, l / 2);
+            }
+        }
+        k = k + 1;
+    }
+    return U64_ALL;
 }
 
 fn vc_players(out: u64) -> u64 {
