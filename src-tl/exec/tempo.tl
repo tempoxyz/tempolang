@@ -80,6 +80,7 @@ var tp_wbc: [u64; 65536];    // code buffer
 var tp_wbl: [u64; 65536];    // code length
 @range(140737488355328) var tp_wbb: u64;             // 32 * SX_MAXA: balance (word)
 var tp_n_wb_skip: u64;       // accounts not written again (stats)
+var tp_n_wb_seed: u64;       // accounts seeded as written at load (stats)
 var tp_spend: [u8; 524288];  // SX_MAXS
 
 fn tp_init() -> u64 {
@@ -929,6 +930,23 @@ fn tp_miss_acct(i: u64) -> u64 {
         }
         tp_cmiss[i] = 1;
         ev_move(tp_cmiss_h + 32 * i, b + 64, 32);
+    }
+    // A non-empty account loaded whole (its code there, its hash the
+    // node's) counts as already written with these values: tp_write_back
+    // then skips it while a tx leaves it unchanged, so a block's read-only
+    // accounts stay off the dirty list and out of the account trie's
+    // re-hash. Empty accounts are left out: their write-back is the
+    // EIP-161 delete.
+    if tp_chv[i] == 1 && tp_cmiss[i] == 0 && tp_live_empty == 0 && (if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0) {
+        if tp_wbb == 0 {
+            tp_wbb = arena_alloc(32 * 65536);
+        }
+        tp_wbv[i] = 1;
+        tp_wbn[i] = if_nonce;
+        tp_wbc[i] = sx_code[i];
+        tp_wbl[i] = sx_clen[i];
+        w_copy(tp_wbb + 32 * i, bw);
+        tp_n_wb_seed = tp_n_wb_seed + 1;
     }
     if if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0 || tp_live_empty == 1 {
         sx_live[i] = 1;
