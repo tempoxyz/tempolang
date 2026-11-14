@@ -199,6 +199,22 @@ fn fz_gen(code: u64) -> u64 {
             n = fz_b(code, n, 0x56 + fz_next() % 2);
         } else if r == 20 {
             n = fz_b(code, n, 0x5f);
+        } else if r == 21 {
+            // PUSH1 a PUSH1 b SHL (folded), b across every limb boundary
+            n = fz_b(code, n, 0x60);
+            n = fz_b(code, n, fz_next() & 255);
+            n = fz_b(code, n, 0x60);
+            let b = fz_next() & 255;
+            if fz_next() % 2 == 0 {
+                b = (fz_next() % 4) * 64 + (fz_next() % 2) * (56 + fz_next() % 8);
+            }
+            n = fz_b(code, n, b);
+            n = fz_b(code, n, 0x1b);
+            if fz_next() % 2 == 0 {
+                n = fz_b(code, n, 0x60);
+                n = fz_b(code, n, (fz_next() % 8) * 32);
+                n = fz_b(code, n, 0x52);
+            }
         } else if r >= 22 && nf < 64 {
             // a comparison or ISZERO straight into a fixed JUMPI (ev_fcj)
             let c = fz_next() % 8;

@@ -8,7 +8,10 @@
 # is not a JUMPDEST, a JUMPDEST landed on without its gas, pairs fused
 # past the stack limit, and a comparison fused into PUSH + JUMPI (ev_fcj)
 # (or AND/OR into it, zero or not) that skips the pair's gas or the JUMPDEST's, falls through to the wrong
-# pc, or takes a DUP before the JUMPI for a PUSH.
+# pc, or takes a DUP before the JUMPI for a PUSH; and an op run in the same
+# step after a JUMPDEST, a jump that lands, a JUMPI not taken or a folded
+# PUSH1 PUSH1 SHL without its gas or stack check, a landing at the wrong
+# stack height, or the fold's carry into the next limb.
 #   sh tests/evm/fuse.sh        TL0C selects the compiler (default seed/tlc)
 set -u
 cd "$(dirname "$0")/../.."
@@ -52,4 +55,16 @@ mutant cmp_jump_landing_gas 3 'cf_gas = cf_gas - gj;' ''
 mutant and_jump 1 '| (load64(a + 16) & load64(b + 16)) | (load64(a + 24) & load64(b + 24))) != 0;' '| (load64(a + 16) & load64(b + 16)) | (load64(a + 24) & load64(b + 24))) == 0;'
 mutant or_jump 1 '| load64(a + 16) | load64(b + 16) | load64(a + 24) | load64(b + 24)) != 0;' '| load64(a + 16) | load64(b + 16) | load64(a + 24) | load64(b + 24)) == 0;'
 mutant cmp_jump_dup 1 'if o1 < 0x5f || o1 > 0x63 {' 'if o1 < 0x5f {'
+mutant jumpdest_next_gas 1 'cf_gas = cf_gas - (tn & EV_M32);' ''
+mutant jumpi_next_gas 2 'cf_gas = cf_gas - (tn & EV_M32);' ''
+mutant jump_next_gas 3 'cf_gas = cf_gas - (tn & EV_M32);' ''
+mutant shl_fold_next_gas 4 'cf_gas = cf_gas - (tn & EV_M32);' ''
+mutant fused_jumpi_next_gas 5 'cf_gas = cf_gas - (tn & EV_M32);' ''
+mutant fused_jump_next_gas 6 'cf_gas = cf_gas - (tn & EV_M32);' ''
+mutant jumpdest_next_bound 1 'sp >= ((tn >> 32) & 255)' '1 == 1'
+mutant jumpi_next_bound 2 'sp >= ((tn >> 32) & 255)' '1 == 1'
+mutant fused_jumpi_next_bound 5 'sp >= ((tn >> 32) & 255)' '1 == 1'
+mutant jump_next_sp 1 'sp = cf_sp;' 'sp = cf_sp + 1;'
+mutant shl_fold_gas 1 'cf_gas = cf_gas - gf;' ''
+mutant shl_fold_carry 1 'a >> (64 - k)' 'a >> (63 - k)'
 exit $fail
