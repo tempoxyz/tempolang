@@ -431,7 +431,7 @@ fi
 # TIP-20 precompile against the tl0 interpreter (pc), the DEX precompile
 # against chain receipts (pc/dex), P-384 vectors (pc/p384.sh) and
 # eth_call / eth_estimateGas against the Rust node's answers (rpc_call).
-for g in ca chan devnet dkg fee fin keychain paths rpc_call senders state state_full pc pc/dex pc/p384 pcvec; do
+for g in ca chan devnet dkg fee fin keychain paths rpc_call rpc_tx senders state state_full pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
