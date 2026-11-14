@@ -98,7 +98,9 @@ presto_fin: eth_blockNumber 1/1
 devnet_dev: summary blocks=121 first=0 last=120 hash_ok=121 linked=120 executed=120 exec_with_txs=64 gas_ok=120 rcpt_ok=120 bloom_ok=120 state_ok=120 all_ok=121 reorgs=0 gaps=0 txs_total=399 fin_ok=0 fin_bad=0 fin_na=120 fin_desc=0 fin_pend=0 pay=237 nonpay=162 sys=0 dkg_checked=0 boundary_ok=0 gas_used=84856748
 devnet_dev: debug_getRawBlock 120/120
 devnet_dev: debug_getRawHeader 120/120
+devnet_dev: debug_getRawReceipts 243/243
 devnet_dev: eth_chainId 1/1
+devnet_dev: eth_feeHistory 132/132
 devnet_dev: eth_getBalance 53/53
 devnet_dev: eth_getBlockByHash 121/121
 devnet_dev: eth_getBlockByNumber 242/242
@@ -106,15 +108,21 @@ devnet_dev: eth_getBlockReceipts 120/120
 devnet_dev: eth_getBlockTransactionCountByHash 120/120
 devnet_dev: eth_getBlockTransactionCountByNumber 120/120
 devnet_dev: eth_getCode 52/52
+devnet_dev: eth_getHeaderByHash 122/122
+devnet_dev: eth_getHeaderByNumber 121/121
 devnet_dev: eth_getLogs 209/209
 devnet_dev: eth_getStorageAt 200/200
 devnet_dev: eth_getTransactionByBlockNumberAndIndex 519/519
 devnet_dev: eth_getTransactionByHash 401/401
 devnet_dev: eth_getTransactionCount 52/52
 devnet_dev: eth_getTransactionReceipt 400/400
+devnet_dev: eth_getUncleByBlockHashAndIndex 122/122
+devnet_dev: eth_getUncleByBlockNumberAndIndex 121/121
 devnet_dev: eth_getUncleCountByBlockHash 120/120
 devnet_dev: eth_getUncleCountByBlockNumber 120/120
-devnet_dev: rpc parity 3090/3090
+devnet_dev: net_version 1/1
+devnet_dev: web3_sha3 3/3
+devnet_dev: rpc parity 3955/3955
 devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
 rpc_call: eth_call 1054/1054

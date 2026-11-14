@@ -765,9 +765,10 @@ nodes' answers per method (results exactly after jq -S, errors by code).
 counts: mainnet and moderato windows on the prestate build, a mainnet window
 read with its finalization certificates (consensus_getFinalization), and a
 tempo --dev chain from genesis on the full state (every account and slot the
-blocks touched), 5530 calls matching all 5530 Rust answers (the
+blocks touched), 6395 calls matching all 6395 Rust answers (the
 `more_*` files: the calls `queries.sh` gained after a window was recorded,
-recorded with `ONLY=more`); plus the
+recorded with `ONLY=more`, the dev chain's from its blocks imported into a
+fresh Rust node with `devnet.sh import`); plus the
 `tests/node/rpc_call` fixture through the follower's dispatcher (2108 of
 2108 byte for byte). Transaction objects come from `rpc_tx.tl`; a block
 body's consensus form drops their block fields.

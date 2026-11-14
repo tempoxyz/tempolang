@@ -23,6 +23,12 @@
 #               sponsor, access keys), reverts mined with status 0, TIP-20,
 #               fee AMM and DEX calls; state queries on every account and
 #               slot the blocks touched, at the head
+#   more_*: the requests queries.sh gained after a fixture was recorded
+#               (ONLY=more) with the Rust node's answers: the public RPCs for
+#               the mainnet and moderato windows, the dev chain imported into
+#               a fresh tempo v1.18.3 (scripts/node-rpc/devnet.sh import) for
+#               devnet_dev, whose eth_syncing (an imported node reports its
+#               stages) is left out
 #   Each also checks tempo_forkSchedule against Rust's recorded answer,
 #   read at the follower's head timestamp.
 # The per-method counts must equal tests/node/rpc/expected.txt (UPDATE=1

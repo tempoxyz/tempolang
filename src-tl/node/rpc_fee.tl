@@ -750,7 +750,8 @@ fn m_raw_receipts() -> u64 {
     if s == RS_NONE {
         return rpc_fail(1, 32001, rm_blocknf);
     }
-    if (load64(rs_rec(s) + 24) & RS_F_RCPT) == 0 {
+    // a block without txs (genesis among them) has no receipts to keep
+    if (load64(rs_rec(s) + 24) & RS_F_RCPT) == 0 && load64(rs_rec(s) + 8) != 0 {
         return rpc_fail(1, 32001, rm_blocknf);
     }
     rs_pool_mark();
