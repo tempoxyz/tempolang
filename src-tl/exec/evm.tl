@@ -624,8 +624,8 @@ var ev_an_jd: u64;
 // ev_an_build lays them out], keyed by the 32-byte hash, and the account's
 // code pointer is the padded copy itself, so ev_analyze needs no lookup. A
 // full region or table falls back to the per-transaction copy.
-const EV_PAC_BYTES = 268435456;
-const EV_PAC_N = 65536;          // table entries (power of two)
+const EV_PAC_BYTES = 134217728;
+const EV_PAC_N = 32768;          // table entries (power of two)
 var ev_pac: u64;
 var ev_pac_top: u64;
 var ev_pac_keys: u64;            // 32 bytes per entry
@@ -663,8 +663,8 @@ fn ev_an_build(dst: u64, code: u64, n: u64) -> u64 {
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
 fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
     if ev_pac == 0 {
-        ev_pac = mmap(EV_PAC_BYTES);
-        ev_pac_keys = mmap(32 * EV_PAC_N);
+        ev_pac = arena_alloc(EV_PAC_BYTES);
+        ev_pac_keys = arena_alloc(32 * EV_PAC_N);
         ev_pac_top = 0;
     }
     let h = load64(h32) & (EV_PAC_N - 1);
