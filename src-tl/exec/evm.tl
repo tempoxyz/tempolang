@@ -19,7 +19,7 @@ const EV_MAXDEPTH = 1024;
 const EV_FUEL = 1099511627776;
 
 var evm_unsupported: u64;
-var ev_trace: u64;     // 1: print depth pc op gas sp per step (debug drivers); 2: alist.tl's access-list step hook; 3: struct log steps (trace.tl)
+var ev_trace: u64;     // 1: print depth pc op gas sp per step (debug drivers); 2: alist.tl's access-list step hook; 3: struct log steps (trace.tl); 4: no output, fused pairs off (drivers/evm_fuse.tl)
 var ev_inited: u64;
 var ev_fh: u64;
 var ev_ftop: u64;
@@ -641,24 +641,96 @@ fn ev_an_size(n: u64) -> u64 {
 
 // Lays out the analysis of code[0..n) at dst (ev_an_size(n) zeroed bytes);
 // sets ev_an_code and ev_an_jd.
+//
+// The JUMPDEST map also marks fused pairs (ev_run): a PUSH, DUP or SWAP
+// whose next op o2 starts inside the code gets 255 - o2 in its byte, so
+// ev_run runs o2 in the same step after checking o2's static gas and stack
+// bounds itself. A PUSH0..PUSH4 before JUMP or JUMPI keeps its mark only
+// when its value is a JUMPDEST, so the fused jump needs no destination
+// check. A JUMPDEST's byte stays 1 and the jump checks take only 1 as a
+// destination; INVALID (whose mark would be 1) and SELFDESTRUCT (0) are
+// never marked.
+const EV_FJN = 4096;
+var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, checked after the walk
+
 fn ev_an_build(dst: u64, code: u64, n: u64) -> u64 {
     let pc = dst + 8;
     let jd = pc + (n + 47) / 8 * 8;
     ev_move(pc, code, n);
+    let nj = 0;
     let i = 0;
     while i < n fuel 1073741824 {
         let op = load8(code + i);
         if op == 0x5b {
             store8(jd + i, 1);
             i = i + 1;
-        } else if op >= 0x60 && op <= 0x7f {
-            i = i + op - 0x5e;
+        } else if op >= 0x5f && op <= 0x7f {
+            let j = i + op - 0x5e;
+            if j < n {
+                let o2 = load8(code + j);
+                if o2 == 0x56 || o2 == 0x57 {
+                    if op <= 0x63 {
+                        if nj < EV_FJN {
+                            ev_fj[nj] = i;
+                        }
+                        nj = nj + 1;
+                    }
+                } else if o2 < 0xfe {
+                    store8(jd + i, 255 - o2);
+                }
+            }
+            i = j;
         } else {
+            if op >= 0x80 && op <= 0x9f && i + 1 < n {
+                let o2 = load8(code + i + 1);
+                if o2 < 0xfe {
+                    store8(jd + i, 255 - o2);
+                }
+            }
             i = i + 1;
+        }
+    }
+    if nj <= EV_FJN {
+        let k = 0;
+        while k < nj fuel EV_FJN {
+            ev_fuse_jump(code, jd, n, ev_fj[k]);
+            k = k + 1;
+        }
+    } else {
+        i = 0;
+        while i < n fuel 1073741824 {
+            let op = load8(code + i);
+            if op >= 0x60 && op <= 0x7f {
+                if op <= 0x63 && i + op - 0x5e < n {
+                    let o2 = load8(code + i + op - 0x5e);
+                    if o2 == 0x56 || o2 == 0x57 {
+                        ev_fuse_jump(code, jd, n, i);
+                    }
+                }
+                i = i + op - 0x5e;
+            } else {
+                i = i + 1;
+            }
         }
     }
     ev_an_code = pc;
     ev_an_jd = jd;
+    return 0;
+}
+
+// Marks the PUSH0..PUSH4 at i before a JUMP or JUMPI when its value is a
+// JUMPDEST of code[0..n) (jd complete).
+fn ev_fuse_jump(code: u64, jd: u64, n: u64, i: u64) -> u64 {
+    let k = load8(code + i) - 0x5f;
+    let d = 0;
+    let q = 0;
+    while q < k fuel 4 {
+        d = d * 256 + load8(code + i + 1 + q);
+        q = q + 1;
+    }
+    if d < n && load8(jd + d) == 1 {
+        store8(jd + i, 255 - load8(code + i + 1 + k));
+    }
     return 0;
 }
 
@@ -775,6 +847,124 @@ fn ev_run() -> u64 {
             return EV_ERR;
         }
         let top = cf_stk + 32 * sp;
+        if op >= 0x80 && op < 0xa0 {
+            // DUP1..DUP16 and SWAP1..SWAP16, fused with the next op like a
+            // PUSH (below)
+            if op < 0x90 {
+                let s = top - 32 * (op - 0x7f);
+                store64(top, load64(s));
+                store64(top + 8, load64(s + 8));
+                store64(top + 16, load64(s + 16));
+                store64(top + 24, load64(s + 24));
+                sp = sp + 1;
+                top = top + 32;
+                cf_sp = sp;
+            } else {
+                let a = top - 32;
+                let b = top - 32 * (op - 0x8e);
+                let x0 = load64(a);
+                let x1 = load64(a + 8);
+                let x2 = load64(a + 16);
+                let x3 = load64(a + 24);
+                store64(a, load64(b));
+                store64(a + 8, load64(b + 8));
+                store64(a + 16, load64(b + 16));
+                store64(a + 24, load64(b + 24));
+                store64(b, x0);
+                store64(b + 8, x1);
+                store64(b + 16, x2);
+                store64(b + 24, x3);
+            }
+            cf_pc = pc + 1;
+            let f = load8(cf_jd + pc);
+            if f == 0 || ev_trace != 0 {
+                continue;
+            }
+            let t2 = ev_tab[255 - f];
+            if t2 >= EV_TBAD || cf_gas < (t2 & EV_M32) || sp < ((t2 >> 32) & 255) || sp > (t2 >> 40) {
+                continue;
+            }
+            cf_gas = cf_gas - (t2 & EV_M32);
+            op = 255 - f;
+            pc = pc + 1;
+        }
+        if op >= 0x5f && op < 0x80 {
+            // PUSH0..PUSH32, fused with the next op o2 when the analysis
+            // marked it (ev_an_build) and o2's own static checks pass here;
+            // otherwise o2 runs as its own step. Tracing sees every step.
+            let n = op - 0x5f;
+            let p2 = pc + 1 + n;
+            let f = load8(cf_jd + pc);
+            let fused = 0;
+            if f != 0 && ev_trace == 0 {
+                let o2 = 255 - f;
+                let t2 = ev_tab[o2];
+                let s2 = sp + 1;
+                if t2 < EV_TBAD && cf_gas >= (t2 & EV_M32) && s2 >= ((t2 >> 32) & 255) && s2 <= (t2 >> 40) {
+                    cf_gas = cf_gas - (t2 & EV_M32);
+                    if o2 == 0x56 || o2 == 0x57 {
+                        // the destination is a JUMPDEST (ev_an_build); the
+                        // pushed word is popped at once, so it is not stored
+                        let x = 0;
+                        if n == 1 {
+                            x = load8(code + pc + 1);
+                        } else if n == 2 {
+                            x = (load8(code + pc + 1) << 8) | load8(code + pc + 2);
+                        } else if n > 2 {
+                            x = w_lowbytes(w_bswap(load64(code + p2 - 8)), n);
+                        }
+                        if o2 == 0x57 {
+                            cf_sp = sp - 1;
+                            let c = top - 32;
+                            if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) == 0 {
+                                cf_pc = p2 + 1;
+                                continue;
+                            }
+                        }
+                        let gj = ev_tab[0x5b] & EV_M32;
+                        if cf_gas >= gj {
+                            cf_gas = cf_gas - gj;    // the JUMPDEST landed on, as its own step would
+                            cf_pc = x + 1;
+                        } else {
+                            cf_pc = x;
+                        }
+                        continue;
+                    }
+                    fused = 1;
+                }
+            }
+            if n == 0 {
+                store64(top, 0);
+                store64(top + 8, 0);
+                store64(top + 16, 0);
+                store64(top + 24, 0);
+            } else if n == 1 {
+                store64(top, load8(code + pc + 1));
+                store64(top + 8, 0);
+                store64(top + 16, 0);
+                store64(top + 24, 0);
+            } else if n <= 8 {
+                let v = w_bswap(load64(code + p2 - 8));
+                if n < 8 {
+                    v = w_lowbytes(v, n);
+                }
+                store64(top, v);
+                store64(top + 8, 0);
+                store64(top + 16, 0);
+                store64(top + 24, 0);
+            } else {
+                w_push_be(top, code + p2, n);
+            }
+            cf_sp = sp + 1;
+            cf_pc = p2;
+            if fused == 0 {
+                continue;
+            }
+            op = 255 - f;
+            pc = p2;
+            sp = sp + 1;
+            top = top + 32;
+        }
         if op >= 0x60 {
             if op < 0x80 {
                 // PUSH1..PUSH32: the immediate ends at e (code is padded)
@@ -857,11 +1047,17 @@ fn ev_run() -> u64 {
                     cf_sp = sp;
                     return EV_ERR;
                 }
-                if load8(cf_jd + x) == 0 {
+                if load8(cf_jd + x) != 1 {
                     cf_sp = sp;
                     return EV_ERR;
                 }
-                cf_pc = x;
+                let gj = ev_tab[0x5b] & EV_M32;
+                if ev_trace == 0 && cf_gas >= gj {
+                    cf_gas = cf_gas - gj;    // the JUMPDEST landed on, as its own step would
+                    cf_pc = x + 1;
+                } else {
+                    cf_pc = x;
+                }
                 continue;
             }
             if op == 0x50 {
@@ -1001,6 +1197,9 @@ fn ev_run() -> u64 {
 // alist.tl's access-list step; 3: the tracer's struct log step (trace.tl
 // tr_step).
 fn ev_trace_step(pc: u64, op: u64) -> u64 {
+    if ev_trace == 4 {
+        return 0;                    // fusion off, no output (drivers/evm_fuse.tl)
+    }
     if ev_trace == 2 {
         return ev_al_step(op);       // alist.tl
     }
@@ -1408,7 +1607,7 @@ fn ev_jump_ok(d: u64) -> u64 {
     if x >= cf_clen {
         return 0;
     }
-    if load8(cf_jd + x) == 0 {
+    if load8(cf_jd + x) != 1 {
         return 0;
     }
     cf_pc = x;
