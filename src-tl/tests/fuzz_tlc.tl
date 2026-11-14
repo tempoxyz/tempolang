@@ -66,7 +66,7 @@
 //       empty kind. Calibrated first (bisecting RLIMIT_STACK): base, the
 //       smallest stack a shallow program checks under, and the first
 //       nesting of 64, 128, ... parentheses whose check needs more than
-//       twice that (need). Under stacks from base up to need, where the
+//       three times that (need). Under stacks from twice base up to need, where the
 //       forked parser dies on SIGSEGV, it must exit 0 or 1 and never print
 //       "error[]", and report the parser's signal as error[limit] at least
 //       once; with an eighth more than need it checks (exit 0). Prints the three numbers. a / b
@@ -1083,15 +1083,16 @@ fn tf_limits() -> u64 {
     // The parser's own stack, calibrated rather than fixed, so a change to
     // tl's frame sizes moves the numbers but not the test: base is the
     // smallest stack a shallow program checks under; the nesting is the
-    // first of 64, 128, ... whose parentheses need more than twice as much
-    // (need), a gap no run-to-run jitter of a few KiB closes.
+    // first of 64, 128, ... whose parentheses need more than three times as
+    // much (need). The runs stay above twice base: tlc itself, not only its
+    // parser, dies near base, which moves by a few KiB from run to run.
     let base = tl_min_stack(tlc, 1);
     let deep = 0;
     let need = 0;
     let d = 64;
     while d <= 32768 && deep == 0 fuel 16 {
         need = tl_min_stack(tlc, d);
-        if need > base * 2 {
+        if need > base * 3 {
             deep = d;
         }
         d = d * 2;
@@ -1103,13 +1104,13 @@ fn tf_limits() -> u64 {
     if base > TL_KIB || deep == 0 {
         tf_keep(3, M_CKSTATUS, base);
     } else {
-        // Between the two the forked parser dies on SIGSEGV: tlc exits 0
-        // or 1, never prints "error[]", and reports the signal as
-        // error[limit] at least once (at base, where it must fail).
+        // From twice base up to need the forked parser dies on SIGSEGV:
+        // tlc exits 0 or 1, never prints "error[]", and reports the signal
+        // as error[limit] at least once.
         tl_prog(deep, 1, 3);
         let k = 0;
         while k < 4 fuel 4 {
-            let kib = base + (need - base) * k / 4;
+            let kib = base * 2 + (need - base * 2) * k / 4;
             tf_stack = kib * 1024;
             let s1 = tl_check(tlc);
             tf_stack = 0;
