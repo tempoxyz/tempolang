@@ -414,7 +414,7 @@ Ratchet: checked >= 1.2% of src-tl function lines.
 | total | 232,069 | |
 
 gen0's modules are most of it: node/ has 1,328 checked function lines
-(pc_lg_tip20.tl, pc_lg_nonce.tl and pc_lg.tl), up from 0, against 91 in
+(pc_lg_tip20.tl, pc_lg_nonce.tl and pc_lg.tl), up from 0, against 97 in
 its five `@trusted` hooks and accessors (src-tl went from 565 checked
 lines, 0.2%, to 1,893).
 
