@@ -528,6 +528,7 @@ fn hd_validator_token(env: u64) -> u64 {
 fn hd_fee_pre(coll: u64) -> u64 {
     hd_fp_init();
     hd_zero(hd_fp_hop, 20);
+    np_noncred_clear();              // resolve_fee_context: non_creditable_slots.clear()
     if w_is_zero(coll) {
         return 0;
     }
@@ -559,7 +560,23 @@ fn hd_fee_pre(coll: u64) -> u64 {
     if hd_fee_route(hd_fee_token, hd_val_tok, coll) == 0 {
         return 1;
     }
+    if gas_tempo >= TEMPO_T7 {
+        hd_noncred_set();
+    }
     return 0;
+}
+
+// collect_fee (T7, a fee collected): NonCreditableSlots::initialize with the
+// fee payer, the fee token and, when the payer is the sender signing with an
+// access key that enforces limits, that key.
+fn hd_noncred_set() -> u64 {
+    np_noncred_init();
+    hd_map(np_nc_s1, hd_fee_payer, 20, T20_BAL);
+    let hk = 0;
+    if hd_kc_on == 1 && hd_eq(hd_fee_payer, hd_sender, 20) {
+        hk = hd_kc_row(hd_sender, hd_fee_token, np_nc_s2);
+    }
+    return np_noncred_set(hd_fee_token, hd_a_kc, np_nc_s1, hk, np_nc_s2);
 }
 
 // collect_fee_post_tx (mod.rs:234 -> transfer_fee_post_tx): refund
@@ -2790,6 +2807,12 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
                             hd_ka_set_put(sv, po[fld(rl, m)], 20, m);
                             m = m + 1;
                         }
+                    } else if gas_tempo < TEMPO_T4 {
+                        // pre-T4 upsert_target_scope deletes the empty recipients
+                        // set, warming its length slot for the same-tx scope walk
+                        let sv0 = hd_kb(20);
+                        hd_map2(sv0, sel, 4, ssb);
+                        hd_sload(hd_a_kc, sv0, hd_kb(21));
                     }
                     k = k + 1;
                 }

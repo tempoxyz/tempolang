@@ -1106,7 +1106,7 @@ fn np_arg_bytes(inp: u64, n: u64, i: u64) -> u64 {
 
 // PrimitiveSignature::from_bytes + recover_signer over hash32 into out20:
 // secp256k1 (65 bytes, v 0/1/27/28/>=35) for 3000 gas, P256 (0x01 || r s x
-// y pre_hash) for 8000; WebAuthn not modelled.
+// y pre_hash) for 8000, WebAuthn (0x02 data r s x y) for 8000.
 fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
     if len == 65 {
         let v = load8(sig + 64);
@@ -1162,7 +1162,32 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
         hd_copy(out20, hh + 12, 20);
         return NP_OK;
     }
-    return np_uns(64);                          // WebAuthn / other types
+    if load8(sig) == 2 {
+        // WebAuthn: 0x02 webauthn_data r s x y, base verification gas only
+        let m = len - 1;
+        if m < 128 || m > MAX_WEBAUTHN {
+            return np_rev(0x257aa23b);
+        }
+        let r3 = np_use(8000);
+        if r3 != NP_OK {
+            return r3;
+        }
+        let q = sig + 1 + m - 128;
+        let e3 = webauthn_verify(sig + 1, m - 128, hash32, q, q + 32, q + 64, q + 96);
+        if e3 == 1 {
+            return np_uns(63);
+        }
+        if e3 != 0 {
+            return np_rev(0x8baa579f);
+        }
+        let b2 = np_pb(27);
+        hd_copy(b2, q + 64, 64);
+        let hh2 = np_pb(29);
+        keccak256(b2, 64, hh2);
+        hd_copy(out20, hh2 + 12, 20);
+        return NP_OK;
+    }
+    return np_uns(64);                          // other types
 }
 
 fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
@@ -1599,7 +1624,9 @@ fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
     return 1;
 }
 
-// store_bytes_like(bytes, slot s of tok) for a string field of a fresh token.
+// store_bytes_like(bytes, slot s of tok) for a string field of a token.
+// T5+: when the stored value is a long string taking more data slots than
+// the new one, its stale tail slots are zeroed first.
 fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
     let k = tf_w(0);
     let v = tf_w(1);
@@ -1611,7 +1638,39 @@ fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
             return r;
         }
         if (load8(v + 31) & 1) != 0 {
-            return np_uns(70);                  // stale long-string tail cleanup
+            if hd_iszero(v, 24) == 0 {
+                return np_uns(70);              // length past usize
+            }
+            let pl = (np_be(v + 24, 8) - 1) / 2;
+            let pc = (pl + 31) / 32;
+            let nc = 0;
+            if l > 31 {
+                nc = (l + 31) / 32;
+            }
+            if pc > TF_MAXIN {
+                return np_uns(70);              // absurd stale tail
+            }
+            if pc > nc {
+                let tb = tf_w(2);
+                keccak256(k, 32, tb);
+                let tw = np_tw(30);
+                w_from_be(tw, tb, 0, 32);
+                let t1 = np_tw(31);
+                w_set64(t1, nc);
+                w_add(tw, tw, t1);
+                w_set64(t1, 1);
+                let j = nc;
+                while j < pc fuel TF_MAXIN {
+                    w_to_be(tb, 0, tw);
+                    hd_zero(v, 32);
+                    r = np_sstore(tok, tb, v);
+                    if r != NP_OK {
+                        return r;
+                    }
+                    w_add(tw, tw, t1);
+                    j = j + 1;
+                }
+            }
         }
     }
     if l <= 31 {
