@@ -622,6 +622,188 @@ fn root_settle(num: u64) -> u64 {
     return ok;
 }
 
+// ---- O: pipelined verification (a replay from the genesis or a snapshot) ----
+// "O <every> <log prefix> [jobs]" before a Y line: this process executes the
+// blocks with the state root deferred to every <every>-th block (Q's root
+// every), and at each of those blocks, once its root checked ok, forks a
+// verifier sharing that state copy on write, which replays the next <every>
+// blocks with every state root, receipts root, bloom and gas checked into
+// <prefix>.<block> and exits 0 when all of them were ok (45 when not). At
+// most jobs (default 4) verifiers run at once; the executor waits for one
+// to end before forking the next. After the file: "pipe verifiers=<n>
+// failed=<m> wall_ms=<the Y line's start to the last exit>", exit 44 when
+// any failed. Every block is checked once by a verifier, the executor
+// checks the root of each <every>-th one, and a verifier's start state is
+// the one whose root the executor checked.
+var pipe_every: u64;
+var pipe_jobs: u64;
+var pipe_live: u64;
+var pipe_n: u64;
+var pipe_bad: u64;
+var pipe_child: u64;
+var pipe_t0: u64;
+var pipe_log: u64;      // arena 4096: the prefix, then .<block>
+var pipe_plen: u64;
+var pipe_w: [u8; 48] = "pipe verifiers failed wall_ms ";
+fn pipe_word(k: u64) -> u64 {
+    let i = 0;
+    while k > 0 fuel 48 {
+        if pipe_w[i] == ' ' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    while pipe_w[i] != ' ' fuel 48 {
+        put(pipe_w[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn pipe_line() -> u64 {
+    if pipe_log == 0 {
+        pipe_log = arena_alloc(4096);
+    }
+    pipe_every = get_dec();
+    skip_sp();
+    let n = 0;
+    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && n < 4000 fuel 4096 {
+        store8(pipe_log + n, inb[ip]);
+        ip = ip + 1;
+        n = n + 1;
+    }
+    pipe_plen = n;
+    pipe_jobs = get_dec();
+    if pipe_jobs == 0 {
+        pipe_jobs = 4;
+    }
+    if pipe_every < 2 {
+        pipe_every = 0;
+    }
+    imp_root_every = pipe_every;
+    return 0;
+}
+
+// One ended verifier (blocking); counts a failure.
+fn pipe_reap() -> u64 {
+    let st = tmp + 64;
+    store64(st, 0);
+    let r = syscall6(61, wsub(0, 1), st, 0, 0, 0, 0);
+    while r == wsub(0, 4) fuel 1048576 {
+        r = syscall6(61, wsub(0, 1), st, 0, 0, 0, 0);
+    }
+    if slt(r, 0) == 1 {
+        pipe_live = 0;
+        return 0;
+    }
+    if (load64(st) & 65535) != 0 {
+        pipe_bad = pipe_bad + 1;
+    }
+    pipe_live = pipe_live - 1;
+    return 0;
+}
+
+// After a block in the Y loop: 1 in a new verifier (its log open, the
+// file reopened at the executor's read position), 0 in the executor.
+fn pipe_fork(num: u64) -> u64 {
+    while pipe_live >= pipe_jobs fuel 1048576 {
+        pipe_reap();
+    }
+    flush();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        exit(43);
+    }
+    if pid != 0 {
+        pipe_live = pipe_live + 1;
+        pipe_n = pipe_n + 1;
+        return 0;
+    }
+    pipe_child = 1;
+    pipe_every = 0;
+    imp_root_every = 0;
+    let p = pipe_log + pipe_plen;
+    store8(p, '.');
+    let k = 1;
+    let d = 1;
+    while d <= num / 10 fuel 20 {
+        d = d * 10;
+    }
+    while d > 0 fuel 21 {
+        store8(p + k, '0' + (num / d) % 10);
+        k = k + 1;
+        d = d / 10;
+    }
+    store8(p + k, 0);
+    let fd = syscall6(2, pipe_log, 577, 420, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        exit(43);
+    }
+    syscall6(33, fd, 1, 0, 0, 0, 0);
+    syscall6(33, fd, 2, 0, 0, 0, 0);
+    let yf = syscall6(2, yf_path, 0, 0, 0, 0, 0);
+    if slt(yf, 0) == 1 || syscall6(8, yf, yf_base + yf_e, 0, 0, 0, 0) != yf_base + yf_e {
+        exit(43);
+    }
+    yf_fd = yf;
+    n_blocks = 0;
+    n_hash_ok = 0;
+    n_linked = 0;
+    n_hdr_ok = 0;
+    n_body_ok = 0;
+    n_exec = 0;
+    n_exec_tx = 0;
+    n_gas_ok = 0;
+    n_rcpt_ok = 0;
+    n_bloom_ok = 0;
+    n_state_ok = 0;
+    n_all_ok = 0;
+    n_reorg = 0;
+    n_gap = 0;
+    n_txs = 0;
+    n_state_def = 0;
+    n_gas = 0;
+    sum_us = 0;
+    sum_lag = 0;
+    n_timed = 0;
+    n_bnd_ok = 0;
+    return 1;
+}
+
+// The verifier at its last block, or the executor after the file.
+fn pipe_end() -> u64 {
+    if pipe_child == 1 {
+        summary();
+        flush();
+        if n_all_ok != n_blocks {
+            exit(45);
+        }
+        exit(0);
+    }
+    while pipe_live > 0 fuel 1048576 {
+        pipe_reap();
+    }
+    pipe_word(0);
+    put(' ');
+    pipe_word(1);
+    put('=');
+    put_num(pipe_n);
+    put(' ');
+    pipe_word(2);
+    put('=');
+    put_num(pipe_bad);
+    put(' ');
+    pipe_word(3);
+    put('=');
+    put_num((fol_now_us() - pipe_t0) / 1000);
+    put('\n');
+    flush();
+    if pipe_bad > 0 {
+        exit(44);
+    }
+    return 0;
+}
+
 // ---- Y: blocks from an RLP chain file ----
 const YF_CAP = 134217728;   // file bytes buffered at a time (a block fits: RAW_CAP)
 var yf_buf: u64;            // arena YF_CAP
@@ -688,6 +870,12 @@ fn yf_import() -> u64 {
     yf_e = 0;
     yf_eof = 0;
     let done = 0;
+    pipe_t0 = fol_now_us();
+    // the first verifier: from the state so far to the first <every>-th block
+    let pe = pipe_every;
+    if pe != 0 && imp_have_parent == 1 && pipe_fork(imp_p_number) == 1 {
+        cnt = pe - imp_p_number % pe;
+    }
     while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
         let b = load8(yf_buf + yf_s);
         let total = 0;
@@ -719,12 +907,19 @@ fn yf_import() -> u64 {
         sn_yoff = yf_base + yf_s + 1;
         prestate_reset();
         have_b = 0;
+        let okb = n_all_ok;
         do_block(0, total);
         flush();
         done = done + 1;
+        if pe != 0 && pipe_child == 0 && n_all_ok == okb + 1 && imp_root_deferred == 0 && imp_p_number % pe == 0 && pipe_fork(imp_p_number) == 1 {
+            cnt = done + pe;
+        }
     }
     syscall6(3, yf_fd, 0, 0, 0, 0, 0);
     sn_yoff = 0;
+    if pipe_child == 1 || pipe_every != 0 {
+        pipe_end();
+    }
     if cnt != 0 && done < cnt {
         return 1;
     }
@@ -1365,6 +1560,8 @@ fn main() -> u64 {
             get_hex(pb);
             get_hex(tmp);
             imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
+        } else if tag == 'O' {
+            pipe_line();
         } else if tag == 'Q' {
             // Q <summary every> <stop at the first bad block: 0|1> [<root
             // every>]: replay mode, a blk line only for a block that is not

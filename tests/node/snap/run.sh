@@ -38,6 +38,8 @@
 #     its chunk (exit 9) and the parent (exit 44).
 #  9. The load's tries built in forked workers ("U <path> <workers>
 #     [split]"): the same states and roots.
+# 10. Pipelined verification ("O <every> <prefix> [jobs]"): verifiers
+#     forked every <every> blocks check every block once.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -166,4 +168,20 @@ for wk in "3" "2 1"; do
     && [ "$(root "$OUT/w.log" 4260)" = "$(root "$OUT/mfull.log" 4260)" ] \
     && ok 1 "load in workers ($wk): 3841..4260 all ok, the full run's root" || ok 0 "load in workers ($wk)"
 done
+# 10. Pipelined verification ("O 50 <prefix> 2"): the executor defers the
+#     root to every 50th block and forks a verifier there for the next 50
+#     (and one from the load to 3850): 10 verifiers, every block all ok
+#     once; block 4260's header state root flipped (the last block, so no
+#     link breaks) fails only its verifier (state=bad), the run exits 44.
+rm -rf "$OUT/pv"; mkdir -p "$OUT/pv"
+if { mb; echo "O 50 $OUT/pv/v 2"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/p.log" 2>&1; then st=0; else st=$?; fi
+pn=$(cat "$OUT"/pv/v.* | awk '/^summary/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "blocks") b += kv[2]; if (kv[1] == "all_ok") a += kv[2] } } END { print b + 0, a + 0 }')
+[ "$st" = 0 ] && grep -q '^pipe verifiers=10 failed=0 ' "$OUT/p.log" && [ "$pn" = "420 420" ]   && ok 1 "pipelined verification: 10 verifiers, 3841..4260 all ok once" || ok 0 "pipelined verification ($st, $pn)"
+h=$(root "$OUT/mfull.log" 4260 | cut -c3-)
+o=$(od -An -tx1 -v "$MF" | tr -d ' \n' | grep -ob "$h" | tail -1 | cut -d: -f1)
+cp "$MF" "$OUT/pbad.rlp"
+printf '' | dd of="$OUT/pbad.rlp" bs=1 seek=$((o / 2 + 31)) conv=notrunc 2> /dev/null
+rm -rf "$OUT/pv"; mkdir -p "$OUT/pv"
+if { mb; echo "O 50 $OUT/pv/v 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/p.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 44 ] && grep -q '^pipe verifiers=10 failed=1 ' "$OUT/p.log" && grep -q '^blk 4260 .* state=bad' "$OUT/pv/v.4250"   && ok 1 "pipelined verification: a flipped root fails its verifier (exit 44)" || ok 0 "pipelined verification: a flipped root (exit $st)"
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }
