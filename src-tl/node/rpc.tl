@@ -2139,6 +2139,7 @@ fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_rawBlock) == 1 { return m_raw_block(0); }
     if rq_eq(m, mn, rn_rawHeader) == 1 { return m_raw_block(1); }
     if rq_eq(m, mn, rn_rawTx) == 1 { return m_raw_tx(); }
+    if rpc_filters(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
     return rpc_fail(1, 32601, rm_nometh);
 }

@@ -909,6 +909,17 @@ prestate build (`rpc_proof_sparse.tl`) answers "state unavailable".
 accounts, key forms, block tags and errors); `tests/node/rpc`'s devnet_dev
 `proof_*` files hold 100 of them with the Rust answers.
 
+Polling filters (`rpc_filter.tl`) follow reth: eth_newFilter,
+eth_newBlockFilter and eth_newPendingTransactionFilter install a filter
+under a random u128 id (from a fixed seed while only J lines are read, so
+fixtures replay) that remembers the head; eth_getFilterChanges answers []
+until a new block, then the block hashes, the logs (a given fromBlock or
+toBlock bounds every poll) or the pending hashes since, and
+eth_getFilterLogs the whole range. Filters unpolled for 5 minutes are
+dropped. `tests/node/rpc_filter` replays a dev chain mined a block per
+transaction with the requests between its blocks, ids mapped from Rust's to
+the follower's (113 of 113 byte for byte).
+
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
 T5 and v3 (32 trailing calldata bytes allowed on static payment calls) from
