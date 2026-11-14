@@ -2159,6 +2159,20 @@ after it restarted (from its block store, 128 to 285 blocks). No tempo
 validator stopped importing; the tempo follower logged "no consensus
 updates" only while both tempo validators were stopped.
 
+A third run on main (076372bf) on one 48-core box, same 7-slot devnet, with
+80 tx/s from 400 senders (half only in the tl validators' mempools) and
+soak.sh --cool: 92 faults over 85 minutes (23 kills, 20 pauses, 17
+partitions, 17 loss, 15 delays; 80 in an 80-minute segment, 12 in a
+12-minute one). check.sh compared 170997 (node, height) pairs up to block
+26023 with 0 hash or state-root mismatches, tl-audit.sh found all 129346
+digests (heights 1 to 26108) on a tempo node with no fork, and no tl
+validator counted a sync gap. About 80 tx/s landed at ~3.9 blocks/s; 2.3%
+of RPC calls failed, mostly nonce too low after a resync. The one stall,
+63 s, was the planned stop and start of every node (finality back about 56
+s after the start); a tempo validator paused 36 s caught up with none. The
+Rust logs held no "no consensus updates" and no WARN or ERROR. It is not
+one 3 h run: boxes live 2 h and the box quota prevented chaining.
+
 What the run found outside the consensus code. A tempo validator paused
 for 36 s stopped importing (no consensus updates, 25 minutes, until it was
 restarted) while still answering RPC. check.sh looked up tl digests on the
