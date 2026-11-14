@@ -1,7 +1,7 @@
 // A voting Simplex validator over src-tl/net: joins a Tempo validator set
 // under one committee member's keys and votes with its BLS share.
 //
-//   sx_validator PORT SK SHARE GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS [DROP1 [DROP1K]]]]]]]]
+//   sx_validator PORT SK SHARE GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS [DROP1 [DROP1K [ALONE_MS]]]]]]]]]
 //
 // PORT is the member's registered consensus address (the others dial it),
 // SK its ed25519 secret (hex), SHARE its signing.share file ("0x" index
@@ -89,9 +89,16 @@
 // <hex>") and each channel-5 message ("K <epoch> <sender key> <hex>"): the
 // inputs drivers/epoch_dkg.tl replays.
 //
+// Removed by a reshare (no player of the epoch it entered after being
+// one), it keeps following; once it has no peer, or no finalization fed,
+// for ALONE_MS (default 20000) ms, the node writes its committed state to
+// JOURNAL.snap (node_stop: node/snap.tl's format, which the RPC follower
+// resumes from) and it exits 3.
+//
 // Prints "V <kind> <view>" per own vote sent and a stats line on stderr
-// every 10 s; exits 0 after SECONDS (default 60) when at least one view was
-// finalized with our finalize vote in it.
+// every 10 s; after SECONDS (default 60) the node writes JOURNAL.snap too,
+// and it exits 0 when at least one view was finalized with our finalize
+// vote in it.
 
 var vd_hexd: [u8; 16] = "0123456789abcdef";
 var vd_m_stat: [u8; 16] = "sx_validator:";
@@ -124,7 +131,7 @@ var vd_ident: u64;
 var vd_faulty: [u64; 16];
 var vd_epoch: u64;
 
-var vd_m_use: [u8; 128] = "usage: sx_validator PORT SK SHARE|- GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS [DROP1 [DROP1K]]]]]]]]";
+var vd_m_use: [u8; 144] = "usage: sx_validator PORT SK SHARE|- GENESIS [SECONDS [JOURNAL [TMO_MS [VERBOSE [DROP3 [FETCH_MS [DROP1 [DROP1K [ALONE_MS]]]]]]]]]";
 var vd_m_fetch: [u8; 64] = " fetch req/resp/err/tmo/bad/got/late/wantv ";
 var vd_m_serve: [u8; 32] = " serve in/ok/err ";
 var vd_m_sr: [u8; 64] = " sxres req/resp/err/tmo/bad/got/unres/fed/want ";
@@ -185,8 +192,12 @@ var vd_in_dig: u64;
 // we were a player of an epoch entered (a later one without us: removed)
 var vd_was_player: u64;
 // removed (vd_gone): no connected peer, or no finalization fed, for
-// VD_ALONE_MS: exit 3, and the launcher follows from an RPC instead
-const VD_ALONE_MS = 20000;
+// vd_alone_ms (ALONE_MS, default 20000): the node writes JOURNAL.snap
+// (node_stop), then exit 3, and the launcher follows from an RPC from
+// that snapshot instead
+var vd_alone_ms: u64;
+var vd_spath: u64;           // JOURNAL.snap (0: no journal)
+var vd_t_snap: [u8; 8] = "snap";
 var vd_gone: u64;
 var vd_alone_t: u64;
 var vd_alone_p: u64;
@@ -1968,9 +1979,10 @@ fn vd_dial_tick(now: u64) -> u64 {
 }
 
 // A removed validator (vd_gone) with no connected peer, or no
-// finalization or catch-up block fed, for VD_ALONE_MS: exits 3, so the
+// finalization or catch-up block fed, for vd_alone_ms: the node writes
+// its committed state to JOURNAL.snap (node_stop), then exits 3, so the
 // launcher (scripts/node-devnet/tl-validator-full.sh) follows the chain
-// from an RPC rather than stalling here.
+// from an RPC, resuming from that snapshot, rather than stalling here.
 fn vd_alone_tick(now: u64) -> u64 {
     if vd_gone == 0 {
         return 0;
@@ -1981,15 +1993,16 @@ fn vd_alone_tick(now: u64) -> u64 {
         vd_alone_p = p;
         return 0;
     }
-    if now < vd_alone_t + VD_ALONE_MS {
+    if now < vd_alone_t + vd_alone_ms {
         return 0;
     }
     na_eputs(bufaddr(vd_m_alone));
-    na_enum(VD_ALONE_MS);
+    na_enum(vd_alone_ms);
     na_eputs(bufaddr(vd_m_alone2));
     na_eput(10);
     na_eflush();
     vd_stats();
+    node_stop(vd_spath);
     flush();
     exit(3);
     return 0;
@@ -2160,6 +2173,10 @@ fn main() -> u64 {
     if argc() > 12 {
         vd_drop1k = na_num(12);
     }
+    vd_alone_ms = 20000;
+    if argc() > 13 {
+        vd_alone_ms = na_num(13);
+    }
     // genesis: epoch 0's outcome (polynomial and players) and the epoch length
     vd_cur = arena_alloc(VD_OCAP);
     vd_nxt = arena_alloc(VD_OCAP);
@@ -2317,6 +2334,8 @@ fn main() -> u64 {
         store8(vd_epath + ep_strlen(vd_epath) - 1, 0);
         vd_dpath = ep_path(jpath, bufaddr(vd_t_dkg), 0);
         store8(vd_dpath + ep_strlen(vd_dpath) - 1, 0);
+        vd_spath = ep_path(jpath, bufaddr(vd_t_snap), 0);
+        store8(vd_spath + ep_strlen(vd_spath) - 1, 0);
         vd_dbuf = arena_alloc(VD_DCAP);
         // the node keeps the dealer logs from the epoch we resume in
         if ep_load(vd_epath) == 1 {
@@ -2479,6 +2498,7 @@ fn main() -> u64 {
         }
     }
     vd_stats();
+    node_stop(vd_spath);
     flush();
     if vd_fin_mine == 0 {
         return 1;

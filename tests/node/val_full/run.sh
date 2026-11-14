@@ -21,6 +21,10 @@
 #     byte for byte (propose_match=150); every fourth block is only held,
 #     never verified, and the next one is proposed on it (node_propose
 #     verifies the held parent first: propose_held_match=50).
+#  6. the snapshot the node writes as it stops (node_stop, JOURNAL.snap):
+#     the node input cut at block 150, then the full-state follower
+#     (drivers/node_follow.tl) loads it (root ok) and imports 151..200 all
+#     ok; epoch 0's identity (from the genesis outcome) is in it.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -57,4 +61,13 @@ if grep -q 'sx_validator: fail 60' "$OUT/e"; then echo "canary no genesis: caugh
 STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 "$OUT/voter" < "$OUT/in.txt" | grep '^voter ' | tee "$OUT/v"
 grep -q ' valid=350 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
+# 6: the snapshot after SECONDS (exit 3 on removal writes the same one)
+awk '/^B 151 /{exit} {print}' "$OUT/in.txt" > "$OUT/in150.txt"
+"$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/j" < "$OUT/in150.txt" > "$OUT/o" 2> "$OUT/e" || true
+grep '^snapshot ' "$OUT/o" || :
+STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
+{ echo "C 1337"; echo "E 302400"; echo "U $OUT/j.snap"; awk '/^B 151 /{p=1} p' "$OUT/in.txt"; } | "$OUT/nf" > "$OUT/f" 2>&1 || true
+grep '^snapshot_load' "$OUT/f" || :
+if grep -q '^snapshot_load 150 .* snapshot_root=ok' "$OUT/f" && grep -q '^summary blocks=50 first=151 last=200 .* all_ok=50 ' "$OUT/f" &&
+   [ "$(od -An -tu8 -j136 -N8 "$OUT/j.snap" | tr -d ' ')" = 1 ]; then echo "snapshot handoff: ok"; else echo "snapshot handoff: FAIL"; fail=1; fi
 if [ $fail = 0 ]; then echo "val_full: ok"; else echo "val_full: FAIL"; exit 1; fi

@@ -46,6 +46,14 @@
 //                   " n=<number>" when the tip reached it, " pending" when
 //                   blocks are missing (fetched, retried), " fail=<code>"
 //                   when a block did not import.
+//   node_stop       the committed state (the finalized tip's, every
+//                   candidate's overlay dropped) as a node/snap.tl snapshot
+//                   at path, with the network identities node/fin.tl
+//                   learned from the outcomes of genesis and every
+//                   committed boundary block, so the RPC follower
+//                   (scripts/mixnet/tl-follow.sh SNAP) resumes after the
+//                   tip instead of re-executing from genesis. Prints
+//                   "snapshot <number> ... root=".
 // A "node:" stats line goes to stderr at most every 10 s, on finalizations.
 
 var vg_lpk: [u8; 32];
@@ -212,6 +220,7 @@ fn node_start(gen: u64) -> u64 {
     let pb = arena_alloc(64);
     let pc = arena_alloc(1048576);
     pr_init();
+    nfin_init();
     // epoch boundaries write the committee (node_adapter.tl na_committee)
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
@@ -230,6 +239,7 @@ fn node_start(gen: u64) -> u64 {
             if inited == 0 {
                 imp_init(chain);
                 vt_init();
+                nfin_chain = chain;
                 inited = 1;
             }
             num = get_dec();
@@ -255,6 +265,10 @@ fn node_start(gen: u64) -> u64 {
                     vd_die(60);
                 }
                 vg_anchored = 1;
+                // epoch 0's identity, from the genesis outcome
+                if ep_hdr(raw, n) == 1 && ep_h_xn != 0 {
+                    nfin_learn(ep_h_x, ep_h_xn);
+                }
                 mem_copy(gen, vt_tip, 32);
                 vg_puts(bufaddr(vg_m_node));
                 vg_puts(bufaddr(vg_m_anc));
@@ -634,6 +648,8 @@ fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
     let h = ep_h_num;
     if h == ep_last(ep_of(h)) {
         vg_bd_keep(ep_of(h), d, ep_h_x, ep_h_xn);
+        // the next epoch's identity, for the snapshot (node_stop)
+        nfin_learn(ep_h_x, ep_h_xn);
         return 0;
     }
     vg_ep_init();
@@ -996,3 +1012,28 @@ fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certl
     return 0;
 }
 
+// --- snapshot (node/snap.tl) -------------------------------------------------
+
+fn node_stop(path: u64) -> u64 {
+    if path == 0 || vg_anchored == 0 || vt_have_tip == 0 {
+        return 0;
+    }
+    vt_rewind();
+    sn_init();
+    if fol_ts == 0 {
+        fol_ts = arena_alloc(16);
+    }
+    let n = 0;
+    while n < 4000 && load8(path + n) != 0 fuel 4096 {
+        store8(sn_path + n, load8(path + n));
+        store8(sn_tmp + n, load8(path + n));
+        n = n + 1;
+    }
+    store8(sn_path + n, 0);
+    store8(sn_tmp + n, '.');
+    store8(sn_tmp + n + 1, 't');
+    store8(sn_tmp + n + 2, 'm');
+    store8(sn_tmp + n + 3, 'p');
+    store8(sn_tmp + n + 4, 0);
+    return snap_write(ep_len);
+}

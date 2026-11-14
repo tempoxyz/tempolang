@@ -5,7 +5,8 @@
 # sources.sh STATE_FILES=full), joined by node/val_glue.tl. voter.tl's and
 # propose.tl's hooks are linked from staged copies renamed vt_node_* (the
 # glue's node_* wrap them with the fetching, broadcasting and printing the
-# validator needs).
+# validator needs). node/fin.tl, node/follow.tl and node/snap.tl give the
+# glue's node_stop the follower's snapshot format and network identities.
 # usage: scripts/node-devnet/build-validator.sh <tlc build0 reading stdin, e.g. seed/tlc> <out bin>   (from the repository root)
 # env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...)
 set -eu
@@ -35,7 +36,9 @@ done
 REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; s/\bnc_init\b/ncv_init/g; s/\bvc_init\b/vcv_init/g'
 # each file, a newline and the 0x1c separator that scopes priv items (scripts/test.sh)
 { for x in $HEAD $NODE; do cat "$x"; printf '\n\034'; done
-  for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl $S/node/val_glue.tl; do sed "$REN" "$x"; printf '\n\034'; done; } > "$SD2/all.tl"
+  for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$REN" "$x"; printf '\n\034'; done
+  for x in $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl; do cat "$x"; printf '\n\034'; done
+  sed "$REN" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 "$TLC" build0 < "$SD2/all.tl" > "$O.tmp"
 chmod +x "$O.tmp"; mv "$O.tmp" "$O"
