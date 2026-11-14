@@ -1566,6 +1566,30 @@ sorted by hash (instead of one insert per slot) was slower on the load
 so compaction still inserts. tests/store/canaries.sh carries a mutant
 that encodes a height before the hashes of the height below are written.
 
+Measured again after #228 (cache-line trie nodes, in-place splits, the
+faster snapshot load) on the next snapshot the API listed, mainnet
+48,901,292 (348,763 accounts, 9,824,587 slots, 8,896 codes; converted in
+71 s to a 734 MB follower snapshot), blocks 48,901,293..49,001,292
+(100,000 blocks, 44,436 transactions), on an AMD EPYC 4245P (6 cores,
+46 GB), tl pinned to one core with every state root, receipts root, bloom
+and gas checked (all_ok=100000 on every run): tl 8.35 s (11,968 blocks/s,
+1,053 Mgas/s; three runs 8.354-8.369 s); tempo v1.18.3 import 28.7 s, its
+Execution stage 10.0 s (no state roots) and MerkleExecute 3.77 s, so tl
+is 1.20x faster than tempo's root-free Execution stage, 1.65x faster than
+Execution plus MerkleExecute and 3.44x faster than its import.
+Interleaved on the same box and files, the follower from just before
+#228 replays the range in 8.62-8.66 s and main in 8.30-8.42 s (-3.5%),
+and the snapshot load drops from 8.6-8.8 s to 6.44-6.45 s. A profile of
+the whole run (load included) puts the load's compaction first (st_compact
+25% inclusive, with the page faults behind most of the kernel's 33%) and
+st_probe (12% self), then EVM execution (ev_run 13%), the batched trie
+flush (mm_fl_queue 18%, keccak256_many 10%) and the attestations' P-384
+(about 3%). bench-par.sh over the same range (TLSNAP, B, BLOCKS) is
+slower than one core: 7 chunks took 14.8 s after a 20.4 s prep, because
+every chunk loads a full-state snapshot of its own (6.4 s alone, longer
+with seven at once) before replaying about 14,000 blocks (about 1.2 s),
+so a later range gains from chunks only once that load is shared.
+
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
 Mgas, every state root matched): 1,009 frames, 999 of them on a copy
