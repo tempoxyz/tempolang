@@ -1174,6 +1174,33 @@ transactions root of each block's one system tx), so store/trie_iface.tl
 keeps the roots of the last four one-entry tries by their bytes: a
 receipts root of one receipt without logs repeats block after block
 (src-tl/tests/store_trie_memo.tl checks it against mpt_root).
+scripts/node-replay/bench-later.sh <tlc> [N] runs the comparison on a
+later stretch of mainnet, started from a snapshot instead of the genesis:
+tempo download fetches tempo's snapshot of mainnet at block B (the oldest
+the snapshot API lists; it keeps the last few, hours apart) and
+drivers/node_snapconv.tl turns the same state into the follower's
+snapshot of B (scripts/node-replay/state-lines.sh). tempo's snapshots
+use storage v2, which keeps only the hashed state (HashedAccounts and
+HashedStorages, keyed by keccak), so the converter takes the preimages
+from the changeset static files (every address and slot ever written,
+plain; a --with-state-history download has all of them) and checks the
+state root against B's header (tests/node/snapconv). Mainnet block
+48,847,743 (after T8, which activated at block 32,434,902): 348,677
+accounts, 9,781,840 slots and 8,879 codes; 149M changeset rows give
+12.5M preimages; the conversion takes 95-100 s and writes a 731 MB
+snapshot the follower loads in 16 s. Blocks 48,847,744..48,947,743
+(100,000 blocks, 58,795 transactions, about half the blocks with user
+transactions, 10.7 Ggas) on the same EPYC 4244P: tl 79.9 s on one core
+with every state root checked (1,251 blocks/s, 134 Mgas/s, the same in
+three runs on two fresh datadirs); tempo import into the snapshot's
+datadir 24.3-36.0 s (0.30-0.45x), of which its Execution stage (one
+thread, no state roots) is 13.2-13.6 s (0.17x: tempo executes this range
+6x faster than tl) and its one MerkleExecute state root for the range
+2.0-4.8 s. tempo v1.18.3 re-execute does not run from a snapshot datadir (it
+reads zero balances below the range and stops at the first block), so
+the later range has no re-execute number. Unlike the genesis range (one
+system transaction per block), the cost here is user transactions,
+which the follower executes several times slower than tempo.
 
 tlc build0 syms compiles the same program but prints one "<hex address>
 <name>" line per function (the addresses of the ELF of the same input), and
