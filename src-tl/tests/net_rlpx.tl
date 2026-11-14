@@ -5,6 +5,10 @@
 // between tl peers, frames both ways (sizes 0..1000, a tampered header and
 // body refused), ECIES round trip and tamper, then snappy, fork id and the
 // p2p / eth messages (net/snappy.tl, net/forkid.tl, net/devp2p.tl).
+// The ECDH ladder (crypto/secp256k1_ecdh.tl) matches the variable-time
+// u1 G + u2 R path on small, edge and 96 pseudo-random scalars, refuses
+// 0, n, 2^256 - 1 and points off the curve. 'net_rlpx bench' prints the
+// ms of 2000 ladder and 2000 reference multiplications.
 
 var tr_pass: u64;
 var tr_fail: u64;
@@ -460,12 +464,222 @@ fn tr_msgs() -> u64 {
     return 0;
 }
 
+// ---- the constant-time ladder (crypto/secp256k1_ecdh.tl) against the
+// variable-time u1 G + u2 R path ecies.tl used before ----
+
+fn tr_ref_mul(k: u64, p: u64, out: u64) -> u64 {
+    sk_init();
+    ct_ecdh_load_be(EC_Z, k);
+    if ct_sk_iszero(EC_Z) == 1 || ct_sk_lt(EC_Z, SK_N) == 0 {
+        return 0;
+    }
+    if p == 0 {
+        ct_sk_copy(EC_R, SK_GX);
+        ct_sk_copy(EC_S, SK_GY);
+    } else {
+        ct_ecdh_load_be(EC_R, p);
+        ct_ecdh_load_be(EC_S, p + 32);
+    }
+    ct_k6_from32(K6_RP, EC_R);
+    ct_k6_from32(K6_RP + 1, EC_S);
+    ct_k6_copy(K6_RP + 2, K6_ONE);
+    if k6_shamir(SK_ZERO, EC_Z) == 1 {
+        return 0;
+    }
+    let zi = K6_V + 4;
+    let zi2 = K6_V + 5;
+    let t = K6_V + 6;
+    k6_vinv(zi, K6_ACC + 2);
+    k6_vsqn(zi2, zi, 1);
+    k6_vmul(t, K6_ACC, zi2);
+    ct_k6_to32(EC_QX, t);
+    k6_vmul(zi2, zi2, zi);
+    k6_vmul(t, K6_ACC + 1, zi2);
+    ct_k6_to32(EC_QY, t);
+    ct_ecdh_store_be(EC_QX, out);
+    ct_ecdh_store_be(EC_QY, out + 32);
+    return 1;
+}
+
+var tr_lk: [u8; 64];
+var tr_lq: [u8; 64];
+var tr_la: [u8; 64];
+var tr_lb: [u8; 64];
+var tr_ln: [u8; 32];
+
+// n - d as 32 big-endian bytes into tr_lk (d < 256).
+fn tr_nminus(d: u64) -> u64 {
+    sk_init();
+    ct_ecdh_store_be(SK_N, bufaddr(tr_ln));
+    let i = 0;
+    while i < 32 fuel 32 {
+        tr_lk[i] = tr_ln[i];
+        i = i + 1;
+    }
+    tr_lk[31] = tr_lk[31] - d;
+    return 0;
+}
+
+fn tr_set_k(v: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        tr_lk[i] = 0;
+        i = i + 1;
+    }
+    tr_lk[31] = v & 255;
+    tr_lk[30] = (v >> 8) & 255;
+    return 0;
+}
+
+fn tr_same_mul(p: u64, id: u64) -> u64 {
+    let k = bufaddr(tr_lk);
+    let a = bufaddr(tr_la);
+    let b = bufaddr(tr_lb);
+    let ra = ecdh_mul(k, p, a);
+    let rb = tr_ref_mul(k, p, b);
+    tr_check(ra == rb && (ra == 0 || tr_eq(a, b, 64)), id);
+    return ra;
+}
+
+fn tr_ladder() -> u64 {
+    let k = bufaddr(tr_lk);
+    let q = bufaddr(tr_lq);
+    // small scalars, n - 1 and n - 2, on G
+    let v = 1;
+    while v < 9 fuel 8 {
+        tr_set_k(v);
+        tr_same_mul(0, 400 + v);
+        v = v + 1;
+    }
+    tr_nminus(1);
+    tr_same_mul(0, 410);
+    tr_nminus(2);
+    tr_same_mul(0, 411);
+    // (n - 1) G = -G
+    tr_nminus(1);
+    ecdh_mul(k, 0, bufaddr(tr_la));
+    tr_set_k(1);
+    ecdh_mul(k, 0, bufaddr(tr_lb));
+    tr_check(tr_eq(bufaddr(tr_la), bufaddr(tr_lb), 32) && tr_eq(bufaddr(tr_la) + 32, bufaddr(tr_lb) + 32, 32) == 0, 412);
+    // out of range: 0, n, n + 1 (as 2^256 - small), all ones
+    tr_set_k(0);
+    tr_check(ecdh_mul(k, 0, bufaddr(tr_la)) == 0, 413);
+    tr_nminus(0);
+    tr_check(ecdh_mul(k, 0, bufaddr(tr_la)) == 0, 414);
+    let i = 0;
+    while i < 32 fuel 32 {
+        tr_lk[i] = 255;
+        i = i + 1;
+    }
+    tr_check(ecdh_mul(k, 0, bufaddr(tr_la)) == 0, 415);
+    // pseudo-random scalars (keccak chain) on G and on a second point
+    tr_set_k(77);
+    ecdh_mul(k, 0, q);
+    let ok = 0;
+    let j = 0;
+    while j < 48 fuel 48 {
+        tr_lk[0] = j;
+        keccak256(k, 32, k);
+        ok = ok + tr_same_mul(0, 420);
+        ok = ok + tr_same_mul(q, 421);
+        j = j + 1;
+    }
+    tr_check(ok == 96, 422);
+    // 2^255 and 2^255 + 1 (one top bit set, the rest of the ladder zeros)
+    tr_set_k(0);
+    tr_lk[0] = 128;
+    tr_same_mul(q, 423);
+    tr_lk[31] = 1;
+    tr_same_mul(q, 424);
+    // a point off the curve and one with x >= p are refused
+    i = 0;
+    while i < 64 fuel 64 {
+        tr_la[i] = tr_lq[i];
+        i = i + 1;
+    }
+    tr_la[63] = tr_la[63] ^ 1;
+    tr_set_k(5);
+    tr_check(ecdh_mul(k, bufaddr(tr_la), bufaddr(tr_lb)) == 0, 425);
+    i = 0;
+    while i < 32 fuel 32 {
+        tr_la[i] = 255;
+        i = i + 1;
+    }
+    tr_check(ecdh_mul(k, bufaddr(tr_la), bufaddr(tr_lb)) == 0, 426);
+    // ECDH agrees both ways: a (b G) = b (a G)
+    let x1 = arena_alloc(64);
+    let x2 = arena_alloc(64);
+    let pa = arena_alloc(64);
+    let pb = arena_alloc(64);
+    let sa = arena_alloc(32);
+    let sb = arena_alloc(32);
+    tr_set_k(1234);
+    keccak256(k, 32, sa);
+    tr_set_k(4321);
+    keccak256(k, 32, sb);
+    ecdh_mul(sa, 0, pa);
+    ecdh_mul(sb, 0, pb);
+    tr_check(ei_ecdh(sa, pb, x1) == 1 && ei_ecdh(sb, pa, x2) == 1 && tr_eq(x1, x2, 32), 427);
+    // k6 slots 37..39 (secp256k1_jit.tl's p, n and argument words) are
+    // left alone: a cleared p sent the JIT's inversion in ecrecover into an
+    // endless loop
+    i = 0;
+    while i < 12 fuel 12 {
+        k6v[37 * 4 + i] = 0x5a5a0000 + i;
+        i = i + 1;
+    }
+    ecdh_mul(sa, pb, x1);
+    let kept = 1;
+    i = 0;
+    while i < 12 fuel 12 {
+        if k6v[37 * 4 + i] != 0x5a5a0000 + i {
+            kept = 0;
+        }
+        k6v[37 * 4 + i] = 0;
+        i = i + 1;
+    }
+    tr_check(kept, 428);
+    return 0;
+}
+
+// Ladder and reference multiplications per second (stderr-free: printed
+// only by "net_rlpx bench").
+fn tr_bench() -> u64 {
+    let k = bufaddr(tr_lk);
+    tr_set_k(99);
+    keccak256(k, 32, k);
+    let t0 = sk_now_ms();
+    let i = 0;
+    while i < 2000 fuel 2000 {
+        ecdh_mul(k, 0, bufaddr(tr_la));
+        i = i + 1;
+    }
+    let t1 = sk_now_ms();
+    i = 0;
+    while i < 2000 fuel 2000 {
+        tr_ref_mul(k, 0, bufaddr(tr_lb));
+        i = i + 1;
+    }
+    let t2 = sk_now_ms();
+    put_num(t1 - t0);
+    put(' ');
+    put_num(t2 - t1);
+    put(10);
+    return 0;
+}
+
 fn main() -> u64 {
     tr_fn = sys_read_file(bufaddr(tr_path), bufaddr(tr_file), 16384);
     if tr_fn == U64_ALL {
         exit(3);
     }
+    if argc() > 1 {
+        tr_bench();
+        flush();
+        return 0;
+    }
     tr_rlpx();
+    tr_ladder();
     tr_snappy();
     tr_forkid();
     tr_msgs();

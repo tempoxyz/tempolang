@@ -8,7 +8,9 @@
 // crypto/keccak_stream.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl
 // rlp.tl net/ecies.tl net/rlpx.tl.
 //
-// A connection is an arena block of RX_SIZE bytes (rx_new): the keys and
+// A connection is an arena block of RX_SIZE bytes (rx_new; a block whose
+// RX_ENC..RX_IMAC context pointers are kept reuses them when it derives
+// again, net/dpeers.tl's slots): the keys and
 // nonces at the RX_* offsets, the handshake packets, then the session: two
 // AES-256-CTR streams under aes-secret (egress, ingress, IV zero), AES-256
 // under mac-secret for the MAC updates and the two running keccak MACs.
@@ -58,9 +60,9 @@ const RX_ACK = 1544;     // ack packet
 const RX_PKT = 1024;
 const RX_SIZE = 2568;
 
-var rx_buf: [u8; 1024];
+var rx_pb: [u8; 1024];
 var rx_h: [u8; 128];
-var rx_d: [u8; 32];
+var rx_sd: [u8; 32];
 var rx_sig: [u8; 65];
 
 fn rx_cp(dst: u64, src: u64, n: u64) -> u64 {
@@ -94,15 +96,15 @@ fn rx_set_eph(c: u64, eph: u64, nonce: u64) -> u64 {
     return 0;
 }
 
-// rx_d = static-shared-secret ^ nonce (the 32 bytes the auth signature
+// rx_sd = static-shared-secret ^ nonce (the 32 bytes the auth signature
 // signs); 0 when the remote key is bad.
 fn rx_sigmsg(c: u64, nonce: u64) -> u64 {
-    if ei_ecdh(c + RX_PRIV, c + RX_RPUB, bufaddr(rx_d)) == 0 {
+    if ei_ecdh(c + RX_PRIV, c + RX_RPUB, bufaddr(rx_sd)) == 0 {
         return 0;
     }
     let i = 0;
     while i < 32 fuel 32 {
-        rx_d[i] = rx_d[i] ^ load8(nonce + i);
+        rx_sd[i] = rx_sd[i] ^ load8(nonce + i);
         i = i + 1;
     }
     return 1;
@@ -125,10 +127,10 @@ fn rx_auth(c: u64, rnd: u64, pad: u64) -> u64 {
     if rx_sigmsg(c, c + RX_NONCE) == 0 {
         return 0;
     }
-    if sign_hash(bufaddr(rx_d), c + RX_EPRIV, bufaddr(rx_sig)) != 0 {
+    if sign_hash(bufaddr(rx_sd), c + RX_EPRIV, bufaddr(rx_sig)) != 0 {
         return 0;
     }
-    let b = bufaddr(rx_buf);
+    let b = bufaddr(rx_pb);
     let p = b + 3;
     p = p + rlp_put_bytes(p, bufaddr(rx_sig), 65);
     p = p + rlp_put_bytes(p, c + RX_PUB, 64);
@@ -145,7 +147,7 @@ fn rx_auth(c: u64, rnd: u64, pad: u64) -> u64 {
 }
 
 fn rx_ack(c: u64, rnd: u64, pad: u64) -> u64 {
-    let b = bufaddr(rx_buf);
+    let b = bufaddr(rx_pb);
     let p = b + 3;
     p = p + rlp_put_bytes(p, c + RX_EPUB, 64);
     p = p + rlp_put_bytes(p, c + RX_NONCE, 32);
@@ -164,7 +166,7 @@ fn rx_ack(c: u64, rnd: u64, pad: u64) -> u64 {
     return n;
 }
 
-// Decrypt a handshake packet (size prefix and ECIES body) into rx_buf;
+// Decrypt a handshake packet (size prefix and ECIES body) into rx_pb;
 // returns the plaintext length or U64_ALL.
 fn rx_unwrap(c: u64, pkt: u64, n: u64) -> u64 {
     if n < 2 + EI_OVER || n > RX_PKT {
@@ -174,7 +176,7 @@ fn rx_unwrap(c: u64, pkt: u64, n: u64) -> u64 {
     if sz + 2 != n {
         return U64_ALL;
     }
-    return ei_decrypt(c + RX_PRIV, pkt + 2, sz, pkt, 2, bufaddr(rx_buf));
+    return ei_decrypt(c + RX_PRIV, pkt + 2, sz, pkt, 2, bufaddr(rx_pb));
 }
 
 fn rx_read_ack(c: u64, pkt: u64, n: u64) -> u64 {
@@ -184,7 +186,7 @@ fn rx_read_ack(c: u64, pkt: u64, n: u64) -> u64 {
     }
     rx_cp(c + RX_ACK, pkt, n);
     store64(c + RX_ACKN, n);
-    let b = bufaddr(rx_buf);
+    let b = bufaddr(rx_pb);
     if rlp_list(b, b + m) != 0 {
         return RX_E_RLP;
     }
@@ -210,7 +212,7 @@ fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
     }
     rx_cp(c + RX_AUTH, pkt, n);
     store64(c + RX_AUTHN, n);
-    let b = bufaddr(rx_buf);
+    let b = bufaddr(rx_pb);
     if rlp_list(b, b + m) != 0 {
         return RX_E_RLP;
     }
@@ -236,7 +238,7 @@ fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
     // recover the initiator's ephemeral key from the signature
     let i = 0;
     while i < 32 fuel 32 {
-        ec_in[i] = rx_d[i];
+        ec_in[i] = rx_sd[i];
         i = i + 1;
     }
     i = 0;
@@ -261,17 +263,30 @@ fn rx_kh(n: u64, dst: u64) -> u64 {
     return 0;
 }
 
-// A MAC state: keccak.init((mac-secret ^ nonce) || pkt).
-fn rx_macinit(c: u64, nonce: u64, pkt: u64, n: u64) -> u64 {
-    let k = kx_new();
+// A MAC state: keccak.init((mac-secret ^ nonce) || pkt), in the state at
+// k (0: a new one).
+fn rx_macinit(c: u64, k: u64, nonce: u64, pkt: u64, n: u64) -> u64 {
+    if k == 0 {
+        k = kx_new();
+    } else {
+        kx_init(k);
+    }
     let i = 0;
     while i < 32 fuel 32 {
-        rx_d[i] = load8(c + RX_MACS + i) ^ load8(nonce + i);
+        rx_sd[i] = load8(c + RX_MACS + i) ^ load8(nonce + i);
         i = i + 1;
     }
-    kx_update(k, bufaddr(rx_d), 32);
+    kx_update(k, bufaddr(rx_sd), 32);
     kx_update(k, pkt, n);
     return k;
+}
+
+// An AES-256 context under key (IV zero) in x, or a new one when x is 0.
+fn rx_ax(x: u64, key: u64) -> u64 {
+    if x == 0 {
+        return ax_new(key, 32, 0);
+    }
+    return ax_init(x, key, 32, 0);
 }
 
 fn rx_derive(c: u64) -> u64 {
@@ -293,11 +308,11 @@ fn rx_derive(c: u64) -> u64 {
     rx_kh(64, c + RX_AESS);        // aes-secret
     rx_cp(h + 32, c + RX_AESS, 32);
     rx_kh(64, c + RX_MACS);        // mac-secret
-    store64(c + RX_ENC, ax_new(c + RX_AESS, 32, 0));
-    store64(c + RX_DEC, ax_new(c + RX_AESS, 32, 0));
-    store64(c + RX_MACC, ax_new(c + RX_MACS, 32, 0));
-    let a = rx_macinit(c, rn, c + RX_AUTH, load64(c + RX_AUTHN));
-    let k = rx_macinit(c, inn, c + RX_ACK, load64(c + RX_ACKN));
+    store64(c + RX_ENC, rx_ax(load64(c + RX_ENC), c + RX_AESS));
+    store64(c + RX_DEC, rx_ax(load64(c + RX_DEC), c + RX_AESS));
+    store64(c + RX_MACC, rx_ax(load64(c + RX_MACC), c + RX_MACS));
+    let a = rx_macinit(c, load64(c + RX_EMAC), rn, c + RX_AUTH, load64(c + RX_AUTHN));
+    let k = rx_macinit(c, load64(c + RX_IMAC), inn, c + RX_ACK, load64(c + RX_ACKN));
     if load64(c + RX_INIT) == 1 {
         store64(c + RX_EMAC, a);
         store64(c + RX_IMAC, k);
