@@ -25,6 +25,7 @@ const MM_POOL = 8589934592;
 var mm_pool: u64;
 var mm_pp: u64;
 var mm_root_node: u64;
+var mm_hw: u64;        // the highest pool address ever allocated (zero above)
 
 fn mm_alloc(n: u64) -> u64 {
     let p = mm_pp;
@@ -33,6 +34,9 @@ fn mm_alloc(n: u64) -> u64 {
         exit(80);
     }
     mm_pp = mm_pp + n8;
+    if mm_pp > mm_hw {
+        mm_hw = mm_pp;
+    }
     return p;
 }
 
@@ -40,6 +44,8 @@ fn mm_alloc(n: u64) -> u64 {
 fn mm_init() -> u64 {
     if mm_pool == 0 {
         mm_pool = mmap(MM_POOL);
+        // huge pages where the kernel has them (MADV_HUGEPAGE)
+        syscall6(28, mm_pool, MM_POOL, 14, 0, 0, 0);
     }
     mm_pp = mm_pool;
     mm_root_node = 0;
@@ -66,11 +72,19 @@ fn mm_set(n: u64, i: u64, v: u64) -> u64 {
 }
 
 fn mm_node(t: u64) -> u64 {
+    // words 0..23 (the reference bytes are written before they are read);
+    // the pool past its high-water mark is still zero from mmap
+    let fresh = 0;
+    if mm_pp >= mm_hw {
+        fresh = 1;
+    }
     let n = mm_alloc(256);
-    let i = 0;
-    while i < 32 fuel 32 {
-        mm_set(n, i, 0);
-        i = i + 1;
+    if fresh == 0 {
+        let i = 1;
+        while i < 24 fuel 24 {
+            mm_set(n, i, 0);
+            i = i + 1;
+        }
     }
     mm_set(n, 0, t);
     mm_set(n, 22, 1);
@@ -154,26 +168,37 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
         mm_set(n, 5, mm_ins(mm_w(n, 5), k, kl, d + c, v, vl));
         return n;
     }
-    // split at c into a branch
+    // split at c into a branch. Path bytes are never written after they
+    // are made, so the old node keeps its own path's tail (p + c + 1) and
+    // its value, and a new extension takes the head (p, c), with nothing
+    // allocated or copied for either.
     let b = mm_node(MM_BRANCH);
     if t == MM_LEAF {
         if pl == c {
             mm_set(b, 3, mm_w(n, 3));
             mm_set(b, 4, mm_w(n, 4));
         } else {
-            mm_set(b, 6 + load8(p + c), mm_leaf(16, p + c + 1, pl - c - 1, mm_w(n, 3), mm_w(n, 4)));
+            mm_set(n, 1, pl - c - 1);
+            mm_set(n, 2, p + c + 1);
+            mm_set(b, 6 + load8(p + c), n);
         }
     } else {
         // extension: pl > c
         if pl - c == 1 {
             mm_set(b, 6 + load8(p + c), mm_w(n, 5));
         } else {
-            mm_set(b, 6 + load8(p + c), mm_ext(16, p + c + 1, pl - c - 1, mm_w(n, 5)));
+            mm_set(n, 1, pl - c - 1);
+            mm_set(n, 2, p + c + 1);
+            mm_set(b, 6 + load8(p + c), n);
         }
     }
     b = mm_ins(b, k, kl, d + c, v, vl);
     if c > 0 {
-        return mm_ext(16, p, c, b);
+        let e = mm_node(MM_EXT);
+        mm_set(e, 1, c);
+        mm_set(e, 2, p);
+        mm_set(e, 5, b);
+        return e;
     }
     return b;
 }
@@ -269,7 +294,7 @@ fn mm_del(n: u64, k: u64, kl: u64, d: u64) -> u64 {
 // RLP string of the hex-prefix encoding of nibbles a[0..n).
 fn mm_hp(out: u64, a: u64, n: u64, leaf: u64) -> u64 {
     let save = mpt_sp;
-    let hp = mpt_alloc(n / 2 + 2);
+    let hp = mpt_alloc(n / 2 + 10);
     let flag = 0;
     if leaf == 1 {
         flag = 2;
@@ -282,7 +307,17 @@ fn mm_hp(out: u64, a: u64, n: u64, leaf: u64) -> u64 {
     } else {
         store8(hp, flag << 4);
     }
-    while i < n fuel 1099511627776 {
+    // eight nibbles (one per byte) to four bytes at a time
+    while i + 8 <= n fuel 1099511627776 {
+        let x = load64(a + i);
+        x = ((x << 4) | (x >> 8)) & 0x00ff00ff00ff00ff;
+        x = (x | (x >> 8)) & 0x0000ffff0000ffff;
+        x = (x | (x >> 16)) & 0xffffffff;
+        store64(hp + o, x);
+        o = o + 4;
+        i = i + 8;
+    }
+    while i < n fuel 8 {
         store8(hp + o, (load8(a + i) << 4) | load8(a + i + 1));
         o = o + 1;
         i = i + 2;

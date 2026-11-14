@@ -197,6 +197,12 @@ fn st_init() -> u64 {
     st_scap = st_pow2(2 * st_cfg_slots);
     st_stab = mmap(8 * st_scap);
     st_sslab = mmap(ST_S_SIZE * st_cfg_slots + 8);
+    // the hash tables are probed at random: huge pages where the kernel
+    // has them (madvise MADV_HUGEPAGE; ignored without)
+    syscall6(28, st_atab, 8 * st_acap, 14, 0, 0, 0);
+    syscall6(28, st_aslab, ST_A_SIZE * st_cfg_acc + 8, 14, 0, 0, 0);
+    syscall6(28, st_stab, 8 * st_scap, 14, 0, 0, 0);
+    syscall6(28, st_sslab, ST_S_SIZE * st_cfg_slots + 8, 14, 0, 0, 0);
     st_ccap = st_pow2(2 * st_cfg_codes);
     st_ctab = mmap(8 * st_ccap);
     st_cslab = mmap(ST_C_SIZE * st_cfg_codes + 8);
@@ -854,15 +860,24 @@ fn state_abort() -> u64 {
 // --- incremental root (memory mode) -----------------------------------------
 
 // 32 bytes at p as 64 nibbles at st_nib.
+// Four bytes at a time: each byte spread to a 16-bit lane, then its high
+// nibble into the lane's low byte and its low nibble into the high byte.
 fn st_nibbles(p: u64) -> u64 {
     let i = 0;
-    while i < 32 fuel 32 {
-        let b = load8(p + i);
-        store8(st_nib + 2 * i, b >> 4);
-        store8(st_nib + 2 * i + 1, b & 15);
-        i = i + 1;
+    while i < 32 fuel 4 {
+        let w = load64(p + i);
+        st_nib4(st_nib + 2 * i, w & 0xffffffff);
+        st_nib4(st_nib + 2 * i + 8, w >> 32);
+        i = i + 8;
     }
     return st_nib;
+}
+
+fn st_nib4(out: u64, x: u64) -> u64 {
+    x = (x | (x << 16)) & 0x0000ffff0000ffff;
+    x = (x | (x << 8)) & 0x00ff00ff00ff00ff;
+    store64(out, ((x >> 4) & 0x000f000f000f000f) | ((x & 0x000f000f000f000f) << 8));
+    return 0;
 }
 
 // Slot record s into its account's storage trie (zero deletes).
@@ -955,6 +970,9 @@ fn st_compact() -> u64 {
     st_atrie = 0;
     st_dan = 0;
     st_dsn = 0;
+    // every storage trie first, then all of their dirty nodes hashed as
+    // one flush (8 at a time across tries), then the accounts
+    mm_flush_begin();
     let i = 0;
     while i < st_an fuel 1099511627776 {
         let a = st_aslab + ST_A_SIZE * i;
@@ -968,6 +986,15 @@ fn st_compact() -> u64 {
             }
             s = load64(s + ST_S_NEXT);
         }
+        if load64(a + ST_A_EXISTS) == 1 {
+            mm_flush_add(load64(a + ST_A_SNODE));
+        }
+        i = i + 1;
+    }
+    mm_flush_run();
+    i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
         if load64(a + ST_A_EXISTS) == 1 {
             st_put_acct(a);
         }
