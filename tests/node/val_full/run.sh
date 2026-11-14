@@ -21,7 +21,10 @@
 #     blocks: every block valid, and node_propose builds the empty blocks
 #     byte for byte (propose_match=150); every fourth block is only held,
 #     never verified, and the next one is proposed on it (node_propose
-#     verifies the held parent first: propose_held_match=50).
+#     verifies the held parent first: propose_held_match=50); every
+#     eighth is certified while only held (node_certify verifies it, as a
+#     validator restarted after its journaled notarize vote must:
+#     certify_held=25 of 25, 48 of 48 in the t15 run).
 #     Then the same driver over tests/node/devnet's t15 run (380 blocks,
 #     290 with transactions): node_propose builds every block from its
 #     transactions in the mempool, fed with a struck signature mutant, a
@@ -72,9 +75,9 @@ run "$OUT/nogen.txt"
 if grep -q 'sx_validator: fail 60' "$OUT/e"; then echo "canary no genesis: caught"; else echo "canary no genesis: NOT caught"; fail=1; fi
 STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 "$OUT/voter" < "$OUT/in.txt" | grep '^voter ' | tee "$OUT/v"
-grep -q ' valid=350 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
+grep -q ' valid=350 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50 .* certify_held_tried=25 certify_held=25$' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=241 .* mp_inc=215 mp_bad=216 mp_seen=241 .* build_empty=0' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
+grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=241 .* mp_inc=215 mp_bad=216 mp_seen=241 .* build_empty=0 certify_held_tried=48 certify_held=48$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
 # 6: the snapshot after SECONDS (exit 3 on removal writes the same one)
 awk '/^B 151 /{exit} {print}' "$OUT/in.txt" > "$OUT/in150.txt"
 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/j" < "$OUT/in150.txt" > "$OUT/o" 2> "$OUT/e" || true
