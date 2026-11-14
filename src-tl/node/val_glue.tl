@@ -269,6 +269,7 @@ fn node_start(gen: u64) -> u64 {
                     break;
                 }
                 vg_caught = vg_caught + 1;
+                vg_input_boundary(raw, n);
             }
         } else {
             skip_line();
@@ -642,6 +643,29 @@ fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
     if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_h_x, vd_mypk, 32) == 1 {
         vg_mylog_fin = dk_epoch + 1;
     }
+    return 0;
+}
+
+// A peer's ingress address from the validator config at the committed
+// state ((ip << 16) | port, U64_ALL when unknown).
+fn node_peer_addr(key: u64) -> u64 {
+    return vc_ingress(key);
+}
+
+// A block of the node input (final): the last epoch boundary, where a
+// validator without a share starts (the driver's vd_in_*).
+fn vg_input_boundary(b: u64, n: u64) -> u64 {
+    if ep_len == 0 || vd_in_x == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 || ep_h_xn > VD_OCAP {
+        return 0;
+    }
+    let h = ep_h_num;
+    if h != ep_last(ep_of(h)) {
+        return 0;
+    }
+    ep_cpy(vd_in_x, ep_h_x, ep_h_xn);
+    vd_in_n = ep_h_xn;
+    vd_in_ep = ep_of(h) + 1;
+    mem_copy(vd_in_dig, bh, 32);
     return 0;
 }
 

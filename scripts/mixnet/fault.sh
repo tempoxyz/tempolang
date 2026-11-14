@@ -97,13 +97,36 @@ drop_to() {
 }
 pids_of() { if reg_managed "$1"; then reg_pids "$1"; else reg_ext_pids "$1"; fi; }
 
+# estab_proc <pid>...: "S <local> <peer> pid=<pid>" for each established
+# IPv4 TCP connection of the pids, from /proc (as ss -tnp would, where ss
+# is missing)
+estab_proc() {
+  local x f i
+  { for x in "$@"; do
+      for f in /proc/"$x"/fd/*; do
+        i=$(readlink "$f" 2> /dev/null) || continue
+        case $i in "socket:["*) echo "I ${i//[!0-9]/} $x" ;; esac
+      done
+    done
+    cat /proc/net/tcp; } | awk '
+    function hx(h,   v, k, c) { v = 0; for (k = 1; k <= length(h); k++) { c = index("0123456789ABCDEF", toupper(substr(h, k, 1))) - 1; v = v * 16 + c }; return v }
+    function ad(a,   ip, pt) { split(a, ip, ":"); pt = hx(ip[2]); a = ip[1]
+      return hx(substr(a, 7, 2)) "." hx(substr(a, 5, 2)) "." hx(substr(a, 3, 2)) "." hx(substr(a, 1, 2)) ":" pt }
+    $1 == "I" { own[$2] = $3; next }
+    $4 == "01" && ($10 in own) { print "S", ad($2), ad($3), "pid=" own[$10] }'
+}
+
 # DROP both directions of every established TCP connection between a
 # process of group A and one of group B (A and B: names, space separated)
 cut_existing() {
   local a="$1" b="$2" n x l r
   { for n in $a; do for x in $(pids_of "$n"); do echo "P $x A"; done; done
     for n in $b; do for x in $(pids_of "$n"); do echo "P $x B"; done; done
-    ss -Htnp state established 2> /dev/null | awk '{ print "S", $3, $4, $0 }'
+    if command -v ss > /dev/null; then
+      ss -Htnp state established 2> /dev/null | awk '{ print "S", $3, $4, $0 }'
+    else
+      estab_proc $(for n in $a $b; do pids_of "$n"; done)
+    fi
   } | awk '
     $1 == "P" { g[$2] = $3; next }
     { loc = $2; peer = $3; own = ""
@@ -266,6 +289,25 @@ status() {
   done
 }
 
+# listens <port> <pid>...: one of the pids has a TCP socket listening on
+# port (from /proc: ss is not on every host)
+listens() {
+  local q=$1 x f; shift
+  local ino
+  ino=$(awk -v q="$(printf '%04X' "$q")" '$4 == "0A" { split($2, a, ":"); if (a[2] == q) print $10 }' /proc/net/tcp /proc/net/tcp6 2> /dev/null)
+  [ -n "$ino" ] || return 1
+  for x in "$@"; do
+    for f in /proc/"$x"/fd/*; do
+      case $(readlink "$f" 2> /dev/null) in "socket:["*"]")
+        f=$(readlink "$f"); f=${f//[!0-9]/}
+        printf '%s
+' $ino | grep -qxF "$f" && return 0;;
+      esac
+    done
+  done
+  return 1
+}
+
 # after a start: the new pid stays up for 3 s, the old one is gone, and
 # its first p2p port (if any) is listened on by one of its processes
 verify_up() {
@@ -277,7 +319,7 @@ verify_up() {
   q=$(reg_ports "$n"); q=${q%% *}
   [ -n "$q" ] || return 0
   for ((i = 0; i < 20; i++)); do
-    ss -Hltnp "sport = :$q" 2> /dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | grep -qxF -f <(reg_pids "$n") && return 0
+    listens "$q" $(reg_pids "$n") && return 0
     sleep 1
   done
   echo "fault.sh: $n is up but nothing of it listens on port $q after 23 s" >&2

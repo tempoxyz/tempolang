@@ -14,11 +14,10 @@
 #          validator's RPC, then over the consensus resolver), or with
 #          TL_VAL=stub scripts/mixnet/tl-validator.sh (votes on headers only);
 #          follower: scripts/mixnet/tl-follow.sh (full state from genesis,
-#          every state root checked)
-#   tlfull validator only: scripts/node-devnet/tl-validator-full.sh (the
-#          full-state validator: executes, proposes; needs a tempo
-#          validator in an earlier slot for its catch-up RPC; TL_VERBOSE
-#          its VERBOSE, default 2)
+#          every state root checked; reads the first tempo validator RPC
+#          that answers, resumes from its snapshot DATA/fN-tl.snap)
+#   tlfull validator only: the full-state validator whatever TL_VAL says,
+#          with TL_VERBOSE its VERBOSE (default 2: epoch and DKG lines)
 #   zempo  scripts/mixnet/zempo-node.sh validator|follower (ZEMPO_BIN,
 #          ZEMPO_DEV_BIN)
 # Ports: a slot's own (p consensus, p+1 execution p2p, p+2 metrics, p+3
@@ -90,7 +89,7 @@ for k in $FOLS; do
  --trusted-peers $PEERS --http --http.addr 127.0.0.1 --http.port $((b + 5)) --http.api eth,net,web3,debug,consensus --tempo.bootnodes-endpoint none"
     "$N" add "$nm" tempo follower "http://127.0.0.1:$((b + 5))" "$((b + 1)),$((b + 4))" - "$cmd" > /dev/null;;
   tl)
-    "$N" add "$nm" tl-follow follower - - - "exec nice sh $D/tl-follow.sh $G $RPC0 0" > /dev/null;;
+    "$N" add "$nm" tl-follow follower - - - "exec env SNAP=$W/$nm.snap nice sh $D/tl-follow.sh $G $RPCS 0" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo-follow follower - - - "exec sh $D/zempo-node.sh follower - $W/$nm - $G $RPC0" > /dev/null
     echo "$W/$nm/status.json" > "$MIXNET/run/$nm/status";;

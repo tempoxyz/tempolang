@@ -11,9 +11,12 @@
 #     executed and committed over it) with SECONDS=0 on an unregistered
 #     port: must print "node: caught up to 200 <block 200's hash>"
 #     (every block's state root matched).
-#  3. canaries: one genesis alloc storage value changed must stop the
+#  3. a key that is no genesis player: with share "-" it catches up and
+#     prints "sx_validator: no share; following from epoch 0"; with a
+#     share file it fails 4.
+#  4. canaries: one genesis alloc storage value changed must stop the
 #     catch-up at block 1; no block 0 must exit 1 (fail 60).
-#  4. the voter hook driver (drivers/node_voter.tl, same hooks) over the same
+#  5. the voter hook driver (drivers/node_voter.tl, same hooks) over the same
 #     blocks: every block valid, and node_propose builds the empty blocks
 #     byte for byte (propose_match=150); every fourth block is only held,
 #     never verified, and the next one is proposed on it (node_propose
@@ -38,6 +41,13 @@ run "$OUT/in.txt"
 H=$(awk '$1 == "B" && $2 == 200 {print substr($3, 3)}' "$OUT/in.txt")
 grep '^node:' "$OUT/o"
 if grep -q "^node: caught up to 200 $H\$" "$OUT/o"; then echo "catch-up: ok"; else echo "catch-up: FAIL"; fail=1; fi
+# a key that is no genesis player: without a share ("-") it catches up and
+# follows as an observer (it joins through a reshare); with one it fails 4
+NK=1111111111111111111111111111111111111111111111111111111111111111
+"$OUT/val" $PORT $NK - "$OUT/genesis.json" 0 < "$OUT/in.txt" > "$OUT/o" 2> "$OUT/e" || true
+if grep -q '^sx_validator: no share; following from epoch 0$' "$OUT/e" && grep -q "^node: caught up to 200 $H\$" "$OUT/o"; then echo "observer: ok"; else echo "observer: FAIL"; fail=1; fi
+"$OUT/val" $PORT $NK $D/signing.share "$OUT/genesis.json" 0 < "$OUT/in.txt" > "$OUT/o" 2> "$OUT/e" || true
+if grep -q 'sx_validator: fail 4$' "$OUT/e"; then echo "share of a non-player: caught"; else echo "share of a non-player: NOT caught"; fail=1; fi
 awk '/^S /&&!d{$4="00000000000000000000000000000000000000000000000000000000000000ff"; d=1} {print}' "$OUT/in.txt" > "$OUT/alloc.txt"
 run "$OUT/alloc.txt"
 if grep -q '^node: catch-up failed at 1 ' "$OUT/o" && grep -q '^node: caught up to 0 ' "$OUT/o"; then echo "canary alloc: caught"; else echo "canary alloc: NOT caught"; fail=1; fi

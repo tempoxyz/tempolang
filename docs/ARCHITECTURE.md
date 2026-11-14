@@ -739,8 +739,6 @@ validators voted, and it stalled when one of them stopped. Known gaps:
   leads are nullified and its dealings are never selected; the full-state
   validator proposes, carries its dealer log and writes the boundary
   outcome.
-- The tl follower rebuilds its state from genesis on every restart, and
-  reads one RPC: it starts over whenever that node is down.
 
 A reshare that changes the players: on a 5-slot devnet (3 tempo, the
 full-state tl validator, zempo; epoch length 50) with a tempo follower and
@@ -771,6 +769,29 @@ killed tl validator takes longer than 23 s to listen again (it refetches
 the blocks finalized while it was down before it starts). A deactivated
 tempo validator stops following the chain some time after it leaves the
 committee.
+
+The tl validator itself joining and leaving through reshares: started
+with a key that is no genesis player and no share (share argument "-";
+`tl-validator-full.sh` passes it when the slot has no signing.share and
+takes a plain 0x-hex signing.key), it enters the epoch of the node
+input's last boundary block as an observer, and, while it is no player
+of the epoch, dials the peers itself at their ingress addresses in
+Validator Config V2 (tempo's peer manager tracks the epoch's players as
+primary peers, which every node dials, and the next players and other
+active validators as secondary peers, which are accepted but not
+dialed). On a 7-slot devnet (5 tempo validators, 2 genesis slots
+offline, epoch length 120) `tempo consensus add-validator` registered
+a fresh key at block 167; the tl validator (started at block 467) walked
+from epoch 3 to 4, received and acked 5 dealings of epoch 4's round,
+took its share at the boundary (block 599) and voted and proposed from
+epoch 5 (8 players, 6 live: a quorum only with it). Stopped for 26 s,
+the chain stalled at block 639 and resumed when it restarted; it dealt
+in epochs 5 and 6, and its 233 finalized digests (blocks 481 to 713)
+matched tempo's. `deactivate-validator` at block 717 dropped it from
+the next players of epoch 6, which it still voted on (120 of 120
+finalized with its vote); at epoch 7, neither a player nor a next
+player, it printed "not a player or next player of epoch 7; removed,
+exiting" and exited 0, and the 5 tempo validators kept finalizing.
 
 ## Zone SPF
 
