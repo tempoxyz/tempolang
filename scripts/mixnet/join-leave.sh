@@ -11,7 +11,7 @@
 #      follower ("tl-validator-full: removed; following") and its blk lines
 #   4. a fresh plain signing key, add-validator at 127.0.0.1:JOIN_PORT, and a
 #      registry node JOIN running tl-validator-full.sh with no share; waits
-#      for its "E <epoch> <digest> share" line, then for VOTES finalized
+#      for its "E <epoch> <digest> share <index>" line, then for VOTES finalized
 #      digests (F lines) after it and a "dealt in epoch" line
 #   5. stops load and soak (soak heals, waits for convergence, reports),
 #      then one check round and check.sh --summary
@@ -21,6 +21,7 @@
 # usage: scripts/mixnet/join-leave.sh <leave node> [join port]
 # env: MIXNET (~/mixnet/net), TEMPO_BIN (~/devnet/bin/tempo), RATE (10),
 #      SOAK_SEED (none: no faults), MAXD (1), SOAK_INTERVAL (60),
+#      SOAK_NODES (the soak's fault targets, comma-separated; default all),
 #      JOIN (v<n>-tljoin), JOIN_ACCOUNT (8: the new validator's address),
 #      TL_VAL_BIN (a prebuilt full-state validator), VOTES (50),
 #      STEP_TMO (seconds per step, default 1800), MNEMONIC
@@ -79,13 +80,16 @@ log "start leave=$LEAVE rpcs=$RPCS rate=$RATE soak_seed=${SOAK_SEED:-none}"
 FIRST=1 RATE=$RATE sh "$R/scripts/node-devnet/load.sh" "$RPCS" 0 > "$W/load.out" 2>&1 &
 LPID=$!
 if [ -n "${SOAK_SEED:-}" ]; then
-  bash "$D/soak.sh" --seed "$SOAK_SEED" --hours 100 --max-down "$MAXD" --interval "${SOAK_INTERVAL:-60}" > "$W/soak.out" 2>&1 &
+  bash "$D/soak.sh" --seed "$SOAK_SEED" --hours 100 --max-down "$MAXD" --interval "${SOAK_INTERVAL:-60}" ${SOAK_NODES:+--nodes "$SOAK_NODES"} > "$W/soak.out" 2>&1 &
   SPID=$!
 fi
 
 # leave
+# its ed25519 key: the registry's pubkey (a node an earlier run joined),
+# else from the slot's signing key
 SL=$(slot_of "$LEAVE")
-if head -c 2 "$SL/signing.key" | grep -q '^0x'; then PK=$("$T" consensus show-verification-key -p "$SL/signing.key" 2>&1)
+if [ -s "$RUN/$LEAVE/pubkey" ]; then PK=$(cat "$RUN/$LEAVE/pubkey")
+elif head -c 2 "$SL/signing.key" | grep -q '^0x'; then PK=$("$T" consensus show-verification-key -p "$SL/signing.key" 2>&1)
 else PK=$("$T" consensus show-verification-key -p "$SL/signing.key" --secret <(printf '%s\n' "$SECRET") 2>&1); fi
 PK=$(grep -oE '[0-9a-f]{64}' <<< "$PK" | tail -1)
 [ -n "$PK" ] || { fail "no verification key for $SL"; cleanup; exit 1; }
@@ -113,10 +117,11 @@ out=$("$T" consensus add-validator --validator-address "$JA" --consensus.public-
 log "add-validator 0x$JPK $JA 127.0.0.1:$JPORT exit $st: $(tail -2 <<< "$out" | tr '\n' ' ')"
 [ $st = 0 ] || fail "add-validator"
 "$D/node.sh" add "$JOIN" tl-validator validator - "$JPORT" - "exec env RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $JD $G $MIXNET/data/$JOIN.journal" > /dev/null
+echo "$JPK" > "$RUN/$JOIN/pubkey"
 "$D/node.sh" start "$JOIN" > /dev/null
 log "started $JOIN"
 JL=$(reg_get "$JOIN" log)
-if wait_log "$JOIN" "^E [0-9]+ [0-9a-fx]+ share\$"; then k=$K
+if wait_log "$JOIN" "^E [0-9]+ [0-9a-fx]+ share( |\$)"; then k=$K
   log "$JOIN took a share: $(sed -n "${k}p" "$JL")"
   t0=$(date +%s); v=0
   while :; do

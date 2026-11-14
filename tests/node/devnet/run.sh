@@ -34,6 +34,16 @@
 # V2 addValidator with an ed25519 signature (then deactivated), plus reverted
 # ones: a reused key, a bad signature, an ingress and an egress past 255
 # bytes (T14 InvalidIp) and an ingress without a port.
+# jl.txt.gz (blocks 0 through 960) is the mixed devnet of
+# scripts/mixnet/join-leave.sh: a 6-slot localnet (epoch length 50) with 5
+# tempo validators and the full-state tempolang validator, under
+# load.sh's TIP-20 transfers and soak.sh faults. Validator Config V2
+# deactivates the tempolang validator at block 351 (out of the players at
+# the epoch 9 boundary), adds a fresh tempolang key at block 469 (dealt to in
+# epoch 10, a player from epoch 11: blocks it proposed and certificates it
+# signed), deactivates that one at block 720 and adds another at block 845
+# (a player from epoch 18): each reshare changes the players the
+# certificates are signed by.
 # Compares the output (timings dropped) with tests/node/devnet/expected.txt
 # (UPDATE=1 rewrites it). Exits 1 on any difference.
 set -eu
@@ -54,6 +64,8 @@ gzip -dc $D/t15b.txt.gz > "$OUT/t15b.txt"
 run t15b 0 "$OUT/t15b.txt"
 gzip -dc $D/t15c.txt.gz > "$OUT/t15c.txt"
 run t15c 0 "$OUT/t15c.txt"
+gzip -dc $D/jl.txt.gz > "$OUT/jl.txt"
+run jl 0 "$OUT/jl.txt"
 sed 's/^E 20$/E 21/' "$OUT/t15.txt" > "$OUT/e21.txt"
 run epoch21 1 "$OUT/e21.txt"
 grep -vE '^V (18|19) ' "$OUT/t15.txt" > "$OUT/t13.txt"
