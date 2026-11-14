@@ -589,8 +589,9 @@ fn trf_call(f: u64, root: u64) -> u64 {
     rj_qty(gas);
     rj_key(rk_gasUsed);
     let used = load64(r + TRF_GAS) - load64(r + TRF_LEFT);
-    if ok == 0 && rev == 0 {
-        used = load64(r + TRF_GAS);
+    let h = load64(r + TRF_HALT);
+    if ok == 0 && rev == 0 && h != TRH_FUNDS && h != TRH_DEPTH {
+        used = load64(r + TRF_GAS);  // a halt spends it all; a call refused before its frame spends none
     }
     if root == 1 {
         used = if_gas_used;

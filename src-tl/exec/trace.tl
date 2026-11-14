@@ -23,7 +23,7 @@
 // the values the transaction leaves.
 
 const TR_MAXF = 262144;
-const TR_FS = 320;           // frame record bytes
+const TR_FS = 328;           // frame record bytes
 const TRF_PARENT = 0;        // parent frame + 1, 0 for a root
 const TRF_KIND = 8;          // TRK_*
 const TRF_DEPTH = 16;
@@ -52,6 +52,7 @@ const TRF_SDVAL = 264;       // the balance it sent (32 bytes)
 const TRF_CSTEP = 296;       // the parent's step that made the call + 1 (vmTrace)
 const TRF_CODE_OFF = 304;    // the code the frame ran (heap offset, length; vmTrace)
 const TRF_CODE_LEN = 312;
+const TRF_LOGK = 320;        // logs counted when the frame began (a failed frame takes its own back)
 
 const TRK_CALL = 0;
 const TRK_STATIC = 1;
@@ -183,6 +184,7 @@ fn tr_enter(kind: u64, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, g
     store64(r + TRF_GAS, gas);
     store64(r + TRF_ST, EV_CONT);
     store64(r + TRF_ID, f);
+    store64(r + TRF_LOGK, tr_logk);
     store64(r + TRF_IN, tr_bytes(inp, n));
     store64(r + TRF_INN, n);
     tr_addr(r + TRF_FROM, from_w);
@@ -219,6 +221,9 @@ fn tr_exit(st: u64, left: u64, out: u64, outn: u64) -> u64 {
         store64(r + TRF_HALT, TRH_REVERT);
     } else if st == EV_ERR && load64(r + TRF_HALT) == TRH_NONE {
         store64(r + TRF_HALT, TRH_OOG);
+    }
+    if st != EV_OK {
+        tr_logk = load64(r + TRF_LOGK);  // evm2-inspectors: a failed frame's logs leave the count
     }
     tr_cur = load64(r + TRF_PARENT);
     return 0;
@@ -293,7 +298,7 @@ fn tr_halt(op: u64, gas: u64, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
 // A log the open frame emitted (logs.tl lg_put): k is its index among the
 // transaction's logs so far; the record at rec (logs.tl layout) is copied.
 fn tr_log(k0: u64, rec: u64) -> u64 {
-    let k = tr_logk;                 // revm's inspector counts every log it sees, kept or reverted
+    let k = tr_logk;                 // the inspector's count: logs of frames that failed are taken back
     tr_logk = tr_logk + 1;
     if tr_nl == TR_MAXL {
         tr_over = 1;
@@ -497,6 +502,10 @@ fn tr_step_end(i: u64, gas: u64) -> u64 {
                     ml = cf_rdlen;     // a call writes back no more than it returned
                 }
             }
+        }
+        if ml == 0 {
+            store64(r2 + 120, TRS_NONE);   // a call that wrote nothing back changed no memory
+        } else if ml != TRS_NONE {
             let msz = 32 * cf_mwords;
             let d = 0;
             if mo < msz {

@@ -623,6 +623,12 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
                 let c = TR_MAXF;
                 if h == TRH_NONE && (op == 0xf0 || op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xf5 || op == 0xfa) {
                     c = rpt_vm_child(f, i);
+                    if c != TR_MAXF {
+                        let ch = load64(tr_fr(c) + TRF_HALT);
+                        if ch == TRH_FUNDS || ch == TRH_DEPTH {
+                            c = TR_MAXF;     // refused before its frame: no sub
+                        }
+                    }
                 }
                 if c == TR_MAXF {
                     rj_null();

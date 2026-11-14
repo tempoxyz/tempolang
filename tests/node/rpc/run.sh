@@ -145,6 +145,16 @@ touch "$OUT/tc_mid" "$OUT/tc_fin"
     { print }
     END { while ((getline l < F) > 0) { sub(/\t.*/, "", l); print "J " l } }'; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/tc_tl"
 cat "$OUT/tc_mid" "$OUT/tc_fin" | paste -d '\t' - "$OUT/tc_tl" | awk -F '\t' '{ m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "rpc_trace_call mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (x in t) printf "rpc_trace_call: %s %d/%d\n", x, k[x], t[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
+# The tracer's rare paths (tests/node/rpc_trace_edge, regen.sh): a dev chain
+# of hand-assembled contracts (self-destructs, deep recursion, value without
+# balance, CREATE2 collisions, nested reverts, precompile out of gas, halts),
+# its txs and blocks traced every way and its calls traced at the head;
+# every answer must equal the Rust node's byte for byte.
+gzip -dc tests/node/rpc_trace_edge/requests.jsonl.gz > "$OUT/te_q"
+{ echo "H 0"; gzip -dc tests/node/rpc_trace_edge/input.txt.gz; sed 's/^/J /' "$OUT/te_q"; } | "$OUT/follow_full" > "$OUT/te_log"
+grep '^rpc ' "$OUT/te_log" | cut -c5- > "$OUT/te_tl"
+echo "rpc_trace_edge: blocks state=ok $(grep -c '^blk [1-9].* state=ok' "$OUT/te_log")/$(grep -c '^blk [1-9]' "$OUT/te_log")" >> "$OUT/actual"
+gzip -dc tests/node/rpc_trace_edge/rust.jsonl.gz | paste -d '\t' "$OUT/te_q" - "$OUT/te_tl" | awk -F '\t' '{ m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "rpc_trace_edge mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (x in t) printf "rpc_trace_edge: %s %d/%d\n", x, k[x], t[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo
