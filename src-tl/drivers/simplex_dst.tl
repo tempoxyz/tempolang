@@ -386,18 +386,18 @@ fn dprocess(j: u64) -> u64 {
         let kind = sx_ob_kind[o];
         let v = sx_ob_view[o];
         let b = 0;
-        if kind != SX_NULLIFY {
+        if kind != VoteKind.Nullify {
             b = blk_of(sx_ob_dig + o * 32);
         }
         if v <= dviews && sx_ob_re[o] == 1 {
             // A retransmission must repeat a vote in model j's journal.
             if j < H {
                 let bad = 0;
-                if kind == SX_NOTARIZE && s_notar[j * VS + v] != b {
+                if kind == VoteKind.Notarize && s_notar[j * VS + v] != b {
                     bad = 1;
-                } else if kind == SX_NULLIFY && s_null[j * VS + v] != 1 {
+                } else if kind == VoteKind.Nullify && s_null[j * VS + v] != 1 {
                     bad = 1;
-                } else if kind == SX_FINALIZE && s_fin[j * VS + v] != b {
+                } else if kind == VoteKind.Finalize && s_fin[j * VS + v] != b {
                     bad = 1;
                 }
                 if bad == 1 {
@@ -410,10 +410,10 @@ fn dprocess(j: u64) -> u64 {
                 model_reach(j, v);
                 let mk = K_NOTAR;
                 let arg = b;
-                if kind == SX_NULLIFY {
+                if kind == VoteKind.Nullify {
                     mk = K_NULL;
                     arg = v;
-                } else if kind == SX_FINALIZE {
+                } else if kind == VoteKind.Finalize {
                     mk = K_FIN;
                 }
                 if s_view[j] != v || node_enabled(j, mk, arg) == 0 {
@@ -422,7 +422,7 @@ fn dprocess(j: u64) -> u64 {
                     node_apply(j, mk, arg);
                     // The vote must be in the model's journal too (the model
                     // drops a finalize after a nullify instead of sending it).
-                    if kind == SX_FINALIZE && s_fin[j * VS + v] != b {
+                    if kind == VoteKind.Finalize && s_fin[j * VS + v] != b {
                         diff_fail(10 + kind);
                     }
                 }
@@ -476,13 +476,13 @@ fn dbyz_react(j: u64) -> u64 {
             d_late_b[d_late_n] = b;
             d_late_n = d_late_n + 1;
         } else {
-            denq(i, 3, SX_NOTARIZE, v, b_view[b_parent[b]], b);
+            denq(i, 3, VoteKind.Notarize, v, b_view[b_parent[b]], b);
         }
         i = i + 1;
     }
     if dbelow(4) == 0 {
         let c = v_first[v] + dbelow(v_end[v] - v_first[v]);
-        denq(dbelow(3), 3, SX_NOTARIZE, v, b_view[b_parent[c]], c);
+        denq(dbelow(3), 3, VoteKind.Notarize, v, b_view[b_parent[c]], c);
     }
     return 0;
 }
@@ -490,7 +490,7 @@ fn dbyz_react(j: u64) -> u64 {
 fn ddeliver(k: u64) -> u64 {
     let j = dq_to[k];
     let from = dq_from[k];
-    let kind = dq_kind[k];
+    let kind = VoteKind(dq_kind[k]);
     let v = dq_view[k];
     let parent = dq_parent[k];
     let b = dq_blk[k];
@@ -511,9 +511,9 @@ fn ddeliver(k: u64) -> u64 {
     }
     d_deliv = d_deliv + 1;
     if j < H {
-        if kind == SX_NOTARIZE {
+        if kind == VoteKind.Notarize {
             r_notar[(j * N + from) * MAXB + b] = 1;
-        } else if kind == SX_NULLIFY {
+        } else if kind == VoteKind.Nullify {
             r_null[(j * N + from) * VS + v] = 1;
         } else {
             r_fin[(j * N + from) * MAXB + b] = 1;
@@ -532,7 +532,7 @@ fn dtimeouts() -> u64 {
         let i = 0;
         while i < d_late_n fuel 64 {
             let b = d_late_b[i];
-            denq(d_late_to[i], 3, SX_NOTARIZE, b_view[b], b_view[b_parent[b]], b);
+            denq(d_late_to[i], 3, VoteKind.Notarize, b_view[b], b_view[b_parent[b]], b);
             i = i + 1;
         }
         d_late_n = 0;
@@ -559,14 +559,14 @@ fn dbyz_step() -> u64 {
         let w = 1;
         while w <= dviews fuel VS {
             if (w + loff) % N == BYZ && dbelow(2) == 0 {
-                k = SX_NOTARIZE;
+                k = VoteKind.Notarize;
                 b = v_first[w] + dbelow(v_end[w] - v_first[w]);
             }
             w = w + 1;
         }
     }
     let v = b_view[b];
-    if k == SX_NULLIFY {
+    if k == VoteKind.Nullify {
         v = 1 + dbelow(dviews);
     }
     denq(to, 3, k, v, b_view[b_parent[b]], b);

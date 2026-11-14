@@ -177,14 +177,14 @@ fn cct_try(i: u64, c: u64) -> u64 {
         return 0;
     }
     let e = i / 3;
-    let kind = i % 3;
+    let kind = VoteKind(i % 3);
     let rc = cct_rec(i, c);
     let m = 0;
     let n = 0;
     let s = 0;
     while s < CT_N fuel CT_N {
         if ((cct_mask[i] >> s) & 1) == 1 {
-            if kind == CW_NULLIFY || (cct_par[i * CT_N + s] == cct_par[i * CT_N + c] && cct_same(cct_rec(i, s), rc) == 1) {
+            if kind == VoteKind.Nullify || (cct_par[i * CT_N + s] == cct_par[i * CT_N + c] && cct_same(cct_rec(i, s), rc) == 1) {
                 if n < cct_t {
                     m = m | (1 << s);
                 }
@@ -286,7 +286,7 @@ fn cct_eq(a: u64, b: u64, n: u64) -> u64 {
 }
 
 fn cct_proven() -> u64 {
-    if cct_t == 0 || cw_epoch != cct_epoch || cw_signer >= CT_N || cw_kind > 2 {
+    if cct_t == 0 || cw_epoch != cct_epoch || cw_signer >= CT_N || cw_kind > VoteKind.Finalize {
         return 0;
     }
     let e = cw_view % CT_W;
@@ -306,7 +306,7 @@ fn cct_proven() -> u64 {
 }
 
 fn cct_moot() -> u64 {
-    if cct_t == 0 || cw_epoch != cct_epoch || cw_kind > 2 {
+    if cct_t == 0 || cw_epoch != cct_epoch || cw_kind > VoteKind.Finalize {
         return 0;
     }
     let e = cw_view % CT_W;
@@ -316,8 +316,8 @@ fn cct_moot() -> u64 {
     return cct_done[e * 3 + cw_kind];
 }
 
-fn cct_got(kind: u64, view: u64, msg: u64, len: u64) -> u64 {
-    if cct_t == 0 || kind > 2 {
+fn cct_got(kind: VoteKind, view: u64, msg: u64, len: u64) -> u64 {
+    if cct_t == 0 || kind > VoteKind.Finalize {
         return 0;
     }
     let e = cct_entry(view, 0);
@@ -360,7 +360,7 @@ fn cct_drain(now: u64) -> u64 {
     while q < n fuel CT_Q {
         let b = cct_qbuf + 256 * q;
         if cw_decode_cert(b, cct_qlen[q]) == 1 {
-            sx_on_cert(now, cct_qkind[q], cct_epoch, cct_qview[q], cct_qpar[q], cw_payload, b, cct_qlen[q]);
+            sx_on_cert(now, VoteKind(cct_qkind[q]), cct_epoch, cct_qview[q], cct_qpar[q], cw_payload, b, cct_qlen[q]);
         }
         q = q + 1;
     }

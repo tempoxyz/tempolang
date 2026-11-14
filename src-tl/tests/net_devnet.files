@@ -13,7 +13,7 @@ crypto/bls12381_codec.tl
 crypto/bls12381_pairing.tl
 crypto/bls12381_h2c.tl
 crypto/bls12381_fr.tl
-consensus/codec.tl
+consensus/vote.tl consensus/codec.tl
 consensus/verify.tl
 consensus/sign.tl
 net/sock.tl

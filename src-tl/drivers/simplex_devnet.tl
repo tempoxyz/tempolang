@@ -187,7 +187,7 @@ fn dv_line_k() -> u64 {
         }
         dv_lead_ok = dv_lead_ok + 1;
     }
-    if cw_decode_cert(dv_tmp, n) != 1 || cw_kind != CW_FINALIZE || cw_epoch != 0 || cw_view != v || sx_eq(cw_payload, dv_hash, 32) != 1 {
+    if cw_decode_cert(dv_tmp, n) != 1 || cw_kind != VoteKind.Finalize || cw_epoch != 0 || cw_view != v || sx_eq(cw_payload, dv_hash, 32) != 1 {
         return dv_bad(2);
     }
     if dv_all == 1 || dv_k + 3 > dv_nk {
