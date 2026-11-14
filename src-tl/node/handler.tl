@@ -45,6 +45,10 @@ var hd_chctx: u64;      // 32: channel open context hash of the current tx
 var hd_ctx_tx: u64;     // its tx slot and sender, hashed on first use
 var hd_ctx_snd: u64;
 var hd_ctx_ok: u64;
+var hd_fr_n: u64;       // resolve_fee_context reads of the current tx (hd_fsload)
+var hd_fr_a: u64;       // their accounts, 20 bytes each (HD_FR_MAX)
+var hd_fr_k: u64;       // their slots, 32 bytes each
+var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
 fn hd_init() -> u64 {
     if hd_inited == 1 {
@@ -67,6 +71,9 @@ fn hd_init() -> u64 {
     hd_v = arena_alloc(32);
     hd_v2 = arena_alloc(32);
     hd_chctx = arena_alloc(32);
+    hd_fr_a = arena_alloc(20 * HD_FR_MAX);
+    hd_fr_k = arena_alloc(32 * HD_FR_MAX);
+    hd_uk = arena_alloc(96);
     hd_zero(hd_a_fm, 20);
     store8(hd_a_fm, 0xfe);
     store8(hd_a_fm + 1, 0xec);
@@ -221,20 +228,126 @@ fn hd_is_tip20(a20: u64) -> u64 {
 }
 
 // is_valid_fee_token (evm/src/common.rs:222): TIP-20 prefix and currency
-// "USD" (short string: bytes, then 2 * len in the last byte).
+// "USD" (hd_usd as is_tip20_usd): 1 yes, 0 no, 2 Fatal (the tx is invalid).
 fn hd_valid_fee_token(a20: u64) -> u64 {
     if hd_is_tip20(a20) == 0 {
         return 0;
     }
-    let k = hd_k;
+    return hd_usd(a20, 0);
+}
+
+// ---- resolve_fee_context's reads -------------------------------------------
+// resolve_fee_token and resolve_fee_context (fee_manager.rs, handler/config.rs)
+// read through the transaction's journal: every slot they read, and its
+// account, stays warm for the transaction (common.rs TempoStateAccess for
+// Evm: account.warm(), slot.warm()), whether or not the token it looked at
+// pays. hd_fsload reads warm and logs the read; a non-0x76 tx resolves
+// before sx_tx_begin, so tempo_tx_pre replays the log in the journal. At
+// most 8 reads: user token, a call's token currency (and its long-form
+// data), pathUSD and OUSD balances (T13), the fee token's currency (and
+// data) and balance.
+const HD_FR_MAX = 16;
+
+fn hd_fsload(a20: u64, k32: u64, out32: u64) -> u64 {
+    hd_sload(a20, k32, out32);
+    if hd_fr_n < HD_FR_MAX {
+        hd_copy(hd_fr_a + 20 * hd_fr_n, a20, 20);
+        hd_copy(hd_fr_k + 32 * hd_fr_n, k32, 32);
+        hd_fr_n = hd_fr_n + 1;
+    }
+    return 0;
+}
+
+fn hd_fr_replay() -> u64 {
+    let i = 0;
+    while i < hd_fr_n fuel HD_FR_MAX {
+        hd_sload(hd_fr_a + 20 * i, hd_fr_k + 32 * i, hd_uk);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 when the n bytes at p are UTF-8 (String::from_utf8, which the stored
+// string's read() uses).
+fn hd_utf8_ok(p: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 64 {
+        let c = load8(p + i);
+        let m = 0;
+        let lo = 0x80;
+        let hi = 0xbf;
+        if c < 0x80 {
+            m = 0;
+        } else if c >= 0xc2 && c <= 0xdf {
+            m = 1;
+        } else if c >= 0xe0 && c <= 0xef {
+            m = 2;
+            if c == 0xe0 { lo = 0xa0; }
+            if c == 0xed { hi = 0x9f; }
+        } else if c >= 0xf0 && c <= 0xf4 {
+            m = 3;
+            if c == 0xf0 { lo = 0x90; }
+            if c == 0xf4 { hi = 0x8f; }
+        } else {
+            return 0;
+        }
+        if i + m >= n && m != 0 {
+            return 0;
+        }
+        let j = 1;
+        while j <= m fuel 4 {
+            let d = load8(p + i + j);
+            if j == 1 {
+                if d < lo || d > hi { return 0; }
+            } else if d < 0x80 || d > 0xbf {
+                return 0;
+            }
+            j = j + 1;
+        }
+        i = i + 1 + m;
+    }
+    return 1;
+}
+
+// The TIP-20 currency of a20 is "USD", read warm through hd_fsload
+// (common.rs is_tip20_usd, ens = 0: len() == 3 && read() == "USD";
+// ensure_tip20_usd, ens = 1: read() when len() <= 31): 1 yes, 0 no, 2 Fatal.
+// The stored string (storage/types/bytes_like.rs): an even slot is the short
+// form, its bytes then 2 * len in the last byte, bytes past len ignored, and
+// len > 31 Fatal; an odd slot is the long form, 2 * len + 1, its bytes from
+// keccak(slot). read() is Fatal on bytes that are not UTF-8.
+fn hd_usd(a20: u64, ens: u64) -> u64 {
+    let k = hd_uk;
     hd_zero(k, 32);
     store8(k + 31, HD_T20_CURRENCY);
-    let v = hd_v;
-    hd_sload(a20, k, v);
-    if load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 || load8(v + 31) != 6 {
+    let v = hd_uk + 32;
+    hd_fsload(a20, k, v);
+    let b = load8(v + 31);
+    let n = b / 2;
+    if (b & 1) == 0 {
+        if n > 31 {
+            return 2;
+        }
+    } else {
+        if hd_iszero(v, 31) == 0 || n > 31 || (n != 3 && ens == 0) {
+            return 0;                // long form, len() != 3 (or > 31)
+        }
+        hd_zero(v, 32);
+        if n > 0 {
+            keccak256(k, 32, hd_uk + 64);
+            hd_fsload(a20, hd_uk + 64, v);
+        }
+    }
+    if n != 3 && ens == 0 {
         return 0;
     }
-    return hd_iszero(v + 3, 28);
+    if hd_utf8_ok(v, n) == 0 {
+        return 2;
+    }
+    if n == 3 && load8(v) == 0x55 && load8(v + 1) == 0x53 && load8(v + 2) == 0x44 {
+        return 1;
+    }
+    return 0;
 }
 
 // Balance of holder20 in token20 into out32.
@@ -320,7 +433,6 @@ fn hd_sel(k: u64) -> u64 {
     return hd_get32be(hd_cdata[k]);
 }
 
-var hd_ut_read: u64;     // 1 when hd_resolve_token read user_tokens[fee_payer]
 
 // resolve_fee_token's call-named tokens (evm/src/fee_manager.rs), for the
 // first call (to20, data, n bytes; to20 0 for a create). The calls are
@@ -336,24 +448,28 @@ fn hd_fee_set_user(to20: u64, data: u64, n: u64) -> u64 {
 }
 
 // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
-// uint128) to the DEX with a valid fee token tokenIn: into hd_fee_token, 1.
+// uint128) to the DEX with a valid fee token tokenIn: into hd_fee_token, 1;
+// 2 when tokenIn's currency check is Fatal (the tx is invalid).
 fn hd_fee_dex_in(to20: u64, data: u64, n: u64) -> u64 {
     if to20 == 0 || hd_eq(to20, hd_a_dex, 20) == 0 || n < 4 + 128 {
         return 0;
     }
     let s = hd_get32be(data);
-    if (s != 0xf8856c0f && s != 0xf0122b75) || hd_valid_fee_token(data + 16) == 0 {
+    if s != 0xf8856c0f && s != 0xf0122b75 {
         return 0;
     }
-    hd_copy(hd_fee_token, data + 16, 20);
-    return 1;
+    let ok = hd_valid_fee_token(data + 16);
+    if ok == 1 {
+        hd_copy(hd_fee_token, data + 16, 20);
+    }
+    return ok;
 }
 
 // Resolves hd_fee_token for tx paid by hd_fee_payer (sender20 the signer),
 // max_fee32 = gas_limit * max_fee_per_gas scaled (32 bytes BE, word in
 // maxw). Returns IF_OK or IF_INVALID (no fallback token covers max_fee).
 fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
-    hd_ut_read = 0;
+    hd_fr_n = 0;
     let ty = po[tx];
     let aa = ty == TX_TEMPO;
     hd_calls_of(tx);
@@ -373,8 +489,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     let k = hd_tw(13);
     hd_map(k, hd_fee_payer, 20, HD_FM_USER);
     let v = hd_tw(14);
-    hd_sload(hd_a_fm, k, v);
-    hd_ut_read = 1;
+    hd_fsload(hd_a_fm, k, v);
     if hd_iszero(v, 32) == 0 {
         hd_copy(hd_fee_token, v + 12, 20);
         return IF_OK;
@@ -398,14 +513,26 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
             }
             j = j + 1;
         }
-        if can == 1 && hd_valid_fee_token(to) {
-            hd_copy(hd_fee_token, to, 20);
-            return IF_OK;
+        if can == 1 {
+            let vt = hd_valid_fee_token(to);
+            if vt == 2 {
+                return IF_INVALID;
+            }
+            if vt == 1 {
+                hd_copy(hd_fee_token, to, 20);
+                return IF_OK;
+            }
         }
     }
     // Stablecoin DEX swaps: tokenIn (one call for AA)
-    if hd_ncalls > 0 && (aa == 0 || hd_ncalls == 1) && hd_fee_dex_in(hd_cto[0], hd_cdata[0], hd_clen[0]) {
-        return IF_OK;
+    if hd_ncalls > 0 && (aa == 0 || hd_ncalls == 1) {
+        let dx = hd_fee_dex_in(hd_cto[0], hd_cdata[0], hd_clen[0]);
+        if dx == 2 {
+            return IF_INVALID;
+        }
+        if dx == 1 {
+            return IF_OK;
+        }
     }
     if gas_tempo < TEMPO_T13 || w_is_zero(maxw) {
         hd_copy(hd_fee_token, hd_a_path, 20);
@@ -413,13 +540,14 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     }
     // T13 fallback list: pathUSD, then OUSD, the first covering max_fee
     let bw = hd_tw(15);
-    hd_balance(hd_a_path, hd_fee_payer, v);
+    hd_map(k, hd_fee_payer, 20, HD_T20_BALANCES);
+    hd_fsload(hd_a_path, k, v);
     w_from_be(bw, v, 0, 32);
     if w_lt(bw, maxw) == 0 {
         hd_copy(hd_fee_token, hd_a_path, 20);
         return IF_OK;
     }
-    hd_balance(hd_a_ousd, hd_fee_payer, v);
+    hd_fsload(hd_a_ousd, k, v);
     w_from_be(bw, v, 0, 32);
     if w_lt(bw, maxw) == 0 {
         hd_copy(hd_fee_token, hd_a_ousd, 20);
@@ -440,19 +568,6 @@ fn hd_peek(a20: u64, k32: u64, out32: u64) -> u64 {
     return 0;
 }
 
-// 1 when the TIP-20 token's currency is the short string "USD"
-// (ensure_tip20_usd, common.rs:188), read without warming.
-fn hd_usd_peek(a20: u64) -> u64 {
-    let k = hd_tw(17);
-    hd_zero(k, 32);
-    store8(k + 31, HD_T20_CURRENCY);
-    let v = hd_tw(18);
-    hd_peek(a20, k, v);
-    if load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 || load8(v + 31) != 6 {
-        return 0;
-    }
-    return hd_iszero(v + 3, 28);
-}
 
 // 1: print an FC line per hd_fee_check (tests/node/fee/run.sh sets it).
 const HD_FCDEBUG = 0;
@@ -466,22 +581,22 @@ var hd_fc_ty: u64;      // tx type of the current hd_fee_check (FC lines)
 //   validate_fee_token -> FeeTokenNotUsdCurrency when max_fee != 0 (2);
 //   InsufficientFeeTokenBalance when balance(fee_token, fee_payer) <
 //   max_fee = ceil(gas_limit * max_fee_per_gas / 1e12) (3).
-// maxw is max_fee (word). Reads leave the warm set alone. Returns IF_OK or
-// IF_INVALID (the block is invalid).
+// maxw is max_fee (word). Reads warm (hd_fsload), as the journal's reads do.
+// Returns IF_OK or IF_INVALID (the block is invalid).
 fn hd_fee_check(maxw: u64) -> u64 {
     hd_fc_last = 0;
     if hd_is_tip20(hd_fee_token) == 0 {
         hd_fc_last = 1;
         return IF_INVALID;
     }
-    if w_is_zero(maxw) == 0 && hd_usd_peek(hd_fee_token) == 0 {
+    if w_is_zero(maxw) == 0 && hd_usd(hd_fee_token, 1) != 1 {
         hd_fc_last = 2;
         return IF_INVALID;
     }
     let k = hd_tw(17);
     hd_map(k, hd_fee_payer, 20, HD_T20_BALANCES);
     let v = hd_tw(18);
-    hd_peek(hd_fee_token, k, v);
+    hd_fsload(hd_fee_token, k, v);
     let bw = hd_tw(19);
     w_from_be(bw, v, 0, 32);
     if HD_FCDEBUG == 1 {
@@ -1131,13 +1246,11 @@ fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
         }
         w_zero(coll);
     }
-    // resolve_fee_context runs inside the transaction's journal: the
-    // user_tokens[fee_payer] read (fee_manager.rs resolve_fee_token) leaves
-    // the slot warm. Non-0x76 txs resolve before sx_tx_begin, so warm it here.
-    if hd_ut_read == 1 && po[hd_ctx_tx] != TX_TEMPO {
-        let k = hd_tw(13);
-        hd_map(k, hd_fee_payer, 20, HD_FM_USER);
-        hd_sload(hd_a_fm, k, hd_tw(14));
+    // resolve_fee_context runs inside the transaction's journal and its
+    // reads stay warm; non-0x76 txs resolve before sx_tx_begin, so they are
+    // read again here (hd_fsload's log)
+    if hd_rpc == 0 && po[hd_ctx_tx] != TX_TEMPO {
+        hd_fr_replay();
     }
     return hd_fee_pre(coll);
 }
@@ -1502,6 +1615,12 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     let n = hd_ncalls;
     if n == 0 {
         return hd_inv(6);
+    }
+    if pl[fld(s, 4)] > HD_MAXC {
+        // Rust has no consensus cap on calls (the pool takes at most 32);
+        // past HD_MAXC tl would drop the rest, so it stops instead
+        hd_aa_unsup = 31;
+        return IF_UNAVAILABLE;
     }
     let cs = fld(s, 4);
     let k = 0;

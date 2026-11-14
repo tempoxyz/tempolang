@@ -42,6 +42,7 @@ fn dp_fee_before() -> u64 {
     df_init();
     hd_init();
     hd_fp_init();
+    gas_set_fork(tz_fork, tz_tempo);  // as tx_run will: the resolution reads gas_tempo
     hd_zero(df_env, BE_SIZE);
     df_addr20(df_env + BE_COINBASE, dp_env + 32 * ENV_COINBASE);
     store64(df_env + BE_NUMBER, w_low64(dp_env + 32 * ENV_NUMBER));
@@ -79,7 +80,7 @@ fn w_le64(a: u64, v: u64) -> u64 {
 }
 
 fn df_resolve(maxw: u64) -> u64 {
-    hd_ut_read = 0;
+    hd_fr_n = 0;
     let to = 0;
     if w_is_zero(dp_txw + 32 * TX_IS_CREATE) {
         to = arena_alloc(32);
@@ -92,8 +93,7 @@ fn df_resolve(maxw: u64) -> u64 {
     let k = hd_tw(13);
     hd_map(k, hd_fee_payer, 20, HD_FM_USER);
     let v = hd_tw(14);
-    hd_sload(hd_a_fm, k, v);
-    hd_ut_read = 1;                  // tempo_tx_pre re-warms it in the journal
+    hd_fsload(hd_a_fm, k, v);        // tempo_tx_pre reads it again in the journal
     if hd_iszero(v, 32) == 0 {
         hd_copy(hd_fee_token, v + 12, 20);
         return 0;
@@ -105,12 +105,22 @@ fn df_resolve(maxw: u64) -> u64 {
         if gas_tempo < TEMPO_T7 && s == 0x940a4e45 {
             ok = 1;
         }
-        if ok && hd_valid_fee_token(to) {
-            hd_copy(hd_fee_token, to, 20);
-            return 0;
+        if ok {
+            let vt = hd_valid_fee_token(to);
+            if vt == 2 {
+                return TXERR_FUNDS;
+            }
+            if vt == 1 {
+                hd_copy(hd_fee_token, to, 20);
+                return 0;
+            }
         }
     }
-    if hd_fee_dex_in(to, tz_data, tz_dlen) {
+    let dx = hd_fee_dex_in(to, tz_data, tz_dlen);
+    if dx == 2 {
+        return TXERR_FUNDS;
+    }
+    if dx == 1 {
         return 0;
     }
     if gas_tempo < TEMPO_T13 || w_is_zero(maxw) {
@@ -118,13 +128,14 @@ fn df_resolve(maxw: u64) -> u64 {
         return 0;
     }
     let bw = hd_tw(15);
-    hd_balance(hd_a_path, hd_fee_payer, v);
+    hd_map(k, hd_fee_payer, 20, HD_T20_BALANCES);
+    hd_fsload(hd_a_path, k, v);
     w_from_be(bw, v, 0, 32);
     if w_lt(bw, maxw) == 0 {
         hd_copy(hd_fee_token, hd_a_path, 20);
         return 0;
     }
-    hd_balance(hd_a_ousd, hd_fee_payer, v);
+    hd_fsload(hd_a_ousd, k, v);
     w_from_be(bw, v, 0, 32);
     if w_lt(bw, maxw) == 0 {
         hd_copy(hd_fee_token, hd_a_ousd, 20);
