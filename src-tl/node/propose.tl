@@ -2162,11 +2162,10 @@ fn pr_fail(code: u64) -> u64 {
     return 0;
 }
 
-fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_init();
     pr_init();
     pr_t0 = imp_now_ms();
-    vt_n_propose = vt_n_propose + 1;
     // State and parent record at parent: the tip, or a verified candidate
     // with its unfinalized ancestors applied.
     let n = 0;
@@ -2289,5 +2288,84 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         }
     }
     return 1;
+}
+
+// Speculative build (pr_spec): the leader of a view is known only once the
+// previous view's notarization recovers its seed, and a build then takes
+// its selection and execution (230 ms at 6,000 tx/s) before the proposal
+// leaves. So once this validator has verified the block of view v, the
+// glue builds, between messages, the block it would propose at view v + 1
+// on it (consensus context: the same epoch, parent view v, this
+// validator's key); node_propose returns that block when asked for exactly
+// that parent, view and context, else builds as before. A block not
+// proposed stays an unreferenced verified candidate, dropped with its
+// view's siblings at finalization.
+const PR_SP_AGE_MS = 1500;         // a speculative block older than this is built again
+var pr_sp_ok: u64;                 // 1: pr_sp_dig holds a speculative block
+var pr_sp_par: [u8; 32];
+var pr_sp_dig: [u8; 32];
+var pr_sp_view: u64;
+var pr_sp_epoch: u64;
+var pr_sp_pview: u64;
+var pr_sp_ts: u64;
+var pr_sp_ms: u64;
+var pr_sp_sel: u64;
+var pr_sp_exec: u64;
+var pr_sp_nsel: u64;
+var pr_sp_cap: u64;
+var vt_n_spec_built: u64;          // speculative blocks built
+var vt_n_spec_used: u64;           // ... of them proposed
+
+// The block this validator would propose at view on parent (the glue set
+// the consensus context): kept for node_propose. 1 built, else 0.
+fn pr_spec(parent: u64, view: u64, ts_ms: u64) -> u64 {
+    pr_sp_ok = 0;
+    let r = pr_propose(parent, view, ts_ms, bufaddr(pr_sp_dig));
+    if r != 1 || vt_extra_n != 0 {
+        return 0;
+    }
+    mem_copy(bufaddr(pr_sp_par), parent, 32);
+    pr_sp_view = view;
+    pr_sp_epoch = vt_ctx_epoch;
+    pr_sp_pview = vt_ctx_pview;
+    pr_sp_ts = ts_ms;
+    pr_sp_ms = pr_ms;
+    pr_sp_sel = pr_ms_sel;
+    pr_sp_exec = pr_ms_exec;
+    pr_sp_nsel = pr_nsel;
+    pr_sp_cap = pr_selcap;
+    pr_sp_ok = 1;
+    vt_n_spec_built = vt_n_spec_built + 1;
+    // counted as proposed only once proposed
+    if pr_nsel > 0 {
+        vt_n_prop_tx = vt_n_prop_tx - pr_nsel;
+        vt_n_prop_txblk = vt_n_prop_txblk - 1;
+    }
+    return 1;
+}
+
+fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    vt_n_propose = vt_n_propose + 1;
+    if pr_sp_ok == 1 && view == pr_sp_view && vt_extra_n == 0 && vt_ctx_epoch == pr_sp_epoch && vt_ctx_pview == pr_sp_pview && ts_ms <= pr_sp_ts + PR_SP_AGE_MS && mem_eq(parent, bufaddr(pr_sp_par), 32) == 1 {
+        pr_sp_ok = 0;
+        let s = vt_find(bufaddr(pr_sp_dig));
+        if s != VT_NONE && vt_st[s] == VT_VALID && mem_eq(vt_par + s * 32, parent, 32) == 1 {
+            mem_copy(out, bufaddr(pr_sp_dig), 32);
+            pr_ms = pr_sp_ms;
+            pr_ms_sel = pr_sp_sel;
+            pr_ms_exec = pr_sp_exec;
+            pr_nsel = pr_sp_nsel;
+            pr_selcap = pr_sp_cap;
+            vt_propose_code = 0;
+            vt_n_spec_used = vt_n_spec_used + 1;
+            if pr_nsel > 0 {
+                vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
+                vt_n_prop_txblk = vt_n_prop_txblk + 1;
+            }
+            return 1;
+        }
+    }
+    pr_sp_ok = 0;
+    return pr_propose(parent, view, ts_ms, out);
 }
 @legacy;
