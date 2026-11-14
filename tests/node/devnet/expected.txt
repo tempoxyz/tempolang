@@ -101,6 +101,28 @@ t15c: fin_identity 559 epoch=28 kind=reshare
 t15c: fin_identity 579 epoch=29 kind=reshare
 t15c: fin_identity 599 epoch=30 kind=reshare
 t15c: summary blocks=601 first=0 last=600 hash_ok=601 linked=600 executed=600 exec_with_txs=19 gas_ok=600 rcpt_ok=600 bloom_ok=600 state_ok=600 all_ok=601 reorgs=0 gaps=0 txs_total=19 fin_ok=600 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=8 nonpay=11 sys=0 dkg_checked=30 boundary_ok=30 gas_used=10192411
+jl: blk 0 0xfb6f6be955f3acca47e6cdd92334d0b34eadf21c247d54371f4f8603695194d2 txs=0 genesis=ok
+jl: fin_identity 0 epoch=0 kind=new
+jl: fin_identity 49 epoch=1 kind=reshare
+jl: fin_identity 99 epoch=2 kind=reshare
+jl: fin_identity 149 epoch=3 kind=reshare
+jl: fin_identity 199 epoch=4 kind=reshare
+jl: fin_identity 249 epoch=5 kind=reshare
+jl: fin_identity 299 epoch=6 kind=reshare
+jl: fin_identity 349 epoch=7 kind=reshare
+jl: fin_identity 399 epoch=8 kind=reshare
+jl: fin_identity 449 epoch=9 kind=reshare
+jl: fin_identity 499 epoch=10 kind=reshare
+jl: fin_identity 549 epoch=11 kind=reshare
+jl: fin_identity 599 epoch=12 kind=reshare
+jl: fin_identity 649 epoch=13 kind=reshare
+jl: fin_identity 699 epoch=14 kind=reshare
+jl: fin_identity 749 epoch=15 kind=reshare
+jl: fin_identity 799 epoch=16 kind=reshare
+jl: fin_identity 849 epoch=17 kind=reshare
+jl: fin_identity 899 epoch=18 kind=reshare
+jl: fin_identity 949 epoch=19 kind=reshare
+jl: summary blocks=961 first=0 last=960 hash_ok=961 linked=960 executed=960 exec_with_txs=327 gas_ok=960 rcpt_ok=960 bloom_ok=960 state_ok=960 all_ok=961 reorgs=0 gaps=0 txs_total=1703 fin_ok=960 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=1360 nonpay=343 sys=0 dkg_checked=0 boundary_ok=19 gas_used=71050936
 epoch21: blk 0 0x8034f90dd1b9fd8a0192678ae8250b4c1cd317278d37b1b8149f64e4468c35b0 txs=0 genesis=ok
 epoch21: fin_identity 0 epoch=0 kind=new
 epoch21: blk 19 0xddc7fb61277e3d70139dd222a4045b419665f0374ba8c75a605881478eb8bf1f txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=bad fin=ok code=state_root
