@@ -8,7 +8,8 @@
 #     and TL_PAR=3, TL_PAR_MIN=1 (every block with transactions goes
 #     through the forked workers and the in-order committer): every blk
 #     line (less its timings) identical, all_ok=1201, and par_rep>0
-#     (records committed from the workers, not only reruns).
+#     (records committed from the workers, not only reruns) and
+#     par_skip>0 (reads of keys no tx of the block wrote went unchecked).
 #  2. canary TL_PAR_CANARY=1: the committer accepts every record without
 #     checking its reads; it must break the chain (all_ok < 1201), so the
 #     checks in 1 are what keeps the parallel import correct.
@@ -30,10 +31,10 @@ echo "seq: all_ok=$(sum all_ok "$OUT/seq") blk_lines=$(wc -l < "$OUT/seq.blk")"
 for p in 2 3; do
   TL_PAR=$p TL_PAR_MIN=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
   blk "$OUT/par$p" > "$OUT/par$p.blk"
-  ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p")
-  echo "par$p: all_ok=$ok par_rep=$rep par_run=$run"
+  ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p"); skip=$(sum par_skip "$OUT/par$p")
+  echo "par$p: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
   cmp -s "$OUT/seq.blk" "$OUT/par$p.blk" || { echo "par$p: blk lines differ from sequential"; fail=1; }
-  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] || { echo "par$p: all_ok or par_rep wrong"; fail=1; }
+  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$p: all_ok, par_rep or par_skip wrong"; fail=1; }
 done
 TL_PAR=2 TL_PAR_MIN=1 TL_PAR_CANARY=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/can" 2> /dev/null || true
 c=$(sum all_ok "$OUT/can")
