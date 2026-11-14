@@ -1143,6 +1143,9 @@ fn ev_run() -> u64 {
                 } else {
                     v = w_slt(b, a);
                 }
+                if load8(cf_jd + pc + 1) == 168 && ev_fcj(code, pc + 1, v, sp - 1) == 1 {
+                    continue;
+                }
                 store64(b, v);
                 store64(b + 8, 0);
                 store64(b + 16, 0);
@@ -1152,7 +1155,11 @@ fn ev_run() -> u64 {
                 continue;
             }
             if op == 0x15 {
-                store64(a, (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0);
+                let v = (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+                if load8(cf_jd + pc + 1) == 168 && ev_fcj(code, pc + 1, v, sp) == 1 {
+                    continue;
+                }
+                store64(a, v);
                 store64(a + 8, 0);
                 store64(a + 16, 0);
                 store64(a + 24, 0);
@@ -1160,6 +1167,21 @@ fn ev_run() -> u64 {
                 continue;
             }
             if op >= 0x16 && op <= 0x18 {
+                if op <= 0x17 && load8(cf_jd + pc + 1) == 168 {
+                    // AND or OR straight into a fused PUSH + JUMPI: only
+                    // whether the result is zero matters
+                    let v = 0;
+                    if op == 0x16 {
+                        v = ((load64(a) & load64(b)) | (load64(a + 8) & load64(b + 8))
+                            | (load64(a + 16) & load64(b + 16)) | (load64(a + 24) & load64(b + 24))) != 0;
+                    } else {
+                        v = (load64(a) | load64(b) | load64(a + 8) | load64(b + 8)
+                            | load64(a + 16) | load64(b + 16) | load64(a + 24) | load64(b + 24)) != 0;
+                    }
+                    if ev_fcj(code, pc + 1, v, sp - 1) == 1 {
+                        continue;
+                    }
+                }
                 if op == 0x16 {
                     store64(b, load64(a) & load64(b));
                     store64(b + 8, load64(a + 8) & load64(b + 8));
@@ -1192,6 +1214,49 @@ fn ev_run() -> u64 {
     return EV_ERR;
 }
 
+
+// A comparison, ISZERO, AND or OR at q - 1 whose result v (for AND and OR,
+// whether it is nonzero) goes straight into a
+// fused PUSH0..PUSH4 + JUMPI at q (ev_an_build marked it 255 - 0x57: the
+// destination is a JUMPDEST): runs the PUSH and the JUMPI in the same step
+// without storing v, with sp the stack height after the comparison. Both
+// ops' static gas is taken only when there is enough for both, and the
+// JUMPDEST landed on as in the PUSH + JUMPI pair; otherwise returns 0 and
+// the comparison stores v and the PUSH runs as its own step.
+fn ev_fcj(code: u64, q: u64, v: u64, sp: u64) -> u64 {
+    if load8(cf_jd + q) != 168 || ev_trace != 0 {
+        return 0;
+    }
+    let o1 = load8(code + q);
+    if o1 < 0x5f || o1 > 0x63 {
+        return 0;                    // a DUP or SWAP before the JUMPI
+    }
+    let g = (ev_tab[o1] & EV_M32) + (ev_tab[0x57] & EV_M32);
+    if cf_gas < g || sp > (ev_tab[o1] >> 40) {
+        return 0;
+    }
+    cf_gas = cf_gas - g;
+    let n = o1 - 0x5f;
+    cf_sp = sp - 1;
+    if v == 0 {
+        cf_pc = q + n + 2;
+        return 1;
+    }
+    let x = 0;
+    let k = 0;
+    while k < n fuel 4 {
+        x = (x << 8) | load8(code + q + 1 + k);
+        k = k + 1;
+    }
+    let gj = ev_tab[0x5b] & EV_M32;
+    if cf_gas >= gj {
+        cf_gas = cf_gas - gj;        // the JUMPDEST landed on, as its own step would
+        cf_pc = x + 1;
+    } else {
+        cf_pc = x;
+    }
+    return 1;
+}
 
 // ev_trace 1: one "depth pc op gas sp" line per step (debug drivers); 2:
 // alist.tl's access-list step; 3: the tracer's struct log step (trace.tl
