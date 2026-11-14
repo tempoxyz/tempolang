@@ -100,9 +100,9 @@
 #     The node journal of a block holds what its transactions wrote back:
 #     each tx writes only the accounts it changed (exec/tempo.tl
 #     tp_write_back), not every account the block touched so far, so the
-#     longest block journal is journal_max=44 records on t15 and 75 on the
-#     mixnet run (92 and 195 when every tx wrote all of them; 105,920 on a
-#     replay of a 400 tx/s devnet's mempool, 7,146 now).
+#     longest block journal is journal_max=33 records on t15 and 61 on the
+#     mixnet run (57 and 121 when every tx wrote all of them; 56,083 on a
+#     replay of a 400 tx/s devnet's mempool, 6,696 now).
 #     Then the same driver over a mixed devnet run (mix.txt.gz,
 #     scripts/mixnet/up.sh on a 7-slot localnet at T13: 5 tempo validators
 #     and this validator in slot 5, scripts/node-devnet/load.sh with
@@ -168,7 +168,7 @@ grep -q ' propose_match=150 .* mp_in=1 .* mp_strike=0 .* build_skip=0 .* build_b
 awk -v f=$D/gaslim.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) print l } { print }' "$OUT/in.txt" | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' finfail=0 .* txs_built=8160 .* mp_in=60 .* mp_strike=0 .* build_skip=0 build_cut=0 .* propose_ok=150 ' "$OUT/v" || { echo "gas limit selection: FAIL"; fail=1; }
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_inc=215 mp_bad=218 mp_seen=241 mp_strike=0 build_empty=0 certify_held_tried=48 certify_held=48 nonce_stale=284 nonce_gap=206 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=0 build_fallback=0 propose_ok=285 .* decoy_tried=36 decoy_built=36 decoy_match=36 .* journal_max=44$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
+grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_inc=215 mp_bad=218 mp_seen=241 mp_strike=0 build_empty=0 certify_held_tried=48 certify_held=48 nonce_stale=284 nonce_gap=206 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=0 build_fallback=0 propose_ok=285 .* decoy_tried=36 decoy_built=36 decoy_match=36 .* journal_max=33$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
 # each block executes once: our own builds are kept verified with their
 # build's state (self_kept: 285 proposals and 36 decoys), and verifying the
 # 95 held blocks and the 285 state-root mutants executes only them on
@@ -190,7 +190,7 @@ gzip -dc $D/mix.txt.gz > "$OUT/mix.txt"
 m=$(awk 'NR == FNR { h[$1] = "0x" $2; t[$1] = $3; next } $1 == "B" && ($2 in h) && h[$2] == $3 { n++; if (t[$2] > 0) { w++; x += t[$2] } } END { print n + 0, w + 0, x + 0 }' $D/mix_tl.txt "$OUT/mix.txt")
 if [ "$m" = "183 77 235" ]; then echo "mixnet tl-built blocks in the chain: ok"; else echo "mixnet tl-built blocks in the chain: FAIL ($m)"; fail=1; fi
 "$OUT/voter" < "$OUT/mix.txt" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=1200 finfail=0 .* propose_tried=900 propose_match=900 propose_held=300 propose_held_match=300 txblock_tried=383 txblock_match=383 txs_built=646 build_retry=0 .* build_empty=0 certify_held_tried=150 certify_held=150 nonce_stale=506 nonce_gap=376 build_skip=0 .* build_fallback=0 propose_ok=900 .* decoy_tried=68 decoy_built=68 decoy_match=68 .* journal_max=75$' "$OUT/v" || { echo "mixnet builder: FAIL"; fail=1; }
+grep -q ' final=1200 finfail=0 .* propose_tried=900 propose_match=900 propose_held=300 propose_held_match=300 txblock_tried=383 txblock_match=383 txs_built=646 build_retry=0 .* build_empty=0 certify_held_tried=150 certify_held=150 nonce_stale=506 nonce_gap=376 build_skip=0 .* build_fallback=0 propose_ok=900 .* decoy_tried=68 decoy_built=68 decoy_match=68 .* journal_max=61$' "$OUT/v" || { echo "mixnet builder: FAIL"; fail=1; }
 # 6: the snapshot after SECONDS (exit 3 on removal writes the same one)
 awk '/^B 151 /{exit} {print}' "$OUT/in.txt" > "$OUT/in150.txt"
 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/j" < "$OUT/in150.txt" > "$OUT/o" 2> "$OUT/e" || true

@@ -2145,8 +2145,8 @@ What the steps found, each fixed with a test:
   with the square of its transactions (15% of the validator's samples at
   800 tx/s, 3.6% after). It now writes only accounts that changed since
   its last write: the longest block journal on a replay of the 400 tx/s
-  mempool fell from 105,920 records to 7,146 (44 and 75 on val_full's
-  t15 and mixnet runs, 92 and 195 before; val_full checks journal_max).
+  mempool fell from 56,083 records to 6,696 (33 and 61 on val_full's
+  t15 and mixnet runs, 57 and 121 before; val_full checks journal_max).
 - With load.sh's default max fee (twice eth_gasPrice) the base fee rose
   past it under load; tempo's pool keeps such transactions queued, while
   the tl builder executed and struck them until they were dropped (28,576
