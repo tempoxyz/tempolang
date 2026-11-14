@@ -542,13 +542,13 @@ fn rx_tempo_fields(t: u64, s: u64) -> u64 {
 // basefee the block's base fee (for the effective gasPrice).
 fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: u64, idx: u64, basefee: u64) -> u64 {
     rx_init();
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let s = pv[t];
     rj_obj();
     rj_key(rx_k_type);
     rj_qty(ty);
     let dyn = 0;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         let v = pv[fld(s, 6)];
         if v >= 35 {
             rj_key(rx_k_chainid);
@@ -572,7 +572,7 @@ fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: 
         rx_q(fld(s, 8));
         rj_key(rx_k_v);
         rj_qty(v);
-    } else if ty == TX_2930 {
+    } else if ty == TxType.Eip2930 {
         rj_key(rx_k_chainid);
         rj_qty(pv[fld(s, 0)]);
         rj_key(rx_k_nonce);
@@ -592,7 +592,7 @@ fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: 
         let r = fld(s, 9);
         let ss = fld(s, 10);
         rx_rsv(po[r], pl[r], po[ss], pl[ss], pv[fld(s, 8)]);
-    } else if ty == TX_1559 || ty == TX_7702 {
+    } else if ty == TxType.Eip1559 || ty == TxType.Eip7702 {
         dyn = 1;
         rj_key(rx_k_chainid);
         rj_qty(pv[fld(s, 0)]);
@@ -605,7 +605,7 @@ fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: 
         rj_key(rx_k_maxprio);
         rx_q(fld(s, 2));
         rj_key(rx_k_to);
-        if ty == TX_1559 {
+        if ty == TxType.Eip1559 {
             rx_addr_opt(fld(s, 5));
         } else {
             rx_d(fld(s, 5));
@@ -615,7 +615,7 @@ fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: 
         rj_key(rx_k_accesslist);
         rx_access_list(fld(s, 8));
         let k = 9;
-        if ty == TX_7702 {
+        if ty == TxType.Eip7702 {
             rj_key(rx_k_authlist);
             rj_arr();
             let al = fld(s, 9);
@@ -646,7 +646,7 @@ fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: 
         let r2 = fld(s, k + 1);
         let s2 = fld(s, k + 2);
         rx_rsv(po[r2], pl[r2], po[s2], pl[s2], pv[fld(s, k)]);
-    } else if ty == TX_TEMPO {
+    } else if ty == TxType.Tempo {
         dyn = 2;
         rx_tempo_fields(t, s);
     }

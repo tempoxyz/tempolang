@@ -3,11 +3,14 @@
 // (transaction/envelope.rs: legacy 0x00, EIP-2930 0x01, EIP-1559 0x02,
 // EIP-7702 0x04, Tempo 0x76) and TempoTransaction (tempo_transaction.rs).
 
-const TX_LEGACY = 0;
-const TX_2930 = 1;
-const TX_1559 = 2;
-const TX_7702 = 4;
-const TX_TEMPO = 0x76;
+// A tx slot's po[] holds its type byte; TxType(po[t]) reads it as the enum.
+enum TxType {
+    Legacy = 0,
+    Eip2930 = 1,
+    Eip1559 = 2,
+    Eip7702 = 4,
+    Tempo = 0x76,
+}
 
 var S_CTX: u64;
 var S_INNER: u64;
@@ -258,7 +261,7 @@ fn dec_tx(i: u64, p: u64, lim: u64) -> u64 {
     pl[i] = 1;
     pp[i] = 1;
     if rd_list == 1 {
-        po[i] = TX_LEGACY;
+        po[i] = TxType.Legacy;
         e = dec_struct(S_LEGACY, c, p, lim);
         return e;
     }
@@ -271,16 +274,22 @@ fn dec_tx(i: u64, p: u64, lim: u64) -> u64 {
     let ty = load8(q);
     po[i] = ty;
     let sc = 0;
-    if ty == TX_2930 {
-        sc = S_2930;
-    } else if ty == TX_1559 {
-        sc = S_1559;
-    } else if ty == TX_7702 {
-        sc = S_7702;
-    } else if ty == TX_TEMPO {
-        sc = S_TEMPO;
-    } else {
-        return fail(RLP_E_CUSTOM, q);
+    match TxType(ty) {
+        TxType.Eip2930 => {
+            sc = S_2930;
+        }
+        TxType.Eip1559 => {
+            sc = S_1559;
+        }
+        TxType.Eip7702 => {
+            sc = S_7702;
+        }
+        TxType.Tempo => {
+            sc = S_TEMPO;
+        }
+        _ => {
+            return fail(RLP_E_CUSTOM, q);
+        }
     }
     e = dec_struct(sc, c, q + 1, qe);
     if e != 0 {
@@ -295,7 +304,7 @@ fn dec_tx(i: u64, p: u64, lim: u64) -> u64 {
 
 // Writes the EIP-2718 encoding of tx slot i (no block-list wrapping).
 fn enc_tx_2718(i: u64) -> u64 {
-    if po[i] != TX_LEGACY {
+    if TxType(po[i]) != TxType.Legacy {
         enc_byte(po[i]);
     }
     return enc_field(pv[i]);
@@ -305,7 +314,7 @@ fn enc_tx_2718(i: u64) -> u64 {
 // as a string); enc_plen[i] = its EIP-2718 length.
 fn enc_tx_len(i: u64) -> u64 {
     let n = enc_len(pv[i]);
-    if po[i] == TX_LEGACY {
+    if TxType(po[i]) == TxType.Legacy {
         enc_plen[i] = n;
         return n;
     }
@@ -316,7 +325,7 @@ fn enc_tx_len(i: u64) -> u64 {
 
 // enc_put of tx slot i after enc_tx_len: the bytes enc_tx writes.
 fn enc_tx_put(i: u64) -> u64 {
-    if po[i] == TX_LEGACY {
+    if TxType(po[i]) == TxType.Legacy {
         return enc_put(pv[i]);
     }
     enc_put_hdr(0x80, enc_plen[i]);
@@ -333,7 +342,7 @@ fn enc_tx_2718_2(i: u64) -> u64 {
     if wp + 1 + enc_len(pv[i]) > ENC_CAP {
         return enc_tx_2718(i);   // the checked writers mark the buffer full
     }
-    if po[i] != TX_LEGACY {
+    if TxType(po[i]) != TxType.Legacy {
         store8(wb + wp, po[i]);
         wp = wp + 1;
     }
@@ -341,7 +350,7 @@ fn enc_tx_2718_2(i: u64) -> u64 {
 }
 
 fn enc_tx(i: u64) -> u64 {
-    if po[i] == TX_LEGACY {
+    if TxType(po[i]) == TxType.Legacy {
         return enc_field(pv[i]);
     }
     let s = enc_list_begin();
