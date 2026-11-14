@@ -16,6 +16,12 @@
 #   UPDATE=1   rewrite each differing golden case (tests/golden/*.tar.gz)
 #              with the tl driver's output; only after a reviewed change to
 #              what a driver prints
+#   GROUP=a,b  run only these groups (CI runs one per job): core (the
+#              programs, goldens, tl0, bootstrap, list lint, mutants, tv,
+#              lang2), drivers (src-tl/tests), evm, oracle, node (tests/node
+#              and its groups), store, val_full, sync_bench, fin_follow
+#   SHARD=i/n  only the i-th of n slices of src-tl/tests
+#   BUILD_JOBS=n  parallel builds (default: the CPU count)
 set -u
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -29,6 +35,12 @@ pass=0; fail=0; failed=""
 ok() { pass=$((pass + 1)); echo "PASS $1"; }
 bad() { fail=$((fail + 1)); failed="$failed $1"; echo "FAIL $1${2:+: $2}"; }
 want() { [ -z "${ONLY:-}" ] || case $1 in *"$ONLY"*) return 0 ;; *) return 1 ;; esac; }
+grp() { [ -z "${GROUP:-}" ] || case ",$GROUP," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+BUILD_JOBS=${BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}
+throttle() { while [ "$(jobs -rp | wc -l)" -ge "$BUILD_JOBS" ]; do wait -n; done; }
+# took NAME: the seconds since the last took, printed at the end.
+tsec=$SECONDS; times=
+took() { times="$times $1=$((SECONDS - tsec))s"; tsec=$SECONDS; }
 
 # build NAME FILE...: concatenate (each file, a newline and the 0x1c file
 # separator that scopes priv items) into tl0c.
@@ -61,17 +73,24 @@ oracle_replay rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl 
 # tlc is built from src-tl/tlc.files, as the seed is.
 PROGRAMS="$PROGRAMS
 tlc        $(tr '\n' ' ' < src-tl/tlc.files)"
-echo "$PROGRAMS" | while read -r name files; do
+if grp core || grp drivers; then
+echo "$PROGRAMS" | { while read -r name files; do
   [ -n "$name" ] || continue
   set --; for f in $files; do set -- "$@" "src-tl/$f"; done
-  if build "$name" "$@"; then echo "PASS build $name"; else echo "FAIL build $name: $(head -c 300 "$T/$name.err")"; fi
-done > "$T/builds"
+  { if build "$name" "$@"; then echo "PASS build $name"; else echo "FAIL build $name: $(head -c 300 "$T/$name.err")"; fi > "$T/$name.res"; } &
+  throttle
+done; wait; }
+echo "$PROGRAMS" | while read -r name files; do [ -z "$name" ] || cat "$T/$name.res"; done > "$T/builds"
 while read -r line; do
   case $line in
     PASS*) ok "${line#PASS }" ;;
     FAIL*) l=${line#FAIL }; bad "${l%%:*}" "${l#*: }" ;;
   esac
 done < "$T/builds"
+took builds
+fi
+
+if grp core; then
 
 # Golden files: tests/golden/<driver>.tar.gz (scripts/golden.sh) holds
 # <driver>/<case>.in, which through the driver must give
@@ -81,54 +100,79 @@ done < "$T/builds"
 # fresh directory holding <case>.in as p.tl, stdin from <case>.stdin or
 # /dev/null; its .out is stdout, "--stderr" and stderr, "--out.bin" and the
 # hex of out.bin when the run left one, then "exit N".
-sh scripts/golden.sh unpack "$T/golden" || bad golden "unpack failed"
-for d in "$T"/golden/*/; do
-  [ -d "$d" ] || continue
-  drv=$(basename "$d")
-  [ -x "$T/$drv" ] || { bad "golden $drv" "driver not built"; continue; }
-  n=0; nbad=0; first=""
-  for o in "$d"*.out; do
-    c=${o%.out}; case_=$(basename "$c")
-    want "golden $drv/$case_" || continue
+# Each driver's cases run in chunks of up to 400, BUILD_JOBS chunks at once.
+# golden_chunk DRV K CASE...: prints "cases differing first-differing...".
+golden_chunk() {
+  local drv=$1 k=$2 c n=0 nbad=0 first= code exp sin A
+  local S=$T/gs.$drv.$k got=$T/gs.$drv.$k.got err=$T/gs.$drv.$k.err
+  shift 2
+  for c in "$@"; do
     n=$((n + 1))
     if [ -f "$c.args" ]; then
-      S=$T/case; rm -rf "$S"; mkdir -p "$S"; cp "$c.in" "$S/p.tl"
+      rm -rf "$S"; mkdir -p "$S"; cp "$c.in" "$S/p.tl"
       sin=/dev/null; [ -f "$c.stdin" ] && sin=$c.stdin
       read -r -a A < "$c.args"
-      (cd "$S" && exec "$T/$drv" "${A[@]}") < "$sin" > "$T/got" 2> "$T/err"
+      (cd "$S" && exec "$T/$drv" "${A[@]}") < "$sin" > "$got" 2> "$err"
       code=$?
-      { echo "--stderr"; cat "$T/err"
+      { echo "--stderr"; cat "$err"
         if [ -f "$S/out.bin" ]; then echo "--out.bin"; od -An -tx1 -v "$S/out.bin" | tr -d ' \n'; echo; fi
-      } >> "$T/got"
+      } >> "$got"
     else
-      { "$T/$drv" < "$c.in" > "$T/got"; } 2> /dev/null
+      { "$T/$drv" < "$c.in" > "$got"; } 2> /dev/null
       code=$?
     fi
-    exp=$(head -c 32 "$o" | tr -d '\0')
+    exp=; IFS= read -r -n 32 exp < "$c.out" || :
     case $exp in
-      "#reject-error"*) [ $code = 1 ] && tail -n 1 "$T/got" | grep -q '^error ' ;;
+      "#reject-error"*) [ $code = 1 ] && tail -n 1 "$got" | grep -q '^error ' ;;
       "#nonzero"*) [ $code != 0 ] ;;
-      *) printf 'exit %s\n' "$code" >> "$T/got"; cmp -s "$T/got" "$o" ;;
+      *) printf 'exit %s\n' "$code" >> "$got"; cmp -s "$got" "$c.out" ;;
     esac || {
-      nbad=$((nbad + 1)); first="$first $case_"
-      [ -z "${VERBOSE:-}" ] || diff "$o" "$T/got" | head -5
-      case $exp in "#"*) ;; *) [ -z "${UPDATE:-}" ] || { cp "$T/got" "$o"; refrozen=1; } ;; esac
+      nbad=$((nbad + 1)); first="$first ${c##*/}"
+      [ -z "${VERBOSE:-}" ] || diff "$c.out" "$got" | head -5 >&2
+      case $exp in "#"*) ;; *) [ -z "${UPDATE:-}" ] || { cp "$got" "$c.out"; : > "$T/refrozen"; } ;; esac
     }
+  done
+  echo "$n $nbad$first"
+}
+sh scripts/golden.sh unpack "$T/golden" || bad golden "unpack failed"
+gdrv=
+for d in "$T"/golden/*/; do
+  [ -d "$d" ] || continue
+  drv=${d%/}; drv=${drv##*/}
+  [ -x "$T/$drv" ] || { bad "golden $drv" "driver not built"; continue; }
+  gdrv="$gdrv $drv"; k=0; set --
+  for o in "$d"*.out; do
+    c=${o%.out}
+    want "golden $drv/${c##*/}" || continue
+    set -- "$@" "$c"
+    [ $# -lt 400 ] && continue
+    golden_chunk "$drv" $k "$@" > "$T/gs.$drv.$k.res" &
+    throttle; k=$((k + 1)); set --
+  done
+  [ $# = 0 ] || golden_chunk "$drv" $k "$@" > "$T/gs.$drv.$k.res" &
+  throttle
+done
+wait
+for drv in $gdrv; do
+  n=0; nbad=0; first=
+  for r in "$T"/gs."$drv".*.res; do
+    [ -f "$r" ] || continue
+    read -r cn cb cf < "$r"; n=$((n + cn)); nbad=$((nbad + cb)); first="$first ${cf:-}"
   done
   [ $n = 0 ] && continue
   if [ $nbad = 0 ]; then ok "golden $drv ($n cases)"; else bad "golden $drv" "$nbad of $n differ:$(echo $first | cut -c1-300)"; fi
 done
-if [ -n "${refrozen:-}" ]; then
+if [ -f "$T/refrozen" ]; then
   sh scripts/golden.sh pack "$T/golden" > /dev/null && echo "UPDATE: refroze the differing golden cases from the tl drivers"
 fi
+took golden
 
 # tl0 programs: tests/tl0/*.tl with "// expect:" headers (exit N, stdout "..",
-# stdin "..", args .., trap, reject).
-for f in tests/tl0/*.tl; do
-  [ -f "$f" ] || continue
-  name=tl0/$(basename "$f" .tl)
-  want "$name" || continue
-  exp_exit=0; exp_out=; has_out=0; stdin=; args=; mode=run
+# stdin "..", args .., trap, reject), BUILD_JOBS at once; tl0_one FILE prints
+# its PASS or FAIL line.
+tl0_one() {
+  local f=$1 name b line code exp_exit=0 exp_out= has_out=0 stdin= args= mode=run
+  b=${f##*/}; b=tl0_${b%.tl}; name=tl0/${b#tl0_}
   while IFS= read -r line; do
     case $line in
       "// expect: exit "*) exp_exit=${line#// expect: exit } ;;
@@ -139,32 +183,66 @@ for f in tests/tl0/*.tl; do
       "// expect: stdin "*) stdin=${line#// expect: stdin }; stdin=${stdin#\"}; stdin=${stdin%\"} ;;
     esac
   done < "$f"
-  b=tl0_$(basename "$f" .tl)
   if build "$b" "$f"; then
-    [ $mode = reject ] && { bad "$name" "compiled, expected reject"; continue; }
+    [ $mode = reject ] && { echo "FAIL $name: compiled, expected reject"; return; }
   else
-    [ $mode = reject ] && { ok "$name"; continue; }
-    bad "$name" "compile failed: $(head -c 200 "$T/$b.err")"; continue
+    [ $mode = reject ] && { echo "PASS $name"; return; }
+    echo "FAIL $name: compile failed: $(head -c 200 "$T/$b.err" | tr '\n' ' ')"; return
   fi
-  printf '%b' "$stdin" > "$T/stdin"
+  printf '%b' "$stdin" > "$T/$b.stdin"
   # shellcheck disable=SC2086
-  { (cd "$T" && exec "./$b" $args) < "$T/stdin" > "$T/out"; } 2> /dev/null
+  { (cd "$T" && exec "./$b" $args) < "$T/$b.stdin" > "$T/$b.out"; } 2> /dev/null
   code=$?
   if [ $mode = trap ]; then
-    [ $code = 132 ] && ok "$name" || bad "$name" "exit $code, expected SIGILL (132)"
-    continue
+    if [ $code = 132 ]; then echo "PASS $name"; else echo "FAIL $name: exit $code, expected SIGILL (132)"; fi
+    return
   fi
-  [ "$code" = "$exp_exit" ] || { bad "$name" "exit $code, expected $exp_exit"; continue; }
+  [ "$code" = "$exp_exit" ] || { echo "FAIL $name: exit $code, expected $exp_exit"; return; }
   if [ $has_out = 1 ]; then
-    printf '%b' "$exp_out" > "$T/exp"
-    cmp -s "$T/out" "$T/exp" || { bad "$name" "stdout differs"; continue; }
+    printf '%b' "$exp_out" > "$T/$b.exp"
+    cmp -s "$T/$b.out" "$T/$b.exp" || { echo "FAIL $name: stdout differs"; return; }
   fi
-  ok "$name"
+  echo "PASS $name"
+}
+tl0s=
+for f in tests/tl0/*.tl; do
+  [ -f "$f" ] || continue
+  b=${f##*/}; b=${b%.tl}
+  want "tl0/$b" || continue
+  tl0s="$tl0s $b"
+  tl0_one "$f" > "$T/tl0_$b.res" &
+  throttle
 done
+wait
+for b in $tl0s; do
+  read -r line < "$T/tl0_$b.res"
+  case $line in
+    PASS*) ok "${line#PASS }" ;;
+    *) l=${line#FAIL }; bad "${l%%: *}" "${l#*: }" ;;
+  esac
+done
+took tl0
 
 # Bootstrap: seed builds tl0c, tl0c builds itself, both equal seed/tlc.
 if [ -f scripts/bootstrap.sh ] && want bootstrap; then
   if bash scripts/bootstrap.sh > "$T/boot" 2>&1; then ok bootstrap; else bad bootstrap "$(tail -n 3 "$T/boot")"; fi
+  took bootstrap
+fi
+
+# Build lists (src-tl/tests/*.files, through scripts/list.sh): every path
+# exists, and no list repeats tl-exec's list instead of saying @exec.
+if want lint/files; then
+  bash tests/evm/files.sh > "$T/exec.lst"
+  nl=0; lbad=
+  for fl in src-tl/tests/*.files; do
+    nl=$((nl + 1))
+    for f in $(bash scripts/list.sh "$fl"); do [ -f "src-tl/$f" ] || lbad="$lbad $fl:$f"; done
+    tr ' ' '\n' < "$fl" | grep . | sed 's|^|src-tl/|' | grep -cxFf "$T/exec.lst" > "$T/n" || :
+    [ "$(cat "$T/n")" -lt "$(wc -l < "$T/exec.lst")" ] || lbad="$lbad $fl:inlines-tl-exec's-list(use-@exec)"
+  done
+  if [ -z "$lbad" ]; then ok "lint/files ($nl lists)"; else bad lint/files "$(echo $lbad | cut -c1-300)"; fi
+  took lint
+fi
 fi
 
 # HOOK: tl test drivers in src-tl/tests/. Each src-tl/tests/NAME.files (one
@@ -183,12 +261,26 @@ fi
 # Without NAME.run, NAME runs once with no arguments. TL_HEAVY=1 also runs
 # the lines of NAME.heavy (longer runs, same format).
 B=$T
-for fl in src-tl/tests/*.files; do
-  [ -f "$fl" ] || continue
-  nm=$(basename "$fl" .files)
-  want "tests/$nm" || continue
-  set --; for f in $(cat "$fl"); do set -- "$@" "src-tl/$f"; done
-  if ! build "t_$nm" "$@"; then bad "tests/$nm" "build: $(head -c 200 "$T/t_$nm.err")"; continue; fi
+drivers=; i=0
+if grp drivers; then
+  for fl in src-tl/tests/*.files; do
+    [ -f "$fl" ] || continue
+    nm=$(basename "$fl" .files)
+    want "tests/$nm" || continue
+    i=$((i + 1))
+    case ${SHARD:-} in */*) [ $(( (i - 1) % ${SHARD#*/} + 1 )) = "${SHARD%/*}" ] || continue ;; esac
+    drivers="$drivers $nm"
+  done
+fi
+for nm in $drivers; do
+  { set --; for f in $(bash scripts/list.sh "src-tl/tests/$nm.files"); do set -- "$@" "src-tl/$f"; done
+    build "t_$nm" "$@" || : > "$T/t_$nm.bfail"; } &
+  throttle
+done; wait
+[ -z "$drivers" ] || took driver-builds
+for nm in $drivers; do
+  if [ -f "$T/t_$nm.bfail" ]; then bad "tests/$nm" "build: $(head -c 200 "$T/t_$nm.err")"; continue; fi
+  dsec=$SECONDS
   runs=src-tl/tests/$nm.run
   { if [ -f "$runs" ]; then cat "$runs"; else echo; fi
     if [ -n "${TL_HEAVY:-}" ] && [ -f "src-tl/tests/$nm.heavy" ]; then cat "src-tl/tests/$nm.heavy"; fi
@@ -218,7 +310,14 @@ for fl in src-tl/tests/*.files; do
            bad "$label" "stdout differs from $gold"; [ -z "${VERBOSE:-}" ] || diff "$gold" "$T/t_$nm.out" | head -5; fi ;;
     esac
   done 3< "$T/t_$nm.runs"
+  echo "$((SECONDS - dsec)) tests/$nm" >> "$T/driver_times"
 done
+if [ -n "$drivers" ]; then
+  took drivers
+  echo "slowest drivers (s): $(sort -rn "$T/driver_times" | head -n 12 | tr '\n' ' ')"
+fi
+
+if grp core; then
 
 # DST mutants (tests/dst.rs's): the DST must catch a code generator bug.
 # Each builds src-tl/tests/dst.files with gen.tl edited (perl -0pe EXPR) and
@@ -228,7 +327,7 @@ mutant() { # name expr args input pattern
   perl -0pe "$2" src-tl/gen.tl > "$T/gen_$1.tl"
   cmp -s src-tl/gen.tl "$T/gen_$1.tl" && { bad "mutant/$1" "edit did not apply"; return; }
   local nm=$1 args=$3 inp=$4 pat=$5 f
-  set --; for f in $(cat src-tl/tests/dst.files); do
+  set --; for f in $(bash scripts/list.sh src-tl/tests/dst.files); do
     if [ "$f" = gen.tl ]; then set -- "$@" "$T/gen_$nm.tl"; else set -- "$@" "src-tl/$f"; fi
   done
   build "m_$nm" "$@" || { bad "mutant/$nm" "build: $(head -c 200 "$T/m_$nm.err")"; return; }
@@ -261,25 +360,31 @@ if [ -f scripts/lang2-test.sh ] && want lang2; then
   if TL0C="$TL0C" OUT="$T/lang2" bash scripts/lang2-test.sh > "$T/lang2.log" 2>&1; then ok "lang2 ($(tail -n 1 "$T/lang2.log"))"; else bad lang2 "$(grep FAIL "$T/lang2.log" | head -5 | tr '\n' ' ') $(tail -n 1 "$T/lang2.log")"; fi
 fi
 
+took mutants+tv+lang2
+fi
+
 # tl-exec against the vendored GeneralStateTests subset (tests/evm/run.sh):
 # every case must pass.
-if [ -f tests/evm/run.sh ] && want evm; then
+if [ -f tests/evm/run.sh ] && grp evm && want evm; then
   TL0C="$TL0C" JOBS=2 OUT="$T/evm" bash tests/evm/run.sh > "$T/evm.log" 2>&1
   tot=$(grep '^TOTAL' "$T/evm.log" | sed 's/ (details.*//')
   if echo "$tot" | awk '{ split($3, a, "/"); exit !(a[2] > 0 && a[1] == a[2] && NF == 4) }'; then ok "evm ($tot)"; else bad evm "${tot:-no TOTAL line}: $(grep -m3 '^FAIL' "$T/evm/cases.txt" 2>/dev/null | tr '\n' ' ')"; fi
+  took evm
 fi
 
 # The oracle's gate (tests/oracle/run.sh): every trace of tests/oracle
 # replayed on interp.tl and on native code, the trace mutator and the
 # planted bugs of tests/oracle/mutants.txt.
-if [ -f tests/oracle/run.sh ] && want oracle; then
+if [ -f tests/oracle/run.sh ] && grp oracle && want oracle; then
   if TL0C="$TL0C" bash tests/oracle/run.sh > "$T/oracle" 2>&1; then ok "oracle ($(grep -c '^PASS' "$T/oracle") checks)"; else bad oracle "$(grep '^FAIL' "$T/oracle" | head -n 3)"; fi
+  took oracle
 fi
 
 # The node's offline import checks over the pinned chain vectors
 # (tests/node/run.sh; summaries must equal tests/node/expected.txt).
-if [ -f tests/node/run.sh ] && want node; then
+if [ -f tests/node/run.sh ] && grp node && want node; then
   if TL0C="$TL0C" sh tests/node/run.sh tests/crypto/tlc.sh > "$T/node.log" 2>&1; then ok "node ($(tail -n 1 "$T/node.log"))"; else bad node "$(tail -n 3 "$T/node.log" | tr '\n' ' ')"; fi
+  took node
 fi
 
 # The node's groups (tests/node/<group>/run.sh): chain vectors per area, a
@@ -292,9 +397,10 @@ for g in ca chan devnet dkg fee fin keychain paths state state_full pc pc/dex pc
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
     *) set -- sh "tests/node/$g/run.sh" "$ROOT/tests/crypto/tlc.sh" ;;
   esac
-  [ -d "tests/node/${g%/p384}" ] && want "node/$g" || continue
+  [ -d "tests/node/${g%/p384}" ] && grp node && want "node/$g" || continue
   l="$T/node_$(echo "$g" | tr / _).log"
   if TL0C="$TL0C" "$@" > "$l" 2>&1; then ok "node/$g ($(tail -n 1 "$l"))"; else bad "node/$g" "$(tail -n 3 "$l" | tr '\n' ' ')"; fi
+  took "node/$g"
 done
 
 # tl-store (tests/store/run.sh, built by the seed through tests/store/tlc,
@@ -302,7 +408,7 @@ done
 # roots, the trie, state, trie_db and KV crash DSTs with their canaries and
 # mutants. The KV crash DST runs 40 seeds here, its default 200 with
 # TL_HEAVY=1 (STORE_KV_DST="seeds ops" overrides).
-if [ -f tests/store/run.sh ] && want store; then
+if [ -f tests/store/run.sh ] && grp store && want store; then
   kvd=${STORE_KV_DST:-40 2000}
   [ -z "${TL_HEAVY:-}" ] || kvd=${STORE_KV_DST:-200 2000}
   if TL0C="$TL0C" ORACLE=off JOBS=2 KV_DST="$kvd" sh tests/store/run.sh > "$T/store" 2>&1; then
@@ -310,28 +416,34 @@ if [ -f tests/store/run.sh ] && want store; then
   else
     bad store "$(grep -E 'FAIL|crashed' "$T/store" | head -n 3 | tr '\n' ' ')"
   fi
+  took store
 fi
 
 # The full-state validator offline (tests/node/val_full/run.sh): usage exit,
 # catch-up over 200 pinned devnet blocks, its canaries and propose_match.
-if [ -f tests/node/val_full/run.sh ] && want val_full; then
+if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
   if TL0C="$TL0C" sh tests/node/val_full/run.sh "$TL0C" > "$T/val_full.log" 2>&1; then ok "val_full"; else bad val_full "$(tail -n 3 "$T/val_full.log" | tr '\n' ' ')"; fi
+  took val_full
 fi
 
 # Catch-up over the resolver (tests/node/sync_bench/run.sh): the node at
 # genesis fetches the 200 blocks from 4 loopback tl peers by the parent walk
 # and by the Finalized window, then with one peer serving corrupt
 # finalizations.
-if [ -f tests/node/sync_bench/run.sh ] && want sync_bench; then
+if [ -f tests/node/sync_bench/run.sh ] && grp sync_bench && want sync_bench; then
   if sh tests/node/sync_bench/run.sh "$TL0C" > "$T/sync_bench.log" 2>&1; then ok "sync_bench ($(grep -c '^sync_bench mode' "$T/sync_bench.log") runs)"; else bad sync_bench "$(tail -n 3 "$T/sync_bench.log" | tr '\n' ' ')"; fi
+  took sync_bench
 fi
 
 # The live follower's finality through a descendant's certificate
 # (tests/node/fin/follow.sh): pinned devnet and presto streams with heights
 # lacking their own certificate, and its canaries.
-if [ -f tests/node/fin/follow.sh ] && want fin_follow; then
+if [ -f tests/node/fin/follow.sh ] && grp fin_follow && want fin_follow; then
   if TL0C="$TL0C" BIN= sh tests/node/fin/follow.sh tests/crypto/tlc.sh > "$T/fin_follow.log" 2>&1; then ok "fin_follow"; else bad fin_follow "$(tail -n 3 "$T/fin_follow.log" | tr '\n' ' ')"; fi
+  took fin_follow
 fi
 
+echo "times:$times"
 echo "summary: $pass passed, $fail failed"
+[ $((pass + fail)) -gt 0 ] || { echo "no tests ran (GROUP=${GROUP:-} SHARD=${SHARD:-} ONLY=${ONLY:-})"; exit 1; }
 [ $fail = 0 ] || { echo "failed:$failed"; exit 1; }
