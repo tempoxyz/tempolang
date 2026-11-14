@@ -11,11 +11,11 @@ const PCM_HUGE = 18446744073709551615;
 const PCM_M32 = 4294967295;
 
 var pcm_ready: u64;
-var pcm_m: u64;     // modulus, n limbs
-var pcm_b: u64;     // base mod m
-var pcm_r: u64;     // accumulator
-var pcm_p: u64;     // product (2n + 1 limbs)
-var pcm_vn: u64;    // normalized divisor
+@range(140737488355328) var pcm_m: u64;     // modulus, n limbs
+@range(140737488355328) var pcm_b: u64;     // base mod m
+@range(140737488355328) var pcm_r: u64;     // accumulator
+@range(140737488355328) var pcm_p: u64;     // product (2n + 1 limbs)
+@range(140737488355328) var pcm_vn: u64;    // normalized divisor
 var pcm_n: u64;
 var pcm_big: u64;
 
@@ -91,7 +91,7 @@ fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
     return nl;
 }
 
-fn pcm_clz32(x: u64) -> u64 {
+@total fn pcm_clz32(x: u64) -> u64 {
     let n = 0;
     let v = x;
     while (v & 2147483648) == 0 && n < 32 fuel 33 {

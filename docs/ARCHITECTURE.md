@@ -214,11 +214,20 @@ allocation), so a program without them compiles as before:
 - `@rec(N)`: recursion whose first parameter drops at every call, depth at
   most N, with a cost bound through it;
 - `@pre(...)`: preconditions assumed in the body and proven at each call;
-  `@range(N)` on a var: every store is proven to keep it at most N;
+  `@range(N)` on a var: every store is proven to keep it at most N
+  (an `arena_alloc` result is known below 2^47, so `@range(140737488355328)`
+  holds an arena pointer and `base + 32 * i` proves for a bounded `i`);
 - `@trusted`: audited primitives (`src-tl/lib/mem.tl`'s typed arena
   accessors) that `@total` code may call.
 
-u256.tl's limb functions carry `@total`/`@bound` contracts.
+u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
+57 of 471 functions (about 440 of 9,700 function lines) are `@total`: slot
+accessors and gas, fork, log and precompile helpers, with `@pre` index bounds
+on the state, gas and tx tables and `@range` on the 85 arena pointer vars;
+the rest trap at runtime as before (2,809 of 5,264 trap sites unproven, `tlc
+check0` over the blocktest build). The node binary is byte-identical with and
+without these attributes. The main blockers are raw `load64`/`store64` word
+access and pointer arithmetic on locals.
 
 #### Units and sealed types
 

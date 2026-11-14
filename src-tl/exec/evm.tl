@@ -26,9 +26,9 @@ var ev_ftop: u64;
 var ev_in: [u8; 256];
 var ev_out: [u8; 256];
 var ev_save: [u64; 22660];
-var ev_vals: u64;       // per-depth CALLVALUE words
-var ev_t: u64;          // scratch words ev_t + 32k, k < 16
-var ev_buf: u64;        // 256 scratch bytes
+@range(140737488355328) var ev_vals: u64;       // per-depth CALLVALUE words
+@range(140737488355328) var ev_t: u64;          // scratch words ev_t + 32k, k < 16
+@range(140737488355328) var ev_buf: u64;        // 256 scratch bytes
 var ev_moff: u64;
 var ev_r_gas: Gas;
 var ev_r_out: u64;
@@ -42,11 +42,11 @@ var ev_halt_gas: Gas;
 var ev_halt_sp: u64;
 var ev_halt_create: u64;  // a top-level create's deployed code was refused: 1 too large, 2 starts with 0xef, 3 deposit out of gas
 // transaction context (set by tx.tl)
-var ev_env: u64;        // ENV_N words
+@range(140737488355328) var ev_env: u64;        // ENV_N words
 var ev_origin: u64;     // account index
-var ev_price: u64;      // word
-var ev_blobfee: u64;    // word
-var ev_blobs: u64;      // blob hash words
+@range(140737488355328) var ev_price: u64;      // word
+@range(140737488355328) var ev_blobfee: u64;    // word
+@range(140737488355328) var ev_blobs: u64;      // blob hash words
 var ev_nblobs: u64;
 var ev_fork: u64;
 var ev_logs: u64;
@@ -162,7 +162,7 @@ fn ev_init() -> u64 {
     return 0;
 }
 
-fn ev_tw(k: u64) -> u64 {
+@total @pre(k < 16) fn ev_tw(k: u64) -> u64 {
     return ev_t + 32 * k;
 }
 
@@ -586,7 +586,7 @@ const EV_M32 = 4294967295;
 var ev_tab: [u64; 256];
 var ev_tab_ver: u64;             // gas_ver + 1 of the tables ev_tab was built from
 
-fn ev_tab_build() -> u64 {
+@total fn ev_tab_build() -> u64 {
     let op = 0;
     while op < 256 fuel 256 {
         let t = op_gas[op];
@@ -611,7 +611,7 @@ fn ev_tab_build() -> u64 {
 // code from memory or a transaction) is analysed on the frame heap.
 const EV_CHB = 67108864;       // cache region bytes
 const EV_CHN = 16384;          // cache table entries (power of two)
-var ev_ch: u64;
+@range(140737488355328) var ev_ch: u64;
 var ev_chtop: u64;
 var ev_chgen: u64;
 var ev_ch_key: [u64; EV_CHN];
@@ -629,9 +629,9 @@ var ev_an_jd: u64;
 // full region or table falls back to the per-transaction copy.
 const EV_PAC_BYTES = 134217728;
 const EV_PAC_N = 32768;          // table entries (power of two)
-var ev_pac: u64;
+@range(140737488355328) var ev_pac: u64;
 var ev_pac_top: u64;
-var ev_pac_keys: u64;            // 32 bytes per entry
+@range(140737488355328) var ev_pac_keys: u64;            // 32 bytes per entry
 var ev_pac_val: [u64; EV_PAC_N];
 var ev_pac_used: u64;
 
