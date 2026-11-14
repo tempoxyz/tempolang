@@ -10,7 +10,7 @@
 //     the time); one in 30: ENV black (an actor on pathUSD's blacklist a
 //     third of the time, else off); each followed by CELLS;
 //   - an op drawn by weight (store_blocked 5, claim 5, burn_blocked_receipt
-//     2). store_blocked: reason 1..2, kind 0..1, an amount (0, small, 2^64,
+//     2). store_blocked: reason 1..2, kind 0..1, an amount (0, 1, small, 2^64,
 //     2^95); its receipt must not be unclaimed already (the nonce went back),
 //     else the step claims that receipt instead; EXTERNS2, WITNESS (key),
 //     OP, CELLS. claim and burn_blocked_receipt: mostly a funded receipt, a
@@ -125,6 +125,9 @@ fn grp_amount(w: u64) -> u64 {
     if r == 2 {
         store64(w + 8, 2147483648);
         return 0;
+    }
+    if r == 3 {
+        return lv_wsmall(w, 1);
     }
     return lv_wsmall(w, 1 + lv_below(1000000));
 }

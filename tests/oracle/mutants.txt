@@ -69,6 +69,7 @@ native|ar-register-jcc2|examples/precompiles/address_registry.tl|address_registr
 source|rg-no-authority|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require is_recovery_authority[sender] else UnauthorizedClaimer;|
 source|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] >= 0 else InvalidReceipt;
 source|rg-no-nonce-write|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|        nonce += 1;|
+source|rg-claim-gt1|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] > 1 else InvalidReceipt;
 native|rg-claim-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|claim|0
 native|rg-store-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|store_blocked|1
 source|ca-no-primitive-root|examples/precompiles/configurable_account.tl|configurable_account-T15|    require upgrade_eligibility == PRIMITIVE_ROOT else PrimitiveRootRequired;|
