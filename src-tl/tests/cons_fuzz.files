@@ -15,6 +15,7 @@ crypto/bls12381_fr.tl
 crypto/keccak_f.tl
 crypto/keccak.tl
 rlp.tl
+store/mpt.tl
 net/sock.tl
 net/args.tl
 net/p2p.tl

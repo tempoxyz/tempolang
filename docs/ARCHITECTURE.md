@@ -1778,7 +1778,13 @@ loopback, every one of them needed (5 of 7), with epoch length 40 and a
 sixth validator, slot 7 (a fresh key, no share), and puts
 two pre-signed Validator Config V2 owner transactions (tests/node/tlnet/
 txs.txt: addValidator of slot 7's key, deactivateValidator of slot 6) into
-every validator's mempool file at genesis. The outcome at block 39 names
+every validator's mempool file at genesis. Its ports are the ones genesis
+and the signed transactions name, so run.sh and rpc.sh take an exclusive
+flock (tests/node/tlnet/lock.sh, TLNET_LOCK, by default the
+~/lanes/tlnet.lock shared hosts use; the validators inherit it) once the
+validator is built, and a second run on the host waits for the first
+instead of colliding with it; a run already wrapped in flock(1) on that
+file by a caller goes on. The outcome at block 39 names
 slots 0..5 and 7 the next players; epoch 1's round deals slot 7 share 0,
 and from block 80 the players are those seven, five of them live, so
 nothing finalizes without slot 7's votes (18 or 19 of them per run, all
@@ -1885,11 +1891,31 @@ block must be the chain's (digest and header hash) and the node must
 reach the tip. 2000 seeds (71 s): 12000 certificates, 12000 votes and
 2000 batches with no forged acceptance and no batch disagreement, and
 200000 commits through 38046 gap blocks with 0 wrong commits, 0 stalls
-and no crash. The fuzz also shows that a block's digest covers only its
-header. A peer can change the rest of a block it serves (7 times in the
-2000 seeds) and the resolver takes it. Executing it refuses it by its
-transactions root, so the commit fails and the height is asked again,
-which the harness does as node_sync_commit would.
+and no crash. The fuzz also showed that a block's digest covers only its
+header: a peer could change the rest of a block it served (7 times in the
+2000 seeds) and the resolver took it, to be refused only when executing
+it failed its transactions root. The resolver now checks every block it
+takes from a peer against its header on arrival (resolver.tl rv_body_ok,
+as reth's validate_body_against_header): the ordered-trie root of its
+transactions (store/mpt.tl) is the header's transactions root,
+keccak(rlp(ommers)) its ommers hash, and the withdrawals are there with
+their root exactly when the header has one. A block that fails is refused
+like one with a wrong hash (rv_body_bad; another peer is asked and, in the
+catch-up window, the sender is no longer asked while another is not).
+cons_fuzz's chain now carries transactions (0 to 5, or 128 to 327 in one
+block of 8, so trie keys of 1, 2 and 3 bytes), a new fault changes a
+served block's transactions with its header kept, and a committed block
+whose bytes differ from the chain's fails the run: 2000 seeds (95 s),
+13266 changed answers, 10474 refused on arrival (the rest lost, doubled
+or cut by other faults), 200000 commits, 0 wrong, 0 stalls; with the
+check switched off 34 of 40 seeds commit a changed block. sync_bench's
+GAP 3 has peer 1 add a transaction to every block it serves: 5 answers
+refused (it is not asked again), block 200 in 2.5 s, as fast as the other
+gap runs, and no honest run refuses one. net_resolver body checks real
+Moderato block 2,780,000 (530 transactions) and six mutants that keep its
+header; offline it passed all 544 blocks of tests/node's inputs and 8
+Moderato blocks of 241 to 530 transactions (2564 in all, 25 ms with 48
+mutants).
 
 A tempolang majority. On a 7-slot devnet (epoch length 120) with 5
 full-state tl validators, 2 tempo validators, a tempo follower and the tl
@@ -3025,7 +3051,9 @@ cargo is absent.
   loopback between tl peers, and tests/net/resolver_p2p.txt, a live capture
   of channel 4 against the Rust validators (requests both ways, Finalized
   requests, responses and Errors), decoded, re-encoded byte for byte and
-  every Block response hashed to its digest. Catch-up (rv_sy_*) asks for
+  every Block response hashed to its digest with a body that matches its
+  header (rv_body_ok: transactions root, ommers hash, withdrawals root;
+  every block taken from a peer passes it on arrival). Catch-up (rv_sy_*) asks for
   Finalized{h} of the 64 heights above the tip at once, lowest first, each
   from the member with the fewest in flight (at most 16), another after an
   Error, a bad answer or a timeout; each member is paced at 7 requests per

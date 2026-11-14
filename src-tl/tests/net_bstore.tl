@@ -158,6 +158,11 @@ fn tb_mkblock(h: u64, at: u64) -> u64 {
             store8(p + k + 1 + i, (h * 7 + f * 31 + i) & 255);
             i = i + 1;
         }
+        // an empty body's ommers hash and transactions root (rv_body_ok)
+        if f == 0 || f == 3 {
+            store8(tb_tmp2, 0xc0 - (f / 3) * 0x40);
+            keccak256(tb_tmp2, 1, p + k + 1);
+        }
         k = k + 1 + w;
         f = f + 1;
     }

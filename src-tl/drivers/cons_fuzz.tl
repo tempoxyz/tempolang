@@ -28,17 +28,20 @@
 // (gap blocks, fetched by digest). Peer 0 is honest; each other peer has
 // a random set of faults: Error for everything, a random byte flipped, a
 // wrong request ID, the answer for another height, a truncated answer, no
-// answer, a stale earlier answer, every answer twice. The node takes runs
+// answer, a stale earlier answer, every answer twice, the block's
+// transactions changed with its header (so its digest) kept. The node takes runs
 // as vd_sync does (rv_sy_trim, the top finalization checked, one by one
 // when it fails without a gap, rv_sy_fail_at with one). Checks: every
 // committed block is the chain's at its height (its digest and the hash
-// of its header; the digest covers only the header, so a block whose
-// other bytes a peer changed fails as executing it would, by its
-// transactions root, and is asked again: body), and the node reaches N
+// of its header) and has the chain block's bytes (the digest covers only
+// the header: a block whose transactions a peer changed must be refused
+// on arrival, rv_body_ok, never committed: body), and the node reaches N
 // within 300 simulated seconds.
 //
 // Prints "cons_fuzz seeds S certs C cert_acc A votes V vote_acc W batches B
-// gap G runs R commits K wrong 0 stalls 0 bad X err E tmo T body Y" and exits 1 on
+// gap G runs R commits K wrong 0 stalls 0 bad X err E tmo T body 0
+// tampered M body_bad Z" (M answers with changed transactions sent, Z
+// answers the resolver refused for their body) and exits 1 on
 // any check failure (the seed and part are printed).
 
 const CF_MAXB = 160;
@@ -57,7 +60,7 @@ var cf_cert: u64;
 var cf_clen: [u64; CF_MAXB];
 var cf_ident: u64;
 var cf_fail: u64;
-var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body ";
+var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body tampered body_bad ";
 var cf_m_fail: [u8; 32] = "cons_fuzz: FAIL seed ";
 var cf_m_what: [u8; 16] = " check ";
 var cf_ns: [u8; 8] = "TEMPO";
@@ -144,14 +147,23 @@ fn cf_rlp(out: u64, list: u64, n: u64) -> u64 {
     return 3;
 }
 
-// Blocks 1..n in the shape resolver.tl's rv_binfo and rv_block_hash read
-// (a list whose first item, hashed, is [0, 0, 0, [parent, 7 empty
-// strings, number, padding]]), each on its parent, with 0 to 2000 bytes
-// of padding; block 0's digest is a fixed value.
+// Blocks 1..n in the shape resolver.tl reads: [[0, 0, 0, [parent, ommers
+// hash, "", "", transactions root, "", "", "", number, padding]], txs, []],
+// each on its parent, with 0 to 2000 bytes of padding and a body that
+// matches its header (rv_body_ok): 0 to 5 transactions (typed: a string
+// of a type byte and 19 to 199 bytes; legacy: a list of one string), or
+// in one block of 8, 128 to 327 three-byte typed ones (index keys of one,
+// two and three bytes). cf_toff[h] is where the transactions list starts
+// in block h, cf_tlen[h] its length. Block 0's digest is a fixed value.
+const CF_BL = 4608;
+var cf_toff: [u64; CF_MAXB];
+var cf_tlen: [u64; CF_MAXB];
 fn cf_chain(n: u64) -> u64 {
     cf_bdig = arena_alloc(32 * CF_MAXB);
-    cf_bbuf = arena_alloc(CF_MAXB * 2200);
+    cf_bbuf = arena_alloc(CF_MAXB * CF_BL);
     let e = arena_alloc(2200);
+    let t = arena_alloc(2200);
+    let x = arena_alloc(64);
     let i = 0;
     while i < 32 fuel 32 {
         store8(cf_bdig + i, 7 * i + 1);
@@ -160,13 +172,60 @@ fn cf_chain(n: u64) -> u64 {
     let off = 0;
     let h = 1;
     while h <= n && h < CF_MAXB fuel CF_MAXB {
+        // the transactions list at t (its payload from t + 3)
+        let tp = 3;
+        let nt = cf_below(6);
+        let tiny = 0;
+        if cf_below(8) == 0 {
+            nt = 128 + cf_below(200);
+            tiny = 1;
+        }
+        i = 0;
+        while i < nt fuel 400 {
+            let l = 20 + cf_below(180);
+            if tiny == 1 {
+                store8(t + tp, 0x82);
+                store8(t + tp + 1, 1 + cf_below(4));
+                store8(t + tp + 2, cf_below(256));
+                tp = tp + 3;
+                l = 0;
+            } else if cf_below(2) == 0 {
+                tp = tp + cf_rlp(t + tp, 0, l);
+                store8(t + tp, 1 + cf_below(4));
+                tp = tp + 1;
+                l = l - 1;
+            } else {
+                tp = tp + cf_rlp(t + tp, 1, cf_rlp(x, 0, l) + l);
+                tp = tp + cf_rlp(t + tp, 0, l);
+            }
+            let j = 0;
+            while j < l fuel 200 {
+                store8(t + tp + j, cf_below(256));
+                j = j + 1;
+            }
+            tp = tp + l;
+            i = i + 1;
+        }
+        let th = cf_rlp(x, 1, tp - 3);
+        let tl0 = t + 3 - th;
+        rv_cpy(tl0, x, th);
+        let txl = tp - 3 + th;
         // the inner header's items
         let p = 0;
         store8(e + p, 160);
         rv_cpy(e + p + 1, cf_bdig + 32 * (h - 1), 32);
-        p = p + 33;
+        store8(e + 33, 160);
+        store8(x, 192);
+        keccak256(x, 1, e + 34);
+        store8(e + 66, 128);
+        store8(e + 67, 128);
+        store8(e + 68, 160);
+        if rv_list_root(tl0, tl0 + txl, 1, e + 69) != 1 {
+            return 0;
+        }
+        p = 101;
         i = 0;
-        while i < 7 fuel 7 {
+        while i < 3 fuel 3 {
             store8(e + p, 128);
             p = p + 1;
             i = i + 1;
@@ -187,32 +246,36 @@ fn cf_chain(n: u64) -> u64 {
             i = i + 1;
         }
         p = p + pad;
-        // [0, 0, 0, [inner]] then the block [that, []]
+        // [0, 0, 0, [inner]] then the block [that, txs, []]
         let b = cf_bbuf + off;
-        let hl = cf_rlp(e + 2100, 1, p);
+        let hl = cf_rlp(x, 1, p);
         let wl = 3 + hl + p;
-        let ol = cf_rlp(e + 2110, 1, wl);
-        let bl = cf_rlp(e + 2120, 1, ol + wl + 1);
+        let ol = cf_rlp(x + 8, 1, wl);
+        let bl = cf_rlp(x + 16, 1, ol + wl + txl + 1);
         let q = 0;
-        rv_cpy(b + q, e + 2120, bl);
+        rv_cpy(b + q, x + 16, bl);
         q = q + bl;
         let hs = b + q;
-        rv_cpy(b + q, e + 2110, ol);
+        rv_cpy(b + q, x + 8, ol);
         q = q + ol;
         store8(b + q, 128);
         store8(b + q + 1, 128);
         store8(b + q + 2, 128);
         q = q + 3;
-        rv_cpy(b + q, e + 2100, hl);
+        rv_cpy(b + q, x, hl);
         q = q + hl;
         rv_cpy(b + q, e, p);
         q = q + p;
+        cf_toff[h] = q;
+        cf_tlen[h] = txl;
+        rv_cpy(b + q, tl0, txl);
+        q = q + txl;
         store8(b + q, 192);
         q = q + 1;
         keccak256(hs, ol + wl, cf_bdig + 32 * h);
         cf_boff[h] = off;
         cf_blen[h] = q;
-        if rv_binfo(b, q) != 1 || rv_bh != h || rv_eq(rv_bpar, cf_bdig + 32 * (h - 1)) != 1 {
+        if q > CF_BL || rv_binfo(b, q) != 1 || rv_bh != h || rv_eq(rv_bpar, cf_bdig + 32 * (h - 1)) != 1 || rv_body_ok(b, q) != 1 {
             return 0;
         }
         off = off + q;
@@ -494,6 +557,20 @@ fn cf_answer(p: u64, m: u64, n: u64) -> u64 {
         let h = rv_kh + 1 + cf_below(3);
         rv_kh = h;
     }
+    // the height of the block the answer carries
+    let bh = 0;
+    if rv_ksub == 1 {
+        bh = rv_kh;
+    } else if rv_ksub == 0 {
+        let j = 1;
+        while j <= cf_n fuel CF_MAXB {
+            if rv_eq(m + rv_kdig, cf_bdig + 32 * j) == 1 {
+                bh = j;
+                break;
+            }
+            j = j + 1;
+        }
+    }
     let k = 0;
     if (role & 1) != 0 && cf_below(2) == 0 {
         k = rv_err(rv_tx, rv_id);
@@ -513,6 +590,16 @@ fn cf_answer(p: u64, m: u64, n: u64) -> u64 {
     } else if (role & 64) != 0 {
         rv_cpy(cf_last + CF_RESP * p, cf_resp, k);
         cf_lastn[p] = k;
+    }
+    if (role & 256) != 0 && cf_below(2) == 0 && bh >= 1 && bh <= cf_n && load8(cf_resp + 8) == 1 && k >= cf_blen[bh] && cf_tlen[bh] > 1 {
+        // the block's transactions changed, its header kept (its digest
+        // still matches)
+        let b0 = cf_resp + k - cf_blen[bh];
+        if cf_eqn(b0, cf_bbuf + cf_boff[bh], cf_blen[bh]) == 1 {
+            let i = cf_toff[bh] + cf_below(cf_tlen[bh]);
+            store8(b0 + i, load8(b0 + i) ^ (1 + cf_below(255)));
+            cf_tamper = cf_tamper + 1;
+        }
     }
     if (role & 2) != 0 && cf_below(2) == 0 && k > 9 {
         let i = 9 + cf_below(k - 9);
@@ -552,6 +639,7 @@ var cf_runs: u64;
 var cf_commits: u64;
 var cf_wrong: u64;
 var cf_body: u64;
+var cf_tamper: u64;
 var cf_stop: u64;
 var cf_stalls: u64;
 var cf_cb: u64;
@@ -575,9 +663,9 @@ fn cf_right() -> u64 {
 }
 
 // Its bytes are the chain block's: the digest covers only the header, so a
-// peer can change the rest (the transactions), which executing the block
-// refuses (its transactions root): node_sync_commit fails and vd_sync asks
-// again (rv_sy_done 0), as here.
+// peer can change the rest (the transactions) and keep it; the resolver
+// refuses such an answer when it arrives (rv_body_ok), so none is ever
+// committed.
 fn cf_body_ok() -> u64 {
     let h = rv_sy_base;
     return rv_sy_bl == cf_blen[h] && cf_eqn(rv_sy_b, cf_bbuf + cf_boff[h], rv_sy_bl) == 1;
@@ -658,7 +746,8 @@ fn cf_take(seed: u64) -> u64 {
         }
         if cf_body_ok() == 0 {
             cf_body = cf_body + 1;
-            rv_sy_done(0, cf_now);
+            cf_bad(seed, 10);
+            cf_stop = 1;
             return i;
         }
         cf_commits = cf_commits + 1;
@@ -712,7 +801,7 @@ fn cf_part_b(seed: u64) -> u64 {
     while i < np fuel NP_MAX {
         np_fd[i] = 1;
         if i > 0 {
-            cf_role[i] = cf_below(256);
+            cf_role[i] = cf_below(512);
         }
         i = i + 1;
     }
@@ -817,6 +906,8 @@ fn main() -> u64 {
     cf_kv(13, rv_sy_err);
     cf_kv(14, rv_sy_tmo);
     cf_kv(15, cf_body);
+    cf_kv(16, cf_tamper);
+    cf_kv(17, rv_body_bad);
     put(10);
     flush();
     if cf_fail != 0 {

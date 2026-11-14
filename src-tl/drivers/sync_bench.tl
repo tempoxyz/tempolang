@@ -36,17 +36,22 @@
 // GAP 1 peer BAD corrupts every finalization it serves, so a run's top
 // fails above a gap block (rv_sy_fail_at asks the top again; failing the
 // base kept the bad top held and stalled 2 of 3 runs); with GAP 2 it
-// corrupts the blocks it serves by digest instead.
+// corrupts the blocks it serves by digest instead; with GAP 3 it adds a
+// transaction to every block it serves (by digest or with its
+// finalization), keeping the header, so the digest: the resolver refuses
+// each such answer on arrival (rv_body_ok: the transactions root) and asks
+// another peer, so none reaches execution.
 // Prints "sync_bench mode M peers P delay D limit L blocks N ms T bps B
 // bls_us U exec_us E req R tmo T err E bad B batches K batchfail F dv_ok
-// dv_bad dv_us gap G" (G: gap blocks fetched) and exits 0 when the tip is
-// block N.
+// dv_bad dv_us gap G body_bad Y" (G: gap blocks fetched, Y: answers
+// refused for a body that does not match its header) and exits 0 when the
+// tip is block N.
 
 var sb_ns: [u8; 8] = "tl-rv";
 var sb_tns: [u8; 8] = "TEMPO";
 var sb_ext: [u8; 32] = "/sync-bench.blocks";
 var sb_ext2: [u8; 32] = "/sync-bench-node.blocks";
-var sb_m: [u8; 160] = "sync_bench mode peers delay limit blocks ms bps bls_us exec_us req tmo err bad batches batchfail dv_ok dv_bad dv_us gap ";
+var sb_m: [u8; 160] = "sync_bench mode peers delay limit blocks ms bps bls_us exec_us req tmo err bad batches batchfail dv_ok dv_bad dv_us gap body_bad ";
 var sb_m_sign: [u8; 32] = "sync_bench: signing ms ";
 var sb_tsb: [u8; 16];
 var sb_sa: [u8; 16];
@@ -274,6 +279,66 @@ fn sb_corrupt(k: u64) -> u64 {
     return 1;
 }
 
+// GAP 3: the block the answer k carries (by digest, or after its
+// finalization) with one more transaction (a 3-byte typed one) appended to
+// its list, its header, so its digest, kept. The answer's new length.
+var sb_xb: u64;
+fn sb_body(k: u64) -> u64 {
+    let sub = rv_ksub;
+    if sub > 1 || rv_decode(rv_tx, k) != 1 || rv_kind != 1 {
+        return k;
+    }
+    let end = rv_off + rv_len;
+    pp_pos = rv_off;
+    if sub == 1 {
+        pp_varint(rv_tx, end, 64);
+        pp_varint(rv_tx, end, 64);
+        pp_varint(rv_tx, end, 64);
+        pp_pos = pp_pos + 32 + 96;
+    }
+    if pp_err == 1 || pp_pos >= end {
+        return k;
+    }
+    let pre = pp_pos - rv_off;
+    let b = rv_tx + pp_pos;
+    let be = rv_tx + end;
+    if rlp_list(b, be) != 0 || rlp_list(rd_off, be) != 0 {
+        return k;
+    }
+    let he = rd_end;
+    if rlp_list(he, be) != 0 {
+        return k;
+    }
+    let tp = rd_off;
+    let te = rd_end;
+    if sb_xb == 0 {
+        sb_xb = arena_alloc(1048576);
+    }
+    let x = sb_xb;
+    rv_cpy(x, rv_tx + rv_off, pre);
+    let txl = te - tp + 4;
+    let tl = rlp_put_hdr_len(txl) + txl;
+    // the block's payload: its header, the longer list, the rest
+    rlp_list(b, be);
+    let h0 = rd_off;
+    let bl = (he - h0) + tl + (be - te);
+    let p = pre;
+    p = p + rlp_put_hdr(x + p, 0xc0, bl);
+    rv_cpy(x + p, h0, he - h0);
+    p = p + he - h0;
+    p = p + rlp_put_hdr(x + p, 0xc0, txl);
+    rv_cpy(x + p, tp, te - tp);
+    p = p + te - tp;
+    store8(x + p, 0x83);
+    store8(x + p + 1, 2);
+    store8(x + p + 2, 0xab);
+    store8(x + p + 3, 0xcd);
+    p = p + 4;
+    rv_cpy(x + p, te, be - te);
+    p = p + be - te;
+    return rv_resp(rv_tx, rv_id, x, p);
+}
+
 fn sb_peer(port: u64, sk: u64, lpk: u64, delay: u64, limit: u64, bad: u64) -> u64 {
     let c = arena_alloc(NS_BYTES);
     let buf = arena_alloc(1048576);
@@ -309,7 +374,9 @@ fn sb_peer(port: u64, sk: u64, lpk: u64, delay: u64, limit: u64, bad: u64) -> u6
             let m = buf + pp_off;
             if rv_decode(m, pp_len) == 1 && rv_kind == 0 && qh - qt < SB_Q {
                 let k = rv_answer(m);
-                if bad == 1 {
+                if bad == 1 && sb_gapmode == 3 {
+                    k = sb_body(k);
+                } else if bad == 1 {
                     sb_corrupt(k);
                 }
                 let e = qh % SB_Q;
@@ -775,6 +842,7 @@ fn main() -> u64 {
     sb_kv(17, sb_dv_bad);
     sb_kv(18, sb_dv_us);
     sb_kv(19, rv_sy_gap);
+    sb_kv(20, rv_body_bad);
     put(10);
     flush();
     na_eputs(bufaddr(sb_m_sign));

@@ -1,7 +1,8 @@
 // Tempo's block resolver: commonware-resolver 2026.10.0 p2p over the marshal
 // channel (4, not epoch-muxed), with commonware-consensus marshal's keys.
 // Fetches blocks the validator is missing and serves the blocks it holds.
-// Build after net/peers.tl, net/bstore.tl, rlp.tl and crypto/keccak.tl.
+// Build after net/peers.tl, net/bstore.tl, rlp.tl, crypto/keccak.tl and
+// store/mpt.tl.
 // Names rv_.
 //
 // Wire (commonware_resolver::p2p::wire):
@@ -368,6 +369,170 @@ fn rv_block_hash(b: u64, n: u64, out: u64) -> u64 {
     return 1;
 }
 
+// --- body commitments -------------------------------------------------------------
+// The digest covers only the header, so a peer can change the rest of a
+// block (its transactions) and keep the hash. rv_body_ok checks, as
+// reth's validate_body_against_header does before execution, that the
+// body is what the header commits to: the transactions' ordered-trie root
+// (keys rlp(index), values their EIP-2718 bytes: a typed transaction's
+// string payload, a legacy one's list) is the transactions root,
+// keccak(rlp(ommers)) the ommers hash, and, when the header has a
+// withdrawals root, the body carries the withdrawals with that root (and
+// none without one); nothing follows. Roots through store/mpt.tl (built
+// before this file; mpt_init on first use). Every block taken from a peer
+// passes it (rv_block_ok); a failure counts in rv_body_bad and refuses the
+// answer as a wrong hash does (another peer is asked, the sender shunned in
+// the catch-up window).
+//   rv_body_ok(b, n) -> 1        the body matches the header
+//   rv_block_ok(b, n, out) -> 1  rv_block_hash and rv_body_ok
+const RV_MAXTX = 65536;
+const RV_MAXTX1 = 65537;
+var rv_body_bad: u64;
+var rv_bk: [u8; 16];
+var rv_broot: [u8; 32];
+var rv_m_body: [u8; 16] = " body bad ";
+
+// Root of the RLP list at p (ending by lim) as an ordered trie into out;
+// is_tx: items are transactions (a string item's payload is the value,
+// a list item its whole encoding), else every item is a list (its whole
+// encoding). 1 ok.
+fn rv_list_root(p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
+    if rlp_list(p, lim) != 0 {
+        return 0;
+    }
+    let q = rd_off;
+    let e = rd_end;
+    mpt_init();
+    let m = mpt_mark();
+    let k = 0;
+    while q < e fuel RV_MAXTX1 {
+        if k == RV_MAXTX || rlp_hdr(q, e) != 0 {
+            mpt_truncate(m);
+            return 0;
+        }
+        let v = q;
+        let vl = rd_end - q;
+        if rd_list == 0 {
+            // a typed transaction: its type byte, then its payload
+            if is_tx == 0 || rd_len == 0 || load8(rd_off) >= 0x80 {
+                mpt_truncate(m);
+                return 0;
+            }
+            v = rd_off;
+            vl = rd_len;
+        }
+        let nq = rd_end;
+        let kl = rlp_put_u64(bufaddr(rv_bk), k);
+        mpt_put(bufaddr(rv_bk), kl, v, vl);
+        k = k + 1;
+        q = nq;
+    }
+    mpt_root(m, out);
+    mpt_truncate(m);
+    return 1;
+}
+
+// 1 when the 32-byte string item at f equals the 32 bytes at x.
+fn rv_root_eq(f: u64, x: u64) -> u64 {
+    if f == 0 || load8(f) != 0xa0 {
+        return 0;
+    }
+    return rv_eq(f + 1, x);
+}
+
+fn rv_body_ok(b: u64, n: u64) -> u64 {
+    let be = b + n;
+    if rlp_list(b, be) != 0 || rd_end != be {
+        return 0;
+    }
+    if rlp_list(rd_off, be) != 0 {
+        return 0;
+    }
+    let he = rd_end;
+    let p = rd_off;
+    let f = 0;
+    while f < 3 fuel 3 {
+        if rlp_hdr(p, he) != 0 || rd_list == 1 {
+            return 0;
+        }
+        p = rd_end;
+        f = f + 1;
+    }
+    if rlp_list(p, he) != 0 {
+        return 0;
+    }
+    let ie = rd_end;
+    p = rd_off;
+    // the inner header's ommers hash (1), transactions root (4) and
+    // withdrawals root (16), each a 32-byte string
+    let om = 0;
+    let txr = 0;
+    let wdr = 0;
+    f = 0;
+    while p < ie fuel 64 {
+        if rlp_hdr(p, ie) != 0 {
+            return 0;
+        }
+        if f == 1 || f == 4 || f == 16 {
+            if rd_list == 1 || rd_len != 32 || rd_off != p + 1 {
+                return 0;
+            }
+            if f == 1 {
+                om = p;
+            } else if f == 4 {
+                txr = p;
+            } else {
+                wdr = p;
+            }
+        }
+        p = rd_end;
+        f = f + 1;
+    }
+    if om == 0 || txr == 0 {
+        return 0;
+    }
+    // body: transactions, ommers, then the withdrawals when committed to
+    if rlp_list(he, be) != 0 {
+        return 0;
+    }
+    let te = rd_end;
+    if rlp_list(te, be) != 0 {
+        return 0;
+    }
+    let oe = rd_end;
+    keccak256(te, oe - te, bufaddr(rv_broot));
+    if rv_root_eq(om, bufaddr(rv_broot)) == 0 {
+        return 0;
+    }
+    if wdr == 0 {
+        if oe != be {
+            return 0;
+        }
+    } else {
+        if oe == be || rlp_list(oe, be) != 0 || rd_end != be {
+            return 0;
+        }
+        if rv_list_root(oe, be, 0, bufaddr(rv_broot)) == 0 || rv_root_eq(wdr, bufaddr(rv_broot)) == 0 {
+            return 0;
+        }
+    }
+    if rv_list_root(he, te, 1, bufaddr(rv_broot)) == 0 || rv_root_eq(txr, bufaddr(rv_broot)) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+fn rv_block_ok(b: u64, n: u64, out: u64) -> u64 {
+    if rv_block_hash(b, n, out) == 0 {
+        return 0;
+    }
+    if rv_body_ok(b, n) == 0 {
+        rv_body_bad = rv_body_bad + 1;
+        return 0;
+    }
+    return 1;
+}
+
 fn rv_print(dir: u64, peer: u64, m: u64, n: u64) -> u64 {
     if rv_trace == 0 {
         return 0;
@@ -688,6 +853,10 @@ fn rv_fin_split(m: u64, h: u64, dig: u64) -> u64 {
         return 0;
     }
     if rv_binfo(b, bl) == 0 || rv_bh != h {
+        return 0;
+    }
+    if rv_body_ok(b, bl) == 0 {
+        rv_body_bad = rv_body_bad + 1;
         return 0;
     }
     return ncl;
@@ -1229,6 +1398,10 @@ fn rv_stats() -> u64 {
     na_enum(rv_bf_skip);
     na_eputs(bufaddr(rv_m_lh));
     na_enum(rv_lhit);
+    if rv_body_bad != 0 {
+        na_eputs(bufaddr(rv_m_body));
+        na_enum(rv_body_bad);
+    }
     if rv_sy_req != 0 {
         na_eputs(bufaddr(rv_m_sy));
         na_enum(rv_sy_req);
@@ -1273,7 +1446,7 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
         return 0;
     }
     let ncl = dg + 32 + 96 - rv_off;
-    if rv_block_hash(m + rv_off + ncl, rv_len - ncl, rv_got_dig) == 0 || rv_eq(rv_got_dig, m + dg) == 0 {
+    if rv_block_ok(m + rv_off + ncl, rv_len - ncl, rv_got_dig) == 0 || rv_eq(rv_got_dig, m + dg) == 0 {
         return 0;
     }
     rv_ncl = ncl;
@@ -1324,6 +1497,10 @@ fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
         if e == U64_ALL {
             return 0;
         }
+        if rv_body_ok(m + rv_off, rv_len) == 0 {
+            rv_body_bad = rv_body_bad + 1;
+            return 0;
+        }
         rv_late = rv_late + 1;
         rv_got = rv_got + 1;
         rv_st[e] = 0;
@@ -1345,7 +1522,7 @@ fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
         rv_st[e] = 0;
         return 3;
     }
-    if rv_block_hash(m + rv_off, rv_len, rv_got_dig) == 0 || rv_eq(rv_got_dig, rv_dig + 32 * e) == 0 {
+    if rv_block_ok(m + rv_off, rv_len, rv_got_dig) == 0 || rv_eq(rv_got_dig, rv_dig + 32 * e) == 0 {
         rv_bad = rv_bad + 1;
         rv_retry(e, now);
         return 0;
@@ -1694,7 +1871,7 @@ fn rv_sy_resp(from: u64, m: u64, now: u64) -> u64 {
     if rv_sy_bd[s] == 1 {
         // a block by digest: it hashes to the digest and is at the height
         let b = m + rv_off;
-        if rv_kind != 1 || rv_len > RV_BMAX || rv_block_hash(b, rv_len, rv_sy_hb) == 0 || rv_eq(rv_sy_hb, d) == 0 || rv_binfo(b, rv_len) == 0 || rv_bh != rv_sy_h[s] {
+        if rv_kind != 1 || rv_len > RV_BMAX || rv_block_hash(b, rv_len, rv_sy_hb) == 0 || rv_eq(rv_sy_hb, d) == 0 || rv_binfo(b, rv_len) == 0 || rv_bh != rv_sy_h[s] || rv_block_ok(b, rv_len, rv_sy_hb) == 0 {
             rv_sy_bad = rv_sy_bad + 1;
             rv_sy_shun_peer(s);
             rv_sy_fail(s, now);

@@ -5,8 +5,12 @@
 //       tl validator, "Q < PEER HEX" received from the Rust validators),
 //       re-encodes it byte for byte, pairs responses with requests by
 //       (peer, id) and checks that each Block response hashes to its
-//       requested digest; plus malformed messages that must not decode.
-//       Prints the counts.
+//       requested digest and its body matches its header (rv_block_ok);
+//       plus malformed messages that must not decode. Prints the counts.
+//   net_resolver body FILE    real Tempo blocks (FILE: "HEIGHT 0xRLP" lines,
+//       debug_getRawBlock) pass rv_body_ok, and mutants keeping each one's
+//       header (a transaction's byte flipped, one dropped, two swapped, one
+//       appended, the ommers or the withdrawals changed) are refused.
 //   net_resolver loop         two forked tl peers dial a tl resolver over
 //       loopback TCP (SAKE + CUPS, channel 4): peer 1 answers Error to one
 //       digest and nothing to another, peer 2 answers one block to every
@@ -168,7 +172,7 @@ fn tr_codec(path: u64) -> u64 {
                     if found == U64_ALL {
                         unp = unp + 1;
                     } else if rv_kind == 1 && tq_sub[found] == 0 {
-                        if rv_block_hash(m + rv_off, rv_len, h) == 1 && rv_eq(h, tq_dig + 32 * found) == 1 {
+                        if rv_block_ok(m + rv_off, rv_len, h) == 1 && rv_eq(h, tq_dig + 32 * found) == 1 {
                             hok = hok + 1;
                         }
                     }
@@ -246,20 +250,38 @@ fn tr_key(dst: u64, seed: u64) -> u64 {
     return 0;
 }
 
-// Synthetic block j: rlp([[j, "tl"], [], [], []]) and its hash.
+// Synthetic block j: rlp([[0, 0, 0, ["", ommers hash, "", "", transactions
+// root, j + 1]], [], []]): an empty body that matches its header
+// (rv_body_ok), and its hash.
 fn tr_mkblock(j: u64) -> u64 {
-    let b = tr_blk + 64 * j;
-    store8(b, 200);
-    store8(b + 1, 196);
-    store8(b + 2, j + 1);
-    store8(b + 3, 130);
-    store8(b + 4, 't');
-    store8(b + 5, 'l');
-    store8(b + 6, 192);
-    store8(b + 7, 192);
-    store8(b + 8, 192);
-    tr_blen[j] = 9;
-    return rv_block_hash(b, 9, tr_bdig + 32 * j);
+    let b = tr_blk + 128 * j;
+    let t = b + 96;
+    store8(b, 0xf8);
+    store8(b + 1, 79);
+    store8(b + 2, 0xf8);
+    store8(b + 3, 75);
+    store8(b + 4, 0x80);
+    store8(b + 5, 0x80);
+    store8(b + 6, 0x80);
+    store8(b + 7, 0xf8);
+    store8(b + 8, 70);
+    store8(b + 9, 0x80);
+    store8(b + 10, 0xa0);
+    store8(t, 0xc0);
+    keccak256(t, 1, b + 11);
+    store8(b + 43, 0x80);
+    store8(b + 44, 0x80);
+    store8(b + 45, 0xa0);
+    store8(t, 0x80);
+    keccak256(t, 1, b + 46);
+    store8(b + 78, j + 1);
+    store8(b + 79, 0xc0);
+    store8(b + 80, 0xc0);
+    tr_blen[j] = 81;
+    if rv_body_ok(b, 81) != 1 {
+        return 0;
+    }
+    return rv_block_hash(b, 81, tr_bdig + 32 * j);
 }
 
 var tc_c: u64;
@@ -314,7 +336,7 @@ fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
             if rv_decode(m, n) == 1 {
                 if rv_kind == 0 && rv_ksub == 0 {
                     if who == 2 {
-                        tc_send(out, rv_resp(out, rv_id, tr_blk + 64, tr_blen[1]));
+                        tc_send(out, rv_resp(out, rv_id, tr_blk + 128, tr_blen[1]));
                     } else if rv_eq(m + 10, tr_bdig + 32) == 1 {
                         tc_send(out, rv_err(out, rv_id));
                     }
@@ -334,7 +356,7 @@ fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
 }
 
 fn tr_loop() -> u64 {
-    tr_blk = arena_alloc(256);
+    tr_blk = arena_alloc(512);
     tr_bdig = arena_alloc(128);
     let j = 0;
     while j < 4 fuel 4 {
@@ -382,7 +404,7 @@ fn tr_loop() -> u64 {
         rv_tick(now);
         if np_poll(20) == 1 && np_ch == RV_CH {
             if rv_on_msg(np_from, np_msg, np_len, sk_now_ms()) == 2 {
-                if rv_len == tr_blen[1] && ns_eq(np_msg + rv_off, tr_blk + 64, rv_len) == 1 && rv_eq(rv_got_dig, tr_bdig + 32) == 1 {
+                if rv_len == tr_blen[1] && ns_eq(np_msg + rv_off, tr_blk + 128, rv_len) == 1 && rv_eq(rv_got_dig, tr_bdig + 32) == 1 {
                     fetched = fetched + 1;
                 }
             }
@@ -399,6 +421,166 @@ fn tr_loop() -> u64 {
     return 0;
 }
 
+// --- body: real blocks against their headers ---------------------------------------
+
+var tr_m_body: [u8; 8] = "body";
+var tr_m_bblk: [u8; 16] = "blocks";
+var tr_m_btx: [u8; 16] = "transactions";
+var tr_m_bmut: [u8; 16] = "mutants";
+var tr_m_bref: [u8; 16] = "refused";
+var tr_bh: u64;
+var tr_bh2: u64;
+var tr_mb: u64;
+var tr_ap: u64;
+var tr_rr: u64;
+
+// Block b (n bytes) rebuilt into tr_mb from its header [h0, he), a
+// transactions payload of the pieces [p1, e1) and [p2, e2), and the bytes
+// [r0, r1) after the list: its length.
+fn tr_rebuild(h0: u64, he: u64, p1: u64, e1: u64, p2: u64, e2: u64, r0: u64, r1: u64) -> u64 {
+    let tl = (e1 - p1) + (e2 - p2);
+    let bl = (he - h0) + rlp_put_hdr_len(tl) + tl + (r1 - r0);
+    let p = rlp_put_hdr(tr_mb, 0xc0, bl);
+    rv_cpy(tr_mb + p, h0, he - h0);
+    p = p + he - h0;
+    p = p + rlp_put_hdr(tr_mb + p, 0xc0, tl);
+    rv_cpy(tr_mb + p, p1, e1 - p1);
+    p = p + e1 - p1;
+    rv_cpy(tr_mb + p, p2, e2 - p2);
+    p = p + e2 - p2;
+    rv_cpy(tr_mb + p, r0, r1 - r0);
+    return p + r1 - r0;
+}
+
+// A mutant of k bytes at tr_mb: same header hash, refused by rv_body_ok.
+var tr_nmut: u64;
+var tr_nref: u64;
+fn tr_mut(k: u64) -> u64 {
+    tr_nmut = tr_nmut + 1;
+    if rv_block_hash(tr_mb, k, tr_bh2) == 1 && rv_eq(tr_bh, tr_bh2) == 1 && rv_body_ok(tr_mb, k) == 0 {
+        tr_nref = tr_nref + 1;
+    }
+    return 0;
+}
+
+// FILE: lines "HEIGHT 0xRLP" of real blocks (debug_getRawBlock). Each must
+// hash and pass rv_body_ok; mutants that keep the header (the last
+// transaction's last byte flipped, the last transaction dropped, the first
+// two swapped, a transaction appended, the ommers or the withdrawals
+// changed) must each be refused.
+fn tr_body(path: u64) -> u64 {
+    let cap = 16777216;
+    let f = arena_alloc(cap);
+    let fn_ = sys_read_file(path, f, cap);
+    let b = arena_alloc(1048576);
+    tr_mb = arena_alloc(1048576 + 64);
+    tr_bh = arena_alloc(32);
+    tr_bh2 = arena_alloc(32);
+    tr_ap = arena_alloc(8);
+    tr_rr = arena_alloc(1048576);
+    let nblk = 0;
+    let ntx = 0;
+    let p = 0;
+    while p < fn_ fuel 1048576 {
+        let e = p;
+        while e < fn_ && load8(f + e) != 10 fuel 16777216 {
+            e = e + 1;
+        }
+        let q = p;
+        while q < e && load8(f + q) != 'x' fuel 64 {
+            q = q + 1;
+        }
+        q = q + 1;
+        let n = 0;
+        while q + 1 < e fuel 16777216 {
+            store8(b + n, tr_hexval(load8(f + q)) * 16 + tr_hexval(load8(f + q + 1)));
+            n = n + 1;
+            q = q + 2;
+        }
+        p = e + 1;
+        if n == 0 {
+            continue;
+        }
+        nblk = nblk + 1;
+        tr_check(rv_block_hash(b, n, tr_bh) == 1 && rv_body_ok(b, n) == 1, 300 + nblk);
+        let be = b + n;
+        rlp_list(b, be);
+        let h0 = rd_off;
+        rlp_list(h0, be);
+        let he = rd_end;
+        rlp_list(he, be);
+        let tp = rd_off;
+        let te = rd_end;
+        rlp_list(te, be);
+        let oe = rd_end;
+        // the transactions: the first two and the last one
+        let t1 = 0;
+        let t2 = 0;
+        let tl = 0;
+        let x = tp;
+        while x < te fuel 65536 {
+            rlp_hdr(x, te);
+            if t1 == 0 {
+                t1 = rd_end;
+            } else if t2 == 0 {
+                t2 = rd_end;
+            }
+            tl = x;
+            x = rd_end;
+            ntx = ntx + 1;
+        }
+        // a transaction appended
+        store8(tr_ap, 0x83);
+        store8(tr_ap + 1, 2);
+        store8(tr_ap + 2, 0xab);
+        store8(tr_ap + 3, 0xcd);
+        tr_mut(tr_rebuild(h0, he, tp, te, tr_ap, tr_ap + 4, te, be));
+        // the ommers [[]] (then the withdrawals)
+        store8(tr_rr, 0xc1);
+        store8(tr_rr + 1, 0xc0);
+        rv_cpy(tr_rr + 2, oe, be - oe);
+        tr_mut(tr_rebuild(h0, he, tp, te, be, be, tr_rr, tr_rr + 2 + (be - oe)));
+        if oe < be {
+            // the withdrawals left out
+            tr_mut(tr_rebuild(h0, he, tp, te, be, be, te, oe));
+        }
+        if t1 != 0 {
+            // the last transaction's last byte flipped
+            let k = tr_rebuild(h0, he, tp, te, be, be, te, be);
+            let at = tr_mb + (k - (be - te)) - 1;
+            store8(at, load8(at) ^ 1);
+            tr_mut(k);
+            // the last one dropped
+            tr_mut(tr_rebuild(h0, he, tp, tl, be, be, te, be));
+        }
+        if t2 != 0 {
+            // the first two swapped, when they differ
+            if t2 - t1 != t1 - tp || tr_eqn(tp, t1, t1 - tp) == 0 {
+                rv_cpy(tr_rr, t1, t2 - t1);
+                rv_cpy(tr_rr + (t2 - t1), tp, t1 - tp);
+                tr_mut(tr_rebuild(h0, he, tr_rr, tr_rr + (t2 - tp), t2, te, te, be));
+            }
+        }
+    }
+    tr_word(bufaddr(tr_m_bblk), nblk);
+    tr_word(bufaddr(tr_m_btx), ntx);
+    tr_word(bufaddr(tr_m_bmut), tr_nmut);
+    tr_word(bufaddr(tr_m_bref), tr_nref);
+    tr_check(nblk > 0 && tr_nref == tr_nmut, 399);
+    return 0;
+}
+
+fn tr_eqn(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1048576 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
 var tr_m_codec: [u8; 8] = "codec";
 
 fn main() -> u64 {
@@ -406,6 +588,8 @@ fn main() -> u64 {
     keccak_init();
     if argc() > 2 && ns_eq(sys_argv(1), bufaddr(tr_m_codec), 6) == 1 {
         tr_codec(sys_argv(2));
+    } else if argc() > 2 && ns_eq(sys_argv(1), bufaddr(tr_m_body), 5) == 1 {
+        tr_body(sys_argv(2));
     } else {
         tr_loop();
     }

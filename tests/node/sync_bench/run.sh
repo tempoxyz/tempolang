@@ -11,9 +11,12 @@
 # any peer's store (finalized only as ancestors), which the node must fetch
 # by digest and commit under the run's checked top, also with peer 1
 # corrupting every finalization it serves (tops fail above gap blocks) or
-# the blocks it serves by digest; prints the eight lines and fails when one
-# does not reach block 200 within 120 s (or a corrupt run refused none, or
-# a gap run fetched fewer than 28 gap blocks).
+# the blocks it serves by digest, or adding a transaction to every block it
+# serves (header and digest kept: refused on arrival by the transactions
+# root, body_bad); prints the nine lines and fails when one
+# does not reach block 200 within 120 s (or a corrupt run refused none, a
+# gap run fetched fewer than 28 gap blocks, an honest run refused a body,
+# or the body run refused none).
 # usage: tests/node/sync_bench/run.sh <tlc> [DELAY [PEERS [LIMIT]]]   (from the repository root)
 set -eu
 TLC=$1; DELAY=${2:-20}; PEERS=${3:-4}; LIMIT=${4:-0}
@@ -39,7 +42,7 @@ REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; 
 chmod +x "$OUT/bench"
 gzip -dc tests/node/val_full/devnet200.txt.gz > "$OUT/in.txt"
 fail=0
-for m in "0 0 0" "1 0 0" "1 1 0" "2 0 0" "2 1 0" "2 0 1" "2 1 1" "2 1 2"; do
+for m in "0 0 0" "1 0 0" "1 1 0" "2 0 0" "2 1 0" "2 0 1" "2 1 1" "2 1 2" "2 1 3"; do
   set -- $m
   if ! timeout 120 "$OUT/bench" $1 "$DELAY" "$PEERS" "$LIMIT" "$OUT" $2 $3 < "$OUT/in.txt" > "$OUT/o" 2> "$OUT/e"; then fail=1; fi
   grep '^sync_bench' "$OUT/o" || { tail -n 5 "$OUT/o" "$OUT/e"; fail=1; }
@@ -49,8 +52,11 @@ for m in "0 0 0" "1 0 0" "1 1 0" "2 0 0" "2 1 0" "2 0 1" "2 1 1" "2 1 2"; do
   if [ $1 = 2 ] && [ $2 = 0 ] && ! grep -q ' dv_bad 0 ' "$OUT/o"; then echo "a good deferred finalization refused"; fail=1; fi
   if [ $1 = 2 ] && grep -q ' dv_ok 0 ' "$OUT/o"; then echo "no deferred finalization stored"; fail=1; fi
   # every gap height came by digest (more with peer 1's corrupt blocks refetched)
-  g=$(sed -n 's/.* gap \([0-9]*\)$/\1/p' "$OUT/o")
+  g=$(sed -n 's/.* gap \([0-9]*\) .*/\1/p' "$OUT/o")
   if [ $3 != 0 ] && [ "${g:-0}" -lt 28 ]; then echo "gap blocks not fetched"; fail=1; fi
-  if [ $3 = 0 ] && ! grep -q ' gap 0$' "$OUT/o"; then echo "a gap without a gap"; fail=1; fi
+  if [ $3 = 0 ] && ! grep -q ' gap 0 ' "$OUT/o"; then echo "a gap without a gap"; fail=1; fi
+  # every block's body matches its header; peer 1's changed ones are refused
+  if [ $2 = 0 ] && ! grep -q ' body_bad 0$' "$OUT/o"; then echo "an honest block's body refused"; fail=1; fi
+  if [ $3 = 3 ] && grep -q ' body_bad 0$' "$OUT/o"; then echo "changed bodies not refused"; fail=1; fi
 done
 if [ $fail = 0 ]; then echo "sync_bench: ok"; else echo "sync_bench: FAIL"; exit 1; fi
