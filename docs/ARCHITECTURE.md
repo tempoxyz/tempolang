@@ -1305,8 +1305,14 @@ validator restarted then took its node input from that stalled RPC and,
 2200 blocks behind, could not backfill through its peers (its block slots
 fill); tl-validator-full.sh now takes the RPC with the highest finalized
 block. A tl validator restarted with no RPC at all (both tempo validators
-stopped) and a block cache 317 blocks old still catches up through its
-peers too slowly to bring finality back within 180 s.
+stopped) and a block cache 317 blocks old caught up through its peers too
+slowly to bring finality back within 180 s. Now every committed block is
+appended to the validator's block store (JOURNAL.blocks) and a restart
+commits what the store holds above its node input before it votes. In
+tlnet run to block 300 with slot 6 restarted from the genesis-only input:
+300 blocks from its own store, finality back 13 s after the restart; with
+its store deleted, 300 blocks fetched from its four peers, 14 s (loopback
+peers on an idle network; the slow case above had busy peers).
 
 ## Zone SPF
 

@@ -63,7 +63,7 @@ bad=$(disagree); [ "$bad" = 0 ] && echo "digests agree: ok" || { echo "digests a
 sr=$(sed -n 's/^node: from the block store \([0-9]*\) blocks 1\.\..*/\1/p' "$OUT/o6" | tail -n 1)
 [ "${sr:-0}" -ge 45 ] && echo "slot 6 restart from its block store: ok" || { echo "slot 6 restart from its block store: FAIL (${sr:-none})"; fail=1; }
 # every F line whole: nothing printed while a block commits lands in it
-nf=$(cat "$OUT"/o? | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pending| fail=[0-9]+)$' || :)
+nf=$(cat "$OUT"/o? | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pend| fail=[0-9]+)$' || :)
 [ "$nf" = 0 ] && echo "F lines whole: ok" || { echo "F lines whole: FAIL ($nf)"; fail=1; }
 echo "tlnet: finalized $(low)..$(high), disagreements $bad" >&2
 [ $fail = 0 ] && echo "tlnet: ok" || { echo "tlnet: FAIL"; [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$OUT"/j? "$KEEP"/ 2> /dev/null || :; }; }

@@ -54,7 +54,7 @@
 //                   block's state root checked, so a committed block is a
 //                   state-root match with the proposer's). Prints
 //                   " n=<number>" (the block's height) when the tip
-//                   reached it, " pending" when
+//                   reached it, " pend" when
 //                   blocks are missing (fetched, retried), " fail=<code>"
 //                   when a block did not import.
 //   node_stop       the committed state (the finalized tip's, every
