@@ -118,3 +118,39 @@ source|cr-top-up-keeps-close-request|examples/precompiles/tip20_channel_reserve.
 source|cr-open-no-credit-spend|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|        storage_credits[sender] -= 1;|
 source|cr-close-no-credit|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|        storage_credits[payer] += 1;|
 source|cr-withdraw-no-refund|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    let refund = escrow[channel];|    let refund = escrow[channel] - escrow[channel];
+# Live canaries: every program of the live gate has planted bugs a live session
+# against tl-ref must catch.
+live|fm-post-tx-credits-payer|examples/fees.tl|-|        collected_fees[beneficiary][fee_token] += actual_spending;|        collected_fees[fee_payer][fee_token] += actual_spending;
+live|fm-burn-no-supply-debit|examples/fees.tl|-|    lp_supply[pool] -= liquidity;|
+live|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|-|    require policy_admin[policy_id][sender] else Unauthorized;|
+live|r-binding-no-set|examples/precompiles/tip403_registry.tl|-|    binding_is_set[token] = true;|
+live|n-no-key-check|examples/precompiles/nonce.tl|-|    require nonce_key != 0 else InvalidNonceKey;|
+live|n-expiry-lt|examples/precompiles/nonce.tl|-|    require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;|    require valid_before - block_timestamp < MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
+live|v-add-no-exists|examples/precompiles/validator_config.tl|-|    require registered[new_validator] == 0 else ValidatorAlreadyExists;|
+live|v-by-index-le|examples/precompiles/validator_config.tl|-|    require index < validator_count else ValidatorNotFound;|    require index <= validator_count else ValidatorNotFound;
+live|dex-no-max-in|examples/precompiles/stablecoin_dex.tl|-|    require amount_in <= max_in else MaxInputExceeded;|
+live|kc-limit-no-max|examples/precompiles/account_keychain.tl|-|    limit_max[limit_key][token] = amount;|
+live|tf-usd-no-check|examples/precompiles/tip20_factory.tl|-|        require usd_token[quote_id] else InvalidQuoteToken;|
+live|tf-reserved-le|examples/precompiles/tip20_factory.tl|-|    require token_id < RESERVED_SIZE else AddressNotReserved;|    require token_id <= RESERVED_SIZE else AddressNotReserved;
+live|ar-no-registered-write|examples/precompiles/address_registry.tl|-|    registered[master_id] = true;|
+live|ar-valid-reason|examples/precompiles/address_registry.tl|-|    require valid_master[sender] else InvalidMasterAddress;|    require valid_master[sender] else ProofOfWorkFailed;
+live|rg-no-authority|examples/precompiles/receive_policy_guard.tl|-|    require is_recovery_authority[sender] else UnauthorizedClaimer;|
+live|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|-|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] >= 0 else InvalidReceipt;
+live|ca-no-primitive-root|examples/precompiles/configurable_account.tl|-|    require upgrade_eligibility == PRIMITIVE_ROOT else PrimitiveRootRequired;|
+live|ca-version-le|examples/precompiles/configurable_account.tl|-|    require current_version < U64_MAX else InvalidConfig;|    require current_version <= U64_MAX else InvalidConfig;
+live|cc-epoch-off|examples/precompiles/current_committee.tl|-|    epoch = new_epoch;|    epoch = new_epoch / 2;
+live|cc-no-ids-write|examples/precompiles/current_committee.tl|-|    ids = public_keys;|
+live|z-id-end-off|examples/precompiles/zone_factory.tl|-|    require next_zone_id < 4294967295 else UnderOverflow;|    require next_zone_id < 4294967294 else UnderOverflow;
+live|z-no-admin-check|examples/precompiles/zone_factory.tl|-|    require !admin_zero[config] else InvalidAdmin;|
+live|v2-add-no-pubkey-dup|examples/precompiles/validator_config_v2.tl|-|    require pubkey_index[public_key] == 0 else PublicKeyAlreadyExists;|
+live|v2-iim-no-epoch|examples/precompiles/validator_config_v2.tl|-|    cfg[NEXT_EPOCH] = v1_config[V1_NEXT_DKG];|
+live|sc-direct-credit-gt1|examples/precompiles/storage_credits.tl|-|        if credit_mode[owner] == DIRECT && credits[owner] > 0 && budget[owner] > 0 {|        if credit_mode[owner] == DIRECT && credits[owner] > 1 && budget[owner] > 0 {
+live|sc-mint-cap-le|examples/precompiles/storage_credits.tl|-|        if credits[owner] < U64_MAX {|        if credits[owner] <= U64_MAX {
+live|cr-close-capture-lt|examples/precompiles/tip20_channel_reserve.tl|-|    require capture - settled[channel] <= escrow[channel] else AmountExceedsDeposit;|    require capture - settled[channel] < escrow[channel] else AmountExceedsDeposit;
+live|cr-withdraw-grace-off|examples/precompiles/tip20_channel_reserve.tl|-|    require now - CLOSE_GRACE_PERIOD >= close_requested_at[channel] else CloseNotReady;|    require now - CLOSE_GRACE_PERIOD > close_requested_at[channel] else CloseNotReady;
+native|n-increment-jcc|examples/precompiles/nonce.tl|nonce-T15|increment_nonce|2
+native|n-expiring-jcc|examples/precompiles/nonce.tl|nonce-T15|check_and_mark_expiring_nonce|3
+native|r-create-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_policy|2
+native|r-receive-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|set_receive_policy|2
+native|r-blacklist-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|modify_policy_blacklist|1
+native|r-compound-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_compound_policy|3
