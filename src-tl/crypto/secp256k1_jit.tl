@@ -86,6 +86,7 @@ var kj_e_mul: u64;
 var kj_e_sqrn: u64;
 var kj_e_binv: u64;
 var kj_e_rtab: u64;
+var kj_e_rtab2: u64;
 var kj_e_shamir: u64;
 var kj_adx_ok: u64;
 var kj_adx_off: u64;   // 1: build the plain mul forms even when ADX is there
@@ -646,13 +647,16 @@ fn kj_gen_madd(base: u64) -> u64 {
     let y = KJ_T + 1;
     kj_copym(KJ_RBX, kj_ds(x), KJ_RDI, 0);
     kj_copym(KJ_RBX, kj_ds(y), KJ_RSI, 0);
-    kj_madd_body();
+    kj_madd_body(0);
     kj_epilogue_bail();
     return at;
 }
 
-// K6_ACC += (x, y) at KJ_T, KJ_T + 1; kj_bail when h = 0.
-fn kj_madd_body() -> u64 {
+// K6_ACC += (x, y) at KJ_T, KJ_T + 1; kj_bail when h = 0. With zs != 0
+// the point is (x, y, 1 / k6v[zs]) instead (libsecp256k1's add_zinv: the
+// powers of Z1 zs replace those of Z1, Z3 stays Z1 h), for an accumulator
+// on the curve isomorphic under the R table's Z.
+fn kj_madd_body(zs: u64) -> u64 {
     let x = KJ_T;
     let y = KJ_T + 1;
     let z1z1 = KJ_T + 2;
@@ -667,9 +671,14 @@ fn kj_madd_body() -> u64 {
     let x1 = K6_ACC;
     let y1 = K6_ACC + 1;
     let z1 = K6_ACC + 2;
-    kj_sqr(z1z1, z1);
+    let zp = z1;
+    if zs != 0 {
+        zp = KJ_T + 11;
+        kj_mul(zp, z1, zs);
+    }
+    kj_sqr(z1z1, zp);
     kj_mul(u2, x, z1z1);
-    kj_mul(s2, y, z1);
+    kj_mul(s2, y, zp);
     kj_mul(s2, s2, z1z1);
     kj_sub(h, u2, x1);
     kj_sub(r, s2, y1);
@@ -1266,6 +1275,76 @@ fn kj_gen_rtab(base: u64) -> u64 {
     return at;
 }
 
+// rtab2(): the whole R table from K6_RP (affine R) with one Z for every
+// entry (libsecp256k1's odd-multiples table with a global z). With 2R =
+// (X, Y, C) in K6_RD, 2R is affine on the curve isomorphic under C, where
+// R is P_0 = (x C^2, y C^3, 1); P_{i+1} = P_i + 2R by madd, Z_{i+1} = Z_i h_i
+// (h_i kept in entry i's Z slot), and entry i (2i + 1) R is X_i (Z_7/Z_i)^2,
+// Y_i (Z_7/Z_i)^3 with Z = C Z_7 for all i. Returns 0, or 1 when an
+// addition had h = 0 (never: n is prime; the caller then builds the table
+// one entry at a time).
+fn kj_gen_rtab2(base: u64) -> u64 {
+    let at = xj_pos;
+    kj_prologue(base);
+    let ax = K6_ACC;
+    let ay = K6_ACC + 1;
+    let az = K6_ACC + 2;
+    kj_copy(ax, K6_RP);
+    kj_copy(ay, K6_RP + 1);
+    kj_copy(az, K6_ONE);
+    kj_dbl_acc();
+    kj_copy(K6_RD, ax);
+    kj_copy(K6_RD + 1, ay);
+    kj_copy(K6_RD + 2, az);
+    let zs = KJ_T + 11;
+    let zs2 = KJ_T + 12;
+    let zs3 = KJ_T + 13;
+    let zg = KJ_T + 14;
+    kj_sqr(zs2, K6_RD + 2);
+    kj_mul(zs3, zs2, K6_RD + 2);
+    kj_mul(ax, K6_RP, zs2);
+    kj_mul(ay, K6_RP + 1, zs3);
+    kj_copy(az, K6_ONE);
+    let i = 0;
+    while i < 8 fuel 8 {
+        let e = K6_RTAB + 5 * i;
+        kj_copy(e, ax);
+        kj_copy(e + 2, ay);
+        if i < 7 {
+            kj_copy(KJ_T, K6_RD);
+            kj_copy(KJ_T + 1, K6_RD + 1);
+            kj_madd_body(0);
+            kj_copy(e + 4, KJ_T + 5);
+        }
+        i = i + 1;
+    }
+    kj_mul(zg, K6_RD + 2, az);
+    i = 0;
+    while i < 7 fuel 7 {
+        let e = K6_RTAB + 5 * (6 - i);
+        if i == 0 {
+            kj_copy(zs, e + 4);
+        } else {
+            kj_mul(zs, zs, e + 4);
+        }
+        kj_sqr(zs2, zs);
+        kj_mul(zs3, zs2, zs);
+        kj_mul(e, e, zs2);
+        kj_mul(e + 2, e + 2, zs3);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 8 fuel 8 {
+        let e = K6_RTAB + 5 * i;
+        kj_mul(e + 1, e, K6_BETA);
+        kj_sub(e + 3, K6_ZERO, e + 2);
+        kj_copy(e + 4, zg);
+        i = i + 1;
+    }
+    kj_epilogue_bail();
+    return at;
+}
+
 // K6_ACC = 2 K6_ACC in place (kj_gen_dbl's formulas; each result slot is
 // written after its last read).
 fn kj_dbl_acc() -> u64 {
@@ -1296,8 +1375,12 @@ fn kj_dbl_acc() -> u64 {
 // its wNAF digits from ec_naf (at &naf; stream j at 264 j) and the sign
 // flips of the lambda halves (0 or 1, streams 0..3) from slot K6_SH + 1:
 // for k = top - 1 down to 0, K6_ACC = 2 K6_ACC, then each nonzero digit's
-// table point added (streams 0, 1 the affine G table, 2, 3 the Jacobian R
-// table). K6_ACC is past infinity on entry. Then writes K6_ACC's affine x,
+// table point added (streams 0, 1 the affine G table, 2, 3 the R table,
+// which kj_gen_rtab2 built with one Z, zg). The loop runs on the curve
+// isomorphic under zg, where the R entries are affine and the G entries have
+// Z = 1 / zg (madd with zs): K6_ACC (X, Y, Z) is (X zg^2, Y zg^3, Z) there,
+// and back as (X, Y, Z zg) on exit and on a bail. K6_ACC is past infinity on
+// entry. Then writes K6_ACC's affine x,
 // y to slots K6_AX, K6_AY (K6_ACC stays Jacobian). Returns 0, or 1 +
 // (4 k + j) for the first addition with h = 0 (a doubling or infinity:
 // K6_ACC is as before it, and the tl0 code goes on from it). Slot K6_SH
@@ -1313,6 +1396,11 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     let fl = kj_ds(K6_SH + 1);
     kj_m(KJ_OMOV, KJ_RSI, KJ_RBX, sk);
     kj_m(KJ_OMOV, KJ_RDI, KJ_RBX, sb);
+    let zgs = K6_RTAB + 4;
+    kj_sqr(KJ_T + 12, zgs);
+    kj_mul(K6_ACC, K6_ACC, KJ_T + 12);
+    kj_mul(KJ_T + 12, KJ_T + 12, zgs);
+    kj_mul(K6_ACC + 1, K6_ACC + 1, KJ_T + 12);
     let top = xj_pos;
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, sk);
     kj_rr(KJ_OTEST, KJ_RAX, KJ_RAX);
@@ -1344,18 +1432,17 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
             kj_rr(KJ_OADD, KJ_RCX, KJ_RSI);
             kj_copym(KJ_RBX, kj_ds(KJ_T), KJ_RSI, kj_ds(K6_GTAB + j));
             kj_copym(KJ_RBX, kj_ds(KJ_T + 1), KJ_RCX, kj_ds(K6_GTAB + 2));
-            kj_madd_body();
+            kj_madd_body(zgs);
         } else {
-            // X (beta X), Y or -Y, Z at RTAB + 5 i, + 2 or + 3, + 4
+            // X (beta X), Y or -Y at RTAB + 5 i, + 2 or + 3 (Z = zg)
             kj_movi(KJ_RDX, 160);
             kj_imul(KJ_RAX, KJ_RDX);
             kj_rr(KJ_OMOV, KJ_RSI, KJ_RAX);
             kj_rr(KJ_OADD, KJ_RSI, KJ_RBX);
             kj_rr(KJ_OADD, KJ_RCX, KJ_RSI);
             kj_copym(KJ_RBX, kj_ds(KJ_T), KJ_RSI, kj_ds(K6_RTAB + j - 2));
-            kj_copym(KJ_RBX, kj_ds(KJ_T + 2), KJ_RSI, kj_ds(K6_RTAB + 4));
             kj_copym(KJ_RBX, kj_ds(KJ_T + 1), KJ_RCX, kj_ds(K6_RTAB + 2));
-            kj_jadd_body();
+            kj_madd_body(0);
         }
         kj_patch(skip);
         j = j + 1;
@@ -1363,6 +1450,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     kj_jmp(top);
     // affine: zi = 1/Z (the binv entry), x = X zi^2, y = Y zi^3
     kj_patch(done);
+    kj_mul(K6_ACC + 2, K6_ACC + 2, zgs);
     let zi = KJ_T;
     let zi2 = KJ_T + 1;
     kj_lea(KJ_RAX, KJ_RBX, kj_ds(KJ_PSL));
@@ -1382,6 +1470,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
         i = i + 1;
     }
     kj_nepi = 0;
+    kj_mul(K6_ACC + 2, K6_ACC + 2, zgs);
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, sk);
     xj_asm_sh64(XJ_SHL, KJ_RAX, 2);
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, sj);
@@ -1506,7 +1595,7 @@ fn kj_have_adx() -> u64 {
 }
 
 // The page's routines in the perf map (jit_map.tl), in jm_mark order.
-var kj_jm_names: [u8; 128] = "secp_sqr secp_mul secp_dbl secp_madd secp_jadd secp_mulentry secp_sqrn secp_binv secp_rtab secp_shamir";
+var kj_jm_names: [u8; 128] = "secp_sqr secp_mul secp_dbl secp_madd secp_jadd secp_mulentry secp_sqrn secp_binv secp_rtab secp_rtab2 secp_shamir";
 
 fn secp256k1_use_jit() -> u64 {
     sk_init();
@@ -1546,6 +1635,7 @@ fn secp256k1_use_jit() -> u64 {
         let o_sqrn = kj_gen_sqrn(base);
         let o_binv = kj_gen_binv(base);
         let o_rtab = kj_gen_rtab(base);
+        let o_rtab2 = kj_gen_rtab2(base);
         let o_shamir = kj_gen_shamir(base, o_binv);
         kj_page = xj_end();
         if jm_on() == 1 {
@@ -1558,10 +1648,12 @@ fn secp256k1_use_jit() -> u64 {
             jm_mark(o_sqrn);
             jm_mark(o_binv);
             jm_mark(o_rtab);
+            jm_mark(o_rtab2);
             jm_mark(o_shamir);
             jm_page(kj_page, xj_len, bufaddr(kj_jm_names));
         }
         kj_e_rtab = kj_page + o_rtab;
+        kj_e_rtab2 = kj_page + o_rtab2;
         kj_e_shamir = kj_page + o_shamir;
         kj_e_binv = kj_page + o_binv;
         kj_e_dbl = kj_page + o_dbl;
@@ -1579,6 +1671,7 @@ fn secp256k1_use_jit() -> u64 {
     k6j_sqrn = kj_e_sqrn;
     k6j_binv = kj_e_binv;
     k6j_rtab = kj_e_rtab;
+    k6j_rtab2 = kj_e_rtab2;
     k6j_naf = kj_find_naf();
     k6j_shamir = 0;
     if k6j_naf != 0 {
@@ -1595,6 +1688,7 @@ fn secp256k1_use_generic() -> u64 {
     k6j_sqrn = 0;
     k6j_binv = 0;
     k6j_rtab = 0;
+    k6j_rtab2 = 0;
     k6j_shamir = 0;
     return 0;
 }
