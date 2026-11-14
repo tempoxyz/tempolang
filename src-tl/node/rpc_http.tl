@@ -19,6 +19,7 @@ var rh_pfd: [u8; 1040];      // stdin, the listener, then node/rpc_ws.tl's conne
 var rh_pmap: [u64; 130];     // pollfd slot -> WebSocket connection
 var rh_hdr: u64;             // 256 bytes response header
 var rh_n_conn: u64;
+var rh_iov: [u8; 32];
 var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
 
 fn rh_bad(r: u64) -> u64 {
@@ -187,6 +188,7 @@ fn rh_ieq(p: u64, s: u64) -> u64 {
 var rh_cl: [u8; 24] = "content-length:";
 // Response heads, '|' standing for CRLF (rh_crlf writes them).
 var rh_ok: [u8; 96] = "HTTP/1.1 200 OK|Content-Type: application/json|Connection: close|Content-Length: ";
+var rh_ok_ka: [u8; 80] = "HTTP/1.1 200 OK|Content-Type: application/json|Content-Length: ";
 var rh_bad_req: [u8; 96] = "HTTP/1.1 400 Bad Request|Content-Length: 0|Connection: close||";
 
 // The literal s into dst with each '|' as CRLF; returns the bytes written.
@@ -303,8 +305,19 @@ fn rh_serve(fd: u64) -> u64 {
     if rwp_role == 1 && rwp_main_only(rh_buf + body, clen) == 1 {
         return rwp_handoff(fd, n);
     }
+    // a read worker keeps an HTTP/1.1 connection open (4) unless it asked
+    // for Connection: close
+    let ka = 0;
+    if rwp_role == 1 {
+        ka = rwp_keep(body);
+    }
     rpc_handle(rh_buf + body, clen);
-    let h = rh_crlf(rh_hdr, bufaddr(rh_ok));
+    let h = 0;
+    if ka == 1 {
+        h = rh_crlf(rh_hdr, bufaddr(rh_ok_ka));
+    } else {
+        h = rh_crlf(rh_hdr, bufaddr(rh_ok));
+    }
     // decimal length + CRLF CRLF
     let v = rj_n;
     let d = 0;
@@ -328,8 +341,24 @@ fn rh_serve(fd: u64) -> u64 {
     store8(rh_hdr + h + 2, 13);
     store8(rh_hdr + h + 3, 10);
     h = h + 4;
-    if rh_write(fd, rh_hdr, h) != 0 {
+    // head and body in one writev (20), so a kept connection's response
+    // leaves in one go rather than its body waiting on the head's ACK
+    store64(bufaddr(rh_iov), rh_hdr);
+    store64(bufaddr(rh_iov) + 8, h);
+    store64(bufaddr(rh_iov) + 16, rj);
+    store64(bufaddr(rh_iov) + 24, rj_n);
+    let w = syscall6(20, fd, bufaddr(rh_iov), 2, 0, 0, 0);
+    if rh_bad(w) {
         return 1;
     }
-    return rh_write(fd, rj, rj_n);
+    if w < h {
+        if rh_write(fd, rh_hdr + w, h - w) != 0 {
+            return 1;
+        }
+        w = h;
+    }
+    if rh_write(fd, rj + (w - h), rj_n - (w - h)) != 0 {
+        return 1;
+    }
+    return 4 * ka;
 }

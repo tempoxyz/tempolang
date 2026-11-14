@@ -9,6 +9,9 @@
 // tag "L <tag> <n> <errors> <p50 us> <p90 us> <p99 us> <max us>" (an error:
 // a non-200 status, a dropped connection or a body without a top-level
 // "result"), sorted by first appearance, then "T <requests> <ms> <req/s>".
+// With <dump> 1 (a fifth argument) it prints each response's body on a
+// line as it completes instead (in request order with one connection):
+// tests/node/rpc checks the read workers' answers this way.
 // Build: rt.tl drivers/rpc_bench.tl. Names rb_.
 
 const RB_MAXL = 65536;       // request lines
@@ -37,6 +40,7 @@ var rb_smp: u64;             // samples: tag << 40 | ns
 var rb_ns: u64;
 var rb_err: [u64; 128];
 var rb_close: u64;
+var rb_dump: u64;
 var rb_port: u64;
 var rb_next: u64;
 var rb_hd1: [u8; 96] = "POST / HTTP/1.1|Host: 127.0.0.1|Content-Type: application/json|Content-Length: ";
@@ -278,6 +282,14 @@ fn rb_done(c: u64, eof: u64) -> u64 {
         syscall6(3, rb_fd[c] - 1, 0, 0, 0, 0, 0);
         rb_fd[c] = 0;
     }
+    if rb_dump == 1 {
+        i = he;
+        while i < he + cl fuel RB_CAP {
+            put(load8(b + i));
+            i = i + 1;
+        }
+        put(10);
+    }
     // status 200 and "result" before any other key of the body's object
     if load8(b + 9) != '2' || load8(b + 10) != '0' || load8(b + 11) != '0' {
         return 2;
@@ -349,6 +361,9 @@ fn main() -> u64 {
     let total = rb_num(3);
     if argc() > 4 {
         rb_close = rb_num(4);
+    }
+    if argc() > 5 {
+        rb_dump = rb_num(5);
     }
     if conns == 0 || conns > RB_MAXC || total == 0 || rb_port == 0 {
         exit(1);
@@ -424,6 +439,10 @@ fn main() -> u64 {
             }
             c = c + 1;
         }
+    }
+    if rb_dump == 1 {
+        flush();
+        return 0;
     }
     let ms = (rb_now() - t0) / 1000000;
     rb_sort(rb_smp, rb_ns);
