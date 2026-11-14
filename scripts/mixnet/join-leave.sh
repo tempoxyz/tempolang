@@ -42,7 +42,7 @@ RPCS=$(for n in $(reg_names); do [ "$(reg_get "$n" kind)" = tempo ] && [ "$(reg_
 fin() { local u
   for u in $(tr , ' ' <<< "$RPCS"); do
     curl -s -m 5 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}' "$u" |
-      jq -er '.result.number' 2> /dev/null | xargs printf '%d' && return 0
+      jq -er '.result.number' 2> /dev/null | xargs -r printf '%d\n' | grep . && return 0
   done; echo 0; }
 rpc0() { local u; for u in $(tr , ' ' <<< "$RPCS"); do
   curl -sf -m 5 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$u" > /dev/null && { echo "$u"; return 0; }; done; return 1; }
