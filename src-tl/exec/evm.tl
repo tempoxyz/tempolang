@@ -1910,16 +1910,16 @@ fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
 // contract to the code's address for DELEGATECALL / CALLCODE; a
 // DELEGATECALL carries the running frame's value.
 fn ev_tr_call(op: u64, target: u64, vw: u64, inp: u64, n: u64, gas: Gas) -> u64 {
-    let kind = TRK_CALL;
+    let kind = TraceKind.Call;
     let v = vw;
     if op == 0xfa {
-        kind = TRK_STATIC;
+        kind = TraceKind.StaticCall;
         v = 0;
     } else if op == 0xf4 {
-        kind = TRK_DELEGATE;
+        kind = TraceKind.DelegateCall;
         v = cf_value;
     } else if op == 0xf2 {
-        kind = TRK_CALLCODE;
+        kind = TraceKind.CallCode;
     }
     return tr_enter(kind, acct_addr(cf_self), acct_addr(target), v, inp, n, gas);
 }
@@ -1995,9 +1995,9 @@ fn ev_call(op: u64) -> u64 {
             // revm's inspector sees the call, then its result without a frame
             ev_tr_call(op, target, vw, cf_mem + ioff, isz, send);
             if cf_depth >= EV_MAXDEPTH {
-                tr_fail(TRH_DEPTH);
+                tr_fail(Halt.CallTooDeep);
             } else {
-                tr_fail(TRH_FUNDS);
+                tr_fail(Halt.OutOfFunds);
             }
             tr_exit(EV_ERR, send, 0, 0);
         }
@@ -2139,7 +2139,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
 
 fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     if tr_on == 1 {
-        tr_enter(TRK_CREATE + ev_tr_c2, acct_addr(sender), acct_addr(t), value, init, n, gas);
+        tr_enter(TraceKind(TraceKind.Create + ev_tr_c2), acct_addr(sender), acct_addr(t), value, init, n, gas);
         let st = ev_do_create1(sender, t, value, init, n, gas, depth);
         if st == EV_OK {
             tr_exit(st, ev_r_gas, sx_code[t], sx_clen[t]);
@@ -2157,7 +2157,7 @@ fn ev_do_create1(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, d
     // and code hash, never storage, and the chain follows it.
     if sx_nonce[t] != 0 || sx_clen[t] != 0 || (gas_tempo == TEMPO_NONE && sx_has_storage(t)) {
         if tr_on == 1 {
-            tr_fail(TRH_COLLISION);
+            tr_fail(Halt.Collision);
         }
         ev_r_gas = 0;
         ev_r_out = 0;
@@ -2196,11 +2196,11 @@ fn ev_do_create1(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, d
             }
             if tr_on == 1 {
                 if bad == 1 {
-                    tr_fail(TRH_CSIZE);
+                    tr_fail(Halt.CodeSizeLimit);
                 } else if bad == 2 {
-                    tr_fail(TRH_CEF);
+                    tr_fail(Halt.StartsWithEF);
                 } else {
-                    tr_fail(TRH_OOG);
+                    tr_fail(Halt.OutOfGas);
                 }
             }
             st = EV_ERR;
@@ -2263,11 +2263,11 @@ fn ev_create(op: u64) -> u64 {
             let g0 = cf_gas - cf_gas / 64;
             let z = ev_tw(5);
             w_zero(z);
-            tr_enter(TRK_CREATE + (op == 0xf5), acct_addr(cf_self), z, vw, cf_mem + off, n, g0);
+            tr_enter(TraceKind(TraceKind.Create + (op == 0xf5)), acct_addr(cf_self), z, vw, cf_mem + off, n, g0);
             if cf_depth >= EV_MAXDEPTH {
-                tr_fail(TRH_DEPTH);
+                tr_fail(Halt.CallTooDeep);
             } else {
-                tr_fail(TRH_FUNDS);
+                tr_fail(Halt.OutOfFunds);
             }
             tr_exit(EV_ERR, g0, 0, 0);
         }

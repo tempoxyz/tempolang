@@ -343,6 +343,51 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
 <!-- trusted:end -->
 
+#### tl0 sum types: enums, exhaustive match and enum-indexed tables
+
+`src-tl/tl0c/enum.tl` is a token rewrite between the lexer and the file
+scopes, on by default (a program that never spells `enum` is left as it
+is, so its code is unchanged: the seed built with it rebuilds byte for
+byte). `enum Halt { None, Revert, OutOfGas, ... }` declares the consts
+`Halt.None` = 0, ... (explicit `= expr` values allowed), `Halt.count`,
+and with a string after each variant the table `Halt.names`; `Halt` in a
+type is a u64 at run time and `Halt(x)` casts a u64. `match h { Halt.A |
+Halt.B => { } _ => { } }` compiles to the if/else chain one would write
+(the last arm of a match that covers every variant is a plain else), and
+`var msgs: [u8; Halt] = { Halt.A => "..", ... };` is a '|'-separated byte
+table in value order whatever the order of its arms. Compile errors, each
+naming the enums and variants involved (`tests/tl0/enum_*.tl` pin every
+message with `// expect: error`):
+
+- 80: a match without `_`, or a table, misses a variant;
+- 81: a variant in two arms; 83: no such variant; 85: an unreachable arm;
+- 82: kinds mixed: an argument, return, let or assignment of an enum-typed
+  place given another enum, a number or plain const, or an untyped u64
+  (which needs the cast); a match arm of another enum or a match on an
+  untyped value; `==`/`!=` between two enums or an enum and a number;
+- 86, 87, 88: an enum name reused, two variants with one value, names on
+  an enum with explicit values.
+
+What it catches is the class behind the trace halts: the halt of a frame
+was a plain `TRH_*` number and its three RPC spellings (revm's
+InstructionResult, geth's error, parity's error) were positional
+`|`-strings kept in step by hand, so a halt added or recorded under the
+wrong number printed another halt's name (a bad JUMP once traced as a stack
+underflow, fixed at run time in #148). Now `exec/trace.tl`'s `Halt` is an
+enum, `tr_fail` takes a `Halt` (10 call sites checked: a number, a
+TRH-style const or another kind is error 82), `trl_halt` returns one, and
+`rte_msgs`, `rpt_errs` and `trl_halts` are `[u8; Halt]` tables (48
+entries, each checked to cover every halt once; the bytes equal the old
+strings). A frame's kind is the enum `TraceKind` the same way: `tr_enter`
+takes one (6 call sites; CREATE/CREATE2 chosen by arithmetic take the
+explicit cast) and `rtk_names`, `rpt_kinds` and `rpt_types` are
+`[u8; TraceKind]` tables, which found that the two parity tables had no
+entry for SelfDestruct (unreachable there today: a self-destruct is not a
+frame; they now say `suicide` as parity does). It checks kinds where values are named; the halt a frame gets
+is still decided at run time (`tr_halt` reads the failing op and stack),
+so which halt is right stays a test (`tests/node/rpc_trace_edge` against
+Rust), not a proof.
+
 ### Consensus (src-tl/consensus, src-tl/proto)
 
 Tempo runs commonware-consensus 2026.10.0 Simplex per epoch

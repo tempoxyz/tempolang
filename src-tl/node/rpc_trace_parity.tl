@@ -40,9 +40,42 @@ var rt_eq: [u8; 4] = "=";
 var rt_trace: [u8; 8] = "trace";
 var rt_stateDiff: [u8; 16] = "stateDiff";
 var rt_vmTrace: [u8; 8] = "vmTrace";
-var rpt_kinds: [u8; 64] = "call|staticcall|delegatecall|callcode|create|create2|";
-var rpt_types: [u8; 48] = "call|call|call|call|create|create|";
-var rpt_errs: [u8; 400] = "|Reverted|Out of gas|Bad instruction|Bad instruction|Stack underflow|Out of stack|Bad jump destination|Mutable Call In Static Context|Out of gas|Invalid code|Contract address collision|Max call depth exceeded|Insufficient balance for transfer|Out of bounds|Nonce overflow|";
+var rpt_kinds: [u8; TraceKind] = {
+    TraceKind.Call => "call",
+    TraceKind.StaticCall => "staticcall",
+    TraceKind.DelegateCall => "delegatecall",
+    TraceKind.CallCode => "callcode",
+    TraceKind.Create => "create",
+    TraceKind.Create2 => "create2",
+    TraceKind.SelfDestruct => "suicide",
+};
+var rpt_types: [u8; TraceKind] = {
+    TraceKind.Call => "call",
+    TraceKind.StaticCall => "call",
+    TraceKind.DelegateCall => "call",
+    TraceKind.CallCode => "call",
+    TraceKind.Create => "create",
+    TraceKind.Create2 => "create",
+    TraceKind.SelfDestruct => "suicide",
+};
+var rpt_errs: [u8; Halt] = {
+    Halt.None => "",
+    Halt.Revert => "Reverted",
+    Halt.OutOfGas => "Out of gas",
+    Halt.OpcodeNotFound => "Bad instruction",
+    Halt.InvalidFE => "Bad instruction",
+    Halt.StackUnderflow => "Stack underflow",
+    Halt.StackOverflow => "Out of stack",
+    Halt.InvalidJump => "Bad jump destination",
+    Halt.StaticChange => "Mutable Call In Static Context",
+    Halt.CodeSizeLimit => "Out of gas",
+    Halt.StartsWithEF => "Invalid code",
+    Halt.Collision => "Contract address collision",
+    Halt.CallTooDeep => "Max call depth exceeded",
+    Halt.OutOfFunds => "Insufficient balance for transfer",
+    Halt.OutOfOffset => "Out of bounds",
+    Halt.NonceOverflow => "Nonce overflow",
+};
 var rpt_suicide: [u8; 8] = "suicide";
 
 const RPT_LOCAL = 1;            // write block fields (trace_transaction, trace_block, trace_filter, trace_get)
@@ -205,10 +238,10 @@ fn rpt_local_tx() -> u64 {
 // descendants', in reth's order.
 fn rpt_frame(f: u64, depth: u64) -> u64 {
     let r = tr_fr(f);
-    let kind = load64(r + TRF_KIND);
+    let kind = TraceKind(load64(r + TRF_KIND));
     let st = load64(r + TRF_ST);
     let zero_root = f == 0 && tr_batch == 1;
-    let create = kind == TRK_CREATE || kind == TRK_CREATE2;
+    let create = kind == TraceKind.Create || kind == TraceKind.Create2;
     let rev = st == EV_REVERT;
     let err = st != EV_OK && zero_root == 0;
     let to = r + TRF_TO;
@@ -321,7 +354,7 @@ fn rpt_frame(f: u64, depth: u64) -> u64 {
     if load64(r + TRF_SD) == 1 {
         rpt_addr[depth] = k;
         let self = r + TRF_TO;
-        if kind == TRK_DELEGATE || kind == TRK_CALLCODE {
+        if kind == TraceKind.DelegateCall || kind == TraceKind.CallCode {
             self = r + TRF_FROM;
         }
         if rpt_want(depth + 1, self, r + TRF_SDTO) == 1 {
@@ -616,17 +649,17 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
         if i >= from {
             let op = load64(s + 8);
             let h = trl_halt(i);
-            let rejected = h == TRH_NOTFOUND || h == TRH_FE || h == TRH_UNDER || h == TRH_OVER || load64(s) >= clen;
+            let rejected = h == Halt.OpcodeNotFound || h == Halt.InvalidFE || h == Halt.StackUnderflow || h == Halt.StackOverflow || load64(s) >= clen;
             if rejected == 0 {
                 rj_obj();
                 rj_key(rk_cost);
-                if h == TRH_OOG {
+                if h == Halt.OutOfGas {
                     rj_num(load64(s + 16));
                 } else {
                     rj_num(load64(s + 24));
                 }
                 rj_key(rk_ex);
-                if h != TRH_NONE {
+                if h != Halt.None {
                     rj_null();
                 } else {
                     rj_obj();
@@ -668,11 +701,11 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
                 rj_num(load64(s));
                 rj_key(rk_sub);
                 let c = TR_MAXF;
-                if h == TRH_NONE && (op == 0xf0 || op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xf5 || op == 0xfa) {
+                if h == Halt.None && (op == 0xf0 || op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xf5 || op == 0xfa) {
                     c = rpt_vm_child(f, i);
                     if c != TR_MAXF {
                         let ch = load64(tr_fr(c) + TRF_HALT);
-                        if ch == TRH_FUNDS || ch == TRH_DEPTH {
+                        if ch == Halt.OutOfFunds || ch == Halt.CallTooDeep {
                             c = TR_MAXF;     // refused before its frame: no sub
                         }
                     }

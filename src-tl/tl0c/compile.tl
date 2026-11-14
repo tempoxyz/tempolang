@@ -10,8 +10,10 @@ fn tl0c_main() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
+    t0_enum();
     t0_scope();
     decls();
+    en_post();
     gen_program();
     // The attribute checks (tl0c/safety.tl), on a program pass 2 accepted.
     sf_check();
@@ -43,8 +45,10 @@ fn tl0c_syms() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
+    t0_enum();
     t0_scope();
     decls();
+    en_post();
     gen_program();
     sf_check();
     un_check();

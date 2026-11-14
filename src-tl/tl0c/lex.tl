@@ -174,15 +174,18 @@ fn fail_at(code: u64, line: u64) -> u64 {
 
 // ---- symbols ----
 
-// Byte i of the source (which 0) or of kw_text (which 1).
+// Byte i of the source (which 0), of kw_text (which 1) or of en_nbuf (2).
 fn lx_byte(which: u64, i: u64) -> u64 {
     if which == 0 {
         return src[i];
     }
+    if which == 2 {
+        return en_nbuf[i];          // a name tl0c/enum.tl spells (E.V)
+    }
     return kw_text[i];
 }
 
-// The symbol of the bytes s..e (of the source or kw_text), interned.
+// The symbol of the bytes s..e (of the source, kw_text or en_nbuf), interned.
 fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
     let h = 14695981039346656037;
     let i = s;

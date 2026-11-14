@@ -2257,7 +2257,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if tr_on == 1 && st == EV_OK {
         // tempo's handler runs the calls one level below the transaction,
         // so tracers nest them under one root (handler.rs execute_batch)
-        tr_enter(TRK_CALL, acct_addr(si), zero, 0, 0, 0, remaining);   // exec/trace.tl
+        tr_enter(TraceKind.Call, acct_addr(si), zero, 0, 0, 0, remaining);   // exec/trace.tl
         tr_batch = 1;
     }
     k = 0;
@@ -2288,7 +2288,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             }
             let pre = tz_is_precompile_addr(tw) || tp_is_precompile(tw);
             if tr_on == 1 {
-                tr_enter(TRK_CALL, acct_addr(si), acct_addr(t), zero, d, dl, remaining);
+                tr_enter(TraceKind.Call, acct_addr(si), acct_addr(t), zero, d, dl, remaining);
                 if pre {
                     tr_mark_pre();
                 }
