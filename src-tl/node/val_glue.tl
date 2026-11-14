@@ -659,6 +659,31 @@ fn node_dw_live(i: u64) -> u64 {
     return 0;
 }
 
+// A finalized block from the block store for net/dpeers.tl's eth/68
+// replies, by hash (h32) or else by number: its raw RLP at dw_gp, the
+// length returned (0: not held).
+var vg_dwb: u64;
+const VG_DWB = 16777216;
+fn node_dw_block(h32: u64, num: u64) -> u64 {
+    let e = U64_ALL;
+    if h32 != 0 {
+        e = bs_by_dig(h32);
+    } else {
+        e = bs_by_height(num);
+    }
+    if e == U64_ALL || BS_HDR + bs_ecl(e) + bs_ebl(e) > VG_DWB {
+        return 0;
+    }
+    if vg_dwb == 0 {
+        vg_dwb = arena_alloc(VG_DWB);
+    }
+    if bs_read(e, vg_dwb) != 1 {
+        return 0;
+    }
+    dw_gp = vg_dwb + BS_HDR + bs_cl;
+    return bs_bl;
+}
+
 fn node_dw_tx(p: u64, n: u64) -> u64 {
     if vr_on == 1 {
         return vr_gossip_in(p, n);
@@ -965,6 +990,8 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     }
     if vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
         vg_fin_ok = vg_fin_ok + 1;
+        // committed: its certificate to the devp2p peers (tempo/1)
+        dw_fin(cert, certlen);
         vg_pfin_on = 0;
         put(' ');
         put('n');

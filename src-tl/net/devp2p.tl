@@ -164,13 +164,44 @@ fn dp_hello(out: u64, pub: u64) -> u64 {
     return h + ln;
 }
 
+// Hello with the capabilities eth/68 and tempo/1 (tempo crates/node/src/
+// gossip: finalization certificates), so eth's ids start at 0x10 (17 of
+// them) and tempo/1's one message, NewFinalization, is 0x21 when both are
+// shared (dp_has_tempo).
+var dp_tempo: [u8; 8] = "tempo";
+const DP_NEW_FIN = 0x21;
+fn dp_hello_tempo(out: u64, pub: u64) -> u64 {
+    let b = out + 4;
+    let p = b;
+    p = p + rlp_put_u64(p, 5);
+    p = p + rlp_put_bytes(p, bufaddr(dp_name), 14);
+    // ce | c5 83 'eth' 44 | c7 85 'tempo' 01
+    store8(p, 0xce);
+    store8(p + 1, 0xc5);
+    p = p + 2;
+    p = p + rlp_put_bytes(p, bufaddr(dp_eth), 3);
+    p = p + rlp_put_u64(p, 68);
+    store8(p, 0xc7);
+    p = p + 1;
+    p = p + rlp_put_bytes(p, bufaddr(dp_tempo), 5);
+    p = p + rlp_put_u64(p, 1);
+    p = p + rlp_put_u64(p, 0);
+    p = p + rlp_put_bytes(p, pub, 64);
+    let ln = p - b;
+    let h = rlp_put_hdr_len(ln);
+    rlp_put_hdr(out, 0xc0, ln);
+    rx_cp(out + h, b, ln);
+    return h + ln;
+}
+
 // The remote's Hello: version, client id (dp_cid, dp_cidn), whether it
-// offers eth/68 (dp_has68), its node key (dp_rkey); extra list elements
-// are ignored (EIP-8).
+// offers eth/68 (dp_has68) and tempo/1 (dp_has_tempo), its node key
+// (dp_rkey); extra list elements are ignored (EIP-8).
 var dp_pver: u64;
 var dp_cid: u64;
 var dp_cidn: u64;
 var dp_has68: u64;
+var dp_has_tempo: u64;
 var dp_rkey: u64;
 
 fn dp_read_hello(msg: u64, n: u64) -> u64 {
@@ -198,6 +229,7 @@ fn dp_read_hello(msg: u64, n: u64) -> u64 {
     let ce = rd_end;
     q = rd_end;
     dp_has68 = 0;
+    dp_has_tempo = 0;
     while cq < ce fuel 1024 {
         if rlp_list(cq, ce) != 0 {
             return DP_E_HELLO;
@@ -216,6 +248,9 @@ fn dp_read_hello(msg: u64, n: u64) -> u64 {
         }
         if nml == 3 && load8(nm) == 'e' && load8(nm + 1) == 't' && load8(nm + 2) == 'h' && rd_val == 68 {
             dp_has68 = 1;
+        }
+        if nml == 5 && load8(nm) == 't' && load8(nm + 1) == 'e' && load8(nm + 2) == 'm' && load8(nm + 3) == 'p' && load8(nm + 4) == 'o' && rd_val == 1 {
+            dp_has_tempo = 1;
         }
         cq = nx;
     }

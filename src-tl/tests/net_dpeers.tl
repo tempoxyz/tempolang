@@ -68,6 +68,10 @@ fn node_dw_get(h: u64) -> u64 {
     return 0;
 }
 
+fn node_dw_block(h: u64, num: u64) -> u64 {
+    return 0;
+}
+
 var tc_nlive: u64;
 fn node_dw_live(i: u64) -> u64 {
     tc_nlive = tc_nlive + 1;

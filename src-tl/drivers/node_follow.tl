@@ -90,8 +90,9 @@
 // ring (rpc_blocks, rpc_bytes).
 
 const SUMMARY_EVERY = 100;
-const PEND_MAX = 256;          // blocks held for a descendant's proof
-const PEND_BYTES = 1048576;    // their blk lines
+const PEND_MAX = 1048576;      // blocks held for a descendant's proof (a catch-up over the
+                               // devp2p network, which certifies only the tip: about 6 mainnet days)
+const PEND_BYTES = 536870912;  // their blk lines (pages touched as used)
 
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
