@@ -47,6 +47,9 @@ source|dex-no-max-in|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15| 
 source|dex-min-order-gt|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    require amount >= MIN_ORDER_AMOUNT else BelowMinimumOrderSize;|    require amount > MIN_ORDER_AMOUNT else BelowMinimumOrderSize;
 source|dex-bid-fill-pays-taker|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    base_bal[maker] += amount_in;|    base_bal[sender] += amount_in;
 source|dex-ask-fill-pays-taker|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    quote_bal[maker] += amount_in;|    quote_bal[sender] += amount_in;
+source|dex-no-bid-quote-cap|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|    require quote_amount <= max_u128 else InsufficientBalance;|
+source|dex-cancel-rem-gt1|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|    if bid_rem[id] > 0 {|    if bid_rem[id] > 1 {
+source|dex-swap-in-short-err|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|        require !base_wallet_short[sender] && amount_in - base_bal[sender] <= max_u128 - base_bal_total - ask_total else InsufficientBalance;|        require !base_wallet_short[sender] && amount_in - base_bal[sender] <= max_u128 - base_bal_total - ask_total else InvalidFlipTick;
 native|dex-place-ask-jcc|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|place_ask|2
 native|dex-swap-out-jcc|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|swap_exact_out_ask|1
 source|kc-no-burn-check|examples/precompiles/account_keychain.tl|account_keychain-T15|    require !witnesses[sender][witness] else KeyAuthorizationWitnessAlreadyBurned;|

@@ -27,6 +27,7 @@
 
 const GD_NOPS = 12;
 const GD_CAP = 38;
+const GD_OPEN = 27;
 const GD_MIN = 100000000;
 const GD_MSG_LEN = 242;
 
@@ -275,7 +276,151 @@ fn gd_withdraw(w: u64, s: u64, sender: u64) -> u64 {
     return lv_wsmall(w, 1 + lv_below(b));
 }
 
+// The universe's id of offset tick v (the first id when none is).
+fn gd_tick_v(v: u64) -> u64 {
+    let i = 0;
+    while i < gd_ntick fuel LV_MAX_U {
+        if load64(gd_id(gd_tick[i])) == v {
+            return gd_tick[i];
+        }
+        i = i + 1;
+    }
+    return gd_tick[0];
+}
+
+// ENV blacklist of actor a on BASE (bt 0) or pathUSD (bt 1), restricted
+// when on, then CELLS.
+fn gd_open_bl(bt: u64, a: u64, on: u64) -> u64 {
+    gd_name(rq_w, 233, 9);
+    lv_wcopy(lv_arg(0), gd_addr(6 - bt));
+    lv_wcopy(lv_arg(1), gd_addr(a));
+    lv_wsmall(lv_arg(2), on);
+    if gd_env(lv_arg(0), lv_arg(1), lv_arg(2)) == 0 {
+        gd_bl[bt * 8 + a] = on;
+    }
+    return 0;
+}
+
+// One opening op k by actor s: places of amount (max_u128 when big) at offset
+// tick t (flip tick f), swaps of amount against the head order with no
+// limit, cancels of order key id; then WITNESS, EXTERNS2, OP, CELLS.
+fn gd_open_op(k: u64, s: u64, big: u64, amount: u64, t: u64, f: u64, id: u64) -> u64 {
+    let op = gd_op[k];
+    gd_clear_args();
+    if k == 6 {
+        lv_wcopy(lv_arg(0), gd_addr(s));
+        lv_wsmall(lv_arg(1), id);
+    } else if k == 7 {
+        lv_wsmall(lv_arg(0), id);
+    } else {
+        lv_wcopy(lv_arg(0), gd_addr(s));
+        if big {
+            store64(lv_arg(1), U64_MAX);
+            store64(lv_arg(1) + 8, U64_MAX);
+        } else {
+            lv_wsmall(lv_arg(1), amount);
+        }
+        if k >= 10 {
+            lv_wsmall(lv_arg(3), amount);
+            lv_wzero(lv_arg(1));
+            if k == 11 {
+                lv_max(LV_X);
+                lv_wslot(lv_arg(4), LV_X);
+            }
+        } else {
+            lv_wcopy(lv_arg(2), gd_id(gd_tick_v(t)));
+            if k == 4 || k == 5 {
+                lv_wcopy(lv_arg(3), gd_id(gd_tick_v(f)));
+            }
+        }
+    }
+    if k != 2 && k != 4 {
+        lv_witness(op);
+    }
+    lv_externs2(op, 1);
+    lv_op(op, 0);
+    lv_cells();
+    return 0;
+}
+
+// The opening, steps 0..GD_OPEN - 1, so the gate's first ops reach checks a
+// draw rarely does: bids of max_u128 base by actor 1 while BASE's policy
+// blocks it, at tick 10 (the quote overflows u128: InsufficientBalance ahead
+// of the policy) and at tick 0 (the quote is exactly max_u128: PolicyForbids),
+// as place_bid and place_flip_bid; a flip bid whose flip tick is misaligned
+// but above its tick; a flip bid creating the book; then two bids and two
+// asks each partly filled down to 1 base left, cancelled by the maker or,
+// once the maker's policy blocks it, as stale (order keys 0..3); last, actor
+// 0 sells into and buys from orders of 3.5e9 base more than its wallet
+// holds (InsufficientBalance on the swap's own pull).
+fn gd_open(step: u64) -> u64 {
+    let m = GD_MIN;
+    if step == 0 || step == 5 {
+        return gd_open_bl(0, 1, step == 0);
+    }
+    if step >= 1 && step <= 4 {
+        let t = 32778;
+        if step == 2 || step == 4 {
+            t = 32768;
+        }
+        let k = 3;
+        if step >= 3 {
+            k = 5;
+        }
+        return gd_open_op(k, 1, 1, 0, t, t, 0);
+    }
+    if step == 6 {
+        return gd_open_op(5, 0, 0, m, 30778, 32763, 0);
+    }
+    if step == 7 {
+        return gd_open_op(5, 0, 0, m, 32768, 32778, 0);
+    }
+    if step == 8 || step == 11 {
+        return gd_open_op(10, 2, 0, m - 1, 0, 0, 0);
+    }
+    if step == 9 {
+        return gd_open_op(6, 0, 0, 0, 0, 0, 0);
+    }
+    if step == 10 {
+        return gd_open_op(3, 0, 0, m, 32768, 0, 0);
+    }
+    if step == 12 || step == 14 {
+        return gd_open_bl(1, 0, step == 12);
+    }
+    if step == 13 {
+        return gd_open_op(7, 0, 0, 0, 0, 0, 1);
+    }
+    if step == 15 || step == 18 {
+        return gd_open_op(2, 3, 0, m, 32768, 0, 0);
+    }
+    if step == 16 || step == 19 {
+        return gd_open_op(11, 2, 0, m - 1, 0, 0, 0);
+    }
+    if step == 17 {
+        return gd_open_op(6, 3, 0, 0, 0, 0, 2);
+    }
+    if step == 20 || step == 22 {
+        return gd_open_bl(0, 3, step == 20);
+    }
+    if step == 21 {
+        return gd_open_op(7, 0, 0, 0, 0, 0, 3);
+    }
+    if step == 23 {
+        return gd_open_op(3, 3, 0, 3500000000, 32768, 0, 0);
+    }
+    if step == 25 {
+        return gd_open_op(2, 3, 0, 3500000000, 32768, 0, 0);
+    }
+    if step == 24 {
+        return gd_open_op(10, 0, 0, 3000000000, 0, 0, 0);
+    }
+    return gd_open_op(11, 0, 0, 3000000000, 0, 0, 0);
+}
+
 fn gen_stablecoin_dex_step(step: u64) -> u64 {
+    if step < GD_OPEN {
+        return gd_open(step);
+    }
     let tw = lv_args + 7 * 32;
     if gd_cell(gd_st_seq, lv_zw, lv_zw) >= GD_CAP {
         gd_name(rq_w, 221, 7);
