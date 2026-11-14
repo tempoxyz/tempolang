@@ -1371,8 +1371,74 @@ fn hd_nonce_slot(out32: u64, acct20: u64, key32: u64) -> u64 {
     return hd_map2(out32, key32, 32, base);
 }
 
-// check_and_mark_expiring_nonce (nonce/mod.rs:123) for hash32; 0 ok, 1 invalid.
+// The Nonce precompile's checked tl-ledger program (examples/precompiles/
+// nonce.tl) as the module gen0 generates from it (node/pc_lg_nonce.tl,
+// prefix tlg_nonce): its cells on the precompile's storage at mod.rs's
+// slots (nonces 0, expiring_nonce_seen 1, expiring_nonce_ring 2,
+// expiring_nonce_ring_ptr 3), its extern block_timestamp from hd_lnow.
+var hd_ln: u64;          // 4 scratch words: key bytes, value, slot, map base
+var hd_la: u64;          // 3 argument words
+var hd_lnow: u64;
+
+fn hd_ln_init() -> u64 {
+    if hd_ln == 0 {
+        hd_ln = arena_alloc(32 * 4);
+        hd_la = arena_alloc(32 * 3);
+    }
+    return 0;
+}
+
+// The storage slot (32 bytes, big-endian) of module cell (s, k0, k1).
+fn hd_ln_slot(s: u64, k0: u64, k1: u64) -> u64 {
+    let ks = hd_ln;
+    let sl = hd_ln + 64;
+    if s == tlg_nonce_S_nonces {
+        w_to_be(ks, 0, k0);
+        hd_map(hd_ln + 96, ks + 12, 20, HD_NONCE);
+        w_to_be(ks, 0, k1);
+        hd_map2(sl, ks, 32, hd_ln + 96);
+    } else if s == tlg_nonce_S_expiring_nonce_seen {
+        w_to_be(ks, 0, k0);
+        hd_map(sl, ks, 32, HD_SEEN);
+    } else if s == tlg_nonce_S_expiring_nonce_ring {
+        w_to_be(ks, 0, k0);
+        hd_map(sl, ks, 32, HD_RING);
+    } else {
+        hd_u64_32(sl, HD_RING_PTR);
+    }
+    return sl;
+}
+
+fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_nonce_S_block_timestamp {
+        return lr_set(d, hd_lnow, 0, 0, 0);
+    }
+    let sl = hd_ln_slot(s, k0, k1);
+    hd_sload(hd_a_nonce, sl, hd_ln + 32);
+    return w_from_be(d, hd_ln + 32, 0, 32);
+}
+
+fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    let sl = hd_ln_slot(s, k0, k1);
+    w_to_be(hd_ln + 32, 0, v);
+    return hd_sstore(hd_a_nonce, sl, hd_ln + 32);
+}
+
+// check_and_mark_expiring_nonce (nonce/mod.rs:123) for hash32; 0 ok, 1
+// invalid. T11 on (the fork nonce.tl models): the checked program's
+// check_and_mark_expiring_nonce, its witness the ring pointer.
 fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
+    if gas_tempo >= TEMPO_T11 {
+        hd_ln_init();
+        hd_lnow = now;
+        w_from_be(hd_la, hash32, 0, 32);
+        lr_set(hd_la + 32, vb, 0, 0, 0);
+        tlg_nonce_get(hd_la + 64, tlg_nonce_S_expiring_nonce_ring_ptr, hd_ln, hd_ln);
+        if tlg_nonce_check_and_mark_expiring_nonce(hd_la) != 0 {
+            return 1;
+        }
+        return 0;
+    }
     let maxs = 30;
     let cap = 300000;
     if gas_tempo >= TEMPO_T11 {
@@ -2047,13 +2113,19 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             sx_tx_end();
             return hd_inv(18);
         }
-        if nonce == 18446744073709551615 {
+        // The checked program's increment_nonce: NonceOverflow at 2^64 - 1
+        // (the key is nonzero here, so not InvalidNonceKey).
+        hd_ln_init();
+        hd_zero(hd_ln, 12);
+        hd_copy(hd_ln + 12, sender, 20);
+        w_from_be(hd_la, hd_ln, 0, 32);
+        w_from_be(hd_la + 32, kb, 0, 32);
+        if tlg_nonce_increment_nonce(hd_la) != 0 {
             jr_revert(0);
             sx_tx_end();
             return hd_inv(25);       // NonceOverflowInTransaction
         }
         hd_u64_32(v, nonce + 1);
-        hd_sstore(hd_a_nonce, ns, v);
         // NonceIncremented(account indexed, nonceKey indexed, newNonce)
         let tp = hd_b + 256;
         hd_copy(tp, hd_ntopic, 32);

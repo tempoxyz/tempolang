@@ -7,7 +7,7 @@
 // code, as native.tl's; the module reaches them through g0m_get and g0m_put.
 //
 // Build after rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl
-// interp.tl sys.tl x86.tl gen.tl exec/word.tl lib/ledger_rt.tl and the module.
+// interp.tl sys.tl x86.tl gen.tl exec/word.tl node/pc_lg.tl and the module.
 
 const NAT_FAULT = 4;
 
