@@ -21,7 +21,7 @@
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but state_full), state_full, store, val_full,
 #              sync_bench, fin_follow; tlnet runs only when named (its
-#              digest check fails intermittently, so CI leaves it out)
+#              five validators run for minutes: CI gives it its own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests and of the
 #              oracle's traces and mutants (tests/oracle/run.sh)
 #   BUILD_JOBS=n  parallel builds (default: the CPU count)
