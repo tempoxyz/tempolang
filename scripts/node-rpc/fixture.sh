@@ -63,7 +63,7 @@ while [ "$n" -le "$LAST" ]; do
       && printf '%s' "$out" | jq -e 'all(.[]; .result != null)' > /dev/null; do
     tries=$((tries + 1)); [ $tries -lt 30 ] || { echo "fixture: fetch failed at $n" >&2; exit 1; }; sleep 2
   done
-  printf '%s' "$out" | jq -c 'sort_by(.id) | _nwise(3) | (.[0].result) as $b | (.[1].result) as $r | (.[2].result) as $t
+  printf '%s' "$out" | jq -c 'def chunks($n): range(0; length; $n) as $i | .[$i:$i + $n]; sort_by(.id) | chunks(3) | (.[0].result) as $b | (.[1].result) as $r | (.[2].result) as $t
     | ($r | map({key: .transactionHash, value: .}) | from_entries) as $rc
     | {number: $b.number, hash: $b.hash, parentHash: $b.parentHash, timestamp: $b.timestamp, miner: $b.miner,
        gasUsed: $b.gasUsed, baseFee: $b.baseFeePerGas,

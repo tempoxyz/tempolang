@@ -52,7 +52,8 @@ while [ "$i" -lt "$COUNT" ]; do
   printf '%s' "$out" | jq -r --argjson k "$K" '
     def pad64: ltrimstr("0x") | if length < 64 then ("0" * (64 - length)) + . else . end;
     def hexnum: ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 elif $c >= 65 then $c - 55 else $c - 48 end));
-    sort_by(.id) | _nwise($k) | (.[0].result) as $b | (.[1].result) as $r | (if $k == 4 then .[2].result else [] end) as $t
+    def chunks($n): range(0; length; $n) as $i | .[$i:$i + $n];
+    sort_by(.id) | chunks($k) | (.[0].result) as $b | (.[1].result) as $r | (if $k == 4 then .[2].result else [] end) as $t
     | (if $k == 4 then [.[3].result[]?.result | ((.post // {}) | keys) - ((.pre // {}) | keys) | .[] | {key: ascii_downcase, value: true}] | from_entries else {} end) as $new
     | "B \($b.number | hexnum) \($b.hash) \($b.transactions | length)",
       ($b.transactions[] | if type == "object" then "T \(.hash)\nF \(.from)" else "T \(.)" end),
