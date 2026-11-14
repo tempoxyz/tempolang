@@ -1,4 +1,4 @@
-// P-384 / SHA-384 test driver (build: rt.tl node/pc_p384.tl
+// P-384 / SHA-384 test driver (build: rt.tl node/pc_p384.tl drivers/p384_ref32.tl
 // drivers/node_pc_p384.tl; see tests/node/pc/p384.sh). Each stdin line is
 //
 //   V <hash48> <r48> <s48> <x48> <y48> <expected>   p384_verify (0 valid, 2 invalid)
@@ -8,7 +8,10 @@
 // case ("V <line> got <g> exp <e> ok|BAD", "H <line> ok|BAD") and the
 // summaries "p384 cases=N ok=N bad=N" and "sha384 cases=N ok=N bad=N";
 // returns 1 on any mismatch. With arguments "bench N" it verifies the first V
-// line N times and prints the verify count.
+// line N times without the cache (p384_verify_nc) and prints the verify
+// count. With the argument "diff" it runs the differential test below
+// against drivers/p384_ref32.tl (link it before this file) and prints
+// "p384 diff cases=N valid=N big=N hits=N bad=N".
 
 var p384d_pos: u64;
 var p384d_line: u64;
@@ -111,6 +114,510 @@ fn p384d_summary(s: u64, e: u64, total: u64, pass: u64) -> u64 {
     return 0;
 }
 
+// ---- differential mode ("diff"): the 64-bit engine (p384_verify, cached,
+// and p384_verify_nc) against the 32-bit reference (drivers/p384_ref32.tl)
+// on every V line, on mutations of each (bit flips and edge values in every
+// field, (r, n - s), e + n, -Q, swapped fields) and on signatures crafted
+// from random scalars (u1 G + u2 Q computed by the engine): random keys,
+// Q = +-G with u1 = u2 (the doubling inside the additions), e = 0,
+// x(R) >= n (the r + n comparison), R at infinity, and enough of them to
+// cycle the cache, then re-verified and mutated after they were cached.
+
+// Driver slots of p384v (the engine leaves 320.. alone).
+const PD_SV = 320;   // edge values 0, 1, n-1, n, n+1, p-1, p, p+1, 2^384-1, 2^383
+const PD_ONE = 330;
+const PD_SQE = 331;  // (p + 1) / 4
+const PD_GX = 332;
+const PD_GY = 333;
+const PD_NGY = 334;  // p - Gy
+const PD_A = 340;
+const PD_B = 341;
+const PD_C = 342;
+const PD_BI = 343;
+const PD_U1 = 344;
+const PD_U2 = 345;
+const PD_RX = 346;
+const PD_RY = 347;
+const PD_QX = 348;
+const PD_QY = 349;
+const PD_E = 350;
+const PD_R = 351;
+const PD_S = 352;
+const PD_T = 353;
+const PD_T2 = 354;
+const PD_T3 = 355;
+const PD_NC = 300;   // crafted signatures kept for the cache pass
+
+var pd_rng: u64;
+var pd_lbl: [u8; 48] = "p384 diff cases= valid= big= hits= bad=";
+var pd_n: u64;
+var pd_valid: u64;
+var pd_bad: u64;
+var pd_w: u64;      // 240-byte work input
+var pd_keep: u64;   // PD_NC kept inputs, 240 bytes each
+var pd_nkeep: u64;
+
+fn pd_rand() -> u64 {
+    let x = pd_rng;
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    pd_rng = x;
+    return wmul(x, 0x2545f4914f6cdd1d);
+}
+
+// A random scalar below 2^383 < n, nonzero.
+fn pd_rscalar(d: u64) -> u64 {
+    let o = d * 6;
+    p384v[o] = pd_rand() | 1;
+    p384v[o + 1] = pd_rand();
+    p384v[o + 2] = pd_rand();
+    p384v[o + 3] = pd_rand();
+    p384v[o + 4] = pd_rand();
+    p384v[o + 5] = pd_rand() >> 1;
+    return 0;
+}
+
+// Slot a -> 48 big-endian bytes at addr.
+fn pd_store(addr: u64, a: u64) -> u64 {
+    let k = 0;
+    while k < 6 fuel 6 {
+        let v = p384v[a * 6 + k];
+        let j = 0;
+        while j < 8 fuel 8 {
+            store8(addr + 47 - 8 * k - j, (v >> (8 * j)) & 255);
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn pd_copy(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1000 {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// d = a + b as integers; returns the carry.
+fn pd_addi(d: u64, a: u64, b: u64) -> u64 {
+    let ao = a * 6;
+    let bo = b * 6;
+    let a0 = p384v[ao];
+    let a1 = p384v[ao + 1];
+    let a2 = p384v[ao + 2];
+    let a3 = p384v[ao + 3];
+    let a4 = p384v[ao + 4];
+    let a5 = p384v[ao + 5];
+    let b0 = p384v[bo];
+    let b1 = p384v[bo + 1];
+    let b2 = p384v[bo + 2];
+    let b3 = p384v[bo + 3];
+    let b4 = p384v[bo + 4];
+    let b5 = p384v[bo + 5];
+    let r0 = adc(a0, b0, 0);
+    let r1 = adc(a1, b1, carry());
+    let r2 = adc(a2, b2, carry());
+    let r3 = adc(a3, b3, carry());
+    let r4 = adc(a4, b4, carry());
+    let r5 = adc(a5, b5, carry());
+    let c = carry();
+    let dd = d * 6;
+    p384v[dd] = r0;
+    p384v[dd + 1] = r1;
+    p384v[dd + 2] = r2;
+    p384v[dd + 3] = r3;
+    p384v[dd + 4] = r4;
+    p384v[dd + 5] = r5;
+    return c;
+}
+
+// d = a b mod n, plain (a, b < n).
+fn pd_nmulp(d: u64, a: u64, b: u64) -> u64 {
+    p384_nmul(d, a, b);
+    p384_nmul(d, d, P384_R2N);
+    return 0;
+}
+
+// d = 1 / a mod n, plain (0 < a < n).
+fn pd_ninv(d: u64, a: u64) -> u64 {
+    p384_nmul(d, a, P384_R2N);
+    p384_pow(d, d, P384_NM2, 1);
+    p384_nmul(d, d, PD_ONE);
+    return 0;
+}
+
+// (dx, dy) = u1 G + u2 (qx, qy), plain affine (u1, u2 plain < n); returns 1
+// (dx, dy untouched) at infinity.
+fn pd_mul2(dx: u64, dy: u64, u1: u64, u2: u64, qx: u64, qy: u64) -> u64 {
+    p384_fmul(P384_QTAB, qx, P384_R2P);
+    p384_fmul(P384_QTAB + 1, qy, P384_R2P);
+    p384_copy(P384_QTAB + 2, P384_ONEM);
+    p384_mul2(u1, u2);
+    if p384_iszero(P384_ACC + 2) == 1 {
+        return 1;
+    }
+    p384_pow(PD_T, P384_ACC + 2, P384_PM2, 0);
+    p384_fsqr(PD_T2, PD_T);
+    p384_fmul(dx, P384_ACC, PD_T2);
+    p384_fmul(PD_T2, PD_T2, PD_T);
+    p384_fmul(dy, P384_ACC + 1, PD_T2);
+    p384_fmul(dx, dx, PD_ONE);
+    p384_fmul(dy, dy, PD_ONE);
+    return 0;
+}
+
+// One input at w (e r s x y): reference, engine through the cache (twice),
+// and engine without it must agree, and match exp unless exp is 9.
+fn pd_check(w: u64, exp: u64) -> u64 {
+    let a = r384_verify(w, w + 48, w + 96, w + 144, w + 192);
+    let b = p384_verify(w, w + 48, w + 96, w + 144, w + 192);
+    let c = p384_verify(w, w + 48, w + 96, w + 144, w + 192);
+    let d = b;
+    if pd_n % 4 == 0 {
+        d = p384_verify_nc(w, w + 48, w + 96, w + 144, w + 192);
+    }
+    pd_n = pd_n + 1;
+    if a == 0 {
+        pd_valid = pd_valid + 1;
+    }
+    if a != b || a != c || a != d || (exp != 9 && a != exp) {
+        pd_bad = pd_bad + 1;
+        put('D');
+        put(' ');
+        put_num(pd_n);
+        put(' ');
+        put_num(a);
+        put_num(b);
+        put_num(c);
+        put_num(d);
+        put(' ');
+        put_num(exp);
+        put(' ');
+        p384d_puthex(w, 240);
+        put('\n');
+    }
+    return a;
+}
+
+fn p384d_puthex(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1000 {
+        let b = load8(a + i);
+        let hi = b >> 4;
+        let lo = b & 15;
+        if hi < 10 {
+            put('0' + hi);
+        } else {
+            put('a' + hi - 10);
+        }
+        if lo < 10 {
+            put('0' + lo);
+        } else {
+            put('a' + lo - 10);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Bit positions flipped in each field (the last one random).
+fn pd_bit(i: u64) -> u64 {
+    if i == 0 {
+        return 0;
+    }
+    if i == 1 {
+        return 64;
+    }
+    if i == 2 {
+        return 191;
+    }
+    if i == 3 {
+        return 255;
+    }
+    if i == 4 {
+        return 383;
+    }
+    return pd_rand() % 384;
+}
+
+// Every mutation of the input at base (see the header of this section).
+fn pd_mutate(base: u64) -> u64 {
+    let w = pd_w;
+    pd_copy(w, base, 240);
+    let r0 = pd_check(w, 9);
+    let f = 0;
+    while f < 5 fuel 5 {
+        let fo = w + 48 * f;
+        let i = 0;
+        while i < 6 fuel 6 {
+            pd_copy(w, base, 240);
+            let bit = pd_bit(i);
+            let at = fo + 47 - (bit >> 3);
+            store8(at, load8(at) ^ (1 << (bit & 7)));
+            pd_check(w, 9);
+            i = i + 1;
+        }
+        i = 0;
+        while i < 10 fuel 10 {
+            pd_copy(w, base, 240);
+            pd_store(fo, PD_SV + i);
+            pd_check(w, 9);
+            i = i + 1;
+        }
+        f = f + 1;
+    }
+    // (r, n - s): the same R negated, same verdict
+    pd_copy(w, base, 240);
+    p384_load(PD_S, w + 96);
+    if p384_iszero(PD_S) == 0 && p384_lt(PD_S, P384_N) == 1 {
+        p384_subi(PD_S, P384_N, PD_S);
+        pd_store(w + 96, PD_S);
+        pd_check(w, r0);
+    }
+    // e + n (same e mod n), when it fits
+    pd_copy(w, base, 240);
+    p384_load(PD_E, w);
+    if p384_lt(PD_E, P384_N) == 1 && pd_addi(PD_E, PD_E, P384_N) == 0 {
+        pd_store(w, PD_E);
+        pd_check(w, r0);
+    }
+    // -Q
+    pd_copy(w, base, 240);
+    p384_load(PD_QY, w + 192);
+    if p384_iszero(PD_QY) == 0 && p384_lt(PD_QY, P384_P) == 1 {
+        p384_subi(PD_QY, P384_P, PD_QY);
+        pd_store(w + 192, PD_QY);
+        pd_check(w, 9);
+    }
+    // swapped r, s and x, y
+    pd_copy(w, base, 240);
+    pd_copy(w + 48, base + 96, 48);
+    pd_copy(w + 96, base + 48, 48);
+    pd_check(w, 9);
+    pd_copy(w, base, 240);
+    pd_copy(w + 144, base + 192, 48);
+    pd_copy(w + 192, base + 144, 48);
+    pd_check(w, 9);
+    return 0;
+}
+
+// Writes the signature (e, r, s) = (a s, x(R) mod n, x(R) mod n / b) for R
+// at (PD_RX, PD_RY) and the key (PD_QX, PD_QY) to w; returns 1 if r = 0.
+fn pd_sign(w: u64) -> u64 {
+    p384_copy(PD_R, PD_RX);
+    if p384_lt(PD_R, P384_N) == 0 {
+        p384_subi(PD_R, PD_R, P384_N);
+    }
+    if p384_iszero(PD_R) == 1 {
+        return 1;
+    }
+    pd_ninv(PD_BI, PD_B);
+    pd_nmulp(PD_S, PD_R, PD_BI);
+    pd_nmulp(PD_E, PD_A, PD_S);
+    pd_store(w, PD_E);
+    pd_store(w + 48, PD_R);
+    pd_store(w + 96, PD_S);
+    pd_store(w + 144, PD_QX);
+    pd_store(w + 192, PD_QY);
+    return 0;
+}
+
+fn pd_keepit(w: u64) -> u64 {
+    if pd_nkeep < PD_NC {
+        pd_copy(pd_keep + 240 * pd_nkeep, w, 240);
+        pd_nkeep = pd_nkeep + 1;
+    }
+    return 0;
+}
+
+// Valid signatures from random scalars, kind i % 6: random key; Q = G with
+// a = b; Q = -G; e = 0 (a = 0); random key with a = n - 1; Q = G, a = n - b.
+fn pd_craft(count: u64) -> u64 {
+    let w = pd_w;
+    let i = 0;
+    while i < count fuel 100000 {
+        let kind = i % 6;
+        pd_rscalar(PD_A);
+        pd_rscalar(PD_B);
+        if kind == 0 || kind == 4 {
+            pd_rscalar(PD_C);
+            pd_mul2(PD_QX, PD_QY, PD_C, P384_ZERO, PD_GX, PD_GY);
+        } else {
+            p384_copy(PD_QX, PD_GX);
+            p384_copy(PD_QY, PD_GY);
+        }
+        if kind == 2 {
+            p384_copy(PD_QY, PD_NGY);
+        }
+        if kind == 1 {
+            p384_copy(PD_A, PD_B);
+        }
+        if kind == 3 {
+            p384_copy(PD_A, P384_ZERO);
+        }
+        if kind == 4 {
+            p384_copy(PD_A, PD_SV + 2);
+        }
+        if kind == 5 {
+            p384_subi(PD_A, P384_N, PD_B);
+        }
+        if pd_mul2(PD_RX, PD_RY, PD_A, PD_B, PD_QX, PD_QY) == 0 {
+            if pd_sign(w) == 0 {
+                pd_check(w, 0);
+                pd_keepit(w);
+                // (r, n - s) and e + n stay valid
+                p384_subi(PD_T, P384_N, PD_S);
+                pd_store(w + 96, PD_T);
+                pd_check(w, 0);
+                pd_store(w + 96, PD_S);
+                if pd_addi(PD_T, PD_E, P384_N) == 0 {
+                    pd_store(w, PD_T);
+                    pd_check(w, 0);
+                    pd_store(w, PD_E);
+                }
+                // one flipped byte
+                let at = w + pd_rand() % 240;
+                store8(at, load8(at) ^ 0x10);
+                pd_check(w, 9);
+                store8(at, load8(at) ^ 0x10);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// x(R) >= n: R = (n + t, y) on the curve, Q = (R - a G) / b, so the
+// signature only verifies through the r + n comparison.
+fn pd_craft_big(count: u64) -> u64 {
+    let w = pd_w;
+    let found = 0;
+    let t = 1;
+    while found < count && t < 2000 fuel 2000 {
+        p384_set(PD_T3, t, 0, 0, 0, 0, 0);
+        pd_addi(PD_RX, P384_N, PD_T3);
+        // rhs = x^3 - 3x + b, Montgomery
+        p384_fmul(PD_T, PD_RX, P384_R2P);
+        p384_fsqr(PD_T2, PD_T);
+        p384_fmul(PD_T2, PD_T2, PD_T);
+        p384_fsub(PD_T2, PD_T2, PD_T);
+        p384_fsub(PD_T2, PD_T2, PD_T);
+        p384_fsub(PD_T2, PD_T2, PD_T);
+        p384_fadd(PD_T2, PD_T2, P384_BM);
+        p384_pow(PD_T3, PD_T2, PD_SQE, 0);
+        p384_fsqr(PD_T, PD_T3);
+        if p384_eq(PD_T, PD_T2) == 1 {
+            p384_fmul(PD_RY, PD_T3, PD_ONE);
+            pd_rscalar(PD_A);
+            pd_rscalar(PD_B);
+            pd_ninv(PD_BI, PD_B);
+            p384_subi(PD_T, P384_N, PD_A);
+            pd_nmulp(PD_U1, PD_T, PD_BI);
+            if pd_mul2(PD_QX, PD_QY, PD_U1, PD_BI, PD_RX, PD_RY) == 0 {
+                if pd_sign(w) == 0 {
+                    pd_check(w, 0);
+                    // r = x(R) itself is out of range
+                    pd_store(w + 48, PD_RX);
+                    pd_check(w, 2);
+                    found = found + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return found;
+}
+
+// R = a G + b Q at infinity (Q = c G, a = -b c): rejected.
+fn pd_craft_inf(count: u64) -> u64 {
+    let w = pd_w;
+    let i = 0;
+    while i < count fuel 1000 {
+        pd_rscalar(PD_B);
+        pd_rscalar(PD_C);
+        pd_mul2(PD_QX, PD_QY, PD_C, P384_ZERO, PD_GX, PD_GY);
+        pd_nmulp(PD_T, PD_B, PD_C);
+        p384_subi(PD_A, P384_N, PD_T);
+        pd_rscalar(PD_RX);
+        pd_sign(w);
+        pd_check(w, 2);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn pd_word(s: u64, e: u64) -> u64 {
+    let i = s;
+    while i < e fuel 48 {
+        put(pd_lbl[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn pd_init() -> u64 {
+    p384_init();
+    p384_set(PD_SV + 0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0);
+    p384_set(PD_SV + 1, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0);
+    p384_set(PD_SV + 2, 0xecec196accc52972, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    p384_set(PD_SV + 3, 0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    p384_set(PD_SV + 4, 0xecec196accc52974, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    p384_set(PD_SV + 5, 0xfffffffe, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    p384_set(PD_SV + 6, 0xffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    p384_set(PD_SV + 7, 0x100000000, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    p384_set(PD_SV + 8, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    p384_set(PD_SV + 9, 0x0, 0x0, 0x0, 0x0, 0x0, 0x8000000000000000);
+    p384_set(PD_ONE, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0);
+    p384_set(PD_SQE, 0x40000000, 0xbfffffffc0000000, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0x3fffffffffffffff);
+    p384_set(PD_GX, 0x3a545e3872760ab7, 0x5502f25dbf55296c, 0x59f741e082542a38, 0x6e1d3b628ba79b98, 0x8eb1c71ef320ad74, 0xaa87ca22be8b0537);
+    p384_set(PD_GY, 0x7a431d7c90ea0e5f, 0xa60b1ce1d7e819d, 0xe9da3113b5f0b8c0, 0xf8f41dbd289a147c, 0x5d9e98bf9292dc29, 0x3617de4a96262c6f);
+    p384_set(PD_NGY, 0x85bce2846f15f1a0, 0xf59f4e30e2817e62, 0x1625ceec4a0f473e, 0x70be242d765eb83, 0xa26167406d6d23d6, 0xc9e821b569d9d390);
+    pd_rng = 0x9e3779b97f4a7c15;
+    pd_w = arena_alloc(256);
+    pd_keep = arena_alloc(240 * PD_NC);
+    return 0;
+}
+
+// After the V lines: crafted signatures, then the cache pass over the kept
+// ones (re-verified and mutated after they were cached, more than
+// P384_CN of them so entries were replaced). Prints the summary; 1 on any
+// mismatch.
+fn pd_finish() -> u64 {
+    pd_craft(PD_NC);
+    let big = pd_craft_big(6);
+    pd_craft_inf(8);
+    let i = 0;
+    while i < pd_nkeep fuel PD_NC {
+        let k = pd_keep + 240 * i;
+        pd_copy(pd_w, k, 240);
+        pd_check(pd_w, 0);
+        let at = pd_w + pd_rand() % 240;
+        store8(at, load8(at) ^ 1);
+        pd_check(pd_w, 9);
+        i = i + 1;
+    }
+    pd_word(0, 16);
+    put_num(pd_n);
+    pd_word(16, 23);
+    put_num(pd_valid);
+    pd_word(23, 28);
+    put_num(big);
+    pd_word(28, 34);
+    put_num(p384_nhit);
+    pd_word(34, 39);
+    put_num(pd_bad);
+    put('\n');
+    flush();
+    if pd_bad != 0 || big == 0 || p384_nhit == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     read_all();
     let m = arena_alloc(1048576);
@@ -123,6 +630,14 @@ fn main() -> u64 {
     let hout = m + 304;
     let msg = m + 512;
     let nbench = 0;
+    let diff = 0;
+    if argc() == 2 {
+        argv(1, p384d_arg, 0, 16);
+        if p384d_arg[0] == 'd' {
+            diff = 1;
+            pd_init();
+        }
+    }
     if argc() >= 3 {
         argv(2, p384d_arg, 0, 16);
         let j = 0;
@@ -149,10 +664,16 @@ fn main() -> u64 {
             if k != 240 {
                 exit(5);
             }
+            if diff == 1 {
+                pd_mutate(h);
+                p384d_pos = p384d_pos - 1;
+                p384d_eol();
+                continue;
+            }
             if nbench > 0 {
                 let b = 0;
                 while b < nbench fuel 100000000 {
-                    p384_verify(h, r, s, x, y);
+                    p384_verify_nc(h, r, s, x, y);
                     b = b + 1;
                 }
                 put_num(p384_nver);
@@ -205,6 +726,9 @@ fn main() -> u64 {
         }
         p384d_pos = p384d_pos - 1;
         p384d_eol();
+    }
+    if diff == 1 {
+        return pd_finish();
     }
     p384d_summary(0, 4, vt, vp);
     p384d_summary(5, 11, ht, hp);
