@@ -30,6 +30,11 @@
 // ~4900/s on the 64-bit engine. One call is ~0.2 ms: ~130 doublings at
 // ~0.47 us, ~28 mixed (~0.63 us) and ~42 Jacobian (~0.87 us) additions,
 // r^-1 ~22 us, the square root and the final inversion ~12 us each.
+// crypto/secp256k1_jit.tl (opt-in) runs the k6 point layer, the square root
+// and both inversions on generated x86-64 instead (k6_pdbl, k6_pmadd,
+// k6_pjadd, k6_v* dispatch to it): ~7.6k -> ~28k ecrecover/s on a Zen 5
+// host, ~36 us a call (130 doublings ~70 ns, the additions ~110 / ~150 ns,
+// the square root ~2.8 us, each inversion ~1.2 us).
 //
 // Names are prefixed (sk_, ct_fe_, ct_sc_, ct_sk_, ct_k6_, k6_, pt_, ec_) so
 // this file can be concatenated with rt.tl, keccak.tl and others.
@@ -2790,30 +2795,33 @@ fn sk_bit(a: u64, k: u64) -> u64 {
 
 var ec_naf: [u64; 1056];
 
-// Bits [bit, bit + now) of slot a (now <= 8).
-fn sk_bits(a: u64, bit: u64, now: u64) -> u64 {
-    let li = bit >> 5;
-    let lo = skf[a * 8 + li];
-    let hi = 0;
-    if li < 7 {
-        hi = skf[a * 8 + li + 1];
-    }
-    return ((lo | (hi << 32)) >> (bit & 31)) & ((1 << now) - 1);
-}
-
 // wNAF of the low nb bits of slot a (a < 2^(nb - 2)) with window w into
 // ec_naf[264 * which ..]: 0, or 2 * |digit| + (1 if digit < 0) at bit i.
+// The scalar is read as 64-bit words (ec_w64) with the bit tests inline.
+var ec_w64: [u64; 5];
+
 fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
     let base = 264 * which;
     let i = 0;
-    while i < 264 fuel 264 {
+    while i <= nb fuel 264 {
         ec_naf[base + i] = 0;
         i = i + 1;
     }
+    i = 0;
+    while i < 4 fuel 4 {
+        ec_w64[i] = skf[a * 8 + 2 * i] | (skf[a * 8 + 2 * i + 1] << 32);
+        i = i + 1;
+    }
+    ec_w64[4] = 0;
     let carry = 0;
     let bit = 0;
     while bit < nb fuel 512 {
-        if sk_bits(a, bit, 1) == carry {
+        let sh = bit & 63;
+        let x = ec_w64[bit >> 6] >> sh;
+        if sh != 0 {
+            x = x | (ec_w64[(bit >> 6) + 1] << (64 - sh));
+        }
+        if (x & 1) == carry {
             bit = bit + 1;
             continue;
         }
@@ -2821,7 +2829,7 @@ fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
         if now > nb - bit {
             now = nb - bit;
         }
-        let word = sk_bits(a, bit, now) + carry;
+        let word = (x & ((1 << now) - 1)) + carry;
         carry = (word >> (w - 1)) & 1;
         let code = word * 2;
         if carry == 1 {
@@ -2919,9 +2927,23 @@ const K6_RTAB = 68;   // (2j + 1) R at K6_RTAB + 5 j: X, beta X, Y, -Y, Z (j < 8
 const K6_GTAB = 128;  // (2j + 1) G at K6_GTAB + 4 j: x, beta x, y, -y (j < 64)
 const K6_NSLOT = 384;
 
+// k6v_at / k6n_at sit just before k6v / k6n (tl0c lays globals out in
+// declaration order), so secp256k1_jit.tl finds their addresses (bufaddr
+// takes byte buffers only) and checks them before use.
+var k6v_at: [u8; 8];
 var k6v: [u64; 1536];
 var k6_ready: u64;
 var k6_inf: u64;
+// Generated code (crypto/secp256k1_jit.tl's secp256k1_use_jit), 0 = the
+// tl0 code below: entry addresses, and the k6v / k6n base addresses.
+var k6j_dbl: u64;
+var k6j_madd: u64;
+var k6j_jadd: u64;
+var k6j_mul: u64;
+var k6j_sqrn: u64;
+var k6j_binv: u64;
+var k6j_vbase: u64;
+var k6j_nbase: u64;
 
 // d = a * b mod p (d may alias a or b).
 // ct-public: d a b
@@ -4691,6 +4713,113 @@ fn k6_jadd(x: u64, y: u64, z: u64) -> u64 {
     return 0;
 }
 
+// ---- dispatch to the generated code when it is on (public data) ----
+//
+// k6_pdbl / k6_pmadd / k6_pjadd and the k6_v* field helpers run
+// secp256k1_jit.tl's code when secp256k1_use_jit() built it, else the tl0
+// functions above; an addition whose h is 0 (doubling or infinity) and an
+// accumulator at infinity always take the tl0 path. Argument words: k6v
+// slot 39 (secp256k1_jit.tl's KJ_W).
+
+fn k6_pdbl(q: u64, p: u64) -> u64 {
+    if k6j_dbl != 0 {
+        call2(k6j_dbl, k6j_vbase + 32 * p, k6j_vbase + 32 * q);
+        return 0;
+    }
+    return k6_dbl(q, p);
+}
+
+fn k6_pmadd(x: u64, y: u64) -> u64 {
+    if k6j_madd != 0 && k6_inf == 0 {
+        if call2(k6j_madd, k6j_vbase + 32 * x, k6j_vbase + 32 * y) == 0 {
+            return 0;
+        }
+    }
+    return k6_madd(x, y);
+}
+
+fn k6_pjadd(x: u64, y: u64, z: u64) -> u64 {
+    if k6j_jadd != 0 && k6_inf == 0 {
+        k6v[156] = k6j_vbase + 32 * z;
+        if call2(k6j_jadd, k6j_vbase + 32 * x, k6j_vbase + 32 * y) == 0 {
+            return 0;
+        }
+    }
+    return k6_jadd(x, y, z);
+}
+
+fn k6_vmul(d: u64, a: u64, b: u64) -> u64 {
+    if k6j_mul != 0 {
+        k6v[156] = k6j_vbase + 32 * b;
+        call2(k6j_mul, k6j_vbase + 32 * d, k6j_vbase + 32 * a);
+        return 0;
+    }
+    return ct_k6_mul(d, a, b);
+}
+
+fn k6_vsqn(d: u64, a: u64, n: u64) -> u64 {
+    if k6j_sqrn != 0 {
+        k6v[157] = n;
+        call2(k6j_sqrn, k6j_vbase + 32 * d, k6j_vbase + 32 * a);
+        return 0;
+    }
+    return ct_k6_sqn(d, a, n);
+}
+
+// ct_k6_chain / ct_k6_inv / ct_k6_sqrt on k6_vmul and k6_vsqn.
+fn k6_vchain(a: u64) -> u64 {
+    k6_vsqn(K6_X2, a, 1);
+    k6_vmul(K6_X2, K6_X2, a);
+    k6_vsqn(K6_X3, K6_X2, 1);
+    k6_vmul(K6_X3, K6_X3, a);
+    k6_vsqn(K6_X6, K6_X3, 3);
+    k6_vmul(K6_X6, K6_X6, K6_X3);
+    k6_vsqn(K6_X9, K6_X6, 3);
+    k6_vmul(K6_X9, K6_X9, K6_X3);
+    k6_vsqn(K6_X11, K6_X9, 2);
+    k6_vmul(K6_X11, K6_X11, K6_X2);
+    k6_vsqn(K6_X22, K6_X11, 11);
+    k6_vmul(K6_X22, K6_X22, K6_X11);
+    k6_vsqn(K6_X44, K6_X22, 22);
+    k6_vmul(K6_X44, K6_X44, K6_X22);
+    k6_vsqn(K6_X88, K6_X44, 44);
+    k6_vmul(K6_X88, K6_X88, K6_X44);
+    k6_vsqn(K6_X176, K6_X88, 88);
+    k6_vmul(K6_X176, K6_X176, K6_X88);
+    k6_vsqn(K6_X220, K6_X176, 44);
+    k6_vmul(K6_X220, K6_X220, K6_X44);
+    k6_vsqn(K6_X223, K6_X220, 3);
+    k6_vmul(K6_X223, K6_X223, K6_X3);
+    k6_vsqn(K6_XT, K6_X223, 23);
+    k6_vmul(K6_XT, K6_XT, K6_X22);
+    return 0;
+}
+
+// Binary inversion when the generated code is on (k6v slot 37 holds p).
+fn k6_vinv(d: u64, a: u64) -> u64 {
+    if k6j_binv != 0 && k6_iszero(a) == 0 {
+        k6v[156] = k6j_vbase + 32 * 37;
+        call2(k6j_binv, k6j_vbase + 32 * d, k6j_vbase + 32 * a);
+        return 0;
+    }
+    k6_vchain(a);
+    k6_vsqn(K6_XT, K6_XT, 5);
+    k6_vmul(K6_XT, K6_XT, a);
+    k6_vsqn(K6_XT, K6_XT, 3);
+    k6_vmul(K6_XT, K6_XT, K6_X2);
+    k6_vsqn(K6_XT, K6_XT, 2);
+    k6_vmul(d, K6_XT, a);
+    return 0;
+}
+
+fn k6_vsqrt(d: u64, a: u64) -> u64 {
+    k6_vchain(a);
+    k6_vsqn(K6_XT, K6_XT, 6);
+    k6_vmul(K6_XT, K6_XT, K6_X2);
+    k6_vsqn(d, K6_XT, 2);
+    return 0;
+}
+
 // ---- scalars mod n on 64-bit limbs: r^-1 for ecrecover (public) ----
 
 const K6N_0 = 13822214165235122497;
@@ -4704,6 +4833,7 @@ const K6N_A = 2;
 const K6N_ACC = 3;
 const K6N_TAB = 4;    // a^j 2^256 mod n, j < 16
 
+var k6n_at: [u8; 8];
 var k6n: [u64; 80];
 
 // d = a b 2^-256 mod n (Montgomery; a, b < n; d may alias a or b).
@@ -5111,6 +5241,23 @@ fn k6_nsqr(d: u64, a: u64) -> u64 {
 // skf slot d = 1/a mod n for public a in [1, n-1]: a^(n-2) with fixed 4-bit
 // windows over the public exponent, in Montgomery form.
 fn k6_scinv(d: u64, a: u64) -> u64 {
+    let i = 0;
+    if k6j_binv != 0 {
+        // binary inversion mod n (k6v slot 38 holds n)
+        while i < 4 fuel 4 {
+            k6n[K6N_A * 4 + i] = skf[a * 8 + 2 * i] | (skf[a * 8 + 2 * i + 1] << 32);
+            i = i + 1;
+        }
+        k6v[156] = k6j_vbase + 32 * 38;
+        call2(k6j_binv, k6j_nbase + 32 * K6N_ACC, k6j_nbase + 32 * K6N_A);
+        i = 0;
+        while i < 4 fuel 4 {
+            skf[d * 8 + 2 * i] = k6n[K6N_ACC * 4 + i] & SK_M32;
+            skf[d * 8 + 2 * i + 1] = k6n[K6N_ACC * 4 + i] >> 32;
+            i = i + 1;
+        }
+        return 0;
+    }
     k6n[K6N_R2 * 4] = 9902555850136342848;
     k6n[K6N_R2 * 4 + 1] = 8364476168144746616;
     k6n[K6N_R2 * 4 + 2] = 16616019711348246470;
@@ -5119,7 +5266,7 @@ fn k6_scinv(d: u64, a: u64) -> u64 {
     k6n[K6N_ONE * 4 + 1] = 0;
     k6n[K6N_ONE * 4 + 2] = 0;
     k6n[K6N_ONE * 4 + 3] = 0;
-    let i = 0;
+    i = 0;
     while i < 4 fuel 4 {
         k6n[K6N_A * 4 + i] = skf[a * 8 + 2 * i] | (skf[a * 8 + 2 * i + 1] << 32);
         i = i + 1;
@@ -5170,11 +5317,11 @@ fn k6_scinv(d: u64, a: u64) -> u64 {
 // table).
 fn k6_shamir(u1: u64, u2: u64) -> u64 {
     ct_k6_copy(K6_RTAB, K6_RP);
-    ct_k6_mul(K6_RTAB + 1, K6_RP, K6_BETA);
+    k6_vmul(K6_RTAB + 1, K6_RP, K6_BETA);
     ct_k6_copy(K6_RTAB + 2, K6_RP + 1);
     ct_k6_neg(K6_RTAB + 3, K6_RP + 1);
     ct_k6_copy(K6_RTAB + 4, K6_ONE);
-    k6_dbl(K6_RD, K6_RP);
+    k6_pdbl(K6_RD, K6_RP);
     ct_k6_copy(K6_ACC, K6_RP);
     ct_k6_copy(K6_ACC + 1, K6_RP + 1);
     ct_k6_copy(K6_ACC + 2, K6_ONE);
@@ -5183,10 +5330,10 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
     while j < 8 fuel 7 {
         // (2j + 1) R = (2j - 1) R + 2R: never a doubling or infinity for the
         // prime order n.
-        k6_jadd(K6_RD, K6_RD + 1, K6_RD + 2);
+        k6_pjadd(K6_RD, K6_RD + 1, K6_RD + 2);
         let e = K6_RTAB + 5 * j;
         ct_k6_copy(e, K6_ACC);
-        ct_k6_mul(e + 1, K6_ACC, K6_BETA);
+        k6_vmul(e + 1, K6_ACC, K6_BETA);
         ct_k6_copy(e + 2, K6_ACC + 1);
         ct_k6_neg(e + 3, K6_ACC + 1);
         ct_k6_copy(e + 4, K6_ACC + 2);
@@ -5215,27 +5362,27 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
     while i <= top fuel 133 {
         k = top - i;
         if k6_inf == 0 {
-            k6_dbl(K6_ACC, K6_ACC);
+            k6_pdbl(K6_ACC, K6_ACC);
         }
         let c = ec_naf[k];
         if c != 0 {
             let e = K6_GTAB + 4 * (c >> 2);
-            k6_madd(e, e + 2 + ((c & 1) ^ ga));
+            k6_pmadd(e, e + 2 + ((c & 1) ^ ga));
         }
         c = ec_naf[264 + k];
         if c != 0 {
             let e = K6_GTAB + 4 * (c >> 2);
-            k6_madd(e + 1, e + 2 + ((c & 1) ^ gb));
+            k6_pmadd(e + 1, e + 2 + ((c & 1) ^ gb));
         }
         c = ec_naf[528 + k];
         if c != 0 {
             let f = K6_RTAB + 5 * (c >> 2);
-            k6_jadd(f, f + 2 + ((c & 1) ^ ra), f + 4);
+            k6_pjadd(f, f + 2 + ((c & 1) ^ ra), f + 4);
         }
         c = ec_naf[792 + k];
         if c != 0 {
             let f = K6_RTAB + 5 * (c >> 2);
-            k6_jadd(f + 1, f + 2 + ((c & 1) ^ rb), f + 4);
+            k6_pjadd(f + 1, f + 2 + ((c & 1) ^ rb), f + 4);
         }
         i = i + 1;
     }
@@ -5264,11 +5411,11 @@ fn ec_recover(recid: u64) -> u64 {
     let y = K6_V + 2;
     let y2 = K6_V + 3;
     ct_k6_from32(rx, EC_R);
-    ct_k6_sqr(rhs, rx);
-    ct_k6_mul(rhs, rhs, rx);
+    k6_vsqn(rhs, rx, 1);
+    k6_vmul(rhs, rhs, rx);
     ct_k6_add(rhs, rhs, K6_B7);
-    ct_k6_sqrt(y, rhs);
-    ct_k6_sqr(y2, y);
+    k6_vsqrt(y, rhs);
+    k6_vsqn(y2, y, 1);
     if k6_eq(y2, rhs) == 0 {
         return 0;
     }
@@ -5293,12 +5440,12 @@ fn ec_recover(recid: u64) -> u64 {
     let zi = K6_V + 4;
     let zi2 = K6_V + 5;
     let t = K6_V + 6;
-    ct_k6_inv(zi, K6_ACC + 2);
-    ct_k6_sqr(zi2, zi);
-    ct_k6_mul(t, K6_ACC, zi2);
+    k6_vinv(zi, K6_ACC + 2);
+    k6_vsqn(zi2, zi, 1);
+    k6_vmul(t, K6_ACC, zi2);
     ct_k6_to32(EC_QX, t);
-    ct_k6_mul(zi2, zi2, zi);
-    ct_k6_mul(t, K6_ACC + 1, zi2);
+    k6_vmul(zi2, zi2, zi);
+    k6_vmul(t, K6_ACC + 1, zi2);
     ct_k6_to32(EC_QY, t);
     return 1;
 }

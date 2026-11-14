@@ -10,10 +10,14 @@
 #                                     edge keys and hashes, random cases equal
 #                                     to libsecp256k1's sign_recoverable)
 #   frozen/rt_in.txt, rt_exp.txt      every signature recovers its key
+# The recovery vectors run on the tl0 code and on secp256k1_jit.tl's
+# generated code, which drivers/secp256k1_jit_check.tl also compares with the
+# tl0 routines directly.
 # usage: run.sh [TLC]                check every vector
 #        run.sh bench [N]            ecrecover/s over frozen/bench.txt (100
 #                                    random libsecp256k1 signatures), N calls
-#                                    (2000) x 7 runs, process CPU time; the
+#                                    (2000) x 7 runs, process CPU time, on the
+#                                    tl0 code and on the generated code; the
 #                                    compiler is $TLC (tests/crypto/tlc.sh)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,8 +36,10 @@ build() { # out files...
 if [ "${1:-}" = bench ]; then
     TLC=${TLC:-$root/tests/crypto/tlc.sh}
     build "$OUT/bench" rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/secp256k1.tl \
-        crypto/ecrecover.tl crypto/drivers/ecrecover_bench.tl
+        crypto/ecrecover.tl crypto/x86_jit.tl crypto/secp256k1_jit.tl \
+        crypto/drivers/ecrecover_bench.tl
     "$OUT/bench" "${2:-2000}" < "$here/frozen/bench.txt"
+    "$OUT/bench" "${2:-2000}" jit < "$here/frozen/bench.txt"
     exit 0
 fi
 TLC=${1:-$root/tests/crypto/tlc.sh}

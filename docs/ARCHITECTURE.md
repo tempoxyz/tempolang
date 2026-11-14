@@ -1088,6 +1088,15 @@ state-gas reservoir.
   9380, frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
   without Python (`tests/crypto/bls`, `tests/crypto/eip2537`), and
   `tests/crypto/bls/bench.sh` measures its throughput on process CPU time.
+  secp256k1 recovery (ecrecover, transaction senders) is public data, so it
+  may run variable time: `secp256k1_jit.tl` (opt-in, `secp256k1_use_jit()`)
+  generates x86-64 for its doublings and additions (field mul/sqr with
+  mulx/adcx/adox when cpuid has BMI2 and ADX), the square root, and a binary
+  extended-Euclid inverse for 1/Z mod p and 1/r mod n, about 28k recoveries/s
+  against 7.6k on the tl0 code (`tests/crypto/secp256k1/run.sh bench`);
+  every vector runs on both, and `drivers/secp256k1_jit_check.tl` compares
+  the generated routines with the tl0 ones. Signing stays constant time on
+  the tl0 code.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
   the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
   verification of votes and certificates (`verify.tl`). `simplex_dst` runs
