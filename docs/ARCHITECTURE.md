@@ -1178,6 +1178,28 @@ of capture. On the shared hosted Hand the follower trailed by 5 blocks
 (median; p95 8) and 2.8 s (p95 4.4 s), importing a block in 62 us (median;
 p95 1 ms).
 
+Read workers (`node/rpc_workers.tl`): `H <port> <ring> <code> <k>` forks k
+worker processes that accept and answer HTTP requests in parallel, each from a
+copy-on-write image of the follower at its newest block. Before the follower
+next waits for input after a block it retires that generation (closing the
+pipe its workers watch: each finishes its request and exits) and forks a fresh
+one, so every answer reads one committed head and none waits on an import. A
+worker keeps HTTP/1.1 connections open (head and body in one writev); a
+retiring worker hands its idle ones to the follower over a Unix socket
+(SCM_RIGHTS), which passes each to a worker of the new generation. WebSocket
+upgrades and requests that touch the follower's own changing state (filters,
+the pool, subscriptions, `pending`) go to the follower the same way, with the
+bytes read, and it answers them as before. `tests/node/rpc` asks devnet_dev's
+11969 requests over HTTP of a follower with 4 workers (`drivers/rpc_bench.tl`
+dump mode; 11969 of 11969 Rust answers), then keeps 8 connections of head
+reads busy while a fresh follower imports the chain a generation per block.
+`scripts/node-rpc/bench.sh` measures latency under load against a tempo node
+on the same machine: a request mix from the newest blocks (full blocks,
+receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call,
+debug_traceTransaction with callTracer, eth_getProof, eth_sendRawTransaction
+of included txs) driven by `drivers/rpc_bench.tl` (a closed loop of C
+kept-alive connections), p50 / p99 per method, mixed and alone.
+
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's
 default is 0): an older block is error 4444, a later one, an unknown hash
