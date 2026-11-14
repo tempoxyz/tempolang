@@ -1043,9 +1043,21 @@ every EVERY blocks asks both nodes `queries.sh`'s requests for the newest
 blocks, then, with the fetcher paused so the head holds still, one batch of
 head-relative calls (gas price, priority fee, blob base fee, the block, log,
 fee and state methods under latest, safe, finalized and pending), which the
-Rust node gets with each tag replaced by the follower's head; it reports
-parity per method(tag), the block and ms lag behind the RPC and the import
-time per block (an hour at the mainnet tip: 23753 of 23753 calls).
+Rust node gets with each tag replaced by the follower's head (the gas price
+oracle's calls name no block: an answer of theirs that differs while the
+Rust node's head, read in the same batch, is past that head is left out and
+counted); it reports parity per method(tag), the
+block and ms lag behind the RPC and the import time per block. It restarts a
+fetcher that gave up, skips (and counts) a round an RPC outage broke, and
+reports on SIGTERM. On a bare-metal box, two mainnet runs (100 and 104
+minutes, 22730 blocks, 660 rounds) matched 559405 of 559405 calls; the
+follower trailed rpc.tempo.xyz by 1 block (median; p95 2) and first answered
+a height 390 ms after it (median; p95 1.2 s), importing a block in 38-65 us
+(median; p95 1.7-1.9 ms). Two moderato runs (43 and 105 minutes, 16710 blocks)
+matched 345290 of 345291: 2 blocks behind (p95 3), 1.15 s (p95 1.6 s), 2.8-3.1
+ms per block (p95 5.8-6.5 ms); the one miss was eth_gasPrice answered by the
+Rust node at a later head than the follower's, which the oracle check above
+now leaves out.
 
 eth_getProof (`node/rpc_proof.tl`) answers at the head, as reth with its
 default proof window of 0: an older block is error 4444, a later one, an

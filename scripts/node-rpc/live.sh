@@ -75,7 +75,7 @@ gone() { [ ! -d "/proc/$1" ] || grep -q '^State:[[:space:]]*Z' "/proc/$1/status"
     echo "$t $r $l $f" >> "$O/lag.txt"; sleep "$SAMPLE"
   done ) & LP=$!
 tlhead() { num "$TL" 2> /dev/null || echo 0; }
-: > "$O/parity.all"; : > "$O/mismatch.txt"
+: > "$O/parity.all"; : > "$O/mismatch.txt"; : > "$O/oracle_skipped"
 # requests whose block tags the Rust copy reads at H
 cat > "$O/subst.jq" << 'EOF'
 def blockm: test("^(eth_getBlockByNumber|eth_getBlockTransactionCountByNumber|eth_getUncleCountByBlockNumber|eth_getBlockReceipts|eth_getHeaderByNumber|eth_getTransactionByBlockNumberAndIndex|eth_getUncleByBlockNumberAndIndex|debug_getRaw)");
@@ -118,8 +118,22 @@ round() { # first last
   # the head batch's labels: method(tag), eth_blockNumber left out
   jq -c '(.params | tostring | [match("latest|safe|finalized|pending"; "g").string] | unique | join(",")) as $t
     | .method += (if $t == "" then "" else "(" + $t + ")" end)' "$W/qt" | tail -n +2 > "$W/qt_lab"
-  sh "$R/scripts/node-rpc/record.sh" "$RPC" "$W/qt_rust" | tail -n +2 > "$W/rust_t"
-  tail -n +2 "$W/tl_t" > "$W/tl_t2"
+  sh "$R/scripts/node-rpc/record.sh" "$RPC" "$W/qt_rust" > "$W/rust_t0"
+  tail -n +2 "$W/rust_t0" > "$W/rust_t"; tail -n +2 "$W/tl_t" > "$W/tl_t2"
+  # the gas price oracle's calls name no block: the Rust node answers them at
+  # its own head, read in the same batch (record.sh's first 10 requests); when
+  # that is past H, the ones that differ are left out (counted in
+  # <out>/oracle_skipped)
+  RH=$(head -1 "$W/rust_t0" | jq -r '.result // "0x0"')
+  if [ "$(printf '%d' "$RH")" != "$(printf '%d' "$H")" ]; then
+    awk -v D="$W" 'BEGIN { while ((getline q < (D "/qt_lab")) > 0) { getline r < (D "/rust_t"); getline t < (D "/tl_t2")
+        if (q ~ /"method":"eth_(gasPrice|maxPriorityFeePerGas|blobBaseFee)"/) {
+          a = r; b = t; sub(/.*"result":/, "", a); sub(/.*"result":/, "", b); sub(/[,}].*/, "", a); sub(/[,}].*/, "", b)
+          if (a != b) { n++; continue } }
+        print q > (D "/qt_lab.k"); print r > (D "/rust_t.k"); print t > (D "/tl_t2.k") }
+      print n + 0 >> (D "/../oracle_skipped") }'
+    mv "$W/qt_lab.k" "$W/qt_lab"; mv "$W/rust_t.k" "$W/rust_t"; mv "$W/tl_t2.k" "$W/tl_t2"
+  fi
   cat "$W/qb" "$W/qt_lab" > "$W/q"; cat "$W/rust_b" "$W/rust_t" > "$W/rust"; cat "$W/tl_b" "$W/tl_t2" > "$W/tl"
   MAX=20 sh "$R/scripts/node-rpc/compare.sh" "$W/q" "$W/rust" "$W/tl" > "$W/cmp" 2> "$W/mis" || true
   grep -v '^rpc parity' "$W/cmp" >> "$O/parity.all"
@@ -147,7 +161,7 @@ report() {
   echo "import us per block: $(awk '$1 == "blk" { for (i = 4; i <= NF; i++) if ($i ~ /^us=/) print substr($i, 4) }' "$O/follow.log" | dist)"
   echo "block timestamp to import ms: $(awk '$1 == "blk" { for (i = 4; i <= NF; i++) if ($i ~ /^lag_ms=/) print substr($i, 8) }' "$O/follow.log" | tail -n +3 | dist)"
   echo "follower blk lines: $(grep -c '^blk ' "$O/follow.log" || true), not all_ok: $(grep '^blk ' "$O/follow.log" | grep -c -v 'exec=ok gas=ok rcpt=ok bloom=ok' || true), reorgs noted: $(grep -c reorg "$O/fetch.log" || true)"
-  echo "rounds: $rounds, failed: $failed, fetcher restarts: $restarts"
+  echo "rounds: $rounds, failed: $failed, fetcher restarts: $restarts, oracle answers left out (differing, Rust head past H): $(awk '{ s += $1 } END { print s + 0 }' "$O/oracle_skipped")"
 }
 # a round runs in a child (set -e holds there) so that a failed one ends
 # only itself: the fetcher is resumed and the blocks are left unchecked
