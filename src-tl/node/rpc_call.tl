@@ -967,9 +967,18 @@ fn rc_set_env() -> u64 {
     return 0;
 }
 
+// rc_many 1 (node/rpc_trace_call.tl trace_callMany): the block stays open
+// across the request's calls; each run opens at a checkpoint, and rc_close
+// keeps its writes when rc_keep is 1 (the calls after see them) or reverts
+// to the checkpoint.
+var rc_many: u64;
+var rc_keep: u64;
+var rc_cp: u64;
 fn rc_open() -> u64 {
     rc_save_pn = pn;
-    if state_begin_block(load64(imp_env + BE_NUMBER) + 1, 0) != IF_OK {
+    if rc_many == 1 {
+        rc_cp = state_checkpoint();
+    } else if state_begin_block(load64(imp_env + BE_NUMBER) + 1, 0) != IF_OK {
         return 1;
     }
     mem_copy(rc_env, rc_benv, BE_SIZE);
@@ -981,7 +990,11 @@ fn rc_open() -> u64 {
     let nb = load64(rc_env + BE_NUMBER);
     store64(rc_env + BE_NUMBER, load64(rc_base + BE_NUMBER));
     if exec_block_begin(rc_env) != IF_OK {
-        state_abort();
+        if rc_many == 1 {
+            state_revert(rc_cp);
+        } else {
+            state_abort();
+        }
         return 1;
     }
     store64(rc_env + BE_NUMBER, nb);
@@ -1012,7 +1025,13 @@ fn rc_close() -> u64 {
     hd_rpc = 0;
     tz_rpc = 0;
     ro_end();
-    state_abort();
+    if rc_many == 1 {
+        if rc_keep == 0 {
+            state_revert(rc_cp);
+        }
+    } else {
+        state_abort();
+    }
     pn = rc_save_pn;
     return 0;
 }

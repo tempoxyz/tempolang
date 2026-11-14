@@ -267,3 +267,4 @@ rpc_override: eth_call 1082/1082
 rpc_override: eth_createAccessList 12/12
 rpc_override: eth_estimateGas 916/916
 rpc_override: trace_call 892/892
+rpc_override: trace_callMany 227/227

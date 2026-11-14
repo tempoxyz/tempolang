@@ -11,7 +11,8 @@
 # with a blockHash map. Then hand-made cases: BLOCKHASH windows under a
 # moved number, EXTCODEHASH of a removed account, eth_createAccessList
 # with a state override, code at a Tempo
-# precompile, 0x76 batches under overrides, estimates through overridden
+# precompile, 0x76 batches under overrides, trace_callMany bundles and
+# its gas budget, estimates through overridden
 # code, repeated keys and every override error (serde columns, both state
 # and stateDiff, EIP-7702 code). The Rust answers come from that chain
 # imported into tempo v1.18.3 (scripts/node-rpc/devnet.sh import <dir>
@@ -139,8 +140,32 @@ gzip -dc tests/node/rpc_call/input.txt.gz | sed -n 's/^J //p' | jq -c 'select(.m
   done
   # extra params
   q eth_call "[$EC,\"latest\",$O,{},5]"
+  # trace_callMany: the eth_call requests four to a bundle, each call on
+  # the state the ones before it left, with every trace type set in turn
+  jq -c -s '[range(0; length; 4) as $i | .[$i:$i + 4]] | to_entries[] | .key as $b |
+    {jsonrpc: "2.0", id: (600000 + $b), method: "trace_callMany",
+     params: [[.value | to_entries[] | [.value, ([["trace"], ["stateDiff"], ["trace", "stateDiff"], ["vmTrace"], ["trace", "stateDiff", "vmTrace"], []][($b + .key) % 6])]], "latest"]}' "$W/calls.jsonl"
+  S='{"from":"'$A0'","to":"'$C'","data":"0x4018d9aa0000000000000000000000000000000000000000000000000000000000000005"}'
+  G='{"from":"'$A0'","to":"'$C'","data":"0x0c55699c"}'
+  CR='{"from":"'$A0'","data":"0x600160005360016000f3"}'
+  q trace_callMany "[[[$S,[\"trace\",\"stateDiff\"]],[$G,[\"trace\",\"stateDiff\"]],[$T,[\"stateDiff\"]],[$T,[\"stateDiff\"]],[$CR,[\"trace\"]],[$CR,[\"trace\",\"stateDiff\"]]]]"
+  q trace_callMany "[[[$AA,[\"trace\",\"stateDiff\"]],[$AA,[\"trace\",\"stateDiff\"]]],\"latest\"]"
+  # the budget: calls whose limits add past the RPC gas cap, a lowered
+  # limit under the intrinsic gas, one running out of gas
+  for g1 in 0x2faf000 0x2fa0000 0x2faf080 0x2fa9e38 0x2fa9e39; do
+    q trace_callMany "[[[{\"from\":\"$A0\",\"to\":\"$C\",\"data\":\"0x0c55699c\",\"gas\":\"$g1\"},[\"trace\"]],[$G,[\"trace\"]],[$G,[\"trace\"]]]]"
+  done
+  q trace_callMany "[[[{\"from\":\"$A0\",\"to\":\"$X\",\"gas\":\"0x2fa0000\"},[\"trace\"]],[{\"from\":\"$A0\",\"to\":\"$C\",\"data\":\"0x4018d9aa0000000000000000000000000000000000000000000000000000000000000005\"},[\"trace\"]]]]"
+  q trace_callMany "[[$(for i in $(seq 40); do printf '[%s,["trace"]],' "$G"; done)[$G,[]]]]"
+  q trace_callMany "[[$(for i in $(seq 1024); do printf '[%s,[]],' "$G"; done)[$G,[]]]]"
+  q trace_callMany "[[]]"
+  q trace_callMany "[]"
+  q trace_callMany "[[[$S,[\"foo\"]]]]"
+  q trace_callMany "[[[$S,[\"trace\"]],[{\"from\":\"$A0\",\"to\":\"$C\",\"gas\":\"0x1\"},[\"trace\"]]]]"
+  q trace_callMany "[[[$S,[\"trace\"]]],\"0x30\"]"
+  q trace_callMany "[[[$S,[\"trace\"]]],\"pending\"]"
 } > "$W/req.jsonl"
-ask() { while IFS= read -r l; do curl -s -m 120 -X POST -H 'content-type: application/json' --data "$l" "$RPC" | jq -c .; done < "$1"; }
+ask() { while IFS= read -r l; do printf '%s' "$l" | curl -s -m 120 -X POST -H 'content-type: application/json' --data-binary @- "$RPC" | jq -c .; done < "$1"; }
 ask "$W/req.jsonl" > "$W/rust.jsonl"
 gzip -9nc "$W/req.jsonl" > "$D/requests.jsonl.gz"
 gzip -9nc "$W/rust.jsonl" > "$D/rust.jsonl.gz"
