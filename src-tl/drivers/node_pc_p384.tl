@@ -7,12 +7,16 @@
 // in hex; other lines ('#' comments, blank) are skipped. Prints one line per
 // case ("V <line> got <g> exp <e> ok|BAD", "H <line> ok|BAD") and the
 // summaries "p384 cases=N ok=N bad=N" and "sha384 cases=N ok=N bad=N";
-// returns 1 on any mismatch. With arguments "bench N" it verifies the first V
-// line N times without the cache (p384_verify_nc) and prints the verify
-// count. With the argument "diff" it runs the differential test below
-// against drivers/p384_ref32.tl (link it before this file) and prints
-// "p384 diff cases=N valid=N big=N hits=N bad=N jit=N"; "diff0" runs it
-// with the generated field kernels off (node/pc_p384_jit.tl).
+// returns 1 on any mismatch. With the argument "nc" the V lines skip the
+// cache (p384_verify_nc). With arguments "bench N" it verifies the first V
+// line N times without the cache (p384_verify_nc: from the second on through
+// the key's split table) and prints the verify count; "bench1 N" the same
+// without key tables (p384_notab). With the argument "diff" it runs the
+// differential test below against drivers/p384_ref32.tl (link it before
+// this file) and prints "p384 diff cases=N valid=N big=N hits=N bad=N jit=N
+// tab=N built=N fb=N" (verifications through key tables, tables built,
+// generated additions that hit equal x); "diff0" runs it with the generated
+// code off (node/pc_p384_jit.tl).
 
 var p384d_pos: u64;
 var p384d_line: u64;
@@ -116,13 +120,16 @@ fn p384d_summary(s: u64, e: u64, total: u64, pass: u64) -> u64 {
 }
 
 // ---- differential mode ("diff"): the 64-bit engine (p384_verify, cached,
-// and p384_verify_nc) against the 32-bit reference (drivers/p384_ref32.tl)
-// on every V line, on mutations of each (bit flips and edge values in every
-// field, (r, n - s), e + n, -Q, swapped fields) and on signatures crafted
-// from random scalars (u1 G + u2 Q computed by the engine): random keys,
-// Q = +-G with u1 = u2 (the doubling inside the additions), e = 0,
-// x(R) >= n (the r + n comparison), R at infinity, and enough of them to
-// cycle the cache, then re-verified and mutated after they were cached.
+// and p384_verify_nc with and without the key tables) against the 32-bit
+// reference (drivers/p384_ref32.tl) on every V line, on mutations of each
+// (bit flips and edge values in every field, (r, n - s), e + n, -Q, swapped
+// fields) and on signatures crafted from random scalars (u1 G + u2 Q
+// computed by the engine): random keys, Q = +-G with u1 = u2 (the doubling
+// inside the additions), e = 0, x(R) >= n (the r + n comparison), R at
+// infinity, several signatures per key (its split table), and enough of
+// them to cycle the cache, then re-verified and mutated after they were
+// cached. The generated kernels and inversions are checked against the tl0
+// bodies first.
 
 // Driver slots of p384v (the engine leaves 320.. alone).
 const PD_SV = 320;   // edge values 0, 1, n-1, n, n+1, p-1, p, p+1, 2^384-1, 2^383
@@ -155,7 +162,7 @@ const PD_KE = 370;   // 370..378: its edge values
 const PD_NC = 300;   // crafted signatures kept for the cache pass
 
 var pd_rng: u64;
-var pd_lbl: [u8; 56] = "p384 diff cases= valid= big= hits= bad= jit=";
+var pd_lbl: [u8; 64] = "p384 diff cases= valid= big= hits= bad= jit= tab= built= fb=";
 var pd_n: u64;
 var pd_valid: u64;
 var pd_bad: u64;
@@ -283,8 +290,11 @@ fn pd_check(w: u64, exp: u64) -> u64 {
     let b = p384_verify(w, w + 48, w + 96, w + 144, w + 192);
     let c = p384_verify(w, w + 48, w + 96, w + 144, w + 192);
     let d = b;
-    if pd_n % 4 == 0 {
+    if pd_n % 2 == 0 {
+        // without the cache: with the key tables, then without them
+        p384_notab = (pd_n >> 1) & 1;
         d = p384_verify_nc(w, w + 48, w + 96, w + 144, w + 192);
+        p384_notab = 0;
     }
     pd_n = pd_n + 1;
     if a == 0 {
@@ -497,6 +507,37 @@ fn pd_craft(count: u64) -> u64 {
     return 0;
 }
 
+// Several signatures per random key (the key tables: built on its second
+// verification, used after).
+fn pd_craft_rep(keys: u64, per: u64) -> u64 {
+    let w = pd_w;
+    let k = 0;
+    while k < keys fuel 1000 {
+        pd_rscalar(PD_C);
+        pd_mul2(PD_QX, PD_QY, PD_C, P384_ZERO, PD_GX, PD_GY);
+        let i = 0;
+        while i < per fuel 1000 {
+            pd_rscalar(PD_A);
+            pd_rscalar(PD_B);
+            if i == 1 {
+                // u1 = u2 c: the additions meet equal x
+                pd_nmulp(PD_A, PD_B, PD_C);
+            }
+            if pd_mul2(PD_RX, PD_RY, PD_A, PD_B, PD_QX, PD_QY) == 0 {
+                if pd_sign(w) == 0 {
+                    pd_check(w, 0);
+                    let at = w + pd_rand() % 240;
+                    store8(at, load8(at) ^ 0x04);
+                    pd_check(w, 9);
+                }
+            }
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 // x(R) >= n: R = (n + t, y) on the curve, Q = (R - a G) / b, so the
 // signature only verifies through the r + n comparison.
 fn pd_craft_big(count: u64) -> u64 {
@@ -627,6 +668,31 @@ fn pd_kpair(a: u64, b: u64) -> u64 {
     return 0;
 }
 
+// The generated binary inversion mod p (m = 0) or n (m = 1) of slot a
+// against a^(m - 2) on the tl0 bodies (a nonzero, below the modulus).
+fn pd_binv1(a: u64, m: u64) -> u64 {
+    if m == 0 {
+        call2(p384j_binvp, PD_KJ, a);
+        p384_fmul_tl(PD_KT, a, P384_R2P);
+        p384_pow(PD_KT, PD_KT, P384_PM2, 0);
+        p384_fmul_tl(PD_KT, PD_KT, PD_ONE);
+    } else {
+        call2(p384j_binvn, PD_KJ, a);
+        p384_nmul_tl(PD_KT, a, P384_R2N);
+        p384_pow(PD_KT, PD_KT, P384_NM2, 1);
+        p384_nmul_tl(PD_KT, PD_KT, PD_ONE);
+    }
+    pd_kn = pd_kn + 1;
+    if p384_eq(PD_KJ, PD_KT) == 0 {
+        pd_bad = pd_bad + 1;
+        put('I');
+        put(' ');
+        put_num(m);
+        put('\n');
+    }
+    return 0;
+}
+
 // The kernels of node/pc_p384_jit.tl against the tl0 bodies: every pair of
 // edge values (0, 1, n - 1, n, n + 1, p - 1, 2^383, R mod p, R^2 mod p),
 // then count random pairs. Returns the operations compared (0 when the
@@ -660,12 +726,35 @@ fn pd_jitdiff(count: u64) -> u64 {
         pd_kpair(PD_C, PD_T3);
         i = i + 1;
     }
+    // inversions: 1, m - 1, 2^383, then random operands
+    i = 0;
+    while i < 2 fuel 2 {
+        pd_binv1(PD_SV + 1, i);
+        pd_binv1(PD_SV + 9, i);
+        if i == 0 {
+            pd_binv1(PD_SV + 5, 0);
+        } else {
+            pd_binv1(PD_SV + 2, 1);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < count / 20 fuel 1000000 {
+        pd_rfe(PD_C);
+        if p384_iszero(PD_C) == 0 {
+            pd_binv1(PD_C, 0);
+            if p384_lt(PD_C, P384_N) == 1 {
+                pd_binv1(PD_C, 1);
+            }
+        }
+        i = i + 1;
+    }
     return pd_kn;
 }
 
 fn pd_word(s: u64, e: u64) -> u64 {
     let i = s;
-    while i < e fuel 56 {
+    while i < e fuel 64 {
         put(pd_lbl[i]);
         i = i + 1;
     }
@@ -702,6 +791,7 @@ fn pd_init() -> u64 {
 fn pd_finish() -> u64 {
     let kn = pd_jitdiff(20000);
     pd_craft(PD_NC);
+    pd_craft_rep(8, 5);
     let big = pd_craft_big(6);
     pd_craft_inf(8);
     let i = 0;
@@ -726,9 +816,15 @@ fn pd_finish() -> u64 {
     put_num(pd_bad);
     pd_word(39, 44);
     put_num(kn);
+    pd_word(44, 49);
+    put_num(p384_ntab);
+    pd_word(49, 56);
+    put_num(p384_nbuild);
+    pd_word(56, 60);
+    put_num(p384_nfb);
     put('\n');
     flush();
-    if pd_bad != 0 || big == 0 || p384_nhit == 0 {
+    if pd_bad != 0 || big == 0 || p384_nhit == 0 || p384_ntab == 0 {
         return 1;
     }
     return 0;
@@ -747,8 +843,13 @@ fn main() -> u64 {
     let msg = m + 512;
     let nbench = 0;
     let diff = 0;
+    let nc = 0;
     if argc() == 2 {
         argv(1, p384d_arg, 0, 16);
+        // "nc": the V lines without the cache
+        if p384d_arg[0] == 'n' {
+            nc = 1;
+        }
         if p384d_arg[0] == 'd' {
             diff = 1;
             // "diff0": the tl0 field bodies (kernels off)
@@ -759,6 +860,11 @@ fn main() -> u64 {
         }
     }
     if argc() >= 3 {
+        argv(1, p384d_arg, 0, 16);
+        // "bench1": without the key tables (a key's first verification)
+        if p384d_arg[5] == '1' {
+            p384_notab = 1;
+        }
         argv(2, p384d_arg, 0, 16);
         let j = 0;
         while p384d_arg[j] >= '0' && p384d_arg[j] <= '9' fuel 16 {
@@ -801,7 +907,12 @@ fn main() -> u64 {
                 flush();
                 return 0;
             }
-            let got = p384_verify(h, r, s, x, y);
+            let got = 0;
+            if nc == 1 {
+                got = p384_verify_nc(h, r, s, x, y);
+            } else {
+                got = p384_verify(h, r, s, x, y);
+            }
             vt = vt + 1;
             put('V');
             put(' ');

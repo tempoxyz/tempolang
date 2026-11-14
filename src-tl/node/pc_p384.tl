@@ -18,13 +18,22 @@
 // code with the reduction interleaved (p384_fmul_tl, p384_fsqr_tl,
 // p384_nmul_tl: the compiler's wmul / mulhi / adc / sbb / carry), or by the
 // mulx / adcx / adox kernels node/pc_p384_jit.tl generates when the CPU has
-// BMI2 and ADX (link it after this file). Public data only, so everything
-// is variable-time.
+// BMI2 and ADX (link it after this file), which also generates the point
+// doubling and additions on P384_ACC and a binary inversion. Public data
+// only, so everything is variable-time.
 //
-// u1 G + u2 Q: interleaved wNAF, width 7 for G over the odd multiples
-// 1G..63G (affine, computed once by p384_init with one inversion: mixed
-// additions), width 5 for Q over 1Q..15Q (Jacobian, per call).
-// s^-1 = s^(n-2) mod n by 4-bit fixed windows.
+// u1 G + u2 Q, for a key seen once: interleaved wNAF (p384_mul2), width 7
+// for G over the odd multiples 1G..63G (affine, from the split table
+// below: mixed additions), width 5 for Q over 1Q..15Q (Jacobian, per call),
+// 384 doublings. For a key seen before (p384_ktab): the key's split table,
+// built on its second verification (P384_NK of them, keyed by all 96 key
+// bytes, the oldest replaced): for i = 0..7 the odd multiples of
+// 2^(49 i) Q up to 31 (affine), so the digit of u2's width-6 wNAF at bit
+// 49 i + j is added from part i at doubling j and the whole sum takes 48
+// doublings (p384_mul2t); G's split table (odd multiples up to 63, built by
+// p384_init) does the same for u1. A Nitro attestation's certificate keys
+// and its enclave's signing key repeat across transactions.
+// s^-1 by the generated binary inversion, else s^(n-2) by 4-bit windows.
 //
 // Cache: ECDSA verification is a pure function of its 240 input bytes, and
 // a Nitro attestation's certificate chain repeats across transactions, so
@@ -54,6 +63,8 @@ const P384_NM2 = 9;    // n - 2
 const P384_PM2 = 10;   // p - 2
 const P384_GX = 11;    // G, Montgomery
 const P384_GY = 12;
+const P384_PH = 13;    // (p + 1) / 2
+const P384_NH = 14;    // (n + 1) / 2
 
 // Verification slots.
 const P384_E = 16;
@@ -73,33 +84,58 @@ const P384_PWA = 29;   // p384_pow's accumulator
 
 // Points: three consecutive slots X, Y, Z (Jacobian, Montgomery); Z = 0 is
 // infinity.
-const P384_PT = 32;    // point-op temporaries 32..55
+const P384_PT = 32;    // point-op temporaries 32..55 (also the generated routines')
 const P384_NEG = 56;   // -Y of a table point (negative wNAF digit)
+const P384_JW = 57;    // the generated routines' argument word
 const P384_ACC = 60;
 const P384_QTAB = 64;  // (2 j + 1) Q at P384_QTAB + 3 j, j = 0..7 (64..87)
-const P384_Q2 = 88;    // 2Q (2G in p384_init)
+const P384_Q2 = 88;    // 2Q
 const P384_POW = 96;   // p384_pow's window table 96..111
-const P384_GTAB = 128; // (2 j + 1) G affine at P384_GTAB + 2 j, j = 0..31 (128..191)
-const P384_JT = 192;   // p384_init: the same, Jacobian, at P384_JT + 3 j (192..287)
-const P384_CT = 288;   // p384_init: prefix products of their Z (288..319)
+// 112..319 free; 320..399 for drivers
+const P384_GT = 400;   // G's split table (p384_btab, n = 32): (2 j + 1) 2^(49 i) G at P384_GT + 64 i + 2 j (400..911)
+const P384_BJ = 912;   // p384_btab: Jacobian points at P384_BJ + 3 k, k < 256 (912..1679)
+const P384_BC = 1680;  // p384_btab: prefix products of their Z (1680..1935)
+const P384_BB = 1936;  // p384_btab: 2^(49 i) of its point, then twice that (1936..1941)
+const P384_KT = 1944;  // key e's split table (n = 16) at P384_KT + 256 e
+const P384_NK = 32;    // key tables
+const P384_NSLOT = 10136;  // P384_KT + 256 P384_NK
 
 // p384v_at: laid out right before p384v (zeroed vars follow declaration
 // order, 8-aligned), so p384v starts at bufaddr(p384v_at) + 8 (checked by
 // p384_jit_init).
 var p384v_at: [u8; 8];
-var p384v: [u64; 2400];   // slots 0..319 (320..399: free for drivers)
+var p384v: [u64; 60816];   // P384_NSLOT slots
 var p384_ready: u64;
 var p384_nver: u64;
-// Entries of the generated field kernels (node/pc_p384_jit.tl), 0 while the
-// tl0 bodies run; p384_nojit = 1 before the first verify keeps them off.
+// Entries of the generated code (node/pc_p384_jit.tl), 0 while the tl0
+// bodies run; p384_nojit = 1 before the first verify keeps them off.
 var p384j_mul: u64;
 var p384j_nmul: u64;
 var p384j_add: u64;
 var p384j_sub: u64;
+var p384j_sqr: u64;
+var p384j_dbl: u64;
+var p384j_madd: u64;
+var p384j_maddn: u64;
+var p384j_jadd: u64;
+var p384j_jaddn: u64;
+var p384j_binvp: u64;
+var p384j_binvn: u64;
 var p384_nojit: u64;
 // wNAF digits ((|d| << 1) | negative, 0 for none) of u1 at 0.., u2 at 400..
 var p384_naf: [u64; 800];
-var p384_k: [u64; 7];
+
+var p384_inf: u64;     // P384_ACC is at infinity
+// Key tables (p384_ktab): key e's x, y (plain words) at p384_kk[12 e..],
+// p384_kok[e] = 1 once its table is built; p384_notab = 1 keeps them off.
+var p384_kk: [u64; 384];
+var p384_kok: [u64; 32];
+var p384_knext: u64;
+var p384_seen: [u64; 64];
+var p384_notab: u64;
+var p384_ntab: u64;    // verifications through a key table
+var p384_nbuild: u64;  // key tables built
+var p384_nfb: u64;     // generated additions that hit equal x
 
 // The cache (see the header): entry e holds its 30 input words at
 // p384_ck[30 e..], p384_cv[e] = 1 once filled.
@@ -1491,8 +1527,8 @@ fn p384_fmul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 fn p384_fsqr(d: u64, a: u64) -> u64 {
-    if p384j_mul != 0 {
-        call2(p384j_mul, d, a | (a << 16));
+    if p384j_sqr != 0 {
+        call2(p384j_sqr, d, a | (a << 16));
         return 0;
     }
     return p384_fsqr_tl(d, a);
@@ -1531,6 +1567,9 @@ fn p384_consts() -> u64 {
     p384_set(P384_PM2, 0xfffffffd, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
     p384_set(P384_GX, 0x3dd0756649c0b528, 0x20e378e2a0d6ce38, 0x879c3afc541b4d6e, 0x6454868459a30eff, 0x812ff723614ede2b, 0x4d3aadc2299e1513);
     p384_set(P384_GY, 0x23043dad4b03a4fe, 0xa1bfa8bf7bb4a9ac, 0x8bade7562e83b050, 0xc6c3521968f4ffd9, 0xdd8002263969a840, 0x2b78abc25a15c5e9);
+    // (p + 1) / 2 and (n + 1) / 2 (the binary inversion's halving)
+    p384_set(P384_PH, 0x80000000, 0x7fffffff80000000, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0x7fffffffffffffff);
+    p384_set(P384_NH, 0x76760cb5666294ba, 0xac0d06d9245853bd, 0xe3b1a6c0fa1b96ef, 0xffffffffffffffff, 0xffffffffffffffff, 0x7fffffffffffffff);
     return 0;
 }
 
@@ -1881,43 +1920,77 @@ fn p384_pt_add(q: u64, p1: u64, x2: u64, y2: u64, z2: u64, mixed: u64) -> u64 {
     return 0;
 }
 
-// The odd multiples (2 j + 1) G, j = 0..31, affine at P384_GTAB + 2 j: built
-// Jacobian, then their Z inverted together (one inversion, p - 2 power).
-fn p384_gtab() -> u64 {
-    let t = P384_JT;
-    p384_copy(t, P384_GX);
-    p384_copy(t + 1, P384_GY);
-    p384_copy(t + 2, P384_ONEM);
-    p384_pt_dbl(P384_Q2, t);
-    let i = 1;
-    while i < 32 fuel 31 {
-        p384_pt_add(t + 3 * i, t + 3 * i - 3, P384_Q2, P384_Q2 + 1, P384_Q2 + 2, 0);
+// The split table of the affine point (x, y) (Montgomery slots) at dst:
+// for i = 0..7 the odd multiples (2 j + 1) 2^(49 i) (x, y), j < n, affine at
+// dst + 2 n i + 2 j. Built Jacobian through P384_ACC (2^(49 i) (x, y) by
+// 49 doublings each), then all their Z inverted together (one inversion).
+fn p384_btab(x: u64, y: u64, n: u64, dst: u64) -> u64 {
+    let bb = P384_BB;
+    p384_copy(bb, x);
+    p384_copy(bb + 1, y);
+    p384_copy(bb + 2, P384_ONEM);
+    let i = 0;
+    while i < 8 fuel 8 {
+        p384_pt_dbl(bb + 3, bb);
+        let o = P384_BJ + 3 * n * i;
+        p384_copy3(P384_ACC, bb);
+        p384_inf = 0;
+        p384_copy3(o, P384_ACC);
+        let j = 1;
+        while j < n fuel 32 {
+            p384_acc_add(bb + 3, 1, 0);
+            p384_copy3(o + 3 * j, P384_ACC);
+            j = j + 1;
+        }
+        if i < 7 {
+            p384_copy3(P384_ACC, bb);
+            p384_acc_dbl(49);
+            p384_copy3(bb, P384_ACC);
+        }
         i = i + 1;
     }
-    let c = P384_CT;
-    p384_copy(c, t + 2);
-    i = 1;
-    while i < 32 fuel 31 {
-        p384_fmul(c + i, c + i - 1, t + 3 * i + 2);
-        i = i + 1;
+    let m = 8 * n;
+    p384_copy(P384_BC, P384_BJ + 2);
+    let k = 1;
+    while k < m fuel 256 {
+        p384_fmul(P384_BC + k, P384_BC + k - 1, P384_BJ + 3 * k + 2);
+        k = k + 1;
     }
-    // T1 = 1 / (Z_0 ... Z_(i-1)) as i goes down; T2 = 1 / Z_i
-    p384_pow(P384_T1, c + 31, P384_PM2, 0);
-    i = 32;
-    while i > 0 fuel 32 {
-        i = i - 1;
-        if i > 0 {
-            p384_fmul(P384_T2, P384_T1, c + i - 1);
-            p384_fmul(P384_T1, P384_T1, t + 3 * i + 2);
+    // T1 = 1 / (Z_0 ... Z_(k-1)) as k goes down; T2 = 1 / Z_k
+    p384_finv(P384_T1, P384_BC + m - 1);
+    k = m;
+    while k > 0 fuel 256 {
+        k = k - 1;
+        if k > 0 {
+            p384_fmul(P384_T2, P384_T1, P384_BC + k - 1);
+            p384_fmul(P384_T1, P384_T1, P384_BJ + 3 * k + 2);
         } else {
             p384_copy(P384_T2, P384_T1);
         }
         p384_fsqr(P384_T3, P384_T2);
-        p384_fmul(P384_GTAB + 2 * i, t + 3 * i, P384_T3);
+        p384_fmul(dst + 2 * k, P384_BJ + 3 * k, P384_T3);
         p384_fmul(P384_T3, P384_T3, P384_T2);
-        p384_fmul(P384_GTAB + 2 * i + 1, t + 3 * i + 1, P384_T3);
+        p384_fmul(dst + 2 * k + 1, P384_BJ + 3 * k + 1, P384_T3);
     }
     return 0;
+}
+
+fn p384_copy3(d: u64, a: u64) -> u64 {
+    p384_copy(d, a);
+    p384_copy(d + 1, a + 1);
+    return p384_copy(d + 2, a + 2);
+}
+
+// d = 1 / a mod p, both Montgomery (a != 0; d may alias a): the generated
+// binary inversion (on aR: then two products by R^2), else a^(p - 2).
+fn p384_finv(d: u64, a: u64) -> u64 {
+    if p384j_binvp != 0 {
+        call2(p384j_binvp, d, a);
+        p384_fmul(d, d, P384_R2P);
+        p384_fmul(d, d, P384_R2P);
+        return 0;
+    }
+    return p384_pow(d, a, P384_PM2, 0);
 }
 
 fn p384_init() -> u64 {
@@ -1926,71 +1999,146 @@ fn p384_init() -> u64 {
     }
     p384_consts();
     p384_jit_init();
-    p384_gtab();
+    p384_btab(P384_GX, P384_GY, 32, P384_GT);
     p384_ready = 1;
+    return 0;
+}
+
+// ---- P384_ACC, the accumulator of u1 G + u2 Q (p384_inf: at infinity) ----
+
+// P384_ACC = 2^k P384_ACC.
+fn p384_acc_dbl(k: u64) -> u64 {
+    if k == 0 || p384_inf == 1 {
+        return 0;
+    }
+    if p384j_dbl != 0 {
+        call2(p384j_dbl, k, 0);
+        return 0;
+    }
+    let i = 0;
+    while i < k fuel 400 {
+        p384_pt_dbl(P384_ACC, P384_ACC);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// P384_ACC += the point at slots s, s + 1 (affine, jac = 0) or s..s + 2
+// (Jacobian, jac = 1; not at infinity), negated when neg = 1: the generated
+// addition, or p384_pt_add when it hit equal x (or without the kernels).
+fn p384_acc_add(s: u64, jac: u64, neg: u64) -> u64 {
+    let y = s + 1;
+    if p384_inf == 1 {
+        p384_copy(P384_ACC, s);
+        if neg == 1 {
+            p384_fsub(P384_ACC + 1, P384_ZERO, y);
+        } else {
+            p384_copy(P384_ACC + 1, y);
+        }
+        if jac == 1 {
+            p384_copy(P384_ACC + 2, s + 2);
+        } else {
+            p384_copy(P384_ACC + 2, P384_ONEM);
+        }
+        p384_inf = 0;
+        return 0;
+    }
+    if p384j_madd != 0 {
+        let f = p384j_madd;
+        if jac == 1 {
+            f = p384j_jadd;
+            if neg == 1 {
+                f = p384j_jaddn;
+            }
+        } else if neg == 1 {
+            f = p384j_maddn;
+        }
+        if call2(f, s, 0) == 0 {
+            return 0;
+        }
+        p384_nfb = p384_nfb + 1;
+    }
+    if neg == 1 {
+        p384_fsub(P384_NEG, P384_ZERO, y);
+        y = P384_NEG;
+    }
+    if jac == 1 {
+        p384_pt_add(P384_ACC, P384_ACC, s, y, s + 2, 0);
+    } else {
+        p384_pt_add(P384_ACC, P384_ACC, s, y, P384_ONEM, 1);
+    }
+    p384_inf = p384_iszero(P384_ACC + 2);
     return 0;
 }
 
 // Width-w NAF of the plain scalar at slot s (< 2^384) into p384_naf[off..]:
 // digit i is 0 or odd with |d| < 2^(w-1), stored (|d| << 1) | negative.
-// Returns the digit count (<= 385).
+// Returns the digit count (<= 385; zeros may follow it, up to off + 391).
+// A nonzero digit leaves k a multiple of 2^w, so k then shifts by w.
 fn p384_wnaf(s: u64, w: u64, off: u64) -> u64 {
     let o = s * 6;
-    p384_k[0] = p384v[o];
-    p384_k[1] = p384v[o + 1];
-    p384_k[2] = p384v[o + 2];
-    p384_k[3] = p384v[o + 3];
-    p384_k[4] = p384v[o + 4];
-    p384_k[5] = p384v[o + 5];
-    p384_k[6] = 0;
+    let k0 = p384v[o];
+    let k1 = p384v[o + 1];
+    let k2 = p384v[o + 2];
+    let k3 = p384v[o + 3];
+    let k4 = p384v[o + 4];
+    let k5 = p384v[o + 5];
+    let k6 = 0;
     let full = 1 << w;
     let half = full >> 1;
     let i = 0;
-    while i < 390 fuel 390 {
-        if (p384_k[0] | p384_k[1] | p384_k[2] | p384_k[3] | p384_k[4] | p384_k[5] | p384_k[6]) == 0 {
-            return i;
+    let top = 0;
+    while i < 400 fuel 400 {
+        if (k0 | k1 | k2 | k3 | k4 | k5 | k6) == 0 {
+            return top;
         }
-        let dg = 0;
-        let v = p384_k[0] & (full - 1);
-        if (v & 1) == 1 {
+        let sh = 1;
+        if (k0 & 1) == 0 {
+            p384_naf[off + i] = 0;
+        } else {
+            let v = k0 & (full - 1);
+            let dg = v << 1;
             if v >= half {
                 // digit v - 2^w: k += 2^w - v
                 let a = full - v;
-                let k0 = adc(p384_k[0], a, 0);
-                let k1 = adc(p384_k[1], 0, carry());
-                let k2 = adc(p384_k[2], 0, carry());
-                let k3 = adc(p384_k[3], 0, carry());
-                let k4 = adc(p384_k[4], 0, carry());
-                let k5 = adc(p384_k[5], 0, carry());
-                let k6 = adc(p384_k[6], 0, carry());
-                p384_k[0] = k0;
-                p384_k[1] = k1;
-                p384_k[2] = k2;
-                p384_k[3] = k3;
-                p384_k[4] = k4;
-                p384_k[5] = k5;
-                p384_k[6] = k6;
+                k0 = adc(k0, a, 0);
+                k1 = adc(k1, 0, carry());
+                k2 = adc(k2, 0, carry());
+                k3 = adc(k3, 0, carry());
+                k4 = adc(k4, 0, carry());
+                k5 = adc(k5, 0, carry());
+                k6 = adc(k6, 0, carry());
                 dg = (a << 1) | 1;
             } else {
-                p384_k[0] = p384_k[0] - v;
-                dg = v << 1;
+                k0 = k0 - v;
             }
+            // k is now a multiple of 2^w: the next w - 1 digits are 0
+            p384_naf[off + i] = dg;
+            let j = 1;
+            while j < w fuel 8 {
+                p384_naf[off + i + j] = 0;
+                j = j + 1;
+            }
+            top = i + 1;
+            sh = w;
         }
-        p384_naf[off + i] = dg;
-        p384_k[0] = (p384_k[0] >> 1) | (p384_k[1] << 63);
-        p384_k[1] = (p384_k[1] >> 1) | (p384_k[2] << 63);
-        p384_k[2] = (p384_k[2] >> 1) | (p384_k[3] << 63);
-        p384_k[3] = (p384_k[3] >> 1) | (p384_k[4] << 63);
-        p384_k[4] = (p384_k[4] >> 1) | (p384_k[5] << 63);
-        p384_k[5] = (p384_k[5] >> 1) | (p384_k[6] << 63);
-        p384_k[6] = p384_k[6] >> 1;
-        i = i + 1;
+        let ls = 64 - sh;
+        k0 = (k0 >> sh) | (k1 << ls);
+        k1 = (k1 >> sh) | (k2 << ls);
+        k2 = (k2 >> sh) | (k3 << ls);
+        k3 = (k3 >> sh) | (k4 << ls);
+        k4 = (k4 >> sh) | (k5 << ls);
+        k5 = (k5 >> sh) | (k6 << ls);
+        k6 = k6 >> sh;
+        i = i + sh;
     }
-    return i;
+    return top;
 }
 
 // P384_ACC = u1 G + u2 Q (u1, u2 plain slots), with Q (Montgomery, Z = 1) at
-// P384_QTAB.
+// P384_QTAB: interleaved wNAF, width 7 for G over P384_GT's first part
+// (affine), width 5 for Q over 1Q..15Q (Jacobian, built here); runs of
+// doublings in one call.
 fn p384_mul2(u1: u64, u2: u64) -> u64 {
     let q = P384_QTAB;
     p384_pt_dbl(P384_Q2, q);
@@ -2006,37 +2154,130 @@ fn p384_mul2(u1: u64, u2: u64) -> u64 {
         k = l2;
     }
     p384_pt_inf(P384_ACC);
+    p384_inf = 1;
+    let pend = 0;
     while k > 0 fuel 390 {
         k = k - 1;
-        if p384_iszero(P384_ACC + 2) == 0 {
-            p384_pt_dbl(P384_ACC, P384_ACC);
-        }
+        pend = pend + 1;
         if k < l1 {
             let d1 = p384_naf[k];
             if d1 != 0 {
-                let x1 = P384_GTAB + 2 * (d1 >> 2);
-                let y1 = x1 + 1;
-                if (d1 & 1) == 1 {
-                    p384_fsub(P384_NEG, P384_ZERO, y1);
-                    y1 = P384_NEG;
-                }
-                p384_pt_add(P384_ACC, P384_ACC, x1, y1, P384_ONEM, 1);
+                p384_acc_dbl(pend);
+                pend = 0;
+                p384_acc_add(P384_GT + 2 * (d1 >> 2), 0, d1 & 1);
             }
         }
         if k < l2 {
             let d2 = p384_naf[400 + k];
             if d2 != 0 {
-                let x2 = q + 3 * (d2 >> 2);
-                let y2 = x2 + 1;
-                if (d2 & 1) == 1 {
-                    p384_fsub(P384_NEG, P384_ZERO, y2);
-                    y2 = P384_NEG;
-                }
-                p384_pt_add(P384_ACC, P384_ACC, x2, y2, x2 + 2, 0);
+                p384_acc_dbl(pend);
+                pend = 0;
+                p384_acc_add(q + 3 * (d2 >> 2), 1, d2 & 1);
             }
         }
     }
+    p384_acc_dbl(pend);
     return 0;
+}
+
+// The same with Q's split table at kt (p384_btab, n = 16): u1 and u2 in
+// wNAF (widths 7 and 6), the digit at bit 49 i + j taken from part i of
+// the tables at doubling j: 48 doublings in all.
+fn p384_mul2t(u1: u64, u2: u64, kt: u64) -> u64 {
+    let l1 = p384_wnaf(u1, 7, 0);
+    let l2 = p384_wnaf(u2, 6, 400);
+    p384_pt_inf(P384_ACC);
+    p384_inf = 1;
+    let pend = 0;
+    let j = 49;
+    while j > 0 fuel 49 {
+        j = j - 1;
+        pend = pend + 1;
+        let i = 0;
+        while i < 8 fuel 8 {
+            let pos = 49 * i + j;
+            if pos < l1 {
+                let d1 = p384_naf[pos];
+                if d1 != 0 {
+                    p384_acc_dbl(pend);
+                    pend = 0;
+                    p384_acc_add(P384_GT + 64 * i + 2 * (d1 >> 2), 0, d1 & 1);
+                }
+            }
+            if pos < l2 {
+                let d2 = p384_naf[400 + pos];
+                if d2 != 0 {
+                    p384_acc_dbl(pend);
+                    pend = 0;
+                    p384_acc_add(kt + 32 * i + 2 * (d2 >> 2), 0, d2 & 1);
+                }
+            }
+            i = i + 1;
+        }
+    }
+    p384_acc_dbl(pend);
+    return 0;
+}
+
+// The split table of the key at P384_X, P384_Y (plain; P384_XM, P384_YM
+// Montgomery): its first slot, or 0 for none. A key gets a table (of
+// P384_NK, the oldest replaced) the second time it is verified without one
+// (p384_seen: a hash of each key verified once, direct mapped).
+fn p384_ktab() -> u64 {
+    if p384_notab == 1 {
+        return 0;
+    }
+    let xo = P384_X * 6;
+    let yo = P384_Y * 6;
+    let e = 0;
+    while e < P384_NK fuel 32 {
+        let o = 12 * e;
+        if p384_kok[e] == 1 && p384_kk[o] == p384v[xo] {
+            let df = 0;
+            let i = 0;
+            while i < 6 fuel 6 {
+                df = df | (p384_kk[o + i] ^ p384v[xo + i]) | (p384_kk[o + 6 + i] ^ p384v[yo + i]);
+                i = i + 1;
+            }
+            if df == 0 {
+                return P384_KT + 256 * e;
+            }
+        }
+        e = e + 1;
+    }
+    let hs = 0;
+    let i = 0;
+    while i < 12 fuel 12 {
+        let v = p384v[xo + i];
+        if i >= 6 {
+            v = p384v[yo + i - 6];
+        }
+        hs = wmul(hs ^ v, 0x9e3779b97f4a7c15);
+        hs = hs ^ (hs >> 29);
+        i = i + 1;
+    }
+    hs = hs | 1;
+    let si = hs >> 58;
+    if p384_seen[si] != hs {
+        p384_seen[si] = hs;
+        return 0;
+    }
+    p384_seen[si] = 0;
+    e = p384_knext;
+    p384_knext = (e + 1) % P384_NK;
+    p384_kok[e] = 0;
+    let kt = P384_KT + 256 * e;
+    p384_btab(P384_XM, P384_YM, 16, kt);
+    let o = 12 * e;
+    i = 0;
+    while i < 6 fuel 6 {
+        p384_kk[o + i] = p384v[xo + i];
+        p384_kk[o + 6 + i] = p384v[yo + i];
+        i = i + 1;
+    }
+    p384_kok[e] = 1;
+    p384_nbuild = p384_nbuild + 1;
+    return kt;
 }
 
 // Big-endian 48 bytes at arena address a -> slot d.
@@ -2087,15 +2328,26 @@ fn p384_verify_slots() -> u64 {
         p384_subi(P384_E, P384_E, P384_N);
     }
     // w = s^-1 (Montgomery mod n); u1 = e w, u2 = r w come out plain.
-    p384_nmul(P384_W, P384_S, P384_R2N);
-    p384_pow(P384_W, P384_W, P384_NM2, 1);
+    if p384j_binvn != 0 {
+        call2(p384j_binvn, P384_W, P384_S);
+        p384_nmul(P384_W, P384_W, P384_R2N);
+    } else {
+        p384_nmul(P384_W, P384_S, P384_R2N);
+        p384_pow(P384_W, P384_W, P384_NM2, 1);
+    }
     p384_nmul(P384_U1, P384_E, P384_W);
     p384_nmul(P384_U2, P384_R, P384_W);
-    let q = P384_QTAB;
-    p384_copy(q, P384_XM);
-    p384_copy(q + 1, P384_YM);
-    p384_copy(q + 2, P384_ONEM);
-    p384_mul2(P384_U1, P384_U2);
+    let kt = p384_ktab();
+    if kt != 0 {
+        p384_ntab = p384_ntab + 1;
+        p384_mul2t(P384_U1, P384_U2, kt);
+    } else {
+        let q = P384_QTAB;
+        p384_copy(q, P384_XM);
+        p384_copy(q + 1, P384_YM);
+        p384_copy(q + 2, P384_ONEM);
+        p384_mul2(P384_U1, P384_U2);
+    }
     if p384_iszero(P384_ACC + 2) == 1 {
         return 2;
     }

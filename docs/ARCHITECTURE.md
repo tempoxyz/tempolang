@@ -1350,6 +1350,26 @@ recovery, the attestation's P-384 and state access
 (src-tl/exec/drivers/evm_pac.tl checks the analyses against a reference
 walk and that the dispatch table follows every schedule change).
 
+The attestations' P-384 (node/pc_p384.tl, node/pc_p384_jit.tl) has since
+moved its point doubling and additions, a dedicated squaring kernel and a
+binary inversion for s^-1 into generated mulx code, and gives every key
+verified a second time an 8-way split table (the odd multiples of
+2^(49 i) Q, affine, built once and kept for 32 keys), as G's is at startup,
+so a known key's u1 G + u2 Q takes 48 doublings instead of 384. A Nitro
+attestation is five verifies (AWS root, three intermediates, the enclave's
+key over the document); in 1,000 recent mainnet blocks 210 verifies hit 31
+keys, 83 of them missed the result cache, and the enclave keys repeat
+across attestations. One verify without the cache, best of 12 interleaved
+runs on the shared hosted Hand (tests/node/pc/p384.sh's bench and
+bench1): before 191 us (5,200 verifies/s); after 49 us (20,600/s) for a
+known key and 141 us (7,100/s) for a key's first verify. Those 210 verifies
+replayed in order: 20.0 ms before, 14.5 ms after with the cache, 43.8 ms
+and 23.3 ms without it (each including process start and, after, the
+0.5 ms G table). The differential test (drivers/node_pc_p384.tl diff and
+diff0) checks the kernels and inversions against the tl0 bodies and every
+vector, mutation and crafted signature against drivers/p384_ref32.tl,
+with and without the key tables.
+
 tlc build0 syms compiles the same program but prints one "<hex address>
 <name>" line per function (the addresses of the ELF of the same input), and
 TL_SYMS=1 makes tests/crypto/tlc.sh write OUT.syms next to OUT.
