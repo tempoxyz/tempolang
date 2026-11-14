@@ -115,26 +115,45 @@ fn fk_hexval(c: u64) -> u64 {
     return c - 48;
 }
 
+// Runtime id's bytes and code hash, decoded and hashed once (every block
+// from T13 checks the live set: about 26 KB of hex and its keccak).
+const FK_NRT = 8;
+var fk_rt_code: [u64; FK_NRT];
+var fk_rt_hash: [u64; FK_NRT];
+
+fn fk_runtime(id: u64) -> u64 {
+    if fk_rt_code[id] == 0 {
+        let n = zr_len(id);
+        let c = arena_alloc(n + 8);
+        let i = 0;
+        while i < n fuel ZR_MAX {
+            store8(c + i, fk_hexval(zr_hex(id, 2 * i)) * 16 + fk_hexval(zr_hex(id, 2 * i + 1)));
+            i = i + 1;
+        }
+        let h = arena_alloc(32);
+        keccak256(c, n, h);
+        fk_rt_hash[id] = h;
+        fk_rt_code[id] = c;
+    }
+    return fk_rt_code[id];
+}
+
 // install_zone_runtimes for one account: fk_a gets runtime id unless its
 // code hash already matches (storage, nonce and balance kept).
 fn fk_install(pre: u64, id: u64) -> u64 {
     fk_addr(pre, 2, 0);
     let n = zr_len(id);
-    let i = 0;
-    while i < n fuel ZR_MAX {
-        store8(fk_code + i, fk_hexval(zr_hex(id, 2 * i)) * 16 + fk_hexval(zr_hex(id, 2 * i + 1)));
-        i = i + 1;
-    }
-    keccak256(fk_code, n, fk_h);
+    let code = fk_runtime(id);
+    let h = fk_rt_hash[id];
     if state_account(fk_a, fk_bal, fk_ch) != IF_OK {
         return 0;
     }
-    if fk_eq32(fk_ch, fk_h) == 1 {
+    if fk_eq32(fk_ch, h) == 1 {
         return 0;
     }
     let nonce = if_nonce;
-    state_set_code(fk_a, fk_code, n);
-    state_set_account(fk_a, nonce, fk_bal, fk_h);
+    state_set_code(fk_a, code, n);
+    state_set_account(fk_a, nonce, fk_bal, h);
     return 1;
 }
 

@@ -502,6 +502,28 @@ fn tf_vectors() -> u64 {
     tempo_fork_markers(TEMPO_T6, 0);
     chk(1460, tfv_hash(0xb10c, 2, 0), ef);
     chk(1461, tn_acct(w), 1000 + 50 + 3);
+    // Runtimes are decoded and hashed once (forks.tl fk_runtime): every
+    // cached copy re-hashes to its cached hash, and a fresh decode of the
+    // hex matches the cached bytes.
+    let id = 0;
+    let fh = arena_alloc(32);
+    while id < 8 fuel 8 {
+        let c = fk_runtime(id);
+        let n = zr_len(id);
+        keccak256(c, n, fh);
+        chk(1470 + id, fk_eq32(fh, fk_rt_hash[id]), 1);
+        let same = 1;
+        let i = 0;
+        while i < n fuel ZR_MAX {
+            if load8(c + i) != fk_hexval(zr_hex(id, 2 * i)) * 16 + fk_hexval(zr_hex(id, 2 * i + 1)) {
+                same = 0;
+            }
+            i = i + 1;
+        }
+        chk(1480 + id, same, 1);
+        chk(1490 + id, fk_runtime(id), c);
+        id = id + 1;
+    }
     tns_on = 0;
     return 0;
 }
