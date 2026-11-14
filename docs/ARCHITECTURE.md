@@ -1308,17 +1308,26 @@ accounts, 9,781,840 slots and 8,879 codes; 149M changeset rows give
 12.5M preimages; the conversion takes 95-100 s and writes a 731 MB
 snapshot the follower loads in 16 s. Blocks 48,847,744..48,947,743
 (100,000 blocks, 58,795 transactions, about half the blocks with user
-transactions, 10.7 Ggas) on the same EPYC 4244P: tl 79.9 s on one core
-with every state root checked (1,251 blocks/s, 134 Mgas/s, the same in
-three runs on two fresh datadirs); tempo import into the snapshot's
-datadir 24.3-36.0 s (0.30-0.45x), of which its Execution stage (one
-thread, no state roots) is 13.2-13.6 s (0.17x: tempo executes this range
-6x faster than tl) and its one MerkleExecute state root for the range
-2.0-4.8 s. tempo v1.18.3 re-execute does not run from a snapshot datadir (it
-reads zero balances below the range and stops at the first block), so
-the later range has no re-execute number. Unlike the genesis range (one
-system transaction per block), the cost here is user transactions,
-which the follower executes several times slower than tempo.
+transactions, 10.7 Ggas) on the same EPYC 4244P: tl took 79.9 s on one
+core with every state root checked (134 Mgas/s); tempo import into the
+snapshot's datadir 24.3-36.0 s, of which its Execution stage (one thread,
+no state roots) is 13.2-13.6 s and its one MerkleExecute state root for
+the range 2.0-4.8 s. A profile of the full-state follower on this range
+found the cost in the Nitro attestation's P-384 verifies, BN254
+pairings, secp256k1 recovery on the tl0 field code, a code analysis per
+transaction, and above all the T13 Zone runtime check, which decoded
+26 KB of runtime hex and hashed it every block (61% of block time). With
+those fixed (P-384 on 64-bit limbs, mulx kernels and a result cache;
+BN254 and secp256k1 on generated mulx code; analyses kept by code hash;
+runtimes decoded once) the same range takes 14.17 s (7,058 blocks/s,
+755 Mgas/s) from the same snapshot, every state root still checked:
+about tempo's Execution stage alone (0.95x), faster than its Execution
+plus MerkleExecute (1.1-1.3x) and 1.7-2.5x faster than its import. What
+is left is the per-block state root (about 35% of block time), EVM
+execution (35%) and the attestations' P-384 (8%). tempo v1.18.3
+re-execute does not run from a snapshot datadir (it reads zero balances
+below the range and stops at the first block), so the later range has no
+re-execute number.
 
 tlc build0 syms compiles the same program but prints one "<hex address>
 <name>" line per function (the addresses of the ELF of the same input), and
