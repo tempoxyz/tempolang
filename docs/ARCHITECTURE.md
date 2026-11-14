@@ -1084,8 +1084,16 @@ state-gas reservoir.
   BLS12-381 (`bls12381_*.tl`) keeps Fp on six 64-bit limbs (Montgomery
   2^384, mulhi/adc), the tower lazily reduced with straight-line wide
   products, and checks MinSig signatures as one two-pair Miller loop over
-  precomputed G2 lines with a shared final exponentiation; its vectors (RFC
-  9380, frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
+  precomputed G2 lines with a shared final exponentiation. On a CPU with
+  BMI2 and ADX, `bls12381_jit.tl` writes the hot slot functions once as
+  straight-line mulx / adcx / adox code in an mmap'd page (Montgomery
+  products, the Fp2 / Fp6 / Fp12 tower, the cyclotomic squaring, the Miller
+  line product and the Miller doubling and addition steps, G1 / G2
+  complete addition and doubling, the G1 subgroup check's x^2 chain, and
+  the chains for p - 2, (p + 1) / 4 and (p - 3) / 4) and the tl0 bodies
+  stay as the reference: `jitdiff` in `tests/crypto/bls` checks every
+  kernel against them on random and edge inputs. Its vectors (RFC 9380,
+  frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
   without Python (`tests/crypto/bls`, `tests/crypto/eip2537`), and
   `tests/crypto/bls/bench.sh` measures its throughput on process CPU time.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),

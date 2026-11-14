@@ -44,7 +44,7 @@ const BFW_T = 96;
 
 // d = a b / 2^384 mod p, fully reduced (a, b < 4p; d may alias a or b).
 // ct-public: d a b
-fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
+fn ct_fp_mul_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
     let b2 = fe[bo + 2]; let b3 = fe[bo + 3]; let b4 = fe[bo + 4]; let b5 = fe[bo + 5]; let c0 = 0; let c1 = 0;
@@ -159,7 +159,7 @@ fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a^2 / 2^384 mod p (a < 4p).
 // ct-public: d a
-fn ct_fp_sqr(d: u64, a: u64) -> u64 {
+fn ct_fp_sqr_tl(d: u64, a: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let c0 = 0; let c1 = 0; let c2 = 0; let lo = 0; let hi = 0;
     let m0 = 0; let m1 = 0; let m2 = 0; let m3 = 0; let m4 = 0; let m5 = 0; lo = wmul(a0, a0);
@@ -265,7 +265,7 @@ fn ct_fp_sqr(d: u64, a: u64) -> u64 {
 
 // d = (a b + c e) / 2^384 mod p with one reduction (inputs < 2p).
 // ct-public: d a b c e
-fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
+fn ct_fp_mul2_tl(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
     let b2 = fe[bo + 2]; let b3 = fe[bo + 3]; let b4 = fe[bo + 4]; let b5 = fe[bo + 5]; let xo = c * NL;
@@ -444,7 +444,7 @@ fn ct_fp_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
 
 // d = a + b without the final reduction (a + b < 2^384: inputs < 4p).
 // ct-public: d a b
-fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
+fn ct_fp_addnr_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
     let b2 = fe[bo + 2]; let b3 = fe[bo + 3]; let b4 = fe[bo + 4]; let b5 = fe[bo + 5]; let dd = d * NL;
@@ -455,7 +455,7 @@ fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a + b mod p (a, b reduced).
 // ct-public: d a b
-fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
+fn ct_fp_add_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
     let b2 = fe[bo + 2]; let b3 = fe[bo + 3]; let b4 = fe[bo + 4]; let b5 = fe[bo + 5]; let r0 = adc(a0, b0, 0);
@@ -471,7 +471,7 @@ fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a - b mod p (a, b reduced).
 // ct-public: d a b
-fn ct_fp_sub(d: u64, a: u64, b: u64) -> u64 {
+fn ct_fp_sub_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
     let b2 = fe[bo + 2]; let b3 = fe[bo + 3]; let b4 = fe[bo + 4]; let b5 = fe[bo + 5]; let r0 = sbb(a0, b0, 0);

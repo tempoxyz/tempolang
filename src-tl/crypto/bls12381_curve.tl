@@ -23,6 +23,7 @@ fn ct_g2_mulb3(d: u64, a: u64) -> u64 {
 }
 
 fn curve_init() -> u64 {
+    bj_init();
     ct_fp_copy(S_ZERO2, S_ZERO);
     ct_fp_copy(S_ZERO2 + 1, S_ZERO);
     ct_fp_copy(S_ONE2, S_ONE);
@@ -79,7 +80,7 @@ fn ct_g1_neg(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d p q
-fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
+fn ct_g1_add_tl(d: u64, p: u64, q: u64) -> u64 {
     let x1 = p;
     let y1 = p + 1;
     let z1 = p + 2 * 1;
@@ -132,7 +133,7 @@ fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
 }
 
 // ct-public: d p
-fn ct_g1_dbl(d: u64, p: u64) -> u64 {
+fn ct_g1_dbl_tl(d: u64, p: u64) -> u64 {
     let x = p;
     let y = p + 1;
     let z = p + 2 * 1;
@@ -291,7 +292,7 @@ fn ct_g2_neg(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d p q
-fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
+fn ct_g2_add_tl(d: u64, p: u64, q: u64) -> u64 {
     let x1 = p;
     let y1 = p + 2;
     let z1 = p + 2 * 2;
@@ -344,7 +345,7 @@ fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
 }
 
 // ct-public: d p
-fn ct_g2_dbl(d: u64, p: u64) -> u64 {
+fn ct_g2_dbl_tl(d: u64, p: u64) -> u64 {
     let x = p;
     let y = p + 2;
     let z = p + 2 * 2;
@@ -454,5 +455,98 @@ fn g2_in_subgroup(p: u64) -> u64 {
     ct_fp2_conj(w + 4, p + 4);
     ct_g2_add(w, w, u);
     return g2_is_inf(w);
+}
+
+
+// x^2 = 0xac45a4010001a402_0000000100000000 (128 bits), for the G1 subgroup
+// check by the endomorphism (sigma(a) = -x^2 a).
+const G1_X2H = 0xac45a4010001a402;
+const G1_X2L = 0x0000000100000000;
+
+// g1_mul_x2_jac's tl0 body (bls12381_jit.tl dispatches): x^2 a in Jacobian
+// coordinates by one double-and-add chain over x^2 adding a in mixed form.
+// Doubling has no exceptional case (G1's curve has no point of order 2);
+// an addition acc + a is exceptional only when acc = k a = +-a or infinity
+// for some 1 < k < 2^128, which no point of order r allows; such an a gives
+// 0. Temps t..t+6.
+fn g1_mul_x2_jac_tl(d: u64, a: u64, t: u64) -> u64 {
+    let x = d;
+    let y = d + 1;
+    let z = d + 2;
+    let t0 = t;
+    let t1 = t + 1;
+    let t2 = t + 2;
+    let t3 = t + 3;
+    let t4 = t + 4;
+    let t5 = t + 5;
+    let t6 = t + 6;
+    let ok = 1;
+    ct_fp_copy(x, a);
+    ct_fp_copy(y, a + 1);
+    ct_fp_copy(z, S_ONE);
+    let i = 127;
+    while i > 0 fuel 127 {
+        i = i - 1;
+        // dbl-2009-l: 2M + 5S
+        ct_fp_mul(t5, y, z);
+        ct_fp_add(z, t5, t5);
+        ct_fp_sqr(t0, x);
+        ct_fp_sqr(t1, y);
+        ct_fp_sqr(t2, t1);
+        ct_fp_add(t3, x, t1);
+        ct_fp_sqr(t3, t3);
+        ct_fp_sub(t3, t3, t0);
+        ct_fp_sub(t3, t3, t2);
+        ct_fp_add(t3, t3, t3);
+        ct_fp_add(t4, t0, t0);
+        ct_fp_add(t4, t4, t0);
+        ct_fp_sqr(t5, t4);
+        ct_fp_sub(x, t5, t3);
+        ct_fp_sub(x, x, t3);
+        ct_fp_sub(t3, t3, x);
+        ct_fp_mul(y, t4, t3);
+        ct_fp_add(t2, t2, t2);
+        ct_fp_add(t2, t2, t2);
+        ct_fp_add(t2, t2, t2);
+        ct_fp_sub(y, y, t2);
+        let bit = 0;
+        if i >= 64 {
+            bit = (G1_X2H >> (i - 64)) & 1;
+        } else {
+            bit = (G1_X2L >> i) & 1;
+        }
+        if bit == 1 {
+            // madd-2007-bl: 7M + 4S
+            ct_fp_sqr(t0, z);
+            ct_fp_mul(t1, a, t0);
+            ct_fp_mul(t2, a + 1, z);
+            ct_fp_mul(t2, t2, t0);
+            ct_fp_sub(t1, t1, x);
+            if ct_fp_is_zero(t1) == 1 {
+                ok = 0;
+            }
+            ct_fp_sqr(t3, t1);
+            ct_fp_add(t4, t3, t3);
+            ct_fp_add(t4, t4, t4);
+            ct_fp_mul(t5, t1, t4);
+            ct_fp_sub(t2, t2, y);
+            ct_fp_add(t2, t2, t2);
+            ct_fp_mul(t6, x, t4);
+            ct_fp_add(z, z, t1);
+            ct_fp_sqr(z, z);
+            ct_fp_sub(z, z, t0);
+            ct_fp_sub(z, z, t3);
+            ct_fp_sqr(x, t2);
+            ct_fp_sub(x, x, t5);
+            ct_fp_sub(x, x, t6);
+            ct_fp_sub(x, x, t6);
+            ct_fp_sub(t6, t6, x);
+            ct_fp_mul(t6, t2, t6);
+            ct_fp_mul(t5, y, t5);
+            ct_fp_add(t5, t5, t5);
+            ct_fp_sub(y, t6, t5);
+        }
+    }
+    return ok;
 }
 
