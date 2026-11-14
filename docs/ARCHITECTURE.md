@@ -680,7 +680,10 @@ one every `SNAP_EVERY` blocks and resumes from it on the next start;
 order), each block arriving as `N <hints> <raw block>` (per tx a status byte
 and the sender; import.tl `imp_hint`), and the follower recovers only the
 txs whose hint failed. `tests/node/senders` checks equal verdicts with and
-without hints and that a flipped hint changes the block's verdict. Without it the node is stateless: each block's parent state is the sparse
+without hints and that a flipped hint changes the block's verdict.
+`scripts/node-replay/sample.sh` checks a chain ahead of such a replay: every
+STRIDE-th block and the first blocks of each fork, each imported alone with
+its prestate (`fetch.sh` PRE=1), gas, receipts and bloom compared. Without it the node is stateless: each block's parent state is the sparse
 trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
@@ -727,7 +730,13 @@ followed from genesis with its state root and certificate. `tests/node/state` an
 extensions.
 
 Vectors are text lines: `fetch.sh` writes `B/T/F/R` (and with PRE=1 the
-prestate `A/S`), `genesis.sh` the chain and genesis alloc (`C/G/A/S`),
+prestate `A/S`, without the accounts that did not exist before the block:
+the prestateTracer leaves a new sender or a created contract out of the tx
+that makes it and lists it as it is afterwards in later txs, so a CREATE
+onto it would collide and a new sender's second tx would read its bumped
+nonce; the diffMode tracer names them, in a tx's post but not its pre;
+`moderato_pre_newsender` and `moderato_t2_create` pin both), `genesis.sh`
+the chain and genesis alloc (`C/G/A/S`),
 `fetch_witness.sh` adds `W`, `fetch_state.sh` the post-state `H/X/Y/Z`
 and `fetch_witness_fix.sh` proofs for created contracts, precompile-written
 slots and branch-collapse siblings (`scripts/node-witness/fetch-recent.sh`
