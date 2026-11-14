@@ -172,20 +172,6 @@ fn np_t20_hop(tok: u64, amount: u64) -> u64 {
     return np_t20_ev(tok, np_t_transfer, np_rv_v, np_rv_m, 2, amount);
 }
 
-// Recipient::resolve for the paths that do not model a virtual recipient
-// yet (channel reserve payouts, guard releases).
-fn np_t20_recipient_direct(to20: u64) -> u64 {
-    let r = np_t20_recipient(to20);
-    if r != NP_OK {
-        return r;
-    }
-    if np_rv {
-        np_rv = 0;
-        return np_uns(10);                   // virtual recipient on this path
-    }
-    return NP_OK;
-}
-
 fn np_t20_valid_to(to20: u64) -> u64 {
     if hd_iszero(to20, 20) || np_is_tip20(to20) {
         return np_rev(E_INVALID_RECIPIENT);

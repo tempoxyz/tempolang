@@ -20,7 +20,7 @@ b() { n=$1; shift; for t in 1 2 3; do "$TLC" build0 "$@" -o "$OUT/$n" > /dev/nul
 b replay $HEAD $CRYPTO $CODEC $V $S/node/sighash.tl $S/drivers/node_replay.tl
 b canary $HEAD $CRYPTO $CODEC $V $S/node/sighash.tl $S/drivers/node_canary.tl
 b sighash $HEAD $CRYPTO $CODEC $V $S/node/sighash.tl $S/node/authhash.tl $S/drivers/node_sighash.tl
-b import $HEAD $CRYPTO $CODEC $V $S/node/sighash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl
+b import $HEAD $CRYPTO $CODEC $V $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl
 bad=0
 ds="replay canary import"
 for f in "$@"; do

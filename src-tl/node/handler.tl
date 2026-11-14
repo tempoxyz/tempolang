@@ -972,6 +972,14 @@ fn hd_chctx_get() -> u64 {
 fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
     hd_aa_init();
     hd_kc_transient(hd_sender);      // resolve_fee_context: set_tx_origin
+    // seed_upgrade_authority (T14+): an EIP-7702 authorization list makes
+    // upgradeAccount a non-direct call; every other non-0x76 tx is signed
+    // by a primitive root key.
+    let el = CA_ELIG_ROOT;
+    if po[hd_ctx_tx] == TX_7702 && pl[fld(pv[hd_ctx_tx], 9)] != 0 {
+        el = CA_ELIG_AUTHLIST;
+    }
+    ca_seed(hd_sender, 0, el);
     let coll = hd_tw(4);
     hd_spend(coll, gl, ev_price);
     // resolve_fee_context runs inside the transaction's journal: the
@@ -1015,6 +1023,10 @@ var hd_cl: u64;          // call data lengths
 var hd_aa_inited: u64;
 var hd_x: u64;           // hd_aa scratch words (apart from hd_w, which the helpers use)
 var hd_nkc: u64;         // keychain-signed 0x76 txs (access-key checks not modelled)
+var hd_ca_outer: u64;    // 20 bytes: the outer configurable signature's account, or 0
+var hd_ca_sig: u64;      // its decoded S_CA_SIG slot
+var hd_ca_kc: u64;       // a keychain signature's configurable delegate (S_CA_SIG slot), or 0
+var hd_ka_ca: u64;       // a configurable-signed key authorization's S_CA_SIG slot, or 0
 var hd_aa_unsup: u64;    // reason of the last IF_UNAVAILABLE from hd_aa
 
 fn hd_xw(k: u64) -> u64 {
@@ -1149,13 +1161,142 @@ fn hd_be64(p: u64) -> u64 {
     return v;
 }
 
+// TempoSignature verification gas of the parsed approval (signature_gas.rs
+// intrinsic_verification_gas): secp256k1 0, P256 5000, WebAuthn 5000 plus
+// its data's calldata cost.
+fn hd_prim_sig_gas() -> u64 {
+    if sg_prim == SG_P256 {
+        return 5000;
+    }
+    if sg_prim != SG_WEBAUTHN {
+        return 0;
+    }
+    let g = 5000;
+    let i = 0;
+    while i < sg_wa_len fuel 4096 {
+        if load8(sg_wa + i) == 0 {
+            g = g + 4;
+        } else {
+            g = g + 16;
+        }
+        i = i + 1;
+    }
+    return g;
+}
+
+var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, chain id, code
+
+// apply_authorization_list (handler.rs) over the tx's tempo_authorization_list:
+// from T0 entries signed through a keychain are skipped; an entry for another
+// chain (chain id not 0), with nonce u64::MAX or whose authority does not
+// recover is skipped; so is one whose authority has code other than a
+// delegation or another nonce. The rest delegate the authority (0xef0100 ||
+// address, cleared for the zero address) and bump its nonce. Returns the
+// regular refund: TxEip7702AuthRefund per applied entry whose authority
+// existed or was touched (the sender). The sg_* globals are kept.
+fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
+    if hd_au_b == 0 {
+        hd_au_b = arena_alloc(192);
+    }
+    let t0 = sg_type; let t1 = sg_prim; let t2 = sg_r; let t3 = sg_s;
+    let t4 = sg_v; let t5 = sg_par; let t6 = sg_x; let t7 = sg_y;
+    let t8 = sg_pre; let t9 = sg_wa; let t10 = sg_wa_len; let t11 = sg_user;
+    let t12 = sg_ca; let t13 = sg_off; let t14 = sg_len;
+    let aw = hd_au_b;
+    let cw = hd_au_b + 32;
+    let a20 = hd_au_b + 64;
+    let rf = 0;
+    let n = pl[auths];
+    let j = 0;
+    while j < n fuel 4096 {
+        let au = fld(auths, j);
+        let ok = 1;
+        na_span(cw, fld(au, 0));
+        if w_is_zero(cw) == 0 && w_eq(cw, ev_env + 32 * ENV_CHAINID) == 0 {
+            ok = 0;
+        }
+        let nonce = pv[fld(au, 2)];
+        if nonce == 18446744073709551615 {
+            ok = 0;
+        }
+        if ok == 1 && tauth_authority(au, a20) != 0 {
+            ok = 0;
+        }
+        if ok == 1 && sg_user != 0 {
+            ok = 0;                  // T0+: keychain-signed entries are filtered out
+        }
+        let ai = 0;
+        if ok == 1 {
+            w_zero(aw);
+            w_from_be(aw, a20, 0, 20);
+            ai = sx_slot(aw);
+            sx_warm_acct(ai);
+            if sx_clen[ai] != 0 && ev_delegate(ai) == 0 {
+                ok = 0;
+            } else if sx_nonce[ai] != nonce {
+                ok = 0;
+            }
+        }
+        if ok == 1 {
+            if sx_live[ai] == 1 || hd_eq(a20, sender, 20) {
+                rf = rf + gp(GP_AUTH_REFUND);
+            }
+            let ad = fld(au, 1);
+            if hd_iszero(po[ad], 20) {
+                sx_set_code(ai, hd_au_b + 96, 0);
+            } else {
+                let cb = sx_halloc(23);      // sx_set_code keeps the pointer
+                store8(cb, 0xef);
+                store8(cb + 1, 0x01);
+                store8(cb + 2, 0x00);
+                hd_copy(cb + 3, po[ad], 20);
+                sx_set_code(ai, cb, 23);
+            }
+            sx_make_live(ai);
+            sx_touch_j(ai);
+            sx_set_nonce(ai, sx_nonce[ai] + 1);
+        }
+        j = j + 1;
+    }
+    sg_type = t0; sg_prim = t1; sg_r = t2; sg_s = t3; sg_v = t4; sg_par = t5;
+    sg_x = t6; sg_y = t7; sg_pre = t8; sg_wa = t9; sg_wa_len = t10; sg_user = t11;
+    sg_ca = t12; sg_off = t13; sg_len = t14;
+    return rf;
+}
+
 fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     let s = pv[tx];
     hd_aa_unsup = 0;
-    if pl[fld(s, T_AUTHS)] != 0 {
-        hd_aa_unsup = 1;             // tempo_authorization_list: not on mainnet yet
-        return IF_UNAVAILABLE;
+    hd_ca_outer = 0;
+    hd_ca_kc = 0;
+    hd_ka_ca = 0;
+    hd_cr_n = 0;
+    // tempo_authorization_list (handler.rs calculate_aa_batch_intrinsic_gas,
+    // validate_aa_tx): no configurable-account quorum may sign a delegation;
+    // each entry costs the per-authorization gas, its signature's
+    // verification gas and, from T1, NewAccountCost when its nonce is 0
+    let auths = fld(s, T_AUTHS);
+    let nau = pl[auths];
+    let au_gas = 0;
+    let ai0 = 0;
+    while ai0 < nau fuel 4096 {
+        let au = fld(auths, ai0);
+        let af = fld(au, 3);
+        if sig_parse(po[af], pl[af], SIGM_TEMPO) != 0 {
+            return hd_inv(74);
+        }
+        if sg_prim == SG_CONFIG {
+            return hd_inv(75);       // ConfigurableAccountError::InvalidSignatureContext
+        }
+        au_gas = au_gas + gp(GP_AUTH_EMPTY) + hd_prim_sig_gas();
+        if sg_user != 0 {
+            au_gas = au_gas + HD_KC_GAS;
+        }
+        if gas_tempo >= TEMPO_T1 && pv[fld(au, 2)] == 0 {
+            au_gas = au_gas + gp(GP_NEW_ACCOUNT);
+        }
+        ai0 = ai0 + 1;
     }
     let ka = fld(s, T_KEYAUTH);
     let has_ka = pp[ka] != 0;
@@ -1181,6 +1322,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     let nk = fld(s, 6);
     let nkw = hd_xw(4);
     na_span(nkw, nk);
+    // The scratch word does not last the transaction (the fee transfer and
+    // the calls reach hd_kc_spend, which reuses hd_xw(4)): whether this is
+    // the protocol nonce is kept for burn_create_nonce_on_failure.
+    let nk_zero = w_is_zero(nkw);
     let nonce = pv[fld(s, 7)];
     let vb = pv[fld(s, 8)];
     let va = pv[fld(s, 9)];
@@ -1219,6 +1364,9 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             if k != 0 {
                 return hd_inv(8);   // validate_calls: CREATE only first
             }
+            if nau != 0 {
+                return hd_inv(76);  // validate_calls: no CREATE with an authorization list
+            }
         } else {
             w_from_be(hd_ctw + 32 * k, hd_cto[k], 0, 20);
         }
@@ -1231,26 +1379,27 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if sig_parse(po[f], pl[f], SIGM_TEMPO) != 0 {
         return hd_inv(9);
     }
-    let sg = 0;
-    if sg_prim == SG_P256 {
-        sg = 5000;
-    } else if sg_prim == SG_WEBAUTHN {
-        sg = 5000;
-        let i = 0;
-        while i < sg_wa_len fuel 4096 {
-            if load8(sg_wa + i) == 0 {
-                sg = sg + 4;
-            } else {
-                sg = sg + 16;
-            }
-            i = i + 1;
+    let sg = hd_prim_sig_gas();
+    if sg_prim == SG_CONFIG {
+        if gas_tempo < TEMPO_T14 {
+            return hd_inv(71);       // ConfigurableAccountError::UnsupportedContext
         }
-    } else if sg_prim == SG_CONFIG {
-        hd_aa_unsup = 3;             // configurable-account signatures (T14)
-        return IF_UNAVAILABLE;
+        // TempoSignature::ConfigurableAccount, or a keychain signature by a
+        // configurable delegate (TIP-1111): the owner quorum's verification
+        // gas past the base 21k's one secp256k1 check
+        if sg_user != 0 {
+            hd_ca_kc = sg_ca;
+        } else {
+            hd_ca_sig = sg_ca;
+            hd_ca_outer = po[fld(sg_ca, 0)];
+        }
+        sg = ca_sig_vgas(sg_ca) - 3000;
     }
     let keychain = sg_user != 0;
     let otype = sg_prim;             // the tx's (inner) signature type
+    if otype == SG_CONFIG {
+        otype = 3;                   // SignatureType::ConfigurableAccount
+    }
     if keychain {
         sg = sg + HD_KC_GAS;
         hd_nkc = hd_nkc + 1;
@@ -1319,7 +1468,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         k = k + 1;
     }
     // intrinsic (pre-T14 order: before the warm set)
-    let intr = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, hd_cd, hd_cl, n, nal, nkeys, 0);
+    let intr = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, hd_cd, hd_cl, n, nal, nkeys, au_gas);
     let tokens = 0;
     k = 0;
     while k < n fuel HD_MAXC {
@@ -1419,7 +1568,46 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     // warm set above and before the beneficiary is warm: root-key retirement
     // and the role / granted-key account access gas, part of intrinsic gas.
     if gas_tempo >= TEMPO_T14 {
-        if keychain == 0 && tp_root_key_retired(si) {
+        // validate_configurable_roles: a keychain tx's registered sender
+        // must carry the marker; the outer configurable role is checked
+        // against its account's state and pays for its registration
+        if keychain && tp_reg[si] && (sx_clen[si] != 1 || load8(sx_code[si]) != 0xef) {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(72);       // ConfigurableAccountError::InvalidAccount
+        }
+        let paid = 0;
+        if w_is_zero(nkw) && nonce == 0 {
+            paid = 1;                // the nonce-zero NewAccountCost
+        }
+        if w_is_zero(nkw) == 0 && load8(hd_ccr) == 1 && sx_nonce[si] == 0 {
+            paid = 1;                // the first-call CREATE charge
+        }
+        hd_rk_init();
+        // the roles in order: the outer configurable signature or the
+        // keychain's configurable delegate, then a configurable-signed grant
+        let oc = hd_ca_kc;
+        if hd_ca_outer != 0 {
+            oc = hd_ca_sig;
+        }
+        let ri = 0;
+        while ri < 2 fuel 2 {
+            let rc = oc;
+            if ri == 1 {
+                rc = hd_ka_ca;
+            }
+            if rc != 0 {
+                let cg = hd_ca_role(rc, si, paid);
+                if cg == TP_MAX {
+                    jr_revert(0);
+                    sx_tx_end();
+                    return hd_inv(73);   // InvalidAccount / ConfigurationCommitmentMismatch
+                }
+                intr = intr + cg;
+            }
+            ri = ri + 1;
+        }
+        if keychain == 0 && hd_ca_outer == 0 && tp_root_key_retired(si) {
             jr_revert(0);
             sx_tx_end();
             return hd_inv(70);       // RootKeyRetired (sender)
@@ -1439,6 +1627,18 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     }
     sx_warm_acct(sx_slot(ev_env + 32 * ENV_COINBASE));
     hd_kc_transient(sender);
+    // seed_upgrade_authority: the outer configurable signature's account is
+    // the directly authorized one; only a bare primitive signature may
+    // migrate its sender, and not in a transaction with an authorization list.
+    if nau != 0 {
+        ca_seed(sender, hd_ca_outer, CA_ELIG_AUTHLIST);
+    } else if hd_ca_outer != 0 {
+        ca_seed(sender, hd_ca_outer, CA_ELIG_NOT_ROOT);
+    } else if keychain {
+        ca_seed(sender, 0, CA_ELIG_NOT_ROOT);
+    } else {
+        ca_seed(sender, 0, CA_ELIG_ROOT);
+    }
     // fee token
     let maxw = hd_xw(16);
     hd_spend(maxw, gl, maxf);
@@ -1453,8 +1653,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         sx_tx_end();
         return hd_inv(31);
     }
-    // apply_nonce
-    if sx_clen[si] != 0 && ev_delegate(si) == 0 {
+    // apply_nonce: from T14 a registered configurable sender carries the
+    // [0xef] marker and may still send owner- or keychain-signed txs
+    let ca_sender = gas_tempo >= TEMPO_T14 && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(sx_code[si]) == 0xef;
+    if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 {
         jr_revert(0);
         sx_tx_end();
         return hd_inv(14);           // RejectCallerWithCode (EIP-3607)
@@ -1594,6 +1796,23 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             }
         }
     }
+    // apply_authorization_list: after the key authorization, before the
+    // commitments and the batch; its refund joins the batch's (record_refund)
+    let au_rf = 0;
+    if nau != 0 {
+        au_rf = hd_auth_apply(auths, sender);
+    }
+    // register_commitments: an unregistered signing account gets its
+    // initial commitment and marker, outside the batch checkpoint
+    let rr = 0;
+    while rr < hd_cr_n fuel 2 {
+        let rs = hd_cr_s[rr];
+        if tp_reg[rs] == 0 {
+            ca_commit_ok(ca_sig_load(hd_cr_c[rr]), tp_cc_ptr(rs));
+            ca_register(hd_cr_c[rr], rs);
+        }
+        rr = rr + 1;
+    }
     // execute_batch: one checkpoint over all calls; any failure reverts all
     let snap = jr_n;
     let remaining = gl - intr;
@@ -1668,7 +1887,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         remaining = ev_r_gas;
         if st != EV_OK {
             jr_revert(snap);
-            if w_is_zero(nkw) && load8(hd_ccr) == 1 {
+            if nk_zero && load8(hd_ccr) == 1 {
                 sx_set_nonce(si, sx_nonce[si] + 1);   // burn_create_nonce_on_failure
                 sx_make_live(si);
             }
@@ -1678,7 +1897,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     tz_status = st;
     tp_settle_credits(st == EV_OK);
     let used = gl - remaining;
-    let rf = sx_refund;
+    let rf = sx_refund + au_rf;
     let cap = used / gp(GP_MAX_REFUND_QUOTIENT);
     if slt(rf, 0) {
         rf = cap;                    // config.rs:255 net-negative refund -> full cap
@@ -1713,13 +1932,26 @@ var hd_inv_last: u64;
 // (keychain) are each loaded and warmed, and each distinct non-caller one
 // pays an account access (tempo.tl tp_root_key_gas); then the granted key,
 // unless it is the caller or already charged. TP_MAX: a role's root key is
-// retired (tx invalid). Configurable-account roles are unsupported here.
-var hd_rk_w: u64;        // 4 words: the role accounts so far
+// retired (tx invalid). Configurable signers and delegates are not checked:
+// their accounts (hd_ca_role) only count as charged.
+var hd_rk_w: u64;        // 8 words: the role accounts so far
 var hd_rk_n: u64;
+var hd_cr_c: [u64; 2];   // the configurable roles (S_CA_SIG slots) for register_commitments
+var hd_cr_s: [u64; 2];   //   and their account slots
+var hd_cr_n: u64;
+
+fn hd_rk_init() -> u64 {
+    if hd_rk_w == 0 {
+        hd_rk_w = arena_alloc(32 * 8);
+    }
+    hd_rk_n = 0;
+    hd_cr_n = 0;
+    return 0;
+}
 
 fn hd_rk_seen(w: u64) -> u64 {
     let j = 0;
-    while j < hd_rk_n fuel 4 {
+    while j < hd_rk_n fuel 8 {
         if w_eq(w, hd_rk_w + 32 * j) {
             return 1;
         }
@@ -1736,14 +1968,51 @@ fn hd_rk_role(a20: u64, si: u64) -> u64 {
     return g;
 }
 
-fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
-    if hd_rk_w == 0 {
-        hd_rk_w = arena_alloc(32 * 4);
+// One configurable role of validate_configurable_roles (mod.rs:315): the
+// signing account of S_CA_SIG c loaded and warmed, its code and witness
+// checked and its registration priced (ca_role_gas; the sender's creation
+// is paid only when the role account is the caller), plus one account
+// access when it is not the caller; an account already charged pays only
+// its derivation again. TP_MAX: invalid.
+fn hd_ca_role(c: u64, si: u64, paid: u64) -> u64 {
+    let w = hd_rk_w + 32 * hd_rk_n;
+    w_from_be(w, po[fld(c, 0)], 0, 20);
+    let ri = sx_slot(w);
+    let seen = hd_rk_seen(w);
+    let cold = sx_warm_acct(ri);
+    let p = 0;
+    if ri == si {
+        p = paid;
     }
-    hd_rk_n = 0;
+    let g = ca_role_gas(c, ri, p);
+    if g == TP_MAX {
+        return TP_MAX;
+    }
+    hd_rk_n = hd_rk_n + 1;
+    hd_cr_c[hd_cr_n] = c;
+    hd_cr_s[hd_cr_n] = ri;
+    hd_cr_n = hd_cr_n + 1;
+    if seen {
+        if ca_reg == 1 {
+            return ca_kgas(34 + 32 + 2 + 21 * ca_sn);
+        }
+        return 0;
+    }
+    if ri != si {
+        if cold {
+            g = g + gp(GP_COLD_ACCOUNT);
+        } else {
+            g = g + gp(GP_WARM);
+        }
+    }
+    return g;
+}
+
+// After the configurable roles (hd_ca_role): their accounts count as charged.
+fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
     let g = 0;
     let r = 0;
-    if has_ka {
+    if has_ka && hd_ka_ca == 0 {
         r = hd_rk_role(hd_ka_signer, si);
         if r == TP_MAX {
             return TP_MAX;
@@ -1757,7 +2026,7 @@ fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
         }
         g = g + r;
     }
-    if keychain {
+    if keychain && hd_ca_kc == 0 {
         r = hd_rk_role(hd_kid, si);
         if r == TP_MAX {
             return TP_MAX;
@@ -2016,7 +2285,13 @@ fn hd_kc_validate(sender20: u64, now: u64, otype: u64, has_ka: u64) -> u64 {
         return 62;                   // KeyExpired
     }
     if (has_ka || gas_tempo >= TEMPO_T1) && load8(v + 31) != otype {
-        return 63;                   // SignatureTypeMismatch
+        // accepts_signature_type: a primitive key also takes its migrated
+        // delegate's owner quorum (a nonzero commitment, read now; T14)
+        let kw = hd_xw(9);
+        w_from_be(kw, hd_kid, 0, 20);
+        if otype != 3 || load8(v + 31) == 3 || tp_root_key_retired(sx_slot(kw)) == 0 {
+            return 63;               // SignatureTypeMismatch
+        }
     }
     if has_ka {
         let adm = load8(v + 20) != 0;
@@ -2321,9 +2596,11 @@ fn hd_rw_fee(tok: u64, holder20: u64, amount: u64, add: u64) -> u64 {
 // account_keychain/mod.rs authorize_key_internal) ---------------------------
 // Modelled: a root-signed (or same-tx authorize-and-use) authorization of a
 // primitive key with optional expiry, limits (T3 periodic) and call scopes.
-// Not modelled (IF_UNAVAILABLE, hd_aa_unsup 20..29): witnesses, admin keys,
-// admin-signed delegation (signer != sender), T1/T1A metered authorization,
-// configurable-account keys or signatures, stale scope rows.
+// Also modelled from T14: ConfigurableAccount key types (TIP-1111 delegate
+// grants) and configurable-signed authorizations (the grant role, checked in
+// validate_state), and call-scope rows already in storage (set.rs). Not
+// modelled (IF_UNAVAILABLE, hd_aa_unsup 26, 29): a crypto hook missing from
+// the build, a stored set past HD_SET_CAP elements or a full bytes4 vector.
 
 var hd_kab: u64;         // 40 scratch 32-byte buffers
 var hd_kaw: u64;         // 4 scratch words
@@ -2451,12 +2728,8 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     if cid != chain && (cid != 0 || gas_tempo >= TEMPO_T1C) {
         return hd_inv(40);
     }
-    if pv[fld(a, 1)] > 2 {
-        if pv[fld(a, 1)] == 3 && gas_tempo < TEMPO_T14 {
-            return hd_inv(50);       // ensure_signature_type_active: InvalidSignatureType
-        }
-        hd_aa_unsup = 20;            // ConfigurableAccount key type (T14)
-        return IF_UNAVAILABLE;
+    if pv[fld(a, 1)] > 3 || (pv[fld(a, 1)] == 3 && gas_tempo < TEMPO_T14) {
+        return hd_inv(50);           // UnsupportedContext / InvalidSignatureType
     }
     hd_copy(hd_ka_kid, po[fld(a, 2)], 20);
     if hd_iszero(hd_ka_kid, 20) {
@@ -2494,13 +2767,18 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     if sig_parse(po[sf], pl[sf], SIGM_ACCOUNT) != 0 {
         return hd_inv(42);
     }
-    if sg_prim == SG_CONFIG {
-        hd_aa_unsup = 25;            // configurable-account approval
-        return IF_UNAVAILABLE;
-    }
     hd_ka_sigty = sg_prim;
     let sg = 3000;
-    if sg_prim == SG_P256 {
+    if sg_prim == SG_CONFIG {
+        // a configurable account's owner quorum (T14): its full
+        // verification gas; the grant role is checked in validate_state
+        if gas_tempo < TEMPO_T14 {
+            return hd_inv(71);       // ConfigurableAccountError::UnsupportedContext
+        }
+        hd_ka_ca = sg_ca;
+        hd_ka_sigty = 3;
+        sg = ca_sig_vgas(sg_ca);
+    } else if sg_prim == SG_P256 {
         sg = 8000;
     } else if sg_prim == SG_WEBAUTHN {
         sg = 8000;
@@ -2608,32 +2886,205 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     return IF_OK;
 }
 
-// One Set insertion into a fresh set at base32 (length slot; positions at
-// base32 + 1, values at keccak(base32) + i): element el (klen bytes) at index
-// i. Element bytes ebytes <= 16 pack lowest-order first.
-fn hd_ka_set_put(base32: u64, el: u64, klen: u64, i: u64) -> u64 {
-    let p1 = hd_kb(30);
-    hd_ka_add(p1, base32, 1);
-    let ps = hd_kb(31);
+// ---- Set (precompiles storage/types/set.rs) for apply_key_authorization,
+// unmetered: length slot len32, positions (u32, 1-based) at keccak(el ||
+// len32 + 1), values from keccak(len32) (bytes4 eight to a word from the
+// right, an address per word). Helpers return 0, 1 (unavailable: a set
+// past HD_SET_CAP elements, or a full bytes4 vector, Fatal in the
+// reference) or 2 (a length past u32: Panic(UnderOverflow), the key
+// authorization fails).
+const HD_SET_CAP = 1048576;
+var hd_sb: u64;          // 12 scratch words
+var hd_sn: u64;          // length of the last hd_set_len
+
+fn hd_sw(k: u64) -> u64 {
+    if hd_sb == 0 {
+        hd_sb = arena_alloc(32 * 12);
+    }
+    return hd_sb + 32 * k;
+}
+
+// load_checked_len into hd_sn: 0, or 1 + the helper code above.
+fn hd_set_len(len32: u64) -> u64 {
+    let v = hd_sw(0);
+    hd_sload(hd_a_kc, len32, v);
+    if hd_iszero(v, 28) == 0 {
+        return 3;
+    }
+    hd_sn = hd_be64(v);
+    if hd_sn > HD_SET_CAP {
+        return 2;
+    }
+    return 0;
+}
+
+fn hd_set_get(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
+    let d = hd_sw(1);
+    keccak256(len32, 32, d);
+    let es = hd_sw(2);
+    let v = hd_sw(3);
+    if klen == 4 {
+        hd_ka_add(es, d, i / 8);
+        hd_sload(hd_a_kc, es, v);
+        hd_copy(out, v + 28 - (i % 8) * 4, 4);
+        return 0;
+    }
+    hd_ka_add(es, d, i);
+    hd_sload(hd_a_kc, es, v);
+    hd_copy(out, v + 12, 20);
+    return 0;
+}
+
+// SetHandler::delete: every position cleared, the length zeroed, the value
+// slots zeroed.
+fn hd_set_del(len32: u64, klen: u64) -> u64 {
+    let r = hd_set_len(len32);
+    if r != 0 {
+        return r - 1;
+    }
+    let n = hd_sn;
+    let p1 = hd_sw(4);
+    hd_ka_add(p1, len32, 1);
+    let e = hd_sw(5);
+    let ps = hd_sw(6);
+    let z = hd_sw(7);
+    hd_zero(z, 32);
+    let i = 0;
+    while i < n fuel HD_SET_CAP {
+        hd_set_get(len32, i, klen, e);
+        hd_map2(ps, e, klen, p1);
+        hd_sstore(hd_a_kc, ps, z);
+        i = i + 1;
+    }
+    hd_sstore(hd_a_kc, len32, z);
+    let slots = n;
+    if klen == 4 {
+        slots = (n + 7) / 8;
+    }
+    let d = hd_sw(8);
+    keccak256(len32, 32, d);
+    let es = hd_sw(9);
+    i = 0;
+    while i < slots fuel HD_SET_CAP {
+        hd_ka_add(es, d, i);
+        hd_sstore(hd_a_kc, es, z);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// clear_target_selectors(target) under key_scopes base32: each stored
+// selector's recipients deleted, then the selectors set.
+fn hd_clear_target(base32: u64, t20: u64) -> u64 {
+    let t3 = hd_sw(10);
+    hd_ka_add(t3, base32, 3);
+    let ts = hd_kb(37);
+    hd_map2(ts, t20, 20, t3);
+    let r = hd_set_len(ts);
+    if r != 0 {
+        return r - 1;
+    }
+    let n = hd_sn;
+    let ts2 = hd_kb(38);
+    hd_ka_add(ts2, ts, 2);
+    let sel = hd_sw(11);
+    let ss = hd_kb(29);
+    let i = 0;
+    while i < n fuel HD_SET_CAP {
+        hd_set_get(ts, i, 4, sel);
+        hd_map2(ss, sel, 4, ts2);
+        r = hd_set_del(ss, 20);
+        if r != 0 {
+            return r;
+        }
+        i = i + 1;
+    }
+    return hd_set_del(ts, 4);
+}
+
+// Set::insert(el): nothing when present, else its position and a push.
+fn hd_set_ins(len32: u64, el: u64, klen: u64) -> u64 {
+    let p1 = hd_sw(4);
+    hd_ka_add(p1, len32, 1);
+    let ps = hd_sw(6);
     hd_map2(ps, el, klen, p1);
-    hd_ka_store_u64(ps, i + 1);
-    let d = hd_kb(32);
-    keccak256(base32, 32, d);
+    let v = hd_sw(5);
+    hd_sload(hd_a_kc, ps, v);
+    if hd_iszero(v, 32) == 0 {
+        return 0;
+    }
+    let r = hd_set_len(len32);
+    if r == 3 {
+        return 2;
+    }
+    let len = hd_sn;
+    if len == 0xffffffff {
+        return 2;                    // checked_position
+    }
+    if klen <= 16 && len >= 0xffffffff / klen {
+        return 1;                    // Fatal: Vec is at max capacity
+    }
+    hd_ka_store_u64(ps, len + 1);
+    let d = hd_sw(1);
+    keccak256(len32, 32, d);
+    let es = hd_sw(2);
     if klen <= 16 {
         let per = 32 / klen;
-        let ds = hd_kb(33);
-        hd_ka_add(ds, d, i / per);
-        let v = hd_kb(34);
-        hd_sload(hd_a_kc, ds, v);
-        let off = (i % per) * klen;
-        hd_copy(v + 32 - off - klen, el, klen);
-        hd_sstore(hd_a_kc, ds, v);
+        hd_ka_add(es, d, len / per);
+        let w = hd_sw(3);
+        hd_sload(hd_a_kc, es, w);
+        let off = (len % per) * klen;
+        hd_copy(w + 32 - off - klen, el, klen);
+        hd_sstore(hd_a_kc, es, w);
     } else {
-        let ds2 = hd_kb(33);
-        hd_ka_add(ds2, d, i);
-        hd_ka_store_addr(ds2, el);
+        hd_ka_add(es, d, len);
+        hd_ka_store_addr(es, el);
     }
-    hd_ka_store_u64(base32, i + 1);
+    hd_ka_store_u64(len32, len + 1);
+    return 0;
+}
+
+// Set::write(recipients rl): the old values' positions cleared, the new
+// values and positions, the length, then the stale tail cleared.
+fn hd_set_write(len32: u64, rl: u64) -> u64 {
+    let r = hd_set_len(len32);
+    if r != 0 {
+        return r - 1;
+    }
+    let old = hd_sn;
+    let p1 = hd_sw(4);
+    hd_ka_add(p1, len32, 1);
+    let e = hd_sw(5);
+    let ps = hd_sw(6);
+    let z = hd_sw(7);
+    hd_zero(z, 32);
+    let i = 0;
+    while i < old fuel HD_SET_CAP {
+        hd_set_get(len32, i, 20, e);
+        hd_map2(ps, e, 20, p1);
+        hd_sstore(hd_a_kc, ps, z);
+        i = i + 1;
+    }
+    let d = hd_sw(8);
+    keccak256(len32, 32, d);
+    let es = hd_sw(9);
+    let n = pl[rl];
+    i = 0;
+    while i < n fuel 65536 {
+        let el = po[fld(rl, i)];
+        hd_map2(ps, el, 20, p1);
+        hd_ka_store_u64(ps, i + 1);
+        hd_ka_add(es, d, i);
+        hd_ka_store_addr(es, el);
+        i = i + 1;
+    }
+    hd_ka_store_u64(len32, n);
+    i = n;
+    while i < old fuel HD_SET_CAP {
+        hd_ka_add(es, d, i);
+        hd_sstore(hd_a_kc, es, z);
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -2652,6 +3103,28 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
     let expiry = TP_MAX;
     if ef != 0 {
         expiry = pv[ef];
+    }
+    if gas_tempo >= TEMPO_T14 {
+        // with_warm_caller_info: a caller with a commitment carries [0xef]
+        let cw = hd_kb(35);
+        w_from_be(cw, sender, 0, 20);
+        let ci = sx_slot(cw);
+        if tp_reg[ci] && (acct_code_len(ci) != 1 || load8(sx_code[ci]) != 0xef) {
+            return 2;                // InvalidKeyId
+        }
+        let kw = hd_kb(36);
+        w_from_be(kw, kid, 0, 20);
+        let ki = sx_slot(kw);
+        if pv[fld(a, 1)] == 3 {
+            // TIP-1111 delegate grant: not the caller, a native account,
+            // code matching its registration
+            kc_init();
+            if hd_eq(kid, sender, 20) || tp_valid_native_account(kw, gas_tempo) == 0 || kc_code_ok(ki) == 0 {
+                return 2;            // InvalidKeyId
+            }
+        } else if tp_reg[ki] != 0 {
+            return 2;                // retired root: InvalidSignatureType
+        }
     }
     if gas_tempo >= TEMPO_T0 && expiry <= now {
         return 2;                    // ExpiryInPast
@@ -2749,10 +3222,25 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
         hd_map(base, lk, 32, 2);
         let tl = hd_kb(14);
         hd_ka_add(tl, base, 1);
-        let tv = hd_kb(15);
-        hd_sload(hd_a_kc, tl, tv);
-        if hd_iszero(tv, 32) == 0 {
-            return 1;                // stale scope rows
+        // clear_all_target_scopes: each stored target's tree, then targets
+        let r = hd_set_len(tl);
+        if r > 1 {
+            return r - 1;
+        }
+        let nt = hd_sn;
+        let t0 = hd_kb(15);
+        let j0 = 0;
+        while j0 < nt fuel HD_SET_CAP {
+            hd_set_get(tl, j0, 20, t0);
+            r = hd_clear_target(base, t0);
+            if r != 0 {
+                return r;
+            }
+            j0 = j0 + 1;
+        }
+        r = hd_set_del(tl, 20);
+        if r != 0 {
+            return r;
         }
         let calls = hd_ka_optf(a, 5);
         if calls == 0 {
@@ -2763,16 +3251,19 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
             hd_ka_add(tsb, base, 3);
             let j2 = 0;
             while j2 < pl[calls] fuel 65536 {
+                // upsert_target_scope
                 let sc = fld(calls, j2);
                 let tgt = po[fld(sc, 0)];
-                hd_ka_set_put(tl, tgt, 20, j2);
-                // target_scopes[target] = { selectors (Set), selector_scopes }
+                r = hd_set_ins(tl, tgt, 20);
+                if r != 0 {
+                    return r;
+                }
+                r = hd_clear_target(base, tgt);
+                if r != 0 {
+                    return r;
+                }
                 let t = hd_kb(17);
                 hd_map2(t, tgt, 20, tsb);
-                hd_sload(hd_a_kc, t, hd_kb(18));
-                if hd_iszero(hd_kb(18), 32) == 0 {
-                    return 1;
-                }
                 let rules = fld(sc, 1);
                 let ssb = hd_kb(19);
                 hd_ka_add(ssb, t, 2);
@@ -2780,16 +3271,20 @@ fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
                 while k < pl[rules] fuel 65536 {
                     let ru = fld(rules, k);
                     let sel = po[fld(ru, 0)];
-                    hd_ka_set_put(t, sel, 4, k);
+                    r = hd_set_ins(t, sel, 4);
+                    if r != 0 {
+                        return r;
+                    }
                     let rl = fld(ru, 1);
+                    let sv = hd_kb(20);
+                    hd_map2(sv, sel, 4, ssb);
                     if pl[rl] != 0 {
-                        let sv = hd_kb(20);
-                        hd_map2(sv, sel, 4, ssb);
-                        let m = 0;
-                        while m < pl[rl] fuel 65536 {
-                            hd_ka_set_put(sv, po[fld(rl, m)], 20, m);
-                            m = m + 1;
-                        }
+                        r = hd_set_write(sv, rl);
+                    } else if gas_tempo < TEMPO_T4 {
+                        r = hd_set_del(sv, 20);
+                    }
+                    if r != 0 {
+                        return r;
                     }
                     k = k + 1;
                 }

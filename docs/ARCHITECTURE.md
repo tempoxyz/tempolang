@@ -631,9 +631,34 @@ unavailable; the prestate table, which never sees extensions, answers
 unavailable from T14. tl-exec loads each account's registration from it at
 T14+ (`tempo.tl` `tp_cc_load`, behind `RootKeyRetired` and
 `tempo_registered`); an unknown commitment makes the tx unavailable. Writes
-come from the ConfigurableAccount precompile, which the node does not model
-yet. `tests/node/state` and `state_full` check the roots against
-alloy-trie's for leaves with extensions.
+go through tl-exec's journal (`tp_cc_set`, journal kind `J_CC`) and back to
+the node at write-back. They come from the ConfigurableAccount precompile at
+0xAACC (`pc_ca.tl`: deriveAccount, getConfigCommitment, updateConfig,
+upgradeAccount) and from a 0x76 tx signed by an unregistered account's owner
+quorum (as the sender, as a keychain signature's delegate, or on a key
+authorization), which registers it before its calls; a first write also installs
+the one-byte code 0xef, whose instruction runs the account shim
+(isValidSignature, onERC721Received). Owner quorums verify in `sighash.tl`
+(`ca_verify`). A configurable account can be an access key (TIP-1111):
+keychain grants of type ConfigurableAccount (`pc_kc.tl` and the handler's
+key authorizations), keychain signatures whose inner signature is the
+delegate's quorum (the handler and SignatureVerifier verifyKeychain), and a
+primitive grant that its delegate's quorum takes over once the delegate has
+a commitment. `tests/node/ca` checks all of it against vectors worked out
+from the reference, down to whole 0x76 transactions, and `tests/node/devnet`
+against a live devnet with T14 and T15 at genesis (tempo v1.18.3, epoch
+length 20): upgrades, an update, a derived account's registration and
+quorum-signed txs, sponsored quorum-signed txs, keychain txs whose access key
+is a configurable account, calls into the 0xef shim, a validator
+deactivation, a full DKG after a network identity rotation, 0x76 txs
+with authorization lists (`handler.tl` hd_auth_apply) whose entries are
+secp256k1, P256 and WebAuthn signatures, key authorizations signed by an
+owner quorum (a configurable account among the granted keys) and
+addValidator with an ed25519 signature and T14's endpoint checks
+(`pc_vc2.tl` v2_validate), every block
+followed from genesis with its state root and certificate. `tests/node/state` and
+`state_full` check the roots against alloy-trie's for leaves with
+extensions.
 
 Vectors are text lines: `fetch.sh` writes `B/T/F/R` (and with PRE=1 the
 prestate `A/S`), `genesis.sh` the chain and genesis alloc (`C/G/A/S`),

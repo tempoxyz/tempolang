@@ -17,6 +17,9 @@
 const MM_LEAF = 1;
 const MM_EXT = 2;
 const MM_BRANCH = 3;
+// 8 GiB reserved (only touched pages cost memory): mainnet's state outgrew
+// 256 MiB near block 9,897,000, where state_root's compaction stopped
+// freeing enough and mm_alloc ran out (exit 80).
 const MM_POOL = 8589934592;
 
 var mm_pool: u64;

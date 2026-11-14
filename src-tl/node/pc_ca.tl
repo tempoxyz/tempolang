@@ -1,0 +1,925 @@
+// node pc_ca.tl: the ConfigurableAccount precompile 0xAACC00.. (T14+,
+// TIP-1107 / TIP-1108 / TIP-1113 / TIP-1114) as tempoxyz/tempo
+// crates/precompiles/src/configurable_account/{mod,dispatch}.rs has it:
+//   deriveAccount(bytes32,uint8,(address,uint8)[])           view
+//   getConfigCommitment(address)                             view
+//   updateConfig((bytes32,uint64,uint8,(address,uint8)[]),uint8,(address,uint8)[])
+//   upgradeAccount(uint8,(address,uint8)[]) returns (bytes32)
+// The transient transaction context (tx_origin, directly_authorized_account,
+// upgrade_eligibility) is seeded by the handler before execution (ca_seed:
+// configurable_account/mod.rs seed_upgrade_authority, unmetered) and read
+// with one TLOAD (100) per field. A commitment write (storage/evm.rs
+// set_config_commitment, ConfigCommitmentWriteGas::Precompile) charges 5000,
+// then NewAccountCost - 5000 for a first write and NewAccountCost again when
+// the account is still empty; a first write installs the one-byte code
+// [0xef] (code hash 0x309b88..). Both the code and the commitment go
+// through the journal (state.tl J_CODE, tempo.tl tp_cc_set), so a revert of
+// the call or the transaction undoes them.
+
+const CA_E_INVALID_ACCOUNT = 0x6d187b28;     // InvalidAccount()
+const CA_E_INVALID_CONFIG = 0x35be3ac8;      // InvalidConfig()
+const CA_E_THRESHOLD = 0xaabd5a09;           // InvalidThreshold()
+const CA_E_OWNER = 0xfeb0f564;               // InvalidConfigurableAccountOwner()
+const CA_E_WEIGHT = 0x585b9263;              // InvalidWeight()
+const CA_E_TOO_MANY = 0x5e1459cc;            // TooManyOwners()
+const CA_E_DUPLICATE = 0xbc7bc454;           // DuplicateOwner()
+const CA_E_ORDER = 0xf523ff65;               // InvalidOwnerOrder()
+const CA_E_UNAUTHORIZED = 0xe90dc344;        // UnauthorizedConfigurableAccountCaller()
+const CA_E_PRIMITIVE_ROOT = 0x3bcb7111;      // PrimitiveRootRequired()
+const CA_E_DIRECT = 0xfa376374;              // UpgradeMustBeDirectCall()
+const CA_E_ALREADY = 0xf699bd5c;             // AccountAlreadyConfigurable()
+const CA_E_HAS_CODE = 0xc58bc5b5;            // AccountHasCode()
+
+const CA_MAX_OWNERS = 48;                    // MAX_CONFIGURABLE_ACCOUNT_OWNERS
+const CA_MAX_APPROVALS = 8;                  // MAX_CONFIGURABLE_ACCOUNT_SIGNATURES
+const CA_UPDATE_GAS = 5000;                  // CONFIG_COMMITMENT_UPDATE_GAS
+
+// Transient fields (keys of 0xAACC's transient storage).
+const CA_T_ORIGIN = 0;
+const CA_T_DIRECT = 1;
+const CA_T_ELIG = 2;
+// UpgradeEligibility
+const CA_ELIG_AUTHLIST = 0;
+const CA_ELIG_NOT_ROOT = 1;
+const CA_ELIG_ROOT = 2;
+
+var ca_inited: u64;
+var ca_a: u64;           // 0xaacc00.. (32 allocated)
+var ca_b: u64;           // preimage buffer (1200)
+var ca_h: u64;           // 32-byte hash scratch
+var ca_x: u64;           // scratch words ca_x + 32k, k < 8
+var ca_ev: u64;          // event data (4096)
+var ca_code: u64;        // the one-byte account code [0xef]
+var ca_t_upd: u64;       // ConfigurableAccountConfigUpdated topic
+var ca_t_upg: u64;       // AccountUpgraded topic
+var ca_n: u64;           // owner count of the last ca_arr
+var ca_slot: u64;        // account slot of the last ca_acct
+var ca_dom_acct: [u8; 34] = "tempo:configurable-account:account";
+var ca_dom_cfg: [u8; 33] = "tempo:configurable-account:config";
+var ca_dom_upg: [u8; 34] = "tempo:configurable-account:upgrade";
+var ca_top8: [u64; 8];
+
+fn ca_init() -> u64 {
+    if ca_inited == 1 {
+        return 0;
+    }
+    ca_inited = 1;
+    np_init();
+    ca_a = np_c20(0xaacc0000);
+    ca_b = arena_alloc(1280);
+    ca_h = arena_alloc(32);
+    ca_x = arena_alloc(32 * 8);
+    ca_ev = arena_alloc(4096);
+    ca_sarr = arena_alloc(32 + 64 * CA_MAX_OWNERS);
+    ca_rh = arena_alloc(32);
+    ca_code = arena_alloc(32);
+    store8(ca_code, 0xef);
+    ca_t_upd = np_c32(0x30a5bc758053b4e2, 0xcab86cf2eb8332ad, 0x2abe9f2a115bf06d, 0xd8144b7ef20c70f8);
+    ca_t_upg = np_c32(0xed7c30ef4cf895f1, 0x6a2829f39ee208ac, 0xe82cce15126bdf07, 0x160e27c5bc434007);
+    return 0;
+}
+
+fn ca_w(k: u64) -> u64 {
+    return ca_x + 32 * k;
+}
+
+// keccak_gas(len): 30 + 6 per word.
+fn ca_kgas(len: u64) -> u64 {
+    return 30 + 6 * ((len + 31) / 32);
+}
+
+// ---- transient context ------------------------------------------------------
+
+fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
+    let aw = ca_w(0);
+    w_from_be(aw, ca_a, 0, 20);
+    let ai = sx_slot(aw);
+    let kw = ca_w(1);
+    w_set64(kw, key);
+    let vw = ca_w(2);
+    if v20 != 0 {
+        w_from_be(vw, v20, 0, 20);
+    } else {
+        w_set64(vw, small);
+    }
+    sx_t_write(sx_sfind(1, ai, kw, 1) - 1, vw);
+    return 0;
+}
+
+// ConfigurableAccount::set_authority (unmetered): origin20, direct20 (the
+// outer configurable signature's account, or 0 for none) and the
+// UpgradeEligibility of the transaction. Only from T14.
+fn ca_seed(origin20: u64, direct20: u64, elig: u64) -> u64 {
+    if gas_tempo < TEMPO_T14 {
+        return 0;
+    }
+    ca_init();
+    ca_tset(CA_T_ORIGIN, origin20, 0);
+    if direct20 != 0 {
+        ca_tset(CA_T_DIRECT, direct20, 0);
+    } else {
+        ca_tset(CA_T_DIRECT, 0, 0);
+    }
+    ca_tset(CA_T_ELIG, 0, elig);
+    return 0;
+}
+
+// t_read of a transient field into out32 (TLOAD: 100).
+fn ca_tread(key: u64, out32: u64) -> u64 {
+    let k = ca_w(3);
+    hd_zero(k, 32);
+    store8(k + 31, key);
+    return np_tload(ca_a, k, out32);
+}
+
+// ---- ABI ---------------------------------------------------------------------
+
+// (address,uint8)[] at offset word w of head base, inside [.., end): the
+// pointer to its length word with ca_n set, or 0 when malformed (out of
+// bounds, or an element whose address or uint8 word is not canonical).
+fn ca_arr(base: u64, end: u64, w: u64) -> u64 {
+    let a = kc_arr(base, end, w, 2);
+    if a == 0 {
+        return 0;
+    }
+    let n = kc_len;
+    let i = 0;
+    while i < n fuel 1048576 {
+        let e = a + 32 + 64 * i;
+        if hd_iszero(e, 12) == 0 || hd_iszero(e + 32, 31) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    ca_n = n;
+    return a;
+}
+
+fn ca_owner(arr: u64, i: u64) -> u64 {
+    return arr + 32 + 64 * i + 12;
+}
+
+fn ca_weight(arr: u64, i: u64) -> u64 {
+    return load8(arr + 32 + 64 * i + 63);
+}
+
+// ConfigurableAccountConfig::validate_inner over n owners at arr: 0, or the
+// precompile error selector its ConfigurableAccountConfigError maps to
+// (error.rs). acct20 = 0 for validate(), else validate_for_account (the
+// self-ownership check applies to version 0 only).
+fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 {
+    if n == 0 {
+        return CA_E_OWNER;                   // EmptyOwners
+    }
+    if n > CA_MAX_OWNERS {
+        return CA_E_TOO_MANY;
+    }
+    if threshold == 0 {
+        return CA_E_THRESHOLD;               // ZeroThreshold
+    }
+    let i = 0;
+    while i < n fuel 64 {
+        let o = ca_owner(arr, i);
+        if hd_iszero(o, 20) {
+            return CA_E_OWNER;               // ZeroOwner
+        }
+        if version == 0 && acct20 != 0 && hd_eq(o, acct20, 20) {
+            return CA_E_OWNER;               // AccountIsOwner
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n fuel 64 {
+        if ca_weight(arr, i) == 0 {
+            return CA_E_WEIGHT;              // ZeroWeight
+        }
+        i = i + 1;
+    }
+    let sorted = 1;
+    i = 1;
+    while i < n fuel 64 {
+        if mem_cmp(ca_owner(arr, i - 1), ca_owner(arr, i), 20) != 0 {
+            sorted = 0;
+        }
+        i = i + 1;
+    }
+    if sorted == 0 {
+        i = 1;
+        while i < n fuel 64 {
+            let j = 0;
+            while j < i fuel 64 {
+                if hd_eq(ca_owner(arr, j), ca_owner(arr, i), 20) {
+                    return CA_E_DUPLICATE;
+                }
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        return CA_E_ORDER;
+    }
+    let total = 0;
+    i = 0;
+    while i < 8 fuel 8 {
+        ca_top8[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < n fuel 64 {
+        let w = ca_weight(arr, i);
+        total = total + w;
+        if w > ca_top8[0] {
+            ca_top8[0] = w;
+            let j = 0;
+            while j < 7 && ca_top8[j] > ca_top8[j + 1] fuel 8 {
+                let t = ca_top8[j];
+                ca_top8[j] = ca_top8[j + 1];
+                ca_top8[j + 1] = t;
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if total > 255 {
+        return CA_E_WEIGHT;                  // TotalWeightExceedsMax
+    }
+    let reach = 0;
+    i = 0;
+    while i < 8 fuel 8 {
+        reach = reach + ca_top8[i];
+        i = i + 1;
+    }
+    if threshold > reach {
+        return CA_E_THRESHOLD;               // ThresholdExceedsWeight
+    }
+    return 0;
+}
+
+// Appends threshold, count and the owner set at p; returns the end.
+fn ca_put_set(p: u64, arr: u64, n: u64, threshold: u64) -> u64 {
+    store8(p, threshold);
+    store8(p + 1, n);
+    let q = p + 2;
+    let i = 0;
+    while i < n fuel 64 {
+        hd_copy(q, ca_owner(arr, i), 20);
+        store8(q + 20, ca_weight(arr, i));
+        q = q + 21;
+        i = i + 1;
+    }
+    return q;
+}
+
+// commitment_preimage (n <= 48) into ca_b; returns its length.
+fn ca_cfg_pre(salt32: u64, version: u64, threshold: u64, arr: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < 33 fuel 33 {
+        store8(ca_b + i, ca_dom_cfg[i]);
+        i = i + 1;
+    }
+    hd_copy(ca_b + 33, salt32, 32);
+    hd_put64be(ca_b + 65, version);
+    let e = ca_put_set(ca_b + 73, arr, n, threshold);
+    return e - ca_b;
+}
+
+// account_preimage (n <= 48) into ca_b; returns its length.
+fn ca_acct_pre(salt32: u64, threshold: u64, arr: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < 34 fuel 34 {
+        store8(ca_b + i, ca_dom_acct[i]);
+        i = i + 1;
+    }
+    hd_copy(ca_b + 34, salt32, 32);
+    let e = ca_put_set(ca_b + 66, arr, n, threshold);
+    return e - ca_b;
+}
+
+// storage.keccak256 of the commitment preimage into out32 (metered).
+fn ca_commit_hash(salt32: u64, version: u64, threshold: u64, arr: u64, n: u64, out32: u64) -> u64 {
+    let len = ca_cfg_pre(salt32, version, threshold, arr, n);
+    let r = np_use(ca_kgas(len));
+    if r != NP_OK {
+        return r;
+    }
+    keccak256(ca_b, len, out32);
+    return NP_OK;
+}
+
+// ---- account state -------------------------------------------------------------
+
+// with_loaded_account(a20) (warm read 100, cold 2500 more): sets ca_slot.
+fn ca_acct(a20: u64) -> u64 {
+    let r = np_acct_code(a20);
+    if r != NP_OK {
+        return r;
+    }
+    let aw = ca_w(4);
+    w_from_be(aw, a20, 0, 20);
+    ca_slot = sx_slot(aw);
+    return NP_OK;
+}
+
+// 1 when slot i's code is exactly [0xef].
+fn ca_marker(i: u64) -> u64 {
+    return acct_code_len(i) == 1 && load8(acct_code(i)) == 0xef;
+}
+
+// AccountInfo::is_empty: nonce 0, balance 0, no code.
+fn ca_empty(i: u64) -> u64 {
+    return sx_nonce[i] == 0 && w_is_zero(acct_balance(i)) && acct_code_len(i) == 0;
+}
+
+// set_config_commitment(a20, h32, Precompile) on the loaded slot i.
+fn ca_write(i: u64, h32: u64) -> u64 {
+    let r = np_use(CA_UPDATE_GAS);
+    if r != NP_OK {
+        return r;
+    }
+    let prev = tp_cc_ptr(i);
+    let first = hd_iszero(prev, 32);
+    let creates = ca_empty(i);
+    if first {
+        r = np_use(gp(GP_NEW_ACCOUNT) - CA_UPDATE_GAS);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    if creates {
+        r = np_use(gp(GP_NEW_ACCOUNT));
+        if r != NP_OK {
+            return r;
+        }
+    }
+    if first {
+        sx_set_code(i, ca_code, 1);
+    }
+    sx_make_live(i);
+    tp_cc_set(i, h32);
+    return NP_OK;
+}
+
+// Event data tail: the owner array at data offset off (length then owners).
+fn ca_put_owners(d: u64, arr: u64, n: u64) -> u64 {
+    np_u64_32(d, n);
+    hd_copy(d + 32, arr + 32, 64 * n);
+    return 32 + 64 * n;
+}
+
+// ---- calls ---------------------------------------------------------------------
+
+fn ca_derive(inp: u64, n: u64) -> u64 {
+    let end = inp + n;
+    if np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
+        return np_rev_empty();
+    }
+    let arr = ca_arr(inp + 4, end, np_arg(inp, 2));
+    if arr == 0 {
+        return np_rev_empty();
+    }
+    let cnt = ca_n;
+    let thr = load8(np_arg(inp, 1) + 31);
+    let salt = np_arg(inp, 0);
+    let e = ca_check(arr, cnt, thr, 0, 0);
+    if e != 0 {
+        return np_rev(e);
+    }
+    let len = ca_acct_pre(salt, thr, arr, cnt);
+    let r = np_use(ca_kgas(len));
+    if r != NP_OK {
+        return r;
+    }
+    keccak256(ca_b, len, ca_h);
+    let acct = ca_h + 12;
+    if hd_iszero(acct, 20) {
+        return np_rev(CA_E_INVALID_ACCOUNT);    // DerivedAccountZero
+    }
+    let i = 0;
+    while i < cnt fuel 64 {
+        if hd_eq(ca_owner(arr, i), acct, 20) {
+            return np_rev(CA_E_OWNER);           // AccountIsOwner
+        }
+        i = i + 1;
+    }
+    let aw = ca_w(5);
+    w_from_be(aw, acct, 0, 20);
+    if tp_valid_native_account(aw, gas_tempo) == 0 {
+        return np_rev(CA_E_INVALID_ACCOUNT);
+    }
+    return np_ret_addr(acct);
+}
+
+fn ca_get(inp: u64, n: u64) -> u64 {
+    if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        return np_rev_empty();
+    }
+    let r = ca_acct(np_arg_addr(inp, 0));
+    if r != NP_OK {
+        return r;
+    }
+    return np_ret32(tp_cc_ptr(ca_slot));
+}
+
+fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
+    let end = inp + n;
+    let base = inp + 4;
+    if np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
+        return np_rev_empty();
+    }
+    // current: (bytes32 salt, uint64 version, uint8 threshold, owners[]) at an offset
+    let off = kc_u64w(np_arg(inp, 0));
+    if off > end - base || end - base - off < 128 {
+        return np_rev_empty();
+    }
+    let t = base + off;
+    if hd_iszero(t + 32, 24) == 0 || hd_iszero(t + 64, 31) == 0 {
+        return np_rev_empty();
+    }
+    let carr = ca_arr(t, end, t + 96);
+    if carr == 0 {
+        return np_rev_empty();
+    }
+    let ccnt = ca_n;
+    let narr = ca_arr(base, end, np_arg(inp, 2));
+    if narr == 0 {
+        return np_rev_empty();
+    }
+    let ncnt = ca_n;
+    let r = np_mut();
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(caller20, 20) {
+        return np_rev(CA_E_UNAUTHORIZED);
+    }
+    let d = ca_w(6);
+    r = ca_tread(CA_T_DIRECT, d);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(d, 12) == 0 || hd_eq(d + 12, caller20, 20) == 0 {
+        return np_rev(CA_E_UNAUTHORIZED);
+    }
+    r = ca_acct(caller20);
+    if r != NP_OK {
+        return r;
+    }
+    let si = ca_slot;
+    let salt = t;
+    let version = np_be(t + 56, 8);
+    let cthr = load8(t + 95);
+    if ccnt > CA_MAX_OWNERS {
+        return np_rev(CA_E_INVALID_CONFIG);      // commitment_preimage: TooManyOwners
+    }
+    let h = ca_w(7);
+    r = ca_commit_hash(salt, version, cthr, carr, ccnt, h);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_eq(h, tp_cc_ptr(si), 32) == 0 {
+        return np_rev(CA_E_INVALID_CONFIG);
+    }
+    if version == 0xffffffffffffffff {
+        return np_rev(CA_E_INVALID_CONFIG);
+    }
+    let nthr = load8(np_arg(inp, 1) + 31);
+    let e = ca_check(narr, ncnt, nthr, version + 1, caller20);
+    if e != 0 {
+        return np_rev(e);
+    }
+    r = ca_commit_hash(salt, version + 1, nthr, narr, ncnt, h);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(h, 32) {
+        return np_rev(CA_E_INVALID_CONFIG);
+    }
+    r = ca_write(si, h);
+    if r != NP_OK {
+        return r;
+    }
+    // ConfigurableAccountConfigUpdated(account indexed, salt, version, threshold, owners)
+    let tp = np_pb(0);
+    hd_copy(tp, ca_t_upd, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, caller20, 20);
+    let dd = ca_ev;
+    hd_copy(dd, salt, 32);
+    np_u64_32(dd + 32, version + 1);
+    np_u64_32(dd + 64, nthr);
+    np_u64_32(dd + 96, 128);
+    let dl = 128 + ca_put_owners(dd + 128, narr, ncnt);
+    r = np_emit(ca_a, 2, tp, dd, dl);
+    np_out_len = 0;
+    return r;
+}
+
+fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
+    let end = inp + n;
+    let base = inp + 4;
+    if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 31) == 0 {
+        return np_rev_empty();
+    }
+    let arr = ca_arr(base, end, np_arg(inp, 1));
+    if arr == 0 {
+        return np_rev_empty();
+    }
+    let cnt = ca_n;
+    let thr = load8(np_arg(inp, 0) + 31);
+    let r = np_mut();
+    if r != NP_OK {
+        return r;
+    }
+    let v = ca_w(6);
+    r = ca_tread(CA_T_ORIGIN, v);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(v, 12) == 0 || hd_eq(v + 12, caller20, 20) == 0 {
+        return np_rev(CA_E_DIRECT);
+    }
+    r = ca_tread(CA_T_ELIG, v);
+    if r != NP_OK {
+        return r;
+    }
+    let el = load8(v + 31);
+    if el == CA_ELIG_AUTHLIST {
+        return np_rev(CA_E_DIRECT);
+    }
+    if el == CA_ELIG_NOT_ROOT {
+        return np_rev(CA_E_PRIMITIVE_ROOT);
+    }
+    r = ca_acct(caller20);
+    if r != NP_OK {
+        return r;
+    }
+    let si = ca_slot;
+    if tp_cmiss[si] == 1 {
+        return np_uns(160);                     // code hash without its code
+    }
+    let cc = tp_cc_ptr(si);
+    let reg = hd_iszero(cc, 32) == 0;
+    if acct_code_len(si) != 0 && (reg == 0 || ca_marker(si) == 0) {
+        return np_rev(CA_E_HAS_CODE);
+    }
+    if reg {
+        return np_rev(CA_E_ALREADY);
+    }
+    // salt = keccak256(UPGRADE_DOMAIN || sender), metered
+    let i = 0;
+    while i < 34 fuel 34 {
+        store8(ca_b + i, ca_dom_upg[i]);
+        i = i + 1;
+    }
+    hd_copy(ca_b + 34, caller20, 20);
+    r = np_use(ca_kgas(54));
+    if r != NP_OK {
+        return r;
+    }
+    let salt = ca_w(5);
+    keccak256(ca_b, 54, salt);
+    if ca_check(arr, cnt, thr, 1, caller20) != 0 {
+        return np_rev(CA_E_INVALID_CONFIG);
+    }
+    let h = ca_w(7);
+    r = ca_commit_hash(salt, 1, thr, arr, cnt, h);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(h, 32) {
+        return np_rev(CA_E_INVALID_CONFIG);
+    }
+    r = ca_write(si, h);
+    if r != NP_OK {
+        return r;
+    }
+    // AccountUpgraded(account indexed, commitment indexed, salt, threshold, owners)
+    let tp = np_pb(0);
+    hd_copy(tp, ca_t_upg, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, caller20, 20);
+    hd_copy(tp + 64, h, 32);
+    let dd = ca_ev;
+    hd_copy(dd, salt, 32);
+    np_u64_32(dd + 32, thr);
+    np_u64_32(dd + 64, 96);
+    let dl = 96 + ca_put_owners(dd + 96, arr, cnt);
+    r = np_emit(ca_a, 3, tp, dd, dl);
+    if r != NP_OK {
+        return r;
+    }
+    return np_ret32(h);
+}
+
+fn np_ca(caller20: u64, inp: u64, n: u64) -> u64 {
+    ca_init();
+    let r = np_use(np_input_cost(n));
+    if r != NP_OK {
+        return r;
+    }
+    if n < 4 {
+        return np_nosel();
+    }
+    let sel = np_be(inp, 4);
+    if sel == 0xce8e071c {
+        return ca_derive(inp, n);
+    }
+    if sel == 0x5bd93359 {
+        return ca_get(inp, n);
+    }
+    if sel == 0x64203645 {
+        return ca_update(caller20, inp, n);
+    }
+    if sel == 0x5f5fdc31 {
+        return ca_upgrade(caller20, inp, n);
+    }
+    return np_unknown(sel);
+}
+
+// ---- configurable-account signatures (crates/evm/src/handler/configurable_account) ----
+
+var ca_sarr: u64;        // owner array (ABI layout) of the last ca_sig_load
+var ca_sn: u64;
+var ca_sthr: u64;
+var ca_sver: u64;
+var ca_ssalt: u64;
+var ca_sacct: u64;
+
+// The decoded S_CA_SIG slot c: its config's owners into ca_sarr (the
+// layout ca_arr reads from calldata), ca_s* set.
+fn ca_sig_load(c: u64) -> u64 {
+    ca_init();
+    let cfg = fld(c, 1);
+    let owners = fld(cfg, 3);
+    let n = pl[owners];
+    ca_sacct = po[fld(c, 0)];
+    ca_ssalt = po[fld(cfg, 0)];
+    ca_sver = pv[fld(cfg, 1)];
+    ca_sthr = pv[fld(cfg, 2)];
+    ca_sn = n;
+    np_u64_32(ca_sarr, n);
+    let k = 0;
+    while k < n && k < CA_MAX_OWNERS fuel 64 {
+        let o = pv[owners] + k;
+        let e = ca_sarr + 32 + 64 * k;
+        hd_zero(e, 12);
+        hd_copy(e + 12, po[fld(o, 0)], 20);
+        np_u64_32(e + 32, pv[fld(o, 1)]);
+        k = k + 1;
+    }
+    return ca_sarr;
+}
+
+// Calldata gas of n bytes at p (tokens_in_calldata * STANDARD_TOKEN_COST).
+fn ca_tokens_gas(p: u64, n: u64) -> u64 {
+    let g = 0;
+    let i = 0;
+    while i < n fuel 16777216 {
+        if load8(p + i) == 0 {
+            g = g + 4;
+        } else {
+            g = g + 16;
+        }
+        i = i + 1;
+    }
+    return g;
+}
+
+// ConfigurableAccountSignature::verification_gas: each approval (secp256k1
+// 3000, P256 8000, WebAuthn 8000 + its webauthn_data's calldata gas), the
+// calldata gas of rlp(account) || rlp(config), and the hashes of the
+// commitment and the approval digest preimages.
+fn ca_sig_vgas(c: u64) -> u64 {
+    ca_sig_load(c);
+    let sigs = fld(c, 2);
+    let g = 0;
+    let k = 0;
+    while k < pl[sigs] fuel 8 {
+        let s = pv[sigs] + k;
+        let a = po[s];
+        let n = pl[s];
+        if n == 65 {
+            g = g + 3000;
+        } else if load8(a) == SG_P256 {
+            g = g + 8000;
+        } else {
+            g = g + 8000 + ca_tokens_gas(a + 1, n - 129);
+        }
+        k = k + 1;
+    }
+    enc_init();
+    enc_field(fld(c, 0));
+    enc_field(fld(c, 1));
+    g = g + ca_tokens_gas(wb, wp);
+    g = g + ca_kgas(75 + 21 * ca_sn) + ca_kgas(96);
+    return g;
+}
+
+// validate_configurable_roles for the outer role of a 0x76 tx signed by
+// the configurable signature c for its sender (slot si, the role account):
+// valid native account, code matching the registration, the witness
+// against the stored commitment or, unregistered, the initial derivation.
+// Returns the extra intrinsic gas (unregistered: derivation, the
+// commitment write priced as account creation and the registration event,
+// and account creation when the sender is empty and no other charge pays
+// for it: creation_paid), or TP_MAX when the tx is invalid. Sets ca_reg
+// when register_commitments will register it.
+var ca_reg: u64;
+var ca_rh: u64;          // 32: the witness's commitment
+
+fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> u64 {
+    ca_reg = 0;
+    let arr = ca_sig_load(c);
+    if tp_valid_native_account(acct_addr(si), gas_tempo) == 0 {
+        return TP_MAX;                         // InvalidAccount
+    }
+    let cc = tp_cc_ptr(si);
+    let reg = hd_iszero(cc, 32) == 0;
+    if acct_code_len(si) != 0 && (reg == 0 || ca_marker(si) == 0) {
+        return TP_MAX;                         // InvalidAccount: code
+    }
+    if reg == 1 && ca_marker(si) == 0 {
+        return TP_MAX;
+    }
+    if ca_commit_ok(arr, cc) == 0 {
+        return TP_MAX;                         // CommitmentMismatch / UnregisteredVersion / InitialAccountMismatch
+    }
+    if reg == 1 {
+        return 0;
+    }
+    ca_reg = 1;
+    let g = ca_kgas(34 + 32 + 2 + 21 * ca_sn);
+    g = g + gp(GP_NEW_ACCOUNT) + 375 + 375 * 2 + 8 * (160 + 64 * ca_sn);
+    if ca_empty(si) && creation_paid == 0 {
+        g = g + gp(GP_NEW_ACCOUNT);
+    }
+    return g;
+}
+
+// ConfigurableAccount::register for the configurable signature c's account
+// (slot si) at its initial config: the commitment ca_role_gas hashed and
+// the [0xef] code (both journaled), and ConfigurableAccountConfigUpdated
+// with version zero. Unmetered: the tx paid for it in intrinsic gas.
+fn ca_register(c: u64, si: u64) -> u64 {
+    let arr = ca_sig_load(c);
+    sx_set_code(si, ca_code, 1);
+    sx_make_live(si);
+    tp_cc_set(si, ca_rh);
+    let tp = np_pb(0);
+    hd_copy(tp, ca_t_upd, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, ca_sacct, 20);
+    let dd = ca_ev;
+    hd_copy(dd, ca_ssalt, 32);
+    np_u64_32(dd + 32, 0);
+    np_u64_32(dd + 64, ca_sthr);
+    np_u64_32(dd + 96, 128);
+    let dl = 128 + ca_put_owners(dd + 128, arr, ca_sn);
+    hd_lg_add(ca_a, 2, tp, dd, dl);
+    return 0;
+}
+
+
+// ---- SignatureVerifier::verify_configurable_signature and the account shim ----
+
+// validate_account_commitment of the signature ca_sig_load loaded against
+// the stored commitment cc (32 bytes): 1 when the witness is the stored
+// config or, unregistered, the version-zero config deriving the named
+// account. Leaves the witness's commitment in ca_rh.
+fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
+    let len = ca_cfg_pre(ca_ssalt, ca_sver, ca_sthr, arr, ca_sn);
+    keccak256(ca_b, len, ca_rh);
+    if hd_iszero(ca_rh, 32) {
+        return 0;
+    }
+    if hd_iszero(cc, 32) == 0 {
+        return hd_eq(cc, ca_rh, 32);
+    }
+    if ca_sver != 0 {
+        return 0;
+    }
+    len = ca_acct_pre(ca_ssalt, ca_sthr, arr, ca_sn);
+    keccak256(ca_b, len, ca_h);
+    return hd_eq(ca_h + 12, ca_sacct, 20);
+}
+
+// valid_account_code(code_hash, commitment) of slot i.
+fn ca_code_ok(i: u64) -> u64 {
+    if hd_iszero(tp_cc_ptr(i), 32) {
+        return acct_code_len(i) == 0;
+    }
+    return ca_marker(i);
+}
+
+// SignatureVerifier::verify_configurable_account(account, hash, bytes) for
+// the signature bytes [sig, sig + len): a TempoSignature that is a bare
+// configurable account signature (else InvalidFormat()), the account's info
+// (100, 2500 more cold), the witness's verification gas (plus the initial
+// derivation's when unregistered), then np_flag = 0 when the witness does
+// not name this registered (or derivable) account, else its owner quorum
+// over hash32 (InvalidSignature() when it fails) and np_flag = 1.
+fn np_ca_vsig(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
+    ca_init();
+    if sig_parse(sig, len, SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
+        return np_rev(0x257aa23b);              // InvalidFormat()
+    }
+    return np_ca_vsig_c(acct20, hash32, sg_ca);
+}
+
+// verify_configurable_signature(acct20, hash32, c) for the decoded
+// S_CA_SIG slot c (np_ca_vsig past the format check); on np_flag = 1 the
+// account's commitment is at tp_cc_ptr(ca_slot).
+fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
+    let r = ca_acct(acct20);
+    if r != NP_OK {
+        return r;
+    }
+    let si = ca_slot;
+    let g = ca_sig_vgas(c);
+    let arr = ca_sig_load(c);
+    if hd_iszero(tp_cc_ptr(si), 32) {
+        g = g + ca_kgas(34 + 32 + 2 + 21 * ca_sn);
+    }
+    r = np_use(g);
+    if r != NP_OK {
+        return r;
+    }
+    np_flag = 0;
+    let aw = ca_w(4);
+    w_from_be(aw, acct20, 0, 20);
+    if hd_eq(ca_sacct, acct20, 20) == 0 || tp_valid_native_account(aw, gas_tempo) == 0 || ca_code_ok(si) == 0 || ca_commit_ok(arr, tp_cc_ptr(si)) == 0 {
+        return NP_OK;
+    }
+    let e = ca_verify(c, hash32);
+    if e == 1 {
+        return np_uns(161);                     // a crypto hook is unavailable
+    }
+    if e != 0 {
+        return np_rev(0x8baa579f);              // InvalidSignature()
+    }
+    np_flag = 1;
+    return NP_OK;
+}
+
+// The protocol-installed account code [0xef] (configurable_account/shim.rs
+// call, run by the 0xef instruction in account20's frame): the input's
+// cost, then isValidSignature(bytes32,bytes) (ERC-1271: one more word of
+// input cost, then the configurable signature check; the magic value or
+// 0xffffffff) or onERC721Received(address,address,uint256,bytes) (its own
+// selector); empty input returns nothing; anything else, or input the
+// lenient decoder rejects, reverts with no data.
+fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
+    ca_init();
+    let r = np_use(np_input_cost(n));
+    if r != NP_OK {
+        return r;
+    }
+    np_out_len = 0;
+    if n == 0 {
+        return NP_OK;
+    }
+    if n < 4 {
+        return np_rev_empty();
+    }
+    let sel = np_be(inp, 4);
+    if sel == 0x1626ba7e {
+        if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
+            return np_rev_empty();
+        }
+        r = np_use(np_input_cost(32));
+        if r != NP_OK {
+            return r;
+        }
+        r = np_ca_vsig(account20, np_arg(inp, 0), np_dp, np_dn);
+        if r != NP_OK {
+            return r;
+        }
+        hd_zero(np_out, 32);
+        if np_flag == 1 {
+            store8(np_out, 0x16);
+            store8(np_out + 1, 0x26);
+            store8(np_out + 2, 0xba);
+            store8(np_out + 3, 0x7e);
+        } else {
+            store8(np_out, 0xff);
+            store8(np_out + 1, 0xff);
+            store8(np_out + 2, 0xff);
+            store8(np_out + 3, 0xff);
+        }
+        np_out_len = 32;
+        return NP_OK;
+    }
+    if sel == 0x150b7a02 {
+        if np_need(n, 4) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_bytes(inp, n, 3) == 0 {
+            return np_rev_empty();
+        }
+        hd_zero(np_out, 32);
+        store8(np_out, 0x15);
+        store8(np_out + 1, 0x0b);
+        store8(np_out + 2, 0x7a);
+        store8(np_out + 3, 0x02);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    return np_rev_empty();
+}
+

@@ -1104,9 +1104,15 @@ fn np_arg_bytes(inp: u64, n: u64, i: u64) -> u64 {
     return 1;
 }
 
-// PrimitiveSignature::from_bytes + recover_signer over hash32 into out20:
-// secp256k1 (65 bytes, v 0/1/27/28/>=35) for 3000 gas, P256 (0x01 || r s x
-// y pre_hash) for 8000; WebAuthn not modelled.
+// PrimitiveSignature::from_bytes + recover_signer over hash32 into out20
+// (signature_verifier/mod.rs recover_primitive): secp256k1 (65 bytes, v
+// 0/1/27/28/>=35) for 3000 gas, P256 (0x01 || r s x y pre_hash) for 8000,
+// WebAuthn (0x02 || webauthn_data r s x y, 128..=2048 bytes after the type)
+// for 8000 (base_verification_gas: no calldata cost for webauthn_data).
+// A malformed signature reverts InvalidFormat() before any gas; a failed
+// verification InvalidSignature() after it. np_sv_type: the parsed type.
+var np_sv_type: u64;
+
 fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
     if len == 65 {
         let v = load8(sig + 64);
@@ -1121,6 +1127,7 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
         if par > 1 {
             return np_rev(0x257aa23b);         // InvalidFormat()
         }
+        np_sv_type = 0;
         let r = np_use(3000);
         if r != NP_OK {
             return r;
@@ -1133,10 +1140,12 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
     if len < 2 {
         return np_rev(0x257aa23b);
     }
-    if load8(sig) == 1 {
+    let t = load8(sig);
+    if t == 1 {
         if len != 130 {
             return np_rev(0x257aa23b);
         }
+        np_sv_type = 1;
         let r2 = np_use(8000);
         if r2 != NP_OK {
             return r2;
@@ -1155,14 +1164,169 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
         if e != 0 {
             return np_rev(0x8baa579f);
         }
-        let b = np_pb(27);
-        hd_copy(b, sig + 65, 64);
-        let hh = np_pb(29);
-        keccak256(b, 64, hh);
-        hd_copy(out20, hh + 12, 20);
+        return np_p256_addr(sig + 65, out20);
+    }
+    if t == 2 {
+        let m = len - 1;
+        if m < 128 || m > 2048 {
+            return np_rev(0x257aa23b);
+        }
+        np_sv_type = 2;
+        let r3 = np_use(8000);
+        if r3 != NP_OK {
+            return r3;
+        }
+        let q = sig + 1 + m - 128;
+        let e2 = webauthn_verify(sig + 1, m - 128, hash32, q, q + 32, q + 64, q + 96);
+        if e2 == 1 {
+            return np_uns(63);                  // P256 unavailable in this build
+        }
+        if e2 != 0 {
+            return np_rev(0x8baa579f);
+        }
+        return np_p256_addr(q + 64, out20);
+    }
+    return np_rev(0x257aa23b);                  // unknown type identifier
+}
+
+// derive_p256_address: keccak(x || y)[12..] of the 64 bytes at xy.
+fn np_p256_addr(xy: u64, out20: u64) -> u64 {
+    let b = np_pb(27);
+    hd_copy(b, xy, 64);
+    let hh = np_pb(29);
+    keccak256(b, 64, hh);
+    hd_copy(out20, hh + 12, 20);
+    return NP_OK;
+}
+
+// verify_keychain / verify_keychain_admin (T6+) into np_flag for the
+// TempoSignature at [sig, sig + len): only a V2 keychain signature
+// (0x04 || user_address || primitive inner) passes recover_keychain_key,
+// every other well- or malformed shape reverts InvalidFormat() before any
+// gas. The inner signature recovers the key id over
+// keccak(0x04 || hash || user_address) (KeychainSignature::signing_hash);
+// false when user_address is not account or (T14) the key id is a retired
+// root; admin: true for the root key itself; else the key must be active
+// (load_active_key: not revoked, nonzero expiry, now < expiry), from T14 of
+// the inner signature's type, and for admin stored as admin (never from
+// T14). verifyKeychain with a ConfigurableAccount delegate (T14):
+// np_sv_delegate.
+var np_sv_b: u64;
+
+fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u64 {
+    if np_sv_b == 0 {
+        np_sv_b = arena_alloc(192);
+    }
+    kc_init();
+    np_flag = 0;
+    if len == 65 || len < 2 || load8(sig) != 4 || len - 1 < 20 {
+        return np_rev(0x257aa23b);               // not a V2 keychain signature
+    }
+    let user = sig + 1;
+    let inner = sig + 21;
+    let il = len - 21;
+    if il != 65 && il >= 2 && load8(inner) == 5 {
+        if admin == 0 && gas_tempo >= TEMPO_T14 {
+            return np_sv_delegate(acct20, hash32, sig, len);
+        }
+        return np_rev(0x257aa23b);
+    }
+    let b = np_sv_b;
+    store8(b, 4);
+    hd_copy(b + 1, hash32, 32);
+    hd_copy(b + 33, user, 20);
+    let sh = b + 64;
+    keccak256(b, 53, sh);
+    let key = b + 96;
+    let r = np_sig_recover(sh, inner, il, key);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_eq(user, acct20, 20) == 0 {
         return NP_OK;
     }
-    return np_uns(64);                          // WebAuthn / other types
+    let sigty = np_sv_type;
+    r = np_retired_root(key);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag != 0 {
+        np_flag = 0;
+        return NP_OK;
+    }
+    if admin != 0 && hd_eq(key, acct20, 20) {
+        np_flag = 1;
+        return NP_OK;
+    }
+    let ks = b + 128;
+    kc_key_slot(acct20, key, ks);
+    let v = b + 160;
+    r = np_sload(np_a_kc, ks, v);
+    if r != NP_OK {
+        return r;
+    }
+    let expiry = np_be(v + 23, 8);
+    if load8(v + 21) != 0 || expiry == 0 || kc_now() >= expiry {
+        return NP_OK;
+    }
+    if gas_tempo >= TEMPO_T14 && load8(v + 31) != sigty {
+        return NP_OK;                            // SignatureTypeMismatch
+    }
+    if admin != 0 && (gas_tempo >= TEMPO_T14 || load8(v + 20) == 0) {
+        return NP_OK;
+    }
+    np_flag = 1;
+    return NP_OK;
+}
+
+// verify_keychain's T14 branch for a keychain signature whose inner
+// signature is a ConfigurableAccount delegate's: TempoSignature::from_bytes
+// (InvalidFormat()), false when user_address is not account, the delegate's
+// owner quorum over keccak(0x04 || hash || account)
+// (verify_configurable_signature: false when its witness does not hold),
+// then the delegate's key row active (no type check) and stored as
+// ConfigurableAccount or, primitive, with a nonzero delegate commitment.
+fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
+    ca_init();
+    if sig_parse(sig, len, SIGM_TEMPO) != 0 || sg_user == 0 || sg_prim != SG_CONFIG {
+        return np_rev(0x257aa23b);
+    }
+    let c = sg_ca;
+    if hd_eq(sig + 1, acct20, 20) == 0 {
+        return NP_OK;
+    }
+    let b = np_sv_b;
+    store8(b, 4);
+    hd_copy(b + 1, hash32, 32);
+    hd_copy(b + 33, acct20, 20);
+    let sh = b + 64;
+    keccak256(b, 53, sh);
+    let deleg = b + 96;
+    hd_copy(deleg, po[fld(c, 0)], 20);
+    let r = np_ca_vsig_c(deleg, sh, c);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag == 0 {
+        return NP_OK;
+    }
+    np_flag = 0;
+    let reg = hd_iszero(tp_cc_ptr(ca_slot), 32) == 0;
+    let ks = b + 128;
+    kc_key_slot(acct20, deleg, ks);
+    let v = b + 160;
+    r = np_sload(np_a_kc, ks, v);
+    if r != NP_OK {
+        return r;
+    }
+    let expiry = np_be(v + 23, 8);
+    if load8(v + 21) != 0 || expiry == 0 || kc_now() >= expiry {
+        return NP_OK;
+    }
+    if load8(v + 31) == 3 || reg {
+        np_flag = 1;
+    }
+    return NP_OK;
 }
 
 fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
@@ -1171,7 +1335,15 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n > 4 + 32 * 4 + 2080 {
-        return np_rev(0x257aa23b);
+        // T14: verifyKeychain / verifyConfigurableAccount input is bounded by its decoder
+        let big = 0;
+        if gas_tempo >= TEMPO_T14 && n >= 4 {
+            let s0 = np_be(inp, 4);
+            big = s0 == 0x6c0c731e || s0 == 0x8a4c1645;
+        }
+        if big == 0 {
+            return np_rev(0x257aa23b);
+        }
     }
     if n < 4 {
         return np_nosel();
@@ -1200,7 +1372,29 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret64(hd_eq(a, np_arg_addr(inp, 0), 20));
     }
-    return np_uns(60);
+    if (sel == 0x6c0c731e || sel == 0x5f6fc5b7) && gas_tempo >= TEMPO_T6 {
+        // verifyKeychain / verifyKeychainAdmin(address account, bytes32 hash, bytes signature) -> bool
+        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 2) == 0 {
+            return np_rev_empty();
+        }
+        r = np_sv_keychain(np_arg_addr(inp, 0), np_arg(inp, 1), np_dp, np_dn, sel == 0x5f6fc5b7);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(np_flag);
+    }
+    if sel == 0x8a4c1645 && gas_tempo >= TEMPO_T14 {
+        // verifyConfigurableAccount(address account, bytes32 hash, bytes signature) -> bool (T14)
+        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 2) == 0 {
+            return np_rev_empty();
+        }
+        r = np_ca_vsig(np_arg_addr(inp, 0), np_arg(inp, 1), np_dp, np_dn);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(np_flag);
+    }
+    return np_unknown_sel(sel);
 }
 
 
@@ -1587,15 +1781,54 @@ fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
     if l > TF_MAXIN || 4 + off + 32 + (l + 31) / 32 * 32 > n {
         return 0;
     }
-    let j = 0;
-    while j < l fuel TF_MAXIN {
-        if load8(lp + 32 + j) >= 0x80 {
-            return 0;
-        }
-        j = j + 1;
+    if tf_utf8(lp + 32, l) == 0 {
+        return 0;
     }
     tf_sp = lp + 32;
     tf_sl = l;
+    return 1;
+}
+
+// Whether p[0..l) is valid UTF-8 (Rust's str::from_utf8: no overlong forms,
+// no surrogates, nothing past U+10FFFF). Mainnet block 10,226,008 creates
+// a token named "Quoicou\u00e8rge".
+fn tf_utf8(p: u64, l: u64) -> u64 {
+    let j = 0;
+    while j < l fuel TF_MAXIN {
+        let c = load8(p + j);
+        let k = 0;
+        let lo = 0x80;
+        let hi = 0xbf;
+        if c < 0x80 {
+            k = 0;
+        } else if c >= 0xc2 && c <= 0xdf {
+            k = 1;
+        } else if c >= 0xe0 && c <= 0xef {
+            k = 2;
+            if c == 0xe0 { lo = 0xa0; }
+            if c == 0xed { hi = 0x9f; }
+        } else if c >= 0xf0 && c <= 0xf4 {
+            k = 3;
+            if c == 0xf0 { lo = 0x90; }
+            if c == 0xf4 { hi = 0x8f; }
+        } else {
+            return 0;
+        }
+        if j + k >= l && k > 0 {
+            return 0;
+        }
+        let i = 1;
+        while i <= k fuel 4 {
+            let d = load8(p + j + i);
+            if i == 1 {
+                if d < lo || d > hi { return 0; }
+            } else {
+                if d < 0x80 || d > 0xbf { return 0; }
+            }
+            i = i + 1;
+        }
+        j = j + 1 + k;
+    }
     return 1;
 }
 

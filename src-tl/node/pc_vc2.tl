@@ -48,6 +48,7 @@ const V2_E_MIG_INCOMPLETE = 0xcf45835b;  // MigrationNotComplete()
 const V2_E_NOT_INIT = 0x87138d5c;        // NotInitialized()
 const V2_E_NOT_IP = 0xda00093e;          // NotIp(string,string)
 const V2_E_NOT_IPPORT = 0x443ba5f5;      // NotIpPort(string,string)
+const V2_E_INVALID_IP = 0xc87d8830;      // InvalidIp(string,string)
 const V2_E_PK_EXISTS = 0xbfa96094;       // PublicKeyAlreadyExists()
 const V2_E_UNAUTH = 0x82b42900;          // Unauthorized()
 const V2_E_ADDR_HAS = 0x77a6ca7e;        // AddressAlreadyHasValidator()
@@ -72,10 +73,10 @@ const V2_T_SKIP = 9;
 const V2_T_ROTATED = 10;
 const V2_NT = 11;
 var v2_th: [u8; 704] = "2f013b45d5e1f23545bf878cd3fd902f5a327541c96f83fc826a2d9bb25d79a167d2695de7744d47781e04f4e6e3c98540bd3efdf5eba283c32734701cf0d24022b6921469e5c41d4013782fda1738d3f501be71802a08377c25987f0a2a68c0241dec1e5ad7db0fa5d3d80c9fb8362e665dd623a4453decff244990e5db64b4424eaa11c8177b4916856bb34ad6fb8843c76b6c3a3ef340925dc733e3203fac8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e02e1e3dd2e695e031b81bb15d615eed5ff5ccd3f3334a6181e52dc878473b859c713bea732fe97c115b54c1b99ac96d7439806000ff4970322cc60f240180e3d0c7f505b2f371ae2175ee4913f4499e1f2633a7b5936321eed1cdaeb6115181d2acac4fb2a24744049568d5be18ddc954871a3c8e805ee63a438e15e7490b908d1068b9f6c5935b37af967e63040bf1a8540171c0bd0255180625784b00f5dd3b";
-// The two signature namespaces (39 + 42 bytes) and the two parse errors'
+// The two signature namespaces (39 + 42 bytes) and the three parse errors'
 // Display texts (input was not of the form <ip>:<port> in backquotes: 39,
-// input was not a valid IP address: 32).
-var v2_txt: [u8; 152] = "TEMPO_VALIDATOR_CONFIG_V2_ADD_VALIDATORTEMPO_VALIDATOR_CONFIG_V2_ROTATE_VALIDATORinput was not of the form `<ip>:<port>`input was not a valid IP address";
+// input was not a valid IP address: 32, IP address exceeds 255 bytes: 28).
+var v2_txt: [u8; 180] = "TEMPO_VALIDATOR_CONFIG_V2_ADD_VALIDATORTEMPO_VALIDATOR_CONFIG_V2_ROTATE_VALIDATORinput was not of the form `<ip>:<port>`input was not a valid IP addressIP address exceeds 255 bytes";
 
 var v2_inited: u64;
 var v2_a: u64;           // 0xcccccccc00..01
@@ -113,9 +114,9 @@ fn v2_init() -> u64 {
         store8(v2_topics + i, hex_val(v2_th[2 * i]) * 16 + hex_val(v2_th[2 * i + 1]));
         i = i + 1;
     }
-    v2_txb = arena_alloc(160);
+    v2_txb = arena_alloc(184);
     i = 0;
-    while i < 152 fuel 152 {
+    while i < 180 fuel 180 {
         store8(v2_txb + i, v2_txt[i]);
         i = i + 1;
     }
@@ -590,7 +591,7 @@ fn v2_ip_only(p: u64, l: u64) -> u64 {
     return v2_ipv4(p, 0, l) == l;
 }
 
-// NotIpPort / NotIp(input, Display of the parse error).
+// NotIpPort / NotIp / InvalidIp(input, Display of the parse error).
 fn v2_rev_parse(sel: u64, p: u64, l: u64) -> u64 {
     if l > 60000 {
         return np_uns(144);
@@ -602,6 +603,8 @@ fn v2_rev_parse(sel: u64, p: u64, l: u64) -> u64 {
     np_u64_32(np_out + 36, at - 4);
     if sel == V2_E_NOT_IPPORT {
         at = at + vc_put_str(at, v2_txb + 81, 39);
+    } else if sel == V2_E_INVALID_IP {
+        at = at + vc_put_str(at, v2_txb + 152, 28);
     } else {
         at = at + vc_put_str(at, v2_txb + 120, 32);
     }
@@ -617,11 +620,13 @@ fn v2_rev_ingress(p: u64, l: u64) -> u64 {
     return NP_REV;
 }
 
-// validate_endpoints(ingress, egress); the T14 length and IPv4-mapped
-// checks are not modelled (NP_UNS from T14).
+// validate_endpoints(ingress, egress), each endpoint in turn: from T14 one
+// longer than 255 bytes is InvalidIp (TooLong) before it is parsed. The T14
+// IPv4-mapped check (InvalidIp) only applies to IPv6 forms, which answer
+// NP_UNS here anyway.
 fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
-    if gas_tempo >= TEMPO_T14 {
-        return np_uns(145);
+    if gas_tempo >= TEMPO_T14 && il > 255 {
+        return v2_rev_parse(V2_E_INVALID_IP, ip, il);
     }
     let k = v2_sock(ip, il);
     if k == 2 {
@@ -629,6 +634,9 @@ fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
     }
     if k == 0 {
         return v2_rev_parse(V2_E_NOT_IPPORT, ip, il);
+    }
+    if gas_tempo >= TEMPO_T14 && el > 255 {
+        return v2_rev_parse(V2_E_INVALID_IP, ep, el);
     }
     k = v2_ip_only(ep, el);
     if k == 2 {

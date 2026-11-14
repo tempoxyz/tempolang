@@ -12,6 +12,6 @@ export FIN=1
 # snapshots (P / U lines) need the full state
 case " $ST " in *"/state_full.tl "*) SNAP=$S/node/snap.tl;; *) SNAP=$S/node/snap_stub.tl;; esac
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
-  $S/node/vectors.tl $S/node/sighash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl \
+  $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl \
   $S/node/follow.tl $SNAP $S/drivers/node_follow.tl -o "$OUTB" > /dev/null
 echo "built $OUTB"

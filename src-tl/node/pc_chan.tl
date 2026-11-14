@@ -47,6 +47,8 @@ var ch_t_closed: u64;
 var ch_dom_main: u64;
 var ch_dom_test: u64;
 var ch_vth: u64;
+var ch_pt: u64;          // resolved payee of open / topUp (20)
+var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
 
 fn ch_init() -> u64 {
     if ch_inited == 1 {
@@ -69,6 +71,14 @@ fn ch_init() -> u64 {
     ch_t_opened = np_c32(0xdebaba36f0e9c797, 0x8f536fed432d9360, 0xb1f9646d7ca88531, 0xc34c3eae43f154a7);
     ch_ow = arena_alloc(416);
     ch_vth = np_c32(0x4730b4b2fe8de522, 0x475e80e010877c5b, 0x58ad10eb07fd0436, 0x615ee123f743bbe8);
+    // EIP712_DOMAIN_TYPEHASH, NAME_HASH ("TIP20 Channel Reserve"), VERSION_HASH ("1")
+    ch_pt = arena_alloc(32);
+    ch_dom_buf = arena_alloc(160);
+    hd_copy(ch_dom_buf, np_c32(0x8b73c3c69bb8fe3d, 0x512ecc4cf759cc79, 0x239f7b179b0ffaca, 0xa9a75d522b39400f), 32);
+    hd_copy(ch_dom_buf + 32, np_c32(0x131992c67b15deae, 0x2fea2ee6e0448ff6, 0x217787c4722ce1b4, 0x6fba946132054433), 32);
+    hd_copy(ch_dom_buf + 64, np_c32(0xc89efdaa54c0f20c, 0x7adf612882df0950, 0xf5a951637e0307cd, 0xcb4c672f298b8bc6), 32);
+    hd_zero(ch_dom_buf + 96, 64);
+    hd_copy(ch_dom_buf + 140, ch_a, 20);
     return 0;
 }
 
@@ -298,6 +308,41 @@ fn ch_crt(tok: u64, from20: u64, to20: u64, amount: u64, rps20: u64) -> u64 {
     return np_t20_move(tok, from20, to20, amount);
 }
 
+// Recipient::resolve(a20).target for the admission checks of open and
+// topUp (no transfer goes to it): the master of a registered virtual
+// address (copied out), else a20.
+fn ch_target(a20: u64) -> u64 {
+    if np_rv == 0 {
+        return a20;
+    }
+    np_rv = 0;
+    hd_copy(ch_pt, np_rv_m, 20);
+    return ch_pt;
+}
+
+// A T12 payout from the reserve: Recipient::resolve(to), with auth20
+// ensure_transfer_authorized(auth20, target), channel_reserve_transfer to
+// the target (its Transfer names a virtual to), then the forwarding
+// Transfer(virtual, master).
+fn ch_payout(tok: u64, to20: u64, amount: u64, rps20: u64, auth20: u64) -> u64 {
+    let r = np_t20_recipient(to20);
+    if r != NP_OK {
+        return r;
+    }
+    let t = np_t20_rto(to20);
+    if auth20 != 0 {
+        r = ch_xfer_auth(tok, auth20, t);
+    }
+    if r == NP_OK {
+        r = ch_crt(tok, ch_a, t, amount, rps20);
+    }
+    if r == NP_OK {
+        r = np_t20_hop(tok, amount);
+    }
+    np_rv = 0;
+    return r;
+}
+
 // receive_policy_sender of ch_st for payer.
 fn ch_rps(payer20: u64) -> u64 {
     if load8(ch_st + 3) != 0 {
@@ -329,7 +374,11 @@ fn ch_domain(out32: u64) -> u64 {
         hd_copy(out32, ch_dom_test, 32);
         return NP_OK;
     }
-    return np_uns(83);
+    // domain_separator_inner(chain_id): keccak(abi_encode(typehash, name,
+    // version, chain_id, address)), unmetered.
+    hd_put64be(ch_dom_buf + 120, c);
+    keccak256(ch_dom_buf, 160, out32);
+    return NP_OK;
 }
 
 // get_voucher_digest_inner(ch_id-like id32, cumulative word at cum32) into out32.
@@ -558,11 +607,11 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let payee = ch_payee(inp);
-        r = np_t20_recipient_direct(payee);
+        r = np_t20_recipient(ch_payee(inp));             // Recipient::resolve(payee)
         if r != NP_OK {
             return r;
         }
+        let payee = ch_target(ch_payee(inp));
         if gas_tempo >= TEMPO_T12 {
             r = ch_xfer_auth(tok, caller20, payee);
             if r != NP_OK {
@@ -685,15 +734,7 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
     let payer = ch_payer(inp);
     let payee = ch_payee(inp);
     if gas_tempo >= TEMPO_T12 {
-        r = np_t20_recipient_direct(payee);
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_xfer_auth(tok, payer, payee);
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_crt(tok, ch_a, payee, delta, ch_rps(payer));
+        r = ch_payout(tok, payee, delta, ch_rps(payer), payer);
         if r != NP_OK {
             return r;
         }
@@ -794,25 +835,13 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if w_is_zero(delta) == 0 {
-        r = np_t20_recipient_direct(payee);
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_xfer_auth(tok, payer, payee);
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_crt(tok, ch_a, payee, delta, ch_rps(payer));
+        r = ch_payout(tok, payee, delta, ch_rps(payer), payer);
         if r != NP_OK {
             return r;
         }
     }
     if w_is_zero(refund) == 0 {
-        r = np_t20_recipient_direct(payer);
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_crt(tok, ch_a, payer, refund, ch_a);
+        r = ch_payout(tok, payer, refund, ch_a, 0);
         if r != NP_OK {
             return r;
         }
@@ -877,11 +906,7 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = np_t20_recipient_direct(payer);
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_crt(tok, ch_a, payer, refund, ch_a);
+        r = ch_payout(tok, payer, refund, ch_a, 0);
         if r != NP_OK {
             return r;
         }
@@ -1060,16 +1085,17 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
     if hd_iszero(tv, 32) == 0 {
         return np_rev(CH_E_EXISTS);
     }
-    r = np_t20_recipient_direct(payee);                // Recipient::resolve(payee)
+    r = np_t20_recipient(payee);                       // Recipient::resolve(payee)
     if r != NP_OK {
         return r;
     }
+    let pt = ch_target(payee);
     if gas_tempo >= TEMPO_T12 {
-        r = ch_xfer_auth(tok, caller20, payee);
+        r = ch_xfer_auth(tok, caller20, pt);
         if r != NP_OK {
             return r;
         }
-        r = ch_recv_auth(tok, caller20, payee);
+        r = ch_recv_auth(tok, caller20, pt);
         if r != NP_OK {
             return r;
         }
@@ -1083,7 +1109,7 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = np_auth_as(np_pid, payee, NP_ROLE_RECIPIENT);
+        r = np_auth_as(np_pid, pt, NP_ROLE_RECIPIENT);
         if r != NP_OK {
             return r;
         }

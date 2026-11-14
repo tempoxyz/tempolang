@@ -8,12 +8,11 @@
 const AUTH_MAGIC = 0x05;
 var ah_buf: u64;      // 128 scratch
 var ah_h: u64;        // 32
-var ah_d: u64;        // 32: configurable account digest
+var ah_d: u64;        // 32: keychain V2 hash
 var ah_o: u64;        // 32: recovered owner
 var ah_prev: u64;     // 32: previous owner
 // secp256k1n / 2 (EIP-2 / EIP-7702 low-s bound)
 var ah_half: [u8; 64] = "7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0";
-var ah_dom: [u8; 36] = "tempo:configurable-account:signature";
 
 fn ah_init() -> u64 {
     if ah_buf == 0 {
@@ -132,117 +131,5 @@ fn keyauth_signer(ska: u64, out20: u64) -> u64 {
     return approval_recover(ah_h, out20);
 }
 
-// configurable_account_digest(inner, account, version): keccak(
-// "tempo:configurable-account:signature" || inner || account || version be8).
-fn ca_digest(inner32: u64, acct20: u64, version: u64, out32: u64) -> u64 {
-    ah_init();
-    let i = 0;
-    while i < 36 fuel 36 {
-        store8(ah_buf + i, ah_dom[i]);
-        i = i + 1;
-    }
-    mem_copy(ah_buf + 36, inner32, 32);
-    mem_copy(ah_buf + 68, acct20, 20);
-    i = 0;
-    while i < 8 fuel 8 {
-        store8(ah_buf + 88 + i, (version >> ((7 - i) * 8)) & 255);
-        i = i + 1;
-    }
-    keccak256(ah_buf, 96, out32);
-    return 0;
-}
-
-// A primitive owner approval (already parsed into sg_*) over hash.
-fn ah_prim_recover(hash: u64, out20: u64) -> u64 {
-    if sg_prim == SG_SECP {
-        return secp256k1_recover(hash, sg_par, sg_r, sg_s, out20);
-    }
-    if sg_prim == SG_P256 {
-        let h = hash;
-        if sg_pre != 0 {
-            let e = sha256(hash, 32, ah_buf + 128);
-            if e != 0 {
-                return e;
-            }
-            h = ah_buf + 128;
-        }
-        let e2 = p256_verify(h, sg_r, sg_s, sg_x, sg_y);
-        p256_address(sg_x, sg_y, out20);
-        return e2;
-    }
-    if sg_prim == SG_WEBAUTHN {
-        let e3 = webauthn_verify(sg_wa, sg_wa_len, hash, sg_r, sg_s, sg_x, sg_y);
-        p256_address(sg_x, sg_y, out20);
-        return e3;
-    }
-    return 2;
-}
-
-// ConfigurableAccountSignature::verify_approvals(inner) for the decoded
-// S_CA_SIG slot c (shape already checked by sig.tl ca_validate): every
-// approval recovers an owner, owners strictly ascending, no approval after
-// the threshold is reached, the weight reaches the threshold, and dropping
-// the lightest approval falls below it. The config verification hook the
-// crypto lane's config_verify stub can forward to.
-fn ca_verify(c: u64, inner32: u64) -> u64 {
-    ah_init();
-    let acct = po[fld(c, 0)];
-    let cfg = fld(c, 1);
-    let version = pv[fld(cfg, 1)];
-    let threshold = pv[fld(cfg, 2)];
-    let owners = fld(cfg, 3);
-    let sigs = fld(c, 2);
-    let n = pl[sigs];
-    if threshold == 0 || n == 0 || n > 8 {
-        return 2;
-    }
-    ca_digest(inner32, acct, version, ah_d);
-    let weight = 0;
-    let minw = 256;
-    let k = 0;
-    while k < n fuel 8 {
-        let sg = pv[sigs] + k;
-        if sig_parse(po[sg], pl[sg], SIGM_PRIM) != 0 {
-            return 2;
-        }
-        let e = ah_prim_recover(ah_d, ah_o);
-        if e != 0 {
-            return e;
-        }
-        let w = 0;
-        let j = 0;
-        while j < pl[owners] fuel 64 {
-            let o = pv[owners] + j;
-            if mem_eq(po[fld(o, 0)], ah_o, 20) == 1 {
-                w = pv[fld(o, 1)];
-            }
-            j = j + 1;
-        }
-        // record_owner
-        if k > 0 && weight >= threshold {
-            return 2;   // ExcessSignatures
-        }
-        if w == 0 {
-            return 2;   // SignerNotOwner
-        }
-        if k > 0 && mem_cmp(ah_prev, ah_o, 20) != 0 {
-            return 2;   // SignersNotAscending (mem_cmp: 0 when a < b)
-        }
-        mem_copy(ah_prev, ah_o, 20);
-        weight = weight + w;
-        if w < minw {
-            minw = w;
-        }
-        if weight >= threshold && k + 1 != n {
-            return 2;   // ExcessSignatures
-        }
-        k = k + 1;
-    }
-    if weight < threshold {
-        return 2;
-    }
-    if weight >= threshold + minw {
-        return 2;
-    }
-    return 0;
-}
+// configurable_account_digest and the owner quorum (ca_digest, ca_verify)
+// are in node/sighash.tl, which sender recovery links everywhere.

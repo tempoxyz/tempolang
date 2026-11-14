@@ -22,6 +22,114 @@ devnet_blockhash canary: canary_blocks=257 mutants=9034 rejected=9034 accepted=0
 devnet_blockhash sighash: blocks=257 bad=0 txs=3 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
 devnet_blockhash sighash: type 2 3
 devnet_blockhash sighash: senders 2 3 0 0
+moderato_chan_virtual_close import: lane_canary 39602403 hf=16 np_gas=171488 at_budget=105 below_budget=incentive_gas
+moderato_chan_virtual_close import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
+moderato_chan_virtual_close import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_chan_virtual_close import: lanes payment=1 non_payment=3 system=0 np_gas_max=171488 incentive_blocks=0
+moderato_chan_virtual_close import: classify txs=4 payment_v1=0 payment_v2=1 payment_v3=1
+moderato_chan_virtual_close import: canary parent_hash tried=0 rejected=0
+moderato_chan_virtual_close import: canary number tried=0 rejected=0
+moderato_chan_virtual_close import: canary gas_used tried=0 rejected=0
+moderato_chan_virtual_close import: canary millis tried=0 rejected=0
+moderato_chan_virtual_close import: canary timestamp tried=0 rejected=0
+moderato_chan_virtual_close import: canary base_fee tried=0 rejected=0
+moderato_chan_virtual_close import: canary general_gas tried=0 rejected=0
+moderato_chan_virtual_close import: canary shared_gas tried=0 rejected=0
+moderato_chan_virtual_close import: canary gas_limit_delta tried=0 rejected=0
+moderato_chan_virtual_close import: canary ommers_hash tried=0 rejected=0
+moderato_chan_virtual_close import: canary nonce tried=0 rejected=0
+moderato_chan_virtual_close import: canary tx_root tried=0 rejected=0
+moderato_chan_virtual_close import: canary wd_root tried=0 rejected=0
+moderato_chan_virtual_close import: canary extra tried=0 rejected=0
+moderato_chan_virtual_close replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4
+moderato_chan_virtual_close replay: type 2 2 0
+moderato_chan_virtual_close replay: type 118 2 0
+moderato_chan_virtual_close canary: canary_blocks=1 mutants=99 rejected=99 accepted=0 skipped=0
+moderato_chan_virtual_close sighash: blocks=1 bad=0 txs=4 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_chan_virtual_close sighash: type 2 2
+moderato_chan_virtual_close sighash: type 118 2
+moderato_chan_virtual_close sighash: sig 0 2
+moderato_chan_virtual_open import: lane_canary 39602657 hf=16 np_gas=82083 at_budget=105 below_budget=incentive_gas
+moderato_chan_virtual_open import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+moderato_chan_virtual_open import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_chan_virtual_open import: lanes payment=1 non_payment=1 system=0 np_gas_max=82083 incentive_blocks=0
+moderato_chan_virtual_open import: classify txs=2 payment_v1=0 payment_v2=1 payment_v3=1
+moderato_chan_virtual_open import: canary parent_hash tried=0 rejected=0
+moderato_chan_virtual_open import: canary number tried=0 rejected=0
+moderato_chan_virtual_open import: canary gas_used tried=0 rejected=0
+moderato_chan_virtual_open import: canary millis tried=0 rejected=0
+moderato_chan_virtual_open import: canary timestamp tried=0 rejected=0
+moderato_chan_virtual_open import: canary base_fee tried=0 rejected=0
+moderato_chan_virtual_open import: canary general_gas tried=0 rejected=0
+moderato_chan_virtual_open import: canary shared_gas tried=0 rejected=0
+moderato_chan_virtual_open import: canary gas_limit_delta tried=0 rejected=0
+moderato_chan_virtual_open import: canary ommers_hash tried=0 rejected=0
+moderato_chan_virtual_open import: canary nonce tried=0 rejected=0
+moderato_chan_virtual_open import: canary tx_root tried=0 rejected=0
+moderato_chan_virtual_open import: canary wd_root tried=0 rejected=0
+moderato_chan_virtual_open import: canary extra tried=0 rejected=0
+moderato_chan_virtual_open replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+moderato_chan_virtual_open replay: type 2 1 0
+moderato_chan_virtual_open replay: type 118 1 0
+moderato_chan_virtual_open canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
+moderato_chan_virtual_open sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_chan_virtual_open sighash: type 2 1
+moderato_chan_virtual_open sighash: type 118 1
+moderato_chan_virtual_open sighash: sig 0 1
+moderato_chan_virtual_settle import: lane_canary 39602662 hf=16 np_gas=44388 at_budget=105 below_budget=incentive_gas
+moderato_chan_virtual_settle import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
+moderato_chan_virtual_settle import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_chan_virtual_settle import: lanes payment=3 non_payment=1 system=0 np_gas_max=44388 incentive_blocks=0
+moderato_chan_virtual_settle import: classify txs=4 payment_v1=2 payment_v2=3 payment_v3=3
+moderato_chan_virtual_settle import: canary parent_hash tried=0 rejected=0
+moderato_chan_virtual_settle import: canary number tried=0 rejected=0
+moderato_chan_virtual_settle import: canary gas_used tried=0 rejected=0
+moderato_chan_virtual_settle import: canary millis tried=0 rejected=0
+moderato_chan_virtual_settle import: canary timestamp tried=0 rejected=0
+moderato_chan_virtual_settle import: canary base_fee tried=0 rejected=0
+moderato_chan_virtual_settle import: canary general_gas tried=0 rejected=0
+moderato_chan_virtual_settle import: canary shared_gas tried=0 rejected=0
+moderato_chan_virtual_settle import: canary gas_limit_delta tried=0 rejected=0
+moderato_chan_virtual_settle import: canary ommers_hash tried=0 rejected=0
+moderato_chan_virtual_settle import: canary nonce tried=0 rejected=0
+moderato_chan_virtual_settle import: canary tx_root tried=0 rejected=0
+moderato_chan_virtual_settle import: canary wd_root tried=0 rejected=0
+moderato_chan_virtual_settle import: canary extra tried=0 rejected=0
+moderato_chan_virtual_settle replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4
+moderato_chan_virtual_settle replay: type 2 3 0
+moderato_chan_virtual_settle replay: type 118 1 0
+moderato_chan_virtual_settle canary: canary_blocks=1 mutants=95 rejected=95 accepted=0 skipped=0
+moderato_chan_virtual_settle sighash: blocks=1 bad=0 txs=4 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_chan_virtual_settle sighash: type 2 3
+moderato_chan_virtual_settle sighash: type 118 1
+moderato_chan_virtual_settle sighash: sig 0 1
+moderato_chan_virtual_topup import: lane_canary 31301165 hf=13 np_gas=22830 at_budget=105 below_budget=incentive_gas
+moderato_chan_virtual_topup import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=6 genesis=0 genesis_root=0 unlinked=0
+moderato_chan_virtual_topup import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_chan_virtual_topup import: lanes payment=5 non_payment=1 system=0 np_gas_max=22830 incentive_blocks=0
+moderato_chan_virtual_topup import: classify txs=6 payment_v1=4 payment_v2=5 payment_v3=5
+moderato_chan_virtual_topup import: canary parent_hash tried=0 rejected=0
+moderato_chan_virtual_topup import: canary number tried=0 rejected=0
+moderato_chan_virtual_topup import: canary gas_used tried=0 rejected=0
+moderato_chan_virtual_topup import: canary millis tried=0 rejected=0
+moderato_chan_virtual_topup import: canary timestamp tried=0 rejected=0
+moderato_chan_virtual_topup import: canary base_fee tried=0 rejected=0
+moderato_chan_virtual_topup import: canary general_gas tried=0 rejected=0
+moderato_chan_virtual_topup import: canary shared_gas tried=0 rejected=0
+moderato_chan_virtual_topup import: canary gas_limit_delta tried=0 rejected=0
+moderato_chan_virtual_topup import: canary ommers_hash tried=0 rejected=0
+moderato_chan_virtual_topup import: canary nonce tried=0 rejected=0
+moderato_chan_virtual_topup import: canary tx_root tried=0 rejected=0
+moderato_chan_virtual_topup import: canary wd_root tried=0 rejected=0
+moderato_chan_virtual_topup import: canary extra tried=0 rejected=0
+moderato_chan_virtual_topup replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6
+moderato_chan_virtual_topup replay: type 2 1 0
+moderato_chan_virtual_topup replay: type 118 5 0
+moderato_chan_virtual_topup canary: canary_blocks=1 mutants=72 rejected=72 accepted=0 skipped=0
+moderato_chan_virtual_topup sighash: blocks=1 bad=0 txs=6 sig_reenc_ok=5 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=1 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_chan_virtual_topup sighash: type 2 1
+moderato_chan_virtual_topup sighash: type 118 5
+moderato_chan_virtual_topup sighash: sig 0 5
 moderato_dex_cancel_bigid import: lane_canary 12700052 hf=6 np_gas=2758456 at_budget=105 below_budget=105
 moderato_dex_cancel_bigid import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=18 genesis=0 genesis_root=0 unlinked=0
 moderato_dex_cancel_bigid import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
@@ -243,6 +351,517 @@ moderato_kc_auth_maxexpiry sighash: senders 0 7 0 0
 moderato_kc_auth_maxexpiry sighash: senders 2 5 0 0
 moderato_kc_auth_maxexpiry sighash: senders 118 10 0 0
 moderato_kc_auth_maxexpiry sighash: sig 0 10
+moderato_kc_getcalls_37377378 import: lane_canary 37377378 hf=15 np_gas=10244694 at_budget=105 below_budget=incentive_gas
+moderato_kc_getcalls_37377378 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=7 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_getcalls_37377378 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_getcalls_37377378 import: lanes payment=3 non_payment=4 system=0 np_gas_max=10244694 incentive_blocks=0
+moderato_kc_getcalls_37377378 import: classify txs=7 payment_v1=3 payment_v2=3 payment_v3=3
+moderato_kc_getcalls_37377378 import: canary parent_hash tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary number tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary gas_used tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary millis tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary timestamp tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary base_fee tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary general_gas tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary shared_gas tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary nonce tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary tx_root tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary wd_root tried=0 rejected=0
+moderato_kc_getcalls_37377378 import: canary extra tried=0 rejected=0
+moderato_kc_getcalls_37377378 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=7 tx_hash_ok=7
+moderato_kc_getcalls_37377378 replay: type 0 3 0
+moderato_kc_getcalls_37377378 replay: type 2 2 0
+moderato_kc_getcalls_37377378 replay: type 118 2 0
+moderato_kc_getcalls_37377378 canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
+moderato_kc_getcalls_37377378 sighash: blocks=1 bad=0 txs=7 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_getcalls_37377378 sighash: type 0 3
+moderato_kc_getcalls_37377378 sighash: type 2 2
+moderato_kc_getcalls_37377378 sighash: type 118 2
+moderato_kc_getcalls_37377378 sighash: sig 0 2
+moderato_kc_getcalls_37910443 import: lane_canary 37910443 hf=15 np_gas=2766474 at_budget=105 below_budget=incentive_gas
+moderato_kc_getcalls_37910443 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=6 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_getcalls_37910443 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_getcalls_37910443 import: lanes payment=2 non_payment=4 system=0 np_gas_max=2766474 incentive_blocks=0
+moderato_kc_getcalls_37910443 import: classify txs=6 payment_v1=2 payment_v2=2 payment_v3=2
+moderato_kc_getcalls_37910443 import: canary parent_hash tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary number tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary gas_used tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary millis tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary timestamp tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary base_fee tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary general_gas tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary shared_gas tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary nonce tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary tx_root tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary wd_root tried=0 rejected=0
+moderato_kc_getcalls_37910443 import: canary extra tried=0 rejected=0
+moderato_kc_getcalls_37910443 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6
+moderato_kc_getcalls_37910443 replay: type 0 3 0
+moderato_kc_getcalls_37910443 replay: type 2 1 0
+moderato_kc_getcalls_37910443 replay: type 118 2 0
+moderato_kc_getcalls_37910443 canary: canary_blocks=1 mutants=116 rejected=116 accepted=0 skipped=0
+moderato_kc_getcalls_37910443 sighash: blocks=1 bad=0 txs=6 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_getcalls_37910443 sighash: type 0 3
+moderato_kc_getcalls_37910443 sighash: type 2 1
+moderato_kc_getcalls_37910443 sighash: type 118 2
+moderato_kc_getcalls_37910443 sighash: sig 0 2
+moderato_kc_getcalls_39355424 import: lane_canary 39355424 hf=16 np_gas=13060349 at_budget=105 below_budget=incentive_gas
+moderato_kc_getcalls_39355424 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=5 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_getcalls_39355424 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_getcalls_39355424 import: lanes payment=1 non_payment=4 system=0 np_gas_max=13060349 incentive_blocks=0
+moderato_kc_getcalls_39355424 import: classify txs=5 payment_v1=1 payment_v2=1 payment_v3=1
+moderato_kc_getcalls_39355424 import: canary parent_hash tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary number tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary gas_used tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary millis tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary timestamp tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary base_fee tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary general_gas tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary shared_gas tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary nonce tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary tx_root tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary wd_root tried=0 rejected=0
+moderato_kc_getcalls_39355424 import: canary extra tried=0 rejected=0
+moderato_kc_getcalls_39355424 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=5 tx_hash_ok=5
+moderato_kc_getcalls_39355424 replay: type 0 1 0
+moderato_kc_getcalls_39355424 replay: type 2 2 0
+moderato_kc_getcalls_39355424 replay: type 118 2 0
+moderato_kc_getcalls_39355424 canary: canary_blocks=1 mutants=114 rejected=114 accepted=0 skipped=0
+moderato_kc_getcalls_39355424 sighash: blocks=1 bad=0 txs=5 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_getcalls_39355424 sighash: type 0 1
+moderato_kc_getcalls_39355424 sighash: type 2 2
+moderato_kc_getcalls_39355424 sighash: type 118 2
+moderato_kc_getcalls_39355424 sighash: sig 0 2
+moderato_kc_rmcalls_14995147 import: lane_canary 14995147 hf=7 np_gas=7058315 at_budget=105 below_budget=105
+moderato_kc_rmcalls_14995147 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=24 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_rmcalls_14995147 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_rmcalls_14995147 import: lanes payment=10 non_payment=13 system=1 np_gas_max=7058315 incentive_blocks=0
+moderato_kc_rmcalls_14995147 import: classify txs=23 payment_v1=10 payment_v2=10 payment_v3=10
+moderato_kc_rmcalls_14995147 import: canary parent_hash tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary number tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary gas_used tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary millis tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary timestamp tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary base_fee tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary general_gas tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary shared_gas tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary nonce tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary tx_root tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary wd_root tried=0 rejected=0
+moderato_kc_rmcalls_14995147 import: canary extra tried=0 rejected=0
+moderato_kc_rmcalls_14995147 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=24 tx_hash_ok=24
+moderato_kc_rmcalls_14995147 replay: type 0 14 0
+moderato_kc_rmcalls_14995147 replay: type 2 8 0
+moderato_kc_rmcalls_14995147 replay: type 118 2 0
+moderato_kc_rmcalls_14995147 canary: canary_blocks=1 mutants=107 rejected=107 accepted=0 skipped=0
+moderato_kc_rmcalls_14995147 sighash: blocks=1 bad=0 txs=24 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_rmcalls_14995147 sighash: type 0 14
+moderato_kc_rmcalls_14995147 sighash: type 2 8
+moderato_kc_rmcalls_14995147 sighash: type 118 2
+moderato_kc_rmcalls_14995147 sighash: sig 0 2
+moderato_kc_rmcalls_18211334 import: lane_canary 18211334 hf=8 np_gas=5005207 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_18211334 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=18 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_rmcalls_18211334 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_rmcalls_18211334 import: lanes payment=9 non_payment=9 system=0 np_gas_max=5005207 incentive_blocks=0
+moderato_kc_rmcalls_18211334 import: classify txs=18 payment_v1=9 payment_v2=9 payment_v3=9
+moderato_kc_rmcalls_18211334 import: canary parent_hash tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary number tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary gas_used tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary millis tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary timestamp tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary base_fee tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary general_gas tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary shared_gas tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary nonce tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary tx_root tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary wd_root tried=0 rejected=0
+moderato_kc_rmcalls_18211334 import: canary extra tried=0 rejected=0
+moderato_kc_rmcalls_18211334 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=18 tx_hash_ok=18
+moderato_kc_rmcalls_18211334 replay: type 0 8 0
+moderato_kc_rmcalls_18211334 replay: type 2 3 0
+moderato_kc_rmcalls_18211334 replay: type 118 7 0
+moderato_kc_rmcalls_18211334 canary: canary_blocks=1 mutants=96 rejected=96 accepted=0 skipped=0
+moderato_kc_rmcalls_18211334 sighash: blocks=1 bad=0 txs=18 sig_reenc_ok=7 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_rmcalls_18211334 sighash: type 0 8
+moderato_kc_rmcalls_18211334 sighash: type 2 3
+moderato_kc_rmcalls_18211334 sighash: type 118 7
+moderato_kc_rmcalls_18211334 sighash: sig 0 7
+moderato_kc_rmcalls_23372169 import: lane_canary 23372169 hf=10 np_gas=5519387 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_23372169 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=22 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_rmcalls_23372169 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_rmcalls_23372169 import: lanes payment=12 non_payment=10 system=0 np_gas_max=5519387 incentive_blocks=0
+moderato_kc_rmcalls_23372169 import: classify txs=22 payment_v1=12 payment_v2=12 payment_v3=12
+moderato_kc_rmcalls_23372169 import: canary parent_hash tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary number tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary gas_used tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary millis tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary timestamp tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary base_fee tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary general_gas tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary shared_gas tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary nonce tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary tx_root tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary wd_root tried=0 rejected=0
+moderato_kc_rmcalls_23372169 import: canary extra tried=0 rejected=0
+moderato_kc_rmcalls_23372169 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=22 tx_hash_ok=22
+moderato_kc_rmcalls_23372169 replay: type 2 13 0
+moderato_kc_rmcalls_23372169 replay: type 118 9 0
+moderato_kc_rmcalls_23372169 canary: canary_blocks=1 mutants=97 rejected=97 accepted=0 skipped=0
+moderato_kc_rmcalls_23372169 sighash: blocks=1 bad=0 txs=22 sig_reenc_ok=9 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_rmcalls_23372169 sighash: type 2 13
+moderato_kc_rmcalls_23372169 sighash: type 118 9
+moderato_kc_rmcalls_23372169 sighash: sig 0 9
+moderato_kc_rmcalls_34492527 import: lane_canary 34492527 hf=14 np_gas=425406 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_34492527 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=11 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_rmcalls_34492527 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_rmcalls_34492527 import: lanes payment=5 non_payment=6 system=0 np_gas_max=425406 incentive_blocks=0
+moderato_kc_rmcalls_34492527 import: classify txs=11 payment_v1=5 payment_v2=5 payment_v3=5
+moderato_kc_rmcalls_34492527 import: canary parent_hash tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary number tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary gas_used tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary millis tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary timestamp tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary base_fee tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary general_gas tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary shared_gas tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary nonce tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary tx_root tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary wd_root tried=0 rejected=0
+moderato_kc_rmcalls_34492527 import: canary extra tried=0 rejected=0
+moderato_kc_rmcalls_34492527 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=11 tx_hash_ok=11
+moderato_kc_rmcalls_34492527 replay: type 0 1 0
+moderato_kc_rmcalls_34492527 replay: type 2 3 0
+moderato_kc_rmcalls_34492527 replay: type 118 7 0
+moderato_kc_rmcalls_34492527 canary: canary_blocks=1 mutants=110 rejected=110 accepted=0 skipped=0
+moderato_kc_rmcalls_34492527 sighash: blocks=1 bad=0 txs=11 sig_reenc_ok=7 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_rmcalls_34492527 sighash: type 0 1
+moderato_kc_rmcalls_34492527 sighash: type 2 3
+moderato_kc_rmcalls_34492527 sighash: type 118 7
+moderato_kc_rmcalls_34492527 sighash: sig 0 7
+moderato_kc_rmcalls_34629325 import: lane_canary 34629325 hf=15 np_gas=1927039 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_34629325 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=13 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_rmcalls_34629325 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_rmcalls_34629325 import: lanes payment=5 non_payment=8 system=0 np_gas_max=1927039 incentive_blocks=0
+moderato_kc_rmcalls_34629325 import: classify txs=13 payment_v1=5 payment_v2=5 payment_v3=5
+moderato_kc_rmcalls_34629325 import: canary parent_hash tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary number tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary gas_used tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary millis tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary timestamp tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary base_fee tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary general_gas tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary shared_gas tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary nonce tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary tx_root tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary wd_root tried=0 rejected=0
+moderato_kc_rmcalls_34629325 import: canary extra tried=0 rejected=0
+moderato_kc_rmcalls_34629325 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=13 tx_hash_ok=13
+moderato_kc_rmcalls_34629325 replay: type 0 4 0
+moderato_kc_rmcalls_34629325 replay: type 2 5 0
+moderato_kc_rmcalls_34629325 replay: type 118 4 0
+moderato_kc_rmcalls_34629325 canary: canary_blocks=1 mutants=110 rejected=110 accepted=0 skipped=0
+moderato_kc_rmcalls_34629325 sighash: blocks=1 bad=0 txs=13 sig_reenc_ok=4 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_rmcalls_34629325 sighash: type 0 4
+moderato_kc_rmcalls_34629325 sighash: type 2 5
+moderato_kc_rmcalls_34629325 sighash: type 118 4
+moderato_kc_rmcalls_34629325 sighash: sig 0 4
+moderato_kc_rmcalls_37407231 import: lane_canary 37407231 hf=15 np_gas=78826 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_37407231 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_rmcalls_37407231 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_rmcalls_37407231 import: lanes payment=1 non_payment=3 system=0 np_gas_max=78826 incentive_blocks=0
+moderato_kc_rmcalls_37407231 import: classify txs=4 payment_v1=1 payment_v2=1 payment_v3=1
+moderato_kc_rmcalls_37407231 import: canary parent_hash tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary number tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary gas_used tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary millis tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary timestamp tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary base_fee tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary general_gas tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary shared_gas tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary ommers_hash tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary nonce tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary tx_root tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary wd_root tried=0 rejected=0
+moderato_kc_rmcalls_37407231 import: canary extra tried=0 rejected=0
+moderato_kc_rmcalls_37407231 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=4 tx_hash_ok=4
+moderato_kc_rmcalls_37407231 replay: type 0 1 0
+moderato_kc_rmcalls_37407231 replay: type 2 2 0
+moderato_kc_rmcalls_37407231 replay: type 118 1 0
+moderato_kc_rmcalls_37407231 canary: canary_blocks=1 mutants=92 rejected=92 accepted=0 skipped=0
+moderato_kc_rmcalls_37407231 sighash: blocks=1 bad=0 txs=4 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_rmcalls_37407231 sighash: type 0 1
+moderato_kc_rmcalls_37407231 sighash: type 2 2
+moderato_kc_rmcalls_37407231 sighash: type 118 1
+moderato_kc_rmcalls_37407231 sighash: sig 4 1
+moderato_kc_rmcalls_unauth import: lane_canary 34492469 hf=14 np_gas=102632 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_unauth import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=6 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_rmcalls_unauth import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_rmcalls_unauth import: lanes payment=2 non_payment=4 system=0 np_gas_max=102632 incentive_blocks=0
+moderato_kc_rmcalls_unauth import: classify txs=6 payment_v1=2 payment_v2=2 payment_v3=2
+moderato_kc_rmcalls_unauth import: canary parent_hash tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary number tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary gas_used tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary millis tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary timestamp tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary base_fee tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary general_gas tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary shared_gas tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary ommers_hash tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary nonce tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary tx_root tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary wd_root tried=0 rejected=0
+moderato_kc_rmcalls_unauth import: canary extra tried=0 rejected=0
+moderato_kc_rmcalls_unauth replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=6 tx_hash_ok=6
+moderato_kc_rmcalls_unauth replay: type 2 4 0
+moderato_kc_rmcalls_unauth replay: type 118 2 0
+moderato_kc_rmcalls_unauth canary: canary_blocks=1 mutants=65 rejected=65 accepted=0 skipped=0
+moderato_kc_rmcalls_unauth sighash: blocks=1 bad=0 txs=6 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_rmcalls_unauth sighash: type 2 4
+moderato_kc_rmcalls_unauth sighash: type 118 2
+moderato_kc_rmcalls_unauth sighash: sig 4 2
+moderato_sv_kcadmin_access import: lane_canary 41347438 hf=16 np_gas=335043 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_access import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
+moderato_sv_kcadmin_access import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_sv_kcadmin_access import: lanes payment=1 non_payment=2 system=0 np_gas_max=335043 incentive_blocks=0
+moderato_sv_kcadmin_access import: classify txs=3 payment_v1=1 payment_v2=1 payment_v3=1
+moderato_sv_kcadmin_access import: canary parent_hash tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary number tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary gas_used tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary millis tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary timestamp tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary base_fee tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary general_gas tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary shared_gas tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary gas_limit_delta tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary ommers_hash tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary nonce tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary tx_root tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary wd_root tried=0 rejected=0
+moderato_sv_kcadmin_access import: canary extra tried=0 rejected=0
+moderato_sv_kcadmin_access replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+moderato_sv_kcadmin_access replay: type 2 2 0
+moderato_sv_kcadmin_access replay: type 118 1 0
+moderato_sv_kcadmin_access canary: canary_blocks=1 mutants=82 rejected=82 accepted=0 skipped=0
+moderato_sv_kcadmin_access sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_sv_kcadmin_access sighash: type 2 2
+moderato_sv_kcadmin_access sighash: type 118 1
+moderato_sv_kcadmin_access sighash: sig 0 1
+moderato_sv_kcadmin_badformat import: lane_canary 41347462 hf=16 np_gas=5593525 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_badformat import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=13 genesis=0 genesis_root=0 unlinked=0
+moderato_sv_kcadmin_badformat import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_sv_kcadmin_badformat import: lanes payment=6 non_payment=7 system=0 np_gas_max=5593525 incentive_blocks=0
+moderato_sv_kcadmin_badformat import: classify txs=13 payment_v1=6 payment_v2=6 payment_v3=6
+moderato_sv_kcadmin_badformat import: canary parent_hash tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary number tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary gas_used tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary millis tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary timestamp tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary base_fee tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary general_gas tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary shared_gas tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary gas_limit_delta tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary ommers_hash tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary nonce tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary tx_root tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary wd_root tried=0 rejected=0
+moderato_sv_kcadmin_badformat import: canary extra tried=0 rejected=0
+moderato_sv_kcadmin_badformat replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=13 tx_hash_ok=13
+moderato_sv_kcadmin_badformat replay: type 0 4 0
+moderato_sv_kcadmin_badformat replay: type 2 3 0
+moderato_sv_kcadmin_badformat replay: type 118 6 0
+moderato_sv_kcadmin_badformat canary: canary_blocks=1 mutants=115 rejected=115 accepted=0 skipped=0
+moderato_sv_kcadmin_badformat sighash: blocks=1 bad=0 txs=13 sig_reenc_ok=6 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_sv_kcadmin_badformat sighash: type 0 4
+moderato_sv_kcadmin_badformat sighash: type 2 3
+moderato_sv_kcadmin_badformat sighash: type 118 6
+moderato_sv_kcadmin_badformat sighash: sig 0 5
+moderato_sv_kcadmin_badformat sighash: sig 2 1
+moderato_sv_kcadmin_false import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+moderato_sv_kcadmin_false import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_sv_kcadmin_false import: lanes payment=0 non_payment=2 system=0 np_gas_max=80427 incentive_blocks=0
+moderato_sv_kcadmin_false import: classify txs=2 payment_v1=0 payment_v2=0 payment_v3=0
+moderato_sv_kcadmin_false import: canary parent_hash tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary number tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary gas_used tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary millis tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary timestamp tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary base_fee tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary general_gas tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary shared_gas tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary gas_limit_delta tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary ommers_hash tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary nonce tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary tx_root tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary wd_root tried=0 rejected=0
+moderato_sv_kcadmin_false import: canary extra tried=0 rejected=0
+moderato_sv_kcadmin_false replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+moderato_sv_kcadmin_false replay: type 2 1 0
+moderato_sv_kcadmin_false replay: type 118 1 0
+moderato_sv_kcadmin_false canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
+moderato_sv_kcadmin_false sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_sv_kcadmin_false sighash: type 2 1
+moderato_sv_kcadmin_false sighash: type 118 1
+moderato_sv_kcadmin_false sighash: sig 0 1
+moderato_sv_kcadmin_root import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
+moderato_sv_kcadmin_root import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_sv_kcadmin_root import: lanes payment=0 non_payment=3 system=0 np_gas_max=354103 incentive_blocks=0
+moderato_sv_kcadmin_root import: classify txs=3 payment_v1=0 payment_v2=0 payment_v3=0
+moderato_sv_kcadmin_root import: canary parent_hash tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary number tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary gas_used tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary millis tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary timestamp tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary base_fee tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary general_gas tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary shared_gas tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary gas_limit_delta tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary ommers_hash tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary nonce tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary tx_root tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary wd_root tried=0 rejected=0
+moderato_sv_kcadmin_root import: canary extra tried=0 rejected=0
+moderato_sv_kcadmin_root replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=3 tx_hash_ok=3
+moderato_sv_kcadmin_root replay: type 2 2 0
+moderato_sv_kcadmin_root replay: type 118 1 0
+moderato_sv_kcadmin_root canary: canary_blocks=1 mutants=82 rejected=82 accepted=0 skipped=0
+moderato_sv_kcadmin_root sighash: blocks=1 bad=0 txs=3 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_sv_kcadmin_root sighash: type 2 2
+moderato_sv_kcadmin_root sighash: type 118 1
+moderato_sv_kcadmin_root sighash: sig 0 1
+moderato_sv_kcadmin_v1 import: lane_canary 41360304 hf=16 np_gas=2054683 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_v1 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=8 genesis=0 genesis_root=0 unlinked=0
+moderato_sv_kcadmin_v1 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_sv_kcadmin_v1 import: lanes payment=4 non_payment=4 system=0 np_gas_max=2054683 incentive_blocks=0
+moderato_sv_kcadmin_v1 import: classify txs=8 payment_v1=4 payment_v2=4 payment_v3=4
+moderato_sv_kcadmin_v1 import: canary parent_hash tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary number tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary gas_used tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary millis tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary timestamp tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary base_fee tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary general_gas tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary shared_gas tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary gas_limit_delta tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary ommers_hash tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary nonce tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary tx_root tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary wd_root tried=0 rejected=0
+moderato_sv_kcadmin_v1 import: canary extra tried=0 rejected=0
+moderato_sv_kcadmin_v1 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=8 tx_hash_ok=8
+moderato_sv_kcadmin_v1 replay: type 0 1 0
+moderato_sv_kcadmin_v1 replay: type 2 6 0
+moderato_sv_kcadmin_v1 replay: type 118 1 0
+moderato_sv_kcadmin_v1 canary: canary_blocks=1 mutants=74 rejected=74 accepted=0 skipped=0
+moderato_sv_kcadmin_v1 sighash: blocks=1 bad=0 txs=8 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_sv_kcadmin_v1 sighash: type 0 1
+moderato_sv_kcadmin_v1 sighash: type 2 6
+moderato_sv_kcadmin_v1 sighash: type 118 1
+moderato_sv_kcadmin_v1 sighash: sig 0 1
+moderato_sv_kcadmin_webauthn import: lane_canary 41360277 hf=16 np_gas=436272 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_webauthn import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=8 genesis=0 genesis_root=0 unlinked=0
+moderato_sv_kcadmin_webauthn import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_sv_kcadmin_webauthn import: lanes payment=2 non_payment=6 system=0 np_gas_max=436272 incentive_blocks=0
+moderato_sv_kcadmin_webauthn import: classify txs=8 payment_v1=2 payment_v2=2 payment_v3=2
+moderato_sv_kcadmin_webauthn import: canary parent_hash tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary number tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary gas_used tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary millis tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary timestamp tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary base_fee tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary general_gas tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary shared_gas tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary gas_limit_delta tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary ommers_hash tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary nonce tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary tx_root tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary wd_root tried=0 rejected=0
+moderato_sv_kcadmin_webauthn import: canary extra tried=0 rejected=0
+moderato_sv_kcadmin_webauthn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=8 tx_hash_ok=8
+moderato_sv_kcadmin_webauthn replay: type 0 2 0
+moderato_sv_kcadmin_webauthn replay: type 2 5 0
+moderato_sv_kcadmin_webauthn replay: type 118 1 0
+moderato_sv_kcadmin_webauthn canary: canary_blocks=1 mutants=72 rejected=72 accepted=0 skipped=0
+moderato_sv_kcadmin_webauthn sighash: blocks=1 bad=0 txs=8 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_sv_kcadmin_webauthn sighash: type 0 2
+moderato_sv_kcadmin_webauthn sighash: type 2 5
+moderato_sv_kcadmin_webauthn sighash: type 118 1
+moderato_sv_kcadmin_webauthn sighash: sig 0 1
+moderato_sv_kcadmin_webauthn_badsig import: lane_canary 41360281 hf=16 np_gas=162638 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_webauthn_badsig import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=14 genesis=0 genesis_root=0 unlinked=0
+moderato_sv_kcadmin_webauthn_badsig import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_sv_kcadmin_webauthn_badsig import: lanes payment=10 non_payment=4 system=0 np_gas_max=162638 incentive_blocks=0
+moderato_sv_kcadmin_webauthn_badsig import: classify txs=14 payment_v1=10 payment_v2=10 payment_v3=10
+moderato_sv_kcadmin_webauthn_badsig import: canary parent_hash tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary number tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary gas_used tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary millis tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary timestamp tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary base_fee tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary general_gas tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary shared_gas tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary gas_limit_delta tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary ommers_hash tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary nonce tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary tx_root tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary wd_root tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig import: canary extra tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_badsig replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=14 tx_hash_ok=14
+moderato_sv_kcadmin_webauthn_badsig replay: type 0 3 0
+moderato_sv_kcadmin_webauthn_badsig replay: type 2 9 0
+moderato_sv_kcadmin_webauthn_badsig replay: type 118 2 0
+moderato_sv_kcadmin_webauthn_badsig canary: canary_blocks=1 mutants=115 rejected=115 accepted=0 skipped=0
+moderato_sv_kcadmin_webauthn_badsig sighash: blocks=1 bad=0 txs=14 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_sv_kcadmin_webauthn_badsig sighash: type 0 3
+moderato_sv_kcadmin_webauthn_badsig sighash: type 2 9
+moderato_sv_kcadmin_webauthn_badsig sighash: type 118 2
+moderato_sv_kcadmin_webauthn_badsig sighash: sig 0 2
+moderato_sv_kcadmin_webauthn_false import: lane_canary 41360354 hf=16 np_gas=1804520 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_webauthn_false import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=10 genesis=0 genesis_root=0 unlinked=0
+moderato_sv_kcadmin_webauthn_false import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_sv_kcadmin_webauthn_false import: lanes payment=7 non_payment=3 system=0 np_gas_max=1804520 incentive_blocks=0
+moderato_sv_kcadmin_webauthn_false import: classify txs=10 payment_v1=7 payment_v2=7 payment_v3=7
+moderato_sv_kcadmin_webauthn_false import: canary parent_hash tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary number tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary gas_used tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary millis tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary timestamp tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary base_fee tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary general_gas tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary shared_gas tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary gas_limit_delta tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary ommers_hash tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary nonce tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary tx_root tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary wd_root tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false import: canary extra tried=0 rejected=0
+moderato_sv_kcadmin_webauthn_false replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=10 tx_hash_ok=10
+moderato_sv_kcadmin_webauthn_false replay: type 0 2 0
+moderato_sv_kcadmin_webauthn_false replay: type 2 2 0
+moderato_sv_kcadmin_webauthn_false replay: type 118 6 0
+moderato_sv_kcadmin_webauthn_false canary: canary_blocks=1 mutants=98 rejected=98 accepted=0 skipped=0
+moderato_sv_kcadmin_webauthn_false sighash: blocks=1 bad=0 txs=10 sig_reenc_ok=6 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_sv_kcadmin_webauthn_false sighash: type 0 2
+moderato_sv_kcadmin_webauthn_false sighash: type 2 2
+moderato_sv_kcadmin_webauthn_false sighash: type 118 6
+moderato_sv_kcadmin_webauthn_false sighash: sig 0 6
 moderato_t4 import: lane_canary 17505626 hf=7 np_gas=4192252 at_budget=105 below_budget=105
 moderato_t4 import: canary 17505627 gas_limit_delta shared_gas
 moderato_t4 import: canary 17505628 gas_limit_delta shared_gas
@@ -370,6 +989,34 @@ presto_7702 sighash: auth 0xff130fef9d8304d18d806069aacd9e12563ae85fd446ddc62557
 presto_7702 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=2 authority_ok=2 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
 presto_7702 sighash: type 4 1
 presto_7702 sighash: senders 4 1 0 0
+presto_aa_create_burn import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_aa_create_burn import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_aa_create_burn import: lanes payment=0 non_payment=1 system=1 np_gas_max=10000000 incentive_blocks=0
+presto_aa_create_burn import: classify txs=1 payment_v1=0 payment_v2=0 payment_v3=0
+presto_aa_create_burn import: canary parent_hash tried=0 rejected=0
+presto_aa_create_burn import: canary number tried=0 rejected=0
+presto_aa_create_burn import: canary gas_used tried=0 rejected=0
+presto_aa_create_burn import: canary millis tried=0 rejected=0
+presto_aa_create_burn import: canary timestamp tried=0 rejected=0
+presto_aa_create_burn import: canary base_fee tried=0 rejected=0
+presto_aa_create_burn import: canary general_gas tried=0 rejected=0
+presto_aa_create_burn import: canary shared_gas tried=0 rejected=0
+presto_aa_create_burn import: canary gas_limit_delta tried=0 rejected=0
+presto_aa_create_burn import: canary ommers_hash tried=0 rejected=0
+presto_aa_create_burn import: canary nonce tried=0 rejected=0
+presto_aa_create_burn import: canary tx_root tried=0 rejected=0
+presto_aa_create_burn import: canary wd_root tried=0 rejected=0
+presto_aa_create_burn import: canary extra tried=0 rejected=0
+presto_aa_create_burn replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_aa_create_burn replay: type 0 1 0
+presto_aa_create_burn replay: type 118 1 0
+presto_aa_create_burn canary: canary_blocks=1 mutants=58 rejected=58 accepted=0 skipped=0
+presto_aa_create_burn sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_aa_create_burn sighash: type 0 1
+presto_aa_create_burn sighash: type 118 1
+presto_aa_create_burn sighash: senders 0 1 0 0
+presto_aa_create_burn sighash: senders 118 1 0 0
+presto_aa_create_burn sighash: sig 4 1
 presto_chan_close import: lane_canary 24464226 hf=9 np_gas=123237 at_budget=105 below_budget=incentive_gas
 presto_chan_close import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_chan_close import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
@@ -681,6 +1328,30 @@ presto_expiring_t1a sighash: type 118 1
 presto_expiring_t1a sighash: senders 0 1 0 0
 presto_expiring_t1a sighash: senders 118 1 0 0
 presto_expiring_t1a sighash: sig 3 1
+presto_factory_utf8 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_factory_utf8 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_factory_utf8 import: lanes payment=0 non_payment=1 system=1 np_gas_max=2080243 incentive_blocks=0
+presto_factory_utf8 import: classify txs=1 payment_v1=0 payment_v2=0 payment_v3=0
+presto_factory_utf8 import: canary parent_hash tried=0 rejected=0
+presto_factory_utf8 import: canary number tried=0 rejected=0
+presto_factory_utf8 import: canary gas_used tried=0 rejected=0
+presto_factory_utf8 import: canary millis tried=0 rejected=0
+presto_factory_utf8 import: canary timestamp tried=0 rejected=0
+presto_factory_utf8 import: canary base_fee tried=0 rejected=0
+presto_factory_utf8 import: canary general_gas tried=0 rejected=0
+presto_factory_utf8 import: canary shared_gas tried=0 rejected=0
+presto_factory_utf8 import: canary gas_limit_delta tried=0 rejected=0
+presto_factory_utf8 import: canary ommers_hash tried=0 rejected=0
+presto_factory_utf8 import: canary nonce tried=0 rejected=0
+presto_factory_utf8 import: canary tx_root tried=0 rejected=0
+presto_factory_utf8 import: canary wd_root tried=0 rejected=0
+presto_factory_utf8 import: canary extra tried=0 rejected=0
+presto_factory_utf8 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_factory_utf8 replay: type 0 2 0
+presto_factory_utf8 canary: canary_blocks=1 mutants=50 rejected=50 accepted=0 skipped=0
+presto_factory_utf8 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_factory_utf8 sighash: type 0 2
+presto_factory_utf8 sighash: senders 0 2 0 0
 presto_fee_burn import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_fee_burn import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_fee_burn import: lanes payment=0 non_payment=1 system=1 np_gas_max=330037 incentive_blocks=0
@@ -2212,6 +2883,80 @@ presto_reg_master sighash: type 118 2
 presto_reg_master sighash: senders 0 1 0 0
 presto_reg_master sighash: senders 118 2 0 0
 presto_reg_master sighash: sig 0 2
+presto_sv_webauthn_recover import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_sv_webauthn_recover import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_sv_webauthn_recover import: lanes payment=0 non_payment=2 system=0 np_gas_max=202687 incentive_blocks=0
+presto_sv_webauthn_recover import: classify txs=2 payment_v1=0 payment_v2=0 payment_v3=0
+presto_sv_webauthn_recover import: canary parent_hash tried=0 rejected=0
+presto_sv_webauthn_recover import: canary number tried=0 rejected=0
+presto_sv_webauthn_recover import: canary gas_used tried=0 rejected=0
+presto_sv_webauthn_recover import: canary millis tried=0 rejected=0
+presto_sv_webauthn_recover import: canary timestamp tried=0 rejected=0
+presto_sv_webauthn_recover import: canary base_fee tried=0 rejected=0
+presto_sv_webauthn_recover import: canary general_gas tried=0 rejected=0
+presto_sv_webauthn_recover import: canary shared_gas tried=0 rejected=0
+presto_sv_webauthn_recover import: canary gas_limit_delta tried=0 rejected=0
+presto_sv_webauthn_recover import: canary ommers_hash tried=0 rejected=0
+presto_sv_webauthn_recover import: canary nonce tried=0 rejected=0
+presto_sv_webauthn_recover import: canary tx_root tried=0 rejected=0
+presto_sv_webauthn_recover import: canary wd_root tried=0 rejected=0
+presto_sv_webauthn_recover import: canary extra tried=0 rejected=0
+presto_sv_webauthn_recover replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_sv_webauthn_recover replay: type 118 2 0
+presto_sv_webauthn_recover canary: canary_blocks=1 mutants=72 rejected=72 accepted=0 skipped=0
+presto_sv_webauthn_recover sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=2 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_sv_webauthn_recover sighash: type 118 2
+presto_sv_webauthn_recover sighash: sig 0 2
+presto_sv_webauthn_verify import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_sv_webauthn_verify import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_sv_webauthn_verify import: lanes payment=0 non_payment=1 system=0 np_gas_max=1003859 incentive_blocks=0
+presto_sv_webauthn_verify import: classify txs=1 payment_v1=0 payment_v2=0 payment_v3=0
+presto_sv_webauthn_verify import: canary parent_hash tried=0 rejected=0
+presto_sv_webauthn_verify import: canary number tried=0 rejected=0
+presto_sv_webauthn_verify import: canary gas_used tried=0 rejected=0
+presto_sv_webauthn_verify import: canary millis tried=0 rejected=0
+presto_sv_webauthn_verify import: canary timestamp tried=0 rejected=0
+presto_sv_webauthn_verify import: canary base_fee tried=0 rejected=0
+presto_sv_webauthn_verify import: canary general_gas tried=0 rejected=0
+presto_sv_webauthn_verify import: canary shared_gas tried=0 rejected=0
+presto_sv_webauthn_verify import: canary gas_limit_delta tried=0 rejected=0
+presto_sv_webauthn_verify import: canary ommers_hash tried=0 rejected=0
+presto_sv_webauthn_verify import: canary nonce tried=0 rejected=0
+presto_sv_webauthn_verify import: canary tx_root tried=0 rejected=0
+presto_sv_webauthn_verify import: canary wd_root tried=0 rejected=0
+presto_sv_webauthn_verify import: canary extra tried=0 rejected=0
+presto_sv_webauthn_verify replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1
+presto_sv_webauthn_verify replay: type 118 1 0
+presto_sv_webauthn_verify canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_sv_webauthn_verify sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_sv_webauthn_verify sighash: type 118 1
+presto_sv_webauthn_verify sighash: sig 0 1
+presto_sv_webauthn_verify2 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_sv_webauthn_verify2 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_sv_webauthn_verify2 import: lanes payment=0 non_payment=2 system=0 np_gas_max=1579743 incentive_blocks=0
+presto_sv_webauthn_verify2 import: classify txs=2 payment_v1=0 payment_v2=0 payment_v3=0
+presto_sv_webauthn_verify2 import: canary parent_hash tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary number tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary gas_used tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary millis tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary timestamp tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary base_fee tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary general_gas tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary shared_gas tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary gas_limit_delta tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary ommers_hash tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary nonce tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary tx_root tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary wd_root tried=0 rejected=0
+presto_sv_webauthn_verify2 import: canary extra tried=0 rejected=0
+presto_sv_webauthn_verify2 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=2 tx_hash_ok=2
+presto_sv_webauthn_verify2 replay: type 2 1 0
+presto_sv_webauthn_verify2 replay: type 118 1 0
+presto_sv_webauthn_verify2 canary: canary_blocks=1 mutants=68 rejected=68 accepted=0 skipped=0
+presto_sv_webauthn_verify2 sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_sv_webauthn_verify2 sighash: type 2 1
+presto_sv_webauthn_verify2 sighash: type 118 1
+presto_sv_webauthn_verify2 sighash: sig 0 1
 presto_t1 import: canary 4494221 gas_limit_delta shared_gas
 presto_t1 import: canary 4494222 gas_limit_delta shared_gas
 presto_t1 import: canary 4494223 gas_limit_delta shared_gas
@@ -2255,6 +3000,34 @@ presto_t1 replay: type 0 20 0
 presto_t1 canary: canary_blocks=20 mutants=800 rejected=800 accepted=0 skipped=0
 presto_t1 sighash: blocks=20 bad=0 txs=20 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
 presto_t1 sighash: type 0 20
+presto_t20_dirty_addr import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
+presto_t20_dirty_addr import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_t20_dirty_addr import: lanes payment=1 non_payment=0 system=1 np_gas_max=0 incentive_blocks=0
+presto_t20_dirty_addr import: classify txs=1 payment_v1=1 payment_v2=0 payment_v3=0
+presto_t20_dirty_addr import: canary parent_hash tried=0 rejected=0
+presto_t20_dirty_addr import: canary number tried=0 rejected=0
+presto_t20_dirty_addr import: canary gas_used tried=0 rejected=0
+presto_t20_dirty_addr import: canary millis tried=0 rejected=0
+presto_t20_dirty_addr import: canary timestamp tried=0 rejected=0
+presto_t20_dirty_addr import: canary base_fee tried=0 rejected=0
+presto_t20_dirty_addr import: canary general_gas tried=0 rejected=0
+presto_t20_dirty_addr import: canary shared_gas tried=0 rejected=0
+presto_t20_dirty_addr import: canary gas_limit_delta tried=0 rejected=0
+presto_t20_dirty_addr import: canary ommers_hash tried=0 rejected=0
+presto_t20_dirty_addr import: canary nonce tried=0 rejected=0
+presto_t20_dirty_addr import: canary tx_root tried=0 rejected=0
+presto_t20_dirty_addr import: canary wd_root tried=0 rejected=0
+presto_t20_dirty_addr import: canary extra tried=0 rejected=0
+presto_t20_dirty_addr replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=2 tx_hash_ok=2
+presto_t20_dirty_addr replay: type 0 1 0
+presto_t20_dirty_addr replay: type 118 1 0
+presto_t20_dirty_addr canary: canary_blocks=1 mutants=59 rejected=59 accepted=0 skipped=0
+presto_t20_dirty_addr sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_t20_dirty_addr sighash: type 0 1
+presto_t20_dirty_addr sighash: type 118 1
+presto_t20_dirty_addr sighash: senders 0 1 0 0
+presto_t20_dirty_addr sighash: senders 118 1 0 0
+presto_t20_dirty_addr sighash: sig 0 1
 presto_t4 import: canary 20636955 gas_limit_delta shared_gas
 presto_t4 import: canary 20636956 gas_limit_delta shared_gas
 presto_t4 import: canary 20636957 gas_limit_delta shared_gas

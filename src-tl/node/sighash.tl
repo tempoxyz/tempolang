@@ -18,6 +18,9 @@ fn sh_init() -> u64 {
         sh_s = arena_alloc(32);
         sh_buf = arena_alloc(128);
         sh_h2 = arena_alloc(32);
+        sh_cad = arena_alloc(128);
+        sh_cao = arena_alloc(32);
+        sh_cap = arena_alloc(32);
     }
     return 0;
 }
@@ -143,7 +146,7 @@ fn tx_fee_payer_hash(t: u64, sender: u64, out: u64) -> u64 {
     return 0;
 }
 
-// Recovery hooks (secp256k1_recover, sha256, config_verify, p256_verify,
+// Recovery hooks (secp256k1_recover, sha256, p256_verify,
 // webauthn_verify; 0 ok, 1 unavailable, 2 invalid) come from the crypto
 // lane's src-tl/crypto/hooks.tl, or from node/crypto_stub.tl and
 // node/crypto_stub_p256.tl while a primitive is missing.
@@ -183,7 +186,114 @@ fn approval_recover(hash: u64, out20: u64) -> u64 {
         return e3;
     }
     mem_copy(out20, po[fld(sg_ca, 0)], 20);
-    return config_verify(sg_ca, hash);
+    return ca_verify(sg_ca, hash);
+}
+
+// configurable_account_digest(inner, account, version): keccak256(
+// "tempo:configurable-account:signature" || inner || account || version be8).
+var sh_cad: u64;      // 128: digest preimage, then the digest at +96 (sh_init
+                      // allocates it: ca_verify_in passes sh_cad + 96 to
+                      // ca_digest, evaluated before any call could)
+var sh_cao: u64;      // 32: recovered owner
+var sh_cap: u64;      // 32: previous owner
+var sh_cadom: [u8; 36] = "tempo:configurable-account:signature";
+
+fn ca_digest(inner32: u64, acct20: u64, version: u64, out32: u64) -> u64 {
+    sh_init();
+    let i = 0;
+    while i < 36 fuel 36 {
+        store8(sh_cad + i, sh_cadom[i]);
+        i = i + 1;
+    }
+    mem_copy(sh_cad + 36, inner32, 32);
+    mem_copy(sh_cad + 68, acct20, 20);
+    i = 0;
+    while i < 8 fuel 8 {
+        store8(sh_cad + 88 + i, (version >> ((7 - i) * 8)) & 255);
+        i = i + 1;
+    }
+    keccak256(sh_cad, 96, out32);
+    return 0;
+}
+
+// ConfigurableAccountSignature::verify_approvals(inner) for the decoded
+// S_CA_SIG slot c (shape checked by sig.tl ca_validate): each approval
+// recovers a configured owner, owners strictly ascending, no approval once
+// the threshold is met (ExcessSignatures, also when dropping the lightest
+// approval would still meet it), and the weight reaches the threshold.
+// 0 ok, 1 unavailable (a crypto hook), 2 invalid. The sg_* globals are kept.
+fn ca_verify(c: u64, inner32: u64) -> u64 {
+    let t0 = sg_type; let t1 = sg_prim; let t2 = sg_r; let t3 = sg_s;
+    let t4 = sg_v; let t5 = sg_par; let t6 = sg_x; let t7 = sg_y;
+    let t8 = sg_pre; let t9 = sg_wa; let t10 = sg_wa_len; let t11 = sg_user;
+    let t12 = sg_ca; let t13 = sg_off; let t14 = sg_len;
+    let e = ca_verify_in(c, inner32);
+    sg_type = t0; sg_prim = t1; sg_r = t2; sg_s = t3; sg_v = t4; sg_par = t5;
+    sg_x = t6; sg_y = t7; sg_pre = t8; sg_wa = t9; sg_wa_len = t10; sg_user = t11;
+    sg_ca = t12; sg_off = t13; sg_len = t14;
+    return e;
+}
+
+fn ca_verify_in(c: u64, inner32: u64) -> u64 {
+    let acct = po[fld(c, 0)];
+    let cfg = fld(c, 1);
+    let version = pv[fld(cfg, 1)];
+    let threshold = pv[fld(cfg, 2)];
+    let owners = fld(cfg, 3);
+    let sigs = fld(c, 2);
+    let n = pl[sigs];
+    if threshold == 0 || n == 0 || n > 8 {
+        return 2;
+    }
+    ca_digest(inner32, acct, version, sh_cad + 96);
+    let d = sh_cad + 96;
+    let weight = 0;
+    let minw = 256;
+    let k = 0;
+    while k < n fuel 8 {
+        let sg = pv[sigs] + k;
+        if sig_parse(po[sg], pl[sg], SIGM_PRIM) != 0 {
+            return 2;
+        }
+        let e = approval_recover(d, sh_cao);
+        if e != 0 {
+            return e;
+        }
+        let w = 0;
+        let j = 0;
+        while j < pl[owners] fuel 64 {
+            let o = pv[owners] + j;
+            if mem_eq(po[fld(o, 0)], sh_cao, 20) == 1 {
+                w = pv[fld(o, 1)];
+            }
+            j = j + 1;
+        }
+        if k > 0 && weight >= threshold {
+            return 2;   // record_owner: ExcessSignatures
+        }
+        if w == 0 {
+            return 2;   // SignerNotOwner
+        }
+        if k > 0 && mem_cmp(sh_cap, sh_cao, 20) != 0 {
+            return 2;   // SignersNotAscending (mem_cmp: 0 when a < b)
+        }
+        mem_copy(sh_cap, sh_cao, 20);
+        weight = weight + w;
+        if w < minw {
+            minw = w;
+        }
+        if weight >= threshold && k + 1 != n {
+            return 2;   // ExcessSignatures
+        }
+        k = k + 1;
+    }
+    if weight < threshold {
+        return 2;       // WeightBelowThreshold
+    }
+    if weight >= threshold + minw {
+        return 2;       // finish: ExcessSignatures
+    }
+    return 0;
 }
 
 var sh_hash: u64;
