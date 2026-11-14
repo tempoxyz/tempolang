@@ -37,7 +37,7 @@
 //                     an arena_alloc result is known below 2^47 (one
 //                     hint-less mmap, trapping past its end), so
 //                     @range(140737488355328) holds an arena pointer
-//     @cap(name) @grant(name)  effect capabilities (90), in effects.tl
+//     @effect(name) @grant(name)  effect capabilities (90), in effects.tl
 //
 // An attribute that is not one of these, repeated, after priv or not before
 // a fn is 60 (one inside a body is pass 2's syntax error 12).
@@ -103,7 +103,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy cap grant ";
+var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant ";
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
 // the pending ones while pass 1 reads them.
 var sf_rbnd: [u64; SYM_CAP];
