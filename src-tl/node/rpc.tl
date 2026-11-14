@@ -773,6 +773,12 @@ fn rpc_block_json(full: u64) -> u64 {
         rj_key(rk_proposer); rpc_span(fld(c, 3));
         rj_end_obj();
     }
+    if full == 3 {
+        // eth_getHeaderBy*: the block's fields without size, uncles and body
+        rj_key(rk_timestampMillis); rj_qty(pv[fld(inner, 11)] * 1000 + pv[fld(hdr, H_MILLIS)]);
+        rj_end_obj();
+        return 0;
+    }
     if full == 2 {
         rj_end_obj();
         rj_key(rk_body);
@@ -2098,7 +2104,7 @@ fn rpc_extra(m: u64, mn: u64) -> u64 {
         rpc_extra_ret = m_get_latest();
         return 1;
     }
-    return 0;
+    return rpc_more(m, mn);
 }
 
 // ---- dispatch -----------------------------------------------------------------

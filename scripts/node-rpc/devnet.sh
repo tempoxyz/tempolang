@@ -7,6 +7,11 @@
 #   start <dir>    start it (genesis.json, the chain's genesis, lands in <dir>)
 #   stop <dir>     stop the node whose PID <dir>/tempo.pid holds, and only it
 #   status <dir>   head block number, or "down"
+#   import <dir> <stream.txt.gz>  load a recorded chain instead: the blocks
+#                  (R lines past genesis) of a tests/node/rpc fixture's
+#                  stream into <dir>/data with tempo import --chain dev, so a
+#                  later start (with a long BLOCK_TIME) serves that chain
+#                  again for recording new requests (queries.sh ONLY=more)
 #   follow <dir> [count]  build the tl follower (scripts/node-follow/build.sh,
 #                  STATE_FILES=full) and run it over the chain from genesis as
 #                  scripts/mixnet/tl-follow.sh does (genesis.sh lines, then
@@ -14,7 +19,7 @@
 #                  from genesis); its lines go to stdout and <dir>/follow.out,
 #                  the last line is "follow: block 0 <hash> ok|bad, <n> blocks
 #                  after it, <k> state=ok" (ok: the follower's genesis hash is the RPC's)
-# usage: scripts/node-rpc/devnet.sh start|stop|status|follow <dir> [count]
+# usage: scripts/node-rpc/devnet.sh start|stop|status|follow|import <dir> [count|stream]
 # env: TEMPO (default ~/devnet/bin/tempo), PORT (HTTP RPC, default 18645; the
 #      auth RPC at PORT+6, p2p at PORT-42), BLOCK_TIME (default 1s),
 #      TLC (default tests/crypto/tlc.sh), FOLLOW_BIN (reuse a built follower)
@@ -31,6 +36,13 @@ call() { curl -sf -m 10 -X POST -H 'content-type: application/json' \
   --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" "$RPC" | jq -r .result; }
 alive() { [ -s "$DIR/tempo.pid" ] && kill -0 "$(cat "$DIR/tempo.pid")" 2> /dev/null; }
 case $CMD in
+import)
+  [ ! -d "$DIR/data" ] || { echo "devnet: $DIR/data exists" >&2; exit 1; }
+  gzip -dc "$3" | sed -n 's/^R 0x//p' | tail -n +2 | xxd -r -p > "$DIR/chain.rlp"
+  nice -n 15 "$TEMPO" import --chain dev --datadir "$DIR/data" "$DIR/chain.rlp" > "$DIR/import.log" 2>&1 || true
+  grep -q 'Import complete' "$DIR/import.log" || { tail -5 "$DIR/import.log" >&2; exit 1; }
+  grep 'Import complete' "$DIR/import.log" | sed 's/.*Import complete/devnet: imported/'
+  ;;
 start)
   if alive; then echo "devnet: already running, pid $(cat "$DIR/tempo.pid") rpc $RPC"; exit 0; fi
   "$TEMPO" dump-genesis --chain dev 2> /dev/null | sed -n '/^{/,$p' > "$DIR/genesis.json"

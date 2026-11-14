@@ -15,10 +15,17 @@
 # env: STATE (all: the state queries cover every block's accounts and slots;
 #      last: only the last block's, for a follower that keeps only the last
 #      block's prestate; none), SLOTS (max eth_getStorageAt requests, 400),
-#      CONSENSUS (1: also consensus_getFinalization for every block)
+#      CONSENSUS (1: also consensus_getFinalization for every block),
+#      MORE (1, the default: also per block eth_getHeaderBy{Number,Hash},
+#      eth_getUncleBy*AndIndex, debug_getRawReceipts and eth_feeHistory up to
+#      4 blocks back, then eth_feeHistory over the window with percentile
+#      sets, null, none, [], count 0 and bad percentiles, web3_sha3,
+#      net_version and eth_syncing), ONLY (more: only those, the requests a
+#      fixture recorded before them lacks)
 set -eu
 RPC=$1; FIRST=$2; LAST=$3
-STATE=${STATE:-all}; SLOTS=${SLOTS:-400}; CONSENSUS=${CONSENSUS:-0}
+STATE=${STATE:-all}; SLOTS=${SLOTS:-400}; CONSENSUS=${CONSENSUS:-0}; MORE=${MORE:-1}; ONLY=${ONLY:-0}
+[ "$ONLY" = more ] && { ONLY=1; MORE=1; STATE=none; }
 H=$(mktemp -d); trap 'rm -rf "$H"' EXIT
 post() { # body-file -> response on stdout, retried
   n=0
@@ -59,12 +66,16 @@ while [ "$b" -le "$LAST" ]; do
 done
 LASTX=$(printf '0x%x' "$LAST")
 jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/traces" \
-   --arg last "$LASTX" --arg state "$STATE" --argjson slots "$SLOTS" --arg cons "$CONSENSUS" '
+   --arg last "$LASTX" --arg state "$STATE" --argjson slots "$SLOTS" --arg cons "$CONSENSUS" \
+   --arg more "$MORE" --arg only "$ONLY" '
   def q($m; $p): {jsonrpc: "2.0", method: $m, params: $p};
   def hexn: ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end));
   ($B | map(select(. != null))) as $bs
   | ($R | map(select(. != null)) | add // []) as $rs
-  | [ q("eth_chainId"; []),
+  | ($bs | first.number | hexn) as $fn
+  | ($last | hexn) as $ln
+  | def hx: "0x" + ([recurse(if . >= 16 then (. / 16 | floor) else empty end)] | map(. % 16) | reverse | map("0123456789abcdef"[.:.+1]) | add);
+    (if $only == "1" then [] else [ q("eth_chainId"; []),
       ($bs[] | . as $b
         | q("eth_getBlockByNumber"; [$b.number, false]),
           q("eth_getBlockByNumber"; [$b.number, true]),
@@ -107,5 +118,35 @@ jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/trac
       q("eth_getBlockByNumber"; ["0xzz", false]),
       q("eth_getTransactionByHash"; ["0x12"]),
       q("eth_getBalance"; ["0x12", $last])
-    ]
+    ] end)
+    + (if $more == "1" then [
+      ($bs[] | . as $b
+        | q("eth_getHeaderByNumber"; [$b.number]),
+          q("eth_getHeaderByHash"; [$b.hash]),
+          q("eth_getUncleByBlockNumberAndIndex"; [$b.number, "0x0"]),
+          q("eth_getUncleByBlockHashAndIndex"; [$b.hash, "0x0"]),
+          q("debug_getRawReceipts"; [$b.number]),
+          q("debug_getRawReceipts"; [$b.hash]),
+          (($b.number | hexn) as $n | [4, $n - $fn + 1] | min | q("eth_feeHistory"; [hx, $b.number, [25, 50, 75]]))),
+      ($ln - $fn + 1) as $w | (($fn + $ln) / 2 | floor | hx) as $mid
+      | q("eth_feeHistory"; [($w | hx), $last, [0, 10, 25, 50, 75, 90, 100]]),
+        q("eth_feeHistory"; [$w, $last, null]),
+        q("eth_feeHistory"; [($w | hx), $last]),
+        q("eth_feeHistory"; [($w | hx), $last, []]),
+        q("eth_feeHistory"; ["0x1", ($fn | hx), [50]]),
+        q("eth_feeHistory"; ["0x0", $last, [50]]),
+        q("eth_feeHistory"; ["0x2", $mid, [12.5, 33.3, 99.9]]),
+        q("eth_feeHistory"; ["0x2", $mid, [50, 10]]),
+        q("eth_feeHistory"; ["0x2", $mid, [101]]),
+        q("eth_feeHistory"; ["0x2", $mid, [-1]]),
+        q("eth_feeHistory"; ["0x2", "0xzz", []]),
+        q("eth_getHeaderByHash"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef"]),
+        q("eth_getUncleByBlockHashAndIndex"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", "0x0"]),
+        q("debug_getRawReceipts"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef"]),
+        q("web3_sha3"; ["0x"]),
+        q("web3_sha3"; ["0x68656c6c6f"]),
+        q("web3_sha3"; ["0xzz"]),
+        q("net_version"; []),
+        q("eth_syncing"; [])
+    ] else [] end)
   | to_entries[] | .value + {id: (.key + 1)}'
