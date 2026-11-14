@@ -528,6 +528,53 @@ var rk_key2: [u8; 4] = "key";
 var rk_val: [u8; 4] = "val";
 var rk_sub: [u8; 4] = "sub";
 
+// Each frame's steps as a chain and each call step's child frame, built in
+// one pass, so writing a frame walks its own steps only.
+var rpt_vm_next: u64;           // per step: the next step of its frame + 1
+var rpt_vm_kid: u64;            // per step: the frame its call entered + 1
+var rpt_vm_first: u64;          // per frame: its first step + 1
+var rpt_vm_last: u64;           // per frame: its last step + 1
+
+fn rpt_vm_index() -> u64 {
+    if rpt_vm_next == 0 {
+        rpt_vm_next = mmap(8 * TR_MAXST);
+        rpt_vm_kid = mmap(8 * TR_MAXST);
+        rpt_vm_first = mmap(8 * TR_MAXF);
+        rpt_vm_last = mmap(8 * TR_MAXF);
+    }
+    let f = 0;
+    while f < tr_nf fuel TR_MAXF {
+        store64(rpt_vm_first + 8 * f, 0);
+        store64(rpt_vm_last + 8 * f, 0);
+        f = f + 1;
+    }
+    let i = 0;
+    while i < tr_nst fuel TR_MAXST {
+        store64(rpt_vm_next + 8 * i, 0);
+        store64(rpt_vm_kid + 8 * i, 0);
+        let g = load64(tr_sr2(i) + 104);
+        if g != 0 {
+            let l = load64(rpt_vm_last + 8 * (g - 1));
+            if l == 0 {
+                store64(rpt_vm_first + 8 * (g - 1), i + 1);
+            } else {
+                store64(rpt_vm_next + 8 * (l - 1), i + 1);
+            }
+            store64(rpt_vm_last + 8 * (g - 1), i + 1);
+        }
+        i = i + 1;
+    }
+    let c = 1;
+    while c < tr_nf fuel TR_MAXF {
+        let s = load64(tr_fr(c) + TRF_CSTEP);
+        if s != 0 && s <= tr_nst && load64(rpt_vm_kid + 8 * (s - 1)) == 0 {
+            store64(rpt_vm_kid + 8 * (s - 1), c + 1);
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
 fn rpt_vm_root() -> u64 {
     if tr_nf == 0 || tr_batch == 1 {
         rj_obj();
@@ -538,19 +585,17 @@ fn rpt_vm_root() -> u64 {
         rj_end_arr();
         return rj_end_obj();
     }
+    rpt_vm_index();
     return rpt_vm_frame(0, 0);
 }
 
 // The frame child of f whose call step is step s, or TR_MAXF.
 fn rpt_vm_child(f: u64, s: u64) -> u64 {
-    let c = load64(tr_fr(f) + TRF_FIRST);
-    while c != 0 fuel TR_MAXF {
-        if load64(tr_fr(c - 1) + TRF_CSTEP) == s + 1 {
-            return c - 1;
-        }
-        c = load64(tr_fr(c - 1) + TRF_NEXT);
+    let c = load64(rpt_vm_kid + 8 * s);
+    if c == 0 || load64(tr_fr(c - 1) + TRF_PARENT) != f + 1 {
+        return TR_MAXF;
     }
-    return TR_MAXF;
+    return c - 1;
 }
 
 fn rpt_vm_frame(f: u64, from: u64) -> u64 {
@@ -562,11 +607,13 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
     rj_hex(tr_heap + load64(r + TRF_CODE_OFF), clen);
     rj_key(rk_ops);
     rj_arr();
-    let i = from;
-    while i < tr_nst fuel TR_MAXST {
+    let q = load64(rpt_vm_first + 8 * f);
+    while q != 0 fuel TR_MAXST {
+        let i = q - 1;
+        q = load64(rpt_vm_next + 8 * i);
         let s = tr_sr(i);
         let s2 = tr_sr2(i);
-        if load64(s2 + 104) == f + 1 {
+        if i >= from {
             let op = load64(s + 8);
             let h = trl_halt(i);
             let rejected = h == TRH_NOTFOUND || h == TRH_FE || h == TRH_UNDER || h == TRH_OVER || load64(s) >= clen;
@@ -640,7 +687,6 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
                 rj_end_obj();
             }
         }
-        i = i + 1;
     }
     rj_end_arr();
     return rj_end_obj();
