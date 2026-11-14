@@ -949,6 +949,20 @@ misses promotions), kept in an announcement ring so they outlive the pool
 entry. `tests/node/rpc_pool` replays a chain mined a block per transaction
 (70 of 70) and one that mines nothing (33 of 33), byte for byte.
 
+WebSocket (`rpc_ws.tl`, framing and the handshake in `ws.tl`, SHA-1 in
+`crypto/sha1.tl`): an HTTP request with "Upgrade: websocket" gets 101 and
+its connection joins the listener's poll set (64 at most); each text frame
+is one request or batch answered with one frame, ping gets pong. eth_subscribe
+follows reth: newHeads sends each imported block's header (with its size),
+logs each matching log of each block (one notification per log),
+newPendingTransactions each hash the pool announces or, with true, each
+transaction pending as it was added; eth_unsubscribe drops the
+connection's own ids, and over HTTP both answer -32603 as jsonrpsee does.
+Notifications are written in their own buffer, so one raised while a request
+is answered (a sendRawTransaction's announcement) leaves its response intact.
+`tests/node/rpc_ws` drives the follower with `drivers/ws_client.tl` over
+a recorded dev chain (61 of 61 frames as tempo sent them, by subscription).
+
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
 T5 and v3 (32 trailing calldata bytes allowed on static payment calls) from
