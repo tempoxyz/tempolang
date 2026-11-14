@@ -14,23 +14,31 @@
 //   cwv_seed(identity, epoch, view, seed)   a 48-byte seed signature alone
 // Each returns 1 when both signatures verify. cwv_n counts pairings checks.
 // The two signatures of an attestation share the signer's key, so they are
-// checked together: e(s1 + r s2, g2) == e(H1 + r H2, pk) with r a 64-bit
-// coefficient bound to both signatures (sha256 of them), one two-pairing
-// check instead of two (cwv_n counts it once).
+// checked together: e(s1 + r s2, g2) == e(H1 + r H2, pk) with r = b + c
+// lambda bound to both signatures (32-bit b, c from sha256 of them; lambda
+// = -x^2, phi's eigenvalue on G1), r s2 = b s2 + c phi(s2) in one chain of
+// 32 doublings, one two-pairing check instead of two (cwv_n counts it
+// once). cwv_both_lt(lt) is the same for the decoded certificate against a
+// line table (node/fin.tl).
 //   cwv_batch_reset()          an empty batch of certificates
 //   cwv_batch_add() -> 1       adds the last cw_decode_cert'd certificate
 //                              (0: a signature does not decode or is not
 //                              in the subgroup)
 //   cwv_batch_check(identity)  1 when every certificate added verifies
 // A batch is one two-pairing check over all its certificates: each
-// signature gets its own random 64-bit coefficient (getrandom), and
+// signature gets its own random coefficient a = b + c lambda (b, c 32-bit
+// strings of window digits, getrandom, drawn at the check), and
 // e(sum a_i s_i, g2) == e(h_eff sum a_i Q_i, identity) with Q_i its
 // message's hash before cofactor clearing (clearing is linear, so it is
-// done once, exactly); both sums are multi-scalar multiplications (bucket
-// method) in cwv_batch_check. Each signature is still decoded and
-// subgroup-checked on its own in cwv_batch_add. A failed batch says only
+// done once, exactly); both sums are bucket-method multi-scalar
+// multiplications over s, phi(s) and Q, phi(Q) (cwv_msm). Each signature
+// is still decoded and subgroup-checked on its own in cwv_batch_add (a
+// point of order 3 added to a signature is invisible to the pairings). A
+// bad signature passes with probability at most 2^-64; why, and what is
+// not batched: docs/ARCHITECTURE.md (catch-up). A failed batch says only
 // that some certificate is bad (check them one by one). At most CWV_BMAX
-// certificates (cwv_batch_add returns 0 past that).
+// certificates (cwv_batch_add returns 0 past that). Message hashes are
+// cached (cwv_hashq).
 
 const CWV_SIG = 8100;
 const CWV_SEED = 8101;
@@ -52,6 +60,8 @@ fn cwv_init(ns: u64, nslen: u64) -> u64 {
         cwv_ns = arena_alloc(256);
         cwv_ready = 1;
     }
+    // the cached hashes are under the namespaces being replaced
+    cwv_hcache_clear();
     let k = 0;
     while k < 4 fuel 4 {
         let a = cwv_ns + 64 * k;
@@ -124,8 +134,69 @@ fn cwv_hash(k: u64, msg: u64, mlen: u64) -> u64 {
     return 0;
 }
 
-// The same hash before cofactor clearing, projective at d (3 slots).
+// --- hashes before cofactor clearing, cached ----------------------------------
+
+// The last CWV_HCN distinct (k, msg) hashed by cwv_hashq with msg at most
+// CWV_HCL bytes, with their points: every validator's vote on a proposal
+// signs the same two messages (the proposal, and the round for the seed),
+// and the notarization, nullification and finalization of a round share
+// the seed's. A hit compares every byte of the message, so it gives exactly
+// what hashing would. cwv_hchit counts hits; cwv_hcoff = 1 turns the
+// cache off (benchmarks).
+const CWV_HCN = 16;
+const CWV_HCL = 128;
+var cwv_hck: [u64; 16];
+var cwv_hcm: [u8; 2048];
+var cwv_hcq: [u64; 288];
+var cwv_hcnext: u64;
+var cwv_hchit: u64;
+var cwv_hcoff: u64;
+
+fn cwv_hcache_clear() -> u64 {
+    let e = 0;
+    while e < CWV_HCN fuel 16 {
+        cwv_hck[e] = 0;
+        e = e + 1;
+    }
+    return 0;
+}
+
+fn cwv_memeq(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i + 8 <= n fuel 16 {
+        if load64(a + i) != load64(b + i) {
+            return 0;
+        }
+        i = i + 8;
+    }
+    while i < n fuel 8 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The same hash before cofactor clearing, projective at d (3 slots):
+// map(u0) + map(u1), whose h_eff multiple is H.
 fn cwv_hashq(k: u64, msg: u64, mlen: u64, d: u64) -> u64 {
+    let key = (1 << 40) | (k << 32) | mlen;
+    if mlen <= CWV_HCL && cwv_hcoff == 0 {
+        let e = 0;
+        while e < CWV_HCN fuel 16 {
+            if cwv_hck[e] == key && cwv_memeq(bufaddr(cwv_hcm) + CWV_HCL * e, msg, mlen) == 1 {
+                let i = 0;
+                while i < CWV_PW fuel 18 {
+                    fe[d * NL + i] = cwv_hcq[e * CWV_PW + i];
+                    i = i + 1;
+                }
+                cwv_hchit = cwv_hchit + 1;
+                return 0;
+            }
+            e = e + 1;
+        }
+    }
     let ns = cwv_ns + 64 * k;
     let nslen = cwv_nslen[k];
     let vb = h2c_buf + 512;
@@ -141,6 +212,22 @@ fn cwv_hashq(k: u64, msg: u64, mlen: u64, d: u64) -> u64 {
     xmd3(vb, n + 1, ns, nslen, msg, mlen, h2c_dstpop, 43, 128, ub);
     h2c_field_from_uniform(H_T + 30, ub);
     h2c_q(d, H_T + 30);
+    if mlen <= CWV_HCL && cwv_hcoff == 0 {
+        let e = cwv_hcnext;
+        cwv_hck[e] = 0;
+        let i = 0;
+        while i < mlen fuel 128 {
+            store8(bufaddr(cwv_hcm) + CWV_HCL * e + i, load8(msg + i));
+            i = i + 1;
+        }
+        i = 0;
+        while i < CWV_PW fuel 18 {
+            cwv_hcq[e * CWV_PW + i] = fe[d * NL + i];
+            i = i + 1;
+        }
+        cwv_hck[e] = key;
+        cwv_hcnext = (e + 1) % CWV_HCN;
+    }
     return 0;
 }
 
@@ -152,6 +239,19 @@ const CWV_J3 = 8160;
 const CWV_Q2 = 8163;
 const CWV_SA = 8166;
 const CWV_HA = 8168;
+const CWV_BS = 8180;
+const CWV_BH = 8183;
+const CWV_BT = 8186;
+const CWV_BU = 8189;
+// buckets, running and window sums: the threshold MSM's scratch slots
+// (bls12381_fr.tl; only live inside one call of either); cwv_both's
+// table for cwv_glv and its result in the same buckets
+const CWV_BKT = TH_BKT;
+const CWV_RUN = TH_MSMT;
+const CWV_SUM = TH_MSMT + 3;
+const CWV_GT = TH_BKT;
+const CWV_GA = TH_BKT + 9;
+const CWV_PW = 18;
 var cwv_rb: [u8; 96];
 
 // Subgroup check of the affine point a (on the curve, not infinity): the
@@ -196,13 +296,82 @@ fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
     return cwv_in_subgroup(a);
 }
 
-fn cwv_both(pk: u64) -> u64 {
-    cwv_load(CWV_PK, pk, 48);
-    cwv_load(CWV_PK + 1, pk + 48, 48);
-    let lt = bls_pk_lines(CWV_PK);
-    if lt == 0 {
-        return 0;
+// phi(s) = (beta X : Y : Z) into d: the endomorphism of cwv_in_subgroup,
+// [lambda] on G1 with lambda = -x^2 mod r (lambda^2 + lambda + 1 = 0 mod r).
+fn cwv_phi(d: u64, s: u64) -> u64 {
+    ct_fp_mul(d, s, S_BETA);
+    ct_fp_copy(d + 1, s + 1);
+    ct_fp_copy(d + 2, s + 2);
+    return 0;
+}
+
+// d = b p + c phi(p) for the projective point p and public b, c < 2^32:
+// one chain of 32 doublings over the joint bits of b and c, adding from
+// the table p, phi(p), p + phi(p) at t (9 slots); d, p, t distinct. On G1
+// that is (b + c lambda) p, a 64-bit-entropy multiplier for half the
+// doublings of a 64-bit scalar.
+fn cwv_glv(d: u64, p: u64, b: u64, c: u64, t: u64) -> u64 {
+    ct_g1_copy(t, p);
+    cwv_phi(t + 3, p);
+    ct_g1_add(t + 6, t, t + 3);
+    ct_g1_set_inf(d);
+    let have = 0;
+    let i = 32;
+    while i > 0 fuel 32 {
+        i = i - 1;
+        if have == 1 {
+            ct_g1_dbl(d, d);
+        }
+        let s = ((b >> i) & 1) | (((c >> i) & 1) << 1);
+        if s != 0 {
+            if have == 1 {
+                ct_g1_add(d, d, t + 3 * (s - 1));
+            } else {
+                ct_g1_copy(d, t + 3 * (s - 1));
+                have = 1;
+            }
+        }
     }
+    return 0;
+}
+
+// Affine a, b (2 slots each) of the projective points p, q with one
+// inversion (Montgomery's trick: 1/(Zp Zq) times Zq and times Zp); 1 when
+// either is infinity (nothing written). Temps CWV_BT..CWV_BT + 2.
+fn cwv_aff2(a: u64, p: u64, b: u64, q: u64) -> u64 {
+    if ct_fp_is_zero(p + 2) == 1 || ct_fp_is_zero(q + 2) == 1 {
+        return 1;
+    }
+    let t = CWV_BT;
+    ct_fp_mul(t, p + 2, q + 2);
+    ct_fp_inv(t + 1, t);
+    ct_fp_mul(t + 2, t + 1, q + 2);
+    ct_fp_mul(t + 1, t + 1, p + 2);
+    ct_fp_mul(a, p, t + 2);
+    ct_fp_mul(a + 1, p + 1, t + 2);
+    ct_fp_mul(b, q, t + 1);
+    ct_fp_mul(b + 1, q + 1, t + 1);
+    return 0;
+}
+
+// e(-sa, g2) e(ha, pk) == 1 for the affine CWV_SA, CWV_HA and pk's line
+// table lt: one product of two pairings.
+fn cwv_pcheck(lt: u64) -> u64 {
+    ct_fp_copy(PAIR_P, CWV_SA);
+    ct_fp_neg(PAIR_P + 1, CWV_SA + 1);
+    ct_fp_copy(PAIR_P + 2, CWV_HA);
+    ct_fp_copy(PAIR_P + 3, CWV_HA + 1);
+    bl_lb[0] = bl_gen_lines();
+    bl_lb[1] = lt;
+    cwv_n = cwv_n + 1;
+    return pairing_check_multi(2);
+}
+
+// Both signatures of the decoded vote or certificate against the line
+// table lt: r = b + c lambda from sha256 of the two signatures (b odd, so
+// r != 0), S = s1 + r s2 = s1 + b s2 + c phi(s2) and H1 + r H2 = h_eff (Q1
+// + b Q2 + c phi(Q2)) (phi commutes with h_eff, and is lambda on G1).
+fn cwv_both_lt(lt: u64) -> u64 {
     if cwv_g1(cw_vsig, CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig, CWV_S2, CWV_J2) != 1 {
         return 0;
     }
@@ -213,34 +382,36 @@ fn cwv_both(pk: u64) -> u64 {
         i = i + 1;
     }
     sha256_mem(bufaddr(cwv_rb), 96);
-    let r = 1;
+    let b = 0;
+    let c = 0;
     i = 0;
-    while i < 8 fuel 8 {
-        r = (r << 8) | s2out[i];
+    while i < 4 fuel 4 {
+        b = (b << 8) | s2out[i];
+        c = (c << 8) | s2out[4 + i];
         i = i + 1;
     }
-    r = r | 1;
-    // H1 + r H2 = h_eff (Q1 + r Q2), one cofactor clearing
+    b = b | 1;
+    cwv_glv(CWV_GA, CWV_J2, b, c, CWV_GT);
+    ct_g1_add(CWV_BS, CWV_J1, CWV_GA);
     cwv_hashq(cw_kind, cw_msg, cw_msglen, CWV_J3);
     cwv_hashq(3, cw_round, cw_roundlen, CWV_Q2);
-    g1_mul_u64_pub(CWV_Q2, CWV_Q2, r);
-    ct_g1_add(H_P + 6, CWV_J3, CWV_Q2);
-    g1_mul_u64_pub(H_P + 6, H_P + 6, H_EFF_G1);
-    h2c_to_affine_pub(CWV_HA, H_P + 6);
-    // s1 + r s2
-    g1_mul_u64_pub(CWV_J2, CWV_J2, r);
-    ct_g1_add(H_P + 6, CWV_J1, CWV_J2);
-    if h2c_to_affine_pub(CWV_SA, H_P + 6) == 1 {
+    cwv_glv(CWV_GA, CWV_Q2, b, c, CWV_GT);
+    ct_g1_add(CWV_BH, CWV_J3, CWV_GA);
+    g1_mul_u64_pub(CWV_BH, CWV_BH, H_EFF_G1);
+    if cwv_aff2(CWV_SA, CWV_BS, CWV_HA, CWV_BH) == 1 {
         return 0;
     }
-    ct_fp_copy(PAIR_P, CWV_SA);
-    ct_fp_neg(PAIR_P + 1, CWV_SA + 1);
-    ct_fp_copy(PAIR_P + 2, CWV_HA);
-    ct_fp_copy(PAIR_P + 3, CWV_HA + 1);
-    bl_lb[0] = bl_gen_lines();
-    bl_lb[1] = lt;
-    cwv_n = cwv_n + 1;
-    return pairing_check_multi(2);
+    return cwv_pcheck(lt);
+}
+
+fn cwv_both(pk: u64) -> u64 {
+    cwv_load(CWV_PK, pk, 48);
+    cwv_load(CWV_PK + 1, pk + 48, 48);
+    let lt = bls_pk_lines(CWV_PK);
+    if lt == 0 {
+        return 0;
+    }
+    return cwv_both_lt(lt);
 }
 
 fn cwv_vote(pk: u64) -> u64 {
@@ -263,25 +434,19 @@ fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
 
 // --- batches -------------------------------------------------------------------
 
-// Per certificate i: points 4i (s1), 4i+1 (s2), 4i+2 (Q1), 4i+3 (Q2),
-// projective, NL limbs per coordinate (CWV_PW = 3 NL), in cwv_bp; coefficients a_i (s1, Q1)
-// and b_i (s2, Q2) at cwv_bsc[2i], cwv_bsc[2i + 1]. Buckets in cwv_bk.
+// Per certificate i, points 4i .. 4i + 3 of side 0: s1, phi(s1), s2,
+// phi(s2), and of side 1: Q1, phi(Q1), Q2, phi(Q2), projective, at element
+// 256 side + p of cwv_bp (CWV_PW limbs each). Coefficient a = b + c lambda
+// per signature, the same for its hash: b's digits weigh s and Q, c's
+// phi(s) and phi(Q). Digits are drawn per window and point in
+// cwv_batch_check (cwv_dg, window j's at j n).
 const CWV_BMAX = 64;
-const CWV_PW = 18;
-const CWV_BS = 8180;
-const CWV_BH = 8183;
-const CWV_BT = 8186;
-const CWV_BU = 8189;
-// buckets, running and window sums: the threshold MSM's scratch slots
-// (bls12381_fr.tl; only live inside one call of either)
-const CWV_BKT = TH_BKT;
-const CWV_RUN = TH_MSMT;
-const CWV_SUM = TH_MSMT + 3;
 var cwv_bn: u64;
-var cwv_rnd8: [u8; 16];
-var cwv_bp: [u64; 4608];
-var cwv_bsc: [u64; 128];
-var cwv_bke: [u64; 64];
+var cwv_bp: [u64; 9216];
+var cwv_dg: [u8; 8192];
+var cwv_bw: [u64; 32];
+var cwv_bj: u64;
+var cwv_bke: [u64; 72];
 
 fn cwv_batch_reset() -> u64 {
     cwv_bn = 0;
@@ -314,78 +479,162 @@ fn cwv_batch_add() -> u64 {
     if cwv_g1(cw_vsig, CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig, CWV_S2, CWV_J2) != 1 {
         return 0;
     }
-    // the two coefficients
-    syscall6(318, bufaddr(cwv_rnd8), 16, 0, 0, 0, 0);
-    let i = 2 * cwv_bn;
-    cwv_bsc[i] = load64(bufaddr(cwv_rnd8)) | 1;
-    cwv_bsc[i + 1] = load64(bufaddr(cwv_rnd8) + 8) | 1;
     cwv_hashq(cw_kind, cw_msg, cw_msglen, CWV_J3);
     cwv_hashq(3, cw_round, cw_roundlen, CWV_Q2);
     let e = 4 * cwv_bn;
     cwv_put(e, CWV_J1);
-    cwv_put(e + 1, CWV_J2);
-    cwv_put(e + 2, CWV_J3);
-    cwv_put(e + 3, CWV_Q2);
+    cwv_phi(CWV_BT, CWV_J1);
+    cwv_put(e + 1, CWV_BT);
+    cwv_put(e + 2, CWV_J2);
+    cwv_phi(CWV_BT, CWV_J2);
+    cwv_put(e + 3, CWV_BT);
+    cwv_put(256 + e, CWV_J3);
+    cwv_phi(CWV_BT, CWV_J3);
+    cwv_put(256 + e + 1, CWV_BT);
+    cwv_put(256 + e + 2, CWV_Q2);
+    cwv_phi(CWV_BT, CWV_Q2);
+    cwv_put(256 + e + 3, CWV_BT);
     cwv_bn = cwv_bn + 1;
     return 1;
 }
 
-// d = sum_j k_j P_j over the batch's signatures (side 0) or hashes (side
-// 1), k_j its coefficients: windows of w bits from the top, each one's
-// points summed into 2^w - 1 buckets by digit and the buckets combined by
-// running sums; w minimizes the additions for the batch's size.
-fn cwv_msm(side: u64, d: u64) -> u64 {
-    let n = 2 * cwv_bn;
-    let w = 1;
+// Additions (in 1/64ths) of one w-bit window over n points: n (1 - 2^-w)
+// into buckets, about 2^(w-1) to combine them, one into the sum.
+fn cwv_wcost(n: u64, w: u64) -> u64 {
+    return ((n * ((1 << w) - 1)) << 6 >> w) + ((1 << (w - 1)) << 6) + 64;
+}
+
+// The windows for n points: cwv_bj widths cwv_bw[j] from the least
+// significant, 32 bits in all, each w but the top one (the rest), w
+// minimizing the additions plus the doublings (about half an addition).
+fn cwv_windows(n: u64) -> u64 {
     let best = 0;
-    let c = 1;
-    while c <= 6 fuel 6 {
-        let nb = (1 << c) - 1;
-        let cost = ((64 + c - 1) / c) * (((n * nb) << 6 >> c) + (nb << 7)) + (64 << 6);
-        if c == 1 || cost < best {
+    let bw = 1;
+    let w = 1;
+    while w <= 7 fuel 7 {
+        let j = (32 + w - 1) / w;
+        let top = 32 - (j - 1) * w;
+        let cost = (j - 1) * cwv_wcost(n, w) + cwv_wcost(n, top) + (32 - top) * 30;
+        if w == 1 || cost < best {
             best = cost;
-            w = c;
+            bw = w;
         }
-        c = c + 1;
+        w = w + 1;
     }
-    let nb = (1 << w) - 1;
+    let j = (32 + bw - 1) / bw;
+    let i = 0;
+    while i < j fuel 32 {
+        cwv_bw[i] = bw;
+        i = i + 1;
+    }
+    cwv_bw[j - 1] = 32 - (j - 1) * bw;
+    cwv_bj = j;
+    return 0;
+}
+
+// One random byte per window and point (getrandom); window j's low w bits
+// v code the digit v - (2^(w-1) - 1), in [1 - 2^(w-1), 2^(w-1)]: a
+// complete residue system mod 2^w, so distinct digit strings give distinct
+// b (and c). 0 when getrandom fails, or when a signature's b and c are
+// both 0 (probability 2^-64 each; a = b + c lambda is 0 only then): the
+// batch then fails and its caller checks one by one, so no coefficient is
+// ever 0.
+fn cwv_digits(n: u64) -> u64 {
+    let total = cwv_bj * n;
+    let off = 0;
+    while off < total fuel 8192 {
+        let k = total - off;
+        if k > 256 {
+            k = 256;
+        }
+        let got = syscall6(318, bufaddr(cwv_dg) + off, k, 0, 0, 0, 0);
+        if got == 0 || got > k {
+            return 0;
+        }
+        off = off + got;
+    }
+    // points 2i (b's digits) and 2i + 1 (c's) of signature i
+    let p = 0;
+    while p < n fuel 128 {
+        let z = 1;
+        let j = 0;
+        while j < cwv_bj && z == 1 fuel 32 {
+            let mask = (1 << cwv_bw[j]) - 1;
+            let a = bufaddr(cwv_dg) + j * n + p;
+            if (load8(a) & mask) != (mask >> 1) || (load8(a + 1) & mask) != (mask >> 1) {
+                z = 0;
+            }
+            j = j + 1;
+        }
+        if z == 1 {
+            return 0;
+        }
+        p = p + 2;
+    }
+    return 1;
+}
+
+// d = sum_p (b_p + c_p phi) P_p over side's points: windows from the top,
+// each one's points added into 2^(w-1) buckets by the digit's magnitude
+// (negated for a negative digit, skipped for 0) and the buckets combined
+// by running sums, the window sums joined by w doublings each.
+fn cwv_msm(side: u64, d: u64) -> u64 {
+    let n = 4 * cwv_bn;
     let have = 0;
-    let j = (64 + w - 1) / w;
-    while j > 0 fuel 64 {
+    let j = cwv_bj;
+    while j > 0 fuel 32 {
         j = j - 1;
+        let w = cwv_bw[j];
         if have == 1 {
             let k = 0;
-            while k < w fuel 6 {
+            while k < w fuel 8 {
                 ct_g1_dbl(d, d);
                 k = k + 1;
             }
         }
+        let nb = 1 << (w - 1);
+        let half = nb - 1;
+        let mask = (1 << w) - 1;
         let b = 1;
-        while b <= nb fuel 63 {
+        while b <= nb fuel 64 {
             cwv_bke[b] = 0;
             b = b + 1;
         }
         let p = 0;
-        while p < n fuel 128 {
-            let g = (cwv_bsc[p] >> (j * w)) & nb;
-            if g != 0 {
-                let e = 4 * (p >> 1) + 2 * side + (p & 1);
+        while p < n fuel 256 {
+            let v = load8(bufaddr(cwv_dg) + j * n + p) & mask;
+            if v != half {
+                let g = 0;
+                let neg = 0;
+                if v > half {
+                    g = v - half;
+                } else {
+                    g = half - v;
+                    neg = 1;
+                }
+                let e = 256 * side + p;
                 let bk = CWV_BKT + 3 * (g - 1);
                 if cwv_bke[g] == 0 {
                     cwv_get(bk, e);
+                    if neg == 1 {
+                        ct_fp_neg(bk + 1, bk + 1);
+                    }
                     cwv_bke[g] = 1;
                 } else {
                     cwv_get(CWV_BT, e);
+                    if neg == 1 {
+                        ct_fp_neg(CWV_BT + 1, CWV_BT + 1);
+                    }
                     ct_g1_add(bk, bk, CWV_BT);
                 }
             }
             p = p + 1;
         }
-        // sum_b b * bucket_b = sum over b of (bucket_nb + ... + bucket_b)
+        // sum_g g * bucket_g = sum over g of (bucket_nb + ... + bucket_g)
         let hr = 0;
         let hs = 0;
         b = nb;
-        while b > 0 fuel 63 {
+        while b > 0 fuel 64 {
             if cwv_bke[b] == 1 {
                 if hr == 1 {
                     ct_g1_add(CWV_RUN, CWV_RUN, CWV_BKT + 3 * (b - 1));
@@ -429,19 +678,15 @@ fn cwv_batch_check(identity: u64) -> u64 {
     if lt == 0 {
         return 0;
     }
+    cwv_windows(4 * cwv_bn);
+    if cwv_digits(4 * cwv_bn) != 1 {
+        return 0;
+    }
     cwv_msm(0, CWV_BS);
     cwv_msm(1, CWV_BH);
     g1_mul_u64_pub(CWV_BH, CWV_BH, H_EFF_G1);
-    h2c_to_affine_pub(CWV_HA, CWV_BH);
-    if h2c_to_affine_pub(CWV_SA, CWV_BS) == 1 {
+    if cwv_aff2(CWV_SA, CWV_BS, CWV_HA, CWV_BH) == 1 {
         return 0;
     }
-    ct_fp_copy(PAIR_P, CWV_SA);
-    ct_fp_neg(PAIR_P + 1, CWV_SA + 1);
-    ct_fp_copy(PAIR_P + 2, CWV_HA);
-    ct_fp_copy(PAIR_P + 3, CWV_HA + 1);
-    bl_lb[0] = bl_gen_lines();
-    bl_lb[1] = lt;
-    cwv_n = cwv_n + 1;
-    return pairing_check_multi(2);
+    return cwv_pcheck(lt);
 }

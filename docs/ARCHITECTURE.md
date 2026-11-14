@@ -181,10 +181,11 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   share key and signs votes with a share (vote and seed partial signatures,
   as commonware's partial_sign_message). verify.tl checks an attestation's
   two signatures in one two-pairing check (e(s1 + r s2, g2) = e(H1 + r H2,
-  pk), r from sha256 of both), and a batch of certificates against one key
-  in one: each attestation's sums weighted by a random 64-bit coefficient
-  and added (cwv_batch_*); hashing to G1 and the subgroup checks stay per
-  certificate.
+  pk), r = b + c lambda from sha256 of both, applied as b s2 + c phi(s2):
+  see the batch paragraph under catch-up), and a batch of certificates
+  against one key in one (cwv_batch_*); decompression, hashing to G1 and
+  the subgroup checks stay per signature. node/fin.tl's follower checks
+  each certificate with the same code (cwv_both_lt).
 - **Validator**: drivers/sx_validator.tl is a voting member of a Tempo
   validator set: it listens on the member's registered address, every
   member dials it (net/peers.tl), and it runs consensus/simplex.tl actively
@@ -415,13 +416,54 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   about 100 blocks/s with 4 unthrottled peers (at 0 or 20 ms round
   trip), the per-peer request pacing being the limit; against Rust
   validators each peer's marshal quota (8 requests per second) sets it.
-  A batch's own cost: each signature is still decompressed and
-  subgroup-checked alone, each message hashed to the curve and left before
-  cofactor clearing, and the batch is two bucket-method sums with a random
-  64-bit coefficient per signature, one cofactor clearing and one
-  two-pairing check: about 1.3 ms of CPU per finalization in a batch of 26
-  against 2.4 before (src-tl/tests/cwv_batch bench); in sync_bench MODE 1
-  2.7 ms against 3.2 per block, its batches averaging 7.
+  A batch (verify.tl cwv_batch_*) and why it is sound. Per signature,
+  still alone: decompression (a square root), the subgroup check
+  (cwv_in_subgroup, sigma(s) = -x^2 s), and its message hashed to the
+  curve before cofactor clearing (two SSWU maps, each one exponentiation
+  that fuses sqrt_ratio's inversion into the root, so no inversion is
+  left to batch); the last 16 messages' points are cached (cwv_hashq:
+  every validator's vote on a proposal signs the same two messages, and a
+  round's certificates share the seed's). Square roots do not batch
+  (Montgomery's trick batches inversions only), nor do subgroup checks: a
+  random combination sum c_i s_i loses a component of order 3 (G1's
+  cofactor has the factor 3) with probability 1/3 whatever the c_i, and a
+  signature plus a point of order 3 passes every pairing equation (the
+  pairing is trivial on points of order prime to r), so each signature is
+  checked alone (cwv_batch tests that point). The batch is then one
+  two-pairing check, one final exponentiation: e(sum a_i s_i, g2) ==
+  e(h_eff sum a_i Q_i, identity), Q_i a message's point before clearing
+  (clearing is linear, so once for the sum). Each signature's coefficient
+  is a_i = b_i + c_i lambda, lambda = -x^2 the eigenvalue on G1 of
+  phi(x, y) = (beta x, y), b_i and c_i 32-bit strings of random window
+  digits drawn at the check (getrandom): the two sums run over s, phi(s)
+  and Q, phi(Q) with 32-bit digit strings, half the doublings and window
+  combinations of 64-bit scalars. Sound: phi is lambda on the
+  subgroup-checked s_i and commutes with h_eff on Q_i, so the sums are
+  exactly sum a_i s_i and sum a_i H_i; distinct (b, c) give distinct a_i
+  mod r (b - b' = (c' - c) lambda mod r would make the positive x^2 + xy +
+  y^2 < 3 2^66, x = b - b', y = c' - c, a multiple of r); so with a bad
+  signature j (e(s_j, g2) / e(H_j, pk) != 1 in the group of order r) the
+  check passes for at most one of the 2^64 values of a_j, probability at
+  most 2^-64. No coefficient is 0: a draw with b = c = 0 for some
+  signature (the only way a_i = 0) fails the batch, and a failed batch is
+  checked one certificate at a time by its caller (sx_validator.tl,
+  sync_bench.tl), so every certificate gets the answer it gets alone.
+  A window's digits are a complete residue system mod 2^w,
+  [1 - 2^(w-1), 2^(w-1)] (0 skipped, a negative digit adds the negated
+  point), so distinct strings are distinct integers; w is chosen for the
+  batch's size (6 for 26 certificates, 2^(w-1) buckets each). Both sums'
+  affine forms share one inversion. CPU per certificate (cwv_batch bench,
+  same session, median of 5 best-of-5 runs): 192 us in a batch of 26
+  against 204 before (64-bit coefficients), most of it the per-signature
+  work; alone 720 us against 730, and 645 with both messages' points
+  cached (a vote; 735 before). Per signature (two per certificate): about
+  355 us alone, and 365, 158, 104 and 89 us in batches of 1, 4, 16 and 64
+  certificates (380, 174, 112 and 93 before). A key's line table
+  (bls_pk_lines, 8 entries in the slot pool) is also saved outside the
+  pool (64 entries) and copied back on a miss: with more keys than 8
+  (mainnet votes come from 18 share keys, and certificates use the
+  identity) each vote used to decompress, subgroup-check and precompute
+  its key's table again, and now copies it.
   The node holds the blocks it has not committed in 256 slots (voter.tl),
   freed only once the tip passes them; a node far behind also receives
   the network's live proposals, so a catch-up longer than 256 live blocks

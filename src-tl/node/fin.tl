@@ -49,13 +49,6 @@
 const NFIN_SLOTS = 8;
 const NFIN_MAXSET = 65535;
 const NFIN_PK = 8104;    // fe slots: identity raw (2)
-const NF_S1 = 8110;      // affine G1 (2 each)
-const NF_S2 = 8112;
-const NF_H1 = 8114;
-const NF_H2 = 8116;
-const NF_SS = 8118;
-const NF_HH = 8120;
-const NF_Q = 8124;       // projective G1 (3 each, 2)
 const NFIN_ANCHOR_EPOCH = 2042;
 
 var nfin_ready: u64;
@@ -66,7 +59,6 @@ var nfin_ids: u64;       // arena: 96 per slot
 var nfin_next: u64;
 var nfin_buf: u64;       // arena: tag byte + certificate
 var nfin_ns: u64;
-var nfin_rh: u64;        // arena 32: sha256 of the certificate
 var nfin_tempo: [u8; 5] = "TEMPO";
 var nfin_anchor_hex: [u8; 192] = "8627d33753b0d90a8eae75363d6b393ab9204076545b3af6caf831903e4bedde4374f1106551b481fb5ea35e59d51c92165c963881c718216e3e4570a307c08885af55c274f19488f709afe021ca3d9e567138ab097860d9146e895407bea182";
 var nfin_anchor: u64;    // arena 96
@@ -110,7 +102,6 @@ fn nfin_init() -> u64 {
     nfin_buf = arena_alloc(4096);
     nfin_anchor = arena_alloc(96);
     nfin_lt_id = arena_alloc(96);
-    nfin_rh = arena_alloc(32);
     i = 0;
     while i < 96 fuel 96 {
         store8(nfin_anchor + i, nfin_hexval(nfin_anchor_hex[2 * i]) * 16 + nfin_hexval(nfin_anchor_hex[2 * i + 1]));
@@ -295,62 +286,13 @@ fn nfin_lines(id: u64) -> u64 {
     return nfin_lt;
 }
 
-// H(union_unique(namespace k, msg)) in G1, affine at fe slot d
-// (minsig_verify_ns's hashing).
-fn nfin_hash(d: u64, k: u64, msg: u64, mlen: u64) -> u64 {
-    let nslen = cwv_nslen[k];
-    let vb = h2c_buf + 512;
-    store8(vb, nslen);
-    let ub = h2c_buf + 256;
-    xmd3(vb, 1, cwv_ns + 64 * k, nslen, msg, mlen, h2c_dstpop, 43, 128, ub);
-    h2c_field_from_uniform(H_T + 30, ub);
-    h2c_finish(d, H_T + 30);
-    return 0;
-}
-
-// The compressed signature at sig as an affine G1 point at slot d: 1 when
-// it decodes and is in the subgroup.
-fn nfin_sig_point(d: u64, sig: u64) -> u64 {
-    cwv_load(CWV_SIG, sig, 48);
-    if g1_decompress(d, CWV_SIG) != 1 {
-        return 0;
-    }
-    ct_g1_from_affine(NF_Q, d);
-    return g1_in_subgroup(NF_Q);
-}
-
-// Affine d = a + r b (a, b affine); 0 if the sum is the point at infinity.
-fn nfin_lin(d: u64, a: u64, b: u64, r: u64) -> u64 {
-    ct_g1_from_affine(NF_Q, b);
-    g1_mul_u64_pub(NF_Q, NF_Q, r);
-    ct_g1_from_affine(NF_Q + 3, a);
-    ct_g1_add(NF_Q, NF_Q, NF_Q + 3);
-    return 1 - ct_g1_to_affine(d, NF_Q);
-}
-
 // Both signatures of the decoded certificate against line table lt, as one
-// product of two pairings: with r from sha256 of the certificate,
-// e(s_vote + r s_seed, G2) == e(H_vote + r H_seed, identity), which holds
-// for a forged pair only with probability about 2^-64 (r is fixed by the
-// signatures it weighs).
+// product of two pairings (consensus/verify.tl's cwv_both_lt): with r fixed
+// by the two signatures (sha256), e(s_vote + r s_seed, G2) == e(H_vote +
+// r H_seed, identity), which holds for a forged pair only with probability
+// about 2^-63; each signature decoded and checked in G1 first.
 fn nfin_sigs(cert: u64, n: u64, lt: u64) -> u64 {
-    if nfin_sig_point(NF_S1, cw_vsig) != 1 || nfin_sig_point(NF_S2, cw_ssig) != 1 {
-        return 0;
-    }
-    nfin_hash(NF_H1, CW_FINALIZE, cw_msg, cw_msglen);
-    nfin_hash(NF_H2, 3, cw_round, cw_roundlen);
-    sha256_to(cert, n, nfin_rh);
-    let r = load64(nfin_rh) | 1;
-    if nfin_lin(NF_SS, NF_S1, NF_S2, r) != 1 || nfin_lin(NF_HH, NF_H1, NF_H2, r) != 1 {
-        return 0;
-    }
-    ct_fp_copy(PAIR_P, NF_SS);
-    ct_fp_neg(PAIR_P + 1, NF_SS + 1);
-    ct_fp_copy(PAIR_P + 2, NF_HH);
-    ct_fp_copy(PAIR_P + 3, NF_HH + 1);
-    bl_lb[0] = bl_gen_lines();
-    bl_lb[1] = lt;
-    return pairing_check_multi(2);
+    return cwv_both_lt(lt);
 }
 
 fn nfin_verify(cert: u64, n: u64, hash: u64, number: u64, epoch_len: u64) -> u64 {
