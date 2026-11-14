@@ -78,7 +78,9 @@ const TX_MAX_PRIORITY = 7;  // 1559+: maxPriorityFeePerGas
 const TX_NONCE = 8;
 const TX_TYPE = 9;          // 0 legacy, 1 access list, 2 1559, 3 blob, 4 set-code
 const TX_MAX_BLOB_FEE = 10;
-const TX_N = 11;
+const TX_CHAIN = 11;         // the chain id the tx is signed for (TX_HAS_CHAIN 1)
+const TX_HAS_CHAIN = 12;     // 1: a typed or EIP-155 legacy tx, checked against ENV_CHAINID
+const TX_N = 13;
 
 const TXERR_NONCE = 1;
 const TXERR_FUNDS = 2;

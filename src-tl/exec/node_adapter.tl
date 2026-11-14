@@ -378,6 +378,21 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     tx_set(TX_VALUE, na_span(w, fld(s, fv)));
     let df = fld(s, fd);
     tx_set_data(po[df], 0, pl[df]);
+    // the chain id: typed field 0; legacy v = 35 + 2 * chain + parity (EIP-155), else none
+    let hc = 1;
+    if ty == TX_LEGACY {
+        let v = pv[fld(s, 6)];
+        hc = v >= 35;
+        w_set64(w, (v - 35) / 2);
+        if hc == 0 {
+            w_zero(w);
+        }
+    } else {
+        w_set64(w, pv[fld(s, 0)]);
+    }
+    tx_set(TX_CHAIN, w);
+    w_set64(w, hc);
+    tx_set(TX_HAS_CHAIN, w);
     w_set64(w, ty);
     tx_set(TX_TYPE, w);
     if fal != 99 {

@@ -403,6 +403,12 @@ fn tx_run() -> u64 {
     if tempo && ty == 3 {
         return TXERR_TYPE;           // Tempo registers types 0, 1, 2, 4 (handler/config.rs:571) and 0x76
     }
+    // validate_chain_id (evm2 ethereum/mod.rs:367, TX_CHAIN_ID_CHECK): a
+    // typed or EIP-155 legacy tx must name this chain; a pre-EIP-155 legacy
+    // tx names none. Simulations (tz_rpc) skip it.
+    if tz_rpc == 0 && w_low64(tz_f(TX_HAS_CHAIN)) == 1 && w_eq(tz_f(TX_CHAIN), ev_env + 32 * ENV_CHAINID) == 0 {
+        return TXERR_OTHER;
+    }
     // Tempo has no native value (handler/config.rs:562 validate_no_native_value,
     // in every prepare_* before any state access).
     if tempo && w_is_zero(tz_f(TX_VALUE)) == 0 {
