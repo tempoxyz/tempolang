@@ -115,7 +115,7 @@ fn fz_gen(code: u64) -> u64 {
     let steps = 20 + fz_next() % 120;
     let k = 0;
     while k < steps fuel 200 {
-        let r = fz_next() % 22;
+        let r = fz_next() % 24;
         if r < 4 {
             let w = 1;
             let q = fz_next() % 6;
@@ -191,6 +191,23 @@ fn fz_gen(code: u64) -> u64 {
             n = fz_b(code, n, 0x56 + fz_next() % 2);
         } else if r == 20 {
             n = fz_b(code, n, 0x5f);
+        } else if r >= 22 && nf < 64 {
+            // a comparison or ISZERO straight into a fixed JUMPI (ev_fcj)
+            let c = fz_next() % 8;
+            let o = 0x15;
+            if c == 1 { o = 0x14; } else if c == 2 { o = 0x10; } else if c == 3 { o = 0x11; } else if c == 4 { o = 0x12; } else if c == 5 { o = 0x13; }
+            else if c == 6 { o = 0x16; } else if c == 7 { o = 0x17; }
+            n = fz_b(code, n, o);
+            if fz_next() % 4 == 0 {
+                n = fz_b(code, n, 0x80 + fz_next() % 2);    // DUP, not a PUSH, before the JUMPI
+            } else {
+                n = fz_b(code, n, 0x61);
+                fz_fix[nf] = n;
+                nf = nf + 1;
+                n = fz_b(code, n, 0);
+                n = fz_b(code, n, 0);
+            }
+            n = fz_b(code, n, 0x57);
         } else {
             n = fz_b(code, n, 0x58);
         }
