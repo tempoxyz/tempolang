@@ -378,7 +378,12 @@ enum, `tr_fail` takes a `Halt` (10 call sites checked: a number, a
 TRH-style const or another kind is error 82), `trl_halt` returns one, and
 `rte_msgs`, `rpt_errs` and `trl_halts` are `[u8; Halt]` tables (48
 entries, each checked to cover every halt once; the bytes equal the old
-strings). It checks kinds where values are named; the halt a frame gets
+strings). A frame's kind is the enum `TraceKind` the same way: `tr_enter`
+takes one (6 call sites; CREATE/CREATE2 chosen by arithmetic take the
+explicit cast) and `rtk_names`, `rpt_kinds` and `rpt_types` are
+`[u8; TraceKind]` tables, which found that the two parity tables had no
+entry for SelfDestruct (unreachable there today: a self-destruct is not a
+frame; they now say `suicide` as parity does). It checks kinds where values are named; the halt a frame gets
 is still decided at run time (`tr_halt` reads the failing op and stack),
 so which halt is right stays a test (`tests/node/rpc_trace_edge` against
 Rust), not a proof.
