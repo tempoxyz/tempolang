@@ -70,6 +70,12 @@ mutant ext_prefix_descend mpt_mem.tl 's/if t == MM_EXT && c == pl \{/if t == MM_
 # An insert does not invalidate the cached references on its path, so the
 # root keeps reflecting the pre-insert trie.
 mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = mm_w\(n, 0\);\n)    mm_set\(n, 22, 1\);\n(    if t == MM_BRANCH \{)/$1$2/'
+# The batched flush encodes a height's nodes before the hashes of the
+# height below are written (parents embed stale child references).
+mutant flush_level_order mpt_mem.tl 's/        mm_hash_batch\(\);\n        lo = hi;/        lo = hi;/'
+# The bulk builder's sort looks at the first key byte only: keys sharing it
+# stay unsorted and the builder splits one subtrie into several.
+mutant bulk_sort_prefix mpt_mem.tl 's/(fn mm_ble\(a: u64, b: u64\) -> u64 \{\n    let i = 0;\n)    while i < 32 fuel 32/$1    while i < 1 fuel 32/'
 # RLP: the declared length is not checked against the bytes present.
 mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
 # (A bound computed as off + len cannot wrap here: rlp.tl rejects length
