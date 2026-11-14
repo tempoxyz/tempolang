@@ -21,3 +21,26 @@ presto_40m: eth_getUncleCountByBlockHash 40/40
 presto_40m: eth_getUncleCountByBlockNumber 40/40
 presto_40m: rpc parity 636/739
 presto_40m: tempo_forkSchedule 1/1
+moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0
+moderato_43m: debug_getRawBlock 10/10
+moderato_43m: debug_getRawHeader 10/10
+moderato_43m: debug_getRawTransaction 54/54
+moderato_43m: eth_chainId 1/1
+moderato_43m: eth_getBalance 10/10
+moderato_43m: eth_getBlockByHash 12/21
+moderato_43m: eth_getBlockByNumber 13/22
+moderato_43m: eth_getBlockReceipts 10/10
+moderato_43m: eth_getBlockTransactionCountByHash 10/10
+moderato_43m: eth_getBlockTransactionCountByNumber 10/10
+moderato_43m: eth_getCode 9/9
+moderato_43m: eth_getLogs 85/85
+moderato_43m: eth_getStorageAt 32/32
+moderato_43m: eth_getTransactionByBlockHashAndIndex 0/54
+moderato_43m: eth_getTransactionByBlockNumberAndIndex 10/64
+moderato_43m: eth_getTransactionByHash 2/56
+moderato_43m: eth_getTransactionCount 9/9
+moderato_43m: eth_getTransactionReceipt 55/55
+moderato_43m: eth_getUncleCountByBlockHash 10/10
+moderato_43m: eth_getUncleCountByBlockNumber 10/10
+moderato_43m: rpc parity 362/542
+moderato_43m: tempo_forkSchedule 1/1

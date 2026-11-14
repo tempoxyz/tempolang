@@ -9,6 +9,10 @@
 #   presto_40m: mainnet blocks 40000000..40000039 (prestate lines, PRE=1;
 #               25 txs: 0x76 TIP-20 transfers with memos, a 0x2 and two
 #               legacy txs), state queries on the last block's accounts
+#   moderato_43m: testnet blocks 43905946..43905955 (54 txs: 0x0, 0x2 and
+#               0x76, sponsored ones among them, contract calls with logs)
+#   Each also checks tempo_forkSchedule against Rust's recorded answer,
+#   read at the follower's head timestamp.
 # The per-method counts must equal tests/node/rpc/expected.txt (UPDATE=1
 # rewrites it), so a lost match fails and a new one is recorded.
 # usage: tests/node/rpc/run.sh <tlc>        (from the repository root)
@@ -19,7 +23,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_pre" > /dev/null
 : > "$OUT/actual"
-for fx in presto_40m; do
+for fx in presto_40m moderato_43m; do
   bin=$OUT/follow_pre
   gzip -dc "$D/$fx/requests.jsonl.gz" > "$OUT/q"
   gzip -dc "$D/$fx/rust.jsonl.gz" > "$OUT/ref"
