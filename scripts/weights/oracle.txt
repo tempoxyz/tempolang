@@ -23,6 +23,7 @@
 5226 trace validator_config_v2-T15
 393 trace storage_credits-T15
 4481 trace tip20_channel_reserve-T15
+4250 trace tip20_channel_reserve-T15-1
 2874 mutator
 1074 mutant claim_rewards-no-policy
 919 mutant transfer-paused-jcc
@@ -132,6 +133,11 @@
 3289 mutant cr-open-no-credit-spend
 3167 mutant cr-close-no-credit
 2306 mutant cr-withdraw-no-refund
+5160 mutant cr-mint-cap-lt
+4390 mutant cr-top-up-abi-lt
+4110 mutant cr-top-up-zero-keeps-stamp-1
+5700 mutant cr-top-up-balance-lt
+4420 mutant cr-withdraw-stamp-gt1
 225 mutant n-increment-jcc
 299 mutant n-expiring-jcc
 2045 mutant r-create-jcc
