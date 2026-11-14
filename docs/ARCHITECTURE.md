@@ -840,7 +840,8 @@ state (the finalized tip's, with the network identities of genesis and
 every committed boundary, node/fin.tl) as a node/snap.tl snapshot to
 JOURNAL.snap and exits 3, and `tl-validator-full.sh` then runs the tl
 follower (`scripts/mixnet/tl-follow.sh`, snapshot JOURNAL.snap) on its RPC
-list, which resumes after that tip instead of re-executing from genesis;
+list, which resumes after that tip instead of re-executing from genesis
+(JOURNAL.removed sends a restart of the slot straight back to following);
 check.sh reads its log as a follower's from that line on. The validator
 writes the same snapshot when SECONDS runs out (tests/node/val_full step
 6: a snapshot at block 150 loads in the follower and 151..200 import all

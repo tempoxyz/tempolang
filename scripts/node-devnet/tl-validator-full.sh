@@ -21,7 +21,8 @@
 #      removed by a reshare and alone, run scripts/mixnet/tl-follow.sh on
 #      RPC with snapshot JOURNAL.snap, which the validator wrote of its
 #      committed state as it exited, its binary TL_FOLLOW_BIN, default
-#      BIN_DIR/node_follow_full-<commit>; anything else: exit 3),
+#      BIN_DIR/node_follow_full-<commit>, and mark JOURNAL.removed, so a
+#      restart goes straight back to following; anything else: exit 3),
 #      CACHE (val-input.sh's cache, default JOURNAL.input; the node input
 #      itself goes to JOURNAL.node; refreshed every REFRESH seconds, default
 #      30, and a restart starts from it without waiting on an RPC)
@@ -37,6 +38,16 @@ if [ ! -x "$BIN" ]; then
   mkdir -p "$BIN_DIR"
   (cd "$R" && nice -n 10 sh scripts/node-devnet/build-validator.sh seed/tlc "$BIN")
 fi
+# a removed validator follows the chain from the RPCs (comma-separated in
+# $1) as the tl follower does (scripts/mixnet/tl-follow.sh, from snapshot
+# JOURNAL.snap)
+follow() {
+  echo "tl-validator-full: removed; following from $1" >&2
+  export TL_FOLLOW_BIN=${TL_FOLLOW_BIN:-$BIN_DIR/node_follow_full-$(git -C "$R" rev-parse --short HEAD 2> /dev/null || echo local)}
+  exec env SNAP="$J.snap" sh "$R/scripts/mixnet/tl-follow.sh" "$G" "$1" 0
+}
+# removed before this (re)start: keep following
+if [ -f "$J.removed" ] && [ "${ON_REMOVED:-follow}" = follow ]; then follow "$RPC"; fi
 K=$(mktemp -d); trap 'rm -rf "$K"' EXIT
 if head -c 2 "$SLOT/signing.key" | grep -q '^0x'; then
   # a plain key ('tempo consensus generate-signing-key': 0x and 64 hex digits)
@@ -96,7 +107,6 @@ nice -n 5 "$BIN" "$PORT" "$SK" "$SHARE" "$G" "${SECONDS_RUN:-1000000000}" "$J" "
 # a while): follow the chain from the RPCs as the tl follower does
 # (scripts/mixnet/tl-follow.sh, snapshot JOURNAL.snap) instead of stalling
 [ "$st" = 3 ] && [ "${ON_REMOVED:-follow}" = follow ] || exit "$st"
-echo "tl-validator-full: removed; following from $RPCS" >&2
+: > "$J.removed"
 kill "$RF" 2> /dev/null || :
-export TL_FOLLOW_BIN=${TL_FOLLOW_BIN:-$BIN_DIR/node_follow_full-$(git -C "$R" rev-parse --short HEAD 2> /dev/null || echo local)}
-exec env SNAP="$J.snap" sh "$R/scripts/mixnet/tl-follow.sh" "$G" "$RPCS" 0
+follow "$RPCS"
