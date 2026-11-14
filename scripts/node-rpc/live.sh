@@ -1,37 +1,160 @@
 #!/bin/sh
 # Live RPC parity: the follower (a prestate build, scripts/node-follow/build.sh
-# without STATE_FILES) follows RPC from its head with FIN=0 PRE=1, serving
-# JSON-RPC on 127.0.0.1:PORT; after COUNT blocks, queries.sh writes requests
-# for the blocks it holds (state on the last one), record.sh asks both
-# nodes over HTTP and compare.sh matches them per method. Also prints how
-# far the follower's eth_blockNumber trails the Rust node's.
+# without STATE_FILES) follows RPC from its head (fetch-live.sh, PRE=1,
+# FIN=${FIN:-0}), serving JSON-RPC on 127.0.0.1:PORT, and is checked against
+# the Rust node behind RPC in rounds. Each round covers the blocks it
+# imported since the last one (at most WINDOW, the newest):
+#   blocks: queries.sh's requests for them (STATE=none), asked of both nodes;
+#   head:   with the fetcher paused (SIGSTOP) until the follower's head H
+#           holds still (a prestate build knows the state of the accounts
+#           its head block touched, nothing else), one batch to the
+#           follower (answered at one head: it serves HTTP only between
+#           blocks) of eth_blockNumber, the numberless
+#           calls (eth_gasPrice, eth_maxPriorityFeePerGas, eth_blobBaseFee,
+#           eth_chainId, net_version, eth_syncing), the block, receipt, log
+#           and fee methods under latest, safe, finalized and pending, and
+#           the state of H's touched accounts and slots (its prestate trace)
+#           under those tags; the Rust node gets the same
+#           batch with each tag but pending replaced by H (pending stays for
+#           the block methods: tempo builds no pending block, both say null).
+# compare.sh matches the answers per method (head requests labelled
+# method(tag)); the totals over all rounds go to <out>/parity.txt. Meanwhile
+# a sampler reads both nodes' eth_blockNumber every SAMPLE seconds: the
+# report gives the block lag (Rust head - follower head; median, p95, max;
+# also without the samples from a pause until the follower caught up),
+# the ms lag (when the follower first answered a height minus when Rust
+# did), and from the follower's blk lines the import time per block (us=)
+# and the time from a block's timestamp to its import (lag_ms=).
 # usage: scripts/node-rpc/live.sh <follower binary> <rpc url> [count] [port]
-# env: OUT (work directory, default a temporary one, removed)
+#   count: blocks to follow (0: until DURATION seconds or ROUNDS rounds)
+# env: OUT (work directory, default a temporary one, removed), EVERY (blocks
+#      between rounds; 0, the default: one round once count blocks are in),
+#      WINDOW (max blocks per round, default 30), ROUNDS, DURATION (0: no
+#      limit), SAMPLE (seconds, default 0.25), FIN (default 0)
 set -eu
 BIN=$1; RPC=$2; COUNT=${3:-30}; PORT=${4:-39601}
+EVERY=${EVERY:-0}; WINDOW=${WINDOW:-30}; ROUNDS=${ROUNDS:-0}; DURATION=${DURATION:-0}; SAMPLE=${SAMPLE:-0.25}
 R=$(cd "$(dirname "$0")/../.." && pwd)
 O=${OUT:-}; KEEP=1
 if [ -z "$O" ]; then O=$(mktemp -d); KEEP=0; fi
-mkdir -p "$O"
-num() { printf '%d' "$(curl -sf -m 10 -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$1" | jq -r .result)"; }
+mkdir -p "$O"; O=$(cd "$O" && pwd)
+TL=http://127.0.0.1:$PORT
+rpcq() { curl -sf -m 10 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":[]}" "$1" | jq -r .result; }
+num() { printf '%d' "$(rpcq "$1" eth_blockNumber)"; }
+now() { date +%s%3N; }
 FIRST=$(num "$RPC")
-mkfifo "$O/in"
+rm -f "$O/in"; mkfifo "$O/in"
 "$BIN" < "$O/in" > "$O/follow.log" 2>&1 & FP=$!
 exec 3> "$O/in"
-cleanup() { exec 3>&-; kill "$FP" 2> /dev/null || true; [ -n "${SP:-}" ] && kill "$SP" 2> /dev/null || true; [ "$KEEP" = 1 ] || rm -rf "$O"; }
+SP=; LP=
+cleanup() {
+  [ -z "$LP" ] || kill "$LP" 2> /dev/null || true
+  [ -z "$SP" ] || kill "$SP" 2> /dev/null || true
+  exec 3>&-; kill "$FP" 2> /dev/null || true
+  [ "$KEEP" = 1 ] || rm -rf "$O"
+}
 trap cleanup EXIT
-{ echo "C $(printf '%d' "$(curl -sf -m 10 -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "$RPC" | jq -r .result)")"
-  echo "H $PORT"; echo "Q 1000000 0"; } >&3
-FIN=0 PRE=1 sh "$R/scripts/node-follow/fetch-live.sh" "$RPC" "$FIRST" "$COUNT" >&3 2> "$O/fetch.log" & SP=$!
-TL=http://127.0.0.1:$PORT
-n=0
-until [ "$(num "$TL" 2> /dev/null || echo 0)" -ge $((FIRST + COUNT - 1)) ]; do
-  n=$((n + 1)); [ "$n" -lt 600 ] || { echo "live: follower did not reach $((FIRST + COUNT - 1))" >&2; exit 1; }; sleep 1
+trap 'exit 130' INT TERM
+# Q then L: no stop at a bad block, and a timed blk line per block
+{ echo "C $(printf '%d' "$(rpcq "$RPC" eth_chainId)")"; echo "H $PORT"; echo "Q 1000000 0"; echo "L"; } >&3
+FC=$COUNT; [ "$EVERY" = 0 ] || FC=0; [ "$COUNT" = 0 ] || FC=$COUNT
+FIN=${FIN:-0} PRE=1 sh "$R/scripts/node-follow/fetch-live.sh" "$RPC" "$FIRST" "$FC" >&3 2> "$O/fetch.log" & SP=$!
+# the sampler: "<ms> <rust head> <follower head> <1 while a round runs>"
+: > "$O/lag.txt"; rm -f "$O/inround"
+( while :; do
+    t=$(now); r=$(num "$RPC" 2> /dev/null || echo -1); l=$(num "$TL" 2> /dev/null || echo -1)
+    f=0; [ ! -f "$O/inround" ] || f=1
+    echo "$t $r $l $f" >> "$O/lag.txt"; sleep "$SAMPLE"
+  done ) & LP=$!
+tlhead() { num "$TL" 2> /dev/null || echo 0; }
+: > "$O/parity.all"; : > "$O/mismatch.txt"
+# requests whose block tags the Rust copy reads at H
+cat > "$O/subst.jq" << 'EOF'
+def blockm: test("^(eth_getBlockByNumber|eth_getBlockTransactionCountByNumber|eth_getUncleCountByBlockNumber|eth_getBlockReceipts|eth_getHeaderByNumber|eth_getTransactionByBlockNumberAndIndex|eth_getUncleByBlockNumberAndIndex|debug_getRaw)");
+.method as $m
+| def sub: if . == "latest" or . == "safe" or . == "finalized" or (. == "pending" and ($m | blockm | not)) then $h else . end;
+.params |= map(if type == "string" then sub elif type == "object" then (with_entries(.value |= (if type == "string" then sub else . end))) else . end)
+EOF
+round() { # first last
+  F=$1; L=$2; W=$O/r; rm -rf "$W"; mkdir -p "$W"
+  STATE=none sh "$R/scripts/node-rpc/queries.sh" "$RPC" "$F" "$L" > "$W/qb"
+  sh "$R/scripts/node-rpc/record.sh" "$RPC" "$W/qb" > "$W/rust_b"
+  sh "$R/scripts/node-rpc/record.sh" "$TL" "$W/qb" > "$W/tl_b"
+  # pause the fetcher until the follower's head holds still
+  touch "$O/inround"; kill -STOP "$SP"
+  P0=$(tlhead); k=0
+  while sleep 0.7; P1=$(tlhead); [ "$P1" != "$P0" ] && [ "$k" -lt 30 ]; do P0=$P1; k=$((k + 1)); done
+  # the head block's touched accounts and slots
+  curl -sf -m 60 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"debug_traceBlockByNumber\",\"params\":[\"$(printf '0x%x' "$P1")\",{\"tracer\":\"prestateTracer\"}]}" "$RPC" \
+    | jq -c '[.result // [] | .[] | .result // {}]' > "$W/pre" || echo '[]' > "$W/pre"
+  jq -c --slurpfile P "$W/pre" -n '
+    def q($m; $p): {jsonrpc: "2.0", method: $m, params: $p};
+    ($P[0] | map(keys[]) | map(ascii_downcase) | unique | .[:20]) as $acc
+    | ($P[0] | map(to_entries[] | .key as $a | (.value.storage // {}) | keys[] | [($a | ascii_downcase), .]) | unique | .[:40]) as $slots
+    | [ q("eth_blockNumber"; []), q("eth_gasPrice"; []), q("eth_maxPriorityFeePerGas"; []), q("eth_blobBaseFee"; []),
+        q("eth_chainId"; []), q("net_version"; []), q("eth_syncing"; []),
+        (("latest", "safe", "finalized", "pending") as $t
+          | q("eth_getBlockByNumber"; [$t, false]), q("eth_getBlockByNumber"; [$t, true]),
+            q("eth_getBlockTransactionCountByNumber"; [$t]), q("eth_getUncleCountByBlockNumber"; [$t]),
+            q("eth_getBlockReceipts"; [$t]), q("eth_getHeaderByNumber"; [$t]),
+            q("eth_getTransactionByBlockNumberAndIndex"; [$t, "0x0"]),
+            q("debug_getRawHeader"; [$t]), q("debug_getRawBlock"; [$t]), q("debug_getRawReceipts"; [$t]),
+            q("eth_feeHistory"; ["0x4", $t, [25, 75]]), q("eth_getLogs"; [{fromBlock: $t, toBlock: $t}]),
+            ($acc[] | q("eth_getBalance"; [., $t]), q("eth_getTransactionCount"; [., $t]), q("eth_getCode"; [., $t])),
+            ($slots[] | q("eth_getStorageAt"; [.[0], .[1], $t])))
+      ] | to_entries[] | .value + {id: (.key + 1)}' > "$W/qt"
+  BATCH=1000000 sh "$R/scripts/node-rpc/record.sh" "$TL" "$W/qt" > "$W/tl_t"
+  kill -CONT "$SP"; CATCH=$(num "$RPC" 2> /dev/null || echo 0)
+  H=$(head -1 "$W/tl_t" | jq -r .result)
+  jq -c --arg h "$H" -f "$O/subst.jq" "$W/qt" > "$W/qt_rust"
+  # the head batch's labels: method(tag), eth_blockNumber left out
+  jq -c '(.params | tostring | [match("latest|safe|finalized|pending"; "g").string] | unique | join(",")) as $t
+    | .method += (if $t == "" then "" else "(" + $t + ")" end)' "$W/qt" | tail -n +2 > "$W/qt_lab"
+  sh "$R/scripts/node-rpc/record.sh" "$RPC" "$W/qt_rust" | tail -n +2 > "$W/rust_t"
+  tail -n +2 "$W/tl_t" > "$W/tl_t2"
+  cat "$W/qb" "$W/qt_lab" > "$W/q"; cat "$W/rust_b" "$W/rust_t" > "$W/rust"; cat "$W/tl_b" "$W/tl_t2" > "$W/tl"
+  MAX=20 sh "$R/scripts/node-rpc/compare.sh" "$W/q" "$W/rust" "$W/tl" > "$W/cmp" 2> "$W/mis" || true
+  grep -v '^rpc parity' "$W/cmp" >> "$O/parity.all"
+  if [ -s "$W/mis" ]; then echo "round $F..$L head $H" >> "$O/mismatch.txt"; cat "$W/mis" >> "$O/mismatch.txt"; fi
+  echo "live: round $F..$L head $(printf '%d' "$H"): $(grep '^rpc parity' "$W/cmp")" >&2
+}
+dist() { # column of numbers on stdin -> "n median p95 max"
+  sort -n | awk '{ v[NR] = $1 } END { if (NR == 0) { print "n=0"; exit }
+    m = int((NR + 1) / 2); p = int(NR * 0.95 + 0.999); if (p < 1) p = 1
+    printf "n=%d median=%s p95=%s max=%s\n", NR, v[m], v[p], v[NR] }'
+}
+report() {
+  echo "live: blocks $FIRST..$(tlhead) of $RPC"
+  awk '{ split($2, a, "/"); m[$1] += a[1]; t[$1] += a[2]; M += a[1]; T += a[2] }
+    END { for (k in t) printf "%s %d/%d\n", k, m[k], t[k] | "sort"; close("sort"); printf "rpc parity %d/%d\n", M, T }' "$O/parity.all" | tee "$O/parity.txt"
+  echo "lag blocks (all samples): $(awk '$2 >= 0 && $3 > 0 { print $2 - $3 }' "$O/lag.txt" | dist)"
+  echo "lag blocks (outside pauses): $(awk '$2 >= 0 && $3 > 0 && $4 == 0 { print $2 - $3 }' "$O/lag.txt" | dist)"
+  # ms: first sample at which each node's head reached a height
+  echo "lag ms behind the Rust RPC: $(awk -v f="$FIRST" '$2 >= 0 && $3 > 0 {
+      for (h = (lr ? lr + 1 : f); h <= $2; h++) r[h] = $1; if ($2 > lr) lr = $2
+      for (h = (ll ? ll + 1 : f); h <= $3; h++) l[h] = $1; if ($3 > ll) ll = $3 }
+    END { for (h in l) if (h in r && h > f + 2) print l[h] - r[h] }' "$O/lag.txt" | dist)"
+  echo "import us per block: $(awk '$1 == "blk" { for (i = 4; i <= NF; i++) if ($i ~ /^us=/) print substr($i, 4) }' "$O/follow.log" | dist)"
+  echo "block timestamp to import ms: $(awk '$1 == "blk" { for (i = 4; i <= NF; i++) if ($i ~ /^lag_ms=/) print substr($i, 8) }' "$O/follow.log" | tail -n +3 | dist)"
+  echo "follower blk lines: $(grep -c '^blk ' "$O/follow.log" || true), not all_ok: $(grep '^blk ' "$O/follow.log" | grep -c -v 'exec=ok gas=ok rcpt=ok bloom=ok' || true), reorgs noted: $(grep -c reorg "$O/fetch.log" || true)"
+}
+T0=$(now); PREV=$((FIRST - 1)); n=0; rounds=0; CATCH=0
+while :; do
+  h=$(tlhead)
+  # the pause's samples end once the follower is back at Rust's head then
+  [ ! -f "$O/inround" ] || [ "$h" -lt "$CATCH" ] || rm -f "$O/inround"
+  if [ "$EVERY" = 0 ]; then
+    if [ "$h" -ge $((FIRST + COUNT - 1)) ]; then round "$FIRST" $((FIRST + COUNT - 1)); break; fi
+  elif [ "$h" -ge $((PREV + EVERY)) ]; then
+    F=$((PREV + 1)); [ $((h - F + 1)) -le "$WINDOW" ] || F=$((h - WINDOW + 1))
+    round "$F" "$h"; PREV=$h; rounds=$((rounds + 1))
+    [ "$ROUNDS" = 0 ] || [ "$rounds" -lt "$ROUNDS" ] || break
+    [ "$COUNT" = 0 ] || [ "$h" -lt $((FIRST + COUNT - 1)) ] || break
+  fi
+  [ "$DURATION" = 0 ] || [ $(( ($(now) - T0) / 1000 )) -lt "$DURATION" ] || break
+  if [ "$h" = "${LASTH:-x}" ]; then n=$((n + 1)); else n=0; fi; LASTH=$h
+  [ "$n" -lt 2400 ] || { echo "live: follower stuck at $h" >&2; tail -5 "$O/follow.log" >&2; break; }
+  sleep 0.25
 done
-LAST=$((FIRST + COUNT - 1))
-lag=$(( $(num "$RPC") - $(num "$TL") ))
-STATE=last sh "$R/scripts/node-rpc/queries.sh" "$RPC" "$FIRST" "$LAST" > "$O/q"
-sh "$R/scripts/node-rpc/record.sh" "$RPC" "$O/q" > "$O/rust"
-sh "$R/scripts/node-rpc/record.sh" "$TL" "$O/q" > "$O/tl"
-echo "live blocks $FIRST..$LAST; head lag at the end $lag blocks"
-sh "$R/scripts/node-rpc/compare.sh" "$O/q" "$O/rust" "$O/tl"
+report
+[ ! -s "$O/mismatch.txt" ] || { echo "first mismatches:"; head -40 "$O/mismatch.txt" | cut -c1-600; }

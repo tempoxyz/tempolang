@@ -916,7 +916,15 @@ recorded with `ONLY=more`, the dev chain's from its blocks imported into a
 fresh Rust node with `devnet.sh import`); plus the
 `tests/node/rpc_call` fixture through the follower's dispatcher (2108 of
 2108 byte for byte). Transaction objects come from `rpc_tx.tl`; a block
-body's consensus form drops their block fields.
+body's consensus form drops their block fields. `scripts/node-rpc/live.sh`
+checks the follower live: it follows a public RPC's tip (prestate build) and
+every EVERY blocks asks both nodes `queries.sh`'s requests for the newest
+blocks, then, with the fetcher paused so the head holds still, one batch of
+head-relative calls (gas price, priority fee, blob base fee, the block, log,
+fee and state methods under latest, safe, finalized and pending), which the
+Rust node gets with each tag replaced by the follower's head; it reports
+parity per method(tag), the block and ms lag behind the RPC and the import
+time per block (an hour at the mainnet tip: 23753 of 23753 calls).
 
 eth_getProof (`node/rpc_proof.tl`) answers at the head, as reth with its
 default proof window of 0: an older block is error 4444, a later one, an
