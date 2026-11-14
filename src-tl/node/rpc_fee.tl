@@ -25,7 +25,7 @@
 // rounded to the cache's resolution (0.25) first (approximate_percentile);
 // older ranges, and every range on a node that imported its blocks, come
 // from the headers, without rows for an empty list. The follower takes the
-// cache path when the newest block's timestamp is within RF_LIVE_S of its
+// cache path when its head block's timestamp is within RF_LIVE_S of its
 // wall clock and the range starts at most RF_CACHE blocks below its head:
 // a live follower beside a long-running Rust node; the recorded windows
 // replayed by tests/node/rpc are old, so they take the headers path, as
@@ -687,7 +687,16 @@ fn m_fee_history() -> u64 {
     while i < cnt fuel RF_MAXB { rf_ratio(rf_bu[i], RF_BLOB_MAX); i = i + 1; }
     rj_end_arr();
     rj_key(rk_oldestBlock); rj_qty(start);
-    let cached = rs_head < start + RF_CACHE && fol_now_us() / 1000000 < rf_ts + RF_LIVE_S;
+    let cached = 0;
+    if rs_head < start + RF_CACHE {
+        rs_pool_mark();
+        if rpc_open(rs_slot(rs_head)) == 1 {
+            if fol_now_us() / 1000000 < rpc_ts() + RF_LIVE_S {
+                cached = 1;
+            }
+        }
+        rs_pool_release();
+    }
     if cached == 1 {
         // approximate_percentile: round to the nearest 1 / RF_RES
         i = 0;
