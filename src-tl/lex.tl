@@ -39,6 +39,8 @@ var tk_e: [u64; MAX_TOKS];
 var tk_line: [u64; MAX_TOKS];
 var n_tok: u64;
 var lex_line: u64;
+// 1 when lex() returned 1 because the token table is full.
+var lex_full: u64;
 // The byte offset of that byte.
 var lex_pos: u64;
 
@@ -150,6 +152,13 @@ fn lex() -> u64 {
                 }
                 i = i + 1;
             }
+        }
+        // The table's last slot is for Eof: past it, a limit, not a trap.
+        if n_tok + 2 > MAX_TOKS {
+            lex_line = line;
+            lex_pos = start;
+            lex_full = 1;
+            return 1;
         }
         add_tok(tag, start, i, line);
     }

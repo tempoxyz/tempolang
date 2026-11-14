@@ -110,6 +110,19 @@ fn t0_fail(code: u64) -> u64 {
     return 0;
 }
 
+// Error 48 when the compiler's own call depth (the runtime's counter at
+// ASM_DEPTH_ADDR, which traps past ASM_MAX_DEPTH) nears the limit: a
+// program nested deeper than the recursive descent can follow (thousands
+// of parentheses, ifs, loops, unary operators, nested calls or array types)
+// is an error, not a trap. Called first in a function of every recursive
+// cycle of the parser, the code generator and the safety checker.
+fn t0_deep() -> u64 {
+    if load64(ASM_DEPTH_ADDR) > ASM_MAX_DEPTH - 256 {
+        t0_fail(48);
+    }
+    return 0;
+}
+
 // ---- tokens ----
 
 fn tk_is_p(c: u64) -> u64 {
@@ -261,6 +274,7 @@ fn ce_unary() -> u64 {
 // Precedence climbing as gen_expr, over gen_binop's levels; || && and the
 // comparisons are not constant operators.
 fn ce_expr(min: u64) -> u64 {
+    t0_deep();
     let k = ce_unary();
     while 1 fuel MAX_TOK {
         let lv = gen_binop();
@@ -301,6 +315,7 @@ fn ty_init() -> u64 {
 
 // type := "u64" | "u8" | "[" type ";" cexpr "]" | ident
 fn p_ty() -> u64 {
+    t0_deep();
     if eat_p(P_LS) {
         let e = p_ty();
         want_p(P_SEMI);
@@ -326,6 +341,7 @@ fn p_ty() -> u64 {
 
 // Array lengths named by consts replaced by their values (Gen::resolve).
 fn ty_resolve(t: u64) -> u64 {
+    t0_deep();
     let k = ty_kind[t];
     if k == TYK_ARR {
         let e = ty_resolve(ty_a[t]);
@@ -345,6 +361,7 @@ fn ty_resolve(t: u64) -> u64 {
 }
 
 fn ty_size(t: u64) -> u64 {
+    t0_deep();
     let k = ty_kind[t];
     if k == TYK_U8 {
         return 1;
@@ -371,6 +388,7 @@ fn ty_size(t: u64) -> u64 {
 }
 
 fn ty_align(t: u64) -> u64 {
+    t0_deep();
     let k = ty_kind[t];
     if k == TYK_U8 {
         return 1;

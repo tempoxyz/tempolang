@@ -857,6 +857,9 @@ fn tlc_load(path: u64) -> u64 {
     if pid == 0 {
         pe_full = 1;
         if lex() != 0 {
+            if lex_full {
+                fail(K_LIMIT, lex_line);
+            }
             fail_m(K_SYNTAX, lex_line, 26, lex_pos, 0);
         }
         program();

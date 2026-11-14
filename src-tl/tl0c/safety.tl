@@ -861,6 +861,7 @@ fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
 
 // One atom of a condition, tokens s..e.
 fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
+    t0_deep();
     if e <= s {
         return 0;
     }
@@ -1094,6 +1095,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
 // Precedence climbing as gen_expr; the left operand of && / || is assumed
 // (true / false) while its right operand is walked.
 fn sf_expr(min: u64) -> u64 {
+    t0_deep();
     let s0 = tp;
     let k = sf_unary();
     while 1 fuel MAX_TOK {
@@ -1136,6 +1138,7 @@ fn sf_expr(min: u64) -> u64 {
 }
 
 fn sf_unary() -> u64 {
+    t0_deep();
     if eat_p(P_BANG) {
         sf_val(sf_unary());
         sf_rlo = 0;
@@ -1613,6 +1616,7 @@ fn sf_block() -> u64 {
 // theirs, and the negation holds when the then block always leaves and
 // there is no else.
 fn sf_if() -> u64 {
+    t0_deep();
     let st = tp - 1;
     let cs = tp;
     let ce = sf_find_p(tp, P_LB);
@@ -1729,6 +1733,7 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64) -> u64 {
 
 // After "while": cond "fuel" (number | const) block.
 fn sf_while() -> u64 {
+    t0_deep();
     let st = tp - 1;
     let line = tok_line[st];
     let cs = tp;
