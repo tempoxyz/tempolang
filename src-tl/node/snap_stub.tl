@@ -29,3 +29,5 @@ fn snap_track_begin() -> u64 {
     exit(8);
     return 1;
 }
+
+var sn_lpath: u64;
