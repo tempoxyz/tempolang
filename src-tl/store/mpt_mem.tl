@@ -357,18 +357,225 @@ fn mm_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
     return 0;
 }
 
-// Root hash into out[0..32).
+// Root hash into out[0..32): the dirty nodes are flushed (mm_flush_run),
+// then the root's cached reference gives the hash.
 fn mm_root(out: u64) -> u64 {
-    if mm_root_node == 0 {
+    return mm_root_at(mm_root_node, out);
+}
+
+// The same for the trie at node n.
+fn mm_root_at(n: u64, out: u64) -> u64 {
+    if n != 0 && mm_w(n, 22) == 1 {
+        mm_flush_begin();
+        mm_flush_add(n);
+        mm_flush_run();
+    }
+    return mm_root_of(n, out);
+}
+
+
+// --- batched flush of dirty nodes -------------------------------------------
+// mm_flush_begin(); mm_flush_add(root) for each trie; mm_flush_run() encodes
+// every dirty node under the added roots and caches its reference, the
+// deepest first: a node's height is the number of dirty levels below it, so
+// all nodes of one height have clean children and are encoded together and
+// hashed as one batch (mm_hash_batch). The result is the same as mm_ref's
+// recursion; only the order of the hashing changes. Lists past MM_FL_CAP
+// nodes fall back to that recursion.
+const MM_FL_CAP = 33554432;      // nodes per flush (mmap, touched as used)
+const MM_FL_H = 256;             // heights (a 64-nibble key has at most 65 levels)
+const MM_FL_SCR = 67108864;      // encodings of one batch
+const MM_FL_ROOTS = 1048576;
+var mm_fl_n: u64;                // nodes collected
+var mm_fl_node: u64;             // 8 per node, collection order
+var mm_fl_ht: u64;               // 1 per node: its height
+var mm_fl_sorted: u64;           // 8 per node, by height
+var mm_fl_cnt: [u64; 257];
+var mm_fl_over: u64;             // collection overflowed MM_FL_CAP
+var mm_fl_maxh: u64;
+var mm_fl_scr: u64;
+var mm_fl_roots: u64;            // 8 per added root
+var mm_fl_nr: u64;
+var mm_hb_n: u64;                // queued hashes: src, len, dst
+var mm_hb_src: u64;
+var mm_hb_len: u64;
+var mm_hb_dst: u64;
+const MM_HB_CAP = 65536;
+
+fn mm_flush_begin() -> u64 {
+    if mm_fl_node == 0 {
+        mm_fl_node = mmap(8 * MM_FL_CAP);
+        mm_fl_ht = mmap(MM_FL_CAP);
+        mm_fl_sorted = mmap(8 * MM_FL_CAP);
+        mm_fl_scr = mmap(MM_FL_SCR);
+        mm_fl_roots = mmap(8 * MM_FL_ROOTS);
+        mm_hb_src = mmap(8 * MM_HB_CAP);
+        mm_hb_len = mmap(8 * MM_HB_CAP);
+        mm_hb_dst = mmap(8 * MM_HB_CAP);
+    }
+    mm_fl_n = 0;
+    mm_fl_over = 0;
+    mm_fl_maxh = 0;
+    mm_fl_nr = 0;
+    let i = 0;
+    while i < MM_FL_H fuel MM_FL_H {
+        mm_fl_cnt[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Collects dirty node n and its dirty descendants; returns 1 + its height,
+// or 0 when n is clean or empty.
+fn mm_col(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    if mm_w(n, 22) == 0 {
+        return 0;
+    }
+    let t = mm_w(n, 0);
+    let h = 0;
+    if t == MM_EXT {
+        h = mm_col(mm_w(n, 5));
+    } else if t == MM_BRANCH {
+        let i = 0;
+        while i < 16 fuel 16 {
+            let c = mm_w(n, 6 + i);
+            if c != 0 {
+                let ch = mm_col(c);
+                if ch > h {
+                    h = ch;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    if mm_fl_n == MM_FL_CAP || h >= MM_FL_H {
+        mm_fl_over = 1;
+        return h + 1;
+    }
+    store64(mm_fl_node + 8 * mm_fl_n, n);
+    store8(mm_fl_ht + mm_fl_n, h);
+    mm_fl_n = mm_fl_n + 1;
+    mm_fl_cnt[h] = mm_fl_cnt[h] + 1;
+    if h > mm_fl_maxh {
+        mm_fl_maxh = h;
+    }
+    return h + 1;
+}
+
+fn mm_flush_add(root: u64) -> u64 {
+    if root == 0 || mm_fl_over == 1 {
+        return 0;
+    }
+    if mm_w(root, 22) == 0 {
+        return 0;
+    }
+    if mm_fl_nr == MM_FL_ROOTS {
+        mm_fl_over = 1;
+        return 0;
+    }
+    store64(mm_fl_roots + 8 * mm_fl_nr, root);
+    mm_fl_nr = mm_fl_nr + 1;
+    mm_col(root);
+    return 0;
+}
+
+// Hashes the queued encodings into their nodes' reference caches: two or
+// more at once through crypto/keccak.tl's keccak256_many (8 messages per
+// pass on AVX-512, else one keccak256 each).
+fn mm_hash_batch() -> u64 {
+    if mm_hb_n == 1 {
+        st_keccak256(load64(mm_hb_src), load64(mm_hb_len), load64(mm_hb_dst));
+    } else if mm_hb_n > 1 {
+        keccak256_many(mm_hb_n, mm_hb_src, mm_hb_len, mm_hb_dst);
+    }
+    mm_hb_n = 0;
+    return 0;
+}
+
+fn mm_flush_run() -> u64 {
+    if mm_fl_over == 1 {
+        // too many: the recursion (every collected node is still dirty)
+        let save = mpt_sp;
+        let e = mpt_alloc(64);
+        let r = 0;
+        while r < mm_fl_nr fuel MM_FL_ROOTS {
+            mm_ref(e, load64(mm_fl_roots + 8 * r));
+            r = r + 1;
+        }
+        mpt_sp = save;
+        mm_flush_begin();
+        return 0;
+    }
+    // counting sort by height
+    let h = 0;
+    let acc = 0;
+    while h <= mm_fl_maxh fuel MM_FL_H {
+        let c = mm_fl_cnt[h];
+        mm_fl_cnt[h] = acc;
+        acc = acc + c;
+        h = h + 1;
+    }
+    let i = 0;
+    while i < mm_fl_n fuel MM_FL_CAP {
+        let ht = load8(mm_fl_ht + i);
+        store64(mm_fl_sorted + 8 * mm_fl_cnt[ht], load64(mm_fl_node + 8 * i));
+        mm_fl_cnt[ht] = mm_fl_cnt[ht] + 1;
+        i = i + 1;
+    }
+    // height by height: encode into the batch scratch, hash, mark clean
+    let lo = 0;
+    h = 0;
+    while h <= mm_fl_maxh fuel MM_FL_H {
+        let hi = mm_fl_cnt[h];
+        let sp = mm_fl_scr;
+        let j = lo;
+        while j < hi fuel MM_FL_CAP {
+            let n = load64(mm_fl_sorted + 8 * j);
+            let b = mm_bound(n);
+            if sp + b > mm_fl_scr + MM_FL_SCR || mm_hb_n == MM_HB_CAP {
+                mm_hash_batch();
+                sp = mm_fl_scr;
+            }
+            let el = mm_enc(n, sp);
+            if el < 32 {
+                rlp_copy(n + 8 * 24, sp, el);
+                mm_set(n, 23, el);
+            } else {
+                store8(n + 8 * 24, 0xa0);
+                mm_set(n, 23, 33);
+                store64(mm_hb_src + 8 * mm_hb_n, sp);
+                store64(mm_hb_len + 8 * mm_hb_n, el);
+                store64(mm_hb_dst + 8 * mm_hb_n, n + 8 * 24 + 1);
+                mm_hb_n = mm_hb_n + 1;
+                sp = sp + (el + 7) / 8 * 8;
+            }
+            mm_set(n, 22, 0);
+            j = j + 1;
+        }
+        mm_hash_batch();
+        lo = hi;
+        h = h + 1;
+    }
+    mm_flush_begin();
+    return 0;
+}
+
+// The root hash of the trie at node n into out[0..32) from its cached
+// reference (n flushed: not dirty).
+fn mm_root_of(n: u64, out: u64) -> u64 {
+    if n == 0 {
         store8(out, 0x80);
         st_keccak256(out, 1, out);
         return 0;
     }
-    let save = mpt_sp;
-    let e = mpt_alloc(mm_bound(mm_root_node));
-    let el = mm_enc(mm_root_node, e);
-    st_keccak256(e, el, out);
-    mpt_sp = save;
+    let rl = mm_w(n, 23);
+    if rl == 33 {
+        rlp_copy(out, n + 8 * 24 + 1, 32);
+        return 0;
+    }
+    st_keccak256(n + 8 * 24, rl, out);
     return 0;
 }
-

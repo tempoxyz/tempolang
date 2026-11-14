@@ -28,6 +28,12 @@
 #      CONV   a built converter (default: built here)
 #      M      the converter's slab sizes "<accounts> <slots> <codes> <code
 #             bytes>" (default: 5/4 of the datadir's counts)
+#      TLSNAP a follower snapshot of block B already converted (a path, or
+#             an http(s) URL fetched once into $W/tl-$B.snap), with B=<its
+#             block>: tl runs alone (RUST=0), no tempo download, datadir or
+#             conversion; the load still checks the snapshot's state root
+#             against block B's header (snapshot_root=ok)
+#      BLOCKS the block file B+1..B+N (a path or URL) instead of fetch.sh
 # The datadir is downloaded once ($W/rdb.ok) and imported into once
 # ($W/rdb.imported); a later run reuses both (rm -rf $W/rdb* starts over).
 set -eu
@@ -38,8 +44,18 @@ TV=${TEMPO_VERSION:-1.18.3}; CPU=${CPU:-2}; RUNS=${RUNS:-3}; BIN=${BIN:-}; CONV=
 mkdir -p "$W"
 pin() { if command -v taskset > /dev/null; then taskset -c "$CPU" "$@"; else "$@"; fi; }
 ms() { echo $(( $(date +%s%N) / 1000000 )); }
+TLONLY=
+if [ -n "${TLSNAP:-}" ]; then
+  [ -n "${B:-}" ] || { echo "bench: TLSNAP needs B=<its block>" >&2; exit 1; }
+  TLONLY=1; RUST=0
+fi
+# a path or URL into $2 (once)
+getf() {
+  [ ! -s "$2" ] || return 0
+  case $1 in http://*|https://*) curl -sfL "$1" -o "$2.tmp" && mv "$2.tmp" "$2";; *) ln -sf "$(realpath "$1")" "$2";; esac
+}
 TEMPO=${TEMPO:-}
-if [ -z "$TEMPO" ]; then
+if [ -z "$TEMPO" ] && [ -z "$TLONLY" ]; then
   TEMPO=$W/tempo-$TV
   if [ ! -x "$TEMPO" ]; then
     curl -sfL "https://github.com/tempoxyz/tempo/releases/download/tempo%2Fv$TV/tempo-v$TV-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C "$W"
@@ -50,26 +66,26 @@ if [ -z "$BIN" ]; then
   BIN=$W/node_follow
   (cd "$R" && STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$BIN") >&2
 fi
-if [ -z "$CONV" ]; then
+if [ -z "$CONV" ] && [ -z "$TLONLY" ]; then
   CONV=$W/node_snapconv
   (cd "$R" && STATE_FILES=full DRIVER=src-tl/drivers/node_snapconv.tl sh scripts/node-follow/build.sh "$TLC" "$CONV") >&2
 fi
 # the snapshot: its manifest names its block
-if [ -z "${SNAP:-}" ]; then
+if [ -n "$TLONLY" ]; then SNAP=$TLSNAP
+elif [ -z "${SNAP:-}" ]; then
   if [ -s "$W/snap.url" ]; then SNAP=$(cat "$W/snap.url"); else
     SNAP=$("$TEMPO" download --chain mainnet --list 2> /dev/null | awk '/manifest.json/ { u = $NF } END { print u }')
   fi
 fi
 [ -n "$SNAP" ] || { echo "bench: no snapshot listed" >&2; exit 1; }
-echo "$SNAP" > "$W/snap.url"
-B=$(curl -sf "$SNAP" | jq -r .block)
+if [ -z "$TLONLY" ]; then echo "$SNAP" > "$W/snap.url"; B=$(curl -sf "$SNAP" | jq -r .block); fi
 rpc() { curl -sf -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[]}" "$RPC" | jq -r .result; }
 HEAD=$(( $(rpc eth_blockNumber) ))
 N=$NWANT; [ $(( B + N )) -le $(( HEAD - 16 )) ] || N=$(( HEAD - 16 - B ))
 LAST=$(( B + N ))
 echo "snapshot: $SNAP block=$B blocks $((B + 1))..$LAST (N=$N, head $HEAD)"
 D=$W/rdb
-if [ ! -e "$D.ok" ]; then
+if [ -z "$TLONLY" ] && [ ! -e "$D.ok" ]; then
   rm -rf "$D" "$D.imported"
   t0=$(ms); "$TEMPO" download --chain mainnet --manifest-url "$SNAP" -y --minimal --datadir "$D" > "$W/download.log" 2>&1
   echo "tempo download: wall_ms=$(( $(ms) - t0 ))"
@@ -77,19 +93,21 @@ if [ ! -e "$D.ok" ]; then
 fi
 # the same snapshot with every changeset (--minimal keeps the last ~100k
 # blocks'): the preimages of the hashed state, for the conversion only
-if [ ! -e "$D"h.ok ] && [ ! -s "$W/tl-$B.snap" ]; then
+if [ -z "$TLONLY" ] && [ ! -e "$D"h.ok ] && [ ! -s "$W/tl-$B.snap" ]; then
   rm -rf "$D"h
   "$TEMPO" download --chain mainnet --manifest-url "$SNAP" -y --with-state-history --datadir "$D"h > "$W/download-history.log" 2>&1
   touch "$D"h.ok
 fi
 # block B (the snapshot's header) and B+1..LAST as one file of block RLPs
 F=$W/blocks-$((B + 1))-$LAST.rlp
+[ -z "${BLOCKS:-}" ] || getf "$BLOCKS" "$F"
 if [ ! -s "$F" ]; then
   CACHE=$CACHE sh "$R/scripts/node-replay/fetch.sh" "$RPC" "$((B + 1))" "$LAST" \
     | cut -c3- | sed 's/^0x//' | tr -d '\n' | tr a-f A-F | basenc --base16 -d > "$F.tmp"
   mv "$F.tmp" "$F"
 fi
 S=$W/tl-$B.snap
+[ -z "$TLONLY" ] || getf "$TLSNAP" "$S"
 if [ ! -s "$S" ]; then
   [ ! -e "$D.imported" ] || { echo "bench: $D is past block $B (imported); rm -rf $D* for a fresh one" >&2; exit 1; }
   "$TEMPO" db --chain mainnet --datadir "$D" stats > "$W/stats.txt" 2> /dev/null

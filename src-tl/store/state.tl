@@ -879,22 +879,27 @@ fn st_put_slot(s: u64) -> u64 {
     return 0;
 }
 
-// Account record a into the account trie (missing deletes), its storage
-// root recomputed from the storage trie's cached references.
-fn st_put_acct(a: u64) -> u64 {
+// The account leaf of existing record a at acc; returns its length. Its
+// storage root comes from the storage trie root's cached reference, so an
+// account whose storage did not change re-encodes nothing there.
+fn st_acct_enc(a: u64, acc: u64) -> u64 {
     let sroot = st_tmp + 1024;
     let pay = st_tmp + 1088;
+    mm_root_at(load64(a + ST_A_SNODE), sroot);
+    let p = pay;
+    p = p + rlp_put_u64(p, load64(a + ST_A_NONCE));
+    p = p + rlp_put_uint_be(p, a + ST_A_BAL, 32);
+    p = p + rlp_put_bytes(p, sroot, 32);
+    p = p + rlp_put_bytes(p, a + ST_A_CH, 32);
+    p = p + st_put_ext(p, a + ST_A_CC);
+    return mpt_wrap(acc, pay, p - pay);
+}
+
+// Account record a into the account trie (missing deletes).
+fn st_put_acct(a: u64) -> u64 {
     let acc = st_tmp + 1280;
     if load64(a + ST_A_EXISTS) == 1 {
-        mm_root_node = load64(a + ST_A_SNODE);
-        mm_root(sroot);
-        let p = pay;
-        p = p + rlp_put_u64(p, load64(a + ST_A_NONCE));
-        p = p + rlp_put_uint_be(p, a + ST_A_BAL, 32);
-        p = p + rlp_put_bytes(p, sroot, 32);
-        p = p + rlp_put_bytes(p, a + ST_A_CH, 32);
-        p = p + st_put_ext(p, a + ST_A_CC);
-        let l = mpt_wrap(acc, pay, p - pay);
+        let l = st_acct_enc(a, acc);
         mm_root_node = st_atrie;
         mm_put(st_nibbles(a + ST_A_HKEY), 64, acc, l);
     } else {
@@ -917,6 +922,17 @@ fn st_sync() -> u64 {
         i = i + 1;
     }
     st_dsn = 0;
+    // every changed storage trie's dirty nodes, hashed together
+    mm_flush_begin();
+    i = 0;
+    while i < st_dan fuel 1099511627776 {
+        let a = load64(st_da + 8 * i);
+        if load64(a + ST_A_EXISTS) == 1 {
+            mm_flush_add(load64(a + ST_A_SNODE));
+        }
+        i = i + 1;
+    }
+    mm_flush_run();
     i = 0;
     while i < st_dan fuel 1099511627776 {
         let a = load64(st_da + 8 * i);
