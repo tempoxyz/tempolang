@@ -355,6 +355,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
             let ds = m % RS_SLOTS;
             if rs_num[ds] == m + 1 {
                 rs_num[ds] = 0;
+                rjc_drop(ds);
             }
             m = m + 1;
         }
@@ -419,6 +420,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
         k = k + 1;
     }
     rs_pool_release();
+    rjc_drop(s);
     rs_num[s] = num + 1;
     rs_off[s] = o;
     rs_len[s] = total;
@@ -1191,6 +1193,9 @@ fn m_block_by(by_hash: u64) -> u64 {
     if s == RS_NONE {
         return rj_null();
     }
+    if rjc_block(s, rpc_bool_param(1)) == 1 {
+        return 0;
+    }
     rs_pool_mark();
     if rpc_open(s) == 0 {
         rs_pool_release();
@@ -1302,6 +1307,9 @@ fn m_receipt() -> u64 {
         return rj_null();
     }
     let k = rs_found_idx;
+    if rjc_receipt(s, k) == 1 {
+        return 0;
+    }
     rs_pool_mark();
     if rpc_open(s) == 0 {
         rs_pool_release();
@@ -1331,6 +1339,9 @@ fn m_block_receipts() -> u64 {
     }
     if (load64(rs_rec(s) + 24) & RS_F_RCPT) == 0 {
         return rj_null();
+    }
+    if rjc_receipts(s) == 1 {
+        return 0;
     }
     rs_pool_mark();
     if rpc_open(s) == 0 {
@@ -1565,6 +1576,7 @@ fn m_logs() -> u64 {
     if rpc_filter(o, oe) != 0 {
         return rpc_inv();
     }
+    rjc_logs_begin();
     if rq_get(o, oe, rk_blockHash) == 1 {
         let s = rpc_sel_hashv(rq_vo, rq_vn);
         if rpc_bad == 1 {
@@ -1574,7 +1586,9 @@ fn m_logs() -> u64 {
             return rpc_fail(1, 32000, rm_unknown_block);
         }
         rj_arr();
-        rpc_logs_block(s);
+        if rjc_logs(s) == 0 {
+            rpc_logs_block(s);
+        }
         rj_end_arr();
         return 0;
     }
@@ -1618,7 +1632,9 @@ fn m_logs() -> u64 {
     while b <= to fuel 100001 {
         let s = rs_slot(b);
         if s != RS_NONE {
-            rpc_logs_block(s);
+            if rjc_logs(s) == 0 {
+                rpc_logs_block(s);
+            }
         }
         b = b + 1;
     }
