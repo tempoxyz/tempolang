@@ -117,7 +117,7 @@ var pr_txroot: u64;                // 32
 var pr_sr: u64;                    // 32: built state root
 var pr_rr: u64;                    // 32: built receipts root
 var pr_bl: u64;                    // 256: built logs bloom
-var pr_gas: u64;
+var pr_gas: Gas;
 var pr_t0: u64;                    // node_propose's start (imp_now_ms)
 var pr_ms: u64;                    // the last build's time (ms)
 var pr_ms_sel: u64;                // of it: the first selection's (ms)

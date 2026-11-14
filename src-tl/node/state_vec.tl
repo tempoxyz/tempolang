@@ -30,7 +30,7 @@ var sv_ch: u64;        // 32 per account
 var sv_cc: u64;        // 32 per account: config commitment written this block (sv_ccw)
 var sv_ccw: [u8; SV_MAXA];
 var sv_zero32: u64;
-var sv_nonce: [u64; SV_MAXA];
+var sv_nonce: [Nonce; SV_MAXA];
 var sv_code: [u64; SV_MAXA];
 var sv_codelen: [u64; SV_MAXA];
 var ss_n: u64;
@@ -40,7 +40,7 @@ var ss_val: u64;       // 32 per slot
 var sj_n: u64;
 var sj_kind: [u64; SV_MAXJ];
 var sj_idx: [u64; SV_MAXJ];
-var sj_nonce: [u64; SV_MAXJ];
+var sj_nonce: [Nonce; SV_MAXJ];
 var sj_code: [u64; SV_MAXJ];
 var sj_codelen: [u64; SV_MAXJ];
 var sj_w1: u64;        // 32 per entry: old balance or old slot value
@@ -202,7 +202,7 @@ fn prestate_reset() -> u64 {
 
 // The first appearance of an account in a block's trace is its state before
 // the block; later ones (after earlier txs) are ignored.
-fn prestate_account(addr20: u64, bal32: u64, nonce: u64, code: u64, code_len: u64) -> u64 {
+fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
     sv_init();
     if sv_find(addr20) != SV_NONE {
         return 0;
@@ -264,7 +264,7 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_save(i);

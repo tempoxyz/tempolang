@@ -38,6 +38,7 @@ document until it has them.
 | Mixed devnet (4 tempo + 3 tl) throughput ramp | every tx landed up to 6,000 tx/s; 5,187.0 tx/s at 7,000 (328,654 of 425,270) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: scripts/mixnet/ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | Validator CPU per landed tx at 6,000 tx/s | tl 144 us (0.77 cores) vs tempo 162 us (0.87 cores) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
+| Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | MERGE | CI on that commit: `tlc check0`'s units line, tests/units |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -267,16 +268,21 @@ each ok_X.tl the fixed one and must build):
 |---|---|---|---|
 | transactions signed for another chain were executed | #145 | exec/tx.tl: tz_apply takes a `ChainOk` only tz_chain_ok makes (115), and only once checked (116) | reject_chain_skipped, reject_chain_unchecked |
 | a second path applies a transaction without the checks | (class) | tz_apply takes a `TxValid` only tx_run makes (115) | reject_tx_bypass |
-| the resolver took a block whose body a peer changed | #225 | the take step takes a `BodyOk` only the hash and body check makes (115) | reject_body_unchecked (a model: net/resolver.tl is not converted yet) |
-| gas mixed with timestamps, ms with s, nonces or block numbers | (class) | units, 110 to 113 | reject_units_* |
+| the resolver took a block whose body a peer changed | #225 | net/resolver.tl: rv_take, rv_sy_keep and rv_ncl_ok (every path that takes a peer's block) take a `BodyOk` only rv_body_ok makes (115) | reject_body_unchecked |
+| a 0x76 tx for another chain was charged and run | #145 | node/handler.tl: hd_aa collects the fee through hd_aa_collect, which takes an `AaChainOk` only hd_chain_ok makes, checked first (115, 116) | reject_aa_chain_late |
+| a certificate sent before its signature verified | (class) | consensus/certs.tl: cct_keep (record and send) takes a `CertOk` only consensus/verify.tl's cwv_cert makes (115) | reject_cert_unverified |
+| gas mixed with timestamps, ms with s, nonces or block numbers | (class) | units, 110 to 113 | reject_units_* (reject_units_nonce_height: a block number stored as a nonce) |
 
-Applied in the node (the program scripts/node-follow/build.sh builds): 7
-types (2 sealed), 35 annotations (exec/abi.tl's units; gas in evm.tl's
-frames and calls, precompile.tl, tempo.tl, trace.tl, tx.tl,
-tempo_iface_stub.tl, node/pc.tl and node/handler.tl's fee hooks; Millis in
-node/import.tl), 211 checked sites. It proves only these units and this
-type-state: a check inside tx_run that is wrong or missing, other than the
-chain id, is still caught only by EEST, replay and the oracle.
+Applied in the node: the follower (scripts/node-follow/build.sh) has 9
+types (4 sealed), 66 annotations and 449 checked sites (211 before
+BlockNum, Timestamp and Gas on node/import.tl's parent header, fork
+timestamps and genesis; Nonce on exec/state.tl's and node/state_*.tl's
+accounts; Gas in handler.tl's 0x76 path and propose.tl; AaChainOk and
+CertOk); the validator (scripts/node-devnet/build-validator.sh) has 10
+types (5 sealed, with BodyOk), 68 annotations and 495 checked sites (235
+before). It proves only these units and this type-state: a check inside
+tx_run, hd_aa or rv_body_ok that is wrong or missing, other than the chain
+id, is still caught only by EEST, replay and the oracle.
 
 #### Checks on by default
 

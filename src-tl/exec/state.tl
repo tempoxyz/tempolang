@@ -41,7 +41,7 @@ var sx_addr: u64;
 var sx_bal: u64;
 var sx_ahash: u64;
 var sx_aslot: [u64; SX_MAXA];
-var sx_nonce: [u64; SX_MAXA];
+var sx_nonce: [Nonce; SX_MAXA];
 var sx_code: [u64; SX_MAXA];
 var sx_clen: [u64; SX_MAXA];
 var sx_live: [u8; SX_MAXA];
@@ -234,11 +234,11 @@ fn acct_balance(i: u64) -> u64 {
     return sx_bal + 32 * i;
 }
 
-fn acct_nonce(i: u64) -> u64 {
+fn acct_nonce(i: u64) -> Nonce {
     return sx_nonce[i];
 }
 
-fn acct_set_nonce(i: u64, n: u64) -> u64 {
+fn acct_set_nonce(i: u64, n: Nonce) -> u64 {
     sx_nonce[i] = n;
     return 0;
 }
@@ -520,7 +520,7 @@ fn sx_set_bal(i: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn sx_set_nonce(i: u64, n: u64) -> u64 {
+fn sx_set_nonce(i: u64, n: Nonce) -> u64 {
     jr_push(J_NONCE, i, sx_nonce[i]);
     sx_nonce[i] = n;
     return 0;

@@ -1082,7 +1082,7 @@ fn hd_prices(tx: u64, env: u64, d: u64, m: u64) -> u64 {
     return 0;
 }
 
-fn hd_gas_limit(tx: u64) -> u64 {
+fn hd_gas_limit(tx: u64) -> Gas {
     let ty = po[tx];
     let s = pv[tx];
     if ty == TX_LEGACY {
@@ -1610,6 +1610,24 @@ fn hd_kc_version_bad() -> u64 {
     return sg_type == SG_KEYCHAIN2 && gas_tempo < TEMPO_T1C;
 }
 
+// validate_chain_id (handler.rs:1464): a 0x76 tx's chain id (field 0 of
+// its signed list s) is this chain's; simulations (hd_rpc) skip it. 1: it
+// passes, 0: InvalidTransaction 20. An AaChainOk comes only from here
+// (tl0c/units.tl), and hd_aa collects the fee only with one, so no path
+// charges or runs a 0x76 tx without the check.
+sealed AaChainOk = hd_chain_ok;
+
+fn hd_chain_ok(s: u64, env: u64) -> AaChainOk {
+    if hd_rpc == 0 && pv[fld(s, 0)] != load64(env + BE_CHAIN_ID) {
+        return 0;
+    }
+    return 1;
+}
+
+fn hd_aa_collect(cok: AaChainOk, coll: u64) -> u64 {
+    return hd_fee_pre(coll);
+}
+
 fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     let s = pv[tx];
@@ -1624,7 +1642,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     // verification gas and, from T1, NewAccountCost when its nonce is 0
     let auths = fld(s, T_AUTHS);
     let nau = pl[auths];
-    let au_gas = 0;
+    let au_gas: Gas = 0;
     let ai0 = 0;
     while ai0 < nau fuel 4096 {
         let au = fld(auths, ai0);
@@ -1647,13 +1665,13 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
         ai0 = ai0 + 1;
     }
-    // validate_chain_id (handler.rs:1464): the tx's chain id is this chain's
-    if hd_rpc == 0 && pv[fld(s, 0)] != load64(env + BE_CHAIN_ID) {
+    let cok = hd_chain_ok(s, env);
+    if cok == 0 {
         return hd_inv(20);
     }
     let ka = fld(s, T_KEYAUTH);
     let has_ka = pp[ka] != 0;
-    let gl = pv[fld(s, 3)];
+    let gl: Gas = pv[fld(s, 3)];
     let prio = hd_xw(0);
     let maxf = hd_xw(1);
     let price = hd_xw(2);
@@ -1783,7 +1801,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         hd_kc_on = 1;
     }
     // key authorization: validated statelessly, its gas is intrinsic
-    let ka_gas = 0;
+    let ka_gas: Gas = 0;
     let same_tx = 0;
     if has_ka {
         let kr = hd_ka_check(ka, sender, load64(env + BE_CHAIN_ID));   // the host's chain (handler.rs:573)
@@ -2175,7 +2193,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if hd_rpc == 1 {
         w_zero(coll);
     }
-    if hd_fee_pre(coll) != 0 {
+    if hd_aa_collect(cok, coll) != 0 {
         jr_revert(0);
         sx_tx_end();
         return hd_inv(19);
@@ -2524,7 +2542,7 @@ const HD_KC_SCOPES = 2;
 
 var hd_a_kc: u64;        // 0xaaaaaaaa00.. (20 bytes)
 var hd_kid: u64;         // access key id (20 bytes)
-var hd_sc_gas: u64;      // gas the walk used
+var hd_sc_gas: Gas;      // gas the walk used
 var hd_sc_fail: u64;     // 0 allowed, 1 CallNotAllowed (revert)
 
 // SLOAD of keychain slot k32 into v32, metered.
@@ -3046,7 +3064,7 @@ fn hd_rw_fee(tok: u64, holder20: u64, amount: u64, add: u64) -> u64 {
 
 var hd_kab: u64;         // 40 scratch 32-byte buffers
 var hd_kaw: u64;         // 4 scratch words
-var hd_ka_gas: u64;      // intrinsic gas of the last checked authorization
+var hd_ka_gas: Gas;      // intrinsic gas of the last checked authorization
 var hd_ka_kid: u64;      // its key id (20 bytes)
 var hd_ka_root: u64;     // 1: signed by the sender (root), 0: by an admin key (T6)
 var hd_ka_signer: u64;   // 20: the account that signed it

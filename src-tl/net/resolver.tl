@@ -380,11 +380,13 @@ fn rv_block_hash(b: u64, n: u64, out: u64) -> u64 {
 // withdrawals root, the body carries the withdrawals with that root (and
 // none without one); nothing follows. Roots through store/mpt.tl (built
 // before this file; mpt_init on first use). Every block taken from a peer
-// passes it (rv_block_ok); a failure counts in rv_body_bad and refuses the
+// passes it (rv_block_hash, then rv_body_ok); a failure counts in rv_body_bad and refuses the
 // answer as a wrong hash does (another peer is asked, the sender shunned in
 // the catch-up window).
-//   rv_body_ok(b, n) -> 1        the body matches the header
-//   rv_block_ok(b, n, out) -> 1  rv_block_hash and rv_body_ok
+//   rv_body_ok(b, n) -> BodyOk   the body matches the header (1, else 0)
+// A BodyOk comes only from rv_body_ok (tl0c/units.tl), and a block is
+// taken only by rv_take, rv_sy_keep or rv_ncl_ok, which each want one: no
+// path takes a peer's block without the body check.
 const RV_MAXTX = 65536;
 const RV_MAXTX1 = 65537;
 var rv_body_bad: u64;
@@ -440,7 +442,9 @@ fn rv_root_eq(f: u64, x: u64) -> u64 {
     return rv_eq(f + 1, x);
 }
 
-fn rv_body_ok(b: u64, n: u64) -> u64 {
+sealed BodyOk = rv_body_ok;
+
+fn rv_body_ok(b: u64, n: u64) -> BodyOk {
     let be = b + n;
     if rlp_list(b, be) != 0 || rd_end != be {
         return 0;
@@ -522,15 +526,17 @@ fn rv_body_ok(b: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn rv_block_ok(b: u64, n: u64, out: u64) -> u64 {
-    if rv_block_hash(b, n, out) == 0 {
-        return 0;
-    }
-    if rv_body_ok(b, n) == 0 {
-        rv_body_bad = rv_body_bad + 1;
-        return 0;
-    }
-    return 1;
+// A checked block's finalization length (what rv_fin_split and
+// rv_split_notar hand on).
+fn rv_ncl_ok(ok: BodyOk, ncl: u64) -> u64 {
+    return ncl;
+}
+
+// A wanted block (entry e) arrived and passed its checks.
+fn rv_take(ok: BodyOk, e: u64) -> u64 {
+    rv_got = rv_got + 1;
+    rv_st[e] = 0;
+    return 2;
 }
 
 fn rv_print(dir: u64, peer: u64, m: u64, n: u64) -> u64 {
@@ -855,11 +861,12 @@ fn rv_fin_split(m: u64, h: u64, dig: u64) -> u64 {
     if rv_binfo(b, bl) == 0 || rv_bh != h {
         return 0;
     }
-    if rv_body_ok(b, bl) == 0 {
+    let ok = rv_body_ok(b, bl);
+    if ok == 0 {
         rv_body_bad = rv_body_bad + 1;
         return 0;
     }
-    return ncl;
+    return rv_ncl_ok(ok, ncl);
 }
 
 // The response rv_on_msg returned 4 for passed the certificate check: store
@@ -1446,10 +1453,18 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
         return 0;
     }
     let ncl = dg + 32 + 96 - rv_off;
-    if rv_block_ok(m + rv_off + ncl, rv_len - ncl, rv_got_dig) == 0 || rv_eq(rv_got_dig, m + dg) == 0 {
+    if rv_block_hash(m + rv_off + ncl, rv_len - ncl, rv_got_dig) == 0 {
         return 0;
     }
-    rv_ncl = ncl;
+    let ok = rv_body_ok(m + rv_off + ncl, rv_len - ncl);
+    if ok == 0 {
+        rv_body_bad = rv_body_bad + 1;
+        return 0;
+    }
+    if rv_eq(rv_got_dig, m + dg) == 0 {
+        return 0;
+    }
+    rv_ncl = rv_ncl_ok(ok, ncl);
     return 1;
 }
 
@@ -1497,14 +1512,13 @@ fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
         if e == U64_ALL {
             return 0;
         }
-        if rv_body_ok(m + rv_off, rv_len) == 0 {
+        let ok = rv_body_ok(m + rv_off, rv_len);
+        if ok == 0 {
             rv_body_bad = rv_body_bad + 1;
             return 0;
         }
         rv_late = rv_late + 1;
-        rv_got = rv_got + 1;
-        rv_st[e] = 0;
-        return 2;
+        return rv_take(ok, e);
     }
     if rv_kind == 2 {
         rv_errs = rv_errs + 1;
@@ -1522,14 +1536,19 @@ fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
         rv_st[e] = 0;
         return 3;
     }
-    if rv_block_ok(m + rv_off, rv_len, rv_got_dig) == 0 || rv_eq(rv_got_dig, rv_dig + 32 * e) == 0 {
+    if rv_block_hash(m + rv_off, rv_len, rv_got_dig) == 0 || rv_eq(rv_got_dig, rv_dig + 32 * e) == 0 {
         rv_bad = rv_bad + 1;
         rv_retry(e, now);
         return 0;
     }
-    rv_got = rv_got + 1;
-    rv_st[e] = 0;
-    return 2;
+    let ok = rv_body_ok(m + rv_off, rv_len);
+    if ok == 0 {
+        rv_body_bad = rv_body_bad + 1;
+        rv_bad = rv_bad + 1;
+        rv_retry(e, now);
+        return 0;
+    }
+    return rv_take(ok, e);
 }
 
 
@@ -1871,20 +1890,21 @@ fn rv_sy_resp(from: u64, m: u64, now: u64) -> u64 {
     if rv_sy_bd[s] == 1 {
         // a block by digest: it hashes to the digest and is at the height
         let b = m + rv_off;
-        if rv_kind != 1 || rv_len > RV_BMAX || rv_block_hash(b, rv_len, rv_sy_hb) == 0 || rv_eq(rv_sy_hb, d) == 0 || rv_binfo(b, rv_len) == 0 || rv_bh != rv_sy_h[s] || rv_block_ok(b, rv_len, rv_sy_hb) == 0 {
+        if rv_kind != 1 || rv_len > RV_BMAX || rv_block_hash(b, rv_len, rv_sy_hb) == 0 || rv_eq(rv_sy_hb, d) == 0 || rv_binfo(b, rv_len) == 0 || rv_bh != rv_sy_h[s] {
             rv_sy_bad = rv_sy_bad + 1;
             rv_sy_shun_peer(s);
             rv_sy_fail(s, now);
             return 1;
         }
-        rv_cpy(rv_sy_buf + RV_SY_SLOT * s, b, rv_len);
-        rv_sy_scl[s] = 0;
-        rv_sy_sbl[s] = rv_len;
-        rv_sy_st[s] = 3;
-        rv_sy_hat[s] = now;
-        rv_sy_got = rv_sy_got + 1;
-        rv_sy_gap = rv_sy_gap + 1;
-        return 1;
+        let ok = rv_body_ok(b, rv_len);
+        if ok == 0 {
+            rv_body_bad = rv_body_bad + 1;
+            rv_sy_bad = rv_sy_bad + 1;
+            rv_sy_shun_peer(s);
+            rv_sy_fail(s, now);
+            return 1;
+        }
+        return rv_sy_keep(ok, s, b, rv_len, now);
     }
     let ncl = rv_fin_split(m, rv_sy_h[s], d);
     if ncl == 0 || ncl > RV_CMAX || rv_len - ncl > RV_BMAX {
@@ -1899,6 +1919,18 @@ fn rv_sy_resp(from: u64, m: u64, now: u64) -> u64 {
     rv_sy_st[s] = 3;
     rv_sy_hat[s] = now;
     rv_sy_got = rv_sy_got + 1;
+    return 1;
+}
+
+// A block by digest (slot s) that passed its checks, into its slot.
+fn rv_sy_keep(ok: BodyOk, s: u64, b: u64, n: u64, now: u64) -> u64 {
+    rv_cpy(rv_sy_buf + RV_SY_SLOT * s, b, n);
+    rv_sy_scl[s] = 0;
+    rv_sy_sbl[s] = n;
+    rv_sy_st[s] = 3;
+    rv_sy_hat[s] = now;
+    rv_sy_got = rv_sy_got + 1;
+    rv_sy_gap = rv_sy_gap + 1;
     return 1;
 }
 

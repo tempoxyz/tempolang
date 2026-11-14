@@ -418,7 +418,9 @@ fn cwv_vote(pk: u64) -> u64 {
     return cwv_both(pk);
 }
 
-fn cwv_cert(identity: u64) -> u64 {
+sealed CertOk = cwv_cert;
+
+fn cwv_cert(identity: u64) -> CertOk {
     return cwv_both(identity);
 }
 

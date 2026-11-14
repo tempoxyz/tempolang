@@ -213,11 +213,21 @@ fn cct_try(i: u64, c: u64) -> u64 {
     let v = cct_view[e];
     let par = cct_par[i * CT_N + c];
     let len = cw_encode_cert(cct_out, kind, cct_epoch, v, par, rc, cct_sig, cct_sig + 48);
-    if cw_decode_cert(cct_out, len) != 1 || cwv_cert(cct_ident) != 1 {
-        cct_seedok[e] = 0;
-        cct_vbad = cct_vbad + 1;
-        return 0;
+    if cw_decode_cert(cct_out, len) == 1 {
+        let ok = cwv_cert(cct_ident);
+        if ok == 1 {
+            return cct_keep(ok, i, e, m, fresh, kind, v, par, len);
+        }
     }
+    cct_seedok[e] = 0;
+    cct_vbad = cct_vbad + 1;
+    return 0;
+}
+
+// Certificate i (made from signers m, the round's entry e, its seed new
+// when fresh) verified (a CertOk comes only from cwv_cert, tl0c/units.tl):
+// record it and send it, so no path sends an unverified certificate.
+fn cct_keep(ok: CertOk, i: u64, e: u64, m: u64, fresh: u64, kind: u64, v: u64, par: u64, len: u64) -> u64 {
     cct_seedok[e] = 1;
     cct_ok[i] = m;
     if fresh == 1 {
