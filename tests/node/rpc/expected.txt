@@ -126,6 +126,9 @@ devnet_dev: web3_sha3 3/3
 devnet_dev: rpc parity 4055/4055
 devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
+presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992
+presto_wit: eth_getProof 12/21
+presto_wit: rpc parity 12/21
 devnet_heads: debug_getRawBlock(finalized) 10/10
 devnet_heads: debug_getRawBlock(latest) 10/10
 devnet_heads: debug_getRawBlock(pending) 120/120

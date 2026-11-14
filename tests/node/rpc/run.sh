@@ -23,6 +23,13 @@
 #               sponsor, access keys), reverts mined with status 0, TIP-20,
 #               fee AMM and DEX calls; state queries on every account and
 #               slot the blocks touched, at the head
+#   presto_wit: mainnet block 48965097 with its witness (W lines: the
+#               parent state's trie nodes for every touched account and
+#               slot, scripts/node-witness/fetch-recent.sh) on the prestate
+#               build, and eth_getProof at it (rpc.tempo.xyz's answers): the
+#               touched accounts and slots and absent slots of empty
+#               storage prove exactly; absent keys whose path leaves the
+#               witness answer "state unavailable" (9 of 21)
 #   proof_*: devnet_dev's eth_getProof requests at the head (every account
 #               and slot the blocks touched, absent ones, key forms, block
 #               tags and errors; scripts/node-rpc/proof_queries.sh) with the
@@ -54,7 +61,7 @@ trap 'rm -rf "$OUT"' EXIT
 sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_pre" > /dev/null
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_full" > /dev/null
 : > "$OUT/actual"
-for fx in presto_40m moderato_43m presto_fin devnet_dev; do
+for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit; do
   bin=$OUT/follow_pre
   case $fx in devnet_*) bin=$OUT/follow_full;; esac
   gzip -dc "$D/$fx/requests.jsonl.gz" > "$OUT/q"
