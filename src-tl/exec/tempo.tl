@@ -898,8 +898,13 @@ fn tp_miss_acct(i: u64) -> u64 {
     tp_cmiss[i] = 0;
     tp_load_failed = 0;
     if empty == 0 && state_code(b + 64) == IF_OK && if_code_len != 0 {
-        let c = sx_halloc(if_code_len);
-        ev_move(c, if_code, if_code_len);
+        // the analysed copy kept by code hash (evm.tl ev_pac_get), else a
+        // copy on the state heap for this transaction
+        let c = ev_pac_get(b + 64, if_code, if_code_len);
+        if c == 0 {
+            c = sx_halloc(if_code_len);
+            ev_move(c, if_code, if_code_len);
+        }
         sx_code[i] = c;
         sx_clen[i] = if_code_len;
     }

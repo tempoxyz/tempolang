@@ -618,6 +618,20 @@ var ev_ch_gen: [u64; EV_CHN];
 var ev_an_code: u64;
 var ev_an_jd: u64;
 
+// Code loaded from the node's state is content-addressed by its code hash,
+// so its analysis is kept across transactions and blocks (tempo.tl's
+// tp_miss_acct): an entry is [code length (8 bytes)][ev_an_size(n) bytes as
+// ev_an_build lays them out], keyed by the 32-byte hash, and the account's
+// code pointer is the padded copy itself, so ev_analyze needs no lookup. A
+// full region or table falls back to the per-transaction copy.
+const EV_PAC_BYTES = 134217728;
+const EV_PAC_N = 32768;          // table entries (power of two)
+var ev_pac: u64;
+var ev_pac_top: u64;
+var ev_pac_keys: u64;            // 32 bytes per entry
+var ev_pac_val: [u64; EV_PAC_N];
+var ev_pac_used: u64;
+
 fn ev_an_size(n: u64) -> u64 {
     return 8 + (n + 47) / 8 * 8 + (n + 8) / 8 * 8;
 }
@@ -645,7 +659,49 @@ fn ev_an_build(dst: u64, code: u64, n: u64) -> u64 {
     return 0;
 }
 
+// The padded code copy for code (n bytes) whose code hash is at h32,
+// analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
+fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+    if ev_pac == 0 {
+        ev_pac = arena_alloc(EV_PAC_BYTES);
+        ev_pac_keys = arena_alloc(32 * EV_PAC_N);
+        ev_pac_top = 0;
+    }
+    let h = load64(h32) & (EV_PAC_N - 1);
+    let k = 0;
+    while k < 64 fuel 64 {
+        let e = (h + k) & (EV_PAC_N - 1);
+        let v = ev_pac_val[e];
+        if v == 0 {
+            let sz = 8 + ev_an_size(n);
+            if ev_pac_top + sz > EV_PAC_BYTES || ev_pac_used * 2 > EV_PAC_N {
+                return 0;
+            }
+            let ent = ev_pac + ev_pac_top;
+            ev_pac_top = ev_pac_top + (sz + 7) / 8 * 8;
+            ev_zero(ent, sz);
+            store64(ent, n);
+            ev_an_build(ent + 8, code, n);
+            ev_move(ev_pac_keys + 32 * e, h32, 32);
+            ev_pac_val[e] = ent + 16;
+            ev_pac_used = ev_pac_used + 1;
+            return ent + 16;
+        }
+        let kk = ev_pac_keys + 32 * e;
+        if load64(kk) == load64(h32) && load64(kk + 8) == load64(h32 + 8) && load64(kk + 16) == load64(h32 + 16) && load64(kk + 24) == load64(h32 + 24) && load64(v - 16) == n {
+            return v;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 fn ev_analyze(code: u64, n: u64) -> u64 {
+    if ev_pac != 0 && code >= ev_pac + 16 && code < ev_pac + EV_PAC_BYTES && load64(code - 16) == n {
+        ev_an_code = code;
+        ev_an_jd = code + (n + 47) / 8 * 8;
+        return 0;
+    }
     let sz = ev_an_size(n);
     if code >= sx_heap && code < sx_heap + SX_HEAP {
         let gen = sx_gen + 1;
