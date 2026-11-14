@@ -13,3 +13,5 @@
 // ct-require: cp_seal cp_open
 // HMAC-SHA256 and HKDF (the transport's key schedule)
 // ct-require: hm_sha256 hk_extract hk_expand
+// secp256k1 ECDH (devp2p's ECIES under the validator's enode key)
+// ct-require: ecdh_mul

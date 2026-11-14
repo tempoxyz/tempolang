@@ -7,7 +7,9 @@
 # chain's first mnemonic account) and checks that the node holds it.
 #
 #   tests/net/rlpx_live.sh [SECS]          env: TEMPO (binary), RPC (an
-#                                          existing node's HTTP URL), MODE
+#                                          existing node's HTTP URL), MODE,
+#                                          DIAL_IP (dial it there instead of
+#                                          the enode's address)
 set -eu
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
@@ -19,7 +21,7 @@ trap cleanup EXIT INT TERM
 TL0C=${TL0C:-$ROOT/seed/tlc}
 for f in rt.tl sys.tl rlp.tl crypto/sha256.tl crypto/hmac_sha256.tl crypto/aes.tl \
   crypto/aes_ctr.tl crypto/keccak.tl crypto/keccak_f.tl crypto/keccak_stream.tl \
-  crypto/secp256k1.tl crypto/secp256k1_sign.tl net/sock.tl net/args.tl net/ecies.tl \
+  crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/secp256k1_ecdh.tl net/sock.tl net/args.tl net/ecies.tl \
   net/rlpx.tl net/snappy.tl net/forkid.tl net/devp2p.tl net/rlpx_dial.tl; do
   cat "src-tl/$f"; printf '\n\034'
 done > "$W/dial.src"
@@ -40,7 +42,7 @@ INFO=$(rpc admin_nodeInfo)
 ENODE=$(echo "$INFO" | jq -r .result.enode)
 PUB=${ENODE#enode://}; PUB=${PUB%%@*}
 HOSTPORT=${ENODE#*@}; HOSTPORT=${HOSTPORT%%\?*}
-IP=${HOSTPORT%:*}; PORT=${HOSTPORT##*:}
+IP=${DIAL_IP:-${HOSTPORT%:*}}; PORT=${HOSTPORT##*:}
 GEN=$(echo "$INFO" | jq -r .result.protocols.eth.genesis); GEN=${GEN#0x}
 HEAD=$(echo "$INFO" | jq -r .result.protocols.eth.head); HEAD=${HEAD#0x}
 NET=$(echo "$INFO" | jq -r .result.protocols.eth.network)
