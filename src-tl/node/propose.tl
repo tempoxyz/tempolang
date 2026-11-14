@@ -1812,7 +1812,11 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
             pr_classify(s, ts_ms, view, hf);
             nc = nc + 1;
-            if vt_sel_ms > 0 && nc % 32 == 0 && imp_now_ms() >= st0 + vt_sel_ms {
+            // at most half the selection's budget: the rest is the
+            // merge's, which takes the transactions (a backlog of
+            // arrivals the idle classification did not reach took all of
+            // it, and builds of a few dozen at 6,000 tx/s)
+            if vt_sel_ms > 0 && nc % 32 == 0 && imp_now_ms() >= st0 + vt_sel_ms / 2 {
                 vt_n_sel_slow = vt_n_sel_slow + 1;
                 break;
             }
@@ -1832,6 +1836,11 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         }
     }
     vt_n_lanes = pr_nact;
+    // the merge's deadline: the budget's end, and at least half of it
+    let sd = st0 + vt_sel_ms;
+    if imp_now_ms() + vt_sel_ms / 2 > sd {
+        sd = imp_now_ms() + vt_sel_ms / 2;
+    }
     let it = 0;
     while pr_nh > 0 && pr_nsel < maxn fuel PR_STEPS {
         // full: no transaction's gas or bytes fit any more
@@ -1840,7 +1849,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             break;
         }
         it = it + 1;
-        if vt_sel_ms > 0 && it % 64 == 0 && imp_now_ms() >= st0 + vt_sel_ms {
+        if vt_sel_ms > 0 && it % 64 == 0 && imp_now_ms() >= sd {
             vt_n_sel_slow = vt_n_sel_slow + 1;
             break;
         }
