@@ -1832,6 +1832,17 @@ be caught: an equivalent edit (no outcome or cell can change) or one the
 reference's state space never reaches. nonce, storage_credits,
 zone_factory, address_registry and current_committee have no survivors.
 
+**signature_verifier** (caught 65/71): equivalent: dropping the tempo_ok
+require of verify_keychain or verify_keychain_admin (lines 87, 105), since
+keychain[sig] holds only for bytes TempoSignature::from_bytes parsed, and
+dropping their keychain require (lines 88, 106), since inner_primitive[sig]
+holds only for a keychain signature: the next require reverts with the same
+InvalidFormat. Beyond the model: verify_keychain's inner_primitive require
+(line 90, dropped or naming InvalidSignature), which only a configurable
+account inner signature fails, and that one takes T14's delegate path, which
+the program leaves out (the generator sends signature 32 only to
+verify_keychain_admin, whose line 108 it pins).
+
 **tip20** (caught 282/284): unreachable: line 178's require naming another
 error than UnderOverflow, since a permit nonce moves by one per permit from
 0 and never reaches 2^256 - 1. Equivalent: line 302's `<` for `<=`, since
@@ -1853,11 +1864,25 @@ writes the 0 already there); line 240's `<` for `<=` (at now = 2^32 - 1
 both branches store 2^32 - 1); line 307's `>` for `>=` (at now = 900 line
 308 fails with the same CloseNotReady, as close_requested_at > 0).
 
+**tip20_factory** (caught 52/59): unreachable: create_token's and
+create_token_with_logo's AddressReserved require (lines 66, 82: `>` for
+`>=`, dropped, or naming LogoURITooLong) needs a derived id below 1024 (or
+exactly 1024), a keccak256 search over 54 bits or more. Equivalent:
+create_token_with_logo's `if logo_uri != EMPTY_STRING` made always true
+(line 72), since validate_logo_uri accepts the empty URI.
+
 **validator_config** (caught 111/113): unreachable: line 86's require naming
 ValidatorNotFound (validator_count at 2^64 - 1: the shim resets genesis at
 10 validators). Equivalent: line 92 dropped, since v_active at index
 validator_count is never written before an add (every write is below the
 count), so it already reads false.
+
+**zone_verifier** (caught 12/18): all six sit on the Nitro branch (line 40's
+condition with the proof's emptiness negated or made false, line 41's
+attested check made false, line 42's verdict = 1 written as 2, as 0 or
+dropped), which differs only when attested[zone][proof] holds: that needs an
+AWS-signed Nitro attestation committing to the batch, which no proof handed
+to the reference has, and with attested false both branches answer 0.
 
 ### Node precompile vectors
 
@@ -2041,7 +2066,9 @@ naming one of 32 byte strings the shim makes: keychain V2 signatures of every
 (actor, key) over H1 by the actor's own root, two secp256k1 keys and a P256
 key, V1 ones, two over H2, primitive secp256k1 and P256 signatures, and
 malformed bytes (empty, wrong lengths, an unknown type, a truncated
-keychain, r = s = 0, a P256 point off the curve). What parsing and recovery
+keychain, r = s = 0, a P256 point off the curve), and last a keychain V2
+signature whose inner signature is a configurable account, sent only to
+verifyKeychainAdmin (InvalidFormat). What parsing and recovery
 make of them is extern (PrimitiveSignature::from_bytes and recover_signer,
 TempoSignature::from_bytes and the inner signature's recovery on
 KeychainSignature::signing_hash); the decisions on top are the program's:
@@ -2052,9 +2079,13 @@ root key, since stored admin keys load as plain keys). The key rows
 (AccountKeychain's raw AuthorizedKey words) and retired (a nonzero
 configuration commitment) are state set by ENV key and ENV retire; the
 generator probes a fresh row with the signature it grants half the time, so
-expiry edges, revoked rows and type mismatches meet a matching signature.
-Not modelled: keychain signatures with a configurable-account inner
-signature and verifyConfigurableAccount (T14).
+expiry edges, revoked rows and type mismatches meet a matching signature;
+it opens with a row expiring at 1 probed at block time 0 (live: expiry is a
+nonzero time after now) and verifyKeychainAdmin of the configurable-account
+signature (signature_verifier-T15-1, 1000 ops, starts so).
+Not modelled: verifyKeychain of a keychain signature with a
+configurable-account inner signature (T14's delegate path) and
+verifyConfigurableAccount (T14).
 
 **zone_verifier** (zone_verifier.rs, gen_zone_verifier.tl): verify from a
 portal for a zone id, a verifier configuration and a proof (u64 ids of five
