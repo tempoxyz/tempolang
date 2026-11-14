@@ -1,0 +1,2 @@
+# Consensus input fuzz (drivers/cons_fuzz.tl): BLS-checked certificate, vote and batch mutants, and catch-up over faulty in-process peers with gap heights; 0 wrong commits, 0 stalls (~2 s).
+40 $B

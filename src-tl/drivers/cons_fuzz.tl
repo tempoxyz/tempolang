@@ -1,0 +1,826 @@
+// Offline fuzz of the full-state validator's consensus inputs below the
+// voter (the voter itself is simplex_dst's and simplex_long_dst's): the
+// certificates and votes it BLS-checks (consensus/verify.tl, as
+// sx_validator's vd_on_vote, vd_on_cert and vd_sync) and the resolver
+// answers it catches up from (net/resolver.tl's Finalized{h} window with
+// the by-digest gap fill, committed as vd_sync commits them).
+//
+//   cons_fuzz SEEDS DIR [BASE [N]]
+//
+// The chain is N blocks (100; at most CF_MAXB - 1) in the shape the
+// resolver reads (cf_chain), each with a finalization (view h, parent
+// view h - 1) signed with a test key at threshold 1, as sync_bench does.
+// DIR holds the block store (removed at the end).
+//
+// Part A, per seed: certificates and votes (notarize, nullify, finalize,
+// random rounds) mutated (bit flips, byte overwrites, truncation,
+// extension, insertion, deletion, a field's bytes from another message);
+// a mutant that decodes and BLS-verifies (a vote against its signer's key:
+// signer 0 only) must be the original byte for byte, every original must
+// verify, and batches of up to 6 originals and mutants must agree with
+// the one-by-one checks (cwv_batch_check accepts only when every member
+// verifies alone, and accepts when they all do).
+//
+// Part B, per seed: a node anchored at genesis catches up to block N from
+// 2 to 5 in-process peers (np_send is the harness's network: random delays
+// up to 400 ms, 5% of messages dropped and 5% duplicated) that answer from
+// a block store with no finalization for a random tenth of the heights
+// (gap blocks, fetched by digest). Peer 0 is honest; each other peer has
+// a random set of faults: Error for everything, a random byte flipped, a
+// wrong request ID, the answer for another height, a truncated answer, no
+// answer, a stale earlier answer, every answer twice. The node takes runs
+// as vd_sync does (rv_sy_trim, the top finalization checked, one by one
+// when it fails without a gap, rv_sy_fail_at with one). Checks: every
+// committed block is the chain's at its height (its digest and the hash
+// of its header; the digest covers only the header, so a block whose
+// other bytes a peer changed fails as executing it would, by its
+// transactions root, and is asked again: body), and the node reaches N
+// within 300 simulated seconds.
+//
+// Prints "cons_fuzz seeds S certs C cert_acc A votes V vote_acc W batches B
+// gap G runs R commits K wrong 0 stalls 0 bad X err E tmo T body Y" and exits 1 on
+// any check failure (the seed and part are printed).
+
+const CF_MAXB = 160;
+const CF_Q = 4096;
+const CF_RQ = 96;
+const CF_RESP = 140000;
+
+var cf_rng: u64;
+var cf_now: u64;
+var cf_n: u64;
+var cf_boff: [u64; CF_MAXB];
+var cf_blen: [u64; CF_MAXB];
+var cf_bdig: u64;
+var cf_bbuf: u64;
+var cf_cert: u64;
+var cf_clen: [u64; CF_MAXB];
+var cf_ident: u64;
+var cf_fail: u64;
+var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body ";
+var cf_m_fail: [u8; 32] = "cons_fuzz: FAIL seed ";
+var cf_m_what: [u8; 16] = " check ";
+var cf_ns: [u8; 8] = "TEMPO";
+var cf_ext: [u8; 32] = "/cons-fuzz.blocks";
+
+fn cf_rnd() -> u64 {
+    cf_rng = wadd(cf_rng, 0x9e3779b97f4a7c15);
+    let z = cf_rng;
+    z = wmul(z ^ (z >> 30), 0xbf58476d1ce4e5b9);
+    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
+    return z ^ (z >> 31);
+}
+
+fn cf_below(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    return cf_rnd() % n;
+}
+
+fn cf_eqn(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1048576 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// A check failed: seed s, check c.
+fn cf_bad(s: u64, c: u64) -> u64 {
+    cf_fail = cf_fail + 1;
+    na_eputs(bufaddr(cf_m_fail));
+    na_enum(s);
+    na_eputs(bufaddr(cf_m_what));
+    na_enum(c);
+    na_eput(10);
+    na_eflush();
+    return 0;
+}
+
+// " word v": word k of cf_m and v.
+fn cf_kv(k: u64, v: u64) -> u64 {
+    let i = 0;
+    while k > 0 fuel 200 {
+        if cf_m[i] == ' ' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    put(' ');
+    while cf_m[i] != ' ' fuel 200 {
+        put(cf_m[i]);
+        i = i + 1;
+    }
+    put(' ');
+    put_num(v);
+    return 0;
+}
+
+// --- the chain ----------------------------------------------------------------------
+
+// An RLP header for a string (list 0) or list (list 1) of n bytes at out;
+// its length.
+fn cf_rlp(out: u64, list: u64, n: u64) -> u64 {
+    let b = 128;
+    if list == 1 {
+        b = 192;
+    }
+    if n < 56 {
+        store8(out, b + n);
+        return 1;
+    }
+    if n < 256 {
+        store8(out, b + 56);
+        store8(out + 1, n);
+        return 2;
+    }
+    store8(out, b + 57);
+    store8(out + 1, n >> 8);
+    store8(out + 2, n & 255);
+    return 3;
+}
+
+// Blocks 1..n in the shape resolver.tl's rv_binfo and rv_block_hash read
+// (a list whose first item, hashed, is [0, 0, 0, [parent, 7 empty
+// strings, number, padding]]), each on its parent, with 0 to 2000 bytes
+// of padding; block 0's digest is a fixed value.
+fn cf_chain(n: u64) -> u64 {
+    cf_bdig = arena_alloc(32 * CF_MAXB);
+    cf_bbuf = arena_alloc(CF_MAXB * 2200);
+    let e = arena_alloc(2200);
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(cf_bdig + i, 7 * i + 1);
+        i = i + 1;
+    }
+    let off = 0;
+    let h = 1;
+    while h <= n && h < CF_MAXB fuel CF_MAXB {
+        // the inner header's items
+        let p = 0;
+        store8(e + p, 160);
+        rv_cpy(e + p + 1, cf_bdig + 32 * (h - 1), 32);
+        p = p + 33;
+        i = 0;
+        while i < 7 fuel 7 {
+            store8(e + p, 128);
+            p = p + 1;
+            i = i + 1;
+        }
+        if h < 128 {
+            store8(e + p, h);
+            p = p + 1;
+        } else {
+            store8(e + p, 129);
+            store8(e + p + 1, h);
+            p = p + 2;
+        }
+        let pad = cf_below(2000);
+        p = p + cf_rlp(e + p, 0, pad);
+        i = 0;
+        while i < pad fuel 2000 {
+            store8(e + p + i, cf_below(256));
+            i = i + 1;
+        }
+        p = p + pad;
+        // [0, 0, 0, [inner]] then the block [that, []]
+        let b = cf_bbuf + off;
+        let hl = cf_rlp(e + 2100, 1, p);
+        let wl = 3 + hl + p;
+        let ol = cf_rlp(e + 2110, 1, wl);
+        let bl = cf_rlp(e + 2120, 1, ol + wl + 1);
+        let q = 0;
+        rv_cpy(b + q, e + 2120, bl);
+        q = q + bl;
+        let hs = b + q;
+        rv_cpy(b + q, e + 2110, ol);
+        q = q + ol;
+        store8(b + q, 128);
+        store8(b + q + 1, 128);
+        store8(b + q + 2, 128);
+        q = q + 3;
+        rv_cpy(b + q, e + 2100, hl);
+        q = q + hl;
+        rv_cpy(b + q, e, p);
+        q = q + p;
+        store8(b + q, 192);
+        q = q + 1;
+        keccak256(hs, ol + wl, cf_bdig + 32 * h);
+        cf_boff[h] = off;
+        cf_blen[h] = q;
+        if rv_binfo(b, q) != 1 || rv_bh != h || rv_eq(rv_bpar, cf_bdig + 32 * (h - 1)) != 1 {
+            return 0;
+        }
+        off = off + q;
+        cf_n = h;
+        h = h + 1;
+    }
+    return 1;
+}
+
+// Finalizations of blocks 1..N under the test key; 1 when the first checks.
+var cf_sk: u64;
+fn cf_sign() -> u64 {
+    cw_init();
+    cwv_init(bufaddr(cf_ns), 5);
+    cf_sk = arena_alloc(32);
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(cf_sk + i, i + 1);
+        i = i + 1;
+    }
+    cws_set_share(cf_sk);
+    cf_ident = arena_alloc(96);
+    cws_my_pk(cf_ident);
+    cf_cert = arena_alloc(256 * CF_MAXB);
+    let v = arena_alloc(512);
+    let h = 1;
+    while h <= cf_n fuel CF_MAXB {
+        let vl = cws_vote(v, CW_FINALIZE, 0, h, h - 1, cf_bdig + 32 * h, 0);
+        if vl == 0 || cw_decode_vote(v, vl) != 1 {
+            return 0;
+        }
+        cf_clen[h] = cw_encode_cert(cf_cert + 256 * h, CW_FINALIZE, 0, h, h - 1, cf_bdig + 32 * h, cw_vsig, cw_ssig);
+        h = h + 1;
+    }
+    if cw_decode_cert(cf_cert + 256, cf_clen[1]) != 1 {
+        return 0;
+    }
+    return cwv_cert(cf_ident);
+}
+
+// --- part A: certificates and votes ---------------------------------------------------
+
+// Mutates the n bytes at b (room for n + 64) once or more, other from a
+// second message of on bytes: its new length.
+fn cf_mutate(b: u64, n: u64, other: u64, on: u64) -> u64 {
+    let k = 1 + cf_below(3);
+    while k > 0 fuel 8 {
+        k = k - 1;
+        let op = cf_below(8);
+        if n == 0 {
+            op = 4;
+        }
+        let i = cf_below(n);
+        if op == 0 || op == 1 {
+            store8(b + i, load8(b + i) ^ (1 << cf_below(8)));
+        } else if op == 2 {
+            store8(b + i, cf_below(256));
+        } else if op == 3 {
+            n = i;
+        } else if op == 4 {
+            if n < 300 {
+                store8(b + n, cf_below(256));
+                n = n + 1;
+            }
+        } else if op == 5 {
+            if n < 300 {
+                let j = n;
+                while j > i fuel 400 {
+                    store8(b + j, load8(b + j - 1));
+                    j = j - 1;
+                }
+                store8(b + i, cf_below(256));
+                n = n + 1;
+            }
+        } else if op == 6 {
+            let j = i;
+            while j + 1 < n fuel 400 {
+                store8(b + j, load8(b + j + 1));
+                j = j + 1;
+            }
+            n = n - 1;
+        } else {
+            // a run of the other message's bytes at the same offset
+            let l = 1 + cf_below(48);
+            let j = 0;
+            while j < l && i + j < n && i + j < on fuel 64 {
+                store8(b + i + j, load8(other + i + j));
+                j = j + 1;
+            }
+        }
+    }
+    return n;
+}
+
+var cf_certs: u64;
+var cf_cert_acc: u64;
+var cf_votes: u64;
+var cf_vote_acc: u64;
+var cf_batches: u64;
+var cf_mb: u64;
+var cf_ob: u64;
+
+// A certificate (tag and body): 1 when it decodes as a finalization and
+// verifies.
+fn cf_cert_ok(c: u64, n: u64) -> u64 {
+    return cw_decode_cert(c, n) == 1 && cw_kind == CW_FINALIZE && cwv_cert(cf_ident) == 1;
+}
+
+fn cf_part_a(seed: u64) -> u64 {
+    if cf_mb == 0 {
+        cf_mb = arena_alloc(4096);
+        cf_ob = arena_alloc(1024);
+    }
+    // certificates
+    let c = 0;
+    while c < 6 fuel 6 {
+        let h = 1 + cf_below(cf_n);
+        let h2 = 1 + cf_below(cf_n);
+        let o = cf_cert + 256 * h;
+        let on = cf_clen[h];
+        rv_cpy(cf_mb, o, on);
+        let n = cf_mutate(cf_mb, on, cf_cert + 256 * h2, cf_clen[h2]);
+        cf_certs = cf_certs + 1;
+        if cf_cert_ok(cf_mb, n) == 1 {
+            cf_cert_acc = cf_cert_acc + 1;
+            if n != on || cf_eqn(cf_mb, o, on) == 0 {
+                cf_bad(seed, 1);
+            }
+        }
+        if cf_below(4) == 0 && cf_cert_ok(o, on) == 0 {
+            cf_bad(seed, 2);
+        }
+        c = c + 1;
+    }
+    // votes (signer 0, our key: a vote naming another signer is checked
+    // against that signer's key, which this harness does not have)
+    let v = 0;
+    while v < 6 fuel 6 {
+        let kind = cf_below(3);
+        let ep = cf_below(4);
+        let view = cf_below(1000);
+        if cf_below(8) == 0 {
+            view = 18446744073709551615 - cf_below(4);
+        }
+        let par = 0;
+        if view > 0 {
+            par = cf_below(view);
+        }
+        let h = 1 + cf_below(cf_n);
+        let on = cws_vote(cf_ob, kind, ep, view, par, cf_bdig + 32 * h, 0);
+        let ol = cws_vote(cf_ob + 512, cf_below(3), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
+        rv_cpy(cf_mb, cf_ob, on);
+        let n = cf_mutate(cf_mb, on, cf_ob + 512, ol);
+        cf_votes = cf_votes + 1;
+        if cw_decode_vote(cf_mb, n) == 1 && cw_signer == 0 && cwv_vote(cf_ident) == 1 {
+            cf_vote_acc = cf_vote_acc + 1;
+            if n != on || cf_eqn(cf_mb, cf_ob, on) == 0 {
+                cf_bad(seed, 3);
+            }
+        }
+        if cf_below(4) == 0 && (cw_decode_vote(cf_ob, on) != 1 || cwv_vote(cf_ident) != 1) {
+            cf_bad(seed, 4);
+        }
+        v = v + 1;
+    }
+    // a batch of up to 6, originals and mutants, against the one-by-one checks
+    let k = 1 + cf_below(6);
+    let all = 1;
+    let added = 0;
+    let lens = arena_alloc(128);
+    cwv_batch_reset();
+    let i = 0;
+    while i < k fuel 6 {
+        let h = 1 + cf_below(cf_n);
+        let b = cf_mb + 512 * i;
+        let n = cf_clen[h];
+        rv_cpy(b, cf_cert + 256 * h, n);
+        if cf_below(3) == 0 {
+            let h2 = 1 + cf_below(cf_n);
+            n = cf_mutate(b, n, cf_cert + 256 * h2, cf_clen[h2]);
+        }
+        store64(lens + 8 * i, n);
+        store64(lens + 8 * i + 48, 0);
+        if cw_decode_cert(b, n) == 1 && cw_kind == CW_FINALIZE && cwv_batch_add() == 1 {
+            added = added + 1;
+            store64(lens + 8 * i + 48, 1);
+        } else {
+            all = 0;
+        }
+        i = i + 1;
+    }
+    let batch = 0;
+    if added > 0 && cwv_batch_check(cf_ident) == 1 {
+        batch = 1;
+    }
+    i = 0;
+    while i < k fuel 6 {
+        if cf_cert_ok(cf_mb + 512 * i, load64(lens + 8 * i)) == 0 {
+            all = 0;
+            if batch == 1 && load64(lens + 8 * i + 48) == 1 {
+                // the batch took a member that fails alone
+                cf_bad(seed, 5);
+            }
+        }
+        i = i + 1;
+    }
+    if all == 1 && batch == 0 {
+        cf_bad(seed, 6);
+    }
+    cf_batches = cf_batches + 1;
+    return 0;
+}
+
+// --- part B: the catch-up window over faulty peers -----------------------------------
+
+// np_* as net/peers.tl names them, for the resolver: the harness is its
+// network.
+const NP_MAX = 16;
+var np_fd: [u64; NP_MAX];
+var np_n: u64;
+var np_me: u64;
+
+var cf_qpeer: [u64; CF_Q];
+var cf_qdue: [u64; CF_Q];
+var cf_qlen: [u64; CF_Q];
+var cf_qon: [u64; CF_Q];
+var cf_qbuf: u64;
+var cf_role: [u64; NP_MAX];
+var cf_last: u64;              // per peer: its previous answer (role 64)
+var cf_lastn: [u64; NP_MAX];
+var cf_resp: u64;
+var cf_req: u64;
+
+fn cf_enq(peer: u64, m: u64, n: u64, delay: u64) -> u64 {
+    if n > CF_RQ {
+        return 0;
+    }
+    let i = 0;
+    while i < CF_Q fuel CF_Q {
+        if cf_qon[i] == 0 {
+            cf_qon[i] = 1;
+            cf_qpeer[i] = peer;
+            cf_qdue[i] = cf_now + delay;
+            cf_qlen[i] = n;
+            rv_cpy(cf_qbuf + CF_RQ * i, m, n);
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn np_send(peer: u64, ch: u64, ep: u64, m: u64, n: u64) -> u64 {
+    if peer >= np_n || peer == np_me {
+        return 0;
+    }
+    // the network: 5% lost, 5% twice, up to 400 ms
+    if cf_below(20) == 0 {
+        return 1;
+    }
+    cf_enq(peer, m, n, cf_below(400));
+    if cf_below(20) == 0 {
+        cf_enq(peer, m, n, cf_below(400));
+    }
+    return 1;
+}
+
+// Peer p answers request m (n bytes) as its role says.
+fn cf_answer(p: u64, m: u64, n: u64) -> u64 {
+    let role = cf_role[p];
+    if rv_decode(m, n) != 1 || rv_kind != 0 {
+        return 0;
+    }
+    if (role & 32) != 0 && cf_below(2) == 0 {
+        return 0;
+    }
+    if (role & 8) != 0 && rv_ksub == 1 && cf_below(2) == 0 {
+        // the answer for another height
+        let h = rv_kh + 1 + cf_below(3);
+        rv_kh = h;
+    }
+    let k = 0;
+    if (role & 1) != 0 && cf_below(2) == 0 {
+        k = rv_err(rv_tx, rv_id);
+    } else {
+        k = rv_answer(m);
+    }
+    if k == 0 || k > CF_RESP {
+        return 0;
+    }
+    rv_cpy(cf_resp, rv_tx, k);
+    if (role & 64) != 0 && cf_lastn[p] != 0 && cf_below(3) == 0 {
+        // a stale earlier answer
+        let t = cf_lastn[p];
+        rv_cpy(cf_resp, cf_last + CF_RESP * p, t);
+        cf_lastn[p] = 0;
+        k = t;
+    } else if (role & 64) != 0 {
+        rv_cpy(cf_last + CF_RESP * p, cf_resp, k);
+        cf_lastn[p] = k;
+    }
+    if (role & 2) != 0 && cf_below(2) == 0 && k > 9 {
+        let i = 9 + cf_below(k - 9);
+        store8(cf_resp + i, load8(cf_resp + i) ^ (1 << cf_below(8)));
+    }
+    if (role & 4) != 0 && cf_below(3) == 0 {
+        store8(cf_resp + 7, load8(cf_resp + 7) ^ (1 + cf_below(255)));
+    }
+    if (role & 16) != 0 && cf_below(3) == 0 && k > 1 {
+        k = 1 + cf_below(k - 1);
+    }
+    rv_on_msg(p, cf_resp, k, cf_now);
+    if (role & 128) != 0 {
+        rv_on_msg(p, cf_resp, k, cf_now);
+    }
+    return 1;
+}
+
+// Every queued request due now, answered.
+fn cf_deliver() -> u64 {
+    let i = 0;
+    while i < CF_Q fuel CF_Q {
+        if cf_qon[i] == 1 && cf_qdue[i] <= cf_now {
+            cf_qon[i] = 0;
+            let m = cf_qbuf + CF_RQ * i;
+            // the request may be overwritten by requests sent meanwhile
+            rv_cpy(cf_req, m, cf_qlen[i]);
+            cf_answer(cf_qpeer[i], cf_req, cf_qlen[i]);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+var cf_gaps: u64;
+var cf_runs: u64;
+var cf_commits: u64;
+var cf_wrong: u64;
+var cf_body: u64;
+var cf_stop: u64;
+var cf_stalls: u64;
+var cf_cb: u64;
+var cf_cl: [u64; 32];
+var cf_hb: u64;
+
+// The block at base (rv_sy_pick_at(0)) is the chain's: its digest and the
+// hash of its header; 1 when it is.
+fn cf_right() -> u64 {
+    let h = rv_sy_base;
+    if h == 0 || h > cf_n {
+        return 0;
+    }
+    if rv_eq(rv_sy_d, cf_bdig + 32 * h) == 0 {
+        return 0;
+    }
+    if rv_block_hash(rv_sy_b, rv_sy_bl, cf_hb) == 0 || rv_eq(cf_hb, cf_bdig + 32 * h) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// Its bytes are the chain block's: the digest covers only the header, so a
+// peer can change the rest (the transactions), which executing the block
+// refuses (its transactions root): node_sync_commit fails and vd_sync asks
+// again (rv_sy_done 0), as here.
+fn cf_body_ok() -> u64 {
+    let h = rv_sy_base;
+    return rv_sy_bl == cf_blen[h] && cf_eqn(rv_sy_b, cf_bbuf + cf_boff[h], rv_sy_bl) == 1;
+}
+
+// One run as vd_sync takes it; the blocks committed.
+fn cf_take(seed: u64) -> u64 {
+    let k = rv_sy_run(cf_now, 32);
+    if k == 0 {
+        return 0;
+    }
+    k = rv_sy_trim(k);
+    if k == 0 {
+        return 0;
+    }
+    cf_runs = cf_runs + 1;
+    let gap = rv_sy_rgap;
+    let good = 1;
+    let bad = k - 1;
+    let i = 0;
+    while i < k fuel 32 {
+        rv_sy_pick_at(i);
+        let c = cf_cb + 256 * i;
+        cf_cl[i] = 0;
+        if rv_sy_cl != 0 {
+            if rv_sy_cl + 1 > 256 {
+                k = i;
+                break;
+            }
+            cf_cl[i] = rv_sy_cl + 1;
+            store8(c, CW_FINALIZE);
+            rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
+            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || rv_eq(cw_payload, rv_sy_d) == 0 {
+                if good == 1 {
+                    bad = i;
+                }
+                good = 0;
+            }
+        }
+        i = i + 1;
+    }
+    if k == 0 {
+        rv_sy_done(0, cf_now);
+        return 0;
+    }
+    let ok = 0;
+    let top = 0;
+    if good == 1 && cf_cl[k - 1] != 0 && cw_decode_cert(cf_cb + 256 * (k - 1), cf_cl[k - 1]) == 1 && cwv_cert(cf_ident) == 1 {
+        ok = k;
+        top = 1;
+    }
+    if ok == 0 && gap == 1 {
+        rv_sy_fail_at(bad, cf_now);
+        return 0;
+    }
+    if ok == 0 {
+        while ok < k fuel 32 {
+            let c = cf_cb + 256 * ok;
+            rv_sy_pick_at(ok);
+            if cf_cl[ok] == 0 || cw_decode_cert(c, cf_cl[ok]) == 0 || cw_kind != CW_FINALIZE || rv_eq(cw_payload, rv_sy_d) == 0 || cwv_cert(cf_ident) != 1 {
+                break;
+            }
+            ok = ok + 1;
+        }
+        if ok == 0 {
+            rv_sy_done(0, cf_now);
+            return 0;
+        }
+    }
+    i = 0;
+    while i < ok fuel 32 {
+        rv_sy_pick_at(0);
+        if cf_right() == 0 {
+            cf_wrong = cf_wrong + 1;
+            cf_bad(seed, 7);
+            cf_stop = 1;
+            return i;
+        }
+        if cf_body_ok() == 0 {
+            cf_body = cf_body + 1;
+            rv_sy_done(0, cf_now);
+            return i;
+        }
+        cf_commits = cf_commits + 1;
+        if top == 1 && i + 1 < ok {
+            rv_sy_done_anc(cf_now);
+        } else {
+            rv_sy_done(1, cf_now);
+        }
+        i = i + 1;
+    }
+    return ok;
+}
+
+var cf_path: u64;
+fn cf_part_b(seed: u64) -> u64 {
+    // a fresh store: every block, no finalization at the gap heights
+    sys_close(bs_fd);
+    syscall6(87, cf_path, 0, 0, 0, 0, 0);
+    if bs_open(cf_path, 4096) != 1 {
+        cf_bad(seed, 8);
+        return 0;
+    }
+    let gaps = 0;
+    let h = 1;
+    while h <= cf_n fuel CF_MAXB {
+        let c = cf_cert + 256 * h;
+        let cl = cf_clen[h] - 1;
+        if h < cf_n && cf_below(10) == 0 {
+            cl = 0;
+            gaps = gaps + 1;
+        }
+        bs_put(h, cf_bdig + 32 * h, c + 1, cl, cf_bbuf + cf_boff[h], cf_blen[h]);
+        h = h + 1;
+    }
+    // the peers and their faults; the node is the last member
+    let np = 2 + cf_below(4);
+    let i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        np_fd[i] = U64_ALL;
+        cf_role[i] = 0;
+        cf_lastn[i] = 0;
+        rv_sy_pin[i] = 0;
+        rv_sy_shun[i] = 0;
+        rv_sy_lim[i] = 0;
+        rv_sy_rate[i] = 0;
+        rv_sy_tok[i] = 0;
+        rv_sy_tt[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < np fuel NP_MAX {
+        np_fd[i] = 1;
+        if i > 0 {
+            cf_role[i] = cf_below(256);
+        }
+        i = i + 1;
+    }
+    np_n = np + 1;
+    np_me = np;
+    i = 0;
+    while i < CF_Q fuel CF_Q {
+        cf_qon[i] = 0;
+        i = i + 1;
+    }
+    let g0 = rv_sy_gap;
+    let tip = arena_alloc(32);
+    rv_cpy(tip, cf_bdig, 32);
+    rv_sy_set(0, 0);
+    rv_sy_set(1, tip);
+    let t0 = cf_now;
+    let done = 0;
+    while cf_now < t0 + 300000 fuel 100000000 {
+        rv_sy_tick(cf_now);
+        cf_deliver();
+        cf_take(seed);
+        if cf_stop == 1 {
+            cf_stop = 0;
+            break;
+        }
+        if rv_sy_base > cf_n {
+            done = 1;
+            break;
+        }
+        cf_now = cf_now + 5;
+    }
+    if done == 0 {
+        cf_stalls = cf_stalls + 1;
+        cf_bad(seed, 9);
+    }
+    cf_gaps = cf_gaps + rv_sy_gap - g0;
+    rv_dv_pop(rv_dv_count());
+    rv_sy_set(0, 0);
+    return 0;
+}
+
+fn main() -> u64 {
+    if argc() < 3 {
+        return 2;
+    }
+    let seeds = na_num(1);
+    let dir = sys_argv(2);
+    let dl = sys_n;
+    let base = 1;
+    if argc() > 3 {
+        base = na_num(3);
+    }
+    let n = 100;
+    if argc() > 4 {
+        n = na_num(4);
+    }
+    keccak_init();
+    rv_init(0);
+    cf_rng = base;
+    if n == 0 || n >= CF_MAXB || cf_chain(n) == 0 {
+        return 3;
+    }
+    if cf_sign() != 1 {
+        return 4;
+    }
+    cf_path = arena_alloc(dl + 32);
+    rv_cpy(cf_path, dir, dl);
+    rv_cpy(cf_path + dl, bufaddr(cf_ext), 17);
+    store8(cf_path + dl + 17, 0);
+    syscall6(87, cf_path, 0, 0, 0, 0, 0);
+    if bs_open(cf_path, 4096) != 1 {
+        return 5;
+    }
+    cf_qbuf = arena_alloc(CF_RQ * CF_Q);
+    cf_resp = arena_alloc(CF_RESP);
+    cf_req = arena_alloc(CF_RQ);
+    cf_last = arena_alloc(CF_RESP * NP_MAX);
+    cf_cb = arena_alloc(256 * 32);
+    cf_hb = arena_alloc(32);
+    cf_now = 1000;
+    let s = 0;
+    while s < seeds fuel 1000000 {
+        cf_rng = base + s;
+        cf_part_a(base + s);
+        cf_part_b(base + s);
+        s = s + 1;
+    }
+    syscall6(87, cf_path, 0, 0, 0, 0, 0);
+    put('c'); put('o'); put('n'); put('s'); put('_'); put('f'); put('u'); put('z'); put('z');
+    cf_kv(1, seeds);
+    cf_kv(2, cf_certs);
+    cf_kv(3, cf_cert_acc);
+    cf_kv(4, cf_votes);
+    cf_kv(5, cf_vote_acc);
+    cf_kv(6, cf_batches);
+    cf_kv(7, cf_gaps);
+    cf_kv(8, cf_runs);
+    cf_kv(9, cf_commits);
+    cf_kv(10, cf_wrong);
+    cf_kv(11, cf_stalls);
+    cf_kv(12, rv_sy_bad);
+    cf_kv(13, rv_sy_err);
+    cf_kv(14, rv_sy_tmo);
+    cf_kv(15, cf_body);
+    put(10);
+    flush();
+    if cf_fail != 0 {
+        return 1;
+    }
+    return 0;
+}
