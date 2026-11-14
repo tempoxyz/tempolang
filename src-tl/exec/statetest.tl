@@ -77,6 +77,7 @@ var st_t0: u64;         // scratch words
 var st_t1: u64;
 var st_t2: u64;
 var st_hbuf: u64;      // 32-byte digest buffer
+var st_bt: u64;        // blocktest.tl: the test's network string, printed instead of d g v
 
 fn st_names_init() -> u64 {
     let i = 0;
@@ -224,6 +225,12 @@ fn st_head(kind: u64) -> u64 {
         put_s('S', 'K', 'I', 'P');
     }
     put(' ');
+    if st_bt != 0 {
+        j_put_str(st_bt);
+        put(' ');
+        st_put_name();
+        return 0;
+    }
     st_put_name();
     put(' ');
     put_num(st_d);

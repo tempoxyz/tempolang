@@ -42,6 +42,7 @@ var ev_blobs: u64;      // blob hash words
 var ev_nblobs: u64;
 var ev_fork: u64;
 var ev_logs: u64;
+var ev_bh: u64;         // 256 big-endian block hashes by number % 256 (blocktest.tl), or 0
 // current frame
 var cf_pc: u64;
 var cf_gas: u64;
@@ -1086,6 +1087,10 @@ fn ev_copy_cost(dst_w: u64, size_w: u64) -> u64 {
 
 // keccak256 of the decimal digits of n (state tests' BLOCKHASH).
 fn ev_blockhash(d: u64, n: u64) -> u64 {
+    if ev_bh != 0 {
+        w_from_be(d, ev_bh, 32 * (n % 256), 32);
+        return 0;                    // blocktest.tl: the chain's own hashes
+    }
     if tempo_blockhash(d, n) == 1 {
         return 0;                    // seam: the build's block hash source (zone EVM: EIP-2935 / State)
     }
