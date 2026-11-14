@@ -586,6 +586,8 @@ var tr_m_codec: [u8; 8] = "codec";
 fn main() -> u64 {
 
     keccak_init();
+    // the trie the body check builds into is made once, at init (rv_init)
+    mpt_init();
     if argc() > 2 && ns_eq(sys_argv(1), bufaddr(tr_m_codec), 6) == 1 {
         tr_codec(sys_argv(2));
     } else if argc() > 2 && ns_eq(sys_argv(1), bufaddr(tr_m_body), 5) == 1 {
