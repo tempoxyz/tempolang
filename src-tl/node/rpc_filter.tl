@@ -53,7 +53,7 @@ var flt_idn: u64;
 var flt_msg: [u8; 192];
 var fltq_ring: u64;             // FLTQ_CAP x 32
 var fltq_seq: u64;
-var fltq_tx: u64;               // FLTQ_CAP x 8: the pooled tx's handle (rpc_pending_tx_json)
+var fltq_tx: u64;               // FLTQ_CAP x 8: the pooled tx's handle (node/rpc_pool.tl rpc_pending_tx_json)
 
 var rn_newFilter: [u8; 16] = "eth_newFilter";
 var rn_newBlockFilter: [u8; 24] = "eth_newBlockFilter";
@@ -516,7 +516,10 @@ fn flt_drain(i: u64) -> u64 {
     while s < e fuel FLTQ_CAP {
         let r = s % FLTQ_CAP;
         if flt_kind[i] == FLT_PEND_FULL {
-            rpc_pending_tx_json(load64(fltq_tx + r * 8), fltq_ring + r * 32);
+            // handle 0: a promotion, which the full listener does not see
+            if load64(fltq_tx + r * 8) != 0 {
+                rpc_pending_tx_json(load64(fltq_tx + r * 8), fltq_ring + r * 32);
+            }
         } else {
             rj_hex(fltq_ring + r * 32, 32);
         }
@@ -594,7 +597,8 @@ fn m_uninstall_filter() -> u64 {
 }
 
 // A transaction that entered the pending pool (h32: its hash; t: the
-// mempool's handle for rpc_pending_tx_json), for pending filters.
+// pool's handle for rpc_pending_tx_json, 0 for a promotion, which full
+// pending filters do not report), for pending filters.
 fn rpc_pending_add(h32: u64, t: u64) -> u64 {
     flt_init();
     let r = fltq_seq % FLTQ_CAP;
@@ -616,9 +620,3 @@ fn rpc_filters(m: u64, mn: u64) -> u64 {
     return 0;
 }
 
-// A pending transaction filter's full entry; the mempool's RPC
-// (node/rpc_pool.tl) will write the pooled transaction. Until then a
-// transaction is written as its hash.
-fn rpc_pending_tx_json(t: u64, h32: u64) -> u64 {
-    return rj_hex(h32, 32);
-}

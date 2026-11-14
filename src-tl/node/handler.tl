@@ -1778,6 +1778,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     }
     intr = intr + ng + ka_gas;
     if gl < intr || gl < floor {
+        hd_intr_req = intr;
+        if gl >= intr {
+            hd_intr_req = floor;
+        }
         return hd_inv(10);
     }
     // fee payer
@@ -1808,6 +1812,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if w_is_zero(nkw) == 0 && load8(hd_ccr) == 1 && sx_nonce[si] == 0 {
         intr = intr + gp(GP_NEW_ACCOUNT);
         if gl < intr {
+            hd_intr_req = intr;
             jr_revert(0);
             sx_tx_end();
             return hd_inv(10);
@@ -1893,6 +1898,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
         intr = intr + rg;
         if gl < intr {
+            hd_intr_req = intr;
             jr_revert(0);
             sx_tx_end();
             return hd_inv(10);
@@ -2226,6 +2232,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
 const HD_DEBUG = 0;
 var hd_dbg: u64;
 var hd_inv_last: u64;
+var hd_intr_req: u64;    // hd_inv(10): the intrinsic gas it needed (node/rpc_pool.tl)
 // T14 validate_root_keys + granted_key_access_gas (configurable_account/
 // mod.rs:414-489), after the tx warm set and before the beneficiary's: the
 // key-authorization signer, the fee payer (sponsored) and the access key

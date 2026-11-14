@@ -369,6 +369,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     rs_head = num;
     rs_have = 1;
     rpc_n_blocks = rpc_n_blocks + 1;
+    rpool_on_block();
     return 0;
 }
 
@@ -1189,6 +1190,9 @@ fn m_tx_by_hash() -> u64 {
     }
     let s = rs_tx_by_hash(rs_tmp);
     if s == RS_NONE {
+        if rpool_tx_by_hash(rs_tmp) == 1 {
+            return 0;
+        }
         return rj_null();
     }
     return rpc_tx_at(s, rs_found_idx);
@@ -1684,6 +1688,9 @@ fn m_tx_count() -> u64 {
     if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
         return rpc_fail(1, 32000, rm_nostate);
     }
+    if rpc_np >= 2 && rq_is_str(rpc_pa[1], rpc_pl[1], rt_pending) == 1 {
+        return rj_qty(rpool_pending_nonce(bufaddr(rpc_a20), if_nonce));
+    }
     return rj_qty(if_nonce);
 }
 
@@ -2140,6 +2147,7 @@ fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_rawHeader) == 1 { return m_raw_block(1); }
     if rq_eq(m, mn, rn_rawTx) == 1 { return m_raw_tx(); }
     if rpc_filters(m, mn) == 1 { return rpc_extra_ret; }
+    if rpc_pool(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
     return rpc_fail(1, 32601, rm_nometh);
 }

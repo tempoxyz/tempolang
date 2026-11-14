@@ -9,14 +9,19 @@
 # follower's ids, the requests are rewritten to them (Rust's id of the n-th
 # new filter becomes the follower's) and the second pass must answer every
 # request exactly as Rust did, ids mapped the same way. regen.sh rebuilds
-# the fixture.
-# usage: tests/node/rpc_filter/run.sh <tlc>   (from the repository root)
+# the fixture. Other fixture directories of the same form (tests/node/rpc_pool
+# and its idle chain) replay the same way with one follower build.
+# usage: tests/node/rpc_filter/run.sh <tlc> [fixture dir...]   (from the repository root)
 set -eu
 TLC=$1
-D=tests/node/rpc_filter
+shift
+[ $# -gt 0 ] || set -- tests/node/rpc_filter
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow" > /dev/null
+fail=0
+for D in "$@"; do
+NAME=$(echo "$D" | sed 's|^tests/node/||; s|/|_|g')
 gzip -dc "$D/input.txt.gz" > "$OUT/in"
 gzip -dc "$D/expected.jsonl.gz" > "$OUT/rust"
 sed -n 's/^J //p' "$OUT/in" | jq -r 'if type == "array" then "batch" else .method end' > "$OUT/m"
@@ -29,15 +34,17 @@ done > "$OUT/ids.sed"
 sed -f "$OUT/ids.sed" "$OUT/in" > "$OUT/in2"
 sed -f "$OUT/ids.sed" "$OUT/rust" > "$OUT/rust2"
 { echo "H 0"; cat "$OUT/in2"; } | "$OUT/follow" > "$OUT/log"
-grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl"
+grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl" || true
 blocks=$(grep -c '^blk [1-9]' "$OUT/log" || true)
 sok=$(grep -c '^blk [1-9].* state=ok' "$OUT/log" || true)
 nt=$(wc -l < "$OUT/tl"); nr=$(wc -l < "$OUT/rust2")
-paste -d '\t' "$OUT/m" "$OUT/rust2" "$OUT/tl" | awk -F '\t' -v b="$blocks" -v s="$sok" -v nt="$nt" -v nr="$nr" '
+paste -d '\t' "$OUT/m" "$OUT/rust2" "$OUT/tl" | awk -F '\t' -v b="$blocks" -v s="$sok" -v nt="$nt" -v nr="$nr" -v name="$NAME" '
   { n[$1]++; t++; if ($2 == $3) { ok[$1]++; k++ } else if (bad++ < 5) print "mismatch " NR " " $1 ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) }
   END {
-    for (m in n) printf "rpc_filter: %s %d/%d\n", m, ok[m], n[m] | "sort"
+    for (m in n) printf "%s: %s %d/%d\n", name, m, ok[m], n[m] | "sort"
     close("sort")
-    printf "rpc_filter: %d/%d match, blocks state=ok %d/%d\n", k, t, s, b
-    if (nt != nr || k != t || s != b || b == 0) exit 1
-  }'
+    printf "%s: %d/%d match, blocks state=ok %d/%d\n", name, k, t, s, b
+    if (nt != nr || k != t || s != b) exit 1
+  }' || fail=1
+done
+exit $fail
