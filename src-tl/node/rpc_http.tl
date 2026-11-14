@@ -1,8 +1,9 @@
 // HTTP for the follower's JSON-RPC (node/rpc.tl): "H <port>" on the
 // follower's input listens on 127.0.0.1:<port> (0: no listener, the store
-// and "J" lines only). Between input lines the follower polls its stdin and
-// the listener (rh_wait); each connection is one POST of a JSON-RPC body
-// (an object or a batch) answered with Connection: close. Requests are
+// and "J" lines only). Between input lines the follower polls its stdin, the
+// listener and the WebSocket connections (rh_wait); each HTTP connection is
+// one POST of a JSON-RPC body (an object or a batch) answered with
+// Connection: close, or a WebSocket upgrade that node/rpc_ws.tl keeps. Requests are
 // served one at a time and never while a block imports. Raw syscalls
 // (socket 41, bind 49, listen 50, accept 43, setsockopt 54, poll 7, read 0,
 // write 1, close 3); names rh_.
@@ -13,7 +14,8 @@ var rh_buf: u64;
 var rh_sa: [u8; 16];
 var rh_one: [u8; 8];
 var rh_tv: [u8; 16];
-var rh_pfd: [u8; 16];
+var rh_pfd: [u8; 1040];      // stdin, the listener, then node/rpc_ws.tl's connections
+var rh_pmap: [u64; 130];     // pollfd slot -> WebSocket connection
 var rh_hdr: u64;             // 256 bytes response header
 var rh_n_conn: u64;
 
@@ -90,16 +92,35 @@ fn rh_wait() -> u64 {
         // pollfd { int fd; short events; short revents; }: POLLIN 1
         store64(bufaddr(rh_pfd), 0 | (1 << 32));
         store64(bufaddr(rh_pfd) + 8, (rh_lfd - 1) | (1 << 32));
-        let r = syscall6(7, bufaddr(rh_pfd), 2, 4294967295, 0, 0, 0);
+        let np = 2;
+        let w = 0;
+        while w < RW_N fuel RW_N {
+            if rw_fd[w] != 0 {
+                store64(bufaddr(rh_pfd) + 8 * np, (rw_fd[w] - 1) | (1 << 32));
+                rh_pmap[np] = w;
+                np = np + 1;
+            }
+            w = w + 1;
+        }
+        let r = syscall6(7, bufaddr(rh_pfd), np, 4294967295, 0, 0, 0);
         if rh_bad(r) {
             continue;
+        }
+        let pi = 2;
+        while pi < np fuel RW_N {
+            if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
+                rws_readable(rh_pmap[pi]);
+            }
+            pi = pi + 1;
         }
         let ev1 = (load64(bufaddr(rh_pfd) + 8) >> 48) & 65535;
         if ev1 != 0 {
             let c = syscall6(43, rh_lfd - 1, 0, 0, 0, 0, 0);
             if rh_bad(c) == 0 {
-                rh_serve(c);
-                syscall6(3, c, 0, 0, 0, 0, 0);
+                // 2: the connection became a WebSocket (node/rpc_ws.tl keeps it)
+                if rh_serve(c) != 2 {
+                    syscall6(3, c, 0, 0, 0, 0, 0);
+                }
             }
         }
         let ev0 = (load64(bufaddr(rh_pfd)) >> 48) & 65535;
@@ -201,6 +222,9 @@ fn rh_serve(fd: u64) -> u64 {
             }
             i = i + 1;
         }
+    }
+    if rws_try_upgrade(fd, rh_buf, body, rh_buf + body, n - body) == 1 {
+        return 2;
     }
     // Content-Length
     let p = 0;
