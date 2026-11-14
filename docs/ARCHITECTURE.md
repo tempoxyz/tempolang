@@ -50,6 +50,10 @@ parameters (`from == to`, `from != to`, ...) and every path:
 - every invariant holds in the all-zero genesis state.
 
 Errors name the operation, the invariant, the alias case and the path.
+Where check.tl reaches one of its own fixed capacities (its term stack, its
+8192 kept diagnostics, the parser's stack in the forked child that parses),
+the program is rejected with an error[limit] diagnostic and exit status 1,
+like the other bounds, rather than a crash or a bare exit status.
 What tl-ledger expresses beyond scalars, maps and linear arithmetic:
 
 - Value types: u256, u128 (bounded on every write), bool, and opaque
@@ -1512,7 +1516,10 @@ state-gas reservoir.
   aliased addresses and edge values. Each operation runs through the
   interpreter and the native code side by side, and outcomes, every state cell
   and every invariant must agree after each one. A seed replays a run. The DST
-  is written in tl0.
+  is written in tl0. Its generator modes 0 to 3 fit any program; mode 4
+  (cover) is tests/cover.tl's check, and its non-vacuity test (every op
+  succeeds somewhere, exactly 13 distinct reverts) exits 1 on other programs,
+  such as one whose ops have no require, by design.
 - **Native fuzzing**: random programs go through the checker, and for each
   accepted operation the native code must match the interpreter from random
   and extreme states. Checker fuzzing and prover property tests cover the

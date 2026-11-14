@@ -43,3 +43,7 @@ deep $B 0xdee90000 100 $B/tlc
 lgarble $B 0x16a00000 500 $B/tlc
 lgarble $B 380640828 1 $B/tlc
 lgarble $B 380638128 3 $B/tlc
+# tl's own bounds in tlc check: a parser that dies on its stack is an
+# error[limit] (it printed "error[]"), and check.tl's term stack at the
+# parse depth bound.
+limits $B $B/tlc

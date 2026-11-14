@@ -60,6 +60,15 @@
 //       interpreter and the native code must
 //       agree on every outcome, cell and invariant (exit 0). Prints the
 //       accepted and rejected counts.
+//   fuzz_tlc limits DIR TLC
+//       TLC check at tl's own bounds, where it once exited 7 or printed an
+//       empty kind: a ledger expression 250 parentheses deep under stacks
+//       of 16 to 64 KiB (RLIMIT_STACK), where the forked parser dies on
+//       SIGSEGV, must exit 0 or 1 and never print "error[]", and at least
+//       one run must report the parser's signal as error[limit]; a / b
+//       nested 255 deep (the most check.tl's term stack holds at the parse
+//       depth bound) exits 1 with error[limit], and a + b nested 255 deep
+//       with a and b bounded exits 0.
 //
 // DIR holds the scratch files (p.tl, p0.bin, p1.bin, ..., p.out, p.err).
 
@@ -219,6 +228,9 @@ fn tf_paths() -> u64 {
 // plain exit.
 var tf_sig: u64;
 
+// RLIMIT_STACK in bytes for tf_spawn's children (0: inherited).
+var tf_stack: u64;
+
 // Spawn argv av with stdin from path ip, stdout to op (created 0755),
 // stderr to ep, killed by SIGALRM after secs; its status (128 + signal
 // when a signal ended it, with tf_sig set).
@@ -239,6 +251,13 @@ fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
         syscall6(SYS_DUP2, fo, 1, 0, 0, 0, 0);
         syscall6(SYS_DUP2, fe, 2, 0, 0, 0, 0);
         syscall6(37, secs, 0, 0, 0, 0, 0);
+        if tf_stack != 0 {
+            // setrlimit(RLIMIT_STACK, {tf_stack, tf_stack})
+            let rl = arena_alloc(16);
+            store64(rl, tf_stack);
+            store64(rl + 8, tf_stack);
+            syscall6(160, 3, rl, 0, 0, 0, 0);
+        }
         let envp = arena_alloc(8);
         syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
         exit(127);
@@ -911,6 +930,140 @@ fn df_run() -> u64 {
     return tf_fail != 0;
 }
 
+// fuzz_tlc limits (see the header).
+var tl_txt: [u8; 512] = "ledger fz;\nstate s0: u256;\nop o0(a: u256, b: u256) {\n    require a <= 1000 else E0;\n    require b >= 1 else E1;\n    require b <= 1000 else E2;\n    s0 = |(|a|)|;\n}\n|error[]|error[limit]: parse error (the parser stopped on signal |error[limit]|";
+var tl_s: [u64; 16];
+var tl_e: [u64; 16];
+
+fn tl_put(k: u64) -> u64 {
+    let i = tl_s[k];
+    while i < tl_e[k] fuel 512 {
+        tg_p[tg_pn] = tl_txt[i];
+        tg_pn = tg_pn + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The program: part 0, part 1 d times, part 2 (an operand, or the string
+// at op), part 3 d times, part 4.
+fn tl_prog(d: u64, open: u64, close: u64) -> u64 {
+    tg_pn = 0;
+    tl_put(0);
+    let i = 0;
+    while i < d fuel 1024 {
+        tl_put(open);
+        i = i + 1;
+    }
+    tl_put(2);
+    i = 0;
+    while i < d fuel 1024 {
+        if close == 3 {
+            tl_put(3);
+        } else {
+            let j = 0;
+            while tf_tail[close + j] != 0 fuel 16 {
+                tg_p[tg_pn] = tf_tail[close + j];
+                tg_pn = tg_pn + 1;
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    tl_put(4);
+    return 0;
+}
+
+// " / b" at 0 and " + b" at 5 (each NUL-terminated).
+var tf_tail: [u8; 16] = " / b\0 + b\0";
+
+// 1 when the n bytes at a hold part k of tl_txt.
+fn tl_has(a: u64, n: u64, k: u64) -> u64 {
+    let m = tl_e[k] - tl_s[k];
+    let i = 0;
+    while i + m <= n fuel TF_CAP {
+        let j = 0;
+        while j < m && load8(a + i + j) == tl_txt[tl_s[k] + j] fuel 512 {
+            j = j + 1;
+        }
+        if j == m {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// TLC check on tg_p: its status, with its stderr in tf_got (tf_gotn bytes).
+var tf_gotn: u64;
+fn tl_check(tlc: u64) -> u64 {
+    tf_write_prog();
+    let av = arena_alloc(32);
+    store64(av, tlc);
+    store64(av + 8, bufaddr(tf_check));
+    store64(av + 16, tf_ptl);
+    store64(av + 24, 0);
+    let st = tf_spawn(av, tf_null, tf_pout, tf_perr, 120);
+    tf_gotn = sys_read_file(tf_perr, tf_got, TF_CAP);
+    if tf_gotn == U64_ALL {
+        tf_gotn = 0;
+    }
+    return st;
+}
+
+fn tf_limits() -> u64 {
+    tf_dir = sys_argv(2);
+    tf_dn = sys_n;
+    tf_paths();
+    let tlc = sys_argv(3);
+    let i = 0;
+    let k = 0;
+    let st = 0;
+    while tl_txt[i] != 0 fuel 512 {
+        if tl_txt[i] == '|' {
+            tl_s[k] = st;
+            tl_e[k] = i;
+            k = k + 1;
+            st = i + 1;
+        }
+        i = i + 1;
+    }
+    // The parser's own stack: parentheses 250 deep.
+    let reported = 0;
+    let kib = 16;
+    while kib <= 64 fuel 8 {
+        tl_prog(250, 1, 3);
+        tf_stack = kib * 1024;
+        let s1 = tl_check(tlc);
+        tf_stack = 0;
+        if (s1 != 0 && s1 != 1) || tl_has(tf_got, tf_gotn, 5) {
+            tf_keep(kib, M_CKSTATUS, s1);
+        }
+        reported = reported + tl_has(tf_got, tf_gotn, 6);
+        kib = kib + 8;
+    }
+    if reported == 0 {
+        tf_keep(0, M_CKSTATUS, 0);
+    }
+    // check.tl's term stack at the parse depth bound.
+    tl_prog(255, 8, 0);
+    let s2 = tl_check(tlc);
+    if s2 != 1 || !tl_has(tf_got, tf_gotn, 7) {
+        tf_keep(1, M_CKSTATUS, s2);
+    }
+    tl_prog(255, 8, 5);
+    let s3 = tl_check(tlc);
+    if s3 != 0 {
+        tf_keep(2, M_CKSTATUS, s3);
+    }
+    tf_count(M_PROGRAMS, 9);
+    tf_count(M_REJECTED, reported);
+    tf_count(M_FAIL, tf_fail);
+    put(10);
+    flush();
+    return tf_fail != 0;
+}
+
 fn main() -> u64 {
     tf_init_msg();
     if argc() < 3 {
@@ -982,6 +1135,12 @@ fn main() -> u64 {
     }
     if c == 'r' && load8(m + 2) == 'd' {
         return tf_reduce();
+    }
+    if c == 'l' && load8(m + 1) == 'i' {
+        if argc() < 4 {
+            exit(2);
+        }
+        return tf_limits();
     }
     if argc() < 6 {
         exit(2);

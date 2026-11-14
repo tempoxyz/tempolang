@@ -6,9 +6,11 @@
 //   tlc gen FILE OUT       check, then write gen.tl's x86-64 code and listing
 //   tlc run FILE           the tl0 interpreter (drivers/interp.tl's commands
 //                          on stdin, the program from FILE)
-//   tlc dst FILE [seed [n_seeds [n_ops]]]
+//   tlc dst FILE [seed [n_seeds [n_ops [mode]]]]
 //                          the tl0 DST (dst/main.tl), gen.tl's code made in
-//                          a forked child instead of read from stdin
+//                          a forked child instead of read from stdin; mode 4
+//                          is tests/cover.tl's check and exits 1 on other
+//                          programs (dst/modes.tl)
 //   tlc build0             tl0c (tl0c/compile.tl): a tl0 program on stdin,
 //                          its static x86-64 ELF on stdout
 //   tlc build0 syms        the same program's function addresses, one
@@ -432,6 +434,42 @@ fn tlc_inv_named(inv: u64) -> u64 {
 // cost's.
 var tlc_l3s: [u8; 320] = "division_by_zero\0cost\0` is nonzero in `\0`: the worst path does \0 storage operations (\0 reads, \0 writes) but the op declares cost \0\n    counterexample: \0 = \0, \0 storage operations on the worst path (\0 writes)\0; declared cost \0 (incomplete: the op is rejected)\0";
 
+// tl's own capacity limits (check.tl's CK_LIM_STACK.. as ck_mwhat 6..10),
+// then the texts of the dropped diagnostics' and a failed parse's limit
+// lines, NUL-separated.
+var tlc_caps: [u8; 320] = "the depth of its expressions\0a key reference\0the number of prover rows\0the nesting of branches\0an expression kind\0: error[limit]: \0 more diagnostics exceed the tl checker's bounds\n\0parse error (the parser stopped on signal \0parse error (the parser exited with status \0";
+
+fn tlc_cap(n: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < n fuel 16 {
+        while tlc_caps[i] != 0 fuel 128 {
+            i = i + 1;
+        }
+        i = i + 1;
+        k = k + 1;
+    }
+    while tlc_caps[i] != 0 fuel 128 {
+        put(tlc_caps[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The diagnostics ck_record could not keep (past 8192), as one limit line;
+// their count.
+fn tlc_lost(path: u64) -> u64 {
+    if ck_nlost == 0 {
+        return 0;
+    }
+    tlc_z(path);
+    tlc_cap(5);
+    put_num(ck_nlost);
+    tlc_cap(6);
+    tlc_eflush();
+    return ck_nlost;
+}
+
 fn tlc_l3(n: u64) -> u64 {
     let i = 0;
     let k = 0;
@@ -617,6 +655,10 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         put_num(tlc_f(CK_R_CX + 16));
         tlc_l3(6);
         put_num(tlc_f(CK_R_CX + 24));
+    } else if kind == DK_LIMIT && tlc_f(48) >= CK_LIM_STACK {
+        tlc_s(TS_QC);
+        tlc_cap(tlc_f(48) - CK_LIM_STACK);
+        tlc_s(TS_LIM);
     } else {
         tlc_s(TS_QC);
         let wo = TS_W0;
@@ -843,6 +885,24 @@ fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
     return 0;
 }
 
+// 1 when the forked parser's n bytes at buf hold its "error <kind> <line>"
+// report: "error " and a nonempty kind.
+fn tlc_perr(buf: u64, n: u64) -> u64 {
+    if n < 8 {
+        return 0;
+    }
+    let i = 0;
+    while i < 6 fuel 6 {
+        if load8(buf + i) != tlc_errw[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return load8(buf + 6) != ' ' && load8(buf + 6) != '\n';
+}
+
+var tlc_errw: [u8; 8] = "error ";
+
 // Load and parse the file at path; a parse error is reported from a
 // forked child (parse.tl exits from fail), so it costs one fork.
 fn tlc_load(path: u64) -> u64 {
@@ -867,7 +927,27 @@ fn tlc_load(path: u64) -> u64 {
         exit(0);
     }
     let n = sys_collect(buf, 255);
-    if sys_wait(pid) != 0 {
+    let st = sys_wait(pid);
+    if st != 0 && !tlc_perr(buf, n) {
+        // The child died (a trap or a signal: a parser bound tl does not
+        // check, such as the stack) or exited without its "error" line: a
+        // limit, with no line to report.
+        tlc_z(path);
+        if st > 128 {
+            tlc_cap(5);
+            tlc_cap(7);
+            put_num(st - 128);
+        } else {
+            tlc_cap(5);
+            tlc_cap(8);
+            put_num(st);
+        }
+        put(')');
+        put('\n');
+        tlc_eflush();
+        exit(1);
+    }
+    if st != 0 {
         // "error <kind> <line>": the kind and line, with no message text.
         let i = 6;
         while i < n && load8(buf + i) != ' ' fuel 256 {
@@ -916,8 +996,9 @@ fn tlc_check(is_gen: u64) -> u64 {
         tlc_diag(path, ck_recs[i]);
         i = i + 1;
     }
+    let lost = tlc_lost(path);
     // flow.tl's information-flow pass (nothing, 0, without labels).
-    let nerr = ck_nrec + flow_check(path);
+    let nerr = ck_nrec + lost + flow_check(path);
     if nerr > 0 {
         tlc_z(path);
         tlc_s(TS_REJ);
@@ -978,6 +1059,7 @@ fn tlc_cost() -> u64 {
         tlc_diag(path, ck_recs[i]);
         i = i + 1;
     }
+    tlc_lost(path);
     let o = 0;
     while o < n_ops fuel MAX_OPS {
         tlc_z(path);
@@ -1004,7 +1086,7 @@ fn tlc_cost() -> u64 {
         o = o + 1;
     }
     flush();
-    if ck_nrec > 0 {
+    if ck_nrec + ck_nlost > 0 {
         exit(1);
     }
     return 0;

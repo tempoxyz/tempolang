@@ -38,7 +38,9 @@ const CK_QN = 364;
 // Temporaries after the depths, used as a stack by eval; the last is
 // max_u256.
 const CK_T0 = 6624;
-const CK_NT = 1023;
+const CK_NT = 1022;
+// The stack's spare slot: ck_push's answer once the stack is full.
+const CK_TSPARE = 7646;
 const CK_MAXL = 7647;
 const CK_NLINS = 7648;
 const CK_WORDS = 3976960;
@@ -67,6 +69,33 @@ var ck_nl: [u64; 16];
 
 var ck_lw: [u64; CK_WORDS];
 var ck_tsp: u64;
+
+// tl's own capacity limits (Rust's checker has none): when one is reached
+// the op is rejected with a limit diagnostic whose subject (ck_mwhat) is
+// ck_lim, CK_LIM_STACK..CK_LIM_KIND, and checking goes on without exiting.
+// Past a full stack, ck_push answers CK_TSPARE and ck_ovf counts the pushes
+// ck_pop owes; the op's later arithmetic is meaningless but stays in
+// bounds, and every diagnostic it reports becomes the limit (ck_fail).
+const CK_LIM_STACK = 6;
+const CK_LIM_KEY = 7;
+const CK_LIM_ROWS = 8;
+const CK_LIM_BRANCH = 9;
+const CK_LIM_KIND = 10;
+var ck_lim: u64;
+var ck_limline: u64;
+var ck_ovf: u64;
+
+// The first limit an op reaches: its subject and line.
+fn ck_hit(what: u64) -> u64 {
+    if ck_lim == 0 {
+        ck_lim = what;
+        ck_limline = ck_line;
+    }
+    return 0;
+}
+
+// Diagnostics past ck_recs' 8192 records: counted, not kept.
+var ck_nlost: u64;
 
 // Per depth.
 var c_natoms: [u64; CK_DEPTHS];
@@ -389,13 +418,19 @@ fn l_is_constant(a: u64) -> u64 {
 
 fn ck_push() -> u64 {
     if ck_tsp >= CK_T0 + CK_NT {
-        exit(7);
+        ck_hit(CK_LIM_STACK);
+        ck_ovf = ck_ovf + 1;
+        return CK_TSPARE;
     }
     ck_tsp = ck_tsp + 1;
     return ck_tsp - 1;
 }
 
 fn ck_pop() -> u64 {
+    if ck_ovf > 0 {
+        ck_ovf = ck_ovf - 1;
+        return 0;
+    }
     ck_tsp = ck_tsp - 1;
     return 0;
 }
@@ -654,7 +689,14 @@ fn put_src_word() -> u64 {
 // whose path it reports, or NIL for none. Returns 1 (rejected).
 fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
     if ck_nrec == 8192 {
-        exit(7);
+        ck_nlost = ck_nlost + 1;
+        ck_cx[0] = 0;
+        ck_mexpr = 0;
+        ck_mwhat = 0;
+        if op != NIL {
+            ck_oprej[op] = 1;
+        }
+        return 1;
     }
     let r = arena_alloc(CK_REC_WORDS * 8);
     ck_recs[ck_nrec] = r;
@@ -731,6 +773,13 @@ fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
 }
 
 fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
+    if ck_lim != 0 {
+        kind = DK_LIMIT;
+        inv = NIL;
+        ck_mwhat = ck_lim;
+        ck_mexpr = 0;
+        ck_cx[0] = 0;
+    }
     if ck_rec {
         return ck_record(kind, ck_line, ck_op, inv, d);
     }
@@ -856,6 +905,7 @@ fn check_genesis() -> u64 {
             let k = inv_a[i];
             while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
                 if ak[k] == 0 {
+                    ck_lim = 0;
                     let l = ck_push();
                     let r = ck_push();
                     let holds = 0;
@@ -866,6 +916,12 @@ fn check_genesis() -> u64 {
                     }
                     ck_pop();
                     ck_pop();
+                    // Past a capacity limit the values mean nothing: the
+                    // invariant is not shown to hold.
+                    if ck_lim != 0 {
+                        holds = 0;
+                        ck_lim = 0;
+                    }
                     if !holds && ck_rec {
                         ck_record(DK_GENESIS, inv_line[i], NIL, i, NIL);
                     } else if !holds {
@@ -972,8 +1028,8 @@ fn key_rep(k: u64) -> u64 {
         }
         i = i + 1;
     }
-    exit(7);
-    return NO_KEY;
+    ck_hit(CK_LIM_KEY);
+    return ck_rep[0];
 }
 
 // A key's type (pa_ty codes): a scalar key's is its state's opaque type,
@@ -1197,10 +1253,11 @@ fn ck_rows(d: u64) -> u64 {
             }
             if ok {
                 if n + 1 >= MAX_ROWS {
-                    exit(8);
+                    ck_hit(CK_LIM_ROWS);
+                } else {
+                    copy_to_row(n, t);
+                    n = n + 1;
                 }
-                copy_to_row(n, t);
-                n = n + 1;
             }
         }
         i = i + 1;
@@ -1220,10 +1277,11 @@ fn ck_rows(d: u64) -> u64 {
             e = e + 1;
         }
         if n + 1 >= MAX_ROWS {
-            exit(8);
+            ck_hit(CK_LIM_ROWS);
+        } else {
+            copy_to_row(n, t);
+            n = n + 1;
         }
-        copy_to_row(n, t);
-        n = n + 1;
         i = i + 1;
     }
     // Likewise for every map an invariant sums: distinct entries add up to
@@ -1246,10 +1304,11 @@ fn ck_rows(d: u64) -> u64 {
             }
             if ok {
                 if n + 1 >= MAX_ROWS {
-                    exit(8);
+                    ck_hit(CK_LIM_ROWS);
+                } else {
+                    copy_to_row(n, t);
+                    n = n + 1;
                 }
-                copy_to_row(n, t);
-                n = n + 1;
             }
         }
         i = i + 1;
@@ -2785,7 +2844,8 @@ fn exec_assign(d: u64, s: u64) -> u64 {
 fn ck_join(a: u64, b: u64, kb: u64, from: u64, kn: u64) -> u64 {
     let nb = ck_ktop;
     if nb + 2 + kn - from > CK_KST {
-        exit(9);
+        ck_hit(CK_LIM_BRANCH);
+        return NIL;
     }
     ck_kst[nb] = a;
     ck_kst[nb + 1] = b;
@@ -2860,6 +2920,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     }
                     let top = ck_ktop;
                     let nb = ck_join(s_c[s], rest, kb, k + 1, kn);
+                    if nb == NIL {
+                        return ck_limit(d);
+                    }
                     let r = exec_seq(d + 1, nb, 2 + kn - k - 1);
                     ck_ktop = top;
                     if r {
@@ -2877,6 +2940,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     }
                     let top = ck_ktop;
                     let nb = ck_join(s_d[s], rest, kb, k + 1, kn);
+                    if nb == NIL {
+                        return ck_limit(d);
+                    }
                     let r = exec_seq(d + 1, nb, 2 + kn - k - 1);
                     ck_ktop = top;
                     if r {
@@ -3280,8 +3346,8 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
         ck_pop();
         return res;
     }
-    exit(7);
-    return 1;
+    ck_hit(CK_LIM_KIND);
+    return ck_limit(d);
 }
 
 // 1 if expression id reads anything not keyed by the bound variable
@@ -3489,7 +3555,8 @@ fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
             res = ck_limit(d);
         }
     } else {
-        exit(7);
+        ck_hit(CK_LIM_KIND);
+        res = ck_limit(d);
     }
     ck_pop();
     ck_pop();
@@ -3959,7 +4026,15 @@ fn check_op(o: u64) -> u64 {
         ck_nt = ck_nt + 1;
         i = i + 1;
     }
-    return partitions(0, 0);
+    ck_lim = 0;
+    let r = partitions(0, 0);
+    // A limit reached on a case that reported nothing still rejects the op.
+    if ck_lim != 0 && r == 0 {
+        ck_line = ck_limline;
+        r = ck_fail(DK_LIMIT, NIL, NIL);
+    }
+    ck_lim = 0;
+    return r;
 }
 
 fn check() -> u64 {
