@@ -153,6 +153,9 @@ var st_cnew: u64;     // code entries created since the last commit
 var st_cnewn: u64;
 var st_nwiped: u64;   // state_destroy calls this block
 var st_n_full: u64;   // writes refused for a full slab
+var st_srt: u64;      // st_compact: an account's slot records
+var st_srt2: u64;     // the same grouped by trie key (st_put_slots)
+var st_scnt: u64;     // 65536 counts
 
 // Slab sizes for st_init (0 keeps the default); call before st_init.
 fn st_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64) -> u64 {
@@ -197,6 +200,12 @@ fn st_init() -> u64 {
     st_scap = st_pow2(2 * st_cfg_slots);
     st_stab = mmap(8 * st_scap);
     st_sslab = mmap(ST_S_SIZE * st_cfg_slots + 8);
+    // the hash tables are probed at random: huge pages where the kernel
+    // has them (madvise MADV_HUGEPAGE; ignored without)
+    syscall6(28, st_atab, 8 * st_acap, 14, 0, 0, 0);
+    syscall6(28, st_aslab, ST_A_SIZE * st_cfg_acc + 8, 14, 0, 0, 0);
+    syscall6(28, st_stab, 8 * st_scap, 14, 0, 0, 0);
+    syscall6(28, st_sslab, ST_S_SIZE * st_cfg_slots + 8, 14, 0, 0, 0);
     st_ccap = st_pow2(2 * st_cfg_codes);
     st_ctab = mmap(8 * st_ccap);
     st_cslab = mmap(ST_C_SIZE * st_cfg_codes + 8);
@@ -210,6 +219,10 @@ fn st_init() -> u64 {
     st_nib = arena_alloc(64);
     st_cnew = arena_alloc(8 * ST_CN_CAP);
     st_cnewn = 0;
+    // st_compact's slot lists (virtual until a long one touches them)
+    st_srt = mmap(8 * st_cfg_slots + 8);
+    st_srt2 = mmap(8 * st_cfg_slots + 8);
+    st_scnt = mmap(8 * 65536);
     st_keccak256(st_tmp, 0, st_kempty);
     st_atrie = 0;
     st_root_ok = 0;
@@ -854,15 +867,24 @@ fn state_abort() -> u64 {
 // --- incremental root (memory mode) -----------------------------------------
 
 // 32 bytes at p as 64 nibbles at st_nib.
+// Four bytes at a time: each byte spread to a 16-bit lane, then its high
+// nibble into the lane's low byte and its low nibble into the high byte.
 fn st_nibbles(p: u64) -> u64 {
     let i = 0;
-    while i < 32 fuel 32 {
-        let b = load8(p + i);
-        store8(st_nib + 2 * i, b >> 4);
-        store8(st_nib + 2 * i + 1, b & 15);
-        i = i + 1;
+    while i < 32 fuel 4 {
+        let w = load64(p + i);
+        st_nib4(st_nib + 2 * i, w & 0xffffffff);
+        st_nib4(st_nib + 2 * i + 8, w >> 32);
+        i = i + 8;
     }
     return st_nib;
+}
+
+fn st_nib4(out: u64, x: u64) -> u64 {
+    x = (x | (x << 16)) & 0x0000ffff0000ffff;
+    x = (x | (x << 8)) & 0x00ff00ff00ff00ff;
+    store64(out, ((x >> 4) & 0x000f000f000f000f) | ((x & 0x000f000f000f000f) << 8));
+    return 0;
 }
 
 // Slot record s into its account's storage trie (zero deletes).
@@ -944,6 +966,53 @@ fn st_sync() -> u64 {
     return 0;
 }
 
+// The n slot records at st_srt into their account's storage trie. A large
+// trie takes them grouped by the first 16 bits of their trie key (a
+// counting sort), so the inserts of a group walk the same nodes below the
+// top levels while those are in the cache; the trie is the same in any
+// order.
+const ST_SORT_MIN = 4096;
+fn st_put_slots(n: u64) -> u64 {
+    let j = 0;
+    if n < ST_SORT_MIN {
+        while j < n fuel 1099511627776 {
+            st_put_slot(load64(st_srt + 8 * j));
+            j = j + 1;
+        }
+        return 0;
+    }
+    st_zero(st_scnt, 8 * 65536);
+    while j < n fuel 1099511627776 {
+        let s = load64(st_srt + 8 * j);
+        let b = (load8(s + ST_S_HSLOT) << 8) | load8(s + ST_S_HSLOT + 1);
+        store64(st_scnt + 8 * b, load64(st_scnt + 8 * b) + 1);
+        j = j + 1;
+    }
+    let acc = 0;
+    j = 0;
+    while j < 65536 fuel 65536 {
+        let c = load64(st_scnt + 8 * j);
+        store64(st_scnt + 8 * j, acc);
+        acc = acc + c;
+        j = j + 1;
+    }
+    j = 0;
+    while j < n fuel 1099511627776 {
+        let s = load64(st_srt + 8 * j);
+        let b = (load8(s + ST_S_HSLOT) << 8) | load8(s + ST_S_HSLOT + 1);
+        let at = load64(st_scnt + 8 * b);
+        store64(st_srt2 + 8 * at, s);
+        store64(st_scnt + 8 * b, at + 1);
+        j = j + 1;
+    }
+    j = 0;
+    while j < n fuel 1099511627776 {
+        st_put_slot(load64(st_srt2 + 8 * j));
+        j = j + 1;
+    }
+    return 0;
+}
+
 // Rebuild every trie from the tables in a fresh mpt_mem pool (mpt_mem never
 // frees: replaced values and nodes stay allocated). Safe at any point, also
 // mid-block: the journal holds records, not trie nodes. state_root calls it
@@ -955,19 +1024,32 @@ fn st_compact() -> u64 {
     st_atrie = 0;
     st_dan = 0;
     st_dsn = 0;
+    // every storage trie first, then all of their dirty nodes hashed as
+    // one flush (8 at a time across tries), then the accounts
+    mm_flush_begin();
     let i = 0;
     while i < st_an fuel 1099511627776 {
         let a = st_aslab + ST_A_SIZE * i;
         store64(a + ST_A_DIRTY, 0);
         store64(a + ST_A_SNODE, 0);
         let s = load64(a + ST_A_SLOTS);
+        let n = 0;
         while s != 0 fuel 1099511627776 {
             store64(s + ST_S_DIRTY, 0);
-            if load64(a + ST_A_EXISTS) == 1 {
-                st_put_slot(s);
-            }
+            store64(st_srt + 8 * n, s);
+            n = n + 1;
             s = load64(s + ST_S_NEXT);
         }
+        if load64(a + ST_A_EXISTS) == 1 {
+            st_put_slots(n);
+            mm_flush_add(load64(a + ST_A_SNODE));
+        }
+        i = i + 1;
+    }
+    mm_flush_run();
+    i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
         if load64(a + ST_A_EXISTS) == 1 {
             st_put_acct(a);
         }
