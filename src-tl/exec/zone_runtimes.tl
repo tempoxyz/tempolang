@@ -54,29 +54,52 @@ var zr_h7: [u8; 48408] = "60c06040526004361015610011575f80fd5b5f60a0525f3560e01c
 // Hex digit k of runtime id.
 fn zr_hex(id: u64, k: u64) -> u64 {
     if id == ZR_PORTAL_T10 {
-        return zr_h0[k];
+        if k < 46718 {
+            return zr_h0[k];
+        }
+        return 48;
     }
     if id == ZR_VERIFIER_T10 {
-        return zr_h1[k];
+        if k < 746 {
+            return zr_h1[k];
+        }
+        return 48;
     }
     if id == ZR_MESSENGER_T10 {
-        return zr_h2[k];
+        if k < 3716 {
+            return zr_h2[k];
+        }
+        return 48;
     }
     if id == ZR_PORTAL_T13 {
-        return zr_h3[k];
+        if k < 47988 {
+            return zr_h3[k];
+        }
+        return 48;
     }
     if id == ZR_VERIFIER_T13 {
-        return zr_h4[k];
+        if k < 774 {
+            return zr_h4[k];
+        }
+        return 48;
     }
     if id == ZR_MESSENGER_T13 {
-        return zr_h5[k];
+        if k < 3716 {
+            return zr_h5[k];
+        }
+        return 48;
     }
     if id == ZR_PORTAL_T14 {
-        return zr_h6[k];
+        if k < 48030 {
+            return zr_h6[k];
+        }
+        return 48;
     }
     if id == ZR_PORTAL_T15 {
-        return zr_h7[k];
+        if k < 48408 {
+            return zr_h7[k];
+        }
+        return 48;
     }
     return 48;
 }
-@legacy;

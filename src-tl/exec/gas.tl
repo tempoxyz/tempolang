@@ -87,7 +87,7 @@ const TEMPO_T15 = 19;
 
 var gp_tab: [u64; 64];
 var op_gas: [u64; 256];
-var op_valid: [u8; 256];
+@range(1) var op_valid: [u8; 256];
 var op_dyn: [u8; 256];
 var gas_fork: u64;
 var gas_tempo: u64;
@@ -95,7 +95,7 @@ var gas_tempo: u64;
 // blocks): gas_tempo is TEMPO_T0, but hardfork is_t0() checks fail (the
 // keychain's expiry-in-past check). Set per block by node_adapter.tl.
 var gas_genesis: u64;
-var gas_zone: u64;      // 1: a zone's schedule (gas_set_zone), 0: Tempo L1 / Ethereum
+@range(1) var gas_zone: u64;      // 1: a zone's schedule (gas_set_zone), 0: Tempo L1 / Ethereum
 
 // TIP-1154 (crates/hardfork/src/constants.rs L1_COMMITMENT_READ_GAS): a zone
 // reads the Tempo commitment of every account it loads from T14.
@@ -105,7 +105,7 @@ const L1_COMMITMENT_READ_GAS = 10000;
 // gas_params.rs apply_zone, applied by zones/evm/src/lib.rs after the
 // hardfork's schedule. Tempo L1 never applies it. Opt-in: nothing in exec
 // or node sets it; a zone build calls gas_set_zone(1) once.
-@total fn gas_set_zone(on: u64) -> u64 {
+@total @pre(on <= 1) fn gas_set_zone(on: u64) -> u64 {
     gas_zone = on;
     return 0;
 }
@@ -138,11 +138,11 @@ var gas_ver: u64;
 var gas_set_key: u64;
 var gas_set_tempo: u64;
 
-fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
+@pre(fork < 4294967296) fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
     if gas_ver != 0 && gas_set_key == fork * 2 + gas_zone && gas_set_tempo == tempo {
         return 0;
     }
-    gas_ver = gas_ver + 1;
+    gas_ver = wadd(gas_ver, 1);
     gas_set_key = fork * 2 + gas_zone;
     gas_set_tempo = tempo;
     gas_fork = fork;
@@ -294,8 +294,8 @@ fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
     // (ColdAccountAdditionalCost: every cold account load, the handler's
     // account_access_gas) and each access-list address pay the commitment read.
     if gas_zone == 1 && tempo >= TEMPO_T14 {
-        gp_tab[GP_COLD_ACCOUNT] = gp_tab[GP_COLD_ACCOUNT] + L1_COMMITMENT_READ_GAS;
-        gp_tab[GP_TX_ACCESS_ADDR] = gp_tab[GP_TX_ACCESS_ADDR] + L1_COMMITMENT_READ_GAS;
+        gp_tab[GP_COLD_ACCOUNT] = wadd(gp_tab[GP_COLD_ACCOUNT], L1_COMMITMENT_READ_GAS);
+        gp_tab[GP_TX_ACCESS_ADDR] = wadd(gp_tab[GP_TX_ACCESS_ADDR], L1_COMMITMENT_READ_GAS);
     }
     op_gas[0xf0] = gp_tab[GP_CREATE];
     op_gas[0xf5] = gp_tab[GP_CREATE];
@@ -307,7 +307,7 @@ fn gas_op_count() -> u64 {
     let c = 0;
     let i = 0;
     while i < 256 fuel 256 {
-        c = c + op_valid[i];
+        c = wadd(c, op_valid[i]);
         i = i + 1;
     }
     return c;
@@ -336,4 +336,3 @@ fn gas_op_count() -> u64 {
     }
     return 0;
 }
-@legacy;
