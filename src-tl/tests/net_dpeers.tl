@@ -68,6 +68,13 @@ fn node_dw_get(h: u64) -> u64 {
     return 0;
 }
 
+var tc_nlive: u64;
+fn node_dw_live(i: u64) -> u64 {
+    tc_nlive = tc_nlive + 1;
+    dw_ann_add(i, bufaddr(tc_txa), 41, bufaddr(tc_ha));
+    return dw_ann_to(i);
+}
+
 fn node_dw_tx(raw: u64, n: u64) -> u64 {
     tc_ntx = tc_ntx + 1;
     if n <= 256 {
@@ -278,6 +285,8 @@ fn tc_inbound() -> u64 {
     tc_check(tc_recv(c, fd) == 0x10 && dp_read_status(dp_msg, dp_n) == 0 && dw_eq(dp_sgen, bufaddr(tc_gen), 32) == 1 && dp_snet == 4217, 11);
     dw_poll(sk_now_ms());
     tc_check(dw_n_live == 1, 12);
+    // turned live: the pool (node_dw_live: tx a) announced to it alone
+    tc_check(tc_nlive == 1 && tc_recv(c, fd) == 0x18 && dp_n > 32 && dw_eq(dp_msg + dp_n - 32, bufaddr(tc_ha), 32) == 1 && dw_n_apool == 1, 19);
     // Transactions [typed, legacy]
     let s = 16;
     let k = rlp_put_bytes(b + s, bufaddr(tc_txa), 41);
@@ -544,8 +553,35 @@ fn tc_outbound() -> u64 {
     // connected: no second dial, even past the redial period
     dw_poll(sk_now_ms() + DW_DIAL_MS + 100);
     tc_check(dw_n_out == out0 + 1, 48);
+    // the peer gone and its listener closed: a redial is refused, and
+    // counts as a failed dial, not a bad peer
     sys_close(fd);
     sys_close(lfd);
+    let f0 = dw_n_dfail;
+    let b0 = dw_n_bad;
+    dw_dial(0);
+    t = 0;
+    while dw_n_dfail == f0 && t < 500 fuel 500 {
+        dw_poll(sk_now_ms());
+        sk_sleep_ms(1);
+        t = t + 1;
+    }
+    tc_check(dw_n_dfail == f0 + 1 && dw_n_bad == b0, 49);
+    return 0;
+}
+
+fn tc_rate() -> u64 {
+    // the listener's per-address limit: DW_RATE_N in DW_RATE_MS
+    dw_now = 1000000;
+    let i = 0;
+    let ok = 1;
+    while i < DW_RATE_N fuel DW_RATE_N {
+        ok = ok & dw_rate_ok(0x0100000a);
+        i = i + 1;
+    }
+    tc_check(ok == 1 && dw_rate_ok(0x0100000a) == 0 && dw_rate_ok(0x0200000a) == 1, 50);
+    dw_now = dw_now + DW_RATE_MS;
+    tc_check(dw_rate_ok(0x0100000a) == 1, 51);
     return 0;
 }
 
@@ -577,6 +613,7 @@ fn main() -> u64 {
     tc_inbound();
     tc_silent();
     tc_outbound();
+    tc_rate();
     syscall6(87, bufaddr(tc_kpath), 0, 0, 0, 0, 0);
     put_num(tc_pass);
     put(' ');

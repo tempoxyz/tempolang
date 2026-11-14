@@ -121,7 +121,7 @@ var vg_n_gout: u64;          // transactions gossiped (messages queued)
 var vg_n_gin: u64;           // gossiped to us
 var vg_n_gnew: u64;          // of those, admitted to the pool
 var vg_m_gos: [u8; 32] = " gossip out/in/new ";
-var vg_m_dw: [u8; 48] = " devp2p peers live/ever/dropped/dup/bad ";
+var vg_m_dw: [u8; 64] = " devp2p peers live/ever/dropped/dup/bad/dialfail/ratelimited ";
 var vg_m_dw2: [u8; 48] = " hashes out/in/asked txs in/new/served ";
 var vg_m_node: [u8; 16] = "node:";
 var vg_m_anc: [u8; 32] = " anchored genesis ";
@@ -231,6 +231,10 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(dw_n_dup);
         na_eput(47);
         na_enum(dw_n_bad);
+        na_eput(47);
+        na_enum(dw_n_dfail);
+        na_eput(47);
+        na_enum(dw_n_rate);
         na_eputs(bufaddr(vg_m_dw2));
         na_enum(dw_n_aout);
         na_eput(47);
@@ -630,6 +634,29 @@ fn node_dw_get(h32: u64) -> u64 {
     let n = vr_pool_raw(h32);
     dw_gp = vr_rawp;
     return n;
+}
+
+// A devp2p peer turned live (a tempo node that restarted, or reconnected
+// after a drop): the mempool's newest VG_DW_POOL entries announced to it
+// alone, so it requests what it missed while it was away.
+const VG_DW_POOL = 16384;
+fn node_dw_live(i: u64) -> u64 {
+    if mp_on == 0 {
+        return 0;
+    }
+    let q = mp_head;
+    if mp_tail > q + VG_DW_POOL {
+        q = mp_tail - VG_DW_POOL;
+    }
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] != MP_FREE {
+            dw_ann_add(i, mp_raw[s], mp_len[s], mp_h + s * 32);
+        }
+        q = q + 1;
+    }
+    dw_ann_to(i);
+    return 0;
 }
 
 fn node_dw_tx(p: u64, n: u64) -> u64 {
