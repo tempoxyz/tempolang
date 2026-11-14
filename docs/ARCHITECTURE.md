@@ -1969,7 +1969,8 @@ src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
   covers the need and adds the delta.
 - The summary gains par_blocks, par_rep (records replayed), par_run
   (transactions the committer ran itself), par_wait_us, par_commit_us and
-  par_local_us. TL_PAR_CANARY=1 replays every record without checking its
+  par_local_us, and the split timers par_wr, par_wx, par_cr and par_cw
+  (below). TL_PAR_CANARY=1 replays every record without checking its
   reads; TL_PAR_CANARY=2 prints why a record was refused.
 
 tests/node/par/run.sh (CI, node group) imports the mixed devnet run
@@ -1982,8 +1983,14 @@ Speed (4,096 TIP-20 transfers from distinct senders in one 127.9 Mgas block
 of a tempo v1.18.3 dev chain, block 749 of a 750-block capture, timed by the
 follower including sender recovery and the state root; loaded 5-core Hand,
 noisy): sequential 660-715 ms, TL_PAR=3 359 ms with every record replayed
-(par_run=0; 1,560 were rerun before the fee check window). The committer
-(~47 us per record, ~190 ms of the block) is now the bottleneck. Chains of
+(par_run=0; 1,560 were rerun before the fee check window); a quieter
+rerun gave sequential 444-477 ms, TL_PAR=2 353, 3 295-339, 4 234-260 ms.
+With only that block in parallel (TL_PAR_MIN=4000) the summary's worker
+timers (par_wr sender recovery, par_wx recorded execution, summed over the
+transactions) give 65 and 75 us per transaction on one worker, and the
+committer's (par_cr checking reads, par_cw applying writes) about 18 and 7
+us per record: with 8 or more workers the committer's ~100 ms is the
+limit. Chains of
 transactions from one sender (a faucet) still rerun on the committer
 (30,741 of 38,967 in that capture), since every one after the first reads
 the nonce the previous one wrote.

@@ -1588,10 +1588,12 @@ var imp_px_st: [u8; 16];    // wait4 status word
 var imp_px_rep: u64;        // records replayed
 var imp_px_run: u64;        // txs run on the committer in a parallel block
 var imp_px_blocks: u64;
-var imp_px_lbl: [u8; 80] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us=";
+var imp_px_lbl: [u8; 112] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us= par_wr= par_wx= par_cr= par_cw=";
 var imp_px_tw: u64;         // committer time waiting for records (us)
 var imp_px_tc: u64;         // checking and replaying records
 var imp_px_tl: u64;         // running txs itself
+var imp_px_wr: u64;         // workers' sender recovery (us, summed over txs)
+var imp_px_wx: u64;         // workers' recorded execution (us, summed over txs)
 
 fn imp_px_us() -> u64 {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
@@ -1617,6 +1619,14 @@ fn imp_px_summary() -> u64 {
     put_num(imp_px_tc);
     imp_px_put(s + 58, 14);
     put_num(imp_px_tl);
+    imp_px_put(s + 72, 8);
+    put_num(imp_px_wr);
+    imp_px_put(s + 80, 8);
+    put_num(imp_px_wx);
+    imp_px_put(s + 88, 8);
+    put_num(exec_par_stat(0));
+    imp_px_put(s + 96, 8);
+    put_num(exec_par_stat(1));
     return 0;
 }
 
@@ -1707,6 +1717,7 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         let h = imp_px_mem + PX_HDR * k;
         let t = pv[txs] + k;
         let ok = 1;
+        let c0 = imp_px_us();
         if load8(imp_sys + k) == 1 {
             ok = 0;
             store64(h, 2);
@@ -1719,6 +1730,7 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
                 store64(h + 24, 1);
             }
         }
+        let c1 = imp_px_us();
         if ok == 1 {
             let len = exec_par_run(t, imp_senders + k * 32, env, reg + pos, PX_WREG - pos);
             if len == 0 {
@@ -1727,6 +1739,9 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
                 store64(h + 8, reg + pos - imp_px_mem);
                 store64(h + 16, len);
                 pos = pos + len;
+            }
+            store64(h + 56, (c1 - c0) | ((imp_px_us() - c1) << 32));
+            if len != 0 {
                 store64(h, 1);
             }
         }
@@ -1842,6 +1857,8 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     let t1 = imp_px_us();
     imp_px_tw = imp_px_tw + t1 - t0;
+    imp_px_wr = imp_px_wr + (load64(h + 56) & 4294967295);
+    imp_px_wx = imp_px_wx + (load64(h + 56) >> 32);
     if st == 1 {
         let r = exec_par_commit(imp_px_mem + load64(h + 8), env);
         let t2 = imp_px_us();
