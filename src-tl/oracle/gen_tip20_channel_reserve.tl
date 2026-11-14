@@ -2,7 +2,13 @@
 // interface). examples/precompiles/tip20_channel_reserve.tl against
 // TIP20ChannelReserve (oracle/src/precompiles/tip20_channel_reserve.rs).
 // After NEW and UNIVERSE: CELLS (genesis), TIME (T0 + seed % 4096); then
-// per step
+// the opening (steps 0..GCR_OPEN - 1, the checks a draw rarely reaches): at
+// block time 1, channel 0 opens with a deposit of 1, its close request is
+// stamped 1, a zero top-up clears it, it is stamped 1 again, a withdraw at
+// time 1 is not ready and one at 901 refunds the 1; back at T0, channel 4
+// opens and takes a top-up of 2^96 - 1 (DepositOverflow) and one of all its
+// payer's balance. At step GCR_CAP_STEP K1 is minted exactly what is left
+// under the token's u128 supply cap (the pause lifted first). Then per step
 //   - [TIME: the clock moves 0..60 s one step in three, jumps 900..1000 s
 //     (the close grace period) one in 25, and one in 600 jumps past 2^32 s,
 //     where request_close saturates; a withdraw after a close request moves
@@ -25,7 +31,7 @@
 //     authorized), by
 //     its payer, payee or operator mostly, with
 //     amounts at the edges (zero, all, the whole headroom, one past the escrow, the headroom or
-//     the balance, past 2^96 - 1); a settle or close is preceded one time in
+//     the balance, 2^96 - 1 or past it); a settle or close is preceded one time in
 //     five by ENV voucher (a voucher signed by another key or malformed) and
 //     a close one time in four by a voucher whose cumulative amount is below
 //     or above the capture. EXTERNS2 (with the op's words: the voucher
@@ -36,9 +42,11 @@
 // by variant i % 4 (gcr_payee, gcr_oper, gcr_signer: the shim's descriptor()).
 
 const GCR_NOPS = 7;
-const GCR_MSG_LEN = 243;
+const GCR_MSG_LEN = 262;
+const GCR_OPEN = 9;
+const GCR_CAP_STEP = 360;
 
-var gcr_msgs: [u8; GCR_MSG_LEN] = "mintopensettletop_uprequest_closeclosewithdrawch_opensettledescrowheadroombalancenewtxpauseblacklistrblockcontextcreditsretirevoucherclose_requested_atopened_this_txsigner_retiredopen_context_unsettransfer_forbiddenreceive_blockedinvalid_payee";
+var gcr_msgs: [u8; GCR_MSG_LEN] = "mintopensettletop_uprequest_closeclosewithdrawch_opensettledescrowheadroombalancenewtxpauseblacklistrblockcontextcreditsretirevoucherclose_requested_atopened_this_txsigner_retiredopen_context_unsettransfer_forbiddenreceive_blockedinvalid_payeeheldreserve_balance";
 var gcr_op: [u64; GCR_NOPS];
 var gcr_wt: [u64; GCR_NOPS];
 var gcr_st_open: u64;
@@ -55,6 +63,9 @@ var gcr_st_rb: u64;
 var gcr_st_ip: u64;
 var gcr_cand: [u64; LV_MAX_U];
 var gcr_paused: u64;
+var gcr_st_held: u64;
+var gcr_st_rbal: u64;
+var gcr_ts0: u64;
 
 fn gcr_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
@@ -112,6 +123,10 @@ fn gen_tip20_channel_reserve_init() -> u64 {
     gcr_st_rb = lv_need_state_w(rq_w);
     gcr_name(rq_w, 230, 13);
     gcr_st_ip = lv_need_state_w(rq_w);
+    gcr_name(rq_w, 243, 4);
+    gcr_st_held = lv_need_state_w(rq_w);
+    gcr_name(rq_w, 247, 15);
+    gcr_st_rbal = lv_need_state_w(rq_w);
     return 0;
 }
 
@@ -119,6 +134,7 @@ fn gen_tip20_channel_reserve_start(seed: u64) -> u64 {
     gcr_paused = 0;
     lv_ask(T_CELLS, lv_list());
     lv_ts = LV_T0 + seed % 4096;
+    gcr_ts0 = lv_ts;
     lv_time();
     return 0;
 }
@@ -317,8 +333,107 @@ fn gcr_clear_args() -> u64 {
     return 0;
 }
 
+// EXTERNS2, OP k with lv_args, CELLS.
+fn gcr_run(k: u64) -> u64 {
+    lv_externs2(gcr_op[k], 1);
+    lv_op(gcr_op[k], 0);
+    lv_cells();
+    return 0;
+}
+
+// Op k (top_up 3, request_close 4, withdraw 6) on channel c by its payer;
+// a top-up of the amount in slot LV_CAP.
+fn gcr_by_payer(k: u64, c: u64) -> u64 {
+    gcr_clear_args();
+    let p = c / 4;
+    lv_wcopy(lv_arg(0), gcr_addr(p));
+    lv_wcopy(lv_arg(1), gcr_addr(p));
+    if k == 3 {
+        lv_wcopy(lv_arg(2), gcr_addr(gcr_payee(c)));
+        lv_wcopy(lv_arg(3), gcr_addr(gcr_signer(c)));
+        lv_wcopy(lv_arg(4), gcr_ch(c));
+        lv_wslot(lv_arg(5), LV_CAP);
+    } else {
+        lv_wcopy(lv_arg(2), gcr_ch(c));
+    }
+    return gcr_run(k);
+}
+
+// open of channel c (a v0 channel: no operator, no signer) by its payer,
+// with the deposit in slot LV_CAP.
+fn gcr_open_v0(c: u64) -> u64 {
+    gcr_clear_args();
+    lv_wcopy(lv_arg(0), gcr_addr(c / 4));
+    lv_wcopy(lv_arg(1), gcr_addr(gcr_payee(c)));
+    lv_wcopy(lv_arg(2), gcr_addr(gcr_oper(c)));
+    lv_wcopy(lv_arg(3), gcr_addr(gcr_signer(c)));
+    lv_wcopy(lv_arg(4), gcr_ch(c));
+    lv_wslot(lv_arg(5), LV_CAP);
+    return gcr_run(1);
+}
+
+// The opening's step (see the header).
+fn gcr_opening(step: u64) -> u64 {
+    if step == 0 {
+        lv_ts = 1;
+        lv_time();
+        u_set(LV_CAP, 1, 0, 0, 0);
+        return gcr_open_v0(0);
+    }
+    if step == 1 || step == 3 {
+        return gcr_by_payer(4, 0);
+    }
+    if step == 2 {
+        u_zero(LV_CAP);
+        return gcr_by_payer(3, 0);
+    }
+    if step == 4 {
+        return gcr_by_payer(6, 0);
+    }
+    if step == 5 {
+        lv_ts = 901;
+        lv_time();
+        return gcr_by_payer(6, 0);
+    }
+    if step == 6 {
+        lv_ts = gcr_ts0;
+        lv_time();
+        u_set(LV_CAP, 1000000, 0, 0, 0);
+        return gcr_open_v0(4);
+    }
+    if step == 7 {
+        u_copy(LV_CAP, LV_SUP);
+        return gcr_by_payer(3, 4);
+    }
+    lv_get(LV_CAP, gcr_st_bal, gcr_addr(1), lv_zw);
+    return gcr_by_payer(3, 4);
+}
+
+// mint(K1, max_u128 - held - reserve_balance): the supply reaches the cap.
+fn gcr_mint_cap() -> u64 {
+    if gcr_paused {
+        gcr_paused = 0;
+        gcr_env(86, 5, NIL, 0, 0, 0);
+    }
+    gcr_clear_args();
+    lv_wcopy(lv_arg(0), gcr_addr(8));
+    u_set(LV_CAP, U64_MAX, U64_MAX, 0, 0);
+    lv_get(LV_X, gcr_st_held, lv_zw, lv_zw);
+    u_sub(LV_CAP, LV_CAP, LV_X);
+    lv_get(LV_X, gcr_st_rbal, lv_zw, lv_zw);
+    u_sub(LV_CAP, LV_CAP, LV_X);
+    lv_wslot(lv_arg(1), LV_CAP);
+    return gcr_run(0);
+}
+
 fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
     gcr_consts();
+    if step < GCR_OPEN {
+        return gcr_opening(step);
+    }
+    if step == GCR_CAP_STEP {
+        return gcr_mint_cap();
+    }
     let ts = lv_ts;
     if lv_below(3) == 0 {
         lv_ts = lv_ts + lv_below(61);
@@ -502,9 +617,14 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
         lv_wcopy(lv_arg(4), gcr_ch(c));
         lv_get(LV_X, gcr_st_bal, gcr_addr(s), lv_zw);
         lv_get(LV_R0, gcr_st_head, gcr_ch(c), lv_zw);
-        let r = lv_below(10);
+        let r = lv_below(12);
         if r < 2 {
             u_zero(LV_CAP);
+        } else if r == 10 {
+            u_copy(LV_CAP, LV_SUP);
+        } else if r == 11 {
+            // All of the sender's balance.
+            u_copy(LV_CAP, LV_X);
         } else if r == 2 {
             u_add(LV_CAP, LV_R0, LV_ONE);
         } else if r == 3 {

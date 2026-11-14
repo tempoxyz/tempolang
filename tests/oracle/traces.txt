@@ -23,5 +23,6 @@ zone_factory-T15        examples/precompiles/zone_factory.tl      4000  2/2
 validator_config_v2-T15 examples/precompiles/validator_config_v2.tl 4000 11/11
 storage_credits-T15     examples/precompiles/storage_credits.tl   4000  5/5
 tip20_channel_reserve-T15  examples/precompiles/tip20_channel_reserve.tl  4000  7/7
+tip20_channel_reserve-T15-1  examples/precompiles/tip20_channel_reserve.tl  1000  7/7
 signature_verifier-T15   examples/precompiles/signature_verifier.tl 4000  4/4
 zone_verifier-T15        examples/precompiles/zone_verifier.tl      4000  1/1

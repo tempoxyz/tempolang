@@ -1758,6 +1758,40 @@ sessions. Witness checks are not sites, since the reference fills witnesses.
 A survivor is a generator gap (no session reaches the check) or an
 equivalent edit; `N=n SEED=s` samples sites, `JOBS` runs them in parallel.
 
+### Surviving mutants
+
+What a full ledger run leaves, per program, and why each survivor cannot
+be caught: an equivalent edit (no outcome or cell can change) or one the
+reference's state space never reaches. nonce, storage_credits,
+zone_factory, address_registry and current_committee have no survivors.
+
+**tip20** (caught 282/284): unreachable: line 178's require naming another
+error than UnderOverflow, since a permit nonce moves by one per permit from
+0 and never reaches 2^256 - 1. Equivalent: line 302's `<` for `<=`, since
+at reward_balance == balance[TOKEN] both branches pay the same amount.
+
+**tip20_channel_reserve** (caught 317/326): six former survivors (lines 142,
+210, 214, 223, 307 and 310) fall to tip20_channel_reserve-T15-1, `oracle_live
+examples/precompiles/tip20_channel_reserve.tl tl-ref 15 1 1000 1 TRACE`,
+whose generator opens every session at block time 1 (a deposit of 1, close
+requests stamped 1, a zero top-up clearing one, withdraws at 1 and 901),
+then tops a channel up by 2^96 - 1 and by all its payer's balance, and at
+step 360 mints up to the u128 supply cap. Unreachable: lines 161 and 222
+dropped or naming AddressReserved (receive_blocked[sender][RESERVE]: the
+reserve is a precompile and never sets a TIP-1028 receive policy); lines
+296 and 322's `<=` for `<` (a payer's credits at 2^64 - 1: the shim
+refuses credits above 2^62 and a delete mints one). Equivalent: line 214's
+`if` made false (with no top-up and no close request, the else branch
+writes the 0 already there); line 240's `<` for `<=` (at now = 2^32 - 1
+both branches store 2^32 - 1); line 307's `>` for `>=` (at now = 900 line
+308 fails with the same CloseNotReady, as close_requested_at > 0).
+
+**validator_config** (caught 111/113): unreachable: line 86's require naming
+ValidatorNotFound (validator_count at 2^64 - 1: the shim resets genesis at
+10 validators). Equivalent: line 92 dropped, since v_active at index
+validator_count is never written before an add (every write is below the
+count), so it already reads false.
+
 ### Node precompile vectors
 
 `tests/node/pcvec/run.sh` checks the node's own precompiles
