@@ -7,8 +7,22 @@
 // non-empty storage; code by its hash) is recorded, a key written before it
 // is read is never recorded (a later read sees the write), and the records
 // are filed under the block's number at state_commit (dropped at
-// state_abort). Records live in a ring of TC_CAP bytes (the oldest blocks'
-// go first) and code in a table by hash.
+// state_abort). Records live in a ring and code in a table by hash.
+//
+// Sizing: the ring covers the blocks the RPC keeps (node/rpc.tl's block
+// ring), within tc_max = TC_RATIO times the block ring's bytes (1 GiB for
+// its default 256 MiB: a block's records took 1.6 to 2.8 times its block
+// record on the mainnet, moderato and dev chain fixtures, 2.2 times (3.5 KB a
+// block) live on mainnet). Its wrap point tc_cap starts at 0 and grows
+// by each block that does not fit while the capture's oldest block is
+// still in the block ring (a replay needs the block's record), so it holds
+// as many blocks as the block ring does and touches only the memory that
+// takes (the mapping is lazy); once the capture reaches back past the
+// block ring's oldest block, or tc_max, it wraps and the oldest blocks' go
+// first. tc_oldest() is the oldest traceable block, in the follower's
+// summary line (trace_oldest) with the block ring's oldest (rpc_oldest),
+// the bytes the ring holds (trace_bytes, over trace_blocks blocks) and
+// the code table's (trace_code_bytes).
 //
 // Replay (trs_mode 2): reads answer from the replayed block's records and
 // writes go to a scratch overlay that later reads see, so the block can be
@@ -16,7 +30,7 @@
 // state build alike, without touching the backend. A read the records lack
 // sets trs_miss (the replay is unavailable) and answers IF_UNAVAILABLE.
 
-const TC_CAP = 134217728;       // capture ring bytes
+const TC_RATIO = 4;             // capture ring bytes at most, per block ring byte
 const TC_STAGE = 33554432;      // one block's records while it imports (and a replay's)
 const TC_SLOTS = 65536;         // blocks indexed by number % TC_SLOTS
 const TK_ACCT = 1;
@@ -33,7 +47,14 @@ var trs_mode: u64;              // 0 pass-through (capturing when the RPC keeps 
 var trs_miss: u64;              // a replay read had no record
 var trs_ready: u64;
 var tc_ring: u64;
-var tc_total: u64;              // ring bytes ever written (logical offset of the next block)
+var tc_max: u64;                // capture ring bytes at most (TC_RATIO x rs_cap)
+var tc_cap: u64;                // wrap point (grows up to tc_max)
+var tc_head: u64;               // next write offset
+var tc_used: u64;               // bytes of the filed blocks the ring holds
+var tc_fs: [u64; TC_SLOTS];     // filed slots in write order (ring)
+var tc_fo: [u64; TC_SLOTS];     // their offsets when filed
+var tc_ft: u64;                 // oldest
+var tc_fn: u64;
 var tc_stage: u64;
 var tc_sn: u64;                 // staged bytes
 var tc_on: u64;                 // a block's capture is open
@@ -60,7 +81,8 @@ fn trs_init() -> u64 {
         return 0;
     }
     trs_ready = 1;
-    tc_ring = mmap(TC_CAP);
+    tc_max = TC_RATIO * rs_cap;
+    tc_ring = mmap(tc_max);
     tc_stage = mmap(TC_STAGE);
     ts_key = mmap(TS_N * 8);
     ts_gen = mmap(TS_N * 8);
@@ -204,26 +226,114 @@ fn tc_rec(kind: u64, st: u64, a20: u64) -> u64 {
     return r;
 }
 
+// 1 when fifo entry f still holds its slot's records.
+fn tc_live(f: u64) -> u64 {
+    let s = tc_fs[f];
+    return tc_bnum[s] != 0 && tc_boff[s] == tc_fo[f];
+}
+
+// Drops the oldest fifo entry (and its records when it holds them).
+fn tc_pop() -> u64 {
+    if tc_live(tc_ft) == 1 {
+        let s = tc_fs[tc_ft];
+        tc_bnum[s] = 0;
+        tc_used = tc_used - tc_blen[s];
+    }
+    tc_ft = (tc_ft + 1) % TC_SLOTS;
+    tc_fn = tc_fn - 1;
+    return 0;
+}
+
+// The oldest block whose records the ring holds, or RS_NONE.
+fn tc_oldest() -> u64 {
+    let i = 0;
+    while i < tc_fn fuel TC_SLOTS {
+        let f = (tc_ft + i) % TC_SLOTS;
+        if tc_live(f) == 1 {
+            return tc_bnum[tc_fs[f]] - 1;
+        }
+        i = i + 1;
+    }
+    return RS_NONE;
+}
+
+// The blocks whose records the ring holds.
+fn tc_blocks() -> u64 {
+    let n = 0;
+    let i = 0;
+    while i < tc_fn fuel TC_SLOTS {
+        n = n + tc_live((tc_ft + i) % TC_SLOTS);
+        i = i + 1;
+    }
+    return n;
+}
+
+// The ring bytes a block of n record bytes takes: at least 8, so a block
+// that read nothing (an empty one) still has a place in the ring's order.
+fn tc_room(n: u64) -> u64 {
+    if n < 8 {
+        return 8;
+    }
+    return n;
+}
+
+// Room for n bytes of records (as rpc.tl's rs_alloc): grows the wrap point
+// while the capture reaches back no further than the block ring, else
+// wraps, evicting the records it overlaps; returns the offset.
+fn tc_alloc(n: u64) -> u64 {
+    let h = tc_head;
+    if h + n > tc_cap {
+        let co = tc_oldest();
+        let ro = rs_oldest();
+        if h + n <= tc_max && (co == RS_NONE || ro == RS_NONE || co >= ro) {
+            tc_cap = h + n;
+        } else {
+            while tc_fn > 0 && tc_fo[tc_ft] >= h fuel TC_SLOTS {
+                tc_pop();
+            }
+            h = 0;
+        }
+    }
+    while tc_fn > 0 fuel TC_SLOTS {
+        if tc_live(tc_ft) == 1 {
+            let o = tc_fo[tc_ft];
+            if o + tc_room(tc_blen[tc_fs[tc_ft]]) <= h || o >= h + n {
+                break;
+            }
+        }
+        tc_pop();
+    }
+    tc_head = h + n;
+    return h;
+}
+
 fn tc_commit() -> u64 {
     if tc_on == 0 {
         return 0;
     }
     tc_on = 0;
-    if tc_over == 1 || tc_sn > TC_CAP {
-        tc_bnum[tc_num % TC_SLOTS] = 0;
+    let s = tc_num % TC_SLOTS;
+    // a re-imported number (a reorg) or a slot reused: its old records go
+    if tc_bnum[s] != 0 {
+        tc_bnum[s] = 0;
+        tc_used = tc_used - tc_blen[s];
+    }
+    if tc_over == 1 || tc_sn > tc_max / 4 {
         return 0;
     }
-    let p = tc_total % TC_CAP;
-    if p + tc_sn > TC_CAP {
-        tc_total = tc_total + (TC_CAP - p);
-        p = 0;
-    }
+    let p = tc_alloc(tc_room(tc_sn));
     mem_copy(tc_ring + p, tc_stage, tc_sn);
-    let s = tc_num % TC_SLOTS;
     tc_bnum[s] = tc_num + 1;
-    tc_boff[s] = tc_total;
+    tc_boff[s] = p;
     tc_blen[s] = tc_sn;
-    tc_total = tc_total + tc_sn;
+    tc_used = tc_used + tc_sn;
+    if tc_fn == TC_SLOTS {
+        tc_pop();
+    }
+    let i = (tc_ft + tc_fn) % TC_SLOTS;
+    tc_fs[i] = s;
+    tc_fo[i] = p;
+    tc_fn = tc_fn + 1;
     return 0;
 }
 
@@ -238,12 +348,8 @@ fn tc_block(number: u64) -> u64 {
     if tc_bnum[s] != number + 1 {
         return 0;
     }
-    let o = tc_boff[s];
-    if o + TC_CAP < tc_total {
-        return 0;
-    }
     tc_found_len = tc_blen[s];
-    return tc_ring + o % TC_CAP;
+    return tc_ring + tc_boff[s];
 }
 
 // ---- replay ----------------------------------------------------------------------

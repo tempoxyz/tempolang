@@ -176,6 +176,32 @@ gzip -dc tests/node/rpc_override/rust.jsonl.gz | paste -d '\t' "$OUT/ov_q" - "$O
 gzip -dc tests/node/rpc_override/idx_requests.jsonl.gz > "$OUT/ix_q"
 { echo "H 0"; echo "Q 1000000 0"; gzip -dc $D/devnet_dev/stream.txt.gz; sed 's/^/J /' "$OUT/ix_q"; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/ix_tl"
 gzip -dc tests/node/rpc_override/idx_rust.jsonl.gz | paste -d '\t' "$OUT/ix_q" - "$OUT/ix_tl" | awk -F '\t' '{ t++; if ($2 == $3) k++; else if (bad++ < 3) print "rpc_override txIndex mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { printf "rpc_override: debug_traceCall txIndex (devnet_dev) %d/%d\n", k, t }' >> "$OUT/actual" 2>> "$OUT/mis"
+# The trace capture ring follows the RPC's block window
+# (node/rpc_trace_state.tl): presto_40m with a block ring of RB bytes
+# ("H 0 RB": it keeps the newest few blocks and wraps). The summary's
+# rpc_oldest / trace_oldest give the window; every by-number trace request
+# for a block both keep must equal the Rust node's answer, one the block
+# ring keeps but the capture lost must answer -32000 (historical state
+# unavailable), and older ones are only counted.
+gzip -dc $D/presto_40m/trace_rust.jsonl.gz > "$OUT/rg_r"
+gzip -dc $D/presto_40m/trace_requests.jsonl.gz | paste -d '\t' - "$OUT/rg_r" \
+  | grep -E '"method":"(debug_traceBlockByNumber|trace_block|trace_replayBlockTransactions)","params":\["0x' > "$OUT/rg_qr" || true
+cut -f1 "$OUT/rg_qr" > "$OUT/rg_q"
+cut -f2 "$OUT/rg_qr" | jq -cS 'if has("error") then {error: .error.code} else {result: .result} end' > "$OUT/rg_ref"
+jq -r '[.method, (.params[0] | ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end)))] | @tsv' "$OUT/rg_q" > "$OUT/rg_mb"
+for rb in 16384 32768; do
+  { echo "H 0 $rb"; echo "Q 1000000 0"; gzip -dc $D/presto_40m/stream.txt.gz; sed 's/^/J /' "$OUT/rg_q"; } | "$OUT/follow_pre" > "$OUT/rg_log"
+  sm=$(grep '^summary' "$OUT/rg_log" | tail -1)
+  ro=$(echo "$sm" | sed -n 's/.* rpc_oldest=\([0-9]*\).*/\1/p'); to=$(echo "$sm" | sed -n 's/.* trace_oldest=\([0-9]*\).*/\1/p')
+  echo "ring_$rb: $(echo "$sm" | grep -o 'rpc_oldest=.*' | sed 's/ trace_code_bytes=[0-9]*//')" >> "$OUT/actual"
+  grep '^rpc ' "$OUT/rg_log" | cut -c5- | jq -cS 'if has("error") then {error: .error.code} else {result: .result} end' > "$OUT/rg_tl"
+  paste -d '\t' "$OUT/rg_mb" "$OUT/rg_ref" "$OUT/rg_tl" | awk -F '\t' -v ro="$ro" -v to="$to" -v rb="$rb" '
+    { m = $1; b = $2 + 0; n[m]++
+      if (b >= ro && b >= to) { t[m]++; if ($3 == $4) k[m]++; else if (bad++ < 3) print "ring mismatch " m " " b ": rust " substr($3, 1, 200) " tl " substr($4, 1, 200) > "/dev/stderr" }
+      else if (b >= ro) { u[m]++; if ($4 == "{\"error\":-32000}") uk[m]++ }
+      else o[m]++ }
+    END { for (x in n) printf "ring_%s: %s traced %d/%d, unavailable %d/%d, older %d\n", rb, x, k[x], t[x], uk[x], u[x], o[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
+done
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo

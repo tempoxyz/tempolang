@@ -83,7 +83,11 @@
 // (dkg_checked) and the epoch boundary blocks whose state root matched
 // (boundary_ok: the CurrentCommittee system call wrote what the chain did),
 // the header gas_used summed over executed blocks (gas_used) and that gas
-// over wall time (mgas_per_s_x100).
+// over wall time (mgas_per_s_x100), and with the JSON-RPC on, the oldest
+// block it keeps (rpc_oldest) and can trace (trace_oldest), the blocks and
+// bytes of the trace capture ring (trace_blocks, trace_bytes), its code
+// table's bytes (trace_code_bytes) and the blocks and bytes of the block
+// ring (rpc_blocks, rpc_bytes).
 
 const SUMMARY_EVERY = 100;
 const PEND_MAX = 256;          // blocks held for a descendant's proof
@@ -92,7 +96,7 @@ const PEND_BYTES = 1048576;    // their blk lines
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok gas_used mgas_per_s_x100 deferred_root state_deferred root_every ";
-var fw2: [u8; 128] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted ";
+var fw2: [u8; 256] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted rpc_oldest trace_oldest trace_blocks trace_bytes trace_code_bytes rpc_blocks rpc_bytes ";
 
 var n_blocks: u64;
 var n_hash_ok: u64;
@@ -189,8 +193,11 @@ fn pw_len(which: u64) -> u64 {
     if which == 0 {
         return 512;
     }
-    if which == 1 || which == 3 {
+    if which == 1 {
         return 128;
+    }
+    if which == 3 {
+        return 256;
     }
     return 512;
 }
@@ -349,6 +356,23 @@ fn summary() -> u64 {
     if n_blocks > 1 && t_last > t_first {
         // gas per wall microsecond is Mgas/s
         kv(62, n_gas * 100 / (t_last - t_first));
+    }
+    if rpc_on == 1 {
+        // the JSON-RPC's window: the oldest block it keeps and the oldest
+        // it can trace (node/rpc_trace_state.tl's capture ring)
+        let ro = rs_oldest();
+        if ro != RS_NONE {
+            kv2(16, ro);
+        }
+        let to = tc_oldest();
+        if to != RS_NONE {
+            kv2(17, to);
+        }
+        kv2(18, tc_blocks());
+        kv2(19, tc_used);
+        kv2(20, tc_chp);
+        kv2(21, rs_kept(0));
+        kv2(22, rs_kept(1));
     }
     put('\n');
     flush();
@@ -1292,9 +1316,15 @@ fn main() -> u64 {
             imp_epoch_len = epoch_len;
             if_epoch_len = epoch_len;
         } else if tag == 'H' {
-            // H <port>: keep every block for the JSON-RPC (node/rpc.tl) and
-            // listen on 127.0.0.1:port (0: no listener, J lines only)
-            if rh_listen(get_dec()) != 0 {
+            // H <port> [<bytes>]: keep every block for the JSON-RPC
+            // (node/rpc.tl; in a ring of that many bytes, default RS_CAP)
+            // and listen on 127.0.0.1:port (0: no listener, J lines only)
+            let port = get_dec();
+            let ringb = get_dec();
+            if ringb != 0 && rpc_on == 0 {
+                rs_cap = ringb;
+            }
+            if rh_listen(port) != 0 {
                 exit(42);
             }
         } else if tag == 'J' {
