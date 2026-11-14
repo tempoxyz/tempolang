@@ -28,10 +28,20 @@
 #               slot, scripts/node-witness/fetch-recent.sh) on the prestate
 #               build, and eth_getProof at it (rpc.tempo.xyz's answers): the
 #               touched accounts and slots and absent slots of empty
-#               storage prove exactly; absent keys whose path leaves the
-#               witness answer "state unavailable" (9 of 21); and the same
+#               storage prove exactly from the witness; absent keys whose
+#               path leaves it (9 of 21) print proof_miss and prove from
+#               proofs.txt.gz, the M lines of upstream's answers to them
+#               (scripts/node-witness/fetch-proofs.sh); and the same
 #               requests each after an eth_call (presto_wit_call): the
 #               simulated block leaves the post-state trie in place
+#   presto_wit2: mainnet block 49005803 the same way with 60 probes: its 20
+#               touched accounts with their slots and three absent ones
+#               each, and 20 untouched or absent accounts with five slots
+#               each; proofs.txt.gz is fetch-proofs.sh's answer to the
+#               witness-only run's proof_miss lines. Both also run without
+#               M lines (witness_only: the misses counted) and with every M
+#               node's last byte changed (forged: no forged node may be
+#               served, so the count is witness_only's)
 #   proof_*: devnet_dev's eth_getProof requests at the head (every account
 #               and slot the blocks touched, absent ones, key forms, block
 #               tags and errors) and at older blocks (every account each
@@ -80,7 +90,7 @@ trap 'rm -rf "$OUT"' EXIT
 sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_pre" > /dev/null
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_full" > /dev/null
 : > "$OUT/actual"
-for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit; do
+for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit presto_wit2; do
   bin=$OUT/follow_pre
   case $fx in devnet_*) bin=$OUT/follow_full;; esac
   gzip -dc "$D/$fx/requests.jsonl.gz" > "$OUT/q"
@@ -96,7 +106,10 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit; do
       gzip -dc "$D/$fx/${x}_rust.jsonl.gz" >> "$OUT/ref"
     fi
   done
-  { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; sed 's/^/J /' "$OUT/q"; } | "$bin" > "$OUT/log"
+  # upstream's proof nodes (M lines) for the paths the witness left
+  touch "$OUT/m"; : > "$OUT/m"
+  if [ -f "$D/$fx/proofs.txt.gz" ]; then gzip -dc "$D/$fx/proofs.txt.gz" > "$OUT/m"; fi
+  { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; cat "$OUT/m"; sed 's/^/J /' "$OUT/q"; } | "$bin" > "$OUT/log"
   grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl"
   grep '^summary' "$OUT/log" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max|[a-z_]*_us|[a-z_]*_ms)=[0-9]+//g' | sed "s|^|$fx: |" >> "$OUT/actual"
   MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/tl" 2> "$OUT/mis" | sed "s|^|$fx: |" >> "$OUT/actual" || true
@@ -118,10 +131,25 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit; do
     echo "$fx: eth_blockNumber $r/1" >> "$OUT/actual"
   fi
 done
+# The witness fixtures without upstream's nodes (witness_only, with the
+# proof_miss lines printed) and with forged ones (every M node's last byte
+# changed: its hash no longer matches, so it must never be served)
+for fx in presto_wit presto_wit2; do
+  gzip -dc $D/$fx/requests.jsonl.gz > "$OUT/wq"
+  gzip -dc $D/$fx/rust.jsonl.gz > "$OUT/wr"
+  for v in witness_only forged; do
+    : > "$OUT/m"
+    if [ $v = forged ]; then gzip -dc $D/$fx/proofs.txt.gz | sed -E 's/0$/X/; s/[1-9a-f]$/0/; s/X$/1/' > "$OUT/m"; fi
+    { echo "H 0"; echo "Q 1000000 0"; gzip -dc $D/$fx/stream.txt.gz; cat "$OUT/m"; sed 's/^/J /' "$OUT/wq"; } | "$OUT/follow_pre" > "$OUT/wl"
+    grep '^rpc ' "$OUT/wl" | cut -c5- > "$OUT/wt"
+    miss=$(grep -c '^proof_miss ' "$OUT/wl" || true)
+    MAX=0 sh scripts/node-rpc/compare.sh "$OUT/wq" "$OUT/wr" "$OUT/wt" 2> /dev/null | grep eth_getProof | sed "s|^|${fx}_$v: |; s|$| proof_miss=$miss|" >> "$OUT/actual" || true
+  done
+done
 # presto_wit_call: presto_wit's proofs, each after an eth_call
 gzip -dc $D/presto_wit/requests.jsonl.gz > "$OUT/wq"
 gzip -dc $D/presto_wit/rust.jsonl.gz > "$OUT/wr"
-{ echo "H 0"; echo "Q 1000000 0"; gzip -dc $D/presto_wit/stream.txt.gz
+{ echo "H 0"; echo "Q 1000000 0"; gzip -dc $D/presto_wit/stream.txt.gz; gzip -dc $D/presto_wit/proofs.txt.gz
   sed 's/^/J {"jsonrpc":"2.0","id":0,"method":"eth_call","params":[{"to":"0x20c0000000000000000000000000000000000000","data":"0x18160ddd"},"latest"]}\nJ /' "$OUT/wq"; } |
   "$OUT/follow_pre" | grep '^rpc ' | cut -c5- | grep -v '^{"jsonrpc":"2.0","id":0,' > "$OUT/wt" || true
 MAX=3 sh scripts/node-rpc/compare.sh "$OUT/wq" "$OUT/wr" "$OUT/wt" 2>> "$OUT/mis" | sed 's|^|presto_wit_call: |' >> "$OUT/actual" || true

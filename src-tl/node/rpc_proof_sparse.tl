@@ -8,20 +8,50 @@
 // (A / S lines) proves exactly, and so does an absent key whose path leaves
 // the trie inside revealed nodes; a path that reaches a node the witness
 // did not carry is unavailable (the request answers "state unavailable"),
-// as is everything after an eth_call or a block whose root could not be
-// computed (no W lines: the prestate-only follower).
+// as is a block whose root could not be computed (no W lines: the
+// prestate-only follower) or does not match its header's.
+//
+// Such a request prints "proof_miss <eth_getProof request>" (the address
+// and every key as words, at the block's number) on stdout: the witness
+// fetcher (scripts/node-witness/fetch-proofs.sh, fetch-live.sh with
+// PROOFS=<file>) asks upstream for it and sends the nodes back as M lines
+// (rpc_state_sparse.tl witness_more), after which the same request
+// answers from them. The nodes are reached only through the hashes of the
+// verified post-state trie, so they are checked against the block's state
+// root as they are read.
 
 var pf_nib: u64;      // 64 nibbles of the hashed key
 var pf_h: u64;        // 64 scratch
 var pf_wv: u64;      // value bytes of the last pf_get
 var pf_wvl: u64;
+var pf_vgen: u64;     // ws_post_gen + 1 of the trie whose root was checked
+var pf_vok: u64;      // 1: that root is the head header's state root
+var pf_miss: u64;     // 1: the request reached a node the witness lacks
+var pf_misses: u64;   // proof_miss lines printed
 
 fn pf_ready() -> u64 {
     if pf_nib == 0 {
         pf_nib = arena_alloc(64);
         pf_h = arena_alloc(64);
     }
+    pf_miss = 0;
     if ws_post_ok == 0 || ws_post_gen != ws_gen {
+        return 1;
+    }
+    // the kept trie must be the head block's state: its root equal to the
+    // header's (checked once per trie)
+    if pf_vgen != ws_post_gen + 1 {
+        pf_vgen = ws_post_gen + 1;
+        pf_vok = 0;
+        let s = rs_slot(rs_head);
+        if s != RS_NONE && rpc_open(s) == 1 {
+            let sr = fld(imp_inner(fld(rpc_root, 0)), 3);
+            if pl[sr] == 32 && mem_eq(po[sr], ws_post_root, 32) == 1 {
+                pf_vok = 1;
+            }
+        }
+    }
+    if pf_vok == 0 {
         return 1;
     }
     return 0;
@@ -33,7 +63,46 @@ fn pf_goto(b: u64, root32: u64) -> u64 {
     return 1;
 }
 
+// After every eth_getProof (rpc_proof.tl m_get_proof): a request that
+// reached a missing node at the head prints its proof_miss line.
 fn pf_home() -> u64 {
+    if pf_miss == 0 {
+        return 0;
+    }
+    pf_miss = 0;
+    pf_misses = pf_misses + 1;
+    let p = pf_cat(0, rm_pf_miss);
+    pf_emit(p);
+    put_hex(bufaddr(pf_addr), 20);
+    put('"'); put(','); put('[');
+    let i = 0;
+    while i < pf_nk fuel PF_MAXK {
+        if i > 0 {
+            put(',');
+        }
+        put('"'); put('0'); put('x');
+        put_hex(pf_keys + 32 * i, 32);
+        put('"');
+        i = i + 1;
+    }
+    put(']'); put(',');
+    p = pf_cat_qty(0, pf_at);
+    put('"');
+    pf_emit(p);
+    put('"'); put(']'); put('}'); put('
+');
+    flush();
+    return 0;
+}
+
+var rm_pf_miss: [u8; 80] = "proof_miss {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getProof\",\"params\":[\"0x";
+
+fn pf_emit(n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 256 {
+        put(load8(pf_msg + i));
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -64,6 +133,7 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
             return 0;
         }
         if k == WK_HASH {
+            pf_miss = 1;
             return 2;
         }
         if emit == 1 {
