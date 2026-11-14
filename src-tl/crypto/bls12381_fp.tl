@@ -16,7 +16,7 @@
 const NL = 6;
 const BFP_LW = 64;
 const ALL1 = 18446744073709551615;
-const NSLOT = 13312;
+const NSLOT = 16384;
 
 const S_ONE = 52;
 const S_ZERO = 53;
@@ -44,7 +44,9 @@ const S_HALFM = 121;
 const BFP_TAB = 6608;
 const BFP_PT = 6624;
 // Slots 12800..12807: bls12381_fpmul.tl's temps; 12808..12823:
-// bls12381_h2c.tl's (H_XDP); 12824..13311 are free for drivers.
+// bls12381_h2c.tl's (H_XDP); 12824..13311 are free for drivers;
+// 15104..15359: bls12381_h2c.tl's and bls12381_h2c_g2.tl's cofactor
+// clearing chains, constants and temps (H_JT ..).
 
 // The wide pool of the lazy-reduction paths (ct_fp2_mulw, ct_fpw2_*,
 // ct_fp_redcw in bls12381_fpmul.tl): BFW_NSLOT slots of BFW_LIMBS limbs,
@@ -58,7 +60,7 @@ const BFW_NSLOT = 100;
 // order, 8-aligned), so fe starts at bufaddr(bfp_fe_at) + 8 and bfw at
 // bufaddr(bfp_bfw_at) + 8; bls12381_jit.tl checks that before relying on it.
 var bfp_fe_at: [u8; 8];
-var fe: [u64; 79872];
+var fe: [u64; 98304];
 var bfp_bfw_at: [u8; 8];
 var bfw: [u64; 1300];
 

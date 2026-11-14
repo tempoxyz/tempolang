@@ -2045,12 +2045,12 @@ fn bj_init() -> u64 {
     // declaration order; check both ends of fe through it, else stay off.
     bj_fe = bufaddr(bfp_fe_at) + 8;
     let k0 = fe[0];
-    let k1 = fe[79871];
+    let k1 = fe[98303];
     fe[0] = 0x5a5a1234;
-    fe[79871] = 0xa5a54321;
-    let ok = load64(bj_fe) == 0x5a5a1234 && load64(bj_fe + 79871 * 8) == 0xa5a54321;
+    fe[98303] = 0xa5a54321;
+    let ok = load64(bj_fe) == 0x5a5a1234 && load64(bj_fe + 98303 * 8) == 0xa5a54321;
     fe[0] = k0;
-    fe[79871] = k1;
+    fe[98303] = k1;
     if ok == 0 {
         return 0;
     }
@@ -2134,6 +2134,7 @@ fn bj_init() -> u64 {
     bj_f_mldbl = bj_entry(2, bj_r_mldbl);
     bj_f_mladd = bj_entry(3, bj_r_mladd);
     bj_gen_g2sg();
+    bj_init_h2c();
     if bj_pos > BJ_PAGE {
         exit(91);
     }
@@ -2621,4 +2622,191 @@ fn g2_mul_absx_jac(d: u64, a: u64, t: u64) -> u64 {
         return fe[(d + 6) * NL] == 0;
     }
     return g2_mul_absx_jac_tl(d, a, t);
+}
+ 
+// ---- hash to curve: the cofactor clearing chains (bls12381_h2c.tl's
+// h2c_mul_jac_tl, h2c_jdbl_tl, h2c_jadd_tl) ----
+
+var bj_r_hjdbl1: u64;
+var bj_r_hjdbl2: u64;
+var bj_r_hjadd1: u64;
+var bj_r_hjadd2: u64;
+var bj_r_hmul1: u64;
+var bj_r_hmul2: u64;
+var bj_f_hmul1: u64;
+var bj_f_hmul2: u64;
+
+// Doubling dbl-2009-l in place on the Jacobian state at rdi over Fp (lvl
+// 1) or Fp2 (lvl 2) on reduced values, as h2c_jdbl_tl (bj_gen_rjdbl's
+// routine works on lazy values, which h2c_jadd's exceptional-case count
+// can't take).
+fn bj_gen_rhjdbl(lvl: u64) -> u64 {
+    let e = BJ_E1 * lvl;
+    let fr = 64 + 6 * e;
+    let f = bj_rbegin(fr);
+    let x = 0;
+    let y = e;
+    let z = 2 * e;
+    let t0 = bj_tt(e, 0);
+    let t1 = bj_tt(e, 1);
+    let t2 = bj_tt(e, 2);
+    let t3 = bj_tt(e, 3);
+    let t4 = bj_tt(e, 4);
+    let t5 = bj_tt(e, 5);
+    bj_fop(lvl, 0, t5, y, z);
+    bj_fop(lvl, 1, z, t5, t5);
+    bj_fop(lvl, 3, t0, x, 0);
+    bj_fop(lvl, 3, t1, y, 0);
+    bj_fop(lvl, 3, t2, t1, 0);
+    bj_fop(lvl, 1, t3, x, t1);
+    bj_fop(lvl, 3, t3, t3, 0);
+    bj_fop(lvl, 2, t3, t3, t0);
+    bj_fop(lvl, 2, t3, t3, t2);
+    bj_fop(lvl, 1, t3, t3, t3);
+    bj_fop(lvl, 1, t4, t0, t0);
+    bj_fop(lvl, 1, t4, t4, t0);
+    bj_fop(lvl, 3, t5, t4, 0);
+    bj_fop(lvl, 2, x, t5, t3);
+    bj_fop(lvl, 2, x, x, t3);
+    bj_fop(lvl, 2, t3, t3, x);
+    bj_fop(lvl, 0, y, t4, t3);
+    bj_fop(lvl, 1, t2, t2, t2);
+    bj_fop(lvl, 1, t2, t2, t2);
+    bj_fop(lvl, 1, t2, t2, t2);
+    bj_fop(lvl, 2, y, y, t2);
+    bj_rend(fr);
+    return f;
+}
+
+// Addition add-2007-bl of the Jacobian point at rsi to the state at rdi
+// (X, Y, Z, then the counter word at 3 elements) with Z2^2, Z2^3 at rbx, as
+// h2c_jadd_tl: the counter counts the additions whose Z3 came out 0.
+fn bj_gen_rhjadd(lvl: u64) -> u64 {
+    let e = BJ_E1 * lvl;
+    let fr = 64 + 8 * e;
+    let f = bj_rbegin(fr);
+    let x1 = 0;
+    let y1 = e;
+    let z1 = 2 * e;
+    let x2 = BJ_PK;
+    let y2 = BJ_PK + e;
+    let z2 = BJ_PK + 2 * e;
+    let zz2 = 2 * BJ_PK;
+    let zzz2 = 2 * BJ_PK + e;
+    let t0 = bj_tt(e, 0);
+    let t1 = bj_tt(e, 1);
+    let t2 = bj_tt(e, 2);
+    let t3 = bj_tt(e, 3);
+    let t4 = bj_tt(e, 4);
+    let t5 = bj_tt(e, 5);
+    let t6 = bj_tt(e, 6);
+    let t7 = bj_tt(e, 7);
+    bj_fop(lvl, 0, t0, x1, zz2);
+    bj_fop(lvl, 3, t1, z1, 0);
+    bj_fop(lvl, 0, t2, x2, t1);
+    bj_fop(lvl, 0, t3, y1, zzz2);
+    bj_fop(lvl, 0, t4, y2, z1);
+    bj_fop(lvl, 0, t4, t4, t1);
+    bj_fop(lvl, 2, t2, t2, t0);
+    bj_fop(lvl, 2, t4, t4, t3);
+    bj_fop(lvl, 1, t4, t4, t4);
+    bj_fop(lvl, 1, t5, t2, t2);
+    bj_fop(lvl, 3, t5, t5, 0);
+    bj_fop(lvl, 0, t6, t2, t5);
+    bj_fop(lvl, 0, t0, t0, t5);
+    bj_fop(lvl, 0, t7, z1, z2);
+    bj_fop(lvl, 0, t7, t7, t2);
+    bj_fop(lvl, 1, z1, t7, t7);
+    bj_fop(lvl, 3, t1, t4, 0);
+    bj_fop(lvl, 2, t1, t1, t6);
+    bj_fop(lvl, 2, t1, t1, t0);
+    bj_fop(lvl, 2, x1, t1, t0);
+    bj_fop(lvl, 2, t0, t0, x1);
+    bj_fop(lvl, 0, t0, t4, t0);
+    bj_fop(lvl, 0, t3, t3, t6);
+    bj_fop(lvl, 1, t3, t3, t3);
+    bj_fop(lvl, 2, y1, t0, t3);
+    // counter += (Z3 == 0): rax = Z3's limbs or'ed, then 0 - (rax != 0)
+    bj_ld(BJ_RDX, BJ_RSP, BJ_SD);
+    bj_ld(BJ_RAX, BJ_RDX, z1);
+    let i = 1;
+    while i < 6 * lvl fuel 11 {
+        bj_alum(BJ_OR, BJ_RAX, BJ_RDX, z1 + 8 * i);
+        i = i + 1;
+    }
+    bj_neg(BJ_RAX);
+    bj_alu(BJ_SBB, BJ_RAX, BJ_RAX);
+    bj_ld(BJ_RCX, BJ_RDX, 3 * e);
+    bj_immop(0, BJ_RCX, 1);
+    bj_alu(BJ_ADD, BJ_RCX, BJ_RAX);
+    bj_st(BJ_RDX, 3 * e, BJ_RCX);
+    bj_rend(fr);
+    return f;
+}
+
+// d (rdi) = k b (b at rsi, Jacobian) by one double-and-add chain from the
+// top bit of the 64-bit k, the counter at 3 elements past d, as
+// h2c_mul_jac_tl.
+fn bj_gen_rhmul(lvl: u64, k: u64) -> u64 {
+    let e = BJ_E1 * lvl;
+    let fr = 64 + 2 * e;
+    let f = bj_rbegin(fr);
+    bj_copy(0, BJ_PK, 18 * lvl);
+    bj_ld(BJ_RDX, BJ_RSP, BJ_SD);
+    bj_alu(BJ_XOR, BJ_RAX, BJ_RAX);
+    bj_st(BJ_RDX, 3 * e, BJ_RAX);
+    let zz = bj_tt(e, 0);
+    bj_fop(lvl, 3, zz, BJ_PK + 2 * e, 0);
+    bj_fop(lvl, 0, bj_tt(e, 1), zz, BJ_PK + 2 * e);
+    let dbl = bj_r_hjdbl1;
+    let add = bj_r_hjadd1;
+    if lvl == 2 {
+        dbl = bj_r_hjdbl2;
+        add = bj_r_hjadd2;
+    }
+    let i = 63;
+    while ((k >> i) & 1) == 0 fuel 64 {
+        i = i - 1;
+    }
+    while i > 0 fuel 64 {
+        i = i - 1;
+        bj_c3(dbl, 0, 0, 0);
+        if ((k >> i) & 1) == 1 {
+            bj_c3(add, 0, BJ_PK, zz);
+        }
+    }
+    bj_rend(fr);
+    return f;
+}
+
+// The chains of h2c_mul_jac: h_eff (G1, RFC 9380) and |x| (G2).
+fn bj_init_h2c() -> u64 {
+    bj_r_hjdbl1 = bj_gen_rhjdbl(1);
+    bj_r_hjdbl2 = bj_gen_rhjdbl(2);
+    bj_r_hjadd1 = bj_gen_rhjadd(1);
+    bj_r_hjadd2 = bj_gen_rhjadd(2);
+    bj_r_hmul1 = bj_gen_rhmul(1, H_EFF_G1);
+    bj_r_hmul2 = bj_gen_rhmul(2, BLS_ABSX);
+    bj_f_hmul1 = bj_entry(1, bj_r_hmul1);
+    bj_f_hmul2 = bj_entry(1, bj_r_hmul2);
+    return 0;
+}
+
+// d = h_eff b on G1 (lvl 1; h_eff = 0xd201000000010001) or |x| b on G2
+// (lvl 2), Jacobian, for the Jacobian point b (d must not alias b), the
+// count of exceptional additions in limb 0 of slot d + 3 lvl; returns 1
+// when there were none (bls12381_h2c.tl's h2c_mul_jac_tl). Public inputs.
+fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
+    if bj_on == 1 {
+        if lvl == 1 {
+            call2(bj_f_hmul1, d, b);
+        } else {
+            call2(bj_f_hmul2, d, b);
+        }
+        return fe[(d + 3 * lvl) * NL] == 0;
+    }
+    if lvl == 1 {
+        return h2c_mul_jac_tl(1, d, b, H_EFF_G1);
+    }
+    return h2c_mul_jac_tl(2, d, b, BLS_ABSX);
 }
