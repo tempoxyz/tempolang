@@ -1,0 +1,105 @@
+#!/bin/sh
+# Transactions sent to a tl validator over JSON-RPC reach its block builder
+# (src-tl/node/val_rpc.tl), offline: drivers/node_valrpc.tl links the voter
+# hooks and the builder (node/voter.tl, node/propose.tl, node/mempool.tl) with
+# the follower's JSON-RPC as scripts/node-devnet/build-validator.sh does, and
+# replays tests/node/rpc_pool's dev chains (tempo v1.18.3), whose raw
+# transactions, pool queries and filter polls are "J" lines between blocks.
+# The mempool holds only what eth_sendRawTransaction admitted and the pool
+# found pending (queued nonce gaps never reach it). Filter ids are mapped to
+# the tl node's as tests/node/rpc_filter/run.sh maps them.
+#  1. rpc_pool, mode s: before each of the chain's blocks the tl validator
+#     proposes on the same parent with its timestamp and beneficiary: every
+#     proposal must carry the Rust block's transactions in its order (what
+#     the Rust node's pool picked) and give its transactions root, receipts
+#     root, logs bloom, gas used and state root (9 of 9, 13 txs); the Rust
+#     block is then committed, and all 70 answers must be Rust's byte for
+#     byte.
+#  2. mode o: the tl proposals are committed instead (a chain the tl builder
+#     made from its RPC pool): the same transactions and receipts at every
+#     height, the same 70 answers, and the full-state follower
+#     (drivers/node_follow.tl) imports the 9 blocks with every check ok.
+#  3. idle (a chain that mined nothing): its 33 answers are Rust's, then the
+#     tl validator builds block 1 from its pool: exactly the transactions
+#     Rust's pool reported pending (txpool_status 8, txpool_content's
+#     hashes), replacements in place of what they replaced, the queued one
+#     left queued (pending 0, queued 1 after it), and the follower imports
+#     it ok.
+#  4. canary: without the eth_sendRawTransaction lines the proposals carry
+#     nothing (so the transactions of 1 came through the RPC).
+# usage: tests/node/val_rpc/run.sh <tlc>   (from the repository root)
+set -eu
+TLC=$1
+OUT=$(mktemp -d)
+trap 'rm -rf "$OUT"' EXIT
+sh scripts/node-witness/build-valrpc.sh "$TLC" "$OUT/vr"
+STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/nf" > /dev/null
+fail=0
+check() { if [ "$2" = ok ]; then echo "$1: ok"; else echo "$1: FAIL $3"; fail=1; fi; }
+# map NAME: rewrites OUT/NAME.in and OUT/NAME.rust to the tl node's filter ids (first pass)
+map() {
+  "$OUT/vr" < "$OUT/$1.in" | grep '^rpc ' | cut -c5- > "$OUT/$1.tl1"
+  sed -n 's/^J //p' "$OUT/$1.in" | jq -r 'if type == "array" then "batch" else .method end' > "$OUT/$1.m"
+  head -n "$(wc -l < "$OUT/$1.rust")" "$OUT/$1.tl1" > "$OUT/$1.tl1h"
+  paste -d '\t' "$OUT/$1.m" "$OUT/$1.rust" "$OUT/$1.tl1h" | awk -F '\t' '$1 ~ /^eth_new.*Filter$/' | while IFS="$(printf '\t')" read -r m r t; do
+    a=$(printf '%s' "$r" | jq -r '.result // empty'); b=$(printf '%s' "$t" | jq -r '.result // empty')
+    [ -n "$a" ] && [ -n "$b" ] && printf 's/"%s"/"%s"/g\n' "$a" "$b"
+  done > "$OUT/$1.sed"
+  sed -i -f "$OUT/$1.sed" "$OUT/$1.in" "$OUT/$1.rust"
+}
+# answers NAME LOG: the first answers of LOG against OUT/NAME.rust: "<matching>/<total>"
+answers() {
+  grep '^rpc ' "$2" | cut -c5- | head -n "$(wc -l < "$OUT/$1.rust")" > "$2.tl"
+  paste -d '\t' "$OUT/$1.rust" "$2.tl" | awk -F '\t' '{ t++; if ($1 == $2) k++; else if (bad++ < 3) print "mismatch " NR ": rust " substr($1, 1, 200) " tl " substr($2, 1, 200) > "/dev/stderr" } END { printf "%d/%d\n", k, t }'
+}
+# follower LOG: the genesis lines of OUT/pool.in plus LOG's "O" blocks, imported: its summary
+follower() {
+  { awk '/^B 1 /{exit} {print}' "$OUT/$2" | grep -v '^[JP] '; sed -n 's/^O //p' "$1"; } | "$OUT/nf" 2>&1 | grep '^summary '
+}
+D=tests/node/rpc_pool
+gzip -dc $D/input.txt.gz > "$OUT/pool.in"
+gzip -dc $D/expected.jsonl.gz > "$OUT/pool.rust"
+map pool
+# 1
+"$OUT/vr" < "$OUT/pool.in" > "$OUT/s.log"
+S=$(grep '^valrpc ' "$OUT/s.log"); echo "$S"
+a=$(answers pool "$OUT/s.log"); echo "answers: $a"
+case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 same_state=9 txs_input=13 txs_built=13 committed=9 commit_fail=0 rpc_sink=13 "*) r=ok;; *) r=bad;; esac
+[ "$a" = 70/70 ] || r=bad
+check "rpc_pool proposals match the Rust blocks" $r "($a)"
+# 2
+"$OUT/vr" o < "$OUT/pool.in" > "$OUT/o.log"
+S=$(grep '^valrpc ' "$OUT/o.log"); echo "$S"
+a=$(answers pool "$OUT/o.log"); echo "answers: $a"
+F=$(follower "$OUT/o.log" pool.in); echo "$F" | cut -c1-200
+case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 "*" txs_built=13 committed=9 commit_fail=0 "*" own_blocks=9 "*) r=ok;; *) r=bad;; esac
+[ "$a" = 70/70 ] || r=bad
+case "$F" in *" blocks=10 "*" state_ok=9 all_ok=10 "*) ;; *) r=bad;; esac
+check "tl-built chain from the RPC pool, imported by the follower" $r "($a)"
+# 3
+gzip -dc $D/idle/input.txt.gz > "$OUT/idle.in"
+gzip -dc $D/idle/expected.jsonl.gz > "$OUT/idle.rust"
+map idle
+{ echo "P 0"; echo '{"jsonrpc":"2.0","id":901,"method":"txpool_status","params":[]}' | sed 's/^/J /'; } >> "$OUT/idle.in"
+"$OUT/vr" < "$OUT/idle.in" > "$OUT/i.log"
+S=$(grep '^valrpc ' "$OUT/i.log"); echo "$S"
+a=$(answers idle "$OUT/i.log"); echo "answers: $a"
+# Rust's pending: the last txpool_status count and txpool_content's hashes
+want=$(jq -r 'select(.id == 31) | .result.pending[][].hash' "$OUT/idle.rust" | sort)
+wn=$(jq -r 'select(.id == 30) | .result.pending' "$OUT/idle.rust")
+got=$(sed -n 's/^ptx //p' "$OUT/i.log" | sort)
+miss=$(printf '%s\n' "$want" | while read -r h; do printf '%s\n' "$got" | grep -qx "$h" || echo "$h"; done)
+gn=$(printf '%s\n' "$got" | grep -c . || true)
+after=$(grep '^rpc ' "$OUT/i.log" | tail -n 1 | cut -c5- | jq -c .result)
+F=$(follower "$OUT/i.log" idle.in); echo "$F" | cut -c1-200
+echo "built $gn of Rust's pending $(printf '%d' "$wn") (txpool_content shows $(printf '%s\n' "$want" | grep -c .)), missing: [$miss], pool after: $after"
+r=ok
+[ "$a" = 33/33 ] && [ -z "$miss" ] && [ "$gn" = "$(printf '%d' "$wn")" ] && [ "$after" = '{"pending":"0x0","queued":"0x1"}' ] || r=bad
+case "$F" in *" blocks=2 "*" state_ok=1 all_ok=2 "*) ;; *) r=bad;; esac
+check "idle pool built into a block as Rust's pool holds it" $r
+# 4
+grep -v '"eth_sendRawTransaction"' "$OUT/pool.in" > "$OUT/c.in"
+S=$("$OUT/vr" < "$OUT/c.in" | grep '^valrpc '); echo "$S"
+case "$S" in *" proposed=9 propose_ok=9 same_txs=0 "*" txs_built=0 "*" rpc_sink=0 "*) r=ok;; *) r=bad;; esac
+check "canary: no RPC transactions, empty proposals" $r
+if [ $fail = 0 ]; then echo "val_rpc: ok"; else echo "val_rpc: FAIL"; exit 1; fi

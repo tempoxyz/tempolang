@@ -1,7 +1,8 @@
 // HTTP for the follower's JSON-RPC (node/rpc.tl): "H <port>" on the
 // follower's input listens on 127.0.0.1:<port> (0: no listener, the store
 // and "J" lines only). Between input lines the follower polls its stdin, the
-// listener and the WebSocket connections (rh_wait); each HTTP connection is
+// listener and the WebSocket connections (rh_wait; a validator polls them
+// between its steps, rh_serve_ready); each HTTP connection is
 // one POST of a JSON-RPC body (an object or a batch) answered with
 // Connection: close, or a WebSocket upgrade that node/rpc_ws.tl keeps. Requests are
 // served one at a time and never while a block imports. Raw syscalls
@@ -80,6 +81,54 @@ fn rh_line_ready() -> u64 {
     return 0;
 }
 
+// One poll of the listener and the WebSocket connections (and stdin when
+// sin is 1), waiting at most ms (4294967295: no limit); serves what is
+// ready. Bit 0: stdin is readable; bit 1: a connection was served.
+fn rh_step(sin: u64, ms: u64) -> u64 {
+    // pollfd { int fd; short events; short revents; }: POLLIN 1
+    let fd0 = 0;
+    if sin == 0 {
+        fd0 = 4294967295;    // -1: the slot is ignored
+    }
+    store64(bufaddr(rh_pfd), fd0 | (1 << 32));
+    store64(bufaddr(rh_pfd) + 8, (rh_lfd - 1) | (1 << 32));
+    let np = 2;
+    let w = 0;
+    while w < RW_N fuel RW_N {
+        if rw_fd[w] != 0 {
+            store64(bufaddr(rh_pfd) + 8 * np, (rw_fd[w] - 1) | (1 << 32));
+            rh_pmap[np] = w;
+            np = np + 1;
+        }
+        w = w + 1;
+    }
+    let r = syscall6(7, bufaddr(rh_pfd), np, ms, 0, 0, 0);
+    if rh_bad(r) || r == 0 {
+        return 0;
+    }
+    let pi = 2;
+    while pi < np fuel RW_N {
+        if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
+            rws_readable(rh_pmap[pi]);
+        }
+        pi = pi + 1;
+    }
+    let ev1 = (load64(bufaddr(rh_pfd) + 8) >> 48) & 65535;
+    if ev1 != 0 {
+        let c = syscall6(43, rh_lfd - 1, 0, 0, 0, 0, 0);
+        if rh_bad(c) == 0 {
+            // 2: the connection became a WebSocket (node/rpc_ws.tl keeps it)
+            if rh_serve(c) != 2 {
+                syscall6(3, c, 0, 0, 0, 0, 0);
+            }
+        }
+    }
+    if sin == 1 && ((load64(bufaddr(rh_pfd)) >> 48) & 65535) != 0 {
+        return 1;
+    }
+    return 2;
+}
+
 // Serves connections until stdin has input.
 fn rh_wait() -> u64 {
     if rh_lfd == 0 {
@@ -89,46 +138,24 @@ fn rh_wait() -> u64 {
         return 0;
     }
     while 1 fuel 1000000000000 {
-        // pollfd { int fd; short events; short revents; }: POLLIN 1
-        store64(bufaddr(rh_pfd), 0 | (1 << 32));
-        store64(bufaddr(rh_pfd) + 8, (rh_lfd - 1) | (1 << 32));
-        let np = 2;
-        let w = 0;
-        while w < RW_N fuel RW_N {
-            if rw_fd[w] != 0 {
-                store64(bufaddr(rh_pfd) + 8 * np, (rw_fd[w] - 1) | (1 << 32));
-                rh_pmap[np] = w;
-                np = np + 1;
-            }
-            w = w + 1;
-        }
-        let r = syscall6(7, bufaddr(rh_pfd), np, 4294967295, 0, 0, 0);
-        if rh_bad(r) {
-            continue;
-        }
-        let pi = 2;
-        while pi < np fuel RW_N {
-            if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
-                rws_readable(rh_pmap[pi]);
-            }
-            pi = pi + 1;
-        }
-        let ev1 = (load64(bufaddr(rh_pfd) + 8) >> 48) & 65535;
-        if ev1 != 0 {
-            let c = syscall6(43, rh_lfd - 1, 0, 0, 0, 0, 0);
-            if rh_bad(c) == 0 {
-                // 2: the connection became a WebSocket (node/rpc_ws.tl keeps it)
-                if rh_serve(c) != 2 {
-                    syscall6(3, c, 0, 0, 0, 0, 0);
-                }
-            }
-        }
-        let ev0 = (load64(bufaddr(rh_pfd)) >> 48) & 65535;
-        if ev0 != 0 {
+        if rh_step(1, 4294967295) == 1 {
             return 0;
         }
     }
     return 0;
+}
+
+// Serves what is ready without waiting (a validator between its consensus
+// steps, node/val_rpc.tl): at most n connections or frames.
+fn rh_serve_ready(n: u64) -> u64 {
+    if rh_lfd == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < n && rh_step(0, 0) == 2 fuel 1024 {
+        k = k + 1;
+    }
+    return k;
 }
 
 // Case-insensitive match of the literal s (lower case) at p.

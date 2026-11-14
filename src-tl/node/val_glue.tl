@@ -4,7 +4,9 @@
 // node/voter.tl and node/propose.tl, whose hooks are renamed vt_node_*).
 //
 // Start (node_start, before the voter): reads the node input on stdin,
-// in node/genesis.sh's format: C <chain id>, B 0 <hash> 0, the genesis
+// in node/genesis.sh's format (plus "H <port>": serve the follower's
+// JSON-RPC on 127.0.0.1:port, node/val_rpc.tl, whose eth_sendRawTransaction
+// feeds the mempool; prints "node: rpc <port> ok|fail"): C <chain id>, B 0 <hash> 0, the genesis
 // alloc as A/S lines (the full state), R <block 0>, which anchors the node
 // (vt_anchor) and becomes the voter's genesis digest; then, to catch up a
 // running chain, fetch.sh lines (B/R, no prestate) of finalized blocks
@@ -57,6 +59,8 @@
 //                   reached it, " pend" when
 //                   blocks are missing (fetched, retried), " fail=<code>"
 //                   when a block did not import.
+//   node_idle       between the validator's network polls: serves the
+//                   JSON-RPC requests that are ready (node/val_rpc.tl).
 //   node_stop       the committed state (the finalized tip's, every
 //                   candidate's overlay dropped) as a node/snap.tl snapshot
 //                   at path, with the network identities node/fin.tl
@@ -105,6 +109,7 @@ var vg_m_slots: [u8; 32] = " slots full/evicted ";
 var vg_m_mpo: [u8; 16] = " mempool ";
 var vg_m_mpr: [u8; 24] = " mempool read ";
 var vg_m_mpb: [u8; 24] = " dup/bad ";
+var vg_m_rpc: [u8; 8] = " rpc ";
 var vg_m_ok: [u8; 8] = " ok";
 var vg_m_fail: [u8; 8] = " fail";
 var vg_m_mp: [u8; 48] = " mempool live/in/seen/strike/bad/old ";
@@ -299,6 +304,17 @@ fn vg_mempool_open() -> u64 {
     return 0;
 }
 
+// The anchor (genesis) as the RPC's first block, once the genesis state is
+// loaded (prestate_reset): the RPC reads state from its first block on.
+var vg_rpc_anch: u64;
+fn vg_rpc_anchor() -> u64 {
+    if vg_rpc_anch == 1 || vg_anchored == 0 {
+        return 0;
+    }
+    vg_rpc_anch = 1;
+    return vr_anchor(vt_tip_raw, vt_tip_len);
+}
+
 fn node_start(gen: u64) -> u64 {
     tempo_schemas();
     raw = arena_alloc(RAW_CAP);
@@ -329,6 +345,18 @@ fn node_start(gen: u64) -> u64 {
             chain = get_dec();
         } else if tag == 'M' {
             vg_mempool_open();
+        } else if tag == 'H' {
+            let port = get_dec();
+            vg_puts(bufaddr(vg_m_node));
+            vg_puts(bufaddr(vg_m_rpc));
+            put_num(port);
+            if vr_listen(port) == 0 {
+                vg_puts(bufaddr(vg_m_ok));
+            } else {
+                vg_puts(bufaddr(vg_m_fail));
+            }
+            put(10);
+            flush();
         } else if tag == 'B' {
             if inited == 0 {
                 imp_init(chain);
@@ -341,6 +369,7 @@ fn node_start(gen: u64) -> u64 {
             get_dec();
             // ends the genesis load on the first block after it (st_load_done)
             prestate_reset();
+            vg_rpc_anchor();
         } else if tag == 'A' {
             get_hex(pa);
             get_hex(pb);
@@ -393,6 +422,7 @@ fn node_start(gen: u64) -> u64 {
         vd_die(60);
     }
     prestate_reset();
+    vg_rpc_anchor();
     if cfail == 0 {
         vg_store_replay();
     }
@@ -420,6 +450,10 @@ fn node_start(gen: u64) -> u64 {
 }
 
 // --- hooks ------------------------------------------------------------------------
+
+fn node_idle(now: u64) -> u64 {
+    return vr_poll();
+}
 
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_node_block(digest, bytes, len);
