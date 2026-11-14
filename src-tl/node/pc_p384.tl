@@ -15,9 +15,11 @@
 // Representation: a slot of the limb pool p384v is six 64-bit limbs,
 // little-endian, fully reduced. Field elements mod p and scalars mod n are
 // multiplied in Montgomery form (R = 2^384) by straight-line product-scanning
-// code with the reduction interleaved (p384_fmul, p384_fsqr, p384_nmul: the
-// compiler's wmul / mulhi / adc / sbb / carry). Public data only, so
-// everything is variable-time.
+// code with the reduction interleaved (p384_fmul_tl, p384_fsqr_tl,
+// p384_nmul_tl: the compiler's wmul / mulhi / adc / sbb / carry), or by the
+// mulx / adcx / adox kernels node/pc_p384_jit.tl generates when the CPU has
+// BMI2 and ADX (link it after this file). Public data only, so everything
+// is variable-time.
 //
 // u1 G + u2 Q: interleaved wNAF, width 7 for G over the odd multiples
 // 1G..63G (affine, computed once by p384_init with one inversion: mixed
@@ -81,9 +83,20 @@ const P384_GTAB = 128; // (2 j + 1) G affine at P384_GTAB + 2 j, j = 0..31 (128.
 const P384_JT = 192;   // p384_init: the same, Jacobian, at P384_JT + 3 j (192..287)
 const P384_CT = 288;   // p384_init: prefix products of their Z (288..319)
 
+// p384v_at: laid out right before p384v (zeroed vars follow declaration
+// order, 8-aligned), so p384v starts at bufaddr(p384v_at) + 8 (checked by
+// p384_jit_init).
+var p384v_at: [u8; 8];
 var p384v: [u64; 2400];   // slots 0..319 (320..399: free for drivers)
 var p384_ready: u64;
 var p384_nver: u64;
+// Entries of the generated field kernels (node/pc_p384_jit.tl), 0 while the
+// tl0 bodies run; p384_nojit = 1 before the first verify keeps them off.
+var p384j_mul: u64;
+var p384j_nmul: u64;
+var p384j_add: u64;
+var p384j_sub: u64;
+var p384_nojit: u64;
 // wNAF digits ((|d| << 1) | negative, 0 for none) of u1 at 0.., u2 at 400..
 var p384_naf: [u64; 800];
 var p384_k: [u64; 7];
@@ -119,7 +132,7 @@ const P384_N_N0 = 0x6ed46089e88fdc45;
 
 // d = a b / 2^384 mod p (Montgomery, product scanning with the reduction
 // interleaved; a, b < p; d may alias a or b).
-fn p384_fmul(d: u64, a: u64, b: u64) -> u64 {
+fn p384_fmul_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * 6;
     let a0 = p384v[ao + 0];
     let a1 = p384v[ao + 1];
@@ -581,7 +594,7 @@ fn p384_fmul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a^2 / 2^384 mod p (a < p).
-fn p384_fsqr(d: u64, a: u64) -> u64 {
+fn p384_fsqr_tl(d: u64, a: u64) -> u64 {
     let ao = a * 6;
     let a0 = p384v[ao + 0];
     let a1 = p384v[ao + 1];
@@ -1006,7 +1019,7 @@ fn p384_fsqr(d: u64, a: u64) -> u64 {
 }
 
 // d = a b / 2^384 mod n (a, b < n).
-fn p384_nmul(d: u64, a: u64, b: u64) -> u64 {
+fn p384_nmul_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * 6;
     let a0 = p384v[ao + 0];
     let a1 = p384v[ao + 1];
@@ -1467,6 +1480,32 @@ fn p384_nmul(d: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
+// The dispatching slot functions: the generated kernels of
+// node/pc_p384_jit.tl when p384_jit_init turned them on, else the tl0 bodies.
+fn p384_fmul(d: u64, a: u64, b: u64) -> u64 {
+    if p384j_mul != 0 {
+        call2(p384j_mul, d, a | (b << 16));
+        return 0;
+    }
+    return p384_fmul_tl(d, a, b);
+}
+
+fn p384_fsqr(d: u64, a: u64) -> u64 {
+    if p384j_mul != 0 {
+        call2(p384j_mul, d, a | (a << 16));
+        return 0;
+    }
+    return p384_fsqr_tl(d, a);
+}
+
+fn p384_nmul(d: u64, a: u64, b: u64) -> u64 {
+    if p384j_nmul != 0 {
+        call2(p384j_nmul, d, a | (b << 16));
+        return 0;
+    }
+    return p384_nmul_tl(d, a, b);
+}
+
 fn p384_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l5: u64) -> u64 {
     let o = d * 6;
     p384v[o] = l0;
@@ -1578,7 +1617,7 @@ fn p384_subi(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a + b mod p (a, b < p); d may alias a or b.
-fn p384_fadd(d: u64, a: u64, b: u64) -> u64 {
+fn p384_fadd_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * 6;
     let a0 = p384v[ao];
     let a1 = p384v[ao + 1];
@@ -1619,7 +1658,7 @@ fn p384_fadd(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a - b mod p (a, b < p); d may alias a or b.
-fn p384_fsub(d: u64, a: u64, b: u64) -> u64 {
+fn p384_fsub_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * 6;
     let a0 = p384v[ao];
     let a1 = p384v[ao + 1];
@@ -1649,6 +1688,22 @@ fn p384_fsub(d: u64, a: u64, b: u64) -> u64 {
     p384v[dd + 4] = adc(r4, P384_P4 & k, carry());
     p384v[dd + 5] = adc(r5, P384_P5 & k, carry());
     return 0;
+}
+
+fn p384_fadd(d: u64, a: u64, b: u64) -> u64 {
+    if p384j_add != 0 {
+        call2(p384j_add, d, a | (b << 16));
+        return 0;
+    }
+    return p384_fadd_tl(d, a, b);
+}
+
+fn p384_fsub(d: u64, a: u64, b: u64) -> u64 {
+    if p384j_sub != 0 {
+        call2(p384j_sub, d, a | (b << 16));
+        return 0;
+    }
+    return p384_fsub_tl(d, a, b);
 }
 
 // The 4-bit window k (bits 4k..4k+3) of slot a.
@@ -1870,6 +1925,7 @@ fn p384_init() -> u64 {
         return 0;
     }
     p384_consts();
+    p384_jit_init();
     p384_gtab();
     p384_ready = 1;
     return 0;
