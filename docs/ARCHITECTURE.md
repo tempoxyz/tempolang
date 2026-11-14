@@ -373,7 +373,10 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   on stdin (scripts/node-devnet/val-input.sh): the genesis alloc and block
   0, which anchors the node and is the voter's genesis digest, then the
   RPC's finalized blocks, executed and committed before voting (catch-up
-  over the RPC); blocks finalized after that are fetched over the resolver,
+  over the RPC), then the blocks its own block store (JOURNAL.blocks, to
+  which every committed block is appended) holds above them, so a restart
+  resumes from its last committed height even when the RPC's cache is
+  stale; blocks finalized after that are fetched over the resolver,
   each missing parent asked for until the chain reaches the tip. A node
   behind (a finalization pending 500 ms for blocks it lacks, or naming a
   block more than 2 heights up: val_glue's node_sync) also asks for

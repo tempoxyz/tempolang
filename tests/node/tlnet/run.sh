@@ -11,8 +11,10 @@
 #     among the five, at blocks 20 and 40) with the same digests, and each
 #     one proposed blocks and ended epochs 0 and 1.
 #  2. slot 6 stopped: finality stalls (4 of 7).
-#  3. slot 6 restarted from its journal and the genesis input: it catches up
-#     from its peers and finality resumes; all five agree on every digest.
+#  3. slot 6 restarted from its journal and the genesis input: it commits
+#     the blocks it had from its own block store (JOURNAL.blocks), catches
+#     up the rest from its peers and finality resumes; all five agree on
+#     every digest, and every F line is whole.
 # usage: tests/node/tlnet/run.sh <tlc>   (from the repository root)
 # env: BIN (a validator already built from this tree), KEEP (a directory
 #      to copy the validators' logs and journals into on failure)
@@ -57,6 +59,12 @@ sleep 8; a=$(high); sleep 20; b=$(high)
 start 6; SLOTS="2 3 4 5 6"
 if t=$(reach $((b + 10)) 180); then echo "slot 6 back, finality resumed: ok"; echo "  took ${t}s" >&2; else echo "slot 6 back, finality resumed: FAIL (lowest $(low), stalled at $b)"; fail=1; fi
 bad=$(disagree); [ "$bad" = 0 ] && echo "digests agree: ok" || { echo "digests agree: FAIL ($bad heights)"; fail=1; }
+# the restart resumed from its own block store, not from its peers
+sr=$(sed -n 's/^node: from the block store \([0-9]*\) blocks 1\.\..*/\1/p' "$OUT/o6" | tail -n 1)
+[ "${sr:-0}" -ge 45 ] && echo "slot 6 restart from its block store: ok" || { echo "slot 6 restart from its block store: FAIL (${sr:-none})"; fail=1; }
+# every F line whole: nothing printed while a block commits lands in it
+nf=$(cat "$OUT"/o? | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pending| fail=[0-9]+)$' || :)
+[ "$nf" = 0 ] && echo "F lines whole: ok" || { echo "F lines whole: FAIL ($nf)"; fail=1; }
 echo "tlnet: finalized $(low)..$(high), disagreements $bad" >&2
 [ $fail = 0 ] && echo "tlnet: ok" || { echo "tlnet: FAIL"; [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$OUT"/j? "$KEEP"/ 2> /dev/null || :; }; }
 exit $fail

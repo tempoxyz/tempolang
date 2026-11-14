@@ -66,6 +66,12 @@
 #     the node input cut at block 150, then the full-state follower
 #     (drivers/node_follow.tl) loads it (root ok) and imports 151..200 all
 #     ok; epoch 0's identity (from the genesis outcome) is in it.
+#  7. a restart from the validator's own block store (JOURNAL.blocks, which
+#     every committed block is appended to): after a run over blocks
+#     1..200, the genesis-only input must commit 1..200 from the store and
+#     the input cut at 120 must commit 121..200 from it, with no peer and
+#     no RPC; a canary cuts the store's last record short (torn at open):
+#     the restart stops at 199.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -127,4 +133,17 @@ STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-follow/build.sh tests/crypto
 grep '^snapshot_load' "$OUT/f" || :
 if grep -q '^snapshot_load 150 .* snapshot_root=ok' "$OUT/f" && grep -q '^summary blocks=50 first=151 last=200 .* all_ok=50 ' "$OUT/f" &&
    [ "$(od -An -tu8 -j136 -N8 "$OUT/j.snap" | tr -d ' ')" = 1 ]; then echo "snapshot handoff: ok"; else echo "snapshot handoff: FAIL"; fail=1; fi
+# 7: a restart resumes from the validator's own block store (JOURNAL.blocks)
+st() { "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/r" < "$1" > "$OUT/o" 2> "$OUT/e" || true; }
+awk '/^B 1 /{exit} {print}' "$OUT/in.txt" > "$OUT/in0.txt"
+awk '/^B 121 /{exit} {print}' "$OUT/in.txt" > "$OUT/in120.txt"
+st "$OUT/in.txt"; st "$OUT/in0.txt"
+r0=$(grep -c "^node: from the block store 200 blocks 1..200$\|^node: caught up to 200 $H$" "$OUT/o")
+st "$OUT/in120.txt"
+r1=$(grep -c "^node: from the block store 80 blocks 121..200$\|^node: caught up to 200 $H$" "$OUT/o")
+if [ "$r0" = 2 ] && [ "$r1" = 2 ]; then echo "restart from the block store: ok"; else echo "restart from the block store: FAIL ($r0 $r1)"; fail=1; fi
+# canary: a torn last record is cut at open, and the restart stops below it
+sz=$(wc -c < "$OUT/r.blocks"); truncate -s $((sz - 10)) "$OUT/r.blocks"
+st "$OUT/in0.txt"
+if grep -q '^node: from the block store 199 blocks 1..199$' "$OUT/o" && grep -q '^node: caught up to 199 ' "$OUT/o"; then echo "canary torn store: caught"; else echo "canary torn store: NOT caught"; fail=1; fi
 if [ $fail = 0 ]; then echo "val_full: ok"; else echo "val_full: FAIL"; exit 1; fi
