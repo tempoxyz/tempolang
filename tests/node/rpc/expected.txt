@@ -20,3 +20,4 @@ presto_40m: eth_getTransactionReceipt 26/26
 presto_40m: eth_getUncleCountByBlockHash 40/40
 presto_40m: eth_getUncleCountByBlockNumber 40/40
 presto_40m: rpc parity 636/739
+presto_40m: tempo_forkSchedule 1/1

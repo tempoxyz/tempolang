@@ -27,6 +27,18 @@ for fx in presto_40m; do
   grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl"
   grep '^summary' "$OUT/log" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max)=[0-9]+//g' | sed "s|^|$fx: |" >> "$OUT/actual"
   MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/tl" 2> "$OUT/mis" | sed "s|^|$fx: |" >> "$OUT/actual" || true
+  # tempo_forkSchedule: Rust's answer (recorded at its own head) as it reads
+  # at the follower's head timestamp: forks past it inactive, without an id
+  if [ -f "$D/$fx/fork_schedule.json" ]; then
+    { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"
+      echo 'J {"jsonrpc":"2.0","id":1,"method":"tempo_forkSchedule","params":[]}'
+      echo 'J {"jsonrpc":"2.0","id":2,"method":"eth_getBlockByNumber","params":["latest",false]}'; } | "$bin" | grep '^rpc ' | cut -c5- > "$OUT/fs"
+    ts=$(sed -n 2p "$OUT/fs" | jq -r '.result.timestamp' | xargs printf '%d')
+    jq -cS --argjson ts "$ts" '.schedule |= map(if .activationTime > $ts then (.active = false | del(.forkId)) else . end)
+      | .active = ([.schedule[] | select(.active) | .name] | last)' "$D/$fx/fork_schedule.json" > "$OUT/fs_ref"
+    if [ "$(sed -n 1p "$OUT/fs" | jq -cS .result)" = "$(cat "$OUT/fs_ref")" ]; then r=1; else r=0; fi
+    echo "$fx: tempo_forkSchedule $r/1" >> "$OUT/actual"
+  fi
 done
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
