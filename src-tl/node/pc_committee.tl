@@ -148,8 +148,11 @@ fn np_committee(caller20: u64, inp: u64, n: u64) -> u64 {
         // setCommitteeMembers(uint64, bytes32[]): system-only. The whole
         // call decodes before the static check and the caller check: the
         // array's offset and length words must fit usize, and the length
-        // word and every element must lie inside the calldata.
-        if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 || hd_iszero(np_arg(inp, 1), 24) == 0 {
+        // word and every element must lie inside the calldata. Before T11
+        // the epoch is its word's low 8 bytes (unused: only the system call
+        // gets past the caller check); from T11 np_abi_ok has already
+        // checked canonical offsets, padding and trailing bytes.
+        if np_need(n, 2) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 24) == 0) || hd_iszero(np_arg(inp, 1), 24) == 0 {
             return np_rev_empty();
         }
         let off = np_be(np_arg(inp, 1) + 24, 8);

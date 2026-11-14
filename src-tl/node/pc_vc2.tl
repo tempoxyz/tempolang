@@ -183,7 +183,7 @@ fn v2_vlen(slot: u64) -> u64 {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
-        return np_uns(141);                     // UnderOverflow
+        return np_uns(141);                     // unreachable: Rust Panic(0x11) past u32; vecs only grow by push
     }
     np_pid = np_be(v + 24, 8);
     return NP_OK;
@@ -266,7 +266,7 @@ fn v2_load_str(s32: u64, dst: u64) -> u64 {
     if (load8(v + 31) & 1) == 0 {
         let l = load8(v + 31) / 2;
         if l > 31 {
-            return np_uns(142);
+            return np_uns(142);         // unreachable: Rust Fatal (short string length); only this precompile writes heads
         }
         hd_copy(dst, v, l);
         v2_sl = l;
@@ -1226,7 +1226,7 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
         return r;
     }
     if v2_aidx == 0 {
-        return np_uns(150);                     // active_idx - 1 underflow
+        return np_uns(150);                     // unreachable: an active record has active_idx >= 1
     }
     let ai = v2_aidx - 1;
     r = v2_vlen(6);
@@ -1234,7 +1234,7 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
         return r;
     }
     if np_pid == 0 {
-        return np_uns(150);
+        return np_uns(150);                     // unreachable: active_indices holds the active record
     }
     let last = np_pid - 1;
     let as = v2_w(32);
@@ -1252,7 +1252,7 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
             return r;
         }
         if moved == 0 {
-            return np_uns(150);
+            return np_uns(150);             // unreachable: active_indices entries are 1-based
         }
         v2_rec_base(moved - 1, s);
         vc_slot(s, s, 5);
@@ -1296,7 +1296,7 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
 
 // rotateValidator(idx, publicKey, ingress, egress, signature)
 fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 5) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+    if np_need(n, 5) == 0 || vc_u64_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
     let k1 = vc_arg_str(inp, n, 2);
@@ -1420,7 +1420,7 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // setFeeRecipient / transferValidatorOwnership (idx, address)
 fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+    if np_need(n, 2) == 0 || vc_u64_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
         return np_rev_empty();
     }
     let r = np_mut();
@@ -1487,7 +1487,7 @@ fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
 
 // setIpAddresses(idx, ingress, egress)
 fn v2_set_ip(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+    if np_need(n, 3) == 0 || vc_u64_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
     let k1 = vc_arg_str(inp, n, 1);
@@ -1602,7 +1602,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xecb14a34 {
         // validatorByIndex(uint64)
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+        if np_need(n, 1) == 0 || vc_u64_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
         let i = np_be(np_arg(inp, 0) + 24, 8);
@@ -1666,7 +1666,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
             }
             let g = np_be(v + v2_ai_off(i), 8);
             if g == 0 {
-                return np_uns(150);
+                return np_uns(150);             // unreachable: active_indices entries are 1-based
             }
             r = v2_rec_load(g - 1);
             if r != NP_OK {
@@ -1696,7 +1696,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x8f289544 || sel == 0xc8e73200 || sel == 0xcb8425d2 {
         // deactivateValidator / migrateValidator / setNetworkIdentityRotationEpoch (uint64)
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+        if np_need(n, 1) == 0 || vc_u64_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
         r = np_mut();

@@ -1,8 +1,9 @@
 // x86-64 encoder forms for generated crypto code, and whole functions built
 // on them: blake2b's 10-round loop (EIP-152 blake2f), sha256's multi-block
 // compression (plain and SHA-NI) and keccak-f[1600]'s absorb loop
-// (xj_keccak_build, at the end; crypto/keccak_jit.tl switches keccak.tl to
-// it). Moved from exec/pc_jit.tl (pcj_* / pjs_*) into
+// (xj_keccak_build in plain x86-64, and xjk_build with the state in
+// AVX-512 registers, at the end; crypto/keccak_jit.tl switches keccak.tl to
+// them). Moved from exec/pc_jit.tl (pcj_* / pjs_*) into
 // crypto so exec and the crypto suites share one checked encoder; every
 // form is checked byte for byte against GNU as by tests/crypto/x86/run.sh
 // (drivers/x86_crypto.tl) and both functions against the tl0 references by
@@ -862,4 +863,420 @@ fn xj_keccak_build() -> u64 {
     xj_asm_ret();
     xj_kc_fn = xj_end();
     return xj_kc_fn;
+}
+
+
+// ---- keccak-f[1600] on AVX-512 (F + VL): one lane per xmm register
+//
+// xjk_have() -> 1 when cpuid reports AVX-512F (leaf 7 ebx bit 16) and
+//   AVX-512VL (bit 31) and the OS saves the opmask and zmm state (OSXSAVE,
+//   leaf 1 ecx bit 27, then xgetbv XCR0 bits 1 2 5 6 7), else 2; cached in
+//   xjk_ok (a caller may set 2 first to force xj_keccak_build's plain code).
+// xjk_build() -> f, f(ctl, src), ctl (XJK_CTL bytes, the caller's):
+//     ctl + 0    iterations: nb + 1 for nb whole blocks at src (counts
+//                down to 0)
+//     ctl + 8    dst
+//     ctl + 16   the 24 round constants (u64)
+//     ctl + 208  a 136-byte block (the caller's padded last block)
+//     ctl + 344  mode: 0 hash, 1 permute
+//     ctl + 352  address of the last block (ctl + 208, or ctl + 360)
+//     ctl + 360  136 zero bytes
+//   Mode 0 starts from the zero state, mode 1 loads the 25 lanes A[x + 5y]
+//   (u64 LE) at dst. Then each of the nb blocks at src and finally the
+//   block at [ctl + 352] is xored into lanes 0..16 and keccak-f[1600]
+//   applied. Mode 0 stores lanes 0..3 (keccak256's digest) at dst, mode 1
+//   all 25 (with the zero block as the last block that is one permutation).
+// The lanes live in xmm0..xmm31 (128-bit EVEX forms; only the low qword
+// matters) and never touch memory inside the loop. A round: C[x] (a move
+// and two vpternlogq xor3), all five D[x] = C[x - 1] ^ rol(C[x + 1], 1)
+// in the C registers and two more, then row by row of the output: the five
+// lanes pi brings there get ^= D and rho (vprolq), then chi (0xd2: a ^ (~b
+// & c)), two lanes into fresh registers since the row's first two inputs
+// are read again. pi itself is a renaming at generation time; the block
+// loop moves the lanes back to xmm0..24 at its end (xjk_home). Run only
+// when xjk_have() == 1 (SIGILL otherwise); building needs no CPU support.
+// No branch but the mode and the public block loop, no data-dependent
+// address: constant time. One 24-round body, about 18 KB.
+//
+// EVEX forms (W1, L'L 00, no masking; [base + disp32] memory operands):
+//   xjk_vpxorq(d, a, b)              EVEX.66.0F EF      d = a ^ b
+//   xjk_vpxorq_bc(d, a, base, disp)  same, b = the u64 at [base+disp]{1to2}
+//   xjk_vpternlogq(d, a, b, imm)     EVEX.66.0F3A 25 ib
+//   xjk_vprolq(d, s, n)              EVEX.66.0F 72 /1 ib
+//   xjk_vmovdqa64(d, s)              EVEX.66.0F 6F
+//   xjk_vmovq_load(x, base, disp)    EVEX.66.0F 6E (as GNU as picks)
+//   xjk_vmovq_store(base, disp, x)   EVEX.66.0F 7E
+// and xjk_xgetbv() (0F 01 D0), xj_asm_jz32(target) (0F 84 rel32),
+// xj_asm_test64(a, b) (REX.W 85).
+
+const XJK_CTL = 496;
+
+var xjk_ok: u64;
+var xjk_xg: u64;
+var xjk_fn: u64;
+var xjk_lr: [u64; 25];     // register of lane i
+var xjk_nl: [u64; 25];     // chi's output registers, then xjk_lr
+var xjk_bv: [u64; 25];     // after rho and pi: register of B[j]
+var xjk_used: [u64; 32];   // 1 while the register holds a lane or C/D
+var xjk_c: [u64; 5];
+var xjk_d: [u64; 5];
+
+fn xjk_evex(reg: u64, v: u64, rm: u64, mem: u64, mm: u64, pp: u64, bc: u64) -> u64 {
+    xj_b(0x62);
+    let x = 1;
+    if mem == 0 {
+        x = ((rm >> 4) & 1) ^ 1;
+    }
+    xj_b(((((reg >> 3) & 1) ^ 1) << 7) | (x << 6) | ((((rm >> 3) & 1) ^ 1) << 5) | ((((reg >> 4) & 1) ^ 1) << 4) | mm);
+    xj_b(0x80 | (((v & 15) ^ 15) << 3) | 4 | pp);
+    return xj_b((bc << 4) | ((((v >> 4) & 1) ^ 1) << 3));
+}
+
+fn xjk_vpxorq(d: u64, a: u64, b: u64) -> u64 {
+    xjk_evex(d, a, b, 0, 1, 1, 0);
+    xj_b(0xef);
+    return xj_modrm_rr(d, b);
+}
+
+fn xjk_vpxorq_bc(d: u64, a: u64, base: u64, disp: u64) -> u64 {
+    xjk_evex(d, a, base, 1, 1, 1, 1);
+    xj_b(0xef);
+    return xj_modrm_m(d, base, disp);
+}
+
+fn xjk_vpternlogq(d: u64, a: u64, b: u64, imm: u64) -> u64 {
+    xjk_evex(d, a, b, 0, 3, 1, 0);
+    xj_b(0x25);
+    xj_modrm_rr(d, b);
+    return xj_b(imm);
+}
+
+fn xjk_vprolq(d: u64, s: u64, n: u64) -> u64 {
+    xjk_evex(1, d, s, 0, 1, 1, 0);
+    xj_b(0x72);
+    xj_modrm_rr(1, s);
+    return xj_b(n);
+}
+
+fn xjk_vmovdqa64(d: u64, s: u64) -> u64 {
+    xjk_evex(d, 0, s, 0, 1, 1, 0);
+    xj_b(0x6f);
+    return xj_modrm_rr(d, s);
+}
+
+fn xjk_vmovq_load(x: u64, base: u64, disp: u64) -> u64 {
+    xjk_evex(x, 0, base, 1, 1, 1, 0);
+    xj_b(0x6e);
+    return xj_modrm_m(x, base, disp);
+}
+
+fn xjk_vmovq_store(base: u64, disp: u64, x: u64) -> u64 {
+    xjk_evex(x, 0, base, 1, 1, 1, 0);
+    xj_b(0x7e);
+    return xj_modrm_m(x, base, disp);
+}
+
+fn xjk_xgetbv() -> u64 {
+    xj_b(0x0f);
+    xj_b(0x01);
+    return xj_b(0xd0);
+}
+
+fn xj_asm_jz32(target: u64) -> u64 {
+    xj_b(0x0f);
+    xj_b(0x84);
+    return xj_d32(wsub(target, xj_pos + 4));
+}
+
+fn xj_asm_test64(a: u64, b: u64) -> u64 {
+    return xj_asm_rr64(0x85, a, b);
+}
+
+// A forward jz/jnz (jcc 0x84/0x85) whose target is set by xjk_land.
+fn xjk_fwd(jcc: u64) -> u64 {
+    let at = xj_pos;
+    xj_b(0x0f);
+    xj_b(jcc);
+    xj_d32(0);
+    return at;
+}
+
+fn xjk_land(at: u64) -> u64 {
+    let rel = xj_pos - (at + 6);
+    let i = 0;
+    while i < 4 fuel 4 {
+        store8(xj_code + at + 2 + i, (rel >> (8 * i)) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// f(out): XCR0 as u32 LE at out[0..8] (eax, edx of xgetbv 0).
+fn xjk_xgetbv_build() -> u64 {
+    if xjk_xg != 0 {
+        return xjk_xg;
+    }
+    xj_begin();
+    xj_asm_rr32(XJ_XOR, XJ_ECX, XJ_ECX);
+    xjk_xgetbv();
+    xj_asm_m32(XJ_MOV, XJ_EAX, XJ_RDI, 0);
+    xj_asm_m32(XJ_MOV, XJ_EDX, XJ_RDI, 4);
+    xj_asm_ret();
+    xjk_xg = xj_end();
+    return xjk_xg;
+}
+
+fn xjk_have() -> u64 {
+    if xjk_ok != 0 {
+        return xjk_ok;
+    }
+    let f = xjn_probe_build();
+    if xjn_cpu == 0 {
+        xjn_cpu = arena_alloc(16);
+    }
+    xjk_ok = 2;
+    call2(f, 0, xjn_cpu);
+    if xjn_get32(xjn_cpu) < 7 {
+        return xjk_ok;
+    }
+    call2(f, 1, xjn_cpu);
+    let c1 = xjn_get32(xjn_cpu + 8);
+    if ((c1 >> 27) & 1) == 0 {
+        return xjk_ok;
+    }
+    call2(f, 7, xjn_cpu);
+    let b7 = xjn_get32(xjn_cpu + 4);
+    if ((b7 >> 16) & 1) == 0 || ((b7 >> 31) & 1) == 0 {
+        return xjk_ok;
+    }
+    call2(xjk_xgetbv_build(), xjn_cpu, 0);
+    if (xjn_get32(xjn_cpu) & 0xe6) == 0xe6 {
+        xjk_ok = 1;
+    }
+    return xjk_ok;
+}
+
+fn xjk_alloc() -> u64 {
+    let r = 0;
+    while r < 32 fuel 32 {
+        if xjk_used[r] == 0 {
+            xjk_used[r] = 1;
+            return r;
+        }
+        r = r + 1;
+    }
+    exit(20);
+    return 0;
+}
+
+// chi on output row y (B in xjk_bv[5y..5y+5]) into xjk_nl; iota on lane 0
+// with the constant at [rcb + rcd + 8 r].
+fn xjk_chi_row(y: u64, r: u64, rcb: u64, rcd: u64) -> u64 {
+    let b0 = xjk_bv[5 * y];
+    let b1 = xjk_bv[5 * y + 1];
+    let b2 = xjk_bv[5 * y + 2];
+    let b3 = xjk_bv[5 * y + 3];
+    let b4 = xjk_bv[5 * y + 4];
+    let f = xjk_alloc();
+    xjk_vmovdqa64(f, b0);
+    xjk_vpternlogq(f, b1, b2, 0xd2);
+    let g = xjk_alloc();
+    xjk_vmovdqa64(g, b1);
+    xjk_vpternlogq(g, b2, b3, 0xd2);
+    xjk_vpternlogq(b2, b3, b4, 0xd2);
+    xjk_vpternlogq(b3, b4, b0, 0xd2);
+    xjk_vpternlogq(b4, b0, b1, 0xd2);
+    xjk_used[b0] = 0;
+    xjk_used[b1] = 0;
+    if y == 0 {
+        xjk_vpxorq_bc(f, f, rcb, rcd + 8 * r);
+    }
+    xjk_nl[5 * y] = f;
+    xjk_nl[5 * y + 1] = g;
+    xjk_nl[5 * y + 2] = b2;
+    xjk_nl[5 * y + 3] = b3;
+    xjk_nl[5 * y + 4] = b4;
+    return 0;
+}
+
+// Round r on the lanes in registers.
+fn xjk_round(r: u64, rcb: u64, rcd: u64) -> u64 {
+    let x = 0;
+    while x < 5 fuel 5 {
+        let c = xjk_alloc();
+        xjk_c[x] = c;
+        xjk_vmovdqa64(c, xjk_lr[x]);
+        xjk_vpternlogq(c, xjk_lr[x + 5], xjk_lr[x + 10], 0x96);
+        xjk_vpternlogq(c, xjk_lr[x + 15], xjk_lr[x + 20], 0x96);
+        x = x + 1;
+    }
+    // D[x] = C[x - 1] ^ rol(C[x + 1], 1): D0, D1 in fresh registers, then
+    // D4 over C0, D2 over C3, D3 over C4 (each after that C's last read)
+    let c0 = xjk_c[0];
+    let c1 = xjk_c[1];
+    let c2 = xjk_c[2];
+    let c3 = xjk_c[3];
+    let c4 = xjk_c[4];
+    let d0 = xjk_alloc();
+    xjk_vprolq(d0, c1, 1);
+    xjk_vpxorq(d0, d0, c4);
+    let d1 = xjk_alloc();
+    xjk_vprolq(d1, c2, 1);
+    xjk_vpxorq(d1, d1, c0);
+    xjk_vprolq(c0, c0, 1);
+    xjk_vpxorq(c0, c0, c3);
+    xjk_vprolq(c3, c3, 1);
+    xjk_vpxorq(c3, c3, c1);
+    xjk_vprolq(c4, c4, 1);
+    xjk_vpxorq(c4, c4, c2);
+    xjk_used[c1] = 0;
+    xjk_used[c2] = 0;
+    xjk_d[0] = d0;
+    xjk_d[1] = d1;
+    xjk_d[2] = c3;
+    xjk_d[3] = c4;
+    xjk_d[4] = c0;
+    // B[Y + 5 ((2X + 3Y) mod 5)] = rol(A[X + 5Y] ^ D[X], rho): output row q
+    // takes A[x + 5p] with x = (3q + p) mod 5 at p = 0..4
+    let q = 0;
+    while q < 5 fuel 5 {
+        let pp = 0;
+        while pp < 5 fuel 5 {
+            let ax = (3 * q + pp) % 5;
+            let li = ax + 5 * pp;
+            let a = xjk_lr[li];
+            xjk_vpxorq(a, a, xjk_d[ax]);
+            let ro = 10 * (xj_krho[2 * li] - '0') + xj_krho[2 * li + 1] - '0';
+            if ro != 0 {
+                xjk_vprolq(a, a, ro);
+            }
+            xjk_bv[pp + 5 * q] = a;
+            pp = pp + 1;
+        }
+        if q == 4 {
+            x = 0;
+            while x < 5 fuel 5 {
+                xjk_used[xjk_d[x]] = 0;
+                x = x + 1;
+            }
+        }
+        xjk_chi_row(q, r, rcb, rcd);
+        q = q + 1;
+    }
+    let i = 0;
+    while i < 25 fuel 25 {
+        xjk_lr[i] = xjk_nl[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Moves every lane back to register i (the block loop's entry map).
+fn xjk_home() -> u64 {
+    let n = 0;
+    while n < 64 fuel 64 {
+        let left = 25;
+        let moved = 0;
+        let i = 0;
+        while i < 25 fuel 25 {
+            let r = xjk_lr[i];
+            if r != i {
+                if left == 25 {
+                    left = i;
+                }
+                if xjk_used[i] == 0 {
+                    xjk_vmovdqa64(i, r);
+                    xjk_used[r] = 0;
+                    xjk_used[i] = 1;
+                    xjk_lr[i] = i;
+                    moved = 1;
+                }
+            }
+            i = i + 1;
+        }
+        if left == 25 {
+            return 0;
+        }
+        if moved == 0 {
+            // a cycle: move the lane in register left out of the way
+            let j = 0;
+            while xjk_lr[j] != left fuel 25 {
+                j = j + 1;
+            }
+            let f = xjk_alloc();
+            xjk_vmovdqa64(f, left);
+            xjk_lr[j] = f;
+            xjk_used[left] = 0;
+        }
+        n = n + 1;
+    }
+    exit(20);
+    return 0;
+}
+
+fn xjk_build() -> u64 {
+    if xjk_fn != 0 {
+        return xjk_fn;
+    }
+    xj_begin();
+    let i = 0;
+    while i < 32 fuel 32 {
+        xjk_used[i] = 0;
+        if i < 25 {
+            xjk_lr[i] = i;
+            xjk_used[i] = 1;
+            xjk_vpxorq(i, i, i);
+        }
+        i = i + 1;
+    }
+    xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 344);
+    xj_asm_test64(XJ_ECX, XJ_ECX);
+    let j0 = xjk_fwd(0x84);                       // hash: start from zero
+    xj_asm_m64(XJ_MOV + 2, XJ_EAX, XJ_RDI, 8);
+    i = 0;
+    while i < 25 fuel 25 {
+        xjk_vmovq_load(i, XJ_EAX, 8 * i);
+        i = i + 1;
+    }
+    xjk_land(j0);
+    let top = xj_pos;
+    xj_asm_dec64_m(XJ_RDI, 0);
+    let j1 = xjk_fwd(0x85);                       // not the last block yet
+    xj_asm_m64(XJ_MOV + 2, XJ_RSI, XJ_RDI, 352);
+    xjk_land(j1);
+    i = 0;
+    while i < 17 fuel 17 {
+        xjk_vpxorq_bc(i, i, XJ_RSI, 8 * i);
+        i = i + 1;
+    }
+    let r = 0;
+    while r < 24 fuel 24 {
+        xjk_round(r, XJ_RDI, 16);
+        r = r + 1;
+    }
+    xjk_home();
+    xj_asm_addi64(XJ_RSI, 136);
+    xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 0);
+    xj_asm_test64(XJ_ECX, XJ_ECX);
+    xj_asm_jnz32(top);
+    xj_asm_m64(XJ_MOV + 2, XJ_EAX, XJ_RDI, 8);
+    i = 0;
+    while i < 4 fuel 4 {
+        xjk_vmovq_store(XJ_EAX, 8 * i, i);
+        i = i + 1;
+    }
+    xj_asm_m64(XJ_MOV + 2, XJ_ECX, XJ_RDI, 344);
+    xj_asm_test64(XJ_ECX, XJ_ECX);
+    let j2 = xjk_fwd(0x84);                       // hash: the digest only
+    while i < 25 fuel 21 {
+        xjk_vmovq_store(XJ_EAX, 8 * i, i);
+        i = i + 1;
+    }
+    xjk_land(j2);
+    xj_asm_ret();
+    if xj_pos > XJ_PAGE {
+        exit(20);
+    }
+    xjk_fn = xj_end();
+    return xjk_fn;
 }

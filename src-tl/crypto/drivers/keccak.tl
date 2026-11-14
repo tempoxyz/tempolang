@@ -7,7 +7,8 @@
 //                     <sha3-256>" per line. Each keccak256 is computed four
 //                     ways (arena fast path, kmsg buffer path, and both with
 //                     the reference permutation) plus once through the
-//                     word-wise keccak256(src, n, dst); any disagreement prints
+//                     word-wise keccak256(src, n, dst) and once sponged
+//                     over kst and keccak_permute; any disagreement prints
 //                     "MISMATCH" and exits 1.
 //   keccak bench N    hashes a 1 MiB arena buffer N times (one sponge per
 //                     MiB) and prints the first digest (a profiling loop;
@@ -70,6 +71,30 @@ fn same_adapter(mem: u64, n: u64, o: u64) -> u64 {
         i = i + 1;
     }
     return 1;
+}
+
+// keccak256 sponged here over kst and keccak_permute (the path a caller
+// with its own absorb takes, such as store/mpt.tl), against dig.
+fn same_permute(mem: u64, n: u64) -> u64 {
+    keccak_reset();
+    let off = 0;
+    while n - off >= KECCAK_RATE fuel KMSG_CAP {
+        let j = 0;
+        while j < 17 fuel 17 {
+            kst[j] = kst[j] ^ load64(mem + off + 8 * j);
+            j = j + 1;
+        }
+        keccak_permute();
+        off = off + KECCAK_RATE;
+    }
+    let rem = n - off;
+    let i = 0;
+    while i < rem fuel KECCAK_RATE {
+        kblk[i] = load8(mem + off + i);
+        i = i + 1;
+    }
+    keccak_final(rem, 0x01);
+    return same_dig();
 }
 
 fn same_dig() -> u64 {
@@ -171,6 +196,7 @@ fn main() -> u64 {
         keccak256_buf(0, n);
         bad = bad + 1 - same_dig();
         bad = bad + 1 - same_adapter(mem, n, ko);
+        bad = bad + 1 - same_permute(mem, n);
         k_use_ref = 1;
         keccak256_mem(mem, n);
         bad = bad + 1 - same_dig();

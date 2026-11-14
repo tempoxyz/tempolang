@@ -4,8 +4,9 @@
 // lot (tl-exec's exec_init through pc_jit_init, the node drivers) call
 // hash_use_jit() once at start-up.
 //   hash_use_jit()       keccak256 / keccak_permute on x86_jit.tl's
-//                        keccak-f[1600] (plain x86-64: every CPU the
-//                        compiler targets runs it) and sha256 on SHA-NI when
+//                        keccak-f[1600] (AVX-512 when cpuid has it, else
+//                        plain x86-64, which every CPU the compiler targets
+//                        runs) and sha256 on SHA-NI when
 //                        cpuid has it, else on x86_jit.tl's plain x86-64
 //                        rounds; returns 3 (SHA-NI) or 2 (plain sha256)
 //   hash_use_generic()   back to the tl0 code for both; returns 0

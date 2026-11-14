@@ -5,6 +5,7 @@ crypto/bls12381_consts.tl
 crypto/bls12381_h2c_consts.tl
 crypto/bls12381_fp.tl
 crypto/bls12381_fpmul.tl
+crypto/bls12381_jit.tl
 crypto/bls12381_tower.tl
 crypto/bls12381_curve.tl
 crypto/bls12381_codec.tl

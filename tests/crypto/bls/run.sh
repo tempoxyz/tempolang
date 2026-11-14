@@ -22,14 +22,14 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 S=src-tl/crypto
 $TLC build0 src-tl/rt.tl $S/sha256.tl $S/bls12381_consts.tl $S/bls12381_h2c_consts.tl \
-  $S/bls12381_fp.tl $S/bls12381_fpmul.tl $S/bls12381_tower.tl $S/bls12381_curve.tl $S/bls12381_codec.tl \
+  $S/bls12381_fp.tl $S/bls12381_fpmul.tl $S/bls12381_jit.tl $S/bls12381_tower.tl $S/bls12381_curve.tl $S/bls12381_codec.tl \
   $S/bls12381_pairing.tl $S/bls12381_h2c.tl $S/bls12381_fr.tl $S/drivers/bls_test.tl \
   -o "$OUT/bls_test" >/dev/null
 total=0
 for f in tests/crypto/bls/rfc9380_g1.txt tests/crypto/bls/frozen/fp.txt tests/crypto/bls/frozen/tower.txt \
     tests/crypto/bls/frozen/curve.txt tests/crypto/bls/frozen/pairing.txt tests/crypto/bls/frozen/h2c.txt \
     tests/crypto/bls/frozen/minsig.txt tests/crypto/bls/frozen/fr.txt tests/crypto/bls/frozen/threshold.txt \
-    tests/crypto/bls/frozen/commonware_minsig.txt; do
+    tests/crypto/bls/frozen/commonware_minsig.txt tests/crypto/bls/frozen/jitdiff.txt; do
   n=$(grep -cv '^#' "$f")
   printf '%s vectors=%s ' "$(basename "$f" .txt)" "$n"
   "$OUT/bls_test" < "$f" > "$OUT/r.txt" || { cat "$OUT/r.txt"; echo "bls: driver failed on $f"; exit 1; }

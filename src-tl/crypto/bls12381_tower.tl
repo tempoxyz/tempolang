@@ -57,7 +57,7 @@ fn ct_fp2_conj(d: u64, a: u64) -> u64 {
 
 // c0 = a0 b0 + a1 (-b1), c1 = a0 b1 + a1 b0, each one fused ct_fp_mul2.
 // ct-public: d a b
-fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
+fn ct_fp2_mul_tl(d: u64, a: u64, b: u64) -> u64 {
     ct_fp_neg(T2M, b + 1);
     ct_fp_mul2(T2M + 1, a, b + 1, a + 1, b);
     ct_fp_mul2(d, a, b, a + 1, T2M);
@@ -66,7 +66,7 @@ fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
-fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
+fn ct_fp2_sqr_tl(d: u64, a: u64) -> u64 {
     ct_fp_addnr(T2S, a, a + 1);
     ct_fp_sub(T2S + 1, a, a + 1);
     ct_fp_mul(T2S + 2, a, a + 1);
@@ -223,7 +223,7 @@ fn ct_fpw6_addv(w: u64, x: u64, y: u64) -> u64 {
 
 // Karatsuba with lazy reduction: six reductions.
 // ct-public: d a b
-fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
+fn ct_fp6_mul_tl(d: u64, a: u64, b: u64) -> u64 {
     ct_fp6_mulw(W6O, a, b);
     ct_fp_redcw6(d, W6O);
     return 0;
@@ -310,7 +310,7 @@ fn ct_fp12_zero(d: u64) -> u64 {
 // Karatsuba over Fp6 with every product kept wide: 18 Fp2 products and
 // 12 reductions.
 // ct-public: d a b
-fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
+fn ct_fp12_mul_tl(d: u64, a: u64, b: u64) -> u64 {
     let t0 = W12;
     let t1 = W12 + 6;
     let s = W12 + 12;
@@ -329,7 +329,7 @@ fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // (A + Bw)^2 = (A+B)(A+vB) - t - vt + 2t w, t = AB, products kept wide.
 // ct-public: d a
-fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
+fn ct_fp12_sqr_tl(d: u64, a: u64) -> u64 {
     let t = W12;
     let s = W12 + 6;
     let u = W12 + 12;
