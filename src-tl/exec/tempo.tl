@@ -1051,6 +1051,7 @@ fn tp_write_back() -> u64 {
                 return IF_UNAVAILABLE;
             }
             acct_clear_gone(i);
+            tp_chv[i] = 0;
         }
         i = i + 1;
     }
@@ -1062,12 +1063,22 @@ fn tp_write_back() -> u64 {
             let a20 = tp_addr20(acct_addr(i), 0);
             w_to_be(bal, 0, acct_balance(i));
             if tp_chv[i] == 1 && tp_chp[i] == acct_code(i) && tp_chl[i] == acct_code_len(i) {
+                // the code the node gave for this hash, or the one this
+                // block already wrote: the node has it, and the account's
+                // hash is all that is written
                 ev_move(ch, tp_chh + 32 * i, 32);
             } else {
                 keccak256(acct_code(i), acct_code_len(i), ch);
-            }
-            if state_set_code(a20, acct_code(i), acct_code_len(i)) == IF_UNAVAILABLE {
-                return IF_UNAVAILABLE;
+                if state_set_code(a20, acct_code(i), acct_code_len(i)) == IF_UNAVAILABLE {
+                    return IF_UNAVAILABLE;
+                }
+                if tp_chh == 0 {
+                    tp_chh = arena_alloc(32 * 65536);
+                }
+                ev_move(tp_chh + 32 * i, ch, 32);
+                tp_chp[i] = acct_code(i);
+                tp_chl[i] = acct_code_len(i);
+                tp_chv[i] = 1;
             }
             state_set_account(a20, acct_nonce(i), bal, ch);
         }
