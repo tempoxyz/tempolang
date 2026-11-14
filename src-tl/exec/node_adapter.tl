@@ -126,11 +126,11 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
         let k = na_tw(6);
         let v = na_tw(7);
         let i = 0;
-        while i < 32 fuel 32 {
-            store8(a + i, 0);
-            store8(k + i, 0);
-            store8(v + i, 0);
-            i = i + 1;
+        while i < 32 fuel 4 {
+            store64(a + i, 0);
+            store64(k + i, 0);
+            store64(v + i, 0);
+            i = i + 8;
         }
         store8(a + 2, 0xf9); store8(a + 3, 0x08); store8(a + 4, 0x27); store8(a + 5, 0xf1);
         store8(a + 6, 0xc5); store8(a + 7, 0x3a); store8(a + 8, 0x10); store8(a + 9, 0xcb);
@@ -174,10 +174,10 @@ fn na_eip2935(env: u64) -> u64 {
     let a = na_tw(1);
     let k = na_tw(2);
     let i = 0;
-    while i < 32 fuel 32 {
-        store8(a + i, 0);
-        store8(k + i, 0);
-        i = i + 1;
+    while i < 32 fuel 4 {
+        store64(a + i, 0);
+        store64(k + i, 0);
+        i = i + 8;
     }
     // 20-byte address 00 00 f9 08 27 f1 c5 3a 10 cb 7a 02 33 5b 17 53 20 00 29 35
     store8(a + 2, 0xf9); store8(a + 3, 0x08); store8(a + 4, 0x27); store8(a + 5, 0xf1);
