@@ -10,6 +10,8 @@
 // 2^128, ...}). sjc_main() prints "jit checks <ok> <total>" and returns
 // 0 when every check passes. Test code: not constant time.
 
+// skf scratch for the scalar checks.
+@slots(skf, 6) const SJC_S = 200;
 var sjc_ok: u64;
 var sjc_total: u64;
 var sjc_rng: u64;
@@ -42,6 +44,7 @@ fn sjc_check(c: u64, id: u64) -> u64 {
 }
 
 // Edge field elements (index e < 16) and random ones below p into slot d.
+@slots(k6v, d)
 fn sjc_edge(d: u64, e: u64) -> u64 {
     let o = SK_ONES;
     let p0 = 18446744069414583343;
@@ -133,15 +136,15 @@ fn sjc_field(n: u64) -> u64 {
         if (i & 3) == 1 {
             let j = 0;
             while j < 8 fuel 8 {
-                skf[200 * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
+                skf[SJC_S * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
                 j = j + 1;
             }
-            k6_scinv(201, 200);
+            k6_scinv(SJC_S + 1, SJC_S);
             let save = k6j_binv;
             k6j_binv = 0;
-            k6_scinv(202, 200);
+            k6_scinv(SJC_S + 2, SJC_S);
             k6j_binv = save;
-            sjc_check(ct_sk_eq(201, 202), 6);
+            sjc_check(ct_sk_eq(SJC_S + 1, SJC_S + 2), 6);
         }
         i = i + 1;
     }
@@ -149,6 +152,7 @@ fn sjc_field(n: u64) -> u64 {
 }
 
 // Jacobian slots p, q represent the same point (or both infinity).
+@slots(k6v, p, q)
 fn sjc_same(p: u64, q: u64) -> u64 {
     let t = K6_V + 10;
     let u = K6_V + 11;
@@ -174,6 +178,7 @@ fn sjc_same(p: u64, q: u64) -> u64 {
 }
 
 // Slot d.. = the affine G-table point j as Jacobian scaled by a random z.
+@slots(k6v, d)
 fn sjc_point(d: u64, j: u64) -> u64 {
     let z = K6_V + 14;
     let z2 = K6_V + 15;
@@ -206,15 +211,16 @@ fn sjc_points(n: u64) -> u64 {
         // mixed: random, equal (doubling) and opposite (infinity) points
         let w = 0;
         while w < 3 fuel 3 {
-            let e = K6_GTAB + 4 * k;
-            let y = e + 2;
+            let jw = k;
+            let yo = 2;
             if w > 0 {
-                e = K6_GTAB + 4 * j;
-                y = e + 2;
+                jw = j;
                 if w == 2 {
-                    y = e + 3;
+                    yo = 3;
                 }
             }
+            let e = K6_GTAB + 4 * jw;
+            let y = e + yo;
             sjc_point(K6_ACC, j);
             k6_inf = 0;
             k6_pmadd(e, y);
@@ -259,8 +265,9 @@ fn sjc_points(n: u64) -> u64 {
 }
 
 // skf slot d = the scalar t r mod n with t = edge e (r in EC_R).
+@slots(skf, d)
 fn sjc_scalar(d: u64, e: u64) -> u64 {
-    let t = 203;
+    let t = SJC_S + 3;
     let j = 0;
     while j < 8 fuel 8 {
         skf[t * 8 + j] = 0;
@@ -345,8 +352,8 @@ fn sjc_rec1(v: u64) -> u64 {
 fn sjc_recover(n: u64) -> u64 {
     sk_init();
     ct_sk_copy(EC_R, SK_GX);
-    let zs = 204;
-    let ss = 205;
+    let zs = SJC_S + 4;
+    let ss = SJC_S + 5;
     let i = 0;
     while i < n fuel 10000 {
         sjc_scalar(zs, i % 12);
