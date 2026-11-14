@@ -1751,6 +1751,30 @@ corrupting every finalization it serves, 2 of 3 runs never reached 200).
 Now the height whose finalization failed is asked again from another peer
 (rv_sy_fail_at): 3 of 3 such runs reach 200 with one batch failure each.
 With the gap fill disabled the gap runs stall at the first gap.
+The validator's consensus inputs below the voter (whose own DSTs are
+simplex_dst and simplex_long_dst) are fuzzed offline by
+src-tl/drivers/cons_fuzz.tl (tests/cons_fuzz: 40 seeds in about 2 s,
+2000 in the heavy run). Per seed, finalizations and notarize, nullify and
+finalize votes are mutated (bit flips, overwrites, truncation, extension,
+insertion, deletion, splices from another message) and BLS-checked as
+vd_on_vote, vd_on_cert and vd_sync check them: an accepted mutant must be
+the original byte for byte, and a batch of originals and mutants must
+agree with the one-by-one checks. Then a node catches up 100 blocks over
+the real resolver window from 2 to 5 in-process peers on a simulated
+network (delays to 400 ms, 5% lost, 5% twice), with a tenth of the
+heights holding no finalization (gap blocks) and every peer but one
+faulty in a random mix of ways (Error for everything, flipped bytes,
+wrong request IDs, the answer for another height, truncated, silent,
+stale or doubled answers), taking runs as vd_sync does. Every committed
+block must be the chain's (digest and header hash) and the node must
+reach the tip. 2000 seeds (71 s): 12000 certificates, 12000 votes and
+2000 batches with no forged acceptance and no batch disagreement, and
+200000 commits through 38046 gap blocks with 0 wrong commits, 0 stalls
+and no crash. The fuzz also shows that a block's digest covers only its
+header. A peer can change the rest of a block it serves (7 times in the
+2000 seeds) and the resolver takes it. Executing it refuses it by its
+transactions root, so the commit fails and the height is asked again,
+which the harness does as node_sync_commit would.
 
 A tempolang majority. On a 7-slot devnet (epoch length 120) with 5
 full-state tl validators, 2 tempo validators, a tempo follower and the tl
