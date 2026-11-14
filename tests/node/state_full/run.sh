@@ -25,7 +25,10 @@ D=tests/node
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 export STATE_FILES=full
+last=$(date +%s%N); TT="core=$(cat /proc/sys/kernel/core_pattern | cut -c1-40 | tr ' ' _) ulimc=$(ulimit -c)"
+tick() { now=$(date +%s%N); TT="$TT $1=$(( (now - last) / 1000000 ))"; last=$now; }
 . "$S/node/sources.sh" > /dev/null
+tick sources
 T=${STORE_DIR:-$S/store}
 if [ -f "$T/keccak.tl" ]; then K="$T/keccak.tl"; else K="$S/crypto/keccak.tl $S/crypto/keccak_f.tl"; fi
 # The state driver links no exec seam: sources.sh's generated sf_exec.tl
@@ -34,16 +37,21 @@ echo 'fn sf_exec_full() -> u64 { return 0; }' > "$OUT/sf_exec.tl"
 SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $OUT/sf_exec.tl |")
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/drivers/node_state_full.tl -o "$OUT/sf" > /dev/null
+tick build_sf
 fail=0
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/drivers/node_state_cc_full.tl -o "$OUT/cc" > /dev/null
+tick build_cc
 "$OUT/cc" < /dev/null || fail=1
+tick run_cc
 for v in presto_genesis moderato_genesis; do
   gzip -dc $D/vectors/$v.txt.gz > "$OUT/$v.txt"
   if "$OUT/sf" 500 1 0 50 < "$OUT/$v.txt" > "$OUT/log"; then :; else fail=1; fi
+tick sf_$v
   sed "s|^|$v: |" "$OUT/log"
   for c in 1 2; do
     "$OUT/sf" 500 1 $c 50 < "$OUT/$v.txt" > "$OUT/clog" || true
+tick canary_${v}_$c
     if grep -q "^M " "$OUT/clog"; then echo "$v: canary $c caught"; else echo "$v: canary $c NOT caught"; fail=1; fi
   done
 done
@@ -51,8 +59,10 @@ HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl \
   $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl -o "$OUT/import" > /dev/null
+tick build_import
 for v in presto_genesis moderato_genesis; do
   "$OUT/import" < "$OUT/$v.txt" | grep -E '^(blocks|unavailable)' | sed "s|^|$v import: |" > "$OUT/imp"
+tick import_$v
   cat "$OUT/imp"
   grep -q 'genesis_root=1' "$OUT/imp" && grep -q 'unavailable .*state=0 ' "$OUT/imp" || { echo "$v import: parent roots do not match the full state"; fail=1; }
 done
@@ -62,7 +72,9 @@ done
 # the exec seam).
 if [ -f scripts/node-witness/build-voter.sh ]; then
   sh scripts/node-witness/build-voter.sh "$TLC" "$OUT/voter" > /dev/null
+tick build_voter
   "$OUT/voter" < "$OUT/presto_genesis.txt" | grep '^voter ' | sed 's|^|presto_genesis |'
+tick voter
 fi
 if [ $# -ge 2 ]; then
   t0=$(date +%s%N)
@@ -75,4 +87,4 @@ if [ $# -ge 2 ]; then
     echo "range voter: wall_ms=$(( (t2 - t1) / 1000000 ))"
   fi
 fi
-if [ $fail = 0 ]; then echo "state_full: ok"; else echo "state_full: FAIL"; exit 1; fi
+if [ $fail = 0 ]; then echo "state_full: ok $TT"; else echo "state_full: FAIL"; exit 1; fi
