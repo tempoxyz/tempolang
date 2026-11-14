@@ -76,7 +76,7 @@ fn main() -> u64 {
     rng = 12345;
     let n = 0;
     dbuf = arena_alloc(64);
-    while n < 5700 fuel 5700 {
+    while n < 7800 fuel 7800 {
       if n >= 1400 {
         if !asm {
             xj_code = dbuf;
@@ -88,6 +88,9 @@ fn main() -> u64 {
         }
         if n >= 4700 {
             xk = 33 + (n - 4700) % 10;
+        }
+        if n >= 5700 {
+            xk = 43 + (n - 5700) % 21;
         }
         xj_case(xk, asm);
         if !asm {
@@ -330,6 +333,9 @@ fn sval(m: u64, neg: u64) -> u64 {
 }
 
 fn xj_case(k: u64, asm: u64) -> u64 {
+    if k >= 43 {
+        return xjz_case(k, asm);
+    }
     if k >= 33 {
         return xjk_case(k, asm);
     }
@@ -790,4 +796,300 @@ fn xjk_case(k: u64, asm: u64) -> u64 {
         return xj_asm_jz32(sval(dm % 1048576, dneg));
     }
     return xj_asm_test64(a % 16, g);
+}
+
+// ---- crypto/x86_jit.tl 8-way keccak and xjk_tail forms (21 kinds,
+// instances 5700..7799): EVEX zmm0..31 vpxorq (register, {1to8} broadcast
+// and full memory), vpternlogq, vprolq, vmovdqa64, vmovdqu64 load and
+// masked store, vmovdqu8 zero-masked load, vpgatherqq; kxnorw, kmovw
+// load, kmovq from r64, vzeroupper; bzhi, cmovb, or/sub/cmp imm32, jb
+// rel32, jmp rel32, call rel32, sub r64.
+
+var xjz_names: [u8; 192] = "vpxorq vpxorq vpternlogq vprolq vmovdqa64 vpxorq vmovdqu64 vmovdqu64 vmovdqu8 vpgatherqq kxnorw kmovw kmovq vzeroupper bzhi cmovb orq jb jmp call sub ";
+
+fn put_xjz_name(j: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while w < j fuel 32 {
+        while xjz_names[i] != ' ' fuel 192 {
+            i = i + 1;
+        }
+        i = i + 1;
+        w = w + 1;
+    }
+    while xjz_names[i] != ' ' fuel 192 {
+        put(xjz_names[i]);
+        i = i + 1;
+    }
+    return put(' ');
+}
+
+fn put_k(k: u64) -> u64 {
+    put('%');
+    put('k');
+    return put_num(k);
+}
+
+fn put_mk(k: u64) -> u64 {
+    put('{');
+    put_k(k);
+    return put('}');
+}
+
+fn xjz_case(k: u64, asm: u64) -> u64 {
+    let a = next(32);
+    let b = next(32);
+    let d = next(32);
+    let g = next(16);
+    let ib = next(256);
+    let kk = 1 + next(7);
+    let dm = next(2147483648);
+    let dneg = next(2);
+    if next(4) == 0 {
+        dm = next(256);
+    }
+    let disp = sval(dm, dneg);
+    let j = k - 43;
+    let ext = 1;
+    let ai = 0;
+    if j == 16 {
+        ai = next(3);
+        ext = 1;
+        if ai == 1 { ext = 5; }
+        if ai == 2 { ext = 7; }
+        if next(2) == 0 {
+            dm = next(128);
+            disp = sval(dm, dneg);
+        }
+        if next(4) == 0 {
+            g = 0;
+        }
+    }
+    if j == 9 && d == b {
+        d = (d + 1) % 32;
+    }
+    if asm {
+        if j == 1 || j == 5 || j == 6 || j == 7 || j == 8 || j == 9 || j == 11 || j == 17 || j == 18 {
+            put_d32();
+        }
+        if j == 16 {
+            if ai == 0 {
+                put_s3('o', 'r', 'q');
+            } else if ai == 1 {
+                put_s3('s', 'u', 'b');
+                put('q');
+            } else {
+                put_s3('c', 'm', 'p');
+                put('q');
+            }
+            put(' ');
+        } else {
+            put_xjz_name(j);
+        }
+        if j == 0 {
+            put_z(b);
+            cm();
+            put_z(a);
+            cm();
+            return put_z(d);
+        }
+        if j == 1 || j == 5 {
+            put_mem(dm, dneg, g);
+            if j == 1 {
+                put('{');
+                put_s3('1', 't', 'o');
+                put('8');
+                put('}');
+            }
+            cm();
+            put_z(a);
+            cm();
+            return put_z(d);
+        }
+        if j == 2 {
+            put_imm(ib);
+            cm();
+            put_z(b);
+            cm();
+            put_z(a);
+            cm();
+            return put_z(d);
+        }
+        if j == 3 {
+            put_imm(ib % 64);
+            cm();
+            put_z(b);
+            cm();
+            return put_z(d);
+        }
+        if j == 4 {
+            put_z(b);
+            cm();
+            return put_z(d);
+        }
+        if j == 6 {
+            put_mem(dm, dneg, g);
+            cm();
+            return put_z(d);
+        }
+        if j == 7 {
+            put_z(d);
+            cm();
+            put_mem(dm, dneg, g);
+            if kk != 7 {
+                put_mk(kk);
+            }
+            return 0;
+        }
+        if j == 8 {
+            put_mem(dm, dneg, g);
+            cm();
+            put_z(d);
+            put_mk(kk);
+            put('{');
+            put('z');
+            return put('}');
+        }
+        if j == 9 {
+            put_sn(dm, dneg);
+            put('(');
+            put_g(g);
+            cm();
+            put_z(b);
+            put(',');
+            put('1');
+            put(')');
+            cm();
+            put_z(d);
+            return put_mk(kk);
+        }
+        if j == 10 {
+            put_k(a % 8);
+            cm();
+            put_k(b % 8);
+            cm();
+            return put_k(kk);
+        }
+        if j == 11 {
+            put_mem(dm, dneg, g);
+            cm();
+            return put_k(kk);
+        }
+        if j == 12 {
+            put_g(g);
+            cm();
+            return put_k(kk);
+        }
+        if j == 13 {
+            return 0;
+        }
+        if j == 14 {
+            put_g(a % 16);
+            cm();
+            put_g(b % 16);
+            cm();
+            return put_g(g);
+        }
+        if j == 15 {
+            put_g(a % 16);
+            cm();
+            return put_g(g);
+        }
+        if j == 16 {
+            put('$');
+            put_sn(dm, dneg);
+            cm();
+            return put_g(g);
+        }
+        if j == 17 || j == 18 || j == 19 {
+            put('.');
+            put('+');
+            if dneg == 1 {
+                put('0');
+            }
+            return put_sn(dm % 1048576, dneg);
+        }
+        put_g(a % 16);
+        cm();
+        return put_g(g);
+    }
+    if j == 0 {
+        xjk_ll = 2;
+        xjk_vpxorq(d, a, b);
+        xjk_ll = 0;
+        return 0;
+    }
+    if j == 1 {
+        xjk_ll = 2;
+        xjk_vpxorq_bc(d, a, g, disp);
+        xjk_ll = 0;
+        return 0;
+    }
+    if j == 2 {
+        xjk_ll = 2;
+        xjk_vpternlogq(d, a, b, ib);
+        xjk_ll = 0;
+        return 0;
+    }
+    if j == 3 {
+        xjk_ll = 2;
+        xjk_vprolq(d, b, ib % 64);
+        xjk_ll = 0;
+        return 0;
+    }
+    if j == 4 {
+        xjk_ll = 2;
+        xjk_vmovdqa64(d, b);
+        xjk_ll = 0;
+        return 0;
+    }
+    if j == 5 {
+        return xjk_vpxorq_m(d, a, g, disp);
+    }
+    if j == 6 {
+        return xjk_vmovdqu64_load(d, g, disp);
+    }
+    if j == 7 {
+        if kk == 7 {
+            return xjk_vmovdqu64_store_k(g, disp, d, 0);
+        }
+        return xjk_vmovdqu64_store_k(g, disp, d, kk);
+    }
+    if j == 8 {
+        return xjk_vmovdqu8_load_kz(d, kk, g, disp);
+    }
+    if j == 9 {
+        return xjk_vpgatherqq(d, kk, g, b, disp);
+    }
+    if j == 10 {
+        return xjk_kxnorw(kk, b % 8, a % 8);
+    }
+    if j == 11 {
+        return xjk_kmovw_load(kk, g, disp);
+    }
+    if j == 12 {
+        return xjk_kmovq_kr(kk, g);
+    }
+    if j == 13 {
+        return xjk_vzeroupper();
+    }
+    if j == 14 {
+        return xj_asm_bzhi64(g, b % 16, a % 16);
+    }
+    if j == 15 {
+        return xj_asm_cmovb64(g, a % 16);
+    }
+    if j == 16 {
+        return xj_alui64(ext, g, disp);
+    }
+    if j == 17 {
+        return xj_asm_jb32(sval(dm % 1048576, dneg));
+    }
+    if j == 18 {
+        return xj_asm_jmp32(sval(dm % 1048576, dneg));
+    }
+    if j == 19 {
+        return xj_asm_call32(sval(dm % 1048576, dneg));
+    }
+    return xj_asm_rr64(XJ_SUB, g, a % 16);
 }

@@ -19,6 +19,10 @@
 //                             callers fill when they have no arena address)
 //   keccak256(src, n, dst)    arena in, 32 digest bytes stored at arena dst
 //   sha3_256_mem(addr, len)   FIPS 202 SHA3-256, same input convention
+//   keccak256_many(cnt, srcs, lens, dsts)  cnt independent messages (u64
+//                             arrays of addresses, lengths, digest
+//                             addresses); 8 at a time on AVX-512 after
+//                             keccak_use_jit(), else one keccak256 each
 // The digest lands in kout[0..32] (bytes, big-endian as printed) and in
 // kh[0..4] (u64 limbs, kh[0] the most significant 8 bytes, big-endian like
 // a U256 read from the digest).
@@ -47,6 +51,15 @@ var k_jit_avx: u64;  // 0, or x86_jit.tl's AVX-512 xjk_build(): f(ctl, src)
 var k_jit_ctl: u64;  // its control block (XJK_CTL bytes: iterations, dst,
                      // krc, the padded last block at + 208, mode, the
                      // last block's address, zeros at + 360)
+var k_jit8: u64;     // 0, or x86_jit.tl's 8-way xjk8_build(): f(ctl)
+var k8_ctl: u64;     // its control block (K8_CTL bytes), then the step
+                     // table (K8_STEPS entries of 128 bytes)
+var k8_ord: [u64; 256];
+var k8_cnt: [u64; 34];
+const K8_CTL = 2744;    // x86_jit.tl's XJK8_CTL
+const K8_STEPS = 32;
+const K8_SIZE = 6840;  // K8_CTL + 128 K8_STEPS
+const K8_MIN = 2;      // smaller groups hash one message at a time
 
 fn keccak_init() -> u64 {
     krc[0] = 0x0000000000000001;
@@ -161,11 +174,10 @@ fn keccak_permute_jit() -> u64 {
     }
     if k_jit_avx != 0 {
         let c = k_jit_ctl;
-        store64(c, 1);
         store64(c + 8, st);
-        store64(c + 344, 1);
-        store64(c + 352, c + 360);
+        store64(c + 400, 1);
         call2(k_jit_avx, c, 0);
+        store64(c + 400, 0);
     } else {
         store64(st + 600, 1);
         call2(k_jit_fn, st, st + 744);
@@ -182,7 +194,11 @@ fn keccak_permute_jit() -> u64 {
 // from src, then the padded last block, built at st + 608.
 fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
     if k_jit_avx != 0 {
-        return keccak_jit_sponge(src, n, dst, 0x01);
+        let c = k_jit_ctl;
+        store64(c, n);
+        store64(c + 8, dst);
+        call2(k_jit_avx, c, src);
+        return 0;
     }
     let st = k_jit_st;
     let i = 0;
@@ -224,40 +240,163 @@ fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
 }
 
 // The sponge (pad 0x01 keccak256, 0x06 sha3-256) on xjk_build()'s code
-// (mode 0), 32 digest bytes to arena dst: the state never leaves registers;
-// here only the padded last block: its whole words, the tail bytes with
-// the pad byte, zeros, and 0x80 on the last byte.
+// (mode 0), 32 digest bytes to arena dst: the state never leaves registers
+// and the generated code pads the last block itself.
 fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
     let c = k_jit_ctl;
-    let nb = n / KECCAK_RATE;
-    store64(c, nb + 1);
+    store64(c, n);
     store64(c + 8, dst);
-    store64(c + 344, 0);
-    store64(c + 352, c + 208);
-    let off = nb * KECCAK_RATE;
-    let rem = n - off;
-    let w = rem / 8;
-    let p = src + off;
-    let blk = c + 208;
-    let i = 0;
-    while i < w fuel 17 {
-        store64(blk + 8 * i, load64(p + 8 * i));
-        i = i + 1;
+    if pad != 0x01 {
+        store8(c + 608, pad);
+        call2(k_jit_avx, c, src);
+        store8(c + 608, 0x01);
+        return 0;
     }
-    let t = 0;
-    let j = rem;
-    while j > 8 * w fuel 8 {
-        j = j - 1;
-        t = (t << 8) | load8(p + j);
-    }
-    store64(blk + 8 * w, t ^ (pad << (8 * (rem - 8 * w))));
-    i = w + 1;
-    while i < 17 fuel 17 {
-        store64(blk + 8 * i, 0);
-        i = i + 1;
-    }
-    store64(blk + 128, load64(blk + 128) ^ 0x8000000000000000);
     call2(k_jit_avx, c, src);
+    return 0;
+}
+
+// keccak256 of cnt messages: message i is lens[i] bytes at srcs[i], its
+// digest stored at dsts[i] (srcs, lens and dsts arena addresses of cnt u64
+// each; any lengths; a dst may equal its own src but must not overlap
+// another message). Same digests as keccak256. After
+// keccak_use_jit() on an AVX-512 CPU, x86_jit.tl's 8-way code hashes 8
+// messages at once, grouped by block count; otherwise, and for messages
+// over K8_STEPS blocks, one keccak256 each. Lengths are public.
+fn keccak256_many(cnt: u64, srcs: u64, lens: u64, dsts: u64) -> u64 {
+    if k_ready == 0 {
+        keccak_init();
+    }
+    if k_jit8 == 0 || k_use_ref != 0 {
+        let i = 0;
+        while i < cnt fuel 1099511627776 {
+            keccak256(load64(srcs + 8 * i), load64(lens + 8 * i), load64(dsts + 8 * i));
+            i = i + 1;
+        }
+        return 0;
+    }
+    let base = 0;
+    while base < cnt fuel 1099511627776 {
+        let m = cnt - base;
+        if m > 256 {
+            m = 256;
+        }
+        // counting sort of base .. base + m by block count into k8_ord
+        let b = 0;
+        while b < 34 fuel 34 {
+            k8_cnt[b] = 0;
+            b = b + 1;
+        }
+        let j = 0;
+        while j < m fuel 256 {
+            let nb = load64(lens + 8 * (base + j)) / KECCAK_RATE + 1;
+            if nb > K8_STEPS {
+                nb = 0;
+            }
+            k8_cnt[nb + 1] = k8_cnt[nb + 1] + 1;
+            j = j + 1;
+        }
+        b = 1;
+        while b < 34 fuel 34 {
+            k8_cnt[b] = k8_cnt[b] + k8_cnt[b - 1];
+            b = b + 1;
+        }
+        j = 0;
+        while j < m fuel 256 {
+            let nb = load64(lens + 8 * (base + j)) / KECCAK_RATE + 1;
+            if nb > K8_STEPS {
+                nb = 0;
+            }
+            k8_ord[k8_cnt[nb]] = base + j;
+            k8_cnt[nb] = k8_cnt[nb] + 1;
+            j = j + 1;
+        }
+        // k8_cnt[0] is now the count of long messages, first in k8_ord
+        let g = 0;
+        while g < m fuel 256 {
+            let k = m - g;
+            if k > 8 {
+                k = 8;
+            }
+            if g < k8_cnt[0] {
+                k = 1;
+            }
+            if k < K8_MIN {
+                let i = 0;
+                while i < k fuel 8 {
+                    let x = k8_ord[g + i];
+                    keccak256(load64(srcs + 8 * x), load64(lens + 8 * x), load64(dsts + 8 * x));
+                    i = i + 1;
+                }
+            } else {
+                keccak8_group(srcs, lens, dsts, g, k);
+            }
+            g = g + k;
+        }
+        base = base + m;
+    }
+    return 0;
+}
+
+// k (2..8) messages k8_ord[g .. g + k], in ascending block count, through
+// the 8-way code: each lane's whole blocks straight from its message, its
+// last block padded by the generated code (tail address and length at
+// + 480), the zero block after; unused lanes hash an empty tail and read
+// the zero block.
+fn keccak8_group(srcs: u64, lens: u64, dsts: u64, g: u64, k: u64) -> u64 {
+    let c = k8_ctl;
+    let tab = c + K8_CTL;
+    let zero = c + 2144;
+    let s = load64(lens + 8 * k8_ord[g + k - 1]) / KECCAK_RATE + 1;
+    let b = 0;
+    while b < s fuel K8_STEPS {
+        store64(tab + 128 * b + 64, 0);
+        b = b + 1;
+    }
+    let m = 0;
+    while m < 8 fuel 8 {
+        let nb = 0;
+        let d = c + 480 + 16 * m;
+        if m < k {
+            let x = k8_ord[g + m];
+            let src = load64(srcs + 8 * x);
+            let n = load64(lens + 8 * x);
+            nb = n / KECCAK_RATE + 1;
+            let e = tab + 8 * m;
+            b = 1;
+            while b < nb fuel K8_STEPS {
+                store64(e, src);
+                src = src + KECCAK_RATE;
+                e = e + 128;
+                b = b + 1;
+            }
+            store64(d, src);
+            store64(d + 8, n - KECCAK_RATE * (nb - 1));
+            store64(e, c + 608 + 192 * m);
+            e = e - 8 * m + 64;
+            store64(e, load64(e) | (1 << m));
+        } else {
+            store64(d + 8, 0);
+        }
+        b = nb;
+        while b < s fuel K8_STEPS {
+            store64(tab + 128 * b + 8 * m, zero);
+            b = b + 1;
+        }
+        m = m + 1;
+    }
+    store64(c, s);
+    store64(c + 8, tab);
+    call2(k_jit8, c, 0);
+    m = 0;
+    while m < k fuel 8 {
+        let d = load64(dsts + 8 * k8_ord[g + m]);
+        store64(d, load64(c + 208 + 8 * m));
+        store64(d + 8, load64(c + 272 + 8 * m));
+        store64(d + 16, load64(c + 336 + 8 * m));
+        store64(d + 24, load64(c + 400 + 8 * m));
+        m = m + 1;
+    }
     return 0;
 }
 

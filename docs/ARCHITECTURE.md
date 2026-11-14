@@ -1780,10 +1780,30 @@ state-gas reservoir.
   `src-tl/tests/crypto_*.tl` and by `tests/crypto/run.sh`, including the
   x86_jit.tl generated code paths (keccak, sha256, SHA-NI, blake2b).
   Keccak-f[1600] has two generated forms, picked by cpuid: on AVX-512
-  (F + VL) the 25 lanes live in xmm0..31 for the whole sponge (pi is a
-  register renaming at generation time, chi and theta's D one vpternlogq per
-  lane), else plain x86-64 with the state in memory; the keccak vectors run
-  on both (the plain one forced with `xjk_ok = 2`).
+  (F + BW + VL, and BMI2) the 25 lanes live in xmm0..31 for the whole sponge
+  (pi is a register renaming at generation time, chi and theta's D one
+  vpternlogq per lane), else plain x86-64 with the state in memory; the
+  keccak vectors run on both (the plain one forced with `xjk_ok = 2`). The
+  AVX-512 code also pads the last block itself (`xjk_tail`: three
+  zero-masked byte loads, which touch nothing past the message, and the pad
+  byte from a window load), so a keccak256 call is two stores and a call.
+  `keccak256_many(cnt, srcs, lens, dsts)` (crypto/keccak.tl) hashes many
+  independent messages, such as a trie's dirty nodes: on AVX-512 it sorts
+  them by block count and runs 8 at a time through `xjk8_build`'s code,
+  one message per 64-bit lane of zmm0..24 (each block absorbed with 17
+  vpgatherqq, the digests stored with a mask of the lanes that finished),
+  else one keccak256 each. `src-tl/tests/crypto_keccak_many` checks it and
+  keccak256 / sha3-256 against the reference permutation on 4,665 messages
+  of 0..4,492 bytes (301 ending at a PROT_NONE page) on all three paths.
+  Rates on the hosted EPYC 9255 (one core, CPU time, best of 4,
+  `crypto/drivers/keccak_many.tl b`; "mixed" is 70..600 bytes):
+
+  | hashes/s | 32 B | 136 B | 532 B | mixed |
+  |---|---|---|---|---|
+  | keccak256, before | 4.82 M | 1.80 M | 1.09 M | 1.36 M |
+  | keccak256 | 5.10 M | 2.58 M | 1.34 M | 1.74 M |
+  | keccak256_many (256 per call) | 23.3 M | 10.8 M | 6.8 M | 8.4 M |
+
   `tests/crypto/bench.sh` prints hash rates in CPU time. Constant time is
   checked twice. `ctlint.tl` checks the source: `ct_` functions have no
   branch, early return, secret loop bound, secret index or address, secret
