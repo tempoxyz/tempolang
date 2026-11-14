@@ -574,7 +574,15 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   another view before every eighth block with transactions, verified and
   never finalized, and the real proposal after it must still be the block:
   36 of 36 on t15 and 68 of 68 on the mixnet run (0 of 36 and 0 of 68
-  before).
+  before). The same soak again with the fix (4 tempo + 3 tl validators,
+  25 min at 20 tx/s with the 0x76 mix, four bursts of 300 including one in
+  reverse nonce order, a tl validator restarted in the middle of a burst):
+  31,209 transactions sent, every one landed (15,604 of 15,604
+  mempool-only, 15,605 of 15,605 over RPC, no nonce resyncs); the tl
+  validators proposed 2,027 blocks, all finalized as built (15,655
+  transactions), builds took 9-10 ms at p50, 62-70 ms at p99 and 175 ms at
+  most, 3 of 4,797 views were nullified, and the restarted validator made
+  its first proposal 13 s after it was stopped.
   On a mixed devnet (scripts/mixnet/up.sh, a 7-slot localnet at T13
   with 5 tempo v1.18.3 validators and the tl validator in slot 5) the
   tempo validators accept its blocks: the tempo pool includes a pending
