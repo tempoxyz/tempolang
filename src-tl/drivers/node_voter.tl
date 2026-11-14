@@ -11,8 +11,19 @@
 // and prints one summary line (plus "vbad <number> <verify> <code>" for a
 // real block that did not verify, "vneg <number> <verify>" for a mutant
 // that was not rejected).
+//
+// Before a block is verified, node_propose builds on its parent with the
+// block's timestamp, beneficiary, extra data and consensus context, which
+// must give the same block (same digest). For a block with transactions
+// the mempool (node/mempool.tl) is fed first, in this order: a copy of the
+// block's first tx with its last byte flipped (its signature: the build
+// must strike it and execute again without it), bytes that are no
+// transaction (refused when decoded), the block's transactions in order,
+// the first one again (a duplicate) and the previous block's first tx
+// (already included: refused). The summary counts these builds
+// (txblock_tried, txblock_match) and the mempool's counters.
 
-var wv: [u8; 256] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match ";
+var wv: [u8; 512] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty ";
 var pout: u64;
 var n_ptry: u64;
 var n_pmatch: u64;
@@ -37,15 +48,23 @@ var par: u64;
 var n_phtry: u64;
 var n_phmatch: u64;
 
+var n_txtry: u64;
+var n_txmatch: u64;
+var ptx: u64;               // the previous block's first tx
+var ptx_n: u64;
+var xb: u64;                // extra data of the block being rebuilt
+var mt: u64;                // a mutated tx
+var junk: [u8; 4] = "0000";
+
 fn wvw(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 256 {
+    while k > 0 fuel 512 {
         if wv[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while wv[i] != ' ' fuel 256 {
+    while wv[i] != ' ' fuel 512 {
         put(wv[i]);
         i = i + 1;
     }
@@ -99,11 +118,11 @@ fn do_block(num: u64, len: u64) -> u64 {
             }
         }
     }
-    // An empty block: our proposal with its timestamp, context and
-    // beneficiary must be the same block.
-    // (not for a held block: our own proposal would be the same block,
-    // verified)
-    if num % 4 != 1 && vt_decode(raw, len) == 0 && pl[fld(0, B_TXS)] == 0 && pl[fld(0, 0)] >= 5 {
+    // Our proposal with the block's timestamp, context, beneficiary and
+    // extra data (and its transactions in the mempool) must be the same
+    // block. (not for a held block: our own proposal would be the same
+    // block, verified)
+    if num % 4 != 1 && vt_decode(raw, len) == 0 && pl[fld(0, 0)] >= 5 {
         let hdr = fld(0, 0);
         let c = fld(hdr, 4);
         let inner = imp_inner(hdr);
@@ -113,12 +132,50 @@ fn do_block(num: u64, len: u64) -> u64 {
         vt_ctx_epoch = pv[fld(c, 0)];
         vt_ctx_pview = pv[fld(c, 2)];
         mem_copy(vt_ctx_leader, po[fld(c, 3)], 32);
+        let xf = fld(inner, I_EXTRA);
+        vt_extra_n = pl[xf];
+        mem_copy(xb, po[xf], pl[xf]);
+        vt_extra = xb;
+        let txs = fld(0, B_TXS);
+        let ntx = pl[txs];
+        if ntx > 0 {
+            n_txtry = n_txtry + 1;
+            enc_init();
+            enc_tx_2718(pv[txs]);
+            mem_copy(mt, wb, wp);
+            let mn = wp;
+            store8(mt + mn - 1, load8(mt + mn - 1) ^ 0x55);
+            mp_add(mt, mn);
+            mp_add(bufaddr(junk), 3);
+            let k = 0;
+            while k < ntx fuel 65536 {
+                enc_init();
+                enc_tx_2718(pv[txs] + k);
+                mp_add(wb, wp);
+                if k == 0 {
+                    mp_add(wb, wp);
+                }
+                k = k + 1;
+            }
+            if ptx_n > 0 {
+                mp_add(ptx, ptx_n);
+            }
+            enc_init();
+            enc_tx_2718(pv[txs]);
+            mem_copy(ptx, wb, wp);
+            ptx_n = wp;
+        }
         n_ptry = n_ptry + 1;
         if held_on == 1 {
             n_phtry = n_phtry + 1;
         }
-        if node_propose(par, pview, ms, pout) == 1 && mem_eq(pout, bh, 32) == 1 {
+        let pr = node_propose(par, pview, ms, pout);
+        vt_extra_n = 0;
+        if pr == 1 && mem_eq(pout, bh, 32) == 1 {
             n_pmatch = n_pmatch + 1;
+            if ntx > 0 {
+                n_txmatch = n_txmatch + 1;
+            }
             if held_on == 1 {
                 n_phmatch = n_phmatch + 1;
             }
@@ -128,6 +185,10 @@ fn do_block(num: u64, len: u64) -> u64 {
             put_num(num);
             put(' ');
             put_num(vt_propose_code);
+            put(' ');
+            put_num(ntx);
+            put(' ');
+            put_num(pr_nsel);
             put('\n');
         }
     }
@@ -166,7 +227,15 @@ fn main() -> u64 {
     dg2 = arena_alloc(64);
     pout = arena_alloc(64);
     held = arena_alloc(64);
+    ptx = arena_alloc(MP_MAXTX);
+    xb = arena_alloc(65536);
+    mt = arena_alloc(MP_MAXTX);
+    junk[0] = 0x02;
+    junk[1] = 0xc1;
+    junk[2] = 0xff;
+    if_txquiet = 1;
     pr_init();
+    mp_enable();
     tmp = arena_alloc(64);
     pa = arena_alloc(64);
     pb = arena_alloc(64);
@@ -187,6 +256,14 @@ fn main() -> u64 {
             }
         } else if tag == 'C' {
             chain = get_dec();
+        } else if tag == 'E' {
+            // E <epoch length>: boundaries get the CurrentCommittee system
+            // call and, from T15, the DKG outcome check
+            let el = get_dec();
+            imp_epoch_len = el;
+            if_epoch_len = el;
+        } else if tag == 'K' {
+            skip_line();
         } else if tag == 'B' {
             if inited == 0 {
                 imp_init(chain);
@@ -241,6 +318,17 @@ fn main() -> u64 {
     kv(15, n_pmatch);
     kv(17, n_phtry);
     kv(18, n_phmatch);
+    kv(19, n_txtry);
+    kv(20, n_txmatch);
+    kv(21, vt_n_prop_tx);
+    kv(22, vt_n_build_retry);
+    kv(23, mp_n_in);
+    kv(24, mp_n_dup);
+    kv(25, mp_n_inc);
+    kv(26, mp_n_bad);
+    kv(27, mp_n_seen);
+    kv(28, mp_n_strike);
+    kv(29, vt_n_build_empty);
     put('\n');
     flush();
     return 0;

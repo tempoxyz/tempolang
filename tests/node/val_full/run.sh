@@ -10,7 +10,8 @@
 #  2. the node input (genesis alloc as full state, then blocks 1..200
 #     executed and committed over it) with SECONDS=0 on an unregistered
 #     port: must print "node: caught up to 200 <block 200's hash>"
-#     (every block's state root matched).
+#     (every block's state root matched), and open the mempool file its
+#     "M" line names.
 #  3. a key that is no genesis player: with share "-" it catches up and
 #     prints "sx_validator: no share; following from epoch 0"; with a
 #     share file it fails 4.
@@ -21,6 +22,12 @@
 #     byte for byte (propose_match=150); every fourth block is only held,
 #     never verified, and the next one is proposed on it (node_propose
 #     verifies the held parent first: propose_held_match=50).
+#     Then the same driver over tests/node/devnet's t15 run (380 blocks,
+#     290 with transactions): node_propose builds every block from its
+#     transactions in the mempool, fed with a struck signature mutant, a
+#     non-transaction, a duplicate and an included tx around them, and
+#     must give the same block byte for byte (propose_match=285,
+#     txblock_match=216, txs_built=241).
 #  6. the snapshot the node writes as it stops (node_stop, JOURNAL.snap):
 #     the node input cut at block 150, then the full-state follower
 #     (drivers/node_follow.tl) loads it (root ok) and imports 151..200 all
@@ -41,10 +48,13 @@ gzip -dc $D/devnet200.txt.gz > "$OUT/in.txt"
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 PORT=$((20000 + $$ % 20000))
 run() { "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 < "$1" > "$OUT/o" 2> "$OUT/e" || true; }
-run "$OUT/in.txt"
+{ echo "M $OUT/mempool"; cat "$OUT/in.txt"; } > "$OUT/in_m.txt"
+: > "$OUT/mempool"
+run "$OUT/in_m.txt"
 H=$(awk '$1 == "B" && $2 == 200 {print substr($3, 3)}' "$OUT/in.txt")
 grep '^node:' "$OUT/o"
 if grep -q "^node: caught up to 200 $H\$" "$OUT/o"; then echo "catch-up: ok"; else echo "catch-up: FAIL"; fail=1; fi
+if grep -q "^node: mempool $OUT/mempool ok\$" "$OUT/o"; then echo "mempool source: ok"; else echo "mempool source: FAIL"; fail=1; fi
 # a key that is no genesis player: without a share ("-") it catches up and
 # follows as an observer (it joins through a reshare); with one it fails 4
 NK=1111111111111111111111111111111111111111111111111111111111111111
@@ -61,6 +71,8 @@ if grep -q 'sx_validator: fail 60' "$OUT/e"; then echo "canary no genesis: caugh
 STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 "$OUT/voter" < "$OUT/in.txt" | grep '^voter ' | tee "$OUT/v"
 grep -q ' valid=350 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
+gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
+grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=241 .* mp_inc=215 mp_bad=216 mp_seen=241 .* build_empty=0' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
 # 6: the snapshot after SECONDS (exit 3 on removal writes the same one)
 awk '/^B 151 /{exit} {print}' "$OUT/in.txt" > "$OUT/in150.txt"
 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/j" < "$OUT/in150.txt" > "$OUT/o" 2> "$OUT/e" || true

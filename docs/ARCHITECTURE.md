@@ -353,9 +353,10 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   through node/val_glue.tl, in place of consensus/hooks_stub.tl (the stub
   hooks above). Its votes depend on its own execution: node_verify checks
   the context (sx_hook_*) and executes the block and its unfinalized
-  ancestors over the full state, every root checked; node_propose builds an
-  empty block with the real state root, broadcasts it on channel 3 and
-  keeps it for the resolver; node_finalized commits. The node input comes
+  ancestors over the full state, every root checked; node_propose builds a
+  block from its mempool with the real roots (Building blocks, below),
+  broadcasts it on channel 3 and keeps it for the resolver; node_finalized
+  commits. The node input comes
   on stdin (scripts/node-devnet/val-input.sh): the genesis alloc and block
   0, which anchors the node and is the voter's genesis digest, then the
   RPC's finalized blocks, executed and committed before voting (catch-up
@@ -432,6 +433,35 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   committed with every state root matching (0 failures), 135 of 190
   finalizations carrying its finalize vote. It answers peers' Block
   requests only from the last 64 blocks (most marshal requests got Error).
+- **Building blocks**: node_propose builds its own payload, as tempo's
+  payload builder does (crates/payload/builder), rather than taking one
+  from a node. Its mempool (node/mempool.tl) holds raw EIP-2718
+  transactions in arrival order: scripts/node-devnet/mempool-feed.sh
+  copies a tempo node's pending transactions (eth_newPendingTransactionFilter,
+  eth_getRawTransactionByHash) into a file the validator reads without
+  blocking (the node input's "M <path>" line; tl-validator-full.sh does
+  both unless MEMPOOL=0). A transaction leaves the mempool when any block
+  applied (verified, committed or on the proposal's path) includes it, and
+  one that arrives after its block is refused by hash; duplicates, bytes
+  that are not one canonical transaction, system and subblock
+  transactions are refused too. Selection follows the builder's gas rules
+  with gas limits: the block's gas limits sum within its gas limit, and
+  those of non-payments (is_payment v1, v2 from T5, v3 from T15) within
+  the general gas limit, so no transaction spills into the incentive
+  section. The block is executed over the parent's overlay in build mode
+  (import.tl imp_build: no header comparisons, the failing tx's index
+  kept): a transaction that does not import (signature, nonce, fee, or
+  one the node cannot execute) is struck, left out and the block executed
+  again; three strikes drop it. The transactions root, gas used, receipts
+  root, logs bloom and state root of the last execution are sealed in, and
+  the block is verified like a peer's. tests/node/val_full rebuilds the
+  t15 devnet run (tests/node/devnet: TIP-20 transfers, legacy and 0x76,
+  calls, ConfigurableAccount upgrades and quorum-signed txs, 19 epoch
+  boundaries) from its parents with each block's transactions in the
+  mempool behind a signature mutant, a non-transaction, a duplicate and
+  an included tx: all 285 proposals, 216 with transactions (241 txs), are
+  the Rust-built blocks byte for byte; t15b and t15c give 675 of 675
+  (23 with transactions) and 450 of 450 (15).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and

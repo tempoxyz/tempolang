@@ -1,0 +1,335 @@
+// The validator's mempool (node lane): raw transactions (EIP-2718 bytes)
+// that node_propose (node/propose.tl) builds its blocks from.
+//
+// Source: a file or FIFO opened with mp_open (val_glue: the node input's
+// "M <path>" line), read without blocking by mp_poll, one transaction per
+// line as hex ("T <hex>" or "<hex>", 0x optional), as
+// scripts/node-devnet/mempool-feed.sh writes it from a tempo node's pool.
+// Drivers add transactions directly with mp_add.
+//
+// Entries live in a ring of MP_N slots in arrival order, which is the order
+// the builder tries them in. A transaction is dropped when a block that
+// includes it is applied (vt_apply calls mp_seen: verified, committed or on
+// a proposal's path), after MP_STRIKES builds it failed in, after MP_TTL_MS,
+// or as the oldest when the ring is full. The hashes of the last MP_INC
+// transactions seen in blocks are kept, so one that reaches the mempool
+// after its block (the feed lags the pool) is refused at once. A
+// duplicate of a live entry is refused too.
+
+const MP_N = 4096;
+const MP_NONE = 18446744073709551615;
+const MP_MAXTX = 131072;          // a larger transaction is refused
+const MP_LB = 1048576;            // line buffer (a longer line is dropped)
+const MP_STRIKES = 3;
+const MP_TTL_MS = 120000;
+const MP_INC = 8192;
+const MP_FREE = 0;
+const MP_NEW = 1;                 // not decoded yet
+const MP_OK = 2;                  // decodes as a transaction (node_propose)
+
+var mp_ready: u64;
+var mp_fd: u64;                   // 0: no source
+var mp_on: u64;                   // 1: blocks are watched (mp_open, mp_enable)
+var mp_raw: [u64; MP_N];
+var mp_cap: [u64; MP_N];
+var mp_len: [u64; MP_N];
+var mp_st: [u64; MP_N];
+var mp_strk: [u64; MP_N];
+var mp_t: [u64; MP_N];
+var mp_h64: [u64; MP_N];
+var mp_h: u64;                    // MP_N * 32
+var mp_head: u64;                 // ring positions (mod MP_N)
+var mp_tail: u64;
+var mp_live: u64;
+var mp_inc: [u64; MP_INC];        // first 8 hash bytes of included txs
+var mp_inc_n: u64;
+var mp_lb: u64;
+var mp_ll: u64;
+var mp_skip: u64;                 // dropping the rest of an overlong line
+var mp_tx: u64;                   // MP_MAXTX scratch
+var mp_hh: u64;                   // 32 scratch
+var mp_now: u64;
+
+// Counters (val_glue's stats line, the drivers' summaries).
+var mp_n_in: u64;                 // added
+var mp_n_dup: u64;                // refused: already live
+var mp_n_inc: u64;                // refused: already in a block
+var mp_n_bad: u64;                // refused: not hex, empty, too large, or not a transaction
+var mp_n_seen: u64;               // dropped: a block included it
+var mp_n_strike: u64;             // dropped: failed MP_STRIKES builds
+var mp_n_old: u64;                // dropped: older than MP_TTL_MS
+var mp_n_full: u64;               // dropped: the ring was full
+
+fn mp_init() -> u64 {
+    if mp_ready == 1 {
+        return 0;
+    }
+    mp_h = arena_alloc(MP_N * 32);
+    mp_lb = arena_alloc(MP_LB);
+    mp_tx = arena_alloc(MP_MAXTX);
+    mp_hh = arena_alloc(32);
+    mp_ready = 1;
+    return 0;
+}
+
+// Opens the source (a 0-terminated path) for non-blocking reads. 1 ok.
+fn mp_open(path: u64) -> u64 {
+    mp_init();
+    let fd = syscall6(2, path, 2048, 0, 0, 0, 0);    // O_RDONLY | O_NONBLOCK
+    if fd > 0xffffffff {
+        return 0;
+    }
+    mp_fd = fd;
+    mp_on = 1;
+    return 1;
+}
+
+// Watches applied blocks (mp_seen) without a source: drivers that mp_add.
+fn mp_enable() -> u64 {
+    mp_init();
+    mp_on = 1;
+    return 0;
+}
+
+fn mp_slot(q: u64) -> u64 {
+    return q % MP_N;
+}
+
+fn mp_drop(s: u64) -> u64 {
+    if mp_st[s] != MP_FREE {
+        mp_st[s] = MP_FREE;
+        mp_live = mp_live - 1;
+    }
+    while mp_head < mp_tail && mp_st[mp_slot(mp_head)] == MP_FREE fuel MP_N {
+        mp_head = mp_head + 1;
+    }
+    return 0;
+}
+
+// The live entry with hash h32, or MP_NONE.
+fn mp_find(h32: u64) -> u64 {
+    let k = load64(h32);
+    let q = mp_head;
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] != MP_FREE && mp_h64[s] == k && mem_eq(mp_h + s * 32, h32, 32) == 1 {
+            return s;
+        }
+        q = q + 1;
+    }
+    return MP_NONE;
+}
+
+fn mp_was_included(h32: u64) -> u64 {
+    let k = load64(h32);
+    let n = mp_inc_n;
+    if n > MP_INC {
+        n = MP_INC;
+    }
+    let i = 0;
+    while i < n fuel MP_INC {
+        if mp_inc[i] == k {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Adds n raw bytes at p. 1 added, 0 refused (counted).
+fn mp_add(p: u64, n: u64) -> u64 {
+    mp_init();
+    if n == 0 || n > MP_MAXTX {
+        mp_n_bad = mp_n_bad + 1;
+        return 0;
+    }
+    keccak256(p, n, mp_hh);
+    if mp_was_included(mp_hh) == 1 {
+        mp_n_inc = mp_n_inc + 1;
+        return 0;
+    }
+    if mp_find(mp_hh) != MP_NONE {
+        mp_n_dup = mp_n_dup + 1;
+        return 0;
+    }
+    if mp_tail - mp_head == MP_N {
+        mp_n_full = mp_n_full + 1;
+        mp_drop(mp_slot(mp_head));
+    }
+    let s = mp_slot(mp_tail);
+    mp_tail = mp_tail + 1;
+    if mp_raw[s] == 0 || mp_cap[s] < n {
+        let c = n + 64;
+        if c < 512 {
+            c = 512;
+        }
+        mp_raw[s] = arena_alloc(c);
+        mp_cap[s] = c;
+    }
+    mem_copy(mp_raw[s], p, n);
+    mp_len[s] = n;
+    mp_st[s] = MP_NEW;
+    mp_strk[s] = 0;
+    mp_t[s] = mp_now;
+    mp_h64[s] = load64(mp_hh);
+    mem_copy(mp_h + s * 32, mp_hh, 32);
+    mp_live = mp_live + 1;
+    mp_n_in = mp_n_in + 1;
+    return 1;
+}
+
+fn mp_hexv(c: u64) -> u64 {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return c - 'A' + 10;
+    }
+    return 16;
+}
+
+// One input line (without its newline): "T <hex>" or "<hex>".
+fn mp_line(p: u64, n: u64) -> u64 {
+    let i = 0;
+    if n > 0 && load8(p) == 'T' {
+        i = 1;
+    }
+    while i < n && (load8(p + i) == ' ' || load8(p + i) == '\r') fuel 16 {
+        i = i + 1;
+    }
+    let e = n;
+    while e > i && (load8(p + e - 1) == ' ' || load8(p + e - 1) == '\r') fuel 16 {
+        e = e - 1;
+    }
+    if i == e {
+        return 0;                 // blank line
+    }
+    if i + 1 < e && load8(p + i) == '0' && load8(p + i + 1) == 'x' {
+        i = i + 2;
+    }
+    if (e - i) % 2 != 0 || (e - i) / 2 > MP_MAXTX {
+        mp_n_bad = mp_n_bad + 1;
+        return 0;
+    }
+    let m = 0;
+    while i < e fuel MP_LB {
+        let h = mp_hexv(load8(p + i));
+        let l = mp_hexv(load8(p + i + 1));
+        if h > 15 || l > 15 {
+            mp_n_bad = mp_n_bad + 1;
+            return 0;
+        }
+        store8(mp_tx + m, h * 16 + l);
+        m = m + 1;
+        i = i + 2;
+    }
+    return mp_add(mp_tx, m);
+}
+
+// Drops entries past MP_TTL_MS (now: ms).
+fn mp_expire(now: u64) -> u64 {
+    mp_now = now;
+    let q = mp_head;
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] != MP_FREE && now > mp_t[s] + MP_TTL_MS {
+            mp_n_old = mp_n_old + 1;
+            mp_drop(s);
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// Reads what the source has (never blocks); returns the entries added.
+fn mp_poll(now: u64) -> u64 {
+    if mp_fd == 0 {
+        return 0;
+    }
+    mp_now = now;
+    let added = 0;
+    while 1 fuel 4096 {
+        let r = syscall6(0, mp_fd, mp_lb + mp_ll, MP_LB - mp_ll, 0, 0, 0);
+        if r == 0 || r > MP_LB {
+            break;                // nothing now (EOF of a file, EAGAIN) or an error
+        }
+        let end = mp_ll + r;
+        let st = 0;
+        let i = mp_ll;
+        while i < end fuel MP_LB {
+            if load8(mp_lb + i) == '\n' {
+                if mp_skip == 0 {
+                    added = added + mp_line(mp_lb + st, i - st);
+                }
+                mp_skip = 0;
+                st = i + 1;
+            }
+            i = i + 1;
+        }
+        // keep the partial last line
+        let rest = end - st;
+        if rest == MP_LB {
+            mp_skip = 1;          // overlong: drop it up to its newline
+            mp_n_bad = mp_n_bad + 1;
+            rest = 0;
+        } else if st > 0 && rest > 0 {
+            let k = 0;
+            while k < rest fuel MP_LB {
+                store8(mp_lb + k, load8(mp_lb + st + k));
+                k = k + 1;
+            }
+        }
+        mp_ll = rest;
+    }
+    mp_expire(now);
+    return added;
+}
+
+// The transactions of the decoded block in pool slot blk were included:
+// drop them and remember their hashes.
+fn mp_seen(blk: u64) -> u64 {
+    if mp_on == 0 {
+        return 0;
+    }
+    let txs = fld(blk, B_TXS);
+    let n = pl[txs];
+    let k = 0;
+    while k < n fuel 65536 {
+        enc_init();
+        enc_tx_2718(pv[txs] + k);
+        keccak256(wb, wp, mp_hh);
+        if mp_was_included(mp_hh) == 0 {
+            mp_inc[mp_inc_n % MP_INC] = load64(mp_hh);
+            mp_inc_n = mp_inc_n + 1;
+        }
+        if mp_live > 0 {
+            let s = mp_find(mp_hh);
+            if s != MP_NONE {
+                mp_n_seen = mp_n_seen + 1;
+                mp_drop(s);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A build failed on entry s: drop it after MP_STRIKES.
+fn mp_strike(s: u64) -> u64 {
+    mp_strk[s] = mp_strk[s] + 1;
+    if mp_strk[s] >= MP_STRIKES {
+        mp_n_strike = mp_n_strike + 1;
+        mp_drop(s);
+    }
+    return 0;
+}
+
+// Refused after decoding (not a transaction, a system tx, a subblock tx).
+fn mp_reject(s: u64) -> u64 {
+    mp_n_bad = mp_n_bad + 1;
+    mp_drop(s);
+    return 0;
+}

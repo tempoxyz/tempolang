@@ -25,7 +25,11 @@
 #      restart goes straight back to following; anything else: exit 3),
 #      CACHE (val-input.sh's cache, default JOURNAL.input; the node input
 #      itself goes to JOURNAL.node; refreshed every REFRESH seconds, default
-#      30, and a restart starts from it without waiting on an RPC)
+#      30, and a restart starts from it without waiting on an RPC),
+#      MEMPOOL (1, the default: scripts/node-devnet/mempool-feed.sh copies
+#      the RPCs' pending transactions to JOURNAL.mempool, emptied at each
+#      start, which the node input names on an "M" line, and the validator
+#      builds its proposals from them; 0: empty proposals)
 set -eu
 SLOT=$1; G=$2
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -97,12 +101,20 @@ V=$$
     pick 1 && sh "$R/scripts/node-devnet/val-input.sh" "$G" "$RPC" > /dev/null 2>&1 || :
   done ) < /dev/null > /dev/null 2>&1 &
 RF=$!
+FD=
+if [ "${MEMPOOL:-1}" = 1 ]; then
+  : > "$J.mempool"
+  sh "$R/scripts/node-devnet/mempool-feed.sh" "$RPCS" "$J.mempool" < /dev/null > /dev/null 2>&1 &
+  FD=$!
+  { echo "M $J.mempool"; cat "$J.node"; } > "$J.node.m" && mv "$J.node.m" "$J.node"
+fi
 PORT=${SLOT##*:}
 trap '' PIPE
 # no share (a validator that joins through a reshare): "-"
 SHARE=$SLOT/signing.share; [ -f "$SHARE" ] || SHARE=-
 st=0
 nice -n 5 "$BIN" "$PORT" "$SK" "$SHARE" "$G" "${SECONDS_RUN:-1000000000}" "$J" "${TMO_MS:-2000}" "${VERBOSE:-0}" "${DROP3:-0}" "${FETCH_MS:-300}" "${DROP1:-0}" "${DROP1K:-5}" "${ALONE_MS:-20000}" < "$J.node" || st=$?
+[ -z "$FD" ] || kill "$FD" 2> /dev/null || :
 # 3: removed by a reshare and then alone (no peer or no finalization for
 # a while): follow the chain from the RPCs as the tl follower does
 # (scripts/mixnet/tl-follow.sh, snapshot JOURNAL.snap) instead of stalling
