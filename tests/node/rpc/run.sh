@@ -202,6 +202,35 @@ for rb in 16384 32768; do
       else o[m]++ }
     END { for (x in n) printf "ring_%s: %s traced %d/%d, unavailable %d/%d, older %d\n", rb, x, k[x], t[x], uk[x], u[x], o[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
 done
+# The capture's code table is kept by reference (node/rpc_trace_state.tl):
+# a code entry lives while a block in the capture ring read it, and a block
+# whose code does not fit the table drops the capture's oldest blocks first.
+# presto_fin (30 blocks) and moderato_43m (10) with every block kept
+# ("H 0 0 CB": a code table of CB bytes): the table stays within CB, every
+# by-number trace of a block the capture keeps equals the Rust node's
+# answer, and one whose code went answers -32000 like a lost block.
+for spec in presto_fin:32768 presto_fin:57344 moderato_43m:40960; do
+  fx=${spec%:*}; cb=${spec#*:}
+  gzip -dc $D/$fx/trace_rust.jsonl.gz > "$OUT/cc_r"
+  gzip -dc $D/$fx/trace_requests.jsonl.gz | paste -d '\t' - "$OUT/cc_r" \
+    | grep -E '"method":"(debug_traceBlockByNumber|trace_block|trace_replayBlockTransactions)","params":\["0x' > "$OUT/cc_qr" || true
+  cut -f1 "$OUT/cc_qr" > "$OUT/cc_q"
+  cut -f2 "$OUT/cc_qr" | jq -cS 'if has("error") then {error: .error.code} else {result: .result} end' > "$OUT/cc_ref"
+  jq -r '[.method, (.params[0] | ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end)))] | @tsv' "$OUT/cc_q" > "$OUT/cc_mb"
+  { echo "H 0 0 $cb"; echo "Q 1000000 0"; gzip -dc $D/$fx/stream.txt.gz; sed 's/^/J /' "$OUT/cc_q"; } | "$OUT/follow_pre" > "$OUT/cc_log"
+  sm=$(grep '^summary' "$OUT/cc_log" | tail -1)
+  ro=$(echo "$sm" | sed -n 's/.* rpc_oldest=\([0-9]*\).*/\1/p'); to=$(echo "$sm" | sed -n 's/.* trace_oldest=\([0-9]*\).*/\1/p')
+  cbytes=$(echo "$sm" | sed -n 's/.* trace_code_bytes=\([0-9]*\).*/\1/p')
+  if [ "$cbytes" -le "$cb" ]; then within=1; else within=0; fi
+  echo "code_${fx}_$cb: $(echo "$sm" | grep -o 'rpc_oldest=.*') within=$within" >> "$OUT/actual"
+  grep '^rpc ' "$OUT/cc_log" | cut -c5- | jq -cS 'if has("error") then {error: .error.code} else {result: .result} end' > "$OUT/cc_tl"
+  paste -d '\t' "$OUT/cc_mb" "$OUT/cc_ref" "$OUT/cc_tl" | awk -F '\t' -v ro="$ro" -v to="$to" -v tag="${fx}_$cb" '
+    { m = $1; b = $2 + 0; n[m]++
+      if (b >= ro && b >= to) { t[m]++; if ($3 == $4) k[m]++; else if (bad++ < 3) print "code table mismatch " m " " b ": rust " substr($3, 1, 200) " tl " substr($4, 1, 200) > "/dev/stderr" }
+      else if (b >= ro) { u[m]++; if ($4 == "{\"error\":-32000}") uk[m]++ }
+      else o[m]++ }
+    END { for (x in n) printf "code_%s: %s traced %d/%d, unavailable %d/%d, older %d\n", tag, x, k[x], t[x], uk[x], u[x], o[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
+done
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo

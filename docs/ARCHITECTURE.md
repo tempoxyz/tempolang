@@ -1294,7 +1294,27 @@ gives the window: rpc_oldest (the oldest block kept), trace_oldest (the
 oldest traceable), trace_blocks / trace_bytes, trace_code_bytes and
 rpc_blocks / rpc_bytes ("H <port> <bytes>" sets the block ring's size;
 tests/node/rpc runs presto_40m with 16 and 32 KiB rings: every trace of a
-block both keep matches, one the capture lost answers -32000). A replay answers
+block both keep matches, one the capture lost answers -32000). Code is kept
+by reference: a block's first read of a code hash adds a code record (the
+hash) and one reference to the code table's entry, the references go with
+the block's records (the ring wrapping over them, a re-import of its
+number, a block not filed or aborted), and an entry with none is freed
+(backward-shift deletion keeps the hash table's probe chains whole). The
+code lives in a heap of 128 MiB ("H <port> <bytes> <code bytes>" sets it),
+compacted when its free space is scattered; a block whose code does not fit
+drops the capture's oldest blocks until it does, or is not filed, so a
+block whose code went answers -32000 like a lost one. Before, the table
+kept every code ever read and, once full, silently stopped, leaving every
+later block that read new code untraceable. Code a replay creates is freed
+at the next replay or capture. The code records cost 120 bytes per code a
+block read: trace_bytes grew 2.2% on presto_40m (103680 to 105960), 3.5% on
+moderato_43m, 4.0% on presto_fin and 1.6% on devnet_dev, and each entry is
+64 bytes (8 MiB for the 131072 entries; 16 more per code in the heap).
+tests/node/rpc keeps every block with tiny code tables: presto_fin (30
+blocks, 67928 code bytes unbounded) with 57344 bytes keeps 24 blocks in
+51640 bytes (98/98 by-number traces match, 24/24 of the dropped blocks
+answer -32000) and with 32768 keeps 5 in 24616 (22/22, 100/100);
+moderato_43m (56168) with 40960 keeps 9 of 10 in 38000 (38/38, 4/4). A replay answers
 reads from those records and keeps its writes in an overlay, so it runs on the
 sparse and the full build alike and never touches the backend; it runs the
 block's txs in order, each on a fresh tl-exec state cache (so state.tl at the
