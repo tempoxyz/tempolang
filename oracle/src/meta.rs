@@ -97,6 +97,8 @@ pub fn program(name: &str) -> Option<Program> {
         "validator_config_v2" => &crate::tables::VALIDATOR_CONFIG_V2,
         "storage_credits" => &crate::tables::STORAGE_CREDITS,
         "tip20_channel_reserve" => &crate::tables::TIP20_CHANNEL_RESERVE,
+        "signature_verifier" => &crate::tables::SIGNATURE_VERIFIER,
+        "zone_verifier" => &crate::tables::ZONE_VERIFIER,
         _ => return None,
     };
     Some(t.program())

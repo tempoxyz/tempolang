@@ -489,3 +489,45 @@ pub const TIP20_CHANNEL_RESERVE: Table = Table {
     ],
 };
 
+/// examples/precompiles/signature_verifier.tl
+pub const SIGNATURE_VERIFIER: Table = Table {
+    states: &[
+        ("key_sig_type", StateKind::Map2, [Ty::Address, Ty::Address], false),
+        ("key_expiry", StateKind::Map2, [Ty::Address, Ty::Address], false),
+        ("key_revoked", StateKind::Map2, [Ty::Address, Ty::Address], false),
+        ("retired", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("signer", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("verdict", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("block_timestamp", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("prim_ok", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("prim_recovers", StateKind::Map2, [Ty::U64, Ty::Bytes32], true),
+        ("prim_signer", StateKind::Map2, [Ty::U64, Ty::Bytes32], true),
+        ("tempo_ok", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("keychain", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("legacy", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("inner_primitive", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("inner_type", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("user", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("kc_recovers", StateKind::Map2, [Ty::U64, Ty::Bytes32], true),
+        ("kc_key", StateKind::Map2, [Ty::U64, Ty::Bytes32], true),
+    ],
+    ops: &[
+        ("recover", &[Ty::Address, Ty::Bytes32, Ty::U64]),
+        ("verify", &[Ty::Address, Ty::Address, Ty::Bytes32, Ty::U64]),
+        ("verify_keychain", &[Ty::Address, Ty::Address, Ty::Bytes32, Ty::U64]),
+        ("verify_keychain_admin", &[Ty::Address, Ty::Address, Ty::Bytes32, Ty::U64]),
+    ],
+};
+
+/// examples/precompiles/zone_verifier.tl
+pub const ZONE_VERIFIER: Table = Table {
+    states: &[
+        ("verdict", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("portal_of", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("config_nitro", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("config_no_proof", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("proof_empty", StateKind::Map1, [Ty::U64, Ty::U256], true),
+        ("attested", StateKind::Map2, [Ty::U64, Ty::U64], true),
+    ],
+    ops: &[("verify", &[Ty::Address, Ty::U64, Ty::U64, Ty::U64])],
+};

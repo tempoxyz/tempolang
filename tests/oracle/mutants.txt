@@ -118,6 +118,23 @@ source|cr-top-up-keeps-close-request|examples/precompiles/tip20_channel_reserve.
 source|cr-open-no-credit-spend|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|        storage_credits[sender] -= 1;|
 source|cr-close-no-credit|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|        storage_credits[payer] += 1;|
 source|cr-withdraw-no-refund|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    let refund = escrow[channel];|    let refund = escrow[channel] - escrow[channel];
+source|sv-kc-no-revoked|examples/precompiles/signature_verifier.tl|signature_verifier-T15|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 0 {|        if key_expiry[account][kc_key[sig][hash]] != 0 {
+source|sv-kc-expiry-le|examples/precompiles/signature_verifier.tl|signature_verifier-T15|            if block_timestamp < key_expiry[account][kc_key[sig][hash]] {|            if block_timestamp <= key_expiry[account][kc_key[sig][hash]] {
+source|sv-kc-type-ne|examples/precompiles/signature_verifier.tl|signature_verifier-T15|                if key_sig_type[account][kc_key[sig][hash]] == inner_type[sig] {|                if key_sig_type[account][kc_key[sig][hash]] != inner_type[sig] {
+source|sv-kc-no-retired|examples/precompiles/signature_verifier.tl|signature_verifier-T15|    if user[sig] == account && !retired[kc_key[sig][hash]] {|    if user[sig] == account {
+source|sv-admin-root-ne|examples/precompiles/signature_verifier.tl|signature_verifier-T15|        if kc_key[sig][hash] == account {|        if kc_key[sig][hash] != account {
+source|sv-legacy-reason|examples/precompiles/signature_verifier.tl|signature_verifier-T15|    require !legacy[sig] else InvalidFormat;|    require !legacy[sig] else InvalidSignature;
+source|sv-recover-reason|examples/precompiles/signature_verifier.tl|signature_verifier-T15|    require prim_recovers[sig][hash] else InvalidSignature;|    require prim_recovers[sig][hash] else InvalidFormat;
+source|sv-verify-ne|examples/precompiles/signature_verifier.tl|signature_verifier-T15|    if prim_signer[sig][hash] == who {|    if prim_signer[sig][hash] != who {
+native|sv-kc-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|verify_keychain|5
+native|sv-admin-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|verify_keychain_admin|5
+native|sv-recover-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|recover|0
+source|zv-portal-ne|examples/precompiles/zone_verifier.tl|zone_verifier-T15|    if sender == portal_of[zone_id] {|    if sender != portal_of[zone_id] {
+source|zv-no-proof-any|examples/precompiles/zone_verifier.tl|zone_verifier-T15|            if config_no_proof[config] && proof_empty[proof] {|            if config_no_proof[config] {
+source|zv-verdict-stays|examples/precompiles/zone_verifier.tl|zone_verifier-T15|    verdict = 0;|
+source|zv-attested-not|examples/precompiles/zone_verifier.tl|zone_verifier-T15|            if attested[zone_id][proof] {|            if !attested[zone_id][proof] {
+native|zv-portal-jcc|examples/precompiles/zone_verifier.tl|zone_verifier-T15|verify|0
+native|zv-attested-jcc|examples/precompiles/zone_verifier.tl|zone_verifier-T15|verify|3
 # Live canaries: every program of the live gate has planted bugs a live session
 # against tl-ref must catch.
 live|fm-post-tx-credits-payer|examples/fees.tl|-|        collected_fees[beneficiary][fee_token] += actual_spending;|        collected_fees[fee_payer][fee_token] += actual_spending;
@@ -148,6 +165,10 @@ live|sc-direct-credit-gt1|examples/precompiles/storage_credits.tl|-|        if c
 live|sc-mint-cap-le|examples/precompiles/storage_credits.tl|-|        if credits[owner] < U64_MAX {|        if credits[owner] <= U64_MAX {
 live|cr-close-capture-lt|examples/precompiles/tip20_channel_reserve.tl|-|    require capture - settled[channel] <= escrow[channel] else AmountExceedsDeposit;|    require capture - settled[channel] < escrow[channel] else AmountExceedsDeposit;
 live|cr-withdraw-grace-off|examples/precompiles/tip20_channel_reserve.tl|-|    require now - CLOSE_GRACE_PERIOD >= close_requested_at[channel] else CloseNotReady;|    require now - CLOSE_GRACE_PERIOD > close_requested_at[channel] else CloseNotReady;
+live|sv-kc-no-revoked|examples/precompiles/signature_verifier.tl|-|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 0 {|        if key_expiry[account][kc_key[sig][hash]] != 0 {
+live|sv-kc-expiry-le|examples/precompiles/signature_verifier.tl|-|            if block_timestamp < key_expiry[account][kc_key[sig][hash]] {|            if block_timestamp <= key_expiry[account][kc_key[sig][hash]] {
+live|zv-portal-ne|examples/precompiles/zone_verifier.tl|-|    if sender == portal_of[zone_id] {|    if sender != portal_of[zone_id] {
+live|zv-no-proof-any|examples/precompiles/zone_verifier.tl|-|            if config_no_proof[config] && proof_empty[proof] {|            if config_no_proof[config] {
 native|n-increment-jcc|examples/precompiles/nonce.tl|nonce-T15|increment_nonce|2
 native|n-expiring-jcc|examples/precompiles/nonce.tl|nonce-T15|check_and_mark_expiring_nonce|3
 native|r-create-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_policy|2
