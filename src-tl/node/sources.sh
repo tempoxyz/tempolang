@@ -6,7 +6,7 @@
 C=${CRYPTO_DIR:-$S/crypto}
 T=${STORE_DIR:-$S/store}
 # BLS12-381 MinSig files, in link order, for FIN=1 (see the end).
-FIN_BLS="bls12381_consts bls12381_h2c_consts bls12381_fp bls12381_fpmul bls12381_jit bls12381_tower bls12381_curve bls12381_codec bls12381_pairing bls12381_h2c bls12381_fr"
+FIN_BLS="bls12381_consts bls12381_h2c_consts bls12381_fp bls12381_fpmul jit_map bls12381_jit bls12381_tower bls12381_curve bls12381_codec bls12381_pairing bls12381_h2c bls12381_fr"
 if [ -f "$C/hooks.tl" ]; then
   CRYPTO="$C/keccak.tl $C/keccak_f.tl $C/sha256.tl $C/secp256k1.tl $C/ecrecover.tl"
   if [ -f "$C/p256.tl" ]; then CRYPTO="$CRYPTO $C/p256.tl"; fi
@@ -147,6 +147,6 @@ HOOKS="$PC $ST $EXEC ${HANDLER_FILES:-} $DKG"
 FINS=""
 if [ "${FIN:-0}" = 1 ]; then
   case " $CRYPTO $EXEC " in *"/sha256.tl "*) ;; *) FINS="$C/sha256.tl";; esac
-  case " $EXEC " in *"/bls12381_pairing.tl "*) ;; *) for b in $FIN_BLS; do FINS="$FINS $C/$b.tl"; done;; esac
+  case " $EXEC " in *"/bls12381_pairing.tl "*) ;; *) for b in $FIN_BLS; do case " $CRYPTO $FINS " in *"/$b.tl "*) ;; *) FINS="$FINS $C/$b.tl";; esac; done;; esac
   FINS="$FINS $S/consensus/codec.tl $S/consensus/verify.tl $S/node/fin.tl"
 fi
