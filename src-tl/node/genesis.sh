@@ -9,6 +9,7 @@
 #   S <addr> <slot32> <value32>             per alloc storage slot
 #   R <debug_getRawBlock hex of block 0>
 # usage: genesis.sh <genesis.json> <rpc url> [count] > vectors.txt
+# (rpc url may be a file holding block 0 as fetch.sh lines, B and R)
 # (tempoxyz/tempo crates/chainspec/src/genesis/{presto,moderato}.json). With
 # count > 1, blocks 1..count-1 follow as fetch.sh lines (PRE=1 prestate).
 set -eu
@@ -21,7 +22,7 @@ jq -r '
   "C \(.config.chainId)",
   "G \(.nonce | pad) \(.timestamp | num) \(.gasLimit | num) \(.baseFeePerGas | num) \(.extraData // "0x") \(.mixHash // "0x00") \(.coinbase // "0x0000000000000000000000000000000000000000")"' "$G"
 sh "$D/forks.sh" "$G"
-sh "$D/fetch.sh" "$RPC" 0 1 > "$TMP"
+if [ -f "$RPC" ]; then cp "$RPC" "$TMP"; else sh "$D/fetch.sh" "$RPC" 0 1 > "$TMP"; fi
 grep '^B' "$TMP"
 jq -r '
   def pad64: ltrimstr("0x") | if length < 64 then ("0" * (64 - length)) + . else . end;
