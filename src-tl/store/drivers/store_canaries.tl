@@ -10,7 +10,10 @@
 //     builder, state_root_full) after each commit, and must change on the
 //     second insert. Guards against an incremental walk that treats a
 //     stored node whose path merely starts with the new key's path as a
-//     match and skips the new leaf, leaving the pre-insert root.
+//     match and skips the new leaf, leaving the pre-insert root. Then a
+//     5,000-slot account, a rebuild (st_compact, which inserts a trie that
+//     large grouped by key prefix) and a block after it: the rebuilt root
+//     must equal the incremental one and state_root_full.
 //   store_canaries root_dst [seeds] [rounds]
 //     The same property randomized: rounds of inserts, overwrites and
 //     deletes of hashed-length keys, half of them derived from an existing
@@ -263,6 +266,39 @@ fn sc_root() -> u64 {
     state_root_full(f2);
     sc_check(sc_eq(r2, f2, 32), 9, 2, 3);
     sc_check(1 - sc_eq(r2, r1, 32), 9, 2, 4);
+    state_commit();
+    // 3. A rebuild (st_compact, as a snapshot load does) of a storage trie
+    //    past ST_SORT_MIN slots, which it inserts grouped by key prefix:
+    //    the same root as the incremental one and the full recompute, and
+    //    blocks after it (splits of the rebuilt nodes) still agree.
+    store8(addr, 0x70);
+    sc_check(state_begin_block(3, r2) == IF_OK, 9, 3, 1);
+    state_set_account(addr, 1, bal, st_kempty);
+    i = 0;
+    while i < 5000 fuel 5000 {
+        sc_word32(slot, i * 7919 + 3);
+        sc_word32(val, i + 1);
+        state_sstore(addr, slot, val);
+        i = i + 1;
+    }
+    state_root(r1);
+    state_commit();
+    st_compact();
+    state_root(r2);
+    state_root_full(f2);
+    sc_check(sc_eq(r2, r1, 32), 9, 3, 2);
+    sc_check(sc_eq(r2, f2, 32), 9, 3, 3);
+    sc_check(state_begin_block(4, r2) == IF_OK, 9, 3, 4);
+    i = 0;
+    while i < 64 fuel 64 {
+        sc_word32(slot, i * 104729 + 11);
+        sc_word32(val, i + 9);
+        state_sstore(addr, slot, val);
+        i = i + 1;
+    }
+    state_root(r1);
+    state_root_full(f2);
+    sc_check(sc_eq(r1, f2, 32), 9, 3, 5);
     state_commit();
     return sc_summary(0);
 }
