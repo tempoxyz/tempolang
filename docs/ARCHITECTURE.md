@@ -926,8 +926,16 @@ quantity), and an absent account reads zero code and storage hashes with
 empty storage proofs. The proofs come through a seam: on the full state
 (`rpc_proof_full.tl`) each one is the encoding of every node on the key's
 path in the mpt_mem tries state_root keeps (`store/mpt_mem.tl` nodes, root
-first, embedded nodes included as alloy-trie's retainer keeps them); the
-prestate build (`rpc_proof_sparse.tl`) answers "state unavailable".
+first, embedded nodes included as alloy-trie's retainer keeps them). The
+witness build (`rpc_proof_sparse.tl`) walks the head block's post-state
+trie, which `state_store.tl` keeps after the block's state_root (the parent
+trie of its W lines with the block's writes applied, until the next block
+or an eth_call opens one): every account and slot the head block touched
+proves exactly, and so does an absent key whose path ends inside revealed
+nodes; a path into a node the witness did not carry, or a follower without
+W lines, answers "state unavailable". `presto_wit` checks it on a mainnet
+block against rpc.tempo.xyz (12 of 21 match: all 9 touched accounts with
+their slots and 3 empty-storage probes; the other 9 are absent keys).
 `scripts/node-rpc/proof_queries.sh` writes the requests for a chain's head
 (every account and slot its blocks touched with absent slots, absent
 accounts, key forms, block tags and errors); `tests/node/rpc`'s devnet_dev

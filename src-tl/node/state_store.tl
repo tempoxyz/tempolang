@@ -191,6 +191,7 @@ fn ss_find(acct: u64, key32: u64) -> u64 {
 
 fn prestate_reset() -> u64 {
     sv_init();
+    ws_gen = ws_gen + 1;
     sv_n = 0;
     ss_n = 0;
     sj_n = 0;
@@ -245,8 +246,20 @@ fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
 
 // ---- iface.tl state hooks ----
 
+// The post-state trie of the last block whose root was computed (for
+// node/rpc_proof_sparse.tl's eth_getProof): its root node and each
+// account's changed storage trie (node id + 1, 0: unchanged), valid while
+// ws_gen is still ws_post_gen (the next state_begin_block drops the
+// block's nodes).
+var ws_gen: u64;
+var ws_post: u64;
+var ws_post_gen: u64;
+var ws_post_ok: u64;
+var ws_post_st: u64;          // SV_MAXA u64
+
 fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     sv_init();
+    ws_gen = ws_gen + 1;
     ws_num = number;
     ws_init();
     sj_n = 0;
@@ -848,8 +861,13 @@ fn ws_root(out32: u64) -> u64 {
     let m_reads = wt_missing;
     ws_read_miss = ws_read_miss + m_reads;
     let root = ws_ptrie;
+    if ws_post_st == 0 {
+        ws_post_st = mmap(8 * SV_MAXA);
+    }
+    ws_post_ok = 0;
     let i = 0;
     while i < sv_n fuel SV_MAXA {
+        store64(ws_post_st + 8 * i, 0);
         let dirty = sv_set[i] + sv_wiped[i] + sv_st[i] + sv_ccw[i];
         let s = 0;
         while s < ss_n fuel SV_MAXS {
@@ -902,6 +920,7 @@ fn ws_root(out32: u64) -> u64 {
                 }
                 if changed == 1 {
                     wt_root(st, ws_sroot);
+                    store64(ws_post_st + 8 * i, st + 1);
                 }
                 if wt_missing > mm && ws_need_storage != 1 {
                     ws_need_acct = i;
@@ -964,6 +983,9 @@ fn ws_root(out32: u64) -> u64 {
         ws_missing_blocks = ws_missing_blocks + 1;
         return IF_UNAVAILABLE;
     }
+    ws_post = root;
+    ws_post_gen = ws_gen;
+    ws_post_ok = 1;
     return IF_OK;
 }
 
