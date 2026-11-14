@@ -177,6 +177,7 @@ fn imp_init(chain: u64) -> u64 {
     imp_bloom = arena_alloc(256);
     imp_rbloom = arena_alloc(256);
     imp_root = arena_alloc(32);
+    imp_b_rroot = arena_alloc(32);
     imp_p_hash = arena_alloc(32);
     imp_p_state_root = arena_alloc(32);
     imp_sys = arena_alloc(IMP_MAX_TX);
@@ -1389,7 +1390,18 @@ fn imp_committee(hdr: u64) -> u64 {
     return 0;
 }
 
+// Build mode (imp_build = 1, node/propose.tl): the header's gas used,
+// receipts root, logs bloom and state root are not compared but left in
+// imp_b_gas, imp_b_rroot, imp_bloom and imp_root for the builder to seal;
+// a transaction that is invalid (sender, validation, a system or subblock
+// tx) leaves its index in imp_bad_tx.
+var imp_build: u64;
+var imp_bad_tx: u64;
+var imp_b_gas: u64;
+var imp_b_rroot: u64;     // 32
+
 fn imp_execute(blk: u64) -> u64 {
+    imp_bad_tx = 18446744073709551615;
     let e = imp_execute1(blk);
     if cap_full != 0 {
         return U_CAP;
@@ -1422,6 +1434,7 @@ fn imp_execute1(blk: u64) -> u64 {
             return U_SENDER;
         }
         if s != IF_OK {
+            imp_bad_tx = k;
             return E_SENDER;
         }
         k = k + 1;
@@ -1488,6 +1501,10 @@ fn imp_execute1(blk: u64) -> u64 {
         let t = pv[txs] + k;
         let s = 0;
         if load8(imp_sys + k) == 1 {
+            if imp_build == 1 {
+                imp_bad_tx = k;
+                return E_SYSTEM_TX;
+            }
             // validate_tx_pre_execution, then BlockSection: one system tx
             // at most, and nothing after it.
             let ve = imp_validate_system_tx(t, hdr);
@@ -1507,6 +1524,7 @@ fn imp_execute1(blk: u64) -> u64 {
             if po[t] == TX_TEMPO {
                 let nk = fld(pv[t], T_NONCE_KEY);
                 if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
+                    imp_bad_tx = k;
                     return E_SUBBLOCK_TX;
                 }
             }
@@ -1519,6 +1537,7 @@ fn imp_execute1(blk: u64) -> u64 {
             return U_EXEC;
         }
         if s != IF_OK {
+            imp_bad_tx = k;
             return E_TX_INVALID;
         }
         if load8(imp_sys + k) == 0 {
@@ -1545,6 +1564,17 @@ fn imp_execute1(blk: u64) -> u64 {
         return U_EXEC;           // BLOCKHASH of a block the ring lacks
     }
     imp_exec_reached = 2;
+    if imp_build == 1 {
+        imp_b_gas = imp_gas_sum;
+        imp_trie_open = 0;
+        if trie_root(imp_b_rroot) != IF_OK {
+            return U_TRIE;
+        }
+        if state_root(imp_root) != IF_OK {
+            return U_STATE_ROOT;
+        }
+        return 0;
+    }
     if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
         return E_GAS_SUM;
     }

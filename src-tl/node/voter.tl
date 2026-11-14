@@ -295,6 +295,7 @@ fn vt_apply(s: u64, check_ctx: u64) -> u64 {
         return e;
     }
     imp_advance(0);
+    mp_seen(0);                 // its transactions leave the mempool
     return 0;
 }
 

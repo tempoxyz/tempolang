@@ -20,7 +20,7 @@ for f in voter propose; do
 done
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
-NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $SD2/voter.tl $SD2/propose.tl $S/node/vt_cert_none.tl"
+NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $SD2/voter.tl $SD2/propose.tl $S/node/vt_cert_none.tl"
 # the validator's list, minus what the node already links and the stub hooks
 SX=""
 for x in $(cat "$S/tests/sx_validator.files"); do

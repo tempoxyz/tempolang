@@ -32,12 +32,15 @@
 //   node_certify    vt_node_certify (verified, timestamp not ahead); the
 //                   committed tip (a re-proposed boundary) certifies.
 //   node_propose    re-proposes a parent at the epoch's last height; else
-//                   vt_node_propose with this validator's context: an empty
-//                   block on the parent with the real state root; its bytes
+//                   vt_node_propose with this validator's context: a block
+//                   on the parent built from the mempool (node/mempool.tl,
+//                   the node input's "M <path>" line; polled here and on
+//                   each finalization), with its real roots; its bytes
 //                   are broadcast on channel 3 (tempo's broadcaster: the
 //                   RLP block) and kept for the resolver. Prints
-//                   "P <view> <number> <digest>[ l| o| r]" (our dealer log,
-//                   the outcome, a re-proposal) or "P <view> fail <code>".
+//                   "P <view> <number> <digest>[ l| o| r][ t=<txs>]" (our
+//                   dealer log, the outcome, a re-proposal; the block's
+//                   transaction count) or "P <view> fail <code>".
 //                   The extra data is the epoch section's (vt_extra).
 //   node_finalized  "F <view> <digest>[ *]" as the stub prints, then
 //                   vt_node_finalized commits every block up to it (each
@@ -90,6 +93,13 @@ var vg_m_blk: [u8; 32] = " blocks committed ";
 var vg_m_back: [u8; 16] = " backfill ";
 var vg_m_code: [u8; 16] = " code ";
 var vg_m_slots: [u8; 32] = " slots full/evicted ";
+var vg_m_mpo: [u8; 16] = " mempool ";
+var vg_m_mpr: [u8; 24] = " mempool read ";
+var vg_m_mpb: [u8; 24] = " dup/bad ";
+var vg_m_ok: [u8; 8] = " ok";
+var vg_m_fail: [u8; 8] = " fail";
+var vg_m_mp: [u8; 48] = " mempool live/in/seen/strike/bad/old ";
+var vg_m_bt: [u8; 48] = " built txs/blocks/retry/empty ";
 
 fn vg_puts(s: u64) -> u64 {
     let i = 0;
@@ -142,6 +152,28 @@ fn vg_stats(force: u64) -> u64 {
     na_enum(vt_n_full);
     na_eput(47);
     na_enum(vt_n_evict);
+    if mp_on == 1 {
+        na_eputs(bufaddr(vg_m_mp));
+        na_enum(mp_live);
+        na_eput(47);
+        na_enum(mp_n_in);
+        na_eput(47);
+        na_enum(mp_n_seen);
+        na_eput(47);
+        na_enum(mp_n_strike);
+        na_eput(47);
+        na_enum(mp_n_bad);
+        na_eput(47);
+        na_enum(mp_n_old);
+        na_eputs(bufaddr(vg_m_bt));
+        na_enum(vt_n_prop_tx);
+        na_eput(47);
+        na_enum(vt_n_prop_txblk);
+        na_eput(47);
+        na_enum(vt_n_build_retry);
+        na_eput(47);
+        na_enum(vt_n_build_empty);
+    }
     na_eput(10);
     na_eflush();
     return 0;
@@ -210,6 +242,34 @@ fn vg_try_fin() -> u64 {
 
 // --- start ----------------------------------------------------------------------
 
+// "M <path>": the mempool's source (node/mempool.tl: a file or FIFO of
+// hex transactions, scripts/node-devnet/mempool-feed.sh), which proposals
+// are built from.
+fn vg_mempool_open() -> u64 {
+    skip_sp();
+    let p = arena_alloc(4096);
+    let n = 0;
+    while ip < in_len && inb[ip] != ' ' && inb[ip] != '
+' && n < 4095 fuel 4096 {
+        store8(p + n, inb[ip]);
+        n = n + 1;
+        ip = ip + 1;
+    }
+    store8(p + n, 0);
+    let ok = mp_open(p);
+    vg_puts(bufaddr(vg_m_node));
+    vg_puts(bufaddr(vg_m_mpo));
+    vg_puts(p);
+    if ok == 1 {
+        vg_puts(bufaddr(vg_m_ok));
+    } else {
+        vg_puts(bufaddr(vg_m_fail));
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
 fn node_start(gen: u64) -> u64 {
     tempo_schemas();
     raw = arena_alloc(RAW_CAP);
@@ -235,6 +295,8 @@ fn node_start(gen: u64) -> u64 {
         }
         if tag == 'C' {
             chain = get_dec();
+        } else if tag == 'M' {
+            vg_mempool_open();
         } else if tag == 'B' {
             if inited == 0 {
                 imp_init(chain);
@@ -304,6 +366,18 @@ fn node_start(gen: u64) -> u64 {
     put(32);
     vg_hex32(vt_tip);
     put(10);
+    if mp_fd != 0 {
+        // what the mempool source holds already
+        let a = mp_poll(sk_now_ms());
+        vg_puts(bufaddr(vg_m_node));
+        vg_puts(bufaddr(vg_m_mpr));
+        put_num(a);
+        vg_puts(bufaddr(vg_m_mpb));
+        put_num(mp_n_dup);
+        put(47);
+        put_num(mp_n_bad);
+        put(10);
+    }
     flush();
     vg_inrun = 1;
     return 0;
@@ -388,6 +462,7 @@ fn node_certify(digest: u64) -> u64 {
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_extra_n = 0;
     let what = 0;
+    mp_poll(sk_now_ms());
     if ep_len != 0 {
         let ph = vg_height(parent);
         let e = sx_hook_epoch;
@@ -472,6 +547,12 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     put_num(vt_num[s]);
     put(' ');
     vg_hex32(out);
+    if pr_nsel > 0 {
+        put(' ');
+        put('t');
+        put('=');
+        put_num(pr_nsel);
+    }
     if what == 1 {
         vg_n_out_prop = vg_n_out_prop + 1;
         put(' ');
@@ -500,6 +581,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 
 fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = vd_fin + 1;
+    mp_poll(sk_now_ms());
     let s = sx_slot(view);
     let mine = 0;
     if s != SX_W * SX_NI && sv_myfin[s] != 0 {
