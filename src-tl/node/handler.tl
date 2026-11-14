@@ -628,7 +628,7 @@ fn hd_paused_peek(a20: u64) -> u64 {
 }
 
 // d = ceil(gas * price / 1e12) (calc_gas_balance_spending), price a word.
-fn hd_spend(d: u64, gas: u64, price: u64) -> u64 {
+fn hd_spend(d: u64, gas: Gas, price: u64) -> u64 {
     let g = hd_tw(16);
     w_set64(g, gas);
     w_mul(d, g, price);
@@ -1215,7 +1215,7 @@ fn hd_chctx_get() -> u64 {
 // tx.tl hooks: before the frame, after the nonce
 // bump and the warm set (evm2 eip1559.rs:86 before_execution), and after
 // refunds and the floor, before the journal closes (settle_transaction).
-fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
+fn tempo_tx_pre(sender: u64, gl: Gas) -> u64 {
     hd_aa_init();
     hd_kc_transient(hd_sender);      // resolve_fee_context: set_tx_origin
     // seed_upgrade_authority (T14+): an EIP-7702 authorization list makes
@@ -1255,7 +1255,7 @@ fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
     return hd_fee_pre(coll);
 }
 
-fn tempo_tx_post(sender: u64, used: u64, gl: u64) -> u64 {
+fn tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
     if hd_rpc == 1 {
         return 0;
     }

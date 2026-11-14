@@ -30,7 +30,7 @@ var ev_vals: u64;       // per-depth CALLVALUE words
 var ev_t: u64;          // scratch words ev_t + 32k, k < 16
 var ev_buf: u64;        // 256 scratch bytes
 var ev_moff: u64;
-var ev_r_gas: u64;
+var ev_r_gas: Gas;
 var ev_r_out: u64;
 var ev_r_len: u64;
 // The exceptional halt of a top-level frame (node/rpc_call.tl names its
@@ -38,7 +38,7 @@ var ev_r_len: u64;
 // opcode, gas left and stack height where ev_run stopped.
 var ev_halt_set: u64;
 var ev_halt_op: u64;
-var ev_halt_gas: u64;
+var ev_halt_gas: Gas;
 var ev_halt_sp: u64;
 var ev_halt_create: u64;  // a top-level create's deployed code was refused: 1 too large, 2 starts with 0xef, 3 deposit out of gas
 // transaction context (set by tx.tl)
@@ -53,7 +53,7 @@ var ev_logs: u64;
 var ev_bh: u64;         // 256 big-endian block hashes by number % 256 (blocktest.tl), or 0
 // current frame
 var cf_pc: u64;
-var cf_gas: u64;
+var cf_gas: Gas;
 var cf_sp: u64;
 var cf_stk: u64;
 var cf_mem: u64;
@@ -510,7 +510,7 @@ fn ev_restore_cf(b: u64) -> u64 {
 // Runs code as a new frame at depth; returns the status, with gas left in
 // ev_r_gas (0 on an exceptional halt) and the output in ev_r_out/ev_r_len
 // (on the caller's part of the frame heap). value is copied.
-fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: u64, depth: u64) -> u64 {
+fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
     let b = depth * EV_NF;
     ev_save_cf(b);
     let vw = ev_vals + 32 * depth;
@@ -1619,7 +1619,7 @@ fn ev_drop_rd() -> u64 {
 }
 
 // Precompile n on in[0..len) with gas: status as a frame's; sets ev_r_*.
-fn ev_precompile(i: u64, inp: u64, n: u64, gas: u64) -> u64 {
+fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if gas_tempo != TEMPO_NONE && tp_is_precompile(acct_addr(i)) {
         return tp_precompile(i, inp, n, gas);   // tempo.tl
     }
@@ -1645,7 +1645,7 @@ fn ev_precompile(i: u64, inp: u64, n: u64, gas: u64) -> u64 {
 // running contract to the target for CALL / STATICCALL, from the running
 // contract to the code's address for DELEGATECALL / CALLCODE; a
 // DELEGATECALL carries the running frame's value.
-fn ev_tr_call(op: u64, target: u64, vw: u64, inp: u64, n: u64, gas: u64) -> u64 {
+fn ev_tr_call(op: u64, target: u64, vw: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     let kind = TRK_CALL;
     let v = vw;
     if op == 0xfa {
@@ -1873,7 +1873,7 @@ fn ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
 // is the gas left; on success t holds the code and ev_r_len is 0.
 var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's frame kind)
 
-fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, depth: u64) -> u64 {
+fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     if tr_on == 1 {
         tr_enter(TRK_CREATE + ev_tr_c2, acct_addr(sender), acct_addr(t), value, init, n, gas);
         let st = ev_do_create1(sender, t, value, init, n, gas, depth);
@@ -1887,7 +1887,7 @@ fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, de
     return ev_do_create1(sender, t, value, init, n, gas, depth);
 }
 
-fn ev_do_create1(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, depth: u64) -> u64 {
+fn ev_do_create1(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.

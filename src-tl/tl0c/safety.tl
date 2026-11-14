@@ -2221,6 +2221,9 @@ fn tl0c_check0() -> u64 {
     gen_program();
     sf_check();
     sf_report();
+    // Units and sealed types (tl0c/units.tl).
+    un_check();
+    un_report();
     if sf_nv != 0 {
         exit(1);
     }

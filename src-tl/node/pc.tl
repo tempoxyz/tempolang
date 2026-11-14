@@ -638,7 +638,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     return np_uns(1);
 }
 
-fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
+fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
     np_init();
     np_env = env;
     np_ncalls = np_ncalls + 1;
@@ -686,7 +686,7 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
 
 // TIP-1114 configurable accounts (T14+): the [0xef] account code's shim
 // (pc_ca.tl ca_shim) in account20's frame, answered like a precompile call.
-fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
+fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
     np_init();
     np_env = env;
     np_abi_bad = 0;

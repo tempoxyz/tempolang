@@ -21,7 +21,7 @@
 //                 one line per violation and a summary; exit 1 on any.
 //
 // build: tlc build0 rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl
-// tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl crypto/ctx86.tl -o ctx86
+// tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/units.tl crypto/ctx86.tl -o ctx86
 
 var cx_arg: [u8; 512];
 var cx_list: [u8; 65536];

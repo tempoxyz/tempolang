@@ -19,6 +19,12 @@ code is tested against it.
   code generator and ELF writer, written in tl0 under [src-tl/](src-tl), with
   tl0's own compiler (src-tl/tl0c). The committed seed (seed/tlc, a fixed
   point) builds it; there is no Rust in the build.
+- **Units and sealed types in tl0** (src-tl/tl0c/units.tl, on by default):
+  `unit Gas;` makes mixing gas with a timestamp, nonce or block number a
+  compile error, and `sealed TxValid = tx_run;` makes applying a
+  transaction that skipped tx_run's checks one. Zero-cost (the ELF is
+  unchanged); so far applied to tx application and gas signatures in
+  exec/, not to the rest of the node (docs/ARCHITECTURE.md).
 - **DST**: deterministic simulation runs the interpreter and the native code side
   by side from a seed, plus native fuzzing and checker fuzzing.
 - **Crypto in tl0**: keccak, SHA-256, secp256k1, P-256, WebAuthn and BLS12-381

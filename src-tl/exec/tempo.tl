@@ -617,7 +617,7 @@ fn tp_warm_addr20(addr20: u64) -> u64 {
     return 0;
 }
 
-fn tp_precompile(i: u64, inp: u64, n: u64, gas: u64) -> u64 {
+fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     let caller = cf_self;
     if tp_caller != 0 {
         caller = tp_caller - 1;

@@ -336,6 +336,10 @@ fn p_ty() -> u64 {
     if n == S_U8 {
         return TY_U8;
     }
+    // A unit or sealed type (tl0c/units.tl) is a u64.
+    if un_kind[n] != 0 {
+        return TY_U64;
+    }
     return ty_new(TYK_STRUCT, n, 0);
 }
 
@@ -584,8 +588,14 @@ fn decls() -> u64 {
     // The depth counter: the RW segment's first word.
     elf_data_len = 8;
     data_size = 8;
+    un_scan();
     tp = 0;
     while tok_kind[tp] != TK_EOF fuel MAX_TOK {
+        // unit and sealed items (tl0c/units.tl).
+        if un_item_at(tp) != 0 {
+            tp = tp + un_item_at(tp);
+            continue;
+        }
         // @attributes before a fn (tl0c/safety.tl).
         sf_attrs();
         // priv: the item is file-private (tl0c/scope.tl renamed it).

@@ -164,7 +164,7 @@ fn tr_addr(d: u64, w: u64) -> u64 {
 
 // Opens a frame of kind from account word from_w to account word to_w
 // carrying value word value_w (0: none), input n bytes at inp, gas.
-fn tr_enter(kind: u64, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, gas: u64) -> u64 {
+fn tr_enter(kind: u64, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if tr_nf == TR_MAXF {
         rt_fatal(91);
     }
@@ -208,7 +208,7 @@ fn tr_enter(kind: u64, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, g
 }
 
 // Closes the open frame: status st, gas left, output.
-fn tr_exit(st: u64, left: u64, out: u64, outn: u64) -> u64 {
+fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
     if tr_cur == 0 {
         return 0;
     }
@@ -265,7 +265,7 @@ fn tr_mark_pre() -> u64 {
 // Why a frame stopped with EV_ERR at op with gas left and stack height sp
 // (evm.tl ev_exec_frame, before it restores the caller): the reasons revm
 // names, from the same checks ev_run makes.
-fn tr_halt(op: u64, gas: u64, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
+fn tr_halt(op: u64, gas: Gas, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
     let h = TRH_OOG;
     let t = ev_tab[op];
     if op == 0xfe {
@@ -469,7 +469,7 @@ fn tr_sr2(i: u64) -> u64 {
 }
 
 // Ends step i with gas now left.
-fn tr_step_end(i: u64, gas: u64) -> u64 {
+fn tr_step_end(i: u64, gas: Gas) -> u64 {
     let r = tr_sr(i);
     let r2 = tr_sr2(i);
     let f = load64(r2);

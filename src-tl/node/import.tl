@@ -174,7 +174,7 @@ var imp_p_state_root: u64; // 32
 var imp_root_every: u64;
 var imp_root_deferred: u64;
 var imp_p_number: u64;
-var imp_p_ms: u64;
+var imp_p_ms: Millis;
 var imp_p_gas_limit: u64;
 var imp_p_gas_used: u64;
 var imp_p_base_fee: u64;
@@ -376,7 +376,7 @@ fn imp_has(hdr: u64, k: u64) -> u64 {
     return 0;
 }
 
-fn imp_ms(hdr: u64) -> u64 {
+fn imp_ms(hdr: u64) -> Millis {
     return imp_u(hdr, I_TIMESTAMP) * 1000 + pv[fld(hdr, H_MILLIS)];
 }
 
@@ -1518,7 +1518,7 @@ var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
 var imp_clk: u64;         // 16
 
-fn imp_now_ms() -> u64 {
+fn imp_now_ms() -> Millis {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
     return load64(imp_clk) * 1000 + load64(imp_clk + 8) / 1000000;
 }
