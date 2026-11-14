@@ -101,3 +101,7 @@ fn ml_dbl(t: u64, l: u64, p: u64) -> u64 {
 fn ml_add(t: u64, l: u64, q: u64, p: u64) -> u64 {
     return ml_add_tl(t, l, q, p);
 }
+
+fn g2_mul_absx_jac(d: u64, a: u64, t: u64) -> u64 {
+    return g2_mul_absx_jac_tl(d, a, t);
+}

@@ -16,7 +16,8 @@
 //   g2_psi(d, p)                   the untwist-Frobenius-twist endomorphism
 //   g1_in_g1(p) / g2_in_g2(p)      subgroup tests by endomorphism (Scott,
 //       "A note on group membership tests for G1, G2 and GT", 2021):
-//       phi(P) == -x^2 P on G1, psi(P) == x P on G2 (p projective)
+//       phi(P) == -x^2 P on G1, psi(P) == x P on G2 (p projective, on the
+//       curve): g1_in_subgroup / g2_in_subgroup
 //   g2_mul_u64_pub(d, p, k)        d = k p for a public 64-bit k
 //
 // Slots: constants at H2G_K (47), temps H2G_T..H2G_T+59, points
@@ -183,51 +184,16 @@ fn h2g_clear(d: u64, p: u64) -> u64 {
     return 0;
 }
 
-// Projective equality (either may be infinity).
-fn g1_proj_eq(a: u64, b: u64) -> u64 {
-    let t = H2G_T + 30;
-    ct_fp_mul(t, a, b + 2);
-    ct_fp_mul(t + 1, b, a + 2);
-    if ct_fp_eq(t, t + 1) == 0 {
-        return 0;
-    }
-    ct_fp_mul(t, a + 1, b + 2);
-    ct_fp_mul(t + 1, b + 1, a + 2);
-    return ct_fp_eq(t, t + 1);
-}
-
-fn g2_proj_eq(a: u64, b: u64) -> u64 {
-    let t = H2G_T + 32;
-    ct_fp2_mul(t, a, b + 4);
-    ct_fp2_mul(t + 2, b, a + 4);
-    if ct_fp2_eq(t, t + 2) == 0 {
-        return 0;
-    }
-    ct_fp2_mul(t, a + 2, b + 4);
-    ct_fp2_mul(t + 2, b + 2, a + 4);
-    return ct_fp2_eq(t, t + 2);
-}
-
-// 1 if the on-curve projective G1 point p is in G1: phi(p) == -x^2 p.
+// 1 if the on-curve projective G1 point p is in G1: phi(p) == -x^2 p, by
+// bls12381_curve.tl's g1_in_subgroup (one Jacobian chain over x^2).
 fn g1_in_g1(p: u64) -> u64 {
-    let q = H2G_P + 24;
-    let f = H2G_P + 27;
-    g1_mul_u64_pub(q, p, H2G_ABSX);
-    g1_mul_u64_pub(q, q, H2G_ABSX);
-    ct_g1_neg(q, q);
-    ct_fp_mul(f, p, H2G_K + H2K_BETA);
-    ct_fp_copy(f + 1, p + 1);
-    ct_fp_copy(f + 2, p + 2);
-    return g1_proj_eq(f, q);
+    return g1_in_subgroup(p);
 }
 
-// 1 if the on-curve projective G2 point p is in G2: psi(p) == x p.
+// 1 if the on-curve projective G2 point p is in G2: psi(p) == x p, by
+// bls12381_curve.tl's g2_in_subgroup (one Jacobian chain over |x|).
 fn g2_in_g2(p: u64) -> u64 {
-    let q = H2G_P + 24;
-    let f = H2G_P + 30;
-    g2_mul_x(q, p);
-    g2_psi(f, p);
-    return g2_proj_eq(f, q);
+    return g2_in_subgroup(p);
 }
 
 fn hash_to_g2(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
