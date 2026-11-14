@@ -1415,6 +1415,34 @@ verifies a block it only held (tests/node/val_full: certify_held), and
 tlnet passed 10 of 10 runs locally (the restarted fifth validator brings
 finality back in 10 to 16 s) and runs as its own CI job.
 
+A reshare among tempolang validators only. tlnet now runs with epoch
+length 40 and a sixth validator, slot 7 (a fresh key, no share), and puts
+two pre-signed Validator Config V2 owner transactions (tests/node/tlnet/
+txs.txt: addValidator of slot 7's key, deactivateValidator of slot 6) into
+every validator's mempool file at genesis. The outcome at block 39 names
+slots 0..5 and 7 the next players; epoch 1's round deals slot 7 share 0,
+and from block 80 the players are those seven, five of them live, so
+nothing finalizes without slot 7's votes (18 or 19 of them per run, all
+counted); slot 6 enters epoch 2 removed and the five left finalize
+without it. The round needs a log in a block from each of the five live
+dealers, all in the epoch's second half: at epoch length 20 one of them
+often led no view there (the leader is random per view), and 3 of 4 rounds
+failed, carrying the players over; at 40 the round succeeded in every run.
+The test found three gaps, now fixed in sx_validator and vcfg. A validator
+accepted only the players and next players of an outcome, so a validator
+just added (tempo accepts every active one as a secondary peer) could not
+connect until the boundary that named it and then had to catch up a whole
+epoch over the resolver before its round: the active validators of the
+committed state now join the peer set every 5 s (node_active). A
+validator that is no player backed its dials off to 60 s like a player,
+which kept a joining validator from its peers for 35 s at start-up; it
+now retries every 5 s, and entering an epoch dials again at once. And a
+deactivated validator, still a player until the reshare, had no address
+for its peers (vc_ingress read only the active records), so restarted it
+was dialed by nobody (its key sorts last) and the chain stalled; vc_ingress
+now falls back to its record. Locally (load 10 to 20, a prebuilt
+validator) a run takes 107 to 119 s; 10 of 10 passed with all three fixes.
+
 A tempolang majority. On a 7-slot devnet (epoch length 120) with 5
 full-state tl validators, 2 tempo validators, a tempo follower and the tl
 follower: with both tempo validators stopped the tl validators finalized
