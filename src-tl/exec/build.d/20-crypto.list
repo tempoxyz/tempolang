@@ -7,6 +7,7 @@ src-tl/crypto/sha256.tl
 src-tl/crypto/ripemd160.tl
 src-tl/crypto/blake2f.tl
 src-tl/crypto/x86_jit.tl
+src-tl/crypto/secp256k1_jit.tl
 src-tl/crypto/keccak_jit.tl
 src-tl/crypto/sha256_shani.tl
 src-tl/crypto/hash_jit.tl
