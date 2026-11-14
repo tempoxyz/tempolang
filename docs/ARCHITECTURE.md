@@ -859,13 +859,28 @@ nodes' answers per method (results exactly after jq -S, errors by code).
 counts: mainnet and moderato windows on the prestate build, a mainnet window
 read with its finalization certificates (consensus_getFinalization), and a
 tempo --dev chain from genesis on the full state (every account and slot the
-blocks touched), 6395 calls matching all 6395 Rust answers (the
+blocks touched), 6495 calls matching all 6495 Rust answers (the
 `more_*` files: the calls `queries.sh` gained after a window was recorded,
 recorded with `ONLY=more`, the dev chain's from its blocks imported into a
 fresh Rust node with `devnet.sh import`); plus the
 `tests/node/rpc_call` fixture through the follower's dispatcher (2108 of
 2108 byte for byte). Transaction objects come from `rpc_tx.tl`; a block
 body's consensus form drops their block fields.
+
+eth_getProof (`node/rpc_proof.tl`) answers at the head, as reth with its
+default proof window of 0: an older block is error 4444, a later one, an
+unknown hash or "pending" -32001, more than 1024 keys -32602. Keys echo as
+reth's JsonStorageKey does (64 hex digits as a word, anything else as a
+quantity), and an absent account reads zero code and storage hashes with
+empty storage proofs. The proofs come through a seam: on the full state
+(`rpc_proof_full.tl`) each one is the encoding of every node on the key's
+path in the mpt_mem tries state_root keeps (`store/mpt_mem.tl` nodes, root
+first, embedded nodes included as alloy-trie's retainer keeps them); the
+prestate build (`rpc_proof_sparse.tl`) answers "state unavailable".
+`scripts/node-rpc/proof_queries.sh` writes the requests for a chain's head
+(every account and slot its blocks touched with absent slots, absent
+accounts, key forms, block tags and errors); `tests/node/rpc`'s devnet_dev
+`proof_*` files hold 100 of them with the Rust answers.
 
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from

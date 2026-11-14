@@ -23,6 +23,10 @@
 #               sponsor, access keys), reverts mined with status 0, TIP-20,
 #               fee AMM and DEX calls; state queries on every account and
 #               slot the blocks touched, at the head
+#   proof_*: devnet_dev's eth_getProof requests at the head (every account
+#               and slot the blocks touched, absent ones, key forms, block
+#               tags and errors; scripts/node-rpc/proof_queries.sh) with the
+#               answers of the chain imported into tempo v1.18.3
 #   more_*: the requests queries.sh gained after a fixture was recorded
 #               (ONLY=more) with the Rust node's answers: the public RPCs for
 #               the mainnet and moderato windows, the dev chain imported into
@@ -49,10 +53,13 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev; do
   gzip -dc "$D/$fx/rust.jsonl.gz" > "$OUT/ref"
   # the requests added after a fixture was recorded (queries.sh ONLY=more)
   # with the Rust node's answers, recorded the same way
-  if [ -f "$D/$fx/more_requests.jsonl.gz" ]; then
-    gzip -dc "$D/$fx/more_requests.jsonl.gz" >> "$OUT/q"
-    gzip -dc "$D/$fx/more_rust.jsonl.gz" >> "$OUT/ref"
-  fi
+  # (more_*), and eth_getProof at the head (proof_*: scripts/node-rpc/proof_queries.sh)
+  for x in more proof; do
+    if [ -f "$D/$fx/${x}_requests.jsonl.gz" ]; then
+      gzip -dc "$D/$fx/${x}_requests.jsonl.gz" >> "$OUT/q"
+      gzip -dc "$D/$fx/${x}_rust.jsonl.gz" >> "$OUT/ref"
+    fi
+  done
   { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; sed 's/^/J /' "$OUT/q"; } | "$bin" > "$OUT/log"
   grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl"
   grep '^summary' "$OUT/log" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max|[a-z_]*_us|[a-z_]*_ms)=[0-9]+//g' | sed "s|^|$fx: |" >> "$OUT/actual"
