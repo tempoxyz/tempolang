@@ -16,8 +16,14 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 fail=0; n=0
 ok() { n=$((n + 1)); if [ "$1" = 1 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
-s=1; for f in box-setup.sh box-run.sh tempo-snap.sh run.sh fetch.sh senders.sh state-lines.sh; do sh -n "scripts/node-replay/$f" || s=0; done
+s=1; for f in box-setup.sh box-run.sh tempo-snap.sh run.sh fetch.sh senders.sh state-lines.sh bench-later.sh bench-three.sh; do sh -n "scripts/node-replay/$f" || s=0; done
 ok "$s" "scripts parse"
+# bench-three.sh's lag percentiles: the catch-up before the first lag under
+# 5 s is left out, the rest ranked
+l=$(printf '90000\n40000\n4000\n700\n6000\n500\n600\n800\n' | sh scripts/node-replay/bench-three.sh pct x)
+ok "$([ "$l" = "three follow x blocks=6 lag_ms p50=800 p90=6000 p99=6000 max=6000" ] && echo 1)" "bench-three lag percentiles: $l"
+l=$(printf '9000\n' | sh scripts/node-replay/bench-three.sh pct y)
+ok "$([ "$l" = "three follow y never caught up" ] && echo 1)" "bench-three without a caught-up block"
 # senders.sh's splitter with three short lines then one of 400 kB per round
 # and cat as the workers: a line for worker 0 left in the splitter's buffer
 # while it blocks on worker 3 (whose output paste is not reading yet) hangs

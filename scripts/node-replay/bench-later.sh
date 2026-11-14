@@ -34,6 +34,8 @@
 #             conversion; the load still checks the snapshot's state root
 #             against block B's header (snapshot_root=ok)
 #      BLOCKS the block file B+1..B+N (a path or URL) instead of fetch.sh
+#      RSS    a file each tl run and the tempo import append their max RSS
+#             and CPU time to (GNU time)
 # The datadir is downloaded once ($W/rdb.ok) and imported into once
 # ($W/rdb.imported); a later run reuses both (rm -rf $W/rdb* starts over).
 set -eu
@@ -43,6 +45,12 @@ W=${W:-$R/target/bench-later}; CACHE=${CACHE:-$W/cache}; RPC=${RPC:-https://rpc.
 TV=${TEMPO_VERSION:-1.18.3}; CPU=${CPU:-2}; RUNS=${RUNS:-3}; BIN=${BIN:-}; CONV=${CONV:-}
 mkdir -p "$W"
 pin() { if command -v taskset > /dev/null; then taskset -c "$CPU" "$@"; else "$@"; fi; }
+# tv <label> <cmd...>: with RSS=<file>, appends the run's max RSS and CPU
+# time to it (GNU time)
+tv() {
+  l=$1; shift
+  if [ -n "${RSS:-}" ]; then /usr/bin/time -a -o "$RSS" -f "rss $l maxrss_kb=%M user_s=%U sys_s=%S wall_s=%e" "$@"; else "$@"; fi
+}
 ms() { echo $(( $(date +%s%N) / 1000000 )); }
 TLONLY=
 if [ -n "${TLSNAP:-}" ]; then
@@ -126,7 +134,7 @@ fi
 best=
 i=1
 while [ "$i" -le "$RUNS" ]; do
-  { echo "C 4217"; echo "Q 100000 1"; echo "U $S"; echo "Y $F"; } | pin "$BIN" > "$W/tl.log" 2>&1 || { echo "bench: follower exit $?" >&2; tail -3 "$W/tl.log" >&2; exit 1; }
+  { echo "C 4217"; echo "Q 100000 1"; echo "U $S"; echo "Y $F"; } | tv tl pin "$BIN" > "$W/tl.log" 2>&1 || { echo "bench: follower exit $?" >&2; tail -3 "$W/tl.log" >&2; exit 1; }
   grep -q '^snapshot_load .*snapshot_root=ok' "$W/tl.log" || { echo "bench: snapshot load failed" >&2; grep '^snapshot_load' "$W/tl.log" >&2; exit 1; }
   s=$(grep '^summary ' "$W/tl.log" | tail -1)
   v() { echo "$s" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
@@ -144,7 +152,7 @@ echo "tl: wall_ms=$best"
 # state roots) and MerkleExecute stage (one state root for the range) are
 # timed from its log.
 if [ ! -e "$D.imported" ]; then
-  t0=$(ms); "$TEMPO" import --chain mainnet --datadir "$D" "$F" > "$W/import.log" 2>&1 || :; ti=$(( $(ms) - t0 ))
+  t0=$(ms); tv tempo_import "$TEMPO" import --chain mainnet --datadir "$D" "$F" > "$W/import.log" 2>&1 || :; ti=$(( $(ms) - t0 ))
   grep -q "Imported $N/$N blocks\|Imported $N blocks" "$W/import.log" \
     || grep -q "stage=Finish checkpoint=$LAST" "$W/import.log" \
     || sed 's/\x1b\[[0-9;]*m//g' "$W/import.log" | grep -q "Finished stage.*stage=Finish checkpoint=$LAST" \
