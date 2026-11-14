@@ -3,13 +3,16 @@
 # first..last, plus the first BOUNDARY blocks from each fork's activation
 # (tempo_forkSchedule, found by timestamp), each fetched with its prestate
 # (src-tl/node/fetch.sh PRE=1) and imported alone by the node import driver,
-# whose gas, receipts root and bloom must match. Finds execution divergences
-# far ahead of a from-genesis replay (scripts/node-replay/run.sh); state
-# roots need the full state and are that replay's job.
+# whose gas, receipts root and bloom must match, and whose write set must
+# equal the block's post-state diff (src-tl/node/fetch_state.sh X/Y lines,
+# src-tl/node/writeset.awk). Finds divergences far ahead of a from-genesis
+# replay (scripts/node-replay/run.sh); state roots need the full state and
+# are that replay's job.
 # usage: scripts/node-replay/sample.sh <tlc> <rpc url> <first> <last> <stride> [out dir]
 # env: IMP (a built import driver), JOBS (streams, default 3), REQ (blocks per
 #      request, default 4), BOUNDARY (default 4; 0: no fork blocks)
-# Prints "<block> <txs> match|unavailable|FAIL" per block, then a summary;
+# Prints "<block> <txs> match|unavailable|FAIL <slots> <accounts> <bad>" per
+# block, then a summary;
 # a failing block's vector and import output stay in <out dir>. Exits 1 on a
 # FAIL.
 set -eu
@@ -37,12 +40,14 @@ fi
 sort -un "$OUT/blocks" -o "$OUT/blocks"
 # stream j checks the blocks on lines j, j + JOBS, ...
 one() { b=$1; W=$2
-  { echo "C $CHAIN"; PRE=1 sh "$R/src-tl/node/fetch.sh" "$RPC" "$b" 1; } > "$W/v" 2> /dev/null || { echo "$b - fetch_failed"; return 0; }
+  { echo "C $CHAIN"; PRE=1 sh "$R/src-tl/node/fetch.sh" "$RPC" "$b" 1; } > "$W/p" 2> /dev/null \
+    && sh "$R/src-tl/node/fetch_state.sh" "$RPC" "$W/p" > "$W/v" 2> /dev/null || { echo "$b - fetch_failed"; return 0; }
   "$IMP" < "$W/v" > "$W/o" 2>&1 || true
   ntx=$(awk '$1 == "B" { print $4 }' "$W/v")
-  if grep -q ' executed=1 .* gas_ok=1 receipts_ok=1 ' "$W/o"; then echo "$b $ntx match"
-  elif grep -q '^unavailable .* exec=[1-9]' "$W/o"; then echo "$b $ntx unavailable"
-  else echo "$b $ntx FAIL $(grep '^reject ' "$W/o" | head -n 1)"; cp "$W/v" "$OUT/$b.txt"; cp "$W/o" "$OUT/$b.out"; fi
+  set -- $(awk -v B="$b" -f "$R/src-tl/node/writeset.awk" "$W/v" "$W/o")
+  if [ "$1" = ok ]; then echo "$b $ntx match $2 $3 0"
+  elif [ "$4" = 0 ] && grep -q '^unavailable .* exec=[1-9]' "$W/o"; then echo "$b $ntx unavailable $2 $3 0"
+  else echo "$b $ntx FAIL $2 $3 $4 $(grep '^reject ' "$W/o" | head -n 1)"; cp "$W/v" "$OUT/$b.txt"; cp "$W/o" "$OUT/$b.out"; fi
 }
 j=0; PIDS=""
 while [ "$j" -lt "$JOBS" ]; do
@@ -52,5 +57,5 @@ done
 wait $PIDS
 sort -n "$OUT"/res.* > "$OUT/results"; rm -f "$OUT"/res.*
 cat "$OUT/results"
-awk '{ c[$3]++; t += ($2 == "-" ? 0 : $2) } END { printf "sample blocks=%d txs=%d match=%d unavailable=%d fail=%d fetch_failed=%d\n", NR, t, c["match"], c["unavailable"], c["FAIL"], c["fetch_failed"] }' "$OUT/results"
+awk '{ c[$3]++; t += ($2 == "-" ? 0 : $2); sl += $4; ac += $5 } END { printf "sample blocks=%d txs=%d slots=%d accounts=%d match=%d unavailable=%d fail=%d fetch_failed=%d\n", NR, t, sl, ac, c["match"], c["unavailable"], c["FAIL"], c["fetch_failed"] }' "$OUT/results"
 ! grep -q ' FAIL' "$OUT/results"

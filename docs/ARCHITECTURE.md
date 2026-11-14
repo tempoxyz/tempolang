@@ -683,7 +683,9 @@ txs whose hint failed. `tests/node/senders` checks equal verdicts with and
 without hints and that a flipped hint changes the block's verdict.
 `scripts/node-replay/sample.sh` checks a chain ahead of such a replay: every
 STRIDE-th block and the first blocks of each fork, each imported alone with
-its prestate (`fetch.sh` PRE=1), gas, receipts and bloom compared. Without it the node is stateless: each block's parent state is the sparse
+its prestate (`fetch.sh` PRE=1), gas, receipts and bloom compared, and its
+write set against the block's post-state diff (`fetch_state.sh` X/Y lines,
+`src-tl/node/writeset.awk`, which tests/node/paths also uses). Without it the node is stateless: each block's parent state is the sparse
 trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
