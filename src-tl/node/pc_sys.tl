@@ -1832,7 +1832,9 @@ fn tf_utf8(p: u64, l: u64) -> u64 {
     return 1;
 }
 
-// store_bytes_like(bytes, slot s of tok) for a string field of a fresh token.
+// store_bytes_like(bytes, slot s of tok) for a string field of a token.
+// T5+: when the stored value is a long string taking more data slots than
+// the new one, its stale tail slots are zeroed first.
 fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
     let k = tf_w(0);
     let v = tf_w(1);
