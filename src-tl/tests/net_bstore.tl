@@ -96,6 +96,23 @@ var tb_m_ms: [u8; 32] = "net_bstore: reopen ms ";
 var tb_m_size: [u8; 16] = " bytes ";
 var tb_m_rec: [u8; 16] = " records ";
 
+
+// The test's certificates are synthetic (no signatures), so it stands in
+// for consensus/verify.tl, the only file that makes a CertOk in a node.
+sealed CertOk;
+
+fn tb_cert_ok() -> CertOk {
+    return 1;
+}
+
+fn tb_give_cert(m: u64, n: u64) -> u64 {
+    let ok = tb_cert_ok();
+    if ok == 1 {
+        return rv_cert(ok, m, n);
+    }
+    return 0;
+}
+
 fn tb_check(ok: u64, id: u64) -> u64 {
     if ok != 0 {
         tb_pass = tb_pass + 1;
@@ -247,18 +264,18 @@ fn tb_deliver() -> u64 {
         let d = tb_dig + 32 * h;
         tb_has[h] = 1;
         if h % 5 == 3 {
-            rv_cert(tb_cert + TB_CCAP * h, tb_clen[h]);
+            tb_give_cert(tb_cert + TB_CCAP * h, tb_clen[h]);
             rv_store(d, b, tb_len[h]);
         } else {
             rv_store(d, b, tb_len[h]);
             if h % 7 != 0 {
-                rv_cert(tb_cert + TB_CCAP * h, tb_clen[h]);
+                tb_give_cert(tb_cert + TB_CCAP * h, tb_clen[h]);
             } else {
                 tb_has[h] = 0;
             }
         }
         if h > TB_N - TB_NOTAR {
-            rv_cert(tb_ncert + TB_CCAP * h, tb_nclen[h]);
+            tb_give_cert(tb_ncert + TB_CCAP * h, tb_nclen[h]);
         }
         h = h + 1;
     }
@@ -505,7 +522,7 @@ fn tb_ancestors(t: u64, resp: u64, alt: u64, altc: u64, sig: u64) -> u64 {
         rv_store(tb_dig + 32 * h, tb_blk + tb_off[h], tb_len[h]);
         h = h + 1;
     }
-    rv_cert(tb_cert + TB_CCAP * 1220, tb_clen[1220]);
+    tb_give_cert(tb_cert + TB_CCAP * 1220, tb_clen[1220]);
     let e = bs_by_height(1210);
     let noc = e != U64_ALL && bs_ecl(e) == 0 && bs_ecl(bs_by_height(1220)) != 0;
     noc = noc && tb_ask(tb_req_fin(30000, 1210), 30000) == 2;
@@ -662,7 +679,7 @@ fn tb_backfill(dir: u64, dl: u64) -> u64 {
     while h <= 1200 fuel 1200 {
         if h <= 1000 || h > 1100 {
             rv_store(tb_dig + 32 * h, tb_blk + tb_off[h], tb_len[h]);
-            rv_cert(tb_cert + TB_CCAP * h, tb_clen[h]);
+            tb_give_cert(tb_cert + TB_CCAP * h, tb_clen[h]);
         }
         h = h + 1;
     }
@@ -961,7 +978,7 @@ fn main() -> u64 {
     let bad0 = rv_bad;
     nf = nf + (rv_on_msg(1, resp, rk + pl, 0) == 0 && rv_bad == bad0 + 1 && rv_st[we] == 1);
     // a notarization arriving on channel 1 stops the fetch
-    rv_cert(tb_ncert + TB_CCAP * h2, tb_nclen[h2]);
+    tb_give_cert(tb_ncert + TB_CCAP * h2, tb_nclen[h2]);
     nf = nf + (rv_nfind(0, h2 + 10) == U64_ALL);
     tb_word(bufaddr(tb_m_nf), nf);
     tb_check(nf == 4, 21);

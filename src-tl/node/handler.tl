@@ -1215,7 +1215,9 @@ fn hd_chctx_get() -> u64 {
 // tx.tl hooks: before the frame, after the nonce
 // bump and the warm set (evm2 eip1559.rs:86 before_execution), and after
 // refunds and the floor, before the journal closes (settle_transaction).
-fn tempo_tx_pre(sender: u64, gl: Gas) -> u64 {
+// chain: the tx passed validate_chain_id (tz_chain_ok), so fees are
+// collected only for a tx of this chain.
+fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
     hd_aa_init();
     hd_kc_transient(hd_sender);      // resolve_fee_context: set_tx_origin
     // seed_upgrade_authority (T14+): an EIP-7702 authorization list makes

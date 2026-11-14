@@ -901,7 +901,10 @@ fn vd_on_srcert(now: u64, c: u64, cl: u64) -> u64 {
         pl = b + (cw_payload - c);
     }
     sq_cert(b, cl);
-    rv_cert(b, cl);
+    let cok = cwv_known(b, cl);
+    if cok == 1 {
+        rv_cert(cok, b, cl);
+    }
     if kind != CW_NULLIFY && sx_slot(v) != SX_W * SX_NI && sb_find(pl) == U64_ALL {
         rv_want(pl, now + VD_FETCH_CERT);
     }
@@ -956,7 +959,10 @@ fn vd_on_notar(now: u64, m: u64) -> u64 {
     let par = cw_parent;
     let pl = cw_payload;
     vd_nfetch = vd_nfetch + 1;
-    rv_cert(c, cl);
+    let cok = cwv_known(c, cl);
+    if cok == 1 {
+        rv_cert(cok, c, cl);
+    }
     sq_cert(c, cl);
     vd_on_block(now, b, bl);
     sx_on_cert(now, CW_NOTARIZE, vd_epoch, v, par, pl, c, cl);
@@ -1265,7 +1271,10 @@ fn vd_on_cert(now: u64) -> u64 {
     }
     vd_cert_ok = vd_cert_ok + 1;
     cct_got(cw_kind, cw_view, np_msg, np_len);
-    rv_cert(np_msg, np_len);
+    let cok = cwv_known(np_msg, np_len);
+    if cok == 1 {
+        rv_cert(cok, np_msg, np_len);
+    }
     sq_cert(np_msg, np_len);
     if cw_kind != CW_NULLIFY && s != SX_W * SX_NI && sb_find(cw_payload) == U64_ALL {
         rv_want(cw_payload, now + VD_FETCH_CERT);
@@ -1288,7 +1297,10 @@ fn cert_send(buf: u64, len: u64) -> u64 {
         vd_drop1n = vd_drop1n + 1;
     }
     np_bcast_skip(1, vd_epoch, buf, len, skip);
-    rv_cert(buf, len);
+    let cok = cwv_known(buf, len);
+    if cok == 1 {
+        rv_cert(cok, buf, len);
+    }
     sq_cert(buf, len);
     return 0;
 }

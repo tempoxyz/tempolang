@@ -332,7 +332,7 @@ fn state_has_storage(addr20: u64) -> u64 {
 // sender is the account slot; ev_price holds the effective gas price.
 // tempo_tx_pre: collect the max fee before execution; non-zero = invalid tx
 // (must not write before failing). tempo_tx_post: settle after refunds.
-@total fn tempo_tx_pre(sender: u64, gl: Gas) -> u64 {
+@total fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
     if tps_pre_fail != 0 {
         return 1;
     }

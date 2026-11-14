@@ -82,7 +82,13 @@ fn zh_spend(d: u64, gas: u64, price_w: u64) -> u64 {
 // sx_tx_begin when this returns non-zero: the tx is invalid). sender is
 // the caller's account slot, gl the gas limit; ev_price holds the effective
 // gas price. Returns 0, or 1 (the tx fails).
-fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
+fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: u64) -> u64 {
+    return zh_tx_pre(sender, gl);
+}
+
+// tempo_tx_pre for the zone's own path, which checks the chain id itself
+// (zh_exec_aa).
+fn zh_tx_pre(sender: u64, gl: u64) -> u64 {
     // seed_precompile_tx_context: AccountKeychain.set_tx_origin(caller)
     // transient storage only: revm never loads the keychain account for it
     zx_in_pc = 1;
@@ -633,7 +639,7 @@ fn zh_aa_body(sender: u64, gl: u64, init: u64, floor: u64, expiring: u64, nonce_
         }
     }
     // fee token, balance and collection (shared with tx.tl's hook)
-    if tempo_tx_pre(sender, gl) != 0 {
+    if zh_tx_pre(sender, gl) != 0 {
         return zh_no(142);
     }
     if zx_first != 0 {

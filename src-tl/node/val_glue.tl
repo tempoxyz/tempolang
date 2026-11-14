@@ -1252,6 +1252,9 @@ fn vg_store_replay() -> u64 {
 // a channel-1 certificate, tag then body) through the resolver's own path
 // (rv_cert), so the store answers Finalized{h} for it at once and a peer
 // catching up never waits on a certificate the store could have kept.
+// Certificates the commit had but cwv_known did not (kept without one).
+var vg_n_cert_unk: u64;
+
 fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     let n = 0;
     let s = vt_find(digest);
@@ -1283,8 +1286,15 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
     if cert != 0 && certlen > 1 && load8(cert) == CW_FINALIZE && vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
         let e = bs_by_dig(digest);
         if e != U64_ALL && bs_ecl(e) == 0 {
-            rv_cert(cert, certlen);
-            vg_n_certs = vg_n_certs + 1;
+            // the voter keeps only certificates its caller verified: their
+            // bytes are among the ones cwv_cert checked last
+            let ok = cwv_known(cert, certlen);
+            if ok == 1 {
+                rv_cert(ok, cert, certlen);
+                vg_n_certs = vg_n_certs + 1;
+            } else {
+                vg_n_cert_unk = vg_n_cert_unk + 1;
+            }
         }
     }
     return 0;

@@ -602,6 +602,9 @@ fn tx_run() -> u64 {
 // ChainOk comes only from tz_chain_ok), so no path applies a transaction
 // that skipped them (tl0c/units.tl).
 fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> u64 {
+    if chain == 0 {
+        return TXERR_OTHER;
+    }
     let tempo = tz_tempo != TEMPO_NONE;
     let basefee = ev_env + 32 * ENV_BASEFEE;
     let t2 = tz_tw(3);
@@ -643,7 +646,7 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
     // journal. tempo_tx_pre may fail only before it writes; on failure the
     // tx is invalid and every write since sx_tx_begin is undone.
     if tempo {
-        if tempo_tx_pre(sender, gl) != 0 {
+        if tempo_tx_pre(chain, sender, gl) != 0 {
             jr_revert(0);
             lg_sync();
             sx_tx_end();
