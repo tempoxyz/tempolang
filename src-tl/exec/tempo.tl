@@ -984,6 +984,17 @@ fn tp_hit_slot(e: u64) -> u64 {
 }
 
 // keccak256("") = c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470
+// 1 when the 32 bytes at p are keccak256(""): its words as load64 reads them.
+fn tp_empty_hash_at(p: u64) -> u64 {
+    if load64(p) != 0x3c23f7860146d2c5 || load64(p + 8) != 0xc003c7dcb27d7e92 {
+        return 0;
+    }
+    if load64(p + 16) != 0x3b2782ca53b600e5 || load64(p + 24) != 0x70a4855d04d8fa7b {
+        return 0;
+    }
+    return 1;
+}
+
 fn tp_empty_hash_byte(k: u64) -> u64 {
     let w = tp_tw(13);
     store64(w + 24, 0xc5d2460186f7233c);
