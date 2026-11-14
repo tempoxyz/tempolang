@@ -1787,6 +1787,54 @@ The BLS and secp256k1 kernels use rbp as a register, so their samples carry
 no callers (keccak's and sha256's do); tests/crypto/x86/run.sh
 checks that a built function's map line covers its address.
 
+### In-block parallel execution
+
+With TL_PAR=<n> (1 to 16 workers) the node's import (node/import.tl)
+run a block of at least TL_PAR_MIN transactions (default 128) through
+speculative workers and an in-order committer (src-tl/node/import.tl
+imp_px_*, src-tl/node/handler.tl exec_par_*, the recorder in
+src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
+
+- After the block's pre-execution the import forks n workers, which see the
+  state before the first transaction. Worker w takes transactions w, w + n,
+  ..., recovers each sender and executes it, recording every node read
+  (account fields, storage slots, code) with the value it saw and every
+  write into its region of a shared mapping, then marks the transaction's
+  header.
+- The committer takes the transactions in order. A record whose reads all
+  still equal the committer's node state is replayed: its writes, receipt
+  and gas applied as if executed. Anything else (a read that changed, a
+  worker that died, a record that ran out of room) is executed again on the
+  committer exactly as the sequential import does. The node state, receipts,
+  state roots and the order of writes are therefore the sequential ones.
+- Commutative balance updates: fee-token debits and credits, the fee
+  manager's collected fees and TIP-20 transfer balances are recorded as
+  deltas with the smallest balance the transaction needed (a delta window)
+  rather than as a read of the exact balance, so many transactions paying
+  fees into the same fee manager slot, or into the same recipient, do not
+  conflict: the committer accepts the record while the current balance
+  covers the need and adds the delta.
+- The summary gains par_blocks, par_rep (records replayed), par_run
+  (transactions the committer ran itself), par_wait_us, par_commit_us and
+  par_local_us. TL_PAR_CANARY=1 replays every record without checking its
+  reads; TL_PAR_CANARY=2 prints why a record was refused.
+
+tests/node/par/run.sh (CI, node group) imports the mixed devnet run
+(tests/node/val_full/mix.txt.gz, 1201 blocks) sequentially and with TL_PAR=2
+and 3, TL_PAR_MIN=1: every blk line is identical and all_ok=1201
+(par_rep=515, par_run=213); the canary breaks the chain at block 87, so the
+read checks are what keeps it correct; tests/node/run.sh passes under TL_PAR.
+
+Speed (4,096 TIP-20 transfers from distinct senders in one 127.9 Mgas block
+of a tempo v1.18.3 dev chain, block 749 of a 750-block capture, timed by the
+follower including sender recovery and the state root; loaded 5-core Hand,
+noisy): sequential 660-715 ms, TL_PAR=3 359 ms with every record replayed
+(par_run=0; 1,560 were rerun before the fee check window). The committer
+(~47 us per record, ~190 ms of the block) is now the bottleneck. Chains of
+transactions from one sender (a faucet) still rerun on the committer
+(30,741 of 38,967 in that capture), since every one after the first reads
+the nonce the previous one wrote.
+
 ## Mixed devnet
 
 `scripts/mixnet/` runs one Tempo devnet whose validators and followers are
