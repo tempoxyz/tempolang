@@ -177,6 +177,24 @@ while IFS='|' read -r kind name prog tr a b; do
   fi
 done < "$D/mutants.txt"
 
+# ---- canary coverage ----
+# Every program of the live gate (and tip20.tl) has planted bugs of each
+# kind in mutants.txt: a source edit its trace catches, a flipped jcc only
+# the native side shows, and a source edit a live session catches.
+LIVE_PROGS="fees nonce validator_config tip403_registry stablecoin_dex account_keychain
+  tip20_factory address_registry receive_policy_guard configurable_account
+  current_committee zone_factory validator_config_v2 storage_credits tip20_channel_reserve"
+if want "canary coverage"; then
+  miss=""
+  for p in tip20 $LIVE_PROGS; do
+    f=examples/precompiles/$p.tl; [ $p = fees ] && f=examples/fees.tl; [ $p = tip20 ] && f=examples/tip20.tl
+    for k in source native live; do
+      grep -q "^$k|[^|]*|$f|" "$D/mutants.txt" || miss="$miss $p:$k"
+    done
+  done
+  if [ -z "$miss" ]; then ok "canary coverage ($(echo tip20 $LIVE_PROGS | wc -w) programs, source native live)"; else bad "canary coverage" "missing$miss"; fi
+fi
+
 # ---- live, against tl-ref ----
 if [ -n "${TL_REF:-}" ] && want live; then
   P=$ROOT/examples/tip20.tl
@@ -201,10 +219,7 @@ if [ -n "${TL_REF:-}" ] && want live; then
     "$T/live" "$m" "$TL_REF" 15 0x7e577000 1500 < /dev/null > "$T/out" 2>&1
     if [ $? = 1 ]; then ok "live mutant $name"; else bad "live mutant $name" "survives: $(tail -n 1 "$T/out")"; fi
   done < "$D/mutants.txt"
-  for p in fees nonce validator_config tip403_registry stablecoin_dex account_keychain \
-    tip20_factory address_registry receive_policy_guard configurable_account \
-    current_committee zone_factory validator_config_v2 \
-    storage_credits tip20_channel_reserve; do
+  for p in $LIVE_PROGS; do
     f=examples/precompiles/$p.tl; [ $p = fees ] && f=examples/fees.tl
     "$T/live" "$ROOT/$f" "$TL_REF" 15 0x7e578000 400 2 < /dev/null > "$T/out" 2>&1
     CODE=$?
