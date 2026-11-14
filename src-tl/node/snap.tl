@@ -56,7 +56,10 @@ var sn_lpath: u64;     // arena 4096: the snapshot to load
 var sn_scr: u64;       // arena 256
 var sn_stat: u64;      // arena 256: struct stat
 var sn_epoch_len: u64; // from the last snap_load
-var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root ";
+var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root yoff ";
+var sn_keep: u64;      // P's keep flag: each snapshot to <path>.<number>
+var sn_plen: u64;      // the length of P's path
+var sn_yoff: u64;      // a Y file's offset after the last block, plus 1 (0: none)
 
 fn sn_init() -> u64 {
     if sn_ready == 1 {
@@ -144,6 +147,7 @@ fn snap_get_path(load: u64) -> u64 {
         return n;
     }
     store8(sn_path + n, 0);
+    sn_plen = n;
     store8(sn_tmp + n, '.');
     store8(sn_tmp + n + 1, 't');
     store8(sn_tmp + n + 2, 'm');
@@ -245,6 +249,35 @@ fn sn_magic(p: u64, last: u64) -> u64 {
     return 0;
 }
 
+// P's keep flag: sn_path and sn_tmp become <path>.<number> and
+// <path>.<number>.tmp for the block being snapshotted (imp_p_number).
+fn sn_kept_path() -> u64 {
+    let d = sn_scr + 128;
+    let v = imp_p_number;
+    let k = 0;
+    while k == 0 || v > 0 fuel 24 {
+        store8(d + k, '0' + v % 10);
+        v = v / 10;
+        k = k + 1;
+    }
+    let n = sn_plen;
+    store8(sn_path + n, '.');
+    n = n + 1;
+    while k > 0 fuel 24 {
+        k = k - 1;
+        store8(sn_path + n, load8(d + k));
+        n = n + 1;
+    }
+    mem_copy(sn_tmp, sn_path, n);
+    store8(sn_path + n, 0);
+    store8(sn_tmp + n, '.');
+    store8(sn_tmp + n + 1, 't');
+    store8(sn_tmp + n + 2, 'm');
+    store8(sn_tmp + n + 3, 'p');
+    store8(sn_tmp + n + 4, 0);
+    return 0;
+}
+
 fn snap_write(epoch_len: u64) -> u64 {
     sn_init();
     sf_init();
@@ -255,6 +288,9 @@ fn snap_write(epoch_len: u64) -> u64 {
     sn_err = 0;
     sn_total = 0;
     sn_n = 0;
+    if sn_keep == 1 {
+        sn_kept_path();
+    }
     sn_fd = syscall6(2, sn_tmp, 577, 420, 0, 0, 0);
     if slt(sn_fd, 0) == 1 {
         sn_word(10);
@@ -364,6 +400,9 @@ fn snap_write(epoch_len: u64) -> u64 {
     sn_kv(5, st_cn);
     sn_kv(6, fol_now_us() - t0);
     sn_root(imp_p_state_root);
+    if sn_yoff != 0 {
+        sn_kv(13, sn_yoff - 1);
+    }
     put('\n');
     flush();
     return 0;

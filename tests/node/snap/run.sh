@@ -23,6 +23,11 @@
 #  6. "Y <file>": blocks 1..39 from tests/node/vectors/presto_1_39.rlp (their
 #     RLPs back to back, what tempo import reads) give the same lines as the
 #     R lines alone; a truncated file and a missing one exit 42.
+#  7. Chunks (scripts/node-replay/bench-par.sh): "P 13 <path> 1" over the
+#     file keeps snapshots 13, 26 and 39, each with its yoff=; blocks
+#     1..13 from the genesis ("Y <file> 0 13"), 14..26 and 27..39 from
+#     snapshots 13 and 26 ("Y <file> <yoff> 13") are all ok and end on the
+#     full run's roots; a count past the end of the file exits 42.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -103,4 +108,19 @@ for y in "$OUT/trunc.rlp" "$OUT/missing.rlp"; do
   if { head -1 "$OUT/g.txt"; awk '/^B [1-9]/{exit} {print}' "$OUT/g.txt" | tail -n +2; echo "Y $y"; } | "$OUT/nf" > "$OUT/yb.log" 2>&1; then st=0; else st=$?; fi
   [ "$st" = 42 ] && ok 1 "Y file: $(basename "$y") exits 42" || ok 0 "Y file: $(basename "$y") exits 42 (exit $st)"
 done
+# 7: chunks
+YF=tests/node/vectors/presto_1_39.rlp
+gen() { head -1 "$OUT/g.txt"; awk '/^B [1-9]/{exit} {print}' "$OUT/g.txt" | tail -n +2; }
+{ gen; echo "Q 100 1"; echo "P 13 $OUT/k 1"; echo "Y $YF"; } | "$OUT/nf" > "$OUT/k.log"
+yoff() { sed -n "s/^snapshot $1 .* yoff=\([0-9]*\).*/\1/p" "$OUT/k.log"; }
+[ -f "$OUT/k.13" ] && [ -f "$OUT/k.26" ] && [ -f "$OUT/k.39" ] && [ ! -f "$OUT/k" ] && [ "$(yoff 39)" = "$(wc -c < $YF)" ] \
+  && ok 1 "chunks: kept snapshots 13, 26, 39, yoff 39 at the end of the file" || ok 0 "chunks: kept snapshots 13, 26, 39"
+{ gen; echo "Q 100 1"; echo "P 0 $OUT/k0.snap"; echo "Y $YF 0 13"; } | "$OUT/nf" > "$OUT/k0.log" || true
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; echo "P 0 $OUT/k1.snap"; echo "U $OUT/k.13"; echo "Y $YF $(yoff 13) 13"; } | "$OUT/nf" > "$OUT/k1.log" || true
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; echo "P 0 $OUT/k2.snap"; echo "U $OUT/k.26"; echo "Y $YF $(yoff 26) 13"; } | "$OUT/nf" > "$OUT/k2.log" || true
+allok "$OUT/k0.log" 14 && allok "$OUT/k1.log" 13 && allok "$OUT/k2.log" 13 && ok 1 "chunks: 1..13, 14..26, 27..39 all ok" || ok 0 "chunks: 1..13, 14..26, 27..39 all ok"
+[ "$(root "$OUT/k0.log" 13)" = "$(root "$OUT/k.log" 13)" ] && [ "$(root "$OUT/k1.log" 26)" = "$(root "$OUT/k.log" 26)" ] && [ "$(root "$OUT/k2.log" 39)" = "$RF" ] \
+  && ok 1 "chunks: end roots are the full run's" || ok 0 "chunks: end roots are the full run's"
+if { head -1 "$OUT/g.txt"; echo "U $OUT/k.26"; echo "Y $YF $(yoff 26) 14"; } | "$OUT/nf" > "$OUT/k3.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 42 ] && ok 1 "chunks: a count past the end exits 42" || ok 0 "chunks: a count past the end exits 42 (exit $st)"
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }
