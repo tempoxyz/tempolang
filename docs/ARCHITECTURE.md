@@ -1208,11 +1208,20 @@ ignored, as reth moves precompiles for eth_simulateV1 only. Serde errors
 keep serde_json's messages and columns. One gap: an account made empty but
 given storage exists in reth's cache (a touch then destroys it in a
 stateDiff) while tl-store drops empty accounts, so such traces differ.
-`tests/node/rpc_override` (`regen.sh`) holds 3798 requests on the
+trace_callMany (`node/rpc_trace_call.tl`) runs its calls in order in one
+block kept open at the head (rc_many: each run opens at a state checkpoint
+and keeps its writes, so a call sees the nonces and storage the calls before
+it left), after reading every call and its trace types as jsonrpsee does;
+reth's CallManyBudget bounds it: at most 1024 calls, which share the 50M RPC
+gas cap (a call's limit is lowered to what is left, and one that then fails
+its intrinsic gas or runs out of gas answers "the request's calls exceed the
+RPC gas cap"); its 5 s timeout is not kept.
+`tests/node/rpc_override` (`regen.sh`) holds 4025 requests on the
 `rpc_call` chain after block 9 (its eth_call requests with six override
 kinds through all four methods, block env, BLOCKHASH and EXTCODEHASH probes,
-0x76 batches, errors), matched byte for byte in `tests/node/rpc`, 1.75 s
-for all of them.
+0x76 batches, errors, and 227 trace_callMany bundles: the eth_call requests
+four to a bundle, the gas budget's edges, 1025 calls), matched byte for byte
+in `tests/node/rpc`, 5.0 s for all of them.
 
 debug_traceTransaction and debug_traceBlockBy{Number,Hash}
 (`node/rpc_trace.tl`) re-execute any block the RPC keeps. With "H" the

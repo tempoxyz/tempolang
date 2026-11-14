@@ -9,6 +9,7 @@
 // debug_trace_call and trace_call write them.
 //   debug_traceCall [call, block, opts]   (opts.stateOverrides, blockOverrides)
 //   trace_call      [call, types, block, stateOverrides, blockOverrides]
+//   trace_callMany  [[[call, types], ...], block]   (below)
 // The follower keeps the head state only: another block answers
 // "historical state unavailable" (eth_call's answer), an unknown one
 // reth's not-found error.
@@ -218,7 +219,233 @@ fn m_ptrace_call() -> u64 {
     return trc_run();
 }
 
+// trace_callMany [[[call, types], ...], block]: the calls run in order on
+// one block at the head, each seeing the state the calls before it left
+// (rc_many), with reth's CallManyBudget: at most 1024 calls sharing the RPC
+// gas cap (a call's gas limit is lowered to what is left; one that then
+// fails its intrinsic gas or runs out of gas answers the budget's error)
+// and each call's gas used charged against it.
+var rn_trCallMany: [u8; 16] = "trace_callMany";
+var rm_trc_many1: [u8; 16] = "call count ";
+var rm_trc_many2: [u8; 24] = " exceeds limit 1024";
+var rm_trc_cap: [u8; 48] = "the request's calls exceed the RPC gas cap of ";
+const TRC_MANY_MAX = 1024;
+
+fn trc_cap_err() -> u64 {
+    rc_m_reset();
+    rc_m_lit(rm_trc_cap);
+    rc_m_dec(RC_GASCAP);
+    return rc_fail_msg(1, 32000);
+}
+
+// The next element of the array ending by ae, from p (past '[' or ','):
+// its span in trc_eo / trc_en and the position past its ',' or ']'
+// (trc_last 1 at ']'); 0 when malformed.
+var trc_eo: u64;
+var trc_en: u64;
+var trc_last: u64;
+fn trc_elem(p: u64, ae: u64) -> u64 {
+    let vs = rq_ws(p, ae);
+    let ve = rq_skip(vs, ae);
+    if ve == 0 {
+        return 0;
+    }
+    trc_eo = vs;
+    trc_en = ve - vs;
+    let q = rq_ws(ve, ae);
+    if q >= ae {
+        return 0;
+    }
+    trc_last = 0;
+    if load8(q) == ']' {
+        trc_last = 1;
+        return q + 1;
+    }
+    if load8(q) != ',' {
+        return 0;
+    }
+    return q + 1;
+}
+
+// A trace type that is not one: serde's unknown variant, its column
+// counted from the bundle param's first byte.
+var rm_trc_var1: [u8; 24] = "unknown variant `";
+var rm_trc_var2: [u8; 80] = "`, expected one of `trace`, `vmTrace`, `stateDiff` at line 1 column ";
+fn trc_bad_type(a: u64, n: u64) -> u64 {
+    if n == 0 || load8(a) != '[' {
+        return rpc_inv();
+    }
+    let c = rq_elems(a, a + n);
+    if c == 4294967295 || c > 8 {
+        return rpc_inv();
+    }
+    let k = 0;
+    while k < c fuel 8 {
+        let s = rq_eo[k];
+        let sn = rq_en[k];
+        if rq_is_str(s, sn, rt_trace) == 0 && rq_is_str(s, sn, rt_stateDiff) == 0 && rq_is_str(s, sn, rt_vmTrace) == 0 {
+            if sn < 2 || load8(s) != '"' {
+                return rpc_inv();
+            }
+            rc_m_reset();
+            rc_m_lit(rm_trc_var1);
+            rc_m_bytes(s + 1, sn - 2);
+            rc_m_lit(rm_trc_var2);
+            rc_m_dec(s + sn - rpc_pa[0]);
+            rpc_inv();
+            rpc_set_data(rc_msg, rc_mn);
+            rpc_edata_str = 1;
+            return 1;
+        }
+        k = k + 1;
+    }
+    return rpc_inv();
+}
+
+// One call of the bundle at e..e+n: [call, types], run and written; 0, or 1
+// with the error set.
+var trc_rem: u64;
+var trc_parse_only: u64;
+fn trc_many_one(e: u64, n: u64) -> u64 {
+    if load8(e) != '[' {
+        return rpc_inv();
+    }
+    let c = rq_elems(e, e + n);
+    if c != 2 || load8(rq_eo[0]) != '{' {
+        return rpc_inv();
+    }
+    let co = rq_eo[0];
+    let cn = rq_en[0];
+    rpt_reset();
+    rpt_mode = 0;
+    let np = rpc_np;
+    rpc_pa[63] = rq_eo[1];
+    rpc_pl[63] = rq_en[1];
+    rpc_np = 64;
+    let bad = rpt_types_parse(63);
+    rpc_np = np;
+    if bad != 0 {
+        return trc_bad_type(rpc_pa[63], rpc_pl[63]);
+    }
+    if trc_parse_only == 1 {
+        // the params' serde pass: the call object's own errors only
+        if rc_parse(co, co + cn) != 0 && rpc_ecode == 32602 && rq_eq(rpc_emsg, rpc_emsg_n, rm_inv) == 1 {
+            return 1;
+        }
+        return 0;
+    }
+    if rc_prepare(co, co + cn) != 0 {
+        return 1;
+    }
+    let gl = rc_gl;
+    let capped = 0;
+    if gl > trc_rem {
+        gl = trc_rem;
+        capped = 1;
+    }
+    trp_pmode = 2;
+    rc_tr = 1;
+    rc_keep = 1;
+    let k = rc_exec(gl);
+    rc_keep = 0;
+    rc_tr = 0;
+    if k == RC_INVALID {
+        if capped == 1 && rc_gas_low(k) {
+            return trc_cap_err();
+        }
+        return rc_fail_invalid();
+    }
+    if k == RC_NA {
+        return rpc_fail(1, 32603, rc_m_na);
+    }
+    if capped == 1 && k == RC_HALT && (rc_halt == RH_OOG || rc_halt == RH_PCOOG || rc_halt == RH_CDEP) {
+        return trc_cap_err();
+    }
+    if rc_used > trc_rem {
+        return rpc_fail(1, 32603, rc_m_na);
+    }
+    trc_rem = trc_rem - rc_used;
+    return 0;
+}
+
+fn m_ptrace_call_many() -> u64 {
+    if rpc_np < 1 {
+        return trc_no_more();
+    }
+    let a = rpc_pa[0];
+    let ae = a + rpc_pl[0];
+    if rpc_pl[0] == 0 || load8(a) != '[' {
+        return rpc_inv();
+    }
+    // jsonrpsee reads every call and its types first, then the handler
+    // counts them (CallManyBudget::new)
+    rc_init();
+    let cnt = 0;
+    let p = rq_ws(a + 1, ae);
+    let empty = p < ae && load8(p) == ']';
+    if empty == 0 {
+        p = a + 1;
+        trc_parse_only = 1;
+        while p != 0 fuel 1048576 {
+            p = trc_elem(p, ae);
+            if p == 0 {
+                trc_parse_only = 0;
+                return rpc_inv();
+            }
+            if trc_many_one(trc_eo, trc_en) != 0 {
+                trc_parse_only = 0;
+                return 1;
+            }
+            cnt = cnt + 1;
+            if trc_last == 1 {
+                break;
+            }
+        }
+        trc_parse_only = 0;
+    }
+    if cnt > TRC_MANY_MAX {
+        rc_m_reset();
+        rc_m_lit(rm_trc_many1);
+        rc_m_dec(cnt);
+        rc_m_lit(rm_trc_many2);
+        return rc_fail_msg(1, 32602);
+    }
+    if trc_block(1, 1) != 0 {
+        return 1;
+    }
+    rj_arr();
+    if empty == 1 {
+        return rj_end_arr();
+    }
+    rc_set_env();
+    rc_zero_bf = 0;
+    if rc_open() != 0 {
+        return rpc_fail(1, 32603, rc_m_na);
+    }
+    let pn0 = rc_save_pn;
+    rc_many = 1;
+    trc_rem = RC_GASCAP;
+    let r = 0;
+    p = a + 1;
+    while p != 0 && r == 0 fuel 1048576 {
+        p = trc_elem(p, ae);
+        r = trc_many_one(trc_eo, trc_en);
+        if trc_last == 1 {
+            break;
+        }
+    }
+    rc_many = 0;
+    rc_close();
+    pn = pn0;
+    if r != 0 {
+        rj_full = 0;            // reth fails before writing any result
+        return 1;
+    }
+    return rj_end_arr();
+}
+
 fn rpc_tcall_dispatch(m: u64, mn: u64) -> u64 {
+    if rq_eq(m, mn, rn_trCallMany) == 1 { rpc_extra_ret = m_ptrace_call_many(); return 1; }
     if rq_eq(m, mn, rn_dtCall) == 1 { rpc_extra_ret = m_trace_call(); return 1; }
     if rq_eq(m, mn, rn_trCall) == 1 { rpc_extra_ret = m_ptrace_call(); return 1; }
     return 0;
