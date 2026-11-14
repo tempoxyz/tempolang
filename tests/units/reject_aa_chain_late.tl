@@ -30,3 +30,4 @@ fn main() -> u64 {
     env_chain = 1;
     return hd_aa(5);
 }
+@legacy;

@@ -14,3 +14,4 @@ fn main() -> u64 {
     let n: Nonce = 1;
     return state_set_account(0, imp_p_number) + state_set_account(0, n);
 }
+@legacy;
