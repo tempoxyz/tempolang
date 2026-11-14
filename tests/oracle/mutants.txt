@@ -206,3 +206,5 @@ native|r-create-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|
 native|r-receive-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|set_receive_policy|2
 native|r-blacklist-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|modify_policy_blacklist|1
 native|r-compound-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_compound_policy|3
+source|mint-cap-lt|examples/tip20.tl|tip20-T15-0|    require amount <= supply_cap - total_supply else SupplyCapExceeded;|    require amount < supply_cap - total_supply else SupplyCapExceeded;
+source|mint-no-overflow|examples/tip20.tl|tip20-T15-9|    require amount <= max_u256 - total_supply else UnderOverflow;|
