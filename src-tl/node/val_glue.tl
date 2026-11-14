@@ -165,6 +165,17 @@ var vg_recw: u64;
 var vg_m_rw: [u8; 24] = "recovery workers ";
 var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
 var vg_m_cc: [u8; 16] = " bal_cached ";
+// Speculative builds (node/propose.tl pr_spec): after a verified block of
+// view v, between messages, the block this validator would propose at
+// v + 1 (the node input's "P 0" turns them off).
+const VG_SPEC = 1;
+var vg_spec: u64;
+var vg_sp_pend: u64;
+var vg_sp_par: [u8; 32];
+var vg_sp_view: u64;
+var vg_sp_pview: u64;
+var vg_sp_epoch: u64;
+var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
@@ -314,6 +325,10 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_sel_wait);
         na_eputs(bufaddr(vg_m_cc));
         na_enum(vt_n_sel_cc);
+        na_eputs(bufaddr(vg_m_sp));
+        na_enum(vt_n_spec_built);
+        na_eput('/');
+        na_enum(vt_n_spec_used);
     }
     na_eput(10);
     na_eflush();
@@ -446,6 +461,7 @@ fn node_start(gen: u64) -> u64 {
     if_epoch_len = ep_len;
     read_in();
     vg_recw = VG_RECW;
+    vg_spec = VG_SPEC;
     let chain = 4217;
     let inited = 0;
     let num = 0;
@@ -461,6 +477,8 @@ fn node_start(gen: u64) -> u64 {
             vg_mempool_open();
         } else if tag == 'W' {
             vg_recw = get_dec();
+        } else if tag == 'P' {
+            vg_spec = get_dec();
         } else if tag == 'G' {
             vg_gossip_line();
         } else if tag == 'D' {
@@ -709,11 +727,56 @@ fn node_idle(now: u64) -> u64 {
             pr_preclassify(now, VG_IDLE_PRE_MS);
         }
     }
+    if vg_sp_pend == 1 {
+        vg_spec_run();
+    }
     if dw_on == 1 {
         dw_set_head(vt_tip, vt_tip_num);
         dw_poll(now);
     }
     return vr_poll();
+}
+
+// A speculative build on the verified block digest of view v, for the
+// next idle step (the latest view only: a fetched ancestor's is late).
+fn vg_spec_want(digest: u64, v: u64) -> u64 {
+    if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
+        return 0;
+    }
+    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {
+        return 0;
+    }
+    mem_copy(bufaddr(vg_sp_par), digest, 32);
+    vg_sp_pview = v;
+    vg_sp_view = v + 1;
+    vg_sp_epoch = sx_hook_epoch;
+    vg_sp_pend = 1;
+    return 1;
+}
+
+// The pending speculative build: not near an epoch's boundary (its
+// outcome, re-proposal and dealer logs go through node_propose).
+fn vg_spec_run() -> u64 {
+    vg_sp_pend = 0;
+    if pr_ready == 0 {
+        return 0;
+    }
+    let par = bufaddr(vg_sp_par);
+    if ep_len != 0 {
+        let ph = vg_height(par);
+        if ph == U64_ALL || ph + 2 >= ep_last(vg_sp_epoch) || vg_can_log(vg_sp_epoch, ph + 1) == 1 {
+            return 0;
+        }
+    }
+    vt_extra_n = 0;
+    vt_ctx_epoch = vg_sp_epoch;
+    vt_ctx_pview = vg_sp_pview;
+    sx_participant_pk(vd_me, vt_ctx_leader);
+    vt_build_ms = VG_BUILD_MS;
+    vt_sel_ms = VG_SEL_MS;
+    let now = sk_now_ms();
+    mp_poll(now);
+    return pr_spec(par, vg_sp_view, now);
 }
 
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
@@ -763,6 +826,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if r == 1 {
         vg_ver_ok = vg_ver_ok + 1;
         vd_ver_ok = vd_ver_ok + 1;
+        vg_spec_want(digest, sx_hook_view);
     } else if r == 0 {
         vg_ver_bad = vg_ver_bad + 1;
         vd_ver_no = vd_ver_no + 1;
@@ -960,6 +1024,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     np_bcast(3, 0, vt_raw[s], vt_len[s]);
     rv_store(out, vt_raw[s], vt_len[s]);
     rv_have(out);
+    vg_spec_want(out, view);
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     if sb_parse(e, vt_raw[s], vt_len[s]) == 1 {
