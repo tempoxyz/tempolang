@@ -2003,6 +2003,11 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             sx_tx_end();
             return hd_inv(15);
         }
+        if nonce == 18446744073709551615 {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(25);       // NonceOverflowInTransaction
+        }
         if load8(hd_ccr) == 0 {
             sx_set_nonce(si, nonce + 1);
             sx_make_live(si);        // a fresh sender exists from now on
@@ -2041,6 +2046,11 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             jr_revert(0);
             sx_tx_end();
             return hd_inv(18);
+        }
+        if nonce == 18446744073709551615 {
+            jr_revert(0);
+            sx_tx_end();
+            return hd_inv(25);       // NonceOverflowInTransaction
         }
         hd_u64_32(v, nonce + 1);
         hd_sstore(hd_a_nonce, ns, v);

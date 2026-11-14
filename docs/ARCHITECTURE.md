@@ -1190,6 +1190,29 @@ Debug form, from the ERROR_REGISTRY order), halts name their InstrStop, and
 fee-token and nonce errors print as tempo's. `tests/node/rpc_call` replays a
 Rust dev chain (blocks 1..9) with 2108 requests after blocks 5 and 9 and
 requires every response byte for byte (`regen.sh` rebuilds it).
+State and block overrides (`node/rpc_override.tl`) follow reth's
+apply_state_overrides and apply_block_overrides for eth_call,
+eth_estimateGas, debug_traceCall (opts.stateOverrides / blockOverrides),
+trace_call and eth_createAccessList (state only): each account's balance,
+nonce and code (EIP-7702 designators checked as revm's new_raw_checked), its
+storage replaced (state: the slots wiped first) or patched (stateDiff), are
+written into the call's opened block after exec_block_begin, so state_abort
+drops them; an account left empty with no storage given is removed, as the
+override touches it under EIP-161. The block's number, time, gas limit,
+coinbase, random, base fee (saturated to u64) and blob base fee replace the
+env's fields (the number only after exec_block_begin, so its EIP-2935 write
+and BLOCKHASH note stay the head's), and blockHash entries inside the
+BLOCKHASH window go into the hash ring for the run, which is put back after;
+difficulty and beaconRoot have no effect and movePrecompileToAddress is
+ignored, as reth moves precompiles for eth_simulateV1 only. Serde errors
+keep serde_json's messages and columns. One gap: an account made empty but
+given storage exists in reth's cache (a touch then destroys it in a
+stateDiff) while tl-store drops empty accounts, so such traces differ.
+`tests/node/rpc_override` (`regen.sh`) holds 3798 requests on the
+`rpc_call` chain after block 9 (its eth_call requests with six override
+kinds through all four methods, block env, BLOCKHASH and EXTCODEHASH probes,
+0x76 batches, errors), matched byte for byte in `tests/node/rpc`, 1.75 s
+for all of them.
 
 debug_traceTransaction and debug_traceBlockBy{Number,Hash}
 (`node/rpc_trace.tl`) re-execute any block the RPC keeps. With "H" the
@@ -1250,9 +1273,9 @@ request as eth_call does (`rpc_call.tl` rc_prepare: its checks, errors and
 gas limit) and run it once at the head with the tracer on (rc_tr: rc_exec
 calls rc_tr_begin before the run and rc_tr_done before the block is
 dropped), written by the same builders; another block answers "historical
-state unavailable" and an unknown one reth's not-found errors, and a
-request with stateOverrides, blockOverrides or txIndex is refused rather
-than answered without them. Tempo precompile storage reads and writes from
+state unavailable" and an unknown one reth's not-found errors; state and
+block overrides apply as eth_call's (above), and a request with txIndex is
+refused rather than answered without it. Tempo precompile storage reads and writes from
 T4 skip a cold slot the frame cannot pay for without loading it
 (storage/evm.rs skip_cold_load), so an out-of-gas precompile's prestate
 leaves it out. `tests/node/rpc_trace_call` (`regen.sh`) holds 4308
