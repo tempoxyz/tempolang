@@ -1316,13 +1316,19 @@ fn main() -> u64 {
             imp_epoch_len = epoch_len;
             if_epoch_len = epoch_len;
         } else if tag == 'H' {
-            // H <port> [<bytes>]: keep every block for the JSON-RPC
-            // (node/rpc.tl; in a ring of that many bytes, default RS_CAP)
-            // and listen on 127.0.0.1:port (0: no listener, J lines only)
+            // H <port> [<bytes> [<code bytes>]]: keep every block for the
+            // JSON-RPC (node/rpc.tl; in a ring of that many bytes, default
+            // RS_CAP; the trace capture's code table in that many,
+            // node/rpc_trace_state.tl) and listen on 127.0.0.1:port (0: no
+            // listener, J lines only)
             let port = get_dec();
             let ringb = get_dec();
+            let codeb = get_dec();
             if ringb != 0 && rpc_on == 0 {
                 rs_cap = ringb;
+            }
+            if codeb != 0 && trs_ready == 0 {
+                tc_code_cap = codeb;
             }
             if rh_listen(port) != 0 {
                 exit(42);
