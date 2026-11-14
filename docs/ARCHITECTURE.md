@@ -84,7 +84,7 @@ that reports them.
 | Consensus | tl-proto | safety invariants of the protocol's state machines over bounded instances; handlers never block |
 | Storage | tl-store | crash consistency under a fault model, bounded memory |
 | Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on the source of `ct_` and `ct-entry` functions and a check of the machine code emitted for `ct_` functions |
-| Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time; checks are on by default but 99.9% of function lines are still in `@legacy;` files (see "Checks on by default") |
+| Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time; checks are on by default but 99.1% of function lines are still in `@legacy;` files (see "Checks on by default") |
 
 ### tl-ledger
 
@@ -173,8 +173,22 @@ two functions the embedder defines, `PREFIX_get(d, s, k0, k1)` and
 slots; named constants are words the embedder may set (`PREFIX_const(c)`:
 TOKEN, a TIP-20's own address). Statements run in source order with
 interp.tl's semantics, so cells are read in the interpreter's order, which
-follows the reference's. The arithmetic is `src-tl/node/pc_lg.tl` over
-exec/word.tl. `tests/oracle/run.sh` checks every module against Tempo's
+follows the reference's. The arithmetic is `src-tl/node/pc_lg.tl`
+(products and quotients `src-tl/node/pc_lgw.tl`, over exec/word.tl).
+
+The module is checked tl0 (no `@legacy;` marker: "Checks on by default"
+below), so tl0c proves its every trap site as it compiles the node. gen0
+emits what the checker needs: each op and `PREFIX_call` carry
+`@pre(a < 2^47)` (the argument block is an arena address), the workspace
+pointer is a `@range(140737488355328)` var stored only after a check below
+2^47, so every `w + k` and `a + k` is proven, and `PREFIX_const` carries
+`@pre(c < N)` for its N constants. `pc_lg.tl` is checked too: its limbs go
+through two audited accessors, `lr_ld` and `lr_st` (`@pre(i < 4)` and a
+halting check, as lib/mem.tl's), and the workspace comes from `lr_alloc`.
+The embedder's `PREFIX_get` and `PREFIX_put` are `@trusted` hooks with
+their reasons. A program with a product or quotient calls pc_lgw.tl, which
+is legacy, and gen0 marks its module `@legacy;`; none of the 18 does. All
+18 modules compile checked in the gen0 jobs. `tests/oracle/run.sh` checks every module against Tempo's
 Rust precompiles: `src-tl/oracle/native_g0.tl` runs the module as the
 replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
@@ -387,6 +401,11 @@ Ratchet: checked >= 1.2% of src-tl function lines.
 | `@trusted` | 608 | 0.3% |
 | legacy, unchecked (`@legacy;` files) | 228,126 | 98.3% |
 | total | 232,069 | |
+
+gen0's modules are most of it: node/ has 1,328 checked function lines
+(pc_lg_tip20.tl, pc_lg_nonce.tl and pc_lg.tl), up from 0, against 91 in
+its five `@trusted` hooks and accessors (src-tl went from 565 checked
+lines, 0.2%, to 1,893).
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check

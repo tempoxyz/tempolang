@@ -18,6 +18,8 @@
 !1 check0 < tests/safety/reject_full_drop.tl => tests/safety/reject_full_drop.report
 !1 build0 < tests/safety/reject_full_unread.tl => tests/safety/reject_full_unread.out
 !1 check0 < tests/safety/reject_full_unread.tl => tests/safety/reject_full_unread.report
+!1 build0 < tests/safety/reject_gen0_nopre.tl => tests/safety/reject_gen0_nopre.out
+!1 check0 < tests/safety/reject_gen0_nopre.tl => tests/safety/reject_gen0_nopre.report
 !1 build0 < tests/safety/reject_proposer.tl => tests/safety/reject_proposer.out
 !1 check0 < tests/safety/reject_proposer.tl => tests/safety/reject_proposer.report
 !1 build0 < tests/safety/reject_rlp_unbounded.tl => tests/safety/reject_rlp_unbounded.out
@@ -72,6 +74,8 @@ check0 < tests/safety/ok_arena_range.tl => tests/safety/ok_arena_range.report
 !1 check0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.report
 build0 < tests/safety/ok_pre.tl
 check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
+build0 < tests/safety/ok_gen0_module.tl
+check0 < tests/safety/ok_gen0_module.tl => tests/safety/ok_gen0_module.report
 !1 build0 < tests/safety/reject_mem_pre.tl => tests/safety/reject_mem_pre.out
 !1 check0 < tests/safety/reject_mem_pre.tl => tests/safety/reject_mem_pre.report
 !1 build0 < tests/safety/reject_rec_nodec.tl => tests/safety/reject_rec_nodec.out
