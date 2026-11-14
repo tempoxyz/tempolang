@@ -237,6 +237,7 @@ var rv_m_ms: [u8; 8] = " ms ";
 var rv_hexd: [u8; 16] = "0123456789abcdef";
 
 fn rv_init(now: u64) -> u64 {
+    mpt_init();
     rv_dig = arena_alloc(32 * RV_W);
     rv_got_dig = arena_alloc(32);
     rv_txb = arena_alloc(RV_HEAD + RV_BMAX + RV_CMAX + 64);
@@ -402,7 +403,10 @@ fn rv_list_root(p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
     }
     let q = rd_off;
     let e = rd_end;
-    mpt_init();
+    // rv_init made the trie; a run path never allocates it
+    if mpt_ready != 1 {
+        return 0;
+    }
     let m = mpt_mark();
     let k = 0;
     while q < e fuel RV_MAXTX1 {
@@ -1453,7 +1457,7 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
     return 1;
 }
 
-fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
+@run fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
     rv_print('<', from, m, n);
     if rv_decode(m, n) == 0 {
         return 0;
@@ -1774,7 +1778,7 @@ fn rv_sy_fail(s: u64, now: u64) -> u64 {
     return 0;
 }
 
-fn rv_sy_tick(now: u64) -> u64 {
+@run fn rv_sy_tick(now: u64) -> u64 {
     if rv_sy_on == 0 {
         return 0;
     }
@@ -1840,7 +1844,7 @@ fn rv_sy_tick(now: u64) -> u64 {
 // A channel-4 answer (rv_decode'd) to one of the window's requests: 1 when
 // it was one (taken or refused), else 0. Taken late, after its timeout,
 // while the height still waits.
-fn rv_sy_resp(from: u64, m: u64, now: u64) -> u64 {
+@run fn rv_sy_resp(from: u64, m: u64, now: u64) -> u64 {
     let s = 0;
     while s < RV_SY_W fuel RV_SY_W {
         if (rv_sy_st[s] == 2 || rv_sy_st[s] == 1) && rv_sy_rid[s] == rv_id && rv_sy_peer[s] == from && rv_sy_h[s] >= rv_sy_base {
