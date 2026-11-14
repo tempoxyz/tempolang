@@ -1,5 +1,6 @@
 // Generated x86-64 code for the hash precompiles (and, through
-// crypto/bn254_jit.tl, for 0x06-0x08 unless pc_jit_mode is 2). blake2f (0x09) runs on
+// crypto/secp256k1_jit.tl and crypto/bn254_jit.tl, for 0x01 and 0x06-0x08
+// unless pc_jit_mode is 2). blake2f (0x09) runs on
 // crypto/x86_jit.tl's xj_blake2b_build() through crypto/blake2f.tl's
 // b2f_jit; sha256 (0x02) runs whole blocks on the SHA extensions when cpuid
 // has them (crypto/x86_jit.tl's xjn_sha256_build), else on its
@@ -29,6 +30,10 @@ fn pc_jit_init() -> u64 {
     if xjn_have() == 1 {             // probes cpuid once
         xjn_sha256_build();          // the SHA-NI path
     }
+    // ecrecover (0x01, and the node's sender recovery through
+    // crypto/hooks.tl) on crypto/secp256k1_jit.tl's generated point and
+    // field code
+    secp256k1_use_jit();
     // keccak256 (EVM, trie, node) and crypto/sha256.tl's sha256_mem on the
     // generated code too (crypto/hash_jit.tl)
     if pc_jit_mode == 0 {
