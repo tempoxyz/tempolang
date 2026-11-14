@@ -81,7 +81,7 @@ if [ -n "${TL_REF:-}" ]; then
     $S/oracle/gen_receive_policy_guard.tl $S/oracle/gen_configurable_account.tl \
     $S/oracle/gen_current_committee.tl $S/oracle/gen_zone_factory.tl $S/oracle/gen_validator_config_v2.tl \
     $S/oracle/gen_storage_credits.tl $S/oracle/gen_tip20_channel_reserve.tl \
-    $S/drivers/oracle_live.tl || exit 1
+    $S/oracle/gen_signature_verifier.tl $S/oracle/gen_zone_verifier.tl $S/drivers/oracle_live.tl || exit 1
 fi
 fi
 
@@ -242,7 +242,8 @@ O=$T/out
 # the native side shows, and a source edit a live session catches.
 LIVE_PROGS="fees nonce validator_config tip403_registry stablecoin_dex account_keychain
   tip20_factory address_registry receive_policy_guard configurable_account
-  current_committee zone_factory validator_config_v2 storage_credits tip20_channel_reserve"
+  current_committee zone_factory validator_config_v2 storage_credits tip20_channel_reserve
+  signature_verifier zone_verifier"
 if want "canary coverage" && case ${SHARD:-1/1} in 1/*) true ;; *) false ;; esac; then
   miss=""
   for p in tip20 $LIVE_PROGS; do

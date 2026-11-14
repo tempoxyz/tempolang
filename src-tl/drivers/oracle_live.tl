@@ -8,6 +8,7 @@
 // oracle/gen_configurable_account.tl oracle/gen_current_committee.tl
 // oracle/gen_zone_factory.tl oracle/gen_validator_config_v2.tl
 // oracle/gen_storage_credits.tl oracle/gen_tip20_channel_reserve.tl
+// oracle/gen_signature_verifier.tl oracle/gen_zone_verifier.tl
 // drivers/oracle_live.tl):
 //
 //   oracle_live PROGRAM.tl TL-REF FORK SEED STEPS [SEEDS [TRACE]]
@@ -19,7 +20,8 @@
 // tip403_registry, nonce, validator_config, stablecoin_dex,
 // account_keychain, tip20_factory, address_registry, receive_policy_guard,
 // configurable_account, current_committee, zone_factory,
-// validator_config_v2, storage_credits, tip20_channel_reserve), comparing it on interp.tl and
+// validator_config_v2, storage_credits, tip20_channel_reserve,
+// signature_verifier, zone_verifier), comparing it on interp.tl and
 // gen.tl's native code with Tempo's
 // reference after every op. Numbers are decimal or 0x hex. With TRACE the
 // whole session is also written there as a v2 trace, which oracle_replay

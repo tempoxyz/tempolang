@@ -19,7 +19,7 @@ use crate::proto::{
 use crate::{addr_to_tl, fees, from_tl, precompiles, to_tl};
 
 /// NEW's program names; tip20 is the default when NEW has no program word.
-pub const PROGRAMS: [&str; 16] = [
+pub const PROGRAMS: [&str; 18] = [
     "tip20",
     "fee_manager",
     "tip403_registry",
@@ -36,6 +36,8 @@ pub const PROGRAMS: [&str; 16] = [
     "validator_config_v2",
     "storage_credits",
     "tip20_channel_reserve",
+    "signature_verifier",
+    "zone_verifier",
 ];
 
 type Cell = (u8, TlU256, TlU256);

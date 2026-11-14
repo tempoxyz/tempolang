@@ -27,6 +27,7 @@ pub mod configurable_account;
 pub mod current_committee;
 pub mod nonce;
 pub mod receive_policy_guard;
+pub mod signature_verifier;
 pub mod stablecoin_dex;
 pub mod storage_credits;
 pub mod tip20_channel_reserve;
@@ -35,6 +36,7 @@ pub mod tip403;
 pub mod validator_config;
 pub mod validator_config_v2;
 pub mod zone_factory;
+pub mod zone_verifier;
 
 use alloy_primitives::{Address, U256, keccak256};
 use tempo_chainspec::hardfork::TempoHardfork;
@@ -51,7 +53,7 @@ use crate::{addr_to_tl, from_tl, full::reason, to_tl};
 pub const FORK: TempoHardfork = TempoHardfork::T15;
 
 /// The programs, by name (ORACLE_PROGRAM).
-pub const PROGRAMS: [&str; 14] = [
+pub const PROGRAMS: [&str; 16] = [
     "tip403_registry",
     "nonce",
     "validator_config",
@@ -66,6 +68,8 @@ pub const PROGRAMS: [&str; 14] = [
     "validator_config_v2",
     "storage_credits",
     "tip20_channel_reserve",
+    "signature_verifier",
+    "zone_verifier",
 ];
 
 pub type Res = Result<(), String>;
@@ -306,6 +310,8 @@ pub fn harness(program: &str, seed: u64) -> Box<dyn Harness> {
         "validator_config_v2" => Box::new(validator_config_v2::V2::new(seed)),
         "storage_credits" => Box::new(storage_credits::Credits::new(seed)),
         "tip20_channel_reserve" => Box::new(tip20_channel_reserve::Reserve::new(seed)),
+        "signature_verifier" => Box::new(signature_verifier::Verifier::new(seed)),
+        "zone_verifier" => Box::new(zone_verifier::Verifier::new(seed)),
         other => panic!("no precompile program {other}"),
     }
 }

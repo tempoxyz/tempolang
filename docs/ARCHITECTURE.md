@@ -1301,6 +1301,8 @@ sessions is tl0.
 | validator_config_v2 | examples/precompiles/validator_config_v2.tl | ValidatorConfigV2, migrating from ValidatorConfig | 15 |
 | storage_credits | examples/precompiles/storage_credits.tl | StorageCredits and the TIP-1060 SSTORE hook | 15 |
 | tip20_channel_reserve | examples/precompiles/tip20_channel_reserve.tl | TIP20ChannelReserve over a real TIP-20 token, TIP-403 and TIP-1060 | 15 |
+| signature_verifier | examples/precompiles/signature_verifier.tl | SignatureVerifier over AccountKeychain's key rows and configuration commitments | 15 |
+| zone_verifier | examples/precompiles/zone_verifier.tl | ZoneVerifier | 15 |
 
 ### Pieces
 
@@ -1381,7 +1383,16 @@ message).
   fees, open escrow) plus balance[t][FEE_MANAGER] (the rest). FEE_MANAGER as
   a payer is refused ahead of the precompile by the handler's caller
   contract (REVERT FeeManagerPays or FeeAccounting). The ghosts fee_escrow
-  and token_supply read 0 and the sum of all balances.
+  and token_supply read 0 and the sum of all balances. The generator
+  (`gen_fee_manager.tl`) opens every session with a fixed sequence that
+  reaches distribute_fees' edges (a validator owed exactly 1, or all the
+  fee manager holds in a token; a paused token; the guard as validator)
+  and a blacklisted first deposit, then draws aimed at the rare checks,
+  more often in the first 420 steps the gate replays: beneficiaries that
+  are zero, the guard or a token; first deposits at 2 * MIN_LIQUIDITY + 1;
+  mints of one LP token; fee transactions that drain a pool's validator
+  reserve to 0; burns from such a pool, or down to exactly the pending
+  reservation.
 - Precompile programs: TIME sets the block timestamp; ENV kinds are edge
   states set in the reference's raw storage (nonce: ring_ptr, nonce;
   validator_config: genesis; tip403_registry: genesis, counter), whose effect
@@ -1437,8 +1448,16 @@ v3 is v2 with compaction: an OK reply to CELLS, EXTERNS or EXTERNS2 whose
 words mostly repeat the previous OK reply to the same request may be written
 with status 3, DELTA, as (index, value) pairs patching that previous reply.
 Replies to those requests are the whole state or every extern cell, so this
-takes the fee manager's 3,788-op session from 411 MB to 2.8 MB (142 KB
+takes the fee manager's 3,766-op session from 409 MB to 2.7 MB (133 KB
 gzipped). tl-ref never sends DELTA.
+
+The tip20-T<fork>-<seed> traces are `oracle_live examples/tip20.tl tl-ref
+FORK SEED 985 1 TRACE` for forks 7 and 15 and seeds 0 and 1 (985 steps keep
+tip20-T15-0 at the 878 ops the gate's mutator check counts). Beside its
+uniform draws, gen_tip20.tl aims some at checks a uniform draw rarely
+reaches (its header lists them): reserved recipients, protected burn
+targets with a role holder as sender, a mint of max_u256 - total_supply, and
+the token paying out part of its own reward pool before a claim.
 
 Replaying: CELLS after an OP are compared with the tl side's state after
 running that op with the preceding EXTERNS or EXTERNS2 loaded (outcome first,
@@ -1472,7 +1491,9 @@ divergence. The program is named by its file: tip20, fees, tip403_registry,
 nonce, validator_config, stablecoin_dex, account_keychain, tip20_factory,
 address_registry, receive_policy_guard, configurable_account,
 current_committee, zone_factory, validator_config_v2, storage_credits,
-tip20_channel_reserve.
+tip20_channel_reserve, signature_verifier, zone_verifier. With these every
+precompile the Rust node dispatches (tempo-precompiles' lib.rs) has a
+program.
 
 Every program of the live gate (and tip20.tl) carries planted bugs of all
 three kinds in mutants.txt, a source edit its trace catches, a flipped jump
@@ -1662,14 +1683,51 @@ reserve's own TIP-1060 balance kept backing them). Not modelled: virtual
 addresses (Recipient::resolve is the identity), mints to the reserve and
 payees that are the reserve, mints a receive policy diverts to the guard.
 
+### signature_verifier and zone_verifier
+
+Both precompiles are views, so each op writes what the call returns to a
+ghost cell (signer, verdict) and the shim keeps the reference's return value
+of the same call there; a revert leaves both. Calls go through the ABI
+dispatch (Precompile::call), so selectors and the calldata caps are the
+reference's.
+
+**signature_verifier** (signature_verifier.rs, gen_signature_verifier.tl):
+recover, verify, verifyKeychain and verifyKeychainAdmin. A signature is a u64
+naming one of 32 byte strings the shim makes: keychain V2 signatures of every
+(actor, key) over H1 by the actor's own root, two secp256k1 keys and a P256
+key, V1 ones, two over H2, primitive secp256k1 and P256 signatures, and
+malformed bytes (empty, wrong lengths, an unknown type, a truncated
+keychain, r = s = 0, a P256 point off the curve). What parsing and recovery
+make of them is extern (PrimitiveSignature::from_bytes and recover_signer,
+TempoSignature::from_bytes and the inner signature's recovery on
+KeychainSignature::signing_hash); the decisions on top are the program's:
+the order of the InvalidFormat and InvalidSignature reverts, the user and
+retired-root checks, revocation, expiry (block time at or past it), the T14
+signature-type match, and the admin rule (from T14 only the account's own
+root key, since stored admin keys load as plain keys). The key rows
+(AccountKeychain's raw AuthorizedKey words) and retired (a nonzero
+configuration commitment) are state set by ENV key and ENV retire; the
+generator probes a fresh row with the signature it grants half the time, so
+expiry edges, revoked rows and type mismatches meet a matching signature.
+Not modelled: keychain signatures with a configurable-account inner
+signature and verifyConfigurableAccount (T14).
+
+**zone_verifier** (zone_verifier.rs, gen_zone_verifier.tl): verify from a
+portal for a zone id, a verifier configuration and a proof (u64 ids of five
+configurations and five proofs, one past the calldata cap). The program
+holds the dispatch: the canonical-portal check, the Nitro configuration
+with a non-empty proof, else the no-proof fallback with an empty one. The
+Nitro checks themselves (AWS root, PCRs, freshness, the batch's EIP-712
+commitment in the user data) are the extern attested[zone][proof], the
+reference's own answer, which no universe proof passes.
+
 ## Next
 
 - Two-state specs (`ensures`, `modifies`) in check.tl.
 - tl-ledger for the rest of the payment state (TIP-403, the fee manager).
 - tl-exec, tl-proto and tl-store, each with its checker, interpreter and
   native backend.
-- The oracle extended to each new language, and to the remaining
-  precompiles.
+- The oracle extended to each new language.
 
 ## Networking (src-tl/net)
 
