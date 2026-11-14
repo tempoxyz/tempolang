@@ -20,10 +20,12 @@
 //                       0 when the contract lists none (or more than
 //                       EP_MAXSET)
 //   vc_rotation()       the rotation epoch
-//   vc_ingress(key)     an active validator's ingress address (its record's
-//                       third field, "a.b.c.d:port" as a short string) as
-//                       (ip << 16) | port; U64_ALL when key is no active
-//                       validator's or the address is not IPv4:port
+//   vc_ingress(key)     a validator's ingress address (its record's third
+//                       field, "a.b.c.d:port" as a short string; an active
+//                       record first, else a deactivated one, which stays a
+//                       player until a reshare leaves it out) as
+//                       (ip << 16) | port; U64_ALL when key has no record
+//                       or the address is not IPv4:port
 
 var vc_buf: u64;
 
@@ -116,6 +118,18 @@ fn vc_ingress_addr(s: u64, n: u64) -> u64 {
     return (ip << 16) | v;
 }
 
+// Record r's ingress (its third field) as vc_ingress_addr gives it.
+fn vc_rec_ingress(r: u64) -> u64 {
+    vc_dyn(1, 6 * r + 2, vc_buf + 64);
+    vc_sload(vc_buf + 64, vc_buf + 128);
+    // a short string: the bytes, then 2 * length in the last byte
+    let l = load8(vc_buf + 159);
+    if (l & 1) == 1 || l / 2 > 31 {
+        return U64_ALL;
+    }
+    return vc_ingress_addr(vc_buf + 128, l / 2);
+}
+
 fn vc_ingress(key: u64) -> u64 {
     vc_init();
     vc_small(6, vc_buf + 64);
@@ -133,17 +147,28 @@ fn vc_ingress(key: u64) -> u64 {
             vc_dyn(1, 6 * (idx - 1), vc_buf + 64);
             vc_sload(vc_buf + 64, vc_buf + 128);
             if ep_eq(vc_buf + 128, key, 32) == 1 {
-                vc_dyn(1, 6 * (idx - 1) + 2, vc_buf + 64);
-                vc_sload(vc_buf + 64, vc_buf + 128);
-                // a short string: the bytes, then 2 * length in the last byte
-                let l = load8(vc_buf + 159);
-                if (l & 1) == 1 || l / 2 > 31 {
-                    return U64_ALL;
-                }
-                return vc_ingress_addr(vc_buf + 128, l / 2);
+                return vc_rec_ingress(idx - 1);
             }
         }
         k = k + 1;
+    }
+    // a deactivated validator stays a player until a reshare leaves it
+    // out, and peers must still reach it (restarted while deactivated, a
+    // player whose key sorts last was dialed by nobody): its record's
+    // address, the newest record first
+    vc_small(1, vc_buf + 64);
+    vc_sload(vc_buf + 64, vc_buf + 96);
+    let m = vc_u64(vc_buf + 96, 0);
+    if m > 4 * EP_MAXSET {
+        return U64_ALL;
+    }
+    while m > 0 fuel 1024 {
+        m = m - 1;
+        vc_dyn(1, 6 * m, vc_buf + 64);
+        vc_sload(vc_buf + 64, vc_buf + 128);
+        if ep_eq(vc_buf + 128, key, 32) == 1 {
+            return vc_rec_ingress(m);
+        }
     }
     return U64_ALL;
 }

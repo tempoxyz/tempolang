@@ -854,6 +854,12 @@ fn node_peer_addr(key: u64) -> u64 {
     return vc_ingress(key);
 }
 
+// The active validators at the committed state as a set encoding at out
+// (consensus/vcfg.tl vc_players); their number, 0 when unknown.
+fn node_active(out: u64) -> u64 {
+    return vc_players(out);
+}
+
 // A block of the node input (final): the last epoch boundary, where a
 // validator without a share starts (the driver's vd_in_*).
 fn vg_input_boundary(b: u64, n: u64) -> u64 {

@@ -18,6 +18,11 @@ fn node_peer_addr(key: u64) -> u64 {
     return U64_ALL;
 }
 
+// No validator config to read the active validators from.
+fn node_active(out: u64) -> u64 {
+    return 0;
+}
+
 var vd_lpk: [u8; 32];
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {

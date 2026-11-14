@@ -208,8 +208,9 @@ var vd_alone_t: u64;
 var vd_alone_p: u64;
 // dial the unconnected peers (node_peer_addr) whose key sorts after ours,
 // or every peer while we are no player: at most one attempt per peer per
-// VD_DIAL_MS, doubling after each failure up to VD_DIAL_MAX (a dial blocks
-// the loop for up to a second on a peer that is partitioned or stopped)
+// VD_DIAL_MS, doubling after each failure up to VD_DIAL_MAX while we are a
+// player (a dial blocks the loop for up to a second on a peer that is
+// partitioned or stopped); entering an epoch dials again at once
 const VD_DIAL_MS = 5000;
 const VD_DIAL_MAX = 60000;
 const VD_DIAL_TICK = 1000;
@@ -1616,6 +1617,16 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     // and dealt to
     vd_track(ep_o_players, ep_o_nplayers);
     vd_track(ep_o_next, ep_o_nnext);
+    // the peers track this epoch's players and next players now: dial at
+    // once whatever backoff an earlier refused or failed dial left, so a
+    // next player a reshare adds reaches every dealer in the round's
+    // first half (backed off to 60 s, it missed a 20-block epoch's round)
+    let di = 0;
+    while di < 16 fuel 16 {
+        vd_dial_at[di] = 0;
+        vd_dial_bo[di] = 0;
+        di = di + 1;
+    }
     vd_epoch = epoch;
     node_floor(epoch);
     ep_cpy(vd_bound, bound, 32);
@@ -1983,11 +1994,29 @@ fn vd_klt(a: u64, b: u64) -> u64 {
     return 0;
 }
 
+// Every VD_ACT_MS the active validators of the committed state join the
+// peer set (vd_track), as tempo's peer manager accepts them as secondary
+// peers: a validator just added is reached and fed before the boundary
+// that names it a next player (accepted only from there, it had to catch
+// up a whole epoch over the resolver and missed its round).
+const VD_ACT_MS = 5000;
+var vd_act: u64;
+var vd_act_last: u64;
 fn vd_dial_tick(now: u64) -> u64 {
     if now < vd_dial_last + VD_DIAL_TICK {
         return 0;
     }
     vd_dial_last = now;
+    if now >= vd_act_last + VD_ACT_MS {
+        vd_act_last = now;
+        if vd_act == 0 {
+            vd_act = arena_alloc(16 + 32 * EP_MAXSET);
+        }
+        let na = node_active(vd_act);
+        if na > 0 {
+            vd_track(vd_act, na);
+        }
+    }
     let i = 0;
     while i < vd_npeer fuel 16 {
         let k = vd_keys + 32 * i;
@@ -2008,6 +2037,12 @@ fn vd_dial_tick(now: u64) -> u64 {
                     }
                     if bo > VD_DIAL_MAX {
                         bo = VD_DIAL_MAX;
+                    }
+                    // no player: nobody dials us, so keep trying every
+                    // VD_DIAL_MS (peers still loading at start-up backed a
+                    // validator a reshare adds off for 35 s, past its round)
+                    if vd_me == U64_ALL {
+                        bo = VD_DIAL_MS;
                     }
                     vd_dial_bo[i] = bo;
                     vd_dial_at[i] = now + bo;

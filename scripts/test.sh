@@ -527,8 +527,8 @@ if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
-# from genesis on loopback finalize through two DKG reshares, stall with 4,
-# and resume when the fifth comes back.
+# from genesis on loopback stall with 4 and resume when the fifth comes
+# back, then a reshare adds a sixth and removes one of the five.
 if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *) false ;; esac && want tlnet; then
   if sh tests/node/tlnet/run.sh "$TL0C" > "$T/tlnet.log" 2>&1; then ok "tlnet ($(grep -c ': ok$\|of 5$' "$T/tlnet.log") checks)"; else bad tlnet "$(grep FAIL "$T/tlnet.log" | head -n 3 | tr '\n' ' ')"; fi
   took tlnet
