@@ -13,11 +13,19 @@
 #  2. canary TL_PAR_CANARY=1: the committer accepts every record without
 #     checking its reads; it must break the chain (all_ok < 1201), so the
 #     checks in 1 are what keeps the parallel import correct.
+#     Under sender affinity (the default) and with TL_PAR_AFF=0 (round
+#     robin, workers on the block's state only).
 #  3. tests/node/run.sh with TL_PAR=2 TL_PAR_MIN=1 (expected.txt unchanged).
 #  4. cross-block TL_PARX (exec/par_ahead.tl): the same blocks as a Y file
 #     with 1, 2 and 3 workers and windows of 16 and 1024 blocks: blk lines
 #     identical to the sequential Y import, all_ok=1201, parx_rep>0 with one
 #     worker; TL_PAR_CANARY=1 with 2 workers must break the chain.
+#  5. building in parallel: the voter driver (node_propose builds every
+#     block from its mempool, tests/node/val_full) over tests/node/devnet's
+#     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
+#     every proposal the same block byte for byte as built sequentially
+#     (propose_match=285 txblock_match=216, propose_match=900
+#     txblock_match=383) with par_rep>0.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -32,8 +40,10 @@ TL_PAR=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/seq" 2> /dev/null
 blk "$OUT/seq" > "$OUT/seq.blk"
 echo "seq: all_ok=$(sum all_ok "$OUT/seq") blk_lines=$(wc -l < "$OUT/seq.blk")"
 [ "$(sum all_ok "$OUT/seq")" = 1201 ] || { echo "seq: all_ok is not 1201"; fail=1; }
-for p in 2 3; do
-  TL_PAR=$p TL_PAR_MIN=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
+for p in 2 3 r2; do
+  a=1
+  case $p in r*) p=2; a=0;; esac
+  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
   blk "$OUT/par$p" > "$OUT/par$p.blk"
   ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p"); skip=$(sum par_skip "$OUT/par$p")
   echo "par$p: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
@@ -63,5 +73,16 @@ done
 TL_PARX=2 TL_PARX_WIN=64 TL_PAR_CANARY=1 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
+gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
+for p in 2 3; do
+  for run in t15.txt:285:216 mix.txt:900:383; do
+    f=${run%%:*}; m=${run#*:}
+    TL_PAR=$p TL_PAR_MIN=1 "$OUT/voter" < "$OUT/$f" 2> /dev/null | grep '^voter ' > "$OUT/v"
+    rep=$(sum par_rep "$OUT/v")
+    echo "build $f par$p: $(grep -o 'propose_match=[0-9]*\|txblock_match=[0-9]*\|par_rep=[0-9]*\|par_run=[0-9]*' "$OUT/v" | tr '\n' ' ')"
+    grep -q " finfail=0 .* propose_match=${m%:*} .* txblock_match=${m#*:} " "$OUT/v" && [ "${rep:-0}" -gt 0 ] || { echo "build $f par$p: FAIL"; fail=1; }
+  done
+done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail
