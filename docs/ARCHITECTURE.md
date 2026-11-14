@@ -1676,6 +1676,40 @@ for its peers (vc_ingress read only the active records), so restarted it
 was dialed by nobody (its key sorts last) and the chain stalled; vc_ingress
 now falls back to its record. Locally (load 10 to 20, a prebuilt
 validator) a run takes 107 to 119 s; 10 of 10 passed with all three fixes.
+When a dealer's log may go on chain (tempo v1.18.3): its proposer puts
+the dealer log the DKG actor holds into any block but the boundary
+(application build, get_dealer_log), and the actor holds one once its
+dealer is finalized, at the first finalized block of the Midpoint phase
+(or at once after a restart past it). Verify takes a log in any block of
+the epoch but the boundary and checks only that it decodes for the round,
+its signature, and that the block's proposer is its dealer
+(verify_dealer_log: no phase, no ack count); every node records the logs
+of every finalized block of the epoch (record_finalized_header), and a
+round needs one usable log (at most max_reveals = (n - 1) / 3 players
+unacked) from each of the required dealers (the dealers' quorum, here all
+five live ones). Nobody can carry another dealer's log, so the most
+permissive bit-compatible dealer builds its log as early as its acks
+allow and proposes it in every view it leads until it is finalized. The
+tl dealer now starts dealing 500 ms after entering the epoch (was 3 s)
+and builds its log once every player acked, or once at most max_reveals
+are unacked and no ack came for 1.2 s, or at the midpoint with at most
+max_reveals unacked; past the midpoint it keeps dealing until then (it
+used to build its log at the midpoint whatever it had). Finalizations
+come in bursts, so at epoch length 20 the midpoint often passed before
+the old 3 s delay: in epochs 2 to 4 every dealer built a log with only its
+own ack (a TooManyReveals log no round can use). tlnet's nodes at epoch
+length 20 for 150 s (scratch harness, slots 2..7 with the add and remove
+transactions): before, 4 of 36 rounds succeeded (only epoch 0's, every
+run); after, 17 of 33 (each dealer's log built at the epoch's first or
+third height). Runs repeat exactly (the leader of each view comes from
+deterministic threshold signatures), so the rest fail the same way: a live
+dealer that leads no view between its log and the boundary (slot 2 led
+only height 20 in epoch 1, slot 4 none of 60..79), which no verify rule
+lets another proposer make up for. With five dealers each needing a view
+of their own in about 19, epoch length 20 at exact quorum stays fragile,
+so tlnet keeps 40 and now also checks that every genesis dealer built
+epoch 1's log from 5 acks before block 60 (5 of 5; the round adding
+slot 7 succeeds in epoch 1).
 Last, slot 7, by then needed for the quorum, restarts without its block
 store and from the genesis-only input, more than two epochs behind: it
 catches up from its peers' stores over Finalized{h} and finality resumes
