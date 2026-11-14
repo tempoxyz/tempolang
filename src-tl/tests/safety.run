@@ -64,6 +64,12 @@ build0 < tests/safety/ok_rec_depth.tl
 check0 < tests/safety/ok_rec_depth.tl => tests/safety/ok_rec_depth.report
 build0 < tests/safety/ok_range.tl
 check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
+build0 < tests/safety/ok_arena_range.tl
+check0 < tests/safety/ok_arena_range.tl => tests/safety/ok_arena_range.report
+!1 build0 < tests/safety/reject_arena_range.tl => tests/safety/reject_arena_range.out
+!1 check0 < tests/safety/reject_arena_range.tl => tests/safety/reject_arena_range.report
+!1 build0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.out
+!1 check0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.report
 build0 < tests/safety/ok_pre.tl
 check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
 !1 build0 < tests/safety/reject_mem_pre.tl => tests/safety/reject_mem_pre.out

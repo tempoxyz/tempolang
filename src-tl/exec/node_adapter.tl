@@ -18,9 +18,9 @@ var na_full_state: u64;    // 1 when the node answers account absence authoritat
                            // enables the EIP-2935 skip and the fork-marker deploys
 var na_genesis_fork: u64;  // TEMPO_x of the chain's genesis timestamp, set by the node; 0 (unknown)
                            // counts as pre-T13, so Zone runtime upgrades apply whenever live
-var na_w: u64;            // scratch words na_w + 32k, k < 16
-var na_b: u64;            // 64 scratch bytes
-var na_logs: u64;         // 8 bytes: the empty log list
+@range(140737488355328) var na_w: u64;            // scratch words na_w + 32k, k < 16
+@range(140737488355328) var na_b: u64;            // 64 scratch bytes
+@range(140737488355328) var na_logs: u64;         // 8 bytes: the empty log list
 var na_pre: u64;          // accounts preloaded this block (count)
 var na_txerr: u64;        // tx.tl's TXERR_* of the last na_exec_tx that was not includable (0 otherwise)
 
