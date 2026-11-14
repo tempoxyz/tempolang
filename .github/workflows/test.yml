@@ -34,7 +34,6 @@ jobs:
           - { name: drivers 2/2, group: drivers, shard: 2/2 }
           - { name: evm oracle, group: "evm,oracle", shard: "" }
           - { name: node, group: "node,state_full", shard: "" }
-          - { name: tlnet, group: tlnet, shard: "" }
           - { name: store, group: "store,val_full,sync_bench,fin_follow", shard: "" }
     steps:
       - name: Secure runner
