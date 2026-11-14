@@ -19,6 +19,11 @@
 //       from trap-free forms. A build the safety checker rejects is
 //       counted (the checker's incompleteness); one it accepts must run
 //       to the evaluator's result and never trap.
+//   fuzz_tlc stress DIR SEED N TLC [TLC ...]
+//       The same as run with tg_stress: deep if/else nesting, deep
+//       expressions, long functions, many block lets and edge constants.
+//       fuzz_tlc sgen SEED, sgarble DIR SEED N TLC and sreduce DIR SEED
+//       TLC are gen, garble and reduce for its programs.
 //   fuzz_tlc garble DIR SEED N TLC
 //       Each program with 1 to 4 random edits (bytes deleted, inserted,
 //       replaced, a range duplicated or the tail cut): TLC must exit 0 or 1
@@ -31,6 +36,9 @@
 //       0, kept when the evaluator still runs it without a trap and TLC's
 //       build still disagrees with it; repeated until nothing changes.
 //       Writes DIR/reduced.tl with the expect header.
+//   fuzz_tlc lstress DIR SEED N TLC
+//       ledger with tg_stress (long ops, deep terms and if / else chains,
+//       edge constants); fuzz_tlc lsgen SEED prints one.
 //   fuzz_tlc ledger DIR SEED N TLC
 //       Each ledger program goes to TLC check (exit 0 or 1, never a signal);
 //       one it accepts runs TLC dst from seed SEED + i, 2 seeds of 2000 ops
@@ -752,6 +760,42 @@ fn main() -> u64 {
     }
     let m = sys_argv(1);
     let c = load8(m);
+    if c == 'l' && load8(m + 1) == 's' {
+        tg_stress = 1;
+        if load8(m + 2) == 'g' {
+            lg_program(tf_num(sys_argv(2)));
+            let i = 0;
+            while i < tg_pn fuel TG_PCAP {
+                put(tg_p[i]);
+                i = i + 1;
+            }
+            flush();
+            return 0;
+        }
+        if argc() < 6 {
+            exit(2);
+        }
+        return tf_ledger();
+    }
+    if c == 's' {
+        tg_stress = 1;
+        if load8(m + 1) == 'g' && load8(m + 2) == 'e' {
+            return tf_gen(tf_num(sys_argv(2)));
+        }
+        if load8(m + 1) == 'g' {
+            if argc() < 6 {
+                exit(2);
+            }
+            return tf_garble_run();
+        }
+        if load8(m + 1) == 'r' {
+            return tf_reduce();
+        }
+        if argc() < 6 {
+            exit(2);
+        }
+        return tf_run(0);
+    }
     if c == 'g' && load8(m + 1) == 'e' {
         return tf_gen(tf_num(sys_argv(2)));
     }

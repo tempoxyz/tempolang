@@ -690,7 +690,8 @@ fn t0_bm_loop(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-// The token after the block starting at token t ("{").
+// The token after the block starting at token t ("{"). A "}" before any
+// "{" is a malformed block (error 10), not a depth to go below zero.
 fn t0_block_end(t: u64) -> u64 {
     let depth = 0;
     let i = t;
@@ -699,6 +700,9 @@ fn t0_block_end(t: u64) -> u64 {
             if tok_val[i] == P_LB {
                 depth = depth + 1;
             } else if tok_val[i] == P_RB {
+                if depth == 0 {
+                    t0_fail(10);
+                }
                 depth = depth - 1;
                 if depth == 0 {
                     return i + 1;

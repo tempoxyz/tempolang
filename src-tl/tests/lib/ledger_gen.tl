@@ -12,6 +12,10 @@
 // one in lg_drop is dropped, so the checker must tell them apart, and what
 // it accepts must run the same in the interpreter and native code (tlc
 // dst).
+//
+// With tl0_gen.tl's tg_stress set, ops get up to 40 actions (the checker's
+// 8 lets, then requires), terms nest 4 deep, effects sit under if / else
+// chains up to 8 deep, and half the constants are edge values (tg_edge).
 
 const LG_NT = 22;
 const LG_FCAP = 262144;
@@ -155,6 +159,7 @@ fn lg_bp1() -> u64 {
 // cell.
 fn lg_term(depth: u64) -> u64 {
     let r = tg_below(12);
+    let dmax = 2 + 2 * (tg_stress != 0);
     if r == 0 {
         lg_c('a');
     } else if r == 1 {
@@ -165,15 +170,15 @@ fn lg_term(depth: u64) -> u64 {
         lg_name('v', tg_below(lg_nlet));
     } else if r == 4 {
         lg_name('C', tg_below(3));
-    } else if r == 5 && depth < 2 {
+    } else if r == 5 && depth < dmax {
         lg_c('a');
         lg_op('*', 0);
         lg_c('b');
-    } else if r == 6 && depth < 2 {
+    } else if r == 6 && depth < dmax {
         lg_c('c');
         lg_op('/', 0);
         lg_bp1();
-    } else if r == 7 && depth < 2 {
+    } else if r == 7 && depth < dmax {
         lg_c('(');
         lg_term(depth + 1);
         lg_op('/', 0);
@@ -181,7 +186,7 @@ fn lg_term(depth: u64) -> u64 {
         lg_c(')');
     } else if r == 8 {
         lg_dec(tg_val() >> tg_below(64));
-    } else if r == 9 && depth < 2 {
+    } else if r == 9 && depth < dmax {
         lg_c('(');
         lg_c('a');
         lg_op('+', 0);
@@ -321,10 +326,37 @@ fn lg_effect(kind: u64, ind: u64, x: u64, w: u64) -> u64 {
     return 0;
 }
 
+// Stress mode's effects: if cond { effect } with, half the time, an else
+// holding the effect or (left > 0) another such chain, at indent ind.
+fn lg_branch(kind: u64, ind: u64, x: u64, w: u64, left: u64) -> u64 {
+    lg_ind(ind);
+    lg_w(L_IF);
+    lg_cond();
+    lg_w(L_OPEN);
+    lg_effect(kind, ind + 1, x, w);
+    if tg_ch(1, 2) {
+        lg_ind(ind);
+        lg_w(L_ELSEB);
+        if left > 0 && tg_ch(2, 3) {
+            lg_branch(kind, ind + 1, x, w, left - 1);
+        } else {
+            lg_effect(kind, ind + 1, x, w);
+        }
+    }
+    lg_ind(ind);
+    lg_c('}');
+    lg_c(10);
+    return 0;
+}
+
 // One action: its checks now, its effects (some under if / else) into
 // lg_fx.
 fn lg_action() -> u64 {
     let r = tg_below(12);
+    // The checker takes at most 8 lets an op.
+    if tg_stress != 0 && r < 9 && lg_nx + lg_nlet >= 8 {
+        r = 9;
+    }
     if r < 6 {
         let x = lg_let_x();
         let w = L_MP + tg_below(2);
@@ -349,7 +381,9 @@ fn lg_action() -> u64 {
         }
         lg_ph = 1;
         let k = tg_below(5);
-        if k == 0 {
+        if k == 0 && tg_stress != 0 {
+            lg_branch(r, 1, x, w, tg_below(8));
+        } else if k == 0 {
             lg_ind(1);
             lg_w(L_IF);
             lg_cond();
@@ -445,6 +479,9 @@ fn lg_program(s: u64) -> u64 {
     lg_ph = 0;
     lg_nerr = 0;
     lg_drop = 8 + tg_below(40);
+    if tg_stress != 0 {
+        lg_drop = lg_drop * 10;
+    }
     lg_w(L_HEAD);
     let k = 0;
     while k < 3 fuel 3 {
@@ -475,8 +512,11 @@ fn lg_program(s: u64) -> u64 {
         lg_nx = 0;
         lg_fn = 0;
         let na = tg_below(6) + 1;
+        if tg_stress != 0 {
+            na = tg_below(40) + 1;
+        }
         let i = 0;
-        while i < na fuel 8 {
+        while i < na fuel 40 {
             lg_action();
             i = i + 1;
         }
