@@ -31,6 +31,11 @@
 #      between rounds; 0, the default: one round once count blocks are in),
 #      WINDOW (max blocks per round, default 30), ROUNDS, DURATION (0: no
 #      limit), SAMPLE (seconds, default 0.25), FIN (default 0)
+# For hours-long runs: a fetcher that exits (fetch-live.sh gives up after
+# 20 failed calls) is restarted from the follower's head + 1, a round that
+# fails (an RPC outage longer than record.sh's retries) is counted and
+# skipped with the fetcher resumed, and SIGINT/SIGTERM end the run with the
+# report (<out>/report.txt).
 set -eu
 BIN=$1; RPC=$2; COUNT=${3:-30}; PORT=${4:-39601}
 EVERY=${EVERY:-0}; WINDOW=${WINDOW:-30}; ROUNDS=${ROUNDS:-0}; DURATION=${DURATION:-0}; SAMPLE=${SAMPLE:-0.25}
@@ -54,11 +59,14 @@ cleanup() {
   [ "$KEEP" = 1 ] || rm -rf "$O"
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+STOP=; trap 'STOP=1' INT TERM
 # Q then L: no stop at a bad block, and a timed blk line per block
 { echo "C $(printf '%d' "$(rpcq "$RPC" eth_chainId)")"; echo "H $PORT"; echo "Q 1000000 0"; echo "L"; } >&3
 FC=$COUNT; [ "$EVERY" = 0 ] || FC=0; [ "$COUNT" = 0 ] || FC=$COUNT
-FIN=${FIN:-0} PRE=1 sh "$R/scripts/node-follow/fetch-live.sh" "$RPC" "$FIRST" "$FC" >&3 2> "$O/fetch.log" & SP=$!
+fetcher() { FIN=${FIN:-0} PRE=1 sh "$R/scripts/node-follow/fetch-live.sh" "$RPC" "$1" "$2" >&3 2>> "$O/fetch.log" & SP=$!; }
+: > "$O/fetch.log"; fetcher "$FIRST" "$FC"
+# a process that is gone or a zombie
+gone() { [ ! -d "/proc/$1" ] || grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2> /dev/null; }
 # the sampler: "<ms> <rust head> <follower head> <1 while a round runs>"
 : > "$O/lag.txt"; rm -f "$O/inround"
 ( while :; do
@@ -104,7 +112,7 @@ round() { # first last
             ($slots[] | q("eth_getStorageAt"; [.[0], .[1], $t])))
       ] | to_entries[] | .value + {id: (.key + 1)}' > "$W/qt"
   BATCH=1000000 sh "$R/scripts/node-rpc/record.sh" "$TL" "$W/qt" > "$W/tl_t"
-  kill -CONT "$SP"; CATCH=$(num "$RPC" 2> /dev/null || echo 0)
+  kill -CONT "$SP"; num "$RPC" > "$O/catch" 2> /dev/null || echo 0 > "$O/catch"
   H=$(head -1 "$W/tl_t" | jq -r .result)
   jq -c --arg h "$H" -f "$O/subst.jq" "$W/qt" > "$W/qt_rust"
   # the head batch's labels: method(tag), eth_blockNumber left out
@@ -130,24 +138,47 @@ report() {
   echo "lag blocks (all samples): $(awk '$2 >= 0 && $3 > 0 { print $2 - $3 }' "$O/lag.txt" | dist)"
   echo "lag blocks (outside pauses): $(awk '$2 >= 0 && $3 > 0 && $4 == 0 { print $2 - $3 }' "$O/lag.txt" | dist)"
   # ms: first sample at which each node's head reached a height
-  echo "lag ms behind the Rust RPC: $(awk -v f="$FIRST" '$2 >= 0 && $3 > 0 {
+  awk -v f="$FIRST" '$2 >= 0 && $3 > 0 {
       for (h = (lr ? lr + 1 : f); h <= $2; h++) r[h] = $1; if ($2 > lr) lr = $2
-      for (h = (ll ? ll + 1 : f); h <= $3; h++) l[h] = $1; if ($3 > ll) ll = $3 }
-    END { for (h in l) if (h in r && h > f + 2) print l[h] - r[h] }' "$O/lag.txt" | dist)"
+      for (h = (ll ? ll + 1 : f); h <= $3; h++) { l[h] = $1; p[h] = $4 }; if ($3 > ll) ll = $3 }
+    END { for (h in l) if (h in r && h > f + 2) print l[h] - r[h], p[h] }' "$O/lag.txt" > "$O/lagms.txt"
+  echo "lag ms behind the Rust RPC (all heights): $(awk '{ print $1 }' "$O/lagms.txt" | dist)"
+  echo "lag ms behind the Rust RPC (outside pauses): $(awk '$2 == 0 { print $1 }' "$O/lagms.txt" | dist)"
   echo "import us per block: $(awk '$1 == "blk" { for (i = 4; i <= NF; i++) if ($i ~ /^us=/) print substr($i, 4) }' "$O/follow.log" | dist)"
   echo "block timestamp to import ms: $(awk '$1 == "blk" { for (i = 4; i <= NF; i++) if ($i ~ /^lag_ms=/) print substr($i, 8) }' "$O/follow.log" | tail -n +3 | dist)"
   echo "follower blk lines: $(grep -c '^blk ' "$O/follow.log" || true), not all_ok: $(grep '^blk ' "$O/follow.log" | grep -c -v 'exec=ok gas=ok rcpt=ok bloom=ok' || true), reorgs noted: $(grep -c reorg "$O/fetch.log" || true)"
+  echo "rounds: $rounds, failed: $failed, fetcher restarts: $restarts"
 }
-T0=$(now); PREV=$((FIRST - 1)); n=0; rounds=0; CATCH=0
+# a round runs in a child (set -e holds there) so that a failed one ends
+# only itself: the fetcher is resumed and the blocks are left unchecked
+try_round() { # first last
+  rm -f "$O/catch"
+  ( round "$1" "$2" ) 2>> "$O/rounds.log" & RP=$!
+  # a trapped signal ends the wait while the round runs on: wait again
+  while :; do
+    rc=0; wait "$RP" || rc=$?
+    [ "$rc" -gt 128 ] && [ -d "/proc/$RP" ] || break
+  done
+  kill -CONT "$SP" 2> /dev/null || true
+  if [ -s "$O/catch" ]; then CATCH=$(cat "$O/catch"); else CATCH=$(num "$RPC" 2> /dev/null || echo 0); fi
+  if [ "$rc" = 0 ]; then tail -1 "$O/rounds.log" >&2
+  else failed=$((failed + 1)); echo "live: round $1..$2 failed ($rc): $(grep . "$O/rounds.log" | tail -1)" | tee -a "$O/mismatch.txt" >&2; fi
+}
+T0=$(now); PREV=$((FIRST - 1)); n=0; rounds=0; failed=0; restarts=0; CATCH=0
 while :; do
+  [ -z "$STOP" ] || { echo "live: stopped" >&2; break; }
   h=$(tlhead)
+  if [ "$FC" = 0 ] && gone "$SP"; then
+    restarts=$((restarts + 1)); echo "live: fetcher exited ($(tail -1 "$O/fetch.log")), restart $restarts from $((h + 1))" >&2
+    fetcher $((h + 1)) 0
+  fi
   # the pause's samples end once the follower is back at Rust's head then
   [ ! -f "$O/inround" ] || [ "$h" -lt "$CATCH" ] || rm -f "$O/inround"
   if [ "$EVERY" = 0 ]; then
-    if [ "$h" -ge $((FIRST + COUNT - 1)) ]; then round "$FIRST" $((FIRST + COUNT - 1)); break; fi
+    if [ "$h" -ge $((FIRST + COUNT - 1)) ]; then try_round "$FIRST" $((FIRST + COUNT - 1)); break; fi
   elif [ "$h" -ge $((PREV + EVERY)) ]; then
     F=$((PREV + 1)); [ $((h - F + 1)) -le "$WINDOW" ] || F=$((h - WINDOW + 1))
-    round "$F" "$h"; PREV=$h; rounds=$((rounds + 1))
+    try_round "$F" "$h"; PREV=$h; rounds=$((rounds + 1))
     [ "$ROUNDS" = 0 ] || [ "$rounds" -lt "$ROUNDS" ] || break
     [ "$COUNT" = 0 ] || [ "$h" -lt $((FIRST + COUNT - 1)) ] || break
   fi
@@ -156,5 +187,5 @@ while :; do
   [ "$n" -lt 2400 ] || { echo "live: follower stuck at $h" >&2; tail -5 "$O/follow.log" >&2; break; }
   sleep 0.25
 done
-report
+report | tee "$O/report.txt"
 [ ! -s "$O/mismatch.txt" ] || { echo "first mismatches:"; head -40 "$O/mismatch.txt" | cut -c1-600; }
