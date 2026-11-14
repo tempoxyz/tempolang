@@ -966,6 +966,25 @@ is missing or lossy: Genesis folded into T0 still needs `gas_genesis` for
 the checks T0 makes and Genesis skips (#104), and the lax pre-T11 decoding
 (#88, #99-#102) stays a vector test.
 
+Three more kinds are enums the same way. A transaction's type is `TxType`
+(`node/tempo.tl`: Legacy 0, Eip2930 1, Eip1559 2, Eip7702 4, Tempo 0x76, the
+EIP-2718 bytes as explicit values): a slot's `po[]` keeps the byte and
+`TxType(po[t])` reads it, the envelope decode is a match whose `_` arm
+rejects any other byte, and the fee, nonce and signing-hash helpers take a
+`TxType` (130 uses, 113 of them compares, 46 casts, 14 files). Simplex's
+Notarize, Nullify and Finalize were two families of consts with equal values,
+`CW_*` for the wire (`consensus/codec.tl`) and `SX_*` for the state machine
+(`consensus/simplex.tl`), and drivers passed one where the other was meant;
+they are now one `VoteKind` (`consensus/vote.tl`, listed before either file):
+`cw_kind`, the encoders, `cws_vote`, `cct_got`, `sx_on_vote`, `sx_on_cert`,
+`sx_emit` and `sx_queue` take it, and a decoded tag or a DST's queue kind is
+cast once where it is read (216 uses, 12 casts, 20 files); the journal's
+anchor records stay plain numbers beside it. A WebSocket subscription's kind
+is `SubKind` (`node/rpc_ws.tl`, Free for an unused slot; 20 uses, 9 casts).
+`crypto/ctx86.tl` and the safety report run the enum pass as `tl0c` does, so
+a program they scan may declare enums. The node and SPF suites, the RPC
+parity runs and `rpc_ws` (with its reorg) pass unchanged.
+
 #### Effect capabilities
 
 Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@effect(name)` on a
