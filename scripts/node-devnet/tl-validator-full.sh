@@ -17,6 +17,10 @@
 #      SECRET (the localnet key passphrase), SECONDS_RUN (default 1000000000),
 #      TMO_MS, VERBOSE, DROP3, FETCH_MS, DROP1, DROP1K (sx_validator's
 #      arguments; VERBOSE default 0),
+#      ON_REMOVED (follow, the default: when the validator exits 3,
+#      removed by a reshare and alone, run scripts/mixnet/tl-follow.sh on
+#      RPC with snapshot JOURNAL.snap, its binary TL_FOLLOW_BIN, default
+#      BIN_DIR/node_follow_full-<commit>; anything else: exit 3),
 #      CACHE (val-input.sh's cache, default JOURNAL.input; the node input
 #      itself goes to JOURNAL.node; refreshed every REFRESH seconds, default
 #      30, and a restart starts from it without waiting on an RPC)
@@ -75,13 +79,23 @@ else
 fi
 echo "tl-validator-full: node input $(grep -c '^R' "$J.node") blocks" >&2
 # keeps the cache near the tip (every REFRESH seconds, default 30) while
-# the validator ($$ after the exec) runs, so the next restart starts close
+# the validator runs (the launcher, $$, waits on it), so the next restart starts close
 V=$$
 ( while sleep "${REFRESH:-30}" && kill -0 "$V" 2> /dev/null; do
     pick 1 && sh "$R/scripts/node-devnet/val-input.sh" "$G" "$RPC" > /dev/null 2>&1 || :
   done ) < /dev/null > /dev/null 2>&1 &
+RF=$!
 PORT=${SLOT##*:}
 trap '' PIPE
 # no share (a validator that joins through a reshare): "-"
 SHARE=$SLOT/signing.share; [ -f "$SHARE" ] || SHARE=-
-exec nice -n 5 "$BIN" "$PORT" "$SK" "$SHARE" "$G" "${SECONDS_RUN:-1000000000}" "$J" "${TMO_MS:-2000}" "${VERBOSE:-0}" "${DROP3:-0}" "${FETCH_MS:-300}" "${DROP1:-0}" "${DROP1K:-5}" < "$J.node"
+st=0
+nice -n 5 "$BIN" "$PORT" "$SK" "$SHARE" "$G" "${SECONDS_RUN:-1000000000}" "$J" "${TMO_MS:-2000}" "${VERBOSE:-0}" "${DROP3:-0}" "${FETCH_MS:-300}" "${DROP1:-0}" "${DROP1K:-5}" < "$J.node" || st=$?
+# 3: removed by a reshare and then alone (no peer or no finalization for
+# a while): follow the chain from the RPCs as the tl follower does
+# (scripts/mixnet/tl-follow.sh, snapshot JOURNAL.snap) instead of stalling
+[ "$st" = 3 ] && [ "${ON_REMOVED:-follow}" = follow ] || exit "$st"
+echo "tl-validator-full: removed; following from $RPCS" >&2
+kill "$RF" 2> /dev/null || :
+export TL_FOLLOW_BIN=${TL_FOLLOW_BIN:-$BIN_DIR/node_follow_full-$(git -C "$R" rev-parse --short HEAD 2> /dev/null || echo local)}
+exec env SNAP="$J.snap" sh "$R/scripts/mixnet/tl-follow.sh" "$G" "$RPCS" 0

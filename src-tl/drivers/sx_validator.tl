@@ -172,7 +172,9 @@ var vd_m_eps2: [u8; 16] = " epochs ";
 var vd_m_track: [u8; 32] = "sx_validator: tracking peer ";
 var vd_m_join: [u8; 64] = "sx_validator: no share; following from epoch ";
 var vd_m_left: [u8; 64] = "sx_validator: not a player or next player of epoch ";
-var vd_m_left2: [u8; 32] = "; removed, exiting";
+var vd_m_left2: [u8; 32] = "; removed, following";
+var vd_m_alone: [u8; 64] = "sx_validator: removed, no peers or progress for ";
+var vd_m_alone2: [u8; 48] = " ms; following from the RPC";
 // The node input's last epoch boundary (node_start of node/val_glue.tl
 // fills it): a validator without a share starts in the epoch it begins
 // (vd_in_ep, its outcome at vd_in_x, the boundary block's digest).
@@ -182,6 +184,12 @@ var vd_in_x: u64;
 var vd_in_dig: u64;
 // we were a player of an epoch entered (a later one without us: removed)
 var vd_was_player: u64;
+// removed (vd_gone): no connected peer, or no finalization fed, for
+// VD_ALONE_MS: exit 3, and the launcher follows from an RPC instead
+const VD_ALONE_MS = 20000;
+var vd_gone: u64;
+var vd_alone_t: u64;
+var vd_alone_p: u64;
 // not a player: dial the peers (node_peer_addr) every VD_DIAL_MS
 const VD_DIAL_MS = 5000;
 var vd_dial_last: u64;
@@ -1597,18 +1605,20 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_me = ep_set_find(pset, n, vd_mypk);
     // removed by a reshare: neither a player nor a next player of this
     // epoch after being a player (the others stop tracking our key; we
-    // hold no share and have nothing to deal)
+    // hold no share and have nothing to deal). It keeps following as an
+    // observer while peers still feed it (vd_alone_tick)
+    vd_gone = 0;
     if vd_me != U64_ALL {
         vd_was_player = 1;
     } else if vd_was_player == 1 && ep_set_find(ep_o_next, ep_o_nnext, vd_mypk) == U64_ALL {
+        vd_gone = 1;
+        vd_alone_t = now;
+        vd_alone_p = vd_fin + vd_sync_ok;
         na_eputs(bufaddr(vd_m_left));
         na_enum(epoch);
         na_eputs(bufaddr(vd_m_left2));
         na_eput(10);
         na_eflush();
-        vd_stats();
-        flush();
-        exit(0);
     }
     let i = 0;
     while i < 16 fuel 16 {
@@ -1954,6 +1964,34 @@ fn vd_dial_tick(now: u64) -> u64 {
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// A removed validator (vd_gone) with no connected peer, or no
+// finalization or catch-up block fed, for VD_ALONE_MS: exits 3, so the
+// launcher (scripts/node-devnet/tl-validator-full.sh) follows the chain
+// from an RPC rather than stalling here.
+fn vd_alone_tick(now: u64) -> u64 {
+    if vd_gone == 0 {
+        return 0;
+    }
+    let p = vd_fin + vd_sync_ok;
+    if np_connected() > 0 && p != vd_alone_p {
+        vd_alone_t = now;
+        vd_alone_p = p;
+        return 0;
+    }
+    if now < vd_alone_t + VD_ALONE_MS {
+        return 0;
+    }
+    na_eputs(bufaddr(vd_m_alone));
+    na_enum(VD_ALONE_MS);
+    na_eputs(bufaddr(vd_m_alone2));
+    na_eput(10);
+    na_eflush();
+    vd_stats();
+    flush();
+    exit(3);
     return 0;
 }
 
@@ -2396,6 +2434,7 @@ fn main() -> u64 {
         }
         vd_deal_tick(now);
         vd_dial_tick(now);
+        vd_alone_tick(now);
         // Start voting at the first finalization or verified certificate
         // (either gives the current view), or, after a restart that
         // restored the journal, once two timeouts passed without either:
