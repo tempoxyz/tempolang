@@ -130,7 +130,8 @@ fn np_registry2(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xd84ab166 {
         // getMaster(bytes4)
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0) + 4, 28) == 0 {
+        // bytes4: its first 4 bytes; the zero tail is checked from T11
+        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0) + 4, 28) == 0) {
             return np_rev_empty();
         }
         let m = rg_w(4);

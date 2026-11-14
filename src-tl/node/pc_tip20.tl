@@ -639,7 +639,7 @@ fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
     if (last & 1) == 0 {
         let sn = last / 2;
         if sn > 31 {
-            return np_uns(13);
+            return np_uns(13);           // tampered state only (Rust: Fatal)
         }
         np_sl = sn;
         if sn > cap {
@@ -1010,8 +1010,8 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_t20_roles(tok, caller20, op, inp, n);
     }
     if op == 28 {
-        // changeTransferPolicyId(uint64)
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+        // changeTransferPolicyId(uint64): before T11 alloy keeps the low 8 bytes
+        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 24) == 0) {
             return np_rev_empty();
         }
         let ms = np_mut();
@@ -1077,7 +1077,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_rev_empty();           // decode error
         }
         if sc == 2 {
-            return np_uns(19);               // strict-only verdict (pc_abi.tl answers first)
+            return np_uns(19);               // unreachable: pc_abi.tl rejects these first
         }
         let ms = np_mut();
         if ms != NP_OK {
@@ -1108,8 +1108,9 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_t20_claim(tok, caller20);
     }
     if op == 43 {
-        // permit(owner, spender, value, deadline, uint8 v, r, s)
-        if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || hd_iszero(np_arg(inp, 4), 31) == 0 {
+        // permit(owner, spender, value, deadline, uint8 v, r, s): before T11
+        // v is the word's low byte
+        if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 4), 31) == 0) {
             return np_rev_empty();
         }
         let ms = np_mut();
@@ -1163,7 +1164,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_t20_view_pending(tok, np_arg_addr(inp, 0));
     }
-    return np_uns(2);                        // selector not modelled
+    return np_uns(2);                        // unreachable: every ITIP20 selector has a branch above
 }
 
 

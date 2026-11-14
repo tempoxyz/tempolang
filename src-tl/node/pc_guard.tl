@@ -289,7 +289,7 @@ fn gd_burn(caller20: u64) -> u64 {
         owner = rc + 108;
     }
     if np_is_tip20(tok) == 0 {
-        return np_uns(152);
+        return np_uns(152);             // unreachable: a receipt of a non-TIP-20 has balance 0 (InvalidReceipt above)
     }
     let amount = np_tw(50);
     w_from_be(amount, av, 0, 32);
@@ -369,7 +369,7 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
         return r;
     }
     if np_is_tip20(tok) == 0 {
-        return np_uns(152);
+        return np_uns(152);             // unreachable: a receipt of a non-TIP-20 has balance 0 (InvalidReceipt above)
     }
     let amount = np_tw(50);
     w_from_be(amount, av, 0, 32);
@@ -675,7 +675,7 @@ fn gd_recv_view(inp: u64, n: u64) -> u64 {
         }
         hd_zero(rv, 12);
     } else if mode > 2 {
-        return np_uns(154);
+        return np_uns(154);             // unreachable: setReceivePolicy writes modes 0..2 (Rust: Panic(0x21))
     }
     hd_zero(np_out, 192);
     store8(np_out + 31, load8(c + 31) != 0);
