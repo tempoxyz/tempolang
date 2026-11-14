@@ -7,7 +7,8 @@
 // (hd_resolve_token's non-AA path for one call: the fee manager's stored
 // user token, a TIP-20 transfer target that is a USD fee token, else pathUSD;
 // T13+ falls back pathUSD -> OUSD by balance and rejects when neither covers
-// the max fee). setUserToken calls and DEX swaps are not resolved here.
+// the max fee), with setUserToken calls and DEX swaps through handler.tl's
+// hd_fee_set_user / hd_fee_dex_in.
 var df_env: u64;
 var df_b: u64;
 
@@ -78,19 +79,27 @@ fn w_le64(a: u64, v: u64) -> u64 {
 }
 
 fn df_resolve(maxw: u64) -> u64 {
+    hd_ut_read = 0;
+    let to = 0;
+    if w_is_zero(dp_txw + 32 * TX_IS_CREATE) {
+        to = arena_alloc(32);
+        df_addr20(to, dp_txw + 32 * TX_TO);
+    }
+    if hd_fee_set_user(to, tz_data, tz_dlen) {
+        return 0;
+    }
     // stored user preference
     let k = hd_tw(13);
     hd_map(k, hd_fee_payer, 20, HD_FM_USER);
     let v = hd_tw(14);
     hd_sload(hd_a_fm, k, v);
+    hd_ut_read = 1;                  // tempo_tx_pre re-warms it in the journal
     if hd_iszero(v, 32) == 0 {
         hd_copy(hd_fee_token, v + 12, 20);
         return 0;
     }
     // a TIP-20 transfer / transferWithMemo (pre-T7 also 0x940a4e45) call
-    if w_is_zero(dp_txw + 32 * TX_IS_CREATE) {
-        let to = arena_alloc(32);
-        df_addr20(to, dp_txw + 32 * TX_TO);
+    if to != 0 {
         let s = df_sel(tz_data, tz_dlen);
         let ok = s == 0xa9059cbb || s == 0x95777d59;
         if gas_tempo < TEMPO_T7 && s == 0x940a4e45 {
@@ -100,6 +109,9 @@ fn df_resolve(maxw: u64) -> u64 {
             hd_copy(hd_fee_token, to, 20);
             return 0;
         }
+    }
+    if hd_fee_dex_in(to, tz_data, tz_dlen) {
+        return 0;
     }
     if gas_tempo < TEMPO_T13 || w_is_zero(maxw) {
         hd_copy(hd_fee_token, hd_a_path, 20);
