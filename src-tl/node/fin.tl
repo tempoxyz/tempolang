@@ -48,7 +48,7 @@
 
 const NFIN_SLOTS = 8;
 const NFIN_MAXSET = 65535;
-const NFIN_PK = 8104;    // fe slots: identity raw (2)
+@slots(fe, 2) const NFIN_PK = 8104;    // fe slots: identity raw (2)
 const NFIN_ANCHOR_EPOCH = 2042;
 
 var nfin_ready: u64;

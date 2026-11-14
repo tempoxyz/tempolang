@@ -11,20 +11,21 @@ var pck_g1_hex: [u8; 96] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e
 var pck_r_hex: [u8; 64] = "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001";
 
 const PCK = 2000;          // fe slots 2000.. are this file's
-const PCK_RAW = 2000;      // raw temps (4)
-const PCK_G1 = 2004;       // G1 generator, projective (3)
-const PCK_TAU = 2008;      // [tau]G2, projective (6)
-const PCK_G2 = 2014;       // G2 generator, projective (6)
-const PCK_C = 2020;        // affine (2)
-const PCK_PI = 2022;       // affine (2)
-const PCK_A = 2024;        // projective (3)
-const PCK_B = 2028;        // projective (6)
-const PCK_T = 2034;        // temps (12)
-const PCK_AF = 2064;       // affine temps (4)
+@slots(fe, 4) const PCK_RAW = 2000;      // raw temps (4)
+@slots(fe, 3) const PCK_G1 = 2004;       // G1 generator, projective (3)
+@slots(fe, 6) const PCK_TAU = 2008;      // [tau]G2, projective (6)
+@slots(fe, 6) const PCK_G2 = 2014;       // G2 generator, projective (6)
+@slots(fe, 2) const PCK_C = 2020;        // affine (2)
+@slots(fe, 2) const PCK_PI = 2022;       // affine (2)
+@slots(fe, 3) const PCK_A = 2024;        // projective (3)
+@slots(fe, 6) const PCK_B = 2028;        // projective (6)
+@slots(fe, 12) const PCK_T = 2034;        // temps (12)
+@slots(fe, 4) const PCK_AF = 1996;  // affine temps (4); transient (was 2064, inside TH_SIG)
 
 var pck_ready: u64;
 var pck_tmp: u64;          // arena, 64 bytes
 
+@slots(fe, d)
 fn pck_raw_bytes(d: u64, addr: u64, n: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -91,6 +92,7 @@ fn pck_init() -> u64 {
 
 // Decode the compressed G1 point at addr into affine d; 0 if invalid or
 // outside G1, 1 for a point, 2 for infinity.
+@slots(fe, d)
 fn pck_g1(d: u64, addr: u64) -> u64 {
     pck_raw_bytes(PCK_RAW, addr, 48);
     let st = g1_decompress(d, PCK_RAW);

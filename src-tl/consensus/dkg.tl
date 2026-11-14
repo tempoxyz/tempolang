@@ -61,16 +61,16 @@
 
 const DK_MAXD = 64;
 const DK_PUBCAP = 6400;
-const DK_ACC = 8610;
-const DK_TMP = 8616;
-const DK_AFF = 8622;
-const DK_RAW = 8626;
-const DK_X = 8628;
-const DK_SK = 8629;
-const DK_S = 8641;
-const DK_SM = 8642;
-const DK_PR = 8643;
-const DK_SUM = 8644;
+@slots(fe, 6) const DK_ACC = 8610;
+@slots(fe, 6) const DK_TMP = 8616;
+@slots(fe, 4) const DK_AFF = 8622;
+@slots(fe, 2) const DK_RAW = 8626;
+@slots(fe, 1) const DK_X = 8628;
+@slots(fe, 1) const DK_SK = 8629;
+@slots(fe, 1) const DK_S = 8641;
+@slots(fe, 1) const DK_SM = 8642;
+@slots(fe, 1) const DK_PR = 8643;
+@slots(fe, 1) const DK_SUM = 8644;
 
 // dk_why
 const DK_W_NOPLAYER = 1;
@@ -178,6 +178,7 @@ fn dk_quorum(n: u64) -> u64 {
 }
 
 // Projective G2 point p compressed into out (96 bytes).
+@slots(fe, p)
 fn dk_g2_out(p: u64, out: u64) -> u64 {
     let inf = ct_g2_to_affine(DK_AFF, p);
     g2_compress(DK_RAW, DK_AFF, inf);
@@ -187,6 +188,7 @@ fn dk_g2_out(p: u64, out: u64) -> u64 {
 }
 
 // Compressed G2 at a into projective slot d; 1 ok.
+@slots(fe, d)
 fn dk_g2_in(d: u64, a: u64) -> u64 {
     cwv_load(DK_RAW, a, 48);
     cwv_load(DK_RAW + 1, a + 48, 48);
@@ -656,11 +658,11 @@ fn dk_finish(coef: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64) ->
 //   dk_on_ack(from, m, n)       a player's Ack: 1 accepted
 //   dk_deal_log(out)            our SignedDealerLog at out; its length
 
-const DK_A = 8645;
-const DK_B = 8646;
-const DK_C = 8647;
-const DK_XM = 8648;
-const DK_T256 = 8649;
+@slots(fe, 1) const DK_A = 8645;
+@slots(fe, 1) const DK_B = 8646;
+@slots(fe, 1) const DK_C = 8647;
+@slots(fe, 1) const DK_XM = 8648;
+@slots(fe, 1) const DK_T256 = 8649;
 var dk_dtag: [u8; 24] = "tempolang dkg dealer";
 
 var dk_d_on: u64;

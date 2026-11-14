@@ -214,6 +214,7 @@ fn cb_sub(enc: u64) -> u64 {
 }
 
 // The raw slot s as 48 big-endian bytes at d.
+@slots(fe, s)
 fn cb_put48(d: u64, s: u64) -> u64 {
     let j = 0;
     while j < 48 fuel 48 {
@@ -224,7 +225,7 @@ fn cb_put48(d: u64, s: u64) -> u64 {
 }
 
 // Test slots (drivers' range of bls12381_fp.tl).
-const CB_T = 12900;
+@slots(fe, 18) const CB_T = 12900;
 
 // The 48-byte signature at enc plus the point (0, 2) of order 3,
 // compressed back over itself.

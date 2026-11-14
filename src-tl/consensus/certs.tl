@@ -38,8 +38,8 @@ const CT_W = 64;
 const CT_E = 192;
 const CT_N = 16;
 const CT_REC = 128;
-const CT_VS = 8178;
-const CT_SS = 8179;
+@slots(fe, 1) const CT_VS = 8178;
+@slots(fe, 1) const CT_SS = 8179;
 const CT_Q = 8;
 
 var cct_view: [u64; CT_W];
@@ -153,6 +153,7 @@ fn cct_cpy(d: u64, s: u64, n: u64) -> u64 {
 
 // Recover from the signers of mask m (at most t) the partials at offset off
 // of entry i's records into raw slot slot, then 48 bytes at out; 1 ok.
+@slots(fe, slot)
 fn cct_recover(i: u64, m: u64, off: u64, slot: u64, out: u64) -> u64 {
     let k = 0;
     let s = 0;

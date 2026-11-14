@@ -109,6 +109,7 @@ fn dv_same(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
+@slots(fe, a)
 fn dv_g2_out(addr: u64, a: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
