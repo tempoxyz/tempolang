@@ -1,3 +1,2 @@
 ledger t;
-state m: map[address] u256;
-op f(k: u256) { m[k] = 1; }
+state m: map[u256] u256;
