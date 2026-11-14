@@ -38,13 +38,15 @@ const H_XDP = 12808;
 const H_Q = 1172;
 // Slots 15104..15359 (bls12381_fp.tl): the Jacobian chains' temps (H_JT,
 // 16), Z^2 and Z^3 of their base (H_JP, 4), their state with its counter
-// (H_JS, 7) and base (H_JB, 6), the constant 2^256 R^2 (H_KX), and
-// bls12381_h2c_g2.tl's map output (H2G_Q, 6 at 15144).
+// (H_JS, 7) and base (H_JB, 6), the constants 2^256 R^2 (H_KX) and -8
+// (H_K8N), and bls12381_h2c_g2.tl's map output and temps (H2G_Q, 6 at
+// 15144; H2G_C, H2G_MT .. 15183).
 const H_JT = 15104;
 const H_JP = 15120;
 const H_JS = 15124;
 const H_JB = 15132;
 const H_KX = 15140;
+const H_K8N = 15141;
 
 var h2c_buf: u64;
 var h2c_dstpop: u64;
@@ -79,6 +81,10 @@ fn h2c_init() -> u64 {
     ct_fp_sqrt_cand(H_SQMZ, H_SQMZ);
     fr_init();
     ct_fp_to_mont(H_KX, H_K + HK_M256);
+    ct_fp_add(H_K8N, S_ONE, S_ONE);
+    ct_fp_add(H_K8N, H_K8N, H_K8N);
+    ct_fp_add(H_K8N, H_K8N, H_K8N);
+    ct_fp_neg(H_K8N, H_K8N);
     h2c_buf = arena_alloc(1024);
     h2c_dstpop = arena_alloc(64);
     sha256_init();
@@ -407,8 +413,27 @@ fn h2c_fop(lvl: u64, op: u64, d: u64, a: u64, b: u64) -> u64 {
 
 // Doubling dbl-2009-l (2M + 5S, a = 0) in place on the Jacobian point s
 // (X, Y, Z: lvl slots each) over Fp (lvl 1) or Fp2 (lvl 2). Exact for every
-// input (Z = 0 stays 0; neither curve has a point of order 2).
+// input (Z = 0 stays 0; neither curve has a point of order 2). Over Fp with
+// D = 4 X Y^2 and each output one double product: M = X Y^2, E = 3 X^2,
+// X3 = E^2 + (-8) M, Y3 = E (4M - X3) + (-8) Y^4, Z3 = 2 Y Z.
 fn h2c_jdbl_tl(lvl: u64, s: u64) -> u64 {
+    if lvl == 1 {
+        let t = H_JT;
+        ct_fp_mul(t, s + 1, s + 2);
+        ct_fp_add(s + 2, t, t);
+        ct_fp_sqr(t + 1, s);
+        ct_fp_sqr(t + 2, s + 1);
+        ct_fp_sqr(t + 3, t + 2);
+        ct_fp_mul(t + 4, s, t + 2);
+        ct_fp_add(t + 5, t + 1, t + 1);
+        ct_fp_add(t + 5, t + 5, t + 1);
+        ct_fp_mul2(s, t + 5, t + 5, t + 4, H_K8N);
+        ct_fp_add(t + 4, t + 4, t + 4);
+        ct_fp_add(t + 4, t + 4, t + 4);
+        ct_fp_sub(t + 4, t + 4, s);
+        ct_fp_mul2(s + 1, t + 5, t + 4, t + 3, H_K8N);
+        return 0;
+    }
     let x = s;
     let y = s + lvl;
     let z = s + 2 * lvl;
