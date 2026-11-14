@@ -1,0 +1,6 @@
+# drivers/node_load.tl (the devnet load generator, scripts/mixnet/load.sh):
+# one tick of 24 transactions, every kind, from 4 senders, and the state
+# lines. cast decode-transaction recovers each one's sender, and the same
+# encoder's transactions land on a tempo v1.18.3 devnet. The argument is
+# ignored.
+golden < tests/node/load/in.txt => tests/node/load/out.txt

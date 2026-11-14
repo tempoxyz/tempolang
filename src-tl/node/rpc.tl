@@ -370,6 +370,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     rs_have = 1;
     rpc_n_blocks = rpc_n_blocks + 1;
     rpool_on_block();
+    rws_on_block(s);
     return 0;
 }
 
@@ -2149,6 +2150,7 @@ fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_rawTx) == 1 { return m_raw_tx(); }
     if rpc_filters(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_pool(m, mn) == 1 { return rpc_extra_ret; }
+    if rpc_ws_methods(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
     return rpc_fail(1, 32601, rm_nometh);
 }

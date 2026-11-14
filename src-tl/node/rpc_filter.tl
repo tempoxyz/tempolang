@@ -605,7 +605,8 @@ fn rpc_pending_add(h32: u64, t: u64) -> u64 {
     mem_copy(fltq_ring + r * 32, h32, 32);
     store64(fltq_tx + r * 8, t);
     fltq_seq = fltq_seq + 1;
-    return 0;
+    // and to newPendingTransactions subscriptions (node/rpc_ws.tl)
+    return rws_on_pending(h32, t);
 }
 
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is a filter method, its

@@ -15,7 +15,9 @@
 # that is "other" was notarized by nobody or nullified: grep the tempo
 # validators' logs for it to see whether one refused it.
 # usage: scripts/mixnet/proposals.sh [rpc url]
-# env: MIXNET (default ~/mixnet/net), VERBOSE
+# env: MIXNET (default ~/mixnet/net), VERBOSE, FROM (a height: count only the
+#      log from each validator's first proposal at or above it, such as a
+#      soak's start)
 set -eu
 MIXNET=${MIXNET:-$HOME/mixnet/net}; RUN=$MIXNET/run
 RPC=${1:-}
@@ -29,10 +31,12 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 for d in "$RUN"/*; do
   [ "$(cat "$d/kind" 2> /dev/null)" = tl-validator ] || continue
   n=$(basename "$d"); log=$(cat "$d/log")
-  awk '$1 == "P" && $3 != "fail" && $4 ~ /^(0x)?[0-9a-f]+$/ { t = 0; r = 0; for (i = 5; i <= NF; i++) { if ($i ~ /^t=/) t = substr($i, 3); if ($i == "r") r = 1 } print $3, $4, t, r }' "$log" > "$T/p"
-  bms=$(awk '$1 == "P" && $3 != "fail" { for (i = 5; i <= NF; i++) if ($i ~ /^b=/) print substr($i, 3) }' "$log" | sort -n |
+  # from the first proposal at or above FROM on (fail lines carry no height)
+  awk -v from="${FROM:-0}" '$1 == "P" && $3 != "fail" && $3 + 0 >= from + 0 { on = 1 } on' "$log" > "$T/log"
+  awk '$1 == "P" && $3 != "fail" && $4 ~ /^(0x)?[0-9a-f]+$/ { t = 0; r = 0; for (i = 5; i <= NF; i++) { if ($i ~ /^t=/) t = substr($i, 3); if ($i == "r") r = 1 } print $3, $4, t, r }' "$T/log" > "$T/p"
+  bms=$(awk '$1 == "P" && $3 != "fail" { for (i = 5; i <= NF; i++) if ($i ~ /^b=/) print substr($i, 3) }' "$T/log" | sort -n |
     awk '{ v[NR] = $1 } END { if (NR == 0) { print "- - -"; exit } print v[q(0.5)], v[q(0.99)], v[NR] } function q(f,  i) { i = int(NR * f); if (i < NR * f) i++; return i < 1 ? 1 : i }')
-  nf=$(grep -c '^P [0-9]* fail' "$log" || :)
+  nf=$(grep -c '^P [0-9]* fail' "$T/log" || :)
   # the reference's hash at each height, in batches
   awk '$4 == 0 { print $1 }' "$T/p" | sort -un > "$T/h"
   : > "$T/ref"
