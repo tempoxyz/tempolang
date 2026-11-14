@@ -2138,9 +2138,17 @@ fn main() -> u64 {
         rv_tick(now);
         vd_sync(now);
         vd_sr_tick(now);
-        // blocks wanted that the store holds
-        while rv_local() == 1 fuel 16 {
+        // blocks wanted that the store holds, at most RV_LOCAL_TICK per
+        // turn: each one fed can want its parent from the store again (a
+        // walk back while catching up), so the queue refills as it drains;
+        // the rest wait for the next turn
+        let nl = 0;
+        while nl < RV_LOCAL_TICK fuel RV_LOCAL_TICK {
+            if rv_local() == 0 {
+                break;
+            }
             vd_on_block(now, rv_lblk, rv_llen);
+            nl = nl + 1;
         }
         if now >= last_tick + 50 {
             last_tick = now;

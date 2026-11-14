@@ -31,7 +31,9 @@
 //                 Error are each refused and asked of the next peer; then
 //                 every gap height answers Finalized exactly, and a wanted
 //                 block the store holds comes from it (rv_local), not a
-//                 fetch; then heights stored as ancestors (no
+//                 fetch, and a walk back of 40 such blocks (each wanting
+//                 its parent) drains 16 per turn, in order, across turns;
+//                 then heights stored as ancestors (no
 //                 certificate: Error for Finalized) are asked for again,
 //                 a forged certificate and another block at the height
 //                 refused, and every one answers Finalized exactly
@@ -579,6 +581,55 @@ fn tb_ancestors(t: u64, resp: u64, alt: u64, altc: u64, sig: u64) -> u64 {
     return 0;
 }
 
+// A walk back through the store longer than one turn's budget: the
+// validator feeds each block rv_local returns, which wants its parent (held
+// too). Drained RV_LOCAL_TICK per turn, as the driver's loop does, the
+// queue still holds the next parent after a full turn (a loop that drains
+// it to empty under fuel RV_LOCAL_TICK traps there), and every block of the
+// walk arrives once, in order, over the following turns.
+fn tb_local_walk() -> u64 {
+    let i = 0;
+    while i < RV_NS fuel RV_NS {
+        rv_slen[i] = 0;
+        i = i + 1;
+    }
+    let top = 1100;
+    let walk = 40;
+    rv_want(tb_dig + 32 * top, 0);
+    let next = top;
+    let got = 0;
+    let order = 1;
+    let turns = 0;
+    let full = 0;
+    while turns < walk fuel 64 {
+        let nl = 0;
+        while nl < RV_LOCAL_TICK fuel RV_LOCAL_TICK {
+            if rv_local() == 0 {
+                break;
+            }
+            if ns_eq(rv_got_dig, tb_dig + 32 * next, 32) == 0 || rv_llen != tb_len[next] {
+                order = 0;
+            }
+            got = got + 1;
+            if got < walk {
+                rv_want(tb_dig + 32 * (next - 1), 0);
+            }
+            next = next - 1;
+            nl = nl + 1;
+        }
+        turns = turns + 1;
+        if nl == RV_LOCAL_TICK && rv_lqt < rv_lqh {
+            full = full + 1;
+        }
+        if nl == 0 {
+            break;
+        }
+    }
+    tb_check(order == 1 && got == walk && next == top - walk, 79);
+    tb_check(full >= 2 && turns >= 3 && rv_lqt == rv_lqh, 80);
+    return 0;
+}
+
 fn tb_backfill(dir: u64, dl: u64) -> u64 {
     if bs_fd != 0 {
         sys_close(bs_fd);
@@ -736,6 +787,7 @@ fn tb_backfill(dir: u64, dl: u64) -> u64 {
     let lh = rv_lhit;
     tb_check(rv_find(tb_dig + 32 * 1050) == U64_ALL && rv_local() == 1 && rv_llen == tb_len[1050] && ns_eq(rv_lblk, tb_blk + tb_off[1050], rv_llen) == 1 && rv_local() == 0 && rv_sfind(tb_dig + 32 * 1050) != U64_ALL && rv_reqs == reqs0, 75);
     tb_word(bufaddr(tb_m_lh), lh);
+    tb_local_walk();
     tb_ancestors(now, resp, alt, altc, sig);
     np_n = 0;
     syscall6(87, full, 0, 0, 0, 0, 0);
