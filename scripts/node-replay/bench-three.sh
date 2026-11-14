@@ -35,7 +35,9 @@
 # env: W (default target/bench-three), CPU (default 2), RUNS (default 3),
 #      ZEMPO_DIR (default ~/zempo), ZEMPO_REV (default HEAD: the checkout),
 #      TEMPO_VERSION (default 1.18.3), RPC (default https://rpc.tempo.xyz),
-#      FOLLOW_S (default 900; 0 skips step 5), POLL_MS (default 100)
+#      FOLLOW_S (default 900; 0 skips step 5), POLL_MS (default 100),
+#      ZEMPO (default 1 when ZEMPO_DIR is a git checkout, else 0: 0 skips
+#      zempo in every step, for a box that can't clone it)
 # helper (no network; tests/node/replaybox):
 #   bench-three.sh pct <name>   the lag line of the lags (ms) on stdin
 set -eu
@@ -51,6 +53,7 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 W=${W:-$R/target/bench-three}; CPU=${CPU:-2}; TV=${TEMPO_VERSION:-1.18.3}
 RPC=${RPC:-https://rpc.tempo.xyz}; FOLLOW_S=${FOLLOW_S:-900}; POLL_MS=${POLL_MS:-100}
 export ZEMPO_DIR=${ZEMPO_DIR:-$HOME/zempo} ZEMPO_REV=${ZEMPO_REV:-HEAD}
+[ -d "$ZEMPO_DIR/.git" ] && Z=1 || Z=0; Z=${ZEMPO:-$Z}
 mkdir -p "$W"
 ms() { echo $(( $(date +%s%N) / 1000000 )); }
 mb() { echo $(( $(du -sk "$1" | cut -f1) / 1024 )); }
@@ -62,6 +65,7 @@ echo "three tempolang=$(git -C "$R" rev-parse HEAD 2> /dev/null || cat "$R/.comm
 
 # 1. zempo
 ZT=$W/zempo-tempo; ZD=$W/zempo-dev; LI=$W/legacy-import
+if [ "$Z" = 0 ]; then echo "three zempo=skipped (no checkout at $ZEMPO_DIR)"; else
 if [ ! -x "$ZD" ]; then
   out=$(ZEMPO_JOBS=$(nproc) ZEMPO_OPT=ReleaseSafe sh "$R/scripts/mixnet/zempo-build.sh" 2> "$W/zempo-build.log")
   cp "$(echo "$out" | sed -n 1p)" "$ZT"; cp "$(echo "$out" | sed -n 2p)" "$ZD"
@@ -72,6 +76,7 @@ if [ ! -x "$LI" ]; then
   cp "$ZEMPO_DIR/tools/legacy-import/zig-out/bin/legacy-import" "$LI"
 fi
 echo "three zempo=$(git -C "$ZEMPO_DIR" rev-parse HEAD) $("$ZT" --version 2>&1 | head -1)"
+fi
 
 # 2. the snapshot, tempo's datadir and zempo's import of it
 TEMPO=$W/tempo-$TV
@@ -90,7 +95,7 @@ if [ ! -e "$W/rdb.ok" ]; then
   "$TEMPO" download --chain mainnet --manifest-url "$SNAP" -y --minimal --datadir "$W/rdb" > "$W/download.log" 2>&1
   echo "three tempo_download wall_ms=$(( $(ms) - t0 ))"; touch "$W/rdb.ok"
 fi
-if [ ! -e "$W/zdb0.ok" ]; then
+if [ "$Z" = 1 ] && [ ! -e "$W/zdb0.ok" ]; then
   [ ! -e "$W/rdb.imported" ] || { echo "three: $W/rdb is past block $B" >&2; exit 1; }
   rm -rf "$W/zdb0" "$W/rdb.copy"; cp -a "$W/rdb" "$W/rdb.copy"; t0=$(ms)
   "$LI" import --chain mainnet --from "$W/rdb.copy" --datadir "$W/zdb0" --rpc "$RPC" > "$W/li.log" 2>&1 \
@@ -109,6 +114,7 @@ sed 's/^/three /' "$RSS"
 echo "three disk tempo_rdb_mb=$(mb "$W/rdb") tl_snap_mb=$(mb "$W/tl-$B.snap")"
 
 # 4. zempo, its blocks from tempo node on the imported datadir
+if [ "$Z" = 1 ]; then
 "$TEMPO" node --chain mainnet --datadir "$W/rdb" --follow http://127.0.0.1:9 --http --http.addr 127.0.0.1 \
   --http.port 18645 --http.api eth,debug --port 30333 --discovery.port 30333 --authrpc.port 18651 \
   --disable-discovery > "$W/src.log" 2>&1 &
@@ -126,6 +132,7 @@ awk '/replay-timing:/ { n++; g += $(NF-4); x += $(NF-2); r += $(NF-1); w += $NF 
   END { printf "three zempo_replay blocks=%d gas=%d execute_ms=%d root_ms=%d write_ms=%d total_ms=%d\n", n, g, x / 1000, r / 1000, w / 1000, (x + r + w) / 1000 }' "$W/zr.log"
 echo "three zempo_replay $(cat "$W/zr.time") disk_mb=$(mb "$W/zdb1")"
 kill "$SP"; wait "$SP" 2> /dev/null || :
+fi
 
 # 5. startup and live follow
 [ "$FOLLOW_S" != 0 ] || exit 0
@@ -154,22 +161,26 @@ t0=$(ms)
 "$TEMPO" node --chain mainnet --datadir "$W/rdb" --follow --http --http.addr 127.0.0.1 --http.port 18545 \
   --http.api eth --port 30313 --discovery.port 30313 --authrpc.port 18551 > "$F/tempo.log" 2>&1 &
 TP=$!
-"$ZT" node --chain mainnet --datadir "$W/zdb1" --follow --http --http.addr 127.0.0.1 --http.port 28545 \
-  --http.api eth --port 30323 --discovery.port 30323 --authrpc.port 28551 > "$F/zempo.log" 2>&1 &
-ZP=$!
+ZP=
+if [ "$Z" = 1 ]; then
+  "$ZT" node --chain mainnet --datadir "$W/zdb1" --follow --http --http.addr 127.0.0.1 --http.port 28545 \
+    --http.api eth --port 30323 --discovery.port 30323 --authrpc.port 28551 > "$F/zempo.log" 2>&1 &
+  ZP=$!
+fi
 (cd "$R" && D=$F/tl RPC=$RPC sh scripts/node-replay/box-run.sh head) > "$F/tl.out" 2>&1 &
 LP=$!
 trap 'kill $TP $ZP $LP 2> /dev/null; pkill -f "$F/tl/bin/" 2> /dev/null || :' EXIT
 up tempo http://127.0.0.1:18545 "$TP" > "$F/up.tempo" & U1=$!
-up zempo http://127.0.0.1:28545 "$ZP" > "$F/up.zempo" & U2=$!
+: > "$F/up.zempo"; : > "$F/zempo.poll"; U2=
+[ "$Z" = 0 ] || { up zempo http://127.0.0.1:28545 "$ZP" > "$F/up.zempo" & U2=$!; }
 poll pub "$RPC" & Q0=$!
-wait "$U1" "$U2"; cat "$F/up.tempo" "$F/up.zempo"
+wait $U1 $U2; cat "$F/up.tempo" "$F/up.zempo"
 poll tempo http://127.0.0.1:18545 & Q1=$!
-poll zempo http://127.0.0.1:28545 & Q2=$!
-wait "$Q0" "$Q1" "$Q2"
+Q2=; [ "$Z" = 0 ] || { poll zempo http://127.0.0.1:28545 & Q2=$!; }
+wait $Q0 $Q1 $Q2
 hwm() { awk '/VmHWM/ { print $2 }' "/proc/$1/status" 2> /dev/null; }
 TLP=$(pgrep -f "$F/tl/bin/node_follow" | head -1 || :)
-echo "three follow maxrss_kb tempo=$(hwm "$TP") zempo=$(hwm "$ZP") tl=$([ -z "$TLP" ] || hwm "$TLP") disk_mb tempo=$(mb "$W/rdb") zempo=$(mb "$W/zdb1")"
+echo "three follow maxrss_kb tempo=$(hwm "$TP") zempo=$([ -z "$ZP" ] || hwm "$ZP") tl=$([ -z "$TLP" ] || hwm "$TLP") disk_mb tempo=$(mb "$W/rdb") zempo=$([ "$Z" = 0 ] || mb "$W/zdb1")"
 grep -m1 '^snapshot_load' "$F/tl/A.log" | cut -c1-200 | sed 's/^/three startup tl /' || :
-for p in tempo zempo pub; do awk '{ print $1 - $3 }' "$F/$p.poll" | pct "$p"; done
+for p in tempo $([ "$Z" = 0 ] || echo zempo) pub; do awk '{ print $1 - $3 }' "$F/$p.poll" | pct "$p"; done
 sed -n 's/^blk .*lag_ms=\([0-9-]*\).*/\1/p' "$F/tl/A.log" | pct tl
