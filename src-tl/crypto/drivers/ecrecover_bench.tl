@@ -1,11 +1,13 @@
 // ecrecover throughput (built from rt.tl crypto/keccak.tl crypto/keccak_f.tl
-// crypto/secp256k1.tl crypto/ecrecover.tl crypto/drivers/ecrecover_bench.tl):
+// crypto/secp256k1.tl crypto/ecrecover.tl crypto/x86_jit.tl
+// crypto/secp256k1_jit.tl crypto/drivers/ecrecover_bench.tl):
 // stdin holds "hash r s v" lines (tests/crypto/secp256k1/frozen/bench.txt);
 // the lines that recover are cycled through ecrecover_address (public key
 // recovery plus the keccak address) for N calls (argument 1, default 2000),
 // seven times, and "bench ecrecover <best> <median> /s" is printed, in
 // process CPU time (clock_gettime CLOCK_PROCESS_CPUTIME_ID), so a loaded
-// host slows it less than wall time would.
+// host slows it less than wall time would. A second argument "jit" runs on
+// secp256k1_jit.tl's generated code ("bench ecrecover-jit ...").
 
 var eb_ts: [u8; 16];
 var eb_arg: [u8; 24];
@@ -126,6 +128,13 @@ fn main() -> u64 {
             j = j + 1;
         }
     }
+    let jit = 0;
+    if argc() >= 3 {
+        argv(2, eb_arg, 0, 24);
+        if eb_arg[0] == 'j' {
+            jit = secp256k1_use_jit();
+        }
+    }
     let base = arena_alloc(104 * 4096);
     let cnt = 0;
     while eb_pos < len && cnt < 4096 fuel 1000000 {
@@ -165,7 +174,11 @@ fn main() -> u64 {
         run = run + 1;
     }
     put('b'); put('e'); put('n'); put('c'); put('h'); put(' ');
-    put('e'); put('c'); put('r'); put('e'); put('c'); put('o'); put('v'); put('e'); put('r'); put(' ');
+    put('e'); put('c'); put('r'); put('e'); put('c'); put('o'); put('v'); put('e'); put('r');
+    if jit == 1 {
+        put('-'); put('j'); put('i'); put('t');
+    }
+    put(' ');
     eb_report(n);
     put(' '); put('/'); put('s'); put(' ');
     put_num(n);
