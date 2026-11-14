@@ -136,6 +136,20 @@ fn mp_was_included(h32: u64) -> u64 {
     return 0;
 }
 
+// Forgets that the transaction with hash h32 was included (drivers: one
+// included longer ago than the last MP_INC).
+fn mp_unseen(h32: u64) -> u64 {
+    let k = load64(h32);
+    let i = 0;
+    while i < MP_INC fuel MP_INC {
+        if mp_inc[i] == k {
+            mp_inc[i] = 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Adds n raw bytes at p. 1 added, 0 refused (counted).
 fn mp_add(p: u64, n: u64) -> u64 {
     mp_init();

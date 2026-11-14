@@ -23,11 +23,15 @@
 // block's first tx with its last byte flipped (its signature: the build
 // must strike it and execute again without it), bytes that are no
 // transaction (refused when decoded), the block's transactions in order,
-// the first one again (a duplicate) and the previous block's first tx
-// (already included: refused). The summary counts these builds
-// (txblock_tried, txblock_match) and the mempool's counters.
+// the first one again (a duplicate), the previous block's first tx
+// (already included: refused) and the first tx of the block before that
+// with its inclusion forgotten (mp_unseen: as if included past the ring of
+// remembered hashes), which the selection must drop for its used nonce
+// (nonce_stale) unless it is a 0x76 tx with a nonce key. The summary
+// counts these builds (txblock_tried, txblock_match) and the mempool's
+// counters.
 
-var wv: [u8; 512] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held ";
+var wv: [u8; 512] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap ";
 var pout: u64;
 var n_ptry: u64;
 var n_pmatch: u64;
@@ -58,6 +62,9 @@ var n_txtry: u64;
 var n_txmatch: u64;
 var ptx: u64;               // the previous block's first tx
 var ptx_n: u64;
+var pptx: u64;              // the first tx of the block before that
+var pptx_n: u64;
+var hh: u64;                // 32 scratch
 var xb: u64;                // extra data of the block being rebuilt
 var mt: u64;                // a mutated tx
 var junk: [u8; 4] = "0000";
@@ -166,6 +173,13 @@ fn do_block(num: u64, len: u64) -> u64 {
             if ptx_n > 0 {
                 mp_add(ptx, ptx_n);
             }
+            if pptx_n > 0 {
+                keccak256(pptx, pptx_n, hh);
+                mp_unseen(hh);
+                mp_add(pptx, pptx_n);
+            }
+            mem_copy(pptx, ptx, ptx_n);
+            pptx_n = ptx_n;
             enc_init();
             enc_tx_2718(pv[txs]);
             mem_copy(ptx, wb, wp);
@@ -240,6 +254,8 @@ fn main() -> u64 {
     pout = arena_alloc(64);
     held = arena_alloc(64);
     ptx = arena_alloc(MP_MAXTX);
+    pptx = arena_alloc(MP_MAXTX);
+    hh = arena_alloc(32);
     xb = arena_alloc(65536);
     mt = arena_alloc(MP_MAXTX);
     junk[0] = 0x02;
@@ -343,6 +359,8 @@ fn main() -> u64 {
     kv(29, vt_n_build_empty);
     kv(30, n_chtry);
     kv(31, n_chold);
+    kv(32, vt_n_build_stale);
+    kv(33, vt_n_build_gap);
     put('\n');
     flush();
     return 0;
