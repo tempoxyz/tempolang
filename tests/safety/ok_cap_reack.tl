@@ -1,10 +1,10 @@
-// @cap: the fixed version of reject_cap_reack.tl: every ack goes out from
+// @effect: the fixed version of reject_cap_reack.tl: every ack goes out from
 // a function that checked the dealing (a fresh one kept, or the held one
 // again).
 // Runs: exit 2
 var got: [u64; 4];
 var held: [u64; 4];
-@cap(ack) fn put_ack(d: u64) -> u64 {
+@effect(ack) fn put_ack(d: u64) -> u64 {
     return d + 1;
 }
 @grant(ack) fn reack(d: u64, m: u64) -> u64 {

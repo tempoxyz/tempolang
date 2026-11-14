@@ -265,9 +265,9 @@ chain id, is still caught only by EEST, replay and the oracle.
 
 #### Effect capabilities
 
-Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@cap(name)` on a
+Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@effect(name)` on a
 function makes calling it the effect name, and every direct caller must carry
-`@cap(name)` too or `@grant(name)`, the function that checked what the effect
+`@effect(name)` too or `@grant(name)`, the function that checked what the effect
 needs; the grants are the audit list. Two consensus logic bugs are compile
 errors this way, each reverted on the real tree by `scripts/test.sh`'s bugrev
 checks (the validator build must stop with error 90) and pinned by
@@ -275,8 +275,8 @@ checks (the validator build must stop with error 90) and pinned by
 
 | bug | runtime fix | rule | checked |
 |---|---|---|---|
-| a verified block's transactions left the mempool; a nullified block lost them | #177 | `@cap(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed; `@grant(final)` only on the finalization hook (node/voter.tl node_finalized) | 9 call sites in the validator |
-| a dealer's message got our ack again without matching the held dealing | #227 | `@cap(ack)` on dk_put_ack; `@grant(ack)` on dk_reack (match check) and dk_fresh (dealing checked and kept) | 2 call sites |
+| a verified block's transactions left the mempool; a nullified block lost them | #177 | `@effect(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed; `@grant(final)` only on the finalization hook (node/voter.tl node_finalized) | 9 call sites in the validator |
+| a dealer's message got our ack again without matching the held dealing | #227 | `@effect(ack)` on dk_put_ack; `@grant(ack)` on dk_reack (match check) and dk_fresh (dealing checked and kept) | 2 call sites |
 
 `tlc check0` prints `effects caps N grants N sites N`. A syscall6 whose number
 is a const (SYS_WRITE) no longer counts as allocation. `@run` (nothing
