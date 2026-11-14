@@ -11,13 +11,22 @@
 // Timestamps: a peer's must lie in [now - NC_AGE, now + NC_BOUND) as
 // commonware's Sake checks it (Tempo's defaults: handshake_stale_after and
 // synchrony_bound; 10 s and 5 s here). The ephemeral secret comes from
-// getrandom. Handshake reads time out after NC_HS_MS.
+// getrandom. Handshake reads time out after NC_HS_MS (nc_hs_ms when a
+// caller sets it: net/peers.tl's np_dial, inside the validator's loop).
 
 const NC_E_IO = 7;
 const NC_TIMEOUT = 18446744073709551614;
 const NC_AGE = 10000;
 const NC_BOUND = 5000;
 const NC_HS_MS = 10000;
+var nc_hs_ms: u64;
+
+fn nc_hs() -> u64 {
+    if nc_hs_ms != 0 {
+        return nc_hs_ms;
+    }
+    return NC_HS_MS;
+}
 
 var nc_esk: [u8; 32];
 var nc_buf: [u8; 512];
@@ -44,7 +53,7 @@ fn nc_recv_frame(fd: u64, want: u64) -> u64 {
     ns_vreset();
     let i = 0;
     while i < 5 fuel 5 {
-        if sk_read_exact(fd, bufaddr(nc_buf) + i, 1, NC_HS_MS) != 0 {
+        if sk_read_exact(fd, bufaddr(nc_buf) + i, 1, nc_hs()) != 0 {
             return NC_E_IO;
         }
         let r = ns_vfeed(nc_buf[i]);
@@ -56,7 +65,7 @@ fn nc_recv_frame(fd: u64, want: u64) -> u64 {
             if ns_vval != want {
                 return NS_E_FRAME;
             }
-            if sk_read_exact(fd, bufaddr(nc_msg), want, NC_HS_MS) != 0 {
+            if sk_read_exact(fd, bufaddr(nc_msg), want, nc_hs()) != 0 {
                 return NC_E_IO;
             }
             return 0;

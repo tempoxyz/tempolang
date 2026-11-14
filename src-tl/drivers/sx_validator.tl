@@ -8,13 +8,18 @@
 // scalar), GENESIS the chain's genesis.json: the DKG polynomial and the
 // players' keys come from its extraData (net_devnet ident shows them).
 //
-// Network (net/peers.tl): every member dials us; each connection is
-// authenticated with SAKE against the committee's keys. Channel 0 votes,
+// Network (net/peers.tl): every member dials us, and we dial the members
+// whose key sorts after ours (and all of them while we are no player), so
+// two tempolang validators, which both only listen otherwise, connect
+// once; each connection is authenticated with SAKE against the
+// committee's keys. Channel 0 votes,
 // 1 certificates (epoch-muxed), 3 broadcaster (proposed blocks).
 //
 // Consensus (consensus/simplex.tl, one instance, elector V1): starts
 // passive and follows certificates until the first finalization, then
-// votes. Incoming votes count for the sender only (the signer field must be
+// votes (in epoch 0 with no certificate seen after two timeouts it votes
+// anyway: a genesis whose validators are mostly tempolang has no
+// finalization until they do). Incoming votes count for the sender only (the signer field must be
 // the authenticated sender's index); each is BLS-checked against the
 // sender's share key while the loop is idle (a vote that fails marks the
 // sender faulty and its later votes are dropped). Certificates are
@@ -201,9 +206,16 @@ var vd_t_snap: [u8; 8] = "snap";
 var vd_gone: u64;
 var vd_alone_t: u64;
 var vd_alone_p: u64;
-// not a player: dial the peers (node_peer_addr) every VD_DIAL_MS
+// dial the unconnected peers (node_peer_addr) whose key sorts after ours,
+// or every peer while we are no player: at most one attempt per peer per
+// VD_DIAL_MS, doubling after each failure up to VD_DIAL_MAX (a dial blocks
+// the loop for up to a second on a peer that is partitioned or stopped)
 const VD_DIAL_MS = 5000;
+const VD_DIAL_MAX = 60000;
+const VD_DIAL_TICK = 1000;
 var vd_dial_last: u64;
+var vd_dial_at: [u64; 16];
+var vd_dial_bo: [u64; 16];
 var vd_m_dial: [u8; 32] = "sx_validator: dialed peer ";
 var vd_t_e: [u8; 4] = "e";
 var vd_t_dkg: [u8; 4] = "dkg";
@@ -1957,20 +1969,50 @@ fn vd_epoch_tick(now: u64) -> u64 {
 // Not a player of this epoch (an observer, or a next player a reshare
 // adds): tempo's peers dial only players, so dial every peer we hold no
 // connection to, at its address in the validator config.
+// 1 when the 32-byte key a sorts before b
+fn vd_klt(a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let x = load8(a + i);
+        let y = load8(b + i);
+        if x != y {
+            return x < y;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn vd_dial_tick(now: u64) -> u64 {
-    if vd_me != U64_ALL || now < vd_dial_last + VD_DIAL_MS {
+    if now < vd_dial_last + VD_DIAL_TICK {
         return 0;
     }
     vd_dial_last = now;
     let i = 0;
     while i < vd_npeer fuel 16 {
-        if i != np_me && np_fd[i] == U64_ALL {
-            let a = node_peer_addr(vd_keys + 32 * i);
-            if a != U64_ALL && np_dial(i, a >> 16, a & 65535) == 1 {
-                na_eputs(bufaddr(vd_m_dial));
-                na_enum(i);
-                na_eput(10);
-                na_eflush();
+        let k = vd_keys + 32 * i;
+        if i != np_me && np_fd[i] == U64_ALL && now >= vd_dial_at[i] && (vd_me == U64_ALL || vd_klt(vd_mypk, k) == 1) {
+            let a = node_peer_addr(k);
+            if a != U64_ALL {
+                if np_dial(i, a >> 16, a & 65535) == 1 {
+                    vd_dial_bo[i] = 0;
+                    vd_dial_at[i] = now + VD_DIAL_MS;
+                    na_eputs(bufaddr(vd_m_dial));
+                    na_enum(i);
+                    na_eput(10);
+                    na_eflush();
+                } else {
+                    let bo = vd_dial_bo[i] * 2;
+                    if bo < VD_DIAL_MS {
+                        bo = VD_DIAL_MS;
+                    }
+                    if bo > VD_DIAL_MAX {
+                        bo = VD_DIAL_MAX;
+                    }
+                    vd_dial_bo[i] = bo;
+                    vd_dial_at[i] = now + bo;
+                }
+                now = sk_now_ms();
             }
         }
         i = i + 1;
@@ -2459,7 +2501,11 @@ fn main() -> u64 {
         // restored the journal, once two timeouts passed without either:
         // the network may be stalled waiting for exactly this vote. Only
         // with a share for the epoch (else it follows as an observer).
-        if vd_hasshare == 1 && sx_passive[0] == 1 && vd_active_from == 0 && (vd_fin > vd_ep_fin || vd_cert_ok > 0 || (vd_restored == 1 && now >= start + 2 * tmo)) {
+        // Likewise in epoch 0 when no certificate came in two timeouts: a
+        // devnet starting from genesis whose quorum needs tempolang
+        // validators finalizes nothing until they vote.
+        let gen0 = vd_epoch == 0 && vd_fin == 0 && sx_view[0] <= 1 && now >= start + 2 * tmo;
+        if vd_hasshare == 1 && sx_passive[0] == 1 && vd_active_from == 0 && (vd_fin > vd_ep_fin || vd_cert_ok > 0 || gen0 || (vd_restored == 1 && now >= start + 2 * tmo)) {
             sx_passive[0] = 0;
             sx_deadline[0] = now + tmo;
             vd_active_from = sx_view[0];

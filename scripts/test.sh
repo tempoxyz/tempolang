@@ -318,6 +318,13 @@ if [ -f tests/node/val_full/run.sh ] && want val_full; then
   if TL0C="$TL0C" sh tests/node/val_full/run.sh "$TL0C" > "$T/val_full.log" 2>&1; then ok "val_full"; else bad val_full "$(tail -n 3 "$T/val_full.log" | tr '\n' ' ')"; fi
 fi
 
+# A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
+# from genesis on loopback finalize through two DKG reshares, stall with 4,
+# and resume when the fifth comes back.
+if [ -f tests/node/tlnet/run.sh ] && want tlnet; then
+  if sh tests/node/tlnet/run.sh "$TL0C" > "$T/tlnet.log" 2>&1; then ok "tlnet ($(grep -c ': ok$\|of 5$' "$T/tlnet.log") checks)"; else bad tlnet "$(grep FAIL "$T/tlnet.log" | head -n 3 | tr '\n' ' ')"; fi
+fi
+
 # Catch-up over the resolver (tests/node/sync_bench/run.sh): the node at
 # genesis fetches the 200 blocks from 4 loopback tl peers by the parent walk
 # and by the Finalized window, then with one peer serving corrupt
