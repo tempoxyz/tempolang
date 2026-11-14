@@ -1,4 +1,5 @@
 bounds enc2: enc2 bounds checks=1354 mismatches=0
+leaves dec_fast: dec fast checks=936960 mismatches=0
 devnet_blockhash import: blocks=257 decoded=257 hash_ok=257 header_valid=257 with_parent=256 linked=256 body_valid=257 tx_root=257 senders=257 executed=257 matched=1 gas_ok=257 receipts_ok=257 exec_with_txs=3 txs=3 genesis=0 genesis_root=0 unlinked=0
 devnet_blockhash import: unavailable sender=0 state=0 exec=0 trie=0 state_root=256
 devnet_blockhash import: lanes payment=0 non_payment=3 system=0 np_gas_max=15000000 incentive_blocks=0
