@@ -609,7 +609,7 @@ fn rc_req_price(d: u64) -> u64 {
         return 0;
     }
     let t = rc_tw(14);
-    w_set64(t, load64(imp_env + BE_BASE_FEE));
+    w_set64(t, load64(rc_benv + BE_BASE_FEE));
     let p = rc_tw(15);
     w_from_be(p, rc_mp, 0, 32);
     w_add(t, t, p);
@@ -633,7 +633,7 @@ fn rc_max_fee(d: u64) -> u64 {
         w_from_be(d, rc_mf, 0, 32);
     } else if rc_has_mp == 1 {
         let p = rc_tw(15);
-        w_set64(d, load64(imp_env + BE_BASE_FEE));
+        w_set64(d, load64(rc_benv + BE_BASE_FEE));
         w_from_be(p, rc_mp, 0, 32);
         w_add(d, d, p);
     } else {
@@ -655,7 +655,7 @@ fn rc_fee_checks() -> u64 {
     w_from_be(mf, rc_mf, 0, 32);
     w_from_be(mp, rc_mp, 0, 32);
     let bf = rc_tw(14);
-    w_set64(bf, load64(imp_env + BE_BASE_FEE));
+    w_set64(bf, load64(rc_benv + BE_BASE_FEE));
     if (w_is_zero(mf) == 0 || w_is_zero(mp) == 0) && w_lt(mf, bf) {
         return rpc_fail(1, 32000, rc_m_feecap);
     }
@@ -951,21 +951,42 @@ fn rc_create_addr(nonce: u64) -> u64 {
 
 // Opens the simulated block on the committed state with the latest block's
 // env (base fee 0 when rc_zero_bf); 0 ok. rc_close drops it.
+// The env of the call: rc_base (imp_env, the head's, unless 0 or set by
+// a caller) with the request's block overrides (node/rpc_override.tl
+// ro_env), set by rc_set_env before the request is checked; the state
+// overrides are written into the opened block after exec_block_begin.
 var rc_save_pn: u64;
 var rc_save_q: u64;
+var rc_base: u64;
+var rc_benv: u64;
+fn rc_set_env() -> u64 {
+    if rc_base == 0 {
+        rc_base = imp_env;
+    }
+    rc_benv = ro_env(rc_base);
+    return 0;
+}
+
 fn rc_open() -> u64 {
     rc_save_pn = pn;
     if state_begin_block(load64(imp_env + BE_NUMBER) + 1, 0) != IF_OK {
         return 1;
     }
-    mem_copy(rc_env, imp_env, BE_SIZE);
+    mem_copy(rc_env, rc_benv, BE_SIZE);
     if rc_zero_bf == 1 {
         store64(rc_env + BE_BASE_FEE, 0);
     }
+    // the block's own number for exec_block_begin's EIP-2935 write and
+    // BLOCKHASH note; an overridden one goes in after (ro_begin)
+    let nb = load64(rc_env + BE_NUMBER);
+    store64(rc_env + BE_NUMBER, load64(rc_base + BE_NUMBER));
     if exec_block_begin(rc_env) != IF_OK {
         state_abort();
         return 1;
     }
+    store64(rc_env + BE_NUMBER, nb);
+    ro_begin(nb);
+    ro_apply();
     gas_set_fork(FORK_OSAKA, na_tempo(load64(rc_env + BE_HARDFORK)));
     return 0;
 }
@@ -990,6 +1011,7 @@ fn rc_fee_numbers() -> u64 {
 fn rc_close() -> u64 {
     hd_rpc = 0;
     tz_rpc = 0;
+    ro_end();
     state_abort();
     pn = rc_save_pn;
     return 0;
@@ -1104,6 +1126,8 @@ fn rc_exec(gl: u64) -> u64 {
         rc_fee_err = 0;
         if rc_inv == 10 {
             rc_txerr = TXERR_INTRINSIC_GAS;
+        } else if rc_inv == 25 {
+            rc_txerr = TXERR_NONCE;
         } else if rc_inv == 31 {
             rc_fee_err = hd_fc_last;
         } else if rc_inv == 13 {
@@ -1218,7 +1242,7 @@ var rc_m_replay: [u8; 48] = "expiring nonce transaction already included";
 // handler.rs check_and_mark_expiring_nonce errors (the window is 30 s
 // before T11, 300 s from it).
 fn rc_fail_expiring() -> u64 {
-    let now = load64(imp_env + BE_TIMESTAMP);
+    let now = load64(rc_benv + BE_TIMESTAMP);
     let maxs = 30;
     if gas_tempo >= TEMPO_T11 {
         maxs = 300;
@@ -1260,12 +1284,12 @@ fn rc_fail_invalid() -> u64 {
             rc_m_reset();
             if rc_inv == 3 {
                 rc_m_lit(rc_m_va1);
-                rc_m_dec(load64(imp_env + BE_TIMESTAMP));
+                rc_m_dec(load64(rc_benv + BE_TIMESTAMP));
                 rc_m_lit(rc_m_va2);
                 rc_m_dec(rc_va);
             } else {
                 rc_m_lit(rc_m_vb1);
-                rc_m_dec(load64(imp_env + BE_TIMESTAMP));
+                rc_m_dec(load64(rc_benv + BE_TIMESTAMP));
                 rc_m_lit(rc_m_vb2);
                 rc_m_dec(rc_vb);
             }
@@ -1801,7 +1825,11 @@ fn rc_allowance(gl: u64) -> u64 {
 // (node/rpc_access.tl); 1 when an error was set.
 var rc_gl: u64;
 fn rc_prepare(o: u64, oe: u64) -> u64 {
+    rc_set_env();
     if rc_parse(o, oe) != 0 {
+        return 1;
+    }
+    if ro_check() != 0 {
         return 1;
     }
     if rc_fee_checks() != 0 {
@@ -1824,7 +1852,7 @@ fn rc_prepare(o: u64, oe: u64) -> u64 {
         if ra != 0 {
             return rpc_fail(1, 32603, rc_m_na);
         }
-        gl = rc_min(rc_min(rc_allow, gl), load64(imp_env + BE_GAS_LIMIT));
+        gl = rc_min(rc_min(rc_allow, gl), load64(rc_benv + BE_GAS_LIMIT));
     }
     if rc_value_check() != 0 {
         return 1;
@@ -1894,7 +1922,11 @@ fn rc_fail_allow(gl: u64) -> u64 {
 var rc_runs: u64;               // executions of the last estimate (stats)
 
 fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
+    rc_set_env();
     if rc_parse(o, oe) != 0 {
+        return 1;
+    }
+    if ro_check() != 0 {
         return 1;
     }
     if rc_fee_checks() != 0 {
@@ -1904,8 +1936,8 @@ fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
     rc_req_price(pw);
     // the block's base fee stays (eth_call zeroes it); BASE_FEE_CHECK is off
     rc_zero_bf = 0;
-    let bgl = load64(imp_env + BE_GAS_LIMIT);
-    gas_set_fork(FORK_OSAKA, na_tempo(load64(imp_env + BE_HARDFORK)));
+    let bgl = load64(rc_benv + BE_GAS_LIMIT);
+    gas_set_fork(FORK_OSAKA, na_tempo(load64(rc_benv + BE_HARDFORK)));
     let cap = gp(GP_TX_GAS_CAP);
     let maxgl = bgl;
     if cap != 0 && cap < maxgl {
@@ -1919,7 +1951,13 @@ fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
     // a plain transfer: no data, to an account without code
     let basic = 0;
     if rc_dlen == 0 && rc_has_to == 1 {
-        state_account(rc_to, rc_bal, rc_ch);
+        // through the overrides, as reth reads it from the overridden db
+        if ro_n != 0 && rc_open() == 0 {
+            state_account(rc_to, rc_bal, rc_ch);
+            rc_close();
+        } else {
+            state_account(rc_to, rc_bal, rc_ch);
+        }
         basic = 1;
         let i = 0;
         while i < 32 fuel 32 {

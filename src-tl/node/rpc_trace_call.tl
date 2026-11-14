@@ -7,8 +7,8 @@
 // transaction's (callTracer, prestateTracer, 4byteTracer, noopTracer, the
 // struct logger; trace_call's trace, stateDiff and vmTrace), as reth's
 // debug_trace_call and trace_call write them.
-//   debug_traceCall [call, block, opts]
-//   trace_call      [call, types, block]
+//   debug_traceCall [call, block, opts]   (opts.stateOverrides, blockOverrides)
+//   trace_call      [call, types, block, stateOverrides, blockOverrides]
 // The follower keeps the head state only: another block answers
 // "historical state unavailable" (eth_call's answer), an unknown one
 // reth's not-found error.
@@ -143,13 +143,12 @@ fn trc_run() -> u64 {
     return 0;
 }
 
-// The options' stateOverrides, blockOverrides and txIndex (reth applies
-// them) are not run here: such a request is refused rather than answered
-// without them.
+// The options' stateOverrides and blockOverrides (node/rpc_override.tl)
+// apply as eth_call's; txIndex is refused rather than answered without it.
 var rk_stateOv: [u8; 16] = "stateOverrides";
 var rk_blockOv: [u8; 16] = "blockOverrides";
 var rk_txIndex: [u8; 8] = "txIndex";
-var rm_trc_ov: [u8; 64] = "stateOverrides, blockOverrides and txIndex are not supported";
+var rm_trc_ov: [u8; 32] = "txIndex is not supported";
 fn trc_has(o: u64, oe: u64, k: u64) -> u64 {
     return rq_get(o, oe, k) == 1 && (rq_vn != 4 || load8(rq_vo) != 'n');
 }
@@ -164,7 +163,13 @@ fn m_trace_call() -> u64 {
     if rpc_np > 2 && rpc_pl[2] > 0 && load8(rpc_pa[2]) == '{' {
         let o = rpc_pa[2];
         let oe = o + rpc_pl[2];
-        if trc_has(o, oe, rk_stateOv) || trc_has(o, oe, rk_blockOv) || trc_has(o, oe, rk_txIndex) {
+        if trc_has(o, oe, rk_stateOv) && ro_parse_state(rq_vo, rq_vn, o) != 0 {
+            return 1;
+        }
+        if trc_has(o, oe, rk_blockOv) && ro_parse_block(rq_vo, rq_vn, o) != 0 {
+            return 1;
+        }
+        if trc_has(o, oe, rk_txIndex) {
             return rpc_fail(1, 32602, rm_trc_ov);
         }
     }
@@ -197,12 +202,11 @@ fn m_ptrace_call() -> u64 {
     if rpt_types_parse(1) != 0 {
         return rpc_inv();
     }
-    let q = 3;
-    while q < rpc_np && q < 5 fuel 2 {
-        if rpc_pl[q] != 4 || load8(rpc_pa[q]) != 'n' {
-            return rpc_fail(1, 32602, rm_trc_ov);   // state / block overrides
-        }
-        q = q + 1;
+    if rpc_np > 3 && ro_parse_state(rpc_pa[3], rpc_pl[3], rpc_pa[3]) != 0 {
+        return 1;
+    }
+    if rpc_np > 4 && ro_parse_block(rpc_pa[4], rpc_pl[4], rpc_pa[4]) != 0 {
+        return 1;
     }
     if trc_block(2, 1) != 0 {
         return 1;

@@ -155,6 +155,11 @@ gzip -dc tests/node/rpc_trace_edge/requests.jsonl.gz > "$OUT/te_q"
 grep '^rpc ' "$OUT/te_log" | cut -c5- > "$OUT/te_tl"
 echo "rpc_trace_edge: blocks state=ok $(grep -c '^blk [1-9].* state=ok' "$OUT/te_log")/$(grep -c '^blk [1-9]' "$OUT/te_log")" >> "$OUT/actual"
 gzip -dc tests/node/rpc_trace_edge/rust.jsonl.gz | paste -d '\t' "$OUT/te_q" - "$OUT/te_tl" | awk -F '\t' '{ m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "rpc_trace_edge mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (x in t) printf "rpc_trace_edge: %s %d/%d\n", x, k[x], t[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
+# State and block overrides (node/rpc_override.tl): tests/node/rpc_override's
+# requests on the rpc_call chain after block 9; byte for byte.
+gzip -dc tests/node/rpc_override/requests.jsonl.gz > "$OUT/ov_q"
+{ echo "H 0"; gzip -dc tests/node/rpc_call/input.txt.gz | grep -v '^J '; sed 's/^/J /' "$OUT/ov_q"; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/ov_tl"
+gzip -dc tests/node/rpc_override/rust.jsonl.gz | paste -d '\t' "$OUT/ov_q" - "$OUT/ov_tl" | awk -F '\t' '{ m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "rpc_override mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (x in t) printf "rpc_override: %s %d/%d\n", x, k[x], t[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo

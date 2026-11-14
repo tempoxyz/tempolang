@@ -107,3 +107,11 @@ fn rc_tr_begin() -> u64 {
 fn rc_tr_done(t: u64) -> u64 {
     return 0;
 }
+
+// node/rpc_override.tl where it is not linked: no overrides.
+var ro_n: u64;
+fn ro_env(base: u64) -> u64 { return base; }
+fn ro_check() -> u64 { return 0; }
+fn ro_apply() -> u64 { return 0; }
+fn ro_begin(num: u64) -> u64 { return 0; }
+fn ro_end() -> u64 { return 0; }

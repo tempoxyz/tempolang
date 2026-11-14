@@ -1713,6 +1713,13 @@ fn m_call(est: u64) -> u64 {
     if load8(rpc_pa[0]) != '{' {
         return rpc_inv();
     }
+    // state and block overrides (node/rpc_override.tl)
+    if rpc_np > 2 && ro_parse_state(rpc_pa[2], rpc_pl[2], rpc_pa[2]) != 0 {
+        return 1;
+    }
+    if rpc_np > 3 && ro_parse_block(rpc_pa[3], rpc_pl[3], rpc_pa[3]) != 0 {
+        return 1;
+    }
     if rpc_head_state(1) != 0 {
         return 1;
     }
@@ -2229,6 +2236,7 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
             rpc_inv();
         } else {
             rj_key(rk_result);
+            ro_reset();
             r = rpc_dispatch(mo, mn);
         }
     }
