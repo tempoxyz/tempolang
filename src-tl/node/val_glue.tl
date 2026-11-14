@@ -141,14 +141,24 @@ var vg_m_mpb: [u8; 24] = " dup/bad ";
 var vg_m_rpc: [u8; 8] = " rpc ";
 var vg_m_ok: [u8; 8] = " ok";
 var vg_m_fail: [u8; 8] = " fail";
-var vg_m_mp: [u8; 48] = " mempool live/in/seen/strike/bad/old/full ";
+var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/full/refused ";
 // Build deadline (node/propose.tl vt_build_ms): what executed by then is
 // sealed, so a proposal leaves well inside its view.
 const VG_BUILD_MS = 300;
 // Mempool classification after each finalized block (pr_preclassify): at
 // most this long, as a peer's block arrives meanwhile.
 const VG_PRECLASS_MS = 40;
-var vg_m_pre: [u8; 48] = " preclassified/senders from mempool ";
+// ... and between messages (node_idle): every VG_IDLE_MS the source is
+// read and what arrived classified, for at most VG_IDLE_PRE_MS each time,
+// so a build finds its entries classified and a peer's block finds its
+// senders in the mempool whatever the rate (with classification only after
+// finalized blocks, 80 of 197,000 senders at 5,000 tx/s came from it).
+const VG_IDLE_MS = 25;
+const VG_IDLE_PRE_MS = 10;
+var vg_idle_t: u64;
+// The selection's own budget (node/propose.tl vt_sel_ms).
+const VG_SEL_MS = 100;
+var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
 fn vg_puts(s: u64) -> u64 {
@@ -249,6 +259,8 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(mp_n_old);
         na_eput(47);
         na_enum(mp_n_full);
+        na_eput(47);
+        na_enum(mp_n_refuse);
         na_eputs(bufaddr(vg_m_bt));
         na_enum(vt_n_prop_tx);
         na_eput(47);
@@ -275,6 +287,12 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_preclass);
         na_eput(47);
         na_enum(vt_n_mphint);
+        na_eput(47);
+        na_enum(vt_n_sel_full);
+        na_eput(47);
+        na_enum(vt_n_sel_cap);
+        na_eput(47);
+        na_enum(vt_n_sel_slow);
     }
     na_eput(10);
     na_eflush();
@@ -627,6 +645,13 @@ fn node_dw_tx(p: u64, n: u64) -> u64 {
 // --- hooks ------------------------------------------------------------------------
 
 fn node_idle(now: u64) -> u64 {
+    if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t + VG_IDLE_MS {
+        vg_idle_t = now;
+        mp_poll(now);
+        if pr_ready == 1 {
+            pr_preclassify(now, VG_IDLE_PRE_MS);
+        }
+    }
     if dw_on == 1 {
         dw_set_head(vt_tip, vt_tip_num);
         dw_poll(now);
@@ -793,6 +818,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_ctx_pview = sx_hook_parent_view;
     sx_participant_pk(vd_me, vt_ctx_leader);
     vt_build_ms = VG_BUILD_MS;
+    vt_sel_ms = VG_SEL_MS;
     let r = vt_node_propose(parent, view, ts_ms, out);
     vt_extra_n = 0;
     if r != 1 {
@@ -855,6 +881,13 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     put('x');
     put('=');
     put_num(pr_ms_exec);
+    // the selection's cap (the transactions fitted to the deadline)
+    if pr_selcap > 0 {
+        put(' ');
+        put('c');
+        put('=');
+        put_num(pr_selcap);
+    }
     if what == 1 {
         vg_n_out_prop = vg_n_out_prop + 1;
         put(' ');

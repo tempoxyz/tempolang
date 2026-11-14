@@ -13,7 +13,9 @@
 // block; a block only verified, proposed or on a proposal's path may still
 // be nullified, so its transactions stay, and the builder skips them while
 // such a block is the parent's ancestor), after MP_STRIKES builds it failed
-// in, after MP_TTL_MS, or as the oldest when the ring is full. The hashes of the last MP_INC
+// in, or after MP_TTL_MS. When the ring's positions are full, the oldest
+// entry makes room only when it is older than MP_HOLD_MS (a straggler);
+// else the newcomer is refused (mp_add). The hashes of the last MP_INC
 // transactions seen in blocks are kept, so one that reaches the mempool
 // after its block (the feed lags the pool) is refused at once. A
 // duplicate of a live entry is refused too.
@@ -23,14 +25,15 @@
 // slot, mp_incx holds the included ring's keys. Before, each lookup walked
 // the whole ring (6% of a validator's samples at 800 tx/s).
 
-const MP_N = 32768;               // a power of two (mp_slot)
+const MP_N = 131072;              // a power of two (mp_slot); 18 s of a 7,000 tx/s feed
 const MP_NONE = 18446744073709551615;
 const MP_MAXTX = 131072;          // a larger transaction is refused
 const MP_LB = 1048576;            // line buffer (a longer line is dropped)
 const MP_STRIKES = 3;
 const MP_TTL_MS = 120000;
+const MP_HOLD_MS = 10000;         // a full ring drops its oldest entry only past this age
 const MP_INC = 65536;
-const MP_IXN = 65536;             // mp_ix: 2 * MP_N
+const MP_IXN = 262144;           // mp_ix: 2 * MP_N
 const MP_INCXN = 131072;          // mp_incx: 2 * MP_INC
 const MP_FREE = 0;
 const MP_NEW = 1;                 // not decoded yet
@@ -69,7 +72,8 @@ var mp_n_bad: u64;                // refused: not hex, empty, too large, or not 
 var mp_n_seen: u64;               // dropped: a block included it
 var mp_n_strike: u64;             // dropped: failed MP_STRIKES builds
 var mp_n_old: u64;                // dropped: older than MP_TTL_MS
-var mp_n_full: u64;               // dropped: the ring was full
+var mp_n_full: u64;               // dropped: the ring was full, the oldest past MP_HOLD_MS
+var mp_n_refuse: u64;             // refused: the ring was full of entries younger than that
 
 // The table index a key starts its probe at (keys are hash bytes: their
 // low bits are as good as any).
@@ -272,8 +276,21 @@ fn mp_add(p: u64, n: u64) -> u64 {
         return 0;
     }
     if mp_tail - mp_head == MP_N {
+        // The ring's positions are full (holes included). Its oldest entry
+        // older than MP_HOLD_MS is a straggler (a nonce gap that never
+        // filled, with the holes of everything included after it) and
+        // makes room. A younger one is a backlog's: the oldest entries are
+        // their senders' next nonces, and dropping them stranded every
+        // later nonce of those senders (347,093 dropped at 5,000-7,000
+        // tx/s on the box), so the newcomer is refused instead and the
+        // nonce chains already held stay whole.
+        let h0 = mp_slot(mp_head);
+        if mp_st[h0] != MP_FREE && mp_now <= mp_t[h0] + MP_HOLD_MS {
+            mp_n_refuse = mp_n_refuse + 1;
+            return 0;
+        }
         mp_n_full = mp_n_full + 1;
-        mp_drop(mp_slot(mp_head));
+        mp_drop(h0);
     }
     let s = mp_slot(mp_tail);
     mp_tail = mp_tail + 1;

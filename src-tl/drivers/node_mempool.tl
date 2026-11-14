@@ -12,6 +12,8 @@
 //     MP_INC are remembered; 1000 of them forgotten (mp_unseen) are not; a
 //     live entry marked included leaves the ring.
 //  4. mp_expire drops exactly the entries older than MP_TTL_MS.
+//  5. A full ring of entries younger than MP_HOLD_MS refuses a newcomer;
+//     past that age its oldest entry makes room.
 // Prints "mempool ..." with the counts and exits 1 on any disagreement.
 
 const B_TXS = 1;                  // node/import.tl's, for mp_seen (not linked here)
@@ -104,6 +106,7 @@ var tm_k9: [u8; 16] = "expired";
 var tm_ka: [u8; 16] = "checks";
 var tm_kb: [u8; 16] = "mismatches";
 var tm_kc: [u8; 16] = "live";
+var tm_kd: [u8; 16] = "refused";
 
 fn main() -> u64 {
     tm_buf = arena_alloc(128);
@@ -227,6 +230,38 @@ fn main() -> u64 {
     tm_fail(mp_live == 0);
     tm_fail(mp_head == mp_tail);
     tm_check_all(n);
+    // 5. a full ring of entries younger than MP_HOLD_MS refuses a newcomer
+    // (a backlog's oldest entries are its senders' next nonces); once the
+    // oldest is past MP_HOLD_MS it makes room
+    let t5 = now + MP_TTL_MS * 2 + MP_N * 4;
+    mp_now = t5;
+    i = 0;
+    while i < MP_N fuel 1048576 {
+        tm_tx(i, 2);
+        mp_add(tm_buf, 100);
+        i = i + 1;
+    }
+    tm_fail(mp_live == MP_N);
+    let r0 = mp_n_refuse;
+    let f0 = mp_n_full;
+    tm_tx(MP_N, 2);
+    tm_fail(mp_add(tm_buf, 100) == 0);
+    tm_fail(mp_n_refuse == r0 + 1);
+    tm_fail(mp_live == MP_N);
+    tm_tx(0, 2);
+    keccak256(tm_buf, 100, tm_h);
+    tm_fail(mp_find(tm_h) != MP_NONE);
+    mp_now = t5 + MP_HOLD_MS + 1;
+    tm_tx(MP_N, 2);
+    tm_fail(mp_add(tm_buf, 100) == 1);
+    tm_fail(mp_n_full == f0 + 1);
+    tm_fail(mp_n_refuse == r0 + 1);
+    tm_tx(0, 2);
+    keccak256(tm_buf, 100, tm_h);
+    tm_fail(mp_find(tm_h) == MP_NONE);
+    let refused = mp_n_refuse - r0;
+    mp_expire(t5 + MP_HOLD_MS + MP_TTL_MS + 2);
+    tm_fail(mp_live == 0);
     tm_puts(bufaddr(tm_m));
     put_num(n);
     tm_kv(bufaddr(tm_k1), full);
@@ -239,6 +274,7 @@ fn main() -> u64 {
     tm_kv(bufaddr(tm_k8), mp_n_seen);
     tm_kv(bufaddr(tm_k9), expired);
     tm_kv(bufaddr(tm_kc), mp_live);
+    tm_kv(bufaddr(tm_kd), refused);
     tm_kv(bufaddr(tm_ka), tm_checks);
     tm_kv(bufaddr(tm_kb), tm_bad);
     put('\n');
