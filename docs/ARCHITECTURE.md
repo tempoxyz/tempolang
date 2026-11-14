@@ -1565,6 +1565,24 @@ sorted by hash (instead of one insert per slot) was slower on the load
 (19.4 s: the merge sort and the cold nodes cost more than the inserts),
 so compaction still inserts. tests/store/canaries.sh carries a mutant
 that encodes a height before the hashes of the height below are written.
+Trie nodes then moved onto 64-byte lines with the dirty flag and the
+cached reference in the first (a leaf or extension takes 128 bytes, a
+branch 256, instead of 256 for every node), a split keeps the old node and
+its path bytes (the tail of its path) instead of copying both, nibble and
+hex-prefix packing go a word at a time, and the batched flush encodes a
+leaf as the collection walk reaches it. A rebuild (the snapshot load's
+compaction) builds every storage trie first, inserting one of 4,096 slots
+or more grouped by the first 16 bits of its keys, and hashes all of their
+dirty nodes in one flush. tp_write_back writes an account's code only when
+the backend does not have it (the code the node gave for that hash, or
+what this block already wrote). On the hosted Hand, a synthetic 580 MB
+snapshot (349,000 accounts, 8.27M slots, a few tries of 0.2-2.6M slots):
+load 99.2G -> 72.7G user instructions and 21.5 s -> 11.3-12.8 s;
+blocks 1..999,999 from the genesis: 96.6G -> 96.6G instructions, all_ok on
+every block; 1,000 recent mainnet blocks on the witness import: 3.86G ->
+3.72G instructions with identical output. tests/store/canaries.sh's root
+canary rebuilds a 5,000-slot trie and checks it against the incremental
+and full roots, with a mutant that scatters the grouped insert.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
