@@ -132,6 +132,19 @@ grep -v '"0x5"\]}$' "$OUT/al_q" > "$OUT/al_fin" || true
     END { while ((getline l < F) > 0) print "J " l }'; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/al_tl"
 cat "$OUT/al_mid" "$OUT/al_fin" | jq -r .method > "$OUT/al_m"
 gzip -dc tests/node/rpc_access/rust.jsonl.gz | paste -d '\t' "$OUT/al_m" - "$OUT/al_tl" | awk -F '\t' '{ t[$1]++; if ($2 == $3) m[$1]++; else if (bad++ < 3) print "rpc_access mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (k in t) printf "rpc_access: %s %d/%d\n", k, m[k], t[k] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
+# debug_traceCall / trace_call (node/rpc_trace_call.tl): tests/node/rpc_trace_call's
+# requests on the same chain, those at "0x5" after block 5 and the rest
+# after block 9; every answer must equal the Rust node's byte for byte.
+gzip -dc tests/node/rpc_trace_call/requests.jsonl.gz > "$OUT/tc_q"
+gzip -dc tests/node/rpc_trace_call/rust.jsonl.gz > "$OUT/tc_r"
+jq -c '(.params | index("0x5")) != null' "$OUT/tc_q" | paste -d '\t' - "$OUT/tc_q" "$OUT/tc_r" | awk -F '\t' -v M="$OUT/tc_mid" -v F="$OUT/tc_fin" '
+  $1 == "true" { print $2 "\t" $3 > M; next } { print $2 "\t" $3 > F }'
+touch "$OUT/tc_mid" "$OUT/tc_fin"
+{ echo "H 0"; gzip -dc tests/node/rpc_call/input.txt.gz | awk -v M="$OUT/tc_mid" -v F="$OUT/tc_fin" '
+    /^J / { if (!m) { m = 1; while ((getline l < M) > 0) { sub(/\t.*/, "", l); print "J " l } } next }
+    { print }
+    END { while ((getline l < F) > 0) { sub(/\t.*/, "", l); print "J " l } }'; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/tc_tl"
+cat "$OUT/tc_mid" "$OUT/tc_fin" | paste -d '\t' - "$OUT/tc_tl" | awk -F '\t' '{ m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "rpc_trace_call mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (x in t) printf "rpc_trace_call: %s %d/%d\n", x, k[x], t[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo

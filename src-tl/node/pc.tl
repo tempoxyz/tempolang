@@ -155,9 +155,33 @@ fn np_use(g: u64) -> u64 {
     return NP_OK;
 }
 
+// T4+ (storage/evm.rs skip_cold_load): once the static part is paid, a
+// slot that is not warm while the frame has less gas than the cold
+// surcharge is not loaded at all and the access runs out of gas; its
+// account is still warmed. 1 when that happens to a20 / k32.
+fn np_cold_skip(a20: u64, k32: u64) -> u64 {
+    if gas_tempo < TEMPO_T4 || cf_gas >= gp(GP_COLD_SLOAD) - gp(GP_WARM) {
+        return 0;
+    }
+    let aw = np_tw(60);
+    w_from_be(aw, a20, 0, 20);
+    let ai = sx_slot(aw);
+    let kw = np_tw(61);
+    w_from_be(kw, k32, 0, 32);
+    let e = sx_sfind(0, ai, kw, 0);
+    if e != 0 && load64(sx_ent(e - 1) + 104) == 1 {
+        return 0;
+    }
+    sx_warm_acct(ai);
+    return 1;
+}
+
 // SLOAD of a20 at k32 into out32 (sload_inner).
 fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
+        return NP_OOG;
+    }
+    if np_cold_skip(a20, k32) == 1 {
         return NP_OOG;
     }
     let e = hd_ent(a20, k32);
@@ -182,6 +206,18 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     }
     if gas_tempo >= TEMPO_T12 && cf_gas <= gp(GP_SSTORE_STIPEND) {
         return NP_OOG;
+    }
+    if gas_tempo >= TEMPO_T4 {
+        // the static part first; a cold load the rest cannot pay is skipped
+        if ev_use(gp(GP_WARM)) == 0 {
+            return NP_OOG;
+        }
+        let skip = np_cold_skip(a20, k32);
+        cf_gas = cf_gas + gp(GP_WARM);       // charged again below with the dynamic part
+        if skip == 1 {
+            cf_gas = cf_gas - gp(GP_WARM);
+            return NP_OOG;
+        }
     }
     let e = hd_ent(a20, k32);
     let ea = sx_ent(e);
