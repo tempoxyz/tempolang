@@ -105,11 +105,11 @@ fn if_bh_put(n: u64, h32: u64) -> u64 {
         if_bh = arena_alloc(256 * 32);
     }
     let s = n % 256;
-    let i = 0;
-    while i < 32 fuel 32 {
-        store8(if_bh + 32 * s + i, load8(h32 + i));
-        i = i + 1;
-    }
+    let d = if_bh + 32 * s;
+    store64(d, load64(h32));
+    store64(d + 8, load64(h32 + 8));
+    store64(d + 16, load64(h32 + 16));
+    store64(d + 24, load64(h32 + 24));
     if_bh_num[s] = n + 1;
     return 0;
 }
@@ -120,11 +120,11 @@ fn if_bh_get(n: u64, out32: u64) -> u64 {
     if if_bh == 0 || if_bh_num[s] != n + 1 {
         return 0;
     }
-    let i = 0;
-    while i < 32 fuel 32 {
-        store8(out32 + i, load8(if_bh + 32 * s + i));
-        i = i + 1;
-    }
+    let p = if_bh + 32 * s;
+    store64(out32, load64(p));
+    store64(out32 + 8, load64(p + 8));
+    store64(out32 + 16, load64(p + 16));
+    store64(out32 + 24, load64(p + 24));
     return 1;
 }
 

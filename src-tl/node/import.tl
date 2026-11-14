@@ -606,7 +606,11 @@ fn imp_seal(blk: u64) -> u64 {
 
 fn imp_copy_span(dst: u64, slot: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 256 {
+    while i + 8 <= n fuel 32 {
+        store64(dst + i, 0);
+        i = i + 8;
+    }
+    while i < n fuel 8 {
         store8(dst + i, 0);
         i = i + 1;
     }
