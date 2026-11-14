@@ -3,10 +3,11 @@
 // processes that accept and answer HTTP requests in parallel, each from a
 // copy-on-write image of the follower's memory at its newest block. Before
 // it next waits for input after a block (rh_wait), the follower retires
-// the generation (closing the pipe its workers watch: each finishes the
-// request it is on and exits) and forks a fresh one, so an answer always
-// reads one committed head, the newest or (for a request already running)
-// the one before it. A worker hands the follower, with the connection's fd
+// the generation once a fresh one is forked (closing the pipe its workers
+// watch: each finishes the request it is on and exits; until then they
+// keep accepting, so the forks never leave the listener unserved), so an
+// answer always reads one committed head, the newest or (for a request the
+// retiring generation took) the one before it. A worker hands the follower, with the connection's fd
 // over a Unix socket (SCM_RIGHTS) and the bytes it read, every WebSocket
 // upgrade and every request that touches the follower's own changing state
 // (rwp_main_only: filters, the pool, subscriptions, "pending"); the
@@ -362,13 +363,16 @@ fn rwp_fresh() -> u64 {
     rjc_warm();
     let t1 = rjc_now();
     rwp_warm_ns = rwp_warm_ns + (t1 - t0);
-    if rwp_ctl_w == 0 {
+    // the live generation keeps accepting while the next one forks; its
+    // pipe closes only once the next one is up, so no moment has nobody
+    // accepting
+    let old = rwp_ctl_w;
+    if old == 0 {
         // first generation: a non-blocking listener, so a worker that loses
-        // an accept to another goes back to poll
+        // an accept to another goes back to poll; the answers the workers
+        // share (node/rpc_memo.tl), mapped before any fork
         syscall6(72, rh_lfd - 1, 4, 2048, 0, 0, 0);
-    } else {
-        syscall6(3, rwp_ctl_w - 1, 0, 0, 0, 0, 0);
-        rwp_ctl_w = 0;
+        rjm_init();
     }
     rwp_reap();
     if rh_bad(syscall6(293, bufaddr(rwp_fds), 0, 0, 0, 0, 0)) {
@@ -394,6 +398,7 @@ fn rwp_fresh() -> u64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
             rwp_wsock = b;
+            rjm_me = s;
             rwp_child(cr);
         }
         syscall6(3, b, 0, 0, 0, 0, 0);
@@ -407,6 +412,14 @@ fn rwp_fresh() -> u64 {
         k = k + 1;
     }
     syscall6(3, cr, 0, 0, 0, 0, 0);
+    if k == 0 && old != 0 {
+        // no worker forked: the live generation stays
+        syscall6(3, cw, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    if old != 0 {
+        syscall6(3, old - 1, 0, 0, 0, 0, 0);
+    }
     rwp_ctl_w = cw + 1;
     rwp_gen = rpc_n_blocks + 1;
     let df = rjc_now() - t1;

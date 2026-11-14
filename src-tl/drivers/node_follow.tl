@@ -97,7 +97,7 @@ const PEND_BYTES = 536870912;  // their blk lines (pages touched as used)
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok gas_used mgas_per_s_x100 deferred_root state_deferred root_every ";
-var fw2: [u8; 256] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted rpc_oldest trace_oldest trace_blocks trace_bytes trace_code_bytes rpc_blocks rpc_bytes rwp_gens rwp_warm_us rwp_fork_us rwp_fork_max_us ";
+var fw2: [u8; 512] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted rpc_oldest trace_oldest trace_blocks trace_bytes trace_code_bytes rpc_blocks rpc_bytes rwp_gens rwp_warm_us rwp_fork_us rwp_fork_max_us memo_hits memo_puts ";
 
 var n_blocks: u64;
 var n_hash_ok: u64;
@@ -204,7 +204,7 @@ fn pw_len(which: u64) -> u64 {
         return 128;
     }
     if which == 3 {
-        return 256;
+        return 512;
     }
     return 512;
 }
@@ -387,6 +387,11 @@ fn summary() -> u64 {
             kv2(24, rwp_warm_ns / rwp_gens / 1000);
             kv2(25, rwp_fork_ns / rwp_gens / 1000);
             kv2(26, rwp_fork_max / 1000);
+            if rjm_mem != 0 {
+                // answers the workers shared (node/rpc_memo.tl): found, kept
+                kv2(27, rjm_sum(8));
+                kv2(28, rjm_sum(16));
+            }
         }
     }
     imp_px_summary();
@@ -1550,6 +1555,9 @@ fn main() -> u64 {
             break;
         }
         let tag = get_tag();
+        if tag != 'J' {
+            rjm_tick = rjm_tick + 1;    // node/rpc_memo.tl: every input but J moves the head tag
+        }
         if tag == 'V' {
             // V <fork ordinal> <activation timestamp | n>: the chain spec
             if imp_v_line() != 0 {
@@ -1758,6 +1766,7 @@ fn main() -> u64 {
             let codeb = get_dec();
             let nwk = get_dec();
             rjc_no = get_dec();
+            rjm_on = 1;
             if nwk <= 64 {
                 rwp_n = nwk;
             }
