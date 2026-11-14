@@ -6,8 +6,8 @@
 // same hash with another length or another hash gets its own, ev_analyze
 // takes a cached copy as it is and a wrong length through the frame heap,
 // and a JUMP through cached code runs as from the state heap. Every
-// JUMPDEST map (with its fused-pair marks) also equals a reference walk of
-// the code one op at a time, on dense and on sparse code. The
+// JUMPDEST map also equals a reference walk of the code one op at a time,
+// on dense and on sparse code. The
 // empty-code-hash test (tempo.tl tp_empty_hash_at) matches keccak256("")
 // and nothing one byte off, and gas_set_fork keeps its tables when called
 // again with the same schedule while evm.tl's dispatch table follows every
@@ -34,64 +34,22 @@ fn pc_check(c: u64) -> u64 {
 }
 
 // ev_an_build's JUMPDEST map at jd against a walk of code[0..n) one op
-// at a time: 1 at a JUMPDEST; at a PUSH, DUP or SWAP whose next op o2
-// starts inside the code, 255 - o2 (the fused pair ev_run runs in one
-// step), except before JUMP or JUMPI, where only a PUSH0..PUSH4 whose
-// value is a JUMPDEST gets it, and never for INVALID or SELFDESTRUCT; 0
-// elsewhere.
+// at a time.
 fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
-    let isd = arena_alloc(n + 8);
-    let i = 0;
-    while i < n fuel 1048576 {
-        let op = load8(code + i);
-        store8(isd + i, 0);
-        if op == 0x5b {
-            store8(isd + i, 1);
-        }
-        if op >= 0x60 && op <= 0x7f {
-            let e = i + op - 0x5e;
-            i = i + 1;
-            while i < e && i < n fuel 33 {
-                store8(isd + i, 0);
-                i = i + 1;
-            }
-        } else {
-            i = i + 1;
-        }
-    }
     let ok = 1;
-    i = 0;
+    let i = 0;
     let next = 0;
     while i < n fuel 1048576 {
         let want = 0;
         if i == next {
             let op = load8(code + i);
-            let len = 1;
-            if op >= 0x5f && op <= 0x7f {
-                len = op - 0x5e;
-            }
-            next = i + len;
             if op == 0x5b {
                 want = 1;
-            } else if op >= 0x5f && op <= 0x9f && i + len < n {
-                let o2 = load8(code + i + len);
-                if o2 == 0x56 || o2 == 0x57 {
-                    if op >= 0x80 {
-                        want = 255 - o2;
-                    } else if op <= 0x63 {
-                        let d = 0;
-                        let q = 1;
-                        while q < len fuel 4 {
-                            d = d * 256 + load8(code + i + q);
-                            q = q + 1;
-                        }
-                        if d < n && load8(isd + d) == 1 {
-                            want = 255 - o2;
-                        }
-                    }
-                } else if o2 < 0xfe {
-                    want = 255 - o2;
-                }
+            }
+            if op >= 0x60 && op <= 0x7f {
+                next = i + op - 0x5e;
+            } else {
+                next = i + 1;
             }
         }
         if load8(jd + i) != want {
