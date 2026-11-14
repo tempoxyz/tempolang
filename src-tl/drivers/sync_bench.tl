@@ -27,15 +27,26 @@
 //           others deferred (rv_sy_done_anc) and checked as batches while
 //           no run is ready and after the last block (dv_*), as
 //           sx_validator's vd_sync and vd_dv_tick
+// GAP 1 or 2 (MODE 2): the peers' store holds no finalization for the
+// heights of sb_gap, as for a block finalized only as an ancestor of a
+// later finalized one: every peer answers Finalized{h} there with Error,
+// and the node must fetch those blocks by digest (the parent hash of the
+// block above, net/resolver.tl's gap fill) and commit them under the run's
+// checked top finalization (rv_sy_trim, as sx_validator's vd_sync). With
+// GAP 1 peer BAD corrupts every finalization it serves, so a run's top
+// fails above a gap block (rv_sy_fail_at asks the top again; failing the
+// base kept the bad top held and stalled 2 of 3 runs); with GAP 2 it
+// corrupts the blocks it serves by digest instead.
 // Prints "sync_bench mode M peers P delay D limit L blocks N ms T bps B
-// bls_us U exec_us E req R tmo T err E bad B batches K batchfail F" and
-// exits 0 when the tip is block N.
+// bls_us U exec_us E req R tmo T err E bad B batches K batchfail F dv_ok
+// dv_bad dv_us gap G" (G: gap blocks fetched) and exits 0 when the tip is
+// block N.
 
 var sb_ns: [u8; 8] = "tl-rv";
 var sb_tns: [u8; 8] = "TEMPO";
 var sb_ext: [u8; 32] = "/sync-bench.blocks";
 var sb_ext2: [u8; 32] = "/sync-bench-node.blocks";
-var sb_m: [u8; 160] = "sync_bench mode peers delay limit blocks ms bps bls_us exec_us req tmo err bad batches batchfail dv_ok dv_bad dv_us ";
+var sb_m: [u8; 160] = "sync_bench mode peers delay limit blocks ms bps bls_us exec_us req tmo err bad batches batchfail dv_ok dv_bad dv_us gap ";
 var sb_m_sign: [u8; 32] = "sync_bench: signing ms ";
 var sb_tsb: [u8; 16];
 var sb_sa: [u8; 16];
@@ -51,6 +62,20 @@ var sb_n: u64;
 var sb_ident: u64;
 var sb_bls_us: u64;
 var sb_exec_us: u64;
+var sb_gapmode: u64;
+
+// The heights without a finalization in GAP mode (below the tip N): every
+// tenth from 3, a run of five (41..45), both edges of the 64-height
+// window (64, 127 and 128) and the one under the tip.
+fn sb_gap(h: u64) -> u64 {
+    if sb_gapmode == 0 || h == 0 || h >= sb_n {
+        return 0;
+    }
+    if h % 10 == 3 || (h >= 41 && h <= 45) || h == 64 || h == 127 || h == 128 || h + 1 == sb_n {
+        return 1;
+    }
+    return 0;
+}
 
 fn sb_us() -> u64 {
     syscall6(228, 1, bufaddr(sb_tsb), 0, 0, 0, 0);
@@ -219,7 +244,16 @@ var sb_qlen: [u64; SB_Q];
 // in place of the vote signature (both valid points: only the pairing
 // check tells), at 7 mod 10 a vote signature with its last byte flipped.
 fn sb_corrupt(k: u64) -> u64 {
-    if rv_ksub != 1 || (rv_kh % 10 != 5 && rv_kh % 10 != 7) {
+    // GAP 2: a block by digest with its last byte flipped; GAP 1: every
+    // finalization (below, at any height)
+    if sb_gapmode == 2 && rv_ksub == 0 {
+        if rv_decode(rv_tx, k) == 1 && rv_kind == 1 && rv_len > 0 {
+            store8(rv_tx + rv_off + rv_len - 1, load8(rv_tx + rv_off + rv_len - 1) ^ 1);
+            return 1;
+        }
+        return 0;
+    }
+    if rv_ksub != 1 || (sb_gapmode != 1 && rv_kh % 10 != 5 && rv_kh % 10 != 7) {
         return 0;
     }
     let h = rv_kh;
@@ -384,17 +418,30 @@ var sb_dv_ok: u64;
 var sb_dv_bad: u64;
 var sb_dv_us: u64;
 fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
+    // gap blocks: the run ends at its last finalization
+    k = rv_sy_trim(k);
+    if k == 0 {
+        return 0;
+    }
+    let gap = rv_sy_rgap;
     let t = sb_us();
     let good = 1;
+    let bad = k - 1;
     let i = 0;
     while i < k fuel SB_BATCH {
         rv_sy_pick_at(i);
         let c = cb + 256 * i;
-        sb_len[i] = rv_sy_cl + 1;
-        store8(c, CW_FINALIZE);
-        rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
-        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, rv_sy_d, 32) == 0 {
-            good = 0;
+        sb_len[i] = 0;
+        if rv_sy_cl != 0 {
+            sb_len[i] = rv_sy_cl + 1;
+            store8(c, CW_FINALIZE);
+            rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
+            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, rv_sy_d, 32) == 0 {
+                if good == 1 {
+                    bad = i;
+                }
+                good = 0;
+            }
         }
         i = i + 1;
     }
@@ -405,6 +452,12 @@ fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
         if cw_decode_cert(cb + 256 * (k - 1), sb_len[k - 1]) == 1 && cwv_cert(sb_ident) == 1 {
             ok = k;
         }
+    }
+    if ok == 0 && gap == 1 {
+        sb_bfail = sb_bfail + 1;
+        sb_bls_us = sb_bls_us + sb_us() - t;
+        rv_sy_fail_at(bad, now);
+        return 0;
     }
     if ok == 0 {
         // one by one, up to the first bad one
@@ -431,12 +484,16 @@ fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
     while i < ok fuel SB_BATCH {
         rv_sy_pick_at(0);
         let c = cb + 256 * i;
-        cw_decode_cert(c, sb_len[i]);
+        let view = 0;
+        if sb_len[i] != 0 {
+            cw_decode_cert(c, sb_len[i]);
+            view = cw_view;
+        }
         let cl = sb_len[i];
         if topok == 1 && i + 1 < ok {
             cl = 0;
         }
-        let done = sb_commit(rv_sy_d, rv_sy_b, rv_sy_bl, cw_view, c, cl);
+        let done = sb_commit(rv_sy_d, rv_sy_b, rv_sy_bl, view, c, cl);
         if done == 0 {
             rv_sy_done(0, now);
             return 0;
@@ -608,6 +665,12 @@ fn main() -> u64 {
     if argc() > 6 {
         badp = sb_num(sys_argv(6));
     }
+    if argc() > 7 {
+        sb_gapmode = sb_num(sys_argv(7));
+    }
+    if sb_gapmode == 1 && mode != 2 {
+        return 2;
+    }
     if npeer == 0 || npeer + 1 > NP_MAX {
         return 2;
     }
@@ -628,7 +691,11 @@ fn main() -> u64 {
     let h = 1;
     while h <= sb_n fuel SB_MAXB {
         let c = sb_cert + 256 * h;
-        bs_put(h, sb_bdig + 32 * h, c + 1, sb_clen[h] - 1, sb_bbuf + sb_boff[h], sb_blen[h]);
+        let cl = sb_clen[h] - 1;
+        if sb_gap(h) == 1 {
+            cl = 0;
+        }
+        bs_put(h, sb_bdig + 32 * h, c + 1, cl, sb_bbuf + sb_boff[h], sb_blen[h]);
         h = h + 1;
     }
     let sks = arena_alloc(32 * NP_MAX);
@@ -707,6 +774,7 @@ fn main() -> u64 {
     sb_kv(16, sb_dv_ok);
     sb_kv(17, sb_dv_bad);
     sb_kv(18, sb_dv_us);
+    sb_kv(19, rv_sy_gap);
     put(10);
     flush();
     na_eputs(bufaddr(sb_m_sign));

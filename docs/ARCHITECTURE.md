@@ -1693,6 +1693,20 @@ heights fills from the top down. 8 of 8 runs passed with it, one of them
 through a gap (9 s from block 97). The commit also stores the finalized
 block with the certificate it was finalized with (vg_commit through
 rv_cert), so the store answers Finalized{h} for it at once.
+tlnet went through a gap in about 1 run of 11, so sync_bench now tests the
+gap fill on every run (GAP 1 and 2, MODE 2): the peers' store holds no
+finalization for 28 of the 199 heights below the tip (every tenth from 3,
+a run of five, both edges of the 64-height window and the one under the
+tip), the node fetches each by digest and reaches block 200 in 2.3 to 2.5 s
+(1.9 s with no gaps). The run's cut after its last finalization is
+resolver.tl's rv_sy_trim, shared by vd_sync and the bench. It found a
+stall: when a run's top finalization failed above a gap block, vd_sync
+failed the run's base, which with a gap below is the gap block, so the bad
+top stayed held and the same run failed again forever (with peer 1
+corrupting every finalization it serves, 2 of 3 runs never reached 200).
+Now the height whose finalization failed is asked again from another peer
+(rv_sy_fail_at): 3 of 3 such runs reach 200 with one batch failure each.
+With the gap fill disabled the gap runs stall at the first gap.
 
 A tempolang majority. On a 7-slot devnet (epoch length 120) with 5
 full-state tl validators, 2 tempo validators, a tempo follower and the tl

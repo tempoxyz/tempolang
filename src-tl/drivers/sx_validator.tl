@@ -1015,26 +1015,15 @@ fn vd_sync(now: u64) -> u64 {
     // gap blocks (rv_sy_gap: heights no member has a finalization for,
     // fetched by digest from the block above) have none: the run ends at
     // its last finalization, whose check vouches for every block below it
-    let gap = 0;
-    let last = 0;
-    let j = 0;
-    while j < k fuel VD_SY_BATCH {
-        rv_sy_pick_at(j);
-        if rv_sy_cl == 0 {
-            gap = 1;
-        } else {
-            last = j + 1;
-        }
-        j = j + 1;
+    k = rv_sy_trim(k);
+    if k == 0 {
+        return 0;
     }
-    if gap == 1 {
-        if last == 0 {
-            return 0;
-        }
-        k = last;
-    }
-    // the finalizations, tagged; each names its block
+    let gap = rv_sy_rgap;
+    // the finalizations, tagged; each names its block (bad: the first
+    // that does not decode or name it)
     let good = 1;
+    let bad = k - 1;
     let i = 0;
     while i < k fuel VD_SY_BATCH {
         rv_sy_pick_at(i);
@@ -1052,6 +1041,9 @@ fn vd_sync(now: u64) -> u64 {
         store8(c, CW_FINALIZE);
         sx_copy(c + 1, rv_sy_c, rv_sy_cl);
         if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 {
+            if good == 1 {
+                bad = i;
+            }
             good = 0;
         }
         i = i + 1;
@@ -1071,9 +1063,12 @@ fn vd_sync(now: u64) -> u64 {
             vd_sync_top = vd_sync_top + 1;
         }
     }
+    // with a gap block below, only the top finalization vouches for the
+    // run: the height whose finalization failed is asked again (failing
+    // the base, a gap block, would keep the bad one held)
     if ok == 0 && gap == 1 {
         vd_cert_bad = vd_cert_bad + 1;
-        rv_sy_done(0, now);
+        rv_sy_fail_at(bad, now);
         return 0;
     }
     if ok == 0 {
