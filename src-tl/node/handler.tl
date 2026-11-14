@@ -322,6 +322,33 @@ fn hd_sel(k: u64) -> u64 {
 
 var hd_ut_read: u64;     // 1 when hd_resolve_token read user_tokens[fee_payer]
 
+// resolve_fee_token's call-named tokens (evm/src/fee_manager.rs), for the
+// first call (to20, data, n bytes; to20 0 for a create). The calls are
+// decoded with alloy's default abi_decode on every fork: no validation, so
+// an address is the low 20 bytes of its word and trailing bytes are fine.
+// setUserToken(token) to the fee manager: token into hd_fee_token, 1.
+fn hd_fee_set_user(to20: u64, data: u64, n: u64) -> u64 {
+    if to20 == 0 || hd_eq(to20, hd_a_fm, 20) == 0 || n < 36 || hd_get32be(data) != 0xe7897444 {
+        return 0;
+    }
+    hd_copy(hd_fee_token, data + 16, 20);
+    return 1;
+}
+
+// swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
+// uint128) to the DEX with a valid fee token tokenIn: into hd_fee_token, 1.
+fn hd_fee_dex_in(to20: u64, data: u64, n: u64) -> u64 {
+    if to20 == 0 || hd_eq(to20, hd_a_dex, 20) == 0 || n < 4 + 128 {
+        return 0;
+    }
+    let s = hd_get32be(data);
+    if (s != 0xf8856c0f && s != 0xf0122b75) || hd_valid_fee_token(data + 16) == 0 {
+        return 0;
+    }
+    hd_copy(hd_fee_token, data + 16, 20);
+    return 1;
+}
+
 // Resolves hd_fee_token for tx paid by hd_fee_payer (sender20 the signer),
 // max_fee32 = gas_limit * max_fee_per_gas scaled (32 bytes BE, word in
 // maxw). Returns IF_OK or IF_INVALID (no fallback token covers max_fee).
@@ -339,8 +366,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     }
     let self_pay = hd_eq(hd_fee_payer, sender20, 20);
     // setUserToken(address) to the fee manager by the payer itself (non-AA)
-    if aa == 0 && self_pay && hd_ncalls > 0 && hd_cto[0] != 0 && hd_eq(hd_cto[0], hd_a_fm, 20) && hd_sel(0) == 0xe7897444 && hd_clen[0] >= 36 && hd_iszero(hd_cdata[0] + 4, 12) {
-        hd_copy(hd_fee_token, hd_cdata[0] + 16, 20);
+    if aa == 0 && self_pay && hd_ncalls > 0 && hd_fee_set_user(hd_cto[0], hd_cdata[0], hd_clen[0]) {
         return IF_OK;
     }
     // stored user preference
@@ -378,14 +404,8 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
         }
     }
     // Stablecoin DEX swaps: tokenIn (one call for AA)
-    if hd_ncalls > 0 && hd_cto[0] != 0 && hd_eq(hd_cto[0], hd_a_dex, 20) && (aa == 0 || hd_ncalls == 1) {
-        let s = hd_sel(0);
-        if (s == 0xf8856c0f || s == 0xf0122b75) && hd_clen[0] >= 4 + 128 && hd_iszero(hd_cdata[0] + 4, 12) {
-            if hd_valid_fee_token(hd_cdata[0] + 16) {
-                hd_copy(hd_fee_token, hd_cdata[0] + 16, 20);
-                return IF_OK;
-            }
-        }
+    if hd_ncalls > 0 && (aa == 0 || hd_ncalls == 1) && hd_fee_dex_in(hd_cto[0], hd_cdata[0], hd_clen[0]) {
+        return IF_OK;
     }
     if gas_tempo < TEMPO_T13 || w_is_zero(maxw) {
         hd_copy(hd_fee_token, hd_a_path, 20);
