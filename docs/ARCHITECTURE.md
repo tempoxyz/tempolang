@@ -1068,6 +1068,11 @@ state-gas reservoir.
   (gzipped when large), run by `scripts/test.sh` through
   `src-tl/tests/crypto_*.tl` and by `tests/crypto/run.sh`, including the
   x86_jit.tl generated code paths (keccak, sha256, SHA-NI, blake2b).
+  Keccak-f[1600] has two generated forms, picked by cpuid: on AVX-512
+  (F + VL) the 25 lanes live in xmm0..31 for the whole sponge (pi is a
+  register renaming at generation time, chi and theta's D one vpternlogq per
+  lane), else plain x86-64 with the state in memory; the keccak vectors run
+  on both (the plain one forced with `xjk_ok = 2`).
   `tests/crypto/bench.sh` prints hash rates in CPU time. Constant time is
   checked twice. `ctlint.tl` checks the source: `ct_` functions have no
   branch, early return, secret loop bound, secret index or address, secret
