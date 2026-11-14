@@ -683,6 +683,10 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             vt_extra = vd_dlog;
             vt_extra_n = vd_dlogn;
             what = 2;
+        } else if ph != U64_ALL && vg_log_hold(e, ph + 1, view) == 1 {
+            // our log is a few acks away: this view may be our only one
+            // before the boundary, so wait for it (the voter asks again)
+            return 0;
         }
     }
     vt_ctx_epoch = sx_hook_epoch;
@@ -1065,6 +1069,38 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
             rv_cert(cert, certlen);
             vg_n_certs = vg_n_certs + 1;
         }
+    }
+    return 0;
+}
+
+// A view we lead at height h of epoch e while we deal in its round and our
+// log is not built yet (its acks are on their way: the epoch just began):
+// 1 while the proposal should wait for it, at most VG_LOG_HOLD ms from the
+// first time the voter asked for this view. Tempo's verify takes a
+// dealer's log only in a block the dealer proposes, and the leader of each
+// view is random, so a dealer whose only views come at the start of the
+// epoch, before its acks are in, can never put its log on chain otherwise
+// and the round fails. The hold stays well under the leader timeout, so
+// the view is not nullified for it.
+const VG_LOG_HOLD = 1200;
+var vg_hold_view: u64;
+var vg_hold_at: u64;
+var vg_n_hold: u64;
+fn vg_log_hold(e: u64, h: u64, view: u64) -> u64 {
+    if dk_d_on == 0 || vd_dealt == 1 || dk_epoch != e || vd_hasshare == 0 {
+        return 0;
+    }
+    if ep_of(h) != e || h >= ep_last(e) || vg_mylog_fin == e + 1 {
+        return 0;
+    }
+    let now = sk_now_ms();
+    if vg_hold_view != view + 1 {
+        vg_hold_view = view + 1;
+        vg_hold_at = now;
+        vg_n_hold = vg_n_hold + 1;
+    }
+    if now < vg_hold_at + VG_LOG_HOLD {
+        return 1;
     }
     return 0;
 }

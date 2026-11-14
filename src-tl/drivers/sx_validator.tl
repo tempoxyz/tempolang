@@ -1830,8 +1830,8 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_dealt = 0;
     vd_dlogn = 0;
     vd_deal_last = 0;
-    // the dealing (t G2 commitments, n evaluations) starts after the
-    // epoch's first views, in which leaders skip members that are silent
+    // the dealing (t G2 commitments, n evaluations) starts at once: a view
+    // we lead early in the epoch waits for our log (val_glue vg_log_hold)
     dk_d_on = 0;
     vd_deal_due = 0;
     if vd_hasshare == 1 {
@@ -1927,19 +1927,36 @@ fn vd_transition(now: u64, c: u64) -> u64 {
 // from every finalized block of the epoch (record_finalized_header). So we
 // build it once it carries our dealing (at most max_reveals = (n - 1) / 3
 // players unacked; more makes it a TooManyReveals log, which no round can
-// use) and either every player acked, or the acks stopped (none new for
-// VD_LOG_QUIET ms of resending), or the midpoint passed. Finalizations
-// arrive in bursts, so the midpoint can pass before the dealing even
-// started (VD_DEAL_DELAY after entry): we then keep dealing and build the
-// log when the acks are in, up to the boundary. An early log gives our
+// use) and either every player acked, or every player we are connected
+// to acked (the others are down: their shares are revealed), or the acks
+// stopped (none new for VD_LOG_QUIET ms of resending), or the midpoint
+// passed. We deal as soon as we enter the epoch (VD_DEAL_DELAY), so the
+// log is usually built within a few hundred ms, and a view we lead before
+// then waits for it (val_glue's vg_log_hold). Finalizations arrive in
+// bursts, so the midpoint can pass before the acks are in: we then keep
+// dealing and build the log when they are, up to the boundary. An early log gives our
 // dealing every view we lead before the boundary; it is the log the
 // midpoint would build unless a player acks after it (its share is then
 // revealed, as for one that never acks, and the log still counts).
-const VD_DEAL_DELAY = 500;
+const VD_DEAL_DELAY = 0;
 const VD_LOG_QUIET = 1200;
 var vd_deal_due: u64;
 var vd_dack_n: u64;
 var vd_dack_at: u64;
+// Players we are connected to (or are) that have not acked our dealing.
+fn vd_live_unacked() -> u64 {
+    let n = 0;
+    let i = 0;
+    while i < vd_npeer fuel 16 {
+        let j = ep_set_find(dk_players, dk_np, vd_keys + 32 * i);
+        if j != U64_ALL && dk_dacked[j] == 0 && (i == np_me || np_fd[i] != U64_ALL) {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
 fn vd_deal_tick(now: u64) -> u64 {
     if vd_deal_due != 0 && now >= vd_deal_due {
         vd_deal_due = 0;
@@ -1964,7 +1981,7 @@ fn vd_deal_tick(now: u64) -> u64 {
     if dk_n_dacks >= dk_np {
         build = 1;
     } else if dk_np - dk_n_dacks <= (dk_np - 1) / 3 {
-        if mid == 1 || (vd_deal_last != 0 && now >= vd_dack_at + VD_LOG_QUIET) {
+        if mid == 1 || (vd_deal_last != 0 && now >= vd_dack_at + VD_LOG_QUIET) || vd_live_unacked() == 0 {
             build = 1;
         }
     }

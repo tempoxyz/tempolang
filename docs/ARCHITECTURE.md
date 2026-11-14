@@ -1864,6 +1864,58 @@ of their own in about 19, epoch length 20 at exact quorum stays fragile,
 so tlnet keeps 40 and now also checks that every genesis dealer built
 epoch 1's log from 5 acks before block 60 (5 of 5; the round adding
 slot 7 succeeds in epoch 1).
+Measured again with the five genesis validators alone at epoch length 20
+for 150 s (8 or 9 rounds a run), counting the distinct dealers whose log
+is in a finalized block of the epoch: 9 of 17 rounds had all five. Every
+failure was a dealer whose only views came in the first heights of the
+epoch, before its log was built (epoch 1: slot 2 led only height 20;
+epoch 4: slot 6 only 81 and 82, its log built at 88), or a dealer that
+led no view at all in the epoch (slot 5 in epoch 3, slot 4 in epoch 6).
+The first kind is now fixed on the tl side: the dealer deals as soon as
+it enters the epoch (was 500 ms later), builds its log once every player
+it is connected to acked (the others are down, so their shares are
+revealed, as the 1.2 s quiet rule would have done later), and a view it
+leads while its log is still a few acks away waits for it, at most 1.2 s
+from the first time the voter asks (val_glue's vg_log_hold; the voter
+asks again on every step, and the leader timeout is 2 s, so the view is
+not nullified for it). Logs are then built before the epoch's first
+height, and 20 of 26 rounds have all five logs (3 runs; they repeat
+exactly, the leaders coming from deterministic seeds): every round in
+which each dealer leads at least one view. The 6 left are the second
+kind, which no tl-side change can fix while verify takes a dealer's log
+only in that dealer's own proposal. tlnet now checks that each genesis dealer built
+epoch 1's log before block 40, the epoch's first (the validator before
+this change fails it, 0 of 5).
+
+Design note: a robust log rule. The proposer check adds nothing to a
+log's authenticity: the log is signed by its dealer (ed25519 over the
+round summary forked "log"), and the players verify that signature
+anyway. If verify accepted a signed log in any proposer's block, a round
+would need one honest view after the logs are built rather than one view
+per dealer. The change, as a hardfork-gated rule:
+- wire: a dealer sends its signed log to every player on the DKG channel
+  (a third message tag beside Dealer and Ack) once built; players keep
+  the newest valid log per dealer of the round;
+- proposal: the extra data of a non-boundary block may carry a list of
+  signed logs (a tag byte, then a length-prefixed list) instead of one;
+  a proposer includes every log it holds whose dealer has no log in the
+  epoch's chain so far, oldest first, within an extra-data budget (a log
+  is about 1.2 KB at 7 players; a cap of 8 logs a block keeps it under
+  10 KB);
+- verify: each log in the list must verify under the round summary,
+  name a dealer of the round, appear once in the block and not already
+  be in an ancestor in the epoch; the proposer's identity is not
+  checked; a block with any bad log is refused, as today;
+- record_finalized_header records every log of a finalized block, so
+  the boundary's outcome sees them, and a dealer's log already recorded
+  is skipped, so a later duplicate changes nothing.
+A dealer can still equivocate by signing two logs; the first one
+finalized wins, as with two blocks of its own today. A byzantine proposer
+can only leave logs out, which the next honest proposer makes up for, so
+a round fails only when every view from the logs to the boundary is led
+by byzantine or offline validators. Until then tl validators follow
+v1.18.3: they include only their own log, and the hold above is the
+most a dealer can do for itself.
 Last, slot 7, by then needed for the quorum, restarts without its block
 store and from the genesis-only input, more than two epochs behind: it
 catches up from its peers' stores over Finalized{h} and finality resumes
