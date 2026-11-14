@@ -17,7 +17,7 @@
 // Field elements stay in k6v slots (four 64-bit limbs, fully reduced below
 // p): every operation loads its operands from memory and stores a fully
 // reduced result, so the generator needs no register allocation.
-//   K6_SHQR, KJ_MUL  internal subroutines [rdi] = [rsi]^2, [rsi] [rcx] mod p:
+//   KJ_SQR, KJ_MUL  internal subroutines [rdi] = [rsi]^2, [rsi] [rcx] mod p:
 //                   the 512-bit product (mulx rows with adcx / adox carry
 //                   chains when cpuid has BMI2 and ADX, else mul with
 //                   product scanning) in r8..r15, 2^256 = 2^32 + 977 folded
@@ -364,7 +364,7 @@ fn kj_reduce_tail() -> u64 {
     return xj_asm_ret();
 }
 
-// KJ_MUL (sq 0) and K6_SHQR (sq 1, cross products added twice).
+// KJ_MUL (sq 0) and KJ_SQR (sq 1, cross products added twice).
 fn kj_gen_mul(sq: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -466,7 +466,7 @@ fn kj_reducex() -> u64 {
     return kj_reduce_tail();
 }
 
-// KJ_MUL (sq 0: four mulx rows, adcx / adox chains) and K6_SHQR (sq 1: the
+// KJ_MUL (sq 0: four mulx rows, adcx / adox chains) and KJ_SQR (sq 1: the
 // six cross products, doubled, plus the four squares) on BMI2 / ADX.
 fn kj_gen_mulx(sq: u64) -> u64 {
     let i = 0;

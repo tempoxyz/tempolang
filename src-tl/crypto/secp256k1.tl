@@ -5335,6 +5335,9 @@ fn k6_rtab(e: u64) -> u64 {
 
 // 1 when k6_shamir left its result's affine x, y in K6_AX, K6_AY too.
 var k6_aff: u64;
+// Times the generated shamir loop handed an addition with h = 0 back
+// (tests).
+var k6_nbail: u64;
 // The lambda halves' sign flips (ec_split's), streams 0..3 of ec_naf.
 var k6_flip: [u64; 4];
 
@@ -5435,6 +5438,7 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
         return 0;
     }
     // an addition with h = 0: it and the rest on the dispatch above
+    k6_nbail = k6_nbail + 1;
     k = (r - 1) >> 2;
     k6_adds(k, (r - 1) & 3);
     if k > 0 {

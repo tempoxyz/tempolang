@@ -2763,7 +2763,16 @@ state-gas reservoir.
   extended-Euclid inverse for 1/Z mod p and 1/r mod n, about 28k recoveries/s
   against 7.6k on the tl0 code (`tests/crypto/secp256k1/run.sh bench`);
   every vector runs on both, and `drivers/secp256k1_jit_check.tl` compares
-  the generated routines with the tl0 ones. Signing stays constant time on
+  the generated routines with the tl0 ones. The whole Strauss-wNAF loop
+  (the doublings and the table additions of all four GLV streams, below the
+  top digit) and the final 1/Z and affine x, y are one generated entry
+  (`kj_gen_shamir`), so a recovery makes one call into generated code for
+  them instead of ~200; an addition that meets a doubling or infinity hands
+  its position back to the tl0 loop, which goes on from there (the check
+  crafts both: R = +-32G). On the shared 2.55 GHz EPYC 8224P Hand, best of
+  four: 18.2k recoveries/s against 17.1k before (+6%); per recovery about
+  40 us is that loop, 6 us the GLV split and wNAF digits, 5 us the square
+  root of R's y and 5 us the scalars (1/r mod n, u1, u2). Signing stays constant time on
   the tl0 code.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
   the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
