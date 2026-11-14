@@ -157,6 +157,10 @@ var vd_vin: u64;
 var vd_bls_ok: u64;
 var vd_bls_bad: u64;
 var vd_bls_skip: u64;
+// votes proven by a certificate instead of their own check (in vd_bls_ok)
+var vd_bls_cert: u64;
+// votes left unchecked: their (view, kind) already had a certificate
+var vd_bls_late: u64;
 var vd_cert_ok: u64;
 var vd_cert_bad: u64;
 var vd_cert_dup: u64;
@@ -555,6 +559,17 @@ fn vq_check() -> u64 {
         return 1;
     }
     if cw_epoch != vd_epoch || cw_signer >= vd_n {
+        return 1;
+    }
+    // proven by the certificate its partials built (consensus/certs.tl)
+    if cct_proven() == 1 {
+        vd_bls_ok = vd_bls_ok + 1;
+        vd_bls_cert = vd_bls_cert + 1;
+        return 1;
+    }
+    // its certificate is already out: nothing left for its partials
+    if cct_moot() == 1 {
+        vd_bls_late = vd_bls_late + 1;
         return 1;
     }
     if cwv_vote(vd_spk_get(cw_signer)) == 1 {
