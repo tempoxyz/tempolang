@@ -57,3 +57,4 @@ fn main() -> u64 {
     }
     return tz_apply(c, 5);
 }
+@legacy;

@@ -16,9 +16,8 @@ fn tl0c_main() -> u64 {
     en_post();
     gen_program();
     // The attribute checks (tl0c/safety.tl), on a program pass 2 accepted.
+    // Units and sealed types (tl0c/units.tl) run from its sf_passes.
     sf_check();
-    // Units and sealed types (tl0c/units.tl).
-    un_check();
     if asm_len > ELF_CODE_CAP {
         t0_fail(45);
     }
@@ -51,7 +50,6 @@ fn tl0c_syms() -> u64 {
     en_post();
     gen_program();
     sf_check();
-    un_check();
     t0_sym_line(0, 0);
     let i = 0;
     while i < n_fl fuel MAX_FN {

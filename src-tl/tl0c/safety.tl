@@ -2288,13 +2288,14 @@ fn tl0c_check0() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
+    t0_enum();
     t0_scope();
     decls();
+    en_post();
     gen_program();
     sf_check();
     sf_report();
-    // Units and sealed types (tl0c/units.tl).
-    un_check();
+    // Units and sealed types (tl0c/units.tl; checked from sf_passes).
     un_report();
     if sf_nv != 0 {
         exit(1);
