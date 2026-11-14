@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| Precompile mapping-slot hashes cached by preimage (hd_map, hd_map2) | 65-106 ns a cached slot vs 453-667 ns (88% hits over 1,024 holders); misses 578-811 vs 711-913 ns (shared Hand, nice 15, five interleaved runs) | perf/slot-keccak | (next docs change) | Hand: scratch hd_map bench, 200,000 calls a run |
 | Mainnet full-state replay from genesis | every block through 48,997,119 matched (state root, receipts root, bloom, gas), 1,817 epoch boundaries after 9.75M ok, ~35.4M txs, 50 min | [#219](https://github.com/tempoxyz/tempolang/pull/219) | [4982ef97e4](https://github.com/tempoxyz/tempolang/commit/4982ef97e4) | box: scripts/node-replay/box-setup, box-run; CI [43606106452](https://github.com/tempoxyz/tempolang/actions/runs/43606106452) |
 | Live follow of mainnet | 93 min, 10,421 blocks all ok, 10,393 with their own certificate verified, 28 through a descendant's | [#219](https://github.com/tempoxyz/tempolang/pull/219) | [4982ef97e4](https://github.com/tempoxyz/tempolang/commit/4982ef97e4) | box: box-run; CI [43606106452](https://github.com/tempoxyz/tempolang/actions/runs/43606106452) |
 | Single core, 100,000 post-T8 blocks 48,901,293..49,001,292 (EPYC 4245P) | tl 8.35 s, all roots checked (3 runs 8.354-8.369 s) vs tempo v1.18.3 Execution 10.0 s (no roots), MerkleExecute 3.77 s, import 28.7 s: 1.20x / 1.65x / 3.44x | [#256](https://github.com/tempoxyz/tempolang/pull/256) | [4cd78fccbe](https://github.com/tempoxyz/tempolang/commit/4cd78fccbe) | box: node-replay bench (Node, "Measured again after #228"); CI [43639643861](https://github.com/tempoxyz/tempolang/actions/runs/43639643861) |
@@ -2689,7 +2690,14 @@ exponentiations 10) and threshold recovery 19%. keccak, which keeps its
 frames: block verification 5.1 (execution 3.2, state root 1.1), the
 validator's own builds 1.2, finalization 0.9, the mempool 1.1 (mp_add
 0.6, mp_seen 0.3, vt_mempool_hints 0.25), the RLPx frame MACs
-(kx_digest) 0.7.
+(kx_digest) 0.7. The precompiles' Solidity mapping slots (node/handler.tl
+hd_map, hd_map2: balances, allowances, the fee manager's maps) are now
+kept by preimage in a direct-mapped cache (4,096 entries each, the whole
+64-byte preimage compared, so a hit is always the hash's), and the
+preimage is built with 8-byte stores instead of byte loops: on the shared
+Hand (nice 15, five interleaved runs of 200,000 calls) a slot costs 65-106
+ns from the cache against 453-667 ns before (88% hits over 1,024 holders),
+and 578-811 ns on a miss against 711-913 ns (1M holders).
 
 Each received vote was BLS-checked when the loop was idle, after
 certificate assembly had already used it. Now a queued vote whose
