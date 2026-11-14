@@ -1278,6 +1278,7 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if cap < 8192 {
         return 0;
     }
+    px_nw = 0;
     tp_miss = 0;
     sx_reset();
     tp_miss = 1;
@@ -1342,6 +1343,9 @@ fn exec_par_stat(i: u64) -> u64 {
     }
     if i == 3 {
         return px_nchk;
+    }
+    if i == 5 {
+        return px_nw;            // the last exec_par_run's node writes
     }
     return px_c2;
 }
@@ -1413,6 +1417,23 @@ fn exec_par_canary(on: u64) -> u64 {
     return 0;
 }
 
+// Worker (sender affinity): on 1 exec_par_run passes the tx's writes on to
+// this process's node state as well as recording them.
+fn exec_par_keep(on: u64) -> u64 {
+    px_keep = on;
+    return 0;
+}
+
+var px_full: u64;
+
+// Committer: on 1 the next record has every read checked (its worker's
+// state left the committer's, so a key no tx wrote here may read otherwise
+// there).
+fn exec_par_full(on: u64) -> u64 {
+    px_full = on;
+    return 0;
+}
+
 // TL_PAR_CANARY=2 (diagnostics): the read that sent a record back, as
 // "PXI <kind> <address word> <slot word>".
 fn px_why(p: u64) -> u64 {
@@ -1449,7 +1470,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
-        if k < PX_W_DESTROY && px_canary != 3 {
+        if k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
             // a key no tx of this block wrote reads as the workers saw it
             let a = p + 8;
             let s = 0;
