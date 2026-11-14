@@ -304,3 +304,5 @@ code_moderato_43m_40960: rpc_oldest=43905946 trace_oldest=43905947 trace_blocks=
 code_moderato_43m_40960: debug_traceBlockByNumber traced 19/19, unavailable 2/2, older 0
 code_moderato_43m_40960: trace_block traced 10/10, unavailable 1/1, older 0
 code_moderato_43m_40960: trace_replayBlockTransactions traced 9/9, unavailable 1/1, older 0
+workers devnet_dev: rpc parity 11969/11969
+workers devnet_dev import: 4000 answered
