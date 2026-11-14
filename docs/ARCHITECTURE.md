@@ -3069,8 +3069,14 @@ state-gas reservoir.
   secp256k1 recovery (ecrecover, transaction senders) is public data, so it
   may run variable time: `secp256k1_jit.tl` (opt-in, `secp256k1_use_jit()`)
   generates x86-64 for its doublings and additions (field mul/sqr with
-  mulx/adcx/adox when cpuid has BMI2 and ADX), the square root, and a binary
-  extended-Euclid inverse for 1/Z mod p and 1/r mod n, about 28k recoveries/s
+  mulx/adcx/adox when cpuid has BMI2 and ADX), the square root, and a
+  variable-time safegcd inverse for 1/Z mod p and 1/r mod n (Bernstein-Yang
+  divsteps in batches of 62 with libsecp256k1's modinv64_var step, the
+  matrix applied to 5 signed 62-bit limbs with one-operand imul, m's limbs
+  as immediates; 1.5 us an inversion against 3.6-4.1 us for the binary
+  extended Euclid it replaced, so about 5-7 us less per recovery: 15.1k
+  against 13.5k recoveries/s best of seven on the shared Hand at nice 15,
+  medians 13.4k / 12.2k), about 28k recoveries/s
   against 7.6k on the tl0 code (`tests/crypto/secp256k1/run.sh bench`);
   every vector runs on both, and `drivers/secp256k1_jit_check.tl` compares
   the generated routines with the tl0 ones. The whole Strauss-wNAF loop
