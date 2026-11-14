@@ -28,7 +28,8 @@
 #      default 18780), KEEP (copy logs there on failure), WAIT (seconds per
 #      receipt, default 180), NLAT (latency transactions, default 10),
 #      GOSSIP (0: no "G" line, for the numbers without gossip)
-#      (the consensus ports are the localnet's 8200..8600: one run per host)
+#      (the consensus ports are the localnet's 8200..8600: one run per host,
+#      which TLNET_LOCK enforces: tests/node/tlnet/lock.sh)
 set -eu
 TLC=$1
 D=$(pwd)/tests/node/tlnet
@@ -41,6 +42,9 @@ if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC
 for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
   crypto/secp256k1_sign.tl drivers/tx_sign.tl; do cat "$S/$x"; printf '\n\034'; done | "$TLC" build0 > "$OUT/sign"
 chmod +x "$OUT/sign"
+# one localnet at a time on this host: its ports are fixed (lock.sh)
+. "$D/lock.sh"
+tlnet_lock
 B=${PORT:-18780}
 W=${WAIT:-180}
 NLAT=${NLAT:-10}

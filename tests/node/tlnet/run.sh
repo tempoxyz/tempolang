@@ -55,7 +55,8 @@
 #   cast mktx (the same, --nonce 1) ... 'deactivateValidator(uint64)' 6
 # usage: tests/node/tlnet/run.sh <tlc>   (from the repository root)
 # env: TLNET_BIN (a validator already built from this tree), KEEP (a directory
-#      to copy the validators' logs and journals into on failure)
+#      to copy the validators' logs and journals into on failure), TLNET_LOCK
+#      (the lock that keeps runs on one host apart: tests/node/tlnet/lock.sh)
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -65,6 +66,9 @@ PIDS=""
 trap 'for p in $PIDS; do kill $p 2> /dev/null || :; done; rm -rf "$OUT"' EXIT
 V=${TLNET_BIN:-}
 if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi
+# one localnet at a time on this host: its ports are fixed (lock.sh)
+. "$D/lock.sh"
+tlnet_lock
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
 GEN="2 3 4 5 6"; ALL="$GEN 7"; SLOTS=$ALL
