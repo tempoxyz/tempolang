@@ -1,7 +1,7 @@
 // devp2p over RLPx: message framing with snappy (EIP-706), the p2p
 // capability's Hello, Disconnect, Ping and Pong, and eth/68's Status.
 // A blocking client side for one connection (the live driver); a node's
-// poll loop can reuse the encoders and dp_take.
+// poll loop (net/dpeers.tl) reuses the encoders and dp_take.
 //
 // Build: ... net/sock.tl net/ecies.tl net/rlpx.tl net/snappy.tl
 // net/forkid.tl net/devp2p.tl.
@@ -89,15 +89,15 @@ fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Take the frame-data at dp_in[0..size]: the id, then the payload
+// Take the frame-data at base[0..size]: the id, then the payload
 // (decompressed into dp_tmp when snappy is on).
-fn dp_take(c: u64, size: u64) -> u64 {
-    if rlp_u64(dp_in, dp_in + size) != 0 {
+fn dp_take(c: u64, base: u64, size: u64) -> u64 {
+    if rlp_u64(base, base + size) != 0 {
         return DP_E_RLP;
     }
     dp_id = rd_val;
     let p = rd_end;
-    let m = dp_in + size - p;
+    let m = base + size - p;
     if load64(c + RX_SNAPPY) == 1 {
         let u = sn_decode(p, m, dp_tmp, DP_CAP);
         if u == U64_ALL {
@@ -138,7 +138,7 @@ fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
     if rx_open_body(c, dp_in, size) != 0 {
         return DP_E_MAC;
     }
-    return dp_take(c, size);
+    return dp_take(c, dp_in, size);
 }
 
 var dp_name: [u8; 16] = "tempolang/v0.1";

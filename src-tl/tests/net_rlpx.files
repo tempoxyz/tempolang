@@ -10,6 +10,7 @@ crypto/keccak_f.tl
 crypto/keccak_stream.tl
 crypto/secp256k1.tl
 crypto/secp256k1_sign.tl
+crypto/secp256k1_ecdh.tl
 net/sock.tl
 net/ecies.tl
 net/rlpx.tl

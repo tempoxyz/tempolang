@@ -6,6 +6,7 @@
 // Build: crypto/aes.tl crypto/aes_ctr.tl YOURS.tl (+ rt.tl for arena_alloc).
 // API (arena addresses):
 //   ax_new(key, n, iv) -> ctx    n = 16 or 32; iv 16 bytes (0: all zero)
+//   ax_init(ctx, key, n, iv) -> ctx   the same on an existing context
 //   ax_ctr(ctx, addr, n)         xor n bytes at addr with the key stream,
 //                                continuing where the last call stopped
 //   ax_ecb(ctx, src, dst)        dst[0..16] = E_K(src[0..16])
@@ -37,7 +38,11 @@ fn ax_load(ctx: u64) -> u64 {
 }
 
 fn ax_new(key: u64, n: u64, iv: u64) -> u64 {
-    let ctx = arena_alloc(AX_SIZE);
+    return ax_init(arena_alloc(AX_SIZE), key, n, iv);
+}
+
+// ax_new on an existing context (a reused connection's).
+fn ax_init(ctx: u64, key: u64, n: u64, iv: u64) -> u64 {
     aes_set_key(key, n);
     let i = 0;
     while i < 120 fuel 120 {

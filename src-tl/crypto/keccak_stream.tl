@@ -6,6 +6,7 @@
 // YOURS.tl (+ rt.tl for arena_alloc).
 // API (arena addresses):
 //   kx_new() -> ctx              an empty state
+//   kx_init(ctx) -> ctx          an existing state emptied
 //   kx_update(ctx, addr, n)      absorb n bytes
 //   kx_digest(ctx, out)          out[0..32] = keccak256 of all bytes so far
 // A context is KX_SIZE bytes: 25 lanes, a 136-byte partial block and its
@@ -16,10 +17,14 @@ const KX_POS = 336;
 const KX_SIZE = 344;
 
 fn kx_new() -> u64 {
+    return kx_init(arena_alloc(KX_SIZE));
+}
+
+// An existing context emptied (a reused connection's).
+fn kx_init(ctx: u64) -> u64 {
     if k_ready == 0 {
         keccak_init();
     }
-    let ctx = arena_alloc(KX_SIZE);
     let i = 0;
     while i < KX_SIZE fuel KX_SIZE {
         store8(ctx + i, 0);

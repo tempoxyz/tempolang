@@ -1463,6 +1463,21 @@ fn rpool_pending_nonce(a20: u64, n: u64) -> u64 {
     return n;
 }
 
+// A pooled transaction's raw bytes by hash: its length (rpool_rawp its
+// bytes), 0 when the pool does not hold it.
+var rpool_rawp: u64;
+fn rpool_raw(h32: u64) -> u64 {
+    if pl_ready == 0 || pl_count == 0 {
+        return 0;
+    }
+    let i = pl_find_hash(h32);
+    if i == PL_NONE {
+        return 0;
+    }
+    rpool_rawp = pl_raw + i * PL_TXCAP;
+    return pl_len[i];
+}
+
 // eth_getTransactionByHash for a pooled transaction: 1 when written.
 fn rpool_tx_by_hash(h32: u64) -> u64 {
     if pl_ready == 0 || pl_count == 0 {

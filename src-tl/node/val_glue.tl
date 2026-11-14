@@ -25,6 +25,16 @@
 // being sent on again, so the next proposer holds it whichever validator
 // it was sent to. tempo validators must not be named: they register no
 // channel 6 and drop the connection.
+// "D <word> ..." lines configure devp2p (net/dpeers.tl dw_config: "D key
+// <path>", "D port <n>", "D peer enode://...", "D forks <gtime> <list>",
+// "D net <id>"): after the catch-up the validator listens and dials with
+// its persistent node key (prints "devp2p: enode://<key>@:<port> peers
+// <n>", or "devp2p: ..." and runs without devp2p when the key or the
+// port fails), and node_idle polls it: the transactions the RPC pool turns
+// pending (not those a devp2p peer sent) are announced to tempo peers as
+// NewPooledTransactionHashes and served from the mempool, and theirs enter
+// the RPC pool as channel 6's do (node_dw_tx), so tempo and tempolang
+// validators share one mempool.
 //
 // Hooks:
 //   node_block      vt_node_block; a block whose parent is neither the tip
@@ -111,6 +121,8 @@ var vg_n_gout: u64;          // transactions gossiped (messages queued)
 var vg_n_gin: u64;           // gossiped to us
 var vg_n_gnew: u64;          // of those, admitted to the pool
 var vg_m_gos: [u8; 32] = " gossip out/in/new ";
+var vg_m_dw: [u8; 48] = " devp2p peers live/ever/dropped/dup/bad ";
+var vg_m_dw2: [u8; 48] = " hashes out/in/asked txs in/new/served ";
 var vg_m_node: [u8; 16] = "node:";
 var vg_m_anc: [u8; 32] = " anchored genesis ";
 var vg_m_cu: [u8; 32] = " caught up to ";
@@ -197,6 +209,30 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vg_n_gin);
         na_eput(47);
         na_enum(vg_n_gnew);
+    }
+    if dw_on == 1 {
+        na_eputs(bufaddr(vg_m_dw));
+        na_enum(dw_n_live);
+        na_eput(47);
+        na_enum(dw_n_lived);
+        na_eput(47);
+        na_enum(dw_n_drop);
+        na_eput(47);
+        na_enum(dw_n_dup);
+        na_eput(47);
+        na_enum(dw_n_bad);
+        na_eputs(bufaddr(vg_m_dw2));
+        na_enum(dw_n_aout);
+        na_eput(47);
+        na_enum(dw_n_ain);
+        na_eput(47);
+        na_enum(dw_n_req);
+        na_eput(47);
+        na_enum(dw_n_txin);
+        na_eput(47);
+        na_enum(dw_n_txnew);
+        na_eput(47);
+        na_enum(dw_n_served);
     }
     if mp_on == 1 {
         na_eputs(bufaddr(vg_m_mp));
@@ -385,6 +421,8 @@ fn node_start(gen: u64) -> u64 {
             vg_mempool_open();
         } else if tag == 'G' {
             vg_gossip_line();
+        } else if tag == 'D' {
+            vg_devp2p_line();
         } else if tag == 'H' {
             let port = get_dec();
             vg_puts(bufaddr(vg_m_node));
@@ -484,6 +522,9 @@ fn node_start(gen: u64) -> u64 {
         put_num(mp_n_bad);
         put(10);
     }
+    if dw_cfg == 1 {
+        dw_start(gen, chain);
+    }
     flush();
     vg_inrun = 1;
     return 0;
@@ -540,9 +581,56 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
     return a;
 }
 
+// --- devp2p (net/dpeers.tl) ---------------------------------------------------------
+
+var vg_dl: [u8; 512];
+fn vg_devp2p_line() -> u64 {
+    let n = 0;
+    while ip < in_len && inb[ip] != '\n' fuel IN_CAP {
+        if n < 511 {
+            vg_dl[n] = inb[ip];
+            n = n + 1;
+        }
+        ip = ip + 1;
+    }
+    return dw_config(bufaddr(vg_dl), n);
+}
+
+fn node_dw_have(h32: u64) -> u64 {
+    if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {
+        return 1;
+    }
+    return vr_pool_has(h32);
+}
+
+fn node_dw_get(h32: u64) -> u64 {
+    let s = mp_find(h32);
+    if s != MP_NONE {
+        dw_gp = mp_raw[s];
+        return mp_len[s];
+    }
+    let n = vr_pool_raw(h32);
+    dw_gp = vr_rawp;
+    return n;
+}
+
+fn node_dw_tx(p: u64, n: u64) -> u64 {
+    if vr_on == 1 {
+        return vr_gossip_in(p, n);
+    }
+    if mp_on == 1 {
+        return mp_add(p, n);
+    }
+    return 0;
+}
+
 // --- hooks ------------------------------------------------------------------------
 
 fn node_idle(now: u64) -> u64 {
+    if dw_on == 1 {
+        dw_set_head(vt_tip, vt_tip_num);
+        dw_poll(now);
+    }
     return vr_poll();
 }
 

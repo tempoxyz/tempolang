@@ -25,12 +25,16 @@
 //   pl_sink_del(h)        a pooled transaction replaced by a higher-priced
 //                         one leaves the mempool, so the builder takes the
 //                         replacement, as tempo's pool does.
+//   vr_pool_has(h32), vr_pool_raw(h32)   the pool's transaction by hash
+//                         (devp2p's NewPooledTransactionHashes and
+//                         GetPooledTransactions, node/val_glue.tl)
 //   vr_gossip_in(p, n)    a transaction a peer gossiped (channel 6, node/
 //                         val_glue.tl node_tx_in): admitted to the pool as
 //                         eth_sendRawTransaction admits it; 1 admitted.
 // Each transaction pl_sink_add hands to the mempool, unless it came from
 // a peer, is also gossiped to the validator's tempolang peers
-// (node_gossip_tx), so the next proposer has it whoever it was sent to.
+// (node_gossip_tx) and announced to its devp2p peers (dw_announce), so the
+// next proposer has it whoever it was sent to.
 // The mempool keeps its own rules (arrival order, nonce lanes, strikes,
 // time to live) and its other sources (the "M" file); a transaction it
 // drops comes back after the next block while the RPC pool holds it.
@@ -90,6 +94,7 @@ fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
         vr_n_sink = vr_n_sink + 1;
         if vr_gin == 0 {
             node_gossip_tx(p, n);
+            dw_announce(p, n, h32);
         }
         return 1;
     }
@@ -104,6 +109,25 @@ fn vr_gossip_in(p: u64, n: u64) -> u64 {
     let r = rpool_gossip_in(p, n);
     vr_gin = 0;
     return r;
+}
+
+// The RPC pool's transaction with hash h32 (net/dpeers.tl's lookups):
+// vr_pool_has 1 when held; vr_pool_raw its length (vr_rawp its bytes), 0.
+var vr_rawp: u64;
+fn vr_pool_has(h32: u64) -> u64 {
+    if vr_on == 0 {
+        return 0;
+    }
+    return rpool_raw(h32) != 0;
+}
+
+fn vr_pool_raw(h32: u64) -> u64 {
+    if vr_on == 0 {
+        return 0;
+    }
+    let n = rpool_raw(h32);
+    vr_rawp = rpool_rawp;
+    return n;
 }
 
 fn pl_sink_del(h32: u64) -> u64 {
