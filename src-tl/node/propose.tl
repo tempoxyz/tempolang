@@ -115,6 +115,8 @@ var pr_bl: u64;                    // 256: built logs bloom
 var pr_gas: u64;
 var pr_t0: u64;                    // node_propose's start (imp_now_ms)
 var pr_ms: u64;                    // the last build's time (ms)
+var pr_ms_sel: u64;                // of it: the first selection's (ms)
+var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
 var pr_skipped: u64;               // txs the last execution struck
 var vt_n_prop_tx: u64;             // transactions in blocks built
 var vt_n_prop_txblk: u64;          // blocks built with transactions
@@ -188,7 +190,7 @@ var pr_pid: u64;                   // proposals built
 // use): the slot of an entry of theirs, the kind, the nonce in the parent
 // state (MP_NONE: not readable), the next nonce the block takes and the
 // entries parked ahead (MP_NONE: none).
-const PR_HN = 8192;
+const PR_HN = 65536;                // 2 * MP_N: every entry may be its own lane
 var pr_hk: [u64; PR_HN];
 var pr_hkd: [u64; PR_HN];
 var pr_hst: [u64; PR_HN];
@@ -1110,6 +1112,43 @@ fn pr_drain(h: u64) -> u64 {
 }
 
 // Picks the block's transactions from the mempool into pr_sel.
+// Classifies (decodes, recovers the sender of, pr_classify) the entries
+// that arrived since the last call, in arrival order, for up to max_ms: the
+// glue calls it after each finalized block, so a proposal's selection
+// finds them classified instead of classifying a few seconds of arrivals
+// inside its build deadline (at 1,200 tx/s that was 74 of a build's 79
+// ms). What it caches depends on the fork only (pr_hf), never on the state.
+var pr_pcq: u64;                   // ring position classified up to
+var vt_n_preclass: u64;            // entries classified ahead of a build
+fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
+    if mp_live == 0 {
+        return 0;
+    }
+    pr_init();
+    let hf = imp_hf_at(ts_ms / 1000);
+    let t0 = imp_now_ms();
+    let q = pr_pcq;
+    if q < mp_head {
+        q = mp_head;
+    }
+    let n = 0;
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] == MP_NEW {
+            pr_classify(s, ts_ms, 0, hf);
+            n = n + 1;
+            if n % 32 == 0 && imp_now_ms() >= t0 + max_ms {
+                q = q + 1;
+                break;
+            }
+        }
+        q = q + 1;
+    }
+    pr_pcq = q;
+    vt_n_preclass = vt_n_preclass + n;
+    return n;
+}
+
 fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_nsel = 0;
     if mp_live == 0 {
@@ -1241,7 +1280,9 @@ fn pr_build(ts: u64, view: u64) -> u64 {
         imp_b_deadline = pr_t0 + vt_build_ms;
     }
     imp_b_maxtx = vt_build_maxtx;
+    let tx0 = imp_now_ms();
     e = imp_execute(0);
+    pr_ms_exec = pr_ms_exec + imp_now_ms() - tx0;
     imp_build = 0;
     imp_b_skip = 0;
     imp_b_deadline = 0;
@@ -1438,7 +1479,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     // include), then execute to learn the roots, and seal them in.
     pr_pid = pr_pid + 1;
     pr_nanc = n;
+    pr_ms_exec = 0;
     pr_select(ts, view);
+    pr_ms_sel = imp_now_ms() - pr_t0;
     let e = pr_build(ts, view);
     // A struck tx may have held back another at its nonce (a replacement):
     // select again without it, and execute again only when that changes
