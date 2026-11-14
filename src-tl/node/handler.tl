@@ -522,9 +522,9 @@ fn hd_validator_token(env: u64) -> u64 {
 // collect_fee_pre_tx (tip_fee_manager/mod.rs:158 -> TIP20 transfer_fee_pre_tx):
 // the payer moves collected (word) of the fee token to the fee manager,
 // inside the transaction's journal (its slots become warm). Returns 1 when
-// the payer cannot cover it (the transaction is invalid). Keychain spending
-// limits, TIP-403 sender authorization and AMM liquidity reservation are
-// not modelled yet.
+// the payer cannot cover it (the transaction is invalid). T1C+: the fee
+// swap's pool liquidity is reserved in the fee manager's transient storage
+// (reserve_fee_liquidity), which burn and rebalanceSwap check.
 fn hd_fee_pre(coll: u64) -> u64 {
     hd_fp_init();
     hd_zero(hd_fp_hop, 20);
@@ -532,7 +532,13 @@ fn hd_fee_pre(coll: u64) -> u64 {
     if w_is_zero(coll) {
         return 0;
     }
-    np_fee_warm(hd_fee_token, hd_fee_payer, hd_env + BE_COINBASE);
+    let fw = np_fee_warm(hd_fee_token, hd_fee_payer, hd_env + BE_COINBASE);
+    if fw == 1 {
+        return 1;                    // PolicyForbids
+    }
+    if fw == 2 {
+        hd_nunsup = hd_nunsup + 1;
+    }
     // validate_fee_token (config.rs:359 -> ensure_tip20_usd): the fee
     // token's currency slot is read through the journal, warm afterwards
     if hd_is_tip20(hd_fee_token) {
@@ -558,6 +564,9 @@ fn hd_fee_pre(coll: u64) -> u64 {
     // route is fixed here from max_amount = coll; no route is invalid.
     hd_validator_token(hd_env);
     if hd_fee_route(hd_fee_token, hd_val_tok, coll) == 0 {
+        return 1;
+    }
+    if hd_fee_reserve() != 0 {
         return 1;
     }
     if gas_tempo >= TEMPO_T7 {
@@ -745,6 +754,69 @@ fn hd_fee_route(user20: u64, val20: u64, max: u64) -> u64 {
     }
     hd_copy(hd_fp_hop, mid, 20);
     return 1;
+}
+
+// reserve_fee_liquidity (tip_fee_manager/mod.rs:190) after hd_fee_route:
+// T1C+, a direct route writes pending_fee_swap_reservation[pool_id(user,
+// validator)] = compute_amount_out(max) (hd_fpw(8)); a two-hop route (T5+)
+// writes out1 for pool (user, mid), out2 (hd_fpw(11)) for pool (mid,
+// validator) and two_hop_intermediate = mid. Unmetered journaled transient
+// writes. Returns 1 when an amount does not fit u128 (under_overflow: the
+// transaction is invalid).
+const HD_FM_RESV = 6;
+const HD_FM_HOP = 7;
+
+fn hd_fee_reserve() -> u64 {
+    if gas_tempo < TEMPO_T1C || hd_eq(hd_fee_token, hd_val_tok, 20) {
+        return 0;
+    }
+    if hd_iszero(hd_fp_hop, 20) {
+        return hd_fee_resv(hd_fee_token, hd_val_tok, hd_fpw(8));
+    }
+    let t = hd_fpw(12);
+    w_to_be(t, 0, hd_fpw(8));
+    if hd_iszero(t, 16) == 0 {
+        return 1;
+    }
+    let mid = hd_fpw(14);
+    hd_zero(mid, 32);
+    hd_copy(mid + 12, hd_fp_hop, 20);
+    hd_fee_resv(hd_fee_token, mid + 12, hd_fpw(8));
+    hd_fee_resv(mid + 12, hd_val_tok, hd_fpw(11));
+    let k = hd_fpw(13);
+    hd_zero(k, 32);
+    store8(k + 31, HD_FM_HOP);
+    return hd_fm_twrite(k, mid);
+}
+
+// pending_fee_swap_reservation[pool_id(user20, val20)] = amt (word, u128).
+fn hd_fee_resv(user20: u64, val20: u64, amt: u64) -> u64 {
+    let t = hd_fpw(12);
+    w_to_be(t, 0, amt);
+    if hd_iszero(t, 16) == 0 {
+        return 1;
+    }
+    let b = hd_fp_b;
+    hd_zero(b, 64);
+    hd_copy(b + 12, user20, 20);
+    hd_copy(b + 44, val20, 20);
+    let k = hd_fpw(13);
+    keccak256(b, 64, k);
+    hd_map(k, k, 32, HD_FM_RESV);
+    return hd_fm_twrite(k, t);
+}
+
+// Fee manager transient slot k32 = v32 (both big-endian), journaled, unmetered.
+fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
+    let aw = hd_fpw(15);
+    w_from_be(aw, hd_a_fm, 0, 20);
+    let ai = sx_slot(aw);
+    let kw = hd_fpw(9);
+    w_from_be(kw, k32, 0, 32);
+    let vw = hd_fpw(10);
+    w_from_be(vw, v32, 0, 32);
+    sx_t_write(sx_sfind(1, ai, kw, 1) - 1, vw);
+    return 0;
 }
 
 // execute_fee_swap: out = amount_in * M / SCALE; pool user += in, validator

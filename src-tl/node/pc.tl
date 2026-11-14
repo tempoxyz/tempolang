@@ -227,7 +227,15 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
             }
         }
     }
-    if ev_use(g) == 0 {
+    // SstoreStatic (warm) is deducted on its own before the dynamic part,
+    // so an out-of-gas dynamic charge has spent it. Before T4 the journal
+    // write comes first (sstore_journal, then the charges), so a slot whose
+    // charge runs out of gas is written anyway. Both show only where the
+    // OOG is swallowed with no checkpoint revert: the DEX's pre-T1A flip.
+    if ev_use(warm) == 0 || ev_use(g - warm) == 0 {
+        if gas_tempo < TEMPO_T4 && w_eq(cur, val) == 0 {
+            sx_sto_write(e, val);
+        }
         return NP_OOG;
     }
     if gas_tempo >= TEMPO_T7 {

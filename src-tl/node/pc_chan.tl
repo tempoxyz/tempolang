@@ -8,8 +8,8 @@
 // reserve and TIP20 transfer out of it, with the state write or delete
 // before the transfer; T12+: channel_reserve_transfer, state committed after
 // delivery), with the handler-seeded open context hash (handler.tl
-// hd_chctx), and the views. getChannelStatesBatch and getVoucherDigest
-// answer NP_UNS.
+// hd_chctx), and the views, getChannelStatesBatch and getVoucherDigest
+// included.
 //
 // Layout: channel_states 0 (mapping bytes32 -> PackedChannelState: settled
 // u96 bytes 20..32, deposit u96 bytes 8..20, close_requested_at u32 bytes
@@ -128,7 +128,7 @@ fn ch_credit_mode(owner20: u64, mode: u64, budget: u64) -> u64 {
         return r;
     }
     if load8(v + 31) > 2 {
-        return np_uns(81);                      // invalid mode: an error in the reference
+        return np_uns(81);  // InvalidMode in the reference; unreachable: only valid modes are written
     }
     hd_zero(v + 8, 24);
     hd_put64be(v + 16, budget);
@@ -148,7 +148,7 @@ fn ch_credit_balance(owner20: u64) -> u64 {
         return r;
     }
     if hd_iszero(v, 24) == 0 {
-        return np_uns(82);
+        return np_uns(82);   // unreachable: credit balances are u64 values
     }
     ch_bal = np_be(v + 24, 8);
     return NP_OK;
@@ -415,7 +415,10 @@ fn ch_voucher(inp: u64, n: u64, si: u64, cum32: u64) -> u64 {
     }
     let who = ch_bw(27);
     r = np_sig_recover(dg, np_dp, np_dn, who);
-    if r == NP_REV {
+    // recover's errors all map to InvalidSignature, OutOfGas from its
+    // base verification charge included (np_use spends nothing on failure,
+    // as GasTracker::deduct_gas)
+    if r == NP_REV || r == NP_OOG {
         return np_rev(CH_E_INVALID_SIG);
     }
     if r != NP_OK {
@@ -488,7 +491,7 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
         return r;
     }
     if before != after + 1 {
-        return np_uns(84);                      // Fatal in the reference
+        return np_uns(84);  // Fatal in the reference; unreachable: the clear minted 1, the write spends 1
     }
     return NP_OK;
 }
@@ -514,7 +517,7 @@ fn ch_delete(payer20: u64) -> u64 {
         return r;
     }
     if ch_bal < before {
-        return np_uns(85);
+        return np_uns(85);   // Fatal in the reference; unreachable: a clear only mints
     }
     return ch_credit_slots(payer20, ch_bal - before);
 }
@@ -995,7 +998,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
         spent = before - after;
     }
     if spent != 1 {
-        return np_uns(89);                      // Fatal in the reference
+        return np_uns(89);  // Fatal in the reference; unreachable: a fresh slot spends exactly 1
     }
     return ch_credit_slots(payer20, cur - spent);
 }
@@ -1183,6 +1186,15 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         if sel == 0x73b57f74 && ch_u96_ok(inp, 8) == 0 {
             return np_rev_empty();
         }
+        // the whole call decodes before anything runs: the voucher
+        // signature's bytes (settle head 8, close head 9) too, even when
+        // close skips the voucher
+        if sel == 0x97fb5104 && np_arg_bytes(inp, n, 8) == 0 {
+            return np_rev_empty();
+        }
+        if sel == 0x73b57f74 && np_arg_bytes(inp, n, 9) == 0 {
+            return np_rev_empty();
+        }
         let ms = np_mut();
         if ms != NP_OK {
             return ms;
@@ -1197,6 +1209,10 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         // open(payee, operator, token, deposit, salt, authorizedSigner), all forks
         if np_need(n, 6) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 || np_arg_addr_ok(inp, 5) == 0 || ch_u96_ok(inp, 3) == 0 {
             return np_rev_empty();
+        }
+        r = np_mut();                           // mutate: static calls rejected
+        if r != NP_OK {
+            return r;
         }
         r = ch_open(caller20, inp);
         if CH_CODEBUG == 1 && r == NP_REV {
@@ -1301,10 +1317,12 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
             return np_rev_empty();
         }
         if 64 + 96 * cnt > NP_OUTCAP {
-            return np_uns(88);                  // past the output buffer
+            // past the output buffer: 174763+ ids need ~5.6 MB of calldata
+            // and 17M+ gas of warm SLOADs, above the per-tx gas cap
+            return np_uns(88);
         }
         let i = 0;
-        while i < cnt fuel 65536 {
+        while i < cnt fuel 174763 {             // NP_OUTCAP / 96 + 1
             hd_copy(ch_id, inp + 4 + off + 32 + 32 * i, 32);
             r = ch_load();
             if r != NP_OK {
