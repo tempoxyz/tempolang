@@ -34,6 +34,10 @@ fn exec_par_canary(on: u64) -> u64 {
     return 0;
 }
 
+fn exec_par_stat(i: u64) -> u64 {
+    return 0;
+}
+
 // The chain's genesis hardfork; nothing to tell a stub exec.
 fn exec_genesis_fork(hf: u64) -> u64 {
     return 0;

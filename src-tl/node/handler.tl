@@ -1231,6 +1231,22 @@ fn hd_be_lt(a: u64, b: u64) -> u64 {
     return 0;
 }
 var px_dn: u64;
+var px_c1: u64;      // committer: checking reads (us)
+var px_c2: u64;      // committer: applying writes (us)
+var px_clk: [u8; 16];
+
+fn px_now() -> u64 {
+    syscall6(228, 1, bufaddr(px_clk), 0, 0, 0, 0);
+    return load64(bufaddr(px_clk)) * 1000000 + load64(bufaddr(px_clk) + 8) / 1000;
+}
+
+// The committer's split timers for the summary: 0 reads, 1 writes.
+fn exec_par_stat(i: u64) -> u64 {
+    if i == 0 {
+        return px_c1;
+    }
+    return px_c2;
+}
 var px_dirty: u64;    // a replay wrote the node behind exec's caches
 
 var px_canary: u64;   // TL_PAR_CANARY: 1 replays every record unchecked, 2 prints why one is not
@@ -1271,6 +1287,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     let t = px_t;
     let dk = px_t + 128;
+    let pt0 = px_now();
     px_dn = 0;
     let p = rec + 32;
     if px_canary == 1 {
@@ -1328,6 +1345,8 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
         }
         p = p + px_oplen(p);
     }
+    let pt1 = px_now();
+    px_c1 = px_c1 + pt1 - pt0;
     p = rec + 32;
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
@@ -1364,6 +1383,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
         p = p + px_oplen(p);
     }
     px_dirty = 1;
+    px_c2 = px_c2 + px_now() - pt1;
     if_success = load64(rec + 8);
     if_gas_used = load64(rec + 16);
     let lo = load64(rec + 24);
