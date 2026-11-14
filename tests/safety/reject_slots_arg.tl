@@ -1,8 +1,8 @@
 // Past bug, the use form: slot numbers that bypass the regions. A raw slot
 // (37) or a const no region owns passed as a k6v slot is 94, and R + K past
 // R's slots is 93.
-// Expected: tl0c: error 94 line 30 (a raw slot passed to k6_copy);
-// check0 also lists 94 at line 31 (EH_TMP owns no slots) and 93 at line 32
+// Expected: tl0c: error 99 line 30 (a raw slot passed to k6_copy);
+// check0 also lists 99 at line 31 (EH_TMP owns no slots) and 98 at line 32
 var k6v: [u64; 256];
 
 // secp256k1.tl: the point temporaries, scratch inside each caller's calls.

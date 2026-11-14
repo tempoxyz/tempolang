@@ -83,7 +83,7 @@ check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
 !1 build0 < tests/safety/reject_pre.tl => tests/safety/reject_pre.out
 !1 check0 < tests/safety/reject_pre.tl => tests/safety/reject_pre.report
 # Pure results (src-tl/tl0c/pure.tl): a dropped result of a function without
-# effects is 90, on by default (the trace replay's imp_zero for hd_zero).
+# effects is 95, on by default (the trace replay's imp_zero for hd_zero).
 !1 build0 < tests/safety/reject_pure_drop.tl => tests/safety/reject_pure_drop.out
 !1 check0 < tests/safety/reject_pure_drop.tl => tests/safety/reject_pure_drop.report
 build0 < tests/safety/ok_pure_drop.tl

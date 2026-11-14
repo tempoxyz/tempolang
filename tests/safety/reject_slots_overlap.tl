@@ -1,6 +1,6 @@
 // Past bug, the owner form: the ECDH ladder declares its own scratch
 // region 16..39, which overlaps the JIT's p, n and argument words.
-// Expected: tl0c: error 91 line 12 (EH_AREA overlaps KJ_PSL)
+// Expected: tl0c: error 96 line 12 (EH_AREA overlaps KJ_PSL)
 var k6v: [u64; 256];
 
 // secp256k1.tl: the point temporaries, scratch inside each caller's calls.

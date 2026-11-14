@@ -13,10 +13,10 @@
 //                                    of A
 //
 // The checks (run with the others in sf_check, on by default):
-//     91  two regions of A that are not parts of one another overlap
-//     92  a part is not inside its region (or P is not a region of A)
-//     93  R + K with a literal or const K at least R's N
-//     94  a call passes a slot parameter of A a literal, or a const that
+//     96  two regions of A that are not parts of one another overlap
+//     97  a part is not inside its region (or P is not a region of A)
+//     98  R + K with a literal or const K at least R's N
+//     99  a call passes a slot parameter of A a literal, or a const that
 //         is not a region of A (or R + K for such a const)
 // A slot argument that is a local or any other expression is not checked
 // (counted in ow_nun); R and R + K arguments are (ow_nck).
@@ -129,13 +129,13 @@ fn ow_regions() -> u64 {
         if ow_rp[i] != SF_NONE {
             let q = ow_ri[ow_rp[i]];
             if q == 0 || ow_ra[q - 1] != ow_ra[i] || ow_rs[i] < ow_rs[q - 1] || ow_rs[i] + ow_rl[i] > ow_rs[q - 1] + ow_rl[q - 1] {
-                sf_viol(92, line);
+                sf_viol(97, line);
             }
         } else {
             let j = 0;
             while j < i fuel OW_CAP {
                 if ow_rp[j] == SF_NONE && ow_ra[j] == ow_ra[i] && ow_rs[i] < ow_rs[j] + ow_rl[j] && ow_rs[j] < ow_rs[i] + ow_rl[i] {
-                    sf_viol(91, line);
+                    sf_viol(96, line);
                     break;
                 }
                 j = j + 1;
@@ -174,7 +174,7 @@ fn ow_arg(a: u64, s: u64, e: u64, line: u64) -> u64 {
         r = ow_ri[tok_val[s]];
     }
     if r == 0 || ow_ra[r - 1] != a {
-        sf_viol(94, line);
+        sf_viol(99, line);
     }
     return 0;
 }
@@ -188,7 +188,7 @@ fn ow_body(i: u64) -> u64 {
             let k = ow_num(t + 2);
             let r = ow_ri[tok_val[t]] - 1;
             if k != SF_NONE && k >= ow_rl[r] {
-                sf_viol(93, tok_line[t]);
+                sf_viol(98, tok_line[t]);
             }
         }
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) && ow_fa[tok_val[t]] != 0 && fn_def[tok_val[t]] != 0 {

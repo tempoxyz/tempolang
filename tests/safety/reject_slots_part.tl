@@ -2,7 +2,7 @@
 // point temporaries' scratch and cleared slot 37, which secp256k1_jit.tl
 // keeps p in; the next ecrecover's inversion never finished. With the
 // temporaries' region 16..36, a ladder slot at 37 is outside it.
-// Expected: tl0c: error 92 line 17 (EH_X is not inside K6_T)
+// Expected: tl0c: error 97 line 17 (EH_X is not inside K6_T)
 var k6v: [u64; 256];
 
 // secp256k1.tl: the point temporaries, scratch inside each caller's calls.

@@ -3,7 +3,7 @@
 // call to a function without effects is its only output, so a call that
 // throws it away does nothing and is a bug (the trace replay called
 // imp_zero, a test, where it meant hd_zero, a store). Dropping it in an
-// expression statement (f(x); or f(x) == 0;) is 90. (A local bound to it
+// expression statement (f(x); or f(x) == 0;) is 95. (A local bound to it
 // and never read is not checked: generated and hand-written code keep
 // such dead locals, which do nothing wrong; @must checks that form.)
 //

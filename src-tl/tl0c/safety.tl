@@ -36,9 +36,9 @@
 //                     in any function, must be proven to keep it (71)
 //
 //     @slots(A, ...) before a const or fn: slot regions of a shared
-//                     array A (tl0c/own.tl, 91..94)
+//                     array A (tl0c/own.tl, 96..99)
 //
-// Without attributes, every function's dropped pure results are 90
+// Without attributes, every function's dropped pure results are 95
 // (tl0c/pure.tl).
 //
 // An attribute that is not one of these, repeated, after priv or not before
@@ -1524,7 +1524,7 @@ fn sf_must_drop(s: u64, e: u64, line: u64) -> u64 {
             if sf_user(n) && (sf_attr[n] & SF_A_MUST) != 0 {
                 sf_viol(64, line);
             } else if pu_pure(n) {
-                sf_viol(90, line);
+                sf_viol(95, line);
             }
             t = sf_match(t + 1);
         } else if sf_isp(t, P_LS) {

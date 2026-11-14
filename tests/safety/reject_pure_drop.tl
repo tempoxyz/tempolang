@@ -3,7 +3,7 @@
 // zero, where it meant hd_zero(out32, 32), which zeroes them, so a wiped
 // account's storage read returned the stale value. imp_zero has no effect
 // (it only loads), so its dropped result makes the call a no-op.
-// Expected: tl0c: error 90 line 33 (a pure function's result is dropped);
+// Expected: tl0c: error 95 line 33 (a pure function's result is dropped);
 // check0 also lists line 40: read_wiped only calls imp_zero, so it is pure too.
 var buf: [u8; 64];
 

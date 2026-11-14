@@ -158,7 +158,7 @@ u256.tl's limb functions carry `@total`/`@bound` contracts.
 
 Two checks need no attribute and run on every program tl0c builds:
 
-- **Pure results** (`src-tl/tl0c/pure.tl`, error 90): a function with no
+- **Pure results** (`src-tl/tl0c/pure.tl`, error 95): a function with no
   effect (it assigns only its own locals, calls only pure intrinsics such as
   load64, and calls only pure functions; solved as a fixed point, so pure
   recursion stays pure) has its result as its only output, so dropping it
@@ -182,9 +182,9 @@ Two checks need no attribute and run on every program tl0c builds:
   `@slots(A, N, P)` a part of region P (parts of one region are its
   owner's scratch and may overlap), and `@slots(A, p, q) fn` marks
   parameters as slots of A. Regions that are not parts of one another
-  must not overlap (91), a part must lie inside its region (92), `R + K`
-  must stay below N (93), and a slot parameter must get a region of A, not
-  a literal or an unowned const (94). The constant-time ECDH ladder once
+  must not overlap (96), a part must lie inside its region (97), `R + K`
+  must stay below N (98), and a slot parameter must get a region of A, not
+  a literal or an unowned const (99). The constant-time ECDH ladder once
   cleared k6v slots 37..39, where secp256k1_jit.tl keeps p, n and its
   argument words, and the next ecrecover's inversion never ended;
   `tests/safety/reject_slots_part.tl`, `reject_slots_overlap.tl` and
