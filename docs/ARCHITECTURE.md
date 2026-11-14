@@ -1390,6 +1390,41 @@ re-execute does not run from a snapshot datadir (it reads zero balances
 below the range and stops at the first block), so the later range has no
 re-execute number.
 
+Tempo's snapshot API keeps only the last five snapshots (four hours
+apart), so the 48,847,743 snapshot is gone and later numbers use the next
+one: mainnet 48,874,499 (348,743 accounts, 9,804,804 slots, 8,890 codes;
+converted in 94 s to a 733 MB follower snapshot) and blocks
+48,874,500..48,974,499 (100,000 blocks, 51,160 transactions, 9.40 Ggas),
+on an EPYC 4244P, tl pinned to one core, every state root, receipts root,
+bloom and gas checked (all_ok on every run). bench-later.sh takes such a
+converted snapshot again with TLSNAP=<path or URL> B=<block> (and the
+block file with BLOCKS=), so the tl side reruns without tempo's 60 GB
+download; the load still checks the snapshot's root against block B's
+header. On this range tempo v1.18.3's import took 23.5 s, its Execution
+stage 12.63 s (no state roots) and its MerkleExecute 1.77 s (one root for
+the range); its re-execute fails on the snapshot datadir as before. tl at
+#202 took 13.72 s (0.92x of tempo's Execution stage); with the EVM's
+gas-schedule and dispatch tables kept across transactions (#204), P-384
+on generated point code with key tables (#206) and the 8-way keccak
+(#205) 12.01 s; with the state root's dirty nodes hashed level by level
+11.12 s (8,992 blocks/s, 845 Mgas/s): 1.14x faster than tempo's
+root-free Execution stage and 1.30x faster than Execution plus
+MerkleExecute, while still checking all 100,000 roots. state_root
+(store/state.tl st_sync) now writes every dirty slot into its storage
+trie, collects the dirty nodes of all changed storage tries
+(mpt_mem.tl mm_flush_add), sorts them by height (the number of dirty
+levels below a node) and encodes and hashes one height at a time, every
+height as one keccak256_many batch, so the hashes of unrelated tries run
+8 to a pass; then the account trie the same way. An account whose
+storage did not change takes its storage root from the root node's
+cached reference instead of re-encoding the root. The snapshot load
+hashes the slot keys 4,096 at a time the same way: 13.2 s -> 11.5 s for
+the 733 MB file. A builder that made each trie at once from its keys
+sorted by hash (instead of one insert per slot) was slower on the load
+(19.4 s: the merge sort and the cold nodes cost more than the inserts),
+so compaction still inserts. tests/store/canaries.sh carries a mutant
+that encodes a height before the hashes of the height below are written.
+
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
 Mgas, every state root matched): 1,009 frames, 999 of them on a copy
