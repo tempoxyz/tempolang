@@ -11,12 +11,12 @@ const TR_PRIME = 0x100000001b3;
 var rng_s: u64;
 var tr_h: u64;
 
-fn rng_seed(s: u64) -> u64 {
+@total fn rng_seed(s: u64) -> u64 {
     rng_s = s;
     return 0;
 }
 
-fn rng_next() -> u64 {
+@total fn rng_next() -> u64 {
     rng_s = wadd(rng_s, RNG_GAMMA);
     let z = rng_s;
     z = wmul(z ^ (z >> 30), RNG_M1);
@@ -26,11 +26,11 @@ fn rng_next() -> u64 {
 
 // Uniform in 0..n: (next * n) >> 64, as Rng::below (mulhi is the
 // intrinsic: the high 64 bits of the 128-bit product).
-fn rng_below(n: u64) -> u64 {
+@total fn rng_below(n: u64) -> u64 {
     return mulhi(rng_next(), n);
 }
 
-fn rng_bool() -> u64 {
+@total fn rng_bool() -> u64 {
     return rng_next() >> 63;
 }
 
@@ -51,12 +51,12 @@ fn rng_u128(d: u64) -> u64 {
     return 0;
 }
 
-fn tr_byte(b: u64) -> u64 {
+@total fn tr_byte(b: u64) -> u64 {
     tr_h = wmul(tr_h ^ b, TR_PRIME);
     return 0;
 }
 
-fn tr_u64(v: u64) -> u64 {
+@total fn tr_u64(v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         tr_byte((v >> (i * 8)) & 255);
@@ -66,7 +66,7 @@ fn tr_u64(v: u64) -> u64 {
 }
 
 // Trace::new(seed).
-fn tr_init(seed: u64) -> u64 {
+@total fn tr_init(seed: u64) -> u64 {
     tr_h = TR_BASIS;
     tr_u64(seed);
     return 0;

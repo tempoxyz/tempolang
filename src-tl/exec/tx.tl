@@ -120,13 +120,13 @@ fn tx_add_blob_hash(w: u64) -> u64 {
     return 0;
 }
 
-fn tx_set_fork(f: u64) -> u64 {
+@total fn tx_set_fork(f: u64) -> u64 {
     tz_fork = f;
     return 0;
 }
 
 // Tempo hardfork (TEMPO_x); Tempo forks run on Osaka (tx_set_fork(FORK_OSAKA)).
-fn tx_set_tempo(t: u64) -> u64 {
+@total fn tx_set_tempo(t: u64) -> u64 {
     tz_tempo = t;
     return 0;
 }

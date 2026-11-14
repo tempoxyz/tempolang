@@ -166,7 +166,7 @@ fn fk_install_set(portal: u64, verifier: u64, messenger: u64) -> u64 {
 }
 
 // zone_runtime_fork: the fork whose Zone runtimes are live, 0 before T13.
-fn fk_runtime_fork(fork: u64) -> u64 {
+@total fn fk_runtime_fork(fork: u64) -> u64 {
     if fork >= TEMPO_T15 {
         return TEMPO_T15;
     }

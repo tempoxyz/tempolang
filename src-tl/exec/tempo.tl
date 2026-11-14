@@ -102,7 +102,7 @@ fn tp_tw(k: u64) -> u64 {
     return tp_t + 32 * k;
 }
 
-fn tempo_set_millis(m: u64) -> u64 {
+@total fn tempo_set_millis(m: u64) -> u64 {
     tp_millis = m;
     return 0;
 }
@@ -657,7 +657,7 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: u64) -> u64 {
 // TempoPrecompiles::warm_addresses = base only, lib.rs:260): Tempo
 // precompile addresses (TIP-20, fee manager, ...) are NOT prewarmed.
 // Returns the fork whose built-in precompile set and pricing apply.
-fn tp_pc_fork(fork: u64) -> u64 {
+@total fn tp_pc_fork(fork: u64) -> u64 {
     if gas_tempo != TEMPO_NONE && gas_tempo < TEMPO_T1C && fork > FORK_PRAGUE {
         return FORK_PRAGUE;
     }

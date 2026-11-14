@@ -113,7 +113,7 @@ fn sx_weq(a: u64, b: u64) -> u64 {
     return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
 }
 
-fn sx_mix(x: u64) -> u64 {
+@total fn sx_mix(x: u64) -> u64 {
     let h = wmul(x ^ (x >> 31), SX_K1);
     h = wmul(h ^ (h >> 29), SX_K2);
     return h ^ (h >> 32);
@@ -121,7 +121,7 @@ fn sx_mix(x: u64) -> u64 {
 
 // 1 when the cache holds over half of any table (accounts, storage
 // entries, code heap): tempo.tl tp_cache_bound drops it between txs.
-fn sx_over_half() -> u64 {
+@total fn sx_over_half() -> u64 {
     return sx_n > SX_MAXA / 2 || sx_sn > SX_MAXS / 2 || sx_htop > SX_HEAP / 2;
 }
 
@@ -259,7 +259,7 @@ fn acct_code_len(i: u64) -> u64 {
     return sx_clen[i];
 }
 
-fn acct_count() -> u64 {
+@total fn acct_count() -> u64 {
     return sx_n;
 }
 

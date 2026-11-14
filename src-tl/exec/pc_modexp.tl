@@ -91,7 +91,7 @@ fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
     return nl;
 }
 
-fn pcm_clz32(x: u64) -> u64 {
+@total fn pcm_clz32(x: u64) -> u64 {
     let n = 0;
     let v = x;
     while (v & 2147483648) == 0 && n < 32 fuel 33 {

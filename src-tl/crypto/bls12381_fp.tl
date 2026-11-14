@@ -554,7 +554,7 @@ fn fp_raw_bit(a: u64, i: u64) -> u64 {
     return (fe[a * NL + i / 64] >> (i % 64)) & 1;
 }
 
-fn hexval(c: u64) -> u64 {
+@total fn hexval(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }

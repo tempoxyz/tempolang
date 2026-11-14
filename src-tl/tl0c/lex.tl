@@ -242,15 +242,15 @@ fn lx_init() -> u64 {
 
 // ---- the lexer ----
 
-fn t0_is_alpha(c: u64) -> u64 {
+@total fn t0_is_alpha(c: u64) -> u64 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-fn t0_is_digit(c: u64) -> u64 {
+@total fn t0_is_digit(c: u64) -> u64 {
     return c >= '0' && c <= '9';
 }
 
-fn t0_is_word(c: u64) -> u64 {
+@total fn t0_is_word(c: u64) -> u64 {
     return t0_is_alpha(c) || t0_is_digit(c) || c == '_';
 }
 
@@ -304,7 +304,7 @@ fn str_push(c: u64, line: u64) -> u64 {
 }
 
 // A digit's value in base, or P_NONE.
-fn lx_digit(c: u64, base: u64) -> u64 {
+@total fn lx_digit(c: u64, base: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
@@ -363,7 +363,7 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
     return v;
 }
 
-fn lx_punct2(c: u64, d: u64) -> u64 {
+@total fn lx_punct2(c: u64, d: u64) -> u64 {
     if c == '-' && d == '>' {
         return P_ARROW;
     }
@@ -394,7 +394,7 @@ fn lx_punct2(c: u64, d: u64) -> u64 {
     return P_NONE;
 }
 
-fn lx_punct1(c: u64) -> u64 {
+@total fn lx_punct1(c: u64) -> u64 {
     if c == '(' {
         return P_LP;
     }

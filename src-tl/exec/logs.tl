@@ -52,13 +52,13 @@ fn lg_init() -> u64 {
     return 0;
 }
 
-fn lg_reset() -> u64 {
+@total fn lg_reset() -> u64 {
     lg_n = 0;
     lg_hp = 0;
     return 0;
 }
 
-fn lg_count() -> u64 {
+@total fn lg_count() -> u64 {
     return lg_n;
 }
 

@@ -46,7 +46,7 @@ fn sha256_use_jit() -> u64 {
     return sha256_use_x86();
 }
 
-fn sha256_use_generic() -> u64 {
+@total fn sha256_use_generic() -> u64 {
     s2_jit_fn = 0;
     return 0;
 }

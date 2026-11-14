@@ -34,7 +34,7 @@ fn pc_init() -> u64 {
 // Highest precompile address of the fork.
 // Also records the fork for pc_call (callers ask pc_count(fork) before
 // calling a precompile).
-fn pc_count(fork: u64) -> u64 {
+@total fn pc_count(fork: u64) -> u64 {
     pc_fork = fork;
     if fork >= FORK_PRAGUE {
         return 17;
@@ -44,7 +44,7 @@ fn pc_count(fork: u64) -> u64 {
 
 // 1 if address n (low word of an address with zero upper words) is a
 // precompile in the fork: 1..pc_count(fork), plus 0x100 P256VERIFY from Osaka.
-fn pc_is_precompile(n: u64, fork: u64) -> u64 {
+@total fn pc_is_precompile(n: u64, fork: u64) -> u64 {
     let c = pc_count(fork);
     if n >= 1 && n <= c {
         return 1;

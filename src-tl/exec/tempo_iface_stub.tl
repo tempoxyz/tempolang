@@ -38,15 +38,15 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
 // replaces this file): tp_is_precompile asks tempo_precompile_set first
 // (2 = use the L1 list), ev_blockhash asks tempo_blockhash (0 = the state
 // tests' keccak stand-in), ev_create asks tempo_create_allowed (1 = yes).
-fn tempo_precompile_set(addr_w: u64) -> u64 {
+@total fn tempo_precompile_set(addr_w: u64) -> u64 {
     return 2;
 }
 
-fn tempo_blockhash(d: u64, n: u64) -> u64 {
+@total fn tempo_blockhash(d: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn tempo_create_allowed(self_i: u64) -> u64 {
+@total fn tempo_create_allowed(self_i: u64) -> u64 {
     return 1;
 }
 
@@ -290,14 +290,14 @@ fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+@total fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
 // node/iface.tl: 1 when addr20 exists (in the parent state and not
 // destroyed, or written this block), else 0. The stub answers 0, so an
 // empty account is treated as absent (as before state_exists).
-fn state_exists(addr20: u64) -> u64 {
+@total fn state_exists(addr20: u64) -> u64 {
     return 0;
 }
 
@@ -332,14 +332,14 @@ fn state_has_storage(addr20: u64) -> u64 {
 // sender is the account slot; ev_price holds the effective gas price.
 // tempo_tx_pre: collect the max fee before execution; non-zero = invalid tx
 // (must not write before failing). tempo_tx_post: settle after refunds.
-fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
+@total fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
     if tps_pre_fail != 0 {
         return 1;
     }
     return 0;
 }
 
-fn tempo_tx_post(sender: u64, used: u64, gl: u64) -> u64 {
+@total fn tempo_tx_post(sender: u64, used: u64, gl: u64) -> u64 {
     return 0;
 }
 @legacy;

@@ -1281,7 +1281,7 @@ fn secp256k1_use_jit() -> u64 {
     return 1;
 }
 
-fn secp256k1_use_generic() -> u64 {
+@total fn secp256k1_use_generic() -> u64 {
     k6j_dbl = 0;
     k6j_madd = 0;
     k6j_jadd = 0;

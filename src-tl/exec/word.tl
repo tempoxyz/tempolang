@@ -819,7 +819,7 @@ fn w_byte(d: u64, i: u64, x: u64) -> u64 {
     return w_set64(d, v);
 }
 
-fn w_pick(l0: u64, l1: u64, l2: u64, l3: u64, fill: u64, i: u64) -> u64 {
+@total fn w_pick(l0: u64, l1: u64, l2: u64, l3: u64, fill: u64, i: u64) -> u64 {
     if i == 0 {
         return l0;
     }
@@ -902,7 +902,7 @@ fn w_clz(d: u64, a: u64) -> u64 {
 }
 
 // Byte-reverses a u64 (big-endian load/store with load64/store64).
-fn w_bswap(x: u64) -> u64 {
+@total fn w_bswap(x: u64) -> u64 {
     let y = ((x & 0x00ff00ff00ff00ff) << 8) | ((x >> 8) & 0x00ff00ff00ff00ff);
     y = ((y & 0x0000ffff0000ffff) << 16) | ((y >> 16) & 0x0000ffff0000ffff);
     return (y << 32) | (y >> 32);
