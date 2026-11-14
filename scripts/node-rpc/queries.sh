@@ -26,7 +26,14 @@
 #      prestateTracer diffMode, debug_traceBlockByHash with 4byteTracer and
 #      noopTracer, per tx debug_traceTransaction with callTracer withLog and
 #      onlyTopCall, prestateTracer for the block's first two txs and without
-#      code and storage for its first, and unknown tx / block errors)
+#      code and storage for its first, the default struct logger for the
+#      first tx of the first four blocks with txs (and with memory and
+#      return data but no stack, and without storage, for the first),
+#      trace_block and trace_replayBlockTransactions (trace, stateDiff) per
+#      block, trace_transaction and trace_get ([0], []) per tx,
+#      trace_replayTransaction (trace for the first two txs, stateDiff and
+#      vmTrace for the first), trace_filter by the first tx's from and to and with after
+#      and count, and unknown tx / block errors)
 set -eu
 RPC=$1; FIRST=$2; LAST=$3
 STATE=${STATE:-all}; SLOTS=${SLOTS:-400}; CONSENSUS=${CONSENSUS:-0}; MORE=${MORE:-1}; ONLY=${ONLY:-0}; TRACE=${TRACE:-0}
@@ -155,7 +162,7 @@ jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/trac
         q("net_version"; []),
         q("eth_syncing"; [])
     ] else [] end)
-    + (if $trace == "1" then [
+    + (if $trace == "1" then ($bs | first.number) as $f0 | [
       ($bs[] | . as $b
         | q("debug_traceBlockByNumber"; [$b.number, {tracer: "callTracer"}]),
           q("debug_traceBlockByNumber"; [$b.number, {tracer: "prestateTracer", tracerConfig: {diffMode: true}}]),
@@ -166,6 +173,28 @@ jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/trac
               q("debug_traceTransaction"; [$t.hash, {tracer: "callTracer", tracerConfig: {onlyTopCall: true}}])),
           ($b.transactions[:2][] | q("debug_traceTransaction"; [.hash, {tracer: "prestateTracer"}])),
           ($b.transactions[:1][] | q("debug_traceTransaction"; [.hash, {tracer: "prestateTracer", tracerConfig: {disableCode: true, disableStorage: true}}]))),
+      ([$bs[] | .transactions[0] // empty] | .[:4][] | q("debug_traceTransaction"; [.hash, {}])),
+      ([$bs[] | .transactions[0] // empty] | .[:1][] | q("debug_traceTransaction"; [.hash, {enableMemory: true, enableReturnData: true, disableStack: true}]),
+        q("debug_traceTransaction"; [.hash, {disableStorage: true}])),
+      ($bs[] | . as $b
+        | q("trace_block"; [$b.number]),
+          q("trace_replayBlockTransactions"; [$b.number, ["trace", "stateDiff"]]),
+          ($b.transactions[] | . as $t
+            | q("trace_transaction"; [$t.hash]),
+              q("trace_get"; [$t.hash, ["0x0"]]),
+              q("trace_get"; [$t.hash, []])),
+          ($b.transactions[:2][] | q("trace_replayTransaction"; [.hash, ["trace"]])),
+          ($b.transactions[:1][] | q("trace_replayTransaction"; [.hash, ["stateDiff"]]),
+            q("trace_replayTransaction"; [.hash, ["vmTrace"]]))),
+      ([$fn, $ln - 49] | max | hx) as $f50
+      | ([$bs[] | .transactions[0] // empty] | .[-1:][]
+        | q("trace_filter"; [{fromBlock: $f50, toBlock: $last, fromAddress: [.from]}]),
+          (if .to then q("trace_filter"; [{fromBlock: $f50, toBlock: $last, toAddress: [.to]}]) else empty end)),
+      q("trace_filter"; [{fromBlock: $f50, toBlock: $last, after: 1, count: 3}]),
+      q("trace_filter"; [{fromBlock: ($ln - 200 | hx), toBlock: $last}]),
+      q("trace_transaction"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef"]),
+      q("trace_replayTransaction"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", ["trace"]]),
+      q("trace_block"; [($ln + 1000000000 | hx)]),
       q("debug_traceTransaction"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", {tracer: "callTracer"}]),
       q("debug_traceBlockByHash"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", {tracer: "callTracer"}]),
       q("debug_traceBlockByNumber"; [($ln + 1000000000 | hx), {tracer: "callTracer"}])

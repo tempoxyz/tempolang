@@ -906,7 +906,7 @@ nodes' answers per method (results exactly after jq -S, errors by code).
 counts: mainnet and moderato windows on the prestate build, a mainnet window
 read with its finalization certificates (consensus_getFinalization), and a
 tempo --dev chain from genesis on the full state (every account and slot the
-blocks touched), 8553 calls matching all 8553 Rust answers, and
+blocks touched), 10831 calls matching all 10831 Rust answers, and
 head-relative calls on that chain at every height (`devnet_heads`: the gas
 price oracle and the tags latest, pending, safe, finalized and earliest,
 answered by a Rust node whose head was that height, `heads.sh` and
@@ -1076,8 +1076,28 @@ strings and Error / Panic revert reasons), prestateTracer (accounts empty
 before the tx left out, diffMode's retain_changed / zero-slot / created-account
 rules; tl-exec's internal looks at Tempo precompiles and EIP-7702 delegates
 whose code never ran are left out as revm never loads them), 4byteTracer
-(Ethereum precompiles skipped, Tempo's counted) and noopTracer.
-`tests/node/rpc`'s `trace_*` files (queries.sh ONLY=trace) hold 2058 of
+(Ethereum precompiles skipped, Tempo's counted), noopTracer and, with no
+tracer named, the struct logger (`node/rpc_trace_struct.tl`): evm.tl's
+existing per-opcode `ev_trace` test (3: struct log) records pc, op, gas,
+depth, refund and, as asked, stack, memory and return data per step; a step's
+gas cost is set at its frame's next step, at the frame's end or, for CALL and
+CREATE, once the gas is forwarded, as revm's step_end sees it (a step that
+runs out of gas costs all it had and names its halt as `Some(OutOfGas)`),
+and SLOAD / SSTORE steps show their contract's slots stored or loaded so far.
+A 0x76 batch has an empty log and failed true, as reth answers it.
+The parity namespace (`node/rpc_trace_parity.tl`) writes the same replays
+as reth's trace_* do: trace_transaction, trace_get (by trace address),
+trace_block, trace_filter (from / to addresses, after, count, at most 100
+blocks), trace_replayTransaction and trace_replayBlockTransactions with
+"trace", "stateDiff" and "vmTrace" (the struct log steps with tr_st_vm:
+each step's gas left, pushed words, the memory it wrote and the slot it
+stored, nested under the call that entered each frame). Calls to Ethereum
+precompiles without value are left out, a self-destruct adds a suicide
+trace after its frame's children, a 0x76 batch runs under an all-zero root,
+the root's gasUsed is its frame's, and stateDiff marks accounts born (+),
+destroyed (-), changed (*) or unchanged (=) as revm-inspectors'
+populate_state_diff does.
+`tests/node/rpc`'s `trace_*` files (queries.sh ONLY=trace) hold 4336 of
 these calls over the four windows, all matching Rust.
 
 Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`

@@ -23,7 +23,7 @@
 // the values the transaction leaves.
 
 const TR_MAXF = 262144;
-const TR_FS = 296;           // frame record bytes
+const TR_FS = 320;           // frame record bytes
 const TRF_PARENT = 0;        // parent frame + 1, 0 for a root
 const TRF_KIND = 8;          // TRK_*
 const TRF_DEPTH = 16;
@@ -49,6 +49,9 @@ const TRF_PRE = 224;         // 1 when the callee is a precompile
 const TRF_SD = 232;          // 1: the frame self-destructed
 const TRF_SDTO = 240;        // its beneficiary (20 bytes)
 const TRF_SDVAL = 264;       // the balance it sent (32 bytes)
+const TRF_CSTEP = 296;       // the parent's step that made the call + 1 (vmTrace)
+const TRF_CODE_OFF = 304;    // the code the frame ran (heap offset, length; vmTrace)
+const TRF_CODE_LEN = 312;
 
 const TRK_CALL = 0;
 const TRK_STATIC = 1;
@@ -173,6 +176,9 @@ fn tr_enter(kind: u64, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, g
         k = k + 8;
     }
     store64(r + TRF_PARENT, tr_cur);
+    if ev_trace == 3 && tr_cur != 0 {
+        store64(r + TRF_CSTEP, tr_pend[cf_depth]);
+    }
     store64(r + TRF_KIND, kind);
     store64(r + TRF_GAS, gas);
     store64(r + TRF_ST, EV_CONT);
@@ -405,5 +411,263 @@ fn tr_state_post() -> u64 {
         e = e + 1;
     }
     tr_post = 1;
+    return 0;
+}
+
+// ---- struct log steps (ev_trace 3) ------------------------------------------------
+// evm.tl calls tr_step at every opcode it starts (before its static gas):
+// pc, op, gas left, the frame's depth, the refund counter and, as the
+// options ask, the stack, memory and return data then. A step's gas cost is
+// the gas it took: set when the next step of its frame starts, when its frame
+// ends (tr_frame_end) or, for CALL / CREATE, once the gas is forwarded
+// (tr_step_cost), as revm's step_end sees it. SLOAD / SSTORE steps keep the
+// key and the value stored or pushed (node/rpc_trace_struct.tl decides which
+// of them revm's journal records as storage changes).
+const TR_MAXST = 2097152;
+const TR_STS = 96;           // step: pc | op | gas | cost | depth | refund | stack off | stack words | mem off | mem len | rd off | rd len (each u64, @0..88)
+const TR_STS2 = 168;         // second record: flags | key 32 @8 | value 32 @40 | address 20 @72 | halted @96 | frame + 1 @104 | memory written: offset @112, length @120 (RS_NONE: none) | pushed words: heap offset @128, count @136 | gas after @144 | memory written: heap offset @152, length @160
+const TRS_NONE = 18446744073709551615;
+const TRSF_COST = 1;         // cost set
+const TRSF_SLOAD = 2;        // a storage change: SLOAD (cold)
+const TRSF_SSTORE = 4;
+const TRSF_PEND = 8;         // a cold SLOAD's value still to read
+
+var tr_st: u64;              // step records
+var tr_st2: u64;
+var tr_nst: u64;
+var tr_st_stack: u64;        // options: record the stack, memory, return data
+var tr_st_mem: u64;
+var tr_st_rd: u64;
+var tr_st_vm: u64;           // record vmTrace effects (pushes, memory written, gas after)
+var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
+
+fn tr_steps_init() -> u64 {
+    if tr_st == 0 {
+        tr_st = rt_mmap(TR_STS * TR_MAXST);
+        tr_st2 = rt_mmap(TR_STS2 * TR_MAXST);
+    }
+    tr_nst = 0;
+    let i = 0;
+    while i < 1026 fuel 1026 {
+        tr_pend[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tr_sr(i: u64) -> u64 {
+    return tr_st + TR_STS * i;
+}
+
+fn tr_sr2(i: u64) -> u64 {
+    return tr_st2 + TR_STS2 * i;
+}
+
+// Ends step i with gas now left.
+fn tr_step_end(i: u64, gas: u64) -> u64 {
+    let r = tr_sr(i);
+    let r2 = tr_sr2(i);
+    let f = load64(r2);
+    if (f & TRSF_COST) == 0 {
+        let c = 0;
+        if load64(r + 16) > gas {
+            c = load64(r + 16) - gas;
+        }
+        store64(r + 24, c);
+        store64(r2, f | TRSF_COST);
+    }
+    if (f & TRSF_PEND) != 0 && cf_sp > 0 {
+        w_to_be(r2 + 40, 0, cf_stk + 32 * (cf_sp - 1));
+        store64(r2, load64(r2) & (0xffffffffffffffff - TRSF_PEND));
+    }
+    if tr_st_vm == 1 {
+        let op = load64(r + 8);
+        let n = ev_out[op];
+        if n > cf_sp {
+            n = cf_sp;
+        }
+        store64(r2 + 128, tr_bytes(cf_stk + 32 * (cf_sp - n), 32 * n));
+        store64(r2 + 136, n);
+        store64(r2 + 144, gas);
+        let mo = load64(r2 + 112);
+        let ml = load64(r2 + 120);
+        if ml != TRS_NONE {
+            if op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xfa {
+                if cf_rdlen < ml {
+                    ml = cf_rdlen;     // a call writes back no more than it returned
+                }
+            }
+            let msz = 32 * cf_mwords;
+            let d = 0;
+            if mo < msz {
+                d = msz - mo;
+                if ml < d {
+                    d = ml;
+                }
+            }
+            store64(r2 + 152, tr_bytes(cf_mem + mo, d));
+            store64(r2 + 160, d);
+            store64(r2 + 120, ml);
+        }
+    }
+    return 0;
+}
+
+// The memory range step op will write (or an MLOAD read), from its operands
+// on the stack (revm-inspectors memory_write_range): its offset into
+// *off, length returned, TRS_NONE for none.
+var tr_moff: u64;
+fn tr_mem_range(op: u64) -> u64 {
+    let a = 0;
+    let b = 0;
+    let fixed = 0;
+    if op == 0x52 || op == 0x51 {
+        fixed = 32;
+    } else if op == 0x53 {
+        fixed = 1;
+    } else if op == 0x37 || op == 0x39 || op == 0x3e || op == 0x5e {
+        b = 2;
+    } else if op == 0x3c {
+        a = 1;
+        b = 3;
+    } else if op == 0xf1 || op == 0xf2 {
+        a = 5;
+        b = 6;
+    } else if op == 0xf4 || op == 0xfa {
+        a = 4;
+        b = 5;
+    } else {
+        return TRS_NONE;
+    }
+    let need = b + 1;
+    if fixed != 0 {
+        need = 1;
+    }
+    if cf_sp < need {
+        return TRS_NONE;
+    }
+    let ow = cf_stk + 32 * (cf_sp - 1 - a);
+    let len = fixed;
+    if fixed == 0 {
+        let lw = cf_stk + 32 * (cf_sp - 1 - b);
+        if w_fits64(lw) == 0 {
+            return TRS_NONE;
+        }
+        len = w_low64(lw);
+    }
+    if len == 0 || w_fits64(ow) == 0 {
+        return TRS_NONE;
+    }
+    tr_moff = w_low64(ow);
+    return len;
+}
+
+fn tr_step(pc: u64, op: u64) -> u64 {
+    let d = cf_depth;
+    if tr_pend[d] != 0 {
+        tr_step_end(tr_pend[d] - 1, cf_gas);
+        tr_pend[d] = 0;
+    }
+    if tr_nst == TR_MAXST {
+        tr_over = 1;
+        return 0;
+    }
+    let i = tr_nst;
+    tr_nst = tr_nst + 1;
+    let r = tr_sr(i);
+    let r2 = tr_sr2(i);
+    store64(r, pc);
+    store64(r + 8, op);
+    store64(r + 16, cf_gas);
+    store64(r + 24, 0);
+    store64(r + 32, d + 1 + tr_batch);
+    store64(r + 40, sx_refund);
+    store64(r + 48, 0);
+    store64(r + 56, 0);
+    store64(r + 64, 0);
+    store64(r + 72, 0);
+    store64(r + 80, 0);
+    store64(r + 88, 0);
+    if tr_st_stack == 1 {
+        store64(r + 48, tr_bytes(cf_stk, 32 * cf_sp));
+        store64(r + 56, cf_sp);
+    }
+    if tr_st_mem == 1 {
+        store64(r + 64, tr_bytes(cf_mem, 32 * cf_mwords));
+        store64(r + 72, 32 * cf_mwords);
+    }
+    if tr_st_rd == 1 {
+        store64(r + 80, tr_bytes(cf_rd, cf_rdlen));
+        store64(r + 88, cf_rdlen);
+    }
+    store64(r2, 0);
+    store64(r2 + 96, 0);
+    store64(r2 + 104, tr_cur);
+    store64(r2 + 120, TRS_NONE);
+    store64(r2 + 136, 0);
+    store64(r2 + 160, 0);
+    if tr_st_vm == 1 {
+        let ml = tr_mem_range(op);
+        store64(r2 + 112, tr_moff);
+        store64(r2 + 120, ml);
+    }
+    if (op == 0x54 || op == 0x55) && cf_sp >= 1 + (op == 0x55) {
+        let k = cf_stk + 32 * (cf_sp - 1);
+        w_to_be(r2 + 8, 0, k);
+        tr_addr(r2 + 72, acct_addr(cf_self));
+        if op == 0x55 {
+            w_to_be(r2 + 40, 0, cf_stk + 32 * (cf_sp - 2));
+            store64(r2, TRSF_SSTORE);
+        } else {
+            store64(r2, TRSF_SLOAD | TRSF_PEND);
+        }
+    }
+    tr_pend[d] = i + 1;
+    return 0;
+}
+
+// The running frame's open step took the gas up to now (a call or create
+// forwarded its gas).
+fn tr_step_cost() -> u64 {
+    let d = cf_depth;
+    if tr_pend[d] != 0 {
+        let i = tr_pend[d] - 1;
+        let r = tr_sr(i);
+        let r2 = tr_sr2(i);
+        if (load64(r2) & TRSF_COST) == 0 {
+            let c = 0;
+            if load64(r + 16) > cf_gas {
+                c = load64(r + 16) - cf_gas;
+            }
+            store64(r + 24, c);
+            store64(r2, load64(r2) | TRSF_COST);
+        }
+    }
+    return 0;
+}
+
+// The code the open frame runs (vmTrace), copied.
+fn tr_frame_code(code: u64, n: u64) -> u64 {
+    if tr_cur == 0 {
+        return 0;
+    }
+    let r = tr_fr(tr_cur - 1);
+    store64(r + TRF_CODE_OFF, tr_bytes(code, n));
+    store64(r + TRF_CODE_LEN, n);
+    return 0;
+}
+
+// The running frame ended with status st: its open step ends here (a halt
+// names its reason on it).
+fn tr_frame_end(st: u64) -> u64 {
+    let d = cf_depth;
+    if tr_pend[d] != 0 {
+        let i = tr_pend[d] - 1;
+        tr_step_end(i, cf_gas);
+        if st == EV_ERR && tr_cur != 0 {
+            store64(tr_sr2(i) + 96, 1);
+        }
+        tr_pend[d] = 0;
+    }
     return 0;
 }
