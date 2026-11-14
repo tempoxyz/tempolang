@@ -94,6 +94,8 @@ var vg_m_back: [u8; 16] = " backfill ";
 var vg_m_code: [u8; 16] = " code ";
 var vg_m_slots: [u8; 32] = " slots full/evicted ";
 var vg_m_mpo: [u8; 16] = " mempool ";
+var vg_m_mpr: [u8; 24] = " mempool read ";
+var vg_m_mpb: [u8; 24] = " dup/bad ";
 var vg_m_ok: [u8; 8] = " ok";
 var vg_m_fail: [u8; 8] = " fail";
 var vg_m_mp: [u8; 48] = " mempool live/in/seen/strike/bad/old ";
@@ -364,6 +366,18 @@ fn node_start(gen: u64) -> u64 {
     put(32);
     vg_hex32(vt_tip);
     put(10);
+    if mp_fd != 0 {
+        // what the mempool source holds already
+        let a = mp_poll(sk_now_ms());
+        vg_puts(bufaddr(vg_m_node));
+        vg_puts(bufaddr(vg_m_mpr));
+        put_num(a);
+        vg_puts(bufaddr(vg_m_mpb));
+        put_num(mp_n_dup);
+        put(47);
+        put_num(mp_n_bad);
+        put(10);
+    }
     flush();
     vg_inrun = 1;
     return 0;

@@ -11,7 +11,7 @@
 #     executed and committed over it) with SECONDS=0 on an unregistered
 #     port: must print "node: caught up to 200 <block 200's hash>"
 #     (every block's state root matched), and open the mempool file its
-#     "M" line names.
+#     "M" line names and read its complete lines.
 #  3. a key that is no genesis player: with share "-" it catches up and
 #     prints "sx_validator: no share; following from epoch 0"; with a
 #     share file it fails 4.
@@ -49,12 +49,14 @@ gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 PORT=$((20000 + $$ % 20000))
 run() { "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 < "$1" > "$OUT/o" 2> "$OUT/e" || true; }
 { echo "M $OUT/mempool"; cat "$OUT/in.txt"; } > "$OUT/in_m.txt"
-: > "$OUT/mempool"
+printf 'T 0x02c0\n02c1c0\nzz\nT 02c0\n\nT 0x02c2c0c0' > "$OUT/mempool"
 run "$OUT/in_m.txt"
 H=$(awk '$1 == "B" && $2 == 200 {print substr($3, 3)}' "$OUT/in.txt")
 grep '^node:' "$OUT/o"
 if grep -q "^node: caught up to 200 $H\$" "$OUT/o"; then echo "catch-up: ok"; else echo "catch-up: FAIL"; fail=1; fi
-if grep -q "^node: mempool $OUT/mempool ok\$" "$OUT/o"; then echo "mempool source: ok"; else echo "mempool source: FAIL"; fail=1; fi
+# its lines: two txs, a non-hex line, a duplicate, a blank line and a last
+# line without its newline (read on a later poll)
+if grep -q "^node: mempool $OUT/mempool ok\$" "$OUT/o" && grep -q '^node: mempool read 2 dup/bad 1/1$' "$OUT/o"; then echo "mempool source: ok"; else echo "mempool source: FAIL"; fail=1; fi
 # a key that is no genesis player: without a share ("-") it catches up and
 # follows as an observer (it joins through a reshare); with one it fails 4
 NK=1111111111111111111111111111111111111111111111111111111111111111
