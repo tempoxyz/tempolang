@@ -214,7 +214,9 @@ fn zv_parse_payload() -> u64 {
         }
         seen = seen | bit;
         if f == 1 {
+            // module_id: &str (minicbor str() runs str::from_utf8)
             if cb_str(3) == 0 { return 0; }
+            if zc_utf8_ok(cb_sp, cb_val) == 0 { return 0; }
             mid_n = cb_val;
         } else if f == 2 {
             if cb_str(3) == 0 { return 0; }
@@ -1029,7 +1031,7 @@ fn np_zone_verifier(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let sel = np_be(inp, 4);
     if sel != 0xebb2ddc9 {
-        return np_uns(70);
+        return np_unknown(sel);
     }
     if n > 4 + 17 * 32 + 64 + 32 + ZV_MAX_DOC {
         return np_ret64(0);

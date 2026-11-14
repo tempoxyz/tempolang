@@ -14,7 +14,9 @@
 // block-level hook (unmetered), the dispatch answers EVM callers.
 
 const CC_E_UNAUTH = 0x82b42900;         // Unauthorized()
-const CC_MAXK = 1024;                   // most committee keys modelled
+// Past this many keys getCommitteeMembers' reads (2100 gas each, or 1900
+// each in an access list) cost over 137M gas, past the 30M transaction cap.
+const CC_MAXK = 65536;
 
 var cc_inited: u64;
 var cc_a: u64;           // 0xc077e000..
@@ -115,11 +117,11 @@ fn np_committee(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         if hd_iszero(v, 28) == 0 {
-            return np_uns(151);                 // UnderOverflow
+            return vc_panic(0x11);              // load_checked_len past u32
         }
         let cnt = np_be(v + 24, 8);
-        if cnt > CC_MAXK || 96 + 32 * cnt > NP_OUTCAP {
-            return np_uns(152);
+        if cnt > CC_MAXK {
+            return NP_OOG;
         }
         np_u64_32(np_out, epoch);
         np_u64_32(np_out + 32, 64);
@@ -140,8 +142,19 @@ fn np_committee(caller20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0x229bdd9c {
-        // setCommitteeMembers(uint64, bytes32[]): system-only
-        if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+        // setCommitteeMembers(uint64, bytes32[]): system-only. The whole
+        // call decodes before the static check and the caller check: the
+        // array's offset and length words must fit usize, and the length
+        // word and every element must lie inside the calldata.
+        if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 || hd_iszero(np_arg(inp, 1), 24) == 0 {
+            return np_rev_empty();
+        }
+        let off = np_be(np_arg(inp, 1) + 24, 8);
+        if off > n - 4 || n - 4 - off < 32 {
+            return np_rev_empty();
+        }
+        let lp = inp + 4 + off;
+        if hd_iszero(lp, 24) == 0 || np_be(lp + 24, 8) > (n - 4 - off - 32) / 32 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -151,7 +164,9 @@ fn np_committee(caller20: u64, inp: u64, n: u64) -> u64 {
         if hd_iszero(caller20, 20) == 0 {
             return np_rev(CC_E_UNAUTH);
         }
-        return np_uns(153);                     // an EVM call from address zero
+        // Unreachable: only the block-end system call has caller zero, and
+        // np_committee_set applies it; no transaction frame has that caller.
+        return np_uns(153);
     }
     return np_unknown_sel(sel);
 }

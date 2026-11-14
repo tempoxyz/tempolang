@@ -116,8 +116,11 @@ const ZF_E_SEQ = 0x52013e33;            // InvalidSequencerSet()
 const ZF_E_INIT = 0x0dc149f0;           // AlreadyInitialized()
 const ZF_E_META = 0x524d4f38;           // TokenMetadataTooLong()
 const ZF_CREATION_GAS = 15000000;
-const ZF_MAXA = 64;                     // most addresses per list modelled
-const ZF_STRCAP = 4096;
+// Loop bound for anything sized by calldata or a stored length: every
+// iteration is either a calldata word (a precompile input is under 8 MiB
+// within the 30M transaction gas cap) or a metered storage access (at least
+// 100 gas), so gas runs out long before the fuel does.
+const ZF_FUEL = 16777216;
 
 var zc_inited: u64;
 var zc_w: u64;           // scratch words zc_w + 32k, k < 24
@@ -130,6 +133,11 @@ var zc_ev: u64;          // event data / hashing buffer
 var zc_evt: u64;         // event topics (4 words)
 var zc_str: u64;         // name, symbol, currency (3 x 32), lengths in zc_sl
 var zc_sl: [u64; 3];
+var zc_scr: u64;         // grown scratch: sort records and flags
+var zc_scr_cap: u64;
+var zc_lb: u64;          // grown scratch: the lossy rpcUrl
+var zc_lb_cap: u64;
+var zc_flg: u64;         // per list entry: 1 when an earlier entry of its list is equal
 // decoded lists: pointer to the first element word and count
 var zc_al: u64;
 var zc_aln: u64;
@@ -174,8 +182,101 @@ fn zc_init() -> u64 {
     }
     zc_ev = arena_alloc(8192);
     zc_evt = arena_alloc(128);
-    zc_str = arena_alloc(3 * ZF_STRCAP);
+    zc_str = arena_alloc(3 * 32);
     return 0;
+}
+
+// A region of at least nb bytes (regions only grow; sized by calldata).
+fn zc_region(nb: u64) -> u64 {
+    let c = 65536;
+    while c < nb fuel 64 {
+        c = c * 2;
+    }
+    return mmap(c);
+}
+
+fn zc_scratch(nb: u64) -> u64 {
+    if nb > zc_scr_cap {
+        zc_scr = zc_region(nb);
+        zc_scr_cap = nb;
+    }
+    return zc_scr;
+}
+
+// ---- UTF-8 (core::str::from_utf8, String::from_utf8_lossy) ----
+
+// The length of the well-formed sequence at p[i..n], or 0 when the bytes
+// there are not one; zc_bad then holds how many bytes from_utf8_lossy
+// replaces with one U+FFFD (the maximal valid prefix, at least 1).
+var zc_bad: u64;
+fn zc_utf8_seq(p: u64, i: u64, n: u64) -> u64 {
+    let b = load8(p + i);
+    if b < 0x80 {
+        return 1;
+    }
+    let need = 0;
+    let lo = 0x80;
+    let hi = 0xbf;
+    if b >= 0xc2 && b <= 0xdf { need = 1; }
+    else if b == 0xe0 { need = 2; lo = 0xa0; }
+    else if b >= 0xe1 && b <= 0xef { need = 2; if b == 0xed { hi = 0x9f; } }
+    else if b == 0xf0 { need = 3; lo = 0x90; }
+    else if b >= 0xf1 && b <= 0xf3 { need = 3; }
+    else if b == 0xf4 { need = 3; hi = 0x8f; }
+    if need == 0 {
+        zc_bad = 1;
+        return 0;
+    }
+    let j = 1;
+    while j <= need fuel 4 {
+        if i + j >= n {
+            zc_bad = j;                         // truncated: the rest is one U+FFFD
+            return 0;
+        }
+        let c = load8(p + i + j);
+        if c < lo || c > hi {
+            zc_bad = j;
+            return 0;
+        }
+        lo = 0x80;
+        hi = 0xbf;
+        j = j + 1;
+    }
+    return need + 1;
+}
+
+// 1 when p[0..n] is valid UTF-8.
+fn zc_utf8_ok(p: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel ZF_FUEL {
+        let k = zc_utf8_seq(p, i, n);
+        if k == 0 {
+            return 0;
+        }
+        i = i + k;
+    }
+    return 1;
+}
+
+// String::from_utf8_lossy(p[0..n]) into dst (room for 3n bytes): its length.
+fn zc_utf8_lossy(p: u64, n: u64, dst: u64) -> u64 {
+    let i = 0;
+    let o = 0;
+    while i < n fuel ZF_FUEL {
+        let k = zc_utf8_seq(p, i, n);
+        if k == 0 {
+            store8(dst + o, 0xef);
+            store8(dst + o + 1, 0xbf);
+            store8(dst + o + 2, 0xbd);
+            o = o + 3;
+            i = i + zc_bad;
+        } else {
+            hd_copy(dst + o, p + i, k);
+            o = o + k;
+            i = i + k;
+        }
+    }
+    return o;
 }
 
 fn zc_wd(k: u64) -> u64 {
@@ -183,7 +284,7 @@ fn zc_wd(k: u64) -> u64 {
 }
 
 // The address[] at tuple offset word ow (tuple at tb, calldata end ce) into
-// zc_lp / zc_ln: 1 ok, 0 decode error, 2 longer than modelled.
+// zc_lp / zc_ln: 1 ok, 0 decode error. Any length the calldata holds.
 fn zc_list(tb: u64, ow: u64, ce: u64) -> u64 {
     if hd_iszero(ow, 24) == 0 {
         return 0;
@@ -197,14 +298,11 @@ fn zc_list(tb: u64, ow: u64, ce: u64) -> u64 {
         return 0;
     }
     let l = np_be(lp + 24, 8);
-    if l > ZF_MAXA {
-        return 2;
-    }
-    if lp + 32 + 32 * l > ce {
+    if l > (ce - lp) / 32 || lp + 32 + 32 * l > ce {
         return 0;
     }
     let i = 0;
-    while i < l fuel ZF_MAXA {
+    while i < l fuel ZF_FUEL {
         if hd_iszero(lp + 32 + 32 * i, 12) == 0 {
             return 0;
         }
@@ -223,7 +321,7 @@ fn zc_el(p: u64, i: u64) -> u64 {
 // 1 when a20 is one of the n addresses at list p.
 fn zc_in(p: u64, n: u64, a20: u64) -> u64 {
     let i = 0;
-    while i < n fuel ZF_MAXA {
+    while i < n fuel ZF_FUEL {
         if hd_eq(zc_el(p, i), a20, 20) {
             return 1;
         }
@@ -232,8 +330,9 @@ fn zc_in(p: u64, n: u64, a20: u64) -> u64 {
     return 0;
 }
 
-// A string at slot s of account a20 into dst (cap ZF_STRCAP): its length,
-// or U64_MAX (NP_UNS set) when not modelled; r into zc_r.
+// load_bytes_like of the string at slot s32 of account a20: its length,
+// with the bytes in dst (32) when it is 31 bytes or shorter (longer metadata
+// is TokenMetadataTooLong, so only its chunk reads matter); r into zc_r.
 var zc_r: u64;
 fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
     let v = zc_wd(0);
@@ -244,6 +343,8 @@ fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
     if (load8(v + 31) & 1) == 0 {
         let l = load8(v + 31) / 2;
         if l > 31 {
+            // calc_string_length's Fatal: TIP-20 strings are written by
+            // store_bytes_like, so a short form never says more than 31.
             zc_r = np_uns(69);
             return 0;
         }
@@ -251,25 +352,23 @@ fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
         return l;
     }
     let l = vc_long_len(v);
-    if l == 0xffffffffffffffff || l > ZF_STRCAP {
-        zc_r = np_uns(69);
+    if l == 0xffffffffffffffff {
+        zc_r = vc_panic(0x11);                  // calc_string_length UnderOverflow
         return 0;
     }
     let ds = zc_wd(1);
     let ck = zc_wd(2);
     keccak256(s32, 32, ds);
     let i = 0;
-    while i * 32 < l fuel 129 {
+    while i * 32 < l fuel ZF_FUEL {
         vc_slot(ck, ds, i);
         zc_r = np_sload(a20, ck, v);
         if zc_r != NP_OK {
             return 0;
         }
-        let c = l - i * 32;
-        if c > 32 {
-            c = 32;
+        if l <= 31 {
+            hd_copy(dst, v, l);
         }
-        hd_copy(dst + i * 32, v, c);
         i = i + 1;
     }
     return l;
@@ -293,15 +392,15 @@ fn zc_store_str(a20: u64, s32: u64, p: u64, l: u64) -> u64 {
         }
         if (load8(v + 31) & 1) != 0 {
             let pl = vc_long_len(v);
-            if pl == 0xffffffffffffffff || pl > ZF_STRCAP {
-                return np_uns(69);
+            if pl == 0xffffffffffffffff {
+                return vc_panic(0x11);          // calc_string_length UnderOverflow
             }
             let pch = (pl + 31) / 32;
             if pch > nch {
                 keccak256(s32, 32, ds);
                 hd_zero(v, 32);
                 let j = nch;
-                while j < pch fuel 129 {
+                while j < pch fuel ZF_FUEL {
                     vc_slot(ck, ds, j);
                     r = np_sstore(a20, ck, v);
                     if r != NP_OK {
@@ -325,7 +424,7 @@ fn zc_store_str(a20: u64, s32: u64, p: u64, l: u64) -> u64 {
     }
     keccak256(s32, 32, ds);
     let i = 0;
-    while i < nch fuel 129 {
+    while i < nch fuel ZF_FUEL {
         vc_slot(ck, ds, i);
         hd_zero(v, 32);
         let c = l - i * 32;
@@ -356,13 +455,13 @@ fn zc_store_list(a20: u64, s32: u64, p: u64, n: u64) -> u64 {
             return r;
         }
         if hd_iszero(v, 28) == 0 {
-            return np_uns(69);
+            return vc_panic(0x11);              // load_checked_len past u32
         }
         let pl = np_be(v + 24, 8);
         if pl > n {
             hd_zero(v, 32);
             let j = n;
-            while j < pl fuel 16777216 {
+            while j < pl fuel ZF_FUEL {
                 vc_slot(ck, ds, j);
                 r = np_sstore(a20, ck, v);
                 if r != NP_OK {
@@ -378,7 +477,7 @@ fn zc_store_list(a20: u64, s32: u64, p: u64, n: u64) -> u64 {
         return r;
     }
     let i = 0;
-    while i < n fuel ZF_MAXA {
+    while i < n fuel ZF_FUEL {
         vc_slot(ck, ds, i);
         hd_zero(v, 12);
         hd_copy(v + 12, zc_el(p, i), 20);
@@ -446,7 +545,7 @@ fn zc_t_addr(k: u64, a20: u64) -> u64 {
 fn zc_d_list(at: u64, p: u64, n: u64) -> u64 {
     np_u64_32(zc_ev + at, n);
     let i = 0;
-    while i < n fuel ZF_MAXA {
+    while i < n fuel 8 {
         hd_zero(zc_ev + at + 32 + 32 * i, 12);
         hd_copy(zc_ev + at + 44 + 32 * i, zc_el(p, i), 20);
         i = i + 1;
@@ -462,26 +561,140 @@ fn zc_d_str(at: u64, p: u64, l: u64) -> u64 {
     return 32 + w;
 }
 
-// The previous role emitted for a20 in this call: gateways before a20's
-// position (as gateway list index gi, or all of them for an account), then
-// accounts before index ai.
-fn zc_prev_role(a20: u64, gi: u64, ai: u64) -> u64 {
-    let prev = 0;
+// ---- validate_closed_loop_config over allowedAccounts (list 0),
+// zoneGateways (1) and sequencers (2), sorted: O(n log n) for lists of any
+// length. A record is 16 bytes: the address's calldata pointer, then
+// list << 32 | index.
+
+// 1 when record a sorts before record b (address bytes, then list, index).
+fn zc_rec_lt(a: u64, b: u64) -> u64 {
+    let pa = load64(a);
+    let pb = load64(b);
+    let x = np_be(pa, 8);
+    let y = np_be(pb, 8);
+    if x != y {
+        return x < y;
+    }
+    x = np_be(pa + 8, 8);
+    y = np_be(pb + 8, 8);
+    if x != y {
+        return x < y;
+    }
+    x = np_be(pa + 16, 4);
+    y = np_be(pb + 16, 4);
+    if x != y {
+        return x < y;
+    }
+    return load64(a + 8) < load64(b + 8);
+}
+
+fn zc_rec_swap(a: u64, b: u64) -> u64 {
+    let t0 = load64(a);
+    let t1 = load64(a + 8);
+    store64(a, load64(b));
+    store64(a + 8, load64(b + 8));
+    store64(b, t0);
+    store64(b + 8, t1);
+    return 0;
+}
+
+fn zc_sift(base: u64, root: u64, m: u64) -> u64 {
+    let r = root;
+    while 1 fuel 64 {
+        let c = 2 * r + 1;
+        if c >= m {
+            return 0;
+        }
+        if c + 1 < m {
+            if zc_rec_lt(base + 16 * c, base + 16 * (c + 1)) {
+                c = c + 1;
+            }
+        }
+        if zc_rec_lt(base + 16 * r, base + 16 * c) == 0 {
+            return 0;
+        }
+        zc_rec_swap(base + 16 * r, base + 16 * c);
+        r = c;
+    }
+    return 0;
+}
+
+// Heap sort of m records at base.
+fn zc_sort(base: u64, m: u64) -> u64 {
+    if m < 2 {
+        return 0;
+    }
+    let i = m / 2;
+    while i > 0 fuel ZF_FUEL {
+        i = i - 1;
+        zc_sift(base, i, m);
+    }
+    let e = m - 1;
+    while e > 0 fuel ZF_FUEL {
+        zc_rec_swap(base, base + 16 * e);
+        zc_sift(base, 0, e);
+        e = e - 1;
+    }
+    return 0;
+}
+
+fn zc_put_recs(base: u64, at: u64, list: u64, p: u64, n: u64) -> u64 {
     let i = 0;
-    while i < gi fuel ZF_MAXA {
-        if hd_eq(zc_el(zc_gw, i), a20, 20) {
-            prev = 3;
-        }
+    while i < n fuel ZF_FUEL {
+        store64(base + 16 * (at + i), zc_el(p, i));
+        store64(base + 16 * (at + i) + 8, (list << 32) | i);
         i = i + 1;
     }
-    i = 0;
-    while i < ai fuel ZF_MAXA {
-        if hd_eq(zc_el(zc_al, i), a20, 20) {
-            prev = 2;
+    return 0;
+}
+
+// The closed-loop check after the messenger one: 1 when the lists violate
+// it. T11+: any address twice across the three lists. Before: a gateway
+// that is an account, or a sequencer that is either (repeats within a list
+// are allowed). Sets zc_flg for every entry that repeats an earlier entry
+// of its own list (the RoleUpdated events' previous role).
+fn zc_closed_loop() -> u64 {
+    let m = zc_aln + zc_gwn + zc_sqn;
+    let base = zc_scratch(17 * m + 64);
+    zc_flg = base + 16 * m;
+    hd_zero(zc_flg, m);
+    zc_put_recs(base, 0, 0, zc_al, zc_aln);
+    zc_put_recs(base, zc_aln, 1, zc_gw, zc_gwn);
+    zc_put_recs(base, zc_aln + zc_gwn, 2, zc_sq, zc_sqn);
+    zc_sort(base, m);
+    let s = 0;
+    while s < m fuel ZF_FUEL {
+        let e = s + 1;
+        while e < m fuel ZF_FUEL {
+            if hd_eq(load64(base + 16 * e), load64(base + 16 * s), 20) == 0 {
+                break;
+            }
+            e = e + 1;
         }
-        i = i + 1;
+        if e - s > 1 && gas_tempo >= TEMPO_T11 {
+            return 1;
+        }
+        let seen = 0;                           // lists present, bit per list
+        let j = s;
+        while j < e fuel ZF_FUEL {
+            let key = load64(base + 16 * j + 8);
+            let list = key >> 32;
+            let idx = key & 0xffffffff;
+            if (seen & (1 << list)) != 0 {
+                let off = idx;
+                if list >= 1 { off = off + zc_aln; }
+                if list == 2 { off = off + zc_gwn; }
+                store8(zc_flg + off, 1);
+            }
+            seen = seen | (1 << list);
+            j = j + 1;
+        }
+        if (seen & 3) == 3 || ((seen & 4) != 0 && (seen & 3) != 0) {
+            return 1;
+        }
+        s = e;
     }
-    return prev;
+    return 0;
 }
 
 // RoleUpdated(account, prev, next) on the portal.
@@ -518,29 +731,17 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     let gateway = load8(tb + 95);
     let admin = tb + 172;
     let threshold = load8(tb + 255);
-    let k = zc_list(tb, tb + 96, ce);
-    if k != 1 {
-        if k == 2 {
-            return np_uns(70);
-        }
+    if zc_list(tb, tb + 96, ce) == 0 {
         return np_rev_empty();
     }
     zc_al = zc_lp;
     zc_aln = zc_ln;
-    k = zc_list(tb, tb + 128, ce);
-    if k != 1 {
-        if k == 2 {
-            return np_uns(70);
-        }
+    if zc_list(tb, tb + 128, ce) == 0 {
         return np_rev_empty();
     }
     zc_gw = zc_lp;
     zc_gwn = zc_ln;
-    k = zc_list(tb, tb + 192, ce);
-    if k != 1 {
-        if k == 2 {
-            return np_uns(70);
-        }
+    if zc_list(tb, tb + 192, ce) == 0 {
         return np_rev_empty();
     }
     zc_sq = zc_lp;
@@ -556,18 +757,21 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     zc_rn = np_be(tb + ro + 24, 8);
     zc_rp = tb + ro + 32;
-    if zc_rn > ZF_STRCAP {
-        return np_uns(70);
-    }
-    if zc_rp + zc_rn > ce {
+    if zc_rn > ce - zc_rp {
         return np_rev_empty();
     }
-    let j = 0;
-    while j < zc_rn fuel ZF_STRCAP {
-        if load8(zc_rp + j) >= 0x80 {
-            return np_uns(71);                  // UTF-8 validation not modelled
+    // sol_data::String: invalid UTF-8 fails strict decoding (T11+); before
+    // T11 detokenize keeps String::from_utf8_lossy of the bytes.
+    if zc_utf8_ok(zc_rp, zc_rn) == 0 {
+        if gas_tempo >= TEMPO_T11 {
+            return np_rev_empty();
         }
-        j = j + 1;
+        if 3 * zc_rn + 64 > zc_lb_cap {
+            zc_lb_cap = 3 * zc_rn + 64;
+            zc_lb = zc_region(zc_lb_cap);
+        }
+        zc_rn = zc_utf8_lossy(zc_rp, zc_rn, zc_lb);
+        zc_rp = zc_lb;
     }
     let r = np_mut();
     if r != NP_OK {
@@ -615,69 +819,14 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(ZF_E_LOOP);
     }
     if gas_tempo >= TEMPO_T11 {
+        // has_duplicates_metered: 20 gas per item
         r = np_use(20 * (zc_aln + zc_gwn + zc_sqn));
         if r != NP_OK {
             return r;
         }
-        // any duplicate across allowedAccounts ++ zoneGateways ++ sequencers
-        let i = 0;
-        while i < zc_aln fuel ZF_MAXA {
-            let x = zc_el(zc_al, i);
-            let jj = i + 1;
-            while jj < zc_aln fuel ZF_MAXA {
-                if hd_eq(zc_el(zc_al, jj), x, 20) {
-                    return np_rev(ZF_E_LOOP);
-                }
-                jj = jj + 1;
-            }
-            if zc_in(zc_gw, zc_gwn, x) || zc_in(zc_sq, zc_sqn, x) {
-                return np_rev(ZF_E_LOOP);
-            }
-            i = i + 1;
-        }
-        i = 0;
-        while i < zc_gwn fuel ZF_MAXA {
-            let x = zc_el(zc_gw, i);
-            let jj = i + 1;
-            while jj < zc_gwn fuel ZF_MAXA {
-                if hd_eq(zc_el(zc_gw, jj), x, 20) {
-                    return np_rev(ZF_E_LOOP);
-                }
-                jj = jj + 1;
-            }
-            if zc_in(zc_sq, zc_sqn, x) {
-                return np_rev(ZF_E_LOOP);
-            }
-            i = i + 1;
-        }
-        i = 0;
-        while i < zc_sqn fuel ZF_MAXA {
-            let x = zc_el(zc_sq, i);
-            let jj = i + 1;
-            while jj < zc_sqn fuel ZF_MAXA {
-                if hd_eq(zc_el(zc_sq, jj), x, 20) {
-                    return np_rev(ZF_E_LOOP);
-                }
-                jj = jj + 1;
-            }
-            i = i + 1;
-        }
-    } else {
-        let i = 0;
-        while i < zc_gwn fuel ZF_MAXA {
-            if zc_in(zc_al, zc_aln, zc_el(zc_gw, i)) {
-                return np_rev(ZF_E_LOOP);
-            }
-            i = i + 1;
-        }
-        i = 0;
-        while i < zc_sqn fuel ZF_MAXA {
-            let x = zc_el(zc_sq, i);
-            if zc_in(zc_al, zc_aln, x) || zc_in(zc_gw, zc_gwn, x) {
-                return np_rev(ZF_E_LOOP);
-            }
-            i = i + 1;
-        }
+    }
+    if zc_closed_loop() {
+        return np_rev(ZF_E_LOOP);
     }
     if hd_iszero(admin, 20) {
         return np_rev(ZF_E_ADMIN);
@@ -687,7 +836,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(ZF_E_SEQ);
     }
     let i = 0;
-    while i < zc_sqn fuel ZF_MAXA {
+    while i < zc_sqn fuel 8 {
         let x = zc_el(zc_sq, i);
         if hd_iszero(x, 20) || zc_in(zc_sq, i, x) {
             return np_rev(ZF_E_SEQ);
@@ -709,7 +858,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     while i < 3 fuel 3 {
         let ks = zc_wd(17);
         np_u64_32(ks, 2 + i);
-        zc_sl[i] = zc_load_str(tok, ks, zc_str + ZF_STRCAP * i);
+        zc_sl[i] = zc_load_str(tok, ks, zc_str + 32 * i);
         if zc_r != NP_OK {
             return zc_r;
         }
@@ -729,13 +878,13 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     i = 0;
     while i < 3 fuel 3 {
         np_u64_32(zc_ev + 64 + 32 * i, at);
-        at = at + zc_d_str(at, zc_str + ZF_STRCAP * i, zc_sl[i]);
+        at = at + zc_d_str(at, zc_str + 32 * i, zc_sl[i]);
         i = i + 1;
     }
     let teh = zc_wd(18);
     keccak256(zc_ev, at, teh);
     if zid == 0xffffffff {
-        return np_uns(72);                      // u32 overflow
+        return vc_panic(0x11);                  // zone_id.checked_add(1): UnderOverflow
     }
     // next_zone_id.write(zone_id + 1)
     r = zc_put(a, 0, 28, 4, zid + 1);
@@ -823,7 +972,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     i = 0;
-    while i < zc_sqn fuel ZF_MAXA {
+    while i < zc_sqn fuel 8 {
         r = zc_role(zc_el(zc_sq, i), 1);
         if r != NP_OK {
             return r;
@@ -871,7 +1020,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
         }
     }
     i = 0;
-    while i < zc_gwn fuel ZF_MAXA {
+    while i < zc_gwn fuel ZF_FUEL {
         r = zc_role(zc_el(zc_gw, i), 3);
         if r != NP_OK {
             return r;
@@ -879,7 +1028,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < zc_aln fuel ZF_MAXA {
+    while i < zc_aln fuel ZF_FUEL {
         r = zc_role(zc_el(zc_al, i), 2);
         if r != NP_OK {
             return r;
@@ -948,19 +1097,19 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    // previous roles: a repeat of an earlier entry of the same list (the
+    // closed-loop check rules out an address in both lists)
     i = 0;
-    while i < zc_gwn fuel ZF_MAXA {
-        let x = zc_el(zc_gw, i);
-        r = zc_ev_role(x, zc_prev_role(x, i, 0), 3);
+    while i < zc_gwn fuel ZF_FUEL {
+        r = zc_ev_role(zc_el(zc_gw, i), 3 * load8(zc_flg + zc_aln + i), 3);
         if r != NP_OK {
             return r;
         }
         i = i + 1;
     }
     i = 0;
-    while i < zc_aln fuel ZF_MAXA {
-        let x = zc_el(zc_al, i);
-        r = zc_ev_role(x, zc_prev_role(x, zc_gwn, i), 2);
+    while i < zc_aln fuel ZF_FUEL {
+        r = zc_ev_role(zc_el(zc_al, i), 2 * load8(zc_flg + i), 2);
         if r != NP_OK {
             return r;
         }
@@ -971,7 +1120,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     i = 0;
     while i < 3 fuel 3 {
         np_u64_32(zc_ev + 32 * i, at);
-        at = at + zc_d_str(at, zc_str + ZF_STRCAP * i, zc_sl[i]);
+        at = at + zc_d_str(at, zc_str + 32 * i, zc_sl[i]);
         i = i + 1;
     }
     r = zc_emit(p, ZC_T_TOKEN, 2, at);
