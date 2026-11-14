@@ -1,4 +1,4 @@
-presto_40m: summary blocks=40 first=40000000 last=40000039 hash_ok=40 linked=39 executed=40 exec_with_txs=14 gas_ok=40 rcpt_ok=40 bloom_ok=40 state_ok=0 all_ok=40 reorgs=0 gaps=0 txs_total=25 fin_ok=0 fin_bad=0 fin_na=40 fin_desc=0 fin_pend=0 pay=24 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=1312647
+presto_40m: summary blocks=40 first=40000000 last=40000039 hash_ok=40 linked=39 executed=40 exec_with_txs=14 gas_ok=40 rcpt_ok=40 bloom_ok=40 state_ok=0 all_ok=40 reorgs=0 gaps=0 txs_total=25 fin_ok=0 fin_bad=0 fin_na=40 fin_desc=0 fin_pend=0 pay=24 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=1312647 rpc_oldest=40000000 trace_oldest=40000000 trace_blocks=40 trace_bytes=103680 trace_code_bytes=21368 rpc_blocks=40 rpc_bytes=51863
 presto_40m: debug_getRawBlock 40/40
 presto_40m: debug_getRawHeader 40/40
 presto_40m: debug_getRawReceipts 81/81
@@ -40,7 +40,7 @@ presto_40m: web3_sha3 3/3
 presto_40m: rpc parity 1504/1504
 presto_40m: tempo_forkSchedule 1/1
 presto_40m: eth_blockNumber 1/1
-moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453
+moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453 rpc_oldest=43905946 trace_oldest=43905946 trace_blocks=10 trace_bytes=119280 trace_code_bytes=56040 rpc_blocks=10 rpc_bytes=62562
 moderato_43m: debug_getRawBlock 10/10
 moderato_43m: debug_getRawHeader 10/10
 moderato_43m: debug_getRawReceipts 21/21
@@ -82,7 +82,7 @@ moderato_43m: web3_sha3 3/3
 moderato_43m: rpc parity 1040/1040
 moderato_43m: tempo_forkSchedule 1/1
 moderato_43m: eth_blockNumber 1/1
-presto_fin: summary blocks=30 first=48952906 last=48952935 hash_ok=30 linked=29 executed=30 exec_with_txs=9 gas_ok=30 rcpt_ok=30 bloom_ok=30 state_ok=0 all_ok=30 reorgs=0 gaps=0 txs_total=9 fin_ok=30 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=3 nonpay=6 sys=0 dkg_checked=0 boundary_ok=0 gas_used=2682325
+presto_fin: summary blocks=30 first=48952906 last=48952935 hash_ok=30 linked=29 executed=30 exec_with_txs=9 gas_ok=30 rcpt_ok=30 bloom_ok=30 state_ok=0 all_ok=30 reorgs=0 gaps=0 txs_total=9 fin_ok=30 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=3 nonpay=6 sys=0 dkg_checked=0 boundary_ok=0 gas_used=2682325 rpc_oldest=48952906 trace_oldest=48952906 trace_blocks=30 trace_bytes=75840 trace_code_bytes=67752 rpc_blocks=30 rpc_bytes=47291
 presto_fin: consensus_getFinalization 30/30
 presto_fin: debug_getRawBlock 30/30
 presto_fin: debug_getRawHeader 30/30
@@ -122,7 +122,7 @@ presto_fin: web3_sha3 3/3
 presto_fin: rpc parity 1056/1056
 presto_fin: tempo_forkSchedule 1/1
 presto_fin: eth_blockNumber 1/1
-devnet_dev: summary blocks=121 first=0 last=120 hash_ok=121 linked=120 executed=120 exec_with_txs=64 gas_ok=120 rcpt_ok=120 bloom_ok=120 state_ok=120 all_ok=121 reorgs=0 gaps=0 txs_total=399 fin_ok=0 fin_bad=0 fin_na=120 fin_desc=0 fin_pend=0 pay=237 nonpay=162 sys=0 dkg_checked=0 boundary_ok=0 gas_used=84856748
+devnet_dev: summary blocks=121 first=0 last=120 hash_ok=121 linked=120 executed=120 exec_with_txs=64 gas_ok=120 rcpt_ok=120 bloom_ok=120 state_ok=120 all_ok=121 reorgs=0 gaps=0 txs_total=399 fin_ok=0 fin_bad=0 fin_na=120 fin_desc=0 fin_pend=0 pay=237 nonpay=162 sys=0 dkg_checked=0 boundary_ok=0 gas_used=84856748 rpc_oldest=0 trace_oldest=1 trace_blocks=120 trace_bytes=1113120 trace_code_bytes=1584 rpc_blocks=121 rpc_bytes=399763
 devnet_dev: debug_getRawBlock 120/120
 devnet_dev: debug_getRawHeader 120/120
 devnet_dev: debug_getRawReceipts 243/243
@@ -162,7 +162,7 @@ devnet_dev: web3_sha3 3/3
 devnet_dev: rpc parity 8743/8743
 devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
-presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992
+presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992 rpc_oldest=48965097 trace_oldest=48965097 trace_blocks=1 trace_bytes=9000 trace_code_bytes=24536 rpc_blocks=1 rpc_bytes=7065
 presto_wit: eth_getProof 12/21
 presto_wit: rpc parity 12/21
 presto_wit_call: eth_getProof 12/21
@@ -271,3 +271,11 @@ rpc_override: eth_estimateGas 916/916
 rpc_override: trace_call 892/892
 rpc_override: trace_callMany 227/227
 rpc_override: debug_traceCall txIndex (devnet_dev) 849/849
+ring_16384: rpc_oldest=40000035 trace_oldest=40000029 trace_blocks=11 trace_bytes=41280 rpc_blocks=5 rpc_bytes=10547
+ring_16384: debug_traceBlockByNumber traced 11/11, unavailable 0/0, older 70
+ring_16384: trace_block traced 6/6, unavailable 0/0, older 35
+ring_16384: trace_replayBlockTransactions traced 5/5, unavailable 0/0, older 35
+ring_32768: rpc_oldest=40000023 trace_oldest=40000027 trace_blocks=13 trace_bytes=55320 rpc_blocks=17 rpc_bytes=30550
+ring_32768: debug_traceBlockByNumber traced 27/27, unavailable 8/8, older 46
+ring_32768: trace_block traced 14/14, unavailable 4/4, older 23
+ring_32768: trace_replayBlockTransactions traced 13/13, unavailable 4/4, older 23

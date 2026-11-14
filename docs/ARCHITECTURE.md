@@ -1057,7 +1057,19 @@ a height 390 ms after it (median; p95 1.2 s), importing a block in 38-65 us
 matched 345290 of 345291: 2 blocks behind (p95 3), 1.15 s (p95 1.6 s), 2.8-3.1
 ms per block (p95 5.8-6.5 ms); the one miss was eth_gasPrice answered by the
 Rust node at a later head than the follower's, which the oracle check above
-now leaves out.
+now leaves out. Each round also traces the newest 5 blocks on both nodes
+(debug_traceBlockByNumber with callTracer and prestateTracer, trace_block,
+trace_replayBlockTransactions with trace and stateDiff) and up to 20 of
+their txs (debug_traceTransaction, callTracer and prestateTracer), and the
+report gives the RPC's window from the follower's summary line. A 40 minute
+mainnet run on the hosted Hand (4510 blocks, 30 rounds) matched 27418 of
+27418 calls, the 754 traces among them (150 + 150 block traces, 150
+trace_block, 150 trace_replayBlockTransactions, 77 + 77 tx traces); the
+capture held every block the RPC kept (4500), at 3479 bytes a block against
+the block ring's 1563, so the default 65536-block window needs about 228 MiB
+of capture. On the shared hosted Hand the follower trailed by 5 blocks
+(median; p95 8) and 2.8 s (p95 4.4 s), importing a block in 62 us (median;
+p95 1 ms).
 
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's
@@ -1271,7 +1283,18 @@ definitions `bk_state_*` (staged copies, `scripts/node-follow/build.sh`)
 and the seam in front of them records the first answer to every account,
 slot, config commitment, existence and storage-emptiness read of the block
 (a key written before it is read is not recorded), filed under the block at
-state_commit in a 128 MiB ring, with code by hash beside it. A replay answers
+state_commit in a ring, with code by hash beside it. The ring covers the
+blocks the RPC keeps: its wrap point grows by each block that does not fit
+while the capture's oldest block is still in the block ring, and once it
+reaches past that block (or 4 times the block ring's bytes, 1 GiB by
+default, mapped lazily) it wraps and the oldest records go. A block's records
+took 1.6 to 2.8 times its block record on the fixtures (mainnet, moderato,
+dev chain) and 2.2 times live on mainnet (below). The follower's summary line
+gives the window: rpc_oldest (the oldest block kept), trace_oldest (the
+oldest traceable), trace_blocks / trace_bytes, trace_code_bytes and
+rpc_blocks / rpc_bytes ("H <port> <bytes>" sets the block ring's size;
+tests/node/rpc runs presto_40m with 16 and 32 KiB rings: every trace of a
+block both keep matches, one the capture lost answers -32000). A replay answers
 reads from those records and keeps its writes in an overlay, so it runs on the
 sparse and the full build alike and never touches the backend; it runs the
 block's txs in order, each on a fresh tl-exec state cache (so state.tl at the

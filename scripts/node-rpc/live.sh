@@ -17,6 +17,13 @@
 #           under those tags; the Rust node gets the same
 #           batch with each tag but pending replaced by H (pending stays for
 #           the block methods: tempo builds no pending block, both say null).
+#   traces: for the newest TRACE blocks (default 5) debug_traceBlockByNumber
+#           (callTracer, prestateTracer), trace_block and
+#           trace_replayBlockTransactions (trace, stateDiff), and for up to
+#           TRACE_TXS of their txs (default 20, newest first)
+#           debug_traceTransaction (callTracer, prestateTracer), asked of
+#           both nodes (labelled method(tracer)); the follower re-executes
+#           each block over the state its import read (node/rpc_trace.tl)
 # compare.sh matches the answers per method (head requests labelled
 # method(tag)); the totals over all rounds go to <out>/parity.txt. Meanwhile
 # a sampler reads both nodes' eth_blockNumber every SAMPLE seconds: the
@@ -24,13 +31,17 @@
 # also without the samples from a pause until the follower caught up),
 # the ms lag (when the follower first answered a height minus when Rust
 # did), and from the follower's blk lines the import time per block (us=)
-# and the time from a block's timestamp to its import (lag_ms=).
+# and the time from a block's timestamp to its import (lag_ms=), and from
+# its last summary line (one every SUMMARY blocks, default 600) the RPC's
+# window: the oldest block it keeps and the oldest it can trace, and the
+# trace capture ring's blocks and bytes (bytes per block).
 # usage: scripts/node-rpc/live.sh <follower binary> <rpc url> [count] [port]
 #   count: blocks to follow (0: until DURATION seconds or ROUNDS rounds)
 # env: OUT (work directory, default a temporary one, removed), EVERY (blocks
 #      between rounds; 0, the default: one round once count blocks are in),
 #      WINDOW (max blocks per round, default 30), ROUNDS, DURATION (0: no
-#      limit), SAMPLE (seconds, default 0.25), FIN (default 0)
+#      limit), SAMPLE (seconds, default 0.25), FIN (default 0), TRACE,
+#      TRACE_TXS, SUMMARY
 # For hours-long runs: a fetcher that exits (fetch-live.sh gives up after
 # 20 failed calls) is restarted from the follower's head + 1, a round that
 # fails (an RPC outage longer than record.sh's retries) is counted and
@@ -39,6 +50,7 @@
 set -eu
 BIN=$1; RPC=$2; COUNT=${3:-30}; PORT=${4:-39601}
 EVERY=${EVERY:-0}; WINDOW=${WINDOW:-30}; ROUNDS=${ROUNDS:-0}; DURATION=${DURATION:-0}; SAMPLE=${SAMPLE:-0.25}
+TRACE=${TRACE:-5}; TRACE_TXS=${TRACE_TXS:-20}; SUMMARY=${SUMMARY:-600}
 R=$(cd "$(dirname "$0")/../.." && pwd)
 O=${OUT:-}; KEEP=1
 if [ -z "$O" ]; then O=$(mktemp -d); KEEP=0; fi
@@ -61,7 +73,7 @@ cleanup() {
 trap cleanup EXIT
 STOP=; trap 'STOP=1' INT TERM
 # Q then L: no stop at a bad block, and a timed blk line per block
-{ echo "C $(printf '%d' "$(rpcq "$RPC" eth_chainId)")"; echo "H $PORT"; echo "Q 1000000 0"; echo "L"; } >&3
+{ echo "C $(printf '%d' "$(rpcq "$RPC" eth_chainId)")"; echo "H $PORT"; echo "Q $SUMMARY 0"; echo "L"; } >&3
 FC=$COUNT; [ "$EVERY" = 0 ] || FC=0; [ "$COUNT" = 0 ] || FC=$COUNT
 fetcher() { FIN=${FIN:-0} PRE=1 sh "$R/scripts/node-follow/fetch-live.sh" "$RPC" "$1" "$2" >&3 2>> "$O/fetch.log" & SP=$!; }
 : > "$O/fetch.log"; fetcher "$FIRST" "$FC"
@@ -88,6 +100,31 @@ round() { # first last
   STATE=none sh "$R/scripts/node-rpc/queries.sh" "$RPC" "$F" "$L" > "$W/qb"
   sh "$R/scripts/node-rpc/record.sh" "$RPC" "$W/qb" > "$W/rust_b"
   sh "$R/scripts/node-rpc/record.sh" "$TL" "$W/qb" > "$W/tl_b"
+  # traces of the newest blocks and their txs
+  : > "$W/qr"; : > "$W/qr_lab"
+  if [ "$TRACE" -gt 0 ]; then
+    TF=$((L - TRACE + 1)); [ "$TF" -ge "$F" ] || TF=$F
+    b=$TF; : > "$W/tbq"
+    while [ "$b" -le "$L" ]; do
+      printf '{"jsonrpc":"2.0","id":%d,"method":"eth_getBlockByNumber","params":["0x%x",false]}\n' "$b" "$b" >> "$W/tbq"; b=$((b + 1))
+    done
+    BATCH=100 sh "$R/scripts/node-rpc/record.sh" "$RPC" "$W/tbq" | jq -c '.result | select(. != null) | {n: .number, txs: .transactions}' > "$W/tb"
+    jq -sc --argjson max "$TRACE_TXS" '
+      def q($m; $p; $l): {jsonrpc: "2.0", method: $m, params: $p, l: $l};
+      [ (.[] | .n as $n
+          | q("debug_traceBlockByNumber"; [$n, {tracer: "callTracer"}]; "(callTracer)"),
+            q("debug_traceBlockByNumber"; [$n, {tracer: "prestateTracer"}]; "(prestateTracer)"),
+            q("trace_block"; [$n]; ""),
+            q("trace_replayBlockTransactions"; [$n, ["trace", "stateDiff"]]; "")),
+        ([.[] | .txs[]] | reverse | .[:$max][]
+          | q("debug_traceTransaction"; [., {tracer: "callTracer"}]; "(callTracer)"),
+            q("debug_traceTransaction"; [., {tracer: "prestateTracer"}]; "(prestateTracer)")) ]
+      | to_entries[] | .value + {id: (.key + 1)}' "$W/tb" > "$W/qr0"
+    jq -c 'del(.l)' "$W/qr0" > "$W/qr"
+    jq -c '.method += .l | del(.l)' "$W/qr0" > "$W/qr_lab"
+  fi
+  sh "$R/scripts/node-rpc/record.sh" "$RPC" "$W/qr" > "$W/rust_r"
+  sh "$R/scripts/node-rpc/record.sh" "$TL" "$W/qr" > "$W/tl_r"
   # pause the fetcher until the follower's head holds still
   touch "$O/inround"; kill -STOP "$SP"
   P0=$(tlhead); k=0
@@ -134,7 +171,7 @@ round() { # first last
       print n + 0 >> (D "/../oracle_skipped") }'
     mv "$W/qt_lab.k" "$W/qt_lab"; mv "$W/rust_t.k" "$W/rust_t"; mv "$W/tl_t2.k" "$W/tl_t2"
   fi
-  cat "$W/qb" "$W/qt_lab" > "$W/q"; cat "$W/rust_b" "$W/rust_t" > "$W/rust"; cat "$W/tl_b" "$W/tl_t2" > "$W/tl"
+  cat "$W/qb" "$W/qr_lab" "$W/qt_lab" > "$W/q"; cat "$W/rust_b" "$W/rust_r" "$W/rust_t" > "$W/rust"; cat "$W/tl_b" "$W/tl_r" "$W/tl_t2" > "$W/tl"
   MAX=20 sh "$R/scripts/node-rpc/compare.sh" "$W/q" "$W/rust" "$W/tl" > "$W/cmp" 2> "$W/mis" || true
   grep -v '^rpc parity' "$W/cmp" >> "$O/parity.all"
   if [ -s "$W/mis" ]; then echo "round $F..$L head $H" >> "$O/mismatch.txt"; cat "$W/mis" >> "$O/mismatch.txt"; fi
@@ -161,6 +198,11 @@ report() {
   echo "import us per block: $(awk '$1 == "blk" { for (i = 4; i <= NF; i++) if ($i ~ /^us=/) print substr($i, 4) }' "$O/follow.log" | dist)"
   echo "block timestamp to import ms: $(awk '$1 == "blk" { for (i = 4; i <= NF; i++) if ($i ~ /^lag_ms=/) print substr($i, 8) }' "$O/follow.log" | tail -n +3 | dist)"
   echo "follower blk lines: $(grep -c '^blk ' "$O/follow.log" || true), not all_ok: $(grep '^blk ' "$O/follow.log" | grep -c -v 'exec=ok gas=ok rcpt=ok bloom=ok' || true), reorgs noted: $(grep -c reorg "$O/fetch.log" || true)"
+  # the RPC's window and the trace capture ring, from the last summary line
+  S=$(grep '^summary' "$O/follow.log" | tail -1)
+  echo "rpc window: $(echo "$S" | grep -o 'rpc_oldest=.*' || echo none)$(echo "$S" | awk '{ for (i = 1; i <= NF; i++) { split($i, a, "="); v[a[1]] = a[2] } }
+    v["trace_blocks"] > 0 { printf ", trace bytes per block %d", v["trace_bytes"] / v["trace_blocks"] }
+    v["rpc_blocks"] > 0 { printf ", block ring bytes per block %d", v["rpc_bytes"] / v["rpc_blocks"] }')"
   echo "rounds: $rounds, failed: $failed, fetcher restarts: $restarts, oracle answers left out (differing, Rust head past H): $(awk '{ s += $1 } END { print s + 0 }' "$O/oracle_skipped")"
 }
 # a round runs in a child (set -e holds there) so that a failed one ends

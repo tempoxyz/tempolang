@@ -7,7 +7,8 @@
 // Store (rs_*): each imported block is one record in an mmap'd ring of
 // RS_CAP bytes: a header, one RS_TX entry per tx (sender, hash, fee payer,
 // receipt fields), the raw block (debug_getRawBlock bytes) and the
-// receipts' log lists. Blocks are found by number (slot number % RS_SLOTS)
+// receipts' log lists ("H <port> <bytes>" sets another size, before the
+// RPC starts). Blocks are found by number (slot number % RS_SLOTS)
 // and by hash, txs by hash (open-addressed tables whose hits are checked
 // against the record, so stale entries are harmless). The oldest records
 // are evicted as the ring wraps; a block at or below the head (a reorg)
@@ -32,6 +33,7 @@ const RS_F_RCPT = 1;         // receipts recorded (executed)
 const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
 var rs_mem: u64;
+var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size)
 var rs_head_off: u64;        // next write offset
 var rs_num: [u64; RS_SLOTS]; // number + 1 of the record in the slot, 0 empty
 var rs_off: [u64; RS_SLOTS];
@@ -59,7 +61,10 @@ fn rpc_init() -> u64 {
         return 0;
     }
     rpc_on = 1;
-    rs_mem = mmap(RS_CAP);
+    if rs_cap == 0 {
+        rs_cap = RS_CAP;
+    }
+    rs_mem = mmap(rs_cap);
     rs_ht_key = mmap(RS_HT * 8);
     rs_ht_num = mmap(RS_HT * 8);
     rs_tx_key = mmap(RS_TXHT * 8);
@@ -176,12 +181,23 @@ fn rs_tx_put(h32: u64, num: u64, idx: u64) -> u64 {
 
 // Room for a record of n bytes: wraps the ring and evicts the oldest
 // records it overlaps; returns the offset, or RS_NONE when n is too big.
+// On a wrap the records left between the last write and the ring's end
+// (the oldest) go first, so the eviction below meets the records at the
+// ring's start in write order.
 fn rs_alloc(n: u64) -> u64 {
-    if n > RS_CAP / 4 {
+    if n > rs_cap / 4 {
         return RS_NONE;
     }
     let h = (rs_head_off + 7) / 8 * 8;
-    if h + n > RS_CAP {
+    if h + n > rs_cap {
+        while rs_fifo_n > 0 && rs_fifo_o[rs_fifo_t] >= h fuel RS_SLOTS {
+            let s = rs_fifo_s[rs_fifo_t];
+            if rs_off[s] == rs_fifo_o[rs_fifo_t] {
+                rs_num[s] = 0;
+            }
+            rs_fifo_t = (rs_fifo_t + 1) % RS_SLOTS;
+            rs_fifo_n = rs_fifo_n - 1;
+        }
         h = 0;
     }
     while rs_fifo_n > 0 fuel RS_SLOTS {
@@ -198,6 +214,39 @@ fn rs_alloc(n: u64) -> u64 {
     }
     rs_head_off = h + n;
     return h;
+}
+
+// The blocks the ring keeps (bytes 0) or their bytes (bytes 1).
+fn rs_kept(bytes: u64) -> u64 {
+    let n = 0;
+    let i = 0;
+    while i < rs_fifo_n fuel RS_SLOTS {
+        let f = (rs_fifo_t + i) % RS_SLOTS;
+        let s = rs_fifo_s[f];
+        if rs_num[s] != 0 && rs_off[s] == rs_fifo_o[f] {
+            if bytes == 1 {
+                n = n + rs_len[s];
+            } else {
+                n = n + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// The oldest block the ring keeps, or RS_NONE.
+fn rs_oldest() -> u64 {
+    let i = 0;
+    while i < rs_fifo_n fuel RS_SLOTS {
+        let f = (rs_fifo_t + i) % RS_SLOTS;
+        let s = rs_fifo_s[f];
+        if rs_num[s] != 0 && rs_off[s] == rs_fifo_o[f] {
+            return rs_num[s] - 1;
+        }
+        i = i + 1;
+    }
+    return RS_NONE;
 }
 
 fn rs_fifo_push(s: u64, o: u64) -> u64 {
