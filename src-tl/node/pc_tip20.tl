@@ -389,6 +389,9 @@ fn np_t20_transfer(tok: u64, from20: u64, spender20: u64, to20: u64, amount: u64
 }
 
 fn np_t20_approve(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
+    if gas_tempo >= TEMPO_T8 {
+        return np_t20_approve_lg(tok, owner20, spender20, amount);   // pc_t20lg.tl
+    }
     let k = np_tb(11);
     np_allow_slot(k, owner20, spender20);
     let v = np_tb(12);
@@ -552,6 +555,9 @@ fn np_t20_mint_rest(tok: u64, to0: u64, to20: u64, amount: u64, memo32: u64, ts:
 }
 
 fn np_t20_burn(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
+    if gas_tempo >= TEMPO_T8 {
+        return np_t20_burn_lg(tok, sender20, amount, memo32);   // pc_t20lg.tl
+    }
     let r = NP_OK;
     if gas_tempo >= TEMPO_T3 {
         r = np_t20_paused(tok);
@@ -1716,6 +1722,9 @@ fn np_t20_burn_blocked(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64
 // burn_blocked(msg_sender, owner, amount, check_protected): without the
 // check (ReceivePolicyGuard burnBlockedReceipt) the funds burn from the guard.
 fn np_t20_burn_blocked_x(tok: u64, sender20: u64, from20: u64, amount: u64, chk: u64) -> u64 {
+    if chk && gas_tempo >= TEMPO_T8 {
+        return np_t20_burn_blocked_lg(tok, sender20, from20, amount);   // pc_t20lg.tl
+    }
     let r = NP_OK;
     if gas_tempo >= TEMPO_T3 {
         r = np_t20_paused(tok);
