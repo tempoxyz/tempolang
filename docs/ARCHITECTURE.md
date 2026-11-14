@@ -559,8 +559,10 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   replacement at its nonce), the block is selected and executed again.
   From the first transaction that starts after the build deadline (300 ms
   after node_propose began; VG_BUILD_MS) the rest wait for a later block,
-  so a proposal leaves inside its view; each "P" line ends with the
-  build's time (b=<ms>). The transactions root, gas used, receipts root,
+  so a proposal leaves inside its view; each "P" line carries the
+  build's time (b=<ms>), and every "P" and "F" line ends with the wall
+  clock (w=<unix ms>) so a soak's proposals and finalizations line up
+  with the other nodes' logs. The transactions root, gas used, receipts root,
   logs bloom and state root of that execution are sealed in, and the block
   is verified like a peer's; should a block with skipped transactions not
   verify, it is built again by striking and executing again. tests/node/val_full rebuilds the
@@ -654,8 +656,20 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   At a higher rate, scripts/mixnet/load.sh signs in tempolang
   (drivers/node_load.tl): EIP-1559 TIP-20 transfers and 0x76
   transactions on the protocol nonce, reused and fresh 2D nonce keys,
-  the expiring nonce key and a non-default fee token, half of the senders
-  only into the tl validators' mempool files. One hour on 4 tempo and 3 tl
+  the expiring nonce key, a non-default fee token, an access key (each
+  sender's first authorizes it in a root-signed key authorization with
+  spending limits on the transfer and fee tokens, then V2 keychain
+  signatures; load.sh reads the key's state from AccountKeychain getKey)
+  and a sponsor (another sender's fee payer signature, who pays the fee;
+  MIX's last two weights), half of the senders
+  only into the tl validators' mempool files. On a tempo v1.18.3 --dev
+  chain over the localnet genesis, 45 s at 8 tx/s with those two weighted
+  up landed all 360 transactions with status 1 (86 access key, 92
+  sponsored); tests/node/keychain's devnet_load_* pin six of its blocks,
+  which the tl node imports with matching gas and receipts. On
+  tests/node/tlnet's five tl validators alone, 90 s at 3 tx/s into one
+  validator's RPC landed all 271 with status 1 (48 access key, 77
+  sponsored), read from another's. One hour on 4 tempo and 3 tl
   validators (one shared, overloaded host) at 20 tx/s with five bursts of
   300 (one in reverse nonce order) and a tl validator restarted mid-burst:
   19.7 tx/s landed (blocks of up to 230 transactions, 0.47 s apart); of

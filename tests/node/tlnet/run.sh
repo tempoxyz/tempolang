@@ -72,7 +72,7 @@ start() {
   "$V" "8${1}00" "$(cat "$OUT/key$1")" "$(cat "$OUT/sharearg$1")" "$OUT/genesis.json" 1000 "$OUT/j$1" 2000 0 < "$OUT/in$1" >> "$OUT/o$1" 2>> "$OUT/e$1" &
   eval "P$1=$!"; PIDS="$PIDS $!"
 }
-# the highest finalized height of slot $1 (F <view> <digest>[ *] n=<height>;
+# the highest finalized height of slot $1 (F <view> <digest>[ *] n=<height> w=<ms>;
 # a finalization still missing blocks says pending, and n= comes later)
 fin() { awk '$1 == "F" { for (i = 4; i <= NF; i++) if ($i ~ /^n=/ && substr($i, 3) + 0 > m) m = substr($i, 3) + 0 } END { print m + 0 }' "$OUT/o$1" 2> /dev/null || echo 0; }
 low() { m=; for i in $SLOTS; do f=$(fin $i); [ -z "$m" ] || [ "$f" -lt "$m" ] && m=$f; done; echo "$m"; }
@@ -117,7 +117,7 @@ SLOTS="2 3 4 5 7"; c=$(high)
 if x=$(reach $((c + 10)) 60); then echo "slot 6 gone, 5 of 7 finalize: ok"; echo "  took ${x}s" >&2; else echo "slot 6 gone, 5 of 7 finalize: FAIL (lowest $(low), from $c)"; fail=1; fi
 bad=$(disagree); [ "$bad" = 0 ] && echo "digests agree: ok" || { echo "digests agree: FAIL ($bad heights)"; fail=1; }
 # every F line whole: nothing printed while a block commits lands in it
-nf=$(cat "$OUT"/o? | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pend| fail=[0-9]+)$' || :)
+nf=$(cat "$OUT"/o? | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pend| fail=[0-9]+) w=[0-9]{13}$' || :)
 [ "$nf" = 0 ] && echo "F lines whole: ok" || { echo "F lines whole: FAIL ($nf)"; fail=1; }
 echo "tlnet: finalized $(low)..$(high), disagreements $bad" >&2
 [ $fail = 0 ] && echo "tlnet: ok" || { echo "tlnet: FAIL"; [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$OUT"/j? "$OUT"/m? "$KEEP"/ 2> /dev/null || :; }; }
