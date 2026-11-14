@@ -167,7 +167,7 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links one so far: `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+The node links two: `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
 the committed file is not gen0's output for the program as it stands).
 handler.tl maps its cells onto the Nonce precompile's storage slots and
@@ -175,9 +175,35 @@ runs the 0x76 handler's 2D nonce increment (increment_nonce, every fork)
 and, from T11 (the fork nonce.tl models), the expiring-nonce check and ring
 update (check_and_mark_expiring_nonce, its witness the ring pointer)
 through it; the pre-T11 expiring path (30 s window, 300,000-entry ring)
-stays hand-written. Every other precompile is still the hand-written
-`src-tl/node/pc_*.tl`, checked against the reference only by the pcvec
-vectors, the oracle traces of its program and replay.
+stays hand-written.
+
+The second is `src-tl/node/pc_lg_tip20.tl`, gen0's module of
+examples/tip20.tl (prefix tlg_tip20, 1,198 lines; with the nonce module's
+160, 1,358 generated node lines, up from 160). From T8 (the post-T8
+balance path the program models), TIP-20 transfer, transferWithMemo,
+transferFrom, transferFromWithMemo, mint and mintWithMemo, wherever the
+node calls them (the selectors, fee collection and refunds, the DEX and
+channels), run the module's op between the recipient's resolution and the
+events (`src-tl/node/pc_t20lg.tl`). Its hooks put the cells on the token's
+storage and charge each one as the reference touches it: a load the
+program repeats right after a require (for -= and +=) is free until a put,
+so a self-transfer loads, stores, loads and stores its one balance as the
+reference does; the externs run the node's own checks, metered, at the
+point the program reads them (the policy's is_authorized_as, the access
+key's spending limit, validate_inbound_or_block). Two reference orders
+differ from the program's checks-then-writes form and are kept by the
+hooks: mint loads the total supply right after the issuer check, and
+transferFrom stores the consumed allowance when it checks it, before
+validate_inbound_or_block (the program's later store of the same value is
+then not repeated; another value aborts). A hook that halts or reverts
+aborts the op with no cell written (the checker proved every require
+precedes every write), and a blocked inbound (TIP-1028 escrow, which the
+program leaves out) finishes as before, to the guard. TOKEN is set per
+token through tlg_tip20_const. pcvec stays 1,038 cases, 0 DIFF, and the
+node's pc, fee, keychain and chan groups pass. The other 20 TIP-20 ops and
+every other precompile are still the hand-written `src-tl/node/pc_*.tl`,
+checked against the reference only by the pcvec vectors, the oracle traces
+of its program and replay.
 
 ### tl0
 
