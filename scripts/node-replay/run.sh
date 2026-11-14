@@ -17,6 +17,9 @@
 #      blocks (default 50000), at the end, and at a stop on a bad block that
 #      committed nothing (its parent); when SNAP exists at start the replay
 #      resumes from it (its state root checked) and fetches from its block + 1.
+#      SENDERS: n > 0 recovers the senders of the replayed blocks in n
+#      drivers/node_senders.tl processes beside the follower
+#      (scripts/node-replay/senders.sh; SBIN: a built one); default 0.
 set -eu
 TLC=$1; RPC=$2; LAST=${3:-head}; FOLLOW=${4:-1}
 D=$(dirname "$0"); R=$D/../..
@@ -24,6 +27,11 @@ NET=${NET:-presto}; EVERY=${EVERY:-100000}; LIVE_GAP=${LIVE_GAP:-2000}
 BIN=${BIN:-}
 if [ -z "$BIN" ]; then BIN=$(mktemp -d)/node_follow; STATE_FILES=full sh "$R/scripts/node-follow/build.sh" "$TLC" "$BIN" >&2; fi
 SNAP=${SNAP:-}; SNAP_EVERY=${SNAP_EVERY:-50000}
+SENDERS=${SENDERS:-0}; SBIN=${SBIN:-}
+if [ "$SENDERS" -gt 0 ] && [ -z "$SBIN" ]; then SBIN=$(mktemp -d)/node_senders; sh "$D/senders.sh" build "$TLC" "$SBIN"; fi
+fetch() {
+  if [ "$SENDERS" -gt 0 ]; then sh "$D/fetch.sh" "$@" | sh "$D/senders.sh" run "$SBIN" "$SENDERS"; else sh "$D/fetch.sh" "$@"; fi
+}
 NEXT=1
 if [ -n "$SNAP" ] && [ -f "$SNAP" ]; then
   # the snapshot's block number: the header's third u64 (little-endian)
@@ -46,7 +54,7 @@ head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application
     if [ "$LAST" != head ] && [ "$H" -gt "$LAST" ]; then H=$LAST; fi
     if [ "$NEXT" -le "$H" ]; then
       echo "replay: fetching $NEXT..$H" >&2
-      sh "$D/fetch.sh" "$RPC" "$NEXT" "$H"
+      fetch "$RPC" "$NEXT" "$H"
       NEXT=$((H + 1))
     fi
     if [ "$LAST" != head ] && [ "$NEXT" -gt "$LAST" ]; then break; fi

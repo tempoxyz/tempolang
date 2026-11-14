@@ -627,7 +627,14 @@ next block's header checks and the fin identities, written to `<path>.tmp`
 and renamed; `U <path>` resumes from one instead of genesis, re-hashing every
 key and code and checking the rebuilt root against the snapshot's
 (`snapshot_root=ok|bad`). `SNAP=<file> scripts/node-replay/run.sh` writes
-one every `SNAP_EVERY` blocks and resumes from it on the next start. Without it the node is stateless: each block's parent state is the sparse
+one every `SNAP_EVERY` blocks and resumes from it on the next start;
+`SENDERS=<n>` recovers the replayed blocks' senders in n
+`drivers/node_senders.tl` processes beside the follower
+(`scripts/node-replay/senders.sh`: line k to worker k mod n, merged back in
+order), each block arriving as `N <hints> <raw block>` (per tx a status byte
+and the sender; import.tl `imp_hint`), and the follower recovers only the
+txs whose hint failed. `tests/node/senders` checks equal verdicts with and
+without hints and that a flipped hint changes the block's verdict. Without it the node is stateless: each block's parent state is the sparse
 trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
