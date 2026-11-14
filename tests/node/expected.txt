@@ -351,6 +351,35 @@ moderato_kc_auth_maxexpiry sighash: senders 0 7 0 0
 moderato_kc_auth_maxexpiry sighash: senders 2 5 0 0
 moderato_kc_auth_maxexpiry sighash: senders 118 10 0 0
 moderato_kc_auth_maxexpiry sighash: sig 0 10
+moderato_kc_genesis_expiry import: lane_canary 99270 hf=0 np_gas=113942 at_budget=105 below_budget=105
+moderato_kc_genesis_expiry import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=8 genesis=0 genesis_root=0 unlinked=0
+moderato_kc_genesis_expiry import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_kc_genesis_expiry import: lanes payment=5 non_payment=2 system=1 np_gas_max=113942 incentive_blocks=0
+moderato_kc_genesis_expiry import: classify txs=7 payment_v1=5 payment_v2=5 payment_v3=5
+moderato_kc_genesis_expiry import: canary parent_hash tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary number tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary gas_used tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary millis tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary timestamp tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary base_fee tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary general_gas tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary shared_gas tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary gas_limit_delta tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary ommers_hash tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary nonce tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary tx_root tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary wd_root tried=0 rejected=0
+moderato_kc_genesis_expiry import: canary extra tried=0 rejected=0
+moderato_kc_genesis_expiry replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=8 tx_hash_ok=8
+moderato_kc_genesis_expiry replay: type 0 2 0
+moderato_kc_genesis_expiry replay: type 2 2 0
+moderato_kc_genesis_expiry replay: type 118 4 0
+moderato_kc_genesis_expiry canary: canary_blocks=1 mutants=75 rejected=75 accepted=0 skipped=0
+moderato_kc_genesis_expiry sighash: blocks=1 bad=0 txs=8 sig_reenc_ok=4 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_kc_genesis_expiry sighash: type 0 2
+moderato_kc_genesis_expiry sighash: type 2 2
+moderato_kc_genesis_expiry sighash: type 118 4
+moderato_kc_genesis_expiry sighash: sig 0 4
 moderato_kc_getcalls_37377378 import: lane_canary 37377378 hf=15 np_gas=10244694 at_budget=105 below_budget=incentive_gas
 moderato_kc_getcalls_37377378 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=7 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_getcalls_37377378 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
