@@ -38,3 +38,4 @@ fn main() -> u64 {
     span_copy8(b, 4, b, 4);
     return span_sum(w, N);
 }
+@legacy;

@@ -260,3 +260,4 @@ fn ripemd160_drv_main() -> u64 {
     }
     return rmdd_run();
 }
+@legacy;

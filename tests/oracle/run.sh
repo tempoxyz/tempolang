@@ -65,7 +65,7 @@ build() {
 S=$ROOT/src-tl
 CORE="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/oracle/native.tl $S/oracle/replay.tl"
 # The replay with gen0's module as its native side (tests below add the module).
-CORE_G0="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/exec/word.tl $S/lib/ledger_rt.tl"
+CORE_G0="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/exec/word.tl $S/node/pc_lg.tl"
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done; }
 if [ -z "${LIST:-}" ]; then
@@ -252,6 +252,11 @@ for prog in $(awk '!/^#/ && NF { print $2 }' "$D/traces.txt" | sort -u); do
   G=$T/g0.$nj; mkdir -p "$G"
   if ! "$T/gen0" "$ROOT/$prog" g0m > "$G/mod.tl"; then
     bad "gen0 $b" "gen0 rejects $prog"; exit
+  fi
+  # A module the node links (node/pc_lg_<b>.tl, prefix tlg_<b>) is gen0's
+  # output for the program as it stands.
+  if [ -f "$S/node/pc_lg_$b.tl" ] && ! (cd "$ROOT" && "$T/gen0" "$prog" "tlg_$b" | cmp -s - "$S/node/pc_lg_$b.tl"); then
+    bad "gen0 $b" "src-tl/node/pc_lg_$b.tl is stale: regenerate it with gen0 $prog tlg_$b"; exit
   fi
   T=$G build replay $CORE_G0 "$G/mod.tl" $S/oracle/native_g0.tl $S/oracle/replay.tl $S/drivers/oracle_replay.tl > "$G/b.out"
   grep -q '^PASS' "$G/b.out" || { bad "gen0 $b" "build: $(tail -c 300 "$G/b.out")"; exit; }

@@ -1079,3 +1079,4 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     return NP_OK;
 }
 
+@legacy;

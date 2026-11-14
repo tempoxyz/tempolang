@@ -242,3 +242,4 @@ fn p256_drv_main() -> u64 {
     }
     return 0;
 }
+@legacy;

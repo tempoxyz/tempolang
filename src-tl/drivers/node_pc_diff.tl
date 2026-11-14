@@ -585,3 +585,4 @@ fn main() -> u64 {
     return bad;
 }
 
+@legacy;

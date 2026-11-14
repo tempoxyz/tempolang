@@ -1966,3 +1966,4 @@ fn tg_print() -> u64 {
     tg_n = mark;
     return 0;
 }
+@legacy;

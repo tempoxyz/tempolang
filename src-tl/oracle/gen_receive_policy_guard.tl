@@ -278,3 +278,4 @@ fn gen_receive_policy_guard_step(step: u64) -> u64 {
     grp_key(grp_kw);
     return grp_release(k, grp_kw);
 }
+@legacy;

@@ -329,3 +329,4 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
+@legacy;

@@ -57,3 +57,4 @@ fn zevm_req_addr(k: u64) -> u64 {
 fn zevm_req_len(k: u64) -> u64 {
     return k & 0;
 }
+@legacy;

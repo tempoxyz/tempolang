@@ -519,3 +519,4 @@ fn xr_shani() -> u64 {
     return 0;
 }
 
+@legacy;

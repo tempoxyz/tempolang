@@ -31,3 +31,4 @@ fn on_msg(d: u64, m: u64) -> u64 {
     return fresh(d, m);
 }
 fn main() -> u64 { return on_msg(1, 5) + on_msg(1, 6); }
+@legacy;

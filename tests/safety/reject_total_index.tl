@@ -16,3 +16,4 @@ fn main() -> u64 {
     msg[5] = 77;
     return body_last();
 }
+@legacy;

@@ -1439,3 +1439,4 @@ fn zc_shr(d: u64, n: u64, v: u64) -> u64 {
     w_set64(zc_shw, n);
     return w_shr(d, zc_shw, v);
 }
+@legacy;

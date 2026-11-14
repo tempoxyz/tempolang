@@ -763,3 +763,4 @@ fn vt_free_below() -> u64 {
     return 0;
 }
 
+@legacy;

@@ -846,3 +846,4 @@ fn rpc_more(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_rawReceipts) == 1 { rpc_extra_ret = m_raw_receipts(); return 1; }
     return 0;
 }
+@legacy;

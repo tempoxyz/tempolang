@@ -23,3 +23,4 @@ fn main() -> u64 {
     vt_apply(1);
     return node_finalized(1) + pool[1];
 }
+@legacy;

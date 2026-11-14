@@ -14,3 +14,4 @@ var skf: [u64; 32];
     return s;
 }
 fn main() -> u64 { return sum(); }
+@legacy;

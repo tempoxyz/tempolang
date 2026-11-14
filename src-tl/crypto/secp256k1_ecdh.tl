@@ -266,3 +266,4 @@ fn ecdh_mul(k32: u64, p64: u64, out64: u64) -> u64 {
     ct_ecdh_mul(out64);
     return 1;
 }
+@legacy;

@@ -426,3 +426,4 @@ fn pf_answer() -> u64 {
     rj_end_obj();
     return 0;
 }
+@legacy;

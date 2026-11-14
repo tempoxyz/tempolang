@@ -1687,3 +1687,4 @@ fn ldump() -> u64 {
     return 0;
 }
 
+@legacy;

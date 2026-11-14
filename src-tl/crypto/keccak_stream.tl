@@ -94,3 +94,4 @@ fn kx_digest(ctx: u64, out: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

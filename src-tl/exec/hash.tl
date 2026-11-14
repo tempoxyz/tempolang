@@ -13,3 +13,4 @@ fn w_keccak(d: u64, buf: u64, off: u64, n: u64) -> u64 {
     store64(d + 24, a);
     return 0;
 }
+@legacy;

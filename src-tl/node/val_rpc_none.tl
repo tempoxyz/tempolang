@@ -22,3 +22,4 @@ fn vt_wants_receipts() -> u64 {
 @cap(final) fn vt_committed(s: u64) -> u64 {
     return 0;
 }
+@legacy;

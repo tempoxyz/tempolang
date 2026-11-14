@@ -1214,3 +1214,4 @@ fn ed25519_verify_ns(pk: u64, ns: u64, nslen: u64, msg: u64, n: u64, sig: u64) -
     ed_ns_on = 0;
     return r;
 }
+@legacy;

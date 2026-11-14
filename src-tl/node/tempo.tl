@@ -348,3 +348,4 @@ fn enc_tx(i: u64) -> u64 {
     enc_tx_2718(i);
     return enc_wrap_end(s, 0x80);
 }
+@legacy;

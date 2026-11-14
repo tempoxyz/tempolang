@@ -329,3 +329,4 @@ fn mc_hc_put_trace(lg: u64, qcap: u64) -> u64 {
     }
     return 1;
 }
+@legacy;

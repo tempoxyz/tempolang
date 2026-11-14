@@ -64,3 +64,4 @@ fn main() -> u64 {
     if id(g) != 5 || id(C) != 3 || id(s.n) != 42 || id(bytes[1]) != 201 { return 10; }
     return 0;
 }
+@legacy;

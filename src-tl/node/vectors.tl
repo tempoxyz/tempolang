@@ -180,3 +180,4 @@ fn skip_line() -> u64 {
     }
     return 0;
 }
+@legacy;

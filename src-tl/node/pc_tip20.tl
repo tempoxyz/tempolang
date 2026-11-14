@@ -2473,3 +2473,4 @@ fn np_t20_ovf() -> u64 {
     np_out_len = 36;
     return NP_REV;
 }
+@legacy;

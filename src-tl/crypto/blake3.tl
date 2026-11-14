@@ -543,3 +543,4 @@ fn b3_derive(ctx: u64, ctxn: u64, src: u64, n: u64, out: u64, outn: u64) -> u64 
     b3_update(src, n);
     return b3_finalize(out, outn);
 }
+@legacy;

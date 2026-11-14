@@ -1629,3 +1629,4 @@ fn xjk8_build() -> u64 {
     jm_fn(xjk8_fn, xj_len, bufaddr(xj_jm_names), 7);
     return xjk8_fn;
 }
+@legacy;

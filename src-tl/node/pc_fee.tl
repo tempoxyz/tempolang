@@ -863,3 +863,4 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
 
 
 
+@legacy;

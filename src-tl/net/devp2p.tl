@@ -335,3 +335,4 @@ fn dp_reason(msg: u64, n: u64) -> u64 {
     }
     return 255;
 }
+@legacy;

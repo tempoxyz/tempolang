@@ -314,3 +314,4 @@ fn rlp_check_at(p: u64, lim: u64, depth: u64) -> u64 {
 fn rlp_check(buf: u64, off: u64, end: u64) -> u64 {
     return rlp_check_at(buf + off, buf + end, 0);
 }
+@legacy;

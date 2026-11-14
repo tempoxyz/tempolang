@@ -14,3 +14,4 @@ fn main() -> u64 {
     }
     return n;
 }
+@legacy;

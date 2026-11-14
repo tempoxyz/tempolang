@@ -119,3 +119,4 @@ fn ef_report() -> u64 {
     put('\n');
     return 0;
 }
+@legacy;

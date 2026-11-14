@@ -38,3 +38,4 @@ fn zd_hex(v: u64) -> u64 {
     if v < 10 { return '0' + v; }
     return 'a' + v - 10;
 }
+@legacy;

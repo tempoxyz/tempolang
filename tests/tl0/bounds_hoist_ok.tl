@@ -10,3 +10,4 @@ fn f(o: u64) -> u64 {
     return a[o + 7] + b[o * 2 + 1];
 }
 fn main() -> u64 { let i = 0; while i < 12 fuel 13 { b[i] = i; i = i + 1; } return f(2) + f(4) + f(0); }
+@legacy;

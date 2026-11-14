@@ -1809,3 +1809,4 @@ fn rpc_pool(m: u64, mn: u64) -> u64 {
     return 0;
 }
 
+@legacy;

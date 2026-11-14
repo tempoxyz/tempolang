@@ -269,6 +269,41 @@ for spec in presto_fin:32768 presto_fin:57344 moderato_43m:40960; do
       else o[m]++ }
     END { for (x in n) printf "code_%s: %s traced %d/%d, unavailable %d/%d, older %d\n", tag, x, k[x], t[x], uk[x], u[x], o[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
 done
+# The read workers (node/rpc_workers.tl): devnet_dev's requests over HTTP,
+# one at a time, from a follower with 4 workers (H <port> 0 0 4) once it
+# holds the chain, through drivers/rpc_bench.tl's dump mode: the same
+# answers as the J lines; then 8 connections of head reads kept busy while
+# the chain imports again in a fresh follower, a generation per block, every
+# request answered.
+"$TLC" build0 src-tl/rt.tl src-tl/drivers/rpc_bench.tl -o "$OUT/rpc_bench"
+P=$(( 20000 + $$ % 20000 ))
+fx=devnet_dev
+: > "$OUT/q"; : > "$OUT/ref"
+for x in "" more_ proof_ trace_ hist_; do
+  if [ -f "$D/$fx/${x}requests.jsonl.gz" ]; then
+    gzip -dc "$D/$fx/${x}requests.jsonl.gz" >> "$OUT/q"
+    gzip -dc "$D/$fx/${x}rust.jsonl.gz" >> "$OUT/ref"
+  fi
+done
+last=$(gzip -dc "$D/$fx/stream.txt.gz" | awk '$1 == "B" { n = $2 } END { printf "0x%x", n }')
+echo 'bn {"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' > "$OUT/bnq"
+rpcw_head() { # the follower's head once it answers (empty before)
+  "$OUT/rpc_bench" "$P" 1 1 1 1 < "$OUT/bnq" 2> /dev/null | jq -r '.result // empty' 2> /dev/null || :; }
+rm -f "$OUT/wdone"
+{ echo "H $P 0 0 4"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"
+  while [ ! -e "$OUT/wdone" ]; do sleep 0.1; done; } | "$OUT/follow_full" > "$OUT/wlog" &
+i=0; until [ "$(rpcw_head)" = "$last" ] || [ $i -gt 600 ]; do sleep 0.1; i=$((i + 1)); done
+sed 's/^/q /' "$OUT/q" | "$OUT/rpc_bench" "$P" 1 "$(wc -l < "$OUT/q")" 0 1 > "$OUT/wtl" || :
+touch "$OUT/wdone"; wait
+MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/wtl" 2>> "$OUT/mis" | grep 'rpc parity' | sed "s|^|workers $fx: |" >> "$OUT/actual" || true
+rm -f "$OUT/wdone"
+{ echo "H $P 0 0 4"; echo "Q 1000000 0"
+  gzip -dc "$D/$fx/stream.txt.gz" | awk '{ print } $1 == "R" { fflush(); system("sleep 0.01") }'
+  while [ ! -e "$OUT/wdone" ]; do sleep 0.1; done; } | "$OUT/follow_full" > "$OUT/wlog" &
+i=0; until [ -n "$(rpcw_head)" ] || [ $i -gt 600 ]; do sleep 0.1; i=$((i + 1)); done
+{ cat "$OUT/bnq"; echo 'blk {"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["latest",true]}'; } > "$OUT/lq"
+"$OUT/rpc_bench" "$P" 8 4000 < "$OUT/lq" | awk '$1 == "T" { printf "workers devnet_dev import: %d answered\n", $2 }' >> "$OUT/actual" || :
+touch "$OUT/wdone"; wait
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo

@@ -1436,3 +1436,4 @@ fn dw_poll(now: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

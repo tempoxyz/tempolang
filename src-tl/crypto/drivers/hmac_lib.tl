@@ -292,3 +292,4 @@ fn hmac_drv_main() -> u64 {
     }
     return hd_run();
 }
+@legacy;

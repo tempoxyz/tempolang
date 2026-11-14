@@ -3370,3 +3370,4 @@ fn ct_bp_cyc_sub2z(d: u64, r: u64, z: u64) -> u64 {
     return 0;
 }
 
+@legacy;

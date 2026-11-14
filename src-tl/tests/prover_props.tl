@@ -562,3 +562,4 @@ fn main() -> u64 {
     flush();
     return pp_fail;
 }
+@legacy;

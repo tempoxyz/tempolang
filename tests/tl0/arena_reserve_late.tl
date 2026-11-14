@@ -4,3 +4,4 @@ fn main() -> u64 {
     arena_reserve(4096);
     return 0;
 }
+@legacy;

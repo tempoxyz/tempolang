@@ -77,3 +77,4 @@ fn gen_zone_verifier_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
+@legacy;

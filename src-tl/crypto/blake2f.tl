@@ -196,3 +196,4 @@ fn blake2f_precompile(in: u64, n: u64, out: u64) -> u64 {
     }
     return 64;
 }
+@legacy;

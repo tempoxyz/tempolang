@@ -28,3 +28,4 @@ fn main() -> u64 {
     tbn_one(bufaddr(tbn_f2));
     return ci_done(bufaddr(tbn_lab));
 }
+@legacy;

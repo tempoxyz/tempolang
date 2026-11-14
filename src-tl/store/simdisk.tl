@@ -603,3 +603,4 @@ fn sd_stale(lo: u64, hi: u64, n: u64, c: u64) -> u64 {
 fn sd_corrupted() -> u64 {
     return sd_flag(6) | sd_flag(7);
 }
+@legacy;

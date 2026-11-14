@@ -85,3 +85,4 @@ fn main() -> u64 {
     if sbb(0, 0, 1) != 0xffffffffffffffff || carry() != 1 { return 85; }
     return 0;
 }
+@legacy;

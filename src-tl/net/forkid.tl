@@ -241,3 +241,4 @@ fn fi_validate(genesis: u64, gtime: u64, head: u64, htime: u64, rhash: u64, rnex
     }
     return FI_INCOMPAT;
 }
+@legacy;

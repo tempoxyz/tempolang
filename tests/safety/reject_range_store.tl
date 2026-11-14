@@ -10,3 +10,4 @@ fn set(i: u64, v: u64) -> u64 {
     return 0;
 }
 fn main() -> u64 { return set(1, 300); }
+@legacy;

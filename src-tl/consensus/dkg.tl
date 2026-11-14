@@ -867,3 +867,4 @@ fn dk_deal_log(out: u64) -> u64 {
     return p + 64;
 }
 
+@legacy;

@@ -8,3 +8,4 @@
 fn main() -> u64 {
     return f();
 }
+@legacy;

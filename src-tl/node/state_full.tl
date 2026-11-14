@@ -137,7 +137,7 @@ fn prestate_reset() -> u64 {
     return 0;
 }
 
-fn prestate_account(addr20: u64, bal32: u64, nonce: u64, code: u64, code_len: u64) -> u64 {
+fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
     sf_init();
     if sf_gen == 0 {
         return 0;
@@ -830,3 +830,4 @@ fn sfh_oldest() -> u64 {
 // Stats for reports.
 fn sf_stats_records() -> u64 { return sf_pn; }
 fn sf_stats_applied() -> u64 { return sf_applied; }
+@legacy;

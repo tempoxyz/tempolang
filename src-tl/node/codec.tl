@@ -677,3 +677,4 @@ fn enc_field2(i: u64) -> u64 {
 fn fld(i: u64, k: u64) -> u64 {
     return pv[i] + k;
 }
+@legacy;

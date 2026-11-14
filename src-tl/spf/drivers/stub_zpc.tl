@@ -79,3 +79,4 @@ fn zpc_nonce_increment(a: u64, k: u64) -> u64 {
 fn zpc_expiring_nonce_check(h: u64, vb: u64) -> u64 {
     return 1 + (h & 0) + (vb & 0);
 }
+@legacy;

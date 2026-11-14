@@ -99,7 +99,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted cap grant ";
+var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy cap grant ";
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
 // the pending ones while pass 1 reads them.
 var sf_rbnd: [u64; SYM_CAP];
@@ -217,7 +217,8 @@ fn sf_weq(st: u64, ws: u64, n: u64) -> u64 {
     return k == n;
 }
 
-// The attribute word symbol s spells: 1 init .. 6 consensus, or 0.
+// The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
+// 11 legacy, or 0.
 fn sf_word_of(s: u64) -> u64 {
     let n = sym_len[s];
     let st = sym_start[s];
@@ -242,8 +243,11 @@ fn sf_word_of(s: u64) -> u64 {
 }
 
 // Attributes before an item (pass 1, at the item's first token): read into
-// sf_pa / sf_pb for decl_fn; they must be followed by [priv] fn.
+// sf_pa / sf_pb for decl_fn; they must be followed by [priv] fn, or by ";"
+// as a module attribute (tl0c/checked.tl), which returns 1.
 fn sf_attrs() -> u64 {
+    sf_plg = 0;
+    sf_ptr = 0;
     sf_pa = 0;
     sf_pb = 0;
     sf_pr = 0;
@@ -308,10 +312,28 @@ fn sf_attrs() -> u64 {
             sf_ppre = tp + 1;
             tp = sf_match(tp) + 1;
         } else if w == 10 {
+            // @trusted("reason"): the reason is required.
+            if eat_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            if tok_kind[tp] != TK_STR {
+                t0_fail(60);
+            }
+            sf_ptr = tp + 1;
+            tp = tp + 1;
+            want_p(P_RP);
             sf_pa = sf_pa | SF_A_TRUSTED;
+        } else if w == 11 {
+            sf_plg = 1;
         } else {
-            ef_attr(w - 11);
+            ef_attr(w - 12);
         }
+    }
+    if any && tk_is_p(P_SEMI) {
+        return sf_module_attr();
+    }
+    if sf_plg {
+        t0_fail(60);
     }
     if any {
         let j = tp;
@@ -348,6 +370,8 @@ fn sf_attr_fn(name: u64) -> u64 {
     sf_bnd[name] = sf_pb;
     sf_rbnd[name] = sf_prr;
     sf_pret[name] = sf_ppre;
+    sf_trs[name] = sf_ptr;
+    sf_ptr = 0;
     ef_attr_fn(name);
     sf_pa = 0;
     sf_pb = 0;
@@ -2054,6 +2078,7 @@ fn sf_sccs() -> u64 {
 
 // The checks, after pass 2 (tl0c_main and tl0c_check0).
 fn sf_check() -> u64 {
+    sf_default_checks();
     sf_graph();
     ef_check();
     sf_dfs();
@@ -2093,6 +2118,7 @@ fn sf_check() -> u64 {
         }
         i = i + 1;
     }
+    sf_passes();
     return 0;
 }
 
@@ -2281,3 +2307,4 @@ fn sf_is_check0(a: u64) -> u64 {
     return 0;
 }
 
+@legacy;

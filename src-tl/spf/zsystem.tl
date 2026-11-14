@@ -347,3 +347,4 @@ fn zy_system_tx(to_w: u64) -> u64 {
     zevm_add_receipt(0, 1, 0);
     return 0;
 }
+@legacy;

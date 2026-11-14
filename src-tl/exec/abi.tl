@@ -101,3 +101,4 @@ const TXERR_INITCODE = 7;    // EIP-3860 initcode too large
 const TXERR_BLOB = 8;
 const TXERR_TYPE = 9;        // tx type not enabled in the fork
 const TXERR_OTHER = 10;
+@legacy;

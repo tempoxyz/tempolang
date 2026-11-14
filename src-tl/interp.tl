@@ -911,3 +911,4 @@ fn st_hash() -> u64 {
     }
     return total;
 }
+@legacy;

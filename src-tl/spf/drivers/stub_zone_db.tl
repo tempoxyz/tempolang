@@ -6,3 +6,4 @@
 fn zdb_init(root: u64, nodes: u64, nn: u64, codes: u64, nc: u64) -> u64 {
     return 4 + (root & 0) + (nodes & 0) + (nn & 0) + (codes & 0) + (nc & 0);
 }
+@legacy;

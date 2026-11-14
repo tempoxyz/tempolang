@@ -876,3 +876,4 @@ fn pg_gen() -> u64 {
     }
     return 0;
 }
+@legacy;

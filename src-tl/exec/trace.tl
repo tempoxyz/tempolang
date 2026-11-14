@@ -25,7 +25,7 @@
 const TR_MAXF = 262144;
 const TR_FS = 328;           // frame record bytes
 const TRF_PARENT = 0;        // parent frame + 1, 0 for a root
-const TRF_KIND = 8;          // TRK_*
+const TRF_KIND = 8;          // TraceKind
 const TRF_DEPTH = 16;
 const TRF_GAS = 24;          // gas the frame was given
 const TRF_LEFT = 32;         // gas it returned
@@ -34,7 +34,7 @@ const TRF_INN = 48;
 const TRF_OUT = 56;
 const TRF_OUTN = 64;
 const TRF_ST = 72;           // EV_OK / EV_REVERT / EV_ERR (EV_CONT while open)
-const TRF_HALT = 80;         // TRH_* of a frame that did not succeed
+const TRF_HALT = 80;         // the Halt of a frame that did not succeed
 const TRF_NCH = 88;          // children so far
 const TRF_FIRST = 96;        // first child + 1
 const TRF_NEXT = 104;        // next sibling + 1
@@ -54,30 +54,38 @@ const TRF_CODE_OFF = 304;    // the code the frame ran (heap offset, length; vmT
 const TRF_CODE_LEN = 312;
 const TRF_LOGK = 320;        // logs counted when the frame began (a failed frame takes its own back)
 
-const TRK_CALL = 0;
-const TRK_STATIC = 1;
-const TRK_DELEGATE = 2;
-const TRK_CALLCODE = 3;
-const TRK_CREATE = 4;
-const TRK_CREATE2 = 5;
-const TRK_SELFDESTRUCT = 6;
+// A frame's kind (TRF_KIND); the RPC's kind tables are indexed by it.
+enum TraceKind {
+    Call,
+    StaticCall,
+    DelegateCall,
+    CallCode,
+    Create,
+    Create2,
+    SelfDestruct,
+}
 
-const TRH_NONE = 0;
-const TRH_REVERT = 1;
-const TRH_OOG = 2;
-const TRH_NOTFOUND = 3;
-const TRH_FE = 4;
-const TRH_UNDER = 5;
-const TRH_OVER = 6;
-const TRH_JUMP = 7;
-const TRH_STATIC = 8;
-const TRH_CSIZE = 9;
-const TRH_CEF = 10;
-const TRH_COLLISION = 11;
-const TRH_DEPTH = 12;
-const TRH_FUNDS = 13;
-const TRH_OOB = 14;
-const TRH_NONCE = 15;
+// How a frame that did not succeed ended (TRF_HALT), as revm's
+// InstructionResult; the RPC's name tables (node/rpc_trace*.tl) are
+// indexed by it and list every variant (tl0c/enum.tl).
+enum Halt {
+    None,
+    Revert,
+    OutOfGas,
+    OpcodeNotFound,
+    InvalidFE,
+    StackUnderflow,
+    StackOverflow,
+    InvalidJump,
+    StaticChange,
+    CodeSizeLimit,
+    StartsWithEF,
+    Collision,
+    CallTooDeep,
+    OutOfFunds,
+    OutOfOffset,
+    NonceOverflow,
+}
 
 const TR_HEAP = 268435456;
 const TR_MAXL = 262144;
@@ -164,7 +172,7 @@ fn tr_addr(d: u64, w: u64) -> u64 {
 
 // Opens a frame of kind from account word from_w to account word to_w
 // carrying value word value_w (0: none), input n bytes at inp, gas.
-fn tr_enter(kind: u64, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, gas: Gas) -> u64 {
+fn tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if tr_nf == TR_MAXF {
         rt_fatal(91);
     }
@@ -218,9 +226,9 @@ fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
     store64(r + TRF_OUT, tr_bytes(out, outn));
     store64(r + TRF_OUTN, outn);
     if st == EV_REVERT {
-        store64(r + TRF_HALT, TRH_REVERT);
-    } else if st == EV_ERR && load64(r + TRF_HALT) == TRH_NONE {
-        store64(r + TRF_HALT, TRH_OOG);
+        store64(r + TRF_HALT, Halt.Revert);
+    } else if st == EV_ERR && load64(r + TRF_HALT) == Halt.None {
+        store64(r + TRF_HALT, Halt.OutOfGas);
     }
     if st != EV_OK {
         tr_logk = load64(r + TRF_LOGK);  // evm2-inspectors: a failed frame's logs leave the count
@@ -230,12 +238,12 @@ fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
 }
 
 // The open frame's halt reason (set before tr_exit; the first one stays).
-fn tr_fail(h: u64) -> u64 {
+fn tr_fail(h: Halt) -> u64 {
     if tr_cur == 0 {
         return 0;
     }
     let r = tr_fr(tr_cur - 1);
-    if load64(r + TRF_HALT) == TRH_NONE {
+    if load64(r + TRF_HALT) == Halt.None {
         store64(r + TRF_HALT, h);
     }
     return 0;
@@ -266,30 +274,30 @@ fn tr_mark_pre() -> u64 {
 // (evm.tl ev_exec_frame, before it restores the caller): the reasons revm
 // names, from the same checks ev_run makes.
 fn tr_halt(op: u64, gas: Gas, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
-    let h = TRH_OOG;
+    let h = Halt.OutOfGas;
     let t = ev_tab[op];
     if op == 0xfe {
-        h = TRH_FE;
+        h = Halt.InvalidFE;
     } else if op_valid[op] == 0 || t >= EV_TBAD {
-        h = TRH_NOTFOUND;
+        h = Halt.OpcodeNotFound;
     } else if gas < (t & EV_M32) {
-        h = TRH_OOG;
+        h = Halt.OutOfGas;
     } else if sp < ((t >> 32) & 255) {
-        h = TRH_UNDER;
+        h = Halt.StackUnderflow;
     } else if sp > (t >> 40) {
-        h = TRH_OVER;
+        h = Halt.StackOverflow;
     } else if op == 0x56 || op == 0x57 {
-        h = TRH_JUMP;
+        h = Halt.InvalidJump;
     } else if stat == 1 && (op == 0x55 || op == 0x5d || (op >= 0xa0 && op <= 0xa4) || op == 0xf0 || op == 0xf5 || op == 0xff) {
-        h = TRH_STATIC;
+        h = Halt.StaticChange;
     } else if stat == 1 && op == 0xf1 && w_is_zero(stk + 32 * (sp - 3)) == 0 {
-        h = TRH_STATIC;
+        h = Halt.StaticChange;
     } else if op == 0x3e {
         // RETURNDATACOPY past the return data
         let o = stk + 32 * (sp - 2);
         let s = stk + 32 * (sp - 3);
         if w_fits64(o) == 0 || w_fits64(s) == 0 || w_low64(s) > rdlen || w_low64(o) > rdlen - w_low64(s) {
-            h = TRH_OOB;
+            h = Halt.OutOfOffset;
         }
     }
     return tr_fail(h);
@@ -680,3 +688,4 @@ fn tr_frame_end(st: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

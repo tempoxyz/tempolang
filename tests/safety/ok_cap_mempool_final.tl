@@ -23,3 +23,4 @@ fn main() -> u64 {
     vt_apply(1);
     return pool[1];
 }
+@legacy;

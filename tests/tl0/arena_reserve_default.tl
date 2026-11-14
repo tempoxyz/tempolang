@@ -10,3 +10,4 @@ fn main() -> u64 {
     if b != a + (1 << 30) { return 1; }
     return 0;
 }
+@legacy;

@@ -7,3 +7,4 @@ fn main() -> u64 {
     i = i + 5;
     return a[i];
 }
+@legacy;

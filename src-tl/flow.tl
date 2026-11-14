@@ -511,3 +511,4 @@ fn flow_check(path: u64) -> u64 {
     return fl_nd;
 }
 
+@legacy;
