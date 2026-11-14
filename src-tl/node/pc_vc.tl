@@ -111,7 +111,7 @@ fn vc_load_str(s32: u64, dst: u64) -> u64 {
     if (load8(v + 31) & 1) == 0 {
         let l = load8(v + 31) / 2;
         if l > 31 {
-            return np_uns(121);                 // Fatal: short string length
+            return np_uns(121);                 // unreachable: Rust Fatal (short string length); only this precompile writes heads
         }
         hd_copy(dst, v, l);
         vc_sl = l;
@@ -119,7 +119,7 @@ fn vc_load_str(s32: u64, dst: u64) -> u64 {
     }
     let l = vc_long_len(v);
     if l == 0xffffffffffffffff {
-        return np_uns(122);                     // length past u32: UnderOverflow
+        return np_uns(122);                     // unreachable: Rust Panic(0x11) past u32; lengths are calldata-bounded
     }
     if l > VC_STRCAP {
         return np_uns(123);                     // unreachable: only calldata-bounded strings are stored
@@ -224,7 +224,7 @@ fn vc_store_str(s32: u64, p: u64, l: u64) -> u64 {
         if (load8(v + 31) & 1) != 0 {
             let pl = vc_long_len(v);
             if pl == 0xffffffffffffffff {
-                return np_uns(122);
+                return np_uns(122);             // unreachable: as above
             }
             let pch = (pl + 31) / 32;
             if pch > nch {
@@ -275,7 +275,7 @@ fn vc_delete_str(s32: u64) -> u64 {
     if (load8(v + 31) & 1) != 0 {
         let pl = vc_long_len(v);
         if pl == 0xffffffffffffffff {
-            return np_uns(122);
+            return np_uns(122);             // unreachable: as above
         }
         r = vc_clear_chunks(s32, 0, (pl + 31) / 32);
         if r != NP_OK {
@@ -366,7 +366,7 @@ fn vc_len() -> u64 {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
-        return np_uns(124);                     // length past u32: UnderOverflow
+        return np_uns(124);                     // unreachable: Rust Panic(0x11) past u32; the array only grows by push
     }
     np_pid = np_be(v + 24, 8);
     return NP_OK;
@@ -406,6 +406,21 @@ fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
     vc_sp = lp + 32;
     vc_sn = l;
     return 1;
+}
+
+// A uint64 / bool argument word as alloy decodes it: before T11 any word
+// (detokenize keeps the low 8 bytes; a bool is word != 0), from T11 only a
+// canonical one (strict: upper 24 bytes zero; 0 or 1).
+fn vc_u64_ok(inp: u64, i: u64) -> u64 {
+    return gas_tempo < TEMPO_T11 || hd_iszero(np_arg(inp, i), 24);
+}
+
+fn vc_bool_ok(inp: u64, i: u64) -> u64 {
+    return gas_tempo < TEMPO_T11 || np_arg_bool_ok(inp, i);
+}
+
+fn vc_bool(inp: u64, i: u64) -> u64 {
+    return hd_iszero(np_arg(inp, i), 32) == 0;
 }
 
 // The decoded String of the argument at vc_sp / vc_sn: invalid UTF-8 is
@@ -502,7 +517,7 @@ fn vc_put_val(at: u64, a20: u64) -> u64 {
 
 // addValidator(newValidatorAddress, publicKey, active, inbound, outbound)
 fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 5) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bool_ok(inp, 2) == 0 {
+    if np_need(n, 5) == 0 || np_arg_addr_ok(inp, 0) == 0 || vc_bool_ok(inp, 2) == 0 {
         return np_rev_empty();
     }
     let k = vc_arg_str(inp, n, 3);
@@ -554,7 +569,7 @@ fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
     let count = np_pid;
     let b = vc_w(14);
     vc_base(nv, b);
-    r = vc_store(b, pk, load8(np_arg(inp, 2) + 31), count, nv, ip, il, op, ol);
+    r = vc_store(b, pk, vc_bool(inp, 2), count, nv, ip, il, op, ol);
     if r != NP_OK {
         return r;
     }
@@ -801,7 +816,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xa1b3f4a9 {
         // changeValidatorStatus(address validator, bool active)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bool_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || vc_bool_ok(inp, 1) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -822,11 +837,11 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let b = vc_w(14);
         vc_base(a, b);
-        return vc_set_active(b, load8(np_arg(inp, 1) + 31));
+        return vc_set_active(b, vc_bool(inp, 1));
     }
     if sel == 0x5aa3d0e1 && gas_tempo >= TEMPO_T1 {
         // changeValidatorStatusByIndex(uint64 index, bool active)
-        if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 || np_arg_bool_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 || vc_u64_ok(inp, 0) == 0 || vc_bool_ok(inp, 1) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -852,7 +867,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let b = vc_w(14);
         vc_base(v + 12, b);
-        return vc_set_active(b, load8(np_arg(inp, 1) + 31));
+        return vc_set_active(b, vc_bool(inp, 1));
     }
     if sel == 0xa6f9dae1 || sel == 0xc3576d46 {
         // changeOwner(address) / setNextFullDkgCeremony(uint64)
@@ -862,7 +877,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         if sel == 0xa6f9dae1 && np_arg_addr_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
-        if sel == 0xc3576d46 && hd_iszero(np_arg(inp, 0), 24) == 0 {
+        if sel == 0xc3576d46 && vc_u64_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
