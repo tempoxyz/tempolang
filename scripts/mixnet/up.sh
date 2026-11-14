@@ -39,7 +39,13 @@
 #      so the transactions its RPC pool turns pending reach theirs on
 #      commonware channel 6; never a tempo or zempo validator, whose
 #      network registers channels 0..5 only and drops a connection that
-#      sends on another; 0: none)
+#      sends on another; 0: none), TL_DEVP2P (1, the default: each
+#      full-state tl validator speaks devp2p eth/68 on its slot's execution
+#      p2p port with the slot's enode.key, which every validator's
+#      --trusted-peers already names, and dials every other slot's enode,
+#      so tempo and tl validators share one mempool; 0: none), TL_MEMPOOL
+#      (tl-validator-full.sh's MEMPOOL: 0 turns off the feed of the RPCs'
+#      pending transactions into the tl validators' mempools)
 set -eu
 L=$(cd "$1" && pwd); G=$L/genesis.json
 D=$(cd "$(dirname "$0")" && pwd)
@@ -54,6 +60,8 @@ SLOTS=$(ls -d "$L"/*:* | sort -t: -k2 -n)
 PEERS=""
 for d in $SLOTS; do p=${d##*:}; ip=${d##*/}; ip=${ip%:*}
   PEERS="$PEERS${PEERS:+,}enode://$(cat "$d/enode.identity")@$ip:$((p + 1))"; done
+# the enodes but slot $1's, for its devp2p dials (TL_DEVP2P)
+dpeers() { [ "${TL_DEVP2P:-1}" = 1 ] || return 0; echo "$PEERS" | tr , '\n' | grep -v "^enode://$(cat "$1/enode.identity")@" | paste -sd, -; }
 # the ed25519 public key of each full-state tl validator slot ("<slot dir>
 # <key>" lines), for the others' "G" lines
 GK=$MIXNET/gossip-keys; : > "$GK"
@@ -81,7 +89,7 @@ for d in $SLOTS; do
  --consensus.signing-key $d/signing.key --consensus.secret $MIXNET/secret --consensus.signing-share $d/signing.share \
  --consensus.listen-address $ip:$p --consensus.metrics-address $ip:$((p + 2)) --trusted-peers $PEERS \
  --port $((p + 1)) --discovery.port $((p + 1)) --discovery.v5.port $((p + 4)) --p2p-secret-key $d/enode.key --authrpc.port $((p + 3)) \
- --http --http.addr 127.0.0.1 --http.port $((p + 5)) --http.api eth,net,web3,debug,txpool,consensus \
+ --http --http.addr 127.0.0.1 --http.port $((p + 5)) --http.api admin,eth,net,web3,debug,txpool,consensus \
  --ws --ws.addr 127.0.0.1 --ws.port $((p + 6)) --ws.api eth,net,web3,consensus --rpc.eth-proof-window 1000000 \
  --consensus.use-local-defaults --consensus.bypass-ip-check --tempo.bootnodes-endpoint none"
     "$N" add "$nm" tempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - "$cmd" > /dev/null
@@ -90,13 +98,13 @@ for d in $SLOTS; do
   tl)
     [ -n "$RPC0" ] || { echo "up.sh: a tl validator needs a tempo validator in an earlier slot" >&2; exit 2; }
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else gk=$(gkeys "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${gk:+GOSSIP=$gk} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
     [ -n "$RPC0" ] || { echo "up.sh: tlfull needs a tempo validator in an earlier slot (its RPC)" >&2; exit 2; }
-    gk=$(gkeys "$d")
-    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
+    gk=$(gkeys "$d"); dp=$(dpeers "$d")
+    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
       "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;

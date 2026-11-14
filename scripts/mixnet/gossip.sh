@@ -7,6 +7,7 @@
 # and TL_GOSSIP=1 (each gets "G <ed25519 key>" lines naming every other tl
 # validator), waits until every tl validator answers RPC and proposes, then
 # runs scripts/mixnet/load.sh against the first tl validator's RPC alone
+# (TL_DEVP2P=0: no devp2p, scripts/mixnet/devp2p.sh checks that)
 # (RATE tx/s for SECS seconds, KEEP=1). tempo nodes never see these
 # transactions (the tl node speaks no devp2p), so each can only land in a
 # block a tl validator proposed: the first one's own, or, by gossip,
@@ -39,7 +40,7 @@ D=$(cd "$(dirname "$0")" && pwd)
 L=${1:?usage: gossip.sh <localnet dir> [seconds]}; SECS=${2:-60}
 T0=$(date +%s)
 export MIXNET=${MIXNET:-$(mktemp -d /tmp/mixgossip.XXXXXX)}
-export VALS=${VALS:-tempo tempo tempo tempo tl tl} FOLS=${FOLS-} TL_HTTP=1 TL_GOSSIP=${TL_GOSSIP:-1}
+export VALS=${VALS:-tempo tempo tempo tempo tl tl} FOLS=${FOLS-} TL_HTTP=1 TL_GOSSIP=${TL_GOSSIP:-1} TL_DEVP2P=0
 RATE=${RATE:-10}; ACCOUNTS=${ACCOUNTS:-8}; WAIT=${WAIT:-120}
 W=$MIXNET/gossip; mkdir -p "$W"
 # the nodes' logs are kept in MIXNET/gossip/logs when the devnet goes

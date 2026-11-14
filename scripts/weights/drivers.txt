@@ -21,3 +21,4 @@
 2 fuzz_checker
 2 cons_fuzz
 1 net_rlpx
+1 net_dpeers
