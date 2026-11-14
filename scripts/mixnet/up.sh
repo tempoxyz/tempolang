@@ -44,8 +44,10 @@
 #      p2p port with the slot's enode.key, which every validator's
 #      --trusted-peers already names, and dials every other slot's enode,
 #      so tempo and tl validators share one mempool; 0: none), TL_MEMPOOL
-#      (tl-validator-full.sh's MEMPOOL: 0 turns off the feed of the RPCs'
-#      pending transactions into the tl validators' mempools)
+#      (tl-validator-full.sh's MEMPOOL: 0 no mempool; 1 the feed of the
+#      RPCs' pending transactions into the tl validators' mempools, the
+#      default without devp2p; 2 the mempool files without the feed, the
+#      default with devp2p, which delivers the same transactions)
 set -eu
 L=$(cd "$1" && pwd); G=$L/genesis.json
 D=$(cd "$(dirname "$0")" && pwd)
