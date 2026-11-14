@@ -60,7 +60,7 @@ fn env_set(k: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn tx_reset() -> u64 {
+@total fn tx_reset() -> u64 {
     let i = 0;
     while i < TX_N fuel 64 {
         w_zero(tz_w + 32 * i);
@@ -89,7 +89,7 @@ fn tx_set_data(buf: u64, off: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn tx_add_access(w: u64) -> u64 {
+@total fn tx_add_access(w: u64) -> u64 {
     let j = tz_nal;
     if j >= TZ_MAXAL {
         evm_unsupported = 41;
@@ -100,7 +100,7 @@ fn tx_add_access(w: u64) -> u64 {
     return j;
 }
 
-fn tx_add_access_key(j: u64, w: u64) -> u64 {
+@total fn tx_add_access_key(j: u64, w: u64) -> u64 {
     let k = tz_nkeys;
     if k >= TZ_MAXKEYS || j >= TZ_MAXAL {
         evm_unsupported = 41;
@@ -133,7 +133,7 @@ fn tx_add_blob_hash(w: u64) -> u64 {
 
 // EIP-7702 authorization tuple (chain_id, address, nonce, y_parity, r, s),
 // each a word. Returns its index.
-fn tx_add_auth(chain: u64, addr: u64, nonce: u64, y: u64, r: u64, s: u64) -> u64 {
+@total fn tx_add_auth(chain: u64, addr: u64, nonce: u64, y: u64, r: u64, s: u64) -> u64 {
     let j = tz_nauth;
     if j >= TZ_MAXAUTH {
         evm_unsupported = 40;
@@ -398,7 +398,7 @@ sealed ChainOk = tz_chain_ok;
 // validate_chain_id (evm2 ethereum/mod.rs:367, TX_CHAIN_ID_CHECK): a typed
 // or EIP-155 legacy tx must name this chain; a pre-EIP-155 legacy tx names
 // none. Simulations (tz_rpc) skip it. 1: it passes, 0: TXERR_OTHER.
-fn tz_chain_ok() -> ChainOk {
+@total fn tz_chain_ok() -> ChainOk {
     if tz_rpc == 0 && w_low64(tz_f(TX_HAS_CHAIN)) == 1 && w_eq(tz_f(TX_CHAIN), ev_env + 32 * ENV_CHAINID) == 0 {
         return 0;
     }

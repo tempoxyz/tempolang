@@ -89,7 +89,7 @@ fn sx_init() -> u64 {
 }
 
 // 4-limb helpers on raw arena words (independent of word.tl).
-fn sx_wcopy(d: u64, a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wcopy(d: u64, a: u64) -> u64 {
     store64(d, load64(a));
     store64(d + 8, load64(a + 8));
     store64(d + 16, load64(a + 16));
@@ -105,11 +105,11 @@ fn sx_wzero(d: u64) -> u64 {
     return 0;
 }
 
-fn sx_wiszero(a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wiszero(a: u64) -> u64 {
     return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
 }
 
-fn sx_weq(a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_weq(a: u64, b: u64) -> u64 {
     return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
 }
 
@@ -151,11 +151,11 @@ fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
 
 // ---- accounts ----
 
-fn sx_ahash_of(w: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_ahash_of(w: u64) -> u64 {
     return sx_mix(load64(w) ^ wmul(load64(w + 8), SX_K3) ^ wmul(load64(w + 16), SX_K2)) & SX_AMASK;
 }
 
-@pre(i < SX_MAXA) fn sx_aeq(i: u64, w: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_aeq(i: u64, w: u64) -> u64 {
     return sx_weq(sx_addr + 32 * i, w);
 }
 
@@ -285,7 +285,7 @@ fn sx_empty(i: u64) -> u64 {
 
 // ---- storage (t = 0) and transient storage (t = 1) ----
 
-fn sx_shash_of(i: u64, k: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_shash_of(i: u64, k: u64) -> u64 {
     return sx_mix(load64(k) ^ wmul(load64(k + 8), SX_K1) ^ wmul(load64(k + 16), SX_K2) ^ wmul(load64(k + 24), SX_K3) ^ wmul(i + 1, 0x2545F4914F6CDD1D));
 }
 

@@ -42,7 +42,7 @@ fn w_new() -> u64 {
     return arena_alloc(32);
 }
 
-fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
     store64(d, l0);
     store64(d + 8, l1);
     store64(d + 16, l2);
@@ -50,36 +50,36 @@ fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
     return 0;
 }
 
-fn w_zero(d: u64) -> u64 {
+@total fn w_zero(d: u64) -> u64 {
     return w_store4(d, 0, 0, 0, 0);
 }
 
-fn w_copy(d: u64, a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_copy(d: u64, a: u64) -> u64 {
     return w_store4(d, load64(a), load64(a + 8), load64(a + 16), load64(a + 24));
 }
 
-fn w_set64(d: u64, v: u64) -> u64 {
+@total fn w_set64(d: u64, v: u64) -> u64 {
     return w_store4(d, v, 0, 0, 0);
 }
 
-fn w_low64(a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_low64(a: u64) -> u64 {
     return load64(a);
 }
 
-fn w_fits64(a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_fits64(a: u64) -> u64 {
     return (load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
 }
 
-fn w_is_zero(a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_is_zero(a: u64) -> u64 {
     return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
 }
 
-fn w_eq(a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_eq(a: u64, b: u64) -> u64 {
     return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8))
         | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
 }
 
-fn w_lt(a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_lt(a: u64, b: u64) -> u64 {
     let k = 4;
     while k > 0 fuel 4 {
         k = k - 1;
@@ -95,11 +95,11 @@ fn w_lt(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn w_gt(a: u64, b: u64) -> u64 {
+@total fn w_gt(a: u64, b: u64) -> u64 {
     return w_lt(b, a);
 }
 
-fn w_slt(a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_slt(a: u64, b: u64) -> u64 {
     let sa = load64(a + 24) >> 63;
     let sb = load64(b + 24) >> 63;
     if sa != sb {
@@ -108,12 +108,12 @@ fn w_slt(a: u64, b: u64) -> u64 {
     return w_lt(a, b);
 }
 
-fn w_sgt(a: u64, b: u64) -> u64 {
+@total fn w_sgt(a: u64, b: u64) -> u64 {
     return w_slt(b, a);
 }
 
 // d = a + b mod 2^256; returns the carry out.
-fn w_add_c(d: u64, a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_add_c(d: u64, a: u64, b: u64) -> u64 {
     let a0 = load64(a);
     let a1 = load64(a + 8);
     let a2 = load64(a + 16);
@@ -140,12 +140,12 @@ fn w_add_c(d: u64, a: u64, b: u64) -> u64 {
     return c;
 }
 
-fn w_add(d: u64, a: u64, b: u64) -> u64 {
+@total fn w_add(d: u64, a: u64, b: u64) -> u64 {
     w_add_c(d, a, b);
     return 0;
 }
 
-fn w_sub(d: u64, a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_sub(d: u64, a: u64, b: u64) -> u64 {
     let a0 = load64(a);
     let a1 = load64(a + 8);
     let a2 = load64(a + 16);
@@ -170,7 +170,7 @@ fn w_sub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = 0 - a mod 2^256.
-fn w_neg(d: u64, a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_neg(d: u64, a: u64) -> u64 {
     let l0 = load64(a);
     let l1 = load64(a + 8);
     let l2 = load64(a + 16);
@@ -185,22 +185,22 @@ fn w_neg(d: u64, a: u64) -> u64 {
     return w_store4(d, r0, r1, r2, r3);
 }
 
-fn w_and(d: u64, a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_and(d: u64, a: u64, b: u64) -> u64 {
     return w_store4(d, load64(a) & load64(b), load64(a + 8) & load64(b + 8),
         load64(a + 16) & load64(b + 16), load64(a + 24) & load64(b + 24));
 }
 
-fn w_or(d: u64, a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_or(d: u64, a: u64, b: u64) -> u64 {
     return w_store4(d, load64(a) | load64(b), load64(a + 8) | load64(b + 8),
         load64(a + 16) | load64(b + 16), load64(a + 24) | load64(b + 24));
 }
 
-fn w_xor(d: u64, a: u64, b: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_xor(d: u64, a: u64, b: u64) -> u64 {
     return w_store4(d, load64(a) ^ load64(b), load64(a + 8) ^ load64(b + 8),
         load64(a + 16) ^ load64(b + 16), load64(a + 24) ^ load64(b + 24));
 }
 
-fn w_not(d: u64, a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_not(d: u64, a: u64) -> u64 {
     return w_store4(d, load64(a) ^ W_ONES, load64(a + 8) ^ W_ONES,
         load64(a + 16) ^ W_ONES, load64(a + 24) ^ W_ONES);
 }
@@ -931,7 +931,7 @@ fn w_push_be(d: u64, e: u64, n: u64) -> u64 {
 }
 
 // d = the 32 big-endian bytes at p.
-fn w_load_be32(d: u64, p: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_load_be32(d: u64, p: u64) -> u64 {
     let l3 = w_bswap(load64(p));
     let l2 = w_bswap(load64(p + 8));
     let l1 = w_bswap(load64(p + 16));
@@ -940,7 +940,7 @@ fn w_load_be32(d: u64, p: u64) -> u64 {
 }
 
 // a as 32 big-endian bytes at p.
-fn w_store_be32(p: u64, a: u64) -> u64 {
+@trusted("raw limb access: its word arguments are 32-byte cells") fn w_store_be32(p: u64, a: u64) -> u64 {
     let l0 = load64(a);
     let l1 = load64(a + 8);
     let l2 = load64(a + 16);
