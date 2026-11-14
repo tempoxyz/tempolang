@@ -269,6 +269,13 @@ if [ -f tests/evm/run.sh ] && want evm; then
   if echo "$tot" | awk '{ split($3, a, "/"); exit !(a[2] > 0 && a[1] == a[2] && NF == 4) }'; then ok "evm ($tot)"; else bad evm "${tot:-no TOTAL line}: $(grep -m3 '^FAIL' "$T/evm/cases.txt" 2>/dev/null | tr '\n' ' ')"; fi
 fi
 
+# tl-exec's block importer against the vendored EEST blockchain tests subset
+# (tests/evm/blocktest.sh smoke): every test passes and every mutant of its
+# last block is rejected (or accepted, for the valid ones).
+if [ -f tests/evm/blocktest.sh ] && want evm-bc; then
+  if TL0C="$TL0C" JOBS=2 OUT="$T/evm-bc" bash tests/evm/blocktest.sh smoke > "$T/evm-bc.log" 2>&1; then ok "evm-bc ($(grep '^EEST-BC TOTAL' "$T/evm-bc.log" | sed 's/^EEST-BC TOTAL //; s/ (details.*//'))"; else bad evm-bc "$(grep -m3 '^FAIL\|^BROKEN\|^no test' "$T/evm-bc.log" | tr '\n' ' ') $(grep '^EEST-BC TOTAL' "$T/evm-bc.log")"; fi
+fi
+
 # The oracle's gate (tests/oracle/run.sh): every trace of tests/oracle
 # replayed on interp.tl and on native code, the trace mutator and the
 # planted bugs of tests/oracle/mutants.txt.
