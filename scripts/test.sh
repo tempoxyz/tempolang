@@ -20,7 +20,7 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
-#              store, val_full, sync_bench, fin_follow, spf; tlnet and rpconly run only when named
+#              store, val_full (and par), sync_bench, fin_follow, spf; tlnet and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -620,6 +620,14 @@ fi
 if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
   if TL0C="$TL0C" sh tests/node/val_full/run.sh "$TL0C" > "$T/val_full.log" 2>&1; then ok "val_full"; else bad val_full "$(tail -n 3 "$T/val_full.log" | tr '\n' ' ')"; fi
   took val_full
+fi
+
+# In-block parallel execution (tests/node/par/run.sh): TL_PAR=2 and 3 import
+# the mixed devnet run with the same blk lines as the sequential import, the
+# unchecked canary breaks the chain, and tests/node/run.sh passes under TL_PAR.
+if [ -f tests/node/par/run.sh ] && grp val_full && want par; then
+  if TL0C="$TL0C" sh tests/node/par/run.sh "$TL0C" > "$T/par.log" 2>&1; then ok "par"; else bad par "$(tail -n 3 "$T/par.log" | tr '\n' ' ')"; fi
+  took par
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
