@@ -14,7 +14,7 @@ cd "$root/src-tl"
 # vec FILE: a vector file, gunzipped when it ends in .gz
 vec() { case $1 in *.gz) gzip -dc "$1" ;; *) cat "$1" ;; esac; }
 "$tlc" build0 rt.tl crypto/sha256.tl crypto/drivers/sha256.tl -o "$out/sha256" >/dev/null
-"$tlc" build0 rt.tl crypto/sha256.tl crypto/x86_jit.tl crypto/sha256_shani.tl crypto/drivers/sha256_lib.tl crypto/drivers/sha256_ni.tl -o "$out/sha256ni" >/dev/null
+"$tlc" build0 rt.tl crypto/sha256.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/sha256_shani.tl crypto/drivers/sha256_lib.tl crypto/drivers/sha256_ni.tl -o "$out/sha256ni" >/dev/null
 n=$(wc -l < "$here/frozen/expected.txt")
 vec "$here/frozen/msgs.txt.gz" | "$out/sha256" > "$out/got.txt" || { echo "sha256: driver failed"; exit 1; }
 if ! cmp -s "$out/got.txt" "$here/frozen/expected.txt"; then
