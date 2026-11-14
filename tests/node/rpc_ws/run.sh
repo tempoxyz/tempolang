@@ -33,6 +33,21 @@ mkfifo "$OUT/fin" "$OUT/cin"
 "$OUT/follow" < "$OUT/fin" > "$OUT/log" 2>&1 & FPID=$!
 exec 4> "$OUT/fin"
 { echo "H $PORT"; head -n $((first - 1)) "$OUT/in"; } >&4
+# fragmented requests at the genesis head (frag.txt: 1 to 40 fragments, a
+# ping after the first, then a continuation outside a message), every frame
+# and pong as tempo v1.18.3's dev node sent them (frag_expected.txt, ending
+# with its close 1000); then the syncing subscription, whose id and first
+# notification (false: a synced node) are what rpc.tempo.xyz sent
+# (sync_expected.txt), ids aside
+"$OUT/wsc" "$PORT" < "$D/frag.txt" > "$OUT/frag" || true
+printf '%s\nW 2 5000\nQ\n' 'S {"jsonrpc":"2.0","id":1,"method":"eth_subscribe","params":["syncing"]}' | "$OUT/wsc" "$PORT" > "$OUT/sync" || true
+fok=$(paste -d '\t' "$D/frag_expected.txt" "$OUT/frag" | awk -F '\t' '$1 == $2' | wc -l)
+fn=$(wc -l < "$D/frag_expected.txt")
+cmp -s "$D/frag_expected.txt" "$OUT/frag" || { echo "rpc_ws: fragments differ"; diff "$D/frag_expected.txt" "$OUT/frag" | cut -c1-300 | head -10; }
+sid() { sed 's/"0x[0-9a-f]\{1,32\}"/"<id>"/g' "$1"; }
+sid "$D/sync_expected.txt" > "$OUT/sr"; sid "$OUT/sync" > "$OUT/st"
+cmp -s "$OUT/sr" "$OUT/st" || { echo "rpc_ws: syncing differs"; cat "$OUT/sync"; }
+echo "rpc_ws: fragments $fok/$fn lines match, syncing $(paste -d '\t' "$OUT/sr" "$OUT/st" | awk -F '\t' '$1 == $2' | wc -l)/2"
 "$OUT/wsc" "$PORT" < "$OUT/cin" > "$OUT/tl" & CPID=$!
 exec 3> "$OUT/cin"
 sed -n '1,/^W 7 /p' "$D/client.txt" >&3
@@ -64,4 +79,4 @@ ok=$(paste -d '\t' "$OUT/rc" "$OUT/tc" | awk -F '\t' '$1 == $2' | wc -l)
 paste -d '\t' "$OUT/rc" "$OUT/tc" | awk -F '\t' '$1 != $2 && n++ < 3 { print "mismatch " NR ": rust " substr($1, 1, 300) " tl " substr($2, 1, 300) }'
 kinds=$(sed -n 's/.*"params":{"subscription":"\(S[0-9]*\)".*/\1/p' "$OUT/rc" | sort | uniq -c | awk '{ printf "%s%s %s", sep, $2, $1; sep = ", " }')
 echo "rpc_ws: $ok/$nr frames match ($nt from the follower; notifications per subscription: $kinds)"
-[ "$ok" = "$nr" ] && [ "$nt" = "$nr" ]
+[ "$ok" = "$nr" ] && [ "$nt" = "$nr" ] && cmp -s "$D/frag_expected.txt" "$OUT/frag" && cmp -s "$OUT/sr" "$OUT/st"

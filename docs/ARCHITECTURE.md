@@ -1120,16 +1120,26 @@ entry. `tests/node/rpc_pool` replays a chain mined a block per transaction
 WebSocket (`rpc_ws.tl`, framing and the handshake in `ws.tl`, SHA-1 in
 `crypto/sha1.tl`): an HTTP request with "Upgrade: websocket" gets 101 and
 its connection joins the listener's poll set (64 at most); each text frame
-is one request or batch answered with one frame, ping gets pong. eth_subscribe
-follows reth: newHeads sends each imported block's header (with its size),
+is one request or batch answered with one frame, ping gets pong. A message
+may come in fragments, reassembled with control frames between them answered
+at once; a protocol error (an unmasked frame, a continuation outside a
+message, a fragmented control frame) closes with 1000 as jsonrpsee does.
+eth_subscribe follows reth: newHeads sends each imported block's header (with its size),
 logs each matching log of each block (one notification per log),
 newPendingTransactions each hash the pool announces or, with true, each
-transaction pending as it was added; eth_unsubscribe drops the
+transaction pending as it was added, syncing false right after its id (a
+synced node's answer; tempo's dev node, whose network never leaves its
+initial sync, sends its detailed status instead; an eth_subscribe inside a
+batch is answered in the batch only, where jsonrpsee also sends that answer
+alone first); eth_unsubscribe drops the
 connection's own ids, and over HTTP both answer -32603 as jsonrpsee does.
 Notifications are written in their own buffer, so one raised while a request
 is answered (a sendRawTransaction's announcement) leaves its response intact.
 `tests/node/rpc_ws` drives the follower with `drivers/ws_client.tl` over
-a recorded dev chain (61 of 61 frames as tempo sent them, by subscription).
+a recorded dev chain (61 of 61 frames as tempo sent them, by subscription),
+plus fragmented requests of 1 to 40 fragments with a ping inside (11 of 11
+frames and pongs as the dev node sent them) and the syncing subscription as
+rpc.tempo.xyz answered it (2 of 2).
 
 eth_createAccessList (`node/rpc_access.tl`) prepares the request as eth_call
 does (`rpc_call.tl` rc_prepare) and runs it once with an access-list

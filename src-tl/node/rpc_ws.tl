@@ -1,16 +1,25 @@
 // WebSocket JSON-RPC for the follower (node/rpc_http.tl's listener, RFC
 // 6455 through node/ws.tl): an HTTP request with "Upgrade: websocket" and a
 // Sec-WebSocket-Key is answered 101 and its connection kept (RW_N at most);
-// each text or binary frame from it is one JSON-RPC request or batch
-// (node/rpc.tl rpc_handle), answered with one text frame; ping gets pong,
-// close gets close. Subscriptions as reth serves them (crates/rpc/rpc/src/
-// eth/pubsub.rs, jsonrpsee): eth_subscribe newHeads (each imported block's
-// header, eth_getHeaderByNumber's object), logs with an optional filter
-// (each matching log of each imported block, one notification per log),
+// each text or binary message from it is one JSON-RPC request or batch
+// (node/rpc.tl rpc_handle), answered with one text frame. A message may come
+// in fragments (a first frame without FIN, continuation frames, the last
+// with FIN; RFC 6455 5.4), reassembled in the connection's own buffer, with
+// control frames between them answered at once: ping gets pong, close gets
+// close. An unmasked frame, reserved bits, a continuation outside a
+// message, a new message inside one, a fragmented or over-long control
+// frame, a reserved opcode or a message past RW_IN fails the connection
+// with close 1000, as jsonrpsee (soketto) closes on a protocol error.
+// Subscriptions as reth serves them (crates/rpc/rpc/src/eth/pubsub.rs,
+// rpc-eth-api's subscriptions.rs, jsonrpsee): eth_subscribe newHeads (each imported block's header,
+// eth_getHeaderByNumber's object), logs with an optional filter (each
+// matching log of each imported block, one notification per log),
 // newPendingTransactions (each hash the pool announces, or with true each
-// transaction pending as it was added, node/rpc_pool.tl), and syncing /
-// transactionReceipts, accepted but never notified; eth_unsubscribe of the
-// connection's own ids. Notifications are
+// transaction pending as it was added, node/rpc_pool.tl), syncing (false,
+// sent after the subscription's id: the follower never reports syncing, and
+// reth sends again only when that changes) and transactionReceipts,
+// accepted but never notified; eth_unsubscribe of the connection's own ids.
+// Notifications are
 // {"jsonrpc":"2.0","method":"eth_subscription","params":{"subscription":id,"result":...}},
 // written into their own buffer (the request being answered keeps rj). Ids
 // come from node/rpc_filter.tl's generator. Over HTTP or J lines the two
@@ -26,10 +35,16 @@ const RW_LOGS = 2;
 const RW_PEND = 3;
 const RW_PEND_FULL = 4;
 const RW_QUIET = 5;
+const RW_SYNC = 6;
 
 var rw_fd: [u64; RW_N];          // fd + 1, 0 free
 var rw_bn: [u64; RW_N];
 var rw_buf: u64;                 // RW_N x RW_IN
+var rw_asm: u64;                 // RW_N x RW_IN: a fragmented message so far
+var rw_an: [u64; RW_N];
+var rw_aop: [u64; RW_N];         // its opcode, 0 when none is open
+var rw_snew: [u64; 16];          // syncing subscriptions made by the request
+var rw_nsnew: u64;               // being answered, notified after its answer
 var rw_cur: u64;                 // the connection being answered + 1
 var rw_nconn: u64;
 var rw_kind: [u64; RW_SUBS];     // 0 free
@@ -68,6 +83,7 @@ fn rw_init() -> u64 {
         return 0;
     }
     rw_buf = mmap(RW_N * RW_IN);
+    rw_asm = mmap(RW_N * RW_IN);
     rw_id = mmap(RW_SUBS * 16);
     rw_json = mmap(RW_SUBS * RW_JCAP);
     rw_nb = mmap(RW_NB);
@@ -136,6 +152,8 @@ fn rws_try_upgrade(fd: u64, h: u64, n: u64, extra: u64, en: u64) -> u64 {
     rw_fd[i] = fd + 1;
     mem_copy(rw_buf + i * RW_IN, extra, en);
     rw_bn[i] = en;
+    rw_an[i] = 0;
+    rw_aop[i] = 0;
     rw_nconn = rw_nconn + 1;
     rw_frames(i);
     return 1;
@@ -148,6 +166,8 @@ fn rw_close(i: u64) -> u64 {
     syscall6(3, rw_fd[i] - 1, 0, 0, 0, 0, 0);
     rw_fd[i] = 0;
     rw_bn[i] = 0;
+    rw_an[i] = 0;
+    rw_aop[i] = 0;
     rw_nconn = rw_nconn - 1;
     let j = 0;
     while j < RW_SUBS fuel RW_SUBS {
@@ -174,31 +194,101 @@ fn rw_send(i: u64, op: u64, p: u64, n: u64) -> u64 {
     return 0;
 }
 
+// Fails connection i: close frame with status st, then the socket.
+var rw_cst: [u8; 2];
+fn rw_fail(i: u64, st: u64) -> u64 {
+    rw_cst[0] = st >> 8;
+    rw_cst[1] = st & 255;
+    rw_send(i, 8, bufaddr(rw_cst), 2);
+    return rw_close(i);
+}
+
+// One whole message (n bytes at p) from connection i: its answer, then the
+// first notification of each syncing subscription it made; 1 when the
+// connection failed.
+fn rw_message(i: u64, p: u64, n: u64) -> u64 {
+    rw_cur = i + 1;
+    rw_nsnew = 0;
+    rpc_handle(p, n);
+    rw_cur = 0;
+    if rw_send(i, 1, rj, rj_n) != 0 {
+        return 1;
+    }
+    let k = 0;
+    while k < rw_nsnew fuel 16 {
+        let j = rw_snew[k];
+        if rw_kind[j] == RW_SYNC {
+            rw_begin(j);
+            rj_bool(0);
+            rw_end(j);
+        }
+        k = k + 1;
+    }
+    rw_nsnew = 0;
+    return rw_fd[i] == 0;
+}
+
 // The whole frames buffered for connection i.
 fn rw_frames(i: u64) -> u64 {
     let b = rw_buf + i * RW_IN;
+    let a = rw_asm + i * RW_IN;
     while rw_fd[i] != 0 fuel 1048576 {
         let t = wsf_parse(b, rw_bn[i]);
         if t == 0 {
             if rw_bn[i] == RW_IN {
-                rw_close(i);
+                rw_fail(i, 1000);
             }
             return 0;
         }
         wsf_unmask(b);
+        if (load8(b) & 112) != 0 || wsf_mask == 0 {
+            // RSV1-3 without an extension that defines them, or a client
+            // frame without its mask (RFC 6455 5.1)
+            return rw_fail(i, 1000);
+        }
         if wsf_op == 1 || wsf_op == 2 {
-            rw_cur = i + 1;
-            rpc_handle(b + wsf_off, wsf_len);
-            rw_cur = 0;
-            if rw_send(i, 1, rj, rj_n) != 0 {
+            if rw_aop[i] != 0 {
+                return rw_fail(i, 1000);
+            }
+            if wsf_fin == 1 {
+                if rw_message(i, b + wsf_off, wsf_len) != 0 {
+                    return 0;
+                }
+            } else {
+                mem_copy(a, b + wsf_off, wsf_len);
+                rw_an[i] = wsf_len;
+                rw_aop[i] = wsf_op;
+            }
+        } else if wsf_op == 0 {
+            if rw_aop[i] == 0 {
+                return rw_fail(i, 1000);
+            }
+            if rw_an[i] + wsf_len > RW_IN {
+                return rw_fail(i, 1000);
+            }
+            mem_copy(a + rw_an[i], b + wsf_off, wsf_len);
+            rw_an[i] = rw_an[i] + wsf_len;
+            if wsf_fin == 1 {
+                let mn = rw_an[i];
+                rw_an[i] = 0;
+                rw_aop[i] = 0;
+                if rw_message(i, a, mn) != 0 {
+                    return 0;
+                }
+            }
+        } else if wsf_op == 8 || wsf_op == 9 || wsf_op == 10 {
+            if wsf_fin == 0 || wsf_len > 125 {
+                return rw_fail(i, 1000);
+            }
+            if wsf_op == 9 {
+                rw_send(i, 10, b + wsf_off, wsf_len);
+            } else if wsf_op == 8 {
+                rw_send(i, 8, b + wsf_off, 0);
+                rw_close(i);
                 return 0;
             }
-        } else if wsf_op == 9 {
-            rw_send(i, 10, b + wsf_off, wsf_len);
-        } else if wsf_op == 8 {
-            rw_send(i, 8, b + wsf_off, 0);
-            rw_close(i);
-            return 0;
+        } else {
+            return rw_fail(i, 1000);
         }
         let k = 0;
         while k < rw_bn[i] - t fuel RW_IN {
@@ -388,7 +478,9 @@ fn m_subscribe() -> u64 {
         kind = RW_LOGS;
     } else if rq_is_str(a, n, rw_v_pend) == 1 {
         kind = RW_PEND;
-    } else if rq_is_str(a, n, rw_v_sync) == 1 || rq_is_str(a, n, rw_v_rcpt) == 1 {
+    } else if rq_is_str(a, n, rw_v_sync) == 1 {
+        kind = RW_SYNC;
+    } else if rq_is_str(a, n, rw_v_rcpt) == 1 {
         kind = RW_QUIET;
     } else if n >= 2 && load8(a) == '"' {
         // serde: unknown variant
@@ -456,6 +548,10 @@ fn m_subscribe() -> u64 {
         k2 = k2 + 1;
     }
     rw_nsub = rw_nsub + 1;
+    if kind == RW_SYNC && rw_nsnew < 16 {
+        rw_snew[rw_nsnew] = j;
+        rw_nsnew = rw_nsnew + 1;
+    }
     return rj_qty_be(p, 16);
 }
 
