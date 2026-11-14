@@ -57,6 +57,7 @@ fn hd_init() -> u64 {
     hd_inited = 1;
     hd_w = arena_alloc(32 * 24);
     hd_b = arena_alloc(512);
+    hd_mc = mmap(2 * HD_MC_N * 128);
     hd_out = mmap(HD_OUTCAP);
     hd_a_fm = arena_alloc(32);
     hd_a_path = arena_alloc(32);
@@ -192,9 +193,92 @@ fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     return 0;
 }
 
+// The mapping-slot digests by preimage: HD_MC_N direct-mapped entries for
+// hd_map, then HD_MC_N for hd_map2, 128 bytes each: the padded key's four
+// words, the slot (hd_map; three zero words after it) or base32's four
+// words (hd_map2), the digest, and 1 once filled. A hit compares all of it,
+// so the result is always the hash's; keys of 20 or 32 bytes only.
+const HD_MC_N = 4096;
+var hd_mc: u64;
+var hd_mc_hit: u64;     // lookups that found their digest (stats)
+var hd_mc_miss: u64;
+
+// b[0..32] = pad32(key[0..klen]) for klen 20 or 32 (returns 1), else 0.
+fn hd_mkey(b: u64, key: u64, klen: u64) -> u64 {
+    if klen == 20 {
+        store64(b, 0);
+        store64(b + 8, load64(key) << 32);
+        store64(b + 16, load64(key + 4));
+        store64(b + 24, load64(key + 12));
+        return 1;
+    }
+    if klen == 32 {
+        store64(b, load64(key));
+        store64(b + 8, load64(key + 8));
+        store64(b + 16, load64(key + 16));
+        store64(b + 24, load64(key + 24));
+        return 1;
+    }
+    return 0;
+}
+
+// out32 = keccak256(b[0..32] || second half) through the cache half at c:
+// s0..s3 are the entry's second four words, and the second half is
+// pad32(s0) when m is 1 (hd_map), else s0..s3 as they are; it is written to
+// b[32..64] only on a miss.
+fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
+    let w0 = load64(b);
+    let w1 = load64(b + 8);
+    let w2 = load64(b + 16);
+    let w3 = load64(b + 24);
+    let x = wmul(w0 ^ w1 ^ wmul(w2, 31) ^ w3, 0x9e3779b97f4a7c15);
+    x = wmul(x ^ s0 ^ wmul(s1 ^ s2 ^ s3, 0xff51afd7ed558ccd), 0x9e3779b97f4a7c15);
+    let e = c + 128 * (x >> 52);
+    if load64(e + 96) == 1 && load64(e) == w0 && load64(e + 8) == w1
+        && load64(e + 16) == w2 && load64(e + 24) == w3 && load64(e + 32) == s0
+        && load64(e + 40) == s1 && load64(e + 48) == s2 && load64(e + 56) == s3 {
+        store64(out32, load64(e + 64));
+        store64(out32 + 8, load64(e + 72));
+        store64(out32 + 16, load64(e + 80));
+        store64(out32 + 24, load64(e + 88));
+        hd_mc_hit = hd_mc_hit + 1;
+        return 0;
+    }
+    if m == 1 {
+        store64(b + 32, 0);
+        store64(b + 40, 0);
+        store64(b + 48, 0);
+        hd_put64be(b + 56, s0);
+    } else {
+        store64(b + 32, s0);
+        store64(b + 40, s1);
+        store64(b + 48, s2);
+        store64(b + 56, s3);
+    }
+    keccak256(b, 64, out32);
+    store64(e, w0);
+    store64(e + 8, w1);
+    store64(e + 16, w2);
+    store64(e + 24, w3);
+    store64(e + 32, s0);
+    store64(e + 40, s1);
+    store64(e + 48, s2);
+    store64(e + 56, s3);
+    store64(e + 64, load64(out32));
+    store64(e + 72, load64(out32 + 8));
+    store64(e + 80, load64(out32 + 16));
+    store64(e + 88, load64(out32 + 24));
+    store64(e + 96, 1);
+    hd_mc_miss = hd_mc_miss + 1;
+    return 0;
+}
+
 // out32 = keccak256(pad32(key[0..klen]) || pad32(slot)): Solidity mapping slot.
 fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
     let b = hd_b;
+    if hd_mkey(b, key, klen) == 1 {
+        return hd_mc_get(out32, b, hd_mc, 1, slot, 0, 0, 0);
+    }
     hd_zero(b, 64);
     hd_copy(b + 32 - klen, key, klen);
     hd_put64be(b + 56, slot);
@@ -205,6 +289,13 @@ fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
 // out32 = keccak256(pad32(key[0..klen]) || base32): nested mapping slot.
 fn hd_map2(out32: u64, key: u64, klen: u64, base32: u64) -> u64 {
     let b = hd_b;
+    if hd_mkey(b, key, klen) == 1 {
+        let s0 = load64(base32);
+        let s1 = load64(base32 + 8);
+        let s2 = load64(base32 + 16);
+        let s3 = load64(base32 + 24);
+        return hd_mc_get(out32, b, hd_mc + 128 * HD_MC_N, 2, s0, s1, s2, s3);
+    }
     hd_zero(b, 32);
     hd_copy(b + 32 - klen, key, klen);
     hd_copy(b + 32, base32, 32);
