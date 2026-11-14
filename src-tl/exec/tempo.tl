@@ -896,7 +896,7 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
 // both values and every amount below 2^192 no sum wraps and the outcome
 // is the same as running the tx on the committer's value.
 const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty
-const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive
+const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32)
 const PX_R_EXISTS = 3;    // a20(24) answer
 const PX_R_HASST = 4;     // a20(24) answer
 const PX_R_CC = 5;        // a20(24) status commitment(32)
@@ -917,7 +917,9 @@ var px_nw: u64;           // writes recorded in this tx
 var px_fee: u64;          // inside a fee window
 var px_famt: u64;         // a fee window amount was 2^192 or more
 var px_ser: u64;          // this tx's serial for px_ef
-var px_ef: u64;           // per storage entry: px_ser << 2 | 1 touched in a fee window | 2 outside
+var px_ef: u64;           // per storage entry: px_ser << 3 | 1 touched in a fee or delta window | 2 outside | 4 in a delta window
+var px_dt: u64;           // delta-window slots (px_drow), then two scratch words
+var px_nd: u64;
 
 fn px_room(n: u64) -> u64 {
     if px_pos + n > px_cap {
@@ -956,6 +958,10 @@ fn px_begin(buf: u64, cap: u64) -> u64 {
     px_fee = 0;
     px_famt = 0;
     px_ser = px_ser + 1;
+    px_nd = 0;
+    if px_dt == 0 {
+        px_dt = arena_alloc(PX_DROW * PX_DMAX + 64);
+    }
     px_rec = 1;
     px_div = 1;
     return 0;
@@ -982,8 +988,10 @@ fn px_end() -> u64 {
         }
         if k == PX_R_SLOT {
             let f = load64(px_ef + 8 * load64(a + 8));
-            if (f >> 2) == px_ser && (f & 3) == 1 && px_famt == 0 && load64(a + 72) == IF_OK && load64(a + 80) == 0 {
-                store64(a + 112, 1);
+            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && load64(a + 72) == IF_OK && load64(a + 80) == 0 {
+                if (f & 4) == 0 || px_need(a + 16, a + 40, a + 80, a + 120) == 1 {
+                    store64(a + 112, 1);
+                }
             }
         }
         p = p + px_oplen(a);
@@ -994,7 +1002,7 @@ fn px_end() -> u64 {
 fn px_oplen(a: u64) -> u64 {
     let k = load64(a);
     if k == PX_R_ACCT { return 128; }
-    if k == PX_R_SLOT { return 120; }
+    if k == PX_R_SLOT { return 152; }
     if k == PX_R_EXISTS || k == PX_R_HASST { return 40; }
     if k == PX_R_CC { return 72; }
     if k == PX_W_DESTROY { return 32; }
@@ -1009,16 +1017,115 @@ fn px_oplen(a: u64) -> u64 {
 fn px_touch(e: u64) -> u64 {
     let p = px_ef + 8 * e;
     let v = load64(p);
-    if (v >> 2) != px_ser {
-        v = px_ser << 2;
+    if (v >> 3) != px_ser {
+        v = px_ser << 3;
     }
-    if px_fee == 1 {
-        v = v | 1;
-    } else {
+    if px_fee == 0 {
         v = v | 2;
+    } else {
+        v = v | 1;
+        if px_fee == 2 {
+            v = v | 4;
+        }
     }
     store64(p, v);
     return 0;
+}
+
+// Delta windows (px_fee 2): a balance read, checked against an amount and
+// written back plus or minus that amount, and nothing else (node/handler.tl
+// hd_bal_add, node/pc_tip20.tl np_t20_debit and np_t20_credit). The window
+// names its slot: px_dval(a20, k32, x) when the slot holds word x (with the
+// value read, then with the value written), and px_dt keeps the lowest value
+// each such slot took in this tx. Replayed on a value c in place of the
+// value r the worker read, every value the tx gives the slot is c - r
+// higher, so each check passes the same way when c - r plus the lowest value
+// is still positive, and keeping every value nonzero keeps the storage gas
+// of each write the same (zero to nonzero and nonzero to zero are the only
+// writes priced on the values, beside original equals current, which
+// compares values the same distance apart in both runs). A failed check
+// (px_dfail) leaves the slot to the exact comparison: its lowest value
+// becomes 0.
+const PX_DROW = 88;       // a20(24) k32(32) lowest(32)
+const PX_DMAX = 16;
+
+fn px_eqb(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 32 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn px_drow(a20: u64, k32: u64) -> u64 {
+    let i = 0;
+    while i < px_nd fuel PX_DMAX {
+        let r = px_dt + PX_DROW * i;
+        if px_eqb(r, a20, 20) == 1 && px_eqb(r + 24, k32, 32) == 1 {
+            return r;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let r = px_drow(a20, k32);
+    if r == 0 {
+        if px_nd == PX_DMAX {
+            px_famt = 1;          // no room: no gains replayed in this tx
+            return 0;
+        }
+        r = px_dt + PX_DROW * px_nd;
+        ev_move(r, a20, 20);
+        ev_move(r + 24, k32, 32);
+        w_copy(r + 56, x);
+        px_nd = px_nd + 1;
+    }
+    if w_lt(x, r + 56) {
+        w_copy(r + 56, x);
+    }
+    return 0;
+}
+
+fn px_dfail(a20: u64, k32: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let z = px_dt + PX_DROW * PX_DMAX;
+    store64(z, 0);
+    store64(z + 8, 0);
+    store64(z + 16, 0);
+    store64(z + 24, 0);
+    return px_dval(a20, k32, z);
+}
+
+// The record's slot (a20 and k32 as recorded), read as the big-endian value
+// at v32, took only delta-window values: 1 with need32 (big-endian) the
+// least value the committer's slot must hold for the same outcome,
+// r - lowest + 1; 0 when the lowest value was 0 or no window named it.
+fn px_need(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
+    let r = px_drow(a20, k32);
+    if r == 0 || w_is_zero(r + 56) {
+        return 0;
+    }
+    let s = px_dt + PX_DROW * PX_DMAX;
+    let one = s + 32;
+    w_from_be(s, v32, 0, 32);
+    w_sub(s, s, r + 56);
+    store64(one, 1);
+    store64(one + 8, 0);
+    store64(one + 16, 0);
+    store64(one + 24, 0);
+    w_add(s, s, one);
+    w_to_be(need32, 0, s);
+    return 1;
 }
 
 // a fee window adds or subtracts the word w
@@ -1066,7 +1173,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
     if px_nw != 0 {
         px_bad = 1;
     }
-    if px_room(120) == 1 {
+    if px_room(152) == 1 {
         px_u(PX_R_SLOT);
         px_u(e);
         px_b(a20, 20);
@@ -1074,6 +1181,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
         px_u(st);
         px_b(v32, 32);
         px_u(0);
+        px_u(0); px_u(0); px_u(0); px_u(0);
     }
     return 0;
 }

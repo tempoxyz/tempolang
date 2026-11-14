@@ -381,6 +381,7 @@ fn summary() -> u64 {
         kv2(21, rs_kept(0));
         kv2(22, rs_kept(1));
     }
+    imp_px_summary();
     put('\n');
     flush();
     return 0;

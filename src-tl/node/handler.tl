@@ -357,23 +357,34 @@ fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
 }
 
 // balances[holder] += d (add = 1) or -= d, d a word; returns 1 on underflow.
+// A delta window (exec/tempo.tl px_dval) unless the caller opened a fee window.
 fn hd_bal_add(token20: u64, holder20: u64, d: u64, add: u64) -> u64 {
+    let pf = px_fee;
+    if pf == 0 {
+        px_fee = 2;
+        px_fee_amt(d);
+    }
     let k = hd_tw(10);
     hd_map(k, holder20, 20, HD_T20_BALANCES);
     let v = hd_tw(11);
     hd_sload(token20, k, v);
     let w = hd_tw(12);
     w_from_be(w, v, 0, 32);
+    px_dval(token20, k, w);
     if add == 1 {
         w_add(w, w, d);
     } else {
         if w_lt(w, d) {
+            px_dfail(token20, k);
+            px_fee = pf;
             return 1;
         }
         w_sub(w, w, d);
     }
+    px_dval(token20, k, w);
     w_to_be(v, 0, w);
     hd_sstore(token20, k, v);
+    px_fee = pf;
     return 0;
 }
 
@@ -1192,7 +1203,24 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     return (lo + 15 + if_logs_len) & 18446744073709551608;
 }
 
-var px_t: u64;        // committer scratch: 4 words, 8 additive keys (a20, slot, gain)
+var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)
+
+// 1 when the 32-byte big-endian a is below b
+fn hd_be_lt(a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let x = load8(a + i);
+        let y = load8(b + i);
+        if x != y {
+            if x < y {
+                return 1;
+            }
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
 var px_dn: u64;
 var px_dirty: u64;    // a replay wrote the node behind exec's caches
 
@@ -1210,7 +1238,7 @@ fn px_cmp_word(st_ok: u64, a: u64, b: u64) -> u64 {
 // write failed.
 fn exec_par_commit(rec: u64, env: u64) -> u64 {
     if px_t == 0 {
-        px_t = arena_alloc(128 + 8 * 96);
+        px_t = arena_alloc(128 + 16 * 96);
     }
     let t = px_t;
     let dk = px_t + 128;
@@ -1234,7 +1262,11 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 return IF_INVALID;
             }
             if load64(p + 112) == 1 {
-                if load64(t) != 0 || px_dn == 8 {
+                if load64(t) != 0 || px_dn == 16 {
+                    return IF_INVALID;
+                }
+                // a delta-window slot: at least the value its checks need
+                if hd_iszero(p + 120, 32) == 0 && hd_be_lt(t, p + 120) == 1 {
                     return IF_INVALID;
                 }
                 let d = dk + 96 * px_dn;
@@ -1284,7 +1316,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
         } else if k == PX_W_SLOT {
             let v = p + 64;
             let j = 0;
-            while j < px_dn fuel 8 {
+            while j < px_dn fuel 16 {
                 let d = dk + 96 * j;
                 if hd_eq(d, p + 8, 20) && hd_eq(d + 32, p + 32, 32) {
                     w_from_be(t + 64, p + 64, 0, 32);
