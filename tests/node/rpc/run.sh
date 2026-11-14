@@ -130,6 +130,14 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit presto_wit2; 
     if [ "$(sed -n 2p "$OUT/fs" | jq -r '.result.number')" = "$(printf '0x%x' "$last")" ]; then r=1; else r=0; fi
     echo "$fx: eth_blockNumber $r/1" >> "$OUT/actual"
   fi
+  # node/rpc_cache.tl: the block, receipt and log answers twice (the
+  # second from the parts the first wrote) against the same answers
+  # without the cache (the H line's fifth number 1), byte for byte
+  grep -E '"method":"(eth_getBlockBy(Number|Hash)|eth_getTransactionReceipt|eth_getBlockReceipts|eth_getLogs)"' "$OUT/q" > "$OUT/cq" || :
+  for nc in 0 1; do
+    { echo "H 0 0 0 0 $nc"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; cat "$OUT/m"; sed 's/^/J /' "$OUT/cq"; sed 's/^/J /' "$OUT/cq"; } | "$bin" | grep '^rpc ' > "$OUT/c$nc" || :
+  done
+  echo "$fx: cache $(wc -l < "$OUT/c0") answers, $(cmp -s "$OUT/c0" "$OUT/c1" && echo identical || echo DIFFERENT)" >> "$OUT/actual"
 done
 # The witness fixtures without upstream's nodes (witness_only, with the
 # proof_miss lines printed) and with forged ones (every M node's last byte

@@ -40,6 +40,7 @@ presto_40m: web3_sha3 3/3
 presto_40m: rpc parity 1504/1504
 presto_40m: tempo_forkSchedule 1/1
 presto_40m: eth_blockNumber 1/1
+presto_40m: cache 654 answers, identical
 moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453 rpc_oldest=43905946 trace_oldest=43905946 trace_blocks=10 trace_bytes=123480 trace_code_bytes=56168 rpc_blocks=10 rpc_bytes=62562
 moderato_43m: debug_getRawBlock 10/10
 moderato_43m: debug_getRawHeader 10/10
@@ -82,6 +83,7 @@ moderato_43m: web3_sha3 3/3
 moderato_43m: rpc parity 1040/1040
 moderato_43m: tempo_forkSchedule 1/1
 moderato_43m: eth_blockNumber 1/1
+moderato_43m: cache 386 answers, identical
 presto_fin: summary blocks=30 first=48952906 last=48952935 hash_ok=30 linked=29 executed=30 exec_with_txs=9 gas_ok=30 rcpt_ok=30 bloom_ok=30 state_ok=0 all_ok=30 reorgs=0 gaps=0 txs_total=9 fin_ok=30 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=3 nonpay=6 sys=0 dkg_checked=0 boundary_ok=0 gas_used=2682325 rpc_oldest=48952906 trace_oldest=48952906 trace_blocks=30 trace_bytes=78840 trace_code_bytes=67928 rpc_blocks=30 rpc_bytes=47291
 presto_fin: consensus_getFinalization 30/30
 presto_fin: debug_getRawBlock 30/30
@@ -122,6 +124,7 @@ presto_fin: web3_sha3 3/3
 presto_fin: rpc parity 1056/1056
 presto_fin: tempo_forkSchedule 1/1
 presto_fin: eth_blockNumber 1/1
+presto_fin: cache 524 answers, identical
 devnet_dev: summary blocks=121 first=0 last=120 hash_ok=121 linked=120 executed=120 exec_with_txs=64 gas_ok=120 rcpt_ok=120 bloom_ok=120 state_ok=120 all_ok=121 reorgs=0 gaps=0 txs_total=399 fin_ok=0 fin_bad=0 fin_na=120 fin_desc=0 fin_pend=0 pay=237 nonpay=162 sys=0 dkg_checked=0 boundary_ok=0 gas_used=84856748 rpc_oldest=0 trace_oldest=1 trace_blocks=120 trace_bytes=1130880 trace_code_bytes=1664 rpc_blocks=121 rpc_bytes=399763
 devnet_dev: debug_getRawBlock 120/120
 devnet_dev: debug_getRawHeader 120/120
@@ -168,12 +171,15 @@ devnet_dev: web3_sha3 3/3
 devnet_dev: rpc parity 11969/11969
 devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
+devnet_dev: cache 2184 answers, identical
 presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992 rpc_oldest=48965097 trace_oldest=48965097 trace_blocks=1 trace_bytes=9600 trace_code_bytes=24616 rpc_blocks=1 rpc_bytes=7065
 presto_wit: eth_getProof 21/21
 presto_wit: rpc parity 21/21
+presto_wit: cache 0 answers, identical
 presto_wit2: summary blocks=1 first=49005803 last=49005803 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=2 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=2 sys=0 dkg_checked=0 boundary_ok=0 gas_used=509674 rpc_oldest=49005803 trace_oldest=49005803 trace_blocks=1 trace_bytes=21720 trace_code_bytes=117032 rpc_blocks=1 rpc_bytes=6831
 presto_wit2: eth_getProof 60/60
 presto_wit2: rpc parity 60/60
+presto_wit2: cache 0 answers, identical
 presto_wit_witness_only: eth_getProof 12/21 proof_miss=9
 presto_wit_forged: eth_getProof 12/21 proof_miss=9
 presto_wit2_witness_only: eth_getProof 27/60 proof_miss=33
