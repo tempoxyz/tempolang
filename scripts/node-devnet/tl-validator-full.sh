@@ -61,14 +61,22 @@ else
   SK=$(od -An -tx1 -v "$K/k" | tr -d ' \n'); rm -f "$K/k"
 fi
 [ ${#SK} = 64 ] || { echo "tl-validator-full: cannot decrypt $SLOT/signing.key" >&2; exit 1; }
-# the first RPC of the list that answers (a devnet coming up, or a fault
-# that took one of them down); waits up to $1 seconds
+# of the RPCs that answer (a devnet coming up, or a fault that took one of
+# them down), the one with the highest finalized block: a stalled node
+# answers too, and a node input cut at its head leaves the validator more
+# blocks behind than its block slots can backfill; waits up to $1 seconds
 pick() {
   i=0
   while :; do
+    best=-1
     for u in $(echo "$RPCS" | tr , ' '); do
-      if curl -sf -m 5 -X POST -H "content-type: application/json" --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$u" > /dev/null; then RPC=$u; return 0; fi
+      h=$(curl -sf -m 5 -X POST -H "content-type: application/json" --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}' "$u" |
+        sed -n 's/.*"number":"0x\([0-9a-fA-F]*\)".*/\1/p') || h=
+      [ -n "$h" ] || continue
+      h=$(printf '%d' "0x$h")
+      [ "$h" -gt "$best" ] && { best=$h; RPC=$u; }
     done
+    [ "$best" -lt 0 ] || return 0
     i=$((i + 1)); [ $i -lt "$1" ] || return 1; sleep 1
   done
 }

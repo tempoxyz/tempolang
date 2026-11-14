@@ -1158,6 +1158,43 @@ them proposing, stall with 4, and resume within 20 s when the fifth
 restarts from its journal and catches up from its peers. Before these
 two changes the same five finalized nothing.
 
+A validator restarted after journaling its notarize vote for a view never
+verified that view's block (sx_try_notarize skips a view it already voted
+in), so node_certify stayed pending and it sat one view behind its peers;
+with five of seven needed, tlnet stalled in 2 of 6 runs. node_certify now
+verifies a block it only held (tests/node/val_full: certify_held), and
+tlnet passed 10 of 10 runs locally (the restarted fifth validator brings
+finality back in 10 to 16 s) and runs as its own CI job.
+
+A tempolang majority. On a 7-slot devnet (epoch length 120) with 5
+full-state tl validators, 2 tempo validators, a tempo follower and the tl
+follower: with both tempo validators stopped the tl validators finalized
+149 blocks in 120 s, none without the critical one, and resumed 20 s after
+it restarted. `add-validator` registered a fresh key that the tl
+validator started with no share took share 4 at epoch 23 and voted from
+then on; `deactivate-validator` removed a genesis tl validator at epoch
+30, which kept following. With the reshared-in validator critical and both
+tempo validators stopped again (block 17302): +138 blocks in 90 s with it,
+none without. A 1 h seeded soak (60 faults: 18 pauses, 16 delays, 9
+partitions, 9 loss, 8 kills, at most one validator down) finalized blocks
+3976 to 16542 with no stall; check.sh compared 92598 (node, height) pairs
+with 0 state-root mismatches, and tl-audit.sh found every one of the
+99957 digests the six tl validators finalized (heights 1 to 17595) on a
+tempo node, with no fork. The tl follower re-executed every block it
+reached with every root and certificate ok.
+
+What the run found outside the consensus code. A tempo validator paused
+for 36 s stopped importing (no consensus updates, 25 minutes, until it was
+restarted) while still answering RPC. check.sh looked up tl digests on the
+first RPC validator, so the stalled one turned 6515 later digests into
+false mismatches; it now uses the up RPC node with the highest head. A tl
+validator restarted then took its node input from that stalled RPC and,
+2200 blocks behind, could not backfill through its peers (its block slots
+fill); tl-validator-full.sh now takes the RPC with the highest finalized
+block. A tl validator restarted with no RPC at all (both tempo validators
+stopped) and a block cache 317 blocks old still catches up through its
+peers too slowly to bring finality back within 180 s.
+
 ## Zone SPF
 
 `src-tl/spf/` is the Tempo Zones stateless proof function
