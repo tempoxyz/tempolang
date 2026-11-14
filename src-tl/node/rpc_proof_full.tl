@@ -112,15 +112,15 @@ fn pf_walk(n: u64, k: u64, kl: u64) -> u64 {
             if d >= 64 {
                 return 0;
             }
-            n = mm_w(n, 6 + load8(pf_nib + d));
+            n = mm_w(n, MM_CH + load8(pf_nib + d));
             d = d + 1;
         } else if t == MM_EXT {
-            let pl = mm_w(n, 1);
-            if d + pl > 64 || mem_eq(mm_w(n, 2), pf_nib + d, pl) == 0 {
+            let pl = mm_w(n, MM_PL);
+            if d + pl > 64 || mem_eq(mm_w(n, MM_PA), pf_nib + d, pl) == 0 {
                 return 0;
             }
             d = d + pl;
-            n = mm_w(n, 5);
+            n = mm_w(n, MM_XC);
         } else {
             return 0;
         }

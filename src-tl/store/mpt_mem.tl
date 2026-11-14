@@ -5,10 +5,13 @@
 // mm_init() once at startup maps the node pool; mm_reset() (no allocation)
 // empties it and may run any time after.
 //
-// Nodes are 32-word blocks in a pool (mm_reset() frees all of them):
-//   0 type (MM_LEAF, MM_EXT, MM_BRANCH)   1 path nibbles   2 path addr
-//   3 value addr   4 value len   5 ext child   6..21 branch children
-//   22 dirty   23 ref len   24.. ref bytes (up to 33, the cached reference)
+// Nodes are word blocks in a pool (mm_reset() frees all of them), each on
+// a 64-byte line whose first line holds what a parent's encoding reads:
+//   0 type (MM_LEAF, MM_EXT, MM_BRANCH)   1 dirty   2 ref len
+//   3..7 ref bytes (up to 33, the cached reference)
+//   8 path nibbles   9 path addr   10 value addr   11 value len
+//   12 ext child   13..28 branch children
+// A leaf or extension takes 128 bytes, a branch 256.
 // Keys are nibble arrays (one nibble per byte). Every node on the path of
 // an insert or delete is marked dirty; mm_root re-encodes only dirty nodes.
 // Deletes keep the trie canonical: no branch with fewer than two members,
@@ -17,6 +20,16 @@
 const MM_LEAF = 1;
 const MM_EXT = 2;
 const MM_BRANCH = 3;
+// node words (above)
+const MM_DIRTY = 1;
+const MM_RL = 2;
+const MM_REF = 3;
+const MM_PL = 8;
+const MM_PA = 9;
+const MM_VA = 10;
+const MM_VL = 11;
+const MM_XC = 12;
+const MM_CH = 13;
 // 8 GiB reserved (only touched pages cost memory): mainnet's state outgrew
 // 256 MiB near block 9,897,000, where state_root's compaction stopped
 // freeing enough and mm_alloc ran out (exit 80).
@@ -72,22 +85,29 @@ fn mm_set(n: u64, i: u64, v: u64) -> u64 {
 }
 
 fn mm_node(t: u64) -> u64 {
-    // words 0..23 (the reference bytes are written before they are read);
-    // the pool past its high-water mark is still zero from mmap
+    // on a line of its own; its words zeroed but the reference bytes
+    // (written before they are read), and the pool past its high-water
+    // mark is still zero from mmap
+    let sz = 128;
+    if t == MM_BRANCH {
+        sz = 256;
+    }
+    mm_pp = (mm_pp + 63) / 64 * 64;
     let fresh = 0;
     if mm_pp >= mm_hw {
         fresh = 1;
     }
-    let n = mm_alloc(256);
+    let n = mm_alloc(sz);
     if fresh == 0 {
-        let i = 1;
-        while i < 24 fuel 24 {
+        mm_set(n, MM_RL, 0);
+        let i = MM_PL;
+        while i < sz / 8 fuel 32 {
             mm_set(n, i, 0);
             i = i + 1;
         }
     }
     mm_set(n, 0, t);
-    mm_set(n, 22, 1);
+    mm_set(n, MM_DIRTY, 1);
     return n;
 }
 
@@ -102,8 +122,8 @@ fn mm_path(n: u64, pre: u64, a: u64, len: u64) -> u64 {
         store8(p, pre);
     }
     rlp_copy(p + extra, a, len);
-    mm_set(n, 1, len + extra);
-    mm_set(n, 2, p);
+    mm_set(n, MM_PL, len + extra);
+    mm_set(n, MM_PA, p);
     return 0;
 }
 
@@ -112,15 +132,15 @@ fn mm_leaf(pre: u64, a: u64, len: u64, v: u64, vl: u64) -> u64 {
     mm_path(n, pre, a, len);
     let vp = mm_alloc(vl + 1);
     rlp_copy(vp, v, vl);
-    mm_set(n, 3, vp);
-    mm_set(n, 4, vl);
+    mm_set(n, MM_VA, vp);
+    mm_set(n, MM_VL, vl);
     return n;
 }
 
 fn mm_ext(pre: u64, a: u64, len: u64, child: u64) -> u64 {
     let n = mm_node(MM_EXT);
     mm_path(n, pre, a, len);
-    mm_set(n, 5, child);
+    mm_set(n, MM_XC, child);
     return n;
 }
 
@@ -141,31 +161,31 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
         return mm_leaf(16, k + d, kl - d, v, vl);
     }
     let t = mm_w(n, 0);
-    mm_set(n, 22, 1);
+    mm_set(n, MM_DIRTY, 1);
     if t == MM_BRANCH {
         if d == kl {
             let vp = mm_alloc(vl + 1);
             rlp_copy(vp, v, vl);
-            mm_set(n, 3, vp);
-            mm_set(n, 4, vl);
+            mm_set(n, MM_VA, vp);
+            mm_set(n, MM_VL, vl);
             return n;
         }
         let nb = load8(k + d);
-        mm_set(n, 6 + nb, mm_ins(mm_w(n, 6 + nb), k, kl, d + 1, v, vl));
+        mm_set(n, MM_CH + nb, mm_ins(mm_w(n, MM_CH + nb), k, kl, d + 1, v, vl));
         return n;
     }
-    let p = mm_w(n, 2);
-    let pl = mm_w(n, 1);
+    let p = mm_w(n, MM_PA);
+    let pl = mm_w(n, MM_PL);
     let c = mm_common(p, pl, k + d, kl - d);
     if t == MM_LEAF && c == pl && c == kl - d {
         let vp = mm_alloc(vl + 1);
         rlp_copy(vp, v, vl);
-        mm_set(n, 3, vp);
-        mm_set(n, 4, vl);
+        mm_set(n, MM_VA, vp);
+        mm_set(n, MM_VL, vl);
         return n;
     }
     if t == MM_EXT && c == pl {
-        mm_set(n, 5, mm_ins(mm_w(n, 5), k, kl, d + c, v, vl));
+        mm_set(n, MM_XC, mm_ins(mm_w(n, MM_XC), k, kl, d + c, v, vl));
         return n;
     }
     // split at c into a branch. Path bytes are never written after they
@@ -175,29 +195,29 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
     let b = mm_node(MM_BRANCH);
     if t == MM_LEAF {
         if pl == c {
-            mm_set(b, 3, mm_w(n, 3));
-            mm_set(b, 4, mm_w(n, 4));
+            mm_set(b, MM_VA, mm_w(n, MM_VA));
+            mm_set(b, MM_VL, mm_w(n, MM_VL));
         } else {
-            mm_set(n, 1, pl - c - 1);
-            mm_set(n, 2, p + c + 1);
-            mm_set(b, 6 + load8(p + c), n);
+            mm_set(n, MM_PL, pl - c - 1);
+            mm_set(n, MM_PA, p + c + 1);
+            mm_set(b, MM_CH + load8(p + c), n);
         }
     } else {
         // extension: pl > c
         if pl - c == 1 {
-            mm_set(b, 6 + load8(p + c), mm_w(n, 5));
+            mm_set(b, MM_CH + load8(p + c), mm_w(n, MM_XC));
         } else {
-            mm_set(n, 1, pl - c - 1);
-            mm_set(n, 2, p + c + 1);
-            mm_set(b, 6 + load8(p + c), n);
+            mm_set(n, MM_PL, pl - c - 1);
+            mm_set(n, MM_PA, p + c + 1);
+            mm_set(b, MM_CH + load8(p + c), n);
         }
     }
     b = mm_ins(b, k, kl, d + c, v, vl);
     if c > 0 {
         let e = mm_node(MM_EXT);
-        mm_set(e, 1, c);
-        mm_set(e, 2, p);
-        mm_set(e, 5, b);
+        mm_set(e, MM_PL, c);
+        mm_set(e, MM_PA, p);
+        mm_set(e, MM_XC, b);
         return e;
     }
     return b;
@@ -207,7 +227,7 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
 fn mm_join(pre: u64, a: u64, al: u64, c: u64) -> u64 {
     let ct = mm_w(c, 0);
     let save = mpt_sp;
-    let buf = mpt_alloc(al + mm_w(c, 1) + 2);
+    let buf = mpt_alloc(al + mm_w(c, MM_PL) + 2);
     let o = 0;
     if pre < 16 {
         store8(buf, pre);
@@ -217,11 +237,11 @@ fn mm_join(pre: u64, a: u64, al: u64, c: u64) -> u64 {
     o = o + al;
     let r = 0;
     if ct == MM_LEAF {
-        rlp_copy(buf + o, mm_w(c, 2), mm_w(c, 1));
-        r = mm_leaf(16, buf, o + mm_w(c, 1), mm_w(c, 3), mm_w(c, 4));
+        rlp_copy(buf + o, mm_w(c, MM_PA), mm_w(c, MM_PL));
+        r = mm_leaf(16, buf, o + mm_w(c, MM_PL), mm_w(c, MM_VA), mm_w(c, MM_VL));
     } else if ct == MM_EXT {
-        rlp_copy(buf + o, mm_w(c, 2), mm_w(c, 1));
-        r = mm_ext(16, buf, o + mm_w(c, 1), mm_w(c, 5));
+        rlp_copy(buf + o, mm_w(c, MM_PA), mm_w(c, MM_PL));
+        r = mm_ext(16, buf, o + mm_w(c, MM_PL), mm_w(c, MM_XC));
     } else {
         r = mm_ext(16, buf, o, c);
     }
@@ -234,59 +254,59 @@ fn mm_del(n: u64, k: u64, kl: u64, d: u64) -> u64 {
         return 0;
     }
     let t = mm_w(n, 0);
-    mm_set(n, 22, 1);
+    mm_set(n, MM_DIRTY, 1);
     if t == MM_LEAF {
-        let p = mm_w(n, 2);
-        let pl = mm_w(n, 1);
+        let p = mm_w(n, MM_PA);
+        let pl = mm_w(n, MM_PL);
         if pl == kl - d && mm_common(p, pl, k + d, kl - d) == pl {
             return 0;
         }
         return n;
     }
     if t == MM_EXT {
-        let p = mm_w(n, 2);
-        let pl = mm_w(n, 1);
+        let p = mm_w(n, MM_PA);
+        let pl = mm_w(n, MM_PL);
         if mm_common(p, pl, k + d, kl - d) != pl {
             return n;
         }
-        let c = mm_del(mm_w(n, 5), k, kl, d + pl);
+        let c = mm_del(mm_w(n, MM_XC), k, kl, d + pl);
         if c == 0 {
             return 0;
         }
         if mm_w(c, 0) == MM_BRANCH {
-            mm_set(n, 5, c);
+            mm_set(n, MM_XC, c);
             return n;
         }
         return mm_join(16, p, pl, c);
     }
     if d == kl {
-        mm_set(n, 4, 0);
+        mm_set(n, MM_VL, 0);
     } else {
         let nb = load8(k + d);
-        mm_set(n, 6 + nb, mm_del(mm_w(n, 6 + nb), k, kl, d + 1));
+        mm_set(n, MM_CH + nb, mm_del(mm_w(n, MM_CH + nb), k, kl, d + 1));
     }
     let cnt = 0;
     let last = 0;
     let i = 0;
     while i < 16 fuel 16 {
-        if mm_w(n, 6 + i) != 0 {
+        if mm_w(n, MM_CH + i) != 0 {
             cnt = cnt + 1;
             last = i;
         }
         i = i + 1;
     }
     let hv = 0;
-    if mm_w(n, 4) > 0 {
+    if mm_w(n, MM_VL) > 0 {
         hv = 1;
     }
     if cnt == 0 && hv == 0 {
         return 0;
     }
     if cnt == 0 {
-        return mm_leaf(16, 0, 0, mm_w(n, 3), mm_w(n, 4));
+        return mm_leaf(16, 0, 0, mm_w(n, MM_VA), mm_w(n, MM_VL));
     }
     if cnt == 1 && hv == 0 {
-        return mm_join(last, 0, 0, mm_w(n, 6 + last));
+        return mm_join(last, 0, 0, mm_w(n, MM_CH + last));
     }
     return n;
 }
@@ -330,7 +350,7 @@ fn mm_hp(out: u64, a: u64, n: u64, leaf: u64) -> u64 {
 // An upper bound on node n's encoding: 16 references of 33 bytes, its
 // value and path, and headers. Independent of mpt_node_max.
 fn mm_bound(n: u64) -> u64 {
-    return 640 + mm_w(n, 4) + mm_w(n, 1);
+    return 640 + mm_w(n, MM_VL) + mm_w(n, MM_PL);
 }
 
 // Encode node n at out (which must hold mm_bound(n) bytes).
@@ -340,15 +360,15 @@ fn mm_enc(n: u64, out: u64) -> u64 {
     let p = pay;
     let t = mm_w(n, 0);
     if t == MM_LEAF {
-        p = p + mm_hp(p, mm_w(n, 2), mm_w(n, 1), 1);
-        p = p + rlp_put_bytes(p, mm_w(n, 3), mm_w(n, 4));
+        p = p + mm_hp(p, mm_w(n, MM_PA), mm_w(n, MM_PL), 1);
+        p = p + rlp_put_bytes(p, mm_w(n, MM_VA), mm_w(n, MM_VL));
     } else if t == MM_EXT {
-        p = p + mm_hp(p, mm_w(n, 2), mm_w(n, 1), 0);
-        p = p + mm_ref(p, mm_w(n, 5));
+        p = p + mm_hp(p, mm_w(n, MM_PA), mm_w(n, MM_PL), 0);
+        p = p + mm_ref(p, mm_w(n, MM_XC));
     } else {
         let i = 0;
         while i < 16 fuel 16 {
-            let c = mm_w(n, 6 + i);
+            let c = mm_w(n, MM_CH + i);
             if c == 0 {
                 store8(p, 0x80);
                 p = p + 1;
@@ -357,8 +377,8 @@ fn mm_enc(n: u64, out: u64) -> u64 {
             }
             i = i + 1;
         }
-        if mm_w(n, 4) > 0 {
-            p = p + rlp_put_bytes(p, mm_w(n, 3), mm_w(n, 4));
+        if mm_w(n, MM_VL) > 0 {
+            p = p + rlp_put_bytes(p, mm_w(n, MM_VA), mm_w(n, MM_VL));
         } else {
             store8(p, 0x80);
             p = p + 1;
@@ -371,16 +391,16 @@ fn mm_enc(n: u64, out: u64) -> u64 {
 
 // The reference to child n written at out, from its cache unless dirty.
 fn mm_ref(out: u64, n: u64) -> u64 {
-    if mm_w(n, 22) == 1 {
+    if mm_w(n, MM_DIRTY) == 1 {
         let save = mpt_sp;
         let e = mpt_alloc(mm_bound(n));
         let el = mm_enc(n, e);
-        let rl = mpt_ref(n + 8 * 24, e, el);
-        mm_set(n, 23, rl);
-        mm_set(n, 22, 0);
+        let rl = mpt_ref(n + 8 * MM_REF, e, el);
+        mm_set(n, MM_RL, rl);
+        mm_set(n, MM_DIRTY, 0);
         mpt_sp = save;
     }
-    return rlp_copy(out, n + 8 * 24, mm_w(n, 23));
+    return rlp_copy(out, n + 8 * MM_REF, mm_w(n, MM_RL));
 }
 
 fn mm_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
@@ -400,7 +420,7 @@ fn mm_root(out: u64) -> u64 {
 
 // The same for the trie at node n.
 fn mm_root_at(n: u64, out: u64) -> u64 {
-    if n != 0 && mm_w(n, 22) == 1 {
+    if n != 0 && mm_w(n, MM_DIRTY) == 1 {
         mm_flush_begin();
         mm_flush_add(n);
         mm_flush_run();
@@ -415,8 +435,10 @@ fn mm_root_at(n: u64, out: u64) -> u64 {
 // deepest first: a node's height is the number of dirty levels below it, so
 // all nodes of one height have clean children and are encoded together and
 // hashed as one batch (mm_hash_batch). The result is the same as mm_ref's
-// recursion; only the order of the hashing changes. Lists past MM_FL_CAP
-// nodes fall back to that recursion.
+// recursion; only the order of the hashing changes. Leaves are encoded as
+// mm_col reaches them (they are in the cache then) and hashed in batches
+// before the first height. Lists past MM_FL_CAP nodes fall back to that
+// recursion.
 const MM_FL_CAP = 33554432;      // nodes per flush (mmap, touched as used)
 const MM_FL_H = 256;             // heights (a 64-nibble key has at most 65 levels)
 const MM_FL_SCR = 67108864;      // encodings of one batch
@@ -431,6 +453,7 @@ var mm_fl_maxh: u64;
 var mm_fl_scr: u64;
 var mm_fl_roots: u64;            // 8 per added root
 var mm_fl_nr: u64;
+var mm_fl_sp: u64;               // next free byte of mm_fl_scr
 var mm_hb_n: u64;                // queued hashes: src, len, dst
 var mm_hb_src: u64;
 var mm_hb_len: u64;
@@ -448,6 +471,7 @@ fn mm_flush_begin() -> u64 {
         mm_hb_len = mmap(8 * MM_HB_CAP);
         mm_hb_dst = mmap(8 * MM_HB_CAP);
     }
+    mm_hash_batch();
     mm_fl_n = 0;
     mm_fl_over = 0;
     mm_fl_maxh = 0;
@@ -466,17 +490,23 @@ fn mm_col(n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    if mm_w(n, 22) == 0 {
+    if mm_w(n, MM_DIRTY) == 0 {
         return 0;
     }
     let t = mm_w(n, 0);
+    if t == MM_LEAF {
+        // a leaf needs no child's hash: encoded now, while it is in the
+        // cache, and its hash queued
+        mm_fl_queue(n);
+        return 1;
+    }
     let h = 0;
     if t == MM_EXT {
-        h = mm_col(mm_w(n, 5));
+        h = mm_col(mm_w(n, MM_XC));
     } else if t == MM_BRANCH {
         let i = 0;
         while i < 16 fuel 16 {
-            let c = mm_w(n, 6 + i);
+            let c = mm_w(n, MM_CH + i);
             if c != 0 {
                 let ch = mm_col(c);
                 if ch > h {
@@ -504,7 +534,7 @@ fn mm_flush_add(root: u64) -> u64 {
     if root == 0 || mm_fl_over == 1 {
         return 0;
     }
-    if mm_w(root, 22) == 0 {
+    if mm_w(root, MM_DIRTY) == 0 {
         return 0;
     }
     if mm_fl_nr == MM_FL_ROOTS {
@@ -527,12 +557,41 @@ fn mm_hash_batch() -> u64 {
         keccak256_many(mm_hb_n, mm_hb_src, mm_hb_len, mm_hb_dst);
     }
     mm_hb_n = 0;
+    mm_fl_sp = mm_fl_scr;
+    return 0;
+}
+
+// Encodes node n (its children's references cached) into the batch
+// scratch and caches its reference: inline when under 32 bytes, else its
+// hash is queued for the next mm_hash_batch. n is clean afterwards.
+fn mm_fl_queue(n: u64) -> u64 {
+    if mm_fl_sp + mm_bound(n) > mm_fl_scr + MM_FL_SCR || mm_hb_n == MM_HB_CAP {
+        mm_hash_batch();
+    }
+    let sp = mm_fl_sp;
+    let el = mm_enc(n, sp);
+    if el < 32 {
+        rlp_copy(n + 8 * MM_REF, sp, el);
+        mm_set(n, MM_RL, el);
+    } else {
+        store8(n + 8 * MM_REF, 0xa0);
+        mm_set(n, MM_RL, 33);
+        store64(mm_hb_src + 8 * mm_hb_n, sp);
+        store64(mm_hb_len + 8 * mm_hb_n, el);
+        store64(mm_hb_dst + 8 * mm_hb_n, n + 8 * MM_REF + 1);
+        mm_hb_n = mm_hb_n + 1;
+        mm_fl_sp = sp + (el + 7) / 8 * 8;
+    }
+    mm_set(n, MM_DIRTY, 0);
     return 0;
 }
 
 fn mm_flush_run() -> u64 {
+    // the leaves mm_col encoded
+    mm_hash_batch();
     if mm_fl_over == 1 {
-        // too many: the recursion (every collected node is still dirty)
+        // too many: the recursion (every collected node but the leaves,
+        // hashed above, is still dirty)
         let save = mpt_sp;
         let e = mpt_alloc(64);
         let r = 0;
@@ -565,29 +624,9 @@ fn mm_flush_run() -> u64 {
     h = 0;
     while h <= mm_fl_maxh fuel MM_FL_H {
         let hi = mm_fl_cnt[h];
-        let sp = mm_fl_scr;
         let j = lo;
         while j < hi fuel MM_FL_CAP {
-            let n = load64(mm_fl_sorted + 8 * j);
-            let b = mm_bound(n);
-            if sp + b > mm_fl_scr + MM_FL_SCR || mm_hb_n == MM_HB_CAP {
-                mm_hash_batch();
-                sp = mm_fl_scr;
-            }
-            let el = mm_enc(n, sp);
-            if el < 32 {
-                rlp_copy(n + 8 * 24, sp, el);
-                mm_set(n, 23, el);
-            } else {
-                store8(n + 8 * 24, 0xa0);
-                mm_set(n, 23, 33);
-                store64(mm_hb_src + 8 * mm_hb_n, sp);
-                store64(mm_hb_len + 8 * mm_hb_n, el);
-                store64(mm_hb_dst + 8 * mm_hb_n, n + 8 * 24 + 1);
-                mm_hb_n = mm_hb_n + 1;
-                sp = sp + (el + 7) / 8 * 8;
-            }
-            mm_set(n, 22, 0);
+            mm_fl_queue(load64(mm_fl_sorted + 8 * j));
             j = j + 1;
         }
         mm_hash_batch();
@@ -606,11 +645,11 @@ fn mm_root_of(n: u64, out: u64) -> u64 {
         st_keccak256(out, 1, out);
         return 0;
     }
-    let rl = mm_w(n, 23);
+    let rl = mm_w(n, MM_RL);
     if rl == 33 {
-        rlp_copy(out, n + 8 * 24 + 1, 32);
+        rlp_copy(out, n + 8 * MM_REF + 1, 32);
         return 0;
     }
-    st_keccak256(n + 8 * 24, rl, out);
+    st_keccak256(n + 8 * MM_REF, rl, out);
     return 0;
 }
