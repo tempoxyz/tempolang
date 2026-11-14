@@ -23,12 +23,15 @@
 # env: TEMPO (default ~/devnet/bin/tempo), PORT (HTTP RPC, default 18645; the
 #      auth RPC at PORT+6, p2p at PORT-42), BLOCK_TIME (default 1s; 0: a block per transaction),
 #      TLC (default tests/crypto/tlc.sh), FOLLOW_BIN (reuse a built follower),
-#      WS_PORT (also serve those namespaces over WebSocket on that port)
+#      WS_PORT (also serve those namespaces over WebSocket on that port),
+#      NODE_ARGS (more tempo node flags, such as --rpc.eth-proof-window N),
+#      GENESIS (a genesis.json to run and import instead of --chain dev's)
 set -eu
 CMD=$1; DIR=$2
 TEMPO=${TEMPO:-$HOME/devnet/bin/tempo}; PORT=${PORT:-18645}; BT=${BLOCK_TIME:-1s}
 RPC=http://127.0.0.1:$PORT
 case $BT in 0) BTF= ;; *) BTF="--dev.block-time $BT" ;; esac
+CHAIN=dev; [ -z "${GENESIS:-}" ] || CHAIN=$(cd "$(dirname "$GENESIS")" && pwd)/$(basename "$GENESIS")
 WSF=; [ -z "${WS_PORT:-}" ] || WSF="--ws --ws.addr 127.0.0.1 --ws.port $WS_PORT --ws.api eth,debug,trace,txpool,web3,net,tempo,rpc"
 R=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$DIR"; DIR=$(cd "$DIR" && pwd)
@@ -42,18 +45,18 @@ case $CMD in
 import)
   [ ! -d "$DIR/data" ] || { echo "devnet: $DIR/data exists" >&2; exit 1; }
   gzip -dc "$3" | sed -n 's/^R 0x//p' | tail -n +2 | xxd -r -p > "$DIR/chain.rlp"
-  nice -n 15 "$TEMPO" import --chain dev --datadir "$DIR/data" "$DIR/chain.rlp" > "$DIR/import.log" 2>&1 || true
+  nice -n 15 "$TEMPO" import --chain "$CHAIN" --datadir "$DIR/data" "$DIR/chain.rlp" > "$DIR/import.log" 2>&1 || true
   grep -q 'Import complete' "$DIR/import.log" || { tail -5 "$DIR/import.log" >&2; exit 1; }
   grep 'Import complete' "$DIR/import.log" | sed 's/.*Import complete/devnet: imported/'
   ;;
 start)
   if alive; then echo "devnet: already running, pid $(cat "$DIR/tempo.pid") rpc $RPC"; exit 0; fi
-  "$TEMPO" dump-genesis --chain dev 2> /dev/null | sed -n '/^{/,$p' > "$DIR/genesis.json"
-  nice -n 15 "$TEMPO" node --dev $BTF --datadir "$DIR/data" \
+  if [ "$CHAIN" = dev ]; then "$TEMPO" dump-genesis --chain dev 2> /dev/null | sed -n '/^{/,$p' > "$DIR/genesis.json"; else cp "$CHAIN" "$DIR/genesis.json"; fi
+  nice -n 15 "$TEMPO" node --dev --chain "$CHAIN" $BTF --datadir "$DIR/data" \
     --log.file.directory "$DIR/logs" --log.file.max-files 1 --log.stdout.filter warn \
     --tempo.bootnodes-endpoint none --disable-discovery --no-persist-peers --port $((PORT - 42)) \
     --http --http.addr 127.0.0.1 --http.port "$PORT" --http.api eth,debug,trace,txpool,web3,net,tempo,rpc \
-    --authrpc.addr 127.0.0.1 --authrpc.port $((PORT + 6)) --ipcdisable $WSF \
+    --authrpc.addr 127.0.0.1 --authrpc.port $((PORT + 6)) --ipcdisable $WSF ${NODE_ARGS:-} \
     --faucet.enabled --faucet.private-key "$KEY0" --faucet.amount 1000000000000000 \
     --faucet.node-address "$RPC" --faucet.address $TOKENS \
     > "$DIR/node.log" 2>&1 &

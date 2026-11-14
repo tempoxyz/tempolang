@@ -12,7 +12,8 @@
 # gets must match expected.txt.gz, what the same client got from tempo
 # v1.18.3: responses by request id, notifications in order per
 # subscription, subscription ids mapped by the request that made them.
-# regen.sh rebuilds the fixture.
+# regen.sh rebuilds the fixture. Last, reorg/run.sh: a reorg in the
+# follower's input against reth's reorg rules over two Rust chains.
 # usage: tests/node/rpc_ws/run.sh <tlc>   (from the repository root)
 set -eu
 TLC=$1
@@ -79,4 +80,7 @@ ok=$(paste -d '\t' "$OUT/rc" "$OUT/tc" | awk -F '\t' '$1 == $2' | wc -l)
 paste -d '\t' "$OUT/rc" "$OUT/tc" | awk -F '\t' '$1 != $2 && n++ < 3 { print "mismatch " NR ": rust " substr($1, 1, 300) " tl " substr($2, 1, 300) }'
 kinds=$(sed -n 's/.*"params":{"subscription":"\(S[0-9]*\)".*/\1/p' "$OUT/rc" | sort | uniq -c | awk '{ printf "%s%s %s", sep, $2, $1; sep = ", " }')
 echo "rpc_ws: $ok/$nr frames match ($nt from the follower; notifications per subscription: $kinds)"
-[ "$ok" = "$nr" ] && [ "$nt" = "$nr" ] && cmp -s "$D/frag_expected.txt" "$OUT/frag" && cmp -s "$OUT/sr" "$OUT/st"
+main=0
+[ "$ok" = "$nr" ] && [ "$nt" = "$nr" ] && cmp -s "$D/frag_expected.txt" "$OUT/frag" && cmp -s "$OUT/sr" "$OUT/st" || main=1
+sh "$D/reorg/run.sh" "$TLC" || main=1
+[ "$main" = 0 ]

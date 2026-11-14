@@ -284,6 +284,14 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     if rc != 0 {
         logs_n = imp_kept_used;
     }
+    // the stored block again (a fetcher re-sending from an ancestor):
+    // nothing changed, as reth sends nothing for a block already canonical
+    imp_seal(root);
+    let ss = num % RS_SLOTS;
+    if rs_have == 1 && num <= rs_head && rs_num[ss] == num + 1 && mem_eq(rs_rec(ss) + 32, imp_hash, 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
+        rs_pool_release();
+        return 0;
+    }
     let total = RS_HDR + ntx * RS_TX + n + logs_n + certlen;
     let o = rs_alloc(total);
     if o == RS_NONE {
@@ -292,6 +300,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     }
     // a reorg or a re-sent block: drop it and everything above it
     if rs_have == 1 && num <= rs_head {
+        rws_on_reorg(num, rs_head);
         let m = num;
         while m <= rs_head fuel RS_SLOTS {
             let ds = m % RS_SLOTS;
@@ -980,10 +989,11 @@ fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
     rj_key(rk_transactionHash); rj_hex(rpc_txe(k) + 32, 32);
     rj_key(rk_transactionIndex); rj_qty(k);
     rj_key(rk_logIndex); rj_qty(li);
-    rj_key(rk_removed); rj_bool(0);
+    rj_key(rk_removed); rj_bool(rpc_log_removed);
     rj_end_obj();
     return 0;
 }
+var rpc_log_removed: u64;    // 1 while node/rpc_ws.tl sends a reorg's dropped logs
 
 // Logs of tx k: the list span (rpc_lg, rpc_lg_end); its log count.
 var rpc_lg: u64;
