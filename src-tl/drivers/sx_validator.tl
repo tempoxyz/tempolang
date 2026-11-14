@@ -13,7 +13,10 @@
 // two tempolang validators, which both only listen otherwise, connect
 // once; each connection is authenticated with SAKE against the
 // committee's keys. Channel 0 votes,
-// 1 certificates (epoch-muxed), 3 broadcaster (proposed blocks).
+// 1 certificates (epoch-muxed), 3 broadcaster (proposed blocks), 6 pending
+// transactions between tempolang validators (node_tx_in; tempo registers
+// only channels 0..5 and drops a connection that sends on another, so a
+// transaction is sent there only to the peers the node input names).
 //
 // Consensus (consensus/simplex.tl, one instance, elector V1): starts
 // passive and follows certificates until the first finalization, then
@@ -2578,6 +2581,8 @@ fn main() -> u64 {
                         np_send(np_from, 5, dk_epoch, dk_reply, rk);
                     }
                 }
+            } else if np_ch == 6 {
+                node_tx_in(np_msg, np_len);
             } else {
                 vd_choth = vd_choth + 1;
             }
