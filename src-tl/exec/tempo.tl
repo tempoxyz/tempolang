@@ -1094,6 +1094,20 @@ fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
     return 0;
 }
 
+// A check that the slot's word v is at least word m, writing nothing: the
+// slot took the value v - m as far as the check is concerned.
+fn px_dcheck(a20: u64, k32: u64, v: u64, m: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    if w_lt(v, m) {
+        return px_dfail(a20, k32);
+    }
+    let s = px_dt + PX_DROW * PX_DMAX;
+    w_sub(s, v, m);
+    return px_dval(a20, k32, s);
+}
+
 fn px_dfail(a20: u64, k32: u64) -> u64 {
     if px_rec == 0 {
         return 0;
