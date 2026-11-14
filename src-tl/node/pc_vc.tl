@@ -216,7 +216,7 @@ fn vc_store_str(s32: u64, p: u64, l: u64) -> u64 {
     if l > 31 {
         nch = (l + 31) / 32;
     }
-    if gas_tempo >= TEMPO_T5 {
+    if gas_tempo >= Fork.T5 {
         r = np_sload(vc_a, s32, v);
         if r != NP_OK {
             return r;
@@ -296,7 +296,7 @@ fn vc_store(base32: u64, pk: u64, active: u64, index: u64, addr20: u64, ip: u64,
     }
     vc_slot(s, base32, 1);
     hd_zero(v, 32);
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         r = np_sload(vc_a, s, v);
         if r != NP_OK {
             return r;
@@ -413,11 +413,11 @@ fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
 // canonical one (strict: upper 24 bytes zero; 0 or 1), which pc_abi.tl's
 // np_abi_ok has already required by then.
 fn vc_u64_ok(inp: u64, i: u64) -> u64 {
-    return gas_tempo < TEMPO_T11 || hd_iszero(np_arg(inp, i), 24);
+    return gas_tempo < Fork.T11 || hd_iszero(np_arg(inp, i), 24);
 }
 
 fn vc_bool_ok(inp: u64, i: u64) -> u64 {
-    return gas_tempo < TEMPO_T11 || np_arg_bool_ok(inp, i);
+    return gas_tempo < Fork.T11 || np_arg_bool_ok(inp, i);
 }
 
 fn vc_bool(inp: u64, i: u64) -> u64 {
@@ -431,7 +431,7 @@ fn vc_str_utf8(buf: u64) -> u64 {
     if ip_utf8(vc_sp, vc_sn) {
         return 1;
     }
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         return 0;
     }
     vc_sn = ip_lossy(vc_sp, vc_sn, buf);
@@ -471,7 +471,7 @@ fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
     np_u64_32(np_out + 36, at - 4);
     at = at + vc_put_str(at, ip, il);
     np_u64_32(np_out + 68, at - 4);
-    if gas_tempo >= TEMPO_T2 {
+    if gas_tempo >= Fork.T2 {
         at = at + vc_put_msg(at, 29, 39);
     } else {
         at = at + vc_put_msg(at, 68, 29);
@@ -697,7 +697,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     if n < 4 {
-        if gas_tempo >= TEMPO_T1 {
+        if gas_tempo >= Fork.T1 {
             return np_rev_empty();
         }
         return NP_OOG;
@@ -840,7 +840,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         vc_base(a, b);
         return vc_set_active(b, vc_bool(inp, 1));
     }
-    if sel == 0x5aa3d0e1 && gas_tempo >= TEMPO_T1 {
+    if sel == 0x5aa3d0e1 && gas_tempo >= Fork.T1 {
         // changeValidatorStatusByIndex(uint64 index, bool active)
         if np_need(n, 2) == 0 || vc_u64_ok(inp, 0) == 0 || vc_bool_ok(inp, 1) == 0 {
             return np_rev_empty();

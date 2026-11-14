@@ -308,7 +308,7 @@ fn v2_store_str(s32: u64, p: u64, l: u64, init: u64) -> u64 {
     if l > 31 {
         nch = (l + 31) / 32;
     }
-    if init == 0 && gas_tempo >= TEMPO_T5 {
+    if init == 0 && gas_tempo >= Fork.T5 {
         r = np_sload(v2_a, s32, v);
         if r != NP_OK {
             return r;
@@ -416,7 +416,7 @@ fn v2_rec_load(i: u64) -> u64 {
 // before T4, zero from T4.
 fn v2_group(s32: u64, v: u64) -> u64 {
     hd_zero(v, 32);
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         return np_sload(v2_a, s32, v);
     }
     return NP_OK;
@@ -566,24 +566,24 @@ fn v2_rev_ingress(p: u64, l: u64) -> u64 {
 // IpAddr::parse(egress); from T14 each is InvalidIp when longer than 255
 // bytes (before parsing) or when it parses as an IPv4-mapped IPv6 address.
 fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
-    if gas_tempo >= TEMPO_T14 && il > 255 {
+    if gas_tempo >= Fork.T14 && il > 255 {
         return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2_M_LONG);
     }
     let k = ip_sock(ip, il);
     if k == 0 {
         return v2_rev_parse(V2_E_NOT_IPPORT, ip, il, V2_M_IPPORT);
     }
-    if gas_tempo >= TEMPO_T14 && k == 6 && ip_mapped() {
+    if gas_tempo >= Fork.T14 && k == 6 && ip_mapped() {
         return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2_M_MAPPED);
     }
-    if gas_tempo >= TEMPO_T14 && el > 255 {
+    if gas_tempo >= Fork.T14 && el > 255 {
         return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2_M_LONG);
     }
     k = ip_addr(ep, el);
     if k == 0 {
         return v2_rev_parse(V2_E_NOT_IP, ep, el, V2_M_IP);
     }
-    if gas_tempo >= TEMPO_T14 && k == 6 && ip_mapped() {
+    if gas_tempo >= Fork.T14 && k == 6 && ip_mapped() {
         return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2_M_MAPPED);
     }
     return NP_OK;
@@ -1558,7 +1558,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo < TEMPO_T2 {
+    if gas_tempo < Fork.T2 {
         np_out_len = 0;                         // pre-T2: an empty contract
         return NP_OK;
     }

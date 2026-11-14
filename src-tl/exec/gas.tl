@@ -63,36 +63,38 @@ const DYN_ALL = 13;       // INVALID: all remaining gas
 const DYN_TEMPO_ACCOUNT = 14; // Tempo 0xef configurable-account marker (T14+): precompile gas
 
 // Tempo forks in activation order (crates/hardfork/src/lib.rs). Every one
-// runs on Ethereum Osaka; TEMPO_NONE is plain Ethereum (state tests).
-const TEMPO_NONE = 0;
-const TEMPO_T0 = 1;
-const TEMPO_T1 = 2;       // TIP-1000 creation costs
-const TEMPO_T1A = 3;      // 30M per-tx gas cap
-const TEMPO_T1B = 4;
-const TEMPO_T1C = 5;      // MILLIS_TIMESTAMP (0x4f) removed
-const TEMPO_T2 = 6;
-const TEMPO_T3 = 7;
-const TEMPO_T4 = 8;
-const TEMPO_T5 = 9;
-const TEMPO_T6 = 10;
-const TEMPO_T7 = 11;      // TIP-1060 SSTORE residual + storage credits, no refund cap
-const TEMPO_T8 = 12;
-const TEMPO_T9 = 13;
-const TEMPO_T10 = 14;
-const TEMPO_T11 = 15;
-const TEMPO_T12 = 16;
-const TEMPO_T13 = 17;
-const TEMPO_T14 = 18;     // 0xef configurable-account marker
-const TEMPO_T15 = 19;
+// runs on Ethereum Osaka; Fork.None is plain Ethereum (state tests).
+enum Fork {
+    None,
+    T0,
+    T1,       // TIP-1000 creation costs
+    T1A,      // 30M per-tx gas cap
+    T1B,
+    T1C,      // MILLIS_TIMESTAMP (0x4f) removed
+    T2,
+    T3,
+    T4,
+    T5,
+    T6,
+    T7,      // TIP-1060 SSTORE residual + storage credits, no refund cap
+    T8,
+    T9,
+    T10,
+    T11,
+    T12,
+    T13,
+    T14,     // 0xef configurable-account marker
+    T15,
+}
 
 var gp_tab: [u64; 64];
 var op_gas: [u64; 256];
 var op_valid: [u8; 256];
 var op_dyn: [u8; 256];
 var gas_fork: u64;
-var gas_tempo: u64;
+var gas_tempo: Fork;
 // 1 under the node's Genesis hardfork (before T0; moderato's first 3767359
-// blocks): gas_tempo is TEMPO_T0, but hardfork is_t0() checks fail (the
+// blocks): gas_tempo is Fork.T0, but hardfork is_t0() checks fail (the
 // keychain's expiry-in-past check). Set per block by node_adapter.tl.
 var gas_genesis: u64;
 var gas_zone: u64;      // 1: a zone's schedule (gas_set_zone), 0: Tempo L1 / Ethereum
@@ -138,7 +140,7 @@ var gas_ver: u64;
 var gas_set_key: u64;
 var gas_set_tempo: u64;
 
-fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
+fn gas_set_fork(fork: u64, tempo: Fork) -> u64 {
     if gas_ver != 0 && gas_set_key == fork * 2 + gas_zone && gas_set_tempo == tempo {
         return 0;
     }
@@ -260,7 +262,7 @@ fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
     }
 
     // Tempo overlays (tempoxyz/tempo crates/hardfork/src/gas_params.rs).
-    if tempo >= TEMPO_T1 {
+    if tempo >= Fork.T1 {
         // evm2 charges SstoreStatic (100) + SstoreSetWithoutLoadCost, which Tempo
         // sets absolutely: TIP-1000 SSTORE_CREATE_COST 250000 (gas_params.rs apply_t1).
         gp_tab[GP_SSTORE_SET] = 250100;
@@ -272,19 +274,19 @@ fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
         gp_tab[GP_AUTH_EMPTY] = 12500;
         gp_tab[GP_AUTH_REFUND] = 0;
     }
-    if tempo >= TEMPO_T1A {
+    if tempo >= Fork.T1A {
         gp_tab[GP_TX_GAS_CAP] = 30000000;     // TEMPO_T1_TX_GAS_LIMIT_CAP
     }
     // Tempo's opcode table (crates/evm/src/handler/config.rs,
     // tempo_opcode_config): MILLIS_TIMESTAMP before T1C, the SSTORE override
     // (storage credits from T7, same static entry), 0xef from T14.
-    if tempo >= TEMPO_T0 && tempo < TEMPO_T1C {
+    if tempo >= Fork.T0 && tempo < Fork.T1C {
         op_set(0x4f, 2, DYN_NONE);            // MILLIS_TIMESTAMP
     }
-    if tempo >= TEMPO_T14 {
+    if tempo >= Fork.T14 {
         op_set(0xef, 0, DYN_TEMPO_ACCOUNT);   // only runs as the configurable-account code
     }
-    if tempo >= TEMPO_T7 {
+    if tempo >= Fork.T7 {
         gp_tab[GP_SSTORE_SET] = 5100;         // 100 + TIP-1060 residual 5000 (credits hook charges the rest)
         gp_tab[GP_SSTORE_SET_REFUND] = 5000;  // apply_t7 SstoreSetRefund
         gp_tab[GP_SSTORE_CLEAR_REFUND] = 0;
@@ -293,7 +295,7 @@ fn gas_set_fork(fork: u64, tempo: u64) -> u64 {
     // apply_zone (TIP-1154): from T14 a zone's cold account access
     // (ColdAccountAdditionalCost: every cold account load, the handler's
     // account_access_gas) and each access-list address pay the commitment read.
-    if gas_zone == 1 && tempo >= TEMPO_T14 {
+    if gas_zone == 1 && tempo >= Fork.T14 {
         gp_tab[GP_COLD_ACCOUNT] = gp_tab[GP_COLD_ACCOUNT] + L1_COMMITMENT_READ_GAS;
         gp_tab[GP_TX_ACCESS_ADDR] = gp_tab[GP_TX_ACCESS_ADDR] + L1_COMMITMENT_READ_GAS;
     }

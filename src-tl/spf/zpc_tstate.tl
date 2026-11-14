@@ -208,7 +208,7 @@ fn zts_call(inp: u64, n: u64, caller: u64) -> u64 {
         return zo_u64(load64(nv));
     }
     if sel == 0xfe770099 {
-        if gas_tempo >= TEMPO_T13 {
+        if gas_tempo >= Fork.T13 {
             return zc_unknown_selector(inp);
         }
         if za_check(ZA_BYTES, 1) != 0 {
@@ -224,7 +224,7 @@ fn zts_call(inp: u64, n: u64, caller: u64) -> u64 {
         return r3;
     }
     if sel == 0x3552b2d1 {
-        if gas_tempo < TEMPO_T13 {
+        if gas_tempo < Fork.T13 {
             return zc_unknown_selector(inp);
         }
         let cnt = za_bytes_array(0, 1, zts_tab, 1024);

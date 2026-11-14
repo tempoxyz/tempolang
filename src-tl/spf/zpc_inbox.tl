@@ -434,7 +434,7 @@ fn zi_enable_tokens() -> u64 {
         w_zero(nv);
         store64(nv, load64(pol));
         store64(nv + 8, load64(pol + 8) & 255);
-        if gas_tempo < TEMPO_T4 {
+        if gas_tempo < Fork.T4 {
             let cur = zi_tw(12);
             let ps0 = zi_tw(6);
             zc_map64(ps0, tok, 4);
@@ -515,7 +515,7 @@ fn zi_try_mint(tok: u64, to: u64, amount: u64) -> u64 {
     zi_addr(inb2);
     let r2 = zq_norm(zt_mint(tok, inb2, to, amount));
     if r2 != 0 {
-        if gas_tempo >= TEMPO_T1C {
+        if gas_tempo >= Fork.T1C {
             jr_revert(snap);
         }
         if zq_is_system(r2) {
@@ -722,7 +722,7 @@ fn zi_advance(caller: u64) -> u64 {
         return r1;
     }
     let tempo_bn = load64(tbn);
-    let t13 = gas_tempo >= TEMPO_T13;
+    let t13 = gas_tempo >= Fork.T13;
     let prev_cnt = 0;
     if t13 {
         let pc = zi_tw(3);
@@ -961,10 +961,10 @@ fn zi_call(inp: u64, n: u64, caller: u64) -> u64 {
     let sel = zc_sel(inp);
     za_begin(inp, n);
     let t = zi_tw(18);
-    if sel == 0x1b366d74 && gas_tempo < TEMPO_T13 {
+    if sel == 0x1b366d74 && gas_tempo < Fork.T13 {
         return zc_unknown_selector(inp);
     }
-    if sel == 0xae58328d && gas_tempo < TEMPO_T13 {
+    if sel == 0xae58328d && gas_tempo < Fork.T13 {
         return zc_unknown_selector(inp);
     }
     if sel == 0x82648c3b || sel == 0x8f2e461a {

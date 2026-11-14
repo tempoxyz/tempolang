@@ -182,7 +182,7 @@ var df_fork: u64;
 fn df_setup() -> u64 {
     na_init();
     np_init();
-    gas_set_fork(FORK_OSAKA, df_fork);
+    gas_set_fork(FORK_OSAKA, Fork(df_fork));
     df_pool = arena_alloc(32 * DF_NA);
     hd_zero(df_pool, 32 * DF_NA);
     store8(df_addr(0) + 19, 1);
@@ -552,7 +552,7 @@ fn main() -> u64 {
     let nops = df_num();
     df_fork = df_num();
     if df_fork == 0 {
-        df_fork = TEMPO_T13;
+        df_fork = Fork.T13;
     }
     df_rng = seed;
     df_setup();

@@ -951,7 +951,7 @@ fn zv_pcr_ok() -> u64 {
         hd_put64be(q + 96, 0x7cde50b7d313a691); hd_put64be(q + 104, 0xc03106281a84f6ae); hd_put64be(q + 112, 0x3c7bcdcffc8063bd);
         hd_put64be(q + 120, 0x1729d5f4969f535c); hd_put64be(q + 128, 0x508553c7102475bc); hd_put64be(q + 136, 0x1f02b97432ab56b9);
     }
-    if gas_tempo < TEMPO_T13 {
+    if gas_tempo < Fork.T13 {
         return 0;
     }
     let k = 0;

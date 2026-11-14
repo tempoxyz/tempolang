@@ -137,7 +137,7 @@ fn zc_gas_begin(limit: u64, is_static: u64) -> u64 {
     zc_rem = limit;
     zc_refund = 0;
     zc_static = is_static;
-    zc_credits = gas_tempo >= TEMPO_T7;
+    zc_credits = gas_tempo >= Fork.T7;
     zc_minting = 1;
     zc_t1tab = 0;
     return 0;
@@ -389,7 +389,7 @@ fn zs_sload_raw(a: u64, k: u64, out: u64, skip_cold: u64) -> u64 {
 fn zs_sload(a: u64, k: u64, out: u64) -> u64 {
     let add = zs_cold_extra();
     let skip = 0;
-    if gas_tempo >= TEMPO_T4 {
+    if gas_tempo >= Fork.T4 {
         let r = zc_use(gp(GP_WARM));
         if r != 0 {
             return r;
@@ -400,7 +400,7 @@ fn zs_sload(a: u64, k: u64, out: u64) -> u64 {
     if c == 0 {
         return ZQ_OOG;
     }
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         let r2 = zc_use(gp(GP_WARM));
         if r2 != 0 {
             return r2;
@@ -469,7 +469,7 @@ fn zs_sstore(a: u64, k: u64, v: u64) -> u64 {
     if zc_static {
         return ZQ_STATIC;
     }
-    if gas_tempo >= TEMPO_T12 && zc_rem <= gp(GP_SSTORE_STIPEND) {
+    if gas_tempo >= Fork.T12 && zc_rem <= gp(GP_SSTORE_STIPEND) {
         return ZQ_OOG;
     }
     let stat = gp(GP_WARM);
@@ -477,7 +477,7 @@ fn zs_sstore(a: u64, k: u64, v: u64) -> u64 {
         stat = 0;
     }
     let skip = 0;
-    if gas_tempo >= TEMPO_T4 {
+    if gas_tempo >= Fork.T4 {
         let r = zc_use(stat);
         if r != 0 {
             return r;
@@ -502,7 +502,7 @@ fn zs_sstore(a: u64, k: u64, v: u64) -> u64 {
     if w_eq(pres, v) == 0 {
         sx_sto_write(e, v);
     }
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         let r1 = zc_use(stat);
         if r1 != 0 {
             return r1;
@@ -814,7 +814,7 @@ fn zs_initialize(a: u64) -> u64 {
 fn zs_is_initialized(a: u64) -> u64 {
     let add = gp(GP_COLD_ACCOUNT) - gp(GP_WARM);
     let skip = 0;
-    if gas_tempo >= TEMPO_T4 {
+    if gas_tempo >= Fork.T4 {
         let r = zc_use(gp(GP_WARM));
         if r != 0 {
             return r << 8;
@@ -826,7 +826,7 @@ fn zs_is_initialized(a: u64) -> u64 {
         return ZQ_OOG << 8;
     }
     let cold = sx_warm_acct(i);
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         let r2 = zc_use(gp(GP_WARM));
         if r2 != 0 {
             return r2 << 8;
@@ -978,7 +978,7 @@ fn zs_write_string(a: u64, base: u64, src: u64, n: u64, skip_cleanup: u64) -> u6
     w_copy(bb, base);
     let have_ds = 0;
     let ds = zc_tw(41);
-    if skip_cleanup == 0 && gas_tempo >= TEMPO_T5 {
+    if skip_cleanup == 0 && gas_tempo >= Fork.T5 {
         let prev = zc_tw(40);
         let r = zs_sload(a, bb, prev);
         if r != 0 {
@@ -1150,8 +1150,8 @@ var za_trail: u64;     // T12+: trailing bytes allowed in strict mode
 fn za_begin(inp: u64, n: u64) -> u64 {
     za_p = inp + 4;
     za_n = n - 4;
-    za_strict = gas_tempo >= TEMPO_T11;
-    za_trail = gas_tempo >= TEMPO_T12;
+    za_strict = gas_tempo >= Fork.T11;
+    za_trail = gas_tempo >= Fork.T12;
     return 0;
 }
 

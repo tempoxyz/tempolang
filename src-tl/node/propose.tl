@@ -561,7 +561,7 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
         if e != 0 {
             return 2;                // InvalidFeePayerSignature
         }
-        if hf >= TEMPO_T2 && mem_eq(pay, snd, 20) == 1 {
+        if hf >= Fork.T2 && mem_eq(pay, snd, 20) == 1 {
             return 2;                // SelfSponsoredFeePayer
         }
     }
@@ -602,7 +602,7 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
         if hd_cto[j] == 0 || hd_eq(hd_cto[j], to0, 20) == 0 {
             can = 0;
         } else if sl != 0xa9059cbb && sl != 0x95777d59 {
-            if hf >= TEMPO_T7 || sl != 0x940a4e45 {
+            if hf >= Fork.T7 || sl != 0x940a4e45 {
                 can = 0;
             }
         }
@@ -771,12 +771,12 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
                 let nk = fld(c, T_NONCE_KEY);
                 if pl[nk] > 32 {
                     pr_nchk[s] = PR_N_NONE;
-                } else if pl[nk] != 0 && pr_is_max(nk) == 1 && hf >= TEMPO_T1 {
+                } else if pl[nk] != 0 && pr_is_max(nk) == 1 && hf >= Fork.T1 {
                     // the replay hash (handler.tl hd_aa): from T1B
                     // keccak(signing encoding || sender), before the tx hash
                     pr_nchk[s] = PR_N_EXP;
                     let o = pr_xh + s * 32;
-                    if hf >= TEMPO_T1B {
+                    if hf >= Fork.T1B {
                         if tx_sighash(t, o) != 0 || wp + 20 > MP_MAXTX + 64 {
                             pr_nchk[s] = PR_N_NONE;
                         } else {
@@ -1238,7 +1238,7 @@ fn pr_fee_ok(s: u64) -> u64 {
         return pr_covers(pr_tok, payer, w);
     }
     mem_copy(pr_tok, hd_a_path, 20);
-    if pr_shf < TEMPO_T13 || w_is_zero(w) {
+    if pr_shf < Fork.T13 || w_is_zero(w) {
         return pr_covers(pr_tok, payer, w);
     }
     if pr_covers(pr_tok, payer, w) == 1 {
@@ -1284,7 +1284,7 @@ fn pr_key_ok(s: u64) -> u64 {
         if pr_now >= expiry {
             return 2;                // KeyExpired
         }
-        if (pr_kka[s] == 1 || pr_shf >= TEMPO_T1) && load8(pr_v + 31) != pr_kty[s] && pr_kty[s] != 3 {
+        if (pr_kka[s] == 1 || pr_shf >= Fork.T1) && load8(pr_v + 31) != pr_kty[s] && pr_kty[s] != 3 {
             return 0;                // SignatureTypeMismatch
         }
         lim = load8(pr_v + 22);      // enforce_limits
@@ -1325,7 +1325,7 @@ fn pr_key_ok(s: u64) -> u64 {
         return 1;
     }
     w_from_be(pr_bw, pr_v, 0, 32);
-    if pr_shf >= TEMPO_T3 {
+    if pr_shf >= Fork.T3 {
         let rmax = hd_is_max32(pr_v);
         hd_add32(pr_k, pr_k, 1);
         if state_sload(hd_a_kc, pr_k, pr_v) != IF_OK {
@@ -1334,7 +1334,7 @@ fn pr_key_ok(s: u64) -> u64 {
         if hd_iszero(pr_v + 8, 8) == 0 {
             // periodic: an exhausted one is stored as max from T7; past
             // its period end it starts again at max
-            if pr_shf >= TEMPO_T7 && rmax == 1 {
+            if pr_shf >= Fork.T7 && rmax == 1 {
                 w_zero(pr_bw);
             }
             let pend = 0;
@@ -1376,7 +1376,7 @@ fn pr_try(s: u64) -> u64 {
         wait = 1;
     }
     if pr_nchk[s] == PR_N_EXP {
-        if pr_vb[s] == 0 || (pr_shf < TEMPO_T12 && pr_non[s] != 0) {
+        if pr_vb[s] == 0 || (pr_shf < Fork.T12 && pr_non[s] != 0) {
             vt_n_build_expired = vt_n_build_expired + 1;
             mp_drop(s);
             return 0;
@@ -1391,7 +1391,7 @@ fn pr_try(s: u64) -> u64 {
             return 0;
         }
         let maxs = 30;
-        if pr_shf >= TEMPO_T11 {
+        if pr_shf >= Fork.T11 {
             maxs = 300;
         }
         if pr_vb[s] > now + maxs {

@@ -108,10 +108,10 @@ fn np_credits(caller20: u64, inp: u64, n: u64) -> u64 {
         // dirty word or a reserved mode (above 2) before the static check,
         // while before T11 the low byte decodes (above 2: __Invalid) and
         // set_mode reverts InvalidMode
-        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 31) == 0) {
+        if np_need(n, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 0), 31) == 0) {
             return np_rev_empty();
         }
-        if gas_tempo >= TEMPO_T11 && load8(np_arg(inp, 0) + 31) > 2 {
+        if gas_tempo >= Fork.T11 && load8(np_arg(inp, 0) + 31) > 2 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -130,7 +130,7 @@ fn np_credits(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xffe295c3 {
         // setBudget(uint64): before T11 the low 8 bytes of the word
-        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 24) == 0) {
+        if np_need(n, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 0), 24) == 0) {
             return np_rev_empty();
         }
         r = np_mut();

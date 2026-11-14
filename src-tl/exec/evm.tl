@@ -395,7 +395,7 @@ fn ev_access(i: u64) -> u64 {
 
 fn ev_is_precompile(i: u64) -> u64 {
     let a = acct_addr(i);
-    if gas_tempo != TEMPO_NONE && tp_is_precompile(a) {
+    if gas_tempo != Fork.None && tp_is_precompile(a) {
         return 1;                    // tempo.tl
     }
     if load64(a + 8) != 0 || load64(a + 16) != 0 || load64(a + 24) != 0 {
@@ -1974,7 +1974,7 @@ fn ev_sstore() -> u64 {
     if ev_use(g) == 0 {
         return EV_ERR;
     }
-    if gas_tempo >= TEMPO_T7 && tp_sstore_credits(cf_self, cur, val) == 0 {
+    if gas_tempo >= Fork.T7 && tp_sstore_credits(cf_self, cur, val) == 0 {
         return EV_ERR;               // tempo.tl TIP-1060 storage credits
     }
     if rf != 0 {
@@ -1999,7 +1999,7 @@ fn ev_drop_rd() -> u64 {
 
 // Precompile n on in[0..len) with gas: status as a frame's; sets ev_r_*.
 fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
-    if gas_tempo != TEMPO_NONE && tp_is_precompile(acct_addr(i)) {
+    if gas_tempo != Fork.None && tp_is_precompile(acct_addr(i)) {
         return tp_precompile(i, inp, n, gas);   // tempo.tl
     }
     let p = load64(acct_addr(i));
@@ -2270,7 +2270,7 @@ fn ev_do_create1(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, d
     // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
-    if sx_nonce[t] != 0 || sx_clen[t] != 0 || (gas_tempo == TEMPO_NONE && sx_has_storage(t)) {
+    if sx_nonce[t] != 0 || sx_clen[t] != 0 || (gas_tempo == Fork.None && sx_has_storage(t)) {
         if tr_on == 1 {
             tr_fail(Halt.Collision);
         }
@@ -2280,7 +2280,7 @@ fn ev_do_create1(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, d
         return EV_ERR;
     }
     let snap = jr_n;
-    if gas_tempo != TEMPO_NONE {
+    if gas_tempo != Fork.None {
         sx_mask_created(t);
     }
     sx_mark_new(t);

@@ -1000,7 +1000,7 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
     }
     let t = f - 1;
     let ef = bt_exec_fork(fork);
-    gas_set_fork(ef, TEMPO_NONE);
+    gas_set_fork(ef, Fork.None);
     ev_fork = ef;
     ev_logs = 0;
     lg_reset();

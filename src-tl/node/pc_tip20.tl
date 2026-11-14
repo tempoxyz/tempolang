@@ -100,7 +100,7 @@ fn np_t20_role(tok: u64, acct20: u64, role32: u64) -> u64 {
 // the transfer or mint then moves the funds to the guard and calls gd_store.
 fn np_t20_inbound(tok: u64, orig20: u64, to20: u64) -> u64 {
     gd_pend = 0;
-    if gas_tempo < TEMPO_T6 {
+    if gas_tempo < Fork.T6 {
         return NP_OK;
     }
     if hd_eq(to20, np_a_guard, 20) {
@@ -129,7 +129,7 @@ var np_rv_v: u64;
 
 fn np_t20_recipient(to20: u64) -> u64 {
     np_rv = 0;
-    if gas_tempo >= TEMPO_T3 && np_is_virtual(to20) {
+    if gas_tempo >= Fork.T3 && np_is_virtual(to20) {
         if np_rv_m == 0 {
             np_rv_m = arena_alloc(32);
             np_rv_v = arena_alloc(32);
@@ -207,7 +207,7 @@ fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to0: u64, amount: u64)
         return r;
     }
     let s = np_flag;
-    if gas_tempo >= TEMPO_T2 && s == 0 {
+    if gas_tempo >= Fork.T2 && s == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
@@ -322,7 +322,7 @@ fn np_t20_ev_memo(tok: u64, from20: u64, to20: u64, amount: u64, memo32: u64) ->
 
 // _transfer(from, to, amount), post-T8 path.
 fn np_t20_move(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
-    if gas_tempo < TEMPO_T8 {
+    if gas_tempo < Fork.T8 {
         return np_t20_move_pre_t8(tok, from20, to20, amount);
     }
     let r = np_t20_debit(tok, from20, amount);
@@ -431,7 +431,7 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     }
     let ts = np_tw(5);
     w_from_be(ts, v, 0, 32);
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         r = np_t20_paused(tok);
         if r != NP_OK {
             return r;
@@ -484,7 +484,7 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     if w_gt(ns, cw) {
         return np_rev(E_SUPPLY_CAP);
     }
-    if gas_tempo < TEMPO_T8 {
+    if gas_tempo < Fork.T8 {
         r = np_t20_rewards_mint(tok, mto, amount);
         if r != NP_OK {
             return r;
@@ -538,7 +538,7 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
 
 fn np_t20_burn(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
     let r = NP_OK;
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         r = np_t20_paused(tok);
         if r != NP_OK {
             return r;
@@ -769,9 +769,9 @@ fn np_t20_opi(sel: u64) -> u64 {
 // The fork an op's selector is dispatched from (dispatch.rs #[schedule(since
 // = ..)]); before it the selector is unknown. 0: every fork.
 fn np_t20_since(op: u64) -> u64 {
-    if op == 21 || op == 43 || op == 44 { return TEMPO_T2; }
-    if op == 39 || op == 40 { return TEMPO_T5; }
-    if op == 37 || op == 38 { return TEMPO_T12; }
+    if op == 21 || op == 43 || op == 44 { return Fork.T2; }
+    if op == 39 || op == 40 { return Fork.T5; }
+    if op == 37 || op == 38 { return Fork.T12; }
     return 0;
 }
 
@@ -797,7 +797,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         // tip20/dispatch.rs: before T4 a failed is_initialized (too little
         // gas for the account read) counts as an uninitialized token: a
         // revert that keeps the rest of the gas, not a halt
-        if r == NP_OOG && gas_tempo < TEMPO_T4 {
+        if r == NP_OOG && gas_tempo < Fork.T4 {
             return np_rev(E_UNINITIALIZED);
         }
         return r;
@@ -806,7 +806,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(E_UNINITIALIZED);
     }
     if n < 4 {
-        if gas_tempo >= TEMPO_T1 {
+        if gas_tempo >= Fork.T1 {
             return np_rev_empty();
         }
         return NP_OOG;
@@ -1011,7 +1011,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op == 28 {
         // changeTransferPolicyId(uint64): before T11 alloy keeps the low 8 bytes
-        if np_need(n, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 24) == 0) {
+        if np_need(n, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 0), 24) == 0) {
             return np_rev_empty();
         }
         let ms = np_mut();
@@ -1110,7 +1110,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     if op == 43 {
         // permit(owner, spender, value, deadline, uint8 v, r, s): before T11
         // v is the word's low byte
-        if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 4), 31) == 0) {
+        if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 4), 31) == 0) {
             return np_rev_empty();
         }
         let ms = np_mut();
@@ -1457,7 +1457,7 @@ fn np_t20_set_policy(tok: u64, caller20: u64, pid: u64) -> u64 {
     }
     let k = np_tb(6);
     let v = np_tb(7);
-    if gas_tempo >= TEMPO_T9 {
+    if gas_tempo >= Fork.T9 {
         hd_map(k, tok, 20, 4);
         np_u64_32(v, pid);
         store8(v + 23, 1);
@@ -1659,10 +1659,10 @@ fn np_t20_burn_addr(tok: u64, from20: u64) -> u64 {
     let low0 = hd_iszero(from20 + 4, 16);
     let prot = 0;
     if low0 && (hi == 0xfeec0000 || hi == 0xdec00000) { prot = 1; }
-    if gas_tempo >= TEMPO_T5 && low0 && hi == 0x4d505000 { prot = 1; }
-    if gas_tempo >= TEMPO_T6 && hd_eq(from20, np_a_guard, 20) { prot = 1; }
-    if gas_tempo >= TEMPO_T5 && hd_eq(from20, tok, 20) { prot = 1; }
-    if gas_tempo >= TEMPO_T12 && hi == 0x5ad00000 && hd_iszero(from20 + 4, 8) { prot = 1; }
+    if gas_tempo >= Fork.T5 && low0 && hi == 0x4d505000 { prot = 1; }
+    if gas_tempo >= Fork.T6 && hd_eq(from20, np_a_guard, 20) { prot = 1; }
+    if gas_tempo >= Fork.T5 && hd_eq(from20, tok, 20) { prot = 1; }
+    if gas_tempo >= Fork.T12 && hi == 0x5ad00000 && hd_iszero(from20 + 4, 8) { prot = 1; }
     if prot {
         return np_rev(E_PROTECTED);
     }
@@ -1702,7 +1702,7 @@ fn np_t20_burn_blocked(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64
 // check (ReceivePolicyGuard burnBlockedReceipt) the funds burn from the guard.
 fn np_t20_burn_blocked_x(tok: u64, sender20: u64, from20: u64, amount: u64, chk: u64) -> u64 {
     let r = NP_OK;
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         r = np_t20_paused(tok);
         if r != NP_OK {
             return r;
@@ -1776,7 +1776,7 @@ fn np_rx(k: u64) -> u64 {
 
 // update_rewards with its T8 gate: the delegate into out20.
 fn np_t20_upd(tok: u64, holder20: u64, out20: u64) -> u64 {
-    if gas_tempo >= TEMPO_T8 {
+    if gas_tempo >= Fork.T8 {
         hd_zero(out20, 20);
         return NP_OK;
     }
@@ -1896,12 +1896,12 @@ fn np_t20_claim(tok: u64, sender20: u64) -> u64 {
 // setRewardRecipient(recipient).
 fn np_t20_set_rr(tok: u64, sender20: u64, rcpt20: u64) -> u64 {
     np_out_len = 0;
-    if gas_tempo >= TEMPO_T7 {
+    if gas_tempo >= Fork.T7 {
         return NP_OK;
     }
     let r = np_t20_not_paused(tok);
     if r != NP_OK { return r; }
-    if gas_tempo >= TEMPO_T3 && np_is_virtual(rcpt20) {
+    if gas_tempo >= Fork.T3 && np_is_virtual(rcpt20) {
         return np_rev(E_INVALID_RECIPIENT);
     }
     let rz = hd_iszero(rcpt20, 20);
@@ -1949,7 +1949,7 @@ fn np_t20_set_rr(tok: u64, sender20: u64, rcpt20: u64) -> u64 {
 // distributeReward(amount).
 fn np_t20_distribute(tok: u64, sender20: u64, amount: u64) -> u64 {
     np_out_len = 0;
-    if gas_tempo >= TEMPO_T7 {
+    if gas_tempo >= Fork.T7 {
         return NP_OK;
     }
     let r = np_t20_not_paused(tok);
@@ -2037,7 +2037,7 @@ fn np_t20_view_pending(tok: u64, a20: u64) -> u64 {
     if r != NP_OK { return r; }
     let pw = np_rx(7);
     w_from_be(pw, b + 64, 0, 32);
-    if gas_tempo < TEMPO_T8 && hd_eq(b + 12, a20, 20) {
+    if gas_tempo < Fork.T8 && hd_eq(b + 12, a20, 20) {
         let hb = np_rx(8);
         r = np_t20_bal_rd(tok, a20, hb);
         if r != NP_OK { return r; }

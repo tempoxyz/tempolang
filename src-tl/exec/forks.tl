@@ -167,14 +167,14 @@ fn fk_install_set(portal: u64, verifier: u64, messenger: u64) -> u64 {
 
 // zone_runtime_fork: the fork whose Zone runtimes are live, 0 before T13.
 @total fn fk_runtime_fork(fork: u64) -> u64 {
-    if fork >= TEMPO_T15 {
-        return TEMPO_T15;
+    if fork >= Fork.T15 {
+        return Fork.T15;
     }
-    if fork >= TEMPO_T14 {
-        return TEMPO_T14;
+    if fork >= Fork.T14 {
+        return Fork.T14;
     }
-    if fork >= TEMPO_T13 {
-        return TEMPO_T13;
+    if fork >= Fork.T13 {
+        return Fork.T13;
     }
     return 0;
 }
@@ -202,27 +202,27 @@ fn fk_zone_factory() -> u64 {
     return 1;
 }
 
-// Every fork-boundary write for a block running Tempo fork 'fork' (TEMPO_x)
-// on a chain whose genesis runs 'genesis' (TEMPO_x; 0 when unknown, which
+// Every fork-boundary write for a block running Tempo fork 'fork' (Fork)
+// on a chain whose genesis runs 'genesis' (Fork; 0 when unknown, which
 // treats the genesis as pre-T13).
 fn tempo_fork_markers(fork: u64, genesis: u64) -> u64 {
-    fk_marker(fork, TEMPO_T2, 0xcccccccc, 4, 1);  // VALIDATOR_CONFIG_V2 0xCCCCCCCC..01
-    fk_marker(fork, TEMPO_T3, 0x51653, 3, 0);     // SIGNATURE_VERIFIER 0x51653000..
-    fk_marker(fork, TEMPO_T3, 0xfdc0, 2, 0);      // ADDRESS_REGISTRY 0xFDC0..
-    fk_marker(fork, TEMPO_T5, 0x4d505, 3, 0);     // TIP20_CHANNEL_RESERVE 0x4D505000..
-    fk_marker(fork, TEMPO_T6, 0xb10c, 2, 0);      // RECEIVE_POLICY_GUARD 0xB10C..
-    fk_marker(fork, TEMPO_T7, 0x1060, 2, 0);      // STORAGE_CREDITS 0x1060..
-    fk_marker(fork, TEMPO_T8, 0xc077e, 3, 0);     // CURRENT_COMMITTEE 0xC077E000..
-    if fork >= TEMPO_T10 {
+    fk_marker(fork, Fork.T2, 0xcccccccc, 4, 1);  // VALIDATOR_CONFIG_V2 0xCCCCCCCC..01
+    fk_marker(fork, Fork.T3, 0x51653, 3, 0);     // SIGNATURE_VERIFIER 0x51653000..
+    fk_marker(fork, Fork.T3, 0xfdc0, 2, 0);      // ADDRESS_REGISTRY 0xFDC0..
+    fk_marker(fork, Fork.T5, 0x4d505, 3, 0);     // TIP20_CHANNEL_RESERVE 0x4D505000..
+    fk_marker(fork, Fork.T6, 0xb10c, 2, 0);      // RECEIVE_POLICY_GUARD 0xB10C..
+    fk_marker(fork, Fork.T7, 0x1060, 2, 0);      // STORAGE_CREDITS 0x1060..
+    fk_marker(fork, Fork.T8, 0xc077e, 3, 0);     // CURRENT_COMMITTEE 0xC077E000..
+    if fork >= Fork.T10 {
         fk_zone_factory();
     }
-    fk_marker(fork, TEMPO_T14, 0xaacc, 2, 0);     // CONFIGURABLE_ACCOUNT 0xAACC..
+    fk_marker(fork, Fork.T14, 0xaacc, 2, 0);     // CONFIGURABLE_ACCOUNT 0xAACC..
     let rf = fk_runtime_fork(fork);
     if rf != 0 && rf != fk_runtime_fork(genesis) {
-        if rf == TEMPO_T15 {
+        if rf == Fork.T15 {
             fk_install_set(ZR_PORTAL_T15, ZR_VERIFIER_T13, ZR_MESSENGER_T13);
         } else {
-            if rf == TEMPO_T14 {
+            if rf == Fork.T14 {
                 fk_install_set(ZR_PORTAL_T14, ZR_VERIFIER_T13, ZR_MESSENGER_T13);
             } else {
                 fk_install_set(ZR_PORTAL_T13, ZR_VERIFIER_T13, ZR_MESSENGER_T13);
