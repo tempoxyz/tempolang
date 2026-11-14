@@ -156,7 +156,7 @@ fn vo_pct(a: u64, n: u64, c0: u64, c1: u64) -> u64 {
 
 // 1 when decoded tx t uses its sender's account nonce (not a 0x76 nonce key).
 fn vo_acct(t: u64) -> u64 {
-    if po[t] != TX_TEMPO {
+    if TxType(po[t]) != TxType.Tempo {
         return 1;
     }
     return pl[fld(pv[t], T_NONCE_KEY)] == 0;

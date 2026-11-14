@@ -488,12 +488,12 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
 
 // The gas limit field of a decoded transaction (handler.tl hd_gas_limit).
 fn pr_tx_gas(t: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         return pv[fld(c, 2)];
     }
-    if ty == TX_2930 || ty == TX_TEMPO {
+    if ty == TxType.Eip2930 || ty == TxType.Tempo {
         return pv[fld(c, 3)];
     }
     return pv[fld(c, 4)];
@@ -501,12 +501,12 @@ fn pr_tx_gas(t: u64) -> u64 {
 // The max fee per gas field of a decoded transaction (a legacy or 2930
 // one's gas price; handler.tl hd_prices), 2^64 - 1 when wider than 8 bytes.
 fn pr_tx_maxfee(t: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
     let pf = 3;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         pf = 1;
-    } else if ty == TX_2930 || ty == TX_TEMPO {
+    } else if ty == TxType.Eip2930 || ty == TxType.Tempo {
         pf = 2;
     }
     na_span(pr_w, fld(c, pf));
@@ -540,12 +540,12 @@ fn pr_is_max(f: u64) -> u64 {
 // from T2, the sender's own (the tx never imports), else 1.
 fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
     pr_fk[s] = PR_F_NONE;
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
     let pf = 3;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         pf = 1;
-    } else if ty == TX_2930 || ty == TX_TEMPO {
+    } else if ty == TxType.Eip2930 || ty == TxType.Tempo {
         pf = 2;
     }
     na_span(pr_w, fld(c, pf));
@@ -554,7 +554,7 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
     let pay = pr_payer + s * 32;
     mem_copy(pay, snd, 20);
     let tk = pr_ftok + s * 32;
-    let aa = ty == TX_TEMPO;
+    let aa = ty == TxType.Tempo;
     if aa && pp[fld(c, T_FEE_PAYER)] != 0 {
         if tx_fee_payer_hash(t, snd, pr_k) != 0 {
             return 1;
@@ -710,9 +710,9 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         mp_reject(s);
         return 0;
     }
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         let nk = fld(c, T_NONCE_KEY);
         if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
             mp_reject(s);
@@ -733,7 +733,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     pr_gapc[s] = 0;
     pr_feec[s] = 0;
     pr_timec[s] = 0;
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         let fb = fld(c, 8);
         let fa = fld(c, 9);
         if pl[fb] <= 8 {
@@ -754,7 +754,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         // sh_buf + 64) and its inner signature type
         let kc = 0;
         let ot = 0;
-        if ty == TX_TEMPO && sg_user != 0 {
+        if ty == TxType.Tempo && sg_user != 0 {
             mem_copy(pr_kid + s * 32, sh_buf + 64, 20);
             kc = 1;
             ot = sg_prim;
@@ -763,16 +763,16 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
             }
         }
         let nf = 1;
-        if ty == TX_LEGACY {
+        if ty == TxType.Legacy {
             nf = 0;
-        } else if ty == TX_TEMPO {
+        } else if ty == TxType.Tempo {
             nf = 7;
         }
         let f = fld(c, nf);
         if pl[f] <= 8 {
             pr_non[s] = pv[f];
             pr_nchk[s] = PR_N_ACCT;
-            if ty == TX_TEMPO {
+            if ty == TxType.Tempo {
                 let nk = fld(c, T_NONCE_KEY);
                 if pl[nk] > 32 {
                     pr_nchk[s] = PR_N_NONE;

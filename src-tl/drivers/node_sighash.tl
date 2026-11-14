@@ -62,7 +62,7 @@ fn put_auth(w: u64, k: u64, i: u64, e: u64) -> u64 {
 // must be the tx's account (the root key authorizes the access key).
 fn do_auths(t: u64, k: u64) -> u64 {
     let s = pv[t];
-    if po[t] == TX_7702 {
+    if TxType(po[t]) == TxType.Eip7702 {
         let l = fld(s, 9);
         let i = 0;
         while i < pl[l] fuel 65536 {
@@ -71,7 +71,7 @@ fn do_auths(t: u64, k: u64) -> u64 {
             i = i + 1;
         }
     }
-    if po[t] != TX_TEMPO {
+    if TxType(po[t]) != TxType.Tempo {
         return 0;
     }
     let l2 = fld(s, T_AUTHS);
@@ -134,7 +134,7 @@ fn kv(w: u64, v: u64) -> u64 {
 }
 
 fn do_tx(t: u64, k: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let s = pv[t];
     cnt_ty[ty] = cnt_ty[ty] + 1;
     n_txs = n_txs + 1;
@@ -150,7 +150,7 @@ fn do_tx(t: u64, k: u64) -> u64 {
     let par = sh_recid;
     let r = sh_r;
     let ss = sh_s;
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         let f = fld(s, T_SIG);
         e = sig_parse(po[f], pl[f], SIGM_TEMPO);
         if e != 0 {
@@ -204,7 +204,7 @@ fn do_tx(t: u64, k: u64) -> u64 {
         put_h(ss, 32);
     }
     put('\n');
-    if ty == TX_TEMPO && pp[fld(s, T_FEE_PAYER)] == 1 {
+    if ty == TxType.Tempo && pp[fld(s, T_FEE_PAYER)] == 1 {
         n_feepay = n_feepay + 1;
         if has_from[k] == 1 {
             tx_fee_payer_hash(t, frm + k * 20, tmp);

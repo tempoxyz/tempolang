@@ -493,10 +493,10 @@ var hd_cdata: [u64; 1024];
 var hd_clen: [u64; 1024];
 
 fn hd_calls_of(tx: u64) -> u64 {
-    let ty = po[tx];
+    let ty = TxType(po[tx]);
     let s = pv[tx];
     hd_ncalls = 0;
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         let cs = fld(s, 4);
         let k = 0;
         while k < pl[cs] && k < 1024 fuel 1024 {
@@ -516,9 +516,9 @@ fn hd_calls_of(tx: u64) -> u64 {
     }
     let fto = 3;
     let fd = 5;
-    if ty == TX_2930 {
+    if ty == TxType.Eip2930 {
         fto = 4; fd = 6;
-    } else if ty == TX_1559 || ty == TX_7702 {
+    } else if ty == TxType.Eip1559 || ty == TxType.Eip7702 {
         fto = 5; fd = 7;
     }
     let tf = fld(s, fto);
@@ -577,8 +577,8 @@ fn hd_fee_dex_in(to20: u64, data: u64, n: u64) -> u64 {
 // maxw). Returns IF_OK or IF_INVALID (no fallback token covers max_fee).
 fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     hd_fr_n = 0;
-    let ty = po[tx];
-    let aa = ty == TX_TEMPO;
+    let ty = TxType(po[tx]);
+    let aa = ty == TxType.Tempo;
     hd_calls_of(tx);
     if aa {
         let ft = fld(pv[tx], T_FEE_TOKEN);
@@ -680,7 +680,7 @@ fn hd_peek(a20: u64, k32: u64, out32: u64) -> u64 {
 const HD_FCDEBUG = 0;
 const HD_KADEBUG = 0;   // 1: print "KA ..." per keychain tx / key authorization (tests/node/keychain)
 var hd_fc_last: u64;    // reason of the last hd_fee_check rejection (0: ok)
-var hd_fc_ty: u64;      // tx type of the current hd_fee_check (FC lines)
+var hd_fc_ty: TxType;    // tx type of the current hd_fee_check (FC lines)
 
 // After fee-token resolution, the rest of resolve_fee_context
 // (handler/config.rs:350-372), for every tx type and fork:
@@ -1179,14 +1179,14 @@ fn hd_logs_build() -> u64 {
 
 // Effective gas price (word d) and max fee per gas (word m) of a non-0x76 tx.
 fn hd_prices(tx: u64, env: u64, d: u64, m: u64) -> u64 {
-    let ty = po[tx];
+    let ty = TxType(po[tx]);
     let s = pv[tx];
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         na_span(d, fld(s, 1));
         w_copy(m, d);
         return 0;
     }
-    if ty == TX_2930 {
+    if ty == TxType.Eip2930 {
         na_span(d, fld(s, 2));
         w_copy(m, d);
         return 0;
@@ -1203,15 +1203,15 @@ fn hd_prices(tx: u64, env: u64, d: u64, m: u64) -> u64 {
 }
 
 fn hd_gas_limit(tx: u64) -> Gas {
-    let ty = po[tx];
+    let ty = TxType(po[tx]);
     let s = pv[tx];
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         return pv[fld(s, 2)];
     }
-    if ty == TX_2930 {
+    if ty == TxType.Eip2930 {
         return pv[fld(s, 3)];
     }
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         return pv[fld(s, 3)];
     }
     return pv[fld(s, 4)];
@@ -1515,7 +1515,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     hd_ctx_ok = 0;
     tx_set_tempo(na_tempo(load64(env + BE_HARDFORK)));
     gas_set_fork(FORK_OSAKA, na_tempo(load64(env + BE_HARDFORK)));
-    if po[tx] == TX_TEMPO {
+    if TxType(po[tx]) == TxType.Tempo {
         return hd_aa(tx, sender, env);
     }
     let price = hd_tw(0);
@@ -1543,7 +1543,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         if hd_resolve_token(tx, sender, maxw) != IF_OK {
             return IF_INVALID;
         }
-        hd_fc_ty = po[tx];
+        hd_fc_ty = TxType(po[tx]);
         if hd_fee_check(maxw) != IF_OK {
             return IF_INVALID;
         }
@@ -1584,13 +1584,13 @@ fn tempo_tx_pre(sender: u64, gl: Gas) -> u64 {
     // upgradeAccount a non-direct call; every other non-0x76 tx is signed
     // by a primitive root key.
     let el = CA_ELIG_ROOT;
-    if po[hd_ctx_tx] == TX_7702 && pl[fld(pv[hd_ctx_tx], 9)] != 0 {
+    if TxType(po[hd_ctx_tx]) == TxType.Eip7702 && pl[fld(pv[hd_ctx_tx], 9)] != 0 {
         el = CA_ELIG_AUTHLIST;
     }
     ca_seed(hd_sender, 0, el);
     let coll = hd_tw(4);
     hd_spend(coll, gl, ev_price);
-    if hd_rpc == 1 && po[hd_ctx_tx] != TX_TEMPO {
+    if hd_rpc == 1 && TxType(po[hd_ctx_tx]) != TxType.Tempo {
         // FEE_CHARGE off: resolve_fee_context's reads, in the journal (the
         // slots they read stay warm), and its error; nothing is collected
         if hd_rpc_ferr != 0 {
@@ -1611,7 +1611,7 @@ fn tempo_tx_pre(sender: u64, gl: Gas) -> u64 {
     // resolve_fee_context runs inside the transaction's journal and its
     // reads stay warm; non-0x76 txs resolve before sx_tx_begin, so they are
     // read again here (hd_fsload's log)
-    if hd_rpc == 0 && po[hd_ctx_tx] != TX_TEMPO {
+    if hd_rpc == 0 && TxType(po[hd_ctx_tx]) != TxType.Tempo {
         hd_fr_replay();
     }
     return hd_fee_pre(coll);
@@ -2412,7 +2412,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         sx_tx_end();
         return hd_inv(13);
     }
-    hd_fc_ty = TX_TEMPO;
+    hd_fc_ty = TxType.Tempo;
     if hd_fee_check(maxw) != IF_OK {
         jr_revert(0);
         sx_tx_end();
