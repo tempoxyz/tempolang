@@ -474,6 +474,20 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   an included tx: all 285 proposals, 216 with transactions (241 txs), are
   the Rust-built blocks byte for byte; t15b and t15c give 675 of 675
   (23 with transactions) and 450 of 450 (15).
+  On a mixed devnet (scripts/mixnet/up.sh, a 7-slot localnet at T13
+  with 5 tempo v1.18.3 validators and the tl validator in slot 5) the
+  tempo validators accept its blocks: the tempo pool includes a pending
+  transaction within a block or two, before the feed's copy reaches the
+  tl mempool, so scripts/node-devnet/load.sh with MEMPOOL_OUT signs the
+  sends of half its accounts itself and appends them to the tl
+  validator's mempool file only, as if submitted to the tl node; those
+  land only in blocks the tl validator builds. scripts/mixnet/proposals.sh
+  matches each "P" line against a tempo RPC's chain. In 1200 blocks the
+  tl validator proposed 183 blocks, all finalized as built (77 with
+  transactions, 235 in all, every receipt successful on the tempo
+  nodes), none nullified or replaced; mix.txt.gz and mix_tl.txt in
+  tests/node/val_full pin that run, and the voter driver rebuilds all
+  1200 of its blocks byte for byte.
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and

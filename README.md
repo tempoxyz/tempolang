@@ -31,7 +31,9 @@ code is tested against it.
 
 - **Mixed devnet**: [scripts/mixnet/](scripts/mixnet) runs one devnet whose
   validators and followers are tempo (Rust), the tempolang node and zempo, and
-  compares every node's finalized hashes and state roots under faults.
+  compares every node's finalized hashes and state roots under faults; the
+  tl validator builds its own blocks from its mempool and the tempo
+  validators finalize them (scripts/mixnet/proposals.sh counts them).
 
 ## Build and test
 

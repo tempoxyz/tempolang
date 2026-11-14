@@ -31,6 +31,15 @@
 #     non-transaction, a duplicate and an included tx around them, and
 #     must give the same block byte for byte (propose_match=285,
 #     txblock_match=216, txs_built=241).
+#     Then the same driver over a mixed devnet run (mix.txt.gz,
+#     scripts/mixnet/up.sh on a 7-slot localnet at T13: 5 tempo validators
+#     and this validator in slot 5, scripts/node-devnet/load.sh with
+#     MEMPOOL_OUT, so half the senders reached only its mempool): blocks
+#     0..1200, of which the 183 in mix_tl.txt (77 with transactions, 235
+#     txs) were built by the tl validator from its mempool and finalized
+#     by the tempo validators. Each listed block must be the chain's at its
+#     height, and every block of the run must be rebuilt byte for byte
+#     (propose_match=900, propose_held_match=300, txblock_match=383).
 #  6. the snapshot the node writes as it stops (node_stop, JOURNAL.snap):
 #     the node input cut at block 150, then the full-state follower
 #     (drivers/node_follow.tl) loads it (root ok) and imports 151..200 all
@@ -78,6 +87,11 @@ STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests
 grep -q ' valid=350 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50 .* certify_held_tried=25 certify_held=25$' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=241 .* mp_inc=215 mp_bad=216 mp_seen=241 .* build_empty=0 certify_held_tried=48 certify_held=48$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
+gzip -dc $D/mix.txt.gz > "$OUT/mix.txt"
+m=$(awk 'NR == FNR { h[$1] = "0x" $2; t[$1] = $3; next } $1 == "B" && ($2 in h) && h[$2] == $3 { n++; if (t[$2] > 0) { w++; x += t[$2] } } END { print n + 0, w + 0, x + 0 }' $D/mix_tl.txt "$OUT/mix.txt")
+if [ "$m" = "183 77 235" ]; then echo "mixnet tl-built blocks in the chain: ok"; else echo "mixnet tl-built blocks in the chain: FAIL ($m)"; fail=1; fi
+"$OUT/voter" < "$OUT/mix.txt" | grep '^voter ' | tee "$OUT/v"
+grep -q ' final=1200 finfail=0 .* propose_tried=900 propose_match=900 propose_held=300 propose_held_match=300 txblock_tried=383 txblock_match=383 txs_built=561 .* build_empty=0' "$OUT/v" || { echo "mixnet builder: FAIL"; fail=1; }
 # 6: the snapshot after SECONDS (exit 3 on removal writes the same one)
 awk '/^B 151 /{exit} {print}' "$OUT/in.txt" > "$OUT/in150.txt"
 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/j" < "$OUT/in150.txt" > "$OUT/o" 2> "$OUT/e" || true
