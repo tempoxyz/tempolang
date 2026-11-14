@@ -6,6 +6,8 @@
 !1 build0 < tests/units/reject_aa_chain_late.tl => tests/units/reject_aa_chain_late.out
 !1 build0 < tests/units/reject_body_unchecked.tl => tests/units/reject_body_unchecked.out
 !1 build0 < tests/units/reject_cert_unverified.tl => tests/units/reject_cert_unverified.out
+!1 build0 < tests/units/reject_body_catchup.tl => tests/units/reject_body_catchup.out
+!1 build0 < tests/units/reject_chain_fee.tl => tests/units/reject_chain_fee.out
 !1 build0 < tests/units/reject_chain_skipped.tl => tests/units/reject_chain_skipped.out
 !1 build0 < tests/units/reject_chain_unchecked.tl => tests/units/reject_chain_unchecked.out
 !1 build0 < tests/units/reject_tx_bypass.tl => tests/units/reject_tx_bypass.out
@@ -17,5 +19,6 @@
 !1 build0 < tests/units/reject_units_return.tl => tests/units/reject_units_return.out
 !1 build0 < tests/units/reject_units_store.tl => tests/units/reject_units_store.out
 build0 < tests/units/ok_aa_cert.tl
+build0 < tests/units/ok_catchup.tl
 build0 < tests/units/ok_body.tl
 build0 < tests/units/ok_tx.tl

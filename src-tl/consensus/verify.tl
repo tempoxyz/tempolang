@@ -11,6 +11,7 @@
 //   cwv_init(ns, nslen)      once: crypto tables and the four namespaces
 //   cwv_vote(pk)             the last cw_decode_vote'd vote, both signatures
 //   cwv_cert(identity)       the last cw_decode_cert'd certificate
+//   cwv_known(m, n)          1 for the bytes of one cwv_cert verified lately
 //   cwv_seed(identity, epoch, view, seed)   a 48-byte seed signature alone
 // Each returns 1 when both signatures verify. cwv_n counts pairings checks.
 // The two signatures of an attestation share the signer's key, so they are
@@ -642,10 +643,65 @@ fn cwv_vote(pk: u64) -> u64 {
     return cwv_both(pk);
 }
 
-sealed CertOk = cwv_cert;
+// A CertOk is made only in this file: by cwv_cert when the decoded
+// certificate verifies, or by cwv_known for bytes cwv_cert verified before.
+sealed CertOk;
+
+// The last CWV_KN certificates cwv_cert verified, as their bytes (at most
+// CWV_KCAP each), so a path that got a certificate from one that checked
+// it (the voter's store, a forward) shows it verified without a pairing.
+// A batch (cwv_batch_check) that verifies keeps its certificates too, so
+// the ring holds a whole catch-up batch.
+const CWV_KN = 64;
+const CWV_KCAP = 256;
+var cwv_kbuf: [u8; 16384];
+var cwv_klen: [u64; 64];
+var cwv_knext: u64;
+
+fn cwv_kkeep(m: u64, n: u64) -> u64 {
+    if m == 0 || n == 0 || n > CWV_KCAP {
+        return 0;
+    }
+    let d = bufaddr(cwv_kbuf) + CWV_KCAP * cwv_knext;
+    let i = 0;
+    while i < n fuel CWV_KCAP {
+        store8(d + i, load8(m + i));
+        i = i + 1;
+    }
+    cwv_klen[cwv_knext] = n;
+    cwv_knext = (cwv_knext + 1) % CWV_KN;
+    return 1;
+}
 
 fn cwv_cert(identity: u64) -> CertOk {
-    return cwv_both(identity);
+    let ok = cwv_both(identity);
+    if ok == 1 {
+        cwv_kkeep(cw_cbuf, cw_clen);
+    }
+    return ok;
+}
+
+// 1 when the n bytes at m are a certificate cwv_cert verified (one of the
+// last CWV_KN), else 0.
+fn cwv_known(m: u64, n: u64) -> CertOk {
+    if n == 0 || n > CWV_KCAP {
+        return 0;
+    }
+    let k = 0;
+    while k < CWV_KN fuel CWV_KN {
+        if cwv_klen[k] == n {
+            let d = bufaddr(cwv_kbuf) + CWV_KCAP * k;
+            let i = 0;
+            while i < n && load8(d + i) == load8(m + i) fuel CWV_KCAP {
+                i = i + 1;
+            }
+            if i == n {
+                return 1;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
 }
 
 // A seed signature (48 bytes at seed) of round (epoch, view) against the
@@ -700,6 +756,10 @@ fn cwv_batch_reset() -> u64 {
     return 0;
 }
 
+// Each added certificate's bytes, kept for cwv_known once the batch checks.
+var cwv_bptr: [u64; 64];
+var cwv_blen: [u64; 64];
+
 @must
 fn cwv_batch_add() -> u64 {
     let bn = cwv_bn;
@@ -730,6 +790,8 @@ fn cwv_batch_add() -> u64 {
     cwv_put(256 + e + 2, CWV_Q2);
     cwv_phi(CWV_BT, CWV_Q2);
     cwv_put(256 + e + 3, CWV_BT);
+    cwv_bptr[bn] = cw_cbuf;
+    cwv_blen[bn] = cw_clen;
     cwv_bn = bn + 1;
     return 1;
 }
@@ -1007,7 +1069,15 @@ fn cwv_batch_check(identity: u64) -> u64 {
     if cwv_aff2(CWV_SA, CWV_BS, CWV_HA, CWV_BH) == 1 {
         return 0;
     }
-    return cwv_pcheck(lt);
+    let ok = cwv_pcheck(lt);
+    if ok == 1 {
+        let k = 0;
+        while k < cwv_bn fuel CWV_BMAX {
+            cwv_kkeep(cwv_bptr[k], cwv_blen[k]);
+            k = k + 1;
+        }
+    }
+    return ok;
 }
 
 // --- vote batches ---------------------------------------------------------------

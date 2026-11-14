@@ -473,8 +473,8 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
 
 // The embedder's fee hooks: node handler.tl, the SPF's zhandler.tl or
 // exec's tempo_iface_stub.tl.
-@trusted("the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes") fn tz_tempo_tx_pre(sender: u64, gl: Gas) -> u64 {
-    return tempo_tx_pre(sender, gl);
+@trusted("the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes") fn tz_tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
+    return tempo_tx_pre(chain, sender, gl);
 }
 
 @trusted("the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund") fn tz_tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
@@ -704,6 +704,9 @@ fn tx_run() -> u64 {
 // ChainOk comes only from tz_chain_ok), so no path applies a transaction
 // that skipped them (tl0c/units.tl).
 @pre(sender < SX_MAXA && nonce < 18446744073709551615 && intr <= gl && floor <= gl) fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> u64 {
+    if chain == 0 {
+        return TXERR_OTHER;
+    }
     let tempo = tz_tempo != Fork.None;
     let basefee = ev_env + 32 * ENV_BASEFEE;
     let t2 = tz_tw(3);
@@ -757,7 +760,7 @@ fn tx_run() -> u64 {
     // journal. tempo_tx_pre may fail only before it writes; on failure the
     // tx is invalid and every write since sx_tx_begin is undone.
     if tempo {
-        if tz_tempo_tx_pre(sender, gl) != 0 {
+        if tz_tempo_tx_pre(chain, sender, gl) != 0 {
             jr_revert(0);
             lg_sync();
             sx_tx_end();
