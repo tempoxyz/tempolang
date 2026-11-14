@@ -629,5 +629,5 @@ case ${1:-} in
     ledger_report "$OUT"
     ;;
   ledger-report) ledger_report "${2:?OUT}" ;;
-  *) sed -n '2,28p' "$0"; exit 2 ;;
+  *) sed -n '2,32p' "$0"; exit 2 ;;
 esac
