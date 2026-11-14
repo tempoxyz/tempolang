@@ -82,8 +82,8 @@ const PEND_BYTES = 1048576;    // their blk lines
 
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
-var fw2: [u8; 128] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok gas_used mgas_per_s_x100 deferred_root state_deferred root_every ";
+var fw2: [u8; 128] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted ";
 
 var n_blocks: u64;
 var n_hash_ok: u64;
@@ -1073,10 +1073,21 @@ fn main() -> u64 {
             // a summary every SUMMARY_EVERY blocks.
             quiet = 0;
             sum_every = SUMMARY_EVERY;
-        } else if tag == 'R' {
+        } else if tag == 'R' || tag == 'N' {
+            // N <hints> <raw block>: the block with its senders recovered by
+            // drivers/node_senders.tl (scripts/node-replay/run.sh SENDERS=n);
+            // 21 bytes per tx, used for this block only (import.tl imp_hint).
             if inited == 0 {
                 imp_init(chain);
                 inited = 1;
+            }
+            if tag == 'N' {
+                let hn = get_hex(raw);
+                imp_hint_n = IMP_MAX_TX + 1;
+                if hn % 21 == 0 && hn <= IMP_MAX_TX * 21 {
+                    mem_copy(imp_hint, raw, hn);
+                    imp_hint_n = hn / 21;
+                }
             }
             let n = get_hex(raw);
             if have_b == 0 {
@@ -1084,6 +1095,7 @@ fn main() -> u64 {
                 prestate_reset();
             }
             do_block(num, n);
+            imp_hint_n = 0;
             flush();
         } else if tag == 'P' {
             // P <every> <path>: write snapshots (node/snap.tl) to path after
@@ -1144,5 +1156,15 @@ fn main() -> u64 {
         snap_write(epoch_len);
     }
     summary();
+    if imp_hinted > 0 {
+        // senders taken from N lines instead of recovered here
+        w2(14);
+        put(' ');
+        w2(15);
+        put('=');
+        put_num(imp_hinted);
+        put('\n');
+        flush();
+    }
     return 0;
 }
