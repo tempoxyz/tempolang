@@ -32,7 +32,7 @@
 // counters. A "P <hex>" line adds those bytes to the mempool right away (a
 // transaction only sent to this validator, ahead of the next block's).
 
-var wv: [u8; 704] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same decoy_tried decoy_built decoy_match self_kept exec cached build_basefee ";
+var wv: [u8; 704] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same decoy_tried decoy_built decoy_match self_kept exec cached build_basefee journal_max ";
 var pout: u64;
 var pdec: u64;              // a decoy proposal's digest
 var n_dtry: u64;
@@ -636,6 +636,7 @@ fn main() -> u64 {
     kv(49, vt_n_exec);
     kv(50, vt_n_cached);
     kv(51, vt_n_build_basefee);
+    kv(52, st_jmax);
     put('\n');
     put('b'); put('e'); put('n'); put('c'); put('h'); put(' '); put('l'); put('a'); put('g'); put('=');
     put_num(lag);

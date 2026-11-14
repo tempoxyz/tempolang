@@ -25,7 +25,7 @@ if [ ! -x "$TEMPO_DIR/tempo" ]; then
   curl -sSfL -o "$OUT/tempo.tgz" "https://github.com/tempoxyz/tempo/releases/download/tempo%2Fv$TV/tempo-v$TV-x86_64-unknown-linux-gnu.tar.gz" ||
     { echo "rpconly: cannot download tempo v$TV"; exit 1; }
   tar -xzf "$OUT/tempo.tgz" -C "$OUT"
-  mv "$OUT/tempo-v$TV-x86_64-unknown-linux-gnu/tempo" "$TEMPO_DIR/tempo"
+  mv "$OUT/tempo-v$TV-x86_64-unknown-linux-gnu" "$TEMPO_DIR/tempo"   # the archive holds the binary alone
 fi
 "$TEMPO_DIR/tempo" --version | head -1
 if ! command -v cast > /dev/null; then
