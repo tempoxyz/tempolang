@@ -503,13 +503,13 @@ fn zh_exec_aa() -> u64 {
             nonce_2d = 22100;        // TEMPO_T1_NEW_NONCE_KEY_GAS
         }
     }
-    if zv_spec >= 1 {
+    if zv_spec >= Hardfork.T0 {
         init = init + nonce_2d;
     }
     if gl < init || gl < floor {
         return zh_no(132);
     }
-    init = init + (zv_spec == 0) * nonce_2d;
+    init = init + (zv_spec == Hardfork.Genesis) * nonce_2d;
     // Genesis: the nonce-key gas came after the check, so the initial gas may pass the
     // limit; tempo-revm then runs the batch with a u64::MAX budget (initial_gas_and_reservoir)
     // and revm's saturating Gas arithmetic settles it (zh_aa_body).
