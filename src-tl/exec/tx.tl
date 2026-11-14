@@ -676,7 +676,7 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
         let snap = jr_n;
         let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tp_is_precompile(tz_f(TX_TO)));
         if tr_on == 1 {
-            tr_enter(TRK_CALL, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
+            tr_enter(TraceKind.Call, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
             if pre {
                 tr_mark_pre();
             }
