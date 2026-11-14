@@ -1884,7 +1884,8 @@ fn tf_dneed(sz: u64) -> u64 {
 // usize, or data past the calldata. 2: a verdict only strict decoding
 // (T11+) gives, which pc_abi.tl's decoder answers before this runs: the
 // tail's padding past the calldata; also invalid UTF-8 (lossy before T11);
-// and a string past TF_MAXL (calldata past 16 MB of memory).
+// and a string past TF_MAXL (calldata past 16 MB of memory) or a lossy one
+// past it (over 5.5 MB of input; 30M gas buys under 4 MB of memory).
 var tf_sp: u64;
 var tf_sl: u64;
 fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
@@ -2268,7 +2269,7 @@ fn tf_args(inp: u64, n: u64, lg: u64) -> u64 {
         i = i + 1;
     }
     if bad == 1 {
-        return np_uns(71);                      // unreachable: pc_abi.tl rejects these first
+        return np_uns(71);                      // unreachable: pc_abi.tl rejects these first, or past TF_MAXL (tf_str)
     }
     return NP_OK;
 }

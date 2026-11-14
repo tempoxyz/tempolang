@@ -639,7 +639,7 @@ fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
     if (last & 1) == 0 {
         let sn = last / 2;
         if sn > 31 {
-            return np_uns(13);           // tampered state only (Rust: Fatal)
+            return np_uns(13);           // unreachable: tampered state only (Rust: Fatal)
         }
         np_sl = sn;
         if sn > cap {
@@ -682,7 +682,7 @@ fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
         i = i + 1;
     }
     if words > lim {
-        return np_uns(14);                   // more than 52M gas of SLOADs
+        return np_uns(14);                   // unreachable: more than 52M gas of SLOADs
     }
     np_sl = n;
     return NP_OK;
@@ -1077,7 +1077,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_rev_empty();           // decode error
         }
         if sc == 2 {
-            return np_uns(19);               // unreachable: pc_abi.tl rejects these first
+            return np_uns(19);               // unreachable: pc_abi.tl rejects these first, or past TF_MAXL (tf_str)
         }
         let ms = np_mut();
         if ms != NP_OK {
