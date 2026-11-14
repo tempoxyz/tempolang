@@ -599,7 +599,7 @@ fn node_certify(digest: u64) -> u64 {
 }
 
 // Makes the decoded block in slot s the finalized tip.
-fn vt_set_tip(s: u64) -> u64 {
+@cap(final) fn vt_set_tip(s: u64) -> u64 {
     let b = vt_keep(vt_tip_raw, vt_tip_cap, vt_raw[s], vt_len[s]);
     if b != vt_tip_raw {
         vt_tip_raw = b;
@@ -649,7 +649,7 @@ fn vt_free_below() -> u64 {
 // node_finalized on the full state: the n blocks of vt_chain are committed
 // from their overlays (executing those that have none), each executed once
 // more on the committed state when the RPC wants its receipts.
-fn vt_fin_ovl(n: u64) -> u64 {
+@cap(final) fn vt_fin_ovl(n: u64) -> u64 {
     let e = vt_at(n, 0, 0);
     let rx = vt_wants_receipts();
     let i = 0;
@@ -702,7 +702,7 @@ fn vt_fin_ovl(n: u64) -> u64 {
     return 0;
 }
 
-fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@grant(final) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vt_init();
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
         vt_n_certbad = vt_n_certbad + 1;

@@ -73,7 +73,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/units.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/units.tl tl0c/effects.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -433,6 +433,29 @@ if [ -f src-tl/tests/dst.files ]; then
 fi
 
 took mutants
+
+# Past bugs as compile errors on the real tree (src-tl/tl0c/effects.tl):
+# each reverts one fix (perl -0pe EXPR on FILE) in a copy of src-tl made of
+# symlinks and builds the validator (scripts/node-devnet/build-validator.sh);
+# tl0c must stop with the error named.
+bugrev() { # name file expr error
+  want "bugrev/$1" || return 0
+  local d=$T/bugrev_$1
+  rm -rf "$d"; mkdir -p "$d"; cp -rs "$ROOT/src-tl" "$d/src-tl"
+  rm "$d/src-tl/$2"; perl -0pe "$3" "$ROOT/src-tl/$2" > "$d/src-tl/$2"
+  if cmp -s "$ROOT/src-tl/$2" "$d/src-tl/$2"; then bad "bugrev/$1" "edit did not apply"; return; fi
+  if (cd "$d" && sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$d/val") > "$d/log" 2>&1; then
+    bad "bugrev/$1" "the reverted fix compiled"; return
+  fi
+  if grep -q "^tl0c: error $4 line" "$d/log"; then ok "bugrev/$1 ($(grep -m1 '^tl0c: error' "$d/log"))"
+  else bad "bugrev/$1" "$(tail -n 2 "$d/log" | tr '\n' ' ' | cut -c1-200)"; fi
+}
+# A verified block's transactions leave the mempool (vt_apply calls
+# mp_seen): a nullified block loses them.
+bugrev mempool_on_verify node/voter.tl 's/(    imp_advance\(0\);\n)(    return 0;\n\}\n)/$1    mp_seen(0);\n$2/' 90
+# A held dealer's message gets our ack again without the match check.
+bugrev reack_unchecked consensus/dkg.tl 's/        return dk_reack\(d, m, n\);/        dk_n_ack = dk_n_ack + 1;\n        return dk_put_ack(d);/' 90
+took bugrev
 fi
 
 # HOOK: translation validation (lane backend's scripts/tv.sh: every op of
