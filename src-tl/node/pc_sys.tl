@@ -1077,7 +1077,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let sl = last / 2;
         if sl > 31 {
-            // calc_string_length's Fatal: rpc_url is written by
+            // calc_string_length's Fatal; unreachable: rpc_url is written by
             // store_bytes_like, so a short form never says more than 31
             return np_uns(66);
         }

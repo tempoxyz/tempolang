@@ -2011,11 +2011,11 @@ fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
         return r;
     }
     let nt = kc_n;
-    // np_uns(99), past the 16 MiB output buffer: unreachable, the ~524k
-    // words it takes cost far more cold SLOADs than any transaction's gas
     let cap = o + NP_OUTCAP;
     let heads = o + 96;
     if heads + 32 * nt > cap {
+        // past the 16 MiB output buffer: unreachable, the ~524k words it
+        // takes cost far more cold SLOADs than any transaction's gas
         return np_uns(99);
     }
     np_u64_32(o + 64, nt);

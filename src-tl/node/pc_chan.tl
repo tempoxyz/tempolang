@@ -1373,8 +1373,8 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
             return np_rev_empty();
         }
         if 64 + 96 * cnt > NP_OUTCAP {
-            // past the output buffer: 174763+ ids need ~5.6 MB of calldata
-            // and 17M+ gas of warm SLOADs, above the per-tx gas cap
+            // past the output buffer: unreachable, 174763+ ids need ~5.6 MB
+            // of calldata and 17M+ gas of warm SLOADs, above the per-tx gas cap
             return np_uns(88);
         }
         let i = 0;

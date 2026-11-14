@@ -271,8 +271,8 @@ fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
     if (load8(v + 31) & 1) == 0 {
         let l = load8(v + 31) / 2;
         if l > 31 {
-            // calc_string_length's Fatal: TIP-20 strings are written by
-            // store_bytes_like, so a short form never says more than 31.
+            // calc_string_length's Fatal; unreachable: TIP-20 strings are
+            // written by store_bytes_like, so a short form never says more than 31.
             zc_r = np_uns(69);
             return 0;
         }

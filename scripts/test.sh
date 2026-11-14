@@ -253,6 +253,26 @@ if want lint/files; then
   if [ -z "$lbad" ]; then ok "lint/files ($nl lists)"; else bad lint/files "$(echo $lbad | cut -c1-300)"; fi
   took lint
 fi
+
+# Every np_uns call in the node precompiles (src-tl/node/pc*.tl) says why no
+# valid block reaches it: "unreachable" on its line or in the comment lines
+# right above it. A reachable NP_UNS would stop the node on a valid block.
+if want lint/np_uns; then
+  ubad=$(awk '
+    FNR == 1 { blk = "" }
+    {
+      code = $0; c = index(code, "//"); if (c > 0) code = substr(code, 1, c - 1)
+      t = $0; sub(/^[ \t]+/, "", t)
+      if (code ~ /np_uns[(]/ && code !~ /fn np_uns[(]/) {
+        n++
+        if (tolower($0 blk) !~ /unreachable/) print FILENAME ":" FNR
+      }
+      if (substr(t, 1, 2) == "//") blk = blk " " $0; else blk = ""
+    }
+    END { print "sites=" n }' src-tl/node/pc*.tl)
+  nu=$(echo "$ubad" | sed -n 's/^sites=//p'); ubad=$(echo "$ubad" | grep -v '^sites=')
+  if [ "${nu:-0}" -gt 0 ] && [ -z "$ubad" ]; then ok "lint/np_uns ($nu sites)"; else bad lint/np_uns "no unreachable comment: $(echo $ubad | cut -c1-300)"; fi
+fi
 fi
 
 # tlc build0 syms (scripts/prof.sh's function map): the seed's map of tlc
