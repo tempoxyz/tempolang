@@ -233,7 +233,7 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if gas_tempo >= TEMPO_T7 {
         let aw = np_tw(62);
         w_from_be(aw, a20, 0, 20);
-        if np_nomint == 1 && w_is_zero(cur) == 0 && w_is_zero(val) {
+        if w_is_zero(cur) == 0 && w_is_zero(val) && (np_nomint == 1 || np_noncred(a20, k32) == 1) {
             if np_credit_read(aw) == 0 {
                 return NP_OOG;
             }
@@ -248,6 +248,61 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
         sx_sto_write(e, val);
     }
     return NP_OK;
+}
+
+// NonCreditableSlots (T7, set by collect_fee when it collected a fee): the
+// fee payer's balance slot in the fee token and, for a fee-paying access
+// key that enforces limits, its remaining-limit slot in the keychain. An
+// x -> 0 clear of either mints no credit.
+var np_nc_on: u64;
+var np_nc_haskey: u64;
+var np_nc_tok: u64;      // 20 bytes
+var np_nc_kc: u64;       // 20 bytes: the keychain address
+var np_nc_s1: u64;       // 32 bytes
+var np_nc_s2: u64;       // 32 bytes
+
+fn np_noncred_init() -> u64 {
+    if np_nc_tok == 0 {
+        np_nc_tok = arena_alloc(20);
+        np_nc_kc = arena_alloc(20);
+        np_nc_s1 = arena_alloc(32);
+        np_nc_s2 = arena_alloc(32);
+    }
+    return 0;
+}
+
+fn np_noncred_clear() -> u64 {
+    np_nc_on = 0;
+    np_nc_haskey = 0;
+    return 0;
+}
+
+// initialize(fee_payer, fee_token, keychain_fee_key): s1 the payer's balance
+// slot, s2 (when haskey) the key's remaining-limit slot.
+fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
+    np_noncred_init();
+    np_nc_on = 1;
+    hd_copy(np_nc_tok, tok20, 20);
+    hd_copy(np_nc_kc, kc20, 20);
+    hd_copy(np_nc_s1, s1, 32);
+    np_nc_haskey = haskey;
+    if haskey {
+        hd_copy(np_nc_s2, s2, 32);
+    }
+    return 0;
+}
+
+fn np_noncred(a20: u64, k32: u64) -> u64 {
+    if np_nc_on == 0 || hd_iszero(np_nc_tok, 20) {
+        return 0;
+    }
+    if hd_eq(a20, np_nc_tok, 20) && hd_eq(k32, np_nc_s1, 32) {
+        return 1;
+    }
+    if np_nc_haskey && hd_eq(a20, np_nc_kc, 20) && hd_eq(k32, np_nc_s2, 32) {
+        return 1;
+    }
+    return 0;
 }
 
 // sstore_storage_credits for an x -> 0 clear with minting off: the credit
