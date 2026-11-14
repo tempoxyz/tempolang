@@ -666,6 +666,35 @@ moderato_kc_rmcalls_unauth sighash: blocks=1 bad=0 txs=6 sig_reenc_ok=2 sig_reen
 moderato_kc_rmcalls_unauth sighash: type 2 4
 moderato_kc_rmcalls_unauth sighash: type 118 2
 moderato_kc_rmcalls_unauth sighash: sig 4 2
+moderato_pre_newsender import: lane_canary 11040000 hf=6 np_gas=7681788 at_budget=105 below_budget=105
+moderato_pre_newsender import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=35 genesis=0 genesis_root=0 unlinked=0
+moderato_pre_newsender import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_pre_newsender import: lanes payment=23 non_payment=11 system=1 np_gas_max=7681788 incentive_blocks=0
+moderato_pre_newsender import: classify txs=34 payment_v1=23 payment_v2=23 payment_v3=23
+moderato_pre_newsender import: canary parent_hash tried=0 rejected=0
+moderato_pre_newsender import: canary number tried=0 rejected=0
+moderato_pre_newsender import: canary gas_used tried=0 rejected=0
+moderato_pre_newsender import: canary millis tried=0 rejected=0
+moderato_pre_newsender import: canary timestamp tried=0 rejected=0
+moderato_pre_newsender import: canary base_fee tried=0 rejected=0
+moderato_pre_newsender import: canary general_gas tried=0 rejected=0
+moderato_pre_newsender import: canary shared_gas tried=0 rejected=0
+moderato_pre_newsender import: canary gas_limit_delta tried=0 rejected=0
+moderato_pre_newsender import: canary ommers_hash tried=0 rejected=0
+moderato_pre_newsender import: canary nonce tried=0 rejected=0
+moderato_pre_newsender import: canary tx_root tried=0 rejected=0
+moderato_pre_newsender import: canary wd_root tried=0 rejected=0
+moderato_pre_newsender import: canary extra tried=0 rejected=0
+moderato_pre_newsender replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=35 tx_hash_ok=35
+moderato_pre_newsender replay: type 0 7 0
+moderato_pre_newsender replay: type 2 20 0
+moderato_pre_newsender replay: type 118 8 0
+moderato_pre_newsender canary: canary_blocks=1 mutants=105 rejected=105 accepted=0 skipped=0
+moderato_pre_newsender sighash: blocks=1 bad=0 txs=35 sig_reenc_ok=8 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_pre_newsender sighash: type 0 7
+moderato_pre_newsender sighash: type 2 20
+moderato_pre_newsender sighash: type 118 8
+moderato_pre_newsender sighash: sig 0 8
 moderato_sv_kcadmin_access import: lane_canary 41347438 hf=16 np_gas=335043 at_budget=105 below_budget=incentive_gas
 moderato_sv_kcadmin_access import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 moderato_sv_kcadmin_access import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
@@ -891,6 +920,36 @@ moderato_sv_kcadmin_webauthn_false sighash: type 0 2
 moderato_sv_kcadmin_webauthn_false sighash: type 2 2
 moderato_sv_kcadmin_webauthn_false sighash: type 118 6
 moderato_sv_kcadmin_webauthn_false sighash: sig 0 6
+moderato_t2_create import: lane_canary 10072241 hf=6 np_gas=12804657 at_budget=105 below_budget=105
+moderato_t2_create import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=26 genesis=0 genesis_root=0 unlinked=0
+moderato_t2_create import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_t2_create import: lanes payment=16 non_payment=9 system=1 np_gas_max=12804657 incentive_blocks=0
+moderato_t2_create import: classify txs=25 payment_v1=16 payment_v2=16 payment_v3=16
+moderato_t2_create import: canary parent_hash tried=0 rejected=0
+moderato_t2_create import: canary number tried=0 rejected=0
+moderato_t2_create import: canary gas_used tried=0 rejected=0
+moderato_t2_create import: canary millis tried=0 rejected=0
+moderato_t2_create import: canary timestamp tried=0 rejected=0
+moderato_t2_create import: canary base_fee tried=0 rejected=0
+moderato_t2_create import: canary general_gas tried=0 rejected=0
+moderato_t2_create import: canary shared_gas tried=0 rejected=0
+moderato_t2_create import: canary gas_limit_delta tried=0 rejected=0
+moderato_t2_create import: canary ommers_hash tried=0 rejected=0
+moderato_t2_create import: canary nonce tried=0 rejected=0
+moderato_t2_create import: canary tx_root tried=0 rejected=0
+moderato_t2_create import: canary wd_root tried=0 rejected=0
+moderato_t2_create import: canary extra tried=0 rejected=0
+moderato_t2_create replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=0 txs=26 tx_hash_ok=26
+moderato_t2_create replay: type 0 3 0
+moderato_t2_create replay: type 2 12 0
+moderato_t2_create replay: type 118 11 0
+moderato_t2_create canary: canary_blocks=1 mutants=110 rejected=110 accepted=0 skipped=0
+moderato_t2_create sighash: blocks=1 bad=0 txs=26 sig_reenc_ok=11 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=2 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+moderato_t2_create sighash: type 0 3
+moderato_t2_create sighash: type 2 12
+moderato_t2_create sighash: type 118 11
+moderato_t2_create sighash: sig 0 10
+moderato_t2_create sighash: sig 4 1
 moderato_t4 import: lane_canary 17505626 hf=7 np_gas=4192252 at_budget=105 below_budget=105
 moderato_t4 import: canary 17505627 gas_limit_delta shared_gas
 moderato_t4 import: canary 17505628 gas_limit_delta shared_gas
