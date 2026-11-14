@@ -25,6 +25,10 @@
 #   BUILD_JOBS=n  parallel builds (default: the CPU count)
 set -u
 cd "$(dirname "$0")/.."
+# No core dumps: many tests end in an intended trap (SIGILL), and GitHub's
+# runners pipe cores to systemd-coredump with ulimit -c unlimited, which
+# spent ~70 s and gigabytes of disk on each of state_full's four canaries.
+ulimit -c 0 2>/dev/null || :
 ROOT=$PWD
 if [ -z "${TL0C:-}" ]; then
   TL0C=$ROOT/seed/tlc
@@ -82,9 +86,12 @@ echo "$PROGRAMS" | { while read -r name files; do
   throttle
 done; wait; }
 echo "$PROGRAMS" | while read -r name files; do [ -z "$name" ] || cat "$T/$name.res"; done > "$T/builds"
+# The builds count as tests in core alone: a drivers shard builds the
+# programs for its runs ($B/tlc, $B/check), so a summary of several jobs
+# adds up to one count of each build. A failed build fails every job.
 while read -r line; do
   case $line in
-    PASS*) ok "${line#PASS }" ;;
+    PASS*) ! grp core || ok "${line#PASS }" ;;
     FAIL*) l=${line#FAIL }; bad "${l%%:*}" "${l#*: }" ;;
   esac
 done < "$T/builds"
