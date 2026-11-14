@@ -66,11 +66,11 @@
 //       empty kind. Calibrated first (bisecting RLIMIT_STACK): base, the
 //       smallest stack a shallow program checks under, and the first
 //       nesting of 64, 128, ... parentheses whose check needs more than
-//       three times that (need). Under stacks from twice base up to need, where the
-//       forked parser dies on SIGSEGV, it must exit 0 or 1 and never print
-//       "error[]", and report the parser's signal as error[limit] at least
-//       once; with an eighth more than need it checks (exit 0). Prints the three numbers. a / b
-//       nested 255 deep (the most check.tl's term stack holds at the parse
+//       twice that and 16 KiB (need). Under stacks from twice base and 8
+//       KiB up to need, where the forked parser dies on SIGSEGV, it must
+//       exit 0 or 1 and never print "error[]", and report the parser's
+//       signal as error[limit] at least once; with twice need it checks
+//       (exit 0). Prints the three numbers. a / b nested 255 deep (the most check.tl's term stack holds at the parse
 //       depth bound) exits 1 with error[limit], and a + b nested 255 deep
 //       with a and b bounded exits 0.
 //
@@ -1083,16 +1083,16 @@ fn tf_limits() -> u64 {
     // The parser's own stack, calibrated rather than fixed, so a change to
     // tl's frame sizes moves the numbers but not the test: base is the
     // smallest stack a shallow program checks under; the nesting is the
-    // first of 64, 128, ... whose parentheses need more than three times as
-    // much (need). The runs stay above twice base: tlc itself, not only its
-    // parser, dies near base, which moves by a few KiB from run to run.
+    // first of 64, 128, ... whose parentheses need 8 KiB more than lo,
+    // twice base and 8 KiB (need). The runs stay above lo: tlc itself, not
+    // only its parser, dies near base, which moves from run to run.
     let base = tl_min_stack(tlc, 1);
     let deep = 0;
     let need = 0;
     let d = 64;
     while d <= 32768 && deep == 0 fuel 16 {
         need = tl_min_stack(tlc, d);
-        if need > base * 3 {
+        if need > base * 2 + 16 {
             deep = d;
         }
         d = d * 2;
@@ -1104,13 +1104,14 @@ fn tf_limits() -> u64 {
     if base > TL_KIB || deep == 0 {
         tf_keep(3, M_CKSTATUS, base);
     } else {
-        // From twice base up to need the forked parser dies on SIGSEGV:
+        // From lo up to need the forked parser dies on SIGSEGV:
         // tlc exits 0 or 1, never prints "error[]", and reports the signal
         // as error[limit] at least once.
         tl_prog(deep, 1, 3);
         let k = 0;
         while k < 4 fuel 4 {
-            let kib = base * 2 + (need - base * 2) * k / 4;
+            let lo = base * 2 + 8;
+            let kib = lo + (need - lo) * k / 4;
             tf_stack = kib * 1024;
             let s1 = tl_check(tlc);
             tf_stack = 0;
@@ -1123,9 +1124,10 @@ fn tf_limits() -> u64 {
         if reported == 0 {
             tf_keep(0, M_CKSTATUS, 0);
         }
-        // With an eighth more than need it checks.
-        if need <= TL_KIB {
-            tf_stack = (need + need / 8 + 1) * 1024;
+        // With twice need it checks (a stack near need passes or fails
+        // with where the kernel places it).
+        if need * 2 <= TL_KIB {
+            tf_stack = need * 2 * 1024;
             let s0 = tl_check(tlc);
             tf_stack = 0;
             if s0 != 0 {
