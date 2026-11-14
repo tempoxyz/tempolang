@@ -32,7 +32,7 @@
 // counters. A "P <hex>" line adds those bytes to the mempool right away (a
 // transaction only sent to this validator, ahead of the next block's).
 
-var wv: [u8; 704] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same decoy_tried decoy_built decoy_match self_kept exec cached build_basefee journal_max ";
+var wv: [u8; 704] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same decoy_tried decoy_built decoy_match self_kept exec cached build_basefee journal_max rcw_taken ";
 var pout: u64;
 var pdec: u64;              // a decoy proposal's digest
 var n_dtry: u64;
@@ -96,6 +96,7 @@ var vargs: [u8; 32];
 // (the "bench" line: p50 / p99 / max in microseconds).
 const VO_TN = 8192;
 var lag: u64;
+var vo_nw: u64;                   // argument 3: recovery workers
 var first: u64;
 var head: u64;              // the last block given (verified or held)
 var parb: u64;              // 32: its copy, the parent
@@ -351,6 +352,13 @@ fn do_block(num: u64, len: u64) -> u64 {
         // proposal of ours in another view, verified like any proposal and
         // never finalized (as one nullified); its transactions must stay
         // in the mempool, so the real proposal still comes out as the block.
+        // the workers fork once the chain is loaded (as the validator's
+        // node_start, after imp_init)
+        if vo_nw > 0 && rcw_n == 0 {
+            rcw_start(vo_nw);
+        }
+        rcw_dispatch();
+        rcw_drain();
         let decoy = 0;
         if ntx > 0 && num % 8 == 3 {
             n_dtry = n_dtry + 1;
@@ -504,6 +512,19 @@ fn main() -> u64 {
         lag = lag * 10 + vargs[ai] - '0';
         ai = ai + 1;
     }
+    // argument 3: that many sender recovery workers (propose.tl
+    // rcw_start); each proposal waits for them to finish what was posted,
+    // so it must come out as without them
+    let nw = 0;
+    an = 0;
+    if argc() > 3 {
+        an = argv(3, vargs, 0, 31);
+    }
+    ai = 0;
+    while ai < an fuel 32 {
+        nw = nw * 10 + vargs[ai] - '0';
+        ai = ai + 1;
+    }
     head = arena_alloc(32);
     parb = arena_alloc(32);
     ring = arena_alloc(256 * 32);
@@ -518,6 +539,7 @@ fn main() -> u64 {
     if_txquiet = 1;
     pr_init();
     mp_enable();
+    vo_nw = nw;
     tmp = arena_alloc(64);
     pa = arena_alloc(64);
     pb = arena_alloc(64);
@@ -637,6 +659,7 @@ fn main() -> u64 {
     kv(50, vt_n_cached);
     kv(51, vt_n_build_basefee);
     kv(52, st_jmax);
+    kv(53, vt_n_rcw_hit);
     put('\n');
     put('b'); put('e'); put('n'); put('c'); put('h'); put(' '); put('l'); put('a'); put('g'); put('=');
     put_num(lag);
