@@ -1,0 +1,243 @@
+// EIP-2124 fork identifiers: FORK_HASH = CRC32 (IEEE) of the genesis hash
+// followed by each passed fork's activation as a big-endian u64, block
+// forks first, then timestamp forks (EIP-6122); FORK_NEXT = the first fork
+// not yet passed, or 0. Forks at block 0, at or before the genesis
+// timestamp, and repeats are skipped, as reth's ForkFilter does.
+//
+// Build: net/forkid.tl YOURS.tl.
+// API: fi_add_block(n) / fi_add_time(t) after fi_reset() (ascending or
+// not: duplicates and order are handled); fi_compute(genesis32,
+// genesis_time, head_number, head_time) -> FORK_HASH, with FORK_NEXT in
+// fi_next. fi_crc(addr, n, crc) is plain CRC-32 continuation (start 0).
+// fi_validate(genesis32, gtime, head, htime, rhash, rnext) -> FI_OK |
+// FI_STALE | FI_INCOMPAT: EIP-2124's rules for a remote (hash, next)
+// against the local forks (geth's forkid.newFilter, reth's ForkFilter).
+
+var fi_tab: [u64; 256];
+var fi_ready: u64;
+var fi_blocks: [u64; 64];
+var fi_nb: u64;
+var fi_times: [u64; 64];
+var fi_nt: u64;
+var fi_next: u64;
+var fi_be: [u8; 8];
+
+fn fi_init() -> u64 {
+    if fi_ready == 1 {
+        return 0;
+    }
+    let i = 0;
+    while i < 256 fuel 256 {
+        let c = i;
+        let k = 0;
+        while k < 8 fuel 8 {
+            if (c & 1) == 1 {
+                c = (c >> 1) ^ 0xedb88320;
+            } else {
+                c = c >> 1;
+            }
+            k = k + 1;
+        }
+        fi_tab[i] = c;
+        i = i + 1;
+    }
+    fi_ready = 1;
+    return 0;
+}
+
+// CRC-32 of crc's message followed by addr[0..n] (crc 0 for a new one).
+fn fi_crc(addr: u64, n: u64, crc: u64) -> u64 {
+    fi_init();
+    let c = crc ^ 0xffffffff;
+    let i = 0;
+    while i < n fuel 1099511627776 {
+        c = fi_tab[(c ^ load8(addr + i)) & 255] ^ (c >> 8);
+        i = i + 1;
+    }
+    return c ^ 0xffffffff;
+}
+
+fn fi_reset() -> u64 {
+    fi_nb = 0;
+    fi_nt = 0;
+    return 0;
+}
+
+// Insert v into fi_blocks (w = 0) or fi_times (w = 1), kept sorted,
+// skipping duplicates; at most 64 each.
+fn fi_get(w: u64, i: u64) -> u64 {
+    if w == 0 {
+        return fi_blocks[i];
+    }
+    return fi_times[i];
+}
+
+fn fi_put(w: u64, i: u64, v: u64) -> u64 {
+    if w == 0 {
+        fi_blocks[i] = v;
+    } else {
+        fi_times[i] = v;
+    }
+    return 0;
+}
+
+fn fi_ins(w: u64, n: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 64 {
+        let x = fi_get(w, i);
+        if x == v {
+            return n;
+        }
+        if x > v {
+            break;
+        }
+        i = i + 1;
+    }
+    if n == 64 {
+        return n;
+    }
+    let j = n;
+    while j > i fuel 64 {
+        fi_put(w, j, fi_get(w, j - 1));
+        j = j - 1;
+    }
+    fi_put(w, i, v);
+    return n + 1;
+}
+
+fn fi_add_block(v: u64) -> u64 {
+    if v == 0 {
+        return 0;
+    }
+    fi_nb = fi_ins(0, fi_nb, v);
+    return 0;
+}
+
+fn fi_add_time(v: u64) -> u64 {
+    fi_nt = fi_ins(1, fi_nt, v);
+    return 0;
+}
+
+fn fi_upd(crc: u64, v: u64) -> u64 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        fi_be[k] = (v >> (56 - 8 * k)) & 255;
+        k = k + 1;
+    }
+    return fi_crc(bufaddr(fi_be), 8, crc);
+}
+
+fn fi_compute(genesis: u64, gtime: u64, head: u64, htime: u64) -> u64 {
+    let h = fi_crc(genesis, 32, 0);
+    fi_next = 0;
+    let i = 0;
+    while i < fi_nb fuel 64 {
+        let f = fi_blocks[i];
+        if f > head {
+            fi_next = f;
+            return h;
+        }
+        h = fi_upd(h, f);
+        i = i + 1;
+    }
+    i = 0;
+    while i < fi_nt fuel 64 {
+        let f = fi_times[i];
+        if f > gtime {
+            if f > htime {
+                fi_next = f;
+                return h;
+            }
+            h = fi_upd(h, f);
+        }
+        i = i + 1;
+    }
+    return h;
+}
+
+
+const FI_OK = 0;
+const FI_STALE = 1;
+const FI_INCOMPAT = 2;
+
+var fi_hs: [u64; 129];
+var fi_fs: [u64; 129];
+var fi_tm: [u64; 129];
+
+// fi_hs[0..=k] = the hash after each fork (fi_hs[0] the genesis'),
+// fi_fs[i] = fork i's activation (1-based), fi_tm[i] = 1 for a timestamp
+// fork; returns k.
+fn fi_all(genesis: u64, gtime: u64) -> u64 {
+    let h = fi_crc(genesis, 32, 0);
+    fi_hs[0] = h;
+    let k = 0;
+    let i = 0;
+    while i < fi_nb fuel 64 {
+        k = k + 1;
+        h = fi_upd(h, fi_blocks[i]);
+        fi_hs[k] = h;
+        fi_fs[k] = fi_blocks[i];
+        fi_tm[k] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < fi_nt fuel 64 {
+        if fi_times[i] > gtime {
+            k = k + 1;
+            h = fi_upd(h, fi_times[i]);
+            fi_hs[k] = h;
+            fi_fs[k] = fi_times[i];
+            fi_tm[k] = 1;
+        }
+        i = i + 1;
+    }
+    return k;
+}
+
+fn fi_passed(i: u64, head: u64, htime: u64) -> u64 {
+    if fi_tm[i] == 1 {
+        return fi_fs[i] <= htime;
+    }
+    return fi_fs[i] <= head;
+}
+
+fn fi_validate(genesis: u64, gtime: u64, head: u64, htime: u64, rhash: u64, rnext: u64) -> u64 {
+    let k = fi_all(genesis, gtime);
+    let c = 0;
+    while c < k && fi_passed(c + 1, head, htime) == 1 fuel 128 {
+        c = c + 1;
+    }
+    if rhash == fi_hs[c] {
+        if rnext == 0 {
+            return FI_OK;
+        }
+        // the remote's next fork already passed here: a value at or past
+        // mainnet's genesis timestamp is a time, as geth reads it
+        let past = rnext <= head;
+        if rnext >= 1438269973 {
+            past = rnext <= htime;
+        }
+        if past == 1 {
+            return FI_INCOMPAT;
+        }
+        return FI_OK;
+    }
+    let i = 0;
+    while i < c fuel 128 {
+        if rhash == fi_hs[i] {
+            if rnext == fi_fs[i + 1] {
+                return FI_OK;
+            }
+            return FI_STALE;
+        }
+        i = i + 1;
+    }
+    i = c + 1;
+    while i <= k fuel 128 {
+        if rhash == fi_hs[i] {
+            return FI_OK;
+        }
+        i = i + 1;
+    }
+    return FI_INCOMPAT;
+}
