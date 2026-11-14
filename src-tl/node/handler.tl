@@ -1771,7 +1771,7 @@ fn hd_ln_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return sl;
 }
 
-fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@trusted("hook: the node state cell a checked nonce.tl module reads (gen0 module)") fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_nonce_S_block_timestamp {
         return lr_set(d, hd_lnow, 0, 0, 0);
     }
@@ -1780,7 +1780,7 @@ fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, hd_ln + 32, 0, 32);
 }
 
-fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@trusted("hook: the node state cell a checked nonce.tl module writes (gen0 module)") fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     let sl = hd_ln_slot(s, k0, k1);
     w_to_be(hd_ln + 32, 0, v);
     return hd_sstore(hd_a_nonce, sl, hd_ln + 32);

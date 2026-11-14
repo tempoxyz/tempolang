@@ -65,7 +65,7 @@ build() {
 S=$ROOT/src-tl
 CORE="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/oracle/native.tl $S/oracle/replay.tl"
 # The replay with gen0's module as its native side (tests below add the module).
-CORE_G0="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/exec/word.tl $S/node/pc_lg.tl"
+CORE_G0="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/gen.tl $S/oracle/trc.tl $S/exec/word.tl $S/node/pc_lg.tl $S/node/pc_lgw.tl"
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done; }
 if [ -z "${LIST:-}" ]; then

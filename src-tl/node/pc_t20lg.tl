@@ -173,7 +173,7 @@ fn lg_t20_extern(s: u64, k0: u64) -> u64 {
     return np_flag != 0;
 }
 
-fn tlg_tip20_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@trusted("hook: the TIP-20 storage cell or extern a checked tip20.tl module reads, with its gas (gen0 module)") fn tlg_tip20_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if lg_t20_abort != 0 {
         return lr_zero(d);
     }
@@ -225,7 +225,7 @@ fn lg_t20_load(s: u64, k0: u64, k1: u64) -> u64 {
     return e;
 }
 
-fn tlg_tip20_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@trusted("hook: the TIP-20 storage cell a checked tip20.tl module writes, with its gas (gen0 module)") fn tlg_tip20_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if lg_t20_abort != 0 {
         return 0;
     }
@@ -444,3 +444,4 @@ fn np_t20_mint_lg(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -
     return NP_OK;
 }
 
+@legacy;
