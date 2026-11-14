@@ -201,15 +201,7 @@ fn na_eip2935(env: u64) -> u64 {
         let bal = na_tw(3);
         let ch = na_tw(4);
         if state_account(a, bal, ch) == IF_OK {
-            let empty = 1;
-            i = 0;
-            while i < 32 && empty == 1 fuel 32 {
-                if load8(ch + i) != tp_empty_hash_byte(i) {
-                    empty = 0;
-                }
-                i = i + 1;
-            }
-            if empty == 1 {
+            if tp_empty_hash_at(ch) == 1 {
                 return 0;
             }
         }

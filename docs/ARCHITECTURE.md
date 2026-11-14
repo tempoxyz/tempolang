@@ -839,6 +839,15 @@ still checked on every block (tests/node/snap section 5).
 file tempo import takes) as R lines alone would bring them, without the hex
 lines' decoding (tests/node/snap section 6); a replay benchmark feeds tl and
 tempo the same file.
+Mainnet blocks 1..1,000,000 that way, one core of an AMD EPYC 4244P (every
+state root, receipts root, bloom and gas checked): 6.42 s, 156k blocks/s,
+21 Mgas/s; tempo v1.18.3 on the same file and box takes 13.45 s to
+re-execute with one task (no state roots) and 32.0 s to import (all stages,
+12 threads). keccak is a third of tl's time there (header seal, the
+transactions root of each block's one system tx), so store/trie_iface.tl
+keeps the roots of the last four one-entry tries by their bytes: a
+receipts root of one receipt without logs repeats block after block
+(src-tl/tests/store_trie_memo.tl checks it against mpt_root).
 
 tlc build0 syms compiles the same program but prints one "<hex address>
 <name>" line per function (the addresses of the ELF of the same input), and

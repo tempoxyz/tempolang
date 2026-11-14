@@ -534,12 +534,20 @@ fn imp_body(blk: u64) -> u64 {
     let inner = imp_inner(hdr);
     imp_tx_root_checked = 0;
     // ommers: keccak(rlp(body.ommers)) == ommers hash (and it is empty, by
-    // imp_header_alone).
-    enc_init();
-    enc_field(fld(blk, B_OMMERS));
-    keccak256(wb, wp, imp_tmp);
-    if mem_eq(imp_tmp, po[fld(inner, I_OMMERS)], 32) == 0 {
-        return E_OMMERS_BODY;
+    // imp_header_alone). An empty list is rlp 0xc0, whose hash is
+    // imp_empty_ommers.
+    let om = fld(blk, B_OMMERS);
+    if pl[om] == 0 {
+        if mem_eq(imp_empty_ommers, po[fld(inner, I_OMMERS)], 32) == 0 {
+            return E_OMMERS_BODY;
+        }
+    } else {
+        enc_init();
+        enc_field(om);
+        keccak256(wb, wp, imp_tmp);
+        if mem_eq(imp_tmp, po[fld(inner, I_OMMERS)], 32) == 0 {
+            return E_OMMERS_BODY;
+        }
     }
     // transactions root
     let txs = fld(blk, B_TXS);
@@ -687,17 +695,17 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         if_logs_len = 1;
     }
     let i = 0;
-    while i < 256 fuel 256 {
-        store8(imp_rbloom + i, 0);
-        i = i + 1;
+    while i < 256 fuel 32 {
+        store64(imp_rbloom + i, 0);
+        i = i + 8;
     }
     if imp_logs_bloom(imp_rbloom, if_logs, if_logs + if_logs_len) != 0 {
         return E_BLOOM;
     }
     i = 0;
-    while i < 256 fuel 256 {
-        store8(imp_bloom + i, load8(imp_bloom + i) | load8(imp_rbloom + i));
-        i = i + 1;
+    while i < 256 fuel 32 {
+        store64(imp_bloom + i, load64(imp_bloom + i) | load64(imp_rbloom + i));
+        i = i + 8;
     }
     enc_init();
     enc_u64(k);
