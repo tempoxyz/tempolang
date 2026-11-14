@@ -668,7 +668,7 @@ Rust), not a proof.
 Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@effect(name)` on a
 function makes calling it the effect name, and every direct caller must carry
 `@effect(name)` too or `@grant(name)`, the function that checked what the effect
-needs; the grants are the audit list. Two consensus logic bugs are compile
+needs; the grants are the audit list. It runs as one of the default-on checker's passes (tl0c/checked.tl's sf_passes) and, unlike the proof passes, over every function: a @trusted or @legacy caller of an @effect function still needs the @effect or the @grant (tests/safety/reject_effect_trusted). Two consensus logic bugs are compile
 errors this way, each reverted on the real tree by `scripts/test.sh`'s bugrev
 checks (the validator build must stop with error 90) and pinned by
 `tests/safety/{reject,ok}_cap_*`:

@@ -2196,7 +2196,6 @@ fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
     rg_scan_addr();
-    ef_check();
     sf_dfs();
     sf_sccs();
     // Callers first: each parameter's join over its calls (tl0c/infer.tl).
