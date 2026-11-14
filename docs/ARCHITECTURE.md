@@ -412,9 +412,14 @@ comparisons check `< > <= >=` too: `gas_tempo`, `tz_tempo`, the Zone EVM's
 checked to compare a Fork with a Fork: a gate against a number or another
 kind is error 82. A block's hardfork ordinal is not a Fork (ordinal 0 is
 Genesis, Fork 0 is plain Ethereum): it becomes one only through the cast in
-`na_tempo` and the Zone EVM's `zv_tempo_of`, where Genesis runs T0's rules;
-passing an ordinal where a Fork is expected is error 82
-(`tests/tl0/enum_fork_*.tl`). What the enum does not catch is a gate that
+`na_tempo`, where Genesis runs T0's rules; passing an ordinal where a Fork is
+expected is error 82 (`tests/tl0/enum_fork_*.tl`). The Zone EVM's hardfork is
+the enum `Hardfork` (`spf/zevm.tl`, Genesis..T14: `TempoHardfork::VARIANTS` of
+the tempo-chainspec under the zones pin, which is what SPFW v1's `0x200 + i`
+tags list; tempo v1.18.3 adds T15, which the node's `HF_N` = 20 covers), and
+`zv_tempo_of` maps it to a Fork by a match with no `_` arm, so a variant added
+for a zones bump is error 80 until it names its Fork, instead of the old
+ordinal cast whose search stopped at 18 (`tests/tl0/enum_hardfork_new.tl`). What the enum does not catch is a gate that
 is missing or lossy: Genesis folded into T0 still needs `gas_genesis` for
 the checks T0 makes and Genesis skips (#104), and the lax pre-T11 decoding
 (#88, #99-#102) stays a vector test.
