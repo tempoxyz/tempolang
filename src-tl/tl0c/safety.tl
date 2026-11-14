@@ -162,6 +162,20 @@ var sf_lastx: u64;
 // interval of the values it returns. sf_crlo / sf_crhi: the current
 // function's so far; sf_ifx: the last if left on every branch.
 var sf_noret: [u8; SF_FN];
+// Parameter ranges from the calls (sf_param_ranges): per priv function
+// (all its callers are in its file, so the ranges are the same in every
+// build) and parameter (the first SF_PK), the join of the arguments every
+// call passes, collected (sf_pcol) by walks that assume the previous
+// round's ranges; a function no call reaches keeps the full range.
+const SF_PK = 8;
+const SF_PKN = 524288;
+var sf_plo: [u64; SF_PKN];
+var sf_phi: [u64; SF_PKN];
+var sf_jlo: [u64; SF_PKN];
+var sf_jhi: [u64; SF_PKN];
+var sf_pok: [u8; SF_FN];
+var sf_jn: [u8; SF_FN];
+var sf_pcol: u64;
 // Loop invariants (sf_while): a stack of the locals a loop body assigns,
 // with their intervals on entry.
 const SF_WX = 4096;
@@ -197,6 +211,10 @@ var sf_crlo: u64;
 var sf_crhi: u64;
 var sf_cret8: u64;
 var sf_ifx: u64;
+// The last statement never goes on (sf_dvx), the last if on no branch
+// (sf_ifdv).
+var sf_dvx: u64;
+var sf_ifdv: u64;
 // Re-walks of a @rec cycle's members: sf_quiet drops sites and violations,
 // sf_inscc (an SCC id + 1) costs calls inside it as 1, and sf_kmode counts
 // only those calls (the fan-out), so sf_unit, a statement's own step, is 0.
@@ -926,6 +944,42 @@ fn sf_cands() -> u64 {
     return 0;
 }
 
+// Rounds of walks, each collecting the arguments of every call under the
+// previous round's parameter ranges (the first assumes none), so each
+// round's ranges hold for every call.
+fn sf_param_ranges() -> u64 {
+    sf_infer = 1;
+    let r = 0;
+    while r < 3 fuel 3 {
+        let i = 0;
+        while i < n_fl fuel SF_FN {
+            sf_jn[i] = 0;
+            i = i + 1;
+        }
+        sf_pcol = 1;
+        let k = 0;
+        while k < sf_nord fuel SF_FN {
+            sf_walk(sf_ord[k]);
+            k = k + 1;
+        }
+        sf_pcol = 0;
+        i = 0;
+        while i < n_fl && i < SF_PKN / SF_PK fuel SF_FN {
+            sf_pok[i] = sf_jn[i] && sf_orig[fl_sym[i]] != 0;
+            let p = 0;
+            while p < SF_PK fuel SF_PK {
+                sf_plo[i * SF_PK + p] = sf_jlo[i * SF_PK + p];
+                sf_phi[i * SF_PK + p] = sf_jhi[i * SF_PK + p];
+                p = p + 1;
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    sf_infer = 0;
+    return 0;
+}
+
 // Drop broken candidates until the rest hold.
 fn sf_infer_ranges() -> u64 {
     sf_cands();
@@ -1342,7 +1396,7 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
 
 // ---- expressions ----
 
-fn sf_top() -> u64 {
+@total fn sf_top() -> u64 {
     sf_rlo = 0;
     sf_rhi = T0_U64_MAX;
     return 0;
@@ -1669,6 +1723,22 @@ fn sf_call(n: u64) -> u64 {
         sf_ncall = sf_ncall + 1;
         sf_gh();
     }
+    if sf_user(n) && sf_pcol {
+        let j = sf_fi[n] - 1;
+        let k = 0;
+        while k < na && k < SF_PK && j < SF_PKN / SF_PK fuel SF_PK {
+            let lo = sf_asl[base + k];
+            let hi = sf_ash[base + k];
+            if sf_jn[j] {
+                lo = sf_min(lo, sf_jlo[j * SF_PK + k]);
+                hi = sf_max(hi, sf_jhi[j * SF_PK + k]);
+            }
+            sf_jlo[j * SF_PK + k] = lo;
+            sf_jhi[j * SF_PK + k] = hi;
+            k = k + 1;
+        }
+        sf_jn[j] = 1;
+    }
     if sf_user(n) {
         let j = sf_fi[n] - 1;
         let inner = sf_scc[j] == sf_scc[sf_cur] && sf_cyc[j] != 0;
@@ -1948,6 +2018,7 @@ fn sf_pend(s: u64, line: u64) -> u64 {
 // continue.
 fn sf_stmt() -> u64 {
     let line = tok_line[tp];
+    sf_dvx = 0;
     if eat_kw(S_LET) {
         let n = p_ident();
         if eat_p(P_COLON) {
@@ -1969,11 +2040,13 @@ fn sf_stmt() -> u64 {
     if eat_kw(S_IF) {
         let c = sf_if();
         sf_lastx = sf_ifx;
+        sf_dvx = sf_ifdv;
         return c;
     }
     if eat_kw(S_WHILE) {
         let c = sf_while();
         sf_lastx = 0;
+        sf_dvx = 0;
         return c;
     }
     sf_ecost = 0;
@@ -2063,6 +2136,7 @@ fn sf_stmt() -> u64 {
         } else {
             sf_lastx = n == S_EXIT;
         }
+        sf_dvx = sf_lastx;
     }
     want_p(P_SEMI);
     return sf_sadd(sf_unit, sf_ecost);
@@ -2072,11 +2146,18 @@ fn sf_block() -> u64 {
     want_p(P_LB);
     let c = 0;
     let lx = 0;
+    let ended = 0;
+    let dv = 0;
     while eat_p(P_RB) == 0 fuel MAX_TOK {
         c = sf_sadd(c, sf_stmt());
         lx = sf_lastx;
+        if sf_lastx && ended == 0 {
+            ended = 1;
+            dv = sf_dvx;
+        }
     }
     sf_lastx = lx;
+    sf_dvx = dv;
     return c;
 }
 
@@ -2116,21 +2197,25 @@ fn sf_if() -> u64 {
     sf_assume(cs, ce, 1);
     let ct = sf_block();
     let tx = sf_lastx;
+    let tdv = sf_dvx;
     let te = tp;
     sf_undo(m);
     sf_nrl = rm;
     let ce2 = 0;
     let has_else = 0;
     let ex = 0;
+    let edv = 0;
     if eat_kw(S_ELSE) {
         has_else = 1;
         sf_assume(cs, ce, 0);
         if eat_kw(S_IF) {
             ce2 = sf_if();
             ex = sf_ifx;
+            edv = sf_ifdv;
         } else {
             ce2 = sf_block();
             ex = sf_lastx;
+            edv = sf_dvx;
         }
         sf_undo(m);
         sf_nrl = rm;
@@ -2147,6 +2232,7 @@ fn sf_if() -> u64 {
         sf_assume(cs, ce, 1);
     }
     sf_ifx = tx && ex;
+    sf_ifdv = tdv && edv;
     return sf_sadd(c, sf_max(ct, ce2));
 }
 
@@ -2347,6 +2433,7 @@ fn sf_walk(i: u64) -> u64 {
     }
     tp = fl_tok[i];
     want_p(P_LP);
+    let pk = 0;
     while eat_p(P_RP) == 0 fuel MAX_TOK {
         let p = p_ident();
         if sf_p0 == SF_NONE {
@@ -2355,11 +2442,17 @@ fn sf_walk(i: u64) -> u64 {
         want_p(P_COLON);
         let pt = tp;
         sf_skip_ty();
+        let plo = 0;
+        let phi = T0_U64_MAX;
         if tp == pt + 1 && tok_kind[pt] == TK_IDENT && tok_val[pt] == S_U8 {
-            sf_assign(p, 0, 255);
-        } else {
-            sf_assign(p, 0, T0_U64_MAX);
+            phi = 255;
         }
+        if sf_pok[i] && pk < SF_PK && i < SF_PKN / SF_PK {
+            plo = sf_plo[i * SF_PK + pk];
+            phi = sf_min(phi, sf_phi[i * SF_PK + pk]);
+        }
+        sf_assign(p, plo, phi);
+        pk = pk + 1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);
             break;
@@ -2386,13 +2479,14 @@ fn sf_walk(i: u64) -> u64 {
         sf_viol(69, line);
     }
     let c = sf_sadd(sf_unit, sf_block());
+    let bdv = sf_dvx;
     let be = tp;
     if sf_lastx == 0 {
         // Falling off the end.
         sf_crlo = 0;
         sf_crhi = T0_U64_MAX;
     }
-    sf_noret[i] = sf_lastx && sf_has_kw(bs, be, S_RETURN) == 0;
+    sf_noret[i] = bdv;
     sf_rtlo[i] = sf_crlo;
     sf_rthi[i] = sf_crhi;
     sf_rtok[i] = 1;
@@ -2613,6 +2707,7 @@ fn sf_check() -> u64 {
     sf_dfs();
     sf_sccs();
     sf_infer_ranges();
+    sf_param_ranges();
     let k = 0;
     while k < sf_nord fuel SF_FN {
         let x = sf_ord[k];
