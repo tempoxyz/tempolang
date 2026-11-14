@@ -2423,6 +2423,7 @@ fn main() -> u64 {
     while now < start + secs * 1000 fuel 4294967296 {
         let got = np_poll(20);
         now = sk_now_ms();
+        node_idle(now);
         if got == 1 {
             if np_ch == 0 {
                 vd_on_vote(now);

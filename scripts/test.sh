@@ -472,9 +472,10 @@ fi
 # against chain receipts (pc/dex), P-384 vectors (pc/p384.sh) and
 # eth_call / eth_estimateGas, polling filters, the transaction pool and
 # WebSocket subscriptions against the Rust node's answers (rpc_call,
-# rpc_filter, rpc_pool, rpc_ws), and the follower's snapshots, block files
-# and chunks (snap).
-for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap state state_full pc pc/dex pc/p384 pcvec; do
+# rpc_filter, rpc_pool, rpc_ws), the follower's snapshots, block files
+# and chunks (snap), and raw transactions sent to a validator's RPC built
+# into its proposals (val_rpc).
+for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
