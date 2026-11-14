@@ -419,3 +419,4 @@ fn s2_early(op: u64, i: u64) -> u64 {
     return dst_mode == 5 && i < s2_window && s2_one_way[op];
 }
 
+@legacy;

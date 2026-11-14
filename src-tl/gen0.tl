@@ -653,3 +653,4 @@ fn gen0(px: u64, path: u64) -> u64 {
     flush();
     return 0;
 }
+@legacy;

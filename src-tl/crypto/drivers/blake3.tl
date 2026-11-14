@@ -338,3 +338,4 @@ fn main() -> u64 {
     }
     return bd_run();
 }
+@legacy;

@@ -615,3 +615,4 @@ fn fc_gen_program() -> u64 {
     }
     return 0;
 }
+@legacy;

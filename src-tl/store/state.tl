@@ -1797,3 +1797,4 @@ fn st_delta_slot(a: u64, slot32: u64, val32: u64) -> u64 {
     st_dirty_a(a);
     return s;
 }
+@legacy;

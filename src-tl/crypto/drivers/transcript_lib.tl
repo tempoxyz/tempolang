@@ -284,3 +284,4 @@ fn td_vec() -> u64 {
 fn transcript_drv_main() -> u64 {
     return td_run();
 }
+@legacy;

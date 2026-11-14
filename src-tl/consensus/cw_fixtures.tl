@@ -12,3 +12,4 @@ fn cwf_load(dst: u64, cap: u64) -> u64 {
     cwf_len = sys_read_file(bufaddr(cwf_path), dst, cap);
     return cwf_len;
 }
+@legacy;

@@ -2,3 +2,4 @@
 fn main() -> u64 {
     return st_main();
 }
+@legacy;

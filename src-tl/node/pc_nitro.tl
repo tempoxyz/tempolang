@@ -1064,3 +1064,4 @@ fn np_zone_verifier(caller20: u64, inp: u64, n: u64) -> u64 {
     return np_ret64(np_flag);
 }
 
+@legacy;

@@ -112,3 +112,4 @@ fn lr_divc(d: u64, a: u64, c: u64) -> u64 {
     w_div(d, a, lr_kw(c));
     return 0;
 }
+@legacy;

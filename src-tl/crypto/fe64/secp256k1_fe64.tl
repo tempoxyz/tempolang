@@ -412,3 +412,4 @@ fn ct_fe64_to32(s: u64, d: u64) -> u64 {
     skf[s * 8 + 7] = fe64_v[d * 4 + 3] >> 32;
     return 0;
 }
+@legacy;

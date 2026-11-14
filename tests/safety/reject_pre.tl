@@ -8,3 +8,4 @@ var skf: [u64; 32];
     return get(x);
 }
 fn main() -> u64 { return f(1); }
+@legacy;

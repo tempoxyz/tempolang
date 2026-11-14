@@ -17,3 +17,4 @@ var buf: [u8; 64];
 @rec(20) fn ping(d: u64) -> u64 { if d == 0 { return 0; } return pong(d - 1); }
 @rec(20) fn pong(d: u64) -> u64 { if d == 0 { return 1; } return ping(d - 1); }
 fn main() -> u64 { top(); top2(); return wadd(ping(20), pong(20)) - 1; }
+@legacy;

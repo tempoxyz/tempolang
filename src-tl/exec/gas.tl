@@ -336,3 +336,4 @@ fn gas_check() -> u64 {
     }
     return 0;
 }
+@legacy;

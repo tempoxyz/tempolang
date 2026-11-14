@@ -22,3 +22,4 @@ fn main() -> u64 {
     child[2] = 3;
     return leaf(1);
 }
+@legacy;

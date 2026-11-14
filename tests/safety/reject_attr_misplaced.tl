@@ -7,3 +7,4 @@ fn main() -> u64 {
     bal[1] = 5;
     return bal[1];
 }
+@legacy;

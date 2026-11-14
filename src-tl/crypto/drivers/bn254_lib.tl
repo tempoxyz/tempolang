@@ -703,3 +703,4 @@ fn bn254_drv_main() -> u64 {
     }
     return bnd_run();
 }
+@legacy;

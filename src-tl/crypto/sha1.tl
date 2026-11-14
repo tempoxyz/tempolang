@@ -110,3 +110,4 @@ fn sha1_to(src: u64, n: u64, dst: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

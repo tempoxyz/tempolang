@@ -250,3 +250,4 @@ fn mem_copy(dst: u64, src: u64, n: u64) -> u64 {
     }
     return 0;
 }
+@legacy;

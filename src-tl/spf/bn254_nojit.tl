@@ -25,3 +25,4 @@ fn bnj_mul_precompile(inp: u64, n: u64, out: u64) -> u64 {
 fn bnj_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
     return 0;
 }
+@legacy;

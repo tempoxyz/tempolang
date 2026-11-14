@@ -259,3 +259,4 @@ fn main() -> u64 {
     }
     return rmdd_run();
 }
+@legacy;

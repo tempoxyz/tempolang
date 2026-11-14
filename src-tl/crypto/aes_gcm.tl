@@ -243,3 +243,4 @@ fn ag_open(key: u64, kn: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, n: u64,
     ag_ctr_apply(ct, out, n);
     return 1;
 }
+@legacy;

@@ -625,3 +625,4 @@ fn state_open() -> u64 {
     stkv_on = 1;
     return 0;
 }
+@legacy;

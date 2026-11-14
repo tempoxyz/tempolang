@@ -70,3 +70,4 @@ fn main() -> u64 {
     te_jitcheck(1, bufaddr(te_l5p));
     return ci_done(bufaddr(te_l4));
 }
+@legacy;

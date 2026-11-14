@@ -764,3 +764,4 @@ fn np_connected() -> u64 {
     }
     return c;
 }
+@legacy;

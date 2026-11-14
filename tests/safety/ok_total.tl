@@ -38,3 +38,4 @@ fn main() -> u64 {
     msg[5] = 77;
     return body_last() + fee_refund(10, 3) + avg_fee(100, 4);
 }
+@legacy;

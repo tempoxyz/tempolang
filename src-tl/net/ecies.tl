@@ -148,3 +148,4 @@ fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64) -> u64 {
     ax_ctr(cx, out, m);
     return m;
 }
+@legacy;

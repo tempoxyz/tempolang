@@ -85,3 +85,4 @@ fn main() -> u64 {
     if not(MAX) != 0 { return 43; }
     return 0;
 }
+@legacy;

@@ -50,3 +50,4 @@ fn sha256_use_generic() -> u64 {
     s2_jit_fn = 0;
     return 0;
 }
+@legacy;

@@ -46,3 +46,4 @@ fn sha256(src: u64, n: u64, out32: u64) -> u64 {
 fn config_verify(ca_slot: u64, hash32: u64) -> u64 {
     return 1;
 }
+@legacy;

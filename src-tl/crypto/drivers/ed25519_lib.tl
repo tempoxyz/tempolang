@@ -184,3 +184,4 @@ fn ed25519_drv_main() -> u64 {
     flush();
     return 0;
 }
+@legacy;

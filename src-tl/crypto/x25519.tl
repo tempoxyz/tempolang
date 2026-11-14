@@ -361,3 +361,4 @@ fn x25519_base(out: u64, scalar: u64) -> u64 {
     x2_o[0] = 9;
     return x25519(out, scalar, bufaddr(x2_o));
 }
+@legacy;

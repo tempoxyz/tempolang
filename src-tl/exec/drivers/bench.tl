@@ -215,3 +215,4 @@ fn main() -> u64 {
 }
 
 
+@legacy;

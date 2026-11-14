@@ -25,3 +25,4 @@ fn main() -> u64 {
     credit(9, 5);
     return bal[1];
 }
+@legacy;

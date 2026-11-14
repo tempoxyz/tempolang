@@ -1168,3 +1168,4 @@ fn trf_diff() -> u64 {
     }
     return rj_end_obj();
 }
+@legacy;

@@ -782,3 +782,4 @@ fn main() -> u64 {
     }
     return sd_dst();
 }
+@legacy;

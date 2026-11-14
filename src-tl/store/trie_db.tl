@@ -1176,3 +1176,4 @@ fn td_full_root(out32: u64) -> u64 {
     return n;
 }
 
+@legacy;

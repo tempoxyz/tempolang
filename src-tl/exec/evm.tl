@@ -2354,3 +2354,4 @@ fn ev_selfdestruct() -> u64 {
     cf_olen = 0;
     return EV_OK;
 }
+@legacy;

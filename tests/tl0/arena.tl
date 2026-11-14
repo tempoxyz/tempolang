@@ -56,3 +56,4 @@ fn main() -> u64 {
     print(load64(m + 8184));
     return 0;
 }
+@legacy;

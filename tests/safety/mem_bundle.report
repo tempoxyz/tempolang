@@ -1,5 +1,5 @@
-fn mem_alloc64 line 14 cost 3 traps 3 unproven 2 raw 0 alloc @init
-fn mem_alloc8 line 18 cost 3 traps 2 unproven 1 raw 0 alloc @init
+fn mem_alloc64 line 14 cost 3 traps 3 unproven 2 raw 0 alloc @init @trusted
+fn mem_alloc8 line 18 cost 3 traps 2 unproven 1 raw 0 alloc @init @trusted
 fn mem_ld64 line 22 cost 6 traps 3 unproven 2 raw 2 run @pre @trusted
 fn mem_st64 line 29 cost 7 traps 3 unproven 2 raw 2 @pre @trusted
 fn mem_ld8 line 37 cost 6 traps 2 unproven 1 raw 2 run @pre @trusted

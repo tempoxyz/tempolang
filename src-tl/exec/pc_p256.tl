@@ -8,3 +8,4 @@ fn pc_p256(buf: u64, off: u64, len: u64) -> u64 {
     pc_out_len = p256_verify_precompile(buf + off, len, pc_out);
     return 0;
 }
+@legacy;

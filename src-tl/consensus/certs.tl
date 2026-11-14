@@ -356,3 +356,4 @@ fn cct_drain(now: u64) -> u64 {
     }
     return n;
 }
+@legacy;

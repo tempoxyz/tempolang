@@ -502,3 +502,4 @@ fn ip_lossy(p: u64, l: u64, dst: u64) -> u64 {
     }
     return n;
 }
+@legacy;

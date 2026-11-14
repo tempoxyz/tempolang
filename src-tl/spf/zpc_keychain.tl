@@ -2593,3 +2593,4 @@ fn zk_load_ztx_scopes() -> u64 {
     }
     return 0;
 }
+@legacy;

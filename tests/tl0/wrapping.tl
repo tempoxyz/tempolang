@@ -39,3 +39,4 @@ fn main() -> u64 {
     print(neg(0));
     return 0;
 }
+@legacy;

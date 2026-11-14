@@ -11,6 +11,7 @@ fn a_get() -> u64 {
     buf[0] = 5;
     return helper() + buf[0];
 }
+@legacy;
 
 priv fn helper() -> u64 {
     return 10;
@@ -28,6 +29,7 @@ fn b_q() -> u64 {
     q.N = 3;
     return q.helper + q.N;
 }
+@legacy;
 
 fn helper() -> u64 {
     return 100;
@@ -39,3 +41,4 @@ fn main() -> u64 {
     priv = priv_l;
     return a_get() + b_get() + b_q() + helper() + N + priv;
 }
+@legacy;

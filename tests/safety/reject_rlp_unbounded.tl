@@ -31,3 +31,4 @@ fn main() -> u64 {
     msg[4] = 0x02;
     return count_leaves(0, 5);
 }
+@legacy;

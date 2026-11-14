@@ -424,3 +424,4 @@ fn rx_open_body(c: u64, in: u64, size: u64) -> u64 {
     ax_ctr(load64(c + RX_DEC), in, pn);
     return 0;
 }
+@legacy;

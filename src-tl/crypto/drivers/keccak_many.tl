@@ -367,3 +367,4 @@ fn main() -> u64 {
     }
     return km_test(m);
 }
+@legacy;

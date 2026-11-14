@@ -481,3 +481,4 @@ fn ns_open(c: u64, rec: u64, n: u64, out: u64) -> u64 {
     }
     return ns_open1(c, rec + 20, bl + 16, out);
 }
+@legacy;

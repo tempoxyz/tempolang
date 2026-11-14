@@ -669,3 +669,4 @@ fn webauthn_verify(wa: u64, wa_len: u64, hash32: u64, r32: u64, s32: u64, x32: u
     }
     return e;
 }
+@legacy;

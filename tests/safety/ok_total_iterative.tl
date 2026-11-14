@@ -32,3 +32,4 @@ fn main() -> u64 {
     }
     return leaf(1);
 }
+@legacy;

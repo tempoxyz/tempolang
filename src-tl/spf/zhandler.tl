@@ -1102,3 +1102,4 @@ fn zh_kc_after_fee(gl: u64, init: u64) -> u64 {
     return 0;
 }
 
+@legacy;

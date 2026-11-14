@@ -319,3 +319,4 @@ fn m_create_access_list() -> u64 {
     }
     return rpc_create_access_list(rpc_pa[0], rpc_pa[0] + rpc_pl[0]);
 }
+@legacy;

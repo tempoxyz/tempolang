@@ -35,3 +35,4 @@ fn main() -> u64 {
     if h != 9 { return 11; }
     return 0;
 }
+@legacy;

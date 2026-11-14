@@ -223,3 +223,4 @@ fn put_str_bad2() -> u64 { return sr_word(4); }
 fn put_str_un2() -> u64 { return sr_word(5); }
 fn put_str_noh() -> u64 { return sr_word(6); }
 
+@legacy;

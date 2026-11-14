@@ -481,3 +481,4 @@ fn aes_encrypt_block(src: u64, dst: u64) -> u64 {
     ct_ae_copy(b, dst, 16);
     return 0;
 }
+@legacy;

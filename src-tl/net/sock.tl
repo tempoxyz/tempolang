@@ -167,3 +167,4 @@ fn sk_sleep_ms(ms: u64) -> u64 {
     syscall6(SK_NANOSLEEP, bufaddr(sk_ts), 0, 0, 0, 0, 0);
     return 0;
 }
+@legacy;

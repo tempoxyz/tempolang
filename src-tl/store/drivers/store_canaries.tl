@@ -592,3 +592,4 @@ fn main() -> u64 {
     }
     return sc_root();
 }
+@legacy;

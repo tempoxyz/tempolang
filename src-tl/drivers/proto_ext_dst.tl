@@ -871,3 +871,4 @@ fn main() -> u64 {
     }
     return dst_sweep(seeds, views, base, only_c, only_m);
 }
+@legacy;

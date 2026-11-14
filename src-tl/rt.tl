@@ -139,3 +139,4 @@ fn rt_mmap(n: u64) -> u64 {
 fn rt_call2(f: u64, a: u64, b: u64) -> u64 {
     return call2(f, a, b);
 }
+@legacy;

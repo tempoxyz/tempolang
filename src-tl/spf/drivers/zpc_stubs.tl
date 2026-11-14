@@ -18,3 +18,4 @@ fn zx_has_code(i: u64) -> u64 {
 
 var zx_soft: u64;
 var zx_first: u64;     // zevm_iface.tl's block error flag (zpc_l1_read_unmetered)
+@legacy;

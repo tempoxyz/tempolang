@@ -3635,3 +3635,4 @@ fn gen_program() -> u64 {
     asm_finish();
     return 0;
 }
+@legacy;

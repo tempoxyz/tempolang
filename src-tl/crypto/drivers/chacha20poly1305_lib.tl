@@ -290,3 +290,4 @@ fn chacha20poly1305_drv_main() -> u64 {
     }
     return cd_run();
 }
+@legacy;

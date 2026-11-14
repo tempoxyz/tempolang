@@ -970,3 +970,4 @@ fn main() -> u64 {
     return sc_dst();
 }
 
+@legacy;

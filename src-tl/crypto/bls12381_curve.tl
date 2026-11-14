@@ -997,3 +997,4 @@ fn ct_sm_cneg2(d: u64, a: u64, neg: u64) -> u64 {
     ct_g2_select(d, neg, d, a);
     return 0;
 }
+@legacy;

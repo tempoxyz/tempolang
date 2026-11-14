@@ -16,3 +16,4 @@ fn main() -> u64 {
 }
 const LATER = 1;
 var after: [u8; LATER];
+@legacy;

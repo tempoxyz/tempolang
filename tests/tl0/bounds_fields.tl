@@ -10,3 +10,4 @@ fn main() -> u64 {
     let j = 2;
     return p[j].x + p[j].y + p[j].z + p[1].y + q.x + q.y + q.z + p[0].y;
 }
+@legacy;

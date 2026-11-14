@@ -41,3 +41,4 @@ fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
     }
     return sv_wiped[a];
 }
+@legacy;

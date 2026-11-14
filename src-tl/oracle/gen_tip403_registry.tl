@@ -462,3 +462,4 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
     lv_ask(T_CELLS, 0);
     return 0;
 }
+@legacy;

@@ -596,8 +596,11 @@ fn decls() -> u64 {
             tp = tp + un_item_at(tp);
             continue;
         }
-        // @attributes before a fn (tl0c/safety.tl).
-        sf_attrs();
+        // @attributes before a fn (tl0c/safety.tl), or a module attribute
+        // (tl0c/checked.tl).
+        if sf_attrs() {
+            continue;
+        }
         // priv: the item is file-private (tl0c/scope.tl renamed it).
         if scope_priv_at(tp) {
             tp = tp + 1;
@@ -654,3 +657,4 @@ fn decls() -> u64 {
     }
     return 0;
 }
+@legacy;

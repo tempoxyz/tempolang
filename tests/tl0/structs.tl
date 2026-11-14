@@ -48,3 +48,4 @@ fn main() -> u64 {
     print(seg.a.x * 10 + seg.b.y + seg.a.y + grid[3][4] + grid[4][3]);
     return 0;
 }
+@legacy;

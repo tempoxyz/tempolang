@@ -703,3 +703,4 @@ fn gd_validate_view(inp: u64, n: u64) -> u64 {
     np_out_len = 64;
     return NP_OK;
 }
+@legacy;

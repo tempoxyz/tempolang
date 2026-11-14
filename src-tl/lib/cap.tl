@@ -356,3 +356,4 @@ var rlp_plen: u64;
     }
     return RLP_ERR;
 }
+@legacy;

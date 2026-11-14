@@ -164,3 +164,4 @@ fn lex() -> u64 {
     }
     return 0;
 }
+@legacy;

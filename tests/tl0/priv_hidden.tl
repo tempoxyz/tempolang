@@ -3,7 +3,9 @@
 priv fn helper() -> u64 {
     return 1;
 }
+@legacy;
 
 fn main() -> u64 {
     return helper();
 }
+@legacy;

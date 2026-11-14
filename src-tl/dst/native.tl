@@ -195,3 +195,4 @@ fn native_one(op: u64, rec: u64) -> u64 {
 fn native_batch(op: u64, recs: u64, n: u64) -> u64 {
     return call2(dst_code + dst_op_boff[op], recs, n);
 }
+@legacy;

@@ -14,3 +14,4 @@ fn f(a: u64) -> u64 {
     return a + 6;
 }
 fn main() -> u64 { return f(1); }
+@legacy;

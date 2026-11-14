@@ -286,3 +286,4 @@ fn main() -> u64 {
     tp_report(bufaddr(tp_m_flood), lim >= 20 && ok == 1 && np_fd[3] != U64_ALL);
     return tp_fail != 0;
 }
+@legacy;

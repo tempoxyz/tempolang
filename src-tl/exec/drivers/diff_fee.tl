@@ -152,3 +152,4 @@ fn dp_fee_logs() -> u64 {
     }
     return hd_fee_log;
 }
+@legacy;

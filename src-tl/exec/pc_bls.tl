@@ -66,3 +66,4 @@ fn pc_bls(n: u64, buf: u64, off: u64, len: u64) -> u64 {
     pc_out_len = k;
     return 0;
 }
+@legacy;

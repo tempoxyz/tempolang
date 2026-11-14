@@ -18,3 +18,4 @@ fn main() -> u64 {
     if load64(lo) != 11 || load64(hi + 4096 * 1023) != 1023 || load8(hi + (4 << 20) - 1) != 255 { return 3; }
     return 0;
 }
+@legacy;

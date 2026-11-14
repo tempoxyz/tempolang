@@ -1849,3 +1849,4 @@ fn ztx_encode_system(chain_id: u64, to_w: u64, data: u64, dlen: u64, out: u64) -
     store8(out + o + 1, 0x80);
     return o + 2;
 }
+@legacy;
