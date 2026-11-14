@@ -15,10 +15,13 @@
 //     with 0x, decimal without), echoed as a minimal quantity.
 //   - more than 1024 keys (DEFAULT_MAX_PROOF_SLOTS): -32602 "storage key
 //     count N exceeds limit 1024", before the block is looked at.
-//   - the block must be the head: eth proof window 0 (reth's
-//     DEFAULT_ETH_PROOF_WINDOW). An older one is 4444 "distance to target
-//     block exceeds maximum proof window"; a number past the head, an
-//     unknown hash and "pending" are -32001 "block not found: <id>".
+//   - the block may be up to PF_WINDOW below the head (rpc.tempo.xyz runs
+//     --rpc.eth-proof-window 5000; reth's default is 0). An older one is
+//     4444 "distance to target block exceeds maximum proof window"; a
+//     number past the head, an unknown hash and "pending" are -32001
+//     "block not found: <id>". The seam positions the state at an older
+//     block (pf_goto) and back (pf_home); one it cannot reach is "state
+//     unavailable".
 //   - every node on the key's path is in the proof, root first, the last
 //     one where the path ends or leaves the trie (alloy-trie's proof
 //     retainer keeps embedded nodes too). An absent account reads nonce 0,
@@ -28,6 +31,7 @@
 // holds; the request is then -32000 "state unavailable".
 
 const PF_MAXK = 1024;
+const PF_WINDOW = 5000;
 
 var rn_getProof: [u8; 16] = "eth_getProof";
 var rk_pf_address: [u8; 8] = "address";
@@ -52,6 +56,8 @@ var pf_kfull: [u8; PF_MAXK]; // 1: echoed as 32 bytes, else as a quantity
 var pf_nk: u64;
 var pf_msg: u64;             // 256: error messages built here
 var pf_dd: [u8; 24];
+var pf_at: u64;              // the block asked for (pf_block)
+var pf_n_old: u64;           // answers at an older block (stats)
 var pf_addr: [u8; 32];
 var pf_val: [u8; 32];
 // filled by the seam's pf_account
@@ -239,9 +245,11 @@ fn pf_key(a: u64, n: u64, i: u64) -> u64 {
     return 0;
 }
 
-// The block argument (param 2, default latest) must be the head: 0 when it
-// is, else the error is set and 1 returned.
+// The block argument (param 2, default latest) must be within PF_WINDOW of
+// the head: 0 when it is (its number in pf_at), else the error is set and 1
+// returned.
 fn pf_block() -> u64 {
+    pf_at = rs_head;
     if rpc_np < 3 {
         if rs_have == 0 {
             return rpc_fail(1, 32000, rm_nostate);
@@ -278,19 +286,50 @@ fn pf_block() -> u64 {
         } else {
             if rpc_sel_num <= rs_head {
                 // older than the store holds: the Rust node has the header
-                return rpc_fail(0, 4444, rm_pf_window);
+                if rs_head - rpc_sel_num > PF_WINDOW {
+                    return rpc_fail(0, 4444, rm_pf_window);
+                }
+                return rpc_fail(1, 32000, rm_nostate);
             }
             m = pf_cat_qty(m, rpc_sel_num);
         }
         return rpc_fail_buf(1, 32001, pf_msg, m);
     }
-    if load64(rs_rec(s)) != rs_head {
+    pf_at = load64(rs_rec(s));
+    if rs_head - pf_at > PF_WINDOW {
         return rpc_fail(0, 4444, rm_pf_window);
     }
     return 0;
 }
 
+// Positions the seam at pf_at when it is older than the head: 0 done, 1
+// unavailable.
+fn pf_seek() -> u64 {
+    if pf_at == rs_head {
+        return 0;
+    }
+    let s = rs_slot(pf_at);
+    if s == RS_NONE || rpc_open(s) == 0 {
+        return 1;
+    }
+    let sr = fld(imp_inner(fld(rpc_root, 0)), 3);
+    if pl[sr] != 32 {
+        return 1;
+    }
+    if pf_goto(pf_at, po[sr]) != 0 {
+        return 1;
+    }
+    pf_n_old = pf_n_old + 1;
+    return 0;
+}
+
 fn m_get_proof() -> u64 {
+    let r = pf_answer();
+    pf_home();
+    return r;
+}
+
+fn pf_answer() -> u64 {
     pf_buf_init();
     if rpc_np < 2 {
         return rpc_inv();
@@ -332,7 +371,7 @@ fn m_get_proof() -> u64 {
     if pf_block() != 0 {
         return 1;
     }
-    if pf_ready() != 0 {
+    if pf_ready() != 0 || pf_seek() != 0 {
         return rpc_fail(1, 32000, rm_nostate);
     }
     let ex = pf_account(bufaddr(pf_addr));

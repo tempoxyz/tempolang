@@ -1059,28 +1059,52 @@ ms per block (p95 5.8-6.5 ms); the one miss was eth_gasPrice answered by the
 Rust node at a later head than the follower's, which the oracle check above
 now leaves out.
 
-eth_getProof (`node/rpc_proof.tl`) answers at the head, as reth with its
-default proof window of 0: an older block is error 4444, a later one, an
-unknown hash or "pending" -32001, more than 1024 keys -32602. Keys echo as
+eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
+head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's
+default is 0): an older block is error 4444, a later one, an unknown hash
+or "pending" -32001, more than 1024 keys -32602. Keys echo as
 reth's JsonStorageKey does (64 hex digits as a word, anything else as a
 quantity), and an absent account reads zero code and storage hashes with
 empty storage proofs. The proofs come through a seam: on the full state
 (`rpc_proof_full.tl`) each one is the encoding of every node on the key's
 path in the mpt_mem tries state_root keeps (`store/mpt_mem.tl` nodes, root
-first, embedded nodes included as alloy-trie's retainer keeps them). The
+first, embedded nodes included as alloy-trie's retainer keeps them). An
+older block's proofs come from the same tries: `state_full.tl` files each
+committed block's records (per account and slot it changed, the value
+before and after, as an overlay keeps them; `state_commit` from the
+journal, `ovl_commit` from the committed overlays) in a 1 GiB ring
+indexed by number, `sfh_goto` writes the before values of every block
+above the target back (marking them dirty), `state_root` brings the tries
+to it (checked against the block header's root) and `sfh_home` writes the
+after values forward again (the head's root must come back, else exit 93).
+On the dev chain a proof 120 blocks back costs about 5 ms; a block whose
+records the ring overwrote answers "state unavailable". The
 witness build (`rpc_proof_sparse.tl`) walks the head block's post-state
 trie, which `state_store.tl` keeps after the block's state_root (the parent
 trie of its W lines with the block's writes applied, until the next block
-or an eth_call opens one): every account and slot the head block touched
+opens): every account and slot the head block touched
 proves exactly, and so does an absent key whose path ends inside revealed
 nodes; a path into a node the witness did not carry, or a follower without
-W lines, answers "state unavailable". `presto_wit` checks it on a mainnet
+W lines, answers "state unavailable", and so does an older block. A
+simulated block (eth_call, estimateGas, the pool's checks: parent root 0
+on the block after the kept one) leaves that trie in place: its nodes go
+above a mark that state_abort returns to, so proofs still answer after it
+(`presto_wit_call`). On this build eth_call answers -32603 "the node
+cannot execute this call" when the run read state the witness did not
+carry (it used to read as zero, and the call's null parent root crashed
+the witness build). `presto_wit` checks it on a mainnet
 block against rpc.tempo.xyz (12 of 21 match: all 9 touched accounts with
-their slots and 3 empty-storage probes; the other 9 are absent keys).
+their slots and 3 empty-storage probes; the other 9 are absent keys whose
+paths end in subtries no witness of the block carried, which only more
+proof data from upstream could answer).
 `scripts/node-rpc/proof_queries.sh` writes the requests for a chain's head
 (every account and slot its blocks touched with absent slots, absent
 accounts, key forms, block tags and errors); `tests/node/rpc`'s devnet_dev
-`proof_*` files hold 100 of them with the Rust answers.
+`proof_*` files hold 1612 of them, 1512 at older blocks (every account each
+block touched, at the block and its parent), with the answers of tempo
+v1.18.3 run with the 5000-block window, all matching;
+`tests/node/val_rpc` checks the validator's history (filed at
+`ovl_commit`) against the follower's at every height of a tl-built chain.
 
 Polling filters (`rpc_filter.tl`) follow reth: eth_newFilter,
 eth_newBlockFilter and eth_newPendingTransactionFilter install a filter

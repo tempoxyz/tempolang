@@ -27,6 +27,20 @@ fn pf_ready() -> u64 {
     return 0;
 }
 
+// Older blocks: the witness build keeps only the head block's post-state
+// trie.
+fn pf_goto(b: u64, root32: u64) -> u64 {
+    return 1;
+}
+
+fn pf_home() -> u64 {
+    return 0;
+}
+
+fn pf_oldest() -> u64 {
+    return 18446744073709551615;
+}
+
 fn pf_key_nibs(k: u64, kl: u64) -> u64 {
     keccak256(k, kl, pf_h);
     let i = 0;

@@ -141,7 +141,7 @@ devnet_dev: eth_getCode 52/52
 devnet_dev: eth_getHeaderByHash 122/122
 devnet_dev: eth_getHeaderByNumber 121/121
 devnet_dev: eth_getLogs 209/209
-devnet_dev: eth_getProof 100/100
+devnet_dev: eth_getProof 1612/1612
 devnet_dev: eth_getStorageAt 200/200
 devnet_dev: eth_getTransactionByBlockNumberAndIndex 519/519
 devnet_dev: eth_getTransactionByHash 401/401
@@ -159,12 +159,14 @@ devnet_dev: trace_replayBlockTransactions 120/120
 devnet_dev: trace_replayTransaction 256/256
 devnet_dev: trace_transaction 400/400
 devnet_dev: web3_sha3 3/3
-devnet_dev: rpc parity 7231/7231
+devnet_dev: rpc parity 8743/8743
 devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
 presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992
 presto_wit: eth_getProof 12/21
 presto_wit: rpc parity 12/21
+presto_wit_call: eth_getProof 12/21
+presto_wit_call: rpc parity 12/21
 devnet_heads: debug_getRawBlock(finalized) 10/10
 devnet_heads: debug_getRawBlock(latest) 10/10
 devnet_heads: debug_getRawBlock(pending) 120/120

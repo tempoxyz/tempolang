@@ -3,22 +3,62 @@
 // trie (its record's ST_A_SNODE) are mpt_mem.tl tries that state_root keeps
 // in step with the tables, so a proof is the encoding of every node on the
 // key's path, read off the tries as they stand at the head. Every account
-// and slot is known: nothing answers unavailable.
+// and slot is known: nothing answers unavailable. An older block's proofs
+// come from the same tries with the state positioned at that block
+// (state_full.tl's history: the records of every block since then written
+// back to their values before, state_root, and forward again after).
 
 var pf_nib: u64;      // 64 nibbles of the hashed key
 var pf_h: u64;        // 64 scratch
+var pf_head_root: u64; // 32: the head's root (pf_ready)
 
 fn pf_ready() -> u64 {
     if pf_nib == 0 {
         pf_nib = arena_alloc(64);
         pf_h = arena_alloc(64);
+        pf_head_root = arena_alloc(32);
     }
     // a no-op after a block's own state_root; after an eth_call's abort it
     // replays the restored records (same values) into the tries
     if state_root(pf_h) != IF_OK {
         return 1;
     }
+    st_cp32(pf_head_root, pf_h);
     return 0;
+}
+
+// Positions the state at block b, whose header names state root root32:
+// 0 done (the tries are b's), 1 unavailable (the history does not reach
+// it, or the root differs; the state is back at the head).
+fn pf_goto(b: u64, root32: u64) -> u64 {
+    if sfh_goto(b) != 0 {
+        return 1;
+    }
+    if state_root(pf_h) != IF_OK || mem_eq(pf_h, root32, 32) == 0 {
+        pf_home();
+        return 1;
+    }
+    return 0;
+}
+
+// Back at the head after pf_goto (a no-op otherwise); the head's root must
+// come back, or the state is no longer the chain's.
+fn pf_home() -> u64 {
+    if sfh_pos == 0 {
+        return 0;
+    }
+    st_cp32(pf_h + 32, pf_head_root);
+    sfh_home();
+    if state_root(pf_h) != IF_OK || mem_eq(pf_h, pf_h + 32, 32) == 0 {
+        exit(93);
+    }
+    return 0;
+}
+
+// The oldest block pf_goto can reach (the head when none older), or
+// 2^64 - 1 before the first block.
+fn pf_oldest() -> u64 {
+    return sfh_oldest();
 }
 
 // The account record of addr20 when it exists, else 0.

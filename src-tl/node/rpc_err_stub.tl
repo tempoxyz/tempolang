@@ -13,6 +13,12 @@ var rpc_e_dn: u64;
 var rpc_e_dkind: u64;       // 0 none, 1 bytes written as "0x..", 2 raw JSON
 var rpc_req_base: u64;      // the request line's first byte (serde error columns), 0 unknown
 const RPC_E_CAP = 65536;
+
+// node/rpc_state_*.tl's seam for rpc_call.tl (this build runs on the full
+// state, which holds every read).
+fn rpc_sim_missed() -> u64 {
+    return 0;
+}
 const RPC_E_DCAP = 16777216;
 
 fn rpc_e_init() -> u64 {

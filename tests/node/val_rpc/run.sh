@@ -27,6 +27,9 @@
 #     it ok.
 #  4. canary: without the eth_sendRawTransaction lines the proposals carry
 #     nothing (so the transactions of 1 came through the RPC).
+#  5. older-block proofs: after 2, eth_getProof at every height 0..9 from
+#     the tl validator (its history filed by ovl_commit) equals the
+#     follower's over the same blocks (filed by state_commit), all results.
 # usage: tests/node/val_rpc/run.sh <tlc>   (from the repository root)
 set -eu
 TLC=$1
@@ -102,4 +105,17 @@ grep -v '"eth_sendRawTransaction"' "$OUT/pool.in" > "$OUT/c.in"
 S=$("$OUT/vr" < "$OUT/c.in" | grep '^valrpc '); echo "$S"
 case "$S" in *" proposed=9 propose_ok=9 same_txs=0 "*" txs_built=0 "*" rpc_sink=0 "*) r=ok;; *) r=bad;; esac
 check "canary: no RPC transactions, empty proposals" $r
+# 5
+for b in 0 1 2 3 4 5 6 7 8 9; do
+  for a in 0x20c0000000000000000000000000000000000000 0x20c0000000000000000000000000000000000001 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 0x70997970c51812dc3a010c7d01b50e0d17dc79c8; do
+    printf 'J {"jsonrpc":"2.0","id":%d,"method":"eth_getProof","params":["%s",["0x0","0x1","0x2","0x3"],"0x%x"]}\n' $((500 + b)) "$a" "$b"
+  done
+done > "$OUT/pf.j"
+{ cat "$OUT/pool.in"; cat "$OUT/pf.j"; } > "$OUT/po.in"
+"$OUT/vr" o < "$OUT/po.in" | grep '^rpc ' | grep '"id":5[0-9][0-9],' > "$OUT/pv.tl" || true
+{ echo "H 0"; awk '/^B 1 /{exit} {print}' "$OUT/pool.in" | grep -v '^[JPH] '; sed -n 's/^O //p' "$OUT/o.log"; cat "$OUT/pf.j"; } | "$OUT/nf" | grep '^rpc ' > "$OUT/pf.tl" || true
+np=$(grep -c '"result"' "$OUT/pv.tl" || true)
+echo "older-block proofs: $np results of 40, follower's $(grep -c '"result"' "$OUT/pf.tl" || true)"
+if [ "$np" = 40 ] && cmp -s "$OUT/pv.tl" "$OUT/pf.tl"; then r=ok; else r=bad; fi
+check "eth_getProof at every height: the validator's history equals the follower's" $r ""
 if [ $fail = 0 ]; then echo "val_rpc: ok"; else echo "val_rpc: FAIL"; exit 1; fi
