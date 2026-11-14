@@ -10,7 +10,7 @@
 // scalar generated code only, 2 no generated code (crypto's tl0 keccak,
 // sha256 and blake2f rounds). Set before pc_jit_init (pctest's argument).
 var pc_jit_mode: u64;
-var pcx_st: u64;          // xj_sha256 state: H || W || count (512 bytes)
+@range(140737488355328) var pcx_st: u64;          // xj_sha256 state: H || W || count (512 bytes)
 
 // One-time setup (exec_init): builds the generated code and probes cpuid.
 fn pc_jit_init() -> u64 {

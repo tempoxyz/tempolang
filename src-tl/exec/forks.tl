@@ -12,13 +12,13 @@
 // it from node_adapter.tl. The caller decides whether absence is
 // authoritative (node_adapter's na_full_state). Prefix fk_.
 
-var fk_a: u64;        // addr20 (32 bytes)
-var fk_bal: u64;      // 32
-var fk_ch: u64;       // code hash, 32
-var fk_h: u64;        // 32
-var fk_k: u64;        // slot key, 32
-var fk_v: u64;        // slot value, 32
-var fk_code: u64;     // ZR_MAX bytes
+@range(140737488355328) var fk_a: u64;        // addr20 (32 bytes)
+@range(140737488355328) var fk_bal: u64;      // 32
+@range(140737488355328) var fk_ch: u64;       // code hash, 32
+@range(140737488355328) var fk_h: u64;        // 32
+@range(140737488355328) var fk_k: u64;        // slot key, 32
+@range(140737488355328) var fk_v: u64;        // slot value, 32
+@range(140737488355328) var fk_code: u64;     // ZR_MAX bytes
 
 fn fk_init() -> u64 {
     fk_a = arena_alloc(32);
@@ -166,7 +166,7 @@ fn fk_install_set(portal: u64, verifier: u64, messenger: u64) -> u64 {
 }
 
 // zone_runtime_fork: the fork whose Zone runtimes are live, 0 before T13.
-fn fk_runtime_fork(fork: u64) -> u64 {
+@total fn fk_runtime_fork(fork: u64) -> u64 {
     if fork >= TEMPO_T15 {
         return TEMPO_T15;
     }

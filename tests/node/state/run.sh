@@ -19,6 +19,8 @@ T=${STORE_DIR:-$S/store}
 REF="$T/mpt.tl $T/state_root.tl"
 if [ -f "$T/keccak.tl" ]; then REF="$T/keccak.tl $REF"; fi
 HEAD="$S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl"
+# state_store.tl and state_vec.tl type nonces with exec/abi.tl's unit.
+printf 'unit Nonce;\n' > "$OUT/units.tl"
 bad=0
 for mode in witness vec; do
   if [ $mode = vec ]; then
@@ -26,9 +28,9 @@ for mode in witness vec; do
   else
     ST="$S/node/state_store.tl"; printf 'const SD_VEC = 0;\nconst CC_VEC = 0;\n' > "$OUT/mode.tl"
   fi
-  "$TLC" build0 $HEAD $CRYPTO $REF $S/node/iface.tl $S/node/witness.tl $ST "$OUT/mode.tl" $S/drivers/node_state_destroy.tl -o "$OUT/sd_$mode" > /dev/null
+  "$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $ST "$OUT/mode.tl" $S/drivers/node_state_destroy.tl -o "$OUT/sd_$mode" > /dev/null
   "$OUT/sd_$mode" < /dev/null || { echo "$mode exited $?"; bad=1; }
-  "$TLC" build0 $HEAD $CRYPTO $REF $S/node/iface.tl $S/node/witness.tl $ST "$OUT/mode.tl" $S/drivers/node_state_cc.tl -o "$OUT/cc_$mode" > /dev/null
+  "$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $ST "$OUT/mode.tl" $S/drivers/node_state_cc.tl -o "$OUT/cc_$mode" > /dev/null
   "$OUT/cc_$mode" < /dev/null || { echo "cc $mode exited $?"; bad=1; }
 done
 exit $bad

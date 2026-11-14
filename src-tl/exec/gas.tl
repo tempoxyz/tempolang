@@ -105,23 +105,23 @@ const L1_COMMITMENT_READ_GAS = 10000;
 // gas_params.rs apply_zone, applied by zones/evm/src/lib.rs after the
 // hardfork's schedule. Tempo L1 never applies it. Opt-in: nothing in exec
 // or node sets it; a zone build calls gas_set_zone(1) once.
-fn gas_set_zone(on: u64) -> u64 {
+@total fn gas_set_zone(on: u64) -> u64 {
     gas_zone = on;
     return 0;
 }
 
-fn gp(i: u64) -> u64 {
+@total @pre(i < 64) fn gp(i: u64) -> u64 {
     return gp_tab[i];
 }
 
-fn op_set(op: u64, g: u64, d: u64) -> u64 {
+@total @pre(op < 256 && d < 256) fn op_set(op: u64, g: u64, d: u64) -> u64 {
     op_gas[op] = g;
     op_valid[op] = 1;
     op_dyn[op] = d;
     return 0;
 }
 
-fn op_range(lo: u64, hi: u64, g: u64) -> u64 {
+@total @pre(hi < 256) fn op_range(lo: u64, hi: u64, g: u64) -> u64 {
     let i = lo;
     while i <= hi fuel 256 {
         op_set(i, g, DYN_NONE);
@@ -317,7 +317,7 @@ fn gas_op_count() -> u64 {
 // dynamic rule has a static cost (STOP and INVALID are the only free or
 // all-gas ones), every dynamic rule is known, and undefined opcodes carry
 // no cost; else 1 + the first offending opcode.
-fn gas_check() -> u64 {
+@total fn gas_check() -> u64 {
     let i = 0;
     while i < 256 fuel 256 {
         if op_valid[i] == 1 {

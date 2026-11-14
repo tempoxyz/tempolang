@@ -26,18 +26,18 @@ const AL_KHT = 131072;
 const AL_XMAX = 128;
 
 var al_ready: u64;
-var al_a: u64;          // AL_AMAX x 20
+@range(140737488355328) var al_a: u64;          // AL_AMAX x 20
 var al_an: u64;
-var al_aht: u64;        // AL_AHT u64: index + 1
-var al_k: u64;          // AL_KMAX x 32
-var al_ka: u64;         // AL_KMAX u64: owning address index
+@range(140737488355328) var al_aht: u64;        // AL_AHT u64: index + 1
+@range(140737488355328) var al_k: u64;          // AL_KMAX x 32
+@range(140737488355328) var al_ka: u64;         // AL_KMAX u64: owning address index
 var al_kn: u64;
-var al_kht: u64;        // AL_KHT u64: index + 1
-var al_x: u64;          // AL_XMAX x 20
+@range(140737488355328) var al_kht: u64;        // AL_KHT u64: index + 1
+@range(140737488355328) var al_x: u64;          // AL_XMAX x 20
 var al_xn: u64;
 var al_full: u64;
 var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
-var al_t: u64;          // 64 scratch
+@range(140737488355328) var al_t: u64;          // 64 scratch
 
 fn al_init() -> u64 {
     if al_ready == 1 {
@@ -74,11 +74,11 @@ fn al_reset() -> u64 {
     return 0;
 }
 
-fn al_addr(i: u64) -> u64 {
+@total @pre(i < AL_AMAX) fn al_addr(i: u64) -> u64 {
     return al_a + 20 * i;
 }
 
-fn al_key(j: u64) -> u64 {
+@total @pre(j < AL_KMAX) fn al_key(j: u64) -> u64 {
     return al_k + 32 * j;
 }
 
