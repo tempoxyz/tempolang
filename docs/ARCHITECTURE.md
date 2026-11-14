@@ -199,10 +199,12 @@ through it; the pre-T11 expiring path (30 s window, 300,000-entry ring)
 stays hand-written.
 
 The second is `src-tl/node/pc_lg_tip20.tl`, gen0's module of
-examples/tip20.tl (prefix tlg_tip20, 1,198 lines; with the nonce module's
-160, 1,358 generated node lines, up from 160). From T8 (the post-T8
-balance path the program models), TIP-20 transfer, transferWithMemo,
-transferFrom, transferFromWithMemo, mint and mintWithMemo, wherever the
+examples/tip20.tl (prefix tlg_tip20, 1,228 lines; with the nonce module's
+166, 1,394 generated node lines, all checked, up from 160 legacy). From T8
+(the post-T8 balance path the program models), TIP-20 transfer,
+transferWithMemo, transferFrom, transferFromWithMemo, mint, mintWithMemo,
+approve, burn, burnWithMemo and burnBlocked (with its protected check),
+wherever the
 node calls them (the selectors, fee collection and refunds, the DEX and
 channels), run the module's op between the recipient's resolution and the
 events (`src-tl/node/pc_t20lg.tl`). Its hooks put the cells on the token's
@@ -221,7 +223,16 @@ aborts the op with no cell written (the checker proved every require
 precedes every write), and a blocked inbound (TIP-1028 escrow, which the
 program leaves out) finishes as before, to the guard. TOKEN is set per
 token through tlg_tip20_const. pcvec stays 1,038 cases, 0 DIFF, and the
-node's pc, fee, keychain and chan groups pass. The other 20 TIP-20 ops and
+node's pc, fee, keychain and chan groups pass. approve loads the old
+allowance in the put hook for the access key's spending limit
+(np_kc_approve) before it stores, as the reference does; burnBlocked's
+protected extern is the node's own check and revert. `tests/node/pcvec/
+tip20_module.txt` runs transferFrom (partial, insufficient, max and self
+allowance), mint and mintWithMemo (ok, zero recipient), burn, burnWithMemo,
+approve (one out of gas on its new slot) and burnBlocked through a proxy,
+with and without the roles, at T8, T12 and T15, so the module's gas is
+checked against the reference's in CI, not only by replay. The other 16
+TIP-20 ops and
 every other precompile are still the hand-written `src-tl/node/pc_*.tl`,
 checked against the reference only by the pcvec vectors, the oracle traces
 of its program and replay.
