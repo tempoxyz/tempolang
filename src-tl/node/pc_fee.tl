@@ -51,20 +51,17 @@ fn fe_bw(k: u64) -> u64 {
     return fe_b + 32 * k;      // k < 32
 }
 
-// validate_usd_currency(token): TIP20Token::from_address, then currency
-// (slot 4, metered) == "USD".
+// validate_usd_currency(token): TIP20Token::from_address, then currency()
+// (the whole string, every chunk of a long one metered) == "USD".
 fn fe_usd(tok: u64) -> u64 {
     if np_is_tip20(tok) == 0 {
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    let k = fe_bw(0);
-    np_u64_32(k, 4);
-    let v = fe_bw(1);
-    let r = np_sload(tok, k, v);
+    let r = np_t20_is_usd(tok);
     if r != NP_OK {
         return r;
     }
-    if load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 || load8(v + 31) != 6 || hd_iszero(v + 3, 28) == 0 {
+    if np_flag == 0 {
         return np_rev(FE_E_INVALID_CURRENCY);
     }
     return NP_OK;

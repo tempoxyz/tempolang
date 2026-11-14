@@ -339,16 +339,17 @@ fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
     return NP_OK;
 }
 
-// TIP20 currency == "USD" (validate_usd_currency): short string slot 4.
+// TIP20 currency() == "USD" (validate_usd_currency): the whole string, every
+// chunk of a long one metered (pc_tip20.tl np_t20_is_usd).
 fn dx_usd(tok20: u64) -> u64 {
-    let k = dx_k64(4);
-    let v = dx_alloc(32);
-    let r = np_sload(tok20, k, v);
+    let r = np_t20_is_usd(tok20);
     if r != NP_OK {
+        if r == NP_REV {
+            dx_panic = 1;                    // only Panic(0x11): a length past u32::MAX
+        }
         return r;
     }
-    // Solidity short string: bytes left-aligned, low byte = 2 * len.
-    if load8(v) == 0x55 && load8(v + 1) == 0x53 && load8(v + 2) == 0x44 && load8(v + 31) == 6 && hd_iszero(v + 3, 28) {
+    if np_flag == 1 {
         return NP_OK;
     }
     return dx_rev(DXE_INVALID_CURRENCY);

@@ -17,8 +17,8 @@
 // Also TIP-403 setReceivePolicy, receivePolicy and validateReceivePolicy
 // (the policies the guard enforces; see the end).
 //
-// Modelled: balanceOf, claim (resume and reroute), burnBlockedReceipt.
-// Not modelled (NP_UNS): virtual recipients, receipts with dirty ABI words.
+// Modelled: balanceOf, claim (resume and reroute), burnBlockedReceipt,
+// virtual recipients, receipts with dirty ABI words.
 
 const GD_E_INVALID_RECEIPT = 0xc0098aac;
 const GD_E_INVALID_CLAIM_ADDR = 0x1f842a90;
@@ -168,26 +168,31 @@ fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
 }
 
 // ClaimReceiptV1::try_from(bytes at np_dp/np_dn) into gd_rc: InvalidReceipt
-// when short.
+// when short. SolType::abi_decode does not validate on any fork: version
+// and blockedReason keep their low byte, the addresses their low 20 bytes,
+// blockedAt and blockedNonce their low 8, a kind past MINT is __Invalid
+// (255), and bytes past the 10 words are ignored. gd_rc holds the canonical
+// re-encoding, which the key and the events use.
 fn gd_receipt() -> u64 {
     if np_dn < 320 {
         return np_rev(GD_E_INVALID_RECEIPT);
     }
     let p = np_dp;
-    if hd_iszero(p, 31) == 0 {
-        return np_uns(150);
-    }
+    let rc = gd_rc;
+    hd_copy(rc, p, 320);
+    hd_zero(rc, 31);
     let i = 1;
     while i < 5 fuel 4 {
-        if hd_iszero(p + 32 * i, 12) == 0 {
-            return np_uns(150);
-        }
+        hd_zero(rc + 32 * i, 12);
         i = i + 1;
     }
-    if hd_iszero(p + 160, 24) == 0 || hd_iszero(p + 192, 24) == 0 || hd_iszero(p + 224, 31) == 0 || hd_iszero(p + 256, 31) == 0 || load8(p + 287) > 1 {
-        return np_uns(150);
+    hd_zero(rc + 160, 24);
+    hd_zero(rc + 192, 24);
+    hd_zero(rc + 224, 31);
+    hd_zero(rc + 256, 31);
+    if load8(rc + 287) > 1 {
+        store8(rc + 287, 0xff);
     }
-    hd_copy(gd_rc, p, 320);
     return NP_OK;
 }
 
@@ -233,6 +238,12 @@ fn gd_resolve() -> u64 {
     hd_zero(recv, 32);
     if gas_tempo >= TEMPO_T3 && np_is_virtual(gd_rc + 140) {
         r = np_reg_master(gd_rc + 140, recv + 12);
+        if r == NP_OOG {
+            // resolve_recipient(..).map_err(|_| invalid_claim_address()):
+            // running out of gas at the registry read is a revert too,
+            // keeping what the read already charged
+            return np_rev(GD_E_INVALID_CLAIM_ADDR);
+        }
         if r != NP_OK {
             return r;
         }
