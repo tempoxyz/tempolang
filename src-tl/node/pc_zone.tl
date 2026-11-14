@@ -141,8 +141,6 @@ var zc_str: u64;         // name, symbol, currency (3 x 32), lengths in zc_sl
 var zc_sl: [u64; 3];
 var zc_scr: u64;         // grown scratch: sort records and flags
 var zc_scr_cap: u64;
-var zc_lb: u64;          // grown scratch: the lossy rpcUrl
-var zc_lb_cap: u64;
 var zc_flg: u64;         // per list entry: 1 when an earlier entry of its list is equal
 // decoded lists: pointer to the first element word and count
 var zc_al: u64;
@@ -209,82 +207,6 @@ fn zc_scratch(nb: u64) -> u64 {
     return zc_scr;
 }
 
-// ---- UTF-8 (core::str::from_utf8, String::from_utf8_lossy) ----
-
-// The length of the well-formed sequence at p[i..n], or 0 when the bytes
-// there are not one; zc_bad then holds how many bytes from_utf8_lossy
-// replaces with one U+FFFD (the maximal valid prefix, at least 1).
-var zc_bad: u64;
-fn zc_utf8_seq(p: u64, i: u64, n: u64) -> u64 {
-    let b = load8(p + i);
-    if b < 0x80 {
-        return 1;
-    }
-    let need = 0;
-    let lo = 0x80;
-    let hi = 0xbf;
-    if b >= 0xc2 && b <= 0xdf { need = 1; }
-    else if b == 0xe0 { need = 2; lo = 0xa0; }
-    else if b >= 0xe1 && b <= 0xef { need = 2; if b == 0xed { hi = 0x9f; } }
-    else if b == 0xf0 { need = 3; lo = 0x90; }
-    else if b >= 0xf1 && b <= 0xf3 { need = 3; }
-    else if b == 0xf4 { need = 3; hi = 0x8f; }
-    if need == 0 {
-        zc_bad = 1;
-        return 0;
-    }
-    let j = 1;
-    while j <= need fuel 4 {
-        if i + j >= n {
-            zc_bad = j;                         // truncated: the rest is one U+FFFD
-            return 0;
-        }
-        let c = load8(p + i + j);
-        if c < lo || c > hi {
-            zc_bad = j;
-            return 0;
-        }
-        lo = 0x80;
-        hi = 0xbf;
-        j = j + 1;
-    }
-    return need + 1;
-}
-
-// 1 when p[0..n] is valid UTF-8.
-fn zc_utf8_ok(p: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel ZF_FUEL {
-        let k = zc_utf8_seq(p, i, n);
-        if k == 0 {
-            return 0;
-        }
-        i = i + k;
-    }
-    return 1;
-}
-
-// String::from_utf8_lossy(p[0..n]) into dst (room for 3n bytes): its length.
-fn zc_utf8_lossy(p: u64, n: u64, dst: u64) -> u64 {
-    let i = 0;
-    let o = 0;
-    while i < n fuel ZF_FUEL {
-        let k = zc_utf8_seq(p, i, n);
-        if k == 0 {
-            store8(dst + o, 0xef);
-            store8(dst + o + 1, 0xbf);
-            store8(dst + o + 2, 0xbd);
-            o = o + 3;
-            i = i + zc_bad;
-        } else {
-            hd_copy(dst + o, p + i, k);
-            o = o + k;
-            i = i + k;
-        }
-    }
-    return o;
-}
-
 fn zc_wd(k: u64) -> u64 {
     return zc_w + 32 * k;
 }
@@ -309,7 +231,7 @@ fn zc_list(tb: u64, ow: u64, ce: u64) -> u64 {
     }
     let i = 0;
     while i < l fuel ZF_FUEL {
-        if hd_iszero(lp + 32 + 32 * i, 12) == 0 {
+        if gas_tempo >= TEMPO_T11 && hd_iszero(lp + 32 + 32 * i, 12) == 0 {
             return 0;
         }
         i = i + 1;
@@ -724,17 +646,22 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let tb = inp + 4 + toff;
     let tok = tb + 12;
-    if hd_iszero(tb, 12) == 0 || hd_iszero(tb + 160, 12) == 0 {
-        return np_rev_empty();
+    // Value words are checked only from T11 (strict decoding); before it
+    // alloy keeps an address's low 20 bytes and a uint8's low byte, and a
+    // bool is any nonzero word. Only the normalized values are used below.
+    if gas_tempo >= TEMPO_T11 {
+        if hd_iszero(tb, 12) == 0 || hd_iszero(tb + 160, 12) == 0 {
+            return np_rev_empty();
+        }
+        if hd_iszero(tb + 32, 31) == 0 || load8(tb + 63) > 1 || hd_iszero(tb + 64, 31) == 0 || load8(tb + 95) > 1 {
+            return np_rev_empty();
+        }
+        if hd_iszero(tb + 224, 31) == 0 {
+            return np_rev_empty();
+        }
     }
-    if hd_iszero(tb + 32, 31) == 0 || load8(tb + 63) > 1 || hd_iszero(tb + 64, 31) == 0 || load8(tb + 95) > 1 {
-        return np_rev_empty();
-    }
-    if hd_iszero(tb + 224, 31) == 0 {
-        return np_rev_empty();
-    }
-    let access = load8(tb + 63);
-    let gateway = load8(tb + 95);
+    let access = hd_iszero(tb + 32, 32) == 0;
+    let gateway = hd_iszero(tb + 64, 32) == 0;
     let admin = tb + 172;
     let threshold = load8(tb + 255);
     if zc_list(tb, tb + 96, ce) == 0 {
@@ -766,18 +693,11 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     if zc_rn > ce - zc_rp {
         return np_rev_empty();
     }
-    // sol_data::String: invalid UTF-8 fails strict decoding (T11+); before
-    // T11 detokenize keeps String::from_utf8_lossy of the bytes.
-    if zc_utf8_ok(zc_rp, zc_rn) == 0 {
-        if gas_tempo >= TEMPO_T11 {
-            return np_rev_empty();
-        }
-        if 3 * zc_rn + 64 > zc_lb_cap {
-            zc_lb_cap = 3 * zc_rn + 64;
-            zc_lb = zc_region(zc_lb_cap);
-        }
-        zc_rn = zc_utf8_lossy(zc_rp, zc_rn, zc_lb);
-        zc_rp = zc_lb;
+    // sol_data::String before T11: detokenize keeps String::from_utf8_lossy
+    // of the bytes (from T11 np_abi_ok has already refused invalid UTF-8).
+    if np_abi_utf8(zc_rp, zc_rn) == 0 {
+        zc_rp = np_abi_lossy(zc_rp, zc_rn);
+        zc_rn = np_abi_lossy_len;
     }
     let r = np_mut();
     if r != NP_OK {

@@ -216,7 +216,7 @@ fn zv_parse_payload() -> u64 {
         if f == 1 {
             // module_id: &str (minicbor str() runs str::from_utf8)
             if cb_str(3) == 0 { return 0; }
-            if zc_utf8_ok(cb_sp, cb_val) == 0 { return 0; }
+            if np_abi_utf8(cb_sp, cb_val) == 0 { return 0; }
             mid_n = cb_val;
         } else if f == 2 {
             if cb_str(3) == 0 { return 0; }
