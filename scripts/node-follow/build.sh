@@ -13,7 +13,7 @@ export FIN=1
 case " $ST " in *"/state_full.tl "*) SNAP=$S/node/snap.tl;; *) SNAP=$S/node/snap_stub.tl;; esac
 # the JSON-RPC (node/rpc*.tl; "H <port>" / "J <request>" lines)
 case " $ST " in *"/state_full.tl "*) RST="$S/node/rpc_state_full.tl $S/node/rpc_proof_full.tl";; *) RST="$S/node/rpc_state_sparse.tl $S/node/rpc_proof_sparse.tl";; esac
-RPC="$S/node/rpc_json.tl $S/node/rpc.tl $RST $S/node/rpc_tx.tl $S/node/rpc_call.tl $S/node/rpc_fee.tl $S/node/rpc_proof.tl $S/node/rpc_filter.tl $S/node/rpc_access.tl $S/node/rpc_http.tl"
+RPC="$S/node/rpc_json.tl $S/node/rpc.tl $RST $S/node/rpc_tx.tl $S/node/rpc_call.tl $S/node/rpc_fee.tl $S/node/rpc_proof.tl $S/node/rpc_filter.tl $S/node/rpc_pool.tl $S/node/rpc_access.tl $S/node/rpc_http.tl"
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
   $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl \
   $S/node/follow.tl $SNAP $RPC $S/drivers/node_follow.tl -o "$OUTB" > /dev/null

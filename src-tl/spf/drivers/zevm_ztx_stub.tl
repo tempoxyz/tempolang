@@ -43,6 +43,8 @@ var ztx_ka_limits_n: u64;
 var ztx_ka_chain_id: u64;
 var ztx_ka_has_witness: u64;
 var ztx_ka_sig_kind: u64;
+var ztx_ka_sig_p: u64;
+var ztx_ka_sig_len: u64;
 var zt_txs: u64;      // per id: sender word, to word, gas limit, gas price, nonce
 fn ztx_init() -> u64 {
     ztx_gas_price = arena_alloc(32);
@@ -96,3 +98,8 @@ fn ztx_call_input(k: u64) -> u64 { return ztx_input; }
 fn ztx_call_input_len(k: u64) -> u64 { return ztx_input_len; }
 fn ztx_ka_recover(o: u64) -> u64 { return 1; }
 fn ztx_ka_limit(i: u64, t: u64, l: u64) -> u64 { return 0; }
+// No call scopes.
+var ztx_ka_calls_n: u64;
+var ztx_ka_rule_nrecip: u64;
+fn ztx_ka_call(i: u64, t: u64) -> u64 { return 0; }
+fn ztx_ka_rule(i: u64, j: u64) -> u64 { return 0; }

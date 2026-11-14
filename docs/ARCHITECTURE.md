@@ -783,7 +783,12 @@ without hints and that a flipped hint changes the block's verdict.
 STRIDE-th block and the first blocks of each fork, each imported alone with
 its prestate (`fetch.sh` PRE=1), gas, receipts and bloom compared, and its
 write set against the block's post-state diff (`fetch_state.sh` X/Y lines,
-`src-tl/node/writeset.awk`, which tests/node/paths also uses). Without it the node is stateless: each block's parent state is the sparse
+`src-tl/node/writeset.awk`, which tests/node/paths also uses); BLOCKS=<file>
+checks a listed set instead. Moderato so far: the full-state replay matched
+every block, root included, from genesis to 360000 (over 9M txs; the
+follower's RSS was 8.5 GB at about 375000, with 9.7M slots), and sample.sh
+matched 2596 blocks spread over 10007..44091122 and the T1..T13 activations
+(82,101 txs; 287,142 written slots and 77,518 accounts checked). Without it the node is stateless: each block's parent state is the sparse
 trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
@@ -919,6 +924,30 @@ eth_getFilterLogs the whole range. Filters unpolled for 5 minutes are
 dropped. `tests/node/rpc_filter` replays a dev chain mined a block per
 transaction with the requests between its blocks, ids mapped from Rust's to
 the follower's (113 of 113 byte for byte).
+
+The transaction pool (`rpc_pool.tl`) serves eth_sendRawTransaction,
+txpool_status / content / contentFrom / inspect, pooled transactions for
+eth_getTransactionByHash and eth_getTransactionCount at "pending", and the
+pending filters' announcements. A raw transaction must decode as exactly one
+transaction; then come Tempo's pool-only checks (no system transaction, 128
+KiB, the valid_before buffer of 3 s past the head), the chain id, the
+intrinsic gas (counted before the fee token, as the Rust pool's
+validate_tx does), and the transaction run by `exec_tx` in a block opened on
+the head state with the head's env and base fee 0, its sender's nonce (or 2D
+key) set to the transaction's, and dropped; an invalid run maps to tempo's
+errors (fee token -32003 with data, InsufficientFunds in fee token units,
+expiring nonce windows, the gas cap), then nonce too low against the head.
+A known hash is "already known"; a transaction at a pooled one's sender, key
+and nonce replaces it only with both fee caps 10% higher. Entries are
+pending when their nonce chain from the head is complete (expiring nonces
+always) and their fee cap reaches the head's base fee, else queued, and are
+classified again after every block, which drops the included and the used
+ones (`rpc_after_block` calls `rpool_on_block`, which returns at once
+for an empty pool). Pending filters get every hash that turns pending; full
+ones only transactions pending as they were added (reth's full listener
+misses promotions), kept in an announcement ring so they outlive the pool
+entry. `tests/node/rpc_pool` replays a chain mined a block per transaction
+(70 of 70) and one that mines nothing (33 of 33), byte for byte.
 
 eth_createAccessList (`node/rpc_access.tl`) prepares the request as eth_call
 does (`rpc_call.tl` rc_prepare) and runs it once with an access-list
@@ -1189,7 +1218,9 @@ same error.
   input and writes only the output and memory the driver reserved
   (`arena_alloc`, bump-only). No core file uses `syscall6`, `argv`, `argc`,
   `mmap`, `mprotect`, `exit`, `read`, `write`, clocks or randomness
-  (`tests/spf/purity.sh`); there is no JIT (`pc_nojit.tl` replaces
+  (`tests/spf/purity.sh`), and `call2` only through a generated-code entry
+  global no core file assigns (the shared crypto's `*_jit.tl` hooks, which
+  stay 0, so the tl0 path runs); there is no JIT (`pc_nojit.tl` replaces
   `exec/pc_jit.tl`), disk store or JSON. `rt_core.tl` stands in for `rt.tl`
   (`rt_fatal` traps). The core reuses `src-tl/exec/`, `src-tl/crypto/` and
   `src-tl/store/` by listing their files.
@@ -1305,6 +1336,8 @@ check and the assembler unit tests, then every fixture, and prints
 `spf: N/M fixtures pass`. `tests/spf/privacy/run.sh` checks the privacy crypto
 against FIPS-197, GCM and zones vectors, and `src-tl/spf/drivers/trie_test.sh`
 checks the trie and header code against zones' `StatelessSparseTrie`.
+`tests/spf/drivers.sh` builds the lane drivers in `src-tl/spf/drivers` and runs
+the self-contained ones. CI runs all four as `scripts/test.sh`'s `spf` group.
 
 To regenerate every fixture (deterministic: two runs give identical bytes):
 

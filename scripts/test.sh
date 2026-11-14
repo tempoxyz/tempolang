@@ -20,7 +20,7 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
-#              store, val_full, sync_bench, fin_follow; tlnet runs only when named (its
+#              store, val_full, sync_bench, fin_follow, spf; tlnet runs only when named (its
 #              five validators run for minutes: CI gives it its own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
 #              traces and mutants (tests/oracle/run.sh), both balanced by
@@ -470,10 +470,10 @@ fi
 # T15 devnet from genesis through the live follower (devnet), the
 # TIP-20 precompile against the tl0 interpreter (pc), the DEX precompile
 # against chain receipts (pc/dex), P-384 vectors (pc/p384.sh) and
-# eth_call / eth_estimateGas and polling filters against the Rust node's
-# answers (rpc_call, rpc_filter), and the follower's snapshots, block
-# files and chunks (snap).
-for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_filter rpc_tx senders snap state state_full pc pc/dex pc/p384 pcvec; do
+# eth_call / eth_estimateGas, polling filters and the transaction pool
+# against the Rust node's answers (rpc_call, rpc_filter, rpc_pool), and the
+# follower's snapshots, block files and chunks (snap).
+for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_filter rpc_pool rpc_tx senders snap state state_full pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
@@ -500,6 +500,18 @@ if [ -f tests/store/run.sh ] && grp store && want store; then
     bad store "$(grep -E 'FAIL|crashed' "$T/store" | head -n 3 | tr '\n' ' ')"
   fi
   took store
+fi
+
+# The Zone SPF (src-tl/spf): the core's build, purity check, unit checks and
+# fixtures (tests/spf/run.sh), the privacy crypto vectors, the trie/header
+# vectors and input fixtures, and every lane driver (tests/spf/drivers.sh).
+if [ -f tests/spf/run.sh ] && grp spf && want spf; then
+  mkdir -p "$T/spf"
+  if TLC="$ROOT/tests/spf/tlc.sh" OUT="$T/spf" JOBS="$BUILD_JOBS" bash tests/spf/run.sh > "$T/spf.log" 2>&1; then ok "spf ($(grep -o '[0-9]*/[0-9]* fixtures' "$T/spf.log"))"; else bad spf "$(grep -E 'FAIL|error|spf:' "$T/spf.log" | head -n 5 | tr '\n' ' ')"; fi
+  if sh tests/spf/privacy/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/spf_privacy.log" 2>&1; then ok "spf/privacy"; else bad spf/privacy "$(tail -n 3 "$T/spf_privacy.log" | tr '\n' ' ')"; fi
+  if FX="$T/spf/fixtures" bash src-tl/spf/drivers/trie_test.sh > "$T/spf_trie.log" 2>&1; then ok "spf/trie ($(grep '^input fixtures' "$T/spf_trie.log"))"; else bad spf/trie "$(tail -n 3 "$T/spf_trie.log" | tr '\n' ' ')"; fi
+  if OUT="$T/spf_drivers" bash tests/spf/drivers.sh > "$T/spf_drivers.log" 2>&1; then ok "spf/drivers ($(grep -c '^PASS' "$T/spf_drivers.log") built)"; else bad spf/drivers "$(grep '^FAIL' "$T/spf_drivers.log" | head -n 3 | tr '\n' ' ')"; fi
+  took spf
 fi
 
 # The full-state validator offline (tests/node/val_full/run.sh): usage exit,
