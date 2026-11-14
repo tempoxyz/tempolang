@@ -1099,10 +1099,19 @@ box: it fetches mainnet blocks 1..last (default 999,999) into one file,
 imports them with the follower on one pinned core (the fastest of three
 runs), then runs tempo's import (all stages, fresh datadir) and re-execute
 (one pinned task, then every core) on the same file, and prints the
-ratios. Blocks 1..999,999 on an AMD EPYC 4244P (12 threads), every state
-root, receipts root, bloom and gas checked: tl 6.44 s (155k blocks/s,
-21.0 Mgas/s); tempo v1.18.3 import 32.0 s (4.97x), re-execute one task
-13.4 s (2.08x, no state roots), re-execute on 12 threads 2.03 s (0.32x). keccak is a third of tl's time there (header seal, the
+ratios. Blocks 1..999,999 on an AMD EPYC 4244P (6 cores, 12 threads),
+every state root, receipts root, bloom and gas checked: tl 5.87 s on one
+core (170k blocks/s, 23.0 Mgas/s); tempo v1.18.3 import 32.0 s (5.45x),
+re-execute one task 13.5 s (2.30x, no state roots), re-execute on 12
+threads 2.08 s. It then runs scripts/node-replay/bench-par.sh (PAR chunks,
+default the CPU count): a prep pass writes the follower's own snapshot
+every ceil(last / PAR) blocks ("P <every> <path> 1" keeps each as
+<path>.<number>, with yoff=, the block file offset of the next block),
+then PAR followers run at once, chunk k from snapshot k ("U", then
+"Y <file> <offset> <count>"), each still checking every root, as tempo
+re-execute splits its range over the state its import stored. 12 chunks:
+1.00 s (1.0M blocks/s, 2.07x faster than tempo's 12 threads); 6 chunks
+1.10 s, 24 chunks 1.06 s (tests/node/snap section 7). keccak is a third of tl's time there (header seal, the
 transactions root of each block's one system tx), so store/trie_iface.tl
 keeps the roots of the last four one-entry tries by their bytes: a
 receipts root of one receipt without logs repeats block after block
