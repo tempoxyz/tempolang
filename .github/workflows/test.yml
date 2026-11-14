@@ -29,11 +29,12 @@ jobs:
       matrix:
         include:
           - { name: core, group: core, shard: "" }
-          - { name: drivers 1/3, group: drivers, shard: 1/3 }
-          - { name: drivers 2/3, group: drivers, shard: 2/3 }
-          - { name: drivers 3/3, group: drivers, shard: 3/3 }
+          - { name: tv lang2, group: "tv,lang2", shard: "" }
+          - { name: drivers 1/2, group: drivers, shard: 1/2 }
+          - { name: drivers 2/2, group: drivers, shard: 2/2 }
           - { name: evm oracle, group: "evm,oracle", shard: "" }
           - { name: node, group: node, shard: "" }
+          - { name: state_full, group: state_full, shard: "" }
           - { name: store, group: "store,val_full,sync_bench,fin_follow", shard: "" }
     steps:
       - name: Secure runner
