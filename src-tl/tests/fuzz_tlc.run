@@ -15,3 +15,18 @@ garble $B 2591848656 1 $B/tlc
 # Ledger programs: tlc check never dies on a signal; what it accepts runs
 # the same in the interpreter and native code (tlc dst, modes 0 to 3).
 ledger $B 0x1ed90000 150 $B/tlc
+# The six ledger programs whose native code died on SIGSEGV when gen.tl's
+# immediate mul and div clobbered a cell pointer cached in rdx, each in the
+# dst generator mode it failed in (mode = index % 4, so each line starts
+# that many seeds early).
+ledger $B 517603436 2 $B/tlc
+ledger $B 517603552 1 $B/tlc
+ledger $B 517604240 3 $B/tlc
+ledger $B 517604864 1 $B/tlc
+ledger $B 517605028 2 $B/tlc
+ledger $B 517605496 4 $B/tlc
+# Stress: deep nesting, deep expressions, long functions, many lets, edge
+# constants; tl0 through both compilers, ledger through check and dst.
+stress $B 0x57e50000 200 $B/tlc $ROOT/seed/tlc
+lstress $B 0x15750000 60 $B/tlc
+sgarble $B 0x5a750000 300 $B/tlc

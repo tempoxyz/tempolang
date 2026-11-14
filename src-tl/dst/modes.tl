@@ -30,7 +30,7 @@ const M_R = 65596;
 
 var dst_mode: u64;
 var md_pool_n: u64;
-var md_seen: [u64; 4096];
+var md_seen: [u64; 16384];
 var md_keep: [u64; MAX_PARAMS];
 var md_good: [u64; DST_POOL];
 var md_op: u64;
@@ -658,7 +658,7 @@ fn mode_report() -> u64 {
     }
     let nrev = 0;
     let i = 0;
-    while i < DST_MAX_OPS * DST_MAX_ERRS fuel 4096 {
+    while i < DST_MAX_OPS * DST_MAX_ERRS fuel 16384 {
         nrev = nrev + md_seen[i];
         i = i + 1;
     }

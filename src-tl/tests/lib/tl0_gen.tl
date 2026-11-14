@@ -30,6 +30,12 @@
 // and bytes, fuel at least the bound) with some checked + - * / % << >>
 // left in, and repairs nothing: for the safety checker, a program it
 // accepts must never trap.
+//
+// tg_stress (set by the caller) pushes tl0c's limits instead, one kind per
+// program (tg_skind): 0 if/else nested up to 12 deep, 1 expressions up to
+// 15 deep, 2 function bodies of up to 63 statements, 3 dozens of block lets
+// (register pressure); in every kind, half the constants sit at the u64,
+// i64, u32 and i32 edges (or one off them).
 
 const TG_NCAP = 65536;
 const TG_PCAP = 1048576;
@@ -186,6 +192,9 @@ var tg_loopd: u64;
 var tg_imp: u64;
 var tg_size: u64;
 var tg_total_mode: u64;
+var tg_stress: u64;
+var tg_skind: u64;
+var tg_sdeep: u64;
 // The locals visible where generation is (a stack of slots: a name means
 // its last entry), which are loop counters (read only), the next block
 // let slot and fresh name number, and the function being printed.
@@ -239,6 +248,9 @@ fn tg_ch(a: u64, b: u64) -> u64 {
 
 // An interesting u64: small, a power of two or one off, near the top, or any.
 fn tg_val() -> u64 {
+    if tg_stress != 0 && tg_ch(1, 2) {
+        return tg_edge();
+    }
     let r = tg_below(10);
     if r < 4 {
         return tg_below(10);
@@ -265,6 +277,35 @@ fn tg_val() -> u64 {
         return tg_below(4294967296);
     }
     return tg_rnd();
+}
+
+// A constant at an edge an x86 immediate or a u64 operation can get
+// wrong: 2^63, 2^32, 2^31, 2^16, 2^8 or all ones, or their negations,
+// plus or minus up to 2.
+fn tg_edge() -> u64 {
+    let r = tg_below(7);
+    let v = 0;
+    if r == 0 {
+        v = 0x8000000000000000;
+    } else if r == 1 {
+        v = 0x100000000;
+    } else if r == 2 {
+        v = 0x80000000;
+    } else if r == 3 {
+        v = 0x10000;
+    } else if r == 4 {
+        v = 0x100;
+    } else if r == 5 {
+        v = 1 << tg_below(64);
+    }
+    if tg_ch(1, 3) {
+        v = wsub(0, v);
+    }
+    let d = tg_below(5);
+    if d < 2 {
+        return wsub(v, d + 1);
+    }
+    return wadd(v, d - 2);
 }
 
 // ---- text ----
@@ -544,7 +585,10 @@ fn tg_call(f: u64, d: u64) -> u64 {
 }
 
 fn tg_expr(d: u64) -> u64 {
-    if d >= tg_maxd || tg_ch(1, 4) {
+    if d >= tg_maxd || tg_ch(1, 4 + 4 * (tg_skind == 1)) {
+        return tg_leaf();
+    }
+    if tg_stress != 0 && tg_n > TG_NCAP / 2 {
         return tg_leaf();
     }
     let r = tg_below(20);
@@ -609,6 +653,13 @@ fn tg_set_global(e: u64) -> u64 {
 // A statement at nesting depth d.
 fn tg_stmt(d: u64) -> u64 {
     let r = tg_below(24);
+    if tg_stress != 0 && tg_n > TG_NCAP / 2 {
+        r = 0;
+    } else if tg_skind == 0 && d < tg_sdeep && tg_ch(1, 3) {
+        r = 9;
+    } else if tg_skind == 3 && tg_ch(1, 3) {
+        r = 22;
+    }
     if r < 9 {
         let lk = tg_below(3);
         let w = tg_wr();
@@ -636,7 +687,7 @@ fn tg_stmt(d: u64) -> u64 {
         tg_e[n] = ix2;
         return n;
     }
-    if r < 13 && d < 3 {
+    if r < 13 && d < tg_sdeep {
         let n = tg_node(S_IF, tg_expr(1), tg_block(d + 1), 0, 0);
         let k = tg_below(4);
         if k == 1 {
@@ -647,7 +698,7 @@ fn tg_stmt(d: u64) -> u64 {
         }
         return n;
     }
-    if r < 16 && d < 3 && tg_cl + tg_ncnt < TG_MAXL {
+    if r < 16 && (d < 3 || (tg_stress != 0 && tg_loopd < 2)) && tg_cl + tg_ncnt < TG_MAXL {
         let c = tg_cl + tg_ncnt;
         tg_ncnt = tg_ncnt + 1;
         tg_push(c, ('v' << 16) | c, 1);
@@ -733,7 +784,7 @@ fn tg_stmt_if(d: u64) -> u64 {
     let k = tg_below(3);
     if k == 1 {
         tg_c[n] = tg_block(d + 1);
-    } else if k == 2 && d < 4 {
+    } else if k == 2 && d < tg_sdeep + 1 {
         tg_c[n] = tg_stmt_if(d + 1);
         tg_d[n] = 1;
     }
@@ -1816,6 +1867,18 @@ fn tg_program(s: u64) -> u64 {
     tg_maxd = 4;
     if tg_ch(1, 4) {
         tg_maxd = 7;
+    }
+    tg_skind = TG_NONE;
+    tg_sdeep = 3;
+    if tg_stress != 0 {
+        tg_skind = tg_below(4);
+        if tg_skind == 0 {
+            tg_sdeep = tg_below(10) + 3;
+        } else if tg_skind == 1 {
+            tg_maxd = tg_below(8) + 8;
+        } else if tg_skind == 2 {
+            tg_size = tg_below(52) + 12;
+        }
     }
     let ki = 0;
     while ki < TG_NK fuel TG_NK {

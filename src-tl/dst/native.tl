@@ -7,7 +7,7 @@
 
 const DST_MAX_OPS = 64;
 const DST_MAX_SLOTS = 64;
-const DST_MAX_ERRS = 64;
+const DST_MAX_ERRS = 256;
 
 var dst_code: u64;
 var dst_code_len: u64;
