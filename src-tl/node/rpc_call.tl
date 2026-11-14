@@ -1015,8 +1015,11 @@ fn rc_take_out(p: u64, n: u64) -> u64 {
 
 // Runs the request with gas limit gl on the latest state, which is left as
 // it was; returns RC_*. rc_trace 2: with exec/alist.tl's access-list step
-// hook (node/rpc_access.tl).
+// hook (node/rpc_access.tl). rc_tr 1: traced (node/rpc_trace_call.tl
+// rc_tr_begin before the run, rc_tr_done with the tx once it ran, before
+// the block is dropped).
 var rc_trace: u64;
+var rc_tr: u64;
 fn rc_exec(gl: u64) -> u64 {
     rc_on = 0;
     rc_used = 0;
@@ -1048,8 +1051,15 @@ fn rc_exec(gl: u64) -> u64 {
     if rc_trace != 0 {
         ev_trace = rc_trace;
     }
+    if rc_tr == 1 {
+        rc_tr_begin();
+    }
     let r = exec_tx(t, rc_from, rc_env);
+    tr_on = 0;
     ev_trace = et;
+    if rc_tr == 1 && r == IF_OK {
+        rc_tr_done(t);
+    }
     if_txquiet = rc_save_q;
     let k = RC_NA;
     if r == IF_OK {

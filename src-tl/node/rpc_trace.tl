@@ -51,7 +51,7 @@ var rm_genesis: [u8; 32] = "genesis is not traceable";
 var rm_block: [u8; 8] = "block ";
 var rm_notfound: [u8; 16] = " not found";
 var rm_mismatch: [u8; 40] = "replay differs from the imported block";
-var rm_tracer: [u8; 32] = "unsupported tracer";
+var rm_tracer: [u8; 32] = "JS Tracer is not enabled";  // any other tracer name (-32603)
 // '|'-separated tables (trs_nth): frame kinds (TRK_*), geth error strings
 // (TRH_*), geth panic strings (by trp_panic's index)
 var rtk_names: [u8; 96] = "CALL|STATICCALL|DELEGATECALL|CALLCODE|CREATE|CREATE2|SELFDESTRUCT|";
@@ -129,6 +129,18 @@ fn rq_true(a: u64, n: u64) -> u64 {
     return n == 4 && load8(a) == 't';
 }
 
+// A tracer config flag: 1 for true; a value other than true, false or null
+// makes the config invalid (trq_cfg_bad, reth's "invalid tracer config").
+var trq_cfg_bad: u64;
+var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
+fn trq_flag(a: u64, n: u64) -> u64 {
+    let b = (n == 4 && load8(a) == 't') || (n == 5 && load8(a) == 'f') || (n == 4 && load8(a) == 'n');
+    if b == 0 {
+        trq_cfg_bad = 1;
+    }
+    return rq_true(a, n);
+}
+
 // Reads the options object (param i, when given).
 fn trq_parse(i: u64) -> u64 {
     trq_t = TRQ_STRUCT;
@@ -137,6 +149,7 @@ fn trq_parse(i: u64) -> u64 {
     trq_diff = 0;
     trq_nocode = 0;
     trq_nost = 0;
+    trq_cfg_bad = 0;
     if i >= rpc_np {
         return 0;
     }
@@ -161,11 +174,13 @@ fn trq_parse(i: u64) -> u64 {
     if rq_get(o, oe, rk_tracerConfig) == 1 && rq_vn > 0 && load8(rq_vo) == '{' {
         let c = rq_vo;
         let ce = rq_vo + rq_vn;
-        if rq_get(c, ce, rk_withLog) == 1 { trq_log = rq_true(rq_vo, rq_vn); }
-        if rq_get(c, ce, rk_onlyTopCall) == 1 { trq_top = rq_true(rq_vo, rq_vn); }
-        if rq_get(c, ce, rk_diffMode) == 1 { trq_diff = rq_true(rq_vo, rq_vn); }
-        if rq_get(c, ce, rk_disableCode) == 1 { trq_nocode = rq_true(rq_vo, rq_vn); }
-        if rq_get(c, ce, rk_disableStorage) == 1 { trq_nost = rq_true(rq_vo, rq_vn); }
+        let cl = trq_t == TRQ_CALL;
+        let pr = trq_t == TRQ_PRE;
+        if cl && rq_get(c, ce, rk_withLog) == 1 { trq_log = trq_flag(rq_vo, rq_vn); }
+        if cl && rq_get(c, ce, rk_onlyTopCall) == 1 { trq_top = trq_flag(rq_vo, rq_vn); }
+        if pr && rq_get(c, ce, rk_diffMode) == 1 { trq_diff = trq_flag(rq_vo, rq_vn); }
+        if pr && rq_get(c, ce, rk_disableCode) == 1 { trq_nocode = trq_flag(rq_vo, rq_vn); }
+        if pr && rq_get(c, ce, rk_disableStorage) == 1 { trq_nost = trq_flag(rq_vo, rq_vn); }
     }
     return 0;
 }
@@ -336,7 +351,10 @@ fn m_trace_tx() -> u64 {
     trq_parse(1);
     trl_parse(1);
     if trq_t == TRQ_BAD {
-        return rpc_fail(1, 32000, rm_tracer);
+        return rpc_fail(1, 32603, rm_tracer);
+    }
+    if trq_cfg_bad == 1 {
+        return rpc_fail(1, 32602, rm_tracer_cfg);
     }
     rs_pool_mark();
     if rpc_open(s) == 0 {
@@ -392,7 +410,10 @@ fn m_trace_block(by_hash: u64) -> u64 {
     trq_parse(1);
     trl_parse(1);
     if trq_t == TRQ_BAD {
-        return rpc_fail(1, 32000, rm_tracer);
+        return rpc_fail(1, 32603, rm_tracer);
+    }
+    if trq_cfg_bad == 1 {
+        return rpc_fail(1, 32602, rm_tracer_cfg);
     }
     rs_pool_mark();
     if rpc_open(s) == 0 {
@@ -407,6 +428,9 @@ fn m_trace_block(by_hash: u64) -> u64 {
 fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
     if rpc_ptrace_dispatch(m, mn) == 1 {
         return 1;
+    }
+    if rpc_tcall_dispatch(m, mn) == 1 {
+        return 1;               // node/rpc_trace_call.tl
     }
     if rq_eq(m, mn, rn_dtTx) == 1 {
         rpc_extra_ret = m_trace_tx();

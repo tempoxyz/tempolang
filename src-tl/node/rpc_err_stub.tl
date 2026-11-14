@@ -98,3 +98,12 @@ fn rpc_e_write() -> u64 {
     rj_end_obj();
     return 0;
 }
+
+// node/rpc_call.tl's traced runs (node/rpc_trace_call.tl) are not linked here.
+fn rc_tr_begin() -> u64 {
+    return 0;
+}
+
+fn rc_tr_done(t: u64) -> u64 {
+    return 0;
+}

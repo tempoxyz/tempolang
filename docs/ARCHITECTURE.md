@@ -1131,6 +1131,20 @@ destroyed (-), changed (*) or unchanged (=) as revm-inspectors'
 populate_state_diff does.
 `tests/node/rpc`'s `trace_*` files (queries.sh ONLY=trace) hold 4336 of
 these calls over the four windows, all matching Rust.
+debug_traceCall and trace_call (`node/rpc_trace_call.tl`) prepare the
+request as eth_call does (`rpc_call.tl` rc_prepare: its checks, errors and
+gas limit) and run it once at the head with the tracer on (rc_tr: rc_exec
+calls rc_tr_begin before the run and rc_tr_done before the block is
+dropped), written by the same builders; another block answers "historical
+state unavailable" and an unknown one reth's not-found errors, and a
+request with stateOverrides, blockOverrides or txIndex is refused rather
+than answered without them. Tempo precompile storage reads and writes from
+T4 skip a cold slot the frame cannot pay for without loading it
+(storage/evm.rs skip_cold_load), so an out-of-gas precompile's prestate
+leaves it out. `tests/node/rpc_trace_call` (`regen.sh`) holds 4308
+requests on the `rpc_call` chain (its eth_call requests with every tracer,
+struct logger options, head tags and errors), matched byte for byte in
+`tests/node/rpc`.
 
 Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`
 (every driver over every vector plus gap, reorder, genesis and capacity

@@ -218,7 +218,15 @@ fn rpt_frame(f: u64, depth: u64) -> u64 {
         from = rpt_zero;
     }
     if rpt_want(depth, from, to) == 1 {
+        // field order: a replay's (TransactionTrace) puts the type first; a
+        // localized trace's own serializer writes action, blockHash,
+        // blockNumber, error, result, subtraces, traceAddress,
+        // transactionHash, transactionPosition, type
         rj_obj();
+        if rpt_mode != RPT_LOCAL {
+            rj_key(rk_type);
+            trs_nth(bufaddr(rpt_types), kind);
+        }
         rj_key(rk_action);
         rj_obj();
         rj_key(rk_from);
@@ -292,8 +300,10 @@ fn rpt_frame(f: u64, depth: u64) -> u64 {
         rj_num(rpt_subtraces(f));
         rpt_trace_address(depth);
         rpt_local_tx();
-        rj_key(rk_type);
-        trs_nth(bufaddr(rpt_types), kind);
+        if rpt_mode == RPT_LOCAL {
+            rj_key(rk_type);
+            trs_nth(bufaddr(rpt_types), kind);
+        }
         rj_end_obj();
     }
     let k = 0;
@@ -316,6 +326,10 @@ fn rpt_frame(f: u64, depth: u64) -> u64 {
         }
         if rpt_want(depth + 1, self, r + TRF_SDTO) == 1 {
             rj_obj();
+            if rpt_mode != RPT_LOCAL {
+                rj_key(rk_type);
+                rj_strz(rpt_suicide);
+            }
             rj_key(rk_action);
             rj_obj();
             rj_key(rk_address);
@@ -332,8 +346,10 @@ fn rpt_frame(f: u64, depth: u64) -> u64 {
             rj_num(0);
             rpt_trace_address(depth + 1);
             rpt_local_tx();
-            rj_key(rk_type);
-            rj_strz(rpt_suicide);
+            if rpt_mode == RPT_LOCAL {
+                rj_key(rk_type);
+                rj_strz(rpt_suicide);
+            }
             rj_end_obj();
         }
     }
@@ -479,13 +495,15 @@ fn rpt_replay_result(block: u64) -> u64 {
         rpt_traces();
     }
     rj_end_arr();
-    rj_key(rk_transactionHash);
-    rj_hex(trp_e + 32, 32);
     rj_key(rk_vmTrace);
     if rpt_vm == 1 {
         rpt_vm_root();
     } else {
         rj_null();
+    }
+    if trp_e != 0 {
+        rj_key(rk_transactionHash);  // not for trace_call (node/rpc_trace_call.tl)
+        rj_hex(trp_e + 32, 32);
     }
     return rj_end_obj();
 }

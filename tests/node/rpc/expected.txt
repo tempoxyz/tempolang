@@ -252,3 +252,5 @@ devnet_heads: rpc parity 6888/6888
 rpc_call: eth_call 1054/1054
 rpc_call: eth_estimateGas 1054/1054
 rpc_access: eth_createAccessList 1132/1132
+rpc_trace_call: debug_traceCall 2955/2955
+rpc_trace_call: trace_call 1353/1353

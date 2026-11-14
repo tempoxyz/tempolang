@@ -438,7 +438,8 @@ var rm_parse: [u8; 16] = "Parse error";
 var rm_hist: [u8; 32] = "historical state unavailable";
 var rm_nostate: [u8; 32] = "state unavailable";
 var rm_unknown_block: [u8; 24] = "unknown block";
-var rm_toobig: [u8; 32] = "response too large";
+var rm_toobig: [u8; 24] = "Response is too big";       // jsonrpsee's (-32008), whatever the cap
+var rm_toobig_d: [u8; 40] = "Exceeded max limit of 167772160";
 
 fn rpc_inv() -> u64 {
     return rpc_fail(1, 32602, rm_inv);
@@ -2234,7 +2235,9 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
     if rj_full == 1 {
         rj_full = 0;
         r = 1;
-        rpc_fail(1, 32000, rm_toobig);
+        rpc_fail(1, 32008, rm_toobig);
+        rpc_set_data(bufaddr(rm_toobig_d), 31);
+        rpc_edata_str = 1;
     }
     if r != 0 {
         rpc_n_err = rpc_n_err + 1;
