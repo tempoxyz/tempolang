@@ -1513,6 +1513,20 @@ tlnet run to block 300 with slot 6 restarted from the genesis-only input:
 its store deleted, 300 blocks fetched from its four peers, 14 s (loopback
 peers on an idle network; the slow case above had busy peers).
 
+Transactions sent only to a tempolang validator. scripts/mixnet/rpc-only.sh
+brings up 5 tempo validators and one full-state tl validator of the
+7-slot localnet with TL_HTTP=1 (up.sh gives each tl validator HTTP=p+5,
+and tl-validator-full.sh puts "H <port>" on its node input, so it serves
+the JSON-RPC and eth_sendRawTransaction feeds its builder), runs load.sh
+against the tl validator's RPC alone and then reads every transaction's
+receipt on a tempo validator: the tl node gossips no transactions, so
+each must land in a block the tl validator printed as its own proposal,
+finalized by the tempo validators. With the kept-state validator, 90 s at
+10 tx/s (the 0x76 mix, 8 senders): 902 sent, 0 refused, 902 landed with
+status 1, all in 20 tl-built blocks (of 43 it proposed meanwhile), all
+finalized; the run takes about 4 minutes. It needs the tempo binary and a
+generate-localnet directory, which CI does not have, so it runs by hand.
+
 ## Zone SPF
 
 `src-tl/spf/` is the Tempo Zones stateless proof function

@@ -29,7 +29,10 @@
 #      MEMPOOL (1, the default: scripts/node-devnet/mempool-feed.sh copies
 #      the RPCs' pending transactions to JOURNAL.mempool, emptied at each
 #      start, which the node input names on an "M" line, and the validator
-#      builds its proposals from them; 0: empty proposals)
+#      builds its proposals from them; 0: empty proposals),
+#      HTTP (a port: "H <port>" on the node input, so the validator serves
+#      the JSON-RPC on 127.0.0.1:HTTP and its eth_sendRawTransaction feeds
+#      its block builder; default none)
 set -eu
 SLOT=$1; G=$2
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -115,6 +118,9 @@ if [ "${MEMPOOL:-1}" = 1 ]; then
   sh "$R/scripts/node-devnet/mempool-feed.sh" "$RPCS" "$J.mempool" < /dev/null > /dev/null 2>&1 &
   FD=$!
   { echo "M $J.mempool"; cat "$J.node"; } > "$J.node.m" && mv "$J.node.m" "$J.node"
+fi
+if [ -n "${HTTP:-}" ]; then
+  { echo "H $HTTP"; cat "$J.node"; } > "$J.node.h" && mv "$J.node.h" "$J.node"
 fi
 PORT=${SLOT##*:}
 trap '' PIPE
