@@ -19,7 +19,7 @@ const EV_MAXDEPTH = 1024;
 const EV_FUEL = 1099511627776;
 
 var evm_unsupported: u64;
-var ev_trace: u64;     // 1: print depth pc op gas sp per step (debug drivers); 2: alist.tl's access-list step hook
+var ev_trace: u64;     // 1: print depth pc op gas sp per step (debug drivers); 2: alist.tl's access-list step hook; 3: struct log steps (trace.tl)
 var ev_inited: u64;
 var ev_fh: u64;
 var ev_ftop: u64;
@@ -542,6 +542,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
     cf_oaddr = 0;
     cf_olen = 0;
     let st = ev_run();
+    if ev_trace == 3 {
+        tr_frame_end(st);            // trace.tl: the frame's last step's gas cost
+    }
     let left = cf_gas;
     let oa = cf_oaddr;
     let ol = cf_olen;
@@ -687,30 +690,22 @@ fn ev_run() -> u64 {
         let op = load8(code + pc);
         let t = ev_tab[op];
         if t >= EV_TBAD {
+            if ev_trace == 3 {
+                tr_step(pc, op);
+            }
             return EV_ERR;
         }
         let g = t & EV_M32;
         if cf_gas < g {
             if ev_trace == 2 {
                 ev_al_step(op);        // alist.tl: the step hook runs before gas
+            } else if ev_trace == 3 {
+                tr_step(pc, op);
             }
             return EV_ERR;
         }
         if ev_trace != 0 {
-            if ev_trace == 2 {
-                ev_al_step(op);        // alist.tl
-            } else {
-                put_num(cf_depth);
-                put(' ');
-                put_num(pc);
-                put(' ');
-                put_num(op);
-                put(' ');
-                put_num(cf_gas);
-                put(' ');
-                put_num(cf_sp);
-                put('\n');
-            }
+            ev_trace_step(pc, op);
         }
         cf_gas = cf_gas - g;
         let sp = cf_sp;
@@ -936,6 +931,29 @@ fn ev_run() -> u64 {
     return EV_ERR;
 }
 
+
+// ev_trace 1: one "depth pc op gas sp" line per step (debug drivers); 2:
+// alist.tl's access-list step; 3: the tracer's struct log step (trace.tl
+// tr_step).
+fn ev_trace_step(pc: u64, op: u64) -> u64 {
+    if ev_trace == 2 {
+        return ev_al_step(op);       // alist.tl
+    }
+    if ev_trace == 3 {
+        return tr_step(pc, op);
+    }
+    put_num(cf_depth);
+    put(' ');
+    put_num(pc);
+    put(' ');
+    put_num(op);
+    put(' ');
+    put_num(cf_gas);
+    put(' ');
+    put_num(cf_sp);
+    put('\n');
+    return 0;
+}
 
 fn ev_step(op: u64) -> u64 {
     if op < 0x20 {
@@ -1634,6 +1652,9 @@ fn ev_call(op: u64) -> u64 {
         send = w_low64(gw);
     }
     cf_gas = cf_gas - send;
+    if ev_trace == 3 {
+        tr_step_cost();              // revm ends a call's step once the gas is forwarded
+    }
     if nz {
         send = send + gp(GP_CALL_STIPEND);
     }
@@ -1913,6 +1934,9 @@ fn ev_create(op: u64) -> u64 {
     sx_set_nonce(cf_self, nonce + 1);
     let gas = cf_gas - cf_gas / 64;
     cf_gas = cf_gas - gas;
+    if ev_trace == 3 {
+        tr_step_cost();
+    }
     let t = sx_slot(aw);
     sx_warm_acct(t);
     // value word must survive the child frame: keep it per depth

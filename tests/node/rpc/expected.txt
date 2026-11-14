@@ -5,7 +5,7 @@ presto_40m: debug_getRawReceipts 81/81
 presto_40m: debug_getRawTransaction 25/25
 presto_40m: debug_traceBlockByHash 81/81
 presto_40m: debug_traceBlockByNumber 81/81
-presto_40m: debug_traceTransaction 87/87
+presto_40m: debug_traceTransaction 93/93
 presto_40m: eth_chainId 1/1
 presto_40m: eth_feeHistory 51/51
 presto_40m: eth_getBalance 5/5
@@ -30,8 +30,14 @@ presto_40m: eth_getUncleCountByBlockHash 40/40
 presto_40m: eth_getUncleCountByBlockNumber 40/40
 presto_40m: eth_syncing 1/1
 presto_40m: net_version 1/1
+presto_40m: trace_block 41/41
+presto_40m: trace_filter 3/3
+presto_40m: trace_get 50/50
+presto_40m: trace_replayBlockTransactions 40/40
+presto_40m: trace_replayTransaction 36/36
+presto_40m: trace_transaction 26/26
 presto_40m: web3_sha3 3/3
-presto_40m: rpc parity 1287/1287
+presto_40m: rpc parity 1489/1489
 presto_40m: tempo_forkSchedule 1/1
 presto_40m: eth_blockNumber 1/1
 moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453
@@ -41,7 +47,7 @@ moderato_43m: debug_getRawReceipts 21/21
 moderato_43m: debug_getRawTransaction 54/54
 moderato_43m: debug_traceBlockByHash 21/21
 moderato_43m: debug_traceBlockByNumber 21/21
-moderato_43m: debug_traceTransaction 136/136
+moderato_43m: debug_traceTransaction 142/142
 moderato_43m: eth_chainId 1/1
 moderato_43m: eth_feeHistory 21/21
 moderato_43m: eth_getBalance 10/10
@@ -66,8 +72,14 @@ moderato_43m: eth_getUncleCountByBlockHash 10/10
 moderato_43m: eth_getUncleCountByBlockNumber 10/10
 moderato_43m: eth_syncing 1/1
 moderato_43m: net_version 1/1
+moderato_43m: trace_block 11/11
+moderato_43m: trace_filter 4/4
+moderato_43m: trace_get 108/108
+moderato_43m: trace_replayBlockTransactions 10/10
+moderato_43m: trace_replayTransaction 27/27
+moderato_43m: trace_transaction 55/55
 moderato_43m: web3_sha3 3/3
-moderato_43m: rpc parity 809/809
+moderato_43m: rpc parity 1030/1030
 moderato_43m: tempo_forkSchedule 1/1
 moderato_43m: eth_blockNumber 1/1
 presto_fin: summary blocks=30 first=48952906 last=48952935 hash_ok=30 linked=29 executed=30 exec_with_txs=9 gas_ok=30 rcpt_ok=30 bloom_ok=30 state_ok=0 all_ok=30 reorgs=0 gaps=0 txs_total=9 fin_ok=30 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=3 nonpay=6 sys=0 dkg_checked=0 boundary_ok=0 gas_used=2682325
@@ -78,7 +90,7 @@ presto_fin: debug_getRawReceipts 61/61
 presto_fin: debug_getRawTransaction 9/9
 presto_fin: debug_traceBlockByHash 61/61
 presto_fin: debug_traceBlockByNumber 61/61
-presto_fin: debug_traceTransaction 37/37
+presto_fin: debug_traceTransaction 43/43
 presto_fin: eth_chainId 1/1
 presto_fin: eth_feeHistory 41/41
 presto_fin: eth_getBalance 1/1
@@ -100,8 +112,14 @@ presto_fin: eth_getUncleCountByBlockHash 30/30
 presto_fin: eth_getUncleCountByBlockNumber 30/30
 presto_fin: eth_syncing 1/1
 presto_fin: net_version 1/1
+presto_fin: trace_block 31/31
+presto_fin: trace_filter 3/3
+presto_fin: trace_get 18/18
+presto_fin: trace_replayBlockTransactions 30/30
+presto_fin: trace_replayTransaction 18/18
+presto_fin: trace_transaction 10/10
 presto_fin: web3_sha3 3/3
-presto_fin: rpc parity 930/930
+presto_fin: rpc parity 1046/1046
 presto_fin: tempo_forkSchedule 1/1
 presto_fin: eth_blockNumber 1/1
 devnet_dev: summary blocks=121 first=0 last=120 hash_ok=121 linked=120 executed=120 exec_with_txs=64 gas_ok=120 rcpt_ok=120 bloom_ok=120 state_ok=120 all_ok=121 reorgs=0 gaps=0 txs_total=399 fin_ok=0 fin_bad=0 fin_na=120 fin_desc=0 fin_pend=0 pay=237 nonpay=162 sys=0 dkg_checked=0 boundary_ok=0 gas_used=84856748
@@ -110,7 +128,7 @@ devnet_dev: debug_getRawHeader 120/120
 devnet_dev: debug_getRawReceipts 243/243
 devnet_dev: debug_traceBlockByHash 241/241
 devnet_dev: debug_traceBlockByNumber 241/241
-devnet_dev: debug_traceTransaction 990/990
+devnet_dev: debug_traceTransaction 996/996
 devnet_dev: eth_chainId 1/1
 devnet_dev: eth_feeHistory 132/132
 devnet_dev: eth_getBalance 53/53
@@ -134,8 +152,14 @@ devnet_dev: eth_getUncleByBlockNumberAndIndex 121/121
 devnet_dev: eth_getUncleCountByBlockHash 120/120
 devnet_dev: eth_getUncleCountByBlockNumber 120/120
 devnet_dev: net_version 1/1
+devnet_dev: trace_block 121/121
+devnet_dev: trace_filter 3/3
+devnet_dev: trace_get 798/798
+devnet_dev: trace_replayBlockTransactions 120/120
+devnet_dev: trace_replayTransaction 191/191
+devnet_dev: trace_transaction 400/400
 devnet_dev: web3_sha3 3/3
-devnet_dev: rpc parity 5527/5527
+devnet_dev: rpc parity 7166/7166
 devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
 presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992

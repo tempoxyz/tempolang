@@ -64,6 +64,7 @@ const TRQ_CALL = 1;
 const TRQ_PRE = 2;
 const TRQ_4B = 3;
 const TRQ_NOOP = 4;
+const TRQ_PARITY = 5;           // trace_* (node/rpc_trace_parity.tl)
 const TRQ_BAD = 9;
 
 var trq_t: u64;
@@ -172,8 +173,9 @@ fn trq_parse(i: u64) -> u64 {
 // ---- replay --------------------------------------------------------------------
 
 // Replays block slot s (decoded: rpc_open) through tx last, tracing tx want
-// (RS_NONE: each one), writing each traced result (in block mode as
-// {"result": .., "txHash": ..}). 0, or 1 with the error set.
+// (RS_NONE: each one), writing each traced result (block 1: an array of
+// {"result": .., "txHash": ..}; 2: each into the caller's open array). 0,
+// or 1 with the error set.
 fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     trp_init();
     let rec = rpc_rec;
@@ -229,6 +231,10 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         if on {
             tr_begin();
             tr_on = 1;
+            if trq_t == TRQ_STRUCT {
+                tr_steps_init();
+                ev_trace = 3;            // the struct logger's steps (node/rpc_trace_struct.tl)
+            }
         }
         let r = IF_OK;
         if imp_is_system(t) == 1 {
@@ -238,6 +244,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
             r = exec_tx(t, e, env);
         }
         tr_on = 0;
+        ev_trace = 0;
         if r != IF_OK || trs_miss == 1 || if_bh_miss == 1 {
             err = 1;
         } else if if_success != load64(e + 88) || if_gas_used != load64(e + 104) {
@@ -293,6 +300,12 @@ fn trf_result() -> u64 {
     if trq_t == TRQ_4B {
         return trf_4byte();
     }
+    if trq_t == TRQ_STRUCT {
+        return trf_struct();
+    }
+    if trq_t == TRQ_PARITY {
+        return trf_parity();
+    }
     rj_obj();
     return rj_end_obj();
 }
@@ -312,7 +325,8 @@ fn m_trace_tx() -> u64 {
     }
     let k = rs_found_idx;
     trq_parse(1);
-    if trq_t == TRQ_BAD || trq_t == TRQ_STRUCT {
+    trl_parse(1);
+    if trq_t == TRQ_BAD {
         return rpc_fail(1, 32000, rm_tracer);
     }
     rs_pool_mark();
@@ -367,7 +381,8 @@ fn m_trace_block(by_hash: u64) -> u64 {
         return rpc_fail(1, 32000, rm_genesis);
     }
     trq_parse(1);
-    if trq_t == TRQ_BAD || trq_t == TRQ_STRUCT {
+    trl_parse(1);
+    if trq_t == TRQ_BAD {
         return rpc_fail(1, 32000, rm_tracer);
     }
     rs_pool_mark();
@@ -381,6 +396,9 @@ fn m_trace_block(by_hash: u64) -> u64 {
 }
 
 fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
+    if rpc_ptrace_dispatch(m, mn) == 1 {
+        return 1;
+    }
     if rq_eq(m, mn, rn_dtTx) == 1 {
         rpc_extra_ret = m_trace_tx();
         return 1;
