@@ -649,6 +649,13 @@ fn tx_run() -> u64 {
         }
         let snap = jr_n;
         let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tp_is_precompile(tz_f(TX_TO)));
+        if tr_on == 1 {
+            tr_enter(TRK_CALL, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
+            if pre {
+                tr_mark_pre();
+            }
+            ev_r_len = 0;
+        }
         if sx_live[t] == 0 && pre == 0 && w_is_zero(value) {
             left = gas;
         } else {
@@ -668,6 +675,9 @@ fn tx_run() -> u64 {
             if st != EV_OK {
                 jr_revert(snap);
             }
+        }
+        if tr_on == 1 {
+            tr_exit(st, left, ev_r_out, ev_r_len);
         }
     }
     tz_status = st;

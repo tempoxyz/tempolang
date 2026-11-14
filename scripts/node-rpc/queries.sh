@@ -21,11 +21,17 @@
 #      4 blocks back, then eth_feeHistory over the window with percentile
 #      sets, null, none, [], count 0 and bad percentiles, web3_sha3,
 #      net_version and eth_syncing), ONLY (more: only those, the requests a
-#      fixture recorded before them lacks)
+#      fixture recorded before them lacks; trace: only the TRACE requests),
+#      TRACE (1: also per block debug_traceBlockByNumber with callTracer and
+#      prestateTracer diffMode, debug_traceBlockByHash with 4byteTracer and
+#      noopTracer, per tx debug_traceTransaction with callTracer withLog and
+#      onlyTopCall, prestateTracer for the block's first two txs and without
+#      code and storage for its first, and unknown tx / block errors)
 set -eu
 RPC=$1; FIRST=$2; LAST=$3
-STATE=${STATE:-all}; SLOTS=${SLOTS:-400}; CONSENSUS=${CONSENSUS:-0}; MORE=${MORE:-1}; ONLY=${ONLY:-0}
+STATE=${STATE:-all}; SLOTS=${SLOTS:-400}; CONSENSUS=${CONSENSUS:-0}; MORE=${MORE:-1}; ONLY=${ONLY:-0}; TRACE=${TRACE:-0}
 [ "$ONLY" = more ] && { ONLY=1; MORE=1; STATE=none; }
+[ "$ONLY" = trace ] && { ONLY=1; MORE=0; TRACE=1; STATE=none; }
 H=$(mktemp -d); trap 'rm -rf "$H"' EXIT
 post() { # body-file -> response on stdout, retried
   n=0
@@ -67,7 +73,7 @@ done
 LASTX=$(printf '0x%x' "$LAST")
 jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/traces" \
    --arg last "$LASTX" --arg state "$STATE" --argjson slots "$SLOTS" --arg cons "$CONSENSUS" \
-   --arg more "$MORE" --arg only "$ONLY" '
+   --arg more "$MORE" --arg only "$ONLY" --arg trace "$TRACE" '
   def q($m; $p): {jsonrpc: "2.0", method: $m, params: $p};
   def hexn: ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end));
   ($B | map(select(. != null))) as $bs
@@ -148,5 +154,20 @@ jq -nc --slurpfile B "$H/blocks" --slurpfile R "$H/rcpts" --slurpfile T "$H/trac
         q("web3_sha3"; ["0xzz"]),
         q("net_version"; []),
         q("eth_syncing"; [])
+    ] else [] end)
+    + (if $trace == "1" then [
+      ($bs[] | . as $b
+        | q("debug_traceBlockByNumber"; [$b.number, {tracer: "callTracer"}]),
+          q("debug_traceBlockByNumber"; [$b.number, {tracer: "prestateTracer", tracerConfig: {diffMode: true}}]),
+          q("debug_traceBlockByHash"; [$b.hash, {tracer: "4byteTracer"}]),
+          q("debug_traceBlockByHash"; [$b.hash, {tracer: "noopTracer"}]),
+          ($b.transactions[] | . as $t
+            | q("debug_traceTransaction"; [$t.hash, {tracer: "callTracer", tracerConfig: {withLog: true}}]),
+              q("debug_traceTransaction"; [$t.hash, {tracer: "callTracer", tracerConfig: {onlyTopCall: true}}])),
+          ($b.transactions[:2][] | q("debug_traceTransaction"; [.hash, {tracer: "prestateTracer"}])),
+          ($b.transactions[:1][] | q("debug_traceTransaction"; [.hash, {tracer: "prestateTracer", tracerConfig: {disableCode: true, disableStorage: true}}]))),
+      q("debug_traceTransaction"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", {tracer: "callTracer"}]),
+      q("debug_traceBlockByHash"; ["0x00000000000000000000000000000000000000000000000000000000deadbeef", {tracer: "callTracer"}]),
+      q("debug_traceBlockByNumber"; [($ln + 1000000000 | hx), {tracer: "callTracer"}])
     ] else [] end)
   | to_entries[] | .value + {id: (.key + 1)}'

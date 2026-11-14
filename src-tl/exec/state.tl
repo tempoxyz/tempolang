@@ -724,6 +724,9 @@ fn sx_tx_begin() -> u64 {
 
 // End of a transaction: self-destructed accounts and touched empty ones go.
 fn sx_tx_end() -> u64 {
+    if tr_on == 1 {
+        tr_state_pre();              // trace.tl
+    }
     let i = 0;
     while i < sx_n fuel SX_MAXA {
         if sx_live[i] == 1 {
@@ -749,5 +752,8 @@ fn sx_tx_end() -> u64 {
     }
     sx_tclear();
     jr_n = 0;
+    if tr_on == 1 {
+        tr_state_post();
+    }
     return 0;
 }

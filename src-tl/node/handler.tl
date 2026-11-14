@@ -1349,6 +1349,9 @@ fn hd_lg_add(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     hd_copy(r + 44, topics, 32 * ntop);
     hd_copy(r + 44 + 32 * ntop, data, n);
     let p = r + 44 + 32 * ntop + n;
+    if tr_on == 1 {
+        tr_log(lg_n, r);             // exec/trace.tl
+    }
     lg_n = lg_n + 1;
     lg_hp = (p - lg_heap + 7) / 8 * 8;
     store64(lg_tab + 8 * lg_n, lg_hp);
@@ -2169,6 +2172,12 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     let zero = hd_xw(22);
     w_zero(zero);
     evm_unsupported = 0;
+    if tr_on == 1 && st == EV_OK {
+        // tempo's handler runs the calls one level below the transaction,
+        // so tracers nest them under one root (handler.rs execute_batch)
+        tr_enter(TRK_CALL, acct_addr(si), zero, 0, 0, 0, remaining);   // exec/trace.tl
+        tr_batch = 1;
+    }
     k = 0;
     while k < n && st == EV_OK fuel HD_MAXC {
         let d = hd_cdata[k];
@@ -2196,6 +2205,13 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
                 sx_warm_acct(codei);
             }
             let pre = tz_is_precompile_addr(tw) || tp_is_precompile(tw);
+            if tr_on == 1 {
+                tr_enter(TRK_CALL, acct_addr(si), acct_addr(t), zero, d, dl, remaining);
+                if pre {
+                    tr_mark_pre();
+                }
+                ev_r_len = 0;
+            }
             if sx_live[t] == 0 && pre == 0 {
                 ev_r_gas = remaining;
             } else {
@@ -2210,6 +2226,9 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
                 } else {
                     st = ev_exec_frame(sx_code[codei], sx_clen[codei], t, si, zero, d, dl, 0, remaining, 0);
                 }
+            }
+            if tr_on == 1 {
+                tr_exit(st, ev_r_gas, ev_r_out, ev_r_len);
             }
         }
         if evm_unsupported != 0 {
@@ -2227,6 +2246,9 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             }
         }
         k = k + 1;
+    }
+    if tr_on == 1 && tr_batch == 1 {
+        tr_exit(EV_OK, remaining, 0, 0);
     }
     tz_status = st;
     hd_aa_out = ev_r_out;            // the last call's output (eth_call answers it)
