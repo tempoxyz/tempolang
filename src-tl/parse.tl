@@ -324,9 +324,9 @@ fn put_word(w: u64) -> u64 {
     return 0;
 }
 
-// The failure's src/parse.rs message for tlc (fail_m): its id (0 the
-// generic text of a tl-only bound), its token and operand (an expected tag or
-// word). With pe_full set, fail prints them after the line.
+// The failure's message for tlc (fail_m): its id (tlc.tl's tlc_pm; every
+// failure has its own, 0 is the bare "parse error"), its token and operand
+// (an expected tag or word). With pe_full set, fail prints them after the line.
 var pe_full: u64;
 var pe_msg: u64;
 var pe_t: u64;

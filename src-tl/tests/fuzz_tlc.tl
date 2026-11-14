@@ -41,8 +41,9 @@
 //       edge constants); fuzz_tlc lsgen SEED prints one.
 //   fuzz_tlc lgarble DIR SEED N TLC
 //       ledger with each program garbled first (garble's edits): TLC check
-//       exits 0 or 1, and what it accepts runs the same in the
-//       interpreter and native code.
+//       exits 0 or 1, a rejection's every diagnostic has a kind and its
+//       own message (no "error[]", no bare "parse error"), and what it
+//       accepts runs the same in the interpreter and native code.
 //   fuzz_tlc deep DIR SEED N TLC
 //       Programs nested past what a recursive descent follows, 1 to
 //       100000 levels, in one of 20 shapes. 14 tl0 shapes (parentheses,
@@ -88,7 +89,7 @@ var tf_got: u64;
 var tf_ref: u64;
 var tf_cmp: u64;
 var tf_fail: u64;
-var tf_msg: [u8; 640] = "programs |slow |repairs |traps |ok |fail |seed |ELF differs from the first compiler's: |compile status |run status |expected |stdout differs|rejected |compiled |run_timeouts |garbled |crashes |odd_status |the safety checker accepted @total functions that trap or break a @pre or @range (1) |accepted |check status |dst status |base_stack_kib |depth |deep_stack_kib |";
+var tf_msg: [u8; 640] = "programs |slow |repairs |traps |ok |fail |seed |ELF differs from the first compiler's: |compile status |run status |expected |stdout differs|rejected |compiled |run_timeouts |garbled |crashes |odd_status |the safety checker accepted @total functions that trap or break a @pre or @range (1) |accepted |check status |dst status |base_stack_kib |depth |deep_stack_kib |no kind or message: check status |";
 var tf_ms: [u64; 32];
 var tf_me: [u64; 32];
 
@@ -118,6 +119,7 @@ const M_DSTSTATUS = 21;
 const M_BASE = 22;
 const M_DEPTH = 23;
 const M_NEED = 24;
+const M_NOMSG = 25;
 
 fn tf_init_msg() -> u64 {
     let i = 0;
@@ -657,6 +659,7 @@ fn tf_ledger() -> u64 {
     let n = tf_num(sys_argv(4));
     tf_paths();
     let tlc = sys_argv(5);
+    tl_init();
     let accepted = 0;
     let rejected = 0;
     let i = 0;
@@ -674,6 +677,15 @@ fn tf_ledger() -> u64 {
         let st = tf_spawn(av, tf_null, tf_pout, tf_perr, 120);
         if st == 1 {
             rejected = rejected + 1;
+            // Every diagnostic has a kind and a message: no "error[]", and
+            // no parse error without its own text.
+            tf_gotn = sys_read_file(tf_perr, tf_got, TF_CAP);
+            if tf_gotn == U64_ALL {
+                tf_gotn = 0;
+            }
+            if tl_has(tf_got, tf_gotn, 5) || tl_has(tf_got, tf_gotn, 8) {
+                tf_keep(seed + i, M_NOMSG, st);
+            }
         } else if st != 0 {
             tf_keep(seed + i, M_CKSTATUS, st);
         } else {
@@ -937,7 +949,7 @@ fn df_run() -> u64 {
 }
 
 // fuzz_tlc limits (see the header).
-var tl_txt: [u8; 512] = "ledger fz;\nstate s0: u256;\nop o0(a: u256, b: u256) {\n    require a <= 1000 else E0;\n    require b >= 1 else E1;\n    require b <= 1000 else E2;\n    s0 = |(|a|)|;\n}\n|error[]|error[limit]: parse error (the parser stopped on signal |error[limit]|";
+var tl_txt: [u8; 512] = "ledger fz;\nstate s0: u256;\nop o0(a: u256, b: u256) {\n    require a <= 1000 else E0;\n    require b >= 1 else E1;\n    require b <= 1000 else E2;\n    s0 = |(|a|)|;\n}\n|error[]|error[limit]: parse error (the parser stopped on signal |error[limit]|]: parse error\n|";
 var tl_s: [u64; 16];
 var tl_e: [u64; 16];
 
@@ -1043,11 +1055,8 @@ fn tl_min_stack(tlc: u64, d: u64) -> u64 {
     return lo;
 }
 
-fn tf_limits() -> u64 {
-    tf_dir = sys_argv(2);
-    tf_dn = sys_n;
-    tf_paths();
-    let tlc = sys_argv(3);
+// tl_txt's parts into tl_s and tl_e.
+fn tl_init() -> u64 {
     let i = 0;
     let k = 0;
     let st = 0;
@@ -1060,6 +1069,15 @@ fn tf_limits() -> u64 {
         }
         i = i + 1;
     }
+    return 0;
+}
+
+fn tf_limits() -> u64 {
+    tf_dir = sys_argv(2);
+    tf_dn = sys_n;
+    tf_paths();
+    let tlc = sys_argv(3);
+    tl_init();
     // The parser's own stack, calibrated rather than fixed, so a change to
     // tl's frame sizes moves the numbers but not the test: base is the
     // smallest stack a shallow program checks under; the nesting is the

@@ -21,8 +21,9 @@
 //
 // check and gen print what src/main.rs prints, byte for byte. A parse
 // error's message comes from the id, token and operand parse.tl's fail_m
-// records (pe_full), formatted as src/parse.rs's Diag text (tlc_pm); only a
-// tl-only parse.tl bound prints "parse error". Diagnostic messages come from
+// records (pe_full), formatted as src/parse.rs's Diag text (tlc_pm), which
+// also has the tl-only bounds' and lang2/lang3 forms' messages (ids 27 on).
+// Diagnostic messages come from
 // the parts check.tl records with ck_rec set (ck_record).
 
 const TS_OK = 0;

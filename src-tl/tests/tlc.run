@@ -95,6 +95,7 @@ dst examples/tip20.tl 0x5eed0001 1 2000 => sha256 4267fab0420c7fe40172c92b64cb98
 !1 check tests/tlc/perr_sum_bool.tl => tests/golden-tl/tlc/perr_sum_bool.out
 !1 check tests/tlc/perr_two_zones.tl => tests/golden-tl/tlc/perr_two_zones.out
 !1 check tests/tlc/perr_zones_limit.tl => tests/golden-tl/tlc/perr_zones_limit.out
+!1 check tests/tlc/perr_map_key_type.tl => tests/golden-tl/tlc/perr_map_key_type.out
 # tl0c reports a duplicate fn or var at its own line.
 !1 build0 < tests/tl0/dup_fn_line.tl => tests/golden-tl/tlc/dup_fn_line.out
 !1 build0 < tests/tl0/dup_var_line.tl => tests/golden-tl/tlc/dup_var_line.out
