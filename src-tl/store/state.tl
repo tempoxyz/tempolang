@@ -157,6 +157,13 @@ var st_n_full: u64;   // writes refused for a full slab
 var st_srt: u64;      // st_compact: an account's slot records
 var st_srt2: u64;     // the same grouped by trie key (st_put_slots)
 var st_scnt: u64;     // 65536 counts
+// st_track_begin: records written since (bit i of st_trk_a / st_trk_s for
+// account / slot record i), and the code entries from st_trk_cn on: what
+// a delta snapshot (node/snap.tl) holds
+var st_trk: u64;
+var st_trk_a: u64;
+var st_trk_s: u64;
+var st_trk_cn: u64;
 
 // Slab sizes for st_init (0 keeps the default); call before st_init.
 fn st_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64) -> u64 {
@@ -428,6 +435,9 @@ fn st_dirty_a(a: u64) -> u64 {
     if st_pmode == 1 {
         return 0;
     }
+    if st_trk == 1 {
+        st_bit_set(st_trk_a, (a - st_aslab) / ST_A_SIZE);
+    }
     if load64(a + ST_A_DIRTY) == 0 {
         if st_dan == ST_D_CAP {
             exit(83);
@@ -443,6 +453,9 @@ fn st_dirty_s(s: u64) -> u64 {
     st_root_ok = 0;
     if st_pmode == 1 {
         return 0;
+    }
+    if st_trk == 1 {
+        st_bit_set(st_trk_s, (s - st_sslab) / ST_S_SIZE);
     }
     if load64(s + ST_S_DIRTY) == 0 {
         if st_dsn == ST_D_CAP {
@@ -1234,4 +1247,60 @@ fn st_load_done(number: u64) -> u64 {
     }
     st_root_ok = 0;
     return 0;
+}
+
+// --- deltas (memory mode): what changed since a point --------------------
+// st_track_begin() starts recording every account and slot record a write
+// or revert marks dirty (st_dirty_a / st_dirty_s) and the code entries
+// created from now on; node/snap.tl writes them as a delta snapshot, and
+// st_delta_acct / st_delta_slot apply one over the same base state, as
+// writes the next state_root folds into the tries.
+
+fn st_bit_set(m: u64, i: u64) -> u64 {
+    let w = m + 8 * (i >> 6);
+    store64(w, load64(w) | (1 << (i & 63)));
+    return 0;
+}
+
+fn st_bit(m: u64, i: u64) -> u64 {
+    return (load64(m + 8 * (i >> 6)) >> (i & 63)) & 1;
+}
+
+fn st_track_begin() -> u64 {
+    if st_trk_a == 0 {
+        st_trk_a = mmap(st_cfg_acc / 8 + 16);
+        st_trk_s = mmap(st_cfg_slots / 8 + 16);
+    }
+    st_trk = 1;
+    st_trk_cn = st_cn;
+    return 0;
+}
+
+// Account addr20's fields as given (exists 0: missing), marked dirty; the
+// record, 0 when the slab is full.
+fn st_delta_acct(addr20: u64, exists: u64, nonce: u64, bal32: u64, ch32: u64, cc32: u64) -> u64 {
+    let a = st_amk(addr20);
+    if a == ST_FULL {
+        return 0;
+    }
+    store64(a + ST_A_EXISTS, exists);
+    store64(a + ST_A_NONCE, nonce);
+    st_cp32(a + ST_A_BAL, bal32);
+    st_cp32(a + ST_A_CH, ch32);
+    st_cp32(a + ST_A_CC, cc32);
+    st_dirty_a(a);
+    return a;
+}
+
+// Slot slot32 of account record a set to val32 (zero: out of the trie),
+// marked dirty; 0 when the slab is full.
+fn st_delta_slot(a: u64, slot32: u64, val32: u64) -> u64 {
+    let s = st_smk(a, slot32);
+    if s == ST_FULL {
+        return 0;
+    }
+    st_cp32(s + ST_S_VAL, val32);
+    st_dirty_s(s);
+    st_dirty_a(a);
+    return s;
 }

@@ -50,6 +50,8 @@ var sn_ksrc: u64;
 var sn_klen: u64;
 var sn_kdst: u64;
 var sn_kout: u64;
+var sn_kcell: u64;      // the slots' table cells (st_stab), read ahead
+var sn_touch: u64;     // the read-ahead loads xored, kept so they stay
 var sn_buf: u64;       // write buffer
 var sn_n: u64;
 var sn_fd: u64;
@@ -62,9 +64,12 @@ var sn_scr: u64;       // arena 256
 var sn_stat: u64;      // arena 256: struct stat
 var sn_epoch_len: u64; // from the last snap_load
 var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root yoff ";
-var sn_keep: u64;      // P's keep flag: each snapshot to <path>.<number>
+var sn_keep: u64;      // P's keep flag: each snapshot to <path>.<number> (2: deltas)
 var sn_plen: u64;      // the length of P's path
 var sn_yoff: u64;      // a Y file's offset after the last block, plus 1 (0: none)
+var sn_cna: u64;       // the accounts, slots and codes the last snapshot body wrote
+var sn_cns: u64;
+var sn_cnc: u64;
 
 fn sn_init() -> u64 {
     if sn_ready == 1 {
@@ -74,6 +79,7 @@ fn sn_init() -> u64 {
     sn_klen = mmap(8 * SN_KB);
     sn_kdst = mmap(8 * SN_KB);
     sn_kout = mmap(32 * SN_KB);
+    sn_kcell = mmap(8 * SN_KB);
     sn_buf = mmap(SN_BUF);
     sn_path = arena_alloc(4096);
     sn_tmp = arena_alloc(4096);
@@ -251,6 +257,9 @@ fn sn_magic(p: u64, last: u64) -> u64 {
     } else if last == 2 {
         store8(p + 6, '0');
         store8(p + 7, '1');
+    } else if last == 3 {
+        store8(p + 6, 'D');
+        store8(p + 7, '1');
     } else {
         store8(p + 6, 'E');
         store8(p + 7, 'N');
@@ -287,44 +296,16 @@ fn sn_kept_path() -> u64 {
     return 0;
 }
 
-fn snap_write(epoch_len: u64) -> u64 {
-    sn_init();
-    sf_init();
-    let t0 = fol_now_us();
-    if st_in_block == 1 {
-        state_abort();
-    }
-    sn_err = 0;
-    sn_total = 0;
-    sn_n = 0;
-    if sn_keep == 1 {
-        sn_kept_path();
-    }
-    sn_fd = syscall6(2, sn_tmp, 577, 420, 0, 0, 0);
-    if slt(sn_fd, 0) == 1 {
-        sn_word(10);
-        put('\n');
-        flush();
-        return 1;
-    }
-    let na = 0;
-    let ns = 0;
-    let i = 0;
-    while i < st_an fuel 1099511627776 {
-        let a = st_aslab + ST_A_SIZE * i;
-        if load64(a + ST_A_EXISTS) == 1 {
-            na = na + 1;
-            ns = ns + sn_nslots(a);
-        }
-        i = i + 1;
-    }
+// The header (sn_buf, before any body) of a snapshot (kind 0) or delta
+// (kind 3) of the last committed block.
+fn sn_header(epoch_len: u64, na: u64, ns: u64, nc: u64, kind: u64) -> u64 {
     let h = sn_buf;
-    i = 0;
+    let i = 0;
     while i < SN_HDR fuel SN_HDR {
         store64(h + i, 0);
         i = i + 8;
     }
-    sn_magic(h, 0);
+    sn_magic(h, kind);
     store64(h + 8, imp_chain);
     store64(h + 16, imp_p_number);
     store64(h + 24, imp_p_ms);
@@ -336,7 +317,7 @@ fn snap_write(epoch_len: u64) -> u64 {
     store64(h + 72, epoch_len);
     store64(h + 80, na);
     store64(h + 88, ns);
-    store64(h + 96, st_cn);
+    store64(h + 96, nc);
     store64(h + 104, nfin_seen);
     store64(h + 112, nfin_r_epoch);
     store64(h + 120, nfin_r_view);
@@ -350,6 +331,22 @@ fn snap_write(epoch_len: u64) -> u64 {
     st_cp32(h + 264, imp_p_hash);
     st_cp32(h + 296, imp_p_state_root);
     rlp_copy(h + 328, nfin_ids, 96 * NFIN_SLOTS);
+    return 0;
+}
+
+fn sn_full_body(epoch_len: u64) -> u64 {
+    let na = 0;
+    let ns = 0;
+    let i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
+        if load64(a + ST_A_EXISTS) == 1 {
+            na = na + 1;
+            ns = ns + sn_nslots(a);
+        }
+        i = i + 1;
+    }
+    sn_header(epoch_len, na, ns, st_cn, 0);
     sn_n = SN_HDR;
     i = 0;
     while i < st_an fuel 1099511627776 {
@@ -382,6 +379,43 @@ fn snap_write(epoch_len: u64) -> u64 {
         sn_bytes(load64(e + 32), load64(e + 40));
         i = i + 1;
     }
+    sn_cna = na;
+    sn_cns = ns;
+    sn_cnc = st_cn;
+    return 0;
+}
+
+fn snap_write(epoch_len: u64) -> u64 {
+    sn_init();
+    sf_init();
+    let t0 = fol_now_us();
+    if st_in_block == 1 {
+        state_abort();
+    }
+    sn_err = 0;
+    sn_total = 0;
+    sn_n = 0;
+    if sn_keep != 0 {
+        sn_kept_path();
+    }
+    sn_fd = syscall6(2, sn_tmp, 577, 420, 0, 0, 0);
+    if slt(sn_fd, 0) == 1 {
+        sn_word(10);
+        put('\n');
+        flush();
+        return 1;
+    }
+    let na = 0;
+    let ns = 0;
+    let nc = 0;
+    if sn_keep == 2 {
+        sn_delta_body(epoch_len);
+    } else {
+        sn_full_body(epoch_len);
+    }
+    na = sn_cna;
+    ns = sn_cns;
+    nc = sn_cnc;
     sn_room(16);
     sn_magic(sn_buf + sn_n, 1);
     store64(sn_buf + sn_n + 8, sn_total + sn_n);
@@ -406,7 +440,7 @@ fn snap_write(epoch_len: u64) -> u64 {
     sn_kv(2, sn_total);
     sn_kv(3, na);
     sn_kv(4, ns);
-    sn_kv(5, st_cn);
+    sn_kv(5, nc);
     sn_kv(6, fol_now_us() - t0);
     sn_root(imp_p_state_root);
     if sn_yoff != 0 {
@@ -432,21 +466,65 @@ fn sn_bad(at: u64) -> u64 {
     return 1;
 }
 
-fn snap_load() -> u64 {
-    sn_init();
-    sf_init();
-    let t0 = fol_now_us();
+// A loaded snapshot's (or delta's) header: its block becomes the parent
+// of the next one (imp_have_parent = ok), the fin state as it was.
+fn sn_apply_header(h: u64, ok: u64) -> u64 {
+    let num = load64(h + 16);
+    let i = 0;
+    // the snapshot's block as the parent of the next one
+    imp_have_parent = ok;
+    imp_p_number = num;
+    imp_p_ms = load64(h + 24);
+    imp_p_gas_limit = load64(h + 32);
+    imp_p_gas_used = load64(h + 40);
+    imp_p_base_fee = load64(h + 48);
+    imp_p_excess = load64(h + 56);
+    imp_p_blob_used = load64(h + 64);
+    sn_epoch_len = load64(h + 72);
+    st_cp32(imp_p_hash, h + 264);
+    st_cp32(imp_p_state_root, h + 296);
+    nfin_seen = load64(h + 104);
+    nfin_r_epoch = load64(h + 112);
+    nfin_r_view = load64(h + 120);
+    nfin_next = load64(h + 128);
+    while i < NFIN_SLOTS fuel NFIN_SLOTS {
+        nfin_valid[i] = load64(h + 136 + 8 * i);
+        nfin_ep[i] = load64(h + 200 + 8 * i);
+        i = i + 1;
+    }
+    rlp_copy(nfin_ids, h + 328, 96 * NFIN_SLOTS);
+    return 0;
+}
+
+// Reads sn_lpath whole into fresh memory: its address (sn_lsize bytes),
+// 0 when it cannot be opened (prints read_fail) or read.
+var sn_lsize: u64;
+var sn_lgot: u64;
+var sn_lmapped: u64;   // sn_read mapped the file (munmap size) instead of reading it
+fn sn_read() -> u64 {
     let fd = syscall6(2, sn_lpath, 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
         sn_word(11);
         put('\n');
         flush();
-        return 1;
+        return 0;
     }
     // fstat(2): st_size at offset 48
     syscall6(5, fd, sn_stat, 0, 0, 0, 0);
     let size = load64(sn_stat + 48);
-    let h = mmap(size + 8);
+    // the file mapped private and populated (MAP_PRIVATE | MAP_POPULATE):
+    // its page cache pages, no copy and no zeroed memory; a read into
+    // fresh memory where mapping fails
+    let h = syscall6(9, 0, size, 1, 0x8002, fd, 0);
+    if slt(h, 0) == 0 && size > 0 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        sn_lsize = size;
+        sn_lgot = size;
+        sn_lmapped = 1;
+        return h;
+    }
+    sn_lmapped = 0;
+    h = mmap(size + 8);
     let got = 0;
     while got < size fuel 1073741824 {
         let r = syscall6(0, fd, h + got, size - got, 0, 0, 0);
@@ -461,6 +539,21 @@ fn snap_load() -> u64 {
         }
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
+    sn_lsize = size;
+    sn_lgot = got;
+    return h;
+}
+
+fn snap_load() -> u64 {
+    sn_init();
+    sf_init();
+    let t0 = fol_now_us();
+    let h = sn_read();
+    if h == 0 {
+        return 1;
+    }
+    let size = sn_lsize;
+    let got = sn_lgot;
     let mg = sn_scr;
     sn_magic(mg, 0);
     let acc = SN_ACC;
@@ -510,7 +603,17 @@ fn snap_load() -> u64 {
             if m > SN_KB {
                 m = SN_KB;
             }
+            // each slot's table cell read ahead of its insert, the reads
+            // overlapping each other and the keys' hashing (sn_touch)
             let q = 0;
+            let tc = 0;
+            while q < m fuel SN_KB {
+                let c = st_stab + 8 * (st_hidx(st_skey(a, p + 64 * q), 40) & (st_scap - 1));
+                store64(sn_kcell + 8 * q, c);
+                tc = tc ^ load64(c);
+                q = q + 1;
+            }
+            q = 0;
             while q < m fuel SN_KB {
                 store64(sn_ksrc + 8 * q, p + 64 * q);
                 store64(sn_klen + 8 * q, 32);
@@ -518,6 +621,16 @@ fn snap_load() -> u64 {
                 q = q + 1;
             }
             keccak256_many(m, sn_ksrc, sn_klen, sn_kdst);
+            // and the records already in those cells (probe compares keys)
+            q = 0;
+            while q < m fuel SN_KB {
+                let e = load64(load64(sn_kcell + 8 * q));
+                if e != 0 {
+                    tc = tc ^ load64(e);
+                }
+                q = q + 1;
+            }
+            sn_touch = sn_touch ^ tc;
             q = 0;
             while q < m fuel SN_KB {
                 if st_load_slot(a, p, sn_kout + 32 * q, p + 32) == 0 {
@@ -559,29 +672,7 @@ fn snap_load() -> u64 {
     let root = sn_scr + 64;
     state_root(root);
     let ok = st_eq(root, h + 296, 32);
-    // the snapshot's block as the parent of the next one
-    imp_have_parent = ok;
-    imp_p_number = num;
-    imp_p_ms = load64(h + 24);
-    imp_p_gas_limit = load64(h + 32);
-    imp_p_gas_used = load64(h + 40);
-    imp_p_base_fee = load64(h + 48);
-    imp_p_excess = load64(h + 56);
-    imp_p_blob_used = load64(h + 64);
-    sn_epoch_len = load64(h + 72);
-    st_cp32(imp_p_hash, h + 264);
-    st_cp32(imp_p_state_root, h + 296);
-    nfin_seen = load64(h + 104);
-    nfin_r_epoch = load64(h + 112);
-    nfin_r_view = load64(h + 120);
-    nfin_next = load64(h + 128);
-    i = 0;
-    while i < NFIN_SLOTS fuel NFIN_SLOTS {
-        nfin_valid[i] = load64(h + 136 + 8 * i);
-        nfin_ep[i] = load64(h + 200 + 8 * i);
-        i = i + 1;
-    }
-    rlp_copy(nfin_ids, h + 328, 96 * NFIN_SLOTS);
+    sn_apply_header(h, ok);
     sn_word(1);
     put(' ');
     put_num(num);
@@ -601,5 +692,205 @@ fn snap_load() -> u64 {
     }
     put('\n');
     flush();
+    syscall6(11, h, size + 8 * (1 - sn_lmapped), 0, 0, 0, 0);
     return 1 - ok;
+}
+
+
+// ---- deltas ----
+// "P <every> <path> 2" after a U line: a delta to <path>.<number> after
+// every block <every> blocks past the loaded snapshot's: magic "TLSNAPD1",
+// the same header (accounts, slots and codes counting the delta's), then
+// every account record written since the load (st_track_begin): address
+// (32), nonce, balance (32), code hash (32), config commitment (32),
+// exists; every slot record written since: its account's address (32),
+// slot (32), value (32, zero included); every code entry created since,
+// as in a snapshot; the trailer. Applied over the state of that load (a
+// follower forked after it, drivers/node_follow.tl X lines) it gives the
+// state of <number>, which the load checks against the header's root.
+const SN_DACC = 144;
+const SN_DSLOT = 96;
+
+// The set bits of bitmap m below n.
+fn sn_bits(m: u64, n: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < n fuel 1099511627776 {
+        let w = load64(m + 8 * (i >> 6));
+        if w == 0 {
+            i = (i | 63) + 1;
+        } else {
+            c = c + ((w >> (i & 63)) & 1);
+            i = i + 1;
+        }
+    }
+    return c;
+}
+
+fn sn_delta_body(epoch_len: u64) -> u64 {
+    let na = sn_bits(st_trk_a, st_an);
+    let ns = sn_bits(st_trk_s, st_sn);
+    sn_header(epoch_len, na, ns, st_cn - st_trk_cn, 3);
+    sn_n = SN_HDR;
+    let i = 0;
+    while i < st_an fuel 1099511627776 {
+        let w = load64(st_trk_a + 8 * (i >> 6));
+        if w == 0 {
+            i = (i | 63) + 1;
+        } else {
+            if ((w >> (i & 63)) & 1) == 1 {
+                let a = st_aslab + ST_A_SIZE * i;
+                sn_b32(a + ST_A_ADDR);
+                sn_u64(load64(a + ST_A_NONCE));
+                sn_b32(a + ST_A_BAL);
+                sn_b32(a + ST_A_CH);
+                sn_b32(a + ST_A_CC);
+                sn_u64(load64(a + ST_A_EXISTS));
+            }
+            i = i + 1;
+        }
+    }
+    i = 0;
+    while i < st_sn fuel 1099511627776 {
+        let w = load64(st_trk_s + 8 * (i >> 6));
+        if w == 0 {
+            i = (i | 63) + 1;
+        } else {
+            if ((w >> (i & 63)) & 1) == 1 {
+                let s = st_sslab + ST_S_SIZE * i;
+                sn_b32(load64(s + ST_S_ACCT) + ST_A_ADDR);
+                sn_b32(s + ST_S_RAW);
+                sn_b32(s + ST_S_VAL);
+            }
+            i = i + 1;
+        }
+    }
+    i = st_trk_cn;
+    while i < st_cn fuel 1099511627776 {
+        let e = st_cslab + ST_C_SIZE * i;
+        sn_b32(e);
+        sn_u64(load64(e + 40));
+        sn_bytes(load64(e + 32), load64(e + 40));
+        i = i + 1;
+    }
+    sn_cna = na;
+    sn_cns = ns;
+    sn_cnc = st_cn - st_trk_cn;
+    return 0;
+}
+
+// U's state plus the delta at sn_lpath (snap_get_path(1)): applied as
+// writes, the state root checked against the delta's header; its block
+// becomes the parent. Prints the snapshot_load line. 0 ok, 1 bad.
+fn snap_load_delta() -> u64 {
+    sn_init();
+    let t0 = fol_now_us();
+    let h = sn_read();
+    if h == 0 {
+        return 1;
+    }
+    let size = sn_lsize;
+    let mg = sn_scr;
+    sn_magic(mg, 3);
+    if sn_lgot != size || size < SN_HDR + 16 || st_eq(h, mg, 8) == 0 {
+        return sn_bad(0);
+    }
+    let num = load64(h + 16);
+    sn_magic(mg, 1);
+    if st_eq(h + size - 16, mg, 8) == 0 || load64(h + size - 8) != size - 16 || load64(h + 8) != imp_chain {
+        return sn_bad(num);
+    }
+    let na = load64(h + 80);
+    let ns = load64(h + 88);
+    let nc = load64(h + 96);
+    let p = h + SN_HDR;
+    let end = h + size - 16;
+    if na > (end - p) / SN_DACC {
+        return sn_bad(num);
+    }
+    let i = 0;
+    while i < na fuel 1099511627776 {
+        if st_delta_acct(p, load64(p + 136) & 1, load64(p + 32), p + 40, p + 72, p + 104) == 0 {
+            return sn_bad(num);
+        }
+        p = p + SN_DACC;
+        i = i + 1;
+    }
+    if ns > (end - p) / SN_DSLOT {
+        return sn_bad(num);
+    }
+    let last = sn_scr + 128;
+    st_zero32(last);
+    let a = 0;
+    i = 0;
+    while i < ns fuel 1099511627776 {
+        if a == 0 || st_eq(last, p, 32) == 0 {
+            a = st_aget(p);
+            if a == 0 {
+                return sn_bad(num);
+            }
+            st_cp32(last, p);
+        }
+        if st_delta_slot(a, p + 32, p + 64) == 0 {
+            return sn_bad(num);
+        }
+        p = p + SN_DSLOT;
+        i = i + 1;
+    }
+    let hk = sn_scr + 32;
+    i = 0;
+    while i < nc fuel 1099511627776 {
+        if p + 40 > end {
+            return sn_bad(num);
+        }
+        let cl = load64(p + 32);
+        if cl > end - p - 40 {
+            return sn_bad(num);
+        }
+        st_keccak256(p + 40, cl, hk);
+        if st_eq(hk, p, 32) == 0 {
+            return sn_bad(num);
+        }
+        let d = st_load_code(p, cl);
+        if d == 0 {
+            return sn_bad(num);
+        }
+        rlp_copy(d, p + 40, cl);
+        p = p + 40 + ((cl + 7) / 8) * 8;
+        i = i + 1;
+    }
+    if p != end {
+        return sn_bad(num);
+    }
+    let root = sn_scr + 64;
+    state_root(root);
+    let ok = st_eq(root, h + 296, 32);
+    sn_apply_header(h, ok);
+    sn_word(1);
+    put(' ');
+    put_num(num);
+    sn_kv(3, na);
+    sn_kv(4, ns);
+    sn_kv(5, nc);
+    sn_kv(2, size);
+    sn_kv(6, fol_now_us() - t0);
+    sn_root(h + 296);
+    put(' ');
+    sn_word(7);
+    put('=');
+    if ok == 1 {
+        sn_word(8);
+    } else {
+        sn_word(9);
+    }
+    put('\n');
+    flush();
+    syscall6(11, h, size + 8 * (1 - sn_lmapped), 0, 0, 0, 0);
+    return 1 - ok;
+}
+
+// P's keep 2: record what changes from here on (the state as loaded).
+fn snap_track_begin() -> u64 {
+    st_track_begin();
+    return 0;
 }

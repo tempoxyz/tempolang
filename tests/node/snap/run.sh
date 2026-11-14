@@ -28,6 +28,14 @@
 #     1..13 from the genesis ("Y <file> 0 13"), 14..26 and 27..39 from
 #     snapshots 13 and 26 ("Y <file> <yoff> 13") are all ok and end on the
 #     full run's roots; a count past the end of the file exits 42.
+#  8. Forked chunks over mainnet blocks 3841..4260 from the snapshot of
+#     3840 (tests/node/vectors/mainnet_3840.snap.gz, mainnet_3841_4260.rlp.gz):
+#     "P 5 <path> 2" writes a delta (what changed since the load) every 5
+#     blocks, the last with the full run's root; one load forks three
+#     chunks ("X" lines), 3981..4255 and 4256..4260 after applying deltas
+#     3980 and 4255 (the latter with the contract created in 4251..4255;
+#     snapshot_root=ok), all ok; a flipped balance byte in a delta fails
+#     its chunk (exit 9) and the parent (exit 44).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -123,4 +131,27 @@ allok "$OUT/k0.log" 14 && allok "$OUT/k1.log" 13 && allok "$OUT/k2.log" 13 && ok
   && ok 1 "chunks: end roots are the full run's" || ok 0 "chunks: end roots are the full run's"
 if { head -1 "$OUT/g.txt"; echo "U $OUT/k.26"; echo "Y $YF $(yoff 26) 14"; } | "$OUT/nf" > "$OUT/k3.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 42 ] && ok 1 "chunks: a count past the end exits 42" || ok 0 "chunks: a count past the end exits 42 (exit $st)"
+# 8: chunks forked over one loaded state ("P 5 <path> 2" deltas, X lines):
+# mainnet blocks 3841..4260 (accounts, slots and a contract created) over
+# the follower's snapshot of block 3840
+MS=$OUT/m.3840; gzip -dc tests/node/vectors/mainnet_3840.snap.gz > "$MS"
+MF=$OUT/m.rlp; gzip -dc tests/node/vectors/mainnet_3841_4260.rlp.gz > "$MF"
+mb() { head -1 "$OUT/g.txt"; echo "Q 100 1"; echo "U $MS"; }
+{ mb; echo "P 0 $OUT/mfull.snap"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/mfull.log"
+{ mb; echo "P 5 $OUT/d 2"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/d.log"
+dk() { sed -n "s/^snapshot $1 .* $2=\([0-9]*\).*/\1/p" "$OUT/d.log"; }
+allok "$OUT/mfull.log" 420 && allok "$OUT/d.log" 420 && [ -f "$OUT/d.3845" ] && [ -f "$OUT/d.3980" ] && [ -f "$OUT/d.4255" ] \
+  && [ "$(dk 3980 accounts)" -gt 0 ] && [ "$(dk 4255 codes)" = 1 ] && [ "$(root "$OUT/d.log" 4260)" = "$(root "$OUT/mfull.log" 4260)" ] \
+  && ok 1 "deltas: every 5 blocks ($(dk 4255 accounts) accounts, $(dk 4255 slots) slots, $(dk 4255 codes) code at 4255)" || ok 0 "deltas: every 5 blocks"
+{ mb; echo "X $OUT/x0.log - $MF 0 140"; echo "X $OUT/x1.log $OUT/d.3980 $MF $(dk 3980 yoff) 275"; echo "X $OUT/x2.log $OUT/d.4255 $MF $(dk 4255 yoff) 5"; } | "$OUT/nf" > "$OUT/x.log" 2>&1 || true
+grep -q '^par jobs=3 failed=0 ' "$OUT/x.log" && allok "$OUT/x0.log" 140 && allok "$OUT/x1.log" 275 && allok "$OUT/x2.log" 5 \
+  && grep -q '^snapshot_load 3980 .* snapshot_root=ok' "$OUT/x1.log" && grep -q '^snapshot_load 4255 .* codes=1 .* snapshot_root=ok' "$OUT/x2.log" \
+  && ok 1 "forked chunks: 3841..3980, 3981..4255, 4256..4260 all ok over one load" || ok 0 "forked chunks: 3841..3980, 3981..4255, 4256..4260 all ok over one load"
+# a flipped balance byte in delta 3980's first account: that chunk fails
+# its root (exit 9), the parent reports it and exits 44
+cp "$OUT/d.3980" "$OUT/dbad"
+printf '\001' | dd of="$OUT/dbad" bs=1 seek=$((1096 + 40 + 31)) conv=notrunc 2> /dev/null
+if { mb; echo "X $OUT/z0.log - $MF 0 140"; echo "X $OUT/z1.log $OUT/dbad $MF $(dk 3980 yoff) 275"; } | "$OUT/nf" > "$OUT/z.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 44 ] && grep -q '^par exit=9 1$' "$OUT/z.log" && grep -q 'snapshot_root=bad' "$OUT/z1.log" && allok "$OUT/z0.log" 140 \
+  && ok 1 "forked chunks: a flipped delta byte fails its chunk (exit 9, parent 44)" || ok 0 "forked chunks: a flipped delta byte fails its chunk (exit $st)"
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }

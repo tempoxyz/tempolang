@@ -19,3 +19,15 @@ fn snap_load() -> u64 {
 var sn_epoch_len: u64;
 var sn_keep: u64;
 var sn_yoff: u64;
+
+fn snap_load_delta() -> u64 {
+    exit(8);
+    return 1;
+}
+
+fn snap_track_begin() -> u64 {
+    exit(8);
+    return 1;
+}
+
+var sn_lpath: u64;

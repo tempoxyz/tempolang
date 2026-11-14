@@ -148,6 +148,12 @@ var snap_on: u64;      // P line: snapshots enabled
 var snap_every: u64;   // P line: a snapshot after every block number divisible by it (0: at EOF only)
 var snap_bad: u64;     // a block was not all ok: no more snapshots
 var snap_last: u64;    // block of the last snapshot written or loaded
+var snap_base: u64;    // P keep 2: deltas every snap_every blocks past this one (the U load)
+const PAR_MAX = 64;    // X lines: chunks forked
+var par_pid: [u64; PAR_MAX];
+var par_n: u64;
+var par_t0: u64;
+var par_log: u64;      // arena 4096: an X line's log path
 var fin_mode: u64;     // a K or Z line came: hold blocks without a verified certificate
 var pend_n: u64;       // held blocks (a run, oldest first)
 var pend_num: [u64; PEND_MAX];
@@ -1080,7 +1086,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         summary();
         exit(7);
     }
-    if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && num % snap_every == 0 && root_settle(num) == 1 {
+    if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && (num - snap_base) % snap_every == 0 && root_settle(num) == 1 {
         if pend_n == 0 {
             snap_write(epoch_len);
             snap_last = num;
@@ -1114,6 +1120,144 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     if n_blocks % sum_every == 0 {
         summary();
+    }
+    return 0;
+}
+
+// ---- X lines: chunks forked over the loaded state ----
+
+var par_w: [u8; 64] = "par jobs failed wall_ms exit ";
+fn par_word(k: u64) -> u64 {
+    let i = 0;
+    while k > 0 fuel 64 {
+        if par_w[i] == ' ' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    while par_w[i] != ' ' fuel 64 {
+        put(par_w[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn par_fork() -> u64 {
+    if par_log == 0 {
+        par_log = arena_alloc(4096);
+    }
+    if par_n == PAR_MAX {
+        exit(43);
+    }
+    skip_sp();
+    let n = 0;
+    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && n < 4000 fuel 4096 {
+        store8(par_log + n, inb[ip]);
+        ip = ip + 1;
+        n = n + 1;
+    }
+    store8(par_log + n, 0);
+    let dl = snap_get_path(1);
+    let delta = 1;
+    if dl == 1 && load8(sn_lpath) == '-' {
+        delta = 0;
+    }
+    if par_n == 0 {
+        par_t0 = fol_now_us();
+    }
+    // a genesis state still waiting for its tries (state_full.tl's sf_gen)
+    // gets them here, once, instead of in every chunk
+    prestate_reset();
+    flush();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        exit(43);
+    }
+    if pid != 0 {
+        par_pid[par_n] = pid;
+        par_n = par_n + 1;
+        skip_line();
+        return 0;
+    }
+    // the child: O_WRONLY | O_CREAT | O_TRUNC
+    let fd = syscall6(2, par_log, 577, 420, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        exit(43);
+    }
+    syscall6(33, fd, 1, 0, 0, 0, 0);
+    syscall6(33, fd, 2, 0, 0, 0, 0);
+    if delta == 1 {
+        if snap_load_delta() != 0 {
+            exit(9);
+        }
+        if sn_epoch_len != 0 {
+            epoch_len = sn_epoch_len;
+            if_epoch_len = epoch_len;
+        }
+        snap_last = imp_p_number;
+        fol_ring_save();
+    }
+    if yf_import() != 0 {
+        exit(42);
+    }
+    if pend_n > 0 {
+        pend_release(pend_n, 0, b_last, 10);
+    }
+    if imp_have_parent == 1 {
+        root_settle(imp_p_number);
+    }
+    summary();
+    flush();
+    exit(0);
+    return 0;
+}
+
+// EOF with chunks forked: wait for each; "par jobs=<n> failed=<m>
+// wall_ms=<first fork to last exit>", a "par exit=<status> <k>" line per
+// failed chunk; exit 44 when any failed.
+fn par_wait() -> u64 {
+    let st = arena_alloc(8);
+    let bad = 0;
+    let k = 0;
+    while k < par_n fuel PAR_MAX {
+        store64(st, 0);
+        while syscall6(61, par_pid[k], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+        }
+        let s = load64(st) & 65535;
+        if s != 0 {
+            bad = bad + 1;
+            par_word(0);
+            put(' ');
+            par_word(4);
+            put('=');
+            if (s & 127) == 0 {
+                put_num((s >> 8) & 255);
+            } else {
+                put_num(128 + (s & 127));
+            }
+            put(' ');
+            put_num(k);
+            put('\n');
+        }
+        k = k + 1;
+    }
+    par_word(0);
+    put(' ');
+    par_word(1);
+    put('=');
+    put_num(par_n);
+    put(' ');
+    par_word(2);
+    put('=');
+    put_num(bad);
+    put(' ');
+    par_word(3);
+    put('=');
+    put_num((fol_now_us() - par_t0) / 1000);
+    put('\n');
+    flush();
+    if bad > 0 {
+        exit(44);
     }
     return 0;
 }
@@ -1288,6 +1432,11 @@ fn main() -> u64 {
             snap_get_path(0);
             sn_keep = get_dec();
             snap_on = 1;
+            if sn_keep == 2 {
+                // deltas of what changes past the state loaded so far
+                snap_base = imp_p_number;
+                snap_track_begin();
+            }
         } else if tag == 'U' {
             // U <path>: resume from a snapshot instead of the genesis (no
             // G / block 0 lines); its state root must match its header
@@ -1307,6 +1456,18 @@ fn main() -> u64 {
             }
             snap_last = imp_p_number;
             fol_ring_save();
+        } else if tag == 'X' {
+            // X <log> <delta|-> <file> [<offset> <count>]: a chunk in a
+            // child forked from this process (sharing its loaded state,
+            // copy on write) with stdout and stderr on <log>: the delta
+            // (snap_load_delta, "-" none) over the state so far, then the
+            // Y line's blocks, the EOF summary and exit. The parent goes
+            // on with the next line and waits for every chunk at EOF.
+            if inited == 0 {
+                imp_init(chain);
+                inited = 1;
+            }
+            par_fork();
         } else if tag == 'Z' {
             fin_len = get_hex(fin);
             have_fin = 1;
@@ -1348,6 +1509,9 @@ fn main() -> u64 {
         } else {
             exit(4);
         }
+    }
+    if par_n > 0 {
+        return par_wait();
     }
     // blocks still held at EOF were never proven: given up, and the state
     // past the last proven block is not snapshotted

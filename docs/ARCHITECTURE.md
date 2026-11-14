@@ -1602,11 +1602,24 @@ the whole run (load included) puts the load's compaction first (st_compact
 25% inclusive, with the page faults behind most of the kernel's 33%) and
 st_probe (12% self), then EVM execution (ev_run 13%), the batched trie
 flush (mm_fl_queue 18%, keccak256_many 10%) and the attestations' P-384
-(about 3%). bench-par.sh over the same range (TLSNAP, B, BLOCKS) is
-slower than one core: 7 chunks took 14.8 s after a 20.4 s prep, because
-every chunk loads a full-state snapshot of its own (6.4 s alone, longer
-with seven at once) before replaying about 14,000 blocks (about 1.2 s),
-so a later range gains from chunks only once that load is shared.
+(about 3%). bench-par.sh over the same range (TLSNAP, B, BLOCKS) was
+slower than one core while every chunk loaded a full-state snapshot of
+its own (7 chunks 14.8 s). It now loads the snapshot once and forks the
+chunks from that process ("X <log> <delta> <file> <offset> <count>",
+drivers/node_follow.tl), each sharing the loaded state copy on write;
+chunk k > 0 first applies a delta, the account, slot and code records
+written between the base and its first block (state.tl st_track_begin,
+"P <every> <path> 2" in an untimed prep pass, 14.3 s), checked against
+that block's state root before it replays (tests/node/snap section 8).
+Every chunk still checks every root: 6 chunks replay the 100,000 blocks
+in 2.08 s (3.9x one core, 4.8x faster than tempo's Execution stage),
+12 chunks in 1.92 s, 7.9-8.1 s with the load. The load itself drops from
+6.40 s to 5.98 s by reading each batch's slot table cells ahead of the
+inserts, behind the keys' keccak (st_probe 24% to 11% of the load, page
+faults 353k to 173k); the trie build and its hashing (st_compact 62%) are
+the rest. Without the load, a profile of the one-core replay puts keccak
+first (19%), then the senders' secp256k1 recovery (about 17%) and EVM
+execution (ev_run 25% inclusive).
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
