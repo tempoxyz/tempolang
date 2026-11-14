@@ -22,6 +22,7 @@
 # env: MIXNET (~/mixnet/net), TEMPO_BIN (~/devnet/bin/tempo), RATE (10),
 #      SOAK_SEED (none: no faults), MAXD (1), SOAK_INTERVAL (60),
 #      SOAK_NODES (the soak's fault targets, comma-separated; default all),
+#      SOAK_COOL (the soak's --cool, default soak.sh's 30),
 #      JOIN (v<n>-tljoin), JOIN_ACCOUNT (8: the new validator's address),
 #      TL_VAL_BIN (a prebuilt full-state validator), VOTES (50),
 #      STEP_TMO (seconds per step, default 1800), MNEMONIC
@@ -80,7 +81,7 @@ log "start leave=$LEAVE rpcs=$RPCS rate=$RATE soak_seed=${SOAK_SEED:-none}"
 FIRST=1 RATE=$RATE sh "$R/scripts/node-devnet/load.sh" "$RPCS" 0 > "$W/load.out" 2>&1 &
 LPID=$!
 if [ -n "${SOAK_SEED:-}" ]; then
-  bash "$D/soak.sh" --seed "$SOAK_SEED" --hours 100 --max-down "$MAXD" --interval "${SOAK_INTERVAL:-60}" ${SOAK_NODES:+--nodes "$SOAK_NODES"} > "$W/soak.out" 2>&1 &
+  bash "$D/soak.sh" --seed "$SOAK_SEED" --hours 100 --max-down "$MAXD" --interval "${SOAK_INTERVAL:-60}" ${SOAK_NODES:+--nodes "$SOAK_NODES"} ${SOAK_COOL:+--cool "$SOAK_COOL"} > "$W/soak.out" 2>&1 &
   SPID=$!
 fi
 

@@ -1549,6 +1549,36 @@ partition cut it off, none of the other five had the block, the tl
 validator's resolver requests for it got no answer, and the round only
 completed after the heal; tempo partitions alone did not stall that way.
 
+Those stalls were mostly the fault tools'. fault.sh cut the connections
+already open by their local address, and every peer that dialed a node
+shares that node's listen address, so a partition or isolation cut only
+the last of them: the "isolated" node kept talking to the peers that had
+dialed it (on a 5-slot devnet an isolated tempo validator kept finalizing
+with the rest). It now cuts each connection by its 4-tuple
+(tests/node/mixnet: fault.sh cut-pairs), and soak.sh keeps a faulted
+validator counted against max-down for --cool seconds (default 30) and
+until a check round shows it back at the tip, so a validator still
+catching up is never down beside a new fault (the same test runs the
+scheduler on a virtual clock: at most one validator out at any second
+with --cool, three with --cool 0). With real partitions, on a 5-slot
+devnet (4 tempo validators and the full-state tl validator, epoch length
+50, quorum 4, so exactly a quorum is left when one is cut): the tl
+validator isolated 50 s fell 85 blocks behind and was back at the tip 5 s
+after the heal (the tempo validators redial it); isolating the next tempo
+proposer 65 s later paused finality 18 s, then +20 blocks in the next 14 s.
+Isolating a tempo validator just after it proposes, 30 s each, 8 rounds:
+longest pause per round 2.4 to 18.5 s with the tl validator voting, 1.2 to
+17.6 s with a fifth tempo validator in its slot. Cutting the proposer from
+one validator first, so that one never gets the block, then isolating the
+proposer: 3.8 to 13.1 s when the tl validator missed it, 1.2 to 23.1 s
+when a tempo validator did. The tl validator nullifies a view whose block
+it cannot fetch on its own timeout and moves on as tempo does; the pauses
+of 15 to 23 s happen with Rust validators alone. A tempo validator
+isolated for 30 s across an epoch boundary came back, caught up to 3
+blocks short of the boundary and stopped there for 5.5 minutes, until
+another node passing through that epoch served the rest (the chain
+stalled meanwhile, since it was needed for the quorum).
+
 A network of tempolang validators only. Tempo's validators dial the
 players of the epoch and tempolang validators only listen, so two of
 them never met: each tempolang validator now also dials the unconnected

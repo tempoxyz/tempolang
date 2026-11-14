@@ -116,6 +116,25 @@ estab_proc() {
     $4 == "01" && ($10 in own) { print "S", ad($2), ad($3), "pid=" own[$10] }'
 }
 
+# cut_pairs: "P <pid> A|B" lines (each side's pids), then "S <local>
+# <peer> ... pid=<pid> ..." lines (ss -Htnp, or estab_proc) -> "<A end> <B
+# end>" for every connection between the sides, by its 4-tuple: a listen
+# address is the local end of one connection per peer that dialed it, so
+# keying connections by local address alone cut only the last of them and
+# an "isolated" node stayed connected to the peers that had dialed it.
+cut_pairs() {
+  awk '
+    $1 == "P" { g[$2] = $3; next }
+    { loc = $2; peer = $3; own = ""
+      s = $0; while (match(s, /pid=[0-9]+/)) { p = substr(s, RSTART + 4, RLENGTH - 4); if (p in g) own = g[p]; s = substr(s, RSTART + RLENGTH) }
+      if (own != "") side[loc] = own
+      nc++; cl[nc] = loc; cp[nc] = peer }
+    END { for (i = 1; i <= nc; i++) { l = cl[i]; r = cp[i]
+        if (!(l in side) || !(r in side) || side[l] == side[r]) continue
+        if (side[l] == "B") { t = l; l = r; r = t }
+        if (!((l, r) in done)) { done[l, r] = 1; print l, r } } }'
+}
+
 # DROP both directions of every established TCP connection between a
 # process of group A and one of group B (A and B: names, space separated)
 cut_existing() {
@@ -127,13 +146,7 @@ cut_existing() {
     else
       estab_proc $(for n in $a $b; do pids_of "$n"; done)
     fi
-  } | awk '
-    $1 == "P" { g[$2] = $3; next }
-    { loc = $2; peer = $3; own = ""
-      s = $0; while (match(s, /pid=[0-9]+/)) { p = substr(s, RSTART + 4, RLENGTH - 4); if (p in g) own = g[p]; s = substr(s, RSTART + RLENGTH) }
-      if (own != "") side[loc] = own
-      pr[loc] = peer }
-    END { for (l in side) if ((pr[l] in side) && side[pr[l]] != side[l] && side[l] == "A") print l, pr[l] }' > "$W/cuts"
+  } | cut_pairs > "$W/cuts"
   while read -r l r; do
     local la=${l%:*} lp=${l##*:} ra=${r%:*} rp=${r##*:}
     case $la$ra in *[!0-9.]*) continue ;; esac   # IPv4 only
@@ -361,5 +374,6 @@ heal-net)
   { [ -s "$S/parts" ] || [ -s "$S/loss" ]; } && log "heal-net: $(cat "$S/parts" "$S/loss" 2> /dev/null | paste -sd ';')"
   sudo "$IPT" -w -t filter -F $CH 2> /dev/null; rm -f "$S/parts" "$S/loss" ;;
 status) status ;;
+cut-pairs) cut_pairs ;;   # the matcher alone, on stdin (tests/node/mixnet)
 *) sed -n '2,44p' "$0" >&2; exit 2 ;;
 esac
