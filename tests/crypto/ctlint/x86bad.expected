@@ -1,5 +1,5 @@
 ctx86 tests/crypto/ctlint/x86bad.files: ct_if+66: conditional jump that is neither the trap nor a loop exit
 ctx86 tests/crypto/ctlint/x86bad.files: ct_andand+49: conditional jump that is neither the trap nor a loop exit
 ctx86 tests/crypto/ctlint/x86bad.files: ct_call_plain+44: call to a function that is not ct_
-ctx86 tests/crypto/ctlint/x86bad.files: ct_while_break+132: conditional jump that is neither the trap nor a loop exit
-ctx86 tests/crypto/ctlint/x86bad.files: 6 ct_ 949 B 13 trap 2 loop 2 call 4 v
+ctx86 tests/crypto/ctlint/x86bad.files: ct_while_break+121: conditional jump that is neither the trap nor a loop exit
+ctx86 tests/crypto/ctlint/x86bad.files: 6 ct_ 954 B 14 trap 2 loop 1 call 4 v

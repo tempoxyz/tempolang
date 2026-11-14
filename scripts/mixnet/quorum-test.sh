@@ -9,7 +9,10 @@
 # when a phase does not behave as expected.
 # usage: scripts/mixnet/quorum-test.sh "<OFF names>" <CRIT name> [secs]
 # env: MIXNET (default ~/mixnet/net), RPC (default: the first registered
-#      tempo validator that is not OFF or CRIT), RESUME (default 300)
+#      tempo validator that is not OFF or CRIT), RESUME (default 300),
+#      WITNESS (a tl-validator node that is not OFF or CRIT: its log's
+#      highest "F ... n=<height>" is the finalized height instead of an
+#      RPC's; the default when every tempo validator is OFF or CRIT)
 set -u
 OFF=$1; CRIT=$2; SECS=${3:-90}; RESUME=${RESUME:-300}
 D=$(cd "$(dirname "$0")" && pwd); N="$D/node.sh"
@@ -19,10 +22,19 @@ if [ -z "${RPC:-}" ]; then
     [ "$(cat "$d/kind" 2> /dev/null)" = tempo ] && [ "$(cat "$d/role" 2> /dev/null)" = validator ] &&
       [ -f "$d/rpc" ] && { RPC=$(cat "$d/rpc"); break; }; done
 fi
-[ -n "${RPC:-}" ] || { echo "quorum-test: no tempo validator left to watch" >&2; exit 2; }
+if [ -z "${RPC:-}" ] && [ -z "${WITNESS:-}" ]; then
+  for d in "$MIXNET"/run/*/; do n=$(basename "$d"); case " $OFF $CRIT " in *" $n "*) continue;; esac
+    [ "$(cat "$d/kind" 2> /dev/null)" = tl-validator ] && { WITNESS=$n; break; }; done
+fi
+[ -n "${RPC:-}" ] || [ -n "${WITNESS:-}" ] || { echo "quorum-test: no tempo or tl validator left to watch" >&2; exit 2; }
+if [ -n "${WITNESS:-}" ]; then
+  WL=$(cat "$MIXNET/run/$WITNESS/log" 2> /dev/null || echo "$MIXNET/run/$WITNESS/out"); RPC="log:$WITNESS"
+  fin() { awk '$1 == "F" { for (i = 4; i <= NF; i++) if ($i ~ /^n=/ && substr($i, 3) + 0 > m) m = substr($i, 3) + 0 } END { print m + 0 }' "$WL"; }
+else
 fin() { curl -s -m 5 -X POST -H 'content-type: application/json' \
   --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}' "$RPC" |
   jq -r '.result.number // "0x0"' | xargs printf '%d'; }
+fi
 L=$MIXNET/quorum.log; bad=0
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$L"; }
 log "start off=[$OFF] crit=$CRIT rpc=$RPC fin=$(fin)"
