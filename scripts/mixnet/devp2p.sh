@@ -78,7 +78,7 @@ done
 # the tempo peers connect within a redial period or two
 sleep 15
 echo "devp2p: ${TLS[*]} serve RPC and propose after ${t}s; tempo finalized $(fin "$TEMPO")"
-for n in "${TLS[@]}"; do echo "  $n: $(logf "$n" | grep -m1 '^devp2p: enode' | cut -c1-40)... $(logf "$n" | grep -o 'devp2p peers live/ever/dropped/dup/bad [0-9/]*' | tail -1)"; done
+for n in "${TLS[@]}"; do echo "  $n: $(logf "$n" | grep -m1 '^devp2p: enode' | cut -c1-40)... $(logf "$n" | grep -o 'devp2p peers live/ever/dropped/dup/bad/dialfail/ratelimited [0-9/]*' | tail -1)"; done
 HX='function hx(s,  i, v) { s = tolower(s); sub(/^0x/, "", s); v = 0; for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }'
 # receipts of the hashes in $1 from the tempo RPC into $2: "<hash> <status> <number> <blockhash>"
 receipts() {

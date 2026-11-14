@@ -26,10 +26,13 @@
 #      CACHE (val-input.sh's cache, default JOURNAL.input; the node input
 #      itself goes to JOURNAL.node; refreshed every REFRESH seconds, default
 #      30, and a restart starts from it without waiting on an RPC),
-#      MEMPOOL (1, the default: scripts/node-devnet/mempool-feed.sh copies
-#      the RPCs' pending transactions to JOURNAL.mempool, emptied at each
-#      start, which the node input names on an "M" line, and the validator
-#      builds its proposals from them; 0: empty proposals),
+#      MEMPOOL (1, the default without DEVP2P: scripts/node-devnet/
+#      mempool-feed.sh copies the RPCs' pending transactions to
+#      JOURNAL.mempool, emptied at each start, which the node input names on
+#      an "M" line, and the validator builds its proposals from them; 2, the
+#      default with DEVP2P=1: the "M" file without the feed, as devp2p
+#      delivers the tempo nodes' pool and the feed's copies were refused as
+#      duplicates after being read, parsed and hashed; 0: empty proposals),
 #      HTTP (a port: "H <port>" on the node input, so the validator serves
 #      the JSON-RPC on 127.0.0.1:HTTP and its eth_sendRawTransaction feeds
 #      its block builder; default none),
@@ -125,10 +128,15 @@ V=$$
   done ) < /dev/null > /dev/null 2>&1 &
 RF=$!
 FD=
-if [ "${MEMPOOL:-1}" = 1 ]; then
+MP_DEF=1
+[ "${DEVP2P:-0}" = 1 ] && MP_DEF=2
+MEMPOOL=${MEMPOOL:-$MP_DEF}
+if [ "$MEMPOOL" = 1 ] || [ "$MEMPOOL" = 2 ]; then
   : > "$J.mempool"
-  sh "$R/scripts/node-devnet/mempool-feed.sh" "$RPCS" "$J.mempool" < /dev/null > /dev/null 2>&1 &
-  FD=$!
+  if [ "$MEMPOOL" = 1 ]; then
+    sh "$R/scripts/node-devnet/mempool-feed.sh" "$RPCS" "$J.mempool" < /dev/null > /dev/null 2>&1 &
+    FD=$!
+  fi
   { echo "M $J.mempool"; cat "$J.node"; } > "$J.node.m" && mv "$J.node.m" "$J.node"
 fi
 if [ -n "${HTTP:-}" ]; then
