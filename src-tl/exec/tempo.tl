@@ -51,7 +51,7 @@ var tp_miss: u64;         // 1: state.tl misses load from state_* (node adapter)
 // at its first real access. tp_live_empty: the iface found the account in
 // the state (an EIP-161-empty account that exists is live, so a touch
 // deletes it). tp_cur: the slot / entry the iface is asked to load.
-var tp_load_failed: u64;
+@range(1) var tp_load_failed: u64;
 var tp_live_empty: u64;
 var tp_warming: u64;
 var tp_blobfee_fixed: u64;   // 1: ev_blobfee is set per block by the embedder (tx.tl keeps it)
@@ -131,10 +131,52 @@ fn tempo_registered(addr_w: u64) -> u64 {
 // The TIP-1108 config commitment of account slot i (32 bytes, zero when
 // it has none): as loaded by tp_cc_load, or as tp_cc_set last wrote it.
 fn tp_cc_ptr(i: u64) -> u64 {
+    tp_cc_alloc();
+    return tp_cc + 32 * i;
+}
+
+// The lazily allocated per-slot tables (32 * SX_MAXA bytes each, kept
+// below 2^47 by arena_alloc): each allocates on first use.
+@trusted("arena allocation on first use") fn tp_cc_alloc() -> u64 {
     if tp_cc == 0 {
         tp_cc = arena_alloc(32 * 65536);
     }
-    return tp_cc + 32 * i;
+    return 0;
+}
+@trusted("arena allocation on first use") fn tp_chh_alloc() -> u64 {
+    if tp_chh == 0 {
+        tp_chh = arena_alloc(32 * 65536);
+    }
+    return 0;
+}
+@trusted("arena allocation on first use") fn tp_cmiss_alloc() -> u64 {
+    if tp_cmiss_h == 0 {
+        tp_cmiss_h = arena_alloc(32 * 65536);
+    }
+    return 0;
+}
+
+// The node's state interface (node/iface.tl), as the embedder links it:
+// tempo_iface_stub.tl in exec builds, the node's state in node builds.
+// It is outside this build's checked code; these are its only callers
+// in the lazy-load hooks.
+@trusted("node state interface: the embedder's state_account") fn tp_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+    return state_account(addr20, bal32, codehash32);
+}
+@trusted("node state interface: the embedder's state_sload") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    return state_sload(addr20, slot32, out32);
+}
+@trusted("node state interface: the embedder's state_code") fn tp_if_code(codehash32: u64) -> u64 {
+    return state_code(codehash32);
+}
+@trusted("node state interface: the embedder's state_config_commitment") fn tp_if_cc(addr20: u64, out32: u64) -> u64 {
+    return state_config_commitment(addr20, out32);
+}
+@trusted("node state interface: the embedder's state_exists") fn tp_if_exists(addr20: u64) -> u64 {
+    return state_exists(addr20);
+}
+@trusted("node state interface: the embedder's state_has_storage") fn tp_if_has_storage(addr20: u64) -> u64 {
+    return state_has_storage(addr20);
 }
 
 // 1 when the n bytes at a and b are equal.
@@ -150,15 +192,13 @@ fn tp_beq(a: u64, b: u64, n: u64) -> u64 {
 }
 
 // A slot state.tl first sees without the node's lazy loads: no commitment.
-fn tp_cc_fresh(i: u64) -> u64 {
+@total fn tp_cc_fresh(i: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
     tp_ccd[i] = 0;
     if tp_cc != 0 {
-        let c = tp_cc + 32 * i;
-        let k = 0;
-        while k < 32 fuel 32 {
-            store8(c + k, 0);
-            k = k + 1;
-        }
+        w_store4(tp_cc + 32 * i, 0, 0, 0, 0);
     }
     return 0;
 }
@@ -185,8 +225,12 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
     return 0;
 }
 
-fn tp_cc_undo(i: u64, reg: u64, w: u64) -> u64 {
-    ev_move(tp_cc_ptr(i), w, 32);
+@total fn tp_cc_undo(i: u64, reg: u64, w: u64) -> u64 {
+    if i >= SX_MAXA || reg > 1 {
+        rt_fatal(99); return 0;
+    }
+    tp_cc_alloc();
+    w_copy(tp_cc + 32 * i, w);
     tp_reg[i] = reg;
     return 0;
 }
@@ -196,34 +240,27 @@ fn tp_cc_undo(i: u64, reg: u64, w: u64) -> u64 {
 // asked. The commitment is the account extension of Tempo's state
 // (node/iface.tl state_config_commitment); a status other than IF_OK
 // leaves the account unregistered and sets tp_cc_bad.
-fn tp_cc_load(i: u64, addr20: u64) -> u64 {
+@total fn tp_cc_load(i: u64, addr20: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
     tp_reg[i] = 0;
     tp_ccd[i] = 0;
     if tz_tempo < TEMPO_T14 {
         return 0;
     }
-    if tp_cc == 0 {
-        tp_cc = arena_alloc(32 * 65536);
-    }
+    tp_cc_alloc();
     let c = tp_cc + 32 * i;
-    let st = state_config_commitment(addr20, c);
+    let st = tp_if_cc(addr20, c);
     if st != IF_OK {
         if tp_cc_bad == 0 {
             tp_cc_bad = st;
         }
-        let k = 0;
-        while k < 32 fuel 32 {
-            store8(c + k, 0);
-            k = k + 1;
-        }
+        w_store4(c, 0, 0, 0, 0);
         return 0;
     }
-    let k = 0;
-    while k < 32 fuel 32 {
-        if load8(c + k) != 0 {
-            tp_reg[i] = 1;
-        }
-        k = k + 1;
+    if w_is_zero(c) == 0 {
+        tp_reg[i] = 1;
     }
     return 0;
 }
@@ -565,9 +602,9 @@ fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> u64 {
 }
 
 // 20 big-endian bytes of address word w in tp scratch k (0 or 1).
-fn tp_addr20(w: u64, k: u64) -> u64 {
-    let b = tp_tw(8 + 2 * k);
-    w_to_be(b, 0, w);
+@total @pre(k <= 1) fn tp_addr20(w: u64, k: u64) -> u64 {
+    let b = tp_t + 32 * (8 + 2 * k);
+    w_store_be32(b, w);
     return b + 12;
 }
 
@@ -880,6 +917,9 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
 // state_account / state_code / state_sload, unjournaled, as pre-tx state.
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
 fn tp_miss_acct(i: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
     tp_chv[i] = 0;
     tp_wbv[i] = 0;
     if tp_miss == 0 {
@@ -887,52 +927,48 @@ fn tp_miss_acct(i: u64) -> u64 {
         return 0;
     }
     let b = tp_mb;
-    w_to_be(b, 0, sx_addr + 32 * i);
+    w_store_be32(b, sx_addr + 32 * i);
     tp_cc_load(i, b + 12);
     tp_load_failed = 0;
     tp_live_empty = 0;
     tp_cur = i;
-    let st = state_account(b + 12, b + 32, b + 64);
+    let st = tp_if_account(b + 12, b + 32, b + 64);
     tp_apend[i] = tp_load_failed;
     if st != IF_OK {
         return 0;
     }
     let bw = sx_bal + 32 * i;
-    w_from_be(bw, b, 32, 32);
+    w_load_be32(bw, b + 32);
     sx_nonce[i] = if_nonce;
     let empty = tp_empty_hash_at(b + 64);
     tp_cmiss[i] = 0;
     tp_load_failed = 0;
-    if empty == 0 && state_code(b + 64) == IF_OK && if_code_len != 0 {
+    if empty == 0 && tp_if_code(b + 64) == IF_OK && if_code_len != 0 {
         // the analysed copy kept by code hash (evm.tl ev_pac_get), else a
         // copy on the state heap for this transaction
         let c = ev_pac_get(b + 64, if_code, if_code_len);
         if c == 0 {
             c = sx_halloc(if_code_len);
-            ev_move(c, if_code, if_code_len);
+            sx_bytes_copy(c, if_code, if_code_len);
         }
         sx_code[i] = c;
         sx_clen[i] = if_code_len;
     }
     if tp_load_failed == 0 && tp_apend[i] == 0 && (empty == 1 || sx_clen[i] != 0) {
-        if tp_chh == 0 {
-            tp_chh = arena_alloc(32 * 65536);
-        }
-        ev_move(tp_chh + 32 * i, b + 64, 32);
+        tp_chh_alloc();
+        w_copy(tp_chh + 32 * i, b + 64);
         tp_chp[i] = sx_code[i];
         tp_chl[i] = sx_clen[i];
         tp_chv[i] = 1;
     }
     if tp_load_failed == 1 {
-        if tp_cmiss_h == 0 {
-            tp_cmiss_h = arena_alloc(32 * 65536);
-        }
+        tp_cmiss_alloc();
         tp_cmiss[i] = 1;
-        ev_move(tp_cmiss_h + 32 * i, b + 64, 32);
+        w_copy(tp_cmiss_h + 32 * i, b + 64);
     }
     if if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0 || tp_live_empty == 1 {
         sx_live[i] = 1;
-    } else if state_exists(b + 12) == 1 {
+    } else if tp_if_exists(b + 12) == 1 {
         // An existing empty account (EIP-161): live, so EXTCODEHASH answers
         // keccak("") and a touch deletes it (state_destroy at write-back).
         sx_live[i] = 1;
@@ -965,38 +1001,48 @@ fn tp_miss_acct(i: u64) -> u64 {
 
 // state.tl: account slot i was found already there. A soft load of it that
 // failed is retried (the iface reports the database error unless soft).
-fn tp_hit_acct(i: u64) -> u64 {
+@total fn tp_hit_acct(i: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
     if tp_apend[i] == 0 || tp_warming == 1 || tp_miss == 0 {
         return 0;
     }
     let b = tp_mb;
-    w_to_be(b, 0, sx_addr + 32 * i);
+    w_store_be32(b, sx_addr + 32 * i);
     tp_load_failed = 0;
     tp_cur = i;
-    state_account(b + 12, b + 32, b + 64);
+    tp_if_account(b + 12, b + 32, b + 64);
     tp_apend[i] = tp_load_failed;
     return 0;
 }
 
 // state.tl: storage entry e was found already there (same retry rule).
-fn tp_hit_slot(e: u64) -> u64 {
+@total fn tp_hit_slot(e: u64) -> u64 {
+    if e >= SX_MAXS {
+        rt_fatal(99); return 0;
+    }
     if tp_spend[e] == 0 || tp_warming == 1 || tp_miss == 0 {
         return 0;
     }
-    let a = sx_ent(e);
+    let a = sx_sto + SX_SE * e;
+    let ai = sx_ef(e, 0);
+    if ai >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
     let b = tp_mb;
-    w_to_be(b, 0, sx_addr + 32 * load64(a));
-    w_to_be(b, 32, a + 8);
+    w_store_be32(b, sx_addr + 32 * ai);
+    w_store_be32(b + 32, a + 8);
     tp_load_failed = 0;
     tp_cur = e;
-    state_sload(b + 12, b + 32, b + 64);
+    tp_if_sload(b + 12, b + 32, b + 64);
     tp_spend[e] = tp_load_failed;
     return 0;
 }
 
 // keccak256("") = c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470
 // 1 when the 32 bytes at p are keccak256(""): its words as load64 reads them.
-fn tp_empty_hash_at(p: u64) -> u64 {
+@trusted("raw limb access: its argument is a 32-byte cell") fn tp_empty_hash_at(p: u64) -> u64 {
     if load64(p) != 0x3c23f7860146d2c5 || load64(p + 8) != 0xc003c7dcb27d7e92 {
         return 0;
     }
@@ -1015,22 +1061,29 @@ fn tp_empty_hash_byte(k: u64) -> u64 {
     return (load64(w + 8 * (3 - k / 8)) >> (8 * (7 - k % 8))) & 255;
 }
 
-fn tp_miss_slot(e: u64) -> u64 {
+@total fn tp_miss_slot(e: u64) -> u64 {
     if tp_miss == 0 {
         return 0;
     }
-    let a = sx_ent(e);
+    if e >= SX_MAXS {
+        rt_fatal(99); return 0;
+    }
+    let a = sx_sto + SX_SE * e;
+    let ai = sx_ef(e, 0);
+    if ai >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
     let b = tp_mb;
-    w_to_be(b, 0, sx_addr + 32 * load64(a));
-    w_to_be(b, 32, a + 8);
+    w_store_be32(b, sx_addr + 32 * ai);
+    w_store_be32(b + 32, a + 8);
     tp_load_failed = 0;
     tp_cur = e;
-    let st = state_sload(b + 12, b + 32, b + 64);
+    let st = tp_if_sload(b + 12, b + 32, b + 64);
     tp_spend[e] = tp_load_failed;
     if st != IF_OK {
         return 0;
     }
-    w_from_be(a + 40, b, 64, 32);
+    w_load_be32(a + 40, b + 64);
     w_copy(a + 72, a + 40);
     return 0;
 }
@@ -1041,11 +1094,14 @@ fn tp_miss_slot(e: u64) -> u64 {
 // earlier in the block was already destroyed there. Known gap: slots the
 // running tx zeroed that the node still holds read as storage (the node is
 // written back only after the tx).
-fn tp_miss_has_storage(i: u64) -> u64 {
+@total fn tp_miss_has_storage(i: u64) -> u64 {
     if tp_miss == 0 {
         return 0;
     }
-    if state_has_storage(tp_addr20(sx_addr + 32 * i, 0)) == 1 {
+    if i >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
+    if tp_if_has_storage(tp_addr20(sx_addr + 32 * i, 0)) == 1 {
         return 1;
     }
     return 0;
