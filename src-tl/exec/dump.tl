@@ -54,7 +54,7 @@ var dp_ts: [u64; DP_MAXTOK];
 var dp_tl: [u64; DP_MAXTOK];
 var dp_nt: u64;
 var dp_blen: u64;
-var dp_env: u64;          // ENV_N words
+@range(140737488355328) var dp_env: u64;          // ENV_N words
 var dp_lastj: u64;
 var dp_fork: u64;
 var dp_tempo: u64;        // TEMPO_x of the case (TEMPO_NONE on Ethereum forks)
@@ -62,10 +62,10 @@ var dp_ls: u64;           // label bytes of the current case
 var dp_ll: u64;
 var dp_kw: u64;           // scratch words for dumps
 var dp_vw: u64;
-var dp_hash: u64;         // 32-byte digest buffer
+@range(140737488355328) var dp_hash: u64;         // 32-byte digest buffer
 var dp_inited: u64;
 var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
-var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
+@range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
 
 fn dp_init() -> u64 {
     if dp_inited {

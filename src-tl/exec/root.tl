@@ -5,7 +5,7 @@
 // Storage is walked straight over state.tl's slot table (sx_ent, as
 // sto_slot does, but in one pass per account instead of one per slot).
 
-var er_buf: u64;
+@range(140737488355328) var er_buf: u64;
 
 // store/mpt.tl defines st_keccak256 over crypto/keccak.tl.
 

@@ -13,12 +13,12 @@
 const PC_OUT_CAP = 1048576;
 
 var pc_gas: u64;
-var pc_out: u64;
+@range(140737488355328) var pc_out: u64;
 var pc_out_len: u64;
 var pc_ready: u64;
 var pc_fork: u64;
 var pc_h: [u64; 8];
-var pc_blk: u64;
+@range(140737488355328) var pc_blk: u64;
 
 fn pc_init() -> u64 {
     if pc_ready == 1 {
@@ -34,7 +34,7 @@ fn pc_init() -> u64 {
 // Highest precompile address of the fork.
 // Also records the fork for pc_call (callers ask pc_count(fork) before
 // calling a precompile).
-fn pc_count(fork: u64) -> u64 {
+@total fn pc_count(fork: u64) -> u64 {
     pc_fork = fork;
     if fork >= FORK_PRAGUE {
         return 17;
@@ -44,7 +44,7 @@ fn pc_count(fork: u64) -> u64 {
 
 // 1 if address n (low word of an address with zero upper words) is a
 // precompile in the fork: 1..pc_count(fork), plus 0x100 P256VERIFY from Osaka.
-fn pc_is_precompile(n: u64, fork: u64) -> u64 {
+@total fn pc_is_precompile(n: u64, fork: u64) -> u64 {
     let c = pc_count(fork);
     if n >= 1 && n <= c {
         return 1;
@@ -132,7 +132,7 @@ fn pc_sha256(buf: u64, off: u64, len: u64, out: u64) -> u64 {
 // hashing the same buffer in a loop pays the hash once) ---
 
 const PC_MEMO_CAP = 1048576;
-var pc_memo_buf: u64;
+@range(140737488355328) var pc_memo_buf: u64;
 var pc_memo_n: u64;
 var pc_memo_len: u64;
 var pc_memo_out: [u64; 4];

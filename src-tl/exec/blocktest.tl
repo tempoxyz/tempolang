@@ -141,14 +141,14 @@ var bt_fb: u64;             // fork from timestamp 15000 on
 var bt_target: [u64; 8];    // blob schedule per fork id
 var bt_bmax: [u64; 8];
 var bt_frac: [u64; 8];
-var bt_head: u64;           // header records
-var bt_cur: u64;
+@range(140737488355328) var bt_head: u64;           // header records
+@range(140737488355328) var bt_cur: u64;
 var bt_gen: u64;            // genesis header
-var bt_ring: u64;           // 256 block hashes by number % 256 (evm.tl ev_bh)
+@range(140737488355328) var bt_ring: u64;           // 256 block hashes by number % 256 (evm.tl ev_bh)
 var bt_err: u64;            // last rejection reason
 var bt_errn: u64;           // its number (txerr)
-var bt_w: u64;              // scratch words bt_w + 32k, k < 32
-var bt_b: u64;              // 4096 scratch bytes
+@range(140737488355328) var bt_w: u64;              // scratch words bt_w + 32k, k < 32
+@range(140737488355328) var bt_b: u64;              // 4096 scratch bytes
 var bt_sbuf: u64;           // signing payloads, request hashing (mmap'd)
 var bt_rbuf: u64;           // receipts (mmap'd)
 var bt_rtop: u64;
@@ -157,8 +157,8 @@ var bt_rlen: u64;
 var bt_toff: u64;
 var bt_tlen: u64;
 var bt_ntx: u64;
-var bt_bloom: u64;          // block bloom, 256 bytes
-var bt_tbloom: u64;         // tx bloom, 256 bytes
+@range(140737488355328) var bt_bloom: u64;          // block bloom, 256 bytes
+@range(140737488355328) var bt_tbloom: u64;         // tx bloom, 256 bytes
 var bt_dep: u64;            // EIP-6110 deposit requests (mmap'd)
 var bt_deplen: u64;
 var bt_q1: u64;             // EIP-7002 output
@@ -179,8 +179,8 @@ var bt_wds: u64;            // withdrawals list payload
 var bt_wde: u64;
 var bt_txty: u64;
 var bt_nblobs: u64;
-var bt_depaddr: u64;        // 20 bytes
-var bt_depsig: u64;         // 32 bytes
+@range(140737488355328) var bt_depaddr: u64;        // 20 bytes
+@range(140737488355328) var bt_depsig: u64;         // 32 bytes
 var bt_why: u64;            // argv[1] = why
 
 fn bt_names_init() -> u64 {
@@ -345,14 +345,14 @@ fn bt_network(n: u64) -> u64 {
     return 0;
 }
 
-fn bt_fork_at(ts: u64) -> u64 {
+@total fn bt_fork_at(ts: u64) -> u64 {
     if ts >= 15000 {
         return bt_fb;
     }
     return bt_fa;
 }
 
-fn bt_exec_fork(f: u64) -> u64 {
+@total fn bt_exec_fork(f: u64) -> u64 {
     if f > BF_OSAKA {
         return FORK_OSAKA;
     }
@@ -417,7 +417,7 @@ fn bt_config(test: u64) -> u64 {
 // ---- header ----
 
 // Offset of 32-byte hash field i, or 0 when field i is not one.
-fn bt_hash_off(i: u64) -> u64 {
+@total fn bt_hash_off(i: u64) -> u64 {
     if i == 0 { return H_PARENT + 1; }
     if i == 1 { return H_OMMERS + 1; }
     if i == 3 { return H_STATE + 1; }
@@ -1077,7 +1077,7 @@ fn bt_withdrawals() -> u64 {
 
 // ---- the block ----
 
-fn bt_fail_blk(e: u64) -> u64 {
+@total fn bt_fail_blk(e: u64) -> u64 {
     bt_err = e;
     return 1;
 }
@@ -1726,8 +1726,8 @@ const BM_N = 25;
 const BM_ACCEPT = 23;       // 23: extra data of 32 bytes; 24: gas limit up by adj - 1 (no txs)
 var bt_mode_mut: u64;
 var bt_mbuf: u64;           // the mutant block (mmap'd)
-var bt_mbase: u64;          // the last valid block's header record
-var bt_mzero: u64;          // 40 zero bytes (extra data)
+@range(140737488355328) var bt_mbase: u64;          // the last valid block's header record
+@range(140737488355328) var bt_mzero: u64;          // 40 zero bytes (extra data)
 var bt_mkill: u64;
 var bt_mtot: u64;
 

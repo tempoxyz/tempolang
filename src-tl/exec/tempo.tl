@@ -31,19 +31,19 @@ const TP_MAX = 18446744073709551615;
 
 var tp_inited: u64;
 var tp_millis: u64;       // header timestamp_millis_part (0..999)
-var tp_t: u64;            // scratch words tp_t + 32k, k < 16
-var tp_env: u64;          // TPE record handed to the precompile seams
+@range(140737488355328) var tp_t: u64;            // scratch words tp_t + 32k, k < 16
+@range(140737488355328) var tp_env: u64;          // TPE record handed to the precompile seams
 var tp_env_ext: u64;      // nonzero: a caller-owned env record (node adapter)
-var tp_cred: u64;         // STORAGE_CREDITS_ADDRESS 0x1060..00 as a word
+@range(140737488355328) var tp_cred: u64;         // STORAGE_CREDITS_ADDRESS 0x1060..00 as a word
 var tp_reg: [u8; 65536];  // configurable-account registration per account slot (SX_MAXA)
-var tp_cc: u64;           // 32 * SX_MAXA: the slot's TIP-1108 config commitment as loaded (node build)
+@range(140737488355328) var tp_cc: u64;           // 32 * SX_MAXA: the slot's TIP-1108 config commitment as loaded (node build)
 var tp_ccd: [u8; 65536];  // the slot's commitment was written (tp_cc_set) since it was loaded or written back
 var tp_cc_bad: u64;       // the node could not give a loaded account's commitment (state_config_commitment's
                           // status, sticky until tempo_cc_reset): the embedder makes the block unavailable
 var tp_caller: u64;       // 1 + account slot of the caller for a top-level precompile call, else 0
 var tp_unsup: u64;        // count of seam calls answered IF_UNAVAILABLE
 var tp_miss: u64;         // 1: state.tl misses load from state_* (node adapter)
-var tp_mb: u64;           // 128 scratch bytes for the miss hooks
+@range(140737488355328) var tp_mb: u64;           // 128 scratch bytes for the miss hooks
 // Lazy-load retries (SPF zone EVM; other ifaces never set tp_load_failed):
 // an iface sets tp_load_failed when a load it was asked to make softly (a
 // warm-only address) failed; the entry then stays absent and every later
@@ -58,7 +58,7 @@ var tp_blobfee_fixed: u64;   // 1: ev_blobfee is set per block by the embedder (
 var tp_cur: u64;
 var tp_apend: [u8; 65536];   // SX_MAXA
 var tp_cmiss: [u8; 65536];   // the account's code was missing (the iface set tp_load_failed in state_code)
-var tp_cmiss_h: u64;         // 32 * SX_MAXA: its code hash
+@range(140737488355328) var tp_cmiss_h: u64;         // 32 * SX_MAXA: its code hash
 // The code hash the node gave with slot i's account (tp_miss_acct), while
 // the slot still holds the code loaded with it (same buffer and length;
 // exec never changes a code buffer in place, it points the slot at a new
@@ -66,7 +66,7 @@ var tp_cmiss_h: u64;         // 32 * SX_MAXA: its code hash
 var tp_chv: [u8; 65536];     // valid
 var tp_chp: [u64; 65536];    // the code buffer it describes
 var tp_chl: [u64; 65536];    // its length
-var tp_chh: u64;             // 32 * SX_MAXA: the hash
+@range(140737488355328) var tp_chh: u64;             // 32 * SX_MAXA: the hash
 var tp_code_retry: u64;      // 1 while tp_code_load asks the iface to report the missing code
 // What tp_write_back last wrote for slot i (valid while tp_wbv[i] is 1:
 // cleared when the slot is made or reused, tp_miss_acct, and when the
@@ -78,7 +78,7 @@ var tp_wbv: [u8; 65536];
 var tp_wbn: [u64; 65536];    // nonce
 var tp_wbc: [u64; 65536];    // code buffer
 var tp_wbl: [u64; 65536];    // code length
-var tp_wbb: u64;             // 32 * SX_MAXA: balance (word)
+@range(140737488355328) var tp_wbb: u64;             // 32 * SX_MAXA: balance (word)
 var tp_n_wb_skip: u64;       // accounts not written again (stats)
 var tp_spend: [u8; 524288];  // SX_MAXS
 
@@ -98,11 +98,11 @@ fn tp_init() -> u64 {
     return 0;
 }
 
-fn tp_tw(k: u64) -> u64 {
+@total @pre(k < 16) fn tp_tw(k: u64) -> u64 {
     return tp_t + 32 * k;
 }
 
-fn tempo_set_millis(m: u64) -> u64 {
+@total fn tempo_set_millis(m: u64) -> u64 {
     tp_millis = m;
     return 0;
 }
@@ -123,7 +123,7 @@ fn tempo_registered(addr_w: u64) -> u64 {
 }
 
 // Starts a block: forgets an earlier block's unavailable commitment.
-fn tempo_cc_reset() -> u64 {
+@total fn tempo_cc_reset() -> u64 {
     tp_cc_bad = 0;
     return 0;
 }
@@ -598,11 +598,11 @@ fn tp_env_rec() -> u64 {
 // reference's mutate() rejects TIP-20 writes there), tp_pc_is_delegate() is
 // 1 for DELEGATECALL / CALLCODE into a precompile (DelegateCallNotAllowed).
 // A top-level tx call has both 0.
-fn tp_pc_is_static() -> u64 {
+@total fn tp_pc_is_static() -> u64 {
     return ev_pc_static;
 }
 
-fn tp_pc_is_delegate() -> u64 {
+@total fn tp_pc_is_delegate() -> u64 {
     return ev_pc_delegate;
 }
 
@@ -657,7 +657,7 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: u64) -> u64 {
 // TempoPrecompiles::warm_addresses = base only, lib.rs:260): Tempo
 // precompile addresses (TIP-20, fee manager, ...) are NOT prewarmed.
 // Returns the fork whose built-in precompile set and pricing apply.
-fn tp_pc_fork(fork: u64) -> u64 {
+@total fn tp_pc_fork(fork: u64) -> u64 {
     if gas_tempo != TEMPO_NONE && gas_tempo < TEMPO_T1C && fork > FORK_PRAGUE {
         return FORK_PRAGUE;
     }
@@ -693,7 +693,7 @@ fn tp_warm_precompiles(fork: u64) -> u64 {
 // no gas; on Tempo L1 zone_commitment_reads_gas is 0, and non-AA txs have no
 // configurable roles, so a non-AA tx's validation gas is always 0 and only
 // the validity check is observable.
-fn tp_root_key_retired(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn tp_root_key_retired(i: u64) -> u64 {
     if gas_tempo < TEMPO_T14 {
         return 0;
     }
@@ -732,7 +732,7 @@ fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> u64 {
 // call (one-shot), so a caller can compute intrinsic gas before it builds
 // the journal's warm set; unarmed, tp_aa_access_gas reads sx_warm.
 const TP_PW_MAX = 8194;          // caller, first target, access list (TZ_MAXAL)
-var tp_pw: u64;                  // TP_PW_MAX words
+@range(140737488355328) var tp_pw: u64;                  // TP_PW_MAX words
 var tp_pw_n: u64;
 var tp_pw_on: u64;
 
@@ -942,7 +942,7 @@ fn tp_miss_acct(i: u64) -> u64 {
 
 // The EVM loads account i's code (CALL family, EXTCODESIZE, EXTCODECOPY):
 // code a lazy witness lacked is reported by the iface (revm code_by_hash).
-fn tp_code_load(i: u64) -> u64 {
+@pre(i < SX_MAXA) fn tp_code_load(i: u64) -> u64 {
     if tp_cmiss[i] == 0 || tp_miss == 0 {
         return 0;
     }
@@ -955,7 +955,7 @@ fn tp_code_load(i: u64) -> u64 {
 
 // EXTCODEHASH of account i when its code was missing: the account's code
 // hash (revm reads no code for it). Returns 1 with d set, else 0.
-fn tp_code_hash(i: u64, d: u64) -> u64 {
+@pre(i < SX_MAXA) fn tp_code_hash(i: u64, d: u64) -> u64 {
     if tp_cmiss[i] == 0 {
         return 0;
     }

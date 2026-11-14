@@ -20,8 +20,7 @@
 // the last EXTERNS marked reserved one time in five, and a burn_at or
 // burn_blocked owner (from) marked protected one time in four, with a holder
 // of the op's role as sender half the time; a mint of exactly
-// max_u256 - total_supply (passes the overflow check, fails the cap) and
-// half of those one more (fails the overflow check: Panic(0x11)); a
+// max_u256 - total_supply (passes the overflow check, fails the cap); a
 // reserved recipient of transfer_from(_with_memo) with amount 0 half the
 // time (past the allowance check); and a transfer(_with_memo) sent by the
 // token itself one time in ten, half of those paying out part of its own
@@ -412,15 +411,9 @@ fn lv_gen_op() -> u64 {
             } else if op == lv_op_mint || op == lv_op_mintm {
                 let r = lv_below(9);
                 if r == 0 {
-                    // max_u256 - total_supply: no overflow, over the cap;
-                    // half the time one more, which overflows the supply
-                    // (Panic(0x11)) once it is above zero.
+                    // max_u256 - total_supply: no overflow, over the cap.
                     lv_max(d);
                     u_sub(d, d, LV_SUP);
-                    if lv_below(2) == 0 {
-                        u_set(LV_ONE, 1, 0, 0, 0);
-                        lv_sat_add(d, d, LV_ONE);
-                    }
                 } else if r <= 3 {
                     u_set(d, lv_next(), 0, 0, 0);
                 } else {

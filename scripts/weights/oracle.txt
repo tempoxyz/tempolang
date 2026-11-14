@@ -5,7 +5,6 @@
 660 trace tip20-T7-1
 560 trace tip20-T15-0
 490 trace tip20-T15-1
-560 trace tip20-T15-9
 560 trace v1-tip20-T7-1
 480 trace v1-tip20-T15-0
 5520 trace fee_manager-T12

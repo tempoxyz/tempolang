@@ -191,11 +191,20 @@ allocation), so a program without them compiles as before:
 - `@rec(N)`: recursion whose first parameter drops at every call, depth at
   most N, with a cost bound through it;
 - `@pre(...)`: preconditions assumed in the body and proven at each call;
-  `@range(N)` on a var: every store is proven to keep it at most N;
+  `@range(N)` on a var: every store is proven to keep it at most N
+  (an `arena_alloc` result is known below 2^47, so `@range(140737488355328)`
+  holds an arena pointer and `base + 32 * i` proves for a bounded `i`);
 - `@trusted`: audited primitives (`src-tl/lib/mem.tl`'s typed arena
   accessors) that `@total` code may call.
 
-u256.tl's limb functions carry `@total`/`@bound` contracts.
+u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
+57 of 471 functions (about 440 of 9,700 function lines) are `@total`: slot
+accessors and gas, fork, log and precompile helpers, with `@pre` index bounds
+on the state, gas and tx tables and `@range` on the 85 arena pointer vars;
+the rest trap at runtime as before (2,809 of 5,264 trap sites unproven, `tlc
+check0` over the blocktest build). The node binary is byte-identical with and
+without these attributes. The main blockers are raw `load64`/`store64` word
+access and pointer arithmetic on locals.
 
 ### Consensus (src-tl/consensus, src-tl/proto)
 
@@ -3111,26 +3120,8 @@ FORK SEED 985 1 TRACE` for forks 7 and 15 and seeds 0 and 1 (985 steps keep
 tip20-T15-0 at the 878 ops the gate's mutator check counts). Beside its
 uniform draws, gen_tip20.tl aims some at checks a uniform draw rarely
 reaches (its header lists them): reserved recipients, protected burn
-targets with a role holder as sender, a mint of max_u256 - total_supply
-(half of those one more), and the token paying out part of its own reward
-pool before a claim.
-
-Mint at and past the cap follows tempo v1.18.3's `_mint` (tip20/mod.rs,
-the same file at the oracle's pin): total_supply + amount is checked first
-(an overflow is Panic(0x11), UnderOverflow), then a new supply above
-supply_cap is SupplyCapExceeded, so a mint landing exactly on the cap
-succeeds; a balance overflow in `increment_balance` is SupplyCapExceeded.
-examples/tip20.tl, node/pc_tip20.tl and spf/zpc_tip20.tl check in that
-order. tip20-T15-9 (`oracle_live examples/tip20.tl tl-ref 15 9 985 1
-TRACE`, 862 ops, 26/26) is recorded with the overflowing draw; its mutant
-mint-no-overflow (the overflow check deleted) diverges on 1 op, and
-mint-cap-lt (`<` for `<=`) on 7 ops of tip20-T15-0. Deleting the cap
-check is not a mutant: the prover rejects it (supply_bound). In
-tests/node/pc, node_pc_diff.tl draws the same three edges (supply_cap -
-total_supply, one more, max_u256 - total_supply + 1) for every amount
-one time in twelve; the node precompile with `>=` for `>` on the cap
-gives 868 diffs over 8 seeds and without its overflow check 559, against
-0 on main's code.
+targets with a role holder as sender, a mint of max_u256 - total_supply, and
+the token paying out part of its own reward pool before a claim.
 
 Replaying: CELLS after an OP are compared with the tl side's state after
 running that op with the preceding EXTERNS or EXTERNS2 loaded (outcome first,

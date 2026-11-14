@@ -37,9 +37,9 @@ const J_CMASK = 12;
 const J_CC = 13;      // TIP-1108 config commitment (tempo.tl tp_cc_set): b = old registration, w = old 32 bytes
 
 var sx_inited: u64;
-var sx_addr: u64;
-var sx_bal: u64;
-var sx_ahash: u64;
+@range(140737488355328) var sx_addr: u64;
+@range(140737488355328) var sx_bal: u64;
+@range(140737488355328) var sx_ahash: u64;
 var sx_aslot: [u64; SX_MAXA];
 var sx_nonce: [u64; SX_MAXA];
 var sx_code: [u64; SX_MAXA];
@@ -52,19 +52,19 @@ var sx_touch: [u8; SX_MAXA];
 var sx_cmask: [u8; SX_MAXA];  // created over pre-existing storage this tx (sx_mask_created)
 var sx_gone: [u8; SX_MAXA];   // deleted by sx_tx_end and not yet written back (node_adapter)
 var sx_n: u64;
-var sx_sto: u64;
-var sx_shash: u64;
+@range(140737488355328) var sx_sto: u64;
+@range(140737488355328) var sx_shash: u64;
 var sx_sn: u64;
-var sx_ts: u64;
-var sx_thash: u64;
+@range(140737488355328) var sx_ts: u64;
+@range(140737488355328) var sx_thash: u64;
 var sx_tn: u64;
-var sx_heap: u64;
+@range(140737488355328) var sx_heap: u64;
 var sx_htop: u64;
-var sx_zero: u64;
+@range(140737488355328) var sx_zero: u64;
 var jr_k: [u8; SX_JMAX];
 var jr_a: [u64; SX_JMAX];
 var jr_b: [u64; SX_JMAX];
-var jr_w: u64;
+@range(140737488355328) var jr_w: u64;
 var jr_n: u64;
 var sx_refund: u64;
 var sx_gen: u64;           // bumped by sx_reset: code addresses are stable within one
@@ -113,7 +113,7 @@ fn sx_weq(a: u64, b: u64) -> u64 {
     return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
 }
 
-fn sx_mix(x: u64) -> u64 {
+@total fn sx_mix(x: u64) -> u64 {
     let h = wmul(x ^ (x >> 31), SX_K1);
     h = wmul(h ^ (h >> 29), SX_K2);
     return h ^ (h >> 32);
@@ -121,7 +121,7 @@ fn sx_mix(x: u64) -> u64 {
 
 // 1 when the cache holds over half of any table (accounts, storage
 // entries, code heap): tempo.tl tp_cache_bound drops it between txs.
-fn sx_over_half() -> u64 {
+@total fn sx_over_half() -> u64 {
     return sx_n > SX_MAXA / 2 || sx_sn > SX_MAXS / 2 || sx_htop > SX_HEAP / 2;
 }
 
@@ -155,7 +155,7 @@ fn sx_ahash_of(w: u64) -> u64 {
     return sx_mix(load64(w) ^ wmul(load64(w + 8), SX_K3) ^ wmul(load64(w + 16), SX_K2)) & SX_AMASK;
 }
 
-fn sx_aeq(i: u64, w: u64) -> u64 {
+@pre(i < SX_MAXA) fn sx_aeq(i: u64, w: u64) -> u64 {
     return sx_weq(sx_addr + 32 * i, w);
 }
 
@@ -226,19 +226,19 @@ fn acct_get(w: u64) -> u64 {
     return i;
 }
 
-fn acct_addr(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_addr(i: u64) -> u64 {
     return sx_addr + 32 * i;
 }
 
-fn acct_balance(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_balance(i: u64) -> u64 {
     return sx_bal + 32 * i;
 }
 
-fn acct_nonce(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_nonce(i: u64) -> u64 {
     return sx_nonce[i];
 }
 
-fn acct_set_nonce(i: u64, n: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_set_nonce(i: u64, n: u64) -> u64 {
     sx_nonce[i] = n;
     return 0;
 }
@@ -251,29 +251,29 @@ fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn acct_code(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_code(i: u64) -> u64 {
     return sx_code[i];
 }
 
-fn acct_code_len(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_code_len(i: u64) -> u64 {
     return sx_clen[i];
 }
 
-fn acct_count() -> u64 {
+@total fn acct_count() -> u64 {
     return sx_n;
 }
 
-fn acct_live(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_live(i: u64) -> u64 {
     return sx_live[i];
 }
 
 // 1 when sx_tx_end deleted account i (selfdestruct, EIP-161) since the last
 // acct_clear_gone(i): the node adapter destroys it in the node state.
-fn acct_gone(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_gone(i: u64) -> u64 {
     return sx_gone[i];
 }
 
-fn acct_clear_gone(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_clear_gone(i: u64) -> u64 {
     sx_gone[i] = 0;
     return 0;
 }
@@ -354,11 +354,11 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-fn sx_ent(e: u64) -> u64 {
+@total @pre(e < SX_MAXS) fn sx_ent(e: u64) -> u64 {
     return sx_sto + SX_SE * e;
 }
 
-fn sx_tent(e: u64) -> u64 {
+@total @pre(e < SX_MAXT) fn sx_tent(e: u64) -> u64 {
     return sx_ts + SX_TE * e;
 }
 
@@ -520,7 +520,7 @@ fn sx_set_bal(i: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn sx_set_nonce(i: u64, n: u64) -> u64 {
+@pre(i < SX_MAXA) fn sx_set_nonce(i: u64, n: u64) -> u64 {
     jr_push(J_NONCE, i, sx_nonce[i]);
     sx_nonce[i] = n;
     return 0;
@@ -551,7 +551,7 @@ fn sx_t_write(e: u64, w: u64) -> u64 {
 }
 
 // Marks account i warm; returns 1 when it was cold.
-fn sx_warm_acct(i: u64) -> u64 {
+@pre(i < SX_MAXA) fn sx_warm_acct(i: u64) -> u64 {
     if sx_warm[i] == 1 {
         return 0;
     }
@@ -643,7 +643,7 @@ fn sx_unmask(i: u64, keep: u64) -> u64 {
     return 0;
 }
 
-fn sx_mark_dead(i: u64) -> u64 {
+@pre(i < SX_MAXA) fn sx_mark_dead(i: u64) -> u64 {
     if sx_dead[i] == 1 {
         return 0;
     }
@@ -652,7 +652,7 @@ fn sx_mark_dead(i: u64) -> u64 {
     return 0;
 }
 
-fn sx_touch_j(i: u64) -> u64 {
+@pre(i < SX_MAXA) fn sx_touch_j(i: u64) -> u64 {
     if sx_touch[i] == 1 {
         return 0;
     }

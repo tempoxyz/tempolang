@@ -2,7 +2,7 @@
 // crypto/bn254_precompile.tl straight from pc_call). pc_* contract as in
 // precompile.tl: return 0 ok / 1 failure, set pc_gas, pc_out, pc_out_len.
 
-var pcb_in: u64;   // arena, 192 bytes
+@range(140737488355328) var pcb_in: u64;   // arena, 192 bytes
 
 fn pcb_alloc() -> u64 {
     if pcb_in == 0 {

@@ -23,7 +23,7 @@ const PCK_T = 2034;        // temps (12)
 const PCK_AF = 2064;       // affine temps (4)
 
 var pck_ready: u64;
-var pck_tmp: u64;          // arena, 64 bytes
+@range(140737488355328) var pck_tmp: u64;          // arena, 64 bytes
 
 fn pck_raw_bytes(d: u64, addr: u64, n: u64) -> u64 {
     fp_zero_raw(d);
