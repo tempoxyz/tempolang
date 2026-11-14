@@ -76,7 +76,7 @@ fn main() -> u64 {
     rng = 12345;
     let n = 0;
     dbuf = arena_alloc(64);
-    while n < 4700 fuel 4700 {
+    while n < 5700 fuel 5700 {
       if n >= 1400 {
         if !asm {
             xj_code = dbuf;
@@ -85,6 +85,9 @@ fn main() -> u64 {
         let xk = (n - 1400) % 20;
         if n >= 3400 {
             xk = 20 + (n - 3400) % 13;
+        }
+        if n >= 4700 {
+            xk = 33 + (n - 4700) % 10;
         }
         xj_case(xk, asm);
         if !asm {
@@ -327,6 +330,9 @@ fn sval(m: u64, neg: u64) -> u64 {
 }
 
 fn xj_case(k: u64, asm: u64) -> u64 {
+    if k >= 33 {
+        return xjk_case(k, asm);
+    }
     if k >= 20 {
         return xjn_case(k, asm);
     }
@@ -642,3 +648,146 @@ fn xjn_fn_main() -> u64 {
     return 0;
 }
 
+
+
+// ---- crypto/x86_jit.tl AVX-512 keccak forms (10 kinds, instances
+// 4700..5699): EVEX xmm0..31 vpxorq (register and {1to2} broadcast
+// memory), vpternlogq, vprolq, vmovdqa64, vmovq load/store; xgetbv, jz
+// rel32, test.
+
+var xjk_names: [u8; 96] = "vpxorq vpxorq vpternlogq vprolq vmovdqa64 vmovq vmovq xgetbv jz testq ";
+var xjk_ev: [u8; 8] = "{evex} ";
+
+fn put_xjk_name(j: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while w < j fuel 16 {
+        while xjk_names[i] != ' ' fuel 96 {
+            i = i + 1;
+        }
+        i = i + 1;
+        w = w + 1;
+    }
+    while xjk_names[i] != ' ' fuel 96 {
+        put(xjk_names[i]);
+        i = i + 1;
+    }
+    return put(' ');
+}
+
+fn xjk_case(k: u64, asm: u64) -> u64 {
+    let a = next(32);
+    let b = next(32);
+    let d = next(32);
+    let g = next(16);
+    let ib = next(256);
+    let dm = next(2147483648);
+    let dneg = next(2);
+    if next(4) == 0 {
+        dm = next(256);
+    }
+    let disp = sval(dm, dneg);
+    let j = k - 33;
+    if asm {
+        if j == 1 || j == 5 || j == 6 || j == 8 {
+            put_d32();
+        }
+        if j == 5 || j == 6 {
+            put_s3(xjk_ev[0], xjk_ev[1], xjk_ev[2]);
+            put_s3(xjk_ev[3], xjk_ev[4], xjk_ev[5]);
+            put(xjk_ev[6]);
+        }
+        put_xjk_name(j);
+        if j == 0 {
+            put_x(b);
+            cm();
+            put_x(a);
+            cm();
+            return put_x(d);
+        }
+        if j == 1 {
+            put_mem(dm, dneg, g);
+            put('{');
+            put_s3('1', 't', 'o');
+            put('2');
+            put('}');
+            cm();
+            put_x(a);
+            cm();
+            return put_x(d);
+        }
+        if j == 2 {
+            put_imm(ib);
+            cm();
+            put_x(b);
+            cm();
+            put_x(a);
+            cm();
+            return put_x(d);
+        }
+        if j == 3 {
+            put_imm(ib % 64);
+            cm();
+            put_x(b);
+            cm();
+            return put_x(d);
+        }
+        if j == 4 {
+            put_x(b);
+            cm();
+            return put_x(d);
+        }
+        if j == 5 {
+            put_mem(dm, dneg, g);
+            cm();
+            return put_x(d);
+        }
+        if j == 6 {
+            put_x(d);
+            cm();
+            return put_mem(dm, dneg, g);
+        }
+        if j == 7 {
+            return 0;
+        }
+        if j == 8 {
+            put('.');
+            put('+');
+            if dneg == 1 {
+                put('0');
+            }
+            return put_sn(dm % 1048576, dneg);
+        }
+        put_g(g);
+        cm();
+        return put_g(a % 16);
+    }
+    if j == 0 {
+        return xjk_vpxorq(d, a, b);
+    }
+    if j == 1 {
+        return xjk_vpxorq_bc(d, a, g, disp);
+    }
+    if j == 2 {
+        return xjk_vpternlogq(d, a, b, ib);
+    }
+    if j == 3 {
+        return xjk_vprolq(d, b, ib % 64);
+    }
+    if j == 4 {
+        return xjk_vmovdqa64(d, b);
+    }
+    if j == 5 {
+        return xjk_vmovq_load(d, g, disp);
+    }
+    if j == 6 {
+        return xjk_vmovq_store(g, disp, d);
+    }
+    if j == 7 {
+        return xjk_xgetbv();
+    }
+    if j == 8 {
+        return xj_asm_jz32(sval(dm % 1048576, dneg));
+    }
+    return xj_asm_test64(a % 16, g);
+}
