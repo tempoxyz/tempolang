@@ -2135,6 +2135,7 @@ fn bj_init() -> u64 {
     bj_f_mladd = bj_entry(3, bj_r_mladd);
     bj_gen_g2sg();
     bj_init_h2c();
+    bj_gen_sm();
     if bj_pos > BJ_PAGE {
         exit(91);
     }
@@ -2623,7 +2624,7 @@ fn g2_mul_absx_jac(d: u64, a: u64, t: u64) -> u64 {
     }
     return g2_mul_absx_jac_tl(d, a, t);
 }
- 
+
 // ---- hash to curve: the cofactor clearing chains (bls12381_h2c.tl's
 // h2c_mul_jac_tl, h2c_jdbl_tl, h2c_jadd_tl) ----
 
@@ -2809,4 +2810,122 @@ fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
         return h2c_mul_jac_tl(1, d, b, H_EFF_G1);
     }
     return h2c_mul_jac_tl(2, d, b, BLS_ABSX);
+}
+
+// ---- table lookups of the scalar multiplications (ct_g1_mul, ct_g2_mul) ----
+
+var bj_r_lk1: u64;
+var bj_r_lk2: u64;
+// ct-public: kernel address
+var bj_f_lk1: u64;
+// ct-public: kernel address
+var bj_f_lk2: u64;
+
+// cmovcc dst, [base + disp] (cc 4: zero, 5: not zero); the load happens
+// whatever the condition.
+fn bj_cmovm(cc: u64, dst: u64, base: u64, disp: u64) -> u64 {
+    bj_rexw(dst, base);
+    bj_b(0x0f);
+    bj_b(0x40 | cc);
+    return bj_mem(dst, base, disp);
+}
+
+// d = (-1)^s entry e of the table at rsi (n points of m Fp elements; e, s
+// the words at rbx, rbx + 8), as bls12381_curve.tl's ct_sm_lookup_tl: each
+// element gathered by one cmp and six cmov from every entry, so the loads
+// do not depend on e; the Y elements (m / 3 of them from m / 3) become p -
+// Y when s is not 0, then one conditional subtraction (p - 0 = p is 0).
+fn bj_gen_rlookup(n: u64, m: u64) -> u64 {
+    let f = bj_rbegin(64);
+    let i = 0;
+    while i < m fuel 6 {
+        bj_tzero();
+        bj_ld(BJ_RSI, BJ_RSP, BJ_SA);
+        bj_ld(BJ_RBX, BJ_RSP, BJ_SB);
+        bj_ld(BJ_RAX, BJ_RBX, 0);
+        let j = 0;
+        while j < n fuel 16 {
+            bj_immop(7, BJ_RAX, j);
+            let l = 0;
+            while l < 6 fuel 6 {
+                bj_cmovm(4, bj_t[l], BJ_RSI, (j * m + i) * BJ_E1 + 8 * l);
+                l = l + 1;
+            }
+            j = j + 1;
+        }
+        if i >= m / 3 && i < 2 * (m / 3) {
+            bj_ld(BJ_RDX, BJ_RBX, 8);
+            bj_s[0] = BJ_RAX;
+            bj_s[1] = BJ_RDI;
+            bj_s[2] = BJ_RSI;
+            bj_s[3] = BJ_RBX;
+            bj_s[4] = BJ_RCX;
+            bj_s[5] = BJ_RBP;
+            let l = 0;
+            while l < 6 fuel 6 {
+                bj_ld(bj_s[l], BJ_RIP, BJ_CP + 8 * l);
+                l = l + 1;
+            }
+            bj_alu(BJ_SUB, bj_s[0], bj_t[0]);
+            l = 1;
+            while l < 6 fuel 5 {
+                bj_alu(BJ_SBB, bj_s[l], bj_t[l]);
+                l = l + 1;
+            }
+            bj_immop(7, BJ_RDX, 0);
+            l = 0;
+            while l < 6 fuel 6 {
+                bj_cmov(5, bj_t[l], bj_s[l]);
+                l = l + 1;
+            }
+            bj_condsub();
+        }
+        bj_tstore(0, BJ_SD, i * BJ_E1);
+        i = i + 1;
+    }
+    bj_rend(64);
+    return f;
+}
+
+// The lookups' routines and entry points (G1: 16 points of 3 elements,
+// G2: 8 points of 6), called by bj_init.
+fn bj_gen_sm() -> u64 {
+    bj_r_lk1 = bj_gen_rlookup(16, 3);
+    bj_r_lk2 = bj_gen_rlookup(8, 6);
+    bj_f_lk1 = bj_entry(2, bj_r_lk1);
+    bj_f_lk2 = bj_entry(2, bj_r_lk2);
+    return 0;
+}
+
+// d = (-1)^s entry e of the G1 table t (16 points; e, s in limbs 0, 1 of
+// slot b), every entry read.
+// ct-public: d t b
+fn ct_g1_lookup(d: u64, t: u64, b: u64) -> u64 {
+    let j = 0;
+    while j < bj_on fuel 1 {
+        // ct-trusted: this file's straight-line kernel (no branches, cmov)
+        call2(bj_f_lk1, d, t | (b << 16));
+        j = j + 1;
+    }
+    while j < 1 fuel 1 {
+        ct_sm_lookup_tl(d, t, b, 16, 3);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The same for the G2 table t (8 points).
+// ct-public: d t b
+fn ct_g2_lookup(d: u64, t: u64, b: u64) -> u64 {
+    let j = 0;
+    while j < bj_on fuel 1 {
+        // ct-trusted: this file's straight-line kernel (no branches, cmov)
+        call2(bj_f_lk2, d, t | (b << 16));
+        j = j + 1;
+    }
+    while j < 1 fuel 1 {
+        ct_sm_lookup_tl(d, t, b, 8, 6);
+        j = j + 1;
+    }
+    return 0;
 }

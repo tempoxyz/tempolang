@@ -2,14 +2,15 @@
 // RFC 9380 appendix J.9.1 / K.1 vectors (rfc9380_g1.txt), the frozen py_ecc
 // vectors per stage (tests/crypto/bls/frozen/<stage>.txt) and the frozen
 // commonware MinSig vectors (frozen/commonware_minsig.txt), the subgroup
-// membership vectors (frozen/subgroup.txt) and the kernel diff. Each
+// membership vectors (frozen/subgroup.txt), the kernel differential
+// (jitdiff.txt) and the scalar multiplications (ctmul.txt). Each
 // line carries its expected tokens; drivers/bls_test.tl compares and
 // exits 1 on a failure. Run by scripts/test.sh.
 
 var tb_path: [u8; 64];
 var tb_dir: [u8; 32] = "tests/crypto/bls/frozen/";
 var tb_rfc: [u8; 64] = "tests/crypto/bls/rfc9380_g1.txt";
-var tb_names: [u8; 96] = "fp tower curve pairing h2c minsig fr threshold commonware_minsig subgroup jitdiff ";
+var tb_names: [u8; 96] = "fp tower curve pairing h2c minsig fr threshold commonware_minsig subgroup jitdiff ctmul ";
 var tb_lab: [u8; 40];
 var tb_l0: [u8; 16] = "bls rfc9380";
 var tb_all: [u8; 16] = "bls";

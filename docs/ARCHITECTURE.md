@@ -1193,12 +1193,17 @@ state-gas reservoir.
   BLS12-381 (`bls12381_*.tl`) keeps Fp on six 64-bit limbs (Montgomery
   2^384, mulhi/adc), the tower lazily reduced with straight-line wide
   products, and checks MinSig signatures as one two-pair Miller loop over
-  precomputed G2 lines with a shared final exponentiation. On a CPU with
+  precomputed G2 lines with a shared final exponentiation. Secret-scalar
+  multiplication (`ct_g1_mul`, `ct_g2_mul`) splits the scalar with the
+  endomorphisms (GLV on G1, four-way GLS on G2, by constant-time division
+  by |x|), recodes each part into signed fixed windows and reads the table
+  of odd multiples whole, so every scalar costs the same. On a CPU with
   BMI2 and ADX, `bls12381_jit.tl` writes the hot slot functions once as
   straight-line mulx / adcx / adox code in an mmap'd page (Montgomery
   products, the Fp2 / Fp6 / Fp12 tower, the cyclotomic squaring, the Miller
   line product and the Miller doubling and addition steps, G1 / G2
-  complete addition and doubling, the subgroup checks' Jacobian chains
+  complete addition and doubling, the scalar multiplications' table
+  lookups, the subgroup checks' Jacobian chains
   (x^2 on G1, |x| on G2, for Scott's endomorphism tests sigma(P) = -x^2 P
   and psi(Q) = x Q, compared projectively without an inversion), the
   hash-to-curve cofactor clearing chains in Jacobian coordinates (h_eff on

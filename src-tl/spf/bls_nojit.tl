@@ -112,3 +112,11 @@ fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
     }
     return h2c_mul_jac_tl(2, d, b, BLS_ABSX);
 }
+
+fn ct_g1_lookup(d: u64, t: u64, b: u64) -> u64 {
+    return ct_sm_lookup_tl(d, t, b, 16, 3);
+}
+
+fn ct_g2_lookup(d: u64, t: u64, b: u64) -> u64 {
+    return ct_sm_lookup_tl(d, t, b, 8, 6);
+}
