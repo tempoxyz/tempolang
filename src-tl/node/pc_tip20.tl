@@ -370,6 +370,9 @@ fn np_ret_true() -> u64 {
 // ---- ops ---------------------------------------------------------------------
 
 fn np_t20_transfer(tok: u64, from20: u64, spender20: u64, to20: u64, amount: u64, memo32: u64, ret: u64) -> u64 {
+    if gas_tempo >= TEMPO_T8 && spender20 == 0 {
+        return np_t20_transfer_lg(tok, from20, to20, amount, memo32, ret);   // pc_t20lg.tl
+    }
     let r = np_t20_validate(tok, spender20, from20, to20, amount);
     if r != NP_OK {
         return r;
