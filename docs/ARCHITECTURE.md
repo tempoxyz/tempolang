@@ -1177,8 +1177,10 @@ state-gas reservoir.
   straight-line mulx / adcx / adox code in an mmap'd page (Montgomery
   products, the Fp2 / Fp6 / Fp12 tower, the cyclotomic squaring, the Miller
   line product and the Miller doubling and addition steps, G1 / G2
-  complete addition and doubling, the G1 subgroup check's x^2 chain, and
-  the chains for (p + 1) / 4 and (p - 3) / 4, and Fp inversion by safegcd:
+  complete addition and doubling, the subgroup checks' Jacobian chains
+  (x^2 on G1, |x| on G2, for Scott's endomorphism tests sigma(P) = -x^2 P
+  and psi(Q) = x Q, compared projectively without an inversion), the
+  chains for (p + 1) / 4 and (p - 3) / 4, and Fp inversion by safegcd:
   885 Bernstein-Yang divsteps in batches of 59 with masks, no branches,
   as in the tl0 body) and the tl0 bodies
   stay as the reference: `jitdiff` in `tests/crypto/bls` checks every

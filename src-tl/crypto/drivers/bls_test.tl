@@ -403,6 +403,37 @@ fn run_op4(op: u64) -> u64 {
     if op == 161 {
         return jd_inv(rawv(0), rawv(1));
     }
+    if op == 150 {
+        // G1 x y want: g1_in_subgroup on (x : y : 1) and on (y x : y y : y)
+        // against want, and want against r (x, y) == O (ct_g1_mul)
+        if g1_on_curve(a) == 0 {
+            return 0;
+        }
+        let want = rawv(2);
+        ct_g1_from_affine(t, a);
+        let ok = g1_in_subgroup(t) == want;
+        ct_fp_mul(t + 3, a, a + 1);
+        ct_fp_mul(t + 4, a + 1, a + 1);
+        ct_fp_copy(t + 5, a + 1);
+        ok = ok & (g1_in_subgroup(t + 3) == want);
+        ct_g1_mul(t + 6, t, K_ORD);
+        return ok & (g1_is_inf(t + 6) == want);
+    }
+    if op == 151 {
+        // G2 x0 x1 y0 y1 want, as op 150 with the scale y
+        if g2_on_curve(a) == 0 {
+            return 0;
+        }
+        let want = rawv(4);
+        ct_g2_from_affine(t, a);
+        let ok = g2_in_subgroup(t) == want;
+        ct_fp2_mul(t + 6, a, a + 2);
+        ct_fp2_mul(t + 8, a + 2, a + 2);
+        ct_fp2_copy(t + 10, a + 2);
+        ok = ok & (g2_in_subgroup(t + 6) == want);
+        ct_g2_mul(t + 12, t, K_ORD);
+        return ok & (g2_is_inf(t + 12) == want);
+    }
     if op == 87 {
         // n, n participant indices, n compressed partials, expected, ok
         let n = rawv(0);
@@ -495,6 +526,7 @@ fn jd_nin(kind: u64) -> u64 {
     if kind == 13 || kind == 14 { return 3; }
     if kind == 22 { return 4; }
     if kind == 23 || kind == 24 { return 6; }
+    if kind == 25 { return 7; }
     if kind >= 17 { return 1; }
     return 12;
 }
@@ -552,10 +584,16 @@ fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
         if kind == 23 { ml_dbl(d, d + 6, JD_IN + 6); }
         if kind == 24 { ml_add(d, d + 6, JD_IN + 6, JD_IN + 10); }
     }
+    if kind == 25 {
+        // |x| a on G2 (Jacobian) and the verdict in slot d + 6
+        let ok = g2_mul_absx_jac(d, a, 12900);
+        ct_fp_copy(d + 6, S_ZERO);
+        fe[(d + 6) * NL] = ok;
+    }
     return 0;
 }
 
-const JD_NK = 25;
+const JD_NK = 26;
 
 // Input bounds per kind (inputs below (k + 1) p): products take up to 4p
 // (one product) or 2p (two, addnr); b1 of the Fp2 product reduced.
