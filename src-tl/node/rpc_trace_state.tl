@@ -258,6 +258,7 @@ fn trs_load(number: u64) -> u64 {
     trs_an = 0;
     trs_wiped = 0;
     trs_miss = 0;
+    trs_bnum = number;
     let n = tc_found_len;
     let o = 0;
     while o < n fuel TC_STAGE {
@@ -319,6 +320,62 @@ fn trs_is_wiped(a20: u64) -> u64 {
     return r != 0;
 }
 
+// ---- later-state fallback (debug_traceCall txIndex) ------------------------------
+// trs_fb 1 (node/rpc_trace_call.tl, only while a txIndex call runs): a key
+// the replayed block's records lack kept its value through that block, so
+// the first later block that read it recorded the same value; with none, on
+// the full state, the backend's head value is it (an import reads every key
+// before it changes it, and every later block's records must be kept). A
+// later block that touched the address without the read's own record (or,
+// for the storage-emptiness read, any slot of it) leaves the key
+// unavailable, as do the EIP-2935 history slots, written unread each block.
+// trs_fb_find: 0 unavailable, 1 the head state, else the record.
+
+var trs_fb: u64;
+var trs_bnum: u64;              // the replayed block (trs_load)
+
+fn trs_fb_find(kind: u64, a20: u64, k32: u64) -> u64 {
+    if trs_fb == 0 {
+        return 0;
+    }
+    if load8(a20) == 0 && load8(a20 + 1) == 0 && load8(a20 + 2) == 0xf9 && load8(a20 + 3) == 0x08 && load8(a20 + 18) == 0x29 && load8(a20 + 19) == 0x35 {
+        return 0;
+    }
+    let b = trs_bnum + 1;
+    while b <= rs_head fuel TC_SLOTS {
+        let p = tc_block(b);
+        if p == 0 {
+            return 0;
+        }
+        let n = tc_found_len;
+        let seen = 0;
+        let o = 0;
+        while o < n fuel TC_STAGE {
+            let r = p + o;
+            if mem_eq(r + 32, a20, 20) == 1 {
+                let kd = load64(r);
+                if kd == kind && (kind != TK_SLOT || mem_eq(r + 56, k32, 32) == 1) {
+                    return r;
+                }
+                // (tempo.tl's write-back reads a commitment before it
+                // writes one, so a block without its record left it)
+                if kind != TK_SLOT && kind != TK_CC && (kind == TK_HASST || kd != TK_SLOT) {
+                    seen = 1;
+                }
+            }
+            o = o + TR_REC;
+        }
+        if seen == 1 {
+            return 0;
+        }
+        b = b + 1;
+    }
+    if na_full_state == 0 {
+        return 0;
+    }
+    return 1;
+}
+
 // ---- the iface.tl state calls ----------------------------------------------------
 
 fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
@@ -349,6 +406,16 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
                 imp_zero(bal32, 32);
                 mem_copy(codehash32, imp_ehash, 32);
                 return IF_OK;
+            }
+            let fr = trs_fb_find(TK_ACCT, addr20, 0);
+            if fr == 1 {
+                return bk_state_account(addr20, bal32, codehash32);
+            }
+            if fr > 1 {
+                if_nonce = load64(fr + 16);
+                mem_copy(bal32, fr + 88, 32);
+                mem_copy(codehash32, fr + 56, 32);
+                return load64(fr + 8);
             }
             return trs_missed();
         }
@@ -400,6 +467,14 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
                 imp_zero(out32, 32);
                 return IF_OK;
             }
+            let fr = trs_fb_find(TK_SLOT, addr20, slot32);
+            if fr == 1 {
+                return bk_state_sload(addr20, slot32, out32);
+            }
+            if fr > 1 {
+                mem_copy(out32, fr + 88, 32);
+                return load64(fr + 8);
+            }
             return trs_missed();
         }
         mem_copy(out32, r + 88, 32);
@@ -436,6 +511,10 @@ fn state_code(codehash32: u64) -> u64 {
     if trs_mode == 2 {
         let e = tc_code_find(codehash32);
         if e == 0 || load64(e + 32) == 0 {
+            // code by hash never changes: the backend's when it has it
+            if trs_fb == 1 && na_full_state == 1 && bk_state_code(codehash32) == IF_OK {
+                return IF_OK;
+            }
             if_code = 0;
             if_code_len = 0;
             return trs_missed();
@@ -467,6 +546,14 @@ fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
             if trs_is_wiped(addr20) == 1 {
                 imp_zero(out32, 32);
                 return IF_OK;
+            }
+            let fr = trs_fb_find(TK_CC, addr20, 0);
+            if fr == 1 {
+                return bk_state_config_commitment(addr20, out32);
+            }
+            if fr > 1 {
+                mem_copy(out32, fr + 88, 32);
+                return load64(fr + 8);
             }
             return trs_missed();
         }
@@ -506,6 +593,13 @@ fn state_exists(addr20: u64) -> u64 {
             if trs_is_wiped(addr20) == 1 {
                 return 0;
             }
+            let fr = trs_fb_find(TK_EXISTS, addr20, 0);
+            if fr == 1 {
+                return bk_state_exists(addr20);
+            }
+            if fr > 1 {
+                return load64(fr + 16);
+            }
             trs_miss = 1;
             return 0;
         }
@@ -538,6 +632,13 @@ fn state_has_storage(addr20: u64) -> u64 {
         }
         let r = trs_get(TK_HASST, addr20, 0, 0);
         if r == 0 {
+            let fr = trs_fb_find(TK_HASST, addr20, 0);
+            if fr == 1 {
+                return bk_state_has_storage(addr20);
+            }
+            if fr > 1 {
+                return load64(fr + 16);
+            }
             trs_miss = 1;
             return 0;
         }

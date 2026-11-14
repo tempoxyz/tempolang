@@ -160,6 +160,10 @@ gzip -dc tests/node/rpc_trace_edge/rust.jsonl.gz | paste -d '\t' "$OUT/te_q" - "
 gzip -dc tests/node/rpc_override/requests.jsonl.gz > "$OUT/ov_q"
 { echo "H 0"; gzip -dc tests/node/rpc_call/input.txt.gz | grep -v '^J '; sed 's/^/J /' "$OUT/ov_q"; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/ov_tl"
 gzip -dc tests/node/rpc_override/rust.jsonl.gz | paste -d '\t' "$OUT/ov_q" - "$OUT/ov_tl" | awk -F '\t' '{ m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "rpc_override mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (x in t) printf "rpc_override: %s %d/%d\n", x, k[x], t[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
+# debug_traceCall txIndex on the devnet_dev chain (tests/node/rpc_override idx_*)
+gzip -dc tests/node/rpc_override/idx_requests.jsonl.gz > "$OUT/ix_q"
+{ echo "H 0"; echo "Q 1000000 0"; gzip -dc $D/devnet_dev/stream.txt.gz; sed 's/^/J /' "$OUT/ix_q"; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/ix_tl"
+gzip -dc tests/node/rpc_override/idx_rust.jsonl.gz | paste -d '\t' "$OUT/ix_q" - "$OUT/ix_tl" | awk -F '\t' '{ t++; if ($2 == $3) k++; else if (bad++ < 3) print "rpc_override txIndex mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { printf "rpc_override: debug_traceCall txIndex (devnet_dev) %d/%d\n", k, t }' >> "$OUT/actual" 2>> "$OUT/mis"
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo
