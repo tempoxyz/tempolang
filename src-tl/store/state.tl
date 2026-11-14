@@ -1348,7 +1348,6 @@ fn st_compact_par() -> u64 {
     syscall6(77, fd, tot, 0, 0, 0, 0);
     // MAP_SHARED | MAP_FIXED
     syscall6(9, mm_pool, tot, 3, 0x11, fd, 0);
-    flush();
     let ok = 1;
     w = 0;
     while w < nw fuel ST_PAR_MAX {

@@ -674,6 +674,8 @@ fn snap_load() -> u64 {
     }
     sf_gen = 0;
     let t1 = fol_now_us();
+    // (no output buffered across the workers' fork)
+    flush();
     st_par_w = sn_par;
     st_par_split = sn_split;
     st_load_done(num);

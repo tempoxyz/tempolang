@@ -36,6 +36,8 @@
 #     3980 and 4255 (the latter with the contract created in 4251..4255;
 #     snapshot_root=ok), all ok; a flipped balance byte in a delta fails
 #     its chunk (exit 9) and the parent (exit 44).
+#  9. The load's tries built in forked workers ("U <path> <workers>
+#     [split]"): the same states and roots.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -154,4 +156,14 @@ printf '\001' | dd of="$OUT/dbad" bs=1 seek=$((1096 + 40 + 31)) conv=notrunc 2> 
 if { mb; echo "X $OUT/z0.log - $MF 0 140"; echo "X $OUT/z1.log $OUT/dbad $MF $(dk 3980 yoff) 275"; } | "$OUT/nf" > "$OUT/z.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 44 ] && grep -q '^par exit=9 1$' "$OUT/z.log" && grep -q 'snapshot_root=bad' "$OUT/z1.log" && allok "$OUT/z0.log" 140 \
   && ok 1 "forked chunks: a flipped delta byte fails its chunk (exit 9, parent 44)" || ok 0 "forked chunks: a flipped delta byte fails its chunk (exit $st)"
+# 9. The load's tries built in forked workers ("U <path> 3", and "2 1":
+#    every account with a slot split into 16 subtries, most falling back
+#    to one trie when a nibble has no slot): snapshot_root=ok, 3841..4260
+#    all ok, the full run's root at 4260.
+for wk in "3" "2 1"; do
+  { head -1 "$OUT/g.txt"; echo "Q 100 1"; echo "U $MS $wk"; echo "P 0 $OUT/w.snap"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/w.log" 2>&1
+  grep -q "^snapshot_load 3840 .* workers=${wk%% *} .*snapshot_root=ok" "$OUT/w.log" && allok "$OUT/w.log" 420 \
+    && [ "$(root "$OUT/w.log" 4260)" = "$(root "$OUT/mfull.log" 4260)" ] \
+    && ok 1 "load in workers ($wk): 3841..4260 all ok, the full run's root" || ok 0 "load in workers ($wk)"
+done
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }
