@@ -308,11 +308,11 @@ fn cf_sign() -> u64 {
     let v = arena_alloc(512);
     let h = 1;
     while h <= cf_n fuel CF_MAXB {
-        let vl = cws_vote(v, CW_FINALIZE, 0, h, h - 1, cf_bdig + 32 * h, 0);
+        let vl = cws_vote(v, VoteKind.Finalize, 0, h, h - 1, cf_bdig + 32 * h, 0);
         if vl == 0 || cw_decode_vote(v, vl) != 1 {
             return 0;
         }
-        cf_clen[h] = cw_encode_cert(cf_cert + 256 * h, CW_FINALIZE, 0, h, h - 1, cf_bdig + 32 * h, cw_vsig, cw_ssig);
+        cf_clen[h] = cw_encode_cert(cf_cert + 256 * h, VoteKind.Finalize, 0, h, h - 1, cf_bdig + 32 * h, cw_vsig, cw_ssig);
         h = h + 1;
     }
     if cw_decode_cert(cf_cert + 256, cf_clen[1]) != 1 {
@@ -386,7 +386,7 @@ var cf_ob: u64;
 // A certificate (tag and body): 1 when it decodes as a finalization and
 // verifies.
 fn cf_cert_ok(c: u64, n: u64) -> u64 {
-    return cw_decode_cert(c, n) == 1 && cw_kind == CW_FINALIZE && cwv_cert(cf_ident) == 1;
+    return cw_decode_cert(c, n) == 1 && cw_kind == VoteKind.Finalize && cwv_cert(cf_ident) == 1;
 }
 
 fn cf_part_a(seed: u64) -> u64 {
@@ -419,7 +419,7 @@ fn cf_part_a(seed: u64) -> u64 {
     // against that signer's key, which this harness does not have)
     let v = 0;
     while v < 6 fuel 6 {
-        let kind = cf_below(3);
+        let kind = VoteKind(cf_below(3));
         let ep = cf_below(4);
         let view = cf_below(1000);
         if cf_below(8) == 0 {
@@ -431,7 +431,7 @@ fn cf_part_a(seed: u64) -> u64 {
         }
         let h = 1 + cf_below(cf_n);
         let on = cws_vote(cf_ob, kind, ep, view, par, cf_bdig + 32 * h, 0);
-        let ol = cws_vote(cf_ob + 512, cf_below(3), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
+        let ol = cws_vote(cf_ob + 512, VoteKind(cf_below(3)), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
         rv_cpy(cf_mb, cf_ob, on);
         let n = cf_mutate(cf_mb, on, cf_ob + 512, ol);
         cf_votes = cf_votes + 1;
@@ -464,7 +464,7 @@ fn cf_part_a(seed: u64) -> u64 {
         }
         store64(lens + 8 * i, n);
         store64(lens + 8 * i + 48, 0);
-        if cw_decode_cert(b, n) == 1 && cw_kind == CW_FINALIZE && cwv_batch_add() == 1 {
+        if cw_decode_cert(b, n) == 1 && cw_kind == VoteKind.Finalize && cwv_batch_add() == 1 {
             added = added + 1;
             store64(lens + 8 * i + 48, 1);
         } else {
@@ -760,9 +760,9 @@ fn cf_take(seed: u64) -> u64 {
                 break;
             }
             cf_cl[i] = rv_sy_cl + 1;
-            store8(c, CW_FINALIZE);
+            store8(c, VoteKind.Finalize);
             rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
-            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || rv_eq(cw_payload, rv_sy_d) == 0 {
+            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || rv_eq(cw_payload, rv_sy_d) == 0 {
                 if good == 1 {
                     bad = i;
                 }
@@ -789,7 +789,7 @@ fn cf_take(seed: u64) -> u64 {
         while ok < k fuel 32 {
             let c = cf_cb + 256 * ok;
             rv_sy_pick_at(ok);
-            if cf_cl[ok] == 0 || cw_decode_cert(c, cf_cl[ok]) == 0 || cw_kind != CW_FINALIZE || rv_eq(cw_payload, rv_sy_d) == 0 || cwv_cert(cf_ident) != 1 {
+            if cf_cl[ok] == 0 || cw_decode_cert(c, cf_cl[ok]) == 0 || cw_kind != VoteKind.Finalize || rv_eq(cw_payload, rv_sy_d) == 0 || cwv_cert(cf_ident) != 1 {
                 break;
             }
             ok = ok + 1;

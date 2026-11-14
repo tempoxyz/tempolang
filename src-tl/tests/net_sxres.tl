@@ -179,15 +179,15 @@ fn tr_codec(path: u64) -> u64 {
         let cl = tc_len[i];
         let v = tc_view[i];
         let kd = tc_kind[i];
-        if kd == CW_NOTARIZE {
+        if kd == VoteKind.Notarize {
             nk = nk + 1;
-        } else if kd == CW_NULLIFY {
+        } else if kd == VoteKind.Nullify {
             nx = nx + 1;
         } else {
             nf = nf + 1;
         }
         k = sq_resp(out, v, c, cl);
-        if i < 3 || (kd == CW_NULLIFY && nx == 1) {
+        if i < 3 || (kd == VoteKind.Nullify && nx == 1) {
             tr_hex(out, k);
         }
         // id, 0x01, varint length (100 and 134 bytes: 0x64, 0x86 0x01)
@@ -204,7 +204,7 @@ fn tr_codec(path: u64) -> u64 {
             bls = bls + 1;
         }
         tr_check(sq_check(c, cl, 0, v + 1) == 0, 14);
-        tr_check(sq_check(c, cl, 0, v - 1) == (kd != CW_NULLIFY), 15);
+        tr_check(sq_check(c, cl, 0, v - 1) == (kd != VoteKind.Nullify), 15);
         tr_check(sq_check(c, cl, 1, v) == 0, 16);
         tr_check(sq_check(c, cl - 1, 0, v) == 0, 17);
         // truncated or padded Response
@@ -245,7 +245,7 @@ fn tr_codec(path: u64) -> u64 {
     let vhi = 0;
     i = 0;
     while i < tc_n fuel TC_N {
-        if tc_kind[i] == CW_NOTARIZE && tc_view[i] < vlo {
+        if tc_kind[i] == VoteKind.Notarize && tc_view[i] < vlo {
             vlo = tc_view[i];
         }
         if tc_view[i] > vhi {
@@ -253,17 +253,17 @@ fn tr_codec(path: u64) -> u64 {
         }
         i = i + 1;
     }
-    let fi = tc_find(CW_FINALIZE, vlo);
+    let fi = tc_find(VoteKind.Finalize, vlo);
     tr_check(fi != U64_ALL, 30);
     let skip = U64_ALL;
     let floor = 0;
     i = 0;
     while i < tc_n fuel TC_N {
         let kd = tc_kind[i];
-        if kd == CW_NULLIFY || i == fi {
+        if kd == VoteKind.Nullify || i == fi {
             tr_check(sq_cert(tc_buf + 256 * i, tc_len[i]) == 1, 31);
-        } else if kd == CW_NOTARIZE {
-            if skip == U64_ALL && tc_view[i] > vlo + 2 && tc_find(CW_NULLIFY, tc_view[i]) == U64_ALL {
+        } else if kd == VoteKind.Notarize {
+            if skip == U64_ALL && tc_view[i] > vlo + 2 && tc_find(VoteKind.Nullify, tc_view[i]) == U64_ALL {
                 skip = i;
             } else {
                 tr_check(sq_cert(tc_buf + 256 * i, tc_len[i]) == 1, 32);
@@ -284,15 +284,15 @@ fn tr_codec(path: u64) -> u64 {
         k = sq_answer(0, out);
         // what produce() must choose
         let want = U64_ALL;
-        let z = tc_find(CW_NOTARIZE, v);
+        let z = tc_find(VoteKind.Notarize, v);
         if v <= vlo {
             want = fi;
         } else if z != U64_ALL && z != skip {
             want = z;
-        } else if tc_find(CW_NULLIFY, v) != U64_ALL {
-            want = tc_find(CW_NULLIFY, v);
+        } else if tc_find(VoteKind.Nullify, v) != U64_ALL {
+            want = tc_find(VoteKind.Nullify, v);
         } else if v <= floor {
-            want = tc_find(CW_NOTARIZE, floor);
+            want = tc_find(VoteKind.Notarize, floor);
         }
         if want == U64_ALL {
             tr_check(k == 9 && sq_decode(sq_tx, k) == 1 && sq_kind == 2 && sq_id == 1000 + v, 35);
@@ -391,7 +391,7 @@ fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
     }
     let out = arena_alloc(4096);
     let rc = 0;
-    let fi = tc_find(CW_FINALIZE, tl_vf);
+    let fi = tc_find(VoteKind.Finalize, tl_vf);
     if who == 1 {
         sk_sleep_ms(200);
         tl_send(out, sq_req(out, 500, tl_vf));
@@ -414,17 +414,17 @@ fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
                             tl_send(out, sq_err(out, id));
                         }
                     } else if v == tl_vn1 {
-                        let x = tc_find(CW_NULLIFY, tl_vn1);
+                        let x = tc_find(VoteKind.Nullify, tl_vn1);
                         tl_send(out, sq_resp(out, id, tc_buf + 256 * x, tc_len[x]));
                     } else if v == tl_vn2 {
-                        let x = tc_find(CW_NULLIFY, tl_vn1);
+                        let x = tc_find(VoteKind.Nullify, tl_vn1);
                         if n2 > 0 {
-                            x = tc_find(CW_NULLIFY, tl_vn2);
+                            x = tc_find(VoteKind.Nullify, tl_vn2);
                         }
                         n2 = n2 + 1;
                         tl_send(out, sq_resp(out, id, tc_buf + 256 * x, tc_len[x]));
                     } else if v == tl_vz {
-                        let x = tc_find(CW_NOTARIZE, tl_vz);
+                        let x = tc_find(VoteKind.Notarize, tl_vz);
                         tl_send(out, sq_resp(out, id, tc_buf + 256 * x, tc_len[x]));
                     }
                 } else if sq_id == 500 && sq_kind == 1 && sq_len == tc_len[fi] && tr_eq(m + sq_off, tc_buf + 256 * fi, sq_len) == 1 {
@@ -448,21 +448,21 @@ fn tr_loop(path: u64) -> u64 {
     let i = 0;
     while i < tc_n fuel TC_N {
         let v = tc_view[i];
-        if tc_kind[i] == CW_NULLIFY {
+        if tc_kind[i] == VoteKind.Nullify {
             if tl_vn1 == 0 {
                 tl_vn1 = v;
             } else if v != tl_vn1 && tl_vn2 == 0 {
                 tl_vn2 = v;
             }
         }
-        if tc_kind[i] == CW_FINALIZE && (tl_vf == 0 || v < tl_vf) {
+        if tc_kind[i] == VoteKind.Finalize && (tl_vf == 0 || v < tl_vf) {
             tl_vf = v;
         }
         i = i + 1;
     }
     i = 0;
     while i < tc_n fuel TC_N {
-        if tc_kind[i] == CW_NOTARIZE && tc_view[i] > tl_vf && tc_find(CW_NULLIFY, tc_view[i]) == U64_ALL && tl_vz == 0 {
+        if tc_kind[i] == VoteKind.Notarize && tc_view[i] > tl_vf && tc_find(VoteKind.Nullify, tc_view[i]) == U64_ALL && tl_vz == 0 {
             tl_vz = tc_view[i];
         }
         i = i + 1;
@@ -493,7 +493,7 @@ fn tr_loop(path: u64) -> u64 {
     sq_tmo = 500;
     sq_init();
     sq_select(0);
-    let fi = tc_find(CW_FINALIZE, tl_vf);
+    let fi = tc_find(VoteKind.Finalize, tl_vf);
     sq_cert(tc_buf + 256 * fi, tc_len[fi]);
     let now = sk_now_ms();
     let t0 = now;
