@@ -1091,7 +1091,10 @@ toBlock bounds every poll) or the pending hashes since, and
 eth_getFilterLogs the whole range. Filters unpolled for 5 minutes are
 dropped. `tests/node/rpc_filter` replays a dev chain mined a block per
 transaction with the requests between its blocks, ids mapped from Rust's to
-the follower's (113 of 113 byte for byte).
+the follower's (113 of 113 byte for byte). As in reth, a reorg changes
+nothing in a filter but the chain it reads: a poll reports the new chain's
+logs or hashes from the block after its last poll's head (none while the
+head is below it), never removed logs.
 
 The transaction pool (`rpc_pool.tl`) serves eth_sendRawTransaction,
 txpool_status / content / contentFrom / inspect, pooled transactions for
@@ -1139,7 +1142,17 @@ is answered (a sendRawTransaction's announcement) leaves its response intact.
 a recorded dev chain (61 of 61 frames as tempo sent them, by subscription),
 plus fragmented requests of 1 to 40 fragments with a ping inside (11 of 11
 frames and pongs as the dev node sent them) and the syncing subscription as
-rpc.tempo.xyz answered it (2 of 2).
+rpc.tempo.xyz answered it (2 of 2). A reorg (a stored height imported
+again with another hash; the same block again changes nothing) sends each
+logs subscription the dropped blocks' matching logs with removed true,
+oldest first, before the new blocks' logs, and newHeads only the new
+chain's headers, the order of reth's CanonStateNotification::Reorg.
+tempo v1.18.3 cannot be made to reorg (no engine API, a dev miner that
+re-sends its own head every second, finalized consensus), so
+`tests/node/rpc_ws/reorg` feeds the follower (prestate build) two Rust dev
+chains sharing 2 blocks, a reorg of depth 3 onto a longer chain, and checks
+it against reth's rules applied to the two chains' own recorded answers:
+61 of 61 frames (12 removed logs) and 17 of 17 polling-filter answers.
 
 eth_createAccessList (`node/rpc_access.tl`) prepares the request as eth_call
 does (`rpc_call.tl` rc_prepare) and runs it once with an access-list

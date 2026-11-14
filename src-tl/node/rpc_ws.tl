@@ -19,6 +19,12 @@
 // sent after the subscription's id: the follower never reports syncing, and
 // reth sends again only when that changes) and transactionReceipts,
 // accepted but never notified; eth_unsubscribe of the connection's own ids.
+// A reorg (node/rpc.tl rpc_after_block given a block at or below the head
+// with another hash) first sends each logs subscription the dropped blocks'
+// matching logs with removed true, oldest block first, then the new
+// blocks' logs and headers as they import, the order of reth's
+// CanonStateNotification::Reorg (reverted chain, then committed); newHeads
+// gets only the new chain's headers.
 // Notifications are
 // {"jsonrpc":"2.0","method":"eth_subscription","params":{"subscription":id,"result":...}},
 // written into their own buffer (the request being answered keeps rj). Ids
@@ -348,7 +354,8 @@ fn rw_end(j: u64) -> u64 {
     return 0;
 }
 
-// The logs of the opened block (rpc_open) that pass subscription j's filter.
+// The logs of the opened block (rpc_open) that pass subscription j's filter
+// (removed as node/rpc.tl's rpc_log_removed says).
 fn rw_logs(j: u64) -> u64 {
     let o = rw_json + j * RW_JCAP;
     rpc_filter(o, o + rw_jlen[j]);
@@ -430,6 +437,34 @@ fn rws_on_block(s: u64) -> u64 {
         j = j + 1;
     }
     rs_pool_release();
+    return 0;
+}
+
+// A reorg drops stored blocks from..to (node/rpc.tl rpc_after_block, before
+// it forgets them): each logs subscription gets their matching logs with
+// removed true, oldest block first (reth's reverted chain, in order).
+fn rws_on_reorg(from: u64, to: u64) -> u64 {
+    if rw_nsub == 0 {
+        return 0;
+    }
+    let pn0 = pn;
+    let m = from;
+    while m <= to fuel RS_SLOTS {
+        let s = rs_slot(m);
+        if s != RS_NONE && rpc_open(s) == 1 && (load64(rpc_rec + 24) & RS_F_RCPT) != 0 {
+            rpc_log_removed = 1;
+            let j = 0;
+            while j < RW_SUBS fuel RW_SUBS {
+                if rw_kind[j] == RW_LOGS {
+                    rw_logs(j);
+                }
+                j = j + 1;
+            }
+            rpc_log_removed = 0;
+        }
+        pn = pn0;
+        m = m + 1;
+    }
     return 0;
 }
 
