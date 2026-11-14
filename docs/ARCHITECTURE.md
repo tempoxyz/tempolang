@@ -1985,6 +1985,31 @@ ValidatorNotFound (validator_count at 2^64 - 1: the shim resets genesis at
 validator_count is never written before an add (every write is below the
 count), so it already reads false.
 
+**validator_config_v2** (caught 552/588): four former survivors (lines 330
+and 412 dropped or naming the next error) fall to validator_config_v2-T15-1,
+`oracle_live examples/precompiles/validator_config_v2.tl tl-ref 15 1 400 1
+TRACE`, whose sessions open on an empty V1 (above). Unreachable: the owner ==
+0 branches run only on V2 as genesis left it (every migrate_validator that
+succeeds, a skip included, sets the owner, and before initialization nothing
+else writes a record), so pubkey_index, addr_active, ingress_holder and the
+migration counters are 0 there: lines 340 to 343 (the duplicate-key skip:
+`>`, `>= 2` or made false, its writes dropped, `+= 0`), line 345 (dropped
+or naming InvalidIp), line 348 (`<`, `<= 4`, `<= 2` or made false) and
+its body (349 to 351), line 332 (`<=` or naming MigrationNotComplete), and
+initialize_if_migrated's lines 414 (`<=`), 415 (`>`) and 417 and 418
+dropped (with no record migrated that branch always reverts); line 383
+dropped or naming InvalidIp (V1's records have distinct addresses, and
+before initialization only migration gives an address a record); line 421
+dropped or naming NotInitialized (an owner set before initialization came
+with V1's nonzero count); lines 172, 250, 353 and 389 naming InvalidOwner
+(validator_count at 2^64 - 1: genesis resets at 8 records). Equivalent:
+line 211 made true (when idx holds the last slot, moved is idx and both
+branches write the same cells); lines 329 and 411 made true (once set
+before initialization, the owner is V1's owner and cfg[V1_COUNT] V1's
+count, so both branches check and write the same); line 374's `<=` (at
+skipped == count line 375 answers the same InvalidMigrationIndex); line
+422's `<=` (at skipped == count the check holds).
+
 **zone_verifier** (caught 12/18): all six sit on the Nitro branch (line 40's
 condition with the proof's emptiness negated or made false, line 41's
 attested check made false, line 42's verdict = 1 written as 2, as 0 or
@@ -2097,8 +2122,10 @@ the migration's source; validator_config_v2.rs, gen_validator_config_v2.tl).
 ENV genesis gives a fresh, uninitialized V2 over a V1 with 0..6 records the
 shim draws from a seed (keys mostly valid Ed25519, now and then a non-point
 or a repeat; ingresses mostly valid, now and then a hostname or a repeat; a
-quarter inactive); with none the driver initializes V2 at once, else it
-migrates. ENV block moves the block number (never 0). UNIVERSE: eight actors
+quarter inactive). A session opens on one with none, where migrate_validator
+and initialize_if_migrated answer EmptyV1ValidatorSet, and then draws one
+with records; at a later reset with none the driver initializes V2 (half the
+time after the same two calls), else it migrates. ENV block moves the block number (never 0). UNIVERSE: eight actors
 and the zero address; bytes32 words are ten Ed25519 public keys the shim
 holds the private keys of (it signs each add and rotate message), keys with
 a bad signature, a malformed signature and a non-point, the ingress keys of

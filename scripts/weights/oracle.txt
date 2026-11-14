@@ -24,6 +24,7 @@
 208 trace current_committee-T15
 252 trace zone_factory-T15
 5226 trace validator_config_v2-T15
+2200 trace validator_config_v2-T15-1
 393 trace storage_credits-T15
 4481 trace tip20_channel_reserve-T15
 4250 trace tip20_channel_reserve-T15-1
@@ -126,6 +127,7 @@
 5041 mutant v2-rotate-no-holder-write
 4861 mutant v2-migrate-index-off
 6099 mutant v2-iim-no-epoch
+2400 mutant v2-migrate-no-empty-v1
 3800 mutant v2-add-jcc
 6400 mutant v2-deactivate-jcc
 2933 mutant v2-migrate-jcc

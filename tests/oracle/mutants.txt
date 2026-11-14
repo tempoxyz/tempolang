@@ -109,6 +109,7 @@ source|v2-deactivate-idx-le|examples/precompiles/validator_config_v2.tl|validato
 source|v2-rotate-no-holder-write|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|    ingress_holder[ingress] = idx + 1;|
 source|v2-migrate-index-off|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|        require idx + validator_count + 1 == cfg[V1_COUNT] - cfg[SKIPPED] else InvalidMigrationIndex;|        require idx + validator_count == cfg[V1_COUNT] - cfg[SKIPPED] else InvalidMigrationIndex;
 source|v2-iim-no-epoch|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|    cfg[NEXT_EPOCH] = v1_config[V1_NEXT_DKG];|
+source|v2-migrate-no-empty-v1|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15-1|        require v1_config[V1_COUNT] != 0 else EmptyV1ValidatorSet;|
 native|v2-add-jcc|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|add_validator|1
 native|v2-deactivate-jcc|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|deactivate_validator|0
 native|v2-migrate-jcc|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|migrate_validator|2

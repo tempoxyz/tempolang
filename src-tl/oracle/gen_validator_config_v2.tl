@@ -1,13 +1,16 @@
 // validator_config_v2's generator for the live driver (oracle/live.tl's
 // interface). examples/precompiles/validator_config_v2.tl against
 // ValidatorConfigV2, with ValidatorConfig (V1) as the migration's source.
-// After NEW and UNIVERSE: CELLS (genesis), ENV block, ENV genesis (1..6 V1
-// records: the session opens on a migration), CELLS; then per step
+// After NEW and UNIVERSE: CELLS (genesis), ENV block, ENV genesis with no V1
+// records, CELLS; step 0 is the empty migration (migrate_validator and
+// initialize_if_migrated answer EmptyV1ValidatorSet) and then ENV genesis
+// (1..6 V1 records: the session goes on with a migration), CELLS; then per step
 //   - once validator_count reached GW_CAP, one step in 100 while V2 is not
 //     initialized (a V1 record migration can never take stalls it) and one
 //     in 400 otherwise: ENV genesis (V1 records: none one time in three,
 //     else 1..6, drawn by the shim from a seed), CELLS, and with no V1
-//     records initialize(an actor) at once: EXTERNS2, OP, CELLS;
+//     records (half the time after the empty migration) initialize(an
+//     actor): EXTERNS2, OP, CELLS;
 //   - one step in four: ENV block (the block number moves 1..3), CELLS;
 //   - EXTERNS2, then an op drawn by weight, which differ before and after
 //     initialization (before: migrate 10, initialize_if_migrated 3,
@@ -128,12 +131,46 @@ fn gw_genesis(n: u64) -> u64 {
     return 0;
 }
 
-// The session opens on a migration (1..6 V1 records).
+// The session opens on a V1 with no records (step 0 then migrates it).
 fn gen_validator_config_v2_start(seed: u64) -> u64 {
     lv_ask(T_CELLS, lv_list());
     gw_block = 1000 + seed % 1000;
     gw_block_env();
-    gw_genesis(1 + lv_below(6));
+    gw_genesis(0);
+    return 0;
+}
+
+fn gw_zero_args() -> u64 {
+    let j = 0;
+    while j < 8 fuel 8 {
+        lv_wzero(lv_arg(j));
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The empty migration (V1 has no records, V2 is fresh): migrate_validator
+// and initialize_if_migrated answer EmptyV1ValidatorSet, ahead of their
+// owner checks (the sender V1's owner or anyone).
+fn gw_empty_migration() -> u64 {
+    gw_zero_args();
+    lv_wcopy(lv_arg(0), gw_nonzero());
+    if lv_below(2) == 0 {
+        lv_wcopy(lv_arg(0), gw_addr(0));
+    }
+    lv_wsmall(lv_arg(1), lv_below(2));
+    lv_externs2(gw_op[0], 0);
+    lv_witness(gw_op[9]);
+    lv_op(gw_op[9], 0);
+    lv_cells();
+    gw_zero_args();
+    lv_wcopy(lv_arg(0), gw_nonzero());
+    if lv_below(2) == 0 {
+        lv_wcopy(lv_arg(0), gw_addr(0));
+    }
+    lv_externs2(gw_op[0], 0);
+    lv_op(gw_op[10], 0);
+    lv_cells();
     return 0;
 }
 
@@ -305,6 +342,11 @@ fn gw_epoch() -> u64 {
 }
 
 fn gen_validator_config_v2_step(step: u64) -> u64 {
+    if step == 0 {
+        gw_empty_migration();
+        gw_genesis(1 + lv_below(6));
+        return 0;
+    }
     let count = gw_get(gw_st_count, lv_zw);
     let init = gw_get(gw_st_init, lv_zw);
     let fresh = count >= GW_CAP;
@@ -321,6 +363,10 @@ fn gen_validator_config_v2_step(step: u64) -> u64 {
         }
         gw_genesis(n);
         if n == 0 {
+            if lv_below(2) == 0 {
+                gw_empty_migration();
+            }
+            gw_zero_args();
             lv_wcopy(lv_arg(0), gw_nonzero());
             lv_externs2(gw_op[0], 0);
             lv_op(gw_op[0], 0);
@@ -360,11 +406,7 @@ fn gen_validator_config_v2_step(step: u64) -> u64 {
         x = x - wt;
         k = k + 1;
     }
-    let j = 0;
-    while j < 8 fuel 8 {
-        lv_wzero(lv_arg(j));
-        j = j + 1;
-    }
+    gw_zero_args();
     let wit = 1;
     if k == 0 {
         // initialize(new_owner)
