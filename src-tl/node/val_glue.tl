@@ -164,6 +164,7 @@ const VG_RECW = 2;
 var vg_recw: u64;
 var vg_m_rw: [u8; 24] = "recovery workers ";
 var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
+var vg_m_cc: [u8; 16] = " bal_cached ";
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
@@ -311,6 +312,8 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_rcw_full);
         na_eput(47);
         na_enum(vt_n_sel_wait);
+        na_eputs(bufaddr(vg_m_cc));
+        na_enum(vt_n_sel_cc);
     }
     na_eput(10);
     na_eflush();
