@@ -1169,6 +1169,9 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_nosel();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_CHAN, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0xdc48471e || sel == 0x675402e5 || sel == 0x97fb5104 || sel == 0x73b57f74 || sel == 0x41e2c664 {
         let na = 7;
         if sel == 0xdc48471e { na = 8; }

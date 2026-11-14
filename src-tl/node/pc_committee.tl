@@ -99,6 +99,9 @@ fn np_committee(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_COMMITTEE, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let k = cc_w(4);
     let v = cc_w(5);
     if sel == 0xb2a275f9 {

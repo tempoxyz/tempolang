@@ -479,6 +479,9 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
     if since == 0 || gas_tempo < since {
         return np_unknown_sel(sel);          // not in ITIP403Registry, or before its fork
     }
+    if np_abi_ok(PA_TIP403, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let role = 0;
     if sel == 0x55a1179e {
         role = NP_ROLE_TRANSFER;
@@ -894,6 +897,9 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let a = np_zf_a();
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_ZF, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let k = np_pb(20);
     let v = np_pb(21);
     if sel == 0x266db436 || sel == 0x8da5cb5b || sel == 0x01b290d3 {
@@ -1350,6 +1356,9 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let sel = np_be(inp, 4);
     let a = np_pb(25);
+    if np_abi_ok(PA_SIGVER, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0x19045a25 {
         // recover(bytes32 hash, bytes signature) -> address
         if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
@@ -2129,6 +2138,9 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_nosel();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_FACTORY, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0x68130445 {
         return tf_create(caller20, inp, n);
     }

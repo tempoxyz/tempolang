@@ -1034,6 +1034,9 @@ fn np_zone_verifier(caller20: u64, inp: u64, n: u64) -> u64 {
     if n > 4 + 17 * 32 + 64 + 32 + ZV_MAX_DOC {
         return np_ret64(0);
     }
+    if np_abi_ok(PA_ZV, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if np_need(n, 17) == 0 {
         return np_rev_empty();
     }

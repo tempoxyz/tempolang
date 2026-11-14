@@ -1626,6 +1626,9 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_VC2, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let k = v2_w(36);
     let v = v2_w(37);
     if sel == 0x8da5cb5b || sel == 0xf926b083 || sel == 0x392e53cd {

@@ -665,10 +665,10 @@ fn np_t20_view_string(tok: u64, s: u64) -> u64 {
     return NP_OK;
 }
 
-// Calldata shorter than the call's static arguments, or a malformed
-// address word: alloy's decode fails -> empty revert.
+// Calldata shorter than the call's static arguments, or a call whose
+// decode failed (np_abi_ok, pc_abi.tl): alloy's decode fails -> empty revert.
 fn np_need(n: u64, nargs: u64) -> u64 {
-    return n >= 4 + 32 * nargs;
+    return np_abi_bad == 0 && n >= 4 + 32 * nargs;
 }
 
 fn np_t20_opi(sel: u64) -> u64 {
@@ -777,6 +777,9 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     np_t20_ops[op] = np_t20_ops[op] + 1;
     if op == 63 || gas_tempo < np_t20_since(op) {
         return np_unknown_sel(sel);
+    }
+    if np_abi_ok(PA_TIP20, inp, n) == 0 {
+        return np_rev_empty();
     }
     let am = np_tw(11);
     if op == 0 || op == 2 {

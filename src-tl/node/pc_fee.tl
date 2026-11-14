@@ -408,6 +408,9 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_nosel();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_FEE, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let v = fe_bw(20);
     let k = fe_bw(21);
     if sel == 0xed498fa8 || sel == 0x6dc54a7a || sel == 0xe7897444 || sel == 0xb60d2ddb {

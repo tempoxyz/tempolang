@@ -596,6 +596,7 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
     np_env = env;
     np_ncalls = np_ncalls + 1;
     np_nomint = 0;
+    np_abi_bad = 0;
     let saved = cf_gas;
     cf_gas = gas;
     np_out_len = 0;
@@ -641,6 +642,7 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
 fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64) -> u64 {
     np_init();
     np_env = env;
+    np_abi_bad = 0;
     let saved = cf_gas;
     cf_gas = gas;
     np_out_len = 0;

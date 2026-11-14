@@ -3018,6 +3018,9 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
         return NP_OOG;
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_DEX, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let a0 = dx_w();
     let a1 = dx_w();
     if sel == 0xf8856c0f || sel == 0xf0122b75 {

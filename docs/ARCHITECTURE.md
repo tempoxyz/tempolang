@@ -616,7 +616,11 @@ reserve, zone verifier), state roots, the validator hooks (`voter.tl`,
 `node_adapter.tl`); `node/rlp.tl` keeps only the stream encoder over the
 shared `src-tl/rlp.tl` decoder. `node/sources.sh` picks the files for every
 build (crypto, store, exec, precompile, state and handler seams, with stubs when
-a lane is absent).
+a lane is absent). Every precompile entry point first asks `pc_abi.tl` for
+alloy's decoding verdict on its calldata, from the Solidity signature of each
+selector: lax before T11 (bounds and offsets only), strict and exact at T11
+(canonical words, offsets and padding, UTF-8, no trailing bytes), strict with
+trailing bytes allowed from T12, and a 16 MiB decoder memory limit throughout.
 
 State has two forms. `STATE_FILES=full` (`state_full.tl` over tl-store's
 `state.tl`) loads the genesis alloc and keeps the whole state, so a range
