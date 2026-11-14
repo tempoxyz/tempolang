@@ -1429,6 +1429,41 @@ share 3 at the epoch 8 boundary, voted on all 50 of epoch 8's
 finalizations and dealt in epochs 8 and 9 (5 of 5 acks); every round of
 check.sh compared 0 hash and 0 state mismatches across the 7 nodes.
 
+Leaving and joining under load and faults (scripts/mixnet/join-leave.sh):
+on a 6-slot devnet (5 tempo validators, the genesis tl validator, a tempo
+and a tl follower; epoch length 50, about 2.3 blocks/s), with
+scripts/node-devnet/load.sh sending 10 tx/s to the tempo validators and a
+soak.sh schedule faulting nodes (max-down 1). Cycle 1: deactivate-validator
+at block 351 removed the genesis tl validator at the epoch 9 boundary
+(block 450), which switched to the RPC follower 20 s later; a fresh tl key
+added at block 469 took share 4 at the epoch 11 boundary, voted on all 50
+of its finalizations and dealt in epochs 11 and 12 (6 of 6 acks). Cycle 2,
+the script end to end: that joined validator was deactivated at block 720
+and removed at block 805; another fresh key added at block 845 took share 4
+at the epoch 18 boundary, had 61 finalized digests within 30 s and dealt
+6 of 6; PASS, 6698 (node, height) pairs, 0 mismatches. Blocks 0..960 of
+that run are tests/node/devnet's jl.txt.gz. Then an 81-minute soak (seed
+11, max-down 1; 80 faults: 19 kills, 17 pauses, 14 partitions, 16 delays,
+14 loss) over the 10 nodes, the joined tl validator one of the 6 players
+(quorum 5, so needed whenever a tempo validator was down), under 10 tx/s
+(37095 sent, 6105 refused: replaced nonces and RPCs a fault took down):
+heights 1097 to
+10168, 187 check rounds, 98364 pairs compared, 0 hash and 0 state root
+mismatches, every node at the tip 51 s after the final heal. Three stalls
+(31, 61 and 62 s), each a tempo validator partitioned while the rest held
+exactly a quorum, each ending when the partition healed. One came 7 s
+after another tempo validator's partition healed: soak.sh frees a
+validator's budget the moment its fault ends, before the node has caught
+up and votes again, so two players were out at once; the same shape
+reproduces with tempo players alone (a tempo validator isolated for 50 s
+and healed, a second one isolated 7 s later: no finalization for 40 s;
+with a 60 s gap, +70 blocks in 50 s). The other two came 66 and 70 s after
+the tl validator's own 50 s partition healed, with it at the tip. In the
+first of them the leader proposed the view-49 block 0.5 s before the
+partition cut it off, none of the other five had the block, the tl
+validator's resolver requests for it got no answer, and the round only
+completed after the heal; tempo partitions alone did not stall that way.
+
 A network of tempolang validators only. Tempo's validators dial the
 players of the epoch and tempolang validators only listen, so two of
 them never met: each tempolang validator now also dials the unconnected
