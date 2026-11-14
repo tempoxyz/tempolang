@@ -1833,6 +1833,16 @@ message).
   fills (paying the ask's maker) before the taker pays, so a maker taking its
   own ask pays from that credit; swap_exact_in takes the taker's input first.
   ENV kinds: genesis, pause (token, 1/0), blacklist (token, account, 1/0).
+  The generator (`gen_stablecoin_dex.tl`) opens every session with a fixed
+  sequence (gd_open): bids of max_u128 base by an actor BASE's policy blocks,
+  at tick 10 (the quote overflows u128: InsufficientBalance ahead of the
+  policy) and at tick 0 (the quote is exactly max_u128: PolicyForbids), as
+  place_bid and place_flip_bid; a flip bid whose misaligned flip tick lies
+  above its tick; a flip bid creating the book; two bids and two asks filled
+  down to 1 base left, cancelled by the maker or as stale once its policy
+  blocks it; swaps pulling more than the taker's wallet holds.
+  stablecoin_dex-T15-1 is `oracle_live examples/precompiles/stablecoin_dex.tl
+  tl-ref 15 1 2000 1 TRACE`.
 - account_keychain (`precompiles/account_keychain.rs`): UNIVERSE: actors,
   zero, two key addresses; bytes32 words 0, three key-authorization
   witnesses, then spending_limit_key(a, k) for every address pair; u64 limit
@@ -1990,6 +2000,23 @@ InvalidFormat. Beyond the model: verify_keychain's inner_primitive require
 account inner signature fails, and that one takes T14's delegate path, which
 the program leaves out (the generator sends signature 32 only to
 verify_keychain_admin, whose line 108 it pins).
+
+**stablecoin_dex** (caught 522/560): 20 former survivors fall to
+stablecoin_dex-T15-1, whose opening (above) reaches them. Equivalent: `<=`
+for `<` in the internal-balance ifs (lines 179, 188, 220, 229, 262, 271, 305,
+314, 413, 427, 464, 472): at equality the op pulls nothing from the wallet,
+so the wallet verdict is false and the cap bound holds, and zeroing the
+balance takes what subtracting the amount does. Unreachable: the book count
+bound (line 149 naming the next error, lines 166, 204, 248, 289 made false
+or `> 1`, lines 168, 206, 250, 291 naming the next error), which needs
+2^32 - 1 books, and there the reference's book_keys push fails Fatal, not a
+revert; the order id bound (lines 182, 223, 265, 308 naming the next error),
+which needs 2^64 - 1 orders and is the program's own u64 bound (the
+reference's ids are u128); the u128 cap clause of the wallet pulls (`<` on
+lines 180, 221, 263, 306, 414, 465, `+` for the first `-` on lines 221, 306,
+465), which is implied by the wallet verdict, since a wallet holding the pull
+plus the DEX's holdings are at most the token's supply, and genesis supplies
+are near 10^10, far below u128::MAX.
 
 **tip20** (caught 282/284): unreachable: line 178's require naming another
 error than UnderOverflow, since a permit nonce moves by one per permit from

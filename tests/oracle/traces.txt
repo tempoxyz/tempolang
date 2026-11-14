@@ -14,6 +14,7 @@ tip403_registry-T15-1   examples/precompiles/tip403_registry.tl   986   9/9
 nonce-T15               examples/precompiles/nonce.tl             4000  2/2
 validator_config-T15    examples/precompiles/validator_config.tl  4000  7/7
 stablecoin_dex-T15      examples/precompiles/stablecoin_dex.tl    4000  12/12
+stablecoin_dex-T15-1    examples/precompiles/stablecoin_dex.tl    1994  12/12
 account_keychain-T15    examples/precompiles/account_keychain.tl  3831  13/13
 account_keychain-T15-1  examples/precompiles/account_keychain.tl  2090  13/13
 tip20_factory-T15       examples/precompiles/tip20_factory.tl     4000  3/3

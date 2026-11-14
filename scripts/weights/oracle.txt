@@ -14,6 +14,7 @@
 303 trace nonce-T15
 347 trace validator_config-T15
 19020 trace stablecoin_dex-T15
+4240 trace stablecoin_dex-T15-1
 921 trace account_keychain-T15
 950 trace account_keychain-T15-1
 496 trace tip20_factory-T15
@@ -68,6 +69,9 @@
 12885 mutant dex-min-order-gt
 13697 mutant dex-bid-fill-pays-taker
 13387 mutant dex-ask-fill-pays-taker
+4300 mutant dex-no-bid-quote-cap
+4300 mutant dex-cancel-rem-gt1
+4300 mutant dex-swap-in-short-err
 12278 mutant dex-place-ask-jcc
 19593 mutant dex-swap-out-jcc
 1199 mutant kc-no-burn-check
