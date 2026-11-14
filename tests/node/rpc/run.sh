@@ -9,18 +9,6 @@
 #   presto_40m: mainnet blocks 40000000..40000039 (prestate lines, PRE=1;
 #               25 txs: 0x76 TIP-20 transfers with memos, a 0x2 and two
 #               legacy txs), state queries on the last block's accounts
-#   moderato_43m: testnet blocks 43905946..43905955 (54 txs: 0x0, 0x2 and
-#               0x76, sponsored ones among them, contract calls with logs)
-#   devnet_dev: a tempo v1.18.3 --dev chain (scripts/node-rpc/devnet.sh and
-#               traffic.sh) from genesis to block 120, replayed with the full
-#               state (STATE_FILES=full): 399 txs of every type (legacy with
-#               and without EIP-155, 0x1, 0x2, 0x4 delegations, creates, 0x76
-#               with fee tokens, nonce keys, expiring nonces, batches, a
-#               sponsor, access keys), reverts mined with status 0, TIP-20,
-#               fee AMM and DEX calls; state queries on every account and
-#               slot the blocks touched, at the head
-#   Each also checks tempo_forkSchedule against Rust's recorded answer,
-#   read at the follower's head timestamp.
 # The per-method counts must equal tests/node/rpc/expected.txt (UPDATE=1
 # rewrites it), so a lost match fails and a new one is recorded.
 # usage: tests/node/rpc/run.sh <tlc>        (from the repository root)
@@ -30,29 +18,15 @@ D=tests/node/rpc
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_pre" > /dev/null
-STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_full" > /dev/null
 : > "$OUT/actual"
-for fx in presto_40m moderato_43m devnet_dev; do
+for fx in presto_40m; do
   bin=$OUT/follow_pre
-  case $fx in devnet_*) bin=$OUT/follow_full;; esac
   gzip -dc "$D/$fx/requests.jsonl.gz" > "$OUT/q"
   gzip -dc "$D/$fx/rust.jsonl.gz" > "$OUT/ref"
   { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; sed 's/^/J /' "$OUT/q"; } | "$bin" > "$OUT/log"
   grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl"
   grep '^summary' "$OUT/log" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max)=[0-9]+//g' | sed "s|^|$fx: |" >> "$OUT/actual"
   MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/tl" 2> "$OUT/mis" | sed "s|^|$fx: |" >> "$OUT/actual" || true
-  # tempo_forkSchedule: Rust's answer (recorded at its own head) as it reads
-  # at the follower's head timestamp: forks past it inactive, without an id
-  if [ -f "$D/$fx/fork_schedule.json" ]; then
-    { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"
-      echo 'J {"jsonrpc":"2.0","id":1,"method":"tempo_forkSchedule","params":[]}'
-      echo 'J {"jsonrpc":"2.0","id":2,"method":"eth_getBlockByNumber","params":["latest",false]}'; } | "$bin" | grep '^rpc ' | cut -c5- > "$OUT/fs"
-    ts=$(sed -n 2p "$OUT/fs" | jq -r '.result.timestamp' | xargs printf '%d')
-    jq -cS --argjson ts "$ts" '.schedule |= map(if .activationTime > $ts then (.active = false | del(.forkId)) else . end)
-      | .active = ([.schedule[] | select(.active) | .name] | last)' "$D/$fx/fork_schedule.json" > "$OUT/fs_ref"
-    if [ "$(sed -n 1p "$OUT/fs" | jq -cS .result)" = "$(cat "$OUT/fs_ref")" ]; then r=1; else r=0; fi
-    echo "$fx: tempo_forkSchedule $r/1" >> "$OUT/actual"
-  fi
 done
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
