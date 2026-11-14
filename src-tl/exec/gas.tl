@@ -91,6 +91,10 @@ var op_valid: [u8; 256];
 var op_dyn: [u8; 256];
 var gas_fork: u64;
 var gas_tempo: u64;
+// 1 under the node's Genesis hardfork (before T0; moderato's first 3767359
+// blocks): gas_tempo is TEMPO_T0, but hardfork is_t0() checks fail (the
+// keychain's expiry-in-past check). Set per block by node_adapter.tl.
+var gas_genesis: u64;
 var gas_zone: u64;      // 1: a zone's schedule (gas_set_zone), 0: Tempo L1 / Ethereum
 
 // TIP-1154 (crates/hardfork/src/constants.rs L1_COMMITMENT_READ_GAS): a zone

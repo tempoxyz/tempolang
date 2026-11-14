@@ -125,6 +125,13 @@ var imp_empty_ommers: u64; // 32: keccak(0xc0)
 var imp_empty_root: u64; // 32: keccak(0x80)
 var imp_env: u64;        // BE_SIZE
 var imp_senders: u64;    // 32 per tx
+// Sender hints (a follower's N line, from drivers/node_senders.tl): per tx a
+// status byte (0: recovered there) and the 20-byte sender. imp_execute1
+// takes the next block's senders from them when it has imp_hint_n == its tx
+// count, recovers each tx whose status is not 0 itself, and clears them.
+var imp_hint: u64;       // 21 per tx
+var imp_hint_n: u64;
+var imp_hinted: u64;     // txs whose sender came from a hint (a count)
 var imp_bloom: u64;      // 256
 var imp_rbloom: u64;     // 256
 var imp_root: u64;       // 32
@@ -151,6 +158,13 @@ const T_NONCE_KEY = 6;
 var imp_have_parent: u64;
 var imp_p_hash: u64;     // 32
 var imp_p_state_root: u64; // 32
+// Deferred state roots (a bulk replay, the follower's Q line): with
+// imp_root_every > 1 only a block whose number is a multiple of it computes
+// and checks the state root, which then covers every block since the last
+// check, as a pipeline sync checks only its target's root; the others commit
+// with imp_root_deferred = 1 and skip their parent-root check.
+var imp_root_every: u64;
+var imp_root_deferred: u64;
 var imp_p_number: u64;
 var imp_p_ms: u64;
 var imp_p_gas_limit: u64;
@@ -174,6 +188,7 @@ fn imp_init(chain: u64) -> u64 {
     imp_empty_root = arena_alloc(32);
     imp_env = arena_alloc(BE_SIZE);
     imp_senders = arena_alloc(IMP_MAX_TX * 32);
+    imp_hint = arena_alloc(IMP_MAX_TX * 21);
     imp_bloom = arena_alloc(256);
     imp_rbloom = arena_alloc(256);
     imp_root = arena_alloc(32);
@@ -1453,6 +1468,11 @@ fn imp_execute1(blk: u64) -> u64 {
     let n = pl[txs];
     imp_exec_reached = 0;
     imp_gas_sum = 0;
+    let hinted = 0;
+    if imp_hint_n == n {
+        hinted = 1;
+    }
+    imp_hint_n = 0;
     imp_kept_n = 0;
     imp_kept_used = 0;
     imp_kept_over = 0;
@@ -1464,7 +1484,13 @@ fn imp_execute1(blk: u64) -> u64 {
     while k < n fuel IMP_MAX_TX {
         let t0 = pv[txs] + k;
         store8(imp_sys + k, imp_is_system(t0));
-        let s = recover_sender(t0, imp_senders + k * 32);
+        let s = IF_OK;
+        if hinted == 1 && load8(imp_hint + k * 21) == 0 {
+            mem_copy(imp_senders + k * 32, imp_hint + k * 21 + 1, 20);
+            imp_hinted = imp_hinted + 1;
+        } else {
+            s = recover_sender(t0, imp_senders + k * 32);
+        }
         if s == IF_UNAVAILABLE {
             return U_SENDER;
         }
@@ -1496,7 +1522,12 @@ fn imp_execute1(blk: u64) -> u64 {
         if_bh_put(imp_u(hdr, I_NUMBER) - 1, env + BE_PARENT_HASH);
     }
     if_bh_miss = 0;
-    if state_begin_block(imp_u(hdr, I_NUMBER), imp_p_state_root) != IF_OK {
+    // after a deferred root the parent's root was never computed
+    let proot = imp_p_state_root;
+    if imp_root_deferred == 1 {
+        proot = 0;
+    }
+    if state_begin_block(imp_u(hdr, I_NUMBER), proot) != IF_OK {
         return U_STATE;
     }
     // apply_pre_execution_changes: from T15 a boundary block's DKG outcome
@@ -1626,6 +1657,12 @@ fn imp_execute1(blk: u64) -> u64 {
     if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 0 {
         return E_BLOOM;
     }
+    if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
+        imp_root_deferred = 1;
+        imp_exec_reached = 3;
+        return 0;
+    }
+    imp_root_deferred = 0;
     if state_root(imp_root) != IF_OK {
         return U_STATE_ROOT;
     }

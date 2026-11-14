@@ -615,6 +615,9 @@ fn np_ca(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_nosel();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_CA, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0xce8e071c {
         return ca_derive(inp, n);
     }
@@ -875,6 +878,9 @@ fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_SHIM, inp, n) == 0 {
+        return np_rev_empty();
+    }
     if sel == 0x1626ba7e {
         if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
             return np_rev_empty();

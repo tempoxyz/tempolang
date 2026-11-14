@@ -1,4 +1,4 @@
-presto_40m: summary blocks=40 first=40000000 last=40000039 hash_ok=40 linked=39 executed=40 exec_with_txs=14 gas_ok=40 rcpt_ok=40 bloom_ok=40 state_ok=0 all_ok=40 reorgs=0 gaps=0 txs_total=25 fin_ok=0 fin_bad=0 fin_na=40 fin_desc=0 fin_pend=0 pay=24 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0
+presto_40m: summary blocks=40 first=40000000 last=40000039 hash_ok=40 linked=39 executed=40 exec_with_txs=14 gas_ok=40 rcpt_ok=40 bloom_ok=40 state_ok=0 all_ok=40 reorgs=0 gaps=0 txs_total=25 fin_ok=0 fin_bad=0 fin_na=40 fin_desc=0 fin_pend=0 pay=24 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=1312647
 presto_40m: debug_getRawBlock 40/40
 presto_40m: debug_getRawHeader 40/40
 presto_40m: debug_getRawTransaction 25/25
@@ -22,7 +22,7 @@ presto_40m: eth_getUncleCountByBlockNumber 40/40
 presto_40m: rpc parity 739/739
 presto_40m: tempo_forkSchedule 1/1
 presto_40m: eth_blockNumber 1/1
-moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0
+moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453
 moderato_43m: debug_getRawBlock 10/10
 moderato_43m: debug_getRawHeader 10/10
 moderato_43m: debug_getRawTransaction 54/54
@@ -46,7 +46,7 @@ moderato_43m: eth_getUncleCountByBlockNumber 10/10
 moderato_43m: rpc parity 542/542
 moderato_43m: tempo_forkSchedule 1/1
 moderato_43m: eth_blockNumber 1/1
-presto_fin: summary blocks=30 first=48952906 last=48952935 hash_ok=30 linked=29 executed=30 exec_with_txs=9 gas_ok=30 rcpt_ok=30 bloom_ok=30 state_ok=0 all_ok=30 reorgs=0 gaps=0 txs_total=9 fin_ok=30 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=3 nonpay=6 sys=0 dkg_checked=0 boundary_ok=0
+presto_fin: summary blocks=30 first=48952906 last=48952935 hash_ok=30 linked=29 executed=30 exec_with_txs=9 gas_ok=30 rcpt_ok=30 bloom_ok=30 state_ok=0 all_ok=30 reorgs=0 gaps=0 txs_total=9 fin_ok=30 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=3 nonpay=6 sys=0 dkg_checked=0 boundary_ok=0 gas_used=2682325
 presto_fin: consensus_getFinalization 30/30
 presto_fin: debug_getRawBlock 30/30
 presto_fin: debug_getRawHeader 30/30
@@ -68,7 +68,7 @@ presto_fin: eth_getUncleCountByBlockNumber 30/30
 presto_fin: rpc parity 542/542
 presto_fin: tempo_forkSchedule 1/1
 presto_fin: eth_blockNumber 1/1
-devnet_dev: summary blocks=121 first=0 last=120 hash_ok=121 linked=120 executed=120 exec_with_txs=64 gas_ok=120 rcpt_ok=120 bloom_ok=120 state_ok=120 all_ok=121 reorgs=0 gaps=0 txs_total=399 fin_ok=0 fin_bad=0 fin_na=120 fin_desc=0 fin_pend=0 pay=237 nonpay=162 sys=0 dkg_checked=0 boundary_ok=0
+devnet_dev: summary blocks=121 first=0 last=120 hash_ok=121 linked=120 executed=120 exec_with_txs=64 gas_ok=120 rcpt_ok=120 bloom_ok=120 state_ok=120 all_ok=121 reorgs=0 gaps=0 txs_total=399 fin_ok=0 fin_bad=0 fin_na=120 fin_desc=0 fin_pend=0 pay=237 nonpay=162 sys=0 dkg_checked=0 boundary_ok=0 gas_used=84856748
 devnet_dev: debug_getRawBlock 120/120
 devnet_dev: debug_getRawHeader 120/120
 devnet_dev: eth_chainId 1/1

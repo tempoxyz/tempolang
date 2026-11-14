@@ -47,7 +47,7 @@ gzip -dc $D/t15.txt.gz > "$OUT/t15.txt"
 # run <name> <stop at the first bad block: 0|1> <vector file>
 run() {
   { awk '/^B 0 /{exit} {print}' "$3"; echo "Q 1000000 $2"; awk '/^B 0 /{p=1} p' "$3"; } | "$OUT/follow" > "$OUT/log" || echo "exited $?" >> "$OUT/log"
-  sed -E 's/ (wall_ms|blocks_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max)=[0-9]+//g; s/ us=[0-9]+ lag_ms=[0-9]+$//' "$OUT/log" | sed "s|^|$1: |" >> "$OUT/actual"
+  sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max)=[0-9]+//g; s/ us=[0-9]+ lag_ms=[0-9]+$//' "$OUT/log" | sed "s|^|$1: |" >> "$OUT/actual"
 }
 run t15 0 "$OUT/t15.txt"
 gzip -dc $D/t15b.txt.gz > "$OUT/t15b.txt"

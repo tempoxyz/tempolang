@@ -19,7 +19,8 @@
 //   3  pubkey_to_index (Mapping<B256, u64>, 1-indexed)
 //   4  next_network_identity_rotation_epoch (full slot)
 //   5  active_ingress_ips (Mapping<B256, bool>), keyed by ingress_key:
-//      keccak(octets(ip) || port u16 be) for IPv4
+//      keccak(octets(ip) || port u16 be) for IPv4, keccak(octets(ip) ||
+//      scope_id u32 be || port u16 be) for IPv6
 //   6  active_indices: Vec<u64> packed four per slot at keccak(6) + i / 4,
 //      element i at low-order byte offset 8 (i % 4)
 // A record read loads all six slots (strings with their data slots); a
@@ -31,9 +32,9 @@
 // Before T2 every call succeeds with empty output. Signatures (addValidator,
 // rotateValidator) are ed25519 over commonware's union_unique(namespace,
 // keccak(chainId || contract || validator || len || ingress || len ||
-// egress [|| feeRecipient])), verified by crypto/ed25519.tl. Endpoints:
-// IPv4 forms are modelled, IPv6 answers NP_UNS; strings outside ASCII
-// answer NP_UNS.
+// egress [|| feeRecipient])), verified by crypto/ed25519.tl. Endpoints
+// are parsed by pc_ip.tl (std's SocketAddr / IpAddr, IPv4 and IPv6); string
+// arguments decode as in pc_vc.tl (vc_arg_str, vc_str_utf8).
 
 const V2_E_ALREADY_INIT = 0x0dc149f0;    // AlreadyInitialized()
 const V2_E_INGRESS = 0x8591b353;         // IngressAlreadyExists(string)
@@ -54,7 +55,6 @@ const V2_E_UNAUTH = 0x82b42900;          // Unauthorized()
 const V2_E_ADDR_HAS = 0x77a6ca7e;        // AddressAlreadyHasValidator()
 const V2_E_DEACTIVATED = 0xfb1ba7c3;     // ValidatorAlreadyDeactivated()
 const V2_E_NOT_FOUND = 0x580e542f;       // ValidatorNotFound()
-const V2_MAXV = 160;                     // getActiveValidators: most records modelled
 
 // Event topics: ValidatorAdded, ValidatorDeactivated, FeeRecipientUpdated,
 // IpAddressesUpdated, ValidatorOwnershipTransferred, OwnershipTransferred,
@@ -73,17 +73,24 @@ const V2_T_SKIP = 9;
 const V2_T_ROTATED = 10;
 const V2_NT = 11;
 var v2_th: [u8; 704] = "2f013b45d5e1f23545bf878cd3fd902f5a327541c96f83fc826a2d9bb25d79a167d2695de7744d47781e04f4e6e3c98540bd3efdf5eba283c32734701cf0d24022b6921469e5c41d4013782fda1738d3f501be71802a08377c25987f0a2a68c0241dec1e5ad7db0fa5d3d80c9fb8362e665dd623a4453decff244990e5db64b4424eaa11c8177b4916856bb34ad6fb8843c76b6c3a3ef340925dc733e3203fac8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e02e1e3dd2e695e031b81bb15d615eed5ff5ccd3f3334a6181e52dc878473b859c713bea732fe97c115b54c1b99ac96d7439806000ff4970322cc60f240180e3d0c7f505b2f371ae2175ee4913f4499e1f2633a7b5936321eed1cdaeb6115181d2acac4fb2a24744049568d5be18ddc954871a3c8e805ee63a438e15e7490b908d1068b9f6c5935b37af967e63040bf1a8540171c0bd0255180625784b00f5dd3b";
-// The two signature namespaces (39 + 42 bytes) and the three parse errors'
+// The two signature namespaces (39 + 42 bytes) and the four parse errors'
 // Display texts (input was not of the form <ip>:<port> in backquotes: 39,
-// input was not a valid IP address: 32, IP address exceeds 255 bytes: 28).
-var v2_txt: [u8; 180] = "TEMPO_VALIDATOR_CONFIG_V2_ADD_VALIDATORTEMPO_VALIDATOR_CONFIG_V2_ROTATE_VALIDATORinput was not of the form `<ip>:<port>`input was not a valid IP addressIP address exceeds 255 bytes";
+// input was not a valid IP address: 32, IP address exceeds 255 bytes: 28,
+// IPv4-mapped IPv6 address; use the IPv4 form: 43).
+const V2_TXT_LEN = 223;
+var v2_txt: [u8; V2_TXT_LEN] = "TEMPO_VALIDATOR_CONFIG_V2_ADD_VALIDATORTEMPO_VALIDATOR_CONFIG_V2_ROTATE_VALIDATORinput was not of the form `<ip>:<port>`input was not a valid IP addressIP address exceeds 255 bytesIPv4-mapped IPv6 address; use the IPv4 form";
+// v2_rev_parse messages
+const V2_M_IPPORT = 0;
+const V2_M_IP = 1;
+const V2_M_LONG = 2;
+const V2_M_MAPPED = 3;
 
 var v2_inited: u64;
 var v2_a: u64;           // 0xcccccccc00..01
 var v2_topics: u64;      // V2_NT topics, 32 bytes each
 var v2_txb: u64;         // v2_txt copied to the arena
 var v2_b: u64;           // scratch words v2_b + 32k, k < 40
-var v2_ev: u64;          // event data buffer
+var v2_ev: u64;          // event data / signed message (two strings and a head)
 var v2_evt: u64;         // event topics buffer (4 words)
 var v2_cfg: u64;         // config slot as read (32)
 // the loaded record (v2_rec_load), also the record v2_rec_store writes
@@ -99,7 +106,7 @@ var v2_aidx: u64;
 var v2_added: u64;
 var v2_deact: u64;
 var v2_sl: u64;          // v2_load_str: length
-var v2_ip: u64;          // v2_sock: 4 octets then the port, big-endian (6)
+var v2_ip: u64;          // ingress_key preimage (at most 22)
 
 fn v2_init() -> u64 {
     if v2_inited == 1 {
@@ -114,22 +121,22 @@ fn v2_init() -> u64 {
         store8(v2_topics + i, hex_val(v2_th[2 * i]) * 16 + hex_val(v2_th[2 * i + 1]));
         i = i + 1;
     }
-    v2_txb = arena_alloc(184);
+    v2_txb = arena_alloc(V2_TXT_LEN + 1);
     i = 0;
-    while i < 180 fuel 180 {
+    while i < V2_TXT_LEN fuel V2_TXT_LEN {
         store8(v2_txb + i, v2_txt[i]);
         i = i + 1;
     }
     v2_b = arena_alloc(32 * 40);
-    v2_ev = arena_alloc(4096);
+    v2_ev = mmap(2 * VC_STRCAP + 1024);
     v2_evt = arena_alloc(128);
     v2_cfg = arena_alloc(32);
     v2_pk = arena_alloc(32);
     v2_ad = arena_alloc(32);
-    v2_in = arena_alloc(VC_STRCAP);
-    v2_eg = arena_alloc(VC_STRCAP);
+    v2_in = mmap(VC_STRCAP + 64);
+    v2_eg = mmap(VC_STRCAP + 64);
     v2_fee = arena_alloc(32);
-    v2_ip = arena_alloc(8);
+    v2_ip = arena_alloc(32);
     return 0;
 }
 
@@ -176,7 +183,7 @@ fn v2_vlen(slot: u64) -> u64 {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
-        return np_uns(141);                     // UnderOverflow
+        return np_uns(141);                     // unreachable: Rust Panic(0x11) past u32; vecs only grow by push
     }
     np_pid = np_be(v + 24, 8);
     return NP_OK;
@@ -259,7 +266,7 @@ fn v2_load_str(s32: u64, dst: u64) -> u64 {
     if (load8(v + 31) & 1) == 0 {
         let l = load8(v + 31) / 2;
         if l > 31 {
-            return np_uns(142);
+            return np_uns(142);         // unreachable: Rust Fatal (short string length); only this precompile writes heads
         }
         hd_copy(dst, v, l);
         v2_sl = l;
@@ -267,7 +274,7 @@ fn v2_load_str(s32: u64, dst: u64) -> u64 {
     }
     let l = vc_long_len(v);
     if l == 0xffffffffffffffff || l > VC_STRCAP {
-        return np_uns(143);
+        return np_uns(143);                     // unreachable: only calldata-bounded strings are stored
     }
     let ds = v2_w(9);
     keccak256(s32, 32, ds);
@@ -309,7 +316,7 @@ fn v2_store_str(s32: u64, p: u64, l: u64, init: u64) -> u64 {
         if (load8(v + 31) & 1) != 0 {
             let pl = vc_long_len(v);
             if pl == 0xffffffffffffffff || pl > VC_STRCAP {
-                return np_uns(143);
+                return np_uns(143);             // unreachable: as in v2_load_str
             }
             let pch = (pl + 31) / 32;
             if pch > nch {
@@ -523,90 +530,25 @@ fn v2_auth(caller20: u64, need_init: u64, val20: u64) -> u64 {
 
 // ---- endpoints (ip.rs, std SocketAddr / IpAddr parsing) --------------------
 
-// Dotted-quad IPv4 at p[i..l] into v2_ip[0..4]: the index past it, or
-// U64_MAX when malformed.
-fn v2_ipv4(p: u64, i: u64, l: u64) -> u64 {
-    let g = 0;
-    while g < 4 fuel 4 {
-        if g > 0 {
-            if i >= l {
-                return 0xffffffffffffffff;
-            }
-            if load8(p + i) != 46 {
-                return 0xffffffffffffffff;
-            }
-            i = i + 1;
-        }
-        let st = i;
-        let v = 0;
-        while i < l && vc_digit(load8(p + i)) fuel 4 {
-            if i - st == 3 {
-                return 0xffffffffffffffff;
-            }
-            v = v * 10 + load8(p + i) - 48;
-            i = i + 1;
-        }
-        if i == st || v > 255 {
-            return 0xffffffffffffffff;
-        }
-        if i - st > 1 && load8(p + st) == 48 {
-            return 0xffffffffffffffff;
-        }
-        store8(v2_ip + g, v);
-        g = g + 1;
-    }
-    return i;
-}
-
-// "<ipv4>:<port>" at p[0..l] into v2_ip: 1 valid, 0 not a socket address,
-// 2 IPv6 (not modelled).
-fn v2_sock(p: u64, l: u64) -> u64 {
-    if l > 0 && load8(p) == 91 {
-        return 2;
-    }
-    let k = vc_ipport(p, l);
-    if k != 1 {
-        return k;
-    }
-    let i = v2_ipv4(p, 0, l) + 1;
-    let v = 0;
-    while i < l fuel 16777216 {
-        v = v * 10 + load8(p + i) - 48;
-        i = i + 1;
-    }
-    store8(v2_ip + 4, (v >> 8) & 255);
-    store8(v2_ip + 5, v & 255);
-    return 1;
-}
-
-// A bare IP at p[0..l]: 1 IPv4, 0 not an IP, 2 IPv6 (a ':' in it).
-fn v2_ip_only(p: u64, l: u64) -> u64 {
-    let j = 0;
-    while j < l fuel 16777216 {
-        if load8(p + j) == 58 {
-            return 2;
-        }
-        j = j + 1;
-    }
-    return v2_ipv4(p, 0, l) == l;
-}
-
-// NotIpPort / NotIp / InvalidIp(input, Display of the parse error).
-fn v2_rev_parse(sel: u64, p: u64, l: u64) -> u64 {
-    if l > 60000 {
-        return np_uns(144);
+// NotIpPort / NotIp / InvalidIp(input, Display of the parse error m, a
+// V2_M_*).
+fn v2_rev_parse(sel: u64, p: u64, l: u64, m: u64) -> u64 {
+    if 4 + 64 + 32 + l + 32 + 64 + 32 > NP_OUTCAP {
+        return np_uns(144);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata
     }
     np_rev(sel);
     np_u64_32(np_out + 4, 64);
     let at = 4 + 64;
     at = at + vc_put_str(at, p, l);
     np_u64_32(np_out + 36, at - 4);
-    if sel == V2_E_NOT_IPPORT {
+    if m == V2_M_IPPORT {
         at = at + vc_put_str(at, v2_txb + 81, 39);
-    } else if sel == V2_E_INVALID_IP {
+    } else if m == V2_M_IP {
+        at = at + vc_put_str(at, v2_txb + 120, 32);
+    } else if m == V2_M_LONG {
         at = at + vc_put_str(at, v2_txb + 152, 28);
     } else {
-        at = at + vc_put_str(at, v2_txb + 120, 32);
+        at = at + vc_put_str(at, v2_txb + 180, 43);
     }
     np_out_len = at;
     return NP_REV;
@@ -620,44 +562,40 @@ fn v2_rev_ingress(p: u64, l: u64) -> u64 {
     return NP_REV;
 }
 
-// validate_endpoints(ingress, egress), each endpoint in turn: from T14 one
-// longer than 255 bytes is InvalidIp (TooLong) before it is parsed. The T14
-// IPv4-mapped check (InvalidIp) only applies to IPv6 forms, which answer
-// NP_UNS here anyway.
+// validate_endpoints(ingress, egress): IpAddrWithPort::parse(ingress), then
+// IpAddr::parse(egress); from T14 each is InvalidIp when longer than 255
+// bytes (before parsing) or when it parses as an IPv4-mapped IPv6 address.
 fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
     if gas_tempo >= TEMPO_T14 && il > 255 {
-        return v2_rev_parse(V2_E_INVALID_IP, ip, il);
+        return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2_M_LONG);
     }
-    let k = v2_sock(ip, il);
-    if k == 2 {
-        return np_uns(146);
-    }
+    let k = ip_sock(ip, il);
     if k == 0 {
-        return v2_rev_parse(V2_E_NOT_IPPORT, ip, il);
+        return v2_rev_parse(V2_E_NOT_IPPORT, ip, il, V2_M_IPPORT);
+    }
+    if gas_tempo >= TEMPO_T14 && k == 6 && ip_mapped() {
+        return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2_M_MAPPED);
     }
     if gas_tempo >= TEMPO_T14 && el > 255 {
-        return v2_rev_parse(V2_E_INVALID_IP, ep, el);
+        return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2_M_LONG);
     }
-    k = v2_ip_only(ep, el);
-    if k == 2 {
-        return np_uns(146);
-    }
+    k = ip_addr(ep, el);
     if k == 0 {
-        return v2_rev_parse(V2_E_NOT_IP, ep, el);
+        return v2_rev_parse(V2_E_NOT_IP, ep, el, V2_M_IP);
+    }
+    if gas_tempo >= TEMPO_T14 && k == 6 && ip_mapped() {
+        return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2_M_MAPPED);
     }
     return NP_OK;
 }
 
 // ingress_key(p[0..l]) into out32 (NotIpPort when not a socket address).
 fn v2_ingress_key(p: u64, l: u64, out32: u64) -> u64 {
-    let k = v2_sock(p, l);
-    if k == 2 {
-        return np_uns(146);
-    }
+    let k = ip_sock(p, l);
     if k == 0 {
-        return v2_rev_parse(V2_E_NOT_IPPORT, p, l);
+        return v2_rev_parse(V2_E_NOT_IPPORT, p, l, V2_M_IPPORT);
     }
-    keccak256(v2_ip, 6, out32);
+    keccak256(v2_ip, ip_key_pre(v2_ip, k), out32);
     return NP_OK;
 }
 
@@ -777,7 +715,7 @@ fn v2_verify(pk32: u64, sig: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64
         return np_rev(V2_E_SIG_FMT);
     }
     if il > 255 || el > 255 {
-        return np_uns(147);
+        return np_uns(147);                     // Rust panics here (IpAddrWithPort::len expect): no valid block has it
     }
     let m = v2_ev;
     hd_put64be(m, load64(np_env + BE_CHAIN_ID));
@@ -876,7 +814,7 @@ fn v2_put_val(at: u64) -> u64 {
 
 fn v2_ret_val() -> u64 {
     if 32 + 256 + 64 + v2_inl + v2_egl + 64 > NP_OUTCAP {
-        return np_uns(148);
+        return np_uns(148);                     // unreachable: stored strings are at most VC_STRCAP
     }
     np_u64_32(np_out, 32);
     np_out_len = 32 + v2_put_val(32);
@@ -1034,17 +972,11 @@ fn v2_migrate(caller20: u64, idx: u64) -> u64 {
     }
     let el = 0;
     if skip == 0 {
-        let s = v2_sock(vc_out, vc_out_len);
-        if s == 2 {
-            return np_uns(146);
-        }
+        let s = ip_sock(vc_out, vc_out_len);
         if s == 0 {
             skip = 1;
         } else {
-            // SocketAddr::ip().to_string(): the IPv4 part as written
-            while load8(vc_out + el) != 58 fuel 16 {
-                el = el + 1;
-            }
+            el = ip_fmt(v2_eg, s);               // SocketAddr::ip().to_string()
         }
     }
     if skip == 0 {
@@ -1103,12 +1035,8 @@ fn v2_migrate(caller20: u64, idx: u64) -> u64 {
         }
         return v2_put_packed(k, 2, 1, ns);
     }
-    if vc_in_len > VC_STRCAP {
-        return np_uns(143);
-    }
     hd_copy(v2_in, vc_in, vc_in_len);
     v2_inl = vc_in_len;
-    hd_copy(v2_eg, vc_out, el);
     v2_egl = el;
     hd_zero(v2_fee, 20);
     v2_added = h;
@@ -1183,9 +1111,15 @@ fn v2_add(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let k1 = vc_arg_str(inp, n, 2);
+    if k1 == 1 {
+        k1 = vc_str_utf8(vc_lz0);
+    }
     let ip = vc_sp;
     let il = vc_sn;
     let k2 = vc_arg_str(inp, n, 3);
+    if k2 == 1 {
+        k2 = vc_str_utf8(vc_lz1);
+    }
     let ep = vc_sp;
     let el = vc_sn;
     if k1 == 0 || k2 == 0 {
@@ -1195,7 +1129,7 @@ fn v2_add(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     if k1 == 2 || k2 == 2 {
-        return np_uns(149);
+        return np_uns(149);                     // unreachable: see vc_arg_str
     }
     let sig = np_dp;
     let sl = np_dn;
@@ -1234,9 +1168,6 @@ fn v2_add(caller20: u64, inp: u64, n: u64) -> u64 {
     r = v2_ingress_set(ik, 1);
     if r != NP_OK {
         return r;
-    }
-    if il > VC_STRCAP || el > VC_STRCAP {
-        return np_uns(143);
     }
     hd_copy(v2_pk, pk, 32);
     hd_copy(v2_ad, va, 20);
@@ -1295,7 +1226,7 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
         return r;
     }
     if v2_aidx == 0 {
-        return np_uns(150);                     // active_idx - 1 underflow
+        return np_uns(150);                     // unreachable: an active record has active_idx >= 1
     }
     let ai = v2_aidx - 1;
     r = v2_vlen(6);
@@ -1303,7 +1234,7 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
         return r;
     }
     if np_pid == 0 {
-        return np_uns(150);
+        return np_uns(150);                     // unreachable: active_indices holds the active record
     }
     let last = np_pid - 1;
     let as = v2_w(32);
@@ -1321,7 +1252,7 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
             return r;
         }
         if moved == 0 {
-            return np_uns(150);
+            return np_uns(150);             // unreachable: active_indices entries are 1-based
         }
         v2_rec_base(moved - 1, s);
         vc_slot(s, s, 5);
@@ -1365,13 +1296,19 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
 
 // rotateValidator(idx, publicKey, ingress, egress, signature)
 fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 5) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+    if np_need(n, 5) == 0 || vc_u64_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
     let k1 = vc_arg_str(inp, n, 2);
+    if k1 == 1 {
+        k1 = vc_str_utf8(vc_lz0);
+    }
     let ip = vc_sp;
     let il = vc_sn;
     let k2 = vc_arg_str(inp, n, 3);
+    if k2 == 1 {
+        k2 = vc_str_utf8(vc_lz1);
+    }
     let ep = vc_sp;
     let el = vc_sn;
     if k1 == 0 || k2 == 0 {
@@ -1381,7 +1318,7 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     if k1 == 2 || k2 == 2 {
-        return np_uns(149);
+        return np_uns(149);                     // unreachable: see vc_arg_str
     }
     let sig = np_dp;
     let sl = np_dn;
@@ -1454,9 +1391,6 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if il > VC_STRCAP || el > VC_STRCAP {
-        return np_uns(143);
-    }
     hd_copy(v2_pk, pk, 32);
     hd_copy(v2_in, ip, il);
     v2_inl = il;
@@ -1486,7 +1420,7 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // setFeeRecipient / transferValidatorOwnership (idx, address)
 fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+    if np_need(n, 2) == 0 || vc_u64_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
         return np_rev_empty();
     }
     let r = np_mut();
@@ -1553,20 +1487,26 @@ fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
 
 // setIpAddresses(idx, ingress, egress)
 fn v2_set_ip(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+    if np_need(n, 3) == 0 || vc_u64_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
     let k1 = vc_arg_str(inp, n, 1);
+    if k1 == 1 {
+        k1 = vc_str_utf8(vc_lz0);
+    }
     let ip = vc_sp;
     let il = vc_sn;
     let k2 = vc_arg_str(inp, n, 2);
+    if k2 == 1 {
+        k2 = vc_str_utf8(vc_lz1);
+    }
     let ep = vc_sp;
     let el = vc_sn;
     if k1 == 0 || k2 == 0 {
         return np_rev_empty();
     }
     if k1 == 2 || k2 == 2 {
-        return np_uns(149);
+        return np_uns(149);                     // unreachable: see vc_arg_str
     }
     let r = np_mut();
     if r != NP_OK {
@@ -1591,9 +1531,6 @@ fn v2_set_ip(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if il > VC_STRCAP || el > VC_STRCAP {
-        return np_uns(143);
-    }
     hd_copy(v2_in, ip, il);
     v2_inl = il;
     hd_copy(v2_eg, ep, el);
@@ -1614,6 +1551,7 @@ fn v2_set_ip(caller20: u64, inp: u64, n: u64) -> u64 {
 
 fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     v2_init();
+    vc_init();
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -1626,6 +1564,9 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_VC2, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let k = v2_w(36);
     let v = v2_w(37);
     if sel == 0x8da5cb5b || sel == 0xf926b083 || sel == 0x392e53cd {
@@ -1661,7 +1602,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xecb14a34 {
         // validatorByIndex(uint64)
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+        if np_need(n, 1) == 0 || vc_u64_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
         let i = np_be(np_arg(inp, 0) + 24, 8);
@@ -1710,14 +1651,14 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         let cnt = np_pid;
-        if cnt > V2_MAXV {
-            return np_uns(148);
+        if 64 + 32 * cnt > NP_OUTCAP {
+            return np_uns(148);                 // unreachable: 524k active validators cost more gas than exists
         }
         np_u64_32(np_out, 32);
         np_u64_32(np_out + 32, cnt);
         let at = 64 + 32 * cnt;
         let i = 0;
-        while i < cnt fuel V2_MAXV {
+        while i < cnt fuel 4294967296 {
             v2_ai_slot(i, k);
             r = np_sload(v2_a, k, v);
             if r != NP_OK {
@@ -1725,14 +1666,14 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
             }
             let g = np_be(v + v2_ai_off(i), 8);
             if g == 0 {
-                return np_uns(150);
+                return np_uns(150);             // unreachable: active_indices entries are 1-based
             }
             r = v2_rec_load(g - 1);
             if r != NP_OK {
                 return r;
             }
             if at + 256 + 64 + v2_inl + v2_egl + 64 > NP_OUTCAP {
-                return np_uns(148);
+                return np_uns(148);             // unreachable: 16 MiB of records read costs over 1G gas
             }
             np_u64_32(np_out + 64 + 32 * i, at - 64);
             at = at + v2_put_val(at);
@@ -1755,7 +1696,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x8f289544 || sel == 0xc8e73200 || sel == 0xcb8425d2 {
         // deactivateValidator / migrateValidator / setNetworkIdentityRotationEpoch (uint64)
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+        if np_need(n, 1) == 0 || vc_u64_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
         r = np_mut();

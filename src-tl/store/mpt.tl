@@ -21,6 +21,10 @@ fn st_keccak256(src: u64, n: u64, dst: u64) -> u64 {
     if k_ready == 0 {
         keccak_init();
     }
+    if k_jit_fn != 0 && k_use_ref == 0 {
+        // crypto/keccak_jit.tl's code takes every block in one call
+        return keccak256_jit(src, n, dst);
+    }
     let i = 0;
     while i < 25 fuel 25 {
         kst[i] = 0;

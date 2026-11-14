@@ -19,7 +19,7 @@ t15: fin_identity 319 epoch=16 kind=reshare
 t15: fin_identity 339 epoch=17 kind=reshare
 t15: fin_identity 359 epoch=18 kind=reshare
 t15: fin_identity 379 epoch=19 kind=reshare
-t15: summary blocks=381 first=0 last=380 hash_ok=381 linked=380 executed=380 exec_with_txs=290 gas_ok=380 rcpt_ok=380 bloom_ok=380 state_ok=380 all_ok=381 reorgs=0 gaps=0 txs_total=322 fin_ok=380 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=251 nonpay=71 sys=0 dkg_checked=19 boundary_ok=19
+t15: summary blocks=381 first=0 last=380 hash_ok=381 linked=380 executed=380 exec_with_txs=290 gas_ok=380 rcpt_ok=380 bloom_ok=380 state_ok=380 all_ok=381 reorgs=0 gaps=0 txs_total=322 fin_ok=380 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=251 nonpay=71 sys=0 dkg_checked=19 boundary_ok=19 gas_used=21301558
 t15b: blk 0 0x8034f90dd1b9fd8a0192678ae8250b4c1cd317278d37b1b8149f64e4468c35b0 txs=0 genesis=ok
 t15b: fin_identity 0 epoch=0 kind=new
 t15b: fin_identity 19 epoch=1 kind=reshare
@@ -67,7 +67,7 @@ t15b: fin_identity 839 epoch=42 kind=reshare
 t15b: fin_identity 859 epoch=43 kind=reshare
 t15b: fin_identity 879 epoch=44 kind=reshare
 t15b: fin_identity 899 epoch=45 kind=reshare
-t15b: summary blocks=901 first=0 last=900 hash_ok=901 linked=900 executed=900 exec_with_txs=33 gas_ok=900 rcpt_ok=900 bloom_ok=900 state_ok=900 all_ok=901 reorgs=0 gaps=0 txs_total=33 fin_ok=900 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=15 nonpay=18 sys=0 dkg_checked=45 boundary_ok=45
+t15b: summary blocks=901 first=0 last=900 hash_ok=901 linked=900 executed=900 exec_with_txs=33 gas_ok=900 rcpt_ok=900 bloom_ok=900 state_ok=900 all_ok=901 reorgs=0 gaps=0 txs_total=33 fin_ok=900 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=15 nonpay=18 sys=0 dkg_checked=45 boundary_ok=45 gas_used=5977430
 t15c: blk 0 0x8034f90dd1b9fd8a0192678ae8250b4c1cd317278d37b1b8149f64e4468c35b0 txs=0 genesis=ok
 t15c: fin_identity 0 epoch=0 kind=new
 t15c: fin_identity 19 epoch=1 kind=reshare
@@ -100,11 +100,11 @@ t15c: fin_identity 539 epoch=27 kind=reshare
 t15c: fin_identity 559 epoch=28 kind=reshare
 t15c: fin_identity 579 epoch=29 kind=reshare
 t15c: fin_identity 599 epoch=30 kind=reshare
-t15c: summary blocks=601 first=0 last=600 hash_ok=601 linked=600 executed=600 exec_with_txs=19 gas_ok=600 rcpt_ok=600 bloom_ok=600 state_ok=600 all_ok=601 reorgs=0 gaps=0 txs_total=19 fin_ok=600 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=8 nonpay=11 sys=0 dkg_checked=30 boundary_ok=30
+t15c: summary blocks=601 first=0 last=600 hash_ok=601 linked=600 executed=600 exec_with_txs=19 gas_ok=600 rcpt_ok=600 bloom_ok=600 state_ok=600 all_ok=601 reorgs=0 gaps=0 txs_total=19 fin_ok=600 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=8 nonpay=11 sys=0 dkg_checked=30 boundary_ok=30 gas_used=10192411
 epoch21: blk 0 0x8034f90dd1b9fd8a0192678ae8250b4c1cd317278d37b1b8149f64e4468c35b0 txs=0 genesis=ok
 epoch21: fin_identity 0 epoch=0 kind=new
 epoch21: blk 19 0xddc7fb61277e3d70139dd222a4045b419665f0374ba8c75a605881478eb8bf1f txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=bad fin=ok code=state_root
-epoch21: summary blocks=20 first=0 last=19 hash_ok=20 linked=19 executed=19 exec_with_txs=0 gas_ok=19 rcpt_ok=19 bloom_ok=19 state_ok=18 all_ok=20 reorgs=0 gaps=0 txs_total=0 fin_ok=19 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0
+epoch21: summary blocks=20 first=0 last=19 hash_ok=20 linked=19 executed=19 exec_with_txs=0 gas_ok=19 rcpt_ok=19 bloom_ok=19 state_ok=18 all_ok=20 reorgs=0 gaps=0 txs_total=0 fin_ok=19 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0 gas_used=0
 epoch21: exited 7
 t13: blk 0 0x8034f90dd1b9fd8a0192678ae8250b4c1cd317278d37b1b8149f64e4468c35b0 txs=0 genesis=ok
 t13: fin_identity 0 epoch=0 kind=new
@@ -116,7 +116,7 @@ t13: fin_identity 99 epoch=5 kind=reshare
 t13: fin_identity 119 epoch=6 kind=reshare
 t13: fin_identity 139 epoch=7 kind=reshare
 t13: blk 153 0xed4a0e029106868a34b135cbb6f55e565d531c341a71a04ec02ed5e5497086b8 txs=2 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=bad rcpt=na bloom=bad state=na fin=ok code=gas_sum
-t13: summary blocks=154 first=0 last=153 hash_ok=154 linked=153 executed=153 exec_with_txs=76 gas_ok=152 rcpt_ok=152 bloom_ok=152 state_ok=152 all_ok=153 reorgs=0 gaps=0 txs_total=83 fin_ok=153 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=67 nonpay=16 sys=0 dkg_checked=0 boundary_ok=7
+t13: summary blocks=154 first=0 last=153 hash_ok=154 linked=153 executed=153 exec_with_txs=76 gas_ok=152 rcpt_ok=152 bloom_ok=152 state_ok=152 all_ok=153 reorgs=0 gaps=0 txs_total=83 fin_ok=153 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=67 nonpay=16 sys=0 dkg_checked=0 boundary_ok=7 gas_used=8151116
 t13: exited 7
 fin_bit: blk 0 0x8034f90dd1b9fd8a0192678ae8250b4c1cd317278d37b1b8149f64e4468c35b0 txs=0 genesis=ok
 fin_bit: fin_identity 0 epoch=0 kind=new
@@ -126,5 +126,5 @@ fin_bit: fin_identity 59 epoch=3 kind=reshare
 fin_bit: fin_identity 79 epoch=4 kind=reshare
 fin_bit: fin_identity 99 epoch=5 kind=reshare
 fin_bit: blk 100 0x10c2da6306c630cbf4dca95b99617b3d83fe987c79399391e1e15ffb85e56a27 txs=1 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=ok fin=bad code=ok
-fin_bit: summary blocks=101 first=0 last=100 hash_ok=101 linked=100 executed=100 exec_with_txs=26 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=100 all_ok=101 reorgs=0 gaps=0 txs_total=26 fin_ok=99 fin_bad=1 fin_na=0 fin_desc=0 fin_pend=0 pay=21 nonpay=5 sys=0 dkg_checked=5 boundary_ok=5
+fin_bit: summary blocks=101 first=0 last=100 hash_ok=101 linked=100 executed=100 exec_with_txs=26 gas_ok=100 rcpt_ok=100 bloom_ok=100 state_ok=100 all_ok=101 reorgs=0 gaps=0 txs_total=26 fin_ok=99 fin_bad=1 fin_na=0 fin_desc=0 fin_pend=0 pay=21 nonpay=5 sys=0 dkg_checked=5 boundary_ok=5 gas_used=3487606
 fin_bit: exited 7

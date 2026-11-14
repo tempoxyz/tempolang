@@ -13,10 +13,15 @@
 # usage: scripts/node-replay/run.sh <tlc> <rpc url> [last block|head] [follow: 1|0]
 # env: NET (presto, default; moderato), EVERY (default 100000), LIVE_GAP
 #      (default 2000), BIN (a built follower), JOBS, CHUNK, CACHE (fetch.sh)
+#      ROOT_EVERY: check the state root only on blocks divisible by it and at
+#      the end (default 1: every block; see drivers/node_follow.tl's Q line)
 #      SNAP: a snapshot file (src-tl/node/snap.tl): written every SNAP_EVERY
 #      blocks (default 50000), at the end, and at a stop on a bad block that
 #      committed nothing (its parent); when SNAP exists at start the replay
 #      resumes from it (its state root checked) and fetches from its block + 1.
+#      SENDERS: n > 0 recovers the senders of the replayed blocks in n
+#      drivers/node_senders.tl processes beside the follower
+#      (scripts/node-replay/senders.sh; SBIN: a built one); default 0.
 set -eu
 TLC=$1; RPC=$2; LAST=${3:-head}; FOLLOW=${4:-1}
 D=$(dirname "$0"); R=$D/../..
@@ -24,6 +29,11 @@ NET=${NET:-presto}; EVERY=${EVERY:-100000}; LIVE_GAP=${LIVE_GAP:-2000}
 BIN=${BIN:-}
 if [ -z "$BIN" ]; then BIN=$(mktemp -d)/node_follow; STATE_FILES=full sh "$R/scripts/node-follow/build.sh" "$TLC" "$BIN" >&2; fi
 SNAP=${SNAP:-}; SNAP_EVERY=${SNAP_EVERY:-50000}
+SENDERS=${SENDERS:-0}; SBIN=${SBIN:-}
+if [ "$SENDERS" -gt 0 ] && [ -z "$SBIN" ]; then SBIN=$(mktemp -d)/node_senders; sh "$D/senders.sh" build "$TLC" "$SBIN"; fi
+fetch() {
+  if [ "$SENDERS" -gt 0 ]; then sh "$D/fetch.sh" "$@" | sh "$D/senders.sh" run "$SBIN" "$SENDERS"; else sh "$D/fetch.sh" "$@"; fi
+}
 NEXT=1
 if [ -n "$SNAP" ] && [ -f "$SNAP" ]; then
   # the snapshot's block number: the header's third u64 (little-endian)
@@ -38,7 +48,7 @@ head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application
   else
     gzip -dc "$R/tests/node/vectors/${NET}_genesis.txt.gz" | awk '/^B [1-9]/ { exit } { print }'
   fi
-  echo "Q $EVERY 1"
+  echo "Q $EVERY 1 ${ROOT_EVERY:-1}"
   if [ -n "$SNAP" ]; then echo "P $SNAP_EVERY $SNAP"; fi
   if [ "$NEXT" -gt 1 ]; then echo "U $SNAP"; fi
   while :; do
@@ -46,7 +56,7 @@ head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application
     if [ "$LAST" != head ] && [ "$H" -gt "$LAST" ]; then H=$LAST; fi
     if [ "$NEXT" -le "$H" ]; then
       echo "replay: fetching $NEXT..$H" >&2
-      sh "$D/fetch.sh" "$RPC" "$NEXT" "$H"
+      fetch "$RPC" "$NEXT" "$H"
       NEXT=$((H + 1))
     fi
     if [ "$LAST" != head ] && [ "$NEXT" -gt "$LAST" ]; then break; fi

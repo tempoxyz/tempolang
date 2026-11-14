@@ -13,6 +13,16 @@
 #     commitment (zero in this chain: a flip makes one), a slot value and a
 #     code byte each make the load fail (snapshot_root=bad, exit 9); a
 #     truncated file too.
+#  5. Deferred state roots ("Q 100 1 10": the root checked only at blocks
+#     10, 20, 30 and at EOF): 0..39 all ok with state_ok counting only the
+#     checked blocks and an EOF "deferred_root 39 ok", the end snapshot root
+#     the full run's; a flipped root on deferred block 25 is not checked
+#     (state=na; the block fails on its hash), on block 30 stops there
+#     (state=bad, exit 7), on the last block 39 (its B line dropped, so no
+#     hash to fail) reads "deferred_root 39 bad" and writes no end snapshot.
+#  6. "Y <file>": blocks 1..39 from tests/node/vectors/presto_1_39.rlp (their
+#     RLPs back to back, what tempo import reads) give the same lines as the
+#     R lines alone; a truncated file and a missing one exit 42.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -65,4 +75,32 @@ SZ=$(wc -c < "$OUT/a.snap")
 o=$(( SZ - 80 )); while [ "$(od -An -tu1 -j$o -N1 "$OUT/a.snap" | tr -d ' ')" = 0 ]; do o=$((o - 1)); done
 flip $o; canary code
 head -c $(( SZ - 8 )) "$OUT/a.snap" > "$OUT/c.snap"; canary truncated
+# 5: deferred roots
+flipb() { awk -v n="$1" '$0 ~ "^B " n " " {b=1} b && /^R / { i = index($0, "f90260a0"); p = i + 182; c = substr($0, p, 1); $0 = substr($0, 1, p - 1) ((c == "0") ? "1" : "0") substr($0, p + 1); b = 0 } { print }' "$OUT/g.txt"; }
+{ head -1 "$OUT/g.txt"; echo "Q 100 1 10"; echo "P 0 $OUT/d.snap"; tail -n +2 "$OUT/g.txt"; } | "$OUT/nf" > "$OUT/d.log"
+allok "$OUT/d.log" 40 && tail -1 "$OUT/d.log" | grep -q ' state_ok=3 .* state_deferred=36 root_every=10' && grep -q '^deferred_root 39 ok$' "$OUT/d.log" \
+  && ok 1 "deferred roots: 0..39 all ok, 3 checked, 36 deferred, EOF root ok" || ok 0 "deferred roots: 0..39 all ok, 3 checked, 36 deferred, EOF root ok"
+RD=$(root "$OUT/d.log" 39)
+[ -n "$RD" ] && [ "$RD" = "$RF" ] && ok 1 "deferred roots: end snapshot root is the full run's" || ok 0 "deferred roots: end snapshot root ($RD / $RF)"
+flipb 25 > "$OUT/g25.txt"
+if { head -1 "$OUT/g.txt"; echo "Q 100 1 10"; tail -n +2 "$OUT/g25.txt"; } | "$OUT/nf" > "$OUT/d25.log"; then st=0; else st=$?; fi
+[ "$st" = 7 ] && grep -q '^blk 25 .*state=na' "$OUT/d25.log" && ok 1 "deferred roots: block 25's root is not checked (state=na; its hash fails)" || ok 0 "deferred roots: block 25's root is not checked (exit $st)"
+flipb 30 > "$OUT/g30.txt"
+if { head -1 "$OUT/g.txt"; echo "Q 100 1 10"; tail -n +2 "$OUT/g30.txt"; } | "$OUT/nf" > "$OUT/d30.log"; then st=0; else st=$?; fi
+[ "$st" = 7 ] && grep -q '^blk 30 .*state=bad' "$OUT/d30.log" && ok 1 "deferred roots: a bad root on checked block 30 stops" || ok 0 "deferred roots: a bad root on checked block 30 stops (exit $st)"
+# without block 39's B and T lines its hash is the sealed header's, so only
+# the EOF root check sees the flip
+flipb 39 | awk '/^B 39 /{k=1; next} k && /^T /{next} {k=0; print}' > "$OUT/g39.txt"
+{ head -1 "$OUT/g.txt"; echo "Q 100 1 10"; echo "P 0 $OUT/d39.snap"; tail -n +2 "$OUT/g39.txt"; } | "$OUT/nf" > "$OUT/d39.log" || true
+grep -q '^deferred_root 39 bad$' "$OUT/d39.log" && [ ! -f "$OUT/d39.snap" ] && ok 1 "deferred roots: a bad root on the last block fails at EOF, no snapshot" || ok 0 "deferred roots: a bad root on the last block fails at EOF, no snapshot"
+# 6: blocks from an RLP chain file
+nob() { awk '/^B [1-9]/{k=1} k && /^[BT] /{next} {print}' "$OUT/g.txt"; }
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; nob | tail -n +2; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g' > "$OUT/yr.log"
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; awk '/^B [1-9]/{exit} {print}' "$OUT/g.txt" | tail -n +2; echo "Y tests/node/vectors/presto_1_39.rlp"; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g' > "$OUT/yy.log"
+allok "$OUT/yy.log" 40 && cmp -s "$OUT/yr.log" "$OUT/yy.log" && ok 1 "Y file: blocks 1..39 as the R lines" || ok 0 "Y file: blocks 1..39 as the R lines"
+head -c 30000 tests/node/vectors/presto_1_39.rlp > "$OUT/trunc.rlp"
+for y in "$OUT/trunc.rlp" "$OUT/missing.rlp"; do
+  if { head -1 "$OUT/g.txt"; awk '/^B [1-9]/{exit} {print}' "$OUT/g.txt" | tail -n +2; echo "Y $y"; } | "$OUT/nf" > "$OUT/yb.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 42 ] && ok 1 "Y file: $(basename "$y") exits 42" || ok 0 "Y file: $(basename "$y") exits 42 (exit $st)"
+done
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }

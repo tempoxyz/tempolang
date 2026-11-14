@@ -19,9 +19,12 @@
 // A struct read loads every slot (strings with their data slots), so
 // validator_exists costs the whole record. No events.
 //
-// ensure_address_is_ip_port is Rust's SocketAddr::from_str; IPv4 forms are
-// modelled, an input starting with '[' (IPv6) answers NP_UNS. Strings
-// outside ASCII answer NP_UNS (UTF-8 decoding not modelled).
+// ensure_address_is_ip_port is Rust's SocketAddr::from_str (pc_ip.tl's
+// ip_sock, IPv4 and IPv6). A string argument that is not UTF-8 is
+// String::from_utf8_lossy before T11 (the NotHostPort / NotIpPort echo shows
+// it; such a string never parses) and a decode error from T11. Strings are
+// at most VC_STRCAP bytes: calldata bounds them, and 8 MiB of calldata is
+// past the 30M transaction gas cap.
 
 const VC_E_UNAUTH = 0x82b42900;      // Unauthorized()
 const VC_E_EXISTS = 0x8d09a73e;      // ValidatorAlreadyExists()
@@ -29,9 +32,8 @@ const VC_E_NOT_FOUND = 0x580e542f;   // ValidatorNotFound()
 const VC_E_PUBKEY = 0xa2d0fee8;      // InvalidPublicKey()
 const VC_E_HOSTPORT = 0xad764df2;    // NotHostPort(string,string,string)
 const VC_E_IPPORT = 0x89ac2be7;      // NotIpPort(string,string,string)
-const VC_STRCAP = 4096;              // longest stored string modelled
-const VC_NCH = 129;                  // VC_STRCAP / 32 + 1
-const VC_MAXV = 160;                 // getValidators: most records modelled
+const VC_STRCAP = 8388608;           // longest string (calldata-bounded)
+const VC_NCH = 262145;               // VC_STRCAP / 32 + 1
 const VC_MSG_LEN = 97;
 
 var vc_msgs: [u8; VC_MSG_LEN] = "inboundAddressoutboundAddressinput was not of the form `<ip>:<port>`Parse(AddrParseError(Socket))";
@@ -47,6 +49,8 @@ var vc_out_len: u64;
 var vc_sl: u64;          // vc_load_str: length
 var vc_sp: u64;          // vc_arg_str: data pointer / length
 var vc_sn: u64;
+var vc_lz0: u64;         // from_utf8_lossy of string arguments 0 and 1 (3 VC_STRCAP each)
+var vc_lz1: u64;
 
 fn vc_init() -> u64 {
     if vc_inited == 1 {
@@ -57,8 +61,10 @@ fn vc_init() -> u64 {
     vc_b = arena_alloc(32 * 32);
     vc_pk = arena_alloc(32);
     vc_s1 = arena_alloc(32);
-    vc_in = arena_alloc(VC_STRCAP);
-    vc_out = arena_alloc(VC_STRCAP);
+    vc_in = mmap(VC_STRCAP + 64);
+    vc_out = mmap(VC_STRCAP + 64);
+    vc_lz0 = mmap(3 * VC_STRCAP + 64);
+    vc_lz1 = mmap(3 * VC_STRCAP + 64);
     return 0;
 }
 
@@ -105,7 +111,7 @@ fn vc_load_str(s32: u64, dst: u64) -> u64 {
     if (load8(v + 31) & 1) == 0 {
         let l = load8(v + 31) / 2;
         if l > 31 {
-            return np_uns(121);                 // Fatal: short string length
+            return np_uns(121);                 // unreachable: Rust Fatal (short string length); only this precompile writes heads
         }
         hd_copy(dst, v, l);
         vc_sl = l;
@@ -113,10 +119,10 @@ fn vc_load_str(s32: u64, dst: u64) -> u64 {
     }
     let l = vc_long_len(v);
     if l == 0xffffffffffffffff {
-        return np_uns(122);                     // length past u32: UnderOverflow
+        return np_uns(122);                     // unreachable: Rust Panic(0x11) past u32; lengths are calldata-bounded
     }
     if l > VC_STRCAP {
-        return np_uns(123);                     // longer than modelled
+        return np_uns(123);                     // unreachable: only calldata-bounded strings are stored
     }
     let ds = vc_w(21);
     keccak256(s32, 32, ds);
@@ -184,7 +190,7 @@ fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
     let ds = vc_w(24);
     let ck = vc_w(25);
     if to > VC_NCH {
-        return np_uns(123);
+        return np_uns(123);                     // unreachable: as in vc_load_str
     }
     keccak256(s32, 32, ds);
     hd_zero(v, 32);
@@ -218,7 +224,7 @@ fn vc_store_str(s32: u64, p: u64, l: u64) -> u64 {
         if (load8(v + 31) & 1) != 0 {
             let pl = vc_long_len(v);
             if pl == 0xffffffffffffffff {
-                return np_uns(122);
+                return np_uns(122);             // unreachable: as above
             }
             let pch = (pl + 31) / 32;
             if pch > nch {
@@ -269,7 +275,7 @@ fn vc_delete_str(s32: u64) -> u64 {
     if (load8(v + 31) & 1) != 0 {
         let pl = vc_long_len(v);
         if pl == 0xffffffffffffffff {
-            return np_uns(122);
+            return np_uns(122);             // unreachable: as above
         }
         r = vc_clear_chunks(s32, 0, (pl + 31) / 32);
         if r != NP_OK {
@@ -360,7 +366,7 @@ fn vc_len() -> u64 {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
-        return np_uns(124);                     // length past u32: UnderOverflow
+        return np_uns(124);                     // unreachable: Rust Panic(0x11) past u32; the array only grows by push
     }
     np_pid = np_be(v + 24, 8);
     return NP_OK;
@@ -376,7 +382,7 @@ fn vc_elem_slot(i: u64, out32: u64) -> u64 {
 }
 
 // String argument i of the calldata: 1 with vc_sp / vc_sn set, 0 on a
-// decode error, 2 outside ASCII.
+// decode error, 2 longer than VC_STRCAP (unreachable: past the gas cap).
 fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
     let o = np_arg(inp, i);
     if hd_iszero(o, 24) == 0 {
@@ -394,71 +400,43 @@ fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
     if l > n || 4 + off + 32 + l > n {
         return 0;
     }
-    let j = 0;
-    while j < l fuel 16777216 {
-        if load8(lp + 32 + j) >= 0x80 {
-            return 2;
-        }
-        j = j + 1;
+    if l > VC_STRCAP {
+        return 2;
     }
     vc_sp = lp + 32;
     vc_sn = l;
     return 1;
 }
 
-fn vc_digit(c: u64) -> u64 {
-    return c >= 48 && c <= 57;
+// A uint64 / bool argument word as alloy decodes it: before T11 any word
+// (detokenize keeps the low 8 bytes; a bool is word != 0), from T11 only a
+// canonical one (strict: upper 24 bytes zero; 0 or 1), which pc_abi.tl's
+// np_abi_ok has already required by then.
+fn vc_u64_ok(inp: u64, i: u64) -> u64 {
+    return gas_tempo < TEMPO_T11 || hd_iszero(np_arg(inp, i), 24);
 }
 
-// ensure_address_is_ip_port: 1 a valid "<ipv4>:<port>", 0 not a socket
-// address, 2 IPv6 (not modelled).
-fn vc_ipport(p: u64, l: u64) -> u64 {
-    if l > 0 && load8(p) == 91 {
-        return 2;
+fn vc_bool_ok(inp: u64, i: u64) -> u64 {
+    return gas_tempo < TEMPO_T11 || np_arg_bool_ok(inp, i);
+}
+
+fn vc_bool(inp: u64, i: u64) -> u64 {
+    return hd_iszero(np_arg(inp, i), 32) == 0;
+}
+
+// The decoded String of the argument at vc_sp / vc_sn: invalid UTF-8 is
+// from_utf8_lossy into buf before T11 (vc_sp / vc_sn moved there), a decode
+// error (0) from T11 (String::valid_token under strict decoding).
+fn vc_str_utf8(buf: u64) -> u64 {
+    if ip_utf8(vc_sp, vc_sn) {
+        return 1;
     }
-    let i = 0;
-    let g = 0;
-    while g < 4 fuel 4 {
-        if g > 0 {
-            if i >= l || load8(p + i) != 46 {
-                return 0;
-            }
-            i = i + 1;
-        }
-        let st = i;
-        let v = 0;
-        while i < l && vc_digit(load8(p + i)) fuel 4 {
-            if i - st == 3 {
-                return 0;
-            }
-            v = v * 10 + load8(p + i) - 48;
-            i = i + 1;
-        }
-        if i == st || v > 255 {
-            return 0;
-        }
-        if i - st > 1 && load8(p + st) == 48 {
-            return 0;
-        }
-        g = g + 1;
-    }
-    if i >= l || load8(p + i) != 58 {
+    if gas_tempo >= TEMPO_T11 {
         return 0;
     }
-    i = i + 1;
-    let st = i;
-    let v = 0;
-    while i < l && vc_digit(load8(p + i)) fuel 16777216 {
-        v = v * 10 + load8(p + i) - 48;
-        if v > 65535 {
-            return 0;
-        }
-        i = i + 1;
-    }
-    if i == st {
-        return 0;
-    }
-    return i == l;
+    vc_sn = ip_lossy(vc_sp, vc_sn, buf);
+    vc_sp = buf;
+    return 1;
 }
 
 // One ABI string at np_out + at: length word, padded bytes; returns the
@@ -483,8 +461,8 @@ fn vc_put_msg(at: u64, o: u64, l: u64) -> u64 {
 
 // NotHostPort / NotIpPort(field, input, err): T2+ Display, before T2 Debug.
 fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
-    if il > 60000 {
-        return np_uns(125);
+    if 4 + 96 + 3 * 64 + il + 32 > NP_OUTCAP {
+        return np_uns(125);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata
     }
     np_rev(sel);
     let at = 4 + 96;
@@ -504,18 +482,10 @@ fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
 
 // The two address checks of add_validator / update_validator.
 fn vc_check_addrs(ip: u64, il: u64, op: u64, ol: u64) -> u64 {
-    let k = vc_ipport(ip, il);
-    if k == 2 {
-        return np_uns(126);
-    }
-    if k == 0 {
+    if ip_sock(ip, il) == 0 {
         return vc_err_addr(VC_E_HOSTPORT, 0, 14, ip, il);
     }
-    k = vc_ipport(op, ol);
-    if k == 2 {
-        return np_uns(126);
-    }
-    if k == 0 {
+    if ip_sock(op, ol) == 0 {
         return vc_err_addr(VC_E_IPPORT, 14, 15, op, ol);
     }
     return NP_OK;
@@ -548,21 +518,24 @@ fn vc_put_val(at: u64, a20: u64) -> u64 {
 
 // addValidator(newValidatorAddress, publicKey, active, inbound, outbound)
 fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 5) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bool_ok(inp, 2) == 0 {
+    if np_need(n, 5) == 0 || np_arg_addr_ok(inp, 0) == 0 || vc_bool_ok(inp, 2) == 0 {
         return np_rev_empty();
     }
     let k = vc_arg_str(inp, n, 3);
-    if k == 0 {
-        return np_rev_empty();
+    if k == 1 {
+        k = vc_str_utf8(vc_lz0);
     }
     let ip = vc_sp;
     let il = vc_sn;
     let k2 = vc_arg_str(inp, n, 4);
-    if k2 == 0 {
+    if k2 == 1 {
+        k2 = vc_str_utf8(vc_lz1);
+    }
+    if k == 0 || k2 == 0 {
         return np_rev_empty();
     }
     if k == 2 || k2 == 2 {
-        return np_uns(127);
+        return np_uns(127);                     // unreachable: see vc_arg_str
     }
     let op = vc_sp;
     let ol = vc_sn;
@@ -597,7 +570,7 @@ fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
     let count = np_pid;
     let b = vc_w(14);
     vc_base(nv, b);
-    r = vc_store(b, pk, load8(np_arg(inp, 2) + 31), count, nv, ip, il, op, ol);
+    r = vc_store(b, pk, vc_bool(inp, 2), count, nv, ip, il, op, ol);
     if r != NP_OK {
         return r;
     }
@@ -629,17 +602,20 @@ fn vc_update(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     let k = vc_arg_str(inp, n, 2);
-    if k == 0 {
-        return np_rev_empty();
+    if k == 1 {
+        k = vc_str_utf8(vc_lz0);
     }
     let ip = vc_sp;
     let il = vc_sn;
     let k2 = vc_arg_str(inp, n, 3);
-    if k2 == 0 {
+    if k2 == 1 {
+        k2 = vc_str_utf8(vc_lz1);
+    }
+    if k == 0 || k2 == 0 {
         return np_rev_empty();
     }
     if k == 2 || k2 == 2 {
-        return np_uns(127);
+        return np_uns(127);                     // unreachable: see vc_arg_str
     }
     let op = vc_sp;
     let ol = vc_sn;
@@ -727,6 +703,9 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         return NP_OOG;
     }
     let sel = np_be(inp, 4);
+    if np_abi_ok(PA_VC, inp, n) == 0 {
+        return np_rev_empty();
+    }
     let k = vc_w(6);
     let v = vc_w(7);
     if sel == 0x8da5cb5b || sel == 0x281a69ec {
@@ -799,15 +778,15 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         let cnt = np_pid;
-        if cnt > VC_MAXV {
-            return np_uns(128);
+        if 64 + 32 * cnt > NP_OUTCAP {
+            return np_uns(128);                 // unreachable: 524k validators cost more gas than exists
         }
         np_u64_32(np_out, 32);
         np_u64_32(np_out + 32, cnt);
         let at = 64 + 32 * cnt;
         let i = 0;
         let a20 = vc_w(17);
-        while i < cnt fuel VC_MAXV {
+        while i < cnt fuel 4294967296 {
             vc_elem_slot(i, k);
             r = np_sload(vc_a, k, v);
             if r != NP_OK {
@@ -821,7 +800,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
                 return r;
             }
             if at + 192 + 64 + vc_in_len + vc_out_len + 64 > NP_OUTCAP {
-                return np_uns(128);
+                return np_uns(128);             // unreachable: 16 MiB of records read costs over 1G gas
             }
             np_u64_32(np_out + 64 + 32 * i, at - 64);
             at = at + vc_put_val(at, a20);
@@ -838,7 +817,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xa1b3f4a9 {
         // changeValidatorStatus(address validator, bool active)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bool_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || vc_bool_ok(inp, 1) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -859,11 +838,11 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let b = vc_w(14);
         vc_base(a, b);
-        return vc_set_active(b, load8(np_arg(inp, 1) + 31));
+        return vc_set_active(b, vc_bool(inp, 1));
     }
     if sel == 0x5aa3d0e1 && gas_tempo >= TEMPO_T1 {
         // changeValidatorStatusByIndex(uint64 index, bool active)
-        if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 || np_arg_bool_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 || vc_u64_ok(inp, 0) == 0 || vc_bool_ok(inp, 1) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -889,7 +868,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let b = vc_w(14);
         vc_base(v + 12, b);
-        return vc_set_active(b, load8(np_arg(inp, 1) + 31));
+        return vc_set_active(b, vc_bool(inp, 1));
     }
     if sel == 0xa6f9dae1 || sel == 0xc3576d46 {
         // changeOwner(address) / setNextFullDkgCeremony(uint64)
@@ -899,7 +878,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         if sel == 0xa6f9dae1 && np_arg_addr_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
-        if sel == 0xc3576d46 && hd_iszero(np_arg(inp, 0), 24) == 0 {
+        if sel == 0xc3576d46 && vc_u64_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -910,12 +889,15 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
+        // the decoded Address (low 20 bytes) / u64, stored canonical
         if sel == 0xa6f9dae1 {
             np_u64_32(k, 0);
+            hd_zero(v, 12);
+            hd_copy(v + 12, np_arg_addr(inp, 0), 20);
         } else {
             np_u64_32(k, 3);
+            np_u64_32(v, np_be(np_arg(inp, 0) + 24, 8));
         }
-        hd_copy(v, np_arg(inp, 0), 32);
         r = np_sstore(vc_a, k, v);
         np_out_len = 0;
         return r;
