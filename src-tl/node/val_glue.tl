@@ -48,8 +48,9 @@
 //                   (the block's transaction count, the build's time in
 //                   ms, our dealer log or the outcome), "P <view>
 //                   <number> <digest> r" (a re-proposal) or "P <view>
-//                   fail <code>". The build seals what executed by
-//                   VG_BUILD_MS.
+//                   fail <code>", each ending " w=<unix ms>" (the wall
+//                   clock, vg_wall; F lines too). The build seals what
+//                   executed by VG_BUILD_MS.
 //                   The extra data is the epoch section's (vt_extra).
 //   node_finalized  "F <view> <digest>[ *]" as the stub prints, then
 //                   vt_node_finalized commits every block up to it (each
@@ -58,7 +59,7 @@
 //                   " n=<number>" (the block's height) when the tip
 //                   reached it, " pend" when
 //                   blocks are missing (fetched, retried), " fail=<code>"
-//                   when a block did not import.
+//                   when a block did not import, then " w=<unix ms>".
 //   node_idle       between the validator's network polls: serves the
 //                   JSON-RPC requests that are ready (node/val_rpc.tl).
 //   node_stop       the committed state (the finalized tip's, every
@@ -265,6 +266,7 @@ fn vg_try_fin() -> u64 {
         } else {
             put_num(vt_tip_num);
         }
+        vg_wall();
         put(10);
         flush();
         vg_fin_ok = vg_fin_ok + 1;
@@ -551,6 +553,16 @@ fn node_certify(digest: u64) -> u64 {
     return r;
 }
 
+// " w=<unix ms>" (the wall clock) at the end of every P and F line, so a
+// soak's proposals and finalizations line up with the other nodes' logs.
+fn vg_wall() -> u64 {
+    put(' ');
+    put('w');
+    put('=');
+    put_num(sk_now_ms());
+    return 0;
+}
+
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_extra_n = 0;
     let what = 0;
@@ -571,6 +583,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             vg_hex32(out);
             put(' ');
             put('r');
+            vg_wall();
             put(10);
             flush();
             return 1;
@@ -581,6 +594,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
                 vg_prop_fail = vg_prop_fail + 1;
                 vg_puts(bufaddr(vg_m_pnoout));
                 put_num(view);
+                vg_wall();
                 put(10);
                 flush();
                 return 0;
@@ -622,6 +636,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             put('l');
             put(' ');
             put_num(c);
+            vg_wall();
             put(10);
             flush();
         }
@@ -659,6 +674,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         put(' ');
         put('l');
     }
+    vg_wall();
     put(10);
     flush();
     np_bcast(3, 0, vt_raw[s], vt_len[s]);
@@ -727,6 +743,7 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
         put('n');
         put('d');
     }
+    vg_wall();
     put(10);
     flush();
     vg_stats(0);

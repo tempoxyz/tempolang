@@ -10,7 +10,12 @@
 # 1 same-tx authorization and use, 2 root-signed authorization in a
 # root-signed tx, 3 admin delegation) and HD_DEBUG = 1 ("INV <reason> ..." per
 # invalid tx), runs it over tests/node/keychain/*.txt.gz (presto_kc_revoke also
-# calls the keychain precompile's revokeKey, node/pc_kc.tl) plus the extra files,
+# calls the keychain precompile's revokeKey, node/pc_kc.tl; devnet_load_auth,
+# blocks 392..394, and devnet_load_kc, 403..405, are scripts/mixnet/load.sh's
+# drivers/node_load.tl kinds 6 and 7 on a tempo v1.18.3 --dev chain over the
+# localnet genesis, every receipt status 1: 4 root-signed key authorizations
+# with spending limits, 11 V2 keychain-signed transfers and 8 sponsored
+# transactions) plus the extra files,
 # requires each unmutated file to import with gas and receipts matching and
 # no invalid tx, and for the first KA line of each mode per file rewrites the
 # keys[sender][key] row in the block's prestate (S line; added when the
