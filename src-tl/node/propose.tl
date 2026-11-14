@@ -82,6 +82,7 @@ var vt_extra: u64;          // extra data of the next proposal (set by the glue)
 var vt_extra_n: u64;
 var vt_build_ms: u64;       // build deadline in ms (0: none; set by the glue)
 var vt_build_maxtx: u64;    // seal after this many executed txs (0: no cap; drivers)
+var vt_sel_ms: u64;         // the selection's own time budget in ms (0: none; set by the glue)
 var vt_self_check: u64;     // 1: verify each own block as a peer's (drivers)
 var pr_buf: u64;
 var pr_p: u64;
@@ -133,6 +134,19 @@ var vt_n_build_basefee: u64;       // held: max fee per gas below the base fee (
 var vt_n_build_expired: u64;       // dropped: valid_before passed, expiring replay
 var vt_n_build_fallback: u64;      // builds done again by re-execution
 var vt_build_ms_max: u64;          // the slowest build (ms)
+// The build's work per transaction, measured on builds of PR_EST_MIN
+// transactions and more (moving averages, ns): what the execution takes
+// (pr_xns) and what the rest of the build takes after it (pr_zns: the
+// transactions root, sealing, the block's encoding). The selection takes
+// only as many transactions as these say fit in what is left of
+// vt_build_ms, and the execution stops early enough to seal in time.
+const PR_EST_MIN = 256;
+var pr_xns: u64;
+var pr_zns: u64;
+var pr_selcap: u64;                // the last selection's cap (0: none)
+var vt_n_sel_full: u64;            // selections that stopped with the block full
+var vt_n_sel_cap: u64;             // selections that stopped at the time-fitted cap
+var vt_n_sel_slow: u64;            // selections that stopped at vt_sel_ms
 // Per mempool slot (pr_classify): its sender (pr_hs 1: recovered), its
 // nonce lane (pr_nchk PR_N_*, pr_non the nonce, pr_nkey a 2D key), the 0x76
 // validity window, an expiring nonce's replay hash and the fee check
@@ -190,7 +204,7 @@ var pr_pid: u64;                   // proposals built
 // use): the slot of an entry of theirs, the kind, the nonce in the parent
 // state (MP_NONE: not readable), the next nonce the block takes and the
 // entries parked ahead (MP_NONE: none).
-const PR_HN = 65536;                // 2 * MP_N: every entry may be its own lane
+const PR_HN = 262144;              // 2 * MP_N: every entry may be its own lane
 var pr_hk: [u64; PR_HN];
 var pr_hkd: [u64; PR_HN];
 var pr_hst: [u64; PR_HN];
@@ -1174,8 +1188,43 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_npsum = 0;
     pr_bytes = 0;
     pr_bid = pr_bid + 1;
+    // As many transactions as the build's measured work per transaction
+    // says fit in what is left of the deadline (an eighth more, as the
+    // execution's own deadline cuts the rest): selecting past the block
+    // (every later entry of a lane parked, every unclassified one
+    // classified) took 470 ms of a build at 7,000 tx/s.
+    let maxn = PR_MAXTX;
+    pr_selcap = 0;
+    if vt_build_ms > 0 && pr_xns > 0 {
+        let el = imp_now_ms() - pr_t0;
+        let left = 0;
+        if vt_build_ms > el {
+            left = vt_build_ms - el;
+        }
+        let c = left * 1000000 / (pr_xns + pr_zns) * 9 / 8 + 64;
+        if c < maxn {
+            maxn = c;
+            pr_selcap = c;
+        }
+    }
+    let over = PR_GAS_OVER;
+    if pr_strict == 1 {
+        over = 1;
+    }
+    let st0 = imp_now_ms();
+    let it = 0;
     let q = mp_head;
-    while q < mp_tail && pr_nsel < PR_MAXTX fuel MP_N {
+    while q < mp_tail && pr_nsel < maxn fuel MP_N {
+        // full: no transaction's gas or bytes fit any more
+        if pr_sum + 21000 > pr_glim * over || pr_bytes + 128 > pr_budget {
+            vt_n_sel_full = vt_n_sel_full + 1;
+            break;
+        }
+        it = it + 1;
+        if vt_sel_ms > 0 && it % 64 == 0 && imp_now_ms() >= st0 + vt_sel_ms {
+            vt_n_sel_slow = vt_n_sel_slow + 1;
+            break;
+        }
         let s = mp_slot(q);
         q = q + 1;
         if mp_st[s] == MP_FREE || pr_mark[s] == pr_bid || pr_out[s] == pr_pid || pr_classify(s, ts_ms, view, hf) == 0 {
@@ -1216,6 +1265,9 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             pr_hv[h] = pr_hv[h] + 1;
             pr_drain(h);
         }
+    }
+    if pr_nsel >= maxn && maxn < PR_MAXTX {
+        vt_n_sel_cap = vt_n_sel_cap + 1;
     }
     return pr_nsel;
 }
@@ -1277,7 +1329,12 @@ fn pr_build(ts: u64, view: u64) -> u64 {
     imp_b_skip = 1;
     imp_b_deadline = 0;
     if vt_build_ms > 0 {
-        imp_b_deadline = pr_t0 + vt_build_ms;
+        // leave the measured time sealing takes (at most a third)
+        let z = pr_nsel * pr_zns / 1000000;
+        if z > vt_build_ms / 3 {
+            z = vt_build_ms / 3;
+        }
+        imp_b_deadline = pr_t0 + vt_build_ms - z;
     }
     imp_b_maxtx = vt_build_maxtx;
     let tx0 = imp_now_ms();
@@ -1545,6 +1602,20 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pr_ms = imp_now_ms() - pr_t0;
     if pr_ms > vt_build_ms_max {
         vt_build_ms_max = pr_ms;
+    }
+    if pr_nsel >= PR_EST_MIN {
+        let xs = pr_ms_exec * 1000000 / pr_nsel;
+        let zs = 0;
+        if pr_ms > pr_ms_sel + pr_ms_exec {
+            zs = (pr_ms - pr_ms_sel - pr_ms_exec) * 1000000 / pr_nsel;
+        }
+        if pr_xns == 0 {
+            pr_xns = xs;
+            pr_zns = zs;
+        } else {
+            pr_xns = (pr_xns * 3 + xs) / 4;
+            pr_zns = (pr_zns * 3 + zs) / 4;
+        }
     }
     return 1;
 }

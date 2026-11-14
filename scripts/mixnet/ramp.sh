@@ -19,6 +19,13 @@
 #        execution ms (P x=) per transaction built, in us> tl_fail=<P fail
 #        lines> refusals=<tempo WARN/ERROR lines about invalid blocks or
 #        failed verification during the step>
+# and per validator
+#   cpu rate=<offered> <name> <kind> cores=<CPU over the load's seconds>
+#       us_per_tx=<CPU us per transaction landed during the load>
+# (the busiest process of the node's session: the validator binary, not
+# its feed or its scripts). With KEEP_BLOCKS=1 each step's blocks stay in
+# MIXNET/ramp/blk-<rate> ("<number> <timestamp ms> <txs> <gas> <view>
+# <parentView> <proposer> <hash>").
 # With LOADERS=n, n load.sh run side by side, each with RATE/n and its own
 # ACCOUNTS/n senders (one generator tops out near 1,400 tx/s); the step's
 # window is from the last to start to the first to end, and offered= is
@@ -80,18 +87,33 @@ blocks() {
   done
   awk "$HX"' { print hx($1), hx($2), $3, hx($4), $5, $6, $7, $8 }' "$W/blk" > "$W/blk.d"
 }
+# per node: "<name> <kind> <pid> <utime+stime ticks>" of its session's
+# busiest process
+cpus() {
+  local d sid
+  for d in "$MIXNET"/run/*; do
+    [ -f "$d/pid" ] || continue
+    sid=$(cat "$d/pid")
+    for p in $(ps -o pid= -s "$sid" 2> /dev/null); do
+      awk -v n="$(basename "$d")" -v k="$(cat "$d/kind")" -v p="$p" '{ sub(/^.*\) /, ""); print n, k, p, $12 + $13 }' "/proc/$p/stat" 2> /dev/null
+    done | sort -k4 -n | tail -1
+  done
+}
+TCK=$(getconf CLK_TCK 2> /dev/null || echo 100)
 pct() { sort -n | awk -v f="$1" '{ v[NR] = $1 } END { if (NR == 0) { print "-"; exit } i = int(NR * f); if (i < NR * f) i++; if (i < 1) i = 1; print v[i] }'; }
 echo "ramp: vals=[$VALS] accounts=$ACCOUNTS secs=$SECS rpc=$RPC tl=$(echo $TLS | wc -w) up after ${t}s, finalized $(fin)"
 for R in $RATES; do
   h0=$(fin)
   for l in $TEMPOS; do wc -l < "$l"; done > "$W/tlines"
   mpo=; [ "$MP" = 1 ] && [ -n "$TLS" ] && mpo=auto
+  cpus > "$W/cpu0"; c0=$(date +%s%N)
   na=$((ACCOUNTS / LOADERS)); j=0
   while [ "$j" -lt "$LOADERS" ]; do
     LOAD_DIR=$W/load-$R.$j RATE=$(awk -v r="$R" -v n="$LOADERS" 'BEGIN { printf "%g", r / n }') ACCOUNTS=$na FIRST=$((FIRST + j * na)) MEMPOOL_OUT=$mpo bash "$D/load.sh" "$RPC" "$SECS" > "$W/load-$R.$j.log" 2>&1 &
     j=$((j + 1))
   done
   wait
+  cpus > "$W/cpu1"; c1=$(date +%s%N)
   cat "$W"/load-$R.*.log > "$W/load-$R.log"
   # the load's own ticks (load.sh reads every sender's nonces first): from
   # the last generator to start to the first to end
@@ -129,5 +151,9 @@ EOF
   rf=0; i=0
   for l in $TEMPOS; do i=$((i + 1)); s=$(sed -n "${i}p" "$W/tlines")
     rf=$((rf + $(tail -n +"$((s + 1))" "$l" | grep -E 'WARN|ERROR' | grep -ciE 'invalid|refus|reject|verif[a-z]* fail|fail[a-z]* (to )?verif') )); done
+  [ "${KEEP_BLOCKS:-0}" = 1 ] && cp "$W/blk.d" "$W/blk-$R"
   echo "ramp rate=$R offered=$off sent=$sent refused=$ref landed=$landed after=$after total=$tot blocks=$bps txs_mean=$mean txs_max=$txsmax gas_p50=$gas50 nullified=$nul tl_blocks=$tlb build_p50=$b50 build_p99=$b99 sel_p50=$s50 exec_us_tx=$xus tl_fail=$tf refusals=$rf heights=$((h0 + 1))..$h1"
+  awk -v tck="$TCK" -v ns="$((c1 - c0))" -v r="$R" -v l="$landed" -v t0="$t0" -v t1="$t1" 'NR == FNR { a[$1 " " $3] = $4; next }
+    ($1 " " $3) in a { s = ns / 1e9; c = ($4 - a[$1 " " $3]) / tck; n = l * (t1 - t0) / 1000
+      printf "cpu rate=%s %s %s cores=%.3f us_per_tx=%.0f\n", r, $1, $2, c / s, (n > 0 ? c * 1e6 / n : 0) }' "$W/cpu0" "$W/cpu1"
 done

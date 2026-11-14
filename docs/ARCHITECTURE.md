@@ -2240,9 +2240,11 @@ all-tempo one 7,000 and more (every transaction at 7,000). Above 4,000 the tl va
 (347,093 entries dropped for a full ring at 5,000-7,000: what arrives
 faster than tl-built blocks finalize it), selection grows with the backlog
 and builds overrun the 300 ms deadline (p99 1.2 s at 6,000). The all-tempo
-network nullifies a view every few seconds at any rate (50-69 a step);
-the mixed one none up to 5,000. The same box with the validator from
-before this change (#214's) lost 4,720 of 144,253 transactions at 2,400
+network nullified a view every few seconds at any rate (50-69 a step),
+the mixed one none up to 5,000: that ramp's localnet was the rpconly one,
+whose two tl slots hold plain-hex keys that tempo cannot read (below).
+The same box with the validator from before this change (#214's) lost
+4,720 of 144,253 transactions at 2,400
 (the 4,096-entry ring); on the shared Hand it landed 1,135 of about 1,400
 offered and now lands 1,962 at 2,000 with none lost.
 
@@ -2335,6 +2337,70 @@ minsig_verify: the Miller loop 0.22 ms, the final exponentiation 0.26 ms),
 the BLS share falls from 15.3% to 9.9% of samples and
 the validators from 0.258 to 0.245 cores (every transaction landed, no
 view nullified, no bad vote).
+The third ramp, on a fresh box of the same plan: ramp.sh with LOADERS=8
+and 960 senders, 60 s steps, a 7-slot localnet whose slots all hold
+age-encrypted keys (genesis.sh, fund.sh 1,100 accounts). Three changes:
+- The selection takes only as many transactions as the builds' measured
+  execution and sealing time per transaction (moving averages, builds of
+  256 and more) fit in what is left of the 300 ms, and an eighth more; it
+  stops when the block's gas or bytes are full and after 100 ms of its own
+  (VG_SEL_MS); the execution stops early enough to seal in time. The P
+  lines carry the cap (c=), the stats line selections stopped full, at the
+  cap and slow.
+- Classification runs between messages too: every 25 ms the glue reads the
+  mempool source and classifies what arrived for up to 10 ms (node_idle),
+  so builds find their entries classified and peers' blocks find their
+  senders in the mempool at any rate (253,054 to 295,473 senders a tl
+  validator took from it at 6,000-7,000 tx/s; 80 of 197,000 before at
+  5,000).
+- A ring whose positions are full drops its oldest entry only when that is
+  older than 10 s (MP_HOLD_MS: a nonce gap that never filled); a younger
+  one is a backlog's, its sender's next nonce, and the newcomer is refused
+  instead of stranding every later nonce of that sender. The ring holds
+  131,072 entries (18 s of a 7,000 tx/s feed; 32,768 before). tests/node/mempool
+  checks the refusal and the straggler eviction.
+
+| offered tx/s | mixed: landed (ring 32,768) | ring 65,536 | ring 131,072 | build p50/p99 ms (selection p50) | before, same box |
+|---|---|---|---|---|---|
+| 4000 | 3994.1 (all 243,657) | | | 146 / 325 (9) | |
+| 5000 | 4937.2 (all 300,718) | 4904.9 (all 304,401) | | 284 / 309 (41) | 3236.4 (197,344 of 304,145), 308 / 572 (211) |
+| 6000 | 3612.6 (220,689 of 364,977) | 5086.2 (306,856 of 361,359) | 5814.6 (all 361,717) | 292 / 322 (10) | |
+| 7000 | 4333.7 | 4593.6 | 5187.0 (328,654 of 425,270) | 297 / 312 (13) | 3206.7 (200,440 of 421,684), 848 / 1327 (837) |
+| 8000 | 4592.6 | 4294.1 | | 141 / 306 (103) | |
+
+(build columns: the largest ring that ran the step.) The mixed network now
+lands every transaction up to 6,000 tx/s, where the all-tempo network on
+the same box tops out too: 2,023.9 at 2,000, 5,004.5 at 5,000 (all landed),
+5,768.3 of 6,305 offered at 7,000 (86,654 more in the settle). No view was
+nullified in any step of either. Builds hold the deadline at every rate
+(p99 306 to 325 ms; 1,327 ms before at 7,000) and the selection takes 10 to
+13 ms at 6,000-7,000 with the larger ring (837 ms before). A tl validator
+used 0.77 cores at 6,000 tx/s, 144 us a landed transaction (a tempo
+validator 0.87 cores, 162 us). Past 6,000 the tl validators' share of the
+views limits the mempool-only half: at 7,000 76 tl blocks a step carried
+up to 13,049 transactions each.
+
+The all-tempo nullifications of the second ramp: that ramp ran on
+tests/node/rpconly's localnet, whose slots 5 and 6 hold plain-hex signing
+keys for tl validators. tempo v1.18.3 exits at start on such a key ("failed
+reading ed25519 signing key ... failed decrypting age payload"), so the
+all-tempo network ran on five of seven validators and every view two
+leaders held was nullified: 50-69 of about 230 views a step, near 2/7. The
+mixed network ran tl validators in those slots, which read the plain keys,
+so none was. On the age-keyed localnet all seven tempo validators propose
+(16 to 33 blocks each a step) and none is nullified.
+
+devp2p in the validator loop (TL_DEVP2P=1, the default, against 0; ring
+32,768): a tl validator used 164 / 154 / 151 / 158 us a landed transaction
+at 1,000 / 2,000 / 3,000 / 4,000 tx/s against 141 / 130 / 129 / 129 us
+without, 22 to 29 us more (15 to 22% of its CPU: 0.152 against 0.132
+cores at 1,000, 0.417 against 0.364 at 3,000): the announcements (0.8 to
+3.2 million hashes in a validator over a ramp) and the RLPx frames. It
+delivers most of the RPC half before the RPC feed does (about 700,000 of
+1.4 million mempool entries), the feed's copies then refused as
+duplicates. At 4,000 the 32,768 ring overflowed with devp2p on (3,292 tx/s
+landed against 3,961 without); with 131,072 entries and devp2p on no
+entry was refused at 6,000-7,000.
 
 Transaction gossip between tempolang validators. Each transaction a tl
 validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)
