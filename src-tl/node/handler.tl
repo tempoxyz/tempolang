@@ -32,11 +32,11 @@ var hd_a_path: u64;
 var hd_a_ousd: u64;
 var hd_a_dex: u64;
 var hd_topic: u64;      // Transfer(address,address,uint256) topic, 32 bytes
-var hd_fee_token: u64;  // 20 bytes: resolved fee token of the current tx
-var hd_fee_payer: u64;  // 20 bytes
+var hd_fee_token: Addr20;  // 20 bytes: resolved fee token of the current tx
+var hd_fee_payer: Addr20;  // 20 bytes
 var hd_fee_amt: u64;    // 32 bytes big-endian: actual spending
 var hd_fee_log: u64;    // 1: append the fee Transfer log
-var hd_val_tok: u64;    // 20 bytes: validator token of the beneficiary
+var hd_val_tok: Addr20;    // 20 bytes: validator token of the beneficiary
 var hd_k: u64;          // 32-byte key scratch
 var hd_v: u64;          // 32-byte value scratch
 var hd_v2: u64;
@@ -583,7 +583,7 @@ var hd_fc_ty: u64;      // tx type of the current hd_fee_check (FC lines)
 //   max_fee = ceil(gas_limit * max_fee_per_gas / 1e12) (3).
 // maxw is max_fee (word). Reads warm (hd_fsload), as the journal's reads do.
 // Returns IF_OK or IF_INVALID (the block is invalid).
-fn hd_fee_check(maxw: u64) -> u64 {
+fn hd_fee_check(maxw: AmountW) -> u64 {
     hd_fc_last = 0;
     if hd_is_tip20(hd_fee_token) == 0 {
         hd_fc_last = 1;
@@ -628,7 +628,7 @@ fn hd_paused_peek(a20: u64) -> u64 {
 }
 
 // d = ceil(gas * price / 1e12) (calc_gas_balance_spending), price a word.
-fn hd_spend(d: u64, gas: Gas, price: u64) -> u64 {
+fn hd_spend(d: AmountW, gas: Gas, price: PriceW) -> u64 {
     let g = hd_tw(16);
     w_set64(g, gas);
     w_mul(d, g, price);
@@ -660,7 +660,7 @@ fn hd_validator_token(env: u64) -> u64 {
 // the payer cannot cover it (the transaction is invalid). T1C+: the fee
 // swap's pool liquidity is reserved in the fee manager's transient storage
 // (reserve_fee_liquidity), which burn and rebalanceSwap check.
-fn hd_fee_pre(coll: u64) -> u64 {
+fn hd_fee_pre(coll: AmountW) -> u64 {
     hd_fp_init();
     hd_zero(hd_fp_hop, 20);
     np_noncred_clear();              // resolve_fee_context: non_creditable_slots.clear()
@@ -727,11 +727,11 @@ fn hd_noncred_set() -> u64 {
 // coll - actual to the payer, credit collected_fees[beneficiary][validator
 // token] with actual (same-token route; cross-token AMM swaps at 9970/10000
 // counted in hd_nunsup), and arm the Transfer(payer, fee manager, actual) log.
-fn hd_fee_post(actual_in: u64, coll: u64, env: u64) -> u64 {
+fn hd_fee_post(actual_in: AmountW, coll: AmountW, env: u64) -> u64 {
     hd_fp_init();
     // private copy: callers' scratch words (hd_xw) are reused by the
     // keychain refund below
-    let actual = hd_fpw(0);
+    let actual: AmountW = hd_fpw(0);
     w_copy(actual, actual_in);
     if w_is_zero(coll) && w_is_zero(actual) == 0 {
         return 0;
@@ -741,7 +741,7 @@ fn hd_fee_post(actual_in: u64, coll: u64, env: u64) -> u64 {
     }
     hd_fee_log = 1;
     w_to_be(hd_fee_amt, 0, actual);
-    let refund = hd_fpw(1);
+    let refund: AmountW = hd_fpw(1);
     w_sub(refund, coll, actual);
     if w_is_zero(refund) == 0 {
         if hd_kc_on == 1 && hd_eq(hd_fee_payer, hd_sender, 20) {
@@ -757,7 +757,7 @@ fn hd_fee_post(actual_in: u64, coll: u64, env: u64) -> u64 {
     hd_validator_token(env);
     // mod.rs:234: same token, else the AMM swap at M = 9970/10000 (direct,
     // or two hops through the route's intermediate fixed in hd_fee_pre)
-    let amount = hd_fpw(2);
+    let amount: AmountW = hd_fpw(2);
     if hd_eq(hd_fee_token, hd_val_tok, 20) {
         w_copy(amount, actual);
     } else if hd_iszero(hd_fp_hop, 20) {
@@ -766,7 +766,7 @@ fn hd_fee_post(actual_in: u64, coll: u64, env: u64) -> u64 {
             return 0;
         }
     } else {
-        let mid = hd_fpw(3);
+        let mid: AmountW = hd_fpw(3);
         if hd_fee_swap(hd_fee_token, hd_fp_hop, actual, mid) != 0 {
             hd_nunsup = hd_nunsup + 1;
             return 0;
@@ -801,7 +801,7 @@ const HD_FM_POOLS = 3;
 const HD_T20_QUOTE = 6;
 
 var hd_fp: u64;       // 16 private words for fee settlement
-var hd_fp_hop: u64;   // 20 bytes: two-hop intermediate of this tx (transient), zero = direct
+var hd_fp_hop: Addr20;   // 20 bytes: two-hop intermediate of this tx (transient), zero = direct
 var hd_fp_b: u64;     // 64 bytes scratch
 
 fn hd_fp_init() -> u64 {
@@ -842,7 +842,7 @@ fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
 
 // has_enough_reserve_validator_token: pool (user20, val20) holds a nonzero
 // validator reserve >= amount (word).
-fn hd_pool_enough(user20: u64, val20: u64, amount: u64) -> u64 {
+fn hd_pool_enough(user20: Addr20, val20: Addr20, amount: AmountW) -> u64 {
     let k = hd_fpw(5);
     hd_pool_slot(k, user20, val20);
     let v = hd_fpw(6);
@@ -857,12 +857,12 @@ fn hd_pool_enough(user20: u64, val20: u64, amount: u64) -> u64 {
 
 // plan_fee_route: 1 with hd_fp_hop set (zero = same token or direct pool),
 // 0 when no pool route covers compute_amount_out(max).
-fn hd_fee_route(user20: u64, val20: u64, max: u64) -> u64 {
+fn hd_fee_route(user20: Addr20, val20: Addr20, max: AmountW) -> u64 {
     hd_zero(hd_fp_hop, 20);
     if hd_eq(user20, val20, 20) {
         return 1;
     }
-    let out = hd_fpw(8);
+    let out: AmountW = hd_fpw(8);
     hd_amm_out(out, max);
     if hd_pool_enough(user20, val20, out) {
         return 1;
@@ -875,14 +875,14 @@ fn hd_fee_route(user20: u64, val20: u64, max: u64) -> u64 {
     store8(k + 31, HD_T20_QUOTE);
     let q = hd_fpw(10);
     hd_sload(user20, k, q);
-    let mid = q + 12;
+    let mid: Addr20 = q + 12;
     if hd_iszero(mid, 20) || hd_eq(mid, val20, 20) {
         return 0;
     }
     if hd_pool_enough(user20, mid, out) == 0 {
         return 0;
     }
-    let out2 = hd_fpw(11);
+    let out2: AmountW = hd_fpw(11);
     hd_amm_out(out2, out);
     if hd_pool_enough(mid, val20, out2) == 0 {
         return 0;
@@ -925,7 +925,7 @@ fn hd_fee_reserve() -> u64 {
 }
 
 // pending_fee_swap_reservation[pool_id(user20, val20)] = amt (word, u128).
-fn hd_fee_resv(user20: u64, val20: u64, amt: u64) -> u64 {
+fn hd_fee_resv(user20: Addr20, val20: Addr20, amt: AmountW) -> u64 {
     let t = hd_fpw(12);
     w_to_be(t, 0, amt);
     if hd_iszero(t, 16) == 0 {
@@ -957,7 +957,7 @@ fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
 // execute_fee_swap: out = amount_in * M / SCALE; pool user += in, validator
 // -= out. Returns 1 on insufficient liquidity or u128 overflow (state
 // untouched).
-fn hd_fee_swap(user20: u64, val20: u64, ain: u64, aout: u64) -> u64 {
+fn hd_fee_swap(user20: Addr20, val20: Addr20, ain: AmountW, aout: AmountW) -> u64 {
     hd_amm_out(aout, ain);
     let k = hd_fpw(12);
     hd_pool_slot(k, user20, val20);
@@ -1105,7 +1105,7 @@ var hd_env: u64;        // block env of the current tx (BE_* record)
 var hd_rpc: u64;
 var hd_rpc_ferr: u64;   // simulation: resolve_fee_context's error, raised at before_execution (0, hd_fc_last's 1 / 2, 4 no fee token covers max_fee)
 var hd_rpc_mw: u64;     // simulation: max_fee (word) of the current tx
-var hd_sender: u64;     // sender (20 bytes) of the current tx
+var hd_sender: Addr20;     // sender (20 bytes) of the current tx
 var hd_gprice: u64;     // word: effective gas price of the current tx
 
 // 1: print "TXG <block> <gas used> <status>" per transaction.
@@ -1156,12 +1156,12 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if po[tx] == TX_TEMPO {
         return hd_aa(tx, sender, env);
     }
-    let price = hd_tw(0);
-    let maxp = hd_tw(1);
+    let price: PriceW = hd_tw(0);
+    let maxp: PriceW = hd_tw(1);
     hd_prices(tx, env, price, maxp);
     hd_gprice = price;
     let gl = hd_gas_limit(tx);
-    let maxw = hd_tw(2);
+    let maxw: AmountW = hd_tw(2);
     hd_spend(maxw, gl, maxp);
     hd_copy(hd_fee_payer, sender, 20);
     hd_rpc_ferr = 0;
@@ -1228,7 +1228,7 @@ fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
         el = CA_ELIG_AUTHLIST;
     }
     ca_seed(hd_sender, 0, el);
-    let coll = hd_tw(4);
+    let coll: AmountW = hd_tw(4);
     hd_spend(coll, gl, ev_price);
     if hd_rpc == 1 && po[hd_ctx_tx] != TX_TEMPO {
         // FEE_CHARGE off: resolve_fee_context's reads, in the journal (the
@@ -1261,8 +1261,8 @@ fn tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
     if hd_rpc == 1 {
         return 0;
     }
-    let actual = hd_tw(3);
-    let coll = hd_tw(4);
+    let actual: AmountW = hd_tw(3);
+    let coll: AmountW = hd_tw(4);
     hd_spend(actual, used, ev_price);
     hd_spend(coll, gl, ev_price);
     return hd_fee_post(actual, coll, hd_env);
@@ -1626,7 +1626,7 @@ fn hd_chain_ok(s: u64, env: u64) -> AaChainOk {
     return 1;
 }
 
-fn hd_aa_collect(cok: AaChainOk, coll: u64) -> u64 {
+fn hd_aa_collect(cok: AaChainOk, coll: AmountW) -> u64 {
     return hd_fee_pre(coll);
 }
 
@@ -1675,8 +1675,8 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     let has_ka = pp[ka] != 0;
     let gl: Gas = pv[fld(s, 3)];
     let prio = hd_xw(0);
-    let maxf = hd_xw(1);
-    let price = hd_xw(2);
+    let maxf: PriceW = hd_xw(1);
+    let price: PriceW = hd_xw(2);
     na_span(prio, fld(s, 1));
     na_span(maxf, fld(s, 2));
     let bf = hd_xw(3);
@@ -2039,7 +2039,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         ca_seed(sender, 0, CA_ELIG_ROOT);
     }
     // fee token
-    let maxw = hd_xw(16);
+    let maxw: AmountW = hd_xw(16);
     hd_spend(maxw, gl, maxf);
     if hd_rpc == 1 {
         if hd_rpc_mw == 0 {
@@ -2190,7 +2190,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
     }
     // collect_fee
-    let coll = hd_xw(21);
+    let coll: AmountW = hd_xw(21);
     hd_spend(coll, gl, price);
     if hd_rpc == 1 {
         w_zero(coll);
@@ -2356,7 +2356,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_out = ev_r_out;            // the last call's output (eth_call answers it)
     hd_aa_outn = ev_r_len;
     tp_settle_credits(st == EV_OK);
-    let used = gl - remaining;
+    let used: Gas = gl - remaining;
     let rf = sx_refund + au_rf;
     let cap = used / gp(GP_MAX_REFUND_QUOTIENT);
     if slt(rf, 0) {
@@ -2370,7 +2370,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if used < floor {
         used = floor;
     }
-    let actual = hd_xw(5);
+    let actual: AmountW = hd_xw(5);
     hd_spend(actual, used, price);
     hd_fee_post(actual, coll, env);
     lg_sync();
@@ -2782,7 +2782,7 @@ fn hd_is_max32(p: u64) -> u64 {
 }
 
 // Spends amount (word) of token from the key's limit; 1 = SpendingLimitExceeded.
-fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
+fn hd_kc_spend(sender20: Addr20, token20: Addr20, amount: AmountW) -> u64 {
     hd_kc_init();
     let st = hd_xw(8);
     if hd_kc_row(sender20, token20, st) == 0 {
@@ -2871,7 +2871,7 @@ fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
     return 0;
 }
 
-fn hd_kc_refund(sender20: u64, token20: u64, amount: u64) -> u64 {
+fn hd_kc_refund(sender20: Addr20, token20: Addr20, amount: AmountW) -> u64 {
     if gas_tempo < TEMPO_T1C || w_is_zero(amount) {
         return 0;
     }
@@ -3017,7 +3017,7 @@ fn hd_rw_update(tok: u64, holder20: u64, out20: u64) -> u64 {
 }
 
 // opted_in_supply (u128) += amount (add = 1) or -= amount.
-fn hd_rw_opted(tok: u64, amount: u64, add: u64) -> u64 {
+fn hd_rw_opted(tok: Addr20, amount: AmountW, add: u64) -> u64 {
     let k = hd_rww(0);
     hd_zero(k, 32);
     store8(k + 31, 16);
@@ -3040,7 +3040,7 @@ fn hd_rw_opted(tok: u64, amount: u64, add: u64) -> u64 {
 }
 
 // The fee path's rewards step for holder moving amount (add = 1: refund in).
-fn hd_rw_fee(tok: u64, holder20: u64, amount: u64, add: u64) -> u64 {
+fn hd_rw_fee(tok: Addr20, holder20: Addr20, amount: AmountW, add: u64) -> u64 {
     if gas_tempo >= TEMPO_T8 {
         return 0;
     }

@@ -60,6 +60,12 @@ unit Nonce;
 unit BlockNum;
 unit Timestamp;
 unit Millis;
+// Fee amounts and prices are 256-bit words; these units are the address of
+// one, so a price where an amount goes, or an account's 20 bytes where a
+// word goes, is a compile error (node/handler.tl's fee paths).
+unit AmountW;
+unit PriceW;
+unit Addr20;
 
 const FORK_CANCUN = 0;
 const FORK_PRAGUE = 1;

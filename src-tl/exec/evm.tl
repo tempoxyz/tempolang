@@ -44,7 +44,7 @@ var ev_halt_create: u64;  // a top-level create's deployed code was refused: 1 t
 // transaction context (set by tx.tl)
 @range(140737488355328) var ev_env: u64;        // ENV_N words
 var ev_origin: u64;     // account index
-@range(140737488355328) var ev_price: u64;      // word
+@range(140737488355328) var ev_price: PriceW;   // word
 @range(140737488355328) var ev_blobfee: u64;    // word
 @range(140737488355328) var ev_blobs: u64;      // blob hash words
 var ev_nblobs: u64;
