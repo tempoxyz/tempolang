@@ -844,10 +844,10 @@ fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
     }
     let e = ca_verify(c, hash32);
     if e == 1 {
-        // a crypto hook is unavailable: only in builds without
-        // crypto/hooks.tl (node/sources.sh then links crypto_stub_p256.tl);
-        // the node build links crypto/p256.tl and webauthn.tl, which never
-        // answer 1
+        // unreachable in the node build: a crypto hook is unavailable only
+        // without crypto/hooks.tl (node/sources.sh then links
+        // crypto_stub_p256.tl); the node build links crypto/p256.tl and
+        // webauthn.tl, which never answer 1
         return np_uns(161);
     }
     if e != 0 {
