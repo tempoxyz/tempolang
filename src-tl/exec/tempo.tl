@@ -887,14 +887,7 @@ fn tp_miss_acct(i: u64) -> u64 {
     let bw = sx_bal + 32 * i;
     w_from_be(bw, b, 32, 32);
     sx_nonce[i] = if_nonce;
-    let empty = 1;
-    let k = 0;
-    while k < 32 fuel 32 {
-        if load8(b + 64 + k) != tp_empty_hash_byte(k) {
-            empty = 0;
-        }
-        k = k + 1;
-    }
+    let empty = tp_empty_hash_at(b + 64);
     tp_cmiss[i] = 0;
     tp_load_failed = 0;
     if empty == 0 && state_code(b + 64) == IF_OK && if_code_len != 0 {

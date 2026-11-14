@@ -5,8 +5,14 @@
 // end, lengths 1..3000), the same hash and length hit the same entry, the
 // same hash with another length or another hash gets its own, ev_analyze
 // takes a cached copy as it is and a wrong length through the frame heap,
-// and a JUMP through cached code runs as from the state heap. Prints
-// 'evm_pac ok checks=N' or exits 1.
+// and a JUMP through cached code runs as from the state heap. Every
+// JUMPDEST map also equals a reference walk of the code one op at a time,
+// on dense and on sparse code. The
+// empty-code-hash test (tempo.tl tp_empty_hash_at) matches keccak256("")
+// and nothing one byte off, and gas_set_fork keeps its tables when called
+// again with the same schedule while evm.tl's dispatch table follows every
+// change (CLZ undefined on Cancun, defined on Osaka, undefined again).
+// Prints 'evm_pac ok checks=N' or exits 1.
 var pc_bad: u64;
 var pc_n: u64;
 var pc_rng: u64;
@@ -25,6 +31,33 @@ fn pc_check(c: u64) -> u64 {
         put('\n');
     }
     return 0;
+}
+
+// ev_an_build's JUMPDEST map at jd against a walk of code[0..n) one op
+// at a time.
+fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
+    let ok = 1;
+    let i = 0;
+    let next = 0;
+    while i < n fuel 1048576 {
+        let want = 0;
+        if i == next {
+            let op = load8(code + i);
+            if op == 0x5b {
+                want = 1;
+            }
+            if op >= 0x60 && op <= 0x7f {
+                next = i + op - 0x5e;
+            } else {
+                next = i + 1;
+            }
+        }
+        if load8(jd + i) != want {
+            ok = 0;
+        }
+        i = i + 1;
+    }
+    return ok;
 }
 
 // The analysis at code copy p (cached) against a fresh build of code (n).
@@ -55,6 +88,7 @@ fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     }
     pc_check(ok);
     pc_check(load64(p - 8) == 0);
+    pc_check(pc_ref_same(code, n, fj));
     return 0;
 }
 
@@ -73,6 +107,13 @@ fn main() -> u64 {
         while i < n fuel 4096 {
             let r = pc_next() % 8;
             let b = pc_next() & 255;
+            if k % 3 == 1 {
+                // sparse: long runs of plain ops between JUMPDESTs and PUSHes
+                r = pc_next() % 48;
+                if b >= 0x5b && b <= 0x7f {
+                    b = 0x01;
+                }
+            }
             if r == 0 {
                 b = 0x5b;
             } else if r == 1 {
@@ -151,6 +192,48 @@ fn main() -> u64 {
     let o = w_new();
     sto_get(c, w, o);
     pc_check(r == 0 && w_low64(o) == 9);
+    pc_check(ev_tab[0x1e] == EV_TBAD);
+    // the same schedule again keeps the tables; another rebuilds them, and
+    // the next top-level frame's dispatch table follows
+    let gv = gas_ver;
+    gas_set_fork(FORK_CANCUN, gas_tempo);
+    pc_check(gas_ver == gv);
+    let og = arena_alloc(8 * 256);
+    let q = 0;
+    while q < 256 fuel 256 {
+        store64(og + 8 * q, op_gas[q] + 1000000 * op_valid[q] + 100000000 * op_dyn[q]);
+        q = q + 1;
+    }
+    let stop = arena_alloc(8);
+    store64(stop, 0);
+    w_zero(w);
+    gas_set_fork(FORK_OSAKA, gas_tempo);
+    pc_check(gas_ver != gv);
+    ev_exec_frame(stop, 1, c, s, w, 0, 0, 0, 1000, 0);
+    pc_check(ev_tab[0x1e] != EV_TBAD);
+    gas_set_fork(FORK_CANCUN, gas_tempo);
+    ev_exec_frame(stop, 1, c, s, w, 0, 0, 0, 1000, 0);
+    pc_check(ev_tab[0x1e] == EV_TBAD);
+    q = 0;
+    let same = 1;
+    while q < 256 fuel 256 {
+        if load64(og + 8 * q) != op_gas[q] + 1000000 * op_valid[q] + 100000000 * op_dyn[q] {
+            same = 0;
+        }
+        q = q + 1;
+    }
+    pc_check(same);
+    // keccak256("") is the empty code hash; one byte off is not
+    let eh = arena_alloc(32);
+    keccak256(eh, 0, eh);
+    pc_check(tp_empty_hash_at(eh) == 1);
+    q = 0;
+    while q < 32 fuel 32 {
+        store8(eh + q, load8(eh + q) ^ 0x80);
+        pc_check(tp_empty_hash_at(eh) == 0);
+        store8(eh + q, load8(eh + q) ^ 0x80);
+        q = q + 1;
+    }
     if pc_bad != 0 {
         put('F');
         put('A');
