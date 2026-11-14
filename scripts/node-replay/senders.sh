@@ -7,7 +7,9 @@
 #        scripts/node-replay/senders.sh run <binary> <n>
 # run: stdin lines to stdout in the same order, line k to worker k mod n
 # (each prints one line per line read); stdout may carry empty lines once a
-# worker has no more input.
+# worker has no more input. The splitter flushes each line as it writes it:
+# a line held in its buffer for one worker while it blocks on another
+# worker (whose output paste is not reading yet) deadlocks the pipeline.
 set -eu
 case "$1" in
 build)
@@ -33,7 +35,7 @@ run)
   # foreground so it keeps this script's stdin, and opens every worker's
   # input first so a short stream still ends every worker
   paste -d '\n' $outs &
-  awk -v n="$N" -v w="$W" 'BEGIN { for (k = 0; k < n; k++) printf "" > (w "/i" k) } { print > (w "/i" ((NR - 1) % n)) }'
+  awk -v n="$N" -v w="$W" 'BEGIN { for (k = 0; k < n; k++) printf "" > (w "/i" k) } { f = w "/i" ((NR - 1) % n); print > f; fflush(f) }'
   wait
   ;;
 *)

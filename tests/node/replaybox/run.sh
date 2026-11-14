@@ -1,8 +1,8 @@
 #!/bin/sh
 # The box tooling's non-network parts (scripts/node-replay/box-setup.sh,
 # box-run.sh, tempo-snap.sh; docs/ARCHITECTURE.md, Node): the scripts
-# parse, and box-run.sh replays presto blocks 1..39 from the pinned genesis
-# vector through scripts/node-replay/run.sh, with SENDERS=2 sender workers,
+# parse, senders.sh's splitter does not deadlock on long lines, and
+# box-run.sh replays presto blocks 1..39 from the pinned genesis vector through scripts/node-replay/run.sh, with SENDERS=2 sender workers,
 # against a stand-in RPC (a curl on PATH that answers eth_blockNumber and
 # batched debug_getRawBlock from the vector's R lines): first to block 20
 # with snapshots every 10 blocks, then resuming from that snapshot to 39.
@@ -18,6 +18,14 @@ fail=0; n=0
 ok() { n=$((n + 1)); if [ "$1" = 1 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
 s=1; for f in box-setup.sh box-run.sh tempo-snap.sh run.sh fetch.sh senders.sh state-lines.sh; do sh -n "scripts/node-replay/$f" || s=0; done
 ok "$s" "scripts parse"
+# senders.sh's splitter with three short lines then one of 400 kB per round
+# and cat as the workers: a line for worker 0 left in the splitter's buffer
+# while it blocks on worker 3 (whose output paste is not reading yet) hangs
+# the pipeline; every line must come back, in order
+awk 'BEGIN { s = ""; while (length(s) < 400000) s = s "0123456789abcdef"; for (i = 0; i < 16; i++) if (i % 4 == 3) print i " " s; else print i " short" }' > "$OUT/sp.in"
+printf '#!/bin/sh\nexec cat\n' > "$OUT/cat.sh"; chmod +x "$OUT/cat.sh"
+{ timeout 60 sh scripts/node-replay/senders.sh run "$OUT/cat.sh" 4 < "$OUT/sp.in" || :; } | grep -v '^$' > "$OUT/sp.out" || :
+ok "$(cmp -s "$OUT/sp.in" "$OUT/sp.out" && echo 1)" "sender split with long lines: $(wc -l < "$OUT/sp.out") of 16 lines back in order"
 D=$OUT/d; mkdir -p "$D/bin"
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$D/bin/node_follow" > /dev/null
 sh scripts/node-replay/senders.sh build "$TLC" "$D/bin/node_senders"
