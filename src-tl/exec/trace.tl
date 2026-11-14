@@ -24,6 +24,8 @@
 
 const TR_MAXF = 262144;
 const TR_FS = 328;           // frame record bytes
+const TR_FSW = 41;           // TR_FS / 8 words
+const TR_FW = 10747904;      // TR_MAXF * TR_FSW: frame table words
 const TRF_PARENT = 0;        // parent frame + 1, 0 for a root
 const TRF_KIND = 8;          // TraceKind
 const TRF_DEPTH = 16;
@@ -238,13 +240,15 @@ fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
 }
 
 // The open frame's halt reason (set before tr_exit; the first one stays).
-fn tr_fail(h: Halt) -> u64 {
-    if tr_cur == 0 {
+@total fn tr_fail(h: Halt) -> u64 {
+    let cur = tr_cur;
+    if cur == 0 {
         return 0;
     }
-    let r = tr_fr(tr_cur - 1);
-    if load64(r + TRF_HALT) == Halt.None {
-        store64(r + TRF_HALT, h);
+    if cur > TR_MAXF { rt_fatal(99); return 0; }
+    let x = (cur - 1) * TR_FSW + TRF_HALT / 8;
+    if mem_ld64(tr_f, TR_FW, x) == Halt.None {
+        mem_st64(tr_f, TR_FW, x, h);
     }
     return 0;
 }
@@ -263,9 +267,11 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 }
 
 // The open frame calls a precompile.
-fn tr_mark_pre() -> u64 {
-    if tr_cur != 0 {
-        store64(tr_fr(tr_cur - 1) + TRF_PRE, 1);
+@total fn tr_mark_pre() -> u64 {
+    let cur = tr_cur;
+    if cur != 0 {
+        if cur > TR_MAXF { rt_fatal(99); return 0; }
+        mem_st64(tr_f, TR_FW, (cur - 1) * TR_FSW + TRF_PRE / 8, 1);
     }
     return 0;
 }
@@ -273,9 +279,15 @@ fn tr_mark_pre() -> u64 {
 // Why a frame stopped with EV_ERR at op with gas left and stack height sp
 // (evm.tl ev_exec_frame, before it restores the caller): the reasons revm
 // names, from the same checks ev_run makes.
-fn tr_halt(op: u64, gas: Gas, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
+// op is a byte, stk an arena stack of at most 1024 words.
+@total @pre(op < 256 && sp <= 1024 && stk < 140737488355328) fn tr_halt(op: u64, gas: Gas, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
     let h = Halt.OutOfGas;
     let t = ev_tab[op];
+    // CALL's value word is zero (a CALL that got here has its 7 words)
+    let vz = 1;
+    if sp >= 3 {
+        vz = w_is_zero(stk + 32 * (sp - 3));
+    }
     if op == 0xfe {
         h = Halt.InvalidFE;
     } else if op_valid[op] == 0 || t >= EV_TBAD {
@@ -290,14 +302,22 @@ fn tr_halt(op: u64, gas: Gas, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
         h = Halt.InvalidJump;
     } else if stat == 1 && (op == 0x55 || op == 0x5d || (op >= 0xa0 && op <= 0xa4) || op == 0xf0 || op == 0xf5 || op == 0xff) {
         h = Halt.StaticChange;
-    } else if stat == 1 && op == 0xf1 && w_is_zero(stk + 32 * (sp - 3)) == 0 {
+    } else if stat == 1 && op == 0xf1 && vz == 0 {
         h = Halt.StaticChange;
     } else if op == 0x3e {
-        // RETURNDATACOPY past the return data
+        // RETURNDATACOPY past the return data (it has its 3 words)
+        if sp < 3 { rt_fatal(99); return 0; }
         let o = stk + 32 * (sp - 2);
         let s = stk + 32 * (sp - 3);
-        if w_fits64(o) == 0 || w_fits64(s) == 0 || w_low64(s) > rdlen || w_low64(o) > rdlen - w_low64(s) {
+        if w_fits64(o) == 0 || w_fits64(s) == 0 {
             h = Halt.OutOfOffset;
+        } else {
+            let sl = w_low64(s);
+            if sl > rdlen {
+                h = Halt.OutOfOffset;
+            } else if w_low64(o) > rdlen - sl {
+                h = Halt.OutOfOffset;
+            }
         }
     }
     return tr_fail(h);
@@ -438,6 +458,10 @@ fn tr_state_post() -> u64 {
 // of them revm's journal records as storage changes).
 const TR_MAXST = 2097152;
 const TR_STS = 96;           // step: pc | op | gas | cost | depth | refund | stack off | stack words | mem off | mem len | rd off | rd len (each u64, @0..88)
+const TR_STSW = 12;          // TR_STS / 8 words
+const TR_STW = 25165824;     // TR_MAXST * TR_STSW
+const TR_STS2W = 21;         // TR_STS2 / 8 words
+const TR_ST2W = 44040192;    // TR_MAXST * TR_STS2W
 const TR_STS2 = 168;         // second record: flags | key 32 @8 | value 32 @40 | address 20 @72 | halted @96 | frame + 1 @104 | memory written: offset @112, length @120 (RS_NONE: none) | pushed words: heap offset @128, count @136 | gas after @144 | memory written: heap offset @152, length @160
 const TRS_NONE = 18446744073709551615;
 const TRSF_COST = 1;         // cost set
@@ -534,7 +558,7 @@ fn tr_step_end(i: u64, gas: Gas) -> u64 {
 // on the stack (revm-inspectors memory_write_range): its offset into
 // *off, length returned, TRS_NONE for none.
 var tr_moff: u64;
-fn tr_mem_range(op: u64) -> u64 {
+@total fn tr_mem_range(op: u64) -> u64 {
     let a = 0;
     let b = 0;
     let fixed = 0;
@@ -556,17 +580,28 @@ fn tr_mem_range(op: u64) -> u64 {
     } else {
         return TRS_NONE;
     }
+    if a > 5 { rt_fatal(99); return TRS_NONE; }
+    if b > 6 { rt_fatal(99); return TRS_NONE; }
     let need = b + 1;
     if fixed != 0 {
         need = 1;
     }
-    if cf_sp < need {
+    // the running frame's stack: at most 1024 words in user memory
+    let sp = cf_sp;
+    let stk = cf_stk;
+    if sp > 1024 { rt_fatal(99); return TRS_NONE; }
+    if stk >= 140737488355328 { rt_fatal(99); return TRS_NONE; }
+    if sp < need {
         return TRS_NONE;
     }
-    let ow = cf_stk + 32 * (cf_sp - 1 - a);
+    let a1 = a + 1;
+    if sp < a1 { rt_fatal(99); return TRS_NONE; }
+    let ow = stk + 32 * (sp - a1);
     let len = fixed;
     if fixed == 0 {
-        let lw = cf_stk + 32 * (cf_sp - 1 - b);
+        let b1 = b + 1;
+        if sp < b1 { rt_fatal(99); return TRS_NONE; }
+        let lw = stk + 32 * (sp - b1);
         if w_fits64(lw) == 0 {
             return TRS_NONE;
         }
@@ -645,19 +680,23 @@ fn tr_step(pc: u64, op: u64) -> u64 {
 
 // The running frame's open step took the gas up to now (a call or create
 // forwarded its gas).
-fn tr_step_cost() -> u64 {
+@total fn tr_step_cost() -> u64 {
     let d = cf_depth;
-    if tr_pend[d] != 0 {
-        let i = tr_pend[d] - 1;
-        let r = tr_sr(i);
-        let r2 = tr_sr2(i);
-        if (load64(r2) & TRSF_COST) == 0 {
+    if d >= 1026 { rt_fatal(99); return 0; }
+    let pe = tr_pend[d];
+    if pe != 0 {
+        let i = pe - 1;
+        if i >= TR_MAXST { rt_fatal(99); return 0; }
+        let f2 = mem_ld64(tr_st2, TR_ST2W, i * TR_STS2W);
+        if (f2 & TRSF_COST) == 0 {
+            let g0 = mem_ld64(tr_st, TR_STW, i * TR_STSW + 2);
+            let g = cf_gas;
             let c = 0;
-            if load64(r + 16) > cf_gas {
-                c = load64(r + 16) - cf_gas;
+            if g0 > g {
+                c = g0 - g;
             }
-            store64(r + 24, c);
-            store64(r2, load64(r2) | TRSF_COST);
+            mem_st64(tr_st, TR_STW, i * TR_STSW + 3, c);
+            mem_st64(tr_st2, TR_ST2W, i * TR_STS2W, f2 | TRSF_COST);
         }
     }
     return 0;
