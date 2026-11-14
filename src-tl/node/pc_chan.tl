@@ -128,7 +128,7 @@ fn ch_credit_mode(owner20: u64, mode: u64, budget: u64) -> u64 {
         return r;
     }
     if load8(v + 31) > 2 {
-        return np_uns(81);                      // invalid mode: an error in the reference
+        return np_uns(81);  // InvalidMode in the reference; unreachable: only valid modes are written
     }
     hd_zero(v + 8, 24);
     hd_put64be(v + 16, budget);
@@ -148,7 +148,7 @@ fn ch_credit_balance(owner20: u64) -> u64 {
         return r;
     }
     if hd_iszero(v, 24) == 0 {
-        return np_uns(82);
+        return np_uns(82);   // unreachable: credit balances are u64 values
     }
     ch_bal = np_be(v + 24, 8);
     return NP_OK;
@@ -491,7 +491,7 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
         return r;
     }
     if before != after + 1 {
-        return np_uns(84);                      // Fatal in the reference
+        return np_uns(84);  // Fatal in the reference; unreachable: the clear minted 1, the write spends 1
     }
     return NP_OK;
 }
@@ -517,7 +517,7 @@ fn ch_delete(payer20: u64) -> u64 {
         return r;
     }
     if ch_bal < before {
-        return np_uns(85);
+        return np_uns(85);   // Fatal in the reference; unreachable: a clear only mints
     }
     return ch_credit_slots(payer20, ch_bal - before);
 }
@@ -998,7 +998,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
         spent = before - after;
     }
     if spent != 1 {
-        return np_uns(89);                      // Fatal in the reference
+        return np_uns(89);  // Fatal in the reference; unreachable: a fresh slot spends exactly 1
     }
     return ch_credit_slots(payer20, cur - spent);
 }
