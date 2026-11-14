@@ -435,6 +435,9 @@ fn run_op4(op: u64) -> u64 {
         ct_g2_mul(t + 12, t, K_ORD);
         return ok & (g2_is_inf(t + 12) == want);
     }
+    if op == 162 {
+        return clear_check(rawv(0), rawv(1));
+    }
     if op == 87 {
         // n, n participant indices, n compressed partials, expected, ok
         let n = rawv(0);
@@ -526,6 +529,8 @@ fn jd_nin(kind: u64) -> u64 {
     if kind == 8 || kind == 15 || kind == 16 { return 6; }
     if kind == 13 || kind == 14 { return 3; }
     if kind == 22 { return 4; }
+    if kind == 26 { return 3; }
+    if kind == 27 { return 6; }
     if kind == 23 || kind == 24 { return 6; }
     if kind == 25 { return 7; }
     if kind >= 17 { return 1; }
@@ -591,10 +596,17 @@ fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
         ct_fp_copy(d + 6, S_ZERO);
         fe[(d + 6) * NL] = ok;
     }
+    if kind == 26 || kind == 27 {
+        // the cofactor chains on the Jacobian point at JD_IN (never
+        // aliased), the counter in limb 0 of the slot after the point
+        let lvl = kind - 25;
+        ct_fp_copy(d + 3 * lvl, S_ZERO);
+        h2c_mul_jac(lvl, d, JD_IN);
+    }
     return 0;
 }
 
-const JD_NK = 26;
+const JD_NK = 28;
 
 // Input bounds per kind (inputs below (k + 1) p): products take up to 4p
 // (one product) or 2p (two, addnr); b1 of the Fp2 product reduced.
@@ -608,6 +620,8 @@ fn jd_kmax(kind: u64, i: u64) -> u64 {
 fn jd_nout(kind: u64) -> u64 {
     if kind <= 5 { return 1; }
     if kind == 23 || kind == 24 { return 18; }
+    if kind == 26 { return 4; }
+    if kind == 27 { return 7; }
     return jd_nin(kind);
 }
 
@@ -800,5 +814,61 @@ fn jd_inv(seed: u64, count: u64) -> u64 {
         n = n + 1;
         c = c + 1;
     }
+    return ok;
+}
+
+// ---- op a2 "seed count": h2c_clear_affine (bls12381_h2c.tl's Jacobian
+// chain) against the complete-formula chain (g1_mul_u64_pub), with the
+// kernels and with the tl0 bodies: on count points q = map(u0) + map(u1)
+// for random u0, u1, on q + T for T = (0, 2) of order 3 (3 divides h_eff,
+// so the same result), and on T itself (infinity, reached through the
+// exceptional addition the chain meets and its fallback).
+
+const CC = 7500;
+
+fn clear_same(q: u64, want: u64, winf: u64) -> u64 {
+    let a = CC + 20;
+    let inf = h2c_clear_affine(a, q);
+    if inf != winf {
+        return 0;
+    }
+    if inf == 1 {
+        return 1;
+    }
+    return ct_fp_eq(a, want) & ct_fp_eq(a + 1, want + 1);
+}
+
+fn clear_check(seed: u64, count: u64) -> u64 {
+    let jit = bj_on;
+    let t = CC;
+    let q = CC + 4;
+    let u = CC + 8;
+    let r = CC + 12;
+    let w = CC + 16;
+    ct_fp_copy(t, S_ZERO);
+    ct_fp_add(t + 1, S_ONE, S_ONE);
+    ct_fp_copy(t + 2, S_ONE);
+    jd_seed = seed;
+    let ok = 1;
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        bj_on = jit * (1 - pass);
+        let n = 0;
+        while n < count fuel 4096 {
+            jd_fill(u, 0);
+            jd_fill(u + 1, 0);
+            h2c_q(q, u);
+            ct_g1_copy(w, q);
+            g1_mul_u64_pub(w, w, H_EFF_G1);
+            let winf = h2c_to_affine_pub(r, w);
+            ok = ok & clear_same(q, r, winf);
+            ct_g1_add(w, q, t);
+            ok = ok & clear_same(w, r, winf);
+            n = n + 1;
+        }
+        ok = ok & clear_same(t, r, 1);
+        pass = pass + 1;
+    }
+    bj_on = jit;
     return ok;
 }

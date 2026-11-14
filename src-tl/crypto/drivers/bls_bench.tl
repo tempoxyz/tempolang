@@ -2,7 +2,8 @@
 // library (hash_to_G1 points, multiples of the G2 generator, a MinSig key
 // and signature, EIP-2537 encodings), checks that the signature verifies and
 // that the EIP-2537 pairing check holds, then times each op on process CPU
-// time (clock_gettime CLOCK_PROCESS_CPUTIME_ID): the call count doubles until
+// time (clock_gettime CLOCK_PROCESS_CPUTIME_ID; SHA-256 on the generated
+// code the node uses, sha256_use_jit): the call count doubles until
 // a run takes >= bb_target ns, best of three such runs. Prints
 // "bench <name> <ops/s> <ns/op>". Usage: bls_bench [quick] (quick: 50 ms
 // runs instead of 300 ms; a t in that argument, as in "t" or "qt", times
@@ -16,9 +17,9 @@ var bb_mask: u64;
 var bb_target: u64;
 var bb_seed: u64;
 var bb_msg: [u8; 64] = "tempo block 0000000000000000000000000000000000000000000000000000";
-var bb_names: [u8; 1024] = "fp_mul fp_sqr fp_inv fp2_mul fp12_mul cyc_sqr g1_ct_mul g2_ct_mul g1_subgroup g2_subgroup g1_decompress g2_decompress pairing hash_to_g1 minsig_verify(H-given) minsig_verify(H-given,cold-key) minsig_verify(msg) eip2537_pairing_check(2) eip2537_g1msm(1) eip2537_g1msm(8) eip2537_g1msm(128) eip2537_g2msm(1) eip2537_g2msm(8) eip2537_g2msm(128) eip2537_map_g2 miller_loop(2,lines) final_exp_cube fp_add fp2_sqr ";
+var bb_names: [u8; 1024] = "fp_mul fp_sqr fp_inv fp2_mul fp12_mul cyc_sqr g1_ct_mul g2_ct_mul g1_subgroup g2_subgroup g1_decompress g2_decompress pairing hash_to_g1 minsig_verify(H-given) minsig_verify(H-given,cold-key) minsig_verify(msg) eip2537_pairing_check(2) eip2537_g1msm(1) eip2537_g1msm(8) eip2537_g1msm(128) eip2537_g2msm(1) eip2537_g2msm(8) eip2537_g2msm(128) eip2537_map_g2 miller_loop(2,lines) final_exp_cube fp_add fp2_sqr eip2537_map_g1 hash_to_g2 ";
 
-const BB_NOPS = 29;
+const BB_NOPS = 31;
 var bb_lt: u64;
 // Slots (free in every layer): scalars and points.
 const BB_SK = 13000;
@@ -141,6 +142,8 @@ fn bb_run(op: u64, n: u64) -> u64 {
         if op == 26 { final_exp_cube(BB_T + 12, BB_Y); }
         if op == 27 { ct_fp_add(BB_X, BB_X, BB_X + 1); }
         if op == 28 { ct_fp2_sqr(BB_X + 2, BB_X + 2); }
+        if op == 29 { bls2537_call(16, bb_in, 64, bb_out); }
+        if op == 30 { hash_to_g2(BB_PJ, bufaddr(bb_msg), 64, h2c_dstpop, 43); }
         i = i + 1;
     }
     return 0;
@@ -271,13 +274,16 @@ fn bb_setup() -> u64 {
         store8(bb_in + i, load8(bb_g2in + i));
         i = i + 1;
     }
-    if bls2537_call(17, bb_in, 128, bb_out) != 256 {
+    if bls2537_call(17, bb_in, 128, bb_out) != 256 || bls2537_call(16, bb_in, 64, bb_out) != 128 {
         bb_die(5);
     }
     return 0;
 }
 
 fn main() -> u64 {
+    // SHA-256 on SHA-NI (else x86-64) code, as the node runs it
+    // (hash_use_jit): expand_message_xmd in hash_to_g1 / hash_to_g2
+    sha256_use_jit();
     bls2537_init();
     bb_target = 300000000;
     if argc() > 1 {
