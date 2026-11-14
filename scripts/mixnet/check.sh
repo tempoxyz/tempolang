@@ -154,12 +154,15 @@ rows_zempo-follow() { tbl_rows "$@"; }
 head_tl-follow() { ingest_tl_follow "$1"; local r; r=$(tbl_head "$1") || return 1; echo "$r log"; }
 rows_tl-follow() { tbl_rows "$@"; }
 
-ref_node() { # an up RPC node, validators first
-  local n
+ref_node() { # the up RPC node with the highest head, validators first on a tie
+  # (a stalled reference would report every later tl digest as unknown)
+  local n best="" bh=-2
   for n in $(reg_validators) $(reg_names); do
-    reg_is_rpc "$n" && [ -n "${UP[$n]:-}" ] && { echo "$n"; return 0; }
+    reg_is_rpc "$n" && [ -n "${UP[$n]:-}" ] || continue
+    [ "${HEAD[$n]:--1}" -gt "$bh" ] && { bh=${HEAD[$n]:--1}; best=$n; }
   done
-  return 1
+  [ -n "$best" ] || return 1
+  echo "$best"
 }
 # F lines -> C/<name>.pend ("0xdigest round"); digests the reference knows
 # move to the table; one unknown for PEND_ROUNDS rounds is a mismatch
