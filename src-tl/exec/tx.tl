@@ -11,20 +11,20 @@ const TZ_M32 = 4294967295;
 const TZ_MAXAUTH = 16384;  // Tempo's 30M tx cap / 25000 per tuple = 1200; Ethereum forks without a cap up to 409M gas
 
 var tz_inited: u64;
-var tz_w: u64;          // TX_N words
-var tz_data: u64;
+@range(140737488355328) var tz_w: u64;          // TX_N words
+@range(140737488355328) var tz_data: u64;
 var tz_dlen: u64;
-var tz_al: u64;         // access list address words
+@range(140737488355328) var tz_al: u64;         // access list address words
 var tz_nal: u64;
-var tz_keys: u64;       // key words
+@range(140737488355328) var tz_keys: u64;       // key words
 var tz_keyj: [u64; TZ_MAXKEYS];
 var tz_nkeys: u64;
 var tz_fork: u64;
-var tz_t: u64;          // scratch words
+@range(140737488355328) var tz_t: u64;          // scratch words
 var tz_tempo: u64;      // TEMPO_x (gas.tl); TEMPO_NONE for Ethereum
-var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
+@range(140737488355328) var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
 var tz_nauth: u64;
-var tz_ab: u64;         // 128 bytes: authorization signing message
+@range(140737488355328) var tz_ab: u64;         // 128 bytes: authorization signing message
 var tz_gas_used: Gas;   // of the last applied transaction
 var tz_status: u64;     // frame status of the last applied transaction
 var tz_refund: Gas;     // gas refund applied to the last transaction (after the cap)
@@ -51,7 +51,7 @@ fn tz_init() -> u64 {
     return 0;
 }
 
-fn tz_tw(k: u64) -> u64 {
+@total @pre(k < 16) fn tz_tw(k: u64) -> u64 {
     return tz_t + 32 * k;
 }
 
@@ -120,13 +120,13 @@ fn tx_add_blob_hash(w: u64) -> u64 {
     return 0;
 }
 
-fn tx_set_fork(f: u64) -> u64 {
+@total fn tx_set_fork(f: u64) -> u64 {
     tz_fork = f;
     return 0;
 }
 
 // Tempo hardfork (TEMPO_x); Tempo forks run on Osaka (tx_set_fork(FORK_OSAKA)).
-fn tx_set_tempo(t: u64) -> u64 {
+@total fn tx_set_tempo(t: u64) -> u64 {
     tz_tempo = t;
     return 0;
 }
@@ -313,7 +313,7 @@ fn tz_next_excess_blob_gas(fork: u64, excess: u64, used: u64, basefee: u64) -> u
     return excess + used - target;
 }
 
-fn tz_f(k: u64) -> u64 {
+@total @pre(k < TX_N) fn tz_f(k: u64) -> u64 {
     return tz_w + 32 * k;
 }
 

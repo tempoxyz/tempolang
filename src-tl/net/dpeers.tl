@@ -117,6 +117,7 @@ var dw_moved: [u64; DW_MAX];
 var dw_tg: [u64; DW_MAX];
 var dw_out: [u64; DW_MAX];
 var dw_hask: [u64; DW_MAX];
+var dw_tp: [u64; DW_MAX];      // the peer offered tempo/1
 var dw_keys: [u8; 1024];
 var dw_tkey: [u8; 1024];
 var dw_tip: [u64; DW_TGT];
@@ -635,7 +636,7 @@ fn dw_drop(i: u64, reason: u64) -> u64 {
 var dw_ping0: [u8; 8];
 fn dw_hello(i: u64) -> u64 {
     dp_bufs();
-    let n = dp_hello(dw_bld, bufaddr(dw_pub));
+    let n = dp_hello_tempo(dw_bld, bufaddr(dw_pub));
     dw_send(i, 0, dw_bld, n);
     dw_st[i] = DW_HELLO;
     return 0;
@@ -948,6 +949,216 @@ fn dw_serve(i: u64) -> u64 {
     return 0;
 }
 
+// --- blocks and finalizations (eth/68 headers and bodies, tempo/1) ---------
+
+// GetBlockHeaders [rid, [origin, amount, skip, reverse]] from the blocks
+// node_dw_block finds (the validator's finalized block store): origin a
+// hash or a number; at most DW_HDRS headers or DW_REPLY bytes, stopping at
+// the first height not held. A block's header is its raw RLP's first item.
+const DW_HDRS = 1024;
+var dw_n_hdrs: u64;        // headers served
+var dw_n_bodies: u64;      // bodies served
+var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
+fn dw_headers(i: u64) -> u64 {
+    let e = dp_msg + dp_n;
+    let q = dw_rid_of(dp_msg, e);
+    if q == U64_ALL {
+        return 1;
+    }
+    let rid = rd_val;
+    if rlp_list(q, e) != 0 {
+        return 1;
+    }
+    let le = rd_end;
+    q = rd_off;
+    if rlp_str(q, le) != 0 {
+        return 1;
+    }
+    let ob = rd_off;
+    let ol = rd_len;
+    q = rd_end;
+    if rlp_u64(q, le) != 0 {
+        return 1;
+    }
+    let amount = rd_val;
+    q = rd_end;
+    if rlp_u64(q, le) != 0 {
+        return 1;
+    }
+    let step = rd_val + 1;
+    q = rd_end;
+    if rlp_u64(q, le) != 0 {
+        return 1;
+    }
+    let rev = rd_val;
+    if amount > DW_HDRS {
+        amount = DW_HDRS;
+    }
+    let num = 0;
+    let n = 0;
+    if ol == 32 {
+        n = node_dw_block(ob, 0);
+    } else {
+        let k = 0;
+        while k < ol fuel 8 {
+            num = (num << 8) | load8(ob + k);
+            k = k + 1;
+        }
+        n = node_dw_block(0, num);
+    }
+    let base = dw_bld + 64;
+    let used = 0;
+    let got = 0;
+    while got < amount && n != 0 fuel 1024 {
+        // the header: the block's first item
+        if rlp_list(dw_gp, dw_gp + n) != 0 {
+            break;
+        }
+        let hs = rd_off;
+        if rlp_list(hs, dw_gp + n) != 0 {
+            break;
+        }
+        let hl = rd_end - hs;
+        if used + hl + 16 > DW_REPLY {
+            break;
+        }
+        if got == 0 && ol == 32 {
+            // the number of the block the hash named: [general gas limit,
+            // shared gas limit, millis, [the Ethereum header: number 9th]]
+            let le2 = rd_end;
+            let p = rd_off;
+            let k2 = 0;
+            while k2 < 3 fuel 3 {
+                rlp_hdr(p, le2);
+                p = rd_end;
+                k2 = k2 + 1;
+            }
+            if rlp_list(p, le2) != 0 {
+                break;
+            }
+            let ie = rd_end;
+            p = rd_off;
+            k2 = 0;
+            while k2 < 8 fuel 8 {
+                rlp_hdr(p, ie);
+                p = rd_end;
+                k2 = k2 + 1;
+            }
+            if rlp_u64(p, ie) != 0 {
+                break;
+            }
+            num = rd_val;
+        }
+        rx_cp(base + used, hs, hl);
+        used = used + hl;
+        got = got + 1;
+        if rev == 1 {
+            if num < step {
+                break;
+            }
+            num = num - step;
+        } else {
+            num = num + step;
+        }
+        n = node_dw_block(0, num);
+    }
+    dw_n_hdrs = dw_n_hdrs + got;
+    return dw_reply_list(i, 0x14, rid, base, used);
+}
+
+// [rid, [the items at base..base+k]] as message id to slot i (base has
+// room before it for the list headers).
+fn dw_reply_list(i: u64, id: u64, rid: u64, base: u64, k: u64) -> u64 {
+    let h1 = rlp_put_hdr_len(k);
+    let r = bufaddr(dw_rnd);
+    let rl = rlp_put_u64(r, rid);
+    let pl = rl + h1 + k;
+    let h0 = rlp_put_hdr_len(pl);
+    let st = base - h1 - rl - h0;
+    rlp_put_hdr(st, 0xc0, pl);
+    rx_cp(st + h0, r, rl);
+    rlp_put_hdr(st + h0 + rl, 0xc0, k);
+    dw_send(i, id, st, h0 + pl);
+    return 0;
+}
+
+// GetBlockBodies [rid, [hash...]]: each held block's items after its
+// header ([transactions, ommers, withdrawals]) as a list; stops at the
+// first block not held or at DW_REPLY bytes.
+fn dw_bodies(i: u64) -> u64 {
+    let e = dp_msg + dp_n;
+    let q = dw_rid_of(dp_msg, e);
+    if q == U64_ALL {
+        return 1;
+    }
+    let rid = rd_val;
+    if rlp_list(q, e) != 0 {
+        return 1;
+    }
+    let hq = rd_off;
+    let he = rd_end;
+    let base = dw_bld + 64;
+    let used = 0;
+    let got = 0;
+    while hq < he && got < DW_HDRS fuel 1024 {
+        if rlp_fixed(hq, he, 32) != 0 {
+            return 1;
+        }
+        let h = rd_off;
+        hq = rd_end;
+        let n = node_dw_block(h, 0);
+        if n == 0 || rlp_list(dw_gp, dw_gp + n) != 0 {
+            break;
+        }
+        let be = rd_end;
+        if rlp_hdr(rd_off, be) != 0 {
+            break;
+        }
+        let bs = rd_end;
+        let bl = be - bs;
+        let bh = rlp_put_hdr_len(bl);
+        if used + bh + bl + 16 > DW_REPLY {
+            break;
+        }
+        rlp_put_hdr(base + used, 0xc0, bl);
+        rx_cp(base + used + bh, bs, bl);
+        used = used + bh + bl;
+        got = got + 1;
+    }
+    dw_n_bodies = dw_n_bodies + got;
+    return dw_reply_list(i, 0x16, rid, base, used);
+}
+
+// The newest finalization certificate (consensus_getFinalization's bytes)
+// goes to every live peer that offered tempo/1 at once, and to each that
+// turns live later, as tempo's nodes do.
+var dw_fc: [u8; 1024];
+var dw_fcn: u64;
+fn dw_fin(cert: u64, n: u64) -> u64 {
+    if dw_on == 0 || n == 0 || n > 1024 {
+        return 0;
+    }
+    rx_cp(bufaddr(dw_fc), cert, n);
+    dw_fcn = n;
+    let i = 0;
+    while i < DW_MAX fuel DW_MAX {
+        if dw_st[i] == DW_LIVE && dw_tp[i] == 1 {
+            dw_send(i, DP_NEW_FIN, bufaddr(dw_fc), n);
+            dw_n_fin = dw_n_fin + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn dw_fin_to(i: u64) -> u64 {
+    if dw_fcn != 0 && dw_tp[i] == 1 {
+        dw_send(i, DP_NEW_FIN, bufaddr(dw_fc), dw_fcn);
+        dw_n_fin = dw_n_fin + 1;
+    }
+    return 0;
+}
+
 // One message (dp_id, dp_msg, dp_n) from slot i.
 fn dw_msg(i: u64) -> u64 {
     let id = dp_id;
@@ -976,6 +1187,7 @@ fn dw_msg(i: u64) -> u64 {
             dw_drop(i, 3);
             return 1;
         }
+        dw_tp[i] = dp_has_tempo;
         if dp_pver >= 5 {
             store64(dw_c[i] + RX_SNAPPY, 1);
         }
@@ -1013,6 +1225,7 @@ fn dw_msg(i: u64) -> u64 {
         // queue carries only the pool's for this one
         dw_flush_ann();
         node_dw_live(i);
+        dw_fin_to(i);
         return 0;
     }
     if dw_st[i] != DW_LIVE {
@@ -1030,9 +1243,9 @@ fn dw_msg(i: u64) -> u64 {
             dw_txs(q, dp_msg + dp_n);
         }
     } else if id == 0x13 {
-        dw_empty_reply(i, 0x14);
+        dw_headers(i);
     } else if id == 0x15 {
-        dw_empty_reply(i, 0x16);
+        dw_bodies(i);
     } else if id == 0x1f {
         dw_empty_reply(i, 0x20);
     }

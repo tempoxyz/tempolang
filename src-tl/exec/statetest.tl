@@ -76,7 +76,7 @@ var st_v: u64;
 var st_t0: u64;         // scratch words
 var st_t1: u64;
 var st_t2: u64;
-var st_hbuf: u64;      // 32-byte digest buffer
+@range(140737488355328) var st_hbuf: u64;      // 32-byte digest buffer
 var st_bt: u64;        // blocktest.tl: the test's network string, printed instead of d g v
 
 fn st_names_init() -> u64 {

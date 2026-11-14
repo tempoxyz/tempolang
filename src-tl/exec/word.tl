@@ -23,7 +23,7 @@ const W_DVN = 544;
 const W_DQ = 608;
 const W_DR = 744;
 
-var w_scr: u64;
+@range(140737488355328) var w_scr: u64;
 var w_c: u64;
 
 // Init phase (exec_init): the 1 KB division / multiplication scratch.
@@ -34,7 +34,7 @@ fn w_init() -> u64 {
     return 0;
 }
 
-fn w_scratch() -> u64 {
+@total fn w_scratch() -> u64 {
     return w_scr;
 }
 
@@ -206,7 +206,7 @@ fn w_not(d: u64, a: u64) -> u64 {
 }
 
 // a * b: returns the low 64 bits, the high 64 bits go to w_c.
-fn w_mul64(a: u64, b: u64) -> u64 {
+@total fn w_mul64(a: u64, b: u64) -> u64 {
     let a0 = a & W_M32;
     let a1 = a >> 32;
     let b0 = b & W_M32;
@@ -819,7 +819,7 @@ fn w_byte(d: u64, i: u64, x: u64) -> u64 {
     return w_set64(d, v);
 }
 
-fn w_pick(l0: u64, l1: u64, l2: u64, l3: u64, fill: u64, i: u64) -> u64 {
+@total fn w_pick(l0: u64, l1: u64, l2: u64, l3: u64, fill: u64, i: u64) -> u64 {
     if i == 0 {
         return l0;
     }
@@ -902,7 +902,7 @@ fn w_clz(d: u64, a: u64) -> u64 {
 }
 
 // Byte-reverses a u64 (big-endian load/store with load64/store64).
-fn w_bswap(x: u64) -> u64 {
+@total fn w_bswap(x: u64) -> u64 {
     let y = ((x & 0x00ff00ff00ff00ff) << 8) | ((x >> 8) & 0x00ff00ff00ff00ff);
     y = ((y & 0x0000ffff0000ffff) << 16) | ((y >> 16) & 0x0000ffff0000ffff);
     return (y << 32) | (y >> 32);

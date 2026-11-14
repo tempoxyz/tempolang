@@ -31,3 +31,4 @@ fn cct_try(identity: u64, len: u64) -> u64 {
 fn main() -> u64 {
     return cct_try(7, 200) - 1;
 }
+@legacy;

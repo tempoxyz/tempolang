@@ -33,7 +33,10 @@
 //                     @total functions may call it
 //     @range(N)       before a var: every element (or the scalar) is at
 //                     most N; loads are known in [0, N] and every store,
-//                     in any function, must be proven to keep it (71)
+//                     in any function, must be proven to keep it (71);
+//                     an arena_alloc result is known below 2^47 (one
+//                     hint-less mmap, trapping past its end), so
+//                     @range(140737488355328) holds an arena pointer
 //     @cap(name) @grant(name)  effect capabilities (90), in effects.tl
 //
 // An attribute that is not one of these, repeated, after priv or not before
@@ -79,6 +82,7 @@ const SF_A_PRE = 64;
 const SF_A_TRUSTED = 128;
 const SF_ARGS = 65536;
 const SF_INF = 4611686018427387904;
+const SF_ADDR_TOP = 140737488355328;   // 2^47: x86-64 user addresses lie below
 const SF_NONE = 18446744073709551615;
 const SF_MAXE = 1048576;
 const SF_LOG = 1048576;
@@ -1378,6 +1382,12 @@ fn sf_call(n: u64) -> u64 {
         sf_raw(line);
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
         sf_site(0, line);
+    }
+    if n == S_ARENA {
+        // The arena is one hint-less mmap and arena_alloc traps past its
+        // end, so an arena address is below SF_ADDR_TOP (2^47): a var with
+        // @range(140737488355328) can hold one, and base + k * i proves.
+        sf_rhi = SF_ADDR_TOP;
     }
     return 0;
 }
