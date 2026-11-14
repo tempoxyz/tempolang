@@ -115,7 +115,7 @@ fn fz_gen(code: u64) -> u64 {
     let steps = 20 + fz_next() % 120;
     let k = 0;
     while k < steps fuel 200 {
-        let r = fz_next() % 24;
+        let r = fz_next() % 28;
         if r < 4 {
             let w = 1;
             let q = fz_next() % 6;
@@ -186,11 +186,35 @@ fn fz_gen(code: u64) -> u64 {
             }
             n = fz_b(code, n, 0x56 + fz_next() % 2);
         } else if r == 19 {
-            // a dynamic jump: DUP then JUMP or JUMPI
+            // a dynamic jump: DUP then JUMP or JUMPI, half the time of a
+            // JUMPDEST pushed just before (a chain the jump ends)
+            if fz_next() % 2 == 0 && nf < 64 {
+                n = fz_b(code, n, 0x61);
+                fz_fix[nf] = n;
+                nf = nf + 1;
+                n = fz_b(code, n, 0);
+                n = fz_b(code, n, 0);
+            }
             n = fz_b(code, n, 0x80 + fz_next() % 3);
             n = fz_b(code, n, 0x56 + fz_next() % 2);
         } else if r == 20 {
             n = fz_b(code, n, 0x5f);
+        } else if r == 21 {
+            // PUSH1 a PUSH1 b SHL (folded), b across every limb boundary
+            n = fz_b(code, n, 0x60);
+            n = fz_b(code, n, fz_next() & 255);
+            n = fz_b(code, n, 0x60);
+            let b = fz_next() & 255;
+            if fz_next() % 2 == 0 {
+                b = (fz_next() % 4) * 64 + (fz_next() % 2) * (56 + fz_next() % 8);
+            }
+            n = fz_b(code, n, b);
+            n = fz_b(code, n, 0x1b);
+            if fz_next() % 2 == 0 {
+                n = fz_b(code, n, 0x60);
+                n = fz_b(code, n, (fz_next() % 8) * 32);
+                n = fz_b(code, n, 0x52);
+            }
         } else if r >= 22 && nf < 64 {
             // a comparison or ISZERO straight into a fixed JUMPI (ev_fcj)
             let c = fz_next() % 8;
