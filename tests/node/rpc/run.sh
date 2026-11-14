@@ -111,7 +111,7 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit presto_wit2; 
   if [ -f "$D/$fx/proofs.txt.gz" ]; then gzip -dc "$D/$fx/proofs.txt.gz" > "$OUT/m"; fi
   { echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; cat "$OUT/m"; sed 's/^/J /' "$OUT/q"; } | "$bin" > "$OUT/log"
   grep '^rpc ' "$OUT/log" | cut -c5- > "$OUT/tl"
-  grep '^summary' "$OUT/log" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max|[a-z_]*_us|[a-z_]*_ms)=[0-9]+//g' | sed "s|^|$fx: |" >> "$OUT/actual"
+  grep '^summary' "$OUT/log" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|sysonly|us_sys|us_usr|fin_us_avg|fin_us_max|[a-z_]*_us|[a-z_]*_ms)=[0-9]+//g' | sed "s|^|$fx: |" >> "$OUT/actual"
   MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/tl" 2> "$OUT/mis" | sed "s|^|$fx: |" >> "$OUT/actual" || true
   # tempo_forkSchedule: Rust's answer (recorded at its own head) as it reads
   # at the follower's head timestamp: forks past it inactive, without an id

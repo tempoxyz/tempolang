@@ -54,7 +54,7 @@ fail=0
 run() { name=$1; file=$2
   "$BIN" < "$file" > "$OUT/$name.log" || echo "exited $?" >> "$OUT/$name.log"
   grep -E '^(blk|fin_proof|fin_identity|summary|exited) ' "$OUT/$name.log" \
-    | sed -E -e 's/ us=[0-9]+ lag_ms=[0-9]+//' -e 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max)=[0-9]+//g' \
+    | sed -E -e 's/ us=[0-9]+ lag_ms=[0-9]+//' -e 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|sysonly|us_sys|us_usr|fin_us_avg|fin_us_max)=[0-9]+//g' \
     | sed "s|^|$name: |" >> "$OUT/actual"
 }
 # check <name> <description> <grep -E pattern that must match> [pattern that must not]

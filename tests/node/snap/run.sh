@@ -112,8 +112,8 @@ flipb 39 | awk '/^B 39 /{k=1; next} k && /^T /{next} {k=0; print}' > "$OUT/g39.t
 grep -q '^deferred_root 39 bad$' "$OUT/d39.log" && [ ! -f "$OUT/d39.snap" ] && ok 1 "deferred roots: a bad root on the last block fails at EOF, no snapshot" || ok 0 "deferred roots: a bad root on the last block fails at EOF, no snapshot"
 # 6: blocks from an RLP chain file
 nob() { awk '/^B [1-9]/{k=1} k && /^[BT] /{next} {print}' "$OUT/g.txt"; }
-{ head -1 "$OUT/g.txt"; echo "Q 100 1"; nob | tail -n +2; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g' > "$OUT/yr.log"
-{ head -1 "$OUT/g.txt"; echo "Q 100 1"; awk '/^B [1-9]/{exit} {print}' "$OUT/g.txt" | tail -n +2; echo "Y tests/node/vectors/presto_1_39.rlp"; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g' > "$OUT/yy.log"
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; nob | tail -n +2; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|sysonly|us_sys|us_usr)=[0-9]+//g' > "$OUT/yr.log"
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; awk '/^B [1-9]/{exit} {print}' "$OUT/g.txt" | tail -n +2; echo "Y tests/node/vectors/presto_1_39.rlp"; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg|sysonly|us_sys|us_usr)=[0-9]+//g' > "$OUT/yy.log"
 allok "$OUT/yy.log" 40 && cmp -s "$OUT/yr.log" "$OUT/yy.log" && ok 1 "Y file: blocks 1..39 as the R lines" || ok 0 "Y file: blocks 1..39 as the R lines"
 head -c 30000 tests/node/vectors/presto_1_39.rlp > "$OUT/trunc.rlp"
 for y in "$OUT/trunc.rlp" "$OUT/missing.rlp"; do

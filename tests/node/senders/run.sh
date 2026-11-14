@@ -23,7 +23,7 @@ gzip -dc tests/node/vectors/presto_t4.txt.gz > "$OUT/v.txt"
 fail=0
 ok() { if [ "$1" = 1 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
 # blk and summary lines without timings
-lines() { grep -E '^(blk|summary) ' "$1" | sed -E -e 's/ us=[0-9]+ lag_ms=[0-9]+//' -e 's/ (wall_ms|blocks_per_s_x100|import_us_avg|lag_ms_avg|fin_us_avg|fin_us_max|mgas_per_s_x100)=[0-9]+//g'; }
+lines() { grep -E '^(blk|summary) ' "$1" | sed -E -e 's/ us=[0-9]+ lag_ms=[0-9]+//' -e 's/ (wall_ms|blocks_per_s_x100|import_us_avg|lag_ms_avg|sysonly|us_sys|us_usr|fin_us_avg|fin_us_max|mgas_per_s_x100)=[0-9]+//g'; }
 "$OUT/nf" < "$OUT/v.txt" > "$OUT/plain.log"
 sh scripts/node-replay/senders.sh run "$OUT/sw" 3 < "$OUT/v.txt" > "$OUT/n.txt"
 "$OUT/nf" < "$OUT/n.txt" > "$OUT/hint.log"
