@@ -53,3 +53,9 @@ dst examples/tip20.tl 0x5eed0001 1 2000 => sha256 4267fab0420c7fe40172c92b64cb98
 # tl0c reports a duplicate fn or var at its own line.
 !1 build0 < tests/tl0/dup_fn_line.tl => tests/golden-tl/tlc/dup_fn_line.out
 !1 build0 < tests/tl0/dup_var_line.tl => tests/golden-tl/tlc/dup_var_line.out
+# tlc_caps.run's programs with the real bounds: no limit.
+check tests/tlc/caps_stack.tl => tests/golden-tl/tlc/caps_stack_ok.out
+!1 check tests/tlc/caps_records.tl => tests/golden-tl/tlc/caps_records_ok.out
+check tests/tlc/caps_key.tl => tests/golden-tl/tlc/caps_key_ok.out
+check tests/tlc/caps_rows.tl => tests/golden-tl/tlc/caps_rows_ok.out
+check tests/tlc/caps_branch.tl => tests/golden-tl/tlc/caps_branch_ok.out

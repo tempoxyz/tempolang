@@ -49,6 +49,13 @@ const CK_WORDS = 3976960;
 // (op_t0/op_nt into tm_k).
 const CK_NTERMS = 28;
 const CK_KST = 4096;
+// The diagnostics ck_recs keeps (more are counted in ck_nlost), the key terms
+// key_rep searches (an op has at most MAX_TERMS) and the rows ck_rows gives
+// the prover (prover.tl's MAX_ROWS). scripts/test.sh builds tlc_caps with
+// these, CK_NT and CK_KST lowered, to reach each limit diagnostic.
+const CK_NREC = 8192;
+const CK_KEYS = 16;
+const CK_ROWS = 4096;
 
 // Diagnostic kinds (diag::Kind).
 const DK_UNDERFLOW = 0;
@@ -94,7 +101,7 @@ fn ck_hit(what: u64) -> u64 {
     return 0;
 }
 
-// Diagnostics past ck_recs' 8192 records: counted, not kept.
+// Diagnostics past ck_recs' CK_NREC records: counted, not kept.
 var ck_nlost: u64;
 
 // Per depth.
@@ -186,7 +193,7 @@ const CK_R_MAP = 11272;
 const CK_R_CX = 11328;
 const CK_REC_WORDS = 1436;
 var ck_rec: u64;
-var ck_recs: [u64; 8192];
+var ck_recs: [u64; CK_NREC];
 var ck_nrec: u64;
 var ck_mstmt: u64;
 var ck_mexpr: u64;
@@ -688,7 +695,7 @@ fn put_src_word() -> u64 {
 // Record a diagnostic for the current operation and case; d is the Ctx
 // whose path it reports, or NIL for none. Returns 1 (rejected).
 fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
-    if ck_nrec == 8192 {
+    if ck_nrec == CK_NREC {
         ck_nlost = ck_nlost + 1;
         ck_cx[0] = 0;
         ck_mexpr = 0;
@@ -1022,7 +1029,7 @@ fn key_rep(k: u64) -> u64 {
         return ck_rep[k];
     }
     let i = 0;
-    while i < op_nt[ck_op] fuel MAX_TERMS {
+    while i < op_nt[ck_op] && i < CK_KEYS fuel MAX_TERMS {
         if tm_k[op_t0[ck_op] + i] == k {
             return ck_rep[MAX_PARAMS + i];
         }
@@ -1252,7 +1259,7 @@ fn ck_rows(d: u64) -> u64 {
                 e = e + 1;
             }
             if ok {
-                if n + 1 >= MAX_ROWS {
+                if n + 1 >= CK_ROWS {
                     ck_hit(CK_LIM_ROWS);
                 } else {
                     copy_to_row(n, t);
@@ -1276,7 +1283,7 @@ fn ck_rows(d: u64) -> u64 {
             }
             e = e + 1;
         }
-        if n + 1 >= MAX_ROWS {
+        if n + 1 >= CK_ROWS {
             ck_hit(CK_LIM_ROWS);
         } else {
             copy_to_row(n, t);
@@ -1303,7 +1310,7 @@ fn ck_rows(d: u64) -> u64 {
                 e = e + 1;
             }
             if ok {
-                if n + 1 >= MAX_ROWS {
+                if n + 1 >= CK_ROWS {
                     ck_hit(CK_LIM_ROWS);
                 } else {
                     copy_to_row(n, t);
@@ -1828,7 +1835,7 @@ fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
 // is NIL, l2 == v2 (v1, v2 slots): a candidate counterexample stands.
 fn feasible2(d: u64, l1: u64, v1: u64, l2: u64, v2: u64) -> u64 {
     let n = ck_rows(d);
-    if n + 4 >= MAX_ROWS {
+    if n + 4 >= CK_ROWS {
         return 0;
     }
     let t = ck_push();
