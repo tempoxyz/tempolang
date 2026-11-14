@@ -3940,3 +3940,92 @@ two took in 930 and 2953 transactions, 465 and 601 of them new to their
 pools. rlpx_live.sh against the localnet's first tempo validator: fork id
 914a36db next 1794761896 on both sides (valid), the handshake in 2 ms and
 Status by 3 ms, the announced transaction fetched and held.
+
+### Sync from peers (devp2p eth/68 + tempo/1)
+
+The follower can take its blocks and their finalization certificates from
+Tempo's peer network instead of an RPC. Commonware's marshal resolver does
+not serve this: its p2p admits only the epoch's validators. Every tempo
+node (v1.17 and later, validators and followers) speaks two RLPx
+capabilities on its execution p2p port, and they carry everything the
+follower checks:
+
+- **eth/68** serves headers (GetBlockHeaders, by number or hash) and bodies
+  (GetBlockBodies). Tempo's header is [general gas limit, shared gas limit,
+  timestamp millis part, [the Ethereum header], ...]. A block's raw RLP
+  (debug_getRawBlock) is that header followed by the body's items
+  (transactions, ommers, withdrawals).
+- **tempo/1** (tempo `crates/node/src/gossip`) has one message,
+  NewFinalization: a commonware simplex Finalization, byte for byte
+  consensus_getFinalization's certificate (proposal: epoch, view, parent view
+  as varints and the block hash, then the vote and seed signatures; at most
+  1024 bytes). A node sends its newest certificate when a session comes up
+  and each newer one once marshal has persisted it. With Hello offering
+  [eth/68, tempo/1], eth's ids start at 0x10 (17 of them) and
+  NewFinalization is 0x21.
+
+Pieces:
+
+- **net/p2p_fetch.tl**: a blocking devp2p client (net/rlpx.tl,
+  net/devp2p.tl) over a list of enodes, round robin, a peer dropped on a
+  failure or a request that takes 10 s. It keeps the last 256 certificates
+  by block hash; the highest round is the tip, whose header it asks by hash
+  for its number. Then it fetches FIRST..tip by number (BATCH headers a
+  request, 256 by default, at most 1024) and the bodies by hash, takes a
+  batch only when each header has the next number and the parent hash of
+  the one before (keccak of its RLP), and prints node/fetch.sh lines: B,
+  Z (when it holds that block's certificate) and R. Nothing past a
+  certified tip is printed, so every block is final; one without its own
+  certificate is finalized by the follower through the next one with one
+  (fin=desc, over the same parent-hash chain). GENESISHEX "-" takes the
+  first peer's genesis (its Status is read before ours is sent); the
+  follower checks block 0 against the genesis alloc either way.
+- **scripts/node-follow/p2p.sh** pipes it into drivers/node_follow.tl built
+  with the full state: from genesis (block 0 from the peers,
+  src-tl/node/genesis.sh over it, the genesis extra data as epoch 0's
+  identity) or from a snapshot (SNAP, START). A catch-up is certified only
+  at its tip, so the follower now holds up to 1,048,576 blocks (PEND_MAX,
+  about 6 days of mainnet) for a descendant's certificate, their lines in a
+  512 MB arena touched only as used.
+- **Serving** (net/dpeers.tl, node/val_glue.tl): a tl validator with devp2p
+  on answers GetBlockHeaders (origin, amount, skip, reverse; at most 1024 or
+  2 MiB) and GetBlockBodies from its finalized block store (node_dw_block;
+  block 0 from its genesis input), offers tempo/1 and sends each committed
+  finalization's certificate (without commonware's certificate tag) to
+  every live peer that offered it, and the newest to each peer that turns
+  live. So a follower syncs from tl validators as from tempo ones.
+
+Gates:
+
+- **tests/node/tlnet/p2p.sh** (CI's tlnet job, after rpc.sh): tlnet's five
+  tl validators with devp2p on; once they finalized 60 blocks, p2p.sh with
+  their five enodes and no RPC from genesis until 120 blocks: every block
+  all ok with its state root, all finalized (own certificate or through a
+  descendant, none na or bad), no reorg or gap, and every imported hash is
+  the validators' finalized digest. Locally: 121 blocks in 38.7 s (the
+  catch-up of about 60 blocks, then the chain's pace), 10 with their own
+  certificate and 110 through a descendant, 0 na.
+- **net_dpeers** still passes with the stub block hook (GetBlockHeaders
+  answered empty).
+
+Tempo devnet (5 tempo v1.18.3 validators on tlnet's genesis, slots 2..6,
+the hosted Hand, empty blocks): the raw blocks, hashes and certificates the
+client printed equal debug_getRawBlock, eth_getBlockByNumber and
+consensus_getFinalization at the same heights. From genesis with 1,134
+blocks behind: caught up within the first 10 s, then followed 90 s; 1,273
+blocks all ok, state roots checked, 155 with their own certificate and
+1,118 through a descendant, none na or bad; import 362 us a block on
+average. The fetcher alone: 1,289 blocks in 0.69 s (1,870 blocks/s, 1,024
+a request, one peer); genesis load plus 1,289 blocks executed in 2.1 s.
+Once caught up the lag behind each block's timestamp was 848 ms at the
+median, 1.07 s at p90 and 1.36 s at most (133 blocks), against 1.2 s /
+1.46 s / 16.7 s through rpc.tempo.xyz (Live, above): the certificate comes
+when the peer persists it, with no RPC poll between.
+
+Mainnet (presto) is the same protocol: tempo's chainspec lists nine presto
+bootnodes (`crates/chainspec/src/bootnodes.rs`), each a tempo node with
+tempo/1 on by default. The hosted Hand cannot reach their p2p ports
+(connections time out), so the mainnet run goes on a box:
+`scripts/node-replay/tempo-snap.sh` for a snapshot, then
+`START=<snapshot> scripts/node-follow/p2p.sh <presto genesis> <bootnodes>`.
+

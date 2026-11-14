@@ -40,6 +40,10 @@ code is tested against it.
   compares every node's finalized hashes and state roots under faults; the
   tl validator builds its own blocks from its mempool and the tempo
   validators finalize them (scripts/mixnet/proposals.sh counts them).
+- **Sync from peers**: [scripts/node-follow/p2p.sh](scripts/node-follow/p2p.sh)
+  follows a chain with no RPC: blocks over devp2p eth/68 and finalization
+  certificates over tempo/1 from tempo or tl nodes, every block executed and
+  every certificate verified (docs/ARCHITECTURE.md, Sync from peers).
 
 ## Build and test
 
