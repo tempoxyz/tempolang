@@ -1846,7 +1846,40 @@ fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
             return r;
         }
         if (load8(v + 31) & 1) != 0 {
-            return np_uns(70);                  // stale long-string tail cleanup
+            // a long prior value: zero its data slots past the new length
+            if hd_iszero(v, 24) == 0 {
+                return np_uns(70);              // a length past u64
+            }
+            let pc = ((np_be(v + 24, 8) - 1) / 2 + 31) / 32;
+            let nc = 0;
+            if l > 31 {
+                nc = (l + 31) / 32;
+            }
+            if pc > TF_MAXIN {
+                return np_uns(70);
+            }
+            if pc > nc {
+                let cb = tf_w(2);
+                keccak256(k, 32, cb);
+                let cw = np_tw(30);
+                w_from_be(cw, cb, 0, 32);
+                let cs = np_tw(31);
+                w_set64(cs, nc);
+                w_add(cw, cw, cs);
+                w_set64(cs, 1);
+                hd_zero(v, 32);
+                let j = nc;
+                while j < pc fuel TF_MAXIN {
+                    w_to_be(k, 0, cw);
+                    r = np_sstore(tok, k, v);
+                    if r != NP_OK {
+                        return r;
+                    }
+                    w_add(cw, cw, cs);
+                    j = j + 1;
+                }
+                np_u64_32(k, s);
+            }
         }
     }
     if l <= 31 {
