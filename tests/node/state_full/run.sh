@@ -4,7 +4,10 @@
 # usage: tests/node/state_full/run.sh <tlc> [blocks.txt]   (from the repository root)
 #  1. drivers/node_state_full.tl over each genesis vector (presto, moderato):
 #     the alloc's root through prestate_* (incremental = state_root_full),
-#     500 seeded overlay steps (state_root_full every 50th) and the stacked-block round; 0 mismatches.
+#     500 seeded overlay steps (state_root_full every 50th), the stacked-block round
+#     and one block of 1048576 writes (past tl-store's old journal cap of
+#     524288 records, exit 82, which a devnet at 400 tx/s reached) sealed,
+#     reopened and committed; 0 mismatches.
 #     Canaries 1 (a sealed overlay loses a record) and 2 (a drop leaves
 #     the dropped writes applied) must each be caught as a mismatch (an M line; the run may then trap
 #     on the corrupted state).

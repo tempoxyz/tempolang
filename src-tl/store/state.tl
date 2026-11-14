@@ -108,8 +108,8 @@ const ST_S_SIZE = 144;
 const ST_C_SIZE = 48;     // hash 32, addr, len
 
 const ST_J_REC = 128;     // kind, rec, nonce, exists|wiped<<1, 32, 32, commitment 32
-const ST_J_CAP = 524288;
-const ST_D_CAP = 1048576;
+const ST_J_CAP = 4194304;
+const ST_D_CAP = 4194304;
 const ST_CN_CAP = 65536;  // code entries created since the last commit
 const ST_FULL = 0;        // record allocators: slab full
 

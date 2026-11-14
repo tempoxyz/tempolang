@@ -22,13 +22,17 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 if [ ! -x "$TEMPO_DIR/tempo" ]; then
   mkdir -p "$TEMPO_DIR"
-  curl -sfL "https://github.com/tempoxyz/tempo/releases/download/tempo%2Fv$TV/tempo-v$TV-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C "$OUT"
+  curl -sSfL -o "$OUT/tempo.tgz" "https://github.com/tempoxyz/tempo/releases/download/tempo%2Fv$TV/tempo-v$TV-x86_64-unknown-linux-gnu.tar.gz" ||
+    { echo "rpconly: cannot download tempo v$TV"; exit 1; }
+  tar -xzf "$OUT/tempo.tgz" -C "$OUT"
   mv "$OUT/tempo-v$TV-x86_64-unknown-linux-gnu/tempo" "$TEMPO_DIR/tempo"
 fi
 "$TEMPO_DIR/tempo" --version | head -1
 if ! command -v cast > /dev/null; then
   mkdir -p "$OUT/foundry"
-  curl -sfL https://github.com/foundry-rs/foundry/releases/download/v1.8.7/foundry_v1.8.7_linux_amd64.tar.gz | tar xz -C "$OUT/foundry"
+  curl -sSfL -o "$OUT/foundry.tgz" https://github.com/foundry-rs/foundry/releases/download/v1.8.7/foundry_v1.8.7_linux_amd64.tar.gz ||
+    { echo "rpconly: cannot download foundry"; exit 1; }
+  tar -xzf "$OUT/foundry.tgz" -C "$OUT/foundry"
   PATH=$OUT/foundry:$PATH; export PATH
 fi
 cast --version | head -1

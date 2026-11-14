@@ -579,7 +579,7 @@ fi
 # scripts/mixnet/rpc-only.sh); it downloads the tempo release, so it runs
 # only when named, or with tlnet (CI's tlnet job runs both).
 if [ -f tests/node/rpconly/run.sh ] && case ",${GROUP:-}," in *,rpconly,*|*,tlnet,*) true ;; *) false ;; esac && want rpconly; then
-  if sh tests/node/rpconly/run.sh "$TL0C" > "$T/rpconly.log" 2>&1; then ok "rpconly ($(grep '^rpc-only sent' "$T/rpconly.log"))"; else bad rpconly "$(grep -E 'FAIL|rpc-only' "$T/rpconly.log" | tail -n 3 | tr '\n' ' ')"; fi
+  if sh tests/node/rpconly/run.sh "$TL0C" > "$T/rpconly.log" 2>&1; then ok "rpconly ($(grep '^rpc-only sent' "$T/rpconly.log"))"; else bad rpconly "$(tail -n 4 "$T/rpconly.log" | tr '\n' ' ')"; fi
   took rpconly
 fi
 
