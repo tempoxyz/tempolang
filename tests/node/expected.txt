@@ -1107,6 +1107,52 @@ presto_aa_create_burn sighash: type 118 1
 presto_aa_create_burn sighash: senders 0 1 0 0
 presto_aa_create_burn sighash: senders 118 1 0 0
 presto_aa_create_burn sighash: sig 4 1
+presto_boundary_32443199 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=0 txs=0 genesis=0 genesis_root=0 unlinked=0
+presto_boundary_32443199 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_boundary_32443199 import: lanes payment=0 non_payment=0 system=0 np_gas_max=0 incentive_blocks=0
+presto_boundary_32443199 import: classify txs=0 payment_v1=0 payment_v2=0 payment_v3=0
+presto_boundary_32443199 import: canary parent_hash tried=0 rejected=0
+presto_boundary_32443199 import: canary number tried=0 rejected=0
+presto_boundary_32443199 import: canary gas_used tried=0 rejected=0
+presto_boundary_32443199 import: canary millis tried=0 rejected=0
+presto_boundary_32443199 import: canary timestamp tried=0 rejected=0
+presto_boundary_32443199 import: canary base_fee tried=0 rejected=0
+presto_boundary_32443199 import: canary general_gas tried=0 rejected=0
+presto_boundary_32443199 import: canary shared_gas tried=0 rejected=0
+presto_boundary_32443199 import: canary gas_limit_delta tried=0 rejected=0
+presto_boundary_32443199 import: canary ommers_hash tried=0 rejected=0
+presto_boundary_32443199 import: canary nonce tried=0 rejected=0
+presto_boundary_32443199 import: canary tx_root tried=0 rejected=0
+presto_boundary_32443199 import: canary wd_root tried=0 rejected=0
+presto_boundary_32443199 import: canary extra tried=0 rejected=0
+presto_boundary_32443199 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=0 tx_hash_ok=0 enc2=2
+presto_boundary_32443199 canary: canary_blocks=1 mutants=35 rejected=35 accepted=0 skipped=0
+presto_boundary_32443199 sighash: blocks=1 bad=0 txs=0 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_boundary_32464799 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=1 genesis=0 genesis_root=0 unlinked=0
+presto_boundary_32464799 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+presto_boundary_32464799 import: lanes payment=0 non_payment=1 system=0 np_gas_max=2318528 incentive_blocks=0
+presto_boundary_32464799 import: classify txs=1 payment_v1=0 payment_v2=0 payment_v3=0
+presto_boundary_32464799 import: canary parent_hash tried=0 rejected=0
+presto_boundary_32464799 import: canary number tried=0 rejected=0
+presto_boundary_32464799 import: canary gas_used tried=0 rejected=0
+presto_boundary_32464799 import: canary millis tried=0 rejected=0
+presto_boundary_32464799 import: canary timestamp tried=0 rejected=0
+presto_boundary_32464799 import: canary base_fee tried=0 rejected=0
+presto_boundary_32464799 import: canary general_gas tried=0 rejected=0
+presto_boundary_32464799 import: canary shared_gas tried=0 rejected=0
+presto_boundary_32464799 import: canary gas_limit_delta tried=0 rejected=0
+presto_boundary_32464799 import: canary ommers_hash tried=0 rejected=0
+presto_boundary_32464799 import: canary nonce tried=0 rejected=0
+presto_boundary_32464799 import: canary tx_root tried=0 rejected=0
+presto_boundary_32464799 import: canary wd_root tried=0 rejected=0
+presto_boundary_32464799 import: canary extra tried=0 rejected=0
+presto_boundary_32464799 replay: blocks=1 decoded=1 identical=1 hash_ok=1 ctx=1 txs=1 tx_hash_ok=1 enc2=3
+presto_boundary_32464799 replay: type 118 1 0
+presto_boundary_32464799 canary: canary_blocks=1 mutants=54 rejected=54 accepted=0 skipped=0
+presto_boundary_32464799 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
+presto_boundary_32464799 sighash: type 118 1
+presto_boundary_32464799 sighash: senders 118 1 0 0
+presto_boundary_32464799 sighash: sig 0 1
 presto_chan_close import: lane_canary 24464226 hf=9 np_gas=123237 at_budget=105 below_budget=incentive_gas
 presto_chan_close import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_chan_close import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
