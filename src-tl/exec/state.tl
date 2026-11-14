@@ -458,10 +458,10 @@ fn sx_reset() -> u64 {
 
 // ---- journal ----
 
-fn jr_push(k: u64, a: u64, b: u64) -> u64 {
+@total @pre(k <= 255) fn jr_push(k: u64, a: u64, b: u64) -> u64 {
     let j = jr_n;
-    if j == SX_JMAX {
-        rt_fatal(94);
+    if j >= SX_JMAX {
+        rt_fatal(94); return 0;
     }
     jr_k[j] = k;
     jr_a[j] = a;
