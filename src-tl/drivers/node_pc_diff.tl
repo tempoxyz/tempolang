@@ -202,7 +202,7 @@ fn df_setup() -> u64 {
     df_inp = arena_alloc(256);
     df_k = arena_alloc(256);
     df_v = arena_alloc(64);
-    df_w = arena_alloc(64);
+    df_w = arena_alloc(128);
     // the token has code (is_initialized)
     let tw = df_w;
     w_from_be(tw, df_tok, 0, 20);
@@ -278,7 +278,33 @@ fn df_amount(p: u64, si: u64) -> u64 {
         hd_put64be(p + 24, df_next() % 1000000);
         return 0;
     }
-    if c == 4 || c == 5 || c >= 10 {
+    if c == 11 {
+        // the mint edges (tip20/mod.rs _mint): supply_cap - total_supply
+        // (lands exactly on the cap), one more (SupplyCapExceeded), or
+        // max_u256 - total_supply + 1 (overflows: Panic(0x11), checked first)
+        let k2 = df_k + 224;
+        let ts = df_w + 64;
+        let cw = df_w + 96;
+        np_slot(k2, T20_TOTAL);
+        df_load(df_tok, k2, p);
+        w_from_be(ts, p, 0, 32);
+        np_slot(k2, T20_CAP);
+        df_load(df_tok, k2, p);
+        w_from_be(cw, p, 0, 32);
+        let e = df_next() % 3;
+        if e == 2 {
+            w_zero(cw);
+        }
+        w_sub(cw, cw, ts);
+        if e >= 1 {
+            let one = df_w + 32;
+            w_set64(one, 1);
+            w_add(cw, cw, one);
+        }
+        w_to_be(p, 0, cw);
+        return 0;
+    }
+    if c == 4 || c == 5 || c == 10 {
         // sender's balance (+ 0 or 1)
         let k = df_k + 192;
         np_bal_slot(k, df_addr(si));

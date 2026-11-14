@@ -5,6 +5,7 @@ tip20-T7-0              examples/tip20.tl                         878   26/26
 tip20-T7-1              examples/tip20.tl                         865   25/26
 tip20-T15-0             examples/tip20.tl                         878   26/26
 tip20-T15-1             examples/tip20.tl                         865   25/26
+tip20-T15-9             examples/tip20.tl                         862   26/26
 v1-tip20-T7-1           examples/tip20.tl                         892   24/26
 v1-tip20-T15-0          examples/tip20.tl                         864   25/26
 fee_manager-T12         examples/fees.tl                          3766  8/8
