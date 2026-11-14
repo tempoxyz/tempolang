@@ -91,6 +91,7 @@ var vg_fin_pend: u64;
 var vg_fin_bad: u64;
 var vg_back: u64;
 var vg_n_stored: u64;        // committed blocks appended to the block store
+var vg_n_certs: u64;         // their finalizations attached by the commit
 var vg_prop_wait: u64;       // proposals on a parent not held or verified yet
 var vg_pf_view: u64;         // the last proposal failure printed
 var vg_pf_code: u64;
@@ -946,9 +947,14 @@ fn vg_store_replay() -> u64 {
 }
 
 // vt_node_finalized, keeping the extra data of every block it commits and
-// appending each one the block store lacks to it (without a certificate:
-// the resolver adds the finalization when it gets one), so the store holds
-// every committed height and a restart resumes from it (vg_store_replay).
+// appending each one the block store lacks to it, so the store holds every
+// committed height and a restart resumes from it (vg_store_replay). The
+// blocks below the finalized one are stored without a certificate (the
+// resolver adds one when it gets it, or backfills it); the finalized one
+// gets the finalization the voter or the catch-up passed with it (checked:
+// a channel-1 certificate, tag then body) through the resolver's own path
+// (rv_cert), so the store answers Finalized{h} for it at once and a peer
+// catching up never waits on a certificate the store could have kept.
 fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     let n = 0;
     let s = vt_find(digest);
@@ -976,6 +982,13 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
             }
         }
         i = i + 1;
+    }
+    if cert != 0 && certlen > 1 && load8(cert) == CW_FINALIZE && vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
+        let e = bs_by_dig(digest);
+        if e != U64_ALL && bs_ecl(e) == 0 {
+            rv_cert(cert, certlen);
+            vg_n_certs = vg_n_certs + 1;
+        }
     }
     return 0;
 }
