@@ -1672,7 +1672,7 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
     // which pc_abi.tl's decoder answers first
     let ty = load8(np_arg(inp, 1) + 31);
     if ty > 2 && gas_tempo >= TEMPO_T11 {
-        return np_uns(69);
+        return np_uns(69);                   // unreachable: pc_abi.tl rejects it first
     }
     let adm = np_arg_addr(inp, 0);
     let cnt = 0;
