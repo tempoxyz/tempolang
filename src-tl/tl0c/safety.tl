@@ -36,7 +36,7 @@
 //                     in any function, must be proven to keep it (71)
 //
 //     @slots(A, ...) before a const or fn: slot regions of a shared
-//                     array A (tl0c/own.tl, 96..99)
+//                     array A (tl0c/own.tl, 96..100)
 //
 // Without attributes, every function's dropped pure results are 95
 // (tl0c/pure.tl).

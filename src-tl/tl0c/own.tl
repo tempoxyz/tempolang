@@ -11,6 +11,7 @@
 //                                    overlap each other)
 //     @slots(A, p, q, ...) fn f(...) f's parameters p, q, ... are slots
 //                                    of A
+//     @slots(A, p, B, q) fn f(...)   p is a slot of A and q one of B
 //
 // The checks (run with the others in sf_check, on by default):
 //     96  two regions of A that are not parts of one another overlap
@@ -18,8 +19,13 @@
 //     98  R + K with a literal or const K at least R's N
 //     99  a call passes a slot parameter of A a literal, or a const that
 //         is not a region of A (or R + K for such a const)
-// A slot argument that is a local or any other expression is not checked
-// (counted in ow_nun); R and R + K arguments are (ow_nck).
+//     100 a slot argument the check cannot follow (ow_ok) outside a
+//         @trusted function
+// Followed (ow_nck): a region R of A, R + K, R + any expression, the
+// caller's own slot parameter of A (+ anything; its callers are checked)
+// and a local let once from one of these and never assigned again. The
+// rest, only in @trusted functions, is counted (ow_nun); the report's
+// summary gives both as slot_args and slot_trusted.
 
 const OW_CAP = 4096;
 var ow_rn: [u64; OW_CAP];
