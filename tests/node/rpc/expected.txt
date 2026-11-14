@@ -40,7 +40,7 @@ presto_40m: web3_sha3 3/3
 presto_40m: rpc parity 1504/1504
 presto_40m: tempo_forkSchedule 1/1
 presto_40m: eth_blockNumber 1/1
-moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453 rpc_oldest=43905946 trace_oldest=43905946 trace_blocks=10 trace_bytes=123480 trace_code_bytes=56184 rpc_blocks=10 rpc_bytes=62562
+moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453 rpc_oldest=43905946 trace_oldest=43905946 trace_blocks=10 trace_bytes=123480 trace_code_bytes=56168 rpc_blocks=10 rpc_bytes=62562
 moderato_43m: debug_getRawBlock 10/10
 moderato_43m: debug_getRawHeader 10/10
 moderato_43m: debug_getRawReceipts 21/21
@@ -128,24 +128,28 @@ devnet_dev: debug_getRawHeader 120/120
 devnet_dev: debug_getRawReceipts 243/243
 devnet_dev: debug_traceBlockByHash 241/241
 devnet_dev: debug_traceBlockByNumber 241/241
+devnet_dev: debug_traceCall 514/514
 devnet_dev: debug_traceTransaction 996/996
+devnet_dev: eth_call 865/865
 devnet_dev: eth_chainId 1/1
+devnet_dev: eth_createAccessList 259/259
+devnet_dev: eth_estimateGas 259/259
 devnet_dev: eth_feeHistory 132/132
-devnet_dev: eth_getBalance 53/53
+devnet_dev: eth_getBalance 356/356
 devnet_dev: eth_getBlockByHash 121/121
 devnet_dev: eth_getBlockByNumber 242/242
 devnet_dev: eth_getBlockReceipts 120/120
 devnet_dev: eth_getBlockTransactionCountByHash 120/120
 devnet_dev: eth_getBlockTransactionCountByNumber 120/120
-devnet_dev: eth_getCode 52/52
+devnet_dev: eth_getCode 247/247
 devnet_dev: eth_getHeaderByHash 122/122
 devnet_dev: eth_getHeaderByNumber 121/121
 devnet_dev: eth_getLogs 209/209
 devnet_dev: eth_getProof 1612/1612
-devnet_dev: eth_getStorageAt 200/200
+devnet_dev: eth_getStorageAt 395/395
 devnet_dev: eth_getTransactionByBlockNumberAndIndex 519/519
 devnet_dev: eth_getTransactionByHash 401/401
-devnet_dev: eth_getTransactionCount 52/52
+devnet_dev: eth_getTransactionCount 359/359
 devnet_dev: eth_getTransactionReceipt 400/400
 devnet_dev: eth_getUncleByBlockHashAndIndex 122/122
 devnet_dev: eth_getUncleByBlockNumberAndIndex 121/121
@@ -153,13 +157,15 @@ devnet_dev: eth_getUncleCountByBlockHash 120/120
 devnet_dev: eth_getUncleCountByBlockNumber 120/120
 devnet_dev: net_version 1/1
 devnet_dev: trace_block 121/121
+devnet_dev: trace_call 260/260
+devnet_dev: trace_callMany 69/69
 devnet_dev: trace_filter 3/3
 devnet_dev: trace_get 798/798
 devnet_dev: trace_replayBlockTransactions 120/120
 devnet_dev: trace_replayTransaction 256/256
 devnet_dev: trace_transaction 400/400
 devnet_dev: web3_sha3 3/3
-devnet_dev: rpc parity 8743/8743
+devnet_dev: rpc parity 11969/11969
 devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
 presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992 rpc_oldest=48965097 trace_oldest=48965097 trace_blocks=1 trace_bytes=9600 trace_code_bytes=24616 rpc_blocks=1 rpc_bytes=7065
@@ -287,7 +293,7 @@ code_presto_fin_57344: rpc_oldest=48952906 trace_oldest=48952912 trace_blocks=24
 code_presto_fin_57344: debug_traceBlockByNumber traced 49/49, unavailable 12/12, older 0
 code_presto_fin_57344: trace_block traced 25/25, unavailable 6/6, older 0
 code_presto_fin_57344: trace_replayBlockTransactions traced 24/24, unavailable 6/6, older 0
-code_moderato_43m_40960: rpc_oldest=43905946 trace_oldest=43905947 trace_blocks=9 trace_bytes=110160 trace_code_bytes=38000 rpc_blocks=10 rpc_bytes=62562 within=1
+code_moderato_43m_40960: rpc_oldest=43905946 trace_oldest=43905947 trace_blocks=9 trace_bytes=110160 trace_code_bytes=37984 rpc_blocks=10 rpc_bytes=62562 within=1
 code_moderato_43m_40960: debug_traceBlockByNumber traced 19/19, unavailable 2/2, older 0
 code_moderato_43m_40960: trace_block traced 10/10, unavailable 1/1, older 0
 code_moderato_43m_40960: trace_replayBlockTransactions traced 9/9, unavailable 1/1, older 0

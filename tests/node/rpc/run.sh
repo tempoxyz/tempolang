@@ -39,6 +39,16 @@
 #               scripts/node-rpc/proof_queries.sh) with the answers of the
 #               chain imported into tempo v1.18.3 run with
 #               --rpc.eth-proof-window 5000 (devnet.sh NODE_ARGS), as rpc.tempo.xyz
+#   hist_*: devnet_dev's calls and state reads at older blocks (each
+#               block's first and last transaction as eth_call,
+#               eth_estimateGas, eth_createAccessList, trace_call and
+#               debug_traceCall at the block and its parent, all its
+#               transactions as one trace_callMany at its parent, the
+#               senders' and targets' state there, block ids by number, hash
+#               and tag, unknown and future blocks;
+#               scripts/node-rpc/hist_queries.sh) with the answers of the
+#               chain imported into tempo v1.18.3, run on the state
+#               positioned at the block (node/rpc.tl rh_goto)
 #   more_*: the requests queries.sh gained after a fixture was recorded
 #               (ONLY=more) with the Rust node's answers: the public RPCs for
 #               the mainnet and moderato windows, the dev chain imported into
@@ -80,7 +90,7 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit; do
   # (more_*), and eth_getProof at the head (proof_*: scripts/node-rpc/proof_queries.sh)
   # and debug_trace* (trace_*: queries.sh ONLY=trace, every held block
   # re-executed over the state its import read, node/rpc_trace.tl)
-  for x in more proof trace; do
+  for x in more proof trace hist; do
     if [ -f "$D/$fx/${x}_requests.jsonl.gz" ]; then
       gzip -dc "$D/$fx/${x}_requests.jsonl.gz" >> "$OUT/q"
       gzip -dc "$D/$fx/${x}_rust.jsonl.gz" >> "$OUT/ref"
