@@ -314,7 +314,7 @@ fn ev_mem(off_w: u64, size_w: u64) -> u64 {
 }
 
 // size word as u64 (callers ran ev_mem first, so it fits or is zero).
-fn ev_size(size_w: u64) -> u64 {
+@total fn ev_size(size_w: u64) -> u64 {
     if w_is_zero(size_w) {
         return 0;
     }
