@@ -17,8 +17,9 @@
 # FOLLOW=1: one blk line per finalized block with its certificate checked
 # (fin=ok), its state root, receipts and gas (ok), import time (us) and lag
 # behind the block's timestamp (lag_ms), and a summary every 100.
-# The follower's log is $D/A.log (its last line "exit=<status> <time>"). Every
-# snapshot written is copied to $D/snaps/snap-<block>.bin, the newest KEEP.
+# The follower's log is $D/A.log (its first line the run line of
+# scripts/run-id.sh, its last "exit=<status> <time>"). Every snapshot
+# written is copied to $D/snaps/snap-<block>.bin, the newest KEEP.
 # env: D (default /data), START, RPC, LIVE_RPC, FOLLOW (default 1),
 #      SENDERS (default 4), JOBS, REQ, SNAP_EVERY (default 250000), EVERY
 #      (default 100000), KEEP (default 4), LIVE_GAP, BATCH (fetch-live.sh)
@@ -53,6 +54,9 @@ fi
 export JOBS REQ
 export LIVE_RPC=${LIVE_RPC:-$PUB}
 mkdir -p "$D/snaps"
+# the run line (scripts/run-id.sh) heads A.log and is kept in $D/runs.txt
+sh scripts/run-id.sh "$D/runs.txt" > "$D/A.log"
+cat "$D/A.log" >&2
 if [ "$START" = tempo ] && [ ! -s "$D/snap.bin" ]; then
   W=$D/tempo-snap sh scripts/node-replay/tempo-snap.sh "$D/tempo-bin" "$D/bin/node_snapconv" "$D/snap.bin" > "$D/tempo-snap.txt" 2> "$D/tempo-snap.log"
 fi
@@ -63,7 +67,7 @@ trap 'kill $KP 2> /dev/null' EXIT
 st=0
 SNAP=$D/snap.bin SNAP_EVERY=${SNAP_EVERY:-250000} EVERY=${EVERY:-100000} BIN=$D/bin/node_follow \
   SENDERS=${SENDERS:-4} SBIN=$D/bin/node_senders \
-  sh scripts/node-replay/run.sh none "$RPC" "$LAST" "$FOLLOW" > "$D/A.log" 2>&1 || st=$?
+  sh scripts/node-replay/run.sh none "$RPC" "$LAST" "$FOLLOW" >> "$D/A.log" 2>&1 || st=$?
 [ ! -s "$D/snap.bin" ] || keep "$D/snap.bin" "$D/snaps" "$KEEP"
 echo "exit=$st $(date +%s)" >> "$D/A.log"
 exit "$st"

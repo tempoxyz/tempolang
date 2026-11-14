@@ -1,0 +1,52 @@
+name: eest
+
+# The full EEST v5.4.0 state tests (tests/evm/eest.sh: every state test at
+# Cancun, Prague and Osaka, built by the committed seed), which the test
+# workflow runs only as a smoke subset. On demand, weekly and on a pull
+# request that changes the harness; the run's "EEST total" line is the
+# Results row of docs/ARCHITECTURE.md.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/eest.yml
+      - tests/evm/eest.sh
+      - tests/evm/diff_eest.sh
+  workflow_dispatch:
+    inputs:
+      forks:
+        description: forks to run
+        default: Cancun Prague Osaka
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  eest:
+    name: eest (full)
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@763efe11a9d8333bcbf0bb2f5ab80f21961c48fd # 2026-11-02T08-44-18Z-763efe11
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: eest
+        env:
+          FORKS: ${{ inputs.forks || 'Cancun Prague Osaka' }}
+          OUTROOT: ${{ runner.temp }}/eest
+        run: |
+          set -o pipefail
+          bash tests/evm/eest.sh | tee "$RUNNER_TEMP/eest.txt"
+      - name: summary
+        if: always()
+        run: grep -E '^(run|EEST) ' "$RUNNER_TEMP/eest.txt" >> "$GITHUB_STEP_SUMMARY" || true

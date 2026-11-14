@@ -69,6 +69,7 @@ clk() { if [ "$FAKE" = 1 ]; then echo "$VT"; else date +%s; fi; }
 tick() { if [ "$FAKE" = 1 ]; then VT=$((VT + 1)); export SOAK_NOW=$VT; else sleep 1 & wait $!; fi; }
 export SOAK_NOW=$VT
 FLOG=$MIXNET/faults.log
+sh "$D/../run-id.sh" "$MIXNET/runs.txt"
 slog() { echo "$(now) soak $*" >> "$FLOG"; echo "$(now) soak $*"; }
 lag_of() { tail -1 "$MIXNET/check.log" | grep -o " $1=[^ ]*" | sed -n 's/^.*(-\([0-9][0-9]*\)[,)].*$/\1/p'; }
 

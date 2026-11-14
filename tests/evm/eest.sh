@@ -2,7 +2,9 @@
 # The execution-spec-tests (EEST v5.4.0) state tests at several forks, in one go:
 #   tests/evm/eest.sh [subdir ...]      default: every state test (heavy: use a box)
 # Builds the statetest binary once (or takes one), then runs tests/evm/diff_eest.sh
-# run per fork and prints "EEST <fork> <pass>/<total>" and every failing case.
+# run per fork and prints "EEST <fork> <pass>/<total>", every failing case and
+# "EEST total <pass>/<total>" over the forks; the run line of scripts/run-id.sh
+# comes first. CI runs it in full (.github/workflows/eest.yml).
 # Environment:
 #   FORKS="Cancun Prague Osaka"   the forks to run
 #   PREBUILT=path   use this statetest binary (no compiler needed: on a box,
@@ -21,6 +23,7 @@ export JOBS=${JOBS:-$(nproc)}
 export TIMEOUT=${TIMEOUT:-60}
 OUTROOT=${OUTROOT:-$(mktemp -d /tmp/tl-eest.XXXXXX)}
 mkdir -p "$OUTROOT"
+sh scripts/run-id.sh "$OUTROOT/runs.txt"
 BIN=$OUTROOT/statetest.bin
 
 if [ -n "${PREBUILT:-}" ]; then
@@ -40,6 +43,7 @@ fi
 tests/evm/diff_eest.sh fetch > /dev/null
 bad=0
 summary=
+pass=0; total=0
 for fork in $FORKS; do
     out=$OUTROOT/$fork
     rm -rf "$out"
@@ -50,7 +54,10 @@ for fork in $FORKS; do
     echo "$line"
     if grep '^FAIL ' "$out/cases.txt"; then bad=1; fi
     if awk '$4 != "ok" { print "BROKEN", $4, $5; f = 1 } END { exit !f }' "$out/files.txt"; then bad=1; fi
+    [ -n "$tot" ] || { tot=0/0; bad=1; }
     [ "${tot%/*}" = "${tot#*/}" ] || bad=1
+    pass=$((pass + ${tot%/*})); total=$((total + ${tot#*/}))
 done
+echo "EEST total $pass/$total"
 printf '%s(details in %s)\n' "$summary" "$OUTROOT"
 exit $bad
