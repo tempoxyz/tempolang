@@ -68,9 +68,14 @@ fn enc_copy(a: u64, n: u64) -> u64 {
     if wp + n > ENC_CAP {
         return cap_hit(CAP_ENC);
     }
+    let d = wb + wp;
     let i = 0;
-    while i < n fuel 67108864 {
-        store8(wb + wp + i, load8(a + i));
+    while i + 8 <= n fuel 67108864 {
+        store64(d + i, load64(a + i));
+        i = i + 8;
+    }
+    while i < n fuel 8 {
+        store8(d + i, load8(a + i));
         i = i + 1;
     }
     wp = wp + n;
@@ -194,11 +199,17 @@ fn enc_wrap_end(s: u64, base: u64) -> u64 {
     if h > 9 {
         exit(72);
     }
-    let src = s + 9;
-    let dst = s + h;
+    // down by 9 - h bytes: a forward copy, 8 bytes at a time, never reads a
+    // byte it already overwrote (dst < src)
+    let src = wb + s + 9;
+    let dst = wb + s + h;
     let i = 0;
-    while i < pay fuel 67108864 {
-        store8(wb + dst + i, load8(wb + src + i));
+    while i + 8 <= pay fuel 67108864 {
+        store64(dst + i, load64(src + i));
+        i = i + 8;
+    }
+    while i < pay fuel 8 {
+        store8(dst + i, load8(src + i));
         i = i + 1;
     }
     wp = s + h + pay;
@@ -208,7 +219,13 @@ fn enc_wrap_end(s: u64, base: u64) -> u64 {
 // Byte-compare n bytes at a and b: 1 if equal.
 fn mem_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 67108864 {
+    while i + 8 <= n fuel 67108864 {
+        if load64(a + i) != load64(b + i) {
+            return 0;
+        }
+        i = i + 8;
+    }
+    while i < n fuel 8 {
         if load8(a + i) != load8(b + i) {
             return 0;
         }
@@ -219,6 +236,14 @@ fn mem_eq(a: u64, b: u64, n: u64) -> u64 {
 
 fn mem_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
+    // 8 bytes at a time unless dst overlaps src from above (a forward byte
+    // copy there repeats bytes, which the word copy would not)
+    if dst <= src || dst >= src + n {
+        while i + 8 <= n fuel 67108864 {
+            store64(dst + i, load64(src + i));
+            i = i + 8;
+        }
+    }
     while i < n fuel 67108864 {
         store8(dst + i, load8(src + i));
         i = i + 1;

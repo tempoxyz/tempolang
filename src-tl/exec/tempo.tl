@@ -59,6 +59,14 @@ var tp_cur: u64;
 var tp_apend: [u8; 65536];   // SX_MAXA
 var tp_cmiss: [u8; 65536];   // the account's code was missing (the iface set tp_load_failed in state_code)
 var tp_cmiss_h: u64;         // 32 * SX_MAXA: its code hash
+// The code hash the node gave with slot i's account (tp_miss_acct), while
+// the slot still holds the code loaded with it (same buffer and length;
+// exec never changes a code buffer in place, it points the slot at a new
+// one): tp_write_back reuses it instead of hashing the code again.
+var tp_chv: [u8; 65536];     // valid
+var tp_chp: [u64; 65536];    // the code buffer it describes
+var tp_chl: [u64; 65536];    // its length
+var tp_chh: u64;             // 32 * SX_MAXA: the hash
 var tp_code_retry: u64;      // 1 while tp_code_load asks the iface to report the missing code
 var tp_spend: [u8; 524288];  // SX_MAXS
 
@@ -860,6 +868,7 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
 // state_account / state_code / state_sload, unjournaled, as pre-tx state.
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
 fn tp_miss_acct(i: u64) -> u64 {
+    tp_chv[i] = 0;
     if tp_miss == 0 {
         tp_cc_fresh(i);
         return 0;
@@ -893,6 +902,15 @@ fn tp_miss_acct(i: u64) -> u64 {
         ev_move(c, if_code, if_code_len);
         sx_code[i] = c;
         sx_clen[i] = if_code_len;
+    }
+    if tp_load_failed == 0 && tp_apend[i] == 0 && (empty == 1 || sx_clen[i] != 0) {
+        if tp_chh == 0 {
+            tp_chh = arena_alloc(32 * 65536);
+        }
+        ev_move(tp_chh + 32 * i, b + 64, 32);
+        tp_chp[i] = sx_code[i];
+        tp_chl[i] = sx_clen[i];
+        tp_chv[i] = 1;
     }
     if tp_load_failed == 1 {
         if tp_cmiss_h == 0 {
@@ -1034,7 +1052,11 @@ fn tp_write_back() -> u64 {
         if acct_live(i) == 1 {
             let a20 = tp_addr20(acct_addr(i), 0);
             w_to_be(bal, 0, acct_balance(i));
-            keccak256(acct_code(i), acct_code_len(i), ch);
+            if tp_chv[i] == 1 && tp_chp[i] == acct_code(i) && tp_chl[i] == acct_code_len(i) {
+                ev_move(ch, tp_chh + 32 * i, 32);
+            } else {
+                keccak256(acct_code(i), acct_code_len(i), ch);
+            }
             if state_set_code(a20, acct_code(i), acct_code_len(i)) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
