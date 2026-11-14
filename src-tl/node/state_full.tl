@@ -48,9 +48,19 @@
 //             so state_root follows (tries are canonical: the root depends
 //             only on the current values). Cost is proportional to the
 //             records the switched blocks touched, not to the state size.
+//   history  the committed blocks' records (value before and after, as an
+//             overlay holds them) for the last blocks, in a ring, so the
+//             state can be positioned at an older block and back
+//             (sfh_goto / sfh_home: node/rpc_proof_full.tl's eth_getProof at
+//             an older block). state_commit files the journal's records
+//             under the block (the first of a stack of blocks to the last),
+//             ovl_commit each committed overlay's. A block whose records
+//             the ring overwrote, or whose chain down to the target has a
+//             gap, cannot be positioned at (sfh_goto answers 1).
 // Build note: tl-store's state.tl is linked with its state_begin_block
-// renamed st_begin_one (sources.sh stages the copy), since this file's
-// state_begin_block stacks blocks. sources.sh also generates
+// renamed st_begin_one and its state_commit st_commit_one (sources.sh
+// stages the copy), since this file's state_begin_block stacks blocks and
+// its state_commit files the history. sources.sh also generates
 // sf_exec_full(), which sets tl-exec's na_full_state when the exec seam
 // has it (the EIP-2935 write is skipped for a code-less history contract
 // only on a full state).
@@ -90,6 +100,9 @@ var sf_applied: u64;          // records written by switches (stats)
 var sf_cm: [u64; SF_OV_MAX];  // sf_compact's marks
 var sf_cgen: u64;
 var sf_canary: u64;           // tests only: 1 seal loses a record, 2 drop leaves the dropped writes applied
+var sf_blk_first: u64;        // number of the first block of the open stack
+var sf_ov_num: [u64; SF_OV_MAX];   // an overlay's block number
+var sf_ov_first: [u64; SF_OV_MAX]; // and the first block its records cover
 
 fn sf_init() -> u64 {
     if sf_ready == 1 {
@@ -187,6 +200,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     sf_init();
     sf_exec_full();
     if st_in_block == 0 {
+        sf_blk_first = number;
         return st_begin_one(number, parent_root32);
     }
     if parent_root32 != 0 {
@@ -410,8 +424,10 @@ fn ovl_seal(d32: u64) -> u64 {
     if sf_canary == 1 && sf_pn > rs {
         sf_pn = sf_pn - 1;
     }
-    state_commit();
+    st_commit_one();
     sf_ov_live[slot] = 1;
+    sf_ov_num[slot] = st_number;
+    sf_ov_first[slot] = sf_blk_first;
     sf_ov_par[slot] = sf_open_par;
     sf_ov_rs[slot] = rs;
     sf_ov_rn[slot] = sf_pn - rs;
@@ -494,6 +510,12 @@ fn ovl_commit(d32: u64) -> u64 {
         return IF_INVALID;
     }
     sf_position(x);
+    let h = 0;
+    while h < sf_depth fuel SF_OV_MAX {
+        let o = sf_path[h];
+        sfh_file(sf_ov_first[o], sf_ov_num[o], sf_pool + SF_REC * sf_ov_rs[o], sf_ov_rn[o]);
+        h = h + 1;
+    }
     // live: 1 kept, 2 on the committed path, 3 a fork (dropped)
     let i = 0;
     while i < SF_OV_MAX fuel SF_OV_MAX {
@@ -598,6 +620,211 @@ fn ovl_home() -> u64 {
     sf_open = 0;
     sf_position(SF_NONE);
     return IF_OK;
+}
+
+// ---- history ----
+
+const SFH_POOL = 1073741824;   // record ring bytes (mmap, touched as used)
+const SFH_N = 8192;            // blocks indexed by number % SFH_N (> node/rpc_proof.tl's window)
+
+var sfh_pool: u64;
+var sfh_cap: u64;              // records the ring holds
+var sfh_w: u64;                // records filed so far
+var sfh_num: [u64; SFH_N];      // number + 1 of the block filed in the cell, 0 none
+var sfh_from: [u64; SFH_N];     // the number below the first block its records cover
+var sfh_rs: [u64; SFH_N];       // its first record (in sfh_w's count)
+var sfh_rn: [u64; SFH_N];
+var sfh_top: u64;              // number + 1 of the last block filed
+var sfh_chain: [u64; SFH_N];    // sfh_goto's blocks, newest first
+var sfh_cn: u64;
+var sfh_pos: u64;              // 1 while positioned at an older block
+var sfh_blocks: u64;           // blocks filed (stats)
+
+fn sfh_rec(i: u64) -> u64 {
+    return sfh_pool + SF_REC * (i % sfh_cap);
+}
+
+fn sfh_init() -> u64 {
+    if sfh_pool == 0 {
+        sfh_pool = mmap(SFH_POOL);
+        sfh_cap = SFH_POOL / SF_REC;
+    }
+    return 0;
+}
+
+// A new block number n: forget filed blocks at or above it (a block filed
+// again after a reorg, or a gap) so a chain never crosses them.
+fn sfh_open(first: u64, n: u64) -> u64 {
+    sfh_init();
+    if sfh_top > first {
+        let m = first;
+        while m < sfh_top fuel SFH_N {
+            if sfh_num[m % SFH_N] == m + 1 {
+                sfh_num[m % SFH_N] = 0;
+            }
+            m = m + 1;
+        }
+    }
+    let c = n % SFH_N;
+    sfh_num[c] = 0;
+    sfh_rs[c] = sfh_w;
+    sfh_rn[c] = 0;
+    sfh_from[c] = SF_NONE;
+    if first > 0 {
+        sfh_from[c] = first - 1;
+    }
+    return c;
+}
+
+fn sfh_close(c: u64, n: u64) -> u64 {
+    sfh_num[c] = n + 1;
+    sfh_top = n + 1;
+    sfh_blocks = sfh_blocks + 1;
+    return 0;
+}
+
+// Files blocks first..n from k records at r (an overlay's: before, after).
+fn sfh_file(first: u64, n: u64, r: u64, k: u64) -> u64 {
+    let c = sfh_open(first, n);
+    let i = 0;
+    while i < k fuel 1099511627776 {
+        let d = sfh_rec(sfh_w);
+        let s = r + SF_REC * i;
+        let w = 0;
+        while w < SF_REC fuel SF_REC {
+            store64(d + w, load64(s + w));
+            w = w + 8;
+        }
+        sfh_w = sfh_w + 1;
+        i = i + 1;
+    }
+    sfh_rn[c] = k;
+    return sfh_close(c, n);
+}
+
+// Files the open journal (every block since the last commit) as ovl_seal
+// reads it: per table record its first journal entry (before) and its
+// current value (after), unchanged ones left out.
+fn sfh_file_journal() -> u64 {
+    let c = sfh_open(sf_blk_first, st_number);
+    sf_epoch = sf_epoch + 1;
+    let j = 0;
+    while j < st_jn fuel 1099511627776 {
+        let jr = st_j + ST_J_REC * j;
+        let e = load64(jr + 8);
+        if sf_set_add(e) == 1 {
+            let r = sfh_rec(sfh_w);
+            let kind = load64(jr);
+            store64(r, kind);
+            store64(r + 8, e);
+            let keep = 0;
+            if kind == 1 {
+                store64(r + 16, load64(jr + 16));
+                store64(r + 24, load64(jr + 24) & 1);
+                st_cp32(r + 32, jr + 32);
+                st_cp32(r + 64, jr + 64);
+                st_cp32(r + 96, jr + 96);
+                store64(r + 128, load64(e + ST_A_NONCE));
+                store64(r + 136, load64(e + ST_A_EXISTS));
+                st_cp32(r + 144, e + ST_A_BAL);
+                st_cp32(r + 176, e + ST_A_CH);
+                st_cp32(r + 208, e + ST_A_CC);
+                keep = 1 - st_eq(r + 16, r + 128, SF_SIDE);
+            } else {
+                st_cp32(r + 32, jr + 32);
+                st_cp32(r + 144, e + ST_S_VAL);
+                keep = 1 - st_eq(r + 32, r + 144, 32);
+            }
+            if keep == 1 {
+                sfh_w = sfh_w + 1;
+                sfh_rn[c] = sfh_rn[c] + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return sfh_close(c, st_number);
+}
+
+fn state_commit() -> u64 {
+    sf_init();
+    if st_in_block == 1 && sf_gen == 0 {
+        sfh_file_journal();
+    }
+    return st_commit_one();
+}
+
+// Positions the committed state at block b (its tables and, after
+// state_root, its tries): 0 done, 1 unavailable (a block open, an overlay
+// positioned, b not below the last filed block, or a block between them
+// overwritten or never filed). sfh_home() goes back.
+fn sfh_goto(b: u64) -> u64 {
+    sf_init();
+    if sfh_top == 0 || sfh_pos == 1 || st_in_block == 1 || sf_depth != 0 || b + 1 >= sfh_top {
+        return 1;
+    }
+    let cur = sfh_top - 1;
+    sfh_cn = 0;
+    while cur != SF_NONE && cur > b fuel SFH_N {
+        let c = cur % SFH_N;
+        if sfh_num[c] != cur + 1 || sfh_rn[c] > sfh_cap || sfh_w - sfh_rs[c] > sfh_cap || sfh_cn == SFH_N {
+            return 1;
+        }
+        sfh_chain[sfh_cn] = c;
+        sfh_cn = sfh_cn + 1;
+        cur = sfh_from[c];
+    }
+    if cur != b {
+        return 1;
+    }
+    let i = 0;
+    while i < sfh_cn fuel SFH_N {
+        let c = sfh_chain[i];
+        let k = sfh_rn[c];
+        while k > 0 fuel 1099511627776 {
+            k = k - 1;
+            sf_put(sfh_rec(sfh_rs[c] + k), 0);
+        }
+        i = i + 1;
+    }
+    sfh_pos = 1;
+    return 0;
+}
+
+fn sfh_home() -> u64 {
+    if sfh_pos == 0 {
+        return 0;
+    }
+    let i = sfh_cn;
+    while i > 0 fuel SFH_N {
+        i = i - 1;
+        let c = sfh_chain[i];
+        let k = 0;
+        while k < sfh_rn[c] fuel 1099511627776 {
+            sf_put(sfh_rec(sfh_rs[c] + k), 1);
+            k = k + 1;
+        }
+    }
+    sfh_pos = 0;
+    return 0;
+}
+
+// The oldest block sfh_goto can reach now (the last filed one when none
+// below it), or SF_NONE before any block was filed.
+fn sfh_oldest() -> u64 {
+    if sfh_top == 0 {
+        return SF_NONE;
+    }
+    let cur = sfh_top - 1;
+    let n = 0;
+    while cur != SF_NONE fuel SFH_N {
+        let c = cur % SFH_N;
+        if sfh_num[c] != cur + 1 || sfh_rn[c] > sfh_cap || sfh_w - sfh_rs[c] > sfh_cap || n == SFH_N {
+            return cur;
+        }
+        n = n + 1;
+        cur = sfh_from[c];
+    }
+    return 0;
 }
 
 // Stats for reports.

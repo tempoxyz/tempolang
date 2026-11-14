@@ -4,6 +4,10 @@ fn rpc_acct_known(a20: u64) -> u64 {
     return 1;
 }
 
+fn rpc_sim_missed() -> u64 {
+    return 0;
+}
+
 fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
     return 1;
 }

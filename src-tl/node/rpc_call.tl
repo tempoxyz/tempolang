@@ -1077,6 +1077,10 @@ fn rc_exec(gl: u64) -> u64 {
         rc_tr_begin();
     }
     let r = exec_tx(t, rc_from, rc_env);
+    if r == IF_OK && rpc_sim_missed() == 1 {
+        // a read the build does not hold (witness build): no answer
+        r = IF_UNAVAILABLE;
+    }
     tr_on = 0;
     ev_trace = et;
     if rc_tr == 1 && r == IF_OK {

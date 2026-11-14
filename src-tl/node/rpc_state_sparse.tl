@@ -7,6 +7,12 @@ fn rpc_acct_known(a20: u64) -> u64 {
     return sv_find(a20) != SV_NONE;
 }
 
+// 1 when the open simulated block read state the witness did not carry
+// (it read as empty): node/rpc_call.tl answers "state unavailable".
+fn rpc_sim_missed() -> u64 {
+    return wt_missing > ws_beg_miss;
+}
+
 fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
     sv_init();
     let a = sv_find(a20);

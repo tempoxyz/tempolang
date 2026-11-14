@@ -257,15 +257,46 @@ var ws_post_gen: u64;
 var ws_post_ok: u64;
 var ws_post_st: u64;          // SV_MAXA u64
 
+// A simulated block (eth_call, estimateGas, the pool's checks: parent root
+// 0 on the block after one whose post-state trie is kept) keeps the trie:
+// its nodes are allocated above a mark that state_abort goes back to (no
+// node is changed in place: puts are functional and resolving decodes a
+// new node), so eth_getProof still answers after it.
+var ws_sim: u64;              // 1 while such a block is open
+var ws_sim_n: u64;            // the mark: wn_n, wt_dp, wt_missing, wt_need_n
+var ws_sim_dp: u64;
+var ws_sim_miss: u64;
+var ws_sim_need: u64;
+var ws_sim_num: u64;
+var ws_beg_miss: u64;         // wt_missing when the block opened
+
 fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     sv_init();
-    ws_gen = ws_gen + 1;
-    ws_num = number;
     ws_init();
     sj_n = 0;
-    wt_reset();
-    if ws_is_zero(parent_root32, 32) == 1 && ws_have == 1 {
+    ws_sim = 0;
+    // parent_root32 0 (no pointer: the RPC's simulations) reads as the zero root
+    let pz = 1;
+    if parent_root32 != 0 {
+        pz = ws_is_zero(parent_root32, 32);
+    }
+    if pz == 1 && ws_post_ok == 1 && ws_post_gen == ws_gen && number == ws_num + 1 {
+        ws_sim = 1;
+        ws_sim_n = wn_n;
+        ws_sim_dp = wt_dp;
+        ws_sim_miss = wt_missing;
+        ws_sim_need = wt_need_n;
+        ws_sim_num = ws_num;
+    } else {
+        ws_gen = ws_gen + 1;
+        wt_reset();
+    }
+    ws_num = number;
+    ws_beg_miss = wt_missing;
+    if pz == 1 && ws_have == 1 {
         mem_copy(ws_parent, ws_wroot, 32);
+    } else if parent_root32 == 0 {
+        sv_zero(ws_parent, 32);
     } else {
         mem_copy(ws_parent, parent_root32, 32);
     }
@@ -487,16 +518,38 @@ fn state_revert(cp: u64) -> u64 {
 }
 
 fn state_root(out32: u64) -> u64 {
+    if ws_sim == 1 {
+        // the kept trie gives way to the simulated block's
+        ws_sim = 2;
+    }
     return ws_root(out32);
 }
 
 fn state_commit() -> u64 {
     sj_n = 0;
+    if ws_sim == 1 {
+        // committed without a root: the kept trie is no longer the state's
+        ws_gen = ws_gen + 1;
+    }
+    ws_sim = 0;
     return IF_OK;
 }
 
 fn state_abort() -> u64 {
-    return state_revert(0);
+    let r = state_revert(0);
+    if ws_sim == 1 {
+        wn_n = ws_sim_n;
+        wt_dp = ws_sim_dp;
+        wt_missing = ws_sim_miss;
+        wt_need_n = ws_sim_need;
+        ws_num = ws_sim_num;
+    } else if ws_sim == 2 {
+        // its root replaced the kept trie: nothing to prove from now
+        ws_post_ok = 0;
+        ws_gen = ws_gen + 1;
+    }
+    ws_sim = 0;
+    return r;
 }
 
 // ---- witness-backed state root ----

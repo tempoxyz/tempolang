@@ -29,11 +29,16 @@
 #               build, and eth_getProof at it (rpc.tempo.xyz's answers): the
 #               touched accounts and slots and absent slots of empty
 #               storage prove exactly; absent keys whose path leaves the
-#               witness answer "state unavailable" (9 of 21)
+#               witness answer "state unavailable" (9 of 21); and the same
+#               requests each after an eth_call (presto_wit_call): the
+#               simulated block leaves the post-state trie in place
 #   proof_*: devnet_dev's eth_getProof requests at the head (every account
 #               and slot the blocks touched, absent ones, key forms, block
-#               tags and errors; scripts/node-rpc/proof_queries.sh) with the
-#               answers of the chain imported into tempo v1.18.3
+#               tags and errors) and at older blocks (every account each
+#               block touched, at the block and its parent;
+#               scripts/node-rpc/proof_queries.sh) with the answers of the
+#               chain imported into tempo v1.18.3 run with
+#               --rpc.eth-proof-window 5000 (devnet.sh NODE_ARGS), as rpc.tempo.xyz
 #   more_*: the requests queries.sh gained after a fixture was recorded
 #               (ONLY=more) with the Rust node's answers: the public RPCs for
 #               the mainnet and moderato windows, the dev chain imported into
@@ -103,6 +108,13 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit; do
     echo "$fx: eth_blockNumber $r/1" >> "$OUT/actual"
   fi
 done
+# presto_wit_call: presto_wit's proofs, each after an eth_call
+gzip -dc $D/presto_wit/requests.jsonl.gz > "$OUT/wq"
+gzip -dc $D/presto_wit/rust.jsonl.gz > "$OUT/wr"
+{ echo "H 0"; echo "Q 1000000 0"; gzip -dc $D/presto_wit/stream.txt.gz
+  sed 's/^/J {"jsonrpc":"2.0","id":0,"method":"eth_call","params":[{"to":"0x20c0000000000000000000000000000000000000","data":"0x18160ddd"},"latest"]}\nJ /' "$OUT/wq"; } |
+  "$OUT/follow_pre" | grep '^rpc ' | cut -c5- | grep -v '^{"jsonrpc":"2.0","id":0,' > "$OUT/wt" || true
+MAX=3 sh scripts/node-rpc/compare.sh "$OUT/wq" "$OUT/wr" "$OUT/wt" 2>> "$OUT/mis" | sed 's|^|presto_wit_call: |' >> "$OUT/actual" || true
 # devnet_heads: each height's requests after its block's R line
 gzip -dc $D/devnet_heads/requests.txt.gz > "$OUT/hq"
 gzip -dc $D/devnet_dev/stream.txt.gz | awk -v Q="$OUT/hq" '
