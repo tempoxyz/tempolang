@@ -238,13 +238,19 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-57 of 471 functions (about 440 of 9,700 function lines) are `@total`: slot
-accessors and gas, fork, log and precompile helpers, with `@pre` index bounds
-on the state, gas and tx tables and `@range` on the 85 arena pointer vars;
-the rest trap at runtime as before (2,809 of 5,264 trap sites unproven, `tlc
-check0` over the blocktest build). The node binary is byte-identical with and
-without these attributes. The main blockers are raw `load64`/`store64` word
-access and pointer arithmetic on locals.
+618 of 16,213 (3.8%) of function lines are checked: gas.tl, zone_runtimes.tl and abi.tl
+carry no `@legacy;` marker, and about 70 functions in the other files are
+`@total` (slot accessors, gas, fork, log, access-list, tx-table and word
+helpers), with `@pre` index bounds on the state, gas and tx tables and
+`@range` on the 85 arena pointer vars and on gas.tl's `op_valid` and
+`gas_zone`. The 22 `@trusted` exec functions are word limb primitives
+(word.tl's `w_store4`, `w_copy`, `w_eq`, `w_add_c`, ... and state.tl's
+`sx_wcopy`, `sx_weq`, ...): their only unproven sites are raw
+`load64`/`store64` at a word cell's four limb offsets. The rest trap at
+runtime as before (2,870 of 5,395 exec trap sites unproven, `tlc check0`
+over the blocktest build). The main blockers are raw word access inside
+larger functions, pointer arithmetic on locals, and callees in legacy
+crypto, rlp and json files.
 
 #### Units and sealed types
 
@@ -333,14 +339,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 0.1% of src-tl function lines.
+Ratchet: checked >= 0.3% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 251 | 0.1% |
-| `@trusted` | 32 | 0.0% |
-| legacy, unchecked (`@legacy;` files) | 221,557 | 99.9% |
-| total | 221,840 | |
+| checked (by default or `@total`) | 869 | 0.4% |
+| `@trusted` | 194 | 0.1% |
+| legacy, unchecked (`@legacy;` files) | 223,893 | 99.5% |
+| total | 224,956 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -351,6 +357,28 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 <!-- trusted:begin -->
 | file | function | reason |
 |---|---|---|
+| `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_wiszero` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_weq` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_store4` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_fits64` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_is_zero` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_eq` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_lt` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_slt` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_add_c` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_sub` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_neg` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_and` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_or` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_xor` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_not` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_load_be32` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_store_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_ld64` | raw arena load; @pre and a halting check keep i inside the span |
