@@ -285,6 +285,24 @@ fn run_op3(op: u64) -> u64 {
     if op == 31 {
         return minsig_verify(r, r + 1, a + 3) == rawv(5);
     }
+    if op == 32 {
+        // G1 x y inf k -> x y inf (inf 1: the input is infinity)
+        ct_g1_from_affine(t, a);
+        if rawv(2) == 1 {
+            ct_g1_set_inf(t);
+        }
+        ct_g1_mul(t, t, r + 3);
+        return same_out(4, 2, ct_g1_to_affine(o, t), 6);
+    }
+    if op == 33 {
+        // G2 x0 x1 y0 y1 inf k -> x0 x1 y0 y1 inf
+        ct_g2_from_affine(t, a);
+        if rawv(4) == 1 {
+            ct_g2_set_inf(t);
+        }
+        ct_g2_mul(t, t, r + 5);
+        return same_out(6, 4, ct_g2_to_affine(o, t), 10);
+    }
     if op >= 80 {
         return run_op4(op);
     }
@@ -436,6 +454,9 @@ fn run_op4(op: u64) -> u64 {
     }
     if op == 162 {
         return clear_check(rawv(0), rawv(1));
+    }
+    if op == 163 {
+        return smdiff(rawv(0), rawv(1));
     }
     if op == 87 {
         // n, n participant indices, n compressed partials, expected, ok
@@ -602,10 +623,15 @@ fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
         ct_fp_copy(d + 3 * lvl, S_ZERO);
         h2c_mul_jac(lvl, d, JD_IN);
     }
+    // the scalar multiplications' table lookups (table and digit slot
+    // filled by jitdiff)
+    if kind == 28 { ct_g1_lookup(d, JD_TAB, JD_TAB + 48); }
+    if kind == 29 { ct_g2_lookup(d, JD_TAB, JD_TAB + 48); }
     return 0;
 }
 
-const JD_NK = 28;
+const JD_NK = 30;
+const JD_TAB = 13200;
 
 // Input bounds per kind (inputs below (k + 1) p): products take up to 4p
 // (one product) or 2p (two, addnr); b1 of the Fp2 product reduced.
@@ -621,6 +647,8 @@ fn jd_nout(kind: u64) -> u64 {
     if kind == 23 || kind == 24 { return 18; }
     if kind == 26 { return 4; }
     if kind == 27 { return 7; }
+    if kind == 28 { return 3; }
+    if kind == 29 { return 6; }
     return jd_nin(kind);
 }
 
@@ -640,6 +668,17 @@ fn jitdiff(seed: u64, count: u64) -> u64 {
             while i < 24 fuel 24 {
                 jd_fill(JD_IN + i, jd_kmax(kind, i));
                 i = i + 1;
+            }
+            if kind >= 28 {
+                // a table of 48 reduced slots, a random entry and sign
+                i = 0;
+                while i < 48 fuel 48 {
+                    jd_fill(JD_TAB + i, 0);
+                    i = i + 1;
+                }
+                ct_fp_copy(JD_TAB + 48, S_ZERO);
+                fe[(JD_TAB + 48) * NL] = jd_rand() % (16 - 8 * (kind - 28));
+                fe[(JD_TAB + 48) * NL + 1] = jd_rand() & 1;
             }
             let alias = n & 1;
             bj_on = 1;
@@ -870,4 +909,102 @@ fn clear_check(seed: u64, count: u64) -> u64 {
     }
     bj_on = jit;
     return ok;
+}
+
+// ---- op a3 "seed count": ct_g1_mul / ct_g2_mul (bls12381_curve.tl's split
+// and windows) against the plain double-and-add-always ladder below on count
+// random points of G1 and G2 (random multiples of a hash_to_G1 point and of
+// the G2 generator) and random 256-bit scalars (any value, also >= r),
+// compared in affine coordinates.
+
+const SD_P = 13250;
+const SD_T = 13270;
+const SD_K = 13300;
+const SD_M = 13301;
+
+// d = k p by 256 doublings, each followed by an addition kept under a mask.
+fn sd_g1_ref(d: u64, p: u64, k: u64) -> u64 {
+    let acc = SD_T + 6;
+    let tmp = SD_T + 9;
+    ct_g1_set_inf(acc);
+    let i = 256;
+    while i > 0 fuel 256 {
+        i = i - 1;
+        ct_g1_dbl(acc, acc);
+        ct_g1_add(tmp, acc, p);
+        ct_g1_select(acc, fp_raw_bit(k, i), tmp, acc);
+    }
+    ct_g1_copy(d, acc);
+    return 0;
+}
+
+fn sd_g2_ref(d: u64, p: u64, k: u64) -> u64 {
+    let acc = SD_T + 6;
+    let tmp = SD_T + 12;
+    ct_g2_set_inf(acc);
+    let i = 256;
+    while i > 0 fuel 256 {
+        i = i - 1;
+        ct_g2_dbl(acc, acc);
+        ct_g2_add(tmp, acc, p);
+        ct_g2_select(acc, fp_raw_bit(k, i), tmp, acc);
+    }
+    ct_g2_copy(d, acc);
+    return 0;
+}
+
+fn sd_rand_k(d: u64) -> u64 {
+    fp_zero_raw(d);
+    let i = 0;
+    while i < 4 fuel 4 {
+        fe[d * NL + i] = jd_rand();
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 if the projective points a and b (G1: g 1, G2: g 2) are equal.
+fn sd_same(g: u64, a: u64, b: u64) -> u64 {
+    let x = D_TMP + 80;
+    let y = D_TMP + 90;
+    if g == 1 {
+        let ia = ct_g1_to_affine(x, a);
+        let ib = ct_g1_to_affine(y, b);
+        return ia == ib && ct_fp_eq(x, y) == 1 && ct_fp_eq(x + 1, y + 1) == 1;
+    }
+    let ia = ct_g2_to_affine(x, a);
+    let ib = ct_g2_to_affine(y, b);
+    return ia == ib && ct_fp2_eq(x, y) == 1 && ct_fp2_eq(x + 2, y + 2) == 1;
+}
+
+fn smdiff(seed: u64, count: u64) -> u64 {
+    jd_seed = seed;
+    let bad = 0;
+    // a G1 point: hash_to_G1 of the seed's bytes
+    store64(d_xout, seed);
+    hash_to_g1(SD_P + 12, d_xout, 8, h2c_dstpop, 43);
+    let n = 0;
+    while n < count fuel 100000 {
+        sd_rand_k(SD_M);
+        ct_g1_from_affine(SD_P, SD_P + 12);
+        sd_g1_ref(SD_P, SD_P, SD_M);
+        sd_rand_k(SD_K);
+        ct_g1_mul(SD_T + 20, SD_P, SD_K);
+        sd_g1_ref(SD_T, SD_P, SD_K);
+        if sd_same(1, SD_T, SD_T + 20) == 0 {
+            bad = bad + 1;
+            put('s'); put('m'); put(' '); put('1'); put(' '); put_num(n); put(10);
+        }
+        ct_g2_from_affine(SD_P, S_G2GEN);
+        sd_g2_ref(SD_P, SD_P, SD_M);
+        sd_rand_k(SD_K);
+        ct_g2_mul(SD_T + 20, SD_P, SD_K);
+        sd_g2_ref(SD_T, SD_P, SD_K);
+        if sd_same(2, SD_T, SD_T + 20) == 0 {
+            bad = bad + 1;
+            put('s'); put('m'); put(' '); put('2'); put(' '); put_num(n); put(10);
+        }
+        n = n + 1;
+    }
+    return bad == 0;
 }

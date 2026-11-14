@@ -19,6 +19,9 @@
 # cofactor-only, small-order and subgroup-plus-small-order points); the
 # driver checks each verdict of g1_in_subgroup / g2_in_subgroup, also on a
 # projective copy with Z != 1, and against r P == O.
+# ctmul.txt: ct_g1_mul / ct_g2_mul on edge and random scalars, frozen from
+# the double-and-add-always ladder the windowed GLV / GLS code replaced, and
+# both against that ladder on random inputs.
 set -e
 cd "$(dirname "$0")/../../.."
 TLC=${1:-$(pwd)/tests/crypto/tlc.sh}
@@ -35,7 +38,7 @@ for f in tests/crypto/bls/rfc9380_g1.txt tests/crypto/bls/frozen/fp.txt tests/cr
     tests/crypto/bls/frozen/curve.txt tests/crypto/bls/frozen/pairing.txt tests/crypto/bls/frozen/h2c.txt \
     tests/crypto/bls/frozen/minsig.txt tests/crypto/bls/frozen/fr.txt tests/crypto/bls/frozen/threshold.txt \
     tests/crypto/bls/frozen/commonware_minsig.txt tests/crypto/bls/frozen/subgroup.txt \
-    tests/crypto/bls/frozen/jitdiff.txt; do
+    tests/crypto/bls/frozen/jitdiff.txt tests/crypto/bls/frozen/ctmul.txt; do
   n=$(grep -cv '^#' "$f")
   printf '%s vectors=%s ' "$(basename "$f" .txt)" "$n"
   "$OUT/bls_test" < "$f" > "$OUT/r.txt" || { cat "$OUT/r.txt"; echo "bls: driver failed on $f"; exit 1; }

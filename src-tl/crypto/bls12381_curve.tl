@@ -165,25 +165,65 @@ fn ct_g1_dbl_tl(d: u64, p: u64) -> u64 {
     return 0;
 }
 
-// d = k * p, k a raw scalar slot (low 256 bits scanned), double and add
-// always with a mask select: the same operations for every k.
+// d = k p for p in G1 (the order-r subgroup: the split below relies on
+// sigma(p) = -x^2 p), k a raw scalar slot (low 256 bits, any value, also
+// >= r), by the GLV split k = k0 + k1 x^2 (ct_sm_split1) and signed fixed
+// windows of 5 bits over both halves at once (see the scalar
+// multiplication section at the end). The same operations for every k and
+// p; complete formulas, so no exceptional case (p, k p or a sum at
+// infinity included). d may alias p.
 // ct-public: d p k
 fn ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
-    let acc = T_G1M;
-    let tmp = T_G1M + 3 * 1;
-    ct_g1_set_inf(acc);
+    let t0 = SM_T;
+    let t1 = SM_T + 48;
+    let acc = SM_T + 96;
+    let u = acc + 3;
+    let b = acc + 6;
+    ct_sm_split1(k);
+    // t0 = p, 3p, ..., 31p; t1 = sigma(t0) = -x^2 t0
+    ct_g1_copy(t0, p);
+    ct_g1_dbl(u, p);
+    let j = 1;
+    while j < 16 fuel 15 {
+        ct_g1_add(t0 + 3 * j, t0 + 3 * (j - 1), u);
+        j = j + 1;
+    }
+    j = 0;
+    while j < 16 fuel 16 {
+        ct_fp_mul(t1 + 3 * j, t0 + 3 * j, S_BETA);
+        ct_fp_copy(t1 + 3 * j + 1, t0 + 3 * j + 1);
+        ct_fp_copy(t1 + 3 * j + 2, t0 + 3 * j + 2);
+        j = j + 1;
+    }
+    // k1 x^2 p = -k1 sigma(p): k1's digits read t1 with the sign flipped.
+    ct_sm_digit(b, SM_K, 5, 25, 1, 0);
+    ct_g1_lookup(acc, t0, b);
+    ct_sm_digit(b, SM_K + 4, 5, 25, 1, 1);
+    ct_g1_lookup(u, t1, b);
+    ct_g1_add(acc, acc, u);
     let i = 0;
-    while i < 4 fuel 4 {
-        let w = fe[k * NL + 3 - i];
-        let j = 0;
-        while j < 64 fuel 64 {
-            ct_g1_dbl(acc, acc);
-            ct_g1_add(tmp, acc, p);
-            ct_g1_select(acc, (w >> (63 - j)) & 1, tmp, acc);
-            j = j + 1;
-        }
+    while i < 25 fuel 25 {
+        j = 24 - i;
+        ct_g1_dbl(acc, acc);
+        ct_g1_dbl(acc, acc);
+        ct_g1_dbl(acc, acc);
+        ct_g1_dbl(acc, acc);
+        ct_g1_dbl(acc, acc);
+        ct_sm_digit(b, SM_K, 5, j, 0, 0);
+        ct_g1_lookup(u, t0, b);
+        ct_g1_add(acc, acc, u);
+        ct_sm_digit(b, SM_K + 4, 5, j, 0, 1);
+        ct_g1_lookup(u, t1, b);
+        ct_g1_add(acc, acc, u);
         i = i + 1;
     }
+    // The halves were made odd: take back p (k0 was even) and x^2 p =
+    // -sigma(p) (k1 was even).
+    ct_g1_neg(u, t0);
+    ct_g1_add(u, acc, u);
+    ct_g1_select(acc, sm_s[SM_E], u, acc);
+    ct_g1_add(u, acc, t1);
+    ct_g1_select(acc, sm_s[SM_E + 1], u, acc);
     ct_g1_copy(d, acc);
     return 0;
 }
@@ -389,23 +429,73 @@ fn ct_g2_dbl_tl(d: u64, p: u64) -> u64 {
     return 0;
 }
 
-// d = k * p, k a raw scalar slot (low 256 bits scanned), double and add
-// always with a mask select: the same operations for every k.
+// d = k p for p in G2 (the order-r subgroup: the split below relies on
+// psi(p) = x p), k a raw scalar slot (low 256 bits, any value, also >= r),
+// by the 4-dimensional GLS split k = a0 + a1 |x| + a2 x^2 + a3 |x|^3
+// (ct_sm_digits; |x|^i p = (-psi)^i p) and signed fixed windows of 4 bits
+// over the four parts at once (see the scalar multiplication section at
+// the end). The same operations for every k and p; complete formulas, so
+// no exceptional case. d may alias p.
 // ct-public: d p k
 fn ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
-    let acc = T_G2M;
-    let tmp = T_G2M + 3 * 2;
-    ct_g2_set_inf(acc);
+    let acc = SM_T + 192;
+    let u = acc + 6;
+    let b = acc + 12;
+    ct_sm_split2(k);
+    // table i = psi^i (p, 3p, ..., 15p)
+    ct_g2_copy(SM_T, p);
+    ct_g2_dbl(u, p);
+    let j = 1;
+    while j < 8 fuel 7 {
+        ct_g2_add(SM_T + 6 * j, SM_T + 6 * (j - 1), u);
+        j = j + 1;
+    }
+    j = 0;
+    while j < 24 fuel 24 {
+        ct_sm_psi(SM_T + 48 + 6 * j, SM_T + 6 * j);
+        j = j + 1;
+    }
+    // a3 has 65 bits (17 windows), a0..a2 64 (16); part i reads table i
+    // with the sign flipped for odd i.
+    ct_sm_digit(b, SM_K + 12, 4, 16, 1, 1);
+    ct_g2_lookup(acc, SM_T + 144, b);
+    ct_g2_dbl(acc, acc);
+    ct_g2_dbl(acc, acc);
+    ct_g2_dbl(acc, acc);
+    ct_g2_dbl(acc, acc);
+    ct_sm_digit(b, SM_K + 12, 4, 15, 0, 1);
+    ct_g2_lookup(u, SM_T + 144, b);
+    ct_g2_add(acc, acc, u);
     let i = 0;
-    while i < 4 fuel 4 {
-        let w = fe[k * NL + 3 - i];
-        let j = 0;
-        while j < 64 fuel 64 {
-            ct_g2_dbl(acc, acc);
-            ct_g2_add(tmp, acc, p);
-            ct_g2_select(acc, (w >> (63 - j)) & 1, tmp, acc);
-            j = j + 1;
+    while i < 3 fuel 3 {
+        ct_sm_digit(b, SM_K + 4 * i, 4, 15, 1, i & 1);
+        ct_g2_lookup(u, SM_T + 48 * i, b);
+        ct_g2_add(acc, acc, u);
+        i = i + 1;
+    }
+    let w = 0;
+    while w < 15 fuel 15 {
+        j = 14 - w;
+        ct_g2_dbl(acc, acc);
+        ct_g2_dbl(acc, acc);
+        ct_g2_dbl(acc, acc);
+        ct_g2_dbl(acc, acc);
+        i = 0;
+        while i < 4 fuel 4 {
+            ct_sm_digit(b, SM_K + 4 * i, 4, j, 0, i & 1);
+            ct_g2_lookup(u, SM_T + 48 * i, b);
+            ct_g2_add(acc, acc, u);
+            i = i + 1;
         }
+        w = w + 1;
+    }
+    // The parts were made odd: take back |x|^i p = (-psi)^i p where a_i
+    // was even.
+    i = 0;
+    while i < 4 fuel 4 {
+        ct_sm_cneg2(u, SM_T + 48 * i, (i & 1) ^ 1);
+        ct_g2_add(u, acc, u);
+        ct_g2_select(acc, sm_s[SM_E + i], u, acc);
         i = i + 1;
     }
     ct_g2_copy(d, acc);
@@ -674,4 +764,236 @@ fn g2_mul_absx_jac_tl(d: u64, a: u64, t: u64) -> u64 {
         }
     }
     return ok;
+}
+
+// ---- constant-time scalar multiplication (ct_g1_mul, ct_g2_mul) ----
+// The scalar k (256 bits, public loops, no secret branch or address) is
+// split with the endomorphisms: k = a0 + a1 c + a2 c^2 + a3 c^3 in base
+// c = |x| (three long divisions by c, each word by a reciprocal and two
+// masked corrections), a0..a2 < c < 2^64 and a3 < 2^256 / c^3 < 2^65. On
+// G2 c p = -psi(p), so k p = sum a_i (-psi)^i p; on G1 c^2 p = -sigma(p),
+// so k p = k0 p + k1 (-sigma(p)) with k0 = a0 + a1 c < 2^128 and k1 = a2 +
+// a3 c < 2^129. Each part is made odd (a | 1, the dropped p added back
+// under a mask at the end) and recoded in signed windows of w bits
+// (Joye-Tunstall): window j of the odd a is v = bits jw .. jw + w of a,
+// with bit 0 set, and digit v - 2^w (odd, |digit| < 2^w), the top window's
+// digit v itself; so a = sum digit_j 2^(jw). A digit picks entry
+// (|digit| - 1) / 2 of a table of the odd multiples, read whole by
+// ct_g1_lookup / ct_g2_lookup (cmov in bls12381_jit.tl), negated when the
+// digit is negative.
+//
+// Slots 14848..15103 (bls12381_fp.tl's map): SM_T.. the tables and temps
+// (G1: 2 tables of 16 points, acc, u, the digit slot: 14848..14958; G2: 4
+// tables of 8 points, acc, u, the digit slot: 14848..15052), SM_NEGT the
+// tl0 lookup's temp.
+const SM_T = 14848;
+const SM_NEGT = 15100;
+// floor((2^128 - 1) / c) - 2^64, c = BLS_ABSX (normalized: top bit set).
+const SM_V = 4040297082790958773;
+// sm_s: 0..3 the scalar, 4..7 a quotient, SM_K + 4 i part i (4 words, the
+// top ones zero), SM_E + i 1 when part i was even.
+const SM_K = 8;
+const SM_E = 24;
+var sm_s: [u64; 32];
+
+// (u1 2^64 + u0) / c for u1 < c: the quotient into sm_s[q], returns the
+// remainder (Moller-Granlund 2011, algorithm 4: q = u1 + 1 + the high word
+// of v u1 + (u1, u0), then r = u0 - q c corrected once down and once up,
+// both by masks).
+// ct-public: q
+fn ct_sm_div1(q: u64, u1: u64, u0: u64) -> u64 {
+    let lo = wmul(SM_V, u1);
+    let hi = mulhi(SM_V, u1);
+    let q0 = adc(lo, u0, 0);
+    let q1 = adc(hi, u1, carry());
+    q1 = wadd(q1, 1);
+    let r = wsub(u0, wmul(q1, BLS_ABSX));
+    // r > q0: q1 - 1, r + c
+    let x = sbb(q0, r, 0);
+    let m = wsub(0, carry());
+    q1 = wadd(q1, m);
+    r = wadd(r, BLS_ABSX & m);
+    // r >= c: q1 + 1, r - c
+    x = sbb(r, BLS_ABSX, 0);
+    m = wsub(carry(), 1);
+    q1 = wsub(q1, m);
+    r = wsub(r, BLS_ABSX & m);
+    sm_s[q] = q1;
+    return r;
+}
+
+// sm_s[q..q+3] = sm_s[s..s+3] / c; returns the remainder (q may be s).
+// ct-public: q s
+fn ct_sm_divc(q: u64, s: u64) -> u64 {
+    let r = ct_sm_div1(q + 3, 0, sm_s[s + 3]);
+    r = ct_sm_div1(q + 2, r, sm_s[s + 2]);
+    r = ct_sm_div1(q + 1, r, sm_s[s + 1]);
+    return ct_sm_div1(q, r, sm_s[s]);
+}
+
+// The base-c digits of the low 256 bits of raw slot k: sm_s[8] = a0,
+// sm_s[9] = a1, sm_s[10] = a2, sm_s[4], sm_s[5] = a3 (low, high word).
+// ct-public: k
+fn ct_sm_digits(k: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        sm_s[i] = fe[k * NL + i];
+        i = i + 1;
+    }
+    sm_s[8] = ct_sm_divc(4, 0);
+    sm_s[9] = ct_sm_divc(4, 4);
+    sm_s[10] = ct_sm_divc(4, 4);
+    return 0;
+}
+
+// Part i at sm_s[SM_K + 4 i] made odd; sm_s[SM_E + i] = 1 if it was even.
+// ct-public: i
+fn ct_sm_odd(i: u64) -> u64 {
+    let o = SM_K + 4 * i;
+    sm_s[SM_E + i] = (sm_s[o] & 1) ^ 1;
+    sm_s[o] = sm_s[o] | 1;
+    return 0;
+}
+
+// G2's four parts a0..a3 (odd) at SM_K, SM_K + 4, SM_K + 8, SM_K + 12.
+// ct-public: k
+fn ct_sm_split2(k: u64) -> u64 {
+    ct_sm_digits(k);
+    let a0 = sm_s[8];
+    let a1 = sm_s[9];
+    let a2 = sm_s[10];
+    let i = 0;
+    while i < 16 fuel 16 {
+        sm_s[SM_K + i] = 0;
+        i = i + 1;
+    }
+    sm_s[SM_K] = a0;
+    sm_s[SM_K + 4] = a1;
+    sm_s[SM_K + 8] = a2;
+    sm_s[SM_K + 12] = sm_s[4];
+    sm_s[SM_K + 13] = sm_s[5];
+    i = 0;
+    while i < 4 fuel 4 {
+        ct_sm_odd(i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// G1's two parts (odd): k0 = a0 + a1 c at SM_K, k1 = a2 + a3 c at SM_K + 4.
+// ct-public: k
+fn ct_sm_split1(k: u64) -> u64 {
+    ct_sm_digits(k);
+    let a0 = sm_s[8];
+    let a1 = sm_s[9];
+    let a2 = sm_s[10];
+    let a3l = sm_s[4];
+    let a3h = sm_s[5];
+    let i = 0;
+    while i < 8 fuel 8 {
+        sm_s[SM_K + i] = 0;
+        i = i + 1;
+    }
+    let lo = wmul(a1, BLS_ABSX);
+    let hi = mulhi(a1, BLS_ABSX);
+    sm_s[SM_K] = adc(lo, a0, 0);
+    sm_s[SM_K + 1] = adc(hi, 0, carry());
+    // a3 c = a3l c + a3h c 2^64 (a3h is 0 or 1)
+    lo = wmul(a3l, BLS_ABSX);
+    hi = mulhi(a3l, BLS_ABSX);
+    let ch = BLS_ABSX & wsub(0, a3h);
+    sm_s[SM_K + 4] = adc(lo, a2, 0);
+    sm_s[SM_K + 5] = adc(hi, ch, carry());
+    sm_s[SM_K + 6] = carry();
+    ct_sm_odd(0);
+    ct_sm_odd(1);
+    return 0;
+}
+
+// Window j (width w) of the odd part at sm_s[o..o+3] into slot b: limb 0
+// the table entry (|digit| - 1) / 2, limb 1 the sign (1: negative) xor neg.
+// top: j is the part's last window (digit v > 0, since the part is below
+// 2^(w (j + 1))).
+// ct-public: b o w j top neg
+fn ct_sm_digit(b: u64, o: u64, w: u64, j: u64, top: u64, neg: u64) -> u64 {
+    let pos = j * w;
+    let l = o + pos / 64;
+    let off = pos % 64;
+    let v = (sm_s[l] >> off) | ((sm_s[l + 1] << 1) << (63 - off));
+    v = (v & ((1 << (w + 1)) - 1)) | 1;
+    let idx = v >> 1;
+    let h = (1 << (w - 1)) - 1;
+    // regular window: digit 2 idx + 1 - 2^w, negative when idx < 2^(w-1)
+    let s = ((idx >> (w - 1)) ^ 1) & (top ^ 1);
+    fe[b * NL] = (idx & h) ^ (h & wsub(0, s));
+    fe[b * NL + 1] = s ^ neg;
+    return 0;
+}
+
+// The tl0 body of ct_g1_lookup / ct_g2_lookup: d = (-1)^s entry e of the
+// table at t of n points of m slots (e, s in limbs 0, 1 of slot b), every
+// entry read under a mask; the Y slots (m / 3 of them from m / 3) negated
+// when s is 1.
+// ct-public: d t b n m
+fn ct_sm_lookup_tl(d: u64, t: u64, b: u64, n: u64, m: u64) -> u64 {
+    let e = fe[b * NL];
+    let s = fe[b * NL + 1];
+    let i = 0;
+    while i < m fuel 6 {
+        let r0 = 0;
+        let r1 = 0;
+        let r2 = 0;
+        let r3 = 0;
+        let r4 = 0;
+        let r5 = 0;
+        let j = 0;
+        while j < n fuel 16 {
+            let x = j ^ e;
+            let mk = wsub(0, ((x | wsub(0, x)) >> 63) ^ 1);
+            let o = (t + j * m + i) * NL;
+            r0 = r0 | (fe[o + 0] & mk);
+            r1 = r1 | (fe[o + 1] & mk);
+            r2 = r2 | (fe[o + 2] & mk);
+            r3 = r3 | (fe[o + 3] & mk);
+            r4 = r4 | (fe[o + 4] & mk);
+            r5 = r5 | (fe[o + 5] & mk);
+            j = j + 1;
+        }
+        let od = (d + i) * NL;
+        fe[od + 0] = r0;
+        fe[od + 1] = r1;
+        fe[od + 2] = r2;
+        fe[od + 3] = r3;
+        fe[od + 4] = r4;
+        fe[od + 5] = r5;
+        i = i + 1;
+    }
+    let ny = m / 3;
+    i = 0;
+    while i < ny fuel 2 {
+        ct_fp_neg(SM_NEGT, d + ny + i);
+        ct_fp_select(d + ny + i, s, SM_NEGT, d + ny + i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// d = psi(a) on the twist in projective coordinates: (conj(X) / gamma_{1,2},
+// conj(Y) / gamma_{1,3}, conj(Z)); d must not alias a.
+// ct-public: d a
+fn ct_sm_psi(d: u64, a: u64) -> u64 {
+    ct_fp2_conj(d, a);
+    ct_fp2_mul(d, d, S_PSIX);
+    ct_fp2_conj(d + 2, a + 2);
+    ct_fp2_mul(d + 2, d + 2, S_PSIY);
+    ct_fp2_conj(d + 4, a + 4);
+    return 0;
+}
+
+// d = a, or -a when neg is 1 (public).
+// ct-public: d a neg
+fn ct_sm_cneg2(d: u64, a: u64, neg: u64) -> u64 {
+    ct_g2_neg(d, a);
+    ct_g2_select(d, neg, d, a);
+    return 0;
 }
