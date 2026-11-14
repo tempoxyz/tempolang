@@ -497,33 +497,60 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   both unless MEMPOOL=0). A transaction leaves the mempool when any block
   applied (verified, committed or on the proposal's path) includes it, and
   one that arrives after its block is refused by hash; duplicates, bytes
-  that are not one canonical transaction, system and subblock
-  transactions are refused too. Selection follows the builder's gas rules
+  that are not one canonical transaction or carry no valid signature,
+  system and subblock transactions are refused too (tempo removed
+  subblocks, #7449: from T4 its executor refuses the subblocks metadata
+  system transaction and every transaction on a subblock nonce key, so a
+  proposer has no subblock section to build). Selection follows the builder's gas rules
   with gas limits: the block's gas limits sum within its gas limit, and
   those of non-payments (is_payment v1, v2 from T5, v3 from T15) within
   the general gas limit, so no transaction spills into the incentive
-  section. As tempo's pool offers a sender's transactions only at its next
-  nonce, an entry on the account nonce (all but 0x76 transactions with a
-  nonce key) is taken only at its sender's nonce in the parent state plus
-  the sender's entries already taken: below it the entry is dropped (its
-  nonce was used), above it it waits, and the selection passes over the
-  mempool again (up to 8 times) when an entry taken may be the nonce one
-  waited for. Senders are recovered once per entry and passed to the
-  executions as sender hints. The block is executed over the parent's overlay in build mode
-  (import.tl imp_build: no header comparisons, the failing tx's index
-  kept): a transaction that does not import (signature, nonce, fee, or
-  one the node cannot execute) is struck and the selection made again
-  without it (so a replacement at its nonce is taken), then executed
-  again; three strikes drop it. The transactions root, gas used, receipts
-  root, logs bloom and state root of the last execution are sealed in, and
-  the block is verified like a peer's. tests/node/val_full rebuilds the
+  section. Before an entry is taken, the checks tempo's pool makes from
+  the parent state, so such a transaction is never executed: as the pool
+  offers a sender's transactions only at its next nonce, an entry is
+  taken only at its nonce lane's nonce (the account nonce, or for a 0x76
+  transaction with a nonce key the NonceManager's nonces[sender][key])
+  plus the lane's entries already taken: below it the entry is dropped
+  (its nonce was used), above it it is parked on its lane in nonce order
+  and taken right after the entry before it, so entries arriving in any
+  order go in in nonce order in one pass over the mempool. An expiring
+  nonce (from T1) must have valid_before after the block's timestamp and
+  at most 30 s ahead (300 s from T11) and a replay hash the NonceManager
+  has not seen; any 0x76 transaction waits for valid_after and is dropped
+  at valid_before. The fee payer's balance in the fee token must cover
+  ceil(gas_limit * max_fee_per_gas / 1e12), the token resolved as the
+  handler does where that needs no fee manager or DEX calldata (the 0x76
+  fee_token, the payer's stored token, the TIP-20 its transfers name,
+  else pathUSD, from T13 pathUSD or OUSD); an entry that fails waits.
+  Senders are recovered once per entry and passed to the execution as
+  sender hints. The block is executed once over the parent's overlay in
+  build mode (import.tl imp_build with imp_b_skip: no header comparisons):
+  a transaction that does not import is left out and execution goes on,
+  as tempo's builder skips one, and is struck (three strikes drop it);
+  when a struck transaction changes what the selection takes (a
+  replacement at its nonce), the block is selected and executed again.
+  From the first transaction that starts after the build deadline (300 ms
+  after node_propose began; VG_BUILD_MS) the rest wait for a later block,
+  so a proposal leaves inside its view; each "P" line ends with the
+  build's time (b=<ms>). The transactions root, gas used, receipts root,
+  logs bloom and state root of that execution are sealed in, and the block
+  is verified like a peer's; should a block with skipped transactions not
+  verify, it is built again by striking and executing again. tests/node/val_full rebuilds the
   t15 devnet run (tests/node/devnet: TIP-20 transfers, legacy and 0x76,
   calls, ConfigurableAccount upgrades and quorum-signed txs, 19 epoch
   boundaries) from its parents with each block's transactions in the
   mempool behind a signature mutant, a non-transaction, a duplicate and
   an included tx: all 285 proposals, 216 with transactions (241 txs), are
-  the Rust-built blocks byte for byte; t15b and t15c give 675 of 675
-  (23 with transactions) and 450 of 450 (15).
+  the Rust-built blocks byte for byte with no transaction executed twice
+  (#121's selection executed 30 again, the one before it 645); t15b and
+  t15c give 675 of 675 (23 with transactions) and 450 of 450 (15). Over
+  tests/node/rpc's devnet_dev chain (0x76 with fee tokens, 2D nonce keys,
+  expiring nonces, sponsors, access keys), whose headers carry no
+  consensus context, all 90 proposals carry exactly their block's 285
+  transactions in order, with 37 adjacent same-sender pairs fed in
+  swapped order and the previous block's 26 nonce-key transactions fed
+  again (dropped for a used 2D nonce, a seen or expired expiring nonce),
+  none executed and left out.
   On a mixed devnet (scripts/mixnet/up.sh, a 7-slot localnet at T13
   with 5 tempo v1.18.3 validators and the tl validator in slot 5) the
   tempo validators accept its blocks: the tempo pool includes a pending
@@ -892,6 +919,7 @@ eth_getFilterLogs the whole range. Filters unpolled for 5 minutes are
 dropped. `tests/node/rpc_filter` replays a dev chain mined a block per
 transaction with the requests between its blocks, ids mapped from Rust's to
 the follower's (113 of 113 byte for byte).
+
 
 Block sections and lanes (`import.tl`, crates/evm/src/block.rs): each
 non-system tx is a payment by `is_payment_v1` before T5, v2 (TIP-1045) from
