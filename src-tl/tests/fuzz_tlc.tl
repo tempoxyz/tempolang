@@ -296,8 +296,29 @@ fn tf_compile(tlc: u64, k: u64) -> u64 {
     return tf_spawn(av, tf_ptl, tf_bin[k], tf_perr, 120);
 }
 
+// A tl0 program (not one starting "ledger") is written with the @legacy;
+// module marker after it: generated programs are not checked by default
+// (tl0c/checked.tl), they test the compiler's other passes.
+var tf_ledger: [u8; 8] = "ledger";
+var tf_legacy: [u8; 16] = "\n@legacy;\n";
+
 fn tf_write_prog() -> u64 {
-    if sys_write_file(tf_ptl, bufaddr(tg_p), tg_pn) != 0 {
+    let n = tg_pn;
+    let k = 0;
+    while k < 6 && k < n && tg_p[k] == tf_ledger[k] fuel 8 {
+        k = k + 1;
+    }
+    if k < 6 && n + 10 <= TG_PCAP {
+        let i = 0;
+        while i < 10 fuel 16 {
+            tg_p[n + i] = tf_legacy[i];
+            i = i + 1;
+        }
+        tg_pn = n + 10;
+    }
+    let r = sys_write_file(tf_ptl, bufaddr(tg_p), tg_pn);
+    tg_pn = n;
+    if r != 0 {
         exit(4);
     }
     return 0;
