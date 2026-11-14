@@ -410,7 +410,8 @@ fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
 
 // A uint64 / bool argument word as alloy decodes it: before T11 any word
 // (detokenize keeps the low 8 bytes; a bool is word != 0), from T11 only a
-// canonical one (strict: upper 24 bytes zero; 0 or 1).
+// canonical one (strict: upper 24 bytes zero; 0 or 1), which pc_abi.tl's
+// np_abi_ok has already required by then.
 fn vc_u64_ok(inp: u64, i: u64) -> u64 {
     return gas_tempo < TEMPO_T11 || hd_iszero(np_arg(inp, i), 24);
 }
