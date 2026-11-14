@@ -259,14 +259,20 @@ fn ep_g2_mul(s: u64) -> u64 {
 //   G2: k = d0 + d1 |x| + d2 |x|^2 + d3 |x|^3 (base-|x| digits, each
 //       < 2^64), |x| Q = -psi(Q), so the points are Q, -psi(Q), psi^2(Q),
 //       -psi^3(Q).
-// Digits are valid because r = x^4 - x^2 + 1 > k. Every (point, digit)
-// term gets a width-4 wNAF and a table of P, 3P, 5P, 7P; the terms of a
-// batch share one doubling chain (Straus). Batches hold EM_G1T / EM_G2T
-// terms and are summed into EM_TOT.
-// Slots: EM_TAB 3900..6203 (tables, 12 slots per G1 term, 24 per G2
-// term), EM_2P..EM_PP+5 = 6210..6245 temps (owned by this file).
+// Digits are valid because r = x^4 - x^2 + 1 > k; the divisions are
+// Barrett's (em_bdiv). Below EM_PK1 (G1) / EM_PK2 (G2) pairs every (point,
+// digit) term gets a width-4 wNAF and a table of P, 3P, 5P, 7P, and the
+// terms of a batch share one doubling chain (Straus); batches hold EM_G1T /
+// EM_G2T terms and are summed into EM_TOT. From there on the terms go to
+// Pippenger's buckets (em_pip, below), which also end in EM_TOT.
+// Slots: EM_TAB 3900..6203 (Straus tables, 12 slots per G1 term, 24 per G2
+// term; Pippenger's buckets), EM_2P..EM_PP+5 = 6210..6245 temps, and
+// 13312..14751 Pippenger's points, products and temps (all owned by this
+// file).
 // Multiprecision scratch em_w (32-bit limbs, little-endian): K at 0
-// (9 limbs), Q at 10, RM at 20, DG at 30, r at 90, x^2 at 100, |x| at 110.
+// (9 limbs), Q at 10, RM at 20, DG at 30, the reciprocals 2^256 / x^2 at
+// 40 and 2^256 / |x| at 48 (8 limbs each), Barrett temps at 56, 66 and 76
+// (9 limbs) and 120 (17 limbs), r at 90, x^2 at 100, |x| at 110.
 
 const EM_TAB = 3900;
 const EM_2P = 6210;
@@ -282,12 +288,18 @@ const EM_K = 0;
 const EM_Q = 10;
 const EM_RM = 20;
 const EM_DG = 30;
+const EM_MU1 = 40;
+const EM_MUX = 48;
+const EM_T1 = 56;
+const EM_R9 = 66;
+const EM_D9 = 76;
 const EM_R = 90;
 const EM_X2 = 100;
 const EM_X = 110;
+const EM_PR = 120;
 const EM_M32 = 4294967295;
 
-var em_w: [u64; 128];
+var em_w: [u64; 144];
 var em_naf: [u64; 24960];
 var em_nt: u64;
 var em_top: u64;
@@ -316,6 +328,8 @@ fn em_setup() -> u64 {
     em_w[EM_X + 2] = 0;
     em_w[EM_X + 3] = 0;
     em_w[EM_X + 4] = 0;
+    em_mu(EM_MU1, EM_X2);
+    em_mu(EM_MUX, EM_X);
     em_ready = 1;
     return 0;
 }
@@ -385,7 +399,8 @@ fn em_load(s: u64) -> u64 {
     return 0;
 }
 
-// Q = K / den, RM = K mod den, den 5 limbs (< 2^129); binary long division.
+// Q = K / den, RM = K mod den, den 5 limbs (< 2^129); binary long division
+// (em_setup's reciprocals; the scalars use em_bdiv).
 fn em_divmod(den: u64) -> u64 {
     let i = 0;
     while i < 9 fuel 9 {
@@ -420,6 +435,103 @@ fn em_divmod(den: u64) -> u64 {
             em_w[EM_Q + b / 32] = em_w[EM_Q + b / 32] | (1 << (b % 32));
         }
     }
+    return 0;
+}
+
+// em_w[d..d+8] = floor(2^256 / den) (em_divmod; once, in em_setup).
+fn em_mu(d: u64, den: u64) -> u64 {
+    let i = 0;
+    while i < 9 fuel 9 {
+        em_w[EM_K + i] = 0;
+        i = i + 1;
+    }
+    em_w[EM_K + 8] = 1;
+    em_divmod(den);
+    em_cp(d, EM_Q, 8);
+    return 0;
+}
+
+// em_w[d..d+na+nb] = em_w[a..a+na] em_w[b..b+nb].
+fn em_mul(d: u64, a: u64, na: u64, b: u64, nb: u64) -> u64 {
+    let i = 0;
+    while i < na + nb fuel 32 {
+        em_w[d + i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < na fuel 16 {
+        let x = em_w[a + i];
+        if x != 0 {
+            let c = 0;
+            let j = 0;
+            while j < nb fuel 16 {
+                let t = x * em_w[b + j] + em_w[d + i + j] + c;
+                em_w[d + i + j] = t & EM_M32;
+                c = t >> 32;
+                j = j + 1;
+            }
+            em_w[d + i + nb] = c;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// em_w[d..d+n] = em_w[s..s+m] >> sh bits.
+fn em_shr(d: u64, s: u64, m: u64, sh: u64, n: u64) -> u64 {
+    let q = sh / 32;
+    let r = sh % 32;
+    let i = 0;
+    while i < n fuel 16 {
+        let v = 0;
+        if i + q < m {
+            v = em_w[s + i + q] >> r;
+            if r != 0 && i + q + 1 < m {
+                v = v | ((em_w[s + i + q + 1] << (32 - r)) & EM_M32);
+            }
+        }
+        em_w[d + i] = v;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn em_inc(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 16 {
+        let t = em_w[a + i] + 1;
+        em_w[a + i] = t & EM_M32;
+        if t <= EM_M32 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Q = K / den, RM = K mod den for K < 2^256 at EM_K, den dn limbs with its
+// top bit at nbits - 1, mu = floor(2^256 / den): Barrett's estimate
+// ((K >> (nbits - 1)) mu) >> (257 - nbits) is at most 2 below K / den.
+fn em_bdiv(den: u64, dn: u64, mu: u64, nbits: u64) -> u64 {
+    em_shr(EM_T1, EM_K, 9, nbits - 1, 9);
+    em_mul(EM_PR, EM_T1, 9, mu, 8);
+    em_shr(EM_Q, EM_PR, 17, 257 - nbits, 9);
+    em_mul(EM_PR, EM_Q, 9, den, dn);
+    em_cp(EM_R9, EM_K, 9);
+    em_sub(EM_R9, EM_PR, 9);
+    let i = 0;
+    while i < 9 fuel 9 {
+        em_w[EM_D9 + i] = 0;
+        if i < dn {
+            em_w[EM_D9 + i] = em_w[den + i];
+        }
+        i = i + 1;
+    }
+    while em_ge(EM_R9, EM_D9, 9) == 1 fuel 3 {
+        em_sub(EM_R9, EM_D9, 9);
+        em_inc(EM_Q, 9);
+    }
+    em_cp(EM_RM, EM_R9, 5);
     return 0;
 }
 
@@ -581,7 +693,7 @@ fn em_g1_terms(s: u64) -> u64 {
     if em_nt + 2 > EM_G1T {
         em_g1_flush();
     }
-    em_divmod(EM_X2);
+    em_bdiv(EM_X2, 4, EM_MU1, 128);
     em_cp(EM_DG, EM_RM, 5);
     if em_naf_term(EM_DG, em_nt) == 1 {
         em_g1_table(em_nt, E_PT);
@@ -610,7 +722,7 @@ fn em_g2_terms(s: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
         if j < 3 {
-            em_divmod(EM_X);
+            em_bdiv(EM_X, 2, EM_MUX, 64);
             em_cp(EM_DG, EM_RM, 5);
             em_cp(EM_K, EM_Q, 9);
         } else {
@@ -633,6 +745,592 @@ fn em_g2_terms(s: u64) -> u64 {
     return 0;
 }
 
+// ---- Pippenger. Each term's digit is cut into signed c-bit windows
+// (em_c from the term count), and the term's point, negated for a negative
+// window digit, goes to bucket (window, |digit|): H = 2^(c-1) buckets per
+// window. Points are read EM_C1 (G1) / EM_C2 (G2) at a time and their
+// additions queued per bucket (em_bhead lists over em_naf); the buckets
+// are then filled in rounds, one addition per bucket per round, in affine
+// coordinates, a round's additions sharing one inversion (Montgomery's
+// trick, the products at em_abase). An empty bucket takes the point as is,
+// a bucket equal to the point doubles, and its negative empties the
+// bucket. When fewer than em_nmin buckets still have additions queued the
+// rest go in projective coordinates (complete formulas, no inversion) and
+// those buckets stay projective (state 2; 1 is affine, 0 empty). At the
+// end each window is sum_j j B_j, as the running sums of B_H + ... + B_j,
+// and the windows are combined with c doublings each (Horner).
+// Slots: buckets from EM_BK (3 g slots each, x y z; at most 704 G1 or 352
+// G2 buckets: 3900..6011), the points read at EM_PT1 (x, beta x, y per G1
+// point: 13312..13695) or EM_PT2 (affine Q, psi(Q), psi^2(Q), psi^3(Q) per
+// G2 point: 13312..14335), the products at EM_A1 (13696..14207) or EM_A2
+// (14336..14719), temps EM_TP 14720..14751. An addition (em_naf entry) is
+// x slot | y slot << 16 | bucket << 32 | negate << 62; its list link is at
+// em_naf[EM_NX + index].
+
+const EM_BK = 3900;
+const EM_PT1 = 13312;
+const EM_PT2 = 13312;
+const EM_A1 = 13696;
+const EM_A2 = 14336;
+const EM_TP = 14720;
+const EM_C1 = 128;
+const EM_C2 = 64;
+const EM_B1 = 512;
+const EM_B2 = 192;
+const EM_NX = 12480;
+const EM_PK1 = 16;
+const EM_PK2 = 8;
+const EM_NMIN1 = 16;
+const EM_NMIN2 = 8;
+
+var em_c: u64;
+var em_h: u64;
+var em_nw: u64;
+var em_nq: u64;
+var em_na: u64;
+var em_nmin: u64;
+var em_bmax: u64;
+var em_abase: u64;
+var em_bst: [u64; 704];
+var em_bhead: [u64; 704];
+var em_act: [u64; 704];
+var em_bop: [u64; 512];
+var em_bkd: [u64; 512];
+
+// Fp (g = 1) or Fp2 (g = 2) and G1 / G2 projective helpers.
+fn em_fcopy(d: u64, a: u64, g: u64) -> u64 {
+    ct_fp_copy(d, a);
+    if g == 2 {
+        ct_fp_copy(d + 1, a + 1);
+    }
+    return 0;
+}
+
+fn em_fneg(d: u64, a: u64, g: u64) -> u64 {
+    ct_fp_neg(d, a);
+    if g == 2 {
+        ct_fp_neg(d + 1, a + 1);
+    }
+    return 0;
+}
+
+fn em_fadd(d: u64, a: u64, b: u64, g: u64) -> u64 {
+    ct_fp_add(d, a, b);
+    if g == 2 {
+        ct_fp_add(d + 1, a + 1, b + 1);
+    }
+    return 0;
+}
+
+fn em_fsub(d: u64, a: u64, b: u64, g: u64) -> u64 {
+    ct_fp_sub(d, a, b);
+    if g == 2 {
+        ct_fp_sub(d + 1, a + 1, b + 1);
+    }
+    return 0;
+}
+
+fn em_feq(a: u64, b: u64, g: u64) -> u64 {
+    if g == 1 {
+        return ct_fp_eq(a, b);
+    }
+    return ct_fp2_eq(a, b);
+}
+
+// d may alias a, not b.
+fn em_fmul(d: u64, a: u64, b: u64, g: u64) -> u64 {
+    if g == 1 {
+        ct_fp_mul(d, a, b);
+    } else {
+        ct_fp2_mul(d, a, b);
+    }
+    return 0;
+}
+
+fn em_fsqr(d: u64, a: u64, g: u64) -> u64 {
+    if g == 1 {
+        ct_fp_sqr(d, a);
+    } else {
+        ct_fp2_sqr(d, a);
+    }
+    return 0;
+}
+
+fn em_finv(d: u64, a: u64, g: u64) -> u64 {
+    if g == 1 {
+        ct_fp_inv(d, a);
+    } else {
+        ct_fp2_inv(d, a);
+    }
+    return 0;
+}
+
+fn em_padd(d: u64, p: u64, q: u64, g: u64) -> u64 {
+    if g == 1 {
+        ct_g1_add(d, p, q);
+    } else {
+        ct_g2_add(d, p, q);
+    }
+    return 0;
+}
+
+fn em_pcopy(d: u64, p: u64, g: u64) -> u64 {
+    if g == 1 {
+        ct_g1_copy(d, p);
+    } else {
+        ct_g2_copy(d, p);
+    }
+    return 0;
+}
+
+// Affine psi on G2: d = psi(s) (4 slots each).
+fn em_psi(d: u64, s: u64) -> u64 {
+    ct_fp2_conj(d, s);
+    ct_fp2_mul(d, d, H2G_K + H2K_PSIX);
+    ct_fp2_conj(d + 2, s + 2);
+    ct_fp2_mul(d + 2, d + 2, H2G_K + H2K_PSIY);
+    return 0;
+}
+
+// Window bits for nt terms (measured on tests/crypto/bls/bench.sh).
+fn em_win(nt: u64, g: u64) -> u64 {
+    let t3 = 16;
+    let t4 = 64;
+    let t5 = 320;
+    if g == 2 {
+        t3 = 24;
+        t4 = 48;
+        t5 = 96;
+    }
+    if nt < t3 {
+        return 3;
+    }
+    if nt < t4 {
+        return 4;
+    }
+    if nt < t5 {
+        return 5;
+    }
+    return 6;
+}
+
+// Queues the additions of the term with digit em_w[src..src+5] and point
+// (xs, ys), negated when s is 1.
+fn em_push(src: u64, xs: u64, ys: u64, s: u64) -> u64 {
+    let full = 1 << em_c;
+    let mask = full - 1;
+    let carry = 0;
+    let w = 0;
+    while w < em_nw fuel 64 {
+        let bit = w * em_c;
+        let li = bit / 32;
+        let sh = bit % 32;
+        let v = em_w[src + li] >> sh;
+        if sh + em_c > 32 && li + 1 < 5 {
+            v = v | (em_w[src + li + 1] << (32 - sh));
+        }
+        v = (v & mask) + carry;
+        let neg = 0;
+        carry = 0;
+        if v > em_h {
+            v = full - v;
+            neg = 1;
+            carry = 1;
+        }
+        if v != 0 {
+            let b = w * em_h + v - 1;
+            em_naf[em_nq] = xs | (ys << 16) | (b << 32) | ((s ^ neg) << 62);
+            em_naf[EM_NX + em_nq] = em_bhead[b];
+            if em_bhead[b] == 0 {
+                em_act[em_na] = b;
+                em_na = em_na + 1;
+            }
+            em_bhead[b] = em_nq + 1;
+            em_nq = em_nq + 1;
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// Projective bucket bx += the point (xs, ys), negated when s is 1.
+fn em_pmix(bx: u64, xs: u64, ys: u64, s: u64, g: u64) -> u64 {
+    let p = EM_TP + 10;
+    em_fcopy(p, xs, g);
+    if s == 1 {
+        em_fneg(p + g, ys, g);
+    } else {
+        em_fcopy(p + g, ys, g);
+    }
+    if g == 1 {
+        ct_fp_copy(p + 2, S_ONE);
+    } else {
+        ct_fp2_copy(p + 4, S_ONE2);
+    }
+    em_padd(bx, bx, p, g);
+    return 0;
+}
+
+// Addition op into its bucket: done at once (0: empty or projective
+// bucket, cancellation) or entered as batch entry n (1; em_bkd 1 for a
+// doubling).
+fn em_take(op: u64, n: u64, g: u64) -> u64 {
+    let b = (op >> 32) & 1073741823;
+    let xs = op & 65535;
+    let ys = (op >> 16) & 65535;
+    let s = op >> 62;
+    let bx = EM_BK + 3 * g * b;
+    let by = bx + g;
+    let st = em_bst[b];
+    if st == 2 {
+        em_pmix(bx, xs, ys, s, g);
+        return 0;
+    }
+    if st == 0 {
+        em_fcopy(bx, xs, g);
+        if s == 1 {
+            em_fneg(by, ys, g);
+        } else {
+            em_fcopy(by, ys, g);
+        }
+        em_bst[b] = 1;
+        return 0;
+    }
+    let kd = 0;
+    if em_feq(bx, xs, g) == 1 {
+        let yv = ys;
+        if s == 1 {
+            em_fneg(EM_TP + 4, ys, g);
+            yv = EM_TP + 4;
+        }
+        if em_feq(by, yv, g) == 0 {
+            em_bst[b] = 0;
+            return 0;
+        }
+        kd = 1;
+    }
+    em_bop[n] = op;
+    em_bkd[n] = kd;
+    return 1;
+}
+
+// d = the denominator of batch entry i: x_P - x_B, or 2 y_B to double.
+fn em_den(d: u64, i: u64, g: u64) -> u64 {
+    let op = em_bop[i];
+    let bx = EM_BK + 3 * g * ((op >> 32) & 1073741823);
+    if em_bkd[i] == 1 {
+        em_fadd(d, bx + g, bx + g, g);
+    } else {
+        em_fsub(d, op & 65535, bx, g);
+    }
+    return 0;
+}
+
+// Batch entry i with inv = 1 / its denominator: B = B + P (or 2 B).
+fn em_apply(i: u64, inv: u64, g: u64) -> u64 {
+    let op = em_bop[i];
+    let xs = op & 65535;
+    let ys = (op >> 16) & 65535;
+    let s = op >> 62;
+    let bx = EM_BK + 3 * g * ((op >> 32) & 1073741823);
+    let by = bx + g;
+    let l = EM_TP;
+    let x3 = EM_TP + 2;
+    let t = EM_TP + 4;
+    if em_bkd[i] == 0 {
+        // l = (+-y_P - y_B) / (x_P - x_B), negated when s is 1
+        if s == 1 {
+            em_fadd(t, ys, by, g);
+        } else {
+            em_fsub(t, ys, by, g);
+        }
+        em_fmul(l, t, inv, g);
+        em_fsqr(x3, l, g);
+        em_fsub(x3, x3, bx, g);
+        em_fsub(x3, x3, xs, g);
+    } else {
+        em_fsqr(t, bx, g);
+        em_fadd(x3, t, t, g);
+        em_fadd(t, x3, t, g);
+        em_fmul(l, t, inv, g);
+        em_fsqr(x3, l, g);
+        em_fsub(x3, x3, bx, g);
+        em_fsub(x3, x3, bx, g);
+        s = 0;
+    }
+    if s == 1 {
+        em_fsub(t, x3, bx, g);
+    } else {
+        em_fsub(t, bx, x3, g);
+    }
+    em_fcopy(bx, x3, g);
+    em_fmul(t, t, l, g);
+    em_fsub(by, t, by, g);
+    return 0;
+}
+
+// The n batch entries with one inversion.
+fn em_batch(n: u64, g: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let a = em_abase;
+    let dt = EM_TP + 6;
+    let ti = EM_TP + 8;
+    em_den(a, 0, g);
+    let i = 1;
+    while i < n fuel 512 {
+        em_den(dt, i, g);
+        em_fmul(a + g * i, a + g * (i - 1), dt, g);
+        i = i + 1;
+    }
+    em_finv(ti, a + g * (n - 1), g);
+    i = n - 1;
+    while i > 0 fuel 512 {
+        em_den(dt, i, g);
+        em_fmul(a + g * i, a + g * (i - 1), ti, g);
+        em_fmul(ti, ti, dt, g);
+        i = i - 1;
+    }
+    em_fcopy(a, ti, g);
+    i = 0;
+    while i < n fuel 512 {
+        em_apply(i, a + g * i, g);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The remaining queued additions, projective.
+fn em_flush_proj(g: u64) -> u64 {
+    let r = 0;
+    while r < em_na fuel 704 {
+        let b = em_act[r];
+        let bx = EM_BK + 3 * g * b;
+        while em_bhead[b] != 0 fuel 1000000 {
+            let h = em_bhead[b] - 1;
+            em_bhead[b] = em_naf[EM_NX + h];
+            let op = em_naf[h];
+            if em_bst[b] == 1 {
+                if g == 1 {
+                    ct_fp_copy(bx + 2, S_ONE);
+                } else {
+                    ct_fp2_copy(bx + 4, S_ONE2);
+                }
+                em_bst[b] = 2;
+            }
+            em_take(op, 0, g);
+        }
+        r = r + 1;
+    }
+    em_na = 0;
+    return 0;
+}
+
+// Every queued addition, in rounds.
+fn em_drain(g: u64) -> u64 {
+    while em_na > 0 fuel 1000000 {
+        if em_na < em_nmin {
+            return em_flush_proj(g);
+        }
+        let n = 0;
+        let w = 0;
+        let r = 0;
+        while r < em_na fuel 704 {
+            let b = em_act[r];
+            r = r + 1;
+            if n < em_bmax {
+                while em_bhead[b] != 0 fuel 1000000 {
+                    let h = em_bhead[b] - 1;
+                    em_bhead[b] = em_naf[EM_NX + h];
+                    if em_take(em_naf[h], n, g) == 1 {
+                        n = n + 1;
+                        break;
+                    }
+                }
+            }
+            if em_bhead[b] != 0 {
+                em_act[w] = b;
+                w = w + 1;
+            }
+        }
+        em_na = w;
+        em_batch(n, g);
+    }
+    return 0;
+}
+
+// EM_TOT = sum over windows w of 2^(c w) sum_j j B_(w, j).
+fn em_reduce(g: u64) -> u64 {
+    let pz = EM_TP + 10;
+    let rr = EM_TP + 16;
+    let ss = EM_TP + 22;
+    if g == 1 {
+        ct_g1_set_inf(EM_TOT);
+    } else {
+        ct_g2_set_inf(EM_TOT);
+    }
+    let started = 0;
+    let w = em_nw;
+    while w > 0 fuel 64 {
+        w = w - 1;
+        if started == 1 {
+            let d = 0;
+            while d < em_c fuel 8 {
+                if g == 1 {
+                    ct_g1_dbl(EM_TOT, EM_TOT);
+                } else {
+                    ct_g2_dbl(EM_TOT, EM_TOT);
+                }
+                d = d + 1;
+            }
+        }
+        let rs = 0;
+        let sv = 0;
+        let j = em_h;
+        while j > 0 fuel 64 {
+            j = j - 1;
+            let b = w * em_h + j;
+            let st = em_bst[b];
+            if st != 0 {
+                let q = EM_BK + 3 * g * b;
+                if st == 1 {
+                    if g == 1 {
+                        ct_g1_from_affine(pz, q);
+                    } else {
+                        ct_g2_from_affine(pz, q);
+                    }
+                    q = pz;
+                }
+                if rs == 0 {
+                    em_pcopy(rr, q, g);
+                    rs = 1;
+                } else {
+                    em_padd(rr, rr, q, g);
+                }
+            }
+            if rs == 1 {
+                if sv == 0 {
+                    em_pcopy(ss, rr, g);
+                    sv = 1;
+                } else {
+                    em_padd(ss, ss, rr, g);
+                }
+            }
+        }
+        if sv == 1 {
+            if started == 0 {
+                em_pcopy(EM_TOT, ss, g);
+                started = 1;
+            } else {
+                em_padd(EM_TOT, EM_TOT, ss, g);
+            }
+        }
+    }
+    return 0;
+}
+
+// EM_TOT = the MSM of the k pairs at inp (g 1: G1, 160 bytes each; 2: G2,
+// 288) by buckets; 0 with ep_err set on a bad point (checked in order).
+fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
+    let sz = 160;
+    let cap = EM_C1;
+    let bits = 128;
+    let nt = 2 * k;
+    em_bmax = EM_B1;
+    em_abase = EM_A1;
+    em_nmin = EM_NMIN1;
+    if g == 2 {
+        sz = 288;
+        cap = EM_C2;
+        bits = 64;
+        nt = 4 * k;
+        em_bmax = EM_B2;
+        em_abase = EM_A2;
+        em_nmin = EM_NMIN2;
+    }
+    em_c = em_win(nt, g);
+    em_h = 1 << (em_c - 1);
+    em_nw = (bits + em_c) / em_c;
+    let nb = em_nw * em_h;
+    let b = 0;
+    while b < nb fuel 704 {
+        em_bst[b] = 0;
+        em_bhead[b] = 0;
+        b = b + 1;
+    }
+    em_na = 0;
+    let i = 0;
+    while i < k fuel 1000000 {
+        em_nq = 0;
+        let np = 0;
+        while np < cap && i < k fuel 1000000 {
+            let a = inp + sz * i;
+            i = i + 1;
+            if g == 1 {
+                if ep_g1_in(E_PT, a) == 0 {
+                    return 0;
+                }
+                if g1_is_inf(E_PT) == 0 {
+                    if g1_in_g1(E_PT) == 0 {
+                        ep_err = 4;
+                        return 0;
+                    }
+                    em_load(a + 128);
+                    if em_is_zero(EM_K, 9) == 0 {
+                        let ps = EM_PT1 + 3 * np;
+                        ct_fp_copy(ps, E_PT);
+                        ct_fp_mul(ps + 1, E_PT, H2G_K + H2K_BETA);
+                        ct_fp_copy(ps + 2, E_PT + 1);
+                        em_bdiv(EM_X2, 4, EM_MU1, 128);
+                        em_cp(EM_DG, EM_RM, 5);
+                        em_push(EM_DG, ps, ps + 2, 0);
+                        em_cp(EM_DG, EM_Q, 5);
+                        em_push(EM_DG, ps + 1, ps + 2, 1);
+                        np = np + 1;
+                    }
+                }
+            } else {
+                if ep_g2_in(E_PT, a) == 0 {
+                    return 0;
+                }
+                if g2_is_inf(E_PT) == 0 {
+                    if g2_in_g2(E_PT) == 0 {
+                        ep_err = 4;
+                        return 0;
+                    }
+                    em_load(a + 256);
+                    if em_is_zero(EM_K, 9) == 0 {
+                        let ps = EM_PT2 + 16 * np;
+                        ct_fp2_copy(ps, E_PT);
+                        ct_fp2_copy(ps + 2, E_PT + 2);
+                        let j = 0;
+                        while j < 4 fuel 4 {
+                            let pj = ps + 4 * j;
+                            if j > 0 {
+                                em_psi(pj, pj - 4);
+                            }
+                            if j < 3 {
+                                em_bdiv(EM_X, 2, EM_MUX, 64);
+                                em_cp(EM_DG, EM_RM, 5);
+                                em_cp(EM_K, EM_Q, 9);
+                            } else {
+                                em_cp(EM_DG, EM_K, 5);
+                            }
+                            em_push(EM_DG, pj, pj + 2, j & 1);
+                            j = j + 1;
+                        }
+                        np = np + 1;
+                    }
+                }
+            }
+        }
+        em_drain(g);
+    }
+    em_reduce(g);
+    return 1;
+}
+
 fn ep_g1msm(inp: u64, n: u64, out: u64) -> u64 {
     if n == 0 || n % 160 != 0 {
         ep_err = 1;
@@ -640,6 +1338,13 @@ fn ep_g1msm(inp: u64, n: u64, out: u64) -> u64 {
     }
     em_setup();
     let k = n / 160;
+    if k >= EM_PK1 {
+        if em_pip(inp, k, 1) == 0 {
+            return 0;
+        }
+        ep_g1_out(out, EM_TOT);
+        return 128;
+    }
     ct_g1_set_inf(EM_TOT);
     em_nt = 0;
     em_top = 0;
@@ -670,6 +1375,13 @@ fn ep_g2msm(inp: u64, n: u64, out: u64) -> u64 {
     }
     em_setup();
     let k = n / 288;
+    if k >= EM_PK2 {
+        if em_pip(inp, k, 2) == 0 {
+            return 0;
+        }
+        ep_g2_out(out, EM_TOT);
+        return 256;
+    }
     ct_g2_set_inf(EM_TOT);
     em_nt = 0;
     em_top = 0;

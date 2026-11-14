@@ -8,7 +8,7 @@
 var te_path: [u8; 96];
 var te_dir: [u8; 32] = "tests/crypto/eip2537/";
 // "op name " pairs; op 0 is the RFC 9380 text format.
-var te_list: [u8; 1024] = "11 add_G1_bls.json 13 add_G2_bls.json 11 fail-add_G1_bls.json 13 fail-add_G2_bls.json 17 fail-map_fp2_to_G2_bls.json 16 fail-map_fp_to_G1_bls.json 12 fail-msm_G1_bls.json 14 fail-msm_G2_bls.json 15 fail-pairing_check_bls.json 11 geth-blsG1Add.json 13 geth-blsG2Add.json 16 geth-blsMapG1.json 17 geth-blsMapG2.json 15 geth-blsPairing.json 11 geth-fail-blsG1Add.json 12 geth-fail-blsG1MultiExp.json 13 geth-fail-blsG2Add.json 14 geth-fail-blsG2MultiExp.json 16 geth-fail-blsMapG1.json 17 geth-fail-blsMapG2.json 15 geth-fail-blsPairing.json 17 map_fp2_to_G2_bls.json 16 map_fp_to_G1_bls.json 15 pairing_check_bls.json 0 rfc9380_g2.txt ";
+var te_list: [u8; 1024] = "11 add_G1_bls.json 13 add_G2_bls.json 11 fail-add_G1_bls.json 13 fail-add_G2_bls.json 17 fail-map_fp2_to_G2_bls.json 16 fail-map_fp_to_G1_bls.json 12 fail-msm_G1_bls.json 14 fail-msm_G2_bls.json 15 fail-pairing_check_bls.json 11 geth-blsG1Add.json 13 geth-blsG2Add.json 16 geth-blsMapG1.json 17 geth-blsMapG2.json 15 geth-blsPairing.json 11 geth-fail-blsG1Add.json 12 geth-fail-blsG1MultiExp.json 13 geth-fail-blsG2Add.json 14 geth-fail-blsG2MultiExp.json 16 geth-fail-blsMapG1.json 17 geth-fail-blsMapG2.json 15 geth-fail-blsPairing.json 17 map_fp2_to_G2_bls.json 16 map_fp_to_G1_bls.json 15 pairing_check_bls.json 12 pippenger-msm_G1.json 14 pippenger-msm_G2.json 0 rfc9380_g2.txt ";
 var te_lab: [u8; 64];
 var te_all: [u8; 16] = "eip2537";
 

@@ -45,10 +45,11 @@ const BFP_TAB = 6608;
 const BFP_PT = 6624;
 // Slots 12800..12807: bls12381_fpmul.tl's temps; 12808..12823:
 // bls12381_h2c.tl's (H_XDP); 12824..13311 are free for drivers;
-// 14848..15103: bls12381_curve.tl's scalar multiplication (SM_T, the
-// tables of ct_g1_mul / ct_g2_mul); 15104..15359: bls12381_h2c.tl's and
-// bls12381_h2c_g2.tl's cofactor clearing chains, constants and temps
-// (H_JT ..).
+// 13312..14751: bls12381_eip2537.tl's Pippenger points, products and temps
+// (EM_PT1 ..); 14848..15103: bls12381_curve.tl's scalar multiplication
+// (SM_T, the tables of ct_g1_mul / ct_g2_mul); 15104..15359:
+// bls12381_h2c.tl's and bls12381_h2c_g2.tl's cofactor clearing chains,
+// constants and temps (H_JT ..).
 
 // The wide pool of the lazy-reduction paths (ct_fp2_mulw, ct_fpw2_*,
 // ct_fp_redcw in bls12381_fpmul.tl): BFW_NSLOT slots of BFW_LIMBS limbs,
