@@ -319,14 +319,10 @@ fn ca_acct(a20: u64) -> u64 {
     return NP_OK;
 }
 
-// 1 when slot i's code is exactly [0xef].
-fn ca_marker(i: u64) -> u64 {
-    return acct_code_len(i) == 1 && load8(acct_code(i)) == 0xef;
-}
-
-// AccountInfo::is_empty: nonce 0, balance 0, no code.
+// AccountInfo::is_empty: nonce 0, balance 0, no code (code the witness
+// left out is code).
 fn ca_empty(i: u64) -> u64 {
-    return sx_nonce[i] == 0 && w_is_zero(acct_balance(i)) && acct_code_len(i) == 0;
+    return sx_nonce[i] == 0 && w_is_zero(acct_balance(i)) && acct_code_len(i) == 0 && tp_cmiss[i] == 0;
 }
 
 // set_config_commitment(a20, h32, Precompile) on the loaded slot i.
@@ -553,12 +549,11 @@ fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     let si = ca_slot;
-    if tp_cmiss[si] == 1 {
-        return np_uns(160);                     // code hash without its code
-    }
+    // !is_empty_code_hash && !valid_account_code: code the witness left
+    // out is judged by its code hash (kc_code_ok)
     let cc = tp_cc_ptr(si);
     let reg = hd_iszero(cc, 32) == 0;
-    if acct_code_len(si) != 0 && (reg == 0 || ca_marker(si) == 0) {
+    if (acct_code_len(si) != 0 || tp_cmiss[si] == 1) && kc_code_ok(si) == 0 {
         return np_rev(CA_E_HAS_CODE);
     }
     if reg {
@@ -734,11 +729,8 @@ fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> u64 {
     }
     let cc = tp_cc_ptr(si);
     let reg = hd_iszero(cc, 32) == 0;
-    if acct_code_len(si) != 0 && (reg == 0 || ca_marker(si) == 0) {
+    if kc_code_ok(si) == 0 {
         return TP_MAX;                         // InvalidAccount: code
-    }
-    if reg == 1 && ca_marker(si) == 0 {
-        return TP_MAX;
     }
     if ca_commit_ok(arr, cc) == 0 {
         return TP_MAX;                         // CommitmentMismatch / UnregisteredVersion / InitialAccountMismatch
@@ -802,12 +794,10 @@ fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
     return hd_eq(ca_h + 12, ca_sacct, 20);
 }
 
-// valid_account_code(code_hash, commitment) of slot i.
+// valid_account_code(code_hash, commitment) of slot i (pc_kc.tl, which
+// also judges code the witness left out by its hash).
 fn ca_code_ok(i: u64) -> u64 {
-    if hd_iszero(tp_cc_ptr(i), 32) {
-        return acct_code_len(i) == 0;
-    }
-    return ca_marker(i);
+    return kc_code_ok(i);
 }
 
 // SignatureVerifier::verify_configurable_account(account, hash, bytes) for
@@ -851,7 +841,11 @@ fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
     }
     let e = ca_verify(c, hash32);
     if e == 1 {
-        return np_uns(161);                     // a crypto hook is unavailable
+        // a crypto hook is unavailable: only in builds without
+        // crypto/hooks.tl (node/sources.sh then links crypto_stub_p256.tl);
+        // the node build links crypto/p256.tl and webauthn.tl, which never
+        // answer 1
+        return np_uns(161);
     }
     if e != 0 {
         return np_rev(0x8baa579f);              // InvalidSignature()

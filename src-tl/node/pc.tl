@@ -371,7 +371,8 @@ fn np_group_load(a20: u64, k32: u64) -> u64 {
     return np_sload(a20, k32, np_gl);
 }
 
-// with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash).
+// with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;
+// code a lazy witness left out, tp_cmiss, has a non-empty hash).
 fn np_acct_code(a20: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
@@ -385,7 +386,7 @@ fn np_acct_code(a20: u64) -> u64 {
         }
     }
     np_flag = 0;
-    if acct_code_len(i) > 0 {
+    if acct_code_len(i) > 0 || tp_cmiss[i] == 1 {
         np_flag = 1;
     }
     return NP_OK;

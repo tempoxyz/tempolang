@@ -19,6 +19,8 @@
 //   Z <addr> <caller> <static> <gas> <calldata>  C at any Tempo precompile
 //   M <addr> <slot32> <value32>              set a storage slot of addr (node state)
 //   G <addr> <slot32>                        "G <value32>": the slot as the tx sees it
+//   U <addr>                                 the account's code as a lazy witness that left it
+//                                            out has it: its code hash only (tempo.tl tp_cmiss)
 
 var cd_env: u64;
 var cd_in: u64;        // calldata (64 KiB)
@@ -438,6 +440,21 @@ fn main() -> u64 {
             get_hex(cd_c);
             w_to_be(cd_d, 0, sx_ent(hd_ent(cd_a, cd_c)) + 40);
             put(71); put(32); put_hex(cd_d, 32); put(10);
+        } else if c == 85 {
+            // U <addr>: as tempo.tl tp_miss_acct leaves an account whose
+            // code the iface could not give (tp_load_failed): no code, its
+            // hash in tp_cmiss_h
+            get_hex(cd_a);
+            w_from_be(cd_b, cd_a, 0, 20);
+            let ui = sx_slot(cd_b);
+            if tp_cmiss_h == 0 {
+                tp_cmiss_h = arena_alloc(32 * 65536);
+            }
+            keccak256(acct_code(ui), acct_code_len(ui), tp_cmiss_h + 32 * ui);
+            tp_cmiss[ui] = 1;
+            sx_code[ui] = 0;
+            sx_clen[ui] = 0;
+            hd_zero(cd_b, 64);
         } else if c == 75 {
             // K <origin>: the keychain's transient tx_origin (slot 5;
             // transaction_key, slot 4, stays zero: the root key)
