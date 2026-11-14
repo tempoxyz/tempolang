@@ -585,6 +585,75 @@ fn sjc_inv(n: u64) -> u64 {
     return 0;
 }
 
+// The global-Z R table (k6j_rtab2) against the one built an entry at a
+// time, for R each G-table point: the same points (sjc_same), beta X and -Y
+// beside them, and one Z.
+var sjc_tab: [u64; 160];
+
+fn sjc_tslot(d: u64, w: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        k6v[d * 4 + i] = sjc_tab[w + i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sjc_rtab(n: u64) -> u64 {
+    let t = K6_V + 10;
+    let p = K6_V + 4;
+    let q = K6_V + 7;
+    let i = 0;
+    while i < n fuel 64 {
+        let g = K6_GTAB + 4 * i;
+        ct_k6_copy(K6_RP, g);
+        ct_k6_copy(K6_RP + 1, g + 2);
+        ct_k6_copy(K6_RP + 2, K6_ONE);
+        sjc_check(call2(k6j_rtab2, 0, 0) == 0, 30);
+        let j = 0;
+        while j < 160 fuel 160 {
+            sjc_tab[j] = k6v[K6_RTAB * 4 + j];
+            j = j + 1;
+        }
+        j = 0;
+        while j < 8 fuel 8 {
+            let e = K6_RTAB + 5 * j;
+            ct_k6_mul(t, e, K6_BETA);
+            let ok = k6_eq(t, e + 1);
+            ct_k6_neg(t, e + 2);
+            ok = ok & k6_eq(t, e + 3) & k6_eq(e + 4, K6_RTAB + 4);
+            sjc_check(ok, 31);
+            j = j + 1;
+        }
+        k6_pdbl(K6_RD, K6_RP);
+        ct_k6_copy(K6_ACC, K6_RP);
+        ct_k6_copy(K6_ACC + 1, K6_RP + 1);
+        ct_k6_copy(K6_ACC + 2, K6_ONE);
+        k6_inf = 0;
+        k6_rtab(K6_RTAB);
+        j = 1;
+        while j < 8 fuel 7 {
+            k6_pjadd(K6_RD, K6_RD + 1, K6_RD + 2);
+            k6_rtab(K6_RTAB + 5 * j);
+            j = j + 1;
+        }
+        j = 0;
+        while j < 8 fuel 8 {
+            let e = K6_RTAB + 5 * j;
+            ct_k6_copy(p, e);
+            ct_k6_copy(p + 1, e + 2);
+            ct_k6_copy(p + 2, e + 4);
+            sjc_tslot(q, 20 * j);
+            sjc_tslot(q + 1, 20 * j + 8);
+            sjc_tslot(q + 2, 20 * j + 16);
+            sjc_check(sjc_same(p, q), 32);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn sjc_main() -> u64 {
     sjc_rng = 0x9e3779b97f4a7c15;
     if secp256k1_use_jit() != 1 {
@@ -594,6 +663,7 @@ fn sjc_main() -> u64 {
     sjc_inv(1024);
     sjc_split(4096);
     sjc_points(256);
+    sjc_rtab(64);
     sjc_recover(300);
     sjc_bail();
     let i = 0;

@@ -3064,6 +3064,7 @@ var k6j_mul: u64;
 var k6j_sqrn: u64;
 var k6j_binv: u64;
 var k6j_rtab: u64;
+var k6j_rtab2: u64;
 var k6j_shamir: u64;
 var k6j_naf: u64;
 var k6j_vbase: u64;
@@ -5494,19 +5495,26 @@ fn k6_steps(k: u64, d: u64) -> u64 {
 // the constant table) and b1 R, b2 (lambda R) (window 5 over the per-call
 // table).
 fn k6_shamir(u1: u64, u2: u64) -> u64 {
-    k6_pdbl(K6_RD, K6_RP);
-    ct_k6_copy(K6_ACC, K6_RP);
-    ct_k6_copy(K6_ACC + 1, K6_RP + 1);
-    ct_k6_copy(K6_ACC + 2, K6_ONE);
-    k6_inf = 0;
-    k6_rtab(K6_RTAB);
-    let j = 1;
-    while j < 8 fuel 7 {
-        // (2j + 1) R = (2j - 1) R + 2R: never a doubling or infinity for the
-        // prime order n.
-        k6_pjadd(K6_RD, K6_RD + 1, K6_RD + 2);
-        k6_rtab(K6_RTAB + 5 * j);
-        j = j + 1;
+    // one Z for the whole table (the generated shamir loop needs it)
+    let gz = 0;
+    if k6j_rtab2 != 0 {
+        gz = 1 ^ call2(k6j_rtab2, 0, 0);
+    }
+    if gz == 0 {
+        k6_pdbl(K6_RD, K6_RP);
+        ct_k6_copy(K6_ACC, K6_RP);
+        ct_k6_copy(K6_ACC + 1, K6_RP + 1);
+        ct_k6_copy(K6_ACC + 2, K6_ONE);
+        k6_inf = 0;
+        k6_rtab(K6_RTAB);
+        let j = 1;
+        while j < 8 fuel 7 {
+            // (2j + 1) R = (2j - 1) R + 2R: never a doubling or infinity
+            // for the prime order n.
+            k6_pjadd(K6_RD, K6_RD + 1, K6_RD + 2);
+            k6_rtab(K6_RTAB + 5 * j);
+            j = j + 1;
+        }
     }
     let ng = ec_split(u1, EC_A1, EC_A2);
     let nr = ec_split(u2, EC_B1, EC_B2);
@@ -5528,7 +5536,7 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
     k6_flip[1] = ng >> 1;
     k6_flip[2] = nr & 1;
     k6_flip[3] = nr >> 1;
-    if k6j_shamir == 0 || top == 0 {
+    if k6j_shamir == 0 || top == 0 || gz == 0 {
         k6_steps(top, 0);
         return k6_inf;
     }
