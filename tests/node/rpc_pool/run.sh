@@ -11,9 +11,14 @@
 #     trailing bytes, chain id, intrinsic gas, the gas limit cap, funds,
 #     value, fee token, account and 2D nonce too low), and the gaps filled;
 #   idle (idle/scenario.sh): a chain that mines nothing, so pending entries,
-#     promotions, replaced pending entries and the pending nonce are seen.
+#     promotions, replaced pending entries and the pending nonce are seen;
+#   limits (limits/scenario.sh, also mining nothing): the pool-only limits,
+#     an oversized transaction (over 128 KiB, built by limits/oversized.py),
+#     0x76 access lists over 256 accounts and 256 keys in one entry, and a
+#     valid_after over 120 s past the wall clock (whose bound, the node's
+#     clock, is masked), beside the same kinds inside the limits.
 # tests/node/rpc_filter/run.sh replays them: every answer must be Rust's
 # byte for byte. regen.sh rebuilds a fixture.
 # usage: tests/node/rpc_pool/run.sh <tlc>   (from the repository root)
 set -eu
-exec sh tests/node/rpc_filter/run.sh "$1" tests/node/rpc_pool tests/node/rpc_pool/idle
+exec sh tests/node/rpc_filter/run.sh "$1" tests/node/rpc_pool tests/node/rpc_pool/idle tests/node/rpc_pool/limits
