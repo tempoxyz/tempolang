@@ -957,12 +957,15 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let lw = np_tw(38);
-        w_from_be(lw, s2, 0, 32);
-        if w_fits64(lw) == 0 || w_low64(lw) > 64 {
-            return np_uns(65);
+        if hd_iszero(s2, 28) == 0 {
+            return vc_panic(0x11);              // load_checked_len past u32
         }
-        let ns = w_low64(lw);
+        let ns = np_be(s2 + 24, 8);
+        if ns > 65536 {
+            // reading them takes over 137M gas (2100 a slot, or 1900 each
+            // in an access list), past the 30M transaction cap (T1+)
+            return NP_OOG;
+        }
         // head (9 words) | sequencers (1 + ns) | rpc_url
         let o = np_out;
         hd_zero(o, 32 * 11);
@@ -982,7 +985,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         let ew = np_tw(39);
         w_from_be(ew, eb, 0, 32);
         let i = 0;
-        while i < ns fuel 64 {
+        while i < ns fuel 65536 {
             w_to_be(k, 0, ew);
             let ev = np_pb(29);
             r = np_sload(a, k, ev);
@@ -1016,9 +1019,41 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let last = load8(sv + 31);
         if (last & 1) != 0 {
-            return np_uns(66);                  // long rpc_url
+            // load_bytes_like: a long string's chunks at keccak(slot) + i
+            let ll = vc_long_len(sv);
+            if ll == 0xffffffffffffffff {
+                return vc_panic(0x11);          // calc_string_length UnderOverflow
+            }
+            let nch = (ll + 31) / 32;
+            if nch > 65536 {
+                return NP_OOG;                  // as for the sequencers above
+            }
+            hd_zero(tail, 32);
+            hd_put64be(tail + 24, ll);
+            let cb = np_pb(32);
+            keccak256(k, 32, cb);
+            let cw = np_tw(38);
+            w_from_be(cw, cb, 0, 32);
+            let c = 0;
+            while c < nch fuel 65536 {
+                w_to_be(k, 0, cw);
+                r = np_sload(a, k, tail + 32 + 32 * c);
+                if r != NP_OK {
+                    return r;
+                }
+                w_add(cw, cw, one);
+                c = c + 1;
+            }
+            hd_zero(tail + 32 + ll, 32 * nch - ll);
+            np_out_len = tail - o + 32 + 32 * nch;
+            return NP_OK;
         }
         let sl = last / 2;
+        if sl > 31 {
+            // calc_string_length's Fatal: rpc_url is written by
+            // store_bytes_like, so a short form never says more than 31
+            return np_uns(66);
+        }
         hd_zero(tail, 64);
         hd_put64be(tail + 24, sl);
         hd_copy(tail + 32, sv, sl);
@@ -1028,7 +1063,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return NP_OK;
     }
-    return np_uns(67);
+    return np_unknown(sel);
 }
 
 // ---- fee collection reads (collect_fee_pre_tx) -----------------------------
