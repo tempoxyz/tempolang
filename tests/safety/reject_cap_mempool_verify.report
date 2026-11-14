@@ -6,3 +6,8 @@ fn main line 21 cost 23 traps 4 unproven 1 raw 0
 violation 90 line 19
 summary fns 5 bounded 5 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 9 unproven 1 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1
 effects caps 2 grants 1 sites 3
+infer mp_seen line 6
+infer fin_commit line 12
+infer node_finalized line 15
+infer vt_apply line 18
+infer: 4 functions, 15 lines

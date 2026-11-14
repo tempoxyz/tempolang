@@ -146,3 +146,12 @@ check0 < tests/safety/ok_cap_mempool_final.tl => tests/safety/ok_cap_mempool_fin
 check0 < tests/safety/ok_cap_reack.tl => tests/safety/ok_cap_reack.report
 build0 < tests/safety/ok_cap_mempool_final.tl
 build0 < tests/safety/ok_cap_reack.tl
+# Region facts (tl0c/region.tl): raw sites through parameters, global
+# arrays and arena blocks proven with no attribute; a call passing a short
+# region is 65. Inference: check0 reports a @legacy file's provable functions.
+!1 build0 < tests/safety/reject_region.tl => tests/safety/reject_region.out
+!1 check0 < tests/safety/reject_region.tl => tests/safety/reject_region.report
+build0 < tests/safety/ok_region.tl
+check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
+build0 < tests/safety/ok_infer.tl
+check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report

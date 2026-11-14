@@ -390,6 +390,43 @@ The meter still counts files lexically, so inferred functions are not in its
 share yet. `check0` now runs the enum passes too, so it reads programs with
 enums (the node).
 
+#### Region facts and inference
+
+Raw memory sites (load64, store64, load8, store8) were never provable, so
+no function touching arena or global memory could be checked.
+`src-tl/tl0c/region.tl` gives every address expression a form next to its
+interval: bytes known mapped from it (an `arena_alloc(n)` result, a global
+array's address, or one of those plus a proven offset), or a parameter
+plus an offset at most K. A raw access of W bytes is proven when the form
+covers it; through a parameter it becomes a requirement (that parameter
+has K + W bytes mapped), a summary every call proves from its own region
+or passes on as a requirement on its own parameter, bottom-up over the
+call graph. A `+` the interval prover cannot prove is proven inside a
+region (mapped memory lies below 2^47), and on a parameter becomes an
+overflow need its callers prove by the argument's interval, its region
+or their own parameter. Return values carry the least region of their
+`return`s. Forms live only on stable locals (a parameter never assigned,
+a let declared once and never assigned); parameters get none in a
+function on a call cycle, used as a value (call2 targets), or
+`@trusted`. A function with no requirement gains none, so no `@total`
+function or checked file changes; the generated code is unchanged (the
+node follower's ELF and the bootstrap fixed point are byte-identical).
+
+`tlc check0` then reports the inference: the greatest set of functions
+whose every trap and raw site is proven, that are not on an unproven
+cycle and call only such functions or `@trusted` ones, as `infer NAME line
+L` for each not already marked `@total` and `infer: N functions, L
+lines` (and `region: R raw sites and A additions proven, C call sites
+checked, F functions with requirements`). It also runs the enum passes
+now, which it skipped (any program declaring an enum stopped with error
+15). On the node follower's sources (scripts/node-follow/build.sh, one
+check0 over the concatenated build list): 654 of 3,906 raw sites and 1,712
+additions proven, 993 functions with requirements, and 170 functions (2,144
+lines) in `@legacy` files proven total without an attribute. `tests/safety/ok_region.tl` (parameter, global array and arena
+block, exit 42), `reject_region.tl` (a 16-byte array passed where 32
+bytes are loaded, 65) and `ok_infer.tl` (the infer lines of a `@legacy`
+file) pin it.
+
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
