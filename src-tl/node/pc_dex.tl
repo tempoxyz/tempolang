@@ -1464,7 +1464,7 @@ fn dx_q2b(out: u64, q: u64, tb: u64, up: u64) -> u64 {
     return dx_fits128(out);
 }
 
-fn dx_wmin(out: u64, a: u64, b: u64) -> u64 {
+@total fn dx_wmin(out: u64, a: u64, b: u64) -> u64 {
     if w_lt(a, b) {
         w_copy(out, a);
     } else {

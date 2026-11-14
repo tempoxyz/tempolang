@@ -341,18 +341,21 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 0.3% of src-tl function lines.
+Ratchet: checked >= 0.6% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 869 | 0.4% |
+| checked (by default or `@total`) | 1,436 | 0.6% |
 | `@trusted` | 194 | 0.1% |
-| legacy, unchecked (`@legacy;` files) | 227,187 | 99.5% |
-| total | 228,250 | |
+| legacy, unchecked (`@legacy;` files) | 227,270 | 99.3% |
+| total | 228,900 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
-names and types at compile time and trap at run time.
+names and types at compile time and trap at run time. In src-tl/node/,
+567 of 52,172 function lines (1.1%) are checked: `@total` on the 58
+functions whose every trap site the checker proves and whose callees are
+all checked, in both the follower and the validator builds (from 0).
 
 Trusted functions (`scripts/meter.sh --rows` prints these rows):
 

@@ -935,7 +935,7 @@ fn pr_lane_of(s: u64) -> u64 {
 }
 
 // Empties every lane (the entries stay classified).
-fn pr_lclear() -> u64 {
+@total fn pr_lclear() -> u64 {
     let i = 0;
     while i < PR_LT fuel PR_LT {
         pr_lt[i] = 0;
