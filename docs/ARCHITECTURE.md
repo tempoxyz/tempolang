@@ -45,6 +45,8 @@ document until it has them.
 | EEST blockchain tests (vendored smoke subset) | every test passes, every importer mutant caught | [#79](https://github.com/tempoxyz/tempolang/pull/79) | [f67dc0e482](https://github.com/tempoxyz/tempolang/commit/f67dc0e482) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) (job evm-bc) |
 | Follower synced from peers over devp2p alone (eth/68 blocks, tempo/1 certificates), no RPC | tlnet: 121 blocks from genesis all ok, every one finalized (own or descendant certificate), hashes equal the validators'; tempo v1.18.3 devnet: 1,273 blocks all ok, live lag p50 848 ms / p90 1.07 s | [#276](https://github.com/tempoxyz/tempolang/pull/276) | (next docs change) | CI `test (tlnet)` (tests/node/tlnet/p2p.sh) |
 | EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | (next docs change) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
+| secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | #283 | (next docs change) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
+| secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | #283 | (next docs change) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 
 Unreferenced (no number here, or no run on record):
 
@@ -3097,8 +3099,14 @@ state-gas reservoir.
   secp256k1 recovery (ecrecover, transaction senders) is public data, so it
   may run variable time: `secp256k1_jit.tl` (opt-in, `secp256k1_use_jit()`)
   generates x86-64 for its doublings and additions (field mul/sqr with
-  mulx/adcx/adox when cpuid has BMI2 and ADX), the square root, and a binary
-  extended-Euclid inverse for 1/Z mod p and 1/r mod n, about 28k recoveries/s
+  mulx/adcx/adox when cpuid has BMI2 and ADX), the square root, and a
+  variable-time safegcd inverse for 1/Z mod p and 1/r mod n (Bernstein-Yang
+  divsteps in batches of 62 with libsecp256k1's modinv64_var step, the
+  matrix applied to 5 signed 62-bit limbs with one-operand imul, m's limbs
+  as immediates; 1.5 us an inversion against 3.6-4.1 us for the binary
+  extended Euclid it replaced, so about 5-7 us less per recovery: 15.1k
+  against 13.5k recoveries/s best of seven on the shared Hand at nice 15,
+  medians 13.4k / 12.2k), about 28k recoveries/s
   against 7.6k on the tl0 code (`tests/crypto/secp256k1/run.sh bench`);
   every vector runs on both, and `drivers/secp256k1_jit_check.tl` compares
   the generated routines with the tl0 ones. The whole Strauss-wNAF loop
@@ -3110,8 +3118,28 @@ state-gas reservoir.
   crafts both: R = +-32G). On the shared 2.55 GHz EPYC 8224P Hand, best of
   four: 18.2k recoveries/s against 17.1k before (+6%); per recovery about
   40 us is that loop, 6 us the GLV split and wNAF digits, 5 us the square
-  root of R's y and 5 us the scalars (1/r mod n, u1, u2). Signing stays constant time on
-  the tl0 code.
+  root of R's y and 5 us the scalars (1/r mod n, u1, u2). The GLV split
+  (ec_split) is now exact 64-bit integer arithmetic over the lattice basis
+  (r1 = k - c1 a1 - c2 a2, r2 = -c1 b1 - c2 b2, mod 2^256) instead of three
+  scalar multiplications mod n on 32-bit limbs: 0.3-0.5 us a split against
+  1.6-2.4 us, the same halves and signs (secp256k1_jit_check.tl compares
+  it with the mod-n form on edge and random scalars). With both, an
+  interleaved A/B on the shared Hand (nice 15, best of seven per run, very
+  noisy): 15.6k / 15.7k / 14.1k against 13.7k / 14.5k / 14.8k recoveries/s
+  on main. The R table is built with one Z for all eight entries
+  (`kj_gen_rtab2`, libsecp256k1's odd-multiples table with a global z: 2R
+  is affine on the curve isomorphic under its Z, so the table takes seven
+  madds, and the z-ratios rescale every entry to the last one's Z), and the
+  generated loop runs on the curve isomorphic under that Z: the R-stream
+  additions are madds (8M + 3S against 12M + 4S) and the G-stream ones
+  libsecp256k1's add_zinv (one more M), the accumulator scaled in on entry
+  and back out on exit or a hand-back, which still sees a valid Jacobian
+  table (Z = that Z). Interleaved A/B on the shared Hand (nice 15, eight
+  runs, best of seven per run): median best 17.2k against 16.2k
+  recoveries/s (about 3.6 us less per recovery), median of medians 15.9k
+  against 14.95k; run-to-run spread about 0.5k. `sjc_rtab` compares the
+  table with the one built an entry at a time. Signing stays constant time
+  on the tl0 code.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
   the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
   verification of votes and certificates (`verify.tl`). `simplex_dst` runs

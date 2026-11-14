@@ -2847,48 +2847,161 @@ fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
     return 0;
 }
 
-// d = round(a * g / 2^384) (a, g < 2^256; the result is < 2^129).
-fn ec_mulshift(d: u64, a: u64, g: u64) -> u64 {
-    ct_sk_mulraw(a, g);
-    let v = sk_t[12] + (sk_t[11] >> 31);
-    skf[d * 8] = v & SK_M32;
-    let c = v >> 32;
-    let i = 1;
-    while i < 5 fuel 4 {
-        v = sk_t[12 + i] + c;
-        skf[d * 8 + i] = v & SK_M32;
-        c = v >> 32;
+// k = r1 + r2 * lambda (mod n), as libsecp256k1's
+// secp256k1_scalar_split_lambda, on 64-bit limbs: c1 = round(k g1 / 2^384),
+// c2 = round(k g2 / 2^384), then exactly r1 = k - c1 a1 - c2 a2 and
+// r2 = -c1 b1 - c2 b2 over the lattice basis (a1, b1), (a2, b2) of
+// a + b lambda = 0 mod n (a1 = b2, b1 < 0), computed mod 2^256: both are
+// below 2^128 in size, so a negative one is n - half mod n (libsecp256k1's
+// value above n/2), and each is replaced by its absolute value, its bit in
+// the result (1 for r1, 2 for r2) saying the point must be negated. The
+// same halves as the mod-n form (drivers/secp256k1_jit_check.tl compares).
+var ec_sk: [u64; 4];
+var ec_sp: [u64; 8];
+var ec_sc: [u64; 6];
+var ec_sr: [u64; 8];
+
+// ec_sc[o..o + 3] = round(ec_sk g / 2^384) for g = (g0, g1, g2, g3).
+fn ec_mulshift64(o: u64, g0: u64, g1: u64, g2: u64, g3: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        ec_sp[i] = 0;
         i = i + 1;
     }
-    while i < 8 fuel 3 {
-        skf[d * 8 + i] = 0;
+    i = 0;
+    while i < 4 fuel 4 {
+        let a = ec_sk[i];
+        let c = 0;
+        let j = 0;
+        while j < 4 fuel 4 {
+            let g = g0;
+            if j == 1 { g = g1; }
+            if j == 2 { g = g2; }
+            if j == 3 { g = g3; }
+            let lo = wmul(a, g);
+            let hi = mulhi(a, g);
+            let t = ec_sp[i + j];
+            lo = adc(lo, c, 0);
+            hi = wadd(hi, carry());
+            t = adc(t, lo, 0);
+            c = wadd(hi, carry());
+            ec_sp[i + j] = t;
+            j = j + 1;
+        }
+        ec_sp[i + 4] = c;
         i = i + 1;
     }
+    let r = ec_sp[5] >> 63;
+    let s6 = ec_sp[6];
+    let s7 = ec_sp[7];
+    s6 = adc(s6, r, 0);
+    s7 = adc(s7, 0, carry());
+    ec_sc[o + 2] = carry();
+    ec_sc[o] = s6;
+    ec_sc[o + 1] = s7;
     return 0;
 }
 
-// k = r1 + r2 * lambda (mod n), libsecp256k1's secp256k1_scalar_split_lambda;
-// then each half is replaced by n - half when above n/2, its bit in the
-// result (1 for r1, 2 for r2) saying the point must be negated. Both halves
-// end up <= 2^128.
-fn ec_split(k: u64, r1: u64, r2: u64) -> u64 {
-    ec_mulshift(SK_C1, k, SK_G1);
-    ec_mulshift(SK_C2, k, SK_G2);
-    ct_sc_mul(SK_C1, SK_C1, SK_MB1);
-    ct_sc_mul(SK_C2, SK_C2, SK_MB2);
-    ct_sc_add(r2, SK_C1, SK_C2);
-    ct_sc_mul(r1, r2, SK_LAM);
-    ct_sc_sub(r1, k, r1);
-    let neg = 0;
-    if ct_sk_lt(SK_NH, r1) == 1 {
-        ct_sc_sub(r1, SK_ZERO, r1);
-        neg = 1;
+// ec_sr[o..o + 3] (+)= or (-)= ec_sc[c..c + 2] (x0, x1, x2) mod 2^256
+// (sub 1 subtracts).
+fn ec_macc(o: u64, c: u64, x0: u64, x1: u64, x2: u64, sub: u64) -> u64 {
+    let a0 = ec_sc[c];
+    let a1 = ec_sc[c + 1];
+    let a2 = ec_sc[c + 2];
+    let p0 = wmul(a0, x0);
+    let h00 = mulhi(a0, x0);
+    let l01 = wmul(a0, x1);
+    let h01 = mulhi(a0, x1);
+    let l10 = wmul(a1, x0);
+    let h10 = mulhi(a1, x0);
+    let l02 = wmul(a0, x2);
+    let h02 = mulhi(a0, x2);
+    let l11 = wmul(a1, x1);
+    let h11 = mulhi(a1, x1);
+    let l20 = wmul(a2, x0);
+    let h20 = mulhi(a2, x0);
+    let l12 = wmul(a1, x2);
+    let l21 = wmul(a2, x1);
+    let p1 = adc(h00, l01, 0);
+    let k1 = carry();
+    p1 = adc(p1, l10, 0);
+    k1 = k1 + carry();
+    let p2 = adc(h01, h10, 0);
+    let k2 = carry();
+    p2 = adc(p2, l02, 0);
+    k2 = k2 + carry();
+    p2 = adc(p2, l11, 0);
+    k2 = k2 + carry();
+    p2 = adc(p2, l20, 0);
+    k2 = k2 + carry();
+    p2 = adc(p2, k1, 0);
+    k2 = k2 + carry();
+    let p3 = wadd(wadd(wadd(h02, h11), wadd(h20, l12)), wadd(l21, k2));
+    let r0 = ec_sr[o];
+    let r1 = ec_sr[o + 1];
+    let r2 = ec_sr[o + 2];
+    let r3 = ec_sr[o + 3];
+    if sub == 1 {
+        r0 = sbb(r0, p0, 0);
+        r1 = sbb(r1, p1, carry());
+        r2 = sbb(r2, p2, carry());
+        r3 = sbb(r3, p3, carry());
+    } else {
+        r0 = adc(r0, p0, 0);
+        r1 = adc(r1, p1, carry());
+        r2 = adc(r2, p2, carry());
+        r3 = adc(r3, p3, carry());
     }
-    if ct_sk_lt(SK_NH, r2) == 1 {
-        ct_sc_sub(r2, SK_ZERO, r2);
-        neg = neg | 2;
+    ec_sr[o] = r0;
+    ec_sr[o + 1] = r1;
+    ec_sr[o + 2] = r2;
+    ec_sr[o + 3] = r3;
+    return 0;
+}
+
+// skf slot d = |ec_sr[o..o + 3]|; 1 when it was negative.
+fn ec_sabs(d: u64, o: u64) -> u64 {
+    let neg = ec_sr[o + 3] >> 63;
+    if neg == 1 {
+        let r0 = ec_sr[o];
+        let r1 = ec_sr[o + 1];
+        let r2 = ec_sr[o + 2];
+        let r3 = ec_sr[o + 3];
+        r0 = sbb(0, r0, 0);
+        r1 = sbb(0, r1, carry());
+        r2 = sbb(0, r2, carry());
+        r3 = sbb(0, r3, carry());
+        ec_sr[o] = r0;
+        ec_sr[o + 1] = r1;
+        ec_sr[o + 2] = r2;
+        ec_sr[o + 3] = r3;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        skf[d * 8 + 2 * i] = ec_sr[o + i] & SK_M32;
+        skf[d * 8 + 2 * i + 1] = ec_sr[o + i] >> 32;
+        i = i + 1;
     }
     return neg;
+}
+
+fn ec_split(k: u64, r1: u64, r2: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        ec_sk[i] = skf[k * 8 + 2 * i] | (skf[k * 8 + 2 * i + 1] << 32);
+        ec_sr[i] = ec_sk[i];
+        ec_sr[4 + i] = 0;
+        i = i + 1;
+    }
+    // g1, g2 (libsecp256k1's), then a1 = b2, a2, -b1
+    ec_mulshift64(0, 0xe893209a45dbb031, 0x3daa8a1471e8ca7f, 0xe86c90e49284eb15, 0x3086d221a7d46bcd);
+    ec_mulshift64(3, 0x1571b4ae8ac47f71, 0x221208ac9df506c6, 0x6f547fa90abfe4c4, 0xe4437ed6010e8828);
+    ec_macc(0, 0, 0xe86c90e49284eb15, 0x3086d221a7d46bcd, 0, 1);
+    ec_macc(0, 3, 0x57c1108d9d44cfd8, 0x14ca50f7a8e2f3f6, 1, 1);
+    ec_macc(4, 0, 0x6f547fa90abfe4c3, 0xe4437ed6010e8828, 0, 0);
+    ec_macc(4, 3, 0xe86c90e49284eb15, 0x3086d221a7d46bcd, 0, 1);
+    let neg = ec_sabs(r1, 0);
+    return neg | (ec_sabs(r2, 4) << 1);
 }
 
 // ---- 64-bit limb verification engine ----
@@ -2951,6 +3064,7 @@ var k6j_mul: u64;
 var k6j_sqrn: u64;
 var k6j_binv: u64;
 var k6j_rtab: u64;
+var k6j_rtab2: u64;
 var k6j_shamir: u64;
 var k6j_naf: u64;
 var k6j_vbase: u64;
@@ -5381,19 +5495,26 @@ fn k6_steps(k: u64, d: u64) -> u64 {
 // the constant table) and b1 R, b2 (lambda R) (window 5 over the per-call
 // table).
 fn k6_shamir(u1: u64, u2: u64) -> u64 {
-    k6_pdbl(K6_RD, K6_RP);
-    ct_k6_copy(K6_ACC, K6_RP);
-    ct_k6_copy(K6_ACC + 1, K6_RP + 1);
-    ct_k6_copy(K6_ACC + 2, K6_ONE);
-    k6_inf = 0;
-    k6_rtab(K6_RTAB);
-    let j = 1;
-    while j < 8 fuel 7 {
-        // (2j + 1) R = (2j - 1) R + 2R: never a doubling or infinity for the
-        // prime order n.
-        k6_pjadd(K6_RD, K6_RD + 1, K6_RD + 2);
-        k6_rtab(K6_RTAB + 5 * j);
-        j = j + 1;
+    // one Z for the whole table (the generated shamir loop needs it)
+    let gz = 0;
+    if k6j_rtab2 != 0 {
+        gz = 1 ^ call2(k6j_rtab2, 0, 0);
+    }
+    if gz == 0 {
+        k6_pdbl(K6_RD, K6_RP);
+        ct_k6_copy(K6_ACC, K6_RP);
+        ct_k6_copy(K6_ACC + 1, K6_RP + 1);
+        ct_k6_copy(K6_ACC + 2, K6_ONE);
+        k6_inf = 0;
+        k6_rtab(K6_RTAB);
+        let j = 1;
+        while j < 8 fuel 7 {
+            // (2j + 1) R = (2j - 1) R + 2R: never a doubling or infinity
+            // for the prime order n.
+            k6_pjadd(K6_RD, K6_RD + 1, K6_RD + 2);
+            k6_rtab(K6_RTAB + 5 * j);
+            j = j + 1;
+        }
     }
     let ng = ec_split(u1, EC_A1, EC_A2);
     let nr = ec_split(u2, EC_B1, EC_B2);
@@ -5415,7 +5536,7 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
     k6_flip[1] = ng >> 1;
     k6_flip[2] = nr & 1;
     k6_flip[3] = nr >> 1;
-    if k6j_shamir == 0 || top == 0 {
+    if k6j_shamir == 0 || top == 0 || gz == 0 {
         k6_steps(top, 0);
         return k6_inf;
     }

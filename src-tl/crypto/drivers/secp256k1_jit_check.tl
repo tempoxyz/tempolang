@@ -425,13 +425,245 @@ fn sjc_bail() -> u64 {
 
 // All checks on the generated code (built here; kj_adx_off picks the plain
 // mul forms).
+// The mod-n split (the form secp256k1.tl had before its 64-bit exact one),
+// for sjc_split.
+// d = round(a * g / 2^384) (a, g < 2^256; the result is < 2^129).
+fn sjc_mulshift(d: u64, a: u64, g: u64) -> u64 {
+    ct_sk_mulraw(a, g);
+    let v = sk_t[12] + (sk_t[11] >> 31);
+    skf[d * 8] = v & SK_M32;
+    let c = v >> 32;
+    let i = 1;
+    while i < 5 fuel 4 {
+        v = sk_t[12 + i] + c;
+        skf[d * 8 + i] = v & SK_M32;
+        c = v >> 32;
+        i = i + 1;
+    }
+    while i < 8 fuel 3 {
+        skf[d * 8 + i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// k = r1 + r2 * lambda (mod n), libsecp256k1's secp256k1_scalar_split_lambda;
+// then each half is replaced by n - half when above n/2, its bit in the
+// result (1 for r1, 2 for r2) saying the point must be negated. Both halves
+// end up <= 2^128.
+fn sjc_split_ref(k: u64, r1: u64, r2: u64) -> u64 {
+    sjc_mulshift(SK_C1, k, SK_G1);
+    sjc_mulshift(SK_C2, k, SK_G2);
+    ct_sc_mul(SK_C1, SK_C1, SK_MB1);
+    ct_sc_mul(SK_C2, SK_C2, SK_MB2);
+    ct_sc_add(r2, SK_C1, SK_C2);
+    ct_sc_mul(r1, r2, SK_LAM);
+    ct_sc_sub(r1, k, r1);
+    let neg = 0;
+    if ct_sk_lt(SK_NH, r1) == 1 {
+        ct_sc_sub(r1, SK_ZERO, r1);
+        neg = 1;
+    }
+    if ct_sk_lt(SK_NH, r2) == 1 {
+        ct_sc_sub(r2, SK_ZERO, r2);
+        neg = neg | 2;
+    }
+    return neg;
+}
+
+// ec_split (exact, 64-bit) against the mod-n split on edge scalars (0, 1,
+// n - 1, lambda, n - lambda, 2^255, ...) and random ones: same halves, same
+// negation bits.
+fn sjc_split1(k: u64) -> u64 {
+    let f1 = ec_split(k, 211, 212);
+    let f2 = sjc_split_ref(k, 213, 214);
+    return sjc_check(f1 == f2 && ct_sk_eq(211, 213) && ct_sk_eq(212, 214), 8);
+}
+
+fn sjc_split(n: u64) -> u64 {
+    sjc_split1(SK_LAM);
+    ct_sc_sub(210, SK_ZERO, SK_LAM);
+    sjc_split1(210);
+    ct_sc_sub(210, SK_ZERO, SK_NH);
+    sjc_split1(210);
+    sjc_split1(SK_NH);
+    let i = 0;
+    while i < n fuel 100000 {
+        sjc_nedge(3, i & 15);
+        if i >= 64 {
+            sjc_nedge(3, 8);
+        }
+        let j = 0;
+        while j < 8 fuel 8 {
+            skf[210 * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
+            j = j + 1;
+        }
+        if (i & 32) != 0 {
+            // full 256-bit scalars below n
+            skf[210 * 8 + 7] = skf[210 * 8 + 7] | 0x80000000;
+            if ct_sk_lt(210, SK_N) == 0 {
+                skf[210 * 8 + 7] = 0x7fffffff;
+            }
+        }
+        sjc_split1(210);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Inversions mod p and mod n (the safegcd binv) against the tl0 ones on
+// every edge, a = 2^k and 2^k - 1 for each k, and random operands: the
+// variable-time step and batch count differ for each.
+fn sjc_inv1(a: u64) -> u64 {
+    let d1 = K6_V + 2;
+    let d2 = K6_V + 3;
+    if k6_iszero(a) == 1 {
+        return 0;
+    }
+    k6_vinv(d1, a);
+    ct_k6_inv(d2, a);
+    return sjc_check(k6_eq(d1, d2), 5);
+}
+
+fn sjc_ninv1() -> u64 {
+    if (k6n[3 * 4] | k6n[3 * 4 + 1] | k6n[3 * 4 + 2] | k6n[3 * 4 + 3]) == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < 8 fuel 8 {
+        skf[200 * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
+        j = j + 1;
+    }
+    k6_scinv(201, 200);
+    let save = k6j_binv;
+    k6j_binv = 0;
+    k6_scinv(202, 200);
+    k6j_binv = save;
+    return sjc_check(ct_sk_eq(201, 202), 7);
+}
+
+fn sjc_inv(n: u64) -> u64 {
+    let a = K6_V;
+    let k = 0;
+    while k < 256 fuel 256 {
+        let w = k >> 6;
+        let i = 0;
+        while i < 4 fuel 4 {
+            k6v[a * 4 + i] = 0;
+            k6n[3 * 4 + i] = 0;
+            if i < w {
+                k6v[a * 4 + i] = SK_ONES;
+                k6n[3 * 4 + i] = SK_ONES;
+            }
+            i = i + 1;
+        }
+        // 2^k - 1, then 2^k
+        k6v[a * 4 + w] = (1 << (k & 63)) - 1;
+        k6n[3 * 4 + w] = (1 << (k & 63)) - 1;
+        sjc_inv1(a);
+        sjc_ninv1();
+        i = 0;
+        while i < 4 fuel 4 {
+            k6v[a * 4 + i] = 0;
+            k6n[3 * 4 + i] = 0;
+            i = i + 1;
+        }
+        k6v[a * 4 + w] = 1 << (k & 63);
+        k6n[3 * 4 + w] = 1 << (k & 63);
+        sjc_inv1(a);
+        sjc_ninv1();
+        k = k + 1;
+    }
+    let i = 0;
+    while i < n fuel 100000 {
+        sjc_edge(a, i & 31);
+        sjc_inv1(a);
+        sjc_nedge(3, i & 15);
+        sjc_ninv1();
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The global-Z R table (k6j_rtab2) against the one built an entry at a
+// time, for R each G-table point: the same points (sjc_same), beta X and -Y
+// beside them, and one Z.
+var sjc_tab: [u64; 160];
+
+fn sjc_tslot(d: u64, w: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        k6v[d * 4 + i] = sjc_tab[w + i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sjc_rtab(n: u64) -> u64 {
+    let t = K6_V + 10;
+    let p = K6_V + 4;
+    let q = K6_V + 7;
+    let i = 0;
+    while i < n fuel 64 {
+        let g = K6_GTAB + 4 * i;
+        ct_k6_copy(K6_RP, g);
+        ct_k6_copy(K6_RP + 1, g + 2);
+        ct_k6_copy(K6_RP + 2, K6_ONE);
+        sjc_check(call2(k6j_rtab2, 0, 0) == 0, 30);
+        let j = 0;
+        while j < 160 fuel 160 {
+            sjc_tab[j] = k6v[K6_RTAB * 4 + j];
+            j = j + 1;
+        }
+        j = 0;
+        while j < 8 fuel 8 {
+            let e = K6_RTAB + 5 * j;
+            ct_k6_mul(t, e, K6_BETA);
+            let ok = k6_eq(t, e + 1);
+            ct_k6_neg(t, e + 2);
+            ok = ok & k6_eq(t, e + 3) & k6_eq(e + 4, K6_RTAB + 4);
+            sjc_check(ok, 31);
+            j = j + 1;
+        }
+        k6_pdbl(K6_RD, K6_RP);
+        ct_k6_copy(K6_ACC, K6_RP);
+        ct_k6_copy(K6_ACC + 1, K6_RP + 1);
+        ct_k6_copy(K6_ACC + 2, K6_ONE);
+        k6_inf = 0;
+        k6_rtab(K6_RTAB);
+        j = 1;
+        while j < 8 fuel 7 {
+            k6_pjadd(K6_RD, K6_RD + 1, K6_RD + 2);
+            k6_rtab(K6_RTAB + 5 * j);
+            j = j + 1;
+        }
+        j = 0;
+        while j < 8 fuel 8 {
+            let e = K6_RTAB + 5 * j;
+            ct_k6_copy(p, e);
+            ct_k6_copy(p + 1, e + 2);
+            ct_k6_copy(p + 2, e + 4);
+            sjc_tslot(q, 20 * j);
+            sjc_tslot(q + 1, 20 * j + 8);
+            sjc_tslot(q + 2, 20 * j + 16);
+            sjc_check(sjc_same(p, q), 32);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn sjc_main() -> u64 {
     sjc_rng = 0x9e3779b97f4a7c15;
     if secp256k1_use_jit() != 1 {
         return 2;
     }
     sjc_field(3000);
+    sjc_inv(1024);
+    sjc_split(4096);
     sjc_points(256);
+    sjc_rtab(64);
     sjc_recover(300);
     sjc_bail();
     let i = 0;
