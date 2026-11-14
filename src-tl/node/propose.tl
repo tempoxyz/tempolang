@@ -18,8 +18,8 @@
 // its executor refuses the subblocks metadata system tx and every tx on a
 // subblock nonce key, so the mempool refuses those too.
 //
-// Selection (pr_select), one pass over the mempool in arrival order. Each
-// new entry is decoded once on its own (pr_classify: one transaction whose
+// Selection (pr_select), over the mempool's nonce lanes in arrival order.
+// Each new entry is decoded once on its own (pr_classify: one transaction whose
 // EIP-2718 encoding is its bytes, neither a system nor a subblock tx); its
 // sender is recovered once and handed to the execution as an import.tl
 // sender hint. An entry is taken while the block's gas fits as tempo's
@@ -34,9 +34,13 @@
 //     lane's entries taken before it; one below the lane's nonce in the
 //     parent state is skipped (used), and dropped only when the parent is
 //     the finalized tip (an unfinalized ancestor that used it may still be
-//     nullified, and then it is needed again), one ahead is parked on its lane,
-//     sorted by nonce, and taken right after the entry before it (so
-//     entries that arrive in any order go in in nonce order, in one pass);
+//     nullified, and then it is needed again). The lanes persist across
+//     builds (pr_link, as entries are classified): each holds its entries
+//     sorted by nonce, so a selection reads each lane's nonce once and
+//     touches only the entries at its next nonces, merging the lanes by the
+//     arrival of each one's next entry (a min-heap), which takes entries
+//     that arrived in any order in nonce order at the arrival of the
+//     earlier one, as one pass that parked the later one did;
 //   expiring nonces (0x76, nonce key 2^256-1, from T1): valid_before set,
 //     after the block's timestamp and at most 30 s (300 s from T11) ahead
 //     (else held), nonce 0 before T12, and the replay hash not seen in
@@ -200,17 +204,39 @@ var pr_nxt: [u64; MP_N];           // the next entry parked on its lane
 var pr_bid: u64;                   // selections made
 var pr_out: [u64; MP_N];           // pr_pid when struck while building it
 var pr_pid: u64;                   // proposals built
-// The nonce lanes of one selection (open addressing; pr_hg == pr_bid: in
-// use): the slot of an entry of theirs, the kind, the nonce in the parent
-// state (MP_NONE: not readable), the next nonce the block takes and the
-// entries parked ahead (MP_NONE: none).
-const PR_HN = 262144;              // 2 * MP_N: every entry may be its own lane
-var pr_hk: [u64; PR_HN];
-var pr_hkd: [u64; PR_HN];
-var pr_hst: [u64; PR_HN];
-var pr_hv: [u64; PR_HN];
-var pr_hg: [u64; PR_HN];
-var pr_hpk: [u64; PR_HN];
+// The persistent nonce lanes (pr_link): lane PR_LOOSE holds the entries
+// with no nonce lane (expiring nonces, no readable nonce) in arrival order;
+// every other lane one sender's account nonce or one (sender, nonce key)
+// 2D nonce, its entries sorted by (nonce, arrival). pr_lt maps a lane's key
+// (open addressing) to its index + 1; lanes are only added, and when
+// PR_LMAX are in use the table is built again from the live entries
+// (pr_lcompact). An entry freed in the mempool stays linked until a
+// selection passes it or its slot is classified again (pr_unlink).
+const PR_LOOSE = 0;
+const PR_LMAX = 131073;            // MP_N + 1: every live entry its own lane
+const PR_LT = 262144;              // 2 * MP_N
+const PR_STEPS = 524288;           // 4 * MP_N: heap steps a selection
+var pr_lt: [u64; PR_LT];
+var pr_lkey: u64;                  // PR_LMAX * 64: sender (20), kind (at 24), nonce key (at 32)
+var pr_lhd: [u64; PR_LMAX];        // first entry (MP_NONE: empty)
+var pr_ltl: [u64; PR_LMAX];        // last entry
+var pr_lap: [u64; PR_LMAX];        // its index in pr_lact + 1 (0: empty)
+var pr_lbid: [u64; PR_LMAX];       // pr_bid it was resolved in
+var pr_lst: [u64; PR_LMAX];        // its nonce at the parent (MP_NONE: none, taken as loose)
+var pr_lv: [u64; PR_LMAX];         // the next nonce the block takes
+var pr_lcur: [u64; PR_LMAX];       // its next entry (the heap's)
+var pr_lact: [u64; PR_LMAX];       // the lanes holding entries
+var pr_nact: u64;
+var pr_nl: u64;                    // lanes in use
+var pr_lhf: u64;                   // the fork + 1 the linked entries were classified under
+var pr_eln: [u64; MP_N];           // per entry: its lane + 1 (0: not linked)
+var pr_enx: [u64; MP_N];
+var pr_epv: [u64; MP_N];
+var pr_heap: [u64; PR_LMAX];       // lanes by the arrival of their next entry
+var pr_hkey: [u64; PR_LMAX];
+var pr_nh: u64;
+var vt_n_lanes: u64;               // lanes with entries at the last selection
+var vt_n_lane_steps: u64;          // entries a selection visited (all selections)
 var pr_acct: u64;                  // 64 scratch (state_account)
 var pr_xbuf: u64;                  // MP_MAXTX + 64 scratch
 var pr_k: u64;                     // 32 scratch
@@ -252,6 +278,10 @@ fn pr_init() -> u64 {
     pr_rr = arena_alloc(32);
     pr_bl = arena_alloc(256);
     pr_from = arena_alloc(MP_N * 32);
+    pr_lkey = arena_alloc(PR_LMAX * 64);
+    pr_lhd[PR_LOOSE] = MP_NONE;
+    pr_ltl[PR_LOOSE] = MP_NONE;
+    pr_nl = 1;
     pr_acct = arena_alloc(64);
     pr_nkey = arena_alloc(MP_N * 32);
     pr_xh = arena_alloc(MP_N * 32);
@@ -649,6 +679,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if mp_st[s] == MP_OK && pr_hf[s] == hf + 1 {
         return 1;
     }
+    pr_unlink(s);
     // (pr_select is filling pr_sel: keep its first entry and count)
     let keep = pr_sel[0];
     let keepn = pr_nsel;
@@ -773,12 +804,26 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         }
     }
     mp_st[s] = MP_OK;
+    if pr_lhf == hf + 1 {
+        pr_link(s);
+    }
     return 1;
 }
 
-// The selection's nonce lane of entry s (made on first sight, with the
-// nonce read from the state at the parent).
-fn pr_lane(s: u64) -> u64 {
+// The lane key of entry s at k (64 bytes).
+fn pr_lk_put(k: u64, s: u64) -> u64 {
+    hd_zero(k, 64);
+    mem_copy(k, pr_from + s * 32, 20);
+    store64(k + 24, pr_nchk[s]);
+    if pr_nchk[s] == PR_N_2D {
+        mem_copy(k + 32, pr_nkey + s * 32, 32);
+    }
+    return 0;
+}
+
+// Entry s's nonce lane (added when new), or MP_NONE when PR_LMAX lanes are
+// in use.
+fn pr_lfind(s: u64) -> u64 {
     let a = pr_from + s * 32;
     let kd = pr_nchk[s];
     let kp = pr_nkey + s * 32;
@@ -786,47 +831,355 @@ fn pr_lane(s: u64) -> u64 {
     if kd == PR_N_2D {
         x = x ^ load64(kp) ^ load64(kp + 8) ^ load64(kp + 16) ^ load64(kp + 24);
     }
-    let h = x % PR_HN;
-    while pr_hg[h] == pr_bid fuel PR_HN {
-        let o = pr_hk[h];
-        if pr_hkd[h] == kd && mem_eq(pr_from + o * 32, a, 20) == 1 && (kd != PR_N_2D || mem_eq(pr_nkey + o * 32, kp, 32) == 1) {
-            return h;
+    let h = x % PR_LT;
+    while pr_lt[h] != 0 fuel PR_LT {
+        let l = pr_lt[h] - 1;
+        let k = pr_lkey + l * 64;
+        if load64(k + 24) == kd && mem_eq(k, a, 20) == 1 && (kd != PR_N_2D || mem_eq(k + 32, kp, 32) == 1) {
+            return l;
         }
-        h = (h + 1) % PR_HN;
+        h = (h + 1) % PR_LT;
     }
-    pr_hg[h] = pr_bid;
-    pr_hk[h] = s;
-    pr_hkd[h] = kd;
-    pr_hpk[h] = MP_NONE;
-    pr_hst[h] = MP_NONE;
-    if kd == PR_N_ACCT {
-        if state_account(a, pr_acct, pr_acct + 32) == IF_OK {
-            pr_hst[h] = if_nonce;
-        }
-    } else {
-        hd_nonce_slot(pr_k, a, kp);
-        if state_sload(hd_a_nonce, pr_k, pr_v) == IF_OK && hd_iszero(pr_v, 24) == 1 {
-            pr_hst[h] = hd_be64(pr_v);
-        }
+    if pr_nl >= PR_LMAX {
+        return MP_NONE;
     }
-    pr_hv[h] = pr_hst[h];
-    return h;
+    let l = pr_nl;
+    pr_nl = pr_nl + 1;
+    pr_lt[h] = l + 1;
+    pr_lk_put(pr_lkey + l * 64, s);
+    pr_lhd[l] = MP_NONE;
+    pr_ltl[l] = MP_NONE;
+    pr_lap[l] = 0;
+    pr_lbid[l] = 0;
+    return l;
 }
 
-// Parks entry s on lane h, in nonce order.
-fn pr_park(h: u64, s: u64) -> u64 {
-    if pr_hpk[h] == MP_NONE || pr_non[pr_hpk[h]] >= pr_non[s] {
-        pr_nxt[s] = pr_hpk[h];
-        pr_hpk[h] = s;
+// Entry s's ring position (its arrival order among the live entries).
+fn pr_seq(s: u64) -> u64 {
+    return mp_head + ((s + MP_N - (mp_head & (MP_N - 1))) & (MP_N - 1));
+}
+
+// Takes entry s off its lane (none: nothing); a lane left empty leaves
+// pr_lact.
+fn pr_unlink(s: u64) -> u64 {
+    if pr_eln[s] == 0 {
         return 0;
     }
-    let p = pr_hpk[h];
-    while pr_nxt[p] != MP_NONE && pr_non[pr_nxt[p]] < pr_non[s] fuel MP_N {
-        p = pr_nxt[p];
+    let l = pr_eln[s] - 1;
+    pr_eln[s] = 0;
+    let p = pr_epv[s];
+    let n = pr_enx[s];
+    if p == MP_NONE {
+        pr_lhd[l] = n;
+    } else {
+        pr_enx[p] = n;
     }
-    pr_nxt[s] = pr_nxt[p];
-    pr_nxt[p] = s;
+    if n == MP_NONE {
+        pr_ltl[l] = p;
+    } else {
+        pr_epv[n] = p;
+    }
+    if pr_lhd[l] == MP_NONE && pr_lap[l] != 0 {
+        let i = pr_lap[l] - 1;
+        let m = pr_lact[pr_nact - 1];
+        pr_lact[i] = m;
+        pr_lap[m] = i + 1;
+        pr_nact = pr_nact - 1;
+        pr_lap[l] = 0;
+    }
     return 0;
+}
+
+// 1 when entry a goes before entry b on lane l: nonce, then arrival (the
+// loose lane: arrival).
+fn pr_before(l: u64, a: u64, b: u64) -> u64 {
+    if l != PR_LOOSE && pr_non[a] != pr_non[b] {
+        return pr_non[a] < pr_non[b];
+    }
+    return pr_seq(a) < pr_seq(b);
+}
+
+fn pr_link_to(l: u64, s: u64) -> u64 {
+    pr_eln[s] = l + 1;
+    // arrivals come mostly in order: from the lane's end
+    let p = pr_ltl[l];
+    while p != MP_NONE && pr_before(l, s, p) == 1 fuel MP_N {
+        p = pr_epv[p];
+    }
+    pr_epv[s] = p;
+    if p == MP_NONE {
+        pr_enx[s] = pr_lhd[l];
+        pr_lhd[l] = s;
+    } else {
+        pr_enx[s] = pr_enx[p];
+        pr_enx[p] = s;
+    }
+    if pr_enx[s] == MP_NONE {
+        pr_ltl[l] = s;
+    } else {
+        pr_epv[pr_enx[s]] = s;
+    }
+    if pr_lap[l] == 0 {
+        pr_lact[pr_nact] = l;
+        pr_nact = pr_nact + 1;
+        pr_lap[l] = pr_nact;
+    }
+    return 0;
+}
+
+fn pr_lane_of(s: u64) -> u64 {
+    if pr_nchk[s] == PR_N_ACCT || pr_nchk[s] == PR_N_2D {
+        return pr_lfind(s);
+    }
+    return PR_LOOSE;
+}
+
+// Empties every lane (the entries stay classified).
+fn pr_lclear() -> u64 {
+    let i = 0;
+    while i < PR_LT fuel PR_LT {
+        pr_lt[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < MP_N fuel MP_N {
+        pr_eln[i] = 0;
+        i = i + 1;
+    }
+    pr_nl = 1;
+    pr_lhd[PR_LOOSE] = MP_NONE;
+    pr_ltl[PR_LOOSE] = MP_NONE;
+    pr_lap[PR_LOOSE] = 0;
+    pr_lbid[PR_LOOSE] = 0;
+    pr_nact = 0;
+    return 0;
+}
+
+// The lanes again from the live entries (lanes are never removed one by
+// one): every entry classified under pr_lhf, in ring order.
+var vt_n_lane_compact: u64;
+fn pr_lcompact() -> u64 {
+    vt_n_lane_compact = vt_n_lane_compact + 1;
+    pr_lclear();
+    let q = mp_head;
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] == MP_OK && pr_hf[s] == pr_lhf {
+            pr_link_to(pr_lane_of(s), s);
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// Entries classified under another fork: no lanes, and every live entry is
+// classified again (pr_select, pr_preclassify) under hf.
+fn pr_lreset(hf: u64) -> u64 {
+    pr_lclear();
+    pr_lhf = hf + 1;
+    pr_pcq = mp_head;
+    return 0;
+}
+
+// Links classified entry s on its lane.
+fn pr_link(s: u64) -> u64 {
+    if pr_eln[s] != 0 {
+        return 0;
+    }
+    let l = pr_lane_of(s);
+    if l == MP_NONE {
+        pr_lcompact();               // links s too
+        return 0;
+    }
+    pr_link_to(l, s);
+    return 0;
+}
+
+// 1 when entry s is live and classified for this selection.
+fn pr_live(s: u64) -> u64 {
+    return mp_st[s] == MP_OK && pr_hf[s] == pr_lhf;
+}
+
+// The first live entry of lane l from entry p on (dead ones unlinked).
+fn pr_lnext(p: u64) -> u64 {
+    while p != MP_NONE && pr_live(p) == 0 fuel MP_N {
+        let n = pr_enx[p];
+        pr_unlink(p);
+        p = n;
+    }
+    return p;
+}
+
+fn pr_hless(i: u64, j: u64) -> u64 {
+    return pr_hkey[pr_heap[i]] < pr_hkey[pr_heap[j]];
+}
+
+fn pr_hswap(i: u64, j: u64) -> u64 {
+    let t = pr_heap[i];
+    pr_heap[i] = pr_heap[j];
+    pr_heap[j] = t;
+    return 0;
+}
+
+// Lane l onto the heap at its next entry s.
+fn pr_hpush(l: u64, s: u64) -> u64 {
+    pr_lcur[l] = s;
+    pr_hkey[l] = pr_seq(s);
+    let i = pr_nh;
+    pr_heap[i] = l;
+    pr_nh = pr_nh + 1;
+    while i > 0 fuel 64 {
+        let p = (i - 1) / 2;
+        if pr_hless(i, p) == 0 {
+            return 0;
+        }
+        pr_hswap(i, p);
+        i = p;
+    }
+    return 0;
+}
+
+fn pr_hpop() -> u64 {
+    let l = pr_heap[0];
+    pr_nh = pr_nh - 1;
+    pr_heap[0] = pr_heap[pr_nh];
+    let i = 0;
+    while 2 * i + 1 < pr_nh fuel 64 {
+        let c = 2 * i + 1;
+        if c + 1 < pr_nh && pr_hless(c + 1, c) == 1 {
+            c = c + 1;
+        }
+        if pr_hless(c, i) == 0 {
+            return l;
+        }
+        pr_hswap(i, c);
+        i = c;
+    }
+    return l;
+}
+
+// Counts entry s parked ahead of its lane's next nonce (once).
+fn pr_gap(s: u64) -> u64 {
+    if pr_gapc[s] == 0 {
+        pr_gapc[s] = 1;
+        vt_n_build_gap = vt_n_build_gap + 1;
+    }
+    return 0;
+}
+
+// Lane l stops at a missing nonce before entry s: s and the entries after
+// it are parked (counted from the lane's end back to the first counted one:
+// arrivals join at the end).
+fn pr_gap_lane(l: u64, s: u64) -> u64 {
+    let p = pr_ltl[l];
+    while p != MP_NONE && p != s && pr_gapc[p] == 0 fuel MP_N {
+        if pr_live(p) == 1 {
+            pr_gap(p);
+        }
+        p = pr_epv[p];
+    }
+    return pr_gap(s);
+}
+
+// Lane l reached the heap's top the first time this selection: its nonce at
+// the parent (as tempo's pool reads it), the used entries below it skipped
+// (dropped when the parent is the finalized tip; an unfinalized ancestor's
+// block may be nullified, and then the entry is needed again), and back on
+// the heap at its entry at that nonce.
+fn pr_lresolve(l: u64) -> u64 {
+    pr_lbid[l] = pr_bid;
+    pr_lst[l] = MP_NONE;
+    let p = pr_lnext(pr_lhd[l]);
+    if p == MP_NONE {
+        return 0;
+    }
+    if l != PR_LOOSE {
+        let k = pr_lkey + l * 64;
+        let kd = load64(k + 24);
+        if kd == PR_N_ACCT {
+            if state_account(k, pr_acct, pr_acct + 32) == IF_OK {
+                pr_lst[l] = if_nonce;
+            }
+        } else {
+            hd_nonce_slot(pr_k, k, k + 32);
+            if state_sload(hd_a_nonce, pr_k, pr_v) == IF_OK && hd_iszero(pr_v, 24) == 1 {
+                pr_lst[l] = hd_be64(pr_v);
+            }
+        }
+    }
+    let st = pr_lst[l];
+    if st == MP_NONE {
+        pr_hpush(l, p);
+        return 0;
+    }
+    pr_lv[l] = st;
+    while p != MP_NONE && pr_non[p] < st fuel MP_N {
+        let n = pr_lnext(pr_enx[p]);
+        if pr_out[p] != pr_pid {
+            vt_n_build_stale = vt_n_build_stale + 1;
+            if pr_nanc == 0 {
+                pr_unlink(p);
+                mp_drop(p);
+            }
+        }
+        p = n;
+    }
+    if p == MP_NONE {
+        return 0;
+    }
+    if pr_non[p] > st {
+        pr_gap_lane(l, p);
+        return 0;
+    }
+    pr_hpush(l, p);
+    return 0;
+}
+
+// Lane l's next entry s is at the heap's top: tried, and the lane back on
+// the heap at the entry that follows (the next nonce once s is taken,
+// another at s's nonce when it is not; the loose lane and a lane with no
+// readable nonce: the next entry either way).
+fn pr_lstep(l: u64, s: u64) -> u64 {
+    vt_n_lane_steps = vt_n_lane_steps + 1;
+    let ok = 0;
+    if pr_out[s] != pr_pid && pr_mark[s] != pr_bid {
+        ok = pr_try(s);
+    }
+    let n = pr_enx[s];
+    if pr_live(s) == 0 {
+        pr_unlink(s);
+    }
+    n = pr_lnext(n);
+    if l == PR_LOOSE || pr_lst[l] == MP_NONE {
+        if n != MP_NONE {
+            pr_hpush(l, n);
+        }
+        return ok;
+    }
+    let v = pr_non[s];
+    if ok == 1 {
+        pr_lv[l] = v + 1;
+        while n != MP_NONE && pr_non[n] == v fuel MP_N {
+            n = pr_lnext(pr_enx[n]);  // the same nonce again: taken already
+        }
+        if n == MP_NONE {
+            return ok;
+        }
+        if pr_non[n] == v + 1 {
+            // one that arrived before s waited (parked) for it
+            if pr_seq(n) < pr_seq(s) {
+                pr_gap(n);
+            }
+            pr_hpush(l, n);
+        } else {
+            pr_gap_lane(l, n);
+        }
+        return ok;
+    }
+    if n != MP_NONE && pr_non[n] == v {
+        pr_hpush(l, n);
+    }
+    return ok;
 }
 
 // 1 when holder20's balance of TIP-20 tok20 at the parent covers word w.
@@ -1106,25 +1459,6 @@ fn pr_try(s: u64) -> u64 {
     return 1;
 }
 
-// After lane h took its next nonce: the entries parked at the nonces that
-// follow, in order.
-fn pr_drain(h: u64) -> u64 {
-    while pr_hpk[h] != MP_NONE && pr_nsel < PR_MAXTX fuel MP_N {
-        let p = pr_hpk[h];
-        if pr_non[p] > pr_hv[h] {
-            return 0;
-        }
-        pr_hpk[h] = pr_nxt[p];
-        if pr_non[p] == pr_hv[h] && mp_st[p] != MP_FREE && pr_mark[p] != pr_bid {
-            if pr_try(p) == 0 {
-                return 0;
-            }
-            pr_hv[h] = pr_hv[h] + 1;
-        }
-    }
-    return 0;
-}
-
 // Picks the block's transactions from the mempool into pr_sel.
 // Classifies (decodes, recovers the sender of, pr_classify) the entries
 // that arrived since the last call, in arrival order, for up to max_ms: the
@@ -1140,6 +1474,9 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
     }
     pr_init();
     let hf = imp_hf_at(ts_ms / 1000);
+    if pr_lhf != hf + 1 {
+        pr_lreset(hf);
+    }
     let t0 = imp_now_ms();
     let q = pr_pcq;
     if q < mp_head {
@@ -1148,13 +1485,15 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
     let n = 0;
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
-        if mp_st[s] == MP_NEW {
+        if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
             pr_classify(s, ts_ms, 0, hf);
             n = n + 1;
             if n % 32 == 0 && imp_now_ms() >= t0 + max_ms {
                 q = q + 1;
                 break;
             }
+        } else if mp_st[s] == MP_OK && pr_eln[s] == 0 {
+            pr_link(s);
         }
         q = q + 1;
     }
@@ -1211,10 +1550,45 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     if pr_strict == 1 {
         over = 1;
     }
+    // The arrivals not classified yet (pr_preclassify classifies most
+    // between messages) are classified and linked on their lanes.
     let st0 = imp_now_ms();
+    if pr_lhf != hf + 1 {
+        pr_lreset(hf);
+    }
+    let q = pr_pcq;
+    if q < mp_head {
+        q = mp_head;
+    }
+    let nc = 0;
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        q = q + 1;
+        if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
+            pr_classify(s, ts_ms, view, hf);
+            nc = nc + 1;
+            if vt_sel_ms > 0 && nc % 32 == 0 && imp_now_ms() >= st0 + vt_sel_ms {
+                vt_n_sel_slow = vt_n_sel_slow + 1;
+                break;
+            }
+        } else if mp_st[s] == MP_OK && pr_eln[s] == 0 {
+            pr_link(s);
+        }
+    }
+    pr_pcq = q;
+    // Every lane on the heap at its entry at its nonce in the parent state
+    // (read once a lane a selection), keyed by that entry's arrival.
+    pr_nh = 0;
+    let i = pr_nact;
+    while i > 0 fuel PR_LMAX {
+        i = i - 1;
+        if i < pr_nact {
+            pr_lresolve(pr_lact[i]);
+        }
+    }
+    vt_n_lanes = pr_nact;
     let it = 0;
-    let q = mp_head;
-    while q < mp_tail && pr_nsel < maxn fuel MP_N {
+    while pr_nh > 0 && pr_nsel < maxn fuel PR_STEPS {
         // full: no transaction's gas or bytes fit any more
         if pr_sum + 21000 > pr_glim * over || pr_bytes + 128 > pr_budget {
             vt_n_sel_full = vt_n_sel_full + 1;
@@ -1225,46 +1599,20 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             vt_n_sel_slow = vt_n_sel_slow + 1;
             break;
         }
-        let s = mp_slot(q);
-        q = q + 1;
-        if mp_st[s] == MP_FREE || pr_mark[s] == pr_bid || pr_out[s] == pr_pid || pr_classify(s, ts_ms, view, hf) == 0 {
+        let l = pr_hpop();
+        if pr_lbid[l] != pr_bid {
+            pr_lresolve(l);
             continue;
         }
-        let kd = pr_nchk[s];
-        if kd != PR_N_ACCT && kd != PR_N_2D {
-            pr_try(s);
-            continue;
-        }
-        let h = pr_lane(s);
-        if pr_hst[h] == MP_NONE {
-            pr_try(s);
-            continue;
-        }
-        if pr_non[s] < pr_hst[h] {
-            // used: for good when the parent is the finalized tip; used
-            // by an unfinalized ancestor, it stays (that block may be
-            // nullified, and then the entry is needed again)
-            vt_n_build_stale = vt_n_build_stale + 1;
-            if pr_nanc == 0 {
-                mp_drop(s);
+        let s = pr_lcur[l];
+        if pr_live(s) == 0 {
+            let n = pr_lnext(s);
+            if n != MP_NONE && (l == PR_LOOSE || pr_lst[l] == MP_NONE || pr_non[n] == pr_lv[l]) {
+                pr_hpush(l, n);
             }
             continue;
         }
-        if pr_non[s] > pr_hv[h] {
-            if pr_gapc[s] == 0 {
-                pr_gapc[s] = 1;
-                vt_n_build_gap = vt_n_build_gap + 1;
-            }
-            pr_park(h, s);
-            continue;
-        }
-        if pr_non[s] < pr_hv[h] {
-            continue;                // its nonce is taken already
-        }
-        if pr_try(s) == 1 {
-            pr_hv[h] = pr_hv[h] + 1;
-            pr_drain(h);
-        }
+        pr_lstep(l, s);
     }
     if pr_nsel >= maxn && maxn < PR_MAXTX {
         vt_n_sel_cap = vt_n_sel_cap + 1;
