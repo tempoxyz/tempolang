@@ -2942,6 +2942,7 @@ var k6j_jadd: u64;
 var k6j_mul: u64;
 var k6j_sqrn: u64;
 var k6j_binv: u64;
+var k6j_rtab: u64;
 var k6j_vbase: u64;
 var k6j_nbase: u64;
 
@@ -5309,6 +5310,19 @@ fn k6_scinv(d: u64, a: u64) -> u64 {
 
 // ---- u1 G + u2 R ----
 
+// The R-table entry at slots e..e+4 from K6_ACC: X, beta X, Y, -Y, Z.
+fn k6_rtab(e: u64) -> u64 {
+    if k6j_rtab != 0 {
+        call2(k6j_rtab, k6j_vbase + 32 * e, 0);
+        return 0;
+    }
+    ct_k6_copy(e, K6_ACC);
+    ct_k6_mul(e + 1, K6_ACC, K6_BETA);
+    ct_k6_copy(e + 2, K6_ACC + 1);
+    ct_k6_neg(e + 3, K6_ACC + 1);
+    return ct_k6_copy(e + 4, K6_ACC + 2);
+}
+
 // K6_ACC = u1 G + u2 R (skf scalar slots; R affine in K6_RP); returns 1 when
 // the result is the point at infinity. GLV: u1 = a1 + a2 lambda and
 // u2 = b1 + b2 lambda with halves of at most 128 bits, so one pass of ~130
@@ -5316,27 +5330,18 @@ fn k6_scinv(d: u64, a: u64) -> u64 {
 // the constant table) and b1 R, b2 (lambda R) (window 5 over the per-call
 // table).
 fn k6_shamir(u1: u64, u2: u64) -> u64 {
-    ct_k6_copy(K6_RTAB, K6_RP);
-    k6_vmul(K6_RTAB + 1, K6_RP, K6_BETA);
-    ct_k6_copy(K6_RTAB + 2, K6_RP + 1);
-    ct_k6_neg(K6_RTAB + 3, K6_RP + 1);
-    ct_k6_copy(K6_RTAB + 4, K6_ONE);
     k6_pdbl(K6_RD, K6_RP);
     ct_k6_copy(K6_ACC, K6_RP);
     ct_k6_copy(K6_ACC + 1, K6_RP + 1);
     ct_k6_copy(K6_ACC + 2, K6_ONE);
     k6_inf = 0;
+    k6_rtab(K6_RTAB);
     let j = 1;
     while j < 8 fuel 7 {
         // (2j + 1) R = (2j - 1) R + 2R: never a doubling or infinity for the
         // prime order n.
         k6_pjadd(K6_RD, K6_RD + 1, K6_RD + 2);
-        let e = K6_RTAB + 5 * j;
-        ct_k6_copy(e, K6_ACC);
-        k6_vmul(e + 1, K6_ACC, K6_BETA);
-        ct_k6_copy(e + 2, K6_ACC + 1);
-        ct_k6_neg(e + 3, K6_ACC + 1);
-        ct_k6_copy(e + 4, K6_ACC + 2);
+        k6_rtab(K6_RTAB + 5 * j);
         j = j + 1;
     }
     let ng = ec_split(u1, EC_A1, EC_A2);

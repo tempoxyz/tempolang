@@ -35,6 +35,7 @@
 //   sqrn(&d, &a)    d = a^(2^k), k >= 1 in the count word
 //   binv(&d, &a)    d = 1/a mod m (binary extended Euclid, variable time),
 //                   &m in the argument word; a != 0
+//   rtab(&e, _)     the R-table entry e..e+4 = K6_ACC's X, beta X, Y, -Y, Z
 // Scratch: k6v slots KJ_T..KJ_T + 15 (the tl0 point code uses K6_T only
 // inside its own calls), p and n at slots KJ_PSL and KJ_NSL, the argument
 // words at slot KJ_W.
@@ -82,6 +83,7 @@ var kj_e_jadd: u64;
 var kj_e_mul: u64;
 var kj_e_sqrn: u64;
 var kj_e_binv: u64;
+var kj_e_rtab: u64;
 var kj_adx_ok: u64;
 var kj_adx_off: u64;   // 1: build the plain mul forms even when ADX is there
 
@@ -922,6 +924,24 @@ fn kj_gen_binv(base: u64) -> u64 {
     return at;
 }
 
+// rtab(&e, _): the R-table entry at slots e..e+4 from K6_ACC: X, beta X, Y,
+// -Y, Z.
+fn kj_gen_rtab(base: u64) -> u64 {
+    let at = xj_pos;
+    kj_prologue(base);
+    xj_asm_push(KJ_RDI);
+    kj_mul(KJ_T, K6_ACC, K6_BETA);
+    kj_sub(KJ_T + 1, K6_ZERO, K6_ACC + 1);
+    xj_asm_pop(KJ_RDI);
+    kj_copym(KJ_RDI, 0, KJ_RBX, kj_ds(K6_ACC));
+    kj_copym(KJ_RDI, 32, KJ_RBX, kj_ds(KJ_T));
+    kj_copym(KJ_RDI, 64, KJ_RBX, kj_ds(K6_ACC + 1));
+    kj_copym(KJ_RDI, 96, KJ_RBX, kj_ds(KJ_T + 1));
+    kj_copym(KJ_RDI, 128, KJ_RBX, kj_ds(K6_ACC + 2));
+    kj_epilogue_bail();
+    return at;
+}
+
 // mul(&d, &a), &b in the argument word: the subroutine at sub.
 fn kj_gen_mulentry(base: u64, sub: u64) -> u64 {
     let at = xj_pos;
@@ -1053,7 +1073,9 @@ fn secp256k1_use_jit() -> u64 {
         let o_mul = kj_gen_mulentry(base, kj_off_mul);
         let o_sqrn = kj_gen_sqrn(base);
         let o_binv = kj_gen_binv(base);
+        let o_rtab = kj_gen_rtab(base);
         kj_page = xj_end();
+        kj_e_rtab = kj_page + o_rtab;
         kj_e_binv = kj_page + o_binv;
         kj_e_dbl = kj_page + o_dbl;
         kj_e_madd = kj_page + o_madd;
@@ -1069,6 +1091,7 @@ fn secp256k1_use_jit() -> u64 {
     k6j_mul = kj_e_mul;
     k6j_sqrn = kj_e_sqrn;
     k6j_binv = kj_e_binv;
+    k6j_rtab = kj_e_rtab;
     return 1;
 }
 
@@ -1079,5 +1102,6 @@ fn secp256k1_use_generic() -> u64 {
     k6j_mul = 0;
     k6j_sqrn = 0;
     k6j_binv = 0;
+    k6j_rtab = 0;
     return 0;
 }
