@@ -1,5 +1,5 @@
-// P-384 / SHA-384 test driver (build: rt.tl node/pc_p384.tl drivers/p384_ref32.tl
-// drivers/node_pc_p384.tl; see tests/node/pc/p384.sh). Each stdin line is
+// P-384 / SHA-384 test driver (build: rt.tl node/pc_p384.tl node/pc_p384_jit.tl
+// drivers/p384_ref32.tl drivers/node_pc_p384.tl; see tests/node/pc/p384.sh). Each stdin line is
 //
 //   V <hash48> <r48> <s48> <x48> <y48> <expected>   p384_verify (0 valid, 2 invalid)
 //   H <message hex, "-" if empty> <digest48>          sha384
@@ -11,7 +11,8 @@
 // line N times without the cache (p384_verify_nc) and prints the verify
 // count. With the argument "diff" it runs the differential test below
 // against drivers/p384_ref32.tl (link it before this file) and prints
-// "p384 diff cases=N valid=N big=N hits=N bad=N".
+// "p384 diff cases=N valid=N big=N hits=N bad=N jit=N"; "diff0" runs it
+// with the generated field kernels off (node/pc_p384_jit.tl).
 
 var p384d_pos: u64;
 var p384d_line: u64;
@@ -146,10 +147,15 @@ const PD_S = 352;
 const PD_T = 353;
 const PD_T2 = 354;
 const PD_T3 = 355;
+const PD_KA = 360;   // kernel check operands and results
+const PD_KB = 361;
+const PD_KJ = 362;
+const PD_KT = 363;
+const PD_KE = 370;   // 370..378: its edge values
 const PD_NC = 300;   // crafted signatures kept for the cache pass
 
 var pd_rng: u64;
-var pd_lbl: [u8; 48] = "p384 diff cases= valid= big= hits= bad=";
+var pd_lbl: [u8; 56] = "p384 diff cases= valid= big= hits= bad= jit=";
 var pd_n: u64;
 var pd_valid: u64;
 var pd_bad: u64;
@@ -550,9 +556,116 @@ fn pd_craft_inf(count: u64) -> u64 {
     return 0;
 }
 
+// A random field element: six random limbs, minus p when that is >= p.
+fn pd_rfe(d: u64) -> u64 {
+    let o = d * 6;
+    let i = 0;
+    while i < 6 fuel 6 {
+        p384v[o + i] = pd_rand();
+        i = i + 1;
+    }
+    if (pd_rand() & 3) == 0 {
+        // the top three limbs all ones (just below p or above)
+        p384v[o + 3] = 0xffffffffffffffff;
+        p384v[o + 4] = 0xffffffffffffffff;
+        p384v[o + 5] = 0xffffffffffffffff;
+    }
+    if p384_lt(d, P384_P) == 0 {
+        p384_subi(d, d, P384_P);
+    }
+    return 0;
+}
+
+var pd_kn: u64;
+
+// One operand pair: each kernel (through the dispatching functions) against
+// its tl0 body, also with d aliasing a; the mod-n product on a, b reduced
+// mod n. Counts mismatches in pd_bad.
+fn pd_kpair(a: u64, b: u64) -> u64 {
+    let ka = PD_KA;
+    let kb = PD_KB;
+    p384_copy(ka, a);
+    p384_copy(kb, b);
+    let k = 0;
+    while k < 6 fuel 6 {
+        if k == 0 {
+            p384_fmul(PD_KJ, ka, kb);
+            p384_fmul_tl(PD_KT, ka, kb);
+        } else if k == 1 {
+            p384_fsqr(PD_KJ, ka);
+            p384_fsqr_tl(PD_KT, ka);
+        } else if k == 2 {
+            p384_fadd(PD_KJ, ka, kb);
+            p384_fadd_tl(PD_KT, ka, kb);
+        } else if k == 3 {
+            p384_fsub(PD_KJ, ka, kb);
+            p384_fsub_tl(PD_KT, ka, kb);
+        } else if k == 4 {
+            p384_copy(PD_KJ, ka);
+            p384_fmul(PD_KJ, PD_KJ, kb);
+            p384_fmul_tl(PD_KT, ka, kb);
+        } else {
+            if p384_lt(ka, P384_N) == 0 {
+                p384_subi(ka, ka, P384_N);
+            }
+            if p384_lt(kb, P384_N) == 0 {
+                p384_subi(kb, kb, P384_N);
+            }
+            p384_nmul(PD_KJ, ka, kb);
+            p384_nmul_tl(PD_KT, ka, kb);
+        }
+        pd_kn = pd_kn + 1;
+        if p384_eq(PD_KJ, PD_KT) == 0 {
+            pd_bad = pd_bad + 1;
+            put('K');
+            put(' ');
+            put_num(k);
+            put('\n');
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The kernels of node/pc_p384_jit.tl against the tl0 bodies: every pair of
+// edge values (0, 1, n - 1, n, n + 1, p - 1, 2^383, R mod p, R^2 mod p),
+// then count random pairs. Returns the operations compared (0 when the
+// kernels are off).
+fn pd_jitdiff(count: u64) -> u64 {
+    if p384j_mul == 0 {
+        return 0;
+    }
+    p384_copy(PD_KE, PD_SV);
+    p384_copy(PD_KE + 1, PD_SV + 1);
+    p384_copy(PD_KE + 2, PD_SV + 2);
+    p384_copy(PD_KE + 3, PD_SV + 3);
+    p384_copy(PD_KE + 4, PD_SV + 4);
+    p384_copy(PD_KE + 5, PD_SV + 5);
+    p384_copy(PD_KE + 6, PD_SV + 9);
+    p384_copy(PD_KE + 7, P384_ONEM);
+    p384_copy(PD_KE + 8, P384_R2P);
+    let i = 0;
+    while i < 9 fuel 9 {
+        let j = 0;
+        while j < 9 fuel 9 {
+            pd_kpair(PD_KE + i, PD_KE + j);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < count fuel 1000000 {
+        pd_rfe(PD_C);
+        pd_rfe(PD_T3);
+        pd_kpair(PD_C, PD_T3);
+        i = i + 1;
+    }
+    return pd_kn;
+}
+
 fn pd_word(s: u64, e: u64) -> u64 {
     let i = s;
-    while i < e fuel 48 {
+    while i < e fuel 56 {
         put(pd_lbl[i]);
         i = i + 1;
     }
@@ -587,6 +700,7 @@ fn pd_init() -> u64 {
 // P384_CN of them so entries were replaced). Prints the summary; 1 on any
 // mismatch.
 fn pd_finish() -> u64 {
+    let kn = pd_jitdiff(20000);
     pd_craft(PD_NC);
     let big = pd_craft_big(6);
     pd_craft_inf(8);
@@ -610,6 +724,8 @@ fn pd_finish() -> u64 {
     put_num(p384_nhit);
     pd_word(34, 39);
     put_num(pd_bad);
+    pd_word(39, 44);
+    put_num(kn);
     put('\n');
     flush();
     if pd_bad != 0 || big == 0 || p384_nhit == 0 {
@@ -635,6 +751,10 @@ fn main() -> u64 {
         argv(1, p384d_arg, 0, 16);
         if p384d_arg[0] == 'd' {
             diff = 1;
+            // "diff0": the tl0 field bodies (kernels off)
+            if p384d_arg[4] == '0' {
+                p384_nojit = 1;
+            }
             pd_init();
         }
     }
