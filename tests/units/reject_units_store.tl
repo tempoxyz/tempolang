@@ -1,4 +1,4 @@
-// expect: error 110
+// tl0c: error 110 line 7.
 unit Gas;
 unit Nonce;
 var used: Gas;

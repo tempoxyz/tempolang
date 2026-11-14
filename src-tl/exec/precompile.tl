@@ -12,7 +12,7 @@
 
 const PC_OUT_CAP = 1048576;
 
-var pc_gas: u64;
+var pc_gas: Gas;
 var pc_out: u64;
 var pc_out_len: u64;
 var pc_ready: u64;
@@ -189,7 +189,7 @@ fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
 
 // --- dispatch ---
 
-fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: u64) -> u64 {
+fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
     pc_gas = 0;
     pc_out_len = 0;
     if n == 2 || n == 3 || n == 4 {

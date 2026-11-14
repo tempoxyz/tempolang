@@ -1,4 +1,4 @@
-// expect: error 112
+// tl0c: error 112 line 9.
 unit Gas;
 unit BlockNum;
 fn refund(g: Gas) -> Gas {

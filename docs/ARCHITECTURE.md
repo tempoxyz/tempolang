@@ -197,6 +197,49 @@ allocation), so a program without them compiles as before:
 
 u256.tl's limb functions carry `@total`/`@bound` contracts.
 
+#### Units and sealed types
+
+`src-tl/tl0c/units.tl` is a checker pass that runs on every tl0 program
+(no attribute needed; a program that declares no units is untouched). A
+unit is a name for u64 that the code generator never sees (p_ty maps it to
+u64), so the ELF is byte for byte the same: the node built with the
+annotations is identical to the node built without them.
+
+    unit Gas;                    // a quantity
+    unit Wei = Gas * GasPrice;   // a product unit: Gas * GasPrice is Wei
+    sealed TxValid = tx_run;     // a token only tx_run can make
+    sealed T;                    // a token only T's own file can make
+
+Each expression gets a unit (plain u64 for unannotated code and literals,
+which mix with every unit, so annotations can be added a signature at a
+time). Errors: 110 a store of unit B into A, 111 A + B, A - B or A
+compared with B, 112 an argument of unit B for a parameter of A, 113 a
+return of B from a function of A, 114 a unit declared twice, 115 a plain
+u64 turned into a sealed type outside its validator, 116 a sealed value
+passed on before its 0 (invalid) case was ruled out (it must be a name X
+under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). Struct
+fields are not tracked yet. `tlc check0` ends with "units: D types (S
+sealed), A annotations, C checked sites".
+
+Past bugs it rejects (tests/units, run by src-tl/tests/units.run: each
+reject_X.tl is the buggy shape and must stop with its error and line,
+each ok_X.tl the fixed one and must build):
+
+| bug | runtime fix | rule | test |
+|---|---|---|---|
+| transactions signed for another chain were executed | #145 | exec/tx.tl: tz_apply takes a `ChainOk` only tz_chain_ok makes (115), and only once checked (116) | reject_chain_skipped, reject_chain_unchecked |
+| a second path applies a transaction without the checks | (class) | tz_apply takes a `TxValid` only tx_run makes (115) | reject_tx_bypass |
+| the resolver took a block whose body a peer changed | #225 | the take step takes a `BodyOk` only the hash and body check makes (115) | reject_body_unchecked (a model: net/resolver.tl is not converted yet) |
+| gas mixed with timestamps, ms with s, nonces or block numbers | (class) | units, 110 to 113 | reject_units_* |
+
+Applied in the node (the program scripts/node-follow/build.sh builds): 7
+types (2 sealed), 35 annotations (exec/abi.tl's units; gas in evm.tl's
+frames and calls, precompile.tl, tempo.tl, trace.tl, tx.tl,
+tempo_iface_stub.tl, node/pc.tl and node/handler.tl's fee hooks; Millis in
+node/import.tl), 211 checked sites. It proves only these units and this
+type-state: a check inside tx_run that is wrong or missing, other than the
+chain id, is still caught only by EEST, replay and the oracle.
+
 ### Consensus (src-tl/consensus, src-tl/proto)
 
 Tempo runs commonware-consensus 2026.10.0 Simplex per epoch

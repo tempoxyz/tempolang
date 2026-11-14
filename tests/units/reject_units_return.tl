@@ -1,4 +1,4 @@
-// expect: error 113
+// tl0c: error 113 line 5.
 unit Gas;
 unit Timestamp;
 fn deadline(t: Timestamp) -> Gas {
