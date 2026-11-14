@@ -504,8 +504,9 @@ fi
 # and chunks (snap), a state dump (plain, or tempo's hashed state with
 # changeset preimages) to a follower snapshot (snapconv), and raw
 # transactions sent to a validator's RPC built into its proposals
-# (val_rpc).
-for g in ca chan devnet dkg fee fin keychain paths rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+# (val_rpc); the mainnet box scripts (scripts/node-replay/box-*.sh)
+# replaying pinned blocks against a stand-in RPC (replaybox).
+for g in ca chan devnet dkg fee fin keychain paths replaybox rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;

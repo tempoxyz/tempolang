@@ -19,6 +19,7 @@
 #      blocks (default 50000), at the end, and at a stop on a bad block that
 #      committed nothing (its parent); when SNAP exists at start the replay
 #      resumes from it (its state root checked) and fetches from its block + 1.
+#      LIVE_RPC: the RPC followed live (default the same RPC)
 #      SENDERS: n > 0 recovers the senders of the replayed blocks in n
 #      drivers/node_senders.tl processes beside the follower
 #      (scripts/node-replay/senders.sh; SBIN: a built one); default 0.
@@ -64,7 +65,7 @@ head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application
       [ "$FOLLOW" = 1 ] || break
       echo "replay: following live from $NEXT" >&2
       echo "L"
-      PRE=0 FIN=1 sh "$R/scripts/node-follow/fetch-live.sh" "$RPC" "$NEXT" 0
+      PRE=0 FIN=1 sh "$R/scripts/node-follow/fetch-live.sh" "${LIVE_RPC:-$RPC}" "$NEXT" 0
       break
     fi
   done
