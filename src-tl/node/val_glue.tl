@@ -81,6 +81,7 @@ var vg_m_fin: [u8; 32] = " final ok/pending/fail ";
 var vg_m_blk: [u8; 32] = " blocks committed ";
 var vg_m_back: [u8; 16] = " backfill ";
 var vg_m_code: [u8; 16] = " code ";
+var vg_m_slots: [u8; 32] = " slots full/evicted ";
 
 fn vg_puts(s: u64) -> u64 {
     let i = 0;
@@ -129,6 +130,10 @@ fn vg_stats(force: u64) -> u64 {
     na_enum(vg_back);
     na_eputs(bufaddr(vg_m_code));
     na_enum(vt_last_code);
+    na_eputs(bufaddr(vg_m_slots));
+    na_enum(vt_n_full);
+    na_eput(47);
+    na_enum(vt_n_evict);
     na_eput(10);
     na_eflush();
     return 0;

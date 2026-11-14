@@ -78,6 +78,7 @@ var vt_ctx_leader: u64;     // 32: the leader's ed25519 key
 var vt_n_block: u64;
 var vt_n_baddig: u64;
 var vt_n_full: u64;
+var vt_n_evict: u64;
 var vt_n_verify: u64;
 var vt_n_valid: u64;
 var vt_n_invalid: u64;
@@ -126,6 +127,28 @@ fn vt_free_slot() -> u64 {
         i = i + 1;
     }
     return VT_NONE;
+}
+
+// Every slot taken: frees the one holding the greatest height when that
+// is above num and returns it, else VT_NONE. A node far behind holds
+// blocks near the network's tip (proposals, certificates' blocks) that
+// it cannot commit yet; the blocks it commits next, from its tip up,
+// must still fit. An evicted block is fetched again when it is wanted.
+fn vt_evict(num: u64) -> u64 {
+    let m = VT_NONE;
+    let i = 0;
+    while i < VT_N fuel VT_N {
+        if vt_st[i] != VT_EMPTY && (m == VT_NONE || vt_num[i] > vt_num[m]) {
+            m = i;
+        }
+        i = i + 1;
+    }
+    if m == VT_NONE || vt_num[m] <= num {
+        return VT_NONE;
+    }
+    vt_st[m] = VT_EMPTY;
+    vt_n_evict = vt_n_evict + 1;
+    return m;
 }
 
 // Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
@@ -177,6 +200,9 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
         return 0;
     }
     let s = vt_free_slot();
+    if s == VT_NONE {
+        s = vt_evict(num);
+    }
     if s == VT_NONE {
         vt_n_full = vt_n_full + 1;
         return 0;
