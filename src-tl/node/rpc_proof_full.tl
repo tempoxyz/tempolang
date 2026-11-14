@@ -1,0 +1,108 @@
+// node/rpc_proof.tl's seam (pf_*) over the full state (node/state_full.tl
+// on store/state.tl): the account trie (st_atrie) and each account's storage
+// trie (its record's ST_A_SNODE) are mpt_mem.tl tries that state_root keeps
+// in step with the tables, so a proof is the encoding of every node on the
+// key's path, read off the tries as they stand at the head. Every account
+// and slot is known: nothing answers unavailable.
+
+var pf_nib: u64;      // 64 nibbles of the hashed key
+var pf_h: u64;        // 64 scratch
+
+fn pf_ready() -> u64 {
+    if pf_nib == 0 {
+        pf_nib = arena_alloc(64);
+        pf_h = arena_alloc(64);
+    }
+    // a no-op after a block's own state_root; after an eth_call's abort it
+    // replays the restored records (same values) into the tries
+    if state_root(pf_h) != IF_OK {
+        return 1;
+    }
+    return 0;
+}
+
+// The account record of addr20 when it exists, else 0.
+fn pf_rec(addr20: u64) -> u64 {
+    let a = st_aget(addr20);
+    if a == 0 || load64(a + ST_A_EXISTS) == 0 {
+        return 0;
+    }
+    return a;
+}
+
+// 1 exists (fields into pf_nonce, pf_bal, pf_ch, pf_sroot), 0 absent (all
+// zero, as reth answers an absent account).
+fn pf_account(addr20: u64) -> u64 {
+    let a = pf_rec(addr20);
+    if a == 0 {
+        pf_nonce = 0;
+        st_zero32(bufaddr(pf_bal));
+        st_zero32(bufaddr(pf_ch));
+        st_zero32(bufaddr(pf_sroot));
+        return 0;
+    }
+    pf_nonce = load64(a + ST_A_NONCE);
+    st_cp32(bufaddr(pf_bal), a + ST_A_BAL);
+    st_cp32(bufaddr(pf_ch), a + ST_A_CH);
+    let save = mm_root_node;
+    mm_root_node = load64(a + ST_A_SNODE);
+    mm_root(bufaddr(pf_sroot));
+    mm_root_node = save;
+    return 1;
+}
+
+// Writes (rj_hex) every node on the path of keccak(k, kl) in the trie n.
+fn pf_walk(n: u64, k: u64, kl: u64) -> u64 {
+    keccak256(k, kl, pf_h);
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(pf_nib + 2 * i, load8(pf_h + i) >> 4);
+        store8(pf_nib + 2 * i + 1, load8(pf_h + i) & 15);
+        i = i + 1;
+    }
+    let d = 0;
+    while n != 0 fuel 130 {
+        let save = mpt_sp;
+        let e = mpt_alloc(mm_bound(n));
+        let el = mm_enc(n, e);
+        rj_hex(e, el);
+        mpt_sp = save;
+        let t = mm_w(n, 0);
+        if t == MM_BRANCH {
+            if d >= 64 {
+                return 0;
+            }
+            n = mm_w(n, 6 + load8(pf_nib + d));
+            d = d + 1;
+        } else if t == MM_EXT {
+            let pl = mm_w(n, 1);
+            if d + pl > 64 || mem_eq(mm_w(n, 2), pf_nib + d, pl) == 0 {
+                return 0;
+            }
+            d = d + pl;
+            n = mm_w(n, 5);
+        } else {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+fn pf_acct_nodes(addr20: u64) -> u64 {
+    return pf_walk(st_atrie, addr20, 20);
+}
+
+fn pf_slot(addr20: u64, key32: u64, out32: u64) -> u64 {
+    if state_sload(addr20, key32, out32) != IF_OK {
+        return 1;
+    }
+    return 0;
+}
+
+fn pf_slot_nodes(addr20: u64, key32: u64) -> u64 {
+    let a = pf_rec(addr20);
+    if a == 0 {
+        return 0;
+    }
+    return pf_walk(load64(a + ST_A_SNODE), key32, 32);
+}

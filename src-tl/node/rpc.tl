@@ -2132,6 +2132,7 @@ fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_getTxCount) == 1 { return m_tx_count(); }
     if rq_eq(m, mn, rn_call) == 1 { return m_call(0); }
     if rq_eq(m, mn, rn_estimateGas) == 1 { return m_call(1); }
+    if rq_eq(m, mn, rn_getProof) == 1 { return m_get_proof(); }
     if rq_eq(m, mn, rn_netVersion) == 1 { return m_net_version(); }
     if rq_eq(m, mn, rn_syncing) == 1 { return rj_bool(0); }
     if rq_eq(m, mn, rn_sha3) == 1 { return m_sha3(); }
