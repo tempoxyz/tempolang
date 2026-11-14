@@ -1041,6 +1041,12 @@ fn st_compact() -> u64 {
     st_atrie = 0;
     st_dan = 0;
     st_dsn = 0;
+    if st_need_hash == 1 {
+        if st_par_w < 2 || st_sfd == 0 || st_par_hash(st_par_w) != 0 {
+            st_hash_range(0, st_sn);
+        }
+        st_need_hash = 0;
+    }
     if st_par_w > 1 && st_pcnt != 0 && st_compact_par() == 0 {
         let j = 0;
         while j < st_an fuel 1099511627776 {
@@ -1118,6 +1124,122 @@ var st_plen: [u64; 64];
 var st_ppid: [u64; 64];
 var st_pload: [u64; 64];  // slots per worker
 var st_pres: u64;           // shared: 8 per worker, bytes used + 1 (0: failed)
+
+// A loader that leaves the slots' trie keys unhashed (st_need_hash, the
+// parallel path) has them hashed by st_compact first: in st_par_w forked
+// workers over contiguous ranges of the slot slab, which st_share_slab
+// maps shared (a memfd) before the load's first slot, or here in one
+// process. The slab is mapped private again after the rebuild.
+var st_need_hash: u64;
+var st_sfd: u64;            // the slab's memfd while shared (0: private)
+var st_slen: u64;
+var st_hsrc: u64;           // 8 x SN-sized batches of keccak256_many
+var st_hlen: u64;
+var st_hdst: u64;
+const ST_HB = 4096;
+
+// 0: the slot slab is shared until st_unshare_slab; 1: not (left private).
+fn st_share_slab() -> u64 {
+    if st_sfd != 0 || st_sn != 0 {
+        return 1;
+    }
+    let len = (ST_S_SIZE * st_cfg_slots + 8 + 4095) / 4096 * 4096;
+    let nm = st_tmp + 1536;
+    store64(nm, 0x62616c7374736c74);
+    store64(nm + 8, 0);
+    let fd = syscall6(319, nm, 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 1;
+    }
+    if syscall6(77, fd, len, 0, 0, 0, 0) != 0 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    // MAP_SHARED | MAP_FIXED
+    if syscall6(9, st_sslab, len, 3, 0x11, fd, 0) != st_sslab {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    st_sfd = fd;
+    st_slen = len;
+    return 0;
+}
+
+fn st_unshare_slab() -> u64 {
+    if st_sfd == 0 {
+        return 0;
+    }
+    // MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE: the same pages, copy on write
+    syscall6(9, st_sslab, st_slen, 3, 0x4012, st_sfd, 0);
+    syscall6(3, st_sfd, 0, 0, 0, 0, 0);
+    syscall6(28, st_sslab, st_slen, 14, 0, 0, 0);
+    st_sfd = 0;
+    return 0;
+}
+
+// keccak(slot) into the slot records lo..hi of the slab.
+fn st_hash_range(lo: u64, hi: u64) -> u64 {
+    if st_hsrc == 0 {
+        st_hsrc = mmap(24 * ST_HB);
+        st_hlen = st_hsrc + 8 * ST_HB;
+        st_hdst = st_hlen + 8 * ST_HB;
+    }
+    let i = lo;
+    while i < hi fuel 1099511627776 {
+        let m = hi - i;
+        if m > ST_HB {
+            m = ST_HB;
+        }
+        let q = 0;
+        while q < m fuel ST_HB {
+            let s = st_sslab + ST_S_SIZE * (i + q);
+            store64(st_hsrc + 8 * q, s + ST_S_RAW);
+            store64(st_hlen + 8 * q, 32);
+            store64(st_hdst + 8 * q, s + ST_S_HSLOT);
+            q = q + 1;
+        }
+        keccak256_many(m, st_hsrc, st_hlen, st_hdst);
+        i = i + m;
+    }
+    return 0;
+}
+
+// 0: every slot hashed by nw workers.
+fn st_par_hash(nw: u64) -> u64 {
+    if nw > ST_PAR_MAX {
+        nw = ST_PAR_MAX;
+    }
+    let ok = 1;
+    let w = 0;
+    while w < nw fuel ST_PAR_MAX {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            st_hash_range(st_sn * w / nw, st_sn * (w + 1) / nw);
+            syscall6(231, 0, 0, 0, 0, 0, 0);
+        }
+        if slt(pid, 0) == 1 {
+            ok = 0;
+            st_ppid[w] = 0;
+        } else {
+            st_ppid[w] = pid;
+        }
+        w = w + 1;
+    }
+    let st = st_tmp + 1600;
+    w = 0;
+    while w < nw fuel ST_PAR_MAX {
+        if st_ppid[w] != 0 {
+            store64(st, 0);
+            while syscall6(61, st_ppid[w], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            if (load64(st) & 65535) != 0 {
+                ok = 0;
+            }
+        }
+        w = w + 1;
+    }
+    return 1 - ok;
+}
 
 fn st_load_count(a: u64, k: u64) -> u64 {
     if st_pcnt == 0 {
@@ -1615,6 +1737,7 @@ fn st_load_done(number: u64) -> u64 {
     if st_pmode == 0 {
         st_compact();
     }
+    st_unshare_slab();
     st_root_ok = 0;
     return 0;
 }

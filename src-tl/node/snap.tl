@@ -580,6 +580,13 @@ fn snap_load() -> u64 {
     let p = h + SN_HDR;
     let end = h + size - 16;
     let hk = sn_scr + 32;
+    // with workers the slots' trie keys are hashed in them (st_compact),
+    // over the slot slab shared while the load runs
+    let nohash = 0;
+    if sn_par > 1 && st_share_slab() == 0 {
+        nohash = 1;
+        st_need_hash = 1;
+    }
     let i = 0;
     while i < na fuel 1099511627776 {
         if p + acc > end {
@@ -625,7 +632,9 @@ fn snap_load() -> u64 {
                 store64(sn_kdst + 8 * q, sn_kout + 32 * q);
                 q = q + 1;
             }
-            keccak256_many(m, sn_ksrc, sn_klen, sn_kdst);
+            if nohash == 0 {
+                keccak256_many(m, sn_ksrc, sn_klen, sn_kdst);
+            }
             // and the records already in those cells (probe compares keys)
             q = 0;
             while q < m fuel SN_KB {
