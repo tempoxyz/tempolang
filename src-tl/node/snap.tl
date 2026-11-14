@@ -45,6 +45,11 @@ const SN_ACC = 144;
 const SN_ACC1 = 112;   // TLSNAP01: no commitment
 
 var sn_ready: u64;
+const SN_KB = 4096;    // slot keys hashed per keccak256_many call on load
+var sn_ksrc: u64;
+var sn_klen: u64;
+var sn_kdst: u64;
+var sn_kout: u64;
 var sn_buf: u64;       // write buffer
 var sn_n: u64;
 var sn_fd: u64;
@@ -65,6 +70,10 @@ fn sn_init() -> u64 {
     if sn_ready == 1 {
         return 0;
     }
+    sn_ksrc = mmap(8 * SN_KB);
+    sn_klen = mmap(8 * SN_KB);
+    sn_kdst = mmap(8 * SN_KB);
+    sn_kout = mmap(32 * SN_KB);
     sn_buf = mmap(SN_BUF);
     sn_path = arena_alloc(4096);
     sn_tmp = arena_alloc(4096);
@@ -494,14 +503,30 @@ fn snap_load() -> u64 {
         if k > (end - p) / 64 {
             return sn_bad(num);
         }
+        // the slots' trie keys hashed SN_KB at a time (keccak256_many)
         let j = 0;
         while j < k fuel 1099511627776 {
-            st_keccak256(p, 32, hk);
-            if st_load_slot(a, p, hk, p + 32) == 0 {
-                return sn_bad(num);
+            let m = k - j;
+            if m > SN_KB {
+                m = SN_KB;
             }
-            p = p + 64;
-            j = j + 1;
+            let q = 0;
+            while q < m fuel SN_KB {
+                store64(sn_ksrc + 8 * q, p + 64 * q);
+                store64(sn_klen + 8 * q, 32);
+                store64(sn_kdst + 8 * q, sn_kout + 32 * q);
+                q = q + 1;
+            }
+            keccak256_many(m, sn_ksrc, sn_klen, sn_kdst);
+            q = 0;
+            while q < m fuel SN_KB {
+                if st_load_slot(a, p, sn_kout + 32 * q, p + 32) == 0 {
+                    return sn_bad(num);
+                }
+                p = p + 64;
+                q = q + 1;
+            }
+            j = j + m;
         }
         i = i + 1;
     }
