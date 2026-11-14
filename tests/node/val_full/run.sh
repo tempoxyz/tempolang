@@ -59,7 +59,9 @@
 #     consensus context, so each proposal must carry exactly the block's
 #     transactions in order (nocontext_same=90 of 90, also after 7 decoys),
 #     with two adjacent txs of one sender fed in swapped order (the later
-#     nonce is parked and taken right after the earlier: fed_swapped=37)
+#     nonce waits on its lane and is taken right after the earlier:
+#     fed_swapped=37; nonce_gap counts only entries a selection found
+#     ahead of a missing nonce, 47, not these, 74 when it counted them)
 #     and the last fed block's 0x76 txs on a nonce key fed again with
 #     their inclusion forgotten (fed_again=26): a used 2D nonce is dropped
 #     for its NonceManager nonce (in nonce_stale), a seen or expired
@@ -183,9 +185,9 @@ done
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" 1 | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=380 finfail=0 .* propose_tried=285 .* build_skip=0 build_cut=28 .* build_fallback=0 propose_ok=285 ' "$OUT/v" || { echo "builder cut: FAIL"; fail=1; }
 gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=120 finfail=0 .* propose_tried=90 .* txblock_tried=49 txblock_match=0 txs_built=328 build_retry=0 .* nonce_stale=92 nonce_gap=74 build_skip=0 build_cut=0 build_fee=2 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 fed_swapped=37 fed_again=26 nocontext_tried=90 nocontext_same=90 decoy_tried=7 decoy_built=7 ' "$OUT/v" || { echo "builder dev chain: FAIL"; fail=1; }
+grep -q ' final=120 finfail=0 .* propose_tried=90 .* txblock_tried=49 txblock_match=0 txs_built=328 build_retry=0 .* nonce_stale=92 nonce_gap=47 build_skip=0 build_cut=0 build_fee=2 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 fed_swapped=37 fed_again=26 nocontext_tried=90 nocontext_same=90 decoy_tried=7 decoy_built=7 ' "$OUT/v" || { echo "builder dev chain: FAIL"; fail=1; }
 gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | awk -v f=$D/fee_held.txt '$1 == "B" { b = $2 } $1 == "R" && b == 4 { while ((getline l < f) > 0) print l } { print }' | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=120 finfail=0 .* propose_tried=90 .* txs_built=328 build_retry=0 .* mp_strike=0 .* nonce_stale=94 nonce_gap=74 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 .* nocontext_tried=90 nocontext_same=90 ' "$OUT/v" || { echo "builder fee pre-check: FAIL"; fail=1; }
+grep -q ' final=120 finfail=0 .* propose_tried=90 .* txs_built=328 build_retry=0 .* mp_strike=0 .* nonce_stale=94 nonce_gap=47 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 .* nocontext_tried=90 nocontext_same=90 ' "$OUT/v" || { echo "builder fee pre-check: FAIL"; fail=1; }
 gzip -dc $D/mix.txt.gz > "$OUT/mix.txt"
 m=$(awk 'NR == FNR { h[$1] = "0x" $2; t[$1] = $3; next } $1 == "B" && ($2 in h) && h[$2] == $3 { n++; if (t[$2] > 0) { w++; x += t[$2] } } END { print n + 0, w + 0, x + 0 }' $D/mix_tl.txt "$OUT/mix.txt")
 if [ "$m" = "183 77 235" ]; then echo "mixnet tl-built blocks in the chain: ok"; else echo "mixnet tl-built blocks in the chain: FAIL ($m)"; fail=1; fi
