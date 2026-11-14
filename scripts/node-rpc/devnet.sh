@@ -22,12 +22,14 @@
 # usage: scripts/node-rpc/devnet.sh start|stop|status|follow|import <dir> [count|stream]
 # env: TEMPO (default ~/devnet/bin/tempo), PORT (HTTP RPC, default 18645; the
 #      auth RPC at PORT+6, p2p at PORT-42), BLOCK_TIME (default 1s; 0: a block per transaction),
-#      TLC (default tests/crypto/tlc.sh), FOLLOW_BIN (reuse a built follower)
+#      TLC (default tests/crypto/tlc.sh), FOLLOW_BIN (reuse a built follower),
+#      WS_PORT (also serve those namespaces over WebSocket on that port)
 set -eu
 CMD=$1; DIR=$2
 TEMPO=${TEMPO:-$HOME/devnet/bin/tempo}; PORT=${PORT:-18645}; BT=${BLOCK_TIME:-1s}
 RPC=http://127.0.0.1:$PORT
 case $BT in 0) BTF= ;; *) BTF="--dev.block-time $BT" ;; esac
+WSF=; [ -z "${WS_PORT:-}" ] || WSF="--ws --ws.addr 127.0.0.1 --ws.port $WS_PORT --ws.api eth,debug,trace,txpool,web3,net,tempo,rpc"
 R=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$DIR"; DIR=$(cd "$DIR" && pwd)
 # the anvil dev key 0 (test test ... junk), which the dev genesis funds
@@ -51,7 +53,7 @@ start)
     --log.file.directory "$DIR/logs" --log.file.max-files 1 --log.stdout.filter warn \
     --tempo.bootnodes-endpoint none --disable-discovery --no-persist-peers --port $((PORT - 42)) \
     --http --http.addr 127.0.0.1 --http.port "$PORT" --http.api eth,debug,trace,txpool,web3,net,tempo,rpc \
-    --authrpc.addr 127.0.0.1 --authrpc.port $((PORT + 6)) --ipcdisable \
+    --authrpc.addr 127.0.0.1 --authrpc.port $((PORT + 6)) --ipcdisable $WSF \
     --faucet.enabled --faucet.private-key "$KEY0" --faucet.amount 1000000000000000 \
     --faucet.node-address "$RPC" --faucet.address $TOKENS \
     > "$DIR/node.log" 2>&1 &

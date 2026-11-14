@@ -3,9 +3,14 @@
 // runs commands from its stdin, one per line, while it prints every text
 // frame it receives as "M <payload>" (flushed at once):
 //   S <text>       send <text> as one masked text frame
+//   F <k> <text>   send <text> as k fragments (a text frame without FIN,
+//                  continuation frames, the last with FIN), a ping "tl"
+//                  after the first
+//   X <hex>        send the bytes <hex> as they are (a hand-made frame)
 //   W <n> <ms>     wait until n frames in all have arrived, or ms pass
 //   Q              send a close frame and exit
-// Exits 2 when it cannot connect or upgrade within 20 s, 3 when the
+// A pong prints as "P <payload>", a close frame as "C <status>" (then exit
+// 3). Exits 2 when it cannot connect or upgrade within 20 s, 3 when the
 // connection drops. Build: rt.tl crypto/sha1.tl node/rlp.tl node/ws.tl
 // drivers/ws_client.tl. Names wc_.
 
@@ -196,7 +201,22 @@ fn wc_frames() -> u64 {
             put(10);
             flush();
             wc_got = wc_got + 1;
+        } else if wsf_op == 10 {
+            put('P'); put(' ');
+            let i2 = 0;
+            while i2 < wsf_len fuel 125 {
+                put(load8(wc_in + wsf_off + i2));
+                i2 = i2 + 1;
+            }
+            put(10);
+            flush();
         } else if wsf_op == 8 {
+            put('C'); put(' ');
+            if wsf_len >= 2 {
+                put_num((load8(wc_in + wsf_off) << 8) | load8(wc_in + wsf_off + 1));
+            }
+            put(10);
+            flush();
             exit(3);
         }
         let k = 0;
@@ -250,6 +270,63 @@ fn wc_send_text(p: u64, n: u64) -> u64 {
     return wc_write(wc_fr, h + n);
 }
 
+// A frame of opcode op (fin 0 or 1) with the n bytes at p, masked.
+fn wc_send_frame(op: u64, fin: u64, p: u64, n: u64) -> u64 {
+    let h = wsf_head(wc_fr, op, n, bufaddr(wc_mk));
+    if fin == 0 {
+        store8(wc_fr, op);
+    }
+    let i = 0;
+    while i < n fuel WC_CAP {
+        store8(wc_fr + h + i, load8(p + i) ^ wc_mk[i % 4]);
+        i = i + 1;
+    }
+    return wc_write(wc_fr, h + n);
+}
+
+var wc_ping: [u8; 4] = "tl";
+
+// <text> in k fragments with a ping after the first.
+fn wc_send_frags(k: u64, p: u64, n: u64) -> u64 {
+    if k < 1 {
+        k = 1;
+    }
+    let sz = (n + k - 1) / k;
+    let o = 0;
+    let f = 0;
+    while o < n || f == 0 fuel 1048576 {
+        let m = n - o;
+        if m > sz {
+            m = sz;
+        }
+        let op = 0;
+        if f == 0 {
+            op = 1;
+        }
+        let fin = 0;
+        if o + m >= n {
+            fin = 1;
+        }
+        wc_send_frame(op, fin, p + o, m);
+        if f == 0 {
+            wc_send_frame(9, 1, bufaddr(wc_ping), 2);
+        }
+        o = o + m;
+        f = f + 1;
+    }
+    return 0;
+}
+
+fn wc_hexv(c: u64) -> u64 {
+    if c >= 'a' {
+        return c - 'a' + 10;
+    }
+    if c >= 'A' {
+        return c - 'A' + 10;
+    }
+    return c - '0';
+}
+
 fn wc_dec(p: u64, e: u64) -> u64 {
     let v = 0;
     while p < e && load8(p) >= '0' && load8(p) <= '9' fuel 20 {
@@ -269,6 +346,20 @@ fn wc_run(p: u64, e: u64) -> u64 {
     let c = load8(p);
     if c == 'S' && p + 2 <= e {
         return wc_send_text(p + 2, e - p - 2);
+    }
+    if c == 'F' {
+        let k = wc_dec(p + 2, e);
+        return wc_send_frags(k, wc_dp + 1, e - wc_dp - 1);
+    }
+    if c == 'X' {
+        let q = p + 2;
+        let o = 0;
+        while q + 1 < e fuel WC_CAP {
+            store8(wc_fr + o, (wc_hexv(load8(q)) << 4) | wc_hexv(load8(q + 1)));
+            o = o + 1;
+            q = q + 2;
+        }
+        return wc_write(wc_fr, o);
     }
     if c == 'W' {
         let n = wc_dec(p + 2, e);
