@@ -38,6 +38,8 @@ var lg_t20_abort: u64;
 var lg_t20_n: u64;
 var lg_t20_pid: u64;
 var lg_t20_op: u64;
+var lg_t20_pre: u64;        // transfer_from: the allowance was consumed at its load
+var lg_t20_v: u64;          // a word and its 32 bytes (the consumed allowance)
 var lg_t20_z: u64;          // a zero word (a scalar's keys)
 
 // Cache entry i: s, fresh, k0 (word), k1 (word), value (word), value (BE).
@@ -49,7 +51,8 @@ fn lg_t20_init(op: u64, tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
     lg_t20_op = op;
     if lg_t20_b == 0 {
         lg_t20_b = arena_alloc(128 + 144 * LG_T20_NC);
-        lg_t20_a = arena_alloc(32 * 4);
+        lg_t20_a = arena_alloc(32 * 5);
+        lg_t20_v = arena_alloc(64);
         lg_t20_z = arena_alloc(32);
         lr_zero(lg_t20_z);
     }
@@ -60,6 +63,7 @@ fn lg_t20_init(op: u64, tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
     lg_t20_abort = 0;
     lg_t20_n = 0;
     lg_t20_pid = 0;
+    lg_t20_pre = 0;
     // TOKEN: this instance's address.
     hd_zero(lg_t20_b, 12);
     hd_copy(lg_t20_b + 12, tok, 20);
@@ -94,7 +98,7 @@ fn lg_t20_find(s: u64, k0: u64, k1: u64) -> u64 {
 
 // The cells transfer and mint touch, which are the token's storage.
 fn lg_t20_cell(s: u64) -> u64 {
-    return s == tlg_tip20_S_balance || s == tlg_tip20_S_paused || s == tlg_tip20_S_roles
+    return s == tlg_tip20_S_balance || s == tlg_tip20_S_paused || s == tlg_tip20_S_roles || s == tlg_tip20_S_allowance
         || s == tlg_tip20_S_total_supply || s == tlg_tip20_S_supply_cap;
 }
 
@@ -103,6 +107,9 @@ fn lg_t20_cell(s: u64) -> u64 {
 fn lg_t20_slot(k32: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_tip20_S_balance {
         np_bal_slot(k32, lg_t20_addr(lg_t20_b + 32, k0));
+    } else if s == tlg_tip20_S_allowance {
+        lg_t20_addr(lg_t20_b + 64, k1);
+        np_allow_slot(k32, lg_t20_addr(lg_t20_b + 32, k0), lg_t20_b + 64);
     } else if s == tlg_tip20_S_roles {
         hd_map(lg_t20_b + 64, lg_t20_addr(lg_t20_b + 32, k0), 20, T20_ROLES);
         w_to_be(lg_t20_b + 96, 0, k1);
@@ -142,7 +149,7 @@ fn lg_t20_extern(s: u64, k0: u64) -> u64 {
         }
         r = np_auth_as(np_pid, lg_t20_to, NP_ROLE_MINT);
     } else if s == tlg_tip20_S_reserved_recipient {
-        if lg_t20_op != tlg_tip20_O_mint {
+        if lg_t20_op == tlg_tip20_O_transfer {
             r = np_kc_authorize(lg_t20_from, lg_t20_tok, lg_t20_amt);
         }
         if r == NP_OK {
@@ -182,6 +189,23 @@ fn tlg_tip20_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if lg_t20_op == tlg_tip20_O_mint && s == tlg_tip20_S_roles && lr_iszero(e + 80) == 0 {
         lg_t20_load(tlg_tip20_S_total_supply, lg_t20_z, lg_t20_z);
     }
+    // transfer_from: the reference consumes the allowance as it checks it
+    // (consume_allowance, before validate_inbound_or_block): the store
+    // happens here, and the program's own store of the same value later is
+    // not repeated.
+    if s == tlg_tip20_S_allowance && lg_t20_pre == 0 {
+        lg_t20_pre = 1;
+        if lr_cmp(lg_t20_amt, e + 80) != 2 && hd_is_max32(e + 112) == 0 {
+            lr_sub(lg_t20_v, e + 80, lg_t20_amt);
+            w_to_be(lg_t20_v + 32, 0, lg_t20_v);
+            let r = np_sstore(lg_t20_tok, lg_t20_slot(lg_t20_b, s, k0, k1), lg_t20_v + 32);
+            if r != NP_OK {
+                lg_t20_abort = r;
+                return lr_zero(d);
+            }
+            lg_t20_pre = 2;
+        }
+    }
     return lr_copy(d, e + 80);
 }
 
@@ -205,6 +229,15 @@ fn tlg_tip20_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if lg_t20_abort != 0 {
         return 0;
     }
+    if s == tlg_tip20_S_allowance {
+        // stored at its load (lg_t20_pre 2), with this value
+        let e0 = lg_t20_ent(lg_t20_find(s, k0, k1));
+        lr_sub(lg_t20_b + 64, e0 + 80, lg_t20_amt);
+        if lg_t20_pre != 2 || lr_cmp(lg_t20_b + 64, v) != 1 {
+            lg_t20_abort = NP_OOG;   // not the reference's consume: unreachable
+        }
+        return 0;
+    }
     if s != tlg_tip20_S_balance && s != tlg_tip20_S_total_supply {
         lg_t20_abort = NP_OOG;       // transfer and mint write no other cell
         return 0;
@@ -223,23 +256,40 @@ fn tlg_tip20_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 // transfer(to0, amount) by from20 with no spender (pc_tip20.tl
 // np_t20_transfer), from T8: the checked program's transfer between the
 // recipient's resolution and the events.
-fn np_t20_transfer_lg(tok: u64, from20: u64, to0: u64, amount: u64, memo32: u64, ret: u64) -> u64 {
+fn np_t20_transfer_lg(tok: u64, from20: u64, spender20: u64, to0: u64, amount: u64, memo32: u64, ret: u64) -> u64 {
     let r = np_t20_recipient(to0);
     if r != NP_OK {
         return r;
     }
     let to20 = np_t20_rto(to0);
-    lg_t20_init(tlg_tip20_O_transfer, tok, from20, to20, amount);
+    let op = tlg_tip20_O_transfer;
+    if spender20 != 0 {
+        op = tlg_tip20_O_transfer_from;
+    }
+    lg_t20_init(op, tok, from20, to20, amount);
+    // the arguments: [spender,] from, to, amount, memo
     let a = lg_t20_a;
+    let p = a;
     hd_zero(lg_t20_b, 12);
+    if spender20 != 0 {
+        hd_copy(lg_t20_b + 12, spender20, 20);
+        w_from_be(p, lg_t20_b, 0, 32);
+        p = p + 32;
+    }
     hd_copy(lg_t20_b + 12, from20, 20);
-    w_from_be(a, lg_t20_b, 0, 32);
+    w_from_be(p, lg_t20_b, 0, 32);
     hd_copy(lg_t20_b + 12, to20, 20);
-    w_from_be(a + 32, lg_t20_b, 0, 32);
-    lr_copy(a + 64, amount);
-    let e = 0;
+    w_from_be(p + 32, lg_t20_b, 0, 32);
+    lr_copy(p + 64, amount);
     if memo32 != 0 {
-        w_from_be(a + 96, memo32, 0, 32);
+        w_from_be(p + 96, memo32, 0, 32);
+    }
+    let e = 0;
+    if spender20 != 0 && memo32 != 0 {
+        e = tlg_tip20_transfer_from_with_memo(a);
+    } else if spender20 != 0 {
+        e = tlg_tip20_transfer_from(a);
+    } else if memo32 != 0 {
         e = tlg_tip20_transfer_with_memo(a);
     } else {
         e = tlg_tip20_transfer(a);
@@ -273,10 +323,12 @@ fn np_t20_transfer_lg(tok: u64, from20: u64, to0: u64, amount: u64, memo32: u64,
     if e == tlg_tip20_E_PolicyForbids {
         return np_rev(E_POLICY_FORBIDS);
     }
+    if e == tlg_tip20_E_InsufficientAllowance {
+        return np_rev(E_INSUFFICIENT_ALLOWANCE);
+    }
     if e == tlg_tip20_E_InsufficientBalance {
-        // InsufficientBalance(current, amount, token): the sender's balance
-        // is the cache's entry after paused.
-        let c = lg_t20_ent(1);
+        // InsufficientBalance(current, amount, token)
+        let c = lg_t20_ent(lg_t20_find(tlg_tip20_S_balance, p, lg_t20_z));
         np_rev(E_INSUFFICIENT_BALANCE);
         hd_copy(np_out + 4, c + 112, 32);
         w_to_be(np_out, 36, amount);
