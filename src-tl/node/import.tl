@@ -1588,7 +1588,15 @@ var imp_px_st: [u8; 16];    // wait4 status word
 var imp_px_rep: u64;        // records replayed
 var imp_px_run: u64;        // txs run on the committer in a parallel block
 var imp_px_blocks: u64;
-var imp_px_lbl: [u8; 40] = " par_blocks= par_rep= par_run=";
+var imp_px_lbl: [u8; 80] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us=";
+var imp_px_tw: u64;         // committer time waiting for records (us)
+var imp_px_tc: u64;         // checking and replaying records
+var imp_px_tl: u64;         // running txs itself
+
+fn imp_px_us() -> u64 {
+    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
+    return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
+}
 
 // The summary's parallel fields (with TL_PAR only): blocks run in parallel,
 // records replayed, txs run on the committer.
@@ -1603,6 +1611,12 @@ fn imp_px_summary() -> u64 {
     put_num(imp_px_rep);
     imp_px_put(s + 21, 9);
     put_num(imp_px_run);
+    imp_px_put(s + 30, 13);
+    put_num(imp_px_tw);
+    imp_px_put(s + 43, 15);
+    put_num(imp_px_tc);
+    imp_px_put(s + 58, 14);
+    put_num(imp_px_tl);
     return 0;
 }
 
@@ -1617,6 +1631,7 @@ fn imp_px_put(p: u64, n: u64) -> u64 {
 var imp_px_env: [u8; 24] = "/proc/self/environ";
 var imp_px_k1: [u8; 8] = "TL_PAR=";
 var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
+var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 
 // The decimal value of environment entry key (klen bytes with its '=') in
 // e[0..n), or def.
@@ -1664,6 +1679,7 @@ fn imp_px_init() -> u64 {
     }
     let w = imp_px_getenv(b, n, bufaddr(imp_px_k1), 7, 0);
     imp_px_min = imp_px_getenv(b, n, bufaddr(imp_px_k2), 11, 128);
+    exec_par_canary(imp_px_getenv(b, n, bufaddr(imp_px_k3), 14, 0));
     if w > PX_MAXW {
         w = PX_MAXW;
     }
@@ -1804,6 +1820,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let w = k % imp_px_w;
     let i = 0;
+    let t0 = imp_px_us();
     while load64(h) == 0 fuel 18446744073709551615 {
         if w >= imp_px_nk {
             break;
@@ -1823,8 +1840,13 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         store8(imp_px_need + k, 0);
     }
+    let t1 = imp_px_us();
+    imp_px_tw = imp_px_tw + t1 - t0;
     if st == 1 {
         let r = exec_par_commit(imp_px_mem + load64(h + 8), env);
+        let t2 = imp_px_us();
+        imp_px_tc = imp_px_tc + t2 - t1;
+        t1 = t2;
         if r == IF_OK {
             imp_px_rep = imp_px_rep + 1;
             return IF_OK;
@@ -1835,7 +1857,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     exec_par_sync();
     imp_px_run = imp_px_run + 1;
-    return exec_tx(t, imp_senders + k * 32, env);
+    let rl = exec_tx(t, imp_senders + k * 32, env);
+    imp_px_tl = imp_px_tl + imp_px_us() - t1;
+    return rl;
 }
 
 fn imp_execute1(blk: u64) -> u64 {
