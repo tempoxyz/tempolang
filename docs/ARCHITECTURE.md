@@ -733,6 +733,25 @@ first mixed block before and from T4 re-executes it with the general gas
 limit at the block's non-payment gas (must still pass) and one below it
 (`incentive_gas` from T4, accepted before).
 
+eth_call and eth_estimateGas (`node/rpc_call.tl`) answer from the state after
+the last imported block with its env, as reth answers "latest": the request
+becomes a synthetic transaction (legacy, 2930, 1559, or 0x76 for Tempo
+fields: feeToken, nonceKey, calls, validity window, with a mock secp256k1
+signature) decoded by the node codec and run by `handler.tl`'s exec_tx in a
+block opened on the committed state and aborted afterwards. Simulation mode
+(`tx.tl` tz_rpc, `handler.tl` hd_rpc) drops what reth's call env drops:
+the block gas limit, EIP-7825 cap, base fee and EIP-3607 checks and the fee
+charge, while the fee token is still resolved in the journal; the RPC gas cap
+is 50M, an eth_call without a fee runs at base fee 0, and with one the gas is
+capped by the caller's fee-token allowance. estimateGas follows reth's
+search (21000 for a plain transfer, the 64/63 optimistic limit, a binary
+search to 1.5%). Errors keep Rust's codes and messages: reverts decode
+Error(string), Panic(uint256), UTF-8 and Tempo precompile errors (their
+Debug form, from the ERROR_REGISTRY order), halts name their InstrStop, and
+fee-token and nonce errors print as tempo's. `tests/node/rpc_call` replays a
+Rust dev chain (blocks 1..9) with 2108 requests after blocks 5 and 9 and
+requires every response byte for byte (`regen.sh` rebuilds it).
+
 Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`
 (every driver over every vector plus gap, reorder, genesis and capacity
 canaries, compared line by line with `expected.txt`), `fee`, `pc`,

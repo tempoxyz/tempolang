@@ -33,6 +33,14 @@ var ev_moff: u64;
 var ev_r_gas: u64;
 var ev_r_out: u64;
 var ev_r_len: u64;
+// The exceptional halt of a top-level frame (node/rpc_call.tl names its
+// reason for eth_call): set when a depth-0 frame ends in EV_ERR, with the
+// opcode, gas left and stack height where ev_run stopped.
+var ev_halt_set: u64;
+var ev_halt_op: u64;
+var ev_halt_gas: u64;
+var ev_halt_sp: u64;
+var ev_halt_create: u64;  // a top-level create's deployed code was refused: 1 too large, 2 starts with 0xef, 3 deposit out of gas
 // transaction context (set by tx.tl)
 var ev_env: u64;        // ENV_N words
 var ev_origin: u64;     // account index
@@ -537,6 +545,12 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
     let oa = cf_oaddr;
     let ol = cf_olen;
     if st == EV_ERR {
+        if depth == 0 {
+            ev_halt_set = 1;
+            ev_halt_op = load8(cf_code + cf_pc);
+            ev_halt_gas = cf_gas;
+            ev_halt_sp = cf_sp;
+        }
         left = 0;
         ol = 0;
     }
@@ -1740,11 +1754,14 @@ fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: u64, de
         if cl > gp(GP_MAX_CODE) {
             bad = 1;
         } else if cl > 0 && load8(ev_r_out) == 0xef {
-            bad = 1;
+            bad = 2;
         } else if gp(GP_CODE_DEPOSIT) * cl > ev_r_gas {
-            bad = 1;
+            bad = 3;
         }
-        if bad {
+        if bad != 0 {
+            if depth == 0 {
+                ev_halt_create = bad;
+            }
             st = EV_ERR;
             ev_r_gas = 0;
         } else {

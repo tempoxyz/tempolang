@@ -474,7 +474,7 @@ fn hd_fee_check(maxw: u64) -> u64 {
         w_to_be(hd_tw(18), 0, maxw);
         hd_phex(hd_tw(18), 32); put(10);
     }
-    if w_lt(bw, maxw) {
+    if w_lt(bw, maxw) && hd_rpc == 0 {
         hd_fc_last = 3;
         return IF_INVALID;
     }
@@ -891,6 +891,13 @@ fn hd_gas_limit(tx: u64) -> u64 {
 }
 
 var hd_env: u64;        // block env of the current tx (BE_* record)
+// 1: an eth_call / eth_estimateGas simulation (node/rpc_call.tl): reth
+// removes FEE_CHARGE, so nothing is collected or settled and the fee
+// payer's balance is not checked (handler/config.rs before_execution,
+// settle_transaction, resolve_fee_context); the fee token is still resolved.
+var hd_rpc: u64;
+var hd_rpc_ferr: u64;   // simulation: resolve_fee_context's error, raised at before_execution (0, hd_fc_last's 1 / 2, 4 no fee token covers max_fee)
+var hd_rpc_mw: u64;     // simulation: max_fee (word) of the current tx
 var hd_sender: u64;     // sender (20 bytes) of the current tx
 var hd_gprice: u64;     // word: effective gas price of the current tx
 
@@ -950,12 +957,27 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let maxw = hd_tw(2);
     hd_spend(maxw, gl, maxp);
     hd_copy(hd_fee_payer, sender, 20);
-    if hd_resolve_token(tx, sender, maxw) != IF_OK {
-        return IF_INVALID;
-    }
-    hd_fc_ty = po[tx];
-    if hd_fee_check(maxw) != IF_OK {
-        return IF_INVALID;
+    hd_rpc_ferr = 0;
+    if hd_rpc == 1 {
+        // a simulation resolves the fee context at before_execution
+        // (tempo_tx_pre), after the intrinsic gas check, inside the journal
+        if hd_rpc_mw == 0 {
+            hd_rpc_mw = arena_alloc(32);
+        }
+        w_copy(hd_rpc_mw, maxw);
+        if hd_resolve_token(tx, sender, maxw) != IF_OK {
+            hd_rpc_ferr = 4;
+        } else if hd_fee_check(maxw) != IF_OK {
+            hd_rpc_ferr = hd_fc_last;
+        }
+    } else {
+        if hd_resolve_token(tx, sender, maxw) != IF_OK {
+            return IF_INVALID;
+        }
+        hd_fc_ty = po[tx];
+        if hd_fee_check(maxw) != IF_OK {
+            return IF_INVALID;
+        }
     }
     let r = na_exec_tx(tx, sender, env);
     if r != IF_OK {
@@ -999,6 +1021,24 @@ fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
     ca_seed(hd_sender, 0, el);
     let coll = hd_tw(4);
     hd_spend(coll, gl, ev_price);
+    if hd_rpc == 1 && po[hd_ctx_tx] != TX_TEMPO {
+        // FEE_CHARGE off: resolve_fee_context's reads, in the journal (the
+        // slots they read stay warm), and its error; nothing is collected
+        if hd_rpc_ferr != 0 {
+            return 1;
+        }
+        hd_resolve_token(hd_ctx_tx, hd_sender, hd_rpc_mw);
+        if hd_is_tip20(hd_fee_token) {
+            if w_is_zero(hd_rpc_mw) == 0 {
+                let ck = hd_tw(13);
+                hd_zero(ck, 32);
+                store8(ck + 31, HD_T20_CURRENCY);
+                hd_sload(hd_fee_token, ck, hd_tw(14));
+            }
+            hd_balance(hd_fee_token, hd_fee_payer, hd_tw(14));
+        }
+        w_zero(coll);
+    }
     // resolve_fee_context runs inside the transaction's journal: the
     // user_tokens[fee_payer] read (fee_manager.rs resolve_fee_token) leaves
     // the slot warm. Non-0x76 txs resolve before sx_tx_begin, so warm it here.
@@ -1011,6 +1051,9 @@ fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
 }
 
 fn tempo_tx_post(sender: u64, used: u64, gl: u64) -> u64 {
+    if hd_rpc == 1 {
+        return 0;
+    }
     let actual = hd_tw(3);
     let coll = hd_tw(4);
     hd_spend(actual, used, ev_price);
@@ -1045,6 +1088,8 @@ var hd_ca_sig: u64;      // its decoded S_CA_SIG slot
 var hd_ca_kc: u64;       // a keychain signature's configurable delegate (S_CA_SIG slot), or 0
 var hd_ka_ca: u64;       // a configurable-signed key authorization's S_CA_SIG slot, or 0
 var hd_aa_unsup: u64;    // reason of the last IF_UNAVAILABLE from hd_aa
+var hd_aa_out: u64;      // the output of the batch's last call (frame heap)
+var hd_aa_outn: u64;
 
 fn hd_xw(k: u64) -> u64 {
     return hd_x + 32 * k;
@@ -1325,7 +1370,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     na_span(maxf, fld(s, 2));
     let bf = hd_xw(3);
     w_set64(bf, load64(env + BE_BASE_FEE));
-    if w_gt(prio, maxf) || w_lt(maxf, bf) {
+    if w_gt(prio, maxf) || (w_lt(maxf, bf) && hd_rpc == 0) {
         return hd_inv(1);
     }
     w_add(price, bf, prio);
@@ -1333,7 +1378,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         w_copy(price, maxf);
     }
     hd_gprice = price;
-    if gl > load64(env + BE_GAS_LIMIT) {
+    if gl > load64(env + BE_GAS_LIMIT) && hd_rpc == 0 {
         return hd_inv(2);
     }
     let nk = fld(s, 6);
@@ -1659,6 +1704,12 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     // fee token
     let maxw = hd_xw(16);
     hd_spend(maxw, gl, maxf);
+    if hd_rpc == 1 {
+        if hd_rpc_mw == 0 {
+            hd_rpc_mw = arena_alloc(32);
+        }
+        w_copy(hd_rpc_mw, maxw);
+    }
     if hd_resolve_token(tx, sender, maxw) != IF_OK {
         jr_revert(0);
         sx_tx_end();
@@ -1670,10 +1721,25 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         sx_tx_end();
         return hd_inv(31);
     }
+    if hd_rpc == 1 {
+        // simulation (FEE_CHARGE off): resolve_fee_context's own reads of
+        // the fee token, which collect_fee would otherwise make
+        if hd_rpc_mw == 0 {
+            hd_rpc_mw = arena_alloc(32);
+        }
+        w_copy(hd_rpc_mw, maxw);
+        if w_is_zero(maxw) == 0 {
+            let ck = hd_xw(14);
+            hd_zero(ck, 32);
+            store8(ck + 31, HD_T20_CURRENCY);
+            hd_sload(hd_fee_token, ck, hd_xw(15));
+        }
+        hd_balance(hd_fee_token, hd_fee_payer, hd_xw(15));
+    }
     // apply_nonce: from T14 a registered configurable sender carries the
     // [0xef] marker and may still send owner- or keychain-signed txs
     let ca_sender = gas_tempo >= TEMPO_T14 && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(sx_code[si]) == 0xef;
-    if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 {
+    if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 && hd_rpc == 0 {
         jr_revert(0);
         sx_tx_end();
         return hd_inv(14);           // RejectCallerWithCode (EIP-3607)
@@ -1773,6 +1839,9 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     // collect_fee
     let coll = hd_xw(21);
     hd_spend(coll, gl, price);
+    if hd_rpc == 1 {
+        w_zero(coll);
+    }
     if hd_fee_pre(coll) != 0 {
         jr_revert(0);
         sx_tx_end();
@@ -1912,6 +1981,8 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         k = k + 1;
     }
     tz_status = st;
+    hd_aa_out = ev_r_out;            // the last call's output (eth_call answers it)
+    hd_aa_outn = ev_r_len;
     tp_settle_credits(st == EV_OK);
     let used = gl - remaining;
     let rf = sx_refund + au_rf;
@@ -1922,6 +1993,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if rf > cap {
         rf = cap;
     }
+    tz_refund = rf;
     used = used - rf;
     if used < floor {
         used = floor;
