@@ -10,8 +10,12 @@
 // running chain, fetch.sh lines (B/R, no prestate) of finalized blocks
 // 1..N, each applied with node_block + node_finalized (no certificate:
 // they come from the operator's RPC, scripts/node-devnet/val-input.sh).
-// Prints "node: anchored ..." and "node: caught up ...". Without block 0
-// it exits 1 (fail 60).
+// Then the blocks the validator's own block store (JOURNAL.blocks) holds
+// above that, committed the same way (vg_store_replay), so a restart
+// resumes from its last committed height even when the input is stale;
+// every committed block is appended to the store (vg_commit).
+// Prints "node: anchored ...", "node: from the block store ..." and
+// "node: caught up ...". Without block 0 it exits 1 (fail 60).
 //
 // Hooks:
 //   node_block      vt_node_block; a block whose parent is neither the tip
@@ -50,7 +54,7 @@
 //                   block's state root checked, so a committed block is a
 //                   state-root match with the proposer's). Prints
 //                   " n=<number>" (the block's height) when the tip
-//                   reached it, " pending" when
+//                   reached it, " pend" when
 //                   blocks are missing (fetched, retried), " fail=<code>"
 //                   when a block did not import.
 //   node_stop       the committed state (the finalized tip's, every
@@ -81,6 +85,7 @@ var vg_fin_ok: u64;
 var vg_fin_pend: u64;
 var vg_fin_bad: u64;
 var vg_back: u64;
+var vg_n_stored: u64;        // committed blocks appended to the block store
 var vg_prop_wait: u64;       // proposals on a parent not held or verified yet
 var vg_pf_view: u64;         // the last proposal failure printed
 var vg_pf_code: u64;
@@ -314,6 +319,7 @@ fn node_start(gen: u64) -> u64 {
     let chain = 4217;
     let inited = 0;
     let num = 0;
+    let cfail = 0;
     while 1 fuel 100000000 {
         let tag = get_tag();
         if tag == 0 {
@@ -373,6 +379,7 @@ fn node_start(gen: u64) -> u64 {
                     vg_puts(bufaddr(vg_m_code));
                     put_num(vt_last_code);
                     put(10);
+                    cfail = 1;
                     break;
                 }
                 vg_caught = vg_caught + 1;
@@ -386,6 +393,9 @@ fn node_start(gen: u64) -> u64 {
         vd_die(60);
     }
     prestate_reset();
+    if cfail == 0 {
+        vg_store_replay();
+    }
     vg_puts(bufaddr(vg_m_node));
     vg_puts(bufaddr(vg_m_cu));
     put_num(vt_tip_num);
@@ -641,6 +651,9 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
         mine = 1;
         vd_fin_mine = vd_fin_mine + 1;
     }
+    // committed before the line is printed, so nothing the commit prints
+    // lands inside it
+    vg_commit(digest, epoch, view, cert, certlen);
     put('F');
     put(' ');
     put_num(view);
@@ -650,7 +663,6 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
         put(' ');
         put('*');
     }
-    vg_commit(digest, epoch, view, cert, certlen);
     if vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
         vg_fin_ok = vg_fin_ok + 1;
         vg_pfin_on = 0;
@@ -825,7 +837,61 @@ fn vg_input_boundary(b: u64, n: u64) -> u64 {
     return 0;
 }
 
-// vt_node_finalized, keeping the extra data of every block it commits.
+// The validator's own block store (JOURNAL.blocks, net/bstore.tl), read
+// at start after the node input: the blocks stored at the heights above the
+// input's tip, while each one links to the tip, are committed as the node
+// input's are (no certificate: every stored block is final, stored with a
+// checked finalization, as the ancestor of one, or as committed here). A
+// restart so resumes from its own last committed height whatever the node
+// input (an RPC's cache, stale when the RPCs stalled or stopped) holds,
+// instead of fetching every block since from its peers. Prints "node: from
+// the block store <n> blocks <first>..<last>" when it committed any.
+var vg_m_sr: [u8; 32] = " from the block store ";
+var vg_m_srb: [u8; 16] = " blocks ";
+var vg_sr_n: u64;
+
+fn vg_store_replay() -> u64 {
+    if bs_n == 0 || vt_have_tip == 0 {
+        return 0;
+    }
+    let buf = arena_alloc(BS_HDR + BS_CMAX + BS_BMAX);
+    let from = vt_tip_num + 1;
+    while 1 == 1 fuel 4294967296 {
+        let h = vt_tip_num + 1;
+        let e = bs_by_height(h);
+        if e == U64_ALL || bs_read(e, buf) == 0 {
+            break;
+        }
+        let b = buf + BS_HDR + bs_cl;
+        let n = bs_bl;
+        mem_copy(bh, buf + 24, 32);
+        vt_node_block(bh, b, n);
+        vg_commit(bh, 0, h, 0, 0);
+        if vt_tip_num != h || mem_eq(vt_tip, bh, 32) == 0 {
+            break;
+        }
+        vg_sr_n = vg_sr_n + 1;
+        vg_input_boundary(b, n);
+    }
+    if vg_sr_n > 0 {
+        vg_puts(bufaddr(vg_m_node));
+        vg_puts(bufaddr(vg_m_sr));
+        put_num(vg_sr_n);
+        vg_puts(bufaddr(vg_m_srb));
+        put_num(from);
+        put('.');
+        put('.');
+        put_num(vt_tip_num);
+        put(10);
+        flush();
+    }
+    return vg_sr_n;
+}
+
+// vt_node_finalized, keeping the extra data of every block it commits and
+// appending each one the block store lacks to it (without a certificate:
+// the resolver adds the finalization when it gets one), so the store holds
+// every committed height and a restart resumes from it (vg_store_replay).
 fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     let n = 0;
     let s = vt_find(digest);
@@ -847,6 +913,10 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
     while i < n fuel VT_DEPTH {
         if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
             vg_keep_block(vt_raw[vg_cs[i]], vt_len[vg_cs[i]], vt_dig + 32 * vg_cs[i]);
+            if bs_by_height(vg_ch[i]) == U64_ALL && bs_put(vg_ch[i], vt_dig + 32 * vg_cs[i], 0, 0, vt_raw[vg_cs[i]], vt_len[vg_cs[i]]) == 1 {
+                vg_n_stored = vg_n_stored + 1;
+                rv_bf_stored(vg_ch[i]);
+            }
         }
         i = i + 1;
     }
