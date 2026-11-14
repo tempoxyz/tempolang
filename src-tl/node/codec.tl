@@ -136,6 +136,99 @@ fn tree_enc(p: u64, lim: u64) -> u64 {
 fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
     pk[i] = kind;
     pp[i] = 1;
+    // Fast paths: the canonical short forms of the common leaves (a single
+    // byte below 0x80, or a 0x80..0xb7 header whose payload fits), taken
+    // only where the strict path below accepts the same bytes with the same
+    // result; anything else (long forms, lists, every error) goes there.
+    // Lists go straight to their decoders, as the strict path sends them.
+    if kind == K_STRUCT {
+        return dec_struct(arg, i, p, lim);
+    }
+    if kind == K_LISTOF {
+        return dec_listof(arg, i, p, lim);
+    }
+    if kind == K_TX {
+        return dec_tx(i, p, lim);
+    }
+    if p < lim {
+        let b = load8(p);
+        if kind == K_FIX {
+            if b == 0x80 + arg && arg >= 2 && arg <= 55 && p + 1 + arg <= lim {
+                po[i] = p + 1;
+                pl[i] = arg;
+                rd_end = p + 1 + arg;
+                return 0;
+            }
+        } else if kind == K_U64 || kind == K_UINT || kind == K_BYTES {
+            // (0x00 is no integer: zero is 0x80, RLP_E_LEADZERO)
+            if b < 0x80 && (b != 0 || kind == K_BYTES) {
+                if kind == K_U64 {
+                    pv[i] = b;
+                }
+                po[i] = p;
+                pl[i] = 1;
+                rd_end = p + 1;
+                return 0;
+            }
+            let n = 56;
+            if b >= 0x80 {
+                n = b - 0x80;
+            }
+            let q = p + 1;
+            if n <= 55 && q + n <= lim {
+                let ok = 1;
+                if n == 1 && load8(q) < 0x80 {
+                    ok = 0;      // RLP_E_NONCANON1
+                }
+                if kind != K_BYTES {
+                    let maxb = arg;
+                    if kind == K_U64 {
+                        maxb = 8;
+                    }
+                    if n > maxb || (n > 0 && load8(q) == 0) {
+                        ok = 0;  // RLP_E_TOOBIG, RLP_E_LEADZERO
+                    }
+                }
+                if ok == 1 {
+                    if kind == K_U64 {
+                        let v = 0;
+                        let k = 0;
+                        while k < n fuel 8 {
+                            v = (v << 8) | load8(q + k);
+                            k = k + 1;
+                        }
+                        pv[i] = v;
+                    }
+                    po[i] = q;
+                    pl[i] = n;
+                    rd_end = q + n;
+                    return 0;
+                }
+            }
+        } else if kind == K_OPTFIX {
+            if b == 0x80 {
+                pp[i] = 0;
+                po[i] = p + 1;
+                pl[i] = 0;
+                rd_end = p + 1;
+                return 0;
+            }
+            if b == 0x80 + arg && arg >= 2 && arg <= 55 && p + 1 + arg <= lim {
+                po[i] = p + 1;
+                pl[i] = arg;
+                rd_end = p + 1 + arg;
+                return 0;
+            }
+        }
+    }
+    return dec_field_strict(kind, arg, i, p, lim);
+}
+
+// dec_field without its fast paths: every kind through the strict decoder
+// (drivers/node_dec_fast.tl checks the fast paths against it).
+fn dec_field_strict(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
+    pk[i] = kind;
+    pp[i] = 1;
     let e = 0;
     if kind == K_U64 {
         e = rlp_u64(p, lim);
@@ -248,16 +341,30 @@ fn dec_struct(sc: u64, i: u64, p: u64, lim: u64) -> u64 {
     pk[i] = K_STRUCT;
     pv[i] = c;
     po[i] = sc;
+    let base = sch_start[sc];
+    let min = sch_min[sc];
     let k = 0;
     while k < n fuel 256 {
-        if q == end && k >= sch_min[sc] {
+        if q == end && k >= min {
             break;
         }
-        e = dec_field(se_kind[sch_start[sc] + k], se_arg[sch_start[sc] + k], c + k, q, end);
-        if e != 0 {
-            return e;
+        let kind = se_kind[base + k];
+        let arg = se_arg[base + k];
+        let s = c + k;
+        // dec_field's K_FIX fast path, inline (hashes, addresses)
+        if kind == K_FIX && q < end && load8(q) == 0x80 + arg && arg >= 2 && arg <= 55 && q + 1 + arg <= end {
+            pk[s] = K_FIX;
+            pp[s] = 1;
+            po[s] = q + 1;
+            pl[s] = arg;
+            q = q + 1 + arg;
+        } else {
+            e = dec_field(kind, arg, s, q, end);
+            if e != 0 {
+                return e;
+            }
+            q = rd_end;
         }
-        q = rd_end;
         k = k + 1;
     }
     if q != end {

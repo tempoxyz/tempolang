@@ -21,12 +21,13 @@
 #                  after it, <k> state=ok" (ok: the follower's genesis hash is the RPC's)
 # usage: scripts/node-rpc/devnet.sh start|stop|status|follow|import <dir> [count|stream]
 # env: TEMPO (default ~/devnet/bin/tempo), PORT (HTTP RPC, default 18645; the
-#      auth RPC at PORT+6, p2p at PORT-42), BLOCK_TIME (default 1s),
+#      auth RPC at PORT+6, p2p at PORT-42), BLOCK_TIME (default 1s; 0: a block per transaction),
 #      TLC (default tests/crypto/tlc.sh), FOLLOW_BIN (reuse a built follower)
 set -eu
 CMD=$1; DIR=$2
 TEMPO=${TEMPO:-$HOME/devnet/bin/tempo}; PORT=${PORT:-18645}; BT=${BLOCK_TIME:-1s}
 RPC=http://127.0.0.1:$PORT
+case $BT in 0) BTF= ;; *) BTF="--dev.block-time $BT" ;; esac
 R=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$DIR"; DIR=$(cd "$DIR" && pwd)
 # the anvil dev key 0 (test test ... junk), which the dev genesis funds
@@ -46,7 +47,7 @@ import)
 start)
   if alive; then echo "devnet: already running, pid $(cat "$DIR/tempo.pid") rpc $RPC"; exit 0; fi
   "$TEMPO" dump-genesis --chain dev 2> /dev/null | sed -n '/^{/,$p' > "$DIR/genesis.json"
-  nice -n 15 "$TEMPO" node --dev --dev.block-time "$BT" --datadir "$DIR/data" \
+  nice -n 15 "$TEMPO" node --dev $BTF --datadir "$DIR/data" \
     --log.file.directory "$DIR/logs" --log.file.max-files 1 --log.stdout.filter warn \
     --tempo.bootnodes-endpoint none --disable-discovery --no-persist-peers --port $((PORT - 42)) \
     --http --http.addr 127.0.0.1 --http.port "$PORT" --http.api eth,debug,trace,txpool,web3,net,tempo,rpc \
