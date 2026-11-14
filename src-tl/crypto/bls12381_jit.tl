@@ -2637,10 +2637,8 @@ var bj_r_hmul2: u64;
 var bj_f_hmul1: u64;
 var bj_f_hmul2: u64;
 
-// Doubling dbl-2009-l in place on the Jacobian state at rdi over Fp (lvl
-// 1) or Fp2 (lvl 2) on reduced values, as h2c_jdbl_tl (bj_gen_rjdbl's
-// routine works on lazy values, which h2c_jadd's exceptional-case count
-// can't take).
+// Doubling dbl-2009-l in place on the Jacobian state at rdi over Fp2 (lvl
+// 2), as h2c_jdbl_tl (bj_gen_rhjdbl1 is the one over Fp).
 fn bj_gen_rhjdbl(lvl: u64) -> u64 {
     let e = BJ_E1 * lvl;
     let fr = 64 + 6 * e;
@@ -2675,6 +2673,44 @@ fn bj_gen_rhjdbl(lvl: u64) -> u64 {
     bj_fop(lvl, 1, t2, t2, t2);
     bj_fop(lvl, 1, t2, t2, t2);
     bj_fop(lvl, 2, y, y, t2);
+    bj_rend(fr);
+    return f;
+}
+
+// Doubling in place on the Jacobian state at rdi over Fp, as h2c_jdbl_tl
+// (lvl 1): dbl-2009-l with D = 4 X Y^2 and both outputs as one double
+// product each, X3 = E^2 + (-8) M, Y3 = E (4M - X3) + (-8) C (M = X B,
+// -8 at H_K8N).
+fn bj_gen_rhjdbl1() -> u64 {
+    let e = BJ_E1;
+    let fr = 64 + 6 * e;
+    let f = bj_rbegin(fr);
+    let x = 0;
+    let y = e;
+    let z = 2 * e;
+    let t0 = bj_tt(e, 0);
+    let t1 = bj_tt(e, 1);
+    let t2 = bj_tt(e, 2);
+    let t3 = bj_tt(e, 3);
+    let t4 = bj_tt(e, 4);
+    let t5 = bj_tt(e, 5);
+    bj_fop(1, 0, t0, y, z);
+    bj_fop(1, 1, z, t0, t0);
+    bj_fop(1, 3, t1, x, 0);
+    bj_fop(1, 3, t2, y, 0);
+    bj_fop(1, 3, t3, t2, 0);
+    bj_fop(1, 0, t4, x, t2);
+    bj_fop(1, 1, t5, t1, t1);
+    bj_fop(1, 1, t5, t5, t1);
+    bj_movi(BJ_RCX, bj_fe + H_K8N * BJ_E1);
+    bj_mont(2, BJ_RSP, BJ_ST + 5 * e, BJ_RSP, BJ_ST + 5 * e, BJ_RSP, BJ_ST + 4 * e, BJ_RCX, 0);
+    bj_ostore(x);
+    bj_fop(1, 1, t4, t4, t4);
+    bj_fop(1, 1, t4, t4, t4);
+    bj_fop(1, 2, t4, t4, x);
+    bj_movi(BJ_RCX, bj_fe + H_K8N * BJ_E1);
+    bj_mont(2, BJ_RSP, BJ_ST + 5 * e, BJ_RSP, BJ_ST + 4 * e, BJ_RSP, BJ_ST + 3 * e, BJ_RCX, 0);
+    bj_ostore(y);
     bj_rend(fr);
     return f;
 }
@@ -2782,7 +2818,7 @@ fn bj_gen_rhmul(lvl: u64, k: u64) -> u64 {
 
 // The chains of h2c_mul_jac: h_eff (G1, RFC 9380) and |x| (G2).
 fn bj_init_h2c() -> u64 {
-    bj_r_hjdbl1 = bj_gen_rhjdbl(1);
+    bj_r_hjdbl1 = bj_gen_rhjdbl1();
     bj_r_hjdbl2 = bj_gen_rhjdbl(2);
     bj_r_hjadd1 = bj_gen_rhjadd(1);
     bj_r_hjadd2 = bj_gen_rhjadd(2);
