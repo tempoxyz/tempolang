@@ -13,6 +13,9 @@
 //   node_dw_have(h32) -> 1 when the pool already holds the transaction
 //   node_dw_get(h32) -> its raw length (dw_gp = its bytes), 0 unknown
 //   node_dw_tx(raw, n) -> 1 when a peer's transaction entered the pool
+//   node_dw_live(i) a connection turned live: the program announces its
+//       pool to that peer alone (dw_ann_add for each transaction, then
+//       dw_ann_to(i)), so a peer that reconnects learns what it missed
 // Names dw_.
 //
 //   dw_config(line, n) -> 0 | 1     one "D" line of the node input, without
@@ -43,7 +46,10 @@
 // incompatible fork id, a second connection with a key already live, a
 // handshake past 10 s, 90 s without a message or 30 s of an output buffer
 // that does not drain is disconnected. Targets are redialed every 5 s while
-// no connection (either way) carries their key. Memory is fixed per slot
+// no connection (either way) carries their key; a dial refused, unreachable
+// or not connected within 10 s counts in dw_n_dfail, not in dw_n_bad. The
+// listener takes at most DW_RATE_N connections an address in
+// DW_RATE_MS (more are closed at once: dw_n_rate). Memory is fixed per slot
 // (DW_MAX connections: 4 MiB in, 8 MiB out, the RLPx contexts reused).
 // scripts/mixnet/up.sh (TL_DEVP2P, default 1) gives each full-state tl
 // validator its slot's key and port and every other slot's enode;
@@ -58,6 +64,9 @@ const DW_REPLY = 2097152;
 const DW_ANN = 4096;
 const DW_WANT = 4096;
 const DW_REQ = 256;
+const DW_RATE_N = 32;       // accepted connections an address ...
+const DW_RATE_MS = 10000;   // ... in this window
+const DW_RIP = 32;          // addresses the limit tracks (the oldest replaced)
 const DW_HS_MS = 10000;
 const DW_IDLE_MS = 90000;
 const DW_PING_MS = 15000;
@@ -148,6 +157,14 @@ var dw_n_txnew: u64;       // of those, new to the pool
 var dw_n_served: u64;      // transactions served
 var dw_n_adrop: u64;       // announcements dropped (queue full)
 var dw_disc_last: u64;     // the last Disconnect reason a peer sent
+var dw_n_dfail: u64;       // dials that failed: refused, unreachable, connect timed out
+var dw_n_rate: u64;        // accepted connections closed by the per-address limit
+var dw_n_apool: u64;       // pool hashes announced to peers that turned live
+var dw_rip: [u64; DW_RIP]; // the limit's addresses (IPv4 + 1, 0: unused)
+var dw_rt0: [u64; DW_RIP]; // their window's start
+var dw_rcnt: [u64; DW_RIP];
+var dw_aaddr: [u8; 16];    // accept4's peer address
+var dw_alen: [u8; 8];
 
 fn dw_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
@@ -637,11 +654,13 @@ fn dw_status(i: u64) -> u64 {
 fn dw_dial(t: u64) -> u64 {
     let fd = syscall6(41, 2, 2049, 0, 0, 0, 0);
     if sk_bad(fd) {
+        dw_n_dfail = dw_n_dfail + 1;
         return 0;
     }
     let r = syscall6(42, fd, sk_sockaddr(dw_tip[t], dw_tport[t]), 16, 0, 0, 0);
     if sk_bad(r) && r != DW_EINPROGRESS {
         sys_close(fd);
+        dw_n_dfail = dw_n_dfail + 1;
         return 0;
     }
     let i = dw_slot(dw_now);
@@ -667,6 +686,7 @@ fn dw_connected(i: u64) -> u64 {
     store64(s + 8, 4);
     syscall6(55, dw_fd[i], 1, 4, s, s + 8, 0);
     if load64(s) & 0xffffffff != 0 {
+        dw_n_dfail = dw_n_dfail + 1;
         dw_close(i);
         return 0;
     }
@@ -683,13 +703,46 @@ fn dw_connected(i: u64) -> u64 {
     return dw_flush(i);
 }
 
+// 1 when the listener may take another connection from IPv4 address ip
+// (DW_RATE_N in DW_RATE_MS).
+fn dw_rate_ok(ip: u64) -> u64 {
+    let j = 0;
+    let old = 0;
+    while j < DW_RIP fuel DW_RIP {
+        if dw_rip[j] == ip + 1 {
+            if dw_now >= dw_rt0[j] + DW_RATE_MS {
+                dw_rt0[j] = dw_now;
+                dw_rcnt[j] = 0;
+            }
+            dw_rcnt[j] = dw_rcnt[j] + 1;
+            return dw_rcnt[j] <= DW_RATE_N;
+        }
+        if dw_rip[j] == 0 || (dw_rip[old] != 0 && dw_rt0[j] < dw_rt0[old]) {
+            old = j;
+        }
+        j = j + 1;
+    }
+    dw_rip[old] = ip + 1;
+    dw_rt0[old] = dw_now;
+    dw_rcnt[old] = 1;
+    return 1;
+}
+
 fn dw_accept() -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
-        // accept4(SOCK_NONBLOCK)
-        let fd = syscall6(288, dw_lfd, 0, 0, 2048, 0, 0);
+        // accept4(SOCK_NONBLOCK), with the peer's address
+        store64(bufaddr(dw_alen), 16);
+        let fd = syscall6(288, dw_lfd, bufaddr(dw_aaddr), bufaddr(dw_alen), 2048, 0, 0);
         if sk_bad(fd) {
             return 0;
+        }
+        let ip = dw_aaddr[4] | (dw_aaddr[5] << 8) | (dw_aaddr[6] << 16) | (dw_aaddr[7] << 24);
+        if dw_rate_ok(ip) == 0 {
+            dw_n_rate = dw_n_rate + 1;
+            sys_close(fd);
+            k = k + 1;
+            continue;
         }
         let i = dw_slot(dw_now);
         if i == U64_ALL {
@@ -956,6 +1009,10 @@ fn dw_msg(i: u64) -> u64 {
         dw_st[i] = DW_LIVE;
         dw_n_live = dw_n_live + 1;
         dw_n_lived = dw_n_lived + 1;
+        // the queued announcements go to every live peer first, so the
+        // queue carries only the pool's for this one
+        dw_flush_ann();
+        node_dw_live(i);
         return 0;
     }
     if dw_st[i] != DW_LIVE {
@@ -1092,6 +1149,10 @@ fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
         dw_n_adrop = dw_n_adrop + 1;
         return 0;
     }
+    return dw_ann_q(raw, n, h32);
+}
+
+fn dw_ann_q(raw: u64, n: u64, h32: u64) -> u64 {
     rx_cp(dw_ah + 32 * dw_an, h32, 32);
     let t = load8(raw);
     if t >= 0x80 {
@@ -1103,8 +1164,32 @@ fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
     return 1;
 }
 
+// node_dw_live's pool announcement: transaction raw (n bytes, hash h32)
+// for the peer dw_ann_to names; a full queue goes to it at once.
+var dw_apeer: u64;
+fn dw_ann_add(i: u64, raw: u64, n: u64, h32: u64) -> u64 {
+    if n == 0 || dw_st[i] != DW_LIVE {
+        return 0;
+    }
+    dw_ann_q(raw, n, h32);
+    if dw_an == DW_ANN {
+        dw_ann_to(i);
+    }
+    return 1;
+}
+
+// The queue to peer i alone.
+fn dw_ann_to(i: u64) -> u64 {
+    let m = dw_an;
+    dw_apeer = i + 1;
+    dw_flush_ann();
+    dw_apeer = 0;
+    dw_n_apool = dw_n_apool + m;
+    return 0;
+}
+
 // NewPooledTransactionHashes [types, [sizes], [hashes]] of the queue to
-// every live peer.
+// every live peer (to peer dw_apeer - 1 alone when set).
 fn dw_flush_ann() -> u64 {
     if dw_an == 0 {
         return 0;
@@ -1136,7 +1221,7 @@ fn dw_flush_ann() -> u64 {
     rlp_put_hdr(b - h, 0xc0, k);
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] == DW_LIVE {
+        if dw_st[i] == DW_LIVE && (dw_apeer == 0 || dw_apeer == i + 1) {
             if dw_send(i, 0x18, b - h, k + h) == 1 {
                 dw_n_aout = dw_n_aout + m;
             }
@@ -1326,7 +1411,11 @@ fn dw_poll(now: u64) -> u64 {
         let st = dw_st[i];
         if st != DW_FREE {
             if st != DW_LIVE && now > dw_t0[i] + DW_HS_MS {
-                dw_n_bad = dw_n_bad + 1;
+                if st == DW_CONN {
+                    dw_n_dfail = dw_n_dfail + 1;
+                } else {
+                    dw_n_bad = dw_n_bad + 1;
+                }
                 dw_drop(i, 0x0b);
             } else if st == DW_LIVE && now > dw_last[i] + DW_IDLE_MS {
                 dw_drop(i, 0x0b);
