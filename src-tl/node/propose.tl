@@ -32,13 +32,15 @@
 //     key) or a 2D nonce (0x76 with a nonce key: NonceManager
 //     nonces[sender][key]). An entry is taken at its lane's nonce plus the
 //     lane's entries taken before it; one below the lane's nonce in the
-//     parent state is dropped (used), one ahead is parked on its lane,
+//     parent state is skipped (used), and dropped only when the parent is
+//     the finalized tip (an unfinalized ancestor that used it may still be
+//     nullified, and then it is needed again), one ahead is parked on its lane,
 //     sorted by nonce, and taken right after the entry before it (so
 //     entries that arrive in any order go in in nonce order, in one pass);
 //   expiring nonces (0x76, nonce key 2^256-1, from T1): valid_before set,
 //     after the block's timestamp and at most 30 s (300 s from T11) ahead
 //     (else held), nonce 0 before T12, and the replay hash not seen in
-//     NonceManager (else dropped); any 0x76 tx: held before valid_after,
+//     NonceManager (else skipped, dropped as above); any 0x76 tx: held before valid_after,
 //     dropped from valid_before;
 //   the fee: the fee payer's balance in the fee token covers max_fee =
 //     ceil(gas_limit * max_fee_per_gas / 1e12) (handler.tl hd_fee_check),
@@ -164,6 +166,7 @@ var pr_w: u64;                     // word scratch
 var pr_bw: u64;                    // word scratch
 // One selection's limits and sums.
 var pr_now: u64;                   // the block's timestamp (s)
+var pr_nanc: u64;                  // unfinalized ancestors under the parent (0: the tip)
 var pr_shf: u64;                   // its fork
 var pr_glim: u64;
 var pr_gen: u64;
@@ -734,9 +737,18 @@ fn pr_try(s: u64) -> u64 {
         wait = 1;
     }
     if pr_nchk[s] == PR_N_EXP {
-        if pr_vb[s] == 0 || (pr_shf < TEMPO_T12 && pr_non[s] != 0) || pr_seen(s) == 1 {
+        if pr_vb[s] == 0 || (pr_shf < TEMPO_T12 && pr_non[s] != 0) {
             vt_n_build_expired = vt_n_build_expired + 1;
             mp_drop(s);
+            return 0;
+        }
+        if pr_seen(s) == 1 {
+            // replayed: for good when the parent is the finalized tip,
+            // else it may be an unfinalized ancestor's (as for nonces)
+            vt_n_build_expired = vt_n_build_expired + 1;
+            if pr_nanc == 0 {
+                mp_drop(s);
+            }
             return 0;
         }
         let maxs = 30;
@@ -839,8 +851,13 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             continue;
         }
         if pr_non[s] < pr_hst[h] {
+            // used: for good when the parent is the finalized tip; used
+            // by an unfinalized ancestor, it stays (that block may be
+            // nullified, and then the entry is needed again)
             vt_n_build_stale = vt_n_build_stale + 1;
-            mp_drop(s);
+            if pr_nanc == 0 {
+                mp_drop(s);
+            }
             continue;
         }
         if pr_non[s] > pr_hv[h] {
@@ -1095,6 +1112,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     // The transactions (the ancestors just applied dropped the ones they
     // include), then execute to learn the roots, and seal them in.
     pr_pid = pr_pid + 1;
+    pr_nanc = n;
     pr_select(ts, view);
     let e = pr_build(ts, view);
     // A struck tx may have held back another at its nonce (a replacement):

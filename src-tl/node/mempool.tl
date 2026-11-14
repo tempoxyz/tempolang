@@ -9,9 +9,11 @@
 //
 // Entries live in a ring of MP_N slots in arrival order, which is the order
 // the builder tries them in. A transaction is dropped when a block that
-// includes it is applied (vt_apply calls mp_seen: verified, committed or on
-// a proposal's path), after MP_STRIKES builds it failed in, after MP_TTL_MS,
-// or as the oldest when the ring is full. The hashes of the last MP_INC
+// includes it is finalized (node_finalized calls mp_seen as it commits the
+// block; a block only verified, proposed or on a proposal's path may still
+// be nullified, so its transactions stay, and the builder skips them while
+// such a block is the parent's ancestor), after MP_STRIKES builds it failed
+// in, after MP_TTL_MS, or as the oldest when the ring is full. The hashes of the last MP_INC
 // transactions seen in blocks are kept, so one that reaches the mempool
 // after its block (the feed lags the pool) is refused at once. A
 // duplicate of a live entry is refused too.

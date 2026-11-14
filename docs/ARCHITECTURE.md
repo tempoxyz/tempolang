@@ -501,9 +501,12 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   copies a tempo node's pending transactions (eth_newPendingTransactionFilter,
   eth_getRawTransactionByHash) into a file the validator reads without
   blocking (the node input's "M <path>" line; tl-validator-full.sh does
-  both unless MEMPOOL=0). A transaction leaves the mempool when any block
-  applied (verified, committed or on the proposal's path) includes it, and
-  one that arrives after its block is refused by hash; duplicates, bytes
+  both unless MEMPOOL=0). A transaction leaves the mempool when a block
+  that includes it is finalized (a block only verified, proposed or on the
+  proposal's path may still be nullified, so its transactions stay; while
+  such a block is an ancestor of the parent the selection skips them as
+  used, and drops a used entry only when the parent is the finalized tip),
+  and one that arrives after its finalized block is refused by hash; duplicates, bytes
   that are not one canonical transaction or carry no valid signature,
   system and subblock transactions are refused too (tempo removed
   subblocks, #7449: from T4 its executor refuses the subblocks metadata
@@ -557,7 +560,17 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transactions in order, with 37 adjacent same-sender pairs fed in
   swapped order and the previous block's 26 nonce-key transactions fed
   again (dropped for a used 2D nonce, a seen or expired expiring nonce),
-  none executed and left out.
+  none executed and left out. The mixed-devnet soak with the tl load
+  generator found that the mempool dropped a block's transactions as soon
+  as the block was verified (our own proposals included), so a nullified
+  tl proposal lost its mempool-only transactions for good and stalled
+  their senders' later nonces (one nullified 164-tx block lost 173 of 278;
+  93.0% of mempool-only transactions landed in an hour against 100% of
+  those sent over RPC). tests/node/val_full now proposes a decoy in
+  another view before every eighth block with transactions, verified and
+  never finalized, and the real proposal after it must still be the block:
+  36 of 36 on t15 and 68 of 68 on the mixnet run (0 of 36 and 0 of 68
+  before).
   On a mixed devnet (scripts/mixnet/up.sh, a 7-slot localnet at T13
   with 5 tempo v1.18.3 validators and the tl validator in slot 5) the
   tempo validators accept its blocks: the tempo pool includes a pending

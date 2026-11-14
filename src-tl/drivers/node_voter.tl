@@ -31,8 +31,12 @@
 // counts these builds (txblock_tried, txblock_match) and the mempool's
 // counters.
 
-var wv: [u8; 512] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same ";
+var wv: [u8; 640] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same decoy_tried decoy_built decoy_match ";
 var pout: u64;
+var pdec: u64;              // a decoy proposal's digest
+var n_dtry: u64;
+var n_dbuilt: u64;
+var n_dmatch: u64;
 var n_ptry: u64;
 var n_pmatch: u64;
 var raw2: u64;
@@ -269,10 +273,25 @@ fn do_block(num: u64, len: u64) -> u64 {
         if held_on == 1 {
             n_phtry = n_phtry + 1;
         }
+        // Every block with transactions numbered 3 mod 8: first a decoy
+        // proposal of ours in another view, verified like any proposal and
+        // never finalized (as one nullified); its transactions must stay
+        // in the mempool, so the real proposal still comes out as the block.
+        let decoy = 0;
+        if ntx > 0 && num % 8 == 3 {
+            n_dtry = n_dtry + 1;
+            if node_propose(par, pview + 1000000, ms, pdec) == 1 && pr_nsel == ntx && mem_eq(pdec, bh, 32) == 0 {
+                n_dbuilt = n_dbuilt + 1;
+                decoy = 1;
+            }
+        }
         let pr = node_propose(par, pview, ms, pout);
         vt_extra_n = 0;
         if pr == 1 {
             n_pok = n_pok + 1;
+            if decoy == 1 && mem_eq(pout, bh, 32) == 1 {
+                n_dmatch = n_dmatch + 1;
+            }
         }
         if hasc == 0 {
             n_nctry = n_nctry + 1;
@@ -353,6 +372,7 @@ fn main() -> u64 {
     bh = arena_alloc(64);
     dg2 = arena_alloc(64);
     pout = arena_alloc(64);
+    pdec = arena_alloc(64);
     held = arena_alloc(64);
     ptx = arena_alloc(MP_MAXTX);
     pptx = arena_alloc(MP_MAXTX);
@@ -488,6 +508,9 @@ fn main() -> u64 {
     kv(42, n_refeed);
     kv(43, n_nctry);
     kv(44, n_ncsame);
+    kv(45, n_dtry);
+    kv(46, n_dbuilt);
+    kv(47, n_dmatch);
     put('\n');
     flush();
     return 0;

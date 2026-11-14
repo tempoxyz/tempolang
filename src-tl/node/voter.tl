@@ -295,7 +295,6 @@ fn vt_apply(s: u64, check_ctx: u64) -> u64 {
         return e;
     }
     imp_advance(0);
-    mp_seen(0);                 // its transactions leave the mempool
     return 0;
 }
 
@@ -506,6 +505,10 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
             vt_rewind();
             return 0;
         }
+        // finalized: its transactions leave the mempool (a block only
+        // verified or proposed may still be nullified, and its
+        // transactions must stay to be proposed again)
+        mp_seen(0);
         state_commit();
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
