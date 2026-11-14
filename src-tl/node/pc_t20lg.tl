@@ -37,16 +37,21 @@ var lg_t20_amt: u64;
 var lg_t20_abort: u64;
 var lg_t20_n: u64;
 var lg_t20_pid: u64;
+var lg_t20_op: u64;
+var lg_t20_z: u64;          // a zero word (a scalar's keys)
 
 // Cache entry i: s, fresh, k0 (word), k1 (word), value (word), value (BE).
 fn lg_t20_ent(i: u64) -> u64 {
     return lg_t20_b + 128 + 144 * i;
 }
 
-fn lg_t20_init(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+fn lg_t20_init(op: u64, tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+    lg_t20_op = op;
     if lg_t20_b == 0 {
         lg_t20_b = arena_alloc(128 + 144 * LG_T20_NC);
         lg_t20_a = arena_alloc(32 * 4);
+        lg_t20_z = arena_alloc(32);
+        lr_zero(lg_t20_z);
     }
     lg_t20_tok = tok;
     lg_t20_from = from20;
@@ -87,11 +92,25 @@ fn lg_t20_find(s: u64, k0: u64, k1: u64) -> u64 {
     return lg_t20_n - 1;
 }
 
-// The token's storage slot of cell (s, k0) at k32: balance and paused, the
-// cells transfer touches.
-fn lg_t20_slot(k32: u64, s: u64, k0: u64) -> u64 {
+// The cells transfer and mint touch, which are the token's storage.
+fn lg_t20_cell(s: u64) -> u64 {
+    return s == tlg_tip20_S_balance || s == tlg_tip20_S_paused || s == tlg_tip20_S_roles
+        || s == tlg_tip20_S_total_supply || s == tlg_tip20_S_supply_cap;
+}
+
+// The token's storage slot of cell (s, k0, k1) at k32 (tip20/mod.rs's
+// layout, as pc_tip20.tl's T20_*).
+fn lg_t20_slot(k32: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_tip20_S_balance {
         np_bal_slot(k32, lg_t20_addr(lg_t20_b + 32, k0));
+    } else if s == tlg_tip20_S_roles {
+        hd_map(lg_t20_b + 64, lg_t20_addr(lg_t20_b + 32, k0), 20, T20_ROLES);
+        w_to_be(lg_t20_b + 96, 0, k1);
+        hd_map2(k32, lg_t20_b + 96, 32, lg_t20_b + 64);
+    } else if s == tlg_tip20_S_total_supply {
+        np_slot(k32, T20_TOTAL);
+    } else if s == tlg_tip20_S_supply_cap {
+        np_slot(k32, T20_CAP);
     } else {
         np_slot(k32, T20_PAUSED);
     }
@@ -115,8 +134,17 @@ fn lg_t20_extern(s: u64, k0: u64) -> u64 {
         r = np_auth_as(lg_t20_pid, lg_t20_from, NP_ROLE_SENDER);
     } else if s == tlg_tip20_S_may_receive {
         r = np_auth_as(lg_t20_pid, lg_t20_to, NP_ROLE_RECIPIENT);
+    } else if s == tlg_tip20_S_may_mint_to {
+        r = np_policy_id(lg_t20_tok);
+        if r != NP_OK {
+            lg_t20_abort = r;
+            return 0;
+        }
+        r = np_auth_as(np_pid, lg_t20_to, NP_ROLE_MINT);
     } else if s == tlg_tip20_S_reserved_recipient {
-        r = np_kc_authorize(lg_t20_from, lg_t20_tok, lg_t20_amt);
+        if lg_t20_op != tlg_tip20_O_mint {
+            r = np_kc_authorize(lg_t20_from, lg_t20_tok, lg_t20_amt);
+        }
         if r == NP_OK {
             r = np_t20_inbound(lg_t20_tok, lg_t20_from, lg_t20_to);
         }
@@ -142,35 +170,50 @@ fn tlg_tip20_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if lg_t20_abort != 0 {
         return lr_zero(d);
     }
-    if s != tlg_tip20_S_balance && s != tlg_tip20_S_paused {
+    if lg_t20_cell(s) == 0 {
         return lr_set(d, lg_t20_extern(s, k0), 0, 0, 0);
     }
+    let e = lg_t20_load(s, k0, k1);
+    if lg_t20_abort != 0 {
+        return lr_zero(d);
+    }
+    // mint: the reference loads the total supply right after the issuer
+    // check (validate_mint), before paused and the policy.
+    if lg_t20_op == tlg_tip20_O_mint && s == tlg_tip20_S_roles && lr_iszero(e + 80) == 0 {
+        lg_t20_load(tlg_tip20_S_total_supply, lg_t20_z, lg_t20_z);
+    }
+    return lr_copy(d, e + 80);
+}
+
+// Cell (s, k0, k1)'s cache entry, loaded (and charged) unless the cell's
+// last access was a load.
+fn lg_t20_load(s: u64, k0: u64, k1: u64) -> u64 {
     let e = lg_t20_ent(lg_t20_find(s, k0, k1));
     if load64(e + 8) == 0 {
-        let r = np_sload(lg_t20_tok, lg_t20_slot(lg_t20_b, s, k0), e + 112);
+        let r = np_sload(lg_t20_tok, lg_t20_slot(lg_t20_b, s, k0, k1), e + 112);
         if r != NP_OK {
             lg_t20_abort = r;
-            return lr_zero(d);
+            return e;
         }
         w_from_be(e + 80, e + 112, 0, 32);
         store64(e + 8, 1);
     }
-    return lr_copy(d, e + 80);
+    return e;
 }
 
 fn tlg_tip20_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if lg_t20_abort != 0 {
         return 0;
     }
-    if s != tlg_tip20_S_balance {
-        lg_t20_abort = NP_OOG;       // transfer writes balances only
+    if s != tlg_tip20_S_balance && s != tlg_tip20_S_total_supply {
+        lg_t20_abort = NP_OOG;       // transfer and mint write no other cell
         return 0;
     }
     let e = lg_t20_ent(lg_t20_find(s, k0, k1));
     lr_copy(e + 80, v);
     w_to_be(e + 112, 0, v);
     store64(e + 8, 0);
-    let r = np_sstore(lg_t20_tok, lg_t20_slot(lg_t20_b, s, k0), e + 112);
+    let r = np_sstore(lg_t20_tok, lg_t20_slot(lg_t20_b, s, k0, k1), e + 112);
     if r != NP_OK {
         lg_t20_abort = r;
     }
@@ -186,7 +229,7 @@ fn np_t20_transfer_lg(tok: u64, from20: u64, to0: u64, amount: u64, memo32: u64,
         return r;
     }
     let to20 = np_t20_rto(to0);
-    lg_t20_init(tok, from20, to20, amount);
+    lg_t20_init(tlg_tip20_O_transfer, tok, from20, to20, amount);
     let a = lg_t20_a;
     hd_zero(lg_t20_b, 12);
     hd_copy(lg_t20_b + 12, from20, 20);
@@ -269,3 +312,83 @@ fn np_t20_transfer_lg(tok: u64, from20: u64, to0: u64, amount: u64, memo32: u64,
     np_out_len = 0;
     return NP_OK;
 }
+
+// mint(to0, amount) by sender20 (pc_tip20.tl np_t20_mint), from T8: the
+// checked program's mint between the recipient's resolution and the events;
+// a blocked inbound finishes as pc_tip20.tl's mint (np_t20_mint_rest), from
+// the total supply the module loaded.
+fn np_t20_mint_lg(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u64 {
+    let r = np_t20_recipient(to0);
+    if r != NP_OK {
+        return r;
+    }
+    let to20 = np_t20_rto(to0);
+    lg_t20_init(tlg_tip20_O_mint, tok, sender20, to20, amount);
+    let a = lg_t20_a;
+    hd_zero(lg_t20_b, 12);
+    hd_copy(lg_t20_b + 12, sender20, 20);
+    w_from_be(a, lg_t20_b, 0, 32);
+    hd_copy(lg_t20_b + 12, to20, 20);
+    w_from_be(a + 32, lg_t20_b, 0, 32);
+    lr_copy(a + 64, amount);
+    let e = 0;
+    if memo32 != 0 {
+        w_from_be(a + 96, memo32, 0, 32);
+        e = tlg_tip20_mint_with_memo(a);
+    } else {
+        e = tlg_tip20_mint(a);
+    }
+    if lg_t20_abort == LG_T20_GUARD {
+        let t = lg_t20_ent(lg_t20_find(tlg_tip20_S_total_supply, lg_t20_z, lg_t20_z));
+        return np_t20_mint_rest(tok, to0, to20, amount, memo32, t + 80);
+    }
+    if lg_t20_abort != 0 {
+        return lg_t20_abort;
+    }
+    if e == tlg_tip20_E_Unauthorized {
+        return np_rev(E_UNAUTHORIZED);
+    }
+    if e == tlg_tip20_E_ContractPaused {
+        return np_rev(E_PAUSED);
+    }
+    if e == tlg_tip20_E_InvalidRecipient {
+        return np_rev(E_INVALID_RECIPIENT);
+    }
+    if e == tlg_tip20_E_PolicyForbids {
+        return np_rev(E_POLICY_FORBIDS);
+    }
+    if e == tlg_tip20_E_UnderOverflow {
+        return np_t20_ovf();
+    }
+    if e == tlg_tip20_E_SupplyCapExceeded || e == LR_FAULT {
+        // LR_FAULT: a supply above the cap (cap - total underflows), which
+        // the program's invariants rule out; the reference reports the cap
+        return np_rev(E_SUPPLY_CAP);
+    }
+    if e != 0 {
+        return np_rev(E_ADDRESS_RESERVED);
+    }
+    let z = lg_t20_b + 64;
+    hd_zero(z, 32);
+    r = np_t20_ev(tok, np_t_transfer, z, np_t20_evto(to20), 2, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if memo32 != 0 {
+        r = np_t20_ev_memo(tok, z, to0, amount, memo32);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    r = np_t20_ev(tok, np_t_mint, to0, 0, 1, amount);
+    if r != NP_OK {
+        return r;
+    }
+    r = np_t20_hop(tok, amount);
+    if r != NP_OK {
+        return r;
+    }
+    np_out_len = 0;
+    return NP_OK;
+}
+
