@@ -6,8 +6,8 @@
 # one pinned core (the fastest of RUNS runs); then tempo on the same file:
 # import (all stages) into a fresh datadir, and re-execute of blocks
 # 1..LAST with one task (pinned) and with its default task count (neither
-# computes state roots); and tl in PAR chunks at once, one follower per
-# chunk from its own snapshot (scripts/node-replay/bench-par.sh), against
+# computes state roots); and tl in PAR chunks at once, forked from one
+# follower over one loaded state (scripts/node-replay/bench-par.sh), against
 # re-execute's default task count. Prints one line per run and the ratios.
 # usage: scripts/node-replay/bench-rust.sh <tlc> [LAST]   (from the repo
 #        root; default 999999; <tlc> as for scripts/node-replay/run.sh,
