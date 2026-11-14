@@ -254,3 +254,11 @@ rpc_call: eth_estimateGas 1054/1054
 rpc_access: eth_createAccessList 1132/1132
 rpc_trace_call: debug_traceCall 2955/2955
 rpc_trace_call: trace_call 1353/1353
+rpc_trace_edge: blocks state=ok 51/51
+rpc_trace_edge: debug_traceBlockByNumber 51/51
+rpc_trace_edge: debug_traceCall 87/87
+rpc_trace_edge: debug_traceTransaction 255/255
+rpc_trace_edge: trace_call 29/29
+rpc_trace_edge: trace_replayBlockTransactions 51/51
+rpc_trace_edge: trace_replayTransaction 51/51
+rpc_trace_edge: trace_transaction 51/51

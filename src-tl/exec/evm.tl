@@ -928,6 +928,9 @@ fn ev_run() -> u64 {
         }
         let r = ev_step(op);
         if r != EV_CONT {
+            if r == EV_ERR {
+                cf_pc = pc;          // ev_step's handlers step pc first: a halt names its own op
+            }
             return r;
         }
     }
@@ -1665,6 +1668,16 @@ fn ev_call(op: u64) -> u64 {
     cf_pc = cf_pc + 1;
     ev_drop_rd();
     if cf_depth >= EV_MAXDEPTH || (has_value && nz && ev_bal_lt(cf_self, vw)) {
+        if tr_on == 1 {
+            // revm's inspector sees the call, then its result without a frame
+            ev_tr_call(op, target, vw, cf_mem + ioff, isz, send);
+            if cf_depth >= EV_MAXDEPTH {
+                tr_fail(TRH_DEPTH);
+            } else {
+                tr_fail(TRH_FUNDS);
+            }
+            tr_exit(EV_ERR, send, 0, 0);
+        }
         cf_gas = cf_gas + send;
         return ev_push64(0) + EV_CONT;
     }
@@ -1922,6 +1935,19 @@ fn ev_create(op: u64) -> u64 {
     cf_pc = cf_pc + 1;
     ev_drop_rd();
     if cf_depth >= EV_MAXDEPTH || ev_bal_lt(cf_self, vw) {
+        if tr_on == 1 {
+            // the inspector sees the creation, then its result without a frame
+            let g0 = cf_gas - cf_gas / 64;
+            let z = ev_tw(5);
+            w_zero(z);
+            tr_enter(TRK_CREATE + (op == 0xf5), acct_addr(cf_self), z, vw, cf_mem + off, n, g0);
+            if cf_depth >= EV_MAXDEPTH {
+                tr_fail(TRH_DEPTH);
+            } else {
+                tr_fail(TRH_FUNDS);
+            }
+            tr_exit(EV_ERR, g0, 0, 0);
+        }
         return ev_push64(0) + EV_CONT;
     }
     let nonce = sx_nonce[cf_self];
@@ -1936,10 +1962,10 @@ fn ev_create(op: u64) -> u64 {
     }
     sx_set_nonce(cf_self, nonce + 1);
     let gas = cf_gas - cf_gas / 64;
-    cf_gas = cf_gas - gas;
     if ev_trace == 3 {
-        tr_step_cost();
+        tr_step_cost();              // a create's step excludes the gas it forwards (a call's includes it)
     }
+    cf_gas = cf_gas - gas;
     let t = sx_slot(aw);
     sx_warm_acct(t);
     // value word must survive the child frame: keep it per depth

@@ -1145,6 +1145,21 @@ leaves it out. `tests/node/rpc_trace_call` (`regen.sh`) holds 4308
 requests on the `rpc_call` chain (its eth_call requests with every tracer,
 struct logger options, head tags and errors), matched byte for byte in
 `tests/node/rpc`.
+As evm2-inspectors (tempo's tracer) records them: a CALL or CREATE refused
+before its frame (value over the balance, depth) is a child that used no
+gas, with no vmTrace sub; a CREATE step's cost leaves out the gas it
+forwards (a CALL's includes it); a failed frame takes its logs back from the
+log index; a halt inside an opcode names that opcode (evm.tl puts pc back on
+EV_ERR, so a write in a static call reads as write protection and a
+RETURNDATACOPY past the data as out of bounds); and a call that wrote
+nothing back has no vmTrace mem. `tests/node/rpc_trace_edge` (`regen.sh`)
+is a dev chain of hand-assembled contracts reaching the rare paths
+(self-destructs of old, same-tx and constructor contracts under EIP-6780,
+recursion to the 63/64 floor near depth 400, since the 1024 limit is out of
+reach under the 16.7M and 50M gas caps, value without balance, CREATE2
+collisions, nested reverts, out of gas inside sha256, ecrecover and TIP-20,
+halts, oversized and 0xEF code, logs in reverted frames): 575 traces of its
+txs, blocks and calls at the head, all matching Rust.
 
 Tests, each from the repository root with the tl0 compiler: `tests/node/run.sh`
 (every driver over every vector plus gap, reorder, genesis and capacity
