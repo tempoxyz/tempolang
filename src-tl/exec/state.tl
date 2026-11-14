@@ -44,7 +44,7 @@ var sx_aslot: [u64; SX_MAXA];
 var sx_nonce: [Nonce; SX_MAXA];
 var sx_code: [u64; SX_MAXA];
 var sx_clen: [u64; SX_MAXA];
-var sx_live: [u8; SX_MAXA];
+@range(1) var sx_live: [u8; SX_MAXA];
 var sx_warm: [u8; SX_MAXA];
 var sx_new: [u8; SX_MAXA];
 var sx_dead: [u8; SX_MAXA];
@@ -279,7 +279,7 @@ fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
 }
 
 // EIP-161 empty (or absent).
-fn sx_empty(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_empty(i: u64) -> u64 {
     return sx_nonce[i] == 0 && sx_clen[i] == 0 && sx_wiszero(sx_bal + 32 * i);
 }
 
@@ -513,7 +513,7 @@ fn jr_revert(snap: u64) -> u64 {
 
 // ---- journaled setters (used while a transaction runs) ----
 
-fn sx_set_bal(i: u64, w: u64) -> u64 {
+@pre(i < SX_MAXA) fn sx_set_bal(i: u64, w: u64) -> u64 {
     let jw = jr_push(J_BAL, i, 0);
     sx_wcopy(jw, sx_bal + 32 * i);
     sx_wcopy(sx_bal + 32 * i, w);
@@ -570,7 +570,7 @@ fn sx_warm_slot(e: u64) -> u64 {
     return 1;
 }
 
-fn sx_make_live(i: u64) -> u64 {
+@pre(i < SX_MAXA) fn sx_make_live(i: u64) -> u64 {
     if sx_live[i] == 1 {
         return 0;
     }
@@ -580,7 +580,7 @@ fn sx_make_live(i: u64) -> u64 {
 }
 
 // Created in this transaction (EIP-6780).
-fn sx_mark_new(i: u64) -> u64 {
+@pre(i < SX_MAXA) fn sx_mark_new(i: u64) -> u64 {
     jr_push(J_LIVE, i, sx_live[i] | (sx_new[i] << 1));
     sx_live[i] = 1;
     sx_new[i] = 1;
