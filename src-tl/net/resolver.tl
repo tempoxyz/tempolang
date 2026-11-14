@@ -1961,7 +1961,7 @@ fn rv_sy_ready(now: u64) -> u64 {
 // The held heights from base on, each linking to the one below (base to
 // the tip), at most max: a run whose finalizations can be checked as one
 // batch. rv_sy_pick_at(k) then points rv_sy_c .. rv_sy_d at base + k.
-fn rv_sy_run(now: u64, max: u64) -> u64 {
+@run fn rv_sy_run(now: u64, max: u64) -> u64 {
     if rv_sy_ready(now) == 0 {
         return 0;
     }
@@ -2007,7 +2007,7 @@ fn rv_sy_pick_at(k: u64) -> u64 {
 // finalization whose check vouches for them. The new length, 0 when the
 // run holds none; rv_sy_rgap 1 when the cut run holds a gap block.
 var rv_sy_rgap: u64;
-fn rv_sy_trim(k: u64) -> u64 {
+@run @bound(1000) fn rv_sy_trim(k: u64) -> u64 {
     let last = 0;
     let j = 0;
     while j < k fuel RV_SY_W {
@@ -2029,7 +2029,7 @@ fn rv_sy_trim(k: u64) -> u64 {
 
 // The held height base + k answered badly (its finalization fails): its
 // peer is shunned and the height asked again. 1 when it was held.
-fn rv_sy_fail_at(k: u64, now: u64) -> u64 {
+@run @bound(200) fn rv_sy_fail_at(k: u64, now: u64) -> u64 {
     let s = (rv_sy_base + k) % RV_SY_W;
     if rv_sy_on == 0 || k >= RV_SY_W || rv_sy_st[s] != 3 || rv_sy_h[s] != rv_sy_base + k {
         return 0;
@@ -2040,7 +2040,7 @@ fn rv_sy_fail_at(k: u64, now: u64) -> u64 {
     return 1;
 }
 
-fn rv_sy_done(ok: u64, now: u64) -> u64 {
+@run fn rv_sy_done(ok: u64, now: u64) -> u64 {
     let s = rv_sy_base % RV_SY_W;
     if rv_sy_on == 0 || rv_sy_st[s] != 3 {
         return 0;

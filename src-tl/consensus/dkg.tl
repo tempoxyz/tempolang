@@ -349,7 +349,7 @@ fn dk_sign_ack(d: u64, c: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn dk_put_ack(d: u64) -> u64 {
+@cap(ack) fn dk_put_ack(d: u64) -> u64 {
     store8(dk_reply, 1);
     ep_cpy(dk_reply + 1, dk_ack + 64 * d, 64);
     return 65;
@@ -396,7 +396,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     return 1;
 }
 
-fn dk_on_msg(from: u64, m: u64, n: u64) -> u64 {
+@run fn dk_on_msg(from: u64, m: u64, n: u64) -> u64 {
     dk_new = 0;
     if dk_on == 0 || n < 1 {
         return 0;
@@ -413,16 +413,27 @@ fn dk_on_msg(from: u64, m: u64, n: u64) -> u64 {
     }
     dk_n_deal = dk_n_deal + 1;
     if dk_got[d] == 1 {
-        // the dealing again (a dealer resends until it has our ack): the
-        // same ack; any other dealing from it gets none
-        let pl = dk_publen[d];
-        if n != 1 + pl + 32 || ep_eq(m + 1, dk_pub + DK_PUBCAP * d, pl) == 0 || ep_eq(m + 1 + pl, dk_priv + 32 * d, 32) == 0 {
-            dk_n_bad = dk_n_bad + 1;
-            return 0;
-        }
-        dk_n_ack = dk_n_ack + 1;
-        return dk_put_ack(d);
+        return dk_reack(d, m, n);
     }
+    return dk_fresh(d, m, n);
+}
+
+// The dealing m (n bytes) again from dealer d, whose dealing we hold (a
+// dealer resends until it has our ack): the same ack; any other dealing
+// from it gets none.
+@grant(ack) fn dk_reack(d: u64, m: u64, n: u64) -> u64 {
+    let pl = dk_publen[d];
+    if n != 1 + pl + 32 || ep_eq(m + 1, dk_pub + DK_PUBCAP * d, pl) == 0 || ep_eq(m + 1 + pl, dk_priv + 32 * d, 32) == 0 {
+        dk_n_bad = dk_n_bad + 1;
+        return 0;
+    }
+    dk_n_ack = dk_n_ack + 1;
+    return dk_put_ack(d);
+}
+
+// The first dealing m (n bytes) from dealer d: acked once dk_take checked
+// and kept it.
+@grant(ack) fn dk_fresh(d: u64, m: u64, n: u64) -> u64 {
     let t = dk_uint(m, 1, n);
     if cw_err != 0 || t == 0 || t > DK_MAXD {
         dk_n_bad = dk_n_bad + 1;
@@ -463,7 +474,7 @@ fn dk_replay(b: u64, n: u64) -> u64 {
     return got;
 }
 
-fn dk_on_log(x: u64, n: u64) -> u64 {
+@run fn dk_on_log(x: u64, n: u64) -> u64 {
     if dk_on == 0 || n < 32 + 1 + 96 + 1 + 64 {
         return 0;
     }
@@ -793,7 +804,7 @@ fn dk_deal_msg(j: u64) -> u64 {
     return 1 + dk_dcomn + 32;
 }
 
-fn dk_on_ack(from: u64, m: u64, n: u64) -> u64 {
+@run fn dk_on_ack(from: u64, m: u64, n: u64) -> u64 {
     if dk_d_on == 0 || n != 65 || load8(m) != 1 {
         return 0;
     }

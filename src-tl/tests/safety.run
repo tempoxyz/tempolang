@@ -106,3 +106,13 @@ build0 < tests/safety/ok_trusted.tl
 check0 < tests/safety/ok_trusted.tl => tests/safety/ok_trusted.report
 build0 < tests/safety/ok_module_trusted.tl
 check0 < tests/safety/ok_module_trusted.tl => tests/safety/ok_module_trusted.report
+!1 build0 < tests/safety/reject_cap_mempool_verify.tl => tests/safety/reject_cap_mempool_verify.out
+!1 check0 < tests/safety/reject_cap_mempool_verify.tl => tests/safety/reject_cap_mempool_verify.report
+!1 build0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.out
+!1 check0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.report
+!1 build0 < tests/safety/reject_cap_name.tl => tests/safety/reject_cap_name.out
+!1 check0 < tests/safety/reject_cap_name.tl => tests/safety/reject_cap_name.report
+check0 < tests/safety/ok_cap_mempool_final.tl => tests/safety/ok_cap_mempool_final.report
+check0 < tests/safety/ok_cap_reack.tl => tests/safety/ok_cap_reack.report
+build0 < tests/safety/ok_cap_mempool_final.tl
+build0 < tests/safety/ok_cap_reack.tl

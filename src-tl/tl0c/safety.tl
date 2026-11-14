@@ -37,6 +37,7 @@
 //                     an arena_alloc result is known below 2^47 (one
 //                     hint-less mmap, trapping past its end), so
 //                     @range(140737488355328) holds an arena pointer
+//     @cap(name) @grant(name)  effect capabilities (90), in effects.tl
 //
 // An attribute that is not one of these, repeated, after priv or not before
 // a fn is 60 (one inside a body is pass 2's syntax error 12).
@@ -102,7 +103,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy ";
+var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy cap grant ";
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
 // the pending ones while pass 1 reads them.
 var sf_rbnd: [u64; SYM_CAP];
@@ -256,6 +257,8 @@ fn sf_attrs() -> u64 {
     sf_pr = 0;
     sf_prr = 0;
     sf_ppre = 0;
+    ef_pc = 0;
+    ef_pg = 0;
     let any = 0;
     let seen = 0;
     if priv_sym != 0 && tok_kind[tp] == TK_IDENT && tok_val[tp] == priv_sym - 1 && sf_isp(tp + 1, P_AT) {
@@ -324,8 +327,10 @@ fn sf_attrs() -> u64 {
             tp = tp + 1;
             want_p(P_RP);
             sf_pa = sf_pa | SF_A_TRUSTED;
-        } else {
+        } else if w == 11 {
             sf_plg = 1;
+        } else {
+            ef_attr(w - 12);
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -343,7 +348,7 @@ fn sf_attrs() -> u64 {
         let want = S_FN;
         if sf_pr != 0 {
             want = S_VAR;
-            if sf_pa != 0 {
+            if sf_pa != 0 || ef_pc != 0 || ef_pg != 0 {
                 tp = j;
                 t0_fail(60);
             }
@@ -371,6 +376,7 @@ fn sf_attr_fn(name: u64) -> u64 {
     sf_pret[name] = sf_ppre;
     sf_trs[name] = sf_ptr;
     sf_ptr = 0;
+    ef_attr_fn(name);
     sf_pa = 0;
     sf_pb = 0;
     sf_prr = 0;
@@ -507,9 +513,27 @@ fn sf_user(n: u64) -> u64 {
     return fn_def[n] != 0 && (n < S_EXIT || n > S_BUFADDR);
 }
 
+// Whether symbol s is a const that function i (sf_gi) does not shadow with
+// a parameter or a let.
+var sf_gi: u64;
+fn sf_const_at(s: u64) -> u64 {
+    if cn_def[s] == 0 {
+        return 0;
+    }
+    let t = fl_tok[sf_gi];
+    let e = sf_be[sf_gi];
+    while t < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == s && (sf_isp(t + 1, P_COLON) || sf_iskw(t - 1, S_LET)) {
+            return 0;
+        }
+        t = t + 1;
+    }
+    return 1;
+}
+
 // Whether the call at token t allocates: arena_alloc, arena_reserve, mmap,
-// or a syscall6 whose number is not a literal other than mmap (9), brk
-// (12) or mremap (25).
+// or a syscall6 whose number is not a literal (or an unshadowed const)
+// other than mmap (9), brk (12) or mremap (25).
 fn sf_alloc_at(t: u64) -> u64 {
     let n = tok_val[t];
     if sf_user(n) {
@@ -520,12 +544,22 @@ fn sf_alloc_at(t: u64) -> u64 {
     }
     if n == S_SYSCALL6 {
         let v = tok_val[t + 2];
-        return !(tok_kind[t + 2] == TK_NUM && sf_isp(t + 3, P_COMMA) && v != 9 && v != 12 && v != 25);
+        let lit = tok_kind[t + 2] == TK_NUM;
+        if tok_kind[t + 2] == TK_IDENT && sf_const_at(v) {
+            v = cn_val[v];
+            lit = 1;
+        }
+        return !(lit && sf_isp(t + 3, P_COMMA) && v != 9 && v != 12 && v != 25);
     }
     return 0;
 }
 
 // ---- the call graph ----
+
+fn sf_alloc_at_in(i: u64, t: u64) -> u64 {
+    sf_gi = i;
+    return sf_alloc_at(t);
+}
 
 fn sf_graph() -> u64 {
     if n_fl > SF_FN {
@@ -552,7 +586,7 @@ fn sf_graph() -> u64 {
                     }
                     sf_edge[sf_ne] = sf_fi[s] - 1;
                     sf_ne = sf_ne + 1;
-                } else if sf_dal[i] == 0 && sf_alloc_at(t) {
+                } else if sf_dal[i] == 0 && sf_alloc_at_in(i, t) {
                     sf_dal[i] = tok_line[t] + 1;
                 }
             }
@@ -2056,6 +2090,7 @@ fn sf_sccs() -> u64 {
 fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
+    ef_check();
     sf_dfs();
     sf_sccs();
     let k = 0;
@@ -2240,6 +2275,7 @@ fn sf_report() -> u64 {
     sf_putn(22, nar);
     sf_putn(23, sf_nv);
     sf_putw(24);
+    ef_report();
     flush();
     return 0;
 }

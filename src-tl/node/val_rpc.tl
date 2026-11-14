@@ -78,7 +78,7 @@ fn vt_wants_receipts() -> u64 {
     return vr_on;
 }
 
-fn vt_committed(s: u64) -> u64 {
+@cap(final) fn vt_committed(s: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }

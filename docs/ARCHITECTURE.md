@@ -404,6 +404,33 @@ is still decided at run time (`tr_halt` reads the failing op and stack),
 so which halt is right stays a test (`tests/node/rpc_trace_edge` against
 Rust), not a proof.
 
+#### Effect capabilities
+
+Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@cap(name)` on a
+function makes calling it the effect name, and every direct caller must carry
+`@cap(name)` too or `@grant(name)`, the function that checked what the effect
+needs; the grants are the audit list. Two consensus logic bugs are compile
+errors this way, each reverted on the real tree by `scripts/test.sh`'s bugrev
+checks (the validator build must stop with error 90) and pinned by
+`tests/safety/{reject,ok}_cap_*`:
+
+| bug | runtime fix | rule | checked |
+|---|---|---|---|
+| a verified block's transactions left the mempool; a nullified block lost them | #177 | `@cap(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed; `@grant(final)` only on the finalization hook (node/voter.tl node_finalized) | 9 call sites in the validator |
+| a dealer's message got our ack again without matching the held dealing | #227 | `@cap(ack)` on dk_put_ack; `@grant(ack)` on dk_reack (match check) and dk_fresh (dealing checked and kept) | 2 call sites |
+
+`tlc check0` prints `effects caps N grants N sites N`. A syscall6 whose number
+is a const (SYS_WRITE) no longer counts as allocation. `@run` (nothing
+reachable allocates) now holds on dk_on_msg, dk_on_log, dk_on_ack,
+rv_sy_run, rv_sy_done, rv_sy_fail_at and rv_sy_trim (the last two also
+`@bound`). Not yet: sx_on_* reach about 100 lazy initializers through the
+node hooks (execution's first-use arena_alloc), and rv_on_msg / rv_sy_tick /
+rv_sy_resp reach np_txbuf and mpt_init; the catch-up stalls (#192, #211)
+are window logic no current rule expresses and stay covered only by
+sync_bench's GAP mode and tlnet. In the full validator build check0 counts
+4,105 functions, 55,728 trap sites, 25,914 of them unproven: `@total` on
+the consensus handlers is far off.
+
 ### Consensus (src-tl/consensus, src-tl/proto)
 
 Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
