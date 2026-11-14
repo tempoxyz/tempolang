@@ -160,15 +160,24 @@ two functions the embedder defines, `PREFIX_get(d, s, k0, k1)` and
 slots; named constants are words the embedder may set (`PREFIX_const(c)`:
 TOKEN, a TIP-20's own address). Statements run in source order with
 interp.tl's semantics, so cells are read in the interpreter's order, which
-follows the reference's. The arithmetic is `src-tl/lib/ledger_rt.tl` over
+follows the reference's. The arithmetic is `src-tl/node/pc_lg.tl` over
 exec/word.tl. `tests/oracle/run.sh` checks every module against Tempo's
 Rust precompiles: `src-tl/oracle/native_g0.tl` runs the module as the
 replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
-nonce module diverges on 502 of its 4,000 ops). The node does not link
-these modules yet: its precompiles are still the hand-written
-`src-tl/node/pc_*.tl` and `handler.tl`, checked against the same
-reference only by the pcvec vectors and replay.
+nonce module diverges on 502 of its 4,000 ops).
+
+The node links one so far: `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
+the committed file is not gen0's output for the program as it stands).
+handler.tl maps its cells onto the Nonce precompile's storage slots and
+runs the 0x76 handler's 2D nonce increment (increment_nonce, every fork)
+and, from T11 (the fork nonce.tl models), the expiring-nonce check and ring
+update (check_and_mark_expiring_nonce, its witness the ring pointer)
+through it; the pre-T11 expiring path (30 s window, 300,000-entry ring)
+stays hand-written. Every other precompile is still the hand-written
+`src-tl/node/pc_*.tl`, checked against the reference only by the pcvec
+vectors, the oracle traces of its program and replay.
 
 ### tl0
 

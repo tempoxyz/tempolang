@@ -24,7 +24,7 @@
 //   P_get(d, s, k0, k1)        word at d = cell (state s, keys at k0, k1;
 //                              a scalar's keys and a missing key are 0)
 //   P_put(s, k0, k1, v)        cell (state s, keys k0, k1) = word at v
-// with words as above. The arithmetic is src-tl/lib/ledger_rt.tl's lr_*
+// with words as above. The arithmetic is src-tl/node/pc_lg.tl's lr_*
 // (over exec/word.tl). Statements run in source order with interp.tl's
 // semantics (a require's atoms short-circuit left to right; an assignment
 // evaluates its value, then its keys, then reads the cell for += and -=;

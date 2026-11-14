@@ -1,5 +1,5 @@
-// lib ledger_rt.tl: the arithmetic of the tl-ledger modules gen0 emits
-// (src-tl/gen0.tl; linked with each module). A word is
+// node pc_lg.tl: the arithmetic of the tl-ledger modules gen0 emits
+// (src-tl/gen0.tl; the modules are node/pc_lg_<program>.tl). A word is
 // four little-endian u64 limbs at an address, as exec/word.tl's; each
 // function reads its sources before it writes its destination. Checked
 // operations return 1 on the overflow, underflow or division by zero the
