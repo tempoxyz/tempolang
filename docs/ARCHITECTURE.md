@@ -1147,7 +1147,9 @@ state-gas reservoir.
   products, the Fp2 / Fp6 / Fp12 tower, the cyclotomic squaring, the Miller
   line product and the Miller doubling and addition steps, G1 / G2
   complete addition and doubling, the G1 subgroup check's x^2 chain, and
-  the chains for p - 2, (p + 1) / 4 and (p - 3) / 4) and the tl0 bodies
+  the chains for (p + 1) / 4 and (p - 3) / 4, and Fp inversion by safegcd:
+  885 Bernstein-Yang divsteps in batches of 59 with masks, no branches,
+  as in the tl0 body) and the tl0 bodies
   stay as the reference: `jitdiff` in `tests/crypto/bls` checks every
   kernel against them on random and edge inputs. Its vectors (RFC 9380,
   frozen py_ecc, commonware MinSig, EIP-2537 and go-ethereum) run
