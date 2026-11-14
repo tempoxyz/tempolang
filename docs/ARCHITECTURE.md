@@ -147,6 +147,29 @@ libc: one straight-line function per operation over pointers to the cells it
 touches. u256 arithmetic is carry chains that trap on the overflow the checker
 proved impossible.
 
+The tl0 backend (`src-tl/gen0.tl`, driver `src-tl/drivers/gen0.tl`: `gen0
+FILE PREFIX`) makes a checked program an ordinary tl0 module, the form the
+node links. It parses and checks the program as `tlc check` does and prints
+nothing unless every obligation holds; the module has one function per
+operation over its arguments (32-byte little-endian words, in parameter
+order), returning 0, the 1-based index of the require's error (numbered as
+the native backend numbers them), or `LR_FAULT` for an overflow,
+underflow or division by zero the checker proved impossible. Cells come from
+two functions the embedder defines, `PREFIX_get(d, s, k0, k1)` and
+`PREFIX_put(s, k0, k1, v)`, so the node maps (state, keys) onto its storage
+slots; named constants are words the embedder may set (`PREFIX_const(c)`:
+TOKEN, a TIP-20's own address). Statements run in source order with
+interp.tl's semantics, so cells are read in the interpreter's order, which
+follows the reference's. The arithmetic is `src-tl/lib/ledger_rt.tl` over
+exec/word.tl. `tests/oracle/run.sh` checks every module against Tempo's
+Rust precompiles: `src-tl/oracle/native_g0.tl` runs the module as the
+replay's native side over each program's traces (gen0 jobs: all 18
+programs, 0 divergences; a planted constant or error-index edit in the
+nonce module diverges on 502 of its 4,000 ops). The node does not link
+these modules yet: its precompiles are still the hand-written
+`src-tl/node/pc_*.tl` and `handler.tl`, checked against the same
+reference only by the pcvec vectors and replay.
+
 ### tl0
 
 tl0 is the smallest systems subset of tempolang that can express a compiler:
