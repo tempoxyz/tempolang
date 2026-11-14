@@ -31,7 +31,7 @@
 // counts these builds (txblock_tried, txblock_match) and the mempool's
 // counters.
 
-var wv: [u8; 512] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap ";
+var wv: [u8; 512] = "voter blocks valid invalid pending final finfail neg_rejected neg_total missing_pending certified vbad vneg baddig propose_tried propose_match pbad propose_held propose_held_match txblock_tried txblock_match txs_built build_retry mp_in mp_dup mp_inc mp_bad mp_seen mp_strike build_empty certify_held_tried certify_held nonce_stale nonce_gap build_skip build_cut build_fee build_time build_expired build_fallback propose_ok fed_swapped fed_again nocontext_tried nocontext_same ";
 var pout: u64;
 var n_ptry: u64;
 var n_pmatch: u64;
@@ -68,6 +68,31 @@ var hh: u64;                // 32 scratch
 var xb: u64;                // extra data of the block being rebuilt
 var mt: u64;                // a mutated tx
 var junk: [u8; 4] = "0000";
+// Adjacent txs of one sender on its account nonce are fed in swapped order
+// (n_swap); the last fed block's 0x76 txs on a nonce key are fed again
+// (n_refeed, at most 256, PRV_CAP bytes).
+const PRV_CAP = 1048576;
+var prv: u64;
+var prv_len: [u64; 256];
+var prv_n: u64;
+var n_swap: u64;
+var n_refeed: u64;
+var n_pok: u64;
+var n_nctry: u64;
+var n_ncsame: u64;
+const BT_N = 4096;
+var bt: u64;                // the block's tx hashes (BT_N * 32)
+var sa: u64;
+var sb: u64;
+var vargs: [u8; 32];
+
+// 1 when decoded tx t uses its sender's account nonce (not a 0x76 nonce key).
+fn vo_acct(t: u64) -> u64 {
+    if po[t] != TX_TEMPO {
+        return 1;
+    }
+    return pl[fld(pv[t], T_NONCE_KEY)] == 0;
+}
 
 fn wvw(k: u64) -> u64 {
     let i = 0;
@@ -135,22 +160,39 @@ fn do_block(num: u64, len: u64) -> u64 {
     // extra data (and its transactions in the mempool) must be the same
     // block. (not for a held block: our own proposal would be the same
     // block, verified)
-    if num % 4 != 1 && vt_decode(raw, len) == 0 && pl[fld(0, 0)] >= 5 {
+    // A block without a consensus context (a --dev chain's) cannot come
+    // out the same: there the proposal must carry the block's transactions,
+    // in its order (nocontext_same of nocontext_tried).
+    if num % 4 != 1 && vt_decode(raw, len) == 0 && pl[fld(0, 0)] >= 4 {
         let hdr = fld(0, 0);
-        let c = fld(hdr, 4);
+        let hasc = pl[hdr] >= 5;
         let inner = imp_inner(hdr);
         let ms = imp_ms(hdr);
-        let pview = pv[fld(c, 1)];
+        let pview = num;
+        vt_ctx_epoch = 0;
+        vt_ctx_pview = 0;
+        hd_zero(vt_ctx_leader, 32);
+        if hasc {
+            let c = fld(hdr, 4);
+            pview = pv[fld(c, 1)];
+            vt_ctx_epoch = pv[fld(c, 0)];
+            vt_ctx_pview = pv[fld(c, 2)];
+            mem_copy(vt_ctx_leader, po[fld(c, 3)], 32);
+        }
         mem_copy(vt_fee_recipient, po[fld(inner, I_BENEFICIARY)], 20);
-        vt_ctx_epoch = pv[fld(c, 0)];
-        vt_ctx_pview = pv[fld(c, 2)];
-        mem_copy(vt_ctx_leader, po[fld(c, 3)], 32);
         let xf = fld(inner, I_EXTRA);
         vt_extra_n = pl[xf];
         mem_copy(xb, po[xf], pl[xf]);
         vt_extra = xb;
         let txs = fld(0, B_TXS);
         let ntx = pl[txs];
+        let bk = 0;
+        while bk < ntx && bk < BT_N fuel BT_N {
+            enc_init();
+            enc_tx_2718(pv[txs] + bk);
+            keccak256(wb, wp, bt + bk * 32);
+            bk = bk + 1;
+        }
         if ntx > 0 {
             n_txtry = n_txtry + 1;
             enc_init();
@@ -162,8 +204,16 @@ fn do_block(num: u64, len: u64) -> u64 {
             mp_add(bufaddr(junk), 3);
             let k = 0;
             while k < ntx fuel 65536 {
+                let t = pv[txs] + k;
+                if k + 1 < ntx && vo_acct(t) == 1 && vo_acct(t + 1) == 1 && recover_sender(t, sa) == IF_OK && recover_sender(t + 1, sb) == IF_OK && mem_eq(sa, sb, 20) == 1 {
+                    // the next nonce first: parked until this one is taken
+                    enc_init();
+                    enc_tx_2718(t + 1);
+                    mp_add(wb, wp);
+                    n_swap = n_swap + 1;
+                }
                 enc_init();
-                enc_tx_2718(pv[txs] + k);
+                enc_tx_2718(t);
                 mp_add(wb, wp);
                 if k == 0 {
                     mp_add(wb, wp);
@@ -178,6 +228,36 @@ fn do_block(num: u64, len: u64) -> u64 {
                 mp_unseen(hh);
                 mp_add(pptx, pptx_n);
             }
+            // the last fed block's 0x76 txs on a nonce key, their
+            // inclusion forgotten: a used 2D nonce, an expiring nonce
+            // seen or expired
+            let r = 0;
+            let ro = 0;
+            while r < prv_n fuel 256 {
+                keccak256(prv + ro, prv_len[r], hh);
+                mp_unseen(hh);
+                mp_add(prv + ro, prv_len[r]);
+                n_refeed = n_refeed + 1;
+                ro = ro + prv_len[r];
+                r = r + 1;
+            }
+            prv_n = 0;
+            ro = 0;
+            k = 0;
+            while k < ntx && prv_n < 256 fuel 65536 {
+                let t = pv[txs] + k;
+                if vo_acct(t) == 0 {
+                    enc_init();
+                    enc_tx_2718(t);
+                    if ro + wp <= PRV_CAP {
+                        mem_copy(prv + ro, wb, wp);
+                        prv_len[prv_n] = wp;
+                        prv_n = prv_n + 1;
+                        ro = ro + wp;
+                    }
+                }
+                k = k + 1;
+            }
             mem_copy(pptx, ptx, ptx_n);
             pptx_n = ptx_n;
             enc_init();
@@ -191,6 +271,27 @@ fn do_block(num: u64, len: u64) -> u64 {
         }
         let pr = node_propose(par, pview, ms, pout);
         vt_extra_n = 0;
+        if pr == 1 {
+            n_pok = n_pok + 1;
+        }
+        if hasc == 0 {
+            n_nctry = n_nctry + 1;
+            let same = pr == 1 && pr_nsel == ntx && ntx <= BT_N;
+            let i = 0;
+            while same && i < ntx fuel BT_N {
+                if mem_eq(mp_h + pr_sel[i] * 32, bt + i * 32, 32) == 0 {
+                    same = 0;
+                }
+                i = i + 1;
+            }
+            if same {
+                n_ncsame = n_ncsame + 1;
+            } else if n_nctry - n_ncsame <= 5 {
+                put('n'); put('c'); put('b'); put('a'); put('d'); put(' ');
+                put_num(num); put(' '); put_num(pr); put(' '); put_num(vt_propose_code); put(' ');
+                put_num(ntx); put(' '); put_num(pr_nsel); put('\n');
+            }
+        }
         if pr == 1 && mem_eq(pout, bh, 32) == 1 {
             n_pmatch = n_pmatch + 1;
             if ntx > 0 {
@@ -258,6 +359,21 @@ fn main() -> u64 {
     hh = arena_alloc(32);
     xb = arena_alloc(65536);
     mt = arena_alloc(MP_MAXTX);
+    prv = arena_alloc(PRV_CAP);
+    bt = arena_alloc(BT_N * 32);
+    sa = arena_alloc(32);
+    sb = arena_alloc(32);
+    // argument 1: seal each build after that many executed txs (the build
+    // deadline's cut, made deterministic)
+    let an = 0;
+    if argc() > 1 {
+        an = argv(1, vargs, 0, 31);
+    }
+    let ai = 0;
+    while ai < an fuel 32 {
+        vt_build_maxtx = vt_build_maxtx * 10 + vargs[ai] - '0';
+        ai = ai + 1;
+    }
     junk[0] = 0x02;
     junk[1] = 0xc1;
     junk[2] = 0xff;
@@ -361,6 +477,17 @@ fn main() -> u64 {
     kv(31, n_chold);
     kv(32, vt_n_build_stale);
     kv(33, vt_n_build_gap);
+    kv(34, vt_n_build_skip);
+    kv(35, vt_n_build_cut);
+    kv(36, vt_n_build_fee);
+    kv(37, vt_n_build_time);
+    kv(38, vt_n_build_expired);
+    kv(39, vt_n_build_fallback);
+    kv(40, n_pok);
+    kv(41, n_swap);
+    kv(42, n_refeed);
+    kv(43, n_nctry);
+    kv(44, n_ncsame);
     put('\n');
     flush();
     return 0;
