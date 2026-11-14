@@ -89,7 +89,7 @@ var sd_ring_n: u64;
 var sd_ev: u64;
 var sd_cx: u64;
 var sd_fl: u64;
-var sd_n_pend: u64;
+@capacity(SD_PEND_MAX, fatal) var sd_n_pend: u64;
 var sd_data_used: u64;
 var sd_rng: u64;
 var sd_ops: u64;
@@ -280,6 +280,9 @@ fn sd_writeback() -> u64 {
 fn sd_push(off: u64, src: u64, n: u64, forced: u64) -> u64 {
     if sd_n_pend == SD_PEND_MAX || sd_data_used + n > SD_PEND_BYTES {
         sd_writeback();
+    }
+    if sd_n_pend == SD_PEND_MAX {
+        exit(75);
     }
     let d = sd_data + sd_data_used;
     sd_copy(d, src, n);

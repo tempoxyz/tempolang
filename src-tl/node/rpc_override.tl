@@ -34,7 +34,7 @@ const RO_STATE = 8;
 const RO_DIFF = 16;
 
 var ro_inited: u64;
-var ro_n: u64;
+@capacity(RO_AMAX, full) var ro_n: u64;
 var ro_addr: u64;               // 32 per account (20 used)
 var ro_fl: [u64; RO_AMAX];
 var ro_bal: u64;                // 32 per account
@@ -45,7 +45,7 @@ var ro_s0: [u64; RO_AMAX];      // first slot
 var ro_sn: [u64; RO_AMAX];
 var ro_sk: u64;                 // 32 per slot
 var ro_sv: u64;
-var ro_ns: u64;
+@capacity(RO_SMAX, full) var ro_ns: u64;
 var ro_heap: u64;
 var ro_hp: u64;
 var ro_w: u64;                  // scratch 32 x 8
@@ -66,7 +66,7 @@ var ro_b_bf: u64;
 var ro_has_bf: u64;
 var ro_b_blob: u64;             // 32 BE
 var ro_has_blob: u64;
-var ro_bh_n: u64;
+@capacity(RO_BHMAX, full) var ro_bh_n: u64;
 var ro_bh_num: [u64; RO_BHMAX];
 var ro_bh_h: u64;               // 32 per entry
 var ro_benv: u64;               // BE_SIZE
@@ -271,7 +271,7 @@ var ro_k_mv1: [u8; 32] = "movePrecompileToAddress";
 var ro_k_mv2: [u8; 32] = "MovePrecompileToAddress";
 
 // The storage map (state or stateDiff) of account i at a..a+n.
-fn ro_slots(i: u64, a: u64, n: u64) -> u64 {
+@must fn ro_slots(i: u64, a: u64, n: u64) -> u64 {
     let oe = a + n;
     if load8(a) != '{' {
         return ro_bad();
@@ -394,7 +394,7 @@ fn ro_account(i: u64, a: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn ro_parse_state(a: u64, n: u64, base: u64) -> u64 {
+@must fn ro_parse_state(a: u64, n: u64, base: u64) -> u64 {
     ro_init();
     ro_n = 0;
     ro_ns = 0;
@@ -572,7 +572,7 @@ var ro_k_br2: [u8; 24] = "parentBeaconBlockRoot";
 var ro_k_bh: [u8; 16] = "blockHash";
 
 // The blockHash map: u64 keys (decimal strings), B256 values.
-fn ro_bhash(a: u64, n: u64) -> u64 {
+@must fn ro_bhash(a: u64, n: u64) -> u64 {
     let oe = a + n;
     if load8(a) != '{' {
         return ro_bad();

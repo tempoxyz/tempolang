@@ -633,7 +633,7 @@ fn m_unsubscribe() -> u64 {
 }
 
 // Called from rpc_dispatch (node/rpc.tl).
-fn rpc_ws_methods(m: u64, mn: u64) -> u64 {
+@roots(report) fn rpc_ws_methods(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_subscribe) == 1 { rpc_extra_ret = m_subscribe(); return 1; }
     if rq_eq(m, mn, rn_unsubscribe) == 1 { rpc_extra_ret = m_unsubscribe(); return 1; }
     return 0;

@@ -58,7 +58,7 @@ var tq_dir: [u64; TR_MAXQ];
 var tq_id: [u64; TR_MAXQ];
 var tq_sub: [u64; TR_MAXQ];
 var tq_dig: u64;
-var tq_n: u64;
+@capacity(TR_MAXQ, drop) var tq_n: u64;
 
 var tr_m_req: [u8; 16] = "requests";
 var tr_m_rq_in: [u8; 16] = "requests_in";

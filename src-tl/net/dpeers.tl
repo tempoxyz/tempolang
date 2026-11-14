@@ -123,13 +123,13 @@ var dw_tkey: [u8; 1024];
 var dw_tip: [u64; DW_TGT];
 var dw_tport: [u64; DW_TGT];
 var dw_tnext: [u64; DW_TGT];
-var dw_nt: u64;
+@capacity(DW_TGT, full) var dw_nt: u64;
 var dw_ah: u64;
 var dw_aty: [u8; DW_ANN];
 var dw_asz: [u64; DW_ANN];
 var dw_an: u64;
 var dw_want: u64;
-var dw_wn: u64;
+@capacity(DW_WANT, drop) var dw_wn: u64;
 var dw_rtag: u64;
 var dw_rtime: u64;
 var dw_bld: u64;
@@ -273,6 +273,7 @@ fn dw_sp(s: u64, e: u64) -> u64 {
 }
 
 // "enode://HEX@A.B.C.D:PORT[?...]" at s[dw_cp..e] -> a dial target.
+@must
 fn dw_enode(s: u64, e: u64) -> u64 {
     if e - dw_cp >= 8 && dw_eq(s + dw_cp, bufaddr(dw_w_enode), 8) == 1 {
         dw_cp = dw_cp + 8;

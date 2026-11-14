@@ -30,7 +30,7 @@ var q_src: [u64; QCAP];
 var q_kind: [u64; QCAP];
 var q_arg: [u64; QCAP];
 var q_time: [u64; QCAP];
-var q_n: u64;
+@capacity(QCAP, drop) var q_n: u64;
 var now: u64;
 var p_drop: u64;
 var p_dup: u64;

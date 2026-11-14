@@ -733,7 +733,7 @@ fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> u64 {
 // the journal's warm set; unarmed, tp_aa_access_gas reads sx_warm.
 const TP_PW_MAX = 8194;          // caller, first target, access list (TZ_MAXAL)
 @range(140737488355328) var tp_pw: u64;                  // TP_PW_MAX words
-var tp_pw_n: u64;
+@capacity(TP_PW_MAX, drop) var tp_pw_n: u64;
 var tp_pw_on: u64;
 
 fn tp_pw_reset() -> u64 {
@@ -1058,7 +1058,7 @@ fn tp_miss_has_storage(i: u64) -> u64 {
 // code) and every storage slot whose value changed in the tx are written.
 fn tp_write_back() -> u64 {
     let i = 0;
-    while i < acct_count() fuel 65536 {
+    while i < acct_count() fuel SX_MAXA {
         if acct_gone(i) == 1 {
             if state_destroy(tp_addr20(acct_addr(i), 0)) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
@@ -1075,7 +1075,7 @@ fn tp_write_back() -> u64 {
     if tp_wbb == 0 {
         tp_wbb = arena_alloc(32 * 65536);
     }
-    while i < acct_count() fuel 65536 {
+    while i < acct_count() fuel SX_MAXA {
         if acct_live(i) == 0 {
             tp_wbv[i] = 0;
         } else if tp_wbv[i] == 1 && tp_wbn[i] == acct_nonce(i) && tp_wbc[i] == acct_code(i) && tp_wbl[i] == acct_code_len(i) && w_eq(tp_wbb + 32 * i, acct_balance(i)) == 1 {
@@ -1114,7 +1114,7 @@ fn tp_write_back() -> u64 {
     // first); a write the journal undid back to the node's value is not
     // written again.
     i = 0;
-    while i < acct_count() fuel 65536 {
+    while i < acct_count() fuel SX_MAXA {
         if tp_ccd[i] == 1 {
             tp_ccd[i] = 0;
             let a20 = tp_addr20(acct_addr(i), 0);
@@ -1131,7 +1131,7 @@ fn tp_write_back() -> u64 {
     let k32 = tp_mb + 64;
     let v32 = tp_mb + 96;
     let e = 0;
-    while e < sx_sn fuel 524288 {
+    while e < sx_sn fuel SX_MAXS {
         let a = sx_ent(e);
         if w_eq(a + 40, a + 72) == 0 {
             w_to_be(k32, 0, a + 8);

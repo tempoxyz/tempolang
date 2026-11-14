@@ -80,7 +80,7 @@ var tc_len: [u64; TC_N];
 var tc_kind: [u64; TC_N];
 var tc_view: [u64; TC_N];
 var tc_buf: u64;
-var tc_n: u64;
+@capacity(TC_N, drop) var tc_n: u64;
 var tc_ident: u64;
 
 fn tc_load(path: u64) -> u64 {

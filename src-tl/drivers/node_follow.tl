@@ -152,11 +152,11 @@ var snap_last: u64;    // block of the last snapshot written or loaded
 var snap_base: u64;    // P keep 2: deltas every snap_every blocks past this one (the U load)
 const PAR_MAX = 64;    // X lines: chunks forked
 var par_pid: [u64; PAR_MAX];
-var par_n: u64;
+@capacity(PAR_MAX, fatal) var par_n: u64;
 var par_t0: u64;
 var par_log: u64;      // arena 4096: an X line's log path
 var fin_mode: u64;     // a K or Z line came: hold blocks without a verified certificate
-var pend_n: u64;       // held blocks (a run, oldest first)
+@capacity(PEND_MAX, drop) var pend_n: u64;       // held blocks (a run, oldest first)
 var pend_num: [u64; PEND_MAX];
 var pend_off: [u64; PEND_MAX];   // its blk line in pend_buf
 var pend_len: [u64; PEND_MAX];
@@ -1370,6 +1370,9 @@ fn par_fork() -> u64 {
         exit(43);
     }
     if pid != 0 {
+        if par_n == PAR_MAX {
+            exit(43);
+        }
         par_pid[par_n] = pid;
         par_n = par_n + 1;
         skip_line();

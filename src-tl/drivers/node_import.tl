@@ -43,7 +43,7 @@ var n_unlinked: u64;
 var g_extra: u64;
 var g_bad: u64;     // block 0 failed its genesis checks: nothing links to it
 var n_unavail: [u64; 8];
-var n_canary_blocks: u64;
+@capacity(CANARY_BLOCKS, drop) var n_canary_blocks: u64;
 const CANARY_BLOCKS = 100;
 const N_CANARY = 14;
 var c_tried: [u64; N_CANARY];

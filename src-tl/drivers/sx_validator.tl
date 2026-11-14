@@ -239,7 +239,7 @@ var vd_t: u64;
 var vd_poly: u64;
 var vd_hasshare: u64;
 var vd_pmap: [u64; 16];
-var vd_npeer: u64;
+@capacity(NP_MAX, drop) var vd_npeer: u64;
 var vd_mypk: u64;
 var vd_sk: u64;
 var vd_tmo: u64;
@@ -1658,7 +1658,7 @@ fn vd_track(s: u64, n: u64) -> u64 {
 // journal. restoring = 1 at start-up (the passive start rules apply), 0 at
 // a boundary (vote from view 1 when we hold a share).
 fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64 {
-    if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_nplayers > 16 {
+    if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_nplayers > NP_MAX {
         vd_die(30);
     }
     // a reshare that adds validators: its players and the next round's
@@ -2391,10 +2391,14 @@ fn main() -> u64 {
         vd_die(3);
     }
     vd_curn = vd_unhex(x, xl, vd_cur);
-    if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_epoch != 0 || ep_o_nplayers > 16 {
+    if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_epoch != 0 || ep_o_nplayers > NP_MAX {
         vd_die(3);
     }
-    vd_npeer = ep_o_nplayers;
+    // vd_die above does not return; the check lets the prover see the bound
+    let np0 = ep_o_nplayers;
+    if np0 <= NP_MAX {
+        vd_npeer = np0;
+    }
     // room for players a later reshare adds (vd_track)
     vd_keys = arena_alloc(32 * NP_MAX);
     ep_cpy(vd_keys, ep_o_players + 1, 32 * vd_npeer);

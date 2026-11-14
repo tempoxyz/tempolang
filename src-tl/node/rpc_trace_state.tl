@@ -67,7 +67,7 @@ var tc_used: u64;               // bytes of the filed blocks the ring holds
 var tc_fs: [u64; TC_SLOTS];     // filed slots in write order (ring)
 var tc_fo: [u64; TC_SLOTS];     // their offsets when filed
 var tc_ft: u64;                 // oldest
-var tc_fn: u64;
+@capacity(TC_SLOTS, evict) var tc_fn: u64;
 var tc_stage: u64;
 var tc_sn: u64;                 // staged bytes
 var tc_on: u64;                 // a block's capture is open
@@ -88,7 +88,7 @@ var tc_chp: u64;                // heap bytes of live entries (trace_code_bytes)
 var tc_cbump: u64;              // heap bytes written (live and freed)
 var tc_cn: u64;                 // live entries
 var tc_tmp: u64;                // TC_TMP_N x 32: hashes a replay created
-var tc_tmpn: u64;
+@capacity(TC_TMP_N, drop) var tc_tmpn: u64;
 var tc_z20: u64;                // 32 zero bytes
 var trs_arena: u64;             // replay records (copies, overwritten by writes)
 var trs_an: u64;
@@ -501,7 +501,15 @@ fn tc_commit() -> u64 {
     tc_blen[s] = tc_sn;
     tc_used = tc_used + tc_sn;
     if tc_fn == TC_SLOTS {
-        tc_pop();
+        // tc_pop's body: the oldest fifo entry goes
+        if tc_live(tc_ft) == 1 {
+            let os = tc_fs[tc_ft];
+            tc_bnum[os] = 0;
+            tc_used = tc_used - tc_blen[os];
+            tc_code_release(tc_ring + tc_boff[os], tc_blen[os]);
+        }
+        tc_ft = (tc_ft + 1) % TC_SLOTS;
+        tc_fn = tc_fn - 1;
     }
     let i = (tc_ft + tc_fn) % TC_SLOTS;
     tc_fs[i] = s;

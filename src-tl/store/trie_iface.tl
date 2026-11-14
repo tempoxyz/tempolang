@@ -9,7 +9,7 @@
 
 const STI_DEPTH = 64;
 var sti_marks: [u64; STI_DEPTH];
-var sti_depth: u64;
+@capacity(STI_DEPTH, fatal) var sti_depth: u64;
 
 // Roots of the last STI_MEMO one-entry tries, by their key and value bytes
 // (at most STI_MEMO_MAX together): a block's receipts root, one receipt

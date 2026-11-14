@@ -1,0 +1,476 @@
+// tl0c capacity checks (docs/ARCHITECTURE.md, "tl0 safety: past bug
+// classes as compile errors"): a fixed-capacity buffer's fill counter
+// carries its bound and its overflow policy in its declaration,
+//
+//     @capacity(N, full) var tc_n: u64;     // N a literal or const
+//
+// and safety.tl's interval prover tracks the counter like a local in every
+// function (in [0, N] on entry and after every call, which may change it),
+// so the room check an insert needs is the one the code already writes:
+//
+//     if tc_n == TC_CAP { return CAP_FULL; }   // or if tc_n < TC_CAP { .. }
+//     tc_n = tc_n + 1;
+//
+//     73  a store to a @capacity counter not proven to keep it at most N (an
+//         insert without a room check, or one the check does not cover)
+//     74  an increment in a function that does not carry out the declared
+//         policy for a full buffer: full, the function is @must (its caller
+//         has to handle the full result, error 64 otherwise); fatal, the
+//         function calls exit (a deliberate halt, counted in the report);
+//         drop needs nothing (the insert is shed on purpose); evict, a
+//         ring: the function also evicts (stores x = x - ..., dropping
+//         the oldest record), so 73 proves the slot it writes is dead
+//         rather than a live record it would overwrite
+//     76  a global u64 that a function increments by a literal and compares
+//         with a const: a fill counter without @capacity, so every fixed
+//         capacity in a program is declared, not only the annotated ones
+//
+// tlc check0 prints "capacity vars V inserts I fatal F" after its summary
+// when the program declares a @capacity counter.
+
+const CY_MAX = 1024;
+var cy_n: [u64; SYM_CAP];
+var cy_pol: [u8; SYM_CAP];
+var cy_line: [u64; SYM_CAP];
+var cy_list: [u64; CY_MAX];
+@capacity(CY_MAX, fatal) var cy_nv: u64;
+var cy_pn: u64;
+var cy_pp: u64;
+var cy_ps: u64;                // a bound named by a const: its symbol + 1
+var cy_ns: [u64; SYM_CAP];
+var cy_ins: u64;
+var cy_fat: u64;
+var cy_tru: u64;
+// 76 stops build0: every program declares its counters (check0 lists
+// them too).
+const CY_STRICT = 1;
+var cy_die: [u8; SF_FN];        // the function never returns: it exits
+// The @capacity counters a function may store, itself or through a callee: bit
+// k of cy_wa (k < 64) or cy_wb (k - 64 < 64) for the counter cy_list[k];
+// cy_wo when it stores one past the 128th or calls through a pointer.
+var cy_wa: [u64; SF_FN];
+var cy_wb: [u64; SF_FN];
+var cy_wo: [u8; SF_FN];
+var cy_ix: [u64; SYM_CAP];
+var cy_words: [u8; 32] = "full fatal drop trusted evict ";
+var cy_txt: [u8; 48] = "capacity vars \0 inserts \0 fatal \0 trusted \0";
+
+// The policy word symbol s spells (1 full, 2 fatal, 3 drop, 4 trusted,
+// 5 evict), or 0.
+fn cy_word(s: u64) -> u64 {
+    let n = sym_len[s];
+    let st = sym_start[s];
+    let i = 0;
+    let w = 1;
+    let ws = 0;
+    while i < 32 fuel 32 {
+        let c = cy_words[i];
+        if c == 0 {
+            return 0;
+        }
+        if c == ' ' {
+            if i - ws == n {
+                let k = 0;
+                while k < n && sym_pool[st + k] == cy_words[ws + k] fuel 32 {
+                    k = k + 1;
+                }
+                if k == n {
+                    return w;
+                }
+            }
+            w = w + 1;
+            ws = i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Pass 1, after "@capacity": "(N, policy)".
+fn cy_attr() -> u64 {
+    if eat_p(P_LP) == 0 {
+        t0_fail(60);
+    }
+    // A const name may be declared later in the program: cy_check reads it.
+    let v = 0;
+    cy_ps = 0;
+    if tok_kind[tp] == TK_IDENT && sf_isp(tp + 1, P_COMMA) {
+        cy_ps = tok_val[tp] + 1;
+        tp = tp + 1;
+    } else {
+        v = ce_value(ce_expr(1));
+    }
+    want_p(P_COMMA);
+    if tok_kind[tp] != TK_IDENT {
+        t0_fail(60);
+    }
+    let p = cy_word(tok_val[tp]);
+    if p == 0 || v == T0_U64_MAX {
+        t0_fail(60);
+    }
+    tp = tp + 1;
+    want_p(P_RP);
+    cy_pn = v + 1;
+    cy_pp = p;
+    return 0;
+}
+
+// The var item name's @capacity.
+fn cy_attr_var(name: u64) -> u64 {
+    if cy_pn != 0 {
+        if cy_nv == CY_MAX {
+            t0_fail(45);
+        }
+        cy_n[name] = cy_pn;
+        cy_pol[name] = cy_pp;
+        cy_ns[name] = cy_ps;
+        cy_line[name] = tok_line[tp - 1];
+        cy_list[cy_nv] = name;
+        cy_nv = cy_nv + 1;
+    }
+    cy_pn = 0;
+    cy_pp = 0;
+    cy_ps = 0;
+    return 0;
+}
+
+// Every @capacity counter is back in [0, N]: at a function's entry, after a
+// call to a user function (which may insert or reset).
+fn cy_reset() -> u64 {
+    let i = 0;
+    while i < cy_nv fuel CY_MAX {
+        let s = cy_list[i];
+        sf_set(s, 1, 0, cy_n[s] - 1);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The largest value s holds once an assignment left it unknown (safety.tl's
+// havoc): N for a @capacity counter, which every store keeps.
+fn cy_hi(s: u64) -> u64 {
+    if cy_n[s] != 0 {
+        return cy_n[s] - 1;
+    }
+    return T0_U64_MAX;
+}
+
+fn cy_dies_at(t: u64) -> u64 {
+    if tok_kind[t] != TK_IDENT || !sf_isp(t + 1, P_LP) {
+        return 0;
+    }
+    let s = tok_val[t];
+    return s == S_EXIT || (sf_fi[s] != 0 && cy_die[sf_fi[s] - 1] != 0);
+}
+
+// Whether tokens b..e call exit or a function that never returns.
+fn cy_calls_exit(b: u64, e: u64) -> u64 {
+    let t = b;
+    while t < e fuel MAX_TOK {
+        if cy_dies_at(t) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+var cy_jlo: u64;
+var cy_jhi: u64;
+
+// The first @capacity counter tokens b..e store, as its symbol + 1, or 0.
+fn cy_first(b: u64, e: u64) -> u64 {
+    let t = b;
+    while t + 1 < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && cy_n[tok_val[t]] != 0 && cy_pol[tok_val[t]] != 4 {
+            return tok_val[t] + 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Widen [cy_jlo, cy_jhi] by counter jx's interval here (jx symbol + 1).
+fn cy_join(jx: u64) -> u64 {
+    if jx == 0 {
+        return 0;
+    }
+    let x = jx - 1;
+    if sf_loc[x] == 0 {
+        cy_jlo = 0;
+        cy_jhi = cy_hi(x);
+        return 0;
+    }
+    cy_jlo = sf_min(cy_jlo, sf_vlo[x]);
+    cy_jhi = sf_max(cy_jhi, sf_vhi[x]);
+    return 0;
+}
+
+// Whether tokens b..e evict from ring counter x: a store "x = x - ...".
+fn cy_evicts(x: u64, b: u64, e: u64) -> u64 {
+    let t = b;
+    while t + 3 < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == x && sf_isp(t + 1, P_EQ) && tok_kind[t + 2] == TK_IDENT && tok_val[t + 2] == x && sf_isp(t + 3, P_MINUS) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// safety.tl's statement "x = ...;" at token t gave x a value of at most hi:
+// 73 and 74 for a @capacity counter.
+fn cy_store(x: u64, t: u64, hi: u64, line: u64) -> u64 {
+    if cy_n[x] == 0 {
+        return 0;
+    }
+    if cy_pol[x] == 4 {
+        if sf_quiet == 0 {
+            cy_tru = cy_tru + 1;
+        }
+        return 0;
+    }
+    if hi > cy_n[x] - 1 {
+        sf_viol(73, line);
+    }
+    if !(tok_kind[t + 2] == TK_IDENT && tok_val[t + 2] == x && sf_isp(t + 3, P_PLUS)) {
+        return 0;
+    }
+    if sf_quiet == 0 {
+        cy_ins = cy_ins + 1;
+    }
+    let p = cy_pol[x];
+    let i = sf_cur;
+    if p == 1 && (sf_attr[fl_sym[i]] & SF_A_MUST) == 0 {
+        sf_viol(74, line);
+    }
+    if p == 5 && cy_evicts(x, sf_bs[i], sf_be[i]) == 0 {
+        sf_viol(74, line);
+    }
+    if p == 2 {
+        if cy_calls_exit(sf_bs[i], sf_be[i]) == 0 {
+            sf_viol(74, line);
+        } else if sf_quiet == 0 {
+            cy_fat = cy_fat + 1;
+        }
+    }
+    return 0;
+}
+
+fn cy_iscmp(t: u64) -> u64 {
+    let p = tok_val[t];
+    return tok_kind[t] == TK_P && (p == P_EQEQ || p == P_NE || p == P_LT || p == P_LE || p == P_GT || p == P_GE);
+}
+
+// Whether tokens b..e compare global g with a const (g op C or C op g).
+fn cy_cmp_const(g: u64, b: u64, e: u64) -> u64 {
+    let t = b + 2;
+    while t + 2 < e fuel MAX_TOK {
+        if cy_iscmp(t) {
+            let l = t - 1;
+            let r = t + 1;
+            if tok_kind[l] == TK_IDENT && tok_kind[r] == TK_IDENT && !sf_isp(l - 1, P_DOT) && !sf_isp(r + 1, P_DOT) && !sf_isp(r + 1, P_LS) && !sf_isp(r + 1, P_LP) && !sf_isp(r + 1, P_PLUS) && !sf_isp(r + 1, P_MINUS) && !sf_isp(r + 1, P_STAR) && !sf_isp(r + 1, P_SLASH) && !sf_isp(r + 1, P_PCT) {
+                let a = tok_val[l];
+                let c = tok_val[r];
+                if (a == g && cn_def[c] && !sf_isp(l - 1, P_PLUS) && !sf_isp(l - 1, P_MINUS) && !sf_isp(l - 1, P_STAR)) || (c == g && cn_def[a] && !sf_isp(l - 1, P_PLUS) && !sf_isp(l - 1, P_MINUS) && !sf_isp(l - 1, P_STAR)) {
+                    return 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// 76: in function i, a statement "g = g + K;" (K a literal) of a global
+// u64 g without @capacity that the function also compares with a const.
+fn cy_scan(i: u64) -> u64 {
+    let b = sf_bs[i];
+    let e = sf_be[i];
+    let t = b + 1;
+    while t + 5 < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_EQ) && tok_kind[t + 2] == TK_IDENT && tok_val[t + 2] == tok_val[t] && sf_isp(t + 3, P_PLUS) && tok_kind[t + 4] == TK_NUM && sf_isp(t + 5, P_SEMI) && (sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) {
+            let g = tok_val[t];
+            if gv_def[g] && cy_n[g] == 0 && sf_vrng[g] == 0 && ty_kind[gv_ty[g]] == TYK_U64 && cy_cmp_const(g, b, e) && (CY_STRICT || sf_rep) {
+                sf_viol(76, tok_line[t]);
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Whether function i never returns: a top-level statement of its body (brace
+// depth 1, before any return) is a call to exit or to such a function, or
+// returns the result of one.
+fn cy_die_fn(i: u64) -> u64 {
+    let t = sf_bs[i] + 1;
+    let d = 1;
+    let first = 1;
+    while t < sf_be[i] fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == S_RETURN {
+            // "return f(..);" of a function that never returns never returns.
+            return d == 1 && first && cy_dies_at(t + 1);
+        }
+        if sf_isp(t, P_LB) {
+            d = d + 1;
+        } else if sf_isp(t, P_RB) {
+            d = d - 1;
+        }
+        if d == 1 && first && cy_dies_at(t) {
+            return 1;
+        }
+        first = sf_isp(t, P_SEMI) || sf_isp(t, P_RB) || sf_isp(t, P_LB);
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Function i's own stores to @capacity counters (and calls through a pointer).
+fn cy_wr_fn(i: u64) -> u64 {
+    let t = sf_bs[i] + 1;
+    while t < sf_be[i] fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && cy_n[tok_val[t]] != 0 {
+            let k = cy_ix[tok_val[t]] - 1;
+            if k < 64 {
+                cy_wa[i] = cy_wa[i] | (1 << k);
+            } else if k < 128 {
+                cy_wb[i] = cy_wb[i] | (1 << (k - 64));
+            } else {
+                cy_wo[i] = 1;
+            }
+        }
+        if tok_kind[t] == TK_IDENT && tok_val[t] == S_CALL2 && sf_isp(t + 1, P_LP) {
+            cy_wo[i] = 1;
+            cy_wa[i] = T0_U64_MAX;
+            cy_wb[i] = T0_U64_MAX;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// After a call to function j: the counters it may store are back in [0, N].
+fn cy_after(j: u64) -> u64 {
+    let k = 0;
+    while k < cy_nv fuel CY_MAX {
+        let w = cy_wo[j];
+        if k < 64 {
+            w = (cy_wa[j] >> k) & 1;
+        } else if k < 128 {
+            w = (cy_wb[j] >> (k - 64)) & 1;
+        }
+        if w != 0 {
+            let s = cy_list[k];
+            sf_set(s, 1, 0, cy_n[s] - 1);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Before the walks: every @capacity is on a u64 scalar (60), and 76 in every
+// function.
+fn cy_check() -> u64 {
+    let i = 0;
+    while i < cy_nv fuel CY_MAX {
+        let s = cy_list[i];
+        if gv_def[s] == 0 || ty_kind[gv_ty[s]] != TYK_U64 {
+            fail_at(60, cy_line[s]);
+        }
+        if cy_ns[s] != 0 {
+            let c = cy_ns[s] - 1;
+            if cn_def[c] == 0 || cn_val[c] == T0_U64_MAX {
+                fail_at(60, cy_line[s]);
+            }
+            cy_n[s] = cn_val[c] + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < cy_nv fuel CY_MAX {
+        cy_ix[cy_list[i]] = i + 1;
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        cy_wr_fn(i);
+        i = i + 1;
+    }
+    let more = 1;
+    while more fuel SF_FN {
+        more = 0;
+        i = 0;
+        while i < n_fl fuel SF_FN {
+            let e = 0;
+            while e < sf_en[i] fuel SF_MAXE {
+                let c = sf_edge[sf_ef[i] + e];
+                let a = cy_wa[i] | cy_wa[c];
+                let b = cy_wb[i] | cy_wb[c];
+                let o = cy_wo[i] | cy_wo[c];
+                if a != cy_wa[i] || b != cy_wb[i] || o != cy_wo[i] {
+                    cy_wa[i] = a;
+                    cy_wb[i] = b;
+                    cy_wo[i] = o;
+                    more = 1;
+                }
+                e = e + 1;
+            }
+            i = i + 1;
+        }
+    }
+    let k = 0;
+    more = 1;
+    while more && k < 16 fuel 16 {
+        more = 0;
+        i = 0;
+        while i < n_fl fuel SF_FN {
+            if cy_die[i] == 0 && cy_die_fn(i) {
+                cy_die[i] = 1;
+                more = 1;
+            }
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        cy_scan(i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn cy_putw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 48 fuel 48 {
+        if cy_txt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 48 && cy_txt[i] != 0 fuel 48 {
+        put(cy_txt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// check0's line after the summary.
+fn cy_report() -> u64 {
+    if cy_nv == 0 {
+        return 0;
+    }
+    cy_putw(0);
+    put_num(cy_nv);
+    cy_putw(1);
+    put_num(cy_ins);
+    cy_putw(2);
+    put_num(cy_fat);
+    cy_putw(3);
+    put_num(cy_tru);
+    sf_putw(24);
+    return 0;
+}
+@legacy;

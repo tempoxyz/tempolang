@@ -148,6 +148,11 @@ var imp_zero20: u64;     // 32 zero bytes
 var imp_ehash: u64;      // 32: keccak("")
 var imp_bal: u64;        // 32 scratch
 const IMP_MAX_TX = 65536;
+// Steps a constant-time stage of the block pipeline may take (a header
+// field, a lane's gas bookkeeping, a clock read): the @bound of what
+// imp_execute1 calls once per block or per transaction outside execution,
+// so IMP_MAX_TX of them stay linear in the block.
+const IMP_STEP_COST = 64;
 const SYSTEM_TX_COUNT = 1;
 const SUBBLOCK_NONCE_PREFIX = 0x5b;
 // Legacy tx fields (tempo.tl S_LEGACY).
@@ -333,7 +338,7 @@ fn imp_v_line() -> u64 {
 // The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
 // f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
 // so it keeps their least activation as the cache's upper bound.
-fn imp_hf_at(ts: Timestamp) -> u64 {
+@bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> u64 {
     if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
         return imp_hf_c_f;
     }
@@ -360,12 +365,12 @@ fn imp_hf_at(ts: Timestamp) -> u64 {
     return f;
 }
 
-fn imp_inner(hdr: u64) -> u64 {
+@bound(IMP_STEP_COST) fn imp_inner(hdr: u64) -> u64 {
     return fld(hdr, H_INNER);
 }
 
 // u64 field k of the alloy header inside TempoHeader slot hdr.
-fn imp_u(hdr: u64, k: u64) -> u64 {
+@bound(IMP_STEP_COST) fn imp_u(hdr: u64, k: u64) -> u64 {
     return pv[fld(imp_inner(hdr), k)];
 }
 
@@ -812,7 +817,7 @@ fn imp_lg_parity(v: u64) -> u64 {
 }
 
 // TempoTxEnvelope::is_system_tx.
-fn imp_is_system(t: u64) -> u64 {
+@bound(IMP_STEP_COST) fn imp_is_system(t: u64) -> u64 {
     if po[t] != TX_LEGACY {
         return 0;
     }
@@ -1278,7 +1283,7 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
 }
 
 // The gas limit field of decoded tx t.
-fn imp_tx_gaslim(t: u64) -> u64 {
+@bound(IMP_STEP_COST) fn imp_tx_gaslim(t: u64) -> u64 {
     let ty = po[t];
     let c = pv[t];
     if ty == TX_LEGACY {
@@ -1290,7 +1295,7 @@ fn imp_tx_gaslim(t: u64) -> u64 {
     return pv[fld(c, 4)];
 }
 
-fn imp_lanes_begin(hdr: u64) -> u64 {
+@bound(IMP_STEP_COST) fn imp_lanes_begin(hdr: u64) -> u64 {
     imp_section = SEC_START;
     let gl = imp_u(hdr, I_GAS_LIMIT);
     let sh = pv[fld(hdr, H_SHARED_GAS)];
@@ -1308,7 +1313,7 @@ fn imp_lanes_begin(hdr: u64) -> u64 {
 }
 
 // next_section + record_committed_tx for a committed non-system tx of g gas.
-fn imp_lanes_tx(pay: u64, g: u64) -> u64 {
+@bound(IMP_STEP_COST) fn imp_lanes_tx(pay: u64, g: u64) -> u64 {
     if imp_section == SEC_START || imp_section == SEC_NONSHARED {
         if g > imp_nonshared_left || (pay == 0 && g > imp_nonpay_left) {
             imp_section = SEC_INCENTIVE;
@@ -1336,7 +1341,7 @@ fn imp_lanes_tx(pay: u64, g: u64) -> u64 {
 
 // finish_with_block_access_list: E_INCENTIVE_GAS from T4 when any tx
 // spilled into the incentive section. Adds the block to the lane totals.
-fn imp_lanes_end(hf: u64, nsys: u64) -> u64 {
+@bound(IMP_STEP_COST) fn imp_lanes_end(hf: u64, nsys: u64) -> u64 {
     imp_lane_pay = imp_lane_pay + imp_blk_pay;
     imp_lane_nonpay = imp_lane_nonpay + imp_blk_nonpay;
     imp_lane_sys = imp_lane_sys + nsys;
@@ -1518,13 +1523,13 @@ var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
 var imp_clk: u64;         // 16
 
-fn imp_now_ms() -> Millis {
+@bound(IMP_STEP_COST) fn imp_now_ms() -> Millis {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
     return load64(imp_clk) * 1000 + load64(imp_clk + 8) / 1000000;
 }
 
 // Build mode with skipping: leaves out tx k.
-fn imp_skip_tx(k: u64) -> u64 {
+@bound(IMP_STEP_COST) fn imp_skip_tx(k: u64) -> u64 {
     if imp_bad_tx == 18446744073709551615 {
         imp_bad_tx = k;
     }
@@ -1543,7 +1548,7 @@ fn imp_execute(blk: u64) -> u64 {
     return e;
 }
 
-fn imp_execute1(blk: u64) -> u64 {
+@roots(report) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
     if imp_trie_open == 1 {
@@ -1832,8 +1837,8 @@ const IMP_G_ACCTS = 65536;
 const IMP_G_SLOTS = 1048576;
 var imp_g_acct: u64;      // per account: addr 32 | bal 32 | codehash 32 | nonce 8 | first slot 8 | slots 8
 var imp_g_slot: u64;      // per slot: key 32 | value 32
-var imp_g_na: u64;
-var imp_g_ns: u64;
+@capacity(IMP_G_ACCTS, fatal) var imp_g_na: u64;
+@capacity(IMP_G_SLOTS, fatal) var imp_g_ns: u64;
 const IMP_GA = 120;
 var imp_genesis_root: u64; // 32: computed alloc root
 var imp_genesis_root_ok: u64; // 1 when the alloc root matched the header
@@ -1879,13 +1884,13 @@ fn imp_genesis_account(addr20: u64, bal32: u64, nonce: u64, code: u64, code_len:
         exit(77);
     }
     let r = imp_g_acct + imp_g_na * IMP_GA;
+    imp_g_na = imp_g_na + 1;
     mem_copy(r, addr20, 20);
     mem_copy(r + 32, bal32, 32);
     keccak256(code, code_len, r + 64);
     store64(r + 96, nonce);
     store64(r + 104, imp_g_ns);
     store64(r + 112, 0);
-    imp_g_na = imp_g_na + 1;
     return 0;
 }
 

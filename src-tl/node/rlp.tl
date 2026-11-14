@@ -30,7 +30,9 @@ fn cap_hit(c: u64) -> u64 {
 
 const ENC_CAP = 33554432;
 var wb: u64;    // arena address of the output buffer
-var wp: u64;    // bytes written
+// trusted: a byte cursor moved by variable lengths (each room check is
+// wp + n > ENC_CAP, which the interval prover does not relate)
+@capacity(ENC_CAP, trusted) var wp: u64;    // bytes written
 
 // Fault injection for the canonicality canaries: when enc_fault = k > 0,
 // the k-th header or integer the encoder writes is written in a

@@ -55,7 +55,7 @@ var dq_kind: [u64; DQ];
 var dq_view: [u64; DQ];
 var dq_parent: [u64; DQ];
 var dq_blk: [u64; DQ];
-var dq_n: u64;
+@capacity(DQ, drop) var dq_n: u64;
 var dnow: u64;
 var dbyz: u64;
 var dviews: u64;

@@ -27,14 +27,14 @@ const AL_XMAX = 128;
 
 var al_ready: u64;
 @range(140737488355328) var al_a: u64;          // AL_AMAX x 20
-var al_an: u64;
+@capacity(AL_AMAX, drop) var al_an: u64;
 @range(140737488355328) var al_aht: u64;        // AL_AHT u64: index + 1
 @range(140737488355328) var al_k: u64;          // AL_KMAX x 32
 @range(140737488355328) var al_ka: u64;         // AL_KMAX u64: owning address index
-var al_kn: u64;
+@capacity(AL_KMAX, drop) var al_kn: u64;
 @range(140737488355328) var al_kht: u64;        // AL_KHT u64: index + 1
 @range(140737488355328) var al_x: u64;          // AL_XMAX x 20
-var al_xn: u64;
+@capacity(AL_XMAX, drop) var al_xn: u64;
 var al_full: u64;
 var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 @range(140737488355328) var al_t: u64;          // 64 scratch
