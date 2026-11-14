@@ -1229,12 +1229,15 @@ reth's CallManyBudget bounds it: at most 1024 calls, which share the 50M RPC
 gas cap (a call's limit is lowered to what is left, and one that then fails
 its intrinsic gas or runs out of gas answers "the request's calls exceed the
 RPC gas cap"); its 5 s timeout is not kept.
-`tests/node/rpc_override` (`regen.sh`) holds 4025 requests on the
+`tests/node/rpc_override` (`regen.sh`) holds 4345 requests on the
 `rpc_call` chain after block 9 (its eth_call requests with six override
 kinds through all four methods, block env, BLOCKHASH and EXTCODEHASH probes,
-0x76 batches, errors, and 227 trace_callMany bundles: the eth_call requests
-four to a bundle, the gas budget's edges, 1025 calls), matched byte for byte
-in `tests/node/rpc`, 5.0 s for all of them.
+0x76 batches, errors, 227 trace_callMany bundles: the eth_call requests four
+to a bundle, the gas budget's edges, 1025 calls; and 320 txIndex calls at
+blocks 3..9), and 849 txIndex calls on the devnet_dev chain (its legacy,
+2930 and 1559 txs as calls at their own, the next and the last index,
+TIP-20 balance reads with and without overrides, behind 0x76 batches and
+creates), all matched byte for byte in `tests/node/rpc` (5.7 s and 0.19 s).
 
 debug_traceTransaction and debug_traceBlockBy{Number,Hash}
 (`node/rpc_trace.tl`) re-execute any block the RPC keeps. With "H" the
@@ -1296,8 +1299,16 @@ gas limit) and run it once at the head with the tracer on (rc_tr: rc_exec
 calls rc_tr_begin before the run and rc_tr_done before the block is
 dropped), written by the same builders; another block answers "historical
 state unavailable" and an unknown one reth's not-found errors; state and
-block overrides apply as eth_call's (above), and a request with txIndex is
-refused rather than answered without it. Tempo precompile storage reads and writes from
+block overrides apply as eth_call's (above). With txIndex i the call runs in
+tx i's place of any block the RPC keeps, as reth's
+debug_trace_call_at_tx_index: trp_run replays txs 0..i-1 over the block's
+capture, then the call with that block's env (rc_base); a key the capture
+lacks takes the value the first later kept block recorded for it, else on
+the full state the head's (`node/rpc_trace_state.tl` trs_fb_find: an import
+reads every key before it changes it), and is unavailable when a later
+block touched its account without that record, a later block's capture is
+gone, or on the prestate build ("historical state unavailable" where reth
+answers). Tempo precompile storage reads and writes from
 T4 skip a cold slot the frame cannot pay for without loading it
 (storage/evm.rs skip_cold_load), so an out-of-gas precompile's prestate
 leaves it out. `tests/node/rpc_trace_call` (`regen.sh`) holds 4308

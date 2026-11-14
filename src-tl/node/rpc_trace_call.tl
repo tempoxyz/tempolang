@@ -145,13 +145,104 @@ fn trc_run() -> u64 {
 }
 
 // The options' stateOverrides and blockOverrides (node/rpc_override.tl)
-// apply as eth_call's; txIndex is refused rather than answered without it.
+// apply as eth_call's. txIndex i runs the call in block B's tx i's place,
+// as reth's debug_trace_call_at_tx_index: any block the RPC keeps, replayed
+// over its trace capture (node/rpc_trace.tl trp_run: txs 0..i-1, then the
+// call with B's env); a read the capture lacks falls back to later blocks'
+// records or the head state (node/rpc_trace_state.tl trs_fb_find), else
+// answers "historical state unavailable".
 var rk_stateOv: [u8; 16] = "stateOverrides";
 var rk_blockOv: [u8; 16] = "blockOverrides";
 var rk_txIndex: [u8; 8] = "txIndex";
-var rm_trc_ov: [u8; 32] = "txIndex is not supported";
+var rm_trc_idx1: [u8; 16] = "tx_index ";
+var rm_trc_idx2: [u8; 32] = " out of bounds for block with ";
+var rm_trc_idx3: [u8; 16] = " transactions";
+var rm_trc_pend: [u8; 24] = "block pending not found";
+var rm_trc_idxty: [u8; 64] = "invalid type: integer `";
+var rm_trc_idxty2: [u8; 64] = "`, expected a 8 byte hex string at line 1 column ";
 fn trc_has(o: u64, oe: u64, k: u64) -> u64 {
     return rq_get(o, oe, k) == 1 && (rq_vn != 4 || load8(rq_vo) != 'n');
+}
+
+var trc_idx_on: u64;
+var trc_idx_co: u64;
+var trc_idx_ce: u64;
+
+// trp_run's hook at tx want: 0 the result written, 1 historical state
+// unavailable, 3 an error set.
+fn trc_idx_hook(env: u64) -> u64 {
+    rc_base = env;
+    trs_miss = 0;
+    trs_fb = 1;                 // node/rpc_trace_state.tl's head-state fallback
+    let p = rc_prepare(trc_idx_co, trc_idx_ce);
+    if trs_miss == 1 {
+        rc_base = 0;
+        return 1;
+    }
+    if p != 0 {
+        rc_base = 0;
+        return 3;
+    }
+    rc_tr = 1;
+    let k = rc_exec(rc_gl);
+    rc_tr = 0;
+    rc_base = 0;
+    if trs_miss == 1 {
+        return 1;
+    }
+    if k == RC_INVALID {
+        rc_fail_invalid();
+        return 3;
+    }
+    if k == RC_NA {
+        rpc_fail(1, 32603, rc_m_na);
+        return 3;
+    }
+    return 0;
+}
+
+// debug_traceCall at block param 1's tx i.
+fn trc_at_index(i: u64) -> u64 {
+    if rs_have == 0 {
+        return rpc_fail(1, 32000, rm_nostate);
+    }
+    let s = rs_slot(rs_head);
+    if 1 < rpc_np && (rpc_pl[1] != 4 || load8(rpc_pa[1]) != 'n') {
+        s = rpc_sel_tag(rpc_pa[1], rpc_pl[1]);
+        if rpc_bad == 1 {
+            return rpc_inv();
+        }
+        if rpc_sel_pend == 1 {
+            return rpc_fail(1, 32000, rm_trc_pend);
+        }
+        if s == RS_NONE {
+            return trc_nf(0);
+        }
+    }
+    rs_pool_mark();
+    if s == RS_NONE || rpc_open(s) == 0 {
+        rs_pool_release();
+        return trc_nf(0);
+    }
+    let n = pl[fld(rpc_root, B_TXS)];
+    if i >= n {
+        rs_pool_release();
+        rc_m_reset();
+        rc_m_lit(rm_trc_idx1);
+        rc_m_dec(i);
+        rc_m_lit(rm_trc_idx2);
+        rc_m_dec(n);
+        rc_m_lit(rm_trc_idx3);
+        return rc_fail_msg(1, 32602);
+    }
+    trc_idx_co = rpc_pa[0];
+    trc_idx_ce = rpc_pa[0] + rpc_pl[0];
+    trc_idx_on = 1;
+    let r = trp_run(s, i, i, 0);
+    trc_idx_on = 0;
+    trs_fb = 0;
+    rs_pool_release();
+    return r;
 }
 
 fn m_trace_call() -> u64 {
@@ -161,6 +252,8 @@ fn m_trace_call() -> u64 {
     if rpc_pl[0] == 0 || load8(rpc_pa[0]) != '{' {
         return rpc_inv();
     }
+    let has_idx = 0;
+    let idx = 0;
     if rpc_np > 2 && rpc_pl[2] > 0 && load8(rpc_pa[2]) == '{' {
         let o = rpc_pa[2];
         let oe = o + rpc_pl[2];
@@ -171,11 +264,50 @@ fn m_trace_call() -> u64 {
             return 1;
         }
         if trc_has(o, oe, rk_txIndex) {
-            return rpc_fail(1, 32602, rm_trc_ov);
+            // a U64: a quantity string or a JSON number
+            let vo = rq_vo;
+            let vn = rq_vn;
+            if load8(vo) == '"' {
+                idx = rq_qty(vo, vn);
+                if rq_bad == 1 {
+                    return rpc_inv();
+                }
+            } else if load8(vo) == '-' {
+                rc_m_reset();
+                rc_m_lit(rm_trc_idxty);
+                rc_m_bytes(vo, vn);
+                rc_m_lit(rm_trc_idxty2);
+                rc_m_dec(vo + vn - o);
+                rpc_inv();
+                rpc_set_data(rc_msg, rc_mn);
+                rpc_edata_str = 1;
+                return 1;
+            } else {
+                idx = 0;
+                let j = 0;
+                while j < vn fuel 24 {
+                    let d = load8(vo + j);
+                    if d < '0' || d > '9' {
+                        return rpc_inv();
+                    }
+                    idx = idx * 10 + d - '0';
+                    j = j + 1;
+                }
+            }
+            has_idx = 1;
         }
     }
     trq_parse(2);
     trl_parse(2);
+    if has_idx == 1 {
+        if trq_t == TRQ_BAD {
+            return rpc_fail(1, 32603, rm_tracer);
+        }
+        if trq_cfg_bad == 1 {
+            return rpc_fail(1, 32602, rm_tracer_cfg);
+        }
+        return trc_at_index(idx);
+    }
     if trc_block(1, 0) != 0 {
         return 1;
     }

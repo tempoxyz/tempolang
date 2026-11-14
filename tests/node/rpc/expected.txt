@@ -262,9 +262,10 @@ rpc_trace_edge: trace_call 29/29
 rpc_trace_edge: trace_replayBlockTransactions 51/51
 rpc_trace_edge: trace_replayTransaction 51/51
 rpc_trace_edge: trace_transaction 51/51
-rpc_override: debug_traceCall 896/896
+rpc_override: debug_traceCall 1216/1216
 rpc_override: eth_call 1082/1082
 rpc_override: eth_createAccessList 12/12
 rpc_override: eth_estimateGas 916/916
 rpc_override: trace_call 892/892
 rpc_override: trace_callMany 227/227
+rpc_override: debug_traceCall txIndex (devnet_dev) 849/849

@@ -17,9 +17,15 @@
 # and stateDiff, EIP-7702 code). The Rust answers come from that chain
 # imported into tempo v1.18.3 (scripts/node-rpc/devnet.sh import <dir>
 # tests/node/rpc_call/input.txt.gz, then start with a long BLOCK_TIME).
-# usage: tests/node/rpc_override/regen.sh <rpc url>   (repository root)
+# debug_traceCall with txIndex: those requests (every third at txIndex 0 of
+# a block 3..9) and, in idx_*, the tests/node/rpc devnet_dev chain's (each
+# legacy / 2930 / 1559 tx of a block with several, as a call at its own
+# index, the next and the last; TIP-20 balance reads at the first, middle
+# and last index, plain and with state and block overrides), from that
+# chain imported the same way into a second node at IDX_RPC.
+# usage: tests/node/rpc_override/regen.sh <rpc url> <idx rpc url>   (repository root)
 set -eu
-RPC=$1
+RPC=$1; IDX_RPC=$2
 D=tests/node/rpc_override
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 A0=0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266
@@ -164,9 +170,42 @@ gzip -dc tests/node/rpc_call/input.txt.gz | sed -n 's/^J //p' | jq -c 'select(.m
   q trace_callMany "[[[$S,[\"trace\"]],[{\"from\":\"$A0\",\"to\":\"$C\",\"gas\":\"0x1\"},[\"trace\"]]]]"
   q trace_callMany "[[[$S,[\"trace\"]]],\"0x30\"]"
   q trace_callMany "[[[$S,[\"trace\"]]],\"pending\"]"
+  # txIndex
+  jq -c 'input_line_number as $k | select($k % 3 == 0) |
+    {jsonrpc: "2.0", id: (700000 + $k), method: "debug_traceCall", params: [., ("0x" + (3 + $k % 7 | tostring)),
+      ([{tracer: "callTracer", tracerConfig: {withLog: true}}, {tracer: "prestateTracer", tracerConfig: {diffMode: true}}, {tracer: "prestateTracer"}, {}][$k % 4] + {txIndex: 0})]}' "$W/calls.jsonl"
+  for b in '"latest"' '"0x5"' '"0x0"' '"0x30"' '{"blockHash":"0x1111111111111111111111111111111111111111111111111111111111111111"}' '"pending"' '"0x9"' '{"blockNumber":"0x8"}' 'null'; do
+    for i in 0 1 '"0x0"' '"0x1"'; do
+      q debug_traceCall "[$G,$b,{\"tracer\":\"callTracer\",\"txIndex\":$i}]"
+    done
+  done
+  q debug_traceCall "[$G,\"0x5\",{\"tracer\":\"prestateTracer\",\"txIndex\":0,\"stateOverrides\":{\"$C\":{\"stateDiff\":{\"$Z32\":\"$(w 7)\"}}},\"blockOverrides\":{\"number\":\"0x99\"}}]"
+  q debug_traceCall "[$G,\"0x5\",{\"txIndex\":-1}]"
+  q debug_traceCall "[$G,\"0x5\",{\"txIndex\":0,\"tracer\":\"fooTracer\"}]"
 } > "$W/req.jsonl"
 ask() { while IFS= read -r l; do printf '%s' "$l" | curl -s -m 120 -X POST -H 'content-type: application/json' --data-binary @- "$RPC" | jq -c .; done < "$1"; }
 ask "$W/req.jsonl" > "$W/rust.jsonl"
 gzip -9nc "$W/req.jsonl" > "$D/requests.jsonl.gz"
 gzip -9nc "$W/rust.jsonl" > "$D/rust.jsonl.gz"
 echo "regen: $(wc -l < "$W/req.jsonl") requests, $(grep -c '"error":{' "$W/rust.jsonl") errors"
+# txIndex on the devnet_dev chain
+n=$(printf '%d' "$(curl -s -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$IDX_RPC" | jq -r .result)")
+for b in $(seq 1 "$n"); do
+  curl -s -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["'"$(printf 0x%x "$b")"'",true]}' "$IDX_RPC" |
+    jq -c '.result | {n: .number, txs: [.transactions[] | {type, from, to, input, value}]}'
+done > "$W/blocks.jsonl"
+jq -c --arg P "$P" '. as $b | (.txs | length) as $n | select($n >= 2) |
+  ((range(0; $n) as $j | .txs[$j] as $t | select($t.type != "0x76" and $t.type != "0x4") |
+    ({from: $t.from, data: $t.input, value: $t.value} + (if $t.to then {to: $t.to} else {} end)) as $c |
+    ([$j, ($j + 1), ($n - 1)] | unique | map(select(. < $n)))[] as $k |
+    {method: "debug_traceCall", params: [$c, $b.n,
+      ([{tracer: "callTracer", tracerConfig: {withLog: true}}, {tracer: "prestateTracer", tracerConfig: {diffMode: true}}, {tracer: "prestateTracer"}, {}, {tracer: "4byteTracer"}][($j + $k) % 5] + {txIndex: $k})]}),
+   (([0, ($n / 2 | floor), ($n - 1)] | unique | .[]) as $k | .txs[$k].from as $f |
+    {from: $f, to: $P, data: ("0x70a08231000000000000000000000000" + ($f | ltrimstr("0x")))} as $c |
+    ({method: "debug_traceCall", params: [$c, $b.n, {tracer: "prestateTracer", txIndex: $k}]},
+     {method: "debug_traceCall", params: [$c, $b.n, {tracer: "callTracer", txIndex: $k, stateOverrides: {($f): {nonce: "0x5"}}, blockOverrides: {time: "0x1234"}}]})))
+  | {jsonrpc: "2.0", id: 1} + .' "$W/blocks.jsonl" > "$W/ireq.jsonl"
+RPC=$IDX_RPC ask "$W/ireq.jsonl" > "$W/irust.jsonl"
+gzip -9nc "$W/ireq.jsonl" > "$D/idx_requests.jsonl.gz"
+gzip -9nc "$W/irust.jsonl" > "$D/idx_rust.jsonl.gz"
+echo "regen: $(wc -l < "$W/ireq.jsonl") txIndex requests on devnet_dev, $(grep -c '"error":{' "$W/irust.jsonl") errors"

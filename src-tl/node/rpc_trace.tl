@@ -238,6 +238,12 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     while err == 0 && k <= last && k < pl[txs] fuel IMP_MAX_TX {
         let t = pv[txs] + k;
         let e = rec + RS_HDR + k * RS_TX;
+        if trc_idx_on == 1 && k == want {
+            // debug_traceCall's txIndex: the call in the tx's place
+            // (node/rpc_trace_call.tl)
+            err = trc_idx_hook(env);
+            break;
+        }
         let tm = tp_miss;
         tp_miss = 0;
         sx_reset();
@@ -302,6 +308,9 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         i = i + 1;
     }
     if_bh_miss = 0;
+    if err == 3 {
+        return 1;               // the hook's error, already set
+    }
     if err == 1 {
         return rpc_fail(1, 32000, rm_hist);
     }
