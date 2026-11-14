@@ -409,6 +409,19 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   two-pairing check: about 1.3 ms of CPU per finalization in a batch of 26
   against 2.4 before (src-tl/tests/cwv_batch bench); in sync_bench MODE 1
   2.7 ms against 3.2 per block, its batches averaging 7.
+  The node holds the blocks it has not committed in 256 slots (voter.tl),
+  freed only once the tip passes them; a node far behind also receives
+  the network's live proposals, so a catch-up longer than 256 live blocks
+  used to fill every slot, and from then on each catch-up block found no
+  slot, node_sync_commit refused it and the resolver counted a correct
+  answer bad (sync bad climbing, applied flat, the tip stuck). Now a full
+  pool frees the slot holding the greatest height above the incoming
+  block (vt_evict; "slots full/evicted" in the node's stats line), so the
+  blocks committed next always fit and an evicted block is fetched again
+  when wanted. On a 5-slot devnet, a node input cut at block 200 while
+  the chain was at 2,690, with the pool built at 32 slots to make the gap
+  long enough: before, the tip stuck at 727 (bad 336, applied 527);
+  after, it caught up to the tip (applied 2,436, bad 0, 378 evicted).
   scripts/node-devnet/tl-validator-full.sh runs it in a devnet slot;
   tests/node/val_full checks the catch-up over 200 pinned devnet blocks.
   Live on the 7-validator mixed devnet (4 tempo, 1 zempo, the stub tl
