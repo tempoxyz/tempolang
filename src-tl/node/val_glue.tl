@@ -955,9 +955,13 @@ fn vg_gossip_send(p: u64, n: u64) -> u64 {
 // sealed and wrote 7,500 messages a second to every peer and read and
 // decrypted 22,500, a network poll each, in the streams that carry its
 // votes. node_gossip_tx now appends the transaction to a batch (tag
-// VG_GB_TAG, version 1, then per transaction a u64 LE length and its
-// bytes) that goes out VG_GB_MS after its first transaction (node_idle),
-// when VG_GB_CAP bytes are reached, and before a streamed selection.
+// VG_GB_TAG, version 2, then per transaction a u64 LE length, the 20-byte
+// sender its pool recovered and its bytes; version 1, without the sender,
+// is still read) that goes out VG_GB_MS after its first transaction
+// (node_idle), when VG_GB_CAP bytes are reached, and before a streamed
+// selection. The RPC pool hands each entry to it once, as it first turns
+// pending (node/rpc_pool.tl pl_sink_new), and a peer's copy of one the pool
+// holds or a block included is not queued (vg_n_iq_known).
 //
 // Intake. A transaction from a peer (a batch's, an older peer's single
 // one, or devp2p's, node_dw_tx) is not admitted where it is read: it is
@@ -1248,40 +1252,45 @@ fn vg_iq_admit(end: u64) -> u64 {
         if q < vg_iq_p {
             posted = 1;
         }
-        let use = 0;
-        let claim = 0;
-        let cjp = 0;
-        if jp != 0 && jp != VG_IQ_SELF {
-            let j = rcw_job(jp - 1);
-            if load64(j) == jp {
-                if load64(j + 8) == jp {
-                    use = jp;
-                } else if imp_now_ms() < load64(vg_iq + off + 48) + VG_IQ_WAIT_MS {
-                    return k;           // its worker is on it
-                } else {
-                    vg_n_iq_late = vg_n_iq_late + 1;
-                    // late: the peer's sender rather than a recovery here;
-                    // the job, done later, gives the builder its own
-                    if load64(vg_iq + off + 56) == 1 {
-                        claim = 1;
-                        cjp = jp;
+        // one a block committed since it was queued is not admitted
+        if mp_was_included(vg_iq + off + 16) == 1 {
+            vg_n_iq_known = vg_n_iq_known + 1;
+        } else {
+            let use = 0;
+            let claim = 0;
+            let cjp = 0;
+            if jp != 0 && jp != VG_IQ_SELF {
+                let j = rcw_job(jp - 1);
+                if load64(j) == jp {
+                    if load64(j + 8) == jp {
+                        use = jp;
+                    } else if imp_now_ms() < load64(vg_iq + off + 48) + VG_IQ_WAIT_MS {
+                        return k;       // its worker is on it
+                    } else {
+                        vg_n_iq_late = vg_n_iq_late + 1;
+                        // late: the peer's sender rather than a recovery
+                        // here; the job, done later, gives the builder its own
+                        if load64(vg_iq + off + 56) == 1 {
+                            claim = 1;
+                            cjp = jp;
+                        }
                     }
                 }
+            } else if load64(vg_iq + off + 56) == 1 {
+                claim = 1;
             }
-        } else if load64(vg_iq + off + 56) == 1 {
-            claim = 1;
+            if claim == 1 {
+                vg_n_iq_claim = vg_n_iq_claim + 1;
+                vr_claim20 = vg_iq + off + 64;
+                vr_claim_jp = cjp;
+            } else if use == 0 {
+                vg_n_iq_self = vg_n_iq_self + 1;
+            }
+            vg_n_gnew = vg_n_gnew + vr_gossip_in_job(vg_iq + off + VG_IQ_HDR, n, use);
+            vr_claim20 = 0;
+            vr_claim_jp = 0;
+            vg_n_iq_adm = vg_n_iq_adm + 1;
         }
-        if claim == 1 {
-            vg_n_iq_claim = vg_n_iq_claim + 1;
-            vr_claim20 = vg_iq + off + 64;
-            vr_claim_jp = cjp;
-        } else if use == 0 {
-            vg_n_iq_self = vg_n_iq_self + 1;
-        }
-        vg_n_gnew = vg_n_gnew + vr_gossip_in_job(vg_iq + off + VG_IQ_HDR, n, use);
-        vr_claim20 = 0;
-        vr_claim_jp = 0;
-        vg_n_iq_adm = vg_n_iq_adm + 1;
         vg_iq_h = q + VG_IQ_HDR + ((n + 7) & 18446744073709551608);
         if vg_iq_p < vg_iq_h {
             vg_iq_p = vg_iq_h;
