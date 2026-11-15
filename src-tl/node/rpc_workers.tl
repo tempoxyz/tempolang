@@ -1,32 +1,19 @@
 // Read workers for the follower's JSON-RPC (node/rpc_http.tl): with
-// "H <port> <ring> <code> <k>" (k > 0) the follower runs k worker
-// processes that accept and answer HTTP requests in parallel, each from a
-// copy-on-write image of the follower's memory at its newest block: a
-// read snapshot that no import touches. A generation is published per
-// head: before the follower next waits for input after a block (rh_wait)
-// it forks the fresh generation first and only then retires the live one
-// (one message on each old worker's socket: it finishes the request it is
-// on and exits), so there is always a generation answering and no request
-// waits on the forks or the import. An answer reads one committed head,
-// the newest or (for a request taken just before the swap) the one
-// before it.
-//
-// Workers are cloned with CLONE_FILES: they share the follower's file
-// table (not its memory), so every connection is open in every worker.
-// Connections live in one shared epoll set: the listener (level
-// triggered) and each kept HTTP/1.1 connection (EPOLLONESHOT), so a ready
-// connection goes to whichever worker is idle, one at a time, and no
-// connection queues behind a busy worker or waits for a hand-over when a
-// generation retires. A retired worker that wakes with an event re-arms it
-// for the next worker. A worker hands the follower, over its Unix socket
-// (SCM_RIGHTS) with the bytes it read, every WebSocket upgrade and every
-// request that touches the follower's own changing state (rwp_main_only:
-// filters, the pool, subscriptions, "pending"); the follower answers those
-// itself, as without workers. Workers never read stdin or write stdout,
-// never close a file they did not open for a request, and die with the
-// follower (PR_SET_PDEATHSIG). Raw syscalls (socketpair 53, clone 56,
-// wait4 61, fcntl 72, sendmsg 46, recvmsg 47, epoll_wait 232, epoll_ctl
-// 233, epoll_create1 291, prctl 157, getppid 110); names rwp_.
+// "H <port> <ring> <code> <k>" (k > 0) k worker processes answer HTTP in
+// parallel, each from a copy-on-write image of the follower at its newest
+// block (a read snapshot no import touches). Per head (rh_wait) the
+// follower forks the fresh generation first, then retires the live one (a
+// message on each old worker's socket: it finishes its request and exits),
+// so no request waits on the forks. Workers are cloned with CLONE_FILES
+// (one file table, not memory) and take connections from one shared epoll
+// set: the listener and each kept connection (EPOLLONESHOT), so a ready
+// connection goes to an idle worker and none waits behind a busy one or for
+// a hand-over. WebSocket upgrades and requests on the follower's own state
+// (rwp_main_only) go to it over the worker's socket (SCM_RIGHTS) with the
+// bytes read. Workers die with the follower (PR_SET_PDEATHSIG). Raw
+// syscalls: socketpair 53, clone 56, wait4 61, fcntl 72, sendmsg 46,
+// recvmsg 47, epoll_wait 232, epoll_ctl 233, epoll_create1 291, prctl 157,
+// getppid 110. Names rwp_.
 
 const RWP_MAX = 64;
 const RWP_ONESHOT = 1073741825;  // EPOLLIN | EPOLLONESHOT
@@ -50,7 +37,6 @@ var rwp_ev: [u8; 16];
 var rwp_pf: [u8; 8];
 var rwp_npoll: u64;
 var rwp_sgen: [u64; 64];     // the generation of each socket's worker
-var rwp_rr: u64;
 var rwp_conn: [u8; 24] = "connection:";
 var rwp_close: [u8; 8] = "close";
 var rwp_h11: [u8; 16] = "HTTP/1.1";
@@ -176,9 +162,7 @@ fn rwp_recvfd(sock: u64) -> u64 {
     return (load64(bufaddr(rwp_cm) + 16) & 4294967295) + 1;
 }
 
-// In a worker: the connection fd and its n bytes read to the follower
-// (which gets its own descriptor of the connection). 3: handed off (the
-// caller drops its descriptor).
+// In a worker: fd and its n bytes read to the follower. 3: handed off.
 fn rwp_handoff(fd: u64, n: u64) -> u64 {
     if rwp_sendfd(rwp_wsock, fd, n) != 0 {
         return 1;
@@ -187,8 +171,7 @@ fn rwp_handoff(fd: u64, n: u64) -> u64 {
     return 3;
 }
 
-// The follower: a worker's socket is readable: a handed-off request,
-// served here.
+// The follower: a handed-off request on a worker's socket, served here.
 fn rwp_recv(s: u64) -> u64 {
     let sock = rwp_sock[s] - 1;
     let fd1 = rwp_recvfd(sock);
@@ -349,9 +332,7 @@ fn rwp_child() -> u64 {
 }
 
 // The follower, about to wait for input: a fresh generation when the head
-// moved since the live one was forked, then the live one retired. Times
-// its parts (node/rpc_cache.tl rjc_warm, then the forks) for the summary
-// line.
+// moved, then the live one retired; timed for the summary line.
 var rwp_gens: u64;
 var rwp_warm_ns: u64;
 var rwp_fork_ns: u64;
@@ -365,8 +346,7 @@ fn rwp_fresh() -> u64 {
     let t1 = rjc_now();
     rwp_warm_ns = rwp_warm_ns + (t1 - t0);
     if rwp_ep == 0 {
-        // a non-blocking listener, so a worker that loses an accept to
-        // another goes back to the set
+        // non-blocking: a worker that loses an accept goes back to the set
         syscall6(72, rh_lfd - 1, 4, 2048, 0, 0, 0);
         let e = syscall6(291, 0, 0, 0, 0, 0, 0);
         if rh_bad(e) {
