@@ -980,12 +980,26 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 }
 
 // d = the 32 big-endian bytes at p.
+// (w_bswap written out: too long for tl0c to inline here, and these two
+// run on every storage key and value the node converts)
 @trusted("raw limb access: its word arguments are 32-byte cells") fn w_load_be32(d: u64, p: u64) -> u64 {
-    let l3 = w_bswap(load64(p));
-    let l2 = w_bswap(load64(p + 8));
-    let l1 = w_bswap(load64(p + 16));
-    let l0 = w_bswap(load64(p + 24));
-    return w_store4(d, l0, l1, l2, l3);
+    let x0 = load64(p);
+    let x1 = load64(p + 8);
+    let x2 = load64(p + 16);
+    let x3 = load64(p + 24);
+    let l3 = rotl(x0 & 0x00ff00ff00ff00ff, 8) | (rotr(x0, 8) & 0x00ff00ff00ff00ff);
+    l3 = rotl(rotl(l3 & 0x0000ffff0000ffff, 16) | (rotr(l3, 16) & 0x0000ffff0000ffff), 32);
+    let l2 = rotl(x1 & 0x00ff00ff00ff00ff, 8) | (rotr(x1, 8) & 0x00ff00ff00ff00ff);
+    l2 = rotl(rotl(l2 & 0x0000ffff0000ffff, 16) | (rotr(l2, 16) & 0x0000ffff0000ffff), 32);
+    let l1 = rotl(x2 & 0x00ff00ff00ff00ff, 8) | (rotr(x2, 8) & 0x00ff00ff00ff00ff);
+    l1 = rotl(rotl(l1 & 0x0000ffff0000ffff, 16) | (rotr(l1, 16) & 0x0000ffff0000ffff), 32);
+    let l0 = rotl(x3 & 0x00ff00ff00ff00ff, 8) | (rotr(x3, 8) & 0x00ff00ff00ff00ff);
+    l0 = rotl(rotl(l0 & 0x0000ffff0000ffff, 16) | (rotr(l0, 16) & 0x0000ffff0000ffff), 32);
+    store64(d, l0);
+    store64(d + 8, l1);
+    store64(d + 16, l2);
+    store64(d + 24, l3);
+    return 0;
 }
 
 // a as 32 big-endian bytes at p.
@@ -994,10 +1008,18 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     let l1 = load64(a + 8);
     let l2 = load64(a + 16);
     let l3 = load64(a + 24);
-    store64(p, w_bswap(l3));
-    store64(p + 8, w_bswap(l2));
-    store64(p + 16, w_bswap(l1));
-    store64(p + 24, w_bswap(l0));
+    let b3 = rotl(l3 & 0x00ff00ff00ff00ff, 8) | (rotr(l3, 8) & 0x00ff00ff00ff00ff);
+    b3 = rotl(rotl(b3 & 0x0000ffff0000ffff, 16) | (rotr(b3, 16) & 0x0000ffff0000ffff), 32);
+    let b2 = rotl(l2 & 0x00ff00ff00ff00ff, 8) | (rotr(l2, 8) & 0x00ff00ff00ff00ff);
+    b2 = rotl(rotl(b2 & 0x0000ffff0000ffff, 16) | (rotr(b2, 16) & 0x0000ffff0000ffff), 32);
+    let b1 = rotl(l1 & 0x00ff00ff00ff00ff, 8) | (rotr(l1, 8) & 0x00ff00ff00ff00ff);
+    b1 = rotl(rotl(b1 & 0x0000ffff0000ffff, 16) | (rotr(b1, 16) & 0x0000ffff0000ffff), 32);
+    let b0 = rotl(l0 & 0x00ff00ff00ff00ff, 8) | (rotr(l0, 8) & 0x00ff00ff00ff00ff);
+    b0 = rotl(rotl(b0 & 0x0000ffff0000ffff, 16) | (rotr(b0, 16) & 0x0000ffff0000ffff), 32);
+    store64(p, b3);
+    store64(p + 8, b2);
+    store64(p + 16, b1);
+    store64(p + 24, b0);
     return 0;
 }
 
@@ -1010,7 +1032,20 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     // bytes in three and two big-endian loads, within buf[off..off+n]
     if n == 20 {
         let p = buf + off;
-        return w_store4(d, w_bswap(load64(p + 12)), w_bswap(load64(p + 4)), w_bswap(load64(p)) >> 32, 0);
+        let x0 = load64(p + 12);
+        let x1 = load64(p + 4);
+        let x2 = load64(p);
+        let a0 = rotl(x0 & 0x00ff00ff00ff00ff, 8) | (rotr(x0, 8) & 0x00ff00ff00ff00ff);
+        a0 = rotl(rotl(a0 & 0x0000ffff0000ffff, 16) | (rotr(a0, 16) & 0x0000ffff0000ffff), 32);
+        let a1 = rotl(x1 & 0x00ff00ff00ff00ff, 8) | (rotr(x1, 8) & 0x00ff00ff00ff00ff);
+        a1 = rotl(rotl(a1 & 0x0000ffff0000ffff, 16) | (rotr(a1, 16) & 0x0000ffff0000ffff), 32);
+        let a2 = rotl(x2 & 0x00ff00ff00ff00ff, 8) | (rotr(x2, 8) & 0x00ff00ff00ff00ff);
+        a2 = rotl(rotl(a2 & 0x0000ffff0000ffff, 16) | (rotr(a2, 16) & 0x0000ffff0000ffff), 32);
+        store64(d, a0);
+        store64(d + 8, a1);
+        store64(d + 16, a2 >> 32);
+        store64(d + 24, 0);
+        return 0;
     }
     if n == 16 {
         let p = buf + off;

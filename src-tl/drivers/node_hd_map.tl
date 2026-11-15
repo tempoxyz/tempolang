@@ -1,6 +1,6 @@
 // Regression test of the precompiles' mapping-slot digest cache (node/
 // handler.tl hd_map, hd_map2: HD_MC_N direct-mapped entries per half, keyed
-// by the whole 64-byte preimage). 12,288 keys (three per entry, so entries
+// by the whole 64-byte preimage). 3 HD_MC_N keys (three per entry, so entries
 // are replaced and found replaced), 20- and 32-byte, each at two slots, are
 // mapped in order, again in reverse and again in order; every digest must
 // equal keccak256(pad32(key) || pad32(slot)) computed here, hd_map2 with the
@@ -61,7 +61,7 @@ fn hm_key(k: u64, i: u64, klen: u64) -> u64 {
 
 fn hm_pass(t: u64, k: u64, n: u64, rev: u64) -> u64 {
     let j = 0;
-    while j < n fuel 16384 {
+    while j < n fuel 1048576 {
         let i = j;
         if rev == 1 {
             i = n - 1 - j;
