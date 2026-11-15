@@ -19,7 +19,7 @@ const NP_ROLE_RECIPIENT = 2;
 const NP_ROLE_MINT = 3;
 const NP_ROLE_TRANSFER = 4;
 
-@total @pre(k <= 63) fn np_pb(k: u64) -> u64 {
+@trusted("word k of np_b, np_init: arena_alloc(4096); k <= 63 keeps the word in its first 2048 bytes; before the init np_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 63) fn np_pb(k: u64) -> u64 {
     return np_b + 32 * k;
 }
 
@@ -526,9 +526,10 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        hd_zero(np_out, 64);
-        store8(np_out + 31, np_recv_reason == 0);
-        store8(np_out + 63, np_recv_reason);
+        let npo1 = np_o();
+        hd_zero(npo1, 64);
+        store8(npo1 + 31, np_recv_reason == 0);
+        store8(npo1 + 63, np_recv_reason);
         np_out_len = 64;
         return NP_OK;
     }
@@ -555,17 +556,18 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        hd_zero(np_out, 64);
+        hd_zero(np_o(), 64);
         if load8(v + 23) != 0 {
-            store8(np_out + 31, 1);
-            hd_copy(np_out + 56, v + 24, 8);
+            let npo2 = np_o();
+            store8(npo2 + 31, 1);
+            hd_copy(npo2 + 56, v + 24, 8);
         } else {
             np_u64_32(k, 7);
             r = np_sload(tk, k, v);
             if r != NP_OK {
                 return r;
             }
-            hd_copy(np_out + 56, v + 4, 8);
+            hd_copy(np_o() + 56, v + 4, 8);
         }
         np_out_len = 64;
         return NP_OK;
@@ -738,8 +740,9 @@ fn np_403_views(sel: u64, pid: u64) -> u64 {
         // policyData(pid) -> (PolicyType, address admin)
         if gas_tempo >= Fork.T2 {
             if pid < 2 {
-                hd_zero(np_out, 64);
-                store8(np_out + 31, pid);
+                let npo1 = np_o();
+                hd_zero(npo1, 64);
+                store8(npo1 + 31, pid);
                 np_out_len = 64;
                 return NP_OK;
             }
@@ -760,9 +763,10 @@ fn np_403_views(sel: u64, pid: u64) -> u64 {
         if ty > 2 || (gas_tempo < Fork.T2 && ty == 2) {
             return np_403_bad_type(ty, 0);   // pre-T2 Panic(0x11), T2+ InvalidPolicyType
         }
-        hd_zero(np_out, 64);
-        store8(np_out + 31, ty);
-        hd_copy(np_out + 44, d + 11, 20);
+        let npo2 = np_o();
+        hd_zero(npo2, 64);
+        store8(npo2 + 31, ty);
+        hd_copy(npo2 + 44, d + 11, 20);
         np_out_len = 64;
         return NP_OK;
     }
@@ -788,10 +792,11 @@ fn np_403_views(sel: u64, pid: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_zero(np_out, 96);
-    hd_copy(np_out + 24, d + 24, 8);
-    hd_copy(np_out + 56, d + 16, 8);
-    hd_copy(np_out + 88, d + 8, 8);
+    let npo3 = np_o();
+    hd_zero(npo3, 96);
+    hd_copy(npo3 + 24, d + 24, 8);
+    hd_copy(npo3 + 56, d + 16, 8);
+    hd_copy(npo3 + 88, d + 8, 8);
     np_out_len = 96;
     return NP_OK;
 }
@@ -1001,7 +1006,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
             return NP_OOG;
         }
         // head (9 words) | sequencers (1 + ns) | rpc_url
-        let o = np_out;
+        let o = np_o();
         hd_zero(o, 32 * 11);
         store8(o + 31, 32);
         let h = o + 32;
@@ -1855,7 +1860,7 @@ var tf_a: u64;           // factory address
     return 0;
 }
 
-@total @pre(k <= 30) fn tf_w(k: u64) -> u64 {
+@trusted("word k of tf_b, its init: nd_alloc(1024); k <= 30; before the init tf_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 30) fn tf_w(k: u64) -> u64 {
     return tf_b + 32 * k;
 }
 
@@ -2313,8 +2318,9 @@ fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
     }
     if np_flag == 1 {
         np_rev(TF_E_EXISTS);
-        hd_zero(np_out + 4, 12);
-        hd_copy(np_out + 16, tok, 20);
+        let npo1 = np_o();
+        hd_zero(npo1 + 4, 12);
+        hd_copy(npo1 + 16, tok, 20);
         np_out_len = 36;
         return NP_REV;
     }
@@ -2414,7 +2420,7 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         let tok = tf_w(30);
-        hd_copy(tok, np_out + 12, 20);
+        hd_copy(tok, np_o() + 12, 20);
         r = np_t20_write_logo(tok, caller20, lp, ll);
         if r != NP_OK {
             return r;

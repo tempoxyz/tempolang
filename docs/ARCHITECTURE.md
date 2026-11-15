@@ -1443,12 +1443,34 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/stream.tl` | `ns_cp_seal` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
+| `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
-| `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails |
+| `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
+| `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; before the init np_out is 0 and a use faults |
 | `src-tl/node/pc.tl` | `np_rev` | raw store of the 4-byte selector into np_out, NP_OUTCAP bytes |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers pass the input buffer and an argument index |
+| `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_committee.tl` | `cc_w` | word k of cc_b, its init: nd_alloc(32 * 8); k <= 7; before the init cc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_credits.tl` | `sc_w` | word k of sc_b, allocated here on first use (nd_alloc(32 * 4)); k <= 3 |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
+| `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_kc.tl` | `kc_w` | word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_kc.tl` | `kc_sw` | word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15 |
+| `src-tl/node/pc_kc.tl` | `kc_rw` | word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19 |
+| `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
+| `src-tl/node/pc_reg.tl` | `rg_w` | word k of rg_b, its init: nd_alloc(32 * 8); k <= 5; before the init rg_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_sys.tl` | `np_pb` | word k of np_b, np_init: arena_alloc(4096); k <= 63 keeps the word in its first 2048 bytes; before the init np_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_sys.tl` | `tf_w` | word k of tf_b, its init: nd_alloc(1024); k <= 30; before the init tf_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_tip20.tl` | `np_tb` | word k of np_b, np_init: arena_alloc(4096); k <= 31 keeps the word in bytes 2048..3072; before the init np_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_tip20.tl` | `np_rx` | word k of np_rwa, allocated here on first use (nd_alloc(32 * 32)); k <= 31 |
+| `src-tl/node/pc_vc.tl` | `vc_w` | word k of vc_b, its init: arena_alloc(32 * 32); k <= 26; before the init vc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_vc2.tl` | `v2_w` | word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rpc_json.tl` | `rj_b` | raw store into rj, guarded by rj_n < RJ_CAP - 16 |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |

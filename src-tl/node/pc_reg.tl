@@ -32,7 +32,7 @@ var rg_t: u64;           // MasterRegistered topic
     return 0;
 }
 
-@total @pre(k <= 5) fn rg_w(k: u64) -> u64 {
+@trusted("word k of rg_b, its init: nd_alloc(32 * 8); k <= 5; before the init rg_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 5) fn rg_w(k: u64) -> u64 {
     return rg_b + 32 * k;
 }
 
@@ -78,8 +78,9 @@ fn rg_register(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if hd_iszero(m, 20) == 0 {
         np_rev(RG_E_COLLISION);
-        hd_zero(np_out + 4, 12);
-        hd_copy(np_out + 16, m, 20);
+        let npo1 = np_o();
+        hd_zero(npo1 + 4, 12);
+        hd_copy(npo1 + 16, m, 20);
         np_out_len = 36;
         return NP_REV;
     }
@@ -106,8 +107,9 @@ fn rg_register(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_zero(np_out, 32);
-    hd_copy(np_out, id, 4);
+    let npo2 = np_o();
+    hd_zero(npo2, 32);
+    hd_copy(npo2, id, 4);
     np_out_len = 32;
     return NP_OK;
 }
@@ -162,11 +164,12 @@ fn np_registry2(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         if sel == 0xb35d6fb9 {
             // decodeVirtualAddress(address) -> (bool, bytes4, bytes6)
-            hd_zero(np_out, 96);
+            hd_zero(np_o(), 96);
             if virt {
-                store8(np_out + 31, 1);
-                hd_copy(np_out + 32, a, 4);
-                hd_copy(np_out + 64, a + 14, 6);
+                let npo1 = np_o();
+                store8(npo1 + 31, 1);
+                hd_copy(npo1 + 32, a, 4);
+                hd_copy(npo1 + 64, a + 14, 6);
             }
             np_out_len = 96;
             return NP_OK;
@@ -178,7 +181,7 @@ fn np_registry2(caller20: u64, inp: u64, n: u64) -> u64 {
             if sel == 0xfbea9d67 {
                 return np_ret_addr(a);
             }
-            hd_zero(np_out, 32);
+            hd_zero(np_o(), 32);
             np_out_len = 32;
             return NP_OK;
         }

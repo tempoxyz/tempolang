@@ -82,7 +82,7 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     return 0;
 }
 
-@total @pre(k <= 31) fn ch_bw(k: u64) -> u64 {
+@trusted("word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 31) fn ch_bw(k: u64) -> u64 {
     return ch_b + 32 * k;      // k < 32
 }
 
@@ -1280,7 +1280,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         if CH_CODEBUG == 1 && r == NP_REV {
             // "COR <block> <revert selector>" (tests/node/chan)
             put(67); put(79); put(82); put(32); put_num(load64(np_env + BE_NUMBER)); put(32);
-            hd_phex(np_out, 4); put(10);
+            hd_phex(np_o(), 4); put(10);
         }
         return r;
     }
@@ -1294,7 +1294,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        ch_state_out(np_out);
+        ch_state_out(np_o());
         np_out_len = 96;
         return NP_OK;
     }
@@ -1311,8 +1311,9 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        hd_copy(np_out, ch_d(inp, 0), 224);
-        ch_state_out(np_out + 224);
+        let npo1 = np_o();
+        hd_copy(npo1, ch_d(inp, 0), 224);
+        ch_state_out(npo1 + 224);
         np_out_len = 320;
         return NP_OK;
     }
@@ -1390,12 +1391,13 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
             if r != NP_OK {
                 return r;
             }
-            ch_state_out(np_out + 64 + 96 * i);
+            ch_state_out(np_o() + 64 + 96 * i);
             i = i + 1;
         }
-        hd_zero(np_out, 64);
-        store8(np_out + 31, 32);
-        hd_put64be(np_out + 56, cnt);
+        let npo2 = np_o();
+        hd_zero(npo2, 64);
+        store8(npo2 + 31, 32);
+        hd_put64be(npo2 + 56, cnt);
         np_out_len = 64 + 96 * cnt;
         return NP_OK;
     }

@@ -4690,7 +4690,7 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
     return 0;
 }
 
-@total @pre(k <= 39) fn hd_kb(k: u64) -> u64 {
+@trusted("word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 39) fn hd_kb(k: u64) -> u64 {
     return hd_kab + 32 * k;
 }
 

@@ -16,7 +16,7 @@ const SC_E_INVALID_MODE = 0xa0042b17;   // InvalidMode()
 var sc_b: u64;
 var sc_a: u64;
 
-@once fn sc_w(k: u64) -> u64 {
+@once @trusted("word k of sc_b, allocated here on first use (nd_alloc(32 * 4)); k <= 3") @span(return, 32) @pre(k <= 3) fn sc_w(k: u64) -> u64 {
     if sc_b == 0 {
         sc_b = nd_alloc(32 * 4);
         sc_a = np_c20(0x10600000);

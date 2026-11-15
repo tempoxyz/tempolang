@@ -57,6 +57,11 @@ var np_inited: u64;
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_out: u64;          // return / revert data
 var np_out_len: u64;
+
+@trusted("np_out, np_init: mmap(NP_OUTCAP), never reassigned; before the init np_out is 0 and a use faults") @span(return, NP_OUTCAP) fn np_o() -> u64 {
+    return np_out;
+}
+
 var np_env: u64;          // BE_* block env of the call
 var np_flag: u64;         // boolean results of the np_* checks
 var np_pid: u64;          // transfer policy id result
@@ -518,11 +523,12 @@ fn np_rev_addr(sel: u64, a20: u64) -> u64 {
 // unknown_selector_result): revert UnknownFunctionSelector(bytes4).
 fn np_unknown(sel: u64) -> u64 {
     np_rev(0xaa4bc69a);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 4, (sel >> 24) & 255);
-    store8(np_out + 5, (sel >> 16) & 255);
-    store8(np_out + 6, (sel >> 8) & 255);
-    store8(np_out + 7, sel & 255);
+    let npo1 = np_o();
+    hd_zero(npo1 + 4, 32);
+    store8(npo1 + 4, (sel >> 24) & 255);
+    store8(npo1 + 5, (sel >> 16) & 255);
+    store8(npo1 + 6, (sel >> 8) & 255);
+    store8(npo1 + 7, sel & 255);
     np_out_len = 36;
     return NP_REV;
 }

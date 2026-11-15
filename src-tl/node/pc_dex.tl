@@ -2243,7 +2243,7 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
             if gas_tempo >= Fork.T5 {
                 let sel = 0;
                 if np_out_len >= 4 {
-                    sel = np_be(np_out, 4);
+                    sel = np_be(np_o(), 4);
                 }
                 if dx_panic {
                     sel = 0x4e487b71;
@@ -3077,11 +3077,12 @@ fn dx_ret_u128(w: u64) -> u64 {
 
 fn dx_unknown(sel: u64) -> u64 {
     np_rev(0xaa4bc69a);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 4, (sel >> 24) & 255);
-    store8(np_out + 5, (sel >> 16) & 255);
-    store8(np_out + 6, (sel >> 8) & 255);
-    store8(np_out + 7, sel & 255);
+    let npo1 = np_o();
+    hd_zero(npo1 + 4, 32);
+    store8(npo1 + 4, (sel >> 24) & 255);
+    store8(npo1 + 5, (sel >> 16) & 255);
+    store8(npo1 + 6, (sel >> 8) & 255);
+    store8(npo1 + 7, sel & 255);
     np_out_len = 36;
     return NP_REV;
 }
@@ -3287,10 +3288,11 @@ fn dx_view_level(base20: u64, tb: u64, is_bid: u64) -> u64 {
             dx_hp = mark;
         }
     }
-    hd_zero(np_out, 96);
-    hd_put64be(np_out + 24, load64(lv));
-    hd_put64be(np_out + 56, load64(lv + 8));
-    w_to_be(np_out, 64, lv + 32);
+    let npo1 = np_o();
+    hd_zero(npo1, 96);
+    hd_put64be(npo1 + 24, load64(lv));
+    hd_put64be(npo1 + 56, load64(lv + 8));
+    w_to_be(npo1, 64, lv + 32);
     np_out_len = 96;
     return NP_OK;
 }
@@ -3302,11 +3304,12 @@ fn dx_view_book(key32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_zero(np_out, 64);
-    hd_copy(np_out + 12, bk, 20);
-    hd_copy(np_out + 44, bk + 32, 20);
-    dx_word_tick(np_out + 64, load64(bk + 64));
-    dx_word_tick(np_out + 96, load64(bk + 72));
+    let npo1 = np_o();
+    hd_zero(npo1, 64);
+    hd_copy(npo1 + 12, bk, 20);
+    hd_copy(npo1 + 44, bk + 32, 20);
+    dx_word_tick(npo1 + 64, load64(bk + 64));
+    dx_word_tick(npo1 + 96, load64(bk + 72));
     np_out_len = 128;
     return NP_OK;
 }
@@ -3328,7 +3331,7 @@ fn dx_view_order(id: u64) -> u64 {
     if load64(o) >= dx_u {
         return dx_rev(DXE_ORDER_NONE);
     }
-    let p = np_out;
+    let p = np_o();
     hd_zero(p, 352);
     hd_put64be(p + 24, load64(o));
     hd_copy(p + 44, o + 64, 20);
@@ -3399,12 +3402,13 @@ fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
     }
     r = np_auth_as(np_pid, user20, role);
     if r == NP_REV && np_out_len >= 4 {
-        let sel = np_be(np_out, 4);
+        let sel = np_be(np_o(), 4);
         let lookup = 0;
         if gas_tempo >= Fork.T2 {
             lookup = sel == 0x720caa4f || sel == 0xcb9f942f;
         } else if sel == 0x4e487b71 && np_out_len >= 36 {
-            lookup = hd_iszero(np_out + 4, 31) && load8(np_out + 35) == 0x11;
+            let npo1 = np_o();
+            lookup = hd_iszero(npo1 + 4, 31) && load8(npo1 + 35) == 0x11;
         }
         if lookup {
             np_flag = 0;
@@ -3602,10 +3606,11 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             if r3 != NP_OK {
                 return r3;
             }
-            hd_zero(np_out, 64);
+            hd_zero(np_o(), 64);
             if dx_u != 0 {
-                store8(np_out + 31, 1);
-                hd_put64be(np_out + 56, dx_u - 1);
+                let npo1 = np_o();
+                store8(npo1 + 31, 1);
+                hd_put64be(npo1 + 56, dx_u - 1);
             }
             np_out_len = 64;
             return NP_OK;
