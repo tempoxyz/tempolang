@@ -841,6 +841,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `px_r_ans` | parallel-execution record: px_room keeps its writes inside px_buf |
 | `src-tl/exec/tempo.tl` | `px_r_cc` | parallel-execution record: px_room keeps its writes inside px_buf |
 | `src-tl/exec/tempo.tl` | `tp_empty_hash_at` | raw limb access: its argument is a 32-byte cell |
+| `src-tl/exec/tempo_iface_stub.tl` | `tns_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/trace.tl` | `tr_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
 | `src-tl/exec/tx.tl` | `tz_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/tx.tl` | `tz_ev_init` | evm.tl's ev_init, not checked yet: allocates the EVM's tables once |
