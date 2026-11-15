@@ -107,7 +107,7 @@ var vt_n_cached: u64;       // blocks vt_at positioned on from an overlay
 var vt_n_self: u64;         // own blocks kept verified from their build
 var vt_n_rx: u64;           // finalized blocks executed again for receipts
 
-fn vt_init() -> u64 {
+@once fn vt_init() -> u64 {
     if vt_ready == 1 {
         return 0;
     }

@@ -603,7 +603,7 @@ fn wa_b64url(h: u64) -> u64 {
 // verify_webauthn_data_internal: 0 with the digest at wa_buf + 32, else a
 // nonzero reason (1 short, 2 flags UP/UV, 3 AT, 4 ED, 5 JSON, 6 type,
 // 7 challenge).
-fn wa_digest(wa: u64, wa_len: u64, hash32: u64) -> u64 {
+@once fn wa_digest(wa: u64, wa_len: u64, hash32: u64) -> u64 {
     if wa_buf == 0 {
         wa_buf = arena_alloc(64);
     }

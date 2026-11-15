@@ -269,7 +269,7 @@ const PR_NOPATH = 204;
 
 var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-fn pr_init() -> u64 {
+@once fn pr_init() -> u64 {
     if pr_ready == 1 {
         return 0;
     }

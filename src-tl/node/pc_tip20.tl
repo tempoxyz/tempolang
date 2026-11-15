@@ -127,13 +127,19 @@ var np_rv: u64;
 var np_rv_m: u64;
 var np_rv_v: u64;
 
+// np_rv_m and the buffers made with it, on first use.
+@once fn np_rv_m_once() -> u64 {
+    if np_rv_m == 0 {
+        np_rv_m = arena_alloc(32);
+        np_rv_v = arena_alloc(32);
+    }
+    return 0;
+}
+
 fn np_t20_recipient(to20: u64) -> u64 {
     np_rv = 0;
     if gas_tempo >= TEMPO_T3 && np_is_virtual(to20) {
-        if np_rv_m == 0 {
-            np_rv_m = arena_alloc(32);
-            np_rv_v = arena_alloc(32);
-        }
+        np_rv_m_once();
         hd_copy(np_rv_v, to20, 20);
         let r = np_reg_master(np_rv_v, np_rv_m);
         if r != NP_OK {
@@ -649,7 +655,7 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 // runs out of gas first. Not reachable on a valid chain, so NP_UNS: a
 // short length past 31 (tampered state, Rust's Fatal) and more than
 // NP_STR_MAXW chunk reads (52M gas at 100 each).
-fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
+@once fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
     if np_ls == 0 {
         np_ls = arena_alloc(32 * 5);
     }
@@ -1792,7 +1798,7 @@ var np_t_rdist: u64;                      // RewardDistributed(address,uint256)
 var np_t_rrset: u64;                      // RewardRecipientSet(address,address)
 
 // Scratch words / buffers of these ops, k < 32.
-fn np_rx(k: u64) -> u64 {
+@once fn np_rx(k: u64) -> u64 {
     if np_rwa == 0 {
         np_rwa = arena_alloc(32 * 32);
     }
@@ -2124,7 +2130,7 @@ var np_t_qtu: u64;                        // QuoteTokenUpdate(address,address)
 // currency() == "USD" of tok into np_flag: the whole string read (every
 // chunk of a long one metered), then compared. Also the fee manager's and
 // the DEX's validate_usd_currency.
-fn np_t20_is_usd(tok: u64) -> u64 {
+@once fn np_t20_is_usd(tok: u64) -> u64 {
     if np_ls == 0 {
         np_ls = arena_alloc(32 * 5);
     }
@@ -2245,7 +2251,7 @@ fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
 
 // domain_separator() into out32: name() (the whole string) hashed, then
 // the 5-word EIP-712 domain.
-fn np_t20_domain(tok: u64, out32: u64) -> u64 {
+@once fn np_t20_domain(tok: u64, out32: u64) -> u64 {
     if np_sbuf == 0 {
         np_sbuf = mmap(NP_OUTCAP);
     }

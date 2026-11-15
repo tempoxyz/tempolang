@@ -59,7 +59,7 @@ var ca_dom_cfg: [u8; 33] = "tempo:configurable-account:config";
 var ca_dom_upg: [u8; 34] = "tempo:configurable-account:upgrade";
 var ca_top8: [u64; 8];
 
-fn ca_init() -> u64 {
+@once fn ca_init() -> u64 {
     if ca_inited == 1 {
         return 0;
     }

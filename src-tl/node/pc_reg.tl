@@ -22,7 +22,7 @@ var rg_inited: u64;
 var rg_b: u64;           // scratch words rg_b + 32k, k < 8
 var rg_t: u64;           // MasterRegistered topic
 
-fn rg_init() -> u64 {
+@once fn rg_init() -> u64 {
     if rg_inited == 1 {
         return 0;
     }

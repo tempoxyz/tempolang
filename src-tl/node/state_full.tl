@@ -104,7 +104,7 @@ var sf_blk_first: u64;        // number of the first block of the open stack
 var sf_ov_num: [u64; SF_OV_MAX];   // an overlay's block number
 var sf_ov_first: [u64; SF_OV_MAX]; // and the first block its records cover
 
-fn sf_init() -> u64 {
+@once fn sf_init() -> u64 {
     if sf_ready == 1 {
         return 0;
     }
@@ -644,7 +644,7 @@ fn sfh_rec(i: u64) -> u64 {
     return sfh_pool + SF_REC * (i % sfh_cap);
 }
 
-fn sfh_init() -> u64 {
+@once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
         sfh_pool = mmap(SFH_POOL);
         sfh_cap = SFH_POOL / SF_REC;

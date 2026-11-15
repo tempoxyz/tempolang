@@ -97,7 +97,7 @@ var mpt_srt: u64;
 var mpt_node_max: u64;
 var mpt_eroot: u64;
 
-fn mpt_init() -> u64 {
+@once fn mpt_init() -> u64 {
     if mpt_ready == 1 {
         return 0;
     }

@@ -172,7 +172,7 @@ fn mp_incx_del(k: u64) -> u64 {
     return 0;
 }
 
-fn mp_init() -> u64 {
+@once fn mp_init() -> u64 {
     if mp_ready == 1 {
         return 0;
     }
