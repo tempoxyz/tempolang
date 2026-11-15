@@ -2253,10 +2253,11 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 }
 
 // TL_TRACE: "TK <view> <commit us> rx=<us> nb=<blocks> ov=<us> mp=<us>
-// rp=<us> tl=<us> tx=<n>", the parts of the commit node_finalized just
+// rp=<us> tl=<us> tx=<n> kp=<n> rc=<n>", the parts of the commit node_finalized just
 // made (node/voter.tl vt_cm_*: executions for receipts and the blocks
 // executed, ovl_commit, decode and mempool, the RPC's block store, prune
-// and rewind, transactions).
+// and rewind, transactions, blocks committed with kept receipts and those
+// the RPC store takes them for).
 fn vg_tk_line(view: u64, us: u64) -> u64 {
     put('T');
     put('K');
@@ -2271,6 +2272,8 @@ fn vg_tk_line(view: u64, us: u64) -> u64 {
     vg_tk_kv('r', 'p', vt_cm_rpc);
     vg_tk_kv('t', 'l', vt_cm_tail);
     vg_tk_kv('t', 'x', vt_cm_ntx);
+    vg_tk_kv('k', 'p', vt_cm_kept);
+    vg_tk_kv('r', 'c', vt_cm_rcok);
     put(10);
     return 0;
 }

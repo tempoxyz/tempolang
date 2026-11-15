@@ -823,6 +823,8 @@ var vt_cm_mp: u64;
 var vt_cm_rpc: u64;
 var vt_cm_tail: u64;
 var vt_cm_ntx: u64;
+var vt_cm_kept: u64;          // blocks committed with their kept receipts
+var vt_cm_rcok: u64;          // and those whose receipts the RPC takes (number, count, reach)
 
 // node_finalized on the full state: the n blocks of vt_chain are committed
 // from their overlays (executing those that have none), each executed once
@@ -836,6 +838,8 @@ var vt_cm_ntx: u64;
     vt_cm_rpc = 0;
     vt_cm_tail = 0;
     vt_cm_ntx = 0;
+    vt_cm_kept = 0;
+    vt_cm_rcok = 0;
     let t0 = imp_now_us();
     let e = vt_at(n, 0, 0);
     let rx = vt_wants_receipts();
@@ -849,6 +853,7 @@ var vt_cm_ntx: u64;
         let kept = 0;
         if rx == 1 && ovl_has(d) == 1 {
             kept = vt_rx_load(d);
+            vt_cm_kept = vt_cm_kept + kept;
         }
         if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
             // on the committed state: kept again when it had no overlay
@@ -882,6 +887,9 @@ var vt_cm_ntx: u64;
         vt_code[c] = 0;
         if mp_on == 1 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
             vt_cm_ntx = vt_cm_ntx + pl[fld(0, B_TXS)];
+            if imp_kept_num == vt_num[c] + 1 && imp_kept_n == pl[fld(0, B_TXS)] && imp_kept_over == 0 && imp_exec_reached >= 2 {
+                vt_cm_rcok = vt_cm_rcok + 1;
+            }
             mp_tr_num = vt_num[c];
             mp_seen(0);
         }
