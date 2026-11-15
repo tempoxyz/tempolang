@@ -1,4 +1,5 @@
 rt.tl
+lib/mem.tl
 sys.tl
 crypto/blake3.tl
 crypto/transcript.tl

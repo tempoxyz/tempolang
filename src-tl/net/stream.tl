@@ -84,6 +84,10 @@ const NS_SUM = 4480;
 const NS_CONF = 4512;
 const NS_SS = 4544;
 const NS_BYTES = 4608;
+// NS_BYTES / 8: the connection's words
+const NS_WORDS = 576;
+// The old copy and compare loops' fuel.
+const NS_CPMAX = 4294967296;
 
 var ns_l_hs: [u8; 40] = "_COMMONWARE_CRYPTOGRAPHY_HANDSHAKE";
 var ns_l_sake: [u8; 32] = "_COMMONWARE_CRYPTOGRAPHY_SAKE";
@@ -99,10 +103,86 @@ var ns_hdr: [u8; 32];
 var ns_tmp: [u8; 4160];
 var ns_sum2: [u8; 32];
 
+
+// --- crypto calls (crypto/*.tl is not checked) -------------------------------
+
+@trusted("call into crypto (transcript.tl)") fn ns_tr_new(t: u64, ns: u64, n: u64, ver: u64) -> u64 {
+    return tr_new(t, ns, n, ver);
+}
+
+@trusted("call into crypto (transcript.tl)") fn ns_tr_fork(t: u64, label: u64, n: u64, dst: u64) -> u64 {
+    return tr_fork(t, label, n, dst);
+}
+
+@trusted("call into crypto (transcript.tl)") fn ns_tr_commit(t: u64, data: u64, n: u64) -> u64 {
+    return tr_commit(t, data, n);
+}
+
+@trusted("call into crypto (transcript.tl)") fn ns_tr_sum(t: u64, out: u64) -> u64 {
+    return tr_summarize(t, out);
+}
+
+@trusted("call into crypto (transcript.tl)") fn ns_tr_noise(t: u64, label: u64, n: u64, out: u64, outn: u64) -> u64 {
+    return tr_noise(t, label, n, out, outn);
+}
+
+@trusted("call into crypto (ed25519.tl)") fn ns_ed_pub(sk: u64, out: u64) -> u64 {
+    return ed25519_pubkey(sk, out);
+}
+
+@trusted("call into crypto (ed25519.tl)") fn ns_ed_sign(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
+    return ed25519_sign_ns(sk, 0, 0, msg, n, out);
+}
+
+@trusted("call into crypto (ed25519.tl)") fn ns_ed_verify(pk: u64, msg: u64, n: u64, sig: u64) -> u64 {
+    return ed25519_verify_ns(pk, 0, 0, msg, n, sig);
+}
+
+@trusted("call into crypto (x25519.tl)") fn ns_x_base(out: u64, sk: u64) -> u64 {
+    return x25519_base(out, sk);
+}
+
+@trusted("call into crypto (x25519.tl)") fn ns_x(out: u64, sk: u64, u: u64) -> u64 {
+    return x25519(out, sk, u);
+}
+
+@trusted("call into crypto (chacha20poly1305.tl)") fn ns_cp_seal(key: u64, nonce: u64, pt: u64, n: u64, out: u64) -> u64 {
+    return cp_seal(key, nonce, 0, 0, pt, n, out);
+}
+
+@trusted("call into crypto (chacha20poly1305.tl)") fn ns_cp_open(key: u64, nonce: u64, ct: u64, n: u64, out: u64) -> u64 {
+    return cp_open(key, nonce, 0, 0, ct, n, out);
+}
+
+// --- the connection's fields and bytes ---------------------------------------
+
+// The word at byte offset off (a multiple of 8) of connection c.
+@pre(off < 4608) fn ns_ld(c: u64, off: u64) -> u64 {
+    return mem_ld64(c, NS_WORDS, off / 8);
+}
+
+@pre(off < 4608) fn ns_st(c: u64, off: u64, v: u64) -> u64 {
+    return mem_st64(c, NS_WORDS, off / 8, v);
+}
+
+// The address of byte off of connection c.
+@pre(off <= 4608) fn ns_at(c: u64, off: u64) -> u64 {
+    return mem_at(c, NS_BYTES, off);
+}
+
+// x + 1 for a nonce counter (halts at 2^64 - 1, as the old overflow trap did).
+fn ns_inc(x: u64) -> u64 {
+    if x == 18446744073709551615 {
+        rt_fatal(70);
+        return x;
+    }
+    return x + 1;
+}
+
 fn ns_put_be64(a: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
-        store8(a + i, (v >> (56 - 8 * i)) & 255);
+        mem_st8(a, 8, i, (v >> (56 - 8 * i)) & 255);
         i = i + 1;
     }
     return 0;
@@ -112,39 +192,49 @@ fn ns_get_be64(a: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        v = (v << 8) | load8(a + i);
+        v = (v << 8) | mem_ld8(a, 8, i);
         i = i + 1;
     }
     return v;
 }
 
 fn ns_copy(d: u64, s: u64, n: u64) -> u64 {
+    if n > NS_CPMAX {
+        // the old loop ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 4294967296 {
-        store8(d + i, load8(s + i));
+        mem_st8(d, n, i, mem_ld8(s, n, i) & 255);
         i = i + 1;
     }
     return 0;
 }
 
 // 1 when the n bytes at a and b are equal (constant time in the data).
-@trusted("raw memory compare: load8 of a[0..n) and b[0..n), constant time") fn ns_eq(a: u64, b: u64, n: u64) -> u64 {
+fn ns_eq(a: u64, b: u64, n: u64) -> u64 {
+    if n > NS_CPMAX {
+        // the old loop ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
     let d = 0;
     let i = 0;
     while i < n fuel 4294967296 {
-        d = d | (load8(a + i) ^ load8(b + i));
+        d = d | (mem_ld8(a, n, i) ^ mem_ld8(b, n, i));
         i = i + 1;
     }
     return d == 0;
 }
 
 @total fn ns_tr(c: u64) -> u64 {
-    return c + NS_TR;
+    return ns_at(c, NS_TR);
 }
 
 fn ns_commit_u64(c: u64, v: u64) -> u64 {
     ns_put_be64(bufaddr(ns_be), v);
-    return tr_commit(ns_tr(c), bufaddr(ns_be), 8);
+    return ns_tr_commit(ns_tr(c), bufaddr(ns_be), 8);
 }
 
 // --- the key schedule, step by step (shared by both roles; the fixed.txt
@@ -152,15 +242,15 @@ fn ns_commit_u64(c: u64, v: u64) -> u64 {
 
 // T = new(ns, sv).fork(label); V1: commit([1]).
 fn ns_ks_start(c: u64, ns: u64, nsn: u64) -> u64 {
-    let sv = load64(c + NS_SV);
+    let sv = ns_ld(c, NS_SV);
     let t = ns_tr(c);
-    tr_new(t, ns, nsn, sv);
+    ns_tr_new(t, ns, nsn, sv);
     if sv == 1 {
-        tr_fork(t, bufaddr(ns_l_sake), 29, t);
+        ns_tr_fork(t, bufaddr(ns_l_sake), 29, t);
         ns_one[0] = 1;
-        tr_commit(t, bufaddr(ns_one), 1);
+        ns_tr_commit(t, bufaddr(ns_one), 1);
     } else {
-        tr_fork(t, bufaddr(ns_l_hs), 34, t);
+        ns_tr_fork(t, bufaddr(ns_l_hs), 34, t);
     }
     return 0;
 }
@@ -169,18 +259,18 @@ fn ns_ks_start(c: u64, ns: u64, nsn: u64) -> u64 {
 fn ns_ks_syn(c: u64, td: u64, pkl: u64, pkd: u64, epkd: u64) -> u64 {
     let t = ns_tr(c);
     ns_commit_u64(c, td);
-    tr_commit(t, pkl, 32);
-    if load64(c + NS_SV) == 1 {
-        tr_commit(t, pkd, 32);
+    ns_tr_commit(t, pkl, 32);
+    if ns_ld(c, NS_SV) == 1 {
+        ns_tr_commit(t, pkd, 32);
     }
-    tr_commit(t, epkd, 32);
-    return tr_summarize(t, c + NS_SUM);
+    ns_tr_commit(t, epkd, 32);
+    return ns_tr_sum(t, ns_at(c, NS_SUM));
 }
 
 // After the Syn signature: V0 binds the dialer identity here.
 fn ns_ks_syn_post(c: u64, pkd: u64) -> u64 {
-    if load64(c + NS_SV) == 0 {
-        tr_commit(ns_tr(c), pkd, 32);
+    if ns_ld(c, NS_SV) == 0 {
+        ns_tr_commit(ns_tr(c), pkd, 32);
     }
     return 0;
 }
@@ -188,67 +278,67 @@ fn ns_ks_syn_post(c: u64, pkd: u64) -> u64 {
 // The SynAck part up to the signed summary (into c + NS_SUM).
 fn ns_ks_synack(c: u64, tl: u64, epkl: u64) -> u64 {
     ns_commit_u64(c, tl);
-    tr_commit(ns_tr(c), epkl, 32);
-    return tr_summarize(ns_tr(c), c + NS_SUM);
+    ns_tr_commit(ns_tr(c), epkl, 32);
+    return ns_tr_sum(ns_tr(c), ns_at(c, NS_SUM));
 }
 
 // commit(shared secret); conf_l2d into l2d, conf_d2l into d2l.
 fn ns_ks_secret(c: u64, ss: u64, l2d: u64, d2l: u64) -> u64 {
     let t = ns_tr(c);
     let tmp = bufaddr(ns_tmp);
-    tr_commit(t, ss, 32);
-    tr_fork(t, bufaddr(ns_l_cl2d), 16, tmp);
-    tr_summarize(tmp, l2d);
-    tr_fork(t, bufaddr(ns_l_cd2l), 16, tmp);
-    tr_summarize(tmp, d2l);
+    ns_tr_commit(t, ss, 32);
+    ns_tr_fork(t, bufaddr(ns_l_cl2d), 16, tmp);
+    ns_tr_sum(tmp, l2d);
+    ns_tr_fork(t, bufaddr(ns_l_cd2l), 16, tmp);
+    ns_tr_sum(tmp, d2l);
     return 0;
 }
 
 // The CUPS keys into kl2d and kd2l (T is forked in place for V1).
 fn ns_ks_cups(c: u64, kl2d: u64, kd2l: u64) -> u64 {
     let t = ns_tr(c);
-    if load64(c + NS_CV) == 1 {
-        tr_fork(t, bufaddr(ns_l_cups), 23, t);
+    if ns_ld(c, NS_CV) == 1 {
+        ns_tr_fork(t, bufaddr(ns_l_cups), 23, t);
         ns_one[0] = 1;
-        tr_commit(t, bufaddr(ns_one), 1);
+        ns_tr_commit(t, bufaddr(ns_one), 1);
     }
-    tr_noise(t, bufaddr(ns_l_kl2d), 10, kl2d, 32);
-    tr_noise(t, bufaddr(ns_l_kd2l), 10, kd2l, 32);
+    ns_tr_noise(t, bufaddr(ns_l_kl2d), 10, kl2d, 32);
+    ns_tr_noise(t, bufaddr(ns_l_kd2l), 10, kd2l, 32);
     return 0;
 }
 
 // --- handshake --------------------------------------------------------------
 
 fn ns_init(c: u64, sv: u64, cv: u64, sk: u64, time: u64, lo: u64, hi: u64, esk: u64) -> u64 {
-    store64(c + NS_SV, sv);
-    store64(c + NS_CV, cv);
-    store64(c + NS_TIME, time);
-    store64(c + NS_LO, lo);
-    store64(c + NS_HI, hi);
-    store64(c + NS_SCTR, 0);
-    store64(c + NS_RCTR, 0);
-    store64(c + NS_DEAD, 1);
-    ns_copy(c + NS_SK, sk, 32);
-    ns_copy(c + NS_ESK, esk, 32);
-    ed25519_pubkey(c + NS_SK, c + NS_PK);
-    x25519_base(c + NS_EPK, c + NS_ESK);
+    ns_st(c, NS_SV, sv);
+    ns_st(c, NS_CV, cv);
+    ns_st(c, NS_TIME, time);
+    ns_st(c, NS_LO, lo);
+    ns_st(c, NS_HI, hi);
+    ns_st(c, NS_SCTR, 0);
+    ns_st(c, NS_RCTR, 0);
+    ns_st(c, NS_DEAD, 1);
+    ns_copy(ns_at(c, NS_SK), sk, 32);
+    ns_copy(ns_at(c, NS_ESK), esk, 32);
+    ns_ed_pub(ns_at(c, NS_SK), ns_at(c, NS_PK));
+    ns_x_base(ns_at(c, NS_EPK), ns_at(c, NS_ESK));
     return 0;
 }
 
 fn ns_time_ok(c: u64, t: u64) -> u64 {
-    return t >= load64(c + NS_LO) && t < load64(c + NS_HI);
+    return t >= ns_ld(c, NS_LO) && t < ns_ld(c, NS_HI);
 }
 
 fn ns_dial_start(c: u64, ns: u64, nsn: u64, peer: u64, out: u64) -> u64 {
-    store64(c + NS_ROLE, 0);
-    ns_copy(c + NS_PEER, peer, 32);
+    ns_st(c, NS_ROLE, 0);
+    ns_copy(ns_at(c, NS_PEER), peer, 32);
     ns_ks_start(c, ns, nsn);
-    let td = load64(c + NS_TIME);
-    ns_ks_syn(c, td, c + NS_PEER, c + NS_PK, c + NS_EPK);
+    let td = ns_ld(c, NS_TIME);
+    ns_ks_syn(c, td, ns_at(c, NS_PEER), ns_at(c, NS_PK), ns_at(c, NS_EPK));
     ns_put_be64(out, td);
-    ns_copy(out + 8, c + NS_EPK, 32);
-    ed25519_sign_ns(c + NS_SK, 0, 0, c + NS_SUM, 32, out + 40);
-    ns_ks_syn_post(c, c + NS_PK);
+    ns_copy(mem_at(out, NS_SYN, 8), ns_at(c, NS_EPK), 32);
+    ns_ed_sign(ns_at(c, NS_SK), ns_at(c, NS_SUM), 32, mem_at(out, NS_SYN, 40));
+    ns_ks_syn_post(c, ns_at(c, NS_PK));
     return NS_SYN;
 }
 
@@ -257,95 +347,113 @@ fn ns_dial_end(c: u64, m: u64, out: u64) -> u64 {
     if ns_time_ok(c, tl) == 0 {
         return NS_E_TIME;
     }
-    ns_ks_synack(c, tl, m + 8);
-    if ed25519_verify_ns(c + NS_PEER, 0, 0, c + NS_SUM, 32, m + 40) != 0 {
+    ns_ks_synack(c, tl, mem_at(m, NS_SYNACK, 8));
+    if ns_ed_verify(ns_at(c, NS_PEER), ns_at(c, NS_SUM), 32, mem_at(m, NS_SYNACK, 40)) != 0 {
         return NS_E_SIG;
     }
-    if x25519(c + NS_SS, c + NS_ESK, m + 8) != 0 {
+    if ns_x(ns_at(c, NS_SS), ns_at(c, NS_ESK), mem_at(m, NS_SYNACK, 8)) != 0 {
         return NS_E_EPK;
     }
-    ns_ks_secret(c, c + NS_SS, bufaddr(ns_sum2), out);
-    if ns_eq(bufaddr(ns_sum2), m + 104, 32) == 0 {
+    ns_ks_secret(c, ns_at(c, NS_SS), bufaddr(ns_sum2), out);
+    if ns_eq(bufaddr(ns_sum2), mem_at(m, NS_SYNACK, 104), 32) == 0 {
         return NS_E_CONF;
     }
     // dialer: receives l2d, sends d2l
-    ns_ks_cups(c, c + NS_RKEY, c + NS_SKEY);
-    store64(c + NS_DEAD, 0);
+    ns_ks_cups(c, ns_at(c, NS_RKEY), ns_at(c, NS_SKEY));
+    ns_st(c, NS_DEAD, 0);
     return 0;
 }
 
 fn ns_listen_start(c: u64, ns: u64, nsn: u64, peer: u64, m: u64, out: u64) -> u64 {
-    store64(c + NS_ROLE, 1);
-    ns_copy(c + NS_PEER, peer, 32);
+    ns_st(c, NS_ROLE, 1);
+    ns_copy(ns_at(c, NS_PEER), peer, 32);
     let td = ns_get_be64(m);
     if ns_time_ok(c, td) == 0 {
         return NS_E_TIME;
     }
     ns_ks_start(c, ns, nsn);
-    ns_ks_syn(c, td, c + NS_PK, c + NS_PEER, m + 8);
-    if ed25519_verify_ns(c + NS_PEER, 0, 0, c + NS_SUM, 32, m + 40) != 0 {
+    ns_ks_syn(c, td, ns_at(c, NS_PK), ns_at(c, NS_PEER), mem_at(m, NS_SYN, 8));
+    if ns_ed_verify(ns_at(c, NS_PEER), ns_at(c, NS_SUM), 32, mem_at(m, NS_SYN, 40)) != 0 {
         return NS_E_SIG;
     }
-    ns_ks_syn_post(c, c + NS_PEER);
-    let tl = load64(c + NS_TIME);
-    ns_ks_synack(c, tl, c + NS_EPK);
+    ns_ks_syn_post(c, ns_at(c, NS_PEER));
+    let tl = ns_ld(c, NS_TIME);
+    ns_ks_synack(c, tl, ns_at(c, NS_EPK));
     ns_put_be64(out, tl);
-    ns_copy(out + 8, c + NS_EPK, 32);
-    ed25519_sign_ns(c + NS_SK, 0, 0, c + NS_SUM, 32, out + 40);
-    if x25519(c + NS_SS, c + NS_ESK, m + 8) != 0 {
+    ns_copy(mem_at(out, NS_SYNACK, 8), ns_at(c, NS_EPK), 32);
+    ns_ed_sign(ns_at(c, NS_SK), ns_at(c, NS_SUM), 32, mem_at(out, NS_SYNACK, 40));
+    if ns_x(ns_at(c, NS_SS), ns_at(c, NS_ESK), mem_at(m, NS_SYN, 8)) != 0 {
         return NS_E_EPK;
     }
-    ns_ks_secret(c, c + NS_SS, out + 104, c + NS_CONF);
+    ns_ks_secret(c, ns_at(c, NS_SS), mem_at(out, NS_SYNACK, 104), ns_at(c, NS_CONF));
     return 0;
 }
 
 fn ns_listen_end(c: u64, ack: u64) -> u64 {
-    if ns_eq(c + NS_CONF, ack, 32) == 0 {
+    if ns_eq(ns_at(c, NS_CONF), ack, 32) == 0 {
         return NS_E_CONF;
     }
     // listener: sends l2d, receives d2l
-    ns_ks_cups(c, c + NS_SKEY, c + NS_RKEY);
-    store64(c + NS_DEAD, 0);
+    ns_ks_cups(c, ns_at(c, NS_SKEY), ns_at(c, NS_RKEY));
+    ns_st(c, NS_DEAD, 0);
     return 0;
 }
 
 // --- framing ------------------------------------------------------------------
 
+// v's LEB128 at out (at most 10 bytes: a u64 needs at most 9 continuation
+// bytes); its length.
 fn ns_varint(out: u64, v: u64) -> u64 {
     let k = 0;
     let x = v;
-    while x >= 128 fuel 10 {
-        store8(out + k, (x & 127) | 128);
+    while k < 9 && x >= 128 fuel 9 {
+        mem_st8(out, 10, k, (x & 127) | 128);
         x = x >> 7;
         k = k + 1;
     }
-    store8(out + k, x);
-    return k + 1;
+    if x < 128 && k < 10 {
+        mem_st8(out, 10, k, x);
+        return k + 1;
+    }
+    rt_fatal(70);
+    return 0;
 }
 
 fn ns_frame(out: u64, msg: u64, n: u64) -> u64 {
     let k = ns_varint(out, n);
-    ns_copy(out + k, msg, n);
-    return k + n;
+    if k <= 10 && n <= NS_CPMAX {
+        ns_copy(mem_at(out, 10, k), msg, n);
+        return k + n;
+    }
+    // n > NS_CPMAX: the old copy ran out of fuel (trapped)
+    rt_fatal(70);
+    return 0;
 }
 
 // Canonical u32 LEB128 decoding, fed a byte at a time: ns_vstate tracks it.
 var ns_vval: u64;
-var ns_vshift: u64;
+// 0, 7, 14, 21 or 28
+@range(28) var ns_vshift: u64;
 // 0 feed more, 1 done (value in ns_vval), 2 invalid
 fn ns_vfeed(b: u64) -> u64 {
-    if ns_vshift == 28 && b > 15 {
+    let s = ns_vshift;
+    if s == 28 && b > 15 {
         return 2;
     }
-    if ns_vshift > 0 && b == 0 {
+    if s > 0 && b == 0 {
         return 2;
     }
-    ns_vval = ns_vval | ((b & 127) << ns_vshift);
+    ns_vval = ns_vval | ((b & 127) << s);
     if b < 128 {
         return 1;
     }
-    ns_vshift = ns_vshift + 7;
-    return 0;
+    // s < 28 here (at 28, b <= 15 returned above)
+    if s <= 21 {
+        ns_vshift = s + 7;
+        return 0;
+    }
+    rt_fatal(70);
+    return 2;
 }
 @total fn ns_vreset() -> u64 {
     ns_vval = 0;
@@ -358,17 +466,22 @@ fn ns_unframe(buf: u64, n: u64, want: u64) -> u64 {
     ns_vreset();
     let i = 0;
     while i < n && i < 5 fuel 5 {
-        let r = ns_vfeed(load8(buf + i));
-        i = i + 1;
+        let r = ns_vfeed(mem_ld8(buf, n, i));
         if r == 2 {
             return NS_FAIL;
         }
         if r == 1 {
-            if ns_vval != want || n - i != want {
-                return NS_FAIL;
+            // i + 1 bytes of varint, n - (i + 1) of message
+            let j = i + 1;
+            if j <= n {
+                if ns_vval != want || n - j != want {
+                    return NS_FAIL;
+                }
+                return j;
             }
-            return i;
+            return NS_FAIL;
         }
+        i = i + 1;
     }
     return NS_FAIL;
 }
@@ -391,38 +504,56 @@ fn ns_unframe(buf: u64, n: u64, want: u64) -> u64 {
 
 // seal n bytes at pt into out (ciphertext || tag) with the next send nonce.
 fn ns_seal1(c: u64, pt: u64, n: u64, out: u64) -> u64 {
-    let ctr = load64(c + NS_SCTR);
-    store64(c + NS_SCTR, ctr + 1);
-    return cp_seal(c + NS_SKEY, ns_mknonce(ctr), 0, 0, pt, n, out);
+    let ctr = ns_ld(c, NS_SCTR);
+    ns_st(c, NS_SCTR, ns_inc(ctr));
+    return ns_cp_seal(ns_at(c, NS_SKEY), ns_mknonce(ctr), pt, n, out);
 }
 
 fn ns_open1(c: u64, ct: u64, n16: u64, out: u64) -> u64 {
-    if load64(c + NS_DEAD) != 0 || n16 < 16 {
-        store64(c + NS_DEAD, 1);
+    if ns_ld(c, NS_DEAD) != 0 || n16 < 16 {
+        ns_st(c, NS_DEAD, 1);
         return NS_FAIL;
     }
-    let ctr = load64(c + NS_RCTR);
-    store64(c + NS_RCTR, ctr + 1);
-    let r = cp_open(c + NS_RKEY, ns_mknonce(ctr), 0, 0, ct, n16, out);
+    let ctr = ns_ld(c, NS_RCTR);
+    ns_st(c, NS_RCTR, ns_inc(ctr));
+    let r = ns_cp_open(ns_at(c, NS_RKEY), ns_mknonce(ctr), ct, n16, out);
     if r == CP_FAIL {
-        store64(c + NS_DEAD, 1);
+        ns_st(c, NS_DEAD, 1);
         return NS_FAIL;
     }
     return r;
 }
 
 fn ns_seal(c: u64, pt: u64, n: u64, out: u64) -> u64 {
-    if load64(c + NS_CV) == 0 {
+    if n > NS_MAXMSG {
+        // larger than a record (a u32 length with its tag)
+        rt_fatal(70);
+        return 0;
+    }
+    if ns_ld(c, NS_CV) == 0 {
         let k = ns_varint(out, n + 16);
-        return k + ns_seal1(c, pt, n, out + k);
+        if k <= 10 {
+            let s = ns_seal1(c, pt, n, mem_at(out, 10, k));
+            // s = n + 16, below 2^32
+            if s <= 4294967295 {
+                return k + s;
+            }
+        }
+        rt_fatal(70);
+        return 0;
     }
     ns_put_be64(bufaddr(ns_be), n);
-    ns_seal1(c, bufaddr(ns_be) + 4, 4, out);
-    return 20 + ns_seal1(c, pt, n, out + 20);
+    ns_seal1(c, mem_at(bufaddr(ns_be), 8, 4), 4, out);
+    let s = ns_seal1(c, pt, n, mem_at(out, 20, 20));
+    if s <= 4294967295 {
+        return 20 + s;
+    }
+    rt_fatal(70);
+    return 0;
 }
 
 fn ns_hdr_len(c: u64) -> u64 {
-    if load64(c + NS_CV) == 0 {
+    if ns_ld(c, NS_CV) == 0 {
         return 0;
     }
     return 20;
@@ -430,20 +561,20 @@ fn ns_hdr_len(c: u64) -> u64 {
 
 // V0's prefix: the frame length (with tag) of buf[0..n] and its varint size
 // in ns_vlen; NS_FAIL when invalid or incomplete.
-var ns_vlen: u64;
+@range(5) var ns_vlen: u64;
 fn ns_v0_len(buf: u64, n: u64) -> u64 {
     ns_vreset();
     let i = 0;
     while i < n && i < 5 fuel 5 {
-        let r = ns_vfeed(load8(buf + i));
-        i = i + 1;
+        let r = ns_vfeed(mem_ld8(buf, n, i));
         if r == 2 {
             return NS_FAIL;
         }
         if r == 1 {
-            ns_vlen = i;
+            ns_vlen = i + 1;
             return ns_vval;
         }
+        i = i + 1;
     }
     return NS_FAIL;
 }
@@ -462,23 +593,33 @@ fn ns_open_body(c: u64, body: u64, n16: u64, out: u64) -> u64 {
 
 // A whole record in rec[0..n] (exactly one record) into out.
 fn ns_open(c: u64, rec: u64, n: u64, out: u64) -> u64 {
-    if load64(c + NS_CV) == 0 {
+    if ns_ld(c, NS_CV) == 0 {
         let fl = ns_v0_len(rec, n);
-        if fl == NS_FAIL || fl < 16 || n - ns_vlen != fl {
-            store64(c + NS_DEAD, 1);
+        // ns_vlen <= n: ns_v0_len reads inside rec[0..n)
+        let vl = ns_vlen;
+        if fl == NS_FAIL || fl < 16 || vl > n {
+            ns_st(c, NS_DEAD, 1);
             return NS_FAIL;
         }
-        return ns_open1(c, rec + ns_vlen, fl, out);
+        if vl <= n {
+            if n - vl != fl {
+                ns_st(c, NS_DEAD, 1);
+                return NS_FAIL;
+            }
+            return ns_open1(c, mem_at(rec, n, vl), fl, out);
+        }
+        ns_st(c, NS_DEAD, 1);
+        return NS_FAIL;
     }
     if n < 36 {
-        store64(c + NS_DEAD, 1);
+        ns_st(c, NS_DEAD, 1);
         return NS_FAIL;
     }
     let bl = ns_v1_open_hdr(c, rec);
-    if bl == NS_FAIL || n - 20 != bl + 16 {
-        store64(c + NS_DEAD, 1);
+    // n - 20 == bl + 16 (bl < 2^32): bl == n - 36
+    if bl == NS_FAIL || bl != n - 36 {
+        ns_st(c, NS_DEAD, 1);
         return NS_FAIL;
     }
-    return ns_open1(c, rec + 20, bl + 16, out);
+    return ns_open1(c, mem_at(rec, n, 20), n - 20, out);
 }
-@legacy;
