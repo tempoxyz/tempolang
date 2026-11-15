@@ -18,7 +18,10 @@ code is tested against it.
 - **Self-hosted compiler**: tlc's lexer, parser, checker, prover, interpreter,
   code generator and ELF writer, written in tl0 under [src-tl/](src-tl), with
   tl0's own compiler (src-tl/tl0c). The committed seed (seed/tlc, a fixed
-  point) builds it; there is no Rust in the build.
+  point) builds it; there is no Rust in the build. Two bug classes are
+  compile errors in every build: a dropped result of a pure function, and
+  overlapping or unowned slots of a shared scratch array that declares
+  @slots regions (docs/ARCHITECTURE.md, "tl0 safety").
 - **Units and sealed types in tl0** (src-tl/tl0c/units.tl, on by default):
   `unit Gas;` makes mixing gas with a timestamp, nonce or block number a
   compile error, and `sealed TxValid = tx_run;` makes applying a
