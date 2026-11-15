@@ -100,12 +100,13 @@ fn dp_fee_before() -> u64 {
     df_hd_tx(e, df_tx() + 32 * TX_SENDER);
     // max fee: gas limit * (max fee per gas, else gas price), scaled up
     let tw = df_tx();
-    let maxp = tw + 32 * TX_MAX_FEE;
-    if w_le64(tw + 32 * TX_TYPE, 1) {
-        maxp = tw + 32 * TX_GASPRICE;
-    }
     let maxw = w_new();
-    df_hd_spend(maxw, w_low64(dp_txw + 32 * TX_GASLIMIT), maxp);
+    let gl = w_low64(tw + 32 * TX_GASLIMIT);
+    if w_le64(tw + 32 * TX_TYPE, 1) {
+        df_hd_spend(maxw, gl, tw + 32 * TX_GASPRICE);
+    } else {
+        df_hd_spend(maxw, gl, tw + 32 * TX_MAX_FEE);
+    }
     let r = df_resolve(maxw);
     if r != 0 {
         return r;
