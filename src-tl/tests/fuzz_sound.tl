@@ -1692,7 +1692,10 @@ fn sd_run() -> u64 {
     let seed = tf_num(sys_argv(3));
     let n = tf_num(sys_argv(4));
     let tlc = sys_argv(5);
-    sd_feat = tf_num(sys_argv(6));
+    sd_feat = 0;
+    if argc() > 6 {
+        sd_feat = tf_num(sys_argv(6));
+    }
     tf_paths();
     sd_init();
     sd_cut();
@@ -1749,7 +1752,10 @@ fn sd_run() -> u64 {
 
 fn sd_print() -> u64 {
     sd_init();
-    sd_feat = tf_num(sys_argv(4));
+    sd_feat = 0;
+    if argc() > 4 {
+        sd_feat = tf_num(sys_argv(4));
+    }
     sd_gen(tf_num(sys_argv(2)));
     let k = tf_num(sys_argv(3)) % 3;
     let i = 0;

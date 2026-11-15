@@ -3838,8 +3838,46 @@ state-gas reservoir.
   and ok_ne_exact, ok_cond_shapes and ok_pre_shapes (rules that, weakened,
   rejected sound shapes or made the checker trap): 23 mutants in all. Most
   of the rest are equivalent (a return value no caller reads, a table-full
-  guard, `>` for `>=` where both branches agree). CI runs 300 fuzz
-  programs per push, the heavy list 10,000.
+  guard, `>` for `>=` where both branches agree). A second pass over the
+  survivors added ten more tests, killing 16 more mutants: ok_shift_edge
+  and reject_shr_edge (shift counts of exactly 63: `<<`/`>>` by at most 63
+  is no trap, `x >> 63` is 0 or 1), ok_struct_fields (a field's type looked
+  up in the wrong struct), reject_cmp_global (a u64 global taken as at
+  most 255), reject_flip_ne (`3 != x` flipped to a bound),
+  reject_rel_ge (`x >= y` as a strict relation), reject_cmp_long
+  (`x < 3 + 1` read as `x < 3`), reject_or_paren (a top-level `||` after
+  a parenthesis missed), reject_while_break (a loop's exit fact assumed
+  although it breaks) and ok_while_exit (the exit fact, and a stride-3
+  loop's ceil count in its cost). CI runs 300 fuzz programs per push, the
+  heavy list 10,000.
+  `fuzz_tlc sound ... FEAT` covers the newer facts: bit 0 puts `@span(z0, K)`
+  on h and has f pass pointers, and pointers plus offsets, near K bytes
+  (R still checks every access against the allocated regions); bit 1 makes
+  the global g0 a `@capacity(N, drop)` fill counter with inserts whose room
+  check is one off either way (R asserts g0 <= N after every store). On
+  main with typed spans (#305): 1,000 programs each without and with
+  `@span`, 0 unsound (45 accepted programs call h through a span; 5,000
+  programs against the spans branch before it landed, 3,000 with FEAT 1,
+  0 unsound). On the @capacity branch (ct/cap-land) 3,000 programs, 273
+  of the accepted ones with an insert, 0 unsound. CI runs 200 programs
+  with `@span`, the heavy list 5,000.
+  `fuzz_tlc caps` (src-tl/tests/fuzz_caps.tl) checks the call-graph rules the
+  same way: 2 to 7 functions with a random direct call graph, `@effect`,
+  `@grant`, `@run` and `@init` drawn at random (near misses: one grant
+  dropped, an allocation added where a `@run` reaches, raw sites such as
+  `call2` that add no edge), against an oracle computed from the drawn graph
+  (90 for an effect edge without effect or grant, 61 for an allocation a
+  `@run` reaches). A build the oracle says breaks a rule is unsound; a
+  rejection the oracle does not predict is counted as over-strict. On main
+  4,000 programs: 0 unsound; the over-strict ones (about 9%, all 61) are
+  `syscall6(KN, ...)` with a const KN that some closed inner block of the
+  same function shadows with a let, which the checker treats as shadowed
+  everywhere. FEAT 1 adds `@once` regions (for the consensus branch that
+  introduces it) with a counter that must never pass 1; on that branch it
+  found regions that run twice (a guard set on only some paths, an early
+  return or a re-entering call before the set, a reset behind a shadowing
+  let in a closed block), sent to that branch with repros. CI runs 300
+  caps programs, the heavy list 5,000.
 - **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
   committing blocks to state_kv over kv.tl and restarts it on the same file,
   half the kills timed (0.01..1 s), half by the driver at a disk op drawn
