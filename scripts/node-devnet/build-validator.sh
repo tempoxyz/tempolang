@@ -57,6 +57,8 @@ NC='s|^[[:space:]]*//.*$||'
   sed "$NC; $REN" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC
-sed 's|^[[:space:]]*//.*$||' "$SD2/all.tl" | "$TLC" build0 > "$O.tmp"
-chmod +x "$O.tmp"; mv "$O.tmp" "$O"
+# into a file of this build's own, renamed over O: builds of the same O at
+# once (validators of one devnet starting together) never write one file
+sed 's|^[[:space:]]*//.*$||' "$SD2/all.tl" | "$TLC" build0 > "$O.tmp.$$"
+chmod +x "$O.tmp.$$"; mv "$O.tmp.$$" "$O"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"; rm -rf "$SD2"

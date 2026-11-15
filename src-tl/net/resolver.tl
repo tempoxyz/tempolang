@@ -535,7 +535,7 @@ fn rv_body_ok(b: u64, n: u64) -> BodyOk {
 // rv_fs_ok: the BodyOk of the last such split that returned non-zero.
 var rv_fs_ok: BodyOk;
 
-fn rv_ncl_ok(ok: BodyOk, ncl: u64) -> u64 {
+@total fn rv_ncl_ok(ok: BodyOk, ncl: u64) -> u64 {
     rv_fs_ok = ok;
     return ncl;
 }
@@ -687,7 +687,7 @@ fn rv_bf_stored(h: u64) -> u64 {
     return 0;
 }
 
-fn rv_bf_busy(now: u64) -> u64 {
+@total fn rv_bf_busy(now: u64) -> u64 {
     if rv_sy_on == 1 {
         return 1;
     }
@@ -1085,7 +1085,7 @@ fn rv_find(d: u64) -> u64 {
     return U64_ALL;
 }
 
-fn rv_nfind(ep: u64, v: u64) -> u64 {
+@total fn rv_nfind(ep: u64, v: u64) -> u64 {
     let e = 0;
     while e < RV_W fuel RV_W {
         if rv_st[e] != 0 && rv_wkind[e] == 2 && rv_wep[e] == ep && rv_wview[e] == v {

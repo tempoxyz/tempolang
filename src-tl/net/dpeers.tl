@@ -192,7 +192,7 @@ fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn dw_nib(c: u64) -> u64 {
+@total fn dw_nib(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
@@ -801,7 +801,7 @@ fn dw_txs(p: u64, e: u64) -> u64 {
 }
 
 // The message's rid (rd_val) and the start of its second element.
-fn dw_rid_of(p: u64, e: u64) -> u64 {
+@total fn dw_rid_of(p: u64, e: u64) -> u64 {
     if rlp_list(p, e) != 0 {
         return U64_ALL;
     }

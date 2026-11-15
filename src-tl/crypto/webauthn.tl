@@ -67,7 +67,7 @@ fn wa_ws() -> u64 {
     return 0;
 }
 
-fn wa_hexv(c: u64) -> u64 {
+@total fn wa_hexv(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }

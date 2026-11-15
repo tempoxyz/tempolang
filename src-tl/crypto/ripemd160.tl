@@ -39,7 +39,7 @@ fn rmd_rol(x: u64, s: u64) -> u64 {
 }
 
 // The round function of group g (0..4) on 32-bit x, y, z.
-fn rmd_fg(g: u64, x: u64, y: u64, z: u64) -> u64 {
+@total fn rmd_fg(g: u64, x: u64, y: u64, z: u64) -> u64 {
     if g == 0 {
         return x ^ y ^ z;
     }
@@ -55,7 +55,7 @@ fn rmd_fg(g: u64, x: u64, y: u64, z: u64) -> u64 {
     return x ^ (y | (z ^ RMD_M32));
 }
 
-fn rmd_kleft(g: u64) -> u64 {
+@total fn rmd_kleft(g: u64) -> u64 {
     if g == 0 {
         return 0;
     }
@@ -71,7 +71,7 @@ fn rmd_kleft(g: u64) -> u64 {
     return 0xa953fd4e;
 }
 
-fn rmd_kright(g: u64) -> u64 {
+@total fn rmd_kright(g: u64) -> u64 {
     if g == 0 {
         return 0x50a28be6;
     }

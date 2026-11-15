@@ -25,7 +25,7 @@ var s5_total: u64;
 // ct-public: ready
 var s5_ready: u64;
 
-fn s5_consts() -> u64 {
+@total fn s5_consts() -> u64 {
     s5k[0] = 0x428a2f98d728ae22; s5k[1] = 0x7137449123ef65cd;
     s5k[2] = 0xb5c0fbcfec4d3b2f; s5k[3] = 0xe9b5dba58189dbbc;
     s5k[4] = 0x3956c25bf348b538; s5k[5] = 0x59f111f1b605d019;
@@ -130,7 +130,7 @@ fn ct_s5_block() -> u64 {
 }
 
 // ct-entry
-fn sha512_init() -> u64 {
+@total fn sha512_init() -> u64 {
     if s5_ready == 0 {
         // ct-trusted: the round constants
         s5_consts();

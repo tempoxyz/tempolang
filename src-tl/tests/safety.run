@@ -298,3 +298,13 @@ check0 < tests/safety/ok_run_mmap.tl => tests/safety/ok_run_mmap.report
 !1 check0 < tests/safety/reject_run_mmap_arg.tl => tests/safety/reject_run_mmap_arg.report
 !1 build0 < tests/safety/reject_run_mmap_grow.tl => tests/safety/reject_run_mmap_grow.out
 !1 check0 < tests/safety/reject_run_mmap_grow.tl => tests/safety/reject_run_mmap_grow.report
+!1 build0 < tests/safety/reject_range_fn_attr.tl => tests/safety/reject_range_fn_attr.out
+!1 check0 < tests/safety/reject_range_fn_attr.tl => tests/safety/reject_range_fn_attr.report
+!1 build0 < tests/safety/reject_cap_atom_stale.tl => tests/safety/reject_cap_atom_stale.out
+!1 check0 < tests/safety/reject_cap_atom_stale.tl => tests/safety/reject_cap_atom_stale.report
+!1 build0 < tests/safety/reject_cap_call2.tl => tests/safety/reject_cap_call2.out
+!1 check0 < tests/safety/reject_cap_call2.tl => tests/safety/reject_cap_call2.report
+build0 < tests/safety/ok_cap_join_exact.tl
+check0 < tests/safety/ok_cap_join_exact.tl => tests/safety/ok_cap_join_exact.report
+build0 < tests/safety/ok_roots_unbounded.tl
+!1 check0 < tests/safety/ok_roots_unbounded.tl => tests/safety/ok_roots_unbounded.report

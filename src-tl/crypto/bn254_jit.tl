@@ -369,7 +369,7 @@ fn bnj_pop(r: u64) -> u64 {
 // ---- Fp kernel pieces ----
 
 // t0..t4 = r8..r12 (names only).
-fn bnj_tname() -> u64 {
+@total fn bnj_tname() -> u64 {
     let i = 0;
     while i < 5 fuel 5 {
         bnj_t[i] = 8 + i;

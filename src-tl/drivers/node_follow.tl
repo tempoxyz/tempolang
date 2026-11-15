@@ -200,7 +200,7 @@ var pw_off: [u64; 512];
 var pw_n: [u64; 4];
 var pw_ready: u64;
 
-fn pw_len(which: u64) -> u64 {
+@total fn pw_len(which: u64) -> u64 {
     if which == 0 {
         return 512;
     }

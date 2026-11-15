@@ -110,7 +110,7 @@ var st_mem_k1: u64;
 var st_mem_k2: u64;
 
 // Slab sizes for st_init (0 keeps the default); call before st_init.
-fn st_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64) -> u64 {
+@total fn st_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64) -> u64 {
     st_cfg_acc = accounts;
     st_cfg_slots = slots;
     st_cfg_codes = codes;
@@ -1628,9 +1628,9 @@ fn state_root_full(out32: u64) -> u64 {
 }
 
 // Counts for reports: accounts and slot records held, writes refused.
-fn st_stats_accounts() -> u64 { return st_an; }
-fn st_stats_slots() -> u64 { return st_sn; }
-fn st_stats_full() -> u64 { return st_n_full; }
+@total fn st_stats_accounts() -> u64 { return st_an; }
+@total fn st_stats_slots() -> u64 { return st_sn; }
+@total fn st_stats_full() -> u64 { return st_n_full; }
 
 
 // --- persistence hooks (state_kv.tl; drivers/state_kv_stub.tl is the

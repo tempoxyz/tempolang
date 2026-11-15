@@ -22,7 +22,7 @@ var fi_nt: u64;
 var fi_next: u64;
 var fi_be: [u8; 8];
 
-fn fi_init() -> u64 {
+@total fn fi_init() -> u64 {
     if fi_ready == 1 {
         return 0;
     }
@@ -57,7 +57,7 @@ fn fi_crc(addr: u64, n: u64, crc: u64) -> u64 {
     return c ^ 0xffffffff;
 }
 
-fn fi_reset() -> u64 {
+@total fn fi_reset() -> u64 {
     fi_nb = 0;
     fi_nt = 0;
     return 0;
