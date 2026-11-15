@@ -65,8 +65,9 @@ if up a "tl tl tl tl" TL_ASYNCFIN=2; then
   sleep 25
   ok=0 nb=0 nn=0 addr=""
   for i in $(seq 1 "$CHECKS"); do
-    [ -n "$addr" ] || addr=$(curl -sf -m 10 -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["latest",true]}' "$U0" | jq -r '.result.transactions[0].from // empty')
-    [ -n "$addr" ] || { sleep 1; continue; }
+    # any account works: its proof's first node is the state root; the
+    # blast is still signing at this point, so take one from the genesis
+    [ -n "$addr" ] || addr=$(jq -r '.alloc | keys[0]' "$LN0/genesis.json")
     for u in "$U0" "$U1"; do
       r=$(curl -sf -m 20 -X POST -H 'content-type: application/json' --data "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBlockByNumber\",\"params\":[\"latest\",false]},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"eth_getProof\",\"params\":[\"$addr\",[],\"latest\"]}]" "$u")
       sr=$(echo "$r" | jq -r '.[] | select(.id == 1) | .result.stateRoot' 2> /dev/null)
