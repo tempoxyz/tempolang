@@ -44,7 +44,8 @@ document until it has them.
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
 | Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
-| Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | [#328](https://github.com/tempoxyz/tempolang/pull/328) | [37a3b2d](https://github.com/tempoxyz/tempolang/commit/37a3b2d5e010b047550a6fc7a26aa16670ac2fa8) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Exec files that check whole (word, state, alist, hash, diff_nofee) | src-tl/exec 3,103 of 17,997 lines checked (17.2%, from 2,932, 16.3%), 738 `@trusted` (4.1%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders | ct_exec/r6b | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -259,8 +260,9 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-2,932 of 17,979 (16.3%) of function lines are checked and 593 are `@trusted`:
-gas.tl, zone_runtimes.tl, abi.tl and span.tl carry no `@legacy;` marker,
+3,103 of 17,997 (17.2%) of function lines are checked and 738 are `@trusted`:
+gas.tl, zone_runtimes.tl, abi.tl, span.tl, word.tl, state.tl, alist.tl, hash.tl and
+drivers/diff_nofee.tl carry no `@legacy;` marker,
 and the other files check function by function with `@total`. The pattern
 that makes a raw-memory file check is a few tiny `@trusted` accessors whose
 `@pre` bounds the index (state.tl's `sx_ah`/`sx_sh`/`sx_th` hash slots and
@@ -400,10 +402,10 @@ Ratchet: checked >= 1.5% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 4,079 | 1.7% |
-| `@trusted` | 937 | 0.4% |
-| legacy, unchecked (`@legacy;` files) | 230,071 | 97.9% |
-| total | 235,087 | |
+| checked (by default or `@total`) | 4,250 | 1.8% |
+| `@trusted` | 1,082 | 0.5% |
+| legacy, unchecked (`@legacy;` files) | 230,517 | 97.7% |
+| total | 235,849 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -420,16 +422,21 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
+| `src-tl/exec/evm.tl` | `ev_a` | stack slot address of the k-th item from the top; callers check cf_sp > k |
 | `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
+| `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
 | `src-tl/exec/span.tl` | `span_ld64` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/state.tl` | `sx_init` | allocates the state tables from the arena, once |
+| `src-tl/exec/state.tl` | `sx_dl_on` | arena allocation of the six dirty lists on first use; arena_alloc traps when full |
 | `src-tl/exec/state.tl` | `sx_al` | raw load: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_al_set` | raw store: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_el` | raw load: the entry lists hold SX_MAXS words |
 | `src-tl/exec/state.tl` | `sx_el_set` | raw store: the entry lists hold SX_MAXS words |
+| `src-tl/exec/state.tl` | `sx_sift` | raw heap sift over the n u64 cells at p, indices below n |
+| `src-tl/exec/state.tl` | `sx_sort` | raw in-place heap sort of the n u64 cells at p |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wiszero` | raw limb access: its word arguments are 32-byte cells |
@@ -450,6 +457,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `acct_set_code` | raw pointer offset: buf + off is inside the caller's buffer |
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_h_miss_slot` | hook: tempo.tl lazy-loads slot entry e from the node state |
+| `src-tl/exec/state.tl` | `sx_h_hit_slot` | hook: tempo.tl retries a failed soft load of slot entry e |
+| `src-tl/exec/state.tl` | `sx_h_tr_pre` | hook: trace.tl snapshots the state before a tx |
+| `src-tl/exec/state.tl` | `sx_h_tr_post` | hook: trace.tl reports the state after a tx |
+| `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
 | `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st8` | raw byte store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st64` | raw word store; @pre and a halting check keep word i inside the span |
@@ -470,6 +482,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_st` | raw limb access: its word argument is a 32-byte cell |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
+| `src-tl/exec/word.tl` | `w_init` | arena allocation of the 1 KB scratch at init; arena_alloc traps when full |
+| `src-tl/exec/word.tl` | `w_new` | arena allocation of one 32-byte WORD; arena_alloc traps when full |
 | `src-tl/exec/word.tl` | `w_store4` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
@@ -485,7 +499,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_or` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_xor` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_not` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_mulp` | raw limb loads of the WORDs at a and b and stores into the 8-limb scratch P inside w_scr |
 | `src-tl/exec/word.tl` | `w_divcore` | raw scratch digit access: Knuth division over w_scr's DU, DV, DUN, DVN, DQ and DR cells, kept raw for speed |
+| `src-tl/exec/word.tl` | `w_push_be` | raw loads of the 4 limbs ending at e, which callers pad, and stores of the 4 limbs at d |
 | `src-tl/exec/word.tl` | `w_load_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_store_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_from_be` | raw byte loads of buf[off..off+n], n <= 32 |

@@ -228,7 +228,7 @@ fn ev_alloc(n: u64) -> u64 {
 
 // ---- stack and gas ----
 
-fn ev_a(k: u64) -> u64 {
+@trusted("stack slot address of the k-th item from the top; callers check cf_sp > k") fn ev_a(k: u64) -> u64 {
     return cf_stk + 32 * (cf_sp - 1 - k);
 }
 
