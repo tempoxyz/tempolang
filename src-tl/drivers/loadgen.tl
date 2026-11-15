@@ -56,7 +56,7 @@ var lg_mid: [u8; 64] = ",\"method\":\"eth_sendRawTransaction\",\"params\":[\"";
 var lg_cl: [u8; 24] = "content-length:";
 var lg_k: [u8; 96] = "sent\0ok\0err\0batches\0ms\0offered\0acked\0";
 
-fn lg_bad(r: u64) -> u64 {
+@total fn lg_bad(r: u64) -> u64 {
     return r >= 0xfffffffffffff000;
 }
 
@@ -70,7 +70,7 @@ fn lg_unix() -> u64 {
     return load64(bufaddr(lg_ts));
 }
 
-fn lg_clear() -> u64 {
+@total fn lg_clear() -> u64 {
     let k = 0;
     while k < 1024 fuel 1024 {
         lg_arg[k] = 0;

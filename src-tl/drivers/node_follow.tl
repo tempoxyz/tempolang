@@ -152,7 +152,8 @@ var n_bnd_ok: u64;     // executed epoch boundary blocks (DKG check, CurrentComm
 var snap_on: u64;      // P line: snapshots enabled
 var snap_every: u64;   // P line: a snapshot after every block number divisible by it (0: at EOF only)
 var snap_bad: u64;     // a block was not all ok: no more snapshots
-var snap_last: u64;    // block of the last snapshot written or loaded
+var snap_last: u64;    // block of the last snapshot written or loaded (none: 2^64 - 1,
+                       // so a P line over the genesis alone writes block 0's)
 var snap_base: u64;    // P keep 2: deltas every snap_every blocks past this one (the U load)
 const PAR_MAX = 64;    // X lines: chunks forked
 var par_pid: [u64; PAR_MAX];
@@ -635,6 +636,12 @@ fn root_settle(num: u64) -> u64 {
         ok = 1;
     }
     imp_root_deferred = 0;
+    root_say(num, ok);
+    return ok;
+}
+
+// "deferred_root <num> ok|bad"; a bad one stops snapshots.
+fn root_say(num: u64, ok: u64) -> u64 {
     w(63);
     put(' ');
     put_num(num);
@@ -644,7 +651,51 @@ fn root_settle(num: u64) -> u64 {
     if ok == 0 {
         snap_bad = 1;
     }
-    return ok;
+    return 0;
+}
+
+// EOF with the async root verifier (D line, or TL_PARX's): wait for it,
+// print "async_root checked=<n> bad=<m> first_bad=<block>" and move its
+// counts into the summary's, then settle the last block's root. The
+// executor's tries stayed stale while the verifier ran (store/
+// trie_async.tl ta_ship clears the dirty marks it ships), so its own root
+// of the state now is not the state's: the verifier's verdict on the last
+// block stands for it, and "deferred_root <num> bad" is printed only when
+// that block's state root was the verifier's bad one. Returns 1 when the
+// verifier found any bad block (exit 44).
+fn root_eof() -> u64 {
+    let ta_was = ta_on;
+    let rq_was = imp_rq;
+    if ta_finish() != 0 {
+        snap_bad = 1;
+    }
+    if ta_was == 1 {
+        // wall_ms runs to the last root checked, not the last block run
+        t_last = fol_now_us();
+        ta_say(0, ta_checked);
+        ta_say(1, ta_bad);
+        ta_say(2, ta_first_bad);
+        put('\n');
+        n_state_ok = n_state_ok + ta_checked;
+        n_state_def = n_state_def - ta_checked;
+        if rq_was == 1 {
+            n_rcpt_ok = n_rcpt_ok + ta_checked;
+            n_bloom_ok = n_bloom_ok + ta_checked;
+        }
+        // a block whose root was not checked is not all ok
+        n_all_ok = n_all_ok - (ta_shipped - ta_checked);
+        if imp_have_parent == 1 && imp_root_deferred == 1 && ta_bad == 1 && ta_first_bad == imp_p_number {
+            root_say(imp_p_number, 0);
+        }
+        imp_root_deferred = 0;
+    }
+    if imp_have_parent == 1 {
+        root_settle(imp_p_number);
+    }
+    if ta_was == 1 && ta_bad != 0 {
+        return 1;
+    }
+    return 0;
 }
 
 // "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
@@ -909,17 +960,107 @@ fn yf_need(n: u64) -> u64 {
     return 1;
 }
 
+// The RLP item at a (lim bytes there): its payload's length, with
+// yf_ih set to its header's; 2^64 - 1 when it does not fit in lim.
+var yf_ih: u64;
+fn yf_item(a: u64, lim: u64) -> u64 {
+    yf_ih = 1;
+    if lim == 0 {
+        return 18446744073709551615;
+    }
+    let b = load8(a);
+    let len = 0;
+    if b < 0x80 {
+        yf_ih = 0;
+        len = 1;
+    } else if b < 0xb8 {
+        len = b - 0x80;
+    } else if b < 0xc0 {
+        let ll = b - 0xb7;
+        if ll + 1 > lim {
+            return 18446744073709551615;
+        }
+        let k = 0;
+        while k < ll fuel 8 {
+            len = (len << 8) | load8(a + 1 + k);
+            k = k + 1;
+        }
+        yf_ih = 1 + ll;
+    } else if b < 0xf8 {
+        len = b - 0xc0;
+    } else {
+        let ll = b - 0xf7;
+        if ll + 1 > lim {
+            return 18446744073709551615;
+        }
+        let k = 0;
+        while k < ll fuel 8 {
+            len = (len << 8) | load8(a + 1 + k);
+            k = k + 1;
+        }
+        yf_ih = 1 + ll;
+    }
+    if len > lim || yf_ih > lim - len {
+        return 18446744073709551615;
+    }
+    return len;
+}
+
+// The transactions of the block of total bytes at a (its second field's
+// items), counted without decoding them: 0 when it does not parse (the
+// import then reports the block).
+fn yf_ntx(a: u64, total: u64) -> u64 {
+    let bl = yf_item(a, total);
+    if bl == 18446744073709551615 {
+        return 0;
+    }
+    let p = a + yf_ih;
+    let end = p + bl;
+    let hl = yf_item(p, end - p);
+    if hl == 18446744073709551615 {
+        return 0;
+    }
+    p = p + yf_ih + hl;
+    let tl = yf_item(p, end - p);
+    if tl == 18446744073709551615 {
+        return 0;
+    }
+    p = p + yf_ih;
+    let te = p + tl;
+    let n = 0;
+    while p < te fuel 16777216 {
+        let il = yf_item(p, te - p);
+        if il == 18446744073709551615 {
+            return n;
+        }
+        p = p + yf_ih + il;
+        n = n + 1;
+    }
+    return n;
+}
+
 // TL_PARX (exec/par_ahead.tl): the next window's blocks, buffered whole,
-// to the workers before the first of them imports (at most the blocks the
-// Y line has left).
+// to the workers before the first of them imports: at most the blocks the
+// Y line has left, and past its first block only while their transactions
+// fit pax_txmax (so every one gets a header).
 fn yf_window(cnt: u64, done: u64) -> u64 {
     let m = pax_max();
     if cnt != 0 && cnt - done < m {
         m = cnt - done;
     }
     let sl = pax_slots();
+    if yf_s > YF_CAP / 2 {
+        // the unread bytes to the buffer's start first, so the window is
+        // never cut short (or left empty) by the buffer's end
+        mem_copy(yf_buf, yf_buf + yf_s, yf_e - yf_s);
+        yf_base = yf_base + yf_s;
+        yf_e = yf_e - yf_s;
+        yf_s = 0;
+    }
     let p = 0;
     let i = 0;
+    let nt = 0;
+    let tmax = 0;
     while i < m && yf_need(p + 1) == 1 fuel 65536 {
         let b = load8(yf_buf + yf_s + p);
         let total = 0;
@@ -943,12 +1084,19 @@ fn yf_window(cnt: u64, done: u64) -> u64 {
         if total > RAW_CAP || yf_s + p + total > YF_CAP || yf_need(p + total) == 0 {
             break;
         }
+        let bt = yf_ntx(yf_buf + yf_s + p, total);
+        if i == 0 {
+            tmax = pax_txmax(bt);
+        } else if nt + bt > tmax {
+            break;
+        }
+        nt = nt + bt;
         store64(sl + 16 * i, p);
         store64(sl + 16 * i + 8, total);
         p = p + total;
         i = i + 1;
     }
-    pax_start(yf_buf + yf_s, i);
+    pax_start(yf_buf + yf_s, i, nt);
     return 0;
 }
 
@@ -2289,11 +2437,12 @@ fn par_fork() -> u64 {
     if pend_n > 0 {
         pend_release(pend_n, 0, b_last, 10);
     }
-    if imp_have_parent == 1 {
-        root_settle(imp_p_number);
-    }
+    let ta_fail = root_eof();
     summary();
     flush();
+    if ta_fail == 1 {
+        exit(44);
+    }
     exit(0);
     return 0;
 }
@@ -2365,6 +2514,7 @@ fn main() -> u64 {
     bnd_x = arena_alloc(65536);
     g_extra = arena_alloc(65536);
     sum_every = SUMMARY_EVERY;
+    snap_last = 18446744073709551615;
     nfin_init();
     nfin_chain = 4217;
     epoch_len = 21600;
@@ -2659,35 +2809,12 @@ fn main() -> u64 {
     if pend_n > 0 {
         pend_release(pend_n, 0, b_last, 10);
     }
-    let ta_was = ta_on;
-    let rq_was = imp_rq;
-    if ta_finish() != 0 {
-        snap_bad = 1;
-    }
-    if ta_was == 1 {
-        // wall_ms runs to the last root checked, not the last block run
-        t_last = fol_now_us();
-        ta_say(0, ta_checked);
-        ta_say(1, ta_bad);
-        ta_say(2, ta_first_bad);
-        put('\n');
-        n_state_ok = n_state_ok + ta_checked;
-        n_state_def = n_state_def - ta_checked;
-        if rq_was == 1 {
-            n_rcpt_ok = n_rcpt_ok + ta_checked;
-            n_bloom_ok = n_bloom_ok + ta_checked;
-        }
-        // a block whose root was not checked is not all ok
-        n_all_ok = n_all_ok - (ta_shipped - ta_checked);
-    }
-    if imp_have_parent == 1 {
-        root_settle(imp_p_number);
-    }
+    let ta_fail = root_eof();
     if snap_on == 1 && snap_bad == 0 && imp_have_parent == 1 && snap_last != imp_p_number && held_eof == 0 {
         snap_write(epoch_len);
     }
     summary();
-    if ta_was == 1 && ta_bad != 0 {
+    if ta_fail == 1 {
         flush();
         exit(44);
     }

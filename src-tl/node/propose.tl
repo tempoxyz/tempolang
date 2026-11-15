@@ -233,6 +233,11 @@ var pr_nxt: [u64; MP_N];           // the next entry parked on its lane
 var pr_bid: u64;                   // selections made
 var pr_out: [u64; MP_N];           // pr_pid when struck while building it
 var pr_pid: u64;                   // proposals built
+// Pipelined selection (pr_pipe_select): 1 while the entry is in a block
+// selected but not confirmed yet; pr_pon 1 while a selection skips those
+// entries, each lane's nonce read past its entries in flight.
+var pr_fly: [u64; MP_N];
+var pr_pon: u64;
 // The persistent nonce lanes (pr_link): lane PR_LOOSE holds the entries
 // with no nonce lane (expiring nonces, no readable nonce) in arrival order;
 // every other lane one sender's account nonce or one (sender, nonce key)
@@ -765,15 +770,44 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         }
     }
     // the sender: a worker's (rcw_worker ran recover_sender on the same
-    // bytes), else recovered here
+    // bytes), else the sender cache's (mempool.tl sc_get), else recovered
+    // here; in a classification pass (pr_dfr_on) a plain secp256k1 one
+    // whose sender nothing below reads before pr_link is queued for the
+    // pass's batch (pr_dresolve) instead
     let rs = 0;
     let wk = rcw_state(s) == 1;
+    let sch = 0;
+    let dq = 0;
     if wk {
         rs = load64(rcw_res + 24);
         mem_copy(pr_from + s * 32, rcw_res + 32, 20);
         vt_n_rcw_hit = vt_n_rcw_hit + 1;
     } else {
-        rs = recover_sender(t, pr_from + s * 32);
+        sch = sc_get(mp_h + s * 32);
+        if sch != 0 {
+            rs = IF_OK;
+            mem_copy(pr_from + s * 32, sch + 32, 20);
+        } else {
+            let dfr = 0;
+            if pr_dfr_on == 1 && srq_full() == 0 && pr_dqn < 256 {
+                dfr = 1;
+                if ty == TxType.Tempo {
+                    let nk = fld(c, T_NONCE_KEY);
+                    if pp[fld(c, T_FEE_PAYER)] != 0 || pl[nk] > 32 || (pl[nk] != 0 && pr_is_max(nk) == 1) {
+                        dfr = 0;
+                    }
+                }
+            }
+            let pos = srq_n;
+            if dfr == 1 {
+                pos = srq_arm(pr_from + s * 32);
+            }
+            rs = recover_sender(t, pr_from + s * 32);
+            srq_disarm();
+            if dfr == 1 && srq_n > pos {
+                dq = pos + 1;
+            }
+        }
     }
     rcw_jp[s] = 0;
     if rs != IF_OK && rs != IF_UNAVAILABLE {
@@ -792,10 +826,19 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
                 kc = 1;
                 ot = load8(rcw_res + 57);
             }
+        } else if sch != 0 {
+            if load8(sch + 52) == 1 {
+                mem_copy(pr_kid + s * 32, sch + 56, 20);
+                kc = 1;
+                ot = load8(sch + 53);
+            }
         } else if ty == TxType.Tempo && sg_user != 0 {
             mem_copy(pr_kid + s * 32, sh_buf + 64, 20);
             kc = 1;
             ot = sg_prim;
+        }
+        if sch == 0 && dq == 0 {
+            sc_put(mp_h + s * 32, pr_from + s * 32, kc, ot, pr_kid + s * 32);
         }
         if kc == 1 && ot == SG_CONFIG {
             ot = 3;
@@ -846,11 +889,54 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
             pr_key_class(t, s, ot);
         }
     }
+    if dq != 0 && pr_dqn < 256 {
+        // the sender comes with the pass's batch (pr_dresolve)
+        pr_dq_s[pr_dqn] = s;
+        pr_dq_p[pr_dqn] = dq - 1;
+        pr_dqn = pr_dqn + 1;
+        return 1;
+    }
     mp_st[s] = MP_OK;
     if pr_lhf == hf + 1 {
         pr_link(s);
     }
     return 1;
+}
+
+// The entries a classification pass queued (pr_classify with pr_dfr_on):
+// their senders recovered in one batch (crypto/hooks.tl srq_flush), then
+// each taken as pr_classify takes one, in the order they were classified.
+var pr_dfr_on: u64;
+var pr_dq_s: [u64; 256];
+var pr_dq_p: [u64; 256];
+@capacity(256, drop) var pr_dqn: u64;
+var vt_n_dfr: u64;                 // senders recovered in such batches
+
+fn pr_dresolve(hf: u64) -> u64 {
+    if pr_dqn == 0 {
+        return 0;
+    }
+    srq_flush();
+    let i = 0;
+    while i < pr_dqn fuel 256 {
+        let s = pr_dq_s[i];
+        if srq_rc[pr_dq_p[i]] != IF_OK {
+            mp_reject(s);
+        } else {
+            // pr_fee_class took the sender as the fee payer before it was
+            // in (a queued entry has no fee payer signature)
+            mem_copy(pr_payer + s * 32, pr_from + s * 32, 20);
+            sc_put(mp_h + s * 32, pr_from + s * 32, 0, 0, pr_kid + s * 32);
+            mp_st[s] = MP_OK;
+            if pr_lhf == hf + 1 {
+                pr_link(s);
+            }
+        }
+        i = i + 1;
+    }
+    vt_n_dfr = vt_n_dfr + pr_dqn;
+    pr_dqn = 0;
+    return 0;
 }
 
 // The lane key of entry s at k (64 bytes).
@@ -898,8 +984,8 @@ fn pr_lfind(s: u64) -> u64 {
 }
 
 // Entry s's ring position (its arrival order among the live entries).
-fn pr_seq(s: u64) -> u64 {
-    return mp_head + ((s + MP_N - (mp_head & (MP_N - 1))) & (MP_N - 1));
+@total fn pr_seq(s: u64) -> u64 {
+    return wadd(mp_head, wsub(s, mp_head) & (MP_N - 1));
 }
 
 // Takes entry s off its lane (none: nothing); a lane left empty leaves
@@ -1186,9 +1272,20 @@ fn pr_lres(l: u64) -> u64 {
         return 0;
     }
     pr_lv[l] = st;
+    // a pipelined selection: the lane's entries in flight take its nonces
+    if pr_pon == 1 {
+        let f = p;
+        while f != MP_NONE && pr_non[f] <= st fuel MP_N {
+            if pr_non[f] == st && pr_fly[f] == 1 {
+                st = st + 1;
+            }
+            f = pr_lnext(pr_enx[f]);
+        }
+        pr_lv[l] = st;
+    }
     while p != MP_NONE && pr_non[p] < st fuel MP_N {
         let n = pr_lnext(pr_enx[p]);
-        if pr_out[p] != pr_pid {
+        if pr_out[p] != pr_pid && pr_fly[p] == 0 {
             vt_n_build_stale = vt_n_build_stale + 1;
             if pr_nanc == 0 {
                 pr_unlink(p);
@@ -1215,7 +1312,7 @@ fn pr_lres(l: u64) -> u64 {
 fn pr_lstep(l: u64, s: u64) -> u64 {
     vt_n_lane_steps = vt_n_lane_steps + 1;
     let ok = 0;
-    if pr_out[s] != pr_pid && pr_mark[s] != pr_bid {
+    if pr_out[s] != pr_pid && pr_mark[s] != pr_bid && pr_fly[s] == 0 {
         ok = pr_try(s);
     }
     let n = pr_enx[s];
@@ -1587,7 +1684,9 @@ fn pr_try(s: u64) -> u64 {
 // encodes it again; under another fork it classifies it itself.
 // Job layout: 0 posted (position + 1), 8 done (position + 1), 16 length,
 // 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
-// inner signature type, 64 access key id (20), 96 hash (32), then
+// inner signature type, 58 1 when the sender came with the job (the
+// validator's sender cache: not a 0x76 one, the worker only classifies
+// it), 64 access key id (20), 96 hash (32), then
 // rcw_cls's: 128 the fork + 1 it classified under (0: not classified), 136
 // gas limit, 144 max fee per gas (saturated), 152 is_payment, 160 nonce,
 // 168 nonce check (PR_N_*), 176 fee check (PR_F_*), 184 its token (20),
@@ -1607,26 +1706,49 @@ var rcw_post: u64;                 // next position to post at
 var rcw_q: u64;                    // mempool ring position dispatched up to
 var rcw_jp: [u64; MP_N];           // entry: its job's position + 1, 0 none
 var rcw_ts: u64;                   // nanosleep's timespec
+// 1 in the forked speculative builder (pr_fx_child): it reads the jobs
+// but posts none. Its posts took ring positions the validator then posted
+// again: the workers had done the child's job at that position, so the
+// validator's job there never ran, and its done word (the child's) made
+// the slot look finished with the child's transaction's sender.
+var rcw_ro: u64;
 var vt_n_rcw_post: u64;            // jobs posted
 var vt_n_rcw_hit: u64;             // classifications that took a worker's sender
 var vt_n_rcw_full: u64;            // entries not posted: no free job
+var vt_n_rcw_cached: u64;          // entries whose sender the cache held (not recovered again)
 var vt_n_sel_wait: u64;           // selections that left recent arrivals to the workers
 
-fn rcw_job(p: u64) -> u64 {
-    return rcw_base + (p % RCW_N) * RCW_SZ;
+@total fn rcw_job(p: u64) -> u64 {
+    return wadd(rcw_base, (p % RCW_N) * RCW_SZ);
 }
 
 // Worker w: runs the jobs of its positions until the validator exits.
+// The jobs already posted at its next positions (up to TL_SIGBATCH,
+// imp_sigbatch) go as one batch: each is decoded and classified, a plain
+// secp256k1 sender queued (crypto/hooks.tl srq_arm: the address lands in
+// the job's sender), then the queue is recovered at once (srq_flush:
+// ec_recover_batch's two shared inversions) and the jobs are marked done
+// in order.
+var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 recovered at once
 fn rcw_worker(w: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);          // PR_SET_PDEATHSIG, SIGKILL
     if imp_p_hash == 0 {
         imp_p_hash = arena_alloc(32);         // forked before imp_init
     }
+    let nb = imp_sigbatch();
+    if nb == 0 {
+        nb = 1;
+    }
+    // the batch size starts at 1 after a wait and doubles while the
+    // backlog fills it, so the first job of a burst (an RPC batch whose
+    // senders pl_rec_take waits for in order) comes back as fast as before
+    let cur = 1;
     let p = w;
     let idle = 0;
     while 1 fuel 1000000000000 {
         let j = rcw_job(p);
         if load64(j) != p + 1 {
+            cur = 1;
             idle = idle + 1;
             if idle % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) == 1 {
                 syscall6(60, 0, 0, 0, 0, 0, 0);
@@ -1637,40 +1759,84 @@ fn rcw_worker(w: u64) -> u64 {
             continue;
         }
         idle = 0;
-        let len = load64(j + 16);
-        mp_raw[0] = j + RCW_HDR;
-        mp_len[0] = len;
-        let keep = pr_sel[0];
-        let keepn = pr_nsel;
-        pr_sel[0] = 0;
-        pr_nsel = 1;
-        let bl = pr_block(0, 0, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
-        pr_nsel = keepn;
-        pr_sel[0] = keep;
-        let rc = 2;
-        store8(j + 56, 0);
-        store8(j + 57, 0);
-        store64(j + RCW_C_HF, 0);
-        if vt_decode(pr_buf, bl) == 0 {
-            let txs = fld(0, B_TXS);
-            if pl[txs] == 1 {
-                let t = pv[txs];
+        let m = 0;
+        let q = p;
+        while m < cur && load64(rcw_job(q)) == q + 1 fuel 256 {
+            rcw_bpos[m] = 0;
+            let pos = srq_arm(rcw_job(q) + 32);
+            if cur == 1 {
+                srq_disarm();
+            }
+            rcw_one(rcw_job(q));
+            srq_disarm();
+            if srq_n > pos {
+                rcw_bpos[m] = pos + 1;
+            }
+            m = m + 1;
+            q = q + rcw_n;
+        }
+        srq_flush();
+        let k = 0;
+        q = p;
+        while k < m fuel 256 {
+            let jk = rcw_job(q);
+            if rcw_bpos[k] != 0 {
+                store64(jk + 24, srq_rc[rcw_bpos[k] - 1]);
+            }
+            store64(jk + 8, q + 1);
+            k = k + 1;
+            q = q + rcw_n;
+        }
+        p = q;
+        if m == cur && cur < nb {
+            cur = cur * 2;
+            if cur > nb {
+                cur = nb;
+            }
+        }
+    }
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Worker: decodes job j's transaction, recovers its sender (or queues it:
+// srq_arm) and classifies it; the job's code, not its done word.
+fn rcw_one(j: u64) -> u64 {
+    let len = load64(j + 16);
+    mp_raw[0] = j + RCW_HDR;
+    mp_len[0] = len;
+    let keep = pr_sel[0];
+    let keepn = pr_nsel;
+    pr_sel[0] = 0;
+    pr_nsel = 1;
+    let bl = pr_block(0, 0, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+    pr_nsel = keepn;
+    pr_sel[0] = keep;
+    let rc = 2;
+    store8(j + 56, 0);
+    store8(j + 57, 0);
+    store64(j + RCW_C_HF, 0);
+    if vt_decode(pr_buf, bl) == 0 {
+        let txs = fld(0, B_TXS);
+        if pl[txs] == 1 {
+            let t = pv[txs];
+            if load8(j + 58) == 1 && TxType(po[t]) != TxType.Tempo {
+                rc = IF_OK;          // the sender came with the job
+            } else {
                 rc = recover_sender(t, j + 32);
                 if TxType(po[t]) == TxType.Tempo && rc == IF_OK && sg_user != 0 {
                     store8(j + 56, 1);
                     store8(j + 57, sg_prim);
                     mem_copy(j + 64, sh_buf + 64, 20);
                 }
-                if rc == IF_OK && TxType(po[t]) != TxType.Tempo {
-                    rcw_cls(t, j, len);
-                }
+            }
+            if rc == IF_OK && TxType(po[t]) != TxType.Tempo {
+                rcw_cls(t, j, len);
             }
         }
-        store64(j + 24, rc);
-        store64(j + 8, p + 1);
-        p = p + rcw_n;
     }
-    syscall6(60, 0, 0, 0, 0, 0, 0);
+    store8(j + 58, 0);
+    store64(j + 24, rc);
     return 0;
 }
 
@@ -1722,6 +1888,7 @@ fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
 fn rcw_take_cls(s: u64, hf: u64) -> u64 {
     let j = rcw_res;
     mem_copy(pr_from + s * 32, j + 32, 20);
+    sc_put(mp_h + s * 32, j + 32, 0, 0, j + 64);
     pr_g[s] = load64(j + 136);
     pr_mf[s] = load64(j + 144);
     pr_bfc[s] = 0;
@@ -1789,7 +1956,7 @@ fn rcw_start(n: u64) -> u64 {
 
 // Posts the mempool's new entries to the workers.
 fn rcw_dispatch() -> u64 {
-    if rcw_n == 0 {
+    if rcw_n == 0 || rcw_ro == 1 {
         return 0;
     }
     // the fork of a block on the tip, for rcw_cls (a block past a fork
@@ -1804,16 +1971,31 @@ fn rcw_dispatch() -> u64 {
         let s = mp_slot(q);
         // an entry the RPC pool admitted holds the job its sender came
         // from already (node/val_rpc.tl pl_rec_take)
+        // a sender the cache holds (mempool.tl sc_get) comes with the job,
+        // which the worker then only classifies; a 0x76 one, which a worker
+        // would not classify, is not posted (pr_classify takes it)
+        let ce = 0;
         if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
+            ce = sc_get(mp_h + s * 32);
+        }
+        if ce != 0 && load8(mp_raw[s]) == 0x76 {
+            vt_n_rcw_cached = vt_n_rcw_cached + 1;
+        } else if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;
             let j = rcw_job(p);
             if p >= RCW_N && load64(j + 8) != p - RCW_N + 1 {
                 vt_n_rcw_full = vt_n_rcw_full + 1;
                 break;                   // its worker is a ring behind
             }
+            store64(j + 8, 0);
             mem_copy(j + RCW_HDR, mp_raw[s], mp_len[s]);
             store64(j + 16, mp_len[s]);
             mem_copy(j + 96, mp_h + s * 32, 32);
+            if ce != 0 {
+                mem_copy(j + 32, ce + 32, 20);
+                store8(j + 58, 1);
+                vt_n_rcw_cached = vt_n_rcw_cached + 1;
+            }
             store64(j, p + 1);
             rcw_jp[s] = p + 1;
             rcw_post = p + 1;
@@ -1906,6 +2088,11 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
     }
     let n = 0;
     rcw_dispatch();
+    let nb = imp_sigbatch();
+    pr_dfr_on = 0;
+    if nb > 1 {
+        pr_dfr_on = 1;
+    }
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
         if rcw_pending(s, t0) == 1 {
@@ -1913,6 +2100,9 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
         }
         if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
             pr_classify(s, ts_ms, 0, hf);
+            if pr_dqn >= nb {
+                pr_dresolve(hf);
+            }
             n = n + 1;
             if n % 32 == 0 && imp_now_ms() >= t0 + max_ms {
                 q = q + 1;
@@ -1923,6 +2113,8 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
         }
         q = q + 1;
     }
+    pr_dresolve(hf);
+    pr_dfr_on = 0;
     pr_pcq = q;
     vt_n_preclass = vt_n_preclass + n;
     return n;
@@ -1993,6 +2185,11 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     }
     let nc = 0;
     rcw_dispatch();
+    let nb = imp_sigbatch();
+    pr_dfr_on = 0;
+    if nb > 1 {
+        pr_dfr_on = 1;
+    }
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
         if rcw_pending(s, st0) == 1 {
@@ -2004,6 +2201,9 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         q = q + 1;
         if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
             pr_classify(s, ts_ms, view, hf);
+            if pr_dqn >= nb {
+                pr_dresolve(hf);
+            }
             nc = nc + 1;
             // at most half the selection's budget: the rest is the
             // merge's, which takes the transactions (a backlog of
@@ -2017,6 +2217,8 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             pr_link(s);
         }
     }
+    pr_dresolve(hf);
+    pr_dfr_on = 0;
     pr_pcq = q;
     let su1 = imp_now_us();
     pr_stg[PR_G_CLS] = pr_stg[PR_G_CLS] + su1 - su0;
@@ -2215,6 +2417,10 @@ fn pr_root(ts: u64, view: u64) -> u64 {
         }
         pr_nsel = j;
     }
+    if imp_b_defer == 1 {
+        mem_copy(pr_txroot, pr_eroot, 32);   // the sealer's (pr_dk)
+        return 0;
+    }
     return pr_root(ts, view);
 }
 
@@ -2287,7 +2493,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
         if e == 0 && imp_have_parent == 1 {
             e = imp_header_parent(hdr);
         }
-        if e == 0 {
+        if e == 0 && imp_b_defer == 0 && pr_body_ok == 0 {
             e = imp_body(0);
         }
         if e == 0 {
@@ -2299,7 +2505,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
                     ovl_seal(out);
                 }
                 // its receipts are the build's, whose roots it seals
-                if imp_exec_reached == 2 {
+                if imp_exec_reached == 2 && imp_b_defer == 0 {
                     vt_rx_save(out, 3);
                 }
                 vt_st[s] = VT_VALID;
@@ -2463,6 +2669,160 @@ fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
         vt_n_spec_fail = vt_n_spec_fail + 1;
     }
     return v;
+}
+
+// Pipelined building (drivers/node_build.tl PIPE=1): one process selects
+// while another executes. pr_pipe_select picks the next block on the
+// committed state while the blocks selected before it are still being
+// built elsewhere: their entries stay in the mempool, marked in flight
+// (pr_fly), and their lanes' nonces are read past them, so the selection
+// takes each sender's next nonces; the caller clears the marks when it
+// learns what those blocks included. Nothing is dropped as stale meanwhile
+// (pr_nanc 1). The number selected (pr_sel), each marked in flight.
+fn pr_pipe_select(ts_ms: u64, view: u64) -> u64 {
+    vt_init();
+    pr_init();
+    pr_t0 = imp_now_ms();
+    let g = 0;
+    while g < PR_G_N fuel PR_G_N {
+        pr_stg[g] = 0;
+        g = g + 1;
+    }
+    pr_pid = pr_pid + 1;
+    pr_nanc = 1;
+    pr_pon = 1;
+    pr_select(ts_ms, view);
+    pr_pon = 0;
+    pr_nanc = 0;
+    let k = 0;
+    while k < pr_nsel fuel PR_MAXTX {
+        pr_fly[pr_sel[k]] = 1;
+        k = k + 1;
+    }
+    return pr_nsel;
+}
+
+// Deferred sealing (drivers/node_build.tl SEAL=1): pr_dk, a page shared
+// with the sealer process, which computes each block's roots and real
+// digest from its write set; word 1 (offset 8) the number of the last block
+// it sealed, from offset PR_DK_H the real digest of block b at
+// PR_DK_H + 32 (b % 256). The executor builds with imp_b_defer 1
+// (node/import.tl): before a block, pr_dk_sync puts the real hashes sealed
+// since into the BLOCKHASH ring and gives the build its parent's when
+// known (imp_b_preal); after the build, pr_dk_fix waits for the parent to
+// be sealed and, when the build ran before that, writes its real hash
+// over the provisional one the EIP-2935 system write left in the history
+// contract, so the write set the sealer applies carries the real one.
+const PR_DK_H = 4096;
+var pr_dk: u64;
+var pr_body_ok: u64;               // the sealer: pr_root just computed the transactions root of these transactions (pr_seal skips imp_body)
+var pr_dk_bh: u64;                 // the last block whose real hash is in the ring
+var pr_dk_wus: u64;                // time spent waiting for the sealer (us)
+var pr_dk_buf: u64;                // 112: history address, slot, value, a timespec
+
+fn pr_dk_sync() -> u64 {
+    let s = load64(pr_dk + 8);
+    while pr_dk_bh < s fuel 1000000 {
+        pr_dk_bh = pr_dk_bh + 1;
+        if_bh_put(pr_dk_bh, pr_dk + PR_DK_H + 32 * (pr_dk_bh % 256));
+    }
+    let num = imp_p_number + 1;
+    imp_b_preal = 0;
+    if s + 1 >= num {
+        imp_b_preal = pr_dk + PR_DK_H + 32 * ((num - 1) % 256);
+    }
+    return 0;
+}
+
+fn pr_dk_fix() -> u64 {
+    if imp_b_preal != 0 {
+        return 0;
+    }
+    let num = imp_p_number + 1;
+    if pr_dk_buf == 0 {
+        pr_dk_buf = arena_alloc(112);
+    }
+    let a = pr_dk_buf;
+    let k = pr_dk_buf + 32;
+    let v = pr_dk_buf + 64;
+    let t0 = imp_now_us();
+    while load64(pr_dk + 8) + 1 < num fuel 18446744073709551615 {
+        store64(pr_dk_buf + 96, 0);
+        store64(pr_dk_buf + 104, 20000);
+        syscall6(35, pr_dk_buf + 96, 0, 0, 0, 0, 0);
+    }
+    pr_dk_wus = pr_dk_wus + imp_now_us() - t0;
+    hd_zero(a, 96);
+    // 0x0000F90827F1C53a10cb7A02335B175320002935, slot (num - 1) % 8191
+    store64(a, 0x3ac5f12708f90000);
+    store64(a + 8, 0x53175b33027acb10);
+    store64(a + 12, 0x3529002053175b33);
+    let x = (num - 1) % 8191;
+    store8(k + 30, x >> 8);
+    store8(k + 31, x & 255);
+    let real = pr_dk + PR_DK_H + 32 * ((num - 1) % 256);
+    if state_sload(a, k, v) == IF_OK && mem_eq(v, imp_p_hash, 32) == 1 {
+        state_sstore(a, k, real);
+    }
+    pr_dk_sync();
+    return 0;
+}
+
+// The executing side: the block of pr_sel (the caller filled those
+// mempool slots' bytes and senders, pr_hs 1) built on parent and sealed as
+// pr_spec seals a streamed selection, without selecting. 1 with the digest
+// at out, else 0 (vt_propose_code set).
+fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    vt_init();
+    pr_init();
+    pr_t0 = imp_now_ms();
+    let g = 0;
+    while g < PR_G_N fuel PR_G_N {
+        pr_stg[g] = 0;
+        g = g + 1;
+    }
+    vt_n_propose = vt_n_propose + 1;
+    let keep = pr_nsel;
+    let n = pr_at_parent(parent);
+    if n == VT_NONE {
+        return pr_fail(vt_propose_code);
+    }
+    let ts = ts_ms;
+    if ts <= imp_p_ms {
+        ts = imp_p_ms + 1;
+    }
+    pr_nsel = keep;
+    pr_pid = pr_pid + 1;
+    pr_nanc = n;
+    pr_ms_exec = 0;
+    pr_b_ts = ts;
+    pr_b_n = n;
+    if pr_dk != 0 {
+        pr_dk_sync();
+    }
+    let bms = vt_build_ms;
+    vt_build_ms = 0;
+    let e = pr_build(ts, view);
+    vt_build_ms = bms;
+    if e != 0 {
+        return pr_fail(e);
+    }
+    if pr_dk != 0 {
+        pr_dk_fix();
+    }
+    if pr_seal_t(parent, ts, view, out) != 1 {
+        return pr_fail(vt_propose_code);
+    }
+    if pr_dk != 0 {
+        state_dirty_drop();
+    }
+    vt_propose_code = 0;
+    if pr_nsel > 0 {
+        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
+        vt_n_prop_txblk = vt_n_prop_txblk + 1;
+    }
+    pr_ms = imp_now_ms() - pr_t0;
+    return 1;
 }
 
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
@@ -2678,6 +3038,7 @@ fn pr_fx_reap() -> u64 {
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);               // PR_SET_PDEATHSIG, SIGKILL
     imp_px_own();                                  // TL_PAR: its own workers' mapping
+    rcw_ro = 1;                                    // the recovery ring's posts are the validator's
     let h = pr_fx;
     let st = 3;
     let pb = imp_px_blocks;

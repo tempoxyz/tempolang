@@ -400,7 +400,7 @@ fn ip_fmt(dst: u64, kind: u64) -> u64 {
 fn ip_key_pre(dst: u64, kind: u64) -> u64 {
     if kind == 4 {
         hd_copy(dst, ip_o, 4);
-        store8(dst + 4, ip_port >> 8);
+        store8(dst + 4, (ip_port >> 8) & 255);
         store8(dst + 5, ip_port & 255);
         return 6;
     }
@@ -409,7 +409,7 @@ fn ip_key_pre(dst: u64, kind: u64) -> u64 {
     store8(dst + 17, (ip_scope >> 16) & 255);
     store8(dst + 18, (ip_scope >> 8) & 255);
     store8(dst + 19, ip_scope & 255);
-    store8(dst + 20, ip_port >> 8);
+    store8(dst + 20, (ip_port >> 8) & 255);
     store8(dst + 21, ip_port & 255);
     return 22;
 }

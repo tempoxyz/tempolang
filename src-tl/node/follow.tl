@@ -173,14 +173,16 @@ fn fol_ring_restore(num: u64) -> u64 {
 }
 
 // Forgets ring blocks above num (they are on the abandoned branch).
-fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
-    let k = num + 1;
-    while k <= upto fuel FOL_RING {
+@total fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
+    let k = wadd(num, 1);
+    let n = 0;
+    while n < FOL_RING && k <= upto fuel FOL_RING {
+        n = n + 1;
         let s = k % FOL_RING;
         if fol_r_num[s] == k {
             fol_r_num[s] = FOL_NONE;
         }
-        k = k + 1;
+        k = wadd(k, 1);
     }
     return 0;
 }

@@ -88,8 +88,9 @@
 // !x, joined by &&, t one token), and relations x <= y between locals for
 // y - x. A while's fuel trap is proven when a conjunct x < T (or x <= T)
 // of its condition has the body's only assignment to x a top-level
-// "x = x + K;" (K >= 1), no continue in the body, and hi(T) (hi(T) + 1)
-// at most the fuel. A depth guard counts as proven when the function is
+// "x = x + K;" (K >= 1), no continue in the body, and hi(T) - lo (that
+// + 1) at most the fuel, lo x's lower bound on entry (the body only steps
+// x up, so it never drops below it). A depth guard counts as proven when the function is
 // not recursive (its callers' depth is the caller's guard's business).
 //
 // tlc check0 prints all of this per function and a summary (sf_report).
@@ -312,6 +313,13 @@ var sf_ass: [u64; SF_ARGS];
 var sf_loc: [u8; SYM_CAP];
 var sf_vlo: [u64; SYM_CAP];
 var sf_vhi: [u64; SYM_CAP];
+// sf_while: each condition token's local's lower bound on loop entry, a
+// stack (sf_wlon its top): the body pass walks nested loops before the
+// outer loop's sf_iters reads its own entries.
+const SF_WLO = 64;
+const SF_WLS = 512;
+var sf_wlo: [u64; SF_WLS];
+var sf_wlon: u64;
 var sf_ver: [u64; SYM_CAP];
 var sf_pm: [u64; SYM_CAP];
 var sf_lgs: [u64; SF_LOG];
@@ -571,7 +579,7 @@ fn sf_attrs() -> u64 {
 }
 
 // The var item name's @range.
-fn sf_attr_var(name: u64) -> u64 {
+@total fn sf_attr_var(name: u64) -> u64 {
     if name >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -1478,6 +1486,25 @@ fn sf_guard_scan(i: u64, b: u64, e: u64) -> u64 {
 // Every assignment to a guarded block's var in a run-reachable function
 // (a local of its name, to its block's end, aside): in a guarded block on it or an @once
 // region (74).
+// A @rec function's depth is its first parameter as the caller passed it:
+// the body never declares a local of its name or assigns it (69), so the
+// `depth - 1` at each call around the cycle is the parameter's.
+@total fn sf_rec_p0_fixed(bs: u64, be: u64) -> u64 {
+    if bs == 0 || be >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let t = bs;
+    while t < be fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == sf_p0 && !sf_isp(t - 1, P_DOT) {
+            if sf_iskw(t - 1, S_LET) || sf_isp(t + 1, P_EQ) {
+                sf_viol(69, tok_line[t]);
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
 fn sf_guard_assigns() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
@@ -1686,10 +1713,15 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     return 0;
 }
 
-fn sf_undo(m: u64) -> u64 {
-    while sf_nlg > m fuel SF_LOG {
+@total fn sf_undo(m: u64) -> u64 {
+    let k = 0;
+    while k < SF_LOG && sf_nlg > m fuel SF_LOG {
+        k = k + 1;
         sf_nlg = sf_nlg - 1;
         let s = sf_lgs[sf_nlg];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         sf_loc[s] = sf_lgl[sf_nlg];
         sf_vlo[s] = sf_lglo[sf_nlg];
         sf_vhi[s] = sf_lghi[sf_nlg];
@@ -1775,7 +1807,7 @@ fn sf_undo(m: u64) -> u64 {
     if vr != 0 {
         hi = sf_min(hi, vr - 1);
     }
-    return hi;
+    return sf_min(hi, in_var_hi(g));
 }
 
 // Track scalar global g as a local in this function.
@@ -2061,9 +2093,9 @@ fn sf_infer_ranges() -> u64 {
 }
 
 // Every local assigned or declared in tokens s..e loses its facts.
-fn sf_havoc(s: u64, e: u64) -> u64 {
+@total fn sf_havoc(s: u64, e: u64) -> u64 {
     let t = s;
-    while t < e fuel MAX_TOK {
+    while t < e && t < T0_TOK1 fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && t > 0 {
             let x = tok_val[t];
             if x >= SYM_CAP {
@@ -2071,7 +2103,11 @@ fn sf_havoc(s: u64, e: u64) -> u64 {
             }
             if sf_loc[x] == 3 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) {
                 sf_set(x, 3, 0, sf_ghi(x));
-                sf_ver[x] = sf_ver[x] + 1;
+                let v = sf_ver[x];
+                if v >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                sf_ver[x] = v + 1;
             } else if sf_loc[x] == 4 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
                 sf_assign(x, 0, T0_U64_MAX);
             } else if sf_loc[x] != 0 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
@@ -2206,7 +2242,7 @@ fn sf_havoc(s: u64, e: u64) -> u64 {
 }
 
 // The fact a op b (one token each), or its negation.
-fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
+@total fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
     let op = op0;
     if pos == 0 {
         op = sf_negate(op0);
@@ -3450,7 +3486,7 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
 // else path (or the empty one) and joins: a result unread on either path
 // is still pending after the if.
 // Push the pending results of the list's first n entries; where they start.
-fn sf_pm_save(n: u64) -> u64 {
+@total fn sf_pm_save(n: u64) -> u64 {
     if n > SF_PM {
         fail_at(1, 0);
     }
@@ -3772,7 +3808,7 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
 // The loop's proven iteration bound, or SF_NONE: a conjunct x < T or
 // x <= T (or T > x, T >= x) of the condition (tokens cs..ce) where the
 // body (bs..be) increments x by a literal K >= 1 once per iteration.
-fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
     let best = SF_NONE;
     if sf_has_kw(bs, be, S_CONTINUE) {
         return best;
@@ -3826,13 +3862,23 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
                     best = sf_min(best, b);
                 }
                 if k != 0 {
-                    // x >= 0 steps by k while x < T (x <= T): at most
-                    // ceil(hi(T) / k) (floor(hi(T) / k) + 1) iterations.
+                    // x >= lo (its bound on entry, sf_wlo: the body only
+                    // steps it up) steps by k while x < T (x <= T): at
+                    // most ceil((hi(T) - lo) / k) (floor((hi(T) - lo) / k)
+                    // + 1) iterations.
                     sf_term(tt);
-                    let b = sf_rhi / k;
+                    let lo = 0;
+                    if xt >= cs && xt - cs < wn {
+                        lo = sf_wlo[wb + (xt - cs)];
+                    }
+                    let h = 0;
+                    if sf_rhi > lo {
+                        h = sf_rhi - lo;
+                    }
+                    let b = h / k;
                     if op == P_LE {
                         b = sf_add64(b, 1);
-                    } else if sf_rhi % k != 0 {
+                    } else if h % k != 0 {
                         b = b + 1;
                     }
                     best = sf_min(best, b);
@@ -4029,6 +4075,20 @@ fn sf_while() -> u64 {
     }
     let bs = ce + 2;
     let be = sf_match(bs);
+    // Each condition local's lower bound on entry, before the havoc
+    // forgets it (sf_iters: a local the body only steps up keeps it).
+    // Entries past the stack's room stay unrecorded (lower bound 0).
+    let wb = sf_wlon;
+    let q = cs;
+    while q < ce && q - cs < SF_WLO && wb + (q - cs) < SF_WLS fuel SF_WLO {
+        sf_wlo[wb + (q - cs)] = 0;
+        if tok_kind[q] == TK_IDENT && sf_loc[tok_val[q]] != 0 {
+            sf_wlo[wb + (q - cs)] = sf_vlo[tok_val[q]];
+        }
+        q = q + 1;
+    }
+    let wn = q - cs;
+    sf_wlon = wb + wn;
     let b = sf_ijn;
     let kj = 0;
     if sf_quiet == 0 && sf_has_kw(bs, be, S_BREAK) == 0 && sf_has_kw(bs, be, S_CONTINUE) == 0 {
@@ -4108,7 +4168,8 @@ fn sf_while() -> u64 {
     let cc = sf_sadd(sf_unit, sf_ecost);
     want_kw(S_FUEL);
     tp = tp + 1;
-    let it = sf_iters(cs, ce, bs, be);
+    let it = sf_iters(cs, ce, bs, be, wb, wn);
+    sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
     let n = sf_min(fv, it);
     sf_assume(cs, ce, 1);
@@ -4236,6 +4297,9 @@ fn sf_walk(i: u64) -> u64 {
     let c = sf_sadd(sf_unit, sf_block());
     let bdv = sf_dvx;
     let be = tp;
+    if (sf_attr[s] & SF_A_REC) != 0 {
+        sf_rec_p0_fixed(bs, be);
+    }
     if sf_lastx == 0 {
         // Falling off the end.
         sf_crlo = 0;

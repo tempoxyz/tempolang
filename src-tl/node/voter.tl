@@ -354,6 +354,14 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
             store8(imp_hint + k * 21, 0);
             mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
             got = got + 1;
+        } else {
+            // not classified (yet): the sender cache's (mempool.tl sc_get)
+            let e = sc_get(mp_hh);
+            if e != 0 {
+                store8(imp_hint + k * 21, 0);
+                mem_copy(imp_hint + k * 21 + 1, e + 32, 20);
+                got = got + 1;
+            }
         }
         k = k + 1;
     }
@@ -407,7 +415,9 @@ fn vt_parent_at(k: u64) -> u64 {
     let i = 0;
     while i + 1 < k fuel VT_DEPTH {
         let c = vt_chain[i];
-        if_bh_put(vt_num[c], vt_dig + c * 32);
+        if imp_b_defer == 0 {
+            if_bh_put(vt_num[c], vt_dig + c * 32);    // provisional under deferred sealing
+        }
         i = i + 1;
     }
     let e = 0;
@@ -777,7 +787,7 @@ fn vt_rx_load(d32: u64) -> u64 {
             break;
         }
         vt_code[c] = 0;
-        if vt_decode(vt_raw[c], vt_len[c]) == 0 {
+        if mp_on == 1 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
             mp_tr_num = vt_num[c];
             mp_seen(0);
         }

@@ -220,8 +220,9 @@ fn smt_common(a: u64, la: u64, b: u64, lb: u64) -> u64 {
 
 // ---- RLP encodings of nodes ----
 
-// The compact (hex-prefix) path of key[0..len) as an RLP string at out.
-fn smt_put_path(out: u64, key: u64, len: u64, leaf: u64) -> u64 {
+// The compact (hex-prefix) path of key[0..len) as an RLP string at buf[off..]
+// (buf[0..cap) the span).
+fn smt_put_path(buf: u64, cap: u64, off: u64, key: u64, len: u64, leaf: u64) -> u64 {
     let s = smt_scr + 3000;
     let odd = len % 2;
     let flag = 0;
@@ -241,7 +242,7 @@ fn smt_put_path(out: u64, key: u64, len: u64, leaf: u64) -> u64 {
         o = o + 1;
         i = i + 2;
     }
-    return rlp_put_bytes(out, s, o);
+    return rlp_put_bytes_s(buf, cap, off, s, o);
 }
 
 // RlpNode::from_rlp of enc[0..n) into node c's cache: the bytes when under
@@ -259,25 +260,25 @@ fn smt_cache_rlp(c: u64, enc: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Wrap payload p[0..n) (already written at buf + 9) in a list header and
-// return the encoding's start; length in smt_enc_len.
+// Wrap payload p[0..n) (already written at buf + 9, buf[0..cap) the span) in a
+// list header and return the encoding's start; length in smt_enc_len.
 var smt_enc_len: u64;
 
-fn smt_list_wrap(buf: u64, n: u64) -> u64 {
+fn smt_list_wrap(buf: u64, cap: u64, n: u64) -> u64 {
     let hl = rlp_put_hdr_len(n);
-    let start = buf + 9 - hl;
-    rlp_put_hdr(start, 0xc0, n);
+    rlp_put_hdr_s(buf, cap, 9 - hl, 0xc0, n);
     smt_enc_len = hl + n;
-    return start;
+    return buf + 9 - hl;
 }
 
 fn smt_enc_leaf(n: u64) -> u64 {
     let vlen = load64(n + SMN_VLEN);
-    let buf = arena_alloc(9 + 80 + vlen + 16);
-    let o = buf + 9;
-    o = o + smt_put_path(o, n + SMN_KEY, load64(n + SMN_KLEN), 1);
-    o = o + rlp_put_bytes(o, load64(n + SMN_VAL), vlen);
-    let st = smt_list_wrap(buf, o - buf - 9);
+    let cap = 9 + 80 + vlen + 16;
+    let buf = arena_alloc(cap);
+    let o = 9;
+    o = o + smt_put_path(buf, cap, o, n + SMN_KEY, load64(n + SMN_KLEN), 1);
+    o = o + rlp_put_bytes_s(buf, cap, o, load64(n + SMN_VAL), vlen);
+    let st = smt_list_wrap(buf, cap, o - 9);
     smt_cache_rlp(n, st, smt_enc_len);
     return 0;
 }
@@ -318,7 +319,8 @@ fn smt_hash(n: u64) -> u64 {
         }
         i = i + 1;
     }
-    let buf = arena_alloc(9 + 16 * 33 + 8);
+    let bcap = 9 + 16 * 33 + 8;
+    let buf = arena_alloc(bcap);
     let o = buf + 9;
     i = 0;
     while i < 16 fuel 16 {
@@ -335,17 +337,18 @@ fn smt_hash(n: u64) -> u64 {
     }
     store8(o, 0x80);
     o = o + 1;
-    let st = smt_list_wrap(buf, o - buf - 9);
+    let st = smt_list_wrap(buf, bcap, o - buf - 9);
     smt_cache_rlp(n, st, smt_enc_len);
     let kl = load64(n + SMN_KLEN);
     if kl > 0 {
-        let buf2 = arena_alloc(9 + 80 + 40);
-        let o2 = buf2 + 9;
-        o2 = o2 + smt_put_path(o2, n + SMN_KEY, kl, 0);
+        let cap2 = 9 + 80 + 40;
+        let buf2 = arena_alloc(cap2);
+        let o2 = 9;
+        o2 = o2 + smt_put_path(buf2, cap2, o2, n + SMN_KEY, kl, 0);
         let rl = load64(n + SMN_RLEN);
-        srlp_cpy(o2, n + SMN_RLP, rl);
+        srlp_cpy(buf2 + o2, n + SMN_RLP, rl);
         o2 = o2 + rl;
-        let st2 = smt_list_wrap(buf2, o2 - buf2 - 9);
+        let st2 = smt_list_wrap(buf2, cap2, o2 - 9);
         smt_cache_rlp(n, st2, smt_enc_len);
     }
     return 0;
@@ -1916,7 +1919,7 @@ fn smt_mk_ups(v: u64, kind: u64) -> u64 {
                 store64(ups + 24 * i + 16, 0);
             } else {
                 let enc = arena_alloc(40);
-                let l = srlp_put_u256(enc, s + 32);
+                let l = srlp_put_u256(enc, 40, 0, s + 32);
                 store64(ups + 24 * i + 8, enc);
                 store64(ups + 24 * i + 16, l);
             }
@@ -1947,13 +1950,14 @@ fn smt_trie_account(t: u64, h: u64) -> u64 {
 
 // alloy_rlp::encode(TrieAccount) into a fresh buffer; length in smt_enc_len.
 fn smt_enc_account(nonce: u64, bal32: u64, sroot32: u64, ch32: u64) -> u64 {
-    let buf = arena_alloc(9 + 120);
-    let o = buf + 9;
-    o = o + rlp_put_u64(o, nonce);
-    o = o + srlp_put_u256(o, bal32);
-    o = o + rlp_put_bytes(o, sroot32, 32);
-    o = o + rlp_put_bytes(o, ch32, 32);
-    return smt_list_wrap(buf, o - buf - 9);
+    let cap = 9 + 120;
+    let buf = arena_alloc(cap);
+    let o = 9;
+    o = o + rlp_put_u64_s(buf, cap, o, nonce);
+    o = o + srlp_put_u256(buf, cap, o, bal32);
+    o = o + rlp_put_bytes_s(buf, cap, o, sroot32, 32);
+    o = o + rlp_put_bytes_s(buf, cap, o, ch32, 32);
+    return smt_list_wrap(buf, cap, o - 9);
 }
 
 fn smt_cmp_h(a: u64, b: u64) -> u64 {

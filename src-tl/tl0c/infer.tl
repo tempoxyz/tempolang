@@ -42,11 +42,36 @@ var in_ok: [u8; SF_FN];
 var in_bad: u64;
 // 1 while the prepass collects.
 var in_on: u64;
-// Per var: 1 + the join of every store's upper bound, 0 none yet, and
-// whether some store is unbounded; in_vr: 1 once the joins are final.
+// Per var: 1 + the upper bound its loads may assume, 0 no store seen,
+// and whether it is unbounded; in_vr: 1 once loads may assume them (from
+// the prepass's second round on). in_jhi, in_jtop: the same, joined over
+// the stores of the round being walked. in_shi, in_stop: the first
+// round's joins (loads assumed nothing), kept to fall back to.
 var in_vhi: [u64; SYM_CAP];
 var in_vtop: [u8; SYM_CAP];
 var in_vr: u64;
+var in_jhi: [u64; SYM_CAP];
+var in_jtop: [u8; SYM_CAP];
+var in_shi: [u64; SYM_CAP];
+var in_stop: [u8; SYM_CAP];
+// Per var: how often its guess was widened.
+var in_wn: [u8; SYM_CAP];
+// Widening thresholds: each const's value and that value - 1.
+const IN_THR = 16384;
+var in_thr: [u64; IN_THR];
+@capacity(IN_THR, drop) var in_nthr: u64;
+// Rounds that guess and check bounds (after the first), widenings per var.
+const IN_ROUNDS = 12;
+const IN_WIDEN = 3;
+// Per function: the return interval its calls may assume in the prepass
+// (in_raok 0: none), and how often it was widened.
+var in_ralo: [u64; SF_FN];
+var in_rahi: [u64; SF_FN];
+var in_raok: [u8; SF_FN];
+var in_rwn: [u8; SF_FN];
+// The prepass's rounds walked, and 1 when its guesses were proven.
+var in_nrnd: u64;
+var in_proved: u64;
 
 // Parameter k (from 0) of function i, symbol p: its interval on entry.
 @total fn in_param(i: u64, k: u64, p: u64) -> u64 {
@@ -207,9 +232,9 @@ var in_pf: u64;
         return 0;
     }
     if hi >= T0_U64_MAX || rt >= IN_FLD {
-        in_vtop[s] = 1;
-    } else if in_vhi[s] < hi + 1 {
-        in_vhi[s] = hi + 1;
+        in_jtop[s] = 1;
+    } else if in_jhi[s] < hi + 1 {
+        in_jhi[s] = hi + 1;
     }
     return 0;
 }
@@ -221,7 +246,7 @@ var in_pf: u64;
         if s >= SYM_CAP {
             fail_at(1, 0);
         }
-        in_vtop[s] = 1;
+        in_jtop[s] = 1;
     }
     return 0;
 }
@@ -255,25 +280,208 @@ var in_pf: u64;
 }
 
 // Before the walks of sf_check: callers first, quietly, collecting.
+//
+// Round 1 assumes nothing of loaded vars: its joins hold. Then the rounds
+// guess and check: a var some store left unbounded is guessed at most 0,
+// every round walks assuming the guesses for its loads and joins what its
+// stores keep, and a var whose stores exceed its guess is widened to the
+// next threshold (a const's value or that - 1, so a capacity N or an index
+// below it), unbounded after IN_WIDEN widenings or past the largest. A
+// round whose stores all keep within the guesses proves them (each store
+// keeps its var's bound when every load does; a global starts at 0), and
+// its joins, found under bounds that hold, hold too: they are the result.
+// No such round within IN_ROUNDS: round 1's joins, walked once more so the
+// parameter joins are found under bounds that hold.
 fn in_prepass() -> u64 {
-    let v = 0;
-    while v < n_vr fuel MAX_VR {
-        if vr_init[v] != 0 && vr_sym[v] < SYM_CAP {
-            in_vtop[vr_sym[v]] = 1;
-        }
-        v = v + 1;
+    in_thr_init();
+    // Round 1's calls take the returns the walks before it found.
+    let f0 = 0;
+    while f0 < SF_FN fuel SF_FN {
+        in_raok[f0] = sf_rtok[f0];
+        in_ralo[f0] = sf_rtlo[f0];
+        in_rahi[f0] = sf_rthi[f0];
+        f0 = f0 + 1;
     }
     sf_quiet = 1;
     in_on = 1;
+    in_vr = 0;
+    in_round();
+    let s = 0;
+    while s < SYM_CAP fuel SYM_CAP {
+        in_shi[s] = in_jhi[s];
+        in_stop[s] = in_jtop[s];
+        in_vhi[s] = in_jhi[s];
+        in_vtop[s] = 0;
+        if in_jtop[s] != 0 {
+            in_vhi[s] = 1;
+        }
+        in_wn[s] = 0;
+        s = s + 1;
+    }
+    let f = 0;
+    while f < SF_FN fuel SF_FN {
+        in_raok[f] = sf_rtok[f];
+        in_ralo[f] = sf_rtlo[f];
+        in_rahi[f] = sf_rthi[f];
+        in_rwn[f] = 0;
+        f = f + 1;
+    }
+    in_vr = 1;
+    let ok = 0;
+    let r = 0;
+    while r < IN_ROUNDS && ok == 0 fuel IN_ROUNDS {
+        in_round();
+        ok = in_widen_all();
+        r = r + 1;
+    }
+    in_nrnd = r + 1;
+    in_proved = ok;
+    s = 0;
+    while s < SYM_CAP fuel SYM_CAP {
+        if ok != 0 {
+            in_vhi[s] = in_jhi[s];
+            in_vtop[s] = in_jtop[s];
+        } else {
+            in_vhi[s] = in_shi[s];
+            in_vtop[s] = in_stop[s];
+        }
+        s = s + 1;
+    }
+    if ok == 0 {
+        f = 0;
+        while f < SF_FN fuel SF_FN {
+            in_raok[f] = 0;
+            f = f + 1;
+        }
+        in_round();
+    }
+    in_on = 0;
+    sf_quiet = 0;
+    sf_asp = 0;
+    return 0;
+}
+
+// One quiet walk of every function, callers first, joining each store's
+// bound per var (in_jhi, in_jtop) and each call's arguments per parameter.
+fn in_round() -> u64 {
+    let s = 0;
+    while s < SYM_CAP fuel SYM_CAP {
+        in_jhi[s] = 0;
+        in_jtop[s] = 0;
+        s = s + 1;
+    }
+    let f = 0;
+    while f < SF_FN fuel SF_FN {
+        in_nc[f] = 0;
+        // Calls take the assumed returns until their callee is walked.
+        sf_rtok[f] = in_raok[f];
+        sf_rtlo[f] = in_ralo[f];
+        sf_rthi[f] = in_rahi[f];
+        f = f + 1;
+    }
+    let v = 0;
+    while v < n_vr fuel MAX_VR {
+        let y = vr_sym[v];
+        if vr_init[v] != 0 && y < SYM_CAP {
+            in_jtop[y] = 1;
+        }
+        v = v + 1;
+    }
     let k = sf_nord;
     while k > 0 fuel SF_FN {
         k = k - 1;
         sf_walk(sf_ord[k]);
     }
-    in_on = 0;
-    in_vr = 1;
-    sf_quiet = 0;
-    sf_asp = 0;
+    return 0;
+}
+
+// After a guessing round: 1 when every var's stores kept within its
+// guess, else widen the vars that did not and return 0.
+fn in_widen_all() -> u64 {
+    let ok = 1;
+    let s = 0;
+    while s < SYM_CAP fuel SYM_CAP {
+        if in_vtop[s] == 0 && in_vhi[s] != 0 {
+            let g = in_vhi[s] - 1;
+            let j = in_jhi[s];
+            if in_jtop[s] != 0 || in_wn[s] >= IN_WIDEN {
+                if in_jtop[s] != 0 || (j != 0 && j - 1 > g) {
+                    in_vtop[s] = 1;
+                    ok = 0;
+                }
+            } else if j != 0 && j - 1 > g {
+                let w = in_widen(j - 1);
+                if w >= T0_U64_MAX {
+                    in_vtop[s] = 1;
+                } else {
+                    in_vhi[s] = w + 1;
+                }
+                in_wn[s] = in_wn[s] + 1;
+                ok = 0;
+            }
+        }
+        s = s + 1;
+    }
+    let f = 0;
+    while f < SF_FN fuel SF_FN {
+        if in_raok[f] != 0 && sf_rtok[f] != 0 {
+            if sf_rtlo[f] < in_ralo[f] {
+                in_ralo[f] = 0;
+                ok = 0;
+            }
+            if sf_rthi[f] > in_rahi[f] {
+                ok = 0;
+                let w = in_widen(sf_rthi[f]);
+                if in_rwn[f] >= IN_WIDEN || w >= T0_U64_MAX {
+                    in_raok[f] = 0;
+                } else {
+                    in_rahi[f] = w;
+                    in_rwn[f] = in_rwn[f] + 1;
+                }
+            }
+        }
+        f = f + 1;
+    }
+    return ok;
+}
+
+// The least threshold at least x (T0_U64_MAX none).
+@total fn in_widen(x: u64) -> u64 {
+    let b = T0_U64_MAX;
+    let i = 0;
+    while i < in_nthr && i < IN_THR fuel IN_THR {
+        let t = in_thr[i];
+        if t >= x && t < b {
+            b = t;
+        }
+        i = i + 1;
+    }
+    return b;
+}
+
+@total fn in_thr_add(c: u64) -> u64 {
+    if in_nthr < IN_THR {
+        in_thr[in_nthr] = c;
+        in_nthr = in_nthr + 1;
+    }
+    return 0;
+}
+
+@total fn in_thr_init() -> u64 {
+    in_nthr = 0;
+    let s = 0;
+    while s < SYM_CAP fuel SYM_CAP {
+        if cn_def[s] != 0 {
+            let c = cn_val[s];
+            if c < T0_U64_MAX {
+                in_thr_add(c);
+                if c > 0 {
+                    in_thr_add(c - 1);
+                }
+            }
+        }
+        s = s + 1;
+    }
     return 0;
 }
 
@@ -407,6 +615,29 @@ fn tl0c_infer0() -> u64 {
     put_num(li);
     put(' ');
     put_num(lu);
+    put(10);
+    // "bounds R P B": the prepass's rounds, 1 when its guesses were
+    // proven, the vars whose loads take a bound.
+    let nb = 0;
+    let s = 0;
+    while s < SYM_CAP fuel SYM_CAP {
+        if in_vtop[s] == 0 && in_vhi[s] != 0 {
+            nb = nb + 1;
+        }
+        s = s + 1;
+    }
+    put('b');
+    put('o');
+    put('u');
+    put('n');
+    put('d');
+    put('s');
+    put(' ');
+    put_num(in_nrnd);
+    put(' ');
+    put_num(in_proved);
+    put(' ');
+    put_num(nb);
     put(10);
     flush();
     return 0;

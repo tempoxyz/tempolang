@@ -202,6 +202,11 @@ fn na_bh_note(env: u64) -> u64 {
 }
 
 // The node's block-hash ring (node/iface.tl, not checked yet).
+// The pipelined builder's executor with deferred sealing (node/import.tl
+// imp_b_defer): 1 never answers BLOCKHASH from the history contract's
+// storage, whose slots may hold provisional hashes there.
+var na_bh_nohist: u64;
+
 @trusted("node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring") fn na_bh_put(n: u64, h32: u64) -> u64 {
     return if_bh_put(n, h32);
 }
@@ -216,7 +221,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
         w_from_be(d, h, 0, 32);
         return 1;
     }
-    if na_full_state == 1 {
+    if na_full_state == 1 && na_bh_nohist == 0 {
         let a = na_hist_addr(na_tw(5));
         let k = na_hist_key(na_tw(6), n);
         let v = na_tw(7);
@@ -563,12 +568,11 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
 
 // The block's batched write-back (tempo.tl tp_bat_end), and the tx's effects
 // back to the node state (tempo.tl tp_write_back: deletions via
-// state_destroy first, then live accounts and changed slots); tempo.tl is
-// not checked yet.
-@trusted("tempo.tl's tp_bat_end: the block's batched write-back to the node state") fn na_bat_end() -> u64 {
+// state_destroy first, then live accounts and changed slots).
+fn na_bat_end() -> u64 {
     return tp_bat_end();
 }
 
-@trusted("tempo.tl's tp_write_back: the tx's state changes back to the node state") fn na_write_back() -> u64 {
+fn na_write_back() -> u64 {
     return tp_write_back();
 }

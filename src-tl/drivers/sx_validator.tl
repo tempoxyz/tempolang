@@ -176,6 +176,12 @@ var vd_active_from: u64;
 var vd_verbose: u64;
 var vd_restored: u64;
 var vd_nmsg: u64;
+// Messages handled in a row before transaction intake gets its slice
+// anyway (main), and the longest loop turn since the last stats line (ms,
+// the network wait not counted).
+const VD_BURST = 8;
+var vd_busy_max: u64;
+var vd_m_busy: [u8; 16] = " busy_max_ms ";
 
 // Epochs: the current epoch's outcome (participants, polynomial, the DKG
 // round it runs), the next one's once its boundary block arrived.
@@ -1458,7 +1464,7 @@ var vd_chase_ep: u64;
     return U64_ALL;
 }
 
-fn vd_cand_find(d: u64) -> u64 {
+@total fn vd_cand_find(d: u64) -> u64 {
     let c = 0;
     while c < VD_NC fuel VD_NC {
         if vd_cand_n[c] != 0 && ep_eq(vd_cand_dig + 32 * c, d, 32) == 1 {
@@ -1622,7 +1628,7 @@ fn vd_cert_later(now: u64) -> u64 {
     return 0;
 }
 
-fn vd_put_epoch_line() -> u64 {
+@total fn vd_put_epoch_line() -> u64 {
     put('E');
     put(' ');
     put_num(vd_epoch);
@@ -2408,6 +2414,9 @@ fn vd_stats() -> u64 {
     na_enum(vd_ep_h);
     na_eput(47);
     na_enum(vd_hasshare);
+    na_eputs(bufaddr(vd_m_busy));
+    na_enum(vd_busy_max);
+    vd_busy_max = 0;
     na_eputs(bufaddr(vd_m_dkg));
     na_enum(vd_ch5);
     na_eput(47);
@@ -2676,11 +2685,30 @@ fn main() -> u64 {
     let last_stat = now;
     let last_tick = now;
     let wait = 20;
+    let burst = 0;
+    let ihot = 0;
     while now < start + secs * 1000 fuel 4294967296 {
         let got = np_poll(wait);
         now = sk_now_ms();
-        // a busy node (its RPC, node/val_rpc.tl vr_poll) waits less
+        let t_poll = now;
+        // Consensus first: transaction intake (the queue of peers'
+        // transactions and the RPC's requests, node/val_glue.tl
+        // node_intake, about 2 ms a call) runs only when no message was
+        // waiting, or after VD_BURST messages in a row, so a vote, block
+        // or certificate waits behind at most one intake slice, never
+        // behind the flood. Channel 6 below only queues.
+        if got == 0 || burst >= VD_BURST {
+            burst = 0;
+            ihot = node_intake(now);
+            now = sk_now_ms();
+        } else {
+            burst = burst + 1;
+        }
+        // a busy node (its intake, its RPC) waits less
         let hot = node_idle(now);
+        if ihot > hot {
+            hot = ihot;
+        }
         wait = 20;
         if hot == 2 {
             wait = 0;
@@ -2803,6 +2831,10 @@ fn main() -> u64 {
         }
         if jpath != 0 && sx_jlen[0] > SX_JCAP / 2 {
             jr_compact(vd_jcur);
+        }
+        let busy = sk_now_ms() - t_poll;
+        if busy > vd_busy_max {
+            vd_busy_max = busy;
         }
         if now >= last_stat + 10000 {
             last_stat = now;

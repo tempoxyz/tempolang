@@ -479,7 +479,7 @@ fn p384j_gen_mul(m: u64, n0: u64) -> u64 {
 
 // d = a^2 / 2^384 mod p (see the header): t0 at [rsp], t1..t11 in r9..r15,
 // rbx, rbp, rcx, r8 while the square is built.
-fn p384j_gen_sqr() -> u64 {
+@total fn p384j_gen_sqr() -> u64 {
     let f = p384j_entry();
     p384j_q[0] = 99;
     p384j_q[1] = 9;
@@ -576,7 +576,7 @@ fn p384j_gen_sqr() -> u64 {
 }
 
 // d = a + b mod p (sub = 0) or a - b mod p (sub = 1).
-fn p384j_gen_addsub(sub: u64) -> u64 {
+@total fn p384j_gen_addsub(sub: u64) -> u64 {
     let f = p384j_entry();
     let i = 0;
     while i < 8 fuel 8 {
