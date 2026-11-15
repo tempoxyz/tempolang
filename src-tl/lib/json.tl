@@ -943,7 +943,7 @@ const JS_NONE = 18446744073709551615;
 //   J_ARR: a = element count, b = children (1 word per element)
 //   J_STR: a, b = input offsets of the bytes between the quotes (escapes are
 //          kept as written: the test files hold none in the fields we read),
-//          c = cached j_hex_bytes buffer (0 until first asked)
+//          c = cached j_hex_bytes buffer, its length in the word before (0 until first asked)
 //   J_NUM: a, b = input offsets of the number's text
 //   J_TRUE, J_FALSE, J_NULL: no payload
 // Keys are matched against byte buffers: j_get_buf(obj, buf, n), or a
@@ -1527,16 +1527,20 @@ fn j_hex_u64(n: u64) -> u64 {
 }
 
 // The "0x.." node's bytes in an arena buffer of j_hex_len(n) bytes, decoded
-// once and cached in the node.
-@trusted("decodes into an arena buffer of j_hex_len bytes; raw loads of the node's digits") fn j_hex_bytes(n: u64) -> u64 {
+// once and cached in the node. The word before the bytes holds their length,
+// checked on every cached return.
+@trusted("decodes into an arena buffer of j_hex_len bytes, after a word holding that length; a cached buffer is returned only when its length word equals j_hex_len(n); raw loads of the node's digits") fn j_hex_bytes(n: u64) -> u64 {
     let d = j_hex_digits(n);
     let p = j_node(n);
+    let m = (d + 1) / 2;
     let c = load64(p + 24);
     if c != 0 {
+        if c < 8 || load64(c - 8) != m { rt_fatal(99); return 0; }
         return c;
     }
-    let m = (d + 1) / 2;
-    let buf = arena_alloc(m + 8);
+    let a = arena_alloc(m + 16);
+    store64(a, m);
+    let buf = a + 8;
     let s = j_in + j_start(n) + 2;
     let i = 0;
     let o = 0;
