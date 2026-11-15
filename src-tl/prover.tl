@@ -146,10 +146,15 @@ var p_over: u64;
 // u64, else binary gcd.
 fn p_gcd() -> u64 {
     if ga_hi == 0 && gb_hi == 0 {
-        while gb_lo != 0 fuel 200 {
+        let it = 0;
+        while gb_lo != 0 && it < 200 fuel 200 {
             let t = ga_lo % gb_lo;
             ga_lo = gb_lo;
             gb_lo = t;
+            it = it + 1;
+        }
+        if gb_lo != 0 {
+            rt_fatal(1);
         }
         return 0;
     }
@@ -159,13 +164,25 @@ fn p_gcd() -> u64 {
         p_shr_b();
         shift = shift + 1;
     }
-    while (ga_lo & 1) == 0 fuel 128 {
+    let sa = 0;
+    while (ga_lo & 1) == 0 && sa < 128 fuel 128 {
         p_shr_a();
+        sa = sa + 1;
     }
-    while gb_lo != 0 || gb_hi != 0 fuel 1000 {
-        while (gb_lo & 1) == 0 fuel 128 {
+    if (ga_lo & 1) == 0 {
+        rt_fatal(1);
+    }
+    let it = 0;
+    while (gb_lo != 0 || gb_hi != 0) && it < 1000 fuel 1000 {
+        let sb = 0;
+        while (gb_lo & 1) == 0 && sb < 128 fuel 128 {
             p_shr_b();
+            sb = sb + 1;
         }
+        if (gb_lo & 1) == 0 {
+            rt_fatal(1);
+        }
+        it = it + 1;
         if ga_hi > gb_hi || (ga_hi == gb_hi && ga_lo > gb_lo) {
             let t = ga_lo;
             ga_lo = gb_lo;
@@ -319,14 +336,26 @@ fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
 // new (HashSet::insert).
 fn p_insert(b: u64, n: u64) -> u64 {
     let h = p_hash(b);
-    while p_hs[h] != 0 fuel HS {
+    let probes = 0;
+    if h >= HS {
+        rt_fatal(1);
+    }
+    while probes < HS && p_hs[h] != 0 fuel HS {
         if h >= HS {
             rt_fatal(1);
         }
-        if p_row_eq(p_nl[p_hs[h] - 1], b) {
+        let hv = p_hs[h];
+        if hv == 0 || hv > MAX_ROWS {
+            rt_fatal(1);
+        }
+        if p_row_eq(p_nl[hv - 1], b) {
             return 0;
         }
         h = (h + 1) & HS_MASK;
+        probes = probes + 1;
+    }
+    if probes >= HS {
+        rt_fatal(1);
     }
     p_hs[h] = n + 1;
     if p_nh >= MAX_ROWS {
@@ -523,7 +552,12 @@ fn p_set_aside(n: u64) -> u64 {
                 ph_col[n_ph] = p_col[u];
                 ph_rows[n_ph] = pos + neg;
                 ph_alive[n_ph] = 1;
-                ph_live_rows = ph_live_rows + pos + neg;
+                let pn = pos + neg;
+                let lr = ph_live_rows;
+                if lr > U64_MAX - pn {
+                    rt_fatal(1);
+                }
+                ph_live_rows = lr + pn;
                 n_ph = n_ph + 1;
                 any = 1;
             }
@@ -687,7 +721,8 @@ fn p_infeasible(n: u64) -> u64 {
                                 return 1;
                             }
                         } else if p_insert(top, nn) {
-                            if nn + ph_live_rows >= MAX_ROWS {
+                            let lr = ph_live_rows;
+                            if lr >= MAX_ROWS || nn >= MAX_ROWS - lr {
                                 return 0;
                             }
                             if nn >= MAX_ROWS {

@@ -32,8 +32,15 @@
 var total_len: u64;
 
 fn skip_ws() -> u64 {
-    while ip < total_len && ip < MAX_SRC && (src[ip] == ' ' || src[ip] == '\n' || src[ip] == '\t' || src[ip] == '\r') fuel MAX_SRC {
+    let fk35 = 0;
+    while fk35 < MAX_SRC && ip < total_len && ip < MAX_SRC && (src[ip] == ' ' || src[ip] == '\n' || src[ip] == '\t' || src[ip] == '\r') fuel MAX_SRC {
         ip = ip + 1;
+        fk35 = fk35 + 1;
+    }
+    if fk35 >= MAX_SRC {
+        if ip < total_len && ip < MAX_SRC && (src[ip] == ' ' || src[ip] == '\n' || src[ip] == '\t' || src[ip] == '\r') {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -41,9 +48,32 @@ fn skip_ws() -> u64 {
 fn get_num() -> u64 {
     skip_ws();
     let v = 0;
-    while ip < total_len && ip < MAX_SRC && src[ip] >= '0' && src[ip] <= '9' fuel 21 {
-        v = v * 10 + (src[ip] - '0');
-        ip = ip + 1;
+    let fk44 = 0;
+    while fk44 < 21 && ip < total_len && ip < MAX_SRC && src[ip] >= '0' && src[ip] <= '9' fuel 21 {
+        let ipc = ip;
+        let c = src[ipc];
+        if c < '0' || c > '9' {
+            fail(K_LIMIT, 0);
+        }
+        let d = c - '0';
+        if v > 1844674407370955161 {
+            fail(K_LIMIT, 0);
+        }
+        if v < 1844674407370955161 {
+            v = v * 10 + d;
+        } else {
+            if d > 5 {
+                fail(K_LIMIT, 0);
+            }
+            v = (U64_MAX - 5) + d;
+        }
+        ip = ipc + 1;
+        fk44 = fk44 + 1;
+    }
+    if fk44 >= 21 {
+        if ip < total_len && ip < MAX_SRC && src[ip] >= '0' && src[ip] <= '9' {
+            fail(K_LIMIT, 0);
+        }
     }
     return v;
 }
@@ -494,7 +524,8 @@ fn ir_go() -> u64 {
     len = total_len;
     interp_init();
     ip = z + 1;
-    while 1 fuel MAX_SRC {
+    let fk497 = 0;
+    while fk497 < MAX_SRC fuel MAX_SRC {
         skip_ws();
         if ip >= total_len || ip >= MAX_SRC {
             break;
@@ -515,6 +546,10 @@ fn ir_go() -> u64 {
             flush();
             rt_fatal(4);
         }
+        fk497 = fk497 + 1;
+    }
+    if fk497 >= MAX_SRC {
+        fail(K_LIMIT, 0);
     }
     flush();
     return 0;

@@ -152,7 +152,8 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
     }
     let mask = tab_cap - 1;
     let i = key_hash(s, k0, k1) & mask;
-    while 1 fuel MAX_TAB {
+    let fk155 = 0;
+    while fk155 < MAX_TAB fuel MAX_TAB {
         let e = ent(i);
         if load64(e) == 0 {
             if !ins {
@@ -183,6 +184,10 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
             return e;
         }
         i = (i + 1) & mask;
+        fk155 = fk155 + 1;
+    }
+    if fk155 >= MAX_TAB {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -678,7 +683,8 @@ fn journal(s: u64) -> u64 {
 }
 
 fn rollback() -> u64 {
-    while jr_n > 0 fuel MAX_STMTS {
+    let fk681 = 0;
+    while fk681 < MAX_STMTS && jr_n > 0 fuel MAX_STMTS {
         jr_n = jr_n - 1;
         let e = jr + jr_n * JR_WORDS * 8;
         let j = 0;
@@ -689,12 +695,19 @@ fn rollback() -> u64 {
             j = j + 1;
         }
         st_put(load64(e), IS_K0, IS_K1, IS_V);
+        fk681 = fk681 + 1;
+    }
+    if fk681 >= MAX_STMTS {
+        if jr_n > 0 {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
 
 fn exec_block(s: u64) -> u64 {
-    while s < MAX_STMTS fuel MAX_STMTS {
+    let fk697 = 0;
+    while fk697 < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             fail(K_LIMIT, 0);
         }
@@ -817,6 +830,12 @@ fn exec_block(s: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         s = s_next[s];
+        fk697 = fk697 + 1;
+    }
+    if fk697 >= MAX_STMTS {
+        if s < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }

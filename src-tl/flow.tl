@@ -96,7 +96,7 @@ var pw_e: [u64; FL_MAX_PW];
 fn fl_say(k: u64) -> u64 {
     let i = 0;
     let n = 0;
-    while n < k && n < 1024 fuel 1024 {
+    while n < k && n < 1024 && i < 1024 fuel 1024 {
         if i >= 1024 {
             fail(K_LIMIT, 0);
         }
@@ -108,12 +108,12 @@ fn fl_say(k: u64) -> u64 {
     if i >= 1024 {
         fail(K_LIMIT, 0);
     }
-    while fl_strs[i] != 0 fuel 1024 {
-        if i >= 1024 {
-            fail(K_LIMIT, 0);
-        }
+    while i < 1024 && fl_strs[i] != 0 fuel 1024 {
         put(fl_strs[i]);
         i = i + 1;
+    }
+    if i >= 1024 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -160,9 +160,12 @@ fn fl_ctx_text() -> u64 {
 fn fl_head(line: u64) -> u64 {
     fl_nd = ck_inc(fl_nd);
     let i = 0;
-    while load8(fl_path + i) != 0 fuel 4096 {
+    while i < 4096 && load8(fl_path + i) != 0 fuel 4096 {
         put(load8(fl_path + i));
         i = i + 1;
+    }
+    if i >= 4096 {
+        fail(K_LIMIT, 0);
     }
     put(':');
     put_num(line);
@@ -265,8 +268,11 @@ fn fl_range(a: u64, b: u64) -> u64 {
     while i < b && i < MAX_TOKS fuel MAX_TOKS {
         if tk_tag[i] != T_IDENT {
             i = i + 1;
-        } else if fl_word(i, 3) && tk_tag[i + 1] == T_LPAREN {
+        } else if fl_word(i, 3) && fl_tag(i + 1) == T_LPAREN {
             let c = fl_close(i + 1);
+            if c >= MAX_TOKS || c <= i {
+                fail(K_LIMIT, 0);
+            }
             if !fl_dec {
                 fl_head(tk_line[i]);
                 fl_say(FS_DECL);
@@ -332,7 +338,7 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
     }
     let i = gd_at[g];
     while i < b && i < MAX_TOKS fuel MAX_TOKS {
-        if fl_word(i, 3) && tk_tag[i + 1] == T_LPAREN {
+        if fl_word(i, 3) && fl_tag(i + 1) == T_LPAREN {
             fl_head(tk_line[i]);
             fl_say(FS_DGUARD);
             put_src(gd_s[g], gd_e[g]);
@@ -345,6 +351,22 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
 }
 
 // The first token at or after t with tag tag.
+// Token t's tag (t inside the token arrays).
+@total fn fl_tag(t: u64) -> u64 {
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    return tk_tag[t];
+}
+
+// The next token at or after t: below MAX_TOKS.
+@total fn fl_next(t: u64) -> u64 {
+    if t >= MAX_TOKS - 1 {
+        fail(K_LIMIT, 0);
+    }
+    return t + 1;
+}
+
 @total fn fl_find(t: u64, tag: u64) -> u64 {
     let i = t;
     while i < n_tok && tk_tag[i] != tag fuel MAX_TOKS {
@@ -354,14 +376,19 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
 }
 
 fn fl_block(t: u64, pc: u64) -> u64 {
-    let i = t + 1;
+    let i = fl_next(t);
     if i >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
-    while tk_tag[i] != T_RBRACE fuel MAX_TOKS {
+    let steps = 0;
+    while steps < MAX_TOKS && fl_tag(i) != T_RBRACE fuel MAX_TOKS {
         i = fl_stmt(i, pc);
+        steps = steps + 1;
     }
-    return i + 1;
+    if steps >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    return fl_next(i);
 }
 
 // Note a require whose condition is labeled l (statement tokens a..b).
@@ -388,7 +415,7 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
         }
         let semi = fl_find(el, T_SEMI);
         fl_abort(fl_join(fl_range(t + 1, el), pc), line, t, semi);
-        return semi + 1;
+        return fl_next(semi);
     }
     if is_kw(t, W_LET) {
         let semi = fl_find(t, T_SEMI);
@@ -402,7 +429,7 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
             lc_lab[n_lc] = l;
             n_lc = n_lc + 1;
         }
-        return semi + 1;
+        return fl_next(semi);
     }
     if is_kw(t, W_IF) {
         let b = fl_find(t, T_LBRACE);
@@ -414,10 +441,11 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
         let npc = fl_join(pc, l);
         let n = fl_block(b, npc);
         if is_kw(n, W_ELSE) {
-            if is_kw(n + 1, W_IF) {
-                n = fl_stmt(n + 1, npc);
+            let n1 = fl_next(n);
+            if is_kw(n1, W_IF) {
+                n = fl_stmt(n1, npc);
             } else {
-                n = fl_block(n + 1, npc);
+                n = fl_block(n1, npc);
             }
         }
         fl_pcl = saved;
@@ -429,7 +457,7 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
     if a >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
-    while tk_tag[a] != T_ASSIGN && tk_tag[a] != T_PLUS_ASSIGN && tk_tag[a] != T_MINUS_ASSIGN && a < n_tok fuel MAX_TOKS {
+    while a < n_tok && tk_tag[a] != T_ASSIGN && tk_tag[a] != T_PLUS_ASSIGN && tk_tag[a] != T_MINUS_ASSIGN fuel MAX_TOKS {
         a = a + 1;
     }
     let semi = fl_find(a, T_SEMI);
@@ -494,7 +522,7 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
             fl_end();
         }
     }
-    return semi + 1;
+    return fl_next(semi);
 }
 
 fn fl_op(o: u64) -> u64 {
