@@ -16,9 +16,9 @@
 var fi_tab: [u64; 256];
 var fi_ready: u64;
 var fi_blocks: [u64; 64];
-var fi_nb: u64;
+@range(64) var fi_nb: u64;
 var fi_times: [u64; 64];
-var fi_nt: u64;
+@range(64) var fi_nt: u64;
 var fi_next: u64;
 var fi_be: [u8; 8];
 
@@ -48,10 +48,15 @@ var fi_be: [u8; 8];
 // CRC-32 of crc's message followed by addr[0..n] (crc 0 for a new one).
 fn fi_crc(addr: u64, n: u64, crc: u64) -> u64 {
     fi_init();
+    if n > 1099511627776 {
+        // the loop's fuel ran out
+        rt_fatal(70);
+        return 0;
+    }
     let c = crc ^ 0xffffffff;
     let i = 0;
     while i < n fuel 1099511627776 {
-        c = fi_tab[(c ^ load8(addr + i)) & 255] ^ (c >> 8);
+        c = fi_tab[(c ^ mem_ld8(addr, n, i)) & 255] ^ (c >> 8);
         i = i + 1;
     }
     return c ^ 0xffffffff;
@@ -66,6 +71,11 @@ fn fi_crc(addr: u64, n: u64, crc: u64) -> u64 {
 // Insert v into fi_blocks (w = 0) or fi_times (w = 1), kept sorted,
 // skipping duplicates; at most 64 each.
 fn fi_get(w: u64, i: u64) -> u64 {
+    if i >= 64 {
+        // the array index trapped
+        rt_fatal(70);
+        return 0;
+    }
     if w == 0 {
         return fi_blocks[i];
     }
@@ -73,6 +83,11 @@ fn fi_get(w: u64, i: u64) -> u64 {
 }
 
 fn fi_put(w: u64, i: u64, v: u64) -> u64 {
+    if i >= 64 {
+        // the array index trapped
+        rt_fatal(70);
+        return 0;
+    }
     if w == 0 {
         fi_blocks[i] = v;
     } else {
@@ -82,6 +97,11 @@ fn fi_put(w: u64, i: u64, v: u64) -> u64 {
 }
 
 fn fi_ins(w: u64, n: u64, v: u64) -> u64 {
+    if n > 64 {
+        // fi_get(w, 64) trapped
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 64 {
         let x = fi_get(w, i);
@@ -93,13 +113,16 @@ fn fi_ins(w: u64, n: u64, v: u64) -> u64 {
         }
         i = i + 1;
     }
-    if n == 64 {
+    if n >= 64 {
         return n;
     }
     let j = n;
-    while j > i fuel 64 {
+    // j - i <= n < 64 shifts
+    let t = 0;
+    while t < 64 && j > i fuel 64 {
         fi_put(w, j, fi_get(w, j - 1));
         j = j - 1;
+        t = t + 1;
     }
     fi_put(w, i, v);
     return n + 1;
@@ -109,12 +132,22 @@ fn fi_add_block(v: u64) -> u64 {
     if v == 0 {
         return 0;
     }
-    fi_nb = fi_ins(0, fi_nb, v);
+    let n = fi_ins(0, fi_nb, v);
+    if n > 64 {
+        rt_fatal(70);
+        return 0;
+    }
+    fi_nb = n;
     return 0;
 }
 
 fn fi_add_time(v: u64) -> u64 {
-    fi_nt = fi_ins(1, fi_nt, v);
+    let n = fi_ins(1, fi_nt, v);
+    if n > 64 {
+        rt_fatal(70);
+        return 0;
+    }
+    fi_nt = n;
     return 0;
 }
 
@@ -130,8 +163,10 @@ fn fi_upd(crc: u64, v: u64) -> u64 {
 fn fi_compute(genesis: u64, gtime: u64, head: u64, htime: u64) -> u64 {
     let h = fi_crc(genesis, 32, 0);
     fi_next = 0;
+    let nb = fi_nb;
+    let nt = fi_nt;
     let i = 0;
-    while i < fi_nb fuel 64 {
+    while i < nb fuel 64 {
         let f = fi_blocks[i];
         if f > head {
             fi_next = f;
@@ -141,7 +176,7 @@ fn fi_compute(genesis: u64, gtime: u64, head: u64, htime: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < fi_nt fuel 64 {
+    while i < nt fuel 64 {
         let f = fi_times[i];
         if f > gtime {
             if f > htime {
@@ -170,9 +205,15 @@ var fi_tm: [u64; 129];
 fn fi_all(genesis: u64, gtime: u64) -> u64 {
     let h = fi_crc(genesis, 32, 0);
     fi_hs[0] = h;
+    let nb = fi_nb;
+    let nt = fi_nt;
     let k = 0;
     let i = 0;
-    while i < fi_nb fuel 64 {
+    while i < nb fuel 64 {
+        if k >= 128 {
+            rt_fatal(70);
+            return 0;
+        }
         k = k + 1;
         h = fi_upd(h, fi_blocks[i]);
         fi_hs[k] = h;
@@ -181,8 +222,12 @@ fn fi_all(genesis: u64, gtime: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < fi_nt fuel 64 {
+    while i < nt fuel 64 {
         if fi_times[i] > gtime {
+            if k >= 128 {
+                rt_fatal(70);
+                return 0;
+            }
             k = k + 1;
             h = fi_upd(h, fi_times[i]);
             fi_hs[k] = h;
@@ -195,6 +240,11 @@ fn fi_all(genesis: u64, gtime: u64) -> u64 {
 }
 
 fn fi_passed(i: u64, head: u64, htime: u64) -> u64 {
+    if i >= 129 {
+        // the array index trapped
+        rt_fatal(70);
+        return 0;
+    }
     if fi_tm[i] == 1 {
         return fi_fs[i] <= htime;
     }
@@ -203,9 +253,17 @@ fn fi_passed(i: u64, head: u64, htime: u64) -> u64 {
 
 fn fi_validate(genesis: u64, gtime: u64, head: u64, htime: u64, rhash: u64, rnext: u64) -> u64 {
     let k = fi_all(genesis, gtime);
+    if k > 128 {
+        rt_fatal(70);
+        return 0;
+    }
     let c = 0;
     while c < k && fi_passed(c + 1, head, htime) == 1 fuel 128 {
         c = c + 1;
+    }
+    if c > 128 {
+        rt_fatal(70);
+        return 0;
     }
     if rhash == fi_hs[c] {
         if rnext == 0 {
@@ -233,7 +291,8 @@ fn fi_validate(genesis: u64, gtime: u64, head: u64, htime: u64, rhash: u64, rnex
         i = i + 1;
     }
     i = c + 1;
-    while i <= k fuel 128 {
+    // k - c <= 128 turns
+    while i <= k fuel 129 {
         if rhash == fi_hs[i] {
             return FI_OK;
         }
@@ -241,4 +300,3 @@ fn fi_validate(genesis: u64, gtime: u64, head: u64, htime: u64, rhash: u64, rnex
     }
     return FI_INCOMPAT;
 }
-@legacy;

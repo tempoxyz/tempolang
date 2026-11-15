@@ -49,7 +49,7 @@ var sk_one: [u8; 8];
     return bufaddr(sk_addr);
 }
 
-fn sk_connect(ip: u64, port: u64) -> u64 {
+@trusted("socket(2) and connect(2) syscalls") fn sk_connect(ip: u64, port: u64) -> u64 {
     let fd = syscall6(SK_SOCKET, 2, 1, 0, 0, 0, 0);
     if sk_bad(fd) {
         return U64_ALL;
@@ -62,7 +62,7 @@ fn sk_connect(ip: u64, port: u64) -> u64 {
     return fd;
 }
 
-fn sk_listen(ip: u64, port: u64) -> u64 {
+@trusted("socket(2), setsockopt(2), bind(2) and listen(2) syscalls") fn sk_listen(ip: u64, port: u64) -> u64 {
     let fd = syscall6(SK_SOCKET, 2, 1, 0, 0, 0, 0);
     if sk_bad(fd) {
         return U64_ALL;
@@ -81,7 +81,7 @@ fn sk_listen(ip: u64, port: u64) -> u64 {
     return fd;
 }
 
-fn sk_accept(fd: u64) -> u64 {
+@trusted("accept(2) syscall") fn sk_accept(fd: u64) -> u64 {
     let r = syscall6(SK_ACCEPT, fd, 0, 0, 0, 0, 0);
     if sk_bad(r) {
         return U64_ALL;
@@ -91,7 +91,7 @@ fn sk_accept(fd: u64) -> u64 {
 
 // sendto(fd, buf, n, MSG_NOSIGNAL): a peer that closed or reset gives
 // EPIPE here (the caller drops it) instead of SIGPIPE killing the process.
-fn sk_write_all(fd: u64, buf: u64, n: u64) -> u64 {
+@trusted("sendto(2) loop from the caller's buffer buf..buf+n") fn sk_write_all(fd: u64, buf: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel 4294967296 {
         let r = syscall6(44, fd, buf + k, n - k, 16384, 0, 0);
@@ -104,7 +104,7 @@ fn sk_write_all(fd: u64, buf: u64, n: u64) -> u64 {
 }
 
 // poll for POLLIN (1): 1 readable (or hung up: the read tells), 0 timeout, 2 error.
-fn sk_wait(fd: u64, ms: u64) -> u64 {
+@trusted("poll(2) syscall on sk_pfd") fn sk_wait(fd: u64, ms: u64) -> u64 {
     sk_pfd[0] = fd & 255;
     sk_pfd[1] = (fd >> 8) & 255;
     sk_pfd[2] = (fd >> 16) & 255;
@@ -123,7 +123,7 @@ fn sk_wait(fd: u64, ms: u64) -> u64 {
     return 1;
 }
 
-fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
+@trusted("read(2) loop into the caller's buffer buf..buf+n") fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
     let k = 0;
     while k < n fuel 4294967296 {
         let w = sk_wait(fd, ms);
@@ -142,14 +142,14 @@ fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
     return 0;
 }
 
-fn sk_now_ms() -> u64 {
+@trusted("clock_gettime(2) syscall into sk_ts") fn sk_now_ms() -> u64 {
     syscall6(SK_CLOCK, 0, bufaddr(sk_ts), 0, 0, 0, 0);
     let s = load64(bufaddr(sk_ts));
     let ns = load64(bufaddr(sk_ts) + 8);
     return s * 1000 + ns / 1000000;
 }
 
-fn sk_random(buf: u64, n: u64) -> u64 {
+@trusted("getrandom(2) loop into the caller's buffer buf..buf+n") fn sk_random(buf: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel 1000000 {
         let r = syscall6(SK_GETRANDOM, buf + k, n - k, 0, 0, 0, 0);
@@ -161,10 +161,9 @@ fn sk_random(buf: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn sk_sleep_ms(ms: u64) -> u64 {
+@trusted("nanosleep(2) syscall on sk_ts") fn sk_sleep_ms(ms: u64) -> u64 {
     store64(bufaddr(sk_ts), ms / 1000);
     store64(bufaddr(sk_ts) + 8, (ms % 1000) * 1000000);
     syscall6(SK_NANOSLEEP, bufaddr(sk_ts), 0, 0, 0, 0, 0);
     return 0;
 }
-@legacy;
