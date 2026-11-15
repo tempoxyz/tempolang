@@ -5028,6 +5028,18 @@ state-gas reservoir.
   invariant still covers it: a scan that breaks before `p = p + 1` keeps
   p's bound (ok_loop_break_after, the shape of lib/json.tl's js_next). The
   sound fuzzer now sets a local to a literal before some of its breaks.
+  Two more checker gaps are closed. A loop whose counter is a tracked
+  global with a call in its body was accepted though the callee can store
+  the counter (reject_loop_down: reset() puts it back to 0, so the fuel
+  runs out); every store to the counter in the loop or the current
+  function now has to be seen, and a counting-down loop (x > T or x >= T
+  with x = x - K) gets its iteration bound from hi(x) and lo(T)
+  (ok_loop_down). A parameter or let named like a @capacity counter got
+  the counter's [0, N] at entry and after every call (reject_cap_shadow);
+  it is its own variable now, with no store checks or resets
+  (ok_cap_shadow). The sound fuzzer names f's first parameter g0 in some
+  @capacity programs (on main's previous checker, 32 of 1,000 such draws
+  failed; none now) and counts some loops on g0 itself.
   Main and the open seed-train branches (own-ab, onelang-cap, enum-fork,
   enum-types, spans if-join) each ran 2,000 programs of sound FEAT 0, 1, 2 and
   6 and caps FEAT 0 and 1: no unsound case, no over-strict one. CI runs
