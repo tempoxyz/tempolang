@@ -182,6 +182,18 @@ fn tempo_registered(addr_w: u64) -> u64 {
 
 // The TIP-1108 config commitment of account slot i (32 bytes, zero when
 // it has none): as loaded by tp_cc_load, or as tp_cc_set last wrote it.
+@trusted("tp_mb is 0 or the 128-byte block tp_init made (its only assignment); halts on 0") @span(return, 128) fn tp_mbb() -> u64 {
+    if tp_mb == 0 { rt_fatal(99); return 0; }
+    return tp_mb;
+}
+
+// The code tp_if_code fetched: if_code holds if_code_len bytes after it
+// returned IF_OK (the state interface's contract, set together).
+@trusted("if_code holds if_code_len bytes once tp_if_code returned IF_OK (the interface sets them together); halts unless n == if_code_len and if_code != 0") @span(return, n) fn tp_ifcode(n: u64) -> u64 {
+    if n != if_code_len || if_code == 0 { rt_fatal(99); return 0; }
+    return if_code;
+}
+
 fn tp_cc_ptr(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
@@ -2036,7 +2048,7 @@ fn px_wbegin(on: u64) -> u64 {
     if empty == 0 && tp_if_code(b + 64) == IF_OK && if_code_len != 0 {
         // the analysed copy kept by code hash (evm.tl ev_pac_get), else a
         // copy on the state heap for this transaction
-        let c = ev_pac_get(b + 64, if_code, if_code_len);
+        let c = ev_pac_get(span_sl(tp_mbb(), 128, 64, 32), tp_ifcode(if_code_len), if_code_len);
         if c == 0 {
             c = sx_halloc(if_code_len);
             sx_bytes_copy(c, if_code, if_code_len);

@@ -426,8 +426,13 @@ var sx_rs_cnt: u64;      // 1024 words
     return sx_n > SX_MAXA / 2 || sx_sn > SX_MAXS / 2 || sx_htop > SX_HEAP / 2;
 }
 
+@trusted("sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0") @span(return, SX_HEAP) fn sx_heapb() -> u64 {
+    if sx_heap == 0 { rt_fatal(97); return 0; }
+    return sx_heap;
+}
+
 // Bytes on the state heap (code); reset by sx_reset.
-@total fn sx_halloc(n: u64) -> u64 {
+@span(return, n) fn sx_halloc(n: u64) -> u64 {
     let t = sx_htop;
     let room = SX_HEAP - t;
     if n > room {
@@ -437,7 +442,7 @@ var sx_rs_cnt: u64;      // 1024 words
     if m > room {
         rt_fatal(97); return 0;
     }
-    let a = sx_heap + t;
+    let a = span_sl(sx_heapb(), SX_HEAP, t, n);
     sx_htop = SX_HEAP - (room - m);
     return a;
 }

@@ -317,7 +317,7 @@ fn tz_apply_auths() -> u64 {
                 sx_refund_add(gp(GP_AUTH_REFUND));
             }
             if w_is_zero(a + 32) {
-                sx_set_code(auth, tz_ab, 0);
+                sx_set_code(auth, span_sl(tz_abp(), 128, 0, 0), 0);
             } else {
                 span_st8(tz_abp(), 128, 0, 0xef);
                 span_st8(tz_abp(), 128, 1, 0x01);
