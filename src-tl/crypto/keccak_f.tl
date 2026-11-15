@@ -185,4 +185,3 @@
     kst[24] = a24;
     return 0;
 }
-@legacy;

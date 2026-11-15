@@ -42,7 +42,7 @@
 const S2_M32 = 4294967295;
 
 var s2k: [u64; 64];
-var s2h: [u64; 8];
+@range(4294967295) var s2h: [u64; 8];
 var s2w: [u64; 64];
 var s2blk: [u8; 64];
 var s2out: [u8; 32];
@@ -83,6 +83,7 @@ var s2_jit_st: u64;        // its state (xjn_st: H || K || count || shuffle)
 // ct-public: p
 // s2w[0..16] = the 64 bytes at arena address p as big-endian 32-bit
 // words: load64 is little-endian, so swap the bytes inside each half.
+@span(p, 64)
 fn ct_sha256_load(p: u64) -> u64 {
     let v = 0;
     v = load64(p + 0);
@@ -584,7 +585,7 @@ fn ct_sha256_block() -> u64 {
 // n bytes from arena address src to dst, 8 at a time (n public).
 // ct-entry
 // ct-public: dst src n
-fn sha256_copy(dst: u64, src: u64, n: u64) -> u64 {
+@trusted("copies n bytes between caller buffers src and dst") fn sha256_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while n - i >= 8 fuel 8 {
         store64(dst + i, load64(src + i));
@@ -602,7 +603,7 @@ fn sha256_copy(dst: u64, src: u64, n: u64) -> u64 {
 // the tl0 rounds.
 // ct-entry
 // ct-public: p n
-fn sha256_blocks(p: u64, n: u64) -> u64 {
+@trusted("compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds") fn sha256_blocks(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -730,7 +731,7 @@ fn sha256_blocks(p: u64, n: u64) -> u64 {
     return sha256_final();
 }
 
-fn sha256_to(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("hashes n bytes of caller memory at src into the 32 bytes at dst") fn sha256_to(src: u64, n: u64, dst: u64) -> u64 {
     sha256_mem(src, n);
     let out = bufaddr(s2out);
     store64(dst, load64(out));
@@ -739,4 +740,3 @@ fn sha256_to(src: u64, n: u64, dst: u64) -> u64 {
     store64(dst + 24, load64(out + 24));
     return 0;
 }
-@legacy;
