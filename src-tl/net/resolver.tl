@@ -456,6 +456,16 @@ var rv_m: u64;
     return 1;
 }
 
+// The k bytes at p inside b's span of n bytes (halts unless b <= p and
+// they fit).
+@span(b, n, return, k) fn rv_at(b: u64, n: u64, p: u64, k: u64) -> u64 {
+    if p < b {
+        rt_fatal(70);
+        return rv_sl(b, n, 0, k);
+    }
+    return rv_sl(b, n, p - b, k);
+}
+
 @span(dst, n, src, n) fn rv_cpy(dst: u64, src: u64, n: u64) -> u64 {
     if n > 4294967296 {
         // the copy's fuel ran out
@@ -707,7 +717,7 @@ fn rv_key(k: u64) -> u64 {
                 rv_trie_cut(m);
                 return 0;
             }
-            if mem_ld8(rv_sl(b, bn, ro - b, rl), rl, 0) >= 0x80 {
+            if mem_ld8(rv_at(b, bn, ro, rl), rl, 0) >= 0x80 {
                 rv_trie_cut(m);
                 return 0;
             }
@@ -814,7 +824,7 @@ sealed BodyOk = rv_body_ok;
         return 0;
     }
     keccak256(te, oe - te, bufaddr(rv_broot));
-    if rv_root_eq(rv_sl(b, n, om - b, 33), rv_broot) == 0 {
+    if rv_root_eq(rv_at(b, n, om, 33), rv_broot) == 0 {
         return 0;
     }
     if wdr == 0 {
@@ -825,11 +835,11 @@ sealed BodyOk = rv_body_ok;
         if oe == be || rlp_list(oe, be) != 0 || rd_end != be {
             return 0;
         }
-        if rv_list_root(b, n, oe, be, 0, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_sl(b, n, wdr - b, 33), rv_broot) == 0 {
+        if rv_list_root(b, n, oe, be, 0, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_at(b, n, wdr, 33), rv_broot) == 0 {
             return 0;
         }
     }
-    if rv_list_root(b, n, he, te, 1, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_sl(b, n, txr - b, 33), rv_broot) == 0 {
+    if rv_list_root(b, n, he, te, 1, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_at(b, n, txr, 33), rv_broot) == 0 {
         return 0;
     }
     return 1;
@@ -1200,7 +1210,7 @@ fn rv_bf_check(m: u64) -> u64 {
     e = bs_by_height(rv_add(rv_bf_h, 1));
     if e != U64_ALL {
         let r = rv_lbufg();
-        if bs_read(e, r, RV_LBUFN) == 0 || rv_binfo(rv_rec_blk(r), bs_bl) == 0 || rv_eq(rv_bparg(), rv_bf_digg()) == 0 {
+        if bs_read(e, r, RV_LBUFN) == 0 || rv_binfo(rv_sl(r, RV_LBUFN, BS_HDR + bs_cl, bs_bl), bs_bl) == 0 || rv_eq(rv_bparg(), rv_bf_digg()) == 0 {
             return 0;
         }
     }
@@ -1363,7 +1373,7 @@ fn rv_local() -> u64 {
     if rlp_fixed(rd_off, ie, 32) != 0 {
         return 0;
     }
-    rv_cpy(rv_bparg(), rv_sl(b, n, rd_off - b, 32), 32);
+    rv_cpy(rv_bparg(), rv_at(b, n, rd_off, 32), 32);
     p = rd_end;
     // ommers hash, beneficiary, state, transactions and receipts roots,
     // logs bloom, difficulty
@@ -2016,7 +2026,10 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
     if ncl > len || bo > mn || dg > mn {
         return 0;
     }
-    let b = mem_at(m, mn, bo);
+    if len - ncl > mn - bo {
+        return 0;
+    }
+    let b = rv_sl(rv_msgs(m, mn), mn, bo, len - ncl);
     if rv_block_hash(b, len - ncl, rv_got_digg()) == 0 {
         return 0;
     }
@@ -2081,7 +2094,7 @@ fn rv_match(from: u64) -> u64 {
         if rv_kind != 1 || off > n || off + len > n {
             return 0;
         }
-        let b = mem_at(m, n, off);
+        let b = rv_sl(m, n, off, len);
         if rv_block_hash(b, len, rv_got_digg()) == 0 {
             return 0;
         }
@@ -2119,7 +2132,7 @@ fn rv_match(from: u64) -> u64 {
         rv_retry(e, now);
         return 0;
     }
-    let b = mem_at(m, n, off);
+    let b = rv_sl(m, n, off, len);
     if rv_block_hash(b, len, rv_got_digg()) == 0 || rv_eq(rv_got_digg(), rv_digg() + 32 * e) == 0 {
         rv_bad = rv_inc(rv_bad);
         rv_retry(e, now);
