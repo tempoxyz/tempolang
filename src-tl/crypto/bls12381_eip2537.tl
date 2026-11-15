@@ -51,7 +51,9 @@ fn bls2537_init() -> u64 {
 }
 
 // 64-byte Fp at addr into Montgomery slot d; 0 on a bad encoding.
+@trusted("reads the 64 caller bytes at addr")
 @slots(fe, d)
+@pre(d < NSLOT)
 fn ep_fp_in(d: u64, addr: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
@@ -69,7 +71,9 @@ fn ep_fp_in(d: u64, addr: u64) -> u64 {
 }
 
 // Montgomery slot a as a 64-byte Fp at addr.
+@trusted("writes the 64 caller bytes at addr")
 @slots(fe, a)
+@pre(a < NSLOT)
 fn ep_fp_out(addr: u64, a: u64) -> u64 {
     ct_fp_from_mont(E_T, a);
     let i = 0;
@@ -85,6 +89,7 @@ fn ep_fp_out(addr: u64, a: u64) -> u64 {
     return 0;
 }
 
+@trusted("writes the n caller bytes at addr")
 fn ep_zero(addr: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 256 {
@@ -96,7 +101,9 @@ fn ep_zero(addr: u64, n: u64) -> u64 {
 
 // 128-byte G1 point at addr into projective d (3 slots); 0 with ep_err set
 // on a bad element or a point off the curve.
+@trusted("reads the 128 caller bytes at addr")
 @slots(fe, d)
+@pre(d < BFP_NS3)
 fn ep_g1_in(d: u64, addr: u64) -> u64 {
     let a = E_T + 1;
     if ep_fp_in(a, addr) == 0 || ep_fp_in(a + 1, addr + 64) == 0 {
@@ -127,7 +134,9 @@ fn ep_g1_out(addr: u64, p: u64) -> u64 {
 }
 
 // 256-byte G2 point at addr into projective d (6 slots).
+@trusted("reads the 256 caller bytes at addr")
 @slots(fe, d)
+@pre(d < BFP_NS6)
 fn ep_g2_in(d: u64, addr: u64) -> u64 {
     let a = E_T + 5;
     let i = 0;
@@ -192,6 +201,7 @@ fn ep_g2add(inp: u64, n: u64, out: u64) -> u64 {
 
 // E_TMP = k p for the public 32-byte big-endian scalar at s; p projective
 // G1 at E_PT. 4-bit fixed window over E_WIN + 3 j = j p.
+@trusted("reads the 32 caller scalar bytes at s")
 fn ep_g1_mul(s: u64) -> u64 {
     ct_g1_set_inf(E_WIN);
     ct_g1_copy(E_WIN + 3, E_PT);
@@ -225,6 +235,7 @@ fn ep_g1_mul(s: u64) -> u64 {
     return 0;
 }
 
+@trusted("reads the 32 caller scalar bytes at s")
 fn ep_g2_mul(s: u64) -> u64 {
     ct_g2_set_inf(E_WIN);
     ct_g2_copy(E_WIN + 6, E_PT);
@@ -305,10 +316,12 @@ const EM_X = 110;
 const EM_PR = 120;
 const EM_M32 = 4294967295;
 
-var em_w: [u64; 144];
+// 32-bit limbs
+@range(EM_M32) var em_w: [u64; 144];
 var em_naf: [u64; 24960];
-var em_nt: u64;
-var em_top: u64;
+// at most EM_G1T Straus terms (em_g1_terms / em_g2_terms flush first)
+@range(EM_G1T) var em_nt: u64;
+@range(EM_NS - 1) var em_top: u64;
 var em_ready: u64;
 
 fn em_setup() -> u64 {
@@ -391,6 +404,7 @@ fn em_cp(d: u64, s: u64, n: u64) -> u64 {
 }
 
 // K = the 32-byte big-endian scalar at s, mod r.
+@trusted("reads the 32 caller scalar bytes at s")
 fn em_load(s: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -458,9 +472,11 @@ fn em_mu(d: u64, den: u64) -> u64 {
 }
 
 // em_w[d..d+na+nb] = em_w[a..a+na] em_w[b..b+nb].
+@pre(d < 128 && a < 136 && na <= 9 && b < 137 && nb <= 8)
 fn em_mul(d: u64, a: u64, na: u64, b: u64, nb: u64) -> u64 {
     let i = 0;
-    while i < na + nb fuel 32 {
+    let n = na + nb;
+    while i < n fuel 32 {
         em_w[d + i] = 0;
         i = i + 1;
     }
@@ -533,9 +549,12 @@ fn em_bdiv(den: u64, dn: u64, mu: u64, nbits: u64) -> u64 {
         }
         i = i + 1;
     }
-    while em_ge(EM_R9, EM_D9, 9) == 1 fuel 3 {
+    // the estimate is at most 2 below: c < 3 never stops the loop early
+    let c = 0;
+    while c < 3 && em_ge(EM_R9, EM_D9, 9) == 1 fuel 3 {
         em_sub(EM_R9, EM_D9, 9);
         em_inc(EM_Q, 9);
+        c = c + 1;
     }
     em_cp(EM_RM, EM_R9, 5);
     return 0;
@@ -544,6 +563,7 @@ fn em_bdiv(den: u64, dn: u64, mu: u64, nbits: u64) -> u64 {
 // Width-4 wNAF of em_w[src..src+5] (consumed) into em_naf at term t:
 // entry 0, or 2 m + s for the digit (-1)^s m, m in 1, 3, 5, 7. Returns 0
 // for a zero digit (no term).
+@pre(src < 136 && t < EM_G1T)
 fn em_naf_term(src: u64, t: u64) -> u64 {
     if em_is_zero(src, 5) == 1 {
         return 0;
@@ -555,13 +575,15 @@ fn em_naf_term(src: u64, t: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while em_is_zero(src, 5) == 0 fuel 130 {
+    // a digit below 2^129 has at most EM_NS = 130 wNAF positions
+    while i < EM_NS && em_is_zero(src, 5) == 0 fuel 130 {
         let lo = em_w[src];
         if (lo & 1) == 1 {
             let m = lo & 15;
             if m < 8 {
                 em_naf[base + i] = 2 * m;
-                em_w[src] = lo - m;
+                // lo - m with m = lo & 15, for lo < 2^32
+                em_w[src] = lo & 4294967280;
             } else {
                 em_naf[base + i] = 2 * (16 - m) + 1;
                 let c = 16 - m;
@@ -585,7 +607,8 @@ fn em_naf_term(src: u64, t: u64) -> u64 {
         }
         i = i + 1;
     }
-    if i - 1 > em_top {
+    // i >= 1 (src was not zero): i > em_top + 1 is i - 1 > em_top
+    if i > em_top + 1 {
         em_top = i - 1;
     }
     return 1;
@@ -593,6 +616,7 @@ fn em_naf_term(src: u64, t: u64) -> u64 {
 
 // Table P, 3P, 5P, 7P of term t from projective p.
 @slots(fe, p)
+@pre(t < EM_G1T && p < BFP_NS3)
 fn em_g1_table(t: u64, p: u64) -> u64 {
     let b = EM_TAB + 12 * t;
     ct_g1_copy(b, p);
@@ -604,6 +628,7 @@ fn em_g1_table(t: u64, p: u64) -> u64 {
 }
 
 @slots(fe, p)
+@pre(t < EM_G2T && p < BFP_NS6)
 fn em_g2_table(t: u64, p: u64) -> u64 {
     let b = EM_TAB + 24 * t;
     ct_g2_copy(b, p);
@@ -705,17 +730,20 @@ fn em_g1_terms(s: u64) -> u64 {
     }
     em_bdiv(EM_X2, 4, EM_MU1, 128);
     em_cp(EM_DG, EM_RM, 5);
-    if em_naf_term(EM_DG, em_nt) == 1 {
-        em_g1_table(em_nt, E_PT);
-        em_nt = em_nt + 1;
+    // em_nt <= EM_G1T - 2 after the flush: the t < EM_G1T tests never fail
+    let t = em_nt;
+    if t < EM_G1T && em_naf_term(EM_DG, t) == 1 {
+        em_g1_table(t, E_PT);
+        em_nt = t + 1;
     }
     em_cp(EM_DG, EM_Q, 5);
-    if em_naf_term(EM_DG, em_nt) == 1 {
+    t = em_nt;
+    if t < EM_G1T && em_naf_term(EM_DG, t) == 1 {
         ct_fp_mul(EM_PP, E_PT, H2G_K + H2K_BETA);
         ct_fp_neg(EM_PP + 1, E_PT + 1);
         ct_fp_copy(EM_PP + 2, E_PT + 2);
-        em_g1_table(em_nt, EM_PP);
-        em_nt = em_nt + 1;
+        em_g1_table(t, EM_PP);
+        em_nt = t + 1;
     }
     return 0;
 }
@@ -741,14 +769,16 @@ fn em_g2_terms(s: u64) -> u64 {
         if j > 0 {
             g2_psi(EM_PSI, EM_PSI);
         }
-        if em_naf_term(EM_DG, em_nt) == 1 {
+        // em_nt <= EM_G2T - 4 after the flush: t < EM_G2T never fails
+        let t = em_nt;
+        if t < EM_G2T && em_naf_term(EM_DG, t) == 1 {
             if (j & 1) == 1 {
                 ct_g2_neg(EM_PP, EM_PSI);
-                em_g2_table(em_nt, EM_PP);
+                em_g2_table(t, EM_PP);
             } else {
-                em_g2_table(em_nt, EM_PSI);
+                em_g2_table(t, EM_PSI);
             }
-            em_nt = em_nt + 1;
+            em_nt = t + 1;
         }
         j = j + 1;
     }
@@ -795,9 +825,11 @@ const EM_PK2 = 8;
 const EM_NMIN1 = 16;
 const EM_NMIN2 = 8;
 
-var em_c: u64;
-var em_h: u64;
-var em_nw: u64;
+// em_win's 3..6 bits, 2^(em_c - 1) buckets, (bits + em_c) / em_c windows
+// (at most 43; 44 is the bound from em_c >= 3 alone)
+@range(6) var em_c: u64;
+@range(32) var em_h: u64;
+@range(44) var em_nw: u64;
 var em_nq: u64;
 var em_na: u64;
 var em_nmin: u64;
@@ -805,12 +837,13 @@ var em_bmax: u64;
 var em_abase: u64;
 var em_bst: [u64; 704];
 var em_bhead: [u64; 704];
-var em_act: [u64; 704];
+@range(703) var em_act: [u64; 704];
 var em_bop: [u64; 512];
 var em_bkd: [u64; 512];
 
 // Fp (g = 1) or Fp2 (g = 2) and G1 / G2 projective helpers.
 @slots(fe, d, a)
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn em_fcopy(d: u64, a: u64, g: u64) -> u64 {
     ct_fp_copy(d, a);
     if g == 2 {
@@ -820,6 +853,7 @@ fn em_fcopy(d: u64, a: u64, g: u64) -> u64 {
 }
 
 @slots(fe, d, a)
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn em_fneg(d: u64, a: u64, g: u64) -> u64 {
     ct_fp_neg(d, a);
     if g == 2 {
@@ -829,6 +863,7 @@ fn em_fneg(d: u64, a: u64, g: u64) -> u64 {
 }
 
 @slots(fe, d, a, b)
+@pre(d < BFP_NS2 && a < BFP_NS2 && b < BFP_NS2)
 fn em_fadd(d: u64, a: u64, b: u64, g: u64) -> u64 {
     ct_fp_add(d, a, b);
     if g == 2 {
@@ -838,6 +873,7 @@ fn em_fadd(d: u64, a: u64, b: u64, g: u64) -> u64 {
 }
 
 @slots(fe, d, a, b)
+@pre(d < BFP_NS2 && a < BFP_NS2 && b < BFP_NS2)
 fn em_fsub(d: u64, a: u64, b: u64, g: u64) -> u64 {
     ct_fp_sub(d, a, b);
     if g == 2 {
@@ -847,6 +883,7 @@ fn em_fsub(d: u64, a: u64, b: u64, g: u64) -> u64 {
 }
 
 @slots(fe, a, b)
+@pre(a < BFP_NS2 && b < BFP_NS2)
 fn em_feq(a: u64, b: u64, g: u64) -> u64 {
     if g == 1 {
         return ct_fp_eq(a, b);
@@ -856,6 +893,7 @@ fn em_feq(a: u64, b: u64, g: u64) -> u64 {
 
 // d may alias a, not b.
 @slots(fe, d, a, b)
+@pre(d < BFP_NS2 && a < BFP_NS2 && b < BFP_NS2)
 fn em_fmul(d: u64, a: u64, b: u64, g: u64) -> u64 {
     if g == 1 {
         ct_fp_mul(d, a, b);
@@ -866,6 +904,7 @@ fn em_fmul(d: u64, a: u64, b: u64, g: u64) -> u64 {
 }
 
 @slots(fe, d, a)
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn em_fsqr(d: u64, a: u64, g: u64) -> u64 {
     if g == 1 {
         ct_fp_sqr(d, a);
@@ -876,6 +915,7 @@ fn em_fsqr(d: u64, a: u64, g: u64) -> u64 {
 }
 
 @slots(fe, d, a)
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn em_finv(d: u64, a: u64, g: u64) -> u64 {
     if g == 1 {
         ct_fp_inv(d, a);
@@ -886,6 +926,7 @@ fn em_finv(d: u64, a: u64, g: u64) -> u64 {
 }
 
 @slots(fe, d, p, q)
+@pre(d < BFP_NS6 && p < BFP_NS6 && q < BFP_NS6)
 fn em_padd(d: u64, p: u64, q: u64, g: u64) -> u64 {
     if g == 1 {
         ct_g1_add(d, p, q);
@@ -896,6 +937,7 @@ fn em_padd(d: u64, p: u64, q: u64, g: u64) -> u64 {
 }
 
 @slots(fe, d, p)
+@pre(d < BFP_NS6 && p < BFP_NS6)
 fn em_pcopy(d: u64, p: u64, g: u64) -> u64 {
     if g == 1 {
         ct_g1_copy(d, p);
@@ -907,6 +949,7 @@ fn em_pcopy(d: u64, p: u64, g: u64) -> u64 {
 
 // Affine psi on G2: d = psi(s) (4 slots each).
 @slots(fe, d, s)
+@pre(d < BFP_NS4 && s < BFP_NS4)
 fn em_psi(d: u64, s: u64) -> u64 {
     ct_fp2_conj(d, s);
     ct_fp2_mul(d, d, H2G_K + H2K_PSIX);
@@ -956,20 +999,29 @@ fn em_push(src: u64, xs: u64, ys: u64, s: u64) -> u64 {
         let neg = 0;
         carry = 0;
         if v > em_h {
-            v = full - v;
+            // em_h < v <= mask + 1 = full <= 64: full - v < 64, so the
+            // mask keeps it
+            v = wsub(full, v) & 63;
             neg = 1;
             carry = 1;
         }
-        if v != 0 {
-            let b = w * em_h + v - 1;
-            em_naf[em_nq] = xs | (ys << 16) | (b << 32) | ((s ^ neg) << 62);
-            em_naf[EM_NX + em_nq] = em_bhead[b];
-            if em_bhead[b] == 0 {
-                em_act[em_na] = b;
-                em_na = em_na + 1;
+        if v > 0 {
+            // v >= 1
+            let b = wsub(w * em_h + v, 1);
+            let q = em_nq;
+            let na = em_na;
+            // b < em_nw em_h <= 704, and em_pip's cap keeps q < EM_NX and
+            // na < 704: the test never fails
+            if b < 704 && q < EM_NX && na < 704 {
+                em_naf[q] = xs | (ys << 16) | (b << 32) | ((s ^ neg) << 62);
+                em_naf[EM_NX + q] = em_bhead[b];
+                if em_bhead[b] == 0 {
+                    em_act[na] = b;
+                    em_na = na + 1;
+                }
+                em_bhead[b] = q + 1;
+                em_nq = q + 1;
             }
-            em_bhead[b] = em_nq + 1;
-            em_nq = em_nq + 1;
         }
         w = w + 1;
     }
@@ -978,6 +1030,7 @@ fn em_push(src: u64, xs: u64, ys: u64, s: u64) -> u64 {
 
 // Projective bucket bx += the point (xs, ys), negated when s is 1.
 @slots(fe, bx, xs, ys)
+@pre(bx < BFP_NS6 && xs < BFP_NS2 && ys < BFP_NS2 && g <= 2)
 fn em_pmix(bx: u64, xs: u64, ys: u64, s: u64, g: u64) -> u64 {
     let p = EM_TP + 10;
     em_fcopy(p, xs, g);
@@ -1132,14 +1185,22 @@ fn em_batch(n: u64, g: u64) -> u64 {
 }
 
 // The remaining queued additions, projective.
+@pre(g >= 1 && g <= 2)
 fn em_flush_proj(g: u64) -> u64 {
     let r = 0;
-    while r < em_na fuel 704 {
+    // em_na <= 704 and every list link is at most EM_NX (em_push), and the
+    // lists hold at most EM_NX additions: the r, hd and c tests never stop
+    // the loops early
+    while r < em_na && r < 704 fuel 704 {
         let b = em_act[r];
         let bx = EM_BK + 3 * g * b;
-        while em_bhead[b] != 0 fuel 1000000 {
-            let h = em_bhead[b] - 1;
-            em_bhead[b] = em_naf[EM_NX + h];
+        let hd = em_bhead[b];
+        let c = 0;
+        while hd > 0 && hd <= EM_NX && c < EM_NX fuel 1000000 {
+            let h = hd - 1;
+            hd = em_naf[EM_NX + h];
+            em_bhead[b] = hd;
+            c = c + 1;
             let op = em_naf[h];
             if em_bst[b] == 1 {
                 if g == 1 {
@@ -1158,28 +1219,37 @@ fn em_flush_proj(g: u64) -> u64 {
 }
 
 // Every queued addition, in rounds.
+@pre(g >= 1 && g <= 2)
 fn em_drain(g: u64) -> u64 {
-    while em_na > 0 fuel 1000000 {
+    // every round takes at least one of the at most EM_NX queued additions,
+    // and (as in em_flush_proj) the rd, r, hd, c and w tests never fail
+    let rd = 0;
+    while em_na > 0 && rd < 1000000 fuel 1000000 {
+        rd = rd + 1;
         if em_na < em_nmin {
             return em_flush_proj(g);
         }
         let n = 0;
         let w = 0;
         let r = 0;
-        while r < em_na fuel 704 {
+        while r < em_na && r < 704 fuel 704 {
             let b = em_act[r];
             r = r + 1;
             if n < em_bmax {
-                while em_bhead[b] != 0 fuel 1000000 {
-                    let h = em_bhead[b] - 1;
-                    em_bhead[b] = em_naf[EM_NX + h];
+                let hd = em_bhead[b];
+                let c = 0;
+                while hd > 0 && hd <= EM_NX && c < EM_NX fuel 1000000 {
+                    let h = hd - 1;
+                    hd = em_naf[EM_NX + h];
+                    em_bhead[b] = hd;
+                    c = c + 1;
                     if em_take(em_naf[h], n, g) == 1 {
                         n = n + 1;
                         break;
                     }
                 }
             }
-            if em_bhead[b] != 0 {
+            if em_bhead[b] != 0 && w < 704 {
                 em_act[w] = b;
                 w = w + 1;
             }
@@ -1263,6 +1333,7 @@ fn em_reduce(g: u64) -> u64 {
 
 // EM_TOT = the MSM of the k pairs at inp (g 1: G1, 160 bytes each; 2: G2,
 // 288) by buckets; 0 with ep_err set on a bad point (checked in order).
+@trusted("reads the k caller (point, scalar) pairs at inp, 160 or 288 bytes each")
 fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
     let sz = 160;
     let cap = EM_C1;
@@ -1280,9 +1351,10 @@ fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
         em_abase = EM_A2;
         em_nmin = EM_NMIN2;
     }
-    em_c = em_win(nt, g);
-    em_h = 1 << (em_c - 1);
-    em_nw = (bits + em_c) / em_c;
+    let c = em_win(nt, g);
+    em_c = c;
+    em_h = 1 << (c - 1);
+    em_nw = (bits + c) / c;
     let nb = em_nw * em_h;
     let b = 0;
     while b < nb fuel 704 {
@@ -1440,6 +1512,7 @@ fn ep_g2msm(inp: u64, n: u64, out: u64) -> u64 {
 // Pairs are checked and collected 4 at a time into PAIR_P / PAIR_Q (the
 // Miller loop's capacity); f accumulates the Miller values, then one final
 // exponentiation. Pairs with an infinity point contribute 1.
+@trusted("reads the n caller bytes at inp (n / 384 pairs) and writes 32 bytes at out")
 fn ep_pairing(inp: u64, n: u64, out: u64) -> u64 {
     if n == 0 || n % 384 != 0 {
         ep_err = 1;
@@ -1564,5 +1637,3 @@ fn bls2537_call(op: u64, inp: u64, n: u64, out: u64) -> u64 {
     ep_err = 5;
     return 0;
 }
-
-@legacy;
