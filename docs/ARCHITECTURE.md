@@ -2272,6 +2272,28 @@ every block; 1,000 recent mainnet blocks on the witness import: 3.86G ->
 canary rebuilds a 5,000-slot trie and checks it against the incremental
 and full roots, with a mutant that scatters the grouped insert.
 
+A profile of the root phase of block 749 (4,096 transfers: 4,100 dirty
+slots and 4,100 dirty accounts) showed the flush loading every clean child
+of every dirty branch twice, once to collect (mm_col) and once to encode
+(mm_ref), at a cache miss each, and the inserts walking the tries in
+dirty order. Each branch now keeps a mask of the children that may be
+dirty (word 29; mm_ins and mm_del set a child's bit as they descend,
+encoding clears it), so the collection walks only changed paths; a
+branch's encoding loads its children's lines together before it copies
+their references, so the misses overlap. The mask only orders work: a
+dirty child it missed is still encoded by mm_ref from its parent, so the
+roots never depend on it. st_sync inserts the dirty slots and accounts of
+a large block (512 or more) grouped by the first 12 bits of their trie
+keys (one counting pass), so consecutive inserts share the top levels.
+For ordered tries, mpt_root writes a leaf's value once (its list header
+is computed first instead of wrapping a copied payload) and hashes the
+children a branch built in one keccak256_many. On the hosted Hand
+(perf cpu-clock samples over three alternating runs of the block 749
+fixture, TL_PAR=2, same roots, all_ok=751): state_root 5,195-5,797 ->
+3,802-4,317 samples (-24%), the receipts root 1,050-1,108 -> 873-945
+(-15%). tests/store/canaries.sh adds mutants that scatter the sync's
+key-ordered pass and that drop a branch's batched child hashes.
+
 Measured again after #228 (cache-line trie nodes, in-place splits, the
 faster snapshot load) on the next snapshot the API listed, mainnet
 48,901,292 (348,763 accounts, 9,824,587 slots, 8,896 codes; converted in
