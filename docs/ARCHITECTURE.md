@@ -3087,8 +3087,9 @@ its deepest entries, those furthest past their sender's state nonce
 nearest their gap, the next to turn pending, and left their senders a gap
 for good: at 45,000 tx/s offered the pending subpool ran empty, the queued
 one full, and 95% of what the RPC took was evicted. A transaction that
-fills a gap or extends a pending chain is admitted while anything worse is pooled; when its promotions take
-pending past the cap, its own chain's tail goes. "txpool is full" (-32003)
+fills a gap or extends a pending chain is admitted while anything worse is
+pooled; when its promotions take pending past the cap, its own chain's
+tail goes. "txpool is full" (-32003)
 means the subpool holds only entries at least as good. An eviction scans
 the store once and makes 1/256 of the cap more room than it needs (1/32
 for queued), and a failed one is remembered until the next block or 256
