@@ -142,9 +142,42 @@ var vg_m_rpc: [u8; 8] = " rpc ";
 var vg_m_ok: [u8; 8] = " ok";
 var vg_m_fail: [u8; 8] = " fail";
 var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/full/refused ";
-// Build deadline (node/propose.tl vt_build_ms): what executed by then is
-// sealed, so a proposal leaves well inside its view.
-const VG_BUILD_MS = 300;
+// Build deadline (node/propose.tl vt_build_ms) of a proposal not pre-built
+// (below): what executed by then is sealed, so a proposal leaves early in
+// its view.
+const VG_BUILD_MS = 90;
+// Pre-builds. Nobody knows view v + 1's leader before view v's certificate
+// (its seed), and that leader proposes at once on v's notarized block, so
+// a build begun then delays every view by its length. Instead each block we
+// verify or propose in view v gets a build of its child for view v + 1 with
+// us as leader, in the loop's idle time once our vote and blocks are out
+// (budget VG_PB_MS), unless v + 1's leader is already known to be another.
+// node_propose for view v + 1 on that block, with the same epoch and parent
+// view, returns it at once when it is younger than VG_PB_AGE_MS; anything
+// else is built within VG_BUILD_MS. "Y 0" on the node input turns them off.
+const VG_PB_MS = 300;
+const VG_PB_AGE_MS = 1000;
+var vg_pb_off: u64;
+var vg_pb_wset: u64;            // 1: vg_pb_want waits for its pre-build
+var vg_pb_want: [u8; 32];
+var vg_pb_wv: u64;
+var vg_pb_wep: u64;
+var vg_pb_ok: u64;              // 1: vg_pb_dig holds a pre-built block
+var vg_pb_par: [u8; 32];
+var vg_pb_dig: [u8; 32];
+var vg_pb_v: u64;
+var vg_pb_ep: u64;
+var vg_pb_t: u64;
+var vg_pb_n: u64;               // its transactions, build, selection and execution ms
+var vg_pb_ms: u64;
+var vg_pb_sel: u64;
+var vg_pb_x: u64;
+var vg_n_pb: u64;
+var vg_n_pb_hit: u64;
+var vg_n_pb_skip: u64;          // view v + 1's leader known to be another
+var vg_n_pb_fail: u64;
+var vg_n_pb_miss: u64;          // proposals built at node_propose
+var vg_m_pb: [u8; 40] = " prebuild built/hit/skip/fail/miss ";
 // Mempool classification after each finalized block (pr_preclassify): at
 // most this long, as a peer's block arrives meanwhile.
 const VG_PRECLASS_MS = 40;
@@ -319,6 +352,16 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_sel_cap);
         na_eput(47);
         na_enum(vt_n_sel_slow);
+        na_eputs(bufaddr(vg_m_pb));
+        na_enum(vg_n_pb);
+        na_eput(47);
+        na_enum(vg_n_pb_hit);
+        na_eput(47);
+        na_enum(vg_n_pb_skip);
+        na_eput(47);
+        na_enum(vg_n_pb_fail);
+        na_eput(47);
+        na_enum(vg_n_pb_miss);
     }
     na_eput(10);
     na_eflush();
@@ -467,6 +510,11 @@ fn node_start(gen: u64) -> u64 {
             vg_mempool_open();
         } else if tag == 'G' {
             vg_gossip_line();
+        } else if tag == 'Y' {
+            vg_pb_off = 1;
+            if get_dec() != 0 {
+                vg_pb_off = 0;
+            }
         } else if tag == 'Z' {
             vg_st_on = 1;
             vg_st_ms = get_dec();
@@ -993,7 +1041,109 @@ fn node_idle(now: u64) -> u64 {
         dw_poll(now);
     }
     vg_st_try();
+    vg_pb_try(now);
     return vr_poll();
+}
+
+// --- pre-builds (VG_PB_MS above) ------------------------------------------
+
+// Block digest, verified or proposed in view v of epoch e: its child is
+// pre-built at the next idle step.
+fn vg_pb_note(digest: u64, v: u64, e: u64) -> u64 {
+    if vg_pb_off == 1 || mp_fd == 0 {
+        return 0;
+    }
+    mem_copy(bufaddr(vg_pb_want), digest, 32);
+    vg_pb_wv = v;
+    vg_pb_wep = e;
+    vg_pb_wset = 1;
+    return 0;
+}
+
+// 1 while a consensus peer's socket still has bytes of ours queued (a
+// block being sent): a build now would hold them back.
+fn vg_pb_busy() -> u64 {
+    let i = 0;
+    while i < np_n && i < NP_MAX fuel NP_MAX {
+        if np_fd[i] != U64_ALL && np_oh[i] < np_ot[i] {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn vg_pb_try(now: u64) -> u64 {
+    if vg_pb_wset == 0 || vg_inrun == 0 || pr_ready == 0 {
+        return 0;
+    }
+    if vg_pb_busy() == 1 {
+        return 0;
+    }
+    vg_pb_wset = 0;
+    let v = vg_pb_wv + 1;
+    let e = vg_pb_wep;
+    if e != sx_epoch[sx_inst] || sx_proposed[sx_inst] >= v {
+        return 0;
+    }
+    let l = sx_leader(v);
+    if l != SX_NOLEADER && l != sx_me[sx_inst] {
+        vg_n_pb_skip = vg_n_pb_skip + 1;
+        return 0;
+    }
+    let par = bufaddr(vg_pb_want);
+    if ep_len != 0 {
+        // the epoch's last blocks and DKG data are built at node_propose
+        let ph = vg_height(par);
+        if ph == U64_ALL || ph + 1 >= ep_last(e) || vg_can_log(e, ph + 1) == 1 {
+            return 0;
+        }
+        if dk_d_on == 1 && vd_dealt == 0 && dk_epoch == e && vd_hasshare == 1 && vg_mylog_fin != e + 1 {
+            return 0;
+        }
+    }
+    vt_extra_n = 0;
+    vt_ctx_epoch = e;
+    vt_ctx_pview = vg_pb_wv;
+    sx_participant_pk(vd_me, vt_ctx_leader);
+    vt_build_ms = VG_PB_MS;
+    vt_sel_ms = VG_SEL_MS;
+    mp_poll(now);
+    let r = vt_node_propose(par, v, now, bufaddr(vg_pb_dig));
+    vt_build_ms = VG_BUILD_MS;
+    if r != 1 {
+        vg_n_pb_fail = vg_n_pb_fail + 1;
+        vg_pb_ok = 0;
+        return 0;
+    }
+    vg_n_pb = vg_n_pb + 1;
+    vg_pb_ok = 1;
+    mem_copy(bufaddr(vg_pb_par), par, 32);
+    vg_pb_v = v;
+    vg_pb_ep = e;
+    vg_pb_t = sk_now_ms();
+    vg_pb_n = pr_nsel;
+    vg_pb_ms = pr_ms;
+    vg_pb_sel = pr_ms_sel;
+    vg_pb_x = pr_ms_exec;
+    return 1;
+}
+
+// 1 when the pre-built block is view's proposal on parent (digest at out).
+fn vg_pb_take(parent: u64, view: u64, out: u64) -> u64 {
+    if vg_pb_ok == 0 || vg_pb_v != view || vg_pb_ep != sx_hook_epoch || sx_hook_parent_view + 1 != view {
+        return 0;
+    }
+    if mem_eq(bufaddr(vg_pb_par), parent, 32) != 1 || sk_now_ms() > vg_pb_t + VG_PB_AGE_MS {
+        return 0;
+    }
+    let s = vt_find(bufaddr(vg_pb_dig));
+    if s == VT_NONE || vt_st[s] != VT_VALID {
+        return 0;
+    }
+    vg_pb_ok = 0;
+    mem_copy(out, bufaddr(vg_pb_dig), 32);
+    return 1;
 }
 
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
@@ -1046,6 +1196,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if r == 1 {
         vg_ver_ok = vg_ver_ok + 1;
         vd_ver_ok = vd_ver_ok + 1;
+        vg_pb_note(digest, sx_hook_view, sx_hook_epoch);
     } else if r == 0 {
         vg_ver_bad = vg_ver_bad + 1;
         vd_ver_no = vd_ver_no + 1;
@@ -1160,7 +1311,14 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_build_ms = VG_BUILD_MS;
     vt_sel_ms = VG_SEL_MS;
     let r = 0;
-    if vg_st_on == 1 {
+    let t0 = sk_now_ms();
+    let pb = 0;
+    if what == 0 && vg_pb_take(parent, view, out) == 1 {
+        // pre-built while the parent was being notarized
+        pb = 1;
+        r = 1;
+        vg_n_pb_hit = vg_n_pb_hit + 1;
+    } else if vg_st_on == 1 {
         // streamed: the selection goes to the tempolang peers before we
         // execute it, so they rebuild the block while we do
         vt_build_ms = vg_st_ms;
@@ -1172,6 +1330,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         vt_stream = 0;
     } else {
         r = vt_node_propose(parent, view, ts_ms, out);
+    }
+    if pb == 0 && r == 1 {
+        vg_n_pb_miss = vg_n_pb_miss + 1;
     }
     vt_extra_n = 0;
     if r != 1 {
@@ -1215,27 +1376,46 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     put_num(vt_num[s]);
     put(' ');
     vg_hex32(out);
-    if pr_nsel > 0 {
+    // a pre-built block: its build's numbers, b= the ms node_propose took
+    // and pb= the pre-build's
+    let pn = pr_nsel;
+    let pms = pr_ms;
+    let psel = pr_ms_sel;
+    let px = pr_ms_exec;
+    if pb == 1 {
+        pn = vg_pb_n;
+        pms = sk_now_ms() - t0;
+        psel = vg_pb_sel;
+        px = vg_pb_x;
+    }
+    if pn > 0 {
         put(' ');
         put('t');
         put('=');
-        put_num(pr_nsel);
+        put_num(pn);
     }
     put(' ');
     put('b');
     put('=');
-    put_num(pr_ms);
+    put_num(pms);
     // of it: the selection's and the build execution's ms
     put(' ');
     put('s');
     put('=');
-    put_num(pr_ms_sel);
+    put_num(psel);
     put(' ');
     put('x');
     put('=');
-    put_num(pr_ms_exec);
+    put_num(px);
+    if pb == 1 {
+        put(' ');
+        put('p');
+        put('b');
+        put('=');
+        put_num(vg_pb_ms);
+    }
     // the selection's cap (the transactions fitted to the deadline)
-    if pr_selcap > 0 {
+    if pr_selcap > 0 && pb == 0 {
         put(' ');
         put('c');
         put('=');
@@ -1254,6 +1434,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     put(10);
     flush();
     np_bcast(3, 0, vt_raw[s], vt_len[s]);
+    vg_pb_note(out, view, sx_hook_epoch);
     rv_store(out, vt_raw[s], vt_len[s]);
     rv_have(out);
     let e = sb_next % VD_NB;

@@ -23,6 +23,9 @@
 #        (mean transactions of a block by its proposer's kind)
 #        tl_gap_ms=.. tempo_gap_ms=.. (mean ms from the parent's timestamp
 #        to the block's, by its proposer's kind: each kind's cadence)
+#        prebuilt=<P lines of pre-built blocks (pb=)>/<P lines> pb_p50=<their
+#        pre-builds' ms> (node/val_glue.tl: a tl validator builds the child
+#        of each block it verifies before knowing whether it leads next)
 # and per validator
 #   cpu rate=<offered> <name> <kind> cores=<CPU over the load's seconds>
 #       us_per_tx=<CPU us per transaction landed during the load>
@@ -147,6 +150,8 @@ EOF
   txsmax=$(pct 1 < "$W/txs"); gas50=$(pct 0.5 < "$W/gas")
   for l in $TLS; do awk -v t0="$t0" -v t1="$t1" '$1 == "P" && $3 ~ /^[0-9]+$/ { w = 0; b = ""; for (i = 5; i <= NF; i++) { if ($i ~ /^w=/) w = substr($i, 3); if ($i ~ /^b=/) b = substr($i, 3) } if (w >= t0 && w <= t1 && b != "") print b }' "$l"; done > "$W/b"
   b50=$(pct 0.5 < "$W/b"); b99=$(pct 0.99 < "$W/b")
+  for l in $TLS; do awk -v t0="$t0" -v t1="$t1" '$1 == "P" && $3 ~ /^[0-9]+$/ { w = 0; pb = ""; for (i = 5; i <= NF; i++) { if ($i ~ /^w=/) w = substr($i, 3); if ($i ~ /^pb=/) pb = substr($i, 4) } if (w >= t0 && w <= t1) { if (pb == "") pb = "-"; print pb } }' "$l"; done > "$W/pb"
+  pbn=$(grep -vc '^-$' "$W/pb"); pba=$(wc -l < "$W/pb"); pb50=$(grep -v '^-$' "$W/pb" | pct 0.5)
   # the builds' split (P lines' s= selection and x= execution ms, t= txs):
   # selection ms p50 and execution us per transaction built
   for l in $TLS; do awk -v t0="$t0" -v t1="$t1" '$1 == "P" && $3 ~ /^[0-9]+$/ { w = 0; s = ""; x = 0; n = 0; for (i = 5; i <= NF; i++) { if ($i ~ /^w=/) w = substr($i, 3); if ($i ~ /^s=/) s = substr($i, 3); if ($i ~ /^x=/) x = substr($i, 3); if ($i ~ /^t=/) n = substr($i, 3) } if (w >= t0 && w <= t1 && s != "") print s, x, n }' "$l"; done > "$W/sx"
@@ -164,7 +169,7 @@ EOF
     END { printf "tl_txs=%.0f tl_gap_ms=%.0f tempo_txs=%.0f tempo_gap_ms=%.0f", (ln ? lx / ln : 0), (ln ? lg / ln : 0), (mn ? mx / mn : 0), (mn ? mg / mn : 0) }' "$W/blk.d")
   fc=$(for l in $TLS; do awk -v t0="$t0" -v t1="$t1" '$1 == "P" && $3 == "fail" { for (i = 4; i <= NF; i++) if ($i ~ /^w=/ && substr($i, 3) >= t0 && substr($i, 3) <= t1) print $4 }' "$l"; done | sort | uniq -c | awk '{ printf "%s%s:%s", (NR > 1 ? "," : ""), $2, $1 }')
   [ "${KEEP_BLOCKS:-0}" = 1 ] && cp "$W/blk.d" "$W/blk-$R"
-  echo "ramp rate=$R offered=$off sent=$sent refused=$ref landed=$landed after=$after total=$tot blocks=$bps txs_mean=$mean txs_max=$txsmax gas_p50=$gas50 nullified=$nul tl_blocks=$tlb build_p50=$b50 build_p99=$b99 sel_p50=$s50 exec_us_tx=$xus tl_fail=$tf${fc:+ fail_codes=$fc} refusals=$rf heights=$((h0 + 1))..$h1 $kinds"
+  echo "ramp rate=$R offered=$off sent=$sent refused=$ref landed=$landed after=$after total=$tot blocks=$bps txs_mean=$mean txs_max=$txsmax gas_p50=$gas50 nullified=$nul tl_blocks=$tlb build_p50=$b50 build_p99=$b99 sel_p50=$s50 exec_us_tx=$xus tl_fail=$tf${fc:+ fail_codes=$fc} refusals=$rf heights=$((h0 + 1))..$h1 $kinds prebuilt=$pbn/$pba pb_p50=$pb50"
   awk -v tck="$TCK" -v ns="$((c1 - c0))" -v r="$R" -v l="$landed" -v t0="$t0" -v t1="$t1" 'NR == FNR { a[$1 " " $3] = $4; next }
     ($1 " " $3) in a { s = ns / 1e9; c = ($4 - a[$1 " " $3]) / tck; n = l * (t1 - t0) / 1000
       printf "cpu rate=%s %s %s cores=%.3f us_per_tx=%.0f\n", r, $1, $2, c / s, (n > 0 ? c * 1e6 / n : 0) }' "$W/cpu0" "$W/cpu1"

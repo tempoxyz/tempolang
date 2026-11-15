@@ -947,8 +947,9 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   as tempo's builder skips one, and is struck (three strikes drop it);
   when a struck transaction changes what the selection takes (a
   replacement at its nonce), the block is selected and executed again.
-  From the first transaction that starts after the build deadline (300 ms
-  after node_propose began; VG_BUILD_MS) the rest wait for a later block,
+  From the first transaction that starts after the build deadline (90 ms
+  after node_propose began, VG_BUILD_MS; 300 ms for a pre-build,
+  VG_PB_MS, Mixed devnet) the rest wait for a later block,
   so a proposal leaves inside its view; each "P" line carries the
   build's time (b=<ms>), and every "P" and "F" line ends with the wall
   clock (w=<unix ms>) so a soak's proposals and finalizations line up
@@ -2875,7 +2876,32 @@ proposal 50 to 300 ms before it (network reservation), and stops a build
 when its projected work (x1.35) plus the validators' projected replay of
 it reaches that budget, so a build gets about 200 ms of execution. The
 tl builder's 300 ms covers selection, execution and sealing, and its
-validators replay a block in about the time it took to build; it stays.
+validators replay a block in about the time it took to build.
+
+Pre-builds. On the 48-core box the mixed network made 0.7 to 1.65 blocks/s
+against all-tempo's 1.9, with tl builds at about 290 ms p50: view v + 1's
+leader is known only from view v's certificate (its seed), and proposes on
+v's notarized block, so a build begun at node_propose sits between every
+tl-led view's notarization and its proposal. Now each block a tl validator
+verifies or proposes in view v gets a build of its child for view v + 1
+with that validator as leader (node/val_glue.tl vg_pb_try, budget VG_PB_MS
+300 ms), run in the loop's idle step right after the block's notarize vote,
+while the other validators are still verifying it; it is skipped when
+v + 1's leader is already known to be another, and waits while a consensus
+peer's socket still holds queued bytes of ours (our own block going out).
+node_propose for view v + 1 on that block, in the same epoch and with
+parent view v, returns it at once (P line pb=<the pre-build's ms>, b= the
+ms node_propose took) when it is under 1 s old; the block was built and
+kept verified like any proposal, so nothing changes for its verifiers but
+an earlier timestamp. Everything else (a nullified view between, the
+epoch's last blocks and DKG data, the leader known first) builds at
+node_propose with a 90 ms deadline (VG_BUILD_MS, 300 before). Each tl
+validator now builds a block in most views, not only in its own: its own
+builds were 11% of its samples at 3,200 tx/s (CPU below), which pre-builds
+multiply by up to 7 (one view in 7 is its own). ramp.sh
+prints prebuilt=<P lines with pb=>/<P lines> and pb_p50, and the stats
+line prebuild built/hit/skip/fail/miss; "Y 0" on the node input turns
+pre-builds off.
 
 CPU at 3,200 tx/s on the box (perf at 2,000 Hz for 20 s on one tl
 validator, scripts/prof.sh and the generated code split by mapping): 0.39
