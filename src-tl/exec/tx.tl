@@ -772,7 +772,8 @@ fn tx_run() -> u64 {
         let t = sx_slot(aw);
         if t >= SX_MAXA { rt_fatal(99); return 0; }
         sx_warm_acct(t);
-        st = ev_do_create(EV_REC, sender, t, value, tz_data, tz_dlen, gas, 0);
+        let cdl = tz_dlen;
+        st = ev_do_create(EV_REC, sender, t, value, tz_datawin(cdl), cdl, gas, 0);
         left = ev_r_gas;
     } else {
         let t = sx_slot(tz_f(TX_TO));

@@ -299,6 +299,11 @@ fn ev_pc_add(n: u64) -> u64 {
     return ev_r_out;
 }
 
+@trusted("ev_vals is 0 or the 32 * (EV_MAXDEPTH + 2)-byte block ev_init_mem made; returns its last slot; halts on 0") @span(return, 32) fn ev_v2p() -> u64 {
+    if ev_vals == 0 { rt_fatal(99); return 0; }
+    return ev_vals + 32 * (EV_MAXDEPTH + 1);
+}
+
 // ---- frame heap ----
 
 fn ev_alloc_nz(n: u64) -> u64 {
@@ -2571,7 +2576,11 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
         ev_r_len = 0;
     } else {
         let ccl = sx_clen[codei];
-        st = ev_exec_frame(r - 1, ev_sxcode(codei, ccl), ccl, self, caller, value, inp, isz, stat, send, depth);
+        if op == 0xf4 {
+            st = ev_exec_frame(r - 1, ev_sxcode(codei, ccl), ccl, self, caller, ev_valp(), inp, isz, stat, send, depth);   // value is cf_value
+        } else {
+            st = ev_exec_frame(r - 1, ev_sxcode(codei, ccl), ccl, self, caller, vw, inp, isz, stat, send, depth);         // value is vw
+        }
     }
     if st != EV_OK {
         jr_revert(snap);
@@ -2687,7 +2696,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     return EV_OK;
 }
 
-@rec(EV_REC) @pre(r >= 6 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+@span(value, 32, init, n) @rec(EV_REC) @pre(r >= 6 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     if tr_on == 1 {
         tr_enter(TraceKind(TraceKind.Create + ev_tr_c2), acct_addr(sender), acct_addr(t), value, init, n, gas);
         let st = ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
@@ -2841,7 +2850,7 @@ fn ev_create_pre(op: u64) -> u64 {
     let t = sx_slot(aw);
     sx_warm_acct(t);
     // value word must survive the child frame: keep it per depth
-    let v2 = ev_vals + 32 * (EV_MAXDEPTH + 1);
+    let v2 = ev_v2p();
     w_copy(v2, vw);
     ev_tr_c2 = op == 0xf5;
     let st = ev_do_create(r - 1, cf_self, t, v2, init, n, gas, depth);
