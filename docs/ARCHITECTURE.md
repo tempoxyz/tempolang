@@ -276,6 +276,25 @@ UnauthorizedCaller) matched the hand-written path locally, state and gas;
 its .ref waits on tl-evm-ref. A nonzero transaction key cannot be set in
 pcvec (no keychain-signed transactions), so that path is checked by review.
 
+The third is `src-tl/node/pc_lg_stablecoin_dex.tl`, gen0's module of
+examples/precompiles/stablecoin_dex.tl (prefix tlg_stablecoin_dex). From T8
+the DEX's create_pair (createPair and a place's validate_or_create_pair)
+and withdraw (every token: withdraw_quote for pathUSD, withdraw_base for
+the rest) run the module's op (`src-tl/node/pc_dexlg.tl`). Withdraw's
+reference decrements the internal balance before the token transfer whose
+pause and policy checks the program reads first, so the pause hook runs
+the decrement and the transfer there and reads both verdicts off the
+transfer's result (the program's later put of the same value is not
+repeated; the balance total is a ghost). create_pair's externs are the
+node's is_tip20, code, quote and currency checks in the reference's order;
+its book cells are keyed by the hooks at the key the metered quote read
+derives (the op's book argument is zero), and the puts write the book
+struct and push book_keys as the reference does. Other ops (place, cancel,
+swaps, set_book_index) stay hand-written: the program leaves out the order
+book and pre-T8 books. `tests/node/pcvec/stablecoin_dex_module.txt` runs
+withdraw (all, part, short, paused, policy, pathUSD) and createPair (new,
+index 3, exists, non-USD, no code, not TIP-20, pathUSD) at T8 and T12.
+
 ### tl0
 
 tl0 is the smallest systems subset of tempolang that can express a compiler:

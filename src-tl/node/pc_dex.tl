@@ -2000,6 +2000,9 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
 var dx_key: u64;
 
 fn dx_create_pair(base20: u64) -> u64 {
+    if gas_tempo >= TEMPO_T8 {
+        return dx_create_pair_lg(base20);   // pc_dexlg.tl: the checked module
+    }
     if np_is_tip20(base20) == 0 {
         return dx_rev(DXE_INVALID_BASE);
     }
