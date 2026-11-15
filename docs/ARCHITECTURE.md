@@ -5478,6 +5478,21 @@ state-gas reservoir.
   the checker before #296 fails it (2 unsound in 300 programs: a fact on c0
   kept across a call in the same condition that stores c0). CI runs 200
   programs with FEAT 6, the heavy list 5,000.
+  Bits 4 to 6 aim at the checker's fixed limits and span lower bounds:
+  FEAT 16 draws a while loop (wl) whose body is near SF_INVT (512) tokens,
+  either side, writing a loop-carried index and divisor by good or bad rules
+  (sometimes a continue); FEAT 32 nests D ifs over L assigned locals (wj)
+  with D * L near SF_IJ (4096), so the inner joins may not fit and a key
+  local's facts must be dropped; FEAT 64 reads and writes at top - C with
+  top = p + S * x inside `@span(p, n)` or `@span(p, K)` (ws), C a multiple
+  of 8 up to 32768 at, below or just above the guard's lower bound, with x
+  or the offset reassigned after top and guards in one branch only (R checks
+  every access against the array f passes). 1,000 programs each on main:
+  223, 289 and 172 accepted, 0 unsound; on the span lower-bound branch
+  (#440) 223, 289 and 358, 0 unsound. A checker that keeps a long loop
+  body's entry facts fails FEAT 16 (60 unsound in 1,000), one that skips the
+  havoc when the join entries overflow fails FEAT 32 (22 in 1,000). CI runs
+  200, 100 and 200 programs, the heavy list 3,000, 1,000 and 3,000.
   `fuzz_tlc caps` (src-tl/tests/fuzz_caps.tl) checks the call-graph rules the
   same way: 2 to 7 functions with a random direct call graph, `@effect`,
   `@grant`, `@run` and `@init` drawn at random (near misses: one grant
