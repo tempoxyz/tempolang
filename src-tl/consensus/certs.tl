@@ -315,7 +315,7 @@ fn cct_vote(msg: u64, len: u64) -> u64 {
         return 0;
     }
     // can't happen: a decoded vote's kind is at most 2
-    if kind > 2 {
+    if kind > VoteKind.Finalize {
         rt_fatal(70);
         return 0;
     }

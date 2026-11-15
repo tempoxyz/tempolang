@@ -268,8 +268,11 @@ fn cw_encode_proposal(out: u64, pos: u64, epoch: u64, view: u64, parent: u64, pa
 }
 
 // Vote bytes into out; returns the length. parent/payload unused for nullify.
-fn cw_encode_vote(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, payload: u64, signer: u64, vsig: u64, ssig: u64) -> u64 {
-    mem_st8(out, 1, 0, kind);
+fn cw_encode_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, signer: u64, vsig: u64, ssig: u64) -> u64 {
+    if kind > 255 {
+        rt_fatal(70);
+    }
+    mem_st8(out, 1, 0, kind & 255);
     let p = 1;
     if kind == VoteKind.Nullify {
         p = cw_encode_round(out, p, epoch, view);
@@ -281,8 +284,11 @@ fn cw_encode_vote(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, 
     return cw_put_bytes(out, p, ssig, 48);
 }
 
-fn cw_encode_cert(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, payload: u64, vsig: u64, ssig: u64) -> u64 {
-    mem_st8(out, 1, 0, kind);
+fn cw_encode_cert(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, vsig: u64, ssig: u64) -> u64 {
+    if kind > 255 {
+        rt_fatal(70);
+    }
+    mem_st8(out, 1, 0, kind & 255);
     let p = 1;
     if kind == VoteKind.Nullify {
         p = cw_encode_round(out, p, epoch, view);
