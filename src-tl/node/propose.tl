@@ -787,7 +787,9 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         if sch != 0 {
             rs = IF_OK;
             mem_copy(pr_from + s * 32, sch + 32, 20);
+            vt_n_cls_sc = vt_n_cls_sc + 1;
         } else {
+            vt_n_cls_self = vt_n_cls_self + 1;
             let dfr = 0;
             if pr_dfr_on == 1 && srq_full() == 0 && pr_dqn < 256 {
                 dfr = 1;
@@ -1717,6 +1719,39 @@ var vt_n_rcw_hit: u64;             // classifications that took a worker's sende
 var vt_n_rcw_full: u64;            // entries not posted: no free job
 var vt_n_rcw_cached: u64;          // entries whose sender the cache held (not recovered again)
 var vt_n_sel_wait: u64;           // selections that left recent arrivals to the workers
+var vt_n_cls_sc: u64;              // classifications that took the sender cache's sender
+var vt_n_cls_self: u64;            // classifications that recovered the sender here (or queued it here)
+// Every done job's sender into the sender cache (TL_SIGALL, default 1; 0
+// off: mempool.tl sc_job_put): rcw_hv the ring position harvested up to.
+var rcw_hv: u64;
+var rcw_sa: u64;                   // 0 not read, 1 off, 2 on
+var rcw_sa_k: [u8; 16] = "TL_SIGALL=";
+var vt_n_rcw_hv: u64;              // done jobs harvested
+var vt_n_rcw_lost: u64;            // jobs reused before they were harvested
+// The workers' own counters, after the fork word (rcw_ctl + RCW_ST + 32 w):
+// busy microseconds (decoding, recovering, classifying a batch), jobs,
+// batches; rcw_t0 when they started (us).
+const RCW_ST = 64;
+var rcw_t0: u64;
+// TL_RCWBATCH=<n> (default 64, at most 256): the most jobs a worker
+// recovers as one batch (ec_recover_batch, eight at a time on the IFMA
+// engine), when TL_SIGBATCH is smaller.
+const RCW_BATCH_DEF = 64;
+var rcw_bt_k: [u8; 16] = "TL_RCWBATCH=";
+fn rcw_batch() -> u64 {
+    let nb = imp_sigbatch();
+    if nb == 0 {
+        return 1;
+    }
+    let b = imp_env(bufaddr(rcw_bt_k), 12, RCW_BATCH_DEF);
+    if b > 256 {
+        b = 256;
+    }
+    if b > nb {
+        nb = b;
+    }
+    return nb;
+}
 
 @total fn rcw_job(p: u64) -> u64 {
     return wadd(rcw_base, (p % RCW_N) * RCW_SZ);
@@ -1734,10 +1769,8 @@ fn rcw_worker(w: u64) -> u64 {
     if imp_p_hash == 0 {
         imp_p_hash = arena_alloc(32);         // forked before imp_init
     }
-    let nb = imp_sigbatch();
-    if nb == 0 {
-        nb = 1;
-    }
+    let nb = rcw_batch();
+    let st = rcw_ctl + RCW_ST + w * 32;
     // the batch size starts at 1 after a wait and doubles while the
     // backlog fills it, so the first job of a burst (an RPC batch whose
     // senders pl_rec_take waits for in order) comes back as fast as before
@@ -1758,6 +1791,7 @@ fn rcw_worker(w: u64) -> u64 {
             continue;
         }
         idle = 0;
+        let bt0 = imp_now_us();
         let m = 0;
         let q = p;
         while m < cur && load64(rcw_job(q)) == q + 1 fuel 256 {
@@ -1786,6 +1820,9 @@ fn rcw_worker(w: u64) -> u64 {
             k = k + 1;
             q = q + rcw_n;
         }
+        store64(st, load64(st) + imp_now_us() - bt0);
+        store64(st + 8, load64(st + 8) + m);
+        store64(st + 16, load64(st + 16) + 1);
         p = q;
         if m == cur && cur < nb {
             cur = cur * 2;
@@ -1802,6 +1839,7 @@ fn rcw_worker(w: u64) -> u64 {
 // srq_arm) and classifies it; the job's code, not its done word.
 fn rcw_one(j: u64) -> u64 {
     let len = load64(j + 16);
+    sc_job_mark(j);
     mp_raw[0] = j + RCW_HDR;
     mp_len[0] = len;
     let keep = pr_sel[0];
@@ -1933,6 +1971,7 @@ fn rcw_start(n: u64) -> u64 {
     rcw_ctl = b + RCW_N * RCW_SZ;
     rcw_ts = arena_alloc(16);
     rcw_n = n;
+    rcw_t0 = imp_now_us();
     let i = 0;
     pr_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     while i < n fuel RCW_MAXW {
@@ -1955,11 +1994,74 @@ fn rcw_start(n: u64) -> u64 {
     return n;
 }
 
+// The done jobs' senders into the sender cache (mempool.tl sc_job_put),
+// in ring order up to the first job still with its worker: on the
+// validator's thread, a copy of 20 bytes per transaction, no recovery.
+fn rcw_harvest() -> u64 {
+    if rcw_n == 0 || rcw_ro == 1 {
+        return 0;
+    }
+    if rcw_sa == 0 {
+        rcw_sa = 1 + (imp_env(bufaddr(rcw_sa_k), 10, 1) != 0);
+    }
+    if rcw_sa == 1 {
+        return 0;
+    }
+    let p = rcw_hv;
+    if p + RCW_N < rcw_post {
+        vt_n_rcw_lost = vt_n_rcw_lost + rcw_post - RCW_N - p;
+        p = rcw_post - RCW_N;
+    }
+    while p < rcw_post fuel RCW_N {
+        let j = rcw_job(p);
+        if load64(j) == p + 1 {
+            if load64(j + 8) != p + 1 {
+                break;                   // still with its worker
+            }
+            sc_job_put(j);
+            vt_n_rcw_hv = vt_n_rcw_hv + 1;
+        }
+        p = p + 1;
+    }
+    rcw_hv = p;
+    return 0;
+}
+
+// The workers' busy time over their wall time since they started, in
+// thousandths, and their jobs and batches (rcw_worker's counters).
+var rcw_busy_pm: u64;
+var rcw_jobs: u64;
+var rcw_bats: u64;
+@trusted("reads the workers' counters in the control page after the shared ring rcw_start mapped (w < rcw_n <= RCW_MAXW)")
+fn rcw_busy() -> u64 {
+    rcw_busy_pm = 0;
+    rcw_jobs = 0;
+    rcw_bats = 0;
+    if rcw_n == 0 || rcw_base == 0 {
+        return 0;
+    }
+    let b = 0;
+    let w = 0;
+    while w < rcw_n fuel RCW_MAXW {
+        let st = rcw_ctl + RCW_ST + w * 32;
+        b = b + load64(st);
+        rcw_jobs = rcw_jobs + load64(st + 8);
+        rcw_bats = rcw_bats + load64(st + 16);
+        w = w + 1;
+    }
+    let el = imp_now_us() - rcw_t0;
+    if el > 0 {
+        rcw_busy_pm = b * 1000 / (el * rcw_n);
+    }
+    return 0;
+}
+
 // Posts the mempool's new entries to the workers.
 fn rcw_dispatch() -> u64 {
     if rcw_n == 0 || rcw_ro == 1 {
         return 0;
     }
+    rcw_harvest();
     // the fork of a block on the tip, for rcw_cls (a block past a fork
     // boundary classifies what was done under the old one itself)
     let pms: u64 = imp_p_ms;

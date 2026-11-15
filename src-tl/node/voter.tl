@@ -369,6 +369,8 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         return 0;
     }
     let hf1 = imp_hf_at(imp_u(hdr, I_TIMESTAMP)) + 1;
+    // the senders the workers recovered since the last harvest
+    rcw_harvest();
     // the block's transaction hashes: kept from an earlier pass over it,
     // else computed here and kept (mempool.tl mh_*: node_finalized's
     // mp_seen takes them)

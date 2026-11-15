@@ -17,6 +17,12 @@
 //                      (drivers/node_senders.tl's format, a miss's status 1:
 //                      the follower recovers it from its own bytes)
 //   E <raw hex>        the block finalized: mp_seen evicts its txs
+//   J <k> <raw hex>    as P, through a recovery worker's job (TL_SIGALL):
+//                      each tx's bytes and hash in a job, its sender
+//                      recovered into it, sc_job_mark, sc_job_put
+//   X <raw hex>        poisoned jobs: each tx's bytes posted with the next
+//                      tx's hash (a peer's claimed hash that is not the
+//                      bytes'): sc_job_mark refuses every one, none is kept
 //
 // other lines pass through. Built from the follower's codec and crypto and
 // node/mempool.tl.
@@ -36,6 +42,8 @@ var u_bad: u64;
 var u_h: u64;
 var u_s: u64;
 var u_o: u64;
+var u_j: u64;                 // a recovery job: propose.tl's layout, 256 header bytes
+const U_JPAY = 65536;
 
 fn w_line() -> u64 {
     let e = ip;
@@ -102,6 +110,45 @@ fn do_p(skip: u64, n: u64) -> u64 {
                 mp_tx_hash(t);
                 sc_put(mp_hh, u_s, 0, 0, u_s);
             }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Tx t's job: its bytes, posted with the hash of tx ph, its sender
+// recovered as rcw_one does, then marked and harvested.
+fn j_one(t: u64, ph: u64) -> u64 {
+    enc_init();
+    enc_tx_2718(t);
+    if wp > U_JPAY {
+        return 0;
+    }
+    mem_copy(u_j + 256, wb, wp);
+    store64(u_j + 16, wp);
+    mp_tx_hash(ph);
+    mem_copy(u_j + 96, mp_hh, 32);
+    store8(u_j + 56, 0);
+    store8(u_j + 57, 0);
+    store64(u_j + 24, recover_sender(t, u_j + 32));
+    sc_job_mark(u_j);
+    return sc_job_put(u_j);
+}
+
+fn do_j(skip: u64, n: u64, poison: u64) -> u64 {
+    let nt = w_decode(n);
+    let txs = fld(0, SW_TXS);
+    let k = 0;
+    while k < nt fuel MAX_TX {
+        if k != skip {
+            let ph = pv[txs] + k;
+            if poison == 1 {
+                ph = pv[txs] + (k + 1) % nt;
+                if nt == 1 {
+                    ph = pv[txs] + MAX_TX;   // no other tx: an empty slot
+                }
+            }
+            j_one(pv[txs] + k, ph);
         }
         k = k + 1;
     }
@@ -305,13 +352,39 @@ fn u_has(base: u64, j: u64) -> u64 {
     u_ok(sc_tab == t0);
     let live = 0;
     i = 0;
-    while i < SC_SETS * SC_WAYS fuel 1048576 {
+    while i < SC_SETS * SC_WAYS fuel 2097152 {
         if load64(sc_tab + i * SC_SZ) != 0 {
             live = live + 1;
         }
         i = i + 1;
     }
     u_ok(live <= SC_SETS * SC_WAYS);
+    // a recovery job's sender is kept only when it recovered one from
+    // bytes whose keccak256 is the hash it was posted with
+    i = 0;
+    while i < 40 fuel 40 {
+        store8(u_j + 256 + i, (i * 13 + 5) & 255);
+        i = i + 1;
+    }
+    store64(u_j + 16, 40);
+    keccak256(u_j + 256, 40, u_j + 96);
+    u_mk(6, 0);
+    mem_copy(u_j + 32, u_s, 20);
+    store8(u_j + 56, 0);
+    store8(u_j + 57, 0);
+    store64(u_j + 24, 2);
+    sc_job_mark(u_j);
+    u_ok(load8(u_j + 59) == 1 && sc_job_put(u_j) == 0 && sc_get(u_j + 96) == 0);   // no sender recovered
+    store64(u_j + 24, 0);
+    store8(u_j + 256 + 7, load8(u_j + 256 + 7) ^ 1);
+    let jb0 = vt_n_sc_jbad;
+    sc_job_mark(u_j);
+    u_ok(load8(u_j + 59) == 0 && sc_job_put(u_j) == 0 && sc_get(u_j + 96) == 0 && vt_n_sc_jbad == jb0 + 1);   // bytes not the hash's
+    store8(u_j + 256 + 7, load8(u_j + 256 + 7) ^ 1);
+    sc_job_mark(u_j);
+    u_ok(load8(u_j + 59) == 1 && sc_job_put(u_j) == 1);
+    let je = sc_get(u_j + 96);
+    u_ok(je != 0 && mem_eq(je + 32, u_s, 20) == 1);
     put_str(bufaddr(m_s3));
     put_num(u_n);
     put_str(bufaddr(m_s4));
@@ -329,6 +402,7 @@ fn main() -> u64 {
     u_h = arena_alloc(32);
     u_s = arena_alloc(32);
     u_o = arena_alloc(32);
+    u_j = arena_alloc(256 + U_JPAY);
     mp_enable();
     while 1 fuel 1000000000 {
         skip_sp();
@@ -348,6 +422,20 @@ fn main() -> u64 {
             let n = get_hex(raw);
             ip = e;
             do_p(k, n);
+        } else if c == 'J' {
+            ip = ip + 1;
+            skip_sp();
+            let k = get_dec();
+            skip_sp();
+            let n = get_hex(raw);
+            ip = e;
+            do_j(k, n, 0);
+        } else if c == 'X' {
+            ip = ip + 1;
+            skip_sp();
+            let n = get_hex(raw);
+            ip = e;
+            do_j(MAX_TX, n, 1);
         } else if c == 'R' {
             ip = ip + 1;
             let n = get_hex(raw);

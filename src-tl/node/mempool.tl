@@ -553,8 +553,9 @@ fn mp_reject(s: u64) -> u64 {
 // the validator recovered itself are kept (a peer's claimed sender never
 // is: val_rpc.tl pl_claim_take).
 //
-// SC_SETS sets of SC_WAYS entries of SC_SZ bytes (524,288 entries, 46 MB,
-// allocated once): hash (32), sender (20) at 32, keychain user flag at 52,
+// SC_SETS sets of SC_WAYS entries of SC_SZ bytes (1,048,576 entries, 92
+// MB, allocated once: at 45,000 tx/s offered a pool's pending senders
+// outgrew the 524,288 before, 680,000 entries replaced live in 300 s): hash (32), sender (20) at 32, keychain user flag at 52,
 // inner signature type at 53, access key id (20) at 56, the put's stamp
 // (u64) at 80. A put fills an empty way of the hash's set, else replaces
 // its oldest (the lowest stamp). A finalized block's transactions leave it
@@ -568,7 +569,7 @@ fn mp_reject(s: u64) -> u64 {
 // 99.9% (99.8%, 99.3%) now. An entry whose hash starts with 8 zero bytes
 // is empty (such a hash is never kept: a miss).
 const SC_WAYS = 8;
-const SC_SETS = 65536;            // a power of two
+const SC_SETS = 131072;           // a power of two
 const SC_SZ = 88;
 var sc_k: [u8; 16] = "TL_SIGCACHE=";
 var sc_on: u64;                   // 0 not read yet, 1 off, 2 on
@@ -579,6 +580,8 @@ var vt_n_sc_hit: u64;
 var vt_n_sc_miss: u64;
 var vt_n_sc_del: u64;             // entries a finalized block removed
 var vt_n_sc_repl: u64;            // entries a put replaced while still live
+var vt_n_sc_job: u64;             // senders a recovery worker's done job put (sc_job_put)
+var vt_n_sc_jbad: u64;            // done jobs whose hash was not their bytes' (never put)
 
 var sc_envp: [u8; 24] = "/proc/self/environ";
 var sc_envb: [u8; 65536];
@@ -628,7 +631,7 @@ fn sc_enabled() -> u64 {
     if sc_tab == 0 {
         sc_tab = arena_alloc(SC_SETS * SC_WAYS * SC_SZ);
         let i = 0;
-        while i < SC_SETS * SC_WAYS fuel 1048576 {
+        while i < SC_SETS * SC_WAYS fuel 2097152 {
             store64(sc_tab + i * SC_SZ, 0);
             i = i + 1;
         }
@@ -735,6 +738,53 @@ fn sc_hint(h32: u64, out21: u64) -> u64 {
     }
     store8(out21, 0);
     mem_copy(out21 + 1, e + 32, 20);
+    return 1;
+}
+
+// ---- recovery workers' senders into the cache (TL_SIGALL) ----
+// Every sender a recovery worker recovers (propose.tl rcw_worker: the
+// mempool's arrivals, the intake queue's gossiped and RPC transactions)
+// goes in the cache as soon as its job is done (propose.tl rcw_harvest),
+// not only when the validator classifies its entry: the job ring holds
+// 65,536 arrivals, under 1.5 s at 45,000 tx/s, while a transaction waits
+// seconds for its block, so a job overwritten before its entry was
+// classified left the selection or a peer's block to recover it again on
+// the validator's thread. A job (offsets of propose.tl's layout): 16
+// length, 24 recover_sender's code (0 ok), 32 sender (20), 56 keychain
+// user flag, 57 inner signature type, 59 this check, 64 access key id
+// (20), 96 the hash it was posted with, 256 the bytes. The hash comes from
+// whoever posted the job (a gossiped transaction's from the intake queue),
+// so the worker checks it is keccak256 of the bytes it recovered from
+// (sc_job_mark: byte 59 1 when equal) and only such a job is kept: no hash
+// ever maps to the sender of other bytes.
+var sc_jh: [u8; 32];
+
+// Worker: marks job j's hash as its bytes' (byte 59: 1) or not (0).
+fn sc_job_mark(j: u64) -> u64 {
+    store8(j + 59, 0);
+    let len = load64(j + 16);
+    keccak256(j + 256, len, bufaddr(sc_jh));
+    if mem_eq(bufaddr(sc_jh), j + 96, 32) == 1 {
+        store8(j + 59, 1);
+    }
+    return 0;
+}
+
+// Done job j's sender into the cache when it recovered one from bytes
+// whose hash it was posted with: 1 kept.
+fn sc_job_put(j: u64) -> u64 {
+    if load64(j + 24) != 0 {
+        return 0;
+    }
+    if load8(j + 59) != 1 {
+        vt_n_sc_jbad = vt_n_sc_jbad + 1;
+        return 0;
+    }
+    if sc_enabled() == 0 || load64(j + 96) == 0 {
+        return 0;
+    }
+    sc_put(j + 96, j + 32, load8(j + 56), load8(j + 57), j + 64);
+    vt_n_sc_job = vt_n_sc_job + 1;
     return 1;
 }
 

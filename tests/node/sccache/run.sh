@@ -19,6 +19,13 @@
 #     (same length) while the cache holds the original's sender: the
 #     tampered tx misses (its full hash differs) and 20636961 is rejected;
 #     the blocks before it are unchanged.
+#  5. TL_SIGALL: the cache filled through recovery workers' jobs (J:
+#     sc_job_mark, sc_job_put, as propose.tl rcw_harvest does) for every
+#     block: every hint hits and the verdicts equal the plain run's.
+#  6. Poisoned jobs (X: each tx's bytes posted with another tx's hash):
+#     none is kept, every hint misses, the verdicts equal the plain run's.
+#  7. Tampered through jobs: the cache filled from the originals' jobs,
+#     20636961's first tx tampered: it misses and 20636961 is rejected.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -115,4 +122,29 @@ T61=$(grep '^blk 20636961 ' "$OUT/t.l" || true); P61=$(grep '^blk 20636961 ' "$O
 grep -E '^blk 2063695[4-9] |^blk 20636960 ' "$OUT/t.l" > "$OUT/t.pre" || true
 grep -E '^blk 2063695[4-9] |^blk 20636960 ' "$OUT/plain.l" > "$OUT/plain.pre"
 cmp -s "$OUT/t.pre" "$OUT/plain.pre" && ok 1 "blocks before it unchanged" || ok 0 "blocks before it unchanged"
+# 5
+sed 's/^P /J /' "$OUT/p.txt" | awk '/^J / { $2 = 999999 } { print }' > "$OUT/j.txt"
+cat "$OUT/j.txt" "$OUT/v.txt" | "$OUT/sc" > "$OUT/nj.txt"
+set -- $(hits "$OUT/nj.txt")
+[ "$1" = "$NT" ] && [ "$2" = 0 ] && ok 1 "jobs fill the cache: hit=$1 miss=$2 of $NT" || ok 0 "jobs fill the cache: hit=$1 miss=$2, want $NT/0"
+grep -v '^H ' "$OUT/nj.txt" | "$OUT/nf" > "$OUT/j.log"
+lines "$OUT/j.log" > "$OUT/j.l"
+cmp -s "$OUT/plain.l" "$OUT/j.l" && ok 1 "with job-filled hints verdicts equal the plain run's" || ok 0 "with job-filled hints verdicts equal the plain run's"
+grep -q "^senders hinted=$NT$" "$OUT/j.log" && ok 1 "follower took all $NT senders from job-filled hints" || ok 0 "follower hinted ($(grep '^senders' "$OUT/j.log" || echo none))"
+# 6
+awk '/^P / { print "X " $3 }' "$OUT/p.txt" > "$OUT/x.txt"
+cat "$OUT/x.txt" "$OUT/v.txt" | "$OUT/sc" > "$OUT/nx.txt"
+set -- $(hits "$OUT/nx.txt")
+[ "$1" = 0 ] && [ "$2" = "$NT" ] && ok 1 "poisoned jobs never kept: hit=0 miss=$NT" || ok 0 "poisoned jobs never kept: hit=$1 miss=$2"
+grep -v '^H ' "$OUT/nx.txt" | "$OUT/nf" > "$OUT/x.log"
+lines "$OUT/x.log" > "$OUT/x.l"
+cmp -s "$OUT/plain.l" "$OUT/x.l" && ok 1 "after poisoned jobs verdicts equal the plain run's" || ok 0 "after poisoned jobs verdicts equal the plain run's"
+# 7
+cat "$OUT/j.txt" "$OUT/vt.txt" | "$OUT/sc" > "$OUT/njt.txt"
+set -- $(hits "$OUT/njt.txt")
+[ "$1" = $((NT - 1)) ] && [ "$2" = 1 ] && ok 1 "tampered tx misses the job-filled cache: hit=$1 miss=$2" || ok 0 "tampered tx misses the job-filled cache: hit=$1 miss=$2"
+grep -v '^H ' "$OUT/njt.txt" | "$OUT/nf" > "$OUT/jt.log" || true
+lines "$OUT/jt.log" > "$OUT/jt.l"
+JT61=$(grep '^blk 20636961 ' "$OUT/jt.l" || true)
+[ -n "$P61" ] && [ "$JT61" = "$T61" ] && [ "$JT61" != "$P61" ] && ok 1 "tampered tx rejected with job-filled hints, as with none" || ok 0 "tampered tx rejected with job-filled hints (20636961: $JT61)"
 [ "$fail" = 0 ] && echo "sccache: ok" || { echo "sccache: FAIL"; exit 1; }

@@ -210,6 +210,11 @@ var vg_m_cc: [u8; 16] = " bal_cached ";
 // lookups hit/missed, entries finalized blocks removed, entries replaced
 // live, finalized blocks whose tx hashes the hints kept (mempool.tl sc_*, mh_*)
 var vg_m_sc: [u8; 64] = " schint/hintmiss/sc_hit/sc_miss/sc_del/sc_repl/mh_fin ";
+// TL_SIGALL: done jobs harvested into the cache, kept, refused (hash not
+// the bytes'), reused unharvested; classifications from a worker, from the
+// cache, recovered here; the workers' busy thousandths, jobs, batches,
+// workers (propose.tl rcw_harvest, rcw_busy)
+var vg_m_sa: [u8; 80] = " sigall hv/job/jbad/lost/cls_rcw/cls_sc/cls_self/rbusy_pm/rjobs/rbat/rw ";
 // Speculative builds (node/propose.tl pr_sp_build): after a verified block of
 // view v, between messages, the block this validator would propose at
 // v + 1, in a forked child (propose.tl pr_fork; the node input's "P 1"
@@ -415,6 +420,29 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_n_sc_repl);
         na_eput(47);
         na_enum(vt_n_mh_hit);
+        rcw_busy();
+        na_eputs(bufaddr(vg_m_sa));
+        na_enum(vt_n_rcw_hv);
+        na_eput(47);
+        na_enum(vt_n_sc_job);
+        na_eput(47);
+        na_enum(vt_n_sc_jbad);
+        na_eput(47);
+        na_enum(vt_n_rcw_lost);
+        na_eput(47);
+        na_enum(vt_n_rcw_hit);
+        na_eput(47);
+        na_enum(vt_n_cls_sc);
+        na_eput(47);
+        na_enum(vt_n_cls_self);
+        na_eput(47);
+        na_enum(rcw_busy_pm);
+        na_eput(47);
+        na_enum(rcw_jobs);
+        na_eput(47);
+        na_enum(rcw_bats);
+        na_eput(47);
+        na_enum(rcw_n);
         na_eputs(bufaddr(vg_m_cc));
         na_enum(vt_n_sel_cc);
         na_eputs(bufaddr(vg_m_sp));
@@ -899,7 +927,25 @@ fn vg_par_default() -> u64 {
         w = 0;
     }
     imp_px_dflt = w;
+    vg_ncpu = nc;
     return 0;
+}
+
+// The recovery workers when the node input names none ("W <n>"): an
+// eighth of the CPUs this process may run on, at least VG_RECW, at most
+// RCW_MAXW (four validators on a 24-CPU box: 3 each, beside TL_PAR's 6,
+// which only run while a block verifies); TL_RCW=<n> wins.
+var vg_ncpu: u64;
+var vg_rcw_k: [u8; 8] = "TL_RCW=";
+fn vg_recw_default() -> u64 {
+    let w = vg_ncpu / 8;
+    if w < VG_RECW {
+        w = VG_RECW;
+    }
+    if w > RCW_MAXW {
+        w = RCW_MAXW;
+    }
+    return imp_env(bufaddr(vg_rcw_k), 7, w);
 }
 
 fn node_start(gen: u64) -> u64 {
@@ -923,7 +969,7 @@ fn node_start(gen: u64) -> u64 {
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
     read_in();
-    vg_recw = VG_RECW;
+    vg_recw = vg_recw_default();
     vg_spec = VG_SPEC;
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
@@ -1535,6 +1581,7 @@ fn node_intake(now: u64) -> u64 {
         vg_iq_admit(end);
     }
     vg_iq_post();
+    rcw_harvest();
     let d = imp_now_us() - t0;
     if d > vg_in_max {
         vg_in_max = d;

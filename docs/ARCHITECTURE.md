@@ -1073,10 +1073,16 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `k6_adds` | table offsets from ec_naf digits, which ec_wnaf keeps below 2^(w+1) but no @range states |
 | `src-tl/crypto/secp256k1.tl` | `k6_shamir` | runs the JIT-generated Shamir loop through call2 and counts bails in an unbounded counter |
 | `src-tl/crypto/secp256k1.tl` | `ecb_ninv` | dispatches to JIT-generated code through call2 on k6n addresses |
-
+| `src-tl/crypto/secp256k1.tl` | `ecb_range` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_root` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_point` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_mul` | IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecv_rec` | IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_fill` | 8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch |
+| `src-tl/crypto/secp256k1.tl` | `ecv_gaddr` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_put` | 8-byte stores into kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lane l < 8, slot j < 8; k6v slot a from ec_recover_batch's entries |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_copy` | 8-byte loads and stores in kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lanes l, k < 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_lane_mul` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_got` | 8-byte loads at k6j_kv + KV_BAD and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8 |
 | `src-tl/crypto/secp256k1.tl` | `ecv_run` | runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters |
 | `src-tl/crypto/secp256k1.tl` | `ecv_inv8n` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
@@ -1403,6 +1409,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers pass the input buffer and an argument index |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
+| `src-tl/node/propose.tl` | `rcw_busy` | reads the workers' counters in the control page after the shared ring rcw_start mapped (w < rcw_n <= RCW_MAXW) |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rpc_json.tl` | `rj_b` | raw store into rj, guarded by rj_n < RJ_CAP - 16 |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
@@ -1440,6 +1447,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/tlc.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
 | `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
+
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
@@ -3816,9 +3824,10 @@ links the queued entries once their senders are in), the import's sender
 loop, TL_PAR's affinity workers and TL_PARX's phase 1 use it. Keychain,
 P256, WebAuthn, configurable-account and fee payer recoveries are never
 queued. TL_SIGCACHE (default 1) keeps the validator's recovered senders by
-transaction hash (mempool.tl sc_*: 65,536 sets of 8 entries, 46 MB, a
+transaction hash (mempool.tl sc_*: 131,072 sets of 8 entries, 92 MB, a
 full set replacing its oldest entry): pl_admit (RPC and gossiped
-transactions) and pr_classify fill it, rcw_dispatch hands a cached sender
+transactions), pr_classify and, under TL_SIGALL (default 1), every done
+recovery job fill it, rcw_dispatch hands a cached sender
 to the worker with the job (which only classifies it) or posts no job for
 a 0x76 one, pr_classify and vt_mempool_hints (sc_hint) take it, so a
 transaction recovered at admission is not recovered again at
@@ -3839,6 +3848,29 @@ the validator's thread). The node: stats line counts the hints by source
 tests/node/sccache checks the cache, its eviction, a block with a
 transaction the cache lacks (verified, that sender recovered) and a
 tampered transaction (a miss, the block rejected).
+
+TL_SIGALL (default 1; 0 off) puts every sender a recovery worker recovers
+in the cache as soon as its job is done (propose.tl rcw_harvest, from
+rcw_dispatch, node_intake and vt_mempool_hints: a 20-byte copy per
+transaction on the validator's thread, no recovery), instead of only when
+pr_classify takes the job: the job ring holds 65,536 arrivals, under 1.5 s
+at 45,000 tx/s, while a transaction waits seconds for its block, so a job
+reused before its entry was classified left the selection or a peer
+block's import to recover the sender again. A job's hash comes from
+whoever posted it (a gossiped transaction's from the intake queue), so
+the worker marks whether it is keccak256 of the bytes it recovered from
+(mempool.tl sc_job_mark) and only such a job is kept (sc_job_put): no hash
+maps to the sender of other bytes. The workers default to an eighth of the
+CPUs the validator may run on, at least 2 (TL_RCW or the node input's "W"
+wins), and recover up to TL_RCWBATCH (default 64, at most 256) jobs as
+one ec_recover_batch, eight lanes at a time on the IFMA engine. The node:
+line's sigall segment counts the harvest (hv/job/jbad/lost), where
+classifications got their senders (cls_rcw/cls_sc/cls_self: worker,
+cache, recovered on the validator's thread) and the workers' busy
+thousandths, jobs, batches and count (rbusy_pm/rjobs/rbat/rw);
+tests/node/sccache also fills the cache through jobs (every hint hits,
+verdicts unchanged), with poisoned jobs (another transaction's hash: none
+kept) and with a tampered transaction (a miss, the block rejected).
 
 On a CPU with AVX-512 IFMA (cpuid leaf 7 ebx bit 21, plus AVX-512 F, BW and
 VL and the OS's zmm state; TL_IFMA=0 turns it off) secp256k1_use_jit also
