@@ -109,6 +109,9 @@ const SF_NONE = 18446744073709551615;
 const SF_MAXE = 1048576;
 const SF_LOG = 1048576;
 const SF_REL = 65536;
+// sf_fit_add's kinds, past every symbol.
+const SF_FIT_SUM = SYM_CAP;
+const SF_FIT_MUL = SYM_CAP + SYM_CAP;
 const SF_IJ = 4096;          // if-join entries over all open ifs and loops
 const SF_LW_BUDGET = 65536;  // tokens a function's loop joins may walk quietly
 const SF_LW_PASSES = 8;      // quiet body walks for a loop's invariant
@@ -2043,6 +2046,86 @@ fn sf_infer_ranges() -> u64 {
     return best;
 }
 
+// a + b (k SF_FIT_SUM) or a * b (k SF_FIT_MUL) is known to fit in a u64:
+// kept as the relation a to b + k, which no a <= b query matches.
+@total fn sf_fit_add(a: u64, b: u64, k: u64) -> u64 {
+    if sf_nrl < SF_REL {
+        if a >= SYM_CAP || b >= SYM_CAP || k > SF_FIT_MUL {
+            fail_at(1, 0);
+        }
+        sf_rls[sf_nrl] = 0;
+        sf_rla[sf_nrl] = a;
+        sf_rlb[sf_nrl] = b + k;
+        sf_rlva[sf_nrl] = sf_ver[a];
+        sf_rlvb[sf_nrl] = sf_ver[b];
+        sf_nrl = sf_nrl + 1;
+    }
+    return 0;
+}
+
+// Whether a + b (or a * b, by k) is known to fit, in either order (both
+// locals, neither assigned since).
+@total fn sf_fits(a: u64, b: u64, k: u64) -> u64 {
+    if a >= SYM_CAP || b >= SYM_CAP || k > SF_FIT_MUL {
+        return 0;
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let x = sf_rla[i];
+        let y = sf_rlb[i];
+        if (x == a && y == b + k) || (x == b && y == a + k) {
+            let yb = a;
+            if x == a {
+                yb = b;
+            }
+            if x >= SYM_CAP || yb >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if sf_rlva[i] == sf_ver[x] && sf_rlvb[i] == sf_ver[yb] {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The five-token atom x > K - y (or x > K / y) assumed false, or x <= K - y
+// (x <= K / y) assumed true, K one token: x + y (x * y) is at most K, which
+// the condition computed without a trap, so it fits.
+@total fn sf_atom_fit(s: u64, pos: u64) -> u64 {
+    if s >= MAX_TOK - 5 {
+        fail_at(1, 0);
+    }
+    if tok_kind[s] != TK_IDENT || tok_kind[s + 4] != TK_IDENT {
+        return 0;
+    }
+    if tok_kind[s + 2] != TK_IDENT && tok_kind[s + 2] != TK_NUM {
+        return 0;
+    }
+    if !((pos == 0 && sf_isp(s + 1, P_GT)) || (pos != 0 && sf_isp(s + 1, P_LE))) {
+        return 0;
+    }
+    let k = 0;
+    if sf_isp(s + 3, P_MINUS) {
+        k = SF_FIT_SUM;
+    } else if sf_isp(s + 3, P_SLASH) {
+        k = SF_FIT_MUL;
+    } else {
+        return 0;
+    }
+    let x = tok_val[s];
+    let y = tok_val[s + 4];
+    if x >= SYM_CAP || y >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_loc[x] == 0 || sf_loc[y] == 0 || cy_stale(x) || cy_stale(y) {
+        return 0;
+    }
+    sf_fit_add(x, y, k);
+    return 0;
+}
+
 // Whether a <= b is known (both locals, neither assigned since).
 @total fn sf_rel(a: u64, b: u64) -> u64 {
     return sf_rel2(a, b, 0);
@@ -2276,6 +2359,7 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
     if e - s == 5 {
         // Region facts (tl0c/region.tl) from a five-token atom.
         rg_atom5(s, pos);
+        sf_atom_fit(s, pos);
     }
     if sf_isp(s, P_LP) && sf_match(s) == e - 1 {
         return sf_assume(s + 1, e - 1, pos);
@@ -2566,7 +2650,7 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
 // symbols or SF_NONE.
 fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, line: u64) -> u64 {
     if op == P_PLUS {
-        sf_sitek(ahi <= T0_U64_MAX - bhi || sf_rgok, line, 1);
+        sf_sitek(ahi <= T0_U64_MAX - bhi || sf_rgok || sf_fits(ls, rs, SF_FIT_SUM), line, 1);
         sf_rlo = sf_add64(alo, blo);
         sf_rhi = sf_add64(ahi, bhi);
         return 0;
@@ -2588,7 +2672,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         return 0;
     }
     if op == P_STAR {
-        sf_sitek(bhi == 0 || ahi <= T0_U64_MAX / bhi, line, 3);
+        sf_sitek(bhi == 0 || ahi <= T0_U64_MAX / bhi || sf_fits(ls, rs, SF_FIT_MUL), line, 3);
         sf_rlo = sf_mul64(alo, blo);
         sf_rhi = sf_mul64(ahi, bhi);
         return 0;

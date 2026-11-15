@@ -260,7 +260,10 @@ fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
         return a - b;
     }
     if op == P_STAR {
-        if b != 0 && a > T0_U64_MAX / b {
+        if b == 0 {
+            return 0;
+        }
+        if a > T0_U64_MAX / b {
             t0_fail(47);
         }
         return a * b;
@@ -377,8 +380,11 @@ fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
 // ---- types ----
 
 @total fn ty_new(k: u64, a: u64, b: u64) -> u64 {
-    if n_ty == MAX_TY {
+    if n_ty >= MAX_TY {
         t0_lim(4);
+    }
+    if k > 255 {
+        fail_at(1, 0);
     }
     ty_kind[n_ty] = k;
     ty_a[n_ty] = a;
@@ -498,7 +504,10 @@ const T0_MAX_DATA = 1099511627776;
     if k == TYK_ARR {
         let s = ty_size_d(dep - 1, ty_a[t]);
         let n = ty_b[t];
-        if n != 0 && s > T0_MAX_DATA / n {
+        if n == 0 {
+            return 0;
+        }
+        if s > T0_MAX_DATA / n {
             t0_fail(25);
         }
         return s * n;
@@ -506,7 +515,11 @@ const T0_MAX_DATA = 1099511627776;
     if k == TYK_ARRN {
         return ty_size_d(dep - 1, ty_resolve(t));
     }
-    let r = st_of[ty_a[t]];
+    let a = ty_a[t];
+    if a >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let r = st_of[a];
     if r == 0 {
         t0_fail(24);
     }

@@ -479,10 +479,15 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
             if d == P_NONE {
                 fail_at(2, line);
             }
-            if v > (T0_U64_MAX - d) / base {
+            // v * base + d past the u64 range is 2, checked as two steps.
+            if v > T0_U64_MAX / base {
                 fail_at(2, line);
             }
-            v = v * base + d;
+            let m = v * base;
+            if m > T0_U64_MAX - d {
+                fail_at(2, line);
+            }
+            v = m + d;
             if nd >= MAX_SRC {
                 fail_at(1, 0);
             }
