@@ -742,6 +742,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rt.tl` | `flush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/rt.tl` | `rt_fatal` | exits the process with code: it never returns |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
+| `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
+| `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
+| `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits |
+| `src-tl/store/trie_async.tl` | `ta_start` | mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
+| `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
+| `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
+| `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

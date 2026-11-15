@@ -51,7 +51,7 @@ var ta_bad: u64;
 var ta_first_bad: u64;
 var ta_tmp: u64;
 
-fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
+@trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
     while n > 0 fuel 1099511627776 {
         let r = syscall6(1, fd, p, n, 0, 0, 0);
         if r == wsub(0, 4) {
@@ -66,7 +66,7 @@ fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
 }
 
 // n bytes from fd at p; 0 when they all came, 1 at EOF or an error.
-fn ta_read_all(fd: u64, p: u64, n: u64) -> u64 {
+@trusted("raw read(2) loop of n bytes into a caller buffer at p") fn ta_read_all(fd: u64, p: u64, n: u64) -> u64 {
     while n > 0 fuel 1099511627776 {
         let r = syscall6(0, fd, p, n, 0, 0, 0);
         if r == wsub(0, 4) {
@@ -81,7 +81,7 @@ fn ta_read_all(fd: u64, p: u64, n: u64) -> u64 {
 }
 
 // The verifier: reads blocks until EOF, checks each one's root; exits.
-fn ta_verify() -> u64 {
+@trusted("verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits") fn ta_verify() -> u64 {
     let root = ta_tmp;
     let want = ta_tmp + 64;
     while ta_read_all(ta_fd, ta_buf, TA_HDR) == 0 fuel 1099511627776 {
@@ -130,7 +130,7 @@ fn ta_verify() -> u64 {
 
 // Forks the verifier (call with no block open, after flush()); 1 when the
 // pipe or fork failed (nothing changed: roots stay synchronous).
-fn ta_start() -> u64 {
+@trusted("mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
     if ta_on == 1 {
         return 0;
     }
@@ -194,7 +194,7 @@ fn ta_flush() -> u64 {
 
 // After a committed block (executor): its dirty records to the verifier,
 // with the header's state root root32; clears the dirty lists.
-fn ta_ship(num: u64, root32: u64) -> u64 {
+@trusted("raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP") fn ta_ship(num: u64, root32: u64) -> u64 {
     let need = TA_HDR + TA_ACC * st_dan + TA_SLOT * st_dsn;
     if need > TA_CAP {
         exit(83);
@@ -255,7 +255,7 @@ fn ta_ship(num: u64, root32: u64) -> u64 {
 
 // The end (executor): the rest to the verifier, then its counts; returns
 // ta_bad, 0 when every shipped block's root was checked and matched.
-fn ta_finish() -> u64 {
+@trusted("close and wait4 on the verifier, raw loads of the shared page") fn ta_finish() -> u64 {
     if ta_on == 0 {
         return 0;
     }
