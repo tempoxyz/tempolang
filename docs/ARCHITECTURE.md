@@ -605,14 +605,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 2.1% of src-tl function lines.
+Ratchet: checked >= 2.4% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 4,882 | 2.0% |
-| `@trusted` | 1,055 | 0.4% |
-| legacy, unchecked (`@legacy;` files) | 233,422 | 97.5% |
-| total | 239,359 | |
+| checked (by default or `@total`) | 5,894 | 2.4% |
+| `@trusted` | 1,123 | 0.5% |
+| legacy, unchecked (`@legacy;` files) | 233,656 | 97.1% |
+| total | 240,673 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -636,7 +636,11 @@ src-tl/tlc.files went from 29.4% to 42.0% (unproven 6,394 of 11,033). The
 rest are mostly indexes by the parser position and by token values (which
 hold symbols or literal values, so no range is inferred) and functions that
 call unchecked ones. `ok_range_facts.tl`, `ok_noret_return.tl` and
-`reject_range_unguarded.tl` (65) pin it.
+`reject_range_unguarded.tl` (65) pin it; `reject_glob_track_calls.tl` and
+`reject_glob_track_stores.tl` (65) keep a tracked scalar global in the
+store-join of the inferred ranges, `ok_cond_bracket_and.tl` splits a
+condition only outside brackets, and an invariant walk runs only for a
+loop body under 512 tokens outside another one, so deep nests stay linear.
 
 `scripts/autototal.sh [--apply] LIST[:LIST...] [REGEX]` reports, per file,
 the share of trap sites proven, the blockers of unchecked functions by kind
@@ -644,8 +648,8 @@ and the functions one or two sites short; with `--apply` it marks `@total`
 every function with no unproven site, then drops the mark from every
 function whose check fails (usually a call to an unchecked one, 66) until
 every listed build checks clean. It is the one marker for inferred
-functions too. Applied to the compiler it marked 65 functions (checked
-4,079 to 4,698 lines).
+functions too. Applied to the compiler it marked 65 functions (checked 5,278 to
+5,894 lines on main with the latest passes).
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check

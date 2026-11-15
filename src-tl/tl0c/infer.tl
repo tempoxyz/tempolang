@@ -118,8 +118,7 @@ var in_pb: u64;
 var in_pf: u64;
 
 fn in_glob(s: u64) -> u64 {
-    // sf_loc 3: a scalar global safety.tl tracks like a local, still a
-    // global whose stores count.
+    // A scalar global the walk tracks like a local (sf_loc 3) is still one.
     return s < SYM_CAP && (sf_loc[s] == 0 || sf_loc[s] == 3) && gv_def[s] != 0;
 }
 

@@ -261,6 +261,13 @@ var sf_ifx: u64;
 // The last statement never goes on (sf_dvx), the last if on no branch
 // (sf_ifdv).
 var sf_dvx: u64;
+// Loop-invariant walks in progress: each walk repeats the body's own loop
+// scans, so only a loop outside any other invariant walk whose body is
+// shorter than SF_INVT tokens gets one; the rest keep the havoc of their
+// assigned locals (deep nests stay linear).
+const SF_INVD = 1;
+const SF_INVT = 512;
+@capacity(SF_INVD, drop) var sf_invd: u64;
 var sf_ifdv: u64;
 // Re-walks of a @rec cycle's members: sf_quiet drops sites and violations,
 // sf_inscc (an SCC id + 1) costs calls inside it as 1, and sf_kmode counts
@@ -1878,6 +1885,10 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
     if e <= s {
         return 0;
     }
+    if e - s == 5 {
+        // Region facts (tl0c/region.tl) from a five-token atom.
+        rg_atom5(s, pos);
+    }
     if sf_isp(s, P_LP) && sf_match(s) == e - 1 {
         return sf_assume(s + 1, e - 1, pos);
     }
@@ -1904,9 +1915,6 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
     if e - s == 3 && tok_kind[s + 1] == TK_P && sf_cmp_op(tok_val[s + 1]) {
         sf_cmp_fact(s, tok_val[s + 1], s + 2, pos);
         return 0;
-    }
-    if e - s == 5 {
-        rg_atom5(s, pos);
     }
     // L op R with x or x + K (x a local, K a literal) on one side and any
     // expression on the other: x gets the other side's interval, less K.
@@ -2505,6 +2513,10 @@ fn sf_call(n: u64) -> u64 {
             sf_rhi = sf_rthi[j];
         }
         rg_result(j);
+        if sf_rtok[j] && inner == 0 && !(sf_inscc != 0 && sf_scc[j] == sf_inscc) {
+            sf_rlo = sf_rtlo[j];
+            sf_rhi = sf_rthi[j];
+        }
         return 0;
     }
     sf_asp = base;
@@ -3013,6 +3025,8 @@ fn sf_if() -> u64 {
     if jx != 0 && jlo <= jhi && sf_loc[jx - 1] != 0 {
         sf_set(jx - 1, 1, jlo, jhi);
     }
+    sf_ifx = tx && ex;
+    sf_ifdv = tdv && edv;
     return sf_sadd(c, sf_max(ct, ce2));
 }
 
@@ -3028,9 +3042,9 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
     let t = cs;
     let a = cs;
     while t <= ce fuel MAX_TOK {
-        if t < ce && sf_isp(t, P_LP) {
+        if t < ce && (sf_isp(t, P_LP) || sf_isp(t, P_LS)) {
             d = d + 1;
-        } else if t < ce && sf_isp(t, P_RP) {
+        } else if t < ce && (sf_isp(t, P_RP) || sf_isp(t, P_RS)) {
             d = d - 1;
         } else if t == ce || (d == 0 && sf_isp(t, P_ANDAND)) {
             if t - a == 3 && tok_kind[a + 1] == TK_P {
@@ -3098,12 +3112,6 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64) -> u64 {
 }
 
 // After "while": cond "fuel" (number | const) block.
-// Inside sf_while's quiet invariant walk.
-var sf_wqd: u64;
-// Tokens of invariant walks in this function (sf_walk resets it).
-var sf_wqb: u64;
-const SF_WQB = 32768;
-
 fn sf_while() -> u64 {
     t0_deep();
     let st = tp - 1;
@@ -3133,15 +3141,10 @@ fn sf_while() -> u64 {
     if sf_has_call(cs, be) {
         sf_gh();
     }
-    if sf_nwx > w0 && sf_has_kw(bs, be, S_CONTINUE) == 0 && sf_wqd == 0 && sf_wqb + (be - bs) <= SF_WQB {
-        sf_wqb = sf_wqb + (be - bs);
+    if sf_nwx > w0 && sf_invd < SF_INVD && be - bs < SF_INVT && sf_has_kw(bs, be, S_CONTINUE) == 0 {
         // One quiet walk of the body from any state gives an interval each
         // assigned local has after any iteration; with its entry interval
-        // that is an invariant at the loop's head. Loops nested in that
-        // walk only havoc (sf_wqd), so nested loops cost two walks each,
-        // not two per level of nesting; past SF_WQB tokens of such walks
-        // in one function, loops only havoc too.
-        sf_wqd = 1;
+        // that is an invariant at the loop's head.
         let q = sf_quiet;
         let ec = sf_ecost;
         let m0 = sf_nlg;
@@ -3150,7 +3153,9 @@ fn sf_while() -> u64 {
         sf_val(sf_expr(1));
         tp = bs;
         sf_assume(cs, ce, 1);
+        sf_invd = sf_invd + 1;
         sf_block();
+        sf_invd = sf_invd - 1;
         let lx = sf_lastx;
         let k = w0;
         while k < sf_nwx fuel SF_WX {
@@ -3165,7 +3170,6 @@ fn sf_while() -> u64 {
         sf_nrl = rm0;
         sf_quiet = q;
         sf_ecost = ec;
-        sf_wqd = 0;
         tp = cs;
         k = w0;
         while k < sf_nwx fuel SF_WX {
@@ -3217,7 +3221,6 @@ fn sf_walk(i: u64) -> u64 {
     sf_nlg = 0;
     sf_nrl = 0;
     sf_npm = 0;
-    sf_wqb = 0;
     sf_ngl = 0;
     sf_p0 = SF_NONE;
     sf_unit = 1;
@@ -3266,6 +3269,7 @@ fn sf_walk(i: u64) -> u64 {
     }
     let bs = tp;
     rg_spans(i, s, line);
+    let bs = tp;
     if sf_pret[s] != 0 {
         // @pre holds on entry (each caller proves it, or counts the site).
         let ps = sf_pret[s];
@@ -3297,6 +3301,22 @@ fn sf_walk(i: u64) -> u64 {
         sf_rthi[i] = 0;
     }
     rg_end(i);
+    let bdv = sf_dvx;
+    let be = tp;
+    if sf_lastx == 0 {
+        // Falling off the end.
+        sf_crlo = 0;
+        sf_crhi = T0_U64_MAX;
+    }
+    sf_noret[i] = bdv;
+    sf_rtlo[i] = sf_crlo;
+    sf_rthi[i] = sf_crhi;
+    sf_rtok[i] = 1;
+    if sf_crlo > sf_crhi {
+        // No return reached: no value.
+        sf_rtlo[i] = 0;
+        sf_rthi[i] = 0;
+    }
     let k = 0;
     while k < sf_npm fuel SF_PM {
         let x = sf_pms[k];

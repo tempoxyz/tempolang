@@ -239,6 +239,9 @@ fn tl0c_meter0() -> u64 {
                 b = b + 1;
             }
             let e = sf_match(b);
+            if mt_n >= SF_FN {
+                t0_lim(7);
+            }
             mt_l1[mt_n] = tok_line[e];
             mt_n = mt_n + 1;
             pl = 0;
