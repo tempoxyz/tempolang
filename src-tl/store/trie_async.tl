@@ -599,7 +599,7 @@ const TA_PFB = 64;
                         exit(47);
                     }
                 } else {
-                    a = st_aget(p);
+                    a = pv_big_rec(p);
                 }
                 let own_s = own_a;
                 if a != 0 {
@@ -699,8 +699,9 @@ const PV_QUIT = 8;
 const PV_FAIL = 16;
 const PV_DS = 64;             // + 64 w: phase S done through block seq
 const PV_DA = 4160;           // + 64 w: phase A done through block seq
-const PV_AREF = 8256;         // 16 account root children references
-const PV_BREF = 9024;         // PV_BIGCAP x 16 storage root children references
+const PV_AREF = 8256;         // 2 x 16 account root children references (by block parity)
+const PV_BREF = 9792;         // 2 x PV_BIGCAP x 16 storage root children references
+const PV_BSZ = 131072;        // pv_bset cells (a power of two, 2 x PV_BIGCAP)
 
 var ta_nw: u64;               // root processes (D's second number; 0, 1: one)
 var ta_minc: u64;             // members a storage root needs to be split (D's third; default 16)
@@ -713,6 +714,11 @@ var pv_broot: u64;            // 8 per big index: its account record
 var pv_tch: u64;              // 16 per big index + 16: touched children (this process)
 var pv_tl: u64;               // touched (big index, nibble) list: 8 each
 var pv_tn: u64;
+var pv_pl: [u64; 2];          // the previous block's touched lists: phase S, phase A
+var pv_pn: [u64; 2];
+var pv_bset: u64;             // big accounts by their trie key's first 8 bytes: key, big index + 1
+var pv_al: u64;               // phase A: this process's big accounts, after the barrier
+var pv_an: u64;
 var pv_ol: u64;               // this process's records of a phase: 8 each
 var pv_pid: [u64; 64];
 var pv_seqn: u64;
@@ -867,42 +873,133 @@ var pv_ts: u64;
     return 0;
 }
 
-// Flushes the touched children together, publishes their references and
-// clears the list.
-@trusted("raw loads of the touched list; shared reference stores") fn pv_flush_touched() -> u64 {
+// The reference entry of child x (big index * 16 + nibble, or PV_BIGCAP *
+// 16 + nibble: the account trie's) for block parity par.
+@trusted("offsets into the shared reference tables") fn pv_ref(par: u64, x: u64) -> u64 {
+    if x / 16 < PV_BIGCAP {
+        return pv_shm + PV_BREF + PV_REF * (16 * PV_BIGCAP * par + x);
+    }
+    return pv_shm + PV_AREF + PV_REF * (16 * par + x % 16);
+}
+
+// Child x's node in this process (see pv_ref).
+@trusted("raw loads of a big account's storage root node") fn pv_child(x: u64) -> u64 {
+    let bi = x / 16;
+    let b = st_atrie;
+    if bi < PV_BIGCAP {
+        b = load64(load64(pv_broot + 8 * bi) + ST_A_SNODE);
+    }
+    return mm_w(b, MM_CH + x % 16);
+}
+
+// Flushes the touched children together and publishes their references
+// into the tables of block parity par; list li (0: phase S, 1: phase A)
+// keeps them for the next block, which publishes them again into the
+// other parity's tables if it does not touch them itself: so each parity's
+// tables hold every child's reference as of its last block. A block's
+// tables are read until the next block's phase S barrier at most, and the
+// block after it writes them again only after that barrier.
+@trusted("raw loads of the touched lists; shared reference stores") fn pv_flush_touched(par: u64, li: u64) -> u64 {
     mm_flush_begin();
     let i = 0;
     while i < pv_tn fuel 1099511627776 {
-        let x = load64(pv_tl + 8 * i);
-        let bi = x / 16;
-        let b = st_atrie;
-        if bi < PV_BIGCAP {
-            b = load64(load64(pv_broot + 8 * bi) + ST_A_SNODE);
-        }
-        mm_flush_add(mm_w(b, MM_CH + x % 16));
+        mm_flush_add(pv_child(load64(pv_tl + 8 * i)));
         i = i + 1;
     }
     mm_flush_run();
     i = 0;
     while i < pv_tn fuel 1099511627776 {
         let x = load64(pv_tl + 8 * i);
-        let bi = x / 16;
-        let g = x % 16;
-        store8(pv_tch + x, 0);
-        if bi < PV_BIGCAP {
-            let b = load64(load64(pv_broot + 8 * bi) + ST_A_SNODE);
-            pv_pub(pv_shm + PV_BREF + PV_REF * x, mm_w(b, MM_CH + g));
-        } else {
-            pv_pub(pv_shm + PV_AREF + PV_REF * g, mm_w(st_atrie, MM_CH + g));
+        pv_pub(pv_ref(par, x), pv_child(x));
+        i = i + 1;
+    }
+    // the previous block's children this block did not touch (still
+    // clean, hashed then)
+    let pl = pv_pl[li];
+    i = 0;
+    while i < pv_pn[li] fuel 1099511627776 {
+        let x = load64(pl + 8 * i);
+        if load8(pv_tch + x) == 0 {
+            pv_pub(pv_ref(par, x), pv_child(x));
         }
         i = i + 1;
     }
+    i = 0;
+    while i < pv_tn fuel 1099511627776 {
+        store8(pv_tch + load64(pv_tl + 8 * i), 0);
+        i = i + 1;
+    }
+    // this block's list becomes the previous one
+    pv_pl[li] = pv_tl;
+    pv_pn[li] = pv_tn;
+    pv_tl = pl;
     pv_tn = 0;
     return 0;
 }
 
+// Big accounts by trie key prefix (pv_setup): k8 the key's first 8 bytes,
+// v its big index + 1; a prefix two big accounts share is marked ambiguous
+// (PV_BAMB), and lookups of it fall back to the account table.
+const PV_BAMB = 4294967295;
+@trusted("raw loads and stores of pv_bset cells, probed within its PV_BSZ cells") fn pv_bput(k8: u64, v: u64) -> u64 {
+    let h = k8 & (PV_BSZ - 1);
+    let n = 0;
+    while n < PV_BSZ fuel PV_BSZ {
+        let c = pv_bset + 16 * h;
+        if load64(c + 8) == 0 {
+            store64(c, k8);
+            store64(c + 8, v);
+            return 0;
+        }
+        if load64(c) == k8 {
+            store64(c + 8, PV_BAMB);
+            return 0;
+        }
+        h = (h + 1) & (PV_BSZ - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+@trusted("raw loads of pv_bset cells, probed within its PV_BSZ cells") fn pv_bget(k8: u64) -> u64 {
+    let h = k8 & (PV_BSZ - 1);
+    let n = 0;
+    while n < PV_BSZ fuel PV_BSZ {
+        let c = pv_bset + 16 * h;
+        let v = load64(c + 8);
+        if v == 0 {
+            return 0;
+        }
+        if load64(c) == k8 {
+            return v;
+        }
+        h = (h + 1) & (PV_BSZ - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// For a slot record at p of an account another process owns: the
+// account's record when it is big (its storage is split, so this process
+// may own the slot), else 0, without probing the account table (the
+// record carries the account's trie key prefix at p + 128).
+@trusted("raw loads of a message slot record and of a big account's record") fn pv_big_rec(p: u64) -> u64 {
+    let v = pv_bget(load64(p + 128));
+    if v == 0 {
+        return 0;
+    }
+    if v == PV_BAMB {
+        return st_aget(p);
+    }
+    let a = load64(pv_broot + 8 * (v - 1));
+    if st_eq(a + ST_A_ADDR, p, 32) == 1 {
+        return a;
+    }
+    return 0;
+}
+
 // Phase S of this process: its slots of the dirty list.
-@trusted("raw loads of the dirty slot list and records") fn pv_phase_s() -> u64 {
+@trusted("raw loads of the dirty slot list and records") fn pv_phase_s(par: u64) -> u64 {
     let v = pv_scr + 512;
     let ds = st_sync_order(st_ds, st_dsn, ST_S_HSLOT);
     // this process's slots, in that order
@@ -944,13 +1041,31 @@ var pv_ts: u64;
         }
         i = i + 1;
     }
-    pv_flush_touched();
+    pv_flush_touched(par, 0);
     return 0;
 }
 
-// Phase A of this process: its dirty accounts into the account trie.
-@trusted("raw loads of the dirty account list and records; shared references") fn pv_phase_a() -> u64 {
-    // the small storage tries of its accounts, hashed together
+// Account record a's leaf (storage root sroot32) at acc; its length (0:
+// the account is gone).
+@trusted("rlp encoding into pv_scr") fn pv_acct_leaf(a: u64, sroot: u64, acc: u64) -> u64 {
+    if load64(a + ST_A_EXISTS) != 1 {
+        return 0;
+    }
+    let pay = pv_scr + 1664;
+    let p = pay;
+    p = p + rlp_put_u64_s(pay, 192, p - pay, load64(a + ST_A_NONCE));
+    p = p + rlp_put_uint_be_s(pay, 192, p - pay, a + ST_A_BAL, 32);
+    p = p + rlp_put_bytes_s(pay, 192, p - pay, sroot, 32);
+    p = p + rlp_put_bytes_s(pay, 192, p - pay, a + ST_A_CH, 32);
+    p = p + st_put_ext(p, a + ST_A_CC);
+    return mpt_wrap(acc, pay, p - pay);
+}
+
+// Phase A, the part that needs no other process: this process's dirty
+// accounts whose storage is its own (not big) into the account trie, after
+// their small storage tries are hashed together; its big accounts wait in
+// pv_al for the barrier (their storage roots come from every process).
+@trusted("raw loads of the dirty account list and records") fn pv_phase_a1() -> u64 {
     mm_flush_begin();
     let i = 0;
     while i < st_dan fuel 1099511627776 {
@@ -962,17 +1077,22 @@ var pv_ts: u64;
     }
     mm_flush_run();
     let sroot = pv_scr + 1600;
-    let pay = pv_scr + 1664;
     let acc = pv_scr + 1856;
     let da = st_sync_order(st_da, st_dan, ST_A_HKEY);
     let n = 0;
+    pv_an = 0;
     i = 0;
     while i < st_dan fuel 1099511627776 {
         let a = load64(da + 8 * i);
         store64(a + ST_A_DIRTY, 0);
         if pv_own_acct(load8(a + ST_A_HKEY) >> 4) == pv_w {
-            store64(pv_ol + 8 * n, a);
-            n = n + 1;
+            if load64(a + ST_A_EXISTS) == 1 && pv_big(a) != 0 {
+                store64(pv_al + 8 * pv_an, a);
+                pv_an = pv_an + 1;
+            } else {
+                store64(pv_ol + 8 * n, a);
+                n = n + 1;
+            }
         }
         i = i + 1;
     }
@@ -986,40 +1106,57 @@ var pv_ts: u64;
         let g = load8(a + ST_A_HKEY) >> 4;
         let l = 0;
         if load64(a + ST_A_EXISTS) == 1 {
-            let bi = pv_big(a);
-            if bi != 0 {
-                if pv_branch(pv_shm + PV_BREF + PV_REF * 16 * (bi - 1), sroot) != 0 {
-                    store64(pv_shm + PV_FAIL, 1);
-                }
-            } else {
-                mm_root_at(load64(a + ST_A_SNODE), sroot);
-            }
-            let p = pay;
-            p = p + rlp_put_u64_s(pay, 192, p - pay, load64(a + ST_A_NONCE));
-            p = p + rlp_put_uint_be_s(pay, 192, p - pay, a + ST_A_BAL, 32);
-            p = p + rlp_put_bytes_s(pay, 192, p - pay, sroot, 32);
-            p = p + rlp_put_bytes_s(pay, 192, p - pay, a + ST_A_CH, 32);
-            p = p + st_put_ext(p, a + ST_A_CC);
-            l = mpt_wrap(acc, pay, p - pay);
+            mm_root_at(load64(a + ST_A_SNODE), sroot);
+            l = pv_acct_leaf(a, sroot, acc);
         }
         pv_put_child(st_atrie, g, st_nibbles(a + ST_A_HKEY), acc, l);
         pv_touch(PV_BIGCAP, g);
         i = i + 1;
     }
-    pv_flush_touched();
     return 0;
 }
 
-// Applies the message at pv_msg (records of one block) to this process's
-// tables, then its part of the root; returns after phase A.
+// Phase A after the barrier (block k, parity par): the big accounts with
+// their storage roots from the shared references, then the touched
+// account children hashed and published. A split storage root left with
+// fewer than two members fails block k (PV_FAIL: the first such block).
+@trusted("raw loads of pv_al and shared references; shared-page stores") fn pv_phase_a2(k: u64, par: u64) -> u64 {
+    let sroot = pv_scr + 1600;
+    let acc = pv_scr + 1856;
+    let i = 0;
+    while i < pv_an fuel 1099511627776 {
+        let a = load64(pv_al + 8 * i);
+        let g = load8(a + ST_A_HKEY) >> 4;
+        let bi = pv_big(a);
+        if pv_branch(pv_ref(par, 16 * (bi - 1)), sroot) != 0 && load64(pv_shm + PV_FAIL) == 0 {
+            store64(pv_shm + PV_FAIL, k);
+        }
+        let l = pv_acct_leaf(a, sroot, acc);
+        pv_put_child(st_atrie, g, st_nibbles(a + ST_A_HKEY), acc, l);
+        pv_touch(PV_BIGCAP, g);
+        i = i + 1;
+    }
+    pv_an = 0;
+    pv_flush_touched(par, 1);
+    return 0;
+}
+
+// Applies the message at pv_msg (records of block k) to this process's
+// tables, then its part of the root: phase S, the half of phase A that
+// needs nobody, the barrier (every process's phase S of block k done),
+// the rest of phase A. Returns without waiting for the others' phase A:
+// the verifier checks block k's root after its own phase S barrier of
+// block k + 1 (or at the end), when every process has published it.
 @trusted("raw loads of records in the shared message (bounded by the verifier before publishing)") fn pv_block(k: u64) -> u64 {
     ta_apply(pv_msg + TA_HDR, load64(pv_msg + 8), load64(pv_msg + 16), 1);
     let saved = mpt_node_max;
     mpt_node_max = 1024;
-    pv_phase_s();
+    let par = k % 2;
+    pv_phase_s(par);
+    pv_phase_a1();
     store64(pv_shm + PV_DS + 64 * pv_w, k);
     pv_wait_all(PV_DS, k);
-    pv_phase_a();
+    pv_phase_a2(k, par);
     mpt_node_max = saved;
     store64(pv_shm + PV_DA + 64 * pv_w, k);
     return 0;
@@ -1052,22 +1189,29 @@ var pv_ts: u64;
     if r == 0 || mm_w(r, 0) != MM_BRANCH || mm_w(r, MM_DIRTY) != 0 {
         return 1;
     }
-    let tsz = PV_BREF + PV_REF * 16 * PV_BIGCAP;
+    let tsz = PV_BREF + 2 * PV_REF * 16 * PV_BIGCAP;
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE
     pv_shm = syscall6(9, 0, tsz, 3, 0x4021, wsub(0, 1), 0);
     pv_msg = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
     if slt(pv_shm, 0) == 1 || slt(pv_msg, 0) == 1 {
         return 1;
     }
-    pv_scr = mmap(2048);
+    pv_scr = mmap(4096);
     pv_bidx = mmap(8 * st_cfg_acc + 8);
     pv_broot = mmap(8 * PV_BIGCAP);
     pv_tch = mmap(16 * PV_BIGCAP + 16);
     pv_tl = mmap(8 * 16 * PV_BIGCAP + 128);
     pv_ol = mmap(8 * ST_D_CAP);
+    pv_pl[0] = mmap(8 * 16 * PV_BIGCAP + 128);
+    pv_pl[1] = mmap(8 * 16 * PV_BIGCAP + 128);
+    pv_pn[0] = 0;
+    pv_pn[1] = 0;
+    pv_al = mmap(8 * ST_D_CAP);
+    pv_bset = mmap(16 * PV_BSZ);
     let g = 0;
     while g < 16 fuel 16 {
         pv_pub(pv_shm + PV_AREF + PV_REF * g, mm_w(r, MM_CH + g));
+        pv_pub(pv_shm + PV_AREF + PV_REF * (16 + g), mm_w(r, MM_CH + g));
         g = g + 1;
     }
     pv_nbig = 0;
@@ -1090,8 +1234,10 @@ var pv_ts: u64;
                 g = 0;
                 while g < 16 fuel 16 {
                     pv_pub(pv_shm + PV_BREF + PV_REF * (16 * pv_nbig + g), mm_w(n, MM_CH + g));
+                    pv_pub(pv_shm + PV_BREF + PV_REF * (16 * PV_BIGCAP + 16 * pv_nbig + g), mm_w(n, MM_CH + g));
                     g = g + 1;
                 }
+                pv_bput(load64(a + ST_A_HKEY), pv_nbig + 1);
                 pv_nbig = pv_nbig + 1;
             }
         }
@@ -1115,11 +1261,44 @@ var pv_ts: u64;
     return 0;
 }
 
+// The verifier's check of block j (number num, header root at want,
+// receipts verdict rb): the account root from the 16 references of j's
+// parity against want; exits 45 at a bad one.
+@trusted("raw loads of shared references; shared-page stores; exits") fn pv_check(j: u64, num: u64, want: u64, rb: u64) -> u64 {
+    let root = pv_scr + 2048;
+    let bad = pv_branch(pv_ref(j % 2, PV_BIGCAP * 16), root);
+    let f = load64(pv_shm + PV_FAIL);
+    if f != 0 && f <= j {
+        bad = 1;
+    }
+    if bad == 1 || st_eq(root, want, 32) == 0 {
+        store64(ta_shm + 8, 1);
+        store64(ta_shm + 16, num);
+        pv_stats();
+        store64(pv_shm + PV_QUIT, 1);
+        exit(45);
+    }
+    if rb != 0 {
+        store64(ta_shm + 8, rb);
+        store64(ta_shm + 16, num);
+        pv_stats();
+        store64(pv_shm + PV_QUIT, 1);
+        exit(45);
+    }
+    store64(ta_shm, load64(ta_shm) + 1);
+    return 0;
+}
+
 // The verifier with helpers: reads each block into the shared message,
-// publishes it, does its part, then the top.
+// publishes it, does its part, then checks the block before it (whose
+// references every process published before this block's barrier), so
+// no process waits for the slowest one's phase A; the last block's root
+// after every process is done.
 @trusted("verifier: reads bounded by TA_CAP into the shared message; shared-page stores; exits") fn pv_verify() -> u64 {
-    let root = ta_tmp;
     let want = ta_tmp + 64;
+    let pwant = pv_scr + 2112;
+    let pnum = 0;
+    let prb = 0;
     let k = 0;
     let t0 = pv_now();
     while ta_read_all(ta_fd, pv_msg, TA_HDR) == 0 fuel 1099511627776 {
@@ -1136,37 +1315,30 @@ var pv_ts: u64;
         }
         let t1 = pv_now();
         ta_idle_us = ta_idle_us + t1 - t0;
+        // the receipts (bad 2: their root, 3: the bloom), reported after
+        // the block's state root
+        let rb = 0;
+        if rq != 0 {
+            rb = ta_rq_check(pv_msg + TA_HDR + TA_ACC * na + TA_SLOT * ns);
+        }
         k = k + 1;
         store64(pv_shm + PV_SEQ, k);
         pv_block(k);
-        pv_wait_all(PV_DA, k);
-        let bad = pv_branch(pv_shm + PV_AREF, root);
-        if load64(pv_shm + PV_FAIL) == 1 {
-            bad = 1;
+        if k > 1 {
+            pv_check(k - 1, pnum, pwant, prb);
         }
+        pnum = num;
+        st_cp32(pwant, want);
+        prb = rb;
         t0 = pv_now();
         ta_root_us = ta_root_us + t0 - t1;
         if t0 - t1 > ta_max_us {
             ta_max_us = t0 - t1;
         }
-        if bad == 1 || st_eq(root, want, 32) == 0 {
-            store64(ta_shm + 8, 1);
-            store64(ta_shm + 16, num);
-            pv_stats();
-            store64(pv_shm + PV_QUIT, 1);
-            exit(45);
-        }
-        if rq != 0 {
-            let rb = ta_rq_check(pv_msg + TA_HDR + TA_ACC * na + TA_SLOT * ns);
-            if rb != 0 {
-                store64(ta_shm + 8, rb);
-                store64(ta_shm + 16, num);
-                pv_stats();
-                store64(pv_shm + PV_QUIT, 1);
-                exit(45);
-            }
-        }
-        store64(ta_shm, load64(ta_shm) + 1);
+    }
+    if k > 0 {
+        pv_wait_all(PV_DA, k);
+        pv_check(k, pnum, pwant, prb);
     }
     pv_stats();
     store64(pv_shm + PV_QUIT, 1);
