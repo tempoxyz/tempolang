@@ -550,10 +550,45 @@ var sc_tab: u64;
 var vt_n_sc_put: u64;
 var vt_n_sc_hit: u64;
 
+var sc_envp: [u8; 24] = "/proc/self/environ";
+var sc_envb: [u8; 65536];
+
+// 0 when the environment sets TL_SIGCACHE=0, else 1.
+fn sc_env() -> u64 {
+    let fd = syscall6(2, bufaddr(sc_envp), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 1;
+    }
+    let n = 0;
+    while n < 65536 fuel 64 {
+        let r = syscall6(0, fd, bufaddr(sc_envb) + n, 65536 - n, 0, 0, 0);
+        if slt(r, 1) == 1 {
+            break;
+        }
+        n = n + r;
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    let i = 0;
+    while i + 12 < n fuel 65536 {
+        let prev = 0;
+        if i > 0 {
+            prev = sc_envb[i - 1];
+        }
+        if prev == 0 && mem_eq(bufaddr(sc_envb) + i, bufaddr(sc_k), 12) == 1 {
+            if sc_envb[i + 12] == '0' {
+                return 0;
+            }
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
 fn sc_enabled() -> u64 {
     if sc_on == 0 {
         sc_on = 1;
-        if imp_env(bufaddr(sc_k), 12, 1) != 0 {
+        if sc_env() != 0 {
             sc_on = 2;
         }
     }
