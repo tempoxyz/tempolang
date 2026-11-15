@@ -1588,7 +1588,7 @@ fn pax_sq_resolve() -> u64 {
                 len = pax_par_run(pax_fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
             }
             if len == 0 {
-                pax_hst(gk, 2, exec_par_rok());   // 1: ran with its writes kept (window owners)
+                pax_hst(gk, 2, exec_par_rok() | (exec_par_fwhy() << 8));   // low byte 1: ran with its writes kept (window owners); then why no record
                 pax_hst(gk, 0, gen | 2);
             } else {
                 if len > PAX_WREG - pos {
@@ -1715,6 +1715,7 @@ fn pax_summary() -> u64 {
     pax_put5(11, 14);
     put_num(exec_par_ostat(4));
     pax_sched_put();
+    imp_px_nrput();
     return 0;
 }
 

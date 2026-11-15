@@ -59,6 +59,10 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     return 0;
 }
 
+@total fn exec_par_fwhy() -> u64 {
+    return 0;
+}
+
 @total fn exec_par_rok() -> u64 {
     return 0;
 }

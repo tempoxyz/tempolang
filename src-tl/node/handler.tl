@@ -1416,6 +1416,9 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
         sx_reset();
         tp_miss = 1;
         px_begin(rec + 32, cap - 4096);
+        hd_inv_last = 0;
+        hd_fc_last = 0;
+        na_txerr = 0;
         r = exec_tx(tx, sender, env);
         n = px_end();
         if att == 1 && r == IF_INVALID && px_spec_on == 1 && na_txerr == TXERR_NONCE && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
@@ -1427,6 +1430,25 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if r == IF_OK || sp == 1 {
         px_rok = 1;              // its writes are in this worker's state, recorded or not
     }
+    // why no record (exec_par_fwhy): when it failed, 16 + the tx error,
+    // 64 + hd_inv's code, 40 + the fee check's, else 48; 1 nothing
+    // recorded, 2 a read the record cannot hold, 3 no room
+    px_fwhy = 0;
+    if r != IF_OK {
+        if na_txerr != 0 {
+            px_fwhy = 16 + (na_txerr & 15);
+        } else if hd_inv_last != 0 {
+            px_fwhy = 64 + (hd_inv_last & 127);
+        } else if hd_fc_last != 0 {
+            px_fwhy = 40 + (hd_fc_last & 7);
+        } else {
+            px_fwhy = 48;
+        }
+    } else if n == 0 {
+        px_fwhy = 1;
+    } else if if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
+        px_fwhy = 2;
+    }
     if n == 0 || r != IF_OK || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
         return 0;
     }
@@ -1435,6 +1457,7 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     }
     let lo = 32 + n;
     if lo + 16 + if_logs_len > cap {
+        px_fwhy = 3;
         return 0;
     }
     px_rok = 0;
@@ -2384,6 +2407,12 @@ fn px_nonce_set(sender: u64) -> u64 {
     return px_ooff;
 }
 
+var px_fwhy: u64;             // worker: why exec_par_run returned no record (see there)
+
+@total fn exec_par_fwhy() -> u64 {
+    return px_fwhy & 255;
+}
+
 @total fn exec_par_rok() -> u64 {
     return px_rok;
 }
@@ -2770,6 +2799,13 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 px_hoff = px_hoff + 1;
             }
             let st = state_account(p + 8, t, t + 32);
+            if px_canary == 2 && (st != load64(p + 32) || tp_load_failed != load64(p + 112) || tp_live_empty != load64(p + 120) || (st == IF_OK && (if_nonce != load64(p + 40) || hd_eq(t, p + 48, 32) == 0 || hd_eq(t + 32, p + 80, 32) == 0))) {
+                // "PXA <st> <recorded st> <nonce> <recorded nonce> <balance same> <code hash same> <load failed> <recorded> <live empty> <recorded> <spec>"
+                put(80); put(88); put(65); put(32); put_num(st); put(32); put_num(load64(p + 32)); put(32);
+                put_num(if_nonce); put(32); put_num(load64(p + 40)); put(32); put_num(hd_eq(t, p + 48, 32)); put(32);
+                put_num(hd_eq(t + 32, p + 80, 32)); put(32); put_num(tp_load_failed); put(32); put_num(load64(p + 112)); put(32);
+                put_num(tp_live_empty); put(32); put_num(load64(p + 120)); put(32); put_num(load64(rec)); put(32); put_num(load64(t + 32)); put(32); put_num(load64(p + 80)); put(10);
+            }
             if st != load64(p + 32) || tp_load_failed != load64(p + 112) || tp_live_empty != load64(p + 120) {
                 return px_why(p);
             }

@@ -1915,7 +1915,7 @@ fn imp_po_resolve(w: u64) -> u64 {
             if s == 1 {
                 exec_par_ofore(imp_pa_tab + load64(hh + 8));
             } else if s == 2 {
-                if o != 0 && o <= imp_px_nk && load64(hh + 16) == 1 {
+                if o != 0 && o <= imp_px_nk && (load64(hh + 16) & 255) == 1 {
                     imp_po_taint(o - 1);
                 }
             } else if s == 0 && o != 0 && o <= imp_px_nk && o != w + 1 {
@@ -1935,6 +1935,23 @@ fn imp_po_resolve(w: u64) -> u64 {
 var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
 var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
 var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
+var imp_px_nr: [u64; 256];    // TL_PARX: txs a worker ran without a record, by why (handler.tl exec_par_fwhy)
+
+// The summary's " parx_nr=<why>:<count>,..." (imp_px_nr).
+fn imp_px_nrput() -> u64 {
+    put(32); put(112); put(97); put(114); put(120); put(95); put(110); put(114); put(61);
+    let i = 0;
+    while i < 256 fuel 256 {
+        if imp_px_nr[i] != 0 {
+            put_num(i);
+            put(58);
+            put_num(imp_px_nr[i]);
+            put(44);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
 
 // The state of tx header h (0 pending).
 @total @span(h, 8) fn imp_px_state(h: u64) -> u64 {
@@ -4102,7 +4119,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_px_on == 2 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
         own = load64(h + 24);
     }
-    if imp_px_on == 2 && st == 2 && own != 0 && load64(h + 16) == 1 {
+    if imp_px_on == 2 && st == 2 {
+        imp_px_nr[(load64(h + 16) >> 8) & 255] = imp_px_nr[(load64(h + 16) >> 8) & 255] + 1;
+    }
+    if imp_px_on == 2 && st == 2 && own != 0 && (load64(h + 16) & 255) == 1 {
         imp_po_taint(own - 1);   // ran with writes, no record (exec_par_rok)
     }
     if st == 1 {
