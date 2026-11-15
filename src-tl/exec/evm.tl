@@ -337,7 +337,7 @@ fn ev_pc_add(n: u64) -> u64 {
     return ex_zero_s(a, n);
 }
 
-@span(return, n) fn ev_alloc(n: u64) -> u64 {
+fn ev_alloc(n: u64) -> u64 {
     if n > EV_FH {
         rt_fatal(93); return 0;      // as ev_alloc_nz
     }
@@ -1069,7 +1069,9 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             k = k + 1;
         }
     }
-    ev_an_build(ev_alloc(sz), sz, code, n);
+    let a = ev_alloc_nz(sz);
+    ev_zero(a, sz);                  // sz is a multiple of 8
+    ev_an_build(a, sz, code, n);
     return 0;
 }
 

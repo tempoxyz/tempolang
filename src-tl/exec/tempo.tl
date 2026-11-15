@@ -1202,13 +1202,16 @@ fn px_room(n: u64) -> u64 {
 // The record's writes and reads, at px_buf + offset: every write follows a
 // px_room that kept px_pos plus its bytes within px_cap, every read is of a
 // record entry px_u / px_b wrote (px_end).
-@trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_u(v: u64) -> u64 {
+@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + 8 <= px_cap") fn px_u(v: u64) -> u64 {
+    if px_buf == 0 || px_pos > px_cap || px_cap - px_pos < 8 {
+        rt_fatal(99); return 0;
+    }
     store64(px_buf + px_pos, v);
     px_pos = px_pos + 8;
     return 0;
 }
-@trusted("parallel-execution record: px_end reads the entries written below px_pos") fn px_at(off: u64) -> u64 {
-    if off >= TP_PTR_MAX {
+@trusted("parallel-execution record: px_end reads the entries written below px_pos; halts unless off < px_pos") fn px_at(off: u64) -> u64 {
+    if off >= TP_PTR_MAX || off >= px_pos {
         rt_fatal(99); return 0;
     }
     return px_buf + off;
@@ -1223,8 +1226,14 @@ fn px_room(n: u64) -> u64 {
 }
 
 // n bytes at p, zero-padded to a multiple of 8
-@trusted("parallel-execution record: px_room keeps its writes inside px_buf") @span(p, n) fn px_b(p: u64, n: u64) -> u64 {
+@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + m <= px_cap; p holds the caller's n bytes") fn px_b(p: u64, n: u64) -> u64 {
+    if n > TP_PTR_MAX {
+        rt_fatal(99); return 0;
+    }
     let m = (n + 7) & 18446744073709551608;
+    if px_buf == 0 || px_pos > px_cap || px_cap - px_pos < m {
+        rt_fatal(99); return 0;
+    }
     if m > 0 {
         store64(px_buf + px_pos + m - 8, 0);
         ev_move(px_buf + px_pos, p, n);
