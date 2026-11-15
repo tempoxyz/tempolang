@@ -3,26 +3,37 @@
 // parallel, each from a copy-on-write image of the follower at its newest
 // block (a read snapshot no import touches). Per head (rh_wait) the
 // follower forks the fresh generation first, then retires the live one (a
-// message on each old worker's socket: it finishes its request and exits),
-// so no request waits on the forks. Workers are cloned with CLONE_FILES
-// (one file table, not memory) and take connections from one shared epoll
-// set: the listener and each kept connection (EPOLLONESHOT), so a ready
-// connection goes to an idle worker and none waits behind a busy one or for
-// a hand-over. WebSocket upgrades and requests on the follower's own state
+// generation word in MAP_SHARED memory: an old worker exits at its next
+// event), so no request waits on the forks. Workers are cloned with
+// CLONE_FILES (one file table, not memory) and take connections from one
+// shared epoll set: the listener and each kept connection (EPOLLONESHOT),
+// so a ready connection goes to an idle worker and none waits behind a busy
+// one or for a hand-over. With a core for every two workers (rwp_hold),
+// while another worker idles in the set a worker that answered a kept
+// connection holds it for its next request (poll, RWP_HOLD ms) instead of
+// handing it back, so the connection stays on one warm worker and core and
+// its requests touch no shared epoll state. WebSocket upgrades and requests on the follower's own state
 // (rwp_main_only) go to it over the worker's socket (SCM_RIGHTS) with the
 // bytes read. Call, proof and trace answers are shared through memory
 // mapped MAP_SHARED before the first clone (node/rpc_memo.tl; a worker
 // writes the partition of its slot). Workers die with the follower (PR_SET_PDEATHSIG). Raw
 // syscalls: socketpair 53, clone 56, wait4 61, fcntl 72, sendmsg 46,
 // recvmsg 47, epoll_wait 232, epoll_ctl 233, epoll_create1 291, prctl 157,
-// getppid 110. Names rwp_.
+// getppid 110, mmap 9, sched_getaffinity 204. Names rwp_.
 
 const RWP_MAX = 64;
 const RWP_ONESHOT = 1073741825;  // EPOLLIN | EPOLLONESHOT
+const RWP_HOLD = 1;              // ms a worker waits on a kept connection
 var rwp_n: u64;              // workers per generation, 0: none
 var rwp_role: u64;           // 1 in a worker
 var rwp_gen: u64;            // rpc_n_blocks + 1 of the live generation, 0 none
 var rwp_ep: u64;             // the shared epoll set + 1
+var rwp_live: u64;           // MAP_SHARED: the live generation, then a cache line per slot (1: idle in the set)
+var rwp_seq: u64;            // generations forked
+var rwp_mg: u64;             // in a worker: its generation
+var rwp_ms: u64;             // in a worker: its slot
+var rwp_hold: u64;           // 1: workers hold kept connections (2 k <= the cores)
+var rwp_cpu: [u8; 128];
 var rwp_sock: [u64; 64];     // follower ends of the workers' sockets + 1
 var rwp_wsk: [u64; 64];      // worker ends + 1 (the file table is shared)
 var rwp_pid: [u64; 64];      // their pids (0: reaped)
@@ -279,10 +290,40 @@ fn rwp_ctl(op: u64, fd: u64, ev: u64) -> u64 {
     return syscall6(233, rwp_ep - 1, op, fd, bufaddr(rwp_ev), 0, 0);
 }
 
-// In a worker: one request on connection c (armed 1: a kept connection
-// the set already holds); a kept one goes back to the set for any worker.
+// In a worker: whether a fresh generation took over.
+fn rwp_old() -> u64 {
+    if load64(rwp_live) > rwp_mg {
+        return 1;
+    }
+    return 0;
+}
+
+// In a worker: whether another worker waits in the shared set (so a ready
+// connection there does not wait on this one).
+fn rwp_idle() -> u64 {
+    let i = 1;
+    while i < RWP_MAX fuel RWP_MAX {
+        if load64(rwp_live + 64 + 64 * ((rwp_ms + i) % RWP_MAX)) != 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// In a worker: requests on connection c (armed 1: a kept connection the
+// set already holds) while it is held; a kept one then goes back to the
+// set for any worker.
 fn rwp_one(c: u64, armed: u64) -> u64 {
-    if rh_serve(c) == 4 {
+    let r = rh_serve(c);
+    while r == 4 && rwp_hold == 1 && rwp_old() == 0 && rwp_idle() == 1 fuel 1000000000000 {
+        store64(bufaddr(rwp_pf), c | (1 << 32));
+        if syscall6(7, bufaddr(rwp_pf), 1, RWP_HOLD, 0, 0, 0) != 1 || rwp_old() == 1 {
+            break;
+        }
+        r = rh_serve(c);
+    }
+    if r == 4 {
         if armed == 1 {
             rwp_ctl(3, c, RWP_ONESHOT);
         } else {
@@ -298,7 +339,7 @@ fn rwp_one(c: u64, armed: u64) -> u64 {
 }
 
 // In a worker: take ready connections from the shared set and answer them
-// until told to retire.
+// until a fresh generation took over (or the follower is gone).
 fn rwp_child() -> u64 {
     n_out = 0;
     rwp_role = 1;
@@ -306,13 +347,16 @@ fn rwp_child() -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     let lfd = rh_lfd - 1;
     let ev = arena_alloc(16);
+    let idle = rwp_live + 64 + 64 * rwp_ms;
     while 1 fuel 1000000000000 {
+        store64(idle, 1);
         let r = syscall6(232, rwp_ep - 1, ev, 1, 50, 0, 0);
+        store64(idle, 0);
         let fd = 0;
         if r == 1 {
             fd = load64(ev + 4) & 4294967295;
         }
-        if rwp_ready(rwp_wsock) == 1 || syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid {
+        if rwp_old() == 1 || (r != 1 && syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid) {
             // retired: an event taken goes back for the next generation
             if r == 1 && fd != lfd {
                 rwp_ctl(3, fd, RWP_ONESHOT);
@@ -350,9 +394,25 @@ fn rwp_fresh() -> u64 {
     if rwp_ep == 0 {
         // non-blocking: a worker that loses an accept goes back to the set
         syscall6(72, rh_lfd - 1, 4, 2048, 0, 0, 0);
-        // the answers the workers share (node/rpc_memo.tl), mapped before
-        // any clone
+        // the answers the workers share (node/rpc_memo.tl) and the live
+        // generation, mapped before any clone
         rjm_init();
+        let lv = syscall6(9, 0, 8192, 3, 33, wsub(0, 1), 0);
+        if rh_bad(lv) {
+            return 1;
+        }
+        rwp_live = lv;
+        // the cores this process may run on
+        let nb = syscall6(204, 0, 128, bufaddr(rwp_cpu), 0, 0, 0);
+        let nc = 0;
+        let i = 0;
+        while rh_bad(nb) == 0 && i < nb * 8 && i < 1024 fuel 1024 {
+            nc = nc + ((load8(bufaddr(rwp_cpu) + i / 8) >> (i % 8)) & 1);
+            i = i + 1;
+        }
+        if 2 * rwp_n <= nc {
+            rwp_hold = 1;
+        }
         let e = syscall6(291, 0, 0, 0, 0, 0, 0);
         if rh_bad(e) {
             return 1;
@@ -363,7 +423,8 @@ fn rwp_fresh() -> u64 {
     rwp_reap();
     flush();
     let me = syscall6(39, 0, 0, 0, 0, 0, 0);
-    let g = rpc_n_blocks + 1;
+    rwp_seq = rwp_seq + 1;
+    let g = rwp_seq;
     let k = 0;
     while k < rwp_n fuel RWP_MAX {
         let s = 0;
@@ -383,6 +444,8 @@ fn rwp_fresh() -> u64 {
         if pid == 0 {
             rwp_wsock = b;
             rwp_ppid = me;
+            rwp_mg = g;
+            rwp_ms = s;
             rjm_me = s;    // node/rpc_memo.tl: the slot's partition
             rwp_child();
         }
@@ -400,17 +463,16 @@ fn rwp_fresh() -> u64 {
     }
     // the fresh generation answers from here on: retire the rest
     if k > 0 {
+        store64(rwp_live, g);
         let s2 = 0;
         while s2 < RWP_MAX fuel RWP_MAX {
-            if rwp_pid[s2] != 0 && rwp_sgen[s2] != g && rwp_ret[s2] == 0 {
-                store64(bufaddr(rwp_len), 0);
-                syscall6(1, rwp_sock[s2] - 1, bufaddr(rwp_len), 8, 0, 0, 0);
+            if rwp_pid[s2] != 0 && rwp_sgen[s2] != g {
                 rwp_ret[s2] = 1;
             }
             s2 = s2 + 1;
         }
     }
-    rwp_gen = g;
+    rwp_gen = rpc_n_blocks + 1;
     let df = rjc_now() - t1;
     rwp_gens = rwp_gens + 1;
     rwp_fork_ns = rwp_fork_ns + df;
