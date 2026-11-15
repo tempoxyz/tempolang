@@ -1020,9 +1020,6 @@ fn st_sync() -> u64 {
             st_pw_slot(load64(ds + 8 * (i + MM_PW_D - 1)));
         }
         let s = load64(ds + 8 * i);
-        if i % MM_PFW == 0 {
-            st_pf_slots(ds, i, st_dsn);
-        }
         store64(s + ST_S_DIRTY, 0);
         st_put_slot(s);
         if st_canary != 3 {
@@ -1055,9 +1052,6 @@ fn st_sync() -> u64 {
             mm_pw_add(st_atrie, load64(da + 8 * (i + MM_PW_D - 1)) + ST_A_HKEY);
         }
         let a = load64(da + 8 * i);
-        if i % MM_PFW == 0 {
-            st_pf_accts(da, i, st_dan);
-        }
         store64(a + ST_A_DIRTY, 0);
         st_put_acct(a);
         i = i + 1;
@@ -1068,7 +1062,8 @@ fn st_sync() -> u64 {
 
 // The paths of slot records l[i..i + MM_PFW) (at most n) in their storage
 // tries, and of account records into the account trie, walked together
-// ahead of their inserts (mpt_mem.tl mm_pfw_go): prefetches only.
+// ahead of their inserts (mpt_mem.tl mm_pfw_go): prefetches only (the
+// split-root processes' inserts, store/trie_async.tl).
 fn st_pf_slots(l: u64, i: u64, n: u64) -> u64 {
     let j = i;
     while j < n && j < i + MM_PFW fuel MM_PFW {

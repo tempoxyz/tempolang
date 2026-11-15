@@ -3250,7 +3250,7 @@ verifier hashes the account root branch from the 16 references. A split
 root left with fewer than two members is reported bad, never passed.
 Inserts walk their paths ahead in groups of 16 (mpt_mem.tl mm_pfw_go: up
 to 16 descents a level at a time, each node asked for a round before it is
-read, so the misses overlap), in state.tl's st_sync too, and the verifier
+read, so the misses overlap), and the verifier
 asks for the table cells and records of 64 records at a time before
 applying them (ta_apply). A process waiting on the others yields for up to
 300 us, then sleeps 20 us between looks. EOF prints "root_par workers=<n> big=<split
