@@ -1395,7 +1395,14 @@ A block file gets the same from the follower itself: `Y <path> <offset>
 each mapping the file and recovering the senders of blocks k mod n into a
 shared ring (at most `ahead` blocks, default 4096, past the import) that the
 import reads in order as hints, recovering itself any tx or block a worker
-could not; it prints `ysenders workers= blocks= txs= fallback= wait_ms=`.
+could not; it prints `ysenders workers= blocks= txs= fallback= wait_ms=
+exec=`. The workers re-execute the follower (`/proc/self/exe`, the ring a
+memfd they map again, their arguments in `TL_YSW`), with the parent's large
+anonymous mappings `MADV_DONTFORK` around the fork: a forked worker kept the
+parent's state mapped, so every state page the importer wrote afterwards was
+a copy-on-write fault and a copy for as long as the worker lived (and the
+fork copied the page tables of tens of GB of reserved slabs). A worker now
+holds about 2.4 MB (`exec=` counts them; `TL_YSFORK=1` keeps plain forks).
 Mainnet 30,000,000..30,002,999 (3,000 blocks, 1,551 txs, imported stateless
 so every block stops at `u_state` after its senders) took 587-629 ms with
 senders 0 and 303-367 ms with senders 2 (`nice -n 15`, 5 cores), the same
