@@ -3395,6 +3395,109 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
     return 0;
 }
 
+// The if's join of the locals a then block (tokens b..e) assigns: each
+// local of a top-level-or-nested "x = ..." there goes on the sf_wx stack
+// with its interval at the block's end, or the empty one when the block
+// always leaves (x).
+fn sf_ij_add(b: u64, e: u64, x: u64) -> u64 {
+    let w0 = sf_nwx;
+    let t = b;
+    if t == 0 || e > MAX_TOK {
+        return 0;
+    }
+    while t < e fuel MAX_TOK {
+        let s = tok_val[t];
+        if tok_kind[t] == TK_IDENT && s < SYM_CAP && sf_loc[s] == 1 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
+            let k = w0;
+            let dup = 0;
+            while k < sf_nwx && k < SF_WX fuel SF_WX {
+                if sf_wxs[k] == s {
+                    dup = 1;
+                }
+                k = k + 1;
+            }
+            let n = sf_nwx;
+            if dup == 0 && n < SF_WX {
+                sf_wxs[n] = s;
+                sf_wxlo[n] = sf_vlo[s];
+                sf_wxhi[n] = sf_vhi[s];
+                if x {
+                    sf_wxlo[n] = T0_U64_MAX;
+                    sf_wxhi[n] = 0;
+                }
+                sf_nwx = n + 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Widen each joined interval from w0 on by the local's interval here, the
+// end of the if's other path, unless that path always leaves (x).
+fn sf_ij_join(w0: u64, x: u64) -> u64 {
+    if x {
+        return 0;
+    }
+    let k = w0;
+    while k < sf_nwx && k < SF_WX fuel SF_WX {
+        let s = sf_wxs[k];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_loc[s] == 1 {
+            sf_wxlo[k] = sf_min(sf_wxlo[k], sf_vlo[s]);
+            sf_wxhi[k] = sf_max(sf_wxhi[k], sf_vhi[s]);
+        } else {
+            sf_wxlo[k] = 0;
+            sf_wxhi[k] = T0_U64_MAX;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// After the if's havoc (tokens b..e): each joined local gets its join met
+// with what it has now, except one a let in b..e declares (a block's own
+// local of the same name), then the stack drops back to w0.
+fn sf_ij_set(w0: u64, b: u64, e: u64) -> u64 {
+    let t = b;
+    if e > MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    while t < e && sf_nwx > w0 fuel MAX_TOK {
+        if sf_iskw(t, S_LET) && tok_kind[t + 1] == TK_IDENT {
+            let k = w0;
+            while k < sf_nwx && k < SF_WX fuel SF_WX {
+                if sf_wxs[k] == tok_val[t + 1] {
+                    sf_wxlo[k] = T0_U64_MAX;
+                    sf_wxhi[k] = 0;
+                }
+                k = k + 1;
+            }
+        }
+        t = t + 1;
+    }
+    let k = w0;
+    while k < sf_nwx && k < SF_WX fuel SF_WX {
+        let s = sf_wxs[k];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let lo = sf_max(sf_wxlo[k], sf_vlo[s]);
+        let hi = sf_min(sf_wxhi[k], sf_vhi[s]);
+        if sf_loc[s] == 1 && lo <= hi {
+            sf_set(s, 1, lo, hi);
+        }
+        k = k + 1;
+    }
+    if w0 > SF_WX {
+        fail_at(1, 0);
+    }
+    sf_nwx = w0;
+    return 0;
+}
+
 // After "if": the condition's facts hold in the then block and their
 // negation in the else block; after the if, locals either assigns lose
 // theirs, and the negation holds when the then block always leaves and
@@ -3419,6 +3522,11 @@ fn sf_if() -> u64 {
     let tx = sf_lastx;
     let tdv = sf_dvx;
     let te = tp;
+    // The locals the then block assigns, with their intervals where it
+    // falls through (empty when it always leaves): joined with the else
+    // path's below, they hold after the if.
+    let w0 = sf_nwx;
+    sf_ij_add(ce, te, tx);
     // A @capacity counter the then-block stores keeps the join of the
     // branches' intervals rather than [0, N] (an evicting ring insert).
     let jx = cy_first(ce, tp);
@@ -3443,6 +3551,7 @@ fn sf_if() -> u64 {
             ex = sf_ifx;
             edv = sf_ifdv;
             jx = 0;
+            sf_ij_join(w0, ex);
         } else {
             ce2 = sf_block();
             ex = sf_lastx;
@@ -3454,16 +3563,18 @@ fn sf_if() -> u64 {
             }
             jlo = cy_jlo;
             jhi = cy_jhi;
+            sf_ij_join(w0, ex);
         }
         sf_undo(m);
         sf_nrl = rm;
-    } else if jx != 0 {
+    } else if jx != 0 || sf_nwx > w0 {
         sf_assume(cs, ce, 0);
         cy_jlo = jlo;
         cy_jhi = jhi;
         cy_join(jx);
         jlo = cy_jlo;
         jhi = cy_jhi;
+        sf_ij_join(w0, 0);
         sf_undo(m);
         sf_nrl = rm;
     }
@@ -3471,6 +3582,7 @@ fn sf_if() -> u64 {
     if sf_ncall != nc {
         sf_gh();
     }
+    sf_ij_set(w0, ce, tp);
     if tx && ex == 0 && sf_clobbers(cs, ce, te, tp) == 0 {
         // Only the else path (or none) goes on, and it keeps the
         // condition's locals.
@@ -3672,6 +3784,10 @@ fn sf_while() -> u64 {
     }
     if sf_has_kw(bs, be, S_BREAK) == 0 {
         sf_assume(cs, ce, 0);
+    } else {
+        // A break leaves with the state where it is, which the head's
+        // invariant (end-of-body states only) need not cover.
+        sf_havoc(bs, be);
     }
     return sf_sadd(sf_smul(sf_sadd(n, 1), cc), sf_smul(n, cb));
 }
