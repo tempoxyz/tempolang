@@ -285,7 +285,7 @@ fn u_mul64(d: u64, a: u64, c: u64) -> u64 {
         let hi = m_hi;
         let s = add64(lo, carry, 0);
         limb[d * 4 + i] = s;
-        carry = hi + u_carry;
+        carry = wadd(hi, u_carry);
         i = i + 1;
     }
     return carry != 0;
@@ -309,7 +309,7 @@ fn u_mul256(d: u64, a: u64, b: u64) -> u64 {
             let s1 = add64(it_m8[i + j], lo, 0);
             let c1 = u_carry;
             it_m8[i + j] = add64(s1, carry, 0);
-            carry = hi + c1 + u_carry;
+            carry = wadd(wadd(hi, c1), u_carry);
             j = j + 1;
         }
         it_m8[i + 4] = carry;

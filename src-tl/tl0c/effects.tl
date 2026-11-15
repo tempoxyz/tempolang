@@ -29,12 +29,23 @@ var ef_ngrant: u64;             // functions with @grant
 var ef_nsite: u64;              // call sites of @effect functions checked
 
 // sf_attrs read @effect (g 0) or @grant (g 1); tp is at its "(".
-fn ef_attr(g: u64) -> u64 {
-    if eat_p(P_LP) == 0 || tok_kind[tp] != TK_IDENT {
+@total fn ef_attr(g: u64) -> u64 {
+    if eat_p(P_LP) == 0 {
         t0_fail(60);
     }
-    let v = tok_val[tp] + 1;
-    tp = tp + 1;
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] != TK_IDENT {
+        t0_fail(60);
+    }
+    let v0 = tok_val[t];
+    if v0 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    let v = v0 + 1;
+    tp = t + 1;
     want_p(P_RP);
     if g == 0 {
         ef_pc = v;
@@ -45,17 +56,25 @@ fn ef_attr(g: u64) -> u64 {
 }
 
 // decl_fn: function name's @effect and @grant.
-fn ef_attr_fn(name: u64) -> u64 {
+@total fn ef_attr_fn(name: u64) -> u64 {
     if name >= SYM_CAP {
         fail_at(1, 0);
     }
     ef_cap[name] = ef_pc;
     ef_grant[name] = ef_pg;
     if ef_pc != 0 {
-        ef_ncap = ef_ncap + 1;
+        let c = ef_ncap;
+        if c >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        ef_ncap = c + 1;
     }
     if ef_pg != 0 {
-        ef_ngrant = ef_ngrant + 1;
+        let g = ef_ngrant;
+        if g >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        ef_ngrant = g + 1;
     }
     ef_pc = 0;
     ef_pg = 0;
@@ -64,7 +83,7 @@ fn ef_attr_fn(name: u64) -> u64 {
 
 // After sf_graph: every call to a @effect(c) function is in a function with
 // @effect(c) or @grant(c), else 90 at the call's line.
-fn ef_check() -> u64 {
+@total fn ef_check() -> u64 {
     if ef_ncap == 0 {
         return 0;
     }
@@ -76,9 +95,16 @@ fn ef_check() -> u64 {
         while t < e fuel MAX_TOK {
             if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
                 let s = tok_val[t];
+                if s >= SYM_CAP {
+                    fail_at(1, 0);
+                }
                 if sf_user(s) && ef_cap[s] != 0 {
-                    ef_nsite = ef_nsite + 1;
-                    if me >= SYM_CAP || s >= SYM_CAP {
+                    let ns = ef_nsite;
+                    if ns >= T0_U64_MAX {
+                        fail_at(1, 0);
+                    }
+                    ef_nsite = ns + 1;
+                    if me >= SYM_CAP {
                         fail_at(1, 0);
                     }
                     if ef_cap[me] != ef_cap[s] && ef_grant[me] != ef_cap[s] {

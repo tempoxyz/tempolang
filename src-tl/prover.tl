@@ -38,8 +38,8 @@ var gb_lo: u64;
 var gb_hi: u64;
 // 1 while infeasible() works on compacted rows p_lw wide (p_nv columns).
 var p_cmp: u64;
-var p_lw: u64;
-var p_nv: u64;
+@range(LW) var p_lw: u64;
+@range(MAX_VARS) var p_nv: u64;
 // The original column of each compacted column.
 var p_col: [u64; MAX_VARS];
 var p_keep: [u64; MAX_VARS];
@@ -70,7 +70,10 @@ var p_hu: [u64; MAX_ROWS];
 var p_over: u64;
 
 // The first slot of row r of table t.
-fn p_row(t: u64, r: u64) -> u64 {
+@total fn p_row(t: u64, r: u64) -> u64 {
+    if t >= W_LIMBS || r >= W_LIMBS {
+        rt_fatal(1);
+    }
     if p_cmp {
         return t * TABLE + r * p_lw;
     }
@@ -87,7 +90,10 @@ fn p_row(t: u64, r: u64) -> u64 {
 }
 
 // Zero a full-width (LW) row: callers load rows before infeasible().
-fn p_zero_row(b: u64) -> u64 {
+@total fn p_zero_row(b: u64) -> u64 {
+    if b >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let e = 0;
     while e < LW fuel LW {
         i_zero(b + e);
@@ -96,7 +102,10 @@ fn p_zero_row(b: u64) -> u64 {
     return 0;
 }
 
-fn p_copy_row(d: u64, a: u64) -> u64 {
+@total fn p_copy_row(d: u64, a: u64) -> u64 {
+    if d >= W_LIMBS / 8 || a >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let e = 0;
     while e < p_lw fuel LW {
         i_copy(d + e, a + e);
@@ -106,6 +115,9 @@ fn p_copy_row(d: u64, a: u64) -> u64 {
 }
 
 fn p_is_constant(b: u64) -> u64 {
+    if b >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let i = 0;
     while i < p_nv fuel MAX_VARS {
         if !i_is_zero(b + 1 + i) {
@@ -176,6 +188,9 @@ fn p_gcd() -> u64 {
 // constant, when every coefficient fits an i128 and 1 < gcd < 2^64.
 // Zero coefficients (dropped columns) change nothing.
 fn p_tighten(b: u64) -> u64 {
+    if b >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     ga_lo = 0;
     ga_hi = 0;
     let i = 0;
@@ -224,6 +239,9 @@ fn p_tighten(b: u64) -> u64 {
 // Row d = p * -n.a[v] + n * p.a[v]; 1 on overflow. A zero factor makes a
 // zero term, which neither overflows nor changes the sum.
 fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
+    if d >= W_LIMBS / 8 || pb >= W_LIMBS / 8 || nb >= W_LIMBS / 8 || v >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     if i_neg(I_T4, nb + 1 + v) {
         return 1;
     }
@@ -257,7 +275,7 @@ fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn p_hash(b: u64) -> u64 {
+@total fn p_hash(b: u64) -> u64 {
     let h = 0;
     let j = 0;
     let n = p_lw * 8;
@@ -265,20 +283,29 @@ fn p_hash(b: u64) -> u64 {
         if b >= W_LIMBS / 8 {
             rt_fatal(1);
         }
-        h = ((h << 5) | (h >> 59)) ^ w[b * 8 + j];
+        let ix = b * 8 + j;
+        if ix >= W_LIMBS {
+            rt_fatal(1);
+        }
+        h = (((h << 5) & U64_MAX) | (h >> 59)) ^ w[ix];
         j = j + 1;
     }
     return h & HS_MASK;
 }
 
-fn p_row_eq(a: u64, b: u64) -> u64 {
+@total fn p_row_eq(a: u64, b: u64) -> u64 {
     let j = 0;
     let n = p_lw * 8;
     while j < n fuel LW8 {
         if a >= W_LIMBS / 8 || b >= W_LIMBS / 8 {
             rt_fatal(1);
         }
-        if w[a * 8 + j] != w[b * 8 + j] {
+        let ia = a * 8 + j;
+        let ib = b * 8 + j;
+        if ia >= W_LIMBS || ib >= W_LIMBS {
+            rt_fatal(1);
+        }
+        if w[ia] != w[ib] {
             return 0;
         }
         j = j + 1;
@@ -369,6 +396,9 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
         }
         r = r + 1;
     }
+    if nw > LW || nw < 1 {
+        rt_fatal(1);
+    }
     p_lw = nw;
     p_nv = nw - 1;
     return m;
@@ -397,6 +427,9 @@ fn p_compact(n: u64) -> u64 {
     k = 0;
     while k < MAX_VARS fuel MAX_VARS {
         if p_keep[k] {
+            if j >= MAX_VARS {
+                rt_fatal(1);
+            }
             p_col[j] = k;
             j = j + 1;
         }
@@ -504,12 +537,20 @@ fn p_set_aside(n: u64) -> u64 {
 
 // Rust eliminates, before column v of cost c, every alive set-aside
 // variable of lower (cost, original column).
-fn p_retire(c: u64, v: u64) -> u64 {
+@total fn p_retire(c: u64, v: u64) -> u64 {
+    if v >= MAX_VARS {
+        rt_fatal(1);
+    }
     let i = 0;
     while i < n_ph fuel MAX_VARS {
         if ph_alive[i] && (ph_cost[i] < c || (ph_cost[i] == c && ph_col[i] < p_col[v])) {
             ph_alive[i] = 0;
-            ph_live_rows = ph_live_rows - ph_rows[i];
+            let lr = ph_live_rows;
+            let pr = ph_rows[i];
+            if pr > lr {
+                rt_fatal(1);
+            }
+            ph_live_rows = lr - pr;
         }
         i = i + 1;
     }

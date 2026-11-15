@@ -66,6 +66,9 @@ fn arg_num(i: u64) -> u64 {
 
 // src[s1..e1] is dst_lit2[s..s+n].
 fn lit_eq(s1: u64, e1: u64, s: u64, n: u64) -> u64 {
+    if e1 < s1 {
+        rt_fatal(2);
+    }
     if e1 - s1 != n {
         return 0;
     }
@@ -146,10 +149,18 @@ fn interesting(d: u64) -> u64 {
         rt_fatal(2);
     }
     if st_kind[v] != 0 {
-        ka = SL_POOL + rng_below(dst_pool);
+        let ra = rng_below(dst_pool);
+        if ra > DST_POOL {
+            rt_fatal(2);
+        }
+        ka = SL_POOL + ra;
     }
     if st_kind[v] == 2 {
-        kb = SL_POOL + rng_below(dst_pool);
+        let rb = rng_below(dst_pool);
+        if rb > DST_POOL {
+            rt_fatal(2);
+        }
+        kb = SL_POOL + rb;
     }
     st_get(SL_EXIST, v, ka, kb);
     let c = rng_below(16);
@@ -195,25 +206,37 @@ fn interesting(d: u64) -> u64 {
 
 // A u64 argument of tests/dst.rs: a numeric constant's pool index a
 // quarter of the time when the program has one, else a policy id.
-fn u64_arg() -> u64 {
+@total fn u64_arg() -> u64 {
     if dst_n_u64x > 0 {
         if rng_below(4) == 0 {
-            return dst_u64x[rng_below(dst_n_u64x)];
+            let x = rng_below(dst_n_u64x);
+            if x >= MAX_CONSTS {
+                rt_fatal(2);
+            }
+            return dst_u64x[x];
         }
     }
     return rng_below(DST_U64S);
 }
 
 // role() of tests/dst.rs: DEFAULT_ADMIN_ROLE (0), a small id, or a role id.
-fn role() -> u64 {
+@total fn role() -> u64 {
     let c = rng_below(8);
     if c <= 1 {
         return 0;
     }
     if c == 2 {
-        return 1 + rng_below(2);
+        let r1 = rng_below(2);
+        if r1 >= 2 {
+            rt_fatal(2);
+        }
+        return 1 + r1;
     }
-    return DST_ADDRS + rng_below(DST_POOL_BASE - DST_ADDRS);
+    let r2 = rng_below(DST_POOL_BASE - DST_ADDRS);
+    if r2 >= DST_POOL_BASE - DST_ADDRS {
+        rt_fatal(2);
+    }
+    return DST_ADDRS + r2;
 }
 
 // ---- the TIP-20 environment of tests/dst.rs (mode 0) ----
@@ -267,6 +290,9 @@ fn nm_eq(s: u64, e: u64, w: u64) -> u64 {
     if w >= 32 {
         rt_fatal(2);
     }
+    if e < s {
+        rt_fatal(2);
+    }
     if e - s != dst_nm_n[w] {
         return 0;
     }
@@ -316,6 +342,9 @@ fn put_at(v: u64, a0: u64, b0: u64, val: u64) -> u64 {
     let k = st_kind[v];
     let a = a0;
     let b = b0;
+    if a > U64_MAX - SL_POOL || b > U64_MAX - SL_POOL {
+        rt_fatal(2);
+    }
     let ka = SL_POOL + a;
     let kb = SL_POOL + b;
     if k == 0 {
@@ -419,7 +448,8 @@ fn init_roles() -> u64 {
     if dst_admins != NIL {
         u_zero(SL_T);
         let r = DST_ADDRS;
-        while r < DST_POOL_BASE - 1 fuel DST_POOL {
+        let lim = DST_POOL_BASE - 1;
+        while r < lim fuel DST_POOL {
             put_at(dst_admins, r, 0, SL_T);
             r = r + 1;
         }
@@ -1069,6 +1099,9 @@ var dst_sup: [u8; 48] = "mintburnburn_at:  ok of  calls, under 5%";
 
 // src[s1..e1] is dst_sup[s..s+n].
 fn sup_eq(s1: u64, e1: u64, s: u64, n: u64) -> u64 {
+    if e1 < s1 {
+        rt_fatal(2);
+    }
     if e1 - s1 != n {
         return 0;
     }

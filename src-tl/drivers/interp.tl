@@ -85,7 +85,11 @@ fn cmd_op() -> u64 {
         rt_fatal(5);
     }
     let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
+    let np = op_np[op];
+    if np > MAX_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    while p < np fuel MAX_PARAMS {
         let j = 0;
         while j < 4 fuel 4 {
             limb[(IS_ARG + p) * 4 + j] = get_num();
@@ -222,7 +226,7 @@ var rng: u64;
     return m_hi;
 }
 
-fn gen_init() -> u64 {
+@total fn gen_init() -> u64 {
     u_set(G_POOL, 0, 0, 0, 0);
     u_set(G_POOL + 1, 1, 0, 0, 0);
     u_set(G_POOL + 2, 2, 0, 0, 0);
@@ -230,18 +234,22 @@ fn gen_init() -> u64 {
     u_set(G_POOL + 4, 1, 0, 549453824, 0);
     u_set(G_POOL + 5, U64_MAX, U64_MAX, M32, 0);
     u_set(G_ONE, 1, 0, 0, 0);
-    g_nb32 = 3;
     g_b32[0] = G_POOL;
     g_b32[1] = G_POOL + 1;
     g_b32[2] = G_POOL + 2;
+    let nb = 3;
     let c = 0;
     while c < n_consts fuel MAX_CONSTS {
         if cn_ty[c] == 3 {
-            g_b32[g_nb32] = CN_SLOT + c;
-            g_nb32 = g_nb32 + 1;
+            if nb >= 24 {
+                fail(K_LIMIT, 0);
+            }
+            g_b32[nb] = CN_SLOT + c;
+            nb = nb + 1;
         }
         c = c + 1;
     }
+    g_nb32 = nb;
     return 0;
 }
 
@@ -342,8 +350,16 @@ fn gen_env() -> u64 {
 // random words.
 fn ir_interesting(d: u64) -> u64 {
     let v = below(n_states);
-    let k0 = G_POOL + below(6);
-    let k1 = G_POOL + below(6);
+    let r0 = below(6);
+    if r0 >= 6 {
+        fail(K_LIMIT, 0);
+    }
+    let k0 = G_POOL + r0;
+    let r1 = below(6);
+    if r1 >= 6 {
+        fail(K_LIMIT, 0);
+    }
+    let k1 = G_POOL + r1;
     st_get(G_X, v, k0, k1);
     let c = below(16);
     if c < 2 {

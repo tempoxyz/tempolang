@@ -31,9 +31,16 @@ var pu_np: u64;
 }
 
 // Whether a call to the name n has no effect.
-fn pu_pure(n: u64) -> u64 {
+@total fn pu_pure(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if sf_user(n) {
-        return pu_imp[sf_fi[n] - 1] == 0;
+        let f = sf_fi[n];
+        if f == 0 || f > SF_FN {
+            fail_at(1, 0);
+        }
+        return pu_imp[f - 1] == 0;
     }
     return fn_def[n] == 0 && pu_intrinsic_pure(n);
 }

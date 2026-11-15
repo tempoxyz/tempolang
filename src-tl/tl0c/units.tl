@@ -105,11 +105,23 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if sym_len[y] != n {
         return 0;
     }
+    let b = sym_start[y];
     let k = 0;
-    while k < n && sym_pool[sym_start[y] + k] == un_text[off + k] fuel 16 {
+    while k < n fuel 16 {
+        if k >= 16 || off >= 16 || b >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        let p = b + k;
+        let q = off + k;
+        if p >= POOL_CAP || q >= 16 {
+            fail_at(1, 0);
+        }
+        if sym_pool[p] != un_text[q] {
+            return 0;
+        }
         k = k + 1;
     }
-    return k == n;
+    return 1;
 }
 
 // The length in tokens of the item at t if it is "unit NAME;",
@@ -350,7 +362,10 @@ fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
     return 0;
 }
 
-fn un_sealed(u: u64) -> u64 {
+@total fn un_sealed(u: u64) -> u64 {
+    if u > SYM_CAP {
+        fail_at(1, 0);
+    }
     return u != 0 && un_kind[u - 1] == 2;
 }
 
@@ -381,11 +396,15 @@ fn un_sealed(u: u64) -> u64 {
     return 0;
 }
 
-fn un_binop(op: u64, a: u64, b: u64, line: u64) -> u64 {
+@total fn un_binop(op: u64, a: u64, b: u64, line: u64) -> u64 {
     let cmp = op == P_EQEQ || op == P_NE || op == P_LT || op == P_LE || op == P_GT || op == P_GE;
     if cmp || op == P_PLUS || op == P_MINUS {
         if a != 0 || b != 0 {
-            un_sites = un_sites + 1;
+            let ns = un_sites;
+            if ns >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            un_sites = ns + 1;
         }
         if a != 0 && b != 0 && a != b && un_sealed(a) == 0 && un_sealed(b) == 0 {
             fail_at(111, line);
@@ -533,9 +552,12 @@ fn un_call(n: u64) -> u64 {
 }
 
 // Log symbol n's local state so the enclosing block's end restores it.
-fn un_log(n: u64) -> u64 {
+@total fn un_log(n: u64) -> u64 {
     if un_nlog == UN_LOG {
         t0_lim(21);
+    }
+    if n >= SYM_CAP {
+        fail_at(1, 0);
     }
     un_ls[un_nlog] = n;
     un_lo[un_nlog] = un_lu[n];
@@ -545,7 +567,7 @@ fn un_log(n: u64) -> u64 {
     return 0;
 }
 
-fn un_bind(n: u64, u: u64) -> u64 {
+@total fn un_bind(n: u64, u: u64) -> u64 {
     un_log(n);
     if n >= SYM_CAP {
         fail_at(1, 0);

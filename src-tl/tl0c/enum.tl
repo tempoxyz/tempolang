@@ -157,21 +157,30 @@ fn en_m(k: u64) -> u64 {
     return 0;
 }
 
-fn en_sym(s: u64) -> u64 {
+@total fn en_sym(s: u64) -> u64 {
     let k = 0;
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    while k < sym_len[s] fuel MAX_SRC {
-        err_put(sym_pool[sym_start[s] + k]);
+    let n = sym_len[s];
+    let b = sym_start[s];
+    if n > POOL_CAP || b > POOL_CAP {
+        fail_at(1, 0);
+    }
+    while k < n fuel MAX_SRC {
+        let p = b + k;
+        if p >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        err_put(sym_pool[p]);
         k = k + 1;
     }
     return 0;
 }
 
-fn en_end() -> u64 {
+@total fn en_end() -> u64 {
     err_put('\n');
-    write(2, err_buf, 0, n_err);
+    err_flush();
     rt_fatal(1);
     return 0;
 }
@@ -182,9 +191,15 @@ fn en_tyname(t: u64, want: u64) -> u64 {
         en_m(4);
     } else if t == 0 {
         en_m(5);
+        if want == 0 || want > EN_MAXE {
+            fail_at(1, 0);
+        }
         en_sym(en_esym[want - 1]);
         en_m(6);
     } else {
+        if t == 0 || t > EN_MAXE {
+            fail_at(1, 0);
+        }
         en_sym(en_esym[t - 1]);
     }
     return 0;
@@ -206,16 +221,23 @@ fn en_fail(code: u64, line: u64, k: u64) -> u64 {
     return tok_kind[i] == TK_P && tok_val[i] == p;
 }
 
-fn en_isid(i: u64, s1: u64) -> u64 {
+@total fn en_isid(i: u64, s1: u64) -> u64 {
+    if i >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return s1 != 0 && tok_kind[i] == TK_IDENT && tok_val[i] == s1 - 1;
 }
 
-fn en_enum_at(i: u64) -> u64 {
+@total fn en_enum_at(i: u64) -> u64 {
     if i >= MAX_TOK {
         fail_at(1, 0);
     }
     if tok_kind[i] == TK_IDENT {
-        return en_ename[tok_val[i]];
+        let v = tok_val[i];
+        if v >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        return en_ename[v];
     }
     return 0;
 }
@@ -314,6 +336,9 @@ fn en_buf_sym(s: u64, n: u64) -> u64 {
 // The symbol spelled a.b.
 fn en_dot(a: u64, b: u64) -> u64 {
     let n = en_buf_sym(a, 0);
+    if n >= 500 {
+        fail_at(1, 0);
+    }
     en_nbuf[n] = '.';
     n = en_buf_sym(b, n + 1);
     return sym_intern(2, 0, n);
@@ -445,15 +470,12 @@ fn en_emit1(i: u64) -> u64 {
 
 // ---- types ----
 
-fn en_local(s: u64) -> u64 {
-    if en_fn != 0 && en_lst[s] == en_stamp {
-        if s >= SYM_CAP {
-            fail_at(1, 0);
-        }
-        return en_lv[s];
-    }
+@total fn en_local(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
+    }
+    if en_fn != 0 && en_lst[s] == en_stamp {
+        return en_lv[s];
     }
     return en_gv[s];
 }
@@ -494,6 +516,9 @@ fn en_type(s: u64, e: u64) -> u64 {
         }
         return 0;
     }
+    if s >= MAX_TOK {
+        fail_at(1, 0);
+    }
     let e0 = en_enum_at(s);
     if e0 && e == s + 3 && en_p(s + 1, P_DOT) {
         let m = en_member(s);
@@ -515,7 +540,11 @@ fn en_type(s: u64, e: u64) -> u64 {
         if e0 {
             return e0;
         }
-        return en_fret[tok_val[s]];
+        let v = tok_val[s];
+        if v >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        return en_fret[v];
     }
     if en_p(s, P_LP) && en_close(s) == e - 1 {
         return en_type(s + 1, e - 1);
@@ -528,6 +557,9 @@ fn en_want(want: u64, s: u64, e: u64, line: u64) -> u64 {
     let t = en_type(s, e);
     if t == want {
         return 0;
+    }
+    if want == 0 || want > EN_MAXE {
+        fail_at(1, 0);
     }
     en_err(82, line);
     en_m(2);

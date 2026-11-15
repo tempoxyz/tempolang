@@ -116,6 +116,9 @@ fn fl_eflush() -> u64 {
 }
 
 fn fl_zname(z: u64) -> u64 {
+    if z < 1 || z > MAX_ZONES {
+        fail(K_LIMIT, 0);
+    }
     put_src(zn_s[z - 1], zn_e[z - 1]);
     return 0;
 }
@@ -146,7 +149,7 @@ fn fl_ctx_text() -> u64 {
 
 // "PATH:LINE: error[flow]: op `NAME`: ", counting the diagnostic.
 fn fl_head(line: u64) -> u64 {
-    fl_nd = fl_nd + 1;
+    fl_nd = ck_inc(fl_nd);
     let i = 0;
     while load8(fl_path + i) != 0 fuel 4096 {
         put(load8(fl_path + i));
@@ -210,10 +213,10 @@ fn fl_read(t: u64, z: u64, quiet: u64) -> u64 {
 var fl_rd: u64;
 
 fn fl_read_st(t: u64, st: u64) -> u64 {
-    let quiet = (fl_rd >> st) & 1;
     if st >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
+    let quiet = (fl_rd >> st) & 1;
     if st_lab[st] != 0 && st_lab[st] != fl_ctx {
         fl_rd = fl_rd | (1 << st);
     }
@@ -221,13 +224,19 @@ fn fl_read_st(t: u64, st: u64) -> u64 {
 }
 
 // The index of the ')' matching the '(' at token t.
-fn fl_close(t: u64) -> u64 {
+@total fn fl_close(t: u64) -> u64 {
     let i = t;
     let depth = 0;
     while i < n_tok fuel MAX_TOKS {
         if tk_tag[i] == T_LPAREN {
+            if depth >= MAX_TOKS {
+                fail(K_LIMIT, 0);
+            }
             depth = depth + 1;
         } else if tk_tag[i] == T_RPAREN {
+            if depth < 1 {
+                fail(K_LIMIT, 0);
+            }
             depth = depth - 1;
             if depth == 0 {
                 return i;
@@ -321,9 +330,9 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
 }
 
 // The first token at or after t with tag tag.
-fn fl_find(t: u64, tag: u64) -> u64 {
+@total fn fl_find(t: u64, tag: u64) -> u64 {
     let i = t;
-    while tk_tag[i] != tag && i < n_tok fuel MAX_TOKS {
+    while i < n_tok && tk_tag[i] != tag fuel MAX_TOKS {
         i = i + 1;
     }
     return i;

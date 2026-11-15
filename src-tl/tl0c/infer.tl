@@ -49,7 +49,7 @@ var in_vtop: [u8; SYM_CAP];
 var in_vr: u64;
 
 // Parameter k (from 0) of function i, symbol p: its interval on entry.
-fn in_param(i: u64, k: u64, p: u64) -> u64 {
+@total fn in_param(i: u64, k: u64, p: u64) -> u64 {
     let lo = 0;
     let hi = T0_U64_MAX;
     if i < SF_FN && k < IN_NP && sf_cyc[i] == 0 && in_nc[i] != 0 && in_open(i) {
@@ -66,9 +66,19 @@ fn in_param(i: u64, k: u64, p: u64) -> u64 {
 // Whether function i's parameters may take inferred facts: only when it
 // carries no attribute (checked by default or legacy). A written contract
 // (@total, @bound, @run, @pre, @trusted, ...) must hold whoever calls it.
-fn in_open(i: u64) -> u64 {
-    let a = sf_attr[fl_sym[i]];
+@total fn in_open(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let fs = fl_sym[i];
+    if fs >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let a = sf_attr[fs];
     if sf_dflt[i] != 0 {
+        if a < SF_A_TOTAL {
+            fail_at(1, 0);
+        }
         a = a - SF_A_TOTAL;
     }
     return a == 0;
@@ -79,15 +89,23 @@ fn in_call(j: u64, base: u64, na: u64) -> u64 {
     if j >= SF_FN {
         return 0;
     }
-    let a = sf_attr[fl_sym[j]];
+    let fs = fl_sym[j];
+    if fs >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let a = sf_attr[fs];
     if (a & (SF_A_TOTAL | SF_A_TRUSTED)) == 0 && in_ok[j] == 0 {
         in_bad = 1;
     }
     if in_on == 0 {
         return 0;
     }
-    let first = in_nc[j] == 0;
-    in_nc[j] = in_nc[j] + 1;
+    let nc = in_nc[j];
+    let first = nc == 0;
+    if nc >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    in_nc[j] = nc + 1;
     let k = 0;
     while k < na && k < IN_NP fuel IN_NP {
         let q = j * IN_NP + k;
@@ -131,15 +149,24 @@ var in_pf: u64;
 }
 
 // The root of a lazy result about to be indexed or stored to, encoded.
-fn in_root(k: u64) -> u64 {
+@total fn in_root(k: u64) -> u64 {
     if k == SFK_NAME {
         if in_glob(sf_rsym) {
-            return sf_rsym + 1;
+            let r = sf_rsym;
+            if r >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            return r + 1;
         }
         return 0;
     }
     if k == SFK_PLACE {
-        return in_pb + in_pf * IN_FLD;
+        let b = in_pb;
+        let f = in_pf;
+        if f > 3 || b >= IN_FLD {
+            fail_at(1, 0);
+        }
+        return b + f * IN_FLD;
     }
     return 0;
 }
@@ -151,11 +178,15 @@ fn in_root(k: u64) -> u64 {
 }
 
 // A field taken on lazy result k.
-fn in_field(k: u64) -> u64 {
+@total fn in_field(k: u64) -> u64 {
     if k != SFK_PLACE {
         in_pb = 0;
         if k == SFK_NAME && in_glob(sf_rsym) {
-            in_pb = sf_rsym + 1;
+            let r = sf_rsym;
+            if r >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            in_pb = r + 1;
         }
     }
     in_pf = 1;
@@ -163,11 +194,15 @@ fn in_field(k: u64) -> u64 {
 }
 
 // A store of a value at most hi to root rt (in_root's encoding).
-fn in_store(rt: u64, hi: u64) -> u64 {
+@total fn in_store(rt: u64, hi: u64) -> u64 {
     if in_on == 0 || rt == 0 {
         return 0;
     }
-    let s = rt % IN_FLD - 1;
+    let m = rt % IN_FLD;
+    if m == 0 {
+        fail_at(1, 0);
+    }
+    let s = m - 1;
     if s >= SYM_CAP {
         return 0;
     }
@@ -192,15 +227,19 @@ fn in_store(rt: u64, hi: u64) -> u64 {
 }
 
 // The upper bound every store to var s kept (T0_U64_MAX unknown).
-fn in_var_hi(s: u64) -> u64 {
-    if in_vr == 0 || s >= SYM_CAP || in_vtop[s] != 0 || in_vhi[s] == 0 {
+@total fn in_var_hi(s: u64) -> u64 {
+    if in_vr == 0 || s >= SYM_CAP || in_vtop[s] != 0 {
         return T0_U64_MAX;
     }
-    return in_vhi[s] - 1;
+    let v = in_vhi[s];
+    if v == 0 {
+        return T0_U64_MAX;
+    }
+    return v - 1;
 }
 
 // A load of global scalar s.
-fn in_name_hi(s: u64) -> u64 {
+@total fn in_name_hi(s: u64) -> u64 {
     if in_glob(s) && in_scalar(s) {
         return in_var_hi(s);
     }
@@ -208,7 +247,7 @@ fn in_name_hi(s: u64) -> u64 {
 }
 
 // A load of the place just walked.
-fn in_place_hi() -> u64 {
+@total fn in_place_hi() -> u64 {
     if in_pf == 0 && in_pb != 0 {
         return in_var_hi(in_pb - 1);
     }
@@ -245,11 +284,15 @@ fn in_prepass() -> u64 {
 }
 
 // After function i's real walk (sf_func): is it inferred checked?
-fn in_done(i: u64) -> u64 {
+@total fn in_done(i: u64) -> u64 {
     if i >= SF_FN {
         return 0;
     }
-    let a = sf_attr[fl_sym[i]];
+    let fs = fl_sym[i];
+    if fs >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let a = sf_attr[fs];
     if (a & (SF_A_TOTAL | SF_A_TRUSTED)) == 0 && sf_nun[i] == 0 && sf_nraw[i] == 0 && sf_rec[i] == 0 && sf_cyc[i] == 0 && in_bad == 0 {
         in_ok[i] = 1;
     }
