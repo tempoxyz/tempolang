@@ -545,6 +545,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
     cf_depth = depth;
     cf_oaddr = 0;
     cf_olen = 0;
+    if ap_state != 1 {
+        ap_enter(depth);             // aot_prof.tl: TL_EVPROF
+    }
     let st = ev_run();
     if ev_trace == 3 {
         tr_frame_end(st);            // trace.tl: the frame's last step's gas cost
@@ -564,6 +567,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
         }
         left = 0;
         ol = 0;
+    }
+    if ap_state == 2 {
+        ap_leave(depth, cf_code, clen, gas, left);
     }
     ev_ftop = mark;
     let out = ev_alloc_nz(ol);
