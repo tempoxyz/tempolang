@@ -66,7 +66,9 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return fp_raw_byte(a, j);
 }
 
-@trusted("call into crypto (bls12381): d and s are fe slot indices, which its @slots checks, not addresses") fn cwx_g2_decompress(d: u64, s: u64) -> u64 {
+@slots(fe, d, s)
+@pre(d < BFP_NS4 && s < BFP_NS2)
+@trusted("call into crypto (bls12381): d and s are fe slot indices, bounded by the @slots and @pre it repeats from g2_decompress") fn cwx_g2_decompress(d: u64, s: u64) -> u64 {
     return g2_decompress(d, s);
 }
 
@@ -182,7 +184,9 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return curve_init();
 }
 
-@trusted("call into crypto (bls12381): d and s are fe slot indices, which its @slots checks, not addresses") fn cwx_g1_decompress(d: u64, s: u64) -> u64 {
+@slots(fe, d, s)
+@pre(d < BFP_NS2 && s < NSLOT)
+@trusted("call into crypto (bls12381): d and s are fe slot indices, bounded by the @slots and @pre it repeats from g1_decompress") fn cwx_g1_decompress(d: u64, s: u64) -> u64 {
     return g1_decompress(d, s);
 }
 
@@ -202,7 +206,9 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return h2c_q(d, u);
 }
 
-@trusted("call into crypto (bls12381): sig and pk are fe slot indices, which its @slots checks, not addresses") @span(ns, nslen, msg, mlen) fn cwx_minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
+@slots(fe, sig, pk)
+@pre(sig < NSLOT && pk < BFP_NS2)
+@trusted("call into crypto (bls12381): sig and pk are fe slot indices, bounded by the @slots and @pre it repeats from minsig_verify_ns") @span(ns, nslen, msg, mlen) fn cwx_minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
     return minsig_verify_ns(sig, pk, ns, nslen, msg, mlen);
 }
 
