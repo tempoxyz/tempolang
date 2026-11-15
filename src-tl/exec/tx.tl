@@ -443,10 +443,6 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
     return ev_delegate(i);
 }
 
-@trusted("tempo.tl's tp_warm_precompiles, not checked yet: warms the fork's precompiles") fn tz_tp_warm_precompiles(fork: u64) -> u64 {
-    return tp_warm_precompiles(fork);
-}
-
 @trusted("evm.tl's ev_create_addr, not checked yet: the CREATE address of sender and nonce into word d") fn tz_ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
     return ev_create_addr(d, sender, nonce);
 }
@@ -467,10 +463,6 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
     return ev_exec_frame(code, clen, self, caller, value, data, dlen, stat, gas, depth);
 }
 
-@trusted("tempo.tl's tp_is_precompile, not checked yet: 1 when the address word names a Tempo precompile") fn tz_tp_is_precompile(w: u64) -> u64 {
-    return tp_is_precompile(w);
-}
-
 // The embedder's fee hooks: node handler.tl, the SPF's zhandler.tl or
 // exec's tempo_iface_stub.tl.
 @trusted("the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes") fn tz_tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
@@ -482,10 +474,6 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
 
 @trusted("the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund") fn tz_tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
     return tempo_tx_post(sender, used, gl);
-}
-
-@trusted("tempo.tl's tp_settle_credits, not checked yet: settles the transaction's fee credits") fn tz_tp_settle_credits(success: u64) -> u64 {
-    return tp_settle_credits(success);
 }
 
 // Type-state (tl0c/units.tl): a transaction is applied only with these.
@@ -735,7 +723,7 @@ fn tx_run() -> u64 {
     let cb0 = sx_slot(ev_env + 32 * ENV_COINBASE);
     if cb0 >= SX_MAXA { rt_fatal(99); return 0; }
     sx_warm_acct(cb0);
-    tz_tp_warm_precompiles(tz_fork);    // Tempo: Prague's set before T1C (tempo.tl tp_pc_fork)
+    tp_warm_precompiles(tz_fork);    // Tempo: Prague's set before T1C (tempo.tl tp_pc_fork)
     let nal = tz_nal;
     if nal > TZ_MAXAL { rt_fatal(99); return 0; }
     let j = 0;
@@ -797,7 +785,7 @@ fn tx_run() -> u64 {
             sx_warm_acct(codei);
         }
         let snap = jr_n;
-        let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tz_tp_is_precompile(tz_f(TX_TO)));
+        let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tp_is_precompile(tz_f(TX_TO)));
         if tr_on == 1 {
             tr_enter(TraceKind.Call, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
             if pre {
@@ -831,7 +819,7 @@ fn tx_run() -> u64 {
         }
     }
     tz_status = st;
-    tz_tp_settle_credits(st == EV_OK);
+    tp_settle_credits(st == EV_OK);
     if left > gl { rt_fatal(99); return 0; }
     let used = gl - left;
     let rf = sx_refund;
