@@ -14,7 +14,7 @@ src-tl/exec/pc_modexp.tl
 src-tl/exec/pc_kzg.tl
 src-tl/exec/pc_p256.tl
 src-tl/exec/pc_bls.tl
-src-tl/exec/aot_prof.tl
+src-tl/exec/aot_prof_off.tl
 src-tl/exec/evm.tl
 src-tl/exec/alist.tl
 src-tl/exec/trace.tl
