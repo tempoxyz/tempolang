@@ -25,10 +25,10 @@ const NONE = 18446744073709551615;
 // Honest identities never equivocate; only byzantine ones are checked.
 const BYZ_ANY = 99;
 var rng: u64;
-var q_dst: [u64; QCAP];
-var q_src: [u64; QCAP];
-var q_kind: [u64; QCAP];
-var q_arg: [u64; QCAP];
+@range(H - 1) var q_dst: [u64; QCAP];
+@range(NI - 1) var q_src: [u64; QCAP];
+@range(2) var q_kind: [u64; QCAP];
+@range(MAXB - 1) var q_arg: [u64; QCAP];
 var q_time: [u64; QCAP];
 @capacity(QCAP, drop) var q_n: u64;
 var now: u64;
@@ -66,31 +66,38 @@ fn rnd() -> u64 {
 }
 
 fn below(n: u64) -> u64 {
+    if n == 0 {
+        rt_fatal(70);
+        return 0;
+    }
     return rnd() % n;
 }
 
+// Counters and times add with or_add (a sum past 2^62 halts; never reached).
+@pre(dst < H && src < NI && kind <= 2 && arg < MAXB)
 fn enqueue(dst: u64, src: u64, kind: u64, arg: u64) -> u64 {
-    if q_n == QCAP {
-        d_dropped = d_dropped + 1;
+    let n = q_n;
+    if n >= QCAP {
+        d_dropped = or_add(d_dropped, 1);
         return 0;
     }
-    q_dst[q_n] = dst;
-    q_src[q_n] = src;
-    q_kind[q_n] = kind;
-    q_arg[q_n] = arg;
-    q_time[q_n] = now + 1 + below(max_delay);
-    q_n = q_n + 1;
-    d_sent = d_sent + 1;
+    q_dst[n] = dst;
+    q_src[n] = src;
+    q_kind[n] = kind;
+    q_arg[n] = arg;
+    q_time[n] = or_add(or_add(now, 1), below(max_delay));
+    q_n = n + 1;
+    d_sent = or_add(d_sent, 1);
     return 0;
 }
 
 // Broadcast to the honest nodes (byzantine identities ignore messages).
-fn send(src: u64, kind: u64, arg: u64) -> u64 {
+@pre(src < H && kind <= 2 && arg < MAXB) fn send(src: u64, kind: u64, arg: u64) -> u64 {
     let d = 0;
     while d < H fuel H {
         if d != src {
             if below(1000) < p_drop {
-                d_dropped = d_dropped + 1;
+                d_dropped = or_add(d_dropped, 1);
             } else {
                 enqueue(d, src, kind, arg);
                 if below(1000) < p_dup {
@@ -105,7 +112,7 @@ fn send(src: u64, kind: u64, arg: u64) -> u64 {
 
 // Node j learned enough finalize votes for b: merge b's chain into the
 // chain every honest node has finalized so far in b's epoch.
-fn observe_fin(j: u64, b: u64) -> u64 {
+@pre(j < H && b < MAXB) fn observe_fin(j: u64, b: u64) -> u64 {
     kmode = 1;
     kself = j;
     if dfin[j * MAXB + b] == 1 || finalized(b) == 0 {
@@ -120,22 +127,33 @@ fn observe_fin(j: u64, b: u64) -> u64 {
     skips[j] = 0;
     let g = e_gen[e];
     let x = b;
-    while x != g fuel 16 {
-        let hx = e * 16 + b_height[x];
-        if ghmark[hx] == 0 {
-            ghmark[hx] = b_content[x] + 1;
-        } else if ghmark[hx] != b_content[x] + 1 {
-            d_viol = 1;
+    let t = 0;
+    while t < 16 && x != g fuel 16 {
+        let y = x;
+        if y < MAXB {
+            let hx = e * 16 + b_height[y];
+            if ghmark[hx] == 0 {
+                ghmark[hx] = b_content[y] + 1;
+            } else if ghmark[hx] != b_content[y] + 1 {
+                d_viol = 1;
+            }
+            if cert_ok(y) == 0 {
+                d_viol = 1;
+            }
+            x = b_parent[y];
+        } else {
+            rt_fatal(70);
         }
-        if cert_ok(x) == 0 {
-            d_viol = 1;
-        }
-        x = b_parent[x];
+        t = t + 1;
+    }
+    if x != g {
+        // the chain did not reach the genesis within 16 blocks: halt
+        rt_fatal(70);
     }
     return 0;
 }
 
-fn skip_ok(j: u64) -> u64 {
+@pre(j < H) fn skip_ok(j: u64) -> u64 {
     if skips[j] >= 4 {
         return 0;
     }
@@ -146,7 +164,7 @@ fn skip_ok(j: u64) -> u64 {
 // quorum was (commonware batcher is_active, fail-open below a quorum). As in
 // commonware, a participant never heard from since start counts as inactive
 // at once; heard holds the receive time + 1, 0 for never.
-fn recent(j: u64, i: u64) -> u64 {
+@pre(j < H && i < NI) fn recent(j: u64, i: u64) -> u64 {
     if i == j {
         return 1;
     }
@@ -154,15 +172,19 @@ fn recent(j: u64, i: u64) -> u64 {
         return 0;
     }
     let h = heard[j * NI + i];
-    if h != 0 && h - 1 + skip_to > now {
+    if h != 0 && or_add(h - 1, skip_to) > now {
         return 1;
     }
     return 0;
 }
 
-fn leader_idle(j: u64) -> u64 {
+@pre(j < H) fn leader_idle(j: u64) -> u64 {
     let e = s_ep[j];
     let l = leader(e, s_view[j]);
+    if l >= NI {
+        rt_fatal(70);
+        return 0;
+    }
     if recent(j, l) == 1 {
         return 0;
     }
@@ -170,7 +192,7 @@ fn leader_idle(j: u64) -> u64 {
     let i = 0;
     while i < NI fuel NI {
         if counts(e, i) == 1 && recent(j, i) == 1 {
-            c = c + 1;
+            c = or_add(c, 1);
         }
         i = i + 1;
     }
@@ -180,11 +202,17 @@ fn leader_idle(j: u64) -> u64 {
     return 0;
 }
 
-fn cert_failed(j: u64) -> u64 {
+// Only called for a view <= nv (the guard halts otherwise).
+@pre(j < H) fn cert_failed(j: u64) -> u64 {
     let e = s_ep[j];
     let v = s_view[j];
+    if v > VMAX {
+        rt_fatal(70);
+        return 0;
+    }
     let b = ev_first[e * VS + v];
-    while b < ev_end[e * VS + v] fuel MAXB {
+    let be = ev_end[e * VS + v];
+    while b < be fuel MAXB {
         if cert_ok(b) == 0 && notarized(b) == 1 {
             return 1;
         }
@@ -198,25 +226,28 @@ fn cert_failed(j: u64) -> u64 {
 // nullify at once on a failed certification (skip policy), notarize the
 // leader's proposal (as leader: propose on the newest valid parent), then a
 // late finalize for an earlier view.
-fn pick(j: u64) -> u64 {
+@pre(j < H) fn pick(j: u64) -> u64 {
     let e = s_ep[j];
     let v = s_view[j];
+    let n = nv;
     let b = 0;
     if x_ne == 2 && e == 0 {
         b = ev_first[0];
-        while b < ev_end[nv] fuel MAXB {
+        let be = ev_end[n];
+        while b < be fuel MAXB {
             if node_enabled(j, K_EPOCH, b) == 1 {
                 return act_id(j, K_EPOCH, b);
             }
             b = b + 1;
         }
     }
-    if v > nv {
+    if v > n {
         return NONE;
     }
-    let s = sidx(j, e);
+    let s = (j * NE + e) * VS;
     b = ev_first[e * VS + v];
-    while b < ev_end[e * VS + v] fuel MAXB {
+    let be = ev_end[e * VS + v];
+    while b < be fuel MAXB {
         if node_enabled(j, K_FIN, b) == 1 && s_fin[s + v] != b {
             if mutant != M_NULL_AFTER_FIN || s_null[s + v] == 0 {
                 return act_id(j, K_FIN, b);
@@ -224,19 +255,26 @@ fn pick(j: u64) -> u64 {
         }
         b = b + 1;
     }
-    let w = nv;
-    while w > 0 fuel VMAX {
+    // w from nv down to 1.
+    let t = 0;
+    while t < n fuel VMAX {
+        let w = n - t;
         if node_enabled(j, K_ADV, w) == 1 {
             return act_id(j, K_ADV, w);
         }
-        w = w - 1;
+        t = t + 1;
     }
-    w = nv;
-    while w > v fuel VMAX {
+    // w from nv down to v + 1.
+    t = 0;
+    while t < n fuel VMAX {
+        let w = n - t;
+        if w <= v {
+            break;
+        }
         if node_enabled(j, K_JUMP, w) == 1 {
             return act_id(j, K_JUMP, w);
         }
-        w = w - 1;
+        t = t + 1;
     }
     if s_null[s + v] == 0 && skipv[j] == v {
         skipv[j] = 0;
@@ -244,26 +282,35 @@ fn pick(j: u64) -> u64 {
     }
     let l = leader(e, v);
     if s_null[s + v] == 0 && l != j && skip_ok(j) == 1 && k_null(e, l, v) == 1 {
-        skips[j] = skips[j] + 1;
-        d_skips = d_skips + 1;
+        skips[j] = or_add(skips[j], 1);
+        d_skips = or_add(d_skips, 1);
         return act_id(j, K_NULL, v);
     }
     if s_null[s + v] == 0 && skip_ok(j) == 1 && cert_failed(j) == 1 {
-        skips[j] = skips[j] + 1;
-        d_skips = d_skips + 1;
+        skips[j] = or_add(skips[j], 1);
+        d_skips = or_add(d_skips, 1);
         return act_id(j, K_NULL, v);
     }
+    // c from ev_end - 1 down to ev_first.
+    let lo = ev_first[e * VS + v];
     let c = ev_end[e * VS + v];
-    while c > ev_first[e * VS + v] fuel MAXB {
+    t = 0;
+    while t < MAXB && c > lo fuel MAXB {
         c = c - 1;
-        if node_enabled(j, K_NOTAR, c) == 1 {
-            return act_id(j, K_NOTAR, c);
+        if c < MAXB {
+            if node_enabled(j, K_NOTAR, c) == 1 {
+                return act_id(j, K_NOTAR, c);
+            }
+        } else {
+            rt_fatal(70);
         }
+        t = t + 1;
     }
-    w = 1;
+    let w = 1;
     while w < v fuel VMAX {
         b = ev_first[e * VS + w];
-        while b < ev_end[e * VS + w] fuel MAXB {
+        let we = ev_end[e * VS + w];
+        while b < we fuel MAXB {
             if node_enabled(j, K_FIN, b) == 1 {
                 return act_id(j, K_FIN, b);
             }
@@ -274,26 +321,32 @@ fn pick(j: u64) -> u64 {
     return NONE;
 }
 
-fn on_enter(j: u64) -> u64 {
-    deadline[j] = now + timeout;
+@pre(j < H) fn on_enter(j: u64) -> u64 {
+    deadline[j] = or_add(now, timeout);
     kmode = 1;
     kself = j;
-    if s_view[j] <= nv && skip_ok(j) == 1 && leader_idle(j) == 1 {
-        skips[j] = skips[j] + 1;
-        d_skips = d_skips + 1;
+    let n = nv;
+    if s_view[j] <= n && skip_ok(j) == 1 && leader_idle(j) == 1 {
+        skips[j] = or_add(skips[j], 1);
+        d_skips = or_add(d_skips, 1);
         skipv[j] = s_view[j];
     }
     return 0;
 }
 
-fn step_node(j: u64, a: u64) -> u64 {
-    let per = NK * nblocks;
+@pre(j < H) fn step_node(j: u64, a: u64) -> u64 {
+    let nb = nblocks;
+    if nb == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    let per = NK * nb;
     let r = a % per;
-    let kind = r / nblocks;
-    let arg = r % nblocks;
+    let kind = r / nb;
+    let arg = r % nb;
     let e = s_ep[j];
     let v = s_view[j];
-    let s = sidx(j, e);
+    let s = (j * NE + e) * VS;
     let fb = 0;
     if kind == K_FIN {
         fb = s_fin[s + b_view[arg]];
@@ -303,7 +356,12 @@ fn step_node(j: u64, a: u64) -> u64 {
         send(j, K_NOTAR, arg);
         or_emit(j, K_NOTAR, arg);
     } else if kind == K_NULL {
-        send(j, K_NULL, e * VS + arg);
+        // a nullify's arg is a view
+        if arg < VS {
+            send(j, K_NULL, e * VS + arg);
+        } else {
+            rt_fatal(70);
+        }
         or_emit(j, K_NULL, arg);
     } else if kind == K_FIN {
         if fb == 0 && s_fin[s + b_view[arg]] == arg {
@@ -318,7 +376,7 @@ fn step_node(j: u64, a: u64) -> u64 {
     return 0;
 }
 
-fn drive(j: u64) -> u64 {
+@pre(j < H) fn drive(j: u64) -> u64 {
     let k = 0;
     while k < 64 fuel 64 {
         kmode = 1;
@@ -338,6 +396,7 @@ fn drive(j: u64) -> u64 {
 // finalize and a nullify at one view (commonware's ConflictingNotarize,
 // ConflictingFinalize and NullifyFinalize evidence, after which it blocks
 // the peer and drops its messages).
+@pre(j < H && src < NI && arg < MAXB)
 fn equivocates(j: u64, src: u64, kind: u64, arg: u64) -> u64 {
     if src < H && src != BYZ_ANY {
         return 0;
@@ -347,11 +406,18 @@ fn equivocates(j: u64, src: u64, kind: u64, arg: u64) -> u64 {
     if kind == K_NULL {
         let e = arg / VS;
         let w = arg % VS;
-        if w == 0 || w > nv {
+        let n = nv;
+        if w == 0 || w > n {
+            return 0;
+        }
+        if e >= NE {
+            // a nullify's arg is e * VS + view (deliver checks it)
+            rt_fatal(70);
             return 0;
         }
         let b = ev_first[e * VS + w];
-        while b < ev_end[e * VS + w] fuel MAXB {
+        let be = ev_end[e * VS + w];
+        while b < be fuel MAXB {
             if r_fin[base + b] == 1 {
                 return 1;
             }
@@ -362,7 +428,8 @@ fn equivocates(j: u64, src: u64, kind: u64, arg: u64) -> u64 {
     let e = b_epoch[arg];
     let w = b_view[arg];
     let b = ev_first[e * VS + w];
-    while b < ev_end[e * VS + w] fuel MAXB {
+    let be = ev_end[e * VS + w];
+    while b < be fuel MAXB {
         if b != arg {
             if kind == K_NOTAR && r_notar[base + b] == 1 {
                 return 1;
@@ -379,17 +446,23 @@ fn equivocates(j: u64, src: u64, kind: u64, arg: u64) -> u64 {
     return 0;
 }
 
-fn deliver(k: u64) -> u64 {
+@pre(k < QCAP) fn deliver(k: u64) -> u64 {
+    let n = q_n;
+    if n == 0 {
+        rt_fatal(70);
+        return 0;
+    }
     let j = q_dst[k];
     let src = q_src[k];
     let kind = q_kind[k];
     let arg = q_arg[k];
-    q_n = q_n - 1;
-    q_dst[k] = q_dst[q_n];
-    q_src[k] = q_src[q_n];
-    q_kind[k] = q_kind[q_n];
-    q_arg[k] = q_arg[q_n];
-    q_time[k] = q_time[q_n];
+    let last = n - 1;
+    q_n = last;
+    q_dst[k] = q_dst[last];
+    q_src[k] = q_src[last];
+    q_kind[k] = q_kind[last];
+    q_arg[k] = q_arg[last];
+    q_time[k] = q_time[last];
     if now < down_until[j] {
         return 0;
     }
@@ -398,14 +471,19 @@ fn deliver(k: u64) -> u64 {
     }
     if equivocates(j, src, kind, arg) == 1 {
         blocked[j * NI + src] = 1;
-        d_blocks = d_blocks + 1;
+        d_blocks = or_add(d_blocks, 1);
         return 0;
     }
-    heard[j * NI + src] = now + 1;
+    heard[j * NI + src] = or_add(now, 1);
     if kind == K_NOTAR {
         r_notar[(j * NI + src) * MAXB + arg] = 1;
     } else if kind == K_NULL {
-        r_null[(j * NI + src) * NE * VS + arg] = 1;
+        if arg < 16 {
+            // NE * VS
+            r_null[(j * NI + src) * NE * VS + arg] = 1;
+        } else {
+            rt_fatal(70);
+        }
     } else {
         r_fin[(j * NI + src) * MAXB + arg] = 1;
     }
@@ -423,6 +501,7 @@ fn deliver(k: u64) -> u64 {
 }
 
 // Node j relays the signed votes of src that make up a certificate it holds.
+@pre(j < H && src < NI && kind <= 2 && arg < MAXB)
 fn relay(j: u64, src: u64, kind: u64, arg: u64) -> u64 {
     let d = 0;
     while d < H fuel H {
@@ -434,16 +513,16 @@ fn relay(j: u64, src: u64, kind: u64, arg: u64) -> u64 {
     return 0;
 }
 
-fn relay_certs(j: u64) -> u64 {
+@pre(j < H) fn relay_certs(j: u64) -> u64 {
     kmode = 1;
     kself = j;
     let e = s_ep[j];
-    let top = s_view[j];
-    if top > nv {
-        top = nv;
-    }
+    let n = nv;
+    let sv = s_view[j];
+    // w from 1 to min(s_view[j], nv)
     let w = 1;
-    while w <= top fuel VMAX {
+    while w <= n fuel VS {
+      if w <= sv {
         let i = 0;
         if nullified(e, w) == 1 {
             while i < NI fuel NI {
@@ -454,7 +533,8 @@ fn relay_certs(j: u64) -> u64 {
             }
         }
         let b = ev_first[e * VS + w];
-        while b < ev_end[e * VS + w] fuel MAXB {
+        let be = ev_end[e * VS + w];
+        while b < be fuel MAXB {
             let nb = notarized(b);
             let fb = finalized(b);
             i = 0;
@@ -469,6 +549,7 @@ fn relay_certs(j: u64) -> u64 {
             }
             b = b + 1;
         }
+      }
         w = w + 1;
     }
     return 0;
@@ -476,14 +557,15 @@ fn relay_certs(j: u64) -> u64 {
 
 // The view timer: nullify the view, rebroadcast every vote of the epoch,
 // relay certificates, re-arm.
-fn on_timer(j: u64) -> u64 {
+@pre(j < H) fn on_timer(j: u64) -> u64 {
     let v = s_view[j];
     let e = s_ep[j];
-    deadline[j] = now + timeout;
-    if v > nv {
+    deadline[j] = or_add(now, timeout);
+    let n = nv;
+    if v > n {
         return 0;
     }
-    d_timers = d_timers + 1;
+    d_timers = or_add(d_timers, 1);
     if j == 0 {
         or_begin_timer();
     }
@@ -492,17 +574,27 @@ fn on_timer(j: u64) -> u64 {
     if node_enabled(j, K_NULL, v) == 1 {
         step_node(j, act_id(j, K_NULL, v));
     }
-    let s = sidx(j, e);
+    let s = (j * NE + e) * VS;
     let w = 1;
-    while w <= v fuel VMAX {
-        if s_notar[s + w] != 0 {
-            send(j, K_NOTAR, s_notar[s + w]);
+    while w <= v fuel VS {
+        let bn = s_notar[s + w];
+        if bn != 0 {
+            if bn < MAXB {
+                send(j, K_NOTAR, bn);
+            } else {
+                rt_fatal(70);
+            }
         }
         if s_null[s + w] != 0 {
             send(j, K_NULL, e * VS + w);
         }
-        if s_fin[s + w] != 0 {
-            send(j, K_FIN, s_fin[s + w]);
+        let bf = s_fin[s + w];
+        if bf != 0 {
+            if bf < MAXB {
+                send(j, K_FIN, bf);
+            } else {
+                rt_fatal(70);
+            }
         }
         w = w + 1;
     }
@@ -527,34 +619,54 @@ fn byz_step() -> u64 {
             src = 3;
         }
     }
-    let dst = below(H);
-    let kind = below(3);
-    let v = 1 + below(nv);
+    let n = nv;
+    let dst = rnd() % H;
+    let kind = rnd() % 3;
+    if n == 0 || e >= NE || src >= NI {
+        rt_fatal(70);
+        return 0;
+    }
+    let v = 1 + rnd() % n;
     let arg = e * VS + v;
     if kind != K_NULL {
-        arg = ev_first[e * VS + v] + below(ev_end[e * VS + v] - ev_first[e * VS + v]);
+        let lo = ev_first[e * VS + v];
+        let hi = ev_end[e * VS + v];
+        let d = 0;
+        if lo < hi {
+            d = hi - lo;
+        }
+        if d > 0 && d <= MAXB {
+            arg = lo + rnd() % d;
+        } else {
+            rt_fatal(70);
+        }
     }
-    enqueue(dst, src, kind, arg);
+    if arg < MAXB {
+        enqueue(dst, src, kind, arg);
+    } else {
+        rt_fatal(70);
+    }
     return 0;
 }
 
-fn crash(j: u64) -> u64 {
+@pre(j < H) fn crash(j: u64) -> u64 {
     if or_on == 1 && j == 0 {
         return 0;
     }
-    d_crashes = d_crashes + 1;
-    down_until[j] = now + 1 + below(200);
+    d_crashes = or_add(d_crashes, 1);
+    down_until[j] = or_add(or_add(now, 1), below(200));
     deadline[j] = down_until[j];
+    let nb = nblocks;
     let i = 0;
     while i < NI fuel NI {
         let b = 0;
-        while b < nblocks fuel MAXB {
+        while b < nb fuel MAXB {
             r_notar[(j * NI + i) * MAXB + b] = 0;
             r_fin[(j * NI + i) * MAXB + b] = 0;
             b = b + 1;
         }
         let w = 0;
-        while w < NE * VS fuel 16 {
+        while w < 16 fuel 16 {
             r_null[(j * NI + i) * NE * VS + w] = 0;
             w = w + 1;
         }
@@ -562,7 +674,7 @@ fn crash(j: u64) -> u64 {
     }
     if mutant == M_AMNESIA {
         let v = s_view[j];
-        let s = sidx(j, s_ep[j]);
+        let s = (j * NE + s_ep[j]) * VS;
         if v < VS {
             s_notar[s + v] = 0;
             s_null[s + v] = 0;
@@ -573,9 +685,10 @@ fn crash(j: u64) -> u64 {
 }
 
 fn all_done() -> u64 {
+    let n = nv;
     let j = 0;
     while j < H fuel H {
-        if s_view[j] <= nv {
+        if s_view[j] <= n {
             return 0;
         }
         if x_ne == 2 && s_ep[j] == 0 {
@@ -590,6 +703,11 @@ fn all_done() -> u64 {
 // configuration does not fit).
 fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     rng = seed;
+    if max_steps > 1073741824 {
+        // more steps than the run loop's fuel: halt
+        rt_fatal(70);
+        return 2;
+    }
     if proto_setup(views, seed % 4, m) != 0 {
         return 2;
     }
@@ -634,11 +752,14 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     } else if sel == 3 {
         p_drop = 400;
     }
-    p_dup = below(2) * 100;
-    max_delay = 1 + below(40);
-    p_crash = below(3) * 10;
-    timeout = 3 * max_delay + 10 + below(60);
-    skip_to = 2 * timeout;
+    // below(k) is rnd() % k; inlined so the ranges are known.
+    p_dup = (rnd() % 2) * 100;
+    let md = 1 + rnd() % 40;
+    max_delay = md;
+    p_crash = (rnd() % 3) * 10;
+    let to = 3 * md + 10 + rnd() % 60;
+    timeout = to;
+    skip_to = 2 * to;
     silent = 0;
     if below(4) == 0 {
         silent = 1;
@@ -651,7 +772,7 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     let j = 0;
     while j < H fuel H {
         down_until[j] = 0;
-        deadline[j] = timeout;
+        deadline[j] = to;
         skips[j] = 0;
         skipv[j] = 0;
         j = j + 1;
@@ -680,20 +801,30 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
             j = j + 1;
         }
         if below(10000) < p_crash {
-            crash(below(H));
+            let cj = below(H);
+            if cj < H {
+                crash(cj);
+            } else {
+                rt_fatal(70);
+            }
         }
         let ev = below(100);
-        if ev < 80 && q_n > 0 {
-            let k = below(q_n);
-            if q_time[k] <= now {
-                deliver(k);
+        let qn = q_n;
+        if ev < 80 && qn > 0 {
+            let k = below(qn);
+            if k < qn {
+                if q_time[k] <= now {
+                    deliver(k);
+                } else {
+                    now = or_add(now, 1);
+                }
             } else {
-                now = now + 1;
+                rt_fatal(70);
             }
         } else if ev < 90 {
             byz_step();
         } else {
-            now = now + 1 + below(10);
+            now = or_add(or_add(now, 1), below(10));
         }
         step = step + 1;
     }
@@ -707,15 +838,29 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     return d_viol;
 }
 
+@trusted("argv: copies command-line argument i into argbuf") fn arg_copy(i: u64) -> u64 {
+    return argv(i, argbuf, 0, 24);
+}
+
+// A decimal argument; anything else (or an overflow) halts.
 fn arg_num(i: u64, dflt: u64) -> u64 {
     if argc() <= i {
         return dflt;
     }
-    let n = argv(i, argbuf, 0, 24);
+    let n = arg_copy(i);
+    if n > 24 {
+        rt_fatal(70);
+        return dflt;
+    }
     let v = 0;
     let k = 0;
     while k < n fuel 24 {
-        v = v * 10 + argbuf[k] - '0';
+        let c = argbuf[k];
+        if c >= '0' && c <= '9' && v < 1000000000000000000 {
+            v = v * 10 + (c - '0');
+        } else {
+            rt_fatal(70);
+        }
         k = k + 1;
     }
     return v;
@@ -761,6 +906,11 @@ fn applies(c: u64, m: u64) -> u64 {
 var caught_m: [u64; 32];
 
 fn dst_sweep(seeds: u64, views_arg: u64, base: u64, only_c: u64, only_m: u64) -> u64 {
+    if seeds > 1073741824 {
+        // more seeds than the sweep loop's fuel: halt
+        rt_fatal(70);
+        return 1;
+    }
     let honest_viol = 0;
     let m = 0;
     while m <= N_MUTANTS fuel 64 {
@@ -787,14 +937,14 @@ fn dst_sweep(seeds: u64, views_arg: u64, base: u64, only_c: u64, only_m: u64) ->
                     let s = 0;
                     while s < seeds fuel 1073741824 {
                         d_sent = 0;
-                        if dst_run(base + s, views, m, 20000) == 1 {
-                            bad = bad + 1;
+                        if dst_run(or_add(base, s), views, m, 20000) == 1 {
+                            bad = or_add(bad, 1);
                             if first == NONE {
-                                first = base + s;
+                                first = or_add(base, s);
                             }
                         }
-                        fin = fin + d_fin_height;
-                        sent = sent + d_sent;
+                        fin = or_add(fin, d_fin_height);
+                        sent = or_add(sent, d_sent);
                         s = s + 1;
                     }
                     put_word(0x6766632074736478);
@@ -821,7 +971,7 @@ fn dst_sweep(seeds: u64, views_arg: u64, base: u64, only_c: u64, only_m: u64) ->
                     put('\n');
                     flush();
                     if m == 0 {
-                        honest_viol = honest_viol + bad;
+                        honest_viol = or_add(honest_viol, bad);
                     } else if bad > 0 && caught_m[m] == 0 {
                         caught_m[m] = c + 1;
                     }
@@ -836,7 +986,7 @@ fn dst_sweep(seeds: u64, views_arg: u64, base: u64, only_c: u64, only_m: u64) ->
     m = 1;
     while m <= N_MUTANTS fuel 64 {
         if caught_m[m] != 0 {
-            caught = caught + 1;
+            caught = or_add(caught, 1);
             put('m');
             put_num(m);
             put(' ');
@@ -871,4 +1021,3 @@ fn main() -> u64 {
     }
     return dst_sweep(seeds, views, base, only_c, only_m);
 }
-@legacy;

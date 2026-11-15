@@ -48,3 +48,12 @@ const MEM_BAD = 70;
     store8(base + i, v);
     return 0;
 }
+
+// The address of byte i of a span of n bytes (i == n: just past its end), to
+// hand to code that takes addresses (crypto, other files).
+@trusted("address inside a span; @pre and a halting check keep i within it") @pre(i <= n) fn mem_at(base: u64, n: u64, i: u64) -> u64 {
+    if i > n {
+        exit(MEM_BAD);
+    }
+    return base + i;
+}

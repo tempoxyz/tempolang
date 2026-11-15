@@ -29,20 +29,32 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return 0;
 }
 
+// Counters and times: a + b; halts (rt_fatal 70) where a + b overflows, as
+// the plain + trapped there.
+fn hs_add(a: u64, b: u64) -> u64 {
+    let x = wadd(a, b);
+    if x < a {
+        rt_fatal(70);
+    }
+    return x;
+}
+
 fn node_verify(parent: u64, digest: u64) -> u64 {
+    // sb_find: an entry < VD_NB, or U64_ALL when the block is unknown (its
+    // loop returns only e < VD_NB, else U64_ALL: e >= VD_NB is e == U64_ALL)
     let e = sb_find(digest);
-    if e == U64_ALL {
-        vd_wantv = vd_wantv + rv_want(digest, sx_now[0] + vd_fetch);
+    if e >= VD_NB {
+        vd_wantv = hs_add(vd_wantv, hs_rv_want(digest, hs_add(sx_now[0], vd_fetch)));
         return 2;
     }
     // the epoch's boundary block re-proposed in a later view (commonware
     // marshal: no block past an epoch's last height)
     if ep_len != 0 && ns_eq(digest, parent, 32) == 1 && sb_num[e] == ep_last(sx_hook_epoch) {
-        vd_ver_ok = vd_ver_ok + 1;
+        vd_ver_ok = hs_add(vd_ver_ok, 1);
         return 1;
     }
     let ok = 1;
-    if ns_eq(sb_parent + 32 * e, parent, 32) == 0 {
+    if ns_eq(mem_at(sb_parent, 32 * VD_NB, 32 * e), parent, 32) == 0 {
         ok = 0;
     }
     if sb_ctx[e] == 0 {
@@ -51,14 +63,14 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         if sb_epoch[e] != sx_hook_epoch || sb_view[e] != sx_hook_view || sb_pview[e] != sx_hook_parent_view {
             ok = 0;
         }
-        if sx_participant_pk(sx_hook_leader, bufaddr(vd_lpk)) != 1 || ns_eq(bufaddr(vd_lpk), sb_prop + 32 * e, 32) == 0 {
+        if sx_participant_pk(sx_hook_leader, bufaddr(vd_lpk)) != 1 || ns_eq(bufaddr(vd_lpk), mem_at(sb_prop, 32 * VD_NB, 32 * e), 32) == 0 {
             ok = 0;
         }
     }
     if ok == 1 {
-        vd_ver_ok = vd_ver_ok + 1;
+        vd_ver_ok = hs_add(vd_ver_ok, 1);
     } else {
-        vd_ver_no = vd_ver_no + 1;
+        vd_ver_no = hs_add(vd_ver_no, 1);
     }
     return ok;
 }
@@ -111,12 +123,17 @@ fn node_stop(path: u64) -> u64 {
 }
 
 fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
-    vd_fin = vd_fin + 1;
+    vd_fin = hs_add(vd_fin, 1);
     let s = sx_slot(view);
     let mine = 0;
-    if s != SX_W * SX_NI && sv_myfin[s] != 0 {
-        mine = 1;
-        vd_fin_mine = vd_fin_mine + 1;
+    // sx_slot: a slot < SX_W * SX_NI (256, sv_myfin), or SX_W * SX_NI for none
+    if s < 256 {
+        if sv_myfin[s] != 0 {
+            mine = 1;
+            vd_fin_mine = hs_add(vd_fin_mine, 1);
+        }
+    } else if s != 256 {
+        rt_fatal(70);
     }
     put('F');
     put(' ');
@@ -132,4 +149,8 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     return 0;
 }
 
-@legacy;
+
+// net/resolver.tl (legacy): ask the peers for block d by time at.
+@trusted("node hook: the resolver fetch request") fn hs_rv_want(d: u64, at: u64) -> u64 {
+    return rv_want(d, at);
+}
