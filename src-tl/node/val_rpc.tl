@@ -33,6 +33,10 @@
 //   vr_gossip_in(p, n)    a transaction a peer gossiped (channel 6, node/
 //                         val_glue.tl node_tx_in): admitted to the pool as
 //                         eth_sendRawTransaction admits it; 1 admitted.
+//   vr_gossip_in_job(p, n, jp)   the same with the sender a recovery job
+//                         found (node/val_glue.tl's intake queue).
+//   vr_poll_until(end)    vr_poll for at most until the clock passes end
+//                         (us): node/val_glue.tl node_intake.
 // Each transaction pl_sink_add hands to the mempool, unless it came from
 // a peer, is also gossiped to the validator's tempolang peers
 // (node_gossip_tx) and announced to its devp2p peers (dw_announce), so the
@@ -79,6 +83,39 @@ fn vr_poll() -> u64 {
     }
     vr_hot = imp_now_ms() + VR_HOT_MS;
     if k >= 16 {
+        return 2;
+    }
+    return 1;
+}
+
+// vr_poll for node_intake (node/val_glue.tl): requests served one at a
+// time until the clock passes end (us; at least one) or 16 were; 2 when
+// it stopped with more possibly ready.
+fn vr_poll_until(end: u64) -> u64 {
+    if vr_on == 0 {
+        return 0;
+    }
+    let k = 0;
+    let more = 0;
+    while k < 16 fuel 16 {
+        if rh_serve_ready(1) == 0 {
+            break;
+        }
+        k = k + 1;
+        if imp_now_us() >= end {
+            more = 1;
+            break;
+        }
+    }
+    vr_n_req = vr_n_req + k;
+    if k == 0 {
+        if vr_hot != 0 && imp_now_ms() < vr_hot {
+            return 1;
+        }
+        return 0;
+    }
+    vr_hot = imp_now_ms() + VR_HOT_MS;
+    if k >= 16 || more == 1 {
         return 2;
     }
     return 1;
@@ -135,6 +172,25 @@ fn vr_gossip_in(p: u64, n: u64) -> u64 {
     return r;
 }
 
+// A peer's transaction from node/val_glue.tl's intake queue, admitted as
+// vr_gossip_in admits it, with the sender of recovery job jp (its position
+// + 1, done, holding these bytes' hash; 0: none, recovered here).
+fn vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 {
+    if vr_on == 0 {
+        return 0;
+    }
+    vr_pf_cur = rcw_post;
+    vr_pf_hi = rcw_post;
+    if jp != 0 && rcw_n != 0 && jp <= rcw_post {
+        vr_pf_cur = jp - 1;
+        vr_pf_hi = jp;
+    }
+    let r = vr_gossip_in(p, n);
+    vr_pf_cur = rcw_post;
+    vr_pf_hi = rcw_post;
+    return r;
+}
+
 // The RPC pool's transaction with hash h32 (net/dpeers.tl's lookups):
 // vr_pool_has 1 when held; vr_pool_raw its length (vr_rawp its bytes), 0.
 var vr_rawp: u64;
@@ -185,7 +241,7 @@ fn pl_rec_batch() -> u64 {
 // Posts n raw bytes at p (hash h32) as a job: its position + 1, 0 when the
 // ring has no free job.
 fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
-    if vr_on == 0 || rcw_n == 0 || n > RCW_PAY {
+    if vr_on == 0 || rcw_n == 0 || rcw_ro == 1 || n > RCW_PAY {
         return 0;
     }
     let pos = rcw_post;
@@ -194,6 +250,7 @@ fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
         vt_n_rcw_full = vt_n_rcw_full + 1;
         return 0;
     }
+    store64(j + 8, 0);
     mem_copy(j + RCW_HDR, p, n);
     store64(j + 16, n);
     mem_copy(j + 96, h32, 32);
