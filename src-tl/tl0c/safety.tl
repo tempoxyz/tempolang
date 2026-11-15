@@ -3478,6 +3478,7 @@ fn sf_call(n: u64) -> u64 {
     let steps = 0;
     while steps < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         steps = steps + 1;
+        let ast = tp;
         let k = sf_expr(1);
         let bs = SF_NONE;
         if k == SFK_NAME {
@@ -3513,6 +3514,7 @@ fn sf_call(n: u64) -> u64 {
         rg_ak[sf_asp] = rg_xk;
         rg_av[sf_asp] = rg_xv;
         rg_ar[sf_asp] = rg_xr;
+        rg_at[sf_asp] = ast;
         sf_asp = sf_asp + 1;
         if na >= T0_U64_MAX {
             fail_at(1, 0);
@@ -3620,6 +3622,7 @@ fn sf_call(n: u64) -> u64 {
             sf_rhi = sf_rthi[j];
         }
         rg_result(j);
+        rg_rcall(j, base, na);
         if sf_rtok[j] && inner == 0 && !(sf_inscc != 0 && sf_scc[j] == sf_inscc) {
             sf_rlo = sf_rtlo[j];
             sf_rhi = sf_rthi[j];
@@ -3684,7 +3687,7 @@ fn sf_call(n: u64) -> u64 {
         if base >= SF_ARGS {
             fail_at(1, 0);
         }
-        rg_arena(sf_asl[base]);
+        rg_arena(sf_asl[base], sf_ass[base]);
     } else {
         rg_none();
     }
@@ -4006,7 +4009,7 @@ fn sf_stmt() -> u64 {
                 sf_dvx = sf_noret[sf_fn_of(sf_ts(s0))];
             }
             want_p(P_SEMI);
-            rg_return();
+            rg_return(tok_line[s0], sf_dvx);
             if sf_cret8 && sf_rhi > 255 {
                 sf_rlo = 0;
                 sf_rhi = 255;
@@ -4017,6 +4020,7 @@ fn sf_stmt() -> u64 {
             }
         } else {
             rg_rbad = 1;
+            rg_rnone(tok_line[tp - 1]);
             sf_crlo = 0;
             sf_crhi = T0_U64_MAX;
         }
@@ -5220,6 +5224,9 @@ fn sf_walk(i: u64) -> u64 {
         // Falling off the end.
         sf_crlo = 0;
         sf_crhi = T0_U64_MAX;
+        if bdv == 0 {
+            rg_rnone(line);
+        }
     }
     if bdv > 255 {
         fail_at(1, 0);

@@ -209,7 +209,7 @@ fn pf_snappy_on() -> u64 {
     return 0;
 }
 
-@trusted("arena allocation of n bytes for this tool's buffers") fn pf_alloc(n: u64) -> u64 {
+@trusted("arena allocation of n bytes for this tool's buffers") @span(return, n) fn pf_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

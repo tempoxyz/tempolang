@@ -42,6 +42,7 @@ var x2_o: [u8; 32];
 
 // Carry slot d's limbs (each below 2^63) into range.
 // ct-public: d
+@trusted("limb carry: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
 fn ct_x2_carry(d: u64) -> u64 {
     let b = d * 10;
     let i = 0;
@@ -61,6 +62,7 @@ fn ct_x2_carry(d: u64) -> u64 {
 }
 
 // ct-public: d a b
+@trusted("limb add: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
 fn ct_x2_add(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 10 fuel 10 {
@@ -72,6 +74,7 @@ fn ct_x2_add(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a + 4p - b (4p limb-wise: 4 * (2^26 - 19), 4 * (2^25 - 1), ...).
 // ct-public: d a b
+@trusted("limb sub: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
 fn ct_x2_sub(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 10 fuel 10 {
@@ -84,6 +87,7 @@ fn ct_x2_sub(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a * b (d may be a or b).
 // ct-public: d a b
+@trusted("limb mul: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
 fn ct_x2_mul(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 19 fuel 19 {
@@ -119,6 +123,7 @@ fn ct_x2_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a * 121665 (a24 = (486662 - 2) / 4).
 // ct-public: d a
+@trusted("limb mul by 121665: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
 fn ct_x2_mul_a24(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 10 fuel 10 {
@@ -130,6 +135,7 @@ fn ct_x2_mul_a24(d: u64, a: u64) -> u64 {
 
 // d = a^(2^n) (n >= 1).
 // ct-public: d a n
+@pre(d < X2_NSLOT && a < X2_NSLOT && n <= 255)
 fn ct_x2_sqn(d: u64, a: u64, n: u64) -> u64 {
     ct_x2_mul(d, a, a);
     let i = 1;
@@ -141,6 +147,7 @@ fn ct_x2_sqn(d: u64, a: u64, n: u64) -> u64 {
 }
 
 // ct-public: d a
+@pre(d < X2_NSLOT && a < X2_NSLOT)
 fn ct_x2_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 10 fuel 10 {
@@ -153,6 +160,7 @@ fn ct_x2_copy(d: u64, a: u64) -> u64 {
 // d = a^(p - 2) = 1/a (0 for a = 0), the ref10 chain: 254 squarings, 11
 // multiplications. Uses slots 15..21.
 // ct-public: d a
+@pre(d < X2_NSLOT && a < X2_NSLOT)
 fn ct_x2_inv(d: u64, a: u64) -> u64 {
     ct_x2_sqn(15, a, 1);
     ct_x2_sqn(16, 15, 2);
@@ -181,6 +189,7 @@ fn ct_x2_inv(d: u64, a: u64) -> u64 {
 
 // Swap slots a and b when bit is 1, in constant time.
 // ct-public: a b
+@pre(a < X2_NSLOT && b < X2_NSLOT)
 fn ct_x2_cswap(bit: u64, a: u64, b: u64) -> u64 {
     let m = wsub(0, bit);
     let i = 0;
@@ -197,6 +206,7 @@ fn ct_x2_cswap(bit: u64, a: u64, b: u64) -> u64 {
 
 // Little-endian 64-bit word from the 8 bytes at a.
 // ct-public: a
+@span(a, 8)
 fn ct_x2_le64(a: u64) -> u64 {
     let v = 0;
     let i = 0;
@@ -209,6 +219,8 @@ fn ct_x2_le64(a: u64) -> u64 {
 
 // Slot d from the 32 bytes at a, bit 255 ignored.
 // ct-public: d a
+@pre(d < X2_NSLOT)
+@span(a, 32)
 fn ct_x2_frombytes(d: u64, a: u64) -> u64 {
     let w0 = ct_x2_le64(a);
     let w1 = ct_x2_le64(a + 8);
@@ -230,6 +242,7 @@ fn ct_x2_frombytes(d: u64, a: u64) -> u64 {
 
 // Slot d fully reduced (canonical, below p) and stored as 32 bytes at out.
 // ct-public: d out
+@trusted("limb carry and freeze; out is the caller's 32 bytes: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
 fn ct_x2_tobytes(out: u64, d: u64) -> u64 {
     ct_x2_carry(d);
     ct_x2_carry(d);
@@ -269,6 +282,7 @@ fn ct_x2_tobytes(out: u64, d: u64) -> u64 {
 
 // x2_k = the clamped scalar from the 32 bytes at s.
 // ct-public: s
+@span(s, 32)
 fn ct_x2_clamp(s: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -328,6 +342,7 @@ fn ct_x2_ladder() -> u64 {
 
 // x2 / z2 into the 32 bytes at out; returns 1 when they are all zero.
 // ct-public: out
+@span(out, 32)
 fn ct_x2_finish(out: u64) -> u64 {
     ct_x2_inv(22, 2);
     ct_x2_mul(22, 22, 1);
@@ -343,6 +358,7 @@ fn ct_x2_finish(out: u64) -> u64 {
 
 // ct-entry
 // ct-public: out scalar u
+@span(out, 32, scalar, 32, u, 32)
 fn x25519(out: u64, scalar: u64, u: u64) -> u64 {
     ct_x2_clamp(scalar);
     ct_x2_frombytes(0, u);
@@ -352,6 +368,8 @@ fn x25519(out: u64, scalar: u64, u: u64) -> u64 {
 
 // ct-entry
 // ct-public: out scalar
+@span(out, 32, scalar, 32)
+@trusted("passes bufaddr(x2_o), this file's 32-byte base point, as x25519's u: ctlint reads only bufaddr of a global as public")
 fn x25519_base(out: u64, scalar: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -361,4 +379,3 @@ fn x25519_base(out: u64, scalar: u64) -> u64 {
     x2_o[0] = 9;
     return x25519(out, scalar, bufaddr(x2_o));
 }
-@legacy;
