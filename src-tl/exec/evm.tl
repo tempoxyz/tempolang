@@ -260,17 +260,24 @@ fn ev_alloc(n: u64) -> u64 {
 }
 
 // Copy n bytes; safe for overlap in either direction.
-@trusted("raw byte move: callers pass n-byte source and destination buffers") fn ev_move(d: u64, s: u64, n: u64) -> u64 {
+@trusted("passes the caller's n-byte destination and source buffers") fn ev_move(d: u64, s: u64, n: u64) -> u64 {
+    return ev_move_s(d, s, n);
+}
+
+@span(d, n, s, n) @pre(n <= 8589934592) fn ev_move_s(d: u64, s: u64, n: u64) -> u64 {
     if d == s || n == 0 {
         return 0;
     }
-    if d < s || d >= s + n {
+    if d < s || d >= wadd(s, n) {
         let i = 0;
-        while i + 8 <= n fuel 1073741824 {
+        while i < n fuel 1073741824 {
+            if n - i < 8 {
+                break;
+            }
             store64(d + i, load64(s + i));
             i = i + 8;
         }
-        while i < n fuel 8 {
+        while i < n fuel 8589934592 {
             store8(d + i, load8(s + i));
             i = i + 1;
         }
@@ -279,10 +286,19 @@ fn ev_alloc(n: u64) -> u64 {
     let j = n;
     while j >= 8 fuel 1073741824 {
         j = j - 8;
+        if j >= n || n - j < 8 {
+            break;
+        }
         store64(d + j, load64(s + j));
     }
-    while j > 0 fuel 8 {
+    if j > n {
+        return 0;
+    }
+    while j > 0 fuel 8589934592 {
         j = j - 1;
+        if j >= n {
+            break;
+        }
         store8(d + j, load8(s + j));
     }
     return 0;
