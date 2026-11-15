@@ -795,9 +795,9 @@ fn vd_flush() -> u64 {
             put(10);
             if vd_tr != 0 {
                 let ev = 'n';
-                if kind == 1 {
+                if kind == VoteKind.Nullify {
                     ev = 'u';
-                } else if kind == 2 {
+                } else if kind == VoteKind.Finalize {
                     ev = 'k';
                 }
                 vd_tr_ev(ev, sx_ob_view[o], 0);
