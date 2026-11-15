@@ -2242,6 +2242,31 @@ run is the same block byte for byte as built sequentially
 (propose_match=285 txblock_match=216, propose_match=900
 txblock_match=383), with par_rep>0.
 
+Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
+committer for records that need none. Under sender affinity each worker,
+once all of them ran their transactions, lists the keys its records wrote
+(the committer's write-note tags), and the workers merge the lists into
+one owner table, one part per worker: key to the workers that wrote it,
+plainly or only as a delta-window slot. Each worker then marks every record
+of its own whose reads touch no key another worker wrote (a delta-window
+slot read counts only plain writes). Such a record ran on the block's
+state plus its own worker's earlier records, which the committer replays in
+the same order, so while the committer has taken every earlier record of
+the block as recorded (none rerun here, no worker left its state) its
+reads hold. The committer then checks only its delta-window slots and
+applies its writes (par_fast counts those records). A record not yet
+marked when the committer reaches it takes the checked path, so the marks
+cost no waiting; they pay off when the committer, not the workers, is the
+limit. Workers also compute each record's logs bloom, which the
+committer's receipt copies instead of hashing the logs. tests/node/par
+runs the mixed devnet with TL_PAR=4 and TL_PAR_SHARD=2 (the committer
+waits for each mark): blk lines identical to sequential, par_fast=400 of
+515 replays; with TL_PAR_CANARY=4 (every record marked) it breaks the
+chain (all_ok=87), so the owner table is what keeps it correct. The
+per-transaction timers (par_wait_us, par_commit_us, par_cr, par_cw, par_wr,
+par_wx) cost a clock call each and now run only with TL_PAR_TIME=1;
+par_root_us (receipts and state root of parallel blocks) is always on.
+
 ## Mixed devnet
 
 `scripts/mixnet/` runs one Tempo devnet whose validators and followers are
