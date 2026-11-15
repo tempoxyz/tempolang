@@ -347,6 +347,29 @@ checked file calling a `@legacy` one), `reject_trusted_noreason.tl` and
 `reject_legacy_item.tl` (60), and `ok_default_index.tl`, `ok_trusted.tl`,
 `ok_module_trusted.tl` pin the rest.
 
+Inference (`src-tl/tl0c/infer.tl`) supplies facts nobody wrote. tl0 has
+no function values, so every caller of a function is known: before the
+walks, a quiet prepass runs the interval prover over every function in
+reverse postorder (callers first) and joins each call's argument intervals
+per parameter, and every store's bound per var. A function off every cycle,
+called at least once and carrying no attribute (a written contract must hold
+for any caller) then starts with each parameter in that join, as if it had
+the `@pre`; a var without `@range` whose every store is bounded and whose
+address never reaches a call loads in that bound. After its walk, a function
+in a `@legacy;` file with every trap site proven, no raw sites, off every
+cycle and calling only checked functions is inferred checked, and checked
+code may call it without 66. It changes no code (the checks run after code
+generation: the follower and validator ELFs are byte-identical). `tlc
+infer0` prints each function's state (C checked, T trusted, I inferred, U
+unchecked) and the totals. On the follower build it cuts unproven trap sites
+from 21,637 to 15,748 and infers 205 functions (6,762 lines) checked; node/
+function lines checked go from 1.0% to 1.7% there. What blocks the rest is
+raw memory: load8/store8/load64/store64 on arena pointers (4,025 raw sites)
+need typed regions or `@trusted` accessors, which intervals cannot prove.
+The meter still counts files lexically, so inferred functions are not in its
+share yet. `check0` now runs the enum passes too, so it reads programs with
+enums (the node).
+
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
