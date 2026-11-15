@@ -96,7 +96,7 @@ var un_base: u64;
 // operations with a unit or sealed value on either side), annotations
 // (params, results, vars and lets with a unit type) and declared types.
 var un_sites: u64;
-var un_text2: [u8; 64] = " types (| sealed), | annotations, | checked sites|";
+var un_text2: [u8; 80] = " types (| sealed), | annotations, | checked sites (| in checked functions)|";
 var un_nann: u64;
 var un_ndecl: u64;
 var un_nseal: u64;
@@ -342,6 +342,9 @@ fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
         return 0;
     }
     un_sites = un_sites + 1;
+    if un_inck {
+        un_csites = un_csites + 1;
+    }
     if dst == src || dst == 0 {
         return 0;
     }
@@ -356,9 +359,9 @@ fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
         if m == 0 && un_file_of(un_dtok[dst - 1]) == un_cf {
             return 0;
         }
-        fail_at(115, line);
+        un_fail(115, line);
     }
-    fail_at(code, line);
+    un_fail(code, line);
     return 0;
 }
 
@@ -407,7 +410,7 @@ fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
             un_sites = ns + 1;
         }
         if a != 0 && b != 0 && a != b && un_sealed(a) == 0 && un_sealed(b) == 0 {
-            fail_at(111, line);
+            un_fail(111, line);
         }
         if cmp || un_sealed(a) || un_sealed(b) {
             return 0;
@@ -536,7 +539,7 @@ fn un_call(n: u64) -> u64 {
             let d = un_pu[un_pb[n] + k];
             un_into(d, a, 112, line);
             if un_sealed(d) && un_mint[d - 1] != un_cfn + 1 && (un_rname == 0 || un_chk[un_rname - 1] == 0) {
-                fail_at(116, line);
+                un_fail(116, line);
             }
         }
         k = k + 1;
@@ -733,6 +736,7 @@ fn un_if() -> u64 {
 fn un_func(i: u64) -> u64 {
     let s = fl_sym[i];
     un_cfn = s;
+    un_inck = sf_is_checked(i);
     un_cf = un_file_of(fl_tok[i]);
     tp = fl_tok[i];
     want_p(P_LP);
@@ -759,7 +763,23 @@ fn un_func(i: u64) -> u64 {
     return 0;
 }
 
-// After pass 2 and the attribute checks: every function's units.
+// The function being checked is a checked one (tl0c/checked.tl), and the
+// sites counted in checked functions.
+var un_inck: u64;
+var un_csites: u64;
+
+// A units error: through sf_viol in a checked function (tlc check0 lists it
+// with the other checks' violations), else at once. Units are enforced in
+// every function, checked, @trusted or @legacy alike.
+fn un_fail(code: u64, line: u64) -> u64 {
+    if un_inck {
+        return sf_viol(code, line);
+    }
+    return fail_at(code, line);
+}
+
+// From sf_passes (tl0c/checked.tl), after the attribute checks: every
+// function's units.
 fn un_check() -> u64 {
     if un_any == 0 {
         return 0;
@@ -794,6 +814,8 @@ fn un_check() -> u64 {
     un_say(un_text2, 2);
     put_num(un_sites);
     un_say(un_text2, 3);
+    put_num(un_csites);
+    un_say(un_text2, 4);
     put(10);
     flush();
     return 0;
@@ -803,13 +825,13 @@ fn un_check() -> u64 {
 @total fn un_say(t: u64, k: u64) -> u64 {
     let i = 0;
     let n = 0;
-    while n < k && i < 64 fuel 64 {
+    while n < k && i < 80 fuel 80 {
         if load8(t + i) == '|' {
             n = n + 1;
         }
         i = i + 1;
     }
-    while i < 64 && load8(t + i) != '|' fuel 64 {
+    while i < 80 && load8(t + i) != '|' fuel 80 {
         put(load8(t + i));
         i = i + 1;
     }

@@ -53,6 +53,7 @@ document until it has them.
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
 | forks.tl checks (fork-boundary state changes) | src-tl/exec 3,343 of 18,108 lines checked (18.5%, from 3,183, 17.6%), 736 `@trusted` (4.1%); forks.tl reaches the embedder's state calls through `@trusted` forwarders and stores bytes through span.tl's bounded accessors | [#355](https://github.com/tempoxyz/tempolang/pull/355) | [0a73d7bf69](https://github.com/tempoxyz/tempolang/commit/0a73d7bf69cbf4aebc16e4d4f5b262693336f1c9) | Hand: scripts/meter.sh; drivers 558/0; SPF build ok |
 | logs.tl, precompile.tl, pc_modexp.tl, tx.tl and trace.tl check | src-tl/exec 5,536 of 18,708 lines checked (29.6%, from 3,343, 18.5%), 848 `@trusted` (4.5%); log records, receipt RLP and the logs hash, the precompile dispatch, modexp and the transaction path (tx_run, tz_apply, EIP-7702 authorizations) and the tracer's frame, step, log and account tables go through span.tl's bounded accessors by offset (mappings below 2^47 in `@range` globals); rt_mmap and the crypto and precompile back ends (sha256, ripemd160, bn254, blake2f, ecrecover, KZG, BLS12-381, P256) and the evm.tl, tempo.tl and fee-hook calls tx.tl makes sit behind small `@trusted` forwarders | [#360](https://github.com/tempoxyz/tempolang/pull/360) | [716a361976](https://github.com/tempoxyz/tempolang/commit/716a361976a7cc782a66f87385fc3311946077a6) | Hand: scripts/meter.sh --check; blocktest, canary, tempotest and statetest builds; pctest pc_modexp_check 309/309, pc_check 597/597, pc_p256 132/132, pc_kzg 149/149; pctest before/after byte-identical on 1,590 random precompile inputs; blocktest smoke 76/0, mutants 1394/1394 (outputs byte-identical to main); tempotest 227/0, output identical to main; rpc_trace_edge (575 requests, 575/575 with Rust) and rpc_trace_call answers byte-identical to main; SPF 342/342; tests/node/check0 3 builds, 0 violations |
+| Units on the catch-up store, fee collection, resolver certificates and fee amounts; units run from sf_passes | follower 771 sites (from 449), validator 835 (from 495); 11 bug shapes (tests/units reject_*) are compile errors | [#377](https://github.com/tempoxyz/tempolang/pull/377) | MERGE | CI on that commit: `tlc check0`'s units line, tests/units |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -429,8 +430,13 @@ return of B from a function of A, 114 a unit declared twice, 115 a plain
 u64 turned into a sealed type outside its validator, 116 a sealed value
 passed on before its 0 (invalid) case was ruled out (it must be a name X
 under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). Struct
-fields are not tracked yet. `tlc check0` ends with "units: D types (S
-sealed), A annotations, C checked sites".
+fields are not tracked yet (the tree has one struct; node records are
+`pv`/`fld` arrays, typed at their accessors). The pass runs from
+`sf_passes` (below) in every function, checked, `@trusted` or `@legacy`
+alike: in a checked function its errors go through `sf_viol`, so `tlc
+check0` lists them with the other violations. `tlc check0` ends with
+"units: D types (S sealed), A annotations, C checked sites (K in checked
+functions)".
 
 Past bugs it rejects (tests/units, run by src-tl/tests/units.run: each
 reject_X.tl is the buggy shape and must stop with its error and line,
@@ -444,6 +450,11 @@ each ok_X.tl the fixed one and must build):
 | a 0x76 tx for another chain was charged and run | #145 | node/handler.tl: hd_aa collects the fee through hd_aa_collect, which takes an `AaChainOk` only hd_chain_ok makes, checked first (115, 116) | reject_aa_chain_late |
 | a certificate sent before its signature verified | (class) | consensus/certs.tl: cct_keep (record and send) takes a `CertOk` only consensus/verify.tl's cwv_cert makes (115) | reject_cert_unverified |
 | gas mixed with timestamps, ms with s, nonces or block numbers | (class) | units, 110 to 113 | reject_units_* (reject_units_nonce_height: a block number stored as a nonce) |
+| a peer's block stored as Finalized on catch-up without its body check | #225 | net/resolver.tl: rv_sy_store takes a slot's `BodyOk` (written with the block by rv_sy_keep or rv_sy_keep_fin, from rv_fin_split's check) and checks it (116) | reject_body_catchup |
+| fees collected for a transaction of another chain | #145 | exec/tx.tl: tempo_tx_pre (handler.tl, the stub, the zone's wrapper) takes tz_apply's checked `ChainOk` (115) | reject_chain_fee |
+| a certificate served to peers that nobody verified | (class) | net/resolver.tl: rv_cert takes a `CertOk`; verify.tl makes one in cwv_cert or cwv_known, which matches bytes cwv_cert or a verified batch checked (the last 64), so val_glue's vg_commit and every forward pass one without a second pairing | reject_cert_unverified |
+| a fee amount, price and token address passed in the wrong order | (class) | exec/abi.tl `AmountW`, `PriceW`, `Addr20` (addresses of words and 20-byte accounts) on handler.tl's fee paths (112) | reject_fee_args |
+| a units error in a checked function lost from check0's report | (class) | units run from sf_passes and report through sf_viol | reject_units_checked (tlc check0) |
 
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before
@@ -454,7 +465,14 @@ CertOk); the validator (scripts/node-devnet/build-validator.sh) has 10
 types (5 sealed, with BodyOk), 68 annotations and 495 checked sites (235
 before). It proves only these units and this type-state: a check inside
 tx_run, hd_aa or rv_body_ok that is wrong or missing, other than the chain
-id, is still caught only by EEST, replay and the oracle.
+id, is still caught only by EEST, replay and the oracle. With the catch-up
+store, fee collection, the resolver's certificates and the fee amounts
+typed (`AmountW`, `PriceW`, `Addr20`), the follower has 12 types (4
+sealed), 124 annotations and 771 checked sites, the validator 13 types (5
+sealed), 131 annotations and 835 checked sites; both ELFs are byte for
+byte the ones built without the fee annotations. None of these sites is in
+a checked function yet ("0 in checked functions"): the node's files are
+`@legacy`, and the meter's checked share is 0.4%.
 
 #### Checks on by default
 
@@ -617,10 +635,10 @@ Ratchet: checked >= 8.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 21,057 | 8.5% |
-| `@trusted` | 2,195 | 0.9% |
-| legacy, unchecked (`@legacy;` files) | 223,147 | 90.6% |
-| total | 246,399 | |
+| checked (by default or `@total`) | 27,584 | 11.0% |
+| `@trusted` | 2,226 | 0.9% |
+| legacy, unchecked (`@legacy;` files) | 220,930 | 88.1% |
+| total | 250,740 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -968,6 +986,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
 | `src-tl/tl0c/lex.tl` | `err_flush` | raw write(2) of err_buf[0..n_err], n_err <= 128 |
+| `src-tl/tlc.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
+| `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
 | `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
 <!-- trusted:end -->
 
