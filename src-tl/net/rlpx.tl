@@ -110,7 +110,7 @@ var rx_sig: [u8; 65];
     return ecrecover_bytes(v);
 }
 
-@trusted("arena allocation of n bytes (a connection, devp2p's frame buffers)") fn rx_alloc(n: u64) -> u64 {
+@trusted("arena allocation of n bytes (a connection, devp2p's frame buffers)") @span(return, n) fn rx_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 
