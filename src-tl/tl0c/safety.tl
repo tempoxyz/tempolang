@@ -3925,6 +3925,22 @@ fn sf_while() -> u64 {
     }
     if sf_has_kw(bs, be, S_BREAK) == 0 {
         sf_assume(cs, ce, 0);
+    } else {
+        // A break leaves with the body's state at that point, which the
+        // head's invariant need not cover. Only what the body assigns before
+        // its last break can differ from the head's state there: a later
+        // assignment runs after every break of its iteration, so the head
+        // sees it again before the next break. A break in an inner loop
+        // only widens the span.
+        let lb = bs;
+        let t2 = bs;
+        while t2 < be fuel MAX_TOK {
+            if sf_iskw(t2, S_BREAK) {
+                lb = t2;
+            }
+            t2 = t2 + 1;
+        }
+        sf_havoc(bs, lb);
     }
     return sf_sadd(sf_smul(sf_sadd(n, 1), cc), sf_smul(n, cb));
 }
