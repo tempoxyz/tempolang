@@ -2301,6 +2301,28 @@ transactions from one sender (a faucet) still rerun on the committer
 (30,741 of 38,967 in that capture), since every one after the first reads
 the nonce the previous one wrote.
 
+Across blocks (post-T8 mainnet averages under one transaction a block, so
+TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
+(1 to 64 workers) runs the transactions of the next TL_PARX_WIN blocks
+(default 1024) ahead of the importer, Block-STM style
+(src-tl/exec/par_ahead.tl). At each window the importer forks the workers
+over its state; in slices of 32 blocks, worker w first recovers the
+senders of the window's transactions g with g % n == w and names each
+one's owner by its sender (first 8 bytes mod n), then, once every worker
+finished the slice, opens each block over its own state (no root) with
+that block's env and runs the transactions it owns in order, recording
+their reads and writes as above and applying each record to its own state,
+so one sender's chain sees itself. The importer takes each window
+transaction through the same committer (import.tl imp_px_exec, headers
+tagged with the window's generation): a record whose reads still match is
+replayed, anything else runs there, so the roots, receipts and gas are the
+sequential ones. The summary gains parx_windows, parx_fork_us, parx_rep,
+parx_run, parx_wait_us, parx_commit_us and parx_local_us.
+tests/node/par/run.sh imports the mixed devnet run as a Y file with 1 to 3
+workers and windows of 16 and 1024 blocks (blk lines identical, all_ok=1201;
+one worker replays all 728 transactions, more workers conflict on that
+run's shared accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+
 ## Mixed devnet
 
 `scripts/mixnet/` runs one Tempo devnet whose validators and followers are
