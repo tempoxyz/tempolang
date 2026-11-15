@@ -424,3 +424,5 @@ check0 < tests/safety/ok_fit_f10b_mul.tl => tests/safety/ok_fit_f10b_mul.report
 !1 build0 < tests/safety/reject_paren_place.tl => tests/safety/reject_paren_place.out
 # fuel_cap.tl: loop fuel caps a top-level stepped local (sf_ijcap).
 !1 check0 < tests/safety/fuel_cap.tl => tests/safety/fuel_cap.report
+# global_mods.tl: a call havocs only the globals its callee may store (sf_mods).
+!1 check0 < tests/safety/global_mods.tl => tests/safety/global_mods.report

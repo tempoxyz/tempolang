@@ -254,6 +254,14 @@ const SF_GL = 4096;
 var sf_gls: [u64; SF_GL];
 @capacity(SF_GL, drop) var sf_ngl: u64;
 var sf_ncall: u64;
+const SF_NG = 2048;      // stored scalar globals with a mod bit
+const SF_GW = 32;        // SF_NG / 64 words per function
+const SF_MPASS = 64;
+var sf_gix: [u64; SYM_CAP];
+@capacity(SF_NG, drop) var sf_ngi: u64;
+var sf_mb: [u64; 2097152];   // SF_FN * SF_GW
+var sf_mall: [u8; SF_FN];
+var sf_mok: u64;
 // Inferred ranges (sf_vinf): a global scalar indexing arrays of length up
 // to L gets the candidate range L + 1, an array whose elements index
 // arrays of length up to L the element range L + 1; walks with
@@ -1075,6 +1083,162 @@ fn sf_mmap_unmapped(t: u64) -> u64 {
 fn sf_alloc_at_in(i: u64, t: u64) -> u64 {
     sf_gi = i;
     return sf_alloc_at(t);
+}
+
+// Global mod summaries (sf_mods): per function, the scalar globals a call
+// of it may store ("g = ..." in it or in any function it reaches), as a
+// bitset over the globals stored anywhere (sf_gix: bit + 1), or sf_mall
+// when it reaches call2, more stored globals than SF_NG, or the fixpoint
+// did not settle. A call puts back to their range only the tracked globals
+// its callee may store (sf_gh_call).
+fn sf_mods() -> u64 {
+    if n_fl > SF_FN {
+        t0_lim(7);
+    }
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        sf_mall[i] = 0;
+        let w = 0;
+        while w < SF_GW fuel SF_GW {
+            sf_mb[i * SF_GW + w] = 0;
+            w = w + 1;
+        }
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if t == 0 || e >= MAX_TOK - 1 {
+            sf_mall[i] = 1;
+            t = e;
+        }
+        while t < e fuel MAX_TOK {
+            if tok_kind[t] == TK_IDENT {
+                let s = tok_val[t];
+                if s >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if s == S_CALL2 {
+                    sf_mall[i] = 1;
+                } else if sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && sf_gscalar(s) {
+                    if sf_gix[s] == 0 {
+                        if sf_ngi < SF_NG {
+                            sf_ngi = sf_ngi + 1;
+                            sf_gix[s] = sf_ngi;
+                        }
+                    }
+                    let b = sf_gix[s];
+                    if b == 0 {
+                        sf_mall[i] = 1;
+                    } else {
+                        let bi = b - 1;
+                        sf_mb[i * SF_GW + bi / 64] = sf_mb[i * SF_GW + bi / 64] | (1 << (bi % 64));
+                    }
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    let pass = 0;
+    let changed = 1;
+    while changed && pass < SF_MPASS fuel SF_MPASS {
+        changed = 0;
+        pass = pass + 1;
+        i = 0;
+        while i < n_fl fuel SF_FN {
+            let k = sf_ef[i];
+            let ke = sf_eend(i);
+            while k < ke fuel SF_MAXE {
+                let j = sf_edge[k];
+                if j >= SF_FN {
+                    fail_at(1, 0);
+                }
+                if sf_mall[j] && sf_mall[i] == 0 {
+                    sf_mall[i] = 1;
+                    changed = 1;
+                }
+                let w = 0;
+                while w < SF_GW && sf_mall[i] == 0 fuel SF_GW {
+                    let a = sf_mb[i * SF_GW + w];
+                    let o = a | sf_mb[j * SF_GW + w];
+                    if o != a {
+                        sf_mb[i * SF_GW + w] = o;
+                        changed = 1;
+                    }
+                    w = w + 1;
+                }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+    }
+    if changed {
+        i = 0;
+        while i < n_fl fuel SF_FN {
+            sf_mall[i] = 1;
+            i = i + 1;
+        }
+    }
+    sf_mok = 1;
+    return 0;
+}
+
+// A call of n: the tracked globals it may store go back to their range.
+fn sf_gh_call(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_mok == 0 || n == S_CALL2 || sf_fi[n] == 0 {
+        return sf_gh();
+    }
+    let j = sf_fn_of(n);
+    if j >= SF_FN {
+        fail_at(1, 0);
+    }
+    if sf_mall[j] {
+        return sf_gh();
+    }
+    let i = 0;
+    while i < sf_ngl fuel SF_GL {
+        let g = sf_gls[i];
+        if g >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let b = sf_gix[g];
+        if sf_loc[g] == 3 && b != 0 {
+            let bi = b - 1;
+            if (sf_mb[j * SF_GW + bi / 64] >> (bi % 64)) & 1 {
+                sf_set(g, 3, 0, sf_ghi(g));
+                let ic2 = sf_ver[g];
+                if ic2 >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                sf_ver[g] = ic2 + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The calls in tokens a..b: the tracked globals any of them may store go
+// back to their range.
+fn sf_gh_span(a: u64, b: u64) -> u64 {
+    if b >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let t = a;
+    while t < b fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
+            let s = tok_val[t];
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if sf_user(s) || s == S_CALL2 {
+                sf_gh_call(s);
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
 }
 
 fn sf_graph() -> u64 {
@@ -3283,7 +3447,7 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         sf_ncall = c_ncall + 1;
-        sf_gh();
+        sf_gh_call(n);
     }
     if sf_user(n) && sf_pcol {
         if n >= SYM_CAP {
@@ -4525,9 +4689,7 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
         }
         sf_quiet = 1;
         sf_havoc(st, sf_cadd(be, 1));
-        if sf_has_call(cs, be) {
-            sf_gh();
-        }
+        sf_gh_span(cs, be);
         sf_ij_put(b, k);
         tp = cs;
         sf_ecost = 0;
@@ -4639,9 +4801,7 @@ fn sf_while() -> u64 {
         t = t + 1;
     }
     sf_havoc(st, be + 1);
-    if sf_has_call(cs, be) {
-        sf_gh();
-    }
+    sf_gh_span(cs, be);
     if sf_nwx > w0 && sf_invd < SF_INVD && be - bs < SF_INVT && sf_has_kw(bs, be, S_CONTINUE) == 0 {
         // One quiet walk of the body from any state gives an interval each
         // assigned local has after any iteration; with its entry interval
@@ -4689,9 +4849,7 @@ fn sf_while() -> u64 {
             }
             k = k + 1;
         }
-        if sf_has_call(cs, be) {
-            sf_gh();
-        }
+        sf_gh_span(cs, be);
     }
     sf_nwx = w0;
     sf_ij_put(b, kj);
@@ -4724,9 +4882,7 @@ fn sf_while() -> u64 {
     sf_loop_reads(cs, be);
     sf_undo(m);
     sf_nrl = rm;
-    if sf_has_call(cs, be) {
-        sf_gh();
-    }
+    sf_gh_span(cs, be);
     if sf_has_kw(bs, be, S_BREAK) == 0 {
         sf_assume(cs, ce, 0);
     } else {
@@ -5234,6 +5390,7 @@ fn sf_sccs() -> u64 {
 fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
+    sf_mods();
     // Pure results (tl0c/pure.tl) before sf_func reads them (95), and the
     // slot regions (tl0c/own.tl).
     pu_compute();
