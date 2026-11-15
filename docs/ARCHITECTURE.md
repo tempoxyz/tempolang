@@ -1151,6 +1151,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_blk_open` | import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env |
 | `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
 | `src-tl/exec/par_ahead.tl` | `pax_owner` | import.tl's imp_px_owner: the owner word of parse slot t from sender word s |
+| `src-tl/exec/par_ahead.tl` | `pax_kblk` | import.tl's imp_px_kblk: the decoded block's fork for the keys of its transactions |
 | `src-tl/exec/par_ahead.tl` | `pax_keys` | import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk |
 | `src-tl/exec/par_ahead.tl` | `pax_sslice` | import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries |
 | `src-tl/exec/par_ahead.tl` | `pax_sched_put` | import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters |
@@ -4299,9 +4300,10 @@ a shared side table (the sender's nonce unless a 2D one, the sender's
 balance, the expiring-nonce ring, the recipient of a transfer or mint, a
 transferFrom's owner, the token's total supply for mints and burns, the
 contract a non-TIP-20 call goes to), each key exact (read as a value: a
-nonce, a mint's recipient, a burn's sender and supply, a sender's balance
-before T8) or additive (written only in delta windows: a transfer's
-recipient, a sender's fee and debit from T8, a mint's supply). Worker 0
+nonce; before T8 a sender's balance, a mint's recipient, a burn's sender
+and supply) or additive (written only in delta windows: a transfer's
+recipient, a sender's fee, a mint's supply; from T8 a sender's debit, a
+mint's recipient, a burn's sender and supply). Worker 0
 groups each slice once every worker did its phase 1 (union-find: every
 transaction touching a key up to that key's last exact use in the slice;
 credits after it stay apart) and writes the owners before any worker runs
@@ -4313,8 +4315,30 @@ TL_PX_SCHED_CAP percent (default 400) of a worker's share of the slice,
 past which a key's transactions conflict as before. On h200 (5 blocks,
 4 cores, waiting for records) refused records drop from 13.0% to 2.5% (2
 workers) and from 13.8% to 4.9% with 8 unplaced workers on 4 CPUs, whose
-windows span 8 blocks; the largest group holds 46% of a block (the
-expiring-nonce ring joined with the mints and burns of the supply). The
+windows span 8 blocks; the largest group held 46% of a block (the
+expiring-nonce ring joined with the mints and burns of the supply).
+Three exact reads made that chain: the T13 fee-token fallback compared
+the issuer's pathUSD balance with max_fee outside any window (handler.tl
+hd_fee_cover now checks it in one, px_dcheck), a burn read and wrote the
+total supply as a value (pc_tip20.tl np_lg_burn: a delta window from
+T8), and phase 1 keyed a window's first slice by the fork its worker last
+ran, none yet (the rules before T8, every sender's balance exact;
+imp_px_kblk takes each block's own fork). Mints and burns then stay
+apart: with 2 workers the largest group holds 12% of a slice (the ring
+with its senders' other transactions) and 0.9% of records come back. The
+ring itself is an order (each insertion reads and bumps one pointer), so
+worker 0 groups a slice with each ring transaction's sender nonce and,
+when the ring's group passes a worker's fair share, groups it again
+without them: the group is then the ring alone (6% of an h200 slice), and
+a few of its records rerun when another worker moved the sender's
+account. With 16 workers (unplaced, on 4 CPUs) the largest group drops
+from 4,973 (the cap) to 1,203 transactions, refused records from 7.1% to
+2.9%, and the busiest worker's share of a slice from 25% to 6.3% (a fair
+share is 6.25%); with 48 the ring's group (3 shares) bounds a slice at
+16.8x. TL_PX_SDUMP=1 prints each slice's groups to stderr ("PXG n <txs>
+big <largest> <its ring transactions> <mints> <burns> w <busiest worker>
+s <group sizes>"); 2 prints a refused record's predicted flags after
+TL_PAR_CANARY=2's PXI line. The
 summary gains parx_sched (transactions grouped), parx_sgrp (groups of two
 or more), parx_smax (the largest), parx_spin (groups placed by a pin) and
 parx_sref (joins refused at the cap). TL_PX_SCHED=0 keeps owners by
@@ -4322,7 +4346,9 @@ sender; TL_PX_SCHED=2 groups, then spreads every group round robin (the
 worst placement, for tests). tests/node/par/sched.sh checks the mixed
 devnet run with each mode against the sequential import, an adversarial
 synth.sh chain (every transaction on an expiring nonce: each block one
-group, fewer records refused than with 0 or 2), and that TL_PAR_CANARY=1
+group, fewer records refused than with 0 or 2), a mint/burn-heavy chain
+(8 issuers: no group past a third of a block, fewer records refused than
+with 0), and that TL_PAR_CANARY=1
 still breaks both with the scheduler on.
 On Moderato blocks 350001-353000 (242,253 transactions, 17.18 Ggas, before
 T8: faucet mints of the four test tokens and cross-token fee swaps) the

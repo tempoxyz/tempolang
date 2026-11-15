@@ -1390,6 +1390,9 @@ fn pax_sq_resolve() -> u64 {
             return g;
         }
         span_st64(pax_bn, 65536, i, n);
+        if pax_sched != 0 {
+            pax_kblk();
+        }
         let txs = pax_fld(0, B_TXS);
         if n > IMP_MAX_TX || g >= 18446744069414584320 {
             return pax_bad();    // a block holds at most IMP_MAX_TX transactions
@@ -1790,6 +1793,10 @@ fn pax_summary() -> u64 {
 // sender) stay by sender.
 @trusted("import.tl's imp_px_owner: the owner word of parse slot t from sender word s") fn pax_owner(t: u64, s: u64) -> u64 {
     return imp_px_owner(t, s);
+}
+
+@trusted("import.tl's imp_px_kblk: the decoded block's fork for the keys of its transactions") fn pax_kblk() -> u64 {
+    return imp_px_kblk(0);
 }
 
 @trusted("import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk") @pre(gk < PAX_CAP) fn pax_keys(t: u64, gk: u64) -> u64 {

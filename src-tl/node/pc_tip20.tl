@@ -461,8 +461,10 @@ fn tlg_tip20_core_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     let k = np_lg_b;
     np_lg_slot(k, s, k0);
     let pf = px_fee;
-    if s == tlg_tip20_core_S_balance {
+    let dw = 0;
+    if s == tlg_tip20_core_S_balance || (s == tlg_tip20_core_S_total_supply && np_lg_bw == 1) {
         px_fee = 2;
+        dw = 1;
     }
     let r = np_sload(np_lg_tok, k, np_lg_bv);
     if r != NP_OK {
@@ -471,7 +473,7 @@ fn tlg_tip20_core_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
         return 0;
     }
     w_from_be(d, np_lg_bv, 0, 32);
-    if s == tlg_tip20_core_S_balance {
+    if dw == 1 {
         px_dval(np_lg_tok, k, d);
     }
     px_fee = pf;
@@ -490,7 +492,7 @@ fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     let k = np_lg_b;
     np_lg_slot(k, s, k0);
     let pf = px_fee;
-    if s == tlg_tip20_core_S_balance {
+    if s == tlg_tip20_core_S_balance || (s == tlg_tip20_core_S_total_supply && np_lg_bw == 1) {
         px_fee = 2;
         px_dval(np_lg_tok, k, v);
     } else if s == tlg_tip20_core_S_total_supply && np_lg_mw == 1 {
@@ -618,13 +620,25 @@ fn np_lg_mint(tok: u64, to20: u64, amount: u64, ts: u64) -> u64 {
 
 // burn from T8 after its paused and ISSUER_ROLE checks: the module's burn
 // (debit, then total_supply -= amount), then Transfer(sender, 0).
+// total_supply is a delta window here (exec/tempo.tl px_dval): checked
+// against the amount and written back less it, nothing else.
+var np_lg_bw: u64;       // 1: in np_lg_burn (total_supply read and written in a delta window)
+
 fn np_lg_burn(tok: u64, sender20: u64, amount: u64) -> u64 {
     px_fee_amt(amount);
     np_lg_init(tok);
     let a = np_lg_args();
     np_lg_addr(a, sender20);
     w_copy(a + 32, amount);
+    np_lg_bw = 1;
     let e = tlg_tip20_core_burn(a);
+    np_lg_bw = 0;
+    if e == LR_FAULT || np_lg_err != NP_OK {
+        // total_supply (or the balance) below the amount, or out of gas: exact
+        let k = np_lg_b;
+        np_slot(k, T20_TOTAL);
+        px_dfail(tok, k);
+    }
     if np_lg_err != NP_OK {
         return np_lg_err;
     }

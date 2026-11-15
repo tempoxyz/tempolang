@@ -17,7 +17,15 @@
 #     all_ok; with 1 no block splits into groups (parx_smax at least the
 #     largest block's transactions: a slice may hold several blocks) and the committer reruns fewer records than
 #     with 0 or 2 (TL_PARX_WAIT=1).
-#  3. canaries: TL_PAR_CANARY=1 (records replayed unchecked) with
+#  3. a mint/burn-heavy chain (synth.sh: 8 issuers, calls 30% transfers,
+#     35% mints, 35% burns of pathUSD, the default envelopes: the issuers'
+#     fees by the T13 fallback, some on expiring nonces): sequential and
+#     TL_PARX=3 with TL_PX_SCHED=1 and 0 give the same blk lines and all_ok;
+#     with 1 the total supply and the issuers' fee balances (delta windows)
+#     no longer join the mints and burns into one group (parx_smax under a
+#     third of the largest block's transactions) and the committer reruns
+#     fewer records than with 0 (TL_PARX_WAIT=1).
+#  4. canaries: TL_PAR_CANARY=1 (records replayed unchecked) with
 #     TL_PX_SCHED=1 on the mixed run and with TL_PX_SCHED=2 on the
 #     adversarial chain must break the chain, so the read checks, not the
 #     schedule, keep the import right.
@@ -77,6 +85,26 @@ for s in 0 1 2; do
 done
 [ "$(sum parx_smax "$OUT/a1")" -ge "$mx" ] || { echo "adversarial: a block split into groups"; fail=1; }
 [ "$inv1" -lt "$inv0" ] && [ "$inv1" -lt "$inv2" ] || { echo "adversarial: grouping did not cut reruns (parx_inv sched=1 $inv1, 0 $inv0, 2 $inv2)"; fail=1; }
+# the mint/burn chain
+BLOCKS=3 TXS=1500 ACCOUNTS=8192 MERCHANTS=64 HOT=20 HOTSEND=0 CALLS="30 0 35 35" CHECK=0 NF="$OUT/nf" \
+  sh scripts/node-replay/synth.sh "$OUT/mb" > "$OUT/synth-mb.log" 2>&1 || { echo "mint/burn chain: synth failed: $(tail -2 "$OUT/synth-mb.log")"; exit 1; }
+MN=$(sed -n 's/.* blocks=\([0-9]*\) .*/\1/p' "$OUT/mb/stats.txt")
+mmx=$(sed -n 's/.* max_txs=\([0-9]*\) .*/\1/p' "$OUT/mb/stats.txt")
+mb() { # mb <out> [env...]
+  o=$1; shift
+  { cat "$OUT/mb/base.txt"; echo "Q 1000000000 1"; echo "U $OUT/mb/genesis.snap 4"; echo "Y $OUT/mb/chain.rlp 0 $MN"; } | env "$@" "$OUT/nf" > "$o" 2> /dev/null || true
+}
+mb "$OUT/mseq" TL_PARX=0
+blk "$OUT/mseq" > "$OUT/mseq.blk"
+[ "$(sum all_ok "$OUT/mseq")" = "$MN" ] || { echo "mint/burn seq: all_ok is not $MN"; fail=1; }
+for s in 1 0; do
+  mb "$OUT/m$s" TL_PARX=3 TL_PARX_PIN=0 TL_PARX_WAIT=1 TL_PX_SCHED=$s
+  echo "mint/burn sched=$s: all_ok=$(sum all_ok "$OUT/m$s")/$MN parx_rep=$(sum parx_rep "$OUT/m$s") parx_inv=$(sum parx_inv "$OUT/m$s") parx_sgrp=$(sum parx_sgrp "$OUT/m$s") parx_smax=$(sum parx_smax "$OUT/m$s") max_txs=$mmx"
+  blk "$OUT/m$s" | cmp -s "$OUT/mseq.blk" - || { echo "mint/burn sched=$s: blk lines differ from sequential"; fail=1; }
+  [ "$(sum all_ok "$OUT/m$s")" = "$MN" ] || { echo "mint/burn sched=$s: all_ok is not $MN"; fail=1; }
+done
+[ $((3 * $(sum parx_smax "$OUT/m1"))) -lt "$mmx" ] || { echo "mint/burn: a group holds a third of a block or more (parx_smax $(sum parx_smax "$OUT/m1"), max_txs $mmx)"; fail=1; }
+[ "$(sum parx_inv "$OUT/m1")" -lt "$(sum parx_inv "$OUT/m0")" ] || { echo "mint/burn: grouping did not cut reruns"; fail=1; }
 adv "$OUT/acan" TL_PARX=3 TL_PARX_PIN=0 TL_PARX_WAIT=1 TL_PX_SCHED=2 TL_PAR_CANARY=1
 c=$(sum all_ok "$OUT/acan")
 if [ "${c:-0}" -lt "$N" ]; then echo "adversarial canary (sched=2): caught (all_ok=$c)"; else echo "adversarial canary (sched=2): NOT caught"; fail=1; fi
