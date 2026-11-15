@@ -520,15 +520,16 @@ fn mt_run() -> u64 {
 // ---- fuzz_tlc t0lim DIR TLC: tl0c past each fixed table ----
 //
 // Programs past tl0c's tables (functions, globals, structs, locals,
-// tokens, string bytes, files, enums, and loops whose code passes
-// ASM_CAP): TLC build0 exits 1 with the error naming the table (lex.tl's
+// tokens, string bytes, files, enums, and remainder chains whose code
+// passes ASM_CAP, about 11 bytes of code a token so 8 MiB fits under
+// MAX_TOK): TLC build0 exits 1 with the error naming the table (lex.tl's
 // fail_lim, x86.tl's asm_full), never a signal, another status or a bare
 // number. Prints "fail 0 T STATUS" per program (fail 1 when it failed).
 
 const ML_CAP = 4194304;
 var ml_p: [u8; ML_CAP];
 @capacity(ML_CAP, drop) var ml_n: u64;      // full: further bytes are dropped
-var ml_txt: [u8; 1024] = "fn f~() -> u64 { return 0; }\n|var v~: u64;\n|struct S~ { a: u64 }\n|let a~ = 0;\n|+1|\n^|var s~: [u8; 65536] = \"|enum E~ { A, }\n|while i < 2 fuel 1 { i = i + 1; }\n|fn main() -> u64 {\nlet i = 0;\nlet a = 0|;\nreturn 0; }\n|fn main() -> u64 { return 0; }\n|@legacy;\n|\";\n|functions than|globals than|structs than|locals in a function than|tokens than|string bytes than|files than|enums than|generated code past|";
+var ml_txt: [u8; 1024] = "fn f~() -> u64 { return 0; }\n|var v~: u64;\n|struct S~ { a: u64 }\n|let a~ = 0;\n|+1|\n^|var s~: [u8; 65536] = \"|enum E~ { A, }\n| % 7|fn main() -> u64 {\nlet i = 0;\nlet a = 0|;\nreturn 0; }\n|fn main() -> u64 { return 0; }\n|@legacy;\n|\";\n|functions than|globals than|structs than|locals in a function than|tokens than|string bytes than|files than|enums than|generated code past|";
 var ml_s: [u64; 32];
 var ml_e: [u64; 32];
 
@@ -587,7 +588,16 @@ fn ml_prog(t: u64) -> u64 {
             ml_rep(4, 600000);
         } else {
             ml_put(';');
-            ml_rep(8, 70000);
+            let s = 0;
+            while s < 6600 fuel 6600 {
+                ml_put('a');
+                ml_put('=');
+                ml_put('a');
+                ml_rep(8, 64);
+                ml_put(';');
+                ml_put(10);
+                s = s + 1;
+            }
             ml_put('0');
         }
         ml_item(10, 0);
