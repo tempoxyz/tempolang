@@ -111,7 +111,7 @@ fn ct_ae_unbitslice(dst: u64) -> u64 {
 
 // sub_bytes on ae_w[o..o+8] (the S-box without its four NOTs).
 // ct-public: o
-fn ct_ae_sbox(o: u64) -> u64 {
+@pre(o <= 120) fn ct_ae_sbox(o: u64) -> u64 {
     let u7 = ae_w[o];
     let u6 = ae_w[o + 1];
     let u5 = ae_w[o + 2];
@@ -246,7 +246,7 @@ fn ct_ae_sbox(o: u64) -> u64 {
 
 // sub_bytes_nots: the four NOTs left out of the S-box.
 // ct-public: o
-fn ct_ae_nots(o: u64) -> u64 {
+@pre(o <= 120) fn ct_ae_nots(o: u64) -> u64 {
     ae_w[o] = ae_w[o] ^ AE_ONES;
     ae_w[o + 1] = ae_w[o + 1] ^ AE_ONES;
     ae_w[o + 5] = ae_w[o + 5] ^ AE_ONES;
@@ -321,10 +321,10 @@ fn ct_ae_isr1(o: u64) -> u64 {
 
 // xor_columns(rkeys, o, ix, rr).
 // ct-public: o ix rr
-fn ct_ae_xorcols(o: u64, ix: u64, rr: u64) -> u64 {
+@pre(o <= 120 && ix <= o && rr > 0 && rr < 64) fn ct_ae_xorcols(o: u64, ix: u64, rr: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
-        let rk = ae_w[o + i - ix] ^ (0x000f000f000f000f & ct_ae_ror(ae_w[o + i], rr));
+        let rk = ae_w[o - ix + i] ^ (0x000f000f000f000f & ct_ae_ror(ae_w[o + i], rr));
         ae_w[o + i] = rk ^ (0xfff0fff0fff0fff0 & (rk << 4)) ^ (0xff00ff00ff00ff00 & (rk << 8)) ^ (0xf000f000f000f000 & (rk << 12));
         i = i + 1;
     }
@@ -333,7 +333,7 @@ fn ct_ae_xorcols(o: u64, ix: u64, rr: u64) -> u64 {
 
 // memshift32: ae_w[o+8..o+16] = ae_w[o..o+8].
 // ct-public: o
-fn ct_ae_memshift(o: u64) -> u64 {
+@pre(o <= 112) fn ct_ae_memshift(o: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         ae_w[o + 8 + i] = ae_w[o + i];
@@ -355,11 +355,12 @@ fn ct_ae_ark(o: u64) -> u64 {
 
 // add_round_constant_bit
 // ct-public: o bit
-fn ct_ae_rcon(o: u64, bit: u64) -> u64 {
+@pre(o <= 120 && bit < 8) fn ct_ae_rcon(o: u64, bit: u64) -> u64 {
     ae_w[o + bit] = ae_w[o + bit] ^ 0x00000000f0000000;
     return 0;
 }
 
+@span(key, n)
 fn aes_set_key(key: u64, n: u64) -> u64 {
     if n == 16 {
         ct_ae_bitslice(0, key, key, key, key);
@@ -367,7 +368,7 @@ fn aes_set_key(key: u64, n: u64) -> u64 {
         let rcon = 0;
         while rcon < 10 fuel 10 {
             ct_ae_memshift(off);
-            off = off + 8;
+            off = 8 * rcon + 8;
             ct_ae_sbox(off);
             ct_ae_nots(off);
             if rcon < 8 {
@@ -401,7 +402,7 @@ fn aes_set_key(key: u64, n: u64) -> u64 {
         let rcon = 0;
         while rcon < 7 fuel 7 {
             ct_ae_memshift(off);
-            off = off + 8;
+            off = 16 * rcon + 16;
             ct_ae_sbox(off);
             ct_ae_nots(off);
             ct_ae_rcon(off, rcon);
@@ -411,7 +412,7 @@ fn aes_set_key(key: u64, n: u64) -> u64 {
                 break;
             }
             ct_ae_memshift(off);
-            off = off + 8;
+            off = 16 * rcon + 8;
             ct_ae_sbox(off);
             ct_ae_nots(off);
             ct_ae_xorcols(off, 16, 12);
@@ -433,27 +434,32 @@ fn aes_set_key(key: u64, n: u64) -> u64 {
 }
 
 // Encrypt the four blocks at src into dst under the key aes_set_key set.
+// Two rounds per pass, the pass at off = 16 * r + 8: AES-128's last pass
+// (r = 4) and AES-256's (r = 6) stop after its first round.
+@span(src, 64, dst, 64)
 fn aes_encrypt4(src: u64, dst: u64) -> u64 {
     let last = 80;
+    let passes = 5;
     if ae_nk == 32 {
         last = 112;
+        passes = 7;
     }
     ct_ae_bitslice(AE_ST, src, src + 16, src + 32, src + 48);
     ct_ae_ark(0);
-    let off = 8;
-    while off < last fuel 14 {
+    let r = 0;
+    while r < passes fuel 7 {
+        let off = 16 * r + 8;
         ct_ae_sbox(AE_ST);
         ct_ae_mix(1);
         ct_ae_ark(off);
-        off = off + 8;
         ct_ae_sr2();
-        if off == last {
+        if off + 8 == last {
             break;
         }
         ct_ae_sbox(AE_ST);
         ct_ae_mix(0);
-        ct_ae_ark(off);
-        off = off + 8;
+        ct_ae_ark(off + 8);
+        r = r + 1;
     }
     ct_ae_sbox(AE_ST);
     ct_ae_ark(last);
@@ -461,24 +467,19 @@ fn aes_encrypt4(src: u64, dst: u64) -> u64 {
     return 0;
 }
 
-// ct-public: src dst n
-fn ct_ae_copy(src: u64, dst: u64, n: u64) -> u64 {
+// The block four times in ae_blk, encrypted in place, the first copy out.
+@span(src, 16, dst, 16)
+fn aes_encrypt_block(src: u64, dst: u64) -> u64 {
     let i = 0;
-    while i < n fuel 64 {
-        store8(dst + i, load8(src + i));
+    while i < 64 fuel 64 {
+        ae_blk[i] = load8(src + (i & 15));
+        i = i + 1;
+    }
+    aes_encrypt4(ae_blk, ae_blk);
+    i = 0;
+    while i < 16 fuel 16 {
+        store8(dst + i, ae_blk[i]);
         i = i + 1;
     }
     return 0;
 }
-
-fn aes_encrypt_block(src: u64, dst: u64) -> u64 {
-    let b = bufaddr(ae_blk);
-    ct_ae_copy(src, b, 16);
-    ct_ae_copy(src, b + 16, 16);
-    ct_ae_copy(src, b + 32, 16);
-    ct_ae_copy(src, b + 48, 16);
-    aes_encrypt4(b, b);
-    ct_ae_copy(b, dst, 16);
-    return 0;
-}
-@legacy;

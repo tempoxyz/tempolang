@@ -10,17 +10,20 @@
 const SHA1_CAP = 1048576;
 var sha1_h: [u64; 5];
 var sha1_w: [u64; 80];
-var sha1_buf: u64;            // SHA1_CAP + 128: the padded message
+var sha1_blk: [u8; 128];      // one message block, or the two padded last ones
 
+@pre(n >= 1 && n <= 31)
 fn sha1_rol(x: u64, n: u64) -> u64 {
     return ((x << n) | (x >> (32 - n))) & 4294967295;
 }
 
-fn sha1_block(p: u64) -> u64 {
+// The block at sha1_blk[o..o + 64].
+@pre(o <= 64)
+fn sha1_block(o: u64) -> u64 {
     let t = 0;
     while t < 16 fuel 16 {
-        let q = p + 4 * t;
-        sha1_w[t] = (load8(q) << 24) | (load8(q + 1) << 16) | (load8(q + 2) << 8) | load8(q + 3);
+        let q = o + 4 * t;
+        sha1_w[t] = (sha1_blk[q] << 24) | (sha1_blk[q + 1] << 16) | (sha1_blk[q + 2] << 8) | sha1_blk[q + 3];
         t = t + 1;
     }
     while t < 80 fuel 64 {
@@ -65,40 +68,47 @@ fn sha1_block(p: u64) -> u64 {
     return 0;
 }
 
+// The message through sha1_blk a block at a time, then the tail padded there:
+// 0x80, zeros and the 64-bit big-endian bit length, one block when the
+// tail is under 56 bytes and two otherwise.
+@span(src, n, dst, 20)
+@pre(n <= SHA1_CAP)
 fn sha1_to(src: u64, n: u64, dst: u64) -> u64 {
-    if sha1_buf == 0 {
-        sha1_buf = mmap(SHA1_CAP + 128);
-    }
-    if n > SHA1_CAP {
-        n = SHA1_CAP;
-    }
     sha1_h[0] = 1732584193;
     sha1_h[1] = 4023233417;
     sha1_h[2] = 2562383102;
     sha1_h[3] = 271733878;
     sha1_h[4] = 3285377520;
+    let r = 0;
     let i = 0;
     while i < n fuel SHA1_CAP {
-        store8(sha1_buf + i, load8(src + i));
+        sha1_blk[r] = load8(src + i);
+        r = (r + 1) & 63;
+        if r == 0 {
+            sha1_block(0);
+        }
         i = i + 1;
     }
-    store8(sha1_buf + n, 128);
-    let m = n + 1;
-    while m % 64 != 56 fuel 128 {
-        store8(sha1_buf + m, 0);
-        m = m + 1;
+    sha1_blk[r] = 128;
+    let m = 64;
+    if r >= 56 {
+        m = 128;
+    }
+    // zeros to byte 120 (past the length field of a one-block tail too)
+    i = r + 1;
+    while i < 120 fuel 120 {
+        sha1_blk[i] = 0;
+        i = i + 1;
     }
     let bits = n * 8;
     let j = 0;
     while j < 8 fuel 8 {
-        store8(sha1_buf + m + j, (bits >> (56 - 8 * j)) & 255);
+        sha1_blk[m - 8 + j] = (bits >> (56 - 8 * j)) & 255;
         j = j + 1;
     }
-    m = m + 8;
-    let p = 0;
-    while p < m fuel SHA1_CAP {
-        sha1_block(sha1_buf + p);
-        p = p + 64;
+    sha1_block(0);
+    if m == 128 {
+        sha1_block(64);
     }
     let k = 0;
     while k < 5 fuel 5 {
@@ -110,4 +120,3 @@ fn sha1_to(src: u64, n: u64, dst: u64) -> u64 {
     }
     return 0;
 }
-@legacy;
