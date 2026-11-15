@@ -1710,14 +1710,25 @@ fn pl_admit(n: u64) -> u64 {
         pl_n_full = pl_n_full + 1;
         return rpc_fail(1, 32003, pm_full);
     }
-    // the sender a recovery worker found for these bytes (rpool_prefetch),
-    // else recovered here (a 0x76 transaction always: its keychain fields)
+    // the sender the builder's sender cache holds for these bytes, or the
+    // one a recovery worker found (rpool_prefetch), else recovered here (a
+    // 0x76 transaction always: its keychain fields); a sender found here
+    // goes to the cache (pl_sc_note)
     let rc = 99;
     if TxType(po[pl_t]) != TxType.Tempo {
-        rc = pl_rec_take(h, bufaddr(pl_from20));
+        rc = pl_sc_take(h, bufaddr(pl_from20));
+        if rc == 99 {
+            rc = pl_rec_take(h, bufaddr(pl_from20));
+            if rc == IF_OK {
+                pl_sc_note(pl_t, h, bufaddr(pl_from20));
+            }
+        }
     }
     if rc == 99 {
         rc = recover_sender(pl_t, bufaddr(pl_from20));
+        if rc == IF_OK {
+            pl_sc_note(pl_t, h, bufaddr(pl_from20));
+        }
     }
     if rc != IF_OK {
         rs_pool_release();

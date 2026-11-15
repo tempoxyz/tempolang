@@ -2090,6 +2090,106 @@ fn imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
     return def;
 }
 
+// The decimal value of environment variable key (klen bytes with its
+// '='), or def; the environment is read once per process.
+var imp_envb: u64;
+var imp_envn: u64;
+fn imp_env(key: u64, klen: u64, def: u64) -> u64 {
+    if imp_envb == 0 {
+        let cap = 1048576;
+        imp_envb = mmap(cap);
+        let n = 0;
+        let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
+        if slt(fd, 0) == 0 {
+            while n < cap fuel 1024 {
+                let r = syscall6(0, fd, imp_envb + n, cap - n, 0, 0, 0);
+                if slt(r, 1) == 1 {
+                    break;
+                }
+                n = n + r;
+            }
+            syscall6(3, fd, 0, 0, 0, 0, 0);
+        }
+        imp_envn = n;
+    }
+    return imp_px_getenv(imp_envb, imp_envn, key, klen, def);
+}
+
+// The sender loop's queued recoveries (imp_execute1): tx imp_sq_k[i] at
+// queue position imp_sq_p[i]. Recovers them (crypto/hooks.tl srq_flush);
+// 0, or E_SENDER for the first that failed (imp_bad_tx).
+var imp_sq_k: [u64; 256];
+var imp_sq_p: [u64; 256];
+@capacity(256, drop) var imp_sqn: u64;
+
+fn imp_sq_resolve() -> u64 {
+    if imp_sqn == 0 {
+        return 0;
+    }
+    srq_flush();
+    let e = 0;
+    let i = 0;
+    while i < imp_sqn fuel 256 {
+        if e == 0 && srq_rc[imp_sq_p[i]] != IF_OK {
+            imp_bad_tx = imp_sq_k[i];
+            e = E_SENDER;
+        }
+        i = i + 1;
+    }
+    imp_sqn = 0;
+    return e;
+}
+
+// imp_px_child_aff's queued recoveries (imp_sq_k, imp_sq_p): recovered,
+// then each tx's header as the worker writes it for one recovered at
+// once, its "sender known" byte last; the batch's time is shared out.
+fn imp_px_sq_resolve() -> u64 {
+    if imp_sqn == 0 {
+        return 0;
+    }
+    let c0 = imp_px_us();
+    srq_flush();
+    let dt = (imp_px_us() - c0) / imp_sqn;
+    let i = 0;
+    while i < imp_sqn fuel 256 {
+        let k = imp_sq_k[i];
+        let h = imp_px_mem + PX_HDR * k;
+        if srq_rc[imp_sq_p[i]] != IF_OK {
+            store64(h, 3);
+        } else {
+            mem_copy(h + 32, imp_senders + k * 32, 20);
+            store64(h + 24, 1);
+        }
+        store64(h + 56, load64(h + 56) + dt);
+        store8(h + 52, 1);
+        i = i + 1;
+    }
+    imp_sqn = 0;
+    return 0;
+}
+
+// TL_SIGBATCH=<n> (default 16, at most 256; 0 or 1 off): how many
+// secp256k1 senders a recovery worker, a sender loop or a replay worker
+// recovers at once (crypto/hooks.tl srq_*, ec_recover_batch).
+const IMP_SIGB_DEF = 16;
+var imp_sigb_k: [u8; 16] = "TL_SIGBATCH=";
+var imp_sigb: u64;          // the value + 1 once read
+
+fn imp_sigbatch() -> u64 {
+    if imp_sigb != 0 {
+        return imp_sigb - 1;
+    }
+    let v = imp_env(bufaddr(imp_sigb_k), 12, IMP_SIGB_DEF);
+    if v > 256 {
+        v = 256;
+    }
+    if v == 1 {
+        v = 0;
+    }
+    imp_sigb = v + 1;
+    return v;
+}
+
 fn imp_px_init() -> u64 {
     if imp_px_need != 0 {
         return 0;
@@ -2213,12 +2313,28 @@ fn imp_px_assign(k: u64) -> u64 {
 // the tx wrote to this worker's node state.
 fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     let reg = imp_px_mem + PX_HDR * IMP_MAX_TX + w * PX_WREG;
+    // plain secp256k1 senders recovered TL_SIGBATCH at a time
+    // (imp_px_sq_resolve), each one's header written once it is in
+    let nb = imp_sigbatch();
+    imp_sqn = 0;
     let k = w;
     while k < n fuel IMP_MAX_TX {
         let h = imp_px_mem + PX_HDR * k;
+        let qd = 0;
         if load8(imp_sys + k) == 0 && load8(imp_px_need + k) == 1 {
             let c0 = imp_px_us();
-            if recover_sender(pv[txs] + k, imp_senders + k * 32) != IF_OK {
+            let pos = srq_n;
+            if nb > 1 && imp_sqn < 256 {
+                pos = srq_arm(imp_senders + k * 32);
+            }
+            let rc = recover_sender(pv[txs] + k, imp_senders + k * 32);
+            srq_disarm();
+            if nb > 1 && srq_n > pos && imp_sqn < 256 {
+                imp_sq_k[imp_sqn] = k;
+                imp_sq_p[imp_sqn] = pos;
+                imp_sqn = imp_sqn + 1;
+                qd = 1;
+            } else if rc != IF_OK {
                 store64(h, 3);
             } else {
                 mem_copy(h + 32, imp_senders + k * 32, 20);
@@ -2226,9 +2342,15 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
             }
             store64(h + 56, imp_px_us() - c0);
         }
-        store8(h + 52, 1);
+        if qd == 0 {
+            store8(h + 52, 1);
+        }
+        if imp_sqn >= nb {
+            imp_px_sq_resolve();
+        }
         k = k + imp_px_w;
     }
+    imp_px_sq_resolve();
     exec_par_keep(1);
     let pos = 0;
     k = 0;
@@ -2968,6 +3090,15 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         wb = 1;
     }
     tp_bat_begin(wb);
+    // plain secp256k1 senders are queued and recovered TL_SIGBATCH at a
+    // time (imp_sq_resolve), before any later sender error is reported and
+    // before execution, so errors keep their order
+    let nb = imp_sigbatch();
+    let qd = 0;
+    if nb > 1 && skipping == 0 {
+        qd = 1;
+    }
+    imp_sqn = 0;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let t0 = pv[txs] + k;
@@ -2986,11 +3117,27 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             store8(imp_px_need + k, 1);  // a worker recovers it
             hd_hx_none(rec);
         } else {
+            let pos = srq_n;
+            if qd == 1 && imp_sqn < 256 {
+                pos = srq_arm(imp_senders + k * 32);
+            }
             s = recover_sender(t0, imp_senders + k * 32);
+            srq_disarm();
+            if qd == 1 && srq_n > pos && imp_sqn < 256 {
+                imp_sq_k[imp_sqn] = k;
+                imp_sq_p[imp_sqn] = pos;
+                imp_sqn = imp_sqn + 1;
+            }
             if s == IF_OK {
                 hd_hx_fill(t0, imp_senders + k * 32, rec, 0);
             } else {
                 hd_hx_none(rec);
+            }
+        }
+        if s != IF_OK || imp_sqn >= nb {
+            let qe1 = imp_sq_resolve();
+            if qe1 != 0 {
+                return qe1;
             }
         }
         if s == IF_UNAVAILABLE {
@@ -3004,6 +3151,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_skip_tx(k);
         }
         k = k + 1;
+    }
+    let qe = imp_sq_resolve();
+    if qe != 0 {
+        return qe;
     }
     hd_hx = imp_hx;
     hd_hx_t0 = pv[txs];
