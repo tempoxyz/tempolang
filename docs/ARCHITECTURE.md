@@ -145,7 +145,8 @@ document until it has them.
 | Node functions @total, seventh pass: rpc front ends (13 rpc_*), codec, snap and the pc_abi, pc_ca, pc_ip and pc_nitro precompiles rewritten in proven forms with the same results on every run that did not trap (wrapping telemetry counters, guarded subtractions, explicit loop bounds, `@span` on caller buffers), then the callee-closed fixpoint (scripts/autototal.sh --apply) | node 4,628 of 61,231 function lines checked (7.6%, from 4,011, 6.6%), 74 `@trusted`; tests/node/check0/run.sh 3 builds, 0 violations | (this PR) | (next docs change) | Hand: tests/node/check0/run.sh seed/tlc builds=3 fail=0; scripts/meter.sh --check 24.2%; CI test suite |
 | BLS field layer checks: bls12381_fp.tl and bls12381_fpmul.tl leave `@legacy` (`@pre` slot bounds on every Fp, Fp2, Fp4, Fp6 and 16-entry table slot argument and on the wide Fp2/Fp6 slots, through named bounds BFP_NS2/4/6/16 and BFW_NS2/6; the still-legacy tower's ct_fp2_inv and the no-JIT ct_fp_{mul,sqr,add,sub,addnr,inv} get `@pre` and check; `@trusted` for the six JIT ct_fp_{mul,sqr,add,sub,addnr,inv} dispatchers in bls12381_jit.tl, which call JIT-generated code through call2 on fe slots; bls_init's `- 1` on the low limb of (p-3)/4 becomes `wsub`, a trap that could never fire) | src-tl/crypto 11,427 of 52,285 function lines checked (21.9%, from 7,678 of 52,229, 14.7%), `@trusted` 4,086 -> 4,182 lines (+6 functions, 540 -> 546); per file C/T/L: bls12381_fp 49/0/429 -> 498/0/0, bls12381_fpmul 0/0/3,265 -> 3,287/0/0, bls12381_jit 43/0/2,456 -> 43/96/2,372, bls12381_tower 0/0/312 -> 13/0/301, spf/bls_nojit 0/0/114 -> 36/0/90; lib unchanged (1,427 of 1,551, 92.0%); src-tl 70,921 of 269,557 (26.3%, from 67,136 of 269,489, 24.9%); follower ELF and the crypto_bls / crypto_eip2537 drivers: every function identical but bls_init (1,256 -> 1,252 bytes, same 209 instructions: the dropped underflow trap, run once at startup) | [#505](https://github.com/tempoxyz/tempolang/pull/505) | merge commit in the next docs row update | Hand: tests/crypto/bls/run.sh (bls 1,241/1,241, ctmul 232/232, jitdiff 4/4, subgroup 35/35); tests/crypto/eip2537/run.sh 1,413/1,413; tests/node/check0/run.sh (follow, follow_full, validator: 0 violations); check0 0 violations on all 12 src-tl/tests/*.files lists naming bls12381_fp; scripts/meter.sh --check |
 | BLS tower, curve and point codec checks: bls12381_tower.tl, bls12381_curve.tl and bls12381_codec.tl leave `@legacy` (`@pre` slot bounds on every Fp2, Fp6 and Fp12 argument through BFP_NS2/6/12, on G1 and G2 points through BFP_NS3/6, on ladder temps and the 16-entry lookup tables through BFP_NS7/14/96, the Frobenius power n in 1..3; codec compress/decompress slots bounded at their entry); the eleven JIT dispatchers they call (ct_fp_mul2, ct_fp2_mul, ct_fp2_sqr, ct_fp6_mul, fp_pow_pub, ct_g1/g2 add, dbl and lookup) join the other dispatchers as `@trusted` with `@pre`, and curve_init, which calls the run-once JIT emitter, is `@trusted` | src-tl/crypto 12,747 of 52,372 function lines checked (24.3%, from 11,427 of 52,285, 21.9%), `@trusted` 4,182 -> 4,371 lines (+12 functions, 542 -> 554); the SPF build's eleven nojit dispatchers check with the same `@pre` (spf 36 -> 103 checked); src-tl 75,150 of 272,499 (27.6%, from 73,763 of 272,389, 27.1%); annotations only: the crypto_bls, crypto_eip2537, cons_fuzz and sx_validator ELFs are byte-identical | pending | pending | Hand: tlc check0 0 violations on all 12 test lists that include the BLS tower, curve, codec or JIT; tests/node/check0/run.sh (follow, follow_full, validator: 0 violations); tests/crypto/bls/run.sh (bls 1,241/1,241, ctmul 232/232, jitdiff 4/4); tests/crypto/eip2537/run.sh 1,413/1,413 |
-| state.tl, precompile, fork-table and alist setup and the radix sort passes check: allocations go through `ex_alloc` (`@span(return, n)`, span.tl), so `sx_init`, `sx_dl_on`, `al_init`, `fk_init`, `pcm_init`, `pc_init` and `ev_init_mem` check; `sx_rsort` is `sx_rs_pass` over `@span(src, nb, dst, nb, cnt, 8192)`, its digit scan folded into the first counting pass | src-tl/exec 20,437 -> 20,618 checked function lines (94.5% -> 95.2%), `@trusted` 1,062 -> 926 (scripts/meter.sh); sx_sort on 200,000 and 3,000 words (radix path) 8.53G -> 8.36G user instructions (-2.0%, perf stat); drivers/evm_pac.tl 3,967 checks ok, pc_sort_check catches a mutant sort | (this PR) | (next docs change) | local: scripts/meter.sh --check, tests/evm/fuse.sh (evm_pac), perf stat on a sx_sort driver |
+| state.tl, precompile, fork-table and alist setup and the radix sort passes check: allocations go through `ex_alloc` (`@span(return, n)`, span.tl), so `sx_init`, `sx_dl_on`, `al_init`, `fk_init`, `pcm_init`, `pc_init` and `ev_init_mem` check; `sx_rsort` is `sx_rs_pass` over `@span(src, nb, dst, nb, cnt, 8192)`, its digit scan folded into the first counting pass | src-tl/exec 20,437 -> 20,618 checked function lines (94.5% -> 95.2%), `@trusted` 1,062 -> 926 (scripts/meter.sh); sx_sort on 200,000 and 3,000 words (radix path) 8.53G -> 8.36G user instructions (-2.0%, perf stat); drivers/evm_pac.tl 3,967 checks ok, pc_sort_check catches a mutant sort | [#508](https://github.com/tempoxyz/tempolang/pull/508) | [f801d06d7](https://github.com/tempoxyz/tempolang/commit/f801d06d70c8f0259f6d43e218496b76d2acacd4) | local: scripts/meter.sh --check, tests/evm/fuse.sh (evm_pac), perf stat on a sx_sort driver |
+| span.tl's copy and zero loops check, and four word and address helpers: `ex_copy_s` over `@span(d, n, s, n)` and `ex_zero_s` over `@span(a, n)` (both `@pre(n <= 2^33)`), so `ev_zero`, `sx_bytes_copy` and `lg_cp` keep only a one-line `@trusted` pass; `w_slt_s`, `w_store4_s` and `tp_pcw_is_s` over 32-byte `@span`s | src-tl/exec 20,618 -> 20,708 checked function lines (95.2% -> 95.4%), `@trusted` 926 -> 877 (scripts/meter.sh); bench.tl user instructions arith +0.5%, stack +0.2%, mem +0.2%, mul +0.6%, div +0.4%, kecc +0.1%, sload +0.5% (perf stat, 1M iterations); drivers/evm_pac.tl 4,008 checks ok (pc_copy_check: every length 0..40, bytes past n untouched) | (this PR) | (next docs change) | local: scripts/meter.sh --check, tests/evm/fuse.sh, tests/spf/run.sh (342/342), perf stat on drivers/bench.tl |
 
 Unreferenced (no number here, or no run on record):
 
@@ -1169,7 +1170,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/dump.tl` | `dp_fee_hook` | the fee build's hook: drivers/diff_fee.tl's dp_fee_before, not checked yet |
 | `src-tl/exec/evm.tl` | `ev_ld8` | raw load of byte i of the n-byte buffer at p; halts past n |
 | `src-tl/exec/evm.tl` | `ev_st8` | raw store of byte i of the n-byte buffer at p; halts past n or for v > 255 |
-| `src-tl/exec/evm.tl` | `ev_zero` | raw zero fill: callers pass an n-byte buffer |
+| `src-tl/exec/evm.tl` | `ev_zero` | passes its n-byte buffer |
 | `src-tl/exec/evm.tl` | `ev_move` | passes the caller's n-byte destination and source buffers |
 | `src-tl/exec/evm.tl` | `ev_push64` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
 | `src-tl/exec/evm.tl` | `ev_pushw` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
@@ -1188,7 +1189,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/init.tl` | `ei_evm_init` | evm.tl's ev_init and tempo.tl's tp_init, not checked yet: one-time allocation |
 | `src-tl/exec/init.tl` | `ei_jit_init` | pc_jit_init of pc_jit.tl or, in the SPF core, of spf/pc_nojit.tl (not checked yet): one-time setup |
 | `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
-| `src-tl/exec/logs.tl` | `lg_cp` | raw 8-byte loads and stores inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
+| `src-tl/exec/logs.tl` | `lg_cp` | passes out + off and lg_heap + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
 | `src-tl/exec/node_adapter.tl` | `na_bh_put` | node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring |
 | `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data |
@@ -1266,7 +1267,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_weq` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wget64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/state.tl` | `sx_bytes_copy` | raw byte copy: callers pass an n-byte source and destination |
+| `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_ah` | raw load: sx_ahash holds SX_AMASK + 1 words |
 | `src-tl/exec/state.tl` | `sx_ah_set` | raw store: sx_ahash holds SX_AMASK + 1 words |
@@ -1306,7 +1307,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_set` | build seam: the embedder's tempo_precompile_set (the zone EVM's is not checked yet) |
 | `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
-| `src-tl/exec/tempo.tl` | `tp_pcw_is` | raw limb loads of state.tl's 32-byte address cell i (i < SX_MAXA) |
+| `src-tl/exec/tempo.tl` | `tp_pcw_is` | passes state.tl's 32-byte address cell i (i < SX_MAXA) |
 | `src-tl/exec/tempo.tl` | `px_u` | parallel-execution record: px_room keeps its writes inside px_buf |
 | `src-tl/exec/tempo.tl` | `px_at` | parallel-execution record: px_end reads the entries written below px_pos |
 | `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_room keeps its writes inside px_buf |
@@ -1326,14 +1327,14 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_init` | arena allocation of the 1 KB scratch at init; arena_alloc traps when full |
 | `src-tl/exec/word.tl` | `w_new` | arena allocation of one 32-byte WORD; arena_alloc traps when full |
-| `src-tl/exec/word.tl` | `w_store4` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_store4` | passes its 32-byte word cell |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_fits64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_is_zero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_eq` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_lt` | passes its two 32-byte word cells |
-| `src-tl/exec/word.tl` | `w_slt` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_slt` | passes its two 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_add_c` | passes its three 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_sub` | passes its three 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_neg` | passes its two 32-byte word cells |

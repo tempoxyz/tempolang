@@ -12,7 +12,8 @@
 // and nothing one byte off, and gas_set_fork keeps its tables when called
 // again with the same schedule while evm.tl's dispatch table follows every
 // change (CLZ undefined on Cancun, defined on Osaka, undefined again).
-// It also checks state.tl's sx_sort (pc_sort_check). Prints 'evm_pac ok checks=N' or exits 1.
+// It also checks state.tl's sx_sort (pc_sort_check) and span.tl's copy and zero
+// loops (pc_copy_check). Prints 'evm_pac ok checks=N' or exits 1.
 var pc_bad: u64;
 var pc_n: u64;
 var pc_rng: u64;
@@ -182,6 +183,40 @@ fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     return 0;
 }
 
+// span.tl's ex_copy_s and ex_zero_s through sx_bytes_copy and ev_zero: for
+// every n in 0 ..= 40, the first n bytes change and the rest of the 64 stay.
+@span(a, 64, b, 64) fn pc_copy_check(a: u64, b: u64) -> u64 {
+    let n = 0;
+    while n <= 40 fuel 41 {
+        let i = 0;
+        while i < 64 fuel 64 {
+            span_st8(a, 64, i, (i + n + 1) & 255);
+            span_st8(b, 64, i, 238);
+            i = i + 1;
+        }
+        sx_bytes_copy(b, a, n);
+        ev_zero(a, n);
+        let ok = 1;
+        let j = 0;
+        while j < 64 fuel 64 {
+            let pat = (j + n + 1) & 255;
+            let wb = 238;
+            let wa = pat;
+            if j < n {
+                wb = pat;
+                wa = 0;
+            }
+            if span_ld8(b, 64, j) != wb || span_ld8(a, 64, j) != wa {
+                ok = 0;
+            }
+            j = j + 1;
+        }
+        pc_check(ok);
+        n = n + 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     exec_init();
     pc_rng = 7;
@@ -325,6 +360,7 @@ fn main() -> u64 {
         q = q + 1;
     }
     pc_sort_check(tz_alloc(8 * 6200));
+    pc_copy_check(tz_alloc(64), tz_alloc(64));
     if pc_bad != 0 {
         put('F');
         put('A');

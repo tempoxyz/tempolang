@@ -68,7 +68,11 @@ const W_CDR = 93;
     return arena_alloc(32);
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
+@trusted("passes its 32-byte word cell") fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
+    return w_store4_s(d, l0, l1, l2, l3);
+}
+
+@span(d, 32) fn w_store4_s(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
     store64(d, l0);
     store64(d + 8, l1);
     store64(d + 16, l2);
@@ -129,13 +133,17 @@ const W_CDR = 93;
     return w_lt(b, a);
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_slt(a: u64, b: u64) -> u64 {
+@trusted("passes its two 32-byte word cells") fn w_slt(a: u64, b: u64) -> u64 {
+    return w_slt_s(a, b);
+}
+
+@span(a, 32, b, 32) fn w_slt_s(a: u64, b: u64) -> u64 {
     let sa = load64(a + 24) >> 63;
     let sb = load64(b + 24) >> 63;
     if sa != sb {
         return sa;
     }
-    return w_lt(a, b);
+    return w_lt_s(a, b);
 }
 
 @total fn w_sgt(a: u64, b: u64) -> u64 {
