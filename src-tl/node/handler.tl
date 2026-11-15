@@ -2766,7 +2766,7 @@ fn hd_hx_rec(tx: u64) -> u64 {
 fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
     store8(rec, 1);
     store8(rec + 21, 1);
-    if po[t] != TX_TEMPO {
+    if TxType(po[t]) != TxType.Tempo {
         return 0;
     }
     mem_copy(rec + 1, sh_buf + 64, 20);
