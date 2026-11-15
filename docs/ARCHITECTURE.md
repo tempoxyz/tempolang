@@ -49,6 +49,7 @@ document until it has them.
 | EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | [0dbf00c](https://github.com/tempoxyz/tempolang/commit/0dbf00c) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
 | secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
+| Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 149 `@capacity` counters in 72 files (59 fatal, 73 drop, 7 full, 2 evict, 8 trusted); 4 unchecked stores found and fixed; validator build: 12 dispatchers, 96 roots, 11 bound | #PRNUM | (next docs change) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
 
 Unreferenced (no number here, or no run on record):
 
@@ -317,8 +318,8 @@ tests/safety (the buggy shape refused with its error, the fix accepted):
 | every block re-decoded and re-hashed ~26 KB of Zone runtime hex | #202 | 62 on the fork-marker stage, `@bound(MARKER_COST)`; the decode moves to `@init` | reject/ok_bound_fork_runtime |
 | an entry point added without a bound | (the class above) | 78 | reject_roots_unbound, ok_roots, ok_roots_report |
 
-Every program declares its fill counters: 142 `@capacity` counters in 70
-files (58 fatal, 67 drop, 7 full, 2 evict, 8 trusted: byte cursors moved by
+Every program declares its fill counters: 149 `@capacity` counters in 72
+files (59 fatal, 73 drop, 7 full, 2 evict, 8 trusted: byte cursors moved by
 variable lengths, whose room checks relate two variables the interval
 prover does not track), and 76 stops build0. Annotating them found four
 unchecked stores, now checked: a log table in the transaction handler
