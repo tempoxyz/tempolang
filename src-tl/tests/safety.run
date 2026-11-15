@@ -158,6 +158,8 @@ check0 < tests/safety/ok_cap_shadow.tl => tests/safety/ok_cap_shadow.report
 !1 check0 < tests/safety/reject_loop_down.tl => tests/safety/reject_loop_down.report
 !1 build0 < tests/safety/reject_cap_shadow.tl => tests/safety/reject_cap_shadow.out
 !1 check0 < tests/safety/reject_cap_shadow.tl => tests/safety/reject_cap_shadow.report
+!1 build0 < tests/safety/reject_shadow_const_step.tl => tests/safety/reject_shadow_const_step.out
+!1 check0 < tests/safety/reject_shadow_const_step.tl => tests/safety/reject_shadow_const_step.report
 !1 build0 < tests/safety/reject_loop_widen.tl => tests/safety/reject_loop_widen.out
 !1 check0 < tests/safety/reject_loop_widen.tl => tests/safety/reject_loop_widen.report
 !1 build0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.out
@@ -324,6 +326,8 @@ build0 < tests/safety/ok_span_ret.tl
 check0 < tests/safety/ok_span_ret.tl => tests/safety/ok_span_ret.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
+build0 < tests/safety/ok_widen_ladder.tl
+check0 < tests/safety/ok_widen_ladder.tl => tests/safety/ok_widen_ladder.report
 build0 < tests/safety/ok_infer_widen.tl
 check0 < tests/safety/ok_infer_widen.tl => tests/safety/ok_infer_widen.report
 build0 < tests/safety/ok_loop_continue.tl

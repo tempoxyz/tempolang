@@ -1081,6 +1081,19 @@ fn sf_mmap_unmapped(t: u64) -> u64 {
     return 0;
 }
 
+// Whether token t of the function being walked (sf_cur) names a const
+// there, not a parameter or let that shadows one (sf_const_at).
+fn sf_cn_tok(t: u64) -> u64 {
+    if sf_tk(t) != TK_IDENT {
+        return 0;
+    }
+    let og = sf_gi;
+    sf_gi = sf_cur;
+    let r = sf_const_at(sf_ts(t), t);
+    sf_gi = og;
+    return r;
+}
+
 // ---- the call graph ----
 
 fn sf_alloc_at_in(i: u64, t: u64) -> u64 {
@@ -4716,7 +4729,7 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
                     let kv = 0;
                     if sf_tk(t + 4) == TK_NUM {
                         kv = sf_tv(t + 4);
-                    } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
+                    } else if sf_cn_tok(t + 4) {
                         kv = cn_val[sf_ts(t + 4)];
                     }
                     // A continue before the step could skip it.
@@ -4754,7 +4767,7 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
         } else if sf_tk(t) == TK_NUM {
             v = sf_tv(t);
             has = 1;
-        } else if sf_tk(t) == TK_IDENT && cn_def[sf_ts(t)] {
+        } else if sf_cn_tok(t) {
             v = cn_val[sf_ts(t)];
             has = 1;
         }
