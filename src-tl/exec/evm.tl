@@ -278,15 +278,28 @@ fn ev_pc_add(n: u64) -> u64 {
     return sx_code[i];
 }
 
-@trusted("sx_addr is the 32 * SX_MAXA-byte block sx_init made; i < SX_MAXA") @span(return, 32) @pre(i < SX_MAXA) fn ev_addrp(i: u64) -> u64 {
+@trusted("sx_addr is 0 or the 32 * SX_MAXA-byte block sx_init made; halts on 0 or i >= SX_MAXA") @span(return, 32) @pre(i < SX_MAXA) fn ev_addrp(i: u64) -> u64 {
+    if sx_addr == 0 || i >= SX_MAXA { rt_fatal(99); return 0; }
     return acct_addr(i);
 }
 
-// The JUMPDEST map of ev_an_build's layout: dst (ev_an_size(n) bytes, which
-// each of its callers allocates) holds the 8 + (n + 47) / 8 * 8-byte code
-// copy, then the map, of as many bytes again (at least n).
-@trusted("ev_an_build's dst has ev_an_size(n) bytes (its callers allocate them); pc is dst + 8") @span(return, n) fn ev_an_jdp(pc: u64, n: u64) -> u64 {
-    return ev_add(pc, (n + 47) / 8 * 8);
+// The JUMPDEST map of ev_an_build's layout: dst (sz bytes, at least
+// ev_an_size(n)) holds the 8 + (n + 47) / 8 * 8-byte code copy, then the map,
+// of as many bytes again (at least n).
+@trusted("dst maps sz bytes (its declared span); halts unless n <= EV_CODEMAX and 8 + (n + 47) / 8 * 8 + n <= sz, so the map at dst + 8 + (n + 47) / 8 * 8 maps n bytes") @span(dst, sz, return, n) fn ev_an_jdp(dst: u64, sz: u64, n: u64) -> u64 {
+    if n > EV_CODEMAX || sz < 8 + (n + 47) / 8 * 8 + n { rt_fatal(99); return 0; }
+    return dst + 8 + (n + 47) / 8 * 8;
+}
+
+// A k-byte slice at off of the n-byte span p.
+@trusted("p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes") @span(p, n, return, k) fn ev_sl(p: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off { rt_fatal(99); return 0; }
+    return p + off;
+}
+
+@trusted("ev_ch is 0 or the EV_CHB-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, EV_CHB) fn ev_chb() -> u64 {
+    if ev_ch == 0 { rt_fatal(99); return 0; }
+    return ev_ch;
 }
 
 @trusted("cf_value is ev_vals + 32 * depth, a 32-byte slot of the value table (ev_frame_enter); halts on 0") @span(return, 32) fn ev_valp() -> u64 {
@@ -306,8 +319,8 @@ fn ev_pc_add(n: u64) -> u64 {
 
 // ---- frame heap ----
 
-fn ev_alloc_nz(n: u64) -> u64 {
-    if n > EV_FH {
+@trusted("ev_fh is 0 or the EV_FH-byte frame heap ev_init_mem maps (halts on 0); a = ev_fh + ev_ftop with ev_ftop + m <= EV_FH checked and m >= n") @span(return, n) fn ev_alloc_nz(n: u64) -> u64 {
+    if ev_fh == 0 || n > EV_FH {
         rt_fatal(93); return 0;
     }
     let m = (n + 7) / 8 * 8;
@@ -324,7 +337,7 @@ fn ev_alloc_nz(n: u64) -> u64 {
     return ex_zero_s(a, n);
 }
 
-fn ev_alloc(n: u64) -> u64 {
+@span(return, n) fn ev_alloc(n: u64) -> u64 {
     if n > EV_FH {
         rt_fatal(93); return 0;      // as ev_alloc_nz
     }
@@ -861,9 +874,10 @@ fn ev_an_size(n: u64) -> u64 {
 const EV_FJN = 4096;
 var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, checked after the walk
 
-@span(code, n) @pre(n <= EV_CODEMAX) fn ev_an_build(dst: u64, code: u64, n: u64) -> u64 {
+@span(dst, sz, code, n) @pre(n <= EV_CODEMAX) fn ev_an_build(dst: u64, sz: u64, code: u64, n: u64) -> u64 {
+    if sz < ev_an_size(n) { rt_fatal(99); return 0; }
     let pc = ev_add(dst, 8);
-    let jd = ev_an_jdp(pc, n);
+    let jd = ev_an_jdp(dst, sz, n);
     ev_move(pc, code, n);
     let nj = 0;
     let i = 0;
@@ -957,7 +971,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 
 // The padded code copy for code (n bytes) whose code hash is at h32,
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
-@trusted("first use maps the cache arena and key table; passes them, the caller's 32-byte code hash and its n-byte code") fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+@trusted("first use maps the cache arena and key table; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
     if ev_pac == 0 {
         ev_pac = arena_alloc(EV_PAC_BYTES);
         ev_pac_keys = arena_alloc(EV_PAC_KEYB);
@@ -983,7 +997,8 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             ev_pac_top = t + (sz + 7) / 8 * 8;
             ev_zero(ent, sz);
             store64(pac + t, n);
-            ev_an_build(ent + 8, code, n);
+            let asz = sz - 8;
+            ev_an_build(ev_sl(pac, EV_PAC_BYTES, t + 8, asz), asz, code, n);
             ev_move_s(keys + 32 * e, h32, 32);
             ev_pac_val[e] = ent + 16;
             ev_pac_used = u + 1;
@@ -1036,10 +1051,10 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                 if top > EV_CHB {
                     break;
                 }
-                let dst = ev_ch + ev_chtop;
+                let dst = ev_sl(ev_chb(), EV_CHB, ev_chtop, sz);
                 ev_chtop = top;
                 ev_zero(dst, sz);
-                ev_an_build(dst, code, n);
+                ev_an_build(dst, sz, code, n);
                 ev_ch_gen[e] = gen;
                 ev_ch_key[e] = code;
                 ev_ch_len[e] = n;
@@ -1054,7 +1069,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             k = k + 1;
         }
     }
-    ev_an_build(ev_alloc(sz), code, n);
+    ev_an_build(ev_alloc(sz), sz, code, n);
     return 0;
 }
 

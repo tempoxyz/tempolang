@@ -1012,7 +1012,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     return 0;
 }
 
-@total @pre(i < SX_MAXA) fn sx_set_code(i: u64, a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(i < SX_MAXA) fn sx_set_code(i: u64, a: u64, n: u64) -> u64 {
     let jw = jr_push(J_CODE, i, sx_code[i]);
     sx_wset64(jw, sx_clen[i]);
     sx_code[i] = a;

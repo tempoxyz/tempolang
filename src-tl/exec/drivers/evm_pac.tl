@@ -110,9 +110,10 @@ fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
 // The analysis at code copy p (cached) against a fresh build of code (n).
 fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     let sz = ev_an_size(n);
-    let f = tz_alloc(wadd(sz, 64));
+    let fs = wadd(sz, 64);
+    let f = tz_alloc(fs);
     ev_zero(f, sz);
-    ev_an_build(f, code, n);
+    ev_an_build(f, fs, code, n);
     let fc = ev_an_code;
     let fj = ev_an_jd;
     ev_analyze(p, n);
