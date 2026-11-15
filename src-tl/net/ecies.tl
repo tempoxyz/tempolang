@@ -116,14 +116,20 @@ fn ei_kdf() -> u64 {
     return 0;
 }
 
-// out maps n + EI_OVER bytes: 0x04, the ephemeral key, the IV, the ciphertext, the tag.
-@trusted("out maps n + EI_OVER bytes, as every caller sizes it (rlpx's auth/ack packet, the tests' buffers)") @span(msg, n, rnd, 48) fn ei_encrypt(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64) -> u64 {
+// out maps on >= n + EI_OVER bytes: 0x04, the ephemeral key, the IV, the
+// ciphertext, the tag; halts if it is shorter.
+@span(msg, n, rnd, 48, out, on) fn ei_encrypt(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64, on: u64) -> u64 {
     if n > EI_MAX {
         // the old copy loop ran out of fuel (trapped)
         rt_fatal(70);
         return 0;
     }
-    return ei_encrypt_s(p, msg, n, s2, s2n, rnd, out, n + EI_OVER);
+    let need = n + EI_OVER;
+    if need > on {
+        rt_fatal(70);
+        return 0;
+    }
+    return ei_encrypt_s(p, msg, n, s2, s2n, rnd, out, need);
 }
 
 @span(msg, n, rnd, 48, out, on) fn ei_encrypt_s(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64, on: u64) -> u64 {
@@ -157,12 +163,18 @@ fn ei_kdf() -> u64 {
     return on;
 }
 
-// in maps n bytes; out maps n - EI_OVER bytes (the plaintext) when n >= EI_OVER.
-@trusted("out maps n - EI_OVER bytes when n >= EI_OVER, as every caller sizes it (rlpx's rx_pb, the tests' buffers)") @span(in, n) fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64) -> u64 {
+// in maps n bytes; out maps on >= n - EI_OVER bytes (the plaintext); halts
+// if it is shorter.
+@span(in, n, out, on) fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64, on: u64) -> u64 {
     if n < EI_OVER {
         return U64_ALL;
     }
-    return ei_decrypt_s(k, in, n, s2, s2n, out, n - EI_OVER);
+    let m = n - EI_OVER;
+    if m > on {
+        rt_fatal(70);
+        return 0;
+    }
+    return ei_decrypt_s(k, in, n, s2, s2n, out, m);
 }
 
 // 0 when the 32 bytes at t equal ei_tag.

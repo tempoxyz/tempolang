@@ -130,7 +130,7 @@ var dp_ib: [u8; 16];
     }
     rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
-        k = dp_tmp_adv(k, sn_encode(data, n, mem_at(t, DP_TMP, k)));
+        k = dp_tmp_adv(k, sn_encode_at(data, n, t, DP_TMP, k));
     } else {
         rx_cpd(t, DP_TMP, k, data, n);
         k = dp_tmp_adv(k, n);
@@ -140,7 +140,7 @@ var dp_ib: [u8; 16];
         rt_fatal(70);
         return 0;
     }
-    let f = rx_seal(c, t, k, dp_outb());
+    let f = rx_seal(c, t, k, dp_outb(), DP_OUT);
     if sk_write_all(fd, dp_out, f) != 0 {
         return DP_E_IO;
     }
@@ -222,7 +222,7 @@ var dp_ib: [u8; 16];
     if sk_read_exact(fd, dp_in, bl, DP_HS_MS) != 0 {
         return DP_E_IO;
     }
-    if rx_open_body(c, ib, size) != 0 {
+    if rx_open_body(c, ib, size, DP_IN) != 0 {
         return DP_E_MAC;
     }
     return dp_take(c, ib, size);
