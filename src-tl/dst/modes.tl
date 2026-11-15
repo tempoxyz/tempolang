@@ -86,8 +86,13 @@ fn md_note(op: u64, got: u64) -> u64 {
 // (0, 0), a map[address] at (k0, 0)).
 fn md_exist() -> u64 {
     let v = rng_below(n_states);
-    let a = SL_POOL + rng_below(md_pool_n);
-    let b = SL_POOL + rng_below(md_pool_n);
+    let ra = rng_below(md_pool_n);
+    let rb = rng_below(md_pool_n);
+    if ra > U64_MAX - SL_POOL || rb > U64_MAX - SL_POOL {
+        rt_fatal(2);
+    }
+    let a = SL_POOL + ra;
+    let b = SL_POOL + rb;
     if v >= MAX_STATES {
         rt_fatal(2);
     }
@@ -156,7 +161,11 @@ fn md_near(d: u64, v: u64) -> u64 {
     if c <= 1 {
         limb[M_T * 4] = 1;
     } else if c <= 3 {
-        limb[M_T * 4 + 1 + rng_below(3)] = 1;
+        let r = rng_below(3);
+        if r >= 3 {
+            rt_fatal(2);
+        }
+        limb[M_T * 4 + 1 + r] = 1;
     } else {
         u_copy(d, v);
         return 0;
@@ -225,7 +234,11 @@ fn md_value(d: u64) -> u64 {
     }
     let c = 0;
     if dst_mode == 1 {
-        c = 1 + rng_below(2);
+        let r = rng_below(2);
+        if r >= 2 {
+            rt_fatal(2);
+        }
+        c = 1 + r;
     } else {
         c = rng_below(3);
     }
@@ -299,7 +312,15 @@ fn md_req_mentions(s: u64, p: u64) -> u64 {
         rt_fatal(2);
     }
     let k = s_a[s];
-    while k < s_a[s] + s_b[s] fuel MAX_ATOMS {
+    let sb = s_b[s];
+    if k > MAX_ATOMS || sb > MAX_ATOMS {
+        rt_fatal(2);
+    }
+    let e = k + sb;
+    if e > MAX_ATOMS {
+        rt_fatal(2);
+    }
+    while k < e fuel MAX_ATOMS {
         if md_atom_mentions(k, p) {
             return 1;
         }
@@ -313,7 +334,11 @@ fn md_sync_args(op: u64) -> u64 {
     if op >= MAX_OPS {
         rt_fatal(2);
     }
-    while j < op_np[op] fuel MAX_PARAMS {
+    let np = op_np[op];
+    if np > MAX_PARAMS {
+        rt_fatal(2);
+    }
+    while j < np fuel MAX_PARAMS {
         u_copy(IS_ARG + j, SL_ARG0 + j);
         j = j + 1;
     }
@@ -376,7 +401,15 @@ fn md_passes(s: u64) -> u64 {
         rt_fatal(2);
     }
     let k = s_a[s];
-    while k < s_a[s] + s_b[s] fuel MAX_ATOMS {
+    let sb = s_b[s];
+    if k > MAX_ATOMS || sb > MAX_ATOMS {
+        rt_fatal(2);
+    }
+    let e = k + sb;
+    if e > MAX_ATOMS {
+        rt_fatal(2);
+    }
+    while k < e fuel MAX_ATOMS {
         if md_bound(k) {
             if md_bup {
                 if !md_eval(md_be, M_V) {
@@ -431,6 +464,9 @@ fn md_all_pass(op: u64, p: u64) -> u64 {
 
 fn md_set_addr(op: u64, p: u64, x: u64) -> u64 {
     if p >= MAX_PARAMS {
+        rt_fatal(2);
+    }
+    if x >= U_POOL - SL_POOL {
         rt_fatal(2);
     }
     dst_argi[p] = x;
@@ -564,6 +600,9 @@ fn md_dom_n(ty: u64) -> u64 {
     }
     if ty == 2 {
         return DST_U64S;
+    }
+    if dst_pool < 3 {
+        rt_fatal(2);
     }
     return 3 + dst_pool - DST_ADDRS;
 }
