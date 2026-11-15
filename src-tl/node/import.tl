@@ -2853,6 +2853,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             }
             imp_px_nfast = imp_px_nfast + 1;
         }
+        if imp_px_on == 2 {
+            exec_par_pos(imp_pa_g + k, imp_pa_gen);
+        }
         let r = exec_par_commit(mb + load64(h + 8), env);
         let t2 = imp_px_us();
         imp_px_tc = imp_px_tc + t2 - t1;
@@ -2875,6 +2878,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_px_leave(w);
     }
     exec_par_sync();
+    if imp_px_on == 2 {
+        exec_par_local(imp_pa_g + k);
+    }
     imp_px_run = imp_px_run + 1;
     let rl = exec_tx(t, imp_senders + k * 32, env);
     imp_px_tl = imp_px_tl + imp_px_us() - t1;

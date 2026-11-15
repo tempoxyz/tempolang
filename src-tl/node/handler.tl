@@ -1432,6 +1432,15 @@ fn px_now() -> u64 {
     if i == 9 {
         return px_shw;           // the committer waiting for their verdicts (us)
     }
+    if i == 10 {
+        return px_pvn;           // TL_PARX_P: records the pipelined shards checked
+    }
+    if i == 11 {
+        return px_pref;          // refused by one
+    }
+    if i == 12 {
+        return px_pw;            // the committer waiting for their verdicts (us)
+    }
     return px_c2;
 }
 var px_skip: u64;
@@ -2004,6 +2013,198 @@ fn px_sh_wait() -> u64 {
     return ok;
 }
 
+// Pipelined partitioned checks (exec/par_ahead.tl TL_PARX_P): shards
+// forked with the TL_PARX workers check every record ahead of the
+// committer, each on its own copy of the keys it owns, assuming every
+// record before it is replayed as recorded, and post a verdict word per
+// window position: shard s's for position k at px_pv + 8 * (s * PX_PVCAP +
+// k), bits 0-1 the verdict (1 accept, 2 refuse), 2-16 the window, 17-35
+// the positions the shard knew decided, 36-63 the bytes of the committer's
+// write log it had applied, / 8. The committer publishes its log's length
+// and its position (px_shm + PX_PPUB, PX_PPOS) and takes a word only when
+// the shard had applied every write outside a replayed record
+// (px_plgr) and knew of every position the committer ran itself
+// (px_plast); the replayed record's writes come after its marker in the
+// log (px_pseg, exec/par_ahead.tl pax_lg_put), and each position replayed
+// is marked at px_pdec + 8 * k (window << 8 | 1), so a shard can tell a
+// replay that wrote nothing from a transaction run here.
+const PX_PVCAP = 262144;     // exec/par_ahead.tl PAX_CAP
+const PX_PPUB = 3456;
+const PX_PPOS = 3464;
+var px_pv: u64;       // verdict words (0: pipelined shards off)
+var px_pdec: u64;     // replayed positions
+var px_pgk: u64;      // the window position being committed
+var px_pgen: u64;     // its window
+var px_plast: u64;    // 1 + the last window position run here (0: none)
+var px_plgn: u64;     // exec/par_ahead.tl: the write log's bytes
+var px_plgr: u64;     // its bytes up to the last write outside a replayed record
+var px_pseg: u64;     // 1 while exec_par_commit writes a replayed record
+var px_pvn: u64;      // verdicts taken
+var px_pref: u64;     // records a shard refused
+var px_pw: u64;       // TL_PAR_TIME: waiting for verdicts (us)
+var px_pvt: u64;      // shard: scratch
+
+fn exec_par_pv(vd: u64) -> u64 {
+    px_pv = vd;
+    px_pdec = 0;
+    if vd != 0 {
+        px_pdec = vd + 8 * 16 * PX_PVCAP;
+    }
+    return 0;
+}
+
+// The committer's next window position (import.tl imp_px_exec).
+fn exec_par_pos(gk: u64, gen: u64) -> u64 {
+    if gen != px_pgen {
+        px_plast = 0;
+    }
+    px_pgk = gk;
+    px_pgen = gen;
+    return 0;
+}
+
+// The committer runs window position gk itself.
+fn exec_par_local(gk: u64) -> u64 {
+    px_pseg = 0;
+    px_plast = gk + 1;
+    return 0;
+}
+
+// Every shard's verdict on window position px_pgk: 1 when all accept it,
+// 0 when one refuses it, 2 when one died (px_shk is then 0).
+fn px_pv_wait() -> u64 {
+    store64(px_shm + PX_PPUB, (px_pgen << 32) | (px_plgn >> 3));
+    store64(px_shm + PX_PPOS, (px_pgen << 32) | px_pgk);
+    let t0 = px_now();
+    let tag = (px_pgen & 32767) << 2;
+    let need = px_plgr >> 3;
+    let ok = 1;
+    let s = 0;
+    let i = 0;
+    while s < px_shk fuel 18446744073709551615 {
+        let v = load64(px_pv + 8 * (s * PX_PVCAP + px_pgk));
+        if (v & 3) != 0 && (v & 131068) == tag && ((v >> 17) & 524287) >= px_plast && (v >> 36) >= need {
+            if (v & 3) != 1 {
+                ok = 0;
+                break;
+            }
+            s = s + 1;
+        } else {
+            i = i + 1;
+            if (i & 65535) == 0 {
+                let pid = load64(px_shm + 1288 + 64 * s);
+                if pid == 0 || syscall6(61, pid, bufaddr(px_shst), 1, 0, 0, 0) == pid {
+                    store64(px_shm + 1288 + 64 * s, 0);
+                    px_shk = 0;
+                    return 2;
+                }
+            }
+        }
+    }
+    px_pvn = px_pvn + 1;
+    if ok == 0 {
+        px_pref = px_pref + 1;
+    }
+    if t0 != 0 {
+        px_pw = px_pw + px_now() - t0;
+    }
+    return ok;
+}
+
+// Shard k of n (pipelined): the verdict on the record at rec from this
+// process's node state: 1 when every plain slot read and every read of an
+// existing account that k owns answers the same, else 2. (A missing
+// account is checked by the committer: a slot write another shard owns can
+// create it.)
+fn exec_par_pcheck(rec: u64, k: u64, n: u64) -> u64 {
+    if px_pvt == 0 {
+        px_pvt = arena_alloc(128 + 16 * 96);
+    }
+    let t = px_pvt;
+    let p = rec + 32;
+    while load64(p) < PX_W_DESTROY fuel 1048576 {
+        let op = load64(p);
+        if op == PX_R_ACCT {
+            if load64(p + 32) == IF_OK && exec_par_own(p + 8, 0, n) == k {
+                tp_load_failed = 0;
+                tp_live_empty = 0;
+                let st = state_account(p + 8, t, t + 32);
+                if st != IF_OK || tp_load_failed != load64(p + 112) || tp_live_empty != load64(p + 120) {
+                    return 2;
+                }
+                if if_nonce != load64(p + 40) || hd_eq(t, p + 48, 32) == 0 || hd_eq(t + 32, p + 80, 32) == 0 {
+                    return 2;
+                }
+            }
+        } else if op == PX_R_SLOT && (load64(p + 112) & 1) == 0 {
+            if exec_par_own(p + 16, p + 40, n) == k {
+                let st = state_sload(p + 16, p + 40, t);
+                if st != load64(p + 72) || px_cmp_word(st == IF_OK, t, p + 80) == 0 {
+                    return 2;
+                }
+            }
+        }
+        p = p + px_oplen(p);
+    }
+    return 1;
+}
+
+// Shard k of n: the record's writes to this process's node state as the
+// committer replays them: every account, code, commitment and destruction
+// write, and the slot writes of the keys k owns (a delta-window slot: the
+// shard's value plus the record's difference). IF_OK, else the status of
+// the write that failed.
+fn exec_par_papply(rec: u64, k: u64, n: u64) -> u64 {
+    if px_pvt == 0 {
+        px_pvt = arena_alloc(128 + 16 * 96);
+    }
+    let t = px_pvt;
+    let dk = px_pvt + 128;
+    let dn = 0;
+    let p = rec + 32;
+    while load64(p) < PX_W_DESTROY fuel 1048576 {
+        if load64(p) == PX_R_SLOT && (load64(p + 112) & 1) == 1 && dn < 16 && exec_par_own(p + 16, p + 40, n) == k {
+            state_sload(p + 16, p + 40, t);
+            let d = dk + 96 * dn;
+            ev_move(d, p + 16, 24);
+            ev_move(d + 32, p + 40, 32);
+            px_dsub(d + 64, t, p + 80, t + 64);
+            dn = dn + 1;
+        }
+        p = p + px_oplen(p);
+    }
+    let r = IF_OK;
+    while load64(p) != PX_END fuel 1048576 {
+        let op = load64(p);
+        if op == PX_W_DESTROY {
+            r = state_destroy(p + 8);
+        } else if op == PX_W_CODE {
+            r = state_set_code(p + 8, p + 40, load64(p + 32));
+        } else if op == PX_W_ACCT {
+            r = state_set_account(p + 8, load64(p + 32), p + 40, p + 72);
+        } else if op == PX_W_CC {
+            r = state_set_config_commitment(p + 8, p + 32);
+        } else if op == PX_W_SLOT && exec_par_own(p + 8, p + 32, n) == k {
+            let v = p + 64;
+            let j = 0;
+            while j < dn fuel 16 {
+                let d = dk + 96 * j;
+                if px_eq20(d, p + 8) == 1 && px_eq32(d + 32, p + 32) == 1 {
+                    px_dadd(t, p + 64, d + 64, t + 64);
+                    v = t;
+                }
+                j = j + 1;
+            }
+            r = state_sstore(p + 8, p + 32, v);
+        }
+        if r == IF_UNAVAILABLE {
+            return r;
+        }
+        p = p + px_oplen(p);
+    }
+    return IF_OK;
+}
+
 // exec_par_commit (committer): replays the record at rec when every read
 // still answers the same from the node state (an additive slot: any value
 // below 2^192): IF_OK with if_success, if_gas_used and if_logs set; else
@@ -2036,7 +2237,17 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     px_fidx = 0;
     let pw = rec + 32;
     let sh = 0;
-    if px_shk != 0 && fast == 0 && px_canary == 0 {
+    px_pseg = 0;
+    if px_shk != 0 && fast == 0 && px_canary == 0 && px_pv != 0 {
+        // pipelined: the shards' verdicts on this window position
+        let v = px_pv_wait();
+        if v == 0 {
+            return IF_INVALID;   // a shard refused it
+        }
+        if v == 1 {
+            sh = 1;
+        }
+    } else if px_shk != 0 && fast == 0 && px_canary == 0 {
         px_sh_post(rec);
         sh = px_sh_wait();
         if sh == 0 && px_shk != 0 {
@@ -2058,7 +2269,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
-        if sh == 1 && (k == PX_R_ACCT || (k == PX_R_SLOT && (load64(p + 112) & 1) == 0)) {
+        if sh == 1 && ((k == PX_R_ACCT && (px_pv == 0 || load64(p + 32) == IF_OK)) || (k == PX_R_SLOT && (load64(p + 112) & 1) == 0)) {
             k = 0;               // the shard owning the key checks it
         }
         if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1 || px_canary == 4) {
@@ -2126,6 +2337,9 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     let pt1 = px_now();
     px_c1 = px_c1 + pt1 - pt0;
+    if px_pv != 0 {
+        px_pseg = 1;             // the write log takes this record's writes as a replay
+    }
     let note = 1;
     if fast == 1 {
         // noted when a later record's reads are checked (px_pn_flush)
@@ -2211,6 +2425,10 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
             }
         }
         p = p + px_oplen(p);
+    }
+    if px_pv != 0 {
+        px_pseg = 0;
+        store64(px_pdec + 8 * px_pgk, (px_pgen << 8) | 1);
     }
     px_dirty = 1;
     px_c2 = px_c2 + px_now() - pt1;

@@ -42,6 +42,31 @@ fn exec_par_scheck(rec: u64, k: u64, n: u64) -> u64 {
     return 0;
 }
 
+var px_pseg: u64;
+var px_pgk: u64;
+var px_plgn: u64;
+var px_plgr: u64;
+
+fn exec_par_pv(vd: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_pos(gk: u64, gen: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_local(gk: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_pcheck(rec: u64, k: u64, n: u64) -> u64 {
+    return 2;
+}
+
+fn exec_par_papply(rec: u64, k: u64, n: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
 @total fn exec_par_canary(on: u64) -> u64 {
     return 0;
 }

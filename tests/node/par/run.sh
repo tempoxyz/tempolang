@@ -38,6 +38,8 @@
 #     TL_PARX_KCANARY=1 (shards that never apply the committer's log)
 #     must refuse records the committer replays otherwise (parx_kbad above
 #     the plain run's), so the shards check against the log they follow.
+#     With TL_PARX_P=1 and 3 (pipelined shards checking ahead of the
+#     committer) the same blk lines and all_ok=1201 with parx_pchk>0.
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -118,6 +120,13 @@ for k in 1 3; do
   echo "parx2 k=$k: all_ok=$ok parx_kchk=$kc parx_kbad=$kb"
   blk "$OUT/xk" | cmp -s "$OUT/yseq.blk" - || { echo "parx2 k=$k: blk lines differ from sequential"; fail=1; }
   [ "$ok" = 1201 ] && [ "${kc:-0}" -gt 0 ] || { echo "parx2 k=$k: all_ok or parx_kchk wrong"; fail=1; }
+done
+for p in 1 3; do
+  TL_PARX=2 TL_PARX_P=$p TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xpp" 2> /dev/null
+  ok=$(sum all_ok "$OUT/xpp"); pc=$(sum parx_pchk "$OUT/xpp")
+  echo "parx2 pipelined p=$p: all_ok=$ok parx_pchk=$pc parx_pref=$(sum parx_pref "$OUT/xpp")"
+  blk "$OUT/xpp" | cmp -s "$OUT/yseq.blk" - || { echo "parx2 pipelined p=$p: blk lines differ from sequential"; fail=1; }
+  [ "$ok" = 1201 ] && [ "${pc:-0}" -gt 0 ] || { echo "parx2 pipelined p=$p: all_ok or parx_pchk wrong"; fail=1; }
 done
 TL_PARX=2 TL_PARX_K=3 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_KCANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xkcan" 2> /dev/null || true
 c=$(sum parx_kbad "$OUT/xkcan")

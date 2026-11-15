@@ -130,7 +130,7 @@ var pax_dp: u64;             // 1: the verifier is pinned beside the committer's
 var pax_dwant: u64;          // set before pax_init: 1 when a verifier runs or will (drivers/node_follow.tl)
 var pax_k7: [u8; 16] = "TL_PARX_K=";
 var pax_k8: [u8; 24] = "TL_PARX_KCANARY=";
-var pax_kcan: u64;           // TL_PARX_KCANARY=1 (tests): shards never apply the committer's log
+var pax_kcan: u64;           // TL_PARX_KCANARY=1 (tests): shards never apply the committer's log; 2 (TL_PARX_P): shards accept every record unchecked
 
 // Sharded record checks (TL_PARX_K=<k>, 1 to 16; node/handler.tl
 // exec_par_sh): k more processes, forked with the workers, follow the
@@ -158,6 +158,48 @@ var pax_kl: u64;             // shards forked and running
 var pax_soff: u64;           // 1: the shards cannot follow this window
 var pax_lbl2: [u8; 48] = " parx_k= parx_kchk= parx_kbad= parx_kwait_us=";
 var pax_lbl3: [u8; 48] = " parx_kbusy_us= parx_cr_us= parx_cw_us=";
+
+// Pipelined partitioned checks (TL_PARX_P=<p>, 1 to 16; node/handler.tl
+// px_pv): p shards, forked and pinned with the workers, each own the keys
+// exec_par_own gives them (a hash of address and slot) and keep them, and
+// every account, in their own copy of the state. A shard checks records
+// ahead of the committer, up to TL_PARX_PD positions (default 64) past the
+// last one it knows decided, on its copy as if every record before were
+// replayed as recorded: the plain slot reads and the reads of existing
+// accounts it owns (exec_par_pcheck), then applies the record's writes to
+// its copy (exec_par_papply, a journal checkpoint before each), and posts
+// a verdict word for the position. The committer publishes its write log's
+// length and its position before it waits for the words (PAX_PPUB,
+// PAX_PPOS) and takes a word only when the shard had applied every write
+// that was not a replayed record's and knew every position the committer
+// ran itself; it checks the rest of the record's reads (delta-window
+// slots, missing accounts, existence, storage, commitments) and replays it.
+// The log marks a replayed record's writes (entry 6: its position, entry
+// 7: the end), so a shard skips the writes of a record it applied ahead;
+// any other write (block-level writes, a transaction the committer ran)
+// undoes what the shard applied ahead and is applied from the log; a
+// position the log never named (a replay that wrote nothing, a run that
+// wrote nothing) is decided by the committer's replayed-position words.
+// Nothing waits on a round trip per record: the shards run ahead in
+// parallel, the committer only reads their words.
+var pax_k9: [u8; 16] = "TL_PARX_P=";
+var pax_k10: [u8; 16] = "TL_PARX_PD=";
+const PAX_PPUB = 3456;       // node/handler.tl PX_PPUB: window << 32 | log bytes / 8
+const PAX_PPOS = 3464;       // window << 32 | positions decided
+var pax_pp: u64;             // 1: TL_PARX_P
+var pax_pd: u64;             // TL_PARX_PD
+var pax_pvm: u64;            // verdict words, then the replayed-position words (shared)
+var pax_seg: u64;            // committer: the replayed position the log's writes belong to, + 1
+var pax_pcp: u64;            // shard: the journal before each position it applied ahead
+var pax_pc: u64;             // shard: window positions it knows decided
+var pax_ps: u64;             // shard: positions applied (pax_pc .. pax_ps - 1 ahead)
+var pax_pblk: u64;           // shard: the position it stopped at ahead (refused or no record)
+var pax_pmode: u64;          // shard: 1 inside a replayed record's writes in the log
+var pax_prb: u64;            // shard: times it undid what it applied ahead
+var pax_pnx: u64;            // shard: records checked
+var pax_pset: u64;           // shard: pax_pnx when it last forgot its journal
+const PAX_PSET = 4096;
+var pax_lbl4: [u8; 80] = " parx_p= parx_pchk= parx_pref= parx_pwait_us= parx_pbusy_us= parx_prb=";
 
 // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write: 0 on failure.
 fn pax_shm(n: u64) -> u64 {
@@ -459,6 +501,15 @@ fn pax_init() -> u64 {
     pax_d = imp_px_getenv(b, n, bufaddr(pax_k6), 10, 1);
     let k = imp_px_getenv(b, n, bufaddr(pax_k7), 10, 0);
     pax_kcan = imp_px_getenv(b, n, bufaddr(pax_k8), 16, 0);
+    let pp = imp_px_getenv(b, n, bufaddr(pax_k9), 10, 0);
+    pax_pd = imp_px_getenv(b, n, bufaddr(pax_k10), 11, 64);
+    if pp != 0 {
+        k = pp;
+        pax_pp = 1;
+    }
+    if pax_pd == 0 {
+        pax_pd = 1;
+    }
     if k > PAX_SKMAX {
         k = PAX_SKMAX;
     }
@@ -474,8 +525,29 @@ fn pax_init() -> u64 {
     if w == 0 || state_par_settle() != 0 {
         return 0;                // (the workers need the full state)
     }
-    if pin != 0 {
+    if pin != 0 && pax_pp == 1 && k != 0 {
+        // the shards get a core each too, after the workers
+        if w + k > PAX_MAXW {
+            k = PAX_MAXW - w;
+        }
+        let np = pax_place(w + k, smt);
+        if np <= w {
+            w = np;
+            k = 0;
+        } else {
+            k = np - w;
+        }
+    } else if pin != 0 {
         w = pax_place(w, smt);
+    }
+    if pax_pp == 1 && k != 0 {
+        pax_pvm = pax_shm(8 * (PAX_SKMAX + 1) * PAX_CAP);
+        if pax_pvm == 0 {
+            k = 0;
+        }
+    }
+    if k == 0 {
+        pax_pp = 0;
     }
     let m = pax_shm(PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG);
     let s = pax_shm(2 * PAX_SSZ);
@@ -667,14 +739,22 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
             return 0;
         }
         store64(pax_tab + PAX_SSEQ, 0);
+        store64(pax_tab + PAX_PPUB, 0);
+        store64(pax_tab + PAX_PPOS, 0);
         exec_par_sh(0, pax_tab, 1);
         let k = 0;
         while k < pax_k fuel PAX_SKMAX {
             store64(pax_tab + PAX_SVER + 64 * k, 0);
             store64(pax_tab + PAX_SVER + 64 * k + 16, 0);
+            store64(pax_tab + PAX_SVER + 64 * k + 24, 0);
+            store64(pax_tab + PAX_SVER + 64 * k + 32, 0);
             store64(pax_tab + PAX_SACK + 64 * k, ng - 1);
             let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
             if pid == 0 {
+                if pax_pp == 1 {
+                    pax_pinw(pax_w + k);
+                    pax_pshard(k, ng);
+                }
                 pax_shard(k, ng);
             }
             if slt(pid, 0) == 1 {
@@ -684,6 +764,9 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
             k = k + 1;
         }
         pax_kl = k;
+        if pax_pp == 1 {
+            exec_par_pv(pax_pvm);
+        }
         if k < pax_k {
             pax_stop();
             return 0;
@@ -696,6 +779,9 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
     pax_wl = 1;
     pax_lp = p;
     pax_ln = 0;
+    pax_seg = 0;
+    px_plgn = 0;
+    px_plgr = 0;
     pax_lb = PAX_NONE;
     pax_lbad = 0;
     pax_soff = 0;
@@ -777,6 +863,12 @@ fn pax_after() -> u64 {
         } else {
             pax_g = pax_g + imp_pa_n;
             pax_i = pax_i + 1;
+            if pax_i >= pax_cnt && pax_pp == 1 {
+                // every position of the window decided, with the log
+                // that holds them (a shard ends the window once it is final)
+                store64(pax_tab + PAX_PPUB, (pax_gen << 32) | (pax_ln >> 3));
+                store64(pax_tab + PAX_PPOS, (pax_gen << 32) | pax_g);
+            }
         }
     }
     if pax_i >= pax_cnt {
@@ -794,6 +886,22 @@ fn pax_after() -> u64 {
 // shard only between the committer's post and its verdict, when the
 // committer writes nothing).
 fn pax_lg_put(kind: u64, len: u64) -> u64 {
+    if pax_pp == 1 {
+        // TL_PARX_P: a replayed record's writes follow its marker
+        if px_pseg == 1 {
+            if pax_seg != px_pgk + 1 {
+                if pax_lg_raw(6, 24, px_pgk) == 0 {
+                    return 0;
+                }
+                pax_seg = px_pgk + 1;
+            }
+        } else if pax_seg != 0 {
+            if pax_lg_raw(7, 16, 0) == 0 {
+                return 0;
+            }
+            pax_seg = 0;
+        }
+    }
     if pax_ln + len > PAX_LOGCAP {
         pax_lbad = 1;
         pax_wl = 0;
@@ -804,8 +912,34 @@ fn pax_lg_put(kind: u64, len: u64) -> u64 {
     store64(e, kind);
     store64(e + 8, len);
     pax_ln = pax_ln + len;
-    store64(pax_tab + PAX_SREQ + 8, pax_ln);
+    if pax_pp == 0 {
+        store64(pax_tab + PAX_SREQ + 8, pax_ln);
+    }
+    px_plgn = pax_ln;
+    if px_pseg == 0 {
+        px_plgr = pax_ln;
+    }
     return e;
+}
+
+// A marker entry (TL_PARX_P): 6 a replayed record's position x, 7 the end
+// of its writes. 0 when the log is full.
+fn pax_lg_raw(kind: u64, len: u64, x: u64) -> u64 {
+    if pax_ln + len > PAX_LOGCAP {
+        pax_lbad = 1;
+        pax_wl = 0;
+        pax_soff_now();
+        return 0;
+    }
+    let e = pax_lgm + pax_lp * PAX_LOGCAP + pax_ln;
+    store64(e, kind);
+    store64(e + 8, len);
+    if len > 16 {
+        store64(e + 16, x);
+    }
+    pax_ln = pax_ln + len;
+    px_plgn = pax_ln;
+    return 1;
 }
 
 fn pax_lg_begin(r: u64) -> u64 {
@@ -832,6 +966,9 @@ fn pax_lg_abort() -> u64 {
     }
     pax_ln = c;
     store64(pax_tab + PAX_SREQ + 8, pax_ln);
+    pax_seg = 0;
+    px_plgn = pax_ln;
+    px_plgr = pax_ln;
     pax_lb = PAX_NONE;
     return 0;
 }
@@ -991,6 +1128,269 @@ fn pax_shard(k: u64, g0: u64) -> u64 {
                 syscall6(24, 0, 0, 0, 0, 0, 0);
             }
         }
+    }
+    return 0;
+}
+
+// ---- pipelined shards (TL_PARX_P) ----
+
+// Shard: gives up (the committer sees it exit and checks every read itself).
+var pax_pmsg: [u8; 16] = "parx_pfail 000\n";
+
+fn pax_pfail(why: u64) -> u64 {
+    store8(bufaddr(pax_pmsg) + 11, 48 + (why / 100) % 10);
+    store8(bufaddr(pax_pmsg) + 12, 48 + (why / 10) % 10);
+    store8(bufaddr(pax_pmsg) + 13, 48 + why % 10);
+    syscall6(1, 2, bufaddr(pax_pmsg), 15, 0, 0, 0);
+    syscall6(231, 1, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Shard: undoes what it applied ahead of the decided positions.
+fn pax_prev() -> u64 {
+    if pax_ps > pax_pc {
+        state_revert(load64(pax_pcp + 8 * pax_pc));
+        pax_ps = pax_pc;
+        pax_prb = pax_prb + 1;
+    }
+    pax_pblk = PAX_NONE;
+    return 0;
+}
+
+// Shard k: the record of window g at position j applied to its copy
+// without a check (the committer replayed it).
+fn pax_papp(k: u64, g: u64, j: u64) -> u64 {
+    let h = pax_tab + PAX_HDR0 + PX_HDR * j;
+    let st = load64(h);
+    if (st >> 8) != g || (st & 255) != 1 {
+        pax_pfail(1);
+    }
+    if exec_par_papply(pax_tab + load64(h + 8), k, pax_k) != IF_OK {
+        pax_pfail(2);
+    }
+    return 0;
+}
+
+// Shard k: positions of window g below j are decided. A replayed one it
+// applied ahead stays, one it did not is applied now; one the committer
+// ran itself (its writes, if any, came as other log entries) undoes what
+// was applied from it on.
+fn pax_psettle(k: u64, g: u64, j: u64) -> u64 {
+    let dec = pax_pvm + 8 * PAX_SKMAX * PAX_CAP;
+    while pax_pc < j fuel 18446744073709551615 {
+        let pos = pax_pc;
+        if load64(dec + 8 * pos) == ((g << 8) | 1) {
+            if pos >= pax_ps {
+                pax_papp(k, g, pos);
+                pax_ps = pos + 1;
+            }
+        } else {
+            if pos < pax_ps {
+                state_revert(load64(pax_pcp + 8 * pos));
+                pax_prb = pax_prb + 1;
+            }
+            pax_ps = pos + 1;
+        }
+        pax_pc = pos + 1;
+    }
+    if pax_pblk != PAX_NONE && pax_pblk < pax_pc {
+        pax_pblk = PAX_NONE;
+    }
+    return 0;
+}
+
+// Shard k: entry e of the committer's log, not a replayed record's, to its
+// copy: every account-level entry, the slot entries of the keys it owns.
+fn pax_plog(k: u64, e: u64) -> u64 {
+    let op = load64(e);
+    let r = IF_OK;
+    if op == 2 {
+        if exec_par_own(e + 16, e + 40, pax_k) == k {
+            r = state_sstore(e + 16, e + 40, e + 72);
+        }
+    } else if op == 1 {
+        r = state_set_account(e + 16, load64(e + 40), e + 48, e + 80);
+    } else if op == 3 {
+        r = state_set_code(e + 16, e + 48, load64(e + 40));
+    } else if op == 4 {
+        r = state_set_config_commitment(e + 16, e + 40);
+    } else if op == 5 {
+        r = state_destroy(e + 16);
+    }
+    if r == IF_UNAVAILABLE {
+        pax_pfail(3);
+    }
+    return 0;
+}
+
+// Shard k: window g's log lb from off to n; the new offset.
+fn pax_pcons(k: u64, g: u64, lb: u64, off: u64, n: u64) -> u64 {
+    while off < n fuel 18446744073709551615 {
+        let e = lb + off;
+        let op = load64(e);
+        if op == 6 {
+            let j = load64(e + 16);
+            pax_psettle(k, g, j);
+            if pax_pc != j {
+                pax_pfail(4);
+            }
+            if pax_ps == j {
+                pax_papp(k, g, j);
+                pax_ps = j + 1;
+            }
+            pax_pc = j + 1;
+            if pax_pblk != PAX_NONE && pax_pblk < pax_pc {
+                pax_pblk = PAX_NONE;
+            }
+            pax_pmode = 1;           // its writes: what the record wrote
+        } else if op == 7 {
+            pax_pmode = 0;
+        } else if pax_pmode == 0 && op >= 1 && op <= 5 {
+            pax_prev();
+            pax_plog(k, e);
+        }
+        let l = load64(e + 8);
+        if l == 0 {
+            pax_pfail(5);
+        }
+        off = off + l;
+    }
+    return off;
+}
+
+// Shard k over window g until its log is final and applied.
+fn pax_pwin(k: u64, g: u64) -> u64 {
+    let p = g % 2;
+    let lb = pax_lgm + p * PAX_LOGCAP;
+    state_begin_block(0, 0);
+    pax_pc = 0;
+    pax_ps = 0;
+    pax_pblk = PAX_NONE;
+    pax_pmode = 0;
+    let off = 0;
+    let i = 0;
+    let vw = pax_pvm + 8 * k * PAX_CAP;
+    let tag = (g & 32767) << 2;
+    let sv = pax_tab + PAX_SVER + 64 * k;
+    let cap = PAX_CAP;           // window positions (the headers)
+    while 1 == 1 fuel 18446744073709551615 {
+        let fin = 0;
+        if load64(pax_tab + PAX_FIN) + 1 >= g + 1 {
+            fin = 1;
+        }
+        let pos = load64(pax_tab + PAX_PPOS);
+        let pub = load64(pax_tab + PAX_PPUB);
+        let kc = 0;
+        if (pos >> 32) == g {
+            kc = pos & 4294967295;
+        }
+        let n = off;
+        if (pub >> 32) == g && ((pub & 4294967295) << 3) > off {
+            n = (pub & 4294967295) << 3;
+        }
+        if fin == 1 {
+            n = load64(pax_tab + PAX_LOGN + 8 * p);
+            if off > n {
+                pax_pfail(6);         // the log was cut (an aborted block)
+            }
+        }
+        let t0 = 0;
+        if imp_px_tim != 0 {
+            t0 = imp_px_us();
+        }
+        let busy = 0;
+        if off < n {
+            off = pax_pcons(k, g, lb, off, n);
+            busy = 1;
+        }
+        if kc > pax_pc {
+            pax_psettle(k, g, kc);
+            busy = 1;
+        }
+        if fin == 1 && off >= n {
+            pax_prev();
+            break;
+        }
+        if pax_ps == pax_pc && pax_pnx - pax_pset > PAX_PSET {
+            // nothing applied ahead: forget the journal (and the dirty
+            // marks) so far, which the window would otherwise fill
+            state_par_settle();
+            state_begin_block(0, 0);
+            pax_pset = pax_pnx;
+        }
+        if pax_pblk == PAX_NONE && pax_ps < pax_pc + pax_pd && pax_ps < cap {
+            let h = pax_tab + PAX_HDR0 + PX_HDR * pax_ps;
+            let st = load64(h);
+            if (st >> 8) == g {
+                if (st & 255) == 1 {
+                    store64(pax_pcp + 8 * pax_ps, state_checkpoint());
+                    let rec = pax_tab + load64(h + 8);
+                    let r = exec_par_pcheck(rec, k, pax_k);
+                    if pax_kcan == 2 {
+                        r = 1;           // canary: every record accepted unchecked
+                    }
+                    pax_pnx = pax_pnx + 1;
+                    store64(vw + 8 * pax_ps, ((off >> 3) << 36) | (pax_pc << 17) | tag | r);
+                    if r == 1 {
+                        if exec_par_papply(rec, k, pax_k) != IF_OK {
+                            pax_pfail(7);
+                        }
+                        pax_ps = pax_ps + 1;
+                    } else {
+                        pax_pblk = pax_ps;
+                    }
+                } else {
+                    pax_pblk = pax_ps;   // the committer runs it
+                }
+                busy = 1;
+            }
+        }
+        if busy == 1 {
+            i = 0;
+            if t0 != 0 {
+                store64(sv + 16, load64(sv + 16) + imp_px_us() - t0);
+            }
+        } else {
+            // spin on this core, with a short delay between looks so the
+            // polling does not keep pulling the lines the workers and the
+            // committer write (headers, log words); a sched_yield would
+            // hand the core away and add its wake-up to every verdict.
+            // The quit word every 2^16 rounds.
+            i = i + 1;
+            let z = 0;
+            while z < 128 fuel 128 {
+                z = z + 1;
+            }
+            if (i & 65535) == 0 {
+                pax_quit();
+            }
+        }
+    }
+    store64(sv + 24, pax_prb);
+    store64(sv + 32, pax_pnx);
+    state_par_settle();
+    return 0;
+}
+
+// Pipelined shard k (forked for window g0) until the committer ends it.
+fn pax_pshard(k: u64, g0: u64) -> u64 {
+    if_txquiet = 1;
+    pax_wl = 0;
+    n_out = 0;
+    exec_par_sh(0, 0, 1);
+    exec_par_pv(0);
+    pax_pcp = mmap(8 * PAX_CAP);
+    let g = g0;
+    while 1 == 1 fuel 18446744073709551615 {
+        let i = 0;
+        while load64(pax_tab + PAX_GEN) < g fuel 18446744073709551615 {
+            pax_quit();
+            pax_nap(i);
+            i = i + 1;
+        }
+        pax_pwin(k, g);
+        store64(pax_tab + PAX_SACK + 64 * k, g);
+        g = g + 1;
     }
     return 0;
 }
@@ -1318,7 +1718,33 @@ fn pax_summary() -> u64 {
     put_num(pax_forks);
     imp_px_put(s + 105, 14);
     put_num(pax_w);
-    if pax_k != 0 {
+    if pax_pp == 1 {
+        let q = bufaddr(pax_lbl4);
+        imp_px_put(q, 8);
+        put_num(pax_k);
+        imp_px_put(q + 8, 11);
+        put_num(exec_par_stat(10));
+        imp_px_put(q + 19, 11);
+        put_num(exec_par_stat(11));
+        imp_px_put(q + 30, 15);
+        put_num(exec_par_stat(12));
+        // TL_PAR_TIME: the busiest shard; times shards undid work ahead
+        let b = 0;
+        let rb = 0;
+        let j = 0;
+        while j < pax_k fuel PAX_SKMAX {
+            let x = load64(pax_tab + PAX_SVER + 64 * j + 16);
+            if x > b {
+                b = x;
+            }
+            rb = rb + load64(pax_tab + PAX_SVER + 64 * j + 24);
+            j = j + 1;
+        }
+        imp_px_put(q + 45, 15);
+        put_num(b);
+        imp_px_put(q + 60, 10);
+        put_num(rb);
+    } else if pax_k != 0 {
         let t = bufaddr(pax_lbl2);
         imp_px_put(t, 8);
         put_num(pax_k);

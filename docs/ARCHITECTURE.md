@@ -3682,6 +3682,55 @@ with one shard and 20.4 with two: a shard is busy 9.2 and 7.0 us a record
 (the account entries every shard applies, its own cold copy of the state)
 and the hand-off adds the rest, so TL_PARX_K stays off by default.
 
+Pipelined partitioned checks (TL_PARX_P=<p>, 1 to 16; exec/par_ahead.tl
+pax_pshard, node/handler.tl px_pv) take the round trip out. The p shards
+are forked and pinned with the workers (each on a core of its own, after
+the workers'); shard s owns the slots exec_par_own gives it and keeps
+them, and every account, in its own copy of the state. It checks records
+ahead of the committer, up to TL_PARX_PD positions (default 64) past the
+last one it knows decided, on its copy as if every record before were
+replayed as recorded: the plain slot reads and the reads of existing
+accounts it owns (exec_par_pcheck), then applies the record's writes to its
+copy (exec_par_papply: account-level writes all, slots its own, a
+delta-window slot as its value plus the record's difference) behind a
+journal checkpoint, and posts one verdict word per window position: accept
+or refuse, the window, the positions it knew decided and the bytes of the
+committer's log it had applied. Before it waits for a record's words the
+committer publishes its log's length and its position; it takes a word
+only when the shard had applied every log write that was not a replayed
+record's and knew of every position the committer ran itself, then checks
+the rest (delta-window slots, missing accounts, existence, storage,
+commitments) and replays. The log marks a replayed record's writes (entry
+6, its position, and 7 at the end), so a shard skips the writes of a record
+it applied ahead; any other write (block-level writes, a transaction the
+committer ran) undoes what it applied ahead and is applied from the log,
+and a position the log never named is settled by the committer's
+replayed-position words (a replay that wrote nothing stays, anything else
+is undone). A shard forgets its journal whenever nothing is applied ahead
+(every 4,096 records at most), and gives up (exits: the committer then
+checks every read) on anything it cannot follow. The committer's
+delta-window slots are written at once (no px_fd) while shards run.
+tests/node/par/run.sh imports the mixed devnet run with TL_PARX_P=1 and 3:
+blk lines identical, all_ok=1201. That run's conflicts that matter are all
+caught by the committer's own checks (shards that accept every record,
+TL_PARX_KCANARY=2, still give all_ok=1201: the 126 records only they refuse
+differ in the nonce of an account the transaction does not depend on), so
+it has no shard canary. Moderato 350001-352000 on the loaded 5-core Hand,
+waiting for records (TL_PARX_WAIT=1, TL_PAR_TIME=1): with one shard the
+committer's own read checks fall from 11.2 to 3.4 us a record (11.5 us
+measured, 8.0 of it waiting for the verdict) while the shard, doing every
+check alone, is busy 13.5 us a record; the busiest of 1, 2 and 3 shards is
+busy 22, 17.5 and 14.5 us a record with one worker (about 10 us a record
+every shard pays: the account writes, the record walks, the checkpoints,
+its cold copy). Replay at 4 and 5 CPUs, every root checked, interleaved,
+2 rounds (3,000 blocks), main's TL_PARX=2 and 3 against TL_PARX=1 and 2
+plus one shard: 1,336/2,643 against 1,035/2,090 Mgas/s at 4 CPUs,
+2,295/2,616 against 2,213/2,307 at 5: on this Hand the committer runs
+most transactions itself (parx_run above 200,000 of 239,253) because the
+workers are the limit, and a shard takes a worker's core. The shards only
+pay where the committer is the limit (8 cores and up on the 48-core box),
+so TL_PARX_P stays off by default.
+
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
 once all of them ran their transactions, lists the keys its records wrote
