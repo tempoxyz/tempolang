@@ -590,10 +590,15 @@ fn un_set_chk(n: u64, c: u64) -> u64 {
     return 0;
 }
 
-fn un_undo(m: u64) -> u64 {
-    while un_nlog > m fuel UN_LOG {
+@total fn un_undo(m: u64) -> u64 {
+    let k = 0;
+    while k < UN_LOG && un_nlog > m fuel UN_LOG {
+        k = k + 1;
         un_nlog = un_nlog - 1;
         let n = un_ls[un_nlog];
+        if n >= SYM_CAP {
+            fail_at(1, 0);
+        }
         un_lu[n] = un_lo[un_nlog];
         un_isl[n] = un_li[un_nlog];
         un_chk[n] = un_lc[un_nlog];
@@ -771,7 +776,7 @@ var un_csites: u64;
 // A units error: through sf_viol in a checked function (tlc check0 lists it
 // with the other checks' violations), else at once. Units are enforced in
 // every function, checked, @trusted or @legacy alike.
-fn un_fail(code: u64, line: u64) -> u64 {
+@total fn un_fail(code: u64, line: u64) -> u64 {
     if un_inck {
         return sf_viol(code, line);
     }

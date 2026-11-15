@@ -1672,10 +1672,15 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     return 0;
 }
 
-fn sf_undo(m: u64) -> u64 {
-    while sf_nlg > m fuel SF_LOG {
+@total fn sf_undo(m: u64) -> u64 {
+    let k = 0;
+    while k < SF_LOG && sf_nlg > m fuel SF_LOG {
+        k = k + 1;
         sf_nlg = sf_nlg - 1;
         let s = sf_lgs[sf_nlg];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         sf_loc[s] = sf_lgl[sf_nlg];
         sf_vlo[s] = sf_lglo[sf_nlg];
         sf_vhi[s] = sf_lghi[sf_nlg];
@@ -2008,9 +2013,9 @@ fn sf_infer_ranges() -> u64 {
 }
 
 // Every local assigned or declared in tokens s..e loses its facts.
-fn sf_havoc(s: u64, e: u64) -> u64 {
+@total fn sf_havoc(s: u64, e: u64) -> u64 {
     let t = s;
-    while t < e fuel MAX_TOK {
+    while t < e && t < T0_TOK1 fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && t > 0 {
             let x = tok_val[t];
             if x >= SYM_CAP {
@@ -2018,7 +2023,11 @@ fn sf_havoc(s: u64, e: u64) -> u64 {
             }
             if sf_loc[x] == 3 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) {
                 sf_set(x, 3, 0, sf_ghi(x));
-                sf_ver[x] = sf_ver[x] + 1;
+                let v = sf_ver[x];
+                if v >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                sf_ver[x] = v + 1;
             } else if sf_loc[x] != 0 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
                 sf_assign(x, 0, cy_hi(x));
             }
@@ -3399,7 +3408,7 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
 // local of a top-level-or-nested "x = ..." there goes on the sf_wx stack
 // with its interval at the block's end, or the empty one when the block
 // always leaves (x).
-fn sf_ij_add(b: u64, e: u64, x: u64) -> u64 {
+@total fn sf_ij_add(b: u64, e: u64, x: u64) -> u64 {
     let w0 = sf_nwx;
     let t = b;
     if t == 0 || e > MAX_TOK {
@@ -3435,7 +3444,7 @@ fn sf_ij_add(b: u64, e: u64, x: u64) -> u64 {
 
 // Widen each joined interval from w0 on by the local's interval here, the
 // end of the if's other path, unless that path always leaves (x).
-fn sf_ij_join(w0: u64, x: u64) -> u64 {
+@total fn sf_ij_join(w0: u64, x: u64) -> u64 {
     if x {
         return 0;
     }
@@ -3460,7 +3469,7 @@ fn sf_ij_join(w0: u64, x: u64) -> u64 {
 // After the if's havoc (tokens b..e): each joined local gets its join met
 // with what it has now, except one a let in b..e declares (a block's own
 // local of the same name), then the stack drops back to w0.
-fn sf_ij_set(w0: u64, b: u64, e: u64) -> u64 {
+@total fn sf_ij_set(w0: u64, b: u64, e: u64) -> u64 {
     let t = b;
     if e > MAX_TOK - 1 {
         fail_at(1, 0);
