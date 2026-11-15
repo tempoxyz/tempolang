@@ -1600,7 +1600,7 @@ fn bt_import(p: u64, n: u64) -> u64 {
 // Loads pre and the genesis block; 0 or BE_GENESIS.
 fn bt_genesis() -> u64 {
     sx_reset();
-    bz_st_load_pre(j_get(bt_test, K_PRE));
+    st_load_pre(j_get(bt_test, K_PRE));
     bt_zero(bt_ring, 256 * 32);
     let g = j_get(bt_test, BK_GENESIS);
     if g == 0 {
@@ -1626,12 +1626,12 @@ fn bt_genesis() -> u64 {
 }
 
 fn bt_line(kind: u64) -> u64 {
-    bz_st_head(kind);
+    st_head(kind);
     return 0;
 }
 
 fn bt_fail_line(blk: u64, e: u64) -> u64 {
-    bz_st_head(1);
+    st_head(1);
     if blk != 18446744073709551615 {
         put_s(' ', 'b', 'l', 'o');
         put_s('c', 'k', ' ', 0);
@@ -1687,7 +1687,7 @@ fn bt_run_test(test: u64) -> u64 {
                 put_s('C', 'T', ' ', 0);
                 j_put_str(st_bt);
                 put(' ');
-                bz_st_put_name();
+                st_put_name();
                 put_s(' ', 'b', 'l', 'o');
                 put_s('c', 'k', ' ', 0);
                 put_num(b);
@@ -1704,7 +1704,7 @@ fn bt_run_test(test: u64) -> u64 {
         } else {
             if bad != 0 {
                 if bt_err == BE_UNSUPPORTED {
-                    bz_st_head(2);
+                    st_head(2);
                     put(' ');
                     bt_msg(BE_UNSUPPORTED);
                     put(' ');
@@ -1745,7 +1745,7 @@ fn bt_run_test(test: u64) -> u64 {
     }
     let ps = j_get(test, BK_POST);
     if ps != 0 {
-        if bz_st_compare(ps) {
+        if st_compare(ps) {
             bt_fail = wadd(bt_fail, 1);
             return 1;
         }
@@ -1762,7 +1762,7 @@ fn bt_run_test(test: u64) -> u64 {
             return bt_fail_line(18446744073709551615, BE_POSTHASH);
         }
     }
-    bz_st_head(0);
+    st_head(0);
     st_end();
     bt_pass = wadd(bt_pass, 1);
     if bt_mode_mut {
@@ -1775,7 +1775,7 @@ fn bt_main() -> u64 {
     exec_init();
     er_init();
     j_init();
-    bz_st_names_init();
+    st_names_init();
     bt_names_init();
     st_t0 = w_new();
     st_t1 = w_new();
@@ -1866,7 +1866,7 @@ fn bt_main() -> u64 {
     bt_zero(bt_mzero, 64);
     let count = 0;
     if argc() > 1 {
-        bz_st_argv(1);
+        st_argv(1);
         if st_ld8(st_t0, 32, 0) == 'w' {
             bt_why = 1;
         } else if st_ld8(st_t0, 32, 0) == 'm' {
@@ -1892,7 +1892,7 @@ fn bt_main() -> u64 {
                 cases = wadd(cases, 1);
             }
         } else if ok == 0 {
-            bz_st_head(2);
+            st_head(2);
             put(' ');
             bt_msg(BE_NETWORK);
             st_end();
@@ -2204,13 +2204,13 @@ fn bt_mutants() -> u64 {
                 put_s('N', 'T', ' ', 0);
                 j_put_str(st_bt);
                 put(' ');
-                bz_st_put_name();
+                st_put_name();
                 put(' ');
                 put_num(m);
                 put_s(' ', 'o', 'k', 0);
                 st_end();
             } else {
-                bz_st_head(1);
+                st_head(1);
                 put_s(' ', 'm', 'u', 't');
                 put_s('a', 'n', 't', ' ');
                 put_num(m);
@@ -2293,30 +2293,6 @@ fn bt_mutants() -> u64 {
 
 @trusted("crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst") fn bz_sha256_to(src: u64, n: u64, dst: u64) -> u64 {
     return sha256_to(src, n, dst);
-}
-
-@trusted("statetest.tl's st_argv, not checked yet: copies argv[i] into st_t0") fn bz_st_argv(i: u64) -> u64 {
-    return st_argv(i);
-}
-
-@trusted("statetest.tl's st_compare, not checked yet: compares the post state; 1 on a difference") fn bz_st_compare(state: u64) -> u64 {
-    return st_compare(state);
-}
-
-@trusted("statetest.tl's st_head, not checked yet: prints a result line's head") fn bz_st_head(kind: u64) -> u64 {
-    return st_head(kind);
-}
-
-@trusted("statetest.tl's st_load_pre, not checked yet: loads the pre state") fn bz_st_load_pre(pre: u64) -> u64 {
-    return st_load_pre(pre);
-}
-
-@trusted("statetest.tl's st_names_init, not checked yet: adds the fixture key names once") fn bz_st_names_init() -> u64 {
-    return st_names_init();
-}
-
-@trusted("statetest.tl's st_put_name, not checked yet: prints the test's name") fn bz_st_put_name() -> u64 {
-    return st_put_name();
 }
 
 @trusted("arena_alloc halts when the arena is full") fn bz_arena_alloc(n: u64) -> u64 {
