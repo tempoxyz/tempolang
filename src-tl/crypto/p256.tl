@@ -44,6 +44,7 @@
 
 const P2_M32 = 4294967295;
 const P2_LIMBS = 4096;
+const P2_NS = P2_LIMBS / 8;   // p2f slots
 
 // Constant slots.
 const P2_P = 0;
@@ -63,11 +64,12 @@ const P2_U1 = 22;
 const P2_U2 = 23;
 const P2_T3 = 26;
 
-var p2f: [u64; P2_LIMBS];
-var p2_naf: [u64; 528];
+@range(P2_M32) var p2f: [u64; P2_LIMBS];
+@range(1023) var p2_naf: [u64; 528];
 var p2_ready: u64;
 var p2_nver: u64;
 
+@pre(d < P2_NS && l0 <= P2_M32 && l1 <= P2_M32 && l2 <= P2_M32 && l3 <= P2_M32 && l4 <= P2_M32 && l5 <= P2_M32 && l6 <= P2_M32 && l7 <= P2_M32)
 fn p2_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, l7: u64) -> u64 {
     p2f[d * 8] = l0;
     p2f[d * 8 + 1] = l1;
@@ -97,6 +99,7 @@ fn p2_init() -> u64 {
 
 // ---- limb helpers ----
 
+@pre(d < P2_NS && a < P2_NS)
 fn p2_copy(d: u64, a: u64) -> u64 {
     p2f[d * 8 + 0] = p2f[a * 8 + 0];
     p2f[d * 8 + 1] = p2f[a * 8 + 1];
@@ -109,6 +112,7 @@ fn p2_copy(d: u64, a: u64) -> u64 {
     return 0;
 }
 
+@pre(a < P2_NS)
 fn p2_iszero(a: u64) -> u64 {
     if (p2f[a * 8 + 0] | p2f[a * 8 + 1] | p2f[a * 8 + 2] | p2f[a * 8 + 3] | p2f[a * 8 + 4] | p2f[a * 8 + 5] | p2f[a * 8 + 6] | p2f[a * 8 + 7]) == 0 {
         return 1;
@@ -116,6 +120,7 @@ fn p2_iszero(a: u64) -> u64 {
     return 0;
 }
 
+@pre(a < P2_NS && b < P2_NS)
 fn p2_eq(a: u64, b: u64) -> u64 {
     if ((p2f[a * 8 + 0] ^ p2f[b * 8 + 0]) | (p2f[a * 8 + 1] ^ p2f[b * 8 + 1]) | (p2f[a * 8 + 2] ^ p2f[b * 8 + 2]) | (p2f[a * 8 + 3] ^ p2f[b * 8 + 3]) | (p2f[a * 8 + 4] ^ p2f[b * 8 + 4]) | (p2f[a * 8 + 5] ^ p2f[b * 8 + 5]) | (p2f[a * 8 + 6] ^ p2f[b * 8 + 6]) | (p2f[a * 8 + 7] ^ p2f[b * 8 + 7])) == 0 {
         return 1;
@@ -124,6 +129,7 @@ fn p2_eq(a: u64, b: u64) -> u64 {
 }
 
 // 1 if a < b as 256-bit integers.
+@pre(a < P2_NS && b < P2_NS)
 fn p2_lt(a: u64, b: u64) -> u64 {
     let i = 8;
     while i > 0 fuel 8 {
@@ -141,6 +147,7 @@ fn p2_lt(a: u64, b: u64) -> u64 {
 }
 
 // d = a + b mod m (a, b < m).
+@pre(d < P2_NS && a < P2_NS && b < P2_NS && m < P2_NS)
 fn p2_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
     let a0 = p2f[a * 8 + 0];
     let a1 = p2f[a * 8 + 1];
@@ -224,6 +231,7 @@ fn p2_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
 
 
 // d = a - b mod m (a, b < m).
+@pre(d < P2_NS && a < P2_NS && b < P2_NS && m < P2_NS)
 fn p2_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
     let a0 = p2f[a * 8 + 0];
     let a1 = p2f[a * 8 + 1];
@@ -328,12 +336,14 @@ const P6_GZ = 320;   // p6_init: Z of (2j + 1) G
 const P6_GP = 384;   // p6_init: prefix products of those Z
 const P2_GWIN = 8;
 
+const P6_NS = 2768;   // p6v slots (11072 words)
 var p6v: [u64; 11072];  // slots 448..451 are free for drivers
 var p6_ready: u64;
 var p6_inf: u64;
 
 // d = a * b * 2^-256 mod p (a, b < p; d may alias a or b).
 // ct-public: d a b
+@pre(d < P6_NS && a < P6_NS && b < P6_NS)
 fn ct_p6_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = p6v[a * 4 + 0];
     let a1 = p6v[a * 4 + 1];
@@ -524,6 +534,7 @@ fn ct_p6_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a^2 * 2^-256 mod p (a < p).
 // ct-public: d a
+@pre(d < P6_NS && a < P6_NS)
 fn ct_p6_sqr(d: u64, a: u64) -> u64 {
     let a0 = p6v[a * 4 + 0];
     let a1 = p6v[a * 4 + 1];
@@ -676,6 +687,7 @@ fn ct_p6_sqr(d: u64, a: u64) -> u64 {
 
 // d = a + b mod p (a, b < p).
 // ct-public: d a b
+@pre(d < P6_NS && a < P6_NS && b < P6_NS)
 fn ct_p6_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = p6v[a * 4 + 0];
     let a1 = p6v[a * 4 + 1];
@@ -706,6 +718,7 @@ fn ct_p6_add(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a - b mod p (a, b < p).
 // ct-public: d a b
+@pre(d < P6_NS && a < P6_NS && b < P6_NS)
 fn ct_p6_sub(d: u64, a: u64, b: u64) -> u64 {
     let a0 = p6v[a * 4 + 0];
     let a1 = p6v[a * 4 + 1];
@@ -736,6 +749,7 @@ fn ct_p6_sub(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a.
 // ct-public: d a
+@pre(d < P6_NS && a < P6_NS)
 fn ct_p6_copy(d: u64, a: u64) -> u64 {
     let a0 = p6v[a * 4 + 0];
     let a1 = p6v[a * 4 + 1];
@@ -750,6 +764,7 @@ fn ct_p6_copy(d: u64, a: u64) -> u64 {
 
 // d = -a mod p.
 // ct-public: d a
+@pre(d < P6_NS && a < P6_NS)
 fn ct_p6_neg(d: u64, a: u64) -> u64 {
     ct_p6_sub(d, P6_ZERO, a);
     return 0;
@@ -2544,6 +2559,7 @@ fn p6_addtail() -> u64 {
 }
 
 // P6_ACC += the affine point (x, y) (add-1998-cmo-2 with Z2 = 1, 8M + 3S).
+@pre(x < P6_NS && y < P6_NS)
 fn p6_madd(x: u64, y: u64) -> u64 {
     if p6_inf == 1 {
         ct_p6_copy(P6_ACC, x);
@@ -2572,6 +2588,7 @@ fn p6_madd(x: u64, y: u64) -> u64 {
 }
 
 // P6_ACC += the Jacobian point (x, y, z) (add-1998-cmo-2, 12M + 4S).
+@pre(x < P6_NS && y < P6_NS && z < P6_NS)
 fn p6_jadd(x: u64, y: u64, z: u64) -> u64 {
     if p6_inf == 1 {
         ct_p6_copy(P6_ACC, x);
@@ -3088,6 +3105,7 @@ fn p6_u1u2(u1: u64, u2: u64, e: u64, r: u64, s: u64) -> u64 {
     return 0;
 }
 
+@pre(a < P2_NS && k < 256)
 fn p2_bit(a: u64, k: u64) -> u64 {
     return (p2f[a * 8 + (k >> 5)] >> (k & 31)) & 1;
 }
@@ -3095,6 +3113,7 @@ fn p2_bit(a: u64, k: u64) -> u64 {
 // ---- u1 G + u2 Q ----
 
 // Bits [bit, bit + now) of slot a (now <= 8); zeros past bit 255.
+@pre(a < P2_NS && bit < 256 && now <= 8)
 fn p2_bits(a: u64, bit: u64, now: u64) -> u64 {
     let li = bit >> 5;
     let lo = p2f[a * 8 + li];
@@ -3107,6 +3126,7 @@ fn p2_bits(a: u64, bit: u64, now: u64) -> u64 {
 
 // wNAF of the 256-bit slot a with window w into p2_naf[264 * which ..]:
 // 0, or 2 * |digit| + (1 if digit < 0) at bit i (i <= 256).
+@pre(which < 2 && a < P2_NS && w >= 1 && w <= 8)
 fn p2_wnaf(which: u64, a: u64, w: u64) -> u64 {
     let base = 264 * which;
     let i = 0;
@@ -3116,23 +3136,28 @@ fn p2_wnaf(which: u64, a: u64, w: u64) -> u64 {
     }
     let carry = 0;
     let bit = 0;
-    while bit < 256 fuel 512 {
+    // Each pass steps bit by at least 1, so it counts the passes for the fuel.
+    let it = 0;
+    while it < 256 && bit < 256 fuel 256 {
+        it = it + 1;
         if p2_bits(a, bit, 1) == carry {
             bit = bit + 1;
-            continue;
+        } else {
+            // now <= w <= 8; past the end it is 256 - bit < w.
+            let now = w;
+            if now > 256 - bit {
+                now = ((255 - bit) & 7) + 1;
+            }
+            let word = (p2_bits(a, bit, now) & 255) + carry;
+            carry = (word >> (w - 1)) & 1;
+            let code = word * 2;
+            let full = 1 << w;
+            if carry == 1 && word <= full {
+                code = (full - word) * 2 + 1;
+            }
+            p2_naf[base + bit] = code;
+            bit = bit + now;
         }
-        let now = w;
-        if now > 256 - bit {
-            now = 256 - bit;
-        }
-        let word = p2_bits(a, bit, now) + carry;
-        carry = (word >> (w - 1)) & 1;
-        let code = word * 2;
-        if carry == 1 {
-            code = ((1 << w) - word) * 2 + 1;
-        }
-        p2_naf[base + bit] = code;
-        bit = bit + now;
     }
     if carry == 1 {
         p2_naf[base + 256] = 2;
@@ -3147,6 +3172,7 @@ fn p2_wnaf(which: u64, a: u64, w: u64) -> u64 {
 // the result is the point at infinity. One pass of <= 257 doublings over
 // two wNAF streams: window P2_GWIN over the constant affine G table (mixed
 // additions) and window 5 over the per-call Jacobian table Q, 3Q, ..., 15Q.
+@pre(u1 < P2_NS && u2 < P2_NS)
 fn p6_shamir(u1: u64, u2: u64) -> u64 {
     ct_p6_copy(P6_QTAB, P6_QP);
     ct_p6_copy(P6_QTAB + 1, P6_QP + 1);
@@ -3226,7 +3252,7 @@ var p6_cnext: u64;
 var p6_snext: u64;
 var p6_cg_ready: u64;
 var p6_cache_off: u64;
-var p6_naf: [u64; 528];
+@range(1023) var p6_naf: [u64; 528];
 
 // 64-bit word i of the public key P2_X (i < 4), P2_Y (i >= 4).
 fn p6_keyw(i: u64) -> u64 {
@@ -3255,6 +3281,7 @@ fn p6_keyat(c: u64, seen: u64) -> u64 {
 
 // Entries base + 3 j (X, Y; Z in P6_GZ + j), j < n <= 64, to affine x, y,
 // -y with one inversion (Montgomery's trick over P6_GP + j = Z_0 ... Z_j).
+@pre(n >= 1 && n <= 64 && base < P6_NS)
 fn p6_batch_affine(base: u64, n: u64) -> u64 {
     ct_p6_copy(P6_GP, P6_GZ);
     let j = 1;
@@ -3266,9 +3293,9 @@ fn p6_batch_affine(base: u64, n: u64) -> u64 {
     let zi = P6_V + 1;
     let zi2 = P6_V + 2;
     ct_p6_inv(inv, P6_GP + n - 1);
-    let i = 0;
-    while i < n fuel 64 {
-        j = n - 1 - i;
+    j = n;
+    while j > 0 fuel 64 {
+        j = j - 1;
         let e = base + 3 * j;
         if j == 0 {
             ct_p6_copy(zi, inv);
@@ -3276,18 +3303,24 @@ fn p6_batch_affine(base: u64, n: u64) -> u64 {
             ct_p6_mul(zi, inv, P6_GP + j - 1);
             ct_p6_mul(inv, inv, P6_GZ + j);
         }
-        ct_p6_sqr(zi2, zi);
-        ct_p6_mul(e, e, zi2);
-        ct_p6_mul(zi2, zi2, zi);
-        ct_p6_mul(e + 1, e + 1, zi2);
-        ct_p6_neg(e + 2, e + 1);
-        i = i + 1;
+        // Every caller's table fits p6v: a table past it halts.
+        if e >= P6_NS - 2 {
+            rt_fatal(71);
+        }
+        if e < P6_NS - 2 {
+            ct_p6_sqr(zi2, zi);
+            ct_p6_mul(e, e, zi2);
+            ct_p6_mul(zi2, zi2, zi);
+            ct_p6_mul(e + 1, e + 1, zi2);
+            ct_p6_neg(e + 2, e + 1);
+        }
     }
     return 0;
 }
 
 // The odd multiples (2j + 1) P, j < ne, of P = P6_CP (Jacobian) as entries
 // base + 3 j (X, Y) with Z in P6_GZ + z0 + j.
+@pre(ne <= 64 && base < P6_NS && z0 < P6_NS)
 fn p6_odd_jac(base: u64, ne: u64, z0: u64) -> u64 {
     p6_dbl(P6_QD, P6_CP);
     ct_p6_copy(P6_ACC, P6_CP);
@@ -3299,9 +3332,17 @@ fn p6_odd_jac(base: u64, ne: u64, z0: u64) -> u64 {
         if j > 0 {
             p6_jadd(P6_QD, P6_QD + 1, P6_QD + 2);
         }
-        ct_p6_copy(base + 3 * j, P6_ACC);
-        ct_p6_copy(base + 3 * j + 1, P6_ACC + 1);
-        ct_p6_copy(P6_GZ + z0 + j, P6_ACC + 2);
+        let e = base + 3 * j;
+        // Every caller's table fits p6v: a table past it halts.
+        let zj = P6_GZ + z0 + j;
+        if e >= P6_NS - 1 || zj >= P6_NS {
+            rt_fatal(71);
+        }
+        if e < P6_NS - 1 && zj < P6_NS {
+            ct_p6_copy(e, P6_ACC);
+            ct_p6_copy(e + 1, P6_ACC + 1);
+            ct_p6_copy(zj, P6_ACC + 2);
+        }
         j = j + 1;
     }
     return 0;
@@ -3398,6 +3439,7 @@ fn p6_cache_find() -> u64 {
 
 // wNAF of 64-bit chunk k of p2f slot a with window w into p6_naf[66 * which
 // ..]: 0, or 2 * |digit| + (1 if digit < 0) at bit i (i <= 64).
+@pre(which < 8 && a < P2_NS && k < 4 && w >= 1 && w <= 8)
 fn p6_wnaf(which: u64, a: u64, k: u64, w: u64) -> u64 {
     let base = 66 * which;
     let i = 0;
@@ -3407,23 +3449,28 @@ fn p6_wnaf(which: u64, a: u64, k: u64, w: u64) -> u64 {
     }
     let carry = 0;
     let bit = 0;
-    while bit < 64 fuel 128 {
+    // Each pass steps bit by at least 1, so it counts the passes for the fuel.
+    let it = 0;
+    while it < 64 && bit < 64 fuel 64 {
+        it = it + 1;
         if p2_bits(a, 64 * k + bit, 1) == carry {
             bit = bit + 1;
-            continue;
+        } else {
+            // now <= w <= 8; past the end it is 64 - bit < w.
+            let now = w;
+            if now > 64 - bit {
+                now = ((63 - bit) & 7) + 1;
+            }
+            let word = (p2_bits(a, 64 * k + bit, now) & 255) + carry;
+            carry = (word >> (w - 1)) & 1;
+            let code = word * 2;
+            let full = 1 << w;
+            if carry == 1 && word <= full {
+                code = (full - word) * 2 + 1;
+            }
+            p6_naf[base + bit] = code;
+            bit = bit + now;
         }
-        let now = w;
-        if now > 64 - bit {
-            now = 64 - bit;
-        }
-        let word = p2_bits(a, 64 * k + bit, now) + carry;
-        carry = (word >> (w - 1)) & 1;
-        let code = word * 2;
-        if carry == 1 {
-            code = ((1 << w) - word) * 2 + 1;
-        }
-        p6_naf[base + bit] = code;
-        bit = bit + now;
     }
     if carry == 1 {
         p6_naf[base + 64] = 2;
@@ -3433,6 +3480,7 @@ fn p6_wnaf(which: u64, a: u64, k: u64, w: u64) -> u64 {
 
 // P6_ACC = u1 G + u2 Q with cache entry c's tables: eight wNAF streams over
 // the 64-bit chunks, <= 65 doublings. Returns 1 at infinity.
+@pre(u1 < P2_NS && u2 < P2_NS && c < P6_CN)
 fn p6_shamir_c(u1: u64, u2: u64, c: u64) -> u64 {
     let k = 0;
     while k < 4 fuel 4 {
@@ -3453,6 +3501,9 @@ fn p6_shamir_c(u1: u64, u2: u64, c: u64) -> u64 {
         b = b + 1;
     }
     let qb = P6_CQ + 96 * c;
+    if top > 64 {
+        top = 64;
+    }
     p6_inf = 1;
     let i = 0;
     while i <= top fuel 65 {
@@ -3464,12 +3515,12 @@ fn p6_shamir_c(u1: u64, u2: u64, c: u64) -> u64 {
         while k < 4 fuel 4 {
             let d = p6_naf[66 * k + b];
             if d != 0 {
-                let e = P6_CG + 192 * k + 3 * (d >> 2);
+                let e = P6_CG + 192 * k + 3 * ((d >> 2) & 63);
                 p6_madd(e, e + 1 + (d & 1));
             }
             d = p6_naf[66 * (4 + k) + b];
             if d != 0 {
-                let f = qb + 24 * k + 3 * (d >> 2);
+                let f = qb + 24 * k + 3 * ((d >> 2) & 7);
                 p6_madd(f, f + 1 + (d & 1));
             }
             k = k + 1;
@@ -3480,6 +3531,8 @@ fn p6_shamir_c(u1: u64, u2: u64, c: u64) -> u64 {
 }
 
 // Big-endian 32 bytes at arena address a -> slot d.
+@pre(d < P2_NS)
+@span(a, 32)
 fn p2_load(d: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -3493,7 +3546,7 @@ fn p2_load(d: u64, a: u64) -> u64 {
 // ECDSA verification on slots P2_E (digest), P2_R, P2_S, P2_X, P2_Y; with
 // lows = 1 Tempo's rule s <= n/2 applies first. 0 valid, 2 invalid.
 fn p2_verify_slots(lows: u64) -> u64 {
-    p2_nver = p2_nver + 1;
+    p2_nver = wadd(p2_nver, 1);
     // Tempo: s > n/2 is rejected before the backend runs.
     if lows == 1 && p2_lt(P2_NH, P2_S) == 1 {
         return 2;
@@ -3563,6 +3616,7 @@ fn p2_verify_slots(lows: u64) -> u64 {
 }
 
 // Node hook: 0 valid, 2 invalid (never 1: the primitive is available).
+@span(hash32, 32, r32, 32, s32, 32, x32, 32, y32, 32)
 fn p256_verify(hash32: u64, r32: u64, s32: u64, x32: u64, y32: u64) -> u64 {
     p2_init();
     p2_load(P2_E, hash32);
@@ -3575,6 +3629,7 @@ fn p256_verify(hash32: u64, r32: u64, s32: u64, x32: u64, y32: u64) -> u64 {
 
 // EIP-7951 P256VERIFY on n bytes at in_addr: 32 (and the word 1 at out_addr)
 // when valid, else 0 with nothing written.
+@span(in_addr, n, out_addr, 32)
 fn p256_verify_precompile(in_addr: u64, n: u64, out_addr: u64) -> u64 {
     if n != 160 {
         return 0;
@@ -3596,4 +3651,3 @@ fn p256_verify_precompile(in_addr: u64, n: u64, out_addr: u64) -> u64 {
     store8(out_addr + 31, 1);
     return 32;
 }
-@legacy;
