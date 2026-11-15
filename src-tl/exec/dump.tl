@@ -952,7 +952,7 @@ fn dp_exec(p: u64, n: u64) -> u64 {
             w_copy(acct_balance(i), dp_word(3));
             let b = dp_bytes(4);
             if dp_blen > 0 {
-                acct_set_code(i, b, 0, dp_blen);
+                acct_set_code(i, b, dp_blen);
             }
         } else if id == DP_SLOT + 1 {
             sto_set(acct_get(dp_word(1)), dp_word(2), dp_word(3));

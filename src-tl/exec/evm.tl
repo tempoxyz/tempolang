@@ -105,6 +105,39 @@ fn ev_init_mem() -> u64 {
     return 0;
 }
 
+// Halting getters of the blocks ev_init_mem maps (each global's only
+// assignment); 0 before ev_init.
+@trusted("ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, EV_ENV_BYTES) fn ev_envp() -> u64 {
+    if ev_env == 0 { rt_fatal(99); return 0; }
+    return ev_env;
+}
+
+// Word k of the transaction context.
+@trusted("ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); k < ENV_N checked; halts otherwise") @span(return, 32) fn ev_envw(k: u64) -> u64 {
+    if ev_env == 0 || k >= ENV_N { rt_fatal(99); return 0; }
+    return ev_env + 32 * k;
+}
+
+@trusted("ev_price is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, 32) fn ev_pricep() -> u64 {
+    if ev_price == 0 { rt_fatal(99); return 0; }
+    return ev_price;
+}
+
+@trusted("ev_blobfee is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, 32) fn ev_blobfeep() -> u64 {
+    if ev_blobfee == 0 { rt_fatal(99); return 0; }
+    return ev_blobfee;
+}
+
+@trusted("ev_blobs is 0 or the 32 * 64-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, 2048) fn ev_blobsp() -> u64 {
+    if ev_blobs == 0 { rt_fatal(99); return 0; }
+    return ev_blobs;
+}
+
+@trusted("ev_buf is 0 or the 256-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, 256) fn ev_bufp() -> u64 {
+    if ev_buf == 0 { rt_fatal(99); return 0; }
+    return ev_buf;
+}
+
 @once fn ev_init() -> u64 {
     if ev_inited == 1 {
         return 0;
@@ -1828,7 +1861,7 @@ fn ev_blockhash(d: u64, n: u64) -> u64 {
     let k = 1;
     let v = n;
     while k < 32 fuel 32 {
-        ev_st8(ev_buf, 256, 64 - k, '0' + v % 10);
+        ev_st8(ev_bufp(), 256, 64 - k, '0' + v % 10);
         v = v / 10;
         if v == 0 {
             break;

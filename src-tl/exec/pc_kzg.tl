@@ -74,11 +74,11 @@ fn pck_init() -> u64 {
     return 0;
 }
 
-fn pc_kzg(buf: u64, off: u64, len: u64) -> u64 {
+@span(buf, len) fn pc_kzg(buf: u64, off: u64, len: u64) -> u64 {
     if len != 192 {
         return 1;
     }
-    let p = pc_inp(buf, off);
+    let p = pc_inp(buf, off, len);
     // versioned hash
     pc_sha256(buf, wadd(off, 96), 48, pck_tmp);
     if span_ld8(p, 192, 0) != 1 {
@@ -107,11 +107,11 @@ fn pc_kzg(buf: u64, off: u64, len: u64) -> u64 {
     }
     i = 0;
     while i < 32 fuel 32 {
-        span_st8(pc_out, PC_OUT_CAP, i, 0);
-        span_st8(pc_out, PC_OUT_CAP, 32 + i, (hexval(pck_r_hex[2 * i]) * 16 + hexval(pck_r_hex[2 * i + 1])) & 255);
+        span_st8(pc_outp(), PC_OUT_CAP, i, 0);
+        span_st8(pc_outp(), PC_OUT_CAP, 32 + i, (hexval(pck_r_hex[2 * i]) * 16 + hexval(pck_r_hex[2 * i + 1])) & 255);
         i = i + 1;
     }
-    span_st8(pc_out, PC_OUT_CAP, 30, 16);
+    span_st8(pc_outp(), PC_OUT_CAP, 30, 16);
     pc_out_len = 64;
     return 0;
 }
