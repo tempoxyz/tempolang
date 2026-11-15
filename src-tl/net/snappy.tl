@@ -266,14 +266,27 @@ fn sn_sub(a: u64, b: u64) -> u64 {
     return sn_byte(src, n, p) | (sn_byte(src, n, sn_add(p, 1)) << 8) | (sn_byte(src, n, sn_add(p, 2)) << 16) | (sn_byte(src, n, sn_add(p, 3)) << 24);
 }
 
-// dst maps sn_max(n) bytes: every caller sizes it so (DP_TMP and the
-// dw_ temp hold sn_max of their largest message).
-@trusted("dst maps sn_max(n) bytes, as every caller sizes it; src is checked at the callers") @span(src, n) fn sn_encode(src: u64, n: u64, dst: u64) -> u64 {
+// dst maps m >= sn_max(n) bytes; halts if it is shorter.
+@span(src, n, dst, m) fn sn_encode(src: u64, n: u64, dst: u64, m: u64) -> u64 {
     if n > SN_EMAX {
         rt_fatal(70);
         return 0;
     }
-    return sn_encode_s(src, n, dst, sn_max(n));
+    let mx = sn_max(n);
+    if mx > m {
+        rt_fatal(70);
+        return 0;
+    }
+    return sn_encode_s(src, n, dst, mx);
+}
+
+// sn_encode into byte off of (dst, dl).
+@span(src, n, dst, dl) fn sn_encode_at(src: u64, n: u64, dst: u64, dl: u64, off: u64) -> u64 {
+    if off > dl {
+        rt_fatal(70);
+        return 0;
+    }
+    return sn_encode(src, n, dst + off, dl - off);
 }
 
 @span(src, n, dst, m) fn sn_encode_s(src: u64, n: u64, dst: u64, m: u64) -> u64 {
