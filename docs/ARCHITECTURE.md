@@ -1417,6 +1417,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `ta_rq_check` | raw loads of the receipts section, bounded by the reader's TA_CAP check |
 | `src-tl/store/trie_async.tl` | `ta_await` | poll(2) on the verifier's pipe with a scratch pollfd in ta_tmp |
 | `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits |
+| `src-tl/store/trie_async.tl` | `ta_rverify` | receipts verifier child: raw loads of messages read into ta_rbuf, bounded by TA_CAP before the read; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `ta_start` | mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
 | `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
 | `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
@@ -1432,12 +1433,20 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_slot_val` | rlp encoding of a slot record value into a caller buffer of 33 bytes |
 | `src-tl/store/trie_async.tl` | `pv_put_child` | mpt_mem insert or delete under child g of branch b, a node of the pool |
 | `src-tl/store/trie_async.tl` | `pv_touch` | raw byte flags and list entries of this process's touched children |
-| `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched list; shared reference stores |
+| `src-tl/store/trie_async.tl` | `pv_ref` | offsets into the shared reference tables |
+| `src-tl/store/trie_async.tl` | `pv_child` | raw loads of a big account's storage root node |
+| `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched lists; shared reference stores |
+| `src-tl/store/trie_async.tl` | `pv_bput` | raw loads and stores of pv_bset cells, probed within its PV_BSZ cells |
+| `src-tl/store/trie_async.tl` | `pv_bget` | raw loads of pv_bset cells, probed within its PV_BSZ cells |
+| `src-tl/store/trie_async.tl` | `pv_big_rec` | raw loads of a message slot record and of a big account's record |
 | `src-tl/store/trie_async.tl` | `pv_phase_s` | raw loads of the dirty slot list and records |
-| `src-tl/store/trie_async.tl` | `pv_phase_a` | raw loads of the dirty account list and records; shared references |
+| `src-tl/store/trie_async.tl` | `pv_acct_leaf` | rlp encoding into pv_scr |
+| `src-tl/store/trie_async.tl` | `pv_phase_a1` | raw loads of the dirty account list and records |
+| `src-tl/store/trie_async.tl` | `pv_phase_a2` | raw loads of pv_al and shared references; shared-page stores |
 | `src-tl/store/trie_async.tl` | `pv_block` | raw loads of records in the shared message (bounded by the verifier before publishing) |
 | `src-tl/store/trie_async.tl` | `pv_helper` | prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits |
 | `src-tl/store/trie_async.tl` | `pv_setup` | mmap of the shared page, message and tables; raw node and record loads; fork |
+| `src-tl/store/trie_async.tl` | `pv_check` | raw loads of shared references; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `pv_verify` | verifier: reads bounded by TA_CAP into the shared message; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
@@ -3693,11 +3702,20 @@ process applies only the records it needs to its own tables (its accounts
 and its subtries' slots, picked by the trie keys the executor ships with
 each record; any other slot of its account only marks the account), then
 inserts and hashes only its subtries (phase S: a big account's slots by their
-nibble, any other account's slots in the account's owner; phase A, after
-every process did S: its accounts, the big ones' storage roots hashed from
-the shared references), publishes its subtries' references, and the
-verifier hashes the account root branch from the 16 references. A split
-root left with fewer than two members is reported bad, never passed.
+nibble, any other account's slots in the account's owner; phase A: its
+accounts whose storage is its own right away, then, after every process
+did S, its big accounts with their storage roots hashed from the shared
+references), publishes its subtries' references, and the verifier hashes
+the account root branch from the 16 references. Blocks are pipelined: the
+references are kept per block parity (an owner republishes the previous
+block's children it did not touch into this block's tables), so the
+verifier checks block k's root after its own phase S barrier of block k + 1
+(the last block's after every process is done) and nobody waits for the
+slowest process's phase A; the only barrier per block is the one before
+big accounts. A slot record of another process's account costs no table
+probe: big accounts are found by the account's trie key prefix the record
+carries. A split root left with fewer than two members is reported bad,
+never passed.
 Inserts walk their paths ahead in groups of 16 (mpt_mem.tl mm_pfw_go: up
 to 16 descents a level at a time, each node asked for a round before it is
 read, so the misses overlap), and the verifier
