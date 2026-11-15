@@ -1917,6 +1917,7 @@ fn yf_import() -> u64 {
         if pax_d >= 2 {
             ta_nw = pax_d;
         }
+        st_x_on();               // long-lived forks: new slot entries in the overlay
         if ta_start() == 0 {
             imp_root_every = 4611686018427387904;
             imp_rq_start();
@@ -2685,6 +2686,7 @@ fn main() -> u64 {
             prestate_reset();
             state_root(tmp);
             flush();
+            st_x_on();           // long-lived forks: new slot entries in the overlay
             if ta_start() == 0 {
                 imp_root_every = 4611686018427387904;
                 imp_rq_start();

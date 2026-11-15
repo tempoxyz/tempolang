@@ -199,6 +199,7 @@ fn imp_init(chain: u64) -> u64 {
     imp_chain = chain;
     exec_start();                // one-time exec start-up (idempotent)
     imp_px_init();               // TL_PAR workers (in-block parallel execution)
+    st_nocow_set(imp_env(bufaddr(imp_nc_k), 9, 1));   // TL_NOCOW (store/state.tl st_x_on)
     trie_init();                 // ordered-trie allocations (idempotent)
     imp_tmp = arena_alloc(64);
     imp_hash = arena_alloc(32);
@@ -2135,6 +2136,7 @@ var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
 var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
 var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
+var imp_nc_k: [u8; 16] = "TL_NOCOW=";
 
 // par_ahead.tl pax_owner: the word a TL_PARX transaction's owner is taken
 // from (s, its sender's first 8 bytes, but for a 0x76 transaction on a

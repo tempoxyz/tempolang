@@ -1433,6 +1433,26 @@ fn hd_fk_set() -> u64 {
     return 0;
 }
 
+// TL_NOCOW, in the committer and each TL_PARX worker right after the
+// workers' fork: the digest cache (hd_mc) and the account and slot indexes
+// made present and this process's own in one batch each (madvise
+// MADV_POPULATE_WRITE: contents kept), instead of a read and a write fault
+// (or a copy-on-write fault) per page as lookups first touch them at random.
+fn exec_nocow_fresh() -> u64 {
+    if hd_mc != 0 {
+        syscall6(28, hd_mc, 2 * HD_MC_N * 128, 23, 0, 0, 0);
+    }
+    hd_fk_set();
+    let i = 0;
+    while i < 2 fuel 2 {
+        if hd_fk_l[i] != 0 {
+            syscall6(28, hd_fk_a[i], hd_fk_l[i], 23, 0, 0, 0);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn exec_fork_fresh() -> u64 {
     hd_fk_set();
     let i = 0;

@@ -746,6 +746,7 @@ var sfh_chain: [u64; SFH_N];    // sfh_goto's blocks, newest first
 @capacity(SFH_N, full) var sfh_cn: u64;
 var sfh_pos: u64;              // 1 while positioned at an older block
 var sfh_blocks: u64;           // blocks filed (stats)
+var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (TL_NOCOW)
 
 fn sfh_rec(i: u64) -> u64 {
     return sfh_pool + SF_REC * (i % sfh_cap);
@@ -795,6 +796,7 @@ fn sfh_file(first: u64, n: u64, r: u64, k: u64) -> u64 {
     let c = sfh_open(first, n);
     let i = 0;
     while i < k fuel 1099511627776 {
+        sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % sfh_cap) + SF_REC - 8, sfh_pc);
         let d = sfh_rec(sfh_w);
         let s = r + SF_REC * i;
         let w = 0;
@@ -820,6 +822,7 @@ fn sfh_file_journal() -> u64 {
         let jr = st_j + ST_J_REC * j;
         let e = load64(jr + 8);
         if sf_set_add(e) == 1 {
+            sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % sfh_cap) + SF_REC - 8, sfh_pc);
             let r = sfh_rec(sfh_w);
             let kind = load64(jr);
             store64(r, kind);

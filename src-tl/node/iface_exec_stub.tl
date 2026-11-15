@@ -27,6 +27,10 @@ fn exec_fork_fresh() -> u64 {
     return 0;
 }
 
+fn exec_nocow_fresh() -> u64 {
+    return 0;
+}
+
 @total fn exec_par_hints(on: u64) -> u64 {
     return 0;
 }

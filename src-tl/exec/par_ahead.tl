@@ -113,7 +113,7 @@ var pax_lb: u64;             // the open block's first byte (PAX_NONE: none)
 var pax_lbad: u64;           // 1: the log missed something (fork afresh)
 var pax_open: u64;           // worker: a window block is open over its state
 var pax_lbl: [u8; 128] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks= parx_workers=";
-var pax_lbl3: [u8; 32] = " parx_hint= parx_hoff=";
+var pax_lbl3: [u8; 32] = " parx_hint= parx_hoff= parx_xn=";
 var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us=";
 var pax_k7: [u8; 16] = "TL_PARX_TXS=";
 var pax_k8: [u8; 16] = "TL_PARX_REC=";
@@ -156,6 +156,9 @@ var pax_st: [u8; 32] = "/topology/thread_siblings_list";
 var pax_sc: [u8; 32] = "/topology/core_siblings_list";
 var pax_ts: [u8; 16];        // nanosleep
 var pax_k6: [u8; 16] = "TL_PARX_D=";
+var pax_k11: [u8; 16] = "TL_NOCOW=";
+var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
+var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
 var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers (k >= 2: on k)
 var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the verifier's
 var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
@@ -537,6 +540,7 @@ fn pax_init() -> u64 {
     pax_rec = pax_getenv(b, n, bufaddr(pax_k8), 12, 1);
     pax_sched = pax_getenv(b, n, bufaddr(pax_k9), 12, 1);
     pax_scap = pax_getenv(b, n, bufaddr(pax_k10), 16, 400);
+    pax_nc = pax_getenv(b, n, bufaddr(pax_k11), 9, 1);
     if win == 0 {
         win = 1;
     }
@@ -732,6 +736,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     let len = o + ol;
     let p = ng % 2;
     let sb = pax_stg + p * PAX_SSZ;
+    pax_spop(p, len);
     sx_bytes_copy(sb, base, len);
     sx_bytes_copy(sb + PAX_STAGE, pax_off, 16 * cnt);
     pax_tst(PAX_CNT + 8 * p, cnt);
@@ -752,11 +757,17 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         pax_tst(PAX_FIN, ng - 1);
         pax_tst(PAX_GEN, ng);
         flush();
+        if pax_nc != 0 {
+            pax_x_on();
+        }
         let w = 0;
         while w < pax_w fuel PAX_MAXW {
             let pid = pax_fork();
             if pid == 0 {
                 pax_pinw(w);
+                if pax_nc != 0 {
+                    pax_fresh();
+                }
                 pax_worker(w, ng);
             }
             if slt(pid, 0) == 1 {
@@ -767,6 +778,9 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         }
         pax_live = w;
         imp_px_nk = w;
+        if pax_nc != 0 {
+            pax_fresh();
+        }
         let nf = pax_forks;
         if nf == 18446744073709551615 {
             return pax_bad();
@@ -1642,6 +1656,8 @@ fn pax_summary() -> u64 {
     put_num(pax_hint_hits());
     pax_put3(11, 11);
     put_num(pax_hint_offers());
+    pax_put3(22, 9);
+    put_num(pax_xcount());
     pax_sched_put();
     return 0;
 }
@@ -1716,6 +1732,41 @@ fn pax_summary() -> u64 {
 
 @trusted("sched_yield(2)") fn pax_yield() -> u64 {
     return syscall6(24, 0, 0, 0, 0, 0, 0);
+}
+
+@trusted("node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live)") fn pax_x_on() -> u64 {
+    return st_x_on();
+}
+
+@trusted("node state interface: store/state.tl st_x_count, the committer's slot entries in the overlay") fn pax_xcount() -> u64 {
+    return st_x_count();
+}
+
+@trusted("madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh") fn pax_fresh() -> u64 {
+    exec_nocow_fresh();
+    return st_x_fresh();
+}
+
+// TL_NOCOW: staging buffer p's pages up to n bytes made present in one call
+// (madvise MADV_POPULATE_WRITE) before the committer copies a window into
+// it, past the ones an earlier window already brought in, instead of a fault
+// per 4 KiB page of the copy.
+@trusted("madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE") fn pax_spop(p: u64, n: u64) -> u64 {
+    if pax_nc == 0 || p > 1 || n > PAX_STAGE {
+        return 0;
+    }
+    let hw = pax_shw[p];
+    if n <= hw {
+        return 0;
+    }
+    let lo = hw / 4096 * 4096;
+    let hi = (n + 4095) / 4096 * 4096;
+    syscall6(28, pax_stg + p * PAX_SSZ + lo, hi - lo, 23, 0, 0, 0);
+    if hw == 0 {
+        syscall6(28, pax_stg + p * PAX_SSZ + PAX_STAGE, PAX_SSZ - PAX_STAGE, 23, 0, 0, 0);
+    }
+    pax_shw[p] = hi;
+    return 0;
 }
 
 @trusted("fork(2): the child's pid, 0 in the child") fn pax_fork() -> u64 {

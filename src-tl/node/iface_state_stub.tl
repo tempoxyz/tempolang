@@ -136,6 +136,23 @@ fn st_q_turn() -> u64 {
     return 0;
 }
 
+// No slots overlay for long-lived forks either (store/state.tl st_x_on).
+fn st_x_on() -> u64 {
+    return 0;
+}
+
+fn st_x_fresh() -> u64 {
+    return 0;
+}
+
+@total fn st_x_count() -> u64 {
+    return 0;
+}
+
+@total fn st_nocow_set(on: u64) -> u64 {
+    return 0;
+}
+
 fn st_q_step(n: u64) -> u64 {
     return 0;
 }

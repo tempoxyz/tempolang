@@ -490,6 +490,7 @@ fn st_anew(h: u64) -> u64 {
         st_n_full = st_n_full + 1;
         return ST_FULL;
     }
+    st_apc = st_ahead(st_aslab, ST_A_SIZE * st_cfg_acc, ST_A_SIZE * st_an + ST_A_SIZE - 8, st_apc);
     let e = st_aslab + ST_A_SIZE * st_an;
     st_zero(e, ST_A_SIZE);
     st_cp32(e + ST_A_ADDR, st_tmp);
@@ -532,6 +533,14 @@ fn st_sget(a: u64, slot32: u64) -> u64 {
     return load64(st_sfind(k, 0));
 }
 
+// The overlay for long-lived forks (TL_NOCOW; st_x_on below).
+const ST_XCAP = 1048576;   // cells (8 MiB, touched as used)
+const ST_XMAX = 524288;    // entries (half full at most)
+var st_nocow: u64;         // TL_NOCOW (import.tl imp_init): 1 unless 0; 2: canary, overlay entries never found
+var st_xmem: u64;
+var st_xon: u64;           // 1: new entries go in the overlay
+@capacity(ST_XMAX, drop) var st_xn: u64;   // its entries (past ST_XMAX: the big table)
+
 // The slots table's overlay (TL_PAR). Forked workers share the big table's
 // pages copy-on-write, so a new entry there costs a page fault and a 4 KiB
 // copy, on a random page each time. While a parallel block runs, its new
@@ -561,8 +570,21 @@ fn st_q_log(t: u64) -> u64 {
 // else (mk 1) where a new entry goes.
 fn st_sfind(k: u64, mk: u64) -> u64 {
     let c = st_stab + 8 * st_probe(st_stab, st_scap, k, 40);
-    if load64(c) != 0 || st_qmem == 0 {
+    if load64(c) != 0 || (st_qmem == 0 && st_xon == 0) {
         return c;
+    }
+    if st_xon == 1 {
+        let x = st_xmem + 8 * st_probe(st_xmem, ST_XCAP, k, 40);
+        if load64(x) != 0 && st_nocow != 2 {
+            return x;
+        }
+        if mk == 1 && st_xn < ST_XMAX && st_qn[0] == 0 && st_qn[1] == 0 {
+            st_xn = st_xn + 1;
+            return x;
+        }
+        if st_qmem == 0 {
+            return c;
+        }
     }
     let t = 0;
     while t < 2 fuel 2 {
@@ -632,8 +654,99 @@ fn st_q_turn() -> u64 {
     return 0;
 }
 
+// The slots table's overlay under long-lived forks (TL_NOCOW, default on):
+// the follower's root verifier and its TL_PARX workers are forked once and
+// live for the whole replay, so every new slot entry in the big table
+// would cost its process a copy-on-write fault on a random page of it (one
+// per entry: about one in two transactions on Moderato). From st_x_on
+// (called before those forks) new entries go in an overlay table of fresh
+// pages instead, each process its own, read after the big table, and stay
+// there until st_q_flush moves them (before the big table is read whole or
+// reset). Up to ST_XMAX entries; past them the big table again. While the
+// TL_PAR small tables hold entries the overlay takes none, so a key has
+// one cell.
+// (st_xmem: declared with the TL_PAR tables above)
+
+@total fn st_nocow_set(on: u64) -> u64 {
+    st_nocow = on;
+    return 0;
+}
+
+// Before forking processes that live on: new slot entries in the overlay.
+fn st_x_on() -> u64 {
+    if st_nocow == 0 || st_ready == 0 || st_xon == 1 {
+        return 0;
+    }
+    if st_xmem == 0 {
+        st_xmem = mmap(8 * ST_XCAP);
+    }
+    st_xon = 1;
+    return 0;
+}
+
+// Right after the TL_PARX workers' fork (in the committer and each worker):
+// the overlay's pages present and this process's own in one call (madvise
+// MADV_POPULATE_WRITE), not a read and a write fault per page as probes and
+// new entries first touch them at random.
+fn st_x_fresh() -> u64 {
+    if st_xon == 1 {
+        syscall6(28, st_xmem, 8 * ST_XCAP, 23, 0, 0, 0);
+    }
+    return 0;
+}
+
+@total fn st_x_count() -> u64 {
+    return st_xn;
+}
+
+// Every overlay entry in the big table, the overlay empty and off.
+fn st_x_flush() -> u64 {
+    if st_xon == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < ST_XCAP && st_xn > 0 fuel ST_XCAP {
+        let e = load64(st_xmem + 8 * i);
+        if e != 0 {
+            let c = st_stab + 8 * st_probe(st_stab, st_scap, e, 40);
+            if load64(c) == 0 {
+                store64(c, e);
+            }
+            store64(st_xmem + 8 * i, 0);
+        }
+        i = i + 1;
+    }
+    st_xn = 0;
+    st_xon = 0;
+    return 0;
+}
+
+// TL_NOCOW: the 2 MiB chunk of [base, base + cap) holding byte off made
+// present and writable in one call (madvise MADV_POPULATE_WRITE) when off
+// left chunk pc - 1, so a region written in order takes one call per 2 MiB
+// instead of a fault per 4 KiB page; the chunk + 1 (pc unchanged when off).
+fn st_ahead(base: u64, cap: u64, off: u64, pc: u64) -> u64 {
+    if st_nocow == 0 || off >= cap {
+        return pc;
+    }
+    let c = off / ST_AHEAD;
+    if c + 1 == pc {
+        return pc;
+    }
+    let n = ST_AHEAD;
+    if n > cap - ST_AHEAD * c {
+        n = cap - ST_AHEAD * c;
+    }
+    syscall6(28, base + ST_AHEAD * c, (n + 4095) / 4096 * 4096, 23, 0, 0, 0);
+    return c + 1;
+}
+const ST_AHEAD = 2097152;
+var st_apc: u64;           // st_ahead's chunks: account slab, slot slab
+var st_spc: u64;
+
 // Every entry in the big table (before it is read whole or reset).
 fn st_q_flush() -> u64 {
+    st_x_flush();
     if st_qmem != 0 {
         st_q_drain();
         st_qo = 1 - st_qo;
@@ -649,6 +762,7 @@ fn st_snew(a: u64, slot32: u64, c: u64) -> u64 {
         st_n_full = st_n_full + 1;
         return ST_FULL;
     }
+    st_spc = st_ahead(st_sslab, ST_S_SIZE * st_cfg_slots, ST_S_SIZE * st_sn + ST_S_SIZE - 8, st_spc);
     let e = st_sslab + ST_S_SIZE * st_sn;
     st_zero(e, ST_S_SIZE);
     store64(e + ST_S_ACCT, a);
@@ -1606,6 +1720,14 @@ fn st_unshare_slab() -> u64 {
     syscall6(9, st_sslab, st_slen, 3, 0x4012, st_sfd, 0);
     syscall6(3, st_sfd, 0, 0, 0, 0, 0);
     syscall6(28, st_sslab, st_slen, 14, 0, 0, 0);
+    if st_nocow == 1 && st_sn > 0 {
+        // TL_NOCOW: every loaded record's page mapped now (MADV_POPULATE_READ),
+        // not one fault per 64 KiB as blocks first read them, and one page
+        // written so the mapping has its anonymous side and forks copy its
+        // page tables: the root verifier and TL_PARX workers fault none in
+        syscall6(28, st_sslab, (ST_S_SIZE * st_sn + 4095) / 4096 * 4096, 22, 0, 0, 0);
+        store64(st_sslab + ST_S_NEXT, load64(st_sslab + ST_S_NEXT));
+    }
     st_sfd = 0;
     return 0;
 }

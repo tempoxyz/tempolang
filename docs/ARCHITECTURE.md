@@ -1139,6 +1139,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_nap` | sched_yield(2) for the first 64 looks, then nanosleep(2) of 50 us through pax_ts |
 | `src-tl/exec/par_ahead.tl` | `pax_yield` | sched_yield(2) |
+| `src-tl/exec/par_ahead.tl` | `pax_x_on` | node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live) |
+| `src-tl/exec/par_ahead.tl` | `pax_xcount` | node state interface: store/state.tl st_x_count, the committer's slot entries in the overlay |
+| `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
+| `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
 | `src-tl/exec/par_ahead.tl` | `pax_fork` | fork(2): the child's pid, 0 in the child |
 | `src-tl/exec/par_ahead.tl` | `pax_reap` | kill(2) SIGKILL of pid, then wait4(2) into import.tl's imp_px_st, retried on EINTR |
 | `src-tl/exec/par_ahead.tl` | `pax_dead` | import.tl's imp_px_dead: wait4(2) WNOHANG on worker w |
@@ -3580,6 +3584,40 @@ DST runs every block of its seeds with bit 1 set through the overlay, and its
 canary 5 (the old table skipped) is caught. On the s749 replay the
 committer's 221 kernel samples under st_snew (77K faults) move to
 st_q_step in the wait, and the workers take 60K fewer faults.
+Long-lived forks (TL_NOCOW, default on). The follower's replay forks its
+root verifier (the D line) and its TL_PARX workers once and keeps them for
+the whole Y line, so st_q_turn never runs and the committer's first write
+to any page it shares with them is a fault. On Moderato 350001-351000 (4
+cores, TL_PARX=2, perf record of every fault) the committer took 135K
+faults in the replay: 46K in st_snew (a new slot entry on a random page of
+the 256 MiB slot table, copied on write), 28K in hd_mc_get (a read and a
+write fault per page of the digest cache), 20K in st_probe (after the load
+the slot slab is a private mapping of its memfd, st_unshare_slab, so first
+reads fault 64 KiB at a time), 11K each in the staging copy and the
+history ring (sfh_file_journal), the rest first touches of the slabs. Now
+st_x_on (before ta_start and before the workers' fork) sends new slot
+entries to an 8 MiB overlay of each process's own (st_sfind looks in the
+big table, the overlay, then the TL_PAR tables; st_q_flush moves it into
+the big table before that is read whole or reset; the TL_PAR tables take
+over while they hold entries, so a key has one cell, and past 524,288
+entries the big table does again); st_unshare_slab maps the loaded slot
+records with one MADV_POPULATE_READ and writes one page so forks copy the
+page tables; st_ahead populates the account and slot slabs and the history
+ring 2 MiB at a time ahead of their writes; pax_spop the staging buffers
+ahead of each window's copy; and right after the fork the committer and
+each worker populate the digest cache, exec's account and slot indexes and
+the overlay (exec_nocow_fresh, st_x_fresh). The committer's replay faults
+went 135K -> 26K (the rest: 3.8K slot records copied on their first write,
+the overlay's and the staging buffers' first window), and over the whole
+run, snapshot load included, 800K -> 300K. With the committer waiting for
+every record (TL_PARX_WAIT=1, TL_PAR_TIME=2: its own CPU clock), its time
+per replayed record went 10,954 -> 8,451 ns (-23%, medians of five
+interleaved runs, load 6-9 on the 5-CPU Hand; TL_NOCOW=0 10,815), all
+1,000 blocks ok and every root checked by the verifier. The root verifier
+still takes about 220K faults over the same blocks (mm_ins copying the
+node pool's pages it shares with the committer), off the commit path.
+TL_NOCOW=0 turns all of it off; TL_NOCOW=2 is the canary (overlay entries
+never found again), which tests/node/par catches.
 Hand perf samples (medians of seven alternating runs, block 749, TL_PAR=2,
 all_ok=751): state_root 2,818 -> 2,661 with the walk, and 2,826 -> 2,655
 with the fork change on top (kernel samples under state_root 405 -> 182),
