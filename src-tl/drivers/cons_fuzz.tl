@@ -507,9 +507,9 @@ fn cf_vote_batch(seed: u64) -> u64 {
     let i = 0;
     while i < k fuel 3 {
         let b = cf_mb + 512 * i;
-        let n = cws_vote(b, cf_below(3), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
+        let n = cws_vote(b, VoteKind(cf_below(3)), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
         if cf_below(3) == 0 {
-            let ol = cws_vote(cf_ob, cf_below(3), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
+            let ol = cws_vote(cf_ob, VoteKind(cf_below(3)), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
             n = cf_mutate(b, n, cf_ob, ol);
         }
         store64(lens + 8 * i, n);
