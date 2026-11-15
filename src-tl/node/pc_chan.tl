@@ -50,7 +50,7 @@ var ch_vth: u64;
 var ch_pt: u64;          // resolved payee of open / topUp (20)
 var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
 
-fn ch_init() -> u64 {
+@once fn ch_init() -> u64 {
     if ch_inited == 1 {
         return 0;
     }
@@ -189,6 +189,14 @@ fn ch_u96_ok(inp: u64, i: u64) -> u64 {
 var ch_cin: u64;
 var ch_raw: u64;
 
+// ch_cin and the buffers made with it, on first use.
+@once fn ch_cin_once() -> u64 {
+    if ch_cin == 0 {
+        ch_cin = arena_alloc(4 + 32 * 10);
+    }
+    return 0;
+}
+
 fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     ch_raw = inp;
     let nw = 0;
@@ -211,9 +219,7 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     if nw == 0 || gas_tempo >= TEMPO_T11 || n < 4 + 32 * nw {
         return inp;
     }
-    if ch_cin == 0 {
-        ch_cin = arena_alloc(4 + 32 * 10);
-    }
+    ch_cin_once();
     hd_copy(ch_cin, inp, 4 + 32 * nw);
     let i = 0;
     while i < nw fuel 10 {

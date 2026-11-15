@@ -113,7 +113,7 @@ var dkg_ce: u64;         // decoder: end
 var dkg_cerr: u64;       // decoder: 1 after an error
 var dkg_set_at: u64;     // dkg_set: offset of the first key
 
-fn dkg_init() -> u64 {
+@once fn dkg_init() -> u64 {
     if dkg_inited == 1 {
         return 0;
     }

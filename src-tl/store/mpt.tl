@@ -102,7 +102,7 @@ var mpt_eroot: u64;
 var mpt_lc: u64;
 var mpt_ld: u64;
 
-fn mpt_init() -> u64 {
+@once fn mpt_init() -> u64 {
     if mpt_ready == 1 {
         return 0;
     }

@@ -2123,7 +2123,7 @@ fn bj_jm() -> u64 {
 
 // Writes the page once when the CPU has BMI2 (leaf 7 ebx bit 8) and ADX
 // (bit 19), then sets bj_on; returns bj_on.
-fn bj_init() -> u64 {
+@once fn bj_init() -> u64 {
     if bj_tried != 0 {
         return bj_on;
     }

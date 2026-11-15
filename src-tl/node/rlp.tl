@@ -49,7 +49,7 @@ fn fault_now() -> u64 {
     return 0;
 }
 
-fn enc_init() -> u64 {
+@once fn enc_init() -> u64 {
     if wb == 0 {
         wb = arena_alloc(ENC_CAP);
     }

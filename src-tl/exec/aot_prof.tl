@@ -18,7 +18,8 @@ var ap_ln: [u8; 256];
 var ap_ll: u64;
 var ap_pk: [u64; 64];
 
-fn ap_enter(depth: u64) -> u64 {
+// The first call reads the environment once (TL_EVPROF on or off).
+@once fn ap_init() -> u64 {
     if ap_state == 0 {
         ap_state = 1;
         let b = mmap(1048576);
@@ -44,6 +45,11 @@ fn ap_enter(depth: u64) -> u64 {
             i = i + 1;
         }
     }
+    return 0;
+}
+
+fn ap_enter(depth: u64) -> u64 {
+    ap_init();
     if ap_state == 2 && depth <= 1024 {
         ap_ch[depth] = 0;
         ap_t0[depth] = ap_now();

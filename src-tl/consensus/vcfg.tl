@@ -29,7 +29,7 @@
 
 var vc_buf: u64;
 
-fn vc_init() -> u64 {
+@once fn vc_init() -> u64 {
     if vc_buf == 0 {
         vc_buf = arena_alloc(256);
     }

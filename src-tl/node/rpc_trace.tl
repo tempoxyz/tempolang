@@ -229,9 +229,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     // put them back afterwards
     mem_copy(bufaddr(trp_env), imp_env, BE_SIZE);
     let hf_save = if_state_hf;
-    if if_bh == 0 {
-        if_bh = arena_alloc(256 * 32);
-    }
+    if_bh_init();
     mem_copy(trp_bh, if_bh, 256 * 32);
     let i = 0;
     while i < 256 fuel 256 {

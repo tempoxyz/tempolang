@@ -661,7 +661,7 @@ fn xjn_get32(a: u64) -> u64 {
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
 }
 
-fn xjn_have() -> u64 {
+@once fn xjn_have() -> u64 {
     if xjn_ok != 0 {
         return xjn_ok;
     }

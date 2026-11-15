@@ -726,13 +726,19 @@ fn imp_logs_bloom(bloom: u64, p: u64, lim: u64) -> u64 {
 // rlp([status, cumulative gas, bloom, logs]); ORs its bloom into imp_bloom.
 var imp_nologs: u64;
 
+// imp_nologs and the buffers made with it, on first use.
+@once fn imp_nologs_once() -> u64 {
+    if imp_nologs == 0 {
+        imp_nologs = arena_alloc(8);
+        store8(imp_nologs, 0xc0);
+    }
+    return 0;
+}
+
 fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     // An empty if_logs (no bytes) means no logs: the RLP empty list.
     if if_logs_len == 0 {
-        if imp_nologs == 0 {
-            imp_nologs = arena_alloc(8);
-            store8(imp_nologs, 0xc0);
-        }
+        imp_nologs_once();
         if_logs = imp_nologs;
         if_logs_len = 1;
     }

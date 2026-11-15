@@ -8,12 +8,12 @@ fn secp256k1_recover(hash32: u64, recid: u64, r32: u64, s32: u64, out20: u64) ->
 }
 
 // sha256 (P256 pre_hash, WebAuthn).
-fn sha256(src: u64, n: u64, out32: u64) -> u64 {
+@total fn sha256(src: u64, n: u64, out32: u64) -> u64 {
     return 1;
 }
 
 // Configurable account owner quorum over hash32 (configurable_account digest).
-fn config_verify(ca_slot: u64, hash32: u64) -> u64 {
+@total fn config_verify(ca_slot: u64, hash32: u64) -> u64 {
     return 1;
 }
 @legacy;

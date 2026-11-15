@@ -1811,7 +1811,7 @@ fn bnj_jm() -> u64 {
 
 // Writes the page once when the CPU has BMI2 (leaf 7 ebx bit 8) and ADX
 // (bit 19), then sets bnj_on; returns bnj_on.
-fn bnj_init() -> u64 {
+@once fn bnj_init() -> u64 {
     if bnj_tried != 0 {
         return bnj_on;
     }

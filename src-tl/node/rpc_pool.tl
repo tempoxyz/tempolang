@@ -165,7 +165,7 @@ fn pl_tw(k: u64) -> u64 {
 // header's env): import.tl's imp_block_env over the stored head, imp_env
 // and if_state_hf left as they were. 0 ok.
 var pl_envsave: u64;
-fn pl_head_env() -> u64 {
+@once fn pl_head_env() -> u64 {
     if pl_envsave == 0 {
         pl_envsave = arena_alloc(BE_SIZE);
     }
@@ -1302,7 +1302,7 @@ var pl_zero: [u8; 32];
 // The object at rj + at..rj_n in reth's pending form (fill_pending): null
 // block hash, number and index, no block timestamp, and no gasPrice for the
 // types without one of their own (keep_gp 0).
-fn pl_pending_form(at: u64, keep_gp: u64) -> u64 {
+@once fn pl_pending_form(at: u64, keep_gp: u64) -> u64 {
     if pl_tmp == 0 {
         pl_tmp = mmap(RJ_CAP);
     }
@@ -1404,17 +1404,23 @@ var pla_pos: u64;
 // direct: i entered pending as it was added (reth's full listener reports
 // only those; a promotion reaches the hash listener alone).
 var pl_direct: u64;                // the entry m_send_raw just added + 1
+// pla_ring and the buffers made with it, on first use.
+@once fn pla_ring_once() -> u64 {
+    if pla_ring == 0 {
+        pla_ring = mmap(PL_ABYTES);
+        pla_hash = mmap(PL_AN * 32);
+        pla_from = mmap(PL_AN * 32);
+    }
+    return 0;
+}
+
 fn pl_announce(i: u64) -> u64 {
     pl_sink_add(pl_raw + i * PL_TXCAP, pl_len[i], pl_hash + i * 32);
     if pl_direct != i + 1 {
         rpc_pending_add(pl_hash + i * 32, 0);
         return 0;
     }
-    if pla_ring == 0 {
-        pla_ring = mmap(PL_ABYTES);
-        pla_hash = mmap(PL_AN * 32);
-        pla_from = mmap(PL_AN * 32);
-    }
+    pla_ring_once();
     let n = pl_len[i];
     if pla_pos % PL_ABYTES + n > PL_ABYTES {
         pla_pos = (pla_pos / PL_ABYTES + 1) * PL_ABYTES;

@@ -1066,7 +1066,7 @@ fn bn_pair_check() -> u64 {
     return bn12_is_one(f);
 }
 
-fn bn_init() -> u64 {
+@once fn bn_init() -> u64 {
     if bn_ready == 1 {
         return 0;
     }

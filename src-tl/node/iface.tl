@@ -123,10 +123,16 @@ var if_bh: u64;               // 256 x 32 bytes
 var if_bh_num: [u64; 256];    // number + 1 of the hash in each slot, 0 empty
 var if_bh_miss: u64;
 
-fn if_bh_put(n: u64, h32: u64) -> u64 {
+// The BLOCKHASH ring, made on first use.
+@once fn if_bh_init() -> u64 {
     if if_bh == 0 {
         if_bh = arena_alloc(256 * 32);
     }
+    return if_bh;
+}
+
+fn if_bh_put(n: u64, h32: u64) -> u64 {
+    if_bh_init();
     let s = n % 256;
     let d = if_bh + 32 * s;
     store64(d, load64(h32));

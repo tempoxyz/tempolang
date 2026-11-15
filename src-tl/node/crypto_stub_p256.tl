@@ -2,7 +2,7 @@
 // land: answer 1, unavailable.
 
 // P256 ECDSA verification over a 32-byte digest (low-s is required by Tempo).
-fn p256_verify(hash32: u64, r32: u64, s32: u64, x32: u64, y32: u64) -> u64 {
+@total fn p256_verify(hash32: u64, r32: u64, s32: u64, x32: u64, y32: u64) -> u64 {
     return 1;
 }
 

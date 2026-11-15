@@ -68,7 +68,7 @@ fn mm_alloc(n: u64) -> u64 {
 }
 
 // Startup only: maps the node pool once (a second call is a no-op).
-fn mm_init() -> u64 {
+@once fn mm_init() -> u64 {
     if mm_pool == 0 {
         // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
         mm_pool = syscall6(9, 0, MM_MAP, 3, 0x4022, wsub(0, 1), 0);
@@ -506,7 +506,7 @@ var mm_hb_len: u64;
 var mm_hb_dst: u64;
 const MM_HB_CAP = 65536;
 
-fn mm_flush_begin() -> u64 {
+@once fn mm_flush_begin() -> u64 {
     if mm_fl_node == 0 {
         mm_fl_node = mmap(8 * MM_FL_CAP);
         mm_fl_ht = mmap(MM_FL_CAP);

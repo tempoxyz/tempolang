@@ -159,7 +159,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
 var np_abi_lossy_len: u64;
 var pa_lossy: u64;        // np_abi_lossy's buffer (mmap, 3 * PA_MEMLIMIT reserved)
 
-fn pa_init() -> u64 {
+@once fn pa_init() -> u64 {
     if pa_inited == 1 {
         return 0;
     }
@@ -962,7 +962,7 @@ fn np_abi_utf8(p: u64, len: u64) -> u64 {
     return 1;
 }
 
-fn np_abi_lossy(p: u64, len: u64) -> u64 {
+@once fn np_abi_lossy(p: u64, len: u64) -> u64 {
     if pa_lossy == 0 {
         pa_lossy = mmap(3 * PA_MEMLIMIT);
     }
