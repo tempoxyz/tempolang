@@ -357,7 +357,7 @@ var rc_save_base: u64;
 }
 
 // After the counting pass: the hottest counters get registers.
-fn rc_assign() -> u64 {
+@total fn rc_assign() -> u64 {
     rc_nused = 0;
     while rc_nused < RC_NREG fuel RC_NREG {
         let best = RC_N;
