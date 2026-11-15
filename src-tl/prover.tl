@@ -78,7 +78,7 @@ fn p_row(t: u64, r: u64) -> u64 {
 }
 
 // 1 if table 0 has row r, for a caller about to load it; else p_over.
-fn p_row_fits(r: u64) -> u64 {
+@total fn p_row_fits(r: u64) -> u64 {
     if r >= MAX_ROWS {
         p_over = 1;
         return 0;
@@ -116,13 +116,13 @@ fn p_is_constant(b: u64) -> u64 {
     return 1;
 }
 
-fn p_shr_a() -> u64 {
+@total fn p_shr_a() -> u64 {
     ga_lo = (ga_lo >> 1) | (ga_hi << 63);
     ga_hi = ga_hi >> 1;
     return 0;
 }
 
-fn p_shr_b() -> u64 {
+@total fn p_shr_b() -> u64 {
     gb_lo = (gb_lo >> 1) | (gb_hi << 63);
     gb_hi = gb_hi >> 1;
     return 0;
@@ -288,6 +288,9 @@ fn p_insert(b: u64, n: u64) -> u64 {
         h = (h + 1) & HS_MASK;
     }
     p_hs[h] = n + 1;
+    if p_nh >= MAX_ROWS {
+        exit(1);
+    }
     p_hu[p_nh] = h;
     p_nh = p_nh + 1;
     return 1;
@@ -440,6 +443,9 @@ fn p_set_aside(n: u64) -> u64 {
             }
             if ok {
                 p_keep[u] = 2;
+                if n_ph >= MAX_VARS {
+                    exit(1);
+                }
                 ph_cost[n_ph] = pos * neg;
                 ph_col[n_ph] = p_col[u];
                 ph_rows[n_ph] = pos + neg;

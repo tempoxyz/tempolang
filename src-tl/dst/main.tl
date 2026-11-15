@@ -183,7 +183,7 @@ fn interesting(d: u64) -> u64 {
 }
 
 // address() of tests/dst.rs: a pool index, favouring the first three.
-fn address() -> u64 {
+@total fn address() -> u64 {
     if rng_bool() {
         return rng_below(3);
     }

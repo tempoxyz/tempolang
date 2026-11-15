@@ -54,7 +54,7 @@ fn u_divmod32(d: u64, a: u64, k: u64) -> u64 {
 }
 
 // The value of digit c in radix, or 99.
-fn n_digit(c: u64, radix: u64) -> u64 {
+@total fn n_digit(c: u64, radix: u64) -> u64 {
     let v = 99;
     if c >= '0' && c <= '9' {
         v = c - '0';
@@ -298,7 +298,7 @@ fn i_mag(d: u64, a: u64) -> u64 {
 }
 
 // The low half of a * b; the high half goes to m_hi.
-fn mul64(a: u64, b: u64) -> u64 {
+@total fn mul64(a: u64, b: u64) -> u64 {
     let a0 = a & M32;
     let a1 = a >> 32;
     let b0 = b & M32;
