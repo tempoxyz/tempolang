@@ -68,6 +68,11 @@ sound $B 0x50d20000 200 $B/tlc 1
 # FEAT 6: g0 is a @capacity(N, drop) fill counter (bit 1), and a counter
 # c0 over k0: [u64; N] takes inserts, evicts and resets (bit 2).
 sound $B 0x50d40000 200 $B/tlc 6
+# FEAT 8: f enters a mutual @rec(N) cycle ra/rb (sometimes through a fuel
+# loop), half the time with one bad variant: the depth passed as is,
+# through a global or a seam, shadowed or assigned in the body, a member
+# without @rec, a @bound on one, or an entry above N.
+sound $B 0x50d60000 200 $B/tlc 8
 # Capability rules (tests/fuzz_caps.tl): random call graphs with @effect,
 # @grant and @run against an oracle over the drawn graph; a build that
 # breaks a rule fails, a stricter rejection is counted.

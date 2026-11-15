@@ -212,7 +212,7 @@ fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
 // Storage reads and writes through the EVM storage provider warm the slot
 // and its account (storage/evm.rs sload_journal: account.warm()). e is
 // hd_ent's entry for a20, which holds a20's account index (field 0).
-fn hd_warm(a20: u64, e: u64) -> u64 {
+@total fn hd_warm(a20: u64, e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -1621,13 +1621,16 @@ fn px_bw_clear() -> u64 {
             z = z + 1;
         }
     }
-    // empty the table through its entries
-    let j = 0;
-    while j < px_bwn fuel PX_BWMAX {
+    // empty the table through its entries, the last added first: each
+    // one's probe still passes only the entries added before it (emptied
+    // first, an earlier one would end a later one's probe at its slot and
+    // leave the later one in the table, which then filled up)
+    let j = px_bwn;
+    while j > 0 fuel PX_BWMAX {
+        j = j - 1;
         let e = px_bw + 128 * j;
         let i = px_bw_slot(load64(e), e + 8, e + 32);
         store64(px_bwt + 8 * i, 0);
-        j = j + 1;
     }
     px_bwn = 0;
     return 0;
