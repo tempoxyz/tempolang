@@ -1342,8 +1342,8 @@ var zk_sc: u64;      // scopes: 48 bytes each (target word, rule count, first ru
 var zk_ru: u64;      // rules: 24 bytes each (selector u32, recipient count, first recipient)
 var zk_rc: u64;      // recipient words
 var zk_ns: u64;
-var zk_nr: u64;
-var zk_np: u64;
+@capacity(ZK_RU_CAP, drop) var zk_nr: u64;
+@capacity(ZK_RC_CAP, drop) var zk_np: u64;
 var zk_q: u64;       // scratch words (64)
 var zk_dd: u64;      // dedup scratch: 40-byte (word, index) entries
 var zk_lv: u64;      // last zk_ld32 value
@@ -2511,7 +2511,7 @@ fn zk_dec_scopes(b: u64, h: u64, ex: u64) -> u64 {
         store64(zk_sc + 48 * i + 40, zk_nr);
         let rnext = re + 32 * m;
         let j = 0;
-        while j < m fuel 1048576 {
+        while j < m && zk_nr < ZK_RU_CAP fuel 1048576 {
             let ro = za_len_at(re + 32 * j);
             if ro == ZC_MAX || (za_strict && ro != rnext - re) || ro > za_n - re {
                 return 1;
@@ -2538,7 +2538,7 @@ fn zk_dec_scopes(b: u64, h: u64, ex: u64) -> u64 {
             store64(zk_ru + 24 * rj + 8, k);
             store64(zk_ru + 24 * rj + 16, zk_np);
             let q = 0;
-            while q < k fuel 1048576 {
+            while q < k && zk_np < ZK_RC_CAP fuel 1048576 {
                 if zk_dec_addr(zk_rc_w(zk_np), pe + 32 * q) != 0 {
                     return 1;
                 }

@@ -93,7 +93,7 @@ var kd_rng: u64;
 var kd_jr: u64;
 var kd_jb: u64;
 var kd_jn: u64;
-var kd_bn: u64;
+@capacity(KD_BMAX, drop) var kd_bn: u64;   // full: the next op is a commit (never reached)
 var kd_acked: u64;
 var kd_mode: u64;
 var kd_seed: u64;
@@ -864,7 +864,9 @@ fn kd_run_seed(seed: u64, ops: u64) -> u64 {
                     kv_putk(t + 1, ka, kl, e + 16, vlen);
                 }
             }
-            kd_bn = kd_bn + 1;
+            if kd_bn < KD_BMAX {
+                kd_bn = kd_bn + 1;
+            }
         }
         op = op + 1;
     }

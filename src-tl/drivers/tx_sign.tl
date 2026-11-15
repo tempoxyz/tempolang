@@ -25,7 +25,7 @@
 const TS_CAP = 65536;
 var ts_pos: u64;
 var eb: u64;
-var ep: u64;
+@capacity(TS_CAP, trusted) var ep: u64;   // trusted: lists rewind it to a saved mark (eend), like node/rlp.tl wp
 var ts_hash: u64;
 var ts_sig: u64;
 
