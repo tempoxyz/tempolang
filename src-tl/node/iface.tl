@@ -70,6 +70,11 @@ var if_logs_len: u64;
 // of a key no tx of the block wrote needs no check). Sender affinity:
 // exec_par_keep(1) in a worker keeps its txs' writes in its own state;
 // exec_par_full(1) before a commit checks every read of that record.
+// Sharded commit: exec_par_wkeys(rec, out, cap) lists a record's written
+// keys, exec_par_kinit(tab, cap) / exec_par_kput(tab, key, w) build an
+// owner table part, exec_par_cls(rec, tabs, stride, n, w) -> 1 when no other
+// worker wrote a key the record reads (2 else), and exec_par_fast(1) before
+// a commit checks only that record's delta-window slots.
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 

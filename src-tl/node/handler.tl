@@ -1236,7 +1236,17 @@ var px_c1: u64;      // committer: checking reads (us)
 var px_c2: u64;      // committer: applying writes (us)
 var px_clk: [u8; 16];
 
+var px_tim: u64;       // TL_PAR_TIME (exec_par_time): the split timers
+
+fn exec_par_time(on: u64) -> u64 {
+    px_tim = on;
+    return 0;
+}
+
 fn px_now() -> u64 {
+    if px_tim == 0 {
+        return 0;
+    }
     syscall6(228, 1, bufaddr(px_clk), 0, 0, 0, 0);
     return load64(bufaddr(px_clk)) * 1000000 + load64(bufaddr(px_clk) + 8) / 1000;
 }
@@ -1255,6 +1265,9 @@ fn exec_par_stat(i: u64) -> u64 {
     }
     if i == 5 {
         return px_nw;            // the last exec_par_run's node writes
+    }
+    if i == 6 {
+        return px_nfast;         // reads the sharded commit left unchecked
     }
     return px_c2;
 }
@@ -1377,9 +1390,18 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     if px_canary == 1 {
         p = px_skip_reads(p);
     }
+    let fast = px_fast;
+    px_fast = 0;
+    if px_canary == 3 {
+        fast = 0;                // every read checked
+    }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
-        if k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
+        if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || load64(p + 112) != 1) {
+            // sharded commit: no other worker wrote the key (exec_par_cls)
+            k = 0;
+            px_nfast = px_nfast + 1;
+        } else if k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
             // a key no tx of this block wrote reads as the workers saw it
             let a = p + 8;
             let s = 0;
@@ -1553,6 +1575,194 @@ fn exec_par_sync() -> u64 {
         tp_miss = 1;
         px_dirty = 0;
     }
+    return 0;
+}
+
+// ---- sharded commit (node/import.tl imp_px_shard) ------------------------
+// Under sender affinity, once every worker ran its txs, each one lists the
+// keys its records wrote (exec_par_wkeys), the workers merge the lists into
+// an owner table split in one part per worker (exec_par_kinit,
+// exec_par_kput: key -> the workers that wrote it, plainly or only as a
+// delta-window slot), and each marks a record of its own whose every read
+// is of a key no other worker wrote (exec_par_cls). Its worker ran it on
+// the block's state plus its own earlier records only, so while the
+// committer has taken every earlier record of the block as recorded those
+// reads hold: exec_par_fast(1) before its commit checks only its
+// delta-window slots. Key words: px_wnote's key hashes (the same tags),
+// bit 0 cleared, set in a list for a delta-window slot write.
+var px_kd: [u64; 16];
+var px_fast: u64;
+var px_nfast: u64;     // reads left unchecked by the sharded commit
+
+fn px_kkey(h: u64) -> u64 {
+    let x = h & 18446744073709551614;
+    if x == 0 {
+        return 2;
+    }
+    return x;
+}
+
+fn px_kemit(out: u64, n: u64, cap: u64, x: u64) -> u64 {
+    if n < cap {
+        store64(out + 8 * n, x);
+    }
+    return n + 1;
+}
+
+// The key words of the record's writes appended at out (cap words): their
+// count (above cap when they did not fit).
+fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
+    let nd = 0;
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        if load64(p) == PX_R_SLOT && load64(p + 112) == 1 && nd < 16 {
+            px_kd[nd] = px_kkey(px_wh(p + 16, p + 40, 3));
+            nd = nd + 1;
+        }
+        p = p + px_oplen(p);
+    }
+    let n = 0;
+    p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_W_SLOT {
+            let x = px_kkey(px_wh(p + 8, p + 32, 3));
+            let d = 0;
+            let j = 0;
+            while j < nd fuel 16 {
+                if px_kd[j] == x {
+                    d = 1;
+                }
+                j = j + 1;
+            }
+            n = px_kemit(out, n, cap, x | d);
+            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 4)));
+        } else if k == PX_W_CC {
+            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 5)));
+        } else if k == PX_W_ACCT || k == PX_W_CODE {
+            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 1)));
+        } else if k == PX_W_DESTROY {
+            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 1)));
+            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 2)));
+            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 4)));
+            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 5)));
+        }
+        p = p + px_oplen(p);
+    }
+    return n;
+}
+
+// An owner table part at tab: word 0 its capacity (a power of 2), then from
+// tab + 64 16-byte cells: key word, writers (bit w a plain write by worker
+// w, bit 16 + w a delta-window one).
+fn exec_par_kinit(tab: u64, cap: u64) -> u64 {
+    store64(tab, cap);
+    let i = 0;
+    while i < 2 * cap fuel 18446744073709551615 {
+        store64(tab + 64 + 8 * i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn exec_par_kput(tab: u64, x: u64, w: u64) -> u64 {
+    let key = x & 18446744073709551614;
+    let bit = 1 << w;
+    if (x & 1) == 1 {
+        bit = 1 << (16 + w);
+    }
+    let m = load64(tab) - 1;
+    let i = (key >> 1) & m;
+    while 1 fuel 18446744073709551615 {
+        let c = tab + 64 + 16 * i;
+        let e = load64(c);
+        if e == 0 {
+            store64(c, key);
+            store64(c + 8, bit);
+            return 0;
+        }
+        if e == key {
+            store64(c + 8, load64(c + 8) | bit);
+            return 0;
+        }
+        i = (i + 1) & m;
+    }
+    return 0;
+}
+
+// The writers of key word x: the part (x >> 40) % n of the table at tabs,
+// stride bytes apart.
+fn px_kmask(tabs: u64, stride: u64, n: u64, x: u64) -> u64 {
+    let tab = tabs + stride * ((x >> 40) % n);
+    let m = load64(tab) - 1;
+    let i = (x >> 1) & m;
+    while 1 fuel 18446744073709551615 {
+        let c = tab + 64 + 16 * i;
+        let e = load64(c);
+        if e == 0 {
+            return 0;
+        }
+        if e == x {
+            return load64(c + 8);
+        }
+        i = (i + 1) & m;
+    }
+    return 0;
+}
+
+// 1 when a worker other than those in om (as writer bits) wrote x, plainly
+// or (any 1) as a delta-window slot as well.
+fn px_kother(tabs: u64, stride: u64, n: u64, x: u64, om: u64, any: u64) -> u64 {
+    let m = px_kmask(tabs, stride, n, x);
+    if any == 1 {
+        m = m | (m >> 16);
+    }
+    if (m & om) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Worker w's record at rec: 1 when no other worker wrote a key it reads
+// (px_wread's tags; a delta-window slot read only against plain writes),
+// else 2. TL_PAR_CANARY=4 marks every record 1.
+fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
+    if px_canary == 4 {
+        return 1;
+    }
+    let om = 65535 ^ (1 << w);
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        let c = 0;
+        if k == PX_R_SLOT {
+            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 16, p + 40, 3)), om, 1 - (load64(p + 112) & 1));
+            c = c | px_kother(tabs, stride, n, px_kkey(px_wh(p + 16, 0, 2)), om, 1);
+        } else if k == PX_R_ACCT {
+            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 1)), om, 1);
+            if load64(p + 32) != IF_OK {
+                c = c | px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 4)), om, 1);
+            }
+        } else if k == PX_R_EXISTS {
+            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 1)), om, 1);
+            c = c | px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 4)), om, 1);
+        } else if k == PX_R_HASST {
+            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 4)), om, 1);
+        } else if k == PX_R_CC {
+            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 5)), om, 1);
+        }
+        if c != 0 {
+            return 2;
+        }
+        p = p + px_oplen(p);
+    }
+    return 1;
+}
+
+// Committer: on 1 the next record's reads other than its delta-window
+// slots go unchecked (sharded commit).
+fn exec_par_fast(on: u64) -> u64 {
+    px_fast = on;
     return 0;
 }
 
