@@ -3755,8 +3755,16 @@ var t0_nret: u64;
         asm_jmp(loop_head[n_loops - 1]);
         return 0;
     }
+    let s0 = tp;
     let k = gen_expr(dep - 1, 1);
     if eat_p(P_EQ) {
+        // A target starts with its name: the checker finds assignments by
+        // the tokens x = and g[k] =, so (x) = E or (g)[k] = E would change a
+        // place where it does not look (a fuel or index proof would still
+        // hold its old facts).
+        if s0 >= MAX_TOK || tok_kind[s0] != TK_IDENT {
+            t0_fail(36);
+        }
         if k == T0_K_NAME {
             let d = gen_local(r_sym);
             if d != 0 {

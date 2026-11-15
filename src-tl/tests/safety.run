@@ -420,3 +420,5 @@ build0 < tests/safety/ok_fit_f5_swap.tl
 check0 < tests/safety/ok_fit_f5_swap.tl => tests/safety/ok_fit_f5_swap.report
 build0 < tests/safety/ok_fit_f10b_mul.tl
 check0 < tests/safety/ok_fit_f10b_mul.tl => tests/safety/ok_fit_f10b_mul.report
+!1 build0 < tests/safety/reject_paren_assign.tl => tests/safety/reject_paren_assign.out
+!1 build0 < tests/safety/reject_paren_place.tl => tests/safety/reject_paren_place.out
