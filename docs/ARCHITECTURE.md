@@ -1414,10 +1414,32 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
+| `src-tl/store/trie_async.tl` | `ta_rq_check` | raw loads of the receipts section, bounded by the reader's TA_CAP check |
+| `src-tl/store/trie_async.tl` | `ta_await` | poll(2) on the verifier's pipe with a scratch pollfd in ta_tmp |
 | `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `ta_start` | mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
 | `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
 | `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
+| `src-tl/store/trie_async.tl` | `ta_apply` | raw loads of the message records (bounded by the reader) and of table cells; prefetch calls |
+| `src-tl/store/trie_async.tl` | `pv_now` | clock_gettime(CLOCK_MONOTONIC) into a scratch word pair |
+| `src-tl/store/trie_async.tl` | `pv_wait` | raw loads of shared progress words, sched_yield, nanosleep, wait4 WNOHANG on helpers |
+| `src-tl/store/trie_async.tl` | `pv_wait_all` | raw loads of the shared progress words of every process |
+| `src-tl/store/trie_async.tl` | `pv_own_acct` | modulo by ta_nw, at least 2 once the helpers run (pv_setup) |
+| `src-tl/store/trie_async.tl` | `pv_own_big` | modulo by ta_nw, at least 2 once the helpers run (pv_setup) |
+| `src-tl/store/trie_async.tl` | `pv_big` | raw load of the per-record big index table |
+| `src-tl/store/trie_async.tl` | `pv_pub` | raw stores of a cached node reference into a shared table entry |
+| `src-tl/store/trie_async.tl` | `pv_branch` | raw loads of shared references, encoding into pv_scr |
+| `src-tl/store/trie_async.tl` | `pv_slot_val` | rlp encoding of a slot record value into a caller buffer of 33 bytes |
+| `src-tl/store/trie_async.tl` | `pv_put_child` | mpt_mem insert or delete under child g of branch b, a node of the pool |
+| `src-tl/store/trie_async.tl` | `pv_touch` | raw byte flags and list entries of this process's touched children |
+| `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched list; shared reference stores |
+| `src-tl/store/trie_async.tl` | `pv_phase_s` | raw loads of the dirty slot list and records |
+| `src-tl/store/trie_async.tl` | `pv_phase_a` | raw loads of the dirty account list and records; shared references |
+| `src-tl/store/trie_async.tl` | `pv_block` | raw loads of records in the shared message (bounded by the verifier before publishing) |
+| `src-tl/store/trie_async.tl` | `pv_helper` | prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits |
+| `src-tl/store/trie_async.tl` | `pv_setup` | mmap of the shared page, message and tables; raw node and record loads; fork |
+| `src-tl/store/trie_async.tl` | `pv_verify` | verifier: reads bounded by TA_CAP into the shared message; shared-page stores; exits |
+| `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
 | `src-tl/sys.tl` | `sys_close` | syscall: close(2) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
@@ -3660,6 +3682,36 @@ checked blocks, like state_ok. Per-block lines show rcpt and bloom as na,
 as for a deferred root. Canaries 3 and 4 flip the 5th block's receipts
 root and bloom in the message. On Moderato that takes the receipts root
 and the bloom, about 6% of the committer's time, off the committer.
+
+Split roots: "D <canary> <workers> [<members>]" has the verifier fork
+workers - 1 helpers (store/trie_async.tl pv_) from its clean tries, which
+share the block message, a page of progress words and a table of
+references. The account trie's root branch and the storage root branch of
+every "big" account (16 members when the verifier starts; <members> lowers
+it for tests) are split by the first nibble of the key: per block each
+process applies only the records it needs to its own tables (its accounts
+and its subtries' slots, picked by the trie keys the executor ships with
+each record; any other slot of its account only marks the account), then
+inserts and hashes only its subtries (phase S: a big account's slots by their
+nibble, any other account's slots in the account's owner; phase A, after
+every process did S: its accounts, the big ones' storage roots hashed from
+the shared references), publishes its subtries' references, and the
+verifier hashes the account root branch from the 16 references. A split
+root left with fewer than two members is reported bad, never passed.
+Inserts walk their paths ahead in groups of 16 (mpt_mem.tl mm_pfw_go: up
+to 16 descents a level at a time, each node asked for a round before it is
+read, so the misses overlap), and the verifier
+asks for the table cells and records of 64 records at a time before
+applying them (ta_apply). A process waiting on the others yields for up to
+300 us, then sleeps 20 us between looks. EOF prints "root_par workers=<n> big=<split
+storage tries> root_us=<verifier busy> idle_us=<waiting for blocks>
+max_us=<slowest block>". tests/node/snap section 11 runs the 420 mainnet
+blocks with 2 and 3 processes (four storage tries split with members 2),
+the flipped root and the four canaries. In a replay under TL_PARX,
+TL_PARX_D=k (k >= 2) starts the verifier with k processes: the placement
+gives the last workers' cores to it until k are free (or two workers are
+left), and the verifier forks its helpers once the first block is in the
+pipe, so they inherit the CPUs it was pinned to.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
