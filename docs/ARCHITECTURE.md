@@ -55,7 +55,7 @@ document until it has them.
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
-| Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 154 `@capacity` counters in 73 files (59 fatal, 78 drop, 7 full, 2 evict, 8 trusted); 4 unchecked stores found and fixed; validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | (next docs change) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
+| Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 190 `@capacity` counters in 93 files under src-tl (73 fatal, 94 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | (next docs change) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
 
 Unreferenced (no number here, or no run on record):
 
@@ -340,13 +340,21 @@ tests/safety (the buggy shape refused with its error, the fix accepted):
 | every block re-decoded and re-hashed ~26 KB of Zone runtime hex | #202 | 62 on the fork-marker stage, `@bound(MARKER_COST)`; the decode moves to `@init` | reject/ok_bound_fork_runtime |
 | an entry point added without a bound | (the class above) | 78 | reject_roots_unbound, ok_roots, ok_roots_report |
 
-Every program declares its fill counters: 149 `@capacity` counters in 72
-files (59 fatal, 73 drop, 7 full, 2 evict, 8 trusted: byte cursors moved by
-variable lengths, whose room checks relate two variables the interval
-prover does not track), and 76 stops build0. Annotating them found four
-unchecked stores, now checked: a log table in the transaction handler
-written past its capacity, the JSON reader's pop with an unchecked base,
-the trie's truncate to an unchecked mark and a test generator's take.
+Every program declares its fill counters: 190 `@capacity` counters in 93
+files under src-tl (73 fatal, 94 drop, 7 full, 2 evict, 14 trusted: byte
+cursors moved by variable lengths, whose room checks relate two variables
+the interval prover does not track, and the JIT code cursors), and 76 stops
+build0. Annotating them found seven unchecked stores, now checked: a log
+table in the transaction handler written past its capacity, the JSON
+reader's pop with an unchecked base, the trie's truncate to an unchecked
+mark, a test generator's take, the trie generator's address table and the
+mutation fuzzer's pool and edit lists; and one silent drop on a state
+path, now an error: a key authorization's scopes past the decoder's
+tables were truncated (zpc_keychain), and now fail the transaction as the
+loaded-scopes path does. A counter fact does not outlive a call later in
+the same condition: in `if n != N && take(v) == v` the checker kept
+n != N across take(), which may fill the buffer (found by the capacity
+draw of fuzz_tlc sound; tests/safety/reject_cap_call_cond.tl).
 Not covered yet: the mempool ring's nonce chains (a policy says a ring
 evicts, not that what it evicts is dead); counters bounded by a runtime
 size (rs_cap, tc_code_cap) rather than a const. The node's dispatchers
