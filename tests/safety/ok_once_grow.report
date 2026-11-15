@@ -1,5 +1,5 @@
 fn init line 16 cost 7 traps 3 unproven 1 raw 0 run
-fn keep line 25 cost 9 traps 11 unproven 9 raw 2 run
-fn on_msg line 34 cost 30 traps 9 unproven 3 raw 3 run @run
+fn keep line 25 cost 9 traps 11 unproven 3 raw 2 run
+fn on_msg line 34 cost 30 traps 9 unproven 2 raw 3 run @run
 fn main line 45 cost 277 traps 7 unproven 2 raw 0
-summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 30 unproven 15 raw 5 alloc_fns 0 run_reach 3 alloc_in_run 0 violations 0
+summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 30 unproven 8 raw 5 alloc_fns 0 run_reach 3 alloc_in_run 0 violations 0
