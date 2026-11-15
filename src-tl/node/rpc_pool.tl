@@ -157,7 +157,7 @@ fn pl_init() -> u64 {
     return 0;
 }
 
-fn pl_tw(k: u64) -> u64 {
+@total @pre(k <= 15) fn pl_tw(k: u64) -> u64 {
     return pl_w + 32 * k;
 }
 
@@ -260,7 +260,7 @@ fn pl_m_dec256(p: u64) -> u64 {
     return 0;
 }
 
-fn pl_nib(d: u64) -> u64 {
+@total @pre(d <= 15) fn pl_nib(d: u64) -> u64 {
     if d < 10 {
         return '0' + d;
     }

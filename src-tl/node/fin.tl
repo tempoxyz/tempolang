@@ -291,7 +291,7 @@ fn nfin_lines(id: u64) -> u64 {
 // by the two signatures (sha256), e(s_vote + r s_seed, G2) == e(H_vote +
 // r H_seed, identity), which holds for a forged pair only with probability
 // about 2^-63; each signature decoded and checked in G1 first.
-fn nfin_sigs(cert: u64, n: u64, lt: u64) -> u64 {
+@total fn nfin_sigs(cert: u64, n: u64, lt: u64) -> u64 {
     return cwv_both_lt(lt);
 }
 

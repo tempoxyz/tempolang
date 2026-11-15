@@ -140,11 +140,11 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
     return 0;
 }
 
-fn v2_w(k: u64) -> u64 {
+@total @pre(k <= 38) fn v2_w(k: u64) -> u64 {
     return v2_b + 32 * k;
 }
 
-fn v2_topic(t: u64) -> u64 {
+@total @pre(t <= 10) fn v2_topic(t: u64) -> u64 {
     return v2_topics + 32 * t;
 }
 

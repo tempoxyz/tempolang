@@ -132,7 +132,7 @@ fn sig_config(a: u64, n: u64) -> u64 {
     return e;
 }
 
-fn is_zero(a: u64, n: u64) -> u64 {
+@total @span(a, 20) @pre(n <= 20) fn is_zero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         if load8(a + i) != 0 {

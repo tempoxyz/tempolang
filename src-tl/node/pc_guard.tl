@@ -57,7 +57,7 @@ var gd_reason: u64;
     return 0;
 }
 
-fn gd_bw(k: u64) -> u64 {
+@total @pre(k <= 15) fn gd_bw(k: u64) -> u64 {
     return gd_b + 32 * k;      // k < 16 (gd_b + 512.. is event data)
 }
 

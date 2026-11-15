@@ -47,7 +47,7 @@ var fe_t_rebal: u64;
     return 0;
 }
 
-fn fe_bw(k: u64) -> u64 {
+@total @pre(k <= 28) fn fe_bw(k: u64) -> u64 {
     return fe_b + 32 * k;      // k < 32
 }
 

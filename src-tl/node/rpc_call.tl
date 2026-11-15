@@ -130,7 +130,7 @@ fn rc_init() -> u64 {
     return 0;
 }
 
-fn rc_tw(k: u64) -> u64 {
+@total @pre(k <= 15) fn rc_tw(k: u64) -> u64 {
     return rc_w + 32 * k;
 }
 

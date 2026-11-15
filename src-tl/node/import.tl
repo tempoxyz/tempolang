@@ -1138,7 +1138,7 @@ fn imp_tip20_payment(p: u64, n: u64, maxtr: u64) -> u64 {
 }
 
 // Word w of the arguments at q (after the selector) has its first z bytes zero.
-fn imp_word_ok(q: u64, w: u64, z: u64) -> u64 {
+@total @span(q, 312) @pre(w <= 9 && z <= 24) fn imp_word_ok(q: u64, w: u64, z: u64) -> u64 {
     return imp_zero(q + 32 * w, z);
 }
 
@@ -1670,7 +1670,7 @@ var imp_pa_n: u64;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose sender is in but record is not
 
 // The state of tx header h (0 pending).
-fn imp_px_state(h: u64) -> u64 {
+@total @span(h, 8) fn imp_px_state(h: u64) -> u64 {
     let s = load64(h);
     if imp_px_on == 2 {
         if (s >> 8) != imp_pa_gen {

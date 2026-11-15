@@ -221,7 +221,7 @@ fn dx_fset(v: u64, off: u64, n: u64, x: u64) -> u64 {
 }
 
 // u128 field into word w; 1 when it fits.
-fn dx_fget_w(w: u64, v: u64, off: u64, n: u64) -> u64 {
+@total @pre(off <= 16 && n <= 16) fn dx_fget_w(w: u64, v: u64, off: u64, n: u64) -> u64 {
     w_from_be(w, v, 32 - off - n, n);
     return 0;
 }
