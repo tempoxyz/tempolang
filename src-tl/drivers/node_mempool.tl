@@ -19,6 +19,7 @@
 const B_TXS = 1;                  // node/import.tl's, for mp_seen (not linked here)
 var tm_m: [u8; 32] = "mempool adds=";
 var tm_kt: [u8; 32] = "mempool traced=";
+var tm_knohalt: [u8; 40] = "mempool full table: no halt\n";
 var tm_buf: u64;
 var tm_h: u64;
 var tm_bad: u64;
@@ -109,7 +110,36 @@ var tm_kb: [u8; 16] = "mismatches";
 var tm_kc: [u8; 16] = "live";
 var tm_kd: [u8; 16] = "refused";
 
+// A full index table (argument ix: mp_ix, inc: mp_incx): a put or a
+// lookup must halt with 97, never drop the insert or answer absent.
+var tm_mode: [u8; 8];
+fn tm_full(m: u64) -> u64 {
+    let j = 0;
+    while j < MP_IXN fuel MP_IXN {
+        mp_ix[j] = 1;
+        j = j + 1;
+    }
+    j = 0;
+    while j < MP_INCXN fuel MP_INCXN {
+        mp_incx[j] = 1;
+        j = j + 1;
+    }
+    if m == 'i' {
+        mp_ix_put(1);
+    } else {
+        mp_incx_has(2);
+    }
+    tm_puts(bufaddr(tm_knohalt));
+    flush();
+    exit(1);
+    return 0;
+}
+
 fn main() -> u64 {
+    if argc() > 1 {
+        argv(1, tm_mode, 0, 8);
+        tm_full(tm_mode[0]);
+    }
     tm_buf = arena_alloc(128);
     tm_h = arena_alloc(32);
     mp_enable();
