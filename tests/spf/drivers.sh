@@ -35,6 +35,7 @@ evm=$(tests/evm/files.sh)
     one zevm_ztx_test 0 $evm src-tl/crypto/webauthn.tl src-tl/spf/ztx.tl $D/zevm_ztx_test.tl &
     one spf_t_stage 0 $(tests/spf/files.sh --rt $D/spf_t_stage.tl) &
     one zevm_dbg 0 $(tests/spf/files.sh --rt $D/zevm_dbg.tl) &
+    one zevm_t_overlay 1 $(tests/spf/files.sh --stubs $D/zevm_t_overlay.tl) &
     wait
 } > "$OUT/drivers.res"
 sort "$OUT/drivers.res"

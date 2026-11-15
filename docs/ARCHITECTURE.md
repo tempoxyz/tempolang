@@ -3992,7 +3992,11 @@ check and the assembler unit tests, then every fixture, and prints
 against FIPS-197, GCM and zones vectors, and `src-tl/spf/drivers/trie_test.sh`
 checks the trie and header code against zones' `StatelessSparseTrie`.
 `tests/spf/drivers.sh` builds the lane drivers in `src-tl/spf/drivers` and runs
-the self-contained ones. CI runs all four as `scripts/test.sh`'s `spf` group.
+the self-contained ones, among them `zevm_t_overlay.tl`: a TIP-403 registry
+slot whose anchor comes from TempoState's slot 1, loaded inside the registry
+slot's own load, must still read the registry's account and slot on L1 (that
+load reuses tempo.tl's scratch key, so `zx_overlay_read` keeps a copy). CI runs
+all four as `scripts/test.sh`'s `spf` group.
 
 To regenerate every fixture (deterministic: two runs give identical bytes):
 
