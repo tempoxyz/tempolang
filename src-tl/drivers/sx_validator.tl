@@ -1875,7 +1875,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
         spi = spi + 1;
     }
     sx_elector(0, SX_EL_V1);
-    sx_participants(0, pset + 1, n);
+    sx_participants(0, pset + 1, n * 32);
     sx_now[0] = now;
     sx_deadline[0] = now + vd_tmo;
     ep_cpy(vd_lastfd, bound, 32);

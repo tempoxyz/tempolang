@@ -155,7 +155,7 @@ fn journal_persist(addr: u64, len: u64) -> u64 {
 fn ce_voter(i: u64, e: u64, mode: u64) -> u64 {
     sx_init(i, 4, 0, 0, e, 0, 1000, ce_gen);
     sx_elector(i, mode);
-    sx_participants(i, ce_pks, 4);
+    sx_participants(i, ce_pks, 4 * 32);
     ce_epoch[i] = e;
     return 0;
 }
