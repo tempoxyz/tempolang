@@ -1041,14 +1041,14 @@ fn j_parse() -> u64 {
     return root;
 }
 
-fn j_node(n: u64) -> u64 {
+@trusted("node-table address; halts through j_fail on an id outside the table") fn j_node(n: u64) -> u64 {
     if n == 0 || n >= j_count {
         j_fail(JE_NODE, n);
     }
     return j_nodes + n * 32;
 }
 
-fn j_kind(n: u64) -> u64 {
+@trusted("raw node-table load of a node id j_node checks") fn j_kind(n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -1056,7 +1056,7 @@ fn j_kind(n: u64) -> u64 {
 }
 
 // Elements of an array, pairs of an object, bytes of a string; else 0.
-fn j_len(n: u64) -> u64 {
+@trusted("raw node-table load of a node id j_node checks") fn j_len(n: u64) -> u64 {
     let k = j_kind(n);
     if k == J_OBJ || k == J_ARR {
         return load64(j_node(n) + 8);
@@ -1068,21 +1068,21 @@ fn j_len(n: u64) -> u64 {
     return 0;
 }
 
-fn j_at(arr: u64, i: u64) -> u64 {
+@trusted("raw node-table load of a node id j_node checks") fn j_at(arr: u64, i: u64) -> u64 {
     if j_kind(arr) != J_ARR || i >= j_len(arr) {
         return 0;
     }
     return load64(load64(j_node(arr) + 16) + i * 8);
 }
 
-fn j_key(obj: u64, i: u64) -> u64 {
+@trusted("raw node-table load of a node id j_node checks") fn j_key(obj: u64, i: u64) -> u64 {
     if j_kind(obj) != J_OBJ || i >= j_len(obj) {
         return 0;
     }
     return load64(load64(j_node(obj) + 16) + i * 16);
 }
 
-fn j_val(obj: u64, i: u64) -> u64 {
+@trusted("raw node-table load of a node id j_node checks") fn j_val(obj: u64, i: u64) -> u64 {
     if j_kind(obj) != J_OBJ || i >= j_len(obj) {
         return 0;
     }
@@ -1090,12 +1090,12 @@ fn j_val(obj: u64, i: u64) -> u64 {
 }
 
 // Input offset of a string's (or number's) first byte.
-fn j_start(n: u64) -> u64 {
+@trusted("raw node-table load of a node id j_node checks") fn j_start(n: u64) -> u64 {
     return load64(j_node(n) + 8);
 }
 
 // 1 when string node s holds exactly buf[0..n].
-fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
+@trusted("raw compare of a string node with buf[0..n]") fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     if j_kind(s) != J_STR || j_len(s) != n {
         return 0;
     }
@@ -1110,11 +1110,14 @@ fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
+@total fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
     if j_kind(obj) != J_OBJ {
         return 0;
     }
     let m = j_len(obj);
+    if m > J_STEPS {
+        return 0;
+    }
     let i = 0;
     while i < m fuel J_STEPS {
         if j_str_eq(j_key(obj, i), buf, n) {
@@ -1134,12 +1137,18 @@ fn j_name_add(buf: u64, n: u64) -> u64 {
     return k;
 }
 
-fn j_get(obj: u64, k: u64) -> u64 {
+@total fn j_get(obj: u64, k: u64) -> u64 {
+    if k >= J_NAMES {
+        return 0;
+    }
     return j_get_buf(obj, j_kaddr[k], j_klen[k]);
 }
 
 // 1 when string node s equals registered name k.
-fn j_is(s: u64, k: u64) -> u64 {
+@total fn j_is(s: u64, k: u64) -> u64 {
+    if k >= J_NAMES {
+        return 0;
+    }
     return j_str_eq(s, j_kaddr[k], j_klen[k]);
 }
 
@@ -1177,7 +1186,7 @@ fn j_hexval(c: u64) -> u64 {
 }
 
 // Number of hex digits of a "0x.." string node (fails on anything else).
-fn j_hex_digits(n: u64) -> u64 {
+@trusted("raw loads of a string node's bytes, inside the input") fn j_hex_digits(n: u64) -> u64 {
     if j_kind(n) != J_STR {
         j_fail(JE_HEX, n);
     }
@@ -1197,7 +1206,7 @@ fn j_hex_digits(n: u64) -> u64 {
 }
 
 // The "0x.." string node as a WORD at w (at most 64 digits, any count).
-fn j_hex_word(n: u64, w: u64) -> u64 {
+@trusted("raw stores of a 32-byte word cell from at most 64 hex digits") fn j_hex_word(n: u64, w: u64) -> u64 {
     let d = j_hex_digits(n);
     if d > 64 {
         j_fail(JE_LONG, j_start(n));
@@ -1235,13 +1244,13 @@ fn j_hex_u64(n: u64) -> u64 {
 }
 
 // Byte length of a "0x.." node's bytes (an odd digit count gets a leading 0).
-fn j_hex_len(n: u64) -> u64 {
-    return (j_hex_digits(n) + 1) / 2;
+@total fn j_hex_len(n: u64) -> u64 {
+    return wadd(j_hex_digits(n), 1) / 2;
 }
 
 // The "0x.." node's bytes in an arena buffer of j_hex_len(n) bytes, decoded
 // once and cached in the node.
-fn j_hex_bytes(n: u64) -> u64 {
+@trusted("decodes into an arena buffer of j_hex_len bytes; raw loads of the node's digits") fn j_hex_bytes(n: u64) -> u64 {
     let d = j_hex_digits(n);
     let p = j_node(n);
     let c = load64(p + 24);

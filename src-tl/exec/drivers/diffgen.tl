@@ -576,7 +576,7 @@ fn dg_mem_frag(nc: u64) -> u64 {
     if op == 0 {
         dg_push_edge();
         dg_push_memv(6);
-        dg_byte(0x52 + dg_r(2));     // MSTORE / MSTORE8
+        dg_byte(wadd(0x52, dg_r(2)));     // MSTORE / MSTORE8
     } else if op == 1 {
         dg_push_memv(6);
         dg_byte(0x51);
@@ -1081,7 +1081,7 @@ fn dg_small() -> u64 {
         return dg_r(4);
     }
     if k < 6 {
-        return 32 * dg_r(4);
+        return wmul(32, dg_r(4));
     }
     if k == 6 {
         return dg_r(256);

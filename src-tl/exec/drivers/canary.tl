@@ -359,7 +359,7 @@ fn modexp_huge_lengths_fail_with_all_gas() -> u64 {
     mx_begin();
     mx_set(0, 31, 1); mx_set(2, 31, 1);
     let i = 24;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         mx_set(1, i, 0xff);
         i = i + 1;
     }
@@ -390,7 +390,7 @@ fn modexp_huge_lengths_fail_with_all_gas() -> u64 {
     mx_begin();
     mx_set(0, 31, 1); mx_set(2, 31, 1);
     i = 27;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         mx_set(1, i, 0xff);
         i = i + 1;
     }

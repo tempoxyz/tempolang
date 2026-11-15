@@ -168,7 +168,7 @@ const SM_AUTHS = 12;
 const SM_ROOT = 13;
 const SM_LOGS = 14;
 
-fn st_msg(k: u64) -> u64 {
+@total fn st_msg(k: u64) -> u64 {
     let i = 0;
     let n = 0;
     while i < 512 fuel 600 {
@@ -177,7 +177,7 @@ fn st_msg(k: u64) -> u64 {
             break;
         }
         if c == '|' {
-            n = n + 1;
+            n = wadd(n, 1);
         } else if n == k {
             put(c);
         }
