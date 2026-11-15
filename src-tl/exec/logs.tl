@@ -217,7 +217,7 @@ fn lg_put(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64, keep: u64) -> 
     return 0;
 }
 
-fn lg_add(addr_w: u64, ntop: u64, data: u64, n: u64) -> u64 {
+@span(addr_w, 32, data, n) fn lg_add(addr_w: u64, ntop: u64, data: u64, n: u64) -> u64 {
     return lg_put(addr_w, ntop, 0, data, n, 0);
 }
 

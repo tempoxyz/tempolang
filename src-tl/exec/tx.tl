@@ -90,6 +90,11 @@ fn tz_init() -> u64 {
     return tz_ab;
 }
 
+@trusted("tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); n <= TZ_DATACAP checked; halts otherwise") @span(return, n) fn tz_datawin(n: u64) -> u64 {
+    if n > TZ_DATACAP || tz_data == 0 { rt_fatal(99); return 0; }
+    return tz_data;
+}
+
 @trusted("tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); halts on 0") @span(return, TZ_DATACAP) fn tz_datap() -> u64 {
     if tz_data == 0 { rt_fatal(99); return 0; }
     return tz_data;
@@ -767,7 +772,8 @@ fn tx_run() -> u64 {
         let t = sx_slot(aw);
         if t >= SX_MAXA { rt_fatal(99); return 0; }
         sx_warm_acct(t);
-        st = ev_do_create(EV_REC, sender, t, value, tz_data, tz_dlen, gas, 0);
+        let cdl = tz_dlen;
+        st = ev_do_create(EV_REC, sender, t, value, tz_datawin(cdl), cdl, gas, 0);
         left = ev_r_gas;
     } else {
         let t = sx_slot(tz_f(TX_TO));
@@ -798,12 +804,14 @@ fn tx_run() -> u64 {
             if codei >= SX_MAXA { rt_fatal(99); return 0; }
             if pre {
                 tp_caller = sender + 1;
-                st = ev_precompile(t, tz_data, tz_dlen, gas);
+                let tdl = tz_dlen;
+                st = ev_precompile(t, tz_datawin(tdl), tdl, gas);
                 tp_caller = 0;
             } else if sx_clen[codei] == 0 {
                 ev_r_gas = gas;
             } else {
-                st = ev_exec_frame(EV_REC, sx_code[codei], sx_clen[codei], t, sender, value, tz_data, tz_dlen, 0, gas, 0);
+                let tcl = sx_clen[codei];
+                st = ev_exec_frame(EV_REC, ev_sxcode(codei, tcl), tcl, t, sender, value, tz_data, tz_dlen, 0, gas, 0);
             }
             left = ev_r_gas;
             if st != EV_OK {
