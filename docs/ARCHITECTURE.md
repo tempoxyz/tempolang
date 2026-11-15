@@ -203,8 +203,8 @@ examples/tip20.tl (prefix tlg_tip20, 1,228 lines; with the nonce module's
 166, 1,394 generated node lines, all checked, up from 160 legacy). From T8
 (the post-T8 balance path the program models), TIP-20 transfer,
 transferWithMemo, transferFrom, transferFromWithMemo, mint, mintWithMemo,
-approve, burn, burnWithMemo and burnBlocked (with its protected check),
-wherever the
+approve, burn, burnWithMemo, burnBlocked (with its protected check) and
+permit, wherever the
 node calls them (the selectors, fee collection and refunds, the DEX and
 channels), run the module's op between the recipient's resolution and the
 events (`src-tl/node/pc_t20lg.tl`). Its hooks put the cells on the token's
@@ -231,7 +231,12 @@ tip20_module.txt` runs transferFrom (partial, insufficient, max and self
 allowance), mint and mintWithMemo (ok, zero recipient), burn, burnWithMemo,
 approve (one out of gas on its new slot) and burnBlocked through a proxy,
 with and without the roles, at T8, T12 and T15, so the module's gas is
-checked against the reference's in CI, not only by replay. The other 16
+checked against the reference's in CI, not only by replay. permit's
+externs are the deadline's block timestamp, the signature (the node's
+EIP-712 digest and ecrecover, np_t20_permit_sig, which loads the owner's
+nonce cell: the program's later reads of it are then free, as the
+reference loads it once) and the retired root key (T14+); pcvec's T12
+permit cases (valid and bad signature) run through it. The other 15
 TIP-20 ops and
 every other precompile are still the hand-written `src-tl/node/pc_*.tl`,
 checked against the reference only by the pcvec vectors, the oracle traces
