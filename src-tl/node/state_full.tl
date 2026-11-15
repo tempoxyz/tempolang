@@ -857,6 +857,9 @@ fn state_commit() -> u64 {
     if st_in_block == 1 && sf_gen == 0 {
         sfh_file_journal();
     }
+    if st_in_block == 1 && sf_ml != 0 && sf_mlc == 1 {
+        sf_ml_commit();
+    }
     sf_tpos = 0;
     return st_commit_one();
 }
@@ -1001,7 +1004,17 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
 // full slab (the caller drops the open block).
 fn ovl_load(p: u64, n: u64) -> u64 {
     sf_init();
-    if sf_open == 0 || st_in_block == 0 {
+    if sf_open == 0 {
+        return IF_INVALID;
+    }
+    return ovl_ws_apply(p, n);
+}
+
+// A write set applied to the open block, positioned at the committed head
+// or an overlay (node/fpx.tl's workers replay the follower's commits so).
+fn ovl_ws_apply(p: u64, n: u64) -> u64 {
+    sf_init();
+    if st_in_block == 0 {
         return IF_INVALID;
     }
     let w = 0;
@@ -1129,10 +1142,88 @@ fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 {
     sf_mla = a;
     sf_mln = nw;
     sf_mlbad = 0;
+    if base == 0 {
+        sf_mlc = 0;
+    }
     return 0;
 }
 
 @total fn ovl_mirror_bad() -> u64 { return sf_mlbad; }
+
+// node/fpx.tl (the follower's persistent TL_PAR workers): on 1, every
+// state_commit of this process (never a child forked later) also logs the
+// block's write set as op 5, number and records as ovl_dump's; a code or
+// destroy in it cannot be carried (sf_mlbad).
+var sf_mlc: u64;
+var sf_mlpid: u64;
+fn ovl_mirror_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+    return sf_ml_op(op, d32, par32, num, src, wn);
+}
+fn ovl_mirror_commits(on: u64) -> u64 {
+    sf_mlc = on;
+    sf_mlpid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// The open block's write set from its journal (each record's first entry
+// holds its value before the block), changed values only, as op 5.
+fn sf_ml_commit() -> u64 {
+    if sf_mlbad == 1 || syscall6(39, 0, 0, 0, 0, 0, 0) != sf_mlpid {
+        return 0;
+    }
+    sf_set_epoch(st_jn);
+    let w = 0;
+    let j = 0;
+    while j < st_jn fuel 1099511627776 {
+        let jr = st_j + ST_J_REC * j;
+        let e = load64(jr + 8);
+        if sf_set_add(e) == 1 {
+            if load64(jr) == 1 {
+                if st_eq(jr + 64, e + ST_A_CH, 32) == 0 || ((load64(jr + 24) >> 1) & 1) != (load64(e + ST_A_WIPED) & 1) {
+                    sf_mlbad = 1;
+                    return 0;
+                }
+                let same = 0;
+                if load64(jr + 16) == load64(e + ST_A_NONCE) && (load64(jr + 24) & 1) == load64(e + ST_A_EXISTS) {
+                    if st_eq(jr + 32, e + ST_A_BAL, 32) == 1 && st_eq(jr + 96, e + ST_A_CC, 32) == 1 {
+                        same = 1;
+                    }
+                }
+                if same == 0 {
+                    if w + SF_WS_A > SF_MLBUF {
+                        sf_mlbad = 1;
+                        return 0;
+                    }
+                    let p = sf_mlbuf + w;
+                    store64(p, 1);
+                    st_zero(p + 8, 24);
+                    rlp_copy(p + 8, e + ST_A_ADDR, 20);
+                    store64(p + 32, load64(e + ST_A_NONCE));
+                    store64(p + 40, load64(e + ST_A_EXISTS));
+                    st_cp32(p + 48, e + ST_A_BAL);
+                    st_cp32(p + 80, e + ST_A_CH);
+                    st_cp32(p + 112, e + ST_A_CC);
+                    w = w + SF_WS_A;
+                }
+            } else if st_eq(jr + 32, e + ST_S_VAL, 32) == 0 {
+                if w + SF_WS_S > SF_MLBUF {
+                    sf_mlbad = 1;
+                    return 0;
+                }
+                let p = sf_mlbuf + w;
+                store64(p, 2);
+                st_zero(p + 8, 24);
+                rlp_copy(p + 8, load64(e + ST_S_ACCT) + ST_A_ADDR, 20);
+                st_cp32(p + 32, e + ST_S_RAW);
+                st_cp32(p + 64, e + ST_S_VAL);
+                w = w + SF_WS_S;
+            }
+        }
+        j = j + 1;
+    }
+    sf_ml_op(5, sf_head, sf_head, st_number, sf_mlbuf, w);
+    return 0;
+}
 
 // n bytes at src into the ring at position p.
 fn sf_ml_put(p: u64, src: u64, n: u64) -> u64 {
