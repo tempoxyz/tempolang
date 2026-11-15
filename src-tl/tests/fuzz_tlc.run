@@ -81,6 +81,10 @@ sound $B 0x50d60000 200 $B/tlc 8
 sound $B 0x50d80000 200 $B/tlc 16
 sound $B 0x50da0000 100 $B/tlc 32
 sound $B 0x50dc0000 200 $B/tlc 64
+# FEAT 128: one store in 8 writes its target in parentheses in P alone,
+# (x) = e, (g0) = e or (a0)[i] = e, half of them a number past every bound;
+# tl0c must reject each (error 36), or R traps on the stale fact.
+sound $B 0x50de0000 200 $B/tlc 128
 # Capability rules (tests/fuzz_caps.tl): random call graphs with @effect,
 # @grant and @run against an oracle over the drawn graph; a build that
 # breaks a rule fails, a stricter rejection is counted.
