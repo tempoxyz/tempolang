@@ -298,7 +298,7 @@ fn dw_mul(a: u64, b: u64) -> u64 {
 // --- bytes ------------------------------------------------------------------
 
 // 1 when the n bytes at a and b are equal (n is 8, 32 or 64).
-fn dw_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) fn dw_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > 1048576 {
         // the old loop's fuel
         rt_fatal(70);
@@ -314,10 +314,21 @@ fn dw_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
+// The last r (< 8) bytes of a dw_mv: (s, sn) to (d, dn); r <= dn and
+// r <= sn, so the j < dn and j < sn tests never end the loop early.
+@span(d, dn, s, sn) fn dw_mvt(d: u64, dn: u64, s: u64, sn: u64, r: u64) -> u64 {
+    let j = 0;
+    while j < r && j < dn && j < sn fuel 8 {
+        mem_st8(d, dn, j, mem_ld8(s, sn, j) & 255);
+        j = j + 1;
+    }
+    return 0;
+}
+
 // dst = src[0..n] (dst <= src or apart: a forward copy).
-fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
+@span(dst, n, src, n) fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
     let w = n / 8;
-    if w > DW_CPMAX {
+    if w > DW_CPMAX || w > n {
         // the old loop's fuel ran out
         rt_fatal(70);
         return 0;
@@ -328,14 +339,77 @@ fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
         i = i + 1;
     }
     let r = n & 7;
-    let td = dw_add(dst, w * 8);
-    let ts = dw_add(src, w * 8);
-    let j = 0;
-    while j < r fuel 8 {
-        mem_st8(td, r, j, mem_ld8(ts, r, j) & 255);
-        j = j + 1;
+    let o = w * 8;
+    if o > n {
+        rt_fatal(70);
+        return 0;
     }
-    return 0;
+    return dw_mvt(dst + o, n - o, src + o, n - o, r);
+}
+
+// n bytes from (s, sn) to (d, dn); halts unless n fits both.
+@span(d, dn, s, sn) fn dw_cps(d: u64, dn: u64, s: u64, sn: u64, n: u64) -> u64 {
+    if n > dn || n > sn {
+        rt_fatal(70);
+        return 0;
+    }
+    return rx_cp(d, s, n);
+}
+
+// n bytes from byte soff of (s, sn) to byte doff of (d, dn); halts unless
+// they fit.
+@span(d, dn, s, sn) fn dw_cp2(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64, n: u64) -> u64 {
+    if doff > dn || soff > sn {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_cps(d + doff, dn - doff, s + soff, sn - soff, n);
+}
+
+// dw_eq of n bytes of (a, an) and (b, bn); halts unless n fits both.
+@span(a, an, b, bn) fn dw_eqs(a: u64, an: u64, b: u64, bn: u64, n: u64) -> u64 {
+    if n > an || n > bn {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_eq(a, b, n);
+}
+
+// dw_eq of the n bytes at byte ao of (a, an) and at byte bo of (b, bn).
+@span(a, an, b, bn) fn dw_eq2(a: u64, an: u64, ao: u64, b: u64, bn: u64, bo: u64, n: u64) -> u64 {
+    if ao > an || bo > bn {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_eqs(a + ao, an - ao, b + bo, bn - bo, n);
+}
+
+// The received message dp_msg[0..dp_n] (dp_take set both: a slot's input
+// frame or dp_tmp); the RLP readers keep every item inside it.
+@trusted("dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn dw_in_msg(a: u64, n: u64) -> u64 {
+    if a < dp_msg || n > dp_n || a - dp_msg > dp_n - n {
+        rt_fatal(70);
+        return 0;
+    }
+    return a;
+}
+
+// The bytes node_dw_block / node_dw_get left at dw_gp (gn of them).
+@trusted("dw_gp maps gn bytes (the hook node_dw_block / node_dw_get returned gn); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn dw_gp_at(a: u64, n: u64, gn: u64) -> u64 {
+    if dw_gp == 0 || a < dw_gp || n > gn || a - dw_gp > gn - n {
+        rt_fatal(70);
+        return 0;
+    }
+    return a;
+}
+
+// n bytes at byte off of dw_bld.
+@trusted("dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise") @span(return, n) fn dw_bld_at(off: u64, n: u64) -> u64 {
+    if off > DW_BLDN || n > DW_BLDN - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return bufaddr(dw_bld) + off;
 }
 
 @total fn dw_nib(c: u64) -> u64 {
@@ -353,25 +427,41 @@ fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
 
 // n bytes (n <= 64) from 2n hex digits at s into dst: 1, or 0 on a
 // non-digit.
-@pre(n <= 64) fn dw_unhex(s: u64, n: u64, dst: u64) -> u64 {
+@span(s, sl, dst, dl) @pre(n <= 64) fn dw_unhex(s: u64, sl: u64, n: u64, dst: u64, dl: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
-        let h = dw_nib(mem_ld8(s, 128, 2 * i));
-        let l = dw_nib(mem_ld8(s, 128, 2 * i + 1));
+        let j = 2 * i;
+        let j1 = j + 1;
+        if j >= sl || j1 >= sl || i >= dl {
+            // the callers' spans hold the 2n digits and the n bytes
+            rt_fatal(70);
+            return 0;
+        }
+        let h = dw_nib(mem_ld8(s, sl, j));
+        let l = dw_nib(mem_ld8(s, sl, j1));
         if h > 15 || l > 15 {
             return 0;
         }
-        mem_st8(dst, 64, i, h * 16 + l);
+        mem_st8(dst, dl, i, h * 16 + l);
         i = i + 1;
     }
     return 1;
 }
 
+// dw_unhex of the 2n digits at byte so of (s, sl) into byte dof of (d, dl).
+@span(s, sl, d, dl) @pre(n <= 64) fn dw_unhex_at(s: u64, sl: u64, so: u64, n: u64, d: u64, dl: u64, dof: u64) -> u64 {
+    if so > sl || dof > dl {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_unhex(s + so, sl - so, n, d + dof, dl - dof);
+}
+
 var dw_hx: [u8; 16] = "0123456789abcdef";
-@pre(n <= 64) fn dw_tohex(src: u64, n: u64, dst: u64) -> u64 {
+@span(src, n, dst, 128) @pre(n <= 64) fn dw_tohex(src: u64, n: u64, dst: u64) -> u64 {
     let i = 0;
-    while i < n fuel 64 {
-        let b = mem_ld8(src, 64, i);
+    while i < n && i < 64 fuel 64 {
+        let b = mem_ld8(src, n, i);
         mem_st8(dst, 128, 2 * i, dw_hx[(b >> 4) & 15]);
         mem_st8(dst, 128, 2 * i + 1, dw_hx[b & 15]);
         i = i + 1;
@@ -390,7 +480,7 @@ var dw_w_enode: [u8; 16] = "enode://";
 
 // 1 when s[0..n] starts with the word at w (NUL-terminated in its 8 bytes)
 // followed by a space or the end.
-fn dw_word(s: u64, n: u64, w: u64) -> u64 {
+@span(s, n, w, 8) fn dw_word(s: u64, n: u64, w: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         let c = mem_ld8(w, 8, i);
@@ -410,6 +500,15 @@ fn dw_word(s: u64, n: u64, w: u64) -> u64 {
 
 // The config cursor dw_cp in s[0..e]: it moves only while below e.
 var dw_cp: u64;
+
+// dw_word at byte off of (s, n).
+@span(s, n, w, 8) fn dw_word_at(s: u64, n: u64, off: u64, w: u64) -> u64 {
+    if off > n {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_word(s + off, n - off, w);
+}
 fn dw_cur(s: u64, e: u64) -> u64 {
     let p = dw_cp;
     if p > e {
@@ -420,7 +519,7 @@ fn dw_cur(s: u64, e: u64) -> u64 {
 }
 
 // s[dw_cp + d] (below e).
-fn dw_ch(s: u64, e: u64, d: u64) -> u64 {
+@span(s, e) fn dw_ch(s: u64, e: u64, d: u64) -> u64 {
     let p = dw_add(dw_cp, d);
     if p >= e {
         rt_fatal(70);
@@ -430,7 +529,7 @@ fn dw_ch(s: u64, e: u64, d: u64) -> u64 {
 }
 
 // 1 when s[dw_cp] (below e) is a decimal digit.
-fn dw_isdig(s: u64, e: u64) -> u64 {
+@span(s, e) fn dw_isdig(s: u64, e: u64) -> u64 {
     if dw_cp >= e {
         return 0;
     }
@@ -439,7 +538,7 @@ fn dw_isdig(s: u64, e: u64) -> u64 {
 }
 
 // A decimal at s[dw_cp..e]: the value, dw_cp moved past it.
-fn dw_dec(s: u64, e: u64) -> u64 {
+@span(s, e) fn dw_dec(s: u64, e: u64) -> u64 {
     let v = 0;
     let k = 0;
     while k < 32 fuel 32 {
@@ -462,14 +561,14 @@ fn dw_dec(s: u64, e: u64) -> u64 {
     return v;
 }
 
-fn dw_isspace(s: u64, e: u64) -> u64 {
+@span(s, e) fn dw_isspace(s: u64, e: u64) -> u64 {
     if dw_cp >= e {
         return 0;
     }
     return dw_ch(s, e, 0) == ' ';
 }
 
-fn dw_sp(s: u64, e: u64) -> u64 {
+@span(s, e) fn dw_sp(s: u64, e: u64) -> u64 {
     let k = 0;
     while k < 4096 fuel 4096 {
         if dw_isspace(s, e) == 0 {
@@ -487,15 +586,15 @@ fn dw_sp(s: u64, e: u64) -> u64 {
 
 // "enode://HEX@A.B.C.D:PORT[?...]" at s[dw_cp..e] -> a dial target.
 @must
-fn dw_enode(s: u64, e: u64) -> u64 {
-    if dw_sub(e, dw_cp) >= 8 && dw_eq(dw_cur(s, e), bufaddr(dw_w_enode), 8) == 1 {
+@span(s, e) fn dw_enode(s: u64, e: u64) -> u64 {
+    if dw_sub(e, dw_cp) >= 8 && dw_eq2(s, e, dw_cp, dw_w_enode, 16, 0, 8) == 1 {
         dw_cp = dw_add(dw_cp, 8);
     }
     let nt = dw_nt;
     if nt >= DW_TGT || dw_sub(e, dw_cp) < 129 {
         return 1;
     }
-    if dw_unhex(dw_cur(s, e), 64, mem_at(bufaddr(dw_tkey), 1024, 64 * nt)) == 0 || dw_ch(s, e, 128) != '@' {
+    if dw_unhex_at(s, e, dw_cp, 64, dw_tkey, 1024, 64 * nt) == 0 || dw_ch(s, e, 128) != '@' {
         return 1;
     }
     dw_cp = dw_add(dw_cp, 129);
@@ -522,13 +621,16 @@ fn dw_enode(s: u64, e: u64) -> u64 {
     return 0;
 }
 
-fn dw_config(s: u64, n: u64) -> u64 {
+@span(s, n) fn dw_config(s: u64, n: u64) -> u64 {
     dw_cfg = 1;
     dw_cp = 0;
     dw_sp(s, n);
-    let w = dw_cur(s, n);
-    let wn = dw_sub(n, dw_cp);
-    if dw_word(w, wn, bufaddr(dw_w_key)) == 1 {
+    if dw_cp > n {
+        // dw_cur's check: the cursor stays inside
+        rt_fatal(70);
+        return 0;
+    }
+    if dw_word_at(s, n, dw_cp, dw_w_key) == 1 {
         dw_cp = dw_add(dw_cp, 3);
         dw_sp(s, n);
         let k = 0;
@@ -544,24 +646,24 @@ fn dw_config(s: u64, n: u64) -> u64 {
         dw_haskey = 1;
         return 0;
     }
-    if dw_word(w, wn, bufaddr(dw_w_port)) == 1 {
+    if dw_word_at(s, n, dw_cp, dw_w_port) == 1 {
         dw_cp = dw_add(dw_cp, 4);
         dw_sp(s, n);
         dw_lport = dw_dec(s, n);
         return 0;
     }
-    if dw_word(w, wn, bufaddr(dw_w_peer)) == 1 {
+    if dw_word_at(s, n, dw_cp, dw_w_peer) == 1 {
         dw_cp = dw_add(dw_cp, 4);
         dw_sp(s, n);
         return dw_enode(s, n);
     }
-    if dw_word(w, wn, bufaddr(dw_w_net)) == 1 {
+    if dw_word_at(s, n, dw_cp, dw_w_net) == 1 {
         dw_cp = dw_add(dw_cp, 3);
         dw_sp(s, n);
         dw_net = dw_dec(s, n);
         return 0;
     }
-    if dw_word(w, wn, bufaddr(dw_w_forks)) == 1 {
+    if dw_word_at(s, n, dw_cp, dw_w_forks) == 1 {
         dw_cp = dw_add(dw_cp, 5);
         dw_sp(s, n);
         dw_gtime = dw_dec(s, n);
@@ -611,7 +713,7 @@ fn dw_key() -> u64 {
             rt_fatal(70);
             return 2;
         }
-        if n < p + 64 || dw_unhex(mem_at(b, 4096, p), 32, bufaddr(dw_priv)) == 0 {
+        if n < p + 64 || dw_unhex_at(dw_kb, 4096, p, 32, dw_priv, 32, 0) == 0 {
             return 2;
         }
         if ei_pub(bufaddr(dw_priv), bufaddr(dw_pub)) == 0 {
@@ -629,7 +731,7 @@ fn dw_key() -> u64 {
     if ok == 0 {
         return 2;
     }
-    dw_tohex(bufaddr(dw_priv), 32, b);
+    dw_tohex(dw_priv, 32, dw_kb);
     let fd = sys_open(bufaddr(dw_kpath), O_WRONLY_CREAT_TRUNC, 384);
     if slt(fd, 0) == 1 {
         return 2;
@@ -1858,29 +1960,27 @@ var dw_m_enode: [u8; 24] = "devp2p: enode://";
 var dw_m_lfail: [u8; 40] = "devp2p: cannot listen on port ";
 
 // The NUL-terminated string at s (a message or dw_kpath: under 4096 bytes).
-fn dw_puts(s: u64) -> u64 {
+@span(s, sn) fn dw_puts(s: u64, sn: u64) -> u64 {
     let i = 0;
-    while i < 4096 fuel 4096 {
-        let c = mem_ld8(s, 4097, i) & 255;
+    while i < 4096 && i < sn fuel 4096 {
+        let c = mem_ld8(s, sn, i) & 255;
         if c == 0 {
             return 0;
         }
         put(c);
         i = i + 1;
     }
-    if mem_ld8(s, 4097, 4096) != 0 {
-        // the old loop's fuel ran out
-        rt_fatal(70);
-    }
+    // no NUL inside its array (each string here has one)
+    rt_fatal(70);
     return 0;
 }
 
-fn dw_start(gen: u64, chain: u64) -> u64 {
+@span(gen, 32) fn dw_start(gen: u64, chain: u64) -> u64 {
     if dw_cfg == 0 {
         return 0;
     }
-    rx_cp(bufaddr(dw_gen), gen, 32);
-    rx_cp(bufaddr(dw_head), gen, 32);
+    rx_cp(dw_gen, gen, 32);
+    rx_cp(dw_head, gen, 32);
     if dw_net == 0 {
         dw_net = chain;
     }
@@ -1907,26 +2007,26 @@ fn dw_start(gen: u64, chain: u64) -> u64 {
         }
     }
     if kr == 2 {
-        dw_puts(bufaddr(dw_m_key));
-        dw_puts(bufaddr(dw_kpath));
+        dw_puts(dw_m_key, 48);
+        dw_puts(dw_kpath, 512);
         put(10);
         flush();
         return 1;
     }
     if kr == 1 {
-        dw_puts(bufaddr(dw_m_new));
-        dw_puts(bufaddr(dw_kpath));
+        dw_puts(dw_m_new, 32);
+        dw_puts(dw_kpath, 512);
         put(10);
     }
     if dw_lport != 0 && dw_listen(dw_lport) != 0 {
-        dw_puts(bufaddr(dw_m_lfail));
+        dw_puts(dw_m_lfail, 40);
         put_num(dw_lport);
         put(10);
         flush();
         return 1;
     }
-    dw_puts(bufaddr(dw_m_enode));
-    dw_tohex(bufaddr(dw_pub), 64, bufaddr(dw_kb));
+    dw_puts(dw_m_enode, 24);
+    dw_tohex(dw_pub, 64, dw_kb);
     let i = 0;
     while i < 128 fuel 128 {
         put(dw_kb[i]);
@@ -1949,9 +2049,9 @@ fn dw_start(gen: u64, chain: u64) -> u64 {
     return 0;
 }
 
-fn dw_set_head(h: u64, num: u64) -> u64 {
+@span(h, 32) fn dw_set_head(h: u64, num: u64) -> u64 {
     if dw_on == 1 {
-        rx_cp(bufaddr(dw_head), h, 32);
+        rx_cp(dw_head, h, 32);
         dw_headn = num;
     }
     return 0;
