@@ -193,6 +193,7 @@ fn fpx_start() -> u64 {
         w = w + 1;
     }
     fpx_forks = fpx_forks + 1;
+    st_pop_arm();
     if w < fpx_n {
         fpx_n = w;
         fpx_stop();
