@@ -115,7 +115,7 @@ var vd_m_view: [u8; 8] = " view ";
 var vd_m_fin: [u8; 8] = " fin ";
 var vd_m_out: [u8; 16] = " sent n/z/f ";
 var vd_m_in: [u8; 16] = " votes in ";
-var vd_m_bls: [u8; 16] = " bls ok/bad ";
+var vd_m_bls: [u8; 24] = " bls ok/bad/batched ";
 var vd_m_cert: [u8; 16] = " certs ok/bad ";
 var vd_m_blk: [u8; 16] = " blocks ";
 var vd_m_ver: [u8; 16] = " verify ok/no ";
@@ -548,29 +548,88 @@ fn vq_push(from: u64, m: u64, n: u64) -> u64 {
     return 1;
 }
 
-// BLS-check the oldest queued vote; 1 when one was checked.
+// BLS-check queued votes; 1 when one was taken. The votes still needing a
+// check among the oldest few (up to CWV_VBMAX) go as one batch (consensus/
+// verify.tl cwv_vb_*: one Miller loop and one final exponentiation for
+// all); a failed batch, or a single vote, is checked one by one, so each
+// vote's verdict (and a faulty sender) is the one-by-one one. VD_VBATCH 0
+// checks one vote per call, one by one, as before.
+const VD_VBATCH = 1;
+var vq_be: [u64; 4];
+var vd_bls_bat: u64;              // batches that verified
+var vd_bls_batn: u64;             // votes they verified
 fn vq_check() -> u64 {
     if vq_tail == vq_head {
         return 0;
     }
-    let e = vq_tail % VD_VQ;
-    vq_tail = vq_tail + 1;
+    let want = 1;
+    if VD_VBATCH == 1 {
+        want = CWV_VBMAX;
+    }
+    let n = 0;
+    let k = 0;
+    while vq_tail != vq_head && n < want && k < 8 fuel 8 {
+        let e = vq_tail % VD_VQ;
+        vq_tail = vq_tail + 1;
+        k = k + 1;
+        if vq_need(e) == 1 {
+            vq_be[n] = e;
+            n = n + 1;
+        }
+    }
+    if n >= 2 {
+        cwv_vb_reset();
+        let ok = 1;
+        let i = 0;
+        while i < n && ok == 1 fuel 4 {
+            let e = vq_be[i];
+            if cw_decode_vote(vq_buf + VD_VREC * e, vq_len[e]) == 0 || cwv_vb_add(vd_spk_get(cw_signer)) != 1 {
+                ok = 0;
+            }
+            i = i + 1;
+        }
+        if ok == 1 && cwv_vb_check() == 1 {
+            vd_bls_ok = vd_bls_ok + n;
+            vd_bls_bat = vd_bls_bat + 1;
+            vd_bls_batn = vd_bls_batn + n;
+            return 1;
+        }
+    }
+    let i = 0;
+    while i < n fuel 4 {
+        vq_one(vq_be[i]);
+        i = i + 1;
+    }
+    return 1;
+}
+
+// 1 when queued vote e still needs its BLS check (decoded, this epoch's,
+// neither proven by its certificate nor moot).
+fn vq_need(e: u64) -> u64 {
     if cw_decode_vote(vq_buf + VD_VREC * e, vq_len[e]) == 0 {
-        return 1;
+        return 0;
     }
     if cw_epoch != vd_epoch || cw_signer >= vd_n {
-        return 1;
+        return 0;
     }
     // proven by the certificate its partials built (consensus/certs.tl)
     if cct_proven() == 1 {
         vd_bls_ok = vd_bls_ok + 1;
         vd_bls_cert = vd_bls_cert + 1;
-        return 1;
+        return 0;
     }
     // its certificate is already out: nothing left for its partials
     if cct_moot() == 1 {
         vd_bls_late = vd_bls_late + 1;
-        return 1;
+        return 0;
+    }
+    return 1;
+}
+
+// The one-by-one check of queued vote e (vq_need said it needs one).
+fn vq_one(e: u64) -> u64 {
+    if cw_decode_vote(vq_buf + VD_VREC * e, vq_len[e]) == 0 {
+        return 0;
     }
     if cwv_vote(vd_spk_get(cw_signer)) == 1 {
         vd_bls_ok = vd_bls_ok + 1;
@@ -2212,6 +2271,8 @@ fn vd_stats() -> u64 {
     na_enum(vd_bls_ok);
     na_eput(47);
     na_enum(vd_bls_bad);
+    na_eput(47);
+    na_enum(vd_bls_batn);
     na_eputs(bufaddr(vd_m_cert));
     na_enum(vd_cert_ok);
     na_eput(47);
