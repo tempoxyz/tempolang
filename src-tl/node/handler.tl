@@ -2733,6 +2733,60 @@ fn hd_aa_collect(cok: AaChainOk, coll: u64) -> u64 {
     return hd_fee_pre(coll);
 }
 
+// Recovery hints (import.tl imp_hx): per tx HD_HX bytes, a status byte (0:
+// present) and the keychain access key id that recover_sender left in
+// sh_buf + 64, then a status byte and the fee payer recovered from
+// tx_fee_payer_hash. They are filled where the sender was recovered (a Y
+// worker, or the import's own sender loop: the key id only), so hd_aa skips
+// the same recoveries; a record whose status is not 0 is recovered here.
+// hd_hx_t0 and hd_hx_n name the tx slots of the block being imported
+// (hd_hx_n is 0 outside imp_execute1).
+const HD_HX = 42;
+var hd_hx: u64;
+var hd_hx_t0: u64;
+var hd_hx_n: u64;
+var hd_hx_hit: u64;      // recoveries a hint saved (a count)
+var hd_hx_h: u64;        // arena 32
+
+fn hd_hx_rec(tx: u64) -> u64 {
+    if hd_hx_n == 0 || tx < hd_hx_t0 || tx - hd_hx_t0 >= hd_hx_n {
+        return 0;
+    }
+    return hd_hx + (tx - hd_hx_t0) * HD_HX;
+}
+
+// Right after recover_sender(t, sender) returned IF_OK: t's record at rec.
+// The key id is kept for a Tempo tx with a keychain signature; with fp != 0
+// the fee payer is recovered too.
+fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
+    store8(rec, 1);
+    store8(rec + 21, 1);
+    if po[t] != TX_TEMPO {
+        return 0;
+    }
+    mem_copy(rec + 1, sh_buf + 64, 20);
+    let s = pv[t];
+    let f = fld(s, T_SIG);
+    if sig_parse(po[f], pl[f], SIGM_TEMPO) == 0 && sg_user != 0 {
+        store8(rec, 0);
+    }
+    if fp != 0 && pp[fld(s, T_FEE_PAYER)] != 0 {
+        if hd_hx_h == 0 {
+            hd_hx_h = arena_alloc(32);
+        }
+        if tx_fee_payer_hash(t, sender, hd_hx_h) == 0 && secp256k1_recover(hd_hx_h, sh_recid, sh_r, sh_s, rec + 22) == 0 {
+            store8(rec + 21, 0);
+        }
+    }
+    return 0;
+}
+
+fn hd_hx_none(rec: u64) -> u64 {
+    store8(rec, 1);
+    store8(rec + 21, 1);
+    return 0;
+}
+
 fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     let s = pv[tx];
@@ -2899,10 +2953,16 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if keychain {
         sg = sg + HD_KC_GAS;
         hd_nkc = hd_nkc + 1;
-        if recover_sender(tx, hd_b + 448) != 0 {
-            return hd_inv(30);
+        let hk = hd_hx_rec(tx);
+        if hk != 0 && load8(hk) == 0 {
+            hd_copy(hd_kid, hk + 1, 20);
+            hd_hx_hit = hd_hx_hit + 1;
+        } else {
+            if recover_sender(tx, hd_b + 448) != 0 {
+                return hd_inv(30);
+            }
+            hd_copy(hd_kid, sh_buf + 64, 20);
         }
-        hd_copy(hd_kid, sh_buf + 64, 20);
         hd_kc_on = 1;
     }
     // key authorization: validated statelessly, its gas is intrinsic
@@ -3010,10 +3070,16 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     // fee payer
     hd_copy(hd_fee_payer, sender, 20);
     if pp[fld(s, T_FEE_PAYER)] != 0 {
-        let h = hd_xw(5);
-        tx_fee_payer_hash(tx, sender, h);
-        if secp256k1_recover(h, sh_recid, sh_r, sh_s, hd_fee_payer) != 0 {
-            return hd_inv(11);
+        let hf = hd_hx_rec(tx);
+        if hf != 0 && load8(hf + 21) == 0 {
+            hd_copy(hd_fee_payer, hf + 22, 20);
+            hd_hx_hit = hd_hx_hit + 1;
+        } else {
+            let h = hd_xw(5);
+            tx_fee_payer_hash(tx, sender, h);
+            if secp256k1_recover(h, sh_recid, sh_r, sh_s, hd_fee_payer) != 0 {
+                return hd_inv(11);
+            }
         }
         if gas_tempo >= TEMPO_T2 && hd_eq(hd_fee_payer, sender, 20) {
             return hd_inv(12);       // SelfSponsoredFeePayer

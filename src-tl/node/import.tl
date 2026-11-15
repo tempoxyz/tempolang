@@ -139,6 +139,8 @@ var imp_senders: u64;    // 32 per tx
 // count, recovers each tx whose status is not 0 itself, and clears them.
 var imp_hint: u64;       // 21 per tx
 var imp_hint_n: u64;
+var imp_hx: u64;         // HD_HX per tx: handler.tl's recovery hints
+var imp_hx_n: u64;       // txs a Y worker filled imp_hx for (with imp_hint_n)
 var imp_hinted: u64;     // txs whose sender came from a hint (a count)
 var imp_bloom: u64;      // 256
 var imp_rbloom: u64;     // 256
@@ -198,6 +200,7 @@ fn imp_init(chain: u64) -> u64 {
     imp_env = arena_alloc(BE_SIZE);
     imp_senders = arena_alloc(IMP_MAX_TX * 32);
     imp_hint = arena_alloc(IMP_MAX_TX * 21);
+    imp_hx = arena_alloc(IMP_MAX_TX * HD_HX);
     imp_bloom = arena_alloc(256);
     imp_rbloom = arena_alloc(256);
     imp_root = arena_alloc(32);
@@ -1579,6 +1582,7 @@ fn imp_execute(blk: u64) -> u64 {
     imp_n_skip = 0;
     imp_px_on = 0;
     let e = imp_execute1(blk);
+    hd_hx_n = 0;
     if imp_px_on != 0 {
         if imp_px_on == 1 {
             imp_px_stop();
@@ -2548,11 +2552,17 @@ fn imp_execute1(blk: u64) -> u64 {
     let n = pl[txs];
     imp_exec_reached = 0;
     imp_gas_sum = 0;
+    hd_hx_n = 0;
     let hinted = 0;
     if imp_hint_n == n {
         hinted = 1;
     }
+    let hx = 0;
+    if hinted == 1 && imp_hx_n == n {
+        hx = 1;
+    }
     imp_hint_n = 0;
+    imp_hx_n = 0;
     imp_kept_n = 0;
     imp_kept_used = 0;
     imp_kept_over = 0;
@@ -2582,13 +2592,23 @@ fn imp_execute1(blk: u64) -> u64 {
         store8(imp_sys + k, imp_is_system(t0));
         let s = IF_OK;
         store8(imp_px_need + k, 0);
+        let rec = imp_hx + k * HD_HX;
         if hinted == 1 && load8(imp_hint + k * 21) == 0 {
             mem_copy(imp_senders + k * 32, imp_hint + k * 21 + 1, 20);
             imp_hinted = imp_hinted + 1;
+            if hx == 0 {
+                hd_hx_none(rec);
+            }
         } else if imp_px_on != 0 && load8(imp_sys + k) == 0 {
             store8(imp_px_need + k, 1);  // a worker recovers it
+            hd_hx_none(rec);
         } else {
             s = recover_sender(t0, imp_senders + k * 32);
+            if s == IF_OK {
+                hd_hx_fill(t0, imp_senders + k * 32, rec, 0);
+            } else {
+                hd_hx_none(rec);
+            }
         }
         if s == IF_UNAVAILABLE {
             return U_SENDER;
@@ -2602,6 +2622,9 @@ fn imp_execute1(blk: u64) -> u64 {
         }
         k = k + 1;
     }
+    hd_hx = imp_hx;
+    hd_hx_t0 = pv[txs];
+    hd_hx_n = n;
     imp_st_mark(ST_SND);
     imp_exec_reached = 1;
     let pe = imp_pre_execution(blk);
