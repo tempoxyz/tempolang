@@ -52,6 +52,7 @@ document until it has them.
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
+| Committer serial floor (block 749, 4,096 transfers; sharded commit, fast-commit index, bulk write-apply, 64-bit delta window, prebuilt receipts) | par_ser_us 10.2-13.2 -> 6.0-6.9 us per transaction (thread CPU, medians of 5, TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3); blk lines identical, canaries caught | [#320](https://github.com/tempoxyz/tempolang/pull/320) | (next docs change) | Hand: tests/node/par/run.sh and block 749 as in "In-block parallel execution" |
 
 Unreferenced (no number here, or no run on record):
 
@@ -2293,6 +2294,46 @@ chain (all_ok=87), so the owner table is what keeps it correct. The
 per-transaction timers (par_wait_us, par_commit_us, par_cr, par_cw, par_wr,
 par_wx) cost a clock call each and now run only with TL_PAR_TIME=1;
 par_root_us (receipts and state root of parallel blocks) is always on.
+
+The committer's serial floor. TL_PAR_TIME=2 puts the timers on the
+committer thread's CPU clock (a busy machine's waits drop out),
+TL_PAR_TIME=3 keeps only one clock pair per block, and TL_PAR_SHARD=3
+makes the committer start a block only once every record and mark is in,
+so par_ser_us (its tx loop less its waits) is its serial work alone;
+par_rcpt_us and par_mark_us split out receipts and the wait for marks.
+Block 749 (4,096 transfers) records some 70 reads per transaction (config
+commitments, accounts and existence of a dozen precompile accounts) and
+four delta-window slot reads. Five changes take the committer down to
+what it must do per record:
+- **Fast-commit index**: after its bloom a worker writes the offsets of a
+  record's delta-window reads and of its first write
+  (exec_par_index), and a fast commit checks those reads and walks the
+  writes only, instead of stepping over every read twice.
+- **Deferred notes**: a fast record's writes go into the committer's
+  written-key table (px_wnote, two hashes per slot) only when a later
+  record's reads are checked against it (px_pn_flush), so a block whose
+  every record is fast notes nothing. A fast record's delta-window reads
+  are always checked.
+- **64-bit delta window**: the difference of a delta-window slot and its
+  replayed sum are computed in one u64 with an explicit borrow when both
+  values fit (fee balances do), else through exec/word.tl; key compares
+  are by words, not bytes.
+- **Bulk write-apply**: a fast record's account and slot writes are kept
+  as one last value per key (px_bw_put) and written to the node state in
+  the order the keys were first written before anything else reads it (a
+  record checked in full, exec on the committer, the block's end, a
+  destruction, code, a commitment or an emptied account); its own
+  delta-window reads look there first. A sender's nonce and balance
+  written by every one of its transactions in a block reach the state
+  once.
+- **Prebuilt receipts**: the worker writes the receipt's RLP after the
+  cumulative gas (the bloom as a string and the log list), and the
+  committer encodes only status and cumulative gas around it.
+On the hosted Hand (TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3, thread CPU,
+medians of 5 runs alternating with the timers-only build) par_ser_us on
+block 749 goes from 10.2-13.2 to 6.0-6.9 us per transaction; par_root_us
+(receipts trie and state root, wall clock on the loaded Hand) is 13-19 us
+per transaction and is now most of the committer's time per block.
 
 ## Mixed devnet
 
