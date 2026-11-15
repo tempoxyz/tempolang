@@ -47,6 +47,7 @@ document until it has them.
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,144 of 53,565 (2.1%, from 567); src-tl 3,912 of 233,380 (1.7%, from 3,335); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | pending | pending | pending |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 53,755 (2.1%, from 567); src-tl 3,897 of 234,095 (1.7%, from 3,335); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
+| Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,191 (2.1%, from 567); src-tl 4,125 of 236,198 (1.7%, from 3,335); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -472,7 +473,7 @@ In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
 JSON string writers, the DKG address parsers) carry `@span`, and a
 `@pre(n <= F)` where their loop's fuel F bounds the length (a loop over n
 bytes with fuel 64 does trap for n > 64, so that is the honest contract);
-with the closure of their callers that gives node 1,119 of 53,755 function
+with the closure of their callers that gives node 1,119 of 54,191 function
 lines (2.1%) checked (52 of those closure helpers called from `@legacy`
 code declare their sizes, `@span(d, 32)` or `@pre(d <= 15)`, since an
 inferred requirement holds only under checked callers), from 567 (1.1%): about 340 lines from region facts
@@ -503,9 +504,10 @@ Ratchet: checked >= 1.6% of src-tl function lines.
 | legacy, unchecked (`@legacy;` files) | 230,071 | 97.9% |
 | total | 235,087 | |
 | checked (by default or `@total`) | 3,897 | 1.7% |
+| checked (by default or `@total`) | 4,125 | 1.7% |
 | `@trusted` | 608 | 0.3% |
-| legacy, unchecked (`@legacy;` files) | 229,590 | 98.1% |
-| total | 234,095 | |
+| legacy, unchecked (`@legacy;` files) | 231,465 | 98.0% |
+| total | 236,198 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
