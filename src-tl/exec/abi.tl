@@ -81,6 +81,7 @@ const ENV_DIFFICULTY = 6;
 const ENV_EXCESS_BLOB_GAS = 7;
 const ENV_CHAINID = 8;
 const ENV_N = 9;
+const EV_ENV_BYTES = 288;   // 32 * ENV_N
 
 const TX_SENDER = 0;
 const TX_TO = 1;            // the call target; ignored when TX_IS_CREATE is 1
