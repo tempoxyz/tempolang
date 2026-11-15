@@ -4288,6 +4288,28 @@ root itself (about 12 us of its 27 us per replayed transaction on
 Moderato) and stays the ceiling from 8 cores. Blk lines outside a replay
 keep their inline roots, so tests/node/par/run.sh is unchanged.
 
+The verifier is then the next serial stage: one process applies each
+block's records, computes its state root and rebuilds its receipts trie and
+bloom, and the committer blocks on its pipe once it falls behind. The
+async_root line reports it: wr_us (the committer's wall time blocked
+writing the pipe), vbusy_us and vidle_us (the verifier busy, and waiting
+for bytes) and rbusy_us (below). On h200's first 40 blocks at 4 CPUs
+(TL_PARX=2, a D line, the loaded Hand) one run had the verifier busy 28.8 s
+of a 40.4 s replay and the committer blocked 11.6 s on the pipe; perf put a
+quarter of the verifier's samples in the receipts (imp_receipt_enc,
+imp_bloom_add). So the receipts roots and blooms now have a process of
+their own (TL_DRCPT_SPLIT, default 1): ta_start forks it after the state
+verifier with its own pipe and buffer, ta_ship sends each block's receipts
+section there and the state message carries none, and ta_finish merges the
+two verdicts as one verifier would (the first bad block of either; checked
+counts the blocks before it), so tests/node/snap's canaries 3 and 4 are
+still caught (bad=2, bad=3). Under TL_PARX both are pinned to the
+verifier's CPUs (pax_dpin), so it pays when those are two cores: TL_PARX
+one lower than before, with a D line. On 20 h200 blocks at 4 CPUs the
+state verifier's busy time went from 5.27 to 4.30 s (rbusy_us 2.33 s
+moved off). q/bj-rs2.sh measures it against main on Moderato at 8, 16 and
+48 cores.
+
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
 once all of them ran their transactions, lists the keys its records wrote
