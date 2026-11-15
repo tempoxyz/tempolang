@@ -1006,7 +1006,7 @@ fn ck_limit(d: u64) -> u64 {
 // An invariant expression in the all-zero state into Lin d's constant: 1
 // when Rust's eval_const is None.
 fn eval_const(id: u64, d: u64) -> u64 {
-    if d >= CK_DEPTHS {
+    if d >= CK_WORDS / CK_LW {
         fail(K_LIMIT, 0);
     }
     if id >= MAX_EXPRS {
@@ -2068,7 +2068,7 @@ var ck_m8: [u64; 8];
 // d = floor(a / b) for 0 <= a <= max_u256 and 0 < b <= max_u256 (shift and
 // subtract over 256 bits; t is a scratch slot).
 fn v_div256(d: u64, a: u64, b: u64, t: u64) -> u64 {
-    if d >= CK_DEPTHS {
+    if d >= CK_WORDS / 8 {
         fail(K_LIMIT, 0);
     }
     v_set64(t, 0);
