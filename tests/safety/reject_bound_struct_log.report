@@ -4,8 +4,10 @@ fn m_trace_struct line 38 cost 17592215404549 traps 3 unproven 0 raw 0 @bound=33
 fn m_block_number line 48 cost 2 traps 1 unproven 0 raw 0 @bound=16 root
 fn rpc_dispatch line 52 cost 17592215404559 traps 1 unproven 0 raw 0 @roots
 fn main line 62 cost 17592215404567 traps 8 unproven 0 raw 0
+site 21 kind 14
+site 33 kind 1
 violation 62 line 38
-summary fns 6 bounded 6 recursive 0 unbounded 0 bound_attr 2 total_attr 0 traps 23 unproven 2 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1
+summary fns 6 bounded 6 recursive 0 unbounded 0 bound_attr 2 total_attr 0 traps 23 unproven 2 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1 inferred 0 dropped 0
 roots dispatchers 1 roots 2 bound 2 nested 0 unbound 0 finite 0
 infer m_block_number line 48
 infer: 1 functions, 3 lines
