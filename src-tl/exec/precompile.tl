@@ -95,31 +95,34 @@ fn pc_init() -> u64 {
 }
 
 // The crypto lane's entry points (not checked yet), on the input span.
-@trusted("crypto: sha256 of the input span") @span(p, len) fn pc_x_sha256_to(p: u64, len: u64, out: u64) -> u64 {
+@trusted("crypto: sha256 of the input span into the 32-byte out span") @span(p, len, out, 32) fn pc_x_sha256_to(p: u64, len: u64, out: u64) -> u64 {
     return sha256_to(p, len, out);
 }
 
-@trusted("crypto: sha256 compression of n 64-byte blocks at p into pc_h") fn pc_x_sha_blocks(p: u64, n: u64) -> u64 {
+@trusted("crypto: sha256 compression of the n 64-byte blocks at the start of the len-byte span p into pc_h; halts unless 64 * n <= len") @span(p, len) fn pc_x_sha_blocks(p: u64, len: u64, n: u64) -> u64 {
+    if n > len / 64 {
+        rt_fatal(SPAN_BAD); return 0;
+    }
     return pc_sha_blocks(p, n);
 }
 
-@trusted("crypto: ripemd160 of the input span") @span(p, len) fn pc_x_ripemd160(p: u64, len: u64, out: u64) -> u64 {
+@trusted("crypto: ripemd160 of the input span into the 32-byte out span") @span(p, len, out, 32) fn pc_x_ripemd160(p: u64, len: u64, out: u64) -> u64 {
     return ripemd160_precompile(p, len, out);
 }
 
-@trusted("crypto: bn254 add of the input span") @span(p, len) fn pc_x_bn254_add(p: u64, len: u64, out: u64) -> u64 {
+@trusted("crypto: bn254 add of the input span into the 64-byte out span") @span(p, len, out, 64) fn pc_x_bn254_add(p: u64, len: u64, out: u64) -> u64 {
     return bn254_add_precompile(p, len, out);
 }
 
-@trusted("crypto: bn254 mul of the input span") @span(p, len) fn pc_x_bn254_mul(p: u64, len: u64, out: u64) -> u64 {
+@trusted("crypto: bn254 mul of the input span into the 64-byte out span") @span(p, len, out, 64) fn pc_x_bn254_mul(p: u64, len: u64, out: u64) -> u64 {
     return bn254_mul_precompile(p, len, out);
 }
 
-@trusted("crypto: bn254 pairing of the input span") @span(p, len) fn pc_x_bn254_pairing(p: u64, len: u64, out: u64) -> u64 {
+@trusted("crypto: bn254 pairing of the input span into the 32-byte out span") @span(p, len, out, 32) fn pc_x_bn254_pairing(p: u64, len: u64, out: u64) -> u64 {
     return bn254_pairing_precompile(p, len, out);
 }
 
-@trusted("crypto: blake2f of the input span") @span(p, len) fn pc_x_blake2f(p: u64, len: u64, out: u64) -> u64 {
+@trusted("crypto: blake2f of the input span into the 64-byte out span") @span(p, len, out, 64) fn pc_x_blake2f(p: u64, len: u64, out: u64) -> u64 {
     return blake2f_precompile(p, len, out);
 }
 
@@ -170,7 +173,7 @@ fn pc_put_len(k: u64, len: u64, nblocks: u64) -> u64 {
     return 0;
 }
 
-@span(buf, len) fn pc_sha256(buf: u64, off: u64, len: u64, out: u64) -> u64 {
+@span(buf, len, out, 32) fn pc_sha256(buf: u64, off: u64, len: u64, out: u64) -> u64 {
     if pc_jit_mode == 2 {
         return pc_x_sha256_to(pc_inp(buf, off, len), len, out);
     }
@@ -188,7 +191,7 @@ fn pc_put_len(k: u64, len: u64, nblocks: u64) -> u64 {
     pc_h[7] = 1541459225;
     let nblocks = (len + 9 + 63) / 64;
     let nf = len / 64;
-    pc_x_sha_blocks(pc_inp(buf, off, len), nf);
+    pc_x_sha_blocks(pc_inp(buf, off, len), len, nf);
     // nblocks - nf padded blocks: 1 or 2
     let np = (len % 64 + 72) / 64;
     let t = 0;
@@ -196,7 +199,7 @@ fn pc_put_len(k: u64, len: u64, nblocks: u64) -> u64 {
         let k = nf + t;
         pc_pad_block(buf, off, len, k);
         pc_put_len(k, len, nblocks);
-        pc_x_sha_blocks(pc_blk, 1);
+        pc_x_sha_blocks(pc_blkp(), PC_BLK_CAP, 1);
         t = t + 1;
     }
     // the digest's words are 32-bit: store8 kept their low byte, & 255 does
@@ -344,7 +347,7 @@ var pc_memo_out: [u64; 4];
             if n == 2 {
                 pc_sha256(buf, off, len, pc_outp());
             } else {
-                pc_x_ripemd160(pc_inp(buf, off, len), len, pc_out);
+                pc_x_ripemd160(pc_inp(buf, off, len), len, pc_outp());
             }
             pc_out_len = 32;
             pc_memo_put(n, pc_inp(buf, off, len), len);
@@ -370,11 +373,11 @@ var pc_memo_out: [u64; 4];
             st = pc_ecrecover(buf, off, len);
         } else {
             if n == 6 {
-                pc_out_len = pc_x_bn254_add(pc_inp(buf, off, len), len, pc_out);
+                pc_out_len = pc_x_bn254_add(pc_inp(buf, off, len), len, pc_outp());
             } else if n == 7 {
-                pc_out_len = pc_x_bn254_mul(pc_inp(buf, off, len), len, pc_out);
+                pc_out_len = pc_x_bn254_mul(pc_inp(buf, off, len), len, pc_outp());
             } else {
-                pc_out_len = pc_x_bn254_pairing(pc_inp(buf, off, len), len, pc_out);
+                pc_out_len = pc_x_bn254_pairing(pc_inp(buf, off, len), len, pc_outp());
             }
             if pc_out_len == 0 {
                 st = 1;

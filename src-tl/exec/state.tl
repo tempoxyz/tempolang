@@ -250,18 +250,18 @@ const SX_RSORT = 128;
 var sx_rs_tmp: u64;      // 1048576 words
 var sx_rs_cnt: u64;      // 1024 words
 
-@trusted("allocates the 1048576-word scratch and 1024-word counts once, then passes them with p[0..n], n <= 1048576") @span(p, n) fn sx_rsort(p: u64, n: u64) -> u64 {
-    if n > 1048576 {
+@trusted("allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the nb-byte span p, nb <= 8388608") @span(p, nb) fn sx_rsort(p: u64, nb: u64) -> u64 {
+    if nb > 8388608 {
         rt_fatal(95); return 0;
     }
     if sx_rs_tmp == 0 {
         sx_rs_tmp = arena_alloc(8 * 1048576);
         sx_rs_cnt = arena_alloc(8 * 1024);
     }
-    if sx_rs_pass(p, sx_rs_tmp, sx_rs_cnt, 8 * n, 0) != 0 {
+    if sx_rs_pass(p, sx_rs_tmp, sx_rs_cnt, nb, 0) != 0 {
         return 0;
     }
-    sx_rs_pass(sx_rs_tmp, p, sx_rs_cnt, 8 * n, 10);
+    sx_rs_pass(sx_rs_tmp, p, sx_rs_cnt, nb, 10);
     return 1;
 }
 
@@ -314,14 +314,18 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
-@span(p, n) fn sx_sort(p: u64, n: u64) -> u64 {
+@span(p, nb) fn sx_sort(p: u64, nb: u64) -> u64 {
+    let n = nb / 8;
+    if n > nb || nb % 8 != 0 {
+        rt_fatal(95); return 0;      // nb is a whole number of words
+    }
     if n < 2 {
         return 0;
     }
     if n > 1048576 {
         rt_fatal(95); return 0;
     }
-    if n > SX_RSORT && sx_rsort(p, n) == 1 {
+    if n > SX_RSORT && sx_rsort(p, nb) == 1 {
         return 0;
     }
     if n <= SX_ISORT {
