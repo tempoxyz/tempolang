@@ -626,22 +626,47 @@ fn sf_user(n: u64) -> u64 {
     return fn_def[n] != 0 && (n < S_EXIT || n > S_BUFADDR);
 }
 
-// Whether symbol s is a const that function i (sf_gi) does not shadow with
-// a parameter or a let.
+// Whether symbol s, used at token u, names a const there: function i
+// (sf_gi) has no parameter s, and no let of s (or "s:") in a block still
+// open at u. A let's own initializer counts as shadowed; a let in a block
+// closed before u, or after u, does not shadow it (tl0's lets are
+// block-scoped and sequential).
 var sf_gi: u64;
-fn sf_const_at(s: u64) -> u64 {
+fn sf_const_at(s: u64, u: u64) -> u64 {
     if cn_def[s] == 0 {
         return 0;
     }
     let t = fl_tok[sf_gi];
-    let e = sf_be[sf_gi];
-    while t < e fuel MAX_TOK {
-        if tok_kind[t] == TK_IDENT && tok_val[t] == s && (sf_isp(t + 1, P_COLON) || sf_iskw(t - 1, S_LET)) {
+    let b = sf_bs[sf_gi];
+    while t < b fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == s && sf_isp(t + 1, P_COLON) {
             return 0;
         }
         t = t + 1;
     }
-    return 1;
+    // d: brace depth at t; sh: the depth of the outermost open shadow, 0
+    // when none is open.
+    let d = 0;
+    let sh = 0;
+    while t < u fuel MAX_TOK {
+        if sf_isp(t, P_LB) {
+            d = d + 1;
+        } else if sf_isp(t, P_RB) {
+            if sh == d {
+                sh = 0;
+            }
+            if d > 0 {
+                d = d - 1;
+            }
+        } else if sh == 0 && tok_kind[t] == TK_IDENT && tok_val[t] == s && (sf_isp(t + 1, P_COLON) || sf_iskw(t - 1, S_LET)) {
+            sh = d;
+            if sh == 0 {
+                return 0;
+            }
+        }
+        t = t + 1;
+    }
+    return sh == 0;
 }
 
 // Whether the call at token t allocates: arena_alloc, arena_reserve, mmap,
@@ -658,7 +683,7 @@ fn sf_alloc_at(t: u64) -> u64 {
     if n == S_SYSCALL6 {
         let v = tok_val[t + 2];
         let lit = tok_kind[t + 2] == TK_NUM;
-        if tok_kind[t + 2] == TK_IDENT && sf_const_at(v) {
+        if tok_kind[t + 2] == TK_IDENT && sf_const_at(v, t + 2) {
             v = cn_val[v];
             lit = 1;
         }

@@ -276,3 +276,9 @@ check0 < tests/safety/ok_pure_drop.tl => tests/safety/ok_pure_drop.report
 !1 check0 < tests/safety/reject_slots_follow.tl => tests/safety/reject_slots_follow.report
 build0 < tests/safety/ok_slots.tl
 check0 < tests/safety/ok_slots.tl => tests/safety/ok_slots.report
+!1 build0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.out
+!1 check0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.report
+!1 build0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.out
+!1 check0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.report
+build0 < tests/safety/ok_run_const_scope.tl
+check0 < tests/safety/ok_run_const_scope.tl => tests/safety/ok_run_const_scope.report

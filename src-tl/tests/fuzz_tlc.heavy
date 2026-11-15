@@ -12,3 +12,4 @@ mutate $B 0x3a7d0000 3000 $B/tlc src-tl/tlc.files src-tl/tests/fuzz_tlc.files sr
 sound $B 0x50d10000 10000 $B/tlc
 sound $B 0x50d30000 5000 $B/tlc 1
 caps $B 0xca960000 5000 $B/tlc
+caps $B 0xca980000 5000 $B/tlc 1
