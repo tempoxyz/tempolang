@@ -4443,6 +4443,9 @@ fn sf_rec_scc(id: u64) -> u64 {
             i = i + 1;
         }
     }
+    // Every member is @rec and passes depth - 1 around the cycle (else 69):
+    // the depth is proven, whatever the cost below comes to.
+    let dok = ok;
     let b = 0;
     let k = 0;
     if ok {
@@ -4493,8 +4496,14 @@ fn sf_rec_scc(id: u64) -> u64 {
     i = 0;
     while i < n_fl fuel SF_FN {
         if sf_scc[i] == id {
-            if ok && tot < SF_INF {
+            if dok {
+                // The depth guard is proven. A cost that is unbounded (an
+                // unbounded recursion it calls) or saturates (a fuel loop
+                // around the cycle) stays recursive and fails a @bound
+                // (62, 63), not the guard.
                 sf_recok[i] = 1;
+            }
+            if ok && tot < SF_INF {
                 sf_rec[i] = 0;
             }
             sf_cost[i] = tot;
