@@ -9,7 +9,9 @@
 #     waiting for each record and not, with TL_PX_SCHED=1 (groups), 0
 #     (owners by sender, as before) and 2 (groups spread round robin over
 #     the workers, the worst placement): blk lines identical to the
-#     sequential Y import, all_ok=1201; parx_sched>0 with 1 and 2, 0 with 0.
+#     sequential Y import, all_ok=1201; with the committer waiting every
+#     transaction grouped (parx_sched=728) with 1 and 2, none with 0 (not
+#     waiting, a loaded host's committer may pass every worker).
 #  2. an adversarial chain (scripts/node-replay/synth.sh: every transaction
 #     on an expiring nonce, so all of a block's transactions share the
 #     nonce ring and conflict, paid to one merchant): sequential and
@@ -55,7 +57,7 @@ for s in 1 0 2; do
       blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "mix sched=$s parx$p wait=$wt: blk lines differ from sequential"; fail=1; }
       [ "$ok" = 1201 ] || { echo "mix sched=$s parx$p wait=$wt: all_ok is not 1201"; fail=1; }
       if [ $s = 0 ]; then [ "${sc:-0}" = 0 ] || { echo "mix sched=0: parx_sched=$sc"; fail=1; }
-      else [ "${sc:-0}" -gt 0 ] || { echo "mix sched=$s: no transaction grouped"; fail=1; }; fi
+      elif [ $wt = 1 ]; then [ "${sc:-0}" = 728 ] || { echo "mix sched=$s wait=1: parx_sched=$sc, not 728"; fail=1; }; fi
     done
   done
 done
