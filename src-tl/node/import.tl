@@ -911,9 +911,12 @@ fn imp_keep_tx(k: u64) -> u64 {
 // (chainspec SYSTEM_TX_ADDRESSES); from T4 there are none.
 
 // y parity of a legacy v (27/28 or EIP-155 35 + 2 chain + parity); 2 = bad.
-fn imp_lg_parity(v: u64) -> u64 {
-    if v == 27 || v == 28 {
-        return v - 27;
+@total fn imp_lg_parity(v: u64) -> u64 {
+    if v == 27 {
+        return 0;
+    }
+    if v == 28 {
+        return 1;
     }
     if v >= 35 {
         return (v - 35) % 2;
@@ -1167,8 +1170,15 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
 
 // tip20.rs is_static_call: the selector, then exactly size bytes of static
 // arguments and at most maxtr trailing bytes.
-fn imp_static_call(p: u64, n: u64, sel: u64, size: u64, maxtr: u64) -> u64 {
-    if n < 4 + size || n - 4 - size > maxtr {
+@total @span(p, 4) fn imp_static_call(p: u64, n: u64, sel: u64, size: u64, maxtr: u64) -> u64 {
+    if n < 4 {
+        return 0;
+    }
+    let m = n - 4;
+    if m < size {
+        return 0;
+    }
+    if m - size > maxtr {
         return 0;
     }
     if imp_sel(p) != sel {
@@ -1178,7 +1188,7 @@ fn imp_static_call(p: u64, n: u64, sel: u64, size: u64, maxtr: u64) -> u64 {
 }
 
 // ITIP20Calls::is_payment (PaymentSlotsKind::from_calldata).
-fn imp_tip20_payment(p: u64, n: u64, maxtr: u64) -> u64 {
+@total @span(p, 4) fn imp_tip20_payment(p: u64, n: u64, maxtr: u64) -> u64 {
     if n < 4 {
         return 0;
     }

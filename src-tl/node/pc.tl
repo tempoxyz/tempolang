@@ -468,12 +468,12 @@ fn np_retired_root(a20: u64) -> u64 {
 }
 
 // Calldata decoding gas (lib.rs input_cost).
-fn np_input_cost(n: u64) -> u64 {
-    let per = 6;
+@total fn np_input_cost(n: u64) -> u64 {
+    let w = n / 32 + (n % 32 + 31) / 32;
     if gas_tempo >= Fork.T11 {
-        per = 30;
+        return w * 30;
     }
-    return (n + 31) / 32 * per;
+    return w * 6;
 }
 
 // dispatch.rs mutate: NP_OK outside a static context; inside one, revert

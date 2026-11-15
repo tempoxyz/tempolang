@@ -922,7 +922,7 @@ fn zv_verify_parsed(now: u64) -> u64 {
 }
 
 // CBOR byte-string head for length n at p; returns the end.
-fn zv_bhead(p: u64, n: u64) -> u64 {
+@total @span(p, 3) fn zv_bhead(p: u64, n: u64) -> u64 {
     if n < 24 {
         store8(p, 0x40 + n);
         return p + 1;
@@ -933,7 +933,7 @@ fn zv_bhead(p: u64, n: u64) -> u64 {
         return p + 2;
     }
     store8(p, 0x59);
-    store8(p + 1, n >> 8);
+    store8(p + 1, (n >> 8) & 255);
     store8(p + 2, n & 255);
     return p + 3;
 }
