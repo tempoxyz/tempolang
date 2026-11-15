@@ -57,7 +57,7 @@ const DC_L = 2;
 const DC_ACTIONS = 58;
 
 var dc_mutant: u64;
-var dc_byz: u64;
+@range(3) var dc_byz: u64;
 var dc_t: u64;
 
 var dc_rcv: [u64; 16];
@@ -92,14 +92,18 @@ var dc_cov_prev_ok: u64;
 var dc_cov_prev_fail: u64;
 var dc_cov_restarted: u64;
 
-fn dc_pop(x: u64) -> u64 {
-    let c = 0;
-    let i = 0;
-    while i < 8 fuel 8 {
-        c = c + ((x >> i) & 1);
-        i = i + 1;
+// x + 1 for a counter (halts at the maximum, as the old overflow trap did).
+fn dc_inc(x: u64) -> u64 {
+    if x == 0xffffffffffffffff {
+        rt_fatal(70);
+        return x;
     }
-    return c;
+    return x + 1;
+}
+
+fn dc_pop(x: u64) -> u64 {
+    return (x & 1) + ((x >> 1) & 1) + ((x >> 2) & 1) + ((x >> 3) & 1)
+        + ((x >> 4) & 1) + ((x >> 5) & 1) + ((x >> 6) & 1) + ((x >> 7) & 1);
 }
 
 fn dc_honest_mask() -> u64 {
@@ -108,6 +112,10 @@ fn dc_honest_mask() -> u64 {
 
 fn dc_setup(mutant: u64, byz: u64) -> u64 {
     dc_mutant = mutant;
+    if byz > 3 {
+        rt_fatal(70);
+        return 0;
+    }
     dc_byz = byz;
     dc_t = 3;
     dc_cov_end = 0;
@@ -174,7 +182,7 @@ fn proto_pack(addr: u64) -> u64 {
         i = i + 1;
     }
     w = w | (dc_h << 48) | (dc_cand << 50) | (dc_present << 54) | (dc_epoch << 55) | (dc_rleft << 56);
-    store64(addr, w);
+    mem_st64(addr, KW, 0, w);
     w = 0;
     i = 0;
     while i < DC_N fuel 4 {
@@ -183,7 +191,7 @@ fn proto_pack(addr: u64) -> u64 {
         i = i + 1;
     }
     w = w | (dc_ref << 36) | (dc_prev << 41) | (dc_prevm << 46);
-    store64(addr + 8, w);
+    mem_st64(addr, KW, 1, w);
     w = 0;
     i = 0;
     while i < DC_N fuel 4 {
@@ -191,12 +199,12 @@ fn proto_pack(addr: u64) -> u64 {
         w = w | (g << (i * 14));
         i = i + 1;
     }
-    store64(addr + 16, w);
+    mem_st64(addr, KW, 2, w);
     return 0;
 }
 
 fn proto_unpack(addr: u64) -> u64 {
-    let w = load64(addr);
+    let w = mem_ld64(addr, KW, 0);
     let i = 0;
     while i < 16 fuel 16 {
         dc_rcv[i] = (w >> (i * 2)) & 3;
@@ -217,7 +225,7 @@ fn proto_unpack(addr: u64) -> u64 {
     dc_present = (w >> 54) & 1;
     dc_epoch = (w >> 55) & 1;
     dc_rleft = (w >> 56) & 3;
-    w = load64(addr + 8);
+    w = mem_ld64(addr, KW, 1);
     i = 0;
     while i < DC_N fuel 4 {
         let f = (w >> (i * 9)) & 511;
@@ -230,7 +238,7 @@ fn proto_unpack(addr: u64) -> u64 {
     dc_ref = (w >> 36) & 31;
     dc_prev = (w >> 41) & 31;
     dc_prevm = (w >> 46) & 31;
-    w = load64(addr + 16);
+    w = mem_ld64(addr, KW, 2);
     i = 0;
     while i < DC_N fuel 4 {
         let g = (w >> (i * 14)) & 16383;
@@ -257,20 +265,22 @@ fn dc_opt_mask(d: u64, o: u64) -> u64 {
         return 15;
     }
     let q = 0;
-    let p = DC_N;
-    while p > 0 fuel 4 {
-        p = p - 1;
-        if p != dc_byz && p != d {
+    let found = 0;
+    let p = 0;
+    while p < DC_N fuel 4 {
+        if found == 0 && p != dc_byz && p != d {
             q = p;
+            found = 1;
         }
+        p = p + 1;
     }
     if o == 1 {
-        return 15 ^ (1 << q);
+        return 15 ^ (1 << (q & 3));
     }
-    return (1 << dc_byz) | (1 << q);
+    return (1 << dc_byz) | (1 << (q & 3));
 }
 
-fn dc_mask_ok(d: u64, v: u64, mask: u64) -> u64 {
+@pre(d < 4) fn dc_mask_ok(d: u64, v: u64, mask: u64) -> u64 {
     let p = 0;
     while p < DC_N fuel 4 {
         if (mask >> p) & 1 == 1 && p != dc_byz {
@@ -309,7 +319,7 @@ fn dc_onm(hmax: u64) -> u64 {
 }
 
 // May honest dealer d deal this epoch?
-fn dc_may_deal(d: u64) -> u64 {
+@pre(d < 4) fn dc_may_deal(d: u64) -> u64 {
     if dc_epoch == 0 {
         return 1;
     }
@@ -329,15 +339,13 @@ fn proto_enabled(a: u64) -> u64 {
             return 0;
         }
         return dc_may_deal(d);
-    }
-    if a < 28 {
+    } else if a < 28 {
         let m = a - 12;
         if (m >> dc_byz) & 1 == 1 || dc_h >= DC_L || dc_cur[dc_byz] != 0 {
             return 0;
         }
         return 1;
-    }
-    if a < 44 {
+    } else if a < 44 {
         let s = a - 28;
         if dc_h >= DC_L {
             return 0;
@@ -350,11 +358,9 @@ fn proto_enabled(a: u64) -> u64 {
             return 0;
         }
         return 1;
-    }
-    if a == 44 {
+    } else if a == 44 {
         return dc_present;
-    }
-    if a < 49 {
+    } else if a < 49 {
         let p = a - 45;
         if p == dc_byz || dc_fdone[p] == 1 {
             return 0;
@@ -369,15 +375,13 @@ fn proto_enabled(a: u64) -> u64 {
             return 1;
         }
         return 0;
-    }
-    if a < 53 {
+    } else if a < 53 {
         let p = a - 49;
         if p == dc_byz || dc_rleft == 0 {
             return 0;
         }
         return 1;
-    }
-    if a < 57 {
+    } else if a < 57 {
         let p = a - 53;
         if p == dc_byz || dc_epoch == 0 || dc_pk[p] == 1 {
             return 0;
@@ -416,7 +420,7 @@ fn dc_outcome(s: u64) -> u64 {
     return 0;
 }
 
-fn dc_shares_ok(p: u64, sel: u64) -> u64 {
+@pre(p < 4) fn dc_shares_ok(p: u64, sel: u64) -> u64 {
     let d = 0;
     while d < DC_N fuel 4 {
         if (sel >> d) & 1 == 1 {
@@ -434,7 +438,7 @@ fn dc_shares_ok(p: u64, sel: u64) -> u64 {
     return 1;
 }
 
-fn dc_close(p: u64) -> u64 {
+@pre(p < 4) fn dc_close(p: u64) -> u64 {
     let s = dc_onm(DC_L) | dc_stain[p];
     if dc_mutant == 1 && dc_present == 1 {
         s = s | dc_cand;
@@ -476,8 +480,10 @@ fn proto_apply(a: u64) -> u64 {
     if a < 12 {
         let d = a / 3;
         let v = 1;
+        let bit = 1;
         if dc_dealt[d] & 1 == 1 {
             v = 2;
+            bit = 2;
         }
         let p = 0;
         while p < DC_N fuel 4 {
@@ -487,15 +493,14 @@ fn proto_apply(a: u64) -> u64 {
             p = p + 1;
         }
         dc_cur[d] = v;
-        dc_dealt[d] = dc_dealt[d] | (1 << (v - 1));
+        dc_dealt[d] = dc_dealt[d] | bit;
         if dc_sub[d] == 0 {
             dc_sub[d] = 1;
             dc_ver[d] = v;
             dc_amask[d] = dc_opt_mask(d, a % 3);
         }
         return 0;
-    }
-    if a < 28 {
+    } else if a < 28 {
         let m = a - 12;
         let p = 0;
         while p < DC_N fuel 4 {
@@ -509,37 +514,44 @@ fn proto_apply(a: u64) -> u64 {
         dc_ver[dc_byz] = 1;
         dc_amask[dc_byz] = m | (1 << dc_byz);
         return 0;
-    }
-    if a < 44 {
+    } else if a < 44 {
         dc_cand = a - 28;
         dc_present = 1;
         return 0;
-    }
-    if a == 44 {
-        let d = 0;
-        while d < DC_N fuel 4 {
-            if (dc_cand >> d) & 1 == 1 && dc_sub[d] == 1 && dc_onh[d] == 0 {
-                dc_onh[d] = dc_h + 1;
+    } else if a == 44 {
+        // fin is enabled only below the boundary (dc_present needs dc_h < DC_L).
+        let h = dc_h;
+        if h >= DC_L {
+            rt_fatal(70);
+            return 0;
+        }
+        if h < DC_L {
+            let d = 0;
+            while d < DC_N fuel 4 {
+                if (dc_cand >> d) & 1 == 1 && dc_sub[d] == 1 && dc_onh[d] == 0 {
+                    dc_onh[d] = h + 1;
+                }
+                d = d + 1;
             }
-            d = d + 1;
-        }
-        if dc_h < DC_L {
-            dc_h = dc_h + 1;
-        }
-        dc_present = 0;
-        dc_cand = 0;
-        if dc_h == DC_L {
-            dc_ref = dc_outcome(dc_onm(DC_L));
+            dc_h = h + 1;
+            dc_present = 0;
+            dc_cand = 0;
+            if dc_h == DC_L {
+                dc_ref = dc_outcome(dc_onm(DC_L));
+            }
         }
         return 0;
-    }
-    if a < 49 {
+    } else if a < 49 {
         dc_close(a - 45);
         return 0;
-    }
-    if a < 53 {
+    } else if a < 53 {
         let p = a - 49;
-        dc_rleft = dc_rleft - 1;
+        let left = dc_rleft;
+        if left == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        dc_rleft = left - 1;
         dc_fdone[p] = 0;
         dc_fres[p] = 0;
         dc_fok[p] = 0;
@@ -559,8 +571,7 @@ fn proto_apply(a: u64) -> u64 {
             }
         }
         return 0;
-    }
-    if a < 57 {
+    } else if a < 57 {
         let p = a - 53;
         dc_pk[p] = 1;
         if dc_prevm != dc_prev {
@@ -619,17 +630,17 @@ fn proto_check() -> u64 {
         }
     }
     if dc_epoch == 1 && all == 1 {
-        dc_cov_end = dc_cov_end + 1;
+        dc_cov_end = dc_inc(dc_cov_end);
         if dc_ref != 0 {
-            dc_cov_end_ok = dc_cov_end_ok + 1;
+            dc_cov_end_ok = dc_inc(dc_cov_end_ok);
         }
         if dc_prev != 0 {
-            dc_cov_prev_ok = dc_cov_prev_ok + 1;
+            dc_cov_prev_ok = dc_inc(dc_cov_prev_ok);
         } else {
-            dc_cov_prev_fail = dc_cov_prev_fail + 1;
+            dc_cov_prev_fail = dc_inc(dc_cov_prev_fail);
         }
         if dc_rleft == 0 {
-            dc_cov_restarted = dc_cov_restarted + 1;
+            dc_cov_restarted = dc_inc(dc_cov_restarted);
         }
     }
     return 0;
@@ -642,32 +653,26 @@ fn proto_put_action(a: u64) -> u64 {
         put(' ');
         put_num(dc_opt_mask(a / 3, a % 3));
         return 0;
-    }
-    if a < 28 {
+    } else if a < 28 {
         put_word(0x2074736f7062);
         put_num(a - 12);
         return 0;
-    }
-    if a < 44 {
+    } else if a < 44 {
         put_word(0x2065736f706f7270);
         put_num(a - 28);
         return 0;
-    }
-    if a == 44 {
+    } else if a == 44 {
         put_word(0x6e6966);
         return 0;
-    }
-    if a < 49 {
+    } else if a < 49 {
         put_word(0x2065736f6c63);
         put_num(a - 45);
         return 0;
-    }
-    if a < 53 {
+    } else if a < 53 {
         put_word(0x2074726174736572);
         put_num(a - 49);
         return 0;
-    }
-    if a < 57 {
+    } else if a < 57 {
         put_word(0x206863746566);
         put_num(a - 53);
         return 0;
@@ -675,4 +680,3 @@ fn proto_put_action(a: u64) -> u64 {
     put_word(0x65636e61766461);
     return 0;
 }
-@legacy;

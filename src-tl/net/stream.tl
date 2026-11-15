@@ -128,7 +128,7 @@ fn ns_copy(d: u64, s: u64, n: u64) -> u64 {
 }
 
 // 1 when the n bytes at a and b are equal (constant time in the data).
-fn ns_eq(a: u64, b: u64, n: u64) -> u64 {
+@trusted("raw memory compare: load8 of a[0..n) and b[0..n), constant time") fn ns_eq(a: u64, b: u64, n: u64) -> u64 {
     let d = 0;
     let i = 0;
     while i < n fuel 4294967296 {

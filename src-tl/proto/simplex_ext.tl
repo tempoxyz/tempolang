@@ -94,28 +94,30 @@ const M_EARLY_EPOCH = 19;
 const N_MUTANTS = 19;
 
 // Configuration (set by ext_config before proto_setup).
-var x_term: u64;
-var x_ne: u64;
+// x_term at most 64: every term of 8 or more views acts the same (views are
+// at most VMAX + 1). x_bound at most 15: heights are at most VMAX.
+@range(64) var x_term: u64;
+@range(NE) var x_ne: u64;
 var x_cf: u64;
-var x_bound: u64;
+@range(15) var x_bound: u64;
 
-var nv: u64;
-var loff: u64;
+@range(VMAX) var nv: u64;
+@range(3) var loff: u64;
 var mutant: u64;
-var nblocks: u64;
-var bw: u64;
-var b_epoch: [u64; MAXB];
-var b_view: [u64; MAXB];
-var b_parent: [u64; MAXB];
+@range(MAXB) var nblocks: u64;
+@range(63) var bw: u64;
+@range(1) var b_epoch: [u64; MAXB];
+@range(VMAX) var b_view: [u64; MAXB];
+@range(MAXB - 1) var b_parent: [u64; MAXB];
 var b_payload: [u64; MAXB];
-var b_height: [u64; MAXB];
-var b_content: [u64; MAXB];
-var e_gen: [u64; NE];
-var ev_first: [u64; 16];
-var ev_end: [u64; 16];
+@range(VMAX) var b_height: [u64; MAXB];
+@range(MAXB - 1) var b_content: [u64; MAXB];
+@range(MAXB - 1) var e_gen: [u64; NE];
+@range(MAXB) var ev_first: [u64; 16];
+@range(MAXB) var ev_end: [u64; 16];
 
-var s_ep: [u64; H];
-var s_view: [u64; H];
+@range(1) var s_ep: [u64; H];
+@range(16) var s_view: [u64; H];
 var s_egen: [u64; H];
 var s_notar: [u64; 48];
 var s_null: [u64; 48];
@@ -130,32 +132,49 @@ var r_fin: [u8; 16500];
 var hmark: [u64; 16];
 
 fn ext_config(term: u64, ne: u64, cf: u64, bound: u64) -> u64 {
-    x_term = term;
-    x_ne = ne;
-    x_cf = cf;
-    x_bound = bound;
+    // A configuration out of range halts (fail-stop), never clamps.
+    if term <= 64 && ne <= NE && bound <= 15 {
+        x_term = term;
+        x_ne = ne;
+        x_cf = cf;
+        x_bound = bound;
+    } else {
+        rt_fatal(70);
+    }
     return 0;
 }
 
+// Blocks always fit (MAXB is sized for the largest tree); the guard halts if
+// not.
 fn add_block(e: u64, v: u64, p: u64, pay: u64, h: u64, c: u64) -> u64 {
-    b_epoch[nblocks] = e;
-    b_view[nblocks] = v;
-    b_parent[nblocks] = p;
-    b_payload[nblocks] = pay;
-    b_height[nblocks] = h;
-    b_content[nblocks] = c;
-    nblocks = nblocks + 1;
+    let nb = nblocks;
+    if nb < MAXB && e < NE && v <= VMAX && p < MAXB && h <= VMAX && c < MAXB {
+        b_epoch[nb] = e;
+        b_view[nb] = v;
+        b_parent[nb] = p;
+        b_payload[nb] = pay;
+        b_height[nb] = h;
+        b_content[nb] = c;
+        nblocks = nb + 1;
+    } else {
+        rt_fatal(70);
+    }
     return 0;
 }
 
-fn build_epoch(e: u64) -> u64 {
+@pre(e < NE) fn build_epoch(e: u64) -> u64 {
     let g = nblocks;
+    if g >= MAXB {
+        rt_fatal(70);
+        return 0;
+    }
     e_gen[e] = g;
     add_block(e, 0, g, 0, 0, g);
     ev_first[e * VS] = g;
     ev_end[e * VS] = g + 1;
     let v = 1;
-    while v <= nv fuel VMAX {
+    let n = nv;
+    while v <= n fuel VS {
         ev_first[e * VS + v] = nblocks;
         let lim = nblocks;
         let p = g;
@@ -180,18 +199,32 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
     if x_term == 0 {
         ext_config(1, 1, 0, 1);
     }
+    if views > VMAX {
+        // too many views for the block tables: halt
+        rt_fatal(70);
+        return 1;
+    }
     nv = views;
-    loff = leader_offset;
+    // only leader() reads loff, modulo 4
+    loff = leader_offset % 4;
     mutant = m;
     nblocks = 0;
     let e = 0;
-    while e < x_ne fuel NE {
+    let ne = x_ne;
+    while e < ne fuel NE {
         build_epoch(e);
         e = e + 1;
     }
-    bw = 1;
-    while (1 << bw) < nblocks fuel 63 {
-        bw = bw + 1;
+    let nb = nblocks;
+    let w = 1;
+    while w < 63 fuel 63 {
+        if (1 << w) >= nb {
+            break;
+        }
+        w = w + 1;
+    }
+    if w <= 63 {
+        bw = w;
     }
     kmode = 0;
     if 4 + nv * (2 * bw + 1) > 64 || (x_ne == 2 && 1 + bw + nv * (2 * bw + 1) > 64) {
@@ -200,17 +233,33 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
     return 0;
 }
 
+// Views are 1..VS and x_term is set (the guard halts otherwise).
 fn tstart(v: u64) -> u64 {
-    return ((v - 1) / x_term) * x_term + 1;
+    let t = x_term;
+    if t == 0 || v == 0 || v > VS {
+        rt_fatal(70);
+        return 1;
+    }
+    return ((v - 1) / t) * t + 1;
 }
 
 fn nts(v: u64) -> u64 {
-    return ((v - 1) / x_term + 1) * x_term + 1;
+    let t = x_term;
+    if t == 0 || v == 0 || v > VS {
+        rt_fatal(70);
+        return 1;
+    }
+    return ((v - 1) / t + 1) * t + 1;
 }
 
 // Participant index of view v's leader, then its identity in epoch e.
 fn leader(e: u64, v: u64) -> u64 {
-    let idx = ((v - 1) / x_term + 1 + loff) % 4;
+    let t = x_term;
+    if t == 0 || v == 0 || v > VS {
+        rt_fatal(70);
+        return 0;
+    }
+    let idx = ((v - 1) / t + 1 + loff) % 4;
     if e == 1 && idx == 3 {
         return 4;
     }
@@ -241,68 +290,93 @@ fn quorum() -> u64 {
     return 3;
 }
 
-fn sidx(i: u64, e: u64) -> u64 {
+@pre(i < H && e < NE) fn sidx(i: u64, e: u64) -> u64 {
     return (i * NE + e) * VS;
 }
 
 // What the knower (everyone in kmode 0, kself in kmode 1) knows i voted.
 fn k_notar(i: u64, b: u64) -> u64 {
+    if i >= NI || b >= MAXB {
+        return 0;
+    }
     if kmode == 0 || i == kself {
         if i >= H {
             return 1;
         }
-        if s_notar[sidx(i, b_epoch[b]) + b_view[b]] == b {
+        if s_notar[(i * NE + b_epoch[b]) * VS + b_view[b]] == b {
             return 1;
         }
         return 0;
     }
-    return r_notar[(kself * NI + i) * MAXB + b];
+    let ks = kself;
+    if ks < H {
+        return r_notar[(ks * NI + i) * MAXB + b];
+    }
+    return 0;
 }
 
 fn k_null(e: u64, i: u64, v: u64) -> u64 {
+    if e >= NE || i >= NI || v >= VS {
+        return 0;
+    }
     if kmode == 0 || i == kself {
         if i >= H {
             return 1;
         }
-        return s_null[sidx(i, e) + v];
+        return s_null[(i * NE + e) * VS + v];
     }
-    return r_null[(kself * NI + i) * NE * VS + e * VS + v];
+    let ks = kself;
+    if ks < H {
+        return r_null[(ks * NI + i) * NE * VS + e * VS + v];
+    }
+    return 0;
 }
 
 fn k_fin(i: u64, b: u64) -> u64 {
+    if i >= NI || b >= MAXB {
+        return 0;
+    }
     if kmode == 0 || i == kself {
         if i >= H {
             return 1;
         }
-        if s_fin[sidx(i, b_epoch[b]) + b_view[b]] == b {
+        if s_fin[(i * NE + b_epoch[b]) * VS + b_view[b]] == b {
             return 1;
         }
         return 0;
     }
-    return r_fin[(kself * NI + i) * MAXB + b];
+    let ks = kself;
+    if ks < H {
+        return r_fin[(ks * NI + i) * MAXB + b];
+    }
+    return 0;
 }
 
-fn is_gen(b: u64) -> u64 {
+@pre(b < MAXB) fn is_gen(b: u64) -> u64 {
     if e_gen[b_epoch[b]] == b {
         return 1;
     }
     return 0;
 }
 
-fn notar_votes(b: u64) -> u64 {
+@pre(b < MAXB) fn notar_votes(b: u64) -> u64 {
     let e = b_epoch[b];
     let c = 0;
     let i = 0;
     while i < NI fuel NI {
         if counts(e, i) == 1 {
-            c = c + k_notar(i, b);
+            // k_notar is 0 or 1
+            let k = k_notar(i, b);
+            if k <= 1 && c < NI {
+                c = c + k;
+            }
         }
         i = i + 1;
     }
     return c;
 }
 
-fn notarized(b: u64) -> u64 {
+@pre(b < MAXB) fn notarized(b: u64) -> u64 {
     if is_gen(b) == 1 {
         return 1;
     }
@@ -312,14 +386,17 @@ fn notarized(b: u64) -> u64 {
     return 0;
 }
 
-fn nullified(e: u64, v: u64) -> u64 {
+@pre(e < NE && v < VS) fn nullified(e: u64, v: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < NI fuel NI {
-        if counts(e, i) == 1 && k_null(e, i, v) == 1 {
-            c = c + 1;
-        } else if mutant == M_EPOCH_NULL_REPLAY && e == 1 && counts(0, i) == 1 && k_null(0, i, v) == 1 {
-            c = c + 1;
+        // c <= i < NI
+        if c < NI {
+            if counts(e, i) == 1 && k_null(e, i, v) == 1 {
+                c = c + 1;
+            } else if mutant == M_EPOCH_NULL_REPLAY && e == 1 && counts(0, i) == 1 && k_null(0, i, v) == 1 {
+                c = c + 1;
+            }
         }
         i = i + 1;
     }
@@ -329,7 +406,7 @@ fn nullified(e: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn finalized(b: u64) -> u64 {
+@pre(b < MAXB) fn finalized(b: u64) -> u64 {
     if is_gen(b) == 1 {
         return 1;
     }
@@ -338,7 +415,11 @@ fn finalized(b: u64) -> u64 {
     let i = 0;
     while i < NI fuel NI {
         if counts(e, i) == 1 {
-            c = c + k_fin(i, b);
+            // k_fin is 0 or 1
+            let k = k_fin(i, b);
+            if k <= 1 && c < NI {
+                c = c + k;
+            }
         }
         i = i + 1;
     }
@@ -353,7 +434,7 @@ fn finalized(b: u64) -> u64 {
 }
 
 // Deterministic application verdict of certify (the same at every node).
-fn cert_ok(b: u64) -> u64 {
+@pre(b < MAXB) fn cert_ok(b: u64) -> u64 {
     if x_cf == 0 || is_gen(b) == 1 {
         return 1;
     }
@@ -364,7 +445,7 @@ fn cert_ok(b: u64) -> u64 {
 }
 
 // A parent a proposal may extend: finalized, or notarized and certified.
-fn certified(b: u64) -> u64 {
+@pre(b < MAXB) fn certified(b: u64) -> u64 {
     if is_gen(b) == 1 {
         return 1;
     }
@@ -376,16 +457,21 @@ fn certified(b: u64) -> u64 {
 
 // View w of epoch e is covered by a nullification: one at a view u in
 // [term_start(w), w] (a nullification covers the rest of its term).
-fn covered(e: u64, w: u64) -> u64 {
+@pre(e < NE && w <= VMAX) fn covered(e: u64, w: u64) -> u64 {
     let u = tstart(w);
+    let n = nv;
     let hi = w;
     if mutant == M_COVER_BACK {
-        hi = nts(w) - 1;
-        if hi > nv {
-            hi = nv;
+        let t = nts(w);
+        if t > 0 {
+            hi = t - 1;
+        }
+        if hi > n {
+            hi = n;
         }
     }
-    while u <= hi fuel VMAX {
+    // hi <= nv
+    while u <= hi && u <= n fuel VS {
         if nullified(e, u) == 1 {
             return 1;
         }
@@ -397,7 +483,7 @@ fn covered(e: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn proposed(b: u64) -> u64 {
+@pre(b < MAXB) fn proposed(b: u64) -> u64 {
     if mutant == M_ANY_PROPOSER {
         if notar_votes(b) > 0 {
             return 1;
@@ -410,7 +496,10 @@ fn proposed(b: u64) -> u64 {
 // b may extend its parent: the parent is certified (or genesis); at a term
 // start every view strictly between them is covered, elsewhere the parent
 // is at view v-1.
-fn parent_ok(b: u64) -> u64 {
+// b may extend its parent: the parent is certified (or genesis); at a term
+// start every view strictly between them is covered, elsewhere the parent
+// is at view v-1.
+@pre(b < MAXB) fn parent_ok(b: u64) -> u64 {
     let p = b_parent[b];
     let e = b_epoch[b];
     let v = b_view[b];
@@ -436,9 +525,10 @@ fn parent_ok(b: u64) -> u64 {
     return 1;
 }
 
-fn view_certified(e: u64, w: u64) -> u64 {
+@pre(e < NE && w < VS) fn view_certified(e: u64, w: u64) -> u64 {
     let b = ev_first[e * VS + w];
-    while b < ev_end[e * VS + w] fuel MAXB {
+    let end = ev_end[e * VS + w];
+    while b < end fuel MAXB {
         if certified(b) == 1 {
             return 1;
         }
@@ -447,9 +537,10 @@ fn view_certified(e: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn view_finalized(e: u64, w: u64) -> u64 {
+@pre(e < NE && w < VS) fn view_finalized(e: u64, w: u64) -> u64 {
     let b = ev_first[e * VS + w];
-    while b < ev_end[e * VS + w] fuel MAXB {
+    let end = ev_end[e * VS + w];
+    while b < end fuel MAXB {
         if finalized(b) == 1 {
             return 1;
         }
@@ -459,31 +550,41 @@ fn view_finalized(e: u64, w: u64) -> u64 {
 }
 
 // Highest view of epoch e with a finalization the knower has seen.
-fn hfin(e: u64) -> u64 {
-    let w = nv;
-    while w > 0 fuel VMAX {
+// Highest view of epoch e with a finalization the knower has seen.
+@pre(e < NE) fn hfin(e: u64) -> u64 {
+    let n = nv;
+    let t = 0;
+    while t < n fuel VS {
+        let w = n - t;
         if view_finalized(e, w) == 1 {
             return w;
         }
-        w = w - 1;
+        t = t + 1;
     }
     return 0;
 }
 
 // The finalize gate for node i voting finalize at view w of epoch e.
-fn gate_ok(i: u64, e: u64, w: u64) -> u64 {
+// The finalize gate for node i voting finalize at view w of epoch e.
+@pre(i < H && e < NE && w <= VMAX) fn gate_ok(i: u64, e: u64, w: u64) -> u64 {
     if x_term == 1 || mutant == M_NO_FIN_GATE {
         return 1;
     }
-    let s = sidx(i, e);
-    let u = w;
+    let s = (i * NE + e) * VS;
+    let ts = tstart(w);
     let top = 0;
-    while u > tstart(w) fuel VMAX {
-        u = u - 1;
+    // u = w - 1 down to tstart(w)
+    let k = 1;
+    while k <= w fuel VS {
+        let u = w - k;
+        if u < ts {
+            break;
+        }
         if s_null[s + u] == 1 {
             top = u;
             break;
         }
+        k = k + 1;
     }
     if top == 0 {
         return 1;
@@ -506,7 +607,7 @@ fn view_cap(w: u64) -> u64 {
 }
 
 // Action ids: node * NK * nblocks + kind * nblocks + arg.
-fn act_id(i: u64, kind: u64, arg: u64) -> u64 {
+@pre(i < H && kind < NK && arg < MAXB) fn act_id(i: u64, kind: u64, arg: u64) -> u64 {
     return i * NK * nblocks + kind * nblocks + arg;
 }
 
@@ -514,7 +615,7 @@ fn proto_n_actions() -> u64 {
     return H * NK * nblocks;
 }
 
-fn fin_ok(arg: u64) -> u64 {
+@pre(arg < MAXB) fn fin_ok(arg: u64) -> u64 {
     if notarized(arg) == 0 {
         return 0;
     }
@@ -524,11 +625,16 @@ fn fin_ok(arg: u64) -> u64 {
     return 0;
 }
 
-fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
+@pre(i < H) fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
     let e = s_ep[i];
     let v = s_view[i];
+    let n = nv;
+    let nb = nblocks;
     if kind == K_EPOCH {
-        if x_ne < 2 || e != 0 || arg >= nblocks || b_epoch[arg] != 0 {
+        if x_ne < 2 || e != 0 || arg >= nb {
+            return 0;
+        }
+        if b_epoch[arg] != 0 {
             return 0;
         }
         if is_gen(arg) == 1 || b_height[arg] != x_bound {
@@ -539,12 +645,15 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
         }
         return finalized(arg);
     }
-    if v > nv {
+    if v > n {
         return 0;
     }
-    let s = sidx(i, e);
+    let s = (i * NE + e) * VS;
     if kind == K_NOTAR {
-        if arg >= nblocks || b_epoch[arg] != e || is_gen(arg) == 1 {
+        if arg >= nb {
+            return 0;
+        }
+        if b_epoch[arg] != e || is_gen(arg) == 1 {
             return 0;
         }
         let bv = b_view[arg];
@@ -564,7 +673,10 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
         return parent_ok(arg);
     }
     if kind == K_NULL {
-        if arg == 0 || arg > v || s_null[s + arg] != 0 {
+        if arg == 0 || arg > v {
+            return 0;
+        }
+        if s_null[s + arg] != 0 {
             return 0;
         }
         if arg != v && mutant != M_SKIP_LATE_NULL {
@@ -573,7 +685,10 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
         return 1;
     }
     if kind == K_FIN {
-        if arg >= nblocks || b_epoch[arg] != e || is_gen(arg) == 1 {
+        if arg >= nb {
+            return 0;
+        }
+        if b_epoch[arg] != e || is_gen(arg) == 1 {
             return 0;
         }
         let bv = b_view[arg];
@@ -601,13 +716,16 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
         return fin_ok(arg);
     }
     if kind == K_ADV {
-        if arg == 0 || arg > nv || view_cap(nts(arg)) <= v || nts(arg) <= v {
+        if arg == 0 || arg > n {
+            return 0;
+        }
+        if view_cap(nts(arg)) <= v || nts(arg) <= v {
             return 0;
         }
         return nullified(e, arg);
     }
     if kind == K_JUMP {
-        if arg <= v || arg > nv {
+        if arg <= v || arg > n {
             return 0;
         }
         return view_certified(e, arg);
@@ -615,28 +733,45 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
     return 0;
 }
 
-fn node_apply(i: u64, kind: u64, arg: u64) -> u64 {
+// Applies an action node_enabled allows (a vote's block exists, views are at
+// most nv); the guards never fail then.
+@pre(i < H) fn node_apply(i: u64, kind: u64, arg: u64) -> u64 {
     let e = s_ep[i];
     let v = s_view[i];
-    let s = sidx(i, e);
+    let s = (i * NE + e) * VS;
     if kind == K_NOTAR {
-        s_notar[s + b_view[arg]] = arg;
+        if arg < MAXB {
+            s_notar[s + b_view[arg]] = arg;
+        }
     } else if kind == K_NULL {
-        s_null[s + arg] = 1;
+        if arg < VS {
+            s_null[s + arg] = 1;
+        }
     } else if kind == K_FIN {
-        let bv = b_view[arg];
-        if (s_null[s + bv] == 0 || mutant == M_FIN_AFTER_NULL) && s_fin[s + bv] == 0 {
-            if gate_ok(i, e, bv) == 1 {
-                s_fin[s + bv] = arg;
+        if arg < MAXB {
+            let bv = b_view[arg];
+            if (s_null[s + bv] == 0 || mutant == M_FIN_AFTER_NULL) && s_fin[s + bv] == 0 {
+                if gate_ok(i, e, bv) == 1 {
+                    s_fin[s + bv] = arg;
+                }
+            }
+            if bv == v && mutant != M_NULL_AFTER_FIN && v < 16 {
+                s_view[i] = v + 1;
             }
         }
-        if bv == v && mutant != M_NULL_AFTER_FIN {
-            s_view[i] = v + 1;
-        }
     } else if kind == K_ADV {
-        s_view[i] = view_cap(nts(arg));
+        // view_cap(nts(arg))
+        let t = nts(arg);
+        let n = nv;
+        if t <= n {
+            s_view[i] = t;
+        } else {
+            s_view[i] = n + 1;
+        }
     } else if kind == K_JUMP {
-        s_view[i] = arg + 1;
+        if arg < 16 {
+            s_view[i] = arg + 1;
+        }
     } else if kind == K_EPOCH {
         s_ep[i] = 1;
         s_egen[i] = arg;
@@ -646,26 +781,43 @@ fn node_apply(i: u64, kind: u64, arg: u64) -> u64 {
 }
 
 fn proto_enabled(a: u64) -> u64 {
-    let per = NK * nblocks;
+    let nb = nblocks;
+    if nb == 0 {
+        return 0;
+    }
+    let per = NK * nb;
     let r = a % per;
-    return node_enabled(a / per, r / nblocks, r % nblocks);
+    let i = a / per;
+    if i >= H {
+        return 0;
+    }
+    return node_enabled(i, r / nb, r % nb);
 }
 
 fn proto_apply(a: u64) -> u64 {
-    let per = NK * nblocks;
+    let nb = nblocks;
+    if nb == 0 {
+        return 0;
+    }
+    let per = NK * nb;
     let r = a % per;
-    return node_apply(a / per, r / nblocks, r % nblocks);
+    let i = a / per;
+    if i >= H {
+        return 0;
+    }
+    return node_apply(i, r / nb, r % nb);
 }
 
-fn node_reset(i: u64) -> u64 {
+@pre(i < H) fn node_reset(i: u64) -> u64 {
     s_view[i] = 1;
     s_ep[i] = 0;
     s_egen[i] = 0;
     let v = 0;
-    while v < NE * VS fuel 16 {
-        s_notar[i * NE * VS + v] = 0;
-        s_null[i * NE * VS + v] = 0;
-        s_fin[i * NE * VS + v] = 0;
+    let s = i * NE * VS;
+    while v < 16 fuel 16 {
+        s_notar[s + v] = 0;
+        s_null[s + v] = 0;
+        s_fin[s + v] = 0;
         v = v + 1;
     }
     return 0;
@@ -683,35 +835,68 @@ fn proto_reset() -> u64 {
 // Two words per honest node: word 0 view (4 bits) and epoch 0's votes,
 // word 1 epoch (1 bit), the epoch-1 genesis (bw bits) and epoch 1's votes;
 // per view notar (bw bits), null (1 bit), fin (bw bits).
-fn pack_votes(i: u64, e: u64, w0: u64, sh0: u64) -> u64 {
+// A field's shift, saturating at 1024 (xp_or and xp_shr halt past 63: the
+// layout does not fit a word, which proto_setup rules out).
+fn xp_adv(sh: u64, k: u64) -> u64 {
+    if sh < 1024 && k < 1024 {
+        return sh + k;
+    }
+    return 1024;
+}
+
+fn xp_or(w: u64, x: u64, sh: u64) -> u64 {
+    if sh <= 63 {
+        return w | (x << sh);
+    }
+    rt_fatal(70);
+    return w;
+}
+
+fn xp_shr(w: u64, sh: u64) -> u64 {
+    if sh <= 63 {
+        return w >> sh;
+    }
+    rt_fatal(70);
+    return 0;
+}
+
+@pre(i < H && e < NE) fn pack_votes(i: u64, e: u64, w0: u64, sh0: u64) -> u64 {
+    let b = bw;
+    let n = nv;
     let w = w0;
     let sh = sh0;
-    let s = sidx(i, e);
+    let s = (i * NE + e) * VS;
     let v = 1;
-    while v <= nv fuel VMAX {
-        w = w | (s_notar[s + v] << sh);
-        sh = sh + bw;
-        w = w | (s_null[s + v] << sh);
-        sh = sh + 1;
-        w = w | (s_fin[s + v] << sh);
-        sh = sh + bw;
+    while v <= n fuel VS {
+        w = xp_or(w, s_notar[s + v], sh);
+        sh = xp_adv(sh, b);
+        w = xp_or(w, s_null[s + v], sh);
+        sh = xp_adv(sh, 1);
+        w = xp_or(w, s_fin[s + v], sh);
+        sh = xp_adv(sh, b);
         v = v + 1;
     }
     return w;
 }
 
-fn unpack_votes(i: u64, e: u64, w0: u64) -> u64 {
-    let m = (1 << bw) - 1;
+@pre(i < H && e < NE) fn unpack_votes(i: u64, e: u64, w0: u64) -> u64 {
+    let b = bw;
+    let n = nv;
+    let m = 0;
+    let p = 1 << b;
+    if p > 0 {
+        m = p - 1;
+    }
     let w = w0;
-    let s = sidx(i, e);
+    let s = (i * NE + e) * VS;
     let v = 1;
-    while v <= nv fuel VMAX {
+    while v <= n fuel VS {
         s_notar[s + v] = w & m;
-        w = w >> bw;
+        w = w >> b;
         s_null[s + v] = w & 1;
         w = w >> 1;
         s_fin[s + v] = w & m;
-        w = w >> bw;
+        w = w >> b;
         v = v + 1;
     }
     return 0;
@@ -720,28 +905,34 @@ fn unpack_votes(i: u64, e: u64, w0: u64) -> u64 {
 fn proto_pack(addr: u64) -> u64 {
     let i = 0;
     while i < H fuel H {
-        store64(addr + i * 16, pack_votes(i, 0, s_view[i], 4));
+        mem_st64(addr, KW, i * 2, pack_votes(i, 0, s_view[i], 4));
         let w1 = 0;
         if x_ne == 2 {
             w1 = pack_votes(i, 1, s_ep[i] | (s_egen[i] << 1), 1 + bw);
         }
-        store64(addr + i * 16 + 8, w1);
+        mem_st64(addr, KW, i * 2 + 1, w1);
         i = i + 1;
     }
     return 0;
 }
 
 fn proto_unpack(addr: u64) -> u64 {
+    let b = bw;
+    let m = 0;
+    let p = 1 << b;
+    if p > 0 {
+        m = p - 1;
+    }
     let i = 0;
     while i < H fuel H {
-        let w = load64(addr + i * 16);
+        let w = mem_ld64(addr, KW, i * 2);
         s_view[i] = w & 15;
         unpack_votes(i, 0, w >> 4);
-        let w1 = load64(addr + i * 16 + 8);
+        let w1 = mem_ld64(addr, KW, i * 2 + 1);
         s_ep[i] = w1 & 1;
-        s_egen[i] = (w1 >> 1) & ((1 << bw) - 1);
+        s_egen[i] = (w1 >> 1) & m;
         if x_ne == 2 {
-            unpack_votes(i, 1, w1 >> (1 + bw));
+            unpack_votes(i, 1, xp_shr(w1, 1 + b));
         }
         i = i + 1;
     }
@@ -750,7 +941,9 @@ fn proto_unpack(addr: u64) -> u64 {
 
 // Mark the finalized chains of epoch e by height (content + 1). Returns 1 on
 // a fork, 2 on a finalized block that fails certification.
-fn check_epoch(e: u64) -> u64 {
+// Mark the finalized chains of epoch e by height (content + 1). Returns 1 on
+// a fork, 2 on a finalized block that fails certification.
+@pre(e < NE) fn check_epoch(e: u64) -> u64 {
     let h = 0;
     while h < 16 fuel 16 {
         hmark[h] = 0;
@@ -762,7 +955,12 @@ fn check_epoch(e: u64) -> u64 {
     while b < end fuel MAXB {
         if finalized(b) == 1 {
             let x = b;
-            while x != g fuel 16 {
+            // a chain from a block to its epoch's genesis has at most VS blocks
+            let d = 0;
+            while d < 16 fuel 16 {
+                if x == g || x >= MAXB {
+                    break;
+                }
                 let hx = b_height[x];
                 if hmark[hx] == 0 {
                     hmark[hx] = b_content[x] + 1;
@@ -773,6 +971,7 @@ fn check_epoch(e: u64) -> u64 {
                     return 2;
                 }
                 x = b_parent[x];
+                d = d + 1;
             }
         }
         b = b + 1;
@@ -780,12 +979,13 @@ fn check_epoch(e: u64) -> u64 {
     return 0;
 }
 
-fn check_cover(e: u64) -> u64 {
+@pre(e < NE) fn check_cover(e: u64) -> u64 {
     let x = 1;
-    while x <= nv fuel VMAX {
+    let n = nv;
+    while x <= n fuel VS {
         if view_finalized(e, x) == 1 {
             let u = tstart(x);
-            while u <= x fuel VMAX {
+            while u <= x fuel VS {
                 if nullified(e, u) == 1 {
                     return 4;
                 }
@@ -798,6 +998,7 @@ fn check_cover(e: u64) -> u64 {
 }
 
 // Safety. Returns 0 when every invariant holds, else the code (see header).
+// Safety. Returns 0 when every invariant holds, else the code (see header).
 fn proto_check() -> u64 {
     let c = check_epoch(0);
     if c != 0 {
@@ -809,6 +1010,10 @@ fn proto_check() -> u64 {
         while i < H fuel H {
             if s_ep[i] == 1 {
                 let g = s_egen[i];
+                // a node's epoch genesis is a block (g < nblocks)
+                if g >= MAXB {
+                    return 3;
+                }
                 if finalized(g) == 0 || fb != b_content[g] + 1 {
                     return 3;
                 }
@@ -821,7 +1026,8 @@ fn proto_check() -> u64 {
         }
     }
     let e = 0;
-    while e < x_ne fuel NE {
+    let ne = x_ne;
+    while e < ne fuel NE {
         c = check_cover(e);
         if c != 0 {
             return c;
@@ -831,7 +1037,7 @@ fn proto_check() -> u64 {
     return 0;
 }
 
-fn put_block(b: u64) -> u64 {
+@pre(b < MAXB) fn put_block(b: u64) -> u64 {
     put('b');
     put_num(b);
     put('(');
@@ -849,7 +1055,7 @@ fn put_block(b: u64) -> u64 {
     return 0;
 }
 
-fn put_act(i: u64, kind: u64, arg: u64) -> u64 {
+@pre(arg < MAXB) fn put_act(i: u64, kind: u64, arg: u64) -> u64 {
     put('n');
     put_num(i);
     put(' ');
@@ -881,8 +1087,11 @@ fn put_act(i: u64, kind: u64, arg: u64) -> u64 {
 }
 
 fn proto_put_action(a: u64) -> u64 {
-    let per = NK * nblocks;
+    let nb = nblocks;
+    if nb == 0 {
+        return 0;
+    }
+    let per = NK * nb;
     let r = a % per;
-    return put_act(a / per, r / nblocks, r % nblocks);
+    return put_act(a / per, r / nb, r % nb);
 }
-@legacy;

@@ -32,18 +32,25 @@
 const HC_M48 = 0xffffffffffff;
 const HC_HI16 = 0xffff000000000000;
 const HC_FUEL = 1099511627776;
+const HC_U64MAX = 0xffffffffffffffff;
+// Bounds the checker relies on (hc_init halts past them): table slots
+// 2^1..2^40, frontier ring at most 2^32 states, traces at most 4095 steps.
+const HC_LGMAX = 40;
+const HC_SLOTMAX = 1099511627776;
+const HC_QMAX = 4294967296;
+const HC_CHAIN = 4096;
 
-var hc_lg: u64;
-var hc_slots: u64;
+@range(HC_LGMAX) var hc_lg: u64;
+@range(HC_SLOTMAX) var hc_slots: u64;
 var hc_limit: u64;
 var hc_talloc: u64;
 var hc_table: u64;
-var hc_qalloc: u64;
-var hc_qcap: u64;
+@range(HC_QMAX) var hc_qalloc: u64;
+@range(HC_QMAX) var hc_qcap: u64;
 var hc_q: u64;
-var hc_head: u64;
-var hc_qlen: u64;
-var hc_qmax: u64;
+@range(HC_QMAX) var hc_head: u64;
+@range(HC_QMAX) var hc_qlen: u64;
+@range(HC_QMAX) var hc_qmax: u64;
 var hc_cmp: u64;
 var hc_tmp: u64;
 var hc_cur: u64;
@@ -63,34 +70,93 @@ fn hc_mix(x: u64) -> u64 {
     return h ^ (h >> 33);
 }
 
+// Table slot s of a table of n 6-byte slots (n * 6 + 8 bytes at base, as
+// hc_init allocates it): the low 48 bits of the 8 bytes at base + s * 6.
+@trusted("unaligned 6-byte slot load; @pre and a halting check keep the 8 bytes inside the table") @pre(s < n) fn hc_ld48(base: u64, n: u64, s: u64) -> u64 {
+    if s >= n {
+        exit(MEM_BAD);
+    }
+    return load64(base + s * 6) & HC_M48;
+}
+
+// Store fingerprint fp (< 2^48) into slot s, keeping the next slot's bytes.
+@trusted("unaligned 6-byte slot store; @pre and a halting check keep the 8 bytes inside the table") @pre(s < n) fn hc_st48(base: u64, n: u64, s: u64, fp: u64) -> u64 {
+    if s >= n {
+        exit(MEM_BAD);
+    }
+    let a = base + s * 6;
+    store64(a, (load64(a) & HC_HI16) | (fp & HC_M48));
+    return 0;
+}
+
+// The address of frontier ring entry t (KW words).
+fn hc_qat(t: u64) -> u64 {
+    if t < HC_QMAX {
+        let qb = hc_qalloc * KW * 8;
+        let off = t * KW * 8;
+        let end = off + KW * 8;
+        if off < qb && end <= qb {
+            return mem_at(hc_q, qb, off);
+        }
+    }
+    rt_fatal(70);
+    return hc_q;
+}
+
+// The address of trace chain entry k (KW words).
+fn hc_chat(k: u64) -> u64 {
+    if k < HC_CHAIN {
+        return mem_at(hc_chain, HC_CHAIN * KW * 8, k * KW * 8);
+    }
+    rt_fatal(70);
+    return hc_chain;
+}
+
 // Allocate (the arena only grows, so regions are reused) and zero the table.
 // lg: log2 of the slot count; qcap: frontier ring capacity in states.
 fn hc_init(lg: u64, qcap: u64) -> u64 {
+    if lg == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    if lg > HC_LGMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    if qcap > HC_QMAX {
+        rt_fatal(70);
+        return 0;
+    }
     if hc_tmp == 0 {
-        hc_tmp = arena_alloc(KW * 8 + 8);
-        hc_cur = arena_alloc(KW * 8 + 8);
-        hc_viol_state = arena_alloc(KW * 8 + 8);
-        hc_target = arena_alloc(KW * 8 + 8);
-        hc_pred = arena_alloc(KW * 8 + 8);
-        hc_chain = arena_alloc(KW * 8 * 4096);
+        hc_tmp = mem_alloc8(KW * 8 + 8);
+        hc_cur = mem_alloc8(KW * 8 + 8);
+        hc_viol_state = mem_alloc8(KW * 8 + 8);
+        hc_target = mem_alloc8(KW * 8 + 8);
+        hc_pred = mem_alloc8(KW * 8 + 8);
+        hc_chain = mem_alloc8(KW * 8 * HC_CHAIN);
     }
     hc_lg = lg;
-    hc_slots = 1 << lg;
-    hc_limit = hc_slots / 10 * 8;
-    let tbytes = hc_slots * 6 + 8;
+    let slots = 1 << lg;
+    hc_slots = slots;
+    hc_limit = slots / 10 * 8;
+    let tbytes = slots * 6 + 8;
     if hc_talloc < tbytes {
-        hc_table = arena_alloc(tbytes);
+        hc_table = mem_alloc8(tbytes);
         hc_talloc = tbytes;
     } else {
+        let tab = hc_table;
+        let tw = hc_talloc / 8;
         let k = 0;
         let nw = tbytes / 8 + 1;
         while k < nw fuel HC_FUEL {
-            store64(hc_table + k * 8, 0);
+            if k < tw {
+                mem_st64(tab, tw, k, 0);
+            }
             k = k + 1;
         }
     }
     if hc_qalloc < qcap {
-        hc_q = arena_alloc(qcap * KW * 8);
+        hc_q = mem_alloc8(qcap * KW * 8);
         hc_qalloc = qcap;
     }
     hc_qcap = qcap;
@@ -117,36 +183,60 @@ fn hc_visit(addr: u64) -> u64 {
     if fp == 0 {
         fp = 1;
     }
-    let s = h >> (64 - hc_lg);
-    let a = 0;
-    while 1 fuel HC_FUEL {
-        a = hc_table + s * 6;
-        let e = load64(a) & HC_M48;
-        if e == 0 {
-            break;
-        }
-        hc_cmp = hc_cmp + 1;
-        if e == fp {
-            return 0;
-        }
-        s = s + 1;
-        if s == hc_slots {
+    let lg = hc_lg;
+    let n = hc_slots;
+    let tab = hc_table;
+    if lg == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    let s = h >> (64 - lg);
+    let empty = 0;
+    let p = 0;
+    while p < n fuel HC_SLOTMAX {
+        if s < n {
+            let e = hc_ld48(tab, n, s);
+            if e == 0 {
+                empty = 1;
+                break;
+            }
+            let cm = hc_cmp;
+            if cm < HC_U64MAX {
+                hc_cmp = cm + 1;
+            }
+            if e == fp {
+                return 0;
+            }
+            s = s + 1;
+            if s == n {
+                s = 0;
+            }
+        } else {
             s = 0;
         }
+        p = p + 1;
     }
-    if mc_n >= hc_limit {
+    let cnt = mc_n;
+    let lim = hc_limit;
+    if empty == 0 {
         mc_truncated = 1;
         return 0;
     }
-    store64(a, (load64(a) & HC_HI16) | fp);
-    mc_n = mc_n + 1;
+    if cnt >= lim {
+        mc_truncated = 1;
+        return 0;
+    }
+    if s < n {
+        hc_st48(tab, n, s, fp);
+    }
+    mc_n = cnt + 1;
     return 1;
 }
 
 fn hc_copy(dst: u64, src: u64) -> u64 {
     let i = 0;
     while i < KW fuel 64 {
-        store64(dst + i * 8, load64(src + i * 8));
+        mem_st64(dst, KW, i, mem_ld64(src, KW, i));
         i = i + 1;
     }
     return 0;
@@ -154,20 +244,23 @@ fn hc_copy(dst: u64, src: u64) -> u64 {
 
 // Append the state at addr to the frontier ring (mc_truncated when full).
 fn hc_push(addr: u64) -> u64 {
-    if hc_qlen == hc_qcap {
-        mc_truncated = 1;
-        return 0;
+    let ql = hc_qlen;
+    let qc = hc_qcap;
+    if ql < qc {
+        let t = hc_head + ql;
+        if t >= qc {
+            t = t - qc;
+        }
+        hc_copy(hc_qat(t), addr);
+        let nl = ql + 1;
+        hc_qlen = nl;
+        if nl > hc_qmax {
+            hc_qmax = nl;
+        }
+        return 1;
     }
-    let t = hc_head + hc_qlen;
-    if t >= hc_qcap {
-        t = t - hc_qcap;
-    }
-    hc_copy(hc_q + t * KW * 8, addr);
-    hc_qlen = hc_qlen + 1;
-    if hc_qlen > hc_qmax {
-        hc_qmax = hc_qlen;
-    }
-    return 1;
+    mc_truncated = 1;
+    return 0;
 }
 
 // The search. stop = 0: the full search, checking every new state (returns 1
@@ -195,8 +288,11 @@ fn hc_bfs(lg: u64, qcap: u64, stop: u64) -> u64 {
     let pushed = 1;
     let layer_end = 1;
     let depth = 0;
-    while hc_qlen > 0 fuel HC_FUEL {
-        if popped == layer_end {
+    while popped < HC_FUEL fuel HC_FUEL {
+        if hc_qlen == 0 {
+            break;
+        }
+        if popped == layer_end && depth < HC_FUEL {
             depth = depth + 1;
             layer_end = pushed;
             if hc_verbose == 1 && stop == 0 {
@@ -213,7 +309,7 @@ fn hc_bfs(lg: u64, qcap: u64, stop: u64) -> u64 {
         if stop != 0 && depth >= stop {
             return 3;
         }
-        let src = hc_q + hc_head * KW * 8;
+        let src = hc_qat(hc_head);
         proto_unpack(src);
         let a = proto_next_action(0);
         // Partial-order reduction (mc_por, see mc.tl): expand the ample
@@ -228,42 +324,67 @@ fn hc_bfs(lg: u64, qcap: u64, stop: u64) -> u64 {
             a = amp - 1;
             a_end = amp;
         }
-        while a < a_end fuel HC_FUEL {
-            if proto_enabled(a) == 1 {
-                proto_apply(a);
-                mc_edges = mc_edges + 1;
-                proto_pack(hc_tmp);
-                if stop != 0 && depth == stop - 1 {
-                    proto_canon(hc_tmp);
-                    if mc_eq(hc_tmp, hc_target) == 1 {
-                        hc_copy(hc_pred, src);
-                        return 2;
+        let it = 0;
+        while it < HC_FUEL fuel HC_FUEL {
+            if a < a_end {
+                if proto_enabled(a) == 1 {
+                    proto_apply(a);
+                    let me = mc_edges;
+                    if me < HC_U64MAX {
+                        mc_edges = me + 1;
                     }
-                } else if hc_visit(hc_tmp) == 1 {
-                    if depth + 1 > mc_depth_max {
-                        mc_depth_max = depth + 1;
-                    }
-                    if stop == 0 {
-                        let c = proto_check();
-                        if c != 0 {
-                            mc_violation = mc_n;
-                            mc_code = c;
-                            hc_copy(hc_viol_state, hc_tmp);
-                            hc_viol_depth = depth + 1;
-                            return 1;
+                    proto_pack(hc_tmp);
+                    let last = 0;
+                    if stop != 0 {
+                        if depth == stop - 1 {
+                            last = 1;
                         }
                     }
-                    pushed = pushed + hc_push(hc_tmp);
+                    if last == 1 {
+                        proto_canon(hc_tmp);
+                        if mc_eq(hc_tmp, hc_target) == 1 {
+                            hc_copy(hc_pred, src);
+                            return 2;
+                        }
+                    } else if hc_visit(hc_tmp) == 1 {
+                        if depth < HC_FUEL {
+                            if depth + 1 > mc_depth_max {
+                                mc_depth_max = depth + 1;
+                            }
+                            if stop == 0 {
+                                let c = proto_check();
+                                if c != 0 {
+                                    mc_violation = mc_n;
+                                    mc_code = c;
+                                    hc_copy(hc_viol_state, hc_tmp);
+                                    hc_viol_depth = depth + 1;
+                                    return 1;
+                                }
+                            }
+                        }
+                        if hc_push(hc_tmp) == 1 && pushed < HC_U64MAX {
+                            pushed = pushed + 1;
+                        }
+                    }
+                    proto_unpack(src);
                 }
-                proto_unpack(src);
+                a = proto_next_action(a + 1);
+            } else {
+                break;
             }
-            a = proto_next_action(a + 1);
+            it = it + 1;
         }
-        hc_head = hc_head + 1;
-        if hc_head == hc_qcap {
+        let hd = hc_head + 1;
+        let qc = hc_qcap;
+        if hd < qc {
+            hc_head = hd;
+        } else {
             hc_head = 0;
         }
-        hc_qlen = hc_qlen - 1;
+        let ql = hc_qlen;
+        if ql != 0 {
+            hc_qlen = ql - 1;
+        }
         popped = popped + 1;
     }
     return 0;
@@ -282,43 +403,56 @@ fn mc_hc_put_trace(lg: u64, qcap: u64) -> u64 {
         return 0;
     }
     let d = hc_viol_depth;
+    if d >= HC_CHAIN {
+        rt_fatal(70);
+        return 0;
+    }
     hc_chain_n = d;
-    hc_copy(hc_chain + d * KW * 8, hc_viol_state);
-    let k = d;
-    while k > 0 fuel 4096 {
-        hc_copy(hc_target, hc_chain + k * KW * 8);
-        if hc_bfs(lg, qcap, k) != 2 {
-            put_word(0x6563617274206f6e);
-            put('\n');
-            return 0;
+    hc_copy(hc_chat(d), hc_viol_state);
+    let j = 0;
+    while j < d fuel HC_CHAIN {
+        let k = d - j;
+        if k != 0 {
+            hc_copy(hc_target, hc_chat(k));
+            if hc_bfs(lg, qcap, k) != 2 {
+                put_word(0x6563617274206f6e);
+                put('\n');
+                return 0;
+            }
+            hc_copy(hc_chat(k - 1), hc_pred);
         }
-        k = k - 1;
-        hc_copy(hc_chain + k * KW * 8, hc_pred);
+        j = j + 1;
     }
     let na = proto_n_actions();
     proto_reset();
-    k = 1;
-    while k <= d fuel 4096 {
+    let k = 1;
+    while k <= d fuel HC_CHAIN {
         proto_pack(hc_cur);
         let a = proto_next_action(0);
         let found = 0;
-        while a < na && found == 0 fuel HC_FUEL {
-            if proto_enabled(a) == 1 {
-                proto_apply(a);
-                proto_pack(hc_tmp);
-                proto_canon(hc_tmp);
-                if mc_eq(hc_tmp, hc_chain + k * KW * 8) == 1 {
-                    found = 1;
-                    put_word(0x20706574732020);
-                    proto_put_action(a);
-                    put('\n');
-                } else {
-                    proto_unpack(hc_cur);
+        let it = 0;
+        while it < HC_FUEL fuel HC_FUEL {
+            if a < na && found == 0 {
+                if proto_enabled(a) == 1 {
+                    proto_apply(a);
+                    proto_pack(hc_tmp);
+                    proto_canon(hc_tmp);
+                    if mc_eq(hc_tmp, hc_chat(k)) == 1 {
+                        found = 1;
+                        put_word(0x20706574732020);
+                        proto_put_action(a);
+                        put('\n');
+                    } else {
+                        proto_unpack(hc_cur);
+                    }
                 }
+                if found == 0 {
+                    a = proto_next_action(a + 1);
+                }
+            } else {
+                break;
             }
-            if found == 0 {
-                a = proto_next_action(a + 1);
-            }
+            it = it + 1;
         }
         if found == 0 {
             put_word(0x6563617274206f6e);
@@ -329,4 +463,3 @@ fn mc_hc_put_trace(lg: u64, qcap: u64) -> u64 {
     }
     return 1;
 }
-@legacy;

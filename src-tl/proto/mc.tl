@@ -82,10 +82,50 @@ var mc_r2: u64;
 var mc_r3: u64;
 var mc_r4: u64;
 
+// Word i of a span of n words at base; halts past it.
+fn mc_ld(base: u64, n: u64, i: u64) -> u64 {
+    if i < n {
+        return mem_ld64(base, n, i);
+    }
+    rt_fatal(70);
+    return 0;
+}
+
+fn mc_st(base: u64, n: u64, i: u64, v: u64) -> u64 {
+    if i < n {
+        mem_st64(base, n, i, v);
+        return 0;
+    }
+    rt_fatal(70);
+    return 0;
+}
+
+// x + 1, saturating (counters and depths).
+fn mc_inc(x: u64) -> u64 {
+    if x < 18446744073709551615 {
+        return x + 1;
+    }
+    return x;
+}
+
+// The address of state k's slot (KW words) in the state store.
+fn mc_slot(k: u64) -> u64 {
+    let n = mc_alloc;
+    if n < MC_FUEL && k < n {
+        let nb = n * KW * 8;
+        let off = k * KW * 8;
+        if off < nb {
+            return mem_at(mc_states_mem, nb, off);
+        }
+    }
+    rt_fatal(70);
+    return 0;
+}
+
 fn mc_copy(dst: u64, src: u64) -> u64 {
     let i = 0;
     while i < KW fuel 64 {
-        store64(dst + i * 8, load64(src + i * 8));
+        mem_st64(dst, KW, i, mem_ld64(src, KW, i));
         i = i + 1;
     }
     return 0;
@@ -96,21 +136,26 @@ fn mc_copy(dst: u64, src: u64) -> u64 {
 // is reused.
 fn mc_init(cap: u64) -> u64 {
     if mc_tmp == 0 {
-        mc_tmp = arena_alloc(KW * 8 + 8);
-        mc_r1 = arena_alloc(KW * 8 + 8);
-        mc_r2 = arena_alloc(KW * 8 + 8);
-        mc_r3 = arena_alloc(KW * 8 + 8);
-        mc_r4 = arena_alloc(KW * 8 + 8);
+        mc_tmp = mem_alloc8(KW * 8 + 8);
+        mc_r1 = mem_alloc8(KW * 8 + 8);
+        mc_r2 = mem_alloc8(KW * 8 + 8);
+        mc_r3 = mem_alloc8(KW * 8 + 8);
+        mc_r4 = mem_alloc8(KW * 8 + 8);
     }
     mc_clear();
-    if mc_alloc < cap {
-        mc_alloc = cap;
-        mc_slots = cap * 2;
-        mc_states_mem = mmap(cap * KW * 8);
-        mc_table = mmap(mc_slots * 8);
-        mc_info = mmap(cap * 8);
+    let c = cap;
+    if c >= MC_FUEL {
+        rt_fatal(70);
+        return 0;
     }
-    mc_cap = cap;
+    if mc_alloc < c {
+        mc_alloc = c;
+        mc_slots = c * 2;
+        mc_states_mem = rt_mmap(c * KW * 8);
+        mc_table = rt_mmap(c * 2 * 8);
+        mc_info = rt_mmap(c * 8);
+    }
+    mc_cap = c;
     mc_n = 0;
     mc_head = 0;
     mc_edges = 0;
@@ -125,16 +170,35 @@ fn mc_init(cap: u64) -> u64 {
 
 // Empty the hash table by visiting only the slots the last run filled.
 fn mc_clear() -> u64 {
+    let n = mc_n;
+    let slots = mc_slots;
+    if n == 0 || slots == 0 {
+        return 0;
+    }
     let k = 0;
-    while k < mc_n fuel MC_FUEL {
-        let s = mc_hash(mc_states_mem + k * KW * 8) % mc_slots;
-        while load64(mc_table + s * 8) != k + 1 fuel MC_FUEL {
-            s = s + 1;
-            if s == mc_slots {
+    while k < MC_FUEL fuel MC_FUEL {
+        if k >= n {
+            break;
+        }
+        let s = mc_hash(mc_slot(k)) % slots;
+        let t = 0;
+        while t < MC_FUEL fuel MC_FUEL {
+            if t >= slots || mc_ld(mc_table, slots, s) == k + 1 {
+                break;
+            }
+            if s < slots {
+                s = s + 1;
+            }
+            if s >= slots {
                 s = 0;
             }
+            t = t + 1;
         }
-        store64(mc_table + s * 8, 0);
+        if mc_ld(mc_table, slots, s) == k + 1 {
+            mc_st(mc_table, slots, s, 0);
+        } else {
+            rt_fatal(70);
+        }
         k = k + 1;
     }
     return 0;
@@ -146,7 +210,7 @@ fn mc_hash(addr: u64) -> u64 {
     let h = 0x9e3779b97f4a7c15;
     let i = 0;
     while i < KW fuel 64 {
-        h = wmul(h ^ load64(addr + i * 8), 0xff51afd7ed558ccd);
+        h = wmul(h ^ mem_ld64(addr, KW, i), 0xff51afd7ed558ccd);
         h = h ^ (h >> 32);
         i = i + 1;
     }
@@ -164,7 +228,7 @@ fn mc_hash(addr: u64) -> u64 {
 fn mc_eq(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < KW fuel 64 {
-        if load64(a + i * 8) != load64(b + i * 8) {
+        if mem_ld64(a, KW, i) != mem_ld64(b, KW, i) {
             return 0;
         }
         i = i + 1;
@@ -175,42 +239,64 @@ fn mc_eq(a: u64, b: u64) -> u64 {
 // Insert the packed state at mc_tmp: its index + 1 if new, 0 if seen, and
 // sets mc_truncated (returning 0) when the store is full.
 fn mc_insert(parent: u64, act: u64, depth: u64) -> u64 {
-    let s = mc_hash(mc_tmp) % mc_slots;
-    while 1 fuel MC_FUEL {
-        let e = load64(mc_table + s * 8);
-        if e == 0 {
-            break;
-        }
-        if mc_eq(mc_states_mem + (e - 1) * KW * 8, mc_tmp) == 1 {
+    let slots = mc_slots;
+    if slots == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    let s = mc_hash(mc_tmp) % slots;
+    let t = 0;
+    while t < MC_FUEL fuel MC_FUEL {
+        if t >= slots {
+            rt_fatal(70);
             return 0;
         }
-        s = s + 1;
-        if s == mc_slots {
+        let e = mc_ld(mc_table, slots, s);
+        if e == 0 {
+            break;
+        } else if mc_eq(mc_slot(e - 1), mc_tmp) == 1 {
+            return 0;
+        }
+        if s < slots {
+            s = s + 1;
+        }
+        if s >= slots {
             s = 0;
         }
+        t = t + 1;
     }
-    if mc_n == mc_cap {
+    let n = mc_n;
+    if n == mc_cap {
         mc_truncated = 1;
         return 0;
     }
-    mc_copy(mc_states_mem + mc_n * KW * 8, mc_tmp);
-    store64(mc_table + s * 8, mc_n + 1);
-    store64(mc_info + mc_n * 8, (parent << MC_ACT_BITS) | act);
+    if n >= MC_FUEL {
+        rt_fatal(70);
+        return 0;
+    }
+    mc_copy(mc_slot(n), mc_tmp);
+    mc_st(mc_table, slots, s, n + 1);
+    mc_st(mc_info, mc_alloc, n, (parent << MC_ACT_BITS) | act);
     if depth > mc_depth_max {
         mc_depth_max = depth;
     }
-    mc_n = mc_n + 1;
-    if mc_n - mc_head > mc_peak_front {
-        mc_peak_front = mc_n - mc_head;
+    let n1 = n + 1;
+    mc_n = n1;
+    let h = mc_head;
+    if h <= n1 {
+        let fr = n1 - h;
+        if fr > mc_peak_front {
+            mc_peak_front = fr;
+        }
     }
-    return mc_n;
+    return n1;
 }
 
 // Take enabled action a from the state being expanded (packed at src) and
 // store its successor. Returns 1 when the successor breaks an invariant.
 fn mc_step(src: u64, a: u64, dep: u64) -> u64 {
     proto_apply(a);
-    mc_edges = mc_edges + 1;
+    mc_edges = mc_inc(mc_edges);
     proto_pack(mc_tmp);
     if mc_sym == 1 {
         proto_canon(mc_tmp);
@@ -251,78 +337,108 @@ fn mc_run(cap: u64) -> u64 {
     }
     let layer = 0;
     let layer_end = 1;
-    while mc_head < mc_n fuel MC_FUEL {
-        if mc_head == layer_end {
-            layer = layer + 1;
+    let it = 0;
+    while it < MC_FUEL fuel MC_FUEL {
+        let h = mc_head;
+        if h >= mc_n {
+            break;
+        }
+        if h == layer_end {
+            layer = mc_inc(layer);
             layer_end = mc_n;
         }
-        let src = mc_states_mem + mc_head * KW * 8;
+        let src = mc_slot(h);
         proto_unpack(src);
         let amp = 0;
         if mc_por == 1 {
             amp = proto_ample();
         }
         if amp != 0 {
-            mc_ample = mc_ample + 1;
-            if mc_step(src, amp - 1, layer + 1) == 1 {
+            mc_ample = mc_inc(mc_ample);
+            if mc_step(src, amp - 1, mc_inc(layer)) == 1 {
                 return 1;
             }
         } else {
             let a = proto_next_action(0);
-            while a < na fuel MC_FUEL {
-                if proto_enabled(a) == 1 {
-                    if mc_step(src, a, layer + 1) == 1 {
-                        return 1;
+            let j = 0;
+            while j < MC_FUEL fuel MC_FUEL {
+                if a >= na {
+                    break;
+                } else {
+                    if proto_enabled(a) == 1 {
+                        if mc_step(src, a, mc_inc(layer)) == 1 {
+                            return 1;
+                        }
                     }
+                    a = proto_next_action(a + 1);
                 }
-                a = proto_next_action(a + 1);
+                j = j + 1;
             }
         }
-        mc_head = mc_head + 1;
+        mc_head = mc_inc(h);
+        it = it + 1;
     }
     return 0;
 }
 
 // Print the counterexample: one action per line from the initial state.
 fn mc_put_trace() -> u64 {
-    if mc_violation == 0 {
+    let v = mc_violation;
+    if v == 0 {
         return 0;
     }
-    let path = arena_alloc(8 * 4096);
+    let path = mem_alloc64(4096);
+    let k = v - 1;
     let n = 0;
-    let k = mc_violation - 1;
-    while k != 0 fuel 4096 {
-        let w = load64(mc_info + k * 8);
-        store64(path + n * 8, w & ((1 << MC_ACT_BITS) - 1));
-        n = n + 1;
+    while n < 4096 fuel 4096 {
+        if k == 0 {
+            break;
+        }
+        let w = mc_ld(mc_info, mc_alloc, k);
+        mem_st64(path, 4096, n, w & ((1 << MC_ACT_BITS) - 1));
         k = w >> MC_ACT_BITS;
+        n = n + 1;
+    }
+    if k != 0 {
+        rt_fatal(70);
     }
     if mc_sym == 0 {
-        while n > 0 fuel 4096 {
-            n = n - 1;
-            put_word(0x20706574732020);
-            proto_put_action(load64(path + n * 8));
-            put('\n');
+        let q = 0;
+        while q < 4096 fuel 4096 {
+            if n == 0 || n > 4096 {
+                break;
+            } else {
+                n = n - 1;
+                put_word(0x20706574732020);
+                proto_put_action(mem_ld64(path, 4096, n));
+                put('\n');
+            }
+            q = q + 1;
         }
         return 0;
     }
-    // Replay: mc_r1 = stored representative, mc_r2 = the next one, mc_r3 =
-    // the concrete state, mc_r4 = a concrete candidate successor.
     let na = proto_n_actions();
     proto_reset();
     proto_pack(mc_r3);
     mc_copy(mc_r1, mc_r3);
     proto_canon(mc_r1);
-    while n > 0 fuel 4096 {
+    let q = 0;
+    while q < 4096 fuel 4096 {
+        if n == 0 || n > 4096 {
+            break;
+        }
         n = n - 1;
-        let a = load64(path + n * 8);
+        let a = mem_ld64(path, 4096, n);
         proto_unpack(mc_r1);
         proto_apply(a);
         proto_pack(mc_r2);
         proto_canon(mc_r2);
         let found = 0;
         let b = 0;
-        while b < na && found == 0 fuel MC_FUEL {
+        while b < MC_FUEL fuel MC_FUEL {
+            if b >= na || found != 0 {
+                break;
+            }
             proto_unpack(mc_r3);
             if proto_enabled(b) == 1 {
                 proto_apply(b);
@@ -348,17 +464,22 @@ fn mc_put_trace() -> u64 {
             mc_copy(mc_r3, mc_r2);
         }
         mc_copy(mc_r1, mc_r2);
+        q = q + 1;
     }
     return 0;
 }
 
 // Print up to 8 ASCII bytes packed little-endian in w.
-fn put_word(w: u64) -> u64 {
+@total fn put_word(w: u64) -> u64 {
     let x = w;
-    while x != 0 fuel 8 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        if x == 0 {
+            break;
+        }
         put(x & 255);
         x = x >> 8;
+        k = k + 1;
     }
     return 0;
 }
-@legacy;

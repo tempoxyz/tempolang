@@ -29,49 +29,74 @@
 
 var vc_buf: u64;
 
+// vc_buf's size, and the size of vc_players' out (UInt n, then n keys).
+const VC_BUF = 256;
+const VC_PLEN = 2049;
+// The largest record index r with 6 r + 2 < 2^64 (the old code trapped
+// past it; a halting check now).
+const VC_BIG = 3074457345618258602;
+// 4 * EP_MAXSET: at most that many active indices or records
+const VC_MAXN = 256;
+
+@trusted("call into crypto/keccak.tl") fn vc_keccak(src: u64, n: u64, dst: u64) -> u64 {
+    keccak256(src, n, dst);
+    return 0;
+}
+
+@trusted("node hook: defined by the node or driver") fn vc_sload_h(slot32: u64, out32: u64) -> u64 {
+    vc_sload(slot32, out32);
+    return 0;
+}
+
 @once fn vc_init() -> u64 {
     if vc_buf == 0 {
-        vc_buf = arena_alloc(256);
+        vc_buf = mem_alloc8(VC_BUF);
     }
     return 0;
+}
+
+// vc_buf + off.
+@pre(off <= 224) fn vc_at(off: u64) -> u64 {
+    return mem_at(vc_buf, VC_BUF, off);
 }
 
 // slot32 = keccak(pad32(base)) + add (256-bit big-endian).
-fn vc_dyn(base: u64, add: u64, out: u64) -> u64 {
+@pre(base <= 255) fn vc_dyn(base: u64, add: u64, out: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
-        store8(vc_buf + i, 0);
+        mem_st8(vc_buf, VC_BUF, i, 0);
         i = i + 1;
     }
-    store8(vc_buf + 31, base);
-    keccak256(vc_buf, 32, out);
+    mem_st8(vc_buf, VC_BUF, 31, base);
+    vc_keccak(vc_buf, 32, out);
     let c = add;
-    i = 32;
-    while i > 0 fuel 32 {
-        i = i - 1;
-        let v = load8(out + i) + (c & 255);
-        store8(out + i, v & 255);
+    let b = 0;
+    while b < 32 fuel 32 {
+        let i = 31 - b;
+        let v = (mem_ld8(out, 32, i) & 255) + (c & 255);
+        mem_st8(out, 32, i, v & 255);
         c = (c >> 8) + (v >> 8);
+        b = b + 1;
     }
     return 0;
 }
 
-fn vc_small(slot: u64, out: u64) -> u64 {
+@pre(slot <= 255) fn vc_small(slot: u64, out: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
-        store8(out + i, 0);
+        mem_st8(out, 32, i, 0);
         i = i + 1;
     }
-    store8(out + 31, slot);
+    mem_st8(out, 32, 31, slot);
     return 0;
 }
 
 // The low 8 bytes (big-endian word at w, from byte 24 - 8 k) as a u64.
-fn vc_u64(w: u64, k: u64) -> u64 {
+@pre(k <= 3) fn vc_u64(w: u64, k: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        v = (v << 8) | load8(w + 24 - 8 * k + i);
+        v = (v << 8) | mem_ld8(w, 32, 24 - 8 * k + i);
         i = i + 1;
     }
     return v;
@@ -79,23 +104,26 @@ fn vc_u64(w: u64, k: u64) -> u64 {
 
 fn vc_rotation() -> u64 {
     vc_init();
-    vc_small(4, vc_buf + 64);
-    vc_sload(vc_buf + 64, vc_buf + 96);
-    return vc_u64(vc_buf + 96, 0);
+    vc_small(4, vc_at(64));
+    vc_sload_h(vc_at(64), vc_at(96));
+    return vc_u64(vc_at(96), 0);
 }
 
 // "a.b.c.d:port" (n bytes at s) as (ip << 16) | port; U64_ALL if not one.
-fn vc_ingress_addr(s: u64, n: u64) -> u64 {
+@pre(n <= 32) fn vc_ingress_addr(s: u64, n: u64) -> u64 {
     let ip = 0;
     let v = 0;
     let parts = 0;
     let digits = 0;
     let i = 0;
     while i < n fuel 32 {
-        let ch = load8(s + i);
+        let ch = mem_ld8(s, n, i);
         if ch >= 48 && ch <= 57 {
+            if v > 65535 {
+                return U64_ALL;
+            }
             v = v * 10 + ch - 48;
-            digits = digits + 1;
+            digits = 1;
             if v > 65535 {
                 return U64_ALL;
             }
@@ -104,7 +132,10 @@ fn vc_ingress_addr(s: u64, n: u64) -> u64 {
                 return U64_ALL;
             }
             ip = (ip << 8) | v;
-            parts = parts + 1;
+            // parts <= 3 here
+            if parts < 4 {
+                parts = parts + 1;
+            }
             v = 0;
             digits = 0;
         } else {
@@ -119,35 +150,41 @@ fn vc_ingress_addr(s: u64, n: u64) -> u64 {
 }
 
 // Record r's ingress (its third field) as vc_ingress_addr gives it.
-fn vc_rec_ingress(r: u64) -> u64 {
-    vc_dyn(1, 6 * r + 2, vc_buf + 64);
-    vc_sload(vc_buf + 64, vc_buf + 128);
+@pre(r <= VC_BIG) fn vc_rec_ingress(r: u64) -> u64 {
+    vc_dyn(1, 6 * r + 2, vc_at(64));
+    vc_sload_h(vc_at(64), vc_at(128));
     // a short string: the bytes, then 2 * length in the last byte
-    let l = load8(vc_buf + 159);
-    if (l & 1) == 1 || l / 2 > 31 {
-        return U64_ALL;
+    let l = mem_ld8(vc_buf, VC_BUF, 159);
+    let h = l / 2;
+    if (l & 1) == 0 && h <= 31 {
+        return vc_ingress_addr(vc_at(128), h);
     }
-    return vc_ingress_addr(vc_buf + 128, l / 2);
+    return U64_ALL;
 }
 
 fn vc_ingress(key: u64) -> u64 {
     vc_init();
-    vc_small(6, vc_buf + 64);
-    vc_sload(vc_buf + 64, vc_buf + 96);
-    let n = vc_u64(vc_buf + 96, 0);
-    if n > 4 * EP_MAXSET {
+    vc_small(6, vc_at(64));
+    vc_sload_h(vc_at(64), vc_at(96));
+    let n = vc_u64(vc_at(96), 0);
+    if n > VC_MAXN {
         return U64_ALL;
     }
     let k = 0;
     while k < n fuel 1024 {
-        vc_dyn(6, k / 4, vc_buf + 64);
-        vc_sload(vc_buf + 64, vc_buf + 96);
-        let idx = vc_u64(vc_buf + 96, k % 4);
+        vc_dyn(6, k / 4, vc_at(64));
+        vc_sload_h(vc_at(64), vc_at(96));
+        let idx = vc_u64(vc_at(96), k % 4);
         if idx > 0 {
-            vc_dyn(1, 6 * (idx - 1), vc_buf + 64);
-            vc_sload(vc_buf + 64, vc_buf + 128);
-            if ep_eq(vc_buf + 128, key, 32) == 1 {
-                return vc_rec_ingress(idx - 1);
+            let r = idx - 1;
+            if r > VC_BIG {
+                rt_fatal(70);
+                return U64_ALL;
+            }
+            vc_dyn(1, 6 * r, vc_at(64));
+            vc_sload_h(vc_at(64), vc_at(128));
+            if ep_eq(vc_at(128), key, 32) == 1 {
+                return vc_rec_ingress(r);
             }
         }
         k = k + 1;
@@ -156,45 +193,56 @@ fn vc_ingress(key: u64) -> u64 {
     // out, and peers must still reach it (restarted while deactivated, a
     // player whose key sorts last was dialed by nobody): its record's
     // address, the newest record first
-    vc_small(1, vc_buf + 64);
-    vc_sload(vc_buf + 64, vc_buf + 96);
-    let m = vc_u64(vc_buf + 96, 0);
-    if m > 4 * EP_MAXSET {
+    vc_small(1, vc_at(64));
+    vc_sload_h(vc_at(64), vc_at(96));
+    let nr = vc_u64(vc_at(96), 0);
+    if nr > VC_MAXN {
         return U64_ALL;
     }
-    while m > 0 fuel 1024 {
-        m = m - 1;
-        vc_dyn(1, 6 * m, vc_buf + 64);
-        vc_sload(vc_buf + 64, vc_buf + 128);
-        if ep_eq(vc_buf + 128, key, 32) == 1 {
-            return vc_rec_ingress(m);
+    let b = 0;
+    while b < nr fuel 1024 {
+        let b1 = b + 1;
+        if b1 <= nr {
+            let m = nr - b1;
+            vc_dyn(1, 6 * m, vc_at(64));
+            vc_sload_h(vc_at(64), vc_at(128));
+            if ep_eq(vc_at(128), key, 32) == 1 {
+                return vc_rec_ingress(m);
+            }
         }
+        b = b + 1;
     }
     return U64_ALL;
 }
 
 fn vc_players(out: u64) -> u64 {
     vc_init();
-    vc_small(6, vc_buf + 64);
-    vc_sload(vc_buf + 64, vc_buf + 96);
-    let n = vc_u64(vc_buf + 96, 0);
+    vc_small(6, vc_at(64));
+    vc_sload_h(vc_at(64), vc_at(96));
+    let n = vc_u64(vc_at(96), 0);
     if n == 0 || n > EP_MAXSET {
         return 0;
     }
     let m = 0;
     let k = 0;
     while k < n fuel EP_MAXSET {
-        vc_dyn(6, k / 4, vc_buf + 64);
-        vc_sload(vc_buf + 64, vc_buf + 96);
-        let idx = vc_u64(vc_buf + 96, k % 4);
-        if idx > 0 {
-            vc_dyn(1, 6 * (idx - 1), vc_buf + 64);
-            vc_sload(vc_buf + 64, vc_buf + 128);
+        vc_dyn(6, k / 4, vc_at(64));
+        vc_sload_h(vc_at(64), vc_at(96));
+        let idx = vc_u64(vc_at(96), k % 4);
+        // m <= k < n <= EP_MAXSET: the m guard never fires
+        let mm = m;
+        if idx > VC_BIG {
+            rt_fatal(70);
+            return 0;
+        }
+        if idx > 0 && mm < EP_MAXSET {
+            vc_dyn(1, 6 * (idx - 1), vc_at(64));
+            vc_sload_h(vc_at(64), vc_at(128));
             // insert sorted, dropping duplicates
             let pos = 0;
             let dup = 0;
-            while pos < m fuel EP_MAXSET {
-                let c = ep_cmp(out + 1 + 32 * pos, vc_buf + 128, 32);
+            while pos < mm fuel EP_MAXSET {
+                let c = ep_cmp(mem_at(out, VC_PLEN, 1 + 32 * pos), vc_at(128), 32);
                 if c == 1 {
                     dup = 1;
                     break;
@@ -204,19 +252,29 @@ fn vc_players(out: u64) -> u64 {
                 }
                 pos = pos + 1;
             }
-            if dup == 0 {
-                let j = m;
-                while j > pos fuel EP_MAXSET {
-                    ep_cpy(out + 1 + 32 * j, out + 1 + 32 * (j - 1), 32);
-                    j = j - 1;
+            if dup == 0 && pos <= mm {
+                let b = 0;
+                let cnt = mm - pos;
+                while b < cnt fuel EP_MAXSET {
+                    // j = mm - b > pos >= 0
+                    if b < mm {
+                        let j = mm - b;
+                        if j > 0 {
+                            ep_cpy(mem_at(out, VC_PLEN, 1 + 32 * j), mem_at(out, VC_PLEN, 1 + 32 * (j - 1)), 32);
+                        }
+                    }
+                    b = b + 1;
                 }
-                ep_cpy(out + 1 + 32 * pos, vc_buf + 128, 32);
-                m = m + 1;
+                ep_cpy(mem_at(out, VC_PLEN, 1 + 32 * pos), vc_at(128), 32);
+                m = mm + 1;
             }
         }
         k = k + 1;
     }
-    store8(out, m);
+    // m <= EP_MAXSET
+    let mf = m;
+    if mf <= 255 {
+        mem_st8(out, VC_PLEN, 0, mf);
+    }
     return m;
 }
-@legacy;

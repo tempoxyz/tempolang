@@ -110,21 +110,21 @@ const N_EXPECT = 9;
 // the DST's progress check (drivers/proto_dst.tl) must catch it.
 const M_LEADER_SILENT = 11;
 
-var nv: u64;
-var loff: u64;
+@range(VMAX) var nv: u64;
+@range(N - 1) var loff: u64;
 var mutant: u64;
-var nblocks: u64;
-var bw: u64;
-var b_view: [u64; MAXB];
-var b_parent: [u64; MAXB];
-var b_payload: [u64; MAXB];
-var b_height: [u64; MAXB];
-var v_first: [u64; VS];
-var v_end: [u64; VS];
+@range(MAXB) var nblocks: u64;
+@range(63) var bw: u64;
+@range(VMAX) var b_view: [u64; MAXB];
+@range(MAXB - 1) var b_parent: [u64; MAXB];
+@range(1) var b_payload: [u64; MAXB];
+@range(VMAX) var b_height: [u64; MAXB];
+@range(MAXB) var v_first: [u64; VS];
+@range(MAXB) var v_end: [u64; VS];
 
 var s_view: [u64; N];
 var s_notar: [u64; 32];
-var s_null: [u64; 32];
+@range(1) var s_null: [u64; 32];
 var s_fin: [u64; 32];
 
 // Crash budget and the ghost slot of dropped-but-sent votes (see above).
@@ -138,15 +138,15 @@ var x_fin: u64;
 
 var kmode: u64;
 var kself: u64;
-var r_notar: [u8; 17600];
-var r_null: [u8; 128];
-var r_fin: [u8; 17600];
+@range(1) var r_notar: [u8; 17600];
+@range(1) var r_null: [u8; 128];
+@range(1) var r_fin: [u8; 17600];
 
 var mark: [u64; MAXB];
 var hmark: [u64; MAXB];
 
 // Build the block tree for views 1..views and the packing width.
-fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
+@pre(views <= VMAX && leader_offset < N) fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
     nv = views;
     loff = leader_offset;
     mutant = m;
@@ -158,18 +158,24 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
     v_end[0] = 1;
     nblocks = 1;
     let v = 1;
-    while v <= nv fuel VMAX {
+    let n = nv;
+    while v <= n fuel VS {
         v_first[v] = nblocks;
         let lim = nblocks;
         let p = 0;
         while p < lim fuel MAXB {
             let pay = 0;
             while pay < 2 fuel 2 {
-                b_view[nblocks] = v;
-                b_parent[nblocks] = p;
-                b_payload[nblocks] = pay;
-                b_height[nblocks] = b_height[p] + 1;
-                nblocks = nblocks + 1;
+                // a parent is at an earlier view, so its height is below v
+                let nb = nblocks;
+                let hp = b_height[p];
+                if nb < MAXB && hp < v {
+                    b_view[nb] = v;
+                    b_parent[nb] = p;
+                    b_payload[nb] = pay;
+                    b_height[nb] = hp + 1;
+                    nblocks = nb + 1;
+                }
                 pay = pay + 1;
             }
             p = p + 1;
@@ -177,16 +183,23 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
         v_end[v] = nblocks;
         v = v + 1;
     }
-    bw = 1;
-    while (1 << bw) < nblocks fuel 63 {
-        bw = bw + 1;
+    let nb = nblocks;
+    let w = 1;
+    while w < 63 fuel 63 {
+        if (1 << w) >= nb {
+            break;
+        }
+        w = w + 1;
+    }
+    if w <= 63 {
+        bw = w;
     }
     kmode = 0;
     crash_max = 1;
     return 0;
 }
 
-fn leader(v: u64) -> u64 {
+@pre(v <= VMAX) fn leader(v: u64) -> u64 {
     return (v + loff) % N;
 }
 
@@ -198,7 +211,7 @@ fn quorum() -> u64 {
 }
 
 // What the knower (everyone in kmode 0, kself in kmode 1) knows node i voted.
-fn k_notar(i: u64, b: u64) -> u64 {
+@pre(i < N && b < MAXB) fn k_notar(i: u64, b: u64) -> u64 {
     if kmode == 0 || i == kself {
         if kmode == 0 && i == BYZ {
             return 1;
@@ -211,10 +224,14 @@ fn k_notar(i: u64, b: u64) -> u64 {
         }
         return 0;
     }
-    return r_notar[(kself * N + i) * MAXB + b];
+    let ks = kself;
+    if ks < N {
+        return r_notar[(ks * N + i) * MAXB + b];
+    }
+    return 0;
 }
 
-fn k_null(i: u64, v: u64) -> u64 {
+@pre(i < N && v <= VMAX) fn k_null(i: u64, v: u64) -> u64 {
     if kmode == 0 || i == kself {
         if kmode == 0 && i == BYZ {
             return 1;
@@ -224,10 +241,14 @@ fn k_null(i: u64, v: u64) -> u64 {
         }
         return s_null[i * VS + v];
     }
-    return r_null[(kself * N + i) * VS + v];
+    let ks = kself;
+    if ks < N {
+        return r_null[(ks * N + i) * VS + v];
+    }
+    return 0;
 }
 
-fn k_fin(i: u64, b: u64) -> u64 {
+@pre(i < N && b < MAXB) fn k_fin(i: u64, b: u64) -> u64 {
     if kmode == 0 || i == kself {
         if kmode == 0 && i == BYZ {
             return 1;
@@ -240,24 +261,34 @@ fn k_fin(i: u64, b: u64) -> u64 {
         }
         return 0;
     }
-    return r_fin[(kself * N + i) * MAXB + b];
+    let ks = kself;
+    if ks < N {
+        return r_fin[(ks * N + i) * MAXB + b];
+    }
+    return 0;
 }
 
-fn notar_votes(b: u64) -> u64 {
+@pre(b < MAXB) fn notar_votes(b: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < N fuel N {
-        c = c + k_notar(i, b);
+        // k_notar is 0 or 1
+        if k_notar(i, b) != 0 && c < N {
+            c = c + 1;
+        }
         i = i + 1;
     }
     return c;
 }
 
-fn fin_votes(b: u64) -> u64 {
+@pre(b < MAXB) fn fin_votes(b: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < N fuel N {
-        c = c + k_fin(i, b);
+        // k_fin is 0 or 1
+        if k_fin(i, b) != 0 && c < N {
+            c = c + 1;
+        }
         i = i + 1;
     }
     return c;
@@ -266,7 +297,7 @@ fn fin_votes(b: u64) -> u64 {
 // Notarized: 2f+1 notarize votes, or 2f+1 finalize votes (finalized implies
 // notarized, as commonware's voter reads a finalization: 2f+1 finalizers
 // include f+1 honest ones, each of which saw b notarized, F4).
-fn notarized(b: u64) -> u64 {
+@pre(b < MAXB) fn notarized(b: u64) -> u64 {
     if b == 0 {
         return 1;
     }
@@ -280,11 +311,14 @@ fn notarized(b: u64) -> u64 {
     return 0;
 }
 
-fn nullified(v: u64) -> u64 {
+@pre(v <= VMAX) fn nullified(v: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < N fuel N {
-        c = c + k_null(i, v);
+        // k_null is 0 or 1
+        if k_null(i, v) != 0 && c < N {
+            c = c + 1;
+        }
         i = i + 1;
     }
     if c >= quorum() {
@@ -293,7 +327,7 @@ fn nullified(v: u64) -> u64 {
     return 0;
 }
 
-fn finalized(b: u64) -> u64 {
+@pre(b < MAXB) fn finalized(b: u64) -> u64 {
     if b == 0 {
         return 1;
     }
@@ -309,26 +343,31 @@ fn finalized(b: u64) -> u64 {
 }
 
 // b was proposed: its view's leader voted notarize for it.
-fn proposed(b: u64) -> u64 {
+@pre(b < MAXB) fn proposed(b: u64) -> u64 {
     if mutant == M_ANY_PROPOSER {
         if notar_votes(b) > 0 {
             return 1;
         }
         return 0;
     }
-    return k_notar(leader(b_view[b]), b);
+    let l = leader(b_view[b]);
+    if l < N {
+        return k_notar(l, b);
+    }
+    return 0;
 }
 
 // b may extend its parent: the parent is notarized (or genesis) and every
 // view strictly between them is nullified.
-fn parent_ok(b: u64) -> u64 {
+@pre(b < MAXB) fn parent_ok(b: u64) -> u64 {
     let p = b_parent[b];
     if mutant != M_NO_PARENT_NOTAR && notarized(p) == 0 {
         return 0;
     }
     if mutant != M_NO_GAP_CHECK {
         let w = b_view[p] + 1;
-        while w < b_view[b] fuel VMAX {
+        let e = b_view[b];
+        while w < e fuel VMAX {
             if nullified(w) == 0 {
                 return 0;
             }
@@ -338,9 +377,10 @@ fn parent_ok(b: u64) -> u64 {
     return 1;
 }
 
-fn view_notarized(w: u64) -> u64 {
+@pre(w < VS) fn view_notarized(w: u64) -> u64 {
     let b = v_first[w];
-    while b < v_end[w] fuel MAXB {
+    let e = v_end[w];
+    while b < e fuel MAXB {
         if notarized(b) == 1 {
             return 1;
         }
@@ -352,8 +392,9 @@ fn view_notarized(w: u64) -> u64 {
 // Drop node i's journal entries for view v into the ghost slot: all three
 // votes (all == 1) or only the notarize. Returns 0 when the ghost is taken
 // (the caller's action is then disabled), 1 otherwise.
-fn can_forget(i: u64, v: u64, all: u64) -> u64 {
-    if x_node == 0 || v > nv {
+@pre(i < N) fn can_forget(i: u64, v: u64, all: u64) -> u64 {
+    let n = nv;
+    if x_node == 0 || v > n {
         return 1;
     }
     if s_notar[i * VS + v] != 0 {
@@ -365,8 +406,9 @@ fn can_forget(i: u64, v: u64, all: u64) -> u64 {
     return 1;
 }
 
-fn forget(i: u64, v: u64, all: u64) -> u64 {
-    if v > nv {
+@pre(i < N) fn forget(i: u64, v: u64, all: u64) -> u64 {
+    let n = nv;
+    if v > n {
         return 0;
     }
     let a = s_notar[i * VS + v];
@@ -394,10 +436,11 @@ fn forget(i: u64, v: u64, all: u64) -> u64 {
 
 // The view a restarted node re-enters from its journal: the latest view it
 // voted in, or the one after it when it finalized there.
-fn restored_view(i: u64) -> u64 {
+@pre(i < N) fn restored_view(i: u64) -> u64 {
     let r = 1;
     let w = 1;
-    while w <= nv fuel VMAX {
+    let n = nv;
+    while w <= n fuel VS {
         let c = 0;
         if s_notar[i * VS + w] != 0 || s_null[i * VS + w] != 0 {
             c = w;
@@ -414,7 +457,7 @@ fn restored_view(i: u64) -> u64 {
 }
 
 // Action ids: node * NK * nblocks + kind * nblocks + arg.
-fn act_id(i: u64, kind: u64, arg: u64) -> u64 {
+@pre(i < N && kind < NK && arg < MAXB) fn act_id(i: u64, kind: u64, arg: u64) -> u64 {
     return i * NK * nblocks + kind * nblocks + arg;
 }
 
@@ -422,8 +465,10 @@ fn proto_n_actions() -> u64 {
     return H * NK * nblocks;
 }
 
-fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
+@pre(i < N) fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
     let v = s_view[i];
+    let n = nv;
+    let nb = nblocks;
     if kind == K_CRASH {
         if arg != 0 || n_crash >= crash_max {
             return 0;
@@ -433,11 +478,11 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
         }
         return 1;
     }
-    if v > nv {
+    if v > n {
         return 0;
     }
     if kind == K_NOTAR {
-        if arg == 0 || arg >= nblocks {
+        if arg == 0 || arg >= nb {
             return 0;
         }
         let bv = b_view[arg];
@@ -473,7 +518,7 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
         return 1;
     }
     if kind == K_FIN {
-        if arg == 0 || arg >= nblocks || b_view[arg] != v {
+        if arg == 0 || arg >= nb || b_view[arg] != v {
             return 0;
         }
         if mutant == M_NULL_AFTER_FIN && s_fin[i * VS + v] != 0 {
@@ -494,7 +539,7 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
         return nullified(v);
     }
     if kind == K_JUMP {
-        if arg <= v || arg > nv {
+        if arg <= v || arg > n {
             return 0;
         }
         if nullified(arg) == 1 {
@@ -505,49 +550,82 @@ fn node_enabled(i: u64, kind: u64, arg: u64) -> u64 {
     return 0;
 }
 
-fn node_apply(i: u64, kind: u64, arg: u64) -> u64 {
+// Applies an action node_enabled allows (so arg < nblocks for a vote and
+// the node's view is at most nv but for K_CRASH); the guards never fail then.
+@pre(i < N) fn node_apply(i: u64, kind: u64, arg: u64) -> u64 {
     let v = s_view[i];
+    let n = nv;
     if kind == K_NOTAR {
-        if s_notar[i * VS + b_view[arg]] != 0 {
-            forget(i, b_view[arg], 0);
+        if arg < MAXB {
+            let bv = b_view[arg];
+            if s_notar[i * VS + bv] != 0 {
+                forget(i, bv, 0);
+            }
+            s_notar[i * VS + bv] = arg;
         }
-        s_notar[i * VS + b_view[arg]] = arg;
     } else if kind == K_CRASH {
-        n_crash = n_crash + 1;
+        let nc = n_crash;
+        if nc < 4294967296 {
+            n_crash = nc + 1;
+        }
         if mutant == M_AMNESIA {
             forget(i, v, 1);
         }
         s_view[i] = restored_view(i);
     } else if kind == K_NULL {
-        s_null[i * VS + v] = 1;
-    } else if kind == K_FIN {
-        if s_null[i * VS + v] == 0 || mutant == M_FIN_AFTER_NULL {
-            s_fin[i * VS + v] = arg;
+        if v <= n {
+            s_null[i * VS + v] = 1;
         }
-        if mutant != M_NULL_AFTER_FIN {
-            s_view[i] = v + 1;
+    } else if kind == K_FIN {
+        if v <= n {
+            if s_null[i * VS + v] == 0 || mutant == M_FIN_AFTER_NULL {
+                s_fin[i * VS + v] = arg;
+            }
+            if mutant != M_NULL_AFTER_FIN {
+                s_view[i] = v + 1;
+            }
         }
     } else if kind == K_ADV {
-        s_view[i] = v + 1;
+        if v <= n {
+            s_view[i] = v + 1;
+        }
     } else if kind == K_JUMP {
-        s_view[i] = arg + 1;
+        if arg <= n {
+            s_view[i] = arg + 1;
+        }
     }
     return 0;
 }
 
 fn proto_enabled(a: u64) -> u64 {
-    let per = NK * nblocks;
+    let nb = nblocks;
+    if nb == 0 {
+        return 0;
+    }
+    let per = NK * nb;
     let r = a % per;
-    return node_enabled(a / per, r / nblocks, r % nblocks);
+    let i = a / per;
+    if i >= N {
+        return 0;
+    }
+    return node_enabled(i, r / nb, r % nb);
 }
 
 fn proto_apply(a: u64) -> u64 {
-    let per = NK * nblocks;
+    let nb = nblocks;
+    if nb == 0 {
+        return 0;
+    }
+    let per = NK * nb;
     let r = a % per;
-    return node_apply(a / per, r / nblocks, r % nblocks);
+    let i = a / per;
+    if i >= N {
+        return 0;
+    }
+    return node_apply(i, r / nb, r % nb);
 }
 
-fn node_reset(i: u64) -> u64 {
+@pre(i < N) fn node_reset(i: u64) -> u64 {
     s_view[i] = 1;
     let v = 0;
     while v < VS fuel VS {
@@ -578,56 +656,86 @@ fn proto_reset() -> u64 {
 // null (1 bit), fin (bw bits). nv <= 4 keeps it within 64 bits. Word H:
 // n_crash (2 bits), x_node (2), x_view (4), x_notar (bw), x_null (1),
 // x_fin (bw).
+// A field's shift, saturating at 1024 (pk_or and pk_shr halt past 63: the
+// layout does not fit a word).
+fn pk_adv(sh: u64, k: u64) -> u64 {
+    if sh < 1024 && k < 1024 {
+        return sh + k;
+    }
+    return 1024;
+}
+
+fn pk_or(w: u64, x: u64, sh: u64) -> u64 {
+    if sh <= 63 {
+        return w | (x << sh);
+    }
+    rt_fatal(70);
+    return w;
+}
+
+fn pk_shr(w: u64, sh: u64) -> u64 {
+    if sh <= 63 {
+        return w >> sh;
+    }
+    rt_fatal(70);
+    return 0;
+}
+
 fn proto_pack(addr: u64) -> u64 {
+    let b = bw;
+    let n = nv;
     let i = 0;
     while i < H fuel H {
         let w = s_view[i];
         let sh = 4;
         let v = 1;
-        while v <= nv fuel VMAX {
-            w = w | (s_notar[i * VS + v] << sh);
-            sh = sh + bw;
-            w = w | (s_null[i * VS + v] << sh);
-            sh = sh + 1;
-            w = w | (s_fin[i * VS + v] << sh);
-            sh = sh + bw;
+        while v <= n fuel VS {
+            w = pk_or(w, s_notar[i * VS + v], sh);
+            sh = pk_adv(sh, b);
+            w = pk_or(w, s_null[i * VS + v], sh);
+            sh = pk_adv(sh, 1);
+            w = pk_or(w, s_fin[i * VS + v], sh);
+            sh = pk_adv(sh, b);
             v = v + 1;
         }
-        store64(addr + i * 8, w);
+        mem_st64(addr, KW, i, w);
         i = i + 1;
     }
     let x = n_crash | (x_node << 2) | (x_view << 4) | (x_notar << 8);
-    x = x | (x_null << (8 + bw)) | (x_fin << (9 + bw));
-    store64(addr + H * 8, x);
+    x = pk_or(x, x_null, 8 + b);
+    x = pk_or(x, x_fin, 9 + b);
+    mem_st64(addr, KW, H, x);
     return 0;
 }
 
 fn proto_unpack(addr: u64) -> u64 {
-    let m = (1 << bw) - 1;
+    let b = bw;
+    let n = nv;
+    let m = wsub(1 << b, 1);
     let i = 0;
     while i < H fuel H {
-        let w = load64(addr + i * 8);
+        let w = mem_ld64(addr, KW, i);
         s_view[i] = w & 15;
         w = w >> 4;
         let v = 1;
-        while v <= nv fuel VMAX {
+        while v <= n fuel VS {
             s_notar[i * VS + v] = w & m;
-            w = w >> bw;
+            w = w >> b;
             s_null[i * VS + v] = w & 1;
             w = w >> 1;
             s_fin[i * VS + v] = w & m;
-            w = w >> bw;
+            w = w >> b;
             v = v + 1;
         }
         i = i + 1;
     }
-    let x = load64(addr + H * 8);
+    let x = mem_ld64(addr, KW, H);
     n_crash = x & 3;
     x_node = (x >> 2) & 3;
     x_view = (x >> 4) & 15;
     x_notar = (x >> 8) & m;
-    x_null = (x >> (8 + bw)) & 1;
-    x_fin = (x >> (9 + bw)) & m;
+    x_null = pk_shr(x, 8 + b) & 1;
+    x_fin = pk_shr(x, 9 + b) & m;
     return 0;
 }
 
@@ -640,10 +748,16 @@ fn proto_check() -> u64 {
         h = h + 1;
     }
     let b = 1;
-    while b < nblocks fuel MAXB {
+    let nb = nblocks;
+    while b < nb fuel MAXB {
         if finalized(b) == 1 {
             let x = b;
-            while x != 0 fuel VS {
+            // a chain from a block to genesis has at most VMAX blocks
+            let d = 0;
+            while d < VS fuel VS {
+                if x == 0 || x >= MAXB {
+                    break;
+                }
                 let hx = b_height[x];
                 if hmark[hx] == 0 {
                     hmark[hx] = x + 1;
@@ -651,6 +765,7 @@ fn proto_check() -> u64 {
                     return 1;
                 }
                 x = b_parent[x];
+                d = d + 1;
             }
         }
         b = b + 1;
@@ -658,7 +773,7 @@ fn proto_check() -> u64 {
     return 0;
 }
 
-fn put_block(b: u64) -> u64 {
+@pre(b < MAXB) fn put_block(b: u64) -> u64 {
     put('b');
     put_num(b);
     put('(');
@@ -673,7 +788,7 @@ fn put_block(b: u64) -> u64 {
     return 0;
 }
 
-fn put_act(i: u64, kind: u64, arg: u64) -> u64 {
+@pre(arg < MAXB) fn put_act(i: u64, kind: u64, arg: u64) -> u64 {
     put('n');
     put_num(i);
     put(' ');
@@ -702,8 +817,11 @@ fn put_act(i: u64, kind: u64, arg: u64) -> u64 {
 }
 
 fn proto_put_action(a: u64) -> u64 {
-    let per = NK * nblocks;
+    let nb = nblocks;
+    if nb == 0 {
+        return 0;
+    }
+    let per = NK * nb;
     let r = a % per;
-    return put_act(a / per, r / nblocks, r % nblocks);
+    return put_act(a / per, r / nb, r % nb);
 }
-@legacy;
