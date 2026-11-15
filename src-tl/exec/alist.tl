@@ -250,7 +250,10 @@ fn ev_al_step(op: u64) -> u64 {
         if cf_sp >= 1 {
             // the key at al_t, the storage context's address word after it
             w_to_be(al_t, 0, ev_a(0));
-            w_to_be(al_t + 32, 0, acct_addr(cf_self));
+            let self_i = cf_self;
+            if self_i < SX_MAXA {
+                w_to_be(al_t + 32, 0, acct_addr(self_i));
+            }
             al_add_key(al_t + 44, al_t);
         }
         return 0;
@@ -274,4 +277,3 @@ fn ev_al_step(op: u64) -> u64 {
     }
     return 0;
 }
-@legacy;
