@@ -380,6 +380,10 @@ build0 < tests/safety/ok_fuel_offset.tl
 check0 < tests/safety/ok_fuel_offset.tl => tests/safety/ok_fuel_offset.report
 !1 build0 < tests/safety/reject_fuel_offset.tl => tests/safety/reject_fuel_offset.out
 !1 check0 < tests/safety/reject_fuel_offset.tl => tests/safety/reject_fuel_offset.report
+build0 < tests/safety/ok_fuel_continue.tl
+check0 < tests/safety/ok_fuel_continue.tl => tests/safety/ok_fuel_continue.report
+!1 build0 < tests/safety/reject_fuel_continue.tl => tests/safety/reject_fuel_continue.out
+!1 check0 < tests/safety/reject_fuel_continue.tl => tests/safety/reject_fuel_continue.report
 build0 < tests/safety/ok_fuel_nested.tl
 check0 < tests/safety/ok_fuel_nested.tl => tests/safety/ok_fuel_nested.report
 !1 build0 < tests/safety/reject_fuel_nested.tl => tests/safety/reject_fuel_nested.out
