@@ -36,6 +36,26 @@ var df_na: u64;
 var df_b: u64;
 var df_bl: u64;
 var df_nb: u64;
+const DF_TBYTES = 67108864;   // 8 * DF_MAXL: one line table
+
+// The line tables as spans for the checker.
+@trusted("df_a is 0 or tz_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_ga() -> u64 {
+    if df_a == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return df_a;
+}
+@trusted("df_al is 0 or tz_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gal() -> u64 {
+    if df_al == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return df_al;
+}
+@trusted("df_b is 0 or tz_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gb() -> u64 {
+    if df_b == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return df_b;
+}
+@trusted("df_bl is 0 or tz_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gbl() -> u64 {
+    if df_bl == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return df_bl;
+}
+
 
 fn df_name(k: u64) -> u64 {
     let i = 0;
@@ -58,7 +78,7 @@ fn df_name(k: u64) -> u64 {
 // Byte o of the input (0 past its buffer).
 fn df_c(o: u64) -> u64 {
     if o < JS_CAP {
-        return span_ld8(j_in, JS_CAP, o);
+        return span_ld8(j_ib(), JS_CAP, o);
     }
     return 0;
 }
@@ -287,27 +307,27 @@ fn main() -> u64 {
     df_al = tz_alloc(8 * DF_MAXL);
     df_b = tz_alloc(8 * DF_MAXL);
     df_bl = tz_alloc(8 * DF_MAXL);
-    df_na = df_lines(p, sep, df_a, df_al);
-    df_nb = df_lines(bstart, e, df_b, df_bl);
+    df_na = df_lines(p, sep, df_ga(), df_gal());
+    df_nb = df_lines(bstart, e, df_gb(), df_gbl());
     let cases = 0;
     let same = 0;
     let ndiff = 0;
-    let i = df_next_case(df_a, df_al, df_na, 0);
-    let j = df_next_case(df_b, df_bl, df_nb, 0);
+    let i = df_next_case(df_ga(), df_gal(), df_na, 0);
+    let j = df_next_case(df_gb(), df_gbl(), df_nb, 0);
     let nc = 0;
     while (i < df_na || j < df_nb) && nc < DF_MAXL fuel DF_MAXL {
         nc = nc + 1;
         let label = 0;
         let ll = 0;
         if i < df_na {
-            label = df_ln(df_a, i);
-            ll = df_ln(df_al, i);
+            label = df_ln(df_ga(), i);
+            ll = df_ln(df_gal(), i);
         } else {
-            label = df_ln(df_b, j);
-            ll = df_ln(df_bl, j);
+            label = df_ln(df_gb(), j);
+            ll = df_ln(df_gbl(), j);
         }
-        let ie = df_next_case(df_a, df_al, df_na, wadd(i, 1));
-        let je = df_next_case(df_b, df_bl, df_nb, wadd(j, 1));
+        let ie = df_next_case(df_ga(), df_gal(), df_na, wadd(i, 1));
+        let je = df_next_case(df_gb(), df_gbl(), df_nb, wadd(j, 1));
         cases = wadd(cases, 1);
         let tempo = 0;
         if df_tempo(label, ll) != 0 {
@@ -319,10 +339,10 @@ fn main() -> u64 {
         let nl = 0;
         while (x < ie || y < je) && (found == 0 || df_all) && nl < DF_MAXL fuel DF_MAXL {
             nl = nl + 1;
-            while x < ie && x < DF_MAXL && df_skip(df_ln(df_a, x), df_ln(df_al, x)) fuel DF_MAXL {
+            while x < ie && x < DF_MAXL && df_skip(df_ln(df_ga(), x), df_ln(df_gal(), x)) fuel DF_MAXL {
                 x = x + 1;
             }
-            while y < je && y < DF_MAXL && df_skip(df_ln(df_b, y), df_ln(df_bl, y)) fuel DF_MAXL {
+            while y < je && y < DF_MAXL && df_skip(df_ln(df_gb(), y), df_ln(df_gbl(), y)) fuel DF_MAXL {
                 y = y + 1;
             }
             let lp = 0;
@@ -330,12 +350,12 @@ fn main() -> u64 {
             let lq = 0;
             let qn = 0;
             if x < ie {
-                lp = df_ln(df_a, x);
-                pn = df_ln(df_al, x);
+                lp = df_ln(df_ga(), x);
+                pn = df_ln(df_gal(), x);
             }
             if y < je {
-                lq = df_ln(df_b, y);
-                qn = df_ln(df_bl, y);
+                lq = df_ln(df_gb(), y);
+                qn = df_ln(df_gbl(), y);
             }
             if x >= ie && y >= je {
                 break;
@@ -398,13 +418,13 @@ fn main() -> u64 {
             same = wadd(same, 1);
         }
         // a case missing on one side: the labels differ
-        if i < df_na && j < df_nb && !df_eq(df_ln(df_a, i), df_ln(df_al, i), df_ln(df_b, j), df_ln(df_bl, j)) {
+        if i < df_na && j < df_nb && !df_eq(df_ln(df_ga(), i), df_ln(df_gal(), i), df_ln(df_gb(), j), df_ln(df_gbl(), j)) {
             put_s('M', 'I', 'S', 'M');
             put_s('A', 'T', 'C', 'H');
             put(' ');
-            df_put_line(df_ln(df_a, i), df_ln(df_al, i));
+            df_put_line(df_ln(df_ga(), i), df_ln(df_gal(), i));
             put_s(' ', '|', ' ', 0);
-            df_put_line(df_ln(df_b, j), df_ln(df_bl, j));
+            df_put_line(df_ln(df_gb(), j), df_ln(df_gbl(), j));
             put('\n');
             flush();
             return 1;
