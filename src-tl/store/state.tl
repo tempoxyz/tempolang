@@ -940,10 +940,24 @@ fn st_put_acct(a: u64) -> u64 {
     return 0;
 }
 
+fn st_pw_slot(s: u64) -> u64 {
+    return mm_pw_add(load64(load64(s + ST_S_ACCT) + ST_A_SNODE), s + ST_S_HSLOT);
+}
+
 fn st_sync() -> u64 {
     let i = 0;
     let ds = st_sync_order(st_ds, st_dsn, ST_S_HSLOT);
+    // prefetch walks MM_PW_D - 1 inserts ahead (mm_pw_add)
+    mm_pw_reset();
+    while i + 1 < MM_PW_D && i < st_dsn fuel MM_PW_D {
+        st_pw_slot(load64(ds + 8 * i));
+        i = i + 1;
+    }
+    i = 0;
     while i < st_dsn fuel 1099511627776 {
+        if i + MM_PW_D - 1 < st_dsn {
+            st_pw_slot(load64(ds + 8 * (i + MM_PW_D - 1)));
+        }
         let s = load64(ds + 8 * i);
         store64(s + ST_S_DIRTY, 0);
         st_put_slot(s);
@@ -966,7 +980,16 @@ fn st_sync() -> u64 {
     mm_flush_run();
     i = 0;
     let da = st_sync_order(st_da, st_dan, ST_A_HKEY);
+    mm_pw_reset();
+    while i + 1 < MM_PW_D && i < st_dan fuel MM_PW_D {
+        mm_pw_add(st_atrie, load64(da + 8 * i) + ST_A_HKEY);
+        i = i + 1;
+    }
+    i = 0;
     while i < st_dan fuel 1099511627776 {
+        if i + MM_PW_D - 1 < st_dan {
+            mm_pw_add(st_atrie, load64(da + 8 * (i + MM_PW_D - 1)) + ST_A_HKEY);
+        }
         let a = load64(da + 8 * i);
         store64(a + ST_A_DIRTY, 0);
         st_put_acct(a);

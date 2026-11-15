@@ -687,6 +687,28 @@ fn mm_pf_b(at: u64, b: u64) -> u64 {
     return at + 1;
 }
 
+// Around the forks of workers that never touch the trie (node/import.tl
+// imp_px_start): on 1 makes the pool MADV_DONTFORK, so the fork copies no
+// page table of it and leaves its pages writable in the parent (a fork
+// that kept them would make the parent's first write to every pool page
+// in state_root a copy-on-write fault); on 0 makes it MADV_DOFORK again.
+fn mm_fork_skip(on: u64) -> u64 {
+    if mm_pool == 0 {
+        return 0;
+    }
+    if on == 1 {
+        syscall6(28, mm_pool, MM_MAP, 10, 0, 0, 0);
+    } else {
+        syscall6(28, mm_pool, MM_MAP, 11, 0, 0, 0);
+    }
+    return 0;
+}
+
+fn mm_pf_w(at: u64, w: u64) -> u64 {
+    store64(mm_pf_code + at, w);
+    return 0;
+}
+
 fn mm_pf_build() -> u64 {
     if mm_pf_code != 0 {
         return 0;
@@ -731,7 +753,34 @@ fn mm_pf_build() -> u64 {
         k = k + 1;
     }
     mm_pf_b(at, 0xc3);
+    // mm_pf_code + 512 (cursor c, steps s): mm_pw_add's walk, s times:
+    //   n = [c]; if n == 0: done; d = [c + 8]
+    //   branch: if d >= 64: n = 0, else nib = nibble d of key [c + 16],
+    //           n = [n + 8 (MM_CH + nib)], d += 1
+    //   extension: d += [n + 8 MM_PL]; n = [n + 8 MM_XC]
+    //   leaf: prefetcht0 [[n + 8 MM_PA]] (its path); n = 0
+    //   [c] = n; [c + 8] = d; if n != 0: prefetcht0 n's four lines
+    // (assembled; it reads only node words and writes only the cursor)
+    mm_pf_w(512, 0x000083840ff68548);
+    mm_pf_w(520, 0x74c08548078b4800);
+    mm_pf_w(528, 0x08578b48088b487b);
+    mm_pf_w(536, 0x83482c7503f98348);
+    mm_pf_w(544, 0x10478b4c3d7340fa);
+    mm_pf_w(552, 0x0f47e9d149d18949);
+    mm_pf_w(560, 0x047501c2f60814b6);
+    mm_pf_w(568, 0x0fe2834104eac141);
+    mm_pf_w(576, 0xc2ff4868d0448b4a);
+    mm_pf_w(584, 0x0a7502f9834819eb);
+    mm_pf_w(592, 0x60408b4840500348);
+    mm_pf_w(600, 0x180f48408b4809eb);
+    mm_pf_w(608, 0x8948078948c03108);
+    mm_pf_w(616, 0x0f1d74c085480857);
+    mm_pf_w(624, 0x180f4048180f0818);
+    mm_pf_w(632, 0x88180f0000008088);
+    mm_pf_w(640, 0xe9ceff48000000c0);
+    mm_pf_w(648, 0x000000c3ffffff74);
     mprotect(mm_pf_code, 4096, 5);
+    mm_pw = mmap(4096);
     return 0;
 }
 
@@ -740,6 +789,54 @@ fn mm_pf_node(n: u64) -> u64 {
     if mm_pf_code != 0 {
         call2(mm_pf_code, n, 0);
     }
+    return 0;
+}
+
+// Prefetch walks ahead of a run of inserts in key order (store/state.tl
+// st_sync): mm_pw_add(root, key) starts a cursor for an insert that comes
+// MM_PW_D - 1 inserts later. It walks MM_PW_HOT levels at once (the top
+// of the trie, which the inserts before it keep in the cache) and then,
+// at every later mm_pw_add, each live cursor goes one level deeper and
+// prefetches the node it reached, whose line the prefetch one call before
+// brought in. A cursor reads only node words (child, path length and
+// address), skips extension paths without comparing them, and a cursor an
+// insert made stale still walks nodes, since no node is freed during a
+// run: the walk changes nothing, so no root depends on it. key is the
+// 32-byte key (two nibbles a byte); mm_pw 0 (not built) skips it all.
+const MM_PW_D = 4;               // cursors (a power of two)
+const MM_PW_HOT = 3;             // levels a new cursor walks at once
+var mm_pw: u64;                  // MM_PW_D cursors: node, nibble depth, key
+var mm_pw_i: u64;
+
+fn mm_pw_reset() -> u64 {
+    if mm_pw == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < MM_PW_D fuel MM_PW_D {
+        store64(mm_pw + 24 * j, 0);
+        j = j + 1;
+    }
+    mm_pw_i = 0;
+    return 0;
+}
+
+// The walk is the stub at mm_pf_code + 512 (mm_pf_build).
+fn mm_pw_add(root: u64, key: u64) -> u64 {
+    if mm_pw == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < MM_PW_D fuel MM_PW_D {
+        call2(mm_pf_code + 512, mm_pw + 24 * j, 1);
+        j = j + 1;
+    }
+    let c = mm_pw + 24 * mm_pw_i;
+    store64(c, root);
+    store64(c + 8, 0);
+    store64(c + 16, key);
+    call2(mm_pf_code + 512, c, MM_PW_HOT);
+    mm_pw_i = (mm_pw_i + 1) & (MM_PW_D - 1);
     return 0;
 }
 
