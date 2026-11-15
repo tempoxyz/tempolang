@@ -39,7 +39,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
     return rj;
 }
 
-fn rj_b(c: u64) -> u64 {
+@pre(c <= 255) fn rj_b(c: u64) -> u64 {
     let o = rj_n;
     if o >= RJ_CAP - 16 {
         rj_full = 1;
