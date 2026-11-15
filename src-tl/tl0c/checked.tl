@@ -131,6 +131,9 @@ var sf_dflt: [u8; SF_FN];
 // the @effect or the @grant.
 fn sf_passes() -> u64 {
     sf_roots();
+    // units and sealed types (tl0c/units.tl): in every function, reported
+    // through sf_viol in the checked ones
+    un_check();
     return 0;
 }
 

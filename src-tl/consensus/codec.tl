@@ -198,7 +198,14 @@ fn cw_decode_vote(buf: u64, len: u64) -> u64 {
     return cw_finish();
 }
 
+// The bytes of the last cw_decode_cert'd certificate (cwv_cert keeps them
+// once they verify, for cwv_known).
+var cw_cbuf: u64;
+var cw_clen: u64;
+
 fn cw_decode_cert(buf: u64, len: u64) -> u64 {
+    cw_cbuf = buf;
+    cw_clen = len;
     cw_begin(buf, len);
     cw_cert = 1;
     if cw_err != 0 {
