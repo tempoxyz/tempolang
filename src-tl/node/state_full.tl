@@ -130,6 +130,11 @@ var sf_n_tclean: u64;         // positionings that kept the root (stats)
     st_zero32(sf_head);
     sf_set_key = mmap(8 * SF_SET);
     sf_set_ep = mmap(8 * SF_SET);
+    // only the committer's state_commit and ovl_seal touch the capture
+    // set: the TL_PAR workers' forks leave it out, so its pages stay
+    // writable (no copy-on-write fault per random cell)
+    mm_fork_add(sf_set_key, 8 * SF_SET);
+    mm_fork_add(sf_set_ep, 8 * SF_SET);
     sf_gen = 1;
     sf_ready = 1;
     return 0;
@@ -398,12 +403,27 @@ fn ovl_open(d32: u64) -> u64 {
     return IF_OK;
 }
 
+// A new capture-set epoch for n journal entries: its cells are the first
+// power of two at least twice n (at least 4096, at most SF_SET), so a
+// block touches a few MB of the table rather than faulting in and missing
+// on all of it.
+var sf_set_m: u64;
+fn sf_set_epoch(n: u64) -> u64 {
+    sf_epoch = sf_epoch + 1;
+    let m = 4096;
+    while m < 2 * n && m < SF_SET fuel 64 {
+        m = m * 2;
+    }
+    sf_set_m = m - 1;
+    return 0;
+}
+
 // 1 when record pointer e is new to the capture set this epoch.
 fn sf_set_add(e: u64) -> u64 {
-    let m = SF_SET - 1;
+    let m = sf_set_m;
     let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
     let n = 0;
-    while n < SF_SET fuel SF_SET {
+    while n <= m fuel SF_SET {
         let q = 8 * h;
         if load64(sf_set_ep + q) != sf_epoch {
             store64(sf_set_ep + q, sf_epoch);
@@ -438,7 +458,7 @@ fn ovl_seal(d32: u64) -> u64 {
     if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 && st_pmode == 0 {
         tok = 1;
     }
-    sf_epoch = sf_epoch + 1;
+    sf_set_epoch(st_jn);
     let rs = sf_pn;
     let j = 0;
     while j < st_jn fuel 1099511627776 {
@@ -776,7 +796,7 @@ fn sfh_file(first: u64, n: u64, r: u64, k: u64) -> u64 {
 // current value (after), unchanged ones left out.
 fn sfh_file_journal() -> u64 {
     let c = sfh_open(sf_blk_first, st_number);
-    sf_epoch = sf_epoch + 1;
+    sf_set_epoch(st_jn);
     let j = 0;
     while j < st_jn fuel 1099511627776 {
         let jr = st_j + ST_J_REC * j;
@@ -1013,6 +1033,25 @@ fn state_par_settle() -> u64 {
     if st_in_block == 1 {
         st_commit_one();
     }
+    let i = 0;
+    while i < st_dan fuel 1099511627776 {
+        store64(load64(st_da + 8 * i) + ST_A_DIRTY, 0);
+        i = i + 1;
+    }
+    st_dan = 0;
+    i = 0;
+    while i < st_dsn fuel 1099511627776 {
+        store64(load64(st_ds + 8 * i) + ST_S_DIRTY, 0);
+        i = i + 1;
+    }
+    st_dsn = 0;
+    return 0;
+}
+
+// The pipelined builder's executor under deferred sealing (node/import.tl
+// imp_b_defer) never asks for a root: after each block its dirty marks go,
+// so they never fill (its tries lag its tables, as a TL_PARX worker's).
+fn state_dirty_drop() -> u64 {
     let i = 0;
     while i < st_dan fuel 1099511627776 {
         store64(load64(st_da + 8 * i) + ST_A_DIRTY, 0);

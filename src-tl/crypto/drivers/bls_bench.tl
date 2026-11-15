@@ -22,17 +22,17 @@ var bb_names: [u8; 1024] = "fp_mul fp_sqr fp_inv fp2_mul fp12_mul cyc_sqr g1_ct_
 const BB_NOPS = 41;
 var bb_lt: u64;
 // Slots (free in every layer): scalars and points.
-const BB_SK = 13000;
-const BB_K = 13001;
-const BB_P = 13002;
-const BB_Q = 13004;
-const BB_H = 13008;
-const BB_SIG = 13010;
-const BB_PK = 13011;
-const BB_X = 13020;
-const BB_Y = 13040;
-const BB_T = 13060;
-const BB_PJ = 13100;
+@slots(fe, 1) const BB_SK = 13000;
+@slots(fe, 1) const BB_K = 13001;
+@slots(fe, 2) const BB_P = 13002;
+@slots(fe, 4) const BB_Q = 13004;
+@slots(fe, 2) const BB_H = 13008;
+@slots(fe, 1) const BB_SIG = 13010;
+@slots(fe, 9) const BB_PK = 13011;
+@slots(fe, 20) const BB_X = 13020;
+@slots(fe, 20) const BB_Y = 13040;
+@slots(fe, 40) const BB_T = 13060;
+@slots(fe, 200) const BB_PJ = 13100;
 
 var bb_in: u64;
 var bb_pin: u64;
@@ -60,6 +60,7 @@ fn bb_rand() -> u64 {
 }
 
 // Raw slot d = a random value below 2^252 (a valid scalar, mod-r free).
+@slots(fe, d)
 fn bb_rand_raw(d: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;

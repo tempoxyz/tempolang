@@ -2417,6 +2417,10 @@ fn pr_root(ts: u64, view: u64) -> u64 {
         }
         pr_nsel = j;
     }
+    if imp_b_defer == 1 {
+        mem_copy(pr_txroot, pr_eroot, 32);   // the sealer's (pr_dk)
+        return 0;
+    }
     return pr_root(ts, view);
 }
 
@@ -2489,7 +2493,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
         if e == 0 && imp_have_parent == 1 {
             e = imp_header_parent(hdr);
         }
-        if e == 0 {
+        if e == 0 && imp_b_defer == 0 && pr_body_ok == 0 {
             e = imp_body(0);
         }
         if e == 0 {
@@ -2501,7 +2505,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
                     ovl_seal(out);
                 }
                 // its receipts are the build's, whose roots it seals
-                if imp_exec_reached == 2 {
+                if imp_exec_reached == 2 && imp_b_defer == 0 {
                     vt_rx_save(out, 3);
                 }
                 vt_st[s] = VT_VALID;
@@ -2698,6 +2702,72 @@ fn pr_pipe_select(ts_ms: u64, view: u64) -> u64 {
     return pr_nsel;
 }
 
+// Deferred sealing (drivers/node_build.tl SEAL=1): pr_dk, a page shared
+// with the sealer process, which computes each block's roots and real
+// digest from its write set; word 1 (offset 8) the number of the last block
+// it sealed, from offset PR_DK_H the real digest of block b at
+// PR_DK_H + 32 (b % 256). The executor builds with imp_b_defer 1
+// (node/import.tl): before a block, pr_dk_sync puts the real hashes sealed
+// since into the BLOCKHASH ring and gives the build its parent's when
+// known (imp_b_preal); after the build, pr_dk_fix waits for the parent to
+// be sealed and, when the build ran before that, writes its real hash
+// over the provisional one the EIP-2935 system write left in the history
+// contract, so the write set the sealer applies carries the real one.
+const PR_DK_H = 4096;
+var pr_dk: u64;
+var pr_body_ok: u64;               // the sealer: pr_root just computed the transactions root of these transactions (pr_seal skips imp_body)
+var pr_dk_bh: u64;                 // the last block whose real hash is in the ring
+var pr_dk_wus: u64;                // time spent waiting for the sealer (us)
+var pr_dk_buf: u64;                // 112: history address, slot, value, a timespec
+
+fn pr_dk_sync() -> u64 {
+    let s = load64(pr_dk + 8);
+    while pr_dk_bh < s fuel 1000000 {
+        pr_dk_bh = pr_dk_bh + 1;
+        if_bh_put(pr_dk_bh, pr_dk + PR_DK_H + 32 * (pr_dk_bh % 256));
+    }
+    let num = imp_p_number + 1;
+    imp_b_preal = 0;
+    if s + 1 >= num {
+        imp_b_preal = pr_dk + PR_DK_H + 32 * ((num - 1) % 256);
+    }
+    return 0;
+}
+
+fn pr_dk_fix() -> u64 {
+    if imp_b_preal != 0 {
+        return 0;
+    }
+    let num = imp_p_number + 1;
+    if pr_dk_buf == 0 {
+        pr_dk_buf = arena_alloc(112);
+    }
+    let a = pr_dk_buf;
+    let k = pr_dk_buf + 32;
+    let v = pr_dk_buf + 64;
+    let t0 = imp_now_us();
+    while load64(pr_dk + 8) + 1 < num fuel 18446744073709551615 {
+        store64(pr_dk_buf + 96, 0);
+        store64(pr_dk_buf + 104, 20000);
+        syscall6(35, pr_dk_buf + 96, 0, 0, 0, 0, 0);
+    }
+    pr_dk_wus = pr_dk_wus + imp_now_us() - t0;
+    hd_zero(a, 96);
+    // 0x0000F90827F1C53a10cb7A02335B175320002935, slot (num - 1) % 8191
+    store64(a, 0x3ac5f12708f90000);
+    store64(a + 8, 0x53175b33027acb10);
+    store64(a + 12, 0x3529002053175b33);
+    let x = (num - 1) % 8191;
+    store8(k + 30, x >> 8);
+    store8(k + 31, x & 255);
+    let real = pr_dk + PR_DK_H + 32 * ((num - 1) % 256);
+    if state_sload(a, k, v) == IF_OK && mem_eq(v, imp_p_hash, 32) == 1 {
+        state_sstore(a, k, real);
+    }
+    pr_dk_sync();
+    return 0;
+}
+
 // The executing side: the block of pr_sel (the caller filled those
 // mempool slots' bytes and senders, pr_hs 1) built on parent and sealed as
 // pr_spec seals a streamed selection, without selecting. 1 with the digest
@@ -2727,6 +2797,9 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pr_ms_exec = 0;
     pr_b_ts = ts;
     pr_b_n = n;
+    if pr_dk != 0 {
+        pr_dk_sync();
+    }
     let bms = vt_build_ms;
     vt_build_ms = 0;
     let e = pr_build(ts, view);
@@ -2734,8 +2807,14 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if e != 0 {
         return pr_fail(e);
     }
+    if pr_dk != 0 {
+        pr_dk_fix();
+    }
     if pr_seal_t(parent, ts, view, out) != 1 {
         return pr_fail(vt_propose_code);
+    }
+    if pr_dk != 0 {
+        state_dirty_drop();
     }
     vt_propose_code = 0;
     if pr_nsel > 0 {

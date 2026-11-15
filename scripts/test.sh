@@ -608,12 +608,13 @@ if [ -f tests/store/run.sh ] && grp store && want store; then
   took store
 fi
 
-# x86_crypto.tl and x86_jit.tl: encodings against GNU as, the generated
-# hashes against tl0, the forced no-SHA-NI path and the perf map
-# (tests/crypto/x86/run.sh).
-if [ -f tests/crypto/x86/run.sh ] && grp core && want crypto/x86; then
-  if sh tests/crypto/x86/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/x86.log" 2>&1; then ok "crypto/x86"; else bad crypto/x86 "$(tail -n 3 "$T/x86.log" | tr '\n' ' ')"; fi
-  took crypto/x86
+# Every crypto suite (tests/crypto/run.sh): each primitive's frozen vectors,
+# x86_crypto.tl and x86_jit.tl against GNU as and tl0 (tests/crypto/x86),
+# the WebAuthn fuzz corpus, the BLS bench build, the globals clash check and
+# the driver copies (mklibs).
+if [ -f tests/crypto/run.sh ] && grp core && want crypto; then
+  if sh tests/crypto/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/crypto.log" 2>&1; then ok "crypto"; else bad crypto "$(grep -E 'FAIL|error|rejected|stale' "$T/crypto.log" | head -n 3 | tr '\n' ' ')"; fi
+  took crypto
 fi
 
 # The Zone SPF (src-tl/spf): the core's build, purity check, unit checks and

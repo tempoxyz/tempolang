@@ -27,14 +27,16 @@
 #      TASKSET (a CPU list the bench runs on, e.g. 0-3), VERBOSE, PIPE (1:
 #      the selection in its own process while the build runs, 2: also
 #      conflict groups for the PAR workers; docs/ARCHITECTURE.md
-#      "Pipelined building"; default 0)
+#      "Pipelined building"; default 0), SEAL (1, with PIPE: the roots, seal
+#      and finalization in a sealer process, one block behind the executor;
+#      "Deferred sealing"; default 0)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
 ACCOUNTS=${ACCOUNTS:-40000}; PER=${PER:-4}; BMS=${BMS:-500}; FEED=${FEED:-20000}; RCW=${RCW:-0}; PAR=${PAR:-0}
 BLOCKS=${BLOCKS:-0}; GAS_LIMIT=${GAS_LIMIT:-4000000000}; GAS=${GAS:-300000}
 GENESIS=${GENESIS:-tests/node/val_full/genesis.json.gz}; SIGNERS=${SIGNERS:-$(nproc)}
-W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}; PIPE=${PIPE:-0}
+W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}; PIPE=${PIPE:-0}; SEAL=${SEAL:-0}
 mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
@@ -73,12 +75,12 @@ if [ ! -s "$IN" ]; then
 fi
 TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
 [ "$PAR" -gt 0 ] && TS="env TL_PAR=$PAR $TS"
-$TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
+$TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" "$SEAL" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
 [ "${VERBOSE:-0}" = 1 ] && grep '^nb ' "$W/out"
 grep '^nb fail' "$W/out" >&2 || :
 grep '^RESULT' "$W/out"
 if [ "$CHECK" = 1 ]; then
-  $TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
+  $TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" "$SEAL" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
   # genesis lines, the funding slots, then B/R per block
   { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain"
   N=$(awk '$1 == "B" { n = $2; h = $3 } END { print n }' "$W/chain"); H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$W/chain")

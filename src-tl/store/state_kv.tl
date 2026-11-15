@@ -186,16 +186,18 @@ fn stkv_mark(a: u64) -> u64 {
     return 0;
 }
 
-// The account trie leaf of record a (storage root ST_A_SRNEW) to out.
-fn stkv_acct_leaf(a: u64, out: u64) -> u64 {
+// The account trie leaf of record a (storage root ST_A_SRNEW) to buf[off..]
+// of the span buf[0..cap).
+fn stkv_acct_leaf(a: u64, buf: u64, cap: u64, off: u64) -> u64 {
+    // the payload in stkv_buf[1536..2048)
     let pay = stkv_buf + 1536;
     let p = pay;
-    p = p + rlp_put_u64(p, load64(a + ST_A_NONCE));
-    p = p + rlp_put_uint_be(p, a + ST_A_BAL, 32);
-    p = p + rlp_put_bytes(p, a + ST_A_SRNEW, 32);
-    p = p + rlp_put_bytes(p, a + ST_A_CH, 32);
+    p = p + rlp_put_u64_s(stkv_buf, 2048, p - stkv_buf, load64(a + ST_A_NONCE));
+    p = p + rlp_put_uint_be_s(stkv_buf, 2048, p - stkv_buf, a + ST_A_BAL, 32);
+    p = p + rlp_put_bytes_s(stkv_buf, 2048, p - stkv_buf, a + ST_A_SRNEW, 32);
+    p = p + rlp_put_bytes_s(stkv_buf, 2048, p - stkv_buf, a + ST_A_CH, 32);
     p = p + st_put_ext(p, a + ST_A_CC);
-    return mpt_wrap(out, pay, p - pay);
+    return mpt_wrap_s(buf, cap, off, pay, p - pay);
 }
 
 // state.tl's root hook in persisted mode (see the header).
@@ -231,7 +233,7 @@ fn st_persist_root(out32: u64) -> u64 {
             let n = 0;
             let s = load64(a + ST_A_DSL);
             while s != 0 fuel STKV_FUEL {
-                let w = rlp_put_uint_be(v, s + ST_S_VAL, 32);
+                let w = rlp_put_uint_be_s(stkv_buf, 1536, 1024, s + ST_S_VAL, 32);
                 if w == 1 && load8(v) == 0x80 {
                     w = 0;
                 }
@@ -256,7 +258,7 @@ fn st_persist_root(out32: u64) -> u64 {
             let a = load64(stkv_al + 8 * i);
             let l = 0;
             if load64(a + ST_A_EXISTS) == 1 {
-                l = stkv_acct_leaf(a, v);
+                l = stkv_acct_leaf(a, stkv_buf, 1536, 1024);
             }
             store64(stkv_ovp + 8 * i, stkv_ent(a + ST_A_HKEY, v, l));
             i = i + 1;
@@ -325,7 +327,7 @@ fn stkv_stage_acct(a: u64) -> u64 {
         return stkv_del(STKV_T_ACCT, a + ST_A_HKEY, 32);
     }
     let b = stkv_buf;
-    rlp_wr_be(b, load64(a + ST_A_NONCE), 8);
+    rlp_wr_be_s(stkv_buf, 2048, 0, load64(a + ST_A_NONCE), 8);
     st_cp32(b + 8, a + ST_A_BAL);
     st_cp32(b + 40, a + ST_A_SRNEW);
     st_cp32(b + 72, a + ST_A_CH);

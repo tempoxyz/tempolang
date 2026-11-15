@@ -960,17 +960,107 @@ fn yf_need(n: u64) -> u64 {
     return 1;
 }
 
+// The RLP item at a (lim bytes there): its payload's length, with
+// yf_ih set to its header's; 2^64 - 1 when it does not fit in lim.
+var yf_ih: u64;
+fn yf_item(a: u64, lim: u64) -> u64 {
+    yf_ih = 1;
+    if lim == 0 {
+        return 18446744073709551615;
+    }
+    let b = load8(a);
+    let len = 0;
+    if b < 0x80 {
+        yf_ih = 0;
+        len = 1;
+    } else if b < 0xb8 {
+        len = b - 0x80;
+    } else if b < 0xc0 {
+        let ll = b - 0xb7;
+        if ll + 1 > lim {
+            return 18446744073709551615;
+        }
+        let k = 0;
+        while k < ll fuel 8 {
+            len = (len << 8) | load8(a + 1 + k);
+            k = k + 1;
+        }
+        yf_ih = 1 + ll;
+    } else if b < 0xf8 {
+        len = b - 0xc0;
+    } else {
+        let ll = b - 0xf7;
+        if ll + 1 > lim {
+            return 18446744073709551615;
+        }
+        let k = 0;
+        while k < ll fuel 8 {
+            len = (len << 8) | load8(a + 1 + k);
+            k = k + 1;
+        }
+        yf_ih = 1 + ll;
+    }
+    if len > lim || yf_ih > lim - len {
+        return 18446744073709551615;
+    }
+    return len;
+}
+
+// The transactions of the block of total bytes at a (its second field's
+// items), counted without decoding them: 0 when it does not parse (the
+// import then reports the block).
+fn yf_ntx(a: u64, total: u64) -> u64 {
+    let bl = yf_item(a, total);
+    if bl == 18446744073709551615 {
+        return 0;
+    }
+    let p = a + yf_ih;
+    let end = p + bl;
+    let hl = yf_item(p, end - p);
+    if hl == 18446744073709551615 {
+        return 0;
+    }
+    p = p + yf_ih + hl;
+    let tl = yf_item(p, end - p);
+    if tl == 18446744073709551615 {
+        return 0;
+    }
+    p = p + yf_ih;
+    let te = p + tl;
+    let n = 0;
+    while p < te fuel 16777216 {
+        let il = yf_item(p, te - p);
+        if il == 18446744073709551615 {
+            return n;
+        }
+        p = p + yf_ih + il;
+        n = n + 1;
+    }
+    return n;
+}
+
 // TL_PARX (exec/par_ahead.tl): the next window's blocks, buffered whole,
-// to the workers before the first of them imports (at most the blocks the
-// Y line has left).
+// to the workers before the first of them imports: at most the blocks the
+// Y line has left, and past its first block only while their transactions
+// fit pax_txmax (so every one gets a header).
 fn yf_window(cnt: u64, done: u64) -> u64 {
     let m = pax_max();
     if cnt != 0 && cnt - done < m {
         m = cnt - done;
     }
     let sl = pax_slots();
+    if yf_s > YF_CAP / 2 {
+        // the unread bytes to the buffer's start first, so the window is
+        // never cut short (or left empty) by the buffer's end
+        mem_copy(yf_buf, yf_buf + yf_s, yf_e - yf_s);
+        yf_base = yf_base + yf_s;
+        yf_e = yf_e - yf_s;
+        yf_s = 0;
+    }
     let p = 0;
     let i = 0;
+    let nt = 0;
+    let tmax = 0;
     while i < m && yf_need(p + 1) == 1 fuel 65536 {
         let b = load8(yf_buf + yf_s + p);
         let total = 0;
@@ -994,12 +1084,19 @@ fn yf_window(cnt: u64, done: u64) -> u64 {
         if total > RAW_CAP || yf_s + p + total > YF_CAP || yf_need(p + total) == 0 {
             break;
         }
+        let bt = yf_ntx(yf_buf + yf_s + p, total);
+        if i == 0 {
+            tmax = pax_txmax(bt);
+        } else if nt + bt > tmax {
+            break;
+        }
+        nt = nt + bt;
         store64(sl + 16 * i, p);
         store64(sl + 16 * i + 8, total);
         p = p + total;
         i = i + 1;
     }
-    pax_start(yf_buf + yf_s, i);
+    pax_start(yf_buf + yf_s, i, nt);
     return 0;
 }
 
