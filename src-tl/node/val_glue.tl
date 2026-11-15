@@ -182,6 +182,7 @@ var vg_sp_pview: u64;
 var vg_sp_epoch: u64;
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
+var vg_m_skip: [u8; 32] = " spec other leader ";
 var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
@@ -360,6 +361,8 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_spec_waits);
         na_eput('/');
         na_enum(vt_n_spec_lost);
+        na_eputs(bufaddr(vg_m_skip));
+        na_enum(vg_n_sp_skip);
     }
     if imp_px_w != 0 {
         na_eputs(bufaddr(vg_m_px));
@@ -1010,6 +1013,7 @@ fn node_idle(now: u64) -> u64 {
             pr_preclassify(now, VG_IDLE_PRE_MS);
         }
     }
+    vg_spec_cut();
     if vg_sp_pend == 1 {
         vg_spec_run();
     }
@@ -1019,6 +1023,32 @@ fn node_idle(now: u64) -> u64 {
     }
     vg_st_try();
     return vr_poll();
+}
+
+// 1 when view v's leader is known (the seed of the view before it, or
+// round robin) and is another validator: a speculative build for v is
+// wasted work that competes with verification for the cores.
+var vg_n_sp_skip: u64;             // speculative builds not started or cut short for that
+fn vg_other_leads(v: u64) -> u64 {
+    let l = sx_leader(v);
+    if l == SX_NOLEADER || l >= SX_NMAX || l == sx_me[sx_inst] {
+        return 0;
+    }
+    return 1;
+}
+
+// The forked child still building for a view that another validator
+// turned out to lead (its seed came after the fork): stop it.
+fn vg_spec_cut() -> u64 {
+    if pr_fx_pid == 0 || pr_fx == 0 || load64(pr_fx + 8) != 1 {
+        return 0;
+    }
+    if vg_other_leads(load64(pr_fx + 32)) == 0 {
+        return 0;
+    }
+    pr_fx_reap();
+    vg_n_sp_skip = vg_n_sp_skip + 1;
+    return 1;
 }
 
 // A speculative build on the verified block digest of view v, for the
@@ -1043,6 +1073,10 @@ fn vg_spec_want(digest: u64, v: u64) -> u64 {
 fn vg_spec_run() -> u64 {
     vg_sp_pend = 0;
     if pr_ready == 0 {
+        return 0;
+    }
+    if vg_other_leads(vg_sp_view) == 1 {
+        vg_n_sp_skip = vg_n_sp_skip + 1;
         return 0;
     }
     let par = bufaddr(vg_sp_par);

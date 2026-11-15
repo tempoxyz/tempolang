@@ -122,7 +122,7 @@ np=0; for i in $GEN; do [ "$(grep -c '^P ' "$OUT/o$i")" -gt 0 ] && np=$((np + 1)
 # block it built on a verified parent before its view, in a forked child
 # (pr_fork: spec forks > 0) whose overlay it sealed from the write set
 nsp=0; nfk=0; for i in $GEN; do u=$(grep -ao 'spec built/used [0-9]*/[0-9]*' "$OUT/e$i" | tail -1 | sed 's/.*\///'); nsp=$((nsp + ${u:-0}))
-  f=$(grep -ao 'spec forks/waits/lost [0-9/]*' "$OUT/e$i" | tail -1); echo "  slot $i: $(grep -ao 'spec built/used [0-9/]*' "$OUT/e$i" | tail -1) $f"
+  f=$(grep -ao 'spec forks/waits/lost [0-9/]*' "$OUT/e$i" | tail -1); echo "  slot $i: $(grep -ao 'spec built/used [0-9/]*' "$OUT/e$i" | tail -1) $f $(grep -ao 'spec other leader [0-9]*' "$OUT/e$i" | tail -1)"
   f=${f#spec forks/waits/lost }; f=${f%%/*}; nfk=$((nfk + ${f:-0})); done
 [ $nsp -gt 0 ] && [ $nfk -gt 0 ] && echo "speculative blocks proposed: ok" || { echo "speculative blocks proposed: FAIL"; fail=1; }
 ne=0; for i in $GEN; do grep -q '^EPOCH 0 ' "$OUT/e$i" && grep -q '^EPOCH 1 ' "$OUT/e$i" && ne=$((ne + 1)); done
