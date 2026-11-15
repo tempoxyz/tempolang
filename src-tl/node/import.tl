@@ -68,6 +68,7 @@ const U_EXEC = 103;
 const U_TRIE = 104;
 const U_STATE_ROOT = 105;
 const U_CAP = 106;        // a capacity limit was hit (cap_full)
+const U_PXW = 107;        // a persistent TL_PAR worker ran its part (node/vpx.tl)
 
 // Header field positions in alloy's Header (after the I_* in tempo.tl).
 const I_OMMERS = 1;
@@ -1908,6 +1909,40 @@ var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
 var imp_px_rt: u64;         // and its RLP after the cumulative gas (0: encode it)
 var imp_rsc: [u8; 32];      // imp_receipt_put: the status and cumulative gas
 var imp_px_rb: u64;         // the committer's next receipt: its bloom from the worker (0: compute it)
+// Persistent workers (node/vpx.tl: the validator's, forked once and kept on
+// the verifier's state): imp_px_pool 1 while they live, and the committer
+// hands them a block (imp_px_pub, its digest imp_px_pdig, generation
+// imp_px_pgen) instead of forking; a worker runs imp_execute1 with
+// imp_px_role = its index + 1 up to the forks, does its part and returns.
+// Its done word (imp_px_slots() + 256 + 8 w) holds 2 * the generation it
+// finished + 1 when it stopped short.
+var imp_px_pool: u64;
+var imp_px_pub: u64;
+var imp_px_pdig: [u8; 32];
+var imp_px_pgen: u64;
+var imp_px_role: u64;
+var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification takes persistent workers
+var imp_px_k9: [u8; 8] = "TL_VPX=";
+var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
+var imp_px_k10: [u8; 16] = "TL_VPX_CANARY=";
+
+// Persistent worker w finished the block handed to it (or died): 1.
+fn imp_px_pdone(w: u64) -> u64 {
+    let d = load64(imp_px_slots() + 256 + 8 * w);
+    if (d >> 1) == imp_px_pgen {
+        if (d & 1) == 1 {
+            imp_px_bad = 1;
+        }
+        return 1;
+    }
+    let pid = imp_px_pid[w];
+    if pid == 0 || syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) == pid {
+        imp_px_pid[w] = 0;
+        imp_px_bad = 1;
+        return 1;
+    }
+    return 0;
+}
 
 fn imp_px_clk() -> u64 {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
@@ -2259,6 +2294,8 @@ fn imp_px_init() -> u64 {
     imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
     imp_px_nofk = imp_px_getenv(b, n, bufaddr(imp_px_k8), 14, 0);
+    imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k9), 7, 1);
+    imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
@@ -2443,7 +2480,9 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     }
     imp_px_shard(w, n);
     store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
-    syscall6(231, 0, 0, 0, 0, 0, 0);
+    if imp_px_role == 0 {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
     return 0;
 }
 
@@ -2600,7 +2639,9 @@ fn imp_px_pop(a: u64, len: u64) -> u64 {
 }
 
 fn imp_px_fresh(w: u64, n: u64) -> u64 {
-    exec_fork_fresh();
+    if imp_px_role == 0 {
+        exec_fork_fresh();           // a persistent worker's indexes are its own already (node/vpx.tl)
+    }
     imp_px_pop(imp_px_mem, PX_HDR * n);
     let bpt = imp_px_bpt;
     if bpt == 0 {
@@ -2682,7 +2723,9 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         k = k + imp_px_w;
     }
     store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
-    syscall6(231, 0, 0, 0, 0, 0, 0);
+    if imp_px_role == 0 {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
     return 0;
 }
 
@@ -2710,6 +2753,8 @@ fn imp_px_own() -> u64 {
     }
     imp_px_nk = 0;
     imp_px_pg = 0;
+    imp_px_pool = 0;             // the parent's persistent workers are not this process's
+    imp_px_pub = 0;
     return 0;
 }
 
@@ -2775,6 +2820,28 @@ fn imp_px_spawn(txs: u64, n: u64, env: u64) -> u64 {
 }
 
 fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
+    if imp_px_pool == 1 {
+        // persistent workers (node/vpx.tl): this block only when it was
+        // handed to them (headers cleared there), else run it alone
+        if imp_px_pub == 0 || mem_eq(imp_hash, bufaddr(imp_px_pdig), 32) == 0 {
+            imp_px_nk = 0;
+            return 0;
+        }
+        imp_px_pub = 0;
+        imp_px_nk = imp_px_w;
+        imp_px_blocks = imp_px_blocks + 1;
+        imp_px_dall = 0;
+        imp_px_bad = 0;
+        let j = 0;
+        while j < PX_MAXW fuel PX_MAXW {
+            imp_px_div[j] = 0;
+            j = j + 1;
+        }
+        imp_px_run0 = imp_px_run;
+        imp_px_ndiv0 = imp_px_ndiv;
+        exec_par_begin(1);
+        return imp_px_nk;
+    }
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let h = imp_px_mem + PX_HDR * k;
@@ -2839,6 +2906,9 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
 // live until its forker gave its pid, or its forker exited without giving
 // it (it never ran: a failure).
 fn imp_px_dead(w: u64) -> u64 {
+    if imp_px_pool == 1 {
+        return imp_px_pdone(w);
+    }
     if imp_px_unk[w] == 0 {
         return imp_px_reap(w);
     }
@@ -2886,6 +2956,11 @@ fn imp_px_reap(w: u64) -> u64 {
 }
 
 fn imp_px_stop() -> u64 {
+    if imp_px_pool == 1 {
+        imp_px_nk = 0;               // persistent workers stay (node/vpx.tl)
+        exec_par_begin(0);
+        return 0;
+    }
     // the group takes every worker, also those still forking; only while one
     // is unreaped, so its id is still ours
     let pg = imp_px_pg;
@@ -3331,6 +3406,17 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_trie_open = 1;
     }
     imp_lanes_begin(hdr);
+    if imp_px_on == 1 && imp_px_role != 0 {
+        // a persistent worker (node/vpx.tl): its part of the block, on the
+        // state its copy of the verifier's left it at; the caller drops
+        // the open block
+        imp_px_on = 0;
+        if if_par_veto == 1 {
+            return U_PXW + 1;
+        }
+        imp_px_child(imp_px_role - 1, txs, n, env);
+        return U_PXW;
+    }
     if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
         imp_px_on = 0;

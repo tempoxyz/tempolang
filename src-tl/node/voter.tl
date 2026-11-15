@@ -344,7 +344,14 @@ fn vt_ctx_ok() -> u64 {
 // the block's fork (node/propose.tl pr_classify recovered its sender from
 // those same bytes) takes that sender as a hint (import.tl imp_hint), so
 // execution does not recover it again; any other is recovered as before.
+// An entry not classified yet whose sender a recovery worker recovered at
+// admission (propose.tl rcw_worker, from the same bytes) gives it too, so a
+// proposal of transactions this validator admitted recovers none of them
+// again. Hints already made for this block (node/vpx.tl, handing it to
+// its workers) are kept.
 var vt_n_mphint: u64;              // senders taken from the mempool
+var vt_n_rwhint: u64;              // of those, from a recovery worker's job
+var vt_hint_d: [u8; 32];           // the block the hints were made for
 fn vt_mempool_hints(hdr: u64) -> u64 {
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
         return 0;
@@ -352,6 +359,9 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     let txs = fld(0, B_TXS);
     let n = pl[txs];
     if n == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    if imp_hint_n == n && mem_eq(bufaddr(vt_hint_d), imp_hash, 32) == 1 {
         return 0;
     }
     let hf1 = imp_hf_at(imp_u(hdr, I_TIMESTAMP)) + 1;
@@ -368,18 +378,25 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
             mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
             got = got + 1;
         } else {
-            // not classified (yet): the sender cache's (mempool.tl sc_get)
+            // not classified (yet): the sender cache's (mempool.tl sc_get),
+            // else the recovery worker's job for the entry
             let e = sc_get(mp_hh);
             if e != 0 {
                 store8(imp_hint + k * 21, 0);
                 mem_copy(imp_hint + k * 21 + 1, e + 32, 20);
                 got = got + 1;
+            } else if s != MP_NONE && rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK {
+                store8(imp_hint + k * 21, 0);
+                mem_copy(imp_hint + k * 21 + 1, rcw_res + 32, 20);
+                got = got + 1;
+                vt_n_rwhint = vt_n_rwhint + 1;
             }
         }
         k = k + 1;
     }
     if got > 0 {
         imp_hint_n = n;
+        mem_copy(bufaddr(vt_hint_d), imp_hash, 32);
         vt_n_mphint = vt_n_mphint + got;
     }
     return 0;

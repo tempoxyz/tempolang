@@ -736,6 +736,27 @@ var vg_m_vxt: [u8; 8] = " txs=";
 var vg_m_vxu: [u8; 8] = " us=";
 var vg_m_vxs: [u8; 16] = " vx summary";
 var vg_m_vxh: [u8; 16] = " mp_hints=";
+var vg_m_vxr: [u8; 16] = " rcw_hints=";
+var vg_m_vpx: [u8; 64] = " vpx forks/hands/early/waits/restarts/missed ";
+// node/vpx.tl's counts (with TL_PAR)
+fn vg_vpx_put() -> u64 {
+    if imp_px_w == 0 {
+        return 0;
+    }
+    vg_puts(bufaddr(vg_m_vpx));
+    put_num(vpx_forks);
+    put(47);
+    put_num(vpx_hands);
+    put(47);
+    put_num(vpx_early);
+    put(47);
+    put_num(vpx_waits);
+    put(47);
+    put_num(vpx_restarts);
+    put(47);
+    put_num(vpx_r_bad);
+    return 0;
+}
 // "U 2" also fills the mempool before the catch-up's first block: the
 // whole source (an "M" line before the blocks) is read, the recovery
 // workers recover its senders and the entries are classified for the next
@@ -776,6 +797,46 @@ fn vg_vx_prewarm() -> u64 {
     put_num(sk_now_ms() - t0);
     put(10);
     flush();
+    return 0;
+}
+
+// After the catch-up, with "U 1": each block node_verify executed prints
+// "node: vx <number> txs=<n> us=<us> view=<v> arr_ms=<ms> ok=<verdict>
+// w=<unix ms>": vt_at's time for it and the time since its bytes arrived
+// (node_block) to the verdict.
+var vg_arr: [u64; VT_N];
+var vg_arr_d: [u64; VT_N];          // the first 8 bytes of the digest it is for
+var vg_m_vxv: [u8; 8] = " view=";
+var vg_m_vxa: [u8; 16] = " arr_ms=";
+var vg_m_vxo: [u8; 8] = " ok=";
+var vg_m_vxw: [u8; 8] = " w=";
+fn vg_vx_vline(digest: u64, r: u64) -> u64 {
+    let s = vt_find(digest);
+    let now = vg_wall();
+    vg_puts(bufaddr(vg_m_node));
+    vg_puts(bufaddr(vg_m_vx));
+    if s == VT_NONE {
+        put('?');
+    } else {
+        put_num(vt_num[s]);
+    }
+    vg_puts(bufaddr(vg_m_vxt));
+    put_num(vt_vx_ltx);
+    vg_puts(bufaddr(vg_m_vxu));
+    put_num(vt_vx_last);
+    vg_puts(bufaddr(vg_m_vxv));
+    put_num(sx_hook_view);
+    vg_puts(bufaddr(vg_m_vxa));
+    if s != VT_NONE && vg_arr_d[s] == load64(digest) && now >= vg_arr[s] {
+        put_num(now - vg_arr[s]);
+    } else {
+        put('?');
+    }
+    vg_puts(bufaddr(vg_m_vxo));
+    put_num(r);
+    vg_puts(bufaddr(vg_m_vxw));
+    put_num(now);
+    put(10);
     return 0;
 }
 
@@ -866,6 +927,7 @@ fn node_start(gen: u64) -> u64 {
             if inited == 0 {
                 imp_init(chain);
                 vt_init();
+                vpx_init();
                 nfin_chain = chain;
                 inited = 1;
             }
@@ -882,6 +944,7 @@ fn node_start(gen: u64) -> u64 {
             if inited == 0 {
                 imp_init(chain);
                 vt_init();
+                vpx_init();
                 nfin_chain = chain;
                 inited = 1;
             }
@@ -958,6 +1021,9 @@ fn node_start(gen: u64) -> u64 {
         imp_st_summary();
         vg_puts(bufaddr(vg_m_vxh));
         put_num(vt_n_mphint);
+        vg_puts(bufaddr(vg_m_vxr));
+        put_num(vt_n_rwhint);
+        vg_vpx_put();
         imp_px_summary();
         put(10);
     }
@@ -1844,6 +1910,12 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     let s = vt_find(digest);
     if s != VT_NONE {
         vg_want_missing(digest, sx_now[0]);
+        if vg_arr_d[s] != load64(digest) {
+            vg_arr_d[s] = load64(digest);
+            vg_arr[s] = vg_wall();
+        }
+        // its workers start on it now (node/vpx.tl), before node_verify
+        vpx_hand(s, 1);
     }
     vg_try_fin();
     return 0;
@@ -1884,7 +1956,12 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('v', sx_hook_view, 0);
     }
+    vpx_want(digest, 0);
+    let vx0 = vt_vx_n;
     let r = vt_node_verify(parent, digest);
+    if vg_vx != 0 && vt_vx_n > vx0 {
+        vg_vx_vline(digest, r);
+    }
     if vd_tr != 0 {
         vd_tr_ev('w', sx_hook_view, r);
     }
@@ -2521,6 +2598,9 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
         i = i + 1;
     }
     let tip0 = vt_tip_num;
+    if n == 1 {
+        vpx_want(digest, 0);         // a block committed unverified (node/vpx.tl)
+    }
     vt_node_finalized(digest, epoch, view, cert, certlen);
     i = 0;
     while i < n fuel VT_DEPTH {

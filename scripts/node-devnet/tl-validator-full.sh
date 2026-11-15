@@ -49,7 +49,9 @@
 #      drops a connection that sends on channel 6; default none),
 #      RECW (a number: "W <n>" on the node input, the validator's sender
 #      recovery workers for its mempool, 0 for none; default the
-#      validator's 2),
+#      validator's 2), VXLOG (1: "U 1", a "node: vx" line per verified
+#      block; TL_PAR in the environment gives verification its persistent
+#      workers, node/vpx.tl),
 #      SPEC ("P <n>": 2 speculative builds in a forked child, the default;
 #      1 between messages on the validator's thread; 0 none), BUILD_MS
 #      ("K <ms>": the build deadline, default 300; selection a third),
@@ -185,6 +187,11 @@ if [ -n "${BLOCK_MS:-}" ]; then
 fi
 if [ -n "${RECW:-}" ]; then
   { echo "W $RECW"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
+fi
+# VXLOG=1: "U 1", a "node: vx" line for each block the validator executes
+# to verify it (node/val_glue.tl)
+if [ "${VXLOG:-0}" = 1 ]; then
+  { echo "U 1"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
 fi
 if [ -n "${GOSSIP:-}" ]; then
   { echo "$GOSSIP" | tr , '\n' | sed '/^$/d; s/^/G /'; cat "$J.node"; } > "$J.node.g" && mv "$J.node.g" "$J.node"
