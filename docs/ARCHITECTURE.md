@@ -2089,6 +2089,12 @@ transactions root of each block's one system tx), so store/trie_iface.tl
 keeps the roots of the last four one-entry tries by their bytes: a
 receipts root of one receipt without logs repeats block after block
 (src-tl/tests/store_trie_memo.tl checks it against mpt_root).
+For a large ordered trie (64 entries or more: a block's transactions and
+receipts) mpt_root encodes every leaf first, its depth one below the
+longest nibble prefix it shares with a sorted neighbour, and hashes them
+in keccak256_many batches before building the branches from the cached
+references: the receipts root of block 749 (4,096 transfers) takes 6.5-7.5
+ms of CPU instead of 8-11 ms on the hosted Hand, with the same roots.
 scripts/node-replay/bench-later.sh <tlc> [N] runs the comparison on a
 later stretch of mainnet, started from a snapshot instead of the genesis:
 tempo download fetches tempo's snapshot of mainnet at block B (the oldest
