@@ -152,7 +152,8 @@ var n_bnd_ok: u64;     // executed epoch boundary blocks (DKG check, CurrentComm
 var snap_on: u64;      // P line: snapshots enabled
 var snap_every: u64;   // P line: a snapshot after every block number divisible by it (0: at EOF only)
 var snap_bad: u64;     // a block was not all ok: no more snapshots
-var snap_last: u64;    // block of the last snapshot written or loaded
+var snap_last: u64;    // block of the last snapshot written or loaded (none: 2^64 - 1,
+                       // so a P line over the genesis alone writes block 0's)
 var snap_base: u64;    // P keep 2: deltas every snap_every blocks past this one (the U load)
 const PAR_MAX = 64;    // X lines: chunks forked
 var par_pid: [u64; PAR_MAX];
@@ -2416,6 +2417,7 @@ fn main() -> u64 {
     bnd_x = arena_alloc(65536);
     g_extra = arena_alloc(65536);
     sum_every = SUMMARY_EVERY;
+    snap_last = 18446744073709551615;
     nfin_init();
     nfin_chain = 4217;
     epoch_len = 21600;
