@@ -2912,13 +2912,16 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // 208 its pr_xns / pr_zns / pr_mns after its build (the child's measures
 // would die with it: pr_fx_est keeps them, so the selection cap fits what
 // the children's parallel builds take, not the last inline build), 216
-// its pr_stg (PR_FX_STG); the block at PR_FX_HDR, the write set at
-// PR_FX_HDR + PR_FX_RAW.
+// its pr_stg (PR_FX_STG), PR_FX_RX / PR_FX_RX + 8 the offset and length of
+// the block's receipts (node/voter.tl vt_rx_put, after the write set; 0
+// none), so the commit takes them instead of executing the block again;
+// the block at PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
 const PR_FX_SZ = 134217728;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
 const PR_FX_WAIT_MS = 200;
-const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)         // past the build deadline, the child is not waited for
+const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)
+const PR_FX_RX = 4080;             // header: the receipts' offset and length         // past the build deadline, the child is not waited for
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_fx_pid: u64;                // the building (or exited) child, 0 none
 var pr_fx_gen: u64;
@@ -2980,6 +2983,11 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
                 mem_copy(h + PR_FX_HDR, vt_raw[s], vt_len[s]);
                 store64(h + 16, vt_len[s]);
                 store64(h + 24, w);
+                let ro = PR_FX_HDR + PR_FX_RAW + (w + 7) / 8 * 8;
+                if ro < PR_FX_SZ {
+                    store64(h + PR_FX_RX, ro);
+                    store64(h + PR_FX_RX + 8, vt_rx_put(h + 136, h + ro, PR_FX_SZ - ro));
+                }
                 store64(h + 64, pr_ms);
                 store64(h + 72, pr_ms_sel);
                 store64(h + 80, pr_ms_exec);
@@ -3024,6 +3032,8 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     store64(h + 40, vt_ctx_pview);
     store64(h + 48, vt_ctx_epoch);
     store64(h + 56, ts_ms);
+    store64(h + PR_FX_RX, 0);
+    store64(h + PR_FX_RX + 8, 0);
     mem_copy(h + 104, parent, 32);
     pr_fx_t0 = imp_now_ms();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
@@ -3091,6 +3101,11 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         vt_st[s] = VT_VALID;
         vt_code[s] = 0;
         vt_n_self = vt_n_self + 1;
+    }
+    // the child's receipts, so committing the block does not execute it
+    let rl = load64(h + PR_FX_RX + 8);
+    if rl > 0 && load64(h + PR_FX_RX) + rl <= PR_FX_SZ {
+        vt_rx_take(dig, h + load64(h + PR_FX_RX), rl);
     }
     mem_copy(out, dig, 32);
     pr_ms = load64(h + 64);

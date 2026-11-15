@@ -2240,6 +2240,38 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return 1;
 }
 
+// TL_TRACE: "TK <view> <commit us> rx=<us> nb=<blocks> ov=<us> mp=<us>
+// rp=<us> tl=<us> tx=<n>", the parts of the commit node_finalized just
+// made (node/voter.tl vt_cm_*: executions for receipts and the blocks
+// executed, ovl_commit, decode and mempool, the RPC's block store, prune
+// and rewind, transactions).
+fn vg_tk_line(view: u64, us: u64) -> u64 {
+    put('T');
+    put('K');
+    put(' ');
+    put_num(view);
+    put(' ');
+    put_num(us);
+    vg_tk_kv('r', 'x', vt_cm_rx);
+    vg_tk_kv('n', 'b', vt_cm_nrx);
+    vg_tk_kv('o', 'v', vt_cm_ovl);
+    vg_tk_kv('m', 'p', vt_cm_mp);
+    vg_tk_kv('r', 'p', vt_cm_rpc);
+    vg_tk_kv('t', 'l', vt_cm_tail);
+    vg_tk_kv('t', 'x', vt_cm_ntx);
+    put(10);
+    return 0;
+}
+
+fn vg_tk_kv(a: u64, b: u64, v: u64) -> u64 {
+    put(' ');
+    put(a);
+    put(b);
+    put('=');
+    put_num(v);
+    return 0;
+}
+
 fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = vd_fin + 1;
     if vd_tr != 0 {
@@ -2254,9 +2286,11 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     }
     // committed before the line is printed, so nothing the commit prints
     // lands inside it
+    let ct0 = imp_now_us();
     vg_commit(digest, epoch, view, cert, certlen);
     if vd_tr != 0 {
         vd_tr_ev('c', view, 0);
+        vg_tk_line(view, imp_now_us() - ct0);
     }
     put('F');
     put(' ');
