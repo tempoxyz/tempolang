@@ -39,7 +39,7 @@ var al_full: u64;
 var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 @range(140737488355328) var al_t: u64;          // 64 scratch
 
-@trusted("arena allocation of the tables, once at first use; arena_alloc halts when the arena is full") fn al_init() -> u64 {
+@once @trusted("arena allocation of the tables, once at first use; arena_alloc halts when the arena is full") fn al_init() -> u64 {
     if al_ready == 1 {
         return 0;
     }
