@@ -126,6 +126,8 @@ build0 < tests/safety/mem_bundle.tl
 check0 < tests/safety/mem_bundle.tl => tests/safety/mem_bundle.report
 build0 < tests/safety/ok_rec_depth.tl
 check0 < tests/safety/ok_rec_depth.tl => tests/safety/ok_rec_depth.report
+build0 < tests/safety/ok_rec_loop.tl
+check0 < tests/safety/ok_rec_loop.tl => tests/safety/ok_rec_loop.report
 build0 < tests/safety/ok_range.tl
 check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
 build0 < tests/safety/ok_arena_range.tl
