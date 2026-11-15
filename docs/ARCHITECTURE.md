@@ -97,7 +97,8 @@ document until it has them.
 | TL_PAR workers' forks leave out the committer-only capture set of the full state (MADV_DONTFORK with the trie pool) (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 7,596 -> 6,508 ms (-14%), block 749 365 -> 340 ms (-7%), system CPU 7.7 -> 6.5 s (-16%), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#463](https://github.com/tempoxyz/tempolang/pull/463) | [e5269ed](https://github.com/tempoxyz/tempolang/commit/e5269edd2f5554e54a05488b63a971ecdfca130e) | Hand: s749 replay, bash time |
 | TL_PAR committer sleeps on a futex while it waits for a worker's record instead of spinning on sched_yield (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 8,217 -> 7,326 ms (-11%), system CPU 7.5 -> 4.8 s (-37%), block 749 flat (407 -> 410 ms), on the loaded 5-core Hand (medians of 9 alternating runs); all_ok=751 | [#475](https://github.com/tempoxyz/tempolang/pull/475) | [1e3e302](https://github.com/tempoxyz/tempolang/commit/1e3e30214231c21c1b1023505da3f106c5c35396) | Hand: s749 replay, bash time |
 | TL_PAR blocks put new slot entries in a 512 KiB overlay table, moved into the slots table while the committer waits (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 12,404 -> 11,084 ms (-11%), committer commit time 1.10 -> 0.98 s (-11%), block 749 527 -> 592 ms within its noise (420-690 ms), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#499](https://github.com/tempoxyz/tempolang/pull/499) | a61fe67 | Hand: s749 replay, TL_PAR_TIME=1 par_commit_us |
-| The TL_PAR workers' fork skips exec's hash indexes (MADV_WIPEONFORK around the fork; s749 replay, 38 parallel blocks, TL_PAR=8) | fork time 508 -> 490 ms (-3.5%), replay 13,119 -> 13,094 ms (flat, within noise), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#506](https://github.com/tempoxyz/tempolang/pull/506) | squash of #506 | Hand: s749 replay, TL_PAR_TIME=1 par_fork_us |
+| The TL_PAR workers' fork skips exec's hash indexes (MADV_WIPEONFORK around the fork; s749 replay, 38 parallel blocks, TL_PAR=8) | fork time 508 -> 490 ms (-3.5%), replay 13,119 -> 13,094 ms (flat, within noise), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#506](https://github.com/tempoxyz/tempolang/pull/506) | [6dc39cc](https://github.com/tempoxyz/tempolang/commit/6dc39cc5ed11d824442a068871f63061d2d12bf5) | Hand: s749 replay, TL_PAR_TIME=1 par_fork_us |
+| The follower's TL_PAR workers forked once and kept on the committer's state (node/fpx.tl: each commit's write set mirrored through a shared ring, blocks handed instead of forked; s749 replay, 38 parallel blocks, TL_PAR=8) | per-block forks 38 -> 1 (par_fork_us 593 ms -> 0), all 38,967 records replayed, replay 13.3 -> 7.1 s wall on the loaded 5-core Hand (one run each; box A/B queued); all_ok=751, mixed devnet blk lines identical, TL_VPX_CANARY=1 breaks the chain | [#PRNUM](https://github.com/tempoxyz/tempolang/pull/PRNUM) | squash of #PRNUM | Hand: s749 replay, TL_PAR_TIME=1, fpx_forks=1 fpx_hands=38 |
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | 938b1d4d0a | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
 | Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
 | Voter bounded exhaustive check (real sx_on_* vs proto/simplex.tl) | depth 8: 2,048 runs, 0 honest failures, 5 of 5 mutants caught; depth 10: 13,056 runs, same | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
@@ -4145,8 +4146,28 @@ src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
   about 33K more per parallel block, the copy-on-write and zero-fill faults
   of forking the committer's address space for every block. The commit
   itself is 1.08 s (28 us per transaction); the committer spends 10.8 s
-  waiting for workers on the loaded Hand. Removing the per-block fork
-  (persistent workers, as the validator's in node/vpx.tl) is the next step.
+  waiting for workers on the loaded Hand.
+- The follower forks its TL_PAR workers once (node/fpx.tl, unless
+  TL_VPX=0), as the validator does (node/vpx.tl), and keeps them on the
+  committer's committed state: every state_commit also logs the block's
+  write set (its journal's changed accounts and slots, after values;
+  state_full.tl sf_ml_commit) to a shared ring, and each worker applies it
+  to its own copy (ovl_ws_apply, state_par_settle). Before imp_execute the
+  committer logs the block's raw bytes and sender hints; each worker
+  decodes it, runs imp_execute up to where the per-block workers were
+  forked and records its transactions as a forked worker would, then
+  aborts the block. imp_px_start takes the handed block instead of
+  forking. The committer checks only the reads of keys the block wrote, so
+  the mirror must be exact: a block with a code change or a destroy (which
+  a write set does not carry), a full ring, or a worker that died, stopped
+  short or is still on the block before forks the workers afresh, and
+  TL_VPX_CANARY=1 (the workers skip the write sets) breaks the chain
+  (tests/node/par/run.sh step 8: mixed devnet all_ok 1201 -> 81; s749
+  751 -> 706). The sharded commit stays off with the pool, as in vpx.tl.
+  s749 at TL_PAR=8 on the loaded Hand: the workers forked once and handed
+  all 38 parallel blocks (par_rep=38,967, par_run=0, all_ok=751); replay
+  13.3 s -> 7.1 s wall, par_fork_us 593 ms -> 0; par_commit_us 0.86 ->
+  1.06 s without the sharded commit.
 - The committer takes the transactions in order. A record whose reads all
   still equal the committer's node state is replayed: its writes, receipt
   and gas applied as if executed. Anything else (a read that changed, a
