@@ -118,7 +118,7 @@ fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     pc_check(ev_an_code == p);
     let ok = 1;
     let i = 0;
-    let tot = (n + 47) / 8 * 8 + (n + 8) / 8 * 8;
+    let tot = 2 * ((n + 47) / 8 * 8) + 8;
     while i < tot fuel 1048576 {
         if span_ld8(p, tot, i) != span_ld8(fc, tot, i) {
             ok = 0;
