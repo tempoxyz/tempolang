@@ -3,8 +3,12 @@ fn hd_zero line 23 cost 132 traps 5 unproven 0 raw 0
 fn read_wiped line 32 cost 168 traps 3 unproven 0 raw 0
 fn main line 37 cost 310 traps 8 unproven 5 raw 2
 site 39 kind 15
+site 40 kind 17
+site 40 kind 18
 site 41 kind 15
 site 41 kind 1
+site 41 kind 17
+site 41 kind 18
 violation 95 line 33
 violation 95 line 40
 summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 20 unproven 5 raw 2 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 2 inferred 0 dropped 0

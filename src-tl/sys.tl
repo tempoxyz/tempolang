@@ -39,7 +39,7 @@ var sys_rfd: u64;
 var sys_n: u64;
 fn sys_argv(i: u64) -> u64 {
     let n = argv(i, sys_arg, 0, 4095);
-    let p = arena_alloc(n + 1);
+    let p = arena_alloc(4097);
     let k = 0;
     if n > 4096 {
         rt_fatal(1);

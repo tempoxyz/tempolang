@@ -537,7 +537,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
             if a >= SF_ARGS {
                 fail_at(1, 0);
             }
-            sf_site(rg_has(rg_ak[a], rg_av[a], rg_ar[a], q), line);
+            sf_sitek(rg_has(rg_ak[a], rg_av[a], rg_ar[a], q), line, 17);
         }
         let o = rg_ovf[j * RG_PMAX + k];
         if o != 0 {
@@ -548,7 +548,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 }
                 rg_ncall = ic2 + 1;
             }
-            sf_site(rg_ovf_ok(base + k, o), line);
+            sf_sitek(rg_ovf_ok(base + k, o), line, 18);
         }
         k = k + 1;
     }
@@ -858,7 +858,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 rg_nspan = nk + 1;
             }
         }
-        sf_site(ok, line);
+        sf_sitek(ok, line, 19);
         t = t + 4;
     }
     return 0;

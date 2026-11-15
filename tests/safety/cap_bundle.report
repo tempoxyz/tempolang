@@ -30,13 +30,29 @@ site 398 kind 8
 site 399 kind 8
 site 400 kind 8
 site 401 kind 8
+site 406 kind 19
+site 407 kind 19
+site 408 kind 19
+site 411 kind 19
+site 416 kind 19
+site 417 kind 19
+site 418 kind 19
+site 419 kind 19
+site 421 kind 19
+site 427 kind 19
 site 428 kind 8
+site 431 kind 19
+site 431 kind 19
+site 464 kind 18
 site 465 kind 8
 site 466 kind 1
+site 494 kind 18
 site 495 kind 8
 site 526 kind 1
+site 529 kind 19
 site 531 kind 1
 site 534 kind 8
+site 539 kind 19
 summary fns 24 bounded 24 recursive 0 unbounded 0 bound_attr 10 total_attr 15 traps 159 unproven 29 raw 2 alloc_fns 0 run_reach 18 alloc_in_run 0 violations 0 inferred 0 dropped 0
 region: 15 raw sites and 15 additions proven, 23 call sites checked, 1 functions with requirements, 0 of 14 span arguments proven
 infer test_map line 435

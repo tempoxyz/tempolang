@@ -422,3 +422,5 @@ build0 < tests/safety/ok_fit_f10b_mul.tl
 check0 < tests/safety/ok_fit_f10b_mul.tl => tests/safety/ok_fit_f10b_mul.report
 !1 build0 < tests/safety/reject_paren_assign.tl => tests/safety/reject_paren_assign.out
 !1 build0 < tests/safety/reject_paren_place.tl => tests/safety/reject_paren_place.out
+# fuel_cap.tl: loop fuel caps a top-level stepped local (sf_ijcap).
+!1 check0 < tests/safety/fuel_cap.tl => tests/safety/fuel_cap.report

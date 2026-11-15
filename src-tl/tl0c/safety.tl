@@ -346,6 +346,9 @@ var sf_ijx: [u64; SF_IJ];
 var sf_ijlo: [u64; SF_IJ];
 var sf_ijhi: [u64; SF_IJ];
 var sf_ijany: [u64; SF_IJ];
+// A loop join entry's fuel cap (sf_lw_fix): the most x can reach at the
+// loop's head when the body steps it up by K once per pass, else SF_NONE.
+var sf_ijcap: [u64; SF_IJ];
 @capacity(SF_IJ, drop) var sf_ijn: u64;
 var sf_lgl: [u8; SF_LOG];
 var sf_lglo: [u64; SF_LOG];
@@ -3999,6 +4002,7 @@ fn sf_ij_push(s: u64, e: u64) -> u64 {
                     }
                     sf_ijx[i] = x;
                     sf_ijany[i] = 0;
+                    sf_ijcap[i] = SF_NONE;
                     sf_ijn = sf_ijn + 1;
                 }
             }
@@ -4456,9 +4460,13 @@ fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64, be: u64) -> u64 {
                     moved = 1;
                     sf_ijlo[i] = 0;
                 }
-                if hi > sf_ijhi[i] {
+                let c = sf_ijcap[i];
+                if hi > sf_ijhi[i] && c == SF_NONE {
                     moved = 1;
                     sf_ijhi[i] = sf_lw_up(hi, cs, ce, be);
+                } else if hi > sf_ijhi[i] && sf_ijhi[i] < c {
+                    moved = 1;
+                    sf_ijhi[i] = sf_min(sf_lw_up(hi, cs, ce, be), c);
                 }
             }
         }
@@ -4476,7 +4484,27 @@ fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64, be: u64) -> u64 {
 // facts). Each continue of the loop's own body is an end too (sf_lck); a
 // break leaves the loop and adds nothing to the head. Walks already quiet
 // (a @rec cycle's re-walks, infer's) keep the havoc alone.
-fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64) -> u64 {
+fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u64) -> u64 {
+    // Fuel caps: a local the body steps up only by one top-level
+    // "x = x + K;" passes the head at most fv + 1 times, so it stays at
+    // most its entry high + K * fv there, wherever the walk would widen it.
+    if bs == 0 || be >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let ci = b;
+    let cie = sf_ijend(b, k);
+    while ci < cie fuel SF_IJ {
+        sf_ijcap[ci] = SF_NONE;
+        let cx = sf_ijx[ci];
+        if cx != 0 {
+            let kk = sf_inc_ok(cx, bs, be, 0);
+            let eh = sf_ijhi[ci];
+            if kk != 0 && fv <= (T0_U64_MAX - eh) / kk {
+                sf_ijcap[ci] = eh + kk * fv;
+            }
+        }
+        ci = ci + 1;
+    }
     let pass = 0;
     while pass < SF_LW_PASSES fuel SF_LW_PASSES {
         if be - cs > sf_lwb {
@@ -4593,7 +4621,7 @@ fn sf_while() -> u64 {
     if sf_quiet == 0 {
         kj = sf_ij_push(st, be + 1);
         sf_ij_take(b, kj);
-        if kj != 0 && sf_lw_fix(st, cs, ce, bs, be, b, kj) == 0 {
+        if kj != 0 && sf_lw_fix(st, cs, ce, bs, be, b, kj, fv) == 0 {
             kj = 0;
         }
     }
