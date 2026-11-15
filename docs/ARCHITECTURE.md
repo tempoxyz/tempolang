@@ -5796,9 +5796,18 @@ Gates, all Rust-free and run from the repository root:
   certificates are BLS-verified against the genesis identity, and its
   finalizations match the chain.
 
-tests/net/interop.sh runs against real commonware peers through net-shim/,
-a test-only Rust oracle with its own cargo workspace. The script skips when
-cargo is absent.
+tests/net/interop.sh runs against real commonware 2026.10.0 peers through
+net-shim, a test-only Rust oracle with its own cargo workspace (about 520
+lines, last in the tree at 27cd9f8b). It is not in the tree, so tlc's build
+and CI stay free of Rust and cargo: the script takes net-shim from that
+commit with git archive (or a net-shim/ directory when one is present),
+builds it with cargo, builds the tl side with the seed (scripts/build0.sh),
+and skips without cargo or without the commit. All its checks pass on the
+checked net/ code (vectors, net_stream 162/162, TCP in both roles for SAKE
+and CUPS V0/V1, a wrong key refused, and 64 of 64 consensus messages from a
+commonware-p2p lookup network). Running it in CI would need a job with
+cargo that fetches and builds commonware (about 7 minutes on 2 cores) and
+net-shim back in the tree.
 
 - **peers.tl**: the validator's peer set: one listening socket, one
   authenticated connection per committee member (a newer one replaces the
