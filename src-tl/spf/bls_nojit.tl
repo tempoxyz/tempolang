@@ -25,6 +25,8 @@ fn ct_fp_sqr(d: u64, a: u64) -> u64 {
 }
 
 @slots(fe, d, a, b, c, e)
+@total
+@pre(d < NSLOT && a < NSLOT && b < NSLOT && c < NSLOT && e < NSLOT)
 fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
     return ct_fp_mul2_tl(d, a, b, c, e);
 }
@@ -51,16 +53,22 @@ fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
 }
 
 @slots(fe, d, a, b)
+@total
+@pre(d < BFP_NS2 && a < BFP_NS2 && b < BFP_NS2)
 fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
     return ct_fp2_mul_tl(d, a, b);
 }
 
 @slots(fe, d, a)
+@total
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
     return ct_fp2_sqr_tl(d, a);
 }
 
 @slots(fe, d, a, b)
+@total
+@pre(d < BFP_NS6 && a < BFP_NS6 && b < BFP_NS6)
 fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
     return ct_fp6_mul_tl(d, a, b);
 }
@@ -76,21 +84,29 @@ fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
 }
 
 @slots(fe, d, p, q)
+@total
+@pre(d < BFP_NS3 && p < BFP_NS3 && q < BFP_NS3)
 fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
     return ct_g1_add_tl(d, p, q);
 }
 
 @slots(fe, d, p)
+@total
+@pre(d < BFP_NS3 && p < BFP_NS3)
 fn ct_g1_dbl(d: u64, p: u64) -> u64 {
     return ct_g1_dbl_tl(d, p);
 }
 
 @slots(fe, d, p, q)
+@total
+@pre(d < BFP_NS6 && p < BFP_NS6 && q < BFP_NS6)
 fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
     return ct_g2_add_tl(d, p, q);
 }
 
 @slots(fe, d, p)
+@total
+@pre(d < BFP_NS6 && p < BFP_NS6)
 fn ct_g2_dbl(d: u64, p: u64) -> u64 {
     return ct_g2_dbl_tl(d, p);
 }
@@ -118,6 +134,8 @@ fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
 }
 
 @slots(fe, d, a, e)
+@total
+@pre(d < NSLOT && a < NSLOT && e < NSLOT)
 fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
     return fp_pow_pub_tl(d, a, e);
 }
@@ -151,11 +169,16 @@ fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
 }
 
 @slots(fe, d, t, b)
+@total
+// d < BFP_NS6, not BFP_NS3: ct_sm_lookup_tl serves G2 too.
+@pre(d < BFP_NS6 && t < BFP_NS96 && b < NSLOT)
 fn ct_g1_lookup(d: u64, t: u64, b: u64) -> u64 {
     return ct_sm_lookup_tl(d, t, b, 16, 3);
 }
 
 @slots(fe, d, t, b)
+@total
+@pre(d < BFP_NS6 && t < BFP_NS96 && b < NSLOT)
 fn ct_g2_lookup(d: u64, t: u64, b: u64) -> u64 {
     return ct_sm_lookup_tl(d, t, b, 8, 6);
 }
