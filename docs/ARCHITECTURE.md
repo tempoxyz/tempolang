@@ -292,17 +292,23 @@ tests/safety (the buggy shape refused with its error, the fix accepted):
 | journal cap exit(82) killed every tl validator at 400 tx/s | #214 (caps raised) | 74: a full journal's insert must be `@must` (shed the tx), not halt | reject/ok_cap_journal |
 | trace code table silently stopped once full | #230 | 76: an undeclared fill counter is listed; 74: a full table's insert must report it | reject_cap_silent, reject_cap_full_silent, ok_cap_silent |
 | tlc's fixed tables overflowing or failing with the wrong exit | #175, #184, #194 | 73: an insert without a proven room check | reject/ok_cap_limit |
+| the RPC block ring wrapped over records it still indexed | #226 | 73/74 on an `evict` ring: an insert into a full ring that did not drop its oldest record writes a live slot | reject_ring_overwrite, ok_ring_evict |
 | tl0c loop depth bumped before its MAX_LOOPS check | (found by 73) | 73 | reject/ok_cap_unchecked |
 | tp_write_back rewrote every cached account after every tx (journal quadratic in txs) | #214 | 62 on the pipeline's execution root, `@bound(TX_COST * MAX_TXS)` | reject/ok_bound_write_back |
 | struct logger rescanned every earlier step at each SLOAD/SSTORE (O(steps^2)) | #183 | 62 on the RPC method root, `@bound(STEP_COST * MAX_STEPS)` | reject/ok_bound_struct_log |
 | every block re-decoded and re-hashed ~26 KB of Zone runtime hex | #202 | 62 on the fork-marker stage, `@bound(MARKER_COST)`; the decode moves to `@init` | reject/ok_bound_fork_runtime |
 | an entry point added without a bound | (the class above) | 78 | reject_roots_unbound, ok_roots, ok_roots_report |
 
-Not covered yet: ring eviction overwriting live records (#226) and the
-mempool ring's nonce chains (a policy says a ring evicts, not that what it
-evicts is dead); counters bounded by a runtime size (rs_cap, tc_code_cap)
-rather than a const; the 40 counters check0 lists in the validator build
-(and those of the other drivers), not yet annotated. The node's dispatchers
+Every program declares its fill counters: 142 `@capacity` counters in 70
+files (58 fatal, 67 drop, 7 full, 2 evict, 8 trusted: byte cursors moved by
+variable lengths, whose room checks relate two variables the interval
+prover does not track), and 76 stops build0. Annotating them found four
+unchecked stores, now checked: a log table in the transaction handler
+written past its capacity, the JSON reader's pop with an unchecked base,
+the trie's truncate to an unchecked mark and a test generator's take.
+Not covered yet: the mempool ring's nonce chains (a policy says a ring
+evicts, not that what it evicts is dead); counters bounded by a runtime
+size (rs_cap, tc_code_cap) rather than a const. The node's dispatchers
 are `@roots(report)`: rpc_dispatch and its seven nested method switches,
 voter.tl vt_apply (verify and import), propose.tl pr_build (build),
 import.tl imp_execute1 (a block's stages) and handler.tl exec_tx (a
