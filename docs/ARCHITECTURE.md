@@ -1540,26 +1540,26 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rpc.tl` | `rs_rec` | callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem |
 | `src-tl/node/rpc_fee.tl` | `rf_inv` | rpc.tl rpc_inv: writes the -32602 invalid-params error |
-| `src-tl/node/rpc_fee.tl` | `rf_fail` | rpc.tl rpc_fail: lit is a NUL-terminated message array of rpc.tl or this file |
+| `src-tl/node/rpc_fee.tl` | `rf_fail` | rpc.tl rpc_fail with one of the NUL-terminated message arrays named here (rm_badpct, rm_beyond, rm_nohdr, rm_blocknf of this file, rpc.tl's rm_badrange); any other id halts |
 | `src-tl/node/rpc_fee.tl` | `rf_pbyte` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; 0 past them (checked here) |
-| `src-tl/node/rpc_fee.tl` | `rf_p_u64` | rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request |
-| `src-tl/node/rpc_fee.tl` | `rf_p_qty` | rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request |
-| `src-tl/node/rpc_fee.tl` | `rf_p_elems` | rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request |
-| `src-tl/node/rpc_fee.tl` | `rf_p_tag` | rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request |
-| `src-tl/node/rpc_fee.tl` | `rf_p_hash` | rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request |
-| `src-tl/node/rpc_fee.tl` | `rf_e_pct` | rq_elems' element i < 64 of the request: rq_eo[i] holds rq_en[i] bytes |
-| `src-tl/node/rpc_fee.tl` | `rf_sel0` | rpc.tl rpc_sel0: reads param 0 (rpc_np >= 1, callers check) |
+| `src-tl/node/rpc_fee.tl` | `rf_p_u64` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
+| `src-tl/node/rpc_fee.tl` | `rf_p_qty` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
+| `src-tl/node/rpc_fee.tl` | `rf_p_elems` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; i >= rpc_np halts (checked here); rf_nel keeps how many elements rq_elems stored |
+| `src-tl/node/rpc_fee.tl` | `rf_p_tag` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
+| `src-tl/node/rpc_fee.tl` | `rf_p_hash` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
+| `src-tl/node/rpc_fee.tl` | `rf_e_pct` | rq_elems' element i of the last rf_p_elems: rq_eo[i] holds rq_en[i] bytes for i < rf_nel <= 64; past it halts (checked here) |
+| `src-tl/node/rpc_fee.tl` | `rf_sel0` | rpc.tl rpc_sel0: reads param 0; rpc_np == 0 halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_slot` | rpc.tl rs_slot: the ring slot of block n or RS_NONE |
 | `src-tl/node/rpc_fee.tl` | `rf_open` | rpc.tl rpc_open: decodes slot s's block (RS_NONE answers 0) into rpc_rec/rpc_root |
 | `src-tl/node/rpc_fee.tl` | `rf_basefee` | rpc.tl rpc_basefee: the open block's base fee |
 | `src-tl/node/rpc_fee.tl` | `rf_ts_now` | rpc.tl rpc_ts: the open block's timestamp |
 | `src-tl/node/rpc_fee.tl` | `rf_block_json` | rpc.tl rpc_block_json: the open block as JSON |
-| `src-tl/node/rpc_fee.tl` | `rf_eff_price` | rpc.tl rpc_eff_price of tx k < ntx (callers check) of the open block |
+| `src-tl/node/rpc_fee.tl` | `rf_eff_price` | rpc.tl rpc_eff_price of tx k of the open block (rf_open); no open record or k >= ntx halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_t7_fee` | import.tl imp_t7_base_fee: split so it cannot overflow |
 | `src-tl/node/rpc_fee.tl` | `rf_now_s` | follow.tl fol_now_us: the wall clock (clock_gettime) |
-| `src-tl/node/rpc_fee.tl` | `rf_ntx` | rpc_rec is the open block's record (rpc_open): RS_HDR header bytes, the tx count at 8 |
-| `src-tl/node/rpc_fee.tl` | `rf_txw` | rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; k < ntx and off <= RS_TX - 8 checked here |
-| `src-tl/node/rpc_fee.tl` | `rf_rcpt_hex` | rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; k < ntx checked here |
+| `src-tl/node/rpc_fee.tl` | `rf_ntx` | rpc_rec is the open block's record (rf_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here) |
+| `src-tl/node/rpc_fee.tl` | `rf_txw` | rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; rpc_rec != 0, k < ntx and off <= RS_TX - 8 checked here |
+| `src-tl/node/rpc_fee.tl` | `rf_rcpt_hex` | rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; rpc_rec != 0 and k < ntx checked here |
 | `src-tl/node/rpc_fee.tl` | `rf_inner` | codec.tl fld / import.tl imp_inner (@bound, constant time): the open block's header slot, decoded by rf_open |
 | `src-tl/node/rpc_fee.tl` | `rf_fld` | codec.tl fld (@bound, constant time): child k of pool slot i |
 | `src-tl/node/rpc_json.tl` | `rj_mem` | rj is 0 or an RJ_CAP-byte mapping: rj_buf (rj_init) or rpc_ws.tl's rw_nb, restored from rw_sv_rj; halts on 0 |
