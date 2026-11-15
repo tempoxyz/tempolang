@@ -49,7 +49,8 @@ document until it has them.
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
 | Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,879 of 243,302 (6.5%, from 5,438, 2.3%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | [ea41f7d](https://github.com/tempoxyz/tempolang/commit/ea41f7d) | CI on that commit: core job, `scripts/meter.sh --check` |
-| The DKG checked by default (consensus/dkg.tl, outcome.tl) | consensus 5,163 of 5,412 lines (95.4%, from 3,710, 72.7%), no `@legacy;` file left in src-tl/consensus; src-tl 19,826 of 245,977 (8.1%, from 18,373, 7.5%) | [#365](https://github.com/tempoxyz/tempolang/pull/365) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check`; tests dkg_outcome, epoch_dkg, cons_fuzz, sx_validator |
+| The DKG checked by default (consensus/dkg.tl, outcome.tl) | consensus 5,163 of 5,412 lines (95.4%, from 3,710, 72.7%), no `@legacy;` file left in src-tl/consensus; src-tl 19,826 of 245,977 (8.1%, from 18,373, 7.5%) | [#365](https://github.com/tempoxyz/tempolang/pull/365) | [d19b94b](https://github.com/tempoxyz/tempolang/commit/d19b94b) | CI on that commit: core job, `scripts/meter.sh --check`; tests dkg_outcome, epoch_dkg, cons_fuzz, sx_validator |
+| Networking checked by default (net/ bstore, sxres, args, p2p, stream, resolver, sock, conn, forkid, p2p_fetch) | net 5,034 of 8,551 function lines (58.9%, from 0), 319 `@trusted`; src-tl 24,860 of 247,290 (10.1%, from 19,826, 8.1%) | [#375](https://github.com/tempoxyz/tempolang/pull/375) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check`; tests net_* (14), sync_bench |
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
 | forks.tl checks (fork-boundary state changes) | src-tl/exec 3,343 of 18,108 lines checked (18.5%, from 3,183, 17.6%), 736 `@trusted` (4.1%); forks.tl reaches the embedder's state calls through `@trusted` forwarders and stores bytes through span.tl's bounded accessors | [#355](https://github.com/tempoxyz/tempolang/pull/355) | [0a73d7bf69](https://github.com/tempoxyz/tempolang/commit/0a73d7bf69cbf4aebc16e4d4f5b262693336f1c9) | Hand: scripts/meter.sh; drivers 558/0; SPF build ok |
 | logs.tl, precompile.tl, pc_modexp.tl, tx.tl and trace.tl check | src-tl/exec 5,536 of 18,708 lines checked (29.6%, from 3,343, 18.5%), 848 `@trusted` (4.5%); log records, receipt RLP and the logs hash, the precompile dispatch, modexp and the transaction path (tx_run, tz_apply, EIP-7702 authorizations) and the tracer's frame, step, log and account tables go through span.tl's bounded accessors by offset (mappings below 2^47 in `@range` globals); rt_mmap and the crypto and precompile back ends (sha256, ripemd160, bn254, blake2f, ecrecover, KZG, BLS12-381, P256) and the evm.tl, tempo.tl and fee-hook calls tx.tl makes sit behind small `@trusted` forwarders | [#360](https://github.com/tempoxyz/tempolang/pull/360) | [716a361976](https://github.com/tempoxyz/tempolang/commit/716a361976a7cc782a66f87385fc3311946077a6) | Hand: scripts/meter.sh --check; blocktest, canary, tempotest and statetest builds; pctest pc_modexp_check 309/309, pc_check 597/597, pc_p256 132/132, pc_kzg 149/149; pctest before/after byte-identical on 1,590 random precompile inputs; blocktest smoke 76/0, mutants 1394/1394 (outputs byte-identical to main); tempotest 227/0, output identical to main; rpc_trace_edge (575 requests, 575/575 with Rust) and rpc_trace_call answers byte-identical to main; SPF 342/342; tests/node/check0 3 builds, 0 violations |
@@ -633,7 +634,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 8.0% of src-tl function lines.
+Ratchet: checked >= 10.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
@@ -945,7 +946,70 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
-| `src-tl/net/stream.tl` | `ns_eq` | raw memory compare: load8 of a[0..n) and b[0..n), constant time |
+| `src-tl/net/args.tl` | `na_arg` | argv: copies argument i into na_a[0..4095) |
+| `src-tl/net/args.tl` | `na_write` | write(2) of na_e[0..n), n <= 4096 |
+| `src-tl/net/bstore.tl` | `bs_pread` | pread(2) loop into the caller's buffer dst..dst+n |
+| `src-tl/net/bstore.tl` | `bs_pwrite` | pwrite(2) loop from the caller's buffer src..src+n |
+| `src-tl/net/bstore.tl` | `bs_sys_open` | open(2) syscall |
+| `src-tl/net/bstore.tl` | `bs_sys_end` | lseek(2) syscall |
+| `src-tl/net/bstore.tl` | `bs_sys_trunc` | ftruncate(2) syscall |
+| `src-tl/net/bstore.tl` | `bs_sync` | fdatasync(2) syscall |
+| `src-tl/net/conn.tl` | `nc_alloc` | arena allocation of the record buffer when a record outgrows it |
+| `src-tl/net/p2p_fetch.tl` | `pf_send` | call into net/devp2p.tl: frames and sends message id (n bytes at m) on the session |
+| `src-tl/net/p2p_fetch.tl` | `pf_recv` | call into net/devp2p.tl: the next message of the session into dp_id/dp_msg/dp_n, waiting up to ms |
+| `src-tl/net/p2p_fetch.tl` | `pf_handshake` | call into net/devp2p.tl: the RLPx handshake of the session, its nonce at rnd |
+| `src-tl/net/p2p_fetch.tl` | `pf_hello` | call into net/devp2p.tl: our Hello into b, its length |
+| `src-tl/net/p2p_fetch.tl` | `pf_read_hello` | call into net/devp2p.tl: reads the received Hello |
+| `src-tl/net/p2p_fetch.tl` | `pf_status_msg` | call into net/devp2p.tl: our Status into b, its length |
+| `src-tl/net/p2p_fetch.tl` | `pf_read_status` | call into net/devp2p.tl: reads the received Status |
+| `src-tl/net/p2p_fetch.tl` | `pf_session` | call into net/rlpx.tl: a session from our keys (512 bytes at keys) to the peer's 64-byte key at rpub |
+| `src-tl/net/p2p_fetch.tl` | `pf_snappy_on` | raw store of the rlpx session's snappy flag |
+| `src-tl/net/p2p_fetch.tl` | `pf_connect` | call into net/sock.tl: a TCP connection, its fd or U64_ALL |
+| `src-tl/net/p2p_fetch.tl` | `pf_random` | call into net/sock.tl: n random bytes at b |
+| `src-tl/net/p2p_fetch.tl` | `pf_sleep` | call into net/sock.tl: sleeps ms |
+| `src-tl/net/p2p_fetch.tl` | `pf_fork_time` | call into net/forkid.tl: a fork at time v |
+| `src-tl/net/p2p_fetch.tl` | `pf_fork_block` | call into net/forkid.tl: a fork at block v |
+| `src-tl/net/p2p_fetch.tl` | `pf_fork_hash` | call into net/forkid.tl: our fork hash at time secs (fi_next its next fork) |
+| `src-tl/net/p2p_fetch.tl` | `pf_fork_check` | call into net/forkid.tl: checks the peer's fork id |
+| `src-tl/net/p2p_fetch.tl` | `pf_put_u64` | call into rlp.tl's writer: v at out, its length |
+| `src-tl/net/p2p_fetch.tl` | `pf_put_bytes` | call into rlp.tl's writer: the string of n bytes at src at out, its length |
+| `src-tl/net/p2p_fetch.tl` | `pf_put_hdr` | call into rlp.tl's writer: a header for len bytes at out, its length |
+| `src-tl/net/p2p_fetch.tl` | `pf_put_hdr_len` | call into rlp.tl's writer: the length of a header for len bytes |
+| `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
+| `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
+| `src-tl/net/p2p_fetch.tl` | `pf_exit` | exits the process with code |
+| `src-tl/net/p2p_fetch.tl` | `pf_alloc` | arena allocation of n bytes for this tool's buffers |
+| `src-tl/net/p2p_fetch.tl` | `pf_tmp` | arena allocation of the 64 KiB scratch buffer on first use |
+| `src-tl/net/resolver.tl` | `rv_init` | arena allocation of the resolver's buffers at init |
+| `src-tl/net/resolver.tl` | `rv_np_send` | node hook: np_send of net/peers.tl or the driver |
+| `src-tl/net/resolver.tl` | `rv_trie_mark` | call into store/mpt.tl: mark the trie's arena |
+| `src-tl/net/resolver.tl` | `rv_trie_cut` | call into store/mpt.tl: drop the trie's nodes past mark m |
+| `src-tl/net/resolver.tl` | `rv_trie_put` | call into store/mpt.tl: put key k (kl bytes), value v (vl bytes) |
+| `src-tl/net/resolver.tl` | `rv_trie_root` | call into store/mpt.tl: the root of the nodes past mark m into out |
+| `src-tl/net/resolver.tl` | `rv_path_alloc` | arena allocation of the store's path (n + 8 bytes) at open |
+| `src-tl/net/resolver.tl` | `rv_sy_alloc` | arena allocation of the catch-up window's buffers on first use |
+| `src-tl/net/resolver.tl` | `rv_dv_alloc` | arena allocation of the deferred finalizations on first use |
+| `src-tl/net/sock.tl` | `sk_connect` | socket(2) and connect(2) syscalls |
+| `src-tl/net/sock.tl` | `sk_listen` | socket(2), setsockopt(2), bind(2) and listen(2) syscalls |
+| `src-tl/net/sock.tl` | `sk_accept` | accept(2) syscall |
+| `src-tl/net/sock.tl` | `sk_write_all` | sendto(2) loop from the caller's buffer buf..buf+n |
+| `src-tl/net/sock.tl` | `sk_wait` | poll(2) syscall on sk_pfd |
+| `src-tl/net/sock.tl` | `sk_read_exact` | read(2) loop into the caller's buffer buf..buf+n |
+| `src-tl/net/sock.tl` | `sk_now_ms` | clock_gettime(2) syscall into sk_ts |
+| `src-tl/net/sock.tl` | `sk_random` | getrandom(2) loop into the caller's buffer buf..buf+n |
+| `src-tl/net/sock.tl` | `sk_sleep_ms` | nanosleep(2) syscall on sk_ts |
+| `src-tl/net/stream.tl` | `ns_tr_new` | call into crypto (transcript.tl) |
+| `src-tl/net/stream.tl` | `ns_tr_fork` | call into crypto (transcript.tl) |
+| `src-tl/net/stream.tl` | `ns_tr_commit` | call into crypto (transcript.tl) |
+| `src-tl/net/stream.tl` | `ns_tr_sum` | call into crypto (transcript.tl) |
+| `src-tl/net/stream.tl` | `ns_tr_noise` | call into crypto (transcript.tl) |
+| `src-tl/net/stream.tl` | `ns_ed_pub` | call into crypto (ed25519.tl) |
+| `src-tl/net/stream.tl` | `ns_ed_sign` | call into crypto (ed25519.tl) |
+| `src-tl/net/stream.tl` | `ns_ed_verify` | call into crypto (ed25519.tl) |
+| `src-tl/net/stream.tl` | `ns_x_base` | call into crypto (x25519.tl) |
+| `src-tl/net/stream.tl` | `ns_x` | call into crypto (x25519.tl) |
+| `src-tl/net/stream.tl` | `ns_cp_seal` | call into crypto (chacha20poly1305.tl) |
+| `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
 | `src-tl/node/pc.tl` | `np_rev` | raw store of the 4-byte selector into np_out, NP_OUTCAP bytes |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers pass the input buffer and an argument index |
