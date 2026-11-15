@@ -1,6 +1,7 @@
 // JSON in tl0, shared by tl-exec (state tests) and tl-store (vectors,
 // genesis). One strict RFC 8259 lexer (js_*) and a node tree over it (j_*).
-// Build after rt.tl (it prints with put and reads through rt's src).
+// Build after rt.tl and exec/span.tl (it prints with put, reads through rt's
+// src and reaches its buffers through span.tl's checked accessors).
 //
 // ---- lexer (js_*) ----
 // Input: stdin into an mmap'd buffer of up to JS_CAP (256 MiB) bytes.
@@ -15,10 +16,18 @@
 // no trailing commas, no NaN/Infinity, no leading zeros or '+', control
 // bytes below 0x20 must be escaped, strings must be valid UTF-8 (no
 // overlongs, no surrogates) and \u escapes may not leave lone surrogates.
+//
+// Checked: js_in and js_scratch are JS_CAP-byte mappings, read and written
+// through span.tl's accessors with (base, JS_CAP); the input is shorter than
+// JS_CAP (js_read_chunk), so every token offset is at most js_len < JS_CAP
+// and a decoded string (no longer than its raw bytes) at most JS_SMAX. The
+// guards that say so in the code never fire on any input.
 
 const JS_CAP = 268435456;     // input bytes (mmap'd), and decoded-string scratch
 const JS_STEPS = 268435457;
 const JS_DEPTH = 512;
+const JS_PMAX = 268435472;    // JS_CAP + 16: offsets a lookahead may form
+const JS_SMAX = 268435452;    // JS_CAP - 4: longest decoded string
 
 const JS_EOF = 0;
 const JS_LBRACE = 1;
@@ -34,22 +43,30 @@ const JS_FALSE = 10;
 const JS_NULL = 11;
 const JS_ERR = 12;
 
-var js_in: u64;     // input bytes (mmap'd, JS_CAP)
-var js_len: u64;
-var js_pos: u64;
+@range(140737488355328) var js_in: u64;     // input bytes (mmap'd, JS_CAP)
+@range(JS_CAP) var js_len: u64;
+@range(JS_CAP) var js_pos: u64;
 var js_tok: u64;
-var js_t0: u64;
-var js_s: u64;
-var js_e: u64;
+@range(JS_CAP) var js_t0: u64;
+@range(JS_CAP) var js_s: u64;
+@range(JS_CAP) var js_e: u64;
 // 1 when the current string token holds a backslash escape.
 var js_esc: u64;
 // JS_CAP bytes of mmap'd memory for decoded strings (decoded <= raw length).
-var js_scratch: u64;
+@range(140737488355328) var js_scratch: u64;
 var js_msg: [u8; 64];
 
-fn js_fail() -> u64 {
+@trusted("raw write(2) of js_msg[0..n] to stderr, n <= 64") @pre(n <= 64) fn js_ewrite(n: u64) -> u64 {
+    if n > 64 {
+        return 0;
+    }
+    write(2, js_msg, 0, n);
+    return 0;
+}
+
+// "json: error at byte p" on stderr, then exit 1.
+fn js_fail_at(p: u64) -> u64 {
     flush();
-    let m = 0;
     js_msg[0] = 'j';
     js_msg[1] = 's';
     js_msg[2] = 'o';
@@ -70,48 +87,67 @@ fn js_fail() -> u64 {
     js_msg[17] = 't';
     js_msg[18] = 'e';
     js_msg[19] = ' ';
-    m = 20;
-    let v = js_pos;
-    let d = 1;
-    while v / d >= 10 fuel 20 {
-        d = d * 10;
+    // n = the decimal digits of p (at most 20), written last digit first.
+    let n = 1;
+    let t = p / 10;
+    while n < 20 && t > 0 fuel 20 {
+        t = t / 10;
+        n = n + 1;
     }
-    while d > 0 fuel 20 {
-        js_msg[m] = '0' + (v / d) % 10;
-        m = m + 1;
-        d = d / 10;
+    let v = p;
+    let j = 0;
+    while j < n fuel 20 {
+        js_msg[19 + (n - j)] = '0' + v % 10;
+        v = v / 10;
+        j = j + 1;
     }
-    js_msg[m] = 10;
-    write(2, js_msg, 0, m + 1);
-    exit(1);
-    return 0;
+    js_msg[20 + n] = 10;
+    js_ewrite(21 + n);
+    return rt_fatal(1);
+}
+
+fn js_fail() -> u64 {
+    return js_fail_at(js_pos);
+}
+
+// One read(2) of stdin into rt.tl's src, appended to js_in; returns its
+// length, 0 at EOF.
+@trusted("raw read(2) into rt.tl's src, copied to js_in[js_len..js_len + r] with js_len + r < JS_CAP checked") fn js_read_chunk() -> u64 {
+    let r = read(0, src, 0, MAX_SRC);
+    if r == 0 {
+        return 0;
+    }
+    if r > MAX_SRC {
+        exit(2);
+    }
+    // r >= JS_CAP - js_len: full, the input may be longer than the buffer.
+    let nl = js_len + r;
+    if nl >= JS_CAP {
+        exit(3);
+    }
+    let p = js_in + js_len;
+    let i = 0;
+    while i < r fuel MAX_SRC {
+        store8(p + i, src[i]);
+        i = i + 1;
+    }
+    js_len = nl;
+    return r;
 }
 
 // All of stdin into js_in, through rt.tl's src as the read buffer.
 fn js_read_all() -> u64 {
     if js_in == 0 {
-        js_in = mmap(JS_CAP);
+        js_in = rt_mmap(JS_CAP);
     }
     js_len = 0;
-    while 1 fuel JS_STEPS {
-        let r = read(0, src, 0, MAX_SRC);
-        if r == 0 {
+    // Each chunk is at least a byte and js_len stays below JS_CAP.
+    let k = 0;
+    while k < JS_STEPS fuel JS_STEPS {
+        if js_read_chunk() == 0 {
             break;
         }
-        if r > MAX_SRC {
-            exit(2);
-        }
-        if r >= JS_CAP - js_len {
-            // Full: the input may be longer than the buffer.
-            exit(3);
-        }
-        let p = js_in + js_len;
-        let i = 0;
-        while i < r fuel MAX_SRC {
-            store8(p + i, src[i]);
-            i = i + 1;
-        }
-        js_len = js_len + r;
+        k = k + 1;
     }
     return 0;
 }
@@ -119,7 +155,7 @@ fn js_read_all() -> u64 {
 // The byte at i, or 256 past the end.
 fn js_at(i: u64) -> u64 {
     if i < js_len {
-        return load8(js_in + i);
+        return span_ld8(js_in, JS_CAP, i);
     }
     return 256;
 }
@@ -143,18 +179,15 @@ fn js_at(i: u64) -> u64 {
 }
 
 // The 4 hex digits at i as a value, or 65536 if one is not a hex digit.
-fn js_hex4(i: u64) -> u64 {
-    let v = 0;
-    let k = 0;
-    while k < 4 fuel 4 {
-        let h = js_hexval(js_at(i + k));
-        if h == 16 {
-            return 65536;
-        }
-        v = v * 16 + h;
-        k = k + 1;
+@pre(i <= JS_PMAX) fn js_hex4(i: u64) -> u64 {
+    let a = js_hexval(js_at(i));
+    let b = js_hexval(js_at(i + 1));
+    let c = js_hexval(js_at(i + 2));
+    let d = js_hexval(js_at(i + 3));
+    if a == 16 || b == 16 || c == 16 || d == 16 {
+        return 65536;
     }
-    return v;
+    return a * 4096 + b * 256 + c * 16 + d;
 }
 
 fn js_cont(i: u64, lo: u64, hi: u64) -> u64 {
@@ -163,7 +196,7 @@ fn js_cont(i: u64, lo: u64, hi: u64) -> u64 {
 }
 
 // Length of the well-formed UTF-8 sequence at i (lead byte >= 0x80), or 0.
-fn js_utf8_len(i: u64) -> u64 {
+@pre(i <= JS_PMAX) fn js_utf8_len(i: u64) -> u64 {
     let c = js_at(i);
     if c >= 194 && c <= 223 {
         if js_cont(i + 1, 128, 191) {
@@ -203,13 +236,23 @@ fn js_utf8_len(i: u64) -> u64 {
 }
 
 fn js_lex_str() -> u64 {
-    let i = js_pos + 1;
+    // js_pos is at the opening quote, inside the input.
+    if js_pos >= js_len {
+        js_fail();
+    }
+    let s = js_pos + 1;
+    let i = s;
     js_esc = 0;
-    while 1 fuel JS_STEPS {
+    // Each step moves i forward, and i < js_len < JS_CAP inside.
+    let st = 0;
+    while st < JS_STEPS fuel JS_STEPS {
+        st = st + 1;
+        if i >= js_len {
+            js_fail_at(i);
+        }
         let c = js_at(i);
-        if c == 256 || c < 32 {
-            js_pos = i;
-            js_fail();
+        if c < 32 {
+            js_fail_at(i);
         }
         if c == 34 {
             break;
@@ -222,35 +265,34 @@ fn js_lex_str() -> u64 {
             } else if e == 'u' {
                 let u = js_hex4(i + 2);
                 if u == 65536 || (u >= 56320 && u <= 57343) {
-                    js_pos = i;
-                    js_fail();
+                    js_fail_at(i);
                 }
                 if u >= 55296 && u <= 56319 {
                     let w = js_hex4(i + 8);
                     if js_at(i + 6) != 92 || js_at(i + 7) != 'u' || w < 56320 || w > 57343 {
-                        js_pos = i;
-                        js_fail();
+                        js_fail_at(i);
                     }
                     i = i + 12;
                 } else {
                     i = i + 6;
                 }
             } else {
-                js_pos = i;
-                js_fail();
+                js_fail_at(i);
             }
         } else if c < 128 {
             i = i + 1;
         } else {
             let n = js_utf8_len(i);
             if n == 0 {
-                js_pos = i;
-                js_fail();
+                js_fail_at(i);
             }
             i = i + n;
         }
     }
-    js_s = js_pos + 1;
+    if i >= js_len {
+        js_fail_at(i);
+    }
+    js_s = s;
     js_e = i;
     js_pos = i + 1;
     js_tok = JS_STR;
@@ -258,42 +300,45 @@ fn js_lex_str() -> u64 {
 }
 
 fn js_lex_num() -> u64 {
+    // js_at is 256 past the end, so i < js_len before each step changes
+    // nothing.
     let i = js_pos;
-    if js_at(i) == '-' {
+    if i < js_len && js_at(i) == '-' {
         i = i + 1;
     }
-    if js_at(i) == '0' {
+    if i < js_len && js_at(i) == '0' {
         i = i + 1;
-    } else if js_at(i) >= '1' && js_at(i) <= '9' {
-        while js_digit(js_at(i)) fuel JS_STEPS {
+    } else if i < js_len && js_at(i) >= '1' && js_at(i) <= '9' {
+        while i < js_len && js_digit(js_at(i)) fuel JS_STEPS {
             i = i + 1;
         }
     } else {
-        js_pos = i;
-        js_fail();
+        js_fail_at(i);
     }
-    if js_at(i) == '.' {
+    if i < js_len && js_at(i) == '.' {
         i = i + 1;
         if !js_digit(js_at(i)) {
-            js_pos = i;
-            js_fail();
+            js_fail_at(i);
         }
-        while js_digit(js_at(i)) fuel JS_STEPS {
+        while i < js_len && js_digit(js_at(i)) fuel JS_STEPS {
             i = i + 1;
         }
     }
-    if js_at(i) == 'e' || js_at(i) == 'E' {
+    if i < js_len && (js_at(i) == 'e' || js_at(i) == 'E') {
         i = i + 1;
-        if js_at(i) == '+' || js_at(i) == '-' {
+        if i < js_len && (js_at(i) == '+' || js_at(i) == '-') {
             i = i + 1;
         }
         if !js_digit(js_at(i)) {
-            js_pos = i;
-            js_fail();
+            js_fail_at(i);
         }
-        while js_digit(js_at(i)) fuel JS_STEPS {
+        while i < js_len && js_digit(js_at(i)) fuel JS_STEPS {
             i = i + 1;
         }
+    }
+    // Every byte i moved past matched, so i <= js_len.
+    if i > js_len {
+        js_fail_at(i);
     }
     js_s = js_pos;
     js_e = i;
@@ -303,7 +348,7 @@ fn js_lex_num() -> u64 {
 }
 
 // The literal of n (4 or 5) bytes a b c d e at js_pos, as token t.
-fn js_lex_lit(t: u64, n: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 {
+@pre(n <= 5) fn js_lex_lit(t: u64, n: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 {
     let p = js_pos;
     if js_at(p) != a || js_at(p + 1) != b || js_at(p + 2) != c || js_at(p + 3) != d {
         js_fail();
@@ -311,37 +356,48 @@ fn js_lex_lit(t: u64, n: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 {
     if n == 5 && js_at(p + 4) != e {
         js_fail();
     }
+    // The n bytes matched, so they lie inside the input.
+    let q = p + n;
+    if q > js_len {
+        js_fail();
+    }
     js_s = p;
-    js_e = p + n;
-    js_pos = p + n;
+    js_e = q;
+    js_pos = q;
     js_tok = t;
     return 0;
 }
 
 fn js_punct(t: u64) -> u64 {
-    js_s = js_pos;
-    js_e = js_pos + 1;
-    js_pos = js_pos + 1;
+    let p = js_pos;
+    if p >= js_len {
+        js_fail();
+    }
+    js_s = p;
+    js_e = p + 1;
+    js_pos = p + 1;
     js_tok = t;
     return 0;
 }
 
 fn js_next() -> u64 {
-    while js_pos < js_len fuel JS_STEPS {
-        let w = load8(js_in + js_pos);
+    let p = js_pos;
+    while p < js_len fuel JS_STEPS {
+        let w = span_ld8(js_in, JS_CAP, p);
         if w != 32 && w != 9 && w != 10 && w != 13 {
             break;
         }
-        js_pos = js_pos + 1;
+        p = p + 1;
     }
-    js_t0 = js_pos;
-    if js_pos >= js_len {
-        js_s = js_pos;
-        js_e = js_pos;
+    js_pos = p;
+    js_t0 = p;
+    if p >= js_len {
+        js_s = p;
+        js_e = p;
         js_tok = JS_EOF;
         return 0;
     }
-    let c = load8(js_in + js_pos);
+    let c = span_ld8(js_in, JS_CAP, p);
     if c == '{' {
         return js_punct(JS_LBRACE);
     }
@@ -384,7 +440,7 @@ fn js_next() -> u64 {
 fn js_init() -> u64 {
     js_read_all();
     if js_scratch == 0 {
-        js_scratch = mmap(JS_CAP);
+        js_scratch = rt_mmap(JS_CAP);
     }
     js_pos = 0;
     js_next();
@@ -392,7 +448,7 @@ fn js_init() -> u64 {
 }
 
 // Re-lexes from byte p (a js_t0 saved earlier).
-fn js_seek(p: u64) -> u64 {
+@pre(p <= JS_CAP) fn js_seek(p: u64) -> u64 {
     js_pos = p;
     js_next();
     return 0;
@@ -401,59 +457,67 @@ fn js_seek(p: u64) -> u64 {
 // Requires token t and moves past it.
 fn js_want(t: u64) -> u64 {
     if js_tok != t {
-        js_pos = js_t0;
-        js_fail();
+        js_fail_at(js_t0);
     }
     js_next();
     return 0;
 }
 
-// cp as UTF-8 at dst; returns its length.
-fn js_put_utf8(dst: u64, cp: u64) -> u64 {
+// cp as UTF-8 at js_scratch[o..]; returns its length.
+@pre(o <= JS_SMAX) fn js_put_utf8(o: u64, cp: u64) -> u64 {
     if cp < 128 {
-        store8(dst, cp);
+        span_st8(js_scratch, JS_CAP, o, cp);
         return 1;
     }
     if cp < 2048 {
-        store8(dst, 192 | (cp >> 6));
-        store8(dst + 1, 128 | (cp & 63));
+        span_st8(js_scratch, JS_CAP, o, (192 | (cp >> 6)) & 255);
+        span_st8(js_scratch, JS_CAP, o + 1, 128 | (cp & 63));
         return 2;
     }
     if cp < 65536 {
-        store8(dst, 224 | (cp >> 12));
-        store8(dst + 1, 128 | ((cp >> 6) & 63));
-        store8(dst + 2, 128 | (cp & 63));
+        span_st8(js_scratch, JS_CAP, o, (224 | (cp >> 12)) & 255);
+        span_st8(js_scratch, JS_CAP, o + 1, 128 | ((cp >> 6) & 63));
+        span_st8(js_scratch, JS_CAP, o + 2, 128 | (cp & 63));
         return 3;
     }
-    store8(dst, 240 | (cp >> 18));
-    store8(dst + 1, 128 | ((cp >> 12) & 63));
-    store8(dst + 2, 128 | ((cp >> 6) & 63));
-    store8(dst + 3, 128 | (cp & 63));
+    span_st8(js_scratch, JS_CAP, o, (240 | (cp >> 18)) & 255);
+    span_st8(js_scratch, JS_CAP, o + 1, 128 | ((cp >> 12) & 63));
+    span_st8(js_scratch, JS_CAP, o + 2, 128 | ((cp >> 6) & 63));
+    span_st8(js_scratch, JS_CAP, o + 3, 128 | (cp & 63));
     return 4;
 }
 
 // Decodes the current string token (already validated by js_lex_str) into
-// dst; returns the decoded length in bytes.
-fn js_str_decode(dst: u64) -> u64 {
+// js_scratch; returns the decoded length in bytes.
+fn js_str_decode() -> u64 {
     let i = js_s;
     let n = 0;
-    while i < js_e fuel JS_STEPS {
-        let c = load8(js_in + i);
+    // Each step moves i forward; n <= i - js_s, so n stays below JS_SMAX.
+    let st = 0;
+    while st < JS_STEPS && i < js_e fuel JS_STEPS {
+        st = st + 1;
+        if n > JS_SMAX {
+            js_fail_at(i);
+        }
+        let c = js_at(i) & 255;
         if c != 92 {
-            store8(dst + n, c);
+            span_st8(js_scratch, JS_CAP, n, c);
             n = n + 1;
             i = i + 1;
         } else {
-            let e = load8(js_in + i + 1);
+            let e = js_at(i + 1) & 255;
             if e == 'u' {
                 let cp = js_hex4(i + 2);
                 i = i + 6;
                 if cp >= 55296 && cp <= 56319 {
                     let lo = js_hex4(i + 2);
                     i = i + 6;
+                    if lo < 56320 {
+                        js_fail_at(i);
+                    }
                     cp = 65536 + ((cp - 55296) << 10) + (lo - 56320);
                 }
-                n = n + js_put_utf8(dst + n, cp);
+                n = n + js_put_utf8(n, cp);
             } else {
                 let b = e;
                 if e == 'b' {
@@ -467,7 +531,7 @@ fn js_str_decode(dst: u64) -> u64 {
                 } else if e == 't' {
                     b = 9;
                 }
-                store8(dst + n, b);
+                span_st8(js_scratch, JS_CAP, n, b & 255);
                 n = n + 1;
                 i = i + 2;
             }
@@ -478,16 +542,20 @@ fn js_str_decode(dst: u64) -> u64 {
 
 // Decodes the current string into js_scratch; returns its length.
 fn js_str() -> u64 {
-    return js_str_decode(js_scratch);
+    let n = js_str_decode();
+    if n > JS_SMAX {
+        js_fail();
+    }
+    return n;
 }
 
 // 1 if the current string token decodes to the n (<= 8) bytes packed
 // little-endian in w.
-fn js_str_is(n: u64, w: u64) -> u64 {
+@pre(n <= 8) fn js_str_is(n: u64, w: u64) -> u64 {
     if js_tok != JS_STR {
         return 0;
     }
-    if js_esc == 0 && js_e - js_s != n {
+    if js_esc == 0 && js_e != js_s + n {
         return 0;
     }
     let m = js_str();
@@ -496,7 +564,7 @@ fn js_str_is(n: u64, w: u64) -> u64 {
     }
     let k = 0;
     while k < n fuel 8 {
-        if load8(js_scratch + k) != (w >> (8 * k)) & 255 {
+        if span_ld8(js_scratch, JS_CAP, k) != (w >> (8 * k)) & 255 {
             return 0;
         }
         k = k + 1;
@@ -509,58 +577,79 @@ fn js_str_is(n: u64, w: u64) -> u64 {
     return a | (b << 8) | (c << 16) | (d << 24) | (e << 32) | (f << 40) | (g << 48) | (h << 56);
 }
 
-fn js_skip(d: u64) -> u64 {
-    if d > JS_DEPTH {
-        js_pos = js_t0;
-        js_fail();
-    }
-    let t = js_tok;
-    if t == JS_STR || t == JS_NUM || t == JS_TRUE || t == JS_FALSE || t == JS_NULL {
-        js_next();
-        return 0;
-    }
-    if t == JS_LBRACK {
-        js_next();
-        if js_tok == JS_RBRACK {
-            js_next();
-            return 0;
-        }
-        while 1 fuel JS_STEPS {
-            js_skip(d + 1);
-            if js_tok == JS_COMMA {
-                js_next();
-                continue;
-            }
-            js_want(JS_RBRACK);
-            return 0;
-        }
-    }
-    if t == JS_LBRACE {
-        js_next();
-        if js_tok == JS_RBRACE {
-            js_next();
-            return 0;
-        }
-        while 1 fuel JS_STEPS {
-            js_want(JS_STR);
-            js_want(JS_COLON);
-            js_skip(d + 1);
-            if js_tok == JS_COMMA {
-                js_next();
-                continue;
-            }
-            js_want(JS_RBRACE);
-            return 0;
-        }
-    }
-    js_pos = js_t0;
-    js_fail();
-    return 0;
-}
+// The frames js_skip_value has open: JS_LBRACK or JS_LBRACE, one per level.
+var js_fk: [u8; 520];
 
-// Skips the whole value starting at the current token.
+// Skips the whole value starting at the current token: the walk of the
+// old recursive skip with its open containers in js_fk, so a value more
+// than JS_DEPTH deep fails at the same token.
 fn js_skip_value() -> u64 {
-    return js_skip(0);
+    // d = containers open around the value at js_tok.
+    let d = 0;
+    let st = 0;
+    while st < JS_STEPS fuel JS_STEPS {
+        st = st + 1;
+        if d > JS_DEPTH {
+            js_fail_at(js_t0);
+        }
+        let t = js_tok;
+        let done = 0;
+        if t == JS_STR || t == JS_NUM || t == JS_TRUE || t == JS_FALSE || t == JS_NULL {
+            js_next();
+            done = 1;
+        } else if t == JS_LBRACK {
+            js_next();
+            if js_tok == JS_RBRACK {
+                js_next();
+                done = 1;
+            } else {
+                js_fk[d] = JS_LBRACK;
+                d = d + 1;
+            }
+        } else if t == JS_LBRACE {
+            js_next();
+            if js_tok == JS_RBRACE {
+                js_next();
+                done = 1;
+            } else {
+                js_fk[d] = JS_LBRACE;
+                d = d + 1;
+                js_want(JS_STR);
+                js_want(JS_COLON);
+            }
+        } else {
+            js_fail_at(js_t0);
+        }
+        // A value ended: a comma starts the next one in its container, else
+        // the container closes and has ended too.
+        let k = 0;
+        while done == 1 && k < 600 fuel 600 {
+            k = k + 1;
+            if d == 0 {
+                return 0;
+            }
+            if d > 513 {
+                js_fail_at(js_t0);
+            }
+            let pk = js_fk[d - 1];
+            if js_tok == JS_COMMA {
+                js_next();
+                if pk == JS_LBRACE {
+                    js_want(JS_STR);
+                    js_want(JS_COLON);
+                }
+                done = 0;
+            } else {
+                if pk == JS_LBRACE {
+                    js_want(JS_RBRACE);
+                } else {
+                    js_want(JS_RBRACK);
+                }
+                d = d - 1;
+            }
+        }
+    }
+    return 0;
 }
 
 // Requires the end of input after the top-level value.
@@ -569,10 +658,10 @@ fn js_end() -> u64 {
 }
 
 // Prints the raw bytes s..e of the input.
-fn js_put_raw(s: u64, e: u64) -> u64 {
+@pre(e <= JS_CAP) fn js_put_raw(s: u64, e: u64) -> u64 {
     let i = s;
     while i < e fuel JS_STEPS {
-        put(load8(js_in + i));
+        put(span_ld8(js_in, JS_CAP, i));
         i = i + 1;
     }
     return 0;
@@ -602,36 +691,35 @@ fn js_put_raw(s: u64, e: u64) -> u64 {
 const JS_NUMB = 64;
 var js_num: [u8; JS_NUMB];
 
-// js_num = the n decimal digits at addr; fails on a non-digit or on a value
-// of 2^256 or more.
-fn js_dec(addr: u64, n: u64) -> u64 {
+// js_num = the n decimal digits at js_scratch[o..]; fails on a non-digit or
+// on a value of 2^256 or more.
+@pre(o <= 2 && n <= JS_SMAX) fn js_dec(o: u64, n: u64) -> u64 {
     let i = 0;
     while i < JS_NUMB fuel JS_NUMB {
         js_num[i] = 0;
         i = i + 1;
     }
     if n == 0 {
-        js_pos = js_t0;
-        js_fail();
+        js_fail_at(js_t0);
     }
     let k = 0;
     while k < n fuel JS_STEPS {
-        let c = load8(addr + k);
-        if !js_digit(c) {
-            js_pos = js_t0;
-            js_fail();
+        let c = span_ld8(js_scratch, JS_CAP, o + k);
+        if c < '0' || c > '9' {
+            js_fail_at(js_t0);
         }
-        let carry = c - '0';
-        let j = JS_NUMB;
-        while j > 0 fuel JS_NUMB {
-            j = j - 1;
+        // js_num = js_num * 10 + c, from the last byte up; a carry is at most 10.
+        let carry = (c - '0') & 15;
+        let q = 0;
+        while q < JS_NUMB fuel JS_NUMB {
+            let j = JS_NUMB - 1 - q;
             let v = js_num[j] * 10 + carry;
             js_num[j] = v & 255;
-            carry = v >> 8;
+            carry = (v >> 8) & 15;
+            q = q + 1;
         }
         if carry != 0 {
-            js_pos = js_t0;
-            js_fail();
+            js_fail_at(js_t0);
         }
         k = k + 1;
     }
@@ -655,7 +743,7 @@ fn js_dec(addr: u64, n: u64) -> u64 {
 }
 
 // The n bytes at addr as hex, '-' when n is 0.
-fn js_put_bytes(addr: u64, n: u64) -> u64 {
+@span(addr, n) @pre(n <= JS_CAP) fn js_put_bytes(addr: u64, n: u64) -> u64 {
     if n == 0 {
         put('-');
     }
@@ -667,42 +755,55 @@ fn js_put_bytes(addr: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Checks that the n bytes at addr are hex digits.
-fn js_check_hex(addr: u64, n: u64) -> u64 {
+// js_scratch[0..n] as hex, '-' when n is 0.
+@pre(n <= JS_CAP) fn js_put_scratch(n: u64) -> u64 {
+    if n == 0 {
+        put('-');
+    }
     let k = 0;
     while k < n fuel JS_STEPS {
-        if js_hexval(load8(addr + k)) == 16 {
-            js_pos = js_t0;
-            js_fail();
+        js_put_hex(span_ld8(js_scratch, JS_CAP, k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Checks that the n bytes at js_scratch[o..] are hex digits.
+@pre(o <= 2 && n <= JS_SMAX) fn js_check_hex(o: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel JS_STEPS {
+        if js_hexval(span_ld8(js_scratch, JS_CAP, o + k)) == 16 {
+            js_fail_at(js_t0);
         }
         k = k + 1;
     }
     return 0;
 }
 
-// Prints the n hex digits at addr in lowercase; with pad > 0, left-padded
-// with zeros to pad digits (failing if longer, after dropping leading
-// zeros); with min = 1, leading zero bytes dropped. An odd count gets a
-// leading 0. Prints '-' for an empty result.
-fn js_put_hexdigits(addr: u64, n: u64, pad: u64, min: u64) -> u64 {
-    js_check_hex(addr, n);
-    let a = addr;
+// Prints the n hex digits at js_scratch[o..] in lowercase; with pad > 0,
+// left-padded with zeros to pad digits (failing if longer, after dropping
+// leading zeros); with min = 1, leading zero bytes dropped. An odd count
+// gets a leading 0. Prints '-' for an empty result.
+@pre(o <= 2 && n <= JS_SMAX && pad <= JS_CAP) fn js_put_hexdigits(o: u64, n: u64, pad: u64, min: u64) -> u64 {
+    js_check_hex(o, n);
+    // The digits left are k..n, m = n - k of them.
+    let k = 0;
     let m = n;
     if pad > 0 || min == 1 {
-        while m > 0 && load8(a) == '0' fuel JS_STEPS {
-            a = a + 1;
+        while k < n && m > 0 && span_ld8(js_scratch, JS_CAP, o + k) == '0' fuel JS_STEPS {
+            k = k + 1;
             m = m - 1;
         }
     }
     if pad > 0 {
         if m > pad {
-            js_pos = js_t0;
-            js_fail();
+            js_fail_at(js_t0);
         }
         let z = pad - m;
-        while z > 0 fuel JS_STEPS {
+        let q = 0;
+        while q < z fuel JS_STEPS {
             put('0');
-            z = z - 1;
+            q = q + 1;
         }
     } else if m == 0 {
         put('-');
@@ -710,84 +811,89 @@ fn js_put_hexdigits(addr: u64, n: u64, pad: u64, min: u64) -> u64 {
     } else if m % 2 == 1 {
         put('0');
     }
-    let k = 0;
-    while k < m fuel JS_STEPS {
-        let h = js_hexval(load8(a + k));
+    let j = k;
+    while j < n fuel JS_STEPS {
+        let h = js_hexval(span_ld8(js_scratch, JS_CAP, o + j));
         if h < 10 {
             put('0' + h);
         } else {
             put('a' + h - 10);
         }
-        k = k + 1;
+        j = j + 1;
     }
     return 0;
 }
 
 // 1 if the decoded string at js_scratch (length n) starts with 0x or 0X.
 fn js_has_0x(n: u64) -> u64 {
-    return n >= 2 && load8(js_scratch) == '0' && (load8(js_scratch + 1) == 'x' || load8(js_scratch + 1) == 'X');
+    return n >= 2 && span_ld8(js_scratch, JS_CAP, 0) == '0' && (span_ld8(js_scratch, JS_CAP, 1) == 'x' || span_ld8(js_scratch, JS_CAP, 1) == 'X');
 }
 
 // The current string token as bytes in hex: a 0x-prefixed string is hex
 // (odd length left-padded), any other string is its own bytes.
 fn js_put_data() -> u64 {
     if js_tok != JS_STR {
-        js_pos = js_t0;
-        js_fail();
+        js_fail_at(js_t0);
     }
     let n = js_str();
-    if js_has_0x(n) {
-        return js_put_hexdigits(js_scratch + 2, n - 2, 0, 0);
+    if n >= 2 && js_has_0x(n) {
+        return js_put_hexdigits(2, n - 2, 0, 0);
     }
-    return js_put_bytes(js_scratch, n);
+    return js_put_scratch(n);
 }
 
 // The current string token as hex digits (0x optional), left-padded to pad
 // digits (pad > 0) or minimal (pad = 0).
-fn js_put_hexfield(pad: u64) -> u64 {
+@pre(pad <= JS_CAP) fn js_put_hexfield(pad: u64) -> u64 {
     if js_tok != JS_STR {
-        js_pos = js_t0;
-        js_fail();
+        js_fail_at(js_t0);
     }
     let n = js_str();
-    if js_has_0x(n) {
-        return js_put_hexdigits(js_scratch + 2, n - 2, pad, 1);
+    if n >= 2 && js_has_0x(n) {
+        return js_put_hexdigits(2, n - 2, pad, 1);
     }
-    return js_put_hexdigits(js_scratch, n, pad, 1);
+    return js_put_hexdigits(0, n, pad, 1);
 }
 
 // Copies the raw bytes of the current token into js_scratch; returns n.
 fn js_raw_to_scratch() -> u64 {
+    let s = js_s;
+    let e = js_e;
+    if s > e {
+        js_fail();
+    }
+    let n = e - s;
     let k = 0;
-    while js_s + k < js_e fuel JS_STEPS {
-        store8(js_scratch + k, load8(js_in + js_s + k));
+    while k < n fuel JS_STEPS {
+        span_st8(js_scratch, JS_CAP, k, js_at(s + k) & 255);
         k = k + 1;
     }
-    return js_e - js_s;
+    return n;
 }
 
 // A quantity (a JSON integer, a "0x" hex string or a decimal string; skip
 // leading chars with off, e.g. 1 for RLPTests' "#123") as minimal
 // big-endian hex, '-' for zero.
-fn js_put_quantity(off: u64) -> u64 {
+@pre(off <= 2) fn js_put_quantity(off: u64) -> u64 {
     if js_tok == JS_NUM {
         let n = js_raw_to_scratch();
-        js_dec(js_scratch, n);
+        if n > JS_SMAX {
+            js_fail();
+        }
+        js_dec(0, n);
         return js_put_num();
     }
     if js_tok != JS_STR {
-        js_pos = js_t0;
-        js_fail();
+        js_fail_at(js_t0);
     }
     let n = js_str();
     if n < off {
-        js_pos = js_t0;
-        js_fail();
+        js_fail_at(js_t0);
     }
-    if js_has_0x(n) {
-        return js_put_hexdigits(js_scratch + 2, n - 2, 0, 1);
+    if n >= 2 && js_has_0x(n) {
+        return js_put_hexdigits(2, n - 2, 0, 1);
     }
-    js_dec(js_scratch + off, n - off);
+    js_dec(off, n - off);
     return js_put_num();
 }
 
@@ -795,14 +901,13 @@ fn js_put_quantity(off: u64) -> u64 {
 // leading bytes dropped, an odd count left-padded, '-' when empty.
 fn js_put_hexstr() -> u64 {
     if js_tok != JS_STR {
-        js_pos = js_t0;
-        js_fail();
+        js_fail_at(js_t0);
     }
     let n = js_str();
-    if js_has_0x(n) {
-        return js_put_hexdigits(js_scratch + 2, n - 2, 0, 0);
+    if n >= 2 && js_has_0x(n) {
+        return js_put_hexdigits(2, n - 2, 0, 0);
     }
-    return js_put_hexdigits(js_scratch, n, 0, 0);
+    return js_put_hexdigits(0, n, 0, 0);
 }
 
 // The current string token decoded, as text.
@@ -810,7 +915,7 @@ fn js_put_text() -> u64 {
     let n = js_str();
     let k = 0;
     while k < n fuel JS_STEPS {
-        put(load8(js_scratch + k));
+        put(span_ld8(js_scratch, JS_CAP, k));
         k = k + 1;
     }
     return 0;
@@ -850,15 +955,15 @@ const J_STACK_CAP = 16777216;    // child ids pending in open containers
 const J_DEPTH = 512;
 const J_NAMES = 256;
 
-var j_in: u64;      // input bytes (js_in once read)
-var j_n: u64;       // input length
-var j_nodes: u64;   // node table (address)
+@range(140737488355328) var j_in: u64;      // input bytes (js_in once read)
+@range(JS_CAP) var j_n: u64;       // input length
+@range(140737488355328) var j_nodes: u64;   // node table (address)
 @capacity(J_NODE_CAP, fatal) var j_count: u64;
-var j_stk: u64;     // pending child ids (address)
+@range(140737488355328) var j_stk: u64;     // pending child ids (address)
 @capacity(J_STACK_CAP, fatal) var j_sp: u64;
 var j_kaddr: [u64; J_NAMES];
 var j_klen: [u64; J_NAMES];
-var j_nk: u64;
+@capacity(J_NAMES, fatal) var j_nk: u64;
 var j_msgs: [u8; 256] = "unexpected end|unexpected byte|bad string|bad number|bad literal|too deep|too many nodes|input too large|read failed|trailing bytes|not hex|too long|not a node";
 
 const JE_EOF = 0;
@@ -885,7 +990,10 @@ fn j_put_msg(k: u64) -> u64 {
             break;
         }
         if c == '|' {
-            n = n + 1;
+            // At most 12 separators.
+            if n < 256 {
+                n = n + 1;
+            }
         } else if n == k {
             put(c);
         }
@@ -907,13 +1015,16 @@ fn j_fail(what: u64, at: u64) -> u64 {
     put_num(at);
     put('\n');
     flush();
-    exit(2);
-    return 0;
+    return rt_fatal(2);
+}
+
+@trusted("arena_alloc halts when the arena is full") fn j_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
 }
 
 fn j_init() -> u64 {
-    j_nodes = mmap(J_NODE_CAP * 32);
-    j_stk = mmap(J_STACK_CAP * 8);
+    j_nodes = rt_mmap(J_NODE_CAP * 32);
+    j_stk = rt_mmap(J_STACK_CAP * 8);
     j_count = 1;
     j_sp = 0;
     j_nk = 0;
@@ -934,10 +1045,10 @@ fn j_new(kind: u64, a: u64, b: u64) -> u64 {
     }
     let id = j_count;
     let p = j_nodes + id * 32;
-    store64(p, kind);
-    store64(p + 8, a);
-    store64(p + 16, b);
-    store64(p + 24, 0);
+    span_st64(p, 4, 0, kind);
+    span_st64(p, 4, 1, a);
+    span_st64(p, 4, 2, b);
+    span_st64(p, 4, 3, 0);
     j_count = j_count + 1;
     return id;
 }
@@ -946,7 +1057,7 @@ fn j_push(id: u64) -> u64 {
     if j_sp == J_STACK_CAP {
         j_fail(JE_NODES, js_pos);
     }
-    store64(j_stk + j_sp * 8, id);
+    span_st64(j_stk, J_STACK_CAP, j_sp, id);
     j_sp = j_sp + 1;
     return 0;
 }
@@ -957,72 +1068,28 @@ fn j_pop_to(base: u64) -> u64 {
         j_fail(JE_NODES, js_pos);
     }
     let n = j_sp - base;
-    let arr = arena_alloc(n * 8 + 8);
+    let arr = j_alloc(n * 8 + 8);
+    let from = j_stk + base * 8;
     let i = 0;
     while i < n fuel J_STACK_CAP {
-        store64(arr + i * 8, load64(j_stk + (base + i) * 8));
+        span_st64(arr, n, i, span_ld64(from, n, i));
         i = i + 1;
     }
     j_sp = base;
     return arr;
 }
 
-// The value at the lexer's current token (js_tok); leaves the lexer at the
-// token after it. Strings keep their raw bytes (escapes as written).
-fn j_value(depth: u64) -> u64 {
-    if depth > J_DEPTH {
-        j_fail(JE_DEEP, js_t0);
-    }
-    let t = js_tok;
-    let id = 0;
-    if t == JS_STR {
-        id = j_new(J_STR, js_s, js_e);
-    } else if t == JS_NUM {
-        id = j_new(J_NUM, js_s, js_e);
-    } else if t == JS_TRUE {
-        id = j_new(J_TRUE, 0, 0);
-    } else if t == JS_FALSE {
-        id = j_new(J_FALSE, 0, 0);
-    } else if t == JS_NULL {
-        id = j_new(J_NULL, 0, 0);
-    }
-    if id != 0 {
-        js_next();
-        return id;
-    }
-    if t != JS_LBRACE && t != JS_LBRACK {
-        js_pos = js_t0;
-        js_fail();
-    }
-    let kind = J_OBJ;
-    let close = JS_RBRACE;
-    if t == JS_LBRACK {
-        kind = J_ARR;
-        close = JS_RBRACK;
-    }
-    js_next();
-    let base = j_sp;
-    if js_tok == close {
-        js_next();
-    } else {
-        while 1 fuel J_STEPS {
-            if kind == J_OBJ {
-                if js_tok != JS_STR {
-                    js_pos = js_t0;
-                    js_fail();
-                }
-                j_push(j_new(J_STR, js_s, js_e));
-                js_next();
-                js_want(JS_COLON);
-            }
-            j_push(j_value(depth + 1));
-            if js_tok == JS_COMMA {
-                js_next();
-            } else {
-                js_want(close);
-                break;
-            }
-        }
+// The containers j_value has open: kind (J_OBJ or J_ARR) and the j_sp of
+// their first child, one per level.
+const J_FRAMES = 513;
+var j_fk: [u8; J_FRAMES];
+var j_fb: [u64; J_FRAMES];
+
+// A container of kind closed: its children pushed since base, popped into
+// its node.
+fn j_close(kind: u64, base: u64) -> u64 {
+    if base > j_sp {
+        j_fail(JE_NODES, js_pos);
     }
     let n = j_sp - base;
     let arr = j_pop_to(base);
@@ -1032,80 +1099,216 @@ fn j_value(depth: u64) -> u64 {
     return j_new(kind, n, arr);
 }
 
+// An object member's key and colon, pushed as a J_STR node.
+fn j_key_start() -> u64 {
+    if js_tok != JS_STR {
+        js_fail_at(js_t0);
+    }
+    j_push(j_new(J_STR, js_s, js_e));
+    js_next();
+    js_want(JS_COLON);
+    return 0;
+}
+
+// The value at the lexer's current token (js_tok); leaves the lexer at the
+// token after it. Strings keep their raw bytes (escapes as written). The
+// walk of the old recursive reader with its open containers in j_fk/j_fb:
+// nodes are made in the same order, and a value deeper than J_DEPTH fails
+// at the same token.
+fn j_value() -> u64 {
+    // d = containers open around the value at js_tok.
+    let d = 0;
+    let st = 0;
+    while st < J_STEPS fuel J_STEPS {
+        st = st + 1;
+        if d > J_DEPTH {
+            j_fail(JE_DEEP, js_t0);
+        }
+        let t = js_tok;
+        let id = 0;
+        if t == JS_STR {
+            id = j_new(J_STR, js_s, js_e);
+        } else if t == JS_NUM {
+            id = j_new(J_NUM, js_s, js_e);
+        } else if t == JS_TRUE {
+            id = j_new(J_TRUE, 0, 0);
+        } else if t == JS_FALSE {
+            id = j_new(J_FALSE, 0, 0);
+        } else if t == JS_NULL {
+            id = j_new(J_NULL, 0, 0);
+        }
+        if id != 0 {
+            js_next();
+        } else {
+            if t != JS_LBRACE && t != JS_LBRACK {
+                js_fail_at(js_t0);
+            }
+            let kind = J_OBJ;
+            let close = JS_RBRACE;
+            if t == JS_LBRACK {
+                kind = J_ARR;
+                close = JS_RBRACK;
+            }
+            js_next();
+            let base = j_sp;
+            if js_tok == close {
+                js_next();
+                id = j_close(kind, base);
+            } else {
+                j_fk[d] = kind & 255;
+                j_fb[d] = base;
+                d = d + 1;
+                if kind == J_OBJ {
+                    j_key_start();
+                }
+            }
+        }
+        // Value id ended: it is the root, or a child of the innermost open
+        // container, after which a comma starts the next child, else the
+        // container closes and has ended too.
+        let k = 0;
+        while id != 0 && k < 600 fuel 600 {
+            k = k + 1;
+            if d == 0 {
+                return id;
+            }
+            if d > J_FRAMES {
+                j_fail(JE_DEEP, js_t0);
+            }
+            j_push(id);
+            let pk = j_fk[d - 1];
+            if js_tok == JS_COMMA {
+                js_next();
+                if pk == J_OBJ {
+                    j_key_start();
+                }
+                id = 0;
+            } else {
+                if pk == J_OBJ {
+                    js_want(JS_RBRACE);
+                } else {
+                    js_want(JS_RBRACK);
+                }
+                d = d - 1;
+                id = j_close(pk, j_fb[d]);
+            }
+        }
+    }
+    return 0;
+}
+
 // Parses all of the input (j_read_stdin first); returns the root node.
 fn j_parse() -> u64 {
     if js_scratch == 0 {
-        js_scratch = mmap(JS_CAP);
+        js_scratch = rt_mmap(JS_CAP);
     }
     js_pos = 0;
     js_next();
-    let root = j_value(0);
+    let root = j_value();
     js_end();
     return root;
 }
 
-@trusted("node-table address; halts through j_fail on an id outside the table") fn j_node(n: u64) -> u64 {
+// The address of node n's 4 words; halts through j_fail on an id outside
+// the table.
+fn j_node(n: u64) -> u64 {
     if n == 0 || n >= j_count {
         j_fail(JE_NODE, n);
     }
     return j_nodes + n * 32;
 }
 
-@trusted("raw node-table load of a node id j_node checks") fn j_kind(n: u64) -> u64 {
+fn j_kind(n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    return load64(j_node(n));
+    return span_ld64(j_node(n), 4, 0);
 }
 
 // Elements of an array, pairs of an object, bytes of a string; else 0.
-@trusted("raw node-table load of a node id j_node checks") fn j_len(n: u64) -> u64 {
+// (A string lies inside the input and a container's children on the
+// stack, so the guards never fire.)
+fn j_len(n: u64) -> u64 {
     let k = j_kind(n);
     if k == J_OBJ || k == J_ARR {
-        return load64(j_node(n) + 8);
+        let c = span_ld64(j_node(n), 4, 1);
+        if c > J_STACK_CAP {
+            j_fail(JE_NODE, n);
+        }
+        return c;
     }
     if k == J_STR {
         let p = j_node(n);
-        return load64(p + 16) - load64(p + 8);
+        let s = span_ld64(p, 4, 1);
+        let e = span_ld64(p, 4, 2);
+        if s > e || e > JS_CAP {
+            j_fail(JE_NODE, n);
+        }
+        return e - s;
     }
     return 0;
 }
 
-@trusted("raw node-table load of a node id j_node checks") fn j_at(arr: u64, i: u64) -> u64 {
-    if j_kind(arr) != J_ARR || i >= j_len(arr) {
+fn j_at(arr: u64, i: u64) -> u64 {
+    if j_kind(arr) != J_ARR {
         return 0;
     }
-    return load64(load64(j_node(arr) + 16) + i * 8);
-}
-
-@trusted("raw node-table load of a node id j_node checks") fn j_key(obj: u64, i: u64) -> u64 {
-    if j_kind(obj) != J_OBJ || i >= j_len(obj) {
+    let p = j_node(arr);
+    let m = span_ld64(p, 4, 1);
+    if i >= m {
         return 0;
     }
-    return load64(load64(j_node(obj) + 16) + i * 16);
+    return span_ld64(span_ld64(p, 4, 2), m, i);
 }
 
-@trusted("raw node-table load of a node id j_node checks") fn j_val(obj: u64, i: u64) -> u64 {
-    if j_kind(obj) != J_OBJ || i >= j_len(obj) {
+// Word q of object obj's children (2 per pair: key, value), 0 past them.
+fn j_pair(obj: u64, i: u64, f: u64) -> u64 {
+    if j_kind(obj) != J_OBJ {
         return 0;
     }
-    return load64(load64(j_node(obj) + 16) + i * 16 + 8);
+    let p = j_node(obj);
+    let m = span_ld64(p, 4, 1);
+    if i >= m || m > J_STACK_CAP || f > 1 {
+        return 0;
+    }
+    let w = m * 2;
+    let q = i * 2 + f;
+    if q >= w {
+        return 0;
+    }
+    return span_ld64(span_ld64(p, 4, 2), w, q);
 }
 
-// Input offset of a string's (or number's) first byte.
-@trusted("raw node-table load of a node id j_node checks") fn j_start(n: u64) -> u64 {
-    return load64(j_node(n) + 8);
+fn j_key(obj: u64, i: u64) -> u64 {
+    return j_pair(obj, i, 0);
+}
+
+fn j_val(obj: u64, i: u64) -> u64 {
+    return j_pair(obj, i, 1);
+}
+
+// Input offset of a string's (or number's) first byte (inside the input).
+fn j_start(n: u64) -> u64 {
+    let s = span_ld64(j_node(n), 4, 1);
+    if s > JS_CAP {
+        j_fail(JE_NODE, n);
+    }
+    return s;
 }
 
 // 1 when string node s holds exactly buf[0..n].
-@trusted("raw compare of a string node with buf[0..n]") fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
-    if j_kind(s) != J_STR || j_len(s) != n {
+fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
+    if j_kind(s) != J_STR {
+        return 0;
+    }
+    let l = j_len(s);
+    if l != n {
         return 0;
     }
     let p = j_in + j_start(s);
     let i = 0;
-    while i < n fuel J_STEPS {
-        if load8(p + i) != load8(buf + i) {
+    while i < l fuel J_STEPS {
+        if span_ld8(p, l, i) != span_ld8(buf, l, i) {
             return 0;
         }
         i = i + 1;
@@ -1133,6 +1336,9 @@ fn j_parse() -> u64 {
 
 // Registers buf[0..n] as a key name; returns its id for j_get.
 fn j_name_add(buf: u64, n: u64) -> u64 {
+    if j_nk == J_NAMES {
+        j_fail(JE_NODES, j_nk);
+    }
     let k = j_nk;
     j_kaddr[k] = buf;
     j_klen[k] = n;
@@ -1155,22 +1361,39 @@ fn j_name_add(buf: u64, n: u64) -> u64 {
     return j_str_eq(s, j_kaddr[k], j_klen[k]);
 }
 
-// Decimal value of a non-negative integer number node.
+// Decimal value of a non-negative integer number node (at most 32 digits,
+// failing on a value of 2^64 or more).
 fn j_num(n: u64) -> u64 {
     if j_kind(n) != J_NUM {
         j_fail(JE_NUMBER, n);
     }
     let p = j_node(n);
-    let i = load64(p + 8);
-    let e = load64(p + 16);
+    let i = span_ld64(p, 4, 1);
+    let e = span_ld64(p, 4, 2);
+    if e > JS_CAP {
+        j_fail(JE_NODE, n);
+    }
     let v = 0;
-    while i < e fuel 32 {
-        let c = load8(j_in + i);
+    let k = 0;
+    while k < 32 && i < e fuel 32 {
+        let c = span_ld8(j_in, JS_CAP, i);
         if c < '0' || c > '9' {
             j_fail(JE_NUMBER, i);
         }
-        v = v * 10 + (c - '0');
+        if v > 1844674407370955161 {
+            j_fail(JE_NUMBER, i);
+        }
+        let w = v * 10;
+        let t = wadd(w, c - '0');
+        if t < w {
+            j_fail(JE_NUMBER, i);
+        }
+        v = t;
         i = i + 1;
+        k = k + 1;
+    }
+    if i < e {
+        j_fail(JE_NUMBER, i);
     }
     return v;
 }
@@ -1189,19 +1412,20 @@ fn j_num(n: u64) -> u64 {
 }
 
 // Number of hex digits of a "0x.." string node (fails on anything else).
-@trusted("raw loads of a string node's bytes, inside the input") fn j_hex_digits(n: u64) -> u64 {
+fn j_hex_digits(n: u64) -> u64 {
     if j_kind(n) != J_STR {
         j_fail(JE_HEX, n);
     }
     let l = j_len(n);
-    let p = j_in + j_start(n);
-    if l < 2 || load8(p) != '0' || (load8(p + 1) != 'x' && load8(p + 1) != 'X') {
-        j_fail(JE_HEX, j_start(n));
+    let s = j_start(n);
+    let p = j_in + s;
+    if l < 2 || span_ld8(p, l, 0) != '0' || (span_ld8(p, l, 1) != 'x' && span_ld8(p, l, 1) != 'X') {
+        j_fail(JE_HEX, s);
     }
     let i = 2;
     while i < l fuel J_STEPS {
-        if j_hexval(load8(p + i)) == 16 {
-            j_fail(JE_HEX, j_start(n) + i);
+        if j_hexval(span_ld8(p, l, i)) == 16 {
+            j_fail(JE_HEX, s + i);
         }
         i = i + 1;
     }
@@ -1233,14 +1457,15 @@ fn j_num(n: u64) -> u64 {
 // The "0x.." node as a u64 (fails above 16 significant digits).
 fn j_hex_u64(n: u64) -> u64 {
     let d = j_hex_digits(n);
-    let p = j_in + j_start(n) + 2;
+    let s = j_start(n);
+    let p = j_in + s + 2;
     let v = 0;
     let i = 0;
     while i < d fuel J_STEPS {
         if v >> 60 != 0 {
-            j_fail(JE_LONG, j_start(n));
+            j_fail(JE_LONG, s);
         }
-        v = (v << 4) | j_hexval(load8(p + i));
+        v = (v << 4) | j_hexval(span_ld8(p, d, i));
         i = i + 1;
     }
     return v;
@@ -1285,9 +1510,8 @@ fn j_put_str(s: u64) -> u64 {
     let l = j_len(s);
     let i = 0;
     while i < l fuel J_STEPS {
-        put(load8(p + i));
+        put(span_ld8(p, l, i));
         i = i + 1;
     }
     return 0;
 }
-@legacy;

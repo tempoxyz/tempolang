@@ -155,11 +155,48 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
 // ---- storage through state.tl ---------------------------------------------
 
-// state.tl entry of slot k32 (32 bytes) of account a20, loaded on first sight.
-fn hd_ent(a20: u64, k32: u64) -> u64 {
+// The account index sx_slot gives a20, through HD_AC_N direct-mapped
+// entries of 8 words: a20's three raw loads, its word's three low limbs,
+// the index and 1 once filled. A hit stands only while state.tl's account
+// i still holds that word (sx_reset empties the table; an address is in
+// it once), and then does what sx_slot's lookup does on finding it.
+const HD_AC_N = 64;
+var hd_ac: [u64; 512];
+
+fn hd_acct(a20: u64) -> u64 {
+    let r0 = load64(a20);
+    let r1 = load64(a20 + 8);
+    let r2 = load64(a20 + 12);
+    let c = 8 * (wmul(r0 ^ wmul(r1, 0x9E3779B97F4A7C15) ^ r2, 0xC2B2AE3D27D4EB4F) >> 58);
+    if c + 7 < 512 && hd_ac[c + 7] == 1 && hd_ac[c] == r0 && hd_ac[c + 1] == r1 && hd_ac[c + 2] == r2 {
+        let i = hd_ac[c + 6];
+        if i < acct_count() && i < SX_MAXA {
+            let p = acct_addr(i);
+            if load64(p) == hd_ac[c + 3] && load64(p + 8) == hd_ac[c + 4] && load64(p + 16) == hd_ac[c + 5] && load64(p + 24) == 0 {
+                tp_hit_acct(i);
+                return i;
+            }
+        }
+    }
     let aw = hd_tw(20);
     w_from_be(aw, a20, 0, 20);
     let ai = sx_slot(aw);
+    if c + 7 < 512 {
+        hd_ac[c] = r0;
+        hd_ac[c + 1] = r1;
+        hd_ac[c + 2] = r2;
+        hd_ac[c + 3] = load64(aw);
+        hd_ac[c + 4] = load64(aw + 8);
+        hd_ac[c + 5] = load64(aw + 16);
+        hd_ac[c + 6] = ai;
+        hd_ac[c + 7] = 1;
+    }
+    return ai;
+}
+
+// state.tl entry of slot k32 (32 bytes) of account a20, loaded on first sight.
+fn hd_ent(a20: u64, k32: u64) -> u64 {
+    let ai = hd_acct(a20);
     let kw = hd_tw(21);
     w_from_be(kw, k32, 0, 32);
     return sx_sfind(0, ai, kw, 1) - 1;
@@ -173,11 +210,17 @@ fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
 }
 
 // Storage reads and writes through the EVM storage provider warm the slot
-// and its account (storage/evm.rs sload_journal: account.warm()).
+// and its account (storage/evm.rs sload_journal: account.warm()). e is
+// hd_ent's entry for a20, which holds a20's account index (field 0).
 fn hd_warm(a20: u64, e: u64) -> u64 {
-    let aw = hd_tw(20);
-    w_from_be(aw, a20, 0, 20);
-    sx_warm_acct(sx_slot(aw));
+    if e >= SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    let ai = sx_ef(e, 0);
+    if ai >= SX_MAXA {
+        rt_fatal(96); return 0;
+    }
+    sx_warm_acct(ai);
     sx_warm_slot(e);
     return 0;
 }

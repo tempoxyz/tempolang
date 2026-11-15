@@ -1,5 +1,5 @@
 // evmsmoke: hand-built states through tx_run; checks storage and gas used.
-var sm_buf: [u8; 4096];
+const SM_CAP = 4096;       // sm_code's size
 var sm_bad: u64;
 
 @total fn sm_hex(s: u64, n: u64, dst: u64) -> u64 {
@@ -14,10 +14,7 @@ fn sm_addr(d: u64, b: u64) -> u64 {
         v = (v << 8) | b;
         i = i + 1;
     }
-    w_zero(d);
-    store64(d, v);
-    store64(d + 8, v);
-    store64(d + 16, v & 0xffffffff);
+    w_store4(d, v, v, v & 0xffffffff, 0);
     return 0;
 }
 
@@ -71,29 +68,22 @@ fn sm_case(name: u64, n: u64, key: u64, want: u64, want_gas: u64) -> u64 {
     if r != 0 || w_low64(o) != want || (want_gas != 0 && tz_gas_used != want_gas) {
         put(' ');
         put('F');
-        sm_bad = sm_bad + 1;
+        sm_bad = wadd(sm_bad, 1);
     }
     put('\n');
     return 0;
 }
 
 fn sm_set(i: u64, b: u64) -> u64 {
-    store8(sm_code + i, b);
-    return 0;
-}
-
-fn sm_bytes(s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 4096 {
-        store8(sm_code + i, sm_buf[s + i]);
-        i = i + 1;
+    if i < SM_CAP && b <= 255 {
+        span_st8(sm_code, SM_CAP, i, b);
     }
-    return n;
+    return 0;
 }
 
 fn main() -> u64 {
     exec_init();
-    sm_code = arena_alloc(4096);
+    sm_code = tz_alloc(SM_CAP);
     // 1: PUSH1 1 PUSH1 2 ADD PUSH1 0 SSTORE : slot0 = 3; gas 21000 + 3*3+3 + 22100 = 43112
     sm_set(0, 0x60); sm_set(1, 1); sm_set(2, 0x60); sm_set(3, 2); sm_set(4, 0x01); sm_set(5, 0x60); sm_set(6, 0); sm_set(7, 0x55);
     sm_case(1, 8, 0, 3, 43112);
@@ -135,4 +125,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

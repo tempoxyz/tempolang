@@ -2,4 +2,3 @@
 fn main() -> u64 {
     return bt_main();
 }
-@legacy;

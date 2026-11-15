@@ -39,8 +39,18 @@ fn nc_init(c: u64, sv: u64, cv: u64, sk: u64) -> u64 {
         lo = now - NC_AGE;
     }
     sk_random(bufaddr(nc_esk), 32);
-    ns_init(c, sv, cv, sk, now, lo, now + NC_BOUND, bufaddr(nc_esk));
+    ns_init(c, sv, cv, sk, now, lo, nc_add(now, NC_BOUND), bufaddr(nc_esk));
     return 0;
+}
+
+// a + b (it trapped past 2^64).
+fn nc_add(a: u64, b: u64) -> u64 {
+    let s = wadd(a, b);
+    if s >= a {
+        return s;
+    }
+    rt_fatal(70);
+    return a;
 }
 
 fn nc_send_frame(fd: u64, msg: u64, n: u64) -> u64 {
@@ -53,7 +63,7 @@ fn nc_recv_frame(fd: u64, want: u64) -> u64 {
     ns_vreset();
     let i = 0;
     while i < 5 fuel 5 {
-        if sk_read_exact(fd, bufaddr(nc_buf) + i, 1, nc_hs()) != 0 {
+        if sk_read_exact(fd, mem_at(bufaddr(nc_buf), 512, i), 1, nc_hs()) != 0 {
             return NC_E_IO;
         }
         let r = ns_vfeed(nc_buf[i]);
@@ -62,7 +72,7 @@ fn nc_recv_frame(fd: u64, want: u64) -> u64 {
             return NS_E_FRAME;
         }
         if r == 1 {
-            if ns_vval != want {
+            if ns_vval != want || want > 512 {
                 return NS_E_FRAME;
             }
             if sk_read_exact(fd, bufaddr(nc_msg), want, nc_hs()) != 0 {
@@ -81,7 +91,7 @@ var nc_sa: [u8; 160];
 
 fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: u64) -> u64 {
     nc_init(c, sv, cv, sk);
-    if nc_send_frame(fd, c + NS_PK, 32) != 0 {
+    if nc_send_frame(fd, ns_at(c, NS_PK), 32) != 0 {
         return NC_E_IO;
     }
     let syn = bufaddr(nc_sa);
@@ -149,17 +159,32 @@ fn nc_room(n: u64) -> u64 {
     if nc_cap >= n {
         return 0;
     }
-    let cap = 65536;
-    while cap < n fuel 64 {
-        cap = cap * 2;
+    // cap = 65536 << (s - 16), doubled while below n
+    let s = 16;
+    while s < 63 && (1 << s) < n fuel 64 {
+        s = s + 1;
+    }
+    if s > 63 {
+        rt_fatal(70);
+        return 0;
+    }
+    let cap = 1 << s;
+    if cap < n {
+        // cap * 2 trapped past 2^64
+        rt_fatal(70);
+        return 0;
     }
     nc_cap = cap;
-    nc_out = arena_alloc(cap);
+    nc_out = nc_alloc(cap);
     return 0;
 }
 
+@trusted("arena allocation of the record buffer when a record outgrows it") fn nc_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
 fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
-    nc_room(n + 64);
+    nc_room(nc_add(n, 64));
     let k = ns_seal(c, msg, n, nc_out);
     if sk_write_all(fd, nc_out, k) != 0 {
         return NC_E_IO;
@@ -178,16 +203,21 @@ fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
         return NS_FAIL;
     }
     let hdr = bufaddr(nc_hdr);
+    if cap > 18446744073709551599 {
+        // cap + 16 trapped
+        rt_fatal(70);
+        return NS_FAIL;
+    }
     let n16 = 0;
-    if load64(c + NS_CV) == 0 {
+    if ns_ld(c, NS_CV) == 0 {
         ns_vreset();
         let i = 0;
         let done = 0;
         while i < 5 && done == 0 fuel 5 {
-            if sk_read_exact(fd, hdr + i, 1, NC_HS_MS) != 0 {
+            if sk_read_exact(fd, mem_at(hdr, 32, i), 1, NC_HS_MS) != 0 {
                 return NS_FAIL;
             }
-            let r = ns_vfeed(load8(hdr + i));
+            let r = ns_vfeed(nc_hdr[i]);
             i = i + 1;
             if r == 2 {
                 return NS_FAIL;
@@ -210,10 +240,9 @@ fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
         }
         n16 = n + 16;
     }
-    nc_room(n16 + 64);
+    nc_room(nc_add(n16, 64));
     if sk_read_exact(fd, nc_out, n16, NC_HS_MS) != 0 {
         return NS_FAIL;
     }
     return ns_open_body(c, nc_out, n16, out);
 }
-@legacy;

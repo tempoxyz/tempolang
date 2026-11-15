@@ -75,8 +75,17 @@ const SQ_W = 64;
 const SQ_INF = 16;
 const SQ_AGE = 30000;
 const SQ_NONE = 18446744073709551615;
+// Sizes: SQ_NI * SQ_W request entries, SQ_NI * SQ_N store slots, the store's
+// buffers (SQ_NI * SQ_N slots of SQ_CMAX bytes, SQ_NI finalizations) and sq_tx.
+const SQ_WN = 256;
+const SQ_ZN = 4096;
+const SQ_ZB = 1048576;
+const SQ_FB = 1024;
+const SQ_TXN = 320;
+// The old copy loop's fuel.
+const SQ_CPMAX = 4294967296;
 
-var sq_inst: u64;
+@range(3) var sq_inst: u64;
 var sq_tmo: u64;
 var sq_retry: u64;
 
@@ -84,14 +93,14 @@ var sq_retry: u64;
 // notarizations (z) and nullifications (x); the store's epoch, its highest
 // finalization and its floor (the highest notarization's view).
 var sq_zv: [u64; 4096];
-var sq_zl: [u64; 4096];
+@range(256) var sq_zl: [u64; 4096];
 var sq_xv: [u64; 4096];
-var sq_xl: [u64; 4096];
+@range(256) var sq_xl: [u64; 4096];
 var sq_zbuf: u64;
 var sq_xbuf: u64;
 var sq_ep: [u64; 4];
 var sq_fv: [u64; 4];
-var sq_fl: [u64; 4];
+@range(256) var sq_fl: [u64; 4];
 var sq_fbuf: u64;
 var sq_floor: [u64; 4];
 
@@ -108,7 +117,7 @@ var sq_tgt: [u64; 256];
 var sq_tried: [u64; 256];
 var sq_rid: [u64; 256];
 var sq_peer: [u64; 256];
-var sq_rr: [u64; 4];
+@range(64) var sq_rr: [u64; 4];
 var sq_nid: u64;
 
 var sq_tx: u64;
@@ -120,12 +129,12 @@ var sq_off: u64;
 var sq_len: u64;
 var sq_pos: u64;
 var sq_bad_rd: u64;
-var sq_ce: u64;
+@range(255) var sq_ce: u64;
 var sq_cep: u64;
 var sq_cview: u64;
 var sq_ckind: u64;
 var sq_cv: u64;
-var sq_hlen: u64;
+@range(256) var sq_hlen: u64;
 
 // Counts (all instances): requests sent, responses, Errors, timeouts,
 // invalid answers, settled, valid but unsettled, unmatched; requests in,
@@ -142,11 +151,12 @@ var sq_inreq: u64;
 var sq_served: u64;
 var sq_serr: u64;
 
+
 fn sq_init() -> u64 {
-    sq_zbuf = arena_alloc(SQ_NI * SQ_N * SQ_CMAX);
-    sq_xbuf = arena_alloc(SQ_NI * SQ_N * SQ_CMAX);
-    sq_fbuf = arena_alloc(SQ_NI * SQ_CMAX);
-    sq_tx = arena_alloc(SQ_CMAX + 64);
+    sq_zbuf = mem_alloc8(SQ_ZB);
+    sq_xbuf = mem_alloc8(SQ_ZB);
+    sq_fbuf = mem_alloc8(SQ_FB);
+    sq_tx = mem_alloc8(SQ_TXN);
     if sq_tmo == 0 {
         sq_tmo = 2000;
     }
@@ -157,14 +167,61 @@ fn sq_init() -> u64 {
 }
 
 @total fn sq_select(i: u64) -> u64 {
-    sq_inst = i;
+    if i < SQ_NI {
+        sq_inst = i;
+        return 0;
+    }
+    // the old code indexed its arrays out of bounds (trapped)
+    rt_fatal(70);
     return 0;
 }
 
+// x + 1 for a counter (halts at 2^64 - 1, as the old overflow trap did).
+fn sq_inc(x: u64) -> u64 {
+    if x == 18446744073709551615 {
+        rt_fatal(70);
+        return x;
+    }
+    return x + 1;
+}
+
+// a + b for times (halts on overflow, as the old trap did).
+fn sq_add(a: u64, b: u64) -> u64 {
+    let s = wadd(a, b);
+    if s >= a {
+        return s;
+    }
+    rt_fatal(70);
+    return a;
+}
+
+// Slot s's address in a store buffer of SQ_ZN slots.
+fn sq_slot(buf: u64, s: u64) -> u64 {
+    if s < SQ_ZN {
+        return mem_at(buf, SQ_ZB, s * SQ_CMAX);
+    }
+    rt_fatal(70);
+    return buf;
+}
+
+// Instance i's finalization buffer.
+fn sq_fslot(i: u64) -> u64 {
+    if i < SQ_NI {
+        return mem_at(sq_fbuf, SQ_FB, i * SQ_CMAX);
+    }
+    rt_fatal(70);
+    return sq_fbuf;
+}
+
 fn sq_cpy(dst: u64, src: u64, n: u64) -> u64 {
+    if n > SQ_CPMAX {
+        // the old loop ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 4294967296 {
-        store8(dst + i, load8(src + i));
+        mem_st8(dst, n, i, mem_ld8(src, n, i) & 255);
         i = i + 1;
     }
     return n;
@@ -200,7 +257,7 @@ fn sq_reset(ep: u64) -> u64 {
 fn sq_put64(out: u64, x: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
-        store8(out + i, (x >> (56 - 8 * i)) & 255);
+        mem_st8(out, 8, i, (x >> (56 - 8 * i)) & 255);
         i = i + 1;
     }
     return 8;
@@ -210,7 +267,7 @@ fn sq_get64(m: u64) -> u64 {
     let x = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        x = (x << 8) | load8(m + i);
+        x = (x << 8) | mem_ld8(m, 8, i);
         i = i + 1;
     }
     return x;
@@ -218,22 +275,27 @@ fn sq_get64(m: u64) -> u64 {
 
 fn sq_req(out: u64, id: u64, view: u64) -> u64 {
     sq_put64(out, id);
-    store8(out + 8, 0);
-    sq_put64(out + 9, view);
+    mem_st8(out, 17, 8, 0);
+    sq_put64(mem_at(out, 17, 9), view);
     return 17;
 }
 
 fn sq_resp(out: u64, id: u64, c: u64, cl: u64) -> u64 {
     sq_put64(out, id);
-    store8(out + 8, 1);
+    mem_st8(out, 9, 8, 1);
     let k = cw_put_uint(out, 9, cl);
-    sq_cpy(out + k, c, cl);
-    return k + cl;
+    // k <= 19: 9 and a LEB128 of at most 10 bytes
+    if k <= 19 && cl <= SQ_CPMAX {
+        sq_cpy(mem_at(out, 19, k), c, cl);
+        return k + cl;
+    }
+    rt_fatal(70);
+    return 0;
 }
 
 fn sq_err(out: u64, id: u64) -> u64 {
     sq_put64(out, id);
-    store8(out + 8, 2);
+    mem_st8(out, 9, 8, 2);
     return 9;
 }
 
@@ -242,27 +304,32 @@ fn sq_err(out: u64, id: u64) -> u64 {
 fn sq_uint(m: u64, n: u64, bits: u64) -> u64 {
     sq_bad_rd = 1;
     let v = 0;
-    let sh = 0;
+    let pos = sq_pos;
     let i = 0;
     while i < 10 fuel 10 {
-        if sq_pos >= n || sh >= bits {
-            return 0;
-        }
-        let b = load8(m + sq_pos);
-        sq_pos = sq_pos + 1;
-        let x = b & 127;
-        if bits - sh < 7 && (x >> (bits - sh)) != 0 {
-            return 0;
-        }
-        v = v | (x << sh);
-        if (b & 128) == 0 {
-            if i > 0 && b == 0 {
-                return 0;
+        let sh = 7 * i;
+        if pos < n && sh < bits {
+            let b = mem_ld8(m, n, pos) & 255;
+            pos = pos + 1;
+            sq_pos = pos;
+            let x = b & 127;
+            let r = bits - sh;
+            if r < 7 {
+                if (x >> r) != 0 {
+                    return 0;
+                }
             }
-            sq_bad_rd = 0;
-            return v;
+            v = v | (x << sh);
+            if (b & 128) == 0 {
+                if i > 0 && b == 0 {
+                    return 0;
+                }
+                sq_bad_rd = 0;
+                return v;
+            }
+        } else {
+            return 0;
         }
-        sh = sh + 7;
         i = i + 1;
     }
     return 0;
@@ -273,12 +340,12 @@ fn sq_decode(m: u64, n: u64) -> u64 {
         return 0;
     }
     sq_id = sq_get64(m);
-    sq_kind = load8(m + 8);
+    sq_kind = mem_ld8(m, n, 8);
     if sq_kind == 0 {
         if n != 17 {
             return 0;
         }
-        sq_kview = sq_get64(m + 9);
+        sq_kview = sq_get64(mem_at(m, n, 9));
         return 1;
     }
     if sq_kind == 2 {
@@ -289,10 +356,15 @@ fn sq_decode(m: u64, n: u64) -> u64 {
     }
     sq_pos = 9;
     let len = sq_uint(m, n, 32);
-    if sq_bad_rd == 1 || sq_pos + len != n {
+    let p = sq_pos;
+    // p <= n: sq_uint reads inside m[0..n)
+    if sq_bad_rd == 1 || p > n {
         return 0;
     }
-    sq_off = sq_pos;
+    if len != n - p {
+        return 0;
+    }
+    sq_off = p;
     sq_len = len;
     return 1;
 }
@@ -301,23 +373,23 @@ fn sq_decode(m: u64, n: u64) -> u64 {
 
 // Tag, epoch and view of certificate m[0..n) into sq_ckind, sq_cep, sq_cv.
 fn sq_head(m: u64, n: u64) -> u64 {
-    if n < 3 || n > SQ_CMAX {
-        return 0;
+    if n >= 3 && n <= SQ_CMAX {
+        sq_ckind = mem_ld8(m, n, 0);
+        if sq_ckind > 2 {
+            return 0;
+        }
+        sq_pos = 1;
+        sq_cep = sq_uint(m, n, 64);
+        if sq_bad_rd == 1 {
+            return 0;
+        }
+        sq_cv = sq_uint(m, n, 64);
+        if sq_bad_rd == 1 {
+            return 0;
+        }
+        return 1;
     }
-    sq_ckind = load8(m);
-    if sq_ckind > 2 {
-        return 0;
-    }
-    sq_pos = 1;
-    sq_cep = sq_uint(m, n, 64);
-    if sq_bad_rd == 1 {
-        return 0;
-    }
-    sq_cv = sq_uint(m, n, 64);
-    if sq_bad_rd == 1 {
-        return 0;
-    }
-    return 1;
+    return 0;
 }
 
 // Requests for view v of epoch ep (all = 1: every view at or below v) are
@@ -335,41 +407,45 @@ fn sq_settle(ep: u64, v: u64, all: u64) -> u64 {
 }
 
 fn sq_cert(m: u64, n: u64) -> u64 {
-    if sq_head(m, n) == 0 || sq_cv == 0 {
+    // n > SQ_CMAX: sq_head rejects it
+    if n > SQ_CMAX || sq_head(m, n) == 0 || sq_cv == 0 {
         return 0;
     }
-    let i = sq_inst;
-    if sq_cep > sq_ep[i] {
-        sq_reset(sq_cep);
-    }
-    if sq_cep != sq_ep[i] {
-        return 0;
-    }
-    let v = sq_cv;
-    let e = i * SQ_N + v % SQ_N;
-    if sq_ckind == VoteKind.Nullify {
-        sq_xv[e] = v;
-        sq_xl[e] = n;
-        sq_cpy(sq_xbuf + e * SQ_CMAX, m, n);
-        sq_settle(sq_cep, v, 0);
-        return 1;
-    }
-    if sq_ckind == VoteKind.Finalize {
-        if sq_fl[i] == 0 || v > sq_fv[i] {
-            sq_fv[i] = v;
-            sq_fl[i] = n;
-            sq_cpy(sq_fbuf + i * SQ_CMAX, m, n);
+    if n <= SQ_CMAX {
+        let i = sq_inst;
+        if sq_cep > sq_ep[i] {
+            sq_reset(sq_cep);
         }
-        sq_settle(sq_cep, v, 1);
+        if sq_cep != sq_ep[i] {
+            return 0;
+        }
+        let v = sq_cv;
+        let e = i * SQ_N + v % SQ_N;
+        if sq_ckind == VoteKind.Nullify {
+            sq_xv[e] = v;
+            sq_xl[e] = n;
+            sq_cpy(sq_slot(sq_xbuf, e), m, n);
+            sq_settle(sq_cep, v, 0);
+            return 1;
+        }
+        if sq_ckind == VoteKind.Finalize {
+            if sq_fl[i] == 0 || v > sq_fv[i] {
+                sq_fv[i] = v;
+                sq_fl[i] = n;
+                sq_cpy(sq_fslot(i), m, n);
+            }
+            sq_settle(sq_cep, v, 1);
+            return 1;
+        }
+        sq_zv[e] = v;
+        sq_zl[e] = n;
+        sq_cpy(sq_slot(sq_zbuf, e), m, n);
+        if v > sq_floor[i] {
+            sq_floor[i] = v;
+        }
         return 1;
     }
-    sq_zv[e] = v;
-    sq_zl[e] = n;
-    sq_cpy(sq_zbuf + e * SQ_CMAX, m, n);
-    if v > sq_floor[i] {
-        sq_floor[i] = v;
-    }
-    return 1;
+    return 0;
 }
 
 fn sq_held(ep: u64, v: u64) -> u64 {
@@ -378,7 +454,7 @@ fn sq_held(ep: u64, v: u64) -> u64 {
         return 0;
     }
     sq_hlen = sq_xl[e];
-    return sq_xbuf + e * SQ_CMAX;
+    return sq_slot(sq_xbuf, e);
 }
 
 // The certificate to serve for view v of epoch ep: its address (length in
@@ -390,16 +466,16 @@ fn sq_produce(ep: u64, v: u64) -> u64 {
     }
     if sq_fl[i] != 0 && v <= sq_fv[i] {
         sq_hlen = sq_fl[i];
-        return sq_fbuf + i * SQ_CMAX;
+        return sq_fslot(i);
     }
     let e = i * SQ_N + v % SQ_N;
     if sq_zl[e] != 0 && sq_zv[e] == v {
         sq_hlen = sq_zl[e];
-        return sq_zbuf + e * SQ_CMAX;
+        return sq_slot(sq_zbuf, e);
     }
     if sq_xl[e] != 0 && sq_xv[e] == v {
         sq_hlen = sq_xl[e];
-        return sq_xbuf + e * SQ_CMAX;
+        return sq_slot(sq_xbuf, e);
     }
     let f = sq_floor[i];
     if f == 0 || v > f {
@@ -408,19 +484,19 @@ fn sq_produce(ep: u64, v: u64) -> u64 {
     e = i * SQ_N + f % SQ_N;
     if sq_zl[e] != 0 && sq_zv[e] == f {
         sq_hlen = sq_zl[e];
-        return sq_zbuf + e * SQ_CMAX;
+        return sq_slot(sq_zbuf, e);
     }
     return 0;
 }
 
 fn sq_answer(ep: u64, m: u64) -> u64 {
-    sq_inreq = sq_inreq + 1;
+    sq_inreq = sq_inc(sq_inreq);
     let c = sq_produce(ep, sq_kview);
     if c == 0 {
-        sq_serr = sq_serr + 1;
+        sq_serr = sq_inc(sq_serr);
         return sq_err(sq_tx, sq_id);
     }
-    sq_served = sq_served + 1;
+    sq_served = sq_inc(sq_served);
     return sq_resp(sq_tx, sq_id, c, sq_hlen);
 }
 
@@ -442,8 +518,9 @@ fn sq_want(ep: u64, v: u64, target: u64, at: u64) -> u64 {
     if sq_held(ep, v) != 0 {
         return 0;
     }
+    // sq_find: an entry below SQ_WN, else SQ_NONE
     let e = sq_find(ep, v);
-    if e != SQ_NONE {
+    if e < SQ_WN {
         if sq_st[e] == 1 && at < sq_at[e] {
             sq_at[e] = at;
         }
@@ -459,30 +536,44 @@ fn sq_want(ep: u64, v: u64, target: u64, at: u64) -> u64 {
             e = x;
             break;
         }
-        if sq_st[x] == 1 && sq_wv[x] > v && (hi == SQ_NONE || sq_wv[x] > sq_wv[hi]) {
-            hi = x;
+        if sq_st[x] == 1 && sq_wv[x] > v {
+            if hi >= SQ_WN {
+                hi = x;
+            } else if sq_wv[x] > sq_wv[hi] {
+                hi = x;
+            }
         }
         i = i + 1;
     }
-    if e == SQ_NONE {
-        if hi == SQ_NONE {
+    if e >= SQ_WN {
+        if hi >= SQ_WN {
             return 0;
         }
         e = hi;
     }
-    sq_st[e] = 1;
-    sq_at[e] = at;
-    sq_born[e] = at;
-    sq_we[e] = ep;
-    sq_wv[e] = v;
-    sq_tgt[e] = target;
-    sq_tried[e] = 0;
-    return 1;
+    if e < SQ_WN {
+        sq_st[e] = 1;
+        sq_at[e] = at;
+        sq_born[e] = at;
+        sq_we[e] = ep;
+        sq_wv[e] = v;
+        sq_tgt[e] = target;
+        sq_tried[e] = 0;
+        return 1;
+    }
+    rt_fatal(70);
+    return 0;
 }
 
 // The member to ask for entry e: the target first, then the next connected
-// member not asked yet (all asked: start over); SQ_NONE none.
-fn sq_pick(e: u64, up: u64, me: u64, n: u64) -> u64 {
+// member not asked yet (all asked: start over); SQ_NONE none. n <= 64: up is
+// a bitmask of the members.
+@pre(e < 256) fn sq_pick(e: u64, up: u64, me: u64, n: u64) -> u64 {
+    if n > 64 {
+        // the old shifts by a member past 63 trapped
+        rt_fatal(70);
+        return SQ_NONE;
+    }
     let t = sq_tgt[e];
     if sq_tried[e] == 0 && t < n && t != me && ((up >> t) & 1) == 1 {
         return t;
@@ -509,16 +600,16 @@ fn sq_tick(now: u64, finv: u64, up: u64, me: u64, n: u64) -> u64 {
     let i = 0;
     while i < SQ_W fuel SQ_W {
         let e = sq_inst * SQ_W + i;
-        if sq_st[e] != 0 && (sq_wv[e] <= finv || now >= sq_born[e] + SQ_AGE) {
+        if sq_st[e] != 0 && (sq_wv[e] <= finv || now >= sq_add(sq_born[e], SQ_AGE)) {
             sq_st[e] = 0;
         }
         if sq_st[e] == 2 {
             if now >= sq_dl[e] {
-                sq_tmos = sq_tmos + 1;
+                sq_tmos = sq_inc(sq_tmos);
                 sq_st[e] = 1;
-                sq_at[e] = now + sq_retry;
+                sq_at[e] = sq_add(now, sq_retry);
             } else {
-                fl = fl + 1;
+                fl = sq_inc(fl);
             }
         }
         i = i + 1;
@@ -532,29 +623,36 @@ fn sq_tick(now: u64, finv: u64, up: u64, me: u64, n: u64) -> u64 {
     while i < SQ_W fuel SQ_W {
         let e = sq_inst * SQ_W + i;
         if sq_st[e] == 1 && now >= sq_at[e] {
-            if b == SQ_NONE || sq_at[e] < sq_at[b] || (sq_at[e] == sq_at[b] && sq_wv[e] < sq_wv[b]) {
+            if b >= SQ_WN {
+                b = e;
+            } else if sq_at[e] < sq_at[b] || (sq_at[e] == sq_at[b] && sq_wv[e] < sq_wv[b]) {
                 b = e;
             }
         }
         i = i + 1;
     }
-    if b == SQ_NONE {
+    if b >= SQ_WN {
         return 0;
     }
     let p = sq_pick(b, up, me, n);
     if p == SQ_NONE {
-        sq_at[b] = now + sq_retry;
+        sq_at[b] = sq_add(now, sq_retry);
         return 0;
     }
-    sq_tried[b] = sq_tried[b] | (1 << p);
-    sq_nid = sq_nid + 1;
-    sq_st[b] = 2;
-    sq_rid[b] = sq_nid;
-    sq_peer[b] = p;
-    sq_dl[b] = now + sq_tmo;
-    sq_to = p;
-    sq_reqs = sq_reqs + 1;
-    return sq_req(sq_tx, sq_nid, sq_wv[b]);
+    if p < 64 {
+        sq_tried[b] = sq_tried[b] | (1 << p);
+        sq_nid = sq_inc(sq_nid);
+        sq_st[b] = 2;
+        sq_rid[b] = sq_nid;
+        sq_peer[b] = p;
+        sq_dl[b] = sq_add(now, sq_tmo);
+        sq_to = p;
+        sq_reqs = sq_inc(sq_reqs);
+        return sq_req(sq_tx, sq_nid, sq_wv[b]);
+    }
+    // sq_pick returns a member below n <= 64
+    rt_fatal(70);
+    return 0;
 }
 
 fn sq_on_resp(from: u64, now: u64) -> u64 {
@@ -568,17 +666,17 @@ fn sq_on_resp(from: u64, now: u64) -> u64 {
         }
         i = i + 1;
     }
-    if e == SQ_NONE {
-        sq_late = sq_late + 1;
+    if e >= SQ_WN {
+        sq_late = sq_inc(sq_late);
         return 0;
     }
     if sq_kind == 2 {
-        sq_errs = sq_errs + 1;
+        sq_errs = sq_inc(sq_errs);
         sq_st[e] = 1;
-        sq_at[e] = now + sq_retry;
+        sq_at[e] = sq_add(now, sq_retry);
         return 0;
     }
-    sq_resps = sq_resps + 1;
+    sq_resps = sq_inc(sq_resps);
     sq_ce = e;
     sq_cep = sq_we[e];
     sq_cview = sq_wv[e];
@@ -598,20 +696,19 @@ fn sq_check(c: u64, cl: u64, ep: u64, v: u64) -> u64 {
 fn sq_result(now: u64, ok: u64) -> u64 {
     let e = sq_ce;
     if ok == 0 {
-        sq_bad = sq_bad + 1;
+        sq_bad = sq_inc(sq_bad);
     } else if (cw_kind == VoteKind.Nullify && cw_view == sq_wv[e]) || (cw_kind == VoteKind.Finalize && cw_view >= sq_wv[e]) {
-        sq_got = sq_got + 1;
+        sq_got = sq_inc(sq_got);
         if sq_st[e] == 2 {
             sq_st[e] = 0;
         }
         return 1;
     } else {
-        sq_unres = sq_unres + 1;
+        sq_unres = sq_inc(sq_unres);
     }
     if sq_st[e] == 2 {
         sq_st[e] = 1;
-        sq_at[e] = now + sq_retry;
+        sq_at[e] = sq_add(now, sq_retry);
     }
     return 0;
 }
-@legacy;

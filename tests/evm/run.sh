@@ -38,7 +38,7 @@ if [ -n "${PREBUILT:-}" ]; then
     cp "$PREBUILT" "$BIN"
 elif [ "${STUB:-0}" = 1 ] || [ ! -f $x/evm.tl ]; then
     echo "note: building against tests/evm/stub_evm.tl (every tx rejected)"
-    b0 "$BIN" src-tl/rt.tl $x/abi.tl tests/evm/stub_evm.tl src-tl/lib/json.tl $x/statetest.tl $x/drivers/statetest.tl
+    b0 "$BIN" src-tl/rt.tl $x/span.tl $x/abi.tl $x/word.tl tests/evm/stub_evm.tl src-tl/lib/json.tl $x/statetest.tl $x/drivers/statetest.tl
 else
     b0 "$BIN" $(tests/evm/files.sh $x/drivers/statetest.tl)
 fi

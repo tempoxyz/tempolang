@@ -12,27 +12,36 @@
 #      and receives every vote and certificate of the commonware consensus
 #      fixture on channels 0/1 (epoch-muxed), each decoded by
 #      consensus/codec.tl; the capture then feeds simplex_observe.
-# usage: tests/net/interop.sh [TLC]   (builds net-shim with cargo)
+# usage: tests/net/interop.sh   (TL0C: the compiler, default seed/tlc)
+#
+# net-shim is not in the tree (no Rust in tlc's build, no cargo in CI): a
+# net-shim/ directory is used when present, else the script takes it from
+# the commit that last held it (git archive $SHIM_REV net-shim). It needs
+# cargo and the network to fetch commonware 2026.10.0 from crates.io.
 set -eu
-if [ ! -d "$(dirname "$0")/../../net-shim" ]; then
-  echo "interop: skipped (net-shim, the test-only commonware reference peer, isn't in this tree)"
-  exit 0
-fi
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+SHIM_REV=27cd9f8b
 if ! command -v cargo >/dev/null 2>&1; then
   echo "interop: skipped (no cargo; net-shim is a test-only Rust reference)"
   exit 0
 fi
-here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
-tlc=${1:-$root/target/release/tlc}
-[ -x "$tlc" ] || (cd "$root" && cargo build --release --bin tlc)
-tlc=$(cd "$(dirname "$tlc")" && pwd)/$(basename "$tlc")
 out=$(mktemp -d)
 pids=""
 cleanup() { for p in $pids; do kill "$p" 2>/dev/null || true; done; rm -rf "$out"; }
 trap cleanup EXIT
-(cd "$root/net-shim" && cargo build --release -q)
-shim=${CARGO_TARGET_DIR:-$root/net-shim/target}/release/net-shim
+shimdir=$root/net-shim
+if [ ! -d "$shimdir" ]; then
+  if ! git -C "$root" archive "$SHIM_REV" net-shim 2>/dev/null | tar -x -C "$out"; then
+    echo "interop: skipped (no net-shim/ and no commit $SHIM_REV in this clone to take it from)"
+    exit 0
+  fi
+  shimdir=$out/net-shim
+fi
+# tlc build0 FILES -o OUT, with the seed (scripts/build0.sh)
+tlc() { shift; o=; f=; while [ $# -gt 0 ]; do if [ "$1" = -o ]; then o=$2; shift 2; else f="$f $1"; shift; fi; done; sh "$root/scripts/build0.sh" -o "$o" $f; }
+(cd "$shimdir" && cargo build --release -q)
+shim=${CARGO_TARGET_DIR:-$shimdir/target}/release/net-shim
 fail=0
 
 "$shim" vectors > "$out/vectors.txt"
@@ -43,13 +52,13 @@ else
 fi
 
 cd "$root/src-tl"
-"$tlc" build0 $(cat tests/net_stream.files) -o "$out/net_stream" >/dev/null
+tlc build0 $(cat tests/net_stream.files) -o "$out/net_stream" >/dev/null
 (cd "$root" && "$out/net_stream") || fail=1
 
-C="rt.tl sys.tl crypto/blake3.tl crypto/transcript.tl crypto/sha512.tl crypto/ed25519.tl crypto/x25519.tl crypto/chacha20poly1305.tl net/stream.tl net/sock.tl net/conn.tl net/args.tl"
-"$tlc" build0 $C drivers/net_echo.tl -o "$out/net_echo" >/dev/null
-"$tlc" build0 $C net/p2p.tl lib/mem.tl consensus/vote.tl consensus/codec.tl drivers/net_observe.tl -o "$out/net_observe" >/dev/null
-"$tlc" build0 rt.tl consensus/vote.tl consensus/simplex.tl consensus/codec.tl drivers/simplex_cwv_off.tl drivers/simplex_observe.tl -o "$out/simplex_observe" >/dev/null 2>&1 || true
+C="rt.tl lib/mem.tl sys.tl crypto/blake3.tl crypto/transcript.tl crypto/sha512.tl crypto/ed25519.tl crypto/x25519.tl crypto/chacha20poly1305.tl net/stream.tl net/sock.tl net/conn.tl net/args.tl"
+tlc build0 $C drivers/net_echo.tl -o "$out/net_echo" >/dev/null
+tlc build0 $C net/p2p.tl consensus/vote.tl consensus/codec.tl drivers/net_observe.tl -o "$out/net_observe" >/dev/null
+tlc build0 rt.tl consensus/vote.tl consensus/simplex.tl consensus/codec.tl drivers/simplex_cwv_off.tl drivers/simplex_observe.tl -o "$out/simplex_observe" >/dev/null 2>&1 || true
 
 TL_SK=$(printf '7a%.0s' $(seq 32))
 RS_SK=$(printf '3c%.0s' $(seq 32))

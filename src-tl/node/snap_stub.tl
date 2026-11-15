@@ -1,5 +1,5 @@
 // Snapshot stubs for follower builds without the full state (node/snap.tl
-// needs STATE_FILES=full): a P or U line is refused (exit 8).
+// needs STATE_FILES=full): a P, U or I line is refused (exit 8).
 
 fn snap_get_path(load: u64) -> u64 {
     exit(8);
@@ -33,4 +33,9 @@ fn snap_track_begin() -> u64 {
 }
 
 var sn_lpath: u64;
+
+fn snap_image_write(epoch_len: u64) -> u64 {
+    exit(8);
+    return 1;
+}
 @legacy;

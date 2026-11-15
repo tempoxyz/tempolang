@@ -31,6 +31,13 @@ const DP_TIMEOUT = 9;
 const DP_CAP = 4194304;
 const DP_HS_MS = 10000;
 
+// The buffers' sizes (dp_bufs).
+const DP_IN = 4194368;
+const DP_OUT = 4893482;
+const DP_TMP = 4893418;
+// The span a Hello or Status is written into (at most about 150 bytes).
+const DP_MSG = 512;
+
 var dp_in: u64;
 var dp_out: u64;
 var dp_tmp: u64;
@@ -41,9 +48,9 @@ var dp_hs: [u8; 1024];
 
 @once fn dp_bufs() -> u64 {
     if dp_in == 0 {
-        dp_in = arena_alloc(DP_CAP + 64);
-        dp_out = arena_alloc(DP_CAP + DP_CAP / 6 + 128);
-        dp_tmp = arena_alloc(DP_CAP + DP_CAP / 6 + 64);
+        dp_in = rx_alloc(DP_CAP + 64);
+        dp_out = rx_alloc(DP_CAP + DP_CAP / 6 + 128);
+        dp_tmp = rx_alloc(DP_CAP + DP_CAP / 6 + 64);
     }
     return 0;
 }
@@ -53,18 +60,18 @@ fn dp_dial(c: u64, fd: u64, rnd: u64) -> u64 {
     if n == 0 {
         return DP_E_HS;
     }
-    if sk_write_all(fd, c + RX_AUTH, n) != 0 {
+    if sk_write_all(fd, rx_at(c, RX_AUTH), n) != 0 {
         return DP_E_IO;
     }
     let b = bufaddr(dp_hs);
     if sk_read_exact(fd, b, 2, DP_HS_MS) != 0 {
         return DP_E_IO;
     }
-    let sz = (load8(b) << 8) | load8(b + 1);
+    let sz = (dp_hs[0] << 8) | dp_hs[1];
     if sz + 2 > RX_PKT {
         return DP_E_HS;
     }
-    if sk_read_exact(fd, b + 2, sz, DP_HS_MS) != 0 {
+    if sk_read_exact(fd, mem_at(b, RX_PKT, 2), sz, DP_HS_MS) != 0 {
         return DP_E_IO;
     }
     if rx_read_ack(c, b, sz + 2) != 0 {
@@ -73,14 +80,28 @@ fn dp_dial(c: u64, fd: u64, rnd: u64) -> u64 {
     return 0;
 }
 
+// k + w for w more bytes written at dp_tmp + k (past dp_tmp the old code
+// overran the buffer).
+fn dp_tmp_adv(k: u64, w: u64) -> u64 {
+    if k > DP_TMP || w > DP_TMP - k {
+        rt_fatal(70);
+        return 0;
+    }
+    return k + w;
+}
+
 fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> u64 {
     dp_bufs();
-    let k = rlp_put_u64(dp_tmp, id);
-    if load64(c + RX_SNAPPY) == 1 {
-        k = k + sn_encode(data, n, dp_tmp + k);
+    let k = rx_put_u64(dp_tmp, id);
+    if k > DP_TMP {
+        rt_fatal(70);
+        return 0;
+    }
+    if rx_ld(c, RX_SNAPPY) == 1 {
+        k = dp_tmp_adv(k, sn_encode(data, n, mem_at(dp_tmp, DP_TMP, k)));
     } else {
-        rx_cp(dp_tmp + k, data, n);
-        k = k + n;
+        rx_cp(mem_at(dp_tmp, DP_TMP, k), data, n);
+        k = dp_tmp_adv(k, n);
     }
     let f = rx_seal(c, dp_tmp, k, dp_out);
     if sk_write_all(fd, dp_out, f) != 0 {
@@ -92,13 +113,19 @@ fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> u64 {
 // Take the frame-data at base[0..size]: the id, then the payload
 // (decompressed into dp_tmp when snappy is on).
 fn dp_take(c: u64, base: u64, size: u64) -> u64 {
-    if rlp_u64(base, base + size) != 0 {
+    let e = dp_lim(base, size);
+    if rlp_u64(base, e) != 0 {
         return DP_E_RLP;
     }
     dp_id = rd_val;
     let p = rd_end;
-    let m = base + size - p;
-    if load64(c + RX_SNAPPY) == 1 {
+    if p > e {
+        // the old length underflowed (trapped)
+        rt_fatal(70);
+        return 0;
+    }
+    let m = e - p;
+    if rx_ld(c, RX_SNAPPY) == 1 {
         let u = sn_decode(p, m, dp_tmp, DP_CAP);
         if u == U64_ALL {
             return DP_E_SNAPPY;
@@ -144,24 +171,76 @@ fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
 var dp_name: [u8; 16] = "tempolang/v0.1";
 var dp_eth: [u8; 4] = "eth";
 
-fn dp_hello(out: u64, pub: u64) -> u64 {
-    let b = out + 4;
-    let p = b;
-    p = p + rlp_put_u64(p, 5);
-    p = p + rlp_put_bytes(p, bufaddr(dp_name), 14);
-    // [["eth", 68]]: c6 c5 83 'e' 't' 'h' 44
-    store8(p, 0xc6);
-    store8(p + 1, 0xc5);
-    p = p + 2;
-    p = p + rlp_put_bytes(p, bufaddr(dp_eth), 3);
-    p = p + rlp_put_u64(p, 68);
-    p = p + rlp_put_u64(p, 0);
-    p = p + rlp_put_bytes(p, pub, 64);
-    let ln = p - b;
-    let h = rlp_put_hdr_len(ln);
-    rlp_put_hdr(out, 0xc0, ln);
-    rx_cp(out + h, b, ln);
+// The limit p + n of a message at p, as the old code computed it (the
+// span is any length: an overflow traps in mem_at's addition as it did).
+fn dp_lim(p: u64, n: u64) -> u64 {
+    return mem_at(p, U64_ALL, n);
+}
+
+// The writer of Hello and Status: dp_p is the offset in out (DP_MSG bytes)
+// of the next byte; the list's payload starts at out + 4.
+@range(512) var dp_p: u64;
+
+fn dp_adv(w: u64) -> u64 {
+    if w > DP_MSG {
+        rt_fatal(70);
+        return 0;
+    }
+    let np = dp_p + w;
+    if np > DP_MSG {
+        rt_fatal(70);
+        return 0;
+    }
+    dp_p = np;
+    return 0;
+}
+
+fn dp_w8(out: u64, v: u64) -> u64 {
+    if dp_p >= DP_MSG {
+        rt_fatal(70);
+        return 0;
+    }
+    mem_st8(out, DP_MSG, dp_p, v & 255);
+    return dp_adv(1);
+}
+
+fn dp_wu64(out: u64, v: u64) -> u64 {
+    return dp_adv(rx_put_u64(mem_at(out, DP_MSG, dp_p), v));
+}
+
+fn dp_wbytes(out: u64, src: u64, n: u64) -> u64 {
+    return dp_adv(rx_put_bytes(mem_at(out, DP_MSG, dp_p), src, n));
+}
+
+// The list header at out and its payload moved up behind it; the length.
+fn dp_wend(out: u64) -> u64 {
+    if dp_p < 4 {
+        rt_fatal(70);
+        return 0;
+    }
+    let ln = dp_p - 4;
+    let h = rx_hdr_len(ln);
+    if h > 4 {
+        rt_fatal(70);
+        return 0;
+    }
+    rx_hdr(out, ln);
+    rx_cp(mem_at(out, DP_MSG, h), mem_at(out, DP_MSG, 4), ln);
     return h + ln;
+}
+
+fn dp_hello(out: u64, pub: u64) -> u64 {
+    dp_p = 4;
+    dp_wu64(out, 5);
+    dp_wbytes(out, bufaddr(dp_name), 14);
+    // [["eth", 68]]: c6 c5 83 'e' 't' 'h' 44
+    dp_w8(out, 0xc6);
+    dp_w8(out, 0xc5);
+    dp_wbytes(out, bufaddr(dp_eth), 3);
+    dp_wu64(out, 68);
+    dp_wu64(out, 0);
+    dp_wbytes(out, pub, 64);
+    return dp_wend(out);
 }
 
 // Hello with the capabilities eth/68 and tempo/1 (tempo crates/node/src/
@@ -171,27 +250,20 @@ fn dp_hello(out: u64, pub: u64) -> u64 {
 var dp_tempo: [u8; 8] = "tempo";
 const DP_NEW_FIN = 0x21;
 fn dp_hello_tempo(out: u64, pub: u64) -> u64 {
-    let b = out + 4;
-    let p = b;
-    p = p + rlp_put_u64(p, 5);
-    p = p + rlp_put_bytes(p, bufaddr(dp_name), 14);
+    dp_p = 4;
+    dp_wu64(out, 5);
+    dp_wbytes(out, bufaddr(dp_name), 14);
     // ce | c5 83 'eth' 44 | c7 85 'tempo' 01
-    store8(p, 0xce);
-    store8(p + 1, 0xc5);
-    p = p + 2;
-    p = p + rlp_put_bytes(p, bufaddr(dp_eth), 3);
-    p = p + rlp_put_u64(p, 68);
-    store8(p, 0xc7);
-    p = p + 1;
-    p = p + rlp_put_bytes(p, bufaddr(dp_tempo), 5);
-    p = p + rlp_put_u64(p, 1);
-    p = p + rlp_put_u64(p, 0);
-    p = p + rlp_put_bytes(p, pub, 64);
-    let ln = p - b;
-    let h = rlp_put_hdr_len(ln);
-    rlp_put_hdr(out, 0xc0, ln);
-    rx_cp(out + h, b, ln);
-    return h + ln;
+    dp_w8(out, 0xce);
+    dp_w8(out, 0xc5);
+    dp_wbytes(out, bufaddr(dp_eth), 3);
+    dp_wu64(out, 68);
+    dp_w8(out, 0xc7);
+    dp_wbytes(out, bufaddr(dp_tempo), 5);
+    dp_wu64(out, 1);
+    dp_wu64(out, 0);
+    dp_wbytes(out, pub, 64);
+    return dp_wend(out);
 }
 
 // The remote's Hello: version, client id (dp_cid, dp_cidn), whether it
@@ -205,7 +277,7 @@ var dp_has_tempo: u64;
 var dp_rkey: u64;
 
 fn dp_read_hello(msg: u64, n: u64) -> u64 {
-    let e = msg + n;
+    let e = dp_lim(msg, n);
     if rlp_list(msg, e) != 0 {
         return DP_E_HELLO;
     }
@@ -230,7 +302,9 @@ fn dp_read_hello(msg: u64, n: u64) -> u64 {
     q = rd_end;
     dp_has68 = 0;
     dp_has_tempo = 0;
-    while cq < ce fuel 1024 {
+    let it = 0;
+    while cq < ce && it < 1024 fuel 1024 {
+        it = it + 1;
         if rlp_list(cq, ce) != 0 {
             return DP_E_HELLO;
         }
@@ -246,13 +320,22 @@ fn dp_read_hello(msg: u64, n: u64) -> u64 {
         if rlp_u64(iq, ie) != 0 {
             return DP_E_HELLO;
         }
-        if nml == 3 && load8(nm) == 'e' && load8(nm + 1) == 't' && load8(nm + 2) == 'h' && rd_val == 68 {
-            dp_has68 = 1;
+        if nml == 3 {
+            if mem_ld8(nm, 3, 0) == 'e' && mem_ld8(nm, 3, 1) == 't' && mem_ld8(nm, 3, 2) == 'h' && rd_val == 68 {
+                dp_has68 = 1;
+            }
         }
-        if nml == 5 && load8(nm) == 't' && load8(nm + 1) == 'e' && load8(nm + 2) == 'm' && load8(nm + 3) == 'p' && load8(nm + 4) == 'o' && rd_val == 1 {
-            dp_has_tempo = 1;
+        if nml == 5 {
+            if mem_ld8(nm, 5, 0) == 't' && mem_ld8(nm, 5, 1) == 'e' && mem_ld8(nm, 5, 2) == 'm' && mem_ld8(nm, 5, 3) == 'p' && mem_ld8(nm, 5, 4) == 'o' && rd_val == 1 {
+                dp_has_tempo = 1;
+            }
         }
         cq = nx;
+    }
+    if cq < ce {
+        // past 1024 capabilities the old loop ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
     }
     if rlp_u64(q, le) != 0 {
         return DP_E_HELLO;
@@ -265,32 +348,32 @@ fn dp_read_hello(msg: u64, n: u64) -> u64 {
     return 0;
 }
 
-// The fork id [hash as 4 bytes, next].
+// The fork id [hash as 4 bytes, next] at f (at most 15 bytes).
 fn dp_forkid(f: u64, fhash: u64, fnext: u64) -> u64 {
-    store8(f + 1, 0x84);
-    store8(f + 2, (fhash >> 24) & 255);
-    store8(f + 3, (fhash >> 16) & 255);
-    store8(f + 4, (fhash >> 8) & 255);
-    store8(f + 5, fhash & 255);
-    let fl = 5 + rlp_put_u64(f + 6, fnext);
-    store8(f, 0xc0 + fl);
+    mem_st8(f, 16, 1, 0x84);
+    mem_st8(f, 16, 2, (fhash >> 24) & 255);
+    mem_st8(f, 16, 3, (fhash >> 16) & 255);
+    mem_st8(f, 16, 4, (fhash >> 8) & 255);
+    mem_st8(f, 16, 5, fhash & 255);
+    let w = rx_put_u64(mem_at(f, 16, 6), fnext);
+    if w > 9 {
+        rt_fatal(70);
+        return 0;
+    }
+    let fl = 5 + w;
+    mem_st8(f, 16, 0, 0xc0 + fl);
     return 1 + fl;
 }
 
 fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64) -> u64 {
-    let b = out + 4;
-    let p = b;
-    p = p + rlp_put_u64(p, 68);
-    p = p + rlp_put_u64(p, net);
-    p = p + rlp_put_u64(p, 0);
-    p = p + rlp_put_bytes(p, head, 32);
-    p = p + rlp_put_bytes(p, genesis, 32);
-    p = p + dp_forkid(p, fhash, fnext);
-    let ln = p - b;
-    let h = rlp_put_hdr_len(ln);
-    rlp_put_hdr(out, 0xc0, ln);
-    rx_cp(out + h, b, ln);
-    return h + ln;
+    dp_p = 4;
+    dp_wu64(out, 68);
+    dp_wu64(out, net);
+    dp_wu64(out, 0);
+    dp_wbytes(out, head, 32);
+    dp_wbytes(out, genesis, 32);
+    dp_adv(dp_forkid(mem_at(out, DP_MSG, dp_p), fhash, fnext));
+    return dp_wend(out);
 }
 
 // eth/68 Status: version, network id, total difficulty (any size),
@@ -303,7 +386,7 @@ var dp_fhash: u64;
 var dp_fnext: u64;
 
 fn dp_read_status(msg: u64, n: u64) -> u64 {
-    if rlp_list(msg, msg + n) != 0 {
+    if rlp_list(msg, dp_lim(msg, n)) != 0 {
         return DP_E_STATUS;
     }
     let q = rd_off;
@@ -340,7 +423,8 @@ fn dp_read_status(msg: u64, n: u64) -> u64 {
     if rlp_fixed(q, fe, 4) != 0 {
         return DP_E_STATUS;
     }
-    dp_fhash = (load8(rd_off) << 24) | (load8(rd_off + 1) << 16) | (load8(rd_off + 2) << 8) | load8(rd_off + 3);
+    let fh = rd_off;
+    dp_fhash = ((mem_ld8(fh, 4, 0) & 255) << 24) | ((mem_ld8(fh, 4, 1) & 255) << 16) | ((mem_ld8(fh, 4, 2) & 255) << 8) | mem_ld8(fh, 4, 3);
     q = rd_end;
     if rlp_u64(q, fe) != 0 {
         return DP_E_STATUS;
@@ -355,7 +439,8 @@ fn dp_reason(msg: u64, n: u64) -> u64 {
     if n == 0 {
         return 255;
     }
-    if rlp_list(msg, msg + n) == 0 {
+    let e = dp_lim(msg, n);
+    if rlp_list(msg, e) == 0 {
         let le = rd_end;
         if rd_len == 0 {
             return 0;
@@ -365,9 +450,9 @@ fn dp_reason(msg: u64, n: u64) -> u64 {
         }
         return 255;
     }
-    if rlp_u64(msg, msg + n) == 0 {
+    if rlp_u64(msg, e) == 0 {
         return rd_val;
     }
     return 255;
 }
-@legacy;
+

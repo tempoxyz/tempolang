@@ -106,7 +106,7 @@ var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
 const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
-const PR_MAXTX = 16384;              // selected txs a block (the 300 ms build deadline ends it sooner)
+const PR_MAXTX = 32768;              // selected txs a block (PR_CAP and the build deadline end it sooner)
 const PR_TRIES = 24;
 const PR_CC = 4096;                 // selection balance cache entries (power of 2)
 const PR_CC_W = 48;                 // entry: token 20, holder 20, generation 8
@@ -379,11 +379,8 @@ fn pr_str(p: u64, n: u64) -> u64 {
         return pr_b(load8(p));
     }
     pr_hdr(0x80, n);
-    let i = 0;
-    while i < n fuel PR_CAP {
-        pr_b(load8(p + i));
-        i = i + 1;
-    }
+    mem_copy(pr_buf + pr_p, p, n);
+    pr_p = pr_p + n;
     return 0;
 }
 
@@ -422,11 +419,8 @@ fn pr_close() -> u64 {
     pr_p = s;
     pr_hdr(0xc0, pay);
     let h = pr_p - s;
-    let i = 0;
-    while i < pay fuel PR_CAP {
-        store8(pr_buf + s + h + i, load8(pr_buf + s + 9 + i));
-        i = i + 1;
-    }
+    // h <= 9: a copy to a lower address (mem_copy's forward words)
+    mem_copy(pr_buf + s + h, pr_buf + s + 9, pay);
     pr_p = s + h + pay;
     return 0;
 }
@@ -494,11 +488,8 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
         let raw = mp_raw[s];
         let n = mp_len[s];
         if load8(raw) >= 0xc0 {
-            let k = 0;
-            while k < n fuel MP_MAXTX {
-                pr_b(load8(raw + k));
-                k = k + 1;
-            }
+            mem_copy(pr_buf + pr_p, raw, n);
+            pr_p = pr_p + n;
         } else {
             pr_str(raw, n);
         }
@@ -1589,7 +1580,7 @@ fn pr_try(s: u64) -> u64 {
 // Job layout: 0 posted (position + 1), 8 done (position + 1), 16 length,
 // 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
 // inner signature type, 64 access key id (20), 96 hash (32), 128 bytes.
-const RCW_N = 16384;
+const RCW_N = 65536;                // a ring of arrivals: over a second at 40,000 tx/s
 const RCW_SZ = 1024;
 const RCW_HDR = 128;
 const RCW_PAY = 896;               // RCW_SZ - RCW_HDR
@@ -1711,7 +1702,9 @@ fn rcw_dispatch() -> u64 {
     }
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
-        if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY {
+        // an entry the RPC pool admitted holds the job its sender came
+        // from already (node/val_rpc.tl pl_rec_take)
+        if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;
             let j = rcw_job(p);
             if p >= RCW_N && load64(j + 8) != p - RCW_N + 1 {

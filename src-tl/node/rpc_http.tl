@@ -1,13 +1,17 @@
 // HTTP for the follower's JSON-RPC (node/rpc.tl): "H <port>" on the
 // follower's input listens on 127.0.0.1:<port> (0: no listener, the store
 // and "J" lines only). Between input lines the follower polls its stdin, the
-// listener and the WebSocket connections (rh_wait; a validator polls them
-// between its steps, rh_serve_ready); each HTTP connection is
-// one POST of a JSON-RPC body (an object or a batch) answered with
-// Connection: close, or a WebSocket upgrade that node/rpc_ws.tl keeps. Requests are
-// served one at a time and never while a block imports. Raw syscalls
-// (socket 41, bind 49, listen 50, accept 43, setsockopt 54, poll 7, read 0,
-// write 1, close 3); names rh_.
+// listener, the kept HTTP connections and the WebSocket connections
+// (rh_wait; a validator polls them between its steps, rh_serve_ready). An
+// HTTP connection carries POSTs of a JSON-RPC body (an object or a batch):
+// an HTTP/1.1 one without Connection: close is kept (RH_KN at most, the
+// least recently used closed past that) and served whenever poll finds it
+// readable, so a keep-alive client's next request is answered on it and an
+// idle connection never holds up the loop; pipelined requests read with one
+// are each answered, in order (rh_serve_all). A WebSocket upgrade goes to
+// node/rpc_ws.tl. Requests are served one at a time and never while a block
+// imports. Raw syscalls (socket 41, bind 49, listen 50, accept 43,
+// setsockopt 54, poll 7, read 0, write 1, close 3); names rh_.
 
 const RH_BUF = 16777216;     // request bytes
 var rh_lfd: u64;             // listening socket + 1, 0 none
@@ -15,8 +19,18 @@ var rh_buf: u64;
 var rh_sa: [u8; 16];
 var rh_one: [u8; 8];
 var rh_tv: [u8; 16];
-var rh_pfd: [u8; 1040];      // stdin, the listener, then node/rpc_ws.tl's connections
-var rh_pmap: [u64; 130];     // pollfd slot -> WebSocket connection
+const RH_KN = 128;           // kept HTTP connections
+var rh_pfd: [u8; 2064];      // stdin, the listener, read workers, WebSocket then kept HTTP connections
+var rh_pmap: [u64; 258];     // pollfd slot -> WebSocket connection or kept HTTP slot
+var rh_kfd: [u64; RH_KN];    // kept HTTP connections: fd + 1, 0 free
+var rh_kuse: [u64; RH_KN];   // when each was last served (rh_kseq)
+var rh_kseq: u64;
+var rh_krr: u64;             // the kept slot polled first
+var rh_n_kept: u64;          // requests answered on a kept connection
+var rh_n_pipe: u64;          // requests answered from bytes read with an earlier one
+var rh_keep_ok: u64;         // 1: the caller keeps this connection when the client asks
+var rh_used: u64;            // rh_serve: the request's bytes in rh_buf
+var rh_rest: u64;            // and the bytes read past it (the next pipelined request)
 var rh_hdr: u64;             // 256 bytes response header
 var rh_n_conn: u64;
 var rh_iov: [u8; 32];
@@ -111,15 +125,37 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
         }
         w = w + 1;
     }
+    // kept connections from a slot that moves on every poll, so the ones
+    // in the first slots are not always served first
+    let nh = np;
+    let ki = 0;
+    rh_krr = (rh_krr + 1) % RH_KN;
+    while ki < RH_KN fuel RH_KN {
+        let ks = (rh_krr + ki) % RH_KN;
+        if rh_kfd[ks] != 0 {
+            store64(bufaddr(rh_pfd) + 8 * np, (rh_kfd[ks] - 1) | (1 << 32));
+            rh_pmap[np] = ks;
+            np = np + 1;
+        }
+        ki = ki + 1;
+    }
     let r = syscall6(7, bufaddr(rh_pfd), np, ms, 0, 0, 0);
     if rh_bad(r) || r == 0 {
         return 0;
     }
     rwp_poll_done(bufaddr(rh_pfd) + 16);
     let pi = nk;
-    while pi < np fuel RW_N {
+    while pi < nh fuel RW_N {
         if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
             rws_readable(rh_pmap[pi]);
+        }
+        pi = pi + 1;
+    }
+    // kept HTTP connections with a request (or a close) waiting
+    pi = nh;
+    while pi < np fuel RH_KN {
+        if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
+            rh_kserve(rh_pmap[pi]);
         }
         pi = pi + 1;
     }
@@ -127,9 +163,13 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     if ev1 != 0 {
         let c = syscall6(43, rh_lfd - 1, 0, 0, 0, 0, 0);
         if rh_bad(c) == 0 {
-            // 2: the connection became a WebSocket (node/rpc_ws.tl keeps it)
-            if rh_serve(c) != 2 {
-                syscall6(3, c, 0, 0, 0, 0, 0);
+            // served now when its request is already here, else kept
+            // until poll finds it readable (an idle keep-alive connection
+            // a client opened ahead holds up nothing)
+            if rwp_ready(c) == 1 {
+                rh_conn(c, RH_KN);
+            } else {
+                rh_kput(c);
             }
         }
     }
@@ -137,6 +177,77 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
         return 1;
     }
     return 2;
+}
+
+// Kept connection slot k's fd (closing the least recently used one when
+// every slot is taken); RH_KN when it cannot be kept.
+fn rh_kput(c: u64) -> u64 {
+    let k = 0;
+    let old = 0;
+    while k < RH_KN fuel RH_KN {
+        if rh_kfd[k] == 0 {
+            break;
+        }
+        if rh_kuse[k] < rh_kuse[old] {
+            old = k;
+        }
+        k = k + 1;
+    }
+    if k == RH_KN {
+        syscall6(3, rh_kfd[old] - 1, 0, 0, 0, 0, 0);
+        k = old;
+    }
+    rh_kseq = rh_kseq + 1;
+    rh_kfd[k] = c + 1;
+    rh_kuse[k] = rh_kseq;
+    return k;
+}
+
+// Serves connection c (in kept slot k, or RH_KN when not kept yet): the
+// requests read on it; kept when the client keeps it, else closed (a
+// WebSocket goes to node/rpc_ws.tl).
+fn rh_conn(c: u64, k: u64) -> u64 {
+    rh_keep_ok = 1;
+    let r = rh_serve_all(c);
+    rh_keep_ok = 0;
+    if r == 4 {
+        if k == RH_KN {
+            rh_kput(c);
+        } else {
+            rh_kseq = rh_kseq + 1;
+            rh_kuse[k] = rh_kseq;
+        }
+        return 1;
+    }
+    if k != RH_KN {
+        rh_kfd[k] = 0;
+    }
+    if r != 2 {
+        syscall6(3, c, 0, 0, 0, 0, 0);
+    }
+    return 1;
+}
+
+fn rh_kserve(k: u64) -> u64 {
+    if rh_kfd[k] == 0 {
+        return 0;
+    }
+    rh_n_kept = rh_n_kept + 1;
+    return rh_conn(rh_kfd[k] - 1, k);
+}
+
+// rh_serve on fd, then each pipelined request read along with it (moved to
+// the front of rh_buf; one cut short is read whole by rh_serve, the client
+// having sent it already), while the connection stays kept (4).
+fn rh_serve_all(fd: u64) -> u64 {
+    let r = rh_serve(fd);
+    while r == 4 && rh_rest > 0 fuel 1000000 {
+        mem_copy(rh_buf, rh_buf + rh_used, rh_rest);
+        rh_pre = rh_rest;
+        rh_n_pipe = rh_n_pipe + 1;
+        r = rh_serve(fd);
+    }
+    return r;
 }
 
 // Serves connections until stdin has input.
@@ -237,10 +348,13 @@ fn rh_lit_len(s: u64) -> u64 {
 // One request on fd: headers, then Content-Length bytes of body.
 fn rh_serve(fd: u64) -> u64 {
     rh_n_conn = rh_n_conn + 1;
-    // 5 s receive timeout (SO_RCVTIMEO 20) so a silent client cannot stall the follower
+    rh_rest = 0;
+    // 5 s receive and send timeouts (SO_RCVTIMEO 20, SO_SNDTIMEO 21) so a
+    // silent client, or one that reads no answers, cannot stall the follower
     store64(bufaddr(rh_tv), 5);
     store64(bufaddr(rh_tv) + 8, 0);
     syscall6(54, fd, 1, 20, bufaddr(rh_tv), 16, 0);
+    syscall6(54, fd, 1, 21, bufaddr(rh_tv), 16, 0);
     // bytes a read worker already read (node/rpc_workers.tl rwp_recv)
     let n = rh_pre;
     rh_pre = 0;
@@ -305,11 +419,17 @@ fn rh_serve(fd: u64) -> u64 {
     if rwp_role == 1 && rwp_main_only(rh_buf + body, clen) == 1 {
         return rwp_handoff(fd, n);
     }
-    // a read worker keeps an HTTP/1.1 connection open (4) unless it asked
-    // for Connection: close
+    // an HTTP/1.1 connection stays open (4) unless it asked for
+    // Connection: close, in a read worker or where the caller keeps it
+    // (rh_keep_ok); the bytes read past this request are the next one's
     let ka = 0;
-    if rwp_role == 1 {
+    if rwp_role == 1 || rh_keep_ok == 1 {
         ka = rwp_keep(body);
+    }
+    rh_used = body + clen;
+    rh_rest = n - rh_used;
+    if ka == 0 {
+        rh_rest = 0;
     }
     rpc_handle(rh_buf + body, clen);
     let h = 0;

@@ -2855,7 +2855,19 @@ fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
             x = x | (ec_w64[(bit >> 6) + 1] << (64 - sh));
         }
         if (x & 1) == carry {
-            bit = bit + 1;
+            // a run of bits equal to carry adds no digit: skip it a nibble
+            // or a byte at a time
+            let y = x;
+            if carry == 1 {
+                y = x ^ 0xFFFFFFFFFFFFFFFF;
+            }
+            if (y & 255) == 0 {
+                bit = bit + 8;
+            } else if (y & 15) == 0 {
+                bit = bit + 4;
+            } else {
+                bit = bit + 1;
+            }
             continue;
         }
         let now = w;

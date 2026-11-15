@@ -18,6 +18,10 @@
 !1 check0 < tests/safety/reject_full_drop.tl => tests/safety/reject_full_drop.report
 !1 build0 < tests/safety/reject_full_unread.tl => tests/safety/reject_full_unread.out
 !1 check0 < tests/safety/reject_full_unread.tl => tests/safety/reject_full_unread.report
+!1 build0 < tests/safety/reject_must_loop.tl => tests/safety/reject_must_loop.out
+!1 check0 < tests/safety/reject_must_loop.tl => tests/safety/reject_must_loop.report
+build0 < tests/safety/ok_must_loop.tl
+check0 < tests/safety/ok_must_loop.tl => tests/safety/ok_must_loop.report
 !1 build0 < tests/safety/reject_proposer.tl => tests/safety/reject_proposer.out
 !1 check0 < tests/safety/reject_proposer.tl => tests/safety/reject_proposer.report
 !1 build0 < tests/safety/reject_rlp_unbounded.tl => tests/safety/reject_rlp_unbounded.out
@@ -122,6 +126,16 @@ build0 < tests/safety/ok_mmap_range.tl
 check0 < tests/safety/ok_mmap_range.tl => tests/safety/ok_mmap_range.report
 !1 build0 < tests/safety/reject_arena_range.tl => tests/safety/reject_arena_range.out
 !1 check0 < tests/safety/reject_arena_range.tl => tests/safety/reject_arena_range.report
+build0 < tests/safety/ok_if_join.tl
+check0 < tests/safety/ok_if_join.tl => tests/safety/ok_if_join.report
+!1 build0 < tests/safety/reject_if_join.tl => tests/safety/reject_if_join.out
+!1 check0 < tests/safety/reject_if_join.tl => tests/safety/reject_if_join.report
+build0 < tests/safety/ok_loop_join.tl
+check0 < tests/safety/ok_loop_join.tl => tests/safety/ok_loop_join.report
+!1 build0 < tests/safety/reject_loop_join.tl => tests/safety/reject_loop_join.out
+!1 check0 < tests/safety/reject_loop_join.tl => tests/safety/reject_loop_join.report
+!1 build0 < tests/safety/reject_loop_widen.tl => tests/safety/reject_loop_widen.out
+!1 check0 < tests/safety/reject_loop_widen.tl => tests/safety/reject_loop_widen.report
 !1 build0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.out
 !1 check0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.report
 build0 < tests/safety/ok_pre.tl
@@ -280,6 +294,10 @@ check0 < tests/safety/ok_cond_bracket_and.tl => tests/safety/ok_cond_bracket_and
 !1 check0 < tests/safety/reject_pure_drop.tl => tests/safety/reject_pure_drop.report
 build0 < tests/safety/ok_pure_drop.tl
 check0 < tests/safety/ok_pure_drop.tl => tests/safety/ok_pure_drop.report
+!1 build0 < tests/safety/reject_pure_intrinsic.tl => tests/safety/reject_pure_intrinsic.out
+!1 check0 < tests/safety/reject_pure_intrinsic.tl => tests/safety/reject_pure_intrinsic.report
+!1 build0 < tests/safety/reject_pure_param.tl => tests/safety/reject_pure_param.out
+!1 check0 < tests/safety/reject_pure_param.tl => tests/safety/reject_pure_param.report
 # Slot regions (src-tl/tl0c/own.tl): owners for shared scratch slots (the
 # ECDH ladder clearing the secp256k1 JIT's k6v slots 37..39).
 !1 build0 < tests/safety/reject_slots_part.tl => tests/safety/reject_slots_part.out
@@ -292,6 +310,14 @@ check0 < tests/safety/ok_pure_drop.tl => tests/safety/ok_pure_drop.report
 !1 check0 < tests/safety/reject_slots_follow.tl => tests/safety/reject_slots_follow.report
 build0 < tests/safety/ok_slots.tl
 check0 < tests/safety/ok_slots.tl => tests/safety/ok_slots.report
+!1 build0 < tests/safety/reject_slots_more.tl => tests/safety/reject_slots_more.out
+!1 check0 < tests/safety/reject_slots_more.tl => tests/safety/reject_slots_more.report
+!1 build0 < tests/safety/reject_slots_attr.tl => tests/safety/reject_slots_attr.out
+!1 check0 < tests/safety/reject_slots_attr.tl => tests/safety/reject_slots_attr.report
+!1 build0 < tests/safety/reject_slots_fnattr.tl => tests/safety/reject_slots_fnattr.out
+!1 check0 < tests/safety/reject_slots_fnattr.tl => tests/safety/reject_slots_fnattr.report
+build0 < tests/safety/ok_slots_more.tl
+check0 < tests/safety/ok_slots_more.tl => tests/safety/ok_slots_more.report
 !1 build0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.out
 !1 check0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.report
 !1 build0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.out

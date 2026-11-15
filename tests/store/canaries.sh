@@ -73,6 +73,9 @@ mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = mm_w\(n, 0\);\n)    mm_set
 # A leaf's new value goes in its old buffer even when it is longer than
 # the buffer, over whatever the pool holds after it.
 mutant value_reuse_overflow mpt_mem.tl 's/if \(vl \+ 8\) \/ 8 > \(mm_w\(n, MM_VL\) \+ 8\) \/ 8 \{/if vl > 1048576 {/'
+# The sync's prefault frees the pool from its start instead of populating
+# the pages above the high-water mark (live nodes read back as zero).
+mutant prefault_frees_live mpt_mem.tl 's/syscall6\(28, lo, hi - lo, 23, 0, 0, 0\);/syscall6(28, mm_pool, hi - mm_pool, 4, 0, 0, 0);/'
 # The batched flush encodes a height's nodes before the hashes of the
 # height below are written (parents embed stale child references).
 # A rebuild's grouped insert loses slots (every one lands on the first).
