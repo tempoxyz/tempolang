@@ -9,6 +9,12 @@
 // each op's key terms (constants and cells used as map keys). On the
 // first error it prints "error <kind> <line>" and exits 1, like parse().
 
+// PA_TOKS1, PA_TOKS3, PA_UWORDS, PA_SRC4: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const PA_TOKS1 = MAX_TOKS - 1;
+const PA_TOKS3 = MAX_TOKS - 3;
+const PA_UWORDS = U_LIMBS / 4;
+const PA_SRC4 = MAX_SRC - 4;
+
 const MAX_STATES = 32;
 const MAX_CONSTS = 16;
 // Key terms per op: 8, or 16 under 'ledger NAME lang2;' (the tm_k stride).
@@ -445,13 +451,36 @@ var pe_x: u64;
 
 @total fn peek_at(n: u64) -> u64 {
     let p = pos;
-    if p >= MAX_TOKS || n >= MAX_TOKS || n_tok == 0 {
+    if p >= MAX_TOKS || n >= MAX_TOKS || n_tok == 0 || n_tok > MAX_TOKS {
         fail(K_LIMIT, 0);
     }
-    if p + n < n_tok {
-        return p + n;
+    let q = p + n;
+    if q < n_tok {
+        return q;
     }
     return n_tok - 1;
+}
+
+// The parser's position moves only through these (and expect): it stays
+// below MAX_TOKS, so every tk_*[pos] is in bounds (the lexer ends each
+// stream with T_EOF, which nothing steps past).
+@total fn pa_next() -> u64 {
+    let p = pos;
+    if p >= PA_TOKS1 {
+        fail(K_LIMIT, 0);
+    }
+    pos = p + 1;
+    return 0;
+}
+
+// pos + k for k <= 3.
+@total fn pa_skip(k: u64) -> u64 {
+    let p = pos;
+    if k > 3 || p >= PA_TOKS3 {
+        fail(K_LIMIT, 0);
+    }
+    pos = p + k;
+    return 0;
 }
 
 @total fn expect(tag: u64) -> u64 {
@@ -461,6 +490,9 @@ var pe_x: u64;
     }
     if tk_tag[p] != tag {
         fail_m(K_SYNTAX, tk_line[p], 1, p, tag);
+    }
+    if p >= PA_TOKS1 {
+        fail(K_LIMIT, 0);
     }
     pos = p + 1;
     return p;
@@ -473,6 +505,9 @@ var pe_x: u64;
     }
     if !is_kw(p, w) {
         fail_m(K_SYNTAX, tk_line[p], 2, p, w);
+    }
+    if p >= PA_TOKS1 {
+        fail(K_LIMIT, 0);
     }
     pos = p + 1;
     return p;
@@ -760,15 +795,16 @@ fn parse_lit(d: u64, s: u64, e: u64) -> u64 {
 // lang2 lands. 'ledger NAME lang2;' is still accepted (a no-op marker).
 var lang2: u64;
 
-fn is_lang2_word(t: u64) -> u64 {
+@total fn is_lang2_word(t: u64) -> u64 {
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
     let s = tk_s[t];
-    if tk_tag[t] != T_IDENT || tk_e[t] - s != 5 {
+    let e = tk_e[t];
+    if tk_tag[t] != T_IDENT || e < s || e - s != 5 {
         return 0;
     }
-    if s >= MAX_SRC {
+    if s >= PA_SRC4 {
         fail(K_LIMIT, 0);
     }
     return src[s] == 'l' && src[s + 1] == 'a' && src[s + 2] == 'n' && src[s + 3] == 'g' && src[s + 4] == '2';
@@ -786,7 +822,7 @@ fn program() -> u64 {
     expect(T_IDENT);
     lang2 = 1;
     if is_lang2_word(pos) {
-        pos = pos + 1;
+        pa_next();
     }
     expect(T_SEMI);
     while tk_tag[pos] != T_EOF fuel MAX_TOKS {
@@ -808,17 +844,17 @@ fn program() -> u64 {
     return 0;
 }
 
-fn state() -> u64 {
+@total fn state() -> u64 {
     let kw = pos;
     let ext = is_kw(kw, W_EXTERN);
-    pos = pos + 1;
+    pa_next();
     let nt = new_name();
     expect(T_COLON);
     let kind = 0;
     let k0 = 1;
     let k1 = 1;
     if is_kw(pos, W_MAP) {
-        pos = pos + 1;
+        pa_next();
         k0 = key_type();
         kind = 1;
         if tk_tag[pos] == T_LBRACKET {
@@ -838,7 +874,7 @@ fn state() -> u64 {
         fail_m(K_TYPE, tk_line[vt], 31, vt, 0);
     }
     if boolean || b32 || addr || u128 || u64v {
-        pos = pos + 1;
+        pa_next();
     } else {
         expect_word(W_U256);
     }
@@ -929,7 +965,13 @@ fn pconst() -> u64 {
     if c >= MAX_CONSTS {
         c = MAX_CONSTS - 1;
     }
+    if c >= MAX_CONSTS {
+        fail(K_LIMIT, 0);
+    }
     let d = CN_SLOT + c;
+    if d >= PA_UWORDS {
+        fail(K_LIMIT, 0);
+    }
     if vt >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -976,10 +1018,10 @@ fn pguard() -> u64 {
         if tk_tag[pos] == T_EOF || tk_tag[pos] == T_SEMI {
             fail_m(K_SYNTAX, tk_line[pos], 37, nt, 0);
         }
-        pos = pos + 1;
+        pa_next();
     }
     let te = trim_end(start, tk_s[pos]);
-    pos = pos + 1;
+    pa_next();
     let mask = 0;
     while 1 fuel MAX_TOKS {
         let t = expect(T_IDENT);
@@ -1000,7 +1042,7 @@ fn pguard() -> u64 {
         if tk_tag[pos] != T_COMMA {
             break;
         }
-        pos = pos + 1;
+        pa_next();
     }
     expect(T_SEMI);
     if n_guards >= MAX_GUARDS {
@@ -1030,8 +1072,15 @@ fn pguard() -> u64 {
 fn op_wmask(s: u64) -> u64 {
     let m = 0;
     while s != NIL fuel MAX_STMTS {
+        if s >= MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
         if sk[s] == 2 {
-            m = m | (1 << s_b[s]);
+            let b = s_b[s];
+            if b >= 64 {
+                fail(K_LIMIT, 0);
+            }
+            m = m | (1 << b);
         } else if sk[s] == 3 {
             m = m | op_wmask(s_c[s]) | op_wmask(s_d[s]);
         }
@@ -1058,7 +1107,11 @@ fn resolve_guards() -> u64 {
                 cur_t0 = op_t0[o];
                 cur_nt = op_nt[o];
                 in_op = 1;
-                pos = gd_at[g];
+                let ga = gd_at[g];
+                if ga >= MAX_TOKS {
+                    fail(K_LIMIT, 0);
+                }
+                pos = ga;
                 let a0 = n_atoms;
                 cond();
                 in_op = 0;
@@ -1083,6 +1136,9 @@ fn resolve_guards() -> u64 {
         op_ng[o] = n_og - g0;
         o = o + 1;
     }
+    if end >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     pos = end;
     return 0;
 }
@@ -1094,7 +1150,7 @@ fn invariant() -> u64 {
     let vty = 0;
     if tk_tag[pos] == T_LBRACKET {
         // invariant NAME[v: ty]: cond;  cond holds for every v.
-        pos = pos + 1;
+        pa_next();
         vtk = new_name();
         expect(T_COLON);
         let tt = expect(T_IDENT);
@@ -1249,7 +1305,7 @@ var pc_cost: [u8; 8] = "cost";
     if e < s || e - s != 4 {
         return 0;
     }
-    if s > MAX_SRC - 4 {
+    if s > PA_SRC4 {
         fail(K_LIMIT, 0);
     }
     let i = 0;
@@ -1303,7 +1359,7 @@ fn op() -> u64 {
             }
             fail_m(K_SYNTAX, tk_line[tt], 11, tt, 0);
         }
-        pos = pos + 1;
+        pa_next();
         let lab = fl_label();
         if cur_np >= MAX_PARAMS {
             if tt >= MAX_TOKS {
@@ -1329,7 +1385,7 @@ fn op() -> u64 {
     // lang3: an optional cost bound, 'cost N' (N < 2^32 storage operations).
     op_cost[n_ops] = NIL;
     if tk_tag[pos] == T_IDENT && src_is_cost(tk_s[pos], tk_e[pos]) {
-        pos = pos + 1;
+        pa_next();
         let ct = expect(T_NUMBER);
         if n_exprs == MAX_EXPRS {
             if ct >= MAX_TOKS {
@@ -1400,7 +1456,7 @@ fn stmt() -> u64 {
     }
     let line = tk_line[first];
     if is_kw(first, W_REQUIRE) {
-        pos = pos + 1;
+        pa_next();
         let a0 = n_atoms;
         cond();
         let na = n_atoms - a0;
@@ -1418,7 +1474,7 @@ fn stmt() -> u64 {
         return s;
     }
     if is_kw(first, W_LET) {
-        pos = pos + 1;
+        pa_next();
         let nt = new_name();
         expect(T_ASSIGN);
         let e = expr();
@@ -1442,7 +1498,7 @@ fn stmt() -> u64 {
         return s;
     }
     if is_kw(first, W_IF) {
-        pos = pos + 1;
+        pa_next();
         let a0 = n_atoms;
         cond();
         let na = n_atoms - a0;
@@ -1450,7 +1506,7 @@ fn stmt() -> u64 {
         let th = block();
         let el = NIL;
         if is_kw(pos, W_ELSE) {
-            pos = pos + 1;
+            pa_next();
             if is_kw(pos, W_IF) {
                 el = stmt();
             } else {
@@ -1508,7 +1564,7 @@ fn stmt() -> u64 {
         }
         fail_m(K_SYNTAX, tk_line[ot], 15, ot, 0);
     }
-    pos = pos + 1;
+    pa_next();
     let e = 0;
     if st_bool[st] {
         let vt = pos;
@@ -1519,7 +1575,7 @@ fn stmt() -> u64 {
             }
             fail_m(K_TYPE, tk_line[vt], 46, tt, 0);
         }
-        pos = pos + 1;
+        pa_next();
         e = add_small(tv);
     } else if st_opaque(st) != NIL {
         e = opaque_value(st_opaque(st), aop);
@@ -1578,7 +1634,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
         if pa_ty[cur_p0 + p] != ty {
             fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
         }
-        pos = pos + 1;
+        pa_next();
         return add_expr(1, p, 0, 0);
     }
     let c = find_const(s, e);
@@ -1589,7 +1645,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
         if cn_ty[c] != ty {
             fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
         }
-        pos = pos + 1;
+        pa_next();
         return add_lit_slot(CN_SLOT + c);
     }
     if find_local(s, e) == NIL {
@@ -1598,7 +1654,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
             if st_opaque(st) != ty {
                 fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
             }
-            pos = pos + 1;
+            pa_next();
             if st >= MAX_STATES {
                 fail(K_LIMIT, 0);
             }
@@ -1795,6 +1851,9 @@ fn cell_key(t: u64, ty: u64) -> u64 {
     if n_kn >= MAX_KNODES {
         fail_m(K_LIMIT, line, 54, pos, 0);
     }
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     kn_st[n_kn] = st;
     kn_k0[n_kn] = k0;
     kn_k1[n_kn] = k1;
@@ -1808,7 +1867,7 @@ fn cond() -> u64 {
         if tk_tag[pos] != T_ANDAND {
             break;
         }
-        pos = pos + 1;
+        pa_next();
     }
     return 0;
 }
@@ -1904,7 +1963,7 @@ fn opaque_operand() -> u64 {
         if pt != 3 && pt != 0 {
             return NIL;
         }
-        pos = pos + 1;
+        pa_next();
         oo_ty = pt;
         return add_expr(1, p, 0, 0);
     }
@@ -1916,7 +1975,7 @@ fn opaque_operand() -> u64 {
         if cn_ty[c] != 3 && cn_ty[c] != 0 {
             return NIL;
         }
-        pos = pos + 1;
+        pa_next();
         oo_ty = cn_ty[c];
         return add_lit_slot(CN_SLOT + c);
     }
@@ -1925,7 +1984,7 @@ fn opaque_operand() -> u64 {
         return NIL;
     }
     let ty = st_opaque(st);
-    pos = pos + 1;
+    pa_next();
     let x = 0;
     if st >= MAX_STATES {
         fail(K_LIMIT, 0);
@@ -1948,7 +2007,7 @@ fn opaque_operand() -> u64 {
 
 fn atom() -> u64 {
     if fl_wraps_atom() {
-        pos = pos + 2;
+        pa_skip(2);
         let w = atom();
         expect(T_RPAREN);
         return w;
@@ -1964,7 +2023,7 @@ fn atom() -> u64 {
         if b == NIL {
             fail_m(K_TYPE, tk_line[bt], 19, bt, 0);
         }
-        pos = pos + 3;
+        pa_skip(3);
         return add_atom(1, tk_tag[ot] == T_EQ, a, b);
     }
     // A bool cell, read as cell == 1 (or == 0 under '!').
@@ -1975,7 +2034,7 @@ fn atom() -> u64 {
     }
     let bs = bool_state(bt);
     if bs != NIL {
-        pos = pos + 1 + neg;
+        pa_skip(1 + neg);
         let cell = 0;
         if bs >= MAX_STATES {
             fail(K_LIMIT, 0);
@@ -2007,14 +2066,14 @@ fn atom() -> u64 {
         if tk_tag[qt] != T_EQ && tk_tag[qt] != T_NE {
             fail_m(K_TYPE, tk_line[qt], 57, qt, 0);
         }
-        pos = pos + 1;
+        pa_next();
         let rt = pos;
         let orr = 0;
         if rt >= MAX_TOKS {
             fail(K_LIMIT, 0);
         }
         if tk_tag[rt] == T_NUMBER && is_zero_lit(rt) {
-            pos = pos + 1;
+            pa_next();
             orr = add_small(0);
         } else {
             orr = opaque_operand();
@@ -2044,7 +2103,7 @@ fn atom() -> u64 {
     if cop == 99 {
         fail_m(K_SYNTAX, tk_line[ot], 20, ot, 0);
     }
-    pos = pos + 1;
+    pa_next();
     let r = expr();
     return add_atom(0, cop, l, r);
 }
@@ -2081,7 +2140,7 @@ fn expr() -> u64 {
         if tk_tag[pos] == T_PLUS {
             kind = 5;
         }
-        pos = pos + 1;
+        pa_next();
         let r = factor();
         l = add_bin(kind, l, r);
     }
@@ -2101,7 +2160,7 @@ fn factor() -> u64 {
         if tk_tag[pos] == T_STAR {
             kind = 9;
         }
-        pos = pos + 1;
+        pa_next();
         if in_op && !scale_operand(pos) {
             let r = term();
             l = add_bin(kind + 2, l, r);
@@ -2130,7 +2189,7 @@ fn scale_operand(t: u64) -> u64 {
     if tk_tag[t] != T_IDENT {
         return 0;
     }
-    if t + 1 >= MAX_TOKS {
+    if t >= PA_TOKS1 {
         fail(K_LIMIT, 0);
     }
     if tk_tag[t + 1] == T_LBRACKET {
@@ -2149,7 +2208,7 @@ fn scale_operand(t: u64) -> u64 {
     if cn_ty[c] != 1 && cn_ty[c] != 2 {
         return 1;
     }
-    if v >= U_LIMBS / 4 {
+    if v >= PA_UWORDS {
         fail(K_LIMIT, 0);
     }
     return limb[v * 4 + 1] == 0 && limb[v * 4 + 2] == 0 && limb[v * 4 + 3] == 0 && limb[v * 4] != 0;
@@ -2200,6 +2259,9 @@ fn scale_const() -> u64 {
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
+    if t >= PA_TOKS1 {
+        fail(K_LIMIT, 0);
+    }
     pos = t + 1;
     return add_expr(0, 0, 0, 0);
 }
@@ -2240,7 +2302,7 @@ fn term() -> u64 {
     }
     let tag = tk_tag[t];
     if tag == T_NUMBER {
-        pos = pos + 1;
+        pa_next();
         if n_exprs == MAX_EXPRS {
             fail_m(K_LIMIT, tk_line[t], 27, t, 0);
         }
@@ -2250,7 +2312,7 @@ fn term() -> u64 {
         return add_expr(0, 0, 0, 0);
     }
     if tag == T_LPAREN {
-        pos = pos + 1;
+        pa_next();
         let e = expr();
         expect(T_RPAREN);
         return e;
@@ -2263,13 +2325,13 @@ fn term() -> u64 {
     if tag == T_IDENT && in_op && fl_word(t, 3) && tk_tag[peek_at(1)] == T_LPAREN {
         // declassify(e): e itself; flow.tl checks where it may appear.
         fl_used = 1;
-        pos = pos + 2;
+        pa_skip(2);
         let d = expr();
         expect(T_RPAREN);
         return d;
     }
     if tag == T_IDENT {
-        pos = pos + 1;
+        pa_next();
         let s = tk_s[t];
         let e = tk_e[t];
         if src_is(s, e, W_MAX_U256) {
@@ -2478,9 +2540,12 @@ fn put_key(k: u64) -> u64 {
     return 0;
 }
 
-fn dump_atoms(a0: u64, n: u64, depth: u64) -> u64 {
+@total fn dump_atoms(a0: u64, n: u64, depth: u64) -> u64 {
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    if a0 > MAX_ATOMS || n > MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    while k < a0 + n && k < MAX_ATOMS fuel MAX_ATOMS {
         indent(depth);
         if ak[k] == 0 {
             put_word(W_CMP);
@@ -2500,7 +2565,13 @@ fn dump_atoms(a0: u64, n: u64, depth: u64) -> u64 {
 }
 
 fn dump_stmts(s: u64, depth: u64) -> u64 {
+    if depth > MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
     while s != NIL fuel MAX_STMTS {
+        if s >= MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
         indent(depth);
         let k = sk[s];
         if k == 0 {
@@ -2825,6 +2896,9 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
             fail(K_LIMIT, 0);
         }
         if tk_tag[p1] == T_LPAREN {
+            if p >= PA_TOKS1 {
+                fail(K_LIMIT, 0);
+            }
             pos = p + 1;
             return fl_zone_ref();
         }
@@ -2836,6 +2910,9 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
 // declassifier is also an op of its zone; two different zones are a type
 // error), then the body's first token.
 fn fl_op_clauses() -> u64 {
+    if n_ops >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     op_zone[n_ops] = 0;
     op_decl[n_ops] = 0;
     while 1 fuel 8 {
@@ -2844,7 +2921,7 @@ fn fl_op_clauses() -> u64 {
             break;
         }
         let kt = pos;
-        pos = pos + 1;
+        pa_next();
         let z = fl_zone_ref();
         if op_zone[n_ops] != 0 && op_zone[n_ops] != z {
             if kt >= MAX_TOKS {
@@ -2864,22 +2941,34 @@ fn fl_op_clauses() -> u64 {
 // Whether pos starts "declassify(" around a whole condition atom: the token
 // after its matching ')' does not continue an expression or comparison
 // (declassify(e) inside an expression is a term).
-fn fl_wraps_atom() -> u64 {
+@total fn fl_wraps_atom() -> u64 {
     if !in_op || !fl_word(pos, 3) || tk_tag[peek_at(1)] != T_LPAREN {
         return 0;
     }
     let i = pos + 1;
     let depth = 0;
+    if n_tok > MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     while i < n_tok fuel MAX_TOKS {
         if tk_tag[i] == T_LPAREN {
+            if depth >= MAX_TOKS {
+                fail(K_LIMIT, 0);
+            }
             depth = depth + 1;
         } else if tk_tag[i] == T_RPAREN {
+            if depth == 0 {
+                fail(K_LIMIT, 0);
+            }
             depth = depth - 1;
             if depth == 0 {
                 break;
             }
         }
         i = i + 1;
+    }
+    if i >= PA_TOKS1 {
+        fail(K_LIMIT, 0);
     }
     let n = tk_tag[i + 1];
     if n == T_PLUS || n == T_MINUS || n == T_STAR || n == T_SLASH || n == T_LE || n == T_LT || n == T_GE || n == T_GT || n == T_EQ || n == T_NE {

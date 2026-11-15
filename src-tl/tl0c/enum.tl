@@ -78,6 +78,10 @@ var en_fret: [u64; SYM_CAP];    // a function's return enum + 1
 var en_fp: [u64; SYM_CAP];      // its first parameter in en_pty + 1 (0: no enum parameter)
 var en_fnp: [u64; SYM_CAP];
 var en_pty: [u64; EN_MAXP];
+// EN_TOK1, EN_TOK2: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const EN_TOK1 = MAX_TOK - 1;
+const EN_TOK2 = MAX_TOK - 2;
+
 @capacity(EN_MAXP, fatal) var en_npty: u64;
 
 // Enums and their variants.
@@ -140,17 +144,23 @@ var en_msg: [u8; 512] = "match on | misses |expected |, found |a number or plain
 }
 
 // Message k of en_msg.
-fn en_m(k: u64) -> u64 {
+@total fn en_m(k: u64) -> u64 {
     let p = 0;
     let j = 0;
+    if k >= 64 {
+        fail_at(1, 0);
+    }
     while j < k fuel 64 {
-        while en_msg[p] != '|' fuel 512 {
+        while p < 512 && en_msg[p] != '|' fuel 512 {
             p = p + 1;
+        }
+        if p >= 512 {
+            fail_at(1, 0);
         }
         p = p + 1;
         j = j + 1;
     }
-    while en_msg[p] != '|' fuel 512 {
+    while p < 512 && en_msg[p] != '|' fuel 512 {
         err_put(en_msg[p]);
         p = p + 1;
     }
@@ -186,7 +196,7 @@ fn en_m(k: u64) -> u64 {
 }
 
 // A type in a message: an enum's name, a number, or u64 with the cast.
-fn en_tyname(t: u64, want: u64) -> u64 {
+@total fn en_tyname(t: u64, want: u64) -> u64 {
     if t == EN_LIT {
         en_m(4);
     } else if t == 0 {
@@ -205,7 +215,7 @@ fn en_tyname(t: u64, want: u64) -> u64 {
     return 0;
 }
 
-fn en_fail(code: u64, line: u64, k: u64) -> u64 {
+@total fn en_fail(code: u64, line: u64, k: u64) -> u64 {
     en_err(code, line);
     en_m(k);
     en_end();
@@ -243,15 +253,21 @@ fn en_fail(code: u64, line: u64, k: u64) -> u64 {
 }
 
 // The matching closer of the (, [ or { at i.
-fn en_close(i: u64) -> u64 {
+@total fn en_close(i: u64) -> u64 {
     let d = 0;
     let j = i;
-    while tok_kind[j] != TK_EOF fuel MAX_TOK {
+    while j < MAX_TOK && tok_kind[j] != TK_EOF fuel MAX_TOK {
         if tok_kind[j] == TK_P {
             let v = tok_val[j];
             if v == P_LP || v == P_LS || v == P_LB {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 d = d + 1;
             } else if v == P_RP || v == P_RS || v == P_RB {
+                if d == 0 {
+                    fail_at(1, 0);
+                }
                 d = d - 1;
                 if d == 0 {
                     return j;
@@ -268,15 +284,26 @@ fn en_close(i: u64) -> u64 {
 }
 
 // The matching opener of the ) or ] at i, or EN_NONE.
-fn en_open(i: u64) -> u64 {
+@total fn en_open(i: u64) -> u64 {
     let d = 0;
     let j = i;
-    while 1 fuel MAX_TOK {
+    if i >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let c = 0;
+    while c < MAX_TOK && j < MAX_TOK fuel MAX_TOK {
+        c = c + 1;
         if tok_kind[j] == TK_P {
             let v = tok_val[j];
             if v == P_RP || v == P_RS {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 d = d + 1;
             } else if v == P_LP || v == P_LS {
+                if d == 0 {
+                    fail_at(1, 0);
+                }
                 d = d - 1;
                 if d == 0 {
                     return j;
@@ -294,13 +321,16 @@ fn en_open(i: u64) -> u64 {
 }
 
 // The end of the expression at i: the first , ) ] ; { or } at depth 0.
-fn en_expr_end(i: u64) -> u64 {
+@total fn en_expr_end(i: u64) -> u64 {
     let d = 0;
     let j = i;
-    while tok_kind[j] != TK_EOF fuel MAX_TOK {
+    while j < MAX_TOK && tok_kind[j] != TK_EOF fuel MAX_TOK {
         if tok_kind[j] == TK_P {
             let v = tok_val[j];
             if v == P_LP || v == P_LS {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 d = d + 1;
             } else if v == P_RP || v == P_RS {
                 if d == 0 {
@@ -313,28 +343,41 @@ fn en_expr_end(i: u64) -> u64 {
         }
         j = j + 1;
     }
+    if j >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return j;
 }
 
 // ---- symbols ----
 
-fn en_buf_sym(s: u64, n: u64) -> u64 {
+@total fn en_buf_sym(s: u64, n: u64) -> u64 {
     let k = 0;
-    if s >= SYM_CAP {
+    if s >= SYM_CAP || n >= 500 {
         fail_at(1, 0);
     }
-    while k < sym_len[s] fuel MAX_SRC {
+    let len = sym_len[s];
+    let b = sym_start[s];
+    if len > MAX_SRC || b > POOL_CAP {
+        fail_at(1, 0);
+    }
+    while k < len fuel MAX_SRC {
         if n + k >= 500 {
             fail_at(84, 0);
         }
-        en_nbuf[n + k] = sym_pool[sym_start[s] + k];
+        let o = n + k;
+        let q = b + k;
+        if o >= 500 || q >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        en_nbuf[o] = sym_pool[q];
         k = k + 1;
     }
     return n + k;
 }
 
 // The symbol spelled a.b.
-fn en_dot(a: u64, b: u64) -> u64 {
+@total fn en_dot(a: u64, b: u64) -> u64 {
     let n = en_buf_sym(a, 0);
     if n >= 500 {
         fail_at(1, 0);
@@ -346,20 +389,32 @@ fn en_dot(a: u64, b: u64) -> u64 {
 
 // The symbol of en_text's word k, + 1; with always 0, only when the source
 // spelled it (it was interned before), else 0.
-fn en_word(k: u64, always: u64) -> u64 {
+@total fn en_word(k: u64, always: u64) -> u64 {
     let p = 0;
     let j = 0;
+    if k >= 16 {
+        fail_at(1, 0);
+    }
     while j < k fuel 16 {
-        while en_text[p] != ' ' fuel 48 {
+        while p < 48 && en_text[p] != ' ' fuel 48 {
             p = p + 1;
+        }
+        // Every word of en_text ends with a space.
+        if p >= 48 {
+            fail_at(1, 0);
         }
         p = p + 1;
         j = j + 1;
     }
     let n = 0;
-    while en_text[p + n] != ' ' fuel 48 {
-        en_nbuf[n] = en_text[p + n];
+    if p >= 48 {
+        fail_at(1, 0);
+    }
+    let q = p;
+    while n < 48 && q < 48 && en_text[q] != ' ' fuel 48 {
+        en_nbuf[n] = en_text[q];
         n = n + 1;
+        q = q + 1;
     }
     let before = n_sym;
     let s = sym_intern(2, 0, n);
@@ -399,9 +454,9 @@ fn en_out(kind: u64, val: u64, n: u64, line: u64) -> u64 {
 }
 
 // The symbol of E . V at i (i is E): a variant, E.names or E.count.
-fn en_member(i: u64) -> u64 {
+@total fn en_member(i: u64) -> u64 {
     let e = en_enum_at(i);
-    if i >= MAX_TOK - 2 {
+    if i >= EN_TOK2 {
         fail_at(1, 0);
     }
     if tok_kind[i + 2] != TK_IDENT {
@@ -411,6 +466,9 @@ fn en_member(i: u64) -> u64 {
         en_fail(84, tok_line[i], 14);
     }
     let v = tok_val[i + 2];
+    if e == 0 || e > EN_MAXE || en_sym_names == 0 || en_sym_count == 0 {
+        fail_at(1, 0);
+    }
     if v == en_sym_names - 1 && en_named[e - 1] {
         return en_nmsym[e - 1];
     }
@@ -418,7 +476,11 @@ fn en_member(i: u64) -> u64 {
         return en_cntsym[e - 1];
     }
     let k = en_vfirst[e - 1];
-    while k < en_vfirst[e - 1] + en_nv[e - 1] fuel EN_MAXV {
+    let kend = en_vfirst[e - 1] + en_nv[e - 1];
+    if kend > EN_MAXV {
+        fail_at(1, 0);
+    }
+    while k < kend fuel EN_MAXV {
         if en_vs[k] == v {
             return en_vm[k];
         }
@@ -437,10 +499,15 @@ fn en_member(i: u64) -> u64 {
 }
 
 // Copies the tokens s..e, rewriting variants, casts and enum types.
-fn en_emit(s: u64, e: u64) -> u64 {
+@total fn en_emit(s: u64, e: u64) -> u64 {
     let i = s;
-    while i < e fuel MAX_TOK {
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let c = 0;
+    while i < e && c < MAX_TOK fuel MAX_TOK {
         i = en_emit1(i);
+        c = c + 1;
     }
     return 0;
 }
@@ -572,14 +639,14 @@ fn en_want(want: u64, s: u64, e: u64, line: u64) -> u64 {
 
 // ---- pass 1: enums, signatures, globals and consts ----
 
-fn en_scan_enum(i: u64) -> u64 {
+@total fn en_scan_enum(i: u64) -> u64 {
     if en_p(i + 2, P_LB) == 0 {
         if i >= MAX_TOK {
             fail_at(1, 0);
         }
         en_fail(84, tok_line[i], 14);
     }
-    if i >= MAX_TOK - 1 {
+    if i >= EN_TOK1 {
         fail_at(1, 0);
     }
     let name = tok_val[i + 1];
@@ -613,11 +680,22 @@ fn en_scan_enum(i: u64) -> u64 {
     }
     en_eline[id] = tok_line[i];
     en_vfirst[id] = en_nev;
-    en_nmsym[id] = en_dot(name, en_sym_names - 1);
-    en_cntsym[id] = en_dot(name, en_sym_count - 1);
+    let sn = en_sym_names;
+    let sc = en_sym_count;
+    if sn == 0 || sc == 0 {
+        fail_at(1, 0);
+    }
+    en_nmsym[id] = en_dot(name, sn - 1);
+    en_cntsym[id] = en_dot(name, sc - 1);
     let c = en_close(i + 2);
     let j = i + 3;
-    while j < c fuel MAX_TOK {
+    if c >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    // Each variant moves j forward, so at most MAX_TOK of them.
+    let it = 0;
+    while it < MAX_TOK && j < c fuel MAX_TOK {
+        it = it + 1;
         if tok_kind[j] != TK_IDENT {
             en_fail(84, tok_line[j], 14);
         }
@@ -650,6 +728,9 @@ fn en_scan_enum(i: u64) -> u64 {
         if en_p(j, P_EQ) {
             en_explicit[id] = 1;
             j = en_expr_end(j + 1);
+            if j == 0 || j >= MAX_TOK {
+                fail_at(1, 0);
+            }
             if tok_kind[j - 1] == TK_STR {
                 en_named[id] = 1;
             }
@@ -660,13 +741,24 @@ fn en_scan_enum(i: u64) -> u64 {
             en_named[id] = 1;
             j = j + 1;
         }
+        if j >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if en_p(j, P_COMMA) {
             j = j + 1;
         } else if j != c {
             en_fail(84, tok_line[j], 14);
         }
     }
-    en_nv[id] = en_nev - en_vfirst[id];
+    if j < c {
+        fail_at(1, 0);
+    }
+    let nev = en_nev;
+    let vf = en_vfirst[id];
+    if nev < vf {
+        fail_at(1, 0);
+    }
+    en_nv[id] = nev - vf;
     if en_named[id] && en_explicit[id] {
         if i >= MAX_TOK {
             fail_at(1, 0);
@@ -688,8 +780,8 @@ fn en_ty_at(i: u64) -> u64 {
     return 0;
 }
 
-fn en_scan_fn(i: u64) -> u64 {
-    if i >= MAX_TOK - 1 {
+@total fn en_scan_fn(i: u64) -> u64 {
+    if i >= EN_TOK1 {
         fail_at(1, 0);
     }
     let f = tok_val[i + 1];
@@ -698,10 +790,14 @@ fn en_scan_fn(i: u64) -> u64 {
     }
     let c = en_close(i + 2);
     let j = i + 3;
+    if c >= EN_TOK1 {
+        fail_at(1, 0);
+    }
     let first = en_npty;
     let np = 0;
     let any = 0;
-    while j < c fuel MAX_TOK {
+    // Each parameter moves j forward, so np stays under MAX_TOK.
+    while np < MAX_TOK && j < c fuel MAX_TOK {
         // name : type
         let t = en_ty_at(j + 2);
         if en_npty == EN_MAXP {
@@ -736,12 +832,18 @@ fn en_scan_fn(i: u64) -> u64 {
     return 0;
 }
 
-fn en_pass1() -> u64 {
+@total fn en_pass1() -> u64 {
     // Enum names first: signatures may name enums declared later.
     let i = 0;
     let depth = 0;
-    while tok_kind[i] != TK_EOF fuel MAX_TOK {
+    let it = 0;
+    // Each pass moves i forward; depth <= i.
+    while it < MAX_TOK && i < EN_TOK1 && tok_kind[i] != TK_EOF fuel MAX_TOK {
+        it = it + 1;
         if en_p(i, P_LB) {
+            if depth >= MAX_TOK {
+                fail_at(1, 0);
+            }
             depth = depth + 1;
             i = i + 1;
         } else if en_p(i, P_RB) {
@@ -756,10 +858,16 @@ fn en_pass1() -> u64 {
             i = i + 1;
         }
     }
+    if i < EN_TOK1 && tok_kind[i] != TK_EOF {
+        fail_at(1, 0);
+    }
     i = 0;
     depth = 0;
-    while tok_kind[i] != TK_EOF fuel MAX_TOK {
+    while i < EN_TOK1 && tok_kind[i] != TK_EOF fuel MAX_TOK {
         if en_p(i, P_LB) {
+            if depth >= MAX_TOK {
+                fail_at(1, 0);
+            }
             depth = depth + 1;
         } else if en_p(i, P_RB) {
             if depth > 0 {
@@ -794,16 +902,43 @@ fn en_pass1() -> u64 {
 
 // ---- pass 2: the rewrite ----
 
+// Pushes the bytes of the string token t onto the string pool.
+@total fn en_push_str(t: u64, line: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let n = tok_len[t];
+    let b = tok_val[t];
+    // A string token's bytes lie in str_pool and are no longer than the source.
+    if n > MAX_SRC || b > STR_CAP {
+        fail_at(1, 0);
+    }
+    let q = 0;
+    while q < n fuel MAX_SRC {
+        let p = b + q;
+        if p >= STR_CAP {
+            fail_at(1, 0);
+        }
+        str_push(str_pool[p], line);
+        q = q + 1;
+    }
+    return 0;
+}
+
 // An enum declaration at i (the word enum): its items.
-fn en_decl(i: u64, priv: u64) -> u64 {
-    if i >= MAX_TOK - 1 {
+@total fn en_decl(i: u64, priv: u64) -> u64 {
+    if i >= EN_TOK1 {
         fail_at(1, 0);
     }
     let name = tok_val[i + 1];
     if name >= SYM_CAP {
         fail_at(1, 0);
     }
-    let id = en_ename[name] - 1;
+    let e1 = en_ename[name];
+    let id = EN_MAXE;
+    if e1 != 0 {
+        id = e1 - 1;
+    }
     if i >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -812,14 +947,28 @@ fn en_decl(i: u64, priv: u64) -> u64 {
     let j = i + 3;
     let k = 0;
     let s0 = n_str;
-    while j < c fuel MAX_TOK {
+    let pv = en_sym_priv;
+    if c >= MAX_TOK || id >= EN_MAXE || pv == 0 {
+        fail_at(1, 0);
+    }
+    // Each variant moves j forward, so k stays under MAX_TOK.
+    while k < MAX_TOK && j < c fuel MAX_TOK {
         if id >= EN_MAXE {
             fail_at(1, 0);
         }
-        let m = en_vm[en_vfirst[id] + k];
+        // k < en_nv[id]: pass 1 counted the same variants.
+        let vf = en_vfirst[id];
+        if vf >= EN_MAXV {
+            fail_at(1, 0);
+        }
+        let vi = vf + k;
+        if vi >= EN_MAXV {
+            fail_at(1, 0);
+        }
+        let m = en_vm[vi];
         let vl = tok_line[j];
         if priv {
-            en_outid(en_sym_priv - 1, vl);
+            en_outid(pv - 1, vl);
         }
         en_outid(S_CONST, vl);
         en_outid(m, vl);
@@ -832,20 +981,19 @@ fn en_decl(i: u64, priv: u64) -> u64 {
         } else if k == 0 {
             en_out(TK_NUM, 0, 0, vl);
         } else {
-            if id >= EN_MAXE {
+            if vi == 0 {
                 fail_at(1, 0);
             }
-            en_outid(en_vm[en_vfirst[id] + k - 1], vl);
+            en_outid(en_vm[vi - 1], vl);
             en_outp(P_PLUS, vl);
             en_out(TK_NUM, 1, 0, vl);
         }
         en_outp(P_SEMI, vl);
+        if j >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[j] == TK_STR {
-            let q = 0;
-            while q < tok_len[j] fuel MAX_SRC {
-                str_push(str_pool[tok_val[j] + q], vl);
-                q = q + 1;
-            }
+            en_push_str(j, vl);
             j = j + 1;
         }
         if en_named[id] {
@@ -856,8 +1004,11 @@ fn en_decl(i: u64, priv: u64) -> u64 {
         }
         k = k + 1;
     }
+    if j < c {
+        fail_at(1, 0);
+    }
     if priv {
-        en_outid(en_sym_priv - 1, line);
+        en_outid(pv - 1, line);
     }
     en_outid(S_CONST, line);
     if id >= EN_MAXE {
@@ -868,9 +1019,13 @@ fn en_decl(i: u64, priv: u64) -> u64 {
     en_out(TK_NUM, en_nv[id], 0, line);
     en_outp(P_SEMI, line);
     if en_named[id] {
-        let n = n_str - s0;
+        let ns = n_str;
+        if ns < s0 {
+            fail_at(1, 0);
+        }
+        let n = ns - s0;
         if priv {
-            en_outid(en_sym_priv - 1, line);
+            en_outid(pv - 1, line);
         }
         en_outid(S_VAR, line);
         en_outid(en_nmsym[id], line);
@@ -893,16 +1048,16 @@ fn en_decl(i: u64, priv: u64) -> u64 {
 // entry is variant k's however the source lists them.
 var en_tabtok: [u64; EN_MAXV];
 
-fn en_table_at(i: u64) -> u64 {
+@total fn en_table_at(i: u64) -> u64 {
     if i >= MAX_TOK {
         fail_at(1, 0);
     }
-    return tok_kind[i] == TK_IDENT && tok_val[i] == S_VAR && tok_kind[i + 1] == TK_IDENT && en_p(i + 2, P_COLON) && en_p(i + 3, P_LS) && tok_kind[i + 4] == TK_IDENT && tok_val[i + 4] == S_U8 && en_p(i + 5, P_SEMI) && en_enum_at(i + 6) && en_p(i + 7, P_RS) && en_p(i + 8, P_EQ) && en_p(i + 9, P_LB);
+    return tok_kind[i] == TK_IDENT && tok_val[i] == S_VAR && un_tk(i + 1) == TK_IDENT && en_p(i + 2, P_COLON) && en_p(i + 3, P_LS) && un_tk(i + 4) == TK_IDENT && un_tv(i + 4) == S_U8 && en_p(i + 5, P_SEMI) && en_enum_at(i + 6) && en_p(i + 7, P_RS) && en_p(i + 8, P_EQ) && en_p(i + 9, P_LB);
 }
 
 fn en_table(i: u64) -> u64 {
     let e = en_enum_at(i + 6);
-    if i >= MAX_TOK {
+    if i >= MAX_TOK || e == 0 || e > EN_MAXE {
         fail_at(1, 0);
     }
     let line = tok_line[i];
@@ -912,10 +1067,21 @@ fn en_table(i: u64) -> u64 {
         en_sym(en_esym[e - 1]);
         en_end();
     }
-    en_mstamp = en_mstamp + 1;
+    let ms = en_mstamp;
+    if ms >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    en_mstamp = ms + 1;
     let c = en_close(i + 9);
     let j = i + 10;
-    while j < c fuel MAX_TOK {
+    if c >= MAX_TOK {
+        fail_at(1, 0);
+    }
+
+    // Each entry moves j forward, so at most MAX_TOK of them.
+    let it = 0;
+    while it < MAX_TOK && j < c fuel MAX_TOK {
+        it = it + 1;
         if en_enum_at(j) == 0 || en_p(j + 1, P_DOT) == 0 {
             en_fail(84, tok_line[j], 15);
         }
@@ -928,13 +1094,18 @@ fn en_table(i: u64) -> u64 {
             en_m(10);
             en_sym(m);
             en_m(9);
-            if i >= MAX_TOK - 1 {
+            if i >= EN_TOK1 {
                 fail_at(1, 0);
             }
             en_sym(tok_val[i + 1]);
             en_end();
         }
-        let x = en_vix[m] - 1;
+        // m is a variant of e, so en_vix[m] is set.
+        let x1 = en_vix[m];
+        if x1 == 0 || x1 > EN_MAXV {
+            fail_at(1, 0);
+        }
+        let x = x1 - 1;
         if en_cov[x] == en_mstamp {
             en_err(81, tok_line[j]);
             en_m(7);
@@ -942,7 +1113,7 @@ fn en_table(i: u64) -> u64 {
             en_end();
         }
         en_cov[x] = en_mstamp;
-        if en_p(j + 3, P_EQ) == 0 || en_p(j + 4, P_GT) == 0 || tok_kind[j + 5] != TK_STR {
+        if en_p(j + 3, P_EQ) == 0 || en_p(j + 4, P_GT) == 0 || un_tk(j + 5) != TK_STR {
             en_fail(84, tok_line[j], 15);
         }
         en_tabtok[x] = j + 5;
@@ -951,13 +1122,20 @@ fn en_table(i: u64) -> u64 {
             j = j + 1;
         }
     }
+    if j < c {
+        fail_at(1, 0);
+    }
     let k = en_vfirst[e - 1];
+    let kend = en_vfirst[e - 1] + en_nv[e - 1];
+    if kend > EN_MAXV {
+        fail_at(1, 0);
+    }
     let first = 1;
-    while k < en_vfirst[e - 1] + en_nv[e - 1] fuel EN_MAXV {
+    while k < kend fuel EN_MAXV {
         if en_cov[k] != en_mstamp {
             if first {
                 en_err(80, line);
-                if i >= MAX_TOK - 1 {
+                if i >= EN_TOK1 {
                     fail_at(1, 0);
                 }
                 en_sym(tok_val[i + 1]);
@@ -976,20 +1154,16 @@ fn en_table(i: u64) -> u64 {
     }
     let s0 = n_str;
     k = en_vfirst[e - 1];
-    while k < en_vfirst[e - 1] + en_nv[e - 1] fuel EN_MAXV {
-        let t = en_tabtok[k];
-        let q = 0;
-        if t >= MAX_TOK {
-            fail_at(1, 0);
-        }
-        while q < tok_len[t] fuel MAX_SRC {
-            str_push(str_pool[tok_val[t] + q], line);
-            q = q + 1;
-        }
+    while k < kend fuel EN_MAXV {
+        en_push_str(en_tabtok[k], line);
         str_push('|', line);
         k = k + 1;
     }
-    let n = n_str - s0;
+    let ns = n_str;
+    if ns < s0 {
+        fail_at(1, 0);
+    }
+    let n = ns - s0;
     en_outid(S_VAR, line);
     en_copy(i + 1);
     en_outp(P_COLON, line);
@@ -1010,18 +1184,30 @@ fn en_table(i: u64) -> u64 {
 // The arms of the match whose scrutinee is st..b and body b..c: checks
 // them; returns the arm count (en_mswild[en_nms]: whether the last is _).
 fn en_arms(b: u64, c: u64, st: u64, line: u64) -> u64 {
-    en_mstamp = en_mstamp + 1;
-    let stamp = en_mstamp;
+    let ms = en_mstamp;
+    if ms >= T0_U64_MAX || c >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    en_mstamp = ms + 1;
+    let stamp = ms + 1;
     let e = 0;
     let n = 0;
     let wild = 0;
     let cov = 0;
     let j = b + 1;
-    while j < c fuel MAX_TOK {
+    // Each arm moves j forward, so n stays under MAX_TOK.
+    while n < MAX_TOK && j < c fuel MAX_TOK {
         if wild {
             en_fail(85, tok_line[j], 11);
         }
-        while 1 fuel MAX_TOK {
+        // The patterns a | b | ...: each moves j forward.
+        let pn = 0;
+        let more = 1;
+        while pn < MAX_TOK && more fuel MAX_TOK {
+            pn = pn + 1;
+            if j >= MAX_TOK {
+                fail_at(1, 0);
+            }
             if en_isid(j, en_sym_us) {
                 wild = 1;
                 j = j + 1;
@@ -1037,6 +1223,9 @@ fn en_arms(b: u64, c: u64, st: u64, line: u64) -> u64 {
                 if e == 0 {
                     e = ev;
                 } else if ev != e {
+                    if e > EN_MAXE {
+                        fail_at(1, 0);
+                    }
                     en_err(82, tok_line[j]);
                     en_m(10);
                     en_sym(m);
@@ -1045,7 +1234,11 @@ fn en_arms(b: u64, c: u64, st: u64, line: u64) -> u64 {
                     en_sym(en_esym[e - 1]);
                     en_end();
                 }
-                let x = en_vix[m] - 1;
+                let x1 = en_vix[m];
+                if x1 == 0 || x1 > EN_MAXV {
+                    fail_at(1, 0);
+                }
+                let x = x1 - 1;
                 if en_cov[x] == stamp {
                     en_err(81, tok_line[j]);
                     en_m(7);
@@ -1053,32 +1246,53 @@ fn en_arms(b: u64, c: u64, st: u64, line: u64) -> u64 {
                     en_end();
                 }
                 en_cov[x] = stamp;
+                // Each covered variant is distinct, so cov < EN_MAXV.
+                if cov >= EN_MAXV {
+                    fail_at(1, 0);
+                }
                 cov = cov + 1;
                 j = j + 3;
             } else {
                 en_fail(84, tok_line[j], 15);
             }
+            if j >= MAX_TOK {
+                fail_at(1, 0);
+            }
             if en_p(j, P_PIPE) == 0 {
-                break;
+                more = 0;
+            } else {
+                if wild {
+                    en_fail(84, tok_line[j], 15);
+                }
+                j = j + 1;
             }
-            if wild {
-                en_fail(84, tok_line[j], 15);
-            }
-            j = j + 1;
+        }
+        if more || j >= MAX_TOK {
+            fail_at(1, 0);
         }
         if en_p(j, P_EQ) == 0 || en_p(j + 1, P_GT) == 0 || en_p(j + 2, P_LB) == 0 {
             en_fail(84, tok_line[j], 15);
         }
-        j = en_close(j + 2) + 1;
+        let cl = en_close(j + 2);
+        if cl >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        j = cl + 1;
         if en_p(j, P_COMMA) {
             j = j + 1;
         }
         n = n + 1;
     }
+    if j < c {
+        fail_at(1, 0);
+    }
     if n == 0 {
         en_fail(84, line, 15);
     }
     if e != 0 {
+        if e > EN_MAXE {
+            fail_at(1, 0);
+        }
         // The scrutinee is of the arms' enum.
         let t = en_type(st, b);
         if t != e {
@@ -1099,8 +1313,12 @@ fn en_arms(b: u64, c: u64, st: u64, line: u64) -> u64 {
             en_sym(en_esym[e - 1]);
             en_m(1);
             let k = en_vfirst[e - 1];
+            let kend = en_vfirst[e - 1] + nv;
+            if kend > EN_MAXV {
+                fail_at(1, 0);
+            }
             let first = 1;
-            while k < en_vfirst[e - 1] + nv fuel EN_MAXV {
+            while k < kend fuel EN_MAXV {
                 if en_cov[k] != stamp {
                     if first == 0 {
                         err_put(',');
@@ -1114,15 +1332,28 @@ fn en_arms(b: u64, c: u64, st: u64, line: u64) -> u64 {
             en_end();
         }
     }
-    en_mswild[en_nms] = wild;
+    // en_match checked that a match is free.
+    let nm = en_nms;
+    if nm >= EN_MAXM {
+        fail_at(1, 0);
+    }
+    en_mswild[nm] = wild;
     return n;
 }
 
 // The next arm of the innermost match, at j: emits its if, else if or
 // else and returns the index of its block's brace.
-fn en_arm_head(j: u64) -> u64 {
-    let m = en_nms - 1;
+@total fn en_arm_head(j: u64) -> u64 {
+    // Called with a match open; it has fewer arms than tokens.
+    let ns = en_nms;
+    if ns == 0 || ns > EN_MAXM || j >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let m = ns - 1;
     let k = en_msk[m];
+    if k >= MAX_TOK {
+        fail_at(1, 0);
+    }
     en_msk[m] = k + 1;
     let line = tok_line[j];
     let last = k + 1 == en_msn[m];
@@ -1133,8 +1364,11 @@ fn en_arm_head(j: u64) -> u64 {
         } else {
             en_outid(S_ELSE, line);
         }
-        while en_p(j, P_LB) == 0 fuel MAX_TOK {
+        while j < MAX_TOK && en_p(j, P_LB) == 0 fuel MAX_TOK {
             j = j + 1;
+        }
+        if j >= MAX_TOK {
+            fail_at(1, 0);
         }
         return j;
     }
@@ -1143,19 +1377,33 @@ fn en_arm_head(j: u64) -> u64 {
     }
     en_outid(S_IF, line);
     let first = 1;
-    while 1 fuel MAX_TOK {
+    // Each pattern moves j forward.
+    let pn = 0;
+    let more = 1;
+    while pn < MAX_TOK && more fuel MAX_TOK {
+        pn = pn + 1;
         if first == 0 {
             en_outp(P_OROR, line);
         }
         first = 0;
         en_outid(en_mssym[m], line);
         en_outp(P_EQEQ, line);
+        if j >= MAX_TOK {
+            fail_at(1, 0);
+        }
         en_outid(en_member(j), line);
         j = j + 3;
-        if en_p(j, P_PIPE) == 0 {
-            break;
+        if j >= MAX_TOK {
+            fail_at(1, 0);
         }
-        j = j + 1;
+        if en_p(j, P_PIPE) == 0 {
+            more = 0;
+        } else {
+            j = j + 1;
+        }
+    }
+    if more || j >= MAX_TOK {
+        fail_at(1, 0);
     }
     return j + 2;
 }
@@ -1169,15 +1417,22 @@ fn en_match(i: u64, depth: u64) -> u64 {
     let st = i + 1;
     let b = st;
     let d = 0;
-    while 1 fuel MAX_TOK {
+    // The scan stops at EOF (an error) before the end of the tokens; d <= b.
+    while b < MAX_TOK fuel MAX_TOK {
         if tok_kind[b] == TK_EOF {
             en_fail(84, line, 15);
         }
         if tok_kind[b] == TK_P {
             let v = tok_val[b];
             if v == P_LP || v == P_LS {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 d = d + 1;
             } else if v == P_RP || v == P_RS {
+                if d == 0 {
+                    fail_at(1, 0);
+                }
                 d = d - 1;
             } else if v == P_LB && d == 0 {
                 break;
@@ -1186,6 +1441,9 @@ fn en_match(i: u64, depth: u64) -> u64 {
             }
         }
         b = b + 1;
+    }
+    if b >= MAX_TOK {
+        fail_at(1, 0);
     }
     if b == st {
         en_fail(84, line, 15);
@@ -1203,18 +1461,35 @@ fn en_match(i: u64, depth: u64) -> u64 {
         sym = tok_val[st];
     } else {
         // let __enN = scrutinee;
-        let p = en_buf_sym(en_word(6, 1) - 1, 0);
+        let w = en_word(6, 1);
+        if w == 0 {
+            fail_at(1, 0);
+        }
+        let p = en_buf_sym(w - 1, 0);
+        // p is the length of __en.
+        if p >= 480 {
+            fail_at(1, 0);
+        }
         let v = en_tmp;
-        en_tmp = en_tmp + 1;
+        if v >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        en_tmp = v + 1;
         let digits = 1;
         let x = v;
-        while x >= 10 fuel 20 {
+        // A u64 has at most 20 digits.
+        while digits < 20 && x >= 10 fuel 20 {
             x = x / 10;
             digits = digits + 1;
         }
+        if digits > 20 {
+            fail_at(1, 0);
+        }
+        let r = 0;
         let q = digits;
         x = v;
-        while q > 0 fuel 20 {
+        while r < 20 && q > 0 fuel 20 {
+            r = r + 1;
             q = q - 1;
             en_nbuf[p + q] = '0' + x % 10;
             x = x / 10;
@@ -1280,7 +1555,7 @@ fn en_cmp(i: u64) -> u64 {
     let j = i - 1;
     if en_p(j, P_RP) {
         let o = en_open(j);
-        if o != EN_NONE && o > 0 {
+        if o != EN_NONE && o > 0 && o < MAX_TOK {
             s = o;
             if tok_kind[o - 1] == TK_IDENT {
                 s = o - 1;
@@ -1309,7 +1584,7 @@ fn en_cmp(i: u64) -> u64 {
         e = r + 1;
         if en_p(r + 1, P_LP) {
             e = en_close(r + 1) + 1;
-        } else if en_p(r + 1, P_DOT) && tok_kind[r + 2] == TK_IDENT {
+        } else if en_p(r + 1, P_DOT) && un_tk(r + 2) == TK_IDENT {
             e = r + 3;
         }
     } else if tok_kind[r] == TK_NUM {
@@ -1341,12 +1616,19 @@ fn en_cmp(i: u64) -> u64 {
         if a == EN_LIT {
             en_m(4);
         } else {
+            // bad: a is an enum here.
+            if a == 0 || a > EN_MAXE {
+                fail_at(1, 0);
+            }
             en_sym(en_esym[a - 1]);
         }
         en_m(19);
         if b == EN_LIT {
             en_m(4);
         } else {
+            if b == 0 || b > EN_MAXE {
+                fail_at(1, 0);
+            }
             en_sym(en_esym[b - 1]);
         }
         en_end();
@@ -1363,12 +1645,25 @@ fn en_call(i: u64) -> u64 {
     let c = en_close(i + 1);
     let j = i + 2;
     let k = 0;
-    while j < c && k < en_fnp[f] fuel MAX_TOK {
+    if f >= SYM_CAP || c >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    // Called only when f has enum parameters (en_fp[f] != 0).
+    let fp = en_fp[f];
+    if fp == 0 || fp > EN_MAXP {
+        fail_at(1, 0);
+    }
+    // Each argument moves j forward, so k stays under MAX_TOK.
+    while k < MAX_TOK && j < c && k < en_fnp[f] fuel MAX_TOK {
         let e = en_expr_end(j);
-        if f >= SYM_CAP {
+        if e >= MAX_TOK {
             fail_at(1, 0);
         }
-        let t = en_pty[en_fp[f] - 1 + k];
+        let pi = fp - 1 + k;
+        if pi >= EN_MAXP {
+            fail_at(1, 0);
+        }
+        let t = en_pty[pi];
         if t {
             en_want(t, j, e, tok_line[j]);
         }
@@ -1391,11 +1686,15 @@ fn en_check(i: u64) -> u64 {
         }
         return 0;
     }
-    if k != TK_IDENT || en_fn == 0 {
+    let fs = en_fn;
+    if k != TK_IDENT || fs == 0 {
         return 0;
     }
-    if v == S_LET && tok_kind[i + 1] == TK_IDENT {
-        if i >= MAX_TOK - 1 {
+    if fs > SYM_CAP {
+        fail_at(1, 0);
+    }
+    if v == S_LET && un_tk(i + 1) == TK_IDENT {
+        if i >= EN_TOK1 {
             fail_at(1, 0);
         }
         let x = tok_val[i + 1];
@@ -1404,8 +1703,11 @@ fn en_check(i: u64) -> u64 {
         if en_p(i + 2, P_COLON) {
             t = en_ty_at(i + 3);
             s = i + 4;
-            while en_p(s, P_EQ) == 0 && tok_kind[s] != TK_EOF fuel MAX_TOK {
+            while s < MAX_TOK && en_p(s, P_EQ) == 0 && tok_kind[s] != TK_EOF fuel MAX_TOK {
                 s = s + 1;
+            }
+            if s >= MAX_TOK {
+                fail_at(1, 0);
             }
             s = s + 1;
         }
@@ -1421,8 +1723,8 @@ fn en_check(i: u64) -> u64 {
         en_set_local(x, t);
         return 0;
     }
-    if v == S_RETURN && en_fret[en_fn - 1] {
-        en_want(en_fret[en_fn - 1], i + 1, en_expr_end(i + 1), tok_line[i]);
+    if v == S_RETURN && en_fret[fs - 1] {
+        en_want(en_fret[fs - 1], i + 1, en_expr_end(i + 1), tok_line[i]);
         return 0;
     }
     if en_p(i + 1, P_EQ) && en_stmt_start(i) {
@@ -1435,25 +1737,35 @@ fn en_check(i: u64) -> u64 {
     if v >= SYM_CAP {
         fail_at(1, 0);
     }
-    if en_fp[v] && en_p(i + 1, P_LP) && (tok_kind[i - 1] != TK_IDENT || tok_val[i - 1] != S_FN) {
+    // Inside a function body (en_fn != 0), so i > 0.
+    if en_fp[v] && en_p(i + 1, P_LP) && (i == 0 || tok_kind[i - 1] != TK_IDENT || tok_val[i - 1] != S_FN) {
         en_call(i);
     }
     return 0;
 }
 
 // A function's head at i (the word fn): its parameters' types as locals.
-fn en_fn_head(i: u64) -> u64 {
-    en_stamp = en_stamp + 1;
-    if i >= MAX_TOK - 1 {
+@total fn en_fn_head(i: u64) -> u64 {
+    let sp = en_stamp;
+    if sp >= T0_U64_MAX || i >= EN_TOK1 {
         fail_at(1, 0);
     }
-    en_fn = tok_val[i + 1] + 1;
+    en_stamp = sp + 1;
+    // The fn's name is an identifier: a symbol.
+    let fv = tok_val[i + 1];
+    if fv >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    en_fn = fv + 1;
     if en_p(i + 2, P_LP) == 0 {
         return 0;
     }
     let c = en_close(i + 2);
     let j = i + 3;
-    while j < c fuel MAX_TOK {
+    // Each parameter moves j forward.
+    let it = 0;
+    while it < MAX_TOK && j < c fuel MAX_TOK {
+        it = it + 1;
         en_set_local(tok_val[j], en_ty_at(j + 2));
         j = en_expr_end(j + 2);
         if en_p(j, P_COMMA) {
@@ -1468,66 +1780,81 @@ fn en_rewrite() -> u64 {
     let depth = 0;
     let f = 0;
     en_nout = 0;
-    while 1 fuel MAX_TOK {
+    // Each pass moves i forward and the scan stops at EOF; depth <= i.
+    let it = 0;
+    let done = 0;
+    while it < MAX_TOK && done == 0 fuel MAX_TOK {
+        it = it + 1;
         while f < n_fs && fs_tok[f] <= i fuel MAX_FILES {
             fs_tok[f] = en_nout;
             f = f + 1;
         }
+        if i >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[i] == TK_EOF {
             en_copy(i);
+            done = 1;
             break;
         }
+        // h: the token at i was handled (a declaration, table or match).
+        let h = 0;
         if depth == 0 {
-            if en_isid(i, en_sym_enum) && tok_kind[i + 1] == TK_IDENT {
+            if en_isid(i, en_sym_enum) && un_tk(i + 1) == TK_IDENT {
                 i = en_decl(i, 0);
-                continue;
-            }
-            if en_isid(i, en_sym_priv) && en_isid(i + 1, en_sym_enum) && tok_kind[i + 2] == TK_IDENT {
+                h = 1;
+            } else if en_isid(i, en_sym_priv) && en_isid(i + 1, en_sym_enum) && un_tk(i + 2) == TK_IDENT {
                 i = en_decl(i + 1, 1);
-                continue;
-            }
-            if tok_kind[i] == TK_IDENT && tok_val[i] == S_FN && tok_kind[i + 1] == TK_IDENT {
-                en_fn_head(i);
-            }
-            if en_table_at(i) {
-                i = en_table(i);
-                continue;
-            }
-        }
-        if en_p(i, P_LB) {
-            depth = depth + 1;
-            en_copy(i);
-            i = i + 1;
-            continue;
-        }
-        if en_p(i, P_RB) {
-            if depth > 0 {
-                depth = depth - 1;
-            }
-            en_copy(i);
-            i = i + 1;
-            if depth == 0 {
-                en_fn = 0;
-            }
-            if en_nms > 0 && depth == en_msdepth[en_nms - 1] {
-                if en_p(i, P_COMMA) {
-                    i = i + 1;
+                h = 1;
+            } else {
+                if tok_kind[i] == TK_IDENT && tok_val[i] == S_FN && un_tk(i + 1) == TK_IDENT {
+                    en_fn_head(i);
                 }
-                if i == en_msend[en_nms - 1] {
-                    en_nms = en_nms - 1;
-                    i = i + 1;
-                } else {
-                    i = en_arm_head(i);
+                if en_table_at(i) {
+                    i = en_table(i);
+                    h = 1;
                 }
             }
-            continue;
         }
-        if depth > 0 && en_isid(i, en_sym_match) && en_stmt_start(i) && en_p(i + 1, P_EQ) == 0 && en_p(i + 1, P_SEMI) == 0 {
-            i = en_match(i, depth);
-            continue;
+        if h == 0 {
+            if en_p(i, P_LB) {
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                depth = depth + 1;
+                en_copy(i);
+                i = i + 1;
+            } else if en_p(i, P_RB) {
+                if depth > 0 {
+                    depth = depth - 1;
+                }
+                en_copy(i);
+                i = i + 1;
+                if depth == 0 {
+                    en_fn = 0;
+                }
+                let ns = en_nms;
+                if ns > 0 && depth == en_msdepth[ns - 1] {
+                    if en_p(i, P_COMMA) {
+                        i = i + 1;
+                    }
+                    if i == en_msend[ns - 1] {
+                        en_nms = ns - 1;
+                        i = i + 1;
+                    } else {
+                        i = en_arm_head(i);
+                    }
+                }
+            } else if depth > 0 && en_isid(i, en_sym_match) && en_stmt_start(i) && en_p(i + 1, P_EQ) == 0 && en_p(i + 1, P_SEMI) == 0 {
+                i = en_match(i, depth);
+            } else {
+                en_check(i);
+                i = en_emit1(i);
+            }
         }
-        en_check(i);
-        i = en_emit1(i);
+    }
+    if done == 0 {
+        fail_at(1, 0);
     }
     let j = 0;
     while j < en_nout fuel MAX_TOK {
@@ -1570,14 +1897,18 @@ fn t0_enum() -> u64 {
 }
 
 // After pass 1 (decls): an enum's variants have distinct values.
-fn en_post() -> u64 {
+@total fn en_post() -> u64 {
     let e = 0;
     while e < en_n fuel EN_MAXE {
         if en_explicit[e] {
             let a = en_vfirst[e];
-            while a < en_vfirst[e] + en_nv[e] fuel EN_MAXV {
+            let aend = en_vfirst[e] + en_nv[e];
+            if aend > EN_MAXV {
+                fail_at(1, 0);
+            }
+            while a < aend fuel EN_MAXV {
                 let b = a + 1;
-                while b < en_vfirst[e] + en_nv[e] fuel EN_MAXV {
+                while b < aend fuel EN_MAXV {
                     if cn_val[en_post_sym(en_vm[a])] == cn_val[en_post_sym(en_vm[b])] {
                         en_err(87, en_eline[e]);
                         en_m(16);

@@ -50,22 +50,51 @@ fn pu_scan(i: u64) -> u64 {
     let m = i + 1;
     let t = fl_tok[i];
     let bs = sf_bs[i];
+    // A body's braces are tokens, before the EOF token.
+    if bs >= MAX_TOK {
+        fail_at(1, 0);
+    }
     while t < bs fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_COLON) {
-            pu_lm[tok_val[t]] = m;
+            let n = tok_val[t];
+            // An identifier's value is its symbol.
+            if n >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            pu_lm[n] = m;
         }
         t = t + 1;
     }
     let e = sf_be[i];
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
     // { return K; }: a stub of a hook that another build links with an
     // effect (consensus/hooks_stub.tl), counted as having one.
-    if e == bs + 4 && sf_iskw(bs + 1, S_RETURN) && (tok_kind[bs + 2] == TK_NUM || (tok_kind[bs + 2] == TK_IDENT && cn_def[tok_val[bs + 2]])) {
-        return 1;
+    if e == bs + 4 && sf_iskw(bs + 1, S_RETURN) {
+        // bs + 2 < e, so it is a token.
+        let bk = un_tk(bs + 2);
+        if bk == TK_NUM {
+            return 1;
+        }
+        if bk == TK_IDENT {
+            let v = un_tv(bs + 2);
+            if v >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if cn_def[v] {
+                return 1;
+            }
+        }
     }
     t = bs + 1;
     while t < e fuel MAX_TOK {
         if sf_iskw(t, S_LET) && tok_kind[t + 1] == TK_IDENT {
-            pu_lm[tok_val[t + 1]] = m;
+            let n = tok_val[t + 1];
+            if n >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            pu_lm[n] = m;
         } else if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
             let n = tok_val[t];
             if sf_user(n) == 0 && pu_intrinsic_pure(n) == 0 {
@@ -74,12 +103,23 @@ fn pu_scan(i: u64) -> u64 {
         } else if sf_isp(t, P_EQ) {
             // The statement's first token.
             let s = t - 1;
-            while s > bs && !(sf_isp(s - 1, P_SEMI) || sf_isp(s - 1, P_LB) || sf_isp(s - 1, P_RB)) fuel MAX_TOK {
+            // s falls from below MAX_TOK, so k never stops the loop.
+            let k = 0;
+            while k < MAX_TOK && s > bs && !(sf_isp(s - 1, P_SEMI) || sf_isp(s - 1, P_LB) || sf_isp(s - 1, P_RB)) fuel MAX_TOK {
                 s = s - 1;
+                k = k + 1;
             }
             // A name that is also a global counts as the global: a let in
             // an inner block shadows it only to that block's end.
-            if !sf_iskw(s, S_LET) && !(s + 1 == t && tok_kind[s] == TK_IDENT && pu_lm[tok_val[s]] == m && gv_def[tok_val[s]] == 0) {
+            let loc = 0;
+            if s + 1 == t && tok_kind[s] == TK_IDENT {
+                let v = tok_val[s];
+                if v >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                loc = pu_lm[v] == m && gv_def[v] == 0;
+            }
+            if !sf_iskw(s, S_LET) && !loc {
                 return 1;
             }
         }
@@ -96,14 +136,32 @@ fn pu_compute() -> u64 {
         i = i + 1;
     }
     let changed = 1;
-    while changed fuel SF_FN {
+    // Each pass but the last marks one more function, so there are at
+    // most n_fl + 1 <= SF_FN + 1 passes; r keeps the fuel's bound.
+    let r = 0;
+    while r < SF_FN && changed fuel SF_FN {
+        r = r + 1;
         changed = 0;
         i = 0;
         while i < n_fl fuel SF_FN {
             if pu_imp[i] == 0 {
                 let e = sf_ef[i];
-                while e < sf_ef[i] + sf_en[i] fuel SF_MAXE {
-                    if pu_imp[sf_edge[e]] != 0 {
+                let en = sf_en[i];
+                // Function i's edges lie in sf_edge.
+                if e > SF_MAXE || en > SF_MAXE {
+                    fail_at(1, 0);
+                }
+                let ee = e + en;
+                if ee > SF_MAXE {
+                    fail_at(1, 0);
+                }
+                while e < ee fuel SF_MAXE {
+                    let g = sf_edge[e];
+                    // An edge names a function.
+                    if g >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if pu_imp[g] != 0 {
                         pu_imp[i] = 1;
                         changed = 1;
                         break;
@@ -114,14 +172,20 @@ fn pu_compute() -> u64 {
             i = i + 1;
         }
     }
+    if changed {
+        fail_at(1, 0);
+    }
     pu_np = 0;
     i = 0;
     while i < n_fl fuel SF_FN {
         if pu_imp[i] == 0 {
-            pu_np = pu_np + 1;
+            let n = pu_np;
+            if n >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            pu_np = n + 1;
         }
         i = i + 1;
     }
     return 0;
 }
-@legacy;

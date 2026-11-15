@@ -101,6 +101,7 @@ fn ovl_has(d32: u64) -> u64 { return 0; }
 fn ovl_nth(i: u64) -> u64 { return 0; }
 fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 { return 18446744073709551615; }
 fn ovl_load(p: u64, n: u64) -> u64 { return IF_INVALID; }
+fn state_dirty_drop() -> u64 { return 1; }
 fn ovl_home() -> u64 { return IF_OK; }
 fn ovl_head(d32: u64) -> u64 { return IF_OK; }
 fn ovl_open(d32: u64) -> u64 { return IF_INVALID; }

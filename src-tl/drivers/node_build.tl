@@ -50,7 +50,7 @@
 
 var nb_args: [u8; 32];
 const NB_WN = 512;
-var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us ";
+var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us sealer k_apply_tx_s k_root_tx_s k_rroot_tx_s k_txr_tx_s k_seal_tx_s k_fin_tx_s k_wait_us k_busy_us e_kwait_us k_slow k_retry k_bad ";
 var nb_clk: u64;
 var nb_e_nonce: u64;        // 8
 var nb_e_ts: u64;
@@ -589,6 +589,204 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     return 0;
 }
 
+// ---- deferred sealing (seal 1) ----
+// With seal 1 (bench.sh SEAL=1) a third process, the sealer, forked from
+// the executor before the first block, takes each block's roots, seal and
+// finalization off the executor (node/propose.tl pr_dk, node/import.tl
+// imp_b_defer). The executor builds block n + 1 while the sealer seals n:
+// it executes, stages its receipts in the sealer's ring (nbk_rq) and seals
+// a provisional block (zero roots: its own chain of digests), and the
+// write set it already leaves in the result slot for the selector goes to
+// the sealer as well. The sealer applies that write set to its copy of the
+// state (ovl_load, as the selector does), computes the state root, the
+// receipts root and bloom (node/import.tl imp_rq_roots) and the
+// transactions root, seals the real block on its own tip exactly as the
+// executor did before (pr_seal, then node_finalized), prints the chain
+// with chain 1, and publishes the block's digest, which the executor puts
+// in its BLOCKHASH ring and takes as the parent hash of the next block it
+// builds (pr_dk_sync), waiting for it only before sealing (pr_dk_fix). The
+// sealer is thus at most one block behind, which keeps the four slots of
+// each ring safe. Mapping: NBK_HDR bytes of header (0 blocks published, 8
+// the last block sealed, 16 the executor is done, 24 the sealer exited, 32
+// blocks it could not seal, 40 blocks pr_seal verified by executing them
+// (not expected), 64.. its stage times; per ring slot at 1024 + 64 k the
+// receipts' count and bytes and the block's gas; the digests at
+// node/propose.tl PR_DK_H), then the receipts ring (NBP_D x IMP_RQ_CAP).
+const NBK_HDR = 16384;
+var nbs: u64;
+var nbk_on: u64;
+var nbk_retry: u64;
+
+fn nbk_rq(k: u64) -> u64 {
+    return nbs + NBK_HDR + (k % NBP_D) * IMP_RQ_CAP;
+}
+
+fn nbk_slot(k: u64) -> u64 {
+    return nbs + 1024 + 64 * (k % NBP_D);
+}
+
+// Sealer: the transactions block k included (selection k's entries its
+// result marks 1), in order, as pr_sel.
+fn nbk_fill(k: u64) -> u64 {
+    let sel = nbp_sel(k);
+    let res = nbp_res(k);
+    let n = load64(sel);
+    let p = sel + 64;
+    let i = 0;
+    let j = 0;
+    while i < n fuel PR_MAXTX {
+        let len = load64(p);
+        if load8(res + 64 + i) == 1 {
+            mp_raw[j] = p + 40;
+            mp_len[j] = len;
+            mp_strk[j] = 0;
+            pr_sel[j] = j;
+            j = j + 1;
+        }
+        p = p + 40 + (len + 7) / 8 * 8;
+        i = i + 1;
+    }
+    pr_nsel = j;
+    return j;
+}
+
+// The sealer process: never returns.
+fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL
+    let h = nbs;
+    imp_b_defer = 0;
+    pr_dk = 0;
+    pr_body_ok = 1;
+    let par = arena_alloc(64);
+    let out = arena_alloc(64);
+    let k = 0;
+    let t = arena_alloc(80);
+    let bad = 0;
+    let slow = 0;
+    while 1 fuel 100000000000 {
+        let w0 = nb_us();
+        while load64(h) <= k && load64(h + 16) == 0 fuel 18446744073709551615 {
+            nbp_nap(20000);
+        }
+        if load64(h) <= k {
+            break;
+        }
+        let t0 = nb_us();
+        store64(t + 56, load64(t + 56) + t0 - w0);
+        let num = k + 1;
+        let ts = ts0 + num * bms;
+        if ts <= imp_p_ms {
+            ts = imp_p_ms + 1;
+        }
+        let res = nbp_res(k);
+        let sl = nbk_slot(k);
+        let ok = 0;
+        vt_init();
+        pr_init();
+        mem_copy(par, vt_tip, 32);
+        if pr_at_parent(par) == 0 {
+            nbk_fill(k);
+            if state_begin_block(num, 0) == IF_OK && ovl_load(res + 64 + PR_MAXTX, load64(res + 16)) == IF_OK {
+                ok = 1;
+            }
+        }
+        let t1 = nb_us();
+        if ok == 1 && state_root(pr_sr) != IF_OK {
+            ok = 0;
+        }
+        let t2 = nb_us();
+        if ok == 1 && imp_rq_roots(nbk_rq(k), load64(sl), pr_rr, pr_bl) != 0 {
+            ok = 0;
+        }
+        pr_gas = load64(sl + 16);
+        let t3 = nb_us();
+        pr_skipped = 0;
+        imp_exec_reached = 0;
+        if ok == 1 && pr_root(ts, num) != 0 {
+            ok = 0;
+        }
+        let t4 = nb_us();
+        let ns = vt_n_self;
+        if ok == 1 && pr_seal(par, ts, num, out) != 1 {
+            ok = 0;
+        }
+        if ok == 1 && vt_n_self == ns {
+            slow = slow + 1;
+        }
+        let t5 = nb_us();
+        if ok == 1 && nb_chain == 1 {
+            put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
+            put('R'); put(' '); nb_hex(pr_buf, pr_p); put('\n');
+            flush();
+        }
+        let t6 = nb_us();
+        if ok == 1 {
+            node_finalized(out, 0, num, 0, 0);
+            if mem_eq(vt_tip, out, 32) == 0 {
+                ok = 0;
+            }
+        }
+        let t7 = nb_us();
+        if ok == 0 {
+            vt_rewind();
+            bad = bad + 1;
+            hd_zero(out, 32);
+        }
+        store64(t, load64(t) + t1 - t0);
+        store64(t + 8, load64(t + 8) + t2 - t1);
+        store64(t + 16, load64(t + 16) + t3 - t2);
+        store64(t + 24, load64(t + 24) + t4 - t3);
+        store64(t + 32, load64(t + 32) + t5 - t4);
+        store64(t + 40, load64(t + 40) + t7 - t6);
+        store64(t + 48, load64(t + 48) + t6 - t5);
+        store64(t + 64, load64(t + 64) + t7 - t0);
+        mem_copy(h + PR_DK_H + 32 * (num % 256), out, 32);
+        store64(h + 32, bad);
+        store64(h + 40, slow);
+        store64(h + 8, num);
+        k = k + 1;
+    }
+    let i = 0;
+    while i < 9 fuel 16 {
+        store64(h + 64 + 8 * i, load64(t + 8 * i));
+        i = i + 1;
+    }
+    flush();
+    store64(h + 24, 1);
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Executor: selection k's bytes and senders into its own mempool slots
+// (no hashing, no recovery) as pr_sel, with its conflict groups (pipe 2):
+// the number selected.
+fn nbp_fill(k: u64) -> u64 {
+    let sel = nbp_sel(k);
+    let n = load64(sel);
+    let p = sel + 64;
+    let i = 0;
+    while i < n fuel PR_MAXTX {
+        let len = load64(p);
+        mem_copy(pr_from + i * 32, p + 8, 20);
+        if imp_px_gid != 0 {
+            store64(imp_px_gid + 8 * i, load64(p + 32));
+        }
+        mp_raw[i] = p + 40;
+        mp_len[i] = len;
+        mp_strk[i] = 0;
+        pr_hs[i] = 1;
+        pr_out[i] = 0;
+        pr_sel[i] = i;
+        p = p + 40 + (len + 7) / 8 * 8;
+        i = i + 1;
+    }
+    pr_nsel = n;
+    if nbp_grp == 1 {
+        imp_px_gn = n;
+    }
+    return n;
+}
+
 // The executor (this process) over the selector's selections: the summary
 // as the sequential loop prints it, with total_us the time from the first
 // selection to the last block's finalization.
@@ -611,6 +809,25 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     }
     mp_on = 0;                  // the selector's mempool: blocks drop nothing here
     sf_ws_code = 1;             // the selector reads nonces and balances, never code
+    if nbk_on == 1 {
+        let km = syscall6(9, 0, NBK_HDR + NBP_D * IMP_RQ_CAP, 3, 16417, 18446744073709551615, 0);
+        if km > 18446744073709547520 {
+            exit(70);
+        }
+        nbs = km;
+        mem_copy(nbs + PR_DK_H, vt_tip, 32);   // block 0's (built before the forks)
+        flush();
+        let kp = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if kp == 0 {
+            nbk_sealer(bms, ts0);
+        }
+        if kp > 18446744073709547520 {
+            exit(70);
+        }
+        pr_dk = nbs;
+        pr_dk_bh = 0;
+        imp_b_defer = 1;
+    }
     let h = nbp;
     let bh = arena_alloc(64);
     let out = arena_alloc(64);
@@ -657,32 +874,25 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         }
         let tb = nb_us();
         let sel = nbp_sel(seq);
-        let n = load64(sel);
-        let p = sel + 64;
-        let i = 0;
-        while i < n fuel PR_MAXTX {
-            let len = load64(p);
-            mem_copy(pr_from + i * 32, p + 8, 20);
-            if imp_px_gid != 0 {
-                store64(imp_px_gid + 8 * i, load64(p + 32));
-            }
-            mp_raw[i] = p + 40;
-            mp_len[i] = len;
-            mp_strk[i] = 0;
-            pr_hs[i] = 1;
-            pr_out[i] = 0;
-            pr_sel[i] = i;
-            p = p + 40 + (len + 7) / 8 * 8;
-            i = i + 1;
-        }
-        pr_nsel = n;
-        if nbp_grp == 1 {
-            imp_px_gn = n;
-        }
+        let n = nbp_fill(seq);
         num = num + 1;
         mem_copy(bh, vt_tip, 32);
         let tc = nb_us();
+        if nbk_on == 1 {
+            imp_rq_buf = nbk_rq(seq);
+        }
         let pr = pr_pipe_build(bh, num, ts0 + num * bms, out);
+        if pr != 1 && nbk_on == 1 && (if_bh_miss == 1 || tp_bh_hit == 1) {
+            // it read its parent's hash before the sealer gave it: again
+            // with the real one
+            while load64(nbs + 8) + 1 < num fuel 18446744073709551615 {
+                nbp_nap(20000);
+            }
+            nbp_fill(seq);
+            mem_copy(bh, vt_tip, 32);
+            nbk_retry = nbk_retry + 1;
+            pr = pr_pipe_build(bh, num, ts0 + num * bms, out);
+        }
         let td = nb_us();
         if pr != 1 {
             bad = bad + 1;
@@ -700,7 +910,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             empty = 0;
         }
         let res = nbp_res(seq);
-        i = 0;
+        let i = 0;
         while i < n fuel PR_MAXTX {
             let f = 0;
             if i >= imp_b_cut {
@@ -728,11 +938,18 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         store64(res + 8, n);
         store64(res + 16, wl);
         store64(res, 1);
+        if nbk_on == 1 {
+            let sl = nbk_slot(seq);
+            store64(sl, imp_rq_cnt);
+            store64(sl + 8, imp_rq_n);
+            store64(sl + 16, pr_gas);
+            store64(nbs, seq + 1);
+        }
         seq = seq + 1;
         store64(h + 8, seq);
         let te = nb_us();
         let len = pr_p;
-        if nb_chain == 1 {
+        if nb_chain == 1 && nbk_on == 0 {
             put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
             put('R'); put(' '); nb_hex(pr_buf, len); put('\n');
         }
@@ -788,6 +1005,20 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             nb_kv('s', 'a', 'p', load64(sel + 40));
             put('\n');
             flush();
+        }
+    }
+    // the sealer's last blocks (the run ends when the last one is sealed)
+    let ksealed = 0;
+    if nbk_on == 1 {
+        store64(nbs + 16, 1);
+        let tk = nb_us();
+        while load64(nbs + 24) == 0 && nb_us() < tk + 600000000 fuel 18446744073709551615 {
+            nbp_nap(20000);
+        }
+        tend = nb_us();
+        ksealed = load64(nbs + 8);
+        if ksealed != num || load64(nbs + 32) != 0 {
+            bad = bad + 1;
         }
     }
     // the selector's figures
@@ -851,6 +1082,22 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     nb_kw(38, ntx * 1000000 / (t_fill + 1));
     nb_kw(39, ntx * 1000000 / (t_dump + 1));
     nb_kv('g', 'r', 'p', load64(h + 144));
+    if nbk_on == 1 {
+        let kh = nbs + 64;
+        nb_kw(42, 1);
+        nb_kw(43, ntx * 1000000 / (load64(kh) + 1));
+        nb_kw(44, ntx * 1000000 / (load64(kh + 8) + 1));
+        nb_kw(45, ntx * 1000000 / (load64(kh + 16) + 1));
+        nb_kw(46, ntx * 1000000 / (load64(kh + 24) + 1));
+        nb_kw(47, ntx * 1000000 / (load64(kh + 32) + 1));
+        nb_kw(48, ntx * 1000000 / (load64(kh + 40) + 1));
+        nb_kw(49, load64(kh + 56));
+        nb_kw(50, load64(kh + 64));
+        nb_kw(51, pr_dk_wus);
+        nb_kw(52, load64(nbs + 40));
+        nb_kw(53, nbk_retry);
+        nb_kw(54, load64(nbs + 32) + num - ksealed);
+    }
     nb_kw(28, load64(h + 120));
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
@@ -981,6 +1228,7 @@ fn main() -> u64 {
     flush();
     nb_pull();
     let pm = nb_arg(6, 0);
+    nbk_on = nb_arg(7, 0);
     if pm == 1 || pm == 2 {
         if pm == 2 {
             nbp_grp = 1;

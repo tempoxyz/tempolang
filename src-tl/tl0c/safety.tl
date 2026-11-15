@@ -579,7 +579,7 @@ fn sf_attrs() -> u64 {
 }
 
 // The var item name's @range.
-fn sf_attr_var(name: u64) -> u64 {
+@total fn sf_attr_var(name: u64) -> u64 {
     if name >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -1489,7 +1489,7 @@ fn sf_guard_scan(i: u64, b: u64, e: u64) -> u64 {
 // A @rec function's depth is its first parameter as the caller passed it:
 // the body never declares a local of its name or assigns it (69), so the
 // `depth - 1` at each call around the cycle is the parameter's.
-fn sf_rec_p0_fixed(bs: u64, be: u64) -> u64 {
+@total fn sf_rec_p0_fixed(bs: u64, be: u64) -> u64 {
     if bs == 0 || be >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -1713,10 +1713,15 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     return 0;
 }
 
-fn sf_undo(m: u64) -> u64 {
-    while sf_nlg > m fuel SF_LOG {
+@total fn sf_undo(m: u64) -> u64 {
+    let k = 0;
+    while k < SF_LOG && sf_nlg > m fuel SF_LOG {
+        k = k + 1;
         sf_nlg = sf_nlg - 1;
         let s = sf_lgs[sf_nlg];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         sf_loc[s] = sf_lgl[sf_nlg];
         sf_vlo[s] = sf_lglo[sf_nlg];
         sf_vhi[s] = sf_lghi[sf_nlg];
@@ -1802,7 +1807,7 @@ fn sf_undo(m: u64) -> u64 {
     if vr != 0 {
         hi = sf_min(hi, vr - 1);
     }
-    return hi;
+    return sf_min(hi, in_var_hi(g));
 }
 
 // Track scalar global g as a local in this function.
@@ -2088,9 +2093,9 @@ fn sf_infer_ranges() -> u64 {
 }
 
 // Every local assigned or declared in tokens s..e loses its facts.
-fn sf_havoc(s: u64, e: u64) -> u64 {
+@total fn sf_havoc(s: u64, e: u64) -> u64 {
     let t = s;
-    while t < e fuel MAX_TOK {
+    while t < e && t < T0_TOK1 fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && t > 0 {
             let x = tok_val[t];
             if x >= SYM_CAP {
@@ -2098,7 +2103,11 @@ fn sf_havoc(s: u64, e: u64) -> u64 {
             }
             if sf_loc[x] == 3 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) {
                 sf_set(x, 3, 0, sf_ghi(x));
-                sf_ver[x] = sf_ver[x] + 1;
+                let v = sf_ver[x];
+                if v >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                sf_ver[x] = v + 1;
             } else if sf_loc[x] == 4 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
                 sf_assign(x, 0, T0_U64_MAX);
             } else if sf_loc[x] != 0 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
@@ -2233,7 +2242,7 @@ fn sf_havoc(s: u64, e: u64) -> u64 {
 }
 
 // The fact a op b (one token each), or its negation.
-fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
+@total fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
     let op = op0;
     if pos == 0 {
         op = sf_negate(op0);
@@ -3477,7 +3486,7 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
 // else path (or the empty one) and joins: a result unread on either path
 // is still pending after the if.
 // Push the pending results of the list's first n entries; where they start.
-fn sf_pm_save(n: u64) -> u64 {
+@total fn sf_pm_save(n: u64) -> u64 {
     if n > SF_PM {
         fail_at(1, 0);
     }
