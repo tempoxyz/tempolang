@@ -5800,6 +5800,11 @@ state-gas reservoir.
   body's entry facts fails FEAT 16 (60 unsound in 1,000), one that skips the
   havoc when the join entries overflow fails FEAT 32 (22 in 1,000). CI runs
   200, 100 and 200 programs, the heavy list 3,000, 1,000 and 3,000.
+  FEAT 128 writes one store target in 8 in parentheses in P alone (`(x) =
+  e`, `(g0) = e`, `(a0)[i] = e`, the loop step `(wK) = wK + s`), half
+  of them storing a number past every bound: 2,000 programs on the
+  assignment-target rule (#458), 264 rejected with error 36, 0 unsound; the
+  checker before it fails 10 in 2,000. CI runs 200, the heavy list 2,000.
   `fuzz_tlc caps` (src-tl/tests/fuzz_caps.tl) checks the call-graph rules the
   same way: 2 to 7 functions with a random direct call graph, `@effect`,
   `@grant`, `@run` and `@init` drawn at random (near misses: one grant
