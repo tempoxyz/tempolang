@@ -20,7 +20,9 @@
 #     lines (less timings) identical to the sequential import;
 #  4. the follower over the same blocks as a Y file under each TL_PARX
 #     worker count (cross-block execution, a window of 16 blocks) and with
-#     TL_EVPROF=1 (the per-contract EVM profile): the same;
+#     TL_EVPROF=1 (the per-contract EVM profile), and as a Y file with 2
+#     sender workers (senders, keychain key ids and fee payers from the
+#     workers' hints, handler.tl hd_hx): the same;
 #  5. each follower binary in EXTRA (space-separated paths, built from
 #     another branch, same input format) the same;
 #  6. each builder binary in EXTRA_VR (node_valrpc built from another
@@ -80,6 +82,10 @@ diverge() {
       awk 'f && /^R / { print substr($2, 3) } /^B [1-9]/ { f = 1 }' "$W/f0" | perl -ne 'chomp; print pack("H*", $_)' > "$W/y.rlp"
       echo "Y $W/y.rlp" >> "$W/y"
       TL_PARX="${2#x}" TL_PARX_WIN=16 "$OUT/nf" < "$W/y" > "$W/nm" 2> /dev/null ;;
+    ys) awk '/^B [1-9]/ { exit } { print }' "$W/f0" > "$W/y"
+      awk 'f && /^R / { print substr($2, 3) } /^B [1-9]/ { f = 1 }' "$W/f0" | perl -ne 'chomp; print pack("H*", $_)' > "$W/y.rlp"
+      echo "Y $W/y.rlp 0 0 2" >> "$W/y"
+      TL_PAR=0 "$OUT/nf" < "$W/y" > "$W/nm" 2> /dev/null ;;
     evprof) (cd "$W" && TL_EVPROF=1 "$OUT/nf" < f0 > nm 2> /dev/null) ;;
     can) TL_PAR=2 TL_PAR_MIN=1 TL_PAR_CANARY=1 "$OUT/nf" < "$W/f0" > "$W/nm" 2> /dev/null ;;
     x:*) "${2#x:}" < "$W/f0" > "$W/nm" 2> /dev/null ;;
@@ -111,7 +117,7 @@ TMPDIR_DF=$W sh tests/node/difffuzz/gen.sh "$OUT/sign" "$s" "$BLOCKS" "$TXS" > "
 cat "$OUT/genesis" "$W/in" | "$OUT/vr" o > "$W/vr.log" 2> /dev/null
 nb=$(grep -c '^O B ' "$W/vr.log"); nt=$(grep -o 'txs_built=[0-9]*' "$W/vr.log" | cut -d= -f2)
 div=0; ds=
-for m in $(for p in $MODES; do echo "vr$p $p"; done) $(for p in $PARX; do echo "x$p"; done) evprof $EXTRA_X ${CANARY:+can}; do
+for m in $(for p in $MODES; do echo "vr$p $p"; done) $(for p in $PARX; do echo "x$p"; done) evprof ys $EXTRA_X ${CANARY:+can}; do
   if diverge "$W/in" "$m"; then
     fb=$(first); [ "$m" = can ] || div=$((div + 1))
     ds="$ds $m@${fb:-build}"
@@ -137,5 +143,5 @@ case "$(cat "$OUT/canary")" in *" can@"*) echo "canary: caught";; *) echo "canar
 [ "$ns" = "$SEEDS" ] || { echo "only $ns of $SEEDS seeds finished"; fail=1; }
 [ "$nd" = 0 ] || fail=1
 el=$((t1 - t0)); [ "$el" -gt 0 ] || el=1
-echo "difffuzz: seeds=$ns blocks=$nb txs=$nt modes=seq,$(echo $MODES | tr ' ' ,),builder,parx$(echo $PARX | tr ' ' ,),evprof${EXTRA:+,extra}${EXTRA_VR:+,extra_vr} divergences=$nd wall_s=$el seed_blocks_per_h=$((nb * 3600 / el))"
+echo "difffuzz: seeds=$ns blocks=$nb txs=$nt modes=seq,$(echo $MODES | tr ' ' ,),builder,parx$(echo $PARX | tr ' ' ,),evprof,ysenders${EXTRA:+,extra}${EXTRA_VR:+,extra_vr} divergences=$nd wall_s=$el seed_blocks_per_h=$((nb * 3600 / el))"
 exit $fail

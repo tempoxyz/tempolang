@@ -1546,6 +1546,21 @@ parent's state mapped, so every state page the importer wrote afterwards was
 a copy-on-write fault and a copy for as long as the worker lived (and the
 fork copied the page tables of tens of GB of reserved slabs). A worker now
 holds about 2.4 MB (`exec=` counts them; `TL_YSFORK=1` keeps plain forks).
+A worker also recovers the two other signatures handler.tl's `hd_aa` would
+recover again on the import's thread: a keychain tx's access key id (the
+recovery `recover_sender` already made for the sender, left in `sh_buf`)
+and a sponsored tx's fee payer (`tx_fee_payer_hash`, then `ecrecover`). The
+ring holds 63 bytes per tx (the sender hint, then `HD_HX` = 42 bytes: a
+status byte and the key id, a status byte and the fee payer), the import
+copies them to `imp_hx`, and `hd_aa` takes a record whose status is 0 for
+the tx slots of the block being imported (`hd_hx_rec`: `hd_hx_n` is 0
+outside `imp_execute1`), recovering itself otherwise. Without workers the
+import's own sender loop keeps the key id (`hd_hx_fill` with no fee payer),
+so a keychain tx costs one recovery instead of two on every path. TL_STAGES
+adds `st_hx=` (recoveries taken from hints). The dense dev-chain capture
+below has no keychain or sponsored txs (`st_hx=0`, the same 27.8G user
+instructions, identical outputs); `tests/node/difffuzz` draws keychain-signed
+txs into its Y imports.
 Mainnet 30,000,000..30,002,999 (3,000 blocks, 1,551 txs, imported stateless
 so every block stops at `u_state` after its senders) took 587-629 ms with
 senders 0 and 303-367 ms with senders 2 (`nice -n 15`, 5 cores), the same
