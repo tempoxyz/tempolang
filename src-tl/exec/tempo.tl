@@ -1065,25 +1065,50 @@ fn tp_pw_has(t: u64) -> u64 {
     return g;
 }
 
-// Call k's calldata pointer datas[k] as the dlens[k]-byte region it is
-// (tp_aa_intrinsic's contract with its caller, handler.tl).
-@trusted("datas[k] maps dlens[k] bytes: the AA tx's decoded calldata slices (tp_aa_intrinsic's contract)") @span(return, n) fn tp_cdata(p: u64, n: u64) -> u64 {
-    return p;
+// The AA tx's calldata slices, call k's at tp_cdp[k] (tp_cdl[k] bytes).
+// tp_cd_set is their only writer, and its @span(p, n) makes every checked
+// caller prove the n bytes at p; node/handler.tl sets them per call before
+// tp_aa_intrinsic reads them.
+const TP_CDMAX = 1024;               // node/handler.tl's HD_MAXC
+var tp_cdp: [u64; TP_CDMAX];
+var tp_cdl: [u64; TP_CDMAX];
+
+@span(p, n) fn tp_cd_set(k: u64, p: u64, n: u64) -> u64 {
+    if k >= TP_CDMAX {
+        rt_fatal(99); return 0;
+    }
+    tp_cdp[k] = p;
+    tp_cdl[k] = n;
+    return 0;
+}
+
+fn tp_cd_len(k: u64) -> u64 {
+    if k >= TP_CDMAX {
+        rt_fatal(99); return 0;
+    }
+    return tp_cdl[k];
+}
+
+// Call k's calldata as the n-byte span tp_cd_set proved.
+@trusted("tp_cdp[k] and tp_cdl[k] are stored together only by tp_cd_set, whose @span(p, n) proved the n bytes (arena memory stays mapped); halts unless n is tp_cdl[k]") @span(return, n) fn tp_cd_get(k: u64, n: u64) -> u64 {
+    if k >= TP_CDMAX || tp_cdl[k] != n {
+        rt_fatal(99); return 0;
+    }
+    return tp_cdp[k];
 }
 
 // Remaining AA intrinsic terms (handler.rs:304 steps 1, 2, 4, 6, 5-6):
 // base + signature gas + access + calldata tokens * 4 + creates (CREATE +
 // initcode words) + access list + EIP-7702 per-auth (+ NEW_ACCOUNT for
-// nonce 0 from T1). Calldata of call k is datas[k] (addr) / dlens[k] bytes.
+// nonce 0 from T1). Calldata of call k is tp_cd_get(k, tp_cd_len(k)).
 // Value must be zero (caller checks). Returns the regular gas.
-// datas and dlens hold ncalls words each (calldata pointer, length).
-@span(creates, ncalls, datas, ncalls, dlens, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
+@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
     let g = tp_add(tp_add(gp(GP_TX), sig_gas), tp_aa_access_gas(targets, creates, ncalls));
     let tokens = 0;
     let k = 0;
     while k < ncalls fuel 65536 {
-        let n = span_ld64(dlens, ncalls, k);
-        let d = tp_cdata(span_ld64(datas, ncalls, k), n);
+        let n = tp_cd_len(k);
+        let d = tp_cd_get(k, n);
         if n > 16777216 {
             rt_fatal(99); return 0;      // as the loop below runs out of fuel
         }
@@ -1195,7 +1220,7 @@ fn px_room(n: u64) -> u64 {
 }
 
 // n bytes at p, zero-padded to a multiple of 8
-@trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_b(p: u64, n: u64) -> u64 {
+@trusted("parallel-execution record: px_room keeps its writes inside px_buf") @span(p, n) fn px_b(p: u64, n: u64) -> u64 {
     let m = (n + 7) & 18446744073709551608;
     if m > 0 {
         store64(px_buf + px_pos + m - 8, 0);
@@ -1205,7 +1230,7 @@ fn px_room(n: u64) -> u64 {
     return 0;
 }
 
-fn px_begin(buf: u64, cap: u64) -> u64 {
+@span(buf, cap) fn px_begin(buf: u64, cap: u64) -> u64 {
     if px_ef == 0 {
         px_ef = tp_alloc(8 * SX_MAXS);
     }
@@ -2299,7 +2324,7 @@ fn tp_wb_lists() -> u64 {
         n = n + 1;
         q = q + 1;
     }
-    sx_sort(tp_wlg(), n);
+    sx_sort(tp_wlg(), 8 * n);
     let m = 0;
     q = 0;
     while q < n fuel 131072 {
@@ -2319,7 +2344,7 @@ fn tp_wb_lists() -> u64 {
         span_st64(tp_elg(), SX_MAXS, q, sx_el(sx_dle, q));
         q = q + 1;
     }
-    sx_sort(tp_elg(), sx_dlen);
+    sx_sort(tp_elg(), 8 * sx_dlen);
     tp_eln = sx_dlen;
     return sx_dlen;
 }
@@ -2374,8 +2399,8 @@ fn tp_wb_sort() -> u64 {
         if tp_wln > TP_WLN || tp_eln > SX_MAXS {
             rt_fatal(99); return 0;
         }
-        sx_sort(tp_wlg(), tp_wln);
-        sx_sort(tp_elg(), tp_eln);
+        sx_sort(tp_wlg(), 8 * tp_wln);
+        sx_sort(tp_elg(), 8 * tp_eln);
     }
     return 0;
 }
@@ -2701,8 +2726,8 @@ fn tp_bat_flush() -> u64 {
     if tp_bat == 0 || (tp_ban == 0 && tp_ben == 0) {
         return IF_OK;
     }
-    sx_sort(tp_bag(), tp_ban);
-    sx_sort(tp_beg(), tp_ben);
+    sx_sort(tp_bag(), 8 * tp_ban);
+    sx_sort(tp_beg(), 8 * tp_ben);
     if tp_bat_cn == 1 {
         let q = 0;
         let nb = tp_ben;

@@ -971,6 +971,8 @@ const J_NAMES = 256;
 @range(140737488355328) var j_nodes: u64;   // node table (address)
 @capacity(J_NODE_CAP, fatal) var j_count: u64;
 @range(140737488355328) var j_stk: u64;     // pending child ids (address)
+@range(140737488355328) var j_kids: u64;    // containers' child id arrays (address)
+@range(J_STK_BYTES) var j_kpos: u64;        // bytes of j_kids used
 @capacity(J_STACK_CAP, fatal) var j_sp: u64;
 var j_kaddr: [u64; J_NAMES];
 var j_klen: [u64; J_NAMES];
@@ -1029,13 +1031,12 @@ fn j_fail(what: u64, at: u64) -> u64 {
     return rt_fatal(2);
 }
 
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn j_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
 
 fn j_init() -> u64 {
     j_nodes = rt_mmap(J_NODE_CAP * 32);
     j_stk = rt_mmap(J_STACK_CAP * 8);
+    j_kids = rt_mmap(J_STK_BYTES);
+    j_kpos = 0;
     j_count = 1;
     j_sp = 0;
     j_nk = 0;
@@ -1045,6 +1046,14 @@ fn j_init() -> u64 {
 @trusted("j_stk is 0 or the J_STACK_CAP * 8-byte mapping j_init made (its only assignment); halts on 0") @span(return, J_STK_BYTES) fn j_sk() -> u64 {
     if j_stk == 0 { rt_fatal(2); return 0; }
     return j_stk;
+}
+
+// Every container's child ids, at the byte offset its record's field 2
+// holds: a node is the child of at most one container, so all of them fit
+// in J_NODE_CAP words.
+@trusted("j_kids is 0 or the J_STK_BYTES-byte mapping j_init made (its only assignment); halts on 0") @span(return, J_STK_BYTES) fn j_kd() -> u64 {
+    if j_kids == 0 { rt_fatal(2); return 0; }
+    return j_kids;
 }
 
 @trusted("j_in is 0 or js_in (j_read_stdin, its only assignment), the JS_CAP-byte input mapping; halts on 0") @span(return, JS_CAP) fn j_ib() -> u64 {
@@ -1098,19 +1107,25 @@ fn j_pop_to(base: u64) -> u64 {
         j_fail(JE_NODES, js_pos);
     }
     let n = j_sp - base;
-    let nb = n * 8 + 8;
-    if n > nb { return rt_fatal(2); }
-    let arr = j_alloc(nb);
+    let at = j_kpos;
+    if n > J_STACK_CAP || at > J_STK_BYTES || 8 * n > J_STK_BYTES - at {
+        j_fail(JE_NODES, js_pos);
+        return rt_fatal(2);
+    }
+    let kd = j_kd();
     let stk = j_sk();
     let i = 0;
     while i < n fuel J_STACK_CAP {
         let q = base + i;
         if q >= J_STACK_CAP { return rt_fatal(2); }
-        span_st64(arr, n, i, span_ld64(stk, J_STACK_CAP, q));
+        let o = at + 8 * i;
+        if o > J_STK_BYTES - 8 { return rt_fatal(2); }
+        store64(kd + o, span_ld64(stk, J_STACK_CAP, q));
         i = i + 1;
     }
+    j_kpos = at + 8 * n;
     j_sp = base;
-    return arr;
+    return at;
 }
 
 // The containers j_value has open: kind (J_OBJ or J_ARR) and the j_sp of
@@ -1277,9 +1292,19 @@ fn j_len(n: u64) -> u64 {
     return 0;
 }
 
-// Word i of container record p's child array (field 2), w words long.
-@trusted("field 2 of a container record is the j_pop_to array of field 1 ids (pairs: twice that), w is that count or less, and span_ld64 halts at i >= w") @span(p, 32) fn j_kid(p: u64, w: u64, i: u64) -> u64 {
-    return span_ld64(span_ld64(p, 4, 2), w, i);
+// Child id i of container node id: field 2 of its record is the byte
+// offset of its ids in j_kids (j_pop_to). Halts past the mapping, so a
+// forged field 2 reads only j_kids.
+fn j_kid(id: u64, i: u64) -> u64 {
+    let at = span_ld64(j_node(id), 4, 2);
+    if at > J_STK_BYTES || i >= J_STACK_CAP {
+        return rt_fatal(2);
+    }
+    let o = at + 8 * i;
+    if o > J_STK_BYTES - 8 {
+        return rt_fatal(2);
+    }
+    return load64(j_kd() + o);
 }
 
 // Bytes off.. of string or number node n's input bytes, l of them.
@@ -1298,7 +1323,7 @@ fn j_at(arr: u64, i: u64) -> u64 {
     if i >= m {
         return 0;
     }
-    return j_kid(p, m, i);
+    return j_kid(arr, i);
 }
 
 // Word q of object obj's children (2 per pair: key, value), 0 past them.
@@ -1316,7 +1341,7 @@ fn j_pair(obj: u64, i: u64, f: u64) -> u64 {
     if q >= w {
         return 0;
     }
-    return j_kid(p, w, q);
+    return j_kid(obj, q);
 }
 
 fn j_key(obj: u64, i: u64) -> u64 {
