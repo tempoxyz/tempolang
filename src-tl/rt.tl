@@ -127,7 +127,7 @@ fn read_all() -> u64 {
 // exit code, a fresh zeroed mapping and a call into generated code. The SPF
 // core builds with src-tl/spf/rt_core.tl instead, where rt_fatal traps,
 // rt_mmap bumps the arena and rt_call2 traps (no syscalls, no generated code).
-fn rt_fatal(code: u64) -> u64 {
+@trusted("exits the process with code: it never returns") fn rt_fatal(code: u64) -> u64 {
     exit(code);
     return 0;
 }

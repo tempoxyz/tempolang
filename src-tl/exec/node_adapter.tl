@@ -59,7 +59,7 @@ fn na_addr(d: u64, a: u64) -> u64 {
 
 // Node hardfork ordinal (Genesis, T0, T1, T1A, ..., T13) to gas.tl TEMPO_x:
 // the same numbering from T0; Genesis runs T0 rules.
-fn na_tempo(hf: u64) -> u64 {
+@total fn na_tempo(hf: u64) -> u64 {
     if hf == 0 {
         return TEMPO_T0;
     }
@@ -154,11 +154,11 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn tempo_precompile_set(addr_w: u64) -> u64 {
+@total fn tempo_precompile_set(addr_w: u64) -> u64 {
     return 2;                      // the L1 list (tempo.tl)
 }
 
-fn tempo_create_allowed(self_i: u64) -> u64 {
+@total fn tempo_create_allowed(self_i: u64) -> u64 {
     return 1;
 }
 
@@ -312,7 +312,7 @@ fn na_committee(env: u64) -> u64 {
 }
 
 // Loads addr (word) from the node state into state.tl unless already there.
-fn na_load(aw: u64) -> u64 {
+@total fn na_load(aw: u64) -> u64 {
     sx_slot(aw);                     // tp_miss_acct loads it on first sight
     return IF_OK;
 }

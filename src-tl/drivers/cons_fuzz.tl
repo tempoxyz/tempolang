@@ -491,6 +491,56 @@ fn cf_part_a(seed: u64) -> u64 {
         cf_bad(seed, 6);
     }
     cf_batches = cf_batches + 1;
+    cf_vote_batch(seed);
+    return 0;
+}
+
+// A vote batch (cwv_vb_*, as sx_validator's vq_check) of up to 3 votes,
+// originals and mutants, against the one-by-one checks: it accepts only
+// when every member verifies alone, and accepts when they all do.
+fn cf_vote_batch(seed: u64) -> u64 {
+    let k = 1 + cf_below(3);
+    let all = 1;
+    let added = 0;
+    let lens = arena_alloc(64);
+    cwv_vb_reset();
+    let i = 0;
+    while i < k fuel 3 {
+        let b = cf_mb + 512 * i;
+        let n = cws_vote(b, cf_below(3), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
+        if cf_below(3) == 0 {
+            let ol = cws_vote(cf_ob, cf_below(3), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
+            n = cf_mutate(b, n, cf_ob, ol);
+        }
+        store64(lens + 8 * i, n);
+        store64(lens + 8 * i + 32, 0);
+        if cw_decode_vote(b, n) == 1 && cw_signer == 0 && cwv_vb_add(cf_ident) == 1 {
+            added = added + 1;
+            store64(lens + 8 * i + 32, 1);
+        } else {
+            all = 0;
+        }
+        i = i + 1;
+    }
+    let batch = 0;
+    if added > 0 && cwv_vb_check() == 1 {
+        batch = 1;
+    }
+    i = 0;
+    while i < k fuel 3 {
+        let b = cf_mb + 512 * i;
+        if cw_decode_vote(b, load64(lens + 8 * i)) != 1 || cw_signer != 0 || cwv_vote(cf_ident) != 1 {
+            all = 0;
+            if batch == 1 && load64(lens + 8 * i + 32) == 1 {
+                cf_bad(seed, 7);
+            }
+        }
+        i = i + 1;
+    }
+    if all == 1 && batch == 0 {
+        cf_bad(seed, 8);
+    }
+    cf_batches = cf_batches + 1;
     return 0;
 }
 

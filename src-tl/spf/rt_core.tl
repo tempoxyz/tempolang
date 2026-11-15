@@ -13,7 +13,7 @@
 
 var rt_fatal_code: u64;
 
-fn rt_fatal(code: u64) -> u64 {
+@trusted("traps with code: it never returns") fn rt_fatal(code: u64) -> u64 {
     rt_fatal_code = code;
     let z = 0;
     return code / z;

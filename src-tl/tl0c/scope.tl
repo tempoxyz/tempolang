@@ -39,7 +39,7 @@ var priv_text: [u8; 8] = "priv";
 // The lexer saw a file separator: the next token starts a file.
 fn scope_file_break() -> u64 {
     if n_fs == MAX_FILES {
-        fail_at(7, 0);
+        fail_lim(3, 0);
     }
     fs_tok[n_fs] = t0_n_tok;
     n_fs = n_fs + 1;
@@ -77,7 +77,7 @@ fn scope_find_priv() -> u64 {
 // A fresh symbol with no spelling (names are only reported by line).
 fn scope_new_sym() -> u64 {
     if n_sym == SYM_CAP {
-        fail_at(1, 0);
+        fail_lim(1, 0);
     }
     sym_start[n_sym] = n_pool;
     sym_len[n_sym] = 0;

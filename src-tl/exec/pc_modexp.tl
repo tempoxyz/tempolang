@@ -256,10 +256,10 @@ fn pcm_mulmod(d: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn pcm_bitlen8(c: u64) -> u64 {
+@total fn pcm_bitlen8(c: u64) -> u64 {
     let n = 0;
     let v = c;
-    while v != 0 fuel 9 {
+    while v != 0 && n < 9 fuel 9 {
         v = v >> 1;
         n = n + 1;
     }

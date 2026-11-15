@@ -189,7 +189,7 @@ fn pl_head_env() -> u64 {
 }
 
 // ---- message writer ----------------------------------------------------------
-fn pl_m_reset() -> u64 {
+@total fn pl_m_reset() -> u64 {
     pl_mn = 0;
     return 0;
 }

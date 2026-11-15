@@ -136,7 +136,7 @@ fn trs_nth(tab: u64, k: u64) -> u64 {
 }
 
 // Index of a panic code in rtp_msgs, 10 when unknown.
-fn trp_panic(c: u64) -> u64 {
+@total fn trp_panic(c: u64) -> u64 {
     if c == 0x00 { return 0; }
     if c == 0x01 { return 1; }
     if c == 0x11 { return 2; }

@@ -315,7 +315,7 @@ fn np_noncred_init() -> u64 {
     return 0;
 }
 
-fn np_noncred_clear() -> u64 {
+@total fn np_noncred_clear() -> u64 {
     np_nc_on = 0;
     np_nc_haskey = 0;
     return 0;
@@ -497,7 +497,7 @@ fn np_rev_addr(sel: u64, a20: u64) -> u64 {
     return NP_REV;
 }
 
-fn np_rev_empty() -> u64 {
+@total fn np_rev_empty() -> u64 {
     np_out_len = 0;
     return NP_REV;
 }
@@ -517,14 +517,14 @@ fn np_unknown(sel: u64) -> u64 {
 
 // Calldata shorter than a selector (dispatch.rs missing_selector_result):
 // an empty revert from T1, an exceptional halt before.
-fn np_nosel() -> u64 {
+@total fn np_nosel() -> u64 {
     if gas_tempo >= TEMPO_T1 {
         return np_rev_empty();
     }
     return NP_OOG;
 }
 
-fn np_uns(why: u64) -> u64 {
+@total fn np_uns(why: u64) -> u64 {
     np_uns_why = why;
     return NP_UNS;
 }

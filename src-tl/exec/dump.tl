@@ -222,7 +222,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
 }
 
 // A fee node, or 0 (printed 0x0) for Tempo-fork cases.
-fn dp_fee(free: u64, n: u64) -> u64 {
+@total fn dp_fee(free: u64, n: u64) -> u64 {
     if free {
         return 0;
     }
@@ -498,7 +498,7 @@ fn dp_id(t: u64) -> u64 {
     return dp_word_id(dp_ts[t], dp_tl[t]);
 }
 
-fn dp_hexv(c: u64) -> u64 {
+@total fn dp_hexv(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }

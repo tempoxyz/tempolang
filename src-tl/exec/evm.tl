@@ -198,7 +198,7 @@ fn ev_alloc(n: u64) -> u64 {
 }
 
 // Copy n bytes; safe for overlap in either direction.
-fn ev_move(d: u64, s: u64, n: u64) -> u64 {
+@trusted("raw byte move: callers pass n-byte source and destination buffers") fn ev_move(d: u64, s: u64, n: u64) -> u64 {
     if d == s || n == 0 {
         return 0;
     }
@@ -736,7 +736,7 @@ fn ev_fuse_jump(code: u64, jd: u64, n: u64, i: u64) -> u64 {
 
 // The padded code copy for code (n bytes) whose code hash is at h32,
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
-fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+@trusted("code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N") fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
     if ev_pac == 0 {
         ev_pac = arena_alloc(EV_PAC_BYTES);
         ev_pac_keys = arena_alloc(32 * EV_PAC_N);

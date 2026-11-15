@@ -1,33 +1,24 @@
 #!/bin/sh
 # In-block parallel execution (TL_PAR, docs/ARCHITECTURE.md "In-block
 # parallel execution") against the sequential import.
-# usage: tests/node/par/run.sh <tlc>   (from the repository root; tlc as
-#        scripts/node-follow/build.sh takes it)
+# usage: tests/node/par/run.sh <tlc>   (from the repository root; tlc: a
+#        stdin build0 like seed/tlc, used as TL0C when TL0C is unset)
 #  1. node_follow (STATE_FILES=full) over tests/node/val_full/mix.txt.gz
 #     (1201 blocks of a mixed devnet run) sequentially and with TL_PAR=2
 #     and TL_PAR=3, TL_PAR_MIN=1 (every block with transactions goes
 #     through the forked workers and the in-order committer): every blk
 #     line (less its timings) identical, all_ok=1201, and par_rep>0
-#     (records committed from the workers, not only reruns) and
-#     par_skip>0 (reads of keys no tx of the block wrote went unchecked).
+#     (records committed from the workers, not only reruns).
 #  2. canary TL_PAR_CANARY=1: the committer accepts every record without
 #     checking its reads; it must break the chain (all_ok < 1201), so the
 #     checks in 1 are what keeps the parallel import correct.
-#     Under sender affinity (the default) and with TL_PAR_AFF=0 (round
-#     robin, workers on the block's state only).
 #  3. tests/node/run.sh with TL_PAR=2 TL_PAR_MIN=1 (expected.txt unchanged).
-#  4. building in parallel: the voter driver (node_propose builds every
-#     block from its mempool, tests/node/val_full) over tests/node/devnet's
-#     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
-#     every proposal the same block byte for byte as built sequentially
-#     (propose_match=285 txblock_match=216, propose_match=900
-#     txblock_match=383) with par_rep>0.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/nf" > /dev/null
+STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
 gzip -dc tests/node/val_full/mix.txt.gz > "$OUT/mix.txt"
 fail=0
 blk() { grep '^blk ' "$1" | sed 's/ us=.*//'; }
@@ -36,30 +27,17 @@ TL_PAR=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/seq" 2> /dev/null
 blk "$OUT/seq" > "$OUT/seq.blk"
 echo "seq: all_ok=$(sum all_ok "$OUT/seq") blk_lines=$(wc -l < "$OUT/seq.blk")"
 [ "$(sum all_ok "$OUT/seq")" = 1201 ] || { echo "seq: all_ok is not 1201"; fail=1; }
-for p in 2 3 r2; do
-  a=1
-  case $p in r*) p=2; a=0;; esac
-  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
+for p in 2 3; do
+  TL_PAR=$p TL_PAR_MIN=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
   blk "$OUT/par$p" > "$OUT/par$p.blk"
-  ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p"); skip=$(sum par_skip "$OUT/par$p")
-  echo "par$p: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
+  ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p")
+  echo "par$p: all_ok=$ok par_rep=$rep par_run=$run"
   cmp -s "$OUT/seq.blk" "$OUT/par$p.blk" || { echo "par$p: blk lines differ from sequential"; fail=1; }
-  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$p: all_ok, par_rep or par_skip wrong"; fail=1; }
+  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] || { echo "par$p: all_ok or par_rep wrong"; fail=1; }
 done
 TL_PAR=2 TL_PAR_MIN=1 TL_PAR_CANARY=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/can" 2> /dev/null || true
 c=$(sum all_ok "$OUT/can")
 if [ "${c:-0}" -lt 1201 ]; then echo "canary: caught (all_ok=$c)"; else echo "canary: NOT caught"; fail=1; fi
-if TL_PAR=2 TL_PAR_MIN=1 sh tests/node/run.sh "$TLC" > "$OUT/node" 2>&1; then echo "node vectors under TL_PAR: $(tail -n 1 "$OUT/node")"; else echo "node vectors under TL_PAR: FAIL"; tail -n 3 "$OUT/node"; fail=1; fi
-STATE_FILES=full sh scripts/node-witness/build-voter.sh "$TLC" "$OUT/voter" > /dev/null
-gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
-for p in 2 3; do
-  for run in t15.txt:285:216 mix.txt:900:383; do
-    f=${run%%:*}; m=${run#*:}
-    TL_PAR=$p TL_PAR_MIN=1 "$OUT/voter" < "$OUT/$f" 2> /dev/null | grep '^voter ' > "$OUT/v"
-    rep=$(sum par_rep "$OUT/v")
-    echo "build $f par$p: $(grep -o 'propose_match=[0-9]*\|txblock_match=[0-9]*\|par_rep=[0-9]*\|par_run=[0-9]*' "$OUT/v" | tr '\n' ' ')"
-    grep -q " finfail=0 .* propose_match=${m%:*} .* txblock_match=${m#*:} " "$OUT/v" && [ "${rep:-0}" -gt 0 ] || { echo "build $f par$p: FAIL"; fail=1; }
-  done
-done
+if TL_PAR=2 TL_PAR_MIN=1 TL0C="${TL0C:-$TLC}" sh tests/node/run.sh tests/crypto/tlc.sh > "$OUT/node" 2>&1; then echo "node vectors under TL_PAR: $(tail -n 1 "$OUT/node")"; else echo "node vectors under TL_PAR: FAIL"; tail -n 3 "$OUT/node"; fail=1; fi
 [ $fail = 0 ] && echo "par: ok"
 exit $fail

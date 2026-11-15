@@ -213,11 +213,11 @@ fn pa_fork(k: u64) -> u64 {
     return 0;
 }
 
-fn pa_digit(c: u64) -> u64 {
+@total fn pa_digit(c: u64) -> u64 {
     return c >= 48 && c <= 57;
 }
 
-fn pa_alnum(c: u64) -> u64 {
+@total fn pa_alnum(c: u64) -> u64 {
     return pa_digit(c) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
 }
 
@@ -419,7 +419,7 @@ fn pa_info(pos: u64) -> u64 {
     return e;
 }
 
-fn pa_slot(key: u64) -> u64 {
+@total fn pa_slot(key: u64) -> u64 {
     let s = key & 0xffffffff;
     return (s ^ (s >> 11) ^ (s >> 21) ^ ((key >> 32) * 131)) & (PA_HSIZE - 1);
 }

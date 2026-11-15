@@ -143,7 +143,7 @@ fn rc_zero(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn rc_min(a: u64, b: u64) -> u64 {
+@total fn rc_min(a: u64, b: u64) -> u64 {
     if a < b {
         return a;
     }
@@ -152,7 +152,7 @@ fn rc_min(a: u64, b: u64) -> u64 {
 
 // ---- messages ------------------------------------------------------------------
 
-fn rc_m_reset() -> u64 {
+@total fn rc_m_reset() -> u64 {
     rc_mn = 0;
     return 0;
 }
@@ -1038,7 +1038,7 @@ fn rc_close() -> u64 {
 
 // The request's (last) call is a CREATE: no to, or an AA batch of one call
 // without one.
-fn rc_is_create() -> u64 {
+@total fn rc_is_create() -> u64 {
     if rc_aa == 0 {
         return rc_has_to == 0;
     }
@@ -1677,7 +1677,7 @@ fn rc_utf8(p: u64, n: u64) -> u64 {
 
 var rc_pk: [u8; 400] = "generic/unspecified error|assertion failed|arithmetic underflow or overflow|division or modulo by zero|failed to convert value into enum type|storage byte array incorrectly encoded|called `.pop()` on an empty array|array out-of-bounds access|memory allocation error|called an invalid internal function|";
 // Solidity panic codes, in rc_pk's order.
-fn rc_pcode(i: u64) -> u64 {
+@total fn rc_pcode(i: u64) -> u64 {
     if i < 2 {
         return i;
     }
@@ -1913,7 +1913,7 @@ fn rpc_eth_call(o: u64, oe: u64) -> u64 {
 // plain transfer, the 64/63 optimistic limit, then a binary search that
 // stops once the range is within 1.5% of the highest limit.
 
-fn rc_gas_low(k: u64) -> u64 {
+@total fn rc_gas_low(k: u64) -> u64 {
     return k == RC_INVALID && rc_txerr == TXERR_INTRINSIC_GAS;
 }
 

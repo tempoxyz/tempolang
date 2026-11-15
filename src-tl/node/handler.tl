@@ -57,6 +57,7 @@ fn hd_init() -> u64 {
     hd_inited = 1;
     hd_w = arena_alloc(32 * 24);
     hd_b = arena_alloc(512);
+    hd_mc = mmap(2 * HD_MC_N * 128);
     hd_out = mmap(HD_OUTCAP);
     hd_a_fm = arena_alloc(32);
     hd_a_path = arena_alloc(32);
@@ -192,9 +193,92 @@ fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     return 0;
 }
 
+// The mapping-slot digests by preimage: HD_MC_N direct-mapped entries for
+// hd_map, then HD_MC_N for hd_map2, 128 bytes each: the padded key's four
+// words, the slot (hd_map; three zero words after it) or base32's four
+// words (hd_map2), the digest, and 1 once filled. A hit compares all of it,
+// so the result is always the hash's; keys of 20 or 32 bytes only.
+const HD_MC_N = 4096;
+var hd_mc: u64;
+var hd_mc_hit: u64;     // lookups that found their digest (stats)
+var hd_mc_miss: u64;
+
+// b[0..32] = pad32(key[0..klen]) for klen 20 or 32 (returns 1), else 0.
+fn hd_mkey(b: u64, key: u64, klen: u64) -> u64 {
+    if klen == 20 {
+        store64(b, 0);
+        store64(b + 8, load64(key) << 32);
+        store64(b + 16, load64(key + 4));
+        store64(b + 24, load64(key + 12));
+        return 1;
+    }
+    if klen == 32 {
+        store64(b, load64(key));
+        store64(b + 8, load64(key + 8));
+        store64(b + 16, load64(key + 16));
+        store64(b + 24, load64(key + 24));
+        return 1;
+    }
+    return 0;
+}
+
+// out32 = keccak256(b[0..32] || second half) through the cache half at c:
+// s0..s3 are the entry's second four words, and the second half is
+// pad32(s0) when m is 1 (hd_map), else s0..s3 as they are; it is written to
+// b[32..64] only on a miss.
+fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
+    let w0 = load64(b);
+    let w1 = load64(b + 8);
+    let w2 = load64(b + 16);
+    let w3 = load64(b + 24);
+    let x = wmul(w0 ^ w1 ^ wmul(w2, 31) ^ w3, 0x9e3779b97f4a7c15);
+    x = wmul(x ^ s0 ^ wmul(s1 ^ s2 ^ s3, 0xff51afd7ed558ccd), 0x9e3779b97f4a7c15);
+    let e = c + 128 * (x >> 52);
+    if load64(e + 96) == 1 && load64(e) == w0 && load64(e + 8) == w1
+        && load64(e + 16) == w2 && load64(e + 24) == w3 && load64(e + 32) == s0
+        && load64(e + 40) == s1 && load64(e + 48) == s2 && load64(e + 56) == s3 {
+        store64(out32, load64(e + 64));
+        store64(out32 + 8, load64(e + 72));
+        store64(out32 + 16, load64(e + 80));
+        store64(out32 + 24, load64(e + 88));
+        hd_mc_hit = hd_mc_hit + 1;
+        return 0;
+    }
+    if m == 1 {
+        store64(b + 32, 0);
+        store64(b + 40, 0);
+        store64(b + 48, 0);
+        hd_put64be(b + 56, s0);
+    } else {
+        store64(b + 32, s0);
+        store64(b + 40, s1);
+        store64(b + 48, s2);
+        store64(b + 56, s3);
+    }
+    keccak256(b, 64, out32);
+    store64(e, w0);
+    store64(e + 8, w1);
+    store64(e + 16, w2);
+    store64(e + 24, w3);
+    store64(e + 32, s0);
+    store64(e + 40, s1);
+    store64(e + 48, s2);
+    store64(e + 56, s3);
+    store64(e + 64, load64(out32));
+    store64(e + 72, load64(out32 + 8));
+    store64(e + 80, load64(out32 + 16));
+    store64(e + 88, load64(out32 + 24));
+    store64(e + 96, 1);
+    hd_mc_miss = hd_mc_miss + 1;
+    return 0;
+}
+
 // out32 = keccak256(pad32(key[0..klen]) || pad32(slot)): Solidity mapping slot.
 fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
     let b = hd_b;
+    if hd_mkey(b, key, klen) == 1 {
+        return hd_mc_get(out32, b, hd_mc, 1, slot, 0, 0, 0);
+    }
     hd_zero(b, 64);
     hd_copy(b + 32 - klen, key, klen);
     hd_put64be(b + 56, slot);
@@ -205,6 +289,13 @@ fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
 // out32 = keccak256(pad32(key[0..klen]) || base32): nested mapping slot.
 fn hd_map2(out32: u64, key: u64, klen: u64, base32: u64) -> u64 {
     let b = hd_b;
+    if hd_mkey(b, key, klen) == 1 {
+        let s0 = load64(base32);
+        let s1 = load64(base32 + 8);
+        let s2 = load64(base32 + 16);
+        let s3 = load64(base32 + 24);
+        return hd_mc_get(out32, b, hd_mc + 128 * HD_MC_N, 2, s0, s1, s2, s3);
+    }
     hd_zero(b, 32);
     hd_copy(b + 32 - klen, key, klen);
     hd_copy(b + 32, base32, 32);
@@ -1187,7 +1278,6 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if cap < 8192 {
         return 0;
     }
-    px_nw = 0;
     tp_miss = 0;
     sx_reset();
     tp_miss = 1;
@@ -1241,78 +1331,12 @@ fn px_now() -> u64 {
     return load64(bufaddr(px_clk)) * 1000000 + load64(bufaddr(px_clk) + 8) / 1000;
 }
 
-// The committer's split timers for the summary: 0 reads, 1 writes; 2
-// reads skipped (no tx of the block wrote the key).
+// The committer's split timers for the summary: 0 reads, 1 writes.
 fn exec_par_stat(i: u64) -> u64 {
     if i == 0 {
         return px_c1;
     }
-    if i == 2 {
-        return px_skip;
-    }
-    if i == 3 {
-        return px_nchk;
-    }
-    if i == 5 {
-        return px_nw;            // the last exec_par_run's node writes
-    }
     return px_c2;
-}
-var px_skip: u64;
-var px_nchk: u64;     // reads checked
-
-// The committer starts (on 1) or ends (0) a block run in parallel: from
-// the workers' fork on it notes every node write (exec/tempo.tl px_wnote).
-fn exec_par_begin(on: u64) -> u64 {
-    if px_fd == 0 {
-        px_fd = arena_alloc(96 * PX_FDMAX);
-    }
-    px_fdn = 0;
-    return px_wbegin(on);
-}
-
-// Deferred delta-window slots (exec_par_commit): a20 (24), slot (32),
-// value (32) each; written to the node by px_fd_flush.
-const PX_FDMAX = 16;
-var px_fd: u64;
-var px_fdn: u64;
-
-fn px_fd_find(a20: u64, k32: u64) -> u64 {
-    let j = 0;
-    while j < px_fdn fuel PX_FDMAX {
-        let e = px_fd + 96 * j;
-        if load64(e) == load64(a20) && load64(e + 8) == load64(a20 + 8) && load64(e + 12) == load64(a20 + 12) && load64(e + 24) == load64(k32) && load64(e + 32) == load64(k32 + 8) && load64(e + 40) == load64(k32 + 16) && load64(e + 48) == load64(k32 + 24) {
-            return e;
-        }
-        j = j + 1;
-    }
-    return 0;
-}
-
-// 1 when a deferred slot belongs to the account (whose existence or
-// storage a record reads: px_fd_flush first; slot reads use px_fd_find).
-fn px_fd_on(a20: u64) -> u64 {
-    let j = 0;
-    while j < px_fdn fuel PX_FDMAX {
-        let e = px_fd + 96 * j;
-        if load64(e) == load64(a20) && load64(e + 8) == load64(a20 + 8) && load64(e + 12) == load64(a20 + 12) {
-            return 1;
-        }
-        j = j + 1;
-    }
-    return 0;
-}
-
-fn px_fd_flush() -> u64 {
-    let j = 0;
-    while j < px_fdn fuel PX_FDMAX {
-        let e = px_fd + 96 * j;
-        state_sstore(e, e + 24, e + 56);
-        j = j + 1;
-    }
-    px_fdn = 0;
-    px_dirty = 1;
-    return 0;
 }
 var px_dirty: u64;    // a replay wrote the node behind exec's caches
 
@@ -1323,23 +1347,6 @@ var px_canary: u64;   // TL_PAR_CANARY: 1 replays every record unchecked, 2 prin
 // with a conflict must give the wrong state.
 fn exec_par_canary(on: u64) -> u64 {
     px_canary = on;
-    return 0;
-}
-
-// Worker (sender affinity): on 1 exec_par_run passes the tx's writes on to
-// this process's node state as well as recording them.
-fn exec_par_keep(on: u64) -> u64 {
-    px_keep = on;
-    return 0;
-}
-
-var px_full: u64;
-
-// Committer: on 1 the next record has every read checked (its worker's
-// state left the committer's, so a key no tx wrote here may read otherwise
-// there).
-fn exec_par_full(on: u64) -> u64 {
-    px_full = on;
     return 0;
 }
 
@@ -1379,25 +1386,6 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
-        if k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
-            // a key no tx of this block wrote reads as the workers saw it
-            let a = p + 8;
-            let s = 0;
-            if k == PX_R_SLOT {
-                a = p + 16;
-                s = p + 40;
-            }
-            let kind = k;
-            if k == PX_R_ACCT && load64(p + 32) != IF_OK {
-                kind = PX_R_EXISTS;      // a slot write may make a missing account
-            }
-            if px_wread(kind, a, s) == 0 {
-                k = 0;
-                px_skip = px_skip + 1;
-            } else {
-                px_nchk = px_nchk + 1;
-            }
-        }
         if k == PX_R_ACCT {
             tp_load_failed = 0;
             tp_live_empty = 0;
@@ -1409,13 +1397,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 return px_why(p);
             }
         } else if k == PX_R_SLOT {
-            let st = IF_OK;
-            let e = px_fd_find(p + 16, p + 40);
-            if e != 0 {
-                ev_move(t, e + 56, 32);
-            } else {
-                st = state_sload(p + 16, p + 40, t);
-            }
+            let st = state_sload(p + 16, p + 40, t);
             if st != load64(p + 72) {
                 return px_why(p);
             }
@@ -1439,16 +1421,10 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 return px_why(p);
             }
         } else if k == PX_R_EXISTS {
-            if px_fdn != 0 && px_fd_on(p + 8) == 1 {
-                px_fd_flush();
-            }
             if state_exists(p + 8) != load64(p + 32) {
                 return px_why(p);
             }
         } else if k == PX_R_HASST {
-            if px_fdn != 0 && px_fd_on(p + 8) == 1 {
-                px_fd_flush();
-            }
             if state_has_storage(p + 8) != load64(p + 32) {
                 return px_why(p);
             }
@@ -1466,29 +1442,21 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
         if k == PX_W_DESTROY {
-            px_wnote(p + 8, 0, 1);
-            if px_fdn != 0 {
-                px_fd_flush();
-            }
             if state_destroy(p + 8) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_CODE {
-            px_wnote(p + 8, 0, 0);
             if state_set_code(p + 8, p + 40, load64(p + 32)) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_ACCT {
-            px_wnote(p + 8, 0, 0);
             state_set_account(p + 8, load64(p + 32), p + 40, p + 72);
         } else if k == PX_W_CC {
-            px_wnote(p + 8, 0, 2);
             if state_set_config_commitment(p + 8, p + 32) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_SLOT {
             let v = p + 64;
-            let dl = 0;
             let j = 0;
             while j < px_dn fuel 16 {
                 let d = dk + 96 * j;
@@ -1498,26 +1466,10 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                     w_add(t + 64, t + 64, t + 96);
                     w_to_be(t, 0, t + 64);
                     v = t;
-                    dl = 1;
                 }
                 j = j + 1;
             }
-            px_wnote(p + 8, p + 32, 0);
-            let e = px_fd_find(p + 8, p + 32);
-            if e == 0 && dl == 1 && px_fdn < PX_FDMAX {
-                // a delta-window slot (fee accounting every tx adds to):
-                // kept here and written once, before exec next reads the
-                // node (exec_par_sync)
-                e = px_fd + 96 * px_fdn;
-                ev_move(e, p + 8, 24);
-                ev_move(e + 24, p + 32, 32);
-                px_fdn = px_fdn + 1;
-            }
-            if e != 0 {
-                ev_move(e + 56, v, 32);
-            } else {
-                state_sstore(p + 8, p + 32, v);
-            }
+            state_sstore(p + 8, p + 32, v);
         }
         p = p + px_oplen(p);
     }
@@ -1540,13 +1492,9 @@ fn px_skip_reads(p: u64) -> u64 {
     return p;
 }
 
-// Before exec runs on the committer: writes the deferred delta-window
-// slots and drops exec's caches when a replay wrote the node state behind
-// them.
+// Before exec runs on the committer: drops exec's caches when a replay
+// wrote the node state behind them.
 fn exec_par_sync() -> u64 {
-    if px_fdn != 0 {
-        px_fd_flush();
-    }
     if px_dirty == 1 {
         tp_miss = 0;
         sx_reset();
@@ -2017,7 +1965,7 @@ fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
 // TempoSignature::validate_version (tt_signature.rs:1003) for the signature
 // sig_parse just read: a V1 keychain (0x03) from T1C, or a V2 keychain (0x04)
 // before T1C, makes the tx invalid.
-fn hd_kc_version_bad() -> u64 {
+@total fn hd_kc_version_bad() -> u64 {
     if sg_type == SG_KEYCHAIN && gas_tempo >= TEMPO_T1C {
         return 1;
     }

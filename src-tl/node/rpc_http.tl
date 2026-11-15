@@ -22,7 +22,7 @@ var rh_n_conn: u64;
 var rh_iov: [u8; 32];
 var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
 
-fn rh_bad(r: u64) -> u64 {
+@total fn rh_bad(r: u64) -> u64 {
     return r >= 0xfffffffffffff000;
 }
 

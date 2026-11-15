@@ -19,7 +19,7 @@ const CAP_ACCOUNTS = 5;  // accounts touched by one block
 const CAP_SLOTS = 6;     // storage slots touched by one block
 var cap_full: u64;
 
-fn cap_hit(c: u64) -> u64 {
+@total fn cap_hit(c: u64) -> u64 {
     if cap_full == 0 {
         cap_full = c;
     }

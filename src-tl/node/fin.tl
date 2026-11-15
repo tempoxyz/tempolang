@@ -210,7 +210,7 @@ fn nfin_outcome(a: u64, n: u64) -> u64 {
 }
 
 // Slot of epoch's identity, or NFIN_SLOTS.
-fn nfin_find(epoch: u64) -> u64 {
+@total fn nfin_find(epoch: u64) -> u64 {
     let i = 0;
     while i < NFIN_SLOTS fuel NFIN_SLOTS {
         if nfin_valid[i] == 1 && nfin_ep[i] == epoch {

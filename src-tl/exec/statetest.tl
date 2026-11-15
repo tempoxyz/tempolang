@@ -772,14 +772,33 @@ fn st_main() -> u64 {
     return 0;
 }
 
-fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
+@total fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
+    if n > J_STEPS { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel J_STEPS {
-        if load8(a + i) != load8(b + i) {
+        if st_ld8(a, n, i) != st_ld8(b, n, i) {
             return 0;
         }
         i = i + 1;
     }
     return 1;
+}
+
+// Byte access to a harness buffer p[0..n) (words: p[0..8n)): @pre and a halting check keep it inside.
+@trusted("raw byte load; @pre and a halting check keep i inside the span") @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
+    if i >= n { rt_fatal(99); return 0; }
+    return load8(p + i);
+}
+
+@trusted("raw byte store; @pre and a halting check keep i inside the span") @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+    if i >= n || v > 255 { rt_fatal(99); return 0; }
+    store8(p + i, v);
+    return 0;
+}
+
+@trusted("raw word store; @pre and a halting check keep word i inside the span") @pre(i < n) fn st_st64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+    if i >= n { rt_fatal(99); return 0; }
+    store64(p + i * 8, v);
+    return 0;
 }
 @legacy;

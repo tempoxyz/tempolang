@@ -614,7 +614,7 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // The fork each ITIP403Registry selector is dispatched from
 // (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
-fn np_403_since(sel: u64) -> u64 {
+@total fn np_403_since(sel: u64) -> u64 {
     if sel == 0x3cc32f9c || sel == 0x330f5637 || sel == 0x50214329 || sel == 0x55a1179e { return TEMPO_T0; }
     if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return TEMPO_T0; }
     if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 || sel == 0xb6266019 || sel == 0x5da414ee { return TEMPO_T2; }

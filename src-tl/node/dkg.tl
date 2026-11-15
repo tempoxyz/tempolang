@@ -341,7 +341,7 @@ fn dkg_load_str(s32: u64, dst: u64) -> u64 {
 
 // ---- std::net parsing (core::net::parser) ----------------------------------
 
-fn dkg_digit(c: u64, radix: u64) -> u64 {
+@total fn dkg_digit(c: u64, radix: u64) -> u64 {
     if c >= 48 && c <= 57 {
         return c - 48;
     }

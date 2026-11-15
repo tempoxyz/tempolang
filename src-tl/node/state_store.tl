@@ -897,7 +897,7 @@ fn state_has_storage(addr20: u64) -> u64 {
 
 // Tags the collapse siblings wt_del recorded from index m0 on (account
 // index * 2 + 1 for its storage trie, * 2 for the account trie).
-fn ws_tag_needs(m0: u64, tag: u64) -> u64 {
+@total fn ws_tag_needs(m0: u64, tag: u64) -> u64 {
     let k = m0;
     while k < wt_need_n && k < WT_NEEDS fuel WT_NEEDS {
         wt_need_t[k] = tag;

@@ -967,7 +967,7 @@ fn pr_lane_of(s: u64) -> u64 {
 }
 
 // Empties every lane (the entries stay classified).
-fn pr_lclear() -> u64 {
+@total fn pr_lclear() -> u64 {
     let i = 0;
     while i < PR_LT fuel PR_LT {
         pr_lt[i] = 0;
@@ -2138,6 +2138,10 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
             if s != VT_NONE && mem_eq(vt_par + s * 32, parent, 32) == 1 {
                 if vt_st[s] != VT_VALID && ovl_on() == 1 {
                     ovl_seal(out);
+                }
+                // its receipts are the build's, whose roots it seals
+                if imp_exec_reached == 2 {
+                    vt_rx_save(out, 3);
                 }
                 vt_st[s] = VT_VALID;
                 vt_code[s] = 0;

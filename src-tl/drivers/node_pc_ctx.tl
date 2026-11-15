@@ -11,7 +11,7 @@
 // "pc_ctx checks=<n> failed=<f>" and exits 1 on any failure.
 
 var px_n: u64;
-var px_bad: u64;
+var pxc_bad: u64;
 var px_env: u64;
 var px_inp: u64;
 var px_tok: u64;
@@ -22,7 +22,7 @@ var px_dex: u64;
 fn px_ck(id: u64, got: u64, want: u64) -> u64 {
     px_n = px_n + 1;
     if got != want {
-        px_bad = px_bad + 1;
+        pxc_bad = pxc_bad + 1;
         put(102); put(97); put(105); put(108); put(32); put_num(id); put(32); put_num(got); put(32); put_num(want); put(10);
     }
     return 0;
@@ -158,9 +158,9 @@ fn main() -> u64 {
     px_domain(310, 1337, np_c32(0x7f014a95f48406de, 0x96efe01417f4c286, 0x73401fe97be7abd0, 0x6e287f294702792d));
     put(112); put(99); put(95); put(99); put(116); put(120);
     put(32); put(99); put(104); put(101); put(99); put(107); put(115); put(61); put_num(px_n);
-    put(32); put(102); put(97); put(105); put(108); put(101); put(100); put(61); put_num(px_bad); put(10);
+    put(32); put(102); put(97); put(105); put(108); put(101); put(100); put(61); put_num(pxc_bad); put(10);
     flush();
-    if px_bad != 0 {
+    if pxc_bad != 0 {
         return 1;
     }
     return 0;
