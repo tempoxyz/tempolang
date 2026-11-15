@@ -229,6 +229,13 @@ fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
 
 // revoke_key(msg_sender, keyId).
 fn kc_revoke(caller20: u64, key20: u64) -> u64 {
+    if gas_tempo >= TEMPO_T14 {
+        let rm = np_kc_revoke_lg(caller20, key20);
+        if rm != NP_OK {
+            return rm;
+        }
+        return kc_revoke_ev(caller20, key20);
+    }
     let r = kc_admin_caller(caller20);
     if r != NP_OK {
         return r;
@@ -249,19 +256,30 @@ fn kc_revoke(caller20: u64, key20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    // KeyRevoked(account indexed, publicKey indexed)
+    return kc_revoke_ev(caller20, key20);
+}
+
+// KeyRevoked(account indexed, publicKey indexed)
+fn kc_revoke_ev(caller20: u64, key20: u64) -> u64 {
     let tp = kc_w(6);
     hd_copy(tp, kc_t_revoked, 32);
     hd_zero(tp + 32, 64);
     hd_copy(tp + 44, caller20, 20);
     hd_copy(tp + 76, key20, 20);
-    r = np_emit(np_a_kc, 3, tp, tp, 0);
+    let r = np_emit(np_a_kc, 3, tp, tp, 0);
     np_out_len = 0;
     return r;
 }
 
 // update_spending_limit(msg_sender, keyId, token, newLimit).
 fn kc_update_limit(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
+    if gas_tempo >= TEMPO_T14 && hd_iszero(lim32, 16) {
+        let rm = np_kc_update_limit_lg(caller20, key20, tok20, lim32);
+        if rm != NP_OK {
+            return rm;
+        }
+        return kc_update_limit_ev(caller20, key20, tok20, lim32);
+    }
     let r = kc_admin_caller(caller20);
     if r != NP_OK {
         return r;
@@ -312,14 +330,18 @@ fn kc_update_limit(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    // SpendingLimitUpdated(account, publicKey, token indexed; newLimit)
+    return kc_update_limit_ev(caller20, key20, tok20, lim32);
+}
+
+// SpendingLimitUpdated(account, publicKey, token indexed; newLimit)
+fn kc_update_limit_ev(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
     let tp = kc_w(10);
     hd_copy(tp, kc_t_limit, 32);
     hd_zero(tp + 32, 96);
     hd_copy(tp + 44, caller20, 20);
     hd_copy(tp + 76, key20, 20);
     hd_copy(tp + 108, tok20, 20);
-    r = np_emit(np_a_kc, 4, tp, lim32, 32);
+    let r = np_emit(np_a_kc, 4, tp, lim32, 32);
     np_out_len = 0;
     return r;
 }
@@ -349,6 +371,13 @@ fn kc_wit_check(acct20: u64, wit32: u64) -> u64 {
 
 // burn_key_authorization_witness(msg_sender, witness).
 fn kc_burn(caller20: u64, wit32: u64) -> u64 {
+    if gas_tempo >= TEMPO_T14 {
+        let rm = np_kc_burn_lg(caller20, wit32);
+        if rm != NP_OK {
+            return rm;
+        }
+        return kc_burn_ev(caller20, wit32);
+    }
     let r = kc_admin_caller(caller20);
     if r != NP_OK {
         return r;
@@ -363,12 +392,17 @@ fn kc_burn(caller20: u64, wit32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    return kc_burn_ev(caller20, wit32);
+}
+
+// KeyAuthorizationWitnessBurned(account indexed, witness)
+fn kc_burn_ev(caller20: u64, wit32: u64) -> u64 {
     let tp = kc_w(13);
     hd_copy(tp, kc_t_burn, 32);
     hd_zero(tp + 32, 32);
     hd_copy(tp + 44, caller20, 20);
     hd_copy(tp + 64, wit32, 32);
-    r = np_emit(np_a_kc, 3, tp, tp, 0);
+    let r = np_emit(np_a_kc, 3, tp, tp, 0);
     np_out_len = 0;
     return r;
 }
