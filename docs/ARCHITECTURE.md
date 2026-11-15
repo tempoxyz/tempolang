@@ -77,6 +77,7 @@ document until it has them.
 | Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
 | autototal over the node builds: @total on every node, store, lib, crypto, drivers and net function tlc check0 proves in all 45 build inputs (scripts/autototal.sh) | src-tl 17,303 of 243,508 function lines checked (7.1%, from 15,879, 6.5%); node 1,885 of 56,404 (3.3%, from 1,515, 2.7%); follower and validator ELFs byte-identical | [#366](https://github.com/tempoxyz/tempolang/pull/366) | (next docs change) | Hand: scripts/meter.sh --check; tests/node/check0/run.sh violations 0 |
 | Compiler checks: range facts, capacity guards and autototal over src-tl/tlc.files; x86.tl, u256.tl and tl0c/effects.tl fully checked (scripts/autototal.sh, scripts/meter.sh) | compiler trap sites proven 29.4% -> 71.8% (unproven 3,635 of 12,882); checked compiler functions 524 of 1,166 (523 @total, from 65); src-tl 27,584 of 250,740 function lines checked (11.0%, from 21,057, 8.5%); seed fixed point byte-identical | [#336](https://github.com/tempoxyz/tempolang/pull/336) | [302bf48f](https://github.com/tempoxyz/tempolang/commit/302bf48fdefb06e2720633ed544a41bd747f1852) | Hand: scripts/bootstrap.sh; scripts/meter.sh --check; scripts/autototal.sh src-tl/tlc.files |
+| Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening), if-branch joins, a loop-break soundness fix and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 82.3% (unproven 3,576 -> 2,293 of 12,974); checked compiler functions 524 -> 605 of 1,187; src-tl 33,226 of 253,204 function lines checked (13.1%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -557,7 +558,17 @@ guards), and on the follower build from 19,479 to 19,217 (1,356 vars
 bounded, check0 30.0 s to 28.4 s). tests/safety/ok_infer_widen.tl is a
 linked list whose head and links only stay below a capacity (all checked,
 no `@legacy`); reject_infer_widen.tl stores one past it, and the guesses
-never hide that (65).
+never hide that (65). Two walk changes go with it: an `if` now joins the
+intervals of the locals its branches assign rather than dropping them, and
+a loop with a `break` havocs its body's locals after the loop (it used to
+keep the head's invariant there, which proved `arr[x]` after `if c { x =
+1000; break; }`). With guards at the remaining near misses (capacity checks
+before index sites, `while i < n && i < C fuel C` loop shapes, depth checks
+at the top of check.tl's walkers) and autototal, the compiler's proven trap
+sites rise from 71.8% to 82.3% (2,293 of 12,974 unproven) and its checked
+functions from 524 to 605 of 1,187. tl0c/gen.tl is at 80.3% and 74 of 102
+functions checked, tl0c/safety.tl at 76.6% and 58 of 124; both keep
+`@legacy;` until the rest check.
 
 #### Region facts and inference
 
