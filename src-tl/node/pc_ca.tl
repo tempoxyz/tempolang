@@ -160,7 +160,7 @@ fn ca_arr(base: u64, end: u64, w: u64) -> u64 {
 }
 
 fn ca_weight(arr: u64, i: u64) -> u64 {
-    return load8(arr + 32 + 64 * i + 63);
+    return load8(wadd(wadd(wadd(arr, 32), wmul(64, i)), 63));
 }
 
 // ConfigurableAccountConfig::validate_inner over n owners at arr: 0, or the
@@ -226,7 +226,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     i = 0;
     while i < n fuel 64 {
         let w = ca_weight(arr, i);
-        total = total + w;
+        total = wadd(total, w);
         if w > ca_top8[0] {
             ca_top8[0] = w;
             let j = 0;
@@ -245,7 +245,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     let reach = 0;
     i = 0;
     while i < 8 fuel 8 {
-        reach = reach + ca_top8[i];
+        reach = wadd(reach, ca_top8[i]);
         i = i + 1;
     }
     if threshold > reach {
@@ -279,7 +279,7 @@ fn ca_cfg_pre(salt32: u64, version: u64, threshold: u64, arr: u64, n: u64) -> u6
     hd_copy(ca_b + 33, salt32, 32);
     hd_put64be(ca_b + 65, version);
     let e = ca_put_set(ca_b + 73, arr, n, threshold);
-    return e - ca_b;
+    return wsub(e, ca_b);
 }
 
 // account_preimage (n <= 48) into ca_b; returns its length.
@@ -291,7 +291,7 @@ fn ca_acct_pre(salt32: u64, threshold: u64, arr: u64, n: u64) -> u64 {
     }
     hd_copy(ca_b + 34, salt32, 32);
     let e = ca_put_set(ca_b + 66, arr, n, threshold);
-    return e - ca_b;
+    return wsub(e, ca_b);
 }
 
 // storage.keccak256 of the commitment preimage into out32 (metered).

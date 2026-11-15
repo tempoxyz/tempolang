@@ -57,7 +57,7 @@ var gd_reason: u64;
     return 0;
 }
 
-@total @pre(k <= 15) fn gd_bw(k: u64) -> u64 {
+@trusted("scratch word k of gd_b, nd_alloc(1024) at init") @span(return, 32) @pre(k <= 15) fn gd_bw(k: u64) -> u64 {
     return gd_b + 32 * k;      // k < 16 (gd_b + 512.. is event data)
 }
 
@@ -568,8 +568,8 @@ fn gd_set_recv(caller20: u64, inp: u64, n: u64) -> u64 {
     if np_need(n, 3) == 0 || np_arg_u64(inp, 0) == 0 || np_arg_u64(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 {
         return np_rev_empty();
     }
-    let spid = np_be(np_arg(inp, 0) + 24, 8);
-    let tfid = np_be(np_arg(inp, 1) + 24, 8);
+    let spid = np_be(wadd(np_arg(inp, 0), 24), 8);
+    let tfid = np_be(wadd(np_arg(inp, 1), 24), 8);
     let ra = np_arg_addr(inp, 2);
     let ms = np_mut();
     if ms != NP_OK {
@@ -603,9 +603,9 @@ fn gd_set_recv(caller20: u64, inp: u64, n: u64) -> u64 {
     hd_zero(c, 32);
     store8(c + 31, 1);
     hd_put64be(c + 23, spid);
-    store8(c + 22, spt);
+    store8(c + 22, spt & 255);           // np_pid <= 1 after gd_recv_id's NP_OK
     hd_put64be(c + 14, tfid);
-    store8(c + 13, tft);
+    store8(c + 13, tft & 255);
     store8(c + 12, mode);
     let k = gd_bw(8);
     hd_map(k, caller20, 20, 3);

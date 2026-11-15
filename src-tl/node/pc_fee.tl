@@ -47,7 +47,7 @@ var fe_t_rebal: u64;
     return 0;
 }
 
-@total @pre(k <= 28) fn fe_bw(k: u64) -> u64 {
+@trusted("scratch word k of fe_b, nd_alloc(1024) at init") @span(return, 32) @pre(k <= 28) fn fe_bw(k: u64) -> u64 {
     return fe_b + 32 * k;      // k < 32
 }
 

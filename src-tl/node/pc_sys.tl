@@ -19,7 +19,7 @@ const NP_ROLE_RECIPIENT = 2;
 const NP_ROLE_MINT = 3;
 const NP_ROLE_TRANSFER = 4;
 
-@total @pre(k <= 63) fn np_pb(k: u64) -> u64 {
+@trusted("scratch word k of np_b, arena_alloc(4096) at np_init") @span(return, 32) @pre(k <= 63) fn np_pb(k: u64) -> u64 {
     return np_b + 32 * k;
 }
 
@@ -393,7 +393,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     let periodic = period != 0;
     let rw = np_tw(33);
     w_from_be(rw, rem, 0, 32);
-    if periodic {
+    if period != 0 {                     // periodic
         if gas_tempo >= Fork.T7 && hd_is_max32(rem) {
             w_zero(rw);
         }
@@ -403,14 +403,14 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
             if now > pend {
                 elapsed = now - pend;
             }
-            let np = elapsed / period + 1;
+            let np = wadd(elapsed / period, 1);
             let adv = TP_MAX;
             if np <= TP_MAX / period {
-                adv = period * np;
+                adv = wmul(period, np);      // np <= TP_MAX / period
             }
             let ne = TP_MAX;
             if adv <= TP_MAX - pend {
-                ne = pend + adv;
+                ne = wadd(pend, adv);        // adv <= TP_MAX - pend
             }
             pend = ne;
             w_zero(rw);
@@ -477,7 +477,7 @@ fn np_arg_u64(inp: u64, i: u64) -> u64 {
     if gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, i), 24) == 0 {
         return 0;
     }
-    np_pid = np_be(np_arg(inp, i) + 24, 8);
+    np_pid = np_be(wadd(np_arg(inp, i), 24), 8);
     return 1;
 }
 
@@ -632,7 +632,7 @@ fn np_403_migrate(inp: u64, n: u64) -> u64 {
     if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
         return np_rev_empty();
     }
-    let off = np_be(np_arg(inp, 0) + 24, 8);
+    let off = np_be(wadd(np_arg(inp, 0), 24), 8);
     if off > n - 4 || n - 4 - off < 32 || hd_iszero(inp + 4 + off, 24) == 0 {
         return np_rev_empty();
     }
@@ -845,12 +845,12 @@ fn np_403_create_compound(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let ids = np_pb(60);
     hd_zero(ids, 32);
-    hd_copy(ids + 24, np_arg(inp, 0) + 24, 8);
-    hd_copy(ids + 16, np_arg(inp, 1) + 24, 8);
-    hd_copy(ids + 8, np_arg(inp, 2) + 24, 8);
+    hd_copy(ids + 24, wadd(np_arg(inp, 0), 24), 8);
+    hd_copy(ids + 16, wadd(np_arg(inp, 1), 24), 8);
+    hd_copy(ids + 8, wadd(np_arg(inp, 2), 24), 8);
     let i = 0;
     while i < 3 fuel 3 {
-        let r = np_403_valid_simple(np_be(np_arg(inp, i) + 24, 8));
+        let r = np_403_valid_simple(np_be(wadd(np_arg(inp, i), 24), 8));
         if r != NP_OK {
             return r;
         }
@@ -963,7 +963,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let kb = np_pb(22);
         hd_zero(kb, 28);
-        hd_copy(kb + 28, np_arg(inp, 0) + 28, 4);
+        hd_copy(kb + 28, wadd(np_arg(inp, 0), 28), 4);
         let base = np_pb(23);
         hd_map(base, kb, 32, 1);
         let bw = np_tw(36);
@@ -1209,8 +1209,10 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
         let par = 2;
         if v == 0 || v == 1 {
             par = v;
-        } else if v == 27 || v == 28 {
-            par = v - 27;
+        } else if v == 27 {
+            par = 0;
+        } else if v == 28 {
+            par = 1;
         } else if v >= 35 {
             par = (v - 35) % 2;
         }
@@ -1305,7 +1307,7 @@ var np_sv_b: u64;
 
 @once fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u64 {
     if np_sv_b == 0 {
-        np_sv_b = arena_alloc(192);
+        np_sv_b = nd_alloc(192);
     }
     kc_init();
     np_flag = 0;
@@ -1524,7 +1526,7 @@ fn np_arg_bool_ok(inp: u64, i: u64) -> u64 {
     if gas_tempo < Fork.T11 {
         return 1;
     }
-    return hd_iszero(np_arg(inp, i), 31) && load8(np_arg(inp, i) + 31) <= 1;
+    return hd_iszero(np_arg(inp, i), 31) && load8(wadd(np_arg(inp, i), 31)) <= 1;
 }
 
 // policy_id_counter (max 2) into np_pid; k32 scratch gets slot 0.
@@ -1679,7 +1681,7 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
     // PolicyType enum: the word's low byte (Uint<8> detokenize); a value
     // past 2 decodes to __Invalid (255); strict decoding (T11+) rejects it,
     // which pc_abi.tl's decoder answers first
-    let ty = load8(np_arg(inp, 1) + 31);
+    let ty = load8(wadd(np_arg(inp, 1), 31));
     if ty > 2 && gas_tempo >= Fork.T11 {
         return np_uns(69);                   // unreachable: pc_abi.tl rejects it first
     }
@@ -1855,7 +1857,7 @@ var tf_a: u64;           // factory address
     return 0;
 }
 
-@total @pre(k <= 30) fn tf_w(k: u64) -> u64 {
+@trusted("scratch word k of tf_b, nd_alloc(1024) at init") @span(return, 32) @pre(k <= 30) fn tf_w(k: u64) -> u64 {
     return tf_b + 32 * k;
 }
 
@@ -1947,7 +1949,7 @@ fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
     }
     if tf_lcap[i] < 3 * l {
         tf_lcap[i] = (3 * l + 65535) / 65536 * 65536;
-        tf_lbuf[i] = mmap(tf_lcap[i]);
+        tf_lbuf[i] = nd_mmap(tf_lcap[i]);
     }
     let o = tf_lbuf[i];
     let m = 0;

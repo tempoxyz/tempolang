@@ -55,13 +55,13 @@ fn rjc_init() -> u64 {
     if rjc_mem != 0 {
         return 0;
     }
-    rjc_mem = mmap(RJC_CAP);
-    rjc_at = mmap(RS_SLOTS * RJC_PARTS * 8);
-    rjc_len = mmap(RS_SLOTS * RJC_PARTS * 8);
-    rjc_off = mmap(RS_SLOTS * RJC_PARTS * 8);
-    rjc_fb = mmap(14 * 256);
-    rjc_tab = mmap(RJC_TABN * RJC_LENT);
-    rjc_meta = mmap(RJC_METAN);
+    rjc_mem = nd_mmap(RJC_CAP);
+    rjc_at = nd_mmap(RS_SLOTS * RJC_PARTS * 8);
+    rjc_len = nd_mmap(RS_SLOTS * RJC_PARTS * 8);
+    rjc_off = nd_mmap(RS_SLOTS * RJC_PARTS * 8);
+    rjc_fb = nd_mmap(14 * 256);
+    rjc_tab = nd_mmap(RJC_TABN * RJC_LENT);
+    rjc_meta = nd_mmap(RJC_METAN);
     return 0;
 }
 

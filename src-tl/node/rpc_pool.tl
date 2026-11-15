@@ -107,7 +107,6 @@ var pl_capb_q: u64;
 var pl_slots: u64;
 var pl_aqmax: u64;
 var pl_gpct: u64;
-var pl_xmode: u64;                 // TL_POOL_EXEC=1: admission runs the whole transaction (pl_exec)
 var pk_cap_p: [u8; 24] = "TL_POOL_PENDING=";
 var pk_cap_q: [u8; 24] = "TL_POOL_QUEUED=";
 var pk_capb_p: [u8; 24] = "TL_POOL_PENDING_MB=";
@@ -115,7 +114,6 @@ var pk_capb_q: [u8; 24] = "TL_POOL_QUEUED_MB=";
 var pk_slots: [u8; 16] = "TL_POOL_SLOTS=";
 var pk_aqmax: [u8; 24] = "TL_POOL_ACCOUNT_QUEUED=";
 var pk_gpct: [u8; 24] = "TL_POOL_GOSSIP_PCT=";
-var pk_xmode: [u8; 16] = "TL_POOL_EXEC=";
 
 // the decoded transaction's fields (pl_fields)
 var plf_nonce: u64;
@@ -187,7 +185,6 @@ fn pl_init() -> u64 {
     pl_slots = imp_env(bufaddr(pk_slots), 14, PL_SLOTS);
     pl_aqmax = imp_env(bufaddr(pk_aqmax), 23, PL_AQMAX);
     pl_gpct = imp_env(bufaddr(pk_gpct), 19, PL_GPCT);
-    pl_xmode = imp_env(bufaddr(pk_xmode), 13, 0);
     // both subpools fit the store with room for a promotion's overflow
     if pl_cap_p < 1 {
         pl_cap_p = 1;
@@ -204,26 +201,26 @@ fn pl_init() -> u64 {
     if pl_gpct > 100 {
         pl_gpct = 100;
     }
-    pl_raw = mmap(PL_N * PL_SMALL);
-    pl_hx = mmap(PL_HN * 8);
-    pl_sx = mmap(PL_HN * 8);
-    pl_ax = mmap(PL_HN * 8);
+    pl_raw = nd_mmap(PL_N * PL_SMALL);
+    pl_hx = nd_mmap(PL_HN * 8);
+    pl_sx = nd_mmap(PL_HN * 8);
+    pl_ax = nd_mmap(PL_HN * 8);
     let f = 0;
     while f < PL_N fuel PL_N {
         pl_fr[f] = PL_N - 1 - f;
         f = f + 1;
     }
     pl_nfr = PL_N;
-    pl_hash = mmap(PL_N * 32);
-    pl_from = mmap(PL_N * 32);
-    pl_nk = mmap(PL_N * 32);
-    pl_buf = mmap(PL_BUFCAP);
-    pl_txb = mmap(PL_BUFCAP + 32);
-    pl_w = arena_alloc(32 * 16);
-    pl_env = arena_alloc(BE_SIZE);
-    pl_xenv = arena_alloc(BE_SIZE);
-    pl_msg = arena_alloc(4096);
-    plf_nk = arena_alloc(32);
+    pl_hash = nd_mmap(PL_N * 32);
+    pl_from = nd_mmap(PL_N * 32);
+    pl_nk = nd_mmap(PL_N * 32);
+    pl_buf = nd_mmap(PL_BUFCAP);
+    pl_txb = nd_mmap(PL_BUFCAP + 32);
+    pl_w = nd_alloc(32 * 16);
+    pl_env = nd_alloc(BE_SIZE);
+    pl_xenv = nd_alloc(BE_SIZE);
+    pl_msg = nd_alloc(4096);
+    plf_nk = nd_alloc(32);
     return 0;
 }
 
@@ -239,7 +236,7 @@ var pl_env_n: u64;                 // rpc_n_blocks + 1 and rs_head + 1 when pl_e
 var pl_env_h: u64;
 @once fn pl_head_env() -> u64 {
     if pl_envsave == 0 {
-        pl_envsave = arena_alloc(BE_SIZE);
+        pl_envsave = nd_alloc(BE_SIZE);
     }
     let s = rs_slot(rs_head);
     if rs_have == 0 || s == RS_NONE {
@@ -642,17 +639,12 @@ var pl_inv: u64;
 var pl_bal: u64;                   // 32
 var pl_ch: u64;                    // 32
 
-// Checks the decoded tx t from a20 on a block opened over the head state
-// and drops it: handler.tl's checks before the calls (intrinsic gas, gas
-// limit, fees, fee token and the fee payer's balance, keychain, nonce
-// rules), then IF_OK without running the calls (hd_vonly / tz_vonly), as
-// the Rust pool validates with state reads and no EVM; TL_POOL_EXEC=1 runs
-// the whole transaction as before. IF_OK, IF_INVALID (pl_txerr / pl_inv) or
-// IF_UNAVAILABLE.
+// Runs the decoded tx t from a20 on a block opened over the head state and
+// drops it; IF_OK, IF_INVALID (pl_txerr / pl_inv) or IF_UNAVAILABLE.
 fn pl_exec(t: u64, a20: u64) -> u64 {
     if pl_bal == 0 {
-        pl_bal = arena_alloc(32);
-        pl_ch = arena_alloc(32);
+        pl_bal = nd_alloc(32);
+        pl_ch = nd_alloc(32);
     }
     pl_txerr = 0;
     pl_inv = 0;
@@ -692,12 +684,6 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     hd_inv_last = 0;
     let q = if_txquiet;
     if_txquiet = 1;
-    // validation only unless TL_POOL_EXEC=1: the checks up to the fee
-    // collection and the nonce, not the calls (the block builder runs them)
-    if pl_xmode == 0 {
-        hd_vonly = 1;
-        tz_vonly = 1;
-    }
     ev_halt_set = 0;
     ev_halt_create = 0;
     ev_r_out = 0;
@@ -705,8 +691,6 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     na_txerr = 0;
     hd_fc_last = 0;
     let r = exec_tx(t, a20, pl_xenv);
-    hd_vonly = 0;
-    tz_vonly = 0;
     if_txquiet = q;
     pl_txerr = na_txerr;
     pl_inv = hd_inv_last;
@@ -1172,6 +1156,9 @@ var pl_n_trim: u64;                // pl_trim scans
 
 // The key table w (0 pl_hx, 1 pl_sx, 2 pl_ax) files slot s under.
 fn pl_skey(w: u64, s: u64) -> u64 {
+    if s >= PL_N {
+        return 0; // never: slots are below PL_N
+    }
     if w == 0 {
         return pl_h64[s];
     }
@@ -1312,6 +1299,9 @@ fn pl_afirst(a20: u64) -> u64 {
 }
 
 fn pl_underpriced(i: u64) -> u64 {
+    if i >= PL_N {
+        return 1; // never: slots are below PL_N
+    }
     if plf_mf < pl_bump(pl_mf[i]) {
         return 1;
     }
@@ -1323,7 +1313,8 @@ fn pl_underpriced(i: u64) -> u64 {
 
 // A free slot, PL_NONE when the pool is full.
 fn pl_free_slot() -> u64 {
-    if pl_nfr == 0 {
+    // pl_nfr > PL_N never happens (it trapped before)
+    if pl_nfr == 0 || pl_nfr > PL_N {
         return PL_NONE;
     }
     pl_nfr = pl_nfr - 1;
@@ -2091,7 +2082,7 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
         return 0;                    // full: refused before recovery
     }
     if pl_pfb == 0 {
-        pl_pfb = mmap(PL_BUFCAP);
+        pl_pfb = nd_mmap(PL_BUFCAP);
     }
     pl_rec_batch();
     // count first: a short batch is not worth the workers' round trip
@@ -2313,7 +2304,7 @@ var pl_zero: [u8; 32];
 // types without one of their own (keep_gp 0).
 @once fn pl_pending_form(at: u64, keep_gp: u64) -> u64 {
     if pl_tmp == 0 {
-        pl_tmp = mmap(RJ_CAP);
+        pl_tmp = nd_mmap(RJ_CAP);
     }
     let p = rj + at;
     let e = rj + rj_n;
@@ -2491,8 +2482,8 @@ fn rpool_raw(h32: u64) -> u64 {
         return 0;
     }
     let i = pl_find_hash(h32);
-    if i == PL_NONE {
-        return 0;
+    if i >= PL_N {
+        return 0; // PL_NONE (a slot is always below PL_N)
     }
     rpool_rawp = pl_rawp(i);
     return pl_len[i];

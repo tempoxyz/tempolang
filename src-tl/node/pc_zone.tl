@@ -213,7 +213,7 @@ fn zc_scratch(nb: u64) -> u64 {
     return zc_scr;
 }
 
-@total @pre(k <= 23) fn zc_wd(k: u64) -> u64 {
+@trusted("scratch word k of zc_w, nd_alloc(32 * 24) at init") @span(return, 32) @pre(k <= 23) fn zc_wd(k: u64) -> u64 {
     return zc_w + 32 * k;
 }
 
