@@ -18,6 +18,24 @@
 //       2^256-1, 0 the protocol nonce; fee token "-" for none; valid before
 //       0 for none; no access list, fee payer or authorizations; the
 //       signature 65 bytes r || s || 27 + parity
+//   K <access key> <user> <version> <chain> ... (T's fields after the key)
+//       Tempo as T, signed by an access key on behalf of user (40 hex):
+//       version 4 a V2 keychain signature (0x04 || user || r || s || v over
+//       keccak256(0x04 || signature hash || user)), 3 a V1 one (0x03 ||
+//       user || r || s || v over the signature hash)
+//   Z <key> <chain> ... <data> (T's fields) <access key id> <expiry>
+//     <limit token> <limit> [<limit token> <limit> ...]
+//       Tempo as T carrying a key authorization the sender signs itself
+//       ([[chain, 0 (secp256k1), access key id (40 hex), expiry, limits],
+//       r || s || v over keccak256 of the inner list]): spending limits of
+//       <limit> units on each <limit token> (up to 4), or "-" for no limits
+//       list
+//   Q <key> <chain> <nonce key> <nonce> <priority fee> <max fee> <gas>
+//     <fee token> <valid before> <token> <permit key> <owner> <spender>
+//     <value> <permit nonce> <deadline> <token name>
+//       Tempo calling EIP-2612 permit(owner, spender, value, deadline, v,
+//       r, s) on token, signed by permit key over the token's EIP-712
+//       domain (name, version "1", chain, token) and the permit nonce
 //
 // and prints "0x<signed EIP-2718 bytes>" per line (signatures are RFC 6979,
 // so the bytes are cast mktx's for the same fields). Exit 2 on a bad line.
@@ -318,8 +336,109 @@ fn ts_1559() -> u64 {
 var ts_w_max: [u8; 8] = "max";
 var ts_w_none: [u8; 8] = "-";
 
-fn ts_tempo() -> u64 {
+var ts_kb: u64;     // 86: a keychain signature; also the V2 hash input (53)
+var ts_pb: u64;     // 256: permit hashing scratch
+var ts_pd: u64;     // 228: permit calldata
+var ts_ptok: u64;
+var ts_dom: u64;
+var ts_lt: u64;     // Z's limit tokens (4 pointers)
+var ts_lv: u64;     // and amounts
+
+fn ts_cp(d: u64, a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 256 {
+        store8(d + i, load8(a + i));
+        i = i + 1;
+    }
+    return 0;
+}
+fn ts_z(d: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 256 {
+        store8(d + i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+// v as a 32-byte big-endian word at d.
+fn ts_w64(d: u64, v: u64) -> u64 {
+    ts_z(d, 24);
+    let i = 0;
+    while i < 8 fuel 8 {
+        store8(d + 24 + i, (v >> ((7 - i) * 8)) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+fn ts_be64(d: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        store8(d + i, (v >> ((7 - i) * 8)) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+// Signs the 32-byte hash h with key32; returns the y parity.
+fn ts_signh(h: u64, key32: u64) -> u64 {
+    if sign_hash(h, key32, ts_sig) != 0 {
+        ts_die(5);
+    }
+    return load8(ts_sig + 64) & 1;
+}
+// Q's permit fields after <valid before>: the calldata into ts_pd (228
+// bytes), the token into ts_ptok.
+fn ts_permit(chain: u64) -> u64 {
+    ts_ptok = ts_hexn(20);
+    let pkey = ts_hexn(32);
+    let owner = ts_hexn(20);
+    let spender = ts_hexn(20);
+    let value = ts_num(); let pn = ts_num(); let dl = ts_num();
+    ts_skip();
+    let ns = ts_pos;
+    while ts_pos < len && src[ts_pos] != ' ' && src[ts_pos] != '\t' && src[ts_pos] != '\n' && src[ts_pos] != 13 fuel 256 {
+        ts_pos = ts_pos + 1;
+    }
+    let b = ts_pb;
+    ts_z(b, 192);
+    ts_be64(b, 0x8b73c3c69bb8fe3d); ts_be64(b + 8, 0x512ecc4cf759cc79);
+    ts_be64(b + 16, 0x239f7b179b0ffaca); ts_be64(b + 24, 0xa9a75d522b39400f);
+    keccak256(bufaddr(src) + ns, ts_pos - ns, b + 32);
+    ts_be64(b + 64, 0xc89efdaa54c0f20c); ts_be64(b + 72, 0x7adf612882df0950);
+    ts_be64(b + 80, 0xf5a951637e0307cd); ts_be64(b + 88, 0xcb4c672f298b8bc6);
+    ts_w64(b + 96, chain);
+    ts_cp(b + 140, ts_ptok, 20);
+    keccak256(b, 160, ts_dom + 2);
+    ts_z(b, 192);
+    ts_be64(b, 0x6e71edae12b1b97f); ts_be64(b + 8, 0x4d1f60370fef1010);
+    ts_be64(b + 16, 0x5fa2faae0126114a); ts_be64(b + 24, 0x169c64845d6126c9);
+    ts_cp(b + 44, owner, 20);
+    ts_cp(b + 76, spender, 20);
+    ts_w64(b + 96, value); ts_w64(b + 128, pn); ts_w64(b + 160, dl);
+    keccak256(b, 192, ts_dom + 34);
+    store8(ts_dom, 0x19); store8(ts_dom + 1, 1);
+    keccak256(ts_dom, 66, ts_hash);
+    let par = ts_signh(ts_hash, pkey);
+    let d = ts_pd;
+    ts_z(d, 228);
+    store8(d, 0xd5); store8(d + 1, 0x05); store8(d + 2, 0xac); store8(d + 3, 0xcf);
+    ts_cp(d + 16, owner, 20);
+    ts_cp(d + 48, spender, 20);
+    ts_w64(d + 68, value); ts_w64(d + 100, dl); ts_w64(d + 132, 27 + par);
+    ts_cp(d + 164, ts_sig, 64);
+    return d;
+}
+// mode 0 T, 1 K (keychain), 2 Z (key authorization), 3 Q (permit).
+fn ts_tempo(mode: u64) -> u64 {
     let key = ts_hexn(32);
+    let user = 0;
+    let ver = 0;
+    if mode == 1 {
+        user = ts_hexn(20);
+        ver = ts_num();
+        if ver != 3 && ver != 4 {
+            ts_die(2);
+        }
+    }
     let chain = ts_num();
     let nmax = ts_word(bufaddr(ts_w_max), 3);
     let nkey = 0;
@@ -332,10 +451,35 @@ fn ts_tempo() -> u64 {
         ftok = ts_hexn(20);
     }
     let vb = ts_num();
-    let to = ts_to(); let ton = ts_ton;
-    let value = ts_num();
-    let data = ts_hex();
-    let dn = ts_hn;
+    let to = 0; let ton = 0; let value = 0; let data = 0; let dn = 0;
+    if mode == 3 {
+        data = ts_permit(chain);
+        dn = 228;
+        to = ts_ptok;
+        ton = 20;
+    } else {
+        to = ts_to(); ton = ts_ton;
+        value = ts_num();
+        data = ts_hex();
+        dn = ts_hn;
+    }
+    let akid = 0; let aexp = 0; let nlim = 0;
+    if mode == 2 {
+        akid = ts_hexn(20);
+        aexp = ts_num();
+        if ts_word(bufaddr(ts_w_none), 1) == 0 {
+            ts_skip();
+            while nlim < 4 && ts_pos < len && src[ts_pos] != '\n' fuel 4 {
+                store64(ts_lt + nlim * 8, ts_hexn(20));
+                store64(ts_lv + nlim * 8, ts_num());
+                nlim = nlim + 1;
+                ts_skip();
+            }
+            if nlim == 0 {
+                ts_die(2);
+            }
+        }
+    }
     ep = 0;
     e8(0x76);
     let s = ebegin();
@@ -364,7 +508,47 @@ fn ts_tempo() -> u64 {
     }
     e8(0x80);     // no fee payer signature
     e8(0xc0);     // no authorizations
+    if mode == 2 {
+        let ska = ebegin();
+        let ka = ebegin();
+        eu64(chain); eu64(0); estr(akid, 20); eu64(aexp);
+        if nlim != 0 {
+            let ls = ebegin();
+            let li = 0;
+            while li < nlim fuel 4 {
+                let l1 = ebegin();
+                estr(load64(ts_lt + li * 8), 20); eu64(load64(ts_lv + li * 8));
+                eend(l1);
+                li = li + 1;
+            }
+            eend(ls);
+        }
+        eend(ka);
+        keccak256(eb + ka, ep - ka, ts_hash);
+        let kp = ts_signh(ts_hash, key);
+        store8(ts_sig + 64, 27 + kp);
+        estr(ts_sig, 65);
+        eend(ska);
+    }
     eend(s);
+    if mode == 1 {
+        keccak256(eb, ep, ts_hash);
+        if ver == 4 {
+            store8(ts_kb, 4);
+            ts_cp(ts_kb + 1, ts_hash, 32);
+            ts_cp(ts_kb + 33, user, 20);
+            keccak256(ts_kb, 53, ts_hash);
+        }
+        let kpar = ts_signh(ts_hash, key);
+        store8(ts_kb, ver);
+        ts_cp(ts_kb + 1, user, 20);
+        ts_cp(ts_kb + 21, ts_sig, 64);
+        store8(ts_kb + 85, 27 + kpar);
+        ereopen(s);
+        estr(ts_kb, 86);
+        eend(s);
+        return ts_out();
+    }
     let par = ts_sign(key);
     ereopen(s);
     store8(ts_sig + 64, 27 + par);
@@ -372,12 +556,17 @@ fn ts_tempo() -> u64 {
     eend(s);
     return ts_out();
 }
-
 fn main() -> u64 {
     read_all();
     eb = arena_alloc(TS_CAP);
     ts_hash = arena_alloc(32);
     ts_sig = arena_alloc(72);
+    ts_kb = arena_alloc(96);
+    ts_pb = arena_alloc(256);
+    ts_pd = arena_alloc(232);
+    ts_dom = arena_alloc(72);
+    ts_lt = arena_alloc(32);
+    ts_lv = arena_alloc(32);
     ts_pos = 0;
     while ts_pos < len fuel 100000 {
         ts_skip();
@@ -393,7 +582,13 @@ fn main() -> u64 {
         } else if c == 'E' {
             ts_1559();
         } else if c == 'T' {
-            ts_tempo();
+            ts_tempo(0);
+        } else if c == 'K' {
+            ts_tempo(1);
+        } else if c == 'Z' {
+            ts_tempo(2);
+        } else if c == 'Q' {
+            ts_tempo(3);
         } else if c != '\n' && c != '#' {
             ts_die(2);
         }

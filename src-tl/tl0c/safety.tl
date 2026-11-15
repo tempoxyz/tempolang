@@ -2100,10 +2100,11 @@ fn sf_call(n: u64) -> u64 {
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
         sf_site(0, line);
     }
-    if n == S_ARENA {
+    if n == S_ARENA || n == S_MMAP {
         // The arena is one hint-less mmap and arena_alloc traps past its
         // end, so an arena address is below SF_ADDR_TOP (2^47): a var with
         // @range(140737488355328) can hold one, and base + k * i proves.
+        // mmap itself is hint-less and its stub traps on an error return.
         sf_rhi = SF_ADDR_TOP;
     }
     if n == S_ARENA {
