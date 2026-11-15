@@ -1075,6 +1075,23 @@ fn pr_hpush(l: u64, s: u64) -> u64 {
     return pr_hpush_k(l, s, pr_seq(s));
 }
 
+// The earliest arrival among the live entries of a lane from its entry p
+// on: a lower bound on the arrival of its entry at its nonce, so a lane on
+// the heap unresolved (pr_select) reaches the top, is resolved and goes
+// back at that entry no later than it would have come out resolved, and
+// the merge takes entries in the order resolving every lane first gives.
+fn pr_lmin(p: u64) -> u64 {
+    let m = pr_seq(p);
+    let q = pr_enx[p];
+    while q != MP_NONE fuel MP_N {
+        if pr_live(q) == 1 && pr_seq(q) < m {
+            m = pr_seq(q);
+        }
+        q = pr_enx[q];
+    }
+    return m;
+}
+
 // Lane l onto the heap at entry s, keyed k.
 fn pr_hpush_k(l: u64, s: u64, k: u64) -> u64 {
     pr_lcur[l] = s;
@@ -1910,14 +1927,24 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_pcq = q;
     let su1 = imp_now_us();
     pr_stg[PR_G_CLS] = pr_stg[PR_G_CLS] + su1 - su0;
-    // Every lane on the heap at its entry at its nonce in the parent state
-    // (read once a lane a selection), keyed by that entry's arrival.
+    // Every lane on the heap unresolved, keyed by its earliest live entry
+    // (pr_lmin): the merge reads a lane's nonce in the parent state
+    // (pr_lresolve, which puts it back at its entry at that nonce) only
+    // when the lane reaches the heap's top, so a selection reads the
+    // nonces of the lanes ahead of where it stops, not of every lane
+    // holding entries (reading all 7,500 lanes up front took 106 ms of a
+    // selection at 2,000 tx/s, p99 345 ms, before the merge took a
+    // transaction).
     pr_nh = 0;
     let i = pr_nact;
     while i > 0 fuel PR_LMAX {
         i = i - 1;
         if i < pr_nact {
-            pr_lresolve(pr_lact[i]);
+            let l = pr_lact[i];
+            let p = pr_lnext(pr_lhd[l]);
+            if p != MP_NONE {
+                pr_hpush_k(l, p, pr_lmin(p));
+            }
         }
     }
     vt_n_lanes = pr_nact;
