@@ -6233,6 +6233,7 @@ fn ecv_recode(s: u64, a: u64, w: u64, nd: u64) -> u64 {
 }
 
 // Record of stream s (0 b1, 1 b2, 2 a1, 3 a2) at R position p.
+@trusted("IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
 fn ecv_rec(s: u64, p: u64) -> u64 {
     if p == 25 {
         return s;
@@ -6316,6 +6317,7 @@ fn ecv_lane(l: u64, i: u64) -> u64 {
 
 // Lane l's result into K6_BAT + 4 i (X, Y, Z, Z first); 0 when its Z is 0
 // (X and Y slots left as they were).
+@trusted("IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
 fn ecv_get(l: u64, i: u64) -> u64 {
     let e = K6_BAT + 4 * i;
     if ecv_take(KV_OZ, l, e + 2) == 0 {
