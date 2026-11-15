@@ -237,6 +237,25 @@ every other precompile are still the hand-written `src-tl/node/pc_*.tl`,
 checked against the reference only by the pcvec vectors, the oracle traces
 of its program and replay.
 
+The third is `src-tl/node/pc_lg_stablecoin_dex.tl`, gen0's module of
+examples/precompiles/stablecoin_dex.tl (prefix tlg_stablecoin_dex). From T8
+the DEX's create_pair (createPair and a place's validate_or_create_pair)
+and withdraw (every token: withdraw_quote for pathUSD, withdraw_base for
+the rest) run the module's op (`src-tl/node/pc_dexlg.tl`). Withdraw's
+reference decrements the internal balance before the token transfer whose
+pause and policy checks the program reads first, so the pause hook runs
+the decrement and the transfer there and reads both verdicts off the
+transfer's result (the program's later put of the same value is not
+repeated; the balance total is a ghost). create_pair's externs are the
+node's is_tip20, code, quote and currency checks in the reference's order;
+its book cells are keyed by the hooks at the key the metered quote read
+derives (the op's book argument is zero), and the puts write the book
+struct and push book_keys as the reference does. Other ops (place, cancel,
+swaps, set_book_index) stay hand-written: the program leaves out the order
+book and pre-T8 books. `tests/node/pcvec/stablecoin_dex_module.txt` runs
+withdraw (all, part, short, paused, policy, pathUSD) and createPair (new,
+index 3, exists, non-USD, no code, not TIP-20, pathUSD) at T8 and T12.
+
 ### tl0
 
 tl0 is the smallest systems subset of tempolang that can express a compiler:
@@ -415,6 +434,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/node/handler.tl` | `tlg_nonce_get` | hook: the node state cell a checked nonce.tl module reads (gen0 module) |
 | `src-tl/node/handler.tl` | `tlg_nonce_put` | hook: the node state cell a checked nonce.tl module writes (gen0 module) |
+| `src-tl/node/pc_dexlg.tl` | `tlg_stablecoin_dex_get` | hook: the DEX balance cell or token extern a checked stablecoin_dex.tl module reads, with its gas (gen0 module) |
+| `src-tl/node/pc_dexlg.tl` | `tlg_stablecoin_dex_put` | hook: the DEX balance cell a checked stablecoin_dex.tl module writes (stored by the reference's transfer order, gen0 module) |
 | `src-tl/node/pc_lg.tl` | `lr_ld` | raw limb load of a 32-byte word; @pre and a halting check keep i inside the word |
 | `src-tl/node/pc_lg.tl` | `lr_st` | raw limb store of a 32-byte word; @pre and a halting check keep i inside the word |
 | `src-tl/node/pc_lg.tl` | `lr_alloc` | arena allocation of a module's workspace at its first op |
