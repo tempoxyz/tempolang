@@ -608,6 +608,14 @@ if [ -f tests/store/run.sh ] && grp store && want store; then
   took store
 fi
 
+# x86_crypto.tl and x86_jit.tl: encodings against GNU as, the generated
+# hashes against tl0, the forced no-SHA-NI path and the perf map
+# (tests/crypto/x86/run.sh).
+if [ -f tests/crypto/x86/run.sh ] && grp core && want crypto/x86; then
+  if sh tests/crypto/x86/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/x86.log" 2>&1; then ok "crypto/x86"; else bad crypto/x86 "$(tail -n 3 "$T/x86.log" | tr '\n' ' ')"; fi
+  took crypto/x86
+fi
+
 # The Zone SPF (src-tl/spf): the core's build, purity check, unit checks and
 # fixtures (tests/spf/run.sh), the privacy crypto vectors, the trie/header
 # vectors and input fixtures, and every lane driver (tests/spf/drivers.sh).

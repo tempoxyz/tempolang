@@ -85,13 +85,15 @@ var mp_n_refuse: u64;             // refused: the ring was full of entries young
 
 // The table index a key starts its probe at (keys are hash bytes: their
 // low bits are as good as any).
-fn mp_home(k: u64, n: u64) -> u64 {
+@pre(n >= 1) fn mp_home(k: u64, n: u64) -> u64 {
     return (k ^ (k >> 29)) & (n - 1);
 }
 
 fn mp_ix_put(s: u64) -> u64 {
-    let i = mp_home(mp_h64[s], MP_IXN);
-    while mp_ix[i] != 0 fuel MP_IXN {
+    let i = mp_home(mp_h64[s], MP_IXN) & (MP_IXN - 1);
+    let n = 0;
+    while n < MP_IXN && mp_ix[i] != 0 fuel MP_IXN {
+        n = n + 1;
         i = (i + 1) & (MP_IXN - 1);
     }
     mp_ix[i] = s + 1;
@@ -108,7 +110,7 @@ fn mp_ix_hole(i0: u64) -> u64 {
         if v == 0 {
             break;
         }
-        let k = mp_home(mp_h64[v - 1], MP_IXN);
+        let k = mp_home(mp_h64[v - 1], MP_IXN) & (MP_IXN - 1);
         // v may move to i when its home is not in (i, j] (cyclically)
         if (i <= j && (k <= i || k > j)) || (i > j && k <= i && k > j) {
             mp_ix[i] = v;
@@ -120,7 +122,7 @@ fn mp_ix_hole(i0: u64) -> u64 {
 }
 
 fn mp_ix_del(s: u64) -> u64 {
-    let i = mp_home(mp_h64[s], MP_IXN);
+    let i = mp_home(mp_h64[s], MP_IXN) & (MP_IXN - 1);
     while mp_ix[i] != 0 fuel MP_IXN {
         if mp_ix[i] == s + 1 {
             mp_ix_hole(i);
@@ -132,9 +134,11 @@ fn mp_ix_del(s: u64) -> u64 {
 }
 
 // The included set: key k (nonzero) present, 1.
-fn mp_incx_has(k: u64) -> u64 {
-    let i = mp_home(k, MP_INCXN);
-    while mp_incx[i] != 0 fuel MP_INCXN {
+@total fn mp_incx_has(k: u64) -> u64 {
+    let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
+    let n = 0;
+    while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
+        n = n + 1;
         if mp_incx[i] == k {
             return 1;
         }
@@ -144,7 +148,7 @@ fn mp_incx_has(k: u64) -> u64 {
 }
 
 fn mp_incx_put(k: u64) -> u64 {
-    let i = mp_home(k, MP_INCXN);
+    let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
     while mp_incx[i] != 0 fuel MP_INCXN {
         if mp_incx[i] == k {
             return 0;
@@ -156,7 +160,7 @@ fn mp_incx_put(k: u64) -> u64 {
 }
 
 fn mp_incx_del(k: u64) -> u64 {
-    let i = mp_home(k, MP_INCXN);
+    let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
     while mp_incx[i] != 0 fuel MP_INCXN {
         if mp_incx[i] == k {
             let j = i;
@@ -166,7 +170,7 @@ fn mp_incx_del(k: u64) -> u64 {
                 if v == 0 {
                     break;
                 }
-                let h = mp_home(v, MP_INCXN);
+                let h = mp_home(v, MP_INCXN) & (MP_INCXN - 1);
                 if (i <= j && (h <= i || h > j)) || (i > j && h <= i && h > j) {
                     mp_incx[i] = v;
                     i = j;
@@ -230,7 +234,7 @@ fn mp_drop(s: u64) -> u64 {
 // The live entry with hash h32, or MP_NONE.
 fn mp_find(h32: u64) -> u64 {
     let k = load64(h32);
-    let i = mp_home(k, MP_IXN);
+    let i = mp_home(k, MP_IXN) & (MP_IXN - 1);
     while mp_ix[i] != 0 fuel MP_IXN {
         let s = mp_ix[i] - 1;
         if mp_h64[s] == k && mem_eq(mp_h + s * 32, h32, 32) == 1 {
@@ -241,7 +245,7 @@ fn mp_find(h32: u64) -> u64 {
     return MP_NONE;
 }
 
-fn mp_was_included(h32: u64) -> u64 {
+@total @span(h32, 8) fn mp_was_included(h32: u64) -> u64 {
     let k = load64(h32);
     if k == 0 {
         return 0;

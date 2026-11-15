@@ -176,7 +176,7 @@ fn rb_sval(dst: u64, i: u64, j: u64, ver: u64) -> u64 {
         rb_word(dst, i, j, ver);
     } else {
         let x = (h >> 8) | 1;
-        rlp_wr_be(dst + 24, x >> ((h & 3) * 16), 8);
+        rlp_wr_be_s(dst, 32, 24, x >> ((h & 3) * 16), 8);
         if load64(dst + 24) == 0 {
             store8(dst + 31, 1);
         }
@@ -208,16 +208,16 @@ fn rb_ent(which: u64, k: u64, v: u64, vl: u64) -> u64 {
 // storage root 32 | code hash 32) to out; its length.
 fn rb_leaf(r: u64, out: u64) -> u64 {
     let pay = rb_t + 2048;
-    let p = pay;
-    p = p + rlp_put_u64(p, rb_be8(r));
-    p = p + rlp_put_uint_be(p, r + 8, 32);
-    p = p + rlp_put_bytes(p, r + 40, 32);
-    p = p + rlp_put_bytes(p, r + 72, 32);
-    return mpt_wrap(out, pay, p - pay);
+    let o = 0;
+    o = o + rlp_put_u64_s(pay, 6144, o, rb_be8(r));
+    o = o + rlp_put_uint_be_s(pay, 6144, o, r + 8, 32);
+    o = o + rlp_put_bytes_s(pay, 6144, o, r + 40, 32);
+    o = o + rlp_put_bytes_s(pay, 6144, o, r + 72, 32);
+    return mpt_wrap(out, pay, o);
 }
 
 fn rb_slot_leaf(v: u64, out: u64) -> u64 {
-    return rlp_put_uint_be(out, v, 32);
+    return rlp_put_uint_be_s(out, 33, 0, v, 32);
 }
 
 // Stage slot write (i, j, ver) of account rb_hk and make its overlay entry
@@ -235,7 +235,7 @@ fn rb_slot_put(i: u64, j: u64, ver: u64, n: u64) -> u64 {
 // The fresh record of account i at load, to rb_rec.
 fn rb_new_rec(i: u64) -> u64 {
     let r = rb_rec;
-    rlp_wr_be(r, i % 1000, 8);
+    rlp_wr_be_s(r, 128, 0, i % 1000, 8);
     store64(r + 8, 0);
     store64(r + 16, 0);
     store64(r + 24, kv_mix(wadd(i, 0xBA1)) & 0xFFFFFFFFFFFF);
@@ -349,7 +349,7 @@ fn rb_block(u: u64, nacc: u64, blk: u64, ver0: u64) -> u64 {
             x = x + 1;
         }
         if acct == 1 {
-            rlp_wr_be(rb_rec, rb_be8(rb_rec) + 1, 8);
+            rlp_wr_be_s(rb_rec, 128, 0, rb_be8(rb_rec) + 1, 8);
             store64(rb_rec + 32, kv_mix(wadd(i, ver0 + p)));
         }
         if sn > 0 {

@@ -115,28 +115,28 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
     v2_inited = 1;
     v2_a = np_c20(0xcccccccc);
     store8(v2_a + 19, 1);
-    v2_topics = arena_alloc(32 * V2_NT);
+    v2_topics = nd_alloc(32 * V2_NT);
     let i = 0;
     while i < 32 * V2_NT fuel 352 {
         store8(v2_topics + i, hex_val(v2_th[2 * i]) * 16 + hex_val(v2_th[2 * i + 1]));
         i = i + 1;
     }
-    v2_txb = arena_alloc(V2_TXT_LEN + 1);
+    v2_txb = nd_alloc(V2_TXT_LEN + 1);
     i = 0;
     while i < V2_TXT_LEN fuel V2_TXT_LEN {
         store8(v2_txb + i, v2_txt[i]);
         i = i + 1;
     }
-    v2_b = arena_alloc(32 * 40);
-    v2_ev = mmap(2 * VC_STRCAP + 1024);
-    v2_evt = arena_alloc(128);
-    v2_cfg = arena_alloc(32);
-    v2_pk = arena_alloc(32);
-    v2_ad = arena_alloc(32);
-    v2_in = mmap(VC_STRCAP + 64);
-    v2_eg = mmap(VC_STRCAP + 64);
-    v2_fee = arena_alloc(32);
-    v2_ip = arena_alloc(32);
+    v2_b = nd_alloc(32 * 40);
+    v2_ev = nd_mmap(2 * VC_STRCAP + 1024);
+    v2_evt = nd_alloc(128);
+    v2_cfg = nd_alloc(32);
+    v2_pk = nd_alloc(32);
+    v2_ad = nd_alloc(32);
+    v2_in = nd_mmap(VC_STRCAP + 64);
+    v2_eg = nd_mmap(VC_STRCAP + 64);
+    v2_fee = nd_alloc(32);
+    v2_ip = nd_alloc(32);
     return 0;
 }
 
@@ -156,7 +156,7 @@ fn v2_rec_base(i: u64, out32: u64) -> u64 {
     let d = v2_w(1);
     np_u64_32(k, 1);
     keccak256(k, 32, d);
-    return vc_slot(out32, d, 6 * i);
+    return vc_slot(out32, d, wmul(6, i));
 }
 
 // Slot of active_indices element i into out32 (byte offset 8 (i % 4)).
@@ -558,7 +558,7 @@ fn v2_rev_parse(sel: u64, p: u64, l: u64, m: u64) -> u64 {
 fn v2_rev_ingress(p: u64, l: u64) -> u64 {
     np_rev(V2_E_INGRESS);
     np_u64_32(np_out + 4, 32);
-    np_out_len = 36 + vc_put_str(36, p, l);
+    np_out_len = wadd(36, vc_put_str(36, p, l));
     return NP_REV;
 }
 
@@ -776,7 +776,7 @@ fn v2_d_str(at: u64, p: u64, l: u64) -> u64 {
     let w = (l + 31) / 32 * 32;
     hd_zero(v2_ev + at + 32, w);
     hd_copy(v2_ev + at + 32, p, l);
-    return 32 + w;
+    return wadd(32, w);
 }
 
 fn v2_emit(t: u64, ntop: u64, n: u64) -> u64 {
@@ -789,9 +789,9 @@ fn v2_emit(t: u64, ntop: u64, n: u64) -> u64 {
 fn v2_d_strs(nh: u64, oi: u64, oe: u64, ip: u64, il: u64, ep: u64, el: u64) -> u64 {
     let at = 32 * nh;
     np_u64_32(v2_ev + 32 * oi, at);
-    at = at + v2_d_str(at, ip, il);
+    at = wadd(at, v2_d_str(at, ip, il));
     np_u64_32(v2_ev + 32 * oe, at);
-    return at + v2_d_str(at, ep, el);
+    return wadd(at, v2_d_str(at, ep, el));
 }
 
 // ---- ABI output ---------------------------------------------------------------
@@ -809,9 +809,9 @@ fn v2_put_val(at: u64) -> u64 {
     np_u64_32(d + 160, v2_idx);
     np_u64_32(d + 192, v2_added);
     np_u64_32(d + 224, v2_deact);
-    let w = 256 + vc_put_str(at + 256, v2_in, v2_inl);
+    let w = wadd(256, vc_put_str(wadd(at, 256), v2_in, v2_inl));
     np_u64_32(d + 96, w);
-    return w + vc_put_str(at + w, v2_eg, v2_egl);
+    return wadd(w, vc_put_str(wadd(at, w), v2_eg, v2_egl));
 }
 
 fn v2_ret_val() -> u64 {

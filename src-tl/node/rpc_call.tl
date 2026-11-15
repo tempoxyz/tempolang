@@ -158,9 +158,10 @@ fn rc_init() -> u64 {
 }
 
 fn rc_m_b(c: u64) -> u64 {
-    if rc_mn < 65536 {
-        store8(rc_msg + rc_mn, c);
-        rc_mn = rc_mn + 1;
+    let n = rc_mn;
+    if n < 65536 {
+        store8(rc_msg + n, c & 255);
+        rc_mn = n + 1;
     }
     return 0;
 }
@@ -228,6 +229,9 @@ fn rc_m_dec256(p: u64) -> u64 {
         if nz == 0 {
             break;
         }
+    }
+    if k > 80 {
+        k = 80;
     }
     while k > 0 fuel 96 {
         k = k - 1;

@@ -118,6 +118,17 @@ var dw_tg: [u64; DW_MAX];
 var dw_out: [u64; DW_MAX];
 var dw_hask: [u64; DW_MAX];
 var dw_tp: [u64; DW_MAX];      // the peer offered tempo/1
+// A tempolang peer (its Hello's client id starts "tempolang/"): when the
+// node gossips to tempolang validators over commonware channel 6
+// (dw_skip_tl, node/val_glue.tl's "G" lines), its pool's transactions are
+// not announced to it here too. Announced on both, each transaction
+// reached every tempolang validator twice, once per protocol, and devp2p
+// usually won (its announcement goes out before channel 6's 5 ms batch),
+// so the peer fetched the body and then dropped channel 6's copy.
+var dw_tl: [u64; DW_MAX];
+var dw_skip_tl: u64;
+var dw_tlname: [u8; 16] = "tempolang/";
+var dw_n_askip: u64;           // announcements not sent to tempolang peers
 var dw_keys: [u8; 1024];
 var dw_tkey: [u8; 1024];
 var dw_tip: [u64; DW_TGT];
@@ -1526,6 +1537,10 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
             return 1;
         }
         dw_tp[i] = dp_has_tempo;
+        dw_tl[i] = 0;
+        if dp_cidn >= 10 && dw_eq(dp_cid, bufaddr(dw_tlname), 10) == 1 {
+            dw_tl[i] = 1;
+        }
         if dp_pver >= 5 {
             rx_st(dw_c[i], RX_SNAPPY, 1);
         }
@@ -1823,7 +1838,9 @@ fn dw_flush_ann() -> u64 {
     rlp_put_hdr_s(dw_bld, DW_BLDN, 16 - h, 0xc0, k);
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] == DW_LIVE && (dw_apeer == 0 || dw_apeer == i + 1) {
+        if dw_st[i] == DW_LIVE && dw_apeer == 0 && dw_skip_tl == 1 && dw_tl[i] == 1 {
+            dw_n_askip = dw_add(dw_n_askip, m);
+        } else if dw_st[i] == DW_LIVE && (dw_apeer == 0 || dw_apeer == i + 1) {
             if dw_send(i, 0x18, dw_sub(b, h), dw_add(k, h)) == 1 {
                 dw_n_aout = dw_add(dw_n_aout, m);
             }

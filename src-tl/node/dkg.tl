@@ -669,9 +669,9 @@ fn dkg_sort() -> u64 {
 
 // ---- OnchainDkgOutcome decoding ---------------------------------------------
 
-fn dkg_bitlen(b: u64) -> u64 {
+@total fn dkg_bitlen(b: u64) -> u64 {
     let n = 0;
-    while b > 0 fuel 8 {
+    while n < 8 && b > 0 fuel 8 {
         b = b >> 1;
         n = n + 1;
     }

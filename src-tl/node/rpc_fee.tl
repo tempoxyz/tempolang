@@ -82,11 +82,11 @@ var rfb_t: [u8; 40];
 }
 
 // a *= m (m < 2^32)
-fn rfb_mul(a: u64, m: u64) -> u64 {
+@total @span(a, 40) fn rfb_mul(a: u64, m: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < RFB_L fuel 8 {
-        let t = load64(a + i * 8) * m + c;
+        let t = wadd(wmul(load64(a + i * 8), m), c);
         store64(a + i * 8, t & 4294967295);
         c = t >> 32;
         i = i + 1;
@@ -95,11 +95,11 @@ fn rfb_mul(a: u64, m: u64) -> u64 {
 }
 
 // d = a + b
-fn rfb_add(d: u64, a: u64, b: u64) -> u64 {
+@total @span(d, 40, a, 40, b, 40) fn rfb_add(d: u64, a: u64, b: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < RFB_L fuel 8 {
-        let t = load64(a + i * 8) + load64(b + i * 8) + c;
+        let t = wadd(wadd(load64(a + i * 8), load64(b + i * 8)), c);
         store64(d + i * 8, t & 4294967295);
         c = t >> 32;
         i = i + 1;
@@ -108,17 +108,17 @@ fn rfb_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // a -= b (a >= b)
-fn rfb_sub(a: u64, b: u64) -> u64 {
+@total @span(a, 40, b, 40) fn rfb_sub(a: u64, b: u64) -> u64 {
     let br = 0;
     let i = 0;
     while i < RFB_L fuel 8 {
         let x = load64(a + i * 8);
-        let y = load64(b + i * 8) + br;
+        let y = wadd(load64(b + i * 8), br);
         if x >= y {
             store64(a + i * 8, x - y);
             br = 0;
         } else {
-            store64(a + i * 8, x + 4294967296 - y);
+            store64(a + i * 8, wsub(wadd(x, 4294967296), y));
             br = 1;
         }
         i = i + 1;
@@ -301,8 +301,8 @@ fn rf_shortest() -> u64 {
     return 0;
 }
 
-fn rf_digit(i: u64) -> u64 {
-    return rj_b('0' + rf_dig[i]);
+@total fn rf_digit(i: u64) -> u64 {
+    return rj_b('0' + rf_dig[i & 31]);
 }
 
 // The JSON number of u / d as serde_json writes the f64 (ryu's format64).

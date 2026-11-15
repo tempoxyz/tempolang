@@ -11,6 +11,9 @@ var rng: u64;
 var gname: [u8; 32] = "raxrcxrdxrbxrsprbprsirdi";
 
 @total fn next(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
     rng = wadd(wmul(rng, 6364136223846793005), 1442695040888963407);
     return (rng >> 33) % n;
 }
