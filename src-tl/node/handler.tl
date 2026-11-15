@@ -1362,7 +1362,7 @@ fn exec_par_begin(on: u64) -> u64 {
 // value (32) each; written to the node by px_fd_flush.
 const PX_FDMAX = 16;
 var px_fd: u64;
-var px_fdn: u64;
+@capacity(PX_FDMAX, drop) var px_fdn: u64;
 
 fn px_fd_find(a20: u64, k32: u64) -> u64 {
     let j = 0;

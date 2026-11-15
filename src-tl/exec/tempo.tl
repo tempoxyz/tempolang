@@ -956,7 +956,7 @@ var px_famt: u64;         // a fee window amount was 2^192 or more
 var px_ser: u64;          // this tx's serial for px_ef
 var px_ef: u64;           // per storage entry: px_ser << 3 | 1 touched in a fee or delta window | 2 outside | 4 in a delta window
 var px_dt: u64;           // delta-window slots (px_drow), then two scratch words
-var px_nd: u64;
+@capacity(PX_DMAX, drop) var px_nd: u64;
 
 fn px_room(n: u64) -> u64 {
     if px_pos + n > px_cap {
@@ -1338,7 +1338,7 @@ const PX_WSN = 131072;        // entries (a power of 2), 8 bytes each
 const PX_WSMAX = 98304;       // 3/4: then every key counts as written
 var px_ws: u64;               // the table (0: empty)
 var px_wsl: u64;              // used entries' indices, to clear them
-var px_wsu: u64;
+@capacity(PX_WSMAX, drop) var px_wsu: u64;
 var px_wson: u64;             // 1: the committer notes its node writes
 
 fn px_wh(a20: u64, k32: u64, tag: u64) -> u64 {

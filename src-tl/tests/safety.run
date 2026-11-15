@@ -120,6 +120,8 @@ build0 < tests/safety/ok_cap_reack.tl
 !1 check0 < tests/safety/reject_cap_full_silent.tl => tests/safety/reject_cap_full_silent.report
 !1 build0 < tests/safety/reject_cap_journal.tl => tests/safety/reject_cap_journal.out
 !1 check0 < tests/safety/reject_cap_journal.tl => tests/safety/reject_cap_journal.report
+!1 build0 < tests/safety/reject_cap_call_cond.tl => tests/safety/reject_cap_call_cond.out
+!1 check0 < tests/safety/reject_cap_call_cond.tl => tests/safety/reject_cap_call_cond.report
 !1 build0 < tests/safety/reject_cap_limit.tl => tests/safety/reject_cap_limit.out
 !1 check0 < tests/safety/reject_cap_limit.tl => tests/safety/reject_cap_limit.report
 !1 build0 < tests/safety/reject_cap_unchecked.tl => tests/safety/reject_cap_unchecked.out
@@ -130,6 +132,8 @@ build0 < tests/safety/ok_cap_journal.tl
 check0 < tests/safety/ok_cap_journal.tl => tests/safety/ok_cap_journal.report
 build0 < tests/safety/ok_cap_limit.tl
 check0 < tests/safety/ok_cap_limit.tl => tests/safety/ok_cap_limit.report
+build0 < tests/safety/ok_cap_call_cond.tl
+check0 < tests/safety/ok_cap_call_cond.tl => tests/safety/ok_cap_call_cond.report
 build0 < tests/safety/ok_cap_silent.tl
 check0 < tests/safety/ok_cap_silent.tl => tests/safety/ok_cap_silent.report
 build0 < tests/safety/ok_cap_unchecked.tl

@@ -127,7 +127,7 @@ var dw_tnext: [u64; DW_TGT];
 var dw_ah: u64;
 var dw_aty: [u8; DW_ANN];
 var dw_asz: [u64; DW_ANN];
-var dw_an: u64;
+@capacity(DW_ANN, drop) var dw_an: u64;
 var dw_want: u64;
 @capacity(DW_WANT, drop) var dw_wn: u64;
 var dw_rtag: u64;

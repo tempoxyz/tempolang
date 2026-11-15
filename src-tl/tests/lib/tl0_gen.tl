@@ -187,7 +187,7 @@ var tg_marg: [u64; 64];
 var tg_rs: u64;
 var tg_cf: u64;
 var tg_cl: u64;
-var tg_ncnt: u64;
+@capacity(TG_MAXL, drop) var tg_ncnt: u64;
 var tg_loopd: u64;
 var tg_imp: u64;
 var tg_size: u64;
@@ -201,7 +201,7 @@ var tg_sdeep: u64;
 var tg_vis: [u64; 64];
 var tg_nvis: u64;
 var tg_slcnt: [u64; 64];
-var tg_nbl: u64;
+@capacity(TG_FRAME, drop) var tg_nbl: u64;
 var tg_nw: u64;
 var tg_pf: u64;
 // The program's consts K0.. and the deepest expression it draws.
@@ -699,7 +699,7 @@ fn tg_stmt(d: u64) -> u64 {
         }
         return n;
     }
-    if r < 16 && (d < 3 || (tg_stress != 0 && tg_loopd < 2)) && tg_cl + tg_ncnt < TG_MAXL {
+    if r < 16 && (d < 3 || (tg_stress != 0 && tg_loopd < 2)) && tg_cl + tg_ncnt < TG_MAXL && tg_ncnt < TG_MAXL {
         let c = tg_cl + tg_ncnt;
         tg_ncnt = tg_ncnt + 1;
         tg_push(c, ('v' << 16) | c, 1);
@@ -760,7 +760,7 @@ fn tg_stmt(d: u64) -> u64 {
         }
         return tg_set_global(call);
     }
-    if r < 23 && tg_nbl < TG_FRAME - 1 {
+    if r < 23 && tg_nbl < TG_FRAME - 1 && tg_nbl < TG_FRAME {
         let init = tg_expr(1);
         let slot = tg_nbl;
         tg_nbl = tg_nbl + 1;

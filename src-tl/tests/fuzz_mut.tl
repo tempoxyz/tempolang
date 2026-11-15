@@ -23,7 +23,7 @@ var mt_bn: u64;
 var mt_ts: [u64; MT_TOKS];
 var mt_te: [u64; MT_TOKS];
 var mt_tk: [u8; MT_TOKS];
-var mt_nt: u64;
+@capacity(MT_TOKS, drop) var mt_nt: u64;
 
 // Token kinds.
 const MK_NAME = 0;
@@ -39,9 +39,10 @@ const MT_STRAY = 16;
 // The first edge number and how many follow it.
 const MT_EDGE = 59;
 const MT_NEDGE = 7;
-var mt_ps: [u64; 128];
-var mt_pe: [u64; 128];
-var mt_np: u64;
+const MT_POOLN = 128;
+var mt_ps: [u64; MT_POOLN];
+var mt_pe: [u64; MT_POOLN];
+@capacity(MT_POOLN, fatal) var mt_np: u64;
 
 // Edits of the current program: before token at, drop skip tokens and
 // emit the two texts (addr, len; len 0 for none).
@@ -51,7 +52,7 @@ var mt_a1: [u64; MT_EDITS];
 var mt_n1: [u64; MT_EDITS];
 var mt_a2: [u64; MT_EDITS];
 var mt_n2: [u64; MT_EDITS];
-var mt_ne: u64;
+@capacity(MT_EDITS, fatal) var mt_ne: u64;
 
 var mt_words: [u8; 128] = "mutated |rejected |compiled |timeouts |nomsg |fail |";
 var mt_ws: [u64; 8];
@@ -62,6 +63,9 @@ fn mt_init() -> u64 {
     let st = 0;
     while mt_pool[i] != 0 fuel 1024 {
         if mt_pool[i] == '|' {
+            if mt_np == MT_POOLN {
+                exit(5);
+            }
             mt_ps[mt_np] = st;
             mt_pe[mt_np] = i;
             mt_np = mt_np + 1;
@@ -241,6 +245,9 @@ fn mt_tokens() -> u64 {
 
 fn mt_edit(at: u64, skip: u64) -> u64 {
     let e = mt_ne;
+    if e == MT_EDITS {
+        exit(5);
+    }
     mt_at[e] = at;
     mt_skip[e] = skip;
     mt_n1[e] = 0;
@@ -520,7 +527,7 @@ fn mt_run() -> u64 {
 
 const ML_CAP = 4194304;
 var ml_p: [u8; ML_CAP];
-var ml_n: u64;
+@capacity(ML_CAP, drop) var ml_n: u64;
 var ml_txt: [u8; 1024] = "fn f~() -> u64 { return 0; }\n|var v~: u64;\n|struct S~ { a: u64 }\n|let a~ = 0;\n|+1|\n^|var s~: [u8; 65536] = \"|enum E~ { A, }\n|while i < 1 fuel 1 { i = i + 1; }\n|fn main() -> u64 {\nlet i = 0;\nlet a = 0|;\nreturn 0; }\n|fn main() -> u64 { return 0; }\n|@legacy;\n|\";\n|functions than|globals than|structs than|locals in a function than|tokens than|string bytes than|files than|enums than|generated code past|";
 var ml_s: [u64; 32];
 var ml_e: [u64; 32];

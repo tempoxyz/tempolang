@@ -948,6 +948,13 @@ fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
     let bl = sf_term(b);
     let blo = sf_rlo;
     let bhi = sf_rhi;
+    // A @capacity counter a later call in the condition may store.
+    if al && cy_stale(tok_val[a]) {
+        al = 0;
+    }
+    if bl && cy_stale(tok_val[b]) {
+        bl = 0;
+    }
     if al {
         sf_constrain(tok_val[a], op, blo, bhi);
     }
@@ -986,7 +993,7 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
         return 0;
     }
     if e - s == 1 {
-        if tok_kind[s] == TK_IDENT && sf_loc[tok_val[s]] != 0 {
+        if tok_kind[s] == TK_IDENT && sf_loc[tok_val[s]] != 0 && !cy_stale(tok_val[s]) {
             let x = tok_val[s];
             if pos {
                 sf_constrain(x, P_NE, 0, 0);
@@ -1026,6 +1033,11 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     if pos == 0 {
         sep = P_OROR;
     }
+    // The outermost condition bounds the calls that can stale a fact.
+    let own = cy_cle == 0;
+    if own {
+        cy_cle = e;
+    }
     d = 0;
     t = s;
     let a = s;
@@ -1035,12 +1047,17 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
         } else if sf_isp(t, P_RP) {
             d = d - 1;
         } else if d == 0 && sf_isp(t, sep) {
+            cy_clb = a;
             sf_atom(a, t, pos);
             a = t + 1;
         }
         t = t + 1;
     }
+    cy_clb = a;
     sf_atom(a, e, pos);
+    if own {
+        cy_cle = 0;
+    }
     return 0;
 }
 

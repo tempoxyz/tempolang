@@ -93,7 +93,7 @@ var kd_rng: u64;
 var kd_jr: u64;
 var kd_jb: u64;
 var kd_jn: u64;
-var kd_bn: u64;
+@capacity(KD_BMAX, drop) var kd_bn: u64;
 var kd_acked: u64;
 var kd_mode: u64;
 var kd_seed: u64;

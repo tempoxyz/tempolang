@@ -64,7 +64,7 @@ const XJ_SHR = 5;
 const XJ_PAGE = 65536;
 
 var xj_code: u64;
-var xj_pos: u64;
+@capacity(XJ_PAGE, trusted) var xj_pos: u64;
 var xj_b2_fn: u64;
 var xj_s2_fn: u64;
 

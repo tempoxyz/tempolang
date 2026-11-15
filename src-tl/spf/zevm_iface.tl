@@ -81,7 +81,7 @@ var zx_t403_n: u64;
 // State.block_hashes
 var zx_bh_num: [u64; ZX_MAXBH];
 var zx_bh: u64;           // 32 * ZX_MAXBH hash bytes
-var zx_bh_n: u64;
+@capacity(ZX_MAXBH, fatal) var zx_bh_n: u64;
 
 fn zx_init() -> u64 {
     if zx_inited == 1 {

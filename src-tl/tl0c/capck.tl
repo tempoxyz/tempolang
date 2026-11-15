@@ -350,6 +350,44 @@ fn cy_wr_fn(i: u64) -> u64 {
     return 0;
 }
 
+// A condition's facts (safety.tl sf_assume): its tokens run left to right,
+// so a fact about counter x read at or after cy_clb no longer holds once a
+// call later in the same condition (before cy_cle) may store x: the call's
+// havoc ran while the condition was walked, before the facts are assumed.
+var cy_clb: u64;
+var cy_cle: u64;
+
+// Whether a fact about x in the current condition is stale (0 outside one).
+fn cy_stale(x: u64) -> u64 {
+    if cy_cle == 0 || cy_n[x] == 0 {
+        return 0;
+    }
+    let k = cy_ix[x] - 1;
+    let t = cy_clb;
+    while t < cy_cle fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
+            let v = tok_val[t];
+            if v == S_CALL2 {
+                return 1;
+            }
+            if sf_fi[v] != 0 {
+                let j = sf_fi[v] - 1;
+                let w = cy_wo[j];
+                if k < 64 {
+                    w = (cy_wa[j] >> k) & 1;
+                } else if k < 128 {
+                    w = (cy_wb[j] >> (k - 64)) & 1;
+                }
+                if w != 0 {
+                    return 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
 // After a call to function j: the counters it may store are back in [0, N].
 fn cy_after(j: u64) -> u64 {
     let k = 0;
