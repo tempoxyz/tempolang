@@ -11,6 +11,22 @@
 # (RATE 0: as fast as the RPCs answer). Sender i sends the groups g with
 # g mod SENDERS = i, to RPC i mod (number of RPCs), so each account's
 # transactions go in nonce order to one RPC.
+# The defaults keep the generator from being the ceiling against tl
+# validators: a tl validator's RPC (node/rpc_workers.tl rfr_*) answers a
+# request only once its own thread has admitted every call of it, between
+# its block steps, with TL_RPCW (2) front workers each holding one request,
+# so a sender's rate is its requests in flight times BATCH over that wait
+# (100 ms and more while the validator executes). The old defaults (4
+# senders, 8 connections, depth 2, batch 100: 200 calls in admission per
+# validator) offered ~20-25k tx/s whatever RATE asked; now 12 senders an
+# RPC (each one blocked writer at most: loadgen's writes block), 2
+# connections, depth 2, batch 500, and one signed group a sender (its file
+# a link, not a copy). BLAST_CPUS (a taskset list) pins the senders, so
+# they can run on cores the validators don't (pin those away yourself).
+# Each second's answers are kept (BLAST_DIR/acc: "<unix> <sent> <ok>
+# <err>", every sender summed), so a caller can take the accepted rate
+# over its own window; acc= below is it over the steady seconds (the
+# first 5 and the last left out).
 # Senders are the generate-localnet mnemonic accounts FIRST..FIRST+ACCOUNTS-1
 # (fund them first: scripts/mixnet/fund.sh); account k is in group
 # k mod NGROUPS and signs PER transactions (default RATE * SECS / ACCOUNTS,
@@ -33,14 +49,17 @@
 #         then too low, and a WARNING line says so> [landed_log=<txs>/<blocks>/
 #         <unmatched>: the same heights counted from the tl validators' logs
 #         under MIXNET/run (scripts/mixnet/landed.sh); unmatched blocks were
-#         built by tempo validators, their txs not in it]
+#         built by tempo validators, their txs not in it] acc=<tx/s the RPCs
+#         answered ok, over the steady seconds>
+#   blast acc steady_s=<n> sent_ps= acc_ps= err_ps= acc_p10= acc_p50= acc_max=
 # usage: scripts/mixnet/blast.sh [rpc url[,rpc url..]] [seconds, default 30]
 # env: MIXNET (default ~/mixnet/net; the rpcs default to all its tempo
 #      validators'), RATE (total tx/s, default 0), ACCOUNTS (default 400),
-#      FIRST (default 10), PER, SENDERS (default 4), CONNS (per sender,
-#      default 8), DEPTH (requests in flight per connection, 1..16, default
-#      2), BATCH (default 100), NGROUPS (default 192; at least SENDERS, at
-#      most ACCOUNTS / 2), SIGNERS (default nproc), MIX, TOKEN (default
+#      FIRST (default 10), PER, SENDERS (default 12 an RPC), CONNS (per
+#      sender, default 2), DEPTH (requests in flight per connection, 1..16,
+#      default 2), BATCH (default 500, at most 4096: a front worker's
+#      RFR_MAXB), NGROUPS (default SENDERS; at least SENDERS, at most
+#      ACCOUNTS / 2), SIGNERS (default nproc), BLAST_CPUS, MIX, TOKEN (default
 #      pathUSD), FEE_TOKEN (default 0x20c0..01), GAS (default 300000),
 #      MAXFEE (default 20 gwei), VALID (default 3600), SETTLE (default 10),
 #      BLAST_DIR (default MIXNET/blast), SIGN_DIR (the signed groups, default
@@ -63,8 +82,10 @@ for u in ${RPCS//,/ }; do
   ADDRS+=("$H:$P")
 done
 RATE=${RATE:-0}; ACCOUNTS=${ACCOUNTS:-400}; FIRST=${FIRST:-10}
-SENDERS=${SENDERS:-4}; CONNS=${CONNS:-8}; DEPTH=${DEPTH:-2}; BATCH=${BATCH:-100}; MIX=${MIX:-1}
-SIGNERS=${SIGNERS:-$(nproc)}; NGROUPS=${NGROUPS:-192}
+# default senders: 12 an RPC, as many as ACCOUNTS allows (2 accounts a group)
+DS=$((12 * ${#ADDRS[@]})); [ "$DS" -le $(( ${ACCOUNTS:-400} / 2 )) ] || DS=$(( ${ACCOUNTS:-400} / 2 / ${#ADDRS[@]} * ${#ADDRS[@]} )); [ "$DS" -ge 1 ] || DS=1
+SENDERS=${SENDERS:-$DS}; CONNS=${CONNS:-2}; DEPTH=${DEPTH:-2}; BATCH=${BATCH:-500}; MIX=${MIX:-1}
+SIGNERS=${SIGNERS:-$(nproc)}; NGROUPS=${NGROUPS:-$SENDERS}; BLAST_CPUS=${BLAST_CPUS:-}
 [ "$NGROUPS" -ge "$SENDERS" ] || NGROUPS=$SENDERS
 [ "$NGROUPS" -le $((ACCOUNTS / 2)) ] || NGROUPS=$((ACCOUNTS / 2))
 [ "$NGROUPS" -ge "$SENDERS" ] && [ "$NGROUPS" -ge 1 ] || { echo "blast.sh: ACCOUNTS $ACCOUNTS too few for $SENDERS senders (2 a group)" >&2; exit 2; }
@@ -77,7 +98,7 @@ FEE_TOKEN=${FEE_TOKEN:-0x20c0000000000000000000000000000000000001}
 GAS=${GAS:-300000}; VALID=${VALID:-3600}; SETTLE=${SETTLE:-10}; MAXFEE=${MAXFEE:-20000000000}
 MNEMONIC=${MNEMONIC:-test test test test test test test test test test test junk}
 W=${BLAST_DIR:-$MIXNET/blast}; mkdir -p "$W"; SD=${SIGN_DIR:-$W/sig}
-rm -f "$W"/tx[0-9]* "$W"/out[0-9]* "$W"/err[0-9]*   # an earlier run's, with other SENDERS
+rm -f "$W"/tx[0-9]* "$W"/out[0-9]* "$W"/err[0-9]* "$W"/acc   # an earlier run's, with other SENDERS
 build() { # build <out> <files under src-tl>
   local o=$1; shift
   [ -x "$o" ] && return 0
@@ -147,19 +168,22 @@ else
   touch "$G/done"
 fi
 SIGN=$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
-# each sender's file: its groups, one after another
+# each sender's file: its groups, one after another (one group: linked)
 s=0
 while [ "$s" -lt "$SENDERS" ]; do
-  g=$s; : > "$W/tx$s"
-  while [ "$g" -lt "$NGROUPS" ]; do cat "$G/tx$g" >> "$W/tx$s"; g=$((g + SENDERS)); done
+  if [ $((s + SENDERS)) -ge "$NGROUPS" ]; then ln -f "$G/tx$s" "$W/tx$s" 2> /dev/null || cp "$G/tx$s" "$W/tx$s"
+  else
+    g=$s; : > "$W/tx$s"
+    while [ "$g" -lt "$NGROUPS" ]; do cat "$G/tx$g" >> "$W/tx$s"; g=$((g + SENDERS)); done
+  fi
   s=$((s + 1))
 done
-echo "blast: rpcs=${ADDRS[*]} chain=$CID senders=$SENDERS conns=$CONNS depth=$DEPTH batch=$BATCH rate=$RATE accounts=$ACCOUNTS groups=$NGROUPS per=$PER mix=[$MIX6 $MIXX] signed=$(cat "$W"/tx[0-9]* | wc -l) $SIGNED in ${SIGN}s"
+echo "blast: rpcs=${ADDRS[*]} chain=$CID senders=$SENDERS conns=$CONNS depth=$DEPTH batch=$BATCH cpus=${BLAST_CPUS:-any} rate=$RATE accounts=$ACCOUNTS groups=$NGROUPS per=$PER mix=[$MIX6 $MIXX] signed=$(cat "$W"/tx[0-9]* | wc -l) $SIGNED in ${SIGN}s"
 B0=0; [ "$OFFLINE" = 1 ] || B0=$(printf '%d' "$(q1 eth_blockNumber)")
 times > "$W/times1"
 s=0
 while [ "$s" -lt "$SENDERS" ]; do
-  "$W/loadgen" "${ADDRS[$((s % ${#ADDRS[@]}))]}" "$W/tx$s" "$CONNS" "$BATCH" $(( RATE / SENDERS )) "$SECS" "$DEPTH" > "$W/out$s" 2> "$W/err$s" &
+  ${BLAST_CPUS:+taskset -c "$BLAST_CPUS"} "$W/loadgen" "${ADDRS[$((s % ${#ADDRS[@]}))]}" "$W/tx$s" "$CONNS" "$BATCH" $(( RATE / SENDERS )) "$SECS" "$DEPTH" > "$W/out$s" 2> "$W/err$s" &
   s=$((s + 1))
 done
 wait
@@ -175,6 +199,16 @@ fi
 s=0
 while [ "$s" -lt "$SENDERS" ]; do echo "blast sender $s $(grep '^T ' "$W/out$s")"; s=$((s + 1)); done
 cat "$W"/err[0-9]* | head -c 600; echo
+# each second's answers, every sender summed, then the steady seconds'
+cat "$W"/out[0-9]* | awk '$1 == "B" { for (i = 3; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
+    s[$2] += v["sent"]; o[$2] += v["ok"]; e[$2] += v["err"] } END { for (t in s) print t, s[t], o[t], e[t] }' | sort -n > "$W/acc"
+ACCL=$(awk '{ t[NR] = $1; s[NR] = $2; o[NR] = $3; e[NR] = $4 } END { a = 6; b = NR - 1; if (b < a) { a = 1; b = NR }
+    for (i = a; i <= b; i++) { n++; ss += s[i]; so += o[i]; se += e[i]; v[n] = o[i] }
+    for (i = 2; i <= n; i++) { x = v[i]; for (j = i - 1; j >= 1 && v[j] > x; j--) v[j + 1] = v[j]; v[j + 1] = x }
+    if (n) printf "steady_s=%d sent_ps=%.0f acc_ps=%.0f err_ps=%.0f acc_p10=%d acc_p50=%d acc_max=%d", n, ss / n, so / n, se / n, v[int(n * 0.1) + 1], v[int(n * 0.5) + 1], v[n]
+    else printf "steady_s=0 sent_ps=0 acc_ps=0 err_ps=0 acc_p10=0 acc_p50=0 acc_max=0" }' "$W/acc")
+echo "blast acc $ACCL"
+ACC=$(echo "$ACCL" | tr ' ' '\n' | sed -n 's/^acc_ps=//p')
 if [ "$B1" -gt "$B0" ]; then
   seq $((B0 + 1)) "$B1" | awk 'BEGIN { printf "[" } { printf "%s{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getBlockTransactionCountByNumber\",\"params\":[\"0x%x\"]}", (NR > 1 ? "," : ""), $1, $1 } END { printf "]" }' > "$W/bq.json"
   # a null count (the block gone from the RPC's ring) is counted, not taken
@@ -188,9 +222,9 @@ if [ "$B1" -gt "$B0" ]; then
     LLOG=$(sh "$D/landed.sh" "$MIXNET" $((B0 + 1)) "$B1" | awk '{ for (i = 2; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] } printf "%d/%d/%d", v["txs"], v["blocks"], v["unmatched"] }')
   fi
 fi
-cat "$W"/out[0-9]* | awk -v sign="$SIGN" -v signed="$SIGNED" -v cpu="$CPU" -v landed="$LANDED" -v blocks=$((B1 - B0)) -v nulls="$NULLS" -v llog="$LLOG" '$1 == "T" {
+cat "$W"/out[0-9]* | awk -v acc="${ACC:-0}" -v sign="$SIGN" -v signed="$SIGNED" -v cpu="$CPU" -v landed="$LANDED" -v blocks=$((B1 - B0)) -v nulls="$NULLS" -v llog="$LLOG" '$1 == "T" {
     for (i = 2; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
     sent += v["sent"]; ok += v["ok"]; err += v["err"]; off += v["offered"]; if (v["ms"] > ms) ms = v["ms"] }
   END { if (ms < 1) ms = 1
-    printf "blast offered=%d sent=%d ok=%d err=%d sign_s=%s signed=%s send_ms=%d wall=%d cpu_s=%s per_cpu=%d landed=%d blocks=%d nulls=%d%s\n",
-      off, sent, ok, err, sign, signed, ms, sent * 1000 / ms, cpu, (cpu > 0 ? sent / cpu : 0), landed, blocks, nulls, (llog != "" ? " landed_log=" llog : "") }'
+    printf "blast offered=%d sent=%d ok=%d err=%d sign_s=%s signed=%s send_ms=%d wall=%d cpu_s=%s per_cpu=%d landed=%d blocks=%d nulls=%d%s acc=%d\n",
+      off, sent, ok, err, sign, signed, ms, sent * 1000 / ms, cpu, (cpu > 0 ? sent / cpu : 0), landed, blocks, nulls, (llog != "" ? " landed_log=" llog : ""), acc }'
