@@ -7,3 +7,5 @@ fn main line 62 cost 17592215404567 traps 8 unproven 0 raw 0
 violation 62 line 38
 summary fns 6 bounded 6 recursive 0 unbounded 0 bound_attr 2 total_attr 0 traps 23 unproven 5 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1
 roots dispatchers 1 roots 2 bound 2 nested 0 unbound 0 finite 0
+infer m_block_number line 48
+infer: 1 functions, 3 lines

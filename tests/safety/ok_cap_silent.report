@@ -2,3 +2,5 @@ fn tc_add line 11 cost 6 traps 3 unproven 0 raw 0 @must
 fn main line 20 cost 37 traps 4 unproven 2 raw 0
 summary fns 2 bounded 2 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 7 unproven 2 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0
 capacity vars 1 inserts 1 fatal 0 trusted 0
+infer tc_add line 11
+infer: 1 functions, 8 lines

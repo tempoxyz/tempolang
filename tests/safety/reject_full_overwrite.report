@@ -6,3 +6,7 @@ violation 64 line 21
 violation 64 line 23
 summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 5 unproven 0 raw 0 alloc_fns 0 run_reach 2 alloc_in_run 0 violations 3
 capacity vars 1 inserts 1 fatal 0 trusted 0
+infer q_push line 10
+infer on_response line 18
+infer main line 27
+infer: 3 functions, 18 lines
