@@ -700,13 +700,16 @@ exit 42), `reject_span_past.tl` (`i <= n` reads p + n), `reject_span_short.tl`
 (an 8-byte array passed as 16), `reject_span_guard.tl` (`n >= 8` for a
 word at p + 4) and `reject_span_moved.tl` (60) pin it.
 
-A span offset also carries a lower bound: `p + b` sets it to lo(b) as the
-guards narrowed b, and `a - c` with hi(c) at most it stays an RG_SPAN form
-(offset bounds lowered by c), its `-` proven by the region if intervals
+A region offset also carries a lower bound (RG_SPAN and RG_AVAIL, so a
+constant-length `@span(stk, K)` too): `p + b` sets it to lo(b) as the
+guards narrowed b, and `a - c` with hi(c) at most it keeps the form
+(offset bounds lowered by c; RG_AVAIL gains lo(c) bytes left), its `-` proven by the region if intervals
 alone cannot. So after `sp >= 2`, `let top = stk + 32 * sp` gives
 `top - 32` and `top - 64` in the span, the shape of EVM stack operands read
 below the stack top, with no per-operand `stk + 32 * (sp - k)`.
-`ok_span_down.tl` and `reject_span_down.tl` (`top - 96`, 65) pin it.
+`ok_span_down.tl` (a length parameter, a constant length, exit 0),
+`reject_span_down.tl` (`top - 96`, 65) and `reject_avail_down.tl` (`q - 16`
+with q only 8 bytes in, 65) pin it.
 
 In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
 JSON string writers, the DKG address parsers) carry `@span`, and a

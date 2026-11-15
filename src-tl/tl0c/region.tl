@@ -315,6 +315,7 @@ fn rg_name(n: u64) -> u64 {
     if gv_def[n] && ty_kind[gv_ty[n]] == TYK_ARR {
         rg_xk = RG_AVAIL;
         rg_xv = ty_size(gv_ty[n]);
+        rg_xl = 0;
     }
     return 0;
 }
@@ -432,6 +433,9 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
     if lk == RG_AVAIL && bhi <= lv {
         rg_xk = RG_AVAIL;
         rg_xv = lv - bhi;
+        if ll <= SF_ADDR_TOP && blo <= SF_ADDR_TOP {
+            rg_xl = ll + blo;
+        }
         return 1;
     }
     if lk == RG_PARAM && lv <= SF_ADDR_TOP && bhi <= SF_ADDR_TOP {
@@ -444,8 +448,9 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
 }
 
 // a - b where a has form (lk, lv, ll, lr) and b is in [blo, bhi]: sets rg_x*,
-// and returns whether a - b stays at or above the span base (so cannot
-// underflow): an RG_SPAN offset at least ll with bhi <= ll.
+// and returns whether a - b stays at or above the region base (so cannot
+// underflow): an RG_SPAN or RG_AVAIL offset at least ll with bhi <= ll
+// (RG_AVAIL then has blo more bytes left).
 @total fn rg_sub(lk: u64, lv: u64, ll: u64, lr: u64, blo: u64, bhi: u64) -> u64 {
     rg_none();
     if lk == RG_SPAN && ll <= lv && blo <= bhi && bhi <= ll && blo <= lv {
@@ -455,11 +460,15 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
         rg_xr = lr;
         return 1;
     }
+    if lk == RG_AVAIL && blo <= bhi && bhi <= ll && lv <= SF_ADDR_TOP && blo <= SF_ADDR_TOP {
+        rg_xk = RG_AVAIL;
+        rg_xv = lv + blo;
+        rg_xl = ll - bhi;
+        return 1;
+    }
     return 0;
 }
 
-// After rg_add, for a + the interval prover could not prove: proven when
-// the sum stays in the region (a parameter's becomes a requirement).
 // After rg_sub returned 1, for a - the interval prover could not prove.
 @total fn rg_sub_ok() -> u64 {
     if sf_quiet || sf_infer {
@@ -473,6 +482,8 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
     return 1;
 }
 
+// After rg_add, for a + the interval prover could not prove: proven when
+// the sum stays in the region (a parameter's becomes a requirement).
 @total fn rg_add_ok() -> u64 {
     if sf_quiet || sf_infer {
         return 0;
