@@ -543,6 +543,7 @@ fn main() -> u64 {
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
     nb_kw(31, nb_n - nb_used + mp_live);
+    imp_px_summary();
     put('\n');
     flush();
     return 0;
