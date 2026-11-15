@@ -71,16 +71,34 @@ var dg_sig: u64;         // 72 bytes
 var dg_ca: [u8; 20];     // a computed CREATE address
 const DG_KB = 256;
 
+// The scratch buffers as spans: each is 0 or its tz_alloc in main (its only assignment).
+@trusted("dg_kb is 0 or tz_alloc(DG_KB) (main, its only assignment); halts on 0") @span(return, DG_KB) fn dg_kbp() -> u64 {
+    if dg_kb == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return dg_kb;
+}
+@trusted("dg_kd is 0 or tz_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_kdp() -> u64 {
+    if dg_kd == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return dg_kd;
+}
+@trusted("dg_key is 0 or tz_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_keyp() -> u64 {
+    if dg_key == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return dg_key;
+}
+@trusted("dg_sig is 0 or tz_alloc(72) (main, its only assignment); halts on 0") @span(return, 72) fn dg_sigp() -> u64 {
+    if dg_sig == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return dg_sig;
+}
+
 // Byte i of arena buffer b of cap bytes (0 past it), and a byte store that
 // sheds what falls outside it: span.tl's accessors behind the bound.
-fn dg_ld(b: u64, cap: u64, i: u64) -> u64 {
+@span(b, cap) fn dg_ld(b: u64, cap: u64, i: u64) -> u64 {
     if i < cap {
         return span_ld8(b, cap, i);
     }
     return 0;
 }
 
-fn dg_st(b: u64, cap: u64, i: u64, v: u64) -> u64 {
+@span(b, cap) fn dg_st(b: u64, cap: u64, i: u64, v: u64) -> u64 {
     if i < cap && v <= 255 {
         span_st8(b, cap, i, v);
     }
@@ -88,11 +106,11 @@ fn dg_st(b: u64, cap: u64, i: u64, v: u64) -> u64 {
 }
 
 fn dg_kld(i: u64) -> u64 {
-    return dg_ld(dg_kb, DG_KB, i);
+    return dg_ld(dg_kbp(), DG_KB, i);
 }
 
 fn dg_kst(i: u64, v: u64) -> u64 {
-    return dg_st(dg_kb, DG_KB, i, v);
+    return dg_st(dg_kbp(), DG_KB, i, v);
 }
 
 @trusted("secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig") fn dg_sign_hash(h: u64, k: u64, sig: u64) -> u64 { return sign_hash(h, k, sig); }
@@ -1225,7 +1243,7 @@ fn dg_addr(v: u64) -> u64 {
 }
 
 // Bytes off..off + n of arena buffer b (cap bytes) in hex.
-fn dg_put_bytes(b: u64, cap: u64, off: u64, n: u64) -> u64 {
+@span(b, cap) fn dg_put_bytes(b: u64, cap: u64, off: u64, n: u64) -> u64 {
     put('0');
     put('x');
     let i = 0;
@@ -1283,7 +1301,7 @@ fn dg_create_addr(v: u64, nonce: u64) -> u64 {
     keccak256(dg_kb, p, dg_kd);
     let i = 0;
     while i < 20 fuel 20 {
-        dg_ca[i] = dg_ld(dg_kd, 32, 12 + i) & 255;
+        dg_ca[i] = dg_ld(dg_kdp(), 32, 12 + i) & 255;
         i = i + 1;
     }
     return 0;
@@ -1403,12 +1421,12 @@ fn dg_auth(k: u64, sender_is: u64) -> u64 {
     keccak256(dg_kb, p, dg_kd);
     let i = 0;
     while i < 32 fuel 32 {
-        dg_st(dg_key, 32, i, 0);
+        dg_st(dg_keyp(), 32, i, 0);
         i = i + 1;
     }
-    dg_st(dg_key, 32, 31, k);
+    dg_st(dg_keyp(), 32, 31, k);
     dg_sign_hash(dg_kd, dg_key, dg_sig);
-    let y = dg_ld(dg_sig, 72, 64) & 1;
+    let y = dg_ld(dg_sigp(), 72, 64) & 1;
     let yt = dg_r(14);
     if yt == 0 {
         y = y ^ 1;
@@ -1423,12 +1441,12 @@ fn dg_auth(k: u64, sender_is: u64) -> u64 {
             jj = jj + 1;
             let j = 32 - jj;
             let nb = dp_hexv(dg_hx[2 * j]) * 16 + dp_hexv(dg_hx[2 * j + 1]);
-            let sb = wadd(dg_ld(dg_sig, 72, 32 + j), borrow);
+            let sb = wadd(dg_ld(dg_sigp(), 72, 32 + j), borrow);
             if nb >= sb {
-                dg_st(dg_sig, 72, 32 + j, nb - sb);
+                dg_st(dg_sigp(), 72, 32 + j, nb - sb);
                 borrow = 0;
             } else {
-                dg_st(dg_sig, 72, 32 + j, wsub(wadd(nb, 256), sb));
+                dg_st(dg_sigp(), 72, 32 + j, wsub(wadd(nb, 256), sb));
                 borrow = 1;
             }
         }
@@ -1444,9 +1462,9 @@ fn dg_auth(k: u64, sender_is: u64) -> u64 {
     put(' ');
     dg_hexnum(y);
     put(' ');
-    dg_put_bytes(dg_sig, 72, 0, 32);
+    dg_put_bytes(dg_sigp(), 72, 0, 32);
     put(' ');
-    dg_put_bytes(dg_sig, 72, 32, 32);
+    dg_put_bytes(dg_sigp(), 72, 32, 32);
     put('\n');
     return 0;
 }
@@ -1991,12 +2009,12 @@ fn dg_case(id: u64) -> u64 {
             dg_addr20(sender, 0);
             let j = 0;
             while j < 20 fuel 20 {
-                dg_st(dg_kd, 32, 12 + j, dg_kld(j));
+                dg_st(dg_kdp(), 32, 12 + j, dg_kld(j));
                 j = j + 1;
             }
             j = 0;
             while j < 12 fuel 12 {
-                dg_st(dg_kd, 32, j, 0);
+                dg_st(dg_kdp(), 32, j, 0);
                 j = j + 1;
             }
             w_from_be(aw, dg_kd, 0, 32);

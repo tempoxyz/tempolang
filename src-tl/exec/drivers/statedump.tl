@@ -18,7 +18,8 @@ fn main() -> u64 {
     st_t2 = w_new();
     if argc() >= 2 && sd_arg_is(1, 'r', 'u', 'n') {
         j_read_stdin();
-        dp_exec(j_in, j_n);
+        let jn = j_n;
+        dp_exec(span_sl(j_ib(), JS_CAP, 0, jn), jn);
         flush();
         return 0;
     }
@@ -38,7 +39,6 @@ fn main() -> u64 {
     if argc() >= 4 && sd_arg_is(3, 'f', 'e', 'e') {
         dp_fee_mode = 1;
     }
-    let fb = st_t0;
     st_t0 = w_new();
     j_read_stdin();
     let root = j_parse();
@@ -48,7 +48,7 @@ fn main() -> u64 {
         let test = j_val(root, t);
         st_name = j_key(root, t);
         // post entries are keyed by the Ethereum fork; Tempo forks reuse Osaka's (else Prague's)
-        let post = j_get_buf(j_get(test, K_POST), fb, fl);
+        let post = j_get_buf(j_get(test, K_POST), st_argb(fl), fl);
         if post == 0 {
             post = j_get(j_get(test, K_POST), K_OSAKA);
         }
@@ -62,7 +62,7 @@ fn main() -> u64 {
             st_d = j_num(j_get(ix, K_DATA));
             st_g = j_num(j_get(ix, K_GAS));
             st_v = j_num(j_get(ix, K_VALUE));
-            dp_emit_case(test, fb, fl);
+            dp_emit_case(test, st_argb(fl), fl);
             e = e + 1;
         }
         t = t + 1;
