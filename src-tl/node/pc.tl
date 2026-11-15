@@ -370,7 +370,7 @@ fn np_credit_read(aw: u64) -> u64 {
 
 // Warms the account of a20 (free: storage access loads it) and slot e;
 // 1 when the slot was cold.
-fn np_warm(a20: u64, e: u64) -> u64 {
+@total fn np_warm(a20: u64, e: u64) -> u64 {
     // e is hd_ent's entry for a20, which holds a20's account index
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
@@ -468,12 +468,12 @@ fn np_retired_root(a20: u64) -> u64 {
 }
 
 // Calldata decoding gas (lib.rs input_cost).
-fn np_input_cost(n: u64) -> u64 {
-    let per = 6;
+@total fn np_input_cost(n: u64) -> u64 {
+    let w = n / 32 + (n % 32 + 31) / 32;
     if gas_tempo >= Fork.T11 {
-        per = 30;
+        return w * 30;
     }
-    return (n + 31) / 32 * per;
+    return w * 6;
 }
 
 // dispatch.rs mutate: NP_OK outside a static context; inside one, revert

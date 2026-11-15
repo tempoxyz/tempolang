@@ -176,8 +176,11 @@ fn flt_sweep() -> u64 {
     let now = flt_now();
     let i = 0;
     while i < FLT_MAX fuel FLT_MAX {
-        if flt_kind[i] != 0 && now - flt_poll[i] >= FLT_TTL {
-            flt_kind[i] = 0;
+        let t = flt_poll[i];
+        if flt_kind[i] != 0 && now >= t {
+            if now - t >= FLT_TTL {
+                flt_kind[i] = 0;
+            }
         }
         i = i + 1;
     }
@@ -185,7 +188,7 @@ fn flt_sweep() -> u64 {
 }
 
 // A free slot (the least recently polled one when the table is full).
-fn flt_alloc() -> u64 {
+@total fn flt_alloc() -> u64 {
     let i = 0;
     let old = 0;
     while i < FLT_MAX fuel FLT_MAX {

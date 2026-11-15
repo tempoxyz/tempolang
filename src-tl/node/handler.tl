@@ -212,7 +212,7 @@ fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
 // Storage reads and writes through the EVM storage provider warm the slot
 // and its account (storage/evm.rs sload_journal: account.warm()). e is
 // hd_ent's entry for a20, which holds a20's account index (field 0).
-fn hd_warm(a20: u64, e: u64) -> u64 {
+@total fn hd_warm(a20: u64, e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -1534,7 +1534,7 @@ const PX_ONES = 18446744073709551615;
 // Delta-window arithmetic on 32-byte big-endian words, mod 2^256: out =
 // a - b (px_dsub) and out = a + d (px_dadd), in 64 bits when the values
 // fit (a fee slot's), else through exec/word.tl with the 64-byte scratch w.
-fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, b, 32, w, 64) fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
     if (load64(a) | load64(a + 8) | load64(a + 16) | load64(b) | load64(b + 8) | load64(b + 16)) == 0 {
         let x = w_bswap(load64(a + 24));
         let y = w_bswap(load64(b + 24));
@@ -1544,7 +1544,7 @@ fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
             lo = x - y;
         } else {
             hi = PX_ONES;
-            lo = (PX_ONES - (y - x)) + 1;
+            lo = wsub(0, y - x);
         }
         store64(out, hi);
         store64(out + 8, hi);
@@ -1559,7 +1559,7 @@ fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, d, 32, w, 64) fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
     let dh = load64(d);
     if (load64(a) | load64(a + 8) | load64(a + 16)) == 0 && load64(d + 8) == dh && load64(d + 16) == dh && (dh == 0 || dh == PX_ONES) {
         let x = w_bswap(load64(a + 24));
@@ -1568,7 +1568,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
             store64(out, 0);
             store64(out + 8, 0);
             store64(out + 16, 0);
-            store64(out + 24, w_bswap(x + y));
+            store64(out + 24, w_bswap(wadd(x, y)));
             return 0;
         }
         if dh == PX_ONES && y != 0 {
@@ -1582,7 +1582,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
                 store64(out, PX_ONES);
                 store64(out + 8, PX_ONES);
                 store64(out + 16, PX_ONES);
-                store64(out + 24, w_bswap(x + y));
+                store64(out + 24, w_bswap(wadd(x, y)));
             }
             return 0;
         }
@@ -1621,13 +1621,16 @@ fn px_bw_clear() -> u64 {
             z = z + 1;
         }
     }
-    // empty the table through its entries
-    let j = 0;
-    while j < px_bwn fuel PX_BWMAX {
+    // empty the table through its entries, the last added first: each
+    // one's probe still passes only the entries added before it (emptied
+    // first, an earlier one would end a later one's probe at its slot and
+    // leave the later one in the table, which then filled up)
+    let j = px_bwn;
+    while j > 0 fuel PX_BWMAX {
+        j = j - 1;
         let e = px_bw + 128 * j;
         let i = px_bw_slot(load64(e), e + 8, e + 32);
         store64(px_bwt + 8 * i, 0);
-        j = j + 1;
     }
     px_bwn = 0;
     return 0;

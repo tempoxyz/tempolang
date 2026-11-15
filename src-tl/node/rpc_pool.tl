@@ -1082,7 +1082,7 @@ fn pl_skey(w: u64, s: u64) -> u64 {
     return pl_a64[s];
 }
 
-fn pl_tab(w: u64) -> u64 {
+@total fn pl_tab(w: u64) -> u64 {
     if w == 0 {
         return pl_hx;
     }
@@ -1594,6 +1594,10 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
     if pl_rec_on() == 0 {
         return 0;
     }
+    pl_init();
+    if pl_nfr == 0 {
+        return 0;                    // full: refused before recovery
+    }
     if pl_pfb == 0 {
         pl_pfb = mmap(PL_BUFCAP);
     }
@@ -1697,6 +1701,15 @@ fn pl_admit(n: u64) -> u64 {
     }
     let h = pl_tw(14);
     keccak256(pl_buf, n, h);
+    // a full pool refuses before the sender's recovery, the admission's
+    // cost (at 15,000 tx/s into four validators a third of what reached a
+    // full pool was recovered only to be refused); a replacement waits
+    // until an entry leaves
+    if pl_nfr == 0 {
+        rs_pool_release();
+        pl_n_full = pl_n_full + 1;
+        return rpc_fail(1, 32003, pm_full);
+    }
     // the sender a recovery worker found for these bytes (rpool_prefetch),
     // else recovered here (a 0x76 transaction always: its keychain fields)
     let rc = 99;

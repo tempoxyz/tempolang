@@ -18,9 +18,9 @@ var na_full_state: u64;    // 1 when the node answers account absence authoritat
                            // enables the EIP-2935 skip and the fork-marker deploys
 var na_genesis_fork: u64;  // Fork of the chain's genesis timestamp, set by the node; 0 (unknown)
                            // counts as pre-T13, so Zone runtime upgrades apply whenever live
-@range(140737488355328) var na_w: u64;            // scratch words na_w + 32k, k < 16
-@range(140737488355328) var na_b: u64;            // 64 scratch bytes
-@range(140737488355328) var na_logs: u64;         // 8 bytes: the empty log list
+var na_w: u64;             // scratch words na_w + 32k, k < 16
+var na_b: u64;             // 64 scratch bytes
+var na_logs: u64;          // 8 bytes: the empty log list
 var na_pre: u64;          // accounts preloaded this block (count)
 var na_txerr: u64;        // tx.tl's TXERR_* of the last na_exec_tx that was not includable (0 otherwise)
 
@@ -32,21 +32,106 @@ fn na_init() -> u64 {
     exec_init();                     // every tl-exec one-time allocation (init.tl)
     sx_dl_on();                      // state.tl: per-tx dirty lists
     tx_reset();
-    na_w = arena_alloc(32 * 16);
-    na_b = arena_alloc(64);
-    na_logs = arena_alloc(8);
+    na_w = fk_alloc(32 * 16);
+    na_b = fk_alloc(64);
+    na_logs = fk_alloc(8);
     return 0;
 }
 
-fn na_tw(k: u64) -> u64 {
+@pre(k <= 15) fn na_tw(k: u64) -> u64 {
     return na_w + 32 * k;
+}
+
+// The EIP-2935 history contract 0x0000F90827F1C53a10cb7A02335B175320002935
+// as a 20-byte address zero padded to 32 bytes at a.
+fn na_hist_addr(a: u64) -> u64 {
+    na_zero32(a);
+    span_st8(a, 32, 2, 0xf9); span_st8(a, 32, 3, 0x08); span_st8(a, 32, 4, 0x27); span_st8(a, 32, 5, 0xf1);
+    span_st8(a, 32, 6, 0xc5); span_st8(a, 32, 7, 0x3a); span_st8(a, 32, 8, 0x10); span_st8(a, 32, 9, 0xcb);
+    span_st8(a, 32, 10, 0x7a); span_st8(a, 32, 11, 0x02); span_st8(a, 32, 12, 0x33); span_st8(a, 32, 13, 0x5b);
+    span_st8(a, 32, 14, 0x17); span_st8(a, 32, 15, 0x53); span_st8(a, 32, 16, 0x20); span_st8(a, 32, 17, 0x00);
+    span_st8(a, 32, 18, 0x29); span_st8(a, 32, 19, 0x35);
+    return a;
+}
+
+// Its storage slot n % 8191 as a 32-byte big-endian key at k.
+fn na_hist_key(k: u64, n: u64) -> u64 {
+    na_zero32(k);
+    let slot = n % 8191;
+    let i = 0;
+    while i < 8 fuel 8 {
+        span_st8(k, 32, 31 - i, (slot >> (8 * i)) & 255);
+        i = i + 1;
+    }
+    return k;
+}
+
+// Zeroes the 32 bytes at d.
+fn na_zero32(d: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        span_st64(d, 4, i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 when the 32 bytes at d are zero.
+fn na_iszero32(d: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        if span_ld64(d, 4, i) != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Halting checks on states the node never hands over (a codec slot past
+// the pool, a block number of 2^64 - 1): each stands where the unchecked
+// code trapped.
+const NA_BAD = 97;
+
+fn na_bad() -> u64 {
+    rt_fatal(NA_BAD);
+    return 0;
+}
+
+// The node codec's pool (node/codec.tl) as the tx decoder left it.
+fn na_v(i: u64) -> u64 {
+    if i < POOL { return pv[i]; }
+    return rt_fatal(NA_BAD);
+}
+
+fn na_o(i: u64) -> u64 {
+    if i < POOL { return po[i]; }
+    return rt_fatal(NA_BAD);
+}
+
+fn na_l(i: u64) -> u64 {
+    if i < POOL { return pl[i]; }
+    return rt_fatal(NA_BAD);
+}
+
+fn na_p(i: u64) -> u64 {
+    if i < POOL { return pp[i]; }
+    return rt_fatal(NA_BAD);
+}
+
+// Child k of struct slot i (node/codec.tl fld): a child past the pool halts
+// here instead of at its first read.
+@pre(k <= 65536) fn na_fld(i: u64, k: u64) -> u64 {
+    let b = na_v(i);
+    if b < POOL { return b + k; }
+    return rt_fatal(NA_BAD);
 }
 
 // Word d from the big-endian span of codec slot f (K_UINT / K_FIX).
 fn na_span(d: u64, f: u64) -> u64 {
     w_zero(d);
-    if pl[f] != 0 {
-        w_from_be(d, po[f], 0, pl[f]);
+    if na_l(f) != 0 {
+        w_from_be(d, na_o(f), 0, na_l(f));
     }
     return d;
 }
@@ -66,7 +151,7 @@ fn na_span(d: u64, f: u64) -> u64 {
     return Fork(hf);       // a hardfork ordinal past Genesis is the Fork of the same number
 }
 
-fn exec_block_begin(env: u64) -> u64 {
+@span(env, TPE_SIZE) fn exec_block_begin(env: u64) -> u64 {
     tx_reset();
     let w = na_tw(0);
     w_set64(w, load64(env + TPE_NUMBER));
@@ -113,38 +198,30 @@ fn na_bh_note(env: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    return if_bh_put(n - 1, env + TPE_PARENT_HASH);
+    return na_bh_put(n - 1, env + TPE_PARENT_HASH);
+}
+
+// The node's block-hash ring (node/iface.tl, not checked yet).
+@trusted("node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring") fn na_bh_put(n: u64, h32: u64) -> u64 {
+    return if_bh_put(n, h32);
+}
+
+@trusted("node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32") fn na_bh_get(n: u64, out32: u64) -> u64 {
+    return if_bh_get(n, out32);
 }
 
 fn tempo_blockhash(d: u64, n: u64) -> u64 {
     let h = na_tw(7);
-    if if_bh_get(n, h) == 1 {
+    if na_bh_get(n, h) == 1 {
         w_from_be(d, h, 0, 32);
         return 1;
     }
     if na_full_state == 1 {
-        let a = na_tw(5);
-        let k = na_tw(6);
+        let a = na_hist_addr(na_tw(5));
+        let k = na_hist_key(na_tw(6), n);
         let v = na_tw(7);
-        let i = 0;
-        while i < 32 fuel 4 {
-            store64(a + i, 0);
-            store64(k + i, 0);
-            store64(v + i, 0);
-            i = i + 8;
-        }
-        store8(a + 2, 0xf9); store8(a + 3, 0x08); store8(a + 4, 0x27); store8(a + 5, 0xf1);
-        store8(a + 6, 0xc5); store8(a + 7, 0x3a); store8(a + 8, 0x10); store8(a + 9, 0xcb);
-        store8(a + 10, 0x7a); store8(a + 11, 0x02); store8(a + 12, 0x33); store8(a + 13, 0x5b);
-        store8(a + 14, 0x17); store8(a + 15, 0x53); store8(a + 16, 0x20); store8(a + 17, 0x00);
-        store8(a + 18, 0x29); store8(a + 19, 0x35);
-        let slot = n % 8191;
-        i = 0;
-        while i < 8 fuel 8 {
-            store8(k + 31 - i, (slot >> (8 * i)) & 255);
-            i = i + 1;
-        }
-        if state_sload(a, k, v) == IF_OK && hd_iszero(v, 32) == 0 {
+        na_zero32(v);
+        if tp_if_sload(a, k, v) == IF_OK && na_iszero32(v) == 0 {
             w_from_be(d, v, 0, 32);
             return 1;
         }
@@ -172,26 +249,8 @@ fn na_eip2935(env: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    let a = na_tw(1);
-    let k = na_tw(2);
-    let i = 0;
-    while i < 32 fuel 4 {
-        store64(a + i, 0);
-        store64(k + i, 0);
-        i = i + 8;
-    }
-    // 20-byte address 00 00 f9 08 27 f1 c5 3a 10 cb 7a 02 33 5b 17 53 20 00 29 35
-    store8(a + 2, 0xf9); store8(a + 3, 0x08); store8(a + 4, 0x27); store8(a + 5, 0xf1);
-    store8(a + 6, 0xc5); store8(a + 7, 0x3a); store8(a + 8, 0x10); store8(a + 9, 0xcb);
-    store8(a + 10, 0x7a); store8(a + 11, 0x02); store8(a + 12, 0x33); store8(a + 13, 0x5b);
-    store8(a + 14, 0x17); store8(a + 15, 0x53); store8(a + 16, 0x20); store8(a + 17, 0x00);
-    store8(a + 18, 0x29); store8(a + 19, 0x35);
-    let slot = (n - 1) % 8191;
-    i = 0;
-    while i < 8 fuel 8 {
-        store8(k + 31 - i, (slot >> (8 * i)) & 255);
-        i = i + 1;
-    }
+    let a = na_hist_addr(na_tw(1));
+    let k = na_hist_key(na_tw(2), n - 1);
     // The system call changes nothing when the history contract has no code
     // (alloy-evm apply_blockhashes_contract_call; presto's early blocks).
     // Only a node with the full state (na_full_state = 1, set by the node
@@ -201,13 +260,13 @@ fn na_eip2935(env: u64) -> u64 {
     if na_full_state == 1 {
         let bal = na_tw(3);
         let ch = na_tw(4);
-        if state_account(a, bal, ch) == IF_OK {
+        if fk_if_account(a, bal, ch) == IF_OK {
             if tp_empty_hash_at(ch) == 1 {
                 return 0;
             }
         }
     }
-    state_sstore(a, k, env + TPE_PARENT_HASH);
+    fk_if_sstore(a, k, env + TPE_PARENT_HASH);
     return 0;
 }
 
@@ -229,9 +288,9 @@ fn na_fork_markers() -> u64 {
 // of every block whose number + 1 is a multiple of the epoch length
 // (block.rs apply_current_committee_system_call): setCommitteeMembers(epoch,
 // players) from the OnchainDkgOutcome in the header's extra data.
-fn exec_block_end(env: u64) -> u64 {
+@span(env, TPE_SIZE) fn exec_block_end(env: u64) -> u64 {
     // the block's batched write-back first (tempo.tl tp_bat_end)
-    if tp_bat_end() != IF_OK {
+    if na_bat_end() != IF_OK {
         return IF_UNAVAILABLE;
     }
     return na_committee(env);
@@ -242,20 +301,28 @@ var na_ce: u64;                    // na_leb: end
 var na_cerr: u64;
 
 // Commonware UInt (LEB128) at na_cp of buf, below 2^bits.
-fn na_leb(buf: u64, bits: u64) -> u64 {
+@pre(bits <= 64) fn na_leb(buf: u64, bits: u64) -> u64 {
     let v = 0;
     let sh = 0;
     let i = 0;
     while i < 10 fuel 10 {
-        if na_cp >= na_ce {
+        let p = na_cp;
+        let e = na_ce;
+        if p >= e {
             na_cerr = 1;
             return 0;
         }
-        let b = load8(buf + na_cp);
-        na_cp = na_cp + 1;
-        if sh + 7 > bits && (b >> (bits - sh)) != 0 {
-            na_cerr = 1;
-            return 0;
+        let b = span_ld8(buf, e, p);
+        na_cp = p + 1;
+        if sh >= bits {
+            return na_bad();       // a byte past bits returned above (sh stays below bits)
+        }
+        if sh + 7 > bits {
+            let r = bits - sh;     // below 7 here; b >> r is 0 from r = 8
+            if r < 8 && (b >> r) != 0 {
+                na_cerr = 1;
+                return 0;
+            }
         }
         v = v | ((b & 127) << sh);
         if (b & 128) == 0 {
@@ -271,15 +338,19 @@ fn na_leb(buf: u64, bits: u64) -> u64 {
 // Skips an ordered set of 32-byte keys; returns its length.
 fn na_keyset(buf: u64) -> u64 {
     let n = na_leb(buf, 32);
-    if na_cerr == 0 && na_cp + 32 * n <= na_ce {
-        na_cp = na_cp + 32 * n;
+    let p = na_cp;
+    if n >= 4294967296 || p >= 281474976710656 {
+        return na_bad();           // na_leb(_, 32) is below 2^32; na_cp stays near the extra data
+    }
+    if na_cerr == 0 && p + 32 * n <= na_ce {
+        na_cp = p + 32 * n;
         return n;
     }
     na_cerr = 1;
     return 0;
 }
 
-fn na_committee(env: u64) -> u64 {
+@span(env, TPE_SIZE) fn na_committee(env: u64) -> u64 {
     if tz_tempo < Fork.T8 {
         return IF_OK;
     }
@@ -288,6 +359,9 @@ fn na_committee(env: u64) -> u64 {
         el = 21600;
     }
     let n = load64(env + TPE_NUMBER);
+    if n == 18446744073709551615 {
+        return na_bad();           // n + 1 overflows
+    }
     if (n + 1) % el != 0 {
         return IF_OK;
     }
@@ -295,13 +369,25 @@ fn na_committee(env: u64) -> u64 {
     // byte (v0), u32 total, UInt coefficient count, 96 bytes each; then the
     // dealers, players and revealed sets), next players, full-DKG bool.
     let a = if_extra;
+    let len = if_extra_len;
+    if len >= 140737488355328 {
+        return na_bad();           // the extra data is mapped memory, below 2^47
+    }
     na_cp = 0;
-    na_ce = if_extra_len;
+    na_ce = len;
     na_cerr = 0;
     let epoch = na_leb(a, 64);
-    na_cp = na_cp + 32 + 5;
+    let p = na_cp;
+    if p > len {
+        return na_bad();           // na_leb stops at na_ce
+    }
+    na_cp = p + 32 + 5;
     let c = na_leb(a, 32);
-    na_cp = na_cp + 96 * c;
+    let q = na_cp;
+    if c >= 4294967296 || q >= 281474976710656 {
+        return na_bad();
+    }
+    na_cp = q + 96 * c;
     if na_cerr != 0 || na_cp > na_ce {
         return IF_UNAVAILABLE;
     }
@@ -310,9 +396,23 @@ fn na_committee(env: u64) -> u64 {
     if na_cerr != 0 {
         return IF_UNAVAILABLE;
     }
-    np_init();
-    np_committee_set(epoch, a + na_cp - 32 * np, np);
+    let r = na_cp;
+    if np >= 4294967296 {
+        return na_bad();           // na_keyset's count is below 2^32
+    }
+    let kb = 32 * np;
+    if kb > r {
+        return na_bad();           // na_keyset moved past the np keys
+    }
+    na_np_committee(epoch, a, r - kb, np);
     return na_write_back();
+}
+
+// pc.tl's committee precompile state (not checked yet): setCommitteeMembers
+// of epoch with the np 32-byte players at a + off.
+@trusted("node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data") fn na_np_committee(epoch: u64, a: u64, off: u64, np: u64) -> u64 {
+    np_init();
+    return np_committee_set(epoch, a + off, np);
 }
 
 // Loads addr (word) from the node state into state.tl unless already there.
@@ -322,6 +422,9 @@ fn na_committee(env: u64) -> u64 {
 }
 
 fn sto_set_balance(i: u64, w: u64) -> u64 {
+    if i >= SX_MAXA {
+        return na_bad();             // state.tl's account indices are below SX_MAXA
+    }
     w_copy(acct_balance(i), w);
     return 0;
 }
@@ -329,8 +432,8 @@ fn sto_set_balance(i: u64, w: u64) -> u64 {
 // Field positions per type: nonce, gas price / max fee, max priority, gas
 // limit, to, value, data, access list (or 99 when absent), auth list.
 fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
-    let ty = TxType(po[tx]);
-    let s = pv[tx];
+    let ty = TxType(na_o(tx));
+    let s = na_v(tx);
     if ty == TxType.Tempo {
         return IF_UNAVAILABLE;       // 0x76 batches: tp_aa_intrinsic exists, the call loop does not
     }
@@ -359,34 +462,34 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let sw = na_addr(na_tw(1), sender);
     na_load(sw);
     tx_set(TX_SENDER, sw);
-    w_set64(w, pv[fld(s, fn_)]);
+    w_set64(w, na_v(na_fld(s, fn_)));
     tx_set(TX_NONCE, w);
-    w_set64(w, pv[fld(s, fgl)]);
+    w_set64(w, na_v(na_fld(s, fgl)));
     tx_set(TX_GASLIMIT, w);
-    na_span(w, fld(s, fgp));
+    na_span(w, na_fld(s, fgp));
     if ty >= TxType.Eip1559 {
         tx_set(TX_MAX_FEE, w);
-        na_span(w, fld(s, fmp));
+        na_span(w, na_fld(s, fmp));
         tx_set(TX_MAX_PRIORITY, w);
     } else {
         tx_set(TX_GASPRICE, w);
     }
-    let tf = fld(s, fto);
-    if ty != TxType.Eip7702 && pp[tf] == 0 {
+    let tf = na_fld(s, fto);
+    if ty != TxType.Eip7702 && na_p(tf) == 0 {
         w_set64(w, 1);
         tx_set(TX_IS_CREATE, w);
     } else {
-        let tw = na_addr(na_tw(2), po[tf]);
+        let tw = na_addr(na_tw(2), na_o(tf));
         na_load(tw);
         tx_set(TX_TO, tw);
     }
-    tx_set(TX_VALUE, na_span(w, fld(s, fv)));
-    let df = fld(s, fd);
-    tx_set_data(po[df], 0, pl[df]);
+    tx_set(TX_VALUE, na_span(w, na_fld(s, fv)));
+    let df = na_fld(s, fd);
+    tx_set_data(na_o(df), 0, na_l(df));
     // the chain id: typed field 0; legacy v = 35 + 2 * chain + parity (EIP-155), else none
     let hc = 1;
     if ty == TxType.Legacy {
-        let v = pv[fld(s, 6)];
+        let v = na_v(na_fld(s, 6));
         w_zero(w);
         hc = 0;
         if v >= 35 {
@@ -394,7 +497,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
             w_set64(w, (v - 35) / 2);
         }
     } else {
-        w_set64(w, pv[fld(s, 0)]);
+        w_set64(w, na_v(na_fld(s, 0)));
     }
     tx_set(TX_CHAIN, w);
     w_set64(w, hc);
@@ -402,30 +505,42 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     w_set64(w, ty);
     tx_set(TX_TYPE, w);
     if fal != 99 {
-        let al = fld(s, fal);
+        let al = na_fld(s, fal);
+        let nal = na_l(al);
+        if nal > 65536 {
+            return na_bad();         // past the loop's fuel
+        }
         let k = 0;
-        while k < pl[al] fuel 65536 {
-            let it = fld(al, k);
-            let aw = na_addr(na_tw(3), po[fld(it, 0)]);
+        while k < nal fuel 65536 {
+            let it = na_fld(al, k);
+            let aw = na_addr(na_tw(3), na_o(na_fld(it, 0)));
             na_load(aw);
             let j = tx_add_access(aw);
-            let ks = fld(it, 1);
+            let ks = na_fld(it, 1);
+            let nks = na_l(ks);
+            if nks > 65536 {
+                return na_bad();
+            }
             let q = 0;
-            while q < pl[ks] fuel 65536 {
-                tx_add_access_key(j, na_span(na_tw(4), fld(ks, q)));
+            while q < nks fuel 65536 {
+                tx_add_access_key(j, na_span(na_tw(4), na_fld(ks, q)));
                 q = q + 1;
             }
             k = k + 1;
         }
     }
     if fau != 99 {
-        let au = fld(s, fau);
+        let au = na_fld(s, fau);
+        let nau = na_l(au);
+        if nau > 16384 {
+            return na_bad();
+        }
         let k = 0;
-        while k < pl[au] fuel 16384 {
-            let it = fld(au, k);
+        while k < nau fuel 16384 {
+            let it = na_fld(au, k);
             let nw = na_tw(5);
-            w_set64(nw, pv[fld(it, 2)]);
-            tx_add_auth(na_span(na_tw(6), fld(it, 0)), na_addr(na_tw(7), po[fld(it, 1)]), nw, na_span(na_tw(8), fld(it, 3)), na_span(na_tw(9), fld(it, 4)), na_span(na_tw(13), fld(it, 5)));
+            w_set64(nw, na_v(na_fld(it, 2)));
+            tx_add_auth(na_span(na_tw(6), na_fld(it, 0)), na_addr(na_tw(7), na_o(na_fld(it, 1))), nw, na_span(na_tw(8), na_fld(it, 3)), na_span(na_tw(9), na_fld(it, 4)), na_span(na_tw(13), na_fld(it, 5)));
             k = k + 1;
         }
     }
@@ -446,9 +561,14 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     return na_write_back();
 }
 
-// Writes the tx's effects back to the node state: tempo.tl tp_write_back
-// (deletions via state_destroy first, then live accounts and changed slots).
-fn na_write_back() -> u64 {
+// The block's batched write-back (tempo.tl tp_bat_end), and the tx's effects
+// back to the node state (tempo.tl tp_write_back: deletions via
+// state_destroy first, then live accounts and changed slots); tempo.tl is
+// not checked yet.
+@trusted("tempo.tl's tp_bat_end: the block's batched write-back to the node state") fn na_bat_end() -> u64 {
+    return tp_bat_end();
+}
+
+@trusted("tempo.tl's tp_write_back: the tx's state changes back to the node state") fn na_write_back() -> u64 {
     return tp_write_back();
 }
-@legacy;

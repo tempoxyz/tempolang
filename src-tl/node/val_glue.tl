@@ -89,8 +89,12 @@
 //                   reached it, " pend" when
 //                   blocks are missing (fetched, retried), " fail=<code>"
 //                   when a block did not import, then " w=<unix ms>".
-//   node_idle       between the validator's network polls: serves the
-//                   JSON-RPC requests that are ready (node/val_rpc.tl).
+//   node_idle       between the validator's network polls: the mempool's
+//                   source, devp2p, the gossip batch going out.
+//   node_intake     between the validator's network polls when no
+//                   consensus message waits: the intake queue (peers'
+//                   transactions) and the JSON-RPC requests that are ready
+//                   (node/val_rpc.tl), for about VG_IN_US.
 //   node_stop       the committed state (the finalized tip's, every
 //                   candidate's overlay dropped) as a node/snap.tl snapshot
 //                   at path, with the network identities node/fin.tl
@@ -279,6 +283,7 @@ fn vg_stats(force: u64) -> u64 {
         na_eput(47);
         na_enum(vg_n_gnew);
     }
+    vg_in_stats();
     if vg_n_st_sent + vg_n_st_in > 0 {
         na_eputs(bufaddr(vg_m_st));
         na_enum(vg_n_st_sent);
@@ -922,7 +927,9 @@ fn vg_gossip_line() -> u64 {
     return 0;
 }
 
-fn node_gossip_tx(p: u64, n: u64) -> u64 {
+// Sends one channel 6 message to the gossip peers (the "G" lines): the
+// number of peers it was queued for.
+fn vg_gossip_send(p: u64, n: u64) -> u64 {
     let k = 0;
     if vg_g_all == 1 {
         k = np_bcast(6, 0, p, n);
@@ -936,23 +943,371 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
             j = j + 1;
         }
     }
-    vg_n_gout = vg_n_gout + k;
     return k;
+}
+
+// --- transaction gossip in batches, intake off the consensus path ----------------
+//
+// Gossip out. Each transaction the RPC pool turns pending was one channel 6
+// message to every peer: at 10,000 tx/s into four validators each one
+// sealed and wrote 7,500 messages a second to every peer and read and
+// decrypted 22,500, a network poll each, in the streams that carry its
+// votes. node_gossip_tx now appends the transaction to a batch (tag
+// VG_GB_TAG, version 1, then per transaction a u64 LE length and its
+// bytes) that goes out VG_GB_MS after its first transaction (node_idle),
+// when VG_GB_CAP bytes are reached, and before a streamed selection.
+//
+// Intake. A transaction from a peer (a batch's, an older peer's single
+// one, or devp2p's, node_dw_tx) is not admitted where it is read: it is
+// copied to the intake queue (VG_IQ_CAP bytes; one that does not fit is
+// dropped, a peer's copy: the validator it was sent to holds it). The
+// loop drains the queue between its network polls (node_intake, called by
+// drivers/sx_validator.tl only when no message was waiting, or after a
+// burst of them), for about VG_IN_US together with the RPC's requests:
+// each queued transaction is posted to the sender recovery workers
+// (node/propose.tl rcw_*, up to VG_IQ_AHEAD ahead of admission) and
+// admitted (node/rpc_pool.tl's rules) once its worker is done, so the
+// validator's thread does not recover a peer's sender nor wait for one
+// (only a job still not done VG_IQ_WAIT_MS after it was posted is
+// recovered there). A transaction both channel 6 and devp2p bring is
+// queued once (vg_seen), and devp2p does not ask for one queued lately.
+// Before, channel 6 and devp2p admitted each transaction as it was read,
+// its sender recovered on the validator's thread (some 55 us), and the
+// RPC served 16 requests of 100 transactions between two polls.
+const VG_GB_TAG = 0xf6;
+const VG_GB_CAP = 262144;      // a batch's bytes
+const VG_GB_MS = 5;            // a batch waits at most this long
+const VG_IQ_CAP = 16777216;    // the intake queue's bytes (some 100,000 transfers)
+const VG_IQ_AHEAD = 4096;      // queued transactions posted ahead of admission
+const VG_IQ_SELF = 18446744073709551615;  // a record's job: none; a wrap marker's length
+const VG_IN_US = 2000;         // node_intake's budget a call
+var vg_gb: u64;                // the batch going out
+var vg_gbn: u64;               // its bytes (2: empty)
+var vg_gbt: u64;               // the time of its first transaction
+var vg_n_gbout: u64;           // batches sent
+var vg_n_gbin: u64;            // batches received
+var vg_iq: u64;                // the queue: records of a u64 length, a u64 job (position + 1), the hash and the bytes, 8-aligned
+const VG_IQ_HDR = 56;           // length, job, hash, the time it was posted (ms)
+const VG_IQ_WAIT_MS = 50;       // a job not done this long after it was posted is recovered here
+// Hashes queued lately (VG_SEEN slots of a hash's first 8 bytes, the
+// newest one in its slot): a transaction channel 6 and devp2p both bring
+// is queued once, and devp2p does not ask for one that is queued.
+const VG_SEEN = 262144;
+var vg_seen: u64;
+var vg_n_iq_dup: u64;          // not queued: queued lately
+var vg_iq_h: u64;              // admitted up to (byte position)
+var vg_iq_p: u64;              // posted to the workers up to
+var vg_iq_t: u64;              // queued up to
+var vg_iq_n: u64;              // records queued, not admitted
+@capacity(VG_IQ_AHEAD, drop) var vg_iq_np: u64;  // of which posted
+var vg_iq_hi: u64;             // the most bytes queued at once (since the last stats line)
+var vg_n_iq_in: u64;           // queued
+var vg_n_iq_drop: u64;         // dropped: the queue was full
+var vg_n_iq_adm: u64;          // admitted (tried)
+var vg_n_iq_self: u64;         // of which recovered on this thread (no job)
+var vg_n_iq_late: u64;         // of those, their job late
+var vg_in_rpc_max: u64;        // the longest RPC part of a node_intake call (us)
+var vg_n_in_slow: u64;         // node_intake calls over twice their budget
+var vg_in_max: u64;            // the longest node_intake call (us, since the last stats line)
+var vg_in_hot: u64;            // the RPC's busy level at the last node_intake
+var vg_m_in: [u8; 80] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us ";
+
+// Appends transaction p (n bytes) to the batch going out; 1 queued.
+fn node_gossip_tx(p: u64, n: u64) -> u64 {
+    if vg_g_all == 0 && vg_g_n == 0 {
+        return 0;
+    }
+    if n == 0 || n + 10 > VG_GB_CAP {
+        return 0;
+    }
+    if vg_gb == 0 {
+        vg_gb = nd_alloc(VG_GB_CAP);
+        store8(vg_gb, VG_GB_TAG);
+        store8(vg_gb + 1, 1);
+        vg_gbn = 2;
+    }
+    if vg_gbn + 8 + n > VG_GB_CAP {
+        vg_gb_flush();
+    }
+    if vg_gbn == 2 {
+        vg_gbt = sk_now_ms();
+    }
+    store64(vg_gb + vg_gbn, n);
+    mem_copy(vg_gb + vg_gbn + 8, p, n);
+    vg_gbn = vg_gbn + 8 + n;
+    vg_n_gout = vg_n_gout + 1;
+    return 1;
+}
+
+// Sends the batch going out, if it holds a transaction.
+fn vg_gb_flush() -> u64 {
+    if vg_gb == 0 || vg_gbn <= 2 {
+        return 0;
+    }
+    vg_gossip_send(vg_gb, vg_gbn);
+    vg_gbn = 2;
+    vg_n_gbout = vg_n_gbout + 1;
+    return 1;
 }
 
 fn node_tx_in(p: u64, n: u64) -> u64 {
     if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
         return vg_st_in(p, n);
     }
-    vg_n_gin = vg_n_gin + 1;
-    let a = 0;
-    if vr_on == 1 {
-        a = vr_gossip_in(p, n);
-    } else if mp_on == 1 {
-        a = mp_add(p, n);
+    if n >= 2 && load8(p) == VG_GB_TAG && load8(p + 1) == 1 {
+        vg_n_gbin = vg_n_gbin + 1;
+        let q = 2;
+        let a = 0;
+        while q + 8 <= n fuel 1048576 {
+            let m = load64(p + q);
+            if m == 0 || m > n - q - 8 {
+                break;
+            }
+            vg_n_gin = vg_n_gin + 1;
+            a = a + vg_iq_put(p + q + 8, m);
+            q = q + 8 + m;
+        }
+        return a;
     }
-    vg_n_gnew = vg_n_gnew + a;
-    return a;
+    vg_n_gin = vg_n_gin + 1;
+    return vg_iq_put(p, n);
+}
+
+// Queues transaction p (n bytes) from a peer for admission: 1 queued, 0
+// dropped (the queue is full). Without the RPC pool it goes to the
+// mempool at once, as before.
+fn vg_iq_put(p: u64, n: u64) -> u64 {
+    if vr_on == 0 {
+        if mp_on == 1 {
+            return mp_add(p, n);
+        }
+        return 0;
+    }
+    if n == 0 || n > VG_IQ_CAP / 4 {
+        return 0;
+    }
+    if vg_iq == 0 {
+        vg_iq = nd_mmap(VG_IQ_CAP);
+        vg_seen = nd_mmap(8 * VG_SEEN);
+    }
+    keccak256(p, n, bufaddr(vg_iq_hash));
+    let hk = load64(bufaddr(vg_iq_hash));
+    let sl = vg_seen + 8 * (hk % VG_SEEN);
+    if load64(sl) == hk {
+        vg_n_iq_dup = vg_n_iq_dup + 1;
+        return 0;
+    }
+    let sz = VG_IQ_HDR + ((n + 7) & 18446744073709551608);
+    let t = vg_iq_t;
+    let off = t % VG_IQ_CAP;
+    let pad = 0;
+    if off + sz > VG_IQ_CAP {
+        pad = VG_IQ_CAP - off;
+    }
+    if t + pad + sz - vg_iq_h > VG_IQ_CAP {
+        vg_n_iq_drop = vg_n_iq_drop + 1;
+        return 0;
+    }
+    if pad > 0 {
+        store64(vg_iq + off, VG_IQ_SELF);   // the ring's tail is skipped
+        t = t + pad;
+        off = 0;
+    }
+    store64(vg_iq + off, n);
+    store64(vg_iq + off + 8, 0);
+    mem_copy(vg_iq + off + 16, bufaddr(vg_iq_hash), 32);
+    mem_copy(vg_iq + off + VG_IQ_HDR, p, n);
+    store64(sl, hk);
+    vg_iq_t = t + sz;
+    vg_iq_n = vg_iq_n + 1;
+    vg_n_iq_in = vg_n_iq_in + 1;
+    if vg_iq_t - vg_iq_h > vg_iq_hi {
+        vg_iq_hi = vg_iq_t - vg_iq_h;
+    }
+    return 1;
+}
+
+// The ring offset of the record at byte position vg_iq_cur[0], past a
+// wrap marker (vg_iq_cur[0] moved to the record).
+var vg_iq_cur: [u64; 1];
+var vg_iq_hash: [u8; 32];
+fn vg_iq_at() -> u64 {
+    let q = vg_iq_cur[0];
+    let off = q % VG_IQ_CAP;
+    if load64(vg_iq + off) == VG_IQ_SELF {
+        vg_iq_cur[0] = q + (VG_IQ_CAP - off);
+        return 0;
+    }
+    return off;
+}
+
+// 1 when a transaction with hash h32 was queued lately (devp2p's
+// announcements: not asked for again).
+fn vg_iq_seen(h32: u64) -> u64 {
+    if vg_seen == 0 {
+        return 0;
+    }
+    let hk = load64(h32);
+    if load64(vg_seen + 8 * (hk % VG_SEEN)) == hk {
+        return 1;
+    }
+    return 0;
+}
+
+// Posts queued transactions to the recovery workers, up to VG_IQ_AHEAD
+// ahead of admission and while the ring has a free job.
+fn vg_iq_post() -> u64 {
+    if rcw_n == 0 || rcw_ro == 1 {
+        return 0;
+    }
+    while vg_iq_p < vg_iq_t && vg_iq_np < VG_IQ_AHEAD fuel VG_IQ_AHEAD {
+        vg_iq_cur[0] = vg_iq_p;
+        let off = vg_iq_at();
+        let q = vg_iq_cur[0];
+        let n = load64(vg_iq + off);
+        let jp = VG_IQ_SELF;
+        if n <= RCW_PAY {
+            let pos = rcw_post;
+            let j = rcw_job(pos);
+            if pos >= RCW_N && load64(j + 8) != pos - RCW_N + 1 {
+                vt_n_rcw_full = vt_n_rcw_full + 1;
+                return 0;               // no free job: later
+            }
+            store64(j + 8, 0);
+            mem_copy(j + RCW_HDR, vg_iq + off + VG_IQ_HDR, n);
+            store64(j + 16, n);
+            mem_copy(j + 96, vg_iq + off + 16, 32);
+            store64(j, pos + 1);
+            rcw_post = pos + 1;
+            vt_n_rcw_post = vt_n_rcw_post + 1;
+            jp = pos + 1;
+        }
+        store64(vg_iq + off + 8, jp);
+        store64(vg_iq + off + 48, imp_now_ms());
+        vg_iq_p = q + VG_IQ_HDR + ((n + 7) & 18446744073709551608);
+        vg_iq_np = vg_iq_np + 1;
+    }
+    return 0;
+}
+
+// Admits queued transactions whose senders are recovered, until the clock
+// passes end (us) or the next one's worker is not done: the count.
+fn vg_iq_admit(end: u64) -> u64 {
+    let k = 0;
+    while vg_iq_h < vg_iq_t fuel 1048576 {
+        vg_iq_cur[0] = vg_iq_h;
+        let off = vg_iq_at();
+        let q = vg_iq_cur[0];
+        let n = load64(vg_iq + off);
+        let jp = load64(vg_iq + off + 8);
+        if jp == 0 && rcw_n != 0 {
+            return k;                   // not posted yet (no free job)
+        }
+        let posted = 0;
+        if q < vg_iq_p {
+            posted = 1;
+        }
+        let use = 0;
+        if jp != 0 && jp != VG_IQ_SELF {
+            let j = rcw_job(jp - 1);
+            if load64(j) == jp {
+                if load64(j + 8) == jp {
+                    use = jp;
+                } else if imp_now_ms() < load64(vg_iq + off + 48) + VG_IQ_WAIT_MS {
+                    return k;           // its worker is on it
+                } else {
+                    vg_n_iq_late = vg_n_iq_late + 1;
+                }
+            }
+        }
+        if use == 0 {
+            vg_n_iq_self = vg_n_iq_self + 1;
+        }
+        vg_n_gnew = vg_n_gnew + vr_gossip_in_job(vg_iq + off + VG_IQ_HDR, n, use);
+        vg_n_iq_adm = vg_n_iq_adm + 1;
+        vg_iq_h = q + VG_IQ_HDR + ((n + 7) & 18446744073709551608);
+        if vg_iq_p < vg_iq_h {
+            vg_iq_p = vg_iq_h;
+        }
+        vg_iq_n = vg_iq_n - 1;
+        if posted == 1 {
+            vg_iq_np = vg_iq_np - 1;
+        }
+        k = k + 1;
+        if (k & 3) == 0 && imp_now_us() >= end {
+            return k;
+        }
+    }
+    return k;
+}
+
+// Between the validator's network polls when no consensus message waits
+// (drivers/sx_validator.tl): the intake queue and the RPC's requests, for
+// about VG_IN_US (the queue half of it first, the RPC at least one
+// request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
+fn node_intake(now: u64) -> u64 {
+    let t0 = imp_now_us();
+    let end = t0 + VG_IN_US;
+    if vg_iq_n > 0 {
+        vg_iq_post();
+        vg_iq_admit(t0 + VG_IN_US / 2);
+    }
+    let t1 = imp_now_us();
+    vg_in_hot = vr_poll_until(end);
+    if imp_now_us() - t1 > vg_in_rpc_max {
+        vg_in_rpc_max = imp_now_us() - t1;
+    }
+    if vg_iq_n > 0 && imp_now_us() < end {
+        vg_iq_post();
+        vg_iq_admit(end);
+    }
+    vg_iq_post();
+    let d = imp_now_us() - t0;
+    if d > vg_in_max {
+        vg_in_max = d;
+    }
+    if d > 2 * VG_IN_US {
+        vg_n_in_slow = vg_n_in_slow + 1;
+    }
+    return vg_in_hot;
+}
+
+fn vg_in_stats() -> u64 {
+    if vg_n_iq_in + vg_n_gbout + vr_n_req == 0 {
+        return 0;
+    }
+    na_eputs(bufaddr(vg_m_in));
+    na_enum(vg_iq_n);
+    na_eput(47);
+    na_enum(vg_iq_hi);
+    na_eput(47);
+    na_enum(vg_n_iq_in);
+    na_eput(47);
+    na_enum(vg_n_iq_dup);
+    na_eput(47);
+    na_enum(vg_n_iq_drop);
+    na_eput(47);
+    na_enum(vg_n_iq_adm);
+    na_eput(47);
+    na_enum(vg_n_iq_self);
+    na_eput(47);
+    na_enum(vg_n_iq_late);
+    na_eput(47);
+    na_enum(vg_n_gnew);
+    na_eput(47);
+    na_enum(vg_n_gbout);
+    na_eput(47);
+    na_enum(vg_n_gbin);
+    na_eput(47);
+    na_enum(vg_n_in_slow);
+    na_eput(47);
+    na_enum(vg_in_max);
+    na_eput(47);
+    na_enum(vg_in_rpc_max);
+    vg_in_max = 0;
+    vg_in_rpc_max = 0;
+    vg_iq_hi = 0;
+    return 0;
 }
 
 // --- streamed selections (channel 6, tempolang peers only) ------------------------
@@ -1059,7 +1414,9 @@ fn vg_st_send(view: u64) -> u64 {
         i = i + 1;
     }
     vg_n_st_sent = vg_n_st_sent + 1;
-    return node_gossip_tx(b, p - b);
+    // the transactions gossiped before it go first
+    vg_gb_flush();
+    return vg_gossip_send(b, p - b);
 }
 
 fn vg_st_in(p: u64, n: u64) -> u64 {
@@ -1207,7 +1564,7 @@ fn vg_devp2p_line() -> u64 {
 }
 
 fn node_dw_have(h32: u64) -> u64 {
-    if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {
+    if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 || vg_iq_seen(h32) == 1 {
         return 1;
     }
     return vr_pool_has(h32);
@@ -1280,14 +1637,9 @@ fn node_dw_block(h32: u64, num: u64) -> u64 {
     return bs_bl;
 }
 
+// A devp2p peer's transaction: queued for admission as channel 6's are.
 fn node_dw_tx(p: u64, n: u64) -> u64 {
-    if vr_on == 1 {
-        return vr_gossip_in(p, n);
-    }
-    if mp_on == 1 {
-        return mp_add(p, n);
-    }
-    return 0;
+    return vg_iq_put(p, n);
 }
 
 // --- hooks ------------------------------------------------------------------------
@@ -1310,7 +1662,17 @@ fn node_idle(now: u64) -> u64 {
         dw_poll(now);
     }
     vg_st_try();
-    return vr_poll();
+    // the gossip batch going out, once it is VG_GB_MS old
+    if vg_gbn > 2 && now >= vg_gbt + VG_GB_MS {
+        vg_gb_flush();
+    }
+    if vg_iq_n > 0 {
+        return 2;
+    }
+    if vg_gbn > 2 && vg_in_hot == 0 {
+        return 1;
+    }
+    return vg_in_hot;
 }
 
 // 1 when view v's leader is known (the seed of the view before it, or
@@ -1501,7 +1863,7 @@ fn node_certify(digest: u64) -> u64 {
 
 // " w=<unix ms>" (the wall clock) at the end of every P and F line, so a
 // soak's proposals and finalizations line up with the other nodes' logs.
-fn vg_wall() -> u64 {
+@total fn vg_wall() -> u64 {
     put(' ');
     put('w');
     put('=');

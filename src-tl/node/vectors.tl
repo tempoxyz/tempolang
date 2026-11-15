@@ -76,7 +76,7 @@ var hexv_ready: u64;
 // hex16_ok = 0 and get_hex takes those digits one pair at a time.
 var hex16_ok: u64;
 
-fn hex4(x: u64) -> u64 {
+@total fn hex4(x: u64) -> u64 {
     let hi = 0x8080808080808080;
     if (x & hi) != 0 {
         hex16_ok = 0;
@@ -84,8 +84,8 @@ fn hex4(x: u64) -> u64 {
     }
     // per byte, top bit: c >= '0', c <= '9', c >= 'a', c <= 'f' (no byte
     // borrows from its neighbour: every byte is below 0x80)
-    let dig = ((x | hi) - 0x3030303030303030) & (0xb9b9b9b9b9b9b9b9 - x) & hi;
-    let alpha = ((x | hi) - 0x6161616161616161) & (0xe6e6e6e6e6e6e6e6 - x) & hi;
+    let dig = wsub(x | hi, 0x3030303030303030) & wsub(0xb9b9b9b9b9b9b9b9, x) & hi;
+    let alpha = wsub(x | hi, 0x6161616161616161) & wsub(0xe6e6e6e6e6e6e6e6, x) & hi;
     if (dig | alpha) != hi {
         hex16_ok = 0;
         return 0;
@@ -98,7 +98,7 @@ fn hex4(x: u64) -> u64 {
     return (p | (p >> 16)) & 0xffffffff;
 }
 
-fn hex16(x: u64, y: u64) -> u64 {
+@total fn hex16(x: u64, y: u64) -> u64 {
     hex16_ok = 1;
     let a = hex4(x);
     let b = hex4(y);

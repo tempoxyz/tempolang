@@ -156,7 +156,7 @@ fn tn_acct(w: u64) -> u64 {
 fn tn_begin() -> u64 {
     tp_miss = 0;
     setup(FORK_OSAKA, Fork.None);
-    tt_tp_init();
+    tp_init();
     tns_reset();
     tns_on = 1;
     tn_put(sender(), 1, 1000000, 0, 0);
@@ -196,7 +196,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     }
     let r = tx_run();
     if r == 0 {
-        tt_write_back();
+        tp_write_back();
     }
     return r;
 }
@@ -240,7 +240,7 @@ fn tn_vectors() -> u64 {
     sx_touch_j(ei);
     sx_tx_end();
     chk(1202, acct_gone(ei), 1);
-    chk(1203, tt_write_back(), IF_OK);
+    chk(1203, tp_write_back(), IF_OK);
     chk(1204, tn_acct(ea), 0);
     chk(1205, tn_sget(ea, 5), 0);
     chk(1206, acct_gone(ei), 0);
@@ -363,7 +363,7 @@ fn tn_vectors() -> u64 {
     chk(1501, tt_sval(cae), 9);
     tt_swrite(cae, w64(11));
     sx_tx_end();
-    chk(1502, tt_write_back(), IF_OK);
+    chk(1502, tp_write_back(), IF_OK);
     chk(1503, tn_sget(ca, 5), 11);
     tp_miss = 0;                         // fresh addresses: nothing to load
     let round = 0;
@@ -379,7 +379,7 @@ fn tn_vectors() -> u64 {
             maxn = acct_count();
         }
         sx_tx_end();
-        chk(1504, tt_write_back(), IF_OK);
+        chk(1504, tp_write_back(), IF_OK);
         round = round + 1;
     }
     chk(1505, maxn < 65536, 1);
@@ -665,21 +665,21 @@ fn main() -> u64 {
     span_st8(cf, 8, 2, 0);
     sx_tx_begin();
     sx_warm_acct(sx_slot(b));
-    tt_pw_reset();
+    tp_pw_reset();
     tp_pw_addw(a);
     chk(505, tt_aa_access_gas(tg, cf, 4), 2600 + 100 + 100);
     chk(506, tt_aa_access_gas(tg, cf, 4), 300);
-    tt_pw_reset();
+    tp_pw_reset();
     tp_pw_addw(b);
     chk(507, tt_aa_access_gas(tg, cf, 4), 300);
     w_copy(tg + 32, w64(1));         // [A, ecrecover, B, A]: base precompile is prewarmed
-    tt_pw_reset();
+    tp_pw_reset();
     chk(508, tt_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
     w_copy(tg + 32, w64(256));       // P256VERIFY: in the base set from T1C
-    tt_pw_reset();
+    tp_pw_reset();
     chk(509, tt_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
     setup(FORK_OSAKA, Fork.T13);
-    tt_pw_reset();
+    tp_pw_reset();
     chk(510, tt_aa_access_gas(tg, cf, 4), 3 * 2600);
     chk(511, tp_pw_on, 0);
     w_copy(tg + 32, b);
@@ -878,22 +878,22 @@ fn main() -> u64 {
     let zs = wl(0, 0x5e5e0000, 0, 7);
     let za = wl(0, 0xaaaa0000, 0, 5);
     gas_set_fork(FORK_OSAKA, Fork.T14);
-    chk(1510, tt_zone_reads_gas(zs, za, 1), 22600);
-    chk(1511, tt_zone_reads_gas(zs, za, 0), 12600);
-    chk(1512, tt_zone_reads_gas(zs, zs, 1), 12600);
-    chk(1513, tt_zone_reads_gas(zs, wl(0, 0x20c00000, 0, 1), 1), 12600);   // TIP-20
-    chk(1514, tt_zone_reads_gas(zs, w64(1), 1), 12600);                    // ecrecover
-    chk(1515, tt_zone_reads_gas(zs, w64(256), 1), 12600);                  // P256VERIFY
-    chk(1516, tt_zone_reads_gas(zs, wl(0, 0x5ad00000, 0, 1), 1), 12600);   // zone portal id 1
-    chk(1517, tt_zone_reads_gas(zs, wl(0, 0x5ad00000, 0, 0), 1), 22600);   // portal prefix, id 0
-    chk(1518, tt_zone_reads_gas(zs, wl(0, 0x12345678, 0xfdfdfdfdfdfdfdfd, 0xfdfd000000000001), 1), 12600);  // virtual
-    chk(1519, tt_zone_reads_gas(zs, wl(0, 0, 0, 0), 1), 12600);            // zero address
-    chk(1520, tt_zone_reads_gas(zs, wl(0, 0xaacc0000, 0, 0), 1), 12600);   // ConfigurableAccount (T14)
+    chk(1510, tp_zone_reads_gas(zs, za, 1), 22600);
+    chk(1511, tp_zone_reads_gas(zs, za, 0), 12600);
+    chk(1512, tp_zone_reads_gas(zs, zs, 1), 12600);
+    chk(1513, tp_zone_reads_gas(zs, wl(0, 0x20c00000, 0, 1), 1), 12600);   // TIP-20
+    chk(1514, tp_zone_reads_gas(zs, w64(1), 1), 12600);                    // ecrecover
+    chk(1515, tp_zone_reads_gas(zs, w64(256), 1), 12600);                  // P256VERIFY
+    chk(1516, tp_zone_reads_gas(zs, wl(0, 0x5ad00000, 0, 1), 1), 12600);   // zone portal id 1
+    chk(1517, tp_zone_reads_gas(zs, wl(0, 0x5ad00000, 0, 0), 1), 22600);   // portal prefix, id 0
+    chk(1518, tp_zone_reads_gas(zs, wl(0, 0x12345678, 0xfdfdfdfdfdfdfdfd, 0xfdfd000000000001), 1), 12600);  // virtual
+    chk(1519, tp_zone_reads_gas(zs, wl(0, 0, 0, 0), 1), 12600);            // zero address
+    chk(1520, tp_zone_reads_gas(zs, wl(0, 0xaacc0000, 0, 0), 1), 12600);   // ConfigurableAccount (T14)
     gas_set_fork(FORK_OSAKA, Fork.T13);
-    chk(1521, tt_zone_reads_gas(zs, za, 1), 0);
+    chk(1521, tp_zone_reads_gas(zs, za, 1), 0);
     gas_set_zone(0);
     gas_set_fork(FORK_OSAKA, Fork.T14);
-    chk(1528, tt_zone_reads_gas(zs, za, 1), 0);
+    chk(1528, tp_zone_reads_gas(zs, za, 1), 0);
     chk(1507, wadd(wmul(gp(GP_COLD_ACCOUNT), 100000), gp(GP_TX_ACCESS_ADDR)), 2600 * 100000 + 2400);
     // (16) Access lists and authorization lists past tx.tl's old capacity
     // (8192 addresses, 1024 tuples) fit Tempo's 30M tx gas cap (T7+): the
@@ -958,24 +958,8 @@ fn tt_swrite(se: u64, w: u64) -> u64 {
     return sx_sto_write(se - 1, w);
 }
 
-@trusted("tempo.tl's tp_init, not checked yet: sets up its tables once") fn tt_tp_init() -> u64 {
-    return tp_init();
-}
-
-@trusted("tempo.tl's tp_write_back, not checked yet: writes the block's state changes back to the node state") fn tt_write_back() -> u64 {
-    return tp_write_back();
-}
-
 @trusted("tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags") fn tt_aa_access_gas(targets: u64, creates: u64, n: u64) -> u64 {
     return tp_aa_access_gas(targets, creates, n);
-}
-
-@trusted("tempo.tl's tp_pw_reset, not checked yet: empties and arms the prewarm set") fn tt_pw_reset() -> u64 {
-    return tp_pw_reset();
-}
-
-@trusted("tempo.tl's tp_zone_reads_gas, not checked yet: a zone tx's commitment read gas") fn tt_zone_reads_gas(sender: u64, to: u64, has_to: u64) -> u64 {
-    return tp_zone_reads_gas(sender, to, has_to);
 }
 
 @trusted("evm.tl's ev_create2_addr, not checked yet: the CREATE2 address of sender, salt and init[0..n] into word d") fn tt_ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {

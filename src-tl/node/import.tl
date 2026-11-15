@@ -806,6 +806,15 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         if_logs = imp_nologs;
         if_logs_len = 1;
     }
+    let typ = 256;
+    if TxType(po[t]) != TxType.Legacy {
+        typ = po[t];
+    }
+    if imp_rq_on == 1 {
+        imp_px_rt = 0;
+        imp_px_rb = 0;
+        return imp_rq_put(typ, cum);
+    }
     let i = 0;
     if imp_px_rt != 0 {
         // the worker's bloom and RLP after the cumulative gas (imp_px_bloom)
@@ -839,36 +848,119 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     if imp_px_rb != 0 {
         mem_copy(imp_rbloom, imp_px_rb, 256);    // the worker's (imp_px_bloom)
         imp_px_rb = 0;
-    } else {
+        return imp_receipt_enc(typ, k, if_success, cum, if_logs, if_logs_len, imp_bloom, 0);
+    }
+    return imp_receipt_enc(typ, k, if_success, cum, if_logs, if_logs_len, imp_bloom, 1);
+}
+
+// Receipt k (typ: its 2718 type byte, 256 legacy; status ok, cumulative gas
+// cum, RLP log list logs of ll bytes) into the open trie, its bloom ORed
+// into bloom; with lb 0 its bloom is already in imp_rbloom.
+fn imp_receipt_enc(typ: u64, k: u64, ok: u64, cum: u64, logs: u64, ll: u64, bloom: u64, lb: u64) -> u64 {
+    let i = 0;
+    if lb == 1 {
         while i < 256 fuel 32 {
             store64(imp_rbloom + i, 0);
             i = i + 8;
         }
-        if imp_logs_bloom(imp_rbloom, if_logs, if_logs + if_logs_len) != 0 {
+        if imp_logs_bloom(imp_rbloom, logs, logs + ll) != 0 {
             return E_BLOOM;
         }
     }
     i = 0;
     while i < 256 fuel 32 {
-        store64(imp_bloom + i, load64(imp_bloom + i) | load64(imp_rbloom + i));
+        store64(bloom + i, load64(bloom + i) | load64(imp_rbloom + i));
         i = i + 8;
     }
     enc_init();
     enc_u64(k);
     let kl = wp;
-    if TxType(po[t]) != TxType.Legacy {
-        enc_byte(po[t]);
+    if typ < 256 {
+        enc_byte(typ);
     }
     let s = enc_list_begin();
-    enc_u64(if_success);
+    enc_u64(ok);
     enc_u64(cum);
     enc_str(imp_rbloom, 256);
-    enc_copy(if_logs, if_logs_len);
+    enc_copy(logs, ll);
     enc_list_end(s);
     if trie_put(wb, kl, wb + kl, wp - kl) != IF_OK {
         return U_TRIE;
     }
     return 0;
+}
+
+// Receipts checked by the roots verifier (store/trie_async.tl, set with
+// its D line or TL_PARX's): imp_receipt_put stages each block's receipts
+// here instead of hashing them, and drivers/node_follow.tl ships them with
+// the block's state records; the verifier builds the receipts trie and the
+// bloom and compares both with the header's. The committer then neither
+// encodes, hashes nor blooms a receipt. Entries: type (256 legacy), status,
+// cumulative gas, log list bytes, the log list (8-aligned).
+const IMP_RQ_CAP = 268435456;   // a block's entries (virtual; touched as used)
+var imp_rq: u64;
+var imp_rq_on: u64;          // this block's receipts are staged (imp_rq, not building)
+var imp_rq_dis: u64;         // TL_DRCPT (default 1; imp_px_init): 0 keeps the receipts on the committer
+var imp_rq_k: [u8; 16] = "TL_DRCPT=";
+var imp_rq_buf: u64;
+var imp_rq_n: u64;           // bytes this block
+var imp_rq_cnt: u64;         // receipts this block
+
+fn imp_rq_put(typ: u64, cum: u64) -> u64 {
+    let need = 32 + (if_logs_len + 7) / 8 * 8;
+    if imp_rq_n + need > IMP_RQ_CAP {
+        return U_TRIE;
+    }
+    let e = imp_rq_buf + imp_rq_n;
+    store64(e, typ);
+    store64(e + 8, if_success);
+    store64(e + 16, cum);
+    store64(e + 24, if_logs_len);
+    mem_copy(e + 32, if_logs, if_logs_len);
+    imp_rq_n = imp_rq_n + need;
+    imp_rq_cnt = imp_rq_cnt + 1;
+    return 0;
+}
+
+// Turns the staging on (the verifier runs) unless TL_DRCPT=0: 1 when it is.
+fn imp_rq_start() -> u64 {
+    if imp_rq_dis == 0 {
+        return 0;
+    }
+    if imp_rq_buf == 0 {
+        imp_rq_buf = mmap(IMP_RQ_CAP);
+    }
+    imp_rq = 1;
+    imp_rq_n = 0;
+    imp_rq_cnt = 0;
+    return 1;
+}
+
+// The verifier: the receipts root and bloom of cnt entries at p into
+// root32 and bloom (256): 0, else an error.
+fn imp_rq_roots(p: u64, cnt: u64, root32: u64, bloom: u64) -> u64 {
+    let i = 0;
+    while i < 256 fuel 32 {
+        store64(bloom + i, 0);
+        i = i + 8;
+    }
+    if trie_begin() != IF_OK {
+        return U_TRIE;
+    }
+    let k = 0;
+    let e = 0;
+    while k < cnt fuel 1048576 {
+        let ll = load64(p + 24);
+        if e == 0 {
+            e = imp_receipt_enc(load64(p), k, load64(p + 8), load64(p + 16), p + 32, ll, bloom, 1);
+        }
+        p = p + 32 + (ll + 7) / 8 * 8;
+        k = k + 1;
+    }
+    if trie_root(root32) != IF_OK {
+        return U_TRIE;
+    }
+    return e;
 }
 
 
@@ -911,9 +1003,12 @@ fn imp_keep_tx(k: u64) -> u64 {
 // (chainspec SYSTEM_TX_ADDRESSES); from T4 there are none.
 
 // y parity of a legacy v (27/28 or EIP-155 35 + 2 chain + parity); 2 = bad.
-fn imp_lg_parity(v: u64) -> u64 {
-    if v == 27 || v == 28 {
-        return v - 27;
+@total fn imp_lg_parity(v: u64) -> u64 {
+    if v == 27 {
+        return 0;
+    }
+    if v == 28 {
+        return 1;
     }
     if v >= 35 {
         return (v - 35) % 2;
@@ -1167,8 +1262,15 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
 
 // tip20.rs is_static_call: the selector, then exactly size bytes of static
 // arguments and at most maxtr trailing bytes.
-fn imp_static_call(p: u64, n: u64, sel: u64, size: u64, maxtr: u64) -> u64 {
-    if n < 4 + size || n - 4 - size > maxtr {
+@total @span(p, 4) fn imp_static_call(p: u64, n: u64, sel: u64, size: u64, maxtr: u64) -> u64 {
+    if n < 4 {
+        return 0;
+    }
+    let m = n - 4;
+    if m < size {
+        return 0;
+    }
+    if m - size > maxtr {
         return 0;
     }
     if imp_sel(p) != sel {
@@ -1178,7 +1280,7 @@ fn imp_static_call(p: u64, n: u64, sel: u64, size: u64, maxtr: u64) -> u64 {
 }
 
 // ITIP20Calls::is_payment (PaymentSlotsKind::from_calldata).
-fn imp_tip20_payment(p: u64, n: u64, maxtr: u64) -> u64 {
+@total @span(p, 4) fn imp_tip20_payment(p: u64, n: u64, maxtr: u64) -> u64 {
     if n < 4 {
         return 0;
     }
@@ -1698,7 +1800,7 @@ fn imp_execute(blk: u64) -> u64 {
 // Per tx header (PX_HDR bytes): state (0 pending, 1 record, 2 run here,
 // 3 sender failed), record offset, record length, sender recovered, sender.
 const PX_HDR = 72;
-const PX_WREG = 67108864;
+const PX_WREG = 268435456;
 const PX_MAXW = 16;
 const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
@@ -1763,6 +1865,15 @@ var imp_px_bad: u64;        // committer: a worker of this block stopped short
 var imp_px_ndiv: u64;       // workers that left (summed over blocks)
 var imp_px_ht: u64;         // worker: sender table of the assignment
 var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
+// Conflict groups a pipelined selector chose (drivers/node_build.tl): the
+// caller sets imp_px_gid (per tx of the next block, the index of its
+// group's first tx) and imp_px_gn to the block's length; imp_execute1
+// takes them for that block only (imp_px_gok), and the workers' assignment
+// then sends each group whole to one worker instead of each sender.
+var imp_px_gid: u64;        // IMP_MAX_TX x 8
+var imp_px_gn: u64;
+var imp_px_gok: u64;
+var imp_px_wk: u64;         // worker: each tx's worker (IMP_MAX_TX x 8)
 var imp_px_lbl2: [u8; 16] = " par_div=";
 var imp_px_lbl3: [u8; 16] = " par_fast=";
 // Sharded commit (imp_px_shard): once every worker ran its txs, each lists
@@ -1953,6 +2064,49 @@ var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
 var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
 
+// par_ahead.tl pax_owner: the word a TL_PARX transaction's owner is taken
+// from (s, its sender's first 8 bytes, but for a 0x76 transaction on a
+// 2D nonce: a lone TIP-20 transfer or mint's recipient, else s xor its
+// nonce key).
+fn imp_px_owner(t: u64, s: u64) -> u64 {
+    if TxType(po[t]) != TxType.Tempo {
+        return s;
+    }
+    let c = pv[t];
+    let nk = fld(c, T_NONCE_KEY);
+    let n = pl[nk];
+    if n == 0 || n > 32 {
+        return s;
+    }
+    let x = 0;
+    let ff = 1;
+    let i = 0;
+    while i < n fuel 32 {
+        let b = load8(po[nk] + i);
+        if b != 255 {
+            ff = 0;
+        }
+        x = x ^ (b << (8 * (i % 8)));
+        i = i + 1;
+    }
+    if ff == 1 && n == 32 {
+        return s;
+    }
+    let cs = fld(c, 4);
+    if pl[cs] == 1 {
+        let call = pv[cs];
+        let inp = fld(call, 2);
+        if imp_to_tip20(fld(call, 0)) == 1 && pl[inp] >= 68 {
+            let q = po[inp];
+            let sel = (load8(q) << 24) | (load8(q + 1) << 16) | (load8(q + 2) << 8) | load8(q + 3);
+            if sel == 0x40c10f19 || sel == 0xa9059cbb || sel == 0x95777d59 || sel == 0xe44f0b12 {
+                return load64(q + 16);
+            }
+        }
+    }
+    return s ^ x;
+}
+
 // The decimal value of environment entry key (klen bytes with its '=') in
 // e[0..n), or def.
 fn imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
@@ -2005,6 +2159,7 @@ fn imp_px_init() -> u64 {
     imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
     imp_px_nofk = imp_px_getenv(b, n, bufaddr(imp_px_k8), 14, 0);
+    imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
     }
@@ -2017,6 +2172,8 @@ fn imp_px_init() -> u64 {
         w = PX_MAXW;
     }
     imp_px_need = arena_alloc(IMP_MAX_TX);
+    imp_px_gid = arena_alloc(8 * IMP_MAX_TX);
+    imp_px_wk = arena_alloc(8 * IMP_MAX_TX);
     if w == 0 {
         return 0;
     }
@@ -2046,6 +2203,24 @@ fn imp_px_init() -> u64 {
 // it, in order): the worker of the sender's first tx, else the one with
 // the fewest txs so far (the lowest index among equals).
 fn imp_px_assign(k: u64) -> u64 {
+    if imp_px_gok == 1 {
+        let g = load64(imp_px_gid + 8 * k);
+        let gw = 0;
+        if g < k {
+            gw = load64(imp_px_wk + 8 * g);
+        } else {
+            let v = 1;
+            while v < imp_px_w fuel PX_MAXW {
+                if imp_px_cnt[v] < imp_px_cnt[gw] {
+                    gw = v;
+                }
+                v = v + 1;
+            }
+        }
+        store64(imp_px_wk + 8 * k, gw);
+        imp_px_cnt[gw] = imp_px_cnt[gw] + 1;
+        return gw;
+    }
     let s = imp_senders + k * 32;
     let x = wmul(load64(s) ^ load64(s + 8) ^ load64(s + 12), 11400714819323198485);
     let i = x >> 47;
@@ -2790,6 +2965,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let txs = fld(blk, B_TXS);
     let n = pl[txs];
     imp_exec_reached = 0;
+    imp_rq_on = 0;
     imp_gas_sum = 0;
     hd_hx_n = 0;
     let hinted = 0;
@@ -2800,6 +2976,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if hinted == 1 && imp_hx_n == n {
         hx = 1;
     }
+    imp_px_gok = 0;
+    if hinted == 1 && imp_px_gn == n && imp_px_gid != 0 {
+        imp_px_gok = 1;
+    }
+    imp_px_gn = 0;
     imp_hint_n = 0;
     imp_hx_n = 0;
     imp_kept_n = 0;
@@ -2927,10 +3108,17 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         store8(imp_bloom + i, 0);
         i = i + 1;
     }
-    if trie_begin() != IF_OK {
-        return U_TRIE;
+    imp_rq_on = 0;
+    if imp_rq == 1 && imp_build == 0 {
+        imp_rq_on = 1;
+        imp_rq_n = 0;
+        imp_rq_cnt = 0;
+    } else {
+        if trie_begin() != IF_OK {
+            return U_TRIE;
+        }
+        imp_trie_open = 1;
     }
-    imp_trie_open = 1;
     imp_lanes_begin(hdr);
     if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
@@ -3108,15 +3296,17 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
         return E_GAS_SUM;
     }
-    imp_trie_open = 0;
-    if trie_root(imp_root) != IF_OK {
-        return U_TRIE;
-    }
-    if mem_eq(imp_root, po[fld(inner, I_RECEIPTS_ROOT)], 32) == 0 {
-        return E_RECEIPTS_ROOT;
-    }
-    if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 0 {
-        return E_BLOOM;
+    if imp_rq_on == 0 {
+        imp_trie_open = 0;
+        if trie_root(imp_root) != IF_OK {
+            return U_TRIE;
+        }
+        if mem_eq(imp_root, po[fld(inner, I_RECEIPTS_ROOT)], 32) == 0 {
+            return E_RECEIPTS_ROOT;
+        }
+        if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 0 {
+            return E_BLOOM;
+        }
     }
     if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
         imp_root_deferred = 1;
