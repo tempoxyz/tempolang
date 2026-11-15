@@ -109,7 +109,9 @@ const SF_NONE = 18446744073709551615;
 const SF_MAXE = 1048576;
 const SF_LOG = 1048576;
 const SF_REL = 65536;
-const SF_IJ = 4096;          // if-join entries over all open ifs
+const SF_IJ = 4096;          // if-join entries over all open ifs and loops
+const SF_LW_BUDGET = 65536;  // tokens a function's loop joins may walk quietly
+const SF_LW_PASSES = 8;      // quiet body walks for a loop's invariant
 const SF_PM = 65536;
 const SF_VIO = 4096;
 const SF_FN = 65536;
@@ -282,6 +284,8 @@ var sf_ifdv: u64;
 // sf_inscc (an SCC id + 1) costs calls inside it as 1, and sf_kmode counts
 // only those calls (the fan-out), so sf_unit, a statement's own step, is 0.
 var sf_quiet: u64;
+// Tokens the current function's loop joins may still walk quietly.
+var sf_lwb: u64;
 // The + being checked stays inside a region (tl0c/region.tl).
 var sf_rgok: u64;
 var sf_inscc: u64;
@@ -3694,6 +3698,109 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64) -> u64 {
     return ok;
 }
 
+// A high bound hi that moved, widened: the least T - 1 or T >= hi over
+// the numbers and consts T of the loop condition (tokens cs..ce), else
+// the type's top.
+fn sf_lw_up(hi: u64, cs: u64, ce: u64) -> u64 {
+    let best = T0_U64_MAX;
+    let t = cs;
+    while t < ce fuel MAX_TOK {
+        let v = 0;
+        let has = 0;
+        if tok_kind[t] == TK_NUM {
+            v = tok_val[t];
+            has = 1;
+        } else if tok_kind[t] == TK_IDENT && cn_def[tok_val[t]] {
+            v = cn_val[tok_val[t]];
+            has = 1;
+        }
+        if has {
+            if v > 0 && v - 1 >= hi && v - 1 < best {
+                best = v - 1;
+            }
+            if v >= hi && v < best {
+                best = v;
+            }
+        }
+        t = t + 1;
+    }
+    return best;
+}
+
+// The loop invariant of the locals a while body assigns (join entries
+// b..b+k, holding their intervals on entry): walk the condition and the
+// body quietly from the candidate, widen each bound that the body's end
+// moves past (a low bound to 0, a high one by sf_lw_up), until the end
+// lies inside the candidate (1) or the passes or the function's budget
+// (SF_LW_BUDGET tokens, which keeps deep nests linear) run out (0, no
+// facts). Loops with break or continue, and walks already quiet (a
+// @rec cycle's re-walks, infer's), keep the havoc alone.
+fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64) -> u64 {
+    let pass = 0;
+    while pass < SF_LW_PASSES fuel SF_LW_PASSES {
+        if be - cs > sf_lwb {
+            return 0;
+        }
+        sf_lwb = sf_lwb - (be - cs);
+        let t0 = tp;
+        let m = sf_nlg;
+        let rm = sf_nrl;
+        let lx = sf_lastx;
+        let ec = sf_ecost;
+        let ijn = sf_ijn;
+        sf_quiet = 1;
+        sf_havoc(st, be + 1);
+        if sf_has_call(cs, be) {
+            sf_gh();
+        }
+        sf_ij_put(b, k);
+        tp = cs;
+        sf_ecost = 0;
+        sf_val(sf_expr(1));
+        sf_assume(cs, ce, 1);
+        tp = bs;
+        sf_block();
+        let moved = 0;
+        if sf_lastx == 0 {
+            let i = b;
+            while i < b + k fuel SF_IJ {
+                let x = sf_ijx[i];
+                if x != 0 && sf_ijany[i] != 0 {
+                    let lo = 0;
+                    let hi = T0_U64_MAX;
+                    if sf_loc[x] != 0 {
+                        lo = sf_vlo[x];
+                        hi = sf_vhi[x];
+                    }
+                    if lo <= hi {
+                        if lo < sf_ijlo[i] {
+                            moved = 1;
+                            sf_ijlo[i] = 0;
+                        }
+                        if hi > sf_ijhi[i] {
+                            moved = 1;
+                            sf_ijhi[i] = sf_lw_up(hi, cs, ce);
+                        }
+                    }
+                }
+                i = i + 1;
+            }
+        }
+        sf_undo(m);
+        sf_nrl = rm;
+        sf_lastx = lx;
+        sf_ecost = ec;
+        sf_ijn = ijn;
+        tp = t0;
+        sf_quiet = 0;
+        if moved == 0 {
+            return 1;
+        }
+        pass = pass + 1;
+    }
+    return 0;
+}
+
 // After "while": cond "fuel" (number | const) block.
 fn sf_while() -> u64 {
     t0_deep();
@@ -3713,6 +3820,15 @@ fn sf_while() -> u64 {
     }
     let bs = ce + 2;
     let be = sf_match(bs);
+    let b = sf_ijn;
+    let kj = 0;
+    if sf_quiet == 0 && sf_has_kw(bs, be, S_BREAK) == 0 && sf_has_kw(bs, be, S_CONTINUE) == 0 {
+        kj = sf_ij_push(st, be + 1);
+        sf_ij_take(b, kj);
+        if kj != 0 && sf_lw_fix(st, cs, ce, bs, be, b, kj) == 0 {
+            kj = 0;
+        }
+    }
     // The locals the body assigns, and their intervals on entry.
     let w0 = sf_nwx;
     let t = bs;
@@ -3774,6 +3890,8 @@ fn sf_while() -> u64 {
         }
     }
     sf_nwx = w0;
+    sf_ij_put(b, kj);
+    sf_ijn = b;
     let m = sf_nlg;
     let rm = sf_nrl;
     sf_ecost = 0;
@@ -3816,6 +3934,7 @@ fn sf_walk(i: u64) -> u64 {
     sf_crec = 0;
     sf_nlg = 0;
     sf_ijn = 0;
+    sf_lwb = SF_LW_BUDGET;
     sf_nrl = 0;
     sf_npm = 0;
     sf_ngl = 0;

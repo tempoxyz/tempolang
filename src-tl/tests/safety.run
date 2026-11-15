@@ -128,6 +128,12 @@ build0 < tests/safety/ok_if_join.tl
 check0 < tests/safety/ok_if_join.tl => tests/safety/ok_if_join.report
 !1 build0 < tests/safety/reject_if_join.tl => tests/safety/reject_if_join.out
 !1 check0 < tests/safety/reject_if_join.tl => tests/safety/reject_if_join.report
+build0 < tests/safety/ok_loop_join.tl
+check0 < tests/safety/ok_loop_join.tl => tests/safety/ok_loop_join.report
+!1 build0 < tests/safety/reject_loop_join.tl => tests/safety/reject_loop_join.out
+!1 check0 < tests/safety/reject_loop_join.tl => tests/safety/reject_loop_join.report
+!1 build0 < tests/safety/reject_loop_widen.tl => tests/safety/reject_loop_widen.out
+!1 check0 < tests/safety/reject_loop_widen.tl => tests/safety/reject_loop_widen.report
 !1 build0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.out
 !1 check0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.report
 build0 < tests/safety/ok_pre.tl
