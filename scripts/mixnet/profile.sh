@@ -10,7 +10,8 @@
 #                        profile's flags (consensus flags on validators,
 #                        those with --consensus.signing-key; txpool flags on
 #                        every node), any other subcommand unchanged
-#   <dir>/profile.env    TEMPO_BIN (the wrapper) and TL_PAR for the shell
+#   <dir>/profile.env    TEMPO_BIN (the wrapper), TL_PAR and TL_BLOCK_MS
+#                        (BLOCK_MS: the tl validators' cadence) for the shell
 #                        that runs up.sh or ramp.sh: ". <dir>/profile.env"
 # Every block keeps its parent's gas limit in tempo (no --builder.gaslimit)
 # and in tl (node/propose.tl, node/import.tl), so the genesis value holds
@@ -59,5 +60,5 @@ for a in "\$@"; do [ "\$a" != --consensus.signing-key ] || v="$V"; done
 exec "\$REAL" node "\$@"$A \$v
 EOF
 chmod +x "$W.new"; mv "$W.new" "$W"
-{ echo "export TEMPO_BIN=$W"; [ -z "$TL_PAR" ] || echo "export TL_PAR=$TL_PAR"; } > "$L/profile.env"
+{ echo "export TEMPO_BIN=$W"; [ -z "$TL_PAR" ] || echo "export TL_PAR=$TL_PAR"; [ -z "$BLOCK_MS" ] || echo "export TL_BLOCK_MS=$BLOCK_MS"; } > "$L/profile.env"
 echo "profile $P gasLimit=$gl ($GAS_LIMIT) validator flags:${V:- none} node flags:${A:- none}${TL_PAR:+ TL_PAR=$TL_PAR}"
