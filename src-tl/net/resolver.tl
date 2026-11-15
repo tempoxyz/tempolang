@@ -1242,7 +1242,7 @@ fn rv_bf_check(m: u64) -> u64 {
     pp_pos = off;
     let f = 0;
     while f < 3 fuel 3 {
-        pp_varint(m, end, 64);
+        pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
         if pp_err == 1 {
             return 0;
         }
@@ -2010,15 +2010,15 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
         return 0;
     }
     pp_pos = off;
-    let ep = pp_varint(m, end, 64);
+    let ep = pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
-    let v = pp_varint(m, end, 64);
+    let v = pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
-    pp_varint(m, end, 64);
+    pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
