@@ -3463,6 +3463,26 @@ interleaved, median of 3 rounds on a loaded 5-core Hand (load 16 to 52):
 sequential 648 and 603 (282 to 658, noise), 2 cores 855 and 932, 4 cores
 802 and 952 (954 waiting for records); every block all_ok.
 
+Placement (par_ahead.tl pax_place; TL_PARX_PIN=0 turns it off). Past about
+8 cores every transaction is a replayed record, so the committer alone sets
+the pace, and on a 48-thread box (24 cores, two SMT threads each) 47 workers
+ran at 1,260 Mgas/s against 1,890 with 23 on 24 cores: a worker on the
+committer's SMT sibling takes a share of its core, and each worker, idle or
+not, spun on sched_yield and copied the state page by page as it replayed
+the whole write log. So the first CPU the process may run on is the
+committer's and its siblings take no worker; each worker is pinned to the
+first thread of another core in the committer's package (TL_PARX_SMT=1
+lets them take the other threads too), TL_PARX is capped at those cores,
+and the committer may run on its own core and the cores no worker is on.
+A waiting worker yields 64 times, then sleeps 50 us between looks; the
+committer still spins for its records. The summary gains parx_workers (the
+workers placed). Unplaced, a worker count is capped at the CPUs less one.
+Moderato blocks 350001-353000 on the 5-core Hand, replay Mgas/s, main
+against this, interleaved, median of 3 rounds, every block all_ok:
+TL_PARX=12 (12 workers on 5 CPUs, the box's crowded cores in small) 1,222
+against 1,841 (4 workers placed), and 1,494 with TL_PARX_PIN=0 (12
+workers, the naps alone); TL_PARX=4 1,690 against 1,812.
+
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
 once all of them ran their transactions, lists the keys its records wrote
