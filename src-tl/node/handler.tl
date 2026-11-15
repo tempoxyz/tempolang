@@ -1373,8 +1373,12 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     let nu = hd_nunsup;
     if_txquiet = 1;
     px_begin(rec + 32, cap - 4096);
+    px_rok = 0;
     let r = exec_tx(tx, sender, env);
     let n = px_end();
+    if r == IF_OK {
+        px_rok = 1;              // its writes are in this worker's state, recorded or not
+    }
     if n == 0 || r != IF_OK || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
         return 0;
     }
@@ -1385,6 +1389,7 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if lo + 16 + if_logs_len > cap {
         return 0;
     }
+    px_rok = 0;
     store64(rec, r);
     store64(rec + 8, if_success);
     store64(rec + 16, if_gas_used);
@@ -1927,6 +1932,8 @@ fn px_bw_putw(kind: u64, a20: u64, k32: u64, v: u64, wr: u64) -> u64 {
 }
 
 fn px_bw_flush() -> u64 {
+    let oc = px_ocur;
+    px_ocur = 0;                 // earlier records' writes: the committer's (exec_par_onote)
     let j = 0;
     while j < px_bwn fuel PX_BWMAX {
         let e = px_bw + PX_BWE * j;
@@ -1939,6 +1946,7 @@ fn px_bw_flush() -> u64 {
     }
     px_bw_clear();
     px_dirty = 1;
+    px_ocur = oc;
     return 0;
 }
 
@@ -1975,6 +1983,8 @@ fn px_fd_on(a20: u64) -> u64 {
 }
 
 fn px_fd_flush() -> u64 {
+    let oc = px_ocur;
+    px_ocur = 0;                 // delta-window sums: the committer's (exec_par_onote)
     let j = 0;
     while j < px_fdn fuel PX_FDMAX {
         let e = px_fd + 96 * j;
@@ -1983,6 +1993,7 @@ fn px_fd_flush() -> u64 {
     }
     px_fdn = 0;
     px_dirty = 1;
+    px_ocur = oc;
     return 0;
 }
 var px_dirty: u64;    // a replay wrote the node behind exec's caches
@@ -2197,6 +2208,242 @@ var px_canary: u64;   // TL_PAR_CANARY: 1 replays every record unchecked, 2 prin
     return 0;
 }
 
+// ---- window owners (TL_PARX_OWN, default 1; node/import.tl imp_px_exec) ----
+// Under TL_PARX a worker runs window g's transactions over the committer's
+// state at g's start (it followed g - 1's log to its end first, or forked
+// there) plus its own records' writes, in order. So a record's read of a
+// key nothing wrote since g started, or whose last write was a record of
+// the same worker taken as recorded, answers what the worker saw, and its
+// check can go. The committer notes the last writer of every key it writes
+// in the window (exec/par_ahead.tl's log hooks see every node write): w + 1
+// for a record of worker w, PX_OFOR for anything else (its own runs, system
+// transactions, block writes, delta-window slots, the deferred writes). A
+// record the committer refuses, and a late transaction a worker ran anyway,
+// leave their writes in that worker's state only: their keys are noted
+// PX_OFOR (exec_par_ofore); a worker that ran a transaction with writes and
+// no record checks every read until the window ends (import.tl
+// imp_po_taint). Keys are 56 bits of px_wh's hash (two keys sharing them
+// would share a writer: about 1 in 10^5 windows of a million keys, and the
+// roots verifier would still catch the block); a full table, or a window
+// log that cannot be followed, turns the skips off until the next window.
+const PX_ON = 2097152;        // entries (a power of 2)
+const PX_OMAX = 1572864;      // 3/4: then every read is checked
+const PX_OFOR = 255;          // writer: the committer
+const PX_OKEY = 18446744073709551360;   // an entry's key bits: all but the low byte, its writer
+@range(140737488355328) var px_ot: u64;    // entries: key hash bits | last writer (0: empty)
+@capacity(PX_OMAX, drop) var px_onn: u64;
+var px_odn: u64;              // 1: a destruction was noted this window (a slot read looks at it)
+var px_oon: u64;              // 1: this window's notes hold
+var px_ocur: u64;             // writer of the node writes now (0: the committer)
+var px_ow: u64;               // the record being taken: its worker + 1 (0: check every read)
+var px_omode: u64;            // TL_PARX_OWN: 0 off, 1 on, 2 canary (every plain read skipped)
+var px_oskip: u64;            // reads not checked (exec_par_ostat 0)
+var px_ochk: u64;             // reads checked under TL_PARX (1)
+var px_ooff: u64;             // windows whose notes went off (2)
+var px_rok: u64;              // worker: the last exec_par_run ran with writes and gave no record
+
+@total fn exec_par_omode(m: u64) -> u64 {
+    px_omode = m;
+    return 0;
+}
+
+@total fn exec_par_ostat(i: u64) -> u64 {
+    if i == 0 {
+        return px_oskip;
+    }
+    if i == 1 {
+        return px_ochk;
+    }
+    return px_ooff;
+}
+
+@total fn exec_par_rok() -> u64 {
+    return px_rok;
+}
+
+// The committer starts a window's notes (on 1 with TL_PARX_OWN) or keeps
+// none (0).
+fn exec_par_oclear(on: u64) -> u64 {
+    if on == 1 && px_ot == 0 {
+        px_ot = arena_alloc(8 * PX_ON);
+        px_onn = 0;
+    }
+    if px_onn != 0 {
+        let z = 0;
+        while z < PX_ON fuel PX_ON {
+            span_st64(px_ot, PX_ON, z, 0);
+            z = z + 1;
+        }
+    }
+    px_onn = 0;
+    px_odn = 0;
+    px_oon = 0;
+    if on == 1 && px_omode != 0 {
+        px_oon = 1;
+    }
+    px_ocur = 0;
+    px_ow = 0;
+    return 0;
+}
+
+// Notes off for the rest of the window (a full table, a log the workers
+// cannot follow).
+@total fn exec_par_ooff() -> u64 {
+    if px_oon == 1 && px_ooff < 4294967296 {
+        px_ooff = px_ooff + 1;
+    }
+    px_oon = 0;
+    px_ow = 0;
+    return 0;
+}
+
+// One 8-byte entry per key (one cache line a probe): the hash's high 56
+// bits, nonzero, and the writer in the low byte.
+fn px_oput(h: u64, o: u64) -> u64 {
+    let kp = (h | 256) & PX_OKEY;
+    let i = (h >> 8) & (PX_ON - 1);
+    let n = 0;
+    while n < PX_ON fuel PX_ON {
+        let e = span_ld64(px_ot, PX_ON, i);
+        if (e & PX_OKEY) == kp {
+            span_st64(px_ot, PX_ON, i, kp | (o & 255));
+            return 0;
+        }
+        if e == 0 {
+            if px_onn >= PX_OMAX {
+                return exec_par_ooff();
+            }
+            span_st64(px_ot, PX_ON, i, kp | (o & 255));
+            px_onn = px_onn + 1;
+            return 0;
+        }
+        i = (i + 1) & (PX_ON - 1);
+        n = n + 1;
+    }
+    return exec_par_ooff();
+}
+
+// 1 when the key hash h's last writer is neither nobody nor w1
+fn px_oother(h: u64, w1: u64) -> u64 {
+    let kp = (h | 256) & PX_OKEY;
+    let i = (h >> 8) & (PX_ON - 1);
+    let n = 0;
+    while n < PX_ON fuel PX_ON {
+        let e = span_ld64(px_ot, PX_ON, i);
+        if e == 0 {
+            return 0;
+        }
+        if (e & PX_OKEY) == kp {
+            if (e & 255) == w1 {
+                return 0;
+            }
+            return 1;
+        }
+        i = (i + 1) & (PX_ON - 1);
+        n = n + 1;
+    }
+    return 1;
+}
+
+// The committer's node write (par_ahead.tl pax_lg_*), tagged as px_wnote:
+// a slot (k32 nonzero), else what 0 the account's fields or code, 1 its
+// destruction, 2 its config commitment.
+@pre(a20 < TP_ADDR_MAX) fn exec_par_onote(a20: u64, k32: u64, what: u64) -> u64 {
+    if px_oon == 0 {
+        return 0;
+    }
+    let o = px_ocur;
+    if o == 0 {
+        o = PX_OFOR;
+    }
+    if k32 != 0 {
+        px_oput(px_wh(a20, k32, 3), o);
+        px_oput(px_wh(a20, 0, 4), o);
+        return 0;
+    }
+    if what == 2 {
+        px_oput(px_wh(a20, 0, 5), o);
+        return 0;
+    }
+    px_oput(px_wh(a20, 0, 1), o);
+    if what == 1 {
+        px_odn = 1;
+        px_oput(px_wh(a20, 0, 2), o);
+        px_oput(px_wh(a20, 0, 4), o);
+        px_oput(px_wh(a20, 0, 5), o);
+    }
+    return 0;
+}
+
+// 1 when a read of worker w1 - 1's record must be checked (px_wread's kinds)
+@pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64) -> u64 {
+    if px_oon == 0 || w1 == 0 {
+        return 1;
+    }
+    if px_omode == 2 {
+        return 0;                // the canary: every plain read taken as seen
+    }
+    if kind == PX_R_SLOT {
+        if px_oother(px_wh(a20, k32, 3), w1) == 1 {
+            return 1;
+        }
+        if px_odn == 0 {
+            return 0;            // no account destroyed this window
+        }
+        return px_oother(px_wh(a20, 0, 2), w1);
+    }
+    if kind == PX_R_CC {
+        return px_oother(px_wh(a20, 0, 5), w1);
+    }
+    if kind == PX_R_HASST {
+        return px_oother(px_wh(a20, 0, 4), w1);
+    }
+    if kind == PX_R_EXISTS {
+        if px_oother(px_wh(a20, 0, 1), w1) == 1 {
+            return 1;
+        }
+        return px_oother(px_wh(a20, 0, 4), w1);
+    }
+    return px_oother(px_wh(a20, 0, 1), w1);
+}
+
+// The next record taken is worker w1 - 1's (0: none, every read checked).
+@total fn exec_par_own(w1: u64) -> u64 {
+    px_ow = 0;
+    if px_oon == 1 {
+        px_ow = w1;
+    }
+    px_ocur = 0;
+    return 0;
+}
+
+// The writes of the record at rec stay in its worker's state only (refused,
+// or run after the committer took the transaction itself): their keys are
+// the committer's from here.
+fn exec_par_ofore(rec: u64) -> u64 {
+    if px_oon == 0 {
+        return 0;
+    }
+    let oc = px_ocur;
+    px_ocur = 0;
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_W_DESTROY {
+            exec_par_onote(p + 8, 0, 1);
+        } else if k == PX_W_CODE || k == PX_W_ACCT {
+            exec_par_onote(p + 8, 0, 0);
+        } else if k == PX_W_CC {
+            exec_par_onote(p + 8, 0, 2);
+        } else if k == PX_W_SLOT {
+            exec_par_onote(p + 8, p + 32, 0);
+        }
+        p = p + px_oplen(p);
+    }
+    px_ocur = oc;
+    return 0;
+}
+
 var px_full: u64;
 
 // Committer: on 1 the next record has every read checked (its worker's
@@ -2353,8 +2600,17 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
             if px_wread(kind, a, s) == 0 {
                 k = 0;
                 px_skip = px_skip + 1;
+            } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow) == 0 {
+                // TL_PARX: nothing but this record's worker wrote the key
+                // since the window began (a delta-window slot read is
+                // always checked)
+                k = 0;
+                px_oskip = px_oskip + 1;
             } else {
                 px_nchk = px_nchk + 1;
+                if px_ow != 0 {
+                    px_ochk = px_ochk + 1;
+                }
             }
         }
         if k == PX_R_ACCT {
@@ -2411,6 +2667,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
         note = 0;
     }
     p = pw;
+    px_ocur = px_ow;             // the node writes below are this record's worker's
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
         if note == 0 && px_bwn != 0 && (k == PX_W_DESTROY || k == PX_W_CODE || k == PX_W_CC || (k == PX_W_ACCT && px_bw_acct(p) == 0)) {
@@ -2479,6 +2736,13 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 ev_move(e + 24, p + 32, 32);
                 px_fdn = px_fdn + 1;
             }
+            let ocs = px_ocur;
+            if (e != 0 || dl == 1) && px_ocur != 0 {
+                // a delta-window sum, or held back: the committer's value
+                // from here, not the worker's (exec_par_onote)
+                px_ocur = 0;
+                exec_par_onote(p + 8, p + 32, 0);
+            }
             if e != 0 {
                 ev_move(e + 56, v, 32);
             } else if note == 0 {
@@ -2490,9 +2754,11 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 }
                 state_sstore(p + 8, p + 32, v);
             }
+            px_ocur = ocs;
         }
         p = p + px_oplen(p);
     }
+    px_ocur = 0;
     px_dirty = 1;
     px_c2 = px_c2 + px_now() - pt1;
     if_success = load64(rec + 8);

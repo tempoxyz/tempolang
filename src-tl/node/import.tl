@@ -1860,6 +1860,77 @@ var imp_pa_cap: u64;
 var imp_pa_gen: u64;
 var imp_pa_n: u64;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
+// Window owners (TL_PARX_OWN; node/handler.tl exec_par_own): window
+// transactions the committer ran itself before their worker did (late or
+// self), which that worker may still run with its writes kept in its state;
+// resolved at the worker's next record: a record found has its writes noted
+// as the committer's, one run without a record taints the worker (every
+// read checked until the window ends), one skipped needs nothing.
+const IMP_PO_MAX = 1024;
+var imp_po: [u64; 1024];
+@capacity(1024, drop) var imp_pon: u64;
+var imp_po_tn: [u64; 64];   // 1: worker w checks every read this window
+var imp_po_nt: u64;         // taints (summary parx_otaint)
+
+fn imp_po_clear() -> u64 {
+    imp_pon = 0;
+    let w = 0;
+    while w < 64 fuel 64 {
+        imp_po_tn[w] = 0;
+        w = w + 1;
+    }
+    return 0;
+}
+
+fn imp_po_taint(w: u64) -> u64 {
+    if w < 64 && imp_po_tn[w] == 0 {
+        imp_po_tn[w] = 1;
+        imp_po_nt = imp_po_nt + 1;
+    }
+    return 0;
+}
+
+fn imp_po_push(gk: u64) -> u64 {
+    if imp_pon >= IMP_PO_MAX {
+        return exec_par_ooff();
+    }
+    imp_po[imp_pon] = gk;
+    imp_pon = imp_pon + 1;
+    return 0;
+}
+
+// Before a record of worker w: the pending transactions w is past now (it
+// publishes its records in order) or that have their outcome.
+fn imp_po_resolve(w: u64) -> u64 {
+    let i = 0;
+    let m = 0;
+    while i < imp_pon && i < IMP_PO_MAX fuel 1024 {
+        let gk = imp_po[i];
+        let keep = 0;
+        if gk < 1048576 {           // par_ahead.tl PAX_CAP
+            let hh = imp_pa_hdr + PX_HDR * gk;
+            let s = imp_px_state(hh);
+            let o = load64(hh + 24);
+            if s == 1 {
+                exec_par_ofore(imp_pa_tab + load64(hh + 8));
+            } else if s == 2 {
+                if o != 0 && o <= imp_px_nk && load64(hh + 16) == 1 {
+                    imp_po_taint(o - 1);
+                }
+            } else if s == 0 && o != 0 && o <= imp_px_nk && o != w + 1 {
+                keep = 1;            // another worker's, not reached yet
+            }
+        }
+        if keep == 1 && m < IMP_PO_MAX {
+            imp_po[m] = gk;
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    imp_pon = m;
+    return 0;
+}
+
 var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
 var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
 var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
@@ -3948,6 +4019,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             } else {
                 imp_px_self = imp_px_self + 1;
             }
+            imp_po_push(imp_pa_g + k);   // its worker may run it still (window owners)
             break;
         }
         i = i + 1;
@@ -4003,8 +4075,21 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     imp_px_tw = imp_px_tw + t1 - t0;
     imp_px_wr = imp_px_wr + (load64(h + 56) & 4294967295);
     imp_px_wx = imp_px_wx + (load64(h + 56) >> 32);
+    let own = 0;                 // the record's worker + 1 (window owners)
+    if imp_px_on == 2 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
+        own = load64(h + 24);
+    }
+    if imp_px_on == 2 && st == 2 && own != 0 && load64(h + 16) == 1 {
+        imp_po_taint(own - 1);   // ran with writes, no record (exec_par_rok)
+    }
     if st == 1 {
         exec_par_full(full);
+        if own != 0 {
+            imp_po_resolve(own - 1);
+            if imp_po_tn[own - 1] == 0 {
+                exec_par_own(own);
+            }
+        }
         let j = 0;
         let tm0 = imp_px_us();
         while imp_px_on == 1 && imp_px_shd >= 2 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0 fuel 18446744073709551615 {
@@ -4049,6 +4134,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_nfast = imp_px_nfast + 1;
         }
         let r = exec_par_commit(mb + load64(h + 8), env);
+        exec_par_own(0);
+        if imp_px_on == 2 && r == IF_INVALID {
+            exec_par_ofore(mb + load64(h + 8));  // refused: its writes stay in its worker's state
+        }
         let t2 = imp_px_us();
         imp_px_tc = imp_px_tc + t2 - t1;
         t1 = t2;

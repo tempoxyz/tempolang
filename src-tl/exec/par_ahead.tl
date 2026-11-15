@@ -157,6 +157,8 @@ var pax_sc: [u8; 32] = "/topology/core_siblings_list";
 var pax_ts: [u8; 16];        // nanosleep
 var pax_k6: [u8; 16] = "TL_PARX_D=";
 var pax_k11: [u8; 16] = "TL_NOCOW=";
+var pax_k12: [u8; 16] = "TL_PARX_OWN=";
+var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
 var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers (k >= 2: on k)
@@ -541,6 +543,7 @@ fn pax_init() -> u64 {
     pax_sched = pax_getenv(b, n, bufaddr(pax_k9), 12, 1);
     pax_scap = pax_getenv(b, n, bufaddr(pax_k10), 16, 400);
     pax_nc = pax_getenv(b, n, bufaddr(pax_k11), 9, 1);
+    exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
     if win == 0 {
         win = 1;
     }
@@ -718,6 +721,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         return pax_bad();        // pax_off holds 65536 slots
     }
     let t0 = pax_us();
+    exec_par_oclear(0);          // no window owners in forked workers; this window's start afresh
     if pax_live != 0 && (pax_lbad == 1 || pax_lb != PAX_NONE || pax_anydead() == 1) {
         pax_stop();
     }
@@ -806,6 +810,10 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     pax_lb = PAX_NONE;
     pax_lbad = 0;
     pax_cnt = cnt;
+    // window owners (node/handler.tl): from here every node write is noted
+    // with this log, and the workers start window ng on the state as of now
+    exec_par_oclear(1);
+    imp_po_clear();
     let d = pax_since(t0);
     let fu = pax_fork_us;
     if d >= 4294967296 || fu >= 18446744069414584320 {
@@ -896,6 +904,7 @@ fn pax_after() -> u64 {
     if len > PAX_LOGCAP - ln {
         pax_lbad = 1;
         pax_wl = 0;
+        exec_par_ooff();
         return 0;
     }
     let e = pax_lgm + pax_lp * PAX_LOGCAP + ln;
@@ -912,6 +921,7 @@ fn pax_after() -> u64 {
 fn pax_lg_begin(r: u64) -> u64 {
     if pax_lb != PAX_NONE || r != IF_OK {
         pax_lbad = 1;            // a block left open, or stacked
+        exec_par_ooff();
     }
     pax_lb = pax_ln;
     return 0;
@@ -939,11 +949,13 @@ fn pax_lg_abort() -> u64 {
 fn pax_lg_failed(r: u64) -> u64 {
     if r != IF_OK {
         pax_lbad = 1;
+        exec_par_ooff();
     }
     return 0;
 }
 
 fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+    pax_onote(a20, 0, 0);
     let e = pax_lg_put(1, 112);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -955,6 +967,7 @@ fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
 }
 
 fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
+    pax_onote(a20, k32, 0);
     let e = pax_lg_put(2, 104);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -965,6 +978,7 @@ fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
 }
 
 fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
+    pax_onote(a20, 0, 0);
     if n > PAX_LOGCAP {
         pax_lbad = 1;            // pax_lg_put's full log
         pax_wl = 0;
@@ -980,6 +994,7 @@ fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
 }
 
 fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
+    pax_onote(a20, 0, 2);
     let e = pax_lg_put(4, 72);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -988,7 +1003,14 @@ fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
     return 0;
 }
 
+// The committer's node write, noted with its writer (node/handler.tl
+// exec_par_onote, the window owners).
+@trusted("handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0)") fn pax_onote(a20: u64, k32: u64, what: u64) -> u64 {
+    return exec_par_onote(a20, k32, what);
+}
+
 fn pax_lg_destroy(a20: u64) -> u64 {
+    pax_onote(a20, 0, 1);
     let e = pax_lg_put(5, 40);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -1545,6 +1567,7 @@ fn pax_sq_resolve() -> u64 {
                 len = pax_par_run(pax_fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
             }
             if len == 0 {
+                pax_hst(gk, 2, exec_par_rok());   // 1: ran with its writes kept (window owners)
                 pax_hst(gk, 0, gen | 2);
             } else {
                 if len > PAX_WREG - pos {
@@ -1658,7 +1681,27 @@ fn pax_summary() -> u64 {
     put_num(pax_hint_offers());
     pax_put3(22, 9);
     put_num(pax_xcount());
+    pax_put4(0, 12);
+    put_num(exec_par_ostat(0));
+    pax_put4(12, 11);
+    put_num(exec_par_ostat(1));
+    pax_put4(23, 11);
+    put_num(exec_par_ostat(2));
+    pax_put4(34, 13);
+    put_num(imp_po_nt);
     pax_sched_put();
+    return 0;
+}
+
+@pre(i <= 48 && n <= 48) fn pax_put4(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 48 {
+        let x = i + j;
+        if x < 48 {
+            put(pax_lbl4[x]);
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
