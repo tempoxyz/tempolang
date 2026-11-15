@@ -1178,7 +1178,7 @@ fn dst_run(ab: u64) -> u64 {
     mode_init();
     let s = 0;
     while s < seeds && s < 1000000 fuel 1000000 {
-        if s > U64_ALL - first {
+        if s > 18446744073709551615 - first {
             rt_fatal(2);
         }
         run_seed(mode_seed(first + s), n);
