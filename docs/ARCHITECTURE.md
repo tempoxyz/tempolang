@@ -4211,8 +4211,17 @@ state-gas reservoir.
   (`x < 3 + 1` read as `x < 3`), reject_or_paren (a top-level `||` after
   a parenthesis missed), reject_while_break (a loop's exit fact assumed
   although it breaks) and ok_while_exit (the exit fact, and a stride-3
-  loop's ceil count in its cost). CI runs 300 fuzz programs per push, the
-  heavy list 10,000.
+  loop's ceil count in its cost). A third pass regenerated one mutant per
+  changed line of safety.tl and region.tl since the typed spans (389) and
+  ran the suite and both fuzzers on them; of the first 51 (the @run
+  syscall reading and the @once region rule), 8 more tests kill 17
+  survivors: ok_run_mmap and reject_run_mmap_grow / _arg (a MAP_FIXED or
+  unmapped mapping is not run-phase allocation, a fresh one is),
+  ok_once_call_first (a region that opens with a call, its set after a
+  nested block), reject_once_else, reject_once_guard2,
+  reject_once_set7 and reject_once_local (an else, a "== 2" guard, a
+  set to 7, a local of the guard's name). CI runs 300 fuzz programs per
+  push, the heavy list 10,000.
   `fuzz_tlc sound ... FEAT` covers the newer facts: bit 0 puts `@span(z0, K)`
   on h and has f pass pointers, and pointers plus offsets, near K bytes
   (R still checks every access against the allocated regions); bit 1 makes

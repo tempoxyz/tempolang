@@ -1,0 +1,5 @@
+fn setup line 8 cost 4 traps 1 unproven 0 raw 1 alloc @init
+fn remap line 13 cost 7 traps 1 unproven 0 raw 3 run @run
+fn scratch line 19 cost 10 traps 1 unproven 0 raw 4 run @run
+fn main line 27 cost 187 traps 5 unproven 2 raw 0
+summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 8 unproven 2 raw 8 alloc_fns 1 run_reach 2 alloc_in_run 0 violations 0
