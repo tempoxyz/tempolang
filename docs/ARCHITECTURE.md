@@ -3816,12 +3816,29 @@ links the queued entries once their senders are in), the import's sender
 loop, TL_PAR's affinity workers and TL_PARX's phase 1 use it. Keychain,
 P256, WebAuthn, configurable-account and fee payer recoveries are never
 queued. TL_SIGCACHE (default 1) keeps the validator's recovered senders by
-transaction hash (mempool.tl sc_*, 131,072 entries): pl_admit (RPC and
-gossiped transactions) and pr_classify fill it, rcw_dispatch hands a
-cached sender to the worker with the job (which only classifies it) or
-posts no job for a 0x76 one, pr_classify and vt_mempool_hints take it, so
-a transaction recovered at admission is not recovered again at
-classification or at a peer block's import.
+transaction hash (mempool.tl sc_*: 65,536 sets of 8 entries, 46 MB, a
+full set replacing its oldest entry): pl_admit (RPC and gossiped
+transactions) and pr_classify fill it, rcw_dispatch hands a cached sender
+to the worker with the job (which only classifies it) or posts no job for
+a 0x76 one, pr_classify and vt_mempool_hints (sc_hint) take it, so a
+transaction recovered at admission is not recovered again at
+classification or at a peer block's import. Keyed by the full 32-byte
+hash, a transaction differing in any byte misses and is recovered from its
+own bytes; a peer's claimed sender is never kept. A finalized block's
+transactions leave it (mp_seen, mp_seen_hashes: sc_del), so it holds what
+is still pending: with the old direct-mapped table (131,072 entries, never
+emptied), a simulated stream of 13,000-tx blocks admitted 6 (10) blocks
+ahead of their hints found 32% (20%) of their senders still cached, the
+set-associative one 99.9% (99.8%). vt_mempool_hints keeps the block's tx
+hashes it computes (mh_*, the last 4 blocks), and node_finalized's
+mp_seen takes them instead of decoding the block again and encoding and
+hashing every transaction a second time (on a 19,900-tx block of the
+synthetic payments chain: 5-10 ms of decode and 16-20 ms of hashing on
+the validator's thread). The node: stats line counts the hints by source
+(schint/hintmiss/sc_hit/sc_miss/sc_del/sc_repl/mh_fin), and
+tests/node/sccache checks the cache, its eviction, a block with a
+transaction the cache lacks (verified, that sender recovered) and a
+tampered transaction (a miss, the block rejected).
 
 On a CPU with AVX-512 IFMA (cpuid leaf 7 ebx bit 21, plus AVX-512 F, BW and
 VL and the OS's zmm state; TL_IFMA=0 turns it off) secp256k1_use_jit also

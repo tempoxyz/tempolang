@@ -553,20 +553,21 @@ fn mp_reject(s: u64) -> u64 {
 // the validator recovered itself are kept (a peer's claimed sender never
 // is: val_rpc.tl pl_claim_take).
 //
-// SC_SETS sets of SC_WAYS entries of SC_SZ bytes (SC_SETS * SC_WAYS *
-// SC_SZ bytes, allocated once: 23 MB): hash (32), sender (20) at 32,
-// keychain user flag at 52, inner signature type at 53, access key id (20)
-// at 56, the put's stamp (u64) at 80. A put fills an empty way of the
-// hash's set, else replaces its oldest (the lowest stamp). A finalized
-// block's transactions leave it (mp_seen: sc_del), since no later block can
-// include the same bytes again, so the cache holds what is still pending
-// rather than what blocks already took. Before, one direct-mapped entry per
-// hash's low bits (131,072): with the pool's 131,072 entries live at 30,000
-// tx/s offered, a pending transaction's entry was replaced by a newer
-// one's before its block came (some 1 - e^-1 of the deepest) and committed
-// ones stayed in the way. An entry whose hash starts with 8 zero bytes is
-// empty (such a hash is never kept: a miss).
-const SC_WAYS = 4;
+// SC_SETS sets of SC_WAYS entries of SC_SZ bytes (524,288 entries, 46 MB,
+// allocated once): hash (32), sender (20) at 32, keychain user flag at 52,
+// inner signature type at 53, access key id (20) at 56, the put's stamp
+// (u64) at 80. A put fills an empty way of the hash's set, else replaces
+// its oldest (the lowest stamp). A finalized block's transactions leave it
+// (mp_seen, mp_seen_hashes: sc_del), since no later block can include the
+// same bytes again, so it holds what is still pending rather than what
+// blocks already took. Before, one direct-mapped entry per hash's low bits
+// (131,072, never emptied): a pending transaction's entry was often
+// replaced before its block came. Simulated with random hashes, 13,000-tx
+// blocks admitted 6 (10, 14) blocks before their hints are made and every
+// tx put twice: 32% (20%, 15%) of a block's senders were still there,
+// 99.9% (99.8%, 99.3%) now. An entry whose hash starts with 8 zero bytes
+// is empty (such a hash is never kept: a miss).
+const SC_WAYS = 8;
 const SC_SETS = 65536;            // a power of two
 const SC_SZ = 88;
 var sc_k: [u8; 16] = "TL_SIGCACHE=";

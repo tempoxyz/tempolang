@@ -297,7 +297,7 @@ fn u_has(base: u64, j: u64) -> u64 {
     // bounded: the table is SC_SETS * SC_WAYS entries, allocated once
     let t0 = sc_tab;
     i = 0;
-    while i < 3 * SC_SETS * SC_WAYS fuel 1048576 {
+    while i < 3 * SC_SETS * SC_WAYS fuel 4194304 {
         store64(u_h, i * 2654435761 + 1);
         sc_put(u_h, u_s, 0, 0, u_s);
         i = i + 1;
