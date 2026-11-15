@@ -224,10 +224,10 @@ fn tr_rlpx() -> u64 {
     // ECIES: round trip with shared data, then wrong shared data and key
     let ct = arena_alloc(512);
     let pt = arena_alloc(512);
-    let en = ei_encrypt(pb, msg, 300, rnd + 200, 5, rnd, ct);
-    tr_check(en == 300 + EI_OVER && ei_decrypt(kb, ct, en, rnd + 200, 5, pt) == 300 && tr_eq(pt, msg, 300), 25);
-    tr_check(ei_decrypt(kb, ct, en, rnd + 201, 5, pt) == U64_ALL, 26);
-    tr_check(ei_decrypt(ka, ct, en, rnd + 200, 5, pt) == U64_ALL, 27);
+    let en = ei_encrypt_s(pb, msg, 300, rnd + 200, 5, rnd, ct, 512);
+    tr_check(en == 300 + EI_OVER && ei_decrypt_s(kb, ct, en, rnd + 200, 5, pt, 300) == 300 && tr_eq(pt, msg, 300), 25);
+    tr_check(ei_decrypt_s(kb, ct, en, rnd + 201, 5, pt, 300) == U64_ALL, 26);
+    tr_check(ei_decrypt_s(ka, ct, en, rnd + 200, 5, pt, 300) == U64_ALL, 27);
     return 0;
 }
 

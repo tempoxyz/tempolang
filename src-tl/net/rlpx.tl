@@ -246,7 +246,7 @@ var rx_sig: [u8; 65];
     let pn = sz + 2;
     mem_st8(pkt, RX_PKT, 0, (sz >> 8) & 255);
     mem_st8(pkt, RX_PKT, 1, sz & 255);
-    if ei_encrypt(rx_at(c, RX_RPUB), plain, n, pkt, 2, rnd, mem_at(pkt, RX_PKT, 2)) == 0 {
+    if ei_encrypt_s(rx_at(c, RX_RPUB), plain, n, pkt, 2, rnd, pkt + 2, RX_PKT - 2) == 0 {
         return 0;
     }
     return pn;
@@ -390,7 +390,7 @@ var rx_sig: [u8; 65];
         return U64_ALL;
     }
     // sz == n - 2
-    return ei_decrypt(rx_at(c, RX_PRIV), pkt + 2, n - 2, pkt, 2, bufaddr(rx_pb));
+    return ei_decrypt_s(rx_at(c, RX_PRIV), pkt + 2, n - 2, pkt, 2, bufaddr(rx_pb), n - 2 - EI_OVER);
 }
 
 // rlp_list over the m plaintext bytes in rx_pb (m from rx_unwrap: at most

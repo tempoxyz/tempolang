@@ -14,10 +14,10 @@
 //                                     the curve
 //   ei_pub(k, out64) -> 1 | 0         k * G
 //   ei_ecdh(k, p, out32) -> 1 | 0     x of k * P
-//   ei_encrypt(p, msg, n, s2, s2n, rnd, out) -> length (n + EI_OVER) | 0
+//   ei_encrypt_s(p, msg, n, s2, s2n, rnd, out, on) -> length (n + EI_OVER) | 0
 //       rnd: 48 bytes, the ephemeral scalar r then the IV; out = 04 || R ||
 //       iv || c || tag
-//   ei_decrypt(k, in, n, s2, s2n, out) -> plaintext length | U64_ALL
+//   ei_decrypt_s(k, in, n, s2, s2n, out, n - EI_OVER) -> plaintext length | U64_ALL
 // The point multiplication is crypto/secp256k1_ecdh.tl's constant-time
 // Montgomery ladder (complete projective formulas, masked swaps), so a
 // long-lived node key (the validator's enode key) is safe on a shared
@@ -116,19 +116,10 @@ fn ei_kdf() -> u64 {
     return 0;
 }
 
-// out maps n + EI_OVER bytes: 0x04, the ephemeral key, the IV, the ciphertext, the tag.
-@trusted("out maps n + EI_OVER bytes, as every caller sizes it (rlpx's auth/ack packet, the tests' buffers)") @span(msg, n, rnd, 48) fn ei_encrypt(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64) -> u64 {
-    if n > EI_MAX {
-        // the old copy loop ran out of fuel (trapped)
-        rt_fatal(70);
-        return 0;
-    }
-    return ei_encrypt_s(p, msg, n, s2, s2n, rnd, out, n + EI_OVER);
-}
-
+// out maps on >= n + EI_OVER bytes: 0x04, the ephemeral key, the IV, the ciphertext, the tag.
 @span(msg, n, rnd, 48, out, on) fn ei_encrypt_s(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64, on: u64) -> u64 {
     if on < EI_OVER || n > on - EI_OVER {
-        // ei_encrypt passes n + EI_OVER
+        // out is shorter than the packet
         rt_fatal(70);
         return 0;
     }
@@ -154,15 +145,7 @@ fn ei_kdf() -> u64 {
         return 0;
     }
     ei_cp(out + tp, on - tp, ei_tag, 32, 32);
-    return on;
-}
-
-// in maps n bytes; out maps n - EI_OVER bytes (the plaintext) when n >= EI_OVER.
-@trusted("out maps n - EI_OVER bytes when n >= EI_OVER, as every caller sizes it (rlpx's rx_pb, the tests' buffers)") @span(in, n) fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64) -> u64 {
-    if n < EI_OVER {
-        return U64_ALL;
-    }
-    return ei_decrypt_s(k, in, n, s2, s2n, out, n - EI_OVER);
+    return n + EI_OVER;
 }
 
 // 0 when the 32 bytes at t equal ei_tag.
@@ -180,9 +163,10 @@ fn ei_kdf() -> u64 {
     return d;
 }
 
+// in maps n bytes; out maps m == n - EI_OVER bytes (the plaintext).
 @span(in, n, out, m) fn ei_decrypt_s(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64, m: u64) -> u64 {
     if n < EI_OVER || m > n - EI_OVER {
-        // ei_decrypt passes n - EI_OVER
+        // m is the plaintext length, n - EI_OVER
         rt_fatal(70);
         return 0;
     }
