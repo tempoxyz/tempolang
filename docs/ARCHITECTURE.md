@@ -60,6 +60,7 @@ document until it has them.
 | json.tl, root.tl, init.tl, the pc_* precompile entries, aot_prof.tl and the tempotest and canary drivers check | src-tl/exec 10,810 of 20,062 lines checked (53.9%, from 9,026, 45.7%), 1,126 `@trusted` (5.6%); src-tl/lib 1,329 of 1,530 (86.9%, from 19.6%). lib/json.tl reads through span.tl accessors with iterative tree and skip walks; root.tl, init.tl, pc_bn, pc_bls, pc_p256, pc_jit, pc_kzg and aot_prof keep raw crypto, store, syscall and JIT calls behind grouped one-line `@trusted` forwarders; the json, root and init forwarders in statetest.tl, blocktest.tl and precompile.tl are gone | [#402](https://github.com/tempoxyz/tempolang/pull/402) | [91ddeabf06](https://github.com/tempoxyz/tempolang/commit/91ddeabf069b9387e2871fedb64f1eb26b119056) | Hand: scripts/meter.sh --check; check0 clean on the statetest, blocktest, pctest, statedump, tempotest, canary and node follower builds; tests/evm/run.sh Cancun 1219/1219; tests/evm/blocktest.sh smoke 76/76, mutants 1394/1394; tests/store/json_test.sh 85/85, vec_test.sh 15/15; pc_check 597/597, pc_kzg 149/149, pc_bls 1397/1397, pc_p256 132/132; tempotest 227/0 and canary 296/0 byte-identical to main |
 | The statetest, blocktest, statedump, gascheck, authscratch, wordtest, pctest, bench and evmsmoke drivers check | src-tl/exec 11,581 of 20,109 lines checked (57.6%, from 10,810, 53.9%), 1,126 `@trusted` (5.6%, no new `@trusted` functions); arguments come through statetest.tl's st_argv_raw, stdin through json.tl's reader, memory through span.tl and word.tl accessors | [#406](https://github.com/tempoxyz/tempolang/pull/406) | [dd468b20ee](https://github.com/tempoxyz/tempolang/commit/dd468b20ee825b35802ccdfa0439651ab6e664bf) | Hand: scripts/meter.sh --check; check0 clean on each driver's build; outputs and exit codes identical to main for all nine drivers; tests/evm/word_check.py 28869 cases 0 fail; pc_check 597/597, pc_modexp 309/309, pc_p256 162/162, pc_kzg 149/149, pc_bls 1397/1397; tests/evm/run.sh Cancun 1219/1219; tests/evm/blocktest.sh smoke 76/76 |
 | The diff, diffgen and evm_fuse drivers check | src-tl/exec 14,218 of 20,177 lines checked (70.4%, from 11,581, 57.6%), 1,098 `@trusted` (5.4%; nine forwarders into the now-checked init.tl, root.tl and statetest.tl dropped from blocktest.tl, canary and tempotest; one new, dg_sign_hash); diffgen's scratch buffers go through guarded span accessors, diff reads its lines as offsets into json.tl's input, evm_fuse builds its 35000-byte PUSH run in its own buffer instead of overrunning the 8192-byte code buffer | [#411](https://github.com/tempoxyz/tempolang/pull/411) | [79e663d557](https://github.com/tempoxyz/tempolang/commit/79e663d557) | Hand: scripts/meter.sh --check; check0 clean on the diff, diffgen and evm_fuse builds (tests/evm/diff.sh lists); diffgen byte-identical on 48 runs (Cancun/Prague/Osaka/T0/T15/Genesis x 4 seeds x fee/no-fee) and 6 runs of 3000 cases; diff identical on 35 runs; tests/evm/fuse.sh ok, 26/26 mutants; tests/evm/run.sh Cancun 1219/1219; blocktest smoke 76/76, mutants 1394/1394; tempotest 227/0, canary 296/0; pc_bn_check 96/96 (bn254 and ecrecover) |
+| tempo.tl and node_adapter.tl check | src-tl/exec 16,208 of 20,675 lines checked (78.4%, from 70.4%), 1,130 `@trusted` (5.5%); tempo.tl (2,289 lines) and node_adapter.tl (454) leave `@legacy`: codec pool, px record, committer table and EIP-2935 writes go through bounds-checked accessors that halt where the unchecked code trapped; 22 new `@trusted` (tp_alloc, px_u/px_b/px_at/px_eqb record leaves, state-interface and node forwarders, tp_ev_pushw/tp_ev_alloc_nz until evm.tl is checked), 13 dropped (tempotest.tl and tx.tl forwarders now call tempo.tl directly). Node replay A/B pending (na_exec_tx makes ~25 more calls per tx) | [#422](https://github.com/tempoxyz/tempolang/pull/422) | pending | Hand: scripts/meter.sh --check; check0 clean on the statetest, tempotest, node-follow and SPF builds; tests/evm/run.sh Cancun 1219/1219; tests/evm/tempo/run.sh 227/0; tests/node/run.sh node vectors ok (4732 lines); tests/node/par/run.sh ok; tests/spf/run.sh 342/342 |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -870,11 +871,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bz_arena_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/drivers/canary.tl` | `cz_exec_frame` | evm.tl's ev_exec_frame, not checked yet: runs a depth-0 call frame of code[0..n] at t with no data |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_sign_hash` | secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig |
-| `src-tl/exec/drivers/tempotest.tl` | `tt_tp_init` | tempo.tl's tp_init, not checked yet: sets up its tables once |
-| `src-tl/exec/drivers/tempotest.tl` | `tt_write_back` | tempo.tl's tp_write_back, not checked yet: writes the block's state changes back to the node state |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
-| `src-tl/exec/drivers/tempotest.tl` | `tt_pw_reset` | tempo.tl's tp_pw_reset, not checked yet: empties and arms the prewarm set |
-| `src-tl/exec/drivers/tempotest.tl` | `tt_zone_reads_gas` | tempo.tl's tp_zone_reads_gas, not checked yet: a zone tx's commitment read gas |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_ev_create2_addr` | evm.tl's ev_create2_addr, not checked yet: the CREATE2 address of sender, salt and init[0..n] into word d |
 | `src-tl/exec/dump.tl` | `dp_fee_hook` | the fee build's hook: drivers/diff_fee.tl's dp_fee_before, not checked yet |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
@@ -891,6 +888,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/init.tl` | `ei_evm_init` | evm.tl's ev_init and tempo.tl's tp_init, not checked yet: one-time allocation |
 | `src-tl/exec/init.tl` | `ei_jit_init` | pc_jit_init of pc_jit.tl or, in the SPF core, of spf/pc_nojit.tl (not checked yet): one-time setup |
 | `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
+| `src-tl/exec/node_adapter.tl` | `na_bh_put` | node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring |
+| `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
+| `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data |
+| `src-tl/exec/node_adapter.tl` | `na_bat_end` | tempo.tl's tp_bat_end: the block's batched write-back to the node state |
+| `src-tl/exec/node_adapter.tl` | `na_write_back` | tempo.tl's tp_write_back: the tx's state changes back to the node state |
 | `src-tl/exec/pc_bls.tl` | `pc_bls_call` | crypto/bls12381_eip2537.tl's bls2537_call, not checked yet: operation n on the len input bytes at p into pc_out |
 | `src-tl/exec/pc_bn.tl` | `pcb_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
 | `src-tl/exec/pc_jit.tl` | `pcj_setup` | arena allocation of pcx_st (512 bytes), and crypto's b2f_init and bnp_setup, once |
@@ -961,18 +963,29 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/statetest.tl` | `st_st64` | raw word store; @pre and a halting check keep word i inside the span |
 | `src-tl/exec/statetest.tl` | `st_alloc` | arena allocation; arena_alloc halts when the arena is full |
 | `src-tl/exec/statetest.tl` | `st_argv_raw` | argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes |
-| `src-tl/exec/tempo.tl` | `tp_cc_alloc` | arena allocation on first use |
-| `src-tl/exec/tempo.tl` | `tp_chh_alloc` | arena allocation on first use |
-| `src-tl/exec/tempo.tl` | `tp_cmiss_alloc` | arena allocation on first use |
+| `src-tl/exec/tempo.tl` | `tp_alloc` | arena allocation; arena_alloc traps when the arena is full |
 | `src-tl/exec/tempo.tl` | `tp_if_account` | node state interface: the embedder's state_account |
 | `src-tl/exec/tempo.tl` | `tp_if_sload` | node state interface: the embedder's state_sload |
 | `src-tl/exec/tempo.tl` | `tp_if_code` | node state interface: the embedder's state_code |
 | `src-tl/exec/tempo.tl` | `tp_if_cc` | node state interface: the embedder's state_config_commitment |
 | `src-tl/exec/tempo.tl` | `tp_if_exists` | node state interface: the embedder's state_exists |
 | `src-tl/exec/tempo.tl` | `tp_if_has_storage` | node state interface: the embedder's state_has_storage |
-| `src-tl/exec/tempo.tl` | `px_r_acct` | parallel-execution record: px_room keeps its writes inside px_buf |
-| `src-tl/exec/tempo.tl` | `px_r_ans` | parallel-execution record: px_room keeps its writes inside px_buf |
-| `src-tl/exec/tempo.tl` | `px_r_cc` | parallel-execution record: px_room keeps its writes inside px_buf |
+| `src-tl/exec/tempo.tl` | `tp_if_destroy` | node state interface: the embedder's state_destroy |
+| `src-tl/exec/tempo.tl` | `tp_if_set_code` | node state interface: the embedder's state_set_code |
+| `src-tl/exec/tempo.tl` | `tp_if_set_account` | node state interface: the embedder's state_set_account |
+| `src-tl/exec/tempo.tl` | `tp_if_set_cc` | node state interface: the embedder's state_set_config_commitment |
+| `src-tl/exec/tempo.tl` | `tp_if_sstore` | node state interface: the embedder's state_sstore |
+| `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
+| `src-tl/exec/tempo.tl` | `tp_if_precompile_set` | build seam: the embedder's tempo_precompile_set (the zone EVM's is not checked yet) |
+| `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
+| `src-tl/exec/tempo.tl` | `tp_ev_pushw` | forwarder: evm.tl's ev_pushw, not checked yet |
+| `src-tl/exec/tempo.tl` | `tp_ev_alloc_nz` | forwarder: evm.tl's ev_alloc_nz, not checked yet |
+| `src-tl/exec/tempo.tl` | `px_u` | parallel-execution record: px_room keeps its writes inside px_buf |
+| `src-tl/exec/tempo.tl` | `px_at` | parallel-execution record: px_end reads the entries written below px_pos |
+| `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_room keeps its writes inside px_buf |
+| `src-tl/exec/tempo.tl` | `px_eqb` | raw byte compare: callers pass n-byte buffers (record and row fields) |
+| `src-tl/exec/tempo.tl` | `tp_hit_slot` | on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked |
+| `src-tl/exec/tempo.tl` | `tp_miss_slot` | on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked |
 | `src-tl/exec/tempo.tl` | `tp_empty_hash_at` | raw limb access: its argument is a 32-byte cell |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/trace.tl` | `tr_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
@@ -980,16 +993,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tx.tl` | `tz_ev_init` | evm.tl's ev_init, not checked yet: allocates the EVM's tables once |
 | `src-tl/exec/tx.tl` | `tz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in |
 | `src-tl/exec/tx.tl` | `tz_ev_delegate` | evm.tl's ev_delegate, not checked yet: 1 + the EIP-7702 delegate's account index, or 0 |
-| `src-tl/exec/tx.tl` | `tz_tp_warm_precompiles` | tempo.tl's tp_warm_precompiles, not checked yet: warms the fork's precompiles |
 | `src-tl/exec/tx.tl` | `tz_ev_create_addr` | evm.tl's ev_create_addr, not checked yet: the CREATE address of sender and nonce into word d |
 | `src-tl/exec/tx.tl` | `tz_ev_do_create` | evm.tl's ev_do_create, not checked yet: runs a create frame |
 | `src-tl/exec/tx.tl` | `tz_ev_transfer` | evm.tl's ev_transfer, not checked yet: moves value between two accounts |
 | `src-tl/exec/tx.tl` | `tz_ev_precompile` | evm.tl's ev_precompile, not checked yet: runs a precompile frame |
 | `src-tl/exec/tx.tl` | `tz_ev_exec_frame` | evm.tl's ev_exec_frame, not checked yet: runs a call frame |
-| `src-tl/exec/tx.tl` | `tz_tp_is_precompile` | tempo.tl's tp_is_precompile, not checked yet: 1 when the address word names a Tempo precompile |
 | `src-tl/exec/tx.tl` | `tz_tempo_tx_pre` | the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes |
 | `src-tl/exec/tx.tl` | `tz_tempo_tx_post` | the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund |
-| `src-tl/exec/tx.tl` | `tz_tp_settle_credits` | tempo.tl's tp_settle_credits, not checked yet: settles the transaction's fee credits |
 | `src-tl/exec/word.tl` | `w_ld` | raw limb access: its word argument is a 32-byte cell |
 | `src-tl/exec/word.tl` | `w_st` | raw limb access: its word argument is a 32-byte cell |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
