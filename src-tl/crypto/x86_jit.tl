@@ -68,7 +68,14 @@ var xj_code: u64;
 var xj_b2_fn: u64;
 var xj_s2_fn: u64;
 
-fn xj_b(x: u64) -> u64 {
+// Exits with code: an encoder invariant failed (an immediate that does not
+// sign-extend, no free register), so no code is emitted.
+@trusted("exits the process with code: it never returns") fn xj_die(code: u64) -> u64 {
+    exit(code);
+    return 0;
+}
+
+@trusted("stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted)") fn xj_b(x: u64) -> u64 {
     store8(xj_code + xj_pos, x & 255);
     xj_pos = xj_pos + 1;
     return 0;
@@ -192,7 +199,7 @@ fn xj_addi(w: u64, r: u64, imm: u64) -> u64 {
 // imm: a u64 that sign-extends from 32 bits (exit 20 otherwise).
 fn xj_asm_addi64(r: u64, imm: u64) -> u64 {
     if imm >= 2147483648 && imm < 18446744071562067968 {
-        exit(20);
+        xj_die(20);
     }
     return xj_addi(1, r, imm);
 }
@@ -259,7 +266,7 @@ var xj_len: u64;
 // The builders' names in the perf map (jit_map.tl), by xj_end site.
 var xj_jm_names: [u8; 128] = "jit_blake2b jit_sha256 jit_shani_probe jit_sha256_ni jit_keccak jit_xgetbv jit_keccak_avx512 jit_keccak_avx512_x8";
 
-fn xj_begin() -> u64 {
+@trusted("mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it") fn xj_begin() -> u64 {
     xj_saved_code = xj_code;
     xj_saved_pos = xj_pos;
     xj_code = mmap(XJ_PAGE);
@@ -267,7 +274,7 @@ fn xj_begin() -> u64 {
     return xj_code;
 }
 
-fn xj_end() -> u64 {
+@trusted("mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec") fn xj_end() -> u64 {
     let f = xj_code;
     xj_len = xj_pos;
     mprotect(f, XJ_PAGE, 5);
@@ -280,7 +287,8 @@ fn xj_hexv(c: u64) -> u64 {
     if c >= 'a' {
         return c - 'a' + 10;
     }
-    return c - '0';
+    // a decimal digit '0'..'9' (0x30..0x39): its low nibble
+    return c & 15;
 }
 
 var xj_sigma: [u8; 160] = "0123456789abcdefea489fd61c02b753b8c052fdae3671947931dcbe265a40f8905724afe1bc683d2c6a0b834d75fe19c51fed4a0763928bdb7ec13950f4862a6fe9b308c2d714a5a2847615fb9e3cd0";
@@ -399,7 +407,8 @@ fn xj_kv(i: u64) -> u64 {
     let v = 0;
     let j = 0;
     while j < 8 fuel 8 {
-        v = v * 16 + xj_hexv(xj_k[8 * i + j]);
+        // v < 2^28 before the last digit: the mask keeps it
+        v = (v & 0xfffffff) * 16 + xj_hexv(xj_k[8 * i + j]);
         j = j + 1;
     }
     return v;
@@ -658,11 +667,12 @@ fn xjn_probe_build() -> u64 {
     return xjn_probe;
 }
 
+@span(a, 4)
 fn xjn_get32(a: u64) -> u64 {
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
 }
 
-@once fn xjn_have() -> u64 {
+@trusted("CPUID probe: runs the probe page xjn_probe_build made through call2, which writes eax..edx to the 16-byte arena block xjn_cpu, and reads them back") @once fn xjn_have() -> u64 {
     if xjn_ok != 0 {
         return xjn_ok;
     }
@@ -711,10 +721,8 @@ fn xjn_4(i: u64, m0: u64, m1: u64, m2: u64, m3: u64) -> u64 {
     return 0;
 }
 
-fn xjn_sha256_build() -> u64 {
-    if xjn_code != 0 {
-        return xjn_code;
-    }
+// Allocates xjn_st and fills its K table (st + 32) and byte-swap mask (st + 304).
+@trusted("allocates the 512-byte arena block xjn_st and stores K[0..64] at bytes 32..288 and the 16-byte shuffle mask at 304..320, all inside it") fn xjn_st_fill() -> u64 {
     xjn_st = arena_alloc(512);
     let i = 0;
     while i < 64 fuel 64 {
@@ -730,6 +738,14 @@ fn xjn_sha256_build() -> u64 {
         store8(xjn_st + 304 + i, (i & 12) + 3 - (i & 3));  // 3 2 1 0 7 6 5 4 ...
         i = i + 1;
     }
+    return 0;
+}
+
+fn xjn_sha256_build() -> u64 {
+    if xjn_code != 0 {
+        return xjn_code;
+    }
+    xjn_st_fill();
     xj_begin();
     xjn_movdqu_load(XJN_S0, XJ_RDI, 0);
     xjn_movdqu_load(XJN_S1, XJ_RDI, 16);
@@ -742,7 +758,7 @@ fn xjn_sha256_build() -> u64 {
     let top = xj_pos;
     xjn_movdqa(9, XJN_S0);
     xjn_movdqa(10, XJN_S1);
-    i = 0;
+    let i = 0;
     while i < 64 fuel 4 {
         xjn_4(i, 3, 4, 5, 6);
         xjn_4(i + 4, 4, 5, 6, 3);
@@ -844,7 +860,7 @@ fn xj_keccak_build() -> u64 {
                 let li = ax + 5 * pp;
                 xj_asm_m64(XJ_MOV + 2, xj_kb(pp), XJ_RDI, s + 8 * li);
                 xj_asm_rr64(XJ_XOR, xj_kb(pp), 8 + ax);
-                let ro = 10 * (xj_krho[2 * li] - '0') + xj_krho[2 * li + 1] - '0';
+                let ro = 10 * (xj_krho[2 * li] & 15) + (xj_krho[2 * li + 1] & 15);
                 if ro != 0 {
                     xj_asm_sh64(XJ_ROL, xj_kb(pp), ro);
                 }
@@ -931,9 +947,9 @@ var xjk_ok: u64;
 var xjk_xg: u64;
 var xjk_fn: u64;
 var xjk_len: u64;          // its code size
-var xjk_lr: [u64; 25];     // register of lane i
-var xjk_nl: [u64; 25];     // chi's output registers, then xjk_lr
-var xjk_bv: [u64; 25];     // after rho and pi: register of B[j]
+@range(31) var xjk_lr: [u64; 25];     // register of lane i
+@range(31) var xjk_nl: [u64; 25];     // chi's output registers, then xjk_lr
+@range(31) var xjk_bv: [u64; 25];     // after rho and pi: register of B[j]
 var xjk_used: [u64; 32];   // 1 while the register holds a lane or C/D
 var xjk_c: [u64; 5];
 var xjk_d: [u64; 5];
@@ -1022,7 +1038,7 @@ fn xjk_fwd(jcc: u64) -> u64 {
     return at;
 }
 
-fn xjk_land(at: u64) -> u64 {
+@trusted("patches the rel32 of the forward jcc xjk_fwd emitted at offset at (< xj_pos) in the JIT page xj_code") fn xjk_land(at: u64) -> u64 {
     let rel = xj_pos - (at + 6);
     let i = 0;
     while i < 4 fuel 4 {
@@ -1040,7 +1056,7 @@ fn xjk_fwd5(op: u64) -> u64 {
     return at;
 }
 
-fn xjk_land5(at: u64) -> u64 {
+@trusted("patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code") fn xjk_land5(at: u64) -> u64 {
     let rel = xj_pos - (at + 5);
     let i = 0;
     while i < 4 fuel 4 {
@@ -1231,7 +1247,7 @@ fn xjk_xgetbv_build() -> u64 {
     return xjk_xg;
 }
 
-fn xjk_have() -> u64 {
+@trusted("CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back") fn xjk_have() -> u64 {
     if xjk_ok != 0 {
         return xjk_ok;
     }
@@ -1271,7 +1287,7 @@ fn xjk_alloc() -> u64 {
         }
         r = r + 1;
     }
-    exit(20);
+    xj_die(20);
     return 0;
 }
 
@@ -1352,7 +1368,7 @@ fn xjk_round(r: u64, rcb: u64, rcd: u64) -> u64 {
             let li = ax + 5 * pp;
             let a = xjk_lr[li];
             xjk_vpxorq(a, a, xjk_d[ax]);
-            let ro = 10 * (xj_krho[2 * li] - '0') + xj_krho[2 * li + 1] - '0';
+            let ro = 10 * (xj_krho[2 * li] & 15) + (xj_krho[2 * li + 1] & 15);
             if ro != 0 {
                 xjk_vprolq(a, a, ro);
             }
@@ -1406,8 +1422,11 @@ fn xjk_home() -> u64 {
         if moved == 0 {
             // a cycle: move the lane in register left out of the way
             let j = 0;
-            while xjk_lr[j] != left fuel 25 {
+            while j < 25 && xjk_lr[j] != left fuel 25 {
                 j = j + 1;
+            }
+            if j == 25 {
+                xj_die(20);
             }
             let f = xjk_alloc();
             xjk_vmovdqa64(f, left);
@@ -1416,7 +1435,7 @@ fn xjk_home() -> u64 {
         }
         n = n + 1;
     }
-    exit(20);
+    xj_die(20);
     return 0;
 }
 
@@ -1551,7 +1570,7 @@ fn xjk_build() -> u64 {
     }
     xj_asm_ret();
     if xj_pos > XJ_PAGE {
-        exit(20);
+        xj_die(20);
     }
     xjk_len = xj_pos;
     xjk_fn = xj_end();
@@ -1626,7 +1645,7 @@ fn xjk8_build() -> u64 {
     xj_asm_ret();
     xjk_ll = 0;
     if xj_pos > XJ_PAGE {
-        exit(20);
+        xj_die(20);
     }
     xjk8_len = xj_pos;
     xjk8_fn = xj_end();
@@ -1803,4 +1822,3 @@ fn xjk_kmovw_store(base: u64, disp: u64, k: u64) -> u64 {
     return xj_modrm_m(k, base, disp);
 }
 
-@legacy;
