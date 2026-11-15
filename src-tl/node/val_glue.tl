@@ -912,6 +912,8 @@ fn vg_gossip_line() -> u64 {
     while ip < in_len && inb[ip] == ' ' fuel IN_CAP {
         ip = ip + 1;
     }
+    // devp2p then announces the pool to tempo peers only (net/dpeers.tl dw_tl)
+    dw_skip_tl = 1;
     if ip < in_len && inb[ip] == '*' {
         vg_g_all = 1;
         ip = ip + 1;
@@ -987,7 +989,7 @@ var vg_gbt: u64;               // the time of its first transaction
 var vg_n_gbout: u64;           // batches sent
 var vg_n_gbin: u64;            // batches received
 var vg_iq: u64;                // the queue: records of a u64 length, a u64 job (position + 1), the hash and the bytes, 8-aligned
-const VG_IQ_HDR = 56;           // length, job, hash, the time it was posted (ms)
+const VG_IQ_HDR = 88;           // length, job, hash, the time it was posted (ms), 1 + the peer's sender, the sender (20)
 const VG_IQ_WAIT_MS = 50;       // a job not done this long after it was posted is recovered here
 // Hashes queued lately (VG_SEEN slots of a hash's first 8 bytes, the
 // newest one in its slot): a transaction channel 6 and devp2p both bring
@@ -995,6 +997,8 @@ const VG_IQ_WAIT_MS = 50;       // a job not done this long after it was posted 
 const VG_SEEN = 262144;
 var vg_seen: u64;
 var vg_n_iq_dup: u64;          // not queued: queued lately
+var vg_n_iq_known: u64;        // not queued: the pool holds it or a block included it
+var vg_n_iq_claim: u64;        // admitted with the sender the peer sent (its job not done yet)
 var vg_iq_h: u64;              // admitted up to (byte position)
 var vg_iq_p: u64;              // posted to the workers up to
 var vg_iq_t: u64;              // queued up to
@@ -1010,31 +1014,40 @@ var vg_in_rpc_max: u64;        // the longest RPC part of a node_intake call (us
 var vg_n_in_slow: u64;         // node_intake calls over twice their budget
 var vg_in_max: u64;            // the longest node_intake call (us, since the last stats line)
 var vg_in_hot: u64;            // the RPC's busy level at the last node_intake
-var vg_m_in: [u8; 80] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us ";
+var vg_m_in: [u8; 128] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us/known/reoffer/qfull/claim/full/low/other ";
 
 // Appends transaction p (n bytes) to the batch going out; 1 queued.
 fn node_gossip_tx(p: u64, n: u64) -> u64 {
     if vg_g_all == 0 && vg_g_n == 0 {
         return 0;
     }
-    if n == 0 || n + 10 > VG_GB_CAP {
+    if n == 0 || n + 30 > VG_GB_CAP {
         return 0;
     }
     if vg_gb == 0 {
         vg_gb = nd_alloc(VG_GB_CAP);
         store8(vg_gb, VG_GB_TAG);
-        store8(vg_gb + 1, 1);
+        store8(vg_gb + 1, 2);
         vg_gbn = 2;
     }
-    if vg_gbn + 8 + n > VG_GB_CAP {
+    if vg_gbn + 28 + n > VG_GB_CAP {
         vg_gb_flush();
     }
     if vg_gbn == 2 {
         vg_gbt = sk_now_ms();
     }
     store64(vg_gb + vg_gbn, n);
-    mem_copy(vg_gb + vg_gbn + 8, p, n);
-    vg_gbn = vg_gbn + 8 + n;
+    // the sender the pool recovered (zeros: none), so peers need not
+    // recover it to admit the transaction
+    if pl_sink_from != 0 {
+        mem_copy(vg_gb + vg_gbn + 8, pl_sink_from, 20);
+    } else {
+        store64(vg_gb + vg_gbn + 8, 0);
+        store64(vg_gb + vg_gbn + 16, 0);
+        store64(vg_gb + vg_gbn + 20, 0);
+    }
+    mem_copy(vg_gb + vg_gbn + 28, p, n);
+    vg_gbn = vg_gbn + 28 + n;
     vg_n_gout = vg_n_gout + 1;
     return 1;
 }
@@ -1064,19 +1077,35 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
                 break;
             }
             vg_n_gin = vg_n_gin + 1;
-            a = a + vg_iq_put(p + q + 8, m);
+            a = a + vg_iq_put(p + q + 8, m, 0);
             q = q + 8 + m;
         }
         return a;
     }
+    // version 2: each transaction after the sender its pool recovered
+    if n >= 2 && load8(p) == VG_GB_TAG && load8(p + 1) == 2 {
+        vg_n_gbin = vg_n_gbin + 1;
+        let q = 2;
+        let a = 0;
+        while q + 28 <= n fuel 1048576 {
+            let m = load64(p + q);
+            if m == 0 || m > n - q - 28 {
+                break;
+            }
+            vg_n_gin = vg_n_gin + 1;
+            a = a + vg_iq_put(p + q + 28, m, p + q + 8);
+            q = q + 28 + m;
+        }
+        return a;
+    }
     vg_n_gin = vg_n_gin + 1;
-    return vg_iq_put(p, n);
+    return vg_iq_put(p, n, 0);
 }
 
 // Queues transaction p (n bytes) from a peer for admission: 1 queued, 0
 // dropped (the queue is full). Without the RPC pool it goes to the
 // mempool at once, as before.
-fn vg_iq_put(p: u64, n: u64) -> u64 {
+fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
     if vr_on == 0 {
         if mp_on == 1 {
             return mp_add(p, n);
@@ -1095,6 +1124,13 @@ fn vg_iq_put(p: u64, n: u64) -> u64 {
     let sl = vg_seen + 8 * (hk % VG_SEEN);
     if load64(sl) == hk {
         vg_n_iq_dup = vg_n_iq_dup + 1;
+        return 0;
+    }
+    // one the pool holds (its RPC took it first) or a block included is
+    // not queued: no recovery job, no admission
+    if vr_pool_has(bufaddr(vg_iq_hash)) == 1 || mp_was_included(bufaddr(vg_iq_hash)) == 1 {
+        store64(sl, hk);
+        vg_n_iq_known = vg_n_iq_known + 1;
         return 0;
     }
     let sz = VG_IQ_HDR + ((n + 7) & 18446744073709551608);
@@ -1116,6 +1152,11 @@ fn vg_iq_put(p: u64, n: u64) -> u64 {
     store64(vg_iq + off, n);
     store64(vg_iq + off + 8, 0);
     mem_copy(vg_iq + off + 16, bufaddr(vg_iq_hash), 32);
+    store64(vg_iq + off + 56, 0);
+    if from20 != 0 && (load64(from20) | load64(from20 + 8) | load64(from20 + 12)) != 0 {
+        store64(vg_iq + off + 56, 1);
+        mem_copy(vg_iq + off + 64, from20, 20);
+    }
     mem_copy(vg_iq + off + VG_IQ_HDR, p, n);
     store64(sl, hk);
     vg_iq_t = t + sz;
@@ -1208,6 +1249,8 @@ fn vg_iq_admit(end: u64) -> u64 {
             posted = 1;
         }
         let use = 0;
+        let claim = 0;
+        let cjp = 0;
         if jp != 0 && jp != VG_IQ_SELF {
             let j = rcw_job(jp - 1);
             if load64(j) == jp {
@@ -1217,13 +1260,27 @@ fn vg_iq_admit(end: u64) -> u64 {
                     return k;           // its worker is on it
                 } else {
                     vg_n_iq_late = vg_n_iq_late + 1;
+                    // late: the peer's sender rather than a recovery here;
+                    // the job, done later, gives the builder its own
+                    if load64(vg_iq + off + 56) == 1 {
+                        claim = 1;
+                        cjp = jp;
+                    }
                 }
             }
+        } else if load64(vg_iq + off + 56) == 1 {
+            claim = 1;
         }
-        if use == 0 {
+        if claim == 1 {
+            vg_n_iq_claim = vg_n_iq_claim + 1;
+            vr_claim20 = vg_iq + off + 64;
+            vr_claim_jp = cjp;
+        } else if use == 0 {
             vg_n_iq_self = vg_n_iq_self + 1;
         }
         vg_n_gnew = vg_n_gnew + vr_gossip_in_job(vg_iq + off + VG_IQ_HDR, n, use);
+        vr_claim20 = 0;
+        vr_claim_jp = 0;
         vg_n_iq_adm = vg_n_iq_adm + 1;
         vg_iq_h = q + VG_IQ_HDR + ((n + 7) & 18446744073709551608);
         if vg_iq_p < vg_iq_h {
@@ -1304,6 +1361,20 @@ fn vg_in_stats() -> u64 {
     na_enum(vg_in_max);
     na_eput(47);
     na_enum(vg_in_rpc_max);
+    na_eput(47);
+    na_enum(vg_n_iq_known);
+    na_eput(47);
+    na_enum(vr_n_reoffer);
+    na_eput(47);
+    na_enum(pl_n_qfull);
+    na_eput(47);
+    na_enum(vg_n_iq_claim);
+    na_eput(47);
+    na_enum(pl_n_gfull);
+    na_eput(47);
+    na_enum(pl_n_glow);
+    na_eput(47);
+    na_enum(pl_n_gother);
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;
@@ -1589,6 +1660,10 @@ fn node_dw_live(i: u64) -> u64 {
     if mp_on == 0 {
         return 0;
     }
+    // a tempolang peer has the pool from channel 6 (dw_skip_tl)
+    if i < DW_MAX && dw_skip_tl == 1 && dw_tl[i] == 1 {
+        return 0;
+    }
     let q = mp_head;
     if mp_tail > q + VG_DW_POOL {
         q = mp_tail - VG_DW_POOL;
@@ -1639,7 +1714,7 @@ fn node_dw_block(h32: u64, num: u64) -> u64 {
 
 // A devp2p peer's transaction: queued for admission as channel 6's are.
 fn node_dw_tx(p: u64, n: u64) -> u64 {
-    return vg_iq_put(p, n);
+    return vg_iq_put(p, n, 0);
 }
 
 // --- hooks ------------------------------------------------------------------------
