@@ -260,13 +260,12 @@ fn tz_apply_auths() -> u64 {
         let auth = 0;
         if ok == 1 {
             tz_auth_hash(j);
-            w_to_be(tz_tw(15), 0, a + 128);
-            w_to_be(tz_tw(15), 32, a + 160);
-            // r || s: 64 bytes from scratch slot 15, the last 32 past tz_t's
-            // 512 (into the next arena block), as before.
+            w_to_be(tz_tw(12), 0, a + 128);
+            w_to_be(tz_tw(13), 0, a + 160);
+            // r || s: 64 bytes in scratch slots 12 and 13.
             let i = 0;
             while i < 64 fuel 64 {
-                ec_in[32 + i] = span_ld8(tz_tw(15), 64, i) & 255;
+                ec_in[32 + i] = span_ld8(tz_tw(12), 64, i) & 255;
                 i = i + 1;
             }
             if tz_ecrecover_address(w_low64(a + 96)) == 0 {
