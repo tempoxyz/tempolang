@@ -952,9 +952,9 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 
 // Byte-reverses a u64 (big-endian load/store with load64/store64).
 @total fn w_bswap(x: u64) -> u64 {
-    let y = ((x & 0x00ff00ff00ff00ff) << 8) | ((x >> 8) & 0x00ff00ff00ff00ff);
-    y = ((y & 0x0000ffff0000ffff) << 16) | ((y >> 16) & 0x0000ffff0000ffff);
-    return (y << 32) | (y >> 32);
+    let y = rotl(x & 0x00ff00ff00ff00ff, 8) | (rotr(x, 8) & 0x00ff00ff00ff00ff);
+    y = rotl(y & 0x0000ffff0000ffff, 16) | (rotr(y, 16) & 0x0000ffff0000ffff);
+    return rotl(y, 32);
 }
 
 // The low r (< 8) bytes of x.
