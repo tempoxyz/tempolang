@@ -53,7 +53,7 @@ fn drv_hex(d: u64) -> u64 {
     i = 0;
     while i < n fuel 64 {
         let q = n - 1 - i;
-        let dv = drv_hexval(src[s + i]);
+        let dv = drv_hexval(src[s + i]) & 15;
         skf[d * 8 + q / 8] = skf[d * 8 + q / 8] | (dv << (4 * (q % 8)));
         i = i + 1;
     }
