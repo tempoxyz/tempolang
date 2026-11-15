@@ -35,7 +35,7 @@ const RW_N = 64;
 const RW_IN = 1048576;
 const RW_SUBS = 256;
 const RW_JCAP = 16384;
-const RW_NB = 16777216;
+const RW_NB = RJ_CAP;            // notification buffer: rw_begin makes it rj, which rj_b bounds by RJ_CAP
 // A subscription slot's kind (rw_kind holds it; Free = an unused slot).
 enum SubKind {
     Free,
