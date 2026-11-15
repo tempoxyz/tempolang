@@ -110,7 +110,7 @@ var wsf_op: u64;
 var wsf_off: u64;
 var wsf_len: u64;
 var wsf_mask: u64;
-fn wsf_parse(p: u64, n: u64) -> u64 {
+@total @span(p, 10) fn wsf_parse(p: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }

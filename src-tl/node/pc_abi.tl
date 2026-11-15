@@ -165,8 +165,8 @@ var pa_lossy: u64;        // np_abi_lossy's buffer (mmap, 3 * PA_MEMLIMIT reserv
     }
     pa_inited = 1;
     pa_nc = 1;
-    pa_hb = arena_alloc(256);
-    pa_hh = arena_alloc(32);
+    pa_hb = nd_alloc(256);
+    pa_hh = nd_alloc(32);
     pa_load(PA_TIP20, pa_s_tip20);
     pa_load(PA_FACTORY, pa_s_factory);
     pa_load(PA_TIP403, pa_s_tip403);
@@ -231,12 +231,12 @@ fn pa_num(t: u64, p: u64) -> u64 {
     return p;
 }
 
-fn pa_emit(b: u64) -> u64 {
+@total fn pa_emit(b: u64) -> u64 {
     if pa_nc >= PA_NCODE {
         pa_err = wadd(pa_err, 1);
         return 0;
     }
-    pa_code[pa_nc] = b;
+    pa_code[pa_nc] = b & 255;
     pa_nc = pa_nc + 1;
     return 0;
 }
@@ -424,12 +424,12 @@ fn pa_info(pos: u64) -> u64 {
     return (s ^ (s >> 11) ^ (s >> 21) ^ ((key >> 32) * 131)) & (PA_HSIZE - 1);
 }
 
-fn pa_put(key: u64, desc: u64, since: u64, until: u64) -> u64 {
+@total fn pa_put(key: u64, desc: u64, since: u64, until: u64) -> u64 {
     let h = pa_slot(key);
     let i = 0;
     while i < PA_HSIZE fuel 1024 {
         if pa_hk[h] == key {
-            pa_err = pa_err + 1;               // one selector twice in a precompile
+            pa_err = wadd(pa_err, 1);          // one selector twice in a precompile
             return 0;
         }
         if pa_hk[h] == 0 {
@@ -437,13 +437,13 @@ fn pa_put(key: u64, desc: u64, since: u64, until: u64) -> u64 {
             pa_hd[h] = desc;
             pa_hs[h] = since;
             pa_hu[h] = until;
-            pa_nsel = pa_nsel + 1;
+            pa_nsel = wadd(pa_nsel, 1);
             return 0;
         }
         h = (h + 1) & (PA_HSIZE - 1);
         i = i + 1;
     }
-    pa_err = pa_err + 1;
+    pa_err = wadd(pa_err, 1);
     return 0;
 }
 
@@ -526,19 +526,26 @@ fn pa_load(gid: u64, t: u64) -> u64 {
 
 // ---- the decoder (abi/decoder.rs, abi/token.rs) -----------------------------
 
-fn pa_blen(s: u64) -> u64 {
-    return pa_len - pa_base[s];
+@total fn pa_blen(s: u64) -> u64 {
+    if s >= 20 {
+        return 0;
+    }
+    let b = pa_base[s];
+    if b > pa_len {
+        return 0;
+    }
+    return pa_len - b;
 }
 
 // Decoder::child(offset): decoder s + 1 on s's buffer from offset o on.
-fn pa_child(s: u64, o: u64) -> u64 {
+@total fn pa_child(s: u64, o: u64) -> u64 {
     if s >= PA_DEPTH {
         return 0;                               // RecursionLimitExceeded
     }
     if o > pa_blen(s) {
         return 0;                               // Overrun
     }
-    pa_base[s + 1] = pa_base[s] + o;
+    pa_base[s + 1] = wadd(pa_base[s], o);
     pa_off[s + 1] = 0;
     pa_next[s + 1] = 0;
     pa_start[s + 1] = o;
@@ -609,23 +616,29 @@ fn pa_heads(s: u64, words: u64) -> u64 {
     return 1;
 }
 
-fn pa_reserve(bytes: u64) -> u64 {
+@total fn pa_reserve(bytes: u64) -> u64 {
+    if pa_mem > PA_MEMLIMIT {
+        return 0;
+    }
     if bytes > PA_MEMLIMIT - pa_mem {
         return 0;                               // MemoryLimitExceeded
     }
-    pa_mem = pa_mem + bytes;
+    pa_mem = wadd(pa_mem, bytes);
     return 1;
 }
 
 // reserve_elements::<T>(n) with size_of::<T>() = size.
-fn pa_reserve_el(n: u64, size: u64) -> u64 {
+@total fn pa_reserve_el(n: u64, size: u64) -> u64 {
     if size == 0 {
         return 1;
+    }
+    if pa_mem > PA_MEMLIMIT {
+        return 0;
     }
     if n > (PA_MEMLIMIT - pa_mem) / size {
         return 0;
     }
-    pa_mem = pa_mem + n * size;
+    pa_mem = wadd(pa_mem, wmul(n, size));
     return 1;
 }
 
@@ -896,7 +909,7 @@ fn np_abi_ok(gid: u64, inp: u64, n: u64) -> u64 {
 }
 
 fn np_abi_u64(inp: u64, i: u64) -> u64 {
-    return np_be(np_arg(inp, i) + 24, 8);
+    return np_be(wadd(np_arg(inp, i), 24), 8);
 }
 
 fn np_abi_bool(inp: u64, i: u64) -> u64 {
@@ -964,7 +977,7 @@ fn np_abi_utf8(p: u64, len: u64) -> u64 {
 
 @once fn np_abi_lossy(p: u64, len: u64) -> u64 {
     if pa_lossy == 0 {
-        pa_lossy = mmap(3 * PA_MEMLIMIT);
+        pa_lossy = nd_mmap(3 * PA_MEMLIMIT);
     }
     np_abi_lossy_len = 0;
     if len > PA_MEMLIMIT {

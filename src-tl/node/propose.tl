@@ -984,8 +984,8 @@ fn pr_lfind(s: u64) -> u64 {
 }
 
 // Entry s's ring position (its arrival order among the live entries).
-fn pr_seq(s: u64) -> u64 {
-    return mp_head + ((s + MP_N - (mp_head & (MP_N - 1))) & (MP_N - 1));
+@total fn pr_seq(s: u64) -> u64 {
+    return wadd(mp_head, wsub(s, mp_head) & (MP_N - 1));
 }
 
 // Takes entry s off its lane (none: nothing); a lane left empty leaves
@@ -1718,8 +1718,8 @@ var vt_n_rcw_full: u64;            // entries not posted: no free job
 var vt_n_rcw_cached: u64;          // entries whose sender the cache held (not recovered again)
 var vt_n_sel_wait: u64;           // selections that left recent arrivals to the workers
 
-fn rcw_job(p: u64) -> u64 {
-    return rcw_base + (p % RCW_N) * RCW_SZ;
+@total fn rcw_job(p: u64) -> u64 {
+    return wadd(rcw_base, (p % RCW_N) * RCW_SZ);
 }
 
 // Worker w: runs the jobs of its positions until the validator exits.

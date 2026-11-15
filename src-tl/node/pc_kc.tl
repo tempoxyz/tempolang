@@ -1160,11 +1160,11 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
 fn kc_scope(l: u64, end: u64, i: u64) -> u64 {
     return kc_elem(l, end, i, 2);
 }
-fn kc_rules(sc: u64) -> u64 {
-    return sc + kc_u64w(sc + 32);
+@total @span(sc, 64) fn kc_rules(sc: u64) -> u64 {
+    return wadd(sc, kc_u64w(sc + 32));
 }
-fn kc_recips(ru: u64) -> u64 {
-    return ru + kc_u64w(ru + 32);
+@total @span(ru, 64) fn kc_recips(ru: u64) -> u64 {
+    return wadd(ru, kc_u64w(ru + 32));
 }
 
 @total @span(sel4, 4) fn kc_is_constrained(sel4: u64) -> u64 {
@@ -1190,7 +1190,7 @@ fn kc_dd_reserve(n: u64) -> u64 {
         if c < 256 {
             c = 256;
         }
-        kc_dd = arena_alloc(16 * c);
+        kc_dd = nd_alloc(16 * c);
         kc_ddcap = c;
     }
     return 0;

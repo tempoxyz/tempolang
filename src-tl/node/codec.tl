@@ -71,13 +71,18 @@ fn sch_all() -> u64 {
     return 0;
 }
 
-fn pool_alloc(n: u64) -> u64 {
-    if pn + n > POOL {
+@total fn pool_alloc(n: u64) -> u64 {
+    let s = pn;
+    if s > POOL {                       // pn + n > POOL
         cap_hit(CAP_POOL);
         return POOL;
     }
-    let s = pn;
-    pn = pn + n;
+    let room = POOL - s;
+    if n > room {
+        cap_hit(CAP_POOL);
+        return POOL;
+    }
+    pn = s + n;
     return s;
 }
 

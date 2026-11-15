@@ -103,6 +103,7 @@ const HF_T4 = 8;
 const HF_T7 = 11;
 const HF_T13 = 17;
 const HF_N = 20;
+const HF_TOP = HF_N - 1;              // imp_hf_at's highest fork index
 const HF_NEVER = 0xffffffffffffffff;   // not scheduled
 const HF_T5 = 9;
 const HF_T8 = 12;
@@ -299,7 +300,7 @@ fn imp_init(chain: u64) -> u64 {
 
 // Fork f (node ordinal 1 = T0 .. HF_N - 1 = T15) activates at timestamp ts
 // (HF_NEVER: not scheduled). 1 for an ordinal out of range.
-fn imp_cfg_fork(f: u64, ts: Timestamp) -> u64 {
+@total fn imp_cfg_fork(f: u64, ts: Timestamp) -> u64 {
     if f == 0 || f >= HF_N {
         return 1;
     }
@@ -342,22 +343,23 @@ fn imp_v_line() -> u64 {
 // The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
 // f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
 // so it keeps their least activation as the cache's upper bound.
-@bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> u64 {
+@total @bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> u64 {
     if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
         return imp_hf_c_f;
     }
     let hi = HF_NEVER;
-    let f = HF_N - 1;
-    while f > 0 fuel HF_N {
-        let a = imp_hf_ts[f];
+    let i = 0;                          // f = HF_N - 1 - i, stepping down to 0
+    while i < HF_TOP fuel HF_N {
+        let a = imp_hf_ts[HF_N - 1 - i];
         if ts >= a {
             break;
         }
         if a < hi {
             hi = a;
         }
-        f = f - 1;
+        i = i + 1;
     }
+    let f = HF_N - 1 - i;
     let lo = 0;
     if f > 0 {
         lo = imp_hf_ts[f];
@@ -705,11 +707,11 @@ var imp_bm: u64;
 }
 
 // Sets the three bits of the indices packed in m (11 bits each) in bloom.
-fn imp_bloom_bits(bloom: u64, m: u64) -> u64 {
+@total @span(bloom, 256) fn imp_bloom_bits(bloom: u64, m: u64) -> u64 {
     let i = 0;
     while i < 3 fuel 3 {
         let bit = (m >> (11 * i)) & 2047;
-        let at = bloom + 255 - bit / 8;
+        let at = bloom + (255 - bit / 8);
         store8(at, load8(at) | (1 << (bit % 8)));
         i = i + 1;
     }
@@ -1340,14 +1342,18 @@ fn imp_chan_dynamic(p: u64, n: u64, namt: u64) -> u64 {
         return 0;
     }
     let off = imp_be(q + 32 * ow + 24, 8);
-    if off > m || m - off < 32 {
+    if off > m {
+        return 0;
+    }
+    let rest = m - off;
+    if rest < 32 {
         return 0;
     }
     if imp_zero(q + off, 24) == 0 {
         return 0;
     }
     let len = imp_be(q + off + 24, 8);
-    if len > m - off - 32 {
+    if len > rest - 32 {
         return 0;
     }
     if sig_prim_ok(q + off + 32, len) == 0 {
@@ -1621,7 +1627,7 @@ fn imp_cc_add(dst: u64, base32: u64, i: u64) -> u64 {
     return 0;
 }
 
-fn imp_cc_word(dst: u64, v: u64) -> u64 {
+@total @span(dst, 32) fn imp_cc_word(dst: u64, v: u64) -> u64 {
     let k = 0;
     while k < 32 fuel 32 {
         store8(dst + k, 0);
@@ -1629,7 +1635,7 @@ fn imp_cc_word(dst: u64, v: u64) -> u64 {
     }
     k = 0;
     while k < 8 fuel 8 {
-        store8(dst + 31 - k, (v >> (8 * k)) & 255);
+        store8(dst + (31 - k), (v >> (8 * k)) & 255);
         k = k + 1;
     }
     return 0;

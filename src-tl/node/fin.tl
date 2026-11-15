@@ -80,11 +80,11 @@ var nfin_seen: u64;
 var nfin_r_epoch: u64;
 var nfin_r_view: u64;
 
-fn nfin_hexval(c: u64) -> u64 {
+@total fn nfin_hexval(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
-    return c - 'a' + 10;
+    return wsub(c, 87);
 }
 
 fn nfin_init() -> u64 {
@@ -153,7 +153,7 @@ fn nfin_set_keys(buf: u64, lo: u64) -> u64 {
         if cw_take(32) == 0 {
             return 0;
         }
-        if k > 0 && nfin_cmp(buf + p - 32, buf + p, 32) != 0 {
+        if k > 0 && nfin_cmp(wsub(wadd(buf, p), 32), wadd(buf, p), 32) != 0 {
             cw_err = 1;
             return 0;
         }
