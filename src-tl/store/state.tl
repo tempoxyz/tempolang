@@ -390,12 +390,122 @@ fn st_skey(a: u64, slot32: u64) -> u64 {
 
 fn st_sget(a: u64, slot32: u64) -> u64 {
     let k = st_skey(a, slot32);
-    return load64(st_stab + 8 * st_probe(st_stab, st_scap, k, 40));
+    return load64(st_sfind(k, 0));
 }
 
-// A zeroed slot record of account a for slot32 at cell h; ST_FULL when the
-// slab is used up.
-fn st_snew(a: u64, slot32: u64, h: u64) -> u64 {
+// The slots table's overlay (TL_PAR). Forked workers share the big table's
+// pages copy-on-write, so a new entry there costs a page fault and a 4 KiB
+// copy, on a random page each time. While a parallel block runs, its new
+// entries go in a small table instead (st_qmem, two of them), whose few
+// pages fault once. At the next block's fork the new table becomes the old
+// one, which every process still reads after the big table, and the
+// committer moves the old table's entries into the big table while it
+// waits for the workers (st_q_step), off the commit path. Entries never
+// move between slabs: a cell holds the same entry in either table.
+const ST_QCAP = 65536;     // cells of each small table
+const ST_QMAX = 32768;     // entries of each (half full at most)
+var st_qmem: u64;          // two tables, then two logs of their used cells
+var st_qon: u64;           // 1: new entries go in the new table
+var st_qo: u64;            // which table is the old one (0 or 1)
+var st_qm: u64;            // old table's log entries already moved
+var st_qn: [u64; 2];       // log entries of each table
+
+fn st_q_tab(t: u64) -> u64 {
+    return st_qmem + 8 * ST_QCAP * t;
+}
+
+fn st_q_log(t: u64) -> u64 {
+    return st_qmem + 16 * ST_QCAP + 8 * ST_QMAX * t;
+}
+
+// The cell of slot key k: its entry's in the big table or a small one,
+// else (mk 1) where a new entry goes.
+fn st_sfind(k: u64, mk: u64) -> u64 {
+    let c = st_stab + 8 * st_probe(st_stab, st_scap, k, 40);
+    if load64(c) != 0 || st_qmem == 0 {
+        return c;
+    }
+    let t = 0;
+    while t < 2 fuel 2 {
+        if st_qn[t] != 0 {
+            let q = st_q_tab(t) + 8 * st_probe(st_q_tab(t), ST_QCAP, k, 40);
+            if load64(q) != 0 {
+                return q;
+            }
+        }
+        t = t + 1;
+    }
+    t = 1 - st_qo;
+    if mk == 1 && st_qon == 1 && st_qn[t] < ST_QMAX {
+        let q = st_q_tab(t) + 8 * st_probe(st_q_tab(t), ST_QCAP, k, 40);
+        store64(st_q_log(t) + 8 * st_qn[t], q);
+        st_qn[t] = st_qn[t] + 1;
+        return q;
+    }
+    return c;
+}
+
+// Moves up to n of the old table's entries into the big table; how many
+// it looked at (0: none left).
+fn st_q_step(n: u64) -> u64 {
+    if st_qmem == 0 {
+        return 0;
+    }
+    let t = st_qo;
+    let j = 0;
+    while j < n && st_qm < st_qn[t] fuel ST_QMAX {
+        let e = load64(load64(st_q_log(t) + 8 * st_qm));
+        if e != 0 {
+            let c = st_stab + 8 * st_probe(st_stab, st_scap, e, 40);
+            if load64(c) == 0 {
+                store64(c, e);
+            }
+        }
+        st_qm = st_qm + 1;
+        j = j + 1;
+    }
+    return j;
+}
+
+// The old table's entries all in the big table, and the old table empty.
+fn st_q_drain() -> u64 {
+    let t = st_qo;
+    st_q_step(ST_QMAX);
+    let i = 0;
+    while i < st_qn[t] fuel ST_QMAX {
+        store64(load64(st_q_log(t) + 8 * i), 0);
+        i = i + 1;
+    }
+    st_qn[t] = 0;
+    st_qm = 0;
+    return 0;
+}
+
+// Before a parallel block's fork: the new table becomes the old one, and
+// the block's new entries go in the emptied one.
+fn st_q_turn() -> u64 {
+    if st_qmem == 0 {
+        st_qmem = mmap(16 * ST_QCAP + 16 * ST_QMAX);
+    }
+    st_q_drain();
+    st_qo = 1 - st_qo;
+    st_qon = 1;
+    return 0;
+}
+
+// Every entry in the big table (before it is read whole or reset).
+fn st_q_flush() -> u64 {
+    if st_qmem != 0 {
+        st_q_drain();
+        st_qo = 1 - st_qo;
+        st_q_drain();
+    }
+    return 0;
+}
+
+// A zeroed slot record of account a for slot32 at table cell c; ST_FULL
+// when the slab is used up.
+fn st_snew(a: u64, slot32: u64, c: u64) -> u64 {
     if st_sn >= st_cfg_slots {
         st_n_full = st_n_full + 1;
         return ST_FULL;
@@ -406,19 +516,19 @@ fn st_snew(a: u64, slot32: u64, h: u64) -> u64 {
     st_cp32(e + ST_S_RAW, slot32);
     store64(e + ST_S_NEXT, load64(a + ST_A_SLOTS));
     store64(a + ST_A_SLOTS, e);
-    store64(st_stab + 8 * h, e);
+    store64(c, e);
     st_sn = st_sn + 1;
     return e;
 }
 
 fn st_smk(a: u64, slot32: u64) -> u64 {
     let k = st_skey(a, slot32);
-    let h = st_probe(st_stab, st_scap, k, 40);
-    let e = load64(st_stab + 8 * h);
+    let c = st_sfind(k, 1);
+    let e = load64(c);
     if e != 0 {
         return e;
     }
-    e = st_snew(a, slot32, h);
+    e = st_snew(a, slot32, c);
     if e != ST_FULL {
         st_keccak256(slot32, 32, e + ST_S_HSLOT);
     }
@@ -1744,6 +1854,7 @@ fn st_reset() -> u64 {
     if st_ready == 0 {
         return st_init();
     }
+    st_q_flush();
     let i = 0;
     while i < st_an fuel 1099511627776 {
         st_unlink(st_atab, st_acap, st_aslab + ST_A_SIZE * i, 0, 32);
@@ -1812,10 +1923,10 @@ fn st_load_cc(e: u64, cc32: u64) -> u64 {
 
 fn st_load_slot(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
     let k = st_skey(a, slot32);
-    let h = st_probe(st_stab, st_scap, k, 40);
-    let e = load64(st_stab + 8 * h);
+    let c = st_sfind(k, 1);
+    let e = load64(c);
     if e == 0 {
-        e = st_snew(a, slot32, h);
+        e = st_snew(a, slot32, c);
         if e == ST_FULL {
             return ST_FULL;
         }
@@ -1970,6 +2081,7 @@ fn st_img_fp(w: u64) -> u64 {
 }
 
 fn st_img_words(w: u64) -> u64 {
+    st_q_flush();
     st_img_fp(w);
     let g = w + 8 * ST_IMG_FP;
     store64(g, st_an);

@@ -1823,6 +1823,7 @@ const PX_HDR = 72;
 const PX_WREG = 268435456;
 const PX_MAXW = 16;
 const PX_BAR_SPIN = 8;            // sched_yield looks before imp_px_bar sleeps on a futex
+const PX_QSTEP = 16;              // slot entries moved per look while the committer waits (st_q_step)
 const PX_NAP_SPIN = 8;            // sched_yield looks before the committer sleeps on a record (imp_px_nap)
 const PX_NAP_NS = 500000;         // the longest such sleep (a missed wake)
 var imp_px_nts: [u8; 16];          // imp_px_nap's timespec
@@ -2885,6 +2886,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         imp_px_unk[w] = 0;
         w = w + 1;
     }
+    st_q_turn();                 // the block's new slot entries go in a small table
     state_fork_skip(1);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
@@ -3163,7 +3165,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if chk == 1 && (imp_px_on != 1 || imp_px_aff == 0) && imp_px_dead(w) == 1 && imp_px_state(h) == 0 {
             break;
         }
-        if nap == 1 {
+        // waiting: the last block's slot entries go into the big table
+        // first (store/state.tl st_q_step), a few per look
+        if st_q_step(PX_QSTEP) != 0 {
+            i = 0;
+        } else if nap == 1 {
             imp_px_nap(h);
         } else {
             syscall6(24, 0, 0, 0, 0, 0, 0);
