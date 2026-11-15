@@ -10,6 +10,11 @@
 // timed seven times, one at a time (ec_recover) and in batches of 16, 64
 // and 256, and "batch <size> <best ns> <median ns> ns/recovery" printed in
 // process CPU time; argument 2 "jit" runs on secp256k1_jit.tl's code.
+// Argument 2 "cmp": every stdin line (any count up to the input limit) in
+// batches of 256, 8, 13, 64, 1, 3, 10, 27, ... through ec_recover_batch on
+// the IFMA engine (when the CPU has it) and again with ecb_vec_off, which must
+// agree byte for byte (ok, EIP-2 flag, X || Y); prints "cmp <lines>
+// <mismatches> vec <lanes> fb <lanes handed back>", exit 3 on a mismatch.
 
 var bb_ts: [u8; 16];
 var bb_arg: [u8; 24];
@@ -193,6 +198,117 @@ fn bb_report(b: u64, n: u64) -> u64 {
     return 0;
 }
 
+var bb_save: [u8; 24576];
+fn bb_size(q: u64) -> u64 {
+    let r = q % 8;
+    if r == 0 {
+        return 256;
+    }
+    if r == 1 {
+        return 8;
+    }
+    if r == 2 {
+        return 13;
+    }
+    if r == 3 {
+        return 64;
+    }
+    if r == 4 {
+        return 1;
+    }
+    if r == 5 {
+        return 3;
+    }
+    if r == 6 {
+        return 10;
+    }
+    return 27;
+}
+
+// ec_recover_batch(m) with the engine, then without: mismatches.
+fn bb_cmp1(m: u64) -> u64 {
+    ecb_vec_off = 0;
+    ec_recover_batch(m);
+    let i = 0;
+    while i < m fuel EB_MAX {
+        bb_save[96 * i] = ecb_ok[i];
+        bb_save[96 * i + 1] = ecb_lows[i];
+        let k = 0;
+        while k < 64 fuel 64 {
+            bb_save[96 * i + 8 + k] = ecb_out[64 * i + k];
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    ecb_vec_off = 1;
+    ec_recover_batch(m);
+    ecb_vec_off = 0;
+    let bad = 0;
+    i = 0;
+    while i < m fuel EB_MAX {
+        let d = 0;
+        if bb_save[96 * i] != ecb_ok[i] || bb_save[96 * i + 1] != ecb_lows[i] {
+            d = 1;
+        }
+        if ecb_ok[i] == 1 {
+            let k = 0;
+            while k < 64 fuel 64 {
+                if bb_save[96 * i + 8 + k] != ecb_out[64 * i + k] {
+                    d = 1;
+                }
+                k = k + 1;
+            }
+        }
+        bad = bad + d;
+        i = i + 1;
+    }
+    return bad;
+}
+
+fn bb_cmp() -> u64 {
+    let e = arena_alloc(104);
+    let lines = 0;
+    let bad = 0;
+    let m = 0;
+    let q = 0;
+    while bb_pos < len fuel 100000000 {
+        let k = bb_hex(e) + bb_hex(e + 32) + bb_hex(e + 64);
+        let v = bb_dec();
+        bb_eol();
+        if k == 3 {
+            if v >= 27 {
+                v = v - 27;
+            }
+            store8(e + 96, v & 255);
+            bb_put(m, e);
+            m = m + 1;
+            lines = lines + 1;
+            if m == bb_size(q) {
+                bad = bad + bb_cmp1(m);
+                m = 0;
+                q = q + 1;
+            }
+        }
+    }
+    if m > 0 {
+        bad = bad + bb_cmp1(m);
+    }
+    put('c'); put('m'); put('p'); put(' ');
+    put_num(lines);
+    put(' ');
+    put_num(bad);
+    put(' '); put('v'); put('e'); put('c'); put(' ');
+    put_num(ecb_nvec);
+    put(' '); put('f'); put('b'); put(' ');
+    put_num(ecb_nfb);
+    put('\n');
+    flush();
+    if bad != 0 {
+        exit(3);
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     read_all();
     let n = 4096;
@@ -207,8 +323,11 @@ fn main() -> u64 {
     }
     if argc() >= 3 {
         argv(2, bb_arg, 0, 24);
-        if bb_arg[0] == 'j' {
+        if bb_arg[0] == 'j' || bb_arg[0] == 'c' {
             secp256k1_use_jit();
+        }
+        if bb_arg[0] == 'c' {
+            return bb_cmp();
         }
     }
     sk_init();
@@ -273,6 +392,10 @@ fn main() -> u64 {
     put_num(tot);
     put(' ');
     put_num(bad);
+    put(' '); put('v'); put('e'); put('c'); put(' ');
+    put_num(ecb_nvec);
+    put(' '); put('f'); put('b'); put(' ');
+    put_num(ecb_nfb);
     put('\n');
     if bad != 0 {
         flush();
@@ -295,7 +418,7 @@ fn main() -> u64 {
     bb_report(0, n);
     b = 1;
     while b <= EB_MAX fuel 16 {
-        if b == 1 || b == 16 || b == 64 || b == 256 {
+        if b == 1 || b == 8 || b == 16 || b == 64 || b == 256 {
             run = 0;
             while run < 7 fuel 7 {
                 let t0 = bb_now();

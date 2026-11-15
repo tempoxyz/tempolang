@@ -667,6 +667,47 @@ fn sjc_rtab(n: u64) -> u64 {
     return 0;
 }
 
+// Lazy operands inside the generated entries: an addition whose h is p
+// (u2 = x1 + p against x1, both the same residue) must bail as h = 0 does,
+// leaving K6_ACC as it was. x1 < 2^32 + 977, so x1 + p is below 2^256; the
+// products by Z = 1 keep it unreduced.
+fn sjc_lazy() -> u64 {
+    let pt = K6_V + 10;
+    let k = 0;
+    while k < 8 fuel 8 {
+        let x1 = 1 + 977 * k + (k << 28);
+        let a = K6_ACC * 4;
+        k6v[a] = x1;
+        k6v[a + 1] = 0;
+        k6v[a + 2] = 0;
+        k6v[a + 3] = 0;
+        let i = 0;
+        while i < 4 fuel 4 {
+            k6v[a + 4 + i] = 0x1234567 * (i + 1) + k;
+            i = i + 1;
+        }
+        ct_k6_copy(K6_ACC + 2, K6_ONE);
+        let b = pt * 4;
+        k6v[b] = x1 + 18446744069414583343;
+        k6v[b + 1] = SK_ONES;
+        k6v[b + 2] = SK_ONES;
+        k6v[b + 3] = SK_ONES;
+        i = 0;
+        while i < 4 fuel 4 {
+            k6v[b + 4 + i] = 0x7654321 * (i + 3) + k;
+            i = i + 1;
+        }
+        ct_k6_copy(pt + 2, K6_ONE);
+        sjc_check(call2(k6j_madd, k6j_vbase + 32 * pt, k6j_vbase + 32 * (pt + 1)) == 1, 40);
+        sjc_check(k6v[a] == x1 && k6v[a + 1] == 0 && k6v[a + 8] == 1, 41);
+        k6v[156] = k6j_vbase + 32 * (pt + 2);
+        sjc_check(call2(k6j_jadd, k6j_vbase + 32 * pt, k6j_vbase + 32 * (pt + 1)) == 1, 42);
+        sjc_check(k6v[a] == x1 && k6v[a + 1] == 0 && k6v[a + 8] == 1, 43);
+        k = k + 1;
+    }
+    return 0;
+}
+
 fn sjc_main() -> u64 {
     sjc_rng = 0x9e3779b97f4a7c15;
     if secp256k1_use_jit() != 1 {
@@ -679,6 +720,7 @@ fn sjc_main() -> u64 {
     sjc_rtab(64);
     sjc_recover(300);
     sjc_bail();
+    sjc_lazy();
     let i = 0;
     while sjc_lab[i] != 0 fuel 16 {
         put(sjc_lab[i]);
