@@ -39,6 +39,13 @@
 //                         found (node/val_glue.tl's intake queue).
 //   vr_poll_until(end)    vr_poll for at most until the clock passes end
 //                         (us): node/val_glue.tl node_intake.
+// With TL_RPCW=<k> in the environment (default 2; 0: none) k front worker
+// processes (node/rpc_workers.tl rfr_*) own the listener: they read the
+// HTTP, parse the JSON and decode, hash and recover the sender of each
+// eth_sendRawTransaction call, and post the calls on their rings; vr_poll
+// and vr_poll_until admit them (vr_fr_drain: pl_admit with the worker's
+// sender, through pl_rec_take) before serving what the workers handed over
+// (other methods, WebSocket upgrades).
 // Each transaction pl_sink_add hands to the mempool, unless it came from
 // a peer, is also gossiped to the validator's tempolang peers
 // (node_gossip_tx) and announced to its devp2p peers (dw_announce), so the
@@ -56,13 +63,97 @@ var vr_n_blk: u64;           // committed blocks given to the RPC
 var vr_n_req: u64;           // connections and frames served
 var vr_gin: u64;             // 1 while a gossiped transaction is admitted
 
+var vr_k_rpcw: [u8; 16] = "TL_RPCW=";
 fn vr_listen(port: u64) -> u64 {
     mp_enable();
     if rh_listen(port) != 0 {
         return 1;
     }
     vr_on = 1;
+    vr_fr_n = rfr_start(imp_env(bufaddr(vr_k_rpcw), 8, 2));
     return 0;
+}
+
+// The front workers' calls waiting on their rings, admitted in order
+// (worker by worker) until the clock passes end (us; at least one; 0: at
+// most VR_FR_MAX): how many.
+const VR_FR_MAX = 256;
+var vr_fr_n: u64;                  // front workers
+var vr_fr_e: u64;                  // the entry pl_admit is admitting
+var vr_n_fr: u64;                  // calls admitted from the rings
+var vr_n_fr_rec: u64;              // of which with the worker's sender
+var vr_rpc_us: u64;                // time vr_poll and vr_poll_until spent (us)
+fn vr_fr_one(e: u64) -> u64 {
+    pl_init();
+    let n = load64(e);
+    mem_copy(pl_buf, e + RFR_EBYTES, n);
+    rpc_eneg = 0;
+    rpc_ecode = 0;
+    rpc_edata_on = 0;
+    vr_fr_e = e;
+    let r = pl_admit(n);
+    vr_fr_e = 0;
+    store64(e + 72, r);
+    if r != 0 {
+        store64(e + 80, rpc_eneg);
+        store64(e + 88, rpc_ecode);
+        let mn = rpc_emsg_n;
+        if mn > 4096 {
+            mn = 4096;
+        }
+        store64(e + 96, mn);
+        mem_copy(e + RFR_EMSG, rpc_emsg, mn);
+        store64(e + 104, rpc_edata_on);
+        store64(e + 112, rpc_edata_str);
+        let dn = 0;
+        if rpc_edata_on == 1 {
+            dn = rpc_edata_n;
+            if dn > 4096 {
+                dn = 4096;
+            }
+            mem_copy(e + RFR_EDATA, rpc_edata, dn);
+        }
+        store64(e + 120, dn);
+    }
+    vr_n_fr = vr_n_fr + 1;
+    return 0;
+}
+
+fn vr_fr_drain(end: u64) -> u64 {
+    if vr_fr_n == 0 {
+        return 0;
+    }
+    let k = 0;
+    let s = 0;
+    while s < RWP_MAX fuel RWP_MAX {
+        if rwp_pid[s] != 0 {
+            let h = rfr_hdr(s);
+            let d = load64(h + 64);
+            let d0 = d;
+            let stop = 0;
+            while d < load64(h) && stop == 0 fuel RFR_N {
+                vr_fr_one(rfr_ent(s, d));
+                d = d + 1;
+                store64(h + 64, d);
+                k = k + 1;
+                if end == 0 && k >= VR_FR_MAX {
+                    stop = 1;
+                }
+                if end != 0 && imp_now_us() >= end {
+                    stop = 1;
+                }
+            }
+            // the worker waiting on its answers (node/rpc_workers.tl rfr_nap)
+            if d != d0 {
+                rfr_wake(s);
+            }
+            if stop == 1 {
+                return k;
+            }
+        }
+        s = s + 1;
+    }
+    return k;
 }
 
 // How soon the validator's loop should poll again (its network wait,
@@ -76,7 +167,9 @@ fn vr_poll() -> u64 {
     if vr_on == 0 {
         return 0;
     }
-    let k = rh_serve_ready(16);
+    let t0 = imp_now_us();
+    let k = vr_fr_drain(0) + rh_serve_ready(16);
+    vr_rpc_us = vr_rpc_us + (imp_now_us() - t0);
     vr_n_req = vr_n_req + k;
     if k == 0 {
         if vr_hot != 0 && imp_now_ms() < vr_hot {
@@ -98,8 +191,15 @@ fn vr_poll_until(end: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
+    let t0 = imp_now_us();
     let k = 0;
     let more = 0;
+    // the front workers' calls first; then what reached the validator
+    // (at least one poll of it, so a hand-over never waits on the rings)
+    let fr = vr_fr_drain(end);
+    if fr != 0 && imp_now_us() >= end {
+        more = 1;
+    }
     while k < 16 fuel 16 {
         if rh_serve_ready(1) == 0 {
             break;
@@ -109,6 +209,10 @@ fn vr_poll_until(end: u64) -> u64 {
             more = 1;
             break;
         }
+    }
+    vr_rpc_us = vr_rpc_us + (imp_now_us() - t0);
+    if fr != 0 && k == 0 {
+        k = 1;
     }
     vr_n_req = vr_n_req + k;
     if k == 0 {
@@ -237,7 +341,8 @@ var vr_n_rec_wait: u64;            // of which spun for
 var vr_n_rec_miss: u64;            // jobs not done in time: recovered here
 const VR_SPIN = 20000;             // reads of a job's done word (some 20 us)
 fn pl_rec_on() -> u64 {
-    if vr_on == 1 && rcw_n != 0 {
+    // never from a front worker (node/rpc_workers.tl): the ring is the validator's
+    if vr_on == 1 && rcw_n != 0 && rwp_role == 0 {
         return 1;
     }
     return 0;
@@ -253,7 +358,7 @@ fn pl_rec_batch() -> u64 {
 // Posts n raw bytes at p (hash h32) as a job: its position + 1, 0 when the
 // ring has no free job.
 fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
-    if vr_on == 0 || rcw_n == 0 || rcw_ro == 1 || n > RCW_PAY {
+    if vr_on == 0 || rcw_n == 0 || rcw_ro == 1 || n > RCW_PAY || rwp_role == 1 {
         return 0;
     }
     let pos = rcw_post;
@@ -275,6 +380,15 @@ fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
 
 fn pl_rec_take(h32: u64, out20: u64) -> u64 {
     vr_rec_jp = 0;
+    // a front worker's call (vr_fr_one): the sender it recovered
+    if vr_fr_e != 0 {
+        if (load64(vr_fr_e + 8) & 1) == 1 && mem_eq(vr_fr_e + 16, h32, 32) == 1 {
+            mem_copy(out20, vr_fr_e + 48, 20);
+            vr_n_fr_rec = vr_n_fr_rec + 1;
+            return IF_OK;
+        }
+        return 99;
+    }
     if vr_on == 0 || rcw_n == 0 || vr_pf_cur >= vr_pf_hi || vr_pf_hi > rcw_post {
         return 99;
     }
@@ -382,6 +496,22 @@ fn pl_sink_del(h32: u64) -> u64 {
         mp_drop(s);
         vr_n_del = vr_n_del + 1;
     }
+    return 0;
+}
+
+// The front workers' counters for node/val_glue.tl's stats line:
+// " rpcw <workers>/<calls admitted from their rings>/<with their sender>/
+// <ms vr_poll and vr_poll_until spent, front workers or not>".
+var vr_m_rpcw: [u8; 8] = " rpcw ";
+@total fn vr_fr_stats() -> u64 {
+    na_eputs(bufaddr(vr_m_rpcw));
+    na_enum(vr_fr_n);
+    na_eput(47);
+    na_enum(vr_n_fr);
+    na_eput(47);
+    na_enum(vr_n_fr_rec);
+    na_eput(47);
+    na_enum(vr_rpc_us / 1000);
     return 0;
 }
 @legacy;

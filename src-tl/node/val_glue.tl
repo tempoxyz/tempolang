@@ -1393,6 +1393,7 @@ fn node_intake(now: u64) -> u64 {
     na_enum(pl_n_glow);
     na_eput(47);
     na_enum(pl_n_gother);
+    vr_fr_stats();
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;
