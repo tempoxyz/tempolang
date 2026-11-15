@@ -276,7 +276,6 @@ UnauthorizedCaller) matched the hand-written path locally, state and gas;
 its .ref waits on tl-evm-ref. A nonzero transaction key cannot be set in
 pcvec (no keychain-signed transactions), so that path is checked by review.
 
-
 ### tl0
 
 tl0 is the smallest systems subset of tempolang that can express a compiler:
