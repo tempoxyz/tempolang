@@ -47,8 +47,9 @@ document until it has them.
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
-| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,719 of 243,248 (6.5%, from 4,882, 2.0%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,879 of 243,302 (6.5%, from 5,438, 2.3%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
+| forks.tl checks (fork-boundary state changes) | src-tl/exec 3,343 of 18,108 lines checked (18.5%, from 3,183, 17.6%), 736 `@trusted` (4.1%); forks.tl reaches the embedder's state calls through `@trusted` forwarders and stores bytes through span.tl's bounded accessors | ct_exec/r7c | (next docs change) | Hand: scripts/meter.sh; drivers 558/0; SPF build ok |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -322,7 +323,7 @@ allocation), so a program without them compiles as before:
   MAX_TXS^2 and is 62; a giant fuel on the path blows the bound the same way.
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-3,183 of 18,050 (17.6%) of function lines are checked and 711 are `@trusted`:
+3,343 of 18,108 (18.5%) of function lines are checked and 736 are `@trusted`:
 gas.tl, zone_runtimes.tl, abi.tl, span.tl, word.tl, state.tl, alist.tl, hash.tl and
 drivers/diff_nofee.tl carry no `@legacy;` marker,
 and the other files check function by function with `@total`. The pattern
@@ -606,14 +607,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 6.4% of src-tl function lines.
+Ratchet: checked >= 6.5% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 15,719 | 6.5% |
-| `@trusted` | 1,610 | 0.7% |
-| legacy, unchecked (`@legacy;` files) | 225,919 | 92.9% |
-| total | 243,248 | |
+| checked (by default or `@total`) | 15,879 | 6.5% |
+| `@trusted` | 1,635 | 0.7% |
+| legacy, unchecked (`@legacy;` files) | 225,788 | 92.8% |
+| total | 243,302 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -717,6 +718,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
 | `src-tl/exec/evm.tl` | `ev_a` | stack slot address of the k-th item from the top; callers check cf_sp > k |
 | `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
+| `src-tl/exec/forks.tl` | `fk_init` | arena allocation of fk_'s cells, once at first use; arena_alloc halts when the arena is full |
+| `src-tl/exec/forks.tl` | `fk_if_account` | node state interface: the embedder's state_account |
+| `src-tl/exec/forks.tl` | `fk_if_set_code` | node state interface: the embedder's state_set_code |
+| `src-tl/exec/forks.tl` | `fk_if_set_account` | node state interface: the embedder's state_set_account |
+| `src-tl/exec/forks.tl` | `fk_if_sstore` | node state interface: the embedder's state_sstore |
+| `src-tl/exec/forks.tl` | `fk_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
 | `src-tl/exec/span.tl` | `span_ld64` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep i inside the span |
