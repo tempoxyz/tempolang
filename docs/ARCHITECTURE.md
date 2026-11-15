@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| TL_PARX windows sized by transactions (exec/par_ahead.tl pax_auto: 16,384 per worker, at least two blocks; every transaction in a window), the importer never waiting on a worker, on synth.sh's 200 x 16,000 chain | every block all_ok (3,216,000 txs, 170.7 Ggas, parx_txs=3,216,000); replay Mgas/s on the shared 5-core Hand, two sessions: sequential 762 and 1,088 (1 core); TL_PARX=3 at 4 cores (2 workers, async roots) 2,348 (3.08x) and 2,891 / 2,830 (2.6x), main's 1,240 in the first; TL_PARX=1 at 2 cores 1,531 (2.01x; main's TL_PARX_WIN=13 was 856) | this PR | squash of this PR | Hand: q/bj-38 CORES='1 2 4' TXS_SWEEP=65536 SKIP_SYNTH=1 over ~/lanes/r-bench-out/h200, then 4 runs, under ~/lanes/.replay.lock |
 | Synthetic heavy replay chain (scripts/node-replay/synth.sh): 200 blocks of 16,000 payments-like transactions from 100,000 senders, deterministic from a seed, replayed from a follower snapshot of block 0 | every state root, receipts root, bloom and gas matched (all_ok=200; 3,216,000 txs, 170.7 Ggas); replay Mgas/s, medians of 2 interleaved rounds: sequential 1,027 (1 core), 1,034 (2), 1,024 (4); TL_PARX=c-1 1,232 at 2 cores (1.20x), 1,318 at 4 (1.28x), with 2.2-2.4M of the 3.2M transactions outside any TL_PARX window (a window takes blocks while their transactions fit PAX_CAP 262,144); TL_PARX_WIN=13 at 4 cores 1,691 (1.65x, one round), at 2 cores 856 (shared 5-core Hand) | [#438](https://github.com/tempoxyz/tempolang/pull/438) | [5779410240](https://github.com/tempoxyz/tempolang/commit/5779410240) | Hand: synth.sh BLOCKS=200 TXS=16000 ACCOUNTS=100000, then q/bj-35 CORES='1 2 4' ROUNDS=2 SEQ_ALL=1 under ~/lanes/.replay.lock |
 | tl validator intake off the consensus path: channel 6 gossip in batches, peers' transactions through a bounded queue drained between network polls under a 2 ms budget with senders from the recovery workers, consensus messages first (node/val_glue.tl, drivers/sx_validator.tl) | tl x4, blast.sh 45 s into every RPC, base vs head: 5,000 tx/s landed 389-2,428 vs 4,483-4,944 tx/s, longest finalization gap 6.5-42.6 s vs 0.8-2.8 s, all 224,800 accepted; 10,000 tx/s 827-2,172 vs 3,478-8,513, gap 25-49 s vs 4.0-10.9 s; 15,000 tx/s 1,141-1,816 vs 1,865-3,346, gap 33-36 s vs 9.9-11.6 s (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh TL_HTTP=1, scripts/mixnet/blast.sh |
 | tl validator RPC intake: keep-alive and pipelined HTTP, a hash-indexed 131,072-entry pool, senders from the recovery workers (node/rpc_http.tl, node/rpc_pool.tl, node/val_rpc.tl) | blast.sh into one tl validator of 4 (gossip off): 60,000 accepted in 2.3 s, 25,800 tx/s; into all four with gossip: 20,000 of 20,000 accepted and landed; at 50 tx/s 1,600 of 1,600 vs 400 (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh VALS="tl tl tl tl" TL_HTTP=1, scripts/mixnet/blast.sh; tests/node/rpc_intake |
@@ -3807,11 +3808,18 @@ txblock_match=383), with par_rep>0.
 
 Across blocks (post-T8 mainnet averages under one transaction a block, so
 TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
-(1 to 64 workers) runs the transactions of the next TL_PARX_WIN blocks
-(default 1024) ahead of the importer, Block-STM style
-(src-tl/exec/par_ahead.tl). The importer forks the workers once, at its
+(1 to 64 workers) runs the transactions of the next window ahead of the
+importer, Block-STM style (src-tl/exec/par_ahead.tl). A window takes
+blocks (at most TL_PARX_WIN, default 1024) while their transactions fit
+its size, counted from each block's RLP without decoding it: TL_PARX_TXS,
+else 16,384 per worker and at least two blocks like its first (pax_auto),
+capped so that with its first block always taken whole every window
+transaction has a header (PAX_CAP 1,048,576), so with TL_PARX on no
+transaction runs outside a window. The importer forks the workers once, at its
 first window, and copies each window's blocks into a shared staging
-buffer; in slices of 32 blocks, worker w recovers the senders of the
+buffer (moving the unread file bytes to the read buffer's start first
+when past its middle, so the buffer's end never cuts a window short); in
+slices of about 4,096 transactions (1 to 32 blocks), worker w recovers the senders of the
 window's transactions g with g % n == w and names each one's owner by its
 sender (first 8 bytes mod n; a 2D-nonce 0x76 transaction as below), and,
 once every worker finished a slice,
@@ -3819,7 +3827,8 @@ runs the slice before it: it opens each block over its own state (no
 root, stacked on the window's first) with that block's env and runs the
 transactions it owns in order, recording their reads and writes as above
 with the writes kept in its own state, so one sender's chain sees itself.
-A worker skips the blocks the importer is already past. The workers stay
+A worker skips the transactions the importer is already past (it
+publishes the one it is at), in both phases. The workers stay
 on the importer's state without forking again: node/rpc_trace_state.tl
 appends every node write the importer makes to the window's shared write
 log, published at each state_commit (an aborted block's writes are cut
@@ -3832,11 +3841,19 @@ left open, a failed write, a dead worker, a window that ends early) forks
 the workers afresh. The importer takes each window transaction through
 the same committer (import.tl imp_px_exec, headers tagged with the
 window's generation): a record whose reads still match is replayed, a
-transaction whose sender is in but whose record is not runs there at once
-(TL_PARX_WAIT=1 waits for the record instead), anything else runs there,
-so the roots, receipts and gas are the sequential ones. The summary gains
-parx_windows, parx_fork_us (time starting windows), parx_rep, parx_run,
-parx_wait_us, parx_commit_us, parx_local_us and parx_forks.
+transaction whose record is not in runs there at once, its sender
+recovered there too when no worker has yet, so the importer never waits
+on a worker (TL_PARX_WAIT=1 waits for each record instead), anything else
+runs there, so the roots, receipts and gas are the sequential ones. The
+summary gains parx_windows, parx_fork_us (time starting windows),
+parx_rep, parx_run, parx_wait_us, parx_commit_us, parx_local_us,
+parx_forks, parx_workers, parx_txs (window transactions), parx_late (run
+with the sender in but no record yet), parx_self (sender recovered by the
+importer), parx_inv (records refused), parx_rec_max and parx_log_max (the
+most record bytes a worker and log bytes a window used), parx_win_txs and,
+with TL_PAR_TIME=1, the workers' summed phase-1, window, log and idle
+microseconds (wt0 to wt3). TL_PARX_REC=0 has the workers recover senders
+and record nothing.
 tests/node/par/run.sh imports the mixed devnet run as a Y file with 1 to 3
 workers and windows of 16 and 1024 blocks, waiting for records and not
 (blk lines identical, all_ok=1201, parx_forks=1; one worker waited for
@@ -4032,6 +4049,24 @@ windows, and in one round on the Hand (all_ok=200 each) 4 cores replayed
 in the same run, 186k records replayed), while 2 cores fell to 856 (one
 worker cannot keep ahead of the committer on these blocks, and the
 committer waits on its windows).
+
+Windows now take transactions, not blocks (see "Across blocks" above):
+16,384 per worker and at least two blocks, so every one of the 3,216,000
+transactions goes through a window, and the importer never waits on a
+worker. On the Hand, two sessions under ~/lanes/.replay.lock with other
+lanes loading it (q/bj-38, every block all_ok): sequential 762 and 1,088
+Mgas/s; 4 cores (2 workers and the async root verifier) 2,348 (3.08x the
+session's sequential; main 1,240 in the same session) and 2,891 / 2,830
+(2.6x); 2 cores (1 worker) 1,531 (2.01x). The importer is the bound: with
+sender recovery (about 27 us a transaction, half of a sequential one) on
+the workers it runs most transactions itself (parx_late about 2.3M), and
+replays 650-680k records with about 63k refused. Bigger windows lose (the
+workers' state is the importer's as of the window's start, so later
+records go stale): at 4 cores TL_PARX_TXS=65536 replayed 1,439 against
+2,348 for the automatic 32,768 in the first session, and 262,144 1,589
+against 2,178 for 65,536 in an earlier one; and the records add little at
+2 workers (TL_PARX_REC=0: 1,605 and 2,684 against 2,348 and 2,891), so
+the gain at 16 cores and more depends on them (q/bj-38's parx0 mode).
 
 ### Differential fuzz of the execution modes
 

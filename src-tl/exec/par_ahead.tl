@@ -1,7 +1,9 @@
 // Cross-block optimistic execution for a replay of a block file (the
 // follower's Y lines): TL_PARX=<n> workers (1 to 64) run the transactions of
-// the next TL_PARX_WIN blocks (default 1024) ahead of the in-order importer,
-// Block-STM style, partitioned by sender.
+// the next window ahead of the in-order importer, Block-STM style,
+// partitioned by sender. A window takes blocks (at most TL_PARX_WIN, default
+// 1024) while their transactions fit pax_txmax (the driver counts them), so
+// every transaction of the Y line goes through a window.
 //
 // The importer (the committer) forks the n workers once, at its first
 // window, over its state after that window's parent block; they live until
@@ -38,7 +40,10 @@
 // The committer imports each block as before; a non-system transaction
 // whose header holds a record of this window goes through import.tl
 // imp_px_exec: the record is replayed when every read still answers the
-// same from the committer's state, else the transaction runs there. Roots,
+// same from the committer's state, else the transaction runs there. One
+// whose record is not in yet runs there at once (its sender recovered
+// there when no worker has yet): the committer publishes the transaction it
+// is at (PAX_POS) and the workers skip what it passed. Roots,
 // receipts, gas and the order of writes are the sequential ones whatever
 // the workers did.
 //
