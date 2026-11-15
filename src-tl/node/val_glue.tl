@@ -527,10 +527,7 @@ fn node_start(gen: u64) -> u64 {
             vg_gossip_line();
         } else if tag == 'Z' {
             vg_st_on = 1;
-            vg_st_ms = get_dec();
-            if vg_st_ms == 0 {
-                vg_st_ms = VG_BUILD_MS;
-            }
+            vg_st_ms = get_dec();       // 0: the build deadline (K, else VG_BUILD_MS)
         } else if tag == 'D' {
             vg_devp2p_line();
         } else if tag == 'H' {
@@ -713,7 +710,7 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 // --- streamed selections (channel 6, tempolang peers only) ------------------------
 //
 // "Z <ms>" on the node input turns streaming on with a build budget of ms
-// (0: VG_BUILD_MS). Our proposal then selects only what its measured work
+// (0: the build deadline, "K <ms>" else VG_BUILD_MS). Our proposal then selects only what its measured work
 // per transaction fits in the budget and executes all of it (node/propose.tl
 // vt_stream), and between the selection and the execution sends the
 // gossip peers (the "G" lines) the selection: tag VG_ST_TAG, version 1,
@@ -1237,7 +1234,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     } else if vg_st_on == 1 {
         // streamed: the selection goes to the tempolang peers before we
         // execute it, so they rebuild the block while we do
-        vt_build_ms = vg_st_ms;
+        if vg_st_ms != 0 {
+            vt_build_ms = vg_st_ms;
+        }
         vt_stream = 1;
         if pr_begin(parent, view, ts_ms) == 1 {
             vg_st_send(view);
