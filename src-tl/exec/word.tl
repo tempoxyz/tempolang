@@ -105,7 +105,11 @@ const W_CDR = 93;
         | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_lt(a: u64, b: u64) -> u64 {
+@trusted("passes its two 32-byte word cells") fn w_lt(a: u64, b: u64) -> u64 {
+    return w_lt_s(a, b);
+}
+
+@span(a, 32, b, 32) fn w_lt_s(a: u64, b: u64) -> u64 {
     let k = 4;
     while k > 0 fuel 4 {
         k = k - 1;
@@ -204,7 +208,11 @@ const W_CDR = 93;
 }
 
 // d = 0 - a mod 2^256.
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_neg(d: u64, a: u64) -> u64 {
+@trusted("passes its two 32-byte word cells") fn w_neg(d: u64, a: u64) -> u64 {
+    return w_neg_s(d, a);
+}
+
+@span(d, 32, a, 32) fn w_neg_s(d: u64, a: u64) -> u64 {
     let l0 = load64(a);
     let l1 = load64(a + 8);
     let l2 = load64(a + 16);
@@ -991,14 +999,24 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 
 // d = the n (1..32) big-endian bytes ending at address e; reads up to 7
 // bytes before e - n (callers pad their buffers).
-@trusted("raw loads of the 4 limbs ending at e, which callers pad, and stores of the 4 limbs at d") fn w_push_be(d: u64, e: u64, n: u64) -> u64 {
+@trusted("passes the 32 bytes ending at e, which callers pad, and the 32-byte cell d") fn w_push_be(d: u64, e: u64, n: u64) -> u64 {
+    return w_push_be_s(d, wsub(e, 32), n);
+}
+
+// p = e - 32: the limb k of the result is the 8 bytes at p + 24 - 8k.
+@span(d, 32, p, 32) fn w_push_be_s(d: u64, p: u64, n: u64) -> u64 {
     let k = 0;
     while k < 4 fuel 4 {
         let v = 0;
-        if 8 * (k + 1) <= n {
-            v = w_bswap(load64(e - 8 * (k + 1)));
-        } else if 8 * k < n {
-            v = w_lowbytes(w_bswap(load64(e - 8 * (k + 1))), n - 8 * k);
+        let o = 8 * k;
+        let r = 0;
+        if n > o {
+            r = n - o;
+        }
+        if r >= 8 {
+            v = w_bswap(load64(p + 24 - o));
+        } else if r > 0 {
+            v = w_lowbytes(w_bswap(load64(p + 24 - o)), r);
         }
         store64(d + 8 * k, v);
         k = k + 1;
@@ -1009,7 +1027,11 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 // d = the 32 big-endian bytes at p.
 // (w_bswap written out: too long for tl0c to inline here, and these two
 // run on every storage key and value the node converts)
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_load_be32(d: u64, p: u64) -> u64 {
+@trusted("passes the 32-byte cell d and the 32 bytes at p") fn w_load_be32(d: u64, p: u64) -> u64 {
+    return w_load_be32_s(d, p);
+}
+
+@span(d, 32, p, 32) fn w_load_be32_s(d: u64, p: u64) -> u64 {
     let x0 = load64(p);
     let x1 = load64(p + 8);
     let x2 = load64(p + 16);
@@ -1030,7 +1052,11 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 }
 
 // a as 32 big-endian bytes at p.
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_store_be32(p: u64, a: u64) -> u64 {
+@trusted("passes the 32 bytes at p and the 32-byte cell a") fn w_store_be32(p: u64, a: u64) -> u64 {
+    return w_store_be32_s(p, a);
+}
+
+@span(p, 32, a, 32) fn w_store_be32_s(p: u64, a: u64) -> u64 {
     let l0 = load64(a);
     let l1 = load64(a + 8);
     let l2 = load64(a + 16);
