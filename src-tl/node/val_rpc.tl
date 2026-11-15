@@ -50,6 +50,7 @@
 
 var vr_on: u64;
 var vr_n_sink: u64;          // handed to the mempool
+var vr_n_reoffer: u64;       // of which offered again after a block (not gossiped again)
 var vr_n_del: u64;           // replaced, taken out of the mempool
 var vr_n_blk: u64;           // committed blocks given to the RPC
 var vr_n_req: u64;           // connections and frames served
@@ -145,19 +146,28 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
 }
 
 fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
-    if vr_on == 0 || mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {
+    if vr_on == 0 {
+        return 0;
+    }
+    // gossiped and announced once, as it first turns pending, whether the
+    // mempool takes it or not; not when the pool offers it again after a
+    // block (rpool_on_block), nor when a peer sent it
+    if pl_sink_new == 1 && vr_gin == 0 {
+        node_gossip_tx(p, n);
+        dw_announce(p, n, h32);
+    }
+    if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {
         return 0;
     }
     if mp_add(p, n) == 1 {
         vr_n_sink = vr_n_sink + 1;
+        if pl_sink_new == 0 {
+            vr_n_reoffer = vr_n_reoffer + 1;
+        }
         // the recovery job admission took its sender from serves the
         // builder's classification too (node/propose.tl rcw_state)
         if vr_rec_jp != 0 && mem_eq(rcw_job(vr_rec_jp - 1) + 96, h32, 32) == 1 {
             rcw_jp[mp_slot(mp_tail - 1)] = vr_rec_jp;
-        }
-        if vr_gin == 0 {
-            node_gossip_tx(p, n);
-            dw_announce(p, n, h32);
         }
         return 1;
     }
@@ -305,6 +315,28 @@ fn pl_rec_take(h32: u64, out20: u64) -> u64 {
     vr_rec_jp = p + 1;
     vr_n_rec = vr_n_rec + 1;
     return load64(j + 24);
+}
+
+// A peer's transaction from the intake queue with the sender its pool
+// recovered (node/val_glue.tl, channel 6 batches of version 2): pl_admit
+// takes it (IF_OK) instead of recovering, else 99. It is the pool's alone:
+// it never reaches the builder's sender cache, and the recovery job posted
+// for the transaction (vr_claim_jp, linked to its mempool entry) gives the
+// builder the sender it recovers itself, before the block takes it.
+var vr_claim20: u64;
+var vr_claim_jp: u64;
+var vr_n_claim: u64;
+fn pl_claim_take(h32: u64, out20: u64) -> u64 {
+    vr_rec_jp = 0;
+    if vr_claim20 == 0 {
+        return 99;
+    }
+    mem_copy(out20, vr_claim20, 20);
+    if vr_claim_jp != 0 && vr_claim_jp <= rcw_post && mem_eq(rcw_job(vr_claim_jp - 1) + 96, h32, 32) == 1 {
+        vr_rec_jp = vr_claim_jp;
+    }
+    vr_n_claim = vr_n_claim + 1;
+    return IF_OK;
 }
 
 // The builder's sender cache (node/mempool.tl sc_*) for pl_admit: the

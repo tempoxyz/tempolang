@@ -1061,6 +1061,14 @@ var pl_vsn: u64;                   // pl_validate: the sender's state nonce
 var pl_nl: [u64; PL_N];            // entries that turned pending, to announce
 var pl_nln: u64;
 var pl_n_full: u64;                // refused: no free slot
+var pl_gsp: [u64; PL_N];           // 1: handed to pl_sink_add as new once
+var pl_gadm: u64;                  // 1 while a peer's transaction is admitted (rpool_gossip_in)
+var pl_n_gknown: u64;              // a peer's transaction the pool held: refused before its sender's recovery
+var pl_n_gfull: u64;               // peers' transactions refused: the pool full
+var pl_n_glow: u64;                // ... nonce too low (a block took it first)
+var pl_n_gother: u64;              // ... anything else (already known among them)
+var pl_sink_new: u64;              // 1 while pl_sink_add gets an entry that first turned pending
+var pl_sink_from: u64;             // and its sender (20 bytes; 0 outside pl_announce)
 
 @total fn pl_home(k: u64) -> u64 {
     return (k ^ (k >> 29)) & (PL_HN - 1);
@@ -1271,6 +1279,7 @@ fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     pl_seq[i] = pl_seqn;
     pl_sub[i] = 0;
     pl_new[i] = 0;
+    pl_gsp[i] = 0;
     pl_cc[i] = 0;
     pl_gen[i] = 0;
     pl_h64[i] = load64(h32);
@@ -1690,11 +1699,22 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
         return 0;
     }
     mem_copy(pl_buf, raw, n);
-    if pl_admit(n) != 0 {
+    pl_gadm = 1;
+    let r = pl_admit(n);
+    pl_gadm = 0;
+    if r != 0 {
+        if rpc_ecode == 32003 {
+            pl_n_gfull = pl_n_gfull + 1;
+        } else if rpc_emsg_n >= 5 && load8(rpc_emsg) == 'n' && load8(rpc_emsg + 1) == 'o' {
+            pl_n_glow = pl_n_glow + 1;
+        } else {
+            pl_n_gother = pl_n_gother + 1;
+        }
         return 0;
     }
     return 1;
 }
+
 
 // Admits the n bytes at pl_buf (their hash at pl_tw(14)): 0, else 1 with
 // the error set (rpc_fail).
@@ -1710,6 +1730,13 @@ fn pl_admit(n: u64) -> u64 {
     }
     let h = pl_tw(14);
     keccak256(pl_buf, n, h);
+    // a peer's copy of a pooled transaction (the RPC or another peer
+    // brought it first) is known before any recovery or validation
+    if pl_gadm == 1 && pl_find_hash(h) != PL_NONE {
+        rs_pool_release();
+        pl_n_gknown = pl_n_gknown + 1;
+        return rpc_fail(1, 32000, pm_known);
+    }
     // a full pool refuses before the sender's recovery, the admission's
     // cost (at 15,000 tx/s into four validators a third of what reached a
     // full pool was recovered only to be refused); a replacement waits
@@ -1719,13 +1746,19 @@ fn pl_admit(n: u64) -> u64 {
         pl_n_full = pl_n_full + 1;
         return rpc_fail(1, 32003, pm_full);
     }
-    // the sender the builder's sender cache holds for these bytes, or the
-    // one a recovery worker found (rpool_prefetch), else recovered here (a
+    // the sender the builder's sender cache holds for these bytes, a
+    // peer's, or the one a recovery worker found (rpool_prefetch), else
+    // recovered here (a
     // 0x76 transaction always: its keychain fields); a sender found here
     // goes to the cache (pl_sc_note)
     let rc = 99;
     if TxType(po[pl_t]) != TxType.Tempo {
         rc = pl_sc_take(h, bufaddr(pl_from20));
+        // a peer's transaction: the sender the peer's pool recovered
+        // (node/val_rpc.tl pl_claim_take; never noted in the cache)
+        if rc == 99 && pl_gadm == 1 {
+            rc = pl_claim_take(h, bufaddr(pl_from20));
+        }
         if rc == 99 {
             rc = pl_rec_take(h, bufaddr(pl_from20));
             if rc == IF_OK {
@@ -1913,7 +1946,12 @@ var pl_direct: u64;                // the entry m_send_raw just added + 1
 }
 
 fn pl_announce(i: u64) -> u64 {
+    pl_sink_new = 1 - pl_gsp[i];
+    pl_gsp[i] = 1;
+    pl_sink_from = pl_from + i * 32;
     pl_sink_add(pl_rawp(i), pl_len[i], pl_hash + i * 32);
+    pl_sink_new = 0;
+    pl_sink_from = 0;
     if pl_direct != i + 1 {
         rpc_pending_add(pl_hash + i * 32, 0);
         return 0;
