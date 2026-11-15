@@ -907,7 +907,7 @@ fn j_line() -> u64 {
     rj_key(jk_jsonrpc);
     rj_strz(jk_v2);
     rj_key(jk_id);
-    if rq_get(a, e, jk_id) == 1 {
+    if rq_get(a, e - a, jk_id) == 1 {
         rj_json(rq_vo, rq_vn);
     } else {
         rj_json(j_null, 4);
@@ -916,7 +916,7 @@ fn j_line() -> u64 {
     rj_key(jk_result);
     let r = 1;
     let m = 0;
-    if rq_get(a, e, jk_method) == 1 {
+    if rq_get(a, e - a, jk_method) == 1 {
         if rq_is_str(rq_vo, rq_vn, jm_call) == 1 {
             m = 1;
         } else if rq_is_str(rq_vo, rq_vn, jm_est) == 1 {
@@ -925,7 +925,7 @@ fn j_line() -> u64 {
     }
     if m == 0 {
         rpc_fail(1, 32601, jm_nf);
-    } else if rq_get(a, e, jk_params) == 0 || rq_elems(rq_vo, rq_vo + rq_vn) == 4294967295 || rq_elems(rq_vo, rq_vo + rq_vn) < 1 {
+    } else if rq_get(a, e - a, jk_params) == 0 || rq_elems(rq_vo, rq_vn) == 4294967295 || rq_elems(rq_vo, rq_vn) < 1 {
         rpc_fail(1, 32602, jm_bad);
     } else {
         // serde error columns count from the byte after the params' '['

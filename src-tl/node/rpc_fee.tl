@@ -586,7 +586,7 @@ fn m_fee_history() -> u64 {
         pnull = rpc_pl[2] == 4 && load8(rpc_pa[2]) == 'n';
     }
     if pnull == 0 {
-        let c = rq_elems(rpc_pa[2], rpc_pa[2] + rpc_pl[2]);
+        let c = rq_elems(rpc_pa[2], rpc_pl[2]);
         if c == 4294967295 {
             return rpc_inv();
         }

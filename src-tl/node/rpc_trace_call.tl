@@ -161,7 +161,7 @@ var rm_trc_pend: [u8; 24] = "block pending not found";
 var rm_trc_idxty: [u8; 64] = "invalid type: integer `";
 var rm_trc_idxty2: [u8; 64] = "`, expected a 8 byte hex string at line 1 column ";
 fn trc_has(o: u64, oe: u64, k: u64) -> u64 {
-    return rq_get(o, oe, k) == 1 && (rq_vn != 4 || load8(rq_vo) != 'n');
+    return rq_get(o, oe - o, k) == 1 && (rq_vn != 4 || load8(rq_vo) != 'n');
 }
 
 var trc_idx_on: u64;
@@ -377,14 +377,14 @@ var trc_eo: u64;
 var trc_en: u64;
 var trc_last: u64;
 fn trc_elem(p: u64, ae: u64) -> u64 {
-    let vs = rq_ws(p, ae);
-    let ve = rq_skip(vs, ae);
+    let vs = rq_ws(p, ae - p);
+    let ve = rq_skip(vs, ae - vs);
     if ve == 0 {
         return 0;
     }
     trc_eo = vs;
     trc_en = ve - vs;
-    let q = rq_ws(ve, ae);
+    let q = rq_ws(ve, ae - ve);
     if q >= ae {
         return 0;
     }
@@ -407,7 +407,7 @@ fn trc_bad_type(a: u64, n: u64) -> u64 {
     if n == 0 || load8(a) != '[' {
         return rpc_inv();
     }
-    let c = rq_elems(a, a + n);
+    let c = rq_elems(a, n);
     if c == 4294967295 || c > 8 {
         return rpc_inv();
     }
@@ -442,7 +442,7 @@ fn trc_many_one(e: u64, n: u64) -> u64 {
     if load8(e) != '[' {
         return rpc_inv();
     }
-    let c = rq_elems(e, e + n);
+    let c = rq_elems(e, n);
     if c != 2 || load8(rq_eo[0]) != '{' {
         return rpc_inv();
     }
@@ -513,7 +513,7 @@ fn m_ptrace_call_many() -> u64 {
     // counts them (CallManyBudget::new)
     rc_init();
     let cnt = 0;
-    let p = rq_ws(a + 1, ae);
+    let p = rq_ws(a + 1, ae - (a + 1));
     let empty = p < ae && load8(p) == ']';
     if empty == 0 {
         p = a + 1;
