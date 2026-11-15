@@ -129,6 +129,9 @@ fn main() -> u64 {
         o = o + 1;
         i = i + 1;
     }
+    if o > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
     len = o;
     if lex() != 0 {
         fail(K_SYNTAX, lex_line);
