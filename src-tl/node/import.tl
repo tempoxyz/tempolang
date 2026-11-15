@@ -683,16 +683,77 @@ fn imp_block_env(hdr: u64) -> u64 {
 
 // Logs bloom: for the address and each topic of each log, three 11-bit
 // indices from keccak's first six bytes set bits in the 2048-bit filter.
-fn imp_bloom_add(bloom: u64, a: u64, n: u64) -> u64 {
-    keccak256(a, n, imp_tmp);
-    let i = 0;
-    while i < 6 fuel 3 {
-        let bit = (load8(imp_tmp + i) * 256 + load8(imp_tmp + i + 1)) & 2047;
-        let at = bloom + 255 - bit / 8;
-        store8(at, load8(at) | (1 << (bit % 8)));
-        i = i + 2;
+// The indices of a 20- or 32-byte input are kept in IMP_BM_N direct-mapped
+// entries of 5 words (the input as four words, then its length and the
+// three indices, nonzero once filled): a hit compares the whole input and
+// its length, so the bits are always its hash's. Token addresses, event
+// signatures and the accounts a block pays repeat, so most items skip
+// keccak.
+const IMP_BM_N = 4096;
+var imp_bm: u64;
+
+@once fn imp_bm_once() -> u64 {
+    if imp_bm == 0 {
+        imp_bm = arena_alloc(40 * IMP_BM_N);
+        let i = 0;
+        while i < 5 * IMP_BM_N fuel 20480 {
+            store64(imp_bm + 8 * i, 0);
+            i = i + 1;
+        }
     }
     return 0;
+}
+
+// Sets the three bits of the indices packed in m (11 bits each) in bloom.
+fn imp_bloom_bits(bloom: u64, m: u64) -> u64 {
+    let i = 0;
+    while i < 3 fuel 3 {
+        let bit = (m >> (11 * i)) & 2047;
+        let at = bloom + 255 - bit / 8;
+        store8(at, load8(at) | (1 << (bit % 8)));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn imp_bloom_add(bloom: u64, a: u64, n: u64) -> u64 {
+    let k0 = 0;
+    let k1 = 0;
+    let k2 = 0;
+    let k3 = 0;
+    let e = 0;
+    if n == 20 || n == 32 {
+        imp_bm_once();
+        k0 = load64(a);
+        k1 = load64(a + 8);
+        k2 = load64(a + 12);
+        if n == 32 {
+            k2 = load64(a + 16);
+            k3 = load64(a + 24);
+        }
+        let h = wmul(k0 ^ wmul(k1, 0x9E3779B97F4A7C15) ^ wmul(k2 ^ k3 ^ n, 0xC2B2AE3D27D4EB4F), 0x165667B19E3779F9);
+        e = imp_bm + 40 * ((h >> 40) & (IMP_BM_N - 1));
+        let m = load64(e + 32);
+        if m != 0 && load64(e) == k0 && load64(e + 8) == k1 && load64(e + 16) == k2 && load64(e + 24) == k3 && (m >> 33) == n {
+            return imp_bloom_bits(bloom, m);
+        }
+    }
+    keccak256(a, n, imp_tmp);
+    let m = n << 33;
+    let i = 0;
+    while i < 3 fuel 3 {
+        let bit = (load8(imp_tmp + 2 * i) * 256 + load8(imp_tmp + 2 * i + 1)) & 2047;
+        m = m | (bit << (11 * i));
+        i = i + 1;
+    }
+    if e != 0 {
+        store64(e, k0);
+        store64(e + 8, k1);
+        store64(e + 16, k2);
+        store64(e + 24, k3);
+        store64(e + 32, m);
+    }
+    return imp_bloom_bits(bloom, m);
 }
 
 // Bloom of the RLP log list at p (lim end) into bloom (256 bytes, ORed).

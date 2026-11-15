@@ -239,12 +239,43 @@ var sx_nser: u64;
     return 0;
 }
 
+// Up to SX_ISORT u64 (the per-tx write lists) sort by insertion, faster
+// than the heap on so few.
+const SX_ISORT = 24;
+
 fn sx_sort(p: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }
     if n > 1048576 {
         rt_fatal(95); return 0;
+    }
+    if n <= SX_ISORT {
+        let i = 1;
+        while i < n fuel SX_ISORT {
+            let x = span_ld64(p, n, i);
+            // the larger ones below i move up one; x lands at j
+            let j = i;
+            let s = 0;
+            while s < i && j > 0 fuel SX_ISORT {
+                let q = j - 1;
+                if q >= n || j >= n {
+                    break;
+                }
+                let y = span_ld64(p, n, q);
+                if y <= x {
+                    break;
+                }
+                span_st64(p, n, j, y);
+                j = q;
+                s = s + 1;
+            }
+            if j < n {
+                span_st64(p, n, j, x);
+            }
+            i = i + 1;
+        }
+        return 0;
     }
     let h = n / 2;
     let k = 0;

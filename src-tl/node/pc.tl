@@ -371,9 +371,15 @@ fn np_credit_read(aw: u64) -> u64 {
 // Warms the account of a20 (free: storage access loads it) and slot e;
 // 1 when the slot was cold.
 fn np_warm(a20: u64, e: u64) -> u64 {
-    let aw = np_tw(60);
-    w_from_be(aw, a20, 0, 20);
-    sx_warm_acct(sx_slot(aw));
+    // e is hd_ent's entry for a20, which holds a20's account index
+    if e >= SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    let ai = sx_ef(e, 0);
+    if ai >= SX_MAXA {
+        rt_fatal(96); return 0;
+    }
+    sx_warm_acct(ai);
     return sx_warm_slot(e);
 }
 
