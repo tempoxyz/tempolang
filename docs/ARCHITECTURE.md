@@ -5211,6 +5211,23 @@ voter.tl vt_rx_save, four entries, flag VT_RX), and vt_fin_ovl commits a
 block from its overlay with them (vt_rx_load) instead of executing it
 again; tests/node/val_rpc's chains take all 9 blocks' receipts that way in
 both modes with every answer Rust's byte for byte.
+Committing a finalized block on such a validator then cost more than
+executing it: the RPC's block store (node/rpc.tl rpc_after_block) decoded
+the block twice, hashed every transaction again and, for a block whose
+kept receipts it did not get (a forked build's, whose child kept them),
+recovered every sender; the mempool's mp_seen hashed every transaction once
+more. Now a forked build hands its receipts back with its write set
+(node/propose.tl PR_FX_RX, voter.tl vt_rx_put / vt_rx_take), each block's
+transaction hashes are taken once, by digest (voter.tl vt_th_*: from the
+mempool entries a build here selected, pr_th_keep, or hashed where a peer's
+block is first decoded, vt_apply, where the mempool hints look them up),
+and the commit hands them to mp_seen_h and to the block store
+(vt_committed(s, th), rs_txh). The store decodes once; a sender it has no
+kept receipts for comes from the sender cache (pl_sc_take) before it is
+recovered. Admission hashes once too: pl_admit takes the hash a front
+worker took (pl_hash_take) and the mempool the RPC pool's (mp_add_h).
+TL_TRACE prints each commit's parts on a TK line (val_glue.tl vg_tk_line).
+tests/node/val_rpc, rpc_pool and val_full answer as before, byte for byte.
 The third ramp, on a fresh box of the same plan: ramp.sh with LOADERS=8
 and 960 senders, 60 s steps, a 7-slot localnet whose slots all hold
 age-encrypted keys (genesis.sh, fund.sh 1,100 accounts). Three changes:
