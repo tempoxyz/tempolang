@@ -163,7 +163,7 @@ fn mt_is_meter0(a: u64) -> u64 {
 }
 
 // A string token's text (t1 = token + 1; 0 prints "-").
-fn mt_str(t1: u64) -> u64 {
+@total fn mt_str(t1: u64) -> u64 {
     if t1 == 0 {
         put('-');
         return 0;
@@ -173,8 +173,17 @@ fn mt_str(t1: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
-    while k < tok_len[t] fuel STR_CAP {
-        let c = str_pool[tok_val[t] + k];
+    let n = tok_len[t];
+    let b = tok_val[t];
+    if n > STR_CAP || b > STR_CAP {
+        fail_at(1, 0);
+    }
+    while k < n fuel STR_CAP {
+        let p = b + k;
+        if p >= STR_CAP {
+            fail_at(1, 0);
+        }
+        let c = str_pool[p];
         if c == '|' || c == 10 {
             c = ' ';
         }
@@ -184,13 +193,22 @@ fn mt_str(t1: u64) -> u64 {
     return 0;
 }
 
-fn mt_sym_put(s: u64) -> u64 {
+@total fn mt_sym_put(s: u64) -> u64 {
     let k = 0;
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    while k < sym_len[s] fuel POOL_CAP {
-        put(sym_pool[sym_start[s] + k]);
+    let n = sym_len[s];
+    let b = sym_start[s];
+    if n > POOL_CAP || b > POOL_CAP {
+        fail_at(1, 0);
+    }
+    while k < n fuel POOL_CAP {
+        let p = b + k;
+        if p >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        put(sym_pool[p]);
         k = k + 1;
     }
     return 0;

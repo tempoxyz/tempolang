@@ -244,13 +244,17 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
 }
 
 // "let n = <expr>;" just walked, its form in rg_x*.
-fn rg_let(n: u64) -> u64 {
+@total fn rg_let(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if rg_xk != RG_NONE && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 {
-        if n >= SYM_CAP {
+        rg_fep[n] = rg_ep;
+        let xk = rg_xk;
+        if xk > 255 {
             fail_at(1, 0);
         }
-        rg_fep[n] = rg_ep;
-        rg_fk[n] = rg_xk;
+        rg_fk[n] = xk;
         rg_fv[n] = rg_xv;
         rg_fr[n] = rg_xr;
     }

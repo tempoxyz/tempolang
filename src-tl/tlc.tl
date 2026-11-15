@@ -114,11 +114,20 @@ var tlc_strs: [u8; 1496] = ": ok: \0 ops, \0 alias cases, \0 paths, \0 proof obl
 // ---- output helpers ----
 
 // String TS_x of tlc_strs (NUL-terminated).
-fn tlc_s(o: u64) -> u64 {
+@total fn tlc_s(o: u64) -> u64 {
     let i = o;
-    while tlc_strs[i] != 0 fuel 4096 {
-        put(tlc_strs[i]);
+    let k = 0;
+    while k < 4096 fuel 4096 {
+        if i >= 1496 {
+            fail(K_LIMIT, 0);
+        }
+        let c = tlc_strs[i];
+        if c == 0 {
+            return 0;
+        }
+        put(c);
         i = i + 1;
+        k = k + 1;
     }
     return 0;
 }
@@ -159,7 +168,15 @@ fn tlc_param(op: u64, k: u64) -> u64 {
     if op >= MAX_OPS {
         fail(K_LIMIT, 0);
     }
-    put_src(pa_s[op_p0[op] + k], pa_e[op_p0[op] + k]);
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let q = b + k;
+    if q >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    put_src(pa_s[q], pa_e[q]);
     return 0;
 }
 

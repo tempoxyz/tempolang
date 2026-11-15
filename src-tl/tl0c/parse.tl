@@ -200,19 +200,27 @@ fn t0_deep() -> u64 {
 }
 
 // An identifier that is not a keyword: its symbol.
-fn p_ident() -> u64 {
-    if tok_kind[tp] == TK_IDENT && tok_val[tp] > S_CONTINUE {
-        tp = tp + 1;
-        return tok_val[tp - 1];
+@total fn p_ident() -> u64 {
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_IDENT && tok_val[t] > S_CONTINUE {
+        tp = t + 1;
+        return tok_val[t];
     }
     t0_fail(12);
     return 0;
 }
 
-fn p_num() -> u64 {
-    if tok_kind[tp] == TK_NUM {
-        tp = tp + 1;
-        return tok_val[tp - 1];
+@total fn p_num() -> u64 {
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM {
+        tp = t + 1;
+        return tok_val[t];
     }
     t0_fail(13);
     return 0;
@@ -285,9 +293,13 @@ fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
 }
 
 fn ce_unary() -> u64 {
-    if tok_kind[tp] == TK_NUM {
-        ce_v = tok_val[tp];
-        tp = tp + 1;
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM {
+        ce_v = tok_val[t];
+        tp = t + 1;
         ce_no_postfix();
         return CE_VAL;
     }

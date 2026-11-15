@@ -157,9 +157,13 @@ fn cy_attr_var(name: u64) -> u64 {
 
 // The largest value s holds once an assignment left it unknown (safety.tl's
 // havoc): N for a @capacity counter, which every store keeps.
-fn cy_hi(s: u64) -> u64 {
-    if cy_n[s] != 0 {
-        return cy_n[s] - 1;
+@total fn cy_hi(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let c = cy_n[s];
+    if c != 0 {
+        return c - 1;
     }
     return T0_U64_MAX;
 }

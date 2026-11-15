@@ -29,12 +29,23 @@ var ef_ngrant: u64;             // functions with @grant
 var ef_nsite: u64;              // call sites of @effect functions checked
 
 // sf_attrs read @effect (g 0) or @grant (g 1); tp is at its "(".
-fn ef_attr(g: u64) -> u64 {
-    if eat_p(P_LP) == 0 || tok_kind[tp] != TK_IDENT {
+@total fn ef_attr(g: u64) -> u64 {
+    if eat_p(P_LP) == 0 {
         t0_fail(60);
     }
-    let v = tok_val[tp] + 1;
-    tp = tp + 1;
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] != TK_IDENT {
+        t0_fail(60);
+    }
+    let v0 = tok_val[t];
+    if v0 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    let v = v0 + 1;
+    tp = t + 1;
     want_p(P_RP);
     if g == 0 {
         ef_pc = v;

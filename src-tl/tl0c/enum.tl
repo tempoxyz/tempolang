@@ -157,13 +157,22 @@ fn en_m(k: u64) -> u64 {
     return 0;
 }
 
-fn en_sym(s: u64) -> u64 {
+@total fn en_sym(s: u64) -> u64 {
     let k = 0;
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    while k < sym_len[s] fuel MAX_SRC {
-        err_put(sym_pool[sym_start[s] + k]);
+    let n = sym_len[s];
+    let b = sym_start[s];
+    if n > POOL_CAP || b > POOL_CAP {
+        fail_at(1, 0);
+    }
+    while k < n fuel MAX_SRC {
+        let p = b + k;
+        if p >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        err_put(sym_pool[p]);
         k = k + 1;
     }
     return 0;

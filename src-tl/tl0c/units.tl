@@ -552,9 +552,12 @@ fn un_call(n: u64) -> u64 {
 }
 
 // Log symbol n's local state so the enclosing block's end restores it.
-fn un_log(n: u64) -> u64 {
+@total fn un_log(n: u64) -> u64 {
     if un_nlog == UN_LOG {
         t0_lim(21);
+    }
+    if n >= SYM_CAP {
+        fail_at(1, 0);
     }
     un_ls[un_nlog] = n;
     un_lo[un_nlog] = un_lu[n];
@@ -564,7 +567,7 @@ fn un_log(n: u64) -> u64 {
     return 0;
 }
 
-fn un_bind(n: u64, u: u64) -> u64 {
+@total fn un_bind(n: u64, u: u64) -> u64 {
     un_log(n);
     if n >= SYM_CAP {
         fail_at(1, 0);
