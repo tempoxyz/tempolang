@@ -33,7 +33,7 @@ fn fk_init() -> u64 {
 
 @trusted("fk_a is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_ap() -> u64 {
     if fk_a == 0 { rt_fatal(99); return 0; }
-    return fk_a;
+    return fk_ap();
 }
 
 @trusted("fk_v is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_vp() -> u64 {
@@ -106,7 +106,7 @@ fn fk_init() -> u64 {
         i = i + 1;
     }
     span_st8(fk_ap(), 32, 19, lastb);
-    return fk_a;
+    return fk_ap();
 }
 
 // 1 when the 32 bytes at ch are keccak256("").
