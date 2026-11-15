@@ -33,7 +33,7 @@ trap 'rm -rf "$OUT"' EXIT
 MAXC=${MAXC:-6}
 sed 's/^const HD_FCDEBUG = 0;/const HD_FCDEBUG = 1;/' $S/node/handler.tl > "$OUT/handler.tl"
 grep -q '^const HD_FCDEBUG = 1;' "$OUT/handler.tl" || { echo "HD_FCDEBUG const not found"; exit 1; }
-export HANDLER_FILES="$OUT/handler.tl"
+export HANDLER_FILES="$OUT/handler.tl $S/node/handler_par.tl"
 . "$S/node/sources.sh" > /dev/null
 HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
