@@ -162,6 +162,10 @@ build0 < tests/safety/ok_cap_journal.tl
 check0 < tests/safety/ok_cap_journal.tl => tests/safety/ok_cap_journal.report
 build0 < tests/safety/ok_cap_limit.tl
 check0 < tests/safety/ok_cap_limit.tl => tests/safety/ok_cap_limit.report
+!1 build0 < tests/safety/reject_cap_trap.tl => tests/safety/reject_cap_trap.out
+!1 check0 < tests/safety/reject_cap_trap.tl => tests/safety/reject_cap_trap.report
+build0 < tests/safety/ok_cap_trap.tl
+check0 < tests/safety/ok_cap_trap.tl => tests/safety/ok_cap_trap.report
 build0 < tests/safety/ok_cap_call_cond.tl
 check0 < tests/safety/ok_cap_call_cond.tl => tests/safety/ok_cap_call_cond.report
 build0 < tests/safety/ok_cap_silent.tl
