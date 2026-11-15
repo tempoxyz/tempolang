@@ -1928,7 +1928,7 @@ const ST_IMG_W = 64;      // ST_IMG_FP + ST_IMG_G + 2 * ST_IMG_R
 // the page cache as blocks touch them) instead of reading: the slot slab
 // and the node pool, the bulk of it; the tables, probed at random, are
 // read into their huge-page memory.
-fn st_img_mapped(r: u64) -> u64 {
+@total fn st_img_mapped(r: u64) -> u64 {
     if r == 3 || r == 7 {
         return 1;
     }
@@ -1937,7 +1937,7 @@ fn st_img_mapped(r: u64) -> u64 {
 
 // 1 when the state can be imaged now: fixed addresses, memory mode,
 // between blocks, every trie hashed and nothing dirty.
-fn st_img_ready() -> u64 {
+@total fn st_img_ready() -> u64 {
     if st_ready == 0 || st_fix == 0 || st_pmode != 0 || st_in_block != 0 || st_sfd != 0 {
         return 0;
     }

@@ -563,12 +563,11 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
 
 // The block's batched write-back (tempo.tl tp_bat_end), and the tx's effects
 // back to the node state (tempo.tl tp_write_back: deletions via
-// state_destroy first, then live accounts and changed slots); tempo.tl is
-// not checked yet.
-@trusted("tempo.tl's tp_bat_end: the block's batched write-back to the node state") fn na_bat_end() -> u64 {
+// state_destroy first, then live accounts and changed slots).
+fn na_bat_end() -> u64 {
     return tp_bat_end();
 }
 
-@trusted("tempo.tl's tp_write_back: the tx's state changes back to the node state") fn na_write_back() -> u64 {
+fn na_write_back() -> u64 {
     return tp_write_back();
 }

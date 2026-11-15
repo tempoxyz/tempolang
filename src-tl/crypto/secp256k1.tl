@@ -21,8 +21,11 @@
 // (ec_split, libsecp256k1's constants) into 128-bit halves and runs four
 // wNAF streams in one pass of ~130 doublings: window 8 over the constant
 // affine table of odd multiples of G (with lambda G = (beta x, y) and -y
-// stored per entry), window 5 over a per-call Jacobian table of R (likewise
-// with beta X and -Y). The doubling is one straight-line function with the
+// stored per entry; window 12 once k6_gbig has extended it to 1,024
+// entries, which secp256k1_use_jit and ec_recover_batch do), window 5 over
+// a per-call Jacobian table of R (likewise with beta X and -Y).
+// ec_recover_batch recovers up to 256 signatures with one inversion mod n
+// for every 1/r and one mod p for every result's 1/Z (Montgomery's trick). The doubling is one straight-line function with the
 // field elements in locals; r^-1 is a Montgomery power mod n.
 //
 // Speed (process CPU time, tests/crypto/secp256k1/run.sh bench, same loaded
@@ -34,7 +37,9 @@
 // and both inversions on generated x86-64 instead (k6_pdbl, k6_pmadd,
 // k6_pjadd, k6_v* dispatch to it): ~7.6k -> ~28k ecrecover/s on a Zen 5
 // host, ~36 us a call (130 doublings ~70 ns, the additions ~110 / ~150 ns,
-// the square root ~2.8 us, each inversion ~1.2 us).
+// the square root ~2.8 us, each inversion ~1.2 us). With the 1,024-entry
+// G table a call is ~23.9 us and a batch of 16 to 256 ~22.2 us a signature
+// (public keys only; crypto/drivers/ecrecover_batch_bench.tl, EPYC 9255).
 //
 // Names are prefixed (sk_, ct_fe_, ct_sc_, ct_sk_, ct_k6_, k6_, pt_, ec_) so
 // this file can be concatenated with rt.tl, keccak.tl and others.
@@ -3084,18 +3089,27 @@ const K6_C = 4294968273;
 // the shamir entry's loop state, 32, and sign flips, 33 (K6_T's tl0
 // temporaries, unused during the call)
 @slots(k6v, 2, K6_T) const K6_SH = 32;
+// 1: the shamir entry leaves K6_ACC Jacobian, without its own inversion
+// (ec_recover_batch inverts every Z at once)
+@slots(k6v, 1, K6_T) const K6_JF = 34;
 @slots(k6v, 3) const K6_ACC = 56;    // accumulator X, Y, Z
 @slots(k6v, 3) const K6_RP = 60;     // R: x, y, 1
 @slots(k6v, 3) const K6_RD = 64;     // 2R
 @slots(k6v, 40) const K6_RTAB = 68;   // (2j + 1) R at K6_RTAB + 5 j: X, beta X, Y, -Y, Z (j < 8)
-@slots(k6v, 256) const K6_GTAB = 128;  // (2j + 1) G at K6_GTAB + 4 j: x, beta x, y, -y (j < 64)
-const K6_NSLOT = 384;
+// (2j + 1) G at K6_GTAB + 4 j: x, beta x, y, -y; j < 64 from the
+// constants (k6_init), j < K6_GN once k6_gbig has run
+@slots(k6v, 4096) const K6_GTAB = 128;
+const K6_GN = 1024;
+// ec_recover_batch: entry i at K6_BAT + 4 i (i < EB_MAX): X, Y, Z, prefix
+@slots(k6v, 1024) const K6_BAT = 4224;
+const K6_NSLOT = 5248;
+const K6_WORDS = 20992;
 
 // k6v_at / k6n_at sit just before k6v / k6n (tl0c lays globals out in
 // declaration order), so secp256k1_jit.tl finds their addresses (bufaddr
 // takes byte buffers only) and checks them before use.
 var k6v_at: [u8; 8];
-var k6v: [u64; 1536];
+var k6v: [u64; K6_WORDS];
 var k6_ready: u64;
 var k6_inf: u64;
 // Generated code (crypto/secp256k1_jit.tl's secp256k1_use_jit), 0 = the
@@ -3601,6 +3615,7 @@ fn k6_init() -> u64 {
     k6_set(K6_ZERO, 0, 0, 0, 0);
     k6_set(K6_ONE, 1, 0, 0, 0);
     k6_set(K6_B7, 7, 0, 0, 0);
+    k6_gw = 8;
     ct_k6_from32(K6_BETA, SK_BETA);
     let j = 0;
     while j < 64 fuel 64 {
@@ -5012,9 +5027,11 @@ const K6N_ONE = 1;    // 1 (plain)
 const K6N_A = 2;
 const K6N_ACC = 3;
 const K6N_TAB = 4;    // a^j 2^256 mod n, j < 16
+const K6N_BAT = 20;   // ec_recover_batch: entry i at K6N_BAT + 2 i: r, then 1/r; prefix at + 1
+const K6N_WORDS = 2128;
 
 var k6n_at: [u8; 8];
-var k6n: [u64; 80];
+var k6n: [u64; K6N_WORDS];
 
 // d = a b 2^-256 mod n (Montgomery; a, b < n; d may alias a or b).
 fn k6_nmul(d: u64, a: u64, b: u64) -> u64 {
@@ -5488,6 +5505,81 @@ fn k6_scinv(d: u64, a: u64) -> u64 {
     return 0;
 }
 
+// ---- the large G table ----
+//
+// u1 G's wNAF window: 8 over the 64 constant entries, K6_GWB once k6_gbig
+// extended the table to K6_GN entries (128 KB), which leaves about 20
+// instead of 28 G additions per ecrecover. secp256k1_use_jit and
+// ec_recover_batch build it.
+const K6_GWB = 12;
+var k6_gw: u64;
+
+// (2j + 1) G for 64 <= j < K6_GN: K6_ACC walks 129 G, 131 G, ... by mixed
+// additions of 2G, each stored Jacobian (X at e, Z at e + 1, Y at e + 2,
+// the running product of the Zs at e + 3), then every entry is made affine
+// with one inversion (Montgomery's trick) and beta x, -y filled in.
+fn k6_gbig() -> u64 {
+    sk_init();
+    if k6_gw == K6_GWB {
+        return 0;
+    }
+    let g2 = K6_V;
+    let d = K6_V + 2;
+    let u = K6_V + 5;
+    let zi = K6_V + 6;
+    let z2 = K6_V + 7;
+    // 2G affine at g2, g2 + 1
+    ct_k6_copy(d, K6_GTAB);
+    ct_k6_copy(d + 1, K6_GTAB + 2);
+    ct_k6_copy(d + 2, K6_ONE);
+    k6_pdbl(d, d);
+    k6_vinv(zi, d + 2);
+    k6_vsqn(z2, zi, 1);
+    k6_vmul(g2, d, z2);
+    k6_vmul(z2, z2, zi);
+    k6_vmul(g2 + 1, d + 1, z2);
+    let e63 = K6_GTAB + 4 * 63;
+    ct_k6_copy(K6_ACC, e63);
+    ct_k6_copy(K6_ACC + 1, e63 + 2);
+    ct_k6_copy(K6_ACC + 2, K6_ONE);
+    k6_inf = 0;
+    let j = 64;
+    while j < K6_GN fuel 960 {
+        k6_pmadd(g2, g2 + 1);
+        let e = K6_GTAB + 4 * j;
+        ct_k6_copy(e, K6_ACC);
+        ct_k6_copy(e + 1, K6_ACC + 2);
+        ct_k6_copy(e + 2, K6_ACC + 1);
+        if j == 64 {
+            ct_k6_copy(e + 3, e + 1);
+        } else {
+            k6_vmul(e + 3, K6_GTAB + 4 * (j - 1) + 3, e + 1);
+        }
+        j = j + 1;
+    }
+    k6_vinv(u, K6_GTAB + 4 * (K6_GN - 1) + 3);
+    j = K6_GN - 1;
+    while j >= 64 fuel 960 {
+        let e = K6_GTAB + 4 * j;
+        if j > 64 {
+            k6_vmul(zi, u, K6_GTAB + 4 * (j - 1) + 3);
+            k6_vmul(u, u, e + 1);
+        } else {
+            ct_k6_copy(zi, u);
+        }
+        k6_vsqn(z2, zi, 1);
+        k6_vmul(e, e, z2);
+        k6_vmul(z2, z2, zi);
+        k6_vmul(e + 2, e + 2, z2);
+        k6_vmul(e + 1, e, K6_BETA);
+        ct_k6_neg(e + 3, e + 2);
+        j = j - 1;
+    }
+    k6_inf = 1;
+    k6_gw = K6_GWB;
+    return 0;
+}
+
 // ---- u1 G + u2 R ----
 
 // The R-table entry at slots e..e+4 from K6_ACC: X, beta X, Y, -Y, Z.
@@ -5505,6 +5597,8 @@ fn k6_scinv(d: u64, a: u64) -> u64 {
 
 // 1 when k6_shamir left its result's affine x, y in K6_AX, K6_AY too.
 var k6_aff: u64;
+// 1: k6_shamir leaves the result Jacobian only (ec_recover_batch).
+var k6_jac: u64;
 // Times the generated shamir loop handed an addition with h = 0 back
 // (tests).
 var k6_nbail: u64;
@@ -5575,8 +5669,8 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
     }
     let ng = ec_split(u1, EC_A1, EC_A2);
     let nr = ec_split(u2, EC_B1, EC_B2);
-    ec_wnaf(0, EC_A1, 8, EC_NBITS);
-    ec_wnaf(1, EC_A2, 8, EC_NBITS);
+    ec_wnaf(0, EC_A1, k6_gw, EC_NBITS);
+    ec_wnaf(1, EC_A2, k6_gw, EC_NBITS);
     ec_wnaf(2, EC_B1, 5, EC_NBITS);
     ec_wnaf(3, EC_B2, 5, EC_NBITS);
     let top = 0;
@@ -5610,9 +5704,10 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
     k6v[K6_SH * 4 + 5] = k6_flip[1];
     k6v[K6_SH * 4 + 6] = k6_flip[2];
     k6v[K6_SH * 4 + 7] = k6_flip[3];
+    k6v[K6_JF * 4] = k6_jac;
     let r = call2(k6j_shamir, k6j_naf, top);
     if r == 0 {
-        k6_aff = 1;
+        k6_aff = 1 ^ k6_jac;
         return 0;
     }
     // an addition with h = 0: it and the rest on the dispatch above
@@ -5689,6 +5784,271 @@ fn ec_recover(recid: u64) -> u64 {
     k6_vmul(t, K6_ACC + 1, zi2);
     ct_k6_to32(EC_QY, t);
     return 1;
+}
+
+// ---- batched ecrecover ----
+//
+// ec_recover_batch(n) recovers n signatures at once, in four passes:
+//   1. per entry: range checks, R = (r, y) from the square root;
+//   2. every 1/r mod n from one inversion (Montgomery's trick on the
+//      Montgomery product k6_nmul: with c_i = c_(i-1) r_i 2^-256 and u =
+//      1/c_n, 1/r_i = M(u, c_(i-1)) and the next u = M(u, r_i), exactly,
+//      3 products an entry);
+//   3. per entry: u1 G + u2 R on the shared large G table (k6_gbig), the
+//      result left Jacobian (k6_jac: the generated shamir loop skips its
+//      own inversion);
+//   4. every 1/Z mod p from one inversion, the same trick on k6_vmul.
+// Two inversions an entry (~1 us each with the generated code) become ~6
+// products. Inputs ecb_in, entry i at 97 i: hash || r || s (32 bytes each,
+// big-endian) || recid (0 or 1); outputs ecb_ok[i] (1 recovered, 0 an
+// invalid signature, as ec_recover), ecb_lows[i] (EIP-2's s <= n/2) and
+// ecb_out at 64 i: X || Y. Results equal ec_recover's entry by entry.
+const EB_MAX = 256;
+var ecb_in: [u8; 24832];
+var ecb_out: [u8; 16384];
+var ecb_ok: [u64; 256];
+var ecb_lows: [u64; 256];
+var ecb_prev: [u64; 256];   // the previous valid entry + 1 (0: none)
+
+// Big-endian 32 bytes of ecb_in at off -> skf slot d.
+@slots(skf, d)
+fn ecb_load(d: u64, off: u64) -> u64 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        let o = off + 28 - 4 * k;
+        skf[d * 8 + k] = (ecb_in[o] << 24) | (ecb_in[o + 1] << 16) | (ecb_in[o + 2] << 8) | ecb_in[o + 3];
+        k = k + 1;
+    }
+    return 0;
+}
+
+// skf slot a -> big-endian 32 bytes of ecb_out at off.
+@slots(skf, a)
+fn ecb_store(a: u64, off: u64) -> u64 {
+    let k = 0;
+    while k < 8 fuel 8 {
+        let o = off + 28 - 4 * k;
+        let x = skf[a * 8 + k];
+        ecb_out[o] = (x >> 24) & 255;
+        ecb_out[o + 1] = (x >> 16) & 255;
+        ecb_out[o + 2] = (x >> 8) & 255;
+        ecb_out[o + 3] = x & 255;
+        k = k + 1;
+    }
+    return 0;
+}
+
+// k6n slot d = skf slot s (64-bit limbs), and back.
+fn ecb_n_from(d: u64, s: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        k6n[d * 4 + i] = skf[s * 8 + 2 * i] | (skf[s * 8 + 2 * i + 1] << 32);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn ecb_n_to(s: u64, d: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        skf[s * 8 + 2 * i] = k6n[d * 4 + i] & SK_M32;
+        skf[s * 8 + 2 * i + 1] = k6n[d * 4 + i] >> 32;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn ecb_n_copy(d: u64, a: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        k6n[d * 4 + i] = k6n[a * 4 + i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// k6n slot d = 1/a mod n (public a in [1, n-1]; d != a).
+fn ecb_ninv(d: u64, a: u64) -> u64 {
+    if k6j_binv != 0 {
+        k6v[156] = k6j_vbase + 32 * 38;
+        call2(k6j_binv, k6j_nbase + 32 * d, k6j_nbase + 32 * a);
+        return 0;
+    }
+    ecb_n_to(EC_V + 2, a);
+    k6_scinv(EC_V + 3, EC_V + 2);
+    return ecb_n_from(d, EC_V + 3);
+}
+
+// Pass 1 for entry i: 1 with R in K6_BAT + 4 i, r at K6N_BAT + 2 i.
+fn ecb_point(i: u64) -> u64 {
+    let off = 97 * i;
+    let recid = ecb_in[off + 96];
+    ecb_load(EC_R, off + 32);
+    ecb_load(EC_S, off + 64);
+    ecb_lows[i] = 1 ^ ct_sk_lt(SK_NH, EC_S);
+    if recid > 1 {
+        return 0;
+    }
+    if ct_sk_iszero(EC_R) == 1 || ct_sk_lt(EC_R, SK_N) == 0 {
+        return 0;
+    }
+    if ct_sk_iszero(EC_S) == 1 || ct_sk_lt(EC_S, SK_N) == 0 {
+        return 0;
+    }
+    let rx = K6_BAT + 4 * i;
+    let y = rx + 1;
+    let rhs = K6_V + 1;
+    let y2 = K6_V + 3;
+    ct_k6_from32(rx, EC_R);
+    k6_vsqn(rhs, rx, 1);
+    k6_vmul(rhs, rhs, rx);
+    ct_k6_add(rhs, rhs, K6_B7);
+    k6_vsqrt(y, rhs);
+    k6_vsqn(y2, y, 1);
+    if k6_eq(y2, rhs) == 0 {
+        return 0;
+    }
+    if (k6v[y * 4] & 1) != recid {
+        ct_k6_neg(y, y);
+    }
+    ecb_n_from(K6N_BAT + 2 * i, EC_R);
+    return 1;
+}
+
+// Pass 3 for entry i (1/r at K6N_BAT + 2 i): 1 with u1 G + u2 R Jacobian
+// in K6_BAT + 4 i .. + 2, 0 at infinity.
+fn ecb_mul(i: u64) -> u64 {
+    let off = 97 * i;
+    let e = K6_BAT + 4 * i;
+    let z = EC_V;
+    let rinv = EC_V + 1;
+    let u1 = EC_V + 2;
+    let u2 = EC_V + 3;
+    ecb_load(EC_Z, off);
+    ecb_load(EC_S, off + 64);
+    ecb_n_to(rinv, K6N_BAT + 2 * i);
+    ct_sc_reduce(z, EC_Z);
+    ct_sc_mul(u1, z, rinv);
+    ct_sc_sub(u1, SK_ZERO, u1);
+    ct_sc_mul(u2, EC_S, rinv);
+    ct_k6_copy(K6_RP, e);
+    ct_k6_copy(K6_RP + 1, e + 1);
+    ct_k6_copy(K6_RP + 2, K6_ONE);
+    k6_jac = 1;
+    let inf = k6_shamir(u1, u2);
+    k6_jac = 0;
+    if inf == 1 {
+        return 0;
+    }
+    if k6_aff == 1 {
+        ct_k6_copy(e, K6_AX);
+        ct_k6_copy(e + 1, K6_AY);
+        ct_k6_copy(e + 2, K6_ONE);
+        return 1;
+    }
+    ct_k6_copy(e, K6_ACC);
+    ct_k6_copy(e + 1, K6_ACC + 1);
+    ct_k6_copy(e + 2, K6_ACC + 2);
+    return 1;
+}
+
+// Recovers ecb_in's n entries (n <= EB_MAX); returns how many recovered.
+fn ec_recover_batch(n: u64) -> u64 {
+    sk_init();
+    k6_gbig();
+    if n > EB_MAX {
+        n = EB_MAX;
+    }
+    // 1: the points, and the running product of the r (Montgomery)
+    let last = 0;
+    let i = 0;
+    while i < n fuel EB_MAX {
+        ecb_ok[i] = ecb_point(i);
+        if ecb_ok[i] == 1 {
+            let c = K6N_BAT + 2 * i + 1;
+            if last == 0 {
+                ecb_n_copy(c, K6N_BAT + 2 * i);
+            } else {
+                k6_nmul(c, K6N_BAT + 2 * (last - 1) + 1, K6N_BAT + 2 * i);
+            }
+            ecb_prev[i] = last;
+            last = i + 1;
+        }
+        i = i + 1;
+    }
+    if last == 0 {
+        return 0;
+    }
+    // 2: every 1/r from one inversion (into the r slots)
+    let u = K6N_A;
+    let t = K6N_ACC;
+    ecb_ninv(u, K6N_BAT + 2 * (last - 1) + 1);
+    let k = last;
+    while k != 0 fuel EB_MAX {
+        i = k - 1;
+        let p = ecb_prev[i];
+        let ri = K6N_BAT + 2 * i;
+        if p != 0 {
+            k6_nmul(t, u, K6N_BAT + 2 * (p - 1) + 1);
+            k6_nmul(u, u, ri);
+            ecb_n_copy(ri, t);
+        } else {
+            ecb_n_copy(ri, u);
+        }
+        k = p;
+    }
+    // 3: u1 G + u2 R per entry, Jacobian, and the running product of the Z
+    last = 0;
+    i = 0;
+    while i < n fuel EB_MAX {
+        if ecb_ok[i] == 1 {
+            ecb_ok[i] = ecb_mul(i);
+        }
+        if ecb_ok[i] == 1 {
+            let e = K6_BAT + 4 * i;
+            if last == 0 {
+                ct_k6_copy(e + 3, e + 2);
+            } else {
+                k6_vmul(e + 3, K6_BAT + 4 * (last - 1) + 3, e + 2);
+            }
+            ecb_prev[i] = last;
+            last = i + 1;
+        }
+        i = i + 1;
+    }
+    if last == 0 {
+        return 0;
+    }
+    // 4: every 1/Z from one inversion; x = X / Z^2, y = Y / Z^3
+    let uz = K6_V + 4;
+    let zi = K6_V + 5;
+    let z2 = K6_V + 6;
+    let tq = K6_V + 7;
+    k6_vinv(uz, K6_BAT + 4 * (last - 1) + 3);
+    let got = 0;
+    k = last;
+    while k != 0 fuel EB_MAX {
+        i = k - 1;
+        let p = ecb_prev[i];
+        let e = K6_BAT + 4 * i;
+        if p != 0 {
+            k6_vmul(zi, uz, K6_BAT + 4 * (p - 1) + 3);
+            k6_vmul(uz, uz, e + 2);
+        } else {
+            ct_k6_copy(zi, uz);
+        }
+        k6_vsqn(z2, zi, 1);
+        k6_vmul(tq, e, z2);
+        ct_k6_to32(EC_QX, tq);
+        k6_vmul(z2, z2, zi);
+        k6_vmul(tq, e + 1, z2);
+        ct_k6_to32(EC_QY, tq);
+        ecb_store(EC_QX, 64 * i);
+        ecb_store(EC_QY, 64 * i + 32);
+        got = got + 1;
+        k = p;
+    }
+    return got;
 }
 
 // Big-endian 32 bytes of ec_in at off -> slot d.

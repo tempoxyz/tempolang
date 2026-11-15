@@ -9,7 +9,7 @@
 //
 // syscall is not an Asm form, so it goes in as raw bytes (0f 05).
 
-fn exe_syscall() -> u64 {
+@total fn exe_syscall() -> u64 {
     asm_byte(0x0f);
     asm_byte(0x05);
     return 0;

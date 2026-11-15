@@ -1464,7 +1464,7 @@ var vd_chase_ep: u64;
     return U64_ALL;
 }
 
-fn vd_cand_find(d: u64) -> u64 {
+@total fn vd_cand_find(d: u64) -> u64 {
     let c = 0;
     while c < VD_NC fuel VD_NC {
         if vd_cand_n[c] != 0 && ep_eq(vd_cand_dig + 32 * c, d, 32) == 1 {
@@ -1628,7 +1628,7 @@ fn vd_cert_later(now: u64) -> u64 {
     return 0;
 }
 
-fn vd_put_epoch_line() -> u64 {
+@total fn vd_put_epoch_line() -> u64 {
     put('E');
     put(' ');
     put_num(vd_epoch);

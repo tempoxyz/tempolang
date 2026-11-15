@@ -42,7 +42,8 @@ grep -rnE '(^|[ )])(priv )?fn [A-Za-z0-9_]+\(' --include='*.tl' src-tl | grep -v
     sed -E 's#^src-tl/([^:]*):([0-9]+):(.*[ )]|)(priv )?fn ([A-Za-z0-9_]+)\(.*#\5 \1 \2#' |
     awk '{ n[$1]++; d[$1] = $0 } END { for (k in n) if (n[k] == 1) print d[k] }' > "$T/defs"
 # the check0 report of every build in LIST, each line with its file and
-# line: F (function), S (unproven site), V (violation), I (inferred total);
+# line: F (function), S (unproven site), V (violation, but 78: what @roots(report) lists, which build0 does not
+# stop on), I (inferred total);
 # F and I end with the build's number
 run() {
     : > "$T/loc"; : > "$T/rep"; b=0
@@ -62,7 +63,7 @@ run() {
                 function loc(L,  b) { b = own(L); if (b == 0 || !(fnm[b] in df)) return "? 0"; return df[fnm[b]] " " (dl[fnm[b]] + L - fs[b]) }
                 $1 == "fn" { print "F", ($2 in df) ? df[$2] " " dl[$2] : "? 0", $2, $8, $10, $12, ($0 ~ /@total/) ? 1 : 0, ($0 ~ /@trusted/) ? 1 : 0, B; next }
                 $1 == "site" { print "S", loc($2), $4; next }
-                $1 == "violation" { print "V", loc($4), $2; next }
+                $1 == "violation" { if ($2 != 78) print "V", loc($4), $2; next }
                 $1 == "infer" && $3 == "line" { print "I", ($2 in df) ? df[$2] " " dl[$2] : "? 0", $2, B; next }' \
                     "$T/defs" "$T/rep1" "$T/rep1" >> "$T/loc"
                 [ "$all" = 1 ] || break
@@ -78,7 +79,7 @@ run() {
             function loc(L,  i) { for (i = 1; i <= m; i++) if (o[i] < L && L <= o[i] + n[i] + 1) return p[i] " " (L - o[i]); return "? 0" }
             $1 == "fn" { print "F", loc($4), $2, $8, $10, $12, ($0 ~ /@total/) ? 1 : 0, ($0 ~ /@trusted/) ? 1 : 0, B; next }
             $1 == "site" { print "S", loc($2), $4; next }
-            $1 == "violation" { print "V", loc($4), $2; next }
+            $1 == "violation" { if ($2 != 78) print "V", loc($4), $2; next }
             $1 == "infer" && $3 == "line" { print "I", loc($4), $2, B; next }' "$T/map" "$T/rep1" >> "$T/loc"
         fi
         [ "$all" = 1 ] || break
