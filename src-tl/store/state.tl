@@ -1466,6 +1466,16 @@ fn st_unshare_slab() -> u64 {
     return 0;
 }
 
+// In a forked hashing worker, first: SIGKILL when its parent pp dies
+// (PR_SET_PDEATHSIG), and exit when pp died before the prctl.
+fn st_pdeath(pp: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);
+    if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+        syscall6(231, 9, 0, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
 // 0: every slot hashed by nw workers.
 fn st_par_hash(nw: u64) -> u64 {
     if nw > ST_PAR_MAX {
@@ -1473,9 +1483,11 @@ fn st_par_hash(nw: u64) -> u64 {
     }
     let ok = 1;
     let w = 0;
+    let me = syscall6(39, 0, 0, 0, 0, 0, 0);
     while w < nw fuel ST_PAR_MAX {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
+            st_pdeath(me);
             st_hash_range(st_sn * w / nw, st_sn * (w + 1) / nw);
             syscall6(231, 0, 0, 0, 0, 0, 0);
         }
@@ -1734,9 +1746,11 @@ fn st_compact_par() -> u64 {
     syscall6(9, mm_pool, tot, 3, 0x11, fd, 0);
     let ok = 1;
     w = 0;
+    let me = syscall6(39, 0, 0, 0, 0, 0, 0);
     while w < nw fuel ST_PAR_MAX {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
+            st_pdeath(me);
             st_par_work(w);
             syscall6(231, 0, 0, 0, 0, 0, 0);
         }

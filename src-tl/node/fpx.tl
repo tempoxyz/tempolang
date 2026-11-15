@@ -58,6 +58,7 @@ const FPX_BUF = 268435456;       // an entry's payload scratch
 const FPX_WAIT_MS = 400;         // the block handed before must be done by then
 const FPX_HDR = 88;              // state_full.tl SF_MLE
 const FPX_EP = 1099511627776;    // 2^40: barrier epochs apart from the per-block forks' block counts
+var fpx_ppid: u64;               // the follower's pid: the workers die with it
 var fpx_on: u64;                 // 1 while the workers live
 var fpx_ctl: u64;
 var fpx_log: u64;
@@ -177,10 +178,12 @@ fn fpx_start() -> u64 {
     }
     imp_px_pgen = fpx_gen;
     flush();
+    fpx_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     w = 0;
     while w < fpx_n fuel 64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
+            imp_pdeath(fpx_ppid);
             fpx_worker(w);
         }
         if slt(pid, 0) == 1 {
@@ -417,7 +420,6 @@ fn fpx_w_exec(w: u64) -> u64 {
 }
 
 fn fpx_worker(w: u64) -> u64 {
-    syscall6(157, 1, 9, 0, 0, 0, 0);          // PR_SET_PDEATHSIG, SIGKILL
     if_txquiet = 1;
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_role = w + 1;
@@ -432,7 +434,7 @@ fn fpx_worker(w: u64) -> u64 {
             if idle < 64 {
                 syscall6(24, 0, 0, 0, 0, 0, 0);
             } else {
-                if syscall6(110, 0, 0, 0, 0, 0, 0) == 1 {
+                if syscall6(110, 0, 0, 0, 0, 0, 0) != fpx_ppid {
                     syscall6(60, 0, 0, 0, 0, 0, 0);
                 }
                 // FUTEX_WAIT (shared) while the ring's length is still wl:
