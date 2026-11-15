@@ -51,7 +51,7 @@ const CZ_NONE = 18446744073709551615;
 var cz_b: [u8; CZ_CAP];
 @capacity(CZ_CAP, fatal) var cz_n: u64;
 // The text table, '|'-separated (the CT_ constants).
-var cz_txt: [u8; 1536] = "fn f|(a: u64, d: u64) -> u64 {\n|    acc = acc ^ |;\n|    if d < 3 {\n    |    }\n|(a, d + 1)|(a + 1, d + 1)|    if d < 3 && a != 5 {\n    |    if d < 3 && f|(a, d + 1) == 5 {\n        acc = acc ^ 1;\n    }\n|    if d > 1000000 {\n        acc = acc ^ call2(a, a, d);\n    }\n|    // f|(a, d + 1) is not called here\n|arena_alloc(8)|syscall6(|, 0, 0, 0, 0, 0, 0)|    if a == a {\n        let kn = 39;\n    |    if a == a {\n        let kn = 39;\n        acc = acc ^ kn;\n    }\n|    return acc;\n}\n|var acc: u64;\nconst KA = 12;\nconst KN = 39;\n|@effect(e|@grant(e|)\n|@run\n|@init\n|@once\n|@trusted(\"harness\")\n|fn main() -> u64 {\n|    acc = acc ^ f|, 0);\n|    return 0;\n}\n@legacy;\n|var oc: [u64; 8];\nvar G0: u64;\nvar G1: u64;\n|    if G| == 0 {\n| != 0 {\n        return a;\n    }\n| == 1 {\n        return a;\n    }\n|    oc[|] = oc[|] + 1;\n|    G| = |    if a == 3 {\n    |    if a == 2 {\n        return a;\n    }\n|    if a == a {\n        let G| = 1;\n        acc = acc ^ G|;\n    }\n|    if oc[|] > 1 {\n        return 3;\n    }\n|    acc = acc ^ 1;\n|    } else {\n        acc = acc ^ 2;\n    }\n|    if a == 0 {\n|@effect(e0)\n@effect(e1)\n|@grant(e0)\n@grant(e1)\n|@effect(7)\n|@grant()\n|, d + 1)|39|12|KN|KA|";
+var cz_txt: [u8; 1536] = "fn f|(a: u64, d: u64) -> u64 {\n|    acc = acc ^ |;\n|    if d < 3 {\n    |    }\n|(a, d + 1)|(a + 1, d + 1)|    if d < 3 && a != 5 {\n    |    if d < 3 && f|(a, d + 1) == 5 {\n        acc = acc ^ 1;\n    }\n|    if d > 1000000 {\n        acc = acc ^ call2(a, a, d);\n    }\n|    // f|(a, d + 1) is not called here\n|arena_alloc(8)|syscall6(|, 0, 0, 0, 0, 0, 0)|    if a == a {\n        let kn = 39;\n    |    if a == a {\n        let kn = 39;\n        acc = acc ^ kn;\n    }\n|    return acc;\n}\n|var acc: u64;\nconst KA = 12;\nconst KN = 39;\n|@effect(e|@grant(e|)\n|@run\n|@init\n|@once\n|@trusted(\"harness\")\n|fn main() -> u64 {\n|    acc = acc ^ f|, 0);\n|    return 0;\n}\n@legacy;\n|var oc: [u64; 8];\nvar G0: u64;\nvar G1: u64;\n|    if G| == 0 {\n| != 0 {\n        return a;\n    }\n| == 1 {\n        return a;\n    }\n|    oc[|] = oc[|] + 1;\n|    G| = |    if a == 3 {\n    |    if a == 2 {\n        return a;\n    }\n|    if a == a {\n        let G| = 1;\n        acc = acc ^ G|;\n    }\n|    if oc[|] > 1 {\n        return 3;\n    }\n|    acc = acc ^ 1;\n|    } else {\n        acc = acc ^ 2;\n    }\n|    if a == 0 {\n|@effect(e0)\n@effect(e1)\n|@grant(e0)\n@grant(e1)\n|@effect(7)\n|@grant()\n|, d + 1)|39|12|KN|KA|kn|";
 var cz_ts: [u64; 64];
 var cz_te: [u64; 64];
 
@@ -113,6 +113,7 @@ const CT_N39 = 57;
 const CT_N12 = 58;
 const CT_KN = 59;
 const CT_KA = 60;
+const CT_KNL = 61;
 
 // Statement kinds (cz_sk): calls (edges to cz_sa, and cz_sb for CK_NEST),
 // raw and comment sites (no edge), allocation sites and not, and @once's
@@ -591,7 +592,7 @@ fn cz_stmt(j: u64) -> u64 {
         cz_sys(CT_KA);
     } else if kd == CK_SYSLOC {
         cz_s(CT_LETBLK);
-        cz_sys(CT_KN);
+        cz_sys(CT_KNL);
         cz_s(CT_END);
     } else if kd == CK_SYSSH {
         cz_s(CT_SHBLK);
