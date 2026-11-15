@@ -124,6 +124,10 @@ build0 < tests/safety/ok_mmap_range.tl
 check0 < tests/safety/ok_mmap_range.tl => tests/safety/ok_mmap_range.report
 !1 build0 < tests/safety/reject_arena_range.tl => tests/safety/reject_arena_range.out
 !1 check0 < tests/safety/reject_arena_range.tl => tests/safety/reject_arena_range.report
+build0 < tests/safety/ok_if_join.tl
+check0 < tests/safety/ok_if_join.tl => tests/safety/ok_if_join.report
+!1 build0 < tests/safety/reject_if_join.tl => tests/safety/reject_if_join.out
+!1 check0 < tests/safety/reject_if_join.tl => tests/safety/reject_if_join.report
 !1 build0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.out
 !1 check0 < tests/safety/reject_arena_index.tl => tests/safety/reject_arena_index.report
 build0 < tests/safety/ok_pre.tl

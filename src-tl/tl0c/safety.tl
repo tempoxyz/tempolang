@@ -109,6 +109,7 @@ const SF_NONE = 18446744073709551615;
 const SF_MAXE = 1048576;
 const SF_LOG = 1048576;
 const SF_REL = 65536;
+const SF_IJ = 4096;          // if-join entries over all open ifs
 const SF_PM = 65536;
 const SF_VIO = 4096;
 const SF_FN = 65536;
@@ -307,6 +308,13 @@ var sf_vhi: [u64; SYM_CAP];
 var sf_ver: [u64; SYM_CAP];
 var sf_pm: [u64; SYM_CAP];
 var sf_lgs: [u64; SF_LOG];
+// The if join (sf_if): per open if, the locals its branches assign, each
+// with the join of its interval over the branches that reach the end.
+var sf_ijx: [u64; SF_IJ];
+var sf_ijlo: [u64; SF_IJ];
+var sf_ijhi: [u64; SF_IJ];
+var sf_ijany: [u64; SF_IJ];
+@capacity(SF_IJ, drop) var sf_ijn: u64;
 var sf_lgl: [u8; SF_LOG];
 var sf_lglo: [u64; SF_LOG];
 var sf_lghi: [u64; SF_LOG];
@@ -3395,10 +3403,110 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
     return 0;
 }
 
+// The token after the if statement whose then block opens at ce, through
+// its else if / else chain.
+fn sf_if_end(ce: u64) -> u64 {
+    let e = sf_match(ce) + 1;
+    while sf_iskw(e, S_ELSE) fuel MAX_TOK {
+        if sf_iskw(e + 1, S_IF) {
+            e = sf_match(sf_find_p(e + 2, P_LB)) + 1;
+        } else {
+            return sf_match(e + 1) + 1;
+        }
+    }
+    return e;
+}
+
+// Push the locals live now that tokens s..e assign (as sf_havoc finds
+// them) onto the join stack; a local some let in s..e declares is left
+// out (it loses its facts). Returns how many, or 0 with nothing pushed
+// when they do not fit.
+fn sf_ij_push(s: u64, e: u64) -> u64 {
+    let b = sf_ijn;
+    let t = s;
+    while t < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && t > 0 {
+            let x = tok_val[t];
+            if sf_loc[x] != 0 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
+                let i = b;
+                while i < sf_ijn && sf_ijx[i] != x fuel SF_IJ {
+                    i = i + 1;
+                }
+                if i == sf_ijn {
+                    if sf_ijn == SF_IJ {
+                        sf_ijn = b;
+                        return 0;
+                    }
+                    sf_ijx[i] = x;
+                    sf_ijany[i] = 0;
+                    sf_ijn = sf_ijn + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    let i = b;
+    while i < sf_ijn fuel SF_IJ {
+        let t2 = s;
+        while t2 < e fuel MAX_TOK {
+            if sf_iskw(t2, S_LET) && tok_kind[t2 + 1] == TK_IDENT && tok_val[t2 + 1] == sf_ijx[i] {
+                sf_ijx[i] = 0;
+            }
+            t2 = t2 + 1;
+        }
+        i = i + 1;
+    }
+    return sf_ijn - b;
+}
+
+// A branch reaches the end of the if: join its intervals in.
+fn sf_ij_take(b: u64, k: u64) -> u64 {
+    let i = b;
+    while i < b + k fuel SF_IJ {
+        let x = sf_ijx[i];
+        if x != 0 {
+            let lo = 0;
+            let hi = T0_U64_MAX;
+            if sf_loc[x] != 0 {
+                lo = sf_vlo[x];
+                hi = sf_vhi[x];
+            }
+            if lo <= hi {
+                if sf_ijany[i] == 0 {
+                    sf_ijlo[i] = lo;
+                    sf_ijhi[i] = hi;
+                    sf_ijany[i] = 1;
+                } else {
+                    sf_ijlo[i] = sf_min(sf_ijlo[i], lo);
+                    sf_ijhi[i] = sf_max(sf_ijhi[i], hi);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// After the havoc: each joined local is in its join.
+fn sf_ij_put(b: u64, k: u64) -> u64 {
+    let i = b;
+    while i < b + k fuel SF_IJ {
+        let x = sf_ijx[i];
+        if x != 0 && sf_ijany[i] != 0 && sf_loc[x] != 0 {
+            sf_constrain(x, P_GE, sf_ijlo[i], sf_ijlo[i]);
+            sf_constrain(x, P_LE, sf_ijhi[i], sf_ijhi[i]);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // After "if": the condition's facts hold in the then block and their
-// negation in the else block; after the if, locals either assigns lose
-// theirs, and the negation holds when the then block always leaves and
-// there is no else.
+// negation in the else block (or, with no else, on the way past the then
+// block). After the if, a local a branch assigns is in the join of its
+// intervals at the end of each branch that reaches it (a block that always
+// leaves adds nothing), and the negation holds when the then block always
+// leaves and there is no else.
 fn sf_if() -> u64 {
     t0_deep();
     let tp0 = tp;
@@ -3408,6 +3516,8 @@ fn sf_if() -> u64 {
     let st = tp0 - 1;
     let cs = tp;
     let ce = sf_find_p(tp, P_LB);
+    let b = sf_ijn;
+    let k = sf_ij_push(st, sf_if_end(ce));
     sf_ecost = 0;
     sf_val(sf_expr(1));
     let c = sf_sadd(sf_unit, sf_ecost);
@@ -3419,6 +3529,9 @@ fn sf_if() -> u64 {
     let tx = sf_lastx;
     let tdv = sf_dvx;
     let te = tp;
+    if tx == 0 {
+        sf_ij_take(b, k);
+    }
     // A @capacity counter the then-block stores keeps the join of the
     // branches' intervals rather than [0, N] (an evicting ring insert).
     let jx = cy_first(ce, tp);
@@ -3442,11 +3555,15 @@ fn sf_if() -> u64 {
             ce2 = sf_if();
             ex = sf_ifx;
             edv = sf_ifdv;
+            sf_ij_take(b, k);
             jx = 0;
         } else {
             ce2 = sf_block();
             ex = sf_lastx;
             edv = sf_dvx;
+            if sf_lastx == 0 {
+                sf_ij_take(b, k);
+            }
             cy_jlo = jlo;
             cy_jhi = jhi;
             if sf_lastx == 0 {
@@ -3457,13 +3574,16 @@ fn sf_if() -> u64 {
         }
         sf_undo(m);
         sf_nrl = rm;
-    } else if jx != 0 {
+    } else {
         sf_assume(cs, ce, 0);
-        cy_jlo = jlo;
-        cy_jhi = jhi;
-        cy_join(jx);
-        jlo = cy_jlo;
-        jhi = cy_jhi;
+        sf_ij_take(b, k);
+        if jx != 0 {
+            cy_jlo = jlo;
+            cy_jhi = jhi;
+            cy_join(jx);
+            jlo = cy_jlo;
+            jhi = cy_jhi;
+        }
         sf_undo(m);
         sf_nrl = rm;
     }
@@ -3483,6 +3603,8 @@ fn sf_if() -> u64 {
     if jx > SYM_CAP {
         fail_at(1, 0);
     }
+    sf_ij_put(b, k);
+    sf_ijn = b;
     if jx != 0 && jlo <= jhi && sf_loc[jx - 1] != 0 {
         sf_set(jx - 1, 1, jlo, jhi);
     }
@@ -3693,6 +3815,7 @@ fn sf_walk(i: u64) -> u64 {
     sf_ctot = (sf_attr[s] & SF_A_TOTAL) != 0;
     sf_crec = 0;
     sf_nlg = 0;
+    sf_ijn = 0;
     sf_nrl = 0;
     sf_npm = 0;
     sf_ngl = 0;
