@@ -216,6 +216,14 @@ fn tlc_put_st(st: u64) -> u64 {
 
 // Program::render of expression id in op.
 fn tlc_render(op: u64, id: u64) -> u64 {
+    return tlc_render_d(ASM_MAX_DEPTH, op, id);
+}
+
+// tlc_render with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn tlc_render_d(dep: u64, op: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -291,10 +299,10 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         }
         if ek[l] == 5 || ek[l] == 6 {
             put('(');
-            tlc_render(op, l);
+            tlc_render_d(dep - 1, op, l);
             put(')');
         } else {
-            tlc_render(op, l);
+            tlc_render_d(dep - 1, op, l);
         }
         put(' ');
         if k == 11 {
@@ -309,11 +317,11 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         }
         if ek[r] == 5 || ek[r] == 6 || ek[r] >= 9 {
             put('(');
-            tlc_render(op, r);
+            tlc_render_d(dep - 1, op, r);
             put(')');
             return 0;
         }
-        return tlc_render(op, r);
+        return tlc_render_d(dep - 1, op, r);
     }
     if k == 9 || k == 10 {
         // a * C, a / D: the left side in parentheses when it is a + or -.
@@ -323,10 +331,10 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         }
         if ek[l] == 5 || ek[l] == 6 {
             put('(');
-            tlc_render(op, l);
+            tlc_render_d(dep - 1, op, l);
             put(')');
         } else {
-            tlc_render(op, l);
+            tlc_render_d(dep - 1, op, l);
         }
         put(' ');
         if k == 9 {
@@ -335,9 +343,9 @@ fn tlc_render(op: u64, id: u64) -> u64 {
             put('/');
         }
         put(' ');
-        return tlc_render(op, e_b[id]);
+        return tlc_render_d(dep - 1, op, e_b[id]);
     }
-    tlc_render(op, e_a[id]);
+    tlc_render_d(dep - 1, op, e_a[id]);
     if k == 5 {
         tlc_s(TS_PLUS);
     } else {
@@ -349,10 +357,10 @@ fn tlc_render(op: u64, id: u64) -> u64 {
     }
     if ek[r] == 5 || ek[r] == 6 {
         put('(');
-        tlc_render(op, r);
+        tlc_render_d(dep - 1, op, r);
         put(')');
     } else {
-        tlc_render(op, r);
+        tlc_render_d(dep - 1, op, r);
     }
     return 0;
 }

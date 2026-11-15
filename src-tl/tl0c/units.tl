@@ -536,12 +536,20 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 }
 
 fn un_expr(min: u64) -> u64 {
+    return un_expr_d(ASM_MAX_DEPTH, min);
+}
+
+// un_expr with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn un_expr_d(dep: u64, min: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     let s0 = tp;
     if s0 >= MAX_TOK {
         fail_at(1, 0);
     }
-    let u = un_unary();
+    let u = un_unary_d(dep - 1);
     // Each operator takes a token, so the tokens bound the loop.
     let it = 0;
     while it < MAX_TOK fuel MAX_TOK {
@@ -557,7 +565,7 @@ fn un_expr(min: u64) -> u64 {
         let op = tok_val[t];
         let line = tok_line[t];
         tp = t + 1;
-        let v = un_expr(lv + 1);
+        let v = un_expr_d(dep - 1, lv + 1);
         u = un_binop(op, u, v, line);
     }
     if it >= MAX_TOK {
@@ -575,9 +583,17 @@ fn un_expr(min: u64) -> u64 {
 }
 
 fn un_unary() -> u64 {
+    return un_unary_d(ASM_MAX_DEPTH);
+}
+
+// un_unary with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn un_unary_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     if eat_p(P_BANG) {
-        un_unary();
+        un_unary_d(dep - 1);
         return 0;
     }
     let u = 0;
@@ -589,7 +605,7 @@ fn un_unary() -> u64 {
     if tok_kind[t] == TK_NUM || tok_kind[t] == TK_STR {
         tp = t + 1;
     } else if eat_p(P_LP) {
-        u = un_expr(1);
+        u = un_expr_d(dep - 1, 1);
         want_p(P_RP);
     } else {
         let n = p_ident();
@@ -597,7 +613,7 @@ fn un_unary() -> u64 {
             fail_at(1, 0);
         }
         if eat_p(P_LP) {
-            u = un_call(n);
+            u = un_call_d(dep - 1, n);
         } else if un_isl[n] {
             u = un_lu[n];
         } else {
@@ -610,7 +626,7 @@ fn un_unary() -> u64 {
     while it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
         if eat_p(P_LS) {
-            un_expr(1);
+            un_expr_d(dep - 1, 1);
             want_p(P_RS);
             u = 0;
             if b != SYM_CAP {
@@ -631,6 +647,14 @@ fn un_unary() -> u64 {
 
 // A call after "(": each argument against its parameter's unit.
 fn un_call(n: u64) -> u64 {
+    return un_call_d(ASM_MAX_DEPTH, n);
+}
+
+// un_call with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn un_call_d(dep: u64, n: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let t = tp;
     if t == 0 || t > MAX_TOK {
         fail_at(1, 0);
@@ -643,7 +667,7 @@ fn un_call(n: u64) -> u64 {
     // Each argument takes a token, so the tokens bound the loop.
     let k = 0;
     while k < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
-        let a = un_expr(1);
+        let a = un_expr_d(dep - 1, 1);
         if user && k < fn_np[n] {
             let q = un_pb[n] + k;
             if q >= UN_PU {
@@ -730,6 +754,14 @@ fn un_set_chk(n: u64, c: u64) -> u64 {
 }
 
 fn un_stmt() -> u64 {
+    return un_stmt_d(ASM_MAX_DEPTH);
+}
+
+// un_stmt with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn un_stmt_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let t = tp;
     if t >= MAX_TOK {
         fail_at(1, 0);
@@ -756,7 +788,7 @@ fn un_stmt() -> u64 {
         return 0;
     }
     if eat_kw(S_IF) {
-        un_if();
+        un_if_d(dep - 1);
         un_lastx = 0;
         return 0;
     }
@@ -768,7 +800,7 @@ fn un_stmt() -> u64 {
             fail_at(1, 0);
         }
         tp = f + 1;
-        un_block();
+        un_block_d(dep - 1);
         un_lastx = 0;
         return 0;
     }
@@ -807,6 +839,14 @@ fn un_stmt() -> u64 {
 }
 
 fn un_block() -> u64 {
+    return un_block_d(ASM_MAX_DEPTH);
+}
+
+// un_block with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn un_block_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     let m = un_nlog;
     want_p(P_LB);
@@ -815,7 +855,7 @@ fn un_block() -> u64 {
     let k = 0;
     while k < MAX_TOK && eat_p(P_RB) == 0 fuel MAX_TOK {
         k = k + 1;
-        un_stmt();
+        un_stmt_d(dep - 1);
         lx = un_lastx;
     }
     if k >= MAX_TOK {
@@ -844,6 +884,14 @@ fn un_block() -> u64 {
 // (X is checked in the then block) or "X == 0" (X is checked after an if
 // with no else whose then block leaves).
 fn un_if() -> u64 {
+    return un_if_d(ASM_MAX_DEPTH);
+}
+
+// un_if with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn un_if_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     let c = tp;
     let pos = 0;
@@ -865,7 +913,7 @@ fn un_if() -> u64 {
     if pos {
         un_set_chk(tok_val[c], 1);
     }
-    un_block();
+    un_block_d(dep - 1);
     let lx = un_lastx;
     un_undo(m);
     if neg && lx && tk_is_kw(S_ELSE) == 0 {
@@ -874,9 +922,9 @@ fn un_if() -> u64 {
     }
     if eat_kw(S_ELSE) {
         if eat_kw(S_IF) {
-            un_if();
+            un_if_d(dep - 1);
         } else {
-            un_block();
+            un_block_d(dep - 1);
         }
     }
     return 0;

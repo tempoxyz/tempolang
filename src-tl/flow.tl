@@ -265,6 +265,14 @@ fn fl_read_st(t: u64, st: u64) -> u64 {
 // parse.tl does: local, parameter, constant, state), reporting scoped-read
 // and declassify errors.
 fn fl_range(a: u64, b: u64) -> u64 {
+    return fl_range_d(ASM_MAX_DEPTH, a, b);
+}
+
+// fl_range with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn fl_range_d(dep: u64, a: u64, b: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let lab = 0;
     let i = a;
     let n = 0;
@@ -283,7 +291,7 @@ fn fl_range(a: u64, b: u64) -> u64 {
                 fl_end();
             }
             // Its reads are still scoped; its value is public.
-            fl_range(i + 2, c);
+            fl_range_d(dep - 1, i + 2, c);
             i = c + 1;
         } else {
             lab = fl_join(lab, fl_ident(i));
@@ -380,13 +388,21 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
 }
 
 fn fl_block(t: u64, pc: u64) -> u64 {
+    return fl_block_d(ASM_MAX_DEPTH, t, pc);
+}
+
+// fl_block with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn fl_block_d(dep: u64, t: u64, pc: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let i = fl_next(t);
     if i >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
     let steps = 0;
     while steps < MAX_TOKS && fl_tag(i) != T_RBRACE fuel MAX_TOKS {
-        i = fl_stmt(i, pc);
+        i = fl_stmt_d(dep - 1, i, pc);
         steps = steps + 1;
     }
     if steps >= MAX_TOKS {
@@ -408,6 +424,14 @@ fn fl_block(t: u64, pc: u64) -> u64 {
 
 // One statement at token t under pc; the token after it.
 fn fl_stmt(t: u64, pc: u64) -> u64 {
+    return fl_stmt_d(ASM_MAX_DEPTH, t, pc);
+}
+
+// fl_stmt with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn fl_stmt_d(dep: u64, t: u64, pc: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -443,13 +467,13 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
             fl_pcl = line;
         }
         let npc = fl_join(pc, l);
-        let n = fl_block(b, npc);
+        let n = fl_block_d(dep - 1, b, npc);
         if is_kw(n, W_ELSE) {
             let n1 = fl_next(n);
             if is_kw(n1, W_IF) {
-                n = fl_stmt(n1, npc);
+                n = fl_stmt_d(dep - 1, n1, npc);
             } else {
-                n = fl_block(n1, npc);
+                n = fl_block_d(dep - 1, n1, npc);
             }
         }
         fl_pcl = saved;

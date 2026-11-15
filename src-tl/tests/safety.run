@@ -138,6 +138,10 @@ build0 < tests/safety/ok_range.tl
 check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
 build0 < tests/safety/ok_arena_range.tl
 check0 < tests/safety/ok_arena_range.tl => tests/safety/ok_arena_range.report
+build0 < tests/safety/ok_rw_bound.tl
+check0 < tests/safety/ok_rw_bound.tl => tests/safety/ok_rw_bound.report
+build0 < tests/safety/ok_bufaddr_region.tl
+check0 < tests/safety/ok_bufaddr_region.tl => tests/safety/ok_bufaddr_region.report
 build0 < tests/safety/ok_mmap_range.tl
 check0 < tests/safety/ok_mmap_range.tl => tests/safety/ok_mmap_range.report
 !1 build0 < tests/safety/reject_arena_range.tl => tests/safety/reject_arena_range.out

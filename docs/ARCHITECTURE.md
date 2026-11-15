@@ -154,6 +154,8 @@ document until it has them.
 | Node functions @total, eighth pass: checker-friendly sites in the handler, the core, dex, keychain and validator-config precompiles and rpc (index bounds, the sx entry from sx_sfind/hd_ent guarded, ABI arguments as 32-byte spans of the call input after np_need), then scripts/autototal.sh --apply over the node builds marking every function check0 proves | node 4,978 of 61,825 function lines checked (8.1%, from 4,628, 7.5%), 141 `@trusted` (from 74: arena scratch words and buffers such as hd_tw, hd_bp, hd_mcp, with np_arg as `@span(return, 32)`); check0 violations on the validator and follower builds unchanged (93 / 85); ratchet 13.0% -> 27.0% | [#513](https://github.com/tempoxyz/tempolang/pull/513) | [14ec4e74d](https://github.com/tempoxyz/tempolang/commit/14ec4e74def032bcb73d091a7f16fdf3cacc5a0a) | Hand: scripts/meter.sh --check 27.2%; seed/tlc check0 over cap of follow and validator; CI test suite |
 | Scaled span lengths (`@span(p, n * 8)`, tlc check0): a word accessor's span is 8n bytes, not n; a caller passing n for a buffer of only n bytes is 65 (tests/safety reject_span_scaled) | checker only: tlc check0 over the statetest program prints the same 5,204 lines with main's seed and this tlc; GROUP=drivers ONLY=safety 447/447 | (this PR) | (next docs change) | Hand: scripts/bootstrap.sh fixed point (seed sha256 56a91c95); 5 mutants of ok_span_scaled (smaller scale, unscaled pass-through, n + 1 at two calls, 63-byte buffer) each 65 |
 | rpc_json.tl leaves `@legacy`: the JSON-RPC response writer and request reader check, behind small accessors whose reasons state the span (`rj_mem`, `rq_at`, `rq_ws`, `rq_str_end`, `rq_skip`, `rq_get`, `rq_elems`, `rq_eq`); `rj_b` takes a byte (`@pre(c <= 255)`), rpc_fee.tl's `rf_digit` stores `% 10` | node 4,966 -> 5,320 function lines checked (8.0% -> 8.6%), `@trusted` 189 -> 234; src-tl 77,110 -> 77,464 (28.2% -> 28.4%); rpc_json.tl 165 -> 519 checked, 299 -> 0 legacy (scripts/meter.sh) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; tests/node rpc_call, rpc_tx, paths, rpc, rpc_ws, rpc_filter, rpc_pool, rpc_intake and fin/follow.sh pass |
+| A let or parameter may not name a const (error 117): the tlc_hard repros u_shk, u_c1, u_c4 and u_shfc, which tl0c accepted and which then trapped at runtime (rc 132), are rejected with 117 (tests/safety reject_run_const_shadow, reject_run_const_param, ok_run_const_scope) | 4 of 4 repros rejected with 117 (before: 0, each rc 132); fuzz_tlc caps UNSOUND 0 | [#515](https://github.com/tempoxyz/tempolang/pull/515) | 6ae488e4d | Hand: tl0c build0 on each repro; src-tl/tests/safety.run; fuzz_tlc caps |
+| Compiler trap sites by `@rec` depth parameters: 22 more recursive functions take a `@rec` depth first parameter behind wrappers of the old names (gen.tl 6, flow.tl 3, tl0c/units.tl 6, tl0c/enum.tl en_type, tl0c/parse.tl ty_align, tlc.tl tlc_render, and parse.tl's op_wmask, dump_stmts, put_key and put_keyref), 13 more in the interpreter and dst (interp.tl 5, dst 8) with guards on the runtime, syscall and checker sites, and read/write bounds and bufaddr regions prove their sites (tests/safety ok_rw_bound, ok_bufaddr_region) | compiler trap sites proven 98.74% -> 99.52% (unproven 165 of 13,146 -> 64 of 13,277), violations 0; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; tl0c check0 over src-tl/tlc.files; src-tl/tests/safety.run |
 
 Unreferenced (no number here, or no run on record):
 
@@ -673,7 +675,13 @@ behind wrappers of the old names, and t0_deep reads the depth counter
 through t0_depth_now, an `@trusted` accessor. A `@rec` cycle whose cost
 B (1 + K + ... + K^N) is past the u64 range keeps its proven depth (the
 recursion still stops within N + 1 activations) and is unbounded only for
-`@bound`.
+`@bound`. The same `@rec` depth parameter, behind a wrapper of the old
+name, now bounds flow.tl's range and block walkers, gen.tl's collect,
+effect, eval and error passes, tl0c/units.tl's expression and statement
+walkers, en_type, ty_align, tlc_render, parse.tl's dump and key writers,
+and the interpreter and dst recursions (35 functions), which with the
+read/write-bound and bufaddr-region proofs leaves 64 of 13,277 compiler
+trap sites unproven (99.52%, from 165 of 13,146).
 
 A guard that fails on `x > K - y` (or `x > K / y`), or holds on
 `x <= K - y`, bounds x + y (x * y) by K, which the condition computed

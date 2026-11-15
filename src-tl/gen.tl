@@ -101,6 +101,14 @@ var g_fail_stmt: u64;
 // --- Program::errors ---
 
 fn g_errors(st: u64) -> u64 {
+    return g_errors_d(ASM_MAX_DEPTH, st);
+}
+
+// g_errors with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g_errors_d(dep: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let fk104 = 0;
     while fk104 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         if sk[st] == 0 {
@@ -118,8 +126,8 @@ fn g_errors(st: u64) -> u64 {
             }
             g_req_k[st] = k + 1;
         } else if sk[st] == 3 {
-            g_errors(s_c[st]);
-            g_errors(s_d[st]);
+            g_errors_d(dep - 1, s_c[st]);
+            g_errors_d(dep - 1, s_d[st]);
         }
         st = s_next[st];
         fk104 = fk104 + 1;
@@ -208,6 +216,14 @@ fn g_put_slot(op: u64, sl: u64) -> u64 {
 }
 
 fn g_collect_expr(id: u64) -> u64 {
+    return g_collect_expr_d(ASM_MAX_DEPTH, id);
+}
+
+// g_collect_expr with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g_collect_expr_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -223,13 +239,13 @@ fn g_collect_expr(id: u64) -> u64 {
         if id >= MAX_EXPRS {
             fail(K_LIMIT, 0);
         }
-        g_collect_expr(e_a[id]);
-        g_collect_expr(e_b[id]);
+        g_collect_expr_d(dep - 1, e_a[id]);
+        g_collect_expr_d(dep - 1, e_b[id]);
     } else if k == 9 || k == 10 {
         if id >= MAX_EXPRS {
             fail(K_LIMIT, 0);
         }
-        g_collect_expr(e_a[id]);
+        g_collect_expr_d(dep - 1, e_a[id]);
     }
     return 0;
 }
@@ -262,6 +278,14 @@ fn g_collect_cond(a0: u64, n: u64) -> u64 {
 }
 
 fn g_collect(st: u64) -> u64 {
+    return g_collect_d(ASM_MAX_DEPTH, st);
+}
+
+// g_collect with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g_collect_d(dep: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let fk254 = 0;
     while fk254 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         let k = sk[st];
@@ -274,8 +298,8 @@ fn g_collect(st: u64) -> u64 {
             g_add_slot(g_target(st));
         } else {
             g_collect_cond(s_a[st], s_b[st]);
-            g_collect(s_c[st]);
-            g_collect(s_d[st]);
+            g_collect_d(dep - 1, s_c[st]);
+            g_collect_d(dep - 1, s_d[st]);
         }
         st = s_next[st];
         fk254 = fk254 + 1;
@@ -292,6 +316,14 @@ fn g_collect(st: u64) -> u64 {
 
 // Whether the block may write, or 2 when a require follows a write.
 fn g_effects(st: u64, written: u64) -> u64 {
+    return g_effects_d(ASM_MAX_DEPTH, st, written);
+}
+
+// g_effects with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g_effects_d(dep: u64, st: u64, written: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let fk277 = 0;
     while fk277 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         let k = sk[st];
@@ -303,11 +335,11 @@ fn g_effects(st: u64, written: u64) -> u64 {
         if k == 2 {
             written = 1;
         } else if k == 3 {
-            let t = g_effects(s_c[st], written);
+            let t = g_effects_d(dep - 1, s_c[st], written);
             if t == 2 {
                 return 2;
             }
-            let e2 = g_effects(s_d[st], written);
+            let e2 = g_effects_d(dep - 1, s_d[st], written);
             if e2 == 2 {
                 return 2;
             }
@@ -937,6 +969,14 @@ var g_frameless: u64;
 }
 
 fn g_eval(id: u64) -> u64 {
+    return g_eval_d(ASM_MAX_DEPTH, id);
+}
+
+// g_eval with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g_eval_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -961,26 +1001,26 @@ fn g_eval(id: u64) -> u64 {
         if lb >= PA_UWORDS {
             fail(K_LIMIT, 0);
         }
-        return g_mul_imm(g_eval(e_a[id]), limb[lb * 4]);
+        return g_mul_imm(g_eval_d(dep - 1, e_a[id]), limb[lb * 4]);
     }
     if k == 10 {
         let lb = e_b[id];
         if lb >= PA_UWORDS {
             fail(K_LIMIT, 0);
         }
-        return g_div_imm(g_eval(e_a[id]), limb[lb * 4]);
+        return g_div_imm(g_eval_d(dep - 1, e_a[id]), limb[lb * 4]);
     }
     if k == 11 || k == 12 {
         // a leaves RES before b is evaluated.
-        let a = g_spill(g_eval(e_a[id]));
-        let b = g_eval(e_b[id]);
+        let a = g_spill(g_eval_d(dep - 1, e_a[id]));
+        let b = g_eval_d(dep - 1, e_b[id]);
         if k == 11 {
             return g_mulv(a, b);
         }
         return g_divv(a, b);
     }
-    let l = g_eval2(g_eval(e_a[id]), e_b[id]);
-    let r = g_eval(e_b[id]);
+    let l = g_eval2(g_eval_d(dep - 1, e_a[id]), e_b[id]);
+    let r = g_eval_d(dep - 1, e_b[id]);
     g_arith(k == 5, l, r);
     return G_RES;
 }
@@ -1032,6 +1072,14 @@ fn g_cond(a0: u64, n: u64, f: u64) -> u64 {
 }
 
 fn g_stmts(st: u64) -> u64 {
+    return g_stmts_d(ASM_MAX_DEPTH, st);
+}
+
+// g_stmts with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g_stmts_d(dep: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let fk998 = 0;
     while fk998 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         g_temps = 0;
@@ -1075,14 +1123,14 @@ fn g_stmts(st: u64) -> u64 {
         } else {
             let f = asm_label();
             g_cond(s_a[st], s_b[st], f);
-            g_stmts(s_c[st]);
+            g_stmts_d(dep - 1, s_c[st]);
             if s_d[st] == NIL {
                 g_bind(f);
             } else {
                 let end = asm_label();
                 asm_jmp(end);
                 g_bind(f);
-                g_stmts(s_d[st]);
+                g_stmts_d(dep - 1, s_d[st]);
                 g_bind(end);
             }
         }
