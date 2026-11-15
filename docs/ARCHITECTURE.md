@@ -1112,7 +1112,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x25519.tl` | `ct_x2_tobytes` | limb carry and freeze; out is the caller's 32 bytes: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
 | `src-tl/crypto/x25519.tl` | `x25519_base` | passes bufaddr(x2_o), this file's 32-byte base point, as x25519's u: ctlint reads only bufaddr of a global as public |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
-| `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/aot_prof.tl` | `ap_now` | clock_gettime(2) into the 16-byte ap_ts, read as seconds and nanoseconds |
 | `src-tl/exec/aot_prof.tl` | `ap_env_read` | open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes |
 | `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
@@ -1127,7 +1126,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/diffgen.tl` | `dg_sign_hash` | secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
 | `src-tl/exec/dump.tl` | `dp_fee_hook` | the fee build's hook: drivers/diff_fee.tl's dp_fee_before, not checked yet |
-| `src-tl/exec/evm.tl` | `ev_init_mem` | the frame heap mapping and the scratch words, allocated once; arena_alloc halts when the arena is full |
 | `src-tl/exec/evm.tl` | `ev_ld8` | raw load of byte i of the n-byte buffer at p; halts past n |
 | `src-tl/exec/evm.tl` | `ev_st8` | raw store of byte i of the n-byte buffer at p; halts past n or for v > 255 |
 | `src-tl/exec/evm.tl` | `ev_zero` | raw zero fill: callers pass an n-byte buffer |
@@ -1139,7 +1137,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
 | `src-tl/exec/evm.tl` | `ev_if_blockhash` | build seam: the embedder's tempo_blockhash (the zone EVM's is not checked yet) |
-| `src-tl/exec/forks.tl` | `fk_init` | arena allocation of fk_'s cells, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/forks.tl` | `fk_if_account` | node state interface: the embedder's state_account |
 | `src-tl/exec/forks.tl` | `fk_if_set_code` | node state interface: the embedder's state_set_code |
 | `src-tl/exec/forks.tl` | `fk_if_set_account` | node state interface: the embedder's state_set_account |
@@ -1196,10 +1193,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/pc_kzg.tl` | `pck_x_tau` | crypto's g2_decompress and ct_g2_from_affine, not checked yet: fe slots of this file |
 | `src-tl/exec/pc_kzg.tl` | `pck_g1` | crypto's g1_decompress and g1_in_subgroup on the 48 bytes at addr (inside the 192-byte input) |
 | `src-tl/exec/pc_kzg.tl` | `pck_x_check` | crypto's G1, G2 and pairing arithmetic, not checked yet: fe slots of this file and 32-byte scalars inside the 192-byte input at p |
-| `src-tl/exec/pc_modexp.tl` | `pcm_init` | arena allocation of the modexp buffers, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/pc_modexp.tl` | `pcm_cost` | modexp gas: the caller checked iter <= PCM_HUGE / mc, so mc * iter fits |
 | `src-tl/exec/pc_p256.tl` | `pc_p256_verify` | crypto/p256.tl's p256_verify_precompile, not checked yet: the len input bytes at p, at most 32 bytes into pc_out |
-| `src-tl/exec/precompile.tl` | `pc_init` | arena allocation of pc_out, pc_blk and the memo, once at exec_init; arena_alloc halts when the arena is full |
 | `src-tl/exec/precompile.tl` | `pc_inp` | the input buf + off lies inside the caller's mapped memory, below 2^47 |
 | `src-tl/exec/precompile.tl` | `pc_x_sha256_to` | crypto: sha256 of the input span |
 | `src-tl/exec/precompile.tl` | `pc_x_sha_blocks` | crypto: sha256 compression of n 64-byte blocks at p into pc_h |
@@ -1218,13 +1213,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
-| `src-tl/exec/state.tl` | `sx_init` | allocates the state tables from the arena, once |
-| `src-tl/exec/state.tl` | `sx_dl_on` | arena allocation of the six dirty lists on first use; arena_alloc traps when full |
+| `src-tl/exec/span.tl` | `ex_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/state.tl` | `sx_al` | raw load: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_al_set` | raw store: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_el` | raw load: the entry lists hold SX_MAXS words |
 | `src-tl/exec/state.tl` | `sx_el_set` | raw store: the entry lists hold SX_MAXS words |
-| `src-tl/exec/state.tl` | `sx_rsort` | raw loads and stores of p[0..n] and the scratch (n <= 1048576 words) and counts (1024 words, digits below 1024); the destination of each word is its digit's count, below n |
+| `src-tl/exec/state.tl` | `sx_rsort` | allocates the 1048576-word scratch and 1024-word counts once, then passes them with p[0..n], n <= 1048576 |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wiszero` | raw limb access: its word arguments are 32-byte cells |
