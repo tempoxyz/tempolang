@@ -57,10 +57,10 @@ fn pc_sha_blocks(src: u64, n: u64) -> u64 {
     return 0;
 }
 
-// ---- calls into crypto (not checked yet) and generated code ----
+// ---- calls into crypto and generated code ----
 
-@trusted("arena allocation of pcx_st (512 bytes), and crypto's b2f_init and bnp_setup, once") fn pcj_setup() -> u64 {
-    pcx_st = arena_alloc(512);
+fn pcj_setup() -> u64 {
+    pcx_st = ex_alloc(512);
     b2f_init();
     bnp_setup();     // crypto/bn254_precompile.tl's scratch (0x06-0x08)
     return 0;
@@ -70,13 +70,13 @@ fn pc_sha_blocks(src: u64, n: u64) -> u64 {
 // ecrecover (0x01, and the node's sender recovery through crypto/hooks.tl)
 // on crypto/secp256k1_jit.tl's point and field code, and keccak256 (EVM,
 // trie, node) and crypto/sha256.tl's sha256_mem (crypto/hash_jit.tl).
-@trusted("crypto/x86_jit.tl's builders and the crypto lanes' jit switches, not checked yet: one-time setup") fn pcj_build() -> u64 {
+fn pcj_build() -> u64 {
     b2f_jit = xj_blake2b_build();
     xj_sha256_build();
     if xjn_have() == 1 {             // probes cpuid once
         xjn_sha256_build();          // the SHA-NI path
     }
-    secp256k1_use_jit();
+    pcj_secp();
     if pc_jit_mode == 0 {
         hash_use_jit();
     } else {
@@ -86,7 +86,9 @@ fn pc_sha_blocks(src: u64, n: u64) -> u64 {
     return 0;
 }
 
-@trusted("crypto/x86_jit.tl's xjn_have, not checked yet: 1 when the SHA extensions are there (cpuid, probed once)") fn pcj_have_ni() -> u64 {
+@trusted("crypto/secp256k1_jit.tl's secp256k1_use_jit (@legacy, not checked yet): one-time jit switch") fn pcj_secp() -> u64 { return secp256k1_use_jit(); }
+
+fn pcj_have_ni() -> u64 {
     return xjn_have();
 }
 
