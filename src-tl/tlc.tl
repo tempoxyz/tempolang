@@ -1218,7 +1218,7 @@ fn tlc_load(path: u64) -> u64 {
 }
 
 // Each recorded diagnostic of check(), in order.
-fn tlc_diags(path: u64) -> u64 {
+@span(path, 4096) fn tlc_diags(path: u64) -> u64 {
     let i = 0;
     while i < ck_nrec fuel 8192 {
         tlc_diag(path, ck_recs[i]);

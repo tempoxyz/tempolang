@@ -4098,6 +4098,9 @@ fn sf_stmt() -> u64 {
                 sf_dvx = sf_noret[sf_fn_of(sf_ts(s0))];
             }
             want_p(P_SEMI);
+            if s0 >= MAX_TOK {
+                fail_at(1, 0);
+            }
             rg_return(tok_line[s0], sf_dvx);
             if sf_cret8 && sf_rhi > 255 {
                 sf_rlo = 0;
@@ -4109,7 +4112,11 @@ fn sf_stmt() -> u64 {
             }
         } else {
             rg_rbad = 1;
-            rg_rnone(tok_line[tp - 1]);
+            let c_tl = sf_csub(tp, 1);
+            if c_tl >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            rg_rnone(tok_line[c_tl]);
             sf_crlo = 0;
             sf_crhi = T0_U64_MAX;
         }
