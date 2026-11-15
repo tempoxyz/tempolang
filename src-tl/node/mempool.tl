@@ -386,11 +386,13 @@ fn mp_expire(now: u64) -> u64 {
 }
 
 // Reads what the source has (never blocks); returns the entries added.
+// The clock moves without a source too: gossip, devp2p and RPC entries
+// take their arrival time from it (mp_t).
 fn mp_poll(now: u64) -> u64 {
+    mp_now = now;
     if mp_fd == 0 {
         return 0;
     }
-    mp_now = now;
     let added = 0;
     while 1 fuel 4096 {
         let r = syscall6(0, mp_fd, mp_lb + mp_ll, MP_LB - mp_ll, 0, 0, 0);

@@ -1094,8 +1094,13 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   pr_end: execute and seal). Between the halves val_glue sends the gossip
   peers the selection: epoch, view, parent view, timestamp, parent digest,
   leader key, fee recipient, extra data and the transactions' hashes in
-  order (tag 0xf5 on channel 6). A peer that holds every transaction
-  rebuilds the block while the leader executes it (pr_spec: the same
+  order (tag 0xf5 on channel 6, version 2). A transaction that reached the
+  leader's pool less than 2 s before (VG_ST_FRESH_MS) goes with its bytes,
+  since its gossip may not have reached every peer yet; a peer whose pool
+  lacks it adds it (mp_add hashes the bytes, so the hash the leader named
+  is the one found), and counts it in " stream carried/added". A peer that
+  holds every transaction then rebuilds the block while the leader
+  executes it (pr_spec: the same
   parent, header fields and transactions, executed and sealed as our own
   build is, kept verified with its overlay). When the leader's block has
   the digest the peer built, the keccak of the header covers every root
