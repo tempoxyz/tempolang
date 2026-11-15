@@ -39,7 +39,7 @@ var dp_msg: u64;
 var dp_n: u64;
 var dp_hs: [u8; 1024];
 
-fn dp_bufs() -> u64 {
+@once fn dp_bufs() -> u64 {
     if dp_in == 0 {
         dp_in = arena_alloc(DP_CAP + 64);
         dp_out = arena_alloc(DP_CAP + DP_CAP / 6 + 128);

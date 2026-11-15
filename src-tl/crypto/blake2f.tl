@@ -62,7 +62,7 @@ fn b2f_iv(i: u64) -> u64 {
     return 0x5be0cd19137e2179;
 }
 
-fn b2f_init() -> u64 {
+@once fn b2f_init() -> u64 {
     if b2f_ready == 1 {
         return 0;
     }

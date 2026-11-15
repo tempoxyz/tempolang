@@ -53,7 +53,7 @@ const W_CDR = 93;
 }
 
 // Init phase (exec_init): the 1 KB division / multiplication scratch.
-fn w_init() -> u64 {
+@trusted("arena allocation of the 1 KB scratch at init; arena_alloc traps when full") fn w_init() -> u64 {
     if w_scr == 0 {
         w_scr = arena_alloc(1024);
     }
@@ -64,7 +64,7 @@ fn w_init() -> u64 {
     return w_scr;
 }
 
-fn w_new() -> u64 {
+@trusted("arena allocation of one 32-byte WORD; arena_alloc traps when full") fn w_new() -> u64 {
     return arena_alloc(32);
 }
 
@@ -248,7 +248,7 @@ fn w_new() -> u64 {
 
 // The product a * b into the scratch P: all 8 limbs when full is 1, else
 // only the low 4 (mod 2^256). Returns P's address.
-fn w_mulp(a: u64, b: u64, full: u64) -> u64 {
+@trusted("raw limb loads of the WORDs at a and b and stores into the 8-limb scratch P inside w_scr") fn w_mulp(a: u64, b: u64, full: u64) -> u64 {
     let p = w_scr + W_P;
     let i = 0;
     while i < 8 fuel 8 {
@@ -958,13 +958,13 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 }
 
 // The low r (< 8) bytes of x.
-fn w_lowbytes(x: u64, r: u64) -> u64 {
+@pre(r < 8) fn w_lowbytes(x: u64, r: u64) -> u64 {
     return x & ((1 << (8 * r)) - 1);
 }
 
 // d = the n (1..32) big-endian bytes ending at address e; reads up to 7
 // bytes before e - n (callers pad their buffers).
-fn w_push_be(d: u64, e: u64, n: u64) -> u64 {
+@trusted("raw loads of the 4 limbs ending at e, which callers pad, and stores of the 4 limbs at d") fn w_push_be(d: u64, e: u64, n: u64) -> u64 {
     let k = 0;
     while k < 4 fuel 4 {
         let v = 0;
@@ -1049,4 +1049,3 @@ fn w_push_be(d: u64, e: u64, n: u64) -> u64 {
     return ((w_bitlen(a) & 511) + 7) / 8;
 }
 
-@legacy;

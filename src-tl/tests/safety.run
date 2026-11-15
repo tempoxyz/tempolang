@@ -54,6 +54,26 @@ check0 < tests/safety/ok_ne_exact.tl => tests/safety/ok_ne_exact.report
 !1 check0 < tests/safety/reject_flip_le_index.tl => tests/safety/reject_flip_le_index.report
 build0 < tests/safety/ok_cond_shapes.tl
 check0 < tests/safety/ok_cond_shapes.tl => tests/safety/ok_cond_shapes.report
+build0 < tests/safety/ok_shift_edge.tl
+check0 < tests/safety/ok_shift_edge.tl => tests/safety/ok_shift_edge.report
+build0 < tests/safety/ok_struct_fields.tl
+check0 < tests/safety/ok_struct_fields.tl => tests/safety/ok_struct_fields.report
+!1 build0 < tests/safety/reject_shr_edge.tl => tests/safety/reject_shr_edge.out
+!1 check0 < tests/safety/reject_shr_edge.tl => tests/safety/reject_shr_edge.report
+build0 < tests/safety/ok_while_exit.tl
+check0 < tests/safety/ok_while_exit.tl => tests/safety/ok_while_exit.report
+!1 build0 < tests/safety/reject_cmp_global.tl => tests/safety/reject_cmp_global.out
+!1 check0 < tests/safety/reject_cmp_global.tl => tests/safety/reject_cmp_global.report
+!1 build0 < tests/safety/reject_flip_ne.tl => tests/safety/reject_flip_ne.out
+!1 check0 < tests/safety/reject_flip_ne.tl => tests/safety/reject_flip_ne.report
+!1 build0 < tests/safety/reject_rel_ge.tl => tests/safety/reject_rel_ge.out
+!1 check0 < tests/safety/reject_rel_ge.tl => tests/safety/reject_rel_ge.report
+!1 build0 < tests/safety/reject_cmp_long.tl => tests/safety/reject_cmp_long.out
+!1 check0 < tests/safety/reject_cmp_long.tl => tests/safety/reject_cmp_long.report
+!1 build0 < tests/safety/reject_or_paren.tl => tests/safety/reject_or_paren.out
+!1 check0 < tests/safety/reject_or_paren.tl => tests/safety/reject_or_paren.report
+!1 build0 < tests/safety/reject_while_break.tl => tests/safety/reject_while_break.out
+!1 check0 < tests/safety/reject_while_break.tl => tests/safety/reject_while_break.report
 !1 build0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.out
 !1 check0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.report
 !1 build0 < tests/safety/reject_pre_gt.tl => tests/safety/reject_pre_gt.out
@@ -140,6 +160,8 @@ check0 < tests/safety/ok_module_trusted.tl => tests/safety/ok_module_trusted.rep
 !1 check0 < tests/safety/reject_cap_mempool_verify.tl => tests/safety/reject_cap_mempool_verify.report
 !1 build0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.out
 !1 check0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.report
+!1 build0 < tests/safety/reject_effect_trusted.tl => tests/safety/reject_effect_trusted.out
+!1 check0 < tests/safety/reject_effect_trusted.tl => tests/safety/reject_effect_trusted.report
 !1 build0 < tests/safety/reject_cap_name.tl => tests/safety/reject_cap_name.out
 !1 check0 < tests/safety/reject_cap_name.tl => tests/safety/reject_cap_name.report
 check0 < tests/safety/ok_cap_mempool_final.tl => tests/safety/ok_cap_mempool_final.report
@@ -168,3 +190,17 @@ build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
+build0 < tests/safety/ok_once_grow.tl
+check0 < tests/safety/ok_once_grow.tl => tests/safety/ok_once_grow.report
+!1 build0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.out
+!1 check0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.report
+!1 build0 < tests/safety/reject_once_partial.tl => tests/safety/reject_once_partial.out
+!1 check0 < tests/safety/reject_once_partial.tl => tests/safety/reject_once_partial.report
+!1 build0 < tests/safety/reject_once_shadow.tl => tests/safety/reject_once_shadow.out
+!1 check0 < tests/safety/reject_once_shadow.tl => tests/safety/reject_once_shadow.report
+!1 build0 < tests/safety/reject_once_reenter.tl => tests/safety/reject_once_reenter.out
+!1 check0 < tests/safety/reject_once_reenter.tl => tests/safety/reject_once_reenter.report
+!1 build0 < tests/safety/reject_once_early.tl => tests/safety/reject_once_early.out
+!1 check0 < tests/safety/reject_once_early.tl => tests/safety/reject_once_early.report
+!1 build0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.out
+!1 check0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.report

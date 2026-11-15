@@ -47,6 +47,7 @@ document until it has them.
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
+| Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | ct_exec/r7 | (next docs change) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -57,8 +58,11 @@ document until it has them.
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
-| Committer serial floor (block 749, 4,096 transfers; sharded commit, fast-commit index, bulk write-apply, 64-bit delta window, prebuilt receipts) | par_ser_us 10.2-13.2 -> 6.0-6.9 us per transaction (thread CPU, medians of 5, TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3); blk lines identical, canaries caught | [#320](https://github.com/tempoxyz/tempolang/pull/320) | (next docs change) | Hand: tests/node/par/run.sh and block 749 as in "In-block parallel execution" |
+| Committer serial floor (block 749, 4,096 transfers; sharded commit, fast-commit index, bulk write-apply, 64-bit delta window, prebuilt receipts) | par_ser_us 10.2-13.2 -> 6.0-6.9 us per transaction (thread CPU, medians of 5, TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3); blk lines identical, canaries caught | [#320](https://github.com/tempoxyz/tempolang/pull/320) | [08aa50c87e](https://github.com/tempoxyz/tempolang/commit/08aa50c87e48be5cf9478a329d887b6d689a6d90) | Hand: tests/node/par/run.sh and block 749 as in "In-block parallel execution" |
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | 938b1d4d0a | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
+| Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
+| Voter bounded exhaustive check (real sx_on_* vs proto/simplex.tl) | depth 8: 2,048 runs, 0 honest failures, 5 of 5 mutants caught; depth 10: 13,056 runs, same | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
+| Voter handlers @run: nothing sx_on_* reach allocates per message (@once initializers, first-use and high-water blocks; tlc check0 on the validator build) | 109 run-phase allocation sites to 0; 106 @once functions; checked lines 3,215 to 3,250 (10 node functions @total) | [#329](https://github.com/tempoxyz/tempolang/pull/329) | (next docs change) | Hand: scripts/node-devnet/build-validator.sh with tlc check0 as its compiler, alloc_in_run 0 violations 0 |
 
 Unreferenced (no number here, or no run on record):
 
@@ -247,6 +251,24 @@ Attributes on a function turn on checks that run after the program compiles
 allocation), so a program without them compiles as before:
 
 - `@run` (a run-phase entry: nothing it reaches allocates) and `@init`;
+- `@once`: a first-use initializer. Its body opens with a guard on a global
+  (`if G == 1 { return ...; }`, `if G != 0 { return ...; }`, or the body in
+  `if G == 0 { ... }`), and what follows the guard is not run-phase
+  allocation for `@run`. Error 73 when the shape is wrong, G is a local or
+  parameter, or an assignment to G anywhere is outside an `@once` region on
+  it or could leave it 0 (1 for an `== 1` guard; an allocation, a fresh
+  function's result or a nonzero literal otherwise), or when the region does
+  not set G on every path before anything can enter it again: the set must
+  be a top-level statement of the region, with no `return` and no call that
+  can reach the function before it (a local named G shadows it only to its
+  block's closing brace, here and for 74). Without an attribute,
+  an allocation inside `if T || ... { ... }` whose every term is `P == 0`
+  (the block assigns P an allocation) or `P < X` / `X > P` (the block
+  records a new capacity in P), P a global or a global array's element, is
+  a first-use or high-water allocation, also not run-phase; every
+  assignment to such a P in a function `@run` reaches must then be in a
+  block guarded on it or an `@once` region (74). A `syscall6(9, ...)` with
+  MAP_FIXED, or whose result the same function unmaps, is not allocation;
 - `@bound(N)`: worst-case steps, callees included, at most N (loops count
   by fuel or a proven iteration bound);
 - `@total`: every trap site in it is proven unreachable and it calls only
@@ -263,8 +285,9 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-2,932 of 17,979 (16.3%) of function lines are checked and 593 are `@trusted`:
-gas.tl, zone_runtimes.tl, abi.tl and span.tl carry no `@legacy;` marker,
+3,183 of 18,050 (17.6%) of function lines are checked and 711 are `@trusted`:
+gas.tl, zone_runtimes.tl, abi.tl, span.tl, word.tl, state.tl, alist.tl, hash.tl and
+drivers/diff_nofee.tl carry no `@legacy;` marker,
 and the other files check function by function with `@total`. The pattern
 that makes a raw-memory file check is a few tiny `@trusted` accessors whose
 `@pre` bounds the index (state.tl's `sx_ah`/`sx_sh`/`sx_th` hash slots and
@@ -499,15 +522,10 @@ Ratchet: checked >= 1.9% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 4,631 | 2.0% |
-| `@trusted` | 937 | 0.4% |
-| legacy, unchecked (`@legacy;` files) | 231,034 | 97.6% |
-| total | 236,602 | |
-| checked (by default or `@total`) | 3,897 | 1.7% |
-| checked (by default or `@total`) | 4,125 | 1.7% |
-| `@trusted` | 608 | 0.3% |
-| legacy, unchecked (`@legacy;` files) | 231,465 | 98.0% |
-| total | 236,198 | |
+| checked (by default or `@total`) | 4,882 | 2.0% |
+| `@trusted` | 1,055 | 0.4% |
+| legacy, unchecked (`@legacy;` files) | 233,422 | 97.5% |
+| total | 239,359 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -524,12 +542,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
+| `src-tl/exec/evm.tl` | `ev_a` | stack slot address of the k-th item from the top; callers check cf_sp > k |
 | `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
+| `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
 | `src-tl/exec/span.tl` | `span_ld64` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/state.tl` | `sx_init` | allocates the state tables from the arena, once |
+| `src-tl/exec/state.tl` | `sx_dl_on` | arena allocation of the six dirty lists on first use; arena_alloc traps when full |
 | `src-tl/exec/state.tl` | `sx_al` | raw load: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_al_set` | raw store: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_el` | raw load: the entry lists hold SX_MAXS words |
@@ -554,6 +575,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `acct_set_code` | raw pointer offset: buf + off is inside the caller's buffer |
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_h_miss_slot` | hook: tempo.tl lazy-loads slot entry e from the node state |
+| `src-tl/exec/state.tl` | `sx_h_hit_slot` | hook: tempo.tl retries a failed soft load of slot entry e |
+| `src-tl/exec/state.tl` | `sx_h_tr_pre` | hook: trace.tl snapshots the state before a tx |
+| `src-tl/exec/state.tl` | `sx_h_tr_post` | hook: trace.tl reports the state after a tx |
+| `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
 | `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st8` | raw byte store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st64` | raw word store; @pre and a halting check keep word i inside the span |
@@ -574,6 +600,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_st` | raw limb access: its word argument is a 32-byte cell |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
+| `src-tl/exec/word.tl` | `w_init` | arena allocation of the 1 KB scratch at init; arena_alloc traps when full |
+| `src-tl/exec/word.tl` | `w_new` | arena allocation of one 32-byte WORD; arena_alloc traps when full |
 | `src-tl/exec/word.tl` | `w_store4` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
@@ -589,7 +617,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_or` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_xor` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_not` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_mulp` | raw limb loads of the WORDs at a and b and stores into the 8-limb scratch P inside w_scr |
 | `src-tl/exec/word.tl` | `w_divcore` | raw scratch digit access: Knuth division over w_scr's DU, DV, DUN, DVN, DQ and DR cells, kept raw for speed |
+| `src-tl/exec/word.tl` | `w_push_be` | raw loads of the 4 limbs ending at e, which callers pad, and stores of the 4 limbs at d |
 | `src-tl/exec/word.tl` | `w_load_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_store_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_from_be` | raw byte loads of buf[off..off+n], n <= 32 |
@@ -669,7 +699,7 @@ Rust), not a proof.
 Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@effect(name)` on a
 function makes calling it the effect name, and every direct caller must carry
 `@effect(name)` too or `@grant(name)`, the function that checked what the effect
-needs; the grants are the audit list. Two consensus logic bugs are compile
+needs; the grants are the audit list. It runs as one of the default-on checker's passes (tl0c/checked.tl's sf_passes) and, unlike the proof passes, over every function: a @trusted or @legacy caller of an @effect function still needs the @effect or the @grant (tests/safety/reject_effect_trusted). Two consensus logic bugs are compile
 errors this way, each reverted on the real tree by `scripts/test.sh`'s bugrev
 checks (the validator build must stop with error 90) and pinned by
 `tests/safety/{reject,ok}_cap_*`:
@@ -686,12 +716,21 @@ reachable allocates) holds on dk_on_msg, dk_on_log, dk_on_ack, rv_on_msg,
 rv_sy_tick, rv_sy_resp, rv_sy_run, rv_sy_done, rv_sy_fail_at and rv_sy_trim
 (the last two also `@bound`): the resolver's send buffer (np_txbuf) and
 the trie its body check builds into (mpt_init) are made at init (np_init,
-rv_init), and rv_list_root refuses rather than allocate. Not yet: sx_on_*
-reach 102 allocation sites through the node hooks (execution's first-use
-initializers, about 55 of them, plus growth in mp_add, vt_keep, oc_keep and
-the RPC paths). In the full validator build check0 counts 4,127 functions,
-55,967 trap sites, 26,016 of them unproven: `@total` on the consensus
-handlers is far off.
+rv_init), and rv_list_root refuses rather than allocate. The voter's
+handlers (sx_on_vote, sx_on_cert, sx_on_seed, sx_on_block, sx_on_timeout)
+are `@run` too: their 109 allocation sites through the node hooks are
+first-use initializers (106 functions `@once`, 23 of them helpers that
+the inline first-use blocks moved into), high-water buffers (mp_add,
+vt_keep_slot, vt_keep_tip, oc_keep, vg_bd_keep, kc_dd_reserve, tf_dneed,
+tf_lossy, zc_scratch, fk_runtime's per-runtime copy) and two mappings that
+do not grow the address space (st_unshare_slab's MAP_FIXED, st_compact_par's
+unmapped scratch). tests/safety/reject_once_reset.tl (a reset flag lets an
+initializer allocate per message, 73) and reject_grow_reset.tl (a cleared
+capacity re-allocates per message, 74) pin the rules; ok_once_grow.tl is
+the voter's shape. `tlc check0` now reads enums (it had stopped at the
+first enum with error 15). In the full validator build check0 counts 4,298
+functions, 58,474 trap sites, 26,614 of them unproven: `@total` on the
+consensus handlers is far off.
 
 The catch-up stalls (#192, #211) are window logic no attribute expresses, so
 they are model-checked instead: cons_fuzz's part D runs the real resolver
@@ -2735,7 +2774,20 @@ with a junk signature, mint, burn), the stablecoin DEX (place, placeFlip,
 cancel, swaps, withdraw, createPair), the AccountKeychain and the
 FeeManager; contract creations whose init code is random SSTORE, SLOAD,
 LOG, CALL, CREATE and JUMP fragments and raw bytes; gas limits that run out
-midway for one call in five). drivers/tx_sign.tl signs it and the tl
+midway for one call in five). Block 1 deploys three storage contracts
+(read-modify-write of a slot, a log, a nested call to another contract, a
+TIP-20 or the DEX, and a revert on a flag) that later calls hit, creates
+the DEX pairs and authorizes three access keys with spending limits. The
+stream then mixes in transactions signed by those access keys (keychain V2,
+some V1, some for the wrong root or past the limit), key authorizations
+carried by a root's transaction, AccountKeychain calls on the access keys,
+DEX orders around tick 0 so swaps cross resting orders and cancels of
+recent order ids, EIP-2612 permits signed over each token's domain and
+next nonce (some by the wrong key, expired or stale) followed by the
+spender's transferFrom, and setUserToken followed by the same key's
+transactions without a fee token in the same block (tx_sign.tl's K, Z and
+Q lines sign the access-key, key-authorization and permit ones).
+drivers/tx_sign.tl signs it and the tl
 builder (drivers/node_valrpc.tl mode o, on tests/node/rpc_pool/idle's
 genesis) builds it into blocks, whose roots, bloom and gas are the
 builder's own execution. The full-state follower then imports them
@@ -2743,7 +2795,8 @@ sequentially, under TL_PAR=2/4/8 with TL_PAR_MIN=1, as a Y file under
 TL_PARX=2/4 and with TL_EVPROF=1, and the builder runs again under each
 TL_PAR: every block must be all_ok with the same blk line (less timings)
 as the sequential import. EXTRA adds follower binaries from other
-branches. A diverging seed's input is shrunk (ddmin over its transactions)
+branches and EXTRA_VR builder binaries, whose blocks must be byte-identical
+to the sequential builder's. A diverging seed's input is shrunk (ddmin over its transactions)
 into KEEP, and a TL_PAR_CANARY=1 run must diverge. The quick arm (6 seeds
 of 12 blocks of 24 transactions) runs in the node group; the heavy arm
 (TL_HEAVY=1: 48 seeds of 40 blocks of 40) in the nightly difffuzz
@@ -2753,6 +2806,9 @@ workflow.
 | --- | --- | --- | --- | --- | --- |
 | Hand, nice 15, JOBS=2, TL_PAR modes and builder | 60 | 2460 | 73717 | 0 | 8540 |
 | quick arm, all modes | 4 | 52 | 936 | 0 | 8139 |
+| nightly heavy arm (GitHub runner, before the wider generator) | 48 | 1968 | 59157 | 0 | 10605 |
+| wider generator, Hand, all modes | 30 | 930 | 24421 | 0 | 5552 |
+| wider generator, EXTRA and EXTRA_VR at TL_PAR 0 and 4: #320, the tp-parbuild trie-insert branches, ct_exec/r6, lane/r4-flatstate, lane/o2pp | 12 | 252 | 5457 | 0 | 1224 |
 
 ## Mixed devnet
 
@@ -3864,8 +3920,46 @@ state-gas reservoir.
   and ok_ne_exact, ok_cond_shapes and ok_pre_shapes (rules that, weakened,
   rejected sound shapes or made the checker trap): 23 mutants in all. Most
   of the rest are equivalent (a return value no caller reads, a table-full
-  guard, `>` for `>=` where both branches agree). CI runs 300 fuzz
-  programs per push, the heavy list 10,000.
+  guard, `>` for `>=` where both branches agree). A second pass over the
+  survivors added ten more tests, killing 16 more mutants: ok_shift_edge
+  and reject_shr_edge (shift counts of exactly 63: `<<`/`>>` by at most 63
+  is no trap, `x >> 63` is 0 or 1), ok_struct_fields (a field's type looked
+  up in the wrong struct), reject_cmp_global (a u64 global taken as at
+  most 255), reject_flip_ne (`3 != x` flipped to a bound),
+  reject_rel_ge (`x >= y` as a strict relation), reject_cmp_long
+  (`x < 3 + 1` read as `x < 3`), reject_or_paren (a top-level `||` after
+  a parenthesis missed), reject_while_break (a loop's exit fact assumed
+  although it breaks) and ok_while_exit (the exit fact, and a stride-3
+  loop's ceil count in its cost). CI runs 300 fuzz programs per push, the
+  heavy list 10,000.
+  `fuzz_tlc sound ... FEAT` covers the newer facts: bit 0 puts `@span(z0, K)`
+  on h and has f pass pointers, and pointers plus offsets, near K bytes
+  (R still checks every access against the allocated regions); bit 1 makes
+  the global g0 a `@capacity(N, drop)` fill counter with inserts whose room
+  check is one off either way (R asserts g0 <= N after every store). On
+  main with typed spans (#305): 1,000 programs each without and with
+  `@span`, 0 unsound (45 accepted programs call h through a span; 5,000
+  programs against the spans branch before it landed, 3,000 with FEAT 1,
+  0 unsound). On the @capacity branch (ct/cap-land) 3,000 programs, 273
+  of the accepted ones with an insert, 0 unsound. CI runs 200 programs
+  with `@span`, the heavy list 5,000.
+  `fuzz_tlc caps` (src-tl/tests/fuzz_caps.tl) checks the call-graph rules the
+  same way: 2 to 7 functions with a random direct call graph, `@effect`,
+  `@grant`, `@run` and `@init` drawn at random (near misses: one grant
+  dropped, an allocation added where a `@run` reaches, raw sites such as
+  `call2` that add no edge), against an oracle computed from the drawn graph
+  (90 for an effect edge without effect or grant, 61 for an allocation a
+  `@run` reaches). A build the oracle says breaks a rule is unsound; a
+  rejection the oracle does not predict is counted as over-strict. On main
+  4,000 programs: 0 unsound; the over-strict ones (about 9%, all 61) are
+  `syscall6(KN, ...)` with a const KN that some closed inner block of the
+  same function shadows with a let, which the checker treats as shadowed
+  everywhere. FEAT 1 adds `@once` regions (for the consensus branch that
+  introduces it) with a counter that must never pass 1; on that branch it
+  found regions that run twice (a guard set on only some paths, an early
+  return or a re-entering call before the set, a reset behind a shadowing
+  let in a closed block), sent to that branch with repros. CI runs 300
+  caps programs, the heavy list 5,000.
 - **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
   committing blocks to state_kv over kv.tl and restarts it on the same file,
   half the kills timed (0.01..1 s), half by the driver at a disk op drawn

@@ -2,7 +2,7 @@
 // keccak_f.tl). Build after them.
 //   w_keccak(d, buf, off, n)   d = keccak256(buf[off..off+n]) as a WORD
 // The digest of the last call is also in kout[0..32] (crypto/keccak.tl).
-fn w_keccak(d: u64, buf: u64, off: u64, n: u64) -> u64 {
+@trusted("raw stores of the 32-byte digest into the WORD at d") fn w_keccak(d: u64, buf: u64, off: u64, n: u64) -> u64 {
     keccak256_mem(buf + off, n);
     let a = kh[0];
     let b = kh[1];
@@ -13,4 +13,3 @@ fn w_keccak(d: u64, buf: u64, off: u64, n: u64) -> u64 {
     store64(d + 24, a);
     return 0;
 }
-@legacy;

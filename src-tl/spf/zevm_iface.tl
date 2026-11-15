@@ -419,6 +419,23 @@ fn zx_zero32(b: u64) -> u64 {
     return 0;
 }
 
+// sx_sfind(0, ti, k, 1) - 1 for the overlay's TempoState read, with the
+// node hooks called here: state_sload reaches this, so the entry lookup is
+// the hook-free sx_slookup and state.tl's lookup never re-enters itself.
+fn zx_sfind_tempo(ti: u64, k: u64) -> u64 {
+    let r = sx_slookup(ti, k, 1);
+    if r >= SX_NEW {
+        let n = r - SX_NEW;
+        tp_miss_slot(n);
+        if ti < SX_MAXA && sx_cmask[ti] == 1 {
+            sx_mask_ent(n);
+        }
+        return n;
+    }
+    tp_hit_slot(r - 1);
+    return r - 1;
+}
+
 // L1OverlayDB::storage for the TIP-403 registry: the anchor is the L1
 // state's (set by this tx's advanceTempo), else TempoState's block number
 // in the committed zone state; a failing read is a non-database EVMError.
@@ -433,7 +450,7 @@ fn zx_overlay_read(addr20: u64, slot32: u64, out32: u64) -> u64 {
         let ti = sx_slot(ts);
         let k = zx_tw(3);
         w_set64(k, 1);              // TempoState.tempo_block_number (slot 1)
-        let te = sx_sfind(0, ti, k, 1) - 1;
+        let te = zx_sfind_tempo(ti, k);
         let ow = sx_ent(te) + 72;   // value at the start of this tx (State, not the journal)
         if w_fits64(ow) == 0 {
             zx_tx_fail();           // ZoneDbError::AnchorOverflow

@@ -99,7 +99,7 @@ var oc_n_logs: u64;
 var oc_n_bad: u64;
 var oc_n_dup: u64;
 
-fn oc_init() -> u64 {
+@once fn oc_init() -> u64 {
     if oc_ready == 1 {
         return 0;
     }
