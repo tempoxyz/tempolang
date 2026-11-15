@@ -1027,15 +1027,30 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/bstore.tl` | `bs_sys_trunc` | ftruncate(2) syscall |
 | `src-tl/net/bstore.tl` | `bs_sync` | fdatasync(2) syscall |
 | `src-tl/net/conn.tl` | `nc_alloc` | arena allocation of the record buffer when a record outgrows it |
-| `src-tl/net/p2p_fetch.tl` | `pf_send` | call into net/devp2p.tl: frames and sends message id (n bytes at m) on the session |
-| `src-tl/net/p2p_fetch.tl` | `pf_recv` | call into net/devp2p.tl: the next message of the session into dp_id/dp_msg/dp_n, waiting up to ms |
-| `src-tl/net/p2p_fetch.tl` | `pf_handshake` | call into net/devp2p.tl: the RLPx handshake of the session, its nonce at rnd |
-| `src-tl/net/p2p_fetch.tl` | `pf_hello` | call into net/devp2p.tl: our Hello into b, its length |
-| `src-tl/net/p2p_fetch.tl` | `pf_read_hello` | call into net/devp2p.tl: reads the received Hello |
-| `src-tl/net/p2p_fetch.tl` | `pf_status_msg` | call into net/devp2p.tl: our Status into b, its length |
-| `src-tl/net/p2p_fetch.tl` | `pf_read_status` | call into net/devp2p.tl: reads the received Status |
-| `src-tl/net/p2p_fetch.tl` | `pf_session` | call into net/rlpx.tl: a session from our keys (512 bytes at keys) to the peer's 64-byte key at rpub |
-| `src-tl/net/p2p_fetch.tl` | `pf_snappy_on` | raw store of the rlpx session's snappy flag |
+| `src-tl/net/dpeers.tl` | `dw_sys_recv` | recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT |
+| `src-tl/net/dpeers.tl` | `dw_sys_send` | sendto(2) of n bytes from buf, MSG_DONTWAIT   MSG_NOSIGNAL |
+| `src-tl/net/dpeers.tl` | `dw_sys_opt` | setsockopt(2) of the 4-byte int at dw_one |
+| `src-tl/net/dpeers.tl` | `dw_sys_socket` | socket(2): AF_INET, SOCK_STREAM   SOCK_NONBLOCK |
+| `src-tl/net/dpeers.tl` | `dw_sys_bind` | bind(2) to 0.0.0.0:port (sk_sockaddr's buffer) |
+| `src-tl/net/dpeers.tl` | `dw_sys_listen` | listen(2), backlog 64 |
+| `src-tl/net/dpeers.tl` | `dw_sys_connect` | connect(2) to ip:port (sk_sockaddr's buffer) |
+| `src-tl/net/dpeers.tl` | `dw_sys_soerr` | getsockopt(2) SO_ERROR into dw_sol (its length in dw_sol + 8) |
+| `src-tl/net/dpeers.tl` | `dw_sys_accept` | accept4(2) SOCK_NONBLOCK, the peer's address into dw_aaddr/dw_alen |
+| `src-tl/net/dpeers.tl` | `dw_sys_poll` | poll(2) on the k pollfds of dw_pfd (k <= 20), no wait |
+| `src-tl/net/dpeers.tl` | `dw_read_key` | call into sys.tl: the key file at dw_kpath into dw_kb (4000 bytes at most) |
+| `src-tl/net/dpeers.tl` | `dw_write_key` | call into sys.tl: the 64 hex digits at dw_kb to fd |
+| `src-tl/net/dpeers.tl` | `dw_put_hdr` | call into rlp.tl's writer: a header for len bytes at out, its length |
+| `src-tl/net/dpeers.tl` | `dw_put_bytes` | call into rlp.tl's writer: the string of n bytes at src at out, its length |
+| `src-tl/net/dpeers.tl` | `dw_have` | the program's hook node_dw_have: 1 when the pool holds hash h |
+| `src-tl/net/dpeers.tl` | `dw_get` | the program's hook node_dw_get: the raw length of hash h's transaction (dw_gp its bytes) |
+| `src-tl/net/dpeers.tl` | `dw_tx` | the program's hook node_dw_tx: 1 when transaction raw (n bytes) entered the pool |
+| `src-tl/net/dpeers.tl` | `dw_live` | the program's hook node_dw_live: slot i turned live |
+| `src-tl/net/dpeers.tl` | `dw_block` | the program's hook node_dw_block: a held block's length by hash or number (dw_gp its bytes) |
+| `src-tl/net/ecies.tl` | `ei_ctx` | call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k |
+| `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
+| `src-tl/net/ecies.tl` | `ei_sha` | call into crypto/sha256.tl: SHA-256 of n caller bytes |
+| `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
+| `src-tl/net/ecies.tl` | `ei_mac` | call into crypto/hmac_sha256.tl: the tag over caller bytes |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_u64` | call into rlp.tl's writer: v at out, its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_bytes` | call into rlp.tl's writer: the string of n bytes at src at out, its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_hdr` | call into rlp.tl's writer: a header for len bytes at out, its length |
@@ -1045,6 +1060,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_exit` | exits the process with code |
 | `src-tl/net/p2p_fetch.tl` | `pf_alloc` | arena allocation of n bytes for this tool's buffers |
 | `src-tl/net/p2p_fetch.tl` | `pf_tmp` | arena allocation of the 64 KiB scratch buffer on first use |
+| `src-tl/net/peers.tl` | `np_connect` | socket(2), setsockopt(2) and connect(2) syscalls; np_tv is 16 bytes |
+| `src-tl/net/peers.tl` | `np_recv` | recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n |
+| `src-tl/net/peers.tl` | `np_sendto` | sendto(2) MSG_DONTWAIT   MSG_NOSIGNAL from the caller's buffer buf..buf+n |
+| `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
+| `src-tl/net/peers.tl` | `np_nonblock` | fcntl(2) F_SETFL O_NONBLOCK |
+| `src-tl/net/peers.tl` | `np_pollfds` | poll(2) on np_pfd's first k entries |
 | `src-tl/net/resolver.tl` | `rv_init` | arena allocation of the resolver's buffers at init |
 | `src-tl/net/resolver.tl` | `rv_np_send` | node hook: np_send of net/peers.tl or the driver |
 | `src-tl/net/resolver.tl` | `rv_trie_mark` | call into store/mpt.tl: mark the trie's arena |
@@ -1054,6 +1075,23 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/resolver.tl` | `rv_path_alloc` | arena allocation of the store's path (n + 8 bytes) at open |
 | `src-tl/net/resolver.tl` | `rv_sy_alloc` | arena allocation of the catch-up window's buffers on first use |
 | `src-tl/net/resolver.tl` | `rv_dv_alloc` | arena allocation of the deferred finalizations on first use |
+| `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key |
+| `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
+| `src-tl/net/rlpx.tl` | `rx_kx` | call into crypto/keccak_stream.tl: a new or reset state |
+| `src-tl/net/rlpx.tl` | `rx_kxu` | call into crypto/keccak_stream.tl: absorb n caller bytes |
+| `src-tl/net/rlpx.tl` | `rx_kxd` | call into crypto/keccak_stream.tl: the 32-byte digest |
+| `src-tl/net/rlpx.tl` | `rx_sign` | call into crypto/secp256k1_sign.tl: sign a 32-byte hash |
+| `src-tl/net/rlpx.tl` | `rx_recover` | call into crypto/secp256k1.tl: recover from ec_in into ec_out |
+| `src-tl/net/rlpx.tl` | `rx_alloc` | arena allocation of n bytes (a connection, devp2p's frame buffers) |
+| `src-tl/net/rlpx.tl` | `rx_hdr_len` | call into rlp.tl: the list header length for len bytes |
+| `src-tl/net/rlpx.tl` | `rx_hdr` | call into rlp.tl: a list header of at most 3 bytes at out |
+| `src-tl/net/rlpx.tl` | `rx_put_bytes` | call into rlp.tl: the string src[0..n] at out, n + 2 bytes at most |
+| `src-tl/net/rlpx.tl` | `rx_put_u64` | call into rlp.tl: the integer v at out, 9 bytes at most |
+| `src-tl/net/rlpx_dial.tl` | `dl_arg` | argv: copies argument i into dl_fk, at most max bytes (max < 4096) |
+| `src-tl/net/rlpx_dial.tl` | `dl_put_hdr` | call into rlp.tl |
+| `src-tl/net/rlpx_dial.tl` | `dl_put_hdr_len` | call into rlp.tl |
+| `src-tl/net/rlpx_dial.tl` | `dl_put_bytes` | call into rlp.tl |
+| `src-tl/net/rlpx_dial.tl` | `dl_put_u64` | call into rlp.tl |
 | `src-tl/net/sock.tl` | `sk_connect` | socket(2) and connect(2) syscalls |
 | `src-tl/net/sock.tl` | `sk_listen` | socket(2), setsockopt(2), bind(2) and listen(2) syscalls |
 | `src-tl/net/sock.tl` | `sk_accept` | accept(2) syscall |
@@ -5806,7 +5844,7 @@ and skips without cargo or without the commit. All its checks pass on the
 checked net/ code (vectors, net_stream 162/162, TCP in both roles for SAKE
 and CUPS V0/V1, a wrong key refused, and 64 of 64 consensus messages from a
 commonware-p2p lookup network). Running it in CI would need a job with
-cargo that fetches and builds commonware (about 7 minutes on 2 cores) and
+cargo that fetches and builds commonware (about 10 minutes on 2 cores) and
 net-shim back in the tree.
 
 - **peers.tl**: the validator's peer set: one listening socket, one
