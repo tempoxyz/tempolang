@@ -96,6 +96,9 @@ fn u_parse(d: u64, s: u64, e: u64) -> u64 {
     if e > MAX_SRC {
         rt_fatal(1);
     }
+    if d >= U_POOL {
+        rt_fatal(1);
+    }
     u_zero(d);
     let i = n_skip_us(s, e);
     let radix = 10;

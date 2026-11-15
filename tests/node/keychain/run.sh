@@ -36,7 +36,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 sed -e 's/^const HD_KADEBUG = 0;/const HD_KADEBUG = 1;/' -e 's/^const HD_DEBUG = 0;/const HD_DEBUG = 1;/' $S/node/handler.tl > "$OUT/handler.tl"
 grep -q '^const HD_KADEBUG = 1;' "$OUT/handler.tl" && grep -q '^const HD_DEBUG = 1;' "$OUT/handler.tl" || { echo "HD_KADEBUG / HD_DEBUG const not found"; exit 1; }
-export HANDLER_FILES="$OUT/handler.tl"
+export HANDLER_FILES="$OUT/handler.tl $S/node/handler_key.tl"
 . "$S/node/sources.sh" > /dev/null
 HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"

@@ -296,10 +296,11 @@ var rng: u64;
 }
 
 fn dom_at(t: u64, i: u64) -> u64 {
+    // i < dom_n(t), at most 24 (g_b32's size).
+    if i >= 24 {
+        fail(K_LIMIT, 0);
+    }
     if t == 3 {
-        if i >= 24 {
-            fail(K_LIMIT, 0);
-        }
         return g_b32[i];
     }
     return G_POOL + i;

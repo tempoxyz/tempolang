@@ -558,6 +558,14 @@ fn en_emit1(i: u64) -> u64 {
 
 // The type of the expression s..e: an enum id + 1, EN_LIT or 0 (u64).
 fn en_type(s: u64, e: u64) -> u64 {
+    return en_type_d(ASM_MAX_DEPTH, s, e);
+}
+
+// en_type with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn en_type_d(dep: u64, s: u64, e: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if e <= s {
         return 0;
     }
@@ -614,7 +622,7 @@ fn en_type(s: u64, e: u64) -> u64 {
         return en_fret[v];
     }
     if en_p(s, P_LP) && en_close(s) == e - 1 {
-        return en_type(s + 1, e - 1);
+        return en_type_d(dep - 1, s + 1, e - 1);
     }
     return 0;
 }
