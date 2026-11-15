@@ -823,6 +823,64 @@ fn vd_flush() -> u64 {
     return 0;
 }
 
+// Own votes queued in this voter step go out now: the node's hooks call
+// this before work that takes long on this thread (a block's verify, a
+// build, a commit), so a notarize or finalize vote the step already decided
+// never waits behind it (they were journaled when queued, sx_emit).
+var vd_n_early: u64;
+fn vd_flush_early() -> u64 {
+    if sx_ob_n == 0 {
+        return 0;
+    }
+    vd_n_early = vd_n_early + 1;
+    return vd_flush();
+}
+
+// Where the loop's time goes (us, since the last stats line): handlers of
+// votes (with the voter steps they run: verify and commit), blocks
+// (channels 3 and 4), certificates, transactions (channel 6), the node's
+// intake and idle work, the flushes, BLS checks and certificate drains,
+// and the ticks; the longest intake and idle call.
+var vd_lp: [u64; 8];
+var vd_lp_inx: u64;
+var vd_lp_idx: u64;
+var vd_lpts: [u8; 16];
+var vd_m_lp: [u8; 64] = " loop_ms vote/blk/cert/tx/intake/idle/flush/tick ";
+var vd_m_lpx: [u8; 40] = " intake/idle_max_us ";
+var vd_m_early: [u8; 16] = " early ";
+fn vd_us() -> u64 {
+    syscall6(228, 1, bufaddr(vd_lpts), 0, 0, 0, 0);
+    return load64(bufaddr(vd_lpts)) * 1000000 + load64(bufaddr(vd_lpts) + 8) / 1000;
+}
+fn vd_lp_add(i: u64, t0: u64) -> u64 {
+    let t = vd_us();
+    if i < 8 && t > t0 {
+        vd_lp[i] = vd_lp[i] + (t - t0);
+    }
+    return t;
+}
+fn vd_lp_stats() -> u64 {
+    na_eputs(bufaddr(vd_m_lp));
+    let i = 0;
+    while i < 8 fuel 8 {
+        if i > 0 {
+            na_eput(47);
+        }
+        na_enum(vd_lp[i] / 1000);
+        vd_lp[i] = 0;
+        i = i + 1;
+    }
+    na_eputs(bufaddr(vd_m_lpx));
+    na_enum(vd_lp_inx);
+    na_eput(47);
+    na_enum(vd_lp_idx);
+    vd_lp_inx = 0;
+    vd_lp_idx = 0;
+    na_eputs(bufaddr(vd_m_early));
+    na_enum(vd_n_early);
+    return 0;
+}
+
 var vd_t48: u64;
 fn arena_tmp48() -> u64 {
     if vd_t48 == 0 {
@@ -2427,6 +2485,7 @@ fn vd_stats() -> u64 {
     na_enum(dk_n_logs);
     na_eput(47);
     na_enum(dk_n_logack);
+    vd_lp_stats();
     na_eput(10);
     na_eflush();
     return 0;
@@ -2691,30 +2750,7 @@ fn main() -> u64 {
         let got = np_poll(wait);
         now = sk_now_ms();
         let t_poll = now;
-        // Consensus first: transaction intake (the queue of peers'
-        // transactions and the RPC's requests, node/val_glue.tl
-        // node_intake, about 2 ms a call) runs only when no message was
-        // waiting, or after VD_BURST messages in a row, so a vote, block
-        // or certificate waits behind at most one intake slice, never
-        // behind the flood. Channel 6 below only queues.
-        if got == 0 || burst >= VD_BURST {
-            burst = 0;
-            ihot = node_intake(now);
-            now = sk_now_ms();
-        } else {
-            burst = burst + 1;
-        }
-        // a busy node (its intake, its RPC) waits less
-        let hot = node_idle(now);
-        if ihot > hot {
-            hot = ihot;
-        }
-        wait = 20;
-        if hot == 2 {
-            wait = 0;
-        } else if hot == 1 {
-            wait = 1;
-        }
+        let tl0 = vd_us();
         if got == 1 {
             if np_ch == 0 {
                 vd_on_vote(now);
@@ -2769,6 +2805,15 @@ fn main() -> u64 {
             } else {
                 vd_choth = vd_choth + 1;
             }
+            let lc = 2;
+            if np_ch == 0 {
+                lc = 0;
+            } else if np_ch == 3 || np_ch == 4 {
+                lc = 1;
+            } else if np_ch == 6 {
+                lc = 3;
+            }
+            tl0 = vd_lp_add(lc, tl0);
             vd_flush();
             vd_seed_drain(now);
             // BLS checks also run under steady traffic (one per four
@@ -2780,6 +2825,43 @@ fn main() -> u64 {
             }
         } else {
             vq_check();
+        }
+        tl0 = vd_lp_add(6, tl0);
+        // Consensus first: the message is handled (and our votes sent)
+        // before anything else, and the node's transaction intake (the
+        // queue of peers' transactions and the RPC's requests, node/
+        // val_glue.tl node_intake, about 2 ms a call) and idle work
+        // (devp2p, the pool, speculative builds) run only when no message
+        // was waiting, or after VD_BURST messages in a row: a vote, block
+        // or certificate waits behind at most one intake and idle slice,
+        // never behind the flood. Channel 6 above only queues.
+        if got == 0 || burst >= VD_BURST {
+            burst = 0;
+            ihot = node_intake(now);
+            let tl1 = vd_lp_add(4, tl0);
+            if tl1 - tl0 > vd_lp_inx {
+                vd_lp_inx = tl1 - tl0;
+            }
+            now = sk_now_ms();
+            // a busy node (its intake, its RPC) waits less
+            let hot = node_idle(now);
+            tl0 = vd_lp_add(5, tl1);
+            if tl0 - tl1 > vd_lp_idx {
+                vd_lp_idx = tl0 - tl1;
+            }
+            if ihot > hot {
+                hot = ihot;
+            }
+            wait = 20;
+            if hot == 2 {
+                wait = 0;
+            } else if hot == 1 {
+                wait = 1;
+            }
+        } else {
+            burst = burst + 1;
+            // more messages are likely waiting: take them first
+            wait = 0;
         }
         if cct_drain(now) > 0 {
             vd_flush();
@@ -2832,6 +2914,7 @@ fn main() -> u64 {
         if jpath != 0 && sx_jlen[0] > SX_JCAP / 2 {
             jr_compact(vd_jcur);
         }
+        vd_lp_add(7, tl0);
         let busy = sk_now_ms() - t_poll;
         if busy > vd_busy_max {
             vd_busy_max = busy;
