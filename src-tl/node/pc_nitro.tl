@@ -59,7 +59,7 @@ var zv_xn: [u64; 32];
     return 0;
 }
 
-@total @pre(k <= 4) fn zv_c(k: u64) -> u64 {
+@trusted("word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults") @span(return, 64) @pre(k <= 4) fn zv_c(k: u64) -> u64 {
     return zv_w + 64 * k;
 }
 

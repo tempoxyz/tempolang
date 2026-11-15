@@ -47,7 +47,7 @@ var fe_t_rebal: u64;
     return 0;
 }
 
-@total @pre(k <= 28) fn fe_bw(k: u64) -> u64 {
+@trusted("word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 28) fn fe_bw(k: u64) -> u64 {
     return fe_b + 32 * k;      // k < 32
 }
 
@@ -346,7 +346,7 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    w_to_be(np_out, 0, liq);
+    w_to_be(np_o(), 0, liq);
     np_out_len = 32;
     return NP_OK;
 }
@@ -468,9 +468,10 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        hd_zero(np_out, 64);
-        hd_copy(np_out + 16, v + 16, 16);
-        hd_copy(np_out + 48, v, 16);
+        let npo1 = np_o();
+        hd_zero(npo1, 64);
+        hd_copy(npo1 + 16, v + 16, 16);
+        hd_copy(npo1 + 48, v, 16);
         np_out_len = 64;
         return NP_OK;
     }
@@ -488,9 +489,10 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
         if sel == 0xb524abcf {
             return np_ret32(v);
         }
-        hd_zero(np_out, 64);
-        hd_copy(np_out + 16, v + 16, 16);
-        hd_copy(np_out + 48, v, 16);
+        let npo2 = np_o();
+        hd_zero(npo2, 64);
+        hd_copy(npo2 + 16, v + 16, 16);
+        hd_copy(npo2 + 48, v, 16);
         np_out_len = 64;
         return NP_OK;
     }
@@ -553,7 +555,7 @@ fn fe_panic() -> u64 {
 }
 
 // 1 when word w fits in u128.
-fn fe_fits128(w: u64) -> u64 {
+@total fn fe_fits128(w: u64) -> u64 {
     let b = fe_bw(24);
     w_to_be(b, 0, w);
     return hd_iszero(b, 16);
@@ -693,7 +695,7 @@ fn fe_rebalance(caller20: u64, ut: u64, vt: u64, aout: u64, to20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    w_to_be(np_out, 0, ain);
+    w_to_be(np_o(), 0, ain);
     np_out_len = 32;
     return NP_OK;
 }
@@ -855,8 +857,9 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    w_to_be(np_out, 0, au);
-    w_to_be(np_out, 32, av);
+    let npo1 = np_o();
+    w_to_be(npo1, 0, au);
+    w_to_be(npo1, 32, av);
     np_out_len = 64;
     return NP_OK;
 }

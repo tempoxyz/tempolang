@@ -851,8 +851,11 @@ var tp_pcw_on: u64;
 var tp_pcw_n: u64;                   // precompiles 1 ..= n
 var tp_pcw_hi: u64;                  // and 0x100
 
-@trusted("raw limb loads of state.tl's 32-byte address cell i (i < SX_MAXA)") @pre(i < SX_MAXA) fn tp_pcw_is(i: u64) -> u64 {
-    let w = sx_addr + 32 * i;
+@trusted("passes state.tl's 32-byte address cell i (i < SX_MAXA)") @pre(i < SX_MAXA) fn tp_pcw_is(i: u64) -> u64 {
+    return tp_pcw_is_s(sx_addr + 32 * i);
+}
+
+@span(w, 32) fn tp_pcw_is_s(w: u64) -> u64 {
     if load64(w + 8) != 0 || load64(w + 16) != 0 || load64(w + 24) != 0 {
         return 0;
     }

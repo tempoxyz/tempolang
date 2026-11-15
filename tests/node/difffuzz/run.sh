@@ -17,7 +17,9 @@
 #  3. the follower sequential and under each TL_PAR mode (TL_PAR_MIN=1:
 #     every block with transactions through the workers): every block
 #     all_ok (gas, receipts root, bloom and state root as built) and blk
-#     lines (less timings) identical to the sequential import;
+#     lines (less timings) identical to the sequential import, and the
+#     persistent workers (node/fpx.tl) never reforked for a write set the
+#     mirror could not carry (fpx_r_bad=0: deployed code goes with it);
 #  4. the follower over the same blocks as a Y file under each TL_PARX
 #     worker count (cross-block execution, a window of 16 blocks) and with
 #     TL_EVPROF=1 (the per-contract EVM profile), and as a Y file with 2
@@ -93,7 +95,8 @@ diverge() {
     evprof) (cd "$W" && TL_EVPROF=1 "$OUT/nf" < f0 > nm 2> /dev/null) ;;
     can) TL_PAR=2 TL_PAR_MIN=1 TL_PAR_CANARY=1 "$OUT/nf" < "$W/f0" > "$W/nm" 2> /dev/null ;;
     x:*) "${2#x:}" < "$W/f0" > "$W/nm" 2> /dev/null ;;
-    *) TL_PAR=$2 TL_PAR_MIN=1 "$OUT/nf" < "$W/f0" > "$W/nm" 2> /dev/null ;;
+    *) TL_PAR=$2 TL_PAR_MIN=1 "$OUT/nf" < "$W/f0" > "$W/nm" 2> /dev/null
+      grep -aq 'fpx_r_bad=[1-9]' "$W/nm" && return 0 ;;   # the pool reforked on a write set it could not carry
   esac
   TL_PAR=0 "$OUT/nf" < "$W/f0" > "$W/n0" 2> /dev/null
   blk "$W/n0" > "$W/l0"; blk "$W/nm" > "$W/lm"
