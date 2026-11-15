@@ -52,7 +52,8 @@
 #      then holds the transactions),
 #      MIXNET (default a fresh directory under /tmp), TEMPO_BIN, TL_VAL_BIN,
 #      LOADER (load, the default, or blast; blast.sh's CONNS, NONCES, TPS,
-#      GAS and SEED pass through)
+#      GAS and SEED pass through; BLAST_RPCS=first sends only to the first
+#      tempo validator's RPC, to measure one node's ingress)
 set -u
 D=$(cd "$(dirname "$0")" && pwd)
 L=${1:?usage: ramp.sh <localnet dir> [rates] [seconds]}; RATES=${2:-50 100 200 400}; SECS=${3:-120}
@@ -86,6 +87,7 @@ for d in "$MIXNET"/run/*; do
   esac
 done
 [ -n "$RPC" ] || { echo "ramp: VALS needs a tempo validator"; exit 1; }
+[ "${BLAST_RPCS:-all}" = first ] && URLS=$RPC
 q() { curl -sf -m 10 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[${2:-}]}" "$RPC" | jq -r '.result // empty' 2> /dev/null; }
 fin() { local h; h=$(q eth_getBlockByNumber '"finalized",false' | jq -r '.number // "0x0"' 2> /dev/null); printf '%d' "${h:-0x0}" 2> /dev/null || echo 0; }
 # every tl validator proposing (it fetches the chain's history first)
