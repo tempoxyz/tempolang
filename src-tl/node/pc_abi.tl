@@ -899,7 +899,7 @@ fn np_abi_u64(inp: u64, i: u64) -> u64 {
     return np_be(np_arg(inp, i) + 24, 8);
 }
 
-fn np_abi_bool(inp: u64, i: u64) -> u64 {
+@total fn np_abi_bool(inp: u64, i: u64) -> u64 {
     return hd_iszero(np_arg(inp, i), 32) == 0;
 }
 

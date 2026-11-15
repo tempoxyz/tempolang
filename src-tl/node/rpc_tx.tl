@@ -140,7 +140,7 @@ fn rx_opt(s: u64, k: u64) -> u64 {
     return f;
 }
 
-fn rx_sigty_name(t: u64) -> u64 {
+@total fn rx_sigty_name(t: u64) -> u64 {
     if t == 0 {
         return rj_strz(rx_ty_secp);
     }

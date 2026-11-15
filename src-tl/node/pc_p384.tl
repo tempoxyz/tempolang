@@ -1542,7 +1542,7 @@ fn p384_nmul(d: u64, a: u64, b: u64) -> u64 {
     return p384_nmul_tl(d, a, b);
 }
 
-fn p384_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l5: u64) -> u64 {
+@total @pre(d < P384_NSLOT) fn p384_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l5: u64) -> u64 {
     let o = d * 6;
     p384v[o] = l0;
     p384v[o + 1] = l1;
@@ -1553,7 +1553,7 @@ fn p384_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l5: u64) -> u64
     return 0;
 }
 
-fn p384_consts() -> u64 {
+@total fn p384_consts() -> u64 {
     p384_set(P384_P, 0xffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
     p384_set(P384_N, 0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
     p384_set(P384_ZERO, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0);

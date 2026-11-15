@@ -156,7 +156,7 @@ fn ch_credit_balance(owner20: u64) -> u64 {
 
 // ---- descriptor (7 static words at argument 0) ------------------------------
 
-fn ch_d(inp: u64, i: u64) -> u64 {
+@total fn ch_d(inp: u64, i: u64) -> u64 {
     return np_arg(inp, i);
 }
 
@@ -167,13 +167,13 @@ fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
 fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
 
 // ABI checks of the descriptor's address words.
-fn ch_desc_ok(inp: u64) -> u64 {
+@total fn ch_desc_ok(inp: u64) -> u64 {
     return np_arg_addr_ok(inp, 0) && np_arg_addr_ok(inp, 1) && np_arg_addr_ok(inp, 2) && np_arg_addr_ok(inp, 3) && np_arg_addr_ok(inp, 5);
 }
 
 // A uint96 argument word: upper 20 bytes zero (from T11; before it the
 // word was truncated by ch_canon).
-fn ch_u96_ok(inp: u64, i: u64) -> u64 {
+@total fn ch_u96_ok(inp: u64, i: u64) -> u64 {
     if gas_tempo < TEMPO_T11 {
         return 1;
     }
@@ -295,7 +295,7 @@ fn ch_preserve() -> u64 {
 }
 
 // TIP20Token::from_address prefix check.
-fn ch_tok_ok(tok: u64) -> u64 {
+@total fn ch_tok_ok(tok: u64) -> u64 {
     if np_is_tip20(tok) == 0 {
         return np_rev(CH_E_INVALID_TOKEN);
     }
@@ -369,7 +369,7 @@ fn ch_crt(tok: u64, from20: u64, to20: u64, amount: u64, rps20: u64) -> u64 {
 // Recipient::resolve(a20).target for the admission checks of open and
 // topUp (no transfer goes to it): the master of a registered virtual
 // address (copied out), else a20.
-fn ch_target(a20: u64) -> u64 {
+@total fn ch_target(a20: u64) -> u64 {
     if np_rv == 0 {
         return a20;
     }
