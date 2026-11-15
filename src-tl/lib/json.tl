@@ -56,24 +56,6 @@ var js_esc: u64;
 @range(140737488355328) var js_scratch: u64;
 var js_msg: [u8; 64];
 
-// The two JS_CAP-byte mappings (js_read_all, js_init and j_parse map them
-// once, their only assignments; 0 before that, which halts).
-@trusted("js_in is 0 or the JS_CAP-byte rt_mmap js_read_all made (its only assignment); halts on 0") @span(return, JS_CAP) fn js_g_in() -> u64 {
-    if js_in == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return js_in;
-}
-
-@trusted("js_scratch is 0 or the JS_CAP-byte rt_mmap js_init or j_parse made (its only assignments); halts on 0") @span(return, JS_CAP) fn js_g_scr() -> u64 {
-    if js_scratch == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return js_scratch;
-}
-
 @trusted("raw write(2) of js_msg[0..n] to stderr, n <= 64") @pre(n <= 64) fn js_ewrite(n: u64) -> u64 {
     if n > 64 {
         return 0;
