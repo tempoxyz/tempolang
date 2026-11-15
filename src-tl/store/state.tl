@@ -6,78 +6,10 @@
 // state_* stubs, or a driver's shim); then either store/state_kv.tl (the
 // persisted path, with store/trie_db.tl) or drivers/state_kv_stub.tl.
 //
-// Hashed state in memory, like reth's HashedAccounts / HashedStorages:
-//   accounts: open addressing on the address -> account record
-//   slots:    open addressing on (account record, slot) -> slot record
-//   code:     open addressing on code hash -> (arena addr, len)
-// Records also hold keccak(address) / keccak(slot), the trie keys of
-// reth's HashedAccounts / HashedStorages, computed once when a record is
-// created, so reads and repeat writes never hash (keccak is the dominant
-// cost in tl0). Raw keys are as attacker-chosen as hashed ones (grinding
-// either to collide in the low bits costs the same), so nothing is lost.
-// Writes push undo records on one journal; state_checkpoint() is the
-// journal length and state_revert(cp) undoes back to it (nested freely).
-// A block's journal starts empty at state_begin_block, so state_abort() is
-// state_revert(0) and state_commit() just forgets the journal.
-//
-// Memory: st_config(accounts, slots, codes, code_bytes) (before st_init;
-// 0 keeps a default) sizes fixed slabs that st_init() reserves once (mmap,
-// touched lazily): record slabs, hash tables at twice the record count
-// (never rehashed), the code byte slab, the journal and dirty lists.
-// Nothing is allocated after st_init: a write that needs a record, code
-// entry or code bytes past its slab gets IF_UNAVAILABLE (FULL) and changes
-// nothing. st_init must be called once before any state_* call (state_open
-// calls it); until then every state_* returns IF_UNAVAILABLE.
-//
-// State root. Memory mode (drivers/state_kv_stub.tl, or before
-// state_open): an account trie and one storage trie per account
-// (mpt_mem.tl nodes, kept across blocks; mm_root_node is swapped to the
-// trie being edited). Every written or reverted record goes on a dirty
-// list; state_root() replays only dirty slots into their storage tries,
-// then dirty accounts (their storage root recomputed from cached child
-// references) into the account trie. A revert or abort marks the restored
-// records dirty, so the tries converge back without any trie undo: tries
-// are canonical, so the root depends only on the current key/value set.
-// Persisted mode (st_pmode = 1, set by state_kv.tl's state_open): no
-// in-memory tries; state_root() is st_persist_root(), trie_db.tl's
-// incremental root over the stored trie and this block's journal, and
-// state_commit stages that walk's leaves and branch nodes in the block's
-// one kv commit. state_root_full() recomputes the same root from scratch
-// (state_root.tl) over the tables, as a cross-check, in either mode.
-//
-// Semantics:
-//   - an account exists once state_set_account, state_set_code or
-//     state_sstore touches it, and stays (also when nonce 0, balance 0,
-//     empty code: it is in the trie) until state_destroy /
-//     state_delete_account, or a revert/abort of its creation.
-//   - state_destroy(addr) (SELFDESTRUCT) removes the account and every
-//     slot (journaled: a revert restores all of it). The account is marked
-//     wiped for the rest of the block: re-created in the same block, it
-//     starts with empty storage, no old slot readable or in its storage
-//     root; at commit the persisted path deletes its stored storage
-//     (trie_db's td_wipe) before writing the new slots.
-//   - EIP-161: state_delete_account(addr) is state_destroy for a touched
-//     empty account; with st_eip161 = 1, state_set_account writing nonce 0,
-//     balance 0 and the empty code hash deletes the account instead (the
-//     executor writes back every touched account at the end of each tx, so
-//     that is the per-tx rule). st_eip161 = 0 (default): empty accounts
-//     are kept (pre-Spurious Dragon, and genesis loading).
-//   - state_sstore and state_set_code on a missing account create it
-//     (nonce 0, balance 0); state_set_code also sets the code hash to
-//     keccak(code) and keeps nonce and balance.
-//   - zero slots are kept as records but left out of the storage trie.
-//   - code is content addressed and never undone (an aborted block's code
-//     stays readable by hash; harmless, it is not in the root).
-//   - state_begin_block checks parent_root32 against the current root
-//     unless parent_root32 is 0 (genesis); IF_INVALID on mismatch or when a
-//     block is already open.
-// st_canary (DST only, 0 in production) injects bugs the DST must catch:
-// 1 revert forgets slot records, 2 abort keeps the newest write, 3 a slot
-// change does not propagate the storage root into the account leaf, 4
-// state_destroy leaves the slots readable.
+// Tables, journal, root and semantics: docs/ARCHITECTURE.md, "State
+// tables (store/state.tl)".
 
-// Field order follows the hot path: a read (state_account) touches the
-// key, existence, nonce, balance and code hash, all in the first 112 bytes.
+// hot fields first: a read touches bytes 0..112
 const ST_A_ADDR = 0;      // table key: the address, zero padded to 32
 const ST_A_EXISTS = 32;
 const ST_A_NONCE = 40;
@@ -97,8 +29,7 @@ const ST_A_SROOT = 240;   // 32: committed storage root (persisted mode)
 const ST_A_SRNEW = 272;   // 32: storage root as of the last persist pass
 const ST_A_SIZE = 304;
 
-// The key and the value are adjacent (bytes 0..72), so a read touches two
-// cache lines at any of the record's alignments.
+// key and value adjacent: a read touches two cache lines
 const ST_S_ACCT = 0;      // table key (40 bytes): account record, slot
 const ST_S_RAW = 8;       // 32: the slot itself
 const ST_S_VAL = 40;      // 32
@@ -170,13 +101,8 @@ var st_trk: u64;
 var st_trk_a: u64;
 var st_trk_s: u64;
 var st_trk_cn: u64;
-// The journal holds one entry per record per epoch: the record as it was
-// when the epoch began. A checkpoint, a revert and a block's start or end
-// open a new epoch, so a block without checkpoints journals each record it
-// writes once, however many transactions write it.
-var st_jep: u64;
-// The last account record looked up (st_aget / st_amk) and its address
-// words: records never move and only st_reset removes them.
+var st_jep: u64;      // journal epoch
+// last account looked up and its address words
 var st_mem_a: u64;
 var st_mem_k0: u64;
 var st_mem_k1: u64;
@@ -344,8 +270,6 @@ fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
     return 0;
 }
 
-// The table key of addr20 at st_tmp: three words (the last from bytes
-// 12..20, shifted, so nothing past the address is read) and zeros.
 fn st_akey(addr20: u64) -> u64 {
     store64(st_tmp, load64(addr20));
     store64(st_tmp + 8, load64(addr20 + 8));
@@ -354,7 +278,6 @@ fn st_akey(addr20: u64) -> u64 {
     return 0;
 }
 
-// 1 when addr20 is the last account looked up (st_mem_a).
 fn st_mem_hit(addr20: u64) -> u64 {
     if st_mem_a != 0 && load64(addr20) == st_mem_k0 && load64(addr20 + 8) == st_mem_k1 && (load64(addr20 + 12) >> 32) == st_mem_k2 {
         return 1;
@@ -682,8 +605,6 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
         return IF_UNAVAILABLE;
     }
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
-        // the value it holds (the write-back of a slot a tx wrote back):
-        // nothing changes, nothing to journal or rehash
         return IF_OK;
     }
     st_touch(a);
