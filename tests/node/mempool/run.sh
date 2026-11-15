@@ -3,7 +3,8 @@
 # node/mempool.tl): live lookups and the included set against a scan of the
 # ring through a full ring, drops, duplicates, the included ring's
 # eviction, mp_unseen and expiry, and a full ring of young entries
-# refusing a newcomer; TL_TRACE's admitted lines. No input, no network.
+# refusing a newcomer; TL_TRACE's admitted lines; a full index table
+# halting with 97. No input, no network.
 # usage: tests/node/mempool/run.sh <tlc>   (from the repository root)
 # Exits 1 on any failure.
 set -eu
@@ -23,4 +24,9 @@ grep -q '^mempool adds=[0-9]* full=3616 found=[0-9]* .* live=0 .*checks=[0-9]* m
 # TL_TRACE's admitted lines: as many as the driver sampled, none while off
 t=$(sed -n 's/^mempool traced=//p' "$OUT/o")
 [ "${t:-0}" -gt 0 ] && [ "$(grep -c '^TA [0-9a-f]\{16\} [0-9]*$' "$OUT/o")" = "$t" ] || { echo "mempool: trace FAIL"; exit 1; }
+# a full mp_ix (put) and a full mp_incx (lookup) halt with 97
+for m in ix inc; do
+    st=0; "$OUT/mp" $m > "$OUT/f" || st=$?
+    [ "$st" = 97 ] || { cat "$OUT/f"; echo "mempool: full $m exit $st, want 97: FAIL"; exit 1; }
+done
 echo "mempool: ok"

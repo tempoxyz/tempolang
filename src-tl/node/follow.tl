@@ -174,6 +174,10 @@ fn fol_ring_restore(num: u64) -> u64 {
 
 // Forgets ring blocks above num (they are on the abandoned branch).
 @total fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
+    if num == 0xffffffffffffffff || upto == 0xffffffffffffffff {
+        rt_fatal(97);                   // num + 1 or the walk past upto overflows: halts as the old loop trapped
+        return 0;
+    }
     let k = wadd(num, 1);
     let n = 0;
     while n < FOL_RING && k <= upto fuel FOL_RING {
@@ -183,6 +187,9 @@ fn fol_ring_restore(num: u64) -> u64 {
             fol_r_num[s] = FOL_NONE;
         }
         k = wadd(k, 1);
+    }
+    if k <= upto {
+        rt_fatal(97);                   // more than FOL_RING blocks: halts where the old walk ran out of fuel
     }
     return 0;
 }

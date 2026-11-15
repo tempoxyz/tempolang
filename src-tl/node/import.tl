@@ -692,17 +692,13 @@ fn imp_block_env(hdr: u64) -> u64 {
 // its length, so the bits are always its hash's. Token addresses, event
 // signatures and the accounts a block pays repeat, so most items skip
 // keccak.
-const IMP_BM_N = 4096;
+const IMP_BM_N = 262144;
 var imp_bm: u64;
 
+// mmap'd: zero pages until an entry is written (m = 0 is empty)
 @once fn imp_bm_once() -> u64 {
     if imp_bm == 0 {
-        imp_bm = arena_alloc(40 * IMP_BM_N);
-        let i = 0;
-        while i < 5 * IMP_BM_N fuel 20480 {
-            store64(imp_bm + 8 * i, 0);
-            i = i + 1;
-        }
+        imp_bm = mmap(40 * IMP_BM_N);
     }
     return 0;
 }
@@ -3490,6 +3486,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     // BLOCKHASH(number - 1): the parent hash the header names (checked
     // against the head by imp_header_parent when there is one).
     tp_bh_guard = 0;
+    na_bh_nohist = 0;
     if imp_b_defer == 1 {
         na_bh_nohist = 1;
         tp_bh_guard = 1;
