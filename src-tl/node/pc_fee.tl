@@ -98,145 +98,79 @@ fn fe_auth1(pid: u64, user20: u64, role: u64) -> u64 {
     return NP_OK;
 }
 
-// ---- the checked ledger (examples/fees.tl, node/pc_lg_fees.tl) -------------
-// setUserToken and setValidatorToken run gen0's module of the checked
-// fees.tl (prefix tlg_fees). Its verdicts are the metered checks above,
-// run when the module reads them, in its order (the reference's):
-// is_tip20[token] fe_is_tip20, usd[token] np_t20_is_usd; its cells
-// validator_tokens 0 and user_tokens 1 are this precompile's slots. From
-// T3 a user_tokens write first loads the cell and skips an unchanged one
-// (fe_lg_same, and no event). A failed step (out of gas, or a revert of
-// the currency read) is kept in fe_lg_err; the op returns it.
-var fe_lg_err: u64;
-var fe_lg_same: u64;
-var fe_lg_a: u64;        // 3 argument words, then 2 scratch buffers
-
-fn fe_lg_init() -> u64 {
-    if fe_lg_a == 0 {
-        fe_lg_a = arena_alloc(32 * 5);
-    }
-    fe_lg_err = NP_OK;
-    fe_lg_same = 0;
-    return fe_lg_a;
-}
-
-// The address in word k0 into the 32-byte buffer (address at +12).
-fn fe_lg_addr32(k0: u64) -> u64 {
-    let b = fe_lg_a + 96;
-    w_to_be(b, 0, k0);
-    return b;
-}
-
-fn tlg_fees_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
-    lr_zero(d);
-    if fe_lg_err != NP_OK {
-        return 0;
-    }
-    let t = fe_lg_addr32(k0) + 12;
-    let r = NP_OK;
-    if s == tlg_fees_S_is_tip20 {
-        r = fe_is_tip20(t);
-    } else if s == tlg_fees_S_usd {
-        r = np_t20_is_usd(t);
-    } else {
-        fe_lg_err = NP_UNS;
-        return 0;
-    }
+fn fe_set_user(caller20: u64, tok: u64) -> u64 {
+    let r = fe_is_tip20(tok);
     if r != NP_OK {
-        fe_lg_err = r;
-        return 0;
+        return r;
     }
-    return lr_set(d, np_flag != 0, 0, 0, 0);
-}
-
-fn tlg_fees_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
-    if fe_lg_err != NP_OK {
-        return 0;
-    }
-    if s != tlg_fees_S_validator_tokens && s != tlg_fees_S_user_tokens {
-        fe_lg_err = NP_UNS;
-        return 0;
-    }
-    let k = fe_bw(2);
-    hd_map(k, fe_lg_addr32(k0) + 12, 20, s);
-    let vb = fe_bw(3);
-    let r = NP_OK;
-    if s == tlg_fees_S_user_tokens && gas_tempo >= TEMPO_T3 {
-        r = np_sload(hd_a_fm, k, vb);
-        if r != NP_OK {
-            fe_lg_err = r;
-            return 0;
-        }
-        let nb = fe_lg_a + 128;
-        w_to_be(nb, 0, v);
-        if hd_eq(vb, nb, 32) {
-            fe_lg_same = 1;
-            return 0;
-        }
-    }
-    w_to_be(vb, 0, v);
-    r = np_sstore(hd_a_fm, k, vb);
-    if r != NP_OK {
-        fe_lg_err = r;
-    }
-    return 0;
-}
-
-// The module's set op (user 1: set_user_token) for caller and token.
-fn fe_lg_set(user: u64, caller20: u64, tok: u64) -> u64 {
-    let a = fe_lg_init();
-    let b = fe_lg_a + 128;
-    hd_zero(b, 12);
-    hd_copy(b + 12, caller20, 20);
-    w_from_be(a, b, 0, 32);
-    hd_copy(b + 12, tok, 20);
-    w_from_be(a + 32, b, 0, 32);
-    let e = 0;
-    if user {
-        e = tlg_fees_set_user_token(a);
-    } else {
-        hd_copy(b + 12, np_env + BE_COINBASE, 20);
-        w_from_be(a + 64, b, 0, 32);
-        e = tlg_fees_set_validator_token(a);
-    }
-    if fe_lg_err != NP_OK {
-        return fe_lg_err;
-    }
-    if e == tlg_fees_E_InvalidToken {
+    if np_flag == 0 {
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    if e == tlg_fees_E_CannotChangeWithinBlock {
-        return np_rev(FE_E_SAME_BLOCK);
+    r = fe_usd(tok);
+    if r != NP_OK {
+        return r;
     }
-    if e == tlg_fees_E_InvalidCurrency {
-        return np_rev(FE_E_INVALID_CURRENCY);
+    let k = fe_bw(2);
+    hd_map(k, caller20, 20, 1);
+    let v = fe_bw(3);
+    if gas_tempo >= TEMPO_T3 {
+        r = np_sload(hd_a_fm, k, v);
+        if r != NP_OK {
+            return r;
+        }
+        if hd_iszero(v, 12) && hd_eq(v + 12, tok, 20) {
+            np_out_len = 0;
+            return NP_OK;
+        }
     }
-    if e != 0 {
-        return NP_UNS;
-    }
-    np_out_len = 0;
-    if fe_lg_same {
-        return NP_OK;
+    hd_zero(v, 12);
+    hd_copy(v + 12, tok, 20);
+    r = np_sstore(hd_a_fm, k, v);
+    if r != NP_OK {
+        return r;
     }
     let tp = fe_b + 768;
-    if user {
-        hd_copy(tp, fe_t_user, 32);
-    } else {
-        hd_copy(tp, fe_t_val, 32);
-    }
+    hd_copy(tp, fe_t_user, 32);
     hd_zero(tp + 32, 12);
     hd_copy(tp + 44, caller20, 20);
     hd_zero(tp + 64, 12);
     hd_copy(tp + 76, tok, 20);
+    np_out_len = 0;
     return np_emit(hd_a_fm, 3, tp, fe_b, 0);
 }
 
-fn fe_set_user(caller20: u64, tok: u64) -> u64 {
-    return fe_lg_set(1, caller20, tok);
-}
-
 fn fe_set_validator(caller20: u64, tok: u64) -> u64 {
-    return fe_lg_set(0, caller20, tok);
+    let r = fe_is_tip20(tok);
+    if r != NP_OK {
+        return r;
+    }
+    if np_flag == 0 {
+        return np_rev(FE_E_INVALID_TOKEN);
+    }
+    if hd_eq(caller20, np_env + BE_COINBASE, 20) {
+        return np_rev(FE_E_SAME_BLOCK);
+    }
+    r = fe_usd(tok);
+    if r != NP_OK {
+        return r;
+    }
+    let k = fe_bw(2);
+    hd_map(k, caller20, 20, 0);
+    let v = fe_bw(3);
+    hd_zero(v, 12);
+    hd_copy(v + 12, tok, 20);
+    r = np_sstore(hd_a_fm, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    let tp = fe_b + 768;
+    hd_copy(tp, fe_t_val, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, caller20, 20);
+    hd_zero(tp + 64, 12);
+    hd_copy(tp + 76, tok, 20);
+    np_out_len = 0;
+    return np_emit(hd_a_fm, 3, tp, fe_b, 0);
 }
 
 fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {

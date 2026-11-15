@@ -181,29 +181,25 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links three. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+The node links two. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
-a committed `pc_lg_<program>.tl` is not gen0's output for the program as
-it stands): handler.tl maps its cells onto the Nonce precompile's storage
-slots and runs the 0x76 handler's 2D nonce increment (increment_nonce,
-every fork) and, from T11 (the fork nonce.tl models), the expiring-nonce
-check and ring update (check_and_mark_expiring_nonce, its witness the ring
-pointer) through it; the pre-T11 expiring path (30 s window, 300,000-entry
-ring) stays hand-written. `pc_lg_tip20.tl` (examples/tip20.tl): from T8,
-every TIP-20 `_transfer` to a nonzero address (transfer, transferFrom and
-their memo forms, the fee manager's and channel reserve's pulls, the
-receive-policy guard's moves, claimRewards), mint and burn run the
-module's transfer, mint and burn ops. pc_tip20.tl first runs the checks
-the program takes as extern verdicts (pause, roles, TIP-403, recipient,
-keychain limits, receive policy), metered and in the reference's order;
-the module then checks the balance, supply and cap and moves them, its
-balance, total_supply and supply_cap cells metered SLOADs and SSTOREs
-(a cell read once is kept until written, so the module's repeated reads
-load it once, and a self-transfer's credit loads it again, as the
-reference does). Before T8 (reward accrual) the hand-written path stays.
-`pc_lg_fees.tl` (examples/fees.tl): setUserToken and setValidatorToken
-run the module's set ops, its is_tip20 and usd verdicts the metered reads
-of pc_fee.tl, made when the module reads them. Every other precompile
+the committed file is not gen0's output for the program as it stands):
+handler.tl maps its cells onto the Nonce precompile's storage slots and
+runs the 0x76 handler's 2D nonce increment (increment_nonce, every fork)
+and, from T11 (the fork nonce.tl models), the expiring-nonce check and ring
+update (check_and_mark_expiring_nonce, its witness the ring pointer)
+through it; the pre-T11 expiring path (30 s window, 300,000-entry ring)
+stays hand-written. `src-tl/node/pc_lg_tip20_core.tl`, the module of
+examples/tip20_core.tl: from T8 every TIP-20 `_transfer` to a nonzero
+address (transfer, transferFrom and their memo forms, and the other
+precompiles' pulls through np_t20_move), mint and burn run its transfer,
+mint and burn ops. pc_tip20.tl first runs, metered and in the reference's
+order, the checks the core program leaves out (pause, roles, TIP-403,
+recipient, keychain limits, receive policy); the module then checks and
+moves balances, supply and cap, its cells metered SLOADs and SSTOREs (a
+cell read once is kept until written, so repeated reads load it once and
+a self-transfer's credit loads it again, as the reference does). Before
+T8 (reward accrual) the hand-written path stays. Every other precompile
 path is still the hand-written `src-tl/node/pc_*.tl`, checked against the
 reference only by the pcvec vectors, the oracle traces of its program and
 replay.
