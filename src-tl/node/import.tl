@@ -4070,6 +4070,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         // first (store/state.tl st_q_step), a few per look
         if st_q_step(PX_QSTEP) != 0 {
             i = 0;
+        } else if st_pop_step() != 0 {
+            // then the tables' pages the pool fork shared (store/state.tl st_pop_arm)
+            i = 0;
         } else if nap == 1 {
             imp_px_nap(h);
         } else {

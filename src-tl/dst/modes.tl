@@ -68,6 +68,9 @@ fn mode_init() -> u64 {
 
 fn mode_seed(s: u64) -> u64 {
     if dst_mode == 4 {
+        if s > 18446744073709551615 - 0xc0de0000 {
+            rt_fatal(2);
+        }
         return 0xc0de0000 + s;
     }
     return s;
@@ -298,6 +301,14 @@ fn md_value(d: u64) -> u64 {
 // ---- steering from the requires (tests/dst.rs steer) ----
 
 fn md_expr_local(id: u64) -> u64 {
+    return md_expr_local_d(ASM_MAX_DEPTH, id);
+}
+
+// md_expr_local with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn md_expr_local_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         rt_fatal(2);
     }
@@ -306,7 +317,7 @@ fn md_expr_local(id: u64) -> u64 {
         return 1;
     }
     if k == 5 || k == 6 {
-        return md_expr_local(e_a[id]) || md_expr_local(e_b[id]);
+        return md_expr_local_d(dep - 1, e_a[id]) || md_expr_local_d(dep - 1, e_b[id]);
     }
     return 0;
 }
@@ -323,6 +334,14 @@ fn md_expr_local(id: u64) -> u64 {
 }
 
 fn md_expr_mentions(id: u64, p: u64) -> u64 {
+    return md_expr_mentions_d(ASM_MAX_DEPTH, id, p);
+}
+
+// md_expr_mentions with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn md_expr_mentions_d(dep: u64, id: u64, p: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         rt_fatal(2);
     }
@@ -334,7 +353,7 @@ fn md_expr_mentions(id: u64, p: u64) -> u64 {
         return md_key_mentions(e_b[id], p) || md_key_mentions(e_c[id], p);
     }
     if k == 5 || k == 6 {
-        return md_expr_mentions(e_a[id], p) || md_expr_mentions(e_b[id], p);
+        return md_expr_mentions_d(dep - 1, e_a[id], p) || md_expr_mentions_d(dep - 1, e_b[id], p);
     }
     return 0;
 }

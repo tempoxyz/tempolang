@@ -524,6 +524,55 @@ fn st_pop_tabs() -> u64 {
     return 0;
 }
 
+// The committer after it forked the TL_PAR pool (node/fpx.tl fpx_start):
+// every page of its hash tables and of the slabs' populated tails is now
+// shared with the workers, so its first write to each is a write fault of
+// its own. st_pop_step, called while the committer waits on a worker
+// (node/import.tl), takes those pages in ST_PSTEP batches of
+// MADV_POPULATE_WRITE instead, with the slabs' ahead marks moved back to
+// where their records end.
+const ST_PSTEP = 262144;
+var st_cpop: u64;           // the committer's next table byte to populate, 0 when none
+var st_cpop_end: u64;       // 8 * st_acap + 8 * st_scap
+
+fn st_pop_arm() -> u64 {
+    if st_atab == 0 || st_stab == 0 {
+        return 0;
+    }
+    st_cpop = 1;
+    st_cpop_end = 8 * st_acap + 8 * st_scap + 1;
+    st_apopd = (st_aslab + ST_A_SIZE * st_an) & 18446744073709547520;
+    st_spopd = (st_sslab + ST_S_SIZE * st_sn) & 18446744073709547520;
+    return 1;
+}
+
+// One batch of st_pop_arm's tables; 0 once both are done.
+fn st_pop_step() -> u64 {
+    if st_cpop == 0 {
+        return 0;
+    }
+    let o = st_cpop - 1;
+    let n = ST_PSTEP;
+    let ae = 8 * st_acap;
+    if o < ae {
+        if o + n > ae {
+            n = ae - o;
+        }
+        syscall6(28, st_atab + o, n, 23, 0, 0, 0);
+    } else {
+        let so = o - ae;
+        if so + n > 8 * st_scap {
+            n = 8 * st_scap - so;
+        }
+        syscall6(28, st_stab + so, n, 23, 0, 0, 0);
+    }
+    st_cpop = st_cpop + n;
+    if st_cpop >= st_cpop_end {
+        st_cpop = 0;
+    }
+    return 1;
+}
+
 fn st_anew(h: u64) -> u64 {
     if st_an >= st_cfg_acc {
         st_n_full = st_n_full + 1;

@@ -127,7 +127,7 @@ var dx_ncalls: [u64; 64];
 }
 
 // Error with one 32-byte argument word (BE at p).
-fn dx_rev1(sel: u64, p: u64) -> u64 {
+@span(p, 32) fn dx_rev1(sel: u64, p: u64) -> u64 {
     np_rev(sel);
     hd_copy(np_o() + 4, p, 32);
     np_out_len = 36;
