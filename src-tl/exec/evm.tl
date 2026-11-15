@@ -291,9 +291,6 @@ fn ev_pc_add(n: u64) -> u64 {
     return dst + 8 + (n + 47) / 8 * 8;
 }
 
-    return p + off;
-}
-
 @trusted("ev_ch is 0 or the EV_CHB-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, EV_CHB) fn ev_chb() -> u64 {
     if ev_ch == 0 { rt_fatal(99); return 0; }
     return ev_ch;
