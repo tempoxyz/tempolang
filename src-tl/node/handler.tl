@@ -145,6 +145,10 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 1;
 }
 
+@trusted("hd_eq on two n-byte buffers its checked callers prove") @span(a, n, b, n) fn hd_eqs(a: u64, b: u64, n: u64) -> u64 {
+    return hd_eq(a, b, n);
+}
+
 @total @span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
@@ -654,7 +658,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     }
     let self_pay = hd_eq(hd_fee_payer, sender20, 20);
     // setUserToken(address) to the fee manager by the payer itself (non-AA)
-    if aa == 0 && self_pay && hd_ncalls > 0 && hd_fee_set_user(hd_cto[0], hd_cdata[0], hd_clen[0]) {
+    if aa == 0 && self_pay && hd_ncalls > 0 && hd_fee_set_user(hd_cto[0], hd_cto[0], hd_cdata[0], hd_clen[0]) {
         return IF_OK;
     }
     // stored user preference

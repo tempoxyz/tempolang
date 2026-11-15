@@ -9,11 +9,12 @@
 // decoded with alloy's default abi_decode on every fork: no validation, so
 // an address is the low 20 bytes of its word and trailing bytes are fine.
 // setUserToken(token) to the fee manager: token into hd_fee_token, 1.
-@span(data, n) fn hd_fee_set_user(to20: u64, data: u64, n: u64) -> u64 {
-    if to20 == 0 {
+// has_to is 0 for a create (to20 is then not read), else to20 holds 20 bytes.
+@span(to20, 20, data, n) fn hd_fee_set_user(has_to: u64, to20: u64, data: u64, n: u64) -> u64 {
+    if has_to == 0 {
         return 0;
     }
-    if hd_eq(to20, hd_a_fm, 20) == 0 {
+    if hd_eqs(to20, hd_afm(), 20) == 0 {
         return 0;
     }
     if n < 36 {
@@ -37,7 +38,7 @@ const HD_FM_RESV = 6;
 const HD_FM_HOP = 7;
 
 fn hd_fee_reserve() -> u64 {
-    if gas_tempo < Fork.T1C || hd_eq(hd_fee_token, hd_val_tok, 20) {
+    if gas_tempo < Fork.T1C || hd_eqs(hd_ftok(), hd_vtok(), 20) {
         return 0;
     }
     if hd_iszero(hd_fhop(), 20) {
