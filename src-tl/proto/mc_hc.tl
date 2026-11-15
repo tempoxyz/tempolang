@@ -90,16 +90,19 @@ fn hc_mix(x: u64) -> u64 {
 }
 
 // hc_table is 0 or a mapping of hc_talloc bytes: hc_init assigns both together.
-@trusted("hc_table maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless n <= hc_talloc and the table is mapped") @span(return, n) fn hc_tab(n: u64) -> u64 {
-    if n > hc_talloc || hc_table == 0 {
+// Word k of its first n words set to v, through mem_st64, in one trusted
+// function: the checker cannot carry a getter's scaled @span(return, n * 8)
+// to its callers.
+@trusted("hc_table maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless n <= hc_talloc / 8 (so n * 8 <= hc_talloc), the table is mapped and k < n") fn hc_tab_st(n: u64, k: u64, v: u64) -> u64 {
+    if n > hc_talloc / 8 || hc_table == 0 || k >= n {
         rt_fatal(70);
         return 0;
     }
-    return hc_table;
+    return mem_st64(hc_table, n, k, v);
 }
 
 // The address of frontier ring entry t (KW words).
-@trusted("hc_q maps hc_qalloc * KW words (hc_init sets both together); off + KW * 8 <= hc_qalloc * KW * 8 is checked, else it halts") @span(return, KW) fn hc_qat(t: u64) -> u64 {
+@trusted("hc_q maps hc_qalloc * KW words (hc_init sets both together); off + KW * 8 <= hc_qalloc * KW * 8 is checked, else it halts") @span(return, KW * 8) fn hc_qat(t: u64) -> u64 {
     if t < HC_QMAX {
         let qb = hc_qalloc * KW * 8;
         let off = t * KW * 8;
@@ -113,7 +116,11 @@ fn hc_mix(x: u64) -> u64 {
 }
 
 // The address of trace chain entry k (KW words).
-@trusted("hc_chain is the KW * 8 * HC_CHAIN-byte mapping hc_init made before any trace (its only assignment); k < HC_CHAIN is checked, else it halts") @span(return, KW) fn hc_chat(k: u64) -> u64 {
+@trusted("hc_chain is 0 or the KW * 8 * HC_CHAIN-byte mapping hc_init made (its only assignment); halts on 0 or k past HC_CHAIN") @span(return, KW * 8) fn hc_chat(k: u64) -> u64 {
+    if hc_chain == 0 {
+        rt_fatal(70);
+        return 0;
+    }
     if k < HC_CHAIN {
         return mem_at(hc_chain, HC_CHAIN * KW * 8, k * KW * 8);
     }
@@ -155,12 +162,11 @@ fn hc_init(lg: u64, qcap: u64) -> u64 {
     } else {
         let tb = hc_talloc;
         let tw = tb / 8;
-        let tab = hc_tab(tw);
         let k = 0;
         let nw = tbytes / 8 + 1;
         while k < nw fuel HC_FUEL {
             if k < tw {
-                mem_st64(tab, tw, k, 0);
+                hc_tab_st(tw, k, 0);
             }
             k = k + 1;
         }
@@ -185,7 +191,7 @@ fn hc_init(lg: u64, qcap: u64) -> u64 {
 }
 
 // The regions hc_init maps, through halting getters the checker trusts.
-@trusted("hc_tmp, hc_cur, hc_viol_state, hc_target and hc_pred are 0 or the KW * 8 + 8-byte mappings hc_init made (their only assignments); halts on 0 or k past 5") @span(return, KW) fn hc_sp(k: u64) -> u64 {
+@trusted("hc_tmp, hc_cur, hc_viol_state, hc_target and hc_pred are 0 or the KW * 8 + 8-byte mappings hc_init made (their only assignments); halts on 0 or k past 5") @span(return, KW * 8) fn hc_sp(k: u64) -> u64 {
     let p = 0;
     if k == 1 {
         p = hc_tmp;

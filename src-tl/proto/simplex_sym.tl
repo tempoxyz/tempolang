@@ -254,7 +254,7 @@ fn sy_init() -> u64 {
 
 // sy_orig, sy_cand, sy_best (sy_init) and sy_save (proto_canon) through a
 // halting getter the checker trusts.
-@trusted("sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4") @span(return, KW) fn sy_sp(k: u64) -> u64 {
+@trusted("sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4") @span(return, KW * 8) fn sy_sp(k: u64) -> u64 {
     let p = 0;
     if k == 1 {
         p = sy_orig;

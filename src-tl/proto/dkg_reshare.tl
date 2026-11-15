@@ -277,9 +277,9 @@ fn proto_reset() -> u64 {
     return 0;
 }
 
-// pk_a is set only by proto_pack and proto_unpack, from their @span(addr, KW)
+// pk_a is set only by proto_pack and proto_unpack, from their @span(addr, KW * 8)
 // parameter, so it maps KW words while a pack or unpack runs.
-@trusted("pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW) proves; halts on 0") @span(return, KW) fn pk_ap() -> u64 {
+@trusted("pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0") @span(return, KW * 8) fn pk_ap() -> u64 {
     if pk_a == 0 {
         rt_fatal(70);
         return 0;
@@ -339,7 +339,7 @@ fn proto_reset() -> u64 {
     return v;
 }
 
-@span(addr, KW) fn proto_pack(addr: u64) -> u64 {
+@span(addr, KW * 8) fn proto_pack(addr: u64) -> u64 {
     let no = rs_no;
     let nn = rs_nn;
     pk_a = addr;
@@ -379,7 +379,7 @@ fn proto_reset() -> u64 {
     return 0;
 }
 
-@span(addr, KW) fn proto_unpack(addr: u64) -> u64 {
+@span(addr, KW * 8) fn proto_unpack(addr: u64) -> u64 {
     let no = rs_no;
     let nn = rs_nn;
     pk_a = addr;

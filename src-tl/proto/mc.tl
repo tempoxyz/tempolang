@@ -83,7 +83,7 @@ var mc_r3: u64;
 var mc_r4: u64;
 
 // Word i of a span of n words at base; halts past it.
-@span(base, n) fn mc_ld(base: u64, n: u64, i: u64) -> u64 {
+@span(base, n * 8) fn mc_ld(base: u64, n: u64, i: u64) -> u64 {
     if i < n {
         return mem_ld64(base, n, i);
     }
@@ -91,7 +91,7 @@ var mc_r4: u64;
     return 0;
 }
 
-@span(base, n) fn mc_st(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@span(base, n * 8) fn mc_st(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i < n {
         mem_st64(base, n, i, v);
         return 0;
@@ -109,7 +109,7 @@ fn mc_inc(x: u64) -> u64 {
 }
 
 // The address of state k's slot (KW words) in the state store.
-@trusted("mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it") @span(return, KW) fn mc_slot(k: u64) -> u64 {
+@trusted("mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it") @span(return, KW * 8) fn mc_slot(k: u64) -> u64 {
     let n = mc_alloc;
     if n < MC_FUEL && k < n {
         let nb = n * KW * 8;
@@ -170,7 +170,7 @@ fn mc_init(cap: u64) -> u64 {
 
 // The regions mc_init maps, through halting getters the checker trusts:
 // each global is 0 or the mapping mc_init made (their only assignments).
-@trusted("mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0") @span(return, KW) fn mc_tp() -> u64 {
+@trusted("mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0") @span(return, KW * 8) fn mc_tp() -> u64 {
     if mc_tmp == 0 {
         rt_fatal(70);
         return 0;
@@ -178,7 +178,7 @@ fn mc_init(cap: u64) -> u64 {
     return mc_tmp;
 }
 
-@trusted("mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4") @span(return, KW) fn mc_rp(k: u64) -> u64 {
+@trusted("mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4") @span(return, KW * 8) fn mc_rp(k: u64) -> u64 {
     let p = 0;
     if k == 1 {
         p = mc_r1;
@@ -196,20 +196,41 @@ fn mc_init(cap: u64) -> u64 {
     return p;
 }
 
-@trusted("mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots") @span(return, n) fn mc_tab(n: u64) -> u64 {
+// The hash table (mc_slots words) and the parent/action info (mc_alloc
+// words), word i read or written through mc_ld/mc_st, whose @span(base,
+// n * 8) the checker proves inside. The checker cannot carry a getter's
+// scaled @span(return, n * 8) to its callers, so the trusted part (the
+// global maps n words) and the access are one function each.
+@trusted("mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_ld checks i < n") fn mc_tab_ld(n: u64, i: u64) -> u64 {
     if n != mc_slots || mc_table == 0 {
         rt_fatal(70);
         return 0;
     }
-    return mc_table;
+    return mc_ld(mc_table, n, i);
 }
 
-@trusted("mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc") @span(return, n) fn mc_inf(n: u64) -> u64 {
+@trusted("mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_st checks i < n") fn mc_tab_st(n: u64, i: u64, v: u64) -> u64 {
+    if n != mc_slots || mc_table == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mc_st(mc_table, n, i, v);
+}
+
+@trusted("mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_ld checks i < n") fn mc_inf_ld(n: u64, i: u64) -> u64 {
     if n != mc_alloc || mc_info == 0 {
         rt_fatal(70);
         return 0;
     }
-    return mc_info;
+    return mc_ld(mc_info, n, i);
+}
+
+@trusted("mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_st checks i < n") fn mc_inf_st(n: u64, i: u64, v: u64) -> u64 {
+    if n != mc_alloc || mc_info == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mc_st(mc_info, n, i, v);
 }
 
 // Empty the hash table by visiting only the slots the last run filled.
@@ -227,7 +248,7 @@ fn mc_clear() -> u64 {
         let s = mc_hash(mc_slot(k)) % slots;
         let t = 0;
         while t < MC_FUEL fuel MC_FUEL {
-            if t >= slots || mc_ld(mc_tab(slots), slots, s) == k + 1 {
+            if t >= slots || mc_tab_ld(slots, s) == k + 1 {
                 break;
             }
             if s < slots {
@@ -238,8 +259,8 @@ fn mc_clear() -> u64 {
             }
             t = t + 1;
         }
-        if mc_ld(mc_tab(slots), slots, s) == k + 1 {
-            mc_st(mc_tab(slots), slots, s, 0);
+        if mc_tab_ld(slots, s) == k + 1 {
+            mc_tab_st(slots, s, 0);
         } else {
             rt_fatal(70);
         }
@@ -295,7 +316,7 @@ fn mc_insert(parent: u64, act: u64, depth: u64) -> u64 {
             rt_fatal(70);
             return 0;
         }
-        let e = mc_ld(mc_tab(slots), slots, s);
+        let e = mc_tab_ld(slots, s);
         if e == 0 {
             break;
         } else if mc_eq(mc_slot(e - 1), mc_tp()) == 1 {
@@ -319,9 +340,9 @@ fn mc_insert(parent: u64, act: u64, depth: u64) -> u64 {
         return 0;
     }
     mc_copy(mc_slot(n), mc_tp());
-    mc_st(mc_tab(slots), slots, s, n + 1);
+    mc_tab_st(slots, s, n + 1);
     let al = mc_alloc;
-    mc_st(mc_inf(al), al, n, (parent << MC_ACT_BITS) | act);
+    mc_inf_st(al, n, (parent << MC_ACT_BITS) | act);
     if depth > mc_depth_max {
         mc_depth_max = depth;
     }
@@ -440,7 +461,7 @@ fn mc_put_trace() -> u64 {
         if k == 0 {
             break;
         }
-        let w = mc_ld(mc_inf(al), al, k);
+        let w = mc_inf_ld(al, k);
         mem_st64(path, 4096, n, w & ((1 << MC_ACT_BITS) - 1));
         k = w >> MC_ACT_BITS;
         n = n + 1;
