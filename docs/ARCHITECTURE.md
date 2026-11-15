@@ -3104,14 +3104,18 @@ one client's pipelined batches over out of order, so 1,024 refused part of
 rpc_intake's 1,500 a sender). Transactions a peer
 gossiped take at most 75% of each subpool (TL_POOL_GOSSIP_PCT) and never
 evict one sent to the node's own RPC. A subpool at its cap makes room by
-evicting worse entries before it refuses anything: the queued one its
-oldest entries (gossiped first; queued entries wait behind a nonce gap),
-the pending one only entries of a worse class than the newcomer (gossiped
-below sent here, past the sender's first 16 of a nonce lane
-(TL_POOL_SLOTS) below within them, a lower fee cap), deepest of a chain
-first so no gap opens. A transaction that fills a gap or extends a pending
-chain is admitted while anything worse is pooled; when its promotions take
-pending past the cap, its own chain's tail goes. "txpool is full" (-32003)
+evicting worse entries before it refuses anything: the pending one only
+entries of a worse class than the newcomer (gossiped below sent here, past
+the sender's first 16 of a nonce lane (TL_POOL_SLOTS) below within them, a
+lower fee cap), deepest of a chain first so no gap opens; the queued one
+its deepest entries, those furthest past their sender's state nonce
+(gossiped first). Evicting the oldest queued ones instead took the entries
+nearest their gap, the next to turn pending, and left their senders a gap
+for good: at 45,000 tx/s offered the pending subpool ran empty, the queued
+one full, and 95% of what the RPC took was evicted. A transaction that
+fills a gap or extends a pending chain is admitted while anything worse is
+pooled; when its promotions take pending past the cap, its own chain's
+tail goes. "txpool is full" (-32003)
 means the subpool holds only entries at least as good. An eviction scans
 the store once and makes 1/256 of the cap more room than it needs (1/32
 for queued), and a failed one is remembered until the next block or 256
