@@ -706,10 +706,10 @@ Ratchet: checked >= 13.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 55,028 | 21.0% |
-| `@trusted` | 3,059 | 1.2% |
-| legacy, unchecked (`@legacy;` files) | 203,561 | 77.8% |
-| total | 261,648 | |
+| checked (by default or `@total`) | 55,211 | 21.0% |
+| `@trusted` | 3,077 | 1.2% |
+| legacy, unchecked (`@legacy;` files) | 204,502 | 77.8% |
+| total | 262,790 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
