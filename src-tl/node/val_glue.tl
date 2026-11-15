@@ -1925,7 +1925,8 @@ var vg_gen_h: [u8; 32];
     return vg_dwb;
 }
 
-@total fn node_dw_block(h32: u64, num: u64) -> u64 {
+// By hash (h32: a 32-byte hash, read only when not 0) or by number (h32 0).
+@total @span(h32, 32) fn node_dw_block(h32: u64, num: u64) -> u64 {
     if vg_gen_n != 0 && ((h32 == 0 && num == 0) || (h32 != 0 && mem_eq(h32, bufaddr(vg_gen_h), 32) == 1)) {
         dw_gp = vg_gen_raw;
         return vg_gen_n;
