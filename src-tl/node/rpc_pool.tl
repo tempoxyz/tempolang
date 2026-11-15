@@ -1082,7 +1082,7 @@ fn pl_skey(w: u64, s: u64) -> u64 {
     return pl_a64[s];
 }
 
-fn pl_tab(w: u64) -> u64 {
+@total fn pl_tab(w: u64) -> u64 {
     if w == 0 {
         return pl_hx;
     }

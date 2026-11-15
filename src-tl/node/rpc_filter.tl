@@ -188,7 +188,7 @@ fn flt_sweep() -> u64 {
 }
 
 // A free slot (the least recently polled one when the table is full).
-fn flt_alloc() -> u64 {
+@total fn flt_alloc() -> u64 {
     let i = 0;
     let old = 0;
     while i < FLT_MAX fuel FLT_MAX {

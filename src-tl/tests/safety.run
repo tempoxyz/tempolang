@@ -366,3 +366,11 @@ build0 < tests/safety/ok_cap_join_exact.tl
 check0 < tests/safety/ok_cap_join_exact.tl => tests/safety/ok_cap_join_exact.report
 build0 < tests/safety/ok_roots_unbounded.tl
 !1 check0 < tests/safety/ok_roots_unbounded.tl => tests/safety/ok_roots_unbounded.report
+build0 < tests/safety/ok_fuel_offset.tl
+check0 < tests/safety/ok_fuel_offset.tl => tests/safety/ok_fuel_offset.report
+!1 build0 < tests/safety/reject_fuel_offset.tl => tests/safety/reject_fuel_offset.out
+!1 check0 < tests/safety/reject_fuel_offset.tl => tests/safety/reject_fuel_offset.report
+build0 < tests/safety/ok_fuel_nested.tl
+check0 < tests/safety/ok_fuel_nested.tl => tests/safety/ok_fuel_nested.report
+!1 build0 < tests/safety/reject_fuel_nested.tl => tests/safety/reject_fuel_nested.out
+!1 check0 < tests/safety/reject_fuel_nested.tl => tests/safety/reject_fuel_nested.report
