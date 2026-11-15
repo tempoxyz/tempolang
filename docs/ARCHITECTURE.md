@@ -1112,6 +1112,22 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `ta_start` | mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
 | `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
 | `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
+| `src-tl/store/trie_async.tl` | `ta_apply` | raw loads of the message records (bounded by the reader) and of table cells; prefetch calls |
+| `src-tl/store/trie_async.tl` | `pv_now` | clock_gettime(CLOCK_MONOTONIC) into a scratch word pair |
+| `src-tl/store/trie_async.tl` | `pv_wait` | raw loads of shared progress words, sched_yield, nanosleep, wait4 WNOHANG on helpers |
+| `src-tl/store/trie_async.tl` | `pv_wait_all` | raw loads of the shared progress words of every process |
+| `src-tl/store/trie_async.tl` | `pv_big` | raw load of the per-record big index table |
+| `src-tl/store/trie_async.tl` | `pv_pub` | raw stores of a cached node reference into a shared table entry |
+| `src-tl/store/trie_async.tl` | `pv_branch` | raw loads of shared references, encoding into pv_scr |
+| `src-tl/store/trie_async.tl` | `pv_touch` | raw byte flags and list entries of this process's touched children |
+| `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched list; shared reference stores |
+| `src-tl/store/trie_async.tl` | `pv_phase_s` | raw loads of the dirty slot list and records |
+| `src-tl/store/trie_async.tl` | `pv_phase_a` | raw loads of the dirty account list and records; shared references |
+| `src-tl/store/trie_async.tl` | `pv_block` | raw loads of records in the shared message (bounded by the verifier before publishing) |
+| `src-tl/store/trie_async.tl` | `pv_helper` | prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits |
+| `src-tl/store/trie_async.tl` | `pv_setup` | mmap of the shared page, message and tables; raw node and record loads; fork |
+| `src-tl/store/trie_async.tl` | `pv_verify` | verifier: reads bounded by TA_CAP into the shared message; shared-page stores; exits |
+| `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
 | `src-tl/sys.tl` | `sys_close` | syscall: close(2) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
@@ -3212,6 +3228,29 @@ mainnet blocks of section 8 (every root checked, a flipped header root
 found at 4260) and two canaries (a flipped record bit in the message, a
 flipped header root); the mixed devnet run (tests/node/val_full/mix.txt.gz)
 gives all_ok=1201 with checked=1200.
+
+Split roots: "D <canary> <workers> [<members>]" has the verifier fork
+workers - 1 helpers (store/trie_async.tl pv_) from its clean tries, which
+share the block message, a page of progress words and a table of
+references. The account trie's root branch and the storage root branch of
+every "big" account (16 members when the verifier starts; <members> lowers
+it for tests) are split by the first nibble of the key: per block every
+process applies all of the block's records to its own tables, then inserts
+and hashes only its subtries (phase S: a big account's slots by their
+nibble, any other account's slots in the account's owner; phase A, after
+every process did S: its accounts, the big ones' storage roots hashed from
+the shared references), publishes its subtries' references, and the
+verifier hashes the account root branch from the 16 references. A split
+root left with fewer than two members is reported bad, never passed.
+Inserts walk their paths ahead in groups of 16 (mpt_mem.tl mm_pfw_go: up
+to 16 descents a level at a time, each node asked for a round before it is
+read, so the misses overlap), in state.tl's st_sync too, and the verifier
+asks for the table cells and records of 64 records at a time before
+applying them (ta_apply). EOF prints "root_par workers=<n> big=<split
+storage tries> root_us=<verifier busy> idle_us=<waiting for blocks>
+max_us=<slowest block>". tests/node/snap section 11 runs the 420 mainnet
+blocks with 2 and 3 processes (four storage tries split with members 2),
+the flipped root and both canaries.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83

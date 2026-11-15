@@ -649,6 +649,43 @@ fn root_settle(num: u64) -> u64 {
 
 // "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
 var ta_w: [u8; 48] = "async_root checked= bad= first_bad= ";
+var rp_w: [u8; 64] = "root_par workers= big= root_us= idle_us= max_us=";
+fn rp_say(k: u64) -> u64 {
+    let v = ta_nw;
+    if k == 1 {
+        v = ta_nbig;
+    } else if k == 2 {
+        v = ta_root_us;
+    } else if k == 3 {
+        v = ta_idle_us;
+    } else if k == 4 {
+        v = ta_max_us;
+    }
+    let i = 0;
+    let n = 0;
+    while n <= k fuel 64 {
+        if rp_w[i] == '=' {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    let lo = i - 1;
+    while lo > 0 && rp_w[lo - 1] != ' ' fuel 64 {
+        lo = lo - 1;
+    }
+    if k == 0 {
+        lo = 0;
+    } else {
+        put(' ');
+    }
+    while lo < i fuel 64 {
+        put(rp_w[lo]);
+        lo = lo + 1;
+    }
+    put_num(v);
+    return 0;
+}
+
 fn ta_say(k: u64, v: u64) -> u64 {
     let i = 0;
     let lo = 0;
@@ -2435,6 +2472,11 @@ fn main() -> u64 {
             // bad=<m> first_bad=<block>" before the summary, which then
             // counts the checked blocks as state_ok; exit 44 on a bad root.
             ta_canary = get_dec();
+            // D <canary> <workers> [<members>]: the verifier splits each
+            // root between that many processes (store/trie_async.tl pv_),
+            // with the storage tries whose root has that many members (16)
+            ta_nw = get_dec();
+            ta_minc = get_dec();
             // seal a genesis load and sync the tries, so both copies
             // start from clean tries
             prestate_reset();
@@ -2635,12 +2677,24 @@ fn main() -> u64 {
         ta_say(1, ta_bad);
         ta_say(2, ta_first_bad);
         put('\n');
+        // "root_par workers=<n> big=<split storage tries> root_us=<verifier
+        // busy> idle_us=<waiting for blocks> max_us=<slowest block>"
+        let rk = 0;
+        while rk < 5 fuel 5 {
+            rp_say(rk);
+            rk = rk + 1;
+        }
+        put('\n');
         n_state_ok = n_state_ok + ta_checked;
         n_state_def = n_state_def - ta_checked;
         // a block whose root was not checked is not all ok
         n_all_ok = n_all_ok - (ta_shipped - ta_checked);
     }
-    if imp_have_parent == 1 {
+    if ta_was == 1 {
+        // every root was the verifier's to check, and the executor's tries
+        // are stale: no deferred_root line, and no end snapshot from them
+        snap_bad = 1;
+    } else if imp_have_parent == 1 {
         root_settle(imp_p_number);
     }
     if snap_on == 1 && snap_bad == 0 && imp_have_parent == 1 && snap_last != imp_p_number && held_eof == 0 {

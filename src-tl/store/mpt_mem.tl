@@ -968,4 +968,72 @@ fn mm_root_of(n: u64, out: u64) -> u64 {
     st_keccak256(n + 8 * MM_REF, rl, out);
     return 0;
 }
+
+
+// --- prefetched descents ------------------------------------------------------
+// mm_pfw_add(root, key32) queues a descent of trie root along the 64 nibbles
+// of the 32-byte key key32 (up to MM_PFW at once; more are dropped) and
+// mm_pfw_go() walks them together, a level at a time: each round reads
+// every walk's node (asked for in the previous round) and asks for the
+// child its key's nibble names, so the cache misses of up to MM_PFW paths
+// overlap instead of coming one after another when the inserts reach them.
+// Read only (extensions are skipped by length, not compared): the tries
+// and their roots never depend on it; mm_pf_code 0 skips it.
+const MM_PFW = 16;
+var mm_pfw_n: [u64; 16];         // a walk's node (0: done)
+var mm_pfw_k: [u64; 16];         // its key
+var mm_pfw_d: [u64; 16];         // its depth in nibbles
+@capacity(MM_PFW, drop) var mm_pfwn: u64;
+
+fn mm_pfw_add(root: u64, key32: u64) -> u64 {
+    if root == 0 || mm_pf_code == 0 {
+        return 0;
+    }
+    if mm_pfwn < MM_PFW {
+        mm_pfw_n[mm_pfwn] = root;
+        mm_pfw_k[mm_pfwn] = key32;
+        mm_pfw_d[mm_pfwn] = 0;
+        mm_pfwn = mm_pfwn + 1;
+        call2(mm_pf_code, root, 0);
+    }
+    return 0;
+}
+
+fn mm_pfw_go() -> u64 {
+    let more = 1;
+    let lvl = 0;
+    while more == 1 && lvl < 66 fuel 66 {
+        more = 0;
+        let c = 0;
+        while c < mm_pfwn fuel MM_PFW {
+            let n = mm_pfw_n[c];
+            if n != 0 {
+                let t = mm_w(n, 0);
+                let d = mm_pfw_d[c];
+                let ch = 0;
+                if t == MM_EXT {
+                    d = d + mm_w(n, MM_PL);
+                    ch = mm_w(n, MM_XC);
+                } else if t == MM_BRANCH && d < 64 {
+                    let b = load8(mm_pfw_k[c] + d / 2);
+                    if d % 2 == 0 {
+                        b = b >> 4;
+                    }
+                    ch = mm_w(n, MM_CH + (b & 15));
+                    d = d + 1;
+                }
+                mm_pfw_n[c] = ch;
+                mm_pfw_d[c] = d;
+                if ch != 0 {
+                    call2(mm_pf_code, ch, 0);
+                    more = 1;
+                }
+            }
+            c = c + 1;
+        }
+        lvl = lvl + 1;
+    }
+    mm_pfwn = 0;
+    return 0;
+}
 @legacy;
