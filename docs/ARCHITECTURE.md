@@ -4112,10 +4112,15 @@ state-gas reservoir.
   (90 for an effect edge without effect or grant, 61 for an allocation a
   `@run` reaches). A build the oracle says breaks a rule is unsound; a
   rejection the oracle does not predict is counted as over-strict. On main
-  4,000 programs: 0 unsound; the over-strict ones (about 9%, all 61) are
+  4,000 programs: 0 unsound; the over-strict ones (about 9%, all 61) were
   `syscall6(KN, ...)` with a const KN that some closed inner block of the
-  same function shadows with a let, which the checker treats as shadowed
-  everywhere. FEAT 1 adds `@once` regions (for the consensus branch that
+  same function shadows with a let, which the checker treated as shadowed
+  everywhere. The checker now scopes the shadow like tl0 does (a parameter
+  for the whole body, a let from its declaration to the end of its block):
+  1,000 programs went from 93 over-strict to 0, and 5,000 more give 0
+  over-strict and 0 unsound (`ok_run_const_scope.tl`,
+  `reject_run_const_shadow.tl`, `reject_run_const_param.tl` kill the
+  scope rule's 7 non-equivalent mutants). FEAT 1 adds `@once` regions (for the consensus branch that
   introduces it) with a counter that must never pass 1; on that branch it
   found regions that run twice (a guard set on only some paths, an early
   return or a re-entering call before the set, a reset behind a shadowing
