@@ -1857,6 +1857,7 @@ var imp_pa_n: u64;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
 var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
 var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
+var imp_px_fly: u64;         // TL_PARX: txs the committer found a worker running (header state 4) and waited for
 var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
 
 // The state of tx header h (0 pending).
@@ -3095,11 +3096,19 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     let i = 0;
     let t0 = imp_px_us();
-    while imp_px_state(h) == 0 fuel 18446744073709551615 {
+    let fly = 0;
+    while imp_px_state(h) == 0 || imp_px_state(h) == 4 fuel 18446744073709551615 {
         if w >= imp_px_nk {
             break;
         }
-        if imp_px_on == 2 && imp_pa_wait == 0 {
+        if imp_px_on == 2 && imp_px_state(h) == 4 && fly == 0 {
+            // a worker is running it (exec/par_ahead.tl pax_p2_block): its
+            // record costs the rest of that run and a replay, less than
+            // running it here again
+            fly = 1;
+            imp_px_fly = imp_px_fly + 1;
+        }
+        if imp_px_on == 2 && imp_pa_wait == 0 && imp_px_state(h) == 0 {
             // the record is not in: run it here (recovering the sender too
             // when no worker has yet), never waiting for a worker
             if load64(h + 64) == imp_pa_gen {
@@ -3114,7 +3123,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_dall = 1;
             break;
         }
-        if (i & 255) == 0 && (imp_px_on != 1 || imp_px_aff == 0) && imp_px_dead(w) == 1 && imp_px_state(h) == 0 {
+        if (i & 255) == 0 && (imp_px_on != 1 || imp_px_aff == 0) && imp_px_dead(w) == 1 && (imp_px_state(h) == 0 || imp_px_state(h) == 4) {
             break;
         }
         syscall6(24, 0, 0, 0, 0, 0, 0);

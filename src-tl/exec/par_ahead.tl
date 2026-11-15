@@ -113,7 +113,7 @@ var pax_lb: u64;             // the open block's first byte (PAX_NONE: none)
 var pax_lbad: u64;           // 1: the log missed something (fork afresh)
 var pax_open: u64;           // worker: a window block is open over its state
 var pax_lbl: [u8; 128] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks= parx_workers=";
-var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us=";
+var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us= parx_fly=";
 var pax_k7: [u8; 16] = "TL_PARX_TXS=";
 var pax_k8: [u8; 16] = "TL_PARX_REC=";
 var pax_rec: u64;            // TL_PARX_REC (default 1): workers record transactions (0: senders only)
@@ -1371,11 +1371,14 @@ fn pax_sq_resolve() -> u64 {
         let gk = g + k;
         if gk < PAX_CAP && gk >= past && pax_hld(gk, 3) == w + 1 {
             let cp = pax_tld(PAX_POS);
-            if (cp >> 32) == pax_gen && (cp & 4294967295) > past {
-                past = cp & 4294967295;  // the committer moved on meanwhile
+            if (cp >> 32) == pax_gen && (cp & 4294967295) >= past {
+                past = (cp & 4294967295) + 1;    // the committer moved on meanwhile (and may be deciding on the one it is at)
             }
         }
         if gk < PAX_CAP && gk >= past && pax_hld(gk, 3) == w + 1 {
+            // in flight: the committer, reaching it, waits for the record
+            // instead of running it a second time (import.tl imp_px_exec)
+            pax_hst(gk, 0, gen | 4);
             let c0 = pax_us();
             sx_bytes_copy(pax_snd, pax_tab + PAX_HDR0 + PX_HDR * gk + 32, 20);
             let z = 0;
@@ -1497,6 +1500,8 @@ fn pax_summary() -> u64 {
     put_num(imp_px_wr);
     pax_put2(96, 12);
     put_num(imp_px_wx);
+    pax_put2(108, 10);
+    put_num(imp_px_fly);
     return 0;
 }
 
