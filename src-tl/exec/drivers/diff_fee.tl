@@ -1,5 +1,5 @@
 // tl-exec differential, fee mode: dump.tl's fee hook in the build that links
-// node2's handler.tl (tests/evm/diff.sh FEES=1; build list there). tx_run's
+// the node's handler.tl (tests/evm/diff.sh FEES=1; build list there). tx_run's
 // Tempo seams tempo_tx_pre/post are handler.tl's, so a Tempo-fork case with
 // fees moves them in pathUSD as the node does. This file sets up what
 // hd_exec_tx sets before na_exec_tx for a non-0x76 tx: the block env record
@@ -152,4 +152,7 @@ fn df_resolve(maxw: u64) -> u64 {
     }
     return hd_fee_log;
 }
+// Stays @legacy while node/handler.tl is: every function here drives
+// handler.tl's hd_* API (66), and forwarders for it would add more
+// @trusted lines than this file has.
 @legacy;

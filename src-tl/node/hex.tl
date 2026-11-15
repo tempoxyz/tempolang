@@ -58,3 +58,16 @@ fn put_hex(a: u64, n: u64) -> u64 {
 }
 
 @legacy;
+
+// The node's one allocation primitive for checked code: a buffer from the
+// arena (nd_alloc, zeroed, 8-aligned) or its own mapping (nd_mmap). Both
+// runtime intrinsics halt when they cannot allocate, so a caller never sees a
+// failed allocation; @total callers (first-use and @once initializers) call
+// these instead of the intrinsics.
+@trusted("arena_alloc halts when the arena is full") fn nd_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+@trusted("mmap halts when the mapping fails") fn nd_mmap(n: u64) -> u64 {
+    return mmap(n);
+}

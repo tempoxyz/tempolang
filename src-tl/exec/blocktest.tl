@@ -216,7 +216,7 @@ fn bt_names_init() -> u64 {
                 span_st8(b, n, k, bt_pool[j]);
                 k = k + 1;
             }
-            bz_j_name_add(b, n);
+            j_name_add(b, n);
             s = i + 1;
         }
         i = i + 1;
@@ -421,15 +421,15 @@ fn bt_sched_one(s: u64, f: u64, key: u64) -> u64 {
     }
     let t = j_get(e, BK_TARGET);
     if t != 0 {
-        bt_target[f] = bz_j_hex_u64(t);
+        bt_target[f] = j_hex_u64(t);
     }
     let m = j_get(e, BK_MAX);
     if m != 0 {
-        bt_bmax[f] = bz_j_hex_u64(m);
+        bt_bmax[f] = j_hex_u64(m);
     }
     let fr = j_get(e, BK_FRAC);
     if fr != 0 {
-        bt_frac[f] = bz_j_hex_u64(fr);
+        bt_frac[f] = j_hex_u64(fr);
     }
     return 0;
 }
@@ -452,7 +452,7 @@ fn bt_config(test: u64) -> u64 {
     }
     let ci = j_get(c, BK_CHAINID);
     if ci != 0 {
-        bt_chainid = bz_j_hex_u64(ci);
+        bt_chainid = j_hex_u64(ci);
     }
     let s = j_get(c, BK_SCHED);
     if s == 0 {
@@ -1572,7 +1572,7 @@ fn bt_import(p: u64, n: u64) -> u64 {
     if bt_eq(bt_bloom, h + H_BLOOM, 256) == 0 {
         return bt_fail_blk(BE_BLOOM);
     }
-    bz_er_root(out);
+    er_root(out);
     if bt_eq(out, h + H_STATE, 32) == 0 {
         return bt_fail_blk(BE_STATE);
     }
@@ -1600,7 +1600,7 @@ fn bt_import(p: u64, n: u64) -> u64 {
 // Loads pre and the genesis block; 0 or BE_GENESIS.
 fn bt_genesis() -> u64 {
     sx_reset();
-    bz_st_load_pre(j_get(bt_test, K_PRE));
+    st_load_pre(j_get(bt_test, K_PRE));
     bt_zero(bt_ring, 256 * 32);
     let g = j_get(bt_test, BK_GENESIS);
     if g == 0 {
@@ -1617,7 +1617,7 @@ fn bt_genesis() -> u64 {
         return BE_GENESIS;
     }
     let out = bt_b + 3584;
-    bz_er_root(out);
+    er_root(out);
     if bt_eq(out, bt_head + H_STATE, 32) == 0 {
         return BE_GENESIS;
     }
@@ -1626,12 +1626,12 @@ fn bt_genesis() -> u64 {
 }
 
 fn bt_line(kind: u64) -> u64 {
-    bz_st_head(kind);
+    st_head(kind);
     return 0;
 }
 
 fn bt_fail_line(blk: u64, e: u64) -> u64 {
-    bz_st_head(1);
+    st_head(1);
     if blk != 18446744073709551615 {
         put_s(' ', 'b', 'l', 'o');
         put_s('c', 'k', ' ', 0);
@@ -1685,9 +1685,9 @@ fn bt_run_test(test: u64) -> u64 {
             if bt_why {
                 put_s('R', 'E', 'J', 'E');
                 put_s('C', 'T', ' ', 0);
-                bz_j_put_str(st_bt);
+                j_put_str(st_bt);
                 put(' ');
-                bz_st_put_name();
+                st_put_name();
                 put_s(' ', 'b', 'l', 'o');
                 put_s('c', 'k', ' ', 0);
                 put_num(b);
@@ -1698,13 +1698,13 @@ fn bt_run_test(test: u64) -> u64 {
                     put_num(bt_errn);
                 }
                 put_s(' ', '|', ' ', 0);
-                bz_j_put_str(j_get(blk, K_EXPECT));
+                j_put_str(j_get(blk, K_EXPECT));
                 st_end();
             }
         } else {
             if bad != 0 {
                 if bt_err == BE_UNSUPPORTED {
-                    bz_st_head(2);
+                    st_head(2);
                     put(' ');
                     bt_msg(BE_UNSUPPORTED);
                     put(' ');
@@ -1745,7 +1745,7 @@ fn bt_run_test(test: u64) -> u64 {
     }
     let ps = j_get(test, BK_POST);
     if ps != 0 {
-        if bz_st_compare(ps) {
+        if st_compare(ps) {
             bt_fail = wadd(bt_fail, 1);
             return 1;
         }
@@ -1753,7 +1753,7 @@ fn bt_run_test(test: u64) -> u64 {
     let ph = j_get(test, BK_POSTHASH);
     if ph != 0 {
         let out = bt_b + 3584;
-        bz_er_root(out);
+        er_root(out);
         let x = bt_tw(5);
         let y = bt_tw(6);
         j_hex_word(ph, x);
@@ -1762,7 +1762,7 @@ fn bt_run_test(test: u64) -> u64 {
             return bt_fail_line(18446744073709551615, BE_POSTHASH);
         }
     }
-    bz_st_head(0);
+    st_head(0);
     st_end();
     bt_pass = wadd(bt_pass, 1);
     if bt_mode_mut {
@@ -1772,10 +1772,10 @@ fn bt_run_test(test: u64) -> u64 {
 }
 
 fn bt_main() -> u64 {
-    bz_exec_init();
-    bz_er_init();
-    bz_j_init();
-    bz_st_names_init();
+    exec_init();
+    er_init();
+    j_init();
+    st_names_init();
     bt_names_init();
     st_t0 = w_new();
     st_t1 = w_new();
@@ -1866,7 +1866,7 @@ fn bt_main() -> u64 {
     bt_zero(bt_mzero, 64);
     let count = 0;
     if argc() > 1 {
-        bz_st_argv(1);
+        st_argv(1);
         if st_ld8(st_t0, 32, 0) == 'w' {
             bt_why = 1;
         } else if st_ld8(st_t0, 32, 0) == 'm' {
@@ -1876,8 +1876,8 @@ fn bt_main() -> u64 {
         }
         st_t0 = w_new();
     }
-    bz_j_read_stdin();
-    let root = bz_j_parse();
+    j_read_stdin();
+    let root = j_parse();
     let nt = j_len(root);
     let t = 0;
     let cases = 0;
@@ -1892,7 +1892,7 @@ fn bt_main() -> u64 {
                 cases = wadd(cases, 1);
             }
         } else if ok == 0 {
-            bz_st_head(2);
+            st_head(2);
             put(' ');
             bt_msg(BE_NETWORK);
             st_end();
@@ -2202,15 +2202,15 @@ fn bt_mutants() -> u64 {
                 bt_mkill = wadd(bt_mkill, 1);
                 put_s('M', 'U', 'T', 'A');
                 put_s('N', 'T', ' ', 0);
-                bz_j_put_str(st_bt);
+                j_put_str(st_bt);
                 put(' ');
-                bz_st_put_name();
+                st_put_name();
                 put(' ');
                 put_num(m);
                 put_s(' ', 'o', 'k', 0);
                 st_end();
             } else {
-                bz_st_head(1);
+                st_head(1);
                 put_s(' ', 'm', 'u', 't');
                 put_s('a', 'n', 't', ' ');
                 put_num(m);
@@ -2243,44 +2243,8 @@ fn bt_mutants() -> u64 {
     return ecrecover_address(v);
 }
 
-@trusted("root.tl's er_init, not checked yet: sets up the state root's tables once") fn bz_er_init() -> u64 {
-    return er_init();
-}
-
-@trusted("root.tl's er_root, not checked yet: the state root into out32") fn bz_er_root(out32: u64) -> u64 {
-    return er_root(out32);
-}
-
 @trusted("evm.tl's ev_exec_frame, not checked yet: runs a call frame") fn bz_ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
     return ev_exec_frame(code, clen, self, caller, value, data, dlen, stat, gas, depth);
-}
-
-@trusted("init.tl's exec_init, not checked yet: sets up the executor once") fn bz_exec_init() -> u64 {
-    return exec_init();
-}
-
-@trusted("lib/json.tl's j_hex_u64, not checked yet: the hex string node n as a u64") fn bz_j_hex_u64(n: u64) -> u64 {
-    return j_hex_u64(n);
-}
-
-@trusted("lib/json.tl's j_init, not checked yet: allocates the JSON reader's tables once") fn bz_j_init() -> u64 {
-    return j_init();
-}
-
-@trusted("lib/json.tl's j_name_add, not checked yet: adds key name buf[0..n]") fn bz_j_name_add(buf: u64, n: u64) -> u64 {
-    return j_name_add(buf, n);
-}
-
-@trusted("lib/json.tl's j_parse, not checked yet: parses the input read") fn bz_j_parse() -> u64 {
-    return j_parse();
-}
-
-@trusted("lib/json.tl's j_put_str, not checked yet: prints string node s") fn bz_j_put_str(s: u64) -> u64 {
-    return j_put_str(s);
-}
-
-@trusted("lib/json.tl's j_read_stdin, not checked yet: reads stdin into the JSON buffer") fn bz_j_read_stdin() -> u64 {
-    return j_read_stdin();
 }
 
 @trusted("store/mpt.tl's mpt_mark, not checked yet: the trie entry mark") fn bz_mpt_mark() -> u64 {
@@ -2329,30 +2293,6 @@ fn bt_mutants() -> u64 {
 
 @trusted("crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst") fn bz_sha256_to(src: u64, n: u64, dst: u64) -> u64 {
     return sha256_to(src, n, dst);
-}
-
-@trusted("statetest.tl's st_argv, not checked yet: copies argv[i] into st_t0") fn bz_st_argv(i: u64) -> u64 {
-    return st_argv(i);
-}
-
-@trusted("statetest.tl's st_compare, not checked yet: compares the post state; 1 on a difference") fn bz_st_compare(state: u64) -> u64 {
-    return st_compare(state);
-}
-
-@trusted("statetest.tl's st_head, not checked yet: prints a result line's head") fn bz_st_head(kind: u64) -> u64 {
-    return st_head(kind);
-}
-
-@trusted("statetest.tl's st_load_pre, not checked yet: loads the pre state") fn bz_st_load_pre(pre: u64) -> u64 {
-    return st_load_pre(pre);
-}
-
-@trusted("statetest.tl's st_names_init, not checked yet: adds the fixture key names once") fn bz_st_names_init() -> u64 {
-    return st_names_init();
-}
-
-@trusted("statetest.tl's st_put_name, not checked yet: prints the test's name") fn bz_st_put_name() -> u64 {
-    return st_put_name();
 }
 
 @trusted("arena_alloc halts when the arena is full") fn bz_arena_alloc(n: u64) -> u64 {

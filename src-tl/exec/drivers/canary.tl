@@ -15,15 +15,13 @@ var cz_pass: u64;
 var cz_fail: u64;
 var cz_buf: u64;
 var cz_n: u64;
+var cz_cap: u64;          // cz_buf's size
 var cz_tmp: u64;
 var cz_used: u64;
 
 fn wl(l3: u64, l2: u64, l1: u64, l0: u64) -> u64 {
     let w = w_new();
-    store64(w, l0);
-    store64(w + 8, l1);
-    store64(w + 16, l2);
-    store64(w + 24, l3);
+    w_store4(w, l0, l1, l2, l3);
     return w;
 }
 
@@ -37,12 +35,12 @@ fn wmax() -> u64 {
 
 fn chk(id: u64, got: u64, want: u64) -> u64 {
     if got == want {
-        cz_pass = cz_pass + 1;
+        cz_pass = wadd(cz_pass, 1);
         put('o'); put('k'); put(' '); put_num(id); put(10);
         flush();
         return 0;
     }
-    cz_fail = cz_fail + 1;
+    cz_fail = wadd(cz_fail, 1);
     put('F'); put('A'); put('I'); put('L'); put(' '); put_num(id);
     put(' '); put_num(got); put(' '); put_num(want); put('\n');
     return 1;
@@ -51,14 +49,19 @@ fn chk(id: u64, got: u64, want: u64) -> u64 {
 // ---- code emitter ----
 
 fn cz_begin() -> u64 {
-    cz_buf = arena_alloc(256);
+    cz_buf = tz_alloc(256);
+    cz_cap = 256;
     cz_n = 0;
     return cz_buf;
 }
 
 fn cb(v: u64) -> u64 {
-    store8(cz_buf + cz_n, v);
-    cz_n = cz_n + 1;
+    let n = cz_n;
+    let cap = cz_cap;
+    if n < cap && v <= 255 {
+        span_st8(cz_buf, cap, n, v);
+    }
+    cz_n = wadd(n, 1);
     return 0;
 }
 
@@ -71,13 +74,13 @@ fn cb2(a: u64, b: u64) -> u64 {
 // PUSH20 of address word w.
 fn cpush_addr(w: u64) -> u64 {
     if cz_tmp == 0 {
-        cz_tmp = arena_alloc(32);
+        cz_tmp = tz_alloc(32);
     }
     w_to_be(cz_tmp, 0, w);
     cb(0x73);
     let i = 12;
     while i < 32 fuel 32 {
-        cb(load8(cz_tmp + i));
+        cb(span_ld8(cz_tmp, 32, i));
         i = i + 1;
     }
     return 0;
@@ -171,8 +174,8 @@ fn top_begin(t: u64) -> u64 {
 }
 
 fn top_frame(t: u64, code: u64, n: u64, gas: u64) -> u64 {
-    let st = ev_exec_frame(code, n, t, acct_get(sender()), cz_zero, 0, 0, 0, gas, 0);
-    cz_used = gas - ev_r_gas;
+    let st = cz_exec_frame(code, n, t, acct_get(sender()), cz_zero, gas);
+    cz_used = wsub(gas, ev_r_gas);
     return st;
 }
 
@@ -180,13 +183,23 @@ fn top_frame(t: u64, code: u64, n: u64, gas: u64) -> u64 {
 fn out_nonzero() -> u64 {
     let c = 0;
     let i = 0;
-    while i < ev_r_len fuel 4096 {
-        if load8(ev_r_out + i) != 0 {
-            c = c + 1;
+    let n = ev_r_len;
+    while i < n && i < 4096 fuel 4096 {
+        if span_ld8(ev_r_out, n, i) != 0 {
+            c = wadd(c, 1);
         }
         i = i + 1;
     }
     return c;
+}
+
+// Byte i of the last frame's output; 256 past its end.
+fn out_byte(i: u64) -> u64 {
+    let n = ev_r_len;
+    if i < n {
+        return span_ld8(ev_r_out, n, i);
+    }
+    return 256;
 }
 
 fn batch_call_memory_starts_empty() -> u64 {
@@ -217,8 +230,8 @@ fn batch_call_memory_starts_empty() -> u64 {
     chk(104, top_frame(ti, c1, n1, 100000), EV_OK);
     chk(105, top_frame(ti, c2, n2, 100000), EV_OK);
     chk(106, ev_r_len, 64);
-    chk(107, load8(ev_r_out + 31), 0);       // MSIZE at the start of call 2
-    chk(108, load8(ev_r_out + 63), 0);       // MLOAD(0) at the start of call 2
+    chk(107, out_byte(31), 0);       // MSIZE at the start of call 2
+    chk(108, out_byte(63), 0);       // MLOAD(0) at the start of call 2
     chk(109, out_nonzero(), 0);
     chk(110, cz_used, alone);
     return 0;
@@ -232,7 +245,7 @@ fn destroyed_account_refunded_keeps_storage_wiped() -> u64 {
     setup(FORK_CANCUN, Fork.None);
     let s = acct_get(sender());
     let aw = w_new();
-    ev_create_addr(aw, s, 1);
+    tz_ev_create_addr(aw, s, 1);
     // init code: SSTORE(0, 1) SSTORE(1, 2) SELFDESTRUCT(0)
     let ic = cz_begin();
     cb2(0x60, 0x01); cb2(0x60, 0x00); cb(0x55);
@@ -329,21 +342,21 @@ var cz_mx: u64;
 // of one nonzero byte pattern written by the caller; then three data bytes.
 fn mx_begin() -> u64 {
     if cz_mx == 0 {
-        cz_mx = arena_alloc(256);
+        cz_mx = tz_alloc(256);
     }
     let i = 0;
     while i < 99 fuel 99 {
-        store8(cz_mx + i, 0);
+        span_st8(cz_mx, 256, i, 0);
         i = i + 1;
     }
-    store8(cz_mx + 96, 3);
-    store8(cz_mx + 97, 5);
-    store8(cz_mx + 98, 7);
+    span_st8(cz_mx, 256, 96, 3);
+    span_st8(cz_mx, 256, 97, 5);
+    span_st8(cz_mx, 256, 98, 7);
     return 0;
 }
 
-fn mx_set(field: u64, idx: u64, v: u64) -> u64 {
-    store8(cz_mx + 32 * field + idx, v);
+@pre(field < 3 && idx < 32 && v <= 255) fn mx_set(field: u64, idx: u64, v: u64) -> u64 {
+    span_st8(cz_mx, 256, 32 * field + idx, v);
     return 0;
 }
 
@@ -535,7 +548,8 @@ fn upfront_cost_overflow_is_invalid_tx() -> u64 {
 }
 
 fn sb_code(items: u64, op: u64) -> u64 {
-    cz_buf = arena_alloc(4096);
+    cz_buf = tz_alloc(4096);
+    cz_cap = 4096;
     cz_n = 0;
     let i = 0;
     while i < items fuel 1024 {
@@ -545,7 +559,8 @@ fn sb_code(items: u64, op: u64) -> u64 {
     cb(op);
     if op >= 0x60 && op <= 0x7f {
         let k = 0;
-        while k < op - 0x5f fuel 32 {
+        let m = op - 0x5f;
+        while k < m fuel 32 {
             cb(0x00);
             k = k + 1;
         }
@@ -625,8 +640,10 @@ fn main() -> u64 {
     put(' '); put('f'); put('a'); put('i'); put('l'); put(' '); put_num(cz_fail); put('\n');
     flush();
     if cz_fail != 0 {
-        exit(1);
+        return 1;
     }
     return 0;
 }
-@legacy;
+@trusted("evm.tl's ev_exec_frame, not checked yet: runs a depth-0 call frame of code[0..n] at t with no data") fn cz_exec_frame(code: u64, n: u64, t: u64, caller: u64, value: u64, gas: u64) -> u64 {
+    return ev_exec_frame(code, n, t, caller, value, 0, 0, 0, gas, 0);
+}

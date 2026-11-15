@@ -42,6 +42,20 @@
 // receipts, gas and the order of writes are the sequential ones whatever
 // the workers did.
 //
+// Placement (pax_place, unless TL_PARX_PIN=0): the committer keeps a core
+// to itself and the workers go one per core. The first CPU the process may
+// run on is the committer's; its SMT siblings take no worker, so a busy
+// worker never shares the committer's core. Each worker is pinned to one
+// other core of the committer's package (its first thread; TL_PARX_SMT=1
+// lets workers take the siblings as well), and TL_PARX is capped at the
+// cores there are: past one worker per core a worker adds no records the
+// committer would not have had, only one more copy of the state written
+// page by page (every worker replays the whole log into its own copy) and
+// a thread on a core the committer or another worker needs. A worker with
+// nothing to do yields a few times, then sleeps 50 us between looks, so
+// idle workers leave their cores (and an SMT sibling's share) alone; the
+// committer keeps spinning for its records.
+//
 // Shared mapping (MAP_SHARED, forked into the workers): the control page
 // (a phase-1 word per worker at 0, a log-replayed word per worker at
 // PAX_ACK, the window words from PAX_GEN), then PAX_CAP transaction headers
@@ -87,11 +101,33 @@ var pax_ln: u64;             // its bytes, the open block's too
 var pax_lb: u64;             // the open block's first byte (PAX_NONE: none)
 var pax_lbad: u64;           // 1: the log missed something (fork afresh)
 var pax_open: u64;           // worker: a window block is open over its state
-var pax_lbl: [u8; 120] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks=";
+var pax_lbl: [u8; 128] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks= parx_workers=";
 var pax_env: [u8; 24] = "/proc/self/environ";
 var pax_k1: [u8; 16] = "TL_PARX=";
 var pax_k2: [u8; 16] = "TL_PARX_WIN=";
 var pax_k3: [u8; 16] = "TL_PARX_WAIT=";
+var pax_k4: [u8; 16] = "TL_PARX_PIN=";
+var pax_k5: [u8; 16] = "TL_PARX_SMT=";
+const PAX_NCPU = 1024;       // CPUs a mask holds
+var pax_pin: u64;            // 1: the workers are pinned (pax_cpu)
+var pax_cpu: [u64; 64];      // worker w's CPU
+var pax_cm: [u8; 128];       // the committer's CPUs (the allowed ones less the workers')
+var pax_am: [u8; 128];       // scratch masks
+var pax_sm: [u8; 128];
+var pax_tm: [u8; 128];
+var pax_pm: [u8; 128];
+var pax_path: [u8; 96];
+var pax_rd: [u8; 512];
+var pax_sp: [u8; 32] = "/sys/devices/system/cpu/cpu";
+var pax_st: [u8; 32] = "/topology/thread_siblings_list";
+var pax_sc: [u8; 32] = "/topology/core_siblings_list";
+var pax_ts: [u8; 16];        // nanosleep
+var pax_k6: [u8; 16] = "TL_PARX_D=";
+var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers
+var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the verifier's
+var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
+var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
+var pax_dwant: u64;          // set before pax_init: 1 when a verifier runs or will (drivers/node_follow.tl)
 
 // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write: 0 on failure.
 fn pax_shm(n: u64) -> u64 {
@@ -100,6 +136,267 @@ fn pax_shm(n: u64) -> u64 {
         return 0;
     }
     return m;
+}
+
+// ---- placement ----
+
+fn pax_bit(m: u64, c: u64) -> u64 {
+    return (load8(m + c / 8) >> (c % 8)) & 1;
+}
+
+fn pax_set(m: u64, c: u64) -> u64 {
+    store8(m + c / 8, load8(m + c / 8) | (1 << (c % 8)));
+    return 0;
+}
+
+fn pax_zero(m: u64) -> u64 {
+    let i = 0;
+    while i < 128 fuel 128 {
+        store8(m + i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// CPU c's topology list f (pax_st: its core, pax_sc: its package; sysfs's
+// "0-3,8,10-11") into mask m: 1 when it read.
+fn pax_cpus(c: u64, f: u64, fl: u64, m: u64) -> u64 {
+    pax_zero(m);
+    let p = bufaddr(pax_path);
+    mem_copy(p, bufaddr(pax_sp), 27);
+    let n = 27;
+    let d = 1;
+    while d * 10 <= c fuel 20 {
+        d = d * 10;
+    }
+    while d > 0 fuel 20 {
+        store8(p + n, 48 + (c / d) % 10);
+        n = n + 1;
+        d = d / 10;
+    }
+    mem_copy(p + n, f, fl);
+    store8(p + n + fl, 0);
+    let fd = syscall6(2, p, 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let b = bufaddr(pax_rd);
+    let r = syscall6(0, fd, b, 511, 0, 0, 0);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if slt(r, 1) == 1 {
+        return 0;
+    }
+    let k = 0;
+    let a = 0;                   // the number being read
+    let got = 0;
+    let lo = PAX_NONE;           // a range's first CPU
+    while k <= r fuel 512 {
+        let ch = 10;
+        if k < r {
+            ch = load8(b + k);
+        }
+        if ch >= 48 && ch <= 57 {
+            a = a * 10 + ch - 48;
+            got = 1;
+        } else if ch == 45 {
+            lo = a;
+            a = 0;
+            got = 0;
+        } else {
+            if got == 1 {
+                let s = a;
+                if lo != PAX_NONE && lo < a {
+                    s = lo;
+                }
+                while s <= a && s < PAX_NCPU fuel PAX_NCPU {
+                    pax_set(m, s);
+                    s = s + 1;
+                }
+            }
+            a = 0;
+            got = 0;
+            lo = PAX_NONE;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// 1 when CPU c is the first thread of its core (no lower CPU shares it).
+fn pax_first(c: u64) -> u64 {
+    let t = bufaddr(pax_tm);
+    if pax_cpus(c, bufaddr(pax_st), 30, t) == 0 {
+        return 1;
+    }
+    let j = 0;
+    while j < c fuel PAX_NCPU {
+        if pax_bit(t, j) == 1 {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+// The workers that fit (at most w; see the header): the first CPU this
+// process may run on is the committer's, the workers get the first threads
+// of the other cores of its package (and with smt the other threads after
+// them), and pax_cm the CPUs left for the committer. Nothing pinned when
+// no CPU is left for a worker (w capped at the CPUs less one, at least 1).
+fn pax_place(w: u64, smt: u64) -> u64 {
+    let m = bufaddr(pax_am);
+    pax_zero(m);
+    let nb = syscall6(204, 0, 128, m, 0, 0, 0);
+    if slt(nb, 1) == 1 {
+        return w;
+    }
+    let c0 = PAX_NONE;
+    let na = 0;                  // CPUs allowed
+    let c = 0;
+    while c < PAX_NCPU fuel PAX_NCPU {
+        if pax_bit(m, c) == 1 {
+            if c0 == PAX_NONE {
+                c0 = c;
+            }
+            na = na + 1;
+        }
+        c = c + 1;
+    }
+    if c0 == PAX_NONE {
+        return w;
+    }
+    let wmax = 1;                // unplaced: at most one worker per other CPU
+    if na > 2 {
+        wmax = na - 1;
+    }
+    if w > wmax {
+        w = wmax;
+    }
+    let s = bufaddr(pax_sm);     // the committer's core
+    pax_cpus(c0, bufaddr(pax_st), 30, s);
+    pax_set(s, c0);
+    let pk = bufaddr(pax_pm);    // its package (all of them when unknown)
+    if pax_cpus(c0, bufaddr(pax_sc), 28, pk) == 0 {
+        let i = 0;
+        while i < 128 fuel 128 {
+            store8(pk + i, 255);
+            i = i + 1;
+        }
+    }
+    let n = 0;
+    let pass = 0;
+    while pass < 2 && n < w fuel 2 {
+        c = 0;
+        while c < PAX_NCPU && n < w fuel PAX_NCPU {
+            if pax_bit(m, c) == 1 && pax_bit(s, c) == 0 && pax_bit(pk, c) == 1 && pax_first(c) == 1 - pass {
+                pax_cpu[n] = c;
+                n = n + 1;
+            }
+            c = c + 1;
+        }
+        if smt == 0 {
+            break;
+        }
+        pass = pass + 1;
+    }
+    if n == 0 {
+        return w;
+    }
+    pax_cmask(m, s, n);
+    // the roots verifier (TL_PARX_D) needs a core of its own: when the
+    // workers took every other one, the last worker's goes to it, from three
+    // workers on (the workers but one run a few percent of the records; the
+    // roots are a third of the committer's time)
+    if pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_free() == 0 {
+        n = n - 1;
+        pax_cmask(m, s, n);
+    }
+    pax_pin = 1;
+    return n;
+}
+
+// pax_cm: the allowed CPUs m less the cores of the first n workers (the
+// committer's core s kept).
+fn pax_cmask(m: u64, s: u64, n: u64) -> u64 {
+    let cm = bufaddr(pax_cm);
+    mem_copy(cm, m, 128);
+    let t = bufaddr(pax_tm);
+    let i = 0;
+    while i < n fuel PAX_MAXW {
+        if pax_cpus(pax_cpu[i], bufaddr(pax_st), 30, t) == 0 {
+            pax_zero(t);
+        }
+        pax_set(t, pax_cpu[i]);
+        let j = 0;
+        while j < 128 fuel 128 {
+            store8(cm + j, load8(cm + j) & (255 - (load8(t + j) & (255 - load8(s + j)))));
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 when pax_cm holds a CPU outside the committer's core.
+fn pax_free() -> u64 {
+    let c = 0;
+    while c < PAX_NCPU fuel PAX_NCPU {
+        if pax_bit(bufaddr(pax_cm), c) == 1 && pax_bit(bufaddr(pax_sm), c) == 0 {
+            return 1;
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+// The roots verifier (pid, forked before the workers) onto the CPUs the
+// committer has outside its own core, and the committer then onto its core
+// alone (pax_start), so neither takes the other's (placed only).
+fn pax_dpin(pid: u64) -> u64 {
+    if pax_pin == 0 || pid == 0 || pax_free() == 0 {
+        return 0;
+    }
+    let d = bufaddr(pax_dm);
+    let o = bufaddr(pax_co);
+    let j = 0;
+    while j < 128 fuel 128 {
+        store8(d + j, load8(bufaddr(pax_cm) + j) & (255 - load8(bufaddr(pax_sm) + j)));
+        store8(o + j, load8(bufaddr(pax_cm) + j) & load8(bufaddr(pax_sm) + j));
+        j = j + 1;
+    }
+    syscall6(203, pid, 128, d, 0, 0, 0);
+    pax_dp = 1;
+    return 0;
+}
+
+// This process onto mask m.
+fn pax_affine(m: u64) -> u64 {
+    syscall6(203, 0, 128, m, 0, 0, 0);
+    return 0;
+}
+
+// Worker w onto its CPU.
+fn pax_pinw(w: u64) -> u64 {
+    if pax_pin == 0 {
+        return 0;
+    }
+    let t = bufaddr(pax_tm);
+    pax_zero(t);
+    pax_set(t, pax_cpu[w]);
+    pax_affine(t);
+    return 0;
+}
+
+// A worker's wait, step i: a yield for the first 64 steps, then 50 us asleep.
+fn pax_nap(i: u64) -> u64 {
+    if i < 64 {
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    store64(bufaddr(pax_ts), 0);
+    store64(bufaddr(pax_ts) + 8, 50000);
+    syscall6(35, bufaddr(pax_ts), 0, 0, 0, 0, 0);
+    return 0;
 }
 
 fn pax_init() -> u64 {
@@ -127,6 +424,9 @@ fn pax_init() -> u64 {
     let w = imp_px_getenv(b, n, bufaddr(pax_k1), 8, 0);
     pax_win = imp_px_getenv(b, n, bufaddr(pax_k2), 12, 1024);
     imp_pa_wait = imp_px_getenv(b, n, bufaddr(pax_k3), 13, 0);
+    let pin = imp_px_getenv(b, n, bufaddr(pax_k4), 12, 1);
+    let smt = imp_px_getenv(b, n, bufaddr(pax_k5), 12, 0);
+    pax_d = imp_px_getenv(b, n, bufaddr(pax_k6), 10, 1);
     if pax_win == 0 {
         pax_win = 1;
     }
@@ -139,6 +439,9 @@ fn pax_init() -> u64 {
     if w == 0 || state_par_settle() != 0 {
         return 0;                // (the workers need the full state)
     }
+    if pin != 0 {
+        w = pax_place(w, smt);
+    }
     let m = pax_shm(PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG);
     let s = pax_shm(2 * PAX_SSZ);
     let l = pax_shm(2 * PAX_LOGCAP);
@@ -150,6 +453,37 @@ fn pax_init() -> u64 {
     pax_lgm = l;
     pax_w = w;
     return 0;
+}
+
+// 1 when TL_PARX runs with the state roots on another core (TL_PARX_D,
+// default 1): drivers/node_follow.tl then starts the D line's verifier
+// before the first window of a replay (Q line) unless a D line did. Only
+// while a core is left beside the committer's and the workers' (placed:
+// a CPU the committer may run on outside its own core; unplaced: two CPUs
+// more than workers), since a verifier that takes a worker's core costs
+// more than it saves.
+fn pax_droots() -> u64 {
+    if pax_w == 0 || pax_d == 0 {
+        return 0;
+    }
+    if pax_pin == 1 {
+        return pax_free();
+    }
+    let m = bufaddr(pax_dm);
+    pax_zero(m);
+    if slt(syscall6(204, 0, 128, m, 0, 0, 0), 1) == 1 {
+        return 0;
+    }
+    let na = 0;
+    let c = 0;
+    while c < PAX_NCPU fuel PAX_NCPU {
+        na = na + pax_bit(m, c);
+        c = c + 1;
+    }
+    if na < pax_w + 2 {
+        return 0;
+    }
+    return 1;
 }
 
 // Workers (0: off), the most blocks a window takes, the slots the driver
@@ -244,6 +578,7 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
         while w < pax_w fuel PAX_MAXW {
             let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
             if pid == 0 {
+                pax_pinw(w);
                 pax_worker(w, ng);
             }
             if slt(pid, 0) == 1 {
@@ -255,6 +590,11 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
         pax_live = w;
         imp_px_nk = w;
         pax_forks = pax_forks + 1;
+        if pax_dp == 1 {
+            pax_affine(bufaddr(pax_co));
+        } else if pax_pin == 1 {
+            pax_affine(bufaddr(pax_cm));
+        }
         if w < pax_w {
             pax_stop();
             return 0;
@@ -457,9 +797,11 @@ fn pax_worker(w: u64, g0: u64) -> u64 {
     while 1 == 1 fuel 18446744073709551615 {
         n_out = 0;
         let cur = load64(pax_tab + PAX_GEN);
+        let i = 0;
         while cur < g fuel 18446744073709551615 {
             pax_quit();
-            syscall6(24, 0, 0, 0, 0, 0, 0);
+            pax_nap(i);
+            i = i + 1;
             cur = load64(pax_tab + PAX_GEN);
         }
         if cur == g {
@@ -503,6 +845,7 @@ fn pax_follow(g: u64) -> u64 {
     let lb = pax_lgm + p * PAX_LOGCAP;
     let off = 0;
     let begun = 0;
+    let i = 0;
     while 1 == 1 fuel 18446744073709551615 {
         let fin = 0;
         if load64(pax_tab + PAX_FIN) + 1 >= g + 1 {
@@ -515,11 +858,13 @@ fn pax_follow(g: u64) -> u64 {
                 begun = 1;
             }
             off = pax_apply(lb, off, n);
+            i = 0;
         } else if fin == 1 {
             break;
         } else {
             pax_quit();
-            syscall6(24, 0, 0, 0, 0, 0, 0);
+            pax_nap(i);
+            i = i + 1;
         }
     }
     state_par_settle();
@@ -602,6 +947,7 @@ fn pax_child(w: u64, cnt: u64) -> u64 {
 // moved past the window.
 fn pax_bar(s: u64) -> u64 {
     let v = 0;
+    let i = 0;
     while v < pax_w fuel 18446744073709551615 {
         if load64(pax_tab + 8 * v) >= ((pax_gen << 24) | s) {
             v = v + 1;
@@ -610,7 +956,8 @@ fn pax_bar(s: u64) -> u64 {
                 return 0;
             }
             pax_quit();
-            syscall6(24, 0, 0, 0, 0, 0, 0);
+            pax_nap(i);
+            i = i + 1;
         }
     }
     return 1;
@@ -743,6 +1090,8 @@ fn pax_summary() -> u64 {
     put_num(imp_px_tl);
     imp_px_put(s + 93, 12);
     put_num(pax_forks);
+    imp_px_put(s + 105, 14);
+    put_num(pax_w);
     return 0;
 }
 

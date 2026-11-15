@@ -53,6 +53,9 @@
 #      SPEC ("P <n>": 2 speculative builds in a forked child, the default;
 #      1 between messages on the validator's thread; 0 none), BUILD_MS
 #      ("K <ms>": the build deadline, default 300; selection a third),
+#      BLOCK_MS ("T <ms>": the block cadence, a proposal no sooner than its
+#      parent's timestamp plus this, as tempo's target block time; default
+#      550, 0 at once),
 #      DEVP2P (1: "D" lines, so the validator speaks devp2p eth/68 to tempo
 #      nodes: its node key is the slot's enode.key (created when missing),
 #      it listens on the slot's execution p2p port (consensus port + 1, the
@@ -176,6 +179,9 @@ if [ -n "${SPEC:-}" ]; then
 fi
 if [ -n "${BUILD_MS:-}" ]; then
   { echo "K $BUILD_MS"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
+fi
+if [ -n "${BLOCK_MS:-}" ]; then
+  { echo "T $BLOCK_MS"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
 fi
 if [ -n "${RECW:-}" ]; then
   { echo "W $RECW"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"

@@ -7,6 +7,9 @@ var ta_shipped: u64;
 var ta_checked: u64;
 var ta_bad: u64;
 var ta_first_bad: u64;
+var ta_pid: u64;
+var ta_rq_root: u64;
+var ta_rq_bloom: u64;
 
 @trusted("stub: a follower build without the full state refuses an A line and halts (exit 8)") fn ta_start() -> u64 {
     exit(8);

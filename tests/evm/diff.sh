@@ -18,9 +18,9 @@
 #   FEES=1              Tempo-fork fee settlement: keep fees (statedump proto
 #       FORK fee / diffgen ... fee), add tests/evm/genesis/tempo_fee.txt (pathUSD,
 #       fee manager, TIP-403, DEX, nonce manager) to every Tempo-fork case, and
-#       run the tl0 side built with node2's handler.tl and node precompiles
+#       run the tl0 side built with the node's handler.tl and node precompiles
 #       (drivers/diff_fee.tl) instead of tempo_iface_stub.tl
-#   NODE=dir            node2 worktree for FEES=1 (default ../node2)
+#   NODE=dir            tree whose node FEES=1 builds with (default this one)
 #   EVMTESTS=dir        holding GeneralStateTests/ (run.sh fetches it for "all")
 set -euo pipefail
 

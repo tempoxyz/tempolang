@@ -23,20 +23,30 @@
 // (ta_checked, ta_bad, ta_first_bad). At the first bad root the verifier
 // stops; the executor ignores SIGPIPE, so its later writes just fail.
 //
-// Message per block: number u64, accounts u64, slots u64, 0 u64, header
-// state root 32; per account: address 32 (zero padded), exists u64, nonce
-// u64, balance 32, code hash 32, config commitment 32; per slot: address 32,
-// slot 32, value 32.
+// Message per block: number u64, accounts u64, slots u64, receipts bytes
+// u64 (0: none), header state root 32; per account: address 32 (zero
+// padded), exists u64, nonce u64, balance 32, code hash 32, config
+// commitment 32; per slot: address 32, slot 32, value 32; then, with the
+// receipts staged (node/import.tl imp_rq), the header's receipts root 32
+// and logs bloom 256, the count u64, 0 u64, and node/import.tl's entries.
+// The verifier checks the receipts after the block's state root: their trie
+// root and the OR of their blooms (imp_rq_roots) against the header's, so
+// the executor neither hashes nor blooms a receipt either.
 // ta_canary (tests only): 1 flips a bit of a record in the message (the
 // last slot value, or else the first account's balance, of the first block
 // from the 5th shipped on that wrote any), 2 a bit of the 5th block's header
-// root; the verifier must report either as a bad root.
+// root, 3 of its receipts root, 4 of its bloom; the verifier must report
+// each as a bad block (bad 1 the state root, 2 the receipts root, 3 the
+// bloom).
 
 const TA_HDR = 64;
 const TA_ACC = 144;
 const TA_SLOT = 96;
 const TA_CAP = 268435456;     // buffer (virtual; touched as used)
 const TA_FLUSH = 262144;      // executor: write once this much is buffered
+const TA_RQH = 304;           // receipts section head: receipts root, bloom, count, 0
+var ta_rq_root: u64;          // executor, before ta_ship: the block header's receipts root
+var ta_rq_bloom: u64;         // and its logs bloom (with node/import.tl imp_rq_on)
 
 var ta_on: u64;
 var ta_canary: u64;
@@ -88,11 +98,12 @@ var ta_tmp: u64;
         let num = load64(ta_buf);
         let na = load64(ta_buf + 8);
         let ns = load64(ta_buf + 16);
+        let rq = load64(ta_buf + 24);
         st_cp32(want, ta_buf + 32);
-        if na > TA_CAP / TA_ACC || ns > TA_CAP / TA_SLOT || TA_ACC * na + TA_SLOT * ns > TA_CAP {
+        if na > TA_CAP / TA_ACC || ns > TA_CAP / TA_SLOT || rq > TA_CAP || TA_ACC * na + TA_SLOT * ns + rq > TA_CAP || (rq != 0 && rq < TA_RQH) {
             exit(46);
         }
-        if ta_read_all(ta_fd, ta_buf, TA_ACC * na + TA_SLOT * ns) == 1 {
+        if ta_read_all(ta_fd, ta_buf, TA_ACC * na + TA_SLOT * ns + rq) == 1 {
             exit(46);
         }
         let p = ta_buf;
@@ -122,6 +133,21 @@ var ta_tmp: u64;
             store64(ta_shm + 16, num);
             exit(45);
         }
+        if rq != 0 {
+            // the receipts (bad 2: their root, 3: the bloom), checked
+            // after the state root so a bad one counts its block unchecked
+            let bl = ta_tmp + 128;
+            if imp_rq_roots(p + TA_RQH, load64(p + 288), root, bl) != 0 || st_eq(root, p, 32) == 0 {
+                store64(ta_shm + 8, 2);
+                store64(ta_shm + 16, num);
+                exit(45);
+            }
+            if st_eq(bl, p + 32, 256) == 0 {
+                store64(ta_shm + 8, 3);
+                store64(ta_shm + 16, num);
+                exit(45);
+            }
+        }
         store64(ta_shm, load64(ta_shm) + 1);
     }
     exit(0);
@@ -136,7 +162,7 @@ var ta_tmp: u64;
     }
     if ta_buf == 0 {
         ta_buf = mmap(TA_CAP);
-        ta_tmp = arena_alloc(128);
+        ta_tmp = arena_alloc(384);
         // MAP_SHARED | MAP_ANONYMOUS
         let m = syscall6(9, 0, 4096, 3, 0x21, wsub(0, 1), 0);
         if slt(m, 0) == 1 {
@@ -193,9 +219,16 @@ var ta_tmp: u64;
 }
 
 // After a committed block (executor): its dirty records to the verifier,
-// with the header's state root root32; clears the dirty lists.
+// with the header's state root root32, and its staged receipts with
+// ta_rq_root and ta_rq_bloom; clears the dirty lists and the staging.
 @trusted("raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP") fn ta_ship(num: u64, root32: u64) -> u64 {
-    let need = TA_HDR + TA_ACC * st_dan + TA_SLOT * st_dsn;
+    // the block's staged receipts (node/import.tl imp_rq_on): the header's
+    // receipts root and bloom, the count, the entries
+    let rq = 0;
+    if imp_rq_on == 1 {
+        rq = TA_RQH + imp_rq_n;
+    }
+    let need = TA_HDR + TA_ACC * st_dan + TA_SLOT * st_dsn + rq;
     if need > TA_CAP {
         exit(83);
     }
@@ -206,7 +239,7 @@ var ta_tmp: u64;
     store64(h, num);
     store64(h + 8, st_dan);
     store64(h + 16, st_dsn);
-    store64(h + 24, 0);
+    store64(h + 24, rq);
     st_cp32(h + 32, root32);
     let p = h + TA_HDR;
     let i = 0;
@@ -244,6 +277,22 @@ var ta_tmp: u64;
             store8(h + TA_HDR + 79, load8(h + TA_HDR + 79) ^ 1);
         }
     }
+    if rq != 0 {
+        st_cp32(p, ta_rq_root);
+        mem_copy(p + 32, ta_rq_bloom, 256);
+        store64(p + 288, imp_rq_cnt);
+        store64(p + 296, 0);
+        mem_copy(p + TA_RQH, imp_rq_buf, imp_rq_n);
+        if ta_canary == 3 && ta_shipped == 5 {
+            store8(p, load8(p) ^ 1);
+        }
+        if ta_canary == 4 && ta_shipped == 5 {
+            store8(p + 33, load8(p + 33) ^ 1);
+        }
+        p = p + rq;
+        imp_rq_n = 0;
+        imp_rq_cnt = 0;
+    }
     st_dan = 0;
     st_dsn = 0;
     ta_n = p - ta_buf;
@@ -268,6 +317,7 @@ var ta_tmp: u64;
         r = syscall6(61, ta_pid, st, 0, 0, 0, 0);
     }
     ta_on = 0;
+    imp_rq = 0;
     ta_checked = load64(ta_shm);
     ta_bad = load64(ta_shm + 8);
     ta_first_bad = load64(ta_shm + 16);

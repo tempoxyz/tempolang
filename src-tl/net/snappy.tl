@@ -18,20 +18,31 @@
 // all four).
 
 const SN_HBITS = 14;
+// The decoder's input: the old loop's fuel, one byte or more an iteration.
+const SN_DMAX = 1099511627776;
+// The encoder's input: its old varint loop ran out of fuel (trapped) past it.
+const SN_EMAX = 34359738367;
+// sn_max's argument: 32 + n + n / 6 stays far from 2^64.
+const SN_MMAX = 1152921504606846976;
 var sn_tab: [u64; 16384];
 var sn_hlen: u64;
 
 fn sn_max(n: u64) -> u64 {
+    if n > SN_MMAX {
+        // no buffer comes near it (the sum below overflows only past 2^63)
+        rt_fatal(70);
+        return 0;
+    }
     return 32 + n + n / 6;
 }
 
 // The varint at src[0..n]: value in sn_v, its byte count returned (0 bad).
-var sn_v: u64;
+@range(4294967295) var sn_v: u64;
 fn sn_varint(src: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < n && i < 5 fuel 5 {
-        let b = load8(src + i);
+        let b = mem_ld8(src, n, i);
         v = v | ((b & 127) << (7 * i));
         i = i + 1;
         if b < 128 {
@@ -52,7 +63,34 @@ fn sn_len(src: u64, n: u64) -> u64 {
     return sn_v;
 }
 
+// ln bytes from the span (s, sn) at si to the span (d, dn) at di, both
+// inside their spans (the callers checked); byte at a time from the front,
+// so a copy within one buffer whose source is behind repeats the pattern.
+fn sn_move(d: u64, dn: u64, di: u64, s: u64, sn: u64, si: u64, ln: u64) -> u64 {
+    if ln > 4294967296 {
+        // the old copy loops ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
+    if di > dn || si > sn || ln > dn - di || ln > sn - si {
+        // the callers' checks keep both ranges inside their spans
+        rt_fatal(70);
+        return 0;
+    }
+    let dp = mem_at(d, dn, di);
+    let sp = mem_at(s, sn, si);
+    let k = 0;
+    while k < ln fuel 4294967296 {
+        mem_st8(dp, ln, k, mem_ld8(sp, ln, k) & 255);
+        k = k + 1;
+    }
+    return 0;
+}
+
 fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
+    if n > SN_DMAX {
+        return U64_ALL;
+    }
     let h = sn_varint(src, n);
     if h == 0 || sn_v > cap {
         return U64_ALL;
@@ -60,8 +98,11 @@ fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
     let total = sn_v;
     let i = h;
     let o = 0;
-    while i < n fuel 1099511627776 {
-        let t = load8(src + i);
+    // it counts iterations; each takes a byte or more, so it < n always
+    let it = 0;
+    while i < n && it < SN_DMAX fuel 1099511627776 {
+        it = it + 1;
+        let t = mem_ld8(src, n, i) & 255;
         i = i + 1;
         let kind = t & 3;
         if kind == 0 {
@@ -73,23 +114,24 @@ fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
                 }
                 ln = 0;
                 let k = 0;
-                while k < nb fuel 4 {
-                    ln = ln | (load8(src + i + k) << (8 * k));
+                while k < nb && k < 4 fuel 4 {
+                    ln = ln | (sn_byte(src, n, i + k) << (8 * k));
                     k = k + 1;
+                }
+                if ln > 4294967295 {
+                    // four bytes hold no more
+                    return U64_ALL;
                 }
                 ln = ln + 1;
                 i = i + nb;
             }
-            if i + ln > n || o + ln > total {
+            let no = sn_add(o, ln);
+            if sn_add(i, ln) > n || no > total {
                 return U64_ALL;
             }
-            let k = 0;
-            while k < ln fuel 4294967296 {
-                store8(dst + o + k, load8(src + i + k));
-                k = k + 1;
-            }
-            i = i + ln;
-            o = o + ln;
+            sn_move(dst, total, o, src, n, i, ln);
+            i = sn_add(i, ln);
+            o = no;
         } else {
             let ln = 0;
             let off = 0;
@@ -98,34 +140,31 @@ fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
                     return U64_ALL;
                 }
                 ln = 4 + ((t >> 2) & 7);
-                off = ((t >> 5) << 8) | load8(src + i);
+                off = ((t >> 5) << 8) | sn_byte(src, n, i);
                 i = i + 1;
             } else {
                 if kind == 2 {
                     if i + 2 > n {
                         return U64_ALL;
                     }
-                    off = load8(src + i) | (load8(src + i + 1) << 8);
+                    off = sn_byte(src, n, i) | (sn_byte(src, n, i + 1) << 8);
                     i = i + 2;
                 } else {
                     if i + 4 > n {
                         return U64_ALL;
                     }
-                    off = load8(src + i) | (load8(src + i + 1) << 8) | (load8(src + i + 2) << 16) | (load8(src + i + 3) << 24);
+                    off = sn_byte(src, n, i) | (sn_byte(src, n, i + 1) << 8) | (sn_byte(src, n, i + 2) << 16) | (sn_byte(src, n, i + 3) << 24);
                     i = i + 4;
                 }
                 ln = (t >> 2) + 1;
             }
-            if off == 0 || off > o || o + ln > total {
+            let no = sn_add(o, ln);
+            if off == 0 || off > o || no > total {
                 return U64_ALL;
             }
             // byte at a time: an overlapping copy repeats the pattern
-            let k = 0;
-            while k < ln fuel 64 {
-                store8(dst + o + k, load8(dst + o + k - off));
-                k = k + 1;
-            }
-            o = o + ln;
+            sn_move(dst, total, o, dst, total, o - off, ln);
+            o = no;
         }
     }
     if o != total {
@@ -134,63 +173,110 @@ fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
     return total;
 }
 
-fn sn_lit(src: u64, s: u64, e: u64, dst: u64, o: u64) -> u64 {
+// a + b (halts on overflow, as the old trap did).
+fn sn_add(a: u64, b: u64) -> u64 {
+    let s = wadd(a, b);
+    if s < a {
+        rt_fatal(70);
+        return 0;
+    }
+    return s;
+}
+
+// Byte p of the span (src, n); the callers checked p < n.
+fn sn_byte(src: u64, n: u64, p: u64) -> u64 {
+    if p >= n {
+        return 0;
+    }
+    return mem_ld8(src, n, p) & 255;
+}
+
+// The literal src[s..e) at dst[o..), its tag and length first.
+fn sn_lit(src: u64, n: u64, s: u64, e: u64, dst: u64, m: u64, o: u64) -> u64 {
     if e == s {
         return o;
     }
-    let ln = e - s - 1;
+    let all = sn_sub(e, s);
+    let ln = sn_sub(all, 1);
     if ln < 60 {
-        store8(dst + o, ln << 2);
-        o = o + 1;
+        o = sn_put(dst, m, o, ln << 2);
     } else {
         let nb = 1;
-        while (ln >> (8 * nb)) != 0 fuel 3 {
+        while nb < 4 && (ln >> (8 * nb)) != 0 fuel 4 {
             nb = nb + 1;
         }
-        store8(dst + o, (59 + nb) << 2);
-        o = o + 1;
+        if (ln >> (8 * nb)) != 0 {
+            // the old loop ran out of fuel (trapped) on a literal of 2^32 bytes
+            rt_fatal(70);
+            return 0;
+        }
+        o = sn_put(dst, m, o, (59 + nb) << 2);
         let k = 0;
         while k < nb fuel 4 {
-            store8(dst + o, (ln >> (8 * k)) & 255);
-            o = o + 1;
+            o = sn_put(dst, m, o, (ln >> (8 * k)) & 255);
             k = k + 1;
         }
     }
-    let k = 0;
-    while k < e - s fuel 4294967296 {
-        store8(dst + o + k, load8(src + s + k));
-        k = k + 1;
-    }
-    return o + e - s;
+    sn_move(dst, m, o, src, n, s, all);
+    return sn_add(o, all);
 }
 
 // One copy element of 4..64 bytes at offset off (< 65536).
-fn sn_copy(dst: u64, o: u64, off: u64, ln: u64) -> u64 {
-    if ln <= 11 && off < 2048 {
-        store8(dst + o, 1 | ((ln - 4) << 2) | ((off >> 8) << 5));
-        store8(dst + o + 1, off & 255);
-        return o + 2;
+fn sn_copy(dst: u64, m: u64, o: u64, off: u64, ln: u64) -> u64 {
+    if ln < 4 || ln > 64 || off >= 65536 {
+        // the encoder never makes such a copy
+        rt_fatal(70);
+        return 0;
     }
-    store8(dst + o, 2 | ((ln - 1) << 2));
-    store8(dst + o + 1, off & 255);
-    store8(dst + o + 2, off >> 8);
-    return o + 3;
+    if ln <= 11 && off < 2048 {
+        o = sn_put(dst, m, o, 1 | ((ln - 4) << 2) | ((off >> 8) << 5));
+        return sn_put(dst, m, o, off & 255);
+    }
+    o = sn_put(dst, m, o, 2 | ((ln - 1) << 2));
+    o = sn_put(dst, m, o, off & 255);
+    return sn_put(dst, m, o, off >> 8);
 }
 
-fn sn_ld32(a: u64) -> u64 {
-    return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
+// The byte v at dst[o] of the span (dst, m), o + 1 returned; sn_max sized
+// the span for every element the encoder writes.
+@pre(v <= 255) fn sn_put(dst: u64, m: u64, o: u64, v: u64) -> u64 {
+    if o >= m {
+        rt_fatal(70);
+        return 0;
+    }
+    mem_st8(dst, m, o, v);
+    return o + 1;
+}
+
+// a - b, b <= a (the callers keep it so).
+fn sn_sub(a: u64, b: u64) -> u64 {
+    if b > a {
+        rt_fatal(70);
+        return 0;
+    }
+    return wsub(a, b);
+}
+
+// The little-endian word at src[p..p+4), p + 4 <= n.
+fn sn_ld32(src: u64, n: u64, p: u64) -> u64 {
+    return sn_byte(src, n, p) | (sn_byte(src, n, sn_add(p, 1)) << 8) | (sn_byte(src, n, sn_add(p, 2)) << 16) | (sn_byte(src, n, sn_add(p, 3)) << 24);
 }
 
 fn sn_encode(src: u64, n: u64, dst: u64) -> u64 {
+    if n > SN_EMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let m = sn_max(n);
     let o = 0;
     let v = n;
-    while v >= 128 fuel 5 {
-        store8(dst + o, (v & 127) | 128);
-        o = o + 1;
+    let k = 0;
+    while v >= 128 && k < 5 fuel 5 {
+        o = sn_put(dst, m, o, (v & 127) | 128);
         v = v >> 7;
+        k = k + 1;
     }
-    store8(dst + o, v);
-    o = o + 1;
+    o = sn_put(dst, m, o, v & 127);
     let i = 0;
     while i < 16384 fuel 16384 {
         sn_tab[i] = 0;
@@ -198,41 +284,46 @@ fn sn_encode(src: u64, n: u64, dst: u64) -> u64 {
     }
     let lit = 0;
     i = 0;
-    while i + 4 <= n fuel 1099511627776 {
-        let w = sn_ld32(src + i);
+    // it counts iterations; each moves i on, so it <= i < n always
+    let it = 0;
+    while sn_add(i, 4) <= n && it < SN_EMAX fuel 1099511627776 {
+        it = it + 1;
+        let w = sn_ld32(src, n, i);
         let hs = ((w * 0x1e35a7bd) & 4294967295) >> (32 - SN_HBITS);
         let cand = sn_tab[hs];
-        sn_tab[hs] = i + 1;
-        let m = 0;
-        if cand != 0 && i - (cand - 1) < 65536 {
-            let c = cand - 1;
-            if sn_ld32(src + c) == w {
-                m = 4;
-                while i + m < n && load8(src + c + m) == load8(src + i + m) fuel 1099511627776 {
-                    m = m + 1;
+        sn_tab[hs] = sn_add(i, 1);
+        let m4 = 0;
+        // c = cand - 1, a position before i (sn_tab holds positions + 1)
+        let c = wsub(cand, 1);
+        if cand != 0 && c < i && wsub(i, c) < 65536 {
+            if sn_ld32(src, n, c) == w {
+                m4 = 4;
+                while m4 < SN_EMAX && sn_add(i, m4) < n && sn_byte(src, n, sn_add(c, m4)) == sn_byte(src, n, sn_add(i, m4)) fuel 1099511627776 {
+                    m4 = m4 + 1;
                 }
-                o = sn_lit(src, lit, i, dst, o);
-                let off = i - c;
-                let left = m;
-                while left > 0 fuel 1099511627776 {
+                o = sn_lit(src, n, lit, i, dst, m, o);
+                let off = wsub(i, c);
+                let left = m4;
+                let ic = 0;
+                while left > 0 && ic < SN_EMAX fuel 1099511627776 {
+                    ic = ic + 1;
                     let ln = left;
-                    if ln > 64 {
+                    if left > 64 {
                         ln = 64;
                         if left - 64 < 4 {
                             ln = 60;
                         }
                     }
-                    o = sn_copy(dst, o, off, ln);
-                    left = left - ln;
+                    o = sn_copy(dst, m, o, off, ln);
+                    left = sn_sub(left, ln);
                 }
-                i = i + m;
+                i = sn_add(i, m4);
                 lit = i;
             }
         }
-        if m == 0 {
-            i = i + 1;
+        if m4 == 0 {
+            i = sn_add(i, 1);
         }
     }
-    return sn_lit(src, lit, n, dst, o);
+    return sn_lit(src, n, lit, n, dst, m, o);
 }
-@legacy;

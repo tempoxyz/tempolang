@@ -156,71 +156,43 @@ fn pf_mul(a: u64, b: u64) -> u64 {
 // Calls into files the checker does not prove yet (net/devp2p.tl,
 // net/rlpx.tl, net/sock.tl, net/forkid.tl, rlp.tl's writers) and the raw
 // leaves of this tool (argv, exit, arena allocation): each is one call.
-@trusted("call into net/devp2p.tl: frames and sends message id (n bytes at m) on the session") fn pf_send(id: u64, m: u64, n: u64) -> u64 {
+fn pf_send(id: u64, m: u64, n: u64) -> u64 {
     return dp_send(pf_c, pf_fd, id, m, n);
 }
 
-@trusted("call into net/devp2p.tl: the next message of the session into dp_id/dp_msg/dp_n, waiting up to ms") fn pf_recv(ms: u64) -> u64 {
+fn pf_recv(ms: u64) -> u64 {
     return dp_recv(pf_c, pf_fd, ms);
 }
 
-@trusted("call into net/devp2p.tl: the RLPx handshake of the session, its nonce at rnd") fn pf_handshake(rnd: u64) -> u64 {
+fn pf_handshake(rnd: u64) -> u64 {
     return dp_dial(pf_c, pf_fd, rnd);
 }
 
-@trusted("call into net/devp2p.tl: our Hello into b, its length") fn pf_hello(b: u64) -> u64 {
+fn pf_hello(b: u64) -> u64 {
     return dp_hello_tempo(b, pf_c + RX_PUB);
 }
 
-@trusted("call into net/devp2p.tl: reads the received Hello") fn pf_read_hello() -> u64 {
+fn pf_read_hello() -> u64 {
     return dp_read_hello(dp_msg, dp_n);
 }
 
-@trusted("call into net/devp2p.tl: our Status into b, its length") fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
+fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
     return dp_status(b, pf_net, bufaddr(pf_gen), bufaddr(pf_gen), fh, fnx);
 }
 
-@trusted("call into net/devp2p.tl: reads the received Status") fn pf_read_status() -> u64 {
+fn pf_read_status() -> u64 {
     return dp_read_status(dp_msg, dp_n);
 }
 
-@trusted("call into net/rlpx.tl: a session from our keys (512 bytes at keys) to the peer's 64-byte key at rpub") fn pf_session(keys: u64, rpub: u64) -> u64 {
+fn pf_session(keys: u64, rpub: u64) -> u64 {
     let c = rx_new(keys, rpub);
     rx_set_eph(c, keys + 32, keys + 64);
     return c;
 }
 
-@trusted("raw store of the rlpx session's snappy flag") fn pf_snappy_on() -> u64 {
-    store64(pf_c + RX_SNAPPY, 1);
+fn pf_snappy_on() -> u64 {
+    rx_st(pf_c, RX_SNAPPY, 1);
     return 0;
-}
-
-@trusted("call into net/sock.tl: a TCP connection, its fd or U64_ALL") fn pf_connect(ip: u64, port: u64) -> u64 {
-    return sk_connect(ip, port);
-}
-
-@trusted("call into net/sock.tl: n random bytes at b") fn pf_random(b: u64, n: u64) -> u64 {
-    return sk_random(b, n);
-}
-
-@trusted("call into net/sock.tl: sleeps ms") fn pf_sleep(ms: u64) -> u64 {
-    return sk_sleep_ms(ms);
-}
-
-@trusted("call into net/forkid.tl: a fork at time v") fn pf_fork_time(v: u64) -> u64 {
-    return fi_add_time(v);
-}
-
-@trusted("call into net/forkid.tl: a fork at block v") fn pf_fork_block(v: u64) -> u64 {
-    return fi_add_block(v);
-}
-
-@trusted("call into net/forkid.tl: our fork hash at time secs (fi_next its next fork)") fn pf_fork_hash(secs: u64) -> u64 {
-    return fi_compute(bufaddr(pf_gen), 0, 0, secs);
-}
-
-@trusted("call into net/forkid.tl: checks the peer's fork id") fn pf_fork_check(secs: u64) -> u64 {
-    return fi_validate(bufaddr(pf_gen), 0, 0, secs, dp_fhash, dp_fnext);
 }
 
 @trusted("call into rlp.tl's writer: v at out, its length") fn pf_put_u64(out: u64, v: u64) -> u64 {
@@ -468,9 +440,9 @@ fn pf_forks() -> u64 {
         }
         i = pf_inc(i);
         if kind == 't' {
-            pf_fork_time(v);
+            fi_add_time(v);
         } else {
-            pf_fork_block(v);
+            fi_add_block(v);
         }
         c = c + 1;
     }
@@ -649,11 +621,11 @@ fn pf_status_in() -> u64 {
 // Dial peer i: handshake, Hello, Status. 0 when live.
 @pre(i < PF_MAXP) fn pf_dial(i: u64, keys: u64) -> u64 {
     pf_n_dial = pf_inc(pf_n_dial);
-    pf_fd = pf_connect(pf_pip[i], pf_pport[i]);
+    pf_fd = sk_connect(pf_pip[i], pf_pport[i]);
     if pf_fd == U64_ALL {
         return 1;
     }
-    pf_random(keys, 512);
+    sk_random(keys, 512);
     mem_st8(keys, 512, 0, mem_ld8(keys, 512, 0) & 127);
     mem_st8(keys, 512, 32, mem_ld8(keys, 512, 32) & 127);
     mem_st8(keys, 512, 96, mem_ld8(keys, 512, 96) & 127);
@@ -687,7 +659,7 @@ fn pf_status_in() -> u64 {
         pf_cp(bufaddr(pf_gen), dp_sgen, 32);
         pf_anygen = 0;
     }
-    let fh = pf_fork_hash(now / 1000);
+    let fh = fi_compute(bufaddr(pf_gen), 0, 0, now / 1000);
     let fnx = fi_next;
     n = pf_status_msg(b, fh, fnx);
     if pf_send(0x10, b, n) != 0 {
@@ -700,7 +672,7 @@ fn pf_status_in() -> u64 {
     if (early == 0 && pf_eq(dp_sgen, bufaddr(pf_gen)) == 0) || dp_snet != pf_net {
         return 9;
     }
-    if pf_fork_check(now / 1000) != 0 {
+    if fi_validate(bufaddr(pf_gen), 0, 0, now / 1000, dp_fhash, dp_fnext) != 0 {
         return 10;
     }
     pf_last_ping = now;
@@ -1115,7 +1087,7 @@ fn main() -> u64 {
             let r = pf_dial(pf_cur, keys);
             if r != 0 {
                 pf_drop(pf_add(100, r));
-                pf_sleep(500);
+                sk_sleep_ms(500);
             }
         } else if pf_have_tip == 1 && pf_tip_asked == 0 {
             let r = pf_tip_number();

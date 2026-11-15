@@ -9,10 +9,7 @@ var tt_cb: u64;
 
 fn wl(l3: u64, l2: u64, l1: u64, l0: u64) -> u64 {
     let w = w_new();
-    store64(w, l0);
-    store64(w + 8, l1);
-    store64(w + 16, l2);
-    store64(w + 24, l3);
+    w_store4(w, l0, l1, l2, l3);
     return w;
 }
 
@@ -22,19 +19,19 @@ fn w64(v: u64) -> u64 {
 
 fn chk(id: u64, got: u64, want: u64) -> u64 {
     if got == want {
-        tt_pass = tt_pass + 1;
+        tt_pass = wadd(tt_pass, 1);
         put('o'); put('k'); put(' '); put_num(id); put('\n');
         return 0;
     }
-    tt_fail = tt_fail + 1;
+    tt_fail = wadd(tt_fail, 1);
     put('F'); put('A'); put('I'); put('L'); put(' '); put_num(id);
     put(' '); put_num(got); put(' '); put_num(want); put('\n');
     return 1;
 }
 
-fn bytes(n: u64, b0: u64, b1: u64, b2: u64, b3: u64, b4: u64) -> u64 {
-    let a = arena_alloc(8);
-    store8(a, b0); store8(a + 1, b1); store8(a + 2, b2); store8(a + 3, b3); store8(a + 4, b4);
+@pre(b0 <= 255 && b1 <= 255 && b2 <= 255 && b3 <= 255 && b4 <= 255) fn bytes(n: u64, b0: u64, b1: u64, b2: u64, b3: u64, b4: u64) -> u64 {
+    let a = tz_alloc(8);
+    span_st8(a, 8, 0, b0); span_st8(a, 8, 1, b1); span_st8(a, 8, 2, b2); span_st8(a, 8, 3, b3); span_st8(a, 8, 4, b4);
     return a;
 }
 
@@ -103,16 +100,16 @@ fn sto(addr: u64, key: u64) -> u64 {
 // state, tns_*): deletions reach the node state through state_destroy and
 // the EIP-7610 check asks state_has_storage for never-loaded storage.
 fn tn_a20(w: u64) -> u64 {
-    let b = arena_alloc(32);
+    let b = tz_alloc(32);
     w_to_be(b, 0, w);
     return b + 12;
 }
 
 fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
     let a = tn_a20(w);
-    let b = arena_alloc(32);
+    let b = tz_alloc(32);
     w_to_be(b, 0, w64(bal));
-    let ch = arena_alloc(32);
+    let ch = tz_alloc(32);
     keccak256(code, n, ch);
     if n != 0 {
         state_set_code(a, code, n);
@@ -122,8 +119,8 @@ fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
 }
 
 fn tn_sset(w: u64, key: u64, val: u64) -> u64 {
-    let k = arena_alloc(32);
-    let v = arena_alloc(32);
+    let k = tz_alloc(32);
+    let v = tz_alloc(32);
     w_to_be(k, 0, w64(key));
     w_to_be(v, 0, w64(val));
     state_sstore(tn_a20(w), k, v);
@@ -131,8 +128,8 @@ fn tn_sset(w: u64, key: u64, val: u64) -> u64 {
 }
 
 fn tn_sget(w: u64, key: u64) -> u64 {
-    let k = arena_alloc(32);
-    let v = arena_alloc(32);
+    let k = tz_alloc(32);
+    let v = tz_alloc(32);
     w_to_be(k, 0, w64(key));
     state_sload(tn_a20(w), k, v);
     let o = w_new();
@@ -146,10 +143,14 @@ fn tn_acct(w: u64) -> u64 {
     if e == 0 {
         return 0;
     }
-    let r = tns_a + TNS_AE * (e - 1);
+    if e > TNS_MAXA {
+        return 0;
+    }
+    let r = wadd(tns_a, TNS_AE * (e - 1));
     let o = w_new();
-    w_from_be(o, r + 32, 0, 32);
-    return load64(r + 104) * 1000 + w_low64(o) * 10 + load64(r + 96);
+    w_from_be(o, wadd(r, 32), 0, 32);
+    let q = (TNS_AE / 8) * (e - 1);
+    return wadd(wadd(wmul(span_ld64(tns_a, TNS_MAXA * (TNS_AE / 8), q + 13), 1000), wmul(w_low64(o), 10)), span_ld64(tns_a, TNS_MAXA * (TNS_AE / 8), q + 12));
 }
 
 fn tn_begin() -> u64 {
@@ -165,14 +166,14 @@ fn tn_begin() -> u64 {
 // CREATE address of (w, nonce), computed on a throwaway state.
 fn tn_caddr(w: u64, nonce: u64) -> u64 {
     let d = w_new();
-    ev_create_addr(d, sx_slot(w), nonce);
+    tz_ev_create_addr(d, sx_slot(w), nonce);
     sx_reset();
     return d;
 }
 
 fn tn_c2addr(w: u64, init: u64, n: u64) -> u64 {
     let d = w_new();
-    ev_create2_addr(d, sx_slot(w), w64(0), init, n);
+    tt_ev_create2_addr(d, sx_slot(w), w64(0), init, n);
     sx_reset();
     return d;
 }
@@ -247,14 +248,14 @@ fn tn_vectors() -> u64 {
     chk(1208, tn_acct(ea), 1030);
     chk(1209, tn_sget(ea, 5), 0);
     let se = sx_sfind(0, ei, w64(5), 1);
-    chk(1210, w_low64(sx_ent(se - 1) + 40), 0);
+    chk(1210, tt_sval(se), 0);
     // A zero-value call to an absent address touches it without creating
     // it: no node account, and no destroy for it (only the coinbase's).
     let z = wl(0, 0x2e2e2e2e, 0, 6);
     let d0 = tns_destroys;
     chk(1211, tn_tx(z, 0, 0, 0, 0, 2), 0);
     chk(1212, tn_acct(z), 0);
-    chk(1213, tns_destroys - d0, 1);
+    chk(1213, wsub(tns_destroys, d0), 1);
     chk(1214, tns_eq(tns_dl, tn_a20(tt_cb), 20), 1);
 
     // (13) EIP-7610 through the node state: factory F runs CREATE2(value 0,
@@ -262,12 +263,12 @@ fn tn_vectors() -> u64 {
     // (60 00 60 01 60 00 60 00 f5 60 00 55). Target T has node storage
     // (slot 1 = 1) but no nonce, code or balance, and exec never loaded its
     // slots: the create must collide (result 0, F's nonce still bumps).
-    let fc = arena_alloc(16);
-    store8(fc, 0x60); store8(fc + 1, 0x00); store8(fc + 2, 0x60); store8(fc + 3, 0x01);
-    store8(fc + 4, 0x60); store8(fc + 5, 0x00); store8(fc + 6, 0x60); store8(fc + 7, 0x00);
-    store8(fc + 8, 0xf5); store8(fc + 9, 0x60); store8(fc + 10, 0x00); store8(fc + 11, 0x55);
-    let init = arena_alloc(8);
-    store64(init, 0);
+    let fc = tz_alloc(16);
+    tt_code(fc, 16, 0, 0x60, 0x00, 0x60, 0x01);
+    tt_code(fc, 16, 4, 0x60, 0x00, 0x60, 0x00);
+    tt_code(fc, 16, 8, 0xf5, 0x60, 0x00, 0x55);
+    let init = tz_alloc(8);
+    span_st64(init, 1, 0, 0);
     let f = wl(0, 0xf0f0f0f0, 0, 7);
     tn_begin();
     tn_put(f, 1, 0, fc, 12);
@@ -308,22 +309,21 @@ fn tn_vectors() -> u64 {
     // := 0. T has node slots 1 = 1 and 2 = 7, never loaded before the
     // create (the node's lazy loads, tp_miss_slot). Ref values from
     // oracle/evm-ref over the same code (tests/evm/diffvec.txt).
-    let gi = arena_alloc(24);
-    store8(gi, 0x60); store8(gi + 1, 0x01); store8(gi + 2, 0x54); store8(gi + 3, 0x60);
-    store8(gi + 4, 0x0a); store8(gi + 5, 0x55); store8(gi + 6, 0x60); store8(gi + 7, 0x00);
-    store8(gi + 8, 0x60); store8(gi + 9, 0x02); store8(gi + 10, 0x55);
-    let gc = arena_alloc(40);
-    store8(gc, 0x6a);
+    let gi = tz_alloc(24);
+    tt_code(gi, 24, 0, 0x60, 0x01, 0x54, 0x60);
+    tt_code(gi, 24, 4, 0x0a, 0x55, 0x60, 0x00);
+    tt_code(gi, 24, 8, 0x60, 0x02, 0x55, 0x00);
+    let gc = tz_alloc(40);
+    span_st8(gc, 40, 0, 0x6a);
     let q = 0;
     while q < 11 fuel 11 {
-        store8(gc + 1 + q, load8(gi + q));
+        span_st8(gc, 40, 1 + q, span_ld8(gi, 24, q) & 255);
         q = q + 1;
     }
-    store8(gc + 12, 0x60); store8(gc + 13, 0x00); store8(gc + 14, 0x52);
-    store8(gc + 15, 0x60); store8(gc + 16, 0x00); store8(gc + 17, 0x60); store8(gc + 18, 0x0b);
-    store8(gc + 19, 0x60); store8(gc + 20, 0x15); store8(gc + 21, 0x60); store8(gc + 22, 0x00);
-    store8(gc + 23, 0xf5); store8(gc + 24, 0x60); store8(gc + 25, 0x00); store8(gc + 26, 0x55);
-    store8(gc + 27, 0x00);
+    tt_code(gc, 40, 12, 0x60, 0x00, 0x52, 0x60);
+    tt_code(gc, 40, 16, 0x00, 0x60, 0x0b, 0x60);
+    tt_code(gc, 40, 20, 0x15, 0x60, 0x00, 0xf5);
+    tt_code(gc, 40, 24, 0x60, 0x00, 0x55, 0x00);
     let g = wl(0, 0x6a6a6a6a, 0, 8);
     tn_begin();
     tx_set_tempo(Fork.T0);
@@ -343,7 +343,7 @@ fn tn_vectors() -> u64 {
     // A later tx of the block sees the node's values again.
     let si = acct_get(tg);
     let se1 = sx_sfind(0, si, w64(1), 1);
-    chk(1408, w_low64(sx_ent(se1 - 1) + 40), 1);
+    chk(1408, tt_sval(se1), 1);
     tx_set_tempo(Fork.None);
     gas_set_fork(FORK_OSAKA, Fork.None);
 
@@ -359,9 +359,9 @@ fn tn_vectors() -> u64 {
     tp_miss = 1;
     sx_tx_begin();
     let cai = sx_slot(ca);
-    let cae = sx_sfind(0, cai, w64(5), 1) - 1;
-    chk(1501, w_low64(sx_ent(cae) + 40), 9);
-    sx_sto_write(cae, w64(11));
+    let cae = sx_sfind(0, cai, w64(5), 1);
+    chk(1501, tt_sval(cae), 9);
+    tt_swrite(cae, w64(11));
     sx_tx_end();
     chk(1502, tp_write_back(), IF_OK);
     chk(1503, tn_sget(ca, 5), 11);
@@ -387,7 +387,7 @@ fn tn_vectors() -> u64 {
     tp_miss = 1;
     sx_tx_begin();
     let cai2 = sx_slot(ca);
-    chk(1507, w_low64(sx_ent(sx_sfind(0, cai2, w64(5), 1) - 1) + 40), 11);
+    chk(1507, tt_sval(sx_sfind(0, cai2, w64(5), 1)), 11);
     chk(1508, acct_nonce(cai2), 1);
     sx_tx_end();
     tp_miss = 0;
@@ -403,13 +403,13 @@ fn tn_vectors() -> u64 {
 // First 8 code-hash bytes (big-endian) of the address forks.tl builds.
 fn tfv_hash(pre: u64, nb: u64, lastb: u64) -> u64 {
     let a = fk_addr(pre, nb, lastb);
-    let b = arena_alloc(32);
-    let ch = arena_alloc(32);
+    let b = tz_alloc(32);
+    let ch = tz_alloc(32);
     state_account(a, b, ch);
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        v = (v << 8) | load8(ch + i);
+        v = (v << 8) | span_ld8(ch, 32, i);
         i = i + 1;
     }
     return v;
@@ -418,14 +418,14 @@ fn tfv_hash(pre: u64, nb: u64, lastb: u64) -> u64 {
 // Low 8 bytes of slot 0 of the zone factory.
 fn tfv_slot0() -> u64 {
     let a = fk_addr(0x5af2, 2, 0);
-    let k = arena_alloc(32);
-    let v = arena_alloc(32);
+    let k = tz_alloc(32);
+    let v = tz_alloc(32);
     fk_zero(k, 32);
     state_sload(a, k, v);
     let o = 0;
-    let i = 24;
-    while i < 32 fuel 8 {
-        o = (o << 8) | load8(v + i);
+    let i = 0;
+    while i < 8 fuel 8 {
+        o = (o << 8) | span_ld8(v, 32, 24 + i);
         i = i + 1;
     }
     return o;
@@ -506,7 +506,7 @@ fn tf_vectors() -> u64 {
     // cached copy re-hashes to its cached hash, and a fresh decode of the
     // hex matches the cached bytes.
     let id = 0;
-    let fh = arena_alloc(32);
+    let fh = tz_alloc(32);
     while id < 8 fuel 8 {
         let c = fk_runtime(id);
         let n = zr_len(id);
@@ -515,7 +515,7 @@ fn tf_vectors() -> u64 {
         let same = 1;
         let i = 0;
         while i < n fuel ZR_MAX {
-            if load8(c + i) != fk_hexval(zr_hex(id, 2 * i)) * 16 + fk_hexval(zr_hex(id, 2 * i + 1)) {
+            if span_ld8(c, n, i) != wadd(wmul(fk_hexval(zr_hex(id, wmul(2, i))), 16), fk_hexval(zr_hex(id, wadd(wmul(2, i), 1)))) {
                 same = 0;
             }
             i = i + 1;
@@ -596,9 +596,10 @@ fn main() -> u64 {
     // credit for the pending creation: refund 245000.
     // Code: 6001 6000 55 6000 6001 55.
     setup(FORK_OSAKA, Fork.T7);
-    let c6 = arena_alloc(16);
-    store8(c6, 0x60); store8(c6 + 1, 0x01); store8(c6 + 2, 0x60); store8(c6 + 3, 0x00); store8(c6 + 4, 0x55);
-    store8(c6 + 5, 0x60); store8(c6 + 6, 0x00); store8(c6 + 7, 0x60); store8(c6 + 8, 0x01); store8(c6 + 9, 0x55);
+    let c6 = tz_alloc(16);
+    tt_code(c6, 16, 0, 0x60, 0x01, 0x60, 0x00);
+    tt_code(c6, 16, 4, 0x55, 0x60, 0x00, 0x60);
+    tt_code(c6, 16, 8, 0x01, 0x55, 0, 0);
     mk(c, c6, 10);
     sto_set(acct_get(c), w64(1), w64(5));
     call(c, 0, 0, 1000000, 0);
@@ -606,7 +607,7 @@ fn main() -> u64 {
     chk(211, tz_gas_used, 21000 + 12 + 2100 + 5100 + 100 + 2000 + 245000 + 2100 + 2900 + 100 + 2800 - 245000);
     sto_get(acct_get(cr), c, ow);
     chk(212, w_low64(ow), 0);
-    chk(213, sto(c, 0) * 10 + sto(c, 1), 10);
+    chk(213, wadd(wmul(sto(c, 0), 10), sto(c, 1)), 10);
 
     // (3) 0xef configurable account, instructions.rs:140: code [0xef] at a
     // registered account runs the shim (stub: echo, 500 gas).
@@ -642,44 +643,44 @@ fn main() -> u64 {
     chk(404, tz_next_excess_blob_gas(FORK_CANCUN, 0, 2 * 131072, 100), 0);
 
     // (5) AA per-call access gas, handler.rs:304 step 3. Calls [A, B, B, A].
-    let tg = arena_alloc(32 * 4);
+    let tg = tz_alloc(32 * 4);
     let a = wl(0, 0xaaaa0000, 0, 0);
     let b = wl(0, 0xbbbb0000, 0, 0);
     w_copy(tg, a); w_copy(tg + 32, b); w_copy(tg + 64, b); w_copy(tg + 96, a);
-    let cf = arena_alloc(8);
-    store64(cf, 0);
+    let cf = tz_alloc(8);
+    span_st64(cf, 1, 0, 0);
     setup(FORK_OSAKA, Fork.T13);
-    chk(501, tp_aa_access_gas(tg, cf, 4), 3 * 2600);
+    chk(501, tt_aa_access_gas(tg, cf, 4), 3 * 2600);
     setup(FORK_OSAKA, Fork.T14);
     sx_tx_begin();
-    chk(502, tp_aa_access_gas(tg, cf, 4), 2600 + 100 + 100);
+    chk(502, tt_aa_access_gas(tg, cf, 4), 2600 + 100 + 100);
     sx_warm_acct(sx_slot(b));
-    chk(503, tp_aa_access_gas(tg, cf, 4), 300);
-    store8(cf + 2, 1);               // third call is a CREATE: no access charge
+    chk(503, tt_aa_access_gas(tg, cf, 4), 300);
+    span_st8(cf, 8, 2, 1);               // third call is a CREATE: no access charge
     sx_tx_begin();
-    chk(504, tp_aa_access_gas(tg, cf, 4), 2600 + 100);
+    chk(504, tt_aa_access_gas(tg, cf, 4), 2600 + 100);
     // T14 armed prewarm set (handler.rs:322 prewarm_set): journal warmth of
     // B (a validate_state load) does not count; the list and base
     // precompiles do; one-shot.
-    store8(cf + 2, 0);
+    span_st8(cf, 8, 2, 0);
     sx_tx_begin();
     sx_warm_acct(sx_slot(b));
     tp_pw_reset();
     tp_pw_addw(a);
-    chk(505, tp_aa_access_gas(tg, cf, 4), 2600 + 100 + 100);
-    chk(506, tp_aa_access_gas(tg, cf, 4), 300);
+    chk(505, tt_aa_access_gas(tg, cf, 4), 2600 + 100 + 100);
+    chk(506, tt_aa_access_gas(tg, cf, 4), 300);
     tp_pw_reset();
     tp_pw_addw(b);
-    chk(507, tp_aa_access_gas(tg, cf, 4), 300);
+    chk(507, tt_aa_access_gas(tg, cf, 4), 300);
     w_copy(tg + 32, w64(1));         // [A, ecrecover, B, A]: base precompile is prewarmed
     tp_pw_reset();
-    chk(508, tp_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
+    chk(508, tt_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
     w_copy(tg + 32, w64(256));       // P256VERIFY: in the base set from T1C
     tp_pw_reset();
-    chk(509, tp_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
+    chk(509, tt_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
     setup(FORK_OSAKA, Fork.T13);
     tp_pw_reset();
-    chk(510, tp_aa_access_gas(tg, cf, 4), 3 * 2600);
+    chk(510, tt_aa_access_gas(tg, cf, 4), 3 * 2600);
     chk(511, tp_pw_on, 0);
     w_copy(tg + 32, b);
 
@@ -721,12 +722,12 @@ fn main() -> u64 {
     tps_gas = 100;
     let before = tps_calls;
     call(t20, 0, 0, 100000, 0);
-    chk(701, tps_calls - before, 1);
+    chk(701, wsub(tps_calls, before), 1);
     chk(702, tz_gas_used, 21100);
     setup(FORK_OSAKA, Fork.None);
     before = tps_calls;
     call(t20, 0, 0, 100000, 0);
-    chk(703, tps_calls - before, 0);
+    chk(703, wsub(tps_calls, before), 0);
     chk(704, tz_gas_used, 21000);
     // TIP-1000 intrinsic (handler/config.rs adjust_intrinsic_gas): from T1 a
     // non-AA tx whose sender nonce is 0 pays NEW_ACCOUNT_COST (250000).
@@ -773,8 +774,9 @@ fn main() -> u64 {
     call(w64(5), 0, 0, 100000, 0);
     chk(804, tz_gas_used, 21000 + 500);
     // Code 61 0100 31 50 (BALANCE(0x100)): cold before T1C, warm after.
-    let pb = arena_alloc(8);
-    store8(pb, 0x61); store8(pb + 1, 0x01); store8(pb + 2, 0x00); store8(pb + 3, 0x31); store8(pb + 4, 0x50);
+    let pb = tz_alloc(8);
+    tt_code(pb, 8, 0, 0x61, 0x01, 0x00, 0x31);
+    span_st8(pb, 8, 4, 0x50);
     setup(FORK_OSAKA, Fork.T1B);
     mk(c, pb, 5);
     call(c, 0, 0, 100000, 0);
@@ -788,15 +790,15 @@ fn main() -> u64 {
     call(c, 0, 0, 100000, 0);
     chk(807, tz_gas_used, 21000 + 3 + 100 + 2);
     // Code 73 20c0..01 31 50 (BALANCE(TIP-20 token)): not prewarmed, cold 2600.
-    let pt = arena_alloc(32);
-    store8(pt, 0x73);
-    let q = 1;
-    while q <= 20 fuel 20 {
-        store8(pt + q, 0);
+    let pt = tz_alloc(32);
+    span_st8(pt, 32, 0, 0x73);
+    let q = 0;
+    while q < 20 fuel 20 {
+        span_st8(pt, 32, q + 1, 0);
         q = q + 1;
     }
-    store8(pt + 1, 0x20); store8(pt + 2, 0xc0); store8(pt + 20, 0x01);
-    store8(pt + 21, 0x31); store8(pt + 22, 0x50);
+    span_st8(pt, 32, 1, 0x20); span_st8(pt, 32, 2, 0xc0); span_st8(pt, 32, 20, 0x01);
+    span_st8(pt, 32, 21, 0x31); span_st8(pt, 32, 22, 0x50);
     setup(FORK_OSAKA, Fork.T14);
     mk(c, pt, 23);
     call(c, 0, 0, 100000, 0);
@@ -849,16 +851,16 @@ fn main() -> u64 {
     tx_set(TX_TYPE, w64(0));
     chk(1003, tx_run(), 0);
     let abi = acct_get(ab);
-    chk(1004, acct_live(abi) * 10 + acct_nonce(abi), 11);
+    chk(1004, wadd(wmul(acct_live(abi), 10), acct_nonce(abi)), 11);
 
     // (11) Zone schedule (gas_params.rs apply_zone, TIP-1154): from T14 a
     // zone's cold account access and access-list address pay
     // L1_COMMITMENT_READ_GAS (10000) more; Tempo L1 never does.
     gas_set_zone(1);
     gas_set_fork(FORK_OSAKA, Fork.T13);
-    chk(1501, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 2600 * 100000 + 2400);
+    chk(1501, wadd(wmul(gp(GP_COLD_ACCOUNT), 100000), gp(GP_TX_ACCESS_ADDR)), 2600 * 100000 + 2400);
     gas_set_fork(FORK_OSAKA, Fork.T14);
-    chk(1502, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 12600 * 100000 + 12400);
+    chk(1502, wadd(wmul(gp(GP_COLD_ACCOUNT), 100000), gp(GP_TX_ACCESS_ADDR)), 12600 * 100000 + 12400);
     gas_set_fork(FORK_OSAKA, Fork.T15);
     chk(1503, gp(GP_COLD_ACCOUNT), 12600);
     chk(1504, gp(GP_WARM), 100);
@@ -892,7 +894,7 @@ fn main() -> u64 {
     gas_set_zone(0);
     gas_set_fork(FORK_OSAKA, Fork.T14);
     chk(1528, tp_zone_reads_gas(zs, za, 1), 0);
-    chk(1507, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 2600 * 100000 + 2400);
+    chk(1507, wadd(wmul(gp(GP_COLD_ACCOUNT), 100000), gp(GP_TX_ACCESS_ADDR)), 2600 * 100000 + 2400);
     // (16) Access lists and authorization lists past tx.tl's old capacity
     // (8192 addresses, 1024 tuples) fit Tempo's 30M tx gas cap (T7+): the
     // extra entries were dropped and the intrinsic gas came out short
@@ -922,4 +924,44 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
+// Byte v at a[i] of the n-byte buffer a (the vectors stay inside it).
+fn tt_b(a: u64, n: u64, i: u64, v: u64) -> u64 {
+    if i < n && v <= 255 {
+        span_st8(a, n, i, v);
+    }
+    return 0;
+}
+
+// Four code bytes at a[i..i + 4] of the n-byte buffer a.
+fn tt_code(a: u64, n: u64, i: u64, b0: u64, b1: u64, b2: u64, b3: u64) -> u64 {
+    tt_b(a, n, i, b0);
+    tt_b(a, n, wadd(i, 1), b1);
+    tt_b(a, n, wadd(i, 2), b2);
+    tt_b(a, n, wadd(i, 3), b3);
+    return 0;
+}
+
+// Low 64 bits of the current value of storage entry se - 1 (sx_sfind's
+// index + 1); all ones when there is none.
+fn tt_sval(se: u64) -> u64 {
+    if se == 0 || se > SX_MAXS {
+        return 18446744073709551615;
+    }
+    return w_low64(wadd(sx_ent(se - 1), 40));
+}
+
+// sx_sto_write of storage entry se - 1 (sx_sfind's index + 1).
+fn tt_swrite(se: u64, w: u64) -> u64 {
+    if se == 0 || se > SX_MAXS {
+        return 0;
+    }
+    return sx_sto_write(se - 1, w);
+}
+
+@trusted("tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags") fn tt_aa_access_gas(targets: u64, creates: u64, n: u64) -> u64 {
+    return tp_aa_access_gas(targets, creates, n);
+}
+
+@trusted("evm.tl's ev_create2_addr, not checked yet: the CREATE2 address of sender, salt and init[0..n] into word d") fn tt_ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
+    return ev_create2_addr(d, sender, salt, init, n);
+}

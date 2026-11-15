@@ -206,18 +206,21 @@ if { mb; echo "O 50 $OUT/pv/v 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/
 #     state_ok=420, all_ok); the last block's flipped header root
 #     (pbad.rlp above) is first_bad=4260, exit 44; canary 1 flips a bit
 #     of a written record in the message, canary 2 a header root, both
-#     caught (exit 44, all_ok short of 420).
+#     caught (exit 44, all_ok short of 420); the verifier checks the
+#     receipts too (rcpt_ok=420 bloom_ok=420 from it): canary 3 flips the
+#     5th block's receipts root (bad=2), canary 4 its bloom (bad=3).
 if { mb; echo "D"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0$' "$OUT/a.log" && allok "$OUT/a.log" 420 \
-  && tail -1 "$OUT/a.log" | grep -q ' state_ok=420 ' \
+  && tail -1 "$OUT/a.log" | grep -q ' rcpt_ok=420 bloom_ok=420 state_ok=420 ' \
   && ok 1 "async roots: 3841..4260 every root checked by the verifier" || ok 0 "async roots ($st)"
 if { mb; echo "D"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260$' "$OUT/a.log" \
   && ok 1 "async roots: a flipped root is first_bad=4260 (exit 44)" || ok 0 "async roots: a flipped root (exit $st)"
-for c in 1 2; do
+for cb in 1:1 2:1 3:2 4:3; do
+  c=${cb%:*}; b=${cb#*:}
   if { mb; echo "D $c"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-  [ "$st" = 44 ] && grep -q '^async_root checked=[0-9]* bad=1 ' "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
-    && ok 1 "async roots: canary $c caught (exit 44)" || ok 0 "async roots: canary $c NOT caught (exit $st)"
+  [ "$st" = 44 ] && grep -q "^async_root checked=[0-9]* bad=$b " "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
+    && ok 1 "async roots: canary $c caught (bad=$b, exit 44)" || ok 0 "async roots: canary $c NOT caught (exit $st)"
 done
 # 12: sender workers
 sumc() { grep '^summary' "$1" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g'; }

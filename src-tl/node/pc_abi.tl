@@ -192,7 +192,7 @@ var pa_lossy: u64;        // np_abi_lossy's buffer (mmap, 3 * PA_MEMLIMIT reserv
 // ---- descriptor table -------------------------------------------------------
 
 // TEMPO_Tk for a schedule note's k.
-fn pa_fork(k: u64) -> u64 {
+@total fn pa_fork(k: u64) -> u64 {
     if k == 0 { return Fork.T0; }
     if k == 1 { return Fork.T1; }
     if k == 2 { return Fork.T2; }
@@ -209,7 +209,7 @@ fn pa_fork(k: u64) -> u64 {
     if k == 13 { return Fork.T13; }
     if k == 14 { return Fork.T14; }
     if k == 15 { return Fork.T15; }
-    pa_err = pa_err + 1;
+    pa_err = wadd(pa_err, 1);
     return 0;
 }
 
@@ -233,7 +233,7 @@ fn pa_num(t: u64, p: u64) -> u64 {
 
 fn pa_emit(b: u64) -> u64 {
     if pa_nc >= PA_NCODE {
-        pa_err = pa_err + 1;
+        pa_err = wadd(pa_err, 1);
         return 0;
     }
     pa_code[pa_nc] = b;
@@ -448,7 +448,7 @@ fn pa_put(key: u64, desc: u64, since: u64, until: u64) -> u64 {
 }
 
 // The slot of key plus one, 0 when absent.
-fn pa_find(key: u64) -> u64 {
+@total fn pa_find(key: u64) -> u64 {
     let h = pa_slot(key);
     let i = 0;
     while i < PA_HSIZE fuel 1024 {

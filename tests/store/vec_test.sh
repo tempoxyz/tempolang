@@ -12,7 +12,7 @@ mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 V=tests/store/vectors
 for d in trie_vec genesis_vec rlp_vec; do
-    "$TLC" build0 src-tl/rt.tl src-tl/lib/json.tl src-tl/store/drivers/$d.tl -o "$T/$d" >/dev/null || exit 1
+    "$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl src-tl/store/drivers/$d.tl -o "$T/$d" >/dev/null || exit 1
 done
 cat > "$T/ref.py" <<'EOF'
 import json, sys

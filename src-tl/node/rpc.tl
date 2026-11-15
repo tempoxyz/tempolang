@@ -447,10 +447,10 @@ var rpc_edata_str: u64;      // 1: the data is a string, 2: raw JSON, else bytes
 var rpc_req_base: u64;       // the request body's first byte (rpc_call.tl's serde error columns)
 const RPC_EDATA_CAP = 16777216;
 
-fn rpc_err_init() -> u64 {
+@total fn rpc_err_init() -> u64 {
     if rpc_emsg == 0 {
-        rpc_emsg = arena_alloc(4096);
-        rpc_edata = mmap(RPC_EDATA_CAP);
+        rpc_emsg = nd_alloc(4096);
+        rpc_edata = nd_mmap(RPC_EDATA_CAP);
     }
     return 0;
 }
@@ -2463,6 +2463,9 @@ fn rpc_handle(a: u64, n: u64) -> u64 {
             rpc_one(p, p);
             return 0;
         }
+        // a batch's raw transactions go to the sender recovery workers
+        // first (node/rpc_pool.tl rpool_prefetch)
+        rpool_prefetch(p, ae);
         // rq_elems' arrays are reused by every request: walk the batch by
         // skipping value by value instead
         rj_arr();
