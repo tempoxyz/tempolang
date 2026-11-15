@@ -285,7 +285,7 @@ const VD_DCAP = 1048576;
 var vd_dbuf: u64;
 
 fn vd_die(code: u64) -> u64 {
-    na_eputs(bufaddr(vd_m_die));
+    na_eputs(bufaddr(vd_m_die), 32);
     na_enum(code);
     na_eput(10);
     na_eflush();
@@ -1646,7 +1646,7 @@ fn vd_cert_later(now: u64) -> u64 {
     // the boundaries; the voter follows it (vd_epoch_tick)
     if node_sync_later(vd_epoch, cw_epoch, now) == 1 {
         if vd_sy_later == 0 {
-            na_eputs(bufaddr(vd_m_later));
+            na_eputs(bufaddr(vd_m_later), 64);
             na_enum(vd_epoch);
             na_eput(32);
             na_enum(cw_epoch);
@@ -1660,7 +1660,7 @@ fn vd_cert_later(now: u64) -> u64 {
     vd_chase_on = 1;
     vd_chase_ep = cw_epoch;
     ep_cpy(vd_chase, cw_payload, 32);
-    na_eputs(bufaddr(vd_m_chase));
+    na_eputs(bufaddr(vd_m_chase), 64);
     na_eput(10);
     na_eflush();
     vd_walk(now);
@@ -1719,19 +1719,19 @@ fn vd_rescan_logs(epoch: u64) -> u64 {
 
 // The epoch that ends: its counters, on stdout.
 fn vd_put_epoch_end() -> u64 {
-    na_eputs(bufaddr(vd_m_ep));
+    na_eputs(bufaddr(vd_m_ep), 8);
     na_enum(vd_epoch);
-    na_eputs(bufaddr(vd_m_epf));
+    na_eputs(bufaddr(vd_m_epf), 8);
     na_enum(vd_fin - vd_ep_fin);
-    na_eputs(bufaddr(vd_m_epm));
+    na_eputs(bufaddr(vd_m_epm), 8);
     na_enum(vd_fin_mine - vd_ep_mine);
-    na_eputs(bufaddr(vd_m_eps));
+    na_eputs(bufaddr(vd_m_eps), 8);
     na_enum(vd_sent[0] - vd_ep_sent[0]);
     na_eput(47);
     na_enum(vd_sent[1] - vd_ep_sent[1]);
     na_eput(47);
     na_enum(vd_sent[2] - vd_ep_sent[2]);
-    na_eputs(bufaddr(vd_m_epd));
+    na_eputs(bufaddr(vd_m_epd), 64);
     na_enum(dk_n_deal);
     na_eput(47);
     na_enum(dk_n_ack);
@@ -1747,7 +1747,7 @@ fn vd_put_epoch_end() -> u64 {
     na_enum(dk_n_rev);
     na_eput(47);
     na_enum(dk_n_used_rev);
-    na_eputs(bufaddr(vd_m_dacks));
+    na_eputs(bufaddr(vd_m_dacks), 16);
     na_enum(dk_n_dacks);
     na_eput(10);
     na_eflush();
@@ -1797,7 +1797,7 @@ fn vd_put_epoch_end() -> u64 {
             }
             vd_npeer = vd_npeer + 1;
             np_grow(vd_npeer);
-            na_eputs(bufaddr(vd_m_track));
+            na_eputs(bufaddr(vd_m_track), 32);
             na_enum(vd_npeer - 1);
             na_eput(10);
             na_eflush();
@@ -1863,9 +1863,9 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
         vd_gone = 1;
         vd_alone_t = now;
         vd_alone_p = vd_fin + vd_sync_ok;
-        na_eputs(bufaddr(vd_m_left));
+        na_eputs(bufaddr(vd_m_left), 64);
         na_enum(epoch);
-        na_eputs(bufaddr(vd_m_left2));
+        na_eputs(bufaddr(vd_m_left2), 32);
         na_eput(10);
         na_eflush();
     }
@@ -2074,7 +2074,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         hs = 1;
         ep_cpy(vd_sharep(), dk_share, 32);
     } else {
-        na_eputs(bufaddr(vd_m_why));
+        na_eputs(bufaddr(vd_m_why), 32);
         na_enum(dk_why);
         na_eput(10);
         na_eflush();
@@ -2095,7 +2095,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
     vd_enter(vd_epoch + 1, vd_nxt_dig, sh, now, 0);
     // the round's finish and the epoch's entry (dealing included): the
     // loop does nothing else meanwhile
-    na_eputs(bufaddr(vd_m_trans));
+    na_eputs(bufaddr(vd_m_trans), 32);
     na_enum(t1 - t0);
     na_eput(32);
     na_enum(sk_now_ms() - t1);
@@ -2180,17 +2180,17 @@ fn vd_deal_tick(now: u64) -> u64 {
         vd_dlogn = dk_deal_log(vd_dlog);
         let ln = vd_dlogn;
         let ok = dk_on_log(vd_dlog, ln);
-        na_eputs(bufaddr(vd_m_deal));
+        na_eputs(bufaddr(vd_m_deal), 64);
         na_enum(vd_epoch);
-        na_eputs(bufaddr(vd_m_dacks));
+        na_eputs(bufaddr(vd_m_dacks), 16);
         na_enum(dk_n_dacks);
         na_eput(47);
         na_enum(dk_np);
-        na_eputs(bufaddr(vd_m_dlog));
+        na_eputs(bufaddr(vd_m_dlog), 32);
         na_enum(ln);
         na_eput(47);
         na_enum(ok);
-        na_eputs(bufaddr(vd_m_dath));
+        na_eputs(bufaddr(vd_m_dath), 16);
         na_enum(vd_ep_h);
         na_eput(10);
         na_eflush();
@@ -2314,7 +2314,7 @@ fn vd_dial_tick(now: u64) -> u64 {
                 if np_dial(i, a >> 16, a & 65535) == 1 {
                     vd_dial_bo[i] = 0;
                     vd_dial_at[i] = now + VD_DIAL_MS;
-                    na_eputs(bufaddr(vd_m_dial));
+                    na_eputs(bufaddr(vd_m_dial), 32);
                     na_enum(i);
                     na_eput(10);
                     na_eflush();
@@ -2361,9 +2361,9 @@ fn vd_alone_tick(now: u64) -> u64 {
     if now < vd_alone_t + vd_alone_ms {
         return 0;
     }
-    na_eputs(bufaddr(vd_m_alone));
+    na_eputs(bufaddr(vd_m_alone), 64);
     na_enum(vd_alone_ms);
-    na_eputs(bufaddr(vd_m_alone2));
+    na_eputs(bufaddr(vd_m_alone2), 48);
     na_eput(10);
     na_eflush();
     vd_stats();
@@ -2374,42 +2374,42 @@ fn vd_alone_tick(now: u64) -> u64 {
 }
 
 fn vd_stats() -> u64 {
-    na_eputs(bufaddr(vd_m_stat));
-    na_eputs(bufaddr(vd_m_conn));
+    na_eputs(bufaddr(vd_m_stat), 16);
+    na_eputs(bufaddr(vd_m_conn), 8);
     na_enum(np_connected());
-    na_eputs(bufaddr(vd_m_view));
+    na_eputs(bufaddr(vd_m_view), 8);
     na_enum(sx_view[0]);
-    na_eputs(bufaddr(vd_m_fin));
+    na_eputs(bufaddr(vd_m_fin), 8);
     na_enum(vd_fin);
     na_eput(47);
     na_enum(vd_fin_mine);
-    na_eputs(bufaddr(vd_m_out));
+    na_eputs(bufaddr(vd_m_out), 16);
     na_enum(vd_sent[0]);
     na_eput(47);
     na_enum(vd_sent[1]);
     na_eput(47);
     na_enum(vd_sent[2]);
-    na_eputs(bufaddr(vd_m_in));
+    na_eputs(bufaddr(vd_m_in), 16);
     na_enum(vd_vin);
-    na_eputs(bufaddr(vd_m_bls));
+    na_eputs(bufaddr(vd_m_bls), 24);
     na_enum(vd_bls_ok);
     na_eput(47);
     na_enum(vd_bls_bad);
     na_eput(47);
     na_enum(vd_bls_batn);
-    na_eputs(bufaddr(vd_m_cert));
+    na_eputs(bufaddr(vd_m_cert), 16);
     na_enum(vd_cert_ok);
     na_eput(47);
     na_enum(vd_cert_bad);
-    na_eputs(bufaddr(vd_m_blk));
+    na_eputs(bufaddr(vd_m_blk), 16);
     na_enum(vd_blocks);
-    na_eputs(bufaddr(vd_m_ver));
+    na_eputs(bufaddr(vd_m_ver), 16);
     na_enum(vd_ver_ok);
     na_eput(47);
     na_enum(vd_ver_no);
-    na_eputs(bufaddr(vd_m_seed));
+    na_eputs(bufaddr(vd_m_seed), 16);
     na_enum(vd_seeds);
-    na_eputs(bufaddr(vd_m_mk));
+    na_eputs(bufaddr(vd_m_mk), 32);
     na_enum(cct_made[0]);
     na_eput(47);
     na_enum(cct_made[1]);
@@ -2419,13 +2419,13 @@ fn vd_stats() -> u64 {
     na_enum(cct_fwd[0] + cct_fwd[1] + cct_fwd[2]);
     na_eput(47);
     na_enum(cct_vbad);
-    na_eputs(bufaddr(vd_m_ch));
+    na_eputs(bufaddr(vd_m_ch), 16);
     na_enum(vd_ch3);
     na_eput(47);
     na_enum(vd_ch4);
     na_eput(47);
     na_enum(vd_choth);
-    na_eputs(bufaddr(vd_m_fetch));
+    na_eputs(bufaddr(vd_m_fetch), 64);
     na_enum(rv_reqs);
     na_eput(47);
     na_enum(rv_resps);
@@ -2441,13 +2441,13 @@ fn vd_stats() -> u64 {
     na_enum(rv_late);
     na_eput(47);
     na_enum(vd_wantv);
-    na_eputs(bufaddr(vd_m_serve));
+    na_eputs(bufaddr(vd_m_serve), 32);
     na_enum(rv_inreq);
     na_eput(47);
     na_enum(rv_served);
     na_eput(47);
     na_enum(rv_serr);
-    na_eputs(bufaddr(vd_m_sr));
+    na_eputs(bufaddr(vd_m_sr), 64);
     na_enum(sq_reqs);
     na_eput(47);
     na_enum(sq_resps);
@@ -2465,27 +2465,27 @@ fn vd_stats() -> u64 {
     na_enum(vd_sr_fed);
     na_eput(47);
     na_enum(vd_sr_want);
-    na_eputs(bufaddr(vd_m_srs));
+    na_eputs(bufaddr(vd_m_srs), 16);
     na_enum(sq_inreq);
     na_eput(47);
     na_enum(sq_served);
     na_eput(47);
     na_enum(sq_serr);
     if vd_drop1 != 0 {
-        na_eputs(bufaddr(vd_m_d1));
+        na_eputs(bufaddr(vd_m_d1), 16);
         na_enum(vd_drop1n);
     }
     rv_stats();
-    na_eputs(bufaddr(vd_m_epn));
+    na_eputs(bufaddr(vd_m_epn), 16);
     na_enum(vd_epoch);
     na_eput(47);
     na_enum(vd_ep_h);
     na_eput(47);
     na_enum(vd_hasshare);
-    na_eputs(bufaddr(vd_m_busy));
+    na_eputs(bufaddr(vd_m_busy), 16);
     na_enum(vd_busy_max);
     vd_busy_max = 0;
-    na_eputs(bufaddr(vd_m_dkg));
+    na_eputs(bufaddr(vd_m_dkg), 32);
     na_enum(vd_ch5);
     na_eput(47);
     na_enum(dk_n_deal);
@@ -2502,14 +2502,14 @@ fn vd_stats() -> u64 {
 
 fn main() -> u64 {
     if argc() < 5 {
-        na_eputs(bufaddr(vd_m_use));
+        na_eputs(bufaddr(vd_m_use), 144);
         na_eput(10);
         na_eflush();
         return 2;
     }
     let port = na_num(1);
     let sk = arena_alloc(32);
-    na_hex(2, sk);
+    na_hex_s(2, sk, 32);
     vd_sk = sk;
     let sharep = sys_argv(3);
     let genp = sys_argv(4);
@@ -2646,11 +2646,11 @@ fn main() -> u64 {
     vd_in_dig = arena_alloc(32);
     let nsb = bufaddr(vd_ns);
     cwv_init(nsb, 5);
-    na_eputs(bufaddr(vd_m_me));
+    na_eputs(bufaddr(vd_m_me), 32);
     na_enum(gme);
-    na_eputs(bufaddr(vd_m_of));
+    na_eputs(bufaddr(vd_m_of), 8);
     na_enum(vd_npeer);
-    na_eputs(bufaddr(vd_m_eps2));
+    na_eputs(bufaddr(vd_m_eps2), 16);
     na_enum(ep_len);
     na_eput(10);
     na_eflush();
@@ -2696,7 +2696,7 @@ fn main() -> u64 {
     sq_init();
     rv_trace = vd_verbose;
     if jpath != 0 {
-        rv_open(jpath);
+        rv_open(jpath, ep_strlen(jpath));
     }
     dk_init(sk, vd_mypk);
     // the epoch to start in: the state file's, else epoch 0 from genesis
@@ -2744,7 +2744,7 @@ fn main() -> u64 {
         } else {
             vd_enter(0, gen, 0, now, 1);
         }
-        na_eputs(bufaddr(vd_m_join));
+        na_eputs(bufaddr(vd_m_join), 64);
         na_enum(vd_epoch);
         na_eput(10);
         na_eflush();
@@ -2871,7 +2871,7 @@ fn main() -> u64 {
             sx_passive[0] = 0;
             sx_deadline[0] = now + tmo;
             vd_active_from = sx_view[0];
-            na_eputs(bufaddr(vd_m_act));
+            na_eputs(bufaddr(vd_m_act), 32);
             na_enum(vd_active_from);
             na_eput(10);
             na_eflush();

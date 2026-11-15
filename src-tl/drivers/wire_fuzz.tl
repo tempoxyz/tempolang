@@ -215,7 +215,7 @@ fn wf_p2p(c: u64) -> u64 {
         // payload: varint(epoch) || bytes
         let k = pp_put_varint(wf_tmp, wf_val(64));
         wf_fill(wf_tmp + k, pl);
-        n = pp_data(wf_enc, ch, wf_tmp, k + pl);
+        n = pp_data_s(wf_enc, WF_CAP, ch, wf_tmp, k + pl);
     }
     sx_copy(wf_buf, wf_enc, n);
     let len = n;
@@ -237,7 +237,7 @@ fn wf_p2p(c: u64) -> u64 {
     if pp_kind == 1 {
         m = pp_ping(wf_tmp + 512);
     } else {
-        m = pp_data(wf_tmp + 512, pp_ch, wf_buf + pp_off, pp_len);
+        m = pp_data_s(wf_tmp + 512, WF_CAP + 512, pp_ch, wf_buf + pp_off, pp_len);
     }
     if m != len || wf_same(wf_tmp + 512, wf_buf, len) == 0 {
         wf_fail(c, 4);

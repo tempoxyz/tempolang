@@ -326,7 +326,7 @@ fn nd_check(port: u64) -> u64 {
         put(10);
     }
     flush();
-    na_eputs(bufaddr(nd_lab));
+    na_eputs(bufaddr(nd_lab), 16);
     na_eput(32);
     na_enum(fins);
     na_eput(32);

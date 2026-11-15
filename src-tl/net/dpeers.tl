@@ -325,6 +325,16 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return 0;
 }
 
+// Word i of src into word i of dst, both n-byte spans.
+@trusted("halts unless word i (bytes 8i..8i+8) lies inside the n-byte spans dst and src") @span(dst, n, src, n) fn dw_cpw(dst: u64, src: u64, n: u64, i: u64) -> u64 {
+    if i >= n / 8 {
+        rt_fatal(70);
+        return 0;
+    }
+    store64(dst + i * 8, load64(src + i * 8));
+    return 0;
+}
+
 // dst = src[0..n] (dst <= src or apart: a forward copy).
 @span(dst, n, src, n) fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
     let w = n / 8;
@@ -335,7 +345,7 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     }
     let i = 0;
     while i < w fuel 1099511627776 {
-        mem_st64(dst, w, i, mem_ld64(src, w, i));
+        dw_cpw(dst, src, n, i);
         i = i + 1;
     }
     let r = n & 7;
@@ -814,7 +824,7 @@ fn dw_slot(now: u64) -> u64 {
                     k = k + 1;
                 }
             }
-            let c = rx_conn(dw_c[i]);
+            let c = dw_conn(i);
             let k = 0;
             while k < RX_ENC fuel RX_ENC {
                 mem_st8(c, RX_SIZE, k, 0);
@@ -852,6 +862,21 @@ fn dw_slot(now: u64) -> u64 {
         i = i + 1;
     }
     return U64_ALL;
+}
+
+// Slot i's connection: dw_c[i] is 0 or the RX_SIZE-byte block dw_slot
+// made (its only assignment).
+@trusted("dw_c[i] is 0 or the RX_SIZE-byte rx_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX") @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
+    if i >= DW_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let c = dw_c[i];
+    if c == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return c;
 }
 
 // n bytes at byte off of slot i's input and output buffers (dw_slot made
@@ -995,12 +1020,12 @@ fn dw_ecies_rnd() -> u64 {
     if n > DP_CAP {
         return 0;
     }
-    let c = rx_conn(dw_c[i]);
+    let c = dw_conn(i);
     let t = dp_tmpb();
     let k = rlp_put_u64_s(dp_ib, 16, 0, id);
     rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
-        k = dw_add(k, sn_encode(data, n, dw_add(t, k)));
+        k = dw_add(k, sn_encode_at(data, n, t, DP_TMP, k));
     } else {
         rx_cpd(t, DP_TMP, k, data, n);
         k = dw_add(k, n);
@@ -1015,7 +1040,7 @@ fn dw_ecies_rnd() -> u64 {
         return 0;
     }
     let ot = dw_tail(i);
-    let f = rx_seal(c, t, k, mem_at(dw_ob[i], DW_OUT, ot));
+    let f = rx_seal(c, t, k, dw_out_at(i, ot, need), need);
     dw_ot[i] = dw_add(ot, f);
     return 1;
 }
@@ -1086,7 +1111,7 @@ var dw_ping0: [u8; 8];
     dw_out[i] = 1;
     dw_hask[i] = 1;
     dw_cp2(dw_keys, 1024, 64 * i, dw_tkey, 1024, 64 * t, 64);
-    dw_cp2(rx_conn(dw_c[i]), RX_SIZE, RX_RPUB, dw_tkey, 1024, 64 * t, 64);
+    dw_cp2(dw_conn(i), RX_SIZE, RX_RPUB, dw_tkey, 1024, 64 * t, 64);
     dw_n_out = dw_inc(dw_n_out);
     return 1;
 }
@@ -1102,7 +1127,7 @@ var dw_ping0: [u8; 8];
         return 0;
     }
     dw_nodelay(dw_fd[i]);
-    let c = rx_conn(dw_c[i]);
+    let c = dw_conn(i);
     dw_ecies_rnd();
     let n = rx_auth(c, dw_rnd, 200);
     if n > RX_PKT {
@@ -1736,7 +1761,7 @@ fn dw_read_status() -> u64 {
             return 1;
         }
         // Hello's key must be the one the handshake authenticated
-        if dp_has68 == 0 || dw_eq2(dw_in_msg(dp_rkey, 64), 64, 0, rx_conn(dw_c[i]), RX_SIZE, RX_RPUB, 64) == 0 {
+        if dp_has68 == 0 || dw_eq2(dw_in_msg(dp_rkey, 64), 64, 0, dw_conn(i), RX_SIZE, RX_RPUB, 64) == 0 {
             dw_n_bad = dw_inc(dw_n_bad);
             dw_drop(i, 3);
             return 1;
@@ -1747,7 +1772,7 @@ fn dw_read_status() -> u64 {
             dw_tl[i] = 1;
         }
         if dp_pver >= 5 {
-            rx_st(rx_conn(dw_c[i]), RX_SNAPPY, 1);
+            rx_st(dw_conn(i), RX_SNAPPY, 1);
         }
         dw_status(i);
         return 0;
@@ -1841,7 +1866,7 @@ fn dw_read_status() -> u64 {
         dw_in[i] = dw_add(inn, r);
         k = k + 1;
     }
-    let c = rx_conn(dw_c[i]);
+    let c = dw_conn(i);
     let pos = 0;
     let it = 0;
     while it < DW_LOOP fuel 1048576 {
@@ -1915,11 +1940,13 @@ fn dw_read_status() -> u64 {
                 rt_fatal(70);
                 return 1;
             }
-            let need = dw_add(32, rx_body_len(fs));
+            let bl = rx_body_len(fs);
+            let need = dw_add(32, bl);
             if have < need {
                 break;
             }
-            if rx_open_body(c, dw_add(p, 32), fs) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
+            let bp = dw_in_at(i, dw_add(pos, 32), bl);
+            if rx_open_body(c, bp, fs, bl) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
                 return 1;

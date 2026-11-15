@@ -40,15 +40,15 @@ fn main() -> u64 {
     let b = arena_alloc(4096);
     let w = arena_alloc(64);
     // Data { channel 3, "abc" } = 00 03 03 61 62 63
-    let n = pp_data(b, 3, bufaddr(tp_abc), 3);
+    let n = pp_data_s(b, 4096, 3, bufaddr(tp_abc), 3);
     store8(w, 0); store8(w + 1, 3); store8(w + 2, 3); store8(w + 3, 97); store8(w + 4, 98); store8(w + 5, 99);
     tp_check(n == 6 && tp_bytes(b, w, 6), 1);
     tp_check(pp_decode(b, n, 1024) == 1 && pp_kind == 0 && pp_ch == 3 && pp_off == 3 && pp_len == 3, 2);
     // channel 300 -> ac 02; u64::MAX channel -> 10 bytes
-    n = pp_data(b, 300, bufaddr(tp_abc), 0);
+    n = pp_data_s(b, 4096, 300, bufaddr(tp_abc), 0);
     tp_check(n == 4 && load8(b + 1) == 172 && load8(b + 2) == 2 && load8(b + 3) == 0, 3);
     tp_check(pp_decode(b, n, 1024) == 1 && pp_ch == 300 && pp_len == 0, 4);
-    n = pp_data(b, 18446744073709551615, bufaddr(tp_abc), 1);
+    n = pp_data_s(b, 4096, 18446744073709551615, bufaddr(tp_abc), 1);
     tp_check(n == 13 && pp_decode(b, n, 1024) == 1 && pp_ch == 18446744073709551615, 5);
     // ping
     n = pp_ping(b);
@@ -61,7 +61,7 @@ fn main() -> u64 {
     tp_check(pp_decode(b, 1, 1024) == 0, 9);
     store8(b, 0); store8(b + 1, 131); store8(b + 2, 0); store8(b + 3, 0);
     tp_check(pp_decode(b, 4, 1024) == 0, 10);
-    n = pp_data(b, 3, bufaddr(tp_abc), 3);
+    n = pp_data_s(b, 4096, 3, bufaddr(tp_abc), 3);
     tp_check(pp_decode(b, n - 1, 1024) == 0, 11);
     tp_check(pp_decode(b, n, 2) == 0, 12);
     // an 11-byte channel varint
@@ -91,7 +91,7 @@ fn main() -> u64 {
         vn = vn + 1;
     }
     store8(v, 1);
-    n = pp_data(b, 0, v, vn + 1);
+    n = pp_data_s(b, 4096, 0, v, vn + 1);
     tp_check(pp_decode(b, n, 1048576) == 1 && pp_ch == 0, 15);
     let p = b + pp_off;
     tp_check(pp_mux(p, pp_len) == 1 && pp_sub == 1 && pp_len == vn, 16);

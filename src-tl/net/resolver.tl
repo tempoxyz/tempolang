@@ -50,7 +50,7 @@
 //                                for); rv_cert of that notarization stops it
 //   rv_store(d, b, n)            keep block b (n bytes) to serve as d (and
 //                                store it when a finalization of it waits)
-//   rv_open(path)                open the block store at path ".blocks"
+//   rv_open(path, pn)            open the block store at path ".blocks"
 //                                (path: the validator's journal; prints
 //                                "resolver: block store N/BYTES cut C ms
 //                                T" on stderr); without it only the ring
@@ -429,51 +429,20 @@ fn rv_sub(a: u64, b: u64) -> u64 {
     return p + off;
 }
 
-// The message m that rv_decode accepted last, as its span of n == rv_mn
-// bytes (halts on another length).
-@trusted("m is the message rv_decode(m, rv_mn) accepted, which the handlers it dispatches to are given; n == rv_mn is checked") @span(return, n) fn rv_msgs(m: u64, n: u64) -> u64 {
-    if n != rv_mn {
+// The message rv_decode was given last (rv_m, rv_mn), as a span of n
+// bytes: halts unless m == rv_m and n == rv_mn.
+var rv_m: u64;
+@trusted("rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked") @span(return, n) fn rv_msgs(m: u64, n: u64) -> u64 {
+    if n != rv_mn || m != rv_m || m == 0 {
         rt_fatal(70);
         return 0;
     }
     return m;
 }
 
-// The payload (n bytes at p) that rlp_hdr, rlp_list or rlp_fixed just
-// decoded inside the bytes the caller checks.
-@trusted("p, n: an item's payload the rlp_* reader just decoded, which it bounds by the end of the caller's block span") @span(return, n) fn rv_rd(p: u64, n: u64) -> u64 {
-    return p;
-}
-
 // Entry e's 32-byte digest in the block store's index.
 @trusted("bs_ed(e) is the 32-byte digest of entry e in bs_edig (32 * bs_cap bytes); it halts for e >= bs_cap") @span(return, 32) fn rv_ed(e: u64) -> u64 {
     return bs_ed(e);
-}
-
-// bs_put and bs_read of net/bstore.tl (which declares no spans yet) with
-// the spans they use.
-@trusted("bs_put reads d[0..32), c[0..cl) and b[0..bl), the spans declared here") @span(d, 32, c, cl, b, bl) fn rv_bs_put(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
-    return bs_put(h, d, c, cl, b, bl);
-}
-
-@trusted("bs_read writes entry e's record, BS_HDR + its cl + bl bytes (checked against n, halts otherwise), at dst") @span(dst, n) fn rv_bs_read(e: u64, dst: u64, n: u64) -> u64 {
-    if e < bs_cap {
-        if BS_HDR + bs_ecl(e) + bs_ebl(e) > n {
-            rt_fatal(70);
-            return 0;
-        }
-    }
-    return bs_read(e, dst);
-}
-
-// A NUL-terminated string (a path) as a span of its first n bytes.
-@trusted("p is a NUL-terminated string and its first n - 1 bytes are not NUL (the caller scanned them), so its first n bytes are mapped") @span(return, n) fn rv_cs(p: u64, n: u64) -> u64 {
-    return p;
-}
-
-// Byte i of a NUL-terminated string whose first i bytes are not NUL.
-@trusted("p is a NUL-terminated string and its first i bytes are not NUL (the caller scanned them), so byte i is mapped") fn rv_cs8(p: u64, i: u64) -> u64 {
-    return mem_ld8(p, i + 1, i);
 }
 
 @span(a, 32, b, 32) fn rv_eq(a: u64, b: u64) -> u64 {
@@ -485,6 +454,16 @@ fn rv_sub(a: u64, b: u64) -> u64 {
         i = i + 1;
     }
     return 1;
+}
+
+// The k bytes at p inside b's span of n bytes (halts unless b <= p and
+// they fit).
+@span(b, n, return, k) fn rv_at(b: u64, n: u64, p: u64, k: u64) -> u64 {
+    if p < b {
+        rt_fatal(70);
+        return rv_sl(b, n, 0, k);
+    }
+    return rv_sl(b, n, p - b, k);
 }
 
 @span(dst, n, src, n) fn rv_cpy(dst: u64, src: u64, n: u64) -> u64 {
@@ -578,6 +557,7 @@ fn rv_sub(a: u64, b: u64) -> u64 {
         return 0;
     }
     rv_mn = n;
+    rv_m = m;
     let id = 0;
     let i = 0;
     while i < 8 fuel 8 {
@@ -704,7 +684,7 @@ fn rv_key(k: u64) -> u64 {
 // is_tx: items are transactions (a string item's payload is the value,
 // a list item its whole encoding), else every item is a list (its whole
 // encoding). 1 ok.
-fn rv_list_root(p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
+@span(b, bn) fn rv_list_root(b: u64, bn: u64, p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
     if rlp_list(p, lim) != 0 {
         return 0;
     }
@@ -737,7 +717,7 @@ fn rv_list_root(p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
                 rv_trie_cut(m);
                 return 0;
             }
-            if mem_ld8(rv_rd(ro, rl), rl, 0) >= 0x80 {
+            if mem_ld8(rv_at(b, bn, ro, rl), rl, 0) >= 0x80 {
                 rv_trie_cut(m);
                 return 0;
             }
@@ -772,7 +752,7 @@ fn rv_next(p: u64, q: u64) -> u64 {
 
 sealed BodyOk = rv_body_ok;
 
-fn rv_body_ok(b: u64, n: u64) -> BodyOk {
+@span(b, n) fn rv_body_ok(b: u64, n: u64) -> BodyOk {
     if n > RV_MMAX {
         // no block is that long
         return 0;
@@ -844,7 +824,7 @@ fn rv_body_ok(b: u64, n: u64) -> BodyOk {
         return 0;
     }
     keccak256(te, oe - te, bufaddr(rv_broot));
-    if rv_root_eq(rv_rd(om, 33), rv_broot) == 0 {
+    if rv_root_eq(rv_at(b, n, om, 33), rv_broot) == 0 {
         return 0;
     }
     if wdr == 0 {
@@ -855,11 +835,11 @@ fn rv_body_ok(b: u64, n: u64) -> BodyOk {
         if oe == be || rlp_list(oe, be) != 0 || rd_end != be {
             return 0;
         }
-        if rv_list_root(oe, be, 0, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_rd(wdr, 33), rv_broot) == 0 {
+        if rv_list_root(b, n, oe, be, 0, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_at(b, n, wdr, 33), rv_broot) == 0 {
             return 0;
         }
     }
-    if rv_list_root(he, te, 1, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_rd(txr, 33), rv_broot) == 0 {
+    if rv_list_root(b, n, he, te, 1, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_at(b, n, txr, 33), rv_broot) == 0 {
         return 0;
     }
     return 1;
@@ -964,30 +944,24 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
     return arena_alloc(n);
 }
 
-fn rv_open(path: u64) -> u64 {
+// path: pn bytes (pn <= 4096), up to its first NUL.
+@span(path, pn) fn rv_open(path: u64, pn: u64) -> u64 {
+    if pn > 4096 {
+        rt_fatal(70);
+        return 0;
+    }
     let n = 0;
-    while n < 4096 fuel 4096 {
-        if rv_cs8(path, n) == 0 {
+    while n < pn fuel 4096 {
+        if mem_ld8(path, pn, n) == 0 {
             break;
         }
         n = n + 1;
     }
-    if n > 4095 {
-        if mem_ld8(rv_cs(path, 4097), 4097, 4096) != 0 {
-            // the old loop's fuel ran out
-            rt_fatal(70);
-        }
-        n = 4096;
-    }
     let ln = n;
-    if ln > 4096 {
-        rt_fatal(70);
-        return 0;
-    }
-    let pn = ln + 8;
-    let p = rv_path_alloc(pn);
-    rv_cpy(rv_sl(p, pn, 0, ln), rv_cs(path, ln), ln);
-    rv_cpy(rv_sl(p, pn, ln, 8), rv_m_ext, 8);
+    let qn = ln + 8;
+    let p = rv_path_alloc(qn);
+    rv_cpy(rv_sl(p, qn, 0, ln), rv_sl(path, pn, 0, ln), ln);
+    rv_cpy(rv_sl(p, qn, ln, 8), rv_m_ext, 8);
     let t0 = sk_now_ms();
     let ok = bs_open(p, RV_SCAP);
     rv_open_ms = rv_sub(sk_now_ms(), t0);
@@ -1219,6 +1193,14 @@ fn rv_rec_blk(r: u64) -> u64 {
 // A Finalized response to the backfill request at m + rv_off: (Finalization,
 // Block) for height rv_bf_h, the block hashing to the payload and linking to
 // the stored neighbours. 1 ok (rv_ncl, rv_bf_dig).
+// rv_binfo of the block in the record bs_read just put at r (rv_lbufg).
+@span(r, RV_LBUFN) fn rv_binfo_rec(r: u64) -> u64 {
+    let cl = bs_cl;
+    let bl = bs_bl;
+    let o = BS_HDR + cl;
+    return rv_binfo(rv_sl(r, RV_LBUFN, o, bl), bl);
+}
+
 fn rv_bf_check(m: u64) -> u64 {
     let ncl = rv_fin_split(m, rv_bf_h, rv_bf_digg());
     if ncl == 0 {
@@ -1236,7 +1218,7 @@ fn rv_bf_check(m: u64) -> u64 {
     e = bs_by_height(rv_add(rv_bf_h, 1));
     if e != U64_ALL {
         let r = rv_lbufg();
-        if bs_read(e, r) == 0 || rv_binfo(rv_rec_blk(r), bs_bl) == 0 || rv_eq(rv_bparg(), rv_bf_digg()) == 0 {
+        if bs_read(e, r, RV_LBUFN) == 0 || rv_binfo_rec(r) == 0 || rv_eq(rv_bparg(), rv_bf_digg()) == 0 {
             return 0;
         }
     }
@@ -1260,7 +1242,7 @@ fn rv_bf_check(m: u64) -> u64 {
     pp_pos = off;
     let f = 0;
     while f < 3 fuel 3 {
-        pp_varint(m, end, 64);
+        pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
         if pp_err == 1 {
             return 0;
         }
@@ -1314,7 +1296,7 @@ fn rv_bf_store(m: u64) -> u64 {
         if off <= mn && bo <= mn && ncl <= len {
             let bl = len - ncl;
             let mm = rv_msgs(m, mn);
-            ok = rv_bs_put(rv_bf_h, rv_bf_digg(), rv_sl(mm, mn, off, ncl), ncl, rv_sl(mm, mn, bo, bl), bl);
+            ok = bs_put(rv_bf_h, rv_bf_digg(), rv_sl(mm, mn, off, ncl), ncl, rv_sl(mm, mn, bo, bl), bl);
         }
     }
     rv_bf_st = 0;
@@ -1349,7 +1331,7 @@ fn rv_local() -> u64 {
         }
         let e = rv_lq[t % RV_NL];
         rv_lqt = rv_inc(t);
-        if e < bs_n && bs_read(e, rv_lbufg()) == 1 {
+        if e < bs_n && bs_read(e, rv_lbufg(), RV_LBUFN) == 1 {
             rv_lblk = rv_rec_blk(rv_lbuf);
             rv_llen = bs_bl;
             rv_cpy(rv_got_digg(), rv_lbufg() + 24, 32);
@@ -1370,7 +1352,7 @@ fn rv_local() -> u64 {
 // (general gas limit, shared gas limit, timestamp millis, the Ethereum
 // header, ...), whose inner header holds the parent hash first and the
 // number ninth. 1 ok.
-fn rv_binfo(b: u64, n: u64) -> u64 {
+@span(b, n) fn rv_binfo(b: u64, n: u64) -> u64 {
     if n > RV_MMAX {
         // no block is that long
         return 0;
@@ -1399,7 +1381,7 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
     if rlp_fixed(rd_off, ie, 32) != 0 {
         return 0;
     }
-    rv_cpy(rv_bparg(), rv_rd(rd_off, 32), 32);
+    rv_cpy(rv_bparg(), rv_at(b, n, rd_off, 32), 32);
     p = rd_end;
     // ommers hash, beneficiary, state, transactions and receipts roots,
     // logs bloom, difficulty
@@ -1424,7 +1406,7 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
     if rv_binfo(b, n) == 0 {
         return 0;
     }
-    if rv_bs_put(rv_bh, d, c, cl, b, n) == 1 && cl != 0 {
+    if bs_put(rv_bh, d, c, cl, b, n) == 1 && cl != 0 {
         rv_fstored = rv_inc(rv_fstored);
     }
     rv_bf_stored(rv_bh);
@@ -1442,7 +1424,7 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
         if rv_binfo(rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 0 {
             return 0;
         }
-        if rv_bs_put(rv_bh, rv_aparg(), rv_broot, 0, rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 1 {
+        if bs_put(rv_bh, rv_aparg(), rv_broot, 0, rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 1 {
             rv_astored = rv_inc(rv_astored);
         }
         rv_cpy(rv_aparg(), rv_bparg(), 32);
@@ -1522,9 +1504,9 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
     if e != U64_ALL {
         // stored without its certificate (an ancestor): add it
         let ro = RV_HEAD + RV_CMAX;
-        if rv_bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 1 {
+        if bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 1 {
             let bl = bs_bl;
-            rv_bs_put(bs_eh(e), d, c, cl, rv_sl(rv_txbg(), RV_TXBN, ro + BS_HDR + bs_cl, bl), bl);
+            bs_put(bs_eh(e), d, c, cl, rv_sl(rv_txbg(), RV_TXBN, ro + BS_HDR + bs_cl, bl), bl);
             rv_fstored = rv_inc(rv_fstored);
         }
         return 1;
@@ -1637,7 +1619,7 @@ fn rv_have_notar(ep: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn rv_req_notar(out: u64, id: u64, ep: u64, v: u64) -> u64 {
+@span(out, 74) fn rv_req_notar(out: u64, id: u64, ep: u64, v: u64) -> u64 {
     rv_put_id(out, id);
     mem_st8(out, 10, 8, 0);
     mem_st8(out, 10, 9, 2);
@@ -1868,7 +1850,7 @@ fn rv_resp_hdr(len: u64) -> u64 {
     // certificate before it are overwritten once checked
     let ro = RV_HEAD + at - BS_HDR - cl;
     let rn = RV_TXBN - ro;
-    if rv_bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 0 {
+    if bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 0 {
         return 0;
     }
     let k = rv_resp_hdr(pl + bl);
@@ -1918,7 +1900,7 @@ fn rv_answer(m: u64) -> u64 {
             let at = 9 + vl;
             let ro = RV_HEAD + at - BS_HDR;
             let rn = RV_TXBN - ro;
-            if rv_bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 1 {
+            if bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 1 {
                 let h = rv_resp_hdr(len);
                 if h > 74 {
                     rt_fatal(70);
@@ -2028,15 +2010,15 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
         return 0;
     }
     pp_pos = off;
-    let ep = pp_varint(m, end, 64);
+    let ep = pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
-    let v = pp_varint(m, end, 64);
+    let v = pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
-    pp_varint(m, end, 64);
+    pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
@@ -2052,11 +2034,15 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
     if ncl > len || bo > mn || dg > mn {
         return 0;
     }
-    let b = mem_at(m, mn, bo);
+    if len - ncl > mn - bo {
+        return 0;
+    }
+    let bl = len - ncl;
+    let b = rv_sl(rv_msgs(m, mn), mn, bo, bl);
     if rv_block_hash(b, len - ncl, rv_got_digg()) == 0 {
         return 0;
     }
-    let ok = rv_body_ok(b, len - ncl);
+    let ok = rv_body_ok(rv_sl(rv_msgs(m, mn), mn, bo, bl), bl);
     if ok == 0 {
         rv_body_bad = rv_inc(rv_body_bad);
         return 0;
@@ -2117,7 +2103,7 @@ fn rv_match(from: u64) -> u64 {
         if rv_kind != 1 || off > n || off + len > n {
             return 0;
         }
-        let b = mem_at(m, n, off);
+        let b = rv_sl(m, n, off, len);
         if rv_block_hash(b, len, rv_got_digg()) == 0 {
             return 0;
         }
@@ -2126,7 +2112,7 @@ fn rv_match(from: u64) -> u64 {
         if f >= RV_W {
             return 0;
         }
-        let ok = rv_body_ok(b, len);
+        let ok = rv_body_ok(rv_sl(m, n, off, len), len);
         if ok == 0 {
             rv_body_bad = rv_inc(rv_body_bad);
             return 0;
@@ -2155,13 +2141,13 @@ fn rv_match(from: u64) -> u64 {
         rv_retry(e, now);
         return 0;
     }
-    let b = mem_at(m, n, off);
+    let b = rv_sl(m, n, off, len);
     if rv_block_hash(b, len, rv_got_digg()) == 0 || rv_eq(rv_got_digg(), rv_digg() + 32 * e) == 0 {
         rv_bad = rv_inc(rv_bad);
         rv_retry(e, now);
         return 0;
     }
-    let ok = rv_body_ok(b, len);
+    let ok = rv_body_ok(rv_sl(m, n, off, len), len);
     if ok == 0 {
         rv_body_bad = rv_inc(rv_body_bad);
         rv_bad = rv_inc(rv_bad);
@@ -2882,7 +2868,7 @@ var rv_sy_rgap: u64;
         return 0;
     }
     let p = rv_sy_bufg() + RV_SY_SLOT * s;
-    return rv_bs_put(rv_sy_base, rv_sy_digg() + 32 * s, rv_sl(p, RV_SY_SLOT, 0, cl), cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
+    return bs_put(rv_sy_base, rv_sy_digg() + 32 * s, rv_sl(p, RV_SY_SLOT, 0, cl), cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
 }
 
 @run fn rv_sy_done(ok: u64, now: u64) -> u64 {
@@ -3019,7 +3005,7 @@ fn rv_dv_store(i: u64) -> u64 {
         return 0;
     }
     let e = bs_by_height(rv_dv_hh);
-    if bs_read(e, rv_lbufg()) == 0 {
+    if bs_read(e, rv_lbufg(), RV_LBUFN) == 0 {
         return 0;
     }
     let cl = rv_dv_ccl;
@@ -3031,7 +3017,7 @@ fn rv_dv_store(i: u64) -> u64 {
         return 0;
     }
     let c = rv_sl(dv, RV_DV_BUFN, rv_dv_c - dv, cl);
-    if rv_bs_put(rv_dv_hh, rv_lbufg() + 24, c, cl, rv_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl) == 1 {
+    if bs_put(rv_dv_hh, rv_lbufg() + 24, c, cl, rv_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl) == 1 {
         rv_fstored = rv_inc(rv_fstored);
         return 1;
     }

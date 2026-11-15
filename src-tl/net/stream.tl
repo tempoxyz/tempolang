@@ -37,7 +37,7 @@
 //   ns_dial_end(c, synack, out) -> 0 | NS_E_*          Ack (32) into out
 //   ns_listen_start(c, ns, nsn, peer32, syn, out) -> 0 | NS_E_*  SynAck (136)
 //   ns_listen_end(c, ack) -> 0 | NS_E_*
-//   ns_frame(out, msg, n) -> framed length              varint(n) || msg
+//   ns_frame_s(out, on, msg, n) -> framed length       varint(n) || msg
 //   ns_unframe(buf, n, want) -> offset of the message, or NS_FAIL
 //   ns_seal(c, pt, n, out) -> record length (out may not overlap pt)
 //   ns_hdr_len(c) -> bytes of record header to read first (V0: read the
@@ -438,7 +438,7 @@ fn ns_inc(x: u64) -> u64 {
     return 0;
 }
 
-// ns_frame into out, a span of on bytes.
+// varint(n) || msg into out, a span of on bytes (halts when it does not fit).
 @span(out, on, msg, n) fn ns_frame_s(out: u64, on: u64, msg: u64, n: u64) -> u64 {
     let k = ns_varint(out, on, n);
     if k <= on && n <= NS_CPMAX {
@@ -448,10 +448,6 @@ fn ns_inc(x: u64) -> u64 {
     // n > NS_CPMAX: the old copy ran out of fuel (trapped)
     rt_fatal(70);
     return 0;
-}
-
-@trusted("ns_frame's contract: out holds the frame, a varint of at most 10 bytes and then the n bytes at msg") fn ns_frame(out: u64, msg: u64, n: u64) -> u64 {
-    return ns_frame_s(out, n + 10, msg, n);
 }
 
 // Canonical u32 LEB128 decoding, fed a byte at a time: ns_vstate tracks it.

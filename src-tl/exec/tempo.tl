@@ -182,6 +182,18 @@ fn tempo_registered(addr_w: u64) -> u64 {
 
 // The TIP-1108 config commitment of account slot i (32 bytes, zero when
 // it has none): as loaded by tp_cc_load, or as tp_cc_set last wrote it.
+@trusted("tp_mb is 0 or the 128-byte block tp_init made (its only assignment); halts on 0") @span(return, 128) fn tp_mbb() -> u64 {
+    if tp_mb == 0 { rt_fatal(99); return 0; }
+    return tp_mb;
+}
+
+// The code tp_if_code fetched: if_code holds if_code_len bytes after it
+// returned IF_OK (the state interface's contract, set together).
+@trusted("if_code holds if_code_len bytes once tp_if_code returned IF_OK (the interface sets them together); halts unless n == if_code_len and if_code != 0") @span(return, n) fn tp_ifcode(n: u64) -> u64 {
+    if n != if_code_len || if_code == 0 { rt_fatal(99); return 0; }
+    return if_code;
+}
+
 fn tp_cc_ptr(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
@@ -1068,25 +1080,50 @@ fn tp_pw_has(t: u64) -> u64 {
     return g;
 }
 
-// Call k's calldata pointer datas[k] as the dlens[k]-byte region it is
-// (tp_aa_intrinsic's contract with its caller, handler.tl).
-@trusted("datas[k] maps dlens[k] bytes: the AA tx's decoded calldata slices (tp_aa_intrinsic's contract)") @span(return, n) fn tp_cdata(p: u64, n: u64) -> u64 {
-    return p;
+// The AA tx's calldata slices, call k's at tp_cdp[k] (tp_cdl[k] bytes).
+// tp_cd_set is their only writer, and its @span(p, n) makes every checked
+// caller prove the n bytes at p; node/handler.tl sets them per call before
+// tp_aa_intrinsic reads them.
+const TP_CDMAX = 1024;               // node/handler.tl's HD_MAXC
+var tp_cdp: [u64; TP_CDMAX];
+var tp_cdl: [u64; TP_CDMAX];
+
+@span(p, n) fn tp_cd_set(k: u64, p: u64, n: u64) -> u64 {
+    if k >= TP_CDMAX {
+        rt_fatal(99); return 0;
+    }
+    tp_cdp[k] = p;
+    tp_cdl[k] = n;
+    return 0;
+}
+
+fn tp_cd_len(k: u64) -> u64 {
+    if k >= TP_CDMAX {
+        rt_fatal(99); return 0;
+    }
+    return tp_cdl[k];
+}
+
+// Call k's calldata as the n-byte span tp_cd_set proved.
+@trusted("tp_cdp[k] and tp_cdl[k] are stored together only by tp_cd_set, whose @span(p, n) proved the n bytes (arena memory stays mapped); halts unless n is tp_cdl[k]") @span(return, n) fn tp_cd_get(k: u64, n: u64) -> u64 {
+    if k >= TP_CDMAX || tp_cdl[k] != n {
+        rt_fatal(99); return 0;
+    }
+    return tp_cdp[k];
 }
 
 // Remaining AA intrinsic terms (handler.rs:304 steps 1, 2, 4, 6, 5-6):
 // base + signature gas + access + calldata tokens * 4 + creates (CREATE +
 // initcode words) + access list + EIP-7702 per-auth (+ NEW_ACCOUNT for
-// nonce 0 from T1). Calldata of call k is datas[k] (addr) / dlens[k] bytes.
+// nonce 0 from T1). Calldata of call k is tp_cd_get(k, tp_cd_len(k)).
 // Value must be zero (caller checks). Returns the regular gas.
-// datas and dlens hold ncalls words each (calldata pointer, length).
-@span(creates, ncalls, datas, ncalls, dlens, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
+@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
     let g = tp_add(tp_add(gp(GP_TX), sig_gas), tp_aa_access_gas(targets, creates, ncalls));
     let tokens = 0;
     let k = 0;
     while k < ncalls fuel 65536 {
-        let n = span_ld64(dlens, ncalls, k);
-        let d = tp_cdata(span_ld64(datas, ncalls, k), n);
+        let n = tp_cd_len(k);
+        let d = tp_cd_get(k, n);
         if n > 16777216 {
             rt_fatal(99); return 0;      // as the loop below runs out of fuel
         }
@@ -1177,13 +1214,16 @@ fn px_room(n: u64) -> u64 {
 // The record's writes and reads, at px_buf + offset: every write follows a
 // px_room that kept px_pos plus its bytes within px_cap, every read is of a
 // record entry px_u / px_b wrote (px_end).
-@trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_u(v: u64) -> u64 {
+@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + 8 <= px_cap") fn px_u(v: u64) -> u64 {
+    if px_buf == 0 || px_pos > px_cap || px_cap - px_pos < 8 {
+        rt_fatal(99); return 0;
+    }
     store64(px_buf + px_pos, v);
     px_pos = px_pos + 8;
     return 0;
 }
-@trusted("parallel-execution record: px_end reads the entries written below px_pos") fn px_at(off: u64) -> u64 {
-    if off >= TP_PTR_MAX {
+@trusted("parallel-execution record: px_end reads the entries written below px_pos; halts unless off < px_pos") fn px_at(off: u64) -> u64 {
+    if off >= TP_PTR_MAX || off >= px_pos {
         rt_fatal(99); return 0;
     }
     return px_buf + off;
@@ -1198,8 +1238,14 @@ fn px_room(n: u64) -> u64 {
 }
 
 // n bytes at p, zero-padded to a multiple of 8
-@trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_b(p: u64, n: u64) -> u64 {
+@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + m <= px_cap; p holds the caller's n bytes") fn px_b(p: u64, n: u64) -> u64 {
+    if n > TP_PTR_MAX {
+        rt_fatal(99); return 0;
+    }
     let m = (n + 7) & 18446744073709551608;
+    if px_buf == 0 || px_pos > px_cap || px_cap - px_pos < m {
+        rt_fatal(99); return 0;
+    }
     if m > 0 {
         store64(px_buf + px_pos + m - 8, 0);
         ev_move(px_buf + px_pos, p, n);
@@ -1208,7 +1254,7 @@ fn px_room(n: u64) -> u64 {
     return 0;
 }
 
-fn px_begin(buf: u64, cap: u64) -> u64 {
+@span(buf, cap) fn px_begin(buf: u64, cap: u64) -> u64 {
     if px_ef == 0 {
         px_ef = tp_alloc(8 * SX_MAXS);
     }
@@ -1754,7 +1800,7 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     return tp_if_destroy(a20);
 }
 
-@pre(a20 < TP_ADDR_MAX) fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
+@span(code, n) @pre(a20 < TP_ADDR_MAX) fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
     if px_rec == 1 && px_whead(PX_W_CODE, a20, tp_add(48, n)) == 1 {
         px_u(n);
         px_b(code, n);
@@ -2002,7 +2048,10 @@ fn px_wbegin(on: u64) -> u64 {
     if empty == 0 && tp_if_code(b + 64) == IF_OK && if_code_len != 0 {
         // the analysed copy kept by code hash (evm.tl ev_pac_get), else a
         // copy on the state heap for this transaction
-        let c = ev_pac_get(b + 64, if_code, if_code_len);
+        let h32 = span_sl(tp_mbb(), 128, 64, 32);
+        let cl = if_code_len;
+        let code = tp_ifcode(cl);
+        let c = ev_pac_get(h32, code, cl);
         if c == 0 {
             c = sx_halloc(if_code_len);
             sx_bytes_copy(c, if_code, if_code_len);
@@ -2492,7 +2541,8 @@ fn tp_write_back() -> u64 {
                 ev_move(ch, tp_chh + 32 * i, 32);
             } else {
                 keccak256(acct_code(i), acct_code_len(i), ch);
-                if px_set_code(a20, acct_code(i), acct_code_len(i)) == IF_UNAVAILABLE {
+                let cl = acct_code_len(i);
+                if px_set_code(a20, tp_sxcode(i, cl), cl) == IF_UNAVAILABLE {
                     return IF_UNAVAILABLE;
                 }
                 tp_chh_alloc();

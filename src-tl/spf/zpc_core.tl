@@ -784,7 +784,7 @@ fn zs_emit(a: u64, ntop: u64, tb: u64, data: u64, n: u64) -> u64 {
     if r != 0 {
         return r;
     }
-    lg_emit(a, ntop, tb, data, n);
+    lg_emit(a, ntop, tb, 32 * ntop, data, n);
     return 0;
 }
 
