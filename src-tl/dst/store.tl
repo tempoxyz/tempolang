@@ -40,6 +40,30 @@ var dst_wide: [u64; 384];
 // The pool of tests/dst.rs: 0, 1, 2, 3, a TIP-20-prefixed address and the
 // largest address; then PAUSE_ROLE, UNPAUSE_ROLE, ISSUER_ROLE,
 // BURN_BLOCKED_ROLE, BURN_AT_ROLE and UNGRANTABLE_ROLE (max_u256).
+// The cell store's static home: MAX_STATES * DST_POOL^2 cells of 32 bytes.
+var dst_cellmem: [u8; 1048576];
+
+// A zeroed store for n_states * dst_pool^2 cells at the start of
+// dst_cellmem (as a fresh mapping would be): its address.
+fn dst_cells_fresh() -> u64 {
+    let ns = n_states;
+    let pl = dst_pool;
+    if ns > MAX_STATES || pl > DST_POOL || MAX_STATES * DST_POOL * DST_POOL * 32 > 1048576 {
+        rt_fatal(2);
+    }
+    let w = ns * pl * pl * 4;
+    let p = bufaddr(dst_cellmem);
+    if p > 140737488355328 {
+        rt_fatal(2);
+    }
+    let i = 0;
+    while i < w && i < 131072 fuel 131072 {
+        store64(p + i * 8, 0);
+        i = i + 1;
+    }
+    return p;
+}
+
 fn pool_init() -> u64 {
     u_set(SL_POOL, 0, 0, 0, 0);
     u_set(SL_POOL + 1, 1, 0, 0, 0);
@@ -75,7 +99,7 @@ fn pool_init() -> u64 {
         }
         c = c + 1;
     }
-    dst_cells = arena_alloc(n_states * dst_pool * dst_pool * 32);
+    dst_cells = dst_cells_fresh();
     return 0;
 }
 
@@ -93,8 +117,12 @@ fn pool_find(u: u64) -> u64 {
 
 fn store_clear() -> u64 {
     let i = 0;
+    let base = dst_cells;
+    if base > 140737488355328 {
+        rt_fatal(2);
+    }
     while i < n_states * dst_pool * dst_pool * 4 && i < 131072 fuel 131072 {
-        store64(dst_cells + i * 8, 0);
+        store64(base + i * 8, 0);
         i = i + 1;
     }
     return 0;
@@ -398,6 +426,14 @@ fn w_div_floor(w: u64, d: u64) -> u64 {
 // Wide slot w = invariant expression e (Lit, Scalar, Map, Add, Sub, KSum,
 // Mul, Div).
 fn w_eval(e: u64, w: u64) -> u64 {
+    return w_eval_d(ASM_MAX_DEPTH, e, w);
+}
+
+// w_eval with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn w_eval_d(dep: u64, e: u64, w: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if e >= MAX_EXPRS {
         rt_fatal(2);
     }
@@ -460,7 +496,7 @@ fn w_eval(e: u64, w: u64) -> u64 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
-        w_eval(e_a[e], w);
+        w_eval_d(dep - 1, e_a[e], w);
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
@@ -473,7 +509,7 @@ fn w_eval(e: u64, w: u64) -> u64 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
-        w_eval(e_a[e], w);
+        w_eval_d(dep - 1, e_a[e], w);
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
@@ -488,8 +524,8 @@ fn w_eval(e: u64, w: u64) -> u64 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
-        w_eval(e_a[e], l);
-        w_eval(e_b[e], r);
+        w_eval_d(dep - 1, e_a[e], l);
+        w_eval_d(dep - 1, e_b[e], r);
         w_addsub(w, l, r, k == 6);
         let sp = dst_wsp;
         if sp < 2 {

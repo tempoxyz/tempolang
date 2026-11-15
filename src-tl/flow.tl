@@ -119,9 +119,7 @@ fn fl_say(k: u64) -> u64 {
 }
 
 fn fl_eflush() -> u64 {
-    write(2, out, 0, n_out);
-    n_out = 0;
-    return 0;
+    return tlc_eflush();
 }
 
 @total fn fl_zname(z: u64) -> u64 {
@@ -160,8 +158,12 @@ fn fl_ctx_text() -> u64 {
 fn fl_head(line: u64) -> u64 {
     fl_nd = ck_inc(fl_nd);
     let i = 0;
-    while i < 4096 && load8(fl_path + i) != 0 fuel 4096 {
-        put(load8(fl_path + i));
+    while i < 4096 fuel 4096 {
+        let c = load8(fl_path + i);
+        if c == 0 {
+            break;
+        }
+        put(c);
         i = i + 1;
     }
     if i >= 4096 {
@@ -265,7 +267,9 @@ fn fl_read_st(t: u64, st: u64) -> u64 {
 fn fl_range(a: u64, b: u64) -> u64 {
     let lab = 0;
     let i = a;
-    while i < b && i < MAX_TOKS fuel MAX_TOKS {
+    let n = 0;
+    while i < b && i < MAX_TOKS && n < MAX_TOKS fuel MAX_TOKS {
+        n = n + 1;
         if tk_tag[i] != T_IDENT {
             i = i + 1;
         } else if fl_word(i, 3) && fl_tag(i + 1) == T_LPAREN {

@@ -661,7 +661,9 @@ fn in_pool(u: u64) -> u64 {
 fn rewind_scalar_keys() -> u64 {
     let stuck = 0;
     let o = 0;
-    while o < n_ops && o < MAX_OPS fuel MAX_OPS {
+    let ofu = 0;
+    while o < n_ops && o < MAX_OPS && ofu < MAX_OPS fuel MAX_OPS {
+        ofu = ofu + 1;
         let j = 0;
         while j < op_nt[o] && j < MAX_TERMS fuel MAX_TERMS {
             if o >= MAX_OPS {
@@ -890,7 +892,9 @@ fn run_seed(seed: u64, n: u64) -> u64 {
     if n > 1000000000 {
         rt_fatal(2);
     }
-    while i < n && i < 1000000000 fuel 1000000000 {
+    let ifu = 0;
+    while i < n && i < 1000000000 && ifu < 1000000000 fuel 1000000000 {
+        ifu = ifu + 1;
         let op = 0;
         if dst_mode == 0 || dst_mode == 5 {
             s2_now = i;
