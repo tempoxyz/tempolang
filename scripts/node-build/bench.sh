@@ -97,16 +97,22 @@ if [ "$CHECK" = 1 ]; then
   N=$(awk '$1 == "B" { n = $2; h = $3 } END { print n }' "$W/chain"); H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$W/chain")
   NK=1111111111111111111111111111111111111111111111111111111111111111
   PORT=$((20000 + $$ % 20000))
+  # a port another process holds stops the validator at once (fail 8): the
+  # next one
   VP=${VPAR:-$PAR}; VTS=; [ -n "${TASKSET:-}" ] && VTS="taskset -c $TASKSET"
   [ "$VP" -gt 0 ] && VTS="env TL_PAR=$VP $VTS"
-  $VTS "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
+  for t in 1 2 3; do
+    $VTS "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
+    grep -q 'sx_validator: fail 8$' "$W/check.err" || break
+    PORT=$((PORT + 7))
+  done
   ok=0; grep -q "^node: caught up to $N $H\$" "$W/check" && ok=1
   [ $ok = 1 ] || grep '^node:' "$W/check" | tail -3 >&2
   echo "RESULT check all_ok=$ok blocks=$N"
   # verify: each imported block's execution (the validator's "node: vx"
   # lines) for the blocks of at least 1000 transactions; ms_15k is a
   # block's time scaled to 15,000 transactions (median, min, max)
-  grep '^node: vx ' "$W/check" | tr '=' ' ' | awk '$5 >= 1000 { print $7 * 15000 / $5 / 1000, $5, $7 }' | sort -n |
+  grep '^node: vx [0-9]' "$W/check" | tr '=' ' ' | awk '$5 >= 1000 { print $7 * 15000 / $5 / 1000, $5, $7 }' | sort -n |
     awk -v p="$VP" '{ v[NR] = $1; t += $2; u += $3 } END { if (NR == 0) { print "RESULT verify blocks=0"; exit }
       printf "RESULT verify par=%d blocks=%d txs=%d us_per_tx=%.2f ms_15k_p50=%.1f ms_15k_min=%.1f ms_15k_max=%.1f\n", p, NR, t, u / t, v[int((NR + 1) / 2)], v[1], v[NR] }'
 fi
