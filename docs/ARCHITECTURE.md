@@ -91,7 +91,7 @@ document until it has them.
 | Networking fully checked: no `@legacy;` file left in src-tl/net (dpeers, peers, devp2p, rlpx, rlpx_dial, ecies and snappy drop it; p2p_fetch calls sock, forkid, devp2p and rlpx without trusted wrappers) | net 9,136 of 9,574 function lines (95.4%, from 5,109, 59.7%), 438 `@trusted` (4.6%), 0 legacy; src-tl 40,479 of 255,112 (15.9%, from 36,452, 14.3%); tests/net/interop.sh against commonware 2026.10.0 all ok | [#404](https://github.com/tempoxyz/tempolang/pull/404) | [d565f675](https://github.com/tempoxyz/tempolang/commit/d565f67522e87750d516377025e9c5c28e5ae29c) | CI on that commit: core job, `scripts/meter.sh --check`; tests net_* (14), sx_validator, sync_bench, tests/node/check0 (validator violations 0); Hand: tests/net/interop.sh |
 | Node functions @total, third pass: per-site fixes in functions with one to three unproven sites (the arena and mmap first-use initializers call node/hex.tl two @trusted allocation helpers, stats counters use wadd, offset loops get fuel at their bound), then the infer0/@total fixpoint over the validator and follower builds | node 2,776 of 57,868 function lines checked (4.8%, from 2,363, 4.1%), 41 more @total functions, 74 @trusted (from 68) | [#401](https://github.com/tempoxyz/tempolang/pull/401) | [bd94e1c4](https://github.com/tempoxyz/tempolang/commit/bd94e1c46f471b5369834509fb03f64265c70f7e) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
 | Node functions @total, fourth pass: one-site arithmetic rewritten to the same values in forms the checker proves (guard splits for `n - 4 - size` and the input-cost rounding, `wsub`/`wadd` where the guards already rule out a wrap in px_dsub, px_dadd and hex4, a masked `store8`, parity by equality), px_dsub and px_dadd declare their 32-byte operand and 64-byte scratch spans | node 2,937 of 57,881 function lines checked (5.1%, from 2,776, 4.8%), 10 more @total functions (zv_bhead, imp_lg_parity, imp_static_call, imp_tip20_payment, np_input_cost, px_dsub, px_dadd, hex4, hex16, vg_wall), 74 @trusted (unchanged) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
-| Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening), bounded token scans and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 88.4% (unproven 3,576 -> 1,498 of 12,870); checked compiler functions 524 -> 670 of 1,198; src-tl 48,441 of 258,989 function lines checked (18.7%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
+| Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening), bounded token scans and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 88.5% (unproven 3,576 -> 1,489 of 12,927); checked compiler functions 524 -> 677 of 1,201; src-tl 53,763 of 260,201 function lines checked (20.7%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -579,8 +579,8 @@ keep the head's invariant there, which proved `arr[x]` after `if c { x =
 1000; break; }`). With guards at the remaining near misses (capacity checks
 before index sites, `while i < n && i < C fuel C` loop shapes, depth checks
 at the top of check.tl's walkers) and autototal, the compiler's proven trap
-sites rise from 71.8% to 88.4% (1,498 of 12,870 unproven) and its checked
-functions from 524 to 670 of 1,198. About 120 loops take the
+sites rise from 71.8% to 88.5% (1,489 of 12,927 unproven) and its checked
+functions from 524 to 677 of 1,201. About 120 loops take the
 `i < n && i < C` shape, so when n > C they now stop early at C instead
 of trapping on fuel. Token scans take the form
 `while t < MAX_TOK && tok_kind[t] != TK_EOF`, parser loops without an
@@ -697,10 +697,10 @@ Ratchet: checked >= 13.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 48,441 | 18.7% |
-| `@trusted` | 2,886 | 1.1% |
-| legacy, unchecked (`@legacy;` files) | 207,662 | 80.2% |
-| total | 258,989 | |
+| checked (by default or `@total`) | 53,763 | 20.7% |
+| `@trusted` | 2,935 | 1.1% |
+| legacy, unchecked (`@legacy;` files) | 203,503 | 78.2% |
+| total | 260,201 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
