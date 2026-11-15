@@ -336,7 +336,7 @@ var hd_mc_miss: u64;
 }
 
 // out32 = keccak256(pad32(key[0..klen]) || pad32(slot)): Solidity mapping slot.
-@span(out32, 32, key, klen) @pre(klen <= 32) fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
+@span(out32, 32, key, klen) @pre(klen <= 32) @total fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
     let b = hd_bp();
     if hd_mkey(b, key, klen) == 1 {
         return hd_mc_get(out32, b, hd_mcp(), 1, slot, 0, 0, 0);
@@ -349,7 +349,7 @@ var hd_mc_miss: u64;
 }
 
 // out32 = keccak256(pad32(key[0..klen]) || base32): nested mapping slot.
-@span(out32, 32, key, klen, base32, 32) @pre(klen <= 32) fn hd_map2(out32: u64, key: u64, klen: u64, base32: u64) -> u64 {
+@span(out32, 32, key, klen, base32, 32) @pre(klen <= 32) @total fn hd_map2(out32: u64, key: u64, klen: u64, base32: u64) -> u64 {
     let b = hd_bp();
     if hd_mkey(b, key, klen) == 1 {
         let s0 = load64(base32);
@@ -1133,7 +1133,7 @@ fn hd_fee_resv(user20: Addr20, val20: Addr20, amt: AmountW) -> u64 {
 }
 
 // Fee manager transient slot k32 = v32 (both big-endian), journaled, unmetered.
-fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
+@total fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
     let aw = hd_fpw(15);
     w_from_be(aw, hd_a_fm, 0, 20);
     let ai = sx_slot(aw);

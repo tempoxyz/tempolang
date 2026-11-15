@@ -179,14 +179,14 @@ fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
 }
 
 // 32-byte BE word of a u64.
-@span(return, 32) fn dx_k64(v: u64) -> u64 {
+@span(return, 32) @total fn dx_k64(v: u64) -> u64 {
     let p = dx_alloc(32);
     hd_put64be(p + 24, v);
     return p;
 }
 
 // 2-byte i16 key (biased tb) as a 32-byte zero-padded word.
-@span(return, 32) fn dx_k16(tb: u64) -> u64 {
+@span(return, 32) @total fn dx_k16(tb: u64) -> u64 {
     let p = dx_alloc(32);
     let v = tb ^ 0x8000;
     store8(p + 30, (v >> 8) & 255);
@@ -242,7 +242,7 @@ fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
 
 // u128 field as u64 id into dx_u; NP_UNS above 2^64 (unreachable: order
 // ids count up from 1, one per order, so ids and links stay far below it).
-@span(v, 32) @pre(off <= 16) fn dx_fget_id(v: u64, off: u64) -> u64 {
+@span(v, 32) @pre(off <= 16) @total fn dx_fget_id(v: u64, off: u64) -> u64 {
     if hd_iszero(v + (16 - off), 8) == 0 {
         return np_uns(40);   // unreachable: order ids stay below 2^64
     }
@@ -368,14 +368,14 @@ fn dx_usd(tok20: u64) -> u64 {
 // Book record bk: +0 base (20), +32 quote (20), +64 best_bid tb, +72 best_ask
 // tb, +80 book_id, +96 key (32), +128 base slot (32).
 
-@span(key32, 32, return, 160) fn dx_book_new(key32: u64) -> u64 {
+@span(key32, 32, return, 160) @total fn dx_book_new(key32: u64) -> u64 {
     let bk = dx_alloc(160);
     hd_copy(bk + 96, key32, 32);
     hd_map(bk + 128, key32, 32, DX_BOOKS);
     return bk;
 }
 
-@span(bk, 160, return, 32) fn dx_bslot(bk: u64, i: u64) -> u64 {
+@span(bk, 160, return, 32) @total fn dx_bslot(bk: u64, i: u64) -> u64 {
     let k = dx_alloc(32);
     dx_add(k, bk + 128, i);
     return k;
@@ -429,7 +429,7 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
 // ---- tick levels --------------------------------------------------------------
 // Level record lv: +0 head, +8 tail, +32 total_liquidity (word).
 
-@span(bk, 160, return, 32) fn dx_lvl_slot(bk: u64, tb: u64, is_bid: u64) -> u64 {
+@span(bk, 160, return, 32) @total fn dx_lvl_slot(bk: u64, tb: u64, is_bid: u64) -> u64 {
     let side = 3;
     if is_bid {
         side = 2;
@@ -680,7 +680,7 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
     return r;
 }
 
-@span(base, 32, return, 32) fn dx_oslot_i(base: u64, i: u64) -> u64 {
+@span(base, 32, return, 32) @total fn dx_oslot_i(base: u64, i: u64) -> u64 {
     let k = dx_alloc(32);
     dx_add(k, base, i);
     return k;
@@ -3049,7 +3049,7 @@ fn dx_withdraw(user20: u64, tok20: u64, amt: u64) -> u64 {
 // ---- dispatch ---------------------------------------------------------------------
 
 // uint128 argument i into w; 0 when the word is not a valid uint128.
-fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
+@total fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     if gas_tempo < Fork.T11 {
         w_from_be(w, p, 16, 16);               // lax decoding: the low 16 bytes
@@ -3063,7 +3063,7 @@ fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
 }
 
 // int16 argument i as a biased tick into dx_u; 0 when not sign-extended.
-fn dx_arg_i16(inp: u64, i: u64) -> u64 {
+@total fn dx_arg_i16(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     let hi = load8(p + 30);
     if gas_tempo < Fork.T11 {
@@ -3085,7 +3085,7 @@ fn dx_arg_i16(inp: u64, i: u64) -> u64 {
     return 1;
 }
 
-fn dx_arg_bool(inp: u64, i: u64) -> u64 {
+@total fn dx_arg_bool(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     if gas_tempo < Fork.T11 {
         dx_has = hd_iszero(p, 32) == 0;          // lax: any nonzero word is true
@@ -3493,7 +3493,7 @@ fn dx_cancel_stale(id: u64) -> u64 {
 }
 
 // uint32 argument into dx_u; 0 when invalid.
-fn dx_arg_u32(inp: u64, i: u64) -> u64 {
+@total fn dx_arg_u32(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     if gas_tempo < Fork.T11 {
         dx_u = np_be(p + 28, 4);                 // lax: the low 4 bytes

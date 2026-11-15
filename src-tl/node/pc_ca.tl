@@ -90,7 +90,7 @@ var ca_top8: [u64; 8];
 
 // ---- transient context ------------------------------------------------------
 
-fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
+@total fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
     let aw = ca_w(0);
     w_from_be(aw, ca_a, 0, 20);
     let ai = sx_slot(aw);
@@ -315,7 +315,7 @@ fn ca_commit_hash(salt32: u64, version: u64, threshold: u64, arr: u64, n: u64, o
 // ---- account state -------------------------------------------------------------
 
 // with_loaded_account(a20) (warm read 100, cold 2500 more): sets ca_slot.
-fn ca_acct(a20: u64) -> u64 {
+@total fn ca_acct(a20: u64) -> u64 {
     let r = np_acct_code(a20);
     if r != NP_OK {
         return r;

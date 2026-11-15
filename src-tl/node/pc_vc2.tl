@@ -151,7 +151,7 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
 // ---- slots ---------------------------------------------------------------
 
 // Base slot of validators[i]: keccak(pad(1)) + 6 i.
-fn v2_rec_base(i: u64, out32: u64) -> u64 {
+@total fn v2_rec_base(i: u64, out32: u64) -> u64 {
     let k = v2_w(0);
     let d = v2_w(1);
     np_u64_32(k, 1);
@@ -160,7 +160,7 @@ fn v2_rec_base(i: u64, out32: u64) -> u64 {
 }
 
 // Slot of active_indices element i into out32 (byte offset 8 (i % 4)).
-fn v2_ai_slot(i: u64, out32: u64) -> u64 {
+@total fn v2_ai_slot(i: u64, out32: u64) -> u64 {
     let k = v2_w(0);
     let d = v2_w(1);
     np_u64_32(k, 6);

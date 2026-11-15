@@ -373,7 +373,7 @@ fn vc_len() -> u64 {
 }
 
 // validators_array element i slot into out32.
-fn vc_elem_slot(i: u64, out32: u64) -> u64 {
+@total fn vc_elem_slot(i: u64, out32: u64) -> u64 {
     let k = vc_w(4);
     let d = vc_w(5);
     np_u64_32(k, 1);
@@ -412,7 +412,7 @@ fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
 // (detokenize keeps the low 8 bytes; a bool is word != 0), from T11 only a
 // canonical one (strict: upper 24 bytes zero; 0 or 1), which pc_abi.tl's
 // np_abi_ok has already required by then.
-fn vc_u64_ok(inp: u64, i: u64) -> u64 {
+@total fn vc_u64_ok(inp: u64, i: u64) -> u64 {
     return gas_tempo < Fork.T11 || hd_iszero(np_arg(inp, i), 24);
 }
 
@@ -420,7 +420,7 @@ fn vc_bool_ok(inp: u64, i: u64) -> u64 {
     return gas_tempo < Fork.T11 || np_arg_bool_ok(inp, i);
 }
 
-fn vc_bool(inp: u64, i: u64) -> u64 {
+@total fn vc_bool(inp: u64, i: u64) -> u64 {
     return hd_iszero(np_arg(inp, i), 32) == 0;
 }
 

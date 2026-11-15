@@ -167,7 +167,7 @@ var np_v: u64;            // 32-byte value scratch
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
-fn np_cold_skip(a20: u64, k32: u64) -> u64 {
+@total fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
     }
@@ -324,7 +324,7 @@ var np_nc_kc: u64;       // 20 bytes: the keychain address
 var np_nc_s1: u64;       // 32 bytes
 var np_nc_s2: u64;       // 32 bytes
 
-@once fn np_noncred_init() -> u64 {
+@once @total fn np_noncred_init() -> u64 {
     if np_nc_tok == 0 {
         np_nc_tok = nd_alloc(20);
         np_nc_kc = nd_alloc(20);
@@ -371,7 +371,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
 // sstore_storage_credits for an x -> 0 clear with minting off: the credit
 // balance of owner word aw is read (warm read, cold surcharge) and left as
 // is. 0 when out of gas.
-fn np_credit_read(aw: u64) -> u64 {
+@total fn np_credit_read(aw: u64) -> u64 {
     if w_eq(aw, tp_cred) {
         return 1;
     }
@@ -410,7 +410,7 @@ fn np_credit_read(aw: u64) -> u64 {
 }
 
 // TLOAD of a20 at k32 into out32.
-fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+@total fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -462,7 +462,7 @@ fn np_group_load(a20: u64, k32: u64) -> u64 {
 
 // with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;
 // code a lazy witness left out, tp_cmiss, has a non-empty hash).
-fn np_acct_code(a20: u64) -> u64 {
+@total fn np_acct_code(a20: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -485,7 +485,7 @@ fn np_acct_code(a20: u64) -> u64 {
 // T14, with_loaded_account's gas (np_acct_code's), then a nonzero
 // configuration commitment in the account extension (exec's tp_reg, set
 // through tempo_set_registered). Before T14: false, no read, no gas.
-fn np_retired_root(a20: u64) -> u64 {
+@total fn np_retired_root(a20: u64) -> u64 {
     np_flag = 0;
     if gas_tempo < Fork.T14 {
         return NP_OK;
@@ -608,14 +608,14 @@ fn np_ret_addr(a20: u64) -> u64 {
 // precompile ABI decoding turns strict (dispatch.rs
 // abi_decoder_config_for_spec); before it alloy keeps the low 20 bytes.
 // Mainnet block 10,751,624 approves spender 0xaa..aa padded with 0xaa.
-fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
+@total fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
     if gas_tempo < Fork.T11 {
         return 1;
     }
     return hd_iszero(np_arg(inp, i), 12);
 }
 
-fn np_arg_addr(inp: u64, i: u64) -> u64 {
+@total fn np_arg_addr(inp: u64, i: u64) -> u64 {
     return wadd(np_arg(inp, i), 12);
 }
 

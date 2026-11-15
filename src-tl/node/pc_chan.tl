@@ -97,7 +97,7 @@ fn ch_keccak(p: u64, n: u64, out32: u64) -> u64 {
 }
 
 // TSTORE of v32 to a20 at k32 (100).
-fn ch_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@total fn ch_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
@@ -167,20 +167,20 @@ fn ch_credit_balance(owner20: u64) -> u64 {
     return np_arg(inp, i);
 }
 
-fn ch_payer(inp: u64) -> u64 { return np_arg_addr(inp, 0); }
-fn ch_payee(inp: u64) -> u64 { return np_arg_addr(inp, 1); }
-fn ch_oper(inp: u64) -> u64 { return np_arg_addr(inp, 2); }
-fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
-fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
+@total fn ch_payer(inp: u64) -> u64 { return np_arg_addr(inp, 0); }
+@total fn ch_payee(inp: u64) -> u64 { return np_arg_addr(inp, 1); }
+@total fn ch_oper(inp: u64) -> u64 { return np_arg_addr(inp, 2); }
+@total fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
+@total fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
 
 // ABI checks of the descriptor's address words.
-fn ch_desc_ok(inp: u64) -> u64 {
+@total fn ch_desc_ok(inp: u64) -> u64 {
     return np_arg_addr_ok(inp, 0) && np_arg_addr_ok(inp, 1) && np_arg_addr_ok(inp, 2) && np_arg_addr_ok(inp, 3) && np_arg_addr_ok(inp, 5);
 }
 
 // A uint96 argument word: upper 20 bytes zero (from T11; before it the
 // word was truncated by ch_canon).
-fn ch_u96_ok(inp: u64, i: u64) -> u64 {
+@total fn ch_u96_ok(inp: u64, i: u64) -> u64 {
     if gas_tempo < Fork.T11 {
         return 1;
     }
@@ -287,7 +287,7 @@ fn ch_put96(off: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn ch_fits96(w: u64) -> u64 {
+@total fn ch_fits96(w: u64) -> u64 {
     let t = ch_bw(24);
     w_to_be(t, 0, w);
     return hd_iszero(t, 20);

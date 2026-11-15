@@ -62,7 +62,7 @@ var rpc_n_req: u64;
 var rpc_n_err: u64;
 var rpc_n_blocks: u64;
 
-fn rpc_init() -> u64 {
+@total fn rpc_init() -> u64 {
     if rpc_on == 1 {
         return 0;
     }
