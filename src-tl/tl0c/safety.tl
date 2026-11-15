@@ -2745,8 +2745,8 @@ fn sf_expr(min: u64) -> u64 {
                 rg_add(fk, fv, fl, fr, sf_rlo, sf_rhi, rs);
             } else if op == P_PLUS && rk != RG_NONE {
                 rg_add(rk, rg_xv, rg_xl, rg_xr, alo, ahi, ls);
-            } else if op == P_MINUS && fk == RG_SPAN {
-                // A span address minus at most its offset's lower bound.
+            } else if op == P_MINUS && (fk == RG_SPAN || fk == RG_AVAIL) {
+                // A region address minus at most its offset's lower bound.
                 if rg_sub(fk, fv, fl, fr, sf_rlo, sf_rhi) && alo < sf_rhi {
                     sf_rgok = rg_sub_ok();
                 }
