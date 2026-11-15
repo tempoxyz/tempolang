@@ -240,7 +240,7 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-618 of 16,425 (3.8%) of function lines are checked: gas.tl, zone_runtimes.tl and abi.tl
+621 of 16,425 (3.8%) of function lines are checked: gas.tl, zone_runtimes.tl and abi.tl
 carry no `@legacy;` marker, and about 70 functions in the other files are
 `@total` (slot accessors, gas, fork, log, access-list, tx-table and word
 helpers), with `@pre` index bounds on the state, gas and tx tables and
@@ -345,10 +345,10 @@ Ratchet: checked >= 0.6% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 1,436 | 0.6% |
+| checked (by default or `@total`) | 1,439 | 0.6% |
 | `@trusted` | 194 | 0.1% |
-| legacy, unchecked (`@legacy;` files) | 227,270 | 99.3% |
-| total | 228,900 | |
+| legacy, unchecked (`@legacy;` files) | 228,404 | 99.3% |
+| total | 230,037 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
