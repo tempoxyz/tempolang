@@ -23,12 +23,10 @@
 @slots(bnf, 6) const BNP_J3 = 462;
 @slots(bnf, 4) const BNP_A = 468;
 
-var bnp_buf: u64;   // arena, 192 bytes
+var bnp_buf: [u8; 192];   // the current input's padded copy
 
-@once fn bnp_setup() -> u64 {
-    if bnp_buf == 0 {
-        bnp_buf = arena_alloc(192);
-    }
+@trusted("call into crypto (bn254.tl's bn_init and copies into its slots)")
+fn bnp_setup() -> u64 {
     bn_init();
     bn_copy(BNP_B1, BM_THREE);
     bn_copy(BNP_B1 + 1, BM_ZERO);
@@ -36,23 +34,26 @@ var bnp_buf: u64;   // arena, 192 bytes
 }
 
 // bnp_buf[0..m) = in[s..s+m) with bytes at or past n read as zero.
+@span(inp, n) @pre(m <= 192 && s <= 0x800000000000)
 fn bnp_load(inp: u64, n: u64, s: u64, m: u64) -> u64 {
     let i = 0;
     while i < m fuel 192 {
         let b = 0;
-        if s + i < n {
-            b = load8(inp + s + i);
+        let j = s + i;
+        if j < n {
+            b = load8(inp + j);
         }
-        store8(bnp_buf + i, b);
+        bnp_buf[i] = b;
         i = i + 1;
     }
     return 0;
 }
 
 // G1 point at bnp_buf[o..o+64) into Jacobian slot j; 0 when invalid.
-@slots(bnf, j)
+@trusted("call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check)")
+@slots(bnf, j) @pre(o <= 128)
 fn bnp_g1(o: u64, j: u64) -> u64 {
-    let a = bnp_buf;
+    let a = bufaddr(bnp_buf);
     if bn_fp_from_be(BNP_P, a + o) == 0 || bn_fp_from_be(BNP_P + 1, a + o + 32) == 0 {
         return 0;
     }
@@ -68,86 +69,148 @@ fn bnp_g1(o: u64, j: u64) -> u64 {
     return bn_on_curve(j, BNP_B1);
 }
 
-@slots(bnf, j)
+// The affine coordinates of slot j, big-endian, at out (left zero for infinity).
+@trusted("call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out)")
+@slots(bnf, j) @span(out, 64)
+fn bnp_affine_be(j: u64, out: u64) -> u64 {
+    if bn_pt_is_inf(j) == 1 {
+        return 0;
+    }
+    bn_pt_affine(BNP_A, j);
+    bn_fp_to_be(out, BNP_A);
+    bn_fp_to_be(out + 32, BNP_A + 2);
+    return 0;
+}
+
+@slots(bnf, j) @span(out, 64)
 fn bnp_out_g1(j: u64, out: u64) -> u64 {
     let i = 0;
     while i < 64 fuel 64 {
         store8(out + i, 0);
         i = i + 1;
     }
-    if bn_pt_is_inf(j) == 1 {
-        return 64;
-    }
-    bn_pt_affine(BNP_A, j);
-    bn_fp_to_be(out, BNP_A);
-    bn_fp_to_be(out + 32, BNP_A + 2);
+    bnp_affine_be(j, out);
     return 64;
 }
 
+@trusted("call into crypto (bn254_jit.tl's bnj_ready)") fn bnp_jit() -> u64 {
+    return bnj_ready();
+}
+
+@trusted("call into crypto (bn254_jit.tl's bnj_add_precompile over the caller's n input and 64 output bytes)")
+@span(inp, n, out, 64) fn bnp_jit_add(inp: u64, n: u64, out: u64) -> u64 {
+    return bnj_add_precompile(inp, n, out);
+}
+
+@trusted("call into crypto (bn254_jit.tl's bnj_mul_precompile over the caller's n input and 64 output bytes)")
+@span(inp, n, out, 64) fn bnp_jit_mul(inp: u64, n: u64, out: u64) -> u64 {
+    return bnj_mul_precompile(inp, n, out);
+}
+
+@trusted("call into crypto (bn254_jit.tl's bnj_pairing_precompile over the caller's n input and 32 output bytes)")
+@span(inp, n, out, 32) fn bnp_jit_pair(inp: u64, n: u64, out: u64) -> u64 {
+    return bnj_pairing_precompile(inp, n, out);
+}
+
+@trusted("call into crypto (bn254.tl's bn_pt_add on this file's slots)") fn bnp_add() -> u64 {
+    bn_pt_add(BNP_J3, BNP_J1, BNP_J2);
+    return 0;
+}
+
+@trusted("call into crypto (bn254.tl's bn_pt_mul by the 32-byte scalar at bnp_buf[64..96))") fn bnp_mul() -> u64 {
+    bn_pt_mul(BNP_J3, BNP_J1, bufaddr(bnp_buf) + 64, 32);
+    return 0;
+}
+
+@span(inp, n, out, 64)
 fn bn254_add_precompile(inp: u64, n: u64, out: u64) -> u64 {
-    if bnj_ready() == 1 {
-        return bnj_add_precompile(inp, n, out);
+    if bnp_jit() == 1 {
+        return bnp_jit_add(inp, n, out);
     }
     bnp_setup();
     bnp_load(inp, n, 0, 128);
     if bnp_g1(0, BNP_J1) == 0 || bnp_g1(64, BNP_J2) == 0 {
         return 0;
     }
-    bn_pt_add(BNP_J3, BNP_J1, BNP_J2);
+    bnp_add();
     return bnp_out_g1(BNP_J3, out);
 }
 
+@span(inp, n, out, 64)
 fn bn254_mul_precompile(inp: u64, n: u64, out: u64) -> u64 {
-    if bnj_ready() == 1 {
-        return bnj_mul_precompile(inp, n, out);
+    if bnp_jit() == 1 {
+        return bnp_jit_mul(inp, n, out);
     }
     bnp_setup();
     bnp_load(inp, n, 0, 96);
     if bnp_g1(0, BNP_J1) == 0 {
         return 0;
     }
-    bn_pt_mul(BNP_J3, BNP_J1, bnp_buf + 64, 32);
+    bnp_mul();
     return bnp_out_g1(BNP_J3, out);
 }
 
+// The G2 point at bnp_buf[64..192) checked and, with the G1 point in slot
+// BNP_J1 (BNP_P), added to the pairing product; 0 when invalid.
+@trusted("call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add)")
+fn bnp_pair_one() -> u64 {
+    let a = bufaddr(bnp_buf);
+    // Fp2 is encoded (imaginary, real)
+    if bn_fp_from_be(BNP_Q + 1, a + 64) == 0 || bn_fp_from_be(BNP_Q, a + 96) == 0 {
+        return 0;
+    }
+    if bn_fp_from_be(BNP_Q + 3, a + 128) == 0 || bn_fp_from_be(BNP_Q + 2, a + 160) == 0 {
+        return 0;
+    }
+    let qinf = bn2_is_zero(BNP_Q) & bn2_is_zero(BNP_Q + 2);
+    if qinf == 0 {
+        if bn_on_curve(BNP_Q, BM_B2) == 0 {
+            return 0;
+        }
+        bn2_copy(BNP_J2, BNP_Q);
+        bn2_copy(BNP_J2 + 2, BNP_Q + 2);
+        bn2_copy(BNP_J2 + 4, BM_ONE2);
+        bn_pt_mul(BNP_J3, BNP_J2, bn_rbytes, 32);
+        if bn_pt_is_inf(BNP_J3) == 0 {
+            return 0;
+        }
+    }
+    if qinf == 0 && bn_pt_is_inf(BNP_J1) == 0 {
+        bn_pair_add(BNP_P, BNP_Q);
+    }
+    return 1;
+}
+
+@trusted("call into crypto (bn254.tl's bn_pair_begin)") fn bnp_pair_begin() -> u64 {
+    bn_pair_begin();
+    return 0;
+}
+
+@trusted("call into crypto (bn254.tl's bn_pair_check)") fn bnp_pair_check() -> u64 {
+    return bn_pair_check();
+}
+
+// n <= 192 * 10^6: a pairing input of more than 10^6 pairs costs more gas
+// than any block holds.
+@span(inp, n, out, 32) @pre(n <= 192000000)
 fn bn254_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
-    if bnj_ready() == 1 {
-        return bnj_pairing_precompile(inp, n, out);
+    if bnp_jit() == 1 {
+        return bnp_jit_pair(inp, n, out);
     }
     if n % 192 != 0 {
         return 0;
     }
     bnp_setup();
-    bn_pair_begin();
-    let a = bnp_buf;
+    bnp_pair_begin();
     let k = 0;
-    while k < n / 192 fuel 1000000 {
+    let np = n / 192;
+    while k < np fuel 1000000 {
         bnp_load(inp, n, k * 192, 192);
         if bnp_g1(0, BNP_J1) == 0 {
             return 0;
         }
-        // Fp2 is encoded (imaginary, real)
-        if bn_fp_from_be(BNP_Q + 1, a + 64) == 0 || bn_fp_from_be(BNP_Q, a + 96) == 0 {
+        if bnp_pair_one() == 0 {
             return 0;
-        }
-        if bn_fp_from_be(BNP_Q + 3, a + 128) == 0 || bn_fp_from_be(BNP_Q + 2, a + 160) == 0 {
-            return 0;
-        }
-        let qinf = bn2_is_zero(BNP_Q) & bn2_is_zero(BNP_Q + 2);
-        if qinf == 0 {
-            if bn_on_curve(BNP_Q, BM_B2) == 0 {
-                return 0;
-            }
-            bn2_copy(BNP_J2, BNP_Q);
-            bn2_copy(BNP_J2 + 2, BNP_Q + 2);
-            bn2_copy(BNP_J2 + 4, BM_ONE2);
-            bn_pt_mul(BNP_J3, BNP_J2, bn_rbytes, 32);
-            if bn_pt_is_inf(BNP_J3) == 0 {
-                return 0;
-            }
-        }
-        if qinf == 0 && bn_pt_is_inf(BNP_J1) == 0 {
-            bn_pair_add(BNP_P, BNP_Q);
         }
         k = k + 1;
     }
@@ -156,7 +219,6 @@ fn bn254_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
         store8(out + i, 0);
         i = i + 1;
     }
-    store8(out + 31, bn_pair_check());
+    store8(out + 31, bnp_pair_check());
     return 32;
 }
-@legacy;

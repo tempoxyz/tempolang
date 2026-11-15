@@ -240,8 +240,12 @@ fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
 // hd_map, then HD_MC_N for hd_map2, 128 bytes each: the padded key's four
 // words, the slot (hd_map; three zero words after it) or base32's four
 // words (hd_map2), the digest, and 1 once filled. A hit compares all of it,
-// so the result is always the hash's; keys of 20 or 32 bytes only.
-const HD_MC_N = 4096;
+// so the result is always the hash's; keys of 20 or 32 bytes only. 2^18
+// entries a half (32 MB each, mmap'd: untouched pages cost nothing): a
+// block's senders, recipients and their nonce keys come back blocks later,
+// past what 4,096 entries kept.
+const HD_MC_N = 262144;
+const HD_MC_SH = 46;     // 64 - log2(HD_MC_N)
 var hd_mc: u64;
 var hd_mc_hit: u64;     // lookups that found their digest (stats)
 var hd_mc_miss: u64;
@@ -269,14 +273,14 @@ var hd_mc_miss: u64;
 // s0..s3 are the entry's second four words, and the second half is
 // pad32(s0) when m is 1 (hd_map), else s0..s3 as they are; it is written to
 // b[32..64] only on a miss.
-@total @span(out32, 32, b, 64, c, 524264) fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
+@total @span(out32, 32, b, 64, c, 33554408) fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
     let w0 = load64(b);
     let w1 = load64(b + 8);
     let w2 = load64(b + 16);
     let w3 = load64(b + 24);
     let x = wmul(w0 ^ w1 ^ wmul(w2, 31) ^ w3, 0x9e3779b97f4a7c15);
     x = wmul(x ^ s0 ^ wmul(s1 ^ s2 ^ s3, 0xff51afd7ed558ccd), 0x9e3779b97f4a7c15);
-    let e = c + 128 * (x >> 52);
+    let e = c + 128 * (x >> HD_MC_SH);
     if load64(e + 96) == 1 && load64(e) == w0 && load64(e + 8) == w1
         && load64(e + 16) == w2 && load64(e + 24) == w3 && load64(e + 32) == s0
         && load64(e + 40) == s1 && load64(e + 48) == s2 && load64(e + 56) == s3 {
@@ -1286,6 +1290,10 @@ var hd_env: u64;        // block env of the current tx (BE_* record)
 // payer's balance is not checked (handler/config.rs before_execution,
 // settle_transaction, resolve_fee_context); the fee token is still resolved.
 var hd_rpc: u64;
+// 1: validation only (node/rpc_pool.tl's admission, with exec/tx.tl's
+// tz_vonly): every check up to the fee collection, the key authorization
+// and the nonce, then IF_OK without the calls or the write-back.
+var hd_vonly: u64;
 var hd_rpc_ferr: u64;   // simulation: resolve_fee_context's error, raised at before_execution (0, hd_fc_last's 1 / 2, 4 no fee token covers max_fee)
 var hd_rpc_mw: u64;     // simulation: max_fee (word) of the current tx
 var hd_sender: Addr20;     // sender (20 bytes) of the current tx
@@ -2687,7 +2695,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         }
     }
     let r = na_exec_tx(tx, sender, env);
-    if r != IF_OK {
+    if r != IF_OK || hd_vonly == 1 {
         return r;
     }
     hd_logs_build();
@@ -3799,6 +3807,11 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
                 }
             }
         }
+    }
+    if hd_vonly == 1 {
+        jr_revert(0);
+        sx_tx_end();
+        return IF_OK;
     }
     // apply_authorization_list: after the key authorization, before the
     // commitments and the batch; its refund joins the batch's (record_refund)

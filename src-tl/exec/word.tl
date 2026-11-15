@@ -529,108 +529,122 @@ const W_CDR = 93;
 }
 
 // DU holds m digits, DV n digits (m >= n >= 1, DV[n-1] != 0). Writes the
-// quotient to DQ (17 digits) and the remainder to DR (8 digits). Digits are
-// below 2^32, so masking a loaded digit with W_M32 keeps its value (and
-// the carries below 2^32 and borrows of 0 or 1 likewise).
-@trusted("raw scratch digit access: Knuth division over w_scr's DU, DV, DUN, DVN, DQ and DR cells, kept raw for speed") @pre(m <= 18 && n >= 1 && n <= 8) fn w_divcore(m: u64, n: u64) -> u64 {
-    let s = w_scratch();
-    let u = s + W_DU;
-    let v = s + W_DV;
-    let un = s + W_DUN;
-    let vn = s + W_DVN;
-    let q = s + W_DQ;
-    let r = s + W_DR;
+// quotient to DQ (17 digits) and the remainder to DR (8 digits); w_divcore_s
+// does the work over a span of the scratch cells. Digits are below 2^32, so the
+// wadd, wsub and wmul on them never wrap where Knuth bounds the values.
+@trusted("w_init allocates w_scr with 128 cells (1024 bytes)") @pre(m <= 18 && n >= 1 && n <= 8 && n <= m) fn w_divcore(m: u64, n: u64) -> u64 {
+    return w_divcore_s(w_scr, m, n);
+}
+
+// w_divcore_s for a one-digit divisor: short division of DU by DV[0].
+@span(s, 1024) @pre(m <= 18 && m >= 1) fn w_div1_s(s: u64, m: u64) -> u64 {
+    let v0 = load64(s + W_DV);
+    if v0 == 0 {
+        return 0;
+    }
+    let k = 0;
+    let m1 = m - 1;
+    let t = 0;
+    while t <= m1 fuel 18 {
+        let j = m1 - t;
+        let num = (k << 32) | load64(s + (j << 3) + W_DU);
+        let qq = num / v0;
+        store64(s + (j << 3) + W_DQ, qq);
+        k = wsub(num, wmul(qq, v0));
+        t = t + 1;
+    }
+    store64(s + W_DR, k);
+    return 0;
+}
+
+@span(s, 1024) @pre(m <= 18 && n >= 1 && n <= 8 && n <= m) fn w_divcore_s(s: u64, m: u64, n: u64) -> u64 {
     w_zerodig(W_CDQ, 17);
     w_zerodig(W_CDR, 8);
     if n == 1 {
-        let v0 = load64(v + 8 * 0);
-        let k = 0;
-        let jj = m;
-        while jj > 0 fuel 18 {
-            let j = jj - 1;
-            let num = (k << 32) | load64(u + 8 * j);
-            let qq = num / v0;
-            store64(q + 8 * j, qq);
-            k = num - qq * v0;
-            jj = j;
-        }
-        store64(r + 8 * 0, k);
+        return w_div1_s(s, m);
+    }
+    let sh = w_nlz32(load64(s + ((n - 1) << 3) + W_DV));
+    let rs = 32 - sh;
+    let i = 1;
+    while i < n fuel 8 {
+        store64(s + (i << 3) + W_DVN, ((load64(s + (i << 3) + W_DV) << sh) & W_M32) | (load64(s + ((i - 1) << 3) + W_DV) >> rs));
+        i = i + 1;
+    }
+    store64(s + W_DVN, (load64(s + W_DV) << sh) & W_M32);
+    store64(s + (m << 3) + W_DUN, load64(s + ((m - 1) << 3) + W_DU) >> rs);
+    i = 1;
+    while i < m fuel 18 {
+        store64(s + (i << 3) + W_DUN, ((load64(s + (i << 3) + W_DU) << sh) & W_M32) | (load64(s + ((i - 1) << 3) + W_DU) >> rs));
+        i = i + 1;
+    }
+    store64(s + W_DUN, (load64(s + W_DU) << sh) & W_M32);
+    let vtop = load64(s + ((n - 1) << 3) + W_DVN);
+    if vtop == 0 {
         return 0;
     }
-    let sh = w_nlz32(load64(v + 8 * (n - 1)));
-    let rs = 32 - sh;
-    let i = n - 1;
-    while i > 0 fuel 8 {
-        store64(vn + 8 * i, ((load64(v + 8 * i) << sh) & W_M32) | (load64(v + 8 * (i - 1)) >> rs));
-        i = i - 1;
-    }
-    store64(vn + 8 * 0, (load64(v + 8 * 0) << sh) & W_M32);
-    store64(un + 8 * m, load64(u + 8 * (m - 1)) >> rs);
-    i = m - 1;
-    while i > 0 fuel 18 {
-        store64(un + 8 * i, ((load64(u + 8 * i) << sh) & W_M32) | (load64(u + 8 * (i - 1)) >> rs));
-        i = i - 1;
-    }
-    store64(un + 8 * 0, (load64(u + 8 * 0) << sh) & W_M32);
-    let vtop = load64(vn + 8 * (n - 1));
-    let vsec = load64(vn + 8 * (n - 2));
-    let jj = m - n + 1;
-    while jj > 0 fuel 18 {
-        let j = jj - 1;
-        let num = (load64(un + 8 * (j + n)) << 32) | load64(un + 8 * (j + n - 1));
+    let vsec = load64(s + ((n - 2) << 3) + W_DVN);
+    let c1 = m - n;
+    let t = 0;
+    while t <= c1 fuel 18 {
+        let j = c1 - t;
+        let num = (load64(s + ((j + n) << 3) + W_DUN) << 32) | load64(s + ((j + n - 1) << 3) + W_DUN);
         let qhat = num / vtop;
-        let rhat = num - qhat * vtop;
-        while qhat > W_M32 || qhat * vsec > ((rhat << 32) | load64(un + 8 * (j + n - 2))) fuel 4 {
-            qhat = qhat - 1;
-            rhat = rhat + vtop;
-            if rhat > W_M32 {
-                break;
+        let rhat = wsub(num, wmul(qhat, vtop));
+        let u2 = load64(s + ((j + n - 2) << 3) + W_DUN);
+        if qhat > W_M32 || wmul(qhat, vsec) > ((rhat << 32) | u2) {
+            qhat = wsub(qhat, 1);
+            rhat = wadd(rhat, vtop);
+            if rhat <= W_M32 {
+                if qhat > W_M32 || wmul(qhat, vsec) > ((rhat << 32) | u2) {
+                    qhat = wsub(qhat, 1);
+                }
             }
         }
         let carry = 0;
         let bw = 0;
         i = 0;
         while i < n fuel 8 {
-            let p = qhat * load64(vn + 8 * i) + carry;
+            let p = wadd(wmul(qhat, load64(s + (i << 3) + W_DVN)), carry);
             carry = p >> 32;
-            let sub = (p & W_M32) + bw;
-            let x = load64(un + 8 * (i + j));
-            if x >= sub {
-                store64(un + 8 * (i + j), x - sub);
+            p = wadd(p & W_M32, bw);
+            let xa = s + ((i + j) << 3) + W_DUN;
+            let x = load64(xa);
+            if x >= p {
+                store64(xa, x - p);
                 bw = 0;
             } else {
-                store64(un + 8 * (i + j), x + W_B32 - sub);
+                store64(xa, wsub(wadd(x, W_B32), p));
                 bw = 1;
             }
             i = i + 1;
         }
-        let sub2 = carry + bw;
-        let x2 = load64(un + 8 * (j + n));
+        let sub2 = wadd(carry, bw);
+        let x2 = load64(s + ((j + n) << 3) + W_DUN);
         let negf = 0;
         if x2 >= sub2 {
-            store64(un + 8 * (j + n), x2 - sub2);
+            store64(s + ((j + n) << 3) + W_DUN, x2 - sub2);
         } else {
-            store64(un + 8 * (j + n), (x2 + W_B32 - sub2) & W_M32);
+            store64(s + ((j + n) << 3) + W_DUN, wsub(wadd(x2, W_B32), sub2) & W_M32);
             negf = 1;
         }
         if negf != 0 {
-            qhat = qhat - 1;
+            qhat = wsub(qhat, 1);
             let c = 0;
             i = 0;
             while i < n fuel 8 {
-                let t = load64(un + 8 * (i + j)) + load64(vn + 8 * i) + c;
-                store64(un + 8 * (i + j), t & W_M32);
-                c = t >> 32;
+                let s2 = wadd(wadd(load64(s + ((i + j) << 3) + W_DUN), load64(s + (i << 3) + W_DVN)), c);
+                store64(s + ((i + j) << 3) + W_DUN, s2 & W_M32);
+                c = s2 >> 32;
                 i = i + 1;
             }
-            store64(un + 8 * (j + n), (load64(un + 8 * (j + n)) + c) & W_M32);
+            store64(s + ((j + n) << 3) + W_DUN, wadd(load64(s + ((j + n) << 3) + W_DUN), c) & W_M32);
         }
-        store64(q + 8 * j, qhat);
-        jj = j;
+        store64(s + (j << 3) + W_DQ, qhat);
+        t = t + 1;
     }
     i = 0;
     while i < n fuel 8 {
-        store64(r + 8 * i, (load64(un + 8 * i) >> sh) | ((load64(un + 8 * (i + 1)) << rs) & W_M32));
+        store64(s + (i << 3) + W_DR, (load64(s + (i << 3) + W_DUN) >> sh) | ((load64(s + ((i + 1) << 3) + W_DUN) << rs) & W_M32));
         i = i + 1;
     }
     return 0;
@@ -980,12 +994,26 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 }
 
 // d = the 32 big-endian bytes at p.
+// (w_bswap written out: too long for tl0c to inline here, and these two
+// run on every storage key and value the node converts)
 @trusted("raw limb access: its word arguments are 32-byte cells") fn w_load_be32(d: u64, p: u64) -> u64 {
-    let l3 = w_bswap(load64(p));
-    let l2 = w_bswap(load64(p + 8));
-    let l1 = w_bswap(load64(p + 16));
-    let l0 = w_bswap(load64(p + 24));
-    return w_store4(d, l0, l1, l2, l3);
+    let x0 = load64(p);
+    let x1 = load64(p + 8);
+    let x2 = load64(p + 16);
+    let x3 = load64(p + 24);
+    let l3 = rotl(x0 & 0x00ff00ff00ff00ff, 8) | (rotr(x0, 8) & 0x00ff00ff00ff00ff);
+    l3 = rotl(rotl(l3 & 0x0000ffff0000ffff, 16) | (rotr(l3, 16) & 0x0000ffff0000ffff), 32);
+    let l2 = rotl(x1 & 0x00ff00ff00ff00ff, 8) | (rotr(x1, 8) & 0x00ff00ff00ff00ff);
+    l2 = rotl(rotl(l2 & 0x0000ffff0000ffff, 16) | (rotr(l2, 16) & 0x0000ffff0000ffff), 32);
+    let l1 = rotl(x2 & 0x00ff00ff00ff00ff, 8) | (rotr(x2, 8) & 0x00ff00ff00ff00ff);
+    l1 = rotl(rotl(l1 & 0x0000ffff0000ffff, 16) | (rotr(l1, 16) & 0x0000ffff0000ffff), 32);
+    let l0 = rotl(x3 & 0x00ff00ff00ff00ff, 8) | (rotr(x3, 8) & 0x00ff00ff00ff00ff);
+    l0 = rotl(rotl(l0 & 0x0000ffff0000ffff, 16) | (rotr(l0, 16) & 0x0000ffff0000ffff), 32);
+    store64(d, l0);
+    store64(d + 8, l1);
+    store64(d + 16, l2);
+    store64(d + 24, l3);
+    return 0;
 }
 
 // a as 32 big-endian bytes at p.
@@ -994,10 +1022,18 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     let l1 = load64(a + 8);
     let l2 = load64(a + 16);
     let l3 = load64(a + 24);
-    store64(p, w_bswap(l3));
-    store64(p + 8, w_bswap(l2));
-    store64(p + 16, w_bswap(l1));
-    store64(p + 24, w_bswap(l0));
+    let b3 = rotl(l3 & 0x00ff00ff00ff00ff, 8) | (rotr(l3, 8) & 0x00ff00ff00ff00ff);
+    b3 = rotl(rotl(b3 & 0x0000ffff0000ffff, 16) | (rotr(b3, 16) & 0x0000ffff0000ffff), 32);
+    let b2 = rotl(l2 & 0x00ff00ff00ff00ff, 8) | (rotr(l2, 8) & 0x00ff00ff00ff00ff);
+    b2 = rotl(rotl(b2 & 0x0000ffff0000ffff, 16) | (rotr(b2, 16) & 0x0000ffff0000ffff), 32);
+    let b1 = rotl(l1 & 0x00ff00ff00ff00ff, 8) | (rotr(l1, 8) & 0x00ff00ff00ff00ff);
+    b1 = rotl(rotl(b1 & 0x0000ffff0000ffff, 16) | (rotr(b1, 16) & 0x0000ffff0000ffff), 32);
+    let b0 = rotl(l0 & 0x00ff00ff00ff00ff, 8) | (rotr(l0, 8) & 0x00ff00ff00ff00ff);
+    b0 = rotl(rotl(b0 & 0x0000ffff0000ffff, 16) | (rotr(b0, 16) & 0x0000ffff0000ffff), 32);
+    store64(p, b3);
+    store64(p + 8, b2);
+    store64(p + 16, b1);
+    store64(p + 24, b0);
     return 0;
 }
 
@@ -1010,7 +1046,20 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     // bytes in three and two big-endian loads, within buf[off..off+n]
     if n == 20 {
         let p = buf + off;
-        return w_store4(d, w_bswap(load64(p + 12)), w_bswap(load64(p + 4)), w_bswap(load64(p)) >> 32, 0);
+        let x0 = load64(p + 12);
+        let x1 = load64(p + 4);
+        let x2 = load64(p);
+        let a0 = rotl(x0 & 0x00ff00ff00ff00ff, 8) | (rotr(x0, 8) & 0x00ff00ff00ff00ff);
+        a0 = rotl(rotl(a0 & 0x0000ffff0000ffff, 16) | (rotr(a0, 16) & 0x0000ffff0000ffff), 32);
+        let a1 = rotl(x1 & 0x00ff00ff00ff00ff, 8) | (rotr(x1, 8) & 0x00ff00ff00ff00ff);
+        a1 = rotl(rotl(a1 & 0x0000ffff0000ffff, 16) | (rotr(a1, 16) & 0x0000ffff0000ffff), 32);
+        let a2 = rotl(x2 & 0x00ff00ff00ff00ff, 8) | (rotr(x2, 8) & 0x00ff00ff00ff00ff);
+        a2 = rotl(rotl(a2 & 0x0000ffff0000ffff, 16) | (rotr(a2, 16) & 0x0000ffff0000ffff), 32);
+        store64(d, a0);
+        store64(d + 8, a1);
+        store64(d + 16, a2 >> 32);
+        store64(d + 24, 0);
+        return 0;
     }
     if n == 16 {
         let p = buf + off;

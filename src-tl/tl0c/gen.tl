@@ -3606,6 +3606,87 @@ var t0_nret: u64;
     return 0;
 }
 
+// A counted loop needs no fuel counter: its condition is x < C or
+// x < C && ..., with no || outside parentheses, x a local, C a number or
+// const no larger than the fuel, the body's first statement is x = x + 1
+// and nothing else in the body assigns x. x then goes up by one every
+// iteration (the step runs before any continue) and the loop stops before
+// x reaches C, so it runs at most C <= fuel times and its fuel never runs
+// out. 1 for such a loop; j is its fuel token, tp its condition.
+fn t0_counted(j: u64, fv: u64) -> u64 {
+    let c = tp;
+    // The EOF token ends every token list well before MAX_TOK.
+    if c >= MAX_TOK - 4 || j >= MAX_TOK - 9 {
+        fail_at(1, 0);
+    }
+    if !(tok_kind[c] == TK_IDENT && tok_kind[c + 1] == TK_P && tok_val[c + 1] == P_LT) {
+        return 0;
+    }
+    let xs = tok_val[c];
+    if xs >= SYM_CAP || gen_local(xs) == 0 {
+        return 0;
+    }
+    let ck = tok_kind[c + 2];
+    let cv = tok_val[c + 2];
+    let bound = 0;
+    if ck == TK_NUM {
+        bound = cv;
+    } else if ck == TK_IDENT && cv > S_CONTINUE && cv < SYM_CAP && cn_def[cv] != 0 {
+        bound = cn_val[cv];
+    } else {
+        return 0;
+    }
+    if bound > fv {
+        return 0;
+    }
+    if !(c + 3 == j || (tok_kind[c + 3] == TK_P && tok_val[c + 3] == P_ANDAND)) {
+        return 0;
+    }
+    let d = 0;
+    let i = c + 3;
+    while i < j fuel MAX_TOK {
+        if tok_kind[i] == TK_P {
+            let v = tok_val[i];
+            if v == P_LP || v == P_LS {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                d = d + 1;
+            } else if (v == P_RP || v == P_RS) && d > 0 {
+                d = d - 1;
+            } else if v == P_OROR && d == 0 {
+                return 0;
+            }
+        }
+        i = i + 1;
+    }
+    let b = j + 2;
+    if !(tok_kind[b] == TK_P && tok_val[b] == P_LB) {
+        return 0;
+    }
+    if !(tok_kind[b + 1] == TK_IDENT && tok_val[b + 1] == xs && tok_kind[b + 2] == TK_P && tok_val[b + 2] == P_EQ) {
+        return 0;
+    }
+    if !(tok_kind[b + 3] == TK_IDENT && tok_val[b + 3] == xs && tok_kind[b + 4] == TK_P && tok_val[b + 4] == P_PLUS) {
+        return 0;
+    }
+    if !(tok_kind[b + 5] == TK_NUM && tok_val[b + 5] == 1 && tok_kind[b + 6] == TK_P && tok_val[b + 6] == P_SEMI) {
+        return 0;
+    }
+    let e = t0_block_end(b);
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    i = b + 7;
+    while i < e fuel MAX_TOK {
+        if tok_kind[i] == TK_IDENT && tok_val[i] == xs && tok_kind[i + 1] == TK_P && tok_val[i + 1] == P_EQ {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
 // After "while": cond "fuel" (number | const) block.
 @rec(T0_DEPTH256) fn gen_while(dep: u64) -> u64 {
     if dep == 0 {
@@ -3640,8 +3721,11 @@ var t0_nret: u64;
         t0_fail(12);
     }
     let fd = gen_slot();
-    asm_movabs_rax(fv);
-    t0_loc_store(fd);
+    let counted = t0_counted(j, fv);
+    if counted == 0 {
+        asm_movabs_rax(fv);
+        t0_loc_store(fd);
+    }
     let head = asm_label();
     let end = asm_label();
     // What the loop assigns loses its bound for the whole loop; the
@@ -3665,7 +3749,9 @@ var t0_nret: u64;
     t0_cond(dep - 1, end);
     want_kw(S_FUEL);
     t0_adv();
-    t0_loc_fuel(fd);
+    if counted == 0 {
+        t0_loc_fuel(fd);
+    }
     let nl1 = n_loops;
     if nl1 == 0 {
         fail_at(1, 0);

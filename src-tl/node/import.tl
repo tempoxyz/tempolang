@@ -68,6 +68,7 @@ const U_EXEC = 103;
 const U_TRIE = 104;
 const U_STATE_ROOT = 105;
 const U_CAP = 106;        // a capacity limit was hit (cap_full)
+const U_PXW = 107;        // a persistent TL_PAR worker ran its part (node/vpx.tl)
 
 // Header field positions in alloy's Header (after the I_* in tempo.tl).
 const I_OMMERS = 1;
@@ -691,17 +692,13 @@ fn imp_block_env(hdr: u64) -> u64 {
 // its length, so the bits are always its hash's. Token addresses, event
 // signatures and the accounts a block pays repeat, so most items skip
 // keccak.
-const IMP_BM_N = 4096;
+const IMP_BM_N = 262144;
 var imp_bm: u64;
 
+// mmap'd: zero pages until an entry is written (m = 0 is empty)
 @once fn imp_bm_once() -> u64 {
     if imp_bm == 0 {
-        imp_bm = arena_alloc(40 * IMP_BM_N);
-        let i = 0;
-        while i < 5 * IMP_BM_N fuel 20480 {
-            store64(imp_bm + 8 * i, 0);
-            i = i + 1;
-        }
+        imp_bm = mmap(40 * IMP_BM_N);
     }
     return 0;
 }
@@ -1823,6 +1820,10 @@ const PX_HDR = 72;
 const PX_WREG = 268435456;
 const PX_MAXW = 16;
 const PX_BAR_SPIN = 8;            // sched_yield looks before imp_px_bar sleeps on a futex
+const PX_NAP_SPIN = 8;            // sched_yield looks before the committer sleeps on a record (imp_px_nap)
+const PX_NAP_NS = 500000;         // the longest such sleep (a missed wake)
+const PX_DONE_OFF = 512;          // node/vpx.tl done words at imp_px_slots() + PX_DONE_OFF + 8 w (past imp_px_nap's wake word at 16 * PX_MAXW)
+var imp_px_nts: [u8; 16];          // imp_px_nap's timespec
 const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
@@ -1924,6 +1925,8 @@ var imp_px_k9: [u8; 16] = "TL_PAR_TRUST=";
 var imp_px_trust: u64;      // TL_PAR_TRUST (default 1): the trusted commit (handler.tl exec_par_trust), and with TL_PAR_SHARD=1 no sharded-commit marks
 var imp_px_lbl6: [u8; 16] = " par_trust=";
 var imp_px_nofk: u64;       // TL_PAR_NOFORK=w (tests): worker w's fork fails, and with it its subtree
+var imp_px_k10: [u8; 16] = "TL_PAR_NOWAKE=";
+var imp_px_nowk: u64;       // TL_PAR_NOWAKE=1 (tests): imp_px_pub wakes nobody, so every nap ends by its timeout
 var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default); 2: on thread CPU time
 var imp_px_troot: u64;      // parallel blocks: receipts and state roots (us)
 var imp_px_lbl4: [u8; 16] = " par_root_us=";
@@ -1935,6 +1938,40 @@ var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
 var imp_px_rt: u64;         // and its RLP after the cumulative gas (0: encode it)
 var imp_rsc: [u8; 32];      // imp_receipt_put: the status and cumulative gas
 var imp_px_rb: u64;         // the committer's next receipt: its bloom from the worker (0: compute it)
+// Persistent workers (node/vpx.tl: the validator's, forked once and kept on
+// the verifier's state): imp_px_pool 1 while they live, and the committer
+// hands them a block (imp_px_pub, its digest imp_px_pdig, generation
+// imp_px_pgen) instead of forking; a worker runs imp_execute1 with
+// imp_px_role = its index + 1 up to the forks, does its part and returns.
+// Its done word (imp_px_slots() + PX_DONE_OFF + 8 w) holds 2 * the generation it
+// finished + 1 when it stopped short.
+var imp_px_pool: u64;
+var imp_px_pub: u64;
+var imp_px_pdig: [u8; 32];
+var imp_px_pgen: u64;
+var imp_px_role: u64;
+var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification takes persistent workers
+var imp_px_k12: [u8; 8] = "TL_VPX=";
+var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
+var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
+
+// Persistent worker w finished the block handed to it (or died): 1.
+fn imp_px_pdone(w: u64) -> u64 {
+    let d = load64(imp_px_slots() + PX_DONE_OFF + 8 * w);
+    if (d >> 1) == imp_px_pgen {
+        if (d & 1) == 1 {
+            imp_px_bad = 1;
+        }
+        return 1;
+    }
+    let pid = imp_px_pid[w];
+    if pid == 0 || syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) == pid {
+        imp_px_pid[w] = 0;
+        imp_px_bad = 1;
+        return 1;
+    }
+    return 0;
+}
 
 fn imp_px_clk() -> u64 {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
@@ -2228,7 +2265,7 @@ fn imp_px_sq_resolve() -> u64 {
         let k = imp_sq_k[i];
         let h = imp_px_mem + PX_HDR * k;
         if srq_rc[imp_sq_p[i]] != IF_OK {
-            store64(h, 3);
+            imp_px_pub(h, 3);
         } else {
             mem_copy(h + 32, imp_senders + k * 32, 20);
             store64(h + 24, 1);
@@ -2294,6 +2331,9 @@ fn imp_px_init() -> u64 {
         exec_par_trust_canary(1);
         imp_px_trust = 1;
     }
+    imp_px_nowk = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
+    imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
+    imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
@@ -2413,7 +2453,7 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
                 imp_sqn = imp_sqn + 1;
                 qd = 1;
             } else if rc != IF_OK {
-                store64(h, 3);
+                imp_px_pub(h, 3);
             } else {
                 mem_copy(h + 32, imp_senders + k * 32, 20);
                 store64(h + 24, 1);
@@ -2446,11 +2486,11 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
                 mine = 1;
             }
         } else if k % imp_px_w == w && load64(h) == 0 {
-            store64(h, 2);
+            imp_px_pub(h, 2);
         }
         if mine == 1 && load8(imp_skip + k) == 1 {
             store64(h + 64, w + 1);
-            store64(h, 2);
+            imp_px_pub(h, 2);
             mine = 0;
         }
         if mine == 1 {
@@ -2469,9 +2509,9 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
             }
             store64(h + 56, load64(h + 56) | ((imp_px_us() - c1) << 32));
             if len != 0 {
-                store64(h, 1);
+                imp_px_pub(h, 1);
             } else {
-                store64(h, 2);
+                imp_px_pub(h, 2);
             }
         }
         k = k + 1;
@@ -2480,7 +2520,9 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         imp_px_shard(w, n);      // with the trusted commit, marks only for TL_PAR_SHARD=2 and 3
     }
     store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
-    syscall6(231, 0, 0, 0, 0, 0, 0);
+    if imp_px_role == 0 {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
     return 0;
 }
 
@@ -2533,6 +2575,36 @@ fn imp_px_bloom(h: u64, rec: u64, len: u64, room: u64) -> u64 {
     }
     store8(h + 55, f);
     return used + x;
+}
+
+// A worker publishes the state v of the record at header h: the store,
+// then a FUTEX_WAKE when the committer sleeps on that header (imp_px_nap
+// set the shared word at imp_px_slots() + 16 * PX_MAXW to h). The wake is
+// the hint; a wake missed because the store and the load passed each other
+// costs the committer one PX_NAP_NS timeout, never a result.
+fn imp_px_pub(h: u64, v: u64) -> u64 {
+    store64(h, v);
+    if imp_px_nowk == 0 && load64(imp_px_slots() + 16 * PX_MAXW) == h {
+        syscall6(202, h, 1, 1, 0, 0, 0);
+    }
+    return 0;
+}
+
+// The committer sleeps (futex(2) FUTEX_WAIT, at most PX_NAP_NS) while the
+// record at header h is still pending (state 0); its worker's imp_px_pub
+// wakes it. The kernel compares the state under its futex lock, so a
+// record already in returns at once.
+fn imp_px_nap(h: u64) -> u64 {
+    let wk = imp_px_slots() + 16 * PX_MAXW;
+    store64(wk, h);
+    if load64(h) == 0 {
+        let ts = bufaddr(imp_px_nts);
+        store64(ts, 0);
+        store64(ts + 8, PX_NAP_NS);
+        syscall6(202, h, 0, 0, ts, 0, 0);
+    }
+    store64(wk, 0);
+    return 0;
 }
 
 // Worker w waits until every worker set its word at km + off to ep: a
@@ -2652,7 +2724,9 @@ fn imp_px_pop(a: u64, len: u64) -> u64 {
 }
 
 fn imp_px_fresh(w: u64, n: u64) -> u64 {
-    exec_fork_fresh();
+    if imp_px_role == 0 {
+        exec_fork_fresh();           // a persistent worker's indexes are its own already (node/vpx.tl)
+    }
     imp_px_pop(imp_px_mem, PX_HDR * n);
     let bpt = imp_px_bpt;
     if bpt == 0 {
@@ -2706,11 +2780,11 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         let c0 = imp_px_us();
         if load8(imp_sys + k) == 1 {
             ok = 0;
-            store64(h, 2);
+            imp_px_pub(h, 2);
         } else if load8(imp_px_need + k) == 1 {
             if recover_sender(t, imp_senders + k * 32) != IF_OK {
                 ok = 0;
-                store64(h, 3);
+                imp_px_pub(h, 3);
             } else {
                 mem_copy(h + 32, imp_senders + k * 32, 20);
                 store64(h + 24, 1);
@@ -2720,7 +2794,7 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         if ok == 1 {
             let len = exec_par_run(t, imp_senders + k * 32, env, reg + pos, PX_WREG - pos);
             if len == 0 {
-                store64(h, 2);
+                imp_px_pub(h, 2);
             } else {
                 store64(h + 8, reg + pos - imp_px_mem);
                 store64(h + 16, len);
@@ -2728,13 +2802,15 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
             }
             store64(h + 56, (c1 - c0) | ((imp_px_us() - c1) << 32));
             if len != 0 {
-                store64(h, 1);
+                imp_px_pub(h, 1);
             }
         }
         k = k + imp_px_w;
     }
     store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
-    syscall6(231, 0, 0, 0, 0, 0, 0);
+    if imp_px_role == 0 {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
     return 0;
 }
 
@@ -2762,6 +2838,8 @@ fn imp_px_own() -> u64 {
     }
     imp_px_nk = 0;
     imp_px_pg = 0;
+    imp_px_pool = 0;             // the parent's persistent workers are not this process's
+    imp_px_pub = 0;
     return 0;
 }
 
@@ -2827,6 +2905,28 @@ fn imp_px_spawn(txs: u64, n: u64, env: u64) -> u64 {
 }
 
 fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
+    if imp_px_pool == 1 {
+        // persistent workers (node/vpx.tl): this block only when it was
+        // handed to them (headers cleared there), else run it alone
+        if imp_px_pub == 0 || mem_eq(imp_hash, bufaddr(imp_px_pdig), 32) == 0 {
+            imp_px_nk = 0;
+            return 0;
+        }
+        imp_px_pub = 0;
+        imp_px_nk = imp_px_w;
+        imp_px_blocks = imp_px_blocks + 1;
+        imp_px_dall = 0;
+        imp_px_bad = 0;
+        let j = 0;
+        while j < PX_MAXW fuel PX_MAXW {
+            imp_px_div[j] = 0;
+            j = j + 1;
+        }
+        imp_px_run0 = imp_px_run;
+        imp_px_ndiv0 = imp_px_ndiv;
+        exec_par_begin(1);
+        return imp_px_nk;
+    }
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let h = imp_px_mem + PX_HDR * k;
@@ -2891,6 +2991,9 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
 // live until its forker gave its pid, or its forker exited without giving
 // it (it never ran: a failure).
 fn imp_px_dead(w: u64) -> u64 {
+    if imp_px_pool == 1 {
+        return imp_px_pdone(w);
+    }
     if imp_px_unk[w] == 0 {
         return imp_px_reap(w);
     }
@@ -2938,6 +3041,11 @@ fn imp_px_reap(w: u64) -> u64 {
 }
 
 fn imp_px_stop() -> u64 {
+    if imp_px_pool == 1 {
+        imp_px_nk = 0;               // persistent workers stay (node/vpx.tl)
+        exec_par_begin(0);
+        return 0;
+    }
     // the group takes every worker, also those still forking; only while one
     // is unreaped, so its id is still ours
     let pg = imp_px_pg;
@@ -3110,14 +3218,28 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             break;
         }
         i = i + 1;
-        if (i & 255) == 0 && imp_px_on == 1 && imp_px_aff == 1 && imp_px_anydead() == 1 && imp_px_state(h) == 0 {
+        // asleep (imp_px_on 1, past PX_NAP_SPIN looks) the dead check
+        // comes every 16 naps instead of every 256 looks
+        let nap = 0;
+        if imp_px_on == 1 && i > PX_NAP_SPIN {
+            nap = 1;
+        }
+        let chk = 0;
+        if (i & 255) == 0 || (nap == 1 && (i & 15) == 0) {
+            chk = 1;
+        }
+        if chk == 1 && imp_px_on == 1 && imp_px_aff == 1 && imp_px_anydead() == 1 && imp_px_state(h) == 0 {
             imp_px_dall = 1;
             break;
         }
-        if (i & 255) == 0 && (imp_px_on != 1 || imp_px_aff == 0) && imp_px_dead(w) == 1 && imp_px_state(h) == 0 {
+        if chk == 1 && (imp_px_on != 1 || imp_px_aff == 0) && imp_px_dead(w) == 1 && imp_px_state(h) == 0 {
             break;
         }
-        syscall6(24, 0, 0, 0, 0, 0, 0);
+        if nap == 1 {
+            imp_px_nap(h);
+        } else {
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
     }
     let st = imp_px_state(h);
     let tag = 0;
@@ -3364,6 +3486,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     // BLOCKHASH(number - 1): the parent hash the header names (checked
     // against the head by imp_header_parent when there is one).
     tp_bh_guard = 0;
+    na_bh_nohist = 0;
     if imp_b_defer == 1 {
         na_bh_nohist = 1;
         tp_bh_guard = 1;
@@ -3423,6 +3546,17 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_trie_open = 1;
     }
     imp_lanes_begin(hdr);
+    if imp_px_on == 1 && imp_px_role != 0 {
+        // a persistent worker (node/vpx.tl): its part of the block, on the
+        // state its copy of the verifier's left it at; the caller drops
+        // the open block
+        imp_px_on = 0;
+        if if_par_veto == 1 {
+            return U_PXW + 1;
+        }
+        imp_px_child(imp_px_role - 1, txs, n, env);
+        return U_PXW;
+    }
     if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
         imp_px_on = 0;

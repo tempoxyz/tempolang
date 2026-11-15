@@ -7,8 +7,23 @@
 # and the full-state validator importing the built chain from genesis as a
 # follower must check every block's state root (check all_ok=1).
 # Then the same pipelined (PIPE=2: the selection in its own process,
-# conflict groups for two TL_PAR workers executing the build), with the
-# same checks.
+# conflict groups for two TL_PAR workers executing the build, deferred
+# sealing), with the same checks, and the provisional chain of deferred
+# sealing (docs/ARCHITECTURE.md "Deferred sealing"), every run's chain
+# imported with its roots checked:
+#  - BH=1, the sealer napping up to 20 ms a block (NB_SEAL_LAG): half the
+#    transfers read the parent's hash (BLOCKHASH, the EIP-2935 history
+#    contract) while the executor has only a provisional one, so blocks
+#    must be built again once the sealer publishes it (k_retry > 0);
+#    and BH=2 pipelined without the sealer (SEAL=0);
+#  - fuzz: BH=2 (depths 0 to 259) over 150 blocks of 40 transfers with
+#    the sealer napping at random (NB_SEAL_LAG, NB_SEAL_SEED) and every 3rd
+#    provisional block given up for a sibling with half its transactions
+#    (NB_REORG; k_reorg > 0, the rest cut and built later);
+#  - the sealer crashing before block 5 (NB_SEAL_KILL) or failing to seal
+#    it (NB_SEAL_BAD): the executor must stop (nb fail cod=99, all_built=0,
+#    k_dead=1 for the crash) rather than wait or build on a hash it lacks,
+#    and the chain it printed (the sealed blocks 1 to 4) must import.
 # usage: tests/node/build_bench/run.sh <tlc>   (a stdin build0 like seed/tlc)
 set -eu
 TL0C=$1
@@ -16,13 +31,38 @@ export TL0C
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 fail=0
-o=$(W=$W ACCOUNTS=600 PER=3 FEED=600 RCW=1 CHECK=1 SIGNERS=${SIGNERS:-4} sh scripts/node-build/bench.sh 2>&1) || { echo "$o"; echo "build_bench: FAIL (bench)"; exit 1; }
-echo "$o"
-echo "$o" | grep -q '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* rcw_hit=[1-9][0-9]* skip=0 cut=0 left=0$' || { echo "builder: FAIL"; fail=1; }
-echo "$o" | grep -q '^RESULT check all_ok=1 blocks=[1-9]' || { echo "check: FAIL"; fail=1; }
-o=$(W=$W ACCOUNTS=600 PER=3 FEED=600 RCW=1 CHECK=1 PIPE=2 PAR=2 TL_PAR_MIN=1 SIGNERS=${SIGNERS:-4} sh scripts/node-build/bench.sh 2>&1) || { echo "$o"; echo "build_bench: FAIL (pipelined bench)"; exit 1; }
-echo "$o"
-echo "$o" | grep -q '^RESULT pipe=2 blocks=[0-9]* txs=1800 .* all_built=1 .* rcw_hit=[1-9][0-9]* skip=0 cut=0 left=0 par_blocks=[1-9]' || { echo "pipelined builder: FAIL"; fail=1; }
-echo "$o" | grep -q '^RESULT check all_ok=1 blocks=[1-9]' || { echo "pipelined check: FAIL"; fail=1; }
+S=${SIGNERS:-4}
+run() { # run <name> <env...>: the bench's output in $o
+  n=$1; shift
+  o=$(env "$@" W=$W RCW=1 CHECK=1 SIGNERS=$S sh scripts/node-build/bench.sh 2>&1) || { echo "$o"; echo "build_bench: FAIL ($n: bench)"; exit 1; }
+  echo "== $n"; echo "$o"
+}
+want() { # want <name> <pattern>
+  echo "$o" | grep -q "$2" || { echo "$1: FAIL"; fail=1; }
+}
+B='ACCOUNTS=600 PER=3 FEED=600'
+run sequential $B
+want builder '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* rcw_hit=[1-9][0-9]* skip=0 cut=0 left=0$'
+want check '^RESULT check all_ok=1 blocks=[1-9]'
+run pipelined $B PIPE=2 PAR=2 TL_PAR_MIN=1
+want "pipelined builder" '^RESULT pipe=2 blocks=[0-9]* txs=1800 .* all_built=1 .* sealer=1 .* k_slow=0 k_retry=[0-9]* k_bad=0 .* rcw_hit=[1-9][0-9]* skip=0 cut=0 left=0 par_blocks=[1-9]'
+want "pipelined check" '^RESULT check all_ok=1 blocks=[1-9]'
+run "parent hash" $B BH=1 PIPE=1 NB_SEAL_LAG=20000
+want "parent hash builder" '^RESULT pipe=1 blocks=[0-9]* txs=1800 .* all_built=1 .* k_retry=[1-9][0-9]* k_bad=0 k_reorg=0 k_dead=0 .* skip=0 cut=0 left=0'
+want "parent hash check" '^RESULT check all_ok=1 blocks=[1-9]'
+run "unsealed depths" $B BH=2 PIPE=1 SEAL=0
+want "unsealed depths builder" '^RESULT pipe=1 blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0'
+want "unsealed depths check" '^RESULT check all_ok=1 blocks=[1-9]'
+run fuzz ACCOUNTS=600 PER=10 FEED=40 BH=2 PIPE=2 PAR=2 TL_PAR_MIN=1 NB_SEAL_LAG=3000 NB_SEAL_SEED=${SEED:-1} NB_REORG=3
+want "fuzz builder" '^RESULT pipe=2 blocks=[0-9]* txs=6000 .* all_built=1 .* k_bad=0 k_reorg=[1-9][0-9]* k_dead=0 .* skip=0 cut=[0-9]* left=0'
+want "fuzz check" '^RESULT check all_ok=1 blocks=[1-9][0-9][0-9]'
+run crash ACCOUNTS=600 PER=3 FEED=200 BH=2 PIPE=1 NB_SEAL_KILL=5
+want "crash stop" '^nb fail blk=[0-9]* cod=99'
+want "crash builder" '^RESULT pipe=1 .* all_built=0 .* k_dead=1 '
+want "crash check" '^RESULT check all_ok=1 blocks=4$'
+run "bad seal" ACCOUNTS=600 PER=3 FEED=200 BH=2 PIPE=2 PAR=2 TL_PAR_MIN=1 NB_SEAL_BAD=5
+want "bad seal stop" '^nb fail blk=[0-9]* cod=99'
+want "bad seal builder" '^RESULT pipe=2 .* all_built=0 .* k_bad=[1-9][0-9]* k_reorg=0 k_dead=0 '
+want "bad seal check" '^RESULT check all_ok=1 blocks=4$'
 [ $fail = 0 ] && echo "build_bench: ok"
 exit $fail

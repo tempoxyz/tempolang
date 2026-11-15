@@ -11,7 +11,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Pull requests share one group per branch (a new push cancels the old run);
+  # pushes to main get one group per commit, so every merge is tested.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -40,7 +42,9 @@ jobs:
           - { name: oracle 1/3, group: oracle, shard: 1/3 }
           - { name: oracle 2/3, group: oracle, shard: 2/3 }
           - { name: oracle 3/3, group: oracle, shard: 3/3 }
-          - { name: node, group: node, shard: "" }
+          - { name: node 1/3, group: node, shard: 1/3 }
+          - { name: node 2/3, group: node, shard: 2/3 }
+          - { name: node 3/3, group: node, shard: 3/3 }
           - { name: fee state_full val_full, group: "fee,state_full,val_full", shard: "" }
           - { name: store 1/2 sync_bench fin_follow, group: "store,sync_bench,fin_follow", shard: 1/2 }
           - { name: store 2/2, group: store, shard: 2/2 }

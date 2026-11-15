@@ -198,6 +198,10 @@ fn zc_region(nb: u64) -> u64 {
         c = wmul(c, 2);
         k = k + 1;
     }
+    if c < nb {
+        rt_fatal(97);                   // nb above 2^63: halts where the old doubling overflowed
+        return 0;
+    }
     return mmap(c);
 }
 
