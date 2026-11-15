@@ -4888,10 +4888,17 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
         sf_lccs = cs;
         sf_lcce = ce;
         sf_lcbe = be;
+        // Late passes widen by the condition's thresholds only, so a
+        // ladder of body thresholds can't use up the passes.
+        let wbe = be;
+        if pass >= SF_LW_PASSES / 2 {
+            wbe = ce;
+        }
+        sf_lcbe = wbe;
         sf_lcmv = 0;
         sf_block();
         let moved = sf_lcmv;
-        if sf_lastx == 0 && sf_lw_move(b, k, cs, ce, be) != 0 {
+        if sf_lastx == 0 && sf_lw_move(b, k, cs, ce, wbe) != 0 {
             moved = 1;
         }
         sf_lcb = ob;

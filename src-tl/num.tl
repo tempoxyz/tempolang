@@ -501,7 +501,7 @@ fn i_mul(d: u64, a: u64, b: u64) -> u64 {
                 s = add64(s, carry, 0);
                 n_prod[i + j] = s;
                 let c2 = u_carry;
-                if c1 > 1 || c2 > 1 || hi > U64_MAX - 2 {
+                if c1 > 1 || c2 > 1 || c1 + c2 > U64_MAX - hi {
                     rt_fatal(1);
                 }
                 carry = hi + c1 + c2;
