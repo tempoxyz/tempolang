@@ -41,7 +41,9 @@
 #      duplicates after being read, parsed and hashed; 0: empty proposals),
 #      HTTP (a port: "H <port>" on the node input, so the validator serves
 #      the JSON-RPC on 127.0.0.1:HTTP and its eth_sendRawTransaction feeds
-#      its block builder; default none),
+#      its block builder; default none), RPC_RING (bytes: the JSON-RPC's
+#      block ring, "H <port> <bytes>"; default node/rpc.tl's RS_CAP, 6 GiB,
+#      11 minutes of full devnet blocks at 1 a second),
 #      GOSSIP (comma-separated ed25519 public keys in hex, or "*": "G <key>"
 #      lines, or "G *", on the node input, so the transactions its RPC pool
 #      turns pending go to those peers on commonware channel 6 and reach
@@ -172,7 +174,7 @@ if [ "$MEMPOOL" = 1 ] || [ "$MEMPOOL" = 2 ]; then
   { echo "M $J.mempool"; cat "$J.node"; } > "$J.node.m" && mv "$J.node.m" "$J.node"
 fi
 if [ -n "${HTTP:-}" ]; then
-  { echo "H $HTTP"; cat "$J.node"; } > "$J.node.h" && mv "$J.node.h" "$J.node"
+  { echo "H $HTTP${RPC_RING:+ $RPC_RING}"; cat "$J.node"; } > "$J.node.h" && mv "$J.node.h" "$J.node"
 fi
 if [ -n "${SPEC:-}" ]; then
   { echo "P $SPEC"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"

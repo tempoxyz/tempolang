@@ -4,7 +4,7 @@
 // node/voter.tl and node/propose.tl, whose hooks are renamed vt_node_*).
 //
 // Start (node_start, before the voter): reads the node input on stdin,
-// in node/genesis.sh's format (plus "H <port>": serve the follower's
+// in node/genesis.sh's format (plus "H <port> [<ring bytes>]": serve the follower's
 // JSON-RPC on 127.0.0.1:port, node/val_rpc.tl, whose eth_sendRawTransaction
 // feeds the mempool; prints "node: rpc <port> ok|fail"): C <chain id>, B 0 <hash> 0, the genesis
 // alloc as A/S lines (the full state), R <block 0>, which anchors the node
@@ -784,7 +784,13 @@ fn node_start(gen: u64) -> u64 {
         } else if tag == 'D' {
             vg_devp2p_line();
         } else if tag == 'H' {
+            // H <port> [<bytes>]: the RPC's block ring in that many bytes
+            // (node/rpc.tl, default RS_CAP)
             let port = get_dec();
+            let ringb = get_dec();
+            if ringb != 0 && rpc_on == 0 {
+                rs_cap = ringb;
+            }
             vg_puts(bufaddr(vg_m_node));
             vg_puts(bufaddr(vg_m_rpc));
             put_num(port);

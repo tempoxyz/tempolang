@@ -4,8 +4,10 @@
 // builder's mempool (node/mempool.tl), so a raw transaction sent to a tl
 // validator lands in the blocks it proposes.
 //
-//   vr_listen(port)       "H <port>" on the node input: keeps every committed
-//                         block for the RPC and listens on 127.0.0.1:port
+//   vr_listen(port)       "H <port> [<bytes>]" on the node input: keeps every
+//                         committed block for the RPC (in a ring of that
+//                         many bytes, default node/rpc.tl's RS_CAP, 6 GiB)
+//                         and listens on 127.0.0.1:port
 //                         (0: the store only). 0 ok, 1 the port is taken.
 //   vr_poll()             serves the requests and WebSocket frames that are
 //                         ready, without waiting (the validator's loop

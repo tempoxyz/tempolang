@@ -2356,8 +2356,16 @@ T7, between T7 and T12 and from T12, and T13 blocks with witnesses that mix
 payment and non-payment txs (`presto_lanes_*`).
 
 The follower serves Ethereum JSON-RPC (`node/rpc.tl`, `rpc_json.tl`,
-`rpc_http.tl`). An `H <port>` line keeps every imported block in a 256 MiB
-ring (raw block, tx hashes, senders, fee payers, and the receipts and log
+`rpc_http.tl`). An `H <port> [<bytes>]` line keeps every imported block in a
+ring of that many bytes, 6 GiB by default (about 720 full 16k-transfer devnet
+blocks, 11 minutes at 1 a second, so a load run's blocks can be read back;
+mapped lazily; the
+validator's RPC takes the same line, `RPC_RING` / up.sh `TL_RPC_RING`). An
+evicted block answers null, so load scripts read blocks while they land
+(`scripts/mixnet/blocks.sh`, which retries and counts nulls) and count landed
+transactions from the validators' own P/F lines as well
+(`scripts/mixnet/landed.sh`, printed by blast.sh as `landed_log=`). The ring
+holds (raw block, tx hashes, senders, fee payers, and the receipts and log
 lists the import computed, `import.tl` imp_keep) indexed by number, block
 hash and tx hash, and listens on 127.0.0.1:port (0: none); a `J <request>`
 line is answered on stdout as `rpc <response>` between the blk lines, and
