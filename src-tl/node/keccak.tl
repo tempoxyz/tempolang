@@ -97,7 +97,7 @@ fn k_xor_byte(pos: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
+@total fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
     if k_ready == 0 {
         k_init();
     }

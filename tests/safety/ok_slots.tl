@@ -53,7 +53,7 @@ var skf: [u64; 64];
 }
 
 // A computed slot that only an audit can vouch for: counted, not rejected.
-@trusted("a computed slot that only an audit can vouch for")
+@trusted("c & 1 picks slot 16 or 19, both inside k6v")
 fn k6_pick(c: u64) -> u64 {
     k6_copy(EH_X, 16 + 3 * (c & 1));
     return 0;

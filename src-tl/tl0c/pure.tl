@@ -9,9 +9,11 @@
 //
 // A function whose body is only "return K;" for a literal or const K is
 // a hook's stub (another build links the hook with an effect), so it
-// counts as having one. Otherwise a function has an effect when its body assigns anything but its own
-// locals and parameters (a var, an element or a field: any "=" whose
-// statement does not start with let or a local of the function), calls an
+// counts as having one. Otherwise a function has an effect when its body
+// assigns anything but its own locals and parameters (a var, an element
+// or a field: any "=" whose statement does not start with let or a local
+// of the function; a local named like a global counts as the global),
+// calls an
 // intrinsic that writes or does I/O (exit, read, write, arena_alloc,
 // arena_reserve, mmap, mprotect, store64, store8, argv, call2, syscall6,
 // adc and sbb, which set the carry), or calls a function with an effect.
@@ -68,7 +70,9 @@ fn pu_scan(i: u64) -> u64 {
             while s > bs && !(sf_isp(s - 1, P_SEMI) || sf_isp(s - 1, P_LB) || sf_isp(s - 1, P_RB)) fuel MAX_TOK {
                 s = s - 1;
             }
-            if !sf_iskw(s, S_LET) && !(s + 1 == t && tok_kind[s] == TK_IDENT && pu_lm[tok_val[s]] == m) {
+            // A name that is also a global counts as the global: a let in
+            // an inner block shadows it only to that block's end.
+            if !sf_iskw(s, S_LET) && !(s + 1 == t && tok_kind[s] == TK_IDENT && pu_lm[tok_val[s]] == m && gv_def[tok_val[s]] == 0) {
                 return 1;
             }
         }

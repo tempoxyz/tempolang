@@ -381,6 +381,7 @@ fn sf_attrs() -> u64 {
         } else if w == 15 {
             sf_pon = 1;
         } else if w == 16 {
+            // @slots(...): tl0c/own.tl.
             if tk_is_p(P_LP) == 0 {
                 t0_fail(60);
             }
@@ -411,7 +412,7 @@ fn sf_attrs() -> u64 {
             }
         }
         // @slots alone may also come before a const (tl0c/own.tl).
-        let lone = sf_psl != 0 && sf_pa == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0;
+        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0;
         if !(tok_kind[j] == TK_IDENT && tok_val[j] == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
@@ -2058,10 +2059,11 @@ fn sf_call(n: u64) -> u64 {
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
         sf_site(0, line);
     }
-    if n == S_ARENA {
+    if n == S_ARENA || n == S_MMAP {
         // The arena is one hint-less mmap and arena_alloc traps past its
         // end, so an arena address is below SF_ADDR_TOP (2^47): a var with
         // @range(140737488355328) can hold one, and base + k * i proves.
+        // mmap itself is hint-less and its stub traps on an error return.
         sf_rhi = SF_ADDR_TOP;
     }
     if n == S_ARENA {
@@ -2827,12 +2829,13 @@ fn sf_sccs() -> u64 {
 fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
+    // Pure results (tl0c/pure.tl) before sf_func reads them (95), and the
+    // slot regions (tl0c/own.tl).
+    pu_compute();
+    ow_check();
     rg_scan_addr();
     sf_once_reach();
     sf_once_assigns();
-    ef_check();
-    pu_compute();
-    ow_check();
     sf_dfs();
     sf_sccs();
     // Callers first: each parameter's join over its calls (tl0c/infer.tl).

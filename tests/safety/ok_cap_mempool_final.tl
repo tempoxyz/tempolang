@@ -20,7 +20,9 @@ fn vt_apply(s: u64) -> u64 {
 }
 fn main() -> u64 {
     pool[1] = 7;
-    pool[2] = vt_apply(1);
+    if vt_apply(1) != 1 {
+        return 0;
+    }
     return pool[1];
 }
 @legacy;
