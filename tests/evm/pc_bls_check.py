@@ -22,12 +22,13 @@ for fn in sorted(os.listdir(d)):
     base = fn[:-len('.json.gz')] if gz else fn[:-len('.json')]
     if base.startswith('geth-'): base = base[5:]
     if base.endswith('_bls'): base = base[:-4]
+    if base.startswith('pippenger-'): base = base[10:]   # ethereum/EIPs' pippenger-msm_G1/G2 vectors
     fail = base.startswith('fail-')
     n = ADDR[base[5:] if fail else base]
     if only and str(n) not in only.split(','): continue
     for v in json.load(gzip.open(os.path.join(d, fn)) if gz else open(os.path.join(d, fn))):
         inp = bytes.fromhex(v['Input'])
-        if fail: cases.append((fn + ':' + v['Name'], n, inp, None, None))
+        if fail or 'Expected' not in v: cases.append((fn + ':' + v['Name'], n, inp, None, None))
         else: cases.append((fn + ':' + v['Name'], n, inp, bytes.fromhex(v['Expected']), v.get('Gas')))
 # pctest reads its stdin as hex into rt's 1 MiB source buffer: drop inputs
 # over 512 KiB (geth's g1msm-4877, 780 KB, is the only one).
