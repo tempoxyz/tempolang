@@ -1110,7 +1110,14 @@ fn dx_cred_tstore(mode: u64, budget: u64, pend: u64) -> u64 {
     w_from_be(aw, dx_cred, 0, 20);
     let kw = dx_w();
     w_from_be(kw, dx_cred_key(), 0, 32);
-    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
     let w = dx_w();
     store64(w, mode);
     store64(w + 8, budget);

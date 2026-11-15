@@ -102,7 +102,14 @@ fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
     } else {
         w_set64(vw, small);
     }
-    sx_t_write(sx_sfind(1, ai, kw, 1) - 1, vw);
+    let e = sx_sfind(1, ai, kw, 1);
+    if e == 0 {
+        rt_fatal(95); return 0;
+    }
+    if e > SX_MAXT {
+        rt_fatal(95); return 0;
+    }
+    sx_t_write(e - 1, vw);
     return 0;
 }
 

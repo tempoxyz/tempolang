@@ -57,7 +57,14 @@ fn sc_write(owner20: u64, mode: u64, budget: u64) -> u64 {
     w_from_be(aw, sc_a, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, sc_w(0), 0, 32);
-    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
     let vw = np_tw(60);
     w_from_be(vw, v, 0, 32);
     sx_t_write(te, vw);

@@ -199,7 +199,14 @@ fn hd_ent(a20: u64, k32: u64) -> u64 {
     let ai = hd_acct(a20);
     let kw = hd_tw(21);
     w_from_be(kw, k32, 0, 32);
-    return sx_sfind(0, ai, kw, 1) - 1;
+    let e = sx_sfind(0, ai, kw, 1);
+    if e == 0 {
+        rt_fatal(95); return 0;
+    }
+    if e > SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    return e - 1;
 }
 
 fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
@@ -250,8 +257,16 @@ var hd_mc: u64;
 var hd_mc_hit: u64;     // lookups that found their digest (stats)
 var hd_mc_miss: u64;
 
+@trusted("hd_b, nd_alloc(512) at init") @span(return, 512) fn hd_bp() -> u64 {
+    return hd_b;
+}
+
+@trusted("hd_mc, nd_mmap(2 * HD_MC_N * 128) at init") @span(return, 67108864) fn hd_mcp() -> u64 {
+    return hd_mc;
+}
+
 // b[0..32] = pad32(key[0..klen]) for klen 20 or 32 (returns 1), else 0.
-@total @span(b, 32, key, 32) fn hd_mkey(b: u64, key: u64, klen: u64) -> u64 {
+@total @span(b, 32, key, klen) fn hd_mkey(b: u64, key: u64, klen: u64) -> u64 {
     if klen == 20 {
         store64(b, 0);
         store64(b + 8, load64(key) << 32);
@@ -321,10 +336,10 @@ var hd_mc_miss: u64;
 }
 
 // out32 = keccak256(pad32(key[0..klen]) || pad32(slot)): Solidity mapping slot.
-fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
-    let b = hd_b;
+@span(out32, 32, key, klen) @pre(klen <= 32) fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
+    let b = hd_bp();
     if hd_mkey(b, key, klen) == 1 {
-        return hd_mc_get(out32, b, hd_mc, 1, slot, 0, 0, 0);
+        return hd_mc_get(out32, b, hd_mcp(), 1, slot, 0, 0, 0);
     }
     hd_zero(b, 64);
     hd_copy(b + 32 - klen, key, klen);
@@ -334,14 +349,14 @@ fn hd_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
 }
 
 // out32 = keccak256(pad32(key[0..klen]) || base32): nested mapping slot.
-fn hd_map2(out32: u64, key: u64, klen: u64, base32: u64) -> u64 {
-    let b = hd_b;
+@span(out32, 32, key, klen, base32, 32) @pre(klen <= 32) fn hd_map2(out32: u64, key: u64, klen: u64, base32: u64) -> u64 {
+    let b = hd_bp();
     if hd_mkey(b, key, klen) == 1 {
         let s0 = load64(base32);
         let s1 = load64(base32 + 8);
         let s2 = load64(base32 + 16);
         let s3 = load64(base32 + 24);
-        return hd_mc_get(out32, b, hd_mc + 128 * HD_MC_N, 2, s0, s1, s2, s3);
+        return hd_mc_get(out32, b, hd_mcp() + 128 * HD_MC_N, 2, s0, s1, s2, s3);
     }
     hd_zero(b, 32);
     hd_copy(b + 32 - klen, key, klen);
@@ -1126,7 +1141,14 @@ fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
     w_from_be(kw, k32, 0, 32);
     let vw = hd_fpw(10);
     w_from_be(vw, v32, 0, 32);
-    sx_t_write(sx_sfind(1, ai, kw, 1) - 1, vw);
+    let e = sx_sfind(1, ai, kw, 1);
+    if e == 0 {
+        rt_fatal(95); return 0;
+    }
+    if e > SX_MAXT {
+        rt_fatal(95); return 0;
+    }
+    sx_t_write(e - 1, vw);
     return 0;
 }
 
@@ -3556,7 +3578,14 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         while q < pl[ks] fuel 65536 {
             let kw = hd_xw(15);
             na_span(kw, fld(ks, q));
-            sx_warm_slot(sx_sfind(0, ai, kw, 1) - 1);
+            let e = sx_sfind(0, ai, kw, 1);
+            if e == 0 {
+                rt_fatal(95); return 0;
+            }
+            if e > SX_MAXS {
+                rt_fatal(95); return 0;
+            }
+            sx_warm_slot(e - 1);
             q = q + 1;
         }
         k = k + 1;
@@ -3820,7 +3849,14 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             let kv = hd_xw(11);
             w_set64(kk, HD_KC_TKEY);
             w_from_be(kv, hd_kid, 0, 20);
-            sx_t_write(sx_sfind(1, kai, kk, 1) - 1, kv);
+            let ke = sx_sfind(1, kai, kk, 1);
+            if ke == 0 {
+                rt_fatal(95); return 0;
+            }
+            if ke > SX_MAXT {
+                rt_fatal(95); return 0;
+            }
+            sx_t_write(ke - 1, kv);
             if w_is_zero(coll) == 0 && hd_eq(hd_fee_payer, sender, 20) {
                 if hd_kc_spend(sender, hd_fee_token, coll) != 0 {
                     jr_revert(0);
@@ -4280,11 +4316,25 @@ fn hd_kc_transient(origin20: u64) -> u64 {
     let vw = hd_xw(11);
     w_set64(kw, HD_KC_ORIGIN);
     w_from_be(vw, origin20, 0, 20);
-    sx_t_write(sx_sfind(1, ai, kw, 1) - 1, vw);
+    let e = sx_sfind(1, ai, kw, 1);
+    if e == 0 {
+        rt_fatal(95); return 0;
+    }
+    if e > SX_MAXT {
+        rt_fatal(95); return 0;
+    }
+    sx_t_write(e - 1, vw);
     if hd_kc_on == 1 {
         w_set64(kw, HD_KC_TKEY);
         w_from_be(vw, hd_kid, 0, 20);
-        sx_t_write(sx_sfind(1, ai, kw, 1) - 1, vw);
+        let e2 = sx_sfind(1, ai, kw, 1);
+        if e2 == 0 {
+            rt_fatal(95); return 0;
+        }
+        if e2 > SX_MAXT {
+            rt_fatal(95); return 0;
+        }
+        sx_t_write(e2 - 1, vw);
         // prepare_keychain's validate_keychain_authorization loads
         // keys[origin][key] through the journal: the row is warm afterwards.
         let s0 = hd_xw(12);

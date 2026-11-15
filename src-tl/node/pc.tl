@@ -177,8 +177,13 @@ fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
     let e = sx_sfind(0, ai, kw, 0);
-    if e != 0 && load64(sx_ent(e - 1) + 104) == 1 {
-        return 0;
+    if e != 0 {
+        if e > SX_MAXS {
+            rt_fatal(95); return 0;
+        }
+        if sx_ef(e - 1, 13) == 1 {
+            return 0;
+        }
     }
     sx_warm_acct(ai);
     return 1;
@@ -193,6 +198,9 @@ fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
         return NP_OOG;
     }
     let e = hd_ent(a20, k32);
+    if e >= SX_MAXS {
+        rt_fatal(95); return NP_OOG;
+    }
     let cold = np_warm(a20, e);
     if NP_DEBUG == 2 {
         put(32); put(83); put(32); hd_phex(a20, 4); put(32); hd_phex(k32, 32); put(32); put_num(cold); put(10);
@@ -228,6 +236,9 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
         }
     }
     let e = hd_ent(a20, k32);
+    if e >= SX_MAXS {
+        rt_fatal(95); return NP_OOG;
+    }
     let ea = sx_ent(e);
     let cur = ea + 40;
     let orig = ea + 72;
@@ -367,7 +378,14 @@ fn np_credit_read(aw: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return 0;
     }
-    let e = sx_sfind(0, sx_slot(tp_cred), aw, 1) - 1;
+    let e1 = sx_sfind(0, sx_slot(tp_cred), aw, 1);
+    if e1 == 0 {
+        rt_fatal(95); return 0;
+    }
+    if e1 > SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    let e = e1 - 1;
     if sx_warm_slot(e) {
         if ev_use(wsub(gp(GP_COLD_SLOAD), gp(GP_WARM))) == 0 {
             return 0;
@@ -400,7 +418,14 @@ fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
-    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
     w_to_be(out32, 0, sx_tent(te) + 40);
     return NP_OK;
 }
@@ -574,7 +599,7 @@ fn np_ret_addr(a20: u64) -> u64 {
 // ---- ABI arguments ---------------------------------------------------------
 
 // Argument i (32 bytes) of calldata inp.
-@trusted("address of ABI word i of the call input: callers pass the input buffer and an argument index") fn np_arg(inp: u64, i: u64) -> u64 {
+@trusted("address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes") @span(return, 32) fn np_arg(inp: u64, i: u64) -> u64 {
     return inp + 4 + 32 * i;
 }
 

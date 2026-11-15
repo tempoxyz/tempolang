@@ -108,7 +108,14 @@ fn ch_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
-    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
     let vw = np_tw(60);
     w_from_be(vw, v32, 0, 32);
     sx_t_write(te, vw);
