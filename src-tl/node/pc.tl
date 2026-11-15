@@ -336,7 +336,7 @@ fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
     return 0;
 }
 
-@total fn np_noncred(a20: u64, k32: u64) -> u64 {
+fn np_noncred(a20: u64, k32: u64) -> u64 {
     if np_nc_on == 0 || hd_iszero(np_nc_tok, 20) {
         return 0;
     }
@@ -536,7 +536,7 @@ fn np_unknown(sel: u64) -> u64 {
 }
 
 // Return one 32-byte word (big-endian at p).
-@total fn np_ret32(p: u64) -> u64 {
+fn np_ret32(p: u64) -> u64 {
     hd_copy(np_out, p, 32);
     np_out_len = 32;
     return NP_OK;
@@ -568,7 +568,7 @@ fn np_ret_addr(a20: u64) -> u64 {
 // precompile ABI decoding turns strict (dispatch.rs
 // abi_decoder_config_for_spec); before it alloy keeps the low 20 bytes.
 // Mainnet block 10,751,624 approves spender 0xaa..aa padded with 0xaa.
-@total fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
+fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
     if gas_tempo < TEMPO_T11 {
         return 1;
     }

@@ -178,7 +178,7 @@ fn np_t20_hop(tok: u64, amount: u64) -> u64 {
     return np_t20_ev(tok, np_t_transfer, np_rv_v, np_rv_m, 2, amount);
 }
 
-@total fn np_t20_valid_to(to20: u64) -> u64 {
+fn np_t20_valid_to(to20: u64) -> u64 {
     if hd_iszero(to20, 20) || np_is_tip20(to20) {
         return np_rev(E_INVALID_RECIPIENT);
     }
