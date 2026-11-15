@@ -3845,6 +3845,38 @@ selection and write sets (about 0.5), 16 cores have room for 100k where
 main's executor alone stops near 64k. See the Results row for the bench at
 1, 2 and 4 cores.
 
+The provisional chain under test (tests/node/build_bench). bench.sh BH=1
+or 2 puts two contracts in the genesis that read block hashes, one by
+BLOCKHASH and one by a static call to the EIP-2935 history contract, each
+storing the hash it read in its slot 0 and logging it, at depth 1 (BH=1)
+or 0 to 259 (BH=2); a quarter of the transfers call each. The state root
+and the receipts root then depend on every hash a block read, and the
+follower import (CHECK=1) checks both on every block. Fuzzing knobs in
+drivers/node_build.tl: NB_SEAL_LAG naps the sealer at random (NB_SEAL_SEED)
+so that the executor builds most blocks on a provisional parent and those
+blocks fail as unavailable and are built again (k_retry); NB_REORG gives
+up every k-th provisional block for a sibling on the same parent holding
+half its transactions (k_reorg; the rest are cut and built later), so that
+nothing of the abandoned block leaks into the next; NB_SEAL_KILL and
+NB_SEAL_BAD make the sealer exit as a crash would, or fail to seal a
+block. Before this, a crashed sealer left the executor spinning forever in
+pr_dk_fix, and a failed seal published a zero digest that the executor
+would have taken as its parent's hash. Now node/propose.tl pr_dk_dead
+(wait4 WNOHANG on the sealer, and the sealer's count of failed blocks)
+fails the build (vt_propose_code PR_E_SEALER, "nb fail ... cod=99"). The
+sealer stops at its first failure, and the chain that was printed is the
+sealed prefix, which imports. The sealer cannot restart inside the run:
+the executor drops its trie's dirty marks every block, so only the
+sealer's state can compute roots, and a node restarts from its last
+sealed block. bench.sh had passed SEAL as node_build's seventh argument,
+which is hold (the transactions a window of input holds), so every SEAL=1
+run read its input one transaction at a time. SEAL is now the eighth
+argument, and SEAL=1 is the default. The summary's prop_other_us is
+computed as a difference of stage times, and pr_ms_exec is rounded to the
+millisecond, so on blocks shorter than a millisecond the difference went
+negative and trapped. It now saturates at zero. na_bh_nohist is reset on
+every block.
+
 ### In-block parallel execution
 
 With TL_PAR=<n> (1 to 16 workers) the node's import (node/import.tl)
