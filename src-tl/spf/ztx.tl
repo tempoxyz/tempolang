@@ -895,11 +895,12 @@ fn ztx_dec_legacy(p: u64, lim: u64) -> u64 {
     if ztx_chain_id_set == 1 {
         pl = pl + ztx_u64_len(ztx_chain_id) + 2;
     }
-    let o = rlp_put_hdr(ztx_sp, 0xc0, pl);
+    let spcap = ztx_cap + 160;
+    let o = rlp_put_hdr_s(ztx_sp, spcap, 0, 0xc0, pl);
     ztx_copy(ztx_sp + o, f0, fl);
     o = o + fl;
     if ztx_chain_id_set == 1 {
-        o = o + rlp_put_u64(ztx_sp + o, ztx_chain_id);
+        o = o + rlp_put_u64_s(ztx_sp, spcap, o, ztx_chain_id);
         store8(ztx_sp + o, 0x80);
         store8(ztx_sp + o + 1, 0x80);
         o = o + 2;
@@ -1034,7 +1035,7 @@ fn ztx_dec_eth(ty: u64, p: u64, lim: u64) -> u64 {
     }
     let fl = fe - f0;
     store8(ztx_sp, ty);
-    let o = 1 + rlp_put_hdr(ztx_sp + 1, 0xc0, fl);
+    let o = 1 + rlp_put_hdr_s(ztx_sp, ztx_cap + 160, 1, 0xc0, fl);
     ztx_copy(ztx_sp + o, f0, fl);
     ztx_sp_len = o + fl;
     ztx_type = ty;
@@ -1485,7 +1486,7 @@ fn ztx_dec_aa(p: u64, lim: u64) -> u64 {
     let c = ztx_f_end - ztx_f_auth;
     let pl = a + b + 1 + c;
     store8(ztx_sp, 0x76);
-    let o = 1 + rlp_put_hdr(ztx_sp + 1, 0xc0, pl);
+    let o = 1 + rlp_put_hdr_s(ztx_sp, ztx_cap + 160, 1, 0xc0, pl);
     ztx_copy(ztx_sp + o, ztx_f_start, a);
     o = o + a;
     if ztx_has_fee_payer_sig == 1 {
@@ -1553,7 +1554,7 @@ fn ztx_recover() -> u64 {
             let c = ztx_f_end - ztx_f_auth;
             let pl = a + 21 + c;
             store8(ztx_fp, 0x78);
-            let o = 1 + rlp_put_hdr(ztx_fp + 1, 0xc0, pl);
+            let o = 1 + rlp_put_hdr_s(ztx_fp, ztx_cap + 160, 1, 0xc0, pl);
             ztx_copy(ztx_fp + o, ztx_f_start, a);
             o = o + a;
             store8(ztx_fp + o, 0x94);
@@ -1646,7 +1647,7 @@ fn ztx_auth_hash(q: u64) -> u64 {
     let ie = ztx_le;
     let fl = fe - fo;
     store8(ztx_fp, 0x05);
-    let o = 1 + rlp_put_hdr(ztx_fp + 1, 0xc0, fl);
+    let o = 1 + rlp_put_hdr_s(ztx_fp, ztx_cap + 160, 1, 0xc0, fl);
     ztx_copy(ztx_fp + o, fo, fl);
     keccak256(ztx_fp, o + fl, ztx_ah);
     ztx_q = fe;
@@ -1832,7 +1833,9 @@ fn ztx_encode_system(chain_id: u64, to_w: u64, data: u64, dlen: u64, out: u64) -
         dl = 1;
     }
     let pl = 3 + 21 + 1 + dl + vlen + 2;
-    let o = rlp_put_hdr(out, 0xc0, pl);
+    // out has room for the encoding: its header and pl bytes
+    let cap = rlp_put_hdr_len(pl) + pl;
+    let o = rlp_put_hdr_s(out, cap, 0, 0xc0, pl);
     store8(out + o, 0x80);
     store8(out + o + 1, 0x80);
     store8(out + o + 2, 0x80);
@@ -1843,8 +1846,8 @@ fn ztx_encode_system(chain_id: u64, to_w: u64, data: u64, dlen: u64, out: u64) -
     o = o + 21;
     store8(out + o, 0x80);
     o = o + 1;
-    o = o + rlp_put_bytes(out + o, data, dlen);
-    o = o + rlp_put_bytes(out + o, vb + vs, vl);
+    o = o + rlp_put_bytes_s(out, cap, o, data, dlen);
+    o = o + rlp_put_bytes_s(out, cap, o, vb + vs, vl);
     store8(out + o, 0x80);
     store8(out + o + 1, 0x80);
     return o + 2;

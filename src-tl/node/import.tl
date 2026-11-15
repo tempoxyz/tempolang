@@ -104,6 +104,7 @@ const HF_T4 = 8;
 const HF_T7 = 11;
 const HF_T13 = 17;
 const HF_N = 20;
+const HF_TOP = HF_N - 1;              // imp_hf_at's highest fork index
 const HF_NEVER = 0xffffffffffffffff;   // not scheduled
 const HF_T5 = 9;
 const HF_T8 = 12;
@@ -300,7 +301,7 @@ fn imp_init(chain: u64) -> u64 {
 
 // Fork f (node ordinal 1 = T0 .. HF_N - 1 = T15) activates at timestamp ts
 // (HF_NEVER: not scheduled). 1 for an ordinal out of range.
-fn imp_cfg_fork(f: u64, ts: Timestamp) -> u64 {
+@total fn imp_cfg_fork(f: u64, ts: Timestamp) -> u64 {
     if f == 0 || f >= HF_N {
         return 1;
     }
@@ -343,22 +344,23 @@ fn imp_v_line() -> u64 {
 // The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
 // f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
 // so it keeps their least activation as the cache's upper bound.
-@bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> u64 {
+@total @bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> u64 {
     if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
         return imp_hf_c_f;
     }
     let hi = HF_NEVER;
-    let f = HF_N - 1;
-    while f > 0 fuel HF_N {
-        let a = imp_hf_ts[f];
+    let i = 0;                          // f = HF_N - 1 - i, stepping down to 0
+    while i < HF_TOP fuel HF_N {
+        let a = imp_hf_ts[HF_N - 1 - i];
         if ts >= a {
             break;
         }
         if a < hi {
             hi = a;
         }
-        f = f - 1;
+        i = i + 1;
     }
+    let f = HF_N - 1 - i;
     let lo = 0;
     if f > 0 {
         lo = imp_hf_ts[f];
@@ -706,11 +708,11 @@ var imp_bm: u64;
 }
 
 // Sets the three bits of the indices packed in m (11 bits each) in bloom.
-fn imp_bloom_bits(bloom: u64, m: u64) -> u64 {
+@total @span(bloom, 256) fn imp_bloom_bits(bloom: u64, m: u64) -> u64 {
     let i = 0;
     while i < 3 fuel 3 {
         let bit = (m >> (11 * i)) & 2047;
-        let at = bloom + 255 - bit / 8;
+        let at = bloom + (255 - bit / 8);
         store8(at, load8(at) | (1 << (bit % 8)));
         i = i + 1;
     }
@@ -1341,14 +1343,18 @@ fn imp_chan_dynamic(p: u64, n: u64, namt: u64) -> u64 {
         return 0;
     }
     let off = imp_be(q + 32 * ow + 24, 8);
-    if off > m || m - off < 32 {
+    if off > m {
+        return 0;
+    }
+    let rest = m - off;
+    if rest < 32 {
         return 0;
     }
     if imp_zero(q + off, 24) == 0 {
         return 0;
     }
     let len = imp_be(q + off + 24, 8);
-    if len > m - off - 32 {
+    if len > rest - 32 {
         return 0;
     }
     if sig_prim_ok(q + off + 32, len) == 0 {
@@ -1622,7 +1628,7 @@ fn imp_cc_add(dst: u64, base32: u64, i: u64) -> u64 {
     return 0;
 }
 
-fn imp_cc_word(dst: u64, v: u64) -> u64 {
+@total @span(dst, 32) fn imp_cc_word(dst: u64, v: u64) -> u64 {
     let k = 0;
     while k < 32 fuel 32 {
         store8(dst + k, 0);
@@ -1630,7 +1636,7 @@ fn imp_cc_word(dst: u64, v: u64) -> u64 {
     }
     k = 0;
     while k < 8 fuel 8 {
-        store8(dst + 31 - k, (v >> (8 * k)) & 255);
+        store8(dst + (31 - k), (v >> (8 * k)) & 255);
         k = k + 1;
     }
     return 0;
@@ -1732,6 +1738,20 @@ var imp_b_skip: u64;
 var imp_b_deadline: u64;
 var imp_b_maxtx: u64;
 var imp_b_cut: u64;
+// Deferred sealing (drivers/node_build.tl SEAL=1, a sealer process): the
+// build stages its receipts (imp_rq, at a buffer the caller sets) and
+// computes neither the receipts trie, the state root nor the transactions
+// root; the sealer applies the block's write set to its own copy of the
+// state and computes them. The header the build seals is provisional (zero
+// roots), and so is its digest, which never leaves this process: the
+// parent hash of the next block is the sealer's once it is known
+// (imp_b_preal, else 0), and until then a block that reads it (BLOCKHASH
+// of its parent, or the EIP-2935 history contract) fails as unavailable
+// (if_bh_miss: exec/node_adapter.tl na_bh_guard) and the caller builds it
+// again with the real hash. Provisional hashes never enter the BLOCKHASH
+// ring.
+var imp_b_defer: u64;
+var imp_b_preal: u64;     // 32: the real hash of the parent, 0 not yet known
 var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
 var imp_clk: u64;         // 16
@@ -1803,6 +1823,7 @@ fn imp_execute(blk: u64) -> u64 {
 const PX_HDR = 72;
 const PX_WREG = 268435456;
 const PX_MAXW = 16;
+const PX_BAR_SPIN = 8;            // sched_yield looks before imp_px_bar sleeps on a futex
 const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
@@ -1834,7 +1855,10 @@ var imp_pa_g: u64;
 var imp_pa_cap: u64;
 var imp_pa_gen: u64;
 var imp_pa_n: u64;
-var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose sender is in but record is not
+var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
+var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
+var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
+var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
 
 // The state of tx header h (0 pending).
 @total @span(h, 8) fn imp_px_state(h: u64) -> u64 {
@@ -1897,6 +1921,9 @@ var imp_px_shd: u64;        // TL_PAR_SHARD: 0 off, 1 (default) on, 2 the commit
 var imp_px_k6: [u8; 16] = "TL_PAR_SHARD=";
 var imp_px_k7: [u8; 16] = "TL_PAR_TIME=";
 var imp_px_k8: [u8; 16] = "TL_PAR_NOFORK=";
+var imp_px_k9: [u8; 16] = "TL_PAR_TRUST=";
+var imp_px_trust: u64;      // TL_PAR_TRUST (default 1): the trusted commit (handler.tl exec_par_trust), and with TL_PAR_SHARD=1 no sharded-commit marks
+var imp_px_lbl6: [u8; 16] = " par_trust=";
 var imp_px_nofk: u64;       // TL_PAR_NOFORK=w (tests): worker w's fork fails, and with it its subtree
 var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default); 2: on thread CPU time
 var imp_px_troot: u64;      // parallel blocks: receipts and state roots (us)
@@ -1922,9 +1949,9 @@ var imp_px_pdig: [u8; 32];
 var imp_px_pgen: u64;
 var imp_px_role: u64;
 var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification takes persistent workers
-var imp_px_k9: [u8; 8] = "TL_VPX=";
+var imp_px_k10: [u8; 8] = "TL_VPX=";
 var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
-var imp_px_k10: [u8; 16] = "TL_VPX_CANARY=";
+var imp_px_k11: [u8; 16] = "TL_VPX_CANARY=";
 
 // Persistent worker w finished the block handed to it (or died): 1.
 fn imp_px_pdone(w: u64) -> u64 {
@@ -2069,6 +2096,9 @@ fn imp_px_summary() -> u64 {
     put_num(imp_px_ndiv);
     imp_px_put(bufaddr(imp_px_lbl3), 10);
     put_num(imp_px_nfast);
+    imp_px_put(bufaddr(imp_px_lbl6), 11);
+    put_num(exec_par_stat(7));
+
     imp_px_put(bufaddr(imp_px_lbl4), 13);
     put_num(imp_px_troot);
     if imp_px_tim != 0 {
@@ -2294,8 +2324,13 @@ fn imp_px_init() -> u64 {
     imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
     imp_px_nofk = imp_px_getenv(b, n, bufaddr(imp_px_k8), 14, 0);
-    imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k9), 7, 1);
-    imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
+    imp_px_trust = imp_px_getenv(b, n, bufaddr(imp_px_k9), 13, 1);
+    if imp_px_trust == 2 {
+        exec_par_trust_canary(1);
+        imp_px_trust = 1;
+    }
+    imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k10), 7, 1);
+    imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k11), 14, 0);
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
@@ -2478,7 +2513,9 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         }
         k = k + 1;
     }
-    imp_px_shard(w, n);
+    if imp_px_trust == 0 || imp_px_shd >= 2 {
+        imp_px_shard(w, n);      // with the trusted commit, marks only for TL_PAR_SHARD=2 and 3
+    }
     store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
     if imp_px_role == 0 {
         syscall6(231, 0, 0, 0, 0, 0, 0);
@@ -2537,13 +2574,28 @@ fn imp_px_bloom(h: u64, rec: u64, len: u64, room: u64) -> u64 {
     return used + x;
 }
 
-// Worker w waits until every worker set its word at km + off to ep.
+// Worker w waits until every worker set its word at km + off to ep: a
+// few sched_yield(2) looks, then futex(2) FUTEX_WAIT on the word it waits
+// for (shared, not private: km is MAP_SHARED across the forked workers).
+// Each worker wakes its own word's waiters after its store, and the kernel
+// compares the word under its futex lock, so a store before the wait
+// returns EAGAIN and a wake is never lost.
 fn imp_px_bar(km: u64, off: u64, w: u64, ep: u64) -> u64 {
     store64(km + off + 8 * w, ep);
+    syscall6(202, km + off + 8 * w, 1, 2147483647, 0, 0, 0);
     let v = 0;
     while v < imp_px_w fuel PX_MAXW {
-        while load64(km + off + 8 * v) != ep fuel 18446744073709551615 {
-            syscall6(24, 0, 0, 0, 0, 0, 0);
+        let a = km + off + 8 * v;
+        let i = 0;
+        let c = load64(a);
+        while c != ep fuel 18446744073709551615 {
+            if i < PX_BAR_SPIN {
+                syscall6(24, 0, 0, 0, 0, 0, 0);
+                i = i + 1;
+            } else {
+                syscall6(202, a, 0, c & 4294967295, 0, 0, 0);   // sleeps only while the word is still c
+            }
+            c = load64(a);
         }
         v = v + 1;
     }
@@ -3105,6 +3157,8 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_px_on == 2 {
         h = imp_pa_hdr + PX_HDR * (imp_pa_g + k);
         mb = imp_pa_tab;
+        // exec/par_ahead.tl PAX_POS: the workers skip what is behind this
+        store64(imp_pa_tab + 1080, (imp_pa_gen << 32) | (imp_pa_g + k));
         if imp_px_nk > 0 {
             w = (imp_pa_g + k) % imp_px_nk;
         }
@@ -3120,8 +3174,15 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if w >= imp_px_nk {
             break;
         }
-        if imp_px_on == 2 && imp_pa_wait == 0 && load64(h + 64) == imp_pa_gen {
-            break;                       // the sender is in, the record is not: run it here
+        if imp_px_on == 2 && imp_pa_wait == 0 {
+            // the record is not in: run it here (recovering the sender too
+            // when no worker has yet), never waiting for a worker
+            if load64(h + 64) == imp_pa_gen {
+                imp_px_late = imp_px_late + 1;
+            } else {
+                imp_px_self = imp_px_self + 1;
+            }
+            break;
         }
         i = i + 1;
         if (i & 255) == 0 && imp_px_on == 1 && imp_px_aff == 1 && imp_px_anydead() == 1 && imp_px_state(h) == 0 {
@@ -3171,6 +3232,24 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_tm = imp_px_tm + tm1 - tm0;
             t1 = tm1;
         }
+        if imp_px_on == 1 && imp_px_trust == 1 && imp_px_aff == 1 && full == 0 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 && imp_px_dall == 0 && (load8(h + 55) & 1) == 1 {
+            let fx = imp_px_mem + load64(h + 8) + load64(h + 16) + 256;
+            if (load8(h + 55) & 2) != 0 {
+                fx = fx + 8 + (load64(fx) + 7) / 8 * 8;
+            }
+            if exec_par_trust(mb + load64(h + 8), env, w + 1, fx) == IF_OK {
+                let t3 = imp_px_us();
+                imp_px_tc = imp_px_tc + t3 - t1;
+                imp_px_rep = imp_px_rep + 1;
+                if load8(h + 54) == 1 {
+                    imp_px_rb = imp_px_mem + load64(h + 8) + load64(h + 16);
+                    if (load8(h + 55) & 2) != 0 {
+                        imp_px_rt = imp_px_rb + 256;
+                    }
+                }
+                return IF_OK;
+            }
+        }
         if imp_px_on == 1 && full == 0 && imp_px_aff == 1 && load8(h + 53) == 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 {
             exec_par_fast(1);            // sharded commit: no other worker wrote its reads
             if (load8(h + 55) & 1) == 1 {
@@ -3198,6 +3277,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if r == IF_UNAVAILABLE {
             return r;
+        }
+        if imp_px_on == 2 {
+            imp_px_inv = imp_px_inv + 1;
         }
     }
     if tag >= 256 {
@@ -3356,13 +3438,23 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let env = imp_block_env(hdr);
     // BLOCKHASH(number - 1): the parent hash the header names (checked
     // against the head by imp_header_parent when there is one).
-    if imp_u(hdr, I_NUMBER) > 0 {
+    tp_bh_guard = 0;
+    if imp_b_defer == 1 {
+        na_bh_nohist = 1;
+        tp_bh_guard = 1;
+        if imp_b_preal != 0 {
+            mem_copy(env + BE_PARENT_HASH, imp_b_preal, 32);
+            tp_bh_guard = 0;
+        }
+    }
+    tp_bh_hit = 0;
+    if imp_u(hdr, I_NUMBER) > 0 && tp_bh_guard == 0 {
         if_bh_put(imp_u(hdr, I_NUMBER) - 1, env + BE_PARENT_HASH);
     }
     if_bh_miss = 0;
     // after a deferred root the parent's root was never computed
     let proot = imp_p_state_root;
-    if imp_root_deferred == 1 {
+    if imp_root_deferred == 1 || imp_b_defer == 1 {
         proot = 0;
     }
     if state_begin_block(imp_u(hdr, I_NUMBER), proot) != IF_OK {
@@ -3395,7 +3487,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         i = i + 1;
     }
     imp_rq_on = 0;
-    if imp_rq == 1 && imp_build == 0 {
+    if (imp_rq == 1 && imp_build == 0) || (imp_build == 1 && imp_b_defer == 1) {
         imp_rq_on = 1;
         imp_rq_n = 0;
         imp_rq_cnt = 0;
@@ -3565,7 +3657,8 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if exec_block_end(env) != IF_OK {
         return U_EXEC;
     }
-    if if_bh_miss == 1 {
+    if if_bh_miss == 1 || tp_bh_hit == 1 {
+        tp_bh_guard = 0;
         return U_EXEC;           // BLOCKHASH of a block the ring lacks
     }
     imp_exec_reached = 2;
@@ -3574,6 +3667,15 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         r0 = imp_px_clk();
     }
     imp_st_mark(ST_END);
+    if imp_build == 1 && imp_b_defer == 1 {
+        imp_b_gas = imp_gas_sum;
+        imp_trie_open = 0;
+        tp_bh_guard = 0;
+        mem_copy(imp_b_rroot, imp_empty_root, 32);
+        mem_copy(imp_root, imp_empty_root, 32);
+        imp_b_root_us = 0;
+        return 0;
+    }
     if imp_build == 1 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
@@ -3867,7 +3969,9 @@ fn imp_advance(blk: u64) -> u64 {
     let hdr = fld(blk, 0);
     imp_have_parent = 1;
     mem_copy(imp_p_hash, imp_hash, 32);
-    if_bh_put(imp_u(hdr, I_NUMBER), imp_hash);
+    if imp_b_defer == 0 {
+        if_bh_put(imp_u(hdr, I_NUMBER), imp_hash);
+    }
     mem_copy(imp_p_state_root, po[fld(imp_inner(hdr), I_STATE_ROOT)], 32);
     imp_p_number = imp_u(hdr, I_NUMBER);
     imp_p_ms = imp_ms(hdr);

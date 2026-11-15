@@ -164,18 +164,16 @@ fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
 // ---- slots ------------------------------------------------------------------
 
 // out32 = in32 + i (big-endian).
-fn dx_add(out32: u64, in32: u64, i: u64) -> u64 {
+@total @span(out32, 32, in32, 32) fn dx_add(out32: u64, in32: u64, i: u64) -> u64 {
     hd_copy(out32, in32, 32);
     let c = i;
-    let k = 31;
-    while c > 0 fuel 32 {
+    let j = 0;                          // byte k = 31 - j, from the low end
+    while j < 32 && c > 0 fuel 32 {
+        let k = 31 - j;
         let s = load8(out32 + k) + (c & 255);
         store8(out32 + k, s & 255);
         c = (c >> 8) + (s >> 8);
-        if k == 0 {
-            return 0;
-        }
-        k = k - 1;
+        j = j + 1;
     }
     return 0;
 }
@@ -517,8 +515,8 @@ fn dx_bm_slot(bk: u64, wib: u64, is_bid: u64) -> u64 {
     return k;
 }
 
-fn dx_bit(v: u64, b: u64) -> u64 {
-    return (load8(v + 31 - b / 8) >> (b % 8)) & 1;
+@total @span(v, 32) @pre(b < 256) fn dx_bit(v: u64, b: u64) -> u64 {
+    return (load8(v + (31 - b / 8)) >> (b % 8)) & 1;
 }
 
 // set_tick_bit / delete_tick_bit (calc_tick_word_idx bounds-checks the tick).

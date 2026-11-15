@@ -207,7 +207,7 @@ fn tc_dial(seed: u64, g: u64) -> u64 {
 // [rid, [hash...]] or [types, [sizes], [hashes]] helpers: a list of the
 // 32-byte hashes at hs (m of them) at out; its length.
 fn tc_hashes(out: u64, hs: u64, m: u64) -> u64 {
-    let h = rlp_put_hdr(out, 0xc0, 33 * m);
+    let h = rlp_put_hdr_s(out, 9, 0, 0xc0, 33 * m);
     let j = 0;
     while j < m fuel 16 {
         store8(out + h + 33 * j, 0xa0);
@@ -220,7 +220,7 @@ fn tc_hashes(out: u64, hs: u64, m: u64) -> u64 {
 // Wrap b[s..s+k] (already written at b + s) in a list header ending at s.
 fn tc_wrap(b: u64, s: u64, k: u64) -> u64 {
     let h = rlp_put_hdr_len(k);
-    rlp_put_hdr(b + s - h, 0xc0, k);
+    rlp_put_hdr_s(b + s - h, 9, 0, 0xc0, k);
     return h;
 }
 
@@ -293,7 +293,7 @@ fn tc_inbound() -> u64 {
     tc_check(tc_nlive == 1 && tc_recv(c, fd) == 0x18 && dp_n > 32 && dw_eq(dp_msg + dp_n - 32, bufaddr(tc_ha), 32) == 1 && dw_n_apool == 1, 19);
     // Transactions [typed, legacy]
     let s = 16;
-    let k = rlp_put_bytes(b + s, bufaddr(tc_txa), 41);
+    let k = rlp_put_bytes_s(b + s, 41 + 9, 0, bufaddr(tc_txa), 41);
     rx_cp(b + s + k, bufaddr(tc_txb), 4);
     k = k + 4;
     let h = tc_wrap(b, s, k);
@@ -335,10 +335,10 @@ fn tc_inbound() -> u64 {
     // PooledTransactions [rid, [a]]
     let n0 = tc_ntx;
     s = 64;
-    k = rlp_put_u64(b + s, rid);
+    k = rlp_put_u64_s(b + s, 9, 0, rid);
     // [a]: one 42-byte item, a one-byte list header
-    let k2 = rlp_put_bytes(b + s + k + 1, bufaddr(tc_txa), 41);
-    rlp_put_hdr(b + s + k, 0xc0, k2);
+    let k2 = rlp_put_bytes_s(b + s + k + 1, 41 + 9, 0, bufaddr(tc_txa), 41);
+    rlp_put_hdr_s(b + s + k, 9, 0, 0xc0, k2);
     k = k + 1 + k2;
     h = tc_wrap(b, s, k);
     dp_send(c, fd, 0x1a, b + s - h, k + h);
@@ -371,7 +371,7 @@ fn tc_inbound() -> u64 {
     rx_cp(hs + 32, bufaddr(tc_priv), 32);
     rx_cp(hs, bufaddr(tc_hb), 32);
     s = 64;
-    k = rlp_put_u64(b + s, 7);
+    k = rlp_put_u64_s(b + s, 9, 0, 7);
     k = k + tc_hashes(b + s + k, hs, 2);
     h = tc_wrap(b, s, k);
     dp_send(c, fd, 0x19, b + s - h, k + h);
@@ -381,7 +381,7 @@ fn tc_inbound() -> u64 {
     tc_check(id == 0x1a && rd_val == 7 && q != U64_ALL && rlp_list(q, e) == 0 && rd_len == 4 && dw_eq(rd_off, bufaddr(tc_txb), 4) == 1, 18);
     // GetBlockHeaders [9, [...]] -> BlockHeaders [9, []]
     s = 64;
-    k = rlp_put_u64(b + s, 9);
+    k = rlp_put_u64_s(b + s, 9, 0, 9);
     store8(b + s + k, 0xc4);
     store8(b + s + k + 1, 1);
     store8(b + s + k + 2, 1);
@@ -411,7 +411,7 @@ fn tc_inbound() -> u64 {
     i = 0;
     while i < 300 fuel 300 {
         store8(bt + 1, i & 255);
-        k = k + rlp_put_bytes(big + s + k, bt, 3000);
+        k = k + rlp_put_bytes_s(big + s + k, 3000 + 9, 0, bt, 3000);
         i = i + 1;
     }
     h = tc_wrap(big, s, k);

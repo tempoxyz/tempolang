@@ -8,11 +8,16 @@
 // RS_CAP bytes: a header, one RS_TX entry per tx (sender, hash, fee payer,
 // receipt fields), the raw block (debug_getRawBlock bytes) and the
 // receipts' log lists ("H <port> <bytes>" sets another size, before the
-// RPC starts). Blocks are found by number (slot number % RS_SLOTS)
-// and by hash, txs by hash (open-addressed tables whose hits are checked
-// against the record, so stale entries are harmless). The oldest records
-// are evicted as the ring wraps; a block at or below the head (a reorg)
-// drops every stored block above it.
+// RPC starts). RS_CAP is 6 GiB, about 720 devnet blocks of 16k transfers
+// (8.5 MiB each: 11 minutes at 1 block/s), so a load run's blocks can be
+// read back after it; the mapping is lazy, so a quiet chain touches only
+// the bytes its blocks take. Blocks are found by number (slot number %
+// RS_SLOTS) and by hash, txs by hash (open-addressed tables whose hits are
+// checked against the record, so stale entries are harmless; the tx table
+// has rs_txht = rs_cap / 512 cells, at least RS_TXHT, about one per
+// stored transfer). The oldest records are evicted as the ring wraps
+// (eth_getBlockByNumber then answers null for them); a block at or below
+// the head (a reorg) drops every stored block above it.
 //
 // State methods (eth_getCode, eth_getStorageAt, eth_getTransactionCount,
 // eth_call, eth_estimateGas) answer at the head only: the follower keeps
@@ -21,12 +26,12 @@
 // eth_getBalance answers tempo's NATIVE_BALANCE_PLACEHOLDER for any block,
 // as the Rust node does.
 
-const RS_CAP = 268435456;
+const RS_CAP = 6442450944;
 const RS_SLOTS = 65536;
 const RS_HDR = 80;           // number, ntx, rawlen, flags, hash @32, certificate offset (rel) @64 and length @72
 const RS_TX = 128;           // per tx: sender 20 | hash 32 @32 | fee payer 20 @64 | status @88 | cum @96 | gas @104 | logs off @112 (rel) | logs len @120 ... first log index in rs_txlog
 const RS_HT = 262144;        // block hash table
-const RS_TXHT = 1048576;     // tx hash table
+const RS_TXHT = 1048576;     // tx hash table cells at least (rs_txht)
 const RS_PROBE = 16;
 const RS_NONE = 18446744073709551615;
 const RS_F_RCPT = 1;         // receipts recorded (executed)
@@ -44,9 +49,10 @@ var rs_fifo_t: u64;          // oldest
 @capacity(RS_SLOTS, evict) var rs_fifo_n: u64;
 var rs_ht_key: u64;          // RS_HT u64 (first 8 bytes of the hash, | 1)
 var rs_ht_num: u64;          // RS_HT u64: block number
-var rs_tx_key: u64;          // RS_TXHT u64
-var rs_tx_num: u64;          // RS_TXHT u64: block number
-var rs_tx_idx: u64;          // RS_TXHT u64: index in block
+var rs_txht: u64;            // tx hash table cells: rs_cap / 512, at least RS_TXHT
+var rs_tx_key: u64;          // rs_txht u64
+var rs_tx_num: u64;          // rs_txht u64: block number
+var rs_tx_idx: u64;          // rs_txht u64: index in block
 var rs_have: u64;            // a block is stored
 var rs_head: u64;            // head (latest) block number
 var rs_tmp: u64;             // 256 scratch
@@ -67,9 +73,13 @@ fn rpc_init() -> u64 {
     rs_mem = mmap(rs_cap);
     rs_ht_key = mmap(RS_HT * 8);
     rs_ht_num = mmap(RS_HT * 8);
-    rs_tx_key = mmap(RS_TXHT * 8);
-    rs_tx_num = mmap(RS_TXHT * 8);
-    rs_tx_idx = mmap(RS_TXHT * 8);
+    rs_txht = rs_cap / 512;
+    if rs_txht < RS_TXHT {
+        rs_txht = RS_TXHT;
+    }
+    rs_tx_key = mmap(rs_txht * 8);
+    rs_tx_num = mmap(rs_txht * 8);
+    rs_tx_idx = mmap(rs_txht * 8);
     rs_tmp = arena_alloc(256);
     rs_bloom = arena_alloc(256);
     imp_kept = mmap(IMP_MAX_TX * 32);
@@ -119,10 +129,10 @@ fn rs_by_hash(h32: u64) -> u64 {
 var rs_found_idx: u64;
 fn rs_tx_by_hash(h32: u64) -> u64 {
     let k = rs_key(h32);
-    let i = (k >> 8) % RS_TXHT;
+    let i = (k >> 8) % rs_txht;
     let j = 0;
     while j < RS_PROBE fuel RS_PROBE {
-        let e = (i + j) % RS_TXHT;
+        let e = (i + j) % rs_txht;
         if load64(rs_tx_key + e * 8) == k {
             let s = rs_slot(load64(rs_tx_num + e * 8));
             let x = load64(rs_tx_idx + e * 8);
@@ -161,11 +171,11 @@ fn rs_ht_put(h32: u64, num: u64) -> u64 {
 
 fn rs_tx_put(h32: u64, num: u64, idx: u64) -> u64 {
     let k = rs_key(h32);
-    let i = (k >> 8) % RS_TXHT;
+    let i = (k >> 8) % rs_txht;
     let j = 0;
     let pick = i;
     while j < RS_PROBE fuel RS_PROBE {
-        let e = (i + j) % RS_TXHT;
+        let e = (i + j) % rs_txht;
         let ek = load64(rs_tx_key + e * 8);
         if ek == 0 || ek == k || rs_slot(load64(rs_tx_num + e * 8)) == RS_NONE {
             pick = e;
@@ -293,8 +303,8 @@ fn rs_decode(p: u64, n: u64) -> u64 {
     return root;
 }
 
-fn rs_raw(rec: u64) -> u64 {
-    return rec + RS_HDR + load64(rec + 8) * RS_TX;
+@total @span(rec, 16) fn rs_raw(rec: u64) -> u64 {
+    return wadd(wadd(rec, RS_HDR), wmul(load64(rec + 8), RS_TX));
 }
 
 // Tx hash of tx slot t into out32 (keccak of its EIP-2718 bytes).
@@ -725,8 +735,8 @@ fn rpc_tx_slot(k: u64) -> u64 {
     return pv[fld(rpc_root, B_TXS)] + k;
 }
 
-fn rpc_txe(k: u64) -> u64 {
-    return rpc_rec + RS_HDR + k * RS_TX;
+@total fn rpc_txe(k: u64) -> u64 {
+    return wadd(wadd(rpc_rec, RS_HDR), wmul(k, RS_TX));
 }
 
 fn rpc_tx_obj(k: u64) -> u64 {
@@ -2020,7 +2030,9 @@ fn rf_fork_id(ts: u64) -> u64 {
     let last = 0;
     let done = 0;
     // distinct activation times in increasing order
-    while done == 0 fuel 32 {
+    let nd = 0;
+    while nd < 32 && done == 0 fuel 32 {
+        nd = nd + 1;
         let next = HF_NEVER;
         let f = 1;
         while f < HF_N fuel HF_N {

@@ -17,7 +17,13 @@
 #     The workers fork as a tree (worker 0 forks the rest): the same with
 #     TL_PAR=5, and with TL_PAR=6 and 7 (affinity and round robin) where
 #     TL_PAR_NOFORK fails one fork and its subtree, so the committer runs
-#     their txs itself.
+#     their txs itself. TL_PAR=8 TL_PAR_SHARD=2 runs more workers than
+#     most hosts have cores, so the workers' barrier sleeps on its futex.
+#     These run with TL_PAR_TRUST=0; with the trusted commit (the default
+#     under sender affinity, node/handler.tl exec_par_trust) TL_PAR=2 and
+#     3 give the same blk lines with par_trust>0, round robin the same
+#     with par_trust=0, and TL_PAR_TRUST=2 (other workers' writes ignored)
+#     must break the chain.
 #  2. canary TL_PAR_CANARY=1: the committer accepts every record without
 #     checking its reads; it must break the chain (all_ok < 1201), so the
 #     checks in 1 are what keeps the parallel import correct.
@@ -68,10 +74,10 @@ blk "$OUT/wbtx" | cmp -s "$OUT/seq.blk" - || { echo "wbtx: blk lines differ from
 TL_PAR=0 TL_WBCANARY=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/wbcan" 2> /dev/null || true
 c=$(sum state_ok "$OUT/wbcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "write-back canary: caught (state_ok=$c)"; else echo "write-back canary: NOT caught"; fail=1; fi
-for p in 2 3 r2 s3 t5 f5 g5; do
+for p in 2 3 r2 s3 t5 f5 g5 s8; do
   a=1; sh=1; nf=0; nof=0
-  case $p in r*) p=2; a=0;; s*) p=4; sh=2; nf=1;; t*) p=5;; f*) p=6; nof=3;; g*) p=7; a=0; nof=4;; esac
-  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh TL_PAR_NOFORK=$nof "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
+  case $p in r*) p=2; a=0;; s8) p=8; sh=2; nf=1;; s*) p=4; sh=2; nf=1;; t*) p=5;; f*) p=6; nof=3;; g*) p=7; a=0; nof=4;; esac
+  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh TL_PAR_NOFORK=$nof TL_PAR_TRUST=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
   blk "$OUT/par$p" > "$OUT/par$p.blk"
   ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p"); skip=$(sum par_skip "$OUT/par$p")
   echo "par$p: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
@@ -80,6 +86,19 @@ for p in 2 3 r2 s3 t5 f5 g5; do
   fast=$(sum par_fast "$OUT/par$p")
   [ $nf = 0 ] || [ "${fast:-0}" -gt 0 ] || { echo "par$p: sharded commit took no record (par_fast=$fast)"; fail=1; }
 done
+# the trusted commit (the default)
+for p in 2 3 r3; do
+  a=1
+  case $p in r*) p=3; a=0;; esac
+  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a "$OUT/nf" < "$OUT/mix.txt" > "$OUT/tr$p" 2> /dev/null
+  ok=$(sum all_ok "$OUT/tr$p"); rep=$(sum par_rep "$OUT/tr$p"); tr=$(sum par_trust "$OUT/tr$p")
+  echo "trust par$p aff=$a: all_ok=$ok par_rep=$rep par_trust=$tr par_run=$(sum par_run "$OUT/tr$p")"
+  blk "$OUT/tr$p" | cmp -s "$OUT/seq.blk" - || { echo "trust par$p: blk lines differ from sequential"; fail=1; }
+  { [ "$ok" = 1201 ] && { { [ $a = 1 ] && [ "${tr:-0}" -gt 0 ]; } || { [ $a = 0 ] && [ "${tr:-0}" = 0 ]; }; }; } || { echo "trust par$p: all_ok or par_trust wrong"; fail=1; }
+done
+TL_PAR=3 TL_PAR_MIN=1 TL_PAR_TRUST=2 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/trcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/trcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "trust canary: caught (all_ok=$c)"; else echo "trust canary: NOT caught"; fail=1; fi
 # sharded commit's canary: every record marked as reading only its own
 # worker's keys (TL_PAR_CANARY=4), the committer waiting for the marks
 TL_PAR=4 TL_PAR_MIN=1 TL_PAR_SHARD=2 TL_PAR_CANARY=4 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/can4" 2> /dev/null || true
@@ -123,7 +142,8 @@ for p in 2 3 s4; do
   case $p in s*) p=4; sh=2;; esac
   for run in t15.txt:285:216 mix.txt:900:383; do
     f=${run%%:*}; m=${run#*:}
-    TL_PAR=$p TL_PAR_MIN=1 TL_PAR_SHARD=$sh "$OUT/voter" < "$OUT/$f" 2> /dev/null | grep '^voter ' > "$OUT/v"
+    tr=1; [ $sh = 1 ] || tr=0
+    TL_PAR=$p TL_PAR_MIN=1 TL_PAR_SHARD=$sh TL_PAR_TRUST=$tr "$OUT/voter" < "$OUT/$f" 2> /dev/null | grep '^voter ' > "$OUT/v"
     rep=$(sum par_rep "$OUT/v")
     echo "build $f par$p: $(grep -o 'propose_match=[0-9]*\|txblock_match=[0-9]*\|par_rep=[0-9]*\|par_run=[0-9]*' "$OUT/v" | tr '\n' ' ')"
     grep -q " finfail=0 .* propose_match=${m%:*} .* txblock_match=${m#*:} " "$OUT/v" && [ "${rep:-0}" -gt 0 ] || { echo "build $f par$p: FAIL"; fail=1; }

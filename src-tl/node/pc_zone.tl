@@ -168,33 +168,35 @@ const ZC_T_CREATED = 5;
         return 0;
     }
     zc_inited = 1;
-    zc_w = arena_alloc(32 * 24);
-    zc_portal = arena_alloc(32);
+    zc_w = nd_alloc(32 * 24);
+    zc_portal = nd_alloc(32);
     zc_ver = np_c20(0x5a560000);
     zc_msg = np_c20(0x5a4d0000);
-    zc_impl_code = arena_alloc(48);
+    zc_impl_code = nd_alloc(48);
     let i = 0;
     while i < 45 fuel 45 {
         store8(zc_impl_code + i, hex_val(zc_code_hex[2 * i]) * 16 + hex_val(zc_code_hex[2 * i + 1]));
         i = i + 1;
     }
-    zc_topics = arena_alloc(32 * 6);
+    zc_topics = nd_alloc(32 * 6);
     i = 0;
     while i < 192 fuel 192 {
         store8(zc_topics + i, hex_val(zc_topic_hex[2 * i]) * 16 + hex_val(zc_topic_hex[2 * i + 1]));
         i = i + 1;
     }
-    zc_ev = arena_alloc(8192);
-    zc_evt = arena_alloc(128);
-    zc_str = arena_alloc(3 * 32);
+    zc_ev = nd_alloc(8192);
+    zc_evt = nd_alloc(128);
+    zc_str = nd_alloc(3 * 32);
     return 0;
 }
 
 // A region of at least nb bytes (regions only grow; sized by calldata).
 fn zc_region(nb: u64) -> u64 {
     let c = 65536;
-    while c < nb fuel 64 {
-        c = c * 2;
+    let k = 0;
+    while k < 47 && c < nb fuel 64 {
+        c = wmul(c, 2);
+        k = k + 1;
     }
     return mmap(c);
 }
@@ -242,8 +244,8 @@ fn zc_list(tb: u64, ow: u64, ce: u64) -> u64 {
 }
 
 // Address element i of a decoded list (20 bytes).
-fn zc_el(p: u64, i: u64) -> u64 {
-    return p + 32 * i + 12;
+@total fn zc_el(p: u64, i: u64) -> u64 {
+    return wadd(wadd(p, wmul(32, i)), 12);
 }
 
 // 1 when a20 is one of the n addresses at list p.
@@ -486,7 +488,7 @@ fn zc_d_str(at: u64, p: u64, l: u64) -> u64 {
     let w = (l + 31) / 32 * 32;
     hd_zero(zc_ev + at + 32, w);
     hd_copy(zc_ev + at + 32, p, l);
-    return 32 + w;
+    return wadd(32, w);
 }
 
 // ---- validate_closed_loop_config over allowedAccounts (list 0),

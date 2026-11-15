@@ -104,6 +104,7 @@ fn ovl_load(p: u64, n: u64) -> u64 { return IF_INVALID; }
 fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 { return 0; }
 @total fn ovl_mirror_bad() -> u64 { return 1; }
 fn ovl_mirror_init() -> u64 { return 0; }
+fn state_dirty_drop() -> u64 { return 1; }
 fn ovl_home() -> u64 { return IF_OK; }
 fn ovl_head(d32: u64) -> u64 { return IF_OK; }
 fn ovl_open(d32: u64) -> u64 { return IF_INVALID; }

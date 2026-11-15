@@ -96,13 +96,22 @@ var pw_e: [u64; FL_MAX_PW];
 fn fl_say(k: u64) -> u64 {
     let i = 0;
     let n = 0;
-    while n < k fuel 1024 {
+    while n < k && n < 1024 fuel 1024 {
+        if i >= 1024 {
+            fail(K_LIMIT, 0);
+        }
         if fl_strs[i] == 0 {
             n = n + 1;
         }
         i = i + 1;
     }
+    if i >= 1024 {
+        fail(K_LIMIT, 0);
+    }
     while fl_strs[i] != 0 fuel 1024 {
+        if i >= 1024 {
+            fail(K_LIMIT, 0);
+        }
         put(fl_strs[i]);
         i = i + 1;
     }
@@ -253,7 +262,7 @@ fn fl_read_st(t: u64, st: u64) -> u64 {
 fn fl_range(a: u64, b: u64) -> u64 {
     let lab = 0;
     let i = a;
-    while i < b fuel MAX_TOKS {
+    while i < b && i < MAX_TOKS fuel MAX_TOKS {
         if tk_tag[i] != T_IDENT {
             i = i + 1;
         } else if fl_word(i, 3) && tk_tag[i + 1] == T_LPAREN {
@@ -284,12 +293,18 @@ fn fl_ident(t: u64) -> u64 {
     let k = n_lc;
     while k > 0 fuel FL_MAX_LC {
         k = k - 1;
+        if k >= FL_MAX_LC {
+            fail(K_LIMIT, 0);
+        }
         if src_eq(lc_s[k], lc_e[k], s, e) {
+            if k >= FL_MAX_LC {
+                fail(K_LIMIT, 0);
+            }
             return lc_lab[k];
         }
     }
     let p = 0;
-    while p < op_np[fl_o] fuel MAX_PARAMS {
+    while p < op_np[fl_o] && p < MAX_PARAMS fuel MAX_PARAMS {
         let q = op_p0[fl_o] + p;
         if q >= MAX_ALL_PARAMS {
             fail(K_LIMIT, 0);
@@ -316,7 +331,7 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let i = gd_at[g];
-    while i < b fuel MAX_TOKS {
+    while i < b && i < MAX_TOKS fuel MAX_TOKS {
         if fl_word(i, 3) && tk_tag[i + 1] == T_LPAREN {
             fl_head(tk_line[i]);
             fl_say(FS_DGUARD);
@@ -340,6 +355,9 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
 
 fn fl_block(t: u64, pc: u64) -> u64 {
     let i = t + 1;
+    if i >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     while tk_tag[i] != T_RBRACE fuel MAX_TOKS {
         i = fl_stmt(i, pc);
     }
@@ -408,6 +426,9 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
     // Assignment: TARGET[keys] (= | += | -=) value;
     let st = find_state(tk_s[t], tk_e[t]);
     let a = t + 1;
+    if a >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     while tk_tag[a] != T_ASSIGN && tk_tag[a] != T_PLUS_ASSIGN && tk_tag[a] != T_MINUS_ASSIGN && a < n_tok fuel MAX_TOKS {
         a = a + 1;
     }
@@ -416,6 +437,9 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let tl = st_lab[st];
+    if a >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     if tk_tag[a] != T_ASSIGN {
         // += and -= read the target.
         fl_read_st(t, st);
@@ -483,7 +507,7 @@ fn fl_op(o: u64) -> u64 {
     n_pw = 0;
     fl_rd = 0;
     let p = 0;
-    while p < op_np[o] fuel MAX_PARAMS {
+    while p < op_np[o] && p < MAX_PARAMS fuel MAX_PARAMS {
         let q = op_p0[o] + p;
         if q >= MAX_ALL_PARAMS {
             fail(K_LIMIT, 0);
@@ -505,11 +529,14 @@ fn fl_op(o: u64) -> u64 {
     // op's requires establish it), not a runtime check: it reads nothing at
     // run time, so only a declassify in it is reported.
     let k = 0;
-    while k < op_ng[o] fuel MAX_OGS {
+    while k < op_ng[o] && k < MAX_OGS fuel MAX_OGS {
         if o >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        let g = og_g[op_g0[o] + k];
+        if o >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
+        let g = fl_og_g_at(o, k);
         let b = gd_at[g];
         while !is_kw(b, W_BEFORE) && b < n_tok fuel MAX_TOKS {
             b = b + 1;
@@ -557,6 +584,22 @@ fn flow_check(path: u64) -> u64 {
         o = o + 1;
     }
     return fl_nd;
+}
+
+// og_g[op_g0[op] + k], with the checks' bounds on both indexes.
+@total fn fl_og_g_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_OGS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_g0[op];
+    if b >= MAX_OGS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_OGS {
+        fail(K_LIMIT, 0);
+    }
+    return og_g[j];
 }
 
 @legacy;
