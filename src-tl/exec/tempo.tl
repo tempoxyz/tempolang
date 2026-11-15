@@ -946,6 +946,7 @@ const PX_END = 15;
 
 var px_rec: u64;          // recording this tx (worker)
 var px_div: u64;          // writes are recorded, not passed to the node
+var px_keep: u64;         // worker under sender affinity: passed on as well
 var px_buf: u64;
 var px_cap: u64;
 var px_pos: u64;
@@ -1003,7 +1004,7 @@ fn px_begin(buf: u64, cap: u64) -> u64 {
         tp_wbb = arena_alloc(32 * 65536);
     }
     px_rec = 1;
-    px_div = 1;
+    px_div = 1 - px_keep;
     return 0;
 }
 
