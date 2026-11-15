@@ -255,7 +255,11 @@ allocation), so a program without them compiles as before:
   allocation for `@run`. Error 73 when the shape is wrong, G is a local or
   parameter, or an assignment to G anywhere is outside an `@once` region on
   it or could leave it 0 (1 for an `== 1` guard; an allocation, a fresh
-  function's result or a nonzero literal otherwise). Without an attribute,
+  function's result or a nonzero literal otherwise), or when the region does
+  not set G on every path before anything can enter it again: the set must
+  be a top-level statement of the region, with no `return` and no call that
+  can reach the function before it (a local named G shadows it only to its
+  block's closing brace, here and for 74). Without an attribute,
   an allocation inside `if T || ... { ... }` whose every term is `P == 0`
   (the block assigns P an allocation) or `P < X` / `X > P` (the block
   records a new capacity in P), P a global or a global array's element, is

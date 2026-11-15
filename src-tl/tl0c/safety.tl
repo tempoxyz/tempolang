@@ -141,6 +141,13 @@ var sf_oset: [u8; SF_FN];
 var sf_ogs: [u64; SF_FN];
 var sf_shf: [u64; SYM_CAP];
 var sf_shp: [u64; SYM_CAP];
+// The shadowing local's scope end (its block's closing brace); per @once
+// function the token of its guard var's set; sf_reaches' marks and queue.
+var sf_she: [u64; SYM_CAP];
+var sf_osp: [u64; SF_FN];
+var sf_ovis: [u64; SF_FN];
+var sf_oq: [u64; SF_FN];
+var sf_oep: u64;
 var sf_ne: u64;
 var sf_dal: [u64; SF_FN];
 var sf_st: [u8; SF_FN];
@@ -690,9 +697,12 @@ fn sf_graph() -> u64 {
 // "if G == 0 { ... }" (the region is that block); no else. Allocation and
 // calls in the region are not run-phase reach (@run, 61): G's every
 // assignment in the program is in the region and sets it nonzero (1 for
-// "== 1"; a nonzero literal or an allocation result otherwise), so the
-// region runs at most once. A body of another shape, or G a parameter or
-// local, is 73.
+// "== 1"; a nonzero literal or an allocation result otherwise), and the
+// region sets G on every path to its exit before anything can enter it
+// again: a top-level statement "G = ...;" of the region, with no return
+// before it and no call before it that can reach the function
+// (sf_once_reach), so the region runs at most once. A body of another
+// shape, G a parameter or local, or no such set, is 73.
 fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
     let t = b + 1;
     let line = tok_line[fl_tok[i]];
@@ -734,12 +744,103 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
         }
         j = j + 1;
     }
+    // The set of G dominates the region's exit.
+    let rs = sf_ors[i];
+    let d = 0;
+    let sp = SF_NONE;
+    j = rs;
+    while j < sf_ore[i] && sp == SF_NONE fuel MAX_TOK {
+        if sf_isp(j, P_LB) {
+            d = d + 1;
+        } else if sf_isp(j, P_RB) {
+            d = d - 1;
+        } else if sf_iskw(j, S_RETURN) {
+            return sf_viol(73, line);
+        } else if d == 0 && tok_kind[j] == TK_IDENT && tok_val[j] == g && sf_isp(j + 1, P_EQ) && (j == rs || sf_isp(j - 1, P_SEMI) || sf_isp(j - 1, P_RB)) {
+            sp = j;
+        }
+        j = j + 1;
+    }
+    if sp == SF_NONE {
+        return sf_viol(73, line);
+    }
+    sf_osp[i] = sp;
     sf_ogs[i] = g + 1;
     sf_og[g] = sf_og[g] | 1;
     if sf_ogv[i] == 1 {
         sf_og[g] = sf_og[g] | 2;
     }
     return 0;
+}
+
+// Whether function a reaches function f in the call graph (a itself
+// included), over every edge.
+fn sf_reaches(a: u64, f: u64) -> u64 {
+    sf_oep = sf_oep + 1;
+    sf_ovis[a] = sf_oep;
+    sf_oq[0] = a;
+    let n = 1;
+    let h = 0;
+    while h < n fuel SF_FN {
+        let x = sf_oq[h];
+        if x == f {
+            return 1;
+        }
+        let k = sf_ef[x];
+        while k < sf_ef[x] + sf_en[x] fuel SF_MAXE {
+            let y = sf_edge[k];
+            if sf_ovis[y] != sf_oep {
+                sf_ovis[y] = sf_oep;
+                sf_oq[n] = y;
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        h = h + 1;
+    }
+    return 0;
+}
+
+// No call in an @once region before its set of G reaches the function
+// (73): such a call could enter the region again while G is still 0.
+fn sf_once_reach() -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        if sf_ogs[i] != 0 {
+            let t = sf_ors[i];
+            while t < sf_osp[i] fuel MAX_TOK {
+                if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) && sf_user(tok_val[t]) && sf_reaches(sf_fi[tok_val[t]] - 1, i) {
+                    sf_viol(73, tok_line[t]);
+                }
+                t = t + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The closing brace of the innermost block around token t of function i
+// (the body's for a parameter): where a local declared at t goes out of
+// scope.
+fn sf_scope_end(i: u64, t: u64) -> u64 {
+    if t < sf_bs[i] {
+        return sf_be[i];
+    }
+    let d = 0;
+    let j = t;
+    while j > sf_bs[i] fuel MAX_TOK {
+        j = j - 1;
+        if sf_isp(j, P_RB) {
+            d = d + 1;
+        } else if sf_isp(j, P_LB) {
+            if d == 0 {
+                return sf_match(j);
+            }
+            d = d - 1;
+        }
+    }
+    return sf_be[i];
 }
 
 // Whether user function f returns fresh memory (never 0): its body is
@@ -778,7 +879,7 @@ fn sf_fresh(f: u64) -> u64 {
 }
 
 // Every assignment to an @once guard var G (a local or parameter of the
-// same name aside): inside the region of an @once function guarded on G,
+// same name, to its block's end, aside): inside the region of an @once function guarded on G,
 // and setting it nonzero, to 1 when some guard tests "G == 1" (73). Every
 // @once function's region assigns its G.
 fn sf_once_assigns() -> u64 {
@@ -792,7 +893,8 @@ fn sf_once_assigns() -> u64 {
                 if t < sf_bs[i] || sf_iskw(t - 1, S_LET) {
                     sf_shf[g] = i + 1;
                     sf_shp[g] = t;
-                } else if sf_isp(t + 1, P_EQ) && !(sf_shf[g] == i + 1 && t > sf_shp[g]) {
+                    sf_she[g] = sf_scope_end(i, t);
+                } else if sf_isp(t + 1, P_EQ) && !(sf_shf[g] == i + 1 && t > sf_shp[g] && t < sf_she[g]) {
                     let r = t + 2;
                     let ok = t >= sf_ors[i] && t < sf_ore[i] && sf_ogs[i] == g + 1;
                     if (sf_og[g] & 2) != 0 {
@@ -1040,7 +1142,7 @@ fn sf_guard_scan(i: u64, b: u64, e: u64) -> u64 {
 }
 
 // Every assignment to a guarded block's var in a run-reachable function
-// (a local of its name aside): in a guarded block on it or an @once
+// (a local of its name, to its block's end, aside): in a guarded block on it or an @once
 // region (74).
 fn sf_guard_assigns() -> u64 {
     let i = 0;
@@ -1052,7 +1154,8 @@ fn sf_guard_assigns() -> u64 {
             if tok_kind[t] == TK_IDENT && sf_gvar[g] != 0 && sf_iskw(t - 1, S_LET) {
                 sf_shf[g] = i + 1;
                 sf_shp[g] = t;
-            } else if sf_rr[i] && tok_kind[t] == TK_IDENT && sf_gvar[g] != 0 && !(sf_shf[g] == i + 1 && t > sf_shp[g]) && sf_place_at(t) != 0 && sf_isp(sf_ple, P_EQ) {
+                sf_she[g] = sf_scope_end(i, t);
+            } else if sf_rr[i] && tok_kind[t] == TK_IDENT && sf_gvar[g] != 0 && !(sf_shf[g] == i + 1 && t > sf_shp[g] && t < sf_she[g]) && sf_place_at(t) != 0 && sf_isp(sf_ple, P_EQ) {
                 let ok = t >= sf_ors[i] && t < sf_ore[i];
                 let q = 0;
                 while q < sf_ngb && ok == 0 fuel SF_GB {
@@ -2658,6 +2761,7 @@ fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
     rg_scan_addr();
+    sf_once_reach();
     sf_once_assigns();
     sf_dfs();
     sf_sccs();

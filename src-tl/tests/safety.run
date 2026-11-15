@@ -174,5 +174,13 @@ build0 < tests/safety/ok_once_grow.tl
 check0 < tests/safety/ok_once_grow.tl => tests/safety/ok_once_grow.report
 !1 build0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.out
 !1 check0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.report
+!1 build0 < tests/safety/reject_once_partial.tl => tests/safety/reject_once_partial.out
+!1 check0 < tests/safety/reject_once_partial.tl => tests/safety/reject_once_partial.report
+!1 build0 < tests/safety/reject_once_shadow.tl => tests/safety/reject_once_shadow.out
+!1 check0 < tests/safety/reject_once_shadow.tl => tests/safety/reject_once_shadow.report
+!1 build0 < tests/safety/reject_once_reenter.tl => tests/safety/reject_once_reenter.out
+!1 check0 < tests/safety/reject_once_reenter.tl => tests/safety/reject_once_reenter.report
+!1 build0 < tests/safety/reject_once_early.tl => tests/safety/reject_once_early.out
+!1 check0 < tests/safety/reject_once_early.tl => tests/safety/reject_once_early.report
 !1 build0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.out
 !1 check0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.report
