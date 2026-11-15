@@ -3523,11 +3523,22 @@ state-gas reservoir.
   `@trusted` caller counted as proven and trapped
   (tests/safety/reject_infer_trusted_caller.tl pins main's error 65).
   Mutating safety.tl's rules one operator at a time (rule mutation test,
-  run by hand) found mutants the regression suite missed:
-  tests/safety/reject_rel_assigned.tl (a relation `x <= y` kept after `y`
-  is assigned) and ok_ne_exact.tl (`x != 0` with `x` known to be 0 made
-  the checker trap) now kill them. CI runs 300 programs per push, the heavy
-  list 10,000.
+  run by hand: 213 mutants, one per line of 27 rule functions, each a
+  flipped comparison, `==`/`!=`, `&&`/`||`, a dropped `+ 1`/`- 1` or a
+  swapped `return 0`/`return 1`): 114 failed the regression suite, 12
+  only the soundness fuzzer and 87 survived both. The survivors that
+  change a proof now fail a test: reject_rel_assigned (a relation
+  `x <= y` kept after `y` is assigned), reject_rel_strict (`x < y` taken
+  as `y <= x`), reject_not_ident (`!x` taken as `x != 0`), reject_flip_le
+  and reject_flip_le_index (a number on the left, `8 <= x`, flipped
+  wrong), reject_mod_equal (`x % b` kept as `x` when `x` can equal `b`),
+  reject_pre_lt, _gt, _eq, _ne and _rel (a `@pre` taken as proven at a
+  call one step too early, or a relation between parameters assumed),
+  and ok_ne_exact, ok_cond_shapes and ok_pre_shapes (rules that, weakened,
+  rejected sound shapes or made the checker trap): 23 mutants in all. Most
+  of the rest are equivalent (a return value no caller reads, a table-full
+  guard, `>` for `>=` where both branches agree). CI runs 300 fuzz
+  programs per push, the heavy list 10,000.
 - **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
   committing blocks to state_kv over kv.tl and restarts it on the same file,
   half the kills timed (0.01..1 s), half by the driver at a disk op drawn

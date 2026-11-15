@@ -44,6 +44,30 @@ build0 < tests/safety/ok_ne_exact.tl
 check0 < tests/safety/ok_ne_exact.tl => tests/safety/ok_ne_exact.report
 !1 build0 < tests/safety/reject_rel_assigned.tl => tests/safety/reject_rel_assigned.out
 !1 check0 < tests/safety/reject_rel_assigned.tl => tests/safety/reject_rel_assigned.report
+!1 build0 < tests/safety/reject_not_ident.tl => tests/safety/reject_not_ident.out
+!1 check0 < tests/safety/reject_not_ident.tl => tests/safety/reject_not_ident.report
+!1 build0 < tests/safety/reject_rel_strict.tl => tests/safety/reject_rel_strict.out
+!1 check0 < tests/safety/reject_rel_strict.tl => tests/safety/reject_rel_strict.report
+!1 build0 < tests/safety/reject_flip_le.tl => tests/safety/reject_flip_le.out
+!1 check0 < tests/safety/reject_flip_le.tl => tests/safety/reject_flip_le.report
+!1 build0 < tests/safety/reject_flip_le_index.tl => tests/safety/reject_flip_le_index.out
+!1 check0 < tests/safety/reject_flip_le_index.tl => tests/safety/reject_flip_le_index.report
+build0 < tests/safety/ok_cond_shapes.tl
+check0 < tests/safety/ok_cond_shapes.tl => tests/safety/ok_cond_shapes.report
+!1 build0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.out
+!1 check0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.report
+!1 build0 < tests/safety/reject_pre_gt.tl => tests/safety/reject_pre_gt.out
+!1 check0 < tests/safety/reject_pre_gt.tl => tests/safety/reject_pre_gt.report
+!1 build0 < tests/safety/reject_pre_eq.tl => tests/safety/reject_pre_eq.out
+!1 check0 < tests/safety/reject_pre_eq.tl => tests/safety/reject_pre_eq.report
+!1 build0 < tests/safety/reject_pre_ne.tl => tests/safety/reject_pre_ne.out
+!1 check0 < tests/safety/reject_pre_ne.tl => tests/safety/reject_pre_ne.report
+!1 build0 < tests/safety/reject_pre_rel.tl => tests/safety/reject_pre_rel.out
+!1 check0 < tests/safety/reject_pre_rel.tl => tests/safety/reject_pre_rel.report
+!1 build0 < tests/safety/reject_mod_equal.tl => tests/safety/reject_mod_equal.out
+!1 check0 < tests/safety/reject_mod_equal.tl => tests/safety/reject_mod_equal.report
+build0 < tests/safety/ok_pre_shapes.tl
+check0 < tests/safety/ok_pre_shapes.tl => tests/safety/ok_pre_shapes.report
 build0 < tests/safety/ok_full.tl
 check0 < tests/safety/ok_full.tl => tests/safety/ok_full.report
 build0 < tests/safety/ok_proposer.tl
