@@ -639,7 +639,9 @@ alone cannot. So after `sp >= 2`, `let top = stk + 32 * sp` gives
 below the stack top, with no per-operand `stk + 32 * (sp - k)`.
 `ok_span_down.tl` (a length parameter, a constant length, exit 0),
 `reject_span_down.tl` (`top - 96`, 65) and `reject_avail_down.tl` (`q - 16`
-with q only 8 bytes in, 65) pin it.
+with q only 8 bytes in, 65) pin it, with reject_span_sub_lo, reject_span_sub_twice,
+reject_span_sub_hi, reject_avail_sub_hi and reject_span_stale_lo (each kills a mutant of
+the bound arithmetic or a call result's stale lower bound).
 
 In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
 JSON string writers, the DKG address parsers) carry `@span`, and a
