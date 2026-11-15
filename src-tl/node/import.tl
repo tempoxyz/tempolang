@@ -2233,7 +2233,7 @@ var imp_sq_k: [u64; 256];
 var imp_sq_p: [u64; 256];
 @capacity(256, drop) var imp_sqn: u64;
 
-fn imp_sq_resolve() -> u64 {
+@total fn imp_sq_resolve() -> u64 {
     if imp_sqn == 0 {
         return 0;
     }

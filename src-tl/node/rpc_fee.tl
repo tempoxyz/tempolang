@@ -66,7 +66,7 @@ var rfb_t: [u8; 40];
     return 0;
 }
 
-@total @span(a, 520) @pre(k <= 2050) fn rfb_pow2(a: u64, k: u64) -> u64 {
+@total @span(a, 40) @pre(k < 160) fn rfb_pow2(a: u64, k: u64) -> u64 {
     rfb_set(a, 0);
     store64(a + (k / 32) * 8, 1 << (k % 32));
     return 0;
@@ -380,7 +380,7 @@ var rf_tg: u64;
 // A JSON number (non-negative, at most 6 fraction digits) as an integer
 // * RF_PSCALE; rpc_bad on anything else, rf_neg when it is negative.
 var rf_neg: u64;
-fn rf_pct_num(a: u64, n: u64) -> u64 {
+@span(a, n) @total fn rf_pct_num(a: u64, n: u64) -> u64 {
     rpc_bad = 0;
     rf_neg = 0;
     let p = 0;
@@ -392,13 +392,15 @@ fn rf_pct_num(a: u64, n: u64) -> u64 {
     let nd = 0;
     let fd = 0;
     let frac = 0;
-    while p < n fuel 64 {
+    // p < 64 never stops it: at most 13 digits and one '.' are read
+    while p < n && p < 64 fuel 64 {
         let c = load8(a + p);
         if c >= '0' && c <= '9' {
-            if nd > 12 { rpc_bad = 1; return 0; }
+            // v < 10^nd, so v >= 10^12 only when nd > 12
+            if nd > 12 || v >= 1000000000000 { rpc_bad = 1; return 0; }
             v = v * 10 + (c - '0');
             nd = nd + 1;
-            if frac == 1 { fd = fd + 1; }
+            if frac == 1 { fd = wadd(fd, 1); }
         } else if c == '.' && frac == 0 {
             frac = 1;
         } else {
@@ -415,9 +417,10 @@ fn rf_pct_num(a: u64, n: u64) -> u64 {
             p = p + 1;
         }
         let ed = 0;
-        while p < n fuel 8 {
+        while p < n && ed < 8 fuel 8 {
             let c = load8(a + p);
             if c < '0' || c > '9' { break; }
+            if ex >= 10000000 { break; } // never: ex < 10^ed
             ex = ex * 10 + (c - '0');
             ed = ed + 1;
             p = p + 1;
@@ -429,31 +432,39 @@ fn rf_pct_num(a: u64, n: u64) -> u64 {
         return 0;
     }
     // v * 10^(6 - fd +- ex)
+    if ex >= 100000000 { rpc_bad = 1; return 0; } // never: at most 8 digits
     let sh = 6 + ex;
     if exneg == 1 {
         if ex > 6 + 12 { rpc_bad = 1; return 0; }
         sh = 6;
-        fd = fd + ex;
+        fd = wadd(fd, ex);
     }
-    while fd > 0 && sh > 0 fuel 64 {
+    // the it < 64 bounds stop only runs that ran out of fuel before
+    let it = 0;
+    while fd > 0 && sh > 0 && it < 64 fuel 64 {
         fd = fd - 1;
         sh = sh - 1;
+        it = it + 1;
     }
-    while fd > 0 fuel 64 {
+    it = 0;
+    while fd > 0 && it < 64 fuel 64 {
         if v % 10 != 0 { rpc_bad = 1; return 0; }
         v = v / 10;
         fd = fd - 1;
+        it = it + 1;
     }
-    while sh > 0 fuel 64 {
+    it = 0;
+    while sh > 0 && it < 64 fuel 64 {
         if v > 1000000000000 { return 1000000000000; }
         v = v * 10;
         sh = sh - 1;
+        it = it + 1;
     }
     return v;
 }
 
 // A u64 param given as a quantity string or a JSON integer.
-fn rf_u64_param(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 268435456) fn rf_u64_param(a: u64, n: u64) -> u64 {
     rpc_bad = 0;
     if n > 0 && load8(a) == '"' {
         let v = rq_qty(a, n);
@@ -466,7 +477,12 @@ fn rf_u64_param(a: u64, n: u64) -> u64 {
     while i < n fuel 24 {
         let c = load8(a + i);
         if c < '0' || c > '9' { rpc_bad = 1; return 0; }
-        v = v * 10 + (c - '0');
+        // above 2^64 - 1 trapped before
+        if v > 1844674407370955161 { rpc_bad = 1; return 0; }
+        let t = v * 10;
+        let dd = c - '0';
+        if dd > 18446744073709551615 - t { rpc_bad = 1; return 0; }
+        v = t + dd;
         i = i + 1;
     }
     return v;
@@ -491,7 +507,7 @@ fn rf_blob_fee(excess: u64) -> u64 {
 // The rewards row of the open block (rpc_root/rpc_rec) for rf_pct.
 fn rf_rewards(bf: u64) -> u64 {
     if rf_tip == 0 {
-        rf_tip = mmap(IMP_MAX_TX * 16);
+        rf_tip = nd_mmap(IMP_MAX_TX * 16);
         rf_tg = rf_tip + IMP_MAX_TX * 8;
     }
     let n = load64(rpc_rec + 8);

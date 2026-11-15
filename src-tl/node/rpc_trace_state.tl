@@ -105,21 +105,21 @@ fn trs_init() -> u64 {
     if tc_max > TC_MAX {
         tc_max = TC_MAX;
     }
-    tc_ring = mmap(tc_max);
-    tc_stage = mmap(TC_STAGE);
-    ts_key = mmap(TS_N * 8);
-    ts_gen = mmap(TS_N * 8);
-    ts_val = mmap(TS_N * 8);
-    tc_ch = mmap(TC_CODE_N * TC_CE);
+    tc_ring = nd_mmap(tc_max);
+    tc_stage = nd_mmap(TC_STAGE);
+    ts_key = nd_mmap(TS_N * 8);
+    ts_gen = nd_mmap(TS_N * 8);
+    ts_val = nd_mmap(TS_N * 8);
+    tc_ch = nd_mmap(TC_CODE_N * TC_CE);
     if tc_code_cap == 0 {
         tc_code_cap = TC_CODE_HEAP;
     }
-    tc_cheap = mmap(tc_code_cap);
-    tc_tmp = mmap(TC_TMP_N * 32);
-    tc_z20 = arena_alloc(32);
+    tc_cheap = nd_mmap(tc_code_cap);
+    tc_tmp = nd_mmap(TC_TMP_N * 32);
+    tc_z20 = nd_alloc(32);
     hd_zero(tc_z20, 32);
-    trs_arena = mmap(TC_STAGE);
-    trs_tmp = arena_alloc(256);
+    trs_arena = nd_mmap(TC_STAGE);
+    trs_tmp = nd_alloc(256);
     ts_g = 1;
     return 0;
 }
