@@ -88,8 +88,9 @@
 // !x, joined by &&, t one token), and relations x <= y between locals for
 // y - x. A while's fuel trap is proven when a conjunct x < T (or x <= T)
 // of its condition has the body's only assignment to x a top-level
-// "x = x + K;" (K >= 1), no continue in the body, and hi(T) (hi(T) + 1)
-// at most the fuel. A depth guard counts as proven when the function is
+// "x = x + K;" (K >= 1), no continue in the body, and hi(T) - lo (that
+// + 1) at most the fuel, lo x's lower bound on entry (the body only steps
+// x up, so it never drops below it). A depth guard counts as proven when the function is
 // not recursive (its callers' depth is the caller's guard's business).
 //
 // tlc check0 prints all of this per function and a summary (sf_report).
@@ -312,6 +313,9 @@ var sf_ass: [u64; SF_ARGS];
 var sf_loc: [u8; SYM_CAP];
 var sf_vlo: [u64; SYM_CAP];
 var sf_vhi: [u64; SYM_CAP];
+// sf_while: each condition token's local's lower bound on loop entry.
+const SF_WLO = 64;
+var sf_wlo: [u64; SF_WLO];
 var sf_ver: [u64; SYM_CAP];
 var sf_pm: [u64; SYM_CAP];
 var sf_lgs: [u64; SF_LOG];
@@ -3826,13 +3830,23 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
                     best = sf_min(best, b);
                 }
                 if k != 0 {
-                    // x >= 0 steps by k while x < T (x <= T): at most
-                    // ceil(hi(T) / k) (floor(hi(T) / k) + 1) iterations.
+                    // x >= lo (its bound on entry, sf_wlo: the body only
+                    // steps it up) steps by k while x < T (x <= T): at
+                    // most ceil((hi(T) - lo) / k) (floor((hi(T) - lo) / k)
+                    // + 1) iterations.
                     sf_term(tt);
-                    let b = sf_rhi / k;
+                    let lo = 0;
+                    if xt >= cs && xt - cs < SF_WLO {
+                        lo = sf_wlo[xt - cs];
+                    }
+                    let h = 0;
+                    if sf_rhi > lo {
+                        h = sf_rhi - lo;
+                    }
+                    let b = h / k;
                     if op == P_LE {
                         b = sf_add64(b, 1);
-                    } else if sf_rhi % k != 0 {
+                    } else if h % k != 0 {
                         b = b + 1;
                     }
                     best = sf_min(best, b);
@@ -4050,6 +4064,16 @@ fn sf_while() -> u64 {
             sf_nwx = sf_nwx + 1;
         }
         t = t + 1;
+    }
+    // Each condition local's lower bound on entry, before the havoc
+    // forgets it (sf_iters: a local the body only steps up keeps it).
+    let q = cs;
+    while q < ce && q - cs < SF_WLO fuel SF_WLO {
+        sf_wlo[q - cs] = 0;
+        if tok_kind[q] == TK_IDENT && sf_loc[tok_val[q]] != 0 {
+            sf_wlo[q - cs] = sf_vlo[tok_val[q]];
+        }
+        q = q + 1;
     }
     sf_havoc(st, be + 1);
     if sf_has_call(cs, be) {
