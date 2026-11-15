@@ -10,8 +10,11 @@
 #          follower: tempo node --follow ws://<first tempo validator>
 #   tl     validator: scripts/node-devnet/tl-validator-full.sh (the
 #          full-state validator: executes every block, checks its roots,
-#          votes and proposes; history up to now from the first tempo
-#          validator's RPC, then over the consensus resolver), or with
+#          votes and proposes; history up to now from the tempo validators'
+#          RPCs, then over the consensus resolver; from genesis, with block
+#          0 built from genesis.json, when nothing is finalized yet or there
+#          is no tempo validator, so tl validators alone, or a tl majority,
+#          start the chain; they build their binary once, BIN_DIR's lock), or with
 #          TL_VAL=stub scripts/mixnet/tl-validator.sh (votes on headers only);
 #          follower: scripts/mixnet/tl-follow.sh (full state from genesis,
 #          every state root checked; reads the first tempo validator RPC
@@ -20,6 +23,8 @@
 #          with TL_VERBOSE its VERBOSE (default 2: epoch and DKG lines)
 #   zempo  scripts/mixnet/zempo-node.sh validator|follower (ZEMPO_BIN,
 #          ZEMPO_DEV_BIN)
+# A devnet with no tempo validator (VALS all tl or tlfull) takes no
+# followers (FOLS=""): they read a tempo RPC.
 # Ports: a slot's own (p consensus, p+1 execution p2p, p+2 metrics, p+3
 # authrpc, p+4 discv5, p+5 HTTP, p+6 WS); follower k: FBASE + 100 k + same
 # offsets.
@@ -86,7 +91,15 @@ if [ "${TL_GOSSIP:-1}" = 1 ]; then
 fi
 # the keys of every full-state tl validator but slot $1, comma-separated
 gkeys() { awk -v d="$1" '$1 != d { printf "%s%s", (n++ ? "," : ""), $2 }' "$GK"; }
-set -- $VALS; i=0; RPC0=; WS0=; RPCS=; names=
+# every tempo validator's HTTP RPC, for the tl validators in any slot ("-":
+# none, they start from genesis)
+set -- $VALS; RPCS=
+for d in $SLOTS; do
+  [ $# -gt 0 ] || break; k=$1; shift
+  [ "$k" != tempo ] || RPCS="$RPCS${RPCS:+,}http://127.0.0.1:$((${d##*:} + 5))"
+done
+TRPC=${RPCS:--}
+set -- $VALS; i=0; RPC0=; WS0=; names=
 for d in $SLOTS; do
   [ $# -gt 0 ] || break; k=$1; shift
   p=${d##*:}; ip=${d##*/}; ip=${ip%:*}; nm=v$i-$k; i=$((i + 1))
@@ -101,18 +114,15 @@ for d in $SLOTS; do
  --ws --ws.addr 127.0.0.1 --ws.port $((p + 6)) --ws.api eth,net,web3,consensus --rpc.eth-proof-window 1000000 \
  --consensus.use-local-defaults --consensus.bypass-ip-check --tempo.bootnodes-endpoint none${TEMPO_BLOCK_MS:+ --consensus.target-block-time ${TEMPO_BLOCK_MS}ms}"
     "$N" add "$nm" tempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - "$cmd" > /dev/null
-    RPCS="$RPCS${RPCS:+,}http://127.0.0.1:$((p + 5))"
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
   tl)
-    [ -n "$RPC0" ] || { echo "up.sh: a tl validator needs a tempo validator in an earlier slot" >&2; exit 2; }
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
-    [ -n "$RPC0" ] || { echo "up.sh: tlfull needs a tempo validator in an earlier slot (its RPC)" >&2; exit 2; }
     gk=$(gkeys "$d"); dp=$(dpeers "$d")
-    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} RPC=$RPCS BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
+    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
       "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;
@@ -120,7 +130,7 @@ for d in $SLOTS; do
   esac
   names="$names $nm"
 done
-[ -n "$RPC0" ] || { echo "up.sh: followers need a tempo validator (RPC)" >&2; exit 2; }
+[ -n "$RPC0" ] || [ -z "$FOLS" ] || { echo "up.sh: followers need a tempo validator (RPC); FOLS= for none" >&2; exit 2; }
 j=0
 for k in $FOLS; do
   b=$((FBASE + 100 * j)); nm=f$j-$k; j=$((j + 1))

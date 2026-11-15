@@ -5,7 +5,7 @@
 // written has no commitment); tl-exec loads it lazily (tp_miss) and writes
 // back through tempo.tl tp_write_back. Lines:
 //   # ...                                    comment, echoed
-//   F <tempo fork>                           new block and tx at that fork (gas.tl TEMPO_x)
+//   F <tempo fork>                           new block and tx at that fork (gas.tl Fork)
 //   A <addr> <nonce> <balance32> <code|-> <commitment32|->   node account
 //   T <origin> <direct|-> <eligibility>      ca_seed (0 auth list, 1 not root, 2 root)
 //   W <addr>                                 warm the account
@@ -166,9 +166,9 @@ fn cd_node_view() -> u64 {
     return 0;
 }
 
-fn cd_fork(t: u64) -> u64 {
-    gas_set_fork(FORK_OSAKA, t);
-    tx_set_tempo(t);
+@total fn cd_fork(t: u64) -> u64 {
+    gas_set_fork(FORK_OSAKA, Fork(t));
+    tx_set_tempo(Fork(t));
     if_state_hf = 0;
     tp_miss = 0;
     sx_reset();

@@ -17,7 +17,10 @@
 // resumes from its last committed height even when the input is stale;
 // every committed block is appended to the store (vg_commit).
 // Prints "node: anchored ...", "node: from the block store ..." and
-// "node: caught up ...". Without block 0 it exits 1 (fail 60).
+// "node: caught up ...". Without block 0 it exits 1 (fail 60). An "E" line
+// (node/genesis.sh with no RPC) in place of B 0 and R builds block 0 from
+// the genesis file and the alloc (vg_gen_synth): a validator then starts
+// from genesis with no tempo node.
 // "G *" (every peer) or "G <ed25519 key>" (that peer; one line each) names
 // the tempolang peers the transactions the RPC pool turns pending are
 // gossiped to on channel 6 (node_gossip_tx); a transaction gossiped to us
@@ -66,8 +69,17 @@
 //                   ms, our dealer log or the outcome), "P <view>
 //                   <number> <digest> r" (a re-proposal) or "P <view>
 //                   fail <code>", each ending " w=<unix ms>" (the wall
-//                   clock, vg_wall; F lines too). The build seals what
-//                   executed by VG_BUILD_MS.
+//                   clock, vg_wall; F lines too). A built block's line
+//                   also carries s=, x= (the selection's and execution's
+//                   ms), c= (the selection cap) and its stages in us:
+//                   pre= (0 built here, 1 by a forked child, 2 between
+//                   messages), cls_us= lres_us= merge_us= (the selection's
+//                   classification, lane nonce reads and merge), root_us=
+//                   (receipts and state roots), seal_us=, lanes= (lanes
+//                   read), wait_us= (node_propose on this thread: the
+//                   critical path), send_us= (the broadcast, done before
+//                   the line), oc_us= (an outcome's computation). The
+//                   build seals what executed by VG_BUILD_MS.
 //                   The extra data is the epoch section's (vt_extra).
 //   node_finalized  "F <view> <digest>[ *]" as the stub prints, then
 //                   vt_node_finalized commits every block up to it (each
@@ -519,6 +531,175 @@ fn vg_tr_init() -> u64 {
     return 0;
 }
 
+// ---- block 0 from the genesis file ---------------------------------------
+// "E <nonce> <timestamp> <gas limit> <base fee> <flags> <blob gas used>
+// <excess blob gas> <difficulty> <mix hash> <coinbase> <extra data>"
+// (src-tl/node/genesis.sh with no RPC: hex fields with 0x, the difficulty
+// as 32 bytes) in place of B 0 and R: block 0 is built here, as reth's
+// make_genesis_header and tempo's TempoChainSpec::from_genesis build it,
+// once the A/S lines after it are loaded (the next B line or the end of the
+// input): the state root is the loaded alloc's, the Tempo fields are general
+// and shared gas limit 0 and timestamp_millis_part timestamp % 1000, and
+// flags say which optional fields the forks active at genesis add (1 base
+// fee, London at block 0; 2 withdrawals root and an empty withdrawals list,
+// Shanghai; 4 blob gas used, excess blob gas and a zero parent beacon root,
+// Cancun; 8 the empty requests hash, Prague). Then it anchors as an R line
+// of block 0 does (vg_anchor0), so a validator starts from genesis with no
+// tempo node to read block 0 from.
+var vg_e_on: u64;
+var vg_e_nonce: u64;        // 8
+var vg_e_ts: u64;
+var vg_e_gl: u64;
+var vg_e_bf: u64;
+var vg_e_fl: u64;
+var vg_e_bu: u64;
+var vg_e_xb: u64;
+var vg_e_diff: u64;         // 32
+var vg_e_mix: u64;          // 32
+var vg_e_cb: u64;           // 32 (20 used)
+var vg_e_extra: u64;        // 65536
+var vg_e_xn: u64;
+var vg_e_zero: u64;         // 256 zero bytes (parent hash, bloom, beacon root)
+var vg_e_root: u64;         // 32
+// sha256 of nothing: EIP-7685's requests hash with no requests
+var vg_e_req: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+var vg_m_egen: [u8; 32] = " genesis built, state root ";
+
+fn vg_gen_line() -> u64 {
+    if vg_e_nonce == 0 {
+        vg_e_nonce = arena_alloc(64);
+        vg_e_diff = arena_alloc(64);
+        vg_e_mix = arena_alloc(64);
+        vg_e_cb = arena_alloc(64);
+        vg_e_extra = arena_alloc(65536);
+        vg_e_zero = arena_alloc(256);
+        vg_e_root = arena_alloc(64);
+    }
+    if get_hex(vg_e_nonce) != 8 {
+        vd_die(61);
+    }
+    vg_e_ts = get_dec();
+    vg_e_gl = get_dec();
+    vg_e_bf = get_dec();
+    vg_e_fl = get_dec();
+    vg_e_bu = get_dec();
+    vg_e_xb = get_dec();
+    if get_hex(vg_e_diff) != 32 || get_hex(vg_e_mix) != 32 || get_hex(vg_e_cb) != 20 {
+        vd_die(61);
+    }
+    // the extra data: a DKG outcome is a few kB, the line's own bound
+    skip_sp();
+    let k = ip;
+    while k < in_len && inb[k] != ' ' && inb[k] != '\n' fuel IN_CAP {
+        k = k + 1;
+    }
+    if k - ip > 2 * 65536 + 2 {
+        vd_die(61);
+    }
+    vg_e_xn = get_hex(vg_e_extra);
+    vg_e_on = 1;
+    return 0;
+}
+
+// Block 0 from the E line over the sealed alloc, into raw, anchored.
+fn vg_gen_synth(gen: u64) -> u64 {
+    if state_root(vg_e_root) != IF_OK {
+        vd_die(62);
+    }
+    let req = arena_alloc(32);
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(req + i, hex_val(vg_e_req[2 * i]) * 16 + hex_val(vg_e_req[2 * i + 1]));
+        i = i + 1;
+    }
+    let z = imp_trim32(vg_e_diff);
+    enc_init();
+    let b = enc_list_begin();
+    let h = enc_list_begin();
+    enc_u64(0);
+    enc_u64(0);
+    enc_u64(vg_e_ts % 1000);
+    let e = enc_list_begin();
+    enc_str(vg_e_zero, 32);
+    enc_str(imp_empty_ommers, 32);
+    enc_str(vg_e_cb, 20);
+    enc_str(vg_e_root, 32);
+    enc_str(imp_empty_root, 32);
+    enc_str(imp_empty_root, 32);
+    enc_str(vg_e_zero, 256);
+    enc_str(vg_e_diff + z, 32 - z);
+    enc_u64(0);
+    enc_u64(vg_e_gl);
+    enc_u64(0);
+    enc_u64(vg_e_ts);
+    enc_str(vg_e_extra, vg_e_xn);
+    enc_str(vg_e_mix, 32);
+    enc_str(vg_e_nonce, 8);
+    if (vg_e_fl & 1) != 0 {
+        enc_u64(vg_e_bf);
+    }
+    if (vg_e_fl & 2) != 0 {
+        enc_str(imp_empty_root, 32);
+    }
+    if (vg_e_fl & 4) != 0 {
+        enc_u64(vg_e_bu);
+        enc_u64(vg_e_xb);
+        enc_str(vg_e_zero, 32);
+    }
+    if (vg_e_fl & 8) != 0 {
+        enc_str(req, 32);
+    }
+    enc_list_end(e);
+    enc_list_end(h);
+    let t = enc_list_begin();
+    enc_list_end(t);
+    let o = enc_list_begin();
+    enc_list_end(o);
+    if (vg_e_fl & 2) != 0 {
+        let w = enc_list_begin();
+        enc_list_end(w);
+    }
+    enc_list_end(b);
+    if cap_full != 0 || wp > RAW_CAP {
+        vd_die(62);
+    }
+    let n = wp;
+    mem_copy(raw, wb, n);
+    vg_puts(bufaddr(vg_m_node));
+    vg_puts(bufaddr(vg_m_egen));
+    vg_hex32(vg_e_root);
+    put(10);
+    vg_anchor0(gen, n);
+    return 0;
+}
+
+// Block 0 (n bytes in raw) as the anchor: the voter's genesis digest into
+// gen, epoch 0's identity from its extra data, kept for the devp2p peers.
+fn vg_anchor0(gen: u64, n: u64) -> u64 {
+    if vt_anchor(raw, n) != 0 {
+        vd_die(60);
+    }
+    vg_anchored = 1;
+    // epoch 0's identity, from the genesis outcome
+    if ep_hdr(raw, n) == 1 && ep_h_xn != 0 {
+        nfin_learn(ep_h_x, ep_h_xn);
+    }
+    mem_copy(gen, vt_tip, 32);
+    // block 0 for the devp2p peers (node_dw_block)
+    if n <= VG_GEN_MAX {
+        vg_gen_raw = arena_alloc(n);
+        mem_copy(vg_gen_raw, raw, n);
+        vg_gen_n = n;
+        mem_copy(bufaddr(vg_gen_h), gen, 32);
+    }
+    vg_puts(bufaddr(vg_m_node));
+    vg_puts(bufaddr(vg_m_anc));
+    vg_hex32(gen);
+    put(10);
+    flush();
+    return 0;
+}
+
 fn node_start(gen: u64) -> u64 {
     vg_tr_init();
     tempo_schemas();
@@ -597,7 +778,20 @@ fn node_start(gen: u64) -> u64 {
             get_dec();
             // ends the genesis load on the first block after it (st_load_done)
             prestate_reset();
+            if vg_anchored == 0 && vg_e_on == 1 {
+                vg_gen_synth(gen);
+            }
             vg_rpc_anchor();
+        } else if tag == 'E' {
+            if inited == 0 {
+                imp_init(chain);
+                vt_init();
+                nfin_chain = chain;
+                inited = 1;
+            }
+            num = 0;
+            prestate_reset();
+            vg_gen_line();
         } else if tag == 'A' {
             get_hex(pa);
             get_hex(pb);
@@ -612,27 +806,10 @@ fn node_start(gen: u64) -> u64 {
         } else if tag == 'R' {
             let n = get_hex(raw);
             if vg_anchored == 0 {
-                if num != 0 || vt_anchor(raw, n) != 0 {
+                if num != 0 {
                     vd_die(60);
                 }
-                vg_anchored = 1;
-                // epoch 0's identity, from the genesis outcome
-                if ep_hdr(raw, n) == 1 && ep_h_xn != 0 {
-                    nfin_learn(ep_h_x, ep_h_xn);
-                }
-                mem_copy(gen, vt_tip, 32);
-                // block 0 for the devp2p peers (node_dw_block)
-                if n <= VG_GEN_MAX {
-                    vg_gen_raw = arena_alloc(n);
-                    mem_copy(vg_gen_raw, raw, n);
-                    vg_gen_n = n;
-                    mem_copy(bufaddr(vg_gen_h), gen, 32);
-                }
-                vg_puts(bufaddr(vg_m_node));
-                vg_puts(bufaddr(vg_m_anc));
-                vg_hex32(gen);
-                put(10);
-                flush();
+                vg_anchor0(gen, n);
             } else {
                 vt_node_block(bh, raw, n);
                 vg_commit(bh, 0, num, 0, 0);
@@ -652,6 +829,10 @@ fn node_start(gen: u64) -> u64 {
         } else {
             skip_line();
         }
+    }
+    if vg_anchored == 0 && vg_e_on == 1 {
+        prestate_reset();
+        vg_gen_synth(gen);
     }
     if vg_anchored == 0 {
         vd_die(60);
@@ -1300,10 +1481,32 @@ fn vg_wall() -> u64 {
     return 0;
 }
 
+// " <key>=<value>" on a P line.
+fn vg_kv(k: u64, v: u64) -> u64 {
+    put(' ');
+    vg_puts(k);
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+var vg_k_pre: [u8; 8] = "pre";
+var vg_k_cls: [u8; 8] = "cls_us";
+var vg_k_lres: [u8; 8] = "lres_us";
+var vg_k_mrg: [u8; 16] = "merge_us";
+var vg_k_root: [u8; 8] = "root_us";
+var vg_k_seal: [u8; 8] = "seal_us";
+var vg_k_lanes: [u8; 8] = "lanes";
+var vg_k_wait: [u8; 8] = "wait_us";
+var vg_k_send: [u8; 8] = "send_us";
+var vg_k_oc: [u8; 8] = "oc_us";
+
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
+    let qu = imp_now_us();
+    let ocu = 0;
     vt_extra_n = 0;
     let what = 0;
     mp_poll(sk_now_ms());
@@ -1329,7 +1532,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             return 1;
         }
         if ph != U64_ALL && ph + 1 == ep_last(e) {
+            ocu = imp_now_us();
             let on = vg_outcome(parent, e, ph + 1);
+            ocu = imp_now_us() - ocu;
             if on == 0 {
                 vg_prop_fail = vg_prop_fail + 1;
                 vg_puts(bufaddr(vg_m_pnoout));
@@ -1404,15 +1609,20 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         }
         return 0;
     }
-    put('P');
-    put(' ');
-    put_num(view);
-    put(' ');
     let s = vt_find(out);
     if s == VT_NONE {
         vg_prop_fail = vg_prop_fail + 1;
         return 0;
     }
+    // sent before the line is printed, so the line carries the send's time
+    let wu = imp_now_us() - qu;
+    let su = imp_now_us();
+    np_bcast(3, 0, vt_raw[s], vt_len[s]);
+    su = imp_now_us() - su;
+    put('P');
+    put(' ');
+    put_num(view);
+    put(' ');
     vg_prop_ok = vg_prop_ok + 1;
     put_num(vt_num[s]);
     put(' ');
@@ -1443,6 +1653,24 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         put('=');
         put_num(pr_selcap);
     }
+    // the stages (us): how it was built (0 here, 1 a forked child, 2
+    // between messages), the selection's classification, lane nonce reads
+    // and merge, the roots, the seal, the lanes read; then the time
+    // node_propose took on this thread (the wait for a forked child and its
+    // overlay's seal, or the whole build), the broadcast's, and an
+    // outcome's computation at the epoch's last height
+    vg_kv(bufaddr(vg_k_pre), pr_pre);
+    vg_kv(bufaddr(vg_k_cls), pr_stg[PR_G_CLS]);
+    vg_kv(bufaddr(vg_k_lres), pr_stg[PR_G_LRES]);
+    vg_kv(bufaddr(vg_k_mrg), pr_stg[PR_G_MERGE]);
+    vg_kv(bufaddr(vg_k_root), pr_stg[PR_G_ROOT]);
+    vg_kv(bufaddr(vg_k_seal), pr_stg[PR_G_SEAL]);
+    vg_kv(bufaddr(vg_k_lanes), pr_stg[PR_G_LANES]);
+    vg_kv(bufaddr(vg_k_wait), wu);
+    vg_kv(bufaddr(vg_k_send), su);
+    if what == 1 {
+        vg_kv(bufaddr(vg_k_oc), ocu);
+    }
     if what == 1 {
         vg_n_out_prop = vg_n_out_prop + 1;
         put(' ');
@@ -1455,7 +1683,6 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vg_wall();
     put(10);
     flush();
-    np_bcast(3, 0, vt_raw[s], vt_len[s]);
     if vd_tr != 0 {
         vd_tr_ev('p', view, pr_nsel);
     }
@@ -1505,7 +1732,7 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
         vg_fin_ok = vg_fin_ok + 1;
         // committed: its certificate to the devp2p peers (tempo/1), as
         // consensus_getFinalization's bytes (without the certificate tag)
-        if cert != 0 && certlen > 1 && load8(cert) == CW_FINALIZE {
+        if cert != 0 && certlen > 1 && VoteKind(load8(cert)) == VoteKind.Finalize {
             dw_fin(cert + 1, certlen - 1);
         }
         vg_pfin_on = 0;
@@ -1778,7 +2005,7 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
         }
         i = i + 1;
     }
-    if cert != 0 && certlen > 1 && load8(cert) == CW_FINALIZE && vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
+    if cert != 0 && certlen > 1 && VoteKind(load8(cert)) == VoteKind.Finalize && vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
         let e = bs_by_dig(digest);
         if e != U64_ALL && bs_ecl(e) == 0 {
             rv_cert(cert, certlen);

@@ -292,7 +292,7 @@ fn cp_use_jit() -> u64 {
     return 2;
 }
 
-fn cp_use_generic() -> u64 {
+@total fn cp_use_generic() -> u64 {
     cp_jit_cc = 0;
     cp_jit_py = 0;
     return 0;

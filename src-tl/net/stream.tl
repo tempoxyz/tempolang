@@ -138,7 +138,7 @@ fn ns_copy(d: u64, s: u64, n: u64) -> u64 {
     return d == 0;
 }
 
-fn ns_tr(c: u64) -> u64 {
+@total fn ns_tr(c: u64) -> u64 {
     return c + NS_TR;
 }
 
@@ -347,7 +347,7 @@ fn ns_vfeed(b: u64) -> u64 {
     ns_vshift = ns_vshift + 7;
     return 0;
 }
-fn ns_vreset() -> u64 {
+@total fn ns_vreset() -> u64 {
     ns_vval = 0;
     ns_vshift = 0;
     return 0;
@@ -375,7 +375,7 @@ fn ns_unframe(buf: u64, n: u64, want: u64) -> u64 {
 
 // --- records ------------------------------------------------------------------
 
-fn ns_mknonce(ctr: u64) -> u64 {
+@total fn ns_mknonce(ctr: u64) -> u64 {
     let i = 0;
     while i < 12 fuel 12 {
         ns_nonce[i] = 0;

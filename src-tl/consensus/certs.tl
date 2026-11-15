@@ -222,14 +222,14 @@ fn cct_same(a: u64, b: u64) -> u64 {
     }
     let t = cct_t;
     let e = i / 3;
-    let kind = i % 3;
+    let kind = VoteKind(i % 3);
     let rc = cct_rec(i, c);
     let m = 0;
     let n = 0;
     let s = 0;
     while s < CT_N fuel CT_N {
         if ((cct_mask[i] >> s) & 1) == 1 {
-            if kind == CW_NULLIFY || (cct_par[i * CT_N + s] == cct_par[i * CT_N + c] && cct_same(cct_rec(i, s), rc) == 1) {
+            if kind == VoteKind.Nullify || (cct_par[i * CT_N + s] == cct_par[i * CT_N + c] && cct_same(cct_rec(i, s), rc) == 1) {
                 if n < t {
                     m = m | (1 << s);
                 }
@@ -315,7 +315,7 @@ fn cct_vote(msg: u64, len: u64) -> u64 {
         return 0;
     }
     // can't happen: a decoded vote's kind is at most 2
-    if kind > 2 {
+    if kind > VoteKind.Finalize {
         rt_fatal(70);
         return 0;
     }
@@ -349,7 +349,7 @@ fn cct_vote(msg: u64, len: u64) -> u64 {
 fn cct_proven() -> u64 {
     let s = cw_signer;
     let kind = cw_kind;
-    if cct_t == 0 || cw_epoch != cct_epoch || s >= CT_N || kind > 2 {
+    if cct_t == 0 || cw_epoch != cct_epoch || s >= CT_N || kind > VoteKind.Finalize {
         return 0;
     }
     let e = cw_view % CT_W;
@@ -369,7 +369,7 @@ fn cct_proven() -> u64 {
 
 fn cct_moot() -> u64 {
     let kind = cw_kind;
-    if cct_t == 0 || cw_epoch != cct_epoch || kind > 2 {
+    if cct_t == 0 || cw_epoch != cct_epoch || kind > VoteKind.Finalize {
         return 0;
     }
     let e = cw_view % CT_W;
@@ -379,8 +379,8 @@ fn cct_moot() -> u64 {
     return cct_done[e * 3 + kind];
 }
 
-fn cct_got(kind: u64, view: u64, msg: u64, len: u64) -> u64 {
-    if cct_t == 0 || kind > 2 {
+fn cct_got(kind: VoteKind, view: u64, msg: u64, len: u64) -> u64 {
+    if cct_t == 0 || kind > VoteKind.Finalize {
         return 0;
     }
     let e = cct_entry(view, 0);
@@ -423,7 +423,7 @@ fn cct_drain(now: u64) -> u64 {
     while q < n fuel CT_Q {
         let b = mem_at(cct_qbuf, CT_QBN, 256 * q);
         if cw_decode_cert(b, cct_qlen[q]) == 1 {
-            sx_on_cert(now, cct_qkind[q], cct_epoch, cct_qview[q], cct_qpar[q], cw_payload, b, cct_qlen[q]);
+            sx_on_cert(now, VoteKind(cct_qkind[q]), cct_epoch, cct_qview[q], cct_qpar[q], cw_payload, b, cct_qlen[q]);
         }
         q = q + 1;
     }

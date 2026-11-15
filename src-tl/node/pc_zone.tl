@@ -231,7 +231,7 @@ fn zc_list(tb: u64, ow: u64, ce: u64) -> u64 {
     }
     let i = 0;
     while i < l fuel ZF_FUEL {
-        if gas_tempo >= TEMPO_T11 && hd_iszero(lp + 32 + 32 * i, 12) == 0 {
+        if gas_tempo >= Fork.T11 && hd_iszero(lp + 32 + 32 * i, 12) == 0 {
             return 0;
         }
         i = i + 1;
@@ -313,7 +313,7 @@ fn zc_store_str(a20: u64, s32: u64, p: u64, l: u64) -> u64 {
     if l > 31 {
         nch = (l + 31) / 32;
     }
-    if gas_tempo >= TEMPO_T5 {
+    if gas_tempo >= Fork.T5 {
         r = np_sload(a20, s32, v);
         if r != NP_OK {
             return r;
@@ -377,7 +377,7 @@ fn zc_store_list(a20: u64, s32: u64, p: u64, n: u64) -> u64 {
     let ck = zc_wd(8);
     keccak256(s32, 32, ds);
     let r = NP_OK;
-    if gas_tempo >= TEMPO_T5 {
+    if gas_tempo >= Fork.T5 {
         r = np_sload(a20, s32, v);
         if r != NP_OK {
             return r;
@@ -599,7 +599,7 @@ fn zc_closed_loop() -> u64 {
             }
             e = e + 1;
         }
-        if e - s > 1 && gas_tempo >= TEMPO_T11 {
+        if e - s > 1 && gas_tempo >= Fork.T11 {
             return 1;
         }
         let seen = 0;                           // lists present, bit per list
@@ -649,7 +649,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     // Value words are checked only from T11 (strict decoding); before it
     // alloy keeps an address's low 20 bytes and a uint8's low byte, and a
     // bool is any nonzero word. Only the normalized values are used below.
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         if hd_iszero(tb, 12) == 0 || hd_iszero(tb + 160, 12) == 0 {
             return np_rev_empty();
         }
@@ -744,7 +744,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     if zc_in(zc_al, zc_aln, zc_msg) {
         return np_rev(ZF_E_LOOP);
     }
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         // has_duplicates_metered: 20 gas per item
         r = np_use(20 * (zc_aln + zc_gwn + zc_sqn));
         if r != NP_OK {
@@ -939,7 +939,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gas_tempo >= TEMPO_T13 {
+    if gas_tempo >= Fork.T13 {
         r = zc_put(p, 28, 23, 1, 1);
         if r != NP_OK {
             return r;

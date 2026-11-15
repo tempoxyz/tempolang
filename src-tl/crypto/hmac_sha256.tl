@@ -38,7 +38,7 @@ fn ct_hm_key(key: u64, klen: u64) -> u64 {
 }
 
 // hm_k = the digest in s2out, zero padded (a key longer than a block).
-fn ct_hm_key_digest() -> u64 {
+@total fn ct_hm_key_digest() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         hm_k[i] = s2out[i];
@@ -58,7 +58,7 @@ fn ct_hm_pad(x: u64) -> u64 {
     return 0;
 }
 
-fn ct_hm_inner() -> u64 {
+@total fn ct_hm_inner() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         hm_ih[i] = s2out[i];

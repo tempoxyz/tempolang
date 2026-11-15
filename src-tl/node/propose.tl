@@ -132,6 +132,23 @@ var pr_t0: u64;                    // node_propose's start (imp_now_ms)
 var pr_ms: u64;                    // the last build's time (ms)
 var pr_ms_sel: u64;                // of it: the first selection's (ms)
 var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
+// The build's stages in us (pr_begin zeroes them; a forked child's come
+// back through its header, an inline speculative build's through
+// pr_sp_stg): PR_G_CLS the selection's classification of new arrivals,
+// PR_G_LRES its lanes' nonce reads at the parent (pr_lresolve), PR_G_MERGE
+// its merge, PR_G_ROOT the execution's receipts and state roots (part of
+// pr_ms_exec), PR_G_SEAL the seal (pr_seal), and PR_G_LANES the lanes the
+// selection read (a count). The glue prints them on its P lines.
+const PR_G_CLS = 0;
+const PR_G_LRES = 1;
+const PR_G_MERGE = 2;
+const PR_G_ROOT = 3;
+const PR_G_SEAL = 4;
+const PR_G_LANES = 5;
+const PR_G_N = 6;
+var pr_stg: [u64; PR_G_N];
+var pr_sp_stg: [u64; PR_G_N];
+var pr_pre: u64;                   // the last proposal: 0 built in node_propose, 1 by a forked child, 2 between messages
 var pr_skipped: u64;               // txs the last execution struck
 var vt_n_prop_tx: u64;             // transactions in blocks built
 var vt_n_prop_txblk: u64;          // blocks built with transactions
@@ -498,12 +515,12 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
 
 // The gas limit field of a decoded transaction (handler.tl hd_gas_limit).
 fn pr_tx_gas(t: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         return pv[fld(c, 2)];
     }
-    if ty == TX_2930 || ty == TX_TEMPO {
+    if ty == TxType.Eip2930 || ty == TxType.Tempo {
         return pv[fld(c, 3)];
     }
     return pv[fld(c, 4)];
@@ -511,12 +528,12 @@ fn pr_tx_gas(t: u64) -> u64 {
 // The max fee per gas field of a decoded transaction (a legacy or 2930
 // one's gas price; handler.tl hd_prices), 2^64 - 1 when wider than 8 bytes.
 fn pr_tx_maxfee(t: u64) -> u64 {
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
     let pf = 3;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         pf = 1;
-    } else if ty == TX_2930 || ty == TX_TEMPO {
+    } else if ty == TxType.Eip2930 || ty == TxType.Tempo {
         pf = 2;
     }
     na_span(pr_w, fld(c, pf));
@@ -550,12 +567,12 @@ fn pr_is_max(f: u64) -> u64 {
 // from T2, the sender's own (the tx never imports), else 1.
 fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
     pr_fk[s] = PR_F_NONE;
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
     let pf = 3;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         pf = 1;
-    } else if ty == TX_2930 || ty == TX_TEMPO {
+    } else if ty == TxType.Eip2930 || ty == TxType.Tempo {
         pf = 2;
     }
     na_span(pr_w, fld(c, pf));
@@ -564,7 +581,7 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
     let pay = pr_payer + s * 32;
     mem_copy(pay, snd, 20);
     let tk = pr_ftok + s * 32;
-    let aa = ty == TX_TEMPO;
+    let aa = ty == TxType.Tempo;
     if aa && pp[fld(c, T_FEE_PAYER)] != 0 {
         if tx_fee_payer_hash(t, snd, pr_k) != 0 {
             return 1;
@@ -576,7 +593,7 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
         if e != 0 {
             return 2;                // InvalidFeePayerSignature
         }
-        if hf >= TEMPO_T2 && mem_eq(pay, snd, 20) == 1 {
+        if hf >= Fork.T2 && mem_eq(pay, snd, 20) == 1 {
             return 2;                // SelfSponsoredFeePayer
         }
     }
@@ -617,7 +634,7 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
         if hd_cto[j] == 0 || hd_eq(hd_cto[j], to0, 20) == 0 {
             can = 0;
         } else if sl != 0xa9059cbb && sl != 0x95777d59 {
-            if hf >= TEMPO_T7 || sl != 0x940a4e45 {
+            if hf >= Fork.T7 || sl != 0x940a4e45 {
                 can = 0;
             }
         }
@@ -720,9 +737,9 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         mp_reject(s);
         return 0;
     }
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let c = pv[t];
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         let nk = fld(c, T_NONCE_KEY);
         if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
             mp_reject(s);
@@ -743,7 +760,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     pr_gapc[s] = 0;
     pr_feec[s] = 0;
     pr_timec[s] = 0;
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         let fb = fld(c, 8);
         let fa = fld(c, 9);
         if pl[fb] <= 8 {
@@ -781,7 +798,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
                 kc = 1;
                 ot = load8(rcw_res + 57);
             }
-        } else if ty == TX_TEMPO && sg_user != 0 {
+        } else if ty == TxType.Tempo && sg_user != 0 {
             mem_copy(pr_kid + s * 32, sh_buf + 64, 20);
             kc = 1;
             ot = sg_prim;
@@ -790,25 +807,25 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
             ot = 3;
         }
         let nf = 1;
-        if ty == TX_LEGACY {
+        if ty == TxType.Legacy {
             nf = 0;
-        } else if ty == TX_TEMPO {
+        } else if ty == TxType.Tempo {
             nf = 7;
         }
         let f = fld(c, nf);
         if pl[f] <= 8 {
             pr_non[s] = pv[f];
             pr_nchk[s] = PR_N_ACCT;
-            if ty == TX_TEMPO {
+            if ty == TxType.Tempo {
                 let nk = fld(c, T_NONCE_KEY);
                 if pl[nk] > 32 {
                     pr_nchk[s] = PR_N_NONE;
-                } else if pl[nk] != 0 && pr_is_max(nk) == 1 && hf >= TEMPO_T1 {
+                } else if pl[nk] != 0 && pr_is_max(nk) == 1 && hf >= Fork.T1 {
                     // the replay hash (handler.tl hd_aa): from T1B
                     // keccak(signing encoding || sender), before the tx hash
                     pr_nchk[s] = PR_N_EXP;
                     let o = pr_xh + s * 32;
-                    if hf >= TEMPO_T1B {
+                    if hf >= Fork.T1B {
                         if tx_sighash(t, o) != 0 || wp + 20 > MP_MAXTX + 64 {
                             pr_nchk[s] = PR_N_NONE;
                         } else {
@@ -1055,8 +1072,30 @@ fn pr_hswap(i: u64, j: u64) -> u64 {
 
 // Lane l onto the heap at its next entry s.
 fn pr_hpush(l: u64, s: u64) -> u64 {
+    return pr_hpush_k(l, s, pr_seq(s));
+}
+
+// The earliest arrival among the live entries of a lane from its entry p
+// on: a lower bound on the arrival of its entry at its nonce, so a lane on
+// the heap unresolved (pr_select) reaches the top, is resolved and goes
+// back at that entry no later than it would have come out resolved, and
+// the merge takes entries in the order resolving every lane first gives.
+fn pr_lmin(p: u64) -> u64 {
+    let m = pr_seq(p);
+    let q = pr_enx[p];
+    while q != MP_NONE fuel MP_N {
+        if pr_live(q) == 1 && pr_seq(q) < m {
+            m = pr_seq(q);
+        }
+        q = pr_enx[q];
+    }
+    return m;
+}
+
+// Lane l onto the heap at entry s, keyed k.
+fn pr_hpush_k(l: u64, s: u64, k: u64) -> u64 {
     pr_lcur[l] = s;
-    pr_hkey[l] = pr_seq(s);
+    pr_hkey[l] = k;
     let i = pr_nh;
     pr_heap[i] = l;
     pr_nh = pr_nh + 1;
@@ -1119,6 +1158,14 @@ fn pr_gap_lane(l: u64, s: u64) -> u64 {
 // block may be nullified, and then the entry is needed again), and back on
 // the heap at its entry at that nonce.
 fn pr_lresolve(l: u64) -> u64 {
+    let t = imp_now_us();
+    pr_lres(l);
+    pr_stg[PR_G_LRES] = pr_stg[PR_G_LRES] + imp_now_us() - t;
+    pr_stg[PR_G_LANES] = pr_stg[PR_G_LANES] + 1;
+    return 0;
+}
+
+fn pr_lres(l: u64) -> u64 {
     pr_lbid[l] = pr_bid;
     pr_lst[l] = MP_NONE;
     let p = pr_lnext(pr_lhd[l]);
@@ -1303,7 +1350,7 @@ fn pr_fee_ok(s: u64) -> u64 {
         return pr_covers(pr_tok, payer, w);
     }
     mem_copy(pr_tok, hd_a_path, 20);
-    if pr_shf < TEMPO_T13 || w_is_zero(w) {
+    if pr_shf < Fork.T13 || w_is_zero(w) {
         return pr_covers(pr_tok, payer, w);
     }
     if pr_covers(pr_tok, payer, w) == 1 {
@@ -1349,7 +1396,7 @@ fn pr_key_ok(s: u64) -> u64 {
         if pr_now >= expiry {
             return 2;                // KeyExpired
         }
-        if (pr_kka[s] == 1 || pr_shf >= TEMPO_T1) && load8(pr_v + 31) != pr_kty[s] && pr_kty[s] != 3 {
+        if (pr_kka[s] == 1 || pr_shf >= Fork.T1) && load8(pr_v + 31) != pr_kty[s] && pr_kty[s] != 3 {
             return 0;                // SignatureTypeMismatch
         }
         lim = load8(pr_v + 22);      // enforce_limits
@@ -1390,7 +1437,7 @@ fn pr_key_ok(s: u64) -> u64 {
         return 1;
     }
     w_from_be(pr_bw, pr_v, 0, 32);
-    if pr_shf >= TEMPO_T3 {
+    if pr_shf >= Fork.T3 {
         let rmax = hd_is_max32(pr_v);
         hd_add32(pr_k, pr_k, 1);
         if state_sload(hd_a_kc, pr_k, pr_v) != IF_OK {
@@ -1399,7 +1446,7 @@ fn pr_key_ok(s: u64) -> u64 {
         if hd_iszero(pr_v + 8, 8) == 0 {
             // periodic: an exhausted one is stored as max from T7; past
             // its period end it starts again at max
-            if pr_shf >= TEMPO_T7 && rmax == 1 {
+            if pr_shf >= Fork.T7 && rmax == 1 {
                 w_zero(pr_bw);
             }
             let pend = 0;
@@ -1441,7 +1488,7 @@ fn pr_try(s: u64) -> u64 {
         wait = 1;
     }
     if pr_nchk[s] == PR_N_EXP {
-        if pr_vb[s] == 0 || (pr_shf < TEMPO_T12 && pr_non[s] != 0) {
+        if pr_vb[s] == 0 || (pr_shf < Fork.T12 && pr_non[s] != 0) {
             vt_n_build_expired = vt_n_build_expired + 1;
             mp_drop(s);
             return 0;
@@ -1456,7 +1503,7 @@ fn pr_try(s: u64) -> u64 {
             return 0;
         }
         let maxs = 30;
-        if pr_shf >= TEMPO_T11 {
+        if pr_shf >= Fork.T11 {
             maxs = 300;
         }
         if pr_vb[s] > now + maxs {
@@ -1602,7 +1649,7 @@ fn rcw_worker(w: u64) -> u64 {
             if pl[txs] == 1 {
                 let t = pv[txs];
                 rc = recover_sender(t, j + 32);
-                if po[t] == TX_TEMPO && rc == IF_OK && sg_user != 0 {
+                if TxType(po[t]) == TxType.Tempo && rc == IF_OK && sg_user != 0 {
                     store8(j + 56, 1);
                     store8(j + 57, sg_prim);
                     mem_copy(j + 64, sh_buf + 64, 20);
@@ -1843,6 +1890,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     // The arrivals not classified yet (pr_preclassify classifies most
     // between messages) are classified and linked on their lanes.
     let st0 = imp_now_ms();
+    let su0 = imp_now_us();
     if pr_lhf != hf + 1 {
         pr_lreset(hf);
     }
@@ -1877,17 +1925,31 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         }
     }
     pr_pcq = q;
-    // Every lane on the heap at its entry at its nonce in the parent state
-    // (read once a lane a selection), keyed by that entry's arrival.
+    let su1 = imp_now_us();
+    pr_stg[PR_G_CLS] = pr_stg[PR_G_CLS] + su1 - su0;
+    // Every lane on the heap unresolved, keyed by its earliest live entry
+    // (pr_lmin): the merge reads a lane's nonce in the parent state
+    // (pr_lresolve, which puts it back at its entry at that nonce) only
+    // when the lane reaches the heap's top, so a selection reads the
+    // nonces of the lanes ahead of where it stops, not of every lane
+    // holding entries (reading all 7,500 lanes up front took 106 ms of a
+    // selection at 2,000 tx/s, p99 345 ms, before the merge took a
+    // transaction).
     pr_nh = 0;
     let i = pr_nact;
     while i > 0 fuel PR_LMAX {
         i = i - 1;
         if i < pr_nact {
-            pr_lresolve(pr_lact[i]);
+            let l = pr_lact[i];
+            let p = pr_lnext(pr_lhd[l]);
+            if p != MP_NONE {
+                pr_hpush_k(l, p, pr_lmin(p));
+            }
         }
     }
     vt_n_lanes = pr_nact;
+    let su2 = imp_now_us();
+    let lr0 = pr_stg[PR_G_LRES];
     // the merge's deadline: the budget's end, and at least half of it
     let sd = st0 + vt_sel_ms;
     if imp_now_ms() + vt_sel_ms / 2 > sd {
@@ -1940,6 +2002,8 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     if pr_nsel >= maxn && maxn < PR_MAXTX {
         vt_n_sel_cap = vt_n_sel_cap + 1;
     }
+    // the merge's own time: its lane nonce reads are PR_G_LRES's
+    pr_stg[PR_G_MERGE] = pr_stg[PR_G_MERGE] + imp_now_us() - su2 - (pr_stg[PR_G_LRES] - lr0);
     if pr_nsel >= PR_EST_MIN {
         let ms = (imp_now_ms() - tm0) * 1000000 / pr_nsel;
         if pr_mns == 0 {
@@ -2020,9 +2084,11 @@ fn pr_root(ts: u64, view: u64) -> u64 {
         imp_b_deadline = pr_t0 + vt_build_ms - z;
     }
     imp_b_maxtx = vt_build_maxtx;
+    imp_b_root_us = 0;
     let tx0 = imp_now_ms();
     e = imp_execute(0);
     pr_ms_exec = pr_ms_exec + imp_now_ms() - tx0;
+    pr_stg[PR_G_ROOT] = pr_stg[PR_G_ROOT] + imp_b_root_us;
     imp_build = 0;
     imp_b_skip = 0;
     imp_b_deadline = 0;
@@ -2170,6 +2236,14 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     return 1;
 }
 
+// pr_seal, its time added to PR_G_SEAL.
+fn pr_seal_t(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+    let t = imp_now_us();
+    let v = pr_seal(parent, ts, view, out);
+    pr_stg[PR_G_SEAL] = pr_stg[PR_G_SEAL] + imp_now_us() - t;
+    return v;
+}
+
 fn pr_fail(code: u64) -> u64 {
     vt_rewind();
     vt_propose_code = code;
@@ -2229,6 +2303,12 @@ fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 {
     pr_init();
     pr_t0 = imp_now_ms();
     vt_n_propose = vt_n_propose + 1;
+    pr_pre = 0;
+    let g = 0;
+    while g < PR_G_N fuel PR_G_N {
+        pr_stg[g] = 0;
+        g = g + 1;
+    }
     let n = pr_at_parent(parent);
     if n == VT_NONE {
         return pr_fail(vt_propose_code);
@@ -2331,7 +2411,7 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
     }
     let v = 0;
     if e == 0 {
-        v = pr_seal(parent, ts, view, out);
+        v = pr_seal_t(parent, ts, view, out);
     }
     if e != 0 || (v != 1 && pr_skipped > 0) {
         // built again by re-execution
@@ -2347,7 +2427,7 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
         if e != 0 {
             return pr_fail(e);
         }
-        v = pr_seal(parent, ts, view, out);
+        v = pr_seal_t(parent, ts, view, out);
     }
     if v != 1 {
         return pr_fail(vt_propose_code);
@@ -2423,6 +2503,11 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
     pr_sp_exec = pr_ms_exec;
     pr_sp_nsel = pr_nsel;
     pr_sp_cap = pr_selcap;
+    let g = 0;
+    while g < PR_G_N fuel PR_G_N {
+        pr_sp_stg[g] = pr_stg[g];
+        g = g + 1;
+    }
     pr_sp_ok = 1;
     vt_n_spec_built = vt_n_spec_built + 1;
     // counted as proposed only once proposed
@@ -2452,12 +2537,14 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // workers, 176 records it replayed, 184 txs it ran itself, 192 / 200 /
 // 208 its pr_xns / pr_zns / pr_mns after its build (the child's measures
 // would die with it: pr_fx_est keeps them, so the selection cap fits what
-// the children's parallel builds take, not the last inline build); the
-// block at PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
+// the children's parallel builds take, not the last inline build), 216
+// its pr_stg (PR_FX_STG); the block at PR_FX_HDR, the write set at
+// PR_FX_HDR + PR_FX_RAW.
 const PR_FX_SZ = 134217728;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
-const PR_FX_WAIT_MS = 200;         // past the build deadline, the child is not waited for
+const PR_FX_WAIT_MS = 200;
+const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)         // past the build deadline, the child is not waited for
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_fx_pid: u64;                // the building (or exited) child, 0 none
 var pr_fx_gen: u64;
@@ -2523,6 +2610,11 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
                 store64(h + 80, pr_ms_exec);
                 store64(h + 88, pr_nsel);
                 store64(h + 96, pr_selcap);
+                let g = 0;
+                while g < PR_G_N fuel PR_G_N {
+                    store64(h + PR_FX_STG + 8 * g, pr_stg[g]);
+                    g = g + 1;
+                }
                 st = 2;
             }
         }
@@ -2631,6 +2723,12 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pr_ms_exec = load64(h + 80);
     pr_nsel = load64(h + 88);
     pr_selcap = load64(h + 96);
+    let g = 0;
+    while g < PR_G_N fuel PR_G_N {
+        pr_stg[g] = load64(h + PR_FX_STG + 8 * g);
+        g = g + 1;
+    }
+    pr_pre = 1;
     vt_propose_code = 0;
     vt_n_spec_used = vt_n_spec_used + 1;
     if pr_nsel > 0 {
@@ -2656,6 +2754,12 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             pr_ms_exec = pr_sp_exec;
             pr_nsel = pr_sp_nsel;
             pr_selcap = pr_sp_cap;
+            let g = 0;
+            while g < PR_G_N fuel PR_G_N {
+                pr_stg[g] = pr_sp_stg[g];
+                g = g + 1;
+            }
+            pr_pre = 2;
             vt_propose_code = 0;
             vt_n_spec_used = vt_n_spec_used + 1;
             vt_n_propose = vt_n_propose + 1;

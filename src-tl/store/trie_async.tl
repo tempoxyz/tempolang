@@ -184,7 +184,7 @@ var ta_tmp: u64;
     return 0;
 }
 
-fn ta_flush() -> u64 {
+@total fn ta_flush() -> u64 {
     if ta_n > 0 {
         ta_write_all(ta_fd, ta_buf, ta_n);
         ta_n = 0;

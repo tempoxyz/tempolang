@@ -36,7 +36,7 @@ code is tested against it.
   the ratchet (docs/ARCHITECTURE.md, "Checks on by default").
 - **tl0 sum types**: enums, exhaustive `match` and enum-indexed string tables
   ([src-tl/tl0c/enum.tl](src-tl/tl0c/enum.tl)), checked at compile time where
-  they are used (the EVM trace halts so far); the rest of tl0 still passes
+  they are used (trace halts and frame kinds, Tempo forks); the rest of tl0 still passes
   kinds as plain u64.
 - **DST**: deterministic simulation runs the interpreter and the native code side
   by side from a seed, plus native fuzzing and checker fuzzing.

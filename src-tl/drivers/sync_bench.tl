@@ -225,11 +225,11 @@ fn sb_sign() -> u64 {
     let v = arena_alloc(512);
     let h = 1;
     while h <= sb_n fuel SB_MAXB {
-        let vl = cws_vote(v, CW_FINALIZE, 0, h, h - 1, sb_bdig + 32 * h, 0);
+        let vl = cws_vote(v, VoteKind.Finalize, 0, h, h - 1, sb_bdig + 32 * h, 0);
         if vl == 0 || cw_decode_vote(v, vl) != 1 {
             return 0;
         }
-        sb_clen[h] = cw_encode_cert(sb_cert + 256 * h, CW_FINALIZE, 0, h, h - 1, sb_bdig + 32 * h, cw_vsig, cw_ssig);
+        sb_clen[h] = cw_encode_cert(sb_cert + 256 * h, VoteKind.Finalize, 0, h, h - 1, sb_bdig + 32 * h, cw_vsig, cw_ssig);
         h = h + 1;
     }
     if cw_decode_cert(sb_cert + 256, sb_clen[1]) != 1 {
@@ -421,7 +421,7 @@ fn sb_peer(port: u64, sk: u64, lpk: u64, delay: u64, limit: u64, bad: u64) -> u6
 // sx_validator's vd_sync does; 1 ok.
 fn sb_check(c: u64, cl: u64, d: u64) -> u64 {
     let t = sb_us();
-    let ok = cw_decode_cert(c, cl) == 1 && cw_kind == CW_FINALIZE && mem_eq(cw_payload, d, 32) == 1 && cwv_cert(sb_ident) == 1;
+    let ok = cw_decode_cert(c, cl) == 1 && cw_kind == VoteKind.Finalize && mem_eq(cw_payload, d, 32) == 1 && cwv_cert(sb_ident) == 1;
     sb_bls_us = sb_bls_us + sb_us() - t;
     return ok;
 }
@@ -501,9 +501,9 @@ fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
         sb_len[i] = 0;
         if rv_sy_cl != 0 {
             sb_len[i] = rv_sy_cl + 1;
-            store8(c, CW_FINALIZE);
+            store8(c, VoteKind.Finalize);
             rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
-            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, rv_sy_d, 32) == 0 {
+            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 {
                 if good == 1 {
                     bad = i;
                 }
@@ -532,7 +532,7 @@ fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
         while ok < k fuel SB_BATCH {
             rv_sy_pick_at(ok);
             let c = cb + 256 * ok;
-            if cw_decode_cert(c, sb_len[ok]) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(sb_ident) != 1 {
+            if cw_decode_cert(c, sb_len[ok]) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(sb_ident) != 1 {
                 break;
             }
             ok = ok + 1;
@@ -597,13 +597,13 @@ fn sb_dv_tick() -> u64 {
         let c = cb + 256 * i;
         sb_len[i] = 0;
         if d != 0 && rv_dv_ccl + 1 <= 256 {
-            store8(c, CW_FINALIZE);
+            store8(c, VoteKind.Finalize);
             rv_cpy(c + 1, rv_dv_c, rv_dv_ccl);
             sb_len[i] = rv_dv_ccl + 1;
         }
         if sb_len[i] == 0 {
             good = 0;
-        } else if cw_decode_cert(c, sb_len[i]) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, d, 32) == 0 || cwv_batch_add() != 1 {
+        } else if cw_decode_cert(c, sb_len[i]) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, d, 32) == 0 || cwv_batch_add() != 1 {
             good = 0;
         }
         i = i + 1;
@@ -618,7 +618,7 @@ fn sb_dv_tick() -> u64 {
         if all == 0 && sb_len[i] != 0 {
             let d = rv_dv_at(i);
             let c = cb + 256 * i;
-            if cw_decode_cert(c, sb_len[i]) == 1 && cw_kind == CW_FINALIZE && mem_eq(cw_payload, d, 32) == 1 && cwv_cert(sb_ident) == 1 {
+            if cw_decode_cert(c, sb_len[i]) == 1 && cw_kind == VoteKind.Finalize && mem_eq(cw_payload, d, 32) == 1 && cwv_cert(sb_ident) == 1 {
                 ok = 1;
             }
         }
@@ -670,9 +670,9 @@ fn sb_window(t0: u64) -> u64 {
                 rv_sy_pick_at(i);
                 let c = cb + 256 * i;
                 sb_len[i] = rv_sy_cl + 1;
-                store8(c, CW_FINALIZE);
+                store8(c, VoteKind.Finalize);
                 rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
-                if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_batch_add() != 1 {
+                if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_batch_add() != 1 {
                     good = 0;
                 }
                 i = i + 1;
@@ -687,7 +687,7 @@ fn sb_window(t0: u64) -> u64 {
                 while ok < k fuel SB_BATCH {
                     rv_sy_pick_at(ok);
                     let c = cb + 256 * ok;
-                    if cw_decode_cert(c, sb_len[ok]) == 0 || cw_kind != CW_FINALIZE || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(sb_ident) != 1 {
+                    if cw_decode_cert(c, sb_len[ok]) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(sb_ident) != 1 {
                         break;
                     }
                     ok = ok + 1;

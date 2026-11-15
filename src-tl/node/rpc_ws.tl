@@ -36,12 +36,16 @@ const RW_IN = 1048576;
 const RW_SUBS = 256;
 const RW_JCAP = 16384;
 const RW_NB = 16777216;
-const RW_HEADS = 1;
-const RW_LOGS = 2;
-const RW_PEND = 3;
-const RW_PEND_FULL = 4;
-const RW_QUIET = 5;
-const RW_SYNC = 6;
+// A subscription slot's kind (rw_kind holds it; Free = an unused slot).
+enum SubKind {
+    Free,
+    Heads,       // newHeads
+    Logs,        // logs
+    Pending,     // newPendingTransactions (hashes)
+    PendingFull, // newPendingTransactions, true (full transactions)
+    Quiet,       // accepted, never notified (receipts)
+    Sync,        // syncing
+}
 
 var rw_fd: [u64; RW_N];          // fd + 1, 0 free
 var rw_bn: [u64; RW_N];
@@ -177,7 +181,7 @@ fn rw_close(i: u64) -> u64 {
     rw_nconn = rw_nconn - 1;
     let j = 0;
     while j < RW_SUBS fuel RW_SUBS {
-        if rw_kind[j] != 0 && rw_conn[j] == i {
+        if SubKind(rw_kind[j]) != SubKind.Free && rw_conn[j] == i {
             rw_kind[j] = 0;
             rw_nsub = rw_nsub - 1;
         }
@@ -223,7 +227,7 @@ fn rw_message(i: u64, p: u64, n: u64) -> u64 {
     let k = 0;
     while k < rw_nsnew fuel 16 {
         let j = rw_snew[k];
-        if rw_kind[j] == RW_SYNC {
+        if SubKind(rw_kind[j]) == SubKind.Sync {
             rw_begin(j);
             rj_bool(0);
             rw_end(j);
@@ -427,11 +431,11 @@ fn rws_on_block(s: u64) -> u64 {
     let rcpt = (load64(rpc_rec + 24) & RS_F_RCPT) != 0;
     let j = 0;
     while j < RW_SUBS fuel RW_SUBS {
-        if rw_kind[j] == RW_HEADS {
+        if SubKind(rw_kind[j]) == SubKind.Heads {
             rw_begin(j);
             rw_head_json();
             rw_end(j);
-        } else if rw_kind[j] == RW_LOGS && rcpt {
+        } else if SubKind(rw_kind[j]) == SubKind.Logs && rcpt {
             rw_logs(j);
         }
         j = j + 1;
@@ -455,7 +459,7 @@ fn rws_on_reorg(from: u64, to: u64) -> u64 {
             rpc_log_removed = 1;
             let j = 0;
             while j < RW_SUBS fuel RW_SUBS {
-                if rw_kind[j] == RW_LOGS {
+                if SubKind(rw_kind[j]) == SubKind.Logs {
                     rw_logs(j);
                 }
                 j = j + 1;
@@ -476,11 +480,11 @@ fn rws_on_pending(h32: u64, hd: u64) -> u64 {
     }
     let j = 0;
     while j < RW_SUBS fuel RW_SUBS {
-        if rw_kind[j] == RW_PEND {
+        if SubKind(rw_kind[j]) == SubKind.Pending {
             rw_begin(j);
             rj_hex(h32, 32);
             rw_end(j);
-        } else if rw_kind[j] == RW_PEND_FULL && hd != 0 {
+        } else if SubKind(rw_kind[j]) == SubKind.PendingFull && hd != 0 {
             rw_begin(j);
             rpc_pending_tx_json(hd, h32);
             rw_end(j);
@@ -506,17 +510,17 @@ fn m_subscribe() -> u64 {
     }
     let a = rpc_pa[0];
     let n = rpc_pl[0];
-    let kind = 0;
+    let kind = SubKind.Free;
     if rq_is_str(a, n, rw_v_heads) == 1 {
-        kind = RW_HEADS;
+        kind = SubKind.Heads;
     } else if rq_is_str(a, n, rw_v_logs) == 1 {
-        kind = RW_LOGS;
+        kind = SubKind.Logs;
     } else if rq_is_str(a, n, rw_v_pend) == 1 {
-        kind = RW_PEND;
+        kind = SubKind.Pending;
     } else if rq_is_str(a, n, rw_v_sync) == 1 {
-        kind = RW_SYNC;
+        kind = SubKind.Sync;
     } else if rq_is_str(a, n, rw_v_rcpt) == 1 {
-        kind = RW_QUIET;
+        kind = SubKind.Quiet;
     } else if n >= 2 && load8(a) == '"' {
         // serde: unknown variant
         let m = flt_put_lit(0, bufaddr(rw_m_var1));
@@ -541,7 +545,7 @@ fn m_subscribe() -> u64 {
     if rpc_np >= 2 {
         let b = rpc_pa[1];
         let bn = rpc_pl[1];
-        if kind == RW_LOGS && load8(b) == '{' {
+        if kind == SubKind.Logs && load8(b) == '{' {
             if bn > RW_JCAP {
                 return rpc_inv();
             }
@@ -550,18 +554,18 @@ fn m_subscribe() -> u64 {
             }
             jo = b;
             jn = bn;
-        } else if kind == RW_PEND && bn == 4 && load8(b) == 't' {
-            kind = RW_PEND_FULL;
+        } else if kind == SubKind.Pending && bn == 4 && load8(b) == 't' {
+            kind = SubKind.PendingFull;
         } else if bn == 4 && load8(b) == 'n' {
             // null: no parameters
-        } else if kind == RW_PEND && bn == 5 && load8(b) == 'f' {
+        } else if kind == SubKind.Pending && bn == 5 && load8(b) == 'f' {
             // false: hashes
         } else {
             return rpc_inv();
         }
     }
     let j = 0;
-    while j < RW_SUBS && rw_kind[j] != 0 fuel RW_SUBS {
+    while j < RW_SUBS && SubKind(rw_kind[j]) != SubKind.Free fuel RW_SUBS {
         j = j + 1;
     }
     if j == RW_SUBS {
@@ -583,7 +587,7 @@ fn m_subscribe() -> u64 {
         k2 = k2 + 1;
     }
     rw_nsub = rw_nsub + 1;
-    if kind == RW_SYNC && rw_nsnew < 16 {
+    if kind == SubKind.Sync && rw_nsnew < 16 {
         rw_snew[rw_nsnew] = j;
         rw_nsnew = rw_nsnew + 1;
     }
@@ -606,7 +610,7 @@ fn m_unsubscribe() -> u64 {
     }
     let j = 0;
     while j < RW_SUBS fuel RW_SUBS {
-        if rw_kind[j] != 0 && rw_conn[j] == rw_cur - 1 {
+        if SubKind(rw_kind[j]) != SubKind.Free && rw_conn[j] == rw_cur - 1 {
             // the id as a quantity, compared with the request's string
             let save = rj_n;
             let sneed = rj_need;

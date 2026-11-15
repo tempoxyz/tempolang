@@ -27,6 +27,7 @@ net/args.tl
 net/p2p.tl
 net/bstore.tl
 net/resolver.tl
+consensus/vote.tl
 consensus/codec.tl
 consensus/verify.tl
 consensus/sign.tl

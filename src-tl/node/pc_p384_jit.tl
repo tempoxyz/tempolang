@@ -121,7 +121,7 @@ var p384j_nepi: u64;
 
 // ModRM for [base + disp32] (SIB for rsp / r12), or [rip + disp32] to the
 // page offset disp when base is P384J_RIP (nothing may follow the disp32).
-fn p384j_mem(reg: u64, base: u64, disp: u64) -> u64 {
+@total fn p384j_mem(reg: u64, base: u64, disp: u64) -> u64 {
     if base == P384J_RIP {
         p384j_b(0x05 | ((reg & 7) << 3));
         return p384j_d32(wsub(disp, p384j_pos + 4));
@@ -134,14 +134,14 @@ fn p384j_mem(reg: u64, base: u64, disp: u64) -> u64 {
 }
 
 // mov r, [base + disp]
-fn p384j_ld(r: u64, base: u64, disp: u64) -> u64 {
+@total fn p384j_ld(r: u64, base: u64, disp: u64) -> u64 {
     p384j_rexw(r, base);
     p384j_b(0x8b);
     return p384j_mem(r, base, disp);
 }
 
 // mov [base + disp], r
-fn p384j_st(base: u64, disp: u64, r: u64) -> u64 {
+@total fn p384j_st(base: u64, disp: u64, r: u64) -> u64 {
     p384j_rexw(r, base);
     p384j_b(0x89);
     return p384j_mem(r, base, disp);
@@ -166,7 +166,7 @@ fn p384j_alum(op: u64, dst: u64, base: u64, disp: u64) -> u64 {
 }
 
 // mulx hi, lo, [base + disp]: hi:lo = rdx [base + disp], flags kept.
-fn p384j_mulx(hi: u64, lo: u64, base: u64, disp: u64) -> u64 {
+@total fn p384j_mulx(hi: u64, lo: u64, base: u64, disp: u64) -> u64 {
     p384j_b(0xc4);
     p384j_b(((((hi >> 3) & 1) ^ 1) << 7) | 0x40 | ((((base >> 3) & 1) ^ 1) << 5) | 0x02);
     p384j_b(0x80 | (((lo & 15) ^ 15) << 3) | 0x03);
@@ -185,7 +185,7 @@ fn p384j_mulx(hi: u64, lo: u64, base: u64, disp: u64) -> u64 {
 }
 
 // adcx / adox dst, [base + disp]
-fn p384j_adxm(pfx: u64, dst: u64, base: u64, disp: u64) -> u64 {
+@total fn p384j_adxm(pfx: u64, dst: u64, base: u64, disp: u64) -> u64 {
     p384j_b(pfx);
     p384j_rexw(dst, base);
     p384j_b(0x0f);
@@ -203,7 +203,7 @@ fn p384j_adxm(pfx: u64, dst: u64, base: u64, disp: u64) -> u64 {
 }
 
 // imul dst, [base + disp]
-fn p384j_imulm(dst: u64, base: u64, disp: u64) -> u64 {
+@total fn p384j_imulm(dst: u64, base: u64, disp: u64) -> u64 {
     p384j_rexw(dst, base);
     p384j_b(0x0f);
     p384j_b(0xaf);
@@ -258,14 +258,14 @@ fn p384j_imulm(dst: u64, base: u64, disp: u64) -> u64 {
 }
 
 // lea r, [base + disp]
-fn p384j_lea(r: u64, base: u64, disp: u64) -> u64 {
+@total fn p384j_lea(r: u64, base: u64, disp: u64) -> u64 {
     p384j_rexw(r, base);
     p384j_b(0x8d);
     return p384j_mem(r, base, disp);
 }
 
 // op [base + disp], r (store direction: P384J_ADD, ADC, SUB, SBB)
-fn p384j_mop(op: u64, base: u64, disp: u64, r: u64) -> u64 {
+@total fn p384j_mop(op: u64, base: u64, disp: u64, r: u64) -> u64 {
     p384j_rexw(r, base);
     p384j_b(op);
     return p384j_mem(r, base, disp);
@@ -288,7 +288,7 @@ fn p384j_mop(op: u64, base: u64, disp: u64, r: u64) -> u64 {
 }
 
 // test qword [base + disp], imm32
-fn p384j_testm(base: u64, disp: u64, imm: u64) -> u64 {
+@total fn p384j_testm(base: u64, disp: u64, imm: u64) -> u64 {
     p384j_rexw(0, base);
     p384j_b(0xf7);
     p384j_mem(0, base, disp);
@@ -305,7 +305,7 @@ fn p384j_testm(base: u64, disp: u64, imm: u64) -> u64 {
 }
 
 // shrd qword [base + disp], src, 1
-fn p384j_shrd1m(base: u64, disp: u64, src: u64) -> u64 {
+@total fn p384j_shrd1m(base: u64, disp: u64, src: u64) -> u64 {
     p384j_rexw(src, base);
     p384j_b(0x0f);
     p384j_b(0xac);
@@ -314,31 +314,31 @@ fn p384j_shrd1m(base: u64, disp: u64, src: u64) -> u64 {
 }
 
 // shr qword [base + disp], 1
-fn p384j_shr1m(base: u64, disp: u64) -> u64 {
+@total fn p384j_shr1m(base: u64, disp: u64) -> u64 {
     p384j_rexw(0, base);
     p384j_b(0xd1);
     return p384j_mem(5, base, disp);
 }
 
 // dec qword [base + disp]
-fn p384j_decm(base: u64, disp: u64) -> u64 {
+@total fn p384j_decm(base: u64, disp: u64) -> u64 {
     p384j_rexw(0, base);
     p384j_b(0xff);
     return p384j_mem(1, base, disp);
 }
 
 // call / jmp / jcc rel32 to a page offset.
-fn p384j_call(target: u64) -> u64 {
+@total fn p384j_call(target: u64) -> u64 {
     p384j_b(0xe8);
     return p384j_d32(wsub(target, p384j_pos + 4));
 }
 
-fn p384j_jmp(target: u64) -> u64 {
+@total fn p384j_jmp(target: u64) -> u64 {
     p384j_b(0xe9);
     return p384j_d32(wsub(target, p384j_pos + 4));
 }
 
-fn p384j_jcc(cc: u64, target: u64) -> u64 {
+@total fn p384j_jcc(cc: u64, target: u64) -> u64 {
     p384j_b(0x0f);
     p384j_b(0x80 | cc);
     return p384j_d32(wsub(target, p384j_pos + 4));
@@ -373,7 +373,7 @@ fn p384j_patch(at: u64) -> u64 {
 // call2 entry: rbx = &d, rsi = &a, rcx = &b from rdi = d, rsi = a | b << 16
 // (slot numbers); the body follows (its offset in p384j_body). Returns the
 // entry's address.
-fn p384j_entry() -> u64 {
+@total fn p384j_entry() -> u64 {
     let f = p384j_code + p384j_pos;
     p384j_movi(P384J_RAX, p384j_base);
     p384j_imuli(P384J_RBX, P384J_RDI, 48);
@@ -684,7 +684,7 @@ fn p384j_copy(d: u64, a: u64) -> u64 {
 }
 
 // push rbp; rbp = p384v's address. Returns the entry's address.
-fn p384j_prologue() -> u64 {
+@total fn p384j_prologue() -> u64 {
     let f = p384j_code + p384j_pos;
     p384j_push(P384J_RBP);
     p384j_movi(P384J_RBP, p384j_base);

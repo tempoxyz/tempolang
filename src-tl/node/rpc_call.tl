@@ -64,7 +64,7 @@ var rc_aeo: [u64; 64];          // outer access list elements (rq_elems reuses i
 var rc_aen: [u64; 64];
 var rc_env: u64;                // BE_SIZE: the env of the simulated block
 var rc_zero_bf: u64;            // run with base fee 0
-var rc_ty: u64;                 // synthetic tx type
+var rc_ty: TxType;                // synthetic tx type
 var rc_txb: u64;                // its encoding (mmap)
 var rc_out: u64;                // mmap RC_OUTCAP
 var rc_on: u64;
@@ -704,19 +704,19 @@ fn rc_build_tx(nonce: u64, gl: u64) -> u64 {
         return rc_build_aa(nonce, gl);
     }
     enc_init();
-    let ty = TX_LEGACY;
+    let ty = TxType.Legacy;
     if rc_has_gp == 0 && (rc_has_mf == 1 || rc_has_mp == 1) {
-        ty = TX_1559;
+        ty = TxType.Eip1559;
     } else if rc_al_n > 0 {
-        ty = TX_2930;
+        ty = TxType.Eip2930;
     }
     rc_ty = ty;
     let b = enc_list_begin();
-    if ty != TX_LEGACY {
+    if ty != TxType.Legacy {
         enc_u64(load64(imp_env + BE_CHAIN_ID));
     }
     enc_u64(nonce);
-    if ty == TX_1559 {
+    if ty == TxType.Eip1559 {
         let mf = rc_tw(10);
         rc_max_fee(mf);
         let mb = rc_tw(9);
@@ -734,7 +734,7 @@ fn rc_build_tx(nonce: u64, gl: u64) -> u64 {
     }
     rc_enc_w(rc_value);
     enc_str(rc_data, rc_dlen);
-    if ty != TX_LEGACY {
+    if ty != TxType.Legacy {
         rc_enc_al();
         enc_bool(0);
     } else {
@@ -750,9 +750,9 @@ fn rc_build_tx(nonce: u64, gl: u64) -> u64 {
 // legacy transaction of n bytes in wb into a pool slot (POOL on failure):
 // rc_txb holds [string header][type][list] for a typed tx (a block body's
 // form), the bare list for legacy.
-fn rc_dec(ty: u64, n: u64) -> u64 {
+fn rc_dec(ty: TxType, n: u64) -> u64 {
     let s = 0;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         mem_copy(rc_txb + 16, wb, n);
         s = 16;
     } else {
@@ -791,7 +791,7 @@ var rc_sig65: [u8; 72];         // the mock signature: r = s = 0, v = 27
 // caps (reth_compat.rs try_into_tx_env), calls ++ [to call], no sponsor.
 fn rc_build_aa(nonce: u64, gl: u64) -> u64 {
     enc_init();
-    rc_ty = TX_TEMPO;
+    rc_ty = TxType.Tempo;
     let b = enc_list_begin();
     enc_u64(load64(imp_env + BE_CHAIN_ID));
     let mf = rc_tw(10);
@@ -842,7 +842,7 @@ fn rc_build_aa(nonce: u64, gl: u64) -> u64 {
     rc_sig65[64] = 27;
     enc_str(bufaddr(rc_sig65), 65);
     enc_list_end(b);
-    return rc_dec(TX_TEMPO, wp);
+    return rc_dec(TxType.Tempo, wp);
 }
 
 // The nonce an AA request runs with (create_txn_env): 0 for the expiring
@@ -1267,7 +1267,7 @@ var rc_m_replay: [u8; 48] = "expiring nonce transaction already included";
 fn rc_fail_expiring() -> u64 {
     let now = load64(rc_benv + BE_TIMESTAMP);
     let maxs = 30;
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         maxs = 300;
     }
     rc_m_reset();

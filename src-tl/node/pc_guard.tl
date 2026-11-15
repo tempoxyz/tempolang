@@ -209,7 +209,7 @@ fn gd_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
         return r;
     }
     let s = np_flag;
-    if gas_tempo >= TEMPO_T2 && s == 0 {
+    if gas_tempo >= Fork.T2 && s == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
@@ -236,7 +236,7 @@ fn gd_resolve() -> u64 {
     // unregistered one InvalidClaimAddress
     let recv = gd_recv;
     hd_zero(recv, 32);
-    if gas_tempo >= TEMPO_T3 && np_is_virtual(gd_rc + 140) {
+    if gas_tempo >= Fork.T3 && np_is_virtual(gd_rc + 140) {
         r = np_reg_master(gd_rc + 140, recv + 12);
         if r == NP_OOG {
             // resolve_recipient(..).map_err(|_| invalid_claim_address()):

@@ -59,7 +59,7 @@ var s2_jit_st: u64;        // its state (xjn_st: H || K || count || shuffle)
 
 // The round constants as a table (the unrolled rounds use immediates; the
 // table is for x86_jit's driver and other readers).
-fn sha256_consts() -> u64 {
+@total fn sha256_consts() -> u64 {
     s2k[0] = 0x428a2f98; s2k[1] = 0x71374491; s2k[2] = 0xb5c0fbcf; s2k[3] = 0xe9b5dba5;
     s2k[4] = 0x3956c25b; s2k[5] = 0x59f111f1; s2k[6] = 0x923f82a4; s2k[7] = 0xab1c5ed5;
     s2k[8] = 0xd807aa98; s2k[9] = 0x12835b01; s2k[10] = 0x243185be; s2k[11] = 0x550c7dc3;
@@ -635,7 +635,7 @@ fn sha256_blocks(p: u64, n: u64) -> u64 {
 }
 
 // ct-entry
-fn sha256_init() -> u64 {
+@total fn sha256_init() -> u64 {
     if s2_ready == 0 {
         // ct-trusted: the round constants
         sha256_consts();
@@ -684,7 +684,7 @@ fn sha256_update(addr: u64, len: u64) -> u64 {
 
 // The two 32-bit halves of v, each byte-reversed.
 // ct-entry
-fn sha256_bswap2(v: u64) -> u64 {
+@total fn sha256_bswap2(v: u64) -> u64 {
     let u = ((v & 0x00ff00ff00ff00ff) << 8) | ((v >> 8) & 0x00ff00ff00ff00ff);
     return ((u & 0x0000ffff0000ffff) << 16) | ((u >> 16) & 0x0000ffff0000ffff);
 }

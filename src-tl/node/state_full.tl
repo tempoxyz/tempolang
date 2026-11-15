@@ -930,6 +930,31 @@ fn ovl_load(p: u64, n: u64) -> u64 {
     return IF_OK;
 }
 
+// exec/par_ahead.tl's long-lived workers, after replaying the committer's
+// writes over their own state: the open block kept without filing its
+// history, and the dirty marks dropped, so they never fill (a worker never
+// asks for a root, so its tries may lag its tables). 0 (the other state
+// files' stubs: 1, no workers).
+fn state_par_settle() -> u64 {
+    sf_init();
+    if st_in_block == 1 {
+        st_commit_one();
+    }
+    let i = 0;
+    while i < st_dan fuel 1099511627776 {
+        store64(load64(st_da + 8 * i) + ST_A_DIRTY, 0);
+        i = i + 1;
+    }
+    st_dan = 0;
+    i = 0;
+    while i < st_dsn fuel 1099511627776 {
+        store64(load64(st_ds + 8 * i) + ST_S_DIRTY, 0);
+        i = i + 1;
+    }
+    st_dsn = 0;
+    return 0;
+}
+
 // Stats for reports.
 @total fn sf_stats_records() -> u64 { return sf_pn; }
 @total fn sf_stats_applied() -> u64 { return sf_applied; }
