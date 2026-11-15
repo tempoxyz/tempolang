@@ -900,6 +900,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
+| `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_nap` | sched_yield(2) for the first 64 looks, then nanosleep(2) of 50 us through pax_ts |
 | `src-tl/exec/par_ahead.tl` | `pax_yield` | sched_yield(2) |
 | `src-tl/exec/par_ahead.tl` | `pax_fork` | fork(2): the child's pid, 0 in the child |

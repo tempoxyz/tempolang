@@ -411,15 +411,13 @@ fn pax_dpin(pid: u64) -> u64 {
     if pax_pin == 0 || pid == 0 || pax_free() == 0 {
         return 0;
     }
-    let d = bufaddr(pax_dm);
-    let o = bufaddr(pax_co);
     let j = 0;
     while j < 128 fuel 128 {
-        store8(d + j, load8(bufaddr(pax_cm) + j) & (255 - load8(bufaddr(pax_sm) + j)));
-        store8(o + j, load8(bufaddr(pax_cm) + j) & load8(bufaddr(pax_sm) + j));
+        pax_dm[j] = pax_cm[j] & (255 - pax_sm[j]);
+        pax_co[j] = pax_cm[j] & pax_sm[j];
         j = j + 1;
     }
-    syscall6(203, pid, 128, d, 0, 0, 0);
+    pax_affine_pid(pid, bufaddr(pax_dm));
     pax_dp = 1;
     return 0;
 }
@@ -1295,6 +1293,11 @@ fn pax_summary() -> u64 {
 
 @trusted("sched_setaffinity(2) of this process to the 128-byte mask m") fn pax_affine(m: u64) -> u64 {
     syscall6(203, 0, 128, m, 0, 0, 0);
+    return 0;
+}
+
+@trusted("sched_setaffinity(2) of process pid to the 128-byte mask m") fn pax_affine_pid(pid: u64, m: u64) -> u64 {
+    syscall6(203, pid, 128, m, 0, 0, 0);
     return 0;
 }
 
