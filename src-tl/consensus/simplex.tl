@@ -1072,7 +1072,7 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
 // when i is not in the table.
 @span(out, 32) fn sx_participant_pk(i: u64, out: u64) -> u64 {
     let np = sx_npks[sx_inst];
-    if i >= np {
+    if i >= np || i >= SX_NMAX {
         return 0;
     }
     sx_copy(out, sx_pks_m() + (sx_inst * SX_NMAX + i) * 32, 32);

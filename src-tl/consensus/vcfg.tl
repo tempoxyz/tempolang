@@ -38,12 +38,12 @@ const VC_BIG = 3074457345618258602;
 // 4 * EP_MAXSET: at most that many active indices or records
 const VC_MAXN = 256;
 
-@trusted("call into crypto/keccak.tl") fn vc_keccak(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("call into crypto/keccak.tl") @span(src, n, dst, 32) fn vc_keccak(src: u64, n: u64, dst: u64) -> u64 {
     keccak256(src, n, dst);
     return 0;
 }
 
-@trusted("node hook: defined by the node or driver") fn vc_sload_h(slot32: u64, out32: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") @span(slot32, 32, out32, 32) fn vc_sload_h(slot32: u64, out32: u64) -> u64 {
     vc_sload(slot32, out32);
     return 0;
 }

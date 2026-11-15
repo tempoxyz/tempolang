@@ -72,16 +72,20 @@ fn hc_mix(x: u64) -> u64 {
 
 // Table slot s of a table of n 6-byte slots (n * 6 + 8 bytes at base, as
 // hc_init allocates it): the low 48 bits of the 8 bytes at base + s * 6.
-@trusted("unaligned 6-byte slot load; @pre and a halting check keep the 8 bytes inside the table") @pre(s < n) fn hc_ld48(base: u64, n: u64, s: u64) -> u64 {
-    if s >= n {
+@trusted("unaligned 6-byte slot load from hc_table, which maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless the table is mapped, 6 * n + 8 <= hc_talloc and s < n, so the 8 bytes at 6 * s lie inside it") @pre(s < n) fn hc_ld48(n: u64, s: u64) -> u64 {
+    let base = hc_table;
+    let m = hc_talloc;
+    if base == 0 || m < 8 || n > (m - 8) / 6 || s >= n {
         exit(MEM_BAD);
     }
     return load64(base + s * 6) & HC_M48;
 }
 
 // Store fingerprint fp (< 2^48) into slot s, keeping the next slot's bytes.
-@trusted("unaligned 6-byte slot store; @pre and a halting check keep the 8 bytes inside the table") @pre(s < n) fn hc_st48(base: u64, n: u64, s: u64, fp: u64) -> u64 {
-    if s >= n {
+@trusted("unaligned 6-byte slot store into hc_table, which maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless the table is mapped, 6 * n + 8 <= hc_talloc and s < n, so the 8 bytes at 6 * s lie inside it") @pre(s < n) fn hc_st48(n: u64, s: u64, fp: u64) -> u64 {
+    let base = hc_table;
+    let m = hc_talloc;
+    if base == 0 || m < 8 || n > (m - 8) / 6 || s >= n {
         exit(MEM_BAD);
     }
     let a = base + s * 6;
@@ -222,7 +226,6 @@ fn hc_visit(addr: u64) -> u64 {
     }
     let lg = hc_lg;
     let n = hc_slots;
-    let tab = hc_table;
     if lg == 0 {
         rt_fatal(70);
         return 0;
@@ -232,7 +235,7 @@ fn hc_visit(addr: u64) -> u64 {
     let p = 0;
     while p < n fuel HC_SLOTMAX {
         if s < n {
-            let e = hc_ld48(tab, n, s);
+            let e = hc_ld48(n, s);
             if e == 0 {
                 empty = 1;
                 break;
@@ -264,7 +267,7 @@ fn hc_visit(addr: u64) -> u64 {
         return 0;
     }
     if s < n {
-        hc_st48(tab, n, s, fp);
+        hc_st48(n, s, fp);
     }
     mc_n = cnt + 1;
     return 1;

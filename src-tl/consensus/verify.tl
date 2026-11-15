@@ -393,26 +393,14 @@ fn cwv_hcache_clear() -> u64 {
 }
 
 @span(a, n, b, n) @pre(n <= CWV_HCL) fn cwv_memeq(a: u64, b: u64, n: u64) -> u64 {
-    let w = n / 8;
-    // the first w words of a and b (8 * w <= n)
-    let aw = cw_win(a, n, 0, w * 8);
-    let bw = cw_win(b, n, 0, w * 8);
-    let q = 0;
-    while q < w fuel 16 {
-        if mem_ld64(aw, w, q) != mem_ld64(bw, w, q) {
+    // byte by byte: the checker cannot carry a scaled word window (n / 8
+    // words) from cw_win to mem_ld64, and n is at most CWV_HCL
+    let i = 0;
+    while i < n fuel CWV_HCL {
+        if mem_ld8(a, n, i) != mem_ld8(b, n, i) {
             return 0;
         }
-        q = q + 1;
-    }
-    let r = 0;
-    while r < 8 fuel 8 {
-        let i = 8 * w + r;
-        if i < n {
-            if mem_ld8(a, n, i) != mem_ld8(b, n, i) {
-                return 0;
-            }
-        }
-        r = r + 1;
+        i = i + 1;
     }
     return 1;
 }

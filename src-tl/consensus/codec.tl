@@ -44,6 +44,10 @@ var cw_err: u64;
 // Which decoded slices are whole: bit 0 cw_payload (32 bytes), bit 1 cw_vsig
 // and bit 2 cw_ssig (48 bytes each).
 var cw_sok: u64;
+// The buffer cw_begin was given (its @span(buf, len)): every pointer the
+// getters below return is checked to lie inside it.
+var cw_base: u64;
+var cw_blen: u64;
 
 // No buffer offset reaches 2^62: the guards below on it halt (rt_fatal 70).
 const CW_BIG = 4611686018427387904;
@@ -64,10 +68,11 @@ fn cw_init() -> u64 {
     return 0;
 }
 
-// buf + p for an offset p <= cw_end (buf on the impossible p > cw_end).
-fn cw_addr(buf: u64, p: u64) -> u64 {
+// buf + p for an offset p <= cw_end of the buffer cw_begin was given (halts
+// on another buffer or p > cw_end).
+priv fn cw_addr(buf: u64, p: u64) -> u64 {
     let e = cw_end;
-    if p <= e {
+    if buf == cw_base && p <= e {
         return mem_at(buf, e, p);
     }
     rt_fatal(70);
@@ -138,7 +143,7 @@ fn cw_take(n: u64) -> u64 {
     return 0;
 }
 
-@span(buf, n) fn cw_read_round(buf: u64, n: u64) -> u64 {
+@span(buf, n) priv fn cw_read_round(buf: u64, n: u64) -> u64 {
     cw_round = cw_addr(buf, cw_pos);
     let p0 = cw_pos;
     cw_epoch = cw_uint_s(buf, n, 64);
@@ -147,7 +152,7 @@ fn cw_take(n: u64) -> u64 {
     return 0;
 }
 
-@span(buf, n) fn cw_read_proposal(buf: u64, n: u64) -> u64 {
+@span(buf, n) priv fn cw_read_proposal(buf: u64, n: u64) -> u64 {
     let p0 = cw_pos;
     cw_read_round(buf, n);
     cw_parent = cw_uint_s(buf, n, 64);
@@ -161,7 +166,7 @@ fn cw_take(n: u64) -> u64 {
     return 0;
 }
 
-fn cw_read_sigs(buf: u64) -> u64 {
+priv fn cw_read_sigs(buf: u64) -> u64 {
     cw_vsig = cw_addr(buf, cw_pos);
     cw_sok = cw_sok & 1;
     if cw_take(48) == 1 {
@@ -176,6 +181,8 @@ fn cw_read_sigs(buf: u64) -> u64 {
 
 @span(buf, len) fn cw_begin(buf: u64, len: u64) -> u64 {
     cw_init();
+    cw_base = buf;
+    cw_blen = len;
     cw_pos = 0;
     cw_end = len;
     cw_err = 0;
@@ -250,40 +257,51 @@ var cw_clen: u64;
 // The decoded slices as spans. Each decoder (cw_decode_vote, cw_decode_cert)
 // takes its buffer with @span(buf, len) and cw_end = len; cw_addr and
 // cw_since keep every slice inside [buf, buf + cw_pos) with cw_pos <= cw_end.
-@trusted("cw_payload is cw_zero (64 bytes) or the 32 bytes cw_take(32) checked inside the decoded buffer; cw_sok bit 0 says it is whole, halts otherwise") @span(return, 32) fn cw_payload_s() -> u64 {
-    if (cw_sok & 1) == 0 || cw_payload == 0 {
+// 1 when [p, p + n) lies inside the buffer cw_begin was given.
+priv fn cw_inbuf(p: u64, n: u64) -> u64 {
+    let b = cw_base;
+    let m = cw_blen;
+    if b != 0 && p >= b && n <= m && p - b <= m - n {
+        return 1;
+    }
+    return 0;
+}
+
+@trusted("cw_payload is cw_zero (64 bytes) or the 32 bytes cw_take(32) checked inside the decoded buffer; cw_sok bit 0 says it is whole; halts unless it is cw_zero or inside the cw_begin buffer (cw_inbuf)") @span(return, 32) fn cw_payload_s() -> u64 {
+    let p = cw_payload;
+    if (cw_sok & 1) == 0 || p == 0 || (p != cw_zero && cw_inbuf(p, 32) == 0) {
         rt_fatal(70);
         return 0;
     }
     return cw_payload;
 }
 
-@trusted("cw_vsig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 1 is set; halts otherwise") @span(return, 48) fn cw_vsig_s() -> u64 {
-    if (cw_sok & 2) == 0 {
+@trusted("cw_vsig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 1 is set; halts unless it is inside the cw_begin buffer (cw_inbuf)") @span(return, 48) fn cw_vsig_s() -> u64 {
+    if (cw_sok & 2) == 0 || cw_inbuf(cw_vsig, 48) == 0 {
         rt_fatal(70);
         return 0;
     }
     return cw_vsig;
 }
 
-@trusted("cw_ssig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 2 is set; halts otherwise") @span(return, 48) fn cw_ssig_s() -> u64 {
-    if (cw_sok & 4) == 0 {
+@trusted("cw_ssig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 2 is set; halts unless it is inside the cw_begin buffer (cw_inbuf)") @span(return, 48) fn cw_ssig_s() -> u64 {
+    if (cw_sok & 4) == 0 || cw_inbuf(cw_ssig, 48) == 0 {
         rt_fatal(70);
         return 0;
     }
     return cw_ssig;
 }
 
-@trusted("cw_msg and cw_msglen are set together to bytes [p0, cw_pos) of the decoded buffer (cw_addr, cw_since); halts unless n is cw_msglen") @span(return, n) fn cw_msg_of(n: u64) -> u64 {
-    if n != cw_msglen {
+@trusted("cw_msg and cw_msglen are set together to bytes [p0, cw_pos) of the decoded buffer (cw_addr, cw_since); halts unless n is cw_msglen and the bytes are inside the cw_begin buffer (cw_inbuf)") @span(return, n) fn cw_msg_of(n: u64) -> u64 {
+    if n != cw_msglen || cw_inbuf(cw_msg, n) == 0 {
         rt_fatal(70);
         return 0;
     }
     return cw_msg;
 }
 
-@trusted("cw_round and cw_roundlen are set together to bytes [p0, cw_pos) of the decoded buffer (cw_addr, cw_since); halts unless n is cw_roundlen") @span(return, n) fn cw_round_of(n: u64) -> u64 {
-    if n != cw_roundlen {
+@trusted("cw_round and cw_roundlen are set together to bytes [p0, cw_pos) of the decoded buffer (cw_addr, cw_since); halts unless n is cw_roundlen and the bytes are inside the cw_begin buffer (cw_inbuf)") @span(return, n) fn cw_round_of(n: u64) -> u64 {
+    if n != cw_roundlen || cw_inbuf(cw_round, n) == 0 {
         rt_fatal(70);
         return 0;
     }

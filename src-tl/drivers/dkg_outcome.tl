@@ -169,7 +169,9 @@ fn vc_sload(slot32: u64, out32: u64) -> u64 {
 fn od_round(e: u64, last: u64, skip_d: u64, maxlogs: u64) -> u64 {
     ep_outcome(od_cur, od_curn);
     let ocn = ep_o_cn;
-    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
+    let opn172 = ep_o_playersn;
+    let onn172 = ep_o_nextn;
+    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn172), opn172, ep_o_nplayers, ep_onextw(onn172), onn172, ep_o_nnext, 1);
     oc_begin();
     let i = 0;
     while i < od_nl fuel 65536 {
