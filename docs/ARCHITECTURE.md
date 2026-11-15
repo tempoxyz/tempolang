@@ -48,10 +48,11 @@ document until it has them.
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
-| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,879 of 243,302 (6.5%, from 5,438, 2.3%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,879 of 243,302 (6.5%, from 5,438, 2.3%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | [ea41f7d](https://github.com/tempoxyz/tempolang/commit/ea41f7d) | CI on that commit: core job, `scripts/meter.sh --check` |
+| The DKG checked by default (consensus/dkg.tl, outcome.tl) | consensus 5,163 of 5,412 lines (95.4%, from 3,710, 72.7%), no `@legacy;` file left in src-tl/consensus; src-tl 19,826 of 245,977 (8.1%, from 18,373, 7.5%) | [#365](https://github.com/tempoxyz/tempolang/pull/365) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check`; tests dkg_outcome, epoch_dkg, cons_fuzz, sx_validator |
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
 | forks.tl checks (fork-boundary state changes) | src-tl/exec 3,343 of 18,108 lines checked (18.5%, from 3,183, 17.6%), 736 `@trusted` (4.1%); forks.tl reaches the embedder's state calls through `@trusted` forwarders and stores bytes through span.tl's bounded accessors | [#355](https://github.com/tempoxyz/tempolang/pull/355) | [0a73d7bf69](https://github.com/tempoxyz/tempolang/commit/0a73d7bf69cbf4aebc16e4d4f5b262693336f1c9) | Hand: scripts/meter.sh; drivers 558/0; SPF build ok |
-| logs.tl, precompile.tl, pc_modexp.tl, tx.tl and trace.tl check | src-tl/exec 5,536 of 18,708 lines checked (29.6%, from 3,343, 18.5%), 848 `@trusted` (4.5%); log records, receipt RLP and the logs hash, the precompile dispatch, modexp and the transaction path (tx_run, tz_apply, EIP-7702 authorizations) and the tracer's frame, step, log and account tables go through span.tl's bounded accessors by offset (mappings below 2^47 in `@range` globals); rt_mmap and the crypto and precompile back ends (sha256, ripemd160, bn254, blake2f, ecrecover, KZG, BLS12-381, P256) and the evm.tl, tempo.tl and fee-hook calls tx.tl makes sit behind small `@trusted` forwarders | ct_exec/r8 | (next docs change) | Hand: scripts/meter.sh --check; blocktest, canary, tempotest and statetest builds; pctest pc_modexp_check 309/309, pc_check 597/597, pc_p256 132/132, pc_kzg 149/149; pctest before/after byte-identical on 1,590 random precompile inputs; blocktest smoke 76/0, mutants 1394/1394 (outputs byte-identical to main); tempotest 227/0, output identical to main; rpc_trace_edge (575 requests, 575/575 with Rust) and rpc_trace_call answers byte-identical to main; SPF 342/342; tests/node/check0 3 builds, 0 violations |
+| logs.tl, precompile.tl, pc_modexp.tl, tx.tl and trace.tl check | src-tl/exec 5,536 of 18,708 lines checked (29.6%, from 3,343, 18.5%), 848 `@trusted` (4.5%); log records, receipt RLP and the logs hash, the precompile dispatch, modexp and the transaction path (tx_run, tz_apply, EIP-7702 authorizations) and the tracer's frame, step, log and account tables go through span.tl's bounded accessors by offset (mappings below 2^47 in `@range` globals); rt_mmap and the crypto and precompile back ends (sha256, ripemd160, bn254, blake2f, ecrecover, KZG, BLS12-381, P256) and the evm.tl, tempo.tl and fee-hook calls tx.tl makes sit behind small `@trusted` forwarders | [#360](https://github.com/tempoxyz/tempolang/pull/360) | [716a361976](https://github.com/tempoxyz/tempolang/commit/716a361976a7cc782a66f87385fc3311946077a6) | Hand: scripts/meter.sh --check; blocktest, canary, tempotest and statetest builds; pctest pc_modexp_check 309/309, pc_check 597/597, pc_p256 132/132, pc_kzg 149/149; pctest before/after byte-identical on 1,590 random precompile inputs; blocktest smoke 76/0, mutants 1394/1394 (outputs byte-identical to main); tempotest 227/0, output identical to main; rpc_trace_edge (575 requests, 575/575 with Rust) and rpc_trace_call answers byte-identical to main; SPF 342/342; tests/node/check0 3 builds, 0 violations |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -610,14 +611,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 6.5% of src-tl function lines.
+Ratchet: checked >= 8.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 18,989 | 7.7% |
-| `@trusted` | 2,150 | 0.9% |
-| legacy, unchecked (`@legacy;` files) | 224,677 | 91.4% |
-| total | 245,816 | |
+| checked (by default or `@total`) | 19,826 | 8.1% |
+| `@trusted` | 2,195 | 0.9% |
+| legacy, unchecked (`@legacy;` files) | 223,956 | 91.0% |
+| total | 245,977 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -678,11 +679,10 @@ functions whose every trap site the checker proves and whose callees are
 all checked, in both the follower and the validator builds (from 0).
 
 Consensus and the protocol models are checked by default: src-tl/consensus/
-3,694 of 5,081 function lines (72.7%, from 0) and src-tl/proto/ 5,990 of
-6,029 (99.4%, from 0), with 204 and 39 lines `@trusted`. Every file there
-but consensus/dkg.tl and outcome.tl (which calls dkg.tl; its functions are
-proven, the calls into dkg.tl keep the marker) has no `@legacy;` marker:
-codec, sign, vcfg, certs, verify (vote batches too), epoch, simplex,
+5,163 of 5,412 function lines (95.4%, from 0) and src-tl/proto/ 5,990 of
+6,029 (99.4%, from 0), with 249 and 39 lines `@trusted`. Every file there
+has no `@legacy;` marker: codec, sign, vcfg, certs, verify (vote batches
+too), epoch, dkg, outcome, simplex,
 hooks_stub and the fixtures, the model checker (mc.tl, mc_hc.tl) and every
 protocol model with its DST and oracle (drivers/proto_ext_dst.tl too).
 How: `@range` on tables and counters, `@pre` on internal helpers, globals
@@ -710,10 +710,25 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/cw_elect_fixtures.tl` | `cwe_load` | fixture file read: raw file I/O in sys_read_file |
 | `src-tl/consensus/cw_fixtures.tl` | `cwf_load` | fixture file read: raw file I/O in sys_read_file |
 | `src-tl/consensus/devnet_fixtures.tl` | `dvf_load` | fixture file read: raw file I/O in sys_read_file |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_new` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_commit` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_resume` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_fork` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_summarize` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_sign_ns` | call into crypto (ed25519) |
+| `src-tl/consensus/dkg.tl` | `dkx_verify_ns` | call into crypto (ed25519) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_from_u64` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_mul` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_add` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_to_mont` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_from_mont` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_lagrange0` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fdatasync` | fdatasync(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
 | `src-tl/consensus/epoch.tl` | `ep_sha256` | call into crypto (sha256) |
 | `src-tl/consensus/hooks_stub.tl` | `hs_rv_want` | node hook: the resolver fetch request |
+| `src-tl/consensus/outcome.tl` | `ocx_g2_set_inf` | call into crypto (bls12381) |
 | `src-tl/consensus/simplex.tl` | `sx_sha256` | call into crypto/sha256.tl |
 | `src-tl/consensus/simplex.tl` | `sx_node_verify` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_certify` | node hook: defined by the node or driver |
