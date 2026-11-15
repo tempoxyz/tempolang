@@ -1,0 +1,12 @@
+# lane cadence2 (agent 116, bet A round 2) — HANDOFF (lane dropped; the master thread's own lane takes over)
+branches:
+ - perf/pipelined-build @ 745ce1c = PR #285 (open). Contains #285 + 4c543f1 (child on own TL_PAR workers) + 94b11ef (pr_fx_est: parent keeps children's work estimates) merged with main through #301 + build-validator comment strip + leader-aware spec cut. tlnet ok on f5008a1 (pre-cut) and 745ce1c (cut). CI: on f5008a1 all completed jobs green, oracle/node in progress when 745ce1c was pushed; not merged (needs K from cadence-1 + numbers in ARCHITECTURE per PR body).
+ - cadence2 (this branch) = 745ce1c + merge of origin/main e5ff68d (#303, auto-merged val_glue.tl, no conflicts) + this NOTES. Build ok; tlnet on the merged tree was interrupted (not verified).
+what changed/why:
+ - validator all.tl was 4,216,406 B > tlc MAX_SRC 4,194,304 (main alone 4,184,861: 9 KB headroom). scripts/node-devnet/build-validator.sh empties whole-line // comments (-770 KB, line numbers kept). Any lane growing the validator will hit this on main too.
+ - vg_other_leads/vg_spec_cut (val_glue.tl): no spec fork for a view whose known leader is another validator; a child still building is killed once that's known. Stats: " spec other leader N"; tlnet prints it (0-3/slot on idle tlnet: the seed for v+1 is rarely known before the spec starts; under load with 300 ms builds more cuts expected).
+findings (code reading) on the round-2 items:
+ - (1) spec fork already starts at own propose (node_propose -> vg_spec_want) and at verify-ok of others' blocks, before notarization; simplex calls node_verify as soon as bytes+parent are there (sx_try_notarize retries pending each pass), so "fork at arrival" saves nothing unless the child overlaps N's execution (needs speculative state: build N+1 selection on N-1 state + N's txs, or execute N without its state root).
+ - (2) preclassify at idle + per-sender nonce lanes + heap merge already exist (pr_preclassify, pr_lstep); remaining sel cost is pr_try's per-tx fee/key state checks at the parent (unmeasured).
+ - (3) TL_PAR in verify exists (#286 imp_px_*), and mempool-cached senders for verify of others' blocks already exist (voter.tl vt_mempool_hints, "senders from mempool" stat). So item 3 = config (TL_PAR=8, TL_PAR_MIN) only.
+next: tlnet on cadence2 merged tree; pick K from cadence-1; ARCHITECTURE numbers; merge #285; cadence-2 box job (12k/16k/20k, LOADER=blast from origin/loader c114a21 — not on main yet), template ~/lanes/boxq/cadence-1.md.
