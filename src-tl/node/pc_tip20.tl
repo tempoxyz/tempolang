@@ -493,6 +493,8 @@ fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_tip20_core_S_balance {
         px_fee = 2;
         px_dval(np_lg_tok, k, v);
+    } else if s == tlg_tip20_core_S_total_supply && np_lg_mw == 1 {
+        px_fee = 2;
     }
     let vb = np_lg_b + 32;
     w_to_be(vb, 0, v);
@@ -565,7 +567,12 @@ fn np_lg_transfer(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
 
 // _mint's checks and writes from T8 after validate_mint: total_supply (ts,
 // loaded by validate_mint) seeds the cache; the module checks the overflow,
-// loads supply_cap, writes total_supply and credits to.
+// loads supply_cap, writes total_supply and credits to. total_supply is a
+// capped delta window (exec/tempo.tl px_ucheck): only added to here, its
+// checks against the supply cap the module read.
+var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window)
+var np_tsk: [u8; 32];    // the total_supply slot (pre-T8 mint's window)
+
 fn np_lg_mint(tok: u64, to20: u64, amount: u64, ts: u64) -> u64 {
     px_fee_amt(amount);
     np_lg_init(tok);
@@ -574,7 +581,20 @@ fn np_lg_mint(tok: u64, to20: u64, amount: u64, ts: u64) -> u64 {
     np_lg_seed(tlg_tip20_core_S_total_supply, a, ts);
     np_lg_addr(a, to20);
     w_copy(a + 32, amount);
+    np_lg_mw = 1;
     let e = tlg_tip20_core_mint(a);
+    np_lg_mw = 0;
+    let k = np_lg_b;
+    np_slot(k, T20_TOTAL);
+    let ci = 0;
+    while ci < NP_LG_N && np_lg_c[ci] != tlg_tip20_core_S_supply_cap + 1 fuel 4 {
+        ci = ci + 1;
+    }
+    if e == 0 && np_lg_err == NP_OK && ci < NP_LG_N {
+        px_ucheck(tok, k, ts, amount, np_lg_row(ci) + 32);
+    } else {
+        px_ufail(tok, k);
+    }
     if np_lg_err != NP_OK {
         return np_lg_err;
     }
@@ -709,7 +729,10 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     let k = np_tb(13);
     let v = np_tb(14);
     np_slot(k, T20_TOTAL);
+    let pf = px_fee;
+    px_fee = 2;                  // a capped delta window (np_lg_mint, below before T8)
     r = np_sload(tok, k, v);
+    px_fee = pf;
     if r != NP_OK {
         return r;
     }
@@ -758,32 +781,42 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
             return r;
         }
     } else {
+    let tk = bufaddr(np_tsk);
+    np_slot(tk, T20_TOTAL);
     let ns = np_tw(6);
     w_add(ns, ts, amount);
     if w_lt(ns, ts) {
+        px_ufail(tok, tk);
         return np_t20_ovf();
     }
     let cv = np_tb(15);
     np_slot(k, T20_CAP);
     r = np_sload(tok, k, cv);
     if r != NP_OK {
+        px_ufail(tok, tk);
         return r;
     }
     let cw = np_tw(7);
     w_from_be(cw, cv, 0, 32);
     if w_gt(ns, cw) {
+        px_ufail(tok, tk);
         return np_rev(E_SUPPLY_CAP);
     }
     r = np_t20_rewards_mint(tok, mto, amount);
     if r != NP_OK {
+        px_ufail(tok, tk);
         return r;
     }
     np_slot(k, T20_TOTAL);
     w_to_be(v, 0, ns);
+    px_fee = 2;
     r = np_sstore(tok, k, v);
+    px_fee = pf;
     if r != NP_OK {
+        px_ufail(tok, tk);
         return r;
     }
+    px_ucheck(tok, tk, ts, amount, cw);
     r = np_t20_credit(tok, mto, amount);
     if r != NP_OK {
         return r;
