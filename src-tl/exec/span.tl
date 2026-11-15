@@ -8,7 +8,7 @@
 
 const SPAN_BAD = 70;
 
-@trusted("raw arena load; @pre and a halting check keep i inside the span") @span(base, n) @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {
+@trusted("raw arena load; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -16,7 +16,7 @@ const SPAN_BAD = 70;
     return load64(base + i * 8);
 }
 
-@trusted("raw arena store; @pre and a halting check keep i inside the span") @span(base, n) @pre(i < n) fn span_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@trusted("raw arena store; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn span_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -44,4 +44,39 @@ const SPAN_BAD = 70;
 
 @trusted("arena_alloc halts when the arena is full") @span(return, n) fn ex_alloc(n: u64) -> u64 {
     return arena_alloc(n);
+}
+
+// d[0..n] = s[0..n], 8 bytes at a time then the tail, front to back (the
+// ranges do not overlap, or d < s).
+@span(d, n, s, n) @pre(n <= 8589934592) fn ex_copy_s(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1073741824 {
+        if n - i < 8 {
+            break;
+        }
+        store64(d + i, load64(s + i));
+        i = i + 8;
+    }
+    while i < n fuel 8589934592 {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// a[0..n] = 0, 8 bytes at a time then the tail.
+@span(a, n) @pre(n <= 8589934592) fn ex_zero_s(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1073741824 {
+        if n - i < 8 {
+            break;
+        }
+        store64(a + i, 0);
+        i = i + 8;
+    }
+    while i < n fuel 8589934592 {
+        store8(a + i, 0);
+        i = i + 1;
+    }
+    return 0;
 }

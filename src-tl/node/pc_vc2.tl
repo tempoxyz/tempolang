@@ -140,7 +140,7 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
     return 0;
 }
 
-@total @pre(k <= 38) fn v2_w(k: u64) -> u64 {
+@trusted("word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 38) fn v2_w(k: u64) -> u64 {
     return v2_b + 32 * k;
 }
 
@@ -151,7 +151,7 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
 // ---- slots ---------------------------------------------------------------
 
 // Base slot of validators[i]: keccak(pad(1)) + 6 i.
-fn v2_rec_base(i: u64, out32: u64) -> u64 {
+@total fn v2_rec_base(i: u64, out32: u64) -> u64 {
     let k = v2_w(0);
     let d = v2_w(1);
     np_u64_32(k, 1);
@@ -160,7 +160,7 @@ fn v2_rec_base(i: u64, out32: u64) -> u64 {
 }
 
 // Slot of active_indices element i into out32 (byte offset 8 (i % 4)).
-fn v2_ai_slot(i: u64, out32: u64) -> u64 {
+@total fn v2_ai_slot(i: u64, out32: u64) -> u64 {
     let k = v2_w(0);
     let d = v2_w(1);
     np_u64_32(k, 6);
@@ -247,9 +247,13 @@ fn v2_put_packed(s32: u64, off: u64, nb: u64, val: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    if off > 24 || nb > 8 {
+        return np_uns(122);     // unreachable: callers pass off <= 24, nb <= 8
+    }
     let i = 0;
     while i < nb fuel 32 {
-        store8(v + off + nb - 1 - i, (val >> (8 * i)) & 255);
+        let j = nb - i;                 // i < nb: j >= 1
+        store8(v + off + j - 1, (val >> (8 * i)) & 255);
         i = i + 1;
     }
     return np_sstore(v2_a, s32, v);
@@ -537,10 +541,11 @@ fn v2_rev_parse(sel: u64, p: u64, l: u64, m: u64) -> u64 {
         return np_uns(144);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata
     }
     np_rev(sel);
-    np_u64_32(np_out + 4, 64);
+    let npo1 = np_o();
+    np_u64_32(npo1 + 4, 64);
     let at = 4 + 64;
     at = at + vc_put_str(at, p, l);
-    np_u64_32(np_out + 36, at - 4);
+    np_u64_32(npo1 + 36, at - 4);
     if m == V2_M_IPPORT {
         at = at + vc_put_str(at, v2_txb + 81, 39);
     } else if m == V2_M_IP {
@@ -799,7 +804,7 @@ fn v2_d_strs(nh: u64, oi: u64, oe: u64, ip: u64, il: u64, ep: u64, el: u64) -> u
 // The loaded record as an ABI Validator tuple at np_out + at; returns the
 // bytes written.
 fn v2_put_val(at: u64) -> u64 {
-    let d = np_out + at;
+    let d = np_o() + at;
     hd_copy(d, v2_pk, 32);
     hd_zero(d + 32, 12);
     hd_copy(d + 44, v2_ad, 20);
@@ -843,11 +848,11 @@ fn v2_append() -> u64 {
         let al = np_pid;
         let s = v2_w(25);
         v2_ai_slot(al, s);
-        r = v2_put_packed(s, v2_ai_off(al), 8, count + 1);
+        r = v2_put_packed(s, v2_ai_off(al), 8, wadd(count, 1));     // count < 2^32
         if r != NP_OK {
             return r;
         }
-        r = v2_set_len(6, al + 1);
+        r = v2_set_len(6, wadd(al, 1));     // al < 2^32
         if r != NP_OK {
             return r;
         }
@@ -868,15 +873,15 @@ fn v2_append() -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_set_len(1, len + 1);
+    r = v2_set_len(1, wadd(len, 1));        // len < 2^32
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(v2_pk, 32, 3, count + 1);
+    r = v2_map_put(v2_pk, 32, 3, wadd(count, 1));
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(v2_ad, 20, 2, count + 1);
+    r = v2_map_put(v2_ad, 20, 2, wadd(count, 1));
     if r != NP_OK {
         return r;
     }
@@ -1474,7 +1479,7 @@ fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(na, 20, 2, idx + 1);
+    r = v2_map_put(na, 20, 2, wadd(idx, 1));     // idx < count (v2_get_active)
     if r != NP_OK {
         return r;
     }
@@ -1656,8 +1661,9 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
         if 64 + 32 * cnt > NP_OUTCAP {
             return np_uns(148);                 // unreachable: 524k active validators cost more gas than exists
         }
-        np_u64_32(np_out, 32);
-        np_u64_32(np_out + 32, cnt);
+        let npo1 = np_o();
+        np_u64_32(npo1, 32);
+        np_u64_32(npo1 + 32, cnt);
         let at = 64 + 32 * cnt;
         let i = 0;
         while i < cnt fuel 4294967296 {
@@ -1677,7 +1683,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
             if at + 256 + 64 + v2_inl + v2_egl + 64 > NP_OUTCAP {
                 return np_uns(148);             // unreachable: 16 MiB of records read costs over 1G gas
             }
-            np_u64_32(np_out + 64 + 32 * i, at - 64);
+            np_u64_32(np_o() + 64 + 32 * i, at - 64);
             at = at + v2_put_val(at);
             i = i + 1;
         }

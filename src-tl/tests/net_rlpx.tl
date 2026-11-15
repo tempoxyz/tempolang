@@ -191,12 +191,12 @@ fn tr_rlpx() -> u64 {
             store8(msg + i, (i * 7 + sz) & 255);
             i = i + 1;
         }
-        let fln = rx_seal(ia, msg, sz, fr);
-        if fln != 32 + rx_body_len(sz) || rx_open_hdr(rb, fr) != sz || rx_open_body(rb, fr + 32, sz) != 0 || tr_eq(fr + 32, msg, sz) == 0 {
+        let fln = rx_seal(ia, msg, sz, fr, 32 + rx_body_len(sz));
+        if fln != 32 + rx_body_len(sz) || rx_open_hdr(rb, fr) != sz || rx_open_body(rb, fr + 32, sz, rx_body_len(sz)) != 0 || tr_eq(fr + 32, msg, sz) == 0 {
             ok = 0;
         }
-        rx_seal(rb, msg, sz, fr);
-        if rx_open_hdr(ia, fr) != sz || rx_open_body(ia, fr + 32, sz) != 0 || tr_eq(fr + 32, msg, sz) == 0 {
+        rx_seal(rb, msg, sz, fr, 32 + rx_body_len(sz));
+        if rx_open_hdr(ia, fr) != sz || rx_open_body(ia, fr + 32, sz, rx_body_len(sz)) != 0 || tr_eq(fr + 32, msg, sz) == 0 {
             ok = 0;
         }
         if sz < 40 {
@@ -207,7 +207,7 @@ fn tr_rlpx() -> u64 {
     }
     tr_check(ok, 22);
     // a tampered header MAC, then (fresh pair) a tampered body
-    rx_seal(ia, msg, 20, fr);
+    rx_seal(ia, msg, 20, fr, 32 + rx_body_len(20));
     store8(fr + 20, load8(fr + 20) ^ 128);
     tr_check(rx_open_hdr(rb, fr) == U64_ALL, 23);
     let ia2 = rx_new(ka, pb);
@@ -218,16 +218,16 @@ fn tr_rlpx() -> u64 {
     rx_read_auth(rb2, ia2 + RX_AUTH, an);
     kn = rx_ack(rb2, rnd, 100);
     rx_read_ack(ia2, rb2 + RX_ACK, kn);
-    rx_seal(ia2, msg, 40, fr);
+    rx_seal(ia2, msg, 40, fr, 32 + rx_body_len(40));
     store8(fr + 40, load8(fr + 40) ^ 1);
-    tr_check(rx_open_hdr(rb2, fr) == 40 && rx_open_body(rb2, fr + 32, 40) == U64_ALL, 24);
+    tr_check(rx_open_hdr(rb2, fr) == 40 && rx_open_body(rb2, fr + 32, 40, rx_body_len(40)) == U64_ALL, 24);
     // ECIES: round trip with shared data, then wrong shared data and key
     let ct = arena_alloc(512);
     let pt = arena_alloc(512);
-    let en = ei_encrypt(pb, msg, 300, rnd + 200, 5, rnd, ct);
-    tr_check(en == 300 + EI_OVER && ei_decrypt(kb, ct, en, rnd + 200, 5, pt) == 300 && tr_eq(pt, msg, 300), 25);
-    tr_check(ei_decrypt(kb, ct, en, rnd + 201, 5, pt) == U64_ALL, 26);
-    tr_check(ei_decrypt(ka, ct, en, rnd + 200, 5, pt) == U64_ALL, 27);
+    let en = ei_encrypt(pb, msg, 300, rnd + 200, 5, rnd, ct, 300 + EI_OVER);
+    tr_check(en == 300 + EI_OVER && ei_decrypt(kb, ct, en, rnd + 200, 5, pt, 300) == 300 && tr_eq(pt, msg, 300), 25);
+    tr_check(ei_decrypt(kb, ct, en, rnd + 201, 5, pt, 300) == U64_ALL, 26);
+    tr_check(ei_decrypt(ka, ct, en, rnd + 200, 5, pt, 300) == U64_ALL, 27);
     return 0;
 }
 
@@ -300,7 +300,7 @@ fn tr_snappy() -> u64 {
     let src = arena_alloc(20000);
     let enc = arena_alloc(sn_max(20000));
     let dec = arena_alloc(20000);
-    tr_check(sn_encode(src, 0, enc) == 1 && load8(enc) == 0, 114);
+    tr_check(sn_encode(src, 0, enc, sn_max(0)) == 1 && load8(enc) == 0, 114);
     let ok = 1;
     let kind = 0;
     while kind < 4 fuel 4 {
@@ -323,7 +323,7 @@ fn tr_snappy() -> u64 {
         }
         let n = 1;
         while n <= 20000 fuel 64 {
-            let m = sn_encode(src, n, enc);
+            let m = sn_encode(src, n, enc, sn_max(n));
             if m > sn_max(n) || sn_len(enc, m) != n || sn_decode(enc, m, dec, 20000) != n || tr_eq(dec, src, n) == 0 {
                 ok = 0;
             }

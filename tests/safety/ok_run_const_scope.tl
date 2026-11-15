@@ -1,8 +1,5 @@
-// A @run function may pass a const syscall number (getpid, 39) after a
-// block that shadowed the const with a let has closed, and before a later
-// let shadows it: tl0's lets are block-scoped and sequential, so both uses
-// name the const. The checker once treated any let of the name anywhere in
-// the function as a shadow and rejected this with 61.
+// A @run function may pass a const syscall number (getpid, 39) between
+// blocks whose lets bind other names: a let may not name a const (117).
 // Runs: exit 7.
 var acc: u64;
 const KN = 39;
@@ -10,15 +7,15 @@ const KN = 39;
 @run fn tick(a: u64) -> u64 {
     acc = 0;
     if a > 3 {
-        let KN = 12;
+        let kn = 12;
         if a > 5 {
-            acc = KN;
+            acc = kn;
         }
     }
     acc = acc ^ syscall6(KN, 0, 0, 0, 0, 0, 0);
     while acc > 0 fuel 1 {
-        let KN = 5;
-        acc = KN;
+        let kn = 5;
+        acc = kn;
         break;
     }
     acc = acc ^ syscall6(KN, 0, 0, 0, 0, 0, 0);

@@ -72,7 +72,7 @@ fn ei_pub(k: u64, out: u64) -> u64 {
     return ei_mul(k, 0, out);
 }
 
-fn ei_ecdh(k: u64, p: u64, out: u64) -> u64 {
+@span(out, 32) fn ei_ecdh(k: u64, p: u64, out: u64) -> u64 {
     let xy = bufaddr(ei_xy);
     if ei_mul(k, p, xy) == 0 {
         return 0;
@@ -101,34 +101,56 @@ fn ei_kdf() -> u64 {
     return 0;
 }
 
-fn ei_encrypt(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64) -> u64 {
+// ln bytes from (s, sn) to (d, dn); halts unless ln fits both spans (the
+// callers size them so), so the loop's k < dn and k < sn never end it early.
+@span(d, dn, s, sn) fn ei_cp(d: u64, dn: u64, s: u64, sn: u64, ln: u64) -> u64 {
+    if ln > dn || ln > sn || ln > EI_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let k = 0;
+    while k < ln && k < dn && k < sn fuel 1099511627776 {
+        mem_st8(d, dn, k, mem_ld8(s, sn, k) & 255);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// out maps on >= n + EI_OVER bytes: 0x04, the ephemeral key, the IV, the
+// ciphertext, the tag; halts if it is shorter.
+@span(msg, n, rnd, 48, out, on) fn ei_encrypt(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64, on: u64) -> u64 {
     if n > EI_MAX {
         // the old copy loop ran out of fuel (trapped)
         rt_fatal(70);
         return 0;
     }
-    let on = n + EI_OVER;
+    let need = n + EI_OVER;
+    if need > on {
+        rt_fatal(70);
+        return 0;
+    }
+    return ei_encrypt_s(p, msg, n, s2, s2n, rnd, out, need);
+}
+
+@span(msg, n, rnd, 48, out, on) fn ei_encrypt_s(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64, on: u64) -> u64 {
+    if on < EI_OVER || n > on - EI_OVER {
+        // ei_encrypt passes n + EI_OVER
+        rt_fatal(70);
+        return 0;
+    }
     mem_st8(out, on, 0, 4);
     if ei_pub(rnd, mem_at(out, on, 1)) == 0 {
         return 0;
     }
-    if ei_ecdh(rnd, p, bufaddr(ei_z)) == 0 {
+    if ei_ecdh(rnd, p, ei_z) == 0 {
         return 0;
     }
     ei_kdf();
     let iv = mem_at(rnd, 48, 32);
     let ivo = mem_at(out, on, 65);
-    let i = 0;
-    while i < 16 fuel 16 {
-        mem_st8(ivo, 16, i, mem_ld8(iv, 16, i) & 255);
-        i = i + 1;
-    }
+    ei_cp(out + 65, on - 65, rnd + 32, 48 - 32, 16);
     let co = mem_at(out, on, 81);
-    i = 0;
-    while i < n fuel 1099511627776 {
-        mem_st8(co, n, i, mem_ld8(msg, n, i) & 255);
-        i = i + 1;
-    }
+    ei_cp(out + 81, on - 81, msg, n, n);
     let cx = ei_ctx(iv);
     ei_ctr(cx, co, n);
     ei_mac(ivo, 16 + n, s2, s2n);
@@ -137,27 +159,52 @@ fn ei_encrypt(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64) -
         rt_fatal(70);
         return 0;
     }
-    let to = mem_at(out, on, tp);
-    i = 0;
-    while i < 32 fuel 32 {
-        mem_st8(to, 32, i, ei_tag[i]);
-        i = i + 1;
-    }
+    ei_cp(out + tp, on - tp, ei_tag, 32, 32);
     return on;
 }
 
-fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64) -> u64 {
+// in maps n bytes; out maps on >= n - EI_OVER bytes (the plaintext); halts
+// if it is shorter.
+@span(in, n, out, on) fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64, on: u64) -> u64 {
     if n < EI_OVER {
         return U64_ALL;
+    }
+    let m = n - EI_OVER;
+    if m > on {
+        rt_fatal(70);
+        return 0;
+    }
+    return ei_decrypt_s(k, in, n, s2, s2n, out, m);
+}
+
+// 0 when the 32 bytes at t equal ei_tag.
+@span(t, tn) fn ei_tagdiff(t: u64, tn: u64) -> u64 {
+    if tn < 32 {
+        rt_fatal(70);
+        return 0;
+    }
+    let d = 0;
+    let i = 0;
+    while i < 32 fuel 32 {
+        d = d | (ei_tag[i] ^ mem_ld8(t, tn, i));
+        i = i + 1;
+    }
+    return d;
+}
+
+@span(in, n, out, m) fn ei_decrypt_s(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64, m: u64) -> u64 {
+    if n < EI_OVER || m > n - EI_OVER {
+        // ei_decrypt passes n - EI_OVER
+        rt_fatal(70);
+        return 0;
     }
     if mem_ld8(in, n, 0) != 4 {
         return U64_ALL;
     }
-    if ei_ecdh(k, mem_at(in, n, 1), bufaddr(ei_z)) == 0 {
+    if ei_ecdh(k, mem_at(in, n, 1), ei_z) == 0 {
         return U64_ALL;
     }
     ei_kdf();
-    let m = n - EI_OVER;
     let ivi = mem_at(in, n, 65);
     ei_mac(ivi, 16 + m, s2, s2n);
     let tp = 81 + m;
@@ -165,14 +212,7 @@ fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let ti = mem_at(in, n, tp);
-    let d = 0;
-    let i = 0;
-    while i < 32 fuel 32 {
-        d = d | (ei_tag[i] ^ mem_ld8(ti, 32, i));
-        i = i + 1;
-    }
-    if d != 0 {
+    if ei_tagdiff(in + tp, n - tp) != 0 {
         return U64_ALL;
     }
     if m > EI_MAX {
@@ -180,12 +220,7 @@ fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let ci = mem_at(in, n, 81);
-    i = 0;
-    while i < m fuel 1099511627776 {
-        mem_st8(out, m, i, mem_ld8(ci, m, i) & 255);
-        i = i + 1;
-    }
+    ei_cp(out, m, in + 81, n - 81, m);
     let cx = ei_ctx(ivi);
     ei_ctr(cx, out, m);
     return m;

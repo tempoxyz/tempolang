@@ -445,17 +445,8 @@ var sx_rs_cnt: u64;      // 1024 words
     return a;
 }
 
-@trusted("raw byte copy: callers pass an n-byte source and destination") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i + 8 <= n fuel 1073741824 {
-        store64(d + i, load64(s + i));
-        i = i + 8;
-    }
-    while i < n fuel 8 {
-        store8(d + i, load8(s + i));
-        i = i + 1;
-    }
-    return 0;
+@trusted("passes its n-byte destination and source") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
+    return ex_copy_s(d, s, n);
 }
 
 // ---- accounts ----

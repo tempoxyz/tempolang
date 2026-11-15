@@ -13,11 +13,11 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$out" ] || { echo "tlc.sh: no -o" >&2; exit 2; }
 tl0c=${TL0C:-$root/seed/tlc}
-for f in $files; do cat "$f"; printf '\n'; done | "$tl0c" build0 > "$out.tmp.$$" || { rm -f "$out.tmp.$$"; echo "tlc.sh: $tl0c rejected$files" >&2; exit 1; }
+for f in $files; do cat "$f"; printf '\n\034'; done | "$tl0c" build0 > "$out.tmp.$$" || { rm -f "$out.tmp.$$"; echo "tlc.sh: $tl0c rejected$files" >&2; exit 1; }
 chmod +x "$out.tmp.$$"
 mv "$out.tmp.$$" "$out"
 # TL_SYMS=1: also OUT.syms, the functions' addresses (tlc build0 syms) for
 # scripts/prof.sh
 if [ "${TL_SYMS:-}" = 1 ]; then
-  for f in $files; do cat "$f"; printf '\n'; done | "$tl0c" build0 syms > "$out.syms"
+  for f in $files; do cat "$f"; printf '\n\034'; done | "$tl0c" build0 syms > "$out.syms"
 fi

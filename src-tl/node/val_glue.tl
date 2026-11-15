@@ -249,39 +249,39 @@ fn vg_puts(s: u64) -> u64 {
         }
     }
     vg_last_stat = now;
-    na_eputs(bufaddr(vg_m_node));
-    na_eputs(bufaddr(vg_m_tip));
+    na_eputs(bufaddr(vg_m_node), 16);
+    na_eputs(bufaddr(vg_m_tip), 8);
     na_enum(vt_tip_num);
-    na_eputs(bufaddr(vg_m_ver));
+    na_eputs(bufaddr(vg_m_ver), 32);
     na_enum(vg_ver_ok);
     na_eput(47);
     na_enum(vg_ver_bad);
     na_eput(47);
     na_enum(vg_ver_pend);
-    na_eputs(bufaddr(vg_m_prop));
+    na_eputs(bufaddr(vg_m_prop), 32);
     na_enum(vg_prop_ok);
     na_eput(47);
     na_enum(vg_prop_fail);
     na_eput(47);
     na_enum(vg_prop_wait);
-    na_eputs(bufaddr(vg_m_fin));
+    na_eputs(bufaddr(vg_m_fin), 32);
     na_enum(vg_fin_ok);
     na_eput(47);
     na_enum(vg_fin_pend);
     na_eput(47);
     na_enum(vg_fin_bad);
-    na_eputs(bufaddr(vg_m_blk));
+    na_eputs(bufaddr(vg_m_blk), 32);
     na_enum(vt_n_final);
-    na_eputs(bufaddr(vg_m_back));
+    na_eputs(bufaddr(vg_m_back), 16);
     na_enum(vg_back);
-    na_eputs(bufaddr(vg_m_code));
+    na_eputs(bufaddr(vg_m_code), 16);
     na_enum(vt_last_code);
-    na_eputs(bufaddr(vg_m_slots));
+    na_eputs(bufaddr(vg_m_slots), 32);
     na_enum(vt_n_full);
     na_eput(47);
     na_enum(vt_n_evict);
     if (vg_n_gout | vg_n_gin) != 0 {
-        na_eputs(bufaddr(vg_m_gos));
+        na_eputs(bufaddr(vg_m_gos), 32);
         na_enum(vg_n_gout);
         na_eput(47);
         na_enum(vg_n_gin);
@@ -291,7 +291,7 @@ fn vg_puts(s: u64) -> u64 {
     vg_in_stats();
     vg_pool_stats();
     if (vg_n_st_sent | vg_n_st_in) != 0 {
-        na_eputs(bufaddr(vg_m_st));
+        na_eputs(bufaddr(vg_m_st), 48);
         na_enum(vg_n_st_sent);
         na_eput(47);
         na_enum(vg_n_st_in);
@@ -307,13 +307,13 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vg_n_st_hit);
         na_eput(47);
         na_enum(vg_n_st_ms);
-        na_eputs(bufaddr(vg_m_st2));
+        na_eputs(bufaddr(vg_m_st2), 24);
         na_enum(vg_n_st_carry);
         na_eput(47);
         na_enum(vg_n_st_add);
     }
     if dw_on == 1 {
-        na_eputs(bufaddr(vg_m_dw));
+        na_eputs(bufaddr(vg_m_dw), 64);
         na_enum(dw_n_live);
         na_eput(47);
         na_enum(dw_n_lived);
@@ -327,7 +327,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(dw_n_dfail);
         na_eput(47);
         na_enum(dw_n_rate);
-        na_eputs(bufaddr(vg_m_dw2));
+        na_eputs(bufaddr(vg_m_dw2), 48);
         na_enum(dw_n_aout);
         na_eput(47);
         na_enum(dw_n_ain);
@@ -341,7 +341,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(dw_n_served);
     }
     if mp_on == 1 {
-        na_eputs(bufaddr(vg_m_mp));
+        na_eputs(bufaddr(vg_m_mp), 56);
         na_enum(mp_live);
         na_eput(47);
         na_enum(mp_n_in);
@@ -357,7 +357,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(mp_n_full);
         na_eput(47);
         na_enum(mp_n_refuse);
-        na_eputs(bufaddr(vg_m_bt));
+        na_eputs(bufaddr(vg_m_bt), 80);
         na_enum(vt_n_prop_tx);
         na_eput(47);
         na_enum(vt_n_prop_txblk);
@@ -379,7 +379,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_build_ms_max);
         na_eput(47);
         na_enum(vt_n_build_basefee);
-        na_eputs(bufaddr(vg_m_pre));
+        na_eputs(bufaddr(vg_m_pre), 80);
         na_enum(vt_n_preclass);
         na_eput(47);
         na_enum(vt_n_mphint);
@@ -389,7 +389,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_n_sel_cap);
         na_eput(47);
         na_enum(vt_n_sel_slow);
-        na_eputs(bufaddr(vg_m_rws));
+        na_eputs(bufaddr(vg_m_rws), 48);
         na_enum(vt_n_rcw_post);
         na_eput(47);
         na_enum(vt_n_rcw_hit);
@@ -397,23 +397,23 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_n_rcw_full);
         na_eput(47);
         na_enum(vt_n_sel_wait);
-        na_eputs(bufaddr(vg_m_cc));
+        na_eputs(bufaddr(vg_m_cc), 16);
         na_enum(vt_n_sel_cc);
-        na_eputs(bufaddr(vg_m_sp));
+        na_eputs(bufaddr(vg_m_sp), 24);
         na_enum(vt_n_spec_built);
         na_eput('/');
         na_enum(vt_n_spec_used);
-        na_eputs(bufaddr(vg_m_fk));
+        na_eputs(bufaddr(vg_m_fk), 32);
         na_enum(vt_n_spec_forks);
         na_eput('/');
         na_enum(vt_n_spec_waits);
         na_eput('/');
         na_enum(vt_n_spec_lost);
-        na_eputs(bufaddr(vg_m_skip));
+        na_eputs(bufaddr(vg_m_skip), 32);
         na_enum(vg_n_sp_skip);
     }
     if imp_px_w != 0 {
-        na_eputs(bufaddr(vg_m_px));
+        na_eputs(bufaddr(vg_m_px), 32);
         na_enum(imp_px_blocks);
         na_eput('/');
         na_enum(imp_px_rep);
@@ -714,7 +714,7 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
     vg_anchored = 1;
     // epoch 0's identity, from the genesis outcome
     if ep_hdr(raw, n) == 1 && ep_h_xn != 0 {
-        nfin_learn(ep_h_x, ep_h_xn);
+        nfin_learn(ep_hx(ep_h_xn), ep_h_xn);
     }
     mem_copy(gen, vt_tip, 32);
     // block 0 for the devp2p peers (node_dw_block)
@@ -1508,7 +1508,7 @@ var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim 
     if vr_on == 0 || pl_ready == 0 {
         return 0;
     }
-    na_eputs(bufaddr(vg_m_pool));
+    na_eputs(bufaddr(vg_m_pool), 56);
     na_enum(wadd(pl_cn[2], pl_cn[3]));
     na_eput(47);
     na_enum(wadd(pl_cn[4], pl_cn[5]));
@@ -1533,7 +1533,7 @@ var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim 
     if (vg_n_iq_in | vg_n_gbout | vr_n_req) == 0 {
         return 0;
     }
-    na_eputs(bufaddr(vg_m_in));
+    na_eputs(bufaddr(vg_m_in), 128);
     na_enum(vg_iq_n);
     na_eput(47);
     na_enum(vg_iq_hi);
@@ -1576,7 +1576,7 @@ var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim 
     // node/val_rpc.tl's front workers: " rpcw <workers>/<calls admitted
     // from their rings>/<with their sender>/<ms vr_poll and vr_poll_until
     // spent, front workers or not>"
-    na_eputs(bufaddr(vg_m_rpcw));
+    na_eputs(bufaddr(vg_m_rpcw), 8);
     na_enum(vr_fr_n);
     na_eput(47);
     na_enum(vr_n_fr);
@@ -1919,7 +1919,7 @@ var vg_gen_h: [u8; 32];
     if vg_dwb == 0 {
         vg_dwb = nd_alloc(VG_DWB);
     }
-    if bs_read(e, vg_dwb) != 1 {
+    if bs_read(e, vg_dwb, VG_DWB) != 1 {
         return 0;
     }
     dw_gp = vg_dwb + BS_HDR + bs_cl;
@@ -2611,17 +2611,17 @@ fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
     if h == ep_last(ep_of(h)) {
         vg_bd_keep(ep_of(h), d, ep_h_x, ep_h_xn);
         // the next epoch's identity, for the snapshot (node_stop)
-        nfin_learn(ep_h_x, ep_h_xn);
+        nfin_learn(ep_hx(ep_h_xn), ep_h_xn);
         return 0;
     }
     vg_ep_init();
-    vg_n_kept = vg_n_kept + oc_keep(h, ep_h_x, ep_h_xn);
+    vg_n_kept = vg_n_kept + oc_keep(h, ep_hx(ep_h_xn), ep_h_xn);
     // a log of the round the voter runs, committed after it entered the
     // epoch (the node commits catch-up blocks itself, not through the
     // voter's block path): the round needs it now (a reveal for a round we
     // missed); node_logs only feeds what was held at entry
     if dk_on == 1 && ep_of(h) == dk_epoch {
-        vg_n_fed = vg_n_fed + dk_on_log(ep_h_x, ep_h_xn);
+        vg_n_fed = vg_n_fed + dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
     }
     if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_h_x, vd_mypk, 32) == 1 {
         vg_mylog_fin = dk_epoch + 1;
@@ -2680,7 +2680,7 @@ fn vg_store_replay() -> u64 {
     while 1 == 1 fuel 4294967296 {
         let h = vt_tip_num + 1;
         let e = bs_by_height(h);
-        if e == U64_ALL || bs_read(e, buf) == 0 {
+        if e == U64_ALL || bs_read(e, buf, BS_HDR + BS_CMAX + BS_BMAX) == 0 {
             break;
         }
         let b = buf + BS_HDR + bs_cl;
@@ -2845,7 +2845,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
     while i < n fuel VT_DEPTH {
         let c = vt_chain[i];
         if ep_hdr(vt_raw[c], vt_len[c]) == 1 && ep_h_xn > 0 && ep_of(ep_h_num) == e && ep_h_num < h {
-            oc_add(ep_h_x, ep_h_xn);
+            oc_add(ep_hx(ep_h_xn), ep_h_xn);
         }
         i = i + 1;
     }

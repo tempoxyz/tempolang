@@ -141,8 +141,8 @@ fn nfin_init() -> u64 {
 
 // UInt length then n strictly increasing 32-byte keys at cw_pos of buf;
 // returns n (cw_err set on any violation).
-fn nfin_set_keys(buf: u64, lo: u64) -> u64 {
-    let n = cw_uint(buf, 32);
+@span(buf, bn) fn nfin_set_keys(buf: u64, bn: u64, lo: u64) -> u64 {
+    let n = cw_uint_s(buf, bn, 32);
     if cw_err != 0 || n < lo || n > NFIN_MAXSET {
         cw_err = 1;
         return 0;
@@ -162,11 +162,11 @@ fn nfin_set_keys(buf: u64, lo: u64) -> u64 {
     return n;
 }
 
-fn nfin_outcome(a: u64, n: u64) -> u64 {
+@span(a, n) fn nfin_outcome(a: u64, n: u64) -> u64 {
     cw_pos = 0;
     cw_end = n;
     cw_err = 0;
-    nfin_o_epoch = cw_uint(a, 64);
+    nfin_o_epoch = cw_uint_s(a, n, 64);
     if cw_take(32) == 0 || cw_err != 0 {
         return 0;
     }
@@ -185,7 +185,7 @@ fn nfin_outcome(a: u64, n: u64) -> u64 {
         return 0;
     }
     nfin_o_total = t;
-    let c = cw_uint(a, 32);
+    let c = cw_uint_s(a, n, 32);
     if cw_err != 0 || c == 0 || c > NFIN_MAXSET {
         return 0;
     }
@@ -194,10 +194,10 @@ fn nfin_outcome(a: u64, n: u64) -> u64 {
     if cw_take(96 * c) == 0 {
         return 0;
     }
-    nfin_set_keys(a, 1);
-    nfin_o_players = nfin_set_keys(a, 1);
-    nfin_set_keys(a, 0);
-    nfin_set_keys(a, 1);
+    nfin_set_keys(a, n, 1);
+    nfin_o_players = nfin_set_keys(a, n, 1);
+    nfin_set_keys(a, n, 0);
+    nfin_set_keys(a, n, 1);
     if cw_err != 0 || cw_pos + 1 != n {
         return 0;
     }
@@ -237,7 +237,7 @@ fn nfin_set(epoch: u64, id: u64) -> u64 {
     return 0;
 }
 
-fn nfin_learn(a: u64, n: u64) -> u64 {
+@span(a, n) fn nfin_learn(a: u64, n: u64) -> u64 {
     if nfin_outcome(a, n) == 0 {
         return 0;
     }

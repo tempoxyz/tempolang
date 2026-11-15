@@ -15,7 +15,7 @@
 //   (consensus/codec.tl decodes the rest).
 // Varints are canonical LEB128 (commonware_codec::varint: no trailing zero
 // byte, no bits past the type).
-//   pp_data(out, ch, msg, n) -> length          pp_ping(out) -> 1
+//   pp_data_s(out, on, ch, msg, n) -> length; pp_ping(out) -> 1
 //   pp_decode(buf, n, max) -> 1 ok / 0 malformed; pp_kind (0 data, 1 ping),
 //     pp_ch, pp_off (payload offset in buf), pp_len
 //   pp_mux(buf, n) -> 1 ok; pp_sub (the subchannel), pp_off, pp_len
@@ -28,59 +28,89 @@ var pp_sub: u64;
 var pp_pos: u64;
 var pp_err: u64;
 
-// Writes v at out (at most 10 bytes): its length.
-fn pp_put_varint(out: u64, v: u64) -> u64 {
+// Writes v at out, a span of on bytes (at most 10 bytes): its length.
+@span(out, on) fn pp_vput(out: u64, on: u64, v: u64) -> u64 {
     let k = 0;
     let x = v;
     // nine 7-bit groups leave x below 2: k < 9 never ends the loop early
     while k < 9 && x >= 128 fuel 10 {
-        mem_st8(out, 10, k, (x & 127) | 128);
+        if k >= on {
+            rt_fatal(70);
+            return 0;
+        }
+        mem_st8(out, on, k, (x & 127) | 128);
         x = x >> 7;
         k = k + 1;
     }
     if k < 10 && x < 128 {
-        mem_st8(out, 10, k, x);
+        if k >= on {
+            rt_fatal(70);
+            return 0;
+        }
+        mem_st8(out, on, k, x);
         return k + 1;
     }
     rt_fatal(70);
     return 0;
 }
 
-fn pp_data(out: u64, ch: u64, msg: u64, n: u64) -> u64 {
-    if n > 4294967296 {
+// Writes v at out (at most 10 bytes): its length.
+@span(out, 10) fn pp_put_varint(out: u64, v: u64) -> u64 {
+    return pp_vput(out, 10, v);
+}
+
+// The n bytes at s into the dn bytes at d (halts when they do not fit).
+@span(d, dn, s, n) fn pp_cpy(d: u64, dn: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < dn fuel 4294967296 {
+        mem_st8(d, dn, i, mem_ld8(s, n, i) & 255);
+        i = i + 1;
+    }
+    if i < n {
+        // the frame does not fit in d
+        rt_fatal(70);
+    }
+    return 0;
+}
+
+// A data frame of the n bytes at msg on channel ch into out, a span of on bytes (halts when the frame does not fit).
+@span(out, on, msg, n) fn pp_data_s(out: u64, on: u64, ch: u64, msg: u64, n: u64) -> u64 {
+    if n > 4294967296 || on == 0 {
         // the copy's fuel ran out
         rt_fatal(70);
         return 0;
     }
-    mem_st8(out, 1, 0, 0);
-    let k1 = pp_put_varint(mem_at(out, 1, 1), ch);
-    if k1 > 10 {
+    mem_st8(out, on, 0, 0);
+    let k1 = pp_vput(out + 1, on - 1, ch);
+    if k1 > 10 || k1 >= on {
         rt_fatal(70);
         return 0;
     }
     let k = 1 + k1;
-    let k2 = pp_put_varint(mem_at(out, 32, k), n);
+    let k2 = 0;
+    if k <= on {
+        k2 = pp_vput(out + k, on - k, n);
+    }
     if k2 > 10 {
         rt_fatal(70);
         return 0;
     }
-    k = k + k2;
-    let dst = mem_at(out, 32, k);
-    let i = 0;
-    while i < n fuel 4294967296 {
-        mem_st8(dst, n, i, mem_ld8(msg, n, i) & 255);
-        i = i + 1;
+    let kk = k + k2;
+    if kk > on {
+        rt_fatal(70);
+        return 0;
     }
-    return k + n;
+    pp_cpy(out + kk, on - kk, msg, n);
+    return kk + n;
 }
 
-fn pp_ping(out: u64) -> u64 {
+@span(out, 1) fn pp_ping(out: u64) -> u64 {
     mem_st8(out, 1, 0, 1);
     return 1;
 }
 
 // Canonical varint of at most bits bits at buf[pp_pos..n]; pp_err = 1 when bad.
-@pre(bits <= 64) fn pp_varint(buf: u64, n: u64, bits: u64) -> u64 {
+@span(buf, n) @pre(bits <= 64) fn pp_varint(buf: u64, n: u64, bits: u64) -> u64 {
     pp_err = 1;
     let v = 0;
     let shift = 0;
@@ -116,7 +146,7 @@ fn pp_ping(out: u64) -> u64 {
     return 0;
 }
 
-fn pp_decode(buf: u64, n: u64, max: u64) -> u64 {
+@span(buf, n) fn pp_decode(buf: u64, n: u64, max: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -149,7 +179,7 @@ fn pp_decode(buf: u64, n: u64, max: u64) -> u64 {
     return 1;
 }
 
-fn pp_mux(buf: u64, n: u64) -> u64 {
+@span(buf, n) fn pp_mux(buf: u64, n: u64) -> u64 {
     pp_pos = 0;
     let s = pp_varint(buf, n, 64);
     if pp_err != 0 {

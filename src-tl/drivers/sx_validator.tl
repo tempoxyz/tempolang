@@ -243,6 +243,7 @@ var vd_nxt_dig: u64;
 var vd_bound: u64;
 var vd_t: u64;
 var vd_poly: u64;
+var vd_pcn: u64;
 var vd_hasshare: u64;
 var vd_pmap: [u64; 16];
 @capacity(NP_MAX, drop) var vd_npeer: u64;
@@ -284,7 +285,7 @@ const VD_DCAP = 1048576;
 var vd_dbuf: u64;
 
 fn vd_die(code: u64) -> u64 {
-    na_eputs(bufaddr(vd_m_die));
+    na_eputs(bufaddr(vd_m_die), 32);
     na_enum(code);
     na_eput(10);
     na_eflush();
@@ -294,7 +295,7 @@ fn vd_die(code: u64) -> u64 {
 
 // The n bytes at a as lowercase hex on stdout (n at most 2^20: halts beyond,
 // where the old loop ran out of fuel).
-@total fn vd_puthex(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn vd_puthex(a: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(70);
         return 0;
@@ -349,6 +350,21 @@ var sb_num: [u64; VD_NB];
 var sb_dig: u64;
 var sb_parent: u64;
 var sb_prop: u64;
+
+// The block-table mappings vd_init makes (their only assignments, sizes fixed).
+const VD_SBN = 2048;   // 32 * VD_NB
+@trusted("sb_dig is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_digp() -> u64 {
+    if sb_dig == 0 { rt_fatal(70); return 0; }
+    return sb_dig;
+}
+@trusted("sb_parent is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_parentp() -> u64 {
+    if sb_parent == 0 { rt_fatal(70); return 0; }
+    return sb_parent;
+}
+@trusted("sb_prop is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_propp() -> u64 {
+    if sb_prop == 0 { rt_fatal(70); return 0; }
+    return sb_prop;
+}
 var sb_next: u64;
 
 // Parse block bytes into cache entry e; 1 ok.
@@ -413,10 +429,10 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-@total fn sb_find(d: u64) -> u64 {
+@total @span(d, 32) fn sb_find(d: u64) -> u64 {
     let e = 0;
     while e < VD_NB fuel VD_NB {
-        if sb_len[e] != 0 && ns_eq(mem_at(sb_dig, 32 * VD_NB, 32 * e), d, 32) == 1 {
+        if sb_len[e] != 0 && ns_eq(cw_win(sb_digp(), VD_SBN, 32 * e, 32), d, 32) == 1 {
             return e;
         }
         e = e + 1;
@@ -1456,6 +1472,29 @@ var vd_auth_dig: u64;
 var vd_auth: u64;
 var vd_chase_ep: u64;
 
+// The 32-byte mappings vd_init makes (their only assignments).
+const VD_CDN = 128;   // 32 * VD_NC
+@trusted("vd_cand_dig is 0 or the VD_NC * 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_CDN) fn vd_cdigp() -> u64 {
+    if vd_cand_dig == 0 { rt_fatal(70); return 0; }
+    return vd_cand_dig;
+}
+@trusted("vd_share is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_sharep() -> u64 {
+    if vd_share == 0 { rt_fatal(70); return 0; }
+    return vd_share;
+}
+@trusted("vd_bound is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_boundp() -> u64 {
+    if vd_bound == 0 { rt_fatal(70); return 0; }
+    return vd_bound;
+}
+@trusted("vd_chase is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_chasep() -> u64 {
+    if vd_chase == 0 { rt_fatal(70); return 0; }
+    return vd_chase;
+}
+@trusted("vd_bdd is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_bddp() -> u64 {
+    if vd_bdd == 0 { rt_fatal(70); return 0; }
+    return vd_bdd;
+}
+
 @total fn vd_auth_find(ep: u64) -> u64 {
     let a = ep % VD_NA;
     if vd_auth_n[a] != 0 && vd_auth_ep[a] == ep {
@@ -1464,10 +1503,10 @@ var vd_chase_ep: u64;
     return U64_ALL;
 }
 
-@total fn vd_cand_find(d: u64) -> u64 {
+@total @span(d, 32) fn vd_cand_find(d: u64) -> u64 {
     let c = 0;
     while c < VD_NC fuel VD_NC {
-        if vd_cand_n[c] != 0 && ep_eq(vd_cand_dig + 32 * c, d, 32) == 1 {
+        if vd_cand_n[c] != 0 && ep_eq(cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), d, 32) == 1 {
             return c;
         }
         c = c + 1;
@@ -1517,7 +1556,7 @@ fn vd_block_epoch(e: u64, now: u64, b: u64, n: u64) -> u64 {
 
 // A block at the epoch's last height: a boundary candidate when its extra
 // data is the next epoch's outcome.
-fn vd_cand_add(dig: u64, x: u64, xn: u64) -> u64 {
+@span(dig, 32) fn vd_cand_add(dig: u64, x: u64, xn: u64) -> u64 {
     if xn == 0 || xn > VD_OCAP || vd_cand_find(dig) != U64_ALL {
         return 0;
     }
@@ -1527,7 +1566,7 @@ fn vd_cand_add(dig: u64, x: u64, xn: u64) -> u64 {
     let c = vd_cand_next % VD_NC;
     vd_cand_next = vd_cand_next + 1;
     ep_cpy(vd_cand + VD_OCAP * c, x, xn);
-    ep_cpy(vd_cand_dig + 32 * c, dig, 32);
+    ep_cpy(cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), dig, 32);
     vd_cand_n[c] = xn;
     return 1;
 }
@@ -1544,8 +1583,8 @@ fn vd_walk_step(b: u64, n: u64) -> u64 {
     let last = ep_last(vd_epoch);
     if h == last {
         vd_chase_on = 0;
-        vd_cand_add(vd_chase, x, xn);
-        vd_cand_auth = vd_cand_find(vd_chase);
+        vd_cand_add(vd_chasep(), x, xn);
+        vd_cand_auth = vd_cand_find(vd_chasep());
         return 0;
     }
     if h < last {
@@ -1607,7 +1646,7 @@ fn vd_cert_later(now: u64) -> u64 {
     // the boundaries; the voter follows it (vd_epoch_tick)
     if node_sync_later(vd_epoch, cw_epoch, now) == 1 {
         if vd_sy_later == 0 {
-            na_eputs(bufaddr(vd_m_later));
+            na_eputs(bufaddr(vd_m_later), 64);
             na_enum(vd_epoch);
             na_eput(32);
             na_enum(cw_epoch);
@@ -1621,7 +1660,7 @@ fn vd_cert_later(now: u64) -> u64 {
     vd_chase_on = 1;
     vd_chase_ep = cw_epoch;
     ep_cpy(vd_chase, cw_payload, 32);
-    na_eputs(bufaddr(vd_m_chase));
+    na_eputs(bufaddr(vd_m_chase), 64);
     na_eput(10);
     na_eflush();
     vd_walk(now);
@@ -1633,7 +1672,7 @@ fn vd_cert_later(now: u64) -> u64 {
     put(' ');
     put_num(vd_epoch);
     put(' ');
-    vd_puthex(vd_bound, 32);
+    vd_puthex(vd_boundp(), 32);
     put(' ');
     if vd_hasshare == 1 {
         put('s');
@@ -1667,7 +1706,7 @@ fn vd_rescan_logs(epoch: u64) -> u64 {
     while s < RV_NS fuel RV_NS {
         if rv_slen[s] != 0 && ep_hdr(rv_sbuf + RV_BMAX * s, rv_slen[s]) == 1 {
             if ep_h_xn > 0 && ep_of(ep_h_num) == epoch && ep_h_num < ep_last(epoch) {
-                dk_on_log(ep_h_x, ep_h_xn);
+                dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
             }
         }
         s = s + 1;
@@ -1680,19 +1719,19 @@ fn vd_rescan_logs(epoch: u64) -> u64 {
 
 // The epoch that ends: its counters, on stdout.
 fn vd_put_epoch_end() -> u64 {
-    na_eputs(bufaddr(vd_m_ep));
+    na_eputs(bufaddr(vd_m_ep), 8);
     na_enum(vd_epoch);
-    na_eputs(bufaddr(vd_m_epf));
+    na_eputs(bufaddr(vd_m_epf), 8);
     na_enum(vd_fin - vd_ep_fin);
-    na_eputs(bufaddr(vd_m_epm));
+    na_eputs(bufaddr(vd_m_epm), 8);
     na_enum(vd_fin_mine - vd_ep_mine);
-    na_eputs(bufaddr(vd_m_eps));
+    na_eputs(bufaddr(vd_m_eps), 8);
     na_enum(vd_sent[0] - vd_ep_sent[0]);
     na_eput(47);
     na_enum(vd_sent[1] - vd_ep_sent[1]);
     na_eput(47);
     na_enum(vd_sent[2] - vd_ep_sent[2]);
-    na_eputs(bufaddr(vd_m_epd));
+    na_eputs(bufaddr(vd_m_epd), 64);
     na_enum(dk_n_deal);
     na_eput(47);
     na_enum(dk_n_ack);
@@ -1708,7 +1747,7 @@ fn vd_put_epoch_end() -> u64 {
     na_enum(dk_n_rev);
     na_eput(47);
     na_enum(dk_n_used_rev);
-    na_eputs(bufaddr(vd_m_dacks));
+    na_eputs(bufaddr(vd_m_dacks), 16);
     na_enum(dk_n_dacks);
     na_eput(10);
     na_eflush();
@@ -1737,10 +1776,10 @@ fn vd_put_epoch_end() -> u64 {
 // Add the keys of the set encoding at s (count n) that the peer set lacks,
 // up to NP_MAX peers; removed validators stay (their votes map to no
 // signer in vd_enter and are dropped).
-fn vd_track(s: u64, n: u64) -> u64 {
+@span(s, sn) fn vd_track(s: u64, sn: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel 16 {
-        let key = ep_set_key(s, k);
+        let key = ep_set_key(s, sn, k);
         let i = 0;
         let have = 0;
         while i < vd_npeer fuel 16 {
@@ -1758,7 +1797,7 @@ fn vd_track(s: u64, n: u64) -> u64 {
             }
             vd_npeer = vd_npeer + 1;
             np_grow(vd_npeer);
-            na_eputs(bufaddr(vd_m_track));
+            na_eputs(bufaddr(vd_m_track), 32);
             na_enum(vd_npeer - 1);
             na_eput(10);
             na_eflush();
@@ -1772,6 +1811,16 @@ fn vd_track(s: u64, n: u64) -> u64 {
 // certificate assembly, the DKG round, a fresh voter instance and its
 // journal. restoring = 1 at start-up (the passive start rules apply), 0 at
 // a boundary (vote from view 1 when we hold a share).
+// vd_poly as the n-byte span ep_outcome checked: vd_poly / vd_pcn are
+// ep_o_coef / ep_o_cn, copied together in vd_enter (their only assignment).
+@trusted("vd_poly / vd_pcn are ep_coef's ep_o_coef / ep_o_cn copied together in vd_enter (their only assignment), inside the outcome vd_cur keeps mapped for the epoch; halts unless n is vd_pcn and nonzero") @span(return, n) fn vd_poly_of(n: u64) -> u64 {
+    if n != vd_pcn || n == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return vd_poly;
+}
+
 fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64 {
     if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_nplayers > NP_MAX {
         vd_die(30);
@@ -1779,8 +1828,8 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     // a reshare that adds validators: its players and the next round's
     // join the peer set (commonware tracks both), so they are accepted
     // and dealt to
-    vd_track(ep_o_players, ep_o_nplayers);
-    vd_track(ep_o_next, ep_o_nnext);
+    vd_track(ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
+    vd_track(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext);
     // the peers track this epoch's players and next players now: dial at
     // once whatever backoff an earlier refused or failed dial left, so a
     // next player a reshare adds reaches every dealer in the round's
@@ -1795,12 +1844,14 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     node_floor(epoch);
     ep_cpy(vd_bound, bound, 32);
     vd_poly = ep_o_coef;
+    vd_pcn = ep_o_cn;
     vd_t = ep_o_t;
     vd_ident = vd_poly;
     let n = ep_o_nplayers;
     vd_n = n;
-    let pset = ep_o_players;
-    vd_me = ep_set_find(pset, n, vd_mypk);
+    let pn = ep_o_playersn;
+    let pset = ep_oplayersw(pn);
+    vd_me = ep_set_find(pset, pn, n, vd_mypk);
     // removed by a reshare: neither a player nor a next player of this
     // epoch after being a player (the others stop tracking our key; we
     // hold no share and have nothing to deal). It keeps following as an
@@ -1808,13 +1859,13 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_gone = 0;
     if vd_me != U64_ALL {
         vd_was_player = 1;
-    } else if vd_was_player == 1 && ep_set_find(ep_o_next, ep_o_nnext, vd_mypk) == U64_ALL {
+    } else if vd_was_player == 1 && ep_set_find(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, vd_mypk) == U64_ALL {
         vd_gone = 1;
         vd_alone_t = now;
         vd_alone_p = vd_fin + vd_sync_ok;
-        na_eputs(bufaddr(vd_m_left));
+        na_eputs(bufaddr(vd_m_left), 64);
         na_enum(epoch);
-        na_eputs(bufaddr(vd_m_left2));
+        na_eputs(bufaddr(vd_m_left2), 32);
         na_eput(10);
         na_eflush();
     }
@@ -1822,18 +1873,19 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     while i < 16 fuel 16 {
         vd_pmap[i] = U64_ALL;
         if i < vd_npeer {
-            vd_pmap[i] = ep_set_find(pset, n, vd_keys + 32 * i);
+            vd_pmap[i] = ep_set_find(pset, pn, n, vd_keys + 32 * i);
         }
         vd_faulty[i] = 0;
         i = i + 1;
     }
     // the DKG round of this epoch (dealers = its players)
-    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly, vd_t, pset, n, ep_o_next, ep_o_nnext, 1);
+    let vcn = vd_pcn;
+    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, pn, n, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
     vd_rescan_logs(epoch);
     if ep_outcome(vd_cur, vd_curn) != 1 {
         vd_die(30);
     }
-    cws_poly(vd_poly, vd_t);
+    cws_poly(vd_poly_of(vcn), vcn, vd_t);
     cws_have_sk = 0;
     vd_hasshare = 0;
     // members' share keys are computed when a vote of theirs is first
@@ -1860,7 +1912,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
             cws_have_sk = 0;
         }
     }
-    cct_init(vd_ident, vd_t, epoch);
+    cct_init(cw_win(vd_poly_of(vcn), vcn, 0, 96), vd_t, epoch);
     let me = vd_me;
     if me == U64_ALL {
         me = n;
@@ -1875,7 +1927,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
         spi = spi + 1;
     }
     sx_elector(0, SX_EL_V1);
-    sx_participants(0, pset + 1, n);
+    sx_participants(0, pset + 1, n * 32);
     sx_now[0] = now;
     sx_deadline[0] = now + vd_tmo;
     ep_cpy(vd_lastfd, bound, 32);
@@ -1992,7 +2044,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
     let n = vd_cand_n[c];
     ep_cpy(vd_nxt, vd_cand + VD_OCAP * c, n);
     vd_nxtn = n;
-    ep_cpy(vd_nxt_dig, vd_cand_dig + 32 * c, 32);
+    ep_cpy(vd_nxt_dig, cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), 32);
     if ep_outcome(vd_nxt, vd_nxtn) != 1 {
         vd_die(31);
     }
@@ -2013,21 +2065,22 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         }
         dk_why = DK_W_ROUND;
     } else {
-        ok = dk_finish(ep_o_coef, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers);
+        let ocn = ep_o_cn;
+        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
     }
     vd_put_epoch_end();
-    let sh = 0;
+    let hs = 0;
     if ok == 1 {
-        sh = vd_share;
-        ep_cpy(sh, dk_share, 32);
+        hs = 1;
+        ep_cpy(vd_sharep(), dk_share, 32);
     } else {
-        na_eputs(bufaddr(vd_m_why));
+        na_eputs(bufaddr(vd_m_why), 32);
         na_enum(dk_why);
         na_eput(10);
         na_eflush();
     }
     if vd_epath != 0 {
-        if ep_save(vd_epath, vd_epoch + 1, vd_nxt_dig, sh, vd_nxt, vd_nxtn) == 0 {
+        if ep_save(vd_epath, vd_epoch + 1, vd_nxt_dig, hs, vd_sharep(), vd_nxt, vd_nxtn) == 0 {
             vd_die(32);
         }
     }
@@ -2035,10 +2088,14 @@ fn vd_transition(now: u64, c: u64) -> u64 {
     vd_curn = n;
     vd_epochs = vd_epochs + 1;
     let t1 = sk_now_ms();
+    let sh = 0;
+    if hs == 1 {
+        sh = vd_sharep();
+    }
     vd_enter(vd_epoch + 1, vd_nxt_dig, sh, now, 0);
     // the round's finish and the epoch's entry (dealing included): the
     // loop does nothing else meanwhile
-    na_eputs(bufaddr(vd_m_trans));
+    na_eputs(bufaddr(vd_m_trans), 32);
     na_enum(t1 - t0);
     na_eput(32);
     na_enum(sk_now_ms() - t1);
@@ -2078,7 +2135,7 @@ fn vd_live_unacked() -> u64 {
     let n = 0;
     let i = 0;
     while i < vd_npeer fuel 16 {
-        let j = ep_set_find(dk_players, dk_np, vd_keys + 32 * i);
+        let j = dk_pfind(vd_keys + 32 * i);
         if j != U64_ALL && dk_dacked[j] == 0 && (i == np_me || np_fd[i] != U64_ALL) {
             n = n + 1;
         }
@@ -2091,7 +2148,7 @@ fn vd_deal_tick(now: u64) -> u64 {
     if vd_deal_due != 0 && now >= vd_deal_due {
         vd_deal_due = 0;
         if vd_hasshare == 1 {
-            dk_deal_start(vd_share);
+            dk_deal_start(1, vd_sharep());
             vd_dack_n = dk_n_dacks;
             vd_dack_at = now;
         }
@@ -2123,17 +2180,17 @@ fn vd_deal_tick(now: u64) -> u64 {
         vd_dlogn = dk_deal_log(vd_dlog);
         let ln = vd_dlogn;
         let ok = dk_on_log(vd_dlog, ln);
-        na_eputs(bufaddr(vd_m_deal));
+        na_eputs(bufaddr(vd_m_deal), 64);
         na_enum(vd_epoch);
-        na_eputs(bufaddr(vd_m_dacks));
+        na_eputs(bufaddr(vd_m_dacks), 16);
         na_enum(dk_n_dacks);
         na_eput(47);
         na_enum(dk_np);
-        na_eputs(bufaddr(vd_m_dlog));
+        na_eputs(bufaddr(vd_m_dlog), 32);
         na_enum(ln);
         na_eput(47);
         na_enum(ok);
-        na_eputs(bufaddr(vd_m_dath));
+        na_eputs(bufaddr(vd_m_dath), 16);
         na_enum(vd_ep_h);
         na_eput(10);
         na_eflush();
@@ -2145,7 +2202,7 @@ fn vd_deal_tick(now: u64) -> u64 {
     vd_deal_last = now;
     let i = 0;
     while i < vd_npeer fuel 16 {
-        let j = ep_set_find(dk_players, dk_np, vd_keys + 32 * i);
+        let j = dk_pfind(vd_keys + 32 * i);
         if j != U64_ALL && dk_dacked[j] == 0 {
             let k = dk_deal_msg(j);
             if k > 0 {
@@ -2174,8 +2231,8 @@ fn vd_epoch_tick(now: u64) -> u64 {
     if c == U64_ALL && vd_bdx != 0 {
         let xn = node_boundary(vd_epoch, vd_bdd, vd_bdx, VD_OCAP);
         if xn > 0 {
-            vd_cand_add(vd_bdd, vd_bdx, xn);
-            c = vd_cand_find(vd_bdd);
+            vd_cand_add(vd_bddp(), vd_bdx, xn);
+            c = vd_cand_find(vd_bddp());
             if c != U64_ALL {
                 vd_bd_node = vd_bd_node + 1;
             }
@@ -2222,6 +2279,17 @@ fn vd_klt(a: u64, b: u64) -> u64 {
 const VD_ACT_MS = 5000;
 var vd_act: u64;
 var vd_act_last: u64;
+const VD_ACTN = 16 + 32 * EP_MAXSET;
+
+// vd_act as the VD_ACTN-byte buffer vd_dial_tick allocates.
+@trusted("vd_act is set only by vd_dial_tick, to arena_alloc(VD_ACTN), which stays mapped (the arena never frees); halts while it is 0") @span(return, VD_ACTN) fn vd_actp() -> u64 {
+    if vd_act == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return vd_act;
+}
+
 fn vd_dial_tick(now: u64) -> u64 {
     if now < vd_dial_last + VD_DIAL_TICK {
         return 0;
@@ -2230,11 +2298,11 @@ fn vd_dial_tick(now: u64) -> u64 {
     if now >= vd_act_last + VD_ACT_MS {
         vd_act_last = now;
         if vd_act == 0 {
-            vd_act = arena_alloc(16 + 32 * EP_MAXSET);
+            vd_act = arena_alloc(VD_ACTN);
         }
         let na = node_active(vd_act);
         if na > 0 {
-            vd_track(vd_act, na);
+            vd_track(vd_actp(), VD_ACTN, na);
         }
     }
     let i = 0;
@@ -2246,7 +2314,7 @@ fn vd_dial_tick(now: u64) -> u64 {
                 if np_dial(i, a >> 16, a & 65535) == 1 {
                     vd_dial_bo[i] = 0;
                     vd_dial_at[i] = now + VD_DIAL_MS;
-                    na_eputs(bufaddr(vd_m_dial));
+                    na_eputs(bufaddr(vd_m_dial), 32);
                     na_enum(i);
                     na_eput(10);
                     na_eflush();
@@ -2293,9 +2361,9 @@ fn vd_alone_tick(now: u64) -> u64 {
     if now < vd_alone_t + vd_alone_ms {
         return 0;
     }
-    na_eputs(bufaddr(vd_m_alone));
+    na_eputs(bufaddr(vd_m_alone), 64);
     na_enum(vd_alone_ms);
-    na_eputs(bufaddr(vd_m_alone2));
+    na_eputs(bufaddr(vd_m_alone2), 48);
     na_eput(10);
     na_eflush();
     vd_stats();
@@ -2306,42 +2374,42 @@ fn vd_alone_tick(now: u64) -> u64 {
 }
 
 fn vd_stats() -> u64 {
-    na_eputs(bufaddr(vd_m_stat));
-    na_eputs(bufaddr(vd_m_conn));
+    na_eputs(bufaddr(vd_m_stat), 16);
+    na_eputs(bufaddr(vd_m_conn), 8);
     na_enum(np_connected());
-    na_eputs(bufaddr(vd_m_view));
+    na_eputs(bufaddr(vd_m_view), 8);
     na_enum(sx_view[0]);
-    na_eputs(bufaddr(vd_m_fin));
+    na_eputs(bufaddr(vd_m_fin), 8);
     na_enum(vd_fin);
     na_eput(47);
     na_enum(vd_fin_mine);
-    na_eputs(bufaddr(vd_m_out));
+    na_eputs(bufaddr(vd_m_out), 16);
     na_enum(vd_sent[0]);
     na_eput(47);
     na_enum(vd_sent[1]);
     na_eput(47);
     na_enum(vd_sent[2]);
-    na_eputs(bufaddr(vd_m_in));
+    na_eputs(bufaddr(vd_m_in), 16);
     na_enum(vd_vin);
-    na_eputs(bufaddr(vd_m_bls));
+    na_eputs(bufaddr(vd_m_bls), 24);
     na_enum(vd_bls_ok);
     na_eput(47);
     na_enum(vd_bls_bad);
     na_eput(47);
     na_enum(vd_bls_batn);
-    na_eputs(bufaddr(vd_m_cert));
+    na_eputs(bufaddr(vd_m_cert), 16);
     na_enum(vd_cert_ok);
     na_eput(47);
     na_enum(vd_cert_bad);
-    na_eputs(bufaddr(vd_m_blk));
+    na_eputs(bufaddr(vd_m_blk), 16);
     na_enum(vd_blocks);
-    na_eputs(bufaddr(vd_m_ver));
+    na_eputs(bufaddr(vd_m_ver), 16);
     na_enum(vd_ver_ok);
     na_eput(47);
     na_enum(vd_ver_no);
-    na_eputs(bufaddr(vd_m_seed));
+    na_eputs(bufaddr(vd_m_seed), 16);
     na_enum(vd_seeds);
-    na_eputs(bufaddr(vd_m_mk));
+    na_eputs(bufaddr(vd_m_mk), 32);
     na_enum(cct_made[0]);
     na_eput(47);
     na_enum(cct_made[1]);
@@ -2351,13 +2419,13 @@ fn vd_stats() -> u64 {
     na_enum(cct_fwd[0] + cct_fwd[1] + cct_fwd[2]);
     na_eput(47);
     na_enum(cct_vbad);
-    na_eputs(bufaddr(vd_m_ch));
+    na_eputs(bufaddr(vd_m_ch), 16);
     na_enum(vd_ch3);
     na_eput(47);
     na_enum(vd_ch4);
     na_eput(47);
     na_enum(vd_choth);
-    na_eputs(bufaddr(vd_m_fetch));
+    na_eputs(bufaddr(vd_m_fetch), 64);
     na_enum(rv_reqs);
     na_eput(47);
     na_enum(rv_resps);
@@ -2373,13 +2441,13 @@ fn vd_stats() -> u64 {
     na_enum(rv_late);
     na_eput(47);
     na_enum(vd_wantv);
-    na_eputs(bufaddr(vd_m_serve));
+    na_eputs(bufaddr(vd_m_serve), 32);
     na_enum(rv_inreq);
     na_eput(47);
     na_enum(rv_served);
     na_eput(47);
     na_enum(rv_serr);
-    na_eputs(bufaddr(vd_m_sr));
+    na_eputs(bufaddr(vd_m_sr), 64);
     na_enum(sq_reqs);
     na_eput(47);
     na_enum(sq_resps);
@@ -2397,27 +2465,27 @@ fn vd_stats() -> u64 {
     na_enum(vd_sr_fed);
     na_eput(47);
     na_enum(vd_sr_want);
-    na_eputs(bufaddr(vd_m_srs));
+    na_eputs(bufaddr(vd_m_srs), 16);
     na_enum(sq_inreq);
     na_eput(47);
     na_enum(sq_served);
     na_eput(47);
     na_enum(sq_serr);
     if vd_drop1 != 0 {
-        na_eputs(bufaddr(vd_m_d1));
+        na_eputs(bufaddr(vd_m_d1), 16);
         na_enum(vd_drop1n);
     }
     rv_stats();
-    na_eputs(bufaddr(vd_m_epn));
+    na_eputs(bufaddr(vd_m_epn), 16);
     na_enum(vd_epoch);
     na_eput(47);
     na_enum(vd_ep_h);
     na_eput(47);
     na_enum(vd_hasshare);
-    na_eputs(bufaddr(vd_m_busy));
+    na_eputs(bufaddr(vd_m_busy), 16);
     na_enum(vd_busy_max);
     vd_busy_max = 0;
-    na_eputs(bufaddr(vd_m_dkg));
+    na_eputs(bufaddr(vd_m_dkg), 32);
     na_enum(vd_ch5);
     na_eput(47);
     na_enum(dk_n_deal);
@@ -2434,14 +2502,14 @@ fn vd_stats() -> u64 {
 
 fn main() -> u64 {
     if argc() < 5 {
-        na_eputs(bufaddr(vd_m_use));
+        na_eputs(bufaddr(vd_m_use), 144);
         na_eput(10);
         na_eflush();
         return 2;
     }
     let port = na_num(1);
     let sk = arena_alloc(32);
-    na_hex(2, sk);
+    na_hex_s(2, sk, 32);
     vd_sk = sk;
     let sharep = sys_argv(3);
     let genp = sys_argv(4);
@@ -2578,11 +2646,11 @@ fn main() -> u64 {
     vd_in_dig = arena_alloc(32);
     let nsb = bufaddr(vd_ns);
     cwv_init(nsb, 5);
-    na_eputs(bufaddr(vd_m_me));
+    na_eputs(bufaddr(vd_m_me), 32);
     na_enum(gme);
-    na_eputs(bufaddr(vd_m_of));
+    na_eputs(bufaddr(vd_m_of), 8);
     na_enum(vd_npeer);
-    na_eputs(bufaddr(vd_m_eps2));
+    na_eputs(bufaddr(vd_m_eps2), 16);
     na_enum(ep_len);
     na_eput(10);
     na_eflush();
@@ -2628,7 +2696,7 @@ fn main() -> u64 {
     sq_init();
     rv_trace = vd_verbose;
     if jpath != 0 {
-        rv_open(jpath);
+        rv_open(jpath, ep_strlen(jpath));
     }
     dk_init(sk, vd_mypk);
     // the epoch to start in: the state file's, else epoch 0 from genesis
@@ -2676,7 +2744,7 @@ fn main() -> u64 {
         } else {
             vd_enter(0, gen, 0, now, 1);
         }
-        na_eputs(bufaddr(vd_m_join));
+        na_eputs(bufaddr(vd_m_join), 64);
         na_enum(vd_epoch);
         na_eput(10);
         na_eflush();
@@ -2803,7 +2871,7 @@ fn main() -> u64 {
             sx_passive[0] = 0;
             sx_deadline[0] = now + tmo;
             vd_active_from = sx_view[0];
-            na_eputs(bufaddr(vd_m_act));
+            na_eputs(bufaddr(vd_m_act), 32);
             na_enum(vd_active_from);
             na_eput(10);
             na_eflush();

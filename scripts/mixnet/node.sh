@@ -14,7 +14,8 @@
 #        scripts/mixnet/node.sh start|stop|restart|status <name>
 #        scripts/mixnet/node.sh list
 # start runs cmd under setsid (its own process group, so stop ends the
-# whole pipeline), appending to log; stop sends TERM then KILL to the group.
+# whole pipeline), appending to log; stop sends TERM then KILL to the group,
+# then KILL to whatever else is left in its session.
 set -eu
 MIXNET=${MIXNET:-$HOME/mixnet}; RUN=$MIXNET/run
 op=${1:-list}; [ $# -gt 0 ] && shift
@@ -51,7 +52,13 @@ stop)
     p=$(cat "$d/pid"); setsid -w env kill -s CONT -- "-$p" 2> /dev/null || true; setsid -w env kill -s TERM -- "-$p" 2> /dev/null || true
     i=0; while kill -0 "$p" 2> /dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
     setsid -w env kill -s KILL -- "-$p" 2> /dev/null || true
+    # and the rest of its session: a process group of its own (a TL_PAR
+    # worker tree, node/import.tl imp_px_spawn) is out of reach of the
+    # group's KILL, and one left holds the node's ports
+    setsid -w pkill -KILL -s "$p" 2> /dev/null || true
+    i=0; while pgrep -s "$p" > /dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
     kill -0 "$p" 2> /dev/null && { echo "$1: pid $p survives" >&2; exit 1; }
+    pgrep -s "$p" > /dev/null 2>&1 && { echo "$1: session $p survives: $(pgrep -s "$p" | tr '\n' ' ')" >&2; exit 1; }
     echo "=== stop $(date -u +%FT%TZ)" >> "$(cat "$d/log")"
   fi
   rm -f "$d/pid"; echo "$1 stopped";;

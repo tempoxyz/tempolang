@@ -1,9 +1,9 @@
 // Command-line helpers for src-tl/net drivers (after rt.tl, lib/mem.tl and
 // sys.tl).
-//   na_hex(i, dst) -> bytes       argument i as hex ("-" is empty)
+//   na_hex_s(i, dst, dn) -> bytes argument i as hex into dn bytes ("-" is empty)
 //   na_num(i) -> u64              decimal argument i
 //   na_ip(i) -> u32 a.b.c.d as (a<<24)|(b<<16)|(c<<8)|d
-//   na_eputs(s) / na_enum(v) / na_eflush()   diagnostics on stderr
+//   na_eputs(s, n) / na_enum(v) / na_eflush()   diagnostics on stderr
 
 var na_a: [u8; 4096];
 var na_e: [u8; 4096];
@@ -47,7 +47,8 @@ fn na_dec(v: u64, c: u64) -> u64 {
     return 0;
 }
 
-fn na_hex(i: u64, dst: u64) -> u64 {
+// na_hex into dst, a span of dn bytes (an argument longer than it halts).
+@span(dst, dn) fn na_hex_s(i: u64, dst: u64, dn: u64) -> u64 {
     let n = na_arg(i);
     if n > 4095 {
         rt_fatal(70);
@@ -59,9 +60,14 @@ fn na_hex(i: u64, dst: u64) -> u64 {
     let h = n / 2;
     let k = 0;
     while k < h fuel 2048 {
+        if k >= dn {
+            // the argument is longer than dst
+            rt_fatal(70);
+            return 0;
+        }
         let hi = na_nib(na_a[2 * k]) & 255;
         let lo = na_nib(na_a[2 * k + 1]) & 255;
-        mem_st8(dst, h, k, (hi * 16 + lo) & 255);
+        mem_st8(dst, dn, k, (hi * 16 + lo) & 255);
         k = k + 1;
     }
     return h;
@@ -139,19 +145,16 @@ fn na_eput(c: u64) -> u64 {
     return 0;
 }
 
-fn na_eputs(s: u64) -> u64 {
+// s, n bytes, up to its first NUL (or all n).
+@span(s, n) @pre(n <= 4096) fn na_eputs(s: u64, n: u64) -> u64 {
     let i = 0;
-    while i < 4096 fuel 4096 {
-        let c = mem_ld8(s, 4096, i);
+    while i < n fuel 4096 {
+        let c = mem_ld8(s, n, i);
         if c == 0 {
             return 0;
         }
         na_eput(c);
         i = i + 1;
-    }
-    if mem_ld8(s, 4097, 4096) != 0 {
-        // the old loop's fuel ran out
-        rt_fatal(70);
     }
     return 0;
 }

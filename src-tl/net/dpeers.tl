@@ -298,7 +298,7 @@ fn dw_mul(a: u64, b: u64) -> u64 {
 // --- bytes ------------------------------------------------------------------
 
 // 1 when the n bytes at a and b are equal (n is 8, 32 or 64).
-fn dw_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) fn dw_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > 1048576 {
         // the old loop's fuel
         rt_fatal(70);
@@ -314,10 +314,21 @@ fn dw_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
+// The last r (< 8) bytes of a dw_mv: (s, sn) to (d, dn); r <= dn and
+// r <= sn, so the j < dn and j < sn tests never end the loop early.
+@span(d, dn, s, sn) fn dw_mvt(d: u64, dn: u64, s: u64, sn: u64, r: u64) -> u64 {
+    let j = 0;
+    while j < r && j < dn && j < sn fuel 8 {
+        mem_st8(d, dn, j, mem_ld8(s, sn, j) & 255);
+        j = j + 1;
+    }
+    return 0;
+}
+
 // dst = src[0..n] (dst <= src or apart: a forward copy).
-fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
+@span(dst, n, src, n) fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
     let w = n / 8;
-    if w > DW_CPMAX {
+    if w > DW_CPMAX || w > n {
         // the old loop's fuel ran out
         rt_fatal(70);
         return 0;
@@ -328,14 +339,77 @@ fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
         i = i + 1;
     }
     let r = n & 7;
-    let td = dw_add(dst, w * 8);
-    let ts = dw_add(src, w * 8);
-    let j = 0;
-    while j < r fuel 8 {
-        mem_st8(td, r, j, mem_ld8(ts, r, j) & 255);
-        j = j + 1;
+    let o = w * 8;
+    if o > n {
+        rt_fatal(70);
+        return 0;
     }
-    return 0;
+    return dw_mvt(dst + o, n - o, src + o, n - o, r);
+}
+
+// n bytes from (s, sn) to (d, dn); halts unless n fits both.
+@span(d, dn, s, sn) fn dw_cps(d: u64, dn: u64, s: u64, sn: u64, n: u64) -> u64 {
+    if n > dn || n > sn {
+        rt_fatal(70);
+        return 0;
+    }
+    return rx_cp(d, s, n);
+}
+
+// n bytes from byte soff of (s, sn) to byte doff of (d, dn); halts unless
+// they fit.
+@span(d, dn, s, sn) fn dw_cp2(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64, n: u64) -> u64 {
+    if doff > dn || soff > sn {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_cps(d + doff, dn - doff, s + soff, sn - soff, n);
+}
+
+// dw_eq of n bytes of (a, an) and (b, bn); halts unless n fits both.
+@span(a, an, b, bn) fn dw_eqs(a: u64, an: u64, b: u64, bn: u64, n: u64) -> u64 {
+    if n > an || n > bn {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_eq(a, b, n);
+}
+
+// dw_eq of the n bytes at byte ao of (a, an) and at byte bo of (b, bn).
+@span(a, an, b, bn) fn dw_eq2(a: u64, an: u64, ao: u64, b: u64, bn: u64, bo: u64, n: u64) -> u64 {
+    if ao > an || bo > bn {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_eqs(a + ao, an - ao, b + bo, bn - bo, n);
+}
+
+// The received message dp_msg[0..dp_n] (dp_take set both: a slot's input
+// frame or dp_tmp); the RLP readers keep every item inside it.
+@trusted("dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn dw_in_msg(a: u64, n: u64) -> u64 {
+    if a < dp_msg || n > dp_n || a - dp_msg > dp_n - n {
+        rt_fatal(70);
+        return 0;
+    }
+    return a;
+}
+
+// The bytes node_dw_block / node_dw_get left at dw_gp (gn of them).
+@trusted("dw_gp maps gn bytes (the hook node_dw_block / node_dw_get returned gn); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn dw_gp_at(a: u64, n: u64, gn: u64) -> u64 {
+    if dw_gp == 0 || a < dw_gp || n > gn || a - dw_gp > gn - n {
+        rt_fatal(70);
+        return 0;
+    }
+    return a;
+}
+
+// n bytes at byte off of dw_bld.
+@trusted("dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise") @span(return, n) fn dw_bld_at(off: u64, n: u64) -> u64 {
+    if off > DW_BLDN || n > DW_BLDN - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return bufaddr(dw_bld) + off;
 }
 
 @total fn dw_nib(c: u64) -> u64 {
@@ -353,25 +427,41 @@ fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
 
 // n bytes (n <= 64) from 2n hex digits at s into dst: 1, or 0 on a
 // non-digit.
-@pre(n <= 64) fn dw_unhex(s: u64, n: u64, dst: u64) -> u64 {
+@span(s, sl, dst, dl) @pre(n <= 64) fn dw_unhex(s: u64, sl: u64, n: u64, dst: u64, dl: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
-        let h = dw_nib(mem_ld8(s, 128, 2 * i));
-        let l = dw_nib(mem_ld8(s, 128, 2 * i + 1));
+        let j = 2 * i;
+        let j1 = j + 1;
+        if j >= sl || j1 >= sl || i >= dl {
+            // the callers' spans hold the 2n digits and the n bytes
+            rt_fatal(70);
+            return 0;
+        }
+        let h = dw_nib(mem_ld8(s, sl, j));
+        let l = dw_nib(mem_ld8(s, sl, j1));
         if h > 15 || l > 15 {
             return 0;
         }
-        mem_st8(dst, 64, i, h * 16 + l);
+        mem_st8(dst, dl, i, h * 16 + l);
         i = i + 1;
     }
     return 1;
 }
 
+// dw_unhex of the 2n digits at byte so of (s, sl) into byte dof of (d, dl).
+@span(s, sl, d, dl) @pre(n <= 64) fn dw_unhex_at(s: u64, sl: u64, so: u64, n: u64, d: u64, dl: u64, dof: u64) -> u64 {
+    if so > sl || dof > dl {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_unhex(s + so, sl - so, n, d + dof, dl - dof);
+}
+
 var dw_hx: [u8; 16] = "0123456789abcdef";
-@pre(n <= 64) fn dw_tohex(src: u64, n: u64, dst: u64) -> u64 {
+@span(src, n, dst, 128) @pre(n <= 64) fn dw_tohex(src: u64, n: u64, dst: u64) -> u64 {
     let i = 0;
-    while i < n fuel 64 {
-        let b = mem_ld8(src, 64, i);
+    while i < n && i < 64 fuel 64 {
+        let b = mem_ld8(src, n, i);
         mem_st8(dst, 128, 2 * i, dw_hx[(b >> 4) & 15]);
         mem_st8(dst, 128, 2 * i + 1, dw_hx[b & 15]);
         i = i + 1;
@@ -390,7 +480,7 @@ var dw_w_enode: [u8; 16] = "enode://";
 
 // 1 when s[0..n] starts with the word at w (NUL-terminated in its 8 bytes)
 // followed by a space or the end.
-fn dw_word(s: u64, n: u64, w: u64) -> u64 {
+@span(s, n, w, 8) fn dw_word(s: u64, n: u64, w: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         let c = mem_ld8(w, 8, i);
@@ -410,6 +500,15 @@ fn dw_word(s: u64, n: u64, w: u64) -> u64 {
 
 // The config cursor dw_cp in s[0..e]: it moves only while below e.
 var dw_cp: u64;
+
+// dw_word at byte off of (s, n).
+@span(s, n, w, 8) fn dw_word_at(s: u64, n: u64, off: u64, w: u64) -> u64 {
+    if off > n {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_word(s + off, n - off, w);
+}
 fn dw_cur(s: u64, e: u64) -> u64 {
     let p = dw_cp;
     if p > e {
@@ -420,7 +519,7 @@ fn dw_cur(s: u64, e: u64) -> u64 {
 }
 
 // s[dw_cp + d] (below e).
-fn dw_ch(s: u64, e: u64, d: u64) -> u64 {
+@span(s, e) fn dw_ch(s: u64, e: u64, d: u64) -> u64 {
     let p = dw_add(dw_cp, d);
     if p >= e {
         rt_fatal(70);
@@ -430,7 +529,7 @@ fn dw_ch(s: u64, e: u64, d: u64) -> u64 {
 }
 
 // 1 when s[dw_cp] (below e) is a decimal digit.
-fn dw_isdig(s: u64, e: u64) -> u64 {
+@span(s, e) fn dw_isdig(s: u64, e: u64) -> u64 {
     if dw_cp >= e {
         return 0;
     }
@@ -439,7 +538,7 @@ fn dw_isdig(s: u64, e: u64) -> u64 {
 }
 
 // A decimal at s[dw_cp..e]: the value, dw_cp moved past it.
-fn dw_dec(s: u64, e: u64) -> u64 {
+@span(s, e) fn dw_dec(s: u64, e: u64) -> u64 {
     let v = 0;
     let k = 0;
     while k < 32 fuel 32 {
@@ -462,14 +561,14 @@ fn dw_dec(s: u64, e: u64) -> u64 {
     return v;
 }
 
-fn dw_isspace(s: u64, e: u64) -> u64 {
+@span(s, e) fn dw_isspace(s: u64, e: u64) -> u64 {
     if dw_cp >= e {
         return 0;
     }
     return dw_ch(s, e, 0) == ' ';
 }
 
-fn dw_sp(s: u64, e: u64) -> u64 {
+@span(s, e) fn dw_sp(s: u64, e: u64) -> u64 {
     let k = 0;
     while k < 4096 fuel 4096 {
         if dw_isspace(s, e) == 0 {
@@ -487,15 +586,15 @@ fn dw_sp(s: u64, e: u64) -> u64 {
 
 // "enode://HEX@A.B.C.D:PORT[?...]" at s[dw_cp..e] -> a dial target.
 @must
-fn dw_enode(s: u64, e: u64) -> u64 {
-    if dw_sub(e, dw_cp) >= 8 && dw_eq(dw_cur(s, e), bufaddr(dw_w_enode), 8) == 1 {
+@span(s, e) fn dw_enode(s: u64, e: u64) -> u64 {
+    if dw_sub(e, dw_cp) >= 8 && dw_eq2(s, e, dw_cp, dw_w_enode, 16, 0, 8) == 1 {
         dw_cp = dw_add(dw_cp, 8);
     }
     let nt = dw_nt;
     if nt >= DW_TGT || dw_sub(e, dw_cp) < 129 {
         return 1;
     }
-    if dw_unhex(dw_cur(s, e), 64, mem_at(bufaddr(dw_tkey), 1024, 64 * nt)) == 0 || dw_ch(s, e, 128) != '@' {
+    if dw_unhex_at(s, e, dw_cp, 64, dw_tkey, 1024, 64 * nt) == 0 || dw_ch(s, e, 128) != '@' {
         return 1;
     }
     dw_cp = dw_add(dw_cp, 129);
@@ -522,13 +621,16 @@ fn dw_enode(s: u64, e: u64) -> u64 {
     return 0;
 }
 
-fn dw_config(s: u64, n: u64) -> u64 {
+@span(s, n) fn dw_config(s: u64, n: u64) -> u64 {
     dw_cfg = 1;
     dw_cp = 0;
     dw_sp(s, n);
-    let w = dw_cur(s, n);
-    let wn = dw_sub(n, dw_cp);
-    if dw_word(w, wn, bufaddr(dw_w_key)) == 1 {
+    if dw_cp > n {
+        // dw_cur's check: the cursor stays inside
+        rt_fatal(70);
+        return 0;
+    }
+    if dw_word_at(s, n, dw_cp, dw_w_key) == 1 {
         dw_cp = dw_add(dw_cp, 3);
         dw_sp(s, n);
         let k = 0;
@@ -544,24 +646,24 @@ fn dw_config(s: u64, n: u64) -> u64 {
         dw_haskey = 1;
         return 0;
     }
-    if dw_word(w, wn, bufaddr(dw_w_port)) == 1 {
+    if dw_word_at(s, n, dw_cp, dw_w_port) == 1 {
         dw_cp = dw_add(dw_cp, 4);
         dw_sp(s, n);
         dw_lport = dw_dec(s, n);
         return 0;
     }
-    if dw_word(w, wn, bufaddr(dw_w_peer)) == 1 {
+    if dw_word_at(s, n, dw_cp, dw_w_peer) == 1 {
         dw_cp = dw_add(dw_cp, 4);
         dw_sp(s, n);
         return dw_enode(s, n);
     }
-    if dw_word(w, wn, bufaddr(dw_w_net)) == 1 {
+    if dw_word_at(s, n, dw_cp, dw_w_net) == 1 {
         dw_cp = dw_add(dw_cp, 3);
         dw_sp(s, n);
         dw_net = dw_dec(s, n);
         return 0;
     }
-    if dw_word(w, wn, bufaddr(dw_w_forks)) == 1 {
+    if dw_word_at(s, n, dw_cp, dw_w_forks) == 1 {
         dw_cp = dw_add(dw_cp, 5);
         dw_sp(s, n);
         dw_gtime = dw_dec(s, n);
@@ -600,7 +702,6 @@ fn dw_config(s: u64, n: u64) -> u64 {
 
 // The node key at dw_kpath: 0 read, 1 created, 2 unreadable or invalid.
 fn dw_key() -> u64 {
-    let b = bufaddr(dw_kb);
     let n = dw_read_key();
     if n != U64_ALL {
         let p = 0;
@@ -611,7 +712,7 @@ fn dw_key() -> u64 {
             rt_fatal(70);
             return 2;
         }
-        if n < p + 64 || dw_unhex(mem_at(b, 4096, p), 32, bufaddr(dw_priv)) == 0 {
+        if n < p + 64 || dw_unhex_at(dw_kb, 4096, p, 32, dw_priv, 32, 0) == 0 {
             return 2;
         }
         if ei_pub(bufaddr(dw_priv), bufaddr(dw_pub)) == 0 {
@@ -629,7 +730,7 @@ fn dw_key() -> u64 {
     if ok == 0 {
         return 2;
     }
-    dw_tohex(bufaddr(dw_priv), 32, b);
+    dw_tohex(dw_priv, 32, dw_kb);
     let fd = sys_open(bufaddr(dw_kpath), O_WRONLY_CREAT_TRUNC, 384);
     if slt(fd, 0) == 1 {
         return 2;
@@ -705,14 +806,15 @@ fn dw_slot(now: u64) -> u64 {
             if dw_ib[i] == 0 {
                 dw_ib[i] = rx_alloc(DW_IN);
                 dw_ob[i] = rx_alloc(DW_OUT);
-                dw_c[i] = rx_alloc(RX_SIZE);
+                let nc = rx_alloc(RX_SIZE);
+                dw_c[i] = nc;
                 let k = 0;
                 while k < RX_SIZE fuel RX_SIZE {
-                    mem_st8(dw_c[i], RX_SIZE, k, 0);
+                    mem_st8(nc, RX_SIZE, k, 0);
                     k = k + 1;
                 }
             }
-            let c = dw_c[i];
+            let c = dw_conn(i);
             let k = 0;
             while k < RX_ENC fuel RX_ENC {
                 mem_st8(c, RX_SIZE, k, 0);
@@ -723,8 +825,8 @@ fn dw_slot(now: u64) -> u64 {
                 mem_st8(c, RX_SIZE, k, 0);
                 k = k + 1;
             }
-            rx_cp(rx_at(c, RX_PRIV), bufaddr(dw_priv), 32);
-            rx_cp(rx_at(c, RX_PUB), bufaddr(dw_pub), 64);
+            rx_cp(c + RX_PRIV, dw_priv, 32);
+            rx_cp(c + RX_PUB, dw_pub, 64);
             // the ephemeral key and nonce: random (a key below n)
             let ok = 0;
             let t = 0;
@@ -750,6 +852,49 @@ fn dw_slot(now: u64) -> u64 {
         i = i + 1;
     }
     return U64_ALL;
+}
+
+// Slot i's connection: dw_c[i] is 0 or the RX_SIZE-byte block dw_slot
+// made (its only assignment).
+@trusted("dw_c[i] is 0 or the RX_SIZE-byte rx_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX") @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
+    if i >= DW_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let c = dw_c[i];
+    if c == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return c;
+}
+
+// n bytes at byte off of slot i's input and output buffers (dw_slot made
+// them: dw_ib[i] DW_IN bytes, dw_ob[i] DW_OUT, their only assignments).
+@trusted("dw_ib[i] is 0 or the DW_IN-byte block dw_slot made (its only assignment); i < DW_MAX and off + n <= DW_IN are checked here; halts otherwise") @span(return, n) fn dw_in_at(i: u64, off: u64, n: u64) -> u64 {
+    if i >= DW_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let b = dw_ib[i];
+    if b == 0 || off > DW_IN || n > DW_IN - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
+}
+
+@trusted("dw_ob[i] is 0 or the DW_OUT-byte block dw_slot made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise") @span(return, n) fn dw_out_at(i: u64, off: u64, n: u64) -> u64 {
+    if i >= DW_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let b = dw_ob[i];
+    if b == 0 || off > DW_OUT || n > DW_OUT - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
 }
 
 // 48 ECIES bytes (a scalar below n, then the IV) and pad bytes of padding.
@@ -842,36 +987,37 @@ fn dw_ecies_rnd() -> u64 {
     if dw_add(used, n) > DW_OUT {
         return 0;
     }
-    dw_mv(dw_ob[i], mem_at(dw_ob[i], DW_OUT, oh), used);
+    dw_mv(dw_out_at(i, 0, used), dw_out_at(i, oh, used), used);
     dw_oh[i] = 0;
     dw_ot[i] = used;
     return 1;
 }
 
-@pre(i < DW_MAX) fn dw_queue(i: u64, p: u64, n: u64) -> u64 {
+@span(p, n) @pre(i < DW_MAX) fn dw_queue(i: u64, p: u64, n: u64) -> u64 {
     if dw_room(i, n) == 0 {
         return 0;
     }
     let ot = dw_tail(i);
-    dw_mv(mem_at(dw_ob[i], DW_OUT, ot), p, n);
+    dw_mv(dw_out_at(i, ot, n), p, n);
     dw_ot[i] = dw_add(ot, n);
     return 1;
 }
 
 // One message (id, payload) to slot i, sealed into its output buffer: 1
 // queued, 0 dropped (no room: the stream stays whole).
-@pre(i < DW_MAX) fn dw_send(i: u64, id: u64, data: u64, n: u64) -> u64 {
+@span(data, n) @pre(i < DW_MAX) fn dw_send(i: u64, id: u64, data: u64, n: u64) -> u64 {
     dp_bufs();
     if n > DP_CAP {
         return 0;
     }
-    let c = dw_c[i];
+    let c = dw_conn(i);
+    let t = dp_tmpb();
     let k = rlp_put_u64_s(dp_ib, 16, 0, id);
-    rx_cp(dp_tmp, bufaddr(dp_ib), k);
+    rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
-        k = dw_add(k, sn_encode(data, n, dw_add(dp_tmp, k)));
+        k = dw_add(k, sn_encode_at(data, n, t, DP_TMP, k));
     } else {
-        rx_cp(dw_add(dp_tmp, k), data, n);
+        rx_cpd(t, DP_TMP, k, data, n);
         k = dw_add(k, n);
     }
     if k > DW_TMPN {
@@ -884,7 +1030,7 @@ fn dw_ecies_rnd() -> u64 {
         return 0;
     }
     let ot = dw_tail(i);
-    let f = rx_seal(c, dp_tmp, k, mem_at(dw_ob[i], DW_OUT, ot));
+    let f = rx_seal(c, t, k, dw_out_at(i, ot, need), need);
     dw_ot[i] = dw_add(ot, f);
     return 1;
 }
@@ -894,7 +1040,7 @@ fn dw_ecies_rnd() -> u64 {
     if dw_st[i] >= DW_HELLO && reason != 255 {
         dw_one[0] = 0xc1;
         dw_one[1] = reason;
-        if dw_send(i, 1, bufaddr(dw_one), 2) == 1 {
+        if dw_send(i, 1, dw_one, 2) == 1 {
             if dw_flush(i) == 1 {
                 return 0;
             }
@@ -907,16 +1053,24 @@ fn dw_ecies_rnd() -> u64 {
 var dw_ping0: [u8; 8];
 @pre(i < DW_MAX) fn dw_hello(i: u64) -> u64 {
     dp_bufs();
-    let n = dp_hello_tempo(bufaddr(dw_bld), bufaddr(dw_pub));
-    dw_send(i, 0, bufaddr(dw_bld), n);
+    let n = dp_hello_tempo(dw_bld, dw_pub);
+    if n > DW_BLDN {
+        rt_fatal(70);
+        return 0;
+    }
+    dw_send(i, 0, dw_bld, n);
     dw_st[i] = DW_HELLO;
     return 0;
 }
 
 @pre(i < DW_MAX) fn dw_status(i: u64) -> u64 {
-    let fh = fi_compute(bufaddr(dw_gen), dw_gtime, dw_headn, dw_now / 1000);
-    let n = dp_status(bufaddr(dw_bld), dw_net, bufaddr(dw_head), bufaddr(dw_gen), fh, fi_next);
-    dw_send(i, 0x10, bufaddr(dw_bld), n);
+    let fh = fi_compute(dw_gen, dw_gtime, dw_headn, dw_now / 1000);
+    let n = dp_status(dw_bld, dw_net, bufaddr(dw_head), bufaddr(dw_gen), fh, fi_next);
+    if n > DW_BLDN {
+        rt_fatal(70);
+        return 0;
+    }
+    dw_send(i, 0x10, dw_bld, n);
     dw_st[i] = DW_STATUS;
     return 0;
 }
@@ -946,27 +1100,32 @@ var dw_ping0: [u8; 8];
     dw_tg[i] = t;
     dw_out[i] = 1;
     dw_hask[i] = 1;
-    rx_cp(mem_at(bufaddr(dw_keys), 1024, 64 * i), mem_at(bufaddr(dw_tkey), 1024, 64 * t), 64);
-    rx_cp(rx_at(dw_c[i], RX_RPUB), mem_at(bufaddr(dw_tkey), 1024, 64 * t), 64);
+    dw_cp2(dw_keys, 1024, 64 * i, dw_tkey, 1024, 64 * t, 64);
+    dw_cp2(dw_conn(i), RX_SIZE, RX_RPUB, dw_tkey, 1024, 64 * t, 64);
     dw_n_out = dw_inc(dw_n_out);
     return 1;
 }
 
 // A dial's socket turned writable: the connect's result, then auth.
 @pre(i < DW_MAX) fn dw_connected(i: u64) -> u64 {
-    let s = bufaddr(dw_sol);
-    mem_st64(s, 2, 0, 0);
-    mem_st64(s, 2, 1, 4);
+    mem_st64(dw_sol, 2, 0, 0);
+    mem_st64(dw_sol, 2, 1, 4);
     dw_sys_soerr(dw_fd[i]);
-    if mem_ld64(s, 2, 0) & 0xffffffff != 0 {
+    if mem_ld64(dw_sol, 2, 0) & 0xffffffff != 0 {
         dw_n_dfail = dw_inc(dw_n_dfail);
         dw_close(i);
         return 0;
     }
     dw_nodelay(dw_fd[i]);
-    let c = dw_c[i];
-    let n = rx_auth(c, dw_ecies_rnd(), 200);
-    if n == 0 || dw_queue(i, rx_at(c, RX_AUTH), n) == 0 {
+    let c = dw_conn(i);
+    dw_ecies_rnd();
+    let n = rx_auth(c, dw_rnd, 200);
+    if n > RX_PKT {
+        // rx_wrap_s keeps a packet inside its slot
+        rt_fatal(70);
+        return 0;
+    }
+    if n == 0 || dw_queue(i, c + RX_AUTH, n) == 0 {
         dw_n_bad = dw_inc(dw_n_bad);
         dw_close(i);
         return 0;
@@ -1014,7 +1173,7 @@ fn dw_accept() -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
         // accept4(SOCK_NONBLOCK), with the peer's address
-        mem_st64(bufaddr(dw_alen), 1, 0, 16);
+        mem_st64(dw_alen, 1, 0, 16);
         let fd = dw_sys_accept();
         if sk_bad(fd) {
             return 0;
@@ -1040,11 +1199,12 @@ fn dw_accept() -> u64 {
     return 0;
 }
 
-// 1 when a connection (either way, any state) carries key k64.
-fn dw_has_conn(k64: u64) -> u64 {
+// 1 when a connection (either way, any state) carries the key at byte ko
+// of (kb, kbl).
+@span(kb, kbl) fn dw_has_conn(kb: u64, kbl: u64, ko: u64) -> u64 {
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] != DW_FREE && dw_hask[i] == 1 && dw_eq(mem_at(bufaddr(dw_keys), 1024, 64 * i), k64, 64) == 1 {
+        if dw_st[i] != DW_FREE && dw_hask[i] == 1 && dw_eq2(dw_keys, 1024, 64 * i, kb, kbl, ko, 64) == 1 {
             return 1;
         }
         i = i + 1;
@@ -1101,6 +1261,43 @@ fn dw_txs(p: u64, e: u64) -> u64 {
     return rd_end;
 }
 
+// The tables dw_start made (their only assignments): the announcement
+// hashes, the wanted hashes and the recent-request tags and times.
+const DW_AHB = 131072;
+const DW_WANTB = 131072;
+const DW_RTB = 524288;
+@trusted("dw_ah is 0 or the 32 * DW_ANN-byte block dw_start made (its only assignment); halts on 0") @span(return, DW_AHB) fn dw_ahb() -> u64 {
+    if dw_ah == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_ah;
+}
+
+@trusted("dw_want is 0 or the 32 * DW_WANT-byte block dw_start made (its only assignment); halts on 0") @span(return, DW_WANTB) fn dw_wantb() -> u64 {
+    if dw_want == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_want;
+}
+
+@trusted("dw_rtag is 0 or the 8 * DW_RT-byte block dw_start made (its only assignment); halts on 0") @span(return, DW_RTB) fn dw_rtagb() -> u64 {
+    if dw_rtag == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_rtag;
+}
+
+@trusted("dw_rtime is 0 or the 8 * DW_RT-byte block dw_start made (its only assignment); halts on 0") @span(return, DW_RTB) fn dw_rtimeb() -> u64 {
+    if dw_rtime == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_rtime;
+}
+
 // The received message's end, dp_msg + dp_n.
 fn dw_msg_end() -> u64 {
     return dw_add(dp_msg, dp_n);
@@ -1113,7 +1310,6 @@ fn dw_msg_end() -> u64 {
         return 1;
     }
     let rid = rd_val;
-    let b = mem_at(bufaddr(dw_bld), DW_BLDN, 16);
     let k = rlp_put_u64_s(dw_bld, DW_BLDN, 16, rid);
     if k > 9 {
         // an RLP u64 is at most 9 bytes
@@ -1124,7 +1320,8 @@ fn dw_msg_end() -> u64 {
     k = k + 1;
     let h = rlp_hlen(k);
     rlp_put_hdr_s(dw_bld, DW_BLDN, 16 - h, 0xc0, k);
-    dw_send(i, id, dw_sub(b, h), dw_add(k, h));
+    let sn = dw_add(k, h);
+    dw_send(i, id, dw_bld_at(dw_sub(16, h), sn), sn);
     return 0;
 }
 
@@ -1162,13 +1359,13 @@ fn dw_msg_end() -> u64 {
         let h = rd_off;
         hq = rd_end;
         dw_n_ain = dw_inc(dw_n_ain);
-        if dw_wn < DW_WANT && dw_have(h) == 0 && dw_fresh(h) == 1 {
+        if dw_wn < DW_WANT && dw_have(h) == 0 && dw_fresh(dw_in_msg(h, 32)) == 1 {
             let wn = dw_wn;
             if wn >= DW_WANT {
                 rt_fatal(70);
                 return 1;
             }
-            rx_cp(mem_at(dw_want, 32 * DW_WANT, 32 * wn), h, 32);
+            dw_cp2(dw_wantb(), DW_WANTB, 32 * wn, dw_in_msg(h, 32), 32, 0, 32);
             dw_wn = wn + 1;
         }
         c = c + 1;
@@ -1198,7 +1395,6 @@ fn dw_msg_end() -> u64 {
             rt_fatal(70);
             return 1;
         }
-        let b = mem_at(bufaddr(dw_bld), DW_BLDN, 16);
         dw_rid = dw_inc(dw_rid);
         let k = rlp_put_u64_s(dw_bld, DW_BLDN, 16, dw_rid);
         k = dw_add(k, rlp_put_hdr_s(dw_bld, DW_BLDN, dw_add(16, k), 0xc0, 33 * m));
@@ -1209,15 +1405,20 @@ fn dw_msg_end() -> u64 {
                 rt_fatal(70);
                 return 1;
             }
-            let o = dw_add(b, k);
-            mem_st8(o, 1, 0, 0xa0);
-            rx_cp(dw_add(o, 1), mem_at(dw_want, 32 * DW_WANT, 32 * x), 32);
+            let ok = dw_add(16, k);
+            if ok >= DW_BLDN {
+                rt_fatal(70);
+                return 1;
+            }
+            mem_st8(dw_bld, DW_BLDN, ok, 0xa0);
+            dw_cp2(dw_bld, DW_BLDN, dw_add(ok, 1), dw_wantb(), DW_WANTB, 32 * x, 32);
             k = dw_add(k, 33);
             j = j + 1;
         }
         let h = rlp_hlen(k);
         rlp_put_hdr_s(dw_bld, DW_BLDN, 16 - h, 0xc0, k);
-        if dw_send(i, 0x19, dw_sub(b, h), dw_add(k, h)) == 1 {
+        let sn = dw_add(k, h);
+        if dw_send(i, 0x19, dw_bld_at(dw_sub(16, h), sn), sn) == 1 {
             dw_n_req = dw_add(dw_n_req, m);
         }
         s = s + m;
@@ -1231,14 +1432,16 @@ fn dw_msg_end() -> u64 {
 }
 
 // 1 (and noted) when hash h was not requested in the last DW_RECENT_MS.
-fn dw_fresh(h: u64) -> u64 {
+@span(h, 32) fn dw_fresh(h: u64) -> u64 {
     let x = ((mem_ld8(h, 32, 0) & 255) << 8) | (mem_ld8(h, 32, 1) & 255);
     let tag = mem_ld64(h, 4, 1);
-    if mem_ld64(dw_rtag, DW_RT, x) == tag && dw_now < dw_add(mem_ld64(dw_rtime, DW_RT, x), DW_RECENT_MS) {
+    let rt = dw_rtagb();
+    let rm = dw_rtimeb();
+    if mem_ld64(rt, DW_RT, x) == tag && dw_now < dw_add(mem_ld64(rm, DW_RT, x), DW_RECENT_MS) {
         return 0;
     }
-    mem_st64(dw_rtag, DW_RT, x, tag);
-    mem_st64(dw_rtime, DW_RT, x, dw_now);
+    mem_st64(rt, DW_RT, x, tag);
+    mem_st64(rm, DW_RT, x, dw_now);
     return 1;
 }
 
@@ -1256,7 +1459,6 @@ fn dw_fresh(h: u64) -> u64 {
     }
     let hq = rd_off;
     let he = rd_end;
-    let base = mem_at(bufaddr(dw_bld), DW_BLDN, 64);
     let k = 0;
     let c = 0;
     while c < DW_LOOP fuel 1048576 {
@@ -1270,8 +1472,9 @@ fn dw_fresh(h: u64) -> u64 {
         hq = rd_end;
         let n = dw_get(h);
         if n > 0 && dw_add(dw_add(k, n), 9) <= DW_REPLY {
-            if mem_ld8(dw_gp, 1, 0) >= 0xc0 {
-                rx_cp(dw_add(base, k), dw_gp, n);
+            let g = dw_gp_at(dw_gp, n, n);
+            if mem_ld8(g, n, 0) >= 0xc0 {
+                dw_cp2(dw_bld, DW_BLDN, dw_add(64, k), g, n, 0, n);
                 k = dw_add(k, n);
             } else {
                 k = dw_add(k, rlp_put_bytes_s(dw_bld, DW_BLDN, dw_add(64, k), dw_gp, n));
@@ -1347,14 +1550,14 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
             rt_fatal(70);
             return 1;
         }
+        let obp = dw_in_msg(ob, ol);
         let k = 0;
         while k < ol fuel 8 {
-            num = ((num & 72057594037927935) << 8) | (mem_ld8(ob, ol, k) & 255);
+            num = ((num & 72057594037927935) << 8) | (mem_ld8(obp, ol, k) & 255);
             k = k + 1;
         }
         n = dw_block(0, num);
     }
-    let base = mem_at(bufaddr(dw_bld), DW_BLDN, 64);
     let used = 0;
     let got = 0;
     while got < amount && n != 0 fuel 1024 {
@@ -1397,7 +1600,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
             }
             num = rd_val;
         }
-        rx_cp(dw_add(base, used), hs, hl);
+        dw_cp2(dw_bld, DW_BLDN, dw_add(64, used), dw_gp_at(hs, hl, n), hl, 0, hl);
         used = dw_add(used, hl);
         got = got + 1;
         if rev == 1 {
@@ -1418,16 +1621,15 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
 // 64 bytes before them hold the list headers).
 @pre(i < DW_MAX) fn dw_reply_list(i: u64, id: u64, rid: u64, k: u64) -> u64 {
     let h1 = rlp_hlen(k);
-    let r = bufaddr(dw_rnd);
     let rl = rlp_put_u64_s(dw_rnd, 512, 0, rid);
     let pl = dw_add(dw_add(rl, h1), k);
     let h0 = rlp_hlen(pl);
     let st = dw_sub(dw_sub(dw_sub(64, h1), rl), h0);
-    let b = bufaddr(dw_bld);
     rlp_put_hdr_s(dw_bld, DW_BLDN, st, 0xc0, pl);
-    rx_cp(dw_add(dw_add(b, st), h0), r, rl);
+    dw_cp2(dw_bld, DW_BLDN, dw_add(st, h0), dw_rnd, 512, 0, rl);
     rlp_put_hdr_s(dw_bld, DW_BLDN, dw_add(dw_add(st, h0), rl), 0xc0, k);
-    dw_send(i, id, dw_add(b, st), dw_add(h0, pl));
+    let sn = dw_add(h0, pl);
+    dw_send(i, id, dw_bld_at(st, sn), sn);
     return 0;
 }
 
@@ -1446,7 +1648,6 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
     }
     let hq = rd_off;
     let he = rd_end;
-    let base = mem_at(bufaddr(dw_bld), DW_BLDN, 64);
     let used = 0;
     let got = 0;
     while hq < he && got < DW_HDRS fuel 1024 {
@@ -1470,7 +1671,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
             break;
         }
         rlp_put_hdr_s(dw_bld, DW_BLDN, dw_add(64, used), 0xc0, bl);
-        rx_cp(dw_add(dw_add(base, used), bh), bs, bl);
+        dw_cp2(dw_bld, DW_BLDN, dw_add(dw_add(64, used), bh), dw_gp_at(bs, bl, n), bl, 0, bl);
         used = dw_add(dw_add(used, bh), bl);
         got = got + 1;
     }
@@ -1483,16 +1684,16 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
 // turns live later, as tempo's nodes do.
 var dw_fc: [u8; 1024];
 var dw_fcn: u64;
-fn dw_fin(cert: u64, n: u64) -> u64 {
+@span(cert, n) fn dw_fin(cert: u64, n: u64) -> u64 {
     if dw_on == 0 || n == 0 || n > 1024 {
         return 0;
     }
-    rx_cp(bufaddr(dw_fc), cert, n);
+    rx_cp(dw_fc, cert, n);
     dw_fcn = n;
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
         if dw_st[i] == DW_LIVE && dw_tp[i] == 1 {
-            dw_send(i, DP_NEW_FIN, bufaddr(dw_fc), n);
+            dw_send(i, DP_NEW_FIN, dw_fc, n);
             dw_n_fin = dw_inc(dw_n_fin);
         }
         i = i + 1;
@@ -1501,11 +1702,30 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
 }
 
 @pre(i < DW_MAX) fn dw_fin_to(i: u64) -> u64 {
-    if dw_fcn != 0 && dw_tp[i] == 1 {
-        dw_send(i, DP_NEW_FIN, bufaddr(dw_fc), dw_fcn);
+    let fcn = dw_fcn;
+    if fcn > 1024 {
+        // dw_fin keeps it inside dw_fc
+        rt_fatal(70);
+        return 0;
+    }
+    if fcn != 0 && dw_tp[i] == 1 {
+        dw_send(i, DP_NEW_FIN, dw_fc, fcn);
         dw_n_fin = dw_inc(dw_n_fin);
     }
     return 0;
+}
+
+// dp_read_hello and dp_read_status of the received message.
+fn dw_read_hello() -> u64 {
+    let mn = dp_n;
+    let mp = dw_in_msg(dp_msg, mn);
+    return dp_read_hello(mp, mn);
+}
+
+fn dw_read_status() -> u64 {
+    let mn = dp_n;
+    let mp = dw_in_msg(dp_msg, mn);
+    return dp_read_status(mp, mn);
 }
 
 // One message (dp_id, dp_msg, dp_n) from slot i.
@@ -1518,31 +1738,31 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
     }
     if id == 2 {
         dw_ping0[0] = 0xc0;
-        dw_send(i, 3, bufaddr(dw_ping0), 1);
+        dw_send(i, 3, dw_ping0, 1);
         return 0;
     }
     if id == 3 {
         return 0;
     }
     if dw_st[i] == DW_HELLO {
-        if id != 0 || dp_read_hello(dp_msg, dp_n) != 0 {
+        if id != 0 || dw_read_hello() != 0 {
             dw_n_bad = dw_inc(dw_n_bad);
             dw_drop(i, 2);
             return 1;
         }
         // Hello's key must be the one the handshake authenticated
-        if dp_has68 == 0 || dw_eq(dp_rkey, rx_at(dw_c[i], RX_RPUB), 64) == 0 {
+        if dp_has68 == 0 || dw_eq2(dw_in_msg(dp_rkey, 64), 64, 0, dw_conn(i), RX_SIZE, RX_RPUB, 64) == 0 {
             dw_n_bad = dw_inc(dw_n_bad);
             dw_drop(i, 3);
             return 1;
         }
         dw_tp[i] = dp_has_tempo;
         dw_tl[i] = 0;
-        if dp_cidn >= 10 && dw_eq(dp_cid, bufaddr(dw_tlname), 10) == 1 {
+        if dp_cidn >= 10 && dw_eq(dw_in_msg(dp_cid, 10), dw_tlname, 10) == 1 {
             dw_tl[i] = 1;
         }
         if dp_pver >= 5 {
-            rx_st(dw_c[i], RX_SNAPPY, 1);
+            rx_st(dw_conn(i), RX_SNAPPY, 1);
         }
         dw_status(i);
         return 0;
@@ -1551,12 +1771,12 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
         if id != 0x10 {
             return 0;
         }
-        if dp_read_status(dp_msg, dp_n) != 0 || dp_snet != dw_net || dw_eq(dp_sgen, bufaddr(dw_gen), 32) == 0 {
+        if dw_read_status() != 0 || dp_snet != dw_net || dw_eq(dw_in_msg(dp_sgen, 32), dw_gen, 32) == 0 {
             dw_n_bad = dw_inc(dw_n_bad);
             dw_drop(i, 0x10);
             return 1;
         }
-        if fi_validate(bufaddr(dw_gen), dw_gtime, dw_headn, dw_now / 1000, dp_fhash, dp_fnext) != FI_OK {
+        if fi_validate(dw_gen, dw_gtime, dw_headn, dw_now / 1000, dp_fhash, dp_fnext) != FI_OK {
             dw_n_bad = dw_inc(dw_n_bad);
             dw_drop(i, 0x10);
             return 1;
@@ -1564,7 +1784,7 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
         // a second connection to a key already live (both sides dialed)
         let j = 0;
         while j < DW_MAX fuel DW_MAX {
-            if j != i && dw_st[j] == DW_LIVE && dw_eq(mem_at(bufaddr(dw_keys), 1024, 64 * j), mem_at(bufaddr(dw_keys), 1024, 64 * i), 64) == 1 {
+            if j != i && dw_st[j] == DW_LIVE && dw_eq2(dw_keys, 1024, 64 * j, dw_keys, 1024, 64 * i, 64) == 1 {
                 dw_n_dup = dw_inc(dw_n_dup);
                 dw_drop(i, 5);
                 return 1;
@@ -1636,7 +1856,7 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
         dw_in[i] = dw_add(inn, r);
         k = k + 1;
     }
-    let c = dw_c[i];
+    let c = dw_conn(i);
     let pos = 0;
     let it = 0;
     while it < DW_LOOP fuel 1048576 {
@@ -1650,7 +1870,9 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
             if have < 2 {
                 break;
             }
-            let sz = ((mem_ld8(p, 2, 0) & 255) << 8) | (mem_ld8(p, 2, 1) & 255);
+            let p2 = dw_in_at(i, pos, 2);
+            let sz = ((mem_ld8(p2, 2, 0) & 255) << 8) | (mem_ld8(p2, 2, 1) & 255);
+            let pn = sz + 2;
             if sz + 2 > RX_PKT {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
@@ -1660,21 +1882,27 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
                 break;
             }
             if st == DW_ACKW {
-                if rx_read_ack(c, p, sz + 2) != 0 {
+                if rx_read_ack(c, dw_in_at(i, pos, pn), pn) != 0 {
                     dw_n_bad = dw_inc(dw_n_bad);
                     dw_close(i);
                     return 1;
                 }
             } else {
-                if rx_read_auth(c, p, sz + 2) != 0 {
+                if rx_read_auth(c, dw_in_at(i, pos, pn), pn) != 0 {
                     dw_n_bad = dw_inc(dw_n_bad);
                     dw_close(i);
                     return 1;
                 }
-                rx_cp(mem_at(bufaddr(dw_keys), 1024, 64 * i), rx_at(c, RX_RPUB), 64);
+                dw_cp2(dw_keys, 1024, 64 * i, c, RX_SIZE, RX_RPUB, 64);
                 dw_hask[i] = 1;
-                let an = rx_ack(c, dw_ecies_rnd(), 100);
-                if an == 0 || dw_queue(i, rx_at(c, RX_ACK), an) == 0 {
+                dw_ecies_rnd();
+                let an = rx_ack(c, dw_rnd, 100);
+                if an > RX_PKT {
+                    // rx_wrap_s keeps a packet inside its slot
+                    rt_fatal(70);
+                    return 1;
+                }
+                if an == 0 || dw_queue(i, c + RX_ACK, an) == 0 {
                     dw_n_bad = dw_inc(dw_n_bad);
                     dw_close(i);
                     return 1;
@@ -1688,7 +1916,7 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
                 if have < 32 {
                     break;
                 }
-                let f = rx_open_hdr(c, p);
+                let f = rx_open_hdr(c, dw_in_at(i, pos, 32));
                 if f == U64_ALL || f > DP_CAP {
                     dw_n_bad = dw_inc(dw_n_bad);
                     dw_close(i);
@@ -1702,11 +1930,13 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
                 rt_fatal(70);
                 return 1;
             }
-            let need = dw_add(32, rx_body_len(fs));
+            let bl = rx_body_len(fs);
+            let need = dw_add(32, bl);
             if have < need {
                 break;
             }
-            if rx_open_body(c, dw_add(p, 32), fs) != 0 || dp_take(c, dw_add(p, 32), fs) != 0 {
+            let bp = dw_in_at(i, dw_add(pos, 32), bl);
+            if rx_open_body(c, bp, fs, bl) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
                 return 1;
@@ -1734,7 +1964,8 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
             rt_fatal(70);
             return 1;
         }
-        dw_mv(ib, mem_at(ib, DW_IN, pos), inn - pos);
+        let mv = inn - pos;
+        dw_mv(dw_in_at(i, 0, mv), dw_in_at(i, pos, mv), mv);
         dw_in[i] = inn - pos;
     }
     return 0;
@@ -1742,7 +1973,7 @@ fn dw_fin(cert: u64, n: u64) -> u64 {
 
 // --- the announcements ------------------------------------------------------
 
-fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
+@span(raw, n, h32, 32) fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
     if dw_on == 0 || dw_n_live == 0 || n == 0 {
         return 0;
     }
@@ -1753,14 +1984,19 @@ fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
     return dw_ann_q(raw, n, h32);
 }
 
-fn dw_ann_q(raw: u64, n: u64, h32: u64) -> u64 {
+@span(raw, n, h32, 32) fn dw_ann_q(raw: u64, n: u64, h32: u64) -> u64 {
     let an = dw_an;
     if an >= DW_ANN {
         dw_n_adrop = dw_inc(dw_n_adrop);
         return 0;
     }
-    rx_cp(mem_at(dw_ah, 32 * DW_ANN, 32 * an), h32, 32);
-    let t = mem_ld8(raw, 1, 0);
+    if n == 0 {
+        // the callers queue only n > 0
+        rt_fatal(70);
+        return 0;
+    }
+    dw_cp2(dw_ahb(), DW_AHB, 32 * an, h32, 32, 0, 32);
+    let t = mem_ld8(raw, n, 0);
     if t >= 0x80 {
         dw_aty[an] = 0;
     } else {
@@ -1774,7 +2010,7 @@ fn dw_ann_q(raw: u64, n: u64, h32: u64) -> u64 {
 // node_dw_live's pool announcement: transaction raw (n bytes, hash h32)
 // for the peer dw_ann_to names; a full queue goes to it at once.
 var dw_apeer: u64;
-fn dw_ann_add(i: u64, raw: u64, n: u64, h32: u64) -> u64 {
+@span(raw, n, h32, 32) fn dw_ann_add(i: u64, raw: u64, n: u64, h32: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -1811,11 +2047,9 @@ fn dw_flush_ann() -> u64 {
     }
     let m = dw_an;
     dw_an = 0;
-    let b = mem_at(bufaddr(dw_bld), DW_BLDN, 16);
     let k = rlp_put_bytes_s(dw_bld, DW_BLDN, 16, bufaddr(dw_aty), m);
     // sizes into a scratch area after the hashes' room
     let so = 16 + 8 + DW_ANN + 9 * DW_ANN + 33 * DW_ANN + 64;
-    let sz = mem_at(bufaddr(dw_bld), DW_BLDN, so);
     let sk = 0;
     let j = 0;
     while j < m fuel DW_ANN {
@@ -1823,14 +2057,18 @@ fn dw_flush_ann() -> u64 {
         j = j + 1;
     }
     k = dw_add(k, rlp_put_hdr_s(dw_bld, DW_BLDN, dw_add(16, k), 0xc0, sk));
-    rx_cp(dw_add(b, k), sz, sk);
+    dw_cp2(dw_bld, DW_BLDN, dw_add(16, k), dw_bld, DW_BLDN, so, sk);
     k = dw_add(k, sk);
     k = dw_add(k, rlp_put_hdr_s(dw_bld, DW_BLDN, dw_add(16, k), 0xc0, 33 * m));
     j = 0;
     while j < m fuel DW_ANN {
-        let o = dw_add(b, k);
-        mem_st8(o, 1, 0, 0xa0);
-        rx_cp(dw_add(o, 1), mem_at(dw_ah, 32 * DW_ANN, 32 * j), 32);
+        let ok = dw_add(16, k);
+        if ok >= DW_BLDN {
+            rt_fatal(70);
+            return 0;
+        }
+        mem_st8(dw_bld, DW_BLDN, ok, 0xa0);
+        dw_cp2(dw_bld, DW_BLDN, dw_add(ok, 1), dw_ahb(), DW_AHB, 32 * j, 32);
         k = dw_add(k, 33);
         j = j + 1;
     }
@@ -1841,7 +2079,8 @@ fn dw_flush_ann() -> u64 {
         if dw_st[i] == DW_LIVE && dw_apeer == 0 && dw_skip_tl == 1 && dw_tl[i] == 1 {
             dw_n_askip = dw_add(dw_n_askip, m);
         } else if dw_st[i] == DW_LIVE && (dw_apeer == 0 || dw_apeer == i + 1) {
-            if dw_send(i, 0x18, dw_sub(b, h), dw_add(k, h)) == 1 {
+            let sn = dw_add(k, h);
+            if dw_send(i, 0x18, dw_bld_at(dw_sub(16, h), sn), sn) == 1 {
                 dw_n_aout = dw_add(dw_n_aout, m);
             }
         }
@@ -1858,29 +2097,27 @@ var dw_m_enode: [u8; 24] = "devp2p: enode://";
 var dw_m_lfail: [u8; 40] = "devp2p: cannot listen on port ";
 
 // The NUL-terminated string at s (a message or dw_kpath: under 4096 bytes).
-fn dw_puts(s: u64) -> u64 {
+@span(s, sn) fn dw_puts(s: u64, sn: u64) -> u64 {
     let i = 0;
-    while i < 4096 fuel 4096 {
-        let c = mem_ld8(s, 4097, i) & 255;
+    while i < 4096 && i < sn fuel 4096 {
+        let c = mem_ld8(s, sn, i) & 255;
         if c == 0 {
             return 0;
         }
         put(c);
         i = i + 1;
     }
-    if mem_ld8(s, 4097, 4096) != 0 {
-        // the old loop's fuel ran out
-        rt_fatal(70);
-    }
+    // no NUL inside its array (each string here has one)
+    rt_fatal(70);
     return 0;
 }
 
-fn dw_start(gen: u64, chain: u64) -> u64 {
+@span(gen, 32) fn dw_start(gen: u64, chain: u64) -> u64 {
     if dw_cfg == 0 {
         return 0;
     }
-    rx_cp(bufaddr(dw_gen), gen, 32);
-    rx_cp(bufaddr(dw_head), gen, 32);
+    rx_cp(dw_gen, gen, 32);
+    rx_cp(dw_head, gen, 32);
     if dw_net == 0 {
         dw_net = chain;
     }
@@ -1907,26 +2144,26 @@ fn dw_start(gen: u64, chain: u64) -> u64 {
         }
     }
     if kr == 2 {
-        dw_puts(bufaddr(dw_m_key));
-        dw_puts(bufaddr(dw_kpath));
+        dw_puts(dw_m_key, 48);
+        dw_puts(dw_kpath, 512);
         put(10);
         flush();
         return 1;
     }
     if kr == 1 {
-        dw_puts(bufaddr(dw_m_new));
-        dw_puts(bufaddr(dw_kpath));
+        dw_puts(dw_m_new, 32);
+        dw_puts(dw_kpath, 512);
         put(10);
     }
     if dw_lport != 0 && dw_listen(dw_lport) != 0 {
-        dw_puts(bufaddr(dw_m_lfail));
+        dw_puts(dw_m_lfail, 40);
         put_num(dw_lport);
         put(10);
         flush();
         return 1;
     }
-    dw_puts(bufaddr(dw_m_enode));
-    dw_tohex(bufaddr(dw_pub), 64, bufaddr(dw_kb));
+    dw_puts(dw_m_enode, 24);
+    dw_tohex(dw_pub, 64, dw_kb);
     let i = 0;
     while i < 128 fuel 128 {
         put(dw_kb[i]);
@@ -1949,9 +2186,9 @@ fn dw_start(gen: u64, chain: u64) -> u64 {
     return 0;
 }
 
-fn dw_set_head(h: u64, num: u64) -> u64 {
+@span(h, 32) fn dw_set_head(h: u64, num: u64) -> u64 {
     if dw_on == 1 {
-        rx_cp(bufaddr(dw_head), h, 32);
+        rx_cp(dw_head, h, 32);
         dw_headn = num;
     }
     return 0;
@@ -1978,8 +2215,7 @@ fn dw_poll(now: u64) -> u64 {
     // dial the targets no connection carries
     let t = 0;
     while t < dw_nt fuel DW_TGT {
-        let tk = mem_at(bufaddr(dw_tkey), 1024, 64 * t);
-        if now >= dw_tnext[t] && dw_eq(tk, bufaddr(dw_pub), 64) == 0 && dw_has_conn(tk) == 0 {
+        if now >= dw_tnext[t] && dw_eq2(dw_tkey, 1024, 64 * t, dw_pub, 64, 0, 64) == 0 && dw_has_conn(dw_tkey, 1024, 64 * t) == 0 {
             dw_tnext[t] = dw_add(now, DW_DIAL_MS);
             dw_dial(t);
         }
@@ -2061,7 +2297,7 @@ fn dw_poll(now: u64) -> u64 {
             } else {
                 if st == DW_LIVE && now >= dw_add(dw_ping[i], DW_PING_MS) {
                     dw_ping0[0] = 0xc0;
-                    dw_send(i, 2, bufaddr(dw_ping0), 1);
+                    dw_send(i, 2, dw_ping0, 1);
                     dw_ping[i] = now;
                 }
                 if dw_ot[i] > dw_oh[i] && dw_st[i] != DW_CONN {

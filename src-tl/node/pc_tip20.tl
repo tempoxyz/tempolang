@@ -33,7 +33,7 @@ const E_ADDRESS_RESERVED = 0x98387502;
 
 var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
 
-@total @pre(k <= 31) fn np_tb(k: u64) -> u64 {
+@trusted("word k of np_b, np_init: arena_alloc(4096); k <= 31 keeps the word in bytes 2048..3072; before the init np_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 31) fn np_tb(k: u64) -> u64 {
     return np_b + 2048 + 32 * k;   // k < 32 (np_pb is np_sys.tl's)
 }
 
@@ -281,10 +281,11 @@ fn np_t20_debit_w(tok: u64, holder20: u64, amount: u64) -> u64 {
     if w_lt(bw, amount) {
         px_dfail(tok, k);
         np_rev(E_INSUFFICIENT_BALANCE);
-        hd_copy(np_out + 4, v, 32);
-        w_to_be(np_out, 36, amount);
-        hd_zero(np_out + 68, 12);
-        hd_copy(np_out + 80, tok, 20);
+        let npo1 = np_o();
+        hd_copy(npo1 + 4, v, 32);
+        w_to_be(npo1, 36, amount);
+        hd_zero(npo1 + 68, 12);
+        hd_copy(npo1 + 80, tok, 20);
         np_out_len = 100;
         return NP_REV;
     }
@@ -897,10 +898,11 @@ fn np_t20_burn(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
     w_from_be(ts, v, 0, 32);
     if w_lt(ts, amount) {
         np_rev(E_INSUFFICIENT_BALANCE);
-        hd_copy(np_out + 4, v, 32);
-        w_to_be(np_out, 36, amount);
-        hd_zero(np_out + 68, 12);
-        hd_copy(np_out + 80, tok, 20);
+        let npo1 = np_o();
+        hd_copy(npo1 + 4, v, 32);
+        w_to_be(npo1, 36, amount);
+        hd_zero(npo1 + 68, 12);
+        hd_copy(npo1 + 80, tok, 20);
         np_out_len = 100;
         return NP_REV;
     }
@@ -962,7 +964,7 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 // NP_STR_MAXW chunk reads (52M gas at 100 each).
 @once fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
     if np_ls == 0 {
-        np_ls = arena_alloc(32 * 5);
+        np_ls = nd_alloc(32 * 5);
     }
     let k = np_ls;
     let v = np_ls + 32;
@@ -986,10 +988,10 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
     }
     let lw = np_ls + 64;
     w_from_be(lw, v, 0, 32);
-    if w_fits64(lw) == 0 || (w_low64(lw) - 1) / 2 > 0xffffffff {
+    if w_fits64(lw) == 0 || wsub(w_low64(lw), 1) / 2 > 0xffffffff {
         return np_t20_ovf();
     }
-    let n = (w_low64(lw) - 1) / 2;
+    let n = wsub(w_low64(lw), 1) / 2;
     if n > NP_STR_MAX {
         cap = 0;                             // metered until out of gas, kept nowhere
     }
@@ -1026,16 +1028,17 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 
 // A string field (Solidity short / long string layout), ABI-encoded.
 fn np_t20_view_string(tok: u64, s: u64) -> u64 {
-    hd_zero(np_out, 64);
-    store8(np_out + 31, 32);
-    let r = np_t20_load_str(tok, s, np_out + 64, NP_OUTCAP - 64);
+    let npo1 = np_o();
+    hd_zero(npo1, 64);
+    store8(npo1 + 31, 32);
+    let r = np_t20_load_str(tok, s, npo1 + 64, NP_OUTCAP - 64);
     if r != NP_OK {
         return r;
     }
     let n = np_sl;
-    hd_put64be(np_out + 56, n);
+    hd_put64be(npo1 + 56, n);
     let w = (n + 31) / 32 * 32;
-    hd_zero(np_out + 64 + n, w - n);
+    hd_zero(npo1 + 64 + n, w - n);
     np_out_len = 64 + w;
     return NP_OK;
 }
@@ -1114,11 +1117,12 @@ fn np_need(n: u64, nargs: u64) -> u64 {
 // UnknownFunctionSelector(bytes4 selector) (dispatch.rs unknown_selector_result).
 fn np_unknown_sel(sel: u64) -> u64 {
     np_rev(0xaa4bc69a);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 4, (sel >> 24) & 255);
-    store8(np_out + 5, (sel >> 16) & 255);
-    store8(np_out + 6, (sel >> 8) & 255);
-    store8(np_out + 7, sel & 255);
+    let npo1 = np_o();
+    hd_zero(npo1 + 4, 32);
+    store8(npo1 + 4, (sel >> 24) & 255);
+    store8(npo1 + 5, (sel >> 16) & 255);
+    store8(npo1 + 6, (sel >> 8) & 255);
+    store8(npo1 + 7, sel & 255);
     np_out_len = 36;
     return NP_REV;
 }
@@ -1149,7 +1153,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let sel = np_be(inp, 4);
     let op = np_t20_opi(sel);
-    np_t20_ops[op] = np_t20_ops[op] + 1;
+    np_t20_ops[op] = wadd(np_t20_ops[op], 1);
     if op == 63 || gas_tempo < np_t20_since(op) {
         return np_unknown_sel(sel);
     }
@@ -1354,7 +1358,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         if ms != NP_OK {
             return ms;
         }
-        return np_t20_set_policy(tok, caller20, np_be(np_arg(inp, 0) + 24, 8));
+        return np_t20_set_policy(tok, caller20, np_be(wadd(np_arg(inp, 0), 24), 8));
     }
     if op == 29 {
         // setSupplyCap(uint256)
@@ -1709,10 +1713,11 @@ fn np_t20_move_pre_t8(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
     w_from_be(bw, v, 0, 32);
     if w_lt(bw, amount) {
         np_rev(E_INSUFFICIENT_BALANCE);
-        hd_copy(np_out + 4, v, 32);
-        w_to_be(np_out, 36, amount);
-        hd_zero(np_out + 68, 12);
-        hd_copy(np_out + 80, tok, 20);
+        let npo1 = np_o();
+        hd_copy(npo1 + 4, v, 32);
+        w_to_be(npo1, 36, amount);
+        hd_zero(npo1 + 68, 12);
+        hd_copy(npo1 + 80, tok, 20);
         np_out_len = 100;
         return NP_REV;
     }
@@ -2046,10 +2051,11 @@ fn np_t20_supply_sub(tok: u64, amount: u64) -> u64 {
     w_from_be(ts, v, 0, 32);
     if w_lt(ts, amount) {
         np_rev(E_INSUFFICIENT_BALANCE);
-        hd_copy(np_out + 4, v, 32);
-        w_to_be(np_out, 36, amount);
-        hd_zero(np_out + 68, 12);
-        hd_copy(np_out + 80, tok, 20);
+        let npo1 = np_o();
+        hd_copy(npo1 + 4, v, 32);
+        w_to_be(npo1, 36, amount);
+        hd_zero(npo1 + 68, 12);
+        hd_copy(npo1 + 80, tok, 20);
         np_out_len = 100;
         return NP_REV;
     }
@@ -2138,7 +2144,7 @@ var np_t_rdist: u64;                      // RewardDistributed(address,uint256)
 var np_t_rrset: u64;                      // RewardRecipientSet(address,address)
 
 // Scratch words / buffers of these ops, k < 32.
-@once fn np_rx(k: u64) -> u64 {
+@once @trusted("word k of np_rwa, allocated here on first use (nd_alloc(32 * 32)); k <= 31") @span(return, 32) @pre(k <= 31) fn np_rx(k: u64) -> u64 {
     if np_rwa == 0 {
         np_rwa = nd_alloc(32 * 32);
     }
@@ -2259,7 +2265,7 @@ fn np_t20_claim(tok: u64, sender20: u64) -> u64 {
         r = np_t20_ev(tok, np_t_transfer, tok, sender20, 2, mx);
         if r != NP_OK { return r; }
     }
-    w_to_be(np_out, 0, mx);
+    w_to_be(np_o(), 0, mx);
     np_out_len = 32;
     return NP_OK;
 }
@@ -2407,9 +2413,10 @@ fn np_t20_view_uri(tok: u64, a20: u64) -> u64 {
     let b = np_rx(4);
     let r = np_t20_uri_rd(tok, a20, kb, b);
     if r != NP_OK { return r; }
-    hd_zero(np_out, 12);
-    hd_copy(np_out + 12, b + 12, 20);
-    hd_copy(np_out + 32, b + 32, 64);
+    let npo1 = np_o();
+    hd_zero(npo1, 12);
+    hd_copy(npo1 + 12, b + 12, 20);
+    hd_copy(npo1 + 32, b + 32, 64);
     np_out_len = 96;
     return NP_OK;
 }
@@ -2486,7 +2493,7 @@ var np_t_qtu: u64;                        // QuoteTokenUpdate(address,address)
 // the DEX's validate_usd_currency.
 @once fn np_t20_is_usd(tok: u64) -> u64 {
     if np_ls == 0 {
-        np_ls = arena_alloc(32 * 5);
+        np_ls = nd_alloc(32 * 5);
     }
     let c = np_ls + 128;
     let r = np_t20_load_str(tok, 4, c, 32);
@@ -2621,7 +2628,7 @@ fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
 // the 5-word EIP-712 domain.
 @once fn np_t20_domain(tok: u64, out32: u64) -> u64 {
     if np_sbuf == 0 {
-        np_sbuf = mmap(NP_OUTCAP);
+        np_sbuf = nd_mmap(NP_OUTCAP);
     }
     let r = np_t20_load_str(tok, 2, np_sbuf, NP_OUTCAP);
     if r != NP_OK { return r; }
@@ -2684,7 +2691,7 @@ fn np_t20_permit(tok: u64, inp: u64) -> u64 {
     if r != NP_OK { return r; }
     r = np_use(3000);
     if r != NP_OK { return r; }
-    let vv = load8(np_arg(inp, 4) + 31);
+    let vv = load8(wadd(np_arg(inp, 4), 31));
     if vv != 27 && vv != 28 {
         return np_rev(E_INVALID_SIG);
     }
