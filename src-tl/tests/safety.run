@@ -281,7 +281,7 @@ build0 < tests/safety/ok_region.tl
 check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
 # Typed spans (@span(p, n), tl0c/region.tl): an access past the span, a
 # caller's too-short buffer and a too-weak guard are 65, a moved span
-# parameter 60.
+# parameter 60, and a raw accessor called with a base shorter than its n 65.
 !1 build0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.out
 !1 check0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.report
 !1 build0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.out
@@ -290,6 +290,8 @@ check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
 !1 check0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.report
 !1 build0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.out
 !1 check0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.report
+!1 build0 < tests/safety/reject_span_base.tl => tests/safety/reject_span_base.out
+!1 check0 < tests/safety/reject_span_base.tl => tests/safety/reject_span_base.report
 build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 # A span offset's lower bound: top - 32 * k below a stack top proven k slots
