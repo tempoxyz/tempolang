@@ -48,9 +48,19 @@ fn cws_poly(coef: u64, t: u64) -> u64 {
     return 0;
 }
 
+// cws_coef as the n-byte span it is.
+@trusted("cws_poly's callers hand it the 96 * t-byte commitment table with t, set together; halts unless n is 96 * cws_t (t <= CWS_MAXT)") @span(return, n) fn cws_coef_of(n: u64) -> u64 {
+    let t = cws_t;
+    if t > CWS_MAXT || n != 96 * t || cws_coef == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return cws_coef;
+}
+
 // Big-endian bytes of raw slot s (nb bytes, nb <= 48) into out.
 @slots(fe, s)
-@pre(nb <= 48) fn cws_raw_bytes(s: u64, out: u64, nb: u64) -> u64 {
+@span(out, nb) @pre(nb <= 48) fn cws_raw_bytes(s: u64, out: u64, nb: u64) -> u64 {
     let b = 0;
     while b < nb fuel 48 {
         let b1 = b + 1;
@@ -71,8 +81,9 @@ fn cws_coef_load(j: u64) -> u64 {
         let o = 96 * j;
         let o2 = o + 48;
         if o <= n && o2 <= n {
-            cwv_load(CWS_RAW, mem_at(cws_coef, n, o), 48);
-            cwv_load(CWS_RAW + 1, mem_at(cws_coef, n, o2), 48);
+            let c = cws_coef_of(n);
+            cwv_load(CWS_RAW, c + o, 48);
+            cwv_load(CWS_RAW + 1, c + o2, 48);
             if cwx_g2_decompress(CWS_AFF, CWS_RAW) != 1 {
                 return 0;
             }
@@ -86,15 +97,15 @@ fn cws_coef_load(j: u64) -> u64 {
 
 // Projective G2 point p compressed into 96 bytes at out.
 @slots(fe, p)
-fn cws_g2_out(p: u64, out: u64) -> u64 {
+@span(out, 96) fn cws_g2_out(p: u64, out: u64) -> u64 {
     let inf = cwx_ct_g2_to_affine(CWS_AFF, p);
     cwx_g2_compress(CWS_RAW, CWS_AFF, inf);
     cws_raw_bytes(CWS_RAW, out, 48);
-    cws_raw_bytes(CWS_RAW + 1, mem_at(out, 96, 48), 48);
+    cws_raw_bytes(CWS_RAW + 1, out + 48, 48);
     return 0;
 }
 
-fn cws_share_pk(i: u64, out: u64) -> u64 {
+@span(out, 96) fn cws_share_pk(i: u64, out: u64) -> u64 {
     let t = cws_t;
     if t == 0 {
         return 0;
@@ -130,21 +141,21 @@ fn cws_share_pk(i: u64, out: u64) -> u64 {
     return 1;
 }
 
-fn cws_set_share(sk: u64) -> u64 {
+@span(sk, 32) fn cws_set_share(sk: u64) -> u64 {
     cwv_load(CWS_SK, sk, 32);
     cws_have_sk = 1;
     return 0;
 }
 
 // Our share's public key sk * G2 into out (96 bytes).
-fn cws_my_pk(out: u64) -> u64 {
+@span(out, 96) fn cws_my_pk(out: u64) -> u64 {
     cwx_ct_g2_from_affine(CWS_TMP, S_G2GEN);
     cwx_ct_g2_mul(CWS_ACC, CWS_TMP, CWS_SK);
     cws_g2_out(CWS_ACC, out);
     return 0;
 }
 
-fn cws_sign(k: u64, msg: u64, mlen: u64, out: u64) -> u64 {
+@span(msg, mlen, out, 48) fn cws_sign(k: u64, msg: u64, mlen: u64, out: u64) -> u64 {
     if cws_have_sk == 0 {
         return 0;
     }
@@ -162,23 +173,40 @@ fn cws_sign(k: u64, msg: u64, mlen: u64, out: u64) -> u64 {
     return 1;
 }
 
-fn cws_vote(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, dig: u64, me: u64) -> u64 {
+// The 256-byte scratch of cws_vote: messages at 0 and 64 (64 bytes each),
+// signatures at 128 and 176.
+@trusted("cws_msg is 0 or the 256-byte mapping made here (its only assignment)") @span(return, 256) fn cws_m() -> u64 {
     if cws_msg == 0 {
         cws_msg = mem_alloc8(256);
     }
-    let vs = mem_at(cws_msg, 256, 128);
-    let ss = mem_at(cws_msg, 256, 176);
+    return cws_msg;
+}
+
+@span(out, CW_VMAX, dig, 32)
+fn cws_vote(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, dig: u64, me: u64) -> u64 {
+    let m = cws_m();
+    let vs = m + 128;
+    let ss = m + 176;
     let mlen = 0;
     if kind == VoteKind.Nullify {
-        mlen = cw_encode_round(cws_msg, 0, epoch, view);
+        mlen = cw_encode_round(m, 64, 0, epoch, view);
     } else {
-        mlen = cw_encode_proposal(cws_msg, 0, epoch, view, parent, dig);
+        mlen = cw_encode_proposal(m, 64, 0, epoch, view, parent, dig);
     }
-    if cws_sign(kind, cws_msg, mlen, vs) == 0 {
+    // both encodings fit their 64 bytes (cw_encode_* halt otherwise)
+    if mlen > 64 {
+        rt_fatal(70);
         return 0;
     }
-    let rm = mem_at(cws_msg, 256, 64);
-    let rl = cw_encode_round(rm, 0, epoch, view);
+    if cws_sign(kind, m, mlen, vs) == 0 {
+        return 0;
+    }
+    let rm = m + 64;
+    let rl = cw_encode_round(rm, 64, 0, epoch, view);
+    if rl > 64 {
+        rt_fatal(70);
+        return 0;
+    }
     cws_sign(3, rm, rl, ss);
     return cw_encode_vote(out, kind, epoch, view, parent, dig, me, vs, ss);
 }

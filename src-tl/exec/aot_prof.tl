@@ -19,6 +19,11 @@ var ap_ll: u64;
 var ap_pk: [u64; 64];
 @range(140737488355328) var ap_eb: u64;   // the environment's bytes (1 MiB mmap)
 
+@trusted("ap_eb is 0 or the 1 MiB block ap_env_read mapped (its only assignment); halts on 0") @span(return, 1048576) fn ap_ebp() -> u64 {
+    if ap_eb == 0 { rt_fatal(99); return 0; }
+    return ap_eb;
+}
+
 // The first call reads the environment once (TL_EVPROF on or off).
 @once fn ap_init() -> u64 {
     if ap_state == 0 {
@@ -28,11 +33,11 @@ var ap_pk: [u64; 64];
         let m = 0;
         // read(2) returns at most 1048000 bytes, so i < 1048000 cuts nothing
         while i < n && i < 1048000 && slt(n, 0) == 0 fuel 1048576 {
-            if span_ld8(ap_eb, 1048576, i) == 0 {
+            if span_ld8(ap_ebp(), 1048576, i) == 0 {
                 m = 0;
-            } else if m >= 0 && m < 11 && span_ld8(ap_eb, 1048576, i) == ap_key[m] {
+            } else if m >= 0 && m < 11 && span_ld8(ap_ebp(), 1048576, i) == ap_key[m] {
                 m = m + 1;
-                if m == 11 && (i + 1 == n || span_ld8(ap_eb, 1048576, i + 1) == 0) {
+                if m == 11 && (i + 1 == n || span_ld8(ap_ebp(), 1048576, i + 1) == 0) {
                     ap_state = 2;
                 }
             } else {

@@ -950,6 +950,7 @@ fn sfh_oldest() -> u64 {
 // carried (the code itself would be): ovl_dump answers SF_WS_NONE for it.
 const SF_WS_A = 144;
 const SF_WS_S = 96;
+const SF_WS_C = 48;              // kind 3 (code; node/fpx.tl's mirror only): its header
 const SF_WS_NONE = 18446744073709551615;
 // 1: ovl_dump carries a changed code hash without its code, for a reader
 // that never runs code (drivers/node_build.tl's pipelined selector).
@@ -1047,6 +1048,17 @@ fn ovl_ws_apply(p: u64, n: u64) -> u64 {
             st_cp32(s + ST_S_VAL, q + 64);
             st_dirty_s(s);
             w = w + SF_WS_S;
+        } else if kind == 3 && w + SF_WS_C <= n && load64(q + 40) <= n && (load64(q + 40) + 7) / 8 * 8 <= n - w - SF_WS_C {
+            let len = load64(q + 40);
+            let h = st_probe(st_ctab, st_ccap, q + 8, 32);
+            if load64(st_ctab + 8 * h) == 0 {
+                let e = st_cnew_ent(q + 8, len, h);
+                if e == ST_FULL {
+                    return IF_INVALID;
+                }
+                rlp_copy(load64(e + 32), q + SF_WS_C, len);
+            }
+            w = w + SF_WS_C + (len + 7) / 8 * 8;
         } else {
             return IF_INVALID;
         }
@@ -1165,8 +1177,40 @@ fn ovl_mirror_commits(on: u64) -> u64 {
     return 0;
 }
 
+// A changed code hash's code as a write set record at sf_mlbuf + w (kind
+// 3: 8 kind, 32 code hash, 8 length, the code padded to 8), ahead of its
+// account's record, so a contract deployed in the block reaches the
+// workers' code tables (ovl_ws_apply); the new w, sf_mlbad when the code is
+// not in the table or does not fit. The empty code needs no record.
+fn sf_ml_code(ch32: u64, w: u64) -> u64 {
+    if st_eq(ch32, st_kempty, 32) == 1 {
+        return w;
+    }
+    let e = load64(st_ctab + 8 * st_probe(st_ctab, st_ccap, ch32, 32));
+    if e == 0 {
+        sf_mlbad = 1;
+        return w;
+    }
+    let len = load64(e + 40);
+    let n8 = (len + 7) / 8 * 8;
+    if len > SF_MLBUF || w + SF_WS_C + n8 > SF_MLBUF {
+        sf_mlbad = 1;
+        return w;
+    }
+    let p = sf_mlbuf + w;
+    store64(p, 3);
+    st_cp32(p + 8, ch32);
+    store64(p + 40, len);
+    if n8 > 0 {
+        store64(p + SF_WS_C + n8 - 8, 0);
+    }
+    rlp_copy(p + SF_WS_C, load64(e + 32), len);
+    return w + SF_WS_C + n8;
+}
+
 // The open block's write set from its journal (each record's first entry
-// holds its value before the block), changed values only, as op 5.
+// holds its value before the block), changed values only, as op 5; a
+// changed code hash carries its code (sf_ml_code).
 fn sf_ml_commit() -> u64 {
     if sf_mlbad == 1 || syscall6(39, 0, 0, 0, 0, 0, 0) != sf_mlpid {
         return 0;
@@ -1179,12 +1223,20 @@ fn sf_ml_commit() -> u64 {
         let e = load64(jr + 8);
         if sf_set_add(e) == 1 {
             if load64(jr) == 1 {
-                if st_eq(jr + 64, e + ST_A_CH, 32) == 0 || ((load64(jr + 24) >> 1) & 1) != (load64(e + ST_A_WIPED) & 1) {
+                if ((load64(jr + 24) >> 1) & 1) != (load64(e + ST_A_WIPED) & 1) {
                     sf_mlbad = 1;
                     return 0;
                 }
+                let chg = 0;
+                if st_eq(jr + 64, e + ST_A_CH, 32) == 0 {
+                    chg = 1;
+                    w = sf_ml_code(e + ST_A_CH, w);
+                    if sf_mlbad == 1 {
+                        return 0;
+                    }
+                }
                 let same = 0;
-                if load64(jr + 16) == load64(e + ST_A_NONCE) && (load64(jr + 24) & 1) == load64(e + ST_A_EXISTS) {
+                if chg == 0 && load64(jr + 16) == load64(e + ST_A_NONCE) && (load64(jr + 24) & 1) == load64(e + ST_A_EXISTS) {
                     if st_eq(jr + 32, e + ST_A_BAL, 32) == 1 && st_eq(jr + 96, e + ST_A_CC, 32) == 1 {
                         same = 1;
                     }

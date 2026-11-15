@@ -68,6 +68,11 @@ fn fk_init() -> u64 {
     return arena_alloc(n);
 }
 
+// arena_alloc(n + 8), passed on as its first n bytes.
+@trusted("arena_alloc halts when the arena is full; the n + 8 bytes hold the first n") @span(return, n) fn fk_alloc8(n: u64) -> u64 {
+    return arena_alloc(n + 8);
+}
+
 // Every caller clears one 32-byte cell.
 @total fn fk_zero(d: u64, n: u64) -> u64 {
     if n != 32 { rt_fatal(99); return 0; }
@@ -90,11 +95,11 @@ fn fk_init() -> u64 {
     }
     let m = 2 * nb;
     if digits > m {
-        rt_fatal(99); return 0;
+        rt_fatal(99); return fk_ap();
     }
     let sh = 4 * (m - digits);
     if sh > 63 {
-        rt_fatal(99); return 0;
+        rt_fatal(99); return fk_ap();
     }
     let v = pre << sh;
     let i = 0;
@@ -188,7 +193,7 @@ fn fk_rt_byte(id: u64, i: u64) -> u64 {
         if n > ZR_MAX {
             rt_fatal(99); return 0;
         }
-        let c = fk_alloc(n + 8);
+        let c = fk_alloc8(n);
         let i = 0;
         while i < n fuel ZR_MAX {
             let b = fk_rt_byte(id, i);

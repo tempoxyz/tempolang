@@ -320,17 +320,8 @@ fn ev_alloc_nz(n: u64) -> u64 {
     return a;
 }
 
-@trusted("raw zero fill: callers pass an n-byte buffer") fn ev_zero(a: u64, n: u64) -> u64 {
-    let i = 0;
-    while i + 8 <= n fuel 1073741824 {
-        store64(a + i, 0);
-        i = i + 8;
-    }
-    while i < n fuel 8 {
-        store8(a + i, 0);
-        i = i + 1;
-    }
-    return 0;
+@trusted("passes its n-byte buffer") fn ev_zero(a: u64, n: u64) -> u64 {
+    return ex_zero_s(a, n);
 }
 
 fn ev_alloc(n: u64) -> u64 {
