@@ -124,12 +124,12 @@ fn js_at(i: u64) -> u64 {
     return 256;
 }
 
-fn js_digit(c: u64) -> u64 {
+@total fn js_digit(c: u64) -> u64 {
     return c >= '0' && c <= '9';
 }
 
 // 0..15 for a hex digit, 16 otherwise.
-fn js_hexval(c: u64) -> u64 {
+@total fn js_hexval(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
@@ -505,7 +505,7 @@ fn js_str_is(n: u64, w: u64) -> u64 {
 }
 
 // Packs up to 8 ASCII bytes little-endian, for js_str_is.
-fn js_w(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 {
+@total fn js_w(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 {
     return a | (b << 8) | (c << 16) | (d << 24) | (e << 32) | (f << 40) | (g << 48) | (h << 56);
 }
 
@@ -578,7 +578,7 @@ fn js_put_raw(s: u64, e: u64) -> u64 {
     return 0;
 }
 
-fn js_put_hex(b: u64) -> u64 {
+@total fn js_put_hex(b: u64) -> u64 {
     let h = b >> 4;
     let l = b & 15;
     if h < 10 {
@@ -639,7 +639,7 @@ fn js_dec(addr: u64, n: u64) -> u64 {
 }
 
 // js_num with leading zero bytes dropped, or '-' for zero.
-fn js_put_num() -> u64 {
+@total fn js_put_num() -> u64 {
     let i = 0;
     while i < JS_NUMB && js_num[i] == 0 fuel JS_NUMB {
         i = i + 1;
@@ -1175,7 +1175,7 @@ fn j_num(n: u64) -> u64 {
     return v;
 }
 
-fn j_hexval(c: u64) -> u64 {
+@total fn j_hexval(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }

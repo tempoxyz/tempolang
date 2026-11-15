@@ -249,7 +249,7 @@ fn rs_oldest() -> u64 {
     return RS_NONE;
 }
 
-fn rs_fifo_push(s: u64, o: u64) -> u64 {
+@total fn rs_fifo_push(s: u64, o: u64) -> u64 {
     if rs_fifo_n == RS_SLOTS {
         // the oldest entry's slot was reused long since (a slot holds one
         // number): drop it

@@ -126,7 +126,7 @@ fn vt_now_ms() -> u64 {
     return load64(vt_ts) * 1000 + load64(vt_ts + 8) / 1000000;
 }
 
-fn vt_find(d32: u64) -> u64 {
+@total fn vt_find(d32: u64) -> u64 {
     let i = 0;
     while i < VT_N fuel VT_N {
         if vt_st[i] != VT_EMPTY && mem_eq(vt_dig + i * 32, d32, 32) == 1 {

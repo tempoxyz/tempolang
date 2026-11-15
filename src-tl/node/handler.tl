@@ -2028,7 +2028,7 @@ var px_kd: [u64; 16];
 var px_fast: u64;
 var px_nfast: u64;     // reads left unchecked by the sharded commit
 
-fn px_kkey(h: u64) -> u64 {
+@total fn px_kkey(h: u64) -> u64 {
     let x = h & 18446744073709551614;
     if x == 0 {
         return 2;
@@ -3690,7 +3690,7 @@ fn hd_inv(k: u64) -> u64 {
     return IF_INVALID;
 }
 
-@span(a, n) @pre(n <= 64) fn hd_phex(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 64) @total fn hd_phex(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         let b = load8(a + i);
@@ -3730,7 +3730,7 @@ fn hd_kload(k32: u64, v32: u64) -> u64 {
 }
 
 // d32 = a32 + k (big-endian, k small).
-fn hd_add32(d32: u64, a32: u64, k: u64) -> u64 {
+@total fn hd_add32(d32: u64, a32: u64, k: u64) -> u64 {
     let w = hd_xw(23);
     w_from_be(w, a32, 0, 32);
     let t = hd_xw(22);
@@ -4265,7 +4265,7 @@ fn hd_kb(k: u64) -> u64 {
 }
 
 // d32 = a32 + k (256-bit, big-endian).
-fn hd_ka_add(d32: u64, a32: u64, k: u64) -> u64 {
+@total fn hd_ka_add(d32: u64, a32: u64, k: u64) -> u64 {
     let w = hd_kaw;
     let t = hd_kaw + 32;
     w_from_be(w, a32, 0, 32);

@@ -997,7 +997,7 @@ fn ed_expand(sk: u64) -> u64 {
     return 0;
 }
 
-fn ct_ed_expand() -> u64 {
+@total fn ct_ed_expand() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         ed_ab[i] = s5out[i];

@@ -255,19 +255,19 @@ fn ct_ae_nots(o: u64) -> u64 {
 }
 
 // rotate_rows_and_columns_1_1
-fn ct_ae_rrc11(x: u64) -> u64 {
+@total fn ct_ae_rrc11(x: u64) -> u64 {
     return (ct_ae_ror(x, 20) & 0x0fff0fff0fff0fff) | (ct_ae_ror(x, 4) & 0xf000f000f000f000);
 }
 
 // rotate_rows_and_columns_2_2
-fn ct_ae_rrc22(x: u64) -> u64 {
+@total fn ct_ae_rrc22(x: u64) -> u64 {
     return (ct_ae_ror(x, 40) & 0x00ff00ff00ff00ff) | (ct_ae_ror(x, 24) & 0xff00ff00ff00ff00);
 }
 
 // mix_columns_0 (kind 0: rotate_rows_1 then rotate_rows_2) or mix_columns_1
 // (kind 1: rotate_rows_and_columns_1_1 then _2_2) on the state.
 // ct-public: kind
-fn ct_ae_mix(kind: u64) -> u64 {
+@total fn ct_ae_mix(kind: u64) -> u64 {
     let k1 = wsub(0, kind & 1);
     let k0 = k1 ^ AE_ONES;
     let i = 0;
@@ -293,7 +293,7 @@ fn ct_ae_mix(kind: u64) -> u64 {
 }
 
 // shift_rows_2 on the state.
-fn ct_ae_sr2() -> u64 {
+@total fn ct_ae_sr2() -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         let x = ae_w[AE_ST + i];

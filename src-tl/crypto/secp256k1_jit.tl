@@ -893,7 +893,7 @@ fn kj_bsf(dst: u64, src: u64) -> u64 {
 }
 
 // m's signed 62-bit limbs (0: p, 1: n) and m^-1 mod 2^62.
-fn kj_ml(which: u64, i: u64) -> u64 {
+@total fn kj_ml(which: u64, i: u64) -> u64 {
     if which == 0 {
         if i == 0 {
             return wsub(0, 4294968273);
@@ -918,7 +918,7 @@ fn kj_ml(which: u64, i: u64) -> u64 {
     return 0;
 }
 
-fn kj_minv(which: u64) -> u64 {
+@total fn kj_minv(which: u64) -> u64 {
     if which == 0 {
         return 2866531139136965327;
     }
@@ -1680,7 +1680,7 @@ fn secp256k1_use_jit() -> u64 {
     return 1;
 }
 
-fn secp256k1_use_generic() -> u64 {
+@total fn secp256k1_use_generic() -> u64 {
     k6j_dbl = 0;
     k6j_madd = 0;
     k6j_jadd = 0;

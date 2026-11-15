@@ -427,7 +427,7 @@ fn np_lg_slot(k32: u64, s: u64, k0: u64) -> u64 {
     return np_slot(k32, T20_CAP);
 }
 
-fn np_lg_kept(s: u64) -> u64 {
+@total fn np_lg_kept(s: u64) -> u64 {
     return s == tlg_tip20_core_S_balance || s == tlg_tip20_core_S_total_supply || s == tlg_tip20_core_S_supply_cap;
 }
 
@@ -1482,7 +1482,7 @@ const T20_URI = 17;
 var np_deleg: u64;          // 32 bytes: the delegate update_rewards returned
 
 // k32 = base32 + i.
-fn np_slot_add(k32: u64, base32: u64, i: u64) -> u64 {
+@total fn np_slot_add(k32: u64, base32: u64, i: u64) -> u64 {
     let w = np_tw(12);
     w_from_be(w, base32, 0, 32);
     let a = np_tw(13);

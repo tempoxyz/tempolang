@@ -1060,7 +1060,7 @@ fn bn_pair_add(p: u64, q: u64) -> u64 {
 }
 
 // 1 when the product of the pairings added since bn_pair_begin is one.
-fn bn_pair_check() -> u64 {
+@total fn bn_pair_check() -> u64 {
     let f = BT_PAIR + 12;
     bn_final_exp(f);
     return bn12_is_one(f);

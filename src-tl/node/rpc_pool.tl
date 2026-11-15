@@ -997,7 +997,7 @@ fn pl_validate(n: u64) -> u64 {
 
 // ---- the store -----------------------------------------------------------------
 
-fn pl_find_hash(h32: u64) -> u64 {
+@total fn pl_find_hash(h32: u64) -> u64 {
     let i = 0;
     while i < PL_N fuel PL_N {
         if pl_used[i] == 1 && mem_eq(pl_hash + i * 32, h32, 32) == 1 {
@@ -1010,7 +1010,7 @@ fn pl_find_hash(h32: u64) -> u64 {
 
 // The entry at the same sender, nonce key and nonce (expiring nonces never
 // collide: each is its own).
-fn pl_find_slot(a20: u64) -> u64 {
+@total fn pl_find_slot(a20: u64) -> u64 {
     if plf_kind == PL_KEXP {
         return PL_NONE;
     }
@@ -1085,7 +1085,7 @@ fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
 }
 
 // Whether a pooled entry other than i of the same sender and key holds nonce n.
-fn pl_has_nonce(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
+@total fn pl_has_nonce(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
     let j = 0;
     while j < PL_N fuel PL_N {
         if pl_used[j] == 1 && pl_kind[j] == kind && pl_nonce[j] == n && mem_eq(pl_from + j * 32, a20, 20) == 1 && mem_eq(pl_nk + j * 32, key32, 32) == 1 {

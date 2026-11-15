@@ -21,7 +21,7 @@ const NC_BOUND = 5000;
 const NC_HS_MS = 10000;
 var nc_hs_ms: u64;
 
-fn nc_hs() -> u64 {
+@total fn nc_hs() -> u64 {
     if nc_hs_ms != 0 {
         return nc_hs_ms;
     }

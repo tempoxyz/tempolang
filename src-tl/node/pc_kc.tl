@@ -115,7 +115,7 @@ fn kc_limit_slot(acct20: u64, key20: u64, tok20: u64, out32: u64) -> u64 {
 }
 
 // d32 = a32 + k (256-bit big-endian, k small).
-fn kc_add(d32: u64, a32: u64, k: u64) -> u64 {
+@total fn kc_add(d32: u64, a32: u64, k: u64) -> u64 {
     let w = np_tw(58);
     let t = np_tw(59);
     w_from_be(w, a32, 0, 32);

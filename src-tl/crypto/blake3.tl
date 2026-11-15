@@ -60,7 +60,7 @@ var b3_oblen: u64;
 var b3_oflg: u64;
 var b3_ctxk: [u8; 32];
 
-fn b3_ivs() -> u64 {
+@total fn b3_ivs() -> u64 {
     b3_ivw[0] = 0x6A09E667;
     b3_ivw[1] = 0xBB67AE85;
     b3_ivw[2] = 0x3C6EF372;
@@ -100,7 +100,7 @@ fn ct_b3_g(a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) -> u64 {
 }
 
 // The message schedule: m = m permuted by 2 6 3 10 7 0 4 13 1 11 12 5 9 14 15 8.
-fn ct_b3_permute() -> u64 {
+@total fn ct_b3_permute() -> u64 {
     b3_mt[0] = b3_m[2];
     b3_mt[1] = b3_m[6];
     b3_mt[2] = b3_m[3];
@@ -197,7 +197,7 @@ fn ct_b3_ldkey(a: u64) -> u64 {
     return 0;
 }
 
-fn ct_b3_ivkey() -> u64 {
+@total fn ct_b3_ivkey() -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         b3_key[i] = b3_ivw[i];
@@ -207,7 +207,7 @@ fn ct_b3_ivkey() -> u64 {
 }
 
 // The chunk's chaining value starts as the key.
-fn ct_b3_cvkey() -> u64 {
+@total fn ct_b3_cvkey() -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         b3_ccv[i] = b3_key[i];
@@ -387,7 +387,7 @@ fn ct_b3_load(a: u64) -> u64 {
     return 0;
 }
 
-fn b3_chunk_reset(ctr: u64) -> u64 {
+@total fn b3_chunk_reset(ctr: u64) -> u64 {
     ct_b3_cvkey();
     b3_cblen = 0;
     b3_cnb = 0;
@@ -395,7 +395,7 @@ fn b3_chunk_reset(ctr: u64) -> u64 {
     return 0;
 }
 
-fn b3_start_flag() -> u64 {
+@total fn b3_start_flag() -> u64 {
     if b3_cnb == 0 {
         return B3_CHUNK_START;
     }
@@ -494,7 +494,7 @@ fn b3_finalize(out: u64, outn: u64) -> u64 {
     return b3_finalize_seek(out, outn, 0);
 }
 
-fn b3_init() -> u64 {
+@total fn b3_init() -> u64 {
     b3_ivs();
     ct_b3_ivkey();
     b3_flags = 0;

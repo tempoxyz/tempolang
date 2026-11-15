@@ -50,7 +50,7 @@ var d_cps: [u64; 4];
 var d_full: u64;          // state_root_full every d_full checked steps (0: never)
 var d_arg: [u8; 24];
 
-fn d_rand() -> u64 {
+@total fn d_rand() -> u64 {
     let x = d_rng;
     x = x ^ (x << 13);
     x = x ^ (x >> 7);

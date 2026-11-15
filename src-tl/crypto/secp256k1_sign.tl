@@ -183,7 +183,7 @@ fn ct_sg_msg(b: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn ct_sg_dig_to_k() -> u64 {
+@total fn ct_sg_dig_to_k() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         sg_k[i] = sg_dig[i];
@@ -192,7 +192,7 @@ fn ct_sg_dig_to_k() -> u64 {
     return 0;
 }
 
-fn ct_sg_dig_to_v() -> u64 {
+@total fn ct_sg_dig_to_v() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         sgn_v[i] = sg_dig[i];

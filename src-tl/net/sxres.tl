@@ -156,7 +156,7 @@ fn sq_init() -> u64 {
     return 0;
 }
 
-fn sq_select(i: u64) -> u64 {
+@total fn sq_select(i: u64) -> u64 {
     sq_inst = i;
     return 0;
 }

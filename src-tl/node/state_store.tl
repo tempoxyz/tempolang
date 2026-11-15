@@ -1053,7 +1053,7 @@ fn ws_root(out32: u64) -> u64 {
 }
 
 
-@span(p, n) @pre(n <= 64) fn ws_hex(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 64) @total fn ws_hex(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         let b = load8(p + i);

@@ -166,7 +166,7 @@ fn cd_node_view() -> u64 {
     return 0;
 }
 
-fn cd_fork(t: u64) -> u64 {
+@total fn cd_fork(t: u64) -> u64 {
     gas_set_fork(FORK_OSAKA, t);
     tx_set_tempo(t);
     if_state_hf = 0;

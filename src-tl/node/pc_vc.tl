@@ -73,7 +73,7 @@ fn vc_w(k: u64) -> u64 {
 }
 
 // out32 = base32 + k (256-bit).
-fn vc_slot(out32: u64, base32: u64, k: u64) -> u64 {
+@total fn vc_slot(out32: u64, base32: u64, k: u64) -> u64 {
     let a = np_tw(40);
     let b = np_tw(41);
     w_from_be(a, base32, 0, 32);

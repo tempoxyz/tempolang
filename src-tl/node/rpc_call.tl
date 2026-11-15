@@ -885,7 +885,7 @@ const RH_CDEP = 9;              // code deposit out of gas (3): OutOfGas
 
 // Why a top-level frame halted, from evm.tl's ev_halt_* (the op it stopped
 // at): ev_run checks an op's static gas before its stack bounds.
-fn rc_halt_reason() -> u64 {
+@total fn rc_halt_reason() -> u64 {
     if ev_halt_set == 0 {
         return RH_OOG;
     }
