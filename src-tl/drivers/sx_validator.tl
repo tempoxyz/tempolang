@@ -295,7 +295,7 @@ fn vd_die(code: u64) -> u64 {
 
 // The n bytes at a as lowercase hex on stdout (n at most 2^20: halts beyond,
 // where the old loop ran out of fuel).
-@total fn vd_puthex(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn vd_puthex(a: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(70);
         return 0;
@@ -350,6 +350,21 @@ var sb_num: [u64; VD_NB];
 var sb_dig: u64;
 var sb_parent: u64;
 var sb_prop: u64;
+
+// The block-table mappings vd_init makes (their only assignments, sizes fixed).
+const VD_SBN = 2048;   // 32 * VD_NB
+@trusted("sb_dig is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_digp() -> u64 {
+    if sb_dig == 0 { rt_fatal(70); return 0; }
+    return sb_dig;
+}
+@trusted("sb_parent is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_parentp() -> u64 {
+    if sb_parent == 0 { rt_fatal(70); return 0; }
+    return sb_parent;
+}
+@trusted("sb_prop is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_propp() -> u64 {
+    if sb_prop == 0 { rt_fatal(70); return 0; }
+    return sb_prop;
+}
 var sb_next: u64;
 
 // Parse block bytes into cache entry e; 1 ok.
@@ -414,10 +429,10 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-@total fn sb_find(d: u64) -> u64 {
+@total @span(d, 32) fn sb_find(d: u64) -> u64 {
     let e = 0;
     while e < VD_NB fuel VD_NB {
-        if sb_len[e] != 0 && ns_eq(mem_at(sb_dig, 32 * VD_NB, 32 * e), d, 32) == 1 {
+        if sb_len[e] != 0 && ns_eq(cw_win(sb_digp(), VD_SBN, 32 * e, 32), d, 32) == 1 {
             return e;
         }
         e = e + 1;
@@ -1457,6 +1472,25 @@ var vd_auth_dig: u64;
 var vd_auth: u64;
 var vd_chase_ep: u64;
 
+// The 32-byte mappings vd_init makes (their only assignments).
+const VD_CDN = 128;   // 32 * VD_NC
+@trusted("vd_cand_dig is 0 or the VD_NC * 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_CDN) fn vd_cdigp() -> u64 {
+    if vd_cand_dig == 0 { rt_fatal(70); return 0; }
+    return vd_cand_dig;
+}
+@trusted("vd_bound is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_boundp() -> u64 {
+    if vd_bound == 0 { rt_fatal(70); return 0; }
+    return vd_bound;
+}
+@trusted("vd_chase is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_chasep() -> u64 {
+    if vd_chase == 0 { rt_fatal(70); return 0; }
+    return vd_chase;
+}
+@trusted("vd_bdd is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_bddp() -> u64 {
+    if vd_bdd == 0 { rt_fatal(70); return 0; }
+    return vd_bdd;
+}
+
 @total fn vd_auth_find(ep: u64) -> u64 {
     let a = ep % VD_NA;
     if vd_auth_n[a] != 0 && vd_auth_ep[a] == ep {
@@ -1465,10 +1499,10 @@ var vd_chase_ep: u64;
     return U64_ALL;
 }
 
-@total fn vd_cand_find(d: u64) -> u64 {
+@total @span(d, 32) fn vd_cand_find(d: u64) -> u64 {
     let c = 0;
     while c < VD_NC fuel VD_NC {
-        if vd_cand_n[c] != 0 && ep_eq(vd_cand_dig + 32 * c, d, 32) == 1 {
+        if vd_cand_n[c] != 0 && ep_eq(cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), d, 32) == 1 {
             return c;
         }
         c = c + 1;
@@ -1518,7 +1552,7 @@ fn vd_block_epoch(e: u64, now: u64, b: u64, n: u64) -> u64 {
 
 // A block at the epoch's last height: a boundary candidate when its extra
 // data is the next epoch's outcome.
-fn vd_cand_add(dig: u64, x: u64, xn: u64) -> u64 {
+@span(dig, 32) fn vd_cand_add(dig: u64, x: u64, xn: u64) -> u64 {
     if xn == 0 || xn > VD_OCAP || vd_cand_find(dig) != U64_ALL {
         return 0;
     }
@@ -1528,7 +1562,7 @@ fn vd_cand_add(dig: u64, x: u64, xn: u64) -> u64 {
     let c = vd_cand_next % VD_NC;
     vd_cand_next = vd_cand_next + 1;
     ep_cpy(vd_cand + VD_OCAP * c, x, xn);
-    ep_cpy(vd_cand_dig + 32 * c, dig, 32);
+    ep_cpy(cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), dig, 32);
     vd_cand_n[c] = xn;
     return 1;
 }
@@ -1545,8 +1579,8 @@ fn vd_walk_step(b: u64, n: u64) -> u64 {
     let last = ep_last(vd_epoch);
     if h == last {
         vd_chase_on = 0;
-        vd_cand_add(vd_chase, x, xn);
-        vd_cand_auth = vd_cand_find(vd_chase);
+        vd_cand_add(vd_chasep(), x, xn);
+        vd_cand_auth = vd_cand_find(vd_chasep());
         return 0;
     }
     if h < last {
@@ -1634,7 +1668,7 @@ fn vd_cert_later(now: u64) -> u64 {
     put(' ');
     put_num(vd_epoch);
     put(' ');
-    vd_puthex(vd_bound, 32);
+    vd_puthex(vd_boundp(), 32);
     put(' ');
     if vd_hasshare == 1 {
         put('s');
@@ -1873,7 +1907,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
             cws_have_sk = 0;
         }
     }
-    cct_init(vd_ident, vd_t, epoch);
+    cct_init(cw_win(vd_poly_of(vcn), vcn, 0, 96), vd_t, epoch);
     let me = vd_me;
     if me == U64_ALL {
         me = n;
@@ -2005,7 +2039,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
     let n = vd_cand_n[c];
     ep_cpy(vd_nxt, vd_cand + VD_OCAP * c, n);
     vd_nxtn = n;
-    ep_cpy(vd_nxt_dig, vd_cand_dig + 32 * c, 32);
+    ep_cpy(vd_nxt_dig, cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), 32);
     if ep_outcome(vd_nxt, vd_nxtn) != 1 {
         vd_die(31);
     }
@@ -2188,8 +2222,8 @@ fn vd_epoch_tick(now: u64) -> u64 {
     if c == U64_ALL && vd_bdx != 0 {
         let xn = node_boundary(vd_epoch, vd_bdd, vd_bdx, VD_OCAP);
         if xn > 0 {
-            vd_cand_add(vd_bdd, vd_bdx, xn);
-            c = vd_cand_find(vd_bdd);
+            vd_cand_add(vd_bddp(), vd_bdx, xn);
+            c = vd_cand_find(vd_bddp());
             if c != U64_ALL {
                 vd_bd_node = vd_bd_node + 1;
             }

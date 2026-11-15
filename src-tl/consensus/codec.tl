@@ -334,9 +334,10 @@ const CW_VMAX = 169;
         rt_fatal(70);
         return pos;
     }
+    let d = cw_win(out, n, pos, k);
     let i = 0;
     while i < k fuel 4096 {
-        mem_st8(out, n, pos + i, mem_ld8(src, k, i) & 255);
+        mem_st8(d, k, i, mem_ld8(src, k, i) & 255);
         i = i + 1;
     }
     return pos + k;

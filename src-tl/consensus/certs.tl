@@ -93,7 +93,7 @@ fn cct_inc(x: u64) -> u64 {
     return x + 1;
 }
 
-fn cct_init(ident: u64, t: u64, epoch: u64) -> u64 {
+@span(ident, 96) fn cct_init(ident: u64, t: u64, epoch: u64) -> u64 {
     cct_ident = ident;
     cct_t = t;
     cct_epoch = epoch;
@@ -114,6 +114,10 @@ fn cct_init(ident: u64, t: u64, epoch: u64) -> u64 {
 }
 
 // The mappings cct_init made (their only assignments, together, sizes fixed).
+@trusted("cct_ident is 0 or cct_init's ident, which its @span(ident, 96) proved (its only assignment) and its caller keeps mapped for the epoch; halts on 0") @span(return, 96) fn cct_identp() -> u64 {
+    if cct_ident == 0 { rt_fatal(70); return 0; }
+    return cct_ident;
+}
 @trusted("cct_buf is 0 or the CT_BUFN-byte mapping cct_init made (its only assignment); halts on 0") @span(return, CT_BUFN) fn cct_bufp() -> u64 {
     if cct_buf == 0 { rt_fatal(70); return 0; }
     return cct_buf;
@@ -287,7 +291,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
     let co = cct_outp();
     let len = cw_encode_cert(cw_win(co, 256, 0, CW_VMAX), kind, cct_epoch, v, par, rc, cw_win(cct_sigp(), 96, 0, 48), sig2);
     if cw_decode_cert(cw_win(co, 256, 0, len), len) == 1 {
-        let ok = cwv_cert(cct_ident);
+        let ok = cwv_cert(cct_identp());
         if ok == 1 {
             return cct_keep(ok, i, e, m, fresh, kind, v, par, len);
         }

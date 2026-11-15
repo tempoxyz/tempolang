@@ -39,7 +39,7 @@ fn hs_add(a: u64, b: u64) -> u64 {
     return x;
 }
 
-fn node_verify(parent: u64, digest: u64) -> u64 {
+@span(parent, 32, digest, 32) fn node_verify(parent: u64, digest: u64) -> u64 {
     // sb_find: an entry < VD_NB, or U64_ALL when the block is unknown (its
     // loop returns only e < VD_NB, else U64_ALL: e >= VD_NB is e == U64_ALL)
     let e = sb_find(digest);
@@ -54,7 +54,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         return 1;
     }
     let ok = 1;
-    if ns_eq(mem_at(sb_parent, 32 * VD_NB, 32 * e), parent, 32) == 0 {
+    if ns_eq(cw_win(sb_parentp(), VD_SBN, 32 * e, 32), parent, 32) == 0 {
         ok = 0;
     }
     if sb_ctx[e] == 0 {
@@ -63,7 +63,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         if sb_epoch[e] != sx_hook_epoch || sb_view[e] != sx_hook_view || sb_pview[e] != sx_hook_parent_view {
             ok = 0;
         }
-        if sx_participant_pk(sx_hook_leader, bufaddr(vd_lpk)) != 1 || ns_eq(bufaddr(vd_lpk), mem_at(sb_prop, 32 * VD_NB, 32 * e), 32) == 0 {
+        if sx_participant_pk(sx_hook_leader, bufaddr(vd_lpk)) != 1 || ns_eq(bufaddr(vd_lpk), cw_win(sb_propp(), VD_SBN, 32 * e, 32), 32) == 0 {
             ok = 0;
         }
     }
@@ -130,7 +130,7 @@ fn node_stop(path: u64) -> u64 {
     return 0;
 }
 
-fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = hs_add(vd_fin, 1);
     let s = sx_slot(view);
     let mine = 0;

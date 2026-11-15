@@ -396,6 +396,10 @@ fn cwv_hcache_clear() -> u64 {
     let w = n / 8;
     let q = 0;
     while q < w fuel 16 {
+        // q < n / 8 <= n: the guard never fires
+        if q >= n {
+            return 0;
+        }
         if mem_ld64(a, n, q) != mem_ld64(b, n, q) {
             return 0;
         }
