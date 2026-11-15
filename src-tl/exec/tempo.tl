@@ -933,7 +933,7 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
 // both values and every amount below 2^192 no sum wraps and the outcome
 // is the same as running the tx on the committer's value.
 const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty
-const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32)
+const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most
 const PX_R_EXISTS = 3;    // a20(24) answer
 const PX_R_HASST = 4;     // a20(24) answer
 const PX_R_CC = 5;        // a20(24) status commitment(32)
@@ -958,6 +958,10 @@ var px_ser: u64;          // this tx's serial for px_ef
 var px_ef: u64;           // per storage entry: px_ser << 3 | 1 touched in a fee or delta window | 2 outside | 4 in a delta window
 var px_dt: u64;           // delta-window slots (px_drow), then two scratch words
 @capacity(PX_DMAX, drop) var px_nd: u64;   // full: no gains replayed in the tx (px_famt)
+var px_pt: u64;           // packed delta-window slots (px_prow), then scratch
+@capacity(PX_PMAX, drop) var px_np: u64;   // full: no gains replayed in the tx (px_famt)
+var px_ut: u64;           // capped delta-window slots (px_urow), then scratch
+@capacity(PX_UMAX, drop) var px_nu: u64;   // full: no gains replayed in the tx (px_famt)
 
 fn px_room(n: u64) -> u64 {
     if px_pos + n > px_cap {
@@ -997,8 +1001,12 @@ fn px_begin(buf: u64, cap: u64) -> u64 {
     px_famt = 0;
     px_ser = px_ser + 1;
     px_nd = 0;
+    px_np = 0;
+    px_nu = 0;
     if px_dt == 0 {
         px_dt = arena_alloc(PX_DROW * PX_DMAX + 64);
+        px_pt = arena_alloc(PX_PROW * PX_PMAX + 96);
+        px_ut = arena_alloc(PX_UROW * PX_UMAX + 32);
     }
     if tp_wbb == 0 {
         tp_wbb = arena_alloc(32 * 65536);
@@ -1029,8 +1037,16 @@ fn px_end() -> u64 {
         }
         if k == PX_R_SLOT {
             let f = load64(px_ef + 8 * load64(a + 8));
-            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && load64(a + 72) == IF_OK && load64(a + 80) == 0 {
-                if (f & 4) == 0 || px_need(a + 16, a + 40, a + 80, a + 120) == 1 {
+            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && load64(a + 72) == IF_OK {
+                if px_np != 0 && px_prow(a + 16, a + 40) != 0 {
+                    if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, a + 120) == 1 {
+                        store64(a + 112, 3);
+                    }
+                } else if px_nu != 0 && px_urow(a + 16, a + 40) != 0 {
+                    if (f & 4) != 0 && px_drow(a + 16, a + 40) == 0 && px_uneed(a + 16, a + 40, a + 80, a + 120) == 1 {
+                        store64(a + 112, 5);
+                    }
+                } else if load64(a + 80) == 0 && ((f & 4) == 0 || px_need(a + 16, a + 40, a + 80, a + 120) == 1) {
                     store64(a + 112, 1);
                 }
             }
@@ -1179,6 +1195,232 @@ fn px_need(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     store64(one + 16, 0);
     store64(one + 24, 0);
     w_add(s, s, one);
+    w_to_be(need32, 0, s);
+    return 1;
+}
+
+// Packed delta windows (node/handler.tl's fee AMM pool, execute_fee_swap
+// and has_enough_reserve_validator_token): a slot of two u128 halves whose
+// high half is only checked against amounts and subtracted from, and whose
+// low half is only added to under its u128 bound. px_pval(a20, k32, hi,
+// lo) when the slot holds the halves hi and lo (words), px_pcheck(a20, k32,
+// hi, m) for a check that hi is at least m; px_pt keeps the lowest high half
+// (less the amounts checked) and the highest low half each slot took in this
+// tx. Replayed on a value c in place of the value r the worker read, while
+// no half wraps every value the tx gives the slot is c - r higher as a word
+// and each half moves by its own difference: each check passes the same way
+// and no value is zero (storage gas) when c's high half is at least r's less
+// the lowest plus 1, and the low half's bound check passes the same way when
+// c's low half is at most 2^128 - 1 less what the tx added to it
+// (px_pneed). A failed check (px_pfail) leaves the slot to the exact
+// comparison.
+const PX_PROW = 120;      // a20(24) k32(32) lowest high(32) highest low(32)
+const PX_PMAX = 8;
+
+fn px_prow(a20: u64, k32: u64) -> u64 {
+    let i = 0;
+    while i < px_np fuel PX_PMAX {
+        let r = px_pt + PX_PROW * i;
+        if px_eqb(r, a20, 20) == 1 && px_eqb(r + 24, k32, 32) == 1 {
+            return r;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn px_pval(a20: u64, k32: u64, hi: u64, lo: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let r = px_prow(a20, k32);
+    if r == 0 {
+        if px_np == PX_PMAX {
+            px_famt = 1;          // no room: no gains replayed in this tx
+            return 0;
+        }
+        r = px_pt + PX_PROW * px_np;
+        ev_move(r, a20, 20);
+        ev_move(r + 24, k32, 32);
+        w_copy(r + 56, hi);
+        w_copy(r + 88, lo);
+        px_np = px_np + 1;
+    }
+    if w_lt(hi, r + 56) {
+        w_copy(r + 56, hi);
+    }
+    if w_lt(r + 88, lo) {
+        w_copy(r + 88, lo);
+    }
+    return 0;
+}
+
+// A check that the slot's high half hi is at least word m, writing nothing.
+fn px_pcheck(a20: u64, k32: u64, hi: u64, m: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let r = px_prow(a20, k32);
+    if r == 0 || w_lt(hi, m) {
+        return px_pfail(a20, k32);
+    }
+    let s = px_pt + PX_PROW * PX_PMAX;
+    w_sub(s, hi, m);
+    if w_lt(s, r + 56) {
+        w_copy(r + 56, s);
+    }
+    return 0;
+}
+
+fn px_pfail(a20: u64, k32: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let z = px_pt + PX_PROW * PX_PMAX;
+    w_set64(z, 0);
+    px_pval(a20, k32, z, z);
+    let r = px_prow(a20, k32);
+    if r != 0 {
+        w_set64(r + 56, 0);
+    }
+    return 0;
+}
+
+// The record's packed slot read as the big-endian value at v32: 1 with
+// need32 the least high half (r's - lowest + 1) and the most low half
+// (2^128 - 1 - (highest - r's)) the committer's slot may hold for the same
+// outcome, 16 big-endian bytes each; 0 when the lowest high half was 0.
+fn px_pneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
+    let r = px_prow(a20, k32);
+    if r == 0 || w_is_zero(r + 56) {
+        return 0;
+    }
+    let s = px_pt + PX_PROW * PX_PMAX;
+    let one = s + 32;
+    let b = s + 64;
+    w_from_be(s, v32, 0, 16);
+    if w_lt(s, r + 56) {
+        return 0;
+    }
+    w_sub(s, s, r + 56);
+    w_set64(one, 1);
+    w_add(s, s, one);
+    w_to_be(b, 0, s);
+    ev_move(need32, b + 16, 16);
+    w_from_be(s, v32, 16, 16);
+    if w_lt(r + 88, s) {
+        return 0;
+    }
+    w_sub(s, r + 88, s);
+    w_to_be(b, 0, s);
+    let i = 0;
+    while i < 16 fuel 16 {
+        if load8(b + i) != 0 {
+            return 0;
+        }
+        store8(need32 + 16 + i, 255 - load8(b + 16 + i));
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Capped delta windows (node/pc_tip20.tl's mint from T8: total_supply +=
+// amount while the sum stays within supply_cap, which is read exactly): a
+// slot only added to, each add checked against a bound. px_ucheck(a20, k32,
+// old, amount, cap) after an add of amount to the value old passed its
+// check against cap; px_ut keeps the least room (cap - (old + amount)) each
+// slot left in this tx. Replayed on a value c in place of the value r the
+// worker read, every value the tx gives the slot is c - r higher, so every
+// check passes the same way when c is at most r plus the least room, and no
+// value is zero (storage gas) when neither c nor r is (px_uneed). A check
+// that failed, or one the tx never got to (px_ufail), leaves the slot to the
+// exact comparison.
+const PX_UROW = 96;       // a20(24) k32(32) room(32) failed(8)
+const PX_UMAX = 8;
+
+fn px_urow(a20: u64, k32: u64) -> u64 {
+    let i = 0;
+    while i < px_nu fuel PX_UMAX {
+        let r = px_ut + PX_UROW * i;
+        if px_eqb(r, a20, 20) == 1 && px_eqb(r + 24, k32, 32) == 1 {
+            return r;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The slot's row, made with the most room when new; 0 when the table is full.
+fn px_unew(a20: u64, k32: u64) -> u64 {
+    let r = px_urow(a20, k32);
+    if r == 0 {
+        if px_nu == PX_UMAX {
+            px_famt = 1;          // no room: no gains replayed in this tx
+            return 0;
+        }
+        r = px_ut + PX_UROW * px_nu;
+        ev_move(r, a20, 20);
+        ev_move(r + 24, k32, 32);
+        store64(r + 56, PX_ONES64);
+        store64(r + 64, PX_ONES64);
+        store64(r + 72, PX_ONES64);
+        store64(r + 80, PX_ONES64);
+        store64(r + 88, 0);
+        px_nu = px_nu + 1;
+    }
+    return r;
+}
+const PX_ONES64 = 18446744073709551615;
+
+fn px_ucheck(a20: u64, k32: u64, old: u64, amount: u64, cap: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let r = px_unew(a20, k32);
+    if r == 0 {
+        return 0;
+    }
+    let s = px_ut + PX_UROW * PX_UMAX;
+    w_add(s, old, amount);
+    if w_lt(s, old) || w_lt(cap, s) {
+        store64(r + 88, 1);
+        return 0;
+    }
+    w_sub(s, cap, s);
+    if w_lt(s, r + 56) {
+        w_copy(r + 56, s);
+    }
+    return 0;
+}
+
+fn px_ufail(a20: u64, k32: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let r = px_unew(a20, k32);
+    if r != 0 {
+        store64(r + 88, 1);
+    }
+    return 0;
+}
+
+// The record's capped slot read as the big-endian value at v32: 1 with
+// need32 (big-endian) the most the committer's slot may hold for the same
+// outcome, r + least room; 0 when a check failed, r is 0 or the sum wraps.
+fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
+    let r = px_urow(a20, k32);
+    if r == 0 || load64(r + 88) != 0 {
+        return 0;
+    }
+    let s = px_ut + PX_UROW * PX_UMAX;
+    w_from_be(s, v32, 0, 32);
+    if w_is_zero(s) {
+        return 0;
+    }
+    w_add(s, s, r + 56);
+    if w_lt(s, r + 56) {
+        return 0;
+    }
     w_to_be(need32, 0, s);
     return 1;
 }

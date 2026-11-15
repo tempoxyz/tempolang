@@ -3047,6 +3047,19 @@ src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
   fees into the same fee manager slot, or into the same recipient, do not
   conflict: the committer accepts the record while the current balance
   covers the need and adds the delta.
+- Packed and capped deltas: the fee AMM's pool slot (two u128 reserves
+  in one word: has_enough_reserve_validator_token checks the validator
+  half, execute_fee_swap subtracts from it and adds to the user half under
+  its u128 bound) and a TIP-20 total_supply that a mint adds to (checked
+  against supply_cap, which stays an exact read) are delta windows too
+  (exec/tempo.tl px_pval, px_ucheck). The pool's record carries the least
+  validator half and the most user half, the mint's the most total_supply
+  (the worker's value plus the least room left under the cap), for which
+  every check passes the same way and no value the slot takes is zero
+  (storage gas); the committer adds the difference while its value is
+  within them, and reruns the transaction otherwise. A check that failed
+  in the worker, a touch outside the window (a burn, a view, the AMM's own
+  mint and burn) or a table that is full leaves the slot an exact read.
 - Only written keys are checked: from the fork on the committer notes, by
   key hash, every node write it makes (replays, its own reruns, system
   transactions: exec/tempo.tl px_wnote at the write-back seam and in the
@@ -3158,6 +3171,16 @@ workers and windows of 16 and 1024 blocks, waiting for records and not
 (blk lines identical, all_ok=1201, parx_forks=1; one worker waited for
 replays all 728 transactions, more workers conflict on that run's shared
 accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+On Moderato blocks 350001-353000 (242,253 transactions, 17.18 Ggas, before
+T8: faucet mints of the four test tokens and cross-token fee swaps) the
+conflicts were the fee AMM pool and those tokens' total_supply: with three
+workers the committer refused 212,405 records (TL_PAR_CANARY=2), 100,208
+with the pool a packed delta window and 7,995 with total_supply a capped
+one too; waiting for records (TL_PARX_WAIT=1) it replays 234,519 of the
+239,253 window transactions. Replay Mgas/s, #374's build against this one,
+interleaved, median of 3 rounds on a loaded 5-core Hand (load 16 to 52):
+sequential 648 and 603 (282 to 658, noise), 2 cores 855 and 932, 4 cores
+802 and 952 (954 waiting for records); every block all_ok.
 
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
@@ -3178,8 +3201,9 @@ limit. Workers also compute each record's logs bloom, which the
 committer's receipt copies instead of hashing the logs. tests/node/par
 runs the mixed devnet with TL_PAR=4 and TL_PAR_SHARD=2 (the committer
 waits for each mark): blk lines identical to sequential, par_fast=400 of
-515 replays; with TL_PAR_CANARY=4 (every record marked) it breaks the
-chain (all_ok=87), so the owner table is what keeps it correct. The
+515 replays; with TL_PAR_CANARY=4 (every record marked, its
+delta-window reads unchecked too) it breaks the chain (all_ok=87), so the
+owner table is what keeps it correct. The
 per-transaction timers (par_wait_us, par_commit_us, par_cr, par_cw, par_wr,
 par_wx) cost a clock call each and now run only with TL_PAR_TIME=1;
 par_root_us (receipts and state root of parallel blocks) is always on.
