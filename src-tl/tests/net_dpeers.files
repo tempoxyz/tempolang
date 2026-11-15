@@ -1,4 +1,5 @@
 rt.tl
+lib/mem.tl
 sys.tl
 rlp.tl
 crypto/sha256.tl
