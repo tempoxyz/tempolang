@@ -49,6 +49,10 @@ EOF
 chmod +x "$OUT/path/curl"
 export PATH="$OUT/path:$PATH" STUB_BLOCKS="$OUT/blocks.json"
 sm() { grep '^summary ' "$D/A.log" | tail -1; }
+# fetch.sh exits 0 after a complete fetch (its EXIT trap kills workers that
+# already finished: that kill fails, and under set -e must not set the exit status)
+st=0; JOBS=3 CHUNK=5 REQ=2 sh scripts/node-replay/fetch.sh http://stub 1 12 > "$OUT/f.out" 2> "$OUT/f.err" || st=$?
+ok "$( [ "$st" = 0 ] && [ "$(wc -l < "$OUT/f.out")" = 12 ] && echo 1)" "fetch.sh 1..12: exit $st, $(wc -l < "$OUT/f.out") of 12 R lines"
 D=$D RPC=http://stub FOLLOW=0 SENDERS=2 SNAP_EVERY=10 KEEP=2 sh scripts/node-replay/box-run.sh 20 2> "$OUT/r1.err" || true
 ok "$(sm | grep -q ' all_ok=21 ' && tail -1 "$D/A.log" | grep -q '^exit=0 ' && echo 1)" "replay 0..20 with 2 sender workers: all ok ($(sm | grep -o 'all_ok=[0-9]*'))"
 ok "$( [ "$(sh scripts/node-replay/box-run.sh block "$D/snap.bin")" = 20 ] && echo 1)" "snapshot at block 20"
