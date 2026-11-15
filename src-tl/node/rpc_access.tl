@@ -169,7 +169,7 @@ fn ra_write(used: u64, err: u64) -> u64 {
 }
 
 // Pruned seed: the sender, the destination or a precompile (none for 0x76).
-fn ra_pruned(a20: u64) -> u64 {
+@total fn ra_pruned(a20: u64) -> u64 {
     if rc_aa == 1 {
         return 0;
     }

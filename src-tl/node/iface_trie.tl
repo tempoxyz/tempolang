@@ -8,19 +8,19 @@
 // item (key = RLP of its index, val = its EIP-2718 bytes), then
 // trie_root(out32). Maps onto mpt_mark / mpt_put / mpt_root(mark, out).
 // Startup (store/trie_iface.tl: mpt_init); nothing to set up here.
-fn trie_init() -> u64 {
+@total fn trie_init() -> u64 {
     return 0;
 }
 
-fn trie_begin() -> u64 {
+@total fn trie_begin() -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn trie_put(key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
+@total fn trie_put(key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn trie_root(out32: u64) -> u64 {
+@total fn trie_root(out32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 @legacy;

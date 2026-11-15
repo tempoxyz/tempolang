@@ -385,7 +385,7 @@ fn kc_burn(caller20: u64, wit32: u64) -> u64 {
 }
 
 // A bool word: 1 when any byte is nonzero.
-fn kc_boolw(p: u64) -> u64 {
+@total fn kc_boolw(p: u64) -> u64 {
     return hd_iszero(p, 32) == 0;
 }
 

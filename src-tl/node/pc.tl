@@ -53,7 +53,7 @@ const E_STATIC_CALL = 0xbeaba5b7;     // StaticCallNotAllowed()
 const E_DELEGATE_CALL = 0x0d89438e;   // DelegateCallNotAllowed()
 
 var np_inited: u64;
-var np_w: u64;            // scratch words np_w + 32k, k < 64
+@range(140737488355328) var np_w: u64;            // scratch words np_w + 32k, k < 64
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_out: u64;          // return / revert data
 var np_out_len: u64;
@@ -127,7 +127,7 @@ fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
     return p;
 }
 
-fn np_tw(k: u64) -> u64 {
+@total @pre(k < 64) fn np_tw(k: u64) -> u64 {
     return np_w + 32 * k;
 }
 
@@ -142,7 +142,7 @@ fn np_be(p: u64, n: u64) -> u64 {
     return v;
 }
 
-fn np_is_tip20(a20: u64) -> u64 {
+@trusted("raw loads of a 20-byte address the caller passes") fn np_is_tip20(a20: u64) -> u64 {
     return load8(a20) == 0x20 && load8(a20 + 1) == 0xc0 && hd_iszero(a20 + 2, 10);
 }
 
@@ -336,7 +336,7 @@ fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
     return 0;
 }
 
-fn np_noncred(a20: u64, k32: u64) -> u64 {
+@total fn np_noncred(a20: u64, k32: u64) -> u64 {
     if np_nc_on == 0 || hd_iszero(np_nc_tok, 20) {
         return 0;
     }
@@ -473,7 +473,7 @@ fn np_input_cost(n: u64) -> u64 {
 // dispatch.rs mutate: NP_OK outside a static context; inside one, revert
 // StaticCallNotAllowed() before T12 and halt from T12. Each mutating entry
 // point calls it once its arguments decoded.
-fn np_mut() -> u64 {
+@total fn np_mut() -> u64 {
     if tp_pc_is_static() == 0 {
         return NP_OK;
     }
@@ -485,7 +485,7 @@ fn np_mut() -> u64 {
 
 // ---- results ---------------------------------------------------------------
 
-fn np_rev(sel: u64) -> u64 {
+@trusted("raw store of the 4-byte selector into np_out, NP_OUTCAP bytes") fn np_rev(sel: u64) -> u64 {
     np_out_len = 4;
     store8(np_out, (sel >> 24) & 255);
     store8(np_out + 1, (sel >> 16) & 255);
@@ -536,7 +536,7 @@ fn np_unknown(sel: u64) -> u64 {
 }
 
 // Return one 32-byte word (big-endian at p).
-fn np_ret32(p: u64) -> u64 {
+@total fn np_ret32(p: u64) -> u64 {
     hd_copy(np_out, p, 32);
     np_out_len = 32;
     return NP_OK;
@@ -559,7 +559,7 @@ fn np_ret_addr(a20: u64) -> u64 {
 // ---- ABI arguments ---------------------------------------------------------
 
 // Argument i (32 bytes) of calldata inp.
-fn np_arg(inp: u64, i: u64) -> u64 {
+@trusted("address of ABI word i of the call input: callers pass the input buffer and an argument index") fn np_arg(inp: u64, i: u64) -> u64 {
     return inp + 4 + 32 * i;
 }
 
@@ -568,7 +568,7 @@ fn np_arg(inp: u64, i: u64) -> u64 {
 // precompile ABI decoding turns strict (dispatch.rs
 // abi_decoder_config_for_spec); before it alloy keeps the low 20 bytes.
 // Mainnet block 10,751,624 approves spender 0xaa..aa padded with 0xaa.
-fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
+@total fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
     if gas_tempo < TEMPO_T11 {
         return 1;
     }

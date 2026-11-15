@@ -23,7 +23,7 @@ const HD_OUTCAP = 268435456;     // receipt log list bytes (mmap'd)
 const HD_SCALE = 1000000000000;  // TEMPO_GAS_PRICE_SCALING_FACTOR (1e12)
 
 var hd_inited: u64;
-var hd_w: u64;          // scratch words hd_w + 32k, k < 24
+@range(140737488355328) var hd_w: u64;          // scratch words hd_w + 32k, k < 24
 var hd_b: u64;          // 512 scratch bytes
 var hd_out: u64;        // receipt log list
 var hd_out_len: u64;
@@ -96,11 +96,11 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 0;
 }
 
-fn hd_tw(k: u64) -> u64 {
+@total @pre(k < 24) fn hd_tw(k: u64) -> u64 {
     return hd_w + 32 * k;
 }
 
-fn hd_zero(a: u64, n: u64) -> u64 {
+@trusted("raw byte loop: callers pass an n-byte buffer") fn hd_zero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
         store8(a + i, 0);
@@ -109,7 +109,7 @@ fn hd_zero(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
+@trusted("raw byte loop: callers pass n-byte source and destination buffers") fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 16777216 {
         store8(d + i, load8(s + i));
@@ -118,7 +118,7 @@ fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
+@trusted("raw byte loop: callers pass two n-byte buffers") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
         if load8(a + i) != load8(b + i) {
@@ -129,7 +129,7 @@ fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn hd_iszero(a: u64, n: u64) -> u64 {
+@trusted("raw byte loop: callers pass an n-byte buffer") fn hd_iszero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
         if load8(a + i) != 0 {
@@ -140,7 +140,7 @@ fn hd_iszero(a: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn hd_put64be(p: u64, v: u64) -> u64 {
+@trusted("raw store of 8 bytes: callers pass an 8-byte destination") fn hd_put64be(p: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         store8(p + i, (v >> (8 * (7 - i))) & 255);
@@ -739,7 +739,7 @@ fn hd_paused_peek(a20: u64) -> u64 {
 }
 
 // d = ceil(gas * price / 1e12) (calc_gas_balance_spending), price a word.
-fn hd_spend(d: u64, gas: Gas, price: u64) -> u64 {
+@total fn hd_spend(d: u64, gas: Gas, price: u64) -> u64 {
     let g = hd_tw(16);
     w_set64(g, gas);
     w_mul(d, g, price);
@@ -920,7 +920,7 @@ fn hd_fee_post(actual_in: u64, coll: u64, env: u64) -> u64 {
 const HD_FM_POOLS = 3;
 const HD_T20_QUOTE = 6;
 
-var hd_fp: u64;       // 16 private words for fee settlement
+@range(140737488355328) var hd_fp: u64;       // 16 private words for fee settlement
 var hd_fp_hop: u64;   // 20 bytes: two-hop intermediate of this tx (transient), zero = direct
 var hd_fp_b: u64;     // 64 bytes scratch
 
@@ -935,12 +935,12 @@ var hd_fp_b: u64;     // 64 bytes scratch
     return 0;
 }
 
-fn hd_fpw(k: u64) -> u64 {
+@total @pre(k < 16) fn hd_fpw(k: u64) -> u64 {
     return hd_fp + 32 * k;
 }
 
 // out = amount_in * 9970 / 10000 (compute_amount_out)
-fn hd_amm_out(out: u64, a: u64) -> u64 {
+@total fn hd_amm_out(out: u64, a: u64) -> u64 {
     let g = hd_fpw(15);
     w_set64(g, 9970);
     w_mul(out, a, g);
@@ -1423,7 +1423,7 @@ fn px_why(p: u64) -> u64 {
     return IF_INVALID;
 }
 
-fn px_cmp_word(st_ok: u64, a: u64, b: u64) -> u64 {
+@total fn px_cmp_word(st_ok: u64, a: u64, b: u64) -> u64 {
     if st_ok == 0 {
         return 1;
     }

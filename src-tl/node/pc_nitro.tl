@@ -63,7 +63,7 @@ fn zv_c(k: u64) -> u64 {
     return zv_w + 64 * k;
 }
 
-fn zv_eqb(a: u64, an: u64, b: u64, bn: u64) -> u64 {
+@total fn zv_eqb(a: u64, an: u64, b: u64, bn: u64) -> u64 {
     if an != bn {
         return 0;
     }

@@ -33,7 +33,7 @@ fn rj_init() -> u64 {
     return 0;
 }
 
-fn rj_b(c: u64) -> u64 {
+@trusted("raw store into rj, guarded by rj_n < RJ_CAP - 16") fn rj_b(c: u64) -> u64 {
     if rj_n >= RJ_CAP - 16 {
         rj_full = 1;
         return 0;
@@ -54,7 +54,7 @@ fn rj_raw(a: u64, n: u64) -> u64 {
 }
 
 // A NUL-terminated literal, raw.
-fn rj_lit(s: u64) -> u64 {
+@trusted("raw loads of a NUL-terminated literal in the program image") fn rj_lit(s: u64) -> u64 {
     let i = 0;
     while load8(s + i) != 0 fuel 4096 {
         rj_b(load8(s + i));
@@ -64,7 +64,7 @@ fn rj_lit(s: u64) -> u64 {
 }
 
 // Before a value: the comma between elements (not after a key).
-fn rj_pre() -> u64 {
+@total fn rj_pre() -> u64 {
     if rj_afterkey == 1 {
         rj_afterkey = 0;
     } else if rj_need == 1 {
@@ -74,28 +74,28 @@ fn rj_pre() -> u64 {
     return 0;
 }
 
-fn rj_obj() -> u64 {
+@total fn rj_obj() -> u64 {
     rj_pre();
     rj_b('{');
     rj_need = 0;
     return 0;
 }
 
-fn rj_end_obj() -> u64 {
+@total fn rj_end_obj() -> u64 {
     rj_b('}');
     rj_need = 1;
     rj_afterkey = 0;
     return 0;
 }
 
-fn rj_arr() -> u64 {
+@total fn rj_arr() -> u64 {
     rj_pre();
     rj_b('[');
     rj_need = 0;
     return 0;
 }
 
-fn rj_end_arr() -> u64 {
+@total fn rj_end_arr() -> u64 {
     rj_b(']');
     rj_need = 1;
     rj_afterkey = 0;
@@ -103,7 +103,7 @@ fn rj_end_arr() -> u64 {
 }
 
 // "k": (k a NUL-terminated literal).
-fn rj_key(k: u64) -> u64 {
+@total fn rj_key(k: u64) -> u64 {
     if rj_need == 1 {
         rj_b(',');
     }
@@ -222,12 +222,12 @@ var rj_lnull: [u8; 8] = "null";
 var rj_ltrue: [u8; 8] = "true";
 var rj_lfalse: [u8; 8] = "false";
 
-fn rj_null() -> u64 {
+@total fn rj_null() -> u64 {
     rj_pre();
     return rj_lit(rj_lnull);
 }
 
-fn rj_bool(v: u64) -> u64 {
+@total fn rj_bool(v: u64) -> u64 {
     rj_pre();
     if v != 0 {
         return rj_lit(rj_ltrue);
@@ -262,7 +262,7 @@ fn rj_str(a: u64, n: u64) -> u64 {
 }
 
 // A string value from a NUL-terminated literal.
-fn rj_strz(s: u64) -> u64 {
+@total fn rj_strz(s: u64) -> u64 {
     rj_pre();
     rj_b('"');
     rj_lit(s);
