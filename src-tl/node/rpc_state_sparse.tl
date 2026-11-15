@@ -2,14 +2,14 @@
 // state is known only for what the last block's prestate (A / S lines) and
 // writes hold; anything else would read as empty, so the RPC answers
 // "state unavailable" for it instead.
-fn rpc_acct_known(a20: u64) -> u64 {
+@total fn rpc_acct_known(a20: u64) -> u64 {
     sv_init();
     return sv_find(a20) != SV_NONE;
 }
 
 // 1 when the open simulated block read state the witness did not carry
 // (it read as empty): node/rpc_call.tl answers "state unavailable".
-fn rpc_sim_missed() -> u64 {
+@total fn rpc_sim_missed() -> u64 {
     return wt_missing > ws_beg_miss;
 }
 
@@ -23,14 +23,14 @@ fn rpc_sim_missed() -> u64 {
 // never read.
 var ws_more_n: u64;           // M lines read
 
-fn witness_more(p: u64, n: u64) -> u64 {
+@total fn witness_more(p: u64, n: u64) -> u64 {
     ws_init();
     wt_add(p, n);
     ws_more_n = ws_more_n + 1;
     return 0;
 }
 
-fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
+@total fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
     sv_init();
     let a = sv_find(a20);
     if a == SV_NONE {

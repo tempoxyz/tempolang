@@ -16,7 +16,7 @@ const RPC_E_CAP = 65536;
 
 // node/rpc_state_*.tl's seam for rpc_call.tl (this build runs on the full
 // state, which holds every read).
-fn rpc_sim_missed() -> u64 {
+@total fn rpc_sim_missed() -> u64 {
     return 0;
 }
 const RPC_E_DCAP = 16777216;
@@ -106,11 +106,11 @@ fn rpc_e_write() -> u64 {
 }
 
 // node/rpc_call.tl's traced runs (node/rpc_trace_call.tl) are not linked here.
-fn rc_tr_begin() -> u64 {
+@total fn rc_tr_begin() -> u64 {
     return 0;
 }
 
-fn rc_tr_done(t: u64) -> u64 {
+@total fn rc_tr_done(t: u64) -> u64 {
     return 0;
 }
 

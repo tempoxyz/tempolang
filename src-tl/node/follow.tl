@@ -148,7 +148,7 @@ fn fol_ring_save() -> u64 {
 }
 
 // 1 when block num with hash h32 is in the ring.
-fn fol_ring_has(num: u64, h32: u64) -> u64 {
+@total fn fol_ring_has(num: u64, h32: u64) -> u64 {
     let s = num % FOL_RING;
     if fol_r_num[s] != num {
         return 0;

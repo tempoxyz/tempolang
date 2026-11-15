@@ -256,13 +256,13 @@ fn ch_exists() -> u64 {
 }
 
 // Field words (u96 as a word) of ch_st.
-fn ch_settled(d: u64) -> u64 {
+@total fn ch_settled(d: u64) -> u64 {
     w_zero(d);
     w_from_be(d, ch_st, 20, 12);
     return 0;
 }
 
-fn ch_deposit(d: u64) -> u64 {
+@total fn ch_deposit(d: u64) -> u64 {
     w_zero(d);
     w_from_be(d, ch_st, 8, 12);
     return 0;

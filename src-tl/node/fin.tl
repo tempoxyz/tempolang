@@ -256,7 +256,7 @@ fn nfin_learn(a: u64, n: u64) -> u64 {
 }
 
 // Address of epoch's identity, or 0.
-fn nfin_identity(epoch: u64) -> u64 {
+@total fn nfin_identity(epoch: u64) -> u64 {
     let s = nfin_find(epoch);
     if s < NFIN_SLOTS {
         return nfin_ids + 96 * s;

@@ -179,7 +179,7 @@ fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     return 0;
 }
 
-fn witness_node(p: u64, n: u64) -> u64 {
+@total fn witness_node(p: u64, n: u64) -> u64 {
     return 0;
 }
 
@@ -588,7 +588,7 @@ fn sf_compact() -> u64 {
     return 0;
 }
 
-fn ovl_on() -> u64 { return 1; }
+@total fn ovl_on() -> u64 { return 1; }
 
 fn ovl_has(d32: u64) -> u64 {
     sf_init();
@@ -598,7 +598,7 @@ fn ovl_has(d32: u64) -> u64 {
     return 1;
 }
 
-fn ovl_max() -> u64 { return SF_OV_MAX; }
+@total fn ovl_max() -> u64 { return SF_OV_MAX; }
 
 fn ovl_nth(i: u64) -> u64 {
     sf_init();

@@ -1235,7 +1235,7 @@ const HD_TXDEBUG = 1;
 // exec_init) and the handler's own allocations, once at node start.
 // node/iface.tl exec_genesis_fork: the chain's genesis hardfork (node ordinal)
 // for tl-exec's fork-boundary writes (forks.tl: which runtime set genesis runs).
-fn exec_genesis_fork(hf: u64) -> u64 {
+@total fn exec_genesis_fork(hf: u64) -> u64 {
     na_genesis_fork = na_tempo(hf);
     return 0;
 }
@@ -1329,7 +1329,7 @@ var px_clk: [u8; 16];
 
 var px_tim: u64;       // TL_PAR_TIME (exec_par_time): the split timers
 
-fn exec_par_time(on: u64) -> u64 {
+@total fn exec_par_time(on: u64) -> u64 {
     px_tim = on;
     return 0;
 }
@@ -1344,7 +1344,7 @@ fn px_now() -> u64 {
 
 // The committer's split timers for the summary: 0 reads, 1 writes; 2
 // reads skipped (no tx of the block wrote the key).
-fn exec_par_stat(i: u64) -> u64 {
+@total fn exec_par_stat(i: u64) -> u64 {
     if i == 0 {
         return px_c1;
     }
@@ -1702,14 +1702,14 @@ var px_canary: u64;   // TL_PAR_CANARY: 1 replays every record unchecked, 2 prin
 // The canary for the differential tests (node/import.tl, TL_PAR_CANARY=1):
 // the committer replays records without checking their reads, so a block
 // with a conflict must give the wrong state.
-fn exec_par_canary(on: u64) -> u64 {
+@total fn exec_par_canary(on: u64) -> u64 {
     px_canary = on;
     return 0;
 }
 
 // Worker (sender affinity): on 1 exec_par_run passes the tx's writes on to
 // this process's node state as well as recording them.
-fn exec_par_keep(on: u64) -> u64 {
+@total fn exec_par_keep(on: u64) -> u64 {
     px_keep = on;
     return 0;
 }
@@ -1719,7 +1719,7 @@ var px_full: u64;
 // Committer: on 1 the next record has every read checked (its worker's
 // state left the committer's, so a key no tx wrote here may read otherwise
 // there).
-fn exec_par_full(on: u64) -> u64 {
+@total fn exec_par_full(on: u64) -> u64 {
     px_full = on;
     return 0;
 }
@@ -2028,7 +2028,7 @@ var px_kd: [u64; 16];
 var px_fast: u64;
 var px_nfast: u64;     // reads left unchecked by the sharded commit
 
-fn px_kkey(h: u64) -> u64 {
+@total fn px_kkey(h: u64) -> u64 {
     let x = h & 18446744073709551614;
     if x == 0 {
         return 2;
@@ -2195,7 +2195,7 @@ fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
 
 // Committer: on 1 the next record's reads other than its delta-window
 // slots go unchecked (sharded commit).
-fn exec_par_fast(on: u64) -> u64 {
+@total fn exec_par_fast(on: u64) -> u64 {
     px_fast = on;
     return 0;
 }
@@ -2204,7 +2204,7 @@ fn exec_par_fast(on: u64) -> u64 {
 // used with exec_par_fast(1).
 var px_fidx: u64;
 
-fn exec_par_fidx(x: u64) -> u64 {
+@total fn exec_par_fidx(x: u64) -> u64 {
     px_fidx = x;
     return 0;
 }
@@ -3690,7 +3690,7 @@ fn hd_inv(k: u64) -> u64 {
     return IF_INVALID;
 }
 
-@span(a, n) @pre(n <= 64) fn hd_phex(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 64) fn hd_phex(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         let b = load8(a + i);
@@ -3730,7 +3730,7 @@ fn hd_kload(k32: u64, v32: u64) -> u64 {
 }
 
 // d32 = a32 + k (big-endian, k small).
-fn hd_add32(d32: u64, a32: u64, k: u64) -> u64 {
+@total fn hd_add32(d32: u64, a32: u64, k: u64) -> u64 {
     let w = hd_xw(23);
     w_from_be(w, a32, 0, 32);
     let t = hd_xw(22);
@@ -4265,7 +4265,7 @@ fn hd_kb(k: u64) -> u64 {
 }
 
 // d32 = a32 + k (256-bit, big-endian).
-fn hd_ka_add(d32: u64, a32: u64, k: u64) -> u64 {
+@total fn hd_ka_add(d32: u64, a32: u64, k: u64) -> u64 {
     let w = hd_kaw;
     let t = hd_kaw + 32;
     w_from_be(w, a32, 0, 32);

@@ -15,7 +15,7 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
 
 // 1 when each committed block's receipts must come from its own
 // execution on the committed state (node/voter.tl vt_fin_ovl).
-fn vt_wants_receipts() -> u64 {
+@total fn vt_wants_receipts() -> u64 {
     return 0;
 }
 
