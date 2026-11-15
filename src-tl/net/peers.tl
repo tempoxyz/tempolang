@@ -57,6 +57,8 @@ const NP_STUCK_MS = 30000;
 const NP_RCAP = 16777280;
 // a member's outbound buffer: one largest record and more
 const NP_OCAP = 16842752;
+// NP_OCAP - 20: the last offset a record's 20-byte header fits at
+const NP_OSEAL = 16842732;
 const NP_EAGAIN = 18446744073709551605;
 const NP_EINTR = 18446744073709551612;
 // MSG_DONTWAIT, MSG_DONTWAIT | MSG_NOSIGNAL
@@ -153,6 +155,77 @@ fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
     return 0;
 }
 
+// Getters for the mappings np_init and np_take make (each global's only
+// assignment is that mapping; 0 before it, which halts).
+const NP_HCB = 36864;
+const NP_HBB = 1280;
+@trusted("np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NS_BYTES) @pre(i < NP_MAX) fn np_g_c(i: u64) -> u64 {
+    let c = np_c[i];
+    if c == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return c;
+}
+
+@trusted("np_rb[i] is 0 or the NP_RCAP-byte mem_alloc8 block np_take made (its only assignment); halts on 0") @span(return, NP_RCAP) @pre(i < NP_MAX) fn np_g_rb(i: u64) -> u64 {
+    let b = np_rb[i];
+    if b == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return b;
+}
+
+@trusted("np_ob[i] is 0 or the NP_OCAP-byte mem_alloc8 block np_take made (its only assignment); halts on 0") @span(return, NP_OCAP) @pre(i < NP_MAX) fn np_g_ob(i: u64) -> u64 {
+    let b = np_ob[i];
+    if b == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return b;
+}
+
+@trusted("np_hc is 0 or the NP_PEND * NS_BYTES-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_HCB) fn np_g_hc() -> u64 {
+    if np_hc == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return np_hc;
+}
+
+@trusted("np_hb is 0 or the NP_PEND * 160-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_HBB) fn np_g_hb() -> u64 {
+    if np_hb == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return np_hb;
+}
+
+@trusted("np_buf is 0 or the NP_CAP + 64-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_g_buf() -> u64 {
+    if np_buf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return np_buf;
+}
+
+@trusted("np_out is 0 or the NP_CAP + 64-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_g_out() -> u64 {
+    if np_out == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return np_out;
+}
+
+@trusted("np_sk is np_init's sk: the node's 32-byte ed25519 secret key (np_init's contract); halts on 0") @span(return, 32) fn np_g_sk() -> u64 {
+    if np_sk == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return np_sk;
+}
+
 // The peer set grew to n keys (the caller appended them to keys).
 @total fn np_grow(n: u64) -> u64 {
     if n > np_n && n <= NP_MAX {
@@ -205,14 +278,14 @@ fn np_add(a: u64, b: u64) -> u64 {
 }
 
 // Member i's ed25519 key (keys holds at least np_n of them).
-@pre(i < NP_MAX) fn np_key(i: u64) -> u64 {
+@trusted("np_keys holds the member keys np_init was given, 32 bytes each, NP_MAX at most (np_init's contract); mem_at halts past them") @span(return, 32) @pre(i < NP_MAX) fn np_key(i: u64) -> u64 {
     return mem_at(np_keys, 32 * NP_MAX, 32 * i);
 }
 
 // Member i now speaks over connection state c on fd.
-@pre(i < NP_MAX) fn np_take(i: u64, c: u64, fd: u64) -> u64 {
+@span(c, NS_BYTES) @pre(i < NP_MAX) fn np_take(i: u64, c: u64, fd: u64) -> u64 {
     np_drop(i);
-    ns_copy(np_c[i], c, NS_BYTES);
+    ns_copy(np_g_c(i), c, NS_BYTES);
     np_fd[i] = fd;
     np_oprog[i] = sk_now_ms();
     if np_rb[i] == 0 {
@@ -234,11 +307,11 @@ fn np_dial(i: u64, ip: u64, port: u64) -> u64 {
         np_dfails = np_inc(np_dfails);
         return 0;
     }
-    let c = np_hc;
+    let c = np_g_hc();
     // a peer that accepted but is stopped (SIGSTOP) never answers: the
     // handshake reads give up after NP_CONN_MS rather than conn.tl's 10 s
     nc_hs_ms = NP_CONN_MS;
-    let hr = nc_dial(c, fd, 0, 0, np_sk, np_ns, np_nsn, np_key(i));
+    let hr = nc_dial(c, fd, 0, 0, np_g_sk(), np_ns, np_nsn, np_key(i));
     nc_hs_ms = 0;
     if hr != 0 {
         sys_close(fd);
@@ -255,7 +328,7 @@ fn np_listen(port: u64) -> u64 {
     return np_lfd != U64_ALL;
 }
 
-fn np_index(pk: u64) -> u64 {
+@span(pk, 32) fn np_index(pk: u64) -> u64 {
     let i = 0;
     while i < np_n fuel NP_MAX {
         if ns_eq(np_key(i), pk, 32) == 1 {
@@ -462,6 +535,16 @@ fn np_accept() -> u64 {
     return mem_at(np_hb, NP_PEND * 160, 160 * p + off);
 }
 
+// Pending slot p's 160-byte frame buffer.
+@span(return, 160) @pre(p < NP_PEND) fn np_hslot(p: u64) -> u64 {
+    return np_g_hb() + 160 * p;
+}
+
+// The SynAck frame of the 136 bytes at sa, written after them in sa's 320.
+@span(sa, 320) fn np_hframe(sa: u64) -> u64 {
+    return ns_frame_s(sa + NS_SYNACK, 320 - NS_SYNACK, sa, NS_SYNACK);
+}
+
 // Bytes for pending slot p: the next handshake step once its frame is
 // complete; 1 when the connection became a member's.
 @pre(p < NP_PEND) fn np_hstep(p: u64) -> u64 {
@@ -488,34 +571,34 @@ fn np_accept() -> u64 {
         return 0;
     }
     np_hn[p] = 0;
-    let b = np_hbuf(p, 0);
-    if ns_unframe(b, want + 1, want) != 1 {
+    let hs = np_hslot(p);
+    if ns_unframe(hs, want + 1, want) != 1 {
         return np_hreject(p);
     }
-    let c = mem_at(np_hc, NP_PEND * NS_BYTES, NS_BYTES * p);
+    let c = np_g_hc() + NS_BYTES * p;
     if np_hst[p] == 0 {
         // the bouncer: only committee members other than us go further
-        let i = np_index(np_hbuf(p, 1));
+        let i = np_index(hs + 1);
         // np_index gives a member index (< np_n <= NP_MAX) or U64_ALL
         if i >= NP_MAX || i == np_me {
             return np_hreject(p);
         }
-        ns_copy(ns_at(c, NS_PEER), np_hbuf(p, 1), 32);
+        ns_copy(c + NS_PEER, hs + 1, 32);
         np_hst[p] = 1;
         return 0;
     }
     if np_hst[p] == 1 {
         // nc_init reads the clock after the Syn arrived, as commonware does
         // (it rewrites NS_PEER only in ns_listen_start, from the copy)
-        let peer = np_hbuf(p, 128);
-        ns_copy(peer, ns_at(c, NS_PEER), 32);
-        nc_init(c, 0, 0, np_sk);
+        let peer = hs + 128;
+        ns_copy(peer, c + NS_PEER, 32);
+        nc_init(c, 0, 0, np_g_sk());
         let sa = bufaddr(np_hsa);
-        if ns_listen_start(c, np_ns, np_nsn, peer, np_hbuf(p, 1), sa) != 0 {
+        if ns_listen_start(c, np_ns, np_nsn, peer, hs + 1, np_hsa) != 0 {
             return np_hreject(p);
         }
         let sb = mem_at(sa, 320, NS_SYNACK);
-        let k = ns_frame(sb, sa, NS_SYNACK);
+        let k = np_hframe(np_hsa);
         // a fresh socket's buffer takes the 138 bytes at once
         if np_wr(fd, sb, k) != k {
             return np_hreject(p);
@@ -523,10 +606,10 @@ fn np_accept() -> u64 {
         np_hst[p] = 2;
         return 0;
     }
-    if ns_listen_end(c, np_hbuf(p, 1)) != 0 {
+    if ns_listen_end(c, hs + 1) != 0 {
         return np_hreject(p);
     }
-    let i = np_index(ns_at(c, NS_PEER));
+    let i = np_index(c + NS_PEER);
     if i >= NP_MAX || i == np_me {
         return np_hreject(p);
     }
@@ -632,7 +715,7 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
 // buffer's start when need bytes do not fit after them, then seals.
 @pre(i < NP_MAX && h <= t && t <= NP_OCAP) fn np_enqueue(i: u64, m: u64, mn: u64, need: u64, h: u64, t: u64, now: u64) -> u64 {
     if need > NP_OCAP - t {
-        let ob = np_ob[i];
+        let ob = np_g_ob(i);
         let k = t - h;
         let j = 0;
         while j < k fuel NP_OCAP {
@@ -652,7 +735,12 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
 }
 
 @pre(i < NP_MAX && t <= NP_OCAP) fn np_seal_at(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
-    let z = ns_seal(np_c[i], m, mn, mem_at(np_ob[i], NP_OCAP, t));
+    if t > NP_OSEAL {
+        // never: need (mn + 32) bytes were free after t
+        rt_fatal(70);
+        return 0;
+    }
+    let z = ns_seal(np_g_c(i), m, mn, np_g_ob(i) + t);
     if z > NP_OCAP - t {
         // never: need (mn + 32) bytes were free
         rt_fatal(70);
@@ -672,7 +760,7 @@ fn np_ping_all(now: u64) -> u64 {
     let i = 0;
     while i < np_n fuel NP_MAX {
         if np_fd[i] != U64_ALL {
-            np_send_framed(i, np_out, pp_ping(np_out));
+            np_send_framed(i, np_out, pp_ping(np_g_out()));
         }
         i = i + 1;
     }
@@ -698,7 +786,13 @@ fn np_ping_all(now: u64) -> u64 {
 // header is complete, NS_FAIL while incomplete; drops the member and
 // returns 0 on a header no record can have.
 @pre(i < NP_MAX) fn np_rlen(i: u64) -> u64 {
-    let fl = ns_v0_len(np_rb[i], np_rn[i]);
+    let rn = np_rn[i];
+    if rn > NP_RCAP {
+        // np_rn[i] <= NP_RCAP always
+        rt_fatal(70);
+        return 0;
+    }
+    let fl = ns_v0_len(np_g_rb(i), rn);
     if fl == NS_FAIL {
         if np_rn[i] < 5 {
             return NS_FAIL;
@@ -721,6 +815,20 @@ fn np_total(fl: u64) -> u64 {
         return 0;
     }
     return ns_vlen + fl;
+}
+
+// pp_mux over the len bytes at b + off (np_msg) inside b's span of bn.
+@span(b, bn) fn np_mux(b: u64, bn: u64, off: u64, len: u64) -> u64 {
+    if off > bn {
+        rt_fatal(70);
+        return 0;
+    }
+    let rest = bn - off;
+    if len > rest {
+        rt_fatal(70);
+        return 0;
+    }
+    return pp_mux(b + off, len);
 }
 
 // Bytes from member i: 1 when a whole record made a data message (np_*),
@@ -766,13 +874,18 @@ fn np_total(fl: u64) -> u64 {
         return 0;
     }
     np_rn[i] = 0;
-    let n = ns_open1(np_c[i], mem_at(b, NP_RCAP, ns_vlen), fl, np_buf);
+    let n = ns_open1(np_g_c(i), mem_at(b, NP_RCAP, ns_vlen), fl, np_buf);
     if n == NS_FAIL {
         np_bad = np_inc(np_bad);
         np_drop(i);
         return 0;
     }
-    if pp_decode(np_buf, n, NP_CAP) == 0 {
+    if n > NP_RCAP {
+        // never: a record's plaintext is at most NP_CAP bytes
+        rt_fatal(70);
+        return 0;
+    }
+    if pp_decode(np_g_buf(), n, NP_CAP) == 0 {
         np_bad = np_inc(np_bad);
         return 0;
     }
@@ -786,7 +899,7 @@ fn np_total(fl: u64) -> u64 {
     np_len = pp_len;
     np_epoch = 0;
     if np_ch <= 2 || np_ch == 5 {
-        if pp_mux(np_msg, np_len) == 0 {
+        if np_mux(np_g_buf(), NP_RCAP, pp_off, np_len) == 0 {
             np_bad = np_inc(np_bad);
             return 0;
         }
@@ -907,17 +1020,21 @@ var np_tx: u64;
 
 // Allocated by np_init, so the send paths a @run handler reaches never
 // allocate.
-@total fn np_txbuf() -> u64 {
+@trusted("np_tx is 0 or the NP_CAP + 64-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_txbuf() -> u64 {
+    if np_tx == 0 {
+        rt_fatal(70);
+        return 0;
+    }
     return np_tx;
 }
 
 // The lookup Data message for (ch, epoch, msg) into np_txbuf(): its length,
 // 0 when it would not fit a record.
-fn np_build(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+@span(msg, n) fn np_build(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     if n > NP_CAP - 32 {
         return 0;
     }
-    let p = np_out;
+    let p = np_g_out();
     let k = 0;
     if ch <= 2 || ch == 5 {
         k = pp_put_varint(p, epoch);
@@ -929,13 +1046,13 @@ fn np_build(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     }
     let i = 0;
     while i < n fuel 4294967296 {
-        mem_st8(p, NP_CAP + 64, k + i, mem_ld8(msg, n, i) & 255);
+        mem_st8(p, NP_RCAP, k + i, mem_ld8(msg, n, i) & 255);
         i = i + 1;
     }
-    return pp_data(np_txbuf(), ch, p, k + n);
+    return pp_data_s(np_txbuf(), NP_RCAP, ch, p, k + n);
 }
 
-fn np_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+@span(msg, n) fn np_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     let mn = np_build(ch, epoch, msg, n);
     if mn == 0 {
         return 0;
@@ -943,12 +1060,12 @@ fn np_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     return np_send_framed(i, np_txbuf(), mn);
 }
 
-fn np_bcast(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+@span(msg, n) fn np_bcast(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     return np_bcast_skip(ch, epoch, msg, n, 0);
 }
 
 // np_bcast to every member whose bit (1 << index) is clear in skip.
-fn np_bcast_skip(ch: u64, epoch: u64, msg: u64, n: u64, skip: u64) -> u64 {
+@span(msg, n) fn np_bcast_skip(ch: u64, epoch: u64, msg: u64, n: u64, skip: u64) -> u64 {
     let mn = np_build(ch, epoch, msg, n);
     if mn == 0 {
         return 0;
