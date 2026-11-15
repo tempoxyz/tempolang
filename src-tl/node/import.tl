@@ -1028,6 +1028,10 @@ fn imp_validate_system_tx(t: u64, hdr: u64) -> u64 {
 // state (the zero address has no code and no balance on Tempo). A target
 // with code needs the EVM's system call: U_EXEC until the exec lane has one.
 fn imp_exec_system_tx(t: u64) -> u64 {
+    // it reads the node state: the block's batched writes go first
+    if tp_bat_flush() != IF_OK {
+        return U_EXEC;
+    }
     if imp_is_create(t) == 1 {
         return E_SYSTEM_TX;   // SystemTransactionMustBeCall
     }
@@ -2768,9 +2772,6 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             seen_sys = 1;
             imp_section = SEC_SYSTEM;
             exec_par_sync();
-            if tp_bat_flush() != IF_OK {
-                return U_EXEC;
-            }
             ve = imp_exec_system_tx(t);
             if ve != 0 {
                 return ve;
@@ -2848,9 +2849,6 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     if lt0 != 0 {
         imp_px_ts = imp_px_ts + imp_px_clkc() - lt0 - (imp_px_tw + imp_px_tm - lw0);
-    }
-    if tp_bat_end() != IF_OK {
-        return U_EXEC;
     }
     imp_st_mark(ST_EXEC);
     let le = imp_lanes_end(hf, seen_sys);

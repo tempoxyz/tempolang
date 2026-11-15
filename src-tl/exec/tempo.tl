@@ -1906,8 +1906,9 @@ fn tp_wb_run(lists: u64, na: u64, al: u64, nsto: u64, el: u64, origp: u64, destr
 // each live account as the per-tx path would, each entry whose value
 // differs from the block's start, so a slot k txs write costs one node
 // write. The node state stays at the block's start until a flush, which
-// runs before anything reads it past state.tl's cache: a system tx and the
-// block's end (import.tl), state.tl's cache reset (tp_bat_bound), and a
+// runs before anything reads it past state.tl's cache: a system tx
+// (import.tl imp_exec_system_tx) and the block's end (node_adapter.tl
+// exec_block_end), state.tl's cache reset (tp_bat_bound), and a
 // tx that deleted an account (its destroy must follow the earlier txs'
 // writes). Reads of keys the block wrote hit the cache; EIP-7610's storage
 // check (tp_miss_has_storage) asks the node only for an account whose
@@ -1930,7 +1931,7 @@ var tp_beo: u64;         // 32 per entry: its value at the block's start
 var tp_bat_cn: u64;      // canary: 1 armed, 2 spent
 var tp_n_flush: u64;     // flushes (a count)
 
-fn tp_bat_begin(on: u64) -> u64 {
+@bound(64) fn tp_bat_begin(on: u64) -> u64 {
     tp_bat_reset();
     tp_bat = 0;
     if on == 0 {
