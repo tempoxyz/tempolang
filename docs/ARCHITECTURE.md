@@ -150,6 +150,7 @@ document until it has them.
 | state.tl, precompile, fork-table and alist setup and the radix sort passes check: allocations go through `ex_alloc` (`@span(return, n)`, span.tl), so `sx_init`, `sx_dl_on`, `al_init`, `fk_init`, `pcm_init`, `pc_init` and `ev_init_mem` check; `sx_rsort` is `sx_rs_pass` over `@span(src, nb, dst, nb, cnt, 8192)`, its digit scan folded into the first counting pass | src-tl/exec 20,437 -> 20,618 checked function lines (94.5% -> 95.2%), `@trusted` 1,062 -> 926 (scripts/meter.sh); sx_sort on 200,000 and 3,000 words (radix path) 8.53G -> 8.36G user instructions (-2.0%, perf stat); drivers/evm_pac.tl 3,967 checks ok, pc_sort_check catches a mutant sort | [#508](https://github.com/tempoxyz/tempolang/pull/508) | [f801d06d7](https://github.com/tempoxyz/tempolang/commit/f801d06d70c8f0259f6d43e218496b76d2acacd4) | local: scripts/meter.sh --check, tests/evm/fuse.sh (evm_pac), perf stat on a sx_sort driver |
 | span.tl's copy and zero loops check, and four word and address helpers: `ex_copy_s` over `@span(d, n, s, n)` and `ex_zero_s` over `@span(a, n)` (both `@pre(n <= 2^33)`), so `ev_zero`, `sx_bytes_copy` and `lg_cp` keep only a one-line `@trusted` pass; `w_slt_s`, `w_store4_s` and `tp_pcw_is_s` over 32-byte `@span`s | src-tl/exec 20,618 -> 20,708 checked function lines (95.2% -> 95.4%), `@trusted` 926 -> 877 (scripts/meter.sh); bench.tl user instructions arith +0.5%, stack +0.2%, mem +0.2%, mul +0.6%, div +0.4%, kecc +0.1%, sload +0.5% (perf stat, 1M iterations); drivers/evm_pac.tl 4,008 checks ok (pc_copy_check: every length 0..40, bytes past n untouched) | (this PR) | (next docs change) | local: scripts/meter.sh --check, tests/evm/fuse.sh, tests/spf/run.sh (342/342), perf stat on drivers/bench.tl |
 | Precompile return data through `np_o`: the pc_* entries and handler.tl read np_out by a `@trusted` accessor initialised once per block (`hd_kb`, `nd_mmap` rows), so their bodies check | scripts/meter.sh: checked 75,240 -> 75,195 lines (27.6%), @trusted 6,617 -> 6,711 (the accessors are counted; the gain is proven sites, not meter lines); check0 on the follower: unproven 15,223, raw 2,757, 2,546 fully proven functions; pc fuzz 8 x 2,000 ok | (this PR) | (next docs change) | local: scripts/meter.sh --check, tests/node/check0/run.sh, tests/node/pc/run.sh 8 2000 |
+| Node functions @total, eighth pass: checker-friendly sites in the handler, the core, dex, keychain and validator-config precompiles and rpc (index bounds, the sx entry from sx_sfind/hd_ent guarded, ABI arguments as 32-byte spans of the call input after np_need), then scripts/autototal.sh --apply over the node builds marking every function check0 proves | node 4,978 of 61,825 function lines checked (8.1%, from 4,628, 7.5%), 141 `@trusted` (from 74: arena scratch words and buffers such as hd_tw, hd_bp, hd_mcp, with np_arg as `@span(return, 32)`); check0 violations on the validator and follower builds unchanged (93 / 85); ratchet 13.0% -> 27.0% | (this PR) | (next docs change) | Hand: scripts/meter.sh --check 27.2%; seed/tlc check0 over cap of follow and validator; CI test suite |
 
 Unreferenced (no number here, or no run on record):
 
@@ -813,7 +814,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 13.0% of src-tl function lines.
+Ratchet: checked >= 27.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
@@ -1442,13 +1443,19 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/stream.tl` | `ns_x` | call into crypto (x25519.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_seal` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
+| `src-tl/node/handler.tl` | `hd_tw` | scratch word k of hd_w, arena_alloc(32 * 24) at init |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
+| `src-tl/node/handler.tl` | `hd_bp` | hd_b, nd_alloc(512) at init |
+| `src-tl/node/handler.tl` | `hd_mcp` | hd_mc, nd_mmap(2 * HD_MC_N * 128) at init |
+| `src-tl/node/handler.tl` | `hd_fpw` | scratch word k of hd_fp, arena_alloc(32 * 20) at init |
+| `src-tl/node/handler.tl` | `hd_xw` | scratch word k of hd_x, arena_alloc(32 * 24) at init |
 | `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
+| `src-tl/node/pc.tl` | `np_tw` | scratch word k of np_w, arena_alloc(32 * 64) at np_init |
 | `src-tl/node/pc.tl` | `np_rev` | raw store of the 4-byte selector into np_out, NP_OUTCAP bytes |
-| `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers pass the input buffer and an argument index |
+| `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_committee.tl` | `cc_w` | word k of cc_b, its init: nd_alloc(32 * 8); k <= 7; before the init cc_b is 0 and the word is below 64 KiB, so a use faults |
@@ -1472,6 +1479,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_vc2.tl` | `v2_w` | word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
+| `src-tl/node/rpc.tl` | `rs_rec` | callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem |
 | `src-tl/node/rpc_json.tl` | `rj_b` | raw store into rj, guarded by rj_n < RJ_CAP - 16 |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/proto/mc_hc.tl` | `hc_ld48` | unaligned 6-byte slot load; @pre and a halting check keep the 8 bytes inside the table |
