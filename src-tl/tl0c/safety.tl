@@ -2873,6 +2873,11 @@ fn sf_call(n: u64) -> u64 {
                 bufr = 1;
                 bsym = sf_rsym;
             }
+            if sf_loc[sf_rsym] == 0 && sf_vrng[sf_rsym] != 0 && sf_vinf[sf_rsym] == 0 && gv_def[sf_rsym] && ty_kind[gv_ty[sf_rsym]] == TYK_ARR {
+                // A @range array's address (an argument or bufaddr) lets
+                // raw stores break its promise: 71.
+                sf_viol(71, line);
+            }
             in_escape(sf_rsym);
         }
         sf_val(k);
