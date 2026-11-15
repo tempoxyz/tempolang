@@ -553,13 +553,16 @@ var hd_ncalls: u64;
 var hd_cto: [u64; 1024];
 var hd_cdata: [u64; 1024];
 var hd_clen: [u64; 1024];
-@trusted("hd_cto[k] is 0 (a create) or po[tf], the decoded 20-byte to of call k (hd_calls_of, its only stores); halts on 0") @span(return, 20) @pre(k < 1024) fn hd_cto_at(k: u64) -> u64 {
+var hd_ctol: [u64; 1024];     // byte length of hd_cto[k] (pl of the decoded to)
+@trusted("hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20") @span(return, 20) @pre(k < 1024) fn hd_cto_at(k: u64) -> u64 {
+    if k >= hd_ncalls { rt_fatal(95); return 0; }
     let p = hd_cto[k];
-    if p == 0 { rt_fatal(95); return 0; }
+    if p == 0 || hd_ctol[k] != 20 { rt_fatal(95); return 0; }
     return p;
 }
 
-@trusted("hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts when n > hd_clen[k]") @span(return, n) @pre(k < 1024) fn hd_cdata_at(k: u64, n: u64) -> u64 {
+@trusted("hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k]") @span(return, n) @pre(k < 1024) fn hd_cdata_at(k: u64, n: u64) -> u64 {
+    if k >= hd_ncalls { rt_fatal(95); return 0; }
     if n > hd_clen[k] { rt_fatal(95); return 0; }
     return hd_cdata[k];
 }
@@ -575,8 +578,10 @@ fn hd_calls_of(tx: u64) -> u64 {
             let c = fld(cs, k);
             let tf = fld(c, 0);
             hd_cto[k] = 0;
+            hd_ctol[k] = 0;
             if pp[tf] != 0 {
                 hd_cto[k] = po[tf];
+                hd_ctol[k] = pl[tf];
             }
             let df = fld(c, 2);
             hd_cdata[k] = po[df];
@@ -595,8 +600,10 @@ fn hd_calls_of(tx: u64) -> u64 {
     }
     let tf = fld(s, fto);
     hd_cto[0] = 0;
+    hd_ctol[0] = 0;
     if pp[tf] != 0 {
         hd_cto[0] = po[tf];
+        hd_ctol[0] = pl[tf];
     }
     let df = fld(s, fd);
     hd_cdata[0] = po[df];
@@ -2919,9 +2926,11 @@ var hd_aa_outn: u64;
 
 // A log made outside the EVM (protocol storage context): same record and
 // journal entry as logs.tl's lg_add, topics from memory (ntop * 32 bytes).
-@trusted("logs.tl's record layout: lg_init's heap and table, halts past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes") @span(a20, 20) fn hd_lg_add(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+@trusted("logs.tl's record layout in lg_init's LG_HEAP-byte heap and LG_MAX-entry table; halts unless ntop <= 4 and the 44 + 32 * ntop + n record bytes at lg_hp fit in LG_HEAP, and past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes") @span(a20, 20, topics, ntop * 32, data, n) @pre(ntop <= 4) fn hd_lg_add(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     lg_init();
     lg_sync();
+    if ntop > 4 || n > LG_HEAP - 172 { rt_fatal(93); return 0; }
+    if lg_hp > LG_HEAP - 44 - 32 * ntop - n { rt_fatal(93); return 0; }
     let jpos = jr_n;
     jr_push(LG_J, lg_n, 0);
     store64(lg_tab + 8 * lg_n, lg_hp);
