@@ -605,7 +605,7 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
 
 // The file at path read into s (up to cap bytes): its length, or U64_ALL
 // when it does not open.
-@trusted("open(2)/read(2) syscalls into the caller's buffer s..s+cap") fn ep_readall(path: u64, s: u64, cap: u64) -> u64 {
+@trusted("open(2)/read(2) syscalls into the caller's buffer s..s+cap") @span(s, cap) fn ep_readall(path: u64, s: u64, cap: u64) -> u64 {
     let fd = syscall6(SYS_OPEN, path, 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
         return U64_ALL;
@@ -732,6 +732,6 @@ fn ep_load(path: u64) -> u64 {
 }
 
 // crypto/sha256.tl (legacy) over n bytes at src into dst.
-@trusted("call into crypto (sha256)") fn ep_sha256(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("call into crypto (sha256)") @span(src, n, dst, 32) fn ep_sha256(src: u64, n: u64, dst: u64) -> u64 {
     return sha256_to(src, n, dst);
 }

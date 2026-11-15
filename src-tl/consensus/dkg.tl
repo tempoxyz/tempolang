@@ -155,55 +155,55 @@ const DK_DEALMAX = 6433;   // 1 + DK_PUBCAP + 32
 const DK_OUTMAX = 18446744073709551551;   // 2^64 - 1 - 64
 
 // Crypto (legacy files the checker cannot follow): one trusted wrapper each.
-@trusted("call into crypto (transcript)") fn dkx_tr_new(t: u64, ns: u64, n: u64, ver: u64) -> u64 {
+@trusted("call into crypto (transcript)") @span(t, TR_BYTES, ns, n) fn dkx_tr_new(t: u64, ns: u64, n: u64, ver: u64) -> u64 {
     return tr_new(t, ns, n, ver);
 }
 
-@trusted("call into crypto (transcript)") fn dkx_tr_commit(t: u64, data: u64, n: u64) -> u64 {
+@trusted("call into crypto (transcript)") @span(t, TR_BYTES, data, n) fn dkx_tr_commit(t: u64, data: u64, n: u64) -> u64 {
     return tr_commit(t, data, n);
 }
 
-@trusted("call into crypto (transcript)") fn dkx_tr_resume(t: u64, sum: u64, ver: u64) -> u64 {
+@trusted("call into crypto (transcript)") @span(t, TR_BYTES, sum, 32) fn dkx_tr_resume(t: u64, sum: u64, ver: u64) -> u64 {
     return tr_resume(t, sum, ver);
 }
 
-@trusted("call into crypto (transcript)") fn dkx_tr_fork(t: u64, label: u64, n: u64, dst: u64) -> u64 {
+@trusted("call into crypto (transcript)") @span(t, TR_BYTES, label, n, dst, TR_BYTES) fn dkx_tr_fork(t: u64, label: u64, n: u64, dst: u64) -> u64 {
     return tr_fork(t, label, n, dst);
 }
 
-@trusted("call into crypto (transcript)") fn dkx_tr_summarize(t: u64, out: u64) -> u64 {
+@trusted("call into crypto (transcript)") @span(t, TR_BYTES, out, 32) fn dkx_tr_summarize(t: u64, out: u64) -> u64 {
     return tr_summarize(t, out);
 }
 
-@trusted("call into crypto (ed25519)") fn dkx_sign_ns(sk: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u64) -> u64 {
+@trusted("call into crypto (ed25519)") @span(sk, 32, ns, nslen, msg, n, out, 64) fn dkx_sign_ns(sk: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u64) -> u64 {
     return ed25519_sign_ns(sk, ns, nslen, msg, n, out);
 }
 
-@trusted("call into crypto (ed25519)") fn dkx_verify_ns(pk: u64, ns: u64, nslen: u64, msg: u64, n: u64, sig: u64) -> u64 {
+@trusted("call into crypto (ed25519)") @span(pk, 32, ns, nslen, msg, n, sig, 64) fn dkx_verify_ns(pk: u64, ns: u64, nslen: u64, msg: u64, n: u64, sig: u64) -> u64 {
     return ed25519_verify_ns(pk, ns, nslen, msg, n, sig);
 }
 
-@trusted("call into crypto (bls12381_fr)") fn dkx_fr_from_u64(d: u64, v: u64) -> u64 {
+@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_from_u64(d: u64, v: u64) -> u64 {
     return fr_from_u64(d, v);
 }
 
-@trusted("call into crypto (bls12381_fr)") fn dkx_fr_mul(d: u64, a: u64, b: u64) -> u64 {
+@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_mul(d: u64, a: u64, b: u64) -> u64 {
     return ct_fr_mul(d, a, b);
 }
 
-@trusted("call into crypto (bls12381_fr)") fn dkx_fr_add(d: u64, a: u64, b: u64) -> u64 {
+@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_add(d: u64, a: u64, b: u64) -> u64 {
     return ct_fr_add(d, a, b);
 }
 
-@trusted("call into crypto (bls12381_fr)") fn dkx_fr_to_mont(d: u64, a: u64) -> u64 {
+@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_to_mont(d: u64, a: u64) -> u64 {
     return ct_fr_to_mont(d, a);
 }
 
-@trusted("call into crypto (bls12381_fr)") fn dkx_fr_from_mont(d: u64, a: u64) -> u64 {
+@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_from_mont(d: u64, a: u64) -> u64 {
     return ct_fr_from_mont(d, a);
 }
 
-@trusted("call into crypto (bls12381_fr)") fn dkx_lagrange0(n: u64) -> u64 {
+@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_lagrange0(n: u64) -> u64 {
     return th_lagrange0(n);
 }
 
@@ -238,6 +238,14 @@ fn dk_hexval(c: u64) -> u64 {
 @trusted("dk_sum is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 32) fn dk_sum_m() -> u64 {
     if dk_sum == 0 { rt_fatal(70); return 0; }
     return dk_sum;
+}
+@trusted("dk_tr is 0 or the TR_BYTES-byte mapping dk_init made (its only assignment); halts on 0") @span(return, TR_BYTES) fn dk_tr_m() -> u64 {
+    if dk_tr == 0 { rt_fatal(70); return 0; }
+    return dk_tr;
+}
+@trusted("dk_dsum is 0 or the 32-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, 32) fn dk_dsum_m() -> u64 {
+    if dk_dsum == 0 { rt_fatal(70); return 0; }
+    return dk_dsum;
 }
 @trusted("dk_tmp is 0 or the 64-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 64) fn dk_tmp_m() -> u64 {
     if dk_tmp == 0 { rt_fatal(70); return 0; }
@@ -553,9 +561,9 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
         dk_logack[i] = 0;
         i = i + 1;
     }
-    let t0 = dk_tr;
-    dkx_tr_new(t0, bufaddr(dk_ns), 37, TR_V0);
-    dkx_tr_commit(t0, bufaddr(dk_app), 5);
+    let t0 = dk_tr_m();
+    dkx_tr_new(t0, dk_ns, 37, TR_V0);
+    dkx_tr_commit(t0, dk_app, 5);
     i = 0;
     while i < 8 fuel 8 {
         mem_st8(dk_buf_m(), DK_BUFN, i, (e >> (8 * (7 - i))) & 255);
@@ -568,10 +576,13 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     } else {
         mem_st8(dk_buf_m(), DK_BUFN, 0, 1);
         ep_cpy(ep_win(dk_buf_m(), DK_BUFN, 1, outn), out, outn);
-        dkx_tr_commit(t0, dk_buf_m(), outn + 1);
+        let on1 = outn + 1;
+        dkx_tr_commit(t0, ep_win(dk_buf_m(), DK_BUFN, 0, on1), on1);
     }
-    dkx_tr_commit(t0, dealers, 1 + 32 * nd);
-    dkx_tr_commit(t0, players, 1 + 32 * np);
+    let dl = 1 + 32 * nd;
+    dkx_tr_commit(t0, ep_win(dealers, dn, 0, dl), dl);
+    let pl = 1 + 32 * np;
+    dkx_tr_commit(t0, ep_win(players, pn, 0, pl), pl);
     if v1 == 1 {
         mem_st8(dk_buf_m(), DK_BUFN, 0, 128);
         mem_st8(dk_buf_m(), DK_BUFN, 1, 1);
@@ -644,13 +655,13 @@ fn dk_check_pub(d: u64, c: u64, n: u64) -> u64 {
 }
 
 // Our ack of dealer d's commitment c (n bytes) into dk_ack + 64 d.
-@pre(d < DK_MAXD)
+@pre(d < DK_MAXD) @span(c, n)
 fn dk_sign_ack(d: u64, c: u64, n: u64) -> u64 {
-    dkx_tr_resume(dk_tr, dk_sum_m(), TR_V0);
-    dkx_tr_fork(dk_tr, bufaddr(dk_lack), 3, dk_tr);
-    dkx_tr_commit(dk_tr, dk_dkey(d), 32);
-    dkx_tr_commit(dk_tr, c, n);
-    dkx_tr_summarize(dk_tr, dk_tmp_m());
+    dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
+    dkx_tr_fork(dk_tr_m(), dk_lack, 3, dk_tr_m());
+    dkx_tr_commit(dk_tr_m(), dk_dkey(d), 32);
+    dkx_tr_commit(dk_tr_m(), c, n);
+    dkx_tr_summarize(dk_tr_m(), dk_tmp_m());
     dkx_sign_ns(dk_sk_m(), dk_tmp_m(), 0, dk_tmp_m(), 32, dk_ack_m() + 64 * d);
     return 0;
 }
@@ -925,17 +936,18 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    dkx_tr_resume(dk_tr, dk_sum_m(), TR_V0);
-    dkx_tr_fork(dk_tr, bufaddr(dk_llog), 3, dk_tr);
-    dkx_tr_commit(dk_tr, c, p - 32);
-    dkx_tr_summarize(dk_tr, dk_tmp_m());
-    if dkx_verify_ns(x, dk_tmp_m(), 0, dk_tmp_m(), 32, mem_at(x, n, p)) != 0 {
+    dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
+    dkx_tr_fork(dk_tr_m(), dk_llog, 3, dk_tr_m());
+    let lp = p - 32;
+    dkx_tr_commit(dk_tr_m(), ep_win(x, n, 32, lp), lp);
+    dkx_tr_summarize(dk_tr_m(), dk_tmp_m());
+    if dkx_verify_ns(x, dk_tmp_m(), 0, dk_tmp_m(), 32, ep_win(x, n, p, 64)) != 0 {
         dk_n_logbad = dk_inc(dk_n_logbad);
         return 0;
     }
     dk_n_logs = dk_inc(dk_n_logs);
     dk_logseen[d] = 1;
-    ep_sha256(c, cn, dk_lph_m() + 32 * d);
+    ep_sha256(ep_win(x, n, 32, cn), cn, dk_lph_m() + 32 * d);
     if tag == 0 {
         // the checks above hold here: nk <= DK_MAXD, kp <= n
         if nk > DK_MAXD {
@@ -1254,11 +1266,12 @@ var dk_n_dackbad: u64;
     dk_n_dacks = 0;
     dk_n_dackbad = 0;
     // the summary each player's ack signs
-    dkx_tr_resume(dk_tr, dk_sum_m(), TR_V0);
-    dkx_tr_fork(dk_tr, bufaddr(dk_lack), 3, dk_tr);
-    dkx_tr_commit(dk_tr, dk_pk_m(), 32);
-    dkx_tr_commit(dk_tr, dk_dcom_m(), dk_dcomn);
-    dkx_tr_summarize(dk_tr, dk_dsum);
+    dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
+    dkx_tr_fork(dk_tr_m(), dk_lack, 3, dk_tr_m());
+    dkx_tr_commit(dk_tr_m(), dk_pk_m(), 32);
+    let dsn = dk_dcomn;
+    dkx_tr_commit(dk_tr_m(), ep_win(dk_dcom_m(), DK_PUBCAP, 0, dsn), dsn);
+    dkx_tr_summarize(dk_tr_m(), dk_dsum_m());
     // our own player takes our dealing directly
     let me = dk_me;
     if me != U64_ALL {
@@ -1315,7 +1328,7 @@ fn dk_deal_msg(j: u64) -> u64 {
     if dk_dacked[j] == 1 {
         return 1;
     }
-    if dkx_verify_ns(from, dk_tmp_m(), 0, dk_dsum, 32, mem_at(m, 65, 1)) != 0 {
+    if dkx_verify_ns(from, dk_tmp_m(), 0, dk_dsum_m(), 32, ep_win(m, n, 1, 64)) != 0 {
         dk_n_dackbad = dk_inc(dk_n_dackbad);
         return 0;
     }
@@ -1380,10 +1393,11 @@ fn dk_deal_msg(j: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    dkx_tr_resume(dk_tr, dk_sum_m(), TR_V0);
-    dkx_tr_fork(dk_tr, bufaddr(dk_llog), 3, dk_tr);
-    dkx_tr_commit(dk_tr, mem_at(out, DK_LOGCAP, 32), p - 32);
-    dkx_tr_summarize(dk_tr, dk_tmp_m());
-    dkx_sign_ns(dk_sk_m(), dk_tmp_m(), 0, dk_tmp_m(), 32, mem_at(out, DK_LOGCAP, p));
+    dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
+    dkx_tr_fork(dk_tr_m(), dk_llog, 3, dk_tr_m());
+    let lp = p - 32;
+    dkx_tr_commit(dk_tr_m(), ep_win(out, DK_LOGCAP, 32, lp), lp);
+    dkx_tr_summarize(dk_tr_m(), dk_tmp_m());
+    dkx_sign_ns(dk_sk_m(), dk_tmp_m(), 0, dk_tmp_m(), 32, ep_win(out, DK_LOGCAP, p, 64));
     return p + 64;
 }

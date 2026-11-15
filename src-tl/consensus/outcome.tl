@@ -116,6 +116,11 @@ var oc_n_dup: u64;
 const OC_DLB = 1048576;     // DK_MAXD * OC_LCAP: oc_dl's bytes
 const OC_NEXTN = 4096;      // oc_outcome's next: 1 + 32 nn bytes, nn < 128
 
+@trusted("oc_tmp is 0 or the 64-byte mapping oc_init made (its only assignment); halts on 0") @span(return, 64) fn oc_tmp_m() -> u64 {
+    if oc_tmp == 0 { rt_fatal(70); return 0; }
+    return oc_tmp;
+}
+
 @trusted("oc_dl is 0 or the OC_DLB-byte mapping oc_init made (its only assignment); halts on 0") @span(return, OC_DLB) fn oc_dl_m() -> u64 {
     if oc_dl == 0 { rt_fatal(70); return 0; }
     return oc_dl;
@@ -156,7 +161,7 @@ fn oc_begin() -> u64 {
 }
 
 // The identity of G2 into slot d (crypto/bls12381_curve.tl, legacy).
-@trusted("call into crypto (bls12381)") fn ocx_g2_set_inf(d: u64) -> u64 {
+@trusted("call into crypto (bls12381): d is an fe slot index, which its @slots checks, not an address") fn ocx_g2_set_inf(d: u64) -> u64 {
     return ct_g2_set_inf(d);
 }
 
@@ -246,11 +251,12 @@ fn oc_begin() -> u64 {
     if p + 64 != n || p < 32 {
         return 0;
     }
-    dkx_tr_resume(dk_tr, dk_sum, TR_V0);
-    dkx_tr_fork(dk_tr, bufaddr(dk_llog), 3, dk_tr);
-    dkx_tr_commit(dk_tr, x + 32, p - 32);
-    dkx_tr_summarize(dk_tr, oc_tmp);
-    if dkx_verify_ns(x, oc_tmp, 0, oc_tmp, 32, x + p) != 0 {
+    dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
+    dkx_tr_fork(dk_tr_m(), dk_llog, 3, dk_tr_m());
+    let lp = p - 32;
+    dkx_tr_commit(dk_tr_m(), ep_win(x, n, 32, lp), lp);
+    dkx_tr_summarize(dk_tr_m(), oc_tmp_m());
+    if dkx_verify_ns(x, oc_tmp_m(), 0, oc_tmp_m(), 32, ep_win(x, n, p, 64)) != 0 {
         return 0;
     }
     oc_p_d = d;
@@ -383,7 +389,7 @@ fn oc_check(d: u64) -> u64 {
     oc_dok[d] = 2;
     let dl = oc_dl_m();
     let keys = oc_p_keys;
-    let tmp = oc_tmp;
+    let tmp = oc_tmp_m();
     if dl >= OC_AMAX || keys >= OC_AMAX || tmp >= OC_AMAX {
         rt_fatal(70);
         return 0;
@@ -433,11 +439,12 @@ fn oc_check(d: u64) -> u64 {
         j = j + 1;
     }
     // the summary each player's ack signs
-    dkx_tr_resume(dk_tr, dk_sum, TR_V0);
-    dkx_tr_fork(dk_tr, bufaddr(dk_lack), 3, dk_tr);
-    dkx_tr_commit(dk_tr, x, 32);
-    dkx_tr_commit(dk_tr, oc_p_c, oc_p_cn);
-    dkx_tr_summarize(dk_tr, tmp + 32);
+    dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
+    dkx_tr_fork(dk_tr_m(), dk_lack, 3, dk_tr_m());
+    dkx_tr_commit(dk_tr_m(), x, 32);
+    let ccn0 = oc_p_cn;
+    dkx_tr_commit(dk_tr_m(), ep_win(x, OC_LCAP, c - x, ccn0), ccn0);
+    dkx_tr_summarize(dk_tr_m(), tmp + 32);
     let reveals = 0;
     let o = 0;
     j = 0;
@@ -448,7 +455,7 @@ fn oc_check(d: u64) -> u64 {
         let q = v0 + o;
         let qo = v0 - x + o;
         if ep_get8(x, OC_LCAP, qo) == 0 {
-            if dkx_verify_ns(keys + 32 * j, tmp, 0, tmp + 32, 32, q + 1) != 0 {
+            if dkx_verify_ns(ep_win(x, OC_LCAP, keys - x + 32 * j, 32), tmp, 0, tmp + 32, 32, ep_win(x, OC_LCAP, qo + 1, 64)) != 0 {
                 return 0;
             }
             o = o + 65;
