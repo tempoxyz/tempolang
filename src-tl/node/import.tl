@@ -2952,10 +2952,12 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     st_q_turn();                 // the block's new slot entries go in a small table
     state_fork_skip(1);
+    exec_fork_wipe(1);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         imp_px_spawn(txs, n, env);
     }
+    exec_fork_wipe(0);
     if slt(pid, 0) == 0 {
         syscall6(109, pid, pid, 0, 0, 0, 0);    // setpgid, also done by worker 0 itself
         imp_px_pg = pid;
