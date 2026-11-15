@@ -223,10 +223,22 @@ var pc_memo_n: u64;
 var pc_memo_len: u64;
 var pc_memo_out: [u64; 4];
 
+// The n bytes at byte o of p, a span of len bytes, as a span of its own.
+@trusted("o + n <= len, checked: the window lies inside the span; halts otherwise") @span(p, len, return, n) fn pc_sub(p: u64, len: u64, o: u64, n: u64) -> u64 {
+    if o > len || n > len - o { rt_fatal(SPAN_BAD); return 0; }
+    return p + o;
+}
+
+// p, a span of len bytes, as a span of its nw = len / 8 whole words.
+@trusted("nw * 8 <= len, checked: the nw words lie inside the len bytes; halts otherwise") @span(p, len, return, nw) fn pc_wspan(p: u64, len: u64, nw: u64) -> u64 {
+    if nw > len / 8 { rt_fatal(SPAN_BAD); return 0; }
+    return p;
+}
+
 // 1 and pc_out = the cached digest when (n, input) matches the last hash.
 // p is the input (pc_inp), len bytes; a remembered input is at most
 // PC_MEMO_CAP bytes, so a longer one never hits.
-fn pc_memo_hit(n: u64, p: u64, len: u64) -> u64 {
+@span(p, len) fn pc_memo_hit(n: u64, p: u64, len: u64) -> u64 {
     if pc_memo_n != n || pc_memo_len != len || pc_memo_buf == 0 {
         return 0;
     }
@@ -236,7 +248,7 @@ fn pc_memo_hit(n: u64, p: u64, len: u64) -> u64 {
     let nw = len / 8;
     let w = 0;
     while w < nw fuel PC_MEMO_W {
-        if span_ld64(p, nw, w) != span_ld64(pc_memop(), PC_MEMO_W, w) {
+        if span_ld64(pc_wspan(p, len, nw), nw, w) != span_ld64(pc_memop(), PC_MEMO_W, w) {
             return 0;
         }
         w = w + 1;
@@ -261,7 +273,7 @@ fn pc_memo_hit(n: u64, p: u64, len: u64) -> u64 {
     return 1;
 }
 
-fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
+@span(p, len) fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
     if len > PC_MEMO_CAP {
         pc_memo_n = 0;
         return 0;
@@ -269,7 +281,7 @@ fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
     let nw = len / 8;
     let w = 0;
     while w < nw fuel PC_MEMO_W {
-        span_st64(pc_memop(), PC_MEMO_W, w, span_ld64(p, nw, w));
+        span_st64(pc_memop(), PC_MEMO_W, w, span_ld64(pc_wspan(p, len, nw), nw, w));
         w = w + 1;
     }
     let q = 8 * nw;
@@ -319,10 +331,10 @@ fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
             if len > PC_OUT_CAP {
                 return 2;
             }
-            let p = pc_inp(buf, off, len);
+            pc_inp(buf, off, len);      // halts on off != 0, as before
             let i = 0;
             while i < len fuel PC_OUT_CAP {
-                span_st8(pc_outp(), PC_OUT_CAP, i, span_ld8(p, len, i) & 255);
+                span_st8(pc_outp(), PC_OUT_CAP, i, span_ld8(pc_inp(buf, off, len), len, i) & 255);
                 i = i + 1;
             }
             pc_out_len = len;
@@ -330,7 +342,7 @@ fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
             pc_out_len = 32;
         } else {
             if n == 2 {
-                pc_sha256(buf, off, len, pc_out);
+                pc_sha256(buf, off, len, pc_outp());
             } else {
                 pc_x_ripemd160(pc_inp(buf, off, len), len, pc_out);
             }
@@ -419,12 +431,12 @@ fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
     if n == 9 {
         // EIP-152: gas = rounds (the BE u32 at in[0..4]), charged only for
         // well-formed input; crypto/blake2f.tl checks the length and flag.
-        let p = pc_inp(buf, off, len);
+        pc_inp(buf, off, len);      // halts on off != 0, as before
         let bad = 1;
         let rounds = 0;
         if len == 213 {
-            rounds = (span_ld8(p, len, 0) << 24) | (span_ld8(p, len, 1) << 16) | (span_ld8(p, len, 2) << 8) | span_ld8(p, len, 3);
-            if span_ld8(p, len, 212) <= 1 && rounds <= gas {
+            rounds = (span_ld8(pc_inp(buf, off, len), len, 0) << 24) | (span_ld8(pc_inp(buf, off, len), len, 1) << 16) | (span_ld8(pc_inp(buf, off, len), len, 2) << 8) | span_ld8(pc_inp(buf, off, len), len, 3);
+            if span_ld8(pc_inp(buf, off, len), len, 212) <= 1 && rounds <= gas {
                 bad = 0;
             }
         }
@@ -433,7 +445,7 @@ fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
             return 1;
         }
         pc_gas = rounds;
-        pc_out_len = pc_x_blake2f(p, len, pc_out);
+        pc_out_len = pc_x_blake2f(pc_inp(buf, off, len), len, pc_outp());
         return 0;
     }
     return 2;
