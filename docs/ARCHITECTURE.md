@@ -763,6 +763,36 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
+| `src-tl/exec/blocktest.tl` | `bz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
+| `src-tl/exec/blocktest.tl` | `bz_er_init` | root.tl's er_init, not checked yet: sets up the state root's tables once |
+| `src-tl/exec/blocktest.tl` | `bz_er_root` | root.tl's er_root, not checked yet: the state root into out32 |
+| `src-tl/exec/blocktest.tl` | `bz_ev_exec_frame` | evm.tl's ev_exec_frame, not checked yet: runs a call frame |
+| `src-tl/exec/blocktest.tl` | `bz_exec_init` | init.tl's exec_init, not checked yet: sets up the executor once |
+| `src-tl/exec/blocktest.tl` | `bz_j_hex_u64` | lib/json.tl's j_hex_u64, not checked yet: the hex string node n as a u64 |
+| `src-tl/exec/blocktest.tl` | `bz_j_init` | lib/json.tl's j_init, not checked yet: allocates the JSON reader's tables once |
+| `src-tl/exec/blocktest.tl` | `bz_j_name_add` | lib/json.tl's j_name_add, not checked yet: adds key name buf[0..n] |
+| `src-tl/exec/blocktest.tl` | `bz_j_parse` | lib/json.tl's j_parse, not checked yet: parses the input read |
+| `src-tl/exec/blocktest.tl` | `bz_j_put_str` | lib/json.tl's j_put_str, not checked yet: prints string node s |
+| `src-tl/exec/blocktest.tl` | `bz_j_read_stdin` | lib/json.tl's j_read_stdin, not checked yet: reads stdin into the JSON buffer |
+| `src-tl/exec/blocktest.tl` | `bz_mpt_mark` | store/mpt.tl's mpt_mark, not checked yet: the trie entry mark |
+| `src-tl/exec/blocktest.tl` | `bz_mpt_put` | store/mpt.tl's mpt_put, not checked yet: adds a trie entry |
+| `src-tl/exec/blocktest.tl` | `bz_mpt_root` | store/mpt.tl's mpt_root, not checked yet: the root of the entries since mark m into out |
+| `src-tl/exec/blocktest.tl` | `bz_mpt_truncate` | store/mpt.tl's mpt_truncate, not checked yet: drops the entries since mark m |
+| `src-tl/exec/blocktest.tl` | `bz_rlp_be_len` | rlp.tl's rlp_be_len, not checked yet: the big-endian byte length of v |
+| `src-tl/exec/blocktest.tl` | `bz_rlp_put_bytes` | rlp.tl's rlp_put_bytes, not checked yet: writes the string src[0..n] at out; its length |
+| `src-tl/exec/blocktest.tl` | `bz_rlp_put_hdr` | rlp.tl's rlp_put_hdr, not checked yet: writes a header at out; its length |
+| `src-tl/exec/blocktest.tl` | `bz_rlp_put_hdr_len` | rlp.tl's rlp_put_hdr_len, not checked yet: a header's length |
+| `src-tl/exec/blocktest.tl` | `bz_rlp_put_u64` | rlp.tl's rlp_put_u64, not checked yet: writes v at out; its length |
+| `src-tl/exec/blocktest.tl` | `bz_rlp_put_uint_be` | rlp.tl's rlp_put_uint_be, not checked yet: writes the big-endian integer src[0..n] at out; its length |
+| `src-tl/exec/blocktest.tl` | `bz_rlp_wr_be` | rlp.tl's rlp_wr_be, not checked yet: writes v as n big-endian bytes at out |
+| `src-tl/exec/blocktest.tl` | `bz_sha256_to` | crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst |
+| `src-tl/exec/blocktest.tl` | `bz_st_argv` | statetest.tl's st_argv, not checked yet: copies argv[i] into st_t0 |
+| `src-tl/exec/blocktest.tl` | `bz_st_compare` | statetest.tl's st_compare, not checked yet: compares the post state; 1 on a difference |
+| `src-tl/exec/blocktest.tl` | `bz_st_head` | statetest.tl's st_head, not checked yet: prints a result line's head |
+| `src-tl/exec/blocktest.tl` | `bz_st_load_pre` | statetest.tl's st_load_pre, not checked yet: loads the pre state |
+| `src-tl/exec/blocktest.tl` | `bz_st_names_init` | statetest.tl's st_names_init, not checked yet: adds the fixture key names once |
+| `src-tl/exec/blocktest.tl` | `bz_st_put_name` | statetest.tl's st_put_name, not checked yet: prints the test's name |
+| `src-tl/exec/blocktest.tl` | `bz_arena_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
 | `src-tl/exec/evm.tl` | `ev_a` | stack slot address of the k-th item from the top; callers check cf_sp > k |
 | `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
