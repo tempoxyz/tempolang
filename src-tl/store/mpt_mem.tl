@@ -758,7 +758,31 @@ fn mm_pf_b(at: u64, b: u64) -> u64 {
 // page table of it and leaves its pages writable in the parent (a fork
 // that kept them would make the parent's first write to every pool page
 // in state_root a copy-on-write fault); on 0 makes it MADV_DOFORK again.
+// The regions mm_fork_add registered (other memory only the committer
+// touches, such as node/state_full.tl's capture set) go with it.
+var mm_fk_at: [u64; 4];
+var mm_fk_len: [u64; 4];
+var mm_fk_n: u64;
+
+fn mm_fork_add(at: u64, len: u64) -> u64 {
+    if mm_fk_n < 4 {
+        mm_fk_at[mm_fk_n] = at;
+        mm_fk_len[mm_fk_n] = len;
+        mm_fk_n = mm_fk_n + 1;
+    }
+    return 0;
+}
+
 fn mm_fork_skip(on: u64) -> u64 {
+    let adv = 11;
+    if on == 1 {
+        adv = 10;
+    }
+    let i = 0;
+    while i < mm_fk_n fuel 4 {
+        syscall6(28, mm_fk_at[i], mm_fk_len[i], adv, 0, 0, 0);
+        i = i + 1;
+    }
     if mm_pool == 0 {
         return 0;
     }

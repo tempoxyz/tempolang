@@ -130,6 +130,11 @@ var sf_n_tclean: u64;         // positionings that kept the root (stats)
     st_zero32(sf_head);
     sf_set_key = mmap(8 * SF_SET);
     sf_set_ep = mmap(8 * SF_SET);
+    // only the committer's state_commit and ovl_seal touch the capture
+    // set: the TL_PAR workers' forks leave it out, so its pages stay
+    // writable (no copy-on-write fault per random cell)
+    mm_fork_add(sf_set_key, 8 * SF_SET);
+    mm_fork_add(sf_set_ep, 8 * SF_SET);
     sf_gen = 1;
     sf_ready = 1;
     return 0;
