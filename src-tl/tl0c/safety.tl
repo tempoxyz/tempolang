@@ -291,6 +291,19 @@ var sf_ifdv: u64;
 var sf_quiet: u64;
 // Tokens the current function's loop joins may still walk quietly.
 var sf_lwb: u64;
+// The loop join a continue in the quietly walked body feeds (sf_lw_fix):
+// entries sf_lcb..+sf_lck of the join stack, the condition's tokens
+// sf_lccs..sf_lcce, and whether a continue moved a bound (sf_lcmv).
+// sf_lck is 0 outside that walk and inside an inner loop's body.
+var sf_lcb: u64;
+var sf_lck: u64;
+var sf_lccs: u64;
+var sf_lcce: u64;
+var sf_lcmv: u64;
+// The join a break of the loop body being walked feeds (sf_while): entries
+// sf_bkb..+sf_bkk; sf_bkk is 0 outside that walk and in an inner loop.
+var sf_bkb: u64;
+var sf_bkk: u64;
 // The pending @must results, kept across a loop join's quiet walks.
 var sf_lwpm: [u64; SF_PM];
 // The + being checked stays inside a region (tl0c/region.tl).
@@ -3719,7 +3732,20 @@ fn sf_stmt() -> u64 {
         sf_lastx = 1;
         return sf_sadd(sf_unit, sf_ecost);
     }
-    if eat_kw(S_BREAK) || eat_kw(S_CONTINUE) {
+    if eat_kw(S_CONTINUE) {
+        // Back to the head: the state here joins the loop's invariant.
+        if sf_lck != 0 && sf_lw_move(sf_lcb, sf_lck, sf_lccs, sf_lcce) != 0 {
+            sf_lcmv = 1;
+        }
+        want_p(P_SEMI);
+        sf_lastx = 1;
+        return sf_unit;
+    }
+    if eat_kw(S_BREAK) {
+        // Out of the loop: the state here joins the state after it.
+        if sf_bkk != 0 {
+            sf_ij_take(sf_bkb, sf_bkk);
+        }
         want_p(P_SEMI);
         sf_lastx = 1;
         return sf_unit;
@@ -4217,9 +4243,6 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
 // body (bs..be) increments x by a literal K >= 1 once per iteration.
 fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
     let best = SF_NONE;
-    if sf_has_kw(bs, be, S_CONTINUE) {
-        return best;
-    }
     let d = 0;
     let t = cs;
     let a = cs;
@@ -4311,8 +4334,8 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
 }
 
 // K when the body bs..be assigns x exactly once, as a top-level
-// "x = x + K;" ("x = x - K;" when dn) with K >= 1 a number or const, and
-// declares no x; else 0. A global the walk tracks (sf_loc 3) qualifies only
+// "x = x + K;" ("x = x - K;" when dn) with K >= 1 a number or const, ahead
+// of every continue, and declares no x; else 0. A global the walk tracks (sf_loc 3) qualifies only
 // when no call in the body can store it (sf_gkept).
 fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
     if x >= SYM_CAP {
@@ -4356,7 +4379,8 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
                     } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
                         kv = cn_val[sf_ts(t + 4)];
                     }
-                    if kv >= 1 {
+                    // A continue before the step could skip it.
+                    if kv >= 1 && sf_has_kw(bs, t, S_CONTINUE) == 0 {
                         ok = kv;
                     }
                 }
@@ -4402,14 +4426,48 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64) -> u64 {
     return best;
 }
 
+// The current state at a loop's end (or a continue) against its candidate
+// invariant, join entries b..b+k: widen each bound it lies past (a low
+// bound to 0, a high one by sf_lw_up over the condition's tokens cs..ce)
+// and return 1 if any moved.
+fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64) -> u64 {
+    let moved = 0;
+    let i = b;
+    let ie = sf_ijend(b, k);
+    while i < ie fuel SF_IJ {
+        let x = sf_ijx[i];
+        if x != 0 && sf_ijany[i] != 0 {
+            let lo = 0;
+            let hi = T0_U64_MAX;
+            if sf_loc[x] != 0 {
+                lo = sf_vlo[x];
+                hi = sf_vhi[x];
+            }
+            if lo <= hi {
+                if lo < sf_ijlo[i] {
+                    moved = 1;
+                    sf_ijlo[i] = 0;
+                }
+                if hi > sf_ijhi[i] {
+                    moved = 1;
+                    sf_ijhi[i] = sf_lw_up(hi, cs, ce);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return moved;
+}
+
 // The loop invariant of the locals a while body assigns (join entries
 // b..b+k, holding their intervals on entry): walk the condition and the
 // body quietly from the candidate, widen each bound that the body's end
 // moves past (a low bound to 0, a high one by sf_lw_up), until the end
 // lies inside the candidate (1) or the passes or the function's budget
 // (SF_LW_BUDGET tokens, which keeps deep nests linear) run out (0, no
-// facts). Loops with break or continue, and walks already quiet (a
-// @rec cycle's re-walks, infer's), keep the havoc alone.
+// facts). Each continue of the loop's own body is an end too (sf_lck); a
+// break leaves the loop and adds nothing to the head. Walks already quiet
+// (a @rec cycle's re-walks, infer's) keep the havoc alone.
 fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64) -> u64 {
     let pass = 0;
     while pass < SF_LW_PASSES fuel SF_LW_PASSES {
@@ -4440,34 +4498,26 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64) -> u64
         sf_val(sf_expr(1));
         sf_assume(cs, ce, 1);
         tp = bs;
+        let ob = sf_lcb;
+        let ok = sf_lck;
+        let ocs = sf_lccs;
+        let oce = sf_lcce;
+        let omv = sf_lcmv;
+        sf_lcb = b;
+        sf_lck = k;
+        sf_lccs = cs;
+        sf_lcce = ce;
+        sf_lcmv = 0;
         sf_block();
-        let moved = 0;
-        if sf_lastx == 0 {
-            let i = b;
-            let ie = sf_ijend(b, k);
-            while i < ie fuel SF_IJ {
-                let x = sf_ijx[i];
-                if x != 0 && sf_ijany[i] != 0 {
-                    let lo = 0;
-                    let hi = T0_U64_MAX;
-                    if sf_loc[x] != 0 {
-                        lo = sf_vlo[x];
-                        hi = sf_vhi[x];
-                    }
-                    if lo <= hi {
-                        if lo < sf_ijlo[i] {
-                            moved = 1;
-                            sf_ijlo[i] = 0;
-                        }
-                        if hi > sf_ijhi[i] {
-                            moved = 1;
-                            sf_ijhi[i] = sf_lw_up(hi, cs, ce);
-                        }
-                    }
-                }
-                i = i + 1;
-            }
+        let moved = sf_lcmv;
+        if sf_lastx == 0 && sf_lw_move(b, k, cs, ce) != 0 {
+            moved = 1;
         }
+        sf_lcb = ob;
+        sf_lck = ok;
+        sf_lccs = ocs;
+        sf_lcce = oce;
+        sf_lcmv = omv;
         sf_undo(m);
         sf_nrl = rm;
         sf_lastx = lx;
@@ -4521,9 +4571,15 @@ fn sf_while() -> u64 {
     }
     let wn = q - cs;
     sf_wlon = wb + wn;
+    // A continue in this body is this loop's, not an outer loop's.
+    let olck = sf_lck;
+    sf_lck = 0;
+    let obkb = sf_bkb;
+    let obkk = sf_bkk;
+    sf_bkk = 0;
     let b = sf_ijn;
     let kj = 0;
-    if sf_quiet == 0 && sf_has_kw(bs, be, S_BREAK) == 0 && sf_has_kw(bs, be, S_CONTINUE) == 0 {
+    if sf_quiet == 0 {
         kj = sf_ij_push(st, be + 1);
         sf_ij_take(b, kj);
         if kj != 0 && sf_lw_fix(st, cs, ce, bs, be, b, kj) == 0 {
@@ -4601,6 +4657,11 @@ fn sf_while() -> u64 {
     sf_nwx = w0;
     sf_ij_put(b, kj);
     sf_ijn = b;
+    // The locals the body assigns, for the join of its breaks' states.
+    let kb = 0;
+    if sf_has_kw(bs, be, S_BREAK) {
+        kb = sf_ij_push(bs, be);
+    }
     let m = sf_nlg;
     let rm = sf_nrl;
     sf_ecost = 0;
@@ -4617,7 +4678,10 @@ fn sf_while() -> u64 {
     sf_sitek(it <= fv, line, 14);
     let n = sf_min(fv, it);
     sf_assume(cs, ce, 1);
+    sf_bkb = b;
+    sf_bkk = kb;
     let cb = sf_block();
+    sf_bkk = 0;
     sf_loop_reads(cs, be);
     sf_undo(m);
     sf_nrl = rm;
@@ -4632,7 +4696,17 @@ fn sf_while() -> u64 {
         // its last break can differ from the head's state there: a later
         // assignment runs after every break of its iteration, so the head
         // sees it again before the next break. A break in an inner loop
-        // only widens the span.
+        // only widens the span. Each local the body assigns is then in the
+        // join of its intervals at the breaks and at the head when the
+        // condition fails.
+        if kb != 0 {
+            let m2 = sf_nlg;
+            let rm2 = sf_nrl;
+            sf_assume(cs, ce, 0);
+            sf_ij_take(b, kb);
+            sf_undo(m2);
+            sf_nrl = rm2;
+        }
         let lb = bs;
         let t2 = bs;
         while t2 < be fuel MAX_TOK {
@@ -4642,7 +4716,12 @@ fn sf_while() -> u64 {
             t2 = t2 + 1;
         }
         sf_havoc(bs, lb);
+        sf_ij_put(b, kb);
     }
+    sf_ijn = b;
+    sf_lck = olck;
+    sf_bkb = obkb;
+    sf_bkk = obkk;
     return sf_sadd(sf_smul(sf_sadd(n, 1), cc), sf_smul(n, cb));
 }
 
