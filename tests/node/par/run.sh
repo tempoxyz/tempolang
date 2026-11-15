@@ -134,7 +134,7 @@ done
 # the mixed devnet run commits every block through them (forked once, kept
 # on its state by the overlay mirror), every state root matched; with the
 # mirror skipped (TL_VPX_CANARY=1) the chain must break
-sh scripts/node-devnet/build-validator.sh "$TLC" "$OUT/val" > /dev/null
+sh scripts/node-devnet/build-validator.sh "${TL0C:-$TLC}" "$OUT/val" > /dev/null
 gzip -dc tests/node/val_full/genesis.json.gz > "$OUT/genesis.json"
 H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$OUT/mix.txt")
 { echo "U 1"; cat "$OUT/mix.txt"; } > "$OUT/vmix.txt"
