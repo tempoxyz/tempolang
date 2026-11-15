@@ -1603,6 +1603,7 @@ fn imp_px_us() -> u64 {
 // The summary's parallel fields (with TL_PAR only): blocks run in parallel,
 // records replayed, txs run on the committer.
 fn imp_px_summary() -> u64 {
+    imp_pf_dump();
     if imp_px_w == 0 {
         return 0;
     }
@@ -1690,6 +1691,13 @@ fn imp_px_init() -> u64 {
     let w = imp_px_getenv(b, n, bufaddr(imp_px_k1), 7, 0);
     imp_px_min = imp_px_getenv(b, n, bufaddr(imp_px_k2), 11, 128);
     exec_par_canary(imp_px_getenv(b, n, bufaddr(imp_px_k3), 14, 0));
+    if imp_px_getenv(b, n, bufaddr(imp_pf_k), 8, 0) != 0 {
+        if imp_clk == 0 {
+            imp_clk = arena_alloc(16);   // before imp_init's own
+        }
+        imp_pf_us0 = imp_px_us();
+        ev_pf_init();
+    }
     if w > PX_MAXW {
         w = PX_MAXW;
     }
@@ -2422,3 +2430,103 @@ fn imp_advance(blk: u64) -> u64 {
     return 0;
 }
 @legacy;
+
+// TL_PROF=1 (evm.tl ev_pf_*): at each summary, cycles and gas per code hash
+// and per precompile address, the top EV_PF_TOP by cycles, and the totals.
+var imp_pf_k: [u8; 16] = "TL_PROF=";
+var imp_pf_us0: u64;
+var imp_pf_h: u64;
+var imp_pf_lbl: [u8; 80] = "prof code  pre  calls= gas= cyc= len= us= full= tot_cyc= out_cyc=";
+const IMP_PF_TOP = 40;
+
+fn imp_pf_dump() -> u64 {
+    if ev_prof == 0 {
+        return 0;
+    }
+    ev_pf_enter(ev_pf_cur);
+    let s = bufaddr(imp_pf_lbl);
+    if imp_pf_h == 0 {
+        imp_pf_h = arena_alloc(32);
+    }
+    let tot = 0;
+    let gc = 0;
+    let gp = 0;
+    let cc = 0;
+    let cp = 0;
+    let e = 0;
+    while e < EV_PFN fuel EV_PFN {
+        tot = tot + ev_pf_cyc[e];
+        if e != 0 {
+            if ev_pf_len[e] == EV_PF_PRE {
+                gp = gp + ev_pf_gas[e];
+                cp = cp + ev_pf_cyc[e];
+            } else {
+                gc = gc + ev_pf_gas[e];
+                cc = cc + ev_pf_cyc[e];
+            }
+        }
+        e = e + 1;
+    }
+    put('\n');
+    imp_px_put(s, 4);
+    imp_px_put(s + 47, 9);
+    put_num(tot);
+    imp_px_put(s + 56, 9);
+    put_num(ev_pf_cyc[0]);
+    imp_px_put(s + 37, 4);
+    put_num(imp_px_us() - imp_pf_us0);
+    imp_px_put(s + 41, 6);
+    put_num(ev_pf_full);
+    imp_px_put(s + 4, 6);
+    imp_px_put(s + 27, 5);
+    put_num(cc);
+    imp_px_put(s + 22, 5);
+    put_num(gc);
+    imp_px_put(s + 10, 5);
+    imp_px_put(s + 27, 5);
+    put_num(cp);
+    imp_px_put(s + 22, 5);
+    put_num(gp);
+    put('\n');
+    let done = arena_alloc(EV_PFN);
+    let r = 0;
+    while r < IMP_PF_TOP fuel IMP_PF_TOP {
+        let best = 0;
+        let bc = 0;
+        e = 1;
+        while e < EV_PFN fuel EV_PFN {
+            if load8(done + e) == 0 && ev_pf_cyc[e] > bc {
+                bc = ev_pf_cyc[e];
+                best = e;
+            }
+            e = e + 1;
+        }
+        if best == 0 {
+            break;
+        }
+        store8(done + best, 1);
+        imp_px_put(s, 4);
+        put(' ');
+        put_num(r);
+        if ev_pf_len[best] == EV_PF_PRE {
+            imp_px_put(s + 10, 5);
+            put_hex(ev_pf_ptr[best] + 12, 20);
+        } else {
+            imp_px_put(s + 4, 6);
+            keccak256(ev_pf_ptr[best], ev_pf_len[best], imp_pf_h);
+            put_hex(imp_pf_h, 32);
+            imp_px_put(s + 32, 5);
+            put_num(ev_pf_len[best]);
+        }
+        imp_px_put(s + 15, 7);
+        put_num(ev_pf_cnt[best]);
+        imp_px_put(s + 22, 5);
+        put_num(ev_pf_gas[best]);
+        imp_px_put(s + 27, 5);
+        put_num(ev_pf_cyc[best]);
+        put('\n');
+        r = r + 1;
+    }
+    return 0;
+}
+

@@ -545,6 +545,11 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
     cf_depth = depth;
     cf_oaddr = 0;
     cf_olen = 0;
+    let pf_o = ev_pf_cur;
+    let pf_cg = ev_pf_cg;
+    if ev_prof != 0 {
+        ev_pf_enter(ev_pf_slot(code, clen, code));
+    }
     let st = ev_run();
     if ev_trace == 3 {
         tr_frame_end(st);            // trace.tl: the frame's last step's gas cost
@@ -572,6 +577,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
     ev_r_gas = left;
     ev_r_out = out;
     ev_r_len = ol;
+    if ev_prof != 0 {
+        ev_pf_exit(pf_o, pf_cg, gas, left);
+    }
     return st;
 }
 
@@ -1999,6 +2007,22 @@ fn ev_drop_rd() -> u64 {
 
 // Precompile n on in[0..len) with gas: status as a frame's; sets ev_r_*.
 fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
+    if ev_prof != 0 {
+        let pf_o = ev_pf_cur;
+        let pf_cg = ev_pf_cg;
+        ev_pf_enter(ev_pf_pre_key(i));
+        let st = ev_precompile_run(i, inp, n, gas);
+        let left = ev_r_gas;
+        if st == EV_ERR {
+            left = 0;
+        }
+        ev_pf_exit(pf_o, pf_cg, gas, left);
+        return st;
+    }
+    return ev_precompile_run(i, inp, n, gas);
+}
+
+fn ev_precompile_run(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if gas_tempo != TEMPO_NONE && tp_is_precompile(acct_addr(i)) {
         return tp_precompile(i, inp, n, gas);   // tempo.tl
     }
@@ -2470,3 +2494,104 @@ fn ev_selfdestruct() -> u64 {
     return EV_OK;
 }
 @legacy;
+
+// ---- replay profile (TL_PROF=1 in the node's environment, node/import.tl) ----
+// Exclusive TSC cycles, exclusive gas and calls per code and per
+// precompile, to pick what to compile. A code is keyed by its frame's code
+// address (state code runs from its content-addressed padded copy, so one
+// address is one code hash), a precompile by its 32-byte address word.
+// Entry 0 collects whatever runs outside every frame. Off: one compare per
+// frame and per precompile call.
+const EV_PFN = 8192;
+const EV_PF_PRE = 4611686018427387904;  // len marker of a precompile entry
+var ev_prof: u64;
+var ev_pf_rd: u64;                // rdtsc stub (one mmap'd page)
+var ev_pf_key: [u64; EV_PFN];
+var ev_pf_len: [u64; EV_PFN];
+var ev_pf_cyc: [u64; EV_PFN];
+var ev_pf_gas: [u64; EV_PFN];
+var ev_pf_cnt: [u64; EV_PFN];
+var ev_pf_ptr: [u64; EV_PFN];     // code address, or the address word's copy
+var ev_pf_ab: u64;                // 32 * EV_PFN bytes of address copies
+var ev_pf_cur: u64;               // entry the running cycles count to
+var ev_pf_t: u64;                 // TSC at the last switch
+var ev_pf_cg: u64;                // inclusive gas of the running entry's children
+var ev_pf_full: u64;              // keys that found no free entry
+
+@trusted("JIT page: rdtsc; shl rdx, 32; or rax, rdx; ret") fn ev_pf_init() -> u64 {
+    let b = mmap(4096);
+    store64(b, 668820702941950223);      // 0f 31 48 c1 e2 20 48 09
+    store8(b + 8, 208);                   // d0
+    store8(b + 9, 195);                   // c3
+    mprotect(b, 4096, 5);
+    ev_pf_rd = b;
+    ev_pf_ab = arena_alloc(32 * EV_PFN);
+    ev_pf_t = call2(ev_pf_rd, 0, 0);
+    ev_prof = 1;
+    return 0;
+}
+
+@trusted("calls the rdtsc stub ev_pf_init built") fn ev_pf_now() -> u64 {
+    return call2(ev_pf_rd, 0, 0);
+}
+
+fn ev_pf_slot(key: u64, len: u64, ptr: u64) -> u64 {
+    let h = ((key >> 3) ^ (key >> 16) ^ (key >> 29)) & (EV_PFN - 1);
+    let k = 0;
+    while k < 64 fuel 64 {
+        let e = (h + k) & (EV_PFN - 1);
+        if e != 0 {
+            if ev_pf_cnt[e] == 0 && ev_pf_key[e] == 0 && ev_pf_len[e] == 0 {
+                ev_pf_key[e] = key;
+                ev_pf_len[e] = len;
+                if len == EV_PF_PRE {
+                    let a = ev_pf_ab + 32 * e;
+                    ev_move(a, ptr, 32);
+                    ev_pf_ptr[e] = a;
+                } else {
+                    ev_pf_ptr[e] = ptr;
+                }
+                return e;
+            }
+            if ev_pf_key[e] == key && ev_pf_len[e] == len {
+                return e;
+            }
+        }
+        k = k + 1;
+    }
+    ev_pf_full = ev_pf_full + 1;
+    return 0;
+}
+
+fn ev_pf_enter(e: u64) -> u64 {
+    let now = ev_pf_now();
+    ev_pf_cyc[ev_pf_cur] = ev_pf_cyc[ev_pf_cur] + (now - ev_pf_t);
+    ev_pf_cur = e;
+    ev_pf_cg = 0;
+    ev_pf_t = now;
+    return 0;
+}
+
+fn ev_pf_exit(o: u64, cg: u64, gas: u64, left: u64) -> u64 {
+    let now = ev_pf_now();
+    let e = ev_pf_cur;
+    ev_pf_cyc[e] = ev_pf_cyc[e] + (now - ev_pf_t);
+    let incl = 0;
+    if left < gas {
+        incl = gas - left;
+    }
+    if ev_pf_cg < incl {
+        ev_pf_gas[e] = ev_pf_gas[e] + (incl - ev_pf_cg);
+    }
+    ev_pf_cnt[e] = ev_pf_cnt[e] + 1;
+    ev_pf_cur = o;
+    ev_pf_cg = cg + incl;
+    ev_pf_t = now;
+    return 0;
+}
+
+@trusted("reads the account's 32-byte address word") fn ev_pf_pre_key(i: u64) -> u64 {
+    let a = acct_addr(i);
+    return ev_pf_slot(load64(a) ^ load64(a + 8) ^ load64(a + 16) ^ load64(a + 24), EV_PF_PRE, a);
+}
+
