@@ -299,6 +299,7 @@ var sf_lcb: u64;
 var sf_lck: u64;
 var sf_lccs: u64;
 var sf_lcce: u64;
+var sf_lcbe: u64;
 var sf_lcmv: u64;
 // The join a break of the loop body being walked feeds (sf_while): entries
 // sf_bkb..+sf_bkk; sf_bkk is 0 outside that walk and in an inner loop.
@@ -1794,6 +1795,9 @@ fn sf_dfs() -> u64 {
                     }
                     if sf_st[y] == 0 {
                         sf_st[y] = 1;
+                        if sp >= SF_FN {
+                            fail_at(1, 0);
+                        }
                         sf_stk[sp] = y;
                         sf_ste[sp] = sf_ef[y];
                         if sp >= T0_U64_MAX {
@@ -3734,7 +3738,7 @@ fn sf_stmt() -> u64 {
     }
     if eat_kw(S_CONTINUE) {
         // Back to the head: the state here joins the loop's invariant.
-        if sf_lck != 0 && sf_lw_move(sf_lcb, sf_lck, sf_lccs, sf_lcce) != 0 {
+        if sf_lck != 0 && sf_lw_move(sf_lcb, sf_lck, sf_lccs, sf_lcce, sf_lcbe) != 0 {
             sf_lcmv = 1;
         }
         want_p(P_SEMI);
@@ -4395,18 +4399,22 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
 }
 
 // A high bound hi that moved, widened: the least T - 1 or T >= hi over
-// the numbers and consts T of the loop condition (tokens cs..ce), else
-// the type's top.
-fn sf_lw_up(hi: u64, cs: u64, ce: u64) -> u64 {
+// the thresholds T, the numbers and consts of the loop condition (tokens
+// cs..ce) and those a comparison of the body (to be) takes, else the
+// type's top.
+fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
     let best = T0_U64_MAX;
     let t = cs;
-    if ce > MAX_TOK {
+    if be > MAX_TOK - 1 || cs == 0 {
         fail_at(1, 0);
     }
-    while t < ce fuel MAX_TOK {
+    while t < be fuel MAX_TOK {
         let v = 0;
         let has = 0;
-        if sf_tk(t) == TK_NUM {
+        let cmp = t < ce || sf_isp(t - 1, P_LT) || sf_isp(t - 1, P_LE) || sf_isp(t - 1, P_GT) || sf_isp(t - 1, P_GE) || sf_isp(t + 1, P_LT) || sf_isp(t + 1, P_LE) || sf_isp(t + 1, P_GT) || sf_isp(t + 1, P_GE);
+        if cmp == 0 {
+            // not a threshold
+        } else if sf_tk(t) == TK_NUM {
             v = sf_tv(t);
             has = 1;
         } else if sf_tk(t) == TK_IDENT && cn_def[sf_ts(t)] {
@@ -4428,9 +4436,9 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64) -> u64 {
 
 // The current state at a loop's end (or a continue) against its candidate
 // invariant, join entries b..b+k: widen each bound it lies past (a low
-// bound to 0, a high one by sf_lw_up over the condition's tokens cs..ce)
+// bound to 0, a high one by sf_lw_up over the loop's tokens cs..be)
 // and return 1 if any moved.
-fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64) -> u64 {
+fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64, be: u64) -> u64 {
     let moved = 0;
     let i = b;
     let ie = sf_ijend(b, k);
@@ -4450,7 +4458,7 @@ fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64) -> u64 {
                 }
                 if hi > sf_ijhi[i] {
                     moved = 1;
-                    sf_ijhi[i] = sf_lw_up(hi, cs, ce);
+                    sf_ijhi[i] = sf_lw_up(hi, cs, ce, be);
                 }
             }
         }
@@ -4502,21 +4510,24 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64) -> u64
         let ok = sf_lck;
         let ocs = sf_lccs;
         let oce = sf_lcce;
+        let obe = sf_lcbe;
         let omv = sf_lcmv;
         sf_lcb = b;
         sf_lck = k;
         sf_lccs = cs;
         sf_lcce = ce;
+        sf_lcbe = be;
         sf_lcmv = 0;
         sf_block();
         let moved = sf_lcmv;
-        if sf_lastx == 0 && sf_lw_move(b, k, cs, ce) != 0 {
+        if sf_lastx == 0 && sf_lw_move(b, k, cs, ce, be) != 0 {
             moved = 1;
         }
         sf_lcb = ob;
         sf_lck = ok;
         sf_lccs = ocs;
         sf_lcce = oce;
+        sf_lcbe = obe;
         sf_lcmv = omv;
         sf_undo(m);
         sf_nrl = rm;
