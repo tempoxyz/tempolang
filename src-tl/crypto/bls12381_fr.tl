@@ -38,7 +38,7 @@ const TH_MAX = 256;
 var th_x: [u64; 256];
 var th_idx: [u64; 256];
 
-fn fr_init() -> u64 {
+@total fn fr_init() -> u64 {
     return 0;
 }
 

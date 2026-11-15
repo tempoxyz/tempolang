@@ -9,12 +9,22 @@
 # blocks finalized since (finalized blocks never change; the cache is
 # rebuilt when its last block's hash is not the RPC's), so a restarted
 # validator is back in a few seconds instead of refetching the chain.
-# usage: scripts/node-devnet/val-input.sh <genesis.json> <rpc url> > node.txt
+# With rpc url "-" (no RPC: a devnet starting from genesis, or one with no
+# tempo node) the input is block 0 from genesis.json alone (genesis.sh's E
+# line in place of B 0 and R; the validator builds block 0), which a later
+# run with an RPC extends.
+# usage: scripts/node-devnet/val-input.sh <genesis.json> <rpc url | -> > node.txt
 # env: LAST (last block to include; default the finalized head, 0: genesis only),
 #      CACHE (a file to keep the input in)
 set -eu
 G=$1; RPC=$2
 S=$(dirname "$0")/../../src-tl/node
+if [ "$RPC" = - ]; then
+  if [ -z "${CACHE:-}" ]; then sh "$S/genesis.sh" "$G" -; exit 0; fi
+  sh "$S/genesis.sh" "$G" - > "$CACHE.part"; mv "$CACHE.part" "$CACHE"
+  echo "val-input: genesis only, no rpc" >&2
+  cat "$CACHE"; exit 0
+fi
 if [ -z "${LAST:-}" ]; then
   LAST=$(curl -sf -m 30 -X POST -H 'content-type: application/json' \
     --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}' "$RPC" | jq -r .result.number)

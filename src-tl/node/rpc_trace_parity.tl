@@ -399,7 +399,7 @@ fn rpt_traces() -> u64 {
 
 // ---- stateDiff -----------------------------------------------------------------------
 
-fn rpt_delta1(key: u64) -> u64 {
+@total fn rpt_delta1(key: u64) -> u64 {
     rj_obj();
     rj_key(key);
     return 0;

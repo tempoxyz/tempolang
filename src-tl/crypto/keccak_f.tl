@@ -3,7 +3,7 @@
 // every test vector by src-tl/crypto/drivers/keccak.tl. Constant time by
 // construction: no branches, no data-dependent indices.
 
-fn ct_keccak_f() -> u64 {
+@total fn ct_keccak_f() -> u64 {
     let a0 = kst[0];
     let a1 = kst[1];
     let a2 = kst[2];

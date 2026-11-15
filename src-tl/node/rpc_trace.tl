@@ -964,7 +964,7 @@ fn trf_addr_key(a: u64) -> u64 {
 }
 
 // The 20 address bytes of account record r.
-fn trf_aaddr(r: u64) -> u64 {
+@total fn trf_aaddr(r: u64) -> u64 {
     w_to_be(trp_w + 224, 0, r);
     return trp_w + 236;
 }

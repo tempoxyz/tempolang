@@ -36,7 +36,7 @@ var x2_o: [u8; 32];
 
 // Limb i's width: 26 for even i, 25 for odd.
 // ct-public: i
-fn ct_x2_w(i: u64) -> u64 {
+@total fn ct_x2_w(i: u64) -> u64 {
     return 26 - (i & 1);
 }
 

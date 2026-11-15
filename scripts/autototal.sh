@@ -7,17 +7,25 @@
 #   scripts/autototal.sh --apply LIST [REGEX]  also mark @total every
 #                                              function that checks
 #
-# LIST is a build list (paths under src-tl/, as src-tl/tlc.files), or
-# several separated by ":" (the first is reported, --apply keeps a mark
-# only where every one checks: inferred global ranges are per build); only
-# files matching REGEX (default: all) are reported and edited. --apply adds
-# @total to each function with no unproven trap site, then drops the mark
-# again from every function a check fails in (a call to an unchecked
-# function, 66, is the usual one), until the build checks clean, so a
-# function keeps @total only when it is proven. The report lists per file
-# the share of trap sites proven, the blockers of the unchecked functions by
-# kind (the "site L kind K" lines of check0), and the functions one or two
-# sites short of checking. The compiler is $TL0C (default seed/tlc).
+# LIST is a build list (paths under src-tl/, as src-tl/tlc.files), a
+# directory of whole build inputs (DIR/*.tl, each what one build feeds tlc
+# build0, such as the node's builds, which scripts put together with their
+# seams), or several of these separated by ":" (the first is reported,
+# --apply keeps a mark only where every one checks: inferred global ranges
+# and the functions inference proves are per build). A build input's
+# functions map to the src-tl/ file that defines their name; a name defined
+# more than once under src-tl/ is left alone. Only files matching REGEX
+# (default: all) are reported and edited. --apply adds @total to each
+# function with no unproven trap site and each one check0's inference proves
+# ("infer NAME": total once its callees' summaries hold), then drops the
+# mark again from every function a check fails in (a call to an unchecked
+# function, 66, is the usual one), until every build checks clean, so a
+# function keeps @total only when it is proven; then drops @legacy; from
+# each edited file whose functions are now all @total or @trusted. The
+# report lists per file the share of trap sites proven, the blockers of the
+# unchecked functions by kind (the "site L kind K" lines of check0), and the
+# functions one or two sites short of checking. The compiler is $TL0C
+# (default seed/tlc).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -28,57 +36,118 @@ apply=0
 list=$1; edit=${2:-.}
 T=$(mktemp -d "${TMPDIR:-/tmp}/autototal.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
-# the check0 report of every build in LIST (colon-separated build lists),
-# each line with its file and line: F (function), S (unproven site), V
-# (violation); a mark stays only where every build checks it
+mkdir "$T/in"
+# every name src-tl/ defines once (but its tests): name, file, line
+grep -rnE '(^|[ )])(priv )?fn [A-Za-z0-9_]+\(' --include='*.tl' src-tl | grep -v '^src-tl/tests/' |
+    sed -E 's#^src-tl/([^:]*):([0-9]+):(.*[ )]|)(priv )?fn ([A-Za-z0-9_]+)\(.*#\5 \1 \2#' |
+    awk '{ n[$1]++; d[$1] = $0 } END { for (k in n) if (n[k] == 1) print d[k] }' > "$T/defs"
+# the check0 report of every build in LIST, each line with its file and
+# line: F (function), S (unproven site), V (violation), I (inferred total);
+# F and I end with the build's number
 run() {
-    : > "$T/loc"; : > "$T/rep"
+    : > "$T/loc"; : > "$T/rep"; b=0
     for l in $(echo "$list" | tr ':' ' '); do
-        files=$(cat "$l")
-        : > "$T/map"; off=0
-        for f in $files; do n=$(wc -l < "src-tl/$f"); echo "$off $n $f" >> "$T/map"; off=$((off + n + 1)); done
-        (for f in $files; do cat "src-tl/$f"; printf '\n\034'; done) | "$tlc" check0 > "$T/rep1" 2>&1
-        cat "$T/rep1" >> "$T/rep"
-        awk 'NR == FNR { o[NR] = $1; n[NR] = $2; p[NR] = $3; m = NR; next }
-        function loc(L,  i) { for (i = 1; i <= m; i++) if (o[i] < L && L <= o[i] + n[i] + 1) return p[i] " " (L - o[i]); return "? 0" }
-        $1 == "fn" { print "F", loc($4), $2, $8, $10, $12, ($0 ~ /@total/) ? 1 : 0, ($0 ~ /@trusted/) ? 1 : 0; next }
-        $1 == "site" { print "S", loc($2), $4; next }
-        $1 == "violation" { print "V", loc($4), $2; next }' "$T/map" "$T/rep1" >> "$T/loc"
+        if [ -d "$l" ]; then
+            for c in "$l"/*.tl; do
+                b=$((b + 1))
+                w=$T/in/$(echo "$c" | tr '/' '_')
+                [ -e "$w" ] || cp "$c" "$w"
+                "$tlc" check0 < "$w" > "$T/rep1" 2>&1
+                cat "$T/rep1" >> "$T/rep"
+                # a site maps to its function's definition plus its offset in it
+                awk -v B=$b 'FNR == 1 { pass++ }
+                pass == 1 { df[$1] = $2; dl[$1] = $3; next }
+                pass == 2 { if ($1 == "fn") { m++; fs[m] = $4; fnm[m] = $2 } next }
+                function own(L,  i, b) { b = 0; for (i = 1; i <= m; i++) if (fs[i] <= L && (b == 0 || fs[i] > fs[b])) b = i; return b }
+                function loc(L,  b) { b = own(L); if (b == 0 || !(fnm[b] in df)) return "? 0"; return df[fnm[b]] " " (dl[fnm[b]] + L - fs[b]) }
+                $1 == "fn" { print "F", ($2 in df) ? df[$2] " " dl[$2] : "? 0", $2, $8, $10, $12, ($0 ~ /@total/) ? 1 : 0, ($0 ~ /@trusted/) ? 1 : 0, B; next }
+                $1 == "site" { print "S", loc($2), $4; next }
+                $1 == "violation" { print "V", loc($4), $2; next }
+                $1 == "infer" && $3 == "line" { print "I", ($2 in df) ? df[$2] " " dl[$2] : "? 0", $2, B; next }' \
+                    "$T/defs" "$T/rep1" "$T/rep1" >> "$T/loc"
+                [ "$all" = 1 ] || break
+            done
+        else
+            b=$((b + 1))
+            files=$(cat "$l")
+            : > "$T/map"; off=0
+            for f in $files; do n=$(wc -l < "src-tl/$f"); echo "$off $n $f" >> "$T/map"; off=$((off + n + 1)); done
+            (for f in $files; do cat "src-tl/$f"; printf '\n\034'; done) | "$tlc" check0 > "$T/rep1" 2>&1
+            cat "$T/rep1" >> "$T/rep"
+            awk -v B=$b 'NR == FNR { o[NR] = $1; n[NR] = $2; p[NR] = $3; m = NR; next }
+            function loc(L,  i) { for (i = 1; i <= m; i++) if (o[i] < L && L <= o[i] + n[i] + 1) return p[i] " " (L - o[i]); return "? 0" }
+            $1 == "fn" { print "F", loc($4), $2, $8, $10, $12, ($0 ~ /@total/) ? 1 : 0, ($0 ~ /@trusted/) ? 1 : 0, B; next }
+            $1 == "site" { print "S", loc($2), $4; next }
+            $1 == "violation" { print "V", loc($4), $2; next }
+            $1 == "infer" && $3 == "line" { print "I", loc($4), $2, B; next }' "$T/map" "$T/rep1" >> "$T/loc"
+        fi
         [ "$all" = 1 ] || break
     done
+}
+# awk: tot(NAME) adds (how=on) or drops (off) @total on this line's fn NAME(
+TOT='function tot(nm,  r, a) { if (!match($0, "(priv )?fn " nm "\\(")) return; a = RSTART; if (a > 1 && substr($0, a - 1, 1) !~ /[ )]/) return
+    if (how == "on") { if (a < 8 || substr($0, a - 7, 7) != "@total ") $0 = substr($0, 1, a - 1) "@total " substr($0, a) }
+    else if (a >= 8 && substr($0, a - 7, 7) == "@total ") $0 = substr($0, 1, a - 8) substr($0, a) }'
+# mark (on) or unmark (off) every "FILE LINE NAME" of SET, in src-tl/ and in
+# every build input that defines NAME
+mark() {
+    local how=$1 set=$2 f w
+    for f in $(cut -d' ' -f1 "$set" | sort -u); do
+        awk -v how="$how" -v F="$f" "$TOT"'
+        NR == FNR { if ($1 == F) L[$2] = $3; next }
+        (FNR in L) { tot(L[FNR]) } { print }' "$set" "src-tl/$f" > "$T/x" && cat "$T/x" > "src-tl/$f"
+    done
+    for w in "$T"/in/*; do
+        awk -v how="$how" "$TOT"'
+        NR == FNR { N[$3] = 1; next }
+        match($0, /(priv )?fn [A-Za-z0-9_]+\(/) { s = substr($0, RSTART, RLENGTH); sub(/^(priv )?fn /, "", s); sub(/\($/, "", s); if ((s in N) && !(s in done)) { done[s] = 1; tot(s) } } { print }' "$set" "$w" > "$T/x" && cat "$T/x" > "$w"
+    done
+    return 0
 }
 all=0
 run
 if [ $apply = 1 ]; then
     all=1
+    run
     : > "$T/marked"
-    awk '$1 == "F" && $6 == 0 && $7 == 0 && $8 == 0 && $9 == 0 { print $2, $3 }' "$T/loc" > "$T/cand"
-    while read -r f l; do
+    # candidates: with no unproven site or inferred total in every build
+    # that has them
+    awk '$1 == "F" { k = $2 " " $3 " " $4; has[k]++; if ($6 == 0 && $7 == 0) good[k, $10] = 1; if ($8 || $9) no[k] = 1 }
+    $1 == "I" { good[$2 " " $3 " " $4, $5] = 1 }
+    END { for (g in good) { split(g, p, SUBSEP); n[p[1]]++ } for (k in has) if (!(k in no) && n[k] >= has[k]) print k }' "$T/loc" | grep -v '^? ' | sort -u > "$T/cand"
+    while read -r f l nm; do
         echo "$f" | grep -qE "$edit" || continue
-        if sed -n "${l}p" "src-tl/$f" | grep -qE '(^|[ )])(priv )?fn [A-Za-z0-9_]+\('; then
-            sed -i -E "${l}s/(^|[ )])((priv )?fn [A-Za-z0-9_]+\()/\1@total \2/" "src-tl/$f"
-            echo "$f $l" >> "$T/marked"
+        if sed -n "${l}p" "src-tl/$f" | grep -qE "(^|[ )])(priv )?fn ${nm}\("; then
+            echo "$f $l $nm" >> "$T/marked"
         fi
     done < "$T/cand"
+    mark on "$T/marked"
     for it in $(seq 1 60); do
         run
-        awk '$1 == "V" { print $2, $3 }' "$T/loc" > "$T/vl"
+        awk '$1 == "V" { print $2, $3 }' "$T/loc" | sort -u > "$T/vl"
         [ -s "$T/vl" ] || break
         # each violation drops the mark of the marked function around it
-        # the function around it (the last one of its file starting at or
-        # before it): dropped when it is one this run marked
-        awk '$1 == "F" { print $2, $3 }' "$T/loc" > "$T/fns"
-        nd=0
-        while read -r f l; do
-            h=$(awk -v F="$f" -v l="$l" '$1 == F && $2 <= l { if ($2 > b) b = $2 } END { print b + 0 }' "$T/fns")
-            grep -qx "$f $h" "$T/marked" || continue
-            sed -i -E "${h}s/@total ((priv )?fn )/\1/" "src-tl/$f"
-            awk -v F="$f" -v h="$h" '!($1 == F && $2 == h)' "$T/marked" > "$T/m2"; mv "$T/m2" "$T/marked"
-            nd=$((nd + 1))
-        done < "$T/vl"
+        # (the last one of its file starting at or before it)
+        awk '$1 == "F" { print $2, $3 }' "$T/loc" | sort -u > "$T/fns"
+        # the marked functions with a violation in them
+        awk 'FILENAME == ARGV[1] { fl[$1] = fl[$1] " " $2; next }
+        FILENAME == ARGV[2] { b = 0; n = split(fl[$1], a, " "); for (i = 1; i <= n; i++) if (a[i] <= $2 && a[i] > b) b = a[i]; if (b) bad[$1 " " b] = 1; next }
+        ($1 " " $2) in bad' "$T/fns" "$T/vl" "$T/marked" > "$T/drop"
+        nd=$(wc -l < "$T/drop")
+        mark off "$T/drop"
+        grep -vxF -f "$T/drop" "$T/marked" > "$T/m2"; mv "$T/m2" "$T/marked"
         [ $nd -gt 0 ] || { echo "autototal: violations outside the functions it marked:" >&2; grep '^violation' "$T/rep" | head -5 >&2; exit 1; }
     done
     echo "marked $(wc -l < "$T/marked") functions @total"
+    # @legacy; goes from an edited file once each of its functions is
+    # @total or @trusted
+    for f in $(cut -d' ' -f1 "$T/marked" | sort -u); do
+        grep -q '^@legacy;' "src-tl/$f" || continue
+        if ! grep -E '(^|[ )])(priv )?fn [A-Za-z0-9_]+\(' "src-tl/$f" | grep -vqE '@total|@trusted'; then
+            sed -i '/^@legacy;$/d' "src-tl/$f"
+            echo "checked by default: $f"
+        fi
+    done
     all=0
     run
 fi
@@ -87,6 +156,7 @@ awk -v E="$edit" '
 BEGIN { split("+ - * / % << >> index shift-count carry store8 syscall u8-store fuel raw pre", K, " ") }
 $1 == "F" && $2 ~ E { nf++; fn[nf] = $4; ff[nf] = $2; fl[nf] = $3; tr[$2] += $5; un[$2] += $6; ok[nf] = $8; tru[nf] = $9; fs[$2]++; if ($8) fc[$2]++ }
 $1 == "S" && $2 ~ E { ns++; sf[ns] = $2; sl[ns] = $3; sk[ns] = $4 }
+$1 == "I" && $2 ~ E { ni++ }
 END {
     for (i = 1; i <= ns; i++) {
         # owner: the function of that file starting last at or before the site
@@ -98,4 +168,5 @@ END {
     printf "blockers %d by kind:", nb; for (k in kind) printf " %s=%d", k, kind[k]; printf "\n"
     for (j = 1; j <= nf; j++) if (!ok[j] && !tru[j]) { if (blk[j] == 0) nc++; else if (blk[j] <= 2) printf "near %s:%d %s:%s\n", ff[j], fl[j], fn[j], bk[j] }
     printf "unchecked with no unproven site (calls or recursion): %d\n", nc
+    printf "inferred total, not marked: %d\n", ni
 }' "$T/loc" | sort

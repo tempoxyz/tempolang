@@ -224,7 +224,7 @@ fn main() -> u64 {
 
 var cf_txt: [u8; 40] = "config_commitment full checks=";
 
-fn put_str_cf() -> u64 {
+@total fn put_str_cf() -> u64 {
     let i = 0;
     while i < 30 fuel 40 {
         put(cf_txt[i]);

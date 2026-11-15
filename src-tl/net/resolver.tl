@@ -532,7 +532,7 @@ fn rv_body_ok(b: u64, n: u64) -> BodyOk {
 
 // A checked block's finalization length (what rv_fin_split and
 // rv_split_notar hand on).
-fn rv_ncl_ok(ok: BodyOk, ncl: u64) -> u64 {
+@total fn rv_ncl_ok(ok: BodyOk, ncl: u64) -> u64 {
     return ncl;
 }
 
@@ -683,7 +683,7 @@ fn rv_bf_stored(h: u64) -> u64 {
     return 0;
 }
 
-fn rv_bf_busy(now: u64) -> u64 {
+@total fn rv_bf_busy(now: u64) -> u64 {
     if rv_sy_on == 1 {
         return 1;
     }
@@ -1080,7 +1080,7 @@ fn rv_find(d: u64) -> u64 {
     return U64_ALL;
 }
 
-fn rv_nfind(ep: u64, v: u64) -> u64 {
+@total fn rv_nfind(ep: u64, v: u64) -> u64 {
     let e = 0;
     while e < RV_W fuel RV_W {
         if rv_st[e] != 0 && rv_wkind[e] == 2 && rv_wep[e] == ep && rv_wview[e] == v {

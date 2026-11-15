@@ -310,7 +310,7 @@ fn bj_movi(r: u64, imm: u64) -> u64 {
 // ---- kernel pieces ----
 
 // t0..t6 = r8..r14 (names only).
-fn bj_tname() -> u64 {
+@total fn bj_tname() -> u64 {
     let i = 0;
     while i < 7 fuel 7 {
         bj_t[i] = 8 + i;
@@ -1264,7 +1264,7 @@ fn bj_ishift(ext: u64, r: u64, n: u64) -> u64 {
 }
 
 // R^3 mod p (R = 2^384) into bj_iw by 1152 doublings of 1 mod p.
-fn bj_ir3() -> u64 {
+@total fn bj_ir3() -> u64 {
     let i = 0;
     while i < 6 fuel 6 {
         bj_iw[i] = 0;

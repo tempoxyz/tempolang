@@ -1,17 +1,23 @@
 #!/bin/sh
 # The full-state tempolang validator (scripts/node-devnet/build-validator.sh) in one
 # validator slot of a devnet, as scripts/mixnet/tl-validator.sh runs the
-# stub one: builds it (once per commit, into BIN_DIR), decrypts the slot's
+# stub one: builds it (once per commit, into BIN_DIR; validators starting
+# together wait on the first one's build, BIN.lock), decrypts the slot's
 # age-encrypted signing.key, writes the node input (val-input.sh: genesis
-# alloc, then the RPC's finalized blocks) and runs the validator in the
+# alloc, then the RPC's finalized blocks; block 0 from genesis.json alone,
+# with no RPC, when no RPC answers within RPC_WAIT seconds or the chain has
+# finalized nothing yet, so validators start a devnet from genesis without
+# a tempo node) and runs the validator in the
 # foreground on the slot's consensus port with its BLS share (none when
 # the slot has no signing.share: it follows until a reshare deals it one;
 # a signing.key that starts with 0x is a plain key), journaling
 # votes to JOURNAL, the node input on stdin. Blocks finalized after the
 # input come over the resolver.
 # usage: scripts/node-devnet/tl-validator-full.sh <slot dir ip:port> <genesis.json> [journal]
-# env: RPC (a tempo node's HTTP RPC, or a comma-separated list: the first
-#      that answers; default http://127.0.0.1:10005),
+# env: RPC (a tempo node's HTTP RPC, or a comma-separated list: the one
+#      with the highest finalized block; "-" none, the input from genesis;
+#      default http://127.0.0.1:10005), RPC_WAIT (seconds to wait for one
+#      to answer on a first start, default 10),
 #      BIN_DIR (default ~/mixnet/net/bin), BIN (a validator binary already
 #      built from the same tempolang sources; default BIN_DIR/sx_validator_full-<commit>), AGE (default ~/devnet/bin/age),
 #      SECRET (the localnet key passphrase), SECONDS_RUN (default 1000000000),
@@ -64,7 +70,9 @@ AGE=${AGE:-$HOME/devnet/bin/age}; SECRET=${SECRET:-tempo-localnet-signing-key-se
 BIN=${BIN:-$BIN_DIR/sx_validator_full-$(git -C "$R" rev-parse --short HEAD 2> /dev/null || echo local)}
 if [ ! -x "$BIN" ]; then
   mkdir -p "$BIN_DIR"
-  (cd "$R" && nice -n 10 sh scripts/node-devnet/build-validator.sh seed/tlc "$BIN")
+  # one build of BIN: the others wait on its lock and find it built
+  ( flock 9; [ -x "$BIN" ] || (cd "$R" && nice -n 10 sh scripts/node-devnet/build-validator.sh seed/tlc "$BIN") ) 9> "$BIN.lock"
+  [ -x "$BIN" ] || { echo "tl-validator-full: no validator at $BIN" >&2; exit 1; }
 fi
 # a removed validator follows the chain from the RPCs (comma-separated in
 # $1) as the tl follower does (scripts/mixnet/tl-follow.sh, from snapshot
@@ -81,23 +89,31 @@ if head -c 2 "$SLOT/signing.key" | grep -q '^0x'; then
   # a plain key ('tempo consensus generate-signing-key': 0x and 64 hex digits)
   SK=$(tr -d ' \n' < "$SLOT/signing.key" | cut -c3-)
 else
-  (sleep 1; printf '%s\n' "$SECRET") | script -qec "$AGE -d -o $K/k $SLOT/signing.key" /dev/null > /dev/null 2>&1
+  # age reads the passphrase from a terminal and drops what was typed before
+  # it asked (a loaded host, validators starting together): typed after 1,
+  # 2, 4 and 8 s, each try ended 20 s later
+  for t in 1 2 4 8; do
+    (sleep $t; printf '%s\n' "$SECRET") | timeout $((t + 20)) script -qec "$AGE -d -o $K/k $SLOT/signing.key" /dev/null > /dev/null 2>&1 || :
+    [ ! -s "$K/k" ] || break
+  done
   SK=$(od -An -tx1 -v "$K/k" | tr -d ' \n'); rm -f "$K/k"
 fi
 [ ${#SK} = 64 ] || { echo "tl-validator-full: cannot decrypt $SLOT/signing.key" >&2; exit 1; }
 # of the RPCs that answer (a devnet coming up, or a fault that took one of
-# them down), the one with the highest finalized block: a stalled node
-# answers too, and a node input cut at its head leaves the validator more
-# blocks behind than its block slots can backfill; waits up to $1 seconds
+# them down), the one with the highest finalized block (0 when it answers
+# with none finalized yet) in best: a stalled node answers too, and a node
+# input cut at its head leaves the validator more blocks behind than its
+# block slots can backfill; waits up to $1 seconds
 pick() {
   i=0
   while :; do
     best=-1
+    [ "$RPCS" != - ] || return 1
     for u in $(echo "$RPCS" | tr , ' '); do
-      h=$(curl -sf -m 5 -X POST -H "content-type: application/json" --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}' "$u" |
-        sed -n 's/.*"number":"0x\([0-9a-fA-F]*\)".*/\1/p') || h=
-      [ -n "$h" ] || continue
-      h=$(printf '%d' "0x$h")
+      a=$(curl -sf -m 5 -X POST -H "content-type: application/json" --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}' "$u") || a=
+      case $a in *'"result"'*) ;; *) continue ;; esac
+      h=$(echo "$a" | sed -n 's/.*"number":"0x\([0-9a-fA-F]*\)".*/\1/p')
+      h=$(printf '%d' "0x0${h}")
       [ "$h" -gt "$best" ] && { best=$h; RPC=$u; }
     done
     [ "$best" -lt 0 ] || return 0
@@ -116,8 +132,13 @@ if [ -s "$CACHE" ] && [ "$(awk '$1 == "B" { n = $2 } END { print n + 0 }' "$CACH
     timeout 20 sh "$R/scripts/node-devnet/val-input.sh" "$G" "$RPC" > /dev/null || echo "tl-validator-full: cache top-up failed, starting from the cache" >&2
   fi
   cp "$CACHE" "$J.node"
+elif ! pick "${RPC_WAIT:-10}" || [ "$best" -le 0 ]; then
+  # from genesis: no RPC (none named, or none answering), or nothing
+  # finalized yet (a devnet starting); block 0 from genesis.json, the rest
+  # from the peers
+  echo "tl-validator-full: node input from genesis ($([ "$best" = 0 ] && echo "nothing finalized at $RPC" || echo "no RPC at $RPCS"))" >&2
+  sh "$R/scripts/node-devnet/val-input.sh" "$G" - > "$J.node"
 else
-  pick 120 || { echo "tl-validator-full: no RPC at $RPCS" >&2; exit 1; }
   echo "tl-validator-full: node input from $RPC" >&2
   # twice: the second pass adds what was finalized while the first one
   # fetched (minutes on a cold cache), so the validator starts a few blocks
@@ -125,7 +146,7 @@ else
   sh "$R/scripts/node-devnet/val-input.sh" "$G" "$RPC" > /dev/null
   sh "$R/scripts/node-devnet/val-input.sh" "$G" "$RPC" > "$J.node"
 fi
-echo "tl-validator-full: node input $(grep -c '^R' "$J.node") blocks" >&2
+echo "tl-validator-full: node input $(grep -c '^R' "$J.node") blocks$(grep -q '^E' "$J.node" && echo ", block 0 from genesis.json")" >&2
 # keeps the cache near the tip (every REFRESH seconds, default 30) while
 # the validator runs (the launcher, $$, waits on it), so the next restart starts close
 V=$$
@@ -137,6 +158,8 @@ FD=
 MP_DEF=1
 [ "${DEVP2P:-0}" = 1 ] && MP_DEF=2
 MEMPOOL=${MEMPOOL:-$MP_DEF}
+# the feed reads the RPCs' pools: none, the mempool file alone
+[ "$MEMPOOL" != 1 ] || [ "$RPCS" != - ] || MEMPOOL=2
 if [ "$MEMPOOL" = 1 ] || [ "$MEMPOOL" = 2 ]; then
   : > "$J.mempool"
   if [ "$MEMPOOL" = 1 ]; then

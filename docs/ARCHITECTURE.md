@@ -71,6 +71,8 @@ document until it has them.
 | Voter handlers @run: nothing sx_on_* reach allocates per message (@once initializers, first-use and high-water blocks; tlc check0 on the validator build) | 109 run-phase allocation sites to 0; 106 @once functions; checked lines 3,215 to 3,250 (10 node functions @total) | [#329](https://github.com/tempoxyz/tempolang/pull/329) | [d3e1544b](https://github.com/tempoxyz/tempolang/commit/d3e1544b3af2e35b6cd59cbd796497a5ed5d7b48) | Hand: scripts/node-devnet/build-validator.sh with tlc check0 as its compiler, alloc_in_run 0 violations 0 |
 | Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | [6a0157af](https://github.com/tempoxyz/tempolang/commit/6a0157afd2983d883baddcd07fa5ccfb820b94fb) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
 | Node functions @total over the validator build (callee-closed fixpoint, scripts/meter.sh) | node 1,800 of 56,404 function lines checked (3.2%, from 1,515, 2.7%); src-tl 16,164 of 243,645 (6.6%, from 6.5%) | [#353](https://github.com/tempoxyz/tempolang/pull/353) | [54833563](https://github.com/tempoxyz/tempolang/commit/548335638d6c9686aa42594c33e4ccc7bb4883d7) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 alloc_in_run 0 violations 0 |
+| Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
+| autototal over the node builds: @total on every node, store, lib, crypto, drivers and net function tlc check0 proves in all 45 build inputs (scripts/autototal.sh) | src-tl 17,303 of 243,508 function lines checked (7.1%, from 15,879, 6.5%); node 1,885 of 56,404 (3.3%, from 1,515, 2.7%); follower and validator ELFs byte-identical | [#366](https://github.com/tempoxyz/tempolang/pull/366) | (next docs change) | Hand: scripts/meter.sh --check; tests/node/check0/run.sh violations 0 |
 
 Unreferenced (no number here, or no run on record):
 
@@ -615,10 +617,10 @@ Ratchet: checked >= 8.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 19,826 | 8.1% |
+| checked (by default or `@total`) | 21,057 | 8.5% |
 | `@trusted` | 2,195 | 0.9% |
-| legacy, unchecked (`@legacy;` files) | 223,956 | 91.0% |
-| total | 245,977 | |
+| legacy, unchecked (`@legacy;` files) | 223,147 | 90.6% |
+| total | 246,399 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -2156,14 +2158,25 @@ worker processes that answer HTTP requests in parallel, each from a
 copy-on-write image of the follower at its newest block, a read snapshot no
 import touches. A snapshot is published per head: before the follower next
 waits for input after a block it forks the fresh generation first and only
-then retires the live one (a message on each old worker's socket: it
-finishes its request and exits), so a generation is always answering and no
+then retires the live one (a generation word in MAP_SHARED memory: an old
+worker exits at its next event), so a generation is always answering and no
 request waits on the forks or the import. Workers are cloned with
 CLONE_FILES, sharing the follower's file table but not its memory, and take
 connections from one shared epoll set (the listener, and each kept HTTP/1.1
 connection with EPOLLONESHOT), so a ready connection goes to whichever
 worker is idle and none queues behind a busy worker or is handed over when
 a generation retires; a retired worker that wakes with an event re-arms it.
+With a core for every two workers, while another worker idles in the set a
+worker that answered a kept connection holds it for its next request (poll,
+up to 1 ms) instead of re-arming it, so a busy connection stays on one warm worker and core and its
+requests touch no shared epoll state; with more busy connections than
+workers nobody idles and every connection goes through the set. Without the
+hold every request of every worker went through the one set (epoll_wait and
+an EPOLL_CTL_MOD on its lock, mutex and file refcount, plus a poll of the
+worker's socket and getppid) and woke whichever worker slept last on
+another core: on a 48-core box with 16 workers and 8 connections that cost
+953 us worst p99 and 43.7k requests/s against 561 us and 67.5k with the
+hand-over below.
 Before, the follower closed the old generation first and handed every kept
 connection back through itself while it forked, so every client waited for
 all k forks: with a 3 GiB follower (4 forks of about 45 ms each) and 4
@@ -2186,6 +2199,11 @@ receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call
 debug_traceTransaction with callTracer, eth_getProof, eth_sendRawTransaction
 of included txs) driven by `drivers/rpc_bench.tl` (a closed loop of C
 kept-alive connections), p50 / p99 per method, mixed and alone.
+`scripts/node-rpc/workers.sh <rev>...` sweeps the read workers of
+revisions side by side over worker counts K and connections C: a follower
+with BALLAST bytes of touched memory (so forks cost what a big follower's
+do) imports devnet_dev with a block every 200 ms while drivers/rpc_bench.tl
+keeps C connections of head reads busy for N requests.
 
 Encoded answers (`node/rpc_cache.tl`): each stored block's eth_getBlockBy*
 objects (hashes and full), its receipts and its logs are kept as the exact
@@ -4439,8 +4457,20 @@ state-gas reservoir.
   ok_once_call_first (a region that opens with a call, its set after a
   nested block), reject_once_else, reject_once_guard2,
   reject_once_set7 and reject_once_local (an else, a "== 2" guard, a
-  set to 7, a local of the guard's name). CI runs 300 fuzz programs per
-  push, the heavy list 10,000.
+  set to 7, a local of the guard's name). A fourth pass took one mutant
+  per changed line of safety.tl since then (the counter, ring and
+  dispatcher rules: 51 mutants): 38 failed the suite, 3 only the fuzzer
+  and 10 survived. Five tests kill the 5 survivors that change a result:
+  reject_cap_call2 (a room check kept across call2),
+  reject_cap_atom_stale (a bare counter condition, `if n && take() == 1`,
+  kept after the call), ok_cap_join_exact (a branch join of one value),
+  ok_roots_unbounded (an unbounded root counted as finite on the roots
+  line) and reject_range_fn_attr (`@range` beside a function attribute);
+  the other 5 are equivalent (unread return values, an error's token).
+  Main and the open seed-train branches (own-ab, onelang-cap, enum-fork,
+  enum-types on main) each ran 2,000 programs of sound FEAT 0, 1, 2 and
+  6 and caps FEAT 0 and 1: no unsound case, no over-strict one. CI runs
+  300 fuzz programs per push, the heavy list 10,000.
   `fuzz_tlc sound ... FEAT` covers the newer facts: bit 0 puts `@span(z0, K)`
   on h and has f pass pointers, and pointers plus offsets, near K bytes
   (R still checks every access against the allocated regions); bit 1 makes

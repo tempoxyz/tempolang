@@ -3308,7 +3308,7 @@ fn p6_odd_jac(base: u64, ne: u64, z0: u64) -> u64 {
 }
 
 // P6_CP = 2^64 P6_CP.
-fn p6_cp_shift() -> u64 {
+@total fn p6_cp_shift() -> u64 {
     let i = 0;
     while i < 64 fuel 64 {
         p6_dbl(P6_CP, P6_CP);

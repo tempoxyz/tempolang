@@ -916,7 +916,7 @@ fn em_psi(d: u64, s: u64) -> u64 {
 }
 
 // Window bits for nt terms (measured on tests/crypto/bls/bench.sh).
-fn em_win(nt: u64, g: u64) -> u64 {
+@total fn em_win(nt: u64, g: u64) -> u64 {
     let t3 = 16;
     let t4 = 64;
     let t5 = 320;
@@ -1525,7 +1525,7 @@ fn ep_map_g2(inp: u64, n: u64, out: u64) -> u64 {
     return 256;
 }
 
-fn eip2537_k(op: u64, n: u64) -> u64 {
+@total fn eip2537_k(op: u64, n: u64) -> u64 {
     if op == 12 {
         return n / 160;
     }

@@ -782,7 +782,7 @@ var xj_kc_fn: u64;
 var xj_krho: [u8; 51] = "00016228273644065520031043253941451521081802615614";
 var xj_kcsaved: [u8; 5] = "35cde";
 
-fn xj_kb(i: u64) -> u64 {
+@total fn xj_kb(i: u64) -> u64 {
     if i < 4 {
         return i;
     }

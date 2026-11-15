@@ -4,7 +4,9 @@
 # 127.0.0.1:8000 + 100 i; genesis.json.gz with its epoch length set to 40)
 # run the full-state validator (scripts/node-devnet/build-validator.sh)
 # from genesis on loopback, slots 2..6 (slots.txt: slot, ed25519 key, BLS
-# share; test keys), node0.txt.gz the genesis-only node input. The two
+# share; test keys), with the genesis-only node input from genesis.json alone
+# (src-tl/node/genesis.sh with no RPC: block 0 is built by each validator,
+# whose anchored genesis must be node0.txt.gz's block 0, tempo's). The two
 # missing slots leave exactly a quorum (5 of 7), so the chain finalizes only
 # while all five vote and propose, and no tempo node is there to start it.
 # A sixth validator, slot 7 (no genesis player, no share: "-"), joins and
@@ -70,7 +72,9 @@ if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC
 . "$D/lock.sh"
 tlnet_lock
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
-gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
+# block 0 from genesis.json (genesis.sh's E line), not tempo's block 0
+sh src-tl/node/genesis.sh "$OUT/genesis.json" - > "$OUT/node0.txt"
+GH=$(gzip -dc $D/node0.txt.gz | awk '$1 == "B" && $2 == 0 { print substr($3, 3) }')
 GEN="2 3 4 5 6"; ALL="$GEN 7"; SLOTS=$ALL
 while read -r i k s; do
   echo "$k" > "$OUT/key$i"
@@ -103,6 +107,8 @@ for i in $ALL; do start $i; done
 # slot 7 follows as an observer until epoch 2: the genesis players set the pace
 SLOTS=$GEN
 if x=$(reach 8 120); then echo "genesis to 8: ok"; echo "  took ${x}s" >&2; else echo "genesis to 8: FAIL (lowest $(low))"; fail=1; fi
+ng=0; for i in $ALL; do grep -q "^node: anchored genesis $GH\$" "$OUT/o$i" && ng=$((ng + 1)); done
+[ $ng = 6 ] && echo "block 0 built from genesis.json: 6 of 6" || { echo "block 0 built from genesis.json: FAIL ($ng of 6 anchored $GH)"; fail=1; }
 kill $P6; wait $P6 2> /dev/null || :
 SLOTS="2 3 4 5"
 sleep 8; a=$(high); sleep 20; b=$(high)

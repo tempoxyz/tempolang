@@ -153,7 +153,7 @@ fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
 }
 
 // The peer set grew to n keys (the caller appended them to keys).
-fn np_grow(n: u64) -> u64 {
+@total fn np_grow(n: u64) -> u64 {
     if n > np_n && n <= NP_MAX {
         np_n = n;
     }
@@ -363,7 +363,7 @@ fn np_accept() -> u64 {
 }
 
 // The frame size of stage st (each < 128: a one-byte varint).
-fn np_hwant(st: u64) -> u64 {
+@total fn np_hwant(st: u64) -> u64 {
     if st == 1 {
         return NS_SYN;
     }
@@ -703,7 +703,7 @@ var np_tx: u64;
 
 // Allocated by np_init, so the send paths a @run handler reaches never
 // allocate.
-fn np_txbuf() -> u64 {
+@total fn np_txbuf() -> u64 {
     return np_tx;
 }
 
