@@ -758,7 +758,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         enc_init();
         enc_u64(k);
         let kl0 = wp;
-        if po[t] != TX_LEGACY {
+        if TxType(po[t]) != TxType.Legacy {
             enc_byte(po[t]);
         }
         let s0 = wp;
