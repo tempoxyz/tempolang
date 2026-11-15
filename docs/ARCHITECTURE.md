@@ -43,6 +43,7 @@ document until it has them.
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
 | Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,925 of 17,514 lines checked (16.7%, from 14.5% on its base), 593 `@trusted` (3.4%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r5 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -246,7 +247,7 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-2,517 of 17,394 (14.5%) of function lines are checked and 567 are `@trusted`:
+2,925 of 17,514 (16.7%) of function lines are checked and 593 are `@trusted`:
 gas.tl, zone_runtimes.tl, abi.tl and span.tl carry no `@legacy;` marker,
 and the other files check function by function with `@total`. The pattern
 that makes a raw-memory file check is a few tiny `@trusted` accessors whose
