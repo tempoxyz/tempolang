@@ -105,7 +105,7 @@ var dx_ncalls: [u64; 64];
 
 // Bump allocation of zeroed scratch for one call (dx_hp resets per call;
 // loops release with dx_hp = mark).
-@trusted("bump allocation inside dx_heap; halts (exit 93) past DX_HEAP") fn dx_alloc(n: u64) -> u64 {
+@trusted("bump allocation inside dx_heap; halts (exit 93) past DX_HEAP") @span(return, n) fn dx_alloc(n: u64) -> u64 {
     if dx_hp + n + 64 > DX_HEAP {
         exit(93);
     }

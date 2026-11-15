@@ -123,6 +123,7 @@ document until it has them.
 | word.tl's Knuth division checks: `w_divcore_s` (and `w_div1_s` for one-digit divisors) over `@span(s, 1024)` of the w_scr cells, digit arithmetic with wadd/wsub/wmul, counted loops, Knuth's at most two qhat corrections unrolled; `@trusted` only for the one-line `w_divcore` that passes w_scr | src-tl/exec 19,435 -> 19,546 checked function lines (90.4% -> 90.9%), `@trusted` 1,945 -> 1,845; bench instructions vs main: div +0.76%, mulmod -1.40%; tests/evm/word_check.py 3 seeds x 76,319 cases, 0 fail | [#492](https://github.com/tempoxyz/tempolang/pull/492) | [845acd37d](https://github.com/tempoxyz/tempolang/commit/845acd37d604fb0e2e30336447e034da6b8d95cc) | local |
 | Legacy crypto leaves check, third set: secp256k1_ecdh.tl, ctx86.tl, x25519.tl and chacha_jit.tl leave `@legacy` (`@span` on the ECDH and X25519 caller buffers, `@pre` slot bounds on the x2_ field ops, ctx86's reads and counters guarded with halting checks; `@trusted` for ct_ecdh_load_pt (ecdh_mul's optional point, which a span cannot state), ctx86's open/read/close/argv syscalls and its call into tl0c's `@legacy` passes, X25519's six limb kernels (the 2^26 limb bound intervals cannot carry; machine code kept identical) and x25519_base (ctlint takes only bufaddr of a global as public, which carries no span) and chacha_jit's JIT emitters). bls12381_codec.tl stays `@legacy`: every site is a call into the `@legacy` BLS field layer (bls12381_fp, fpmul, jit, tower) | src-tl/crypto 5,726 of 50,082 function lines checked (11.4%, from 5,044 of 49,929, 10.1%), `@trusted` 5,227 -> 5,638 lines; per file checked/trusted lines: secp256k1_ecdh 207/6 (from 204 legacy), ctx86 311/38 (from 235), x25519 167/127 (from 3 checked, 273 legacy), chacha_jit 5/240 (from 5 checked, 228 legacy); lib unchanged (1,427 of 1,551, 92.0%); src-tl 63,628 of 266,768 (23.9%, from 62,946 of 266,615, 23.6%); validator ELF (scripts/node-devnet/build-validator.sh): 5,066 functions identical (every x2_ and cj_ function among them), 3 changed, none hot: ct_ecdh_load_be and ct_ecdh_store_be (+4 bytes each, `a + (28 - 4 k)`), ecdh_mul (+64 bytes, the call to ct_ecdh_load_pt); ctx86's output byte-identical on its planted bugs and the 19 programs of crypto_ctx86.run | PR | merge commit in the next docs row update | Hand: scripts/meter.sh --check; tests/crypto/run.sh; tests/crypto/x25519, chacha20poly1305, ctlint; driver net_rlpx; check0 clean on every test list and build script naming the four files |
 | word.tl's big-endian load checks: `w_from_be_s` over `@span(d, 32, p, n)` with `@pre(n <= 32)` (the 32-, 20- and 16-byte fast paths and the byte loop); `@trusted` only for the one-line `w_from_be` that passes buf + off | src-tl/exec 19,552 -> 19,599 checked function lines (90.9% -> 91.1%), `@trusted` 1,845 -> 1,799; bench instructions vs main: arith, mem, kecc, sload, stack, mul, div within 0.01%; tests/evm/word_check.py 3 seeds x 46,019 cases, 0 fail | [#497](https://github.com/tempoxyz/tempolang/pull/497) | PENDING | local |
+| Return spans and sub-span calls: `@span(return, n)` proven at every return of a checked function (asserted by `@trusted` arena allocators), each callers result a span of its length argument, `arena_alloc(n)` a span of n, and `f(p + i, n - i)` passing the rest of ps span (tlc check0) | follower build: unproven trap sites 17,279 to 16,514, raw sites unproven 3,315 to 3,245, span arguments proven 538 of 2,988 to 626 of 2,861, fully proven functions 2,352 to 2,406, non-root violations 25 to 0; follower ELF built by this seed is byte-identical to main's (3,679,317 B; checker only) | (this PR) | (next docs change) | Hand: tlc check0 over the scripts/node-follow/build.sh input, main seed vs this tlc; GROUP=drivers ONLY=safety 386/386, ONLY=fuzz_tlc 33/33; scripts/meter.sh --check 23.4%; scripts/bootstrap.sh fixed point |
 
 Unreferenced (no number here, or no run on record):
 
@@ -157,7 +158,7 @@ that reports them.
 | Storage | tl-store | crash consistency under a fault model, bounded memory |
 | Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on the source of `ct_` and `ct-entry` functions and a check of the machine code emitted for `ct_` functions |
 | Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time; checks are on by default but 99.9% of function lines are still in `@legacy;` files (see "Checks on by default") |
-| autototal over the node builds after the loop-join fix (#409): @total on 19 more node, store and drivers functions tlc check0 proves in all 54 build inputs; autototal now ignores what @roots(report) lists (78), as build0 does | src-tl checked lines +162 (47,119 to 47,281 at the capture base), 19.6% on this head; follower and validator ELFs byte-identical | [#433](https://github.com/tempoxyz/tempolang/pull/433) | (next docs change) | Hand: scripts/autototal.sh --apply over 54 captured node build inputs; tests/node/check0/run.sh builds=3 fail=0; follower and validator builds cmp main; scripts/meter.sh --check |
+| autototal over the node builds after the loop-join fix (#409): @total on 19 more node, store and drivers functions tlc check0 proves in all 54 build inputs; autototal now ignores what @roots(report) lists (78), as build0 does | src-tl checked lines +162 (47,119 to 47,281 at the capture base), 19.6% on this head; follower and validator ELFs byte-identical | [#433](https://github.com/tempoxyz/tempolang/pull/433) | [f32e7c3d](https://github.com/tempoxyz/tempolang/commit/f32e7c3d417f07183384e25a51630b25b81534a5) | Hand: scripts/autototal.sh --apply over 54 captured node build inputs; tests/node/check0/run.sh builds=3 fail=0; follower and validator builds cmp main; scripts/meter.sh --check |
 
 ### tl-ledger
 
@@ -734,9 +735,29 @@ stay unproven. The remaining node blockers are mostly not memory: of
 24,671 unproven trap sites in the follower, 3,285 are raw accesses; the
 rest are arithmetic on globals with no interval (counters, cursors:
 rs_fifo_push, flt_alloc, imp_hf_at), loop fuel over unbounded lengths and
-calls into legacy callees. Next: global invariants (`@range` on node
-counters), return spans for allocators, sub-span calls `f(p + i, n - i)`
-and spans in place of the 32-byte-cell `@trusted` word primitives.
+calls into legacy callees.
+
+Return spans and sub-span calls. `@span(return, n)` (n a parameter or a
+constant, beside the parameters' spans) says the result has n bytes
+mapped. A checked function proves it at every return (a span of length n
+it holds, an arena block of n bytes, a region of at least n's upper bound;
+a return with no value or falling off the end is unproven), a `@trusted`
+one asserts it, and a `@legacy` one's is ignored. Each call's result is
+then a span whose length is the argument, when that argument is a stable
+local (a parameter never assigned, a let declared once), else a region of
+the argument's lower bound. `arena_alloc(n)` with n stable is such a span
+too. A call `f(x + y, m - y)` to `@span(p, n) fn f(p, n)` passes the
+rest of x's region when x has m bytes (m its span's length or a local
+known at most it, or a constant or upper bound the region covers) and y
+is a local, constant or number: the call evaluated `m - y` without a
+trap, so y <= m and [x + y, x + m) lies inside. The arena
+allocators of lib, net, node and exec (j_alloc, mem_alloc8, nc_alloc,
+rx_alloc, pf_alloc, dx_alloc, tz_alloc, fk_alloc, st_alloc, tns_alloc,
+bz_arena_alloc) carry `@span(return, n)`. `tests/safety/ok_span_ret.tl`
+(exit 42), `reject_span_ret.tl` (a return of an 8-byte span for n) and
+`reject_span_sub.tl` (`p + i` with `n - j`) pin it. Next: global
+invariants (`@range` on node counters) and spans in place of the
+32-byte-cell `@trusted` word primitives.
 
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file

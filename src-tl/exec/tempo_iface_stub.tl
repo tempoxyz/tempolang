@@ -79,7 +79,7 @@ var tns_destroys: u64;    // state_destroy calls
 
 const TNS_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
-@trusted("arena_alloc halts when the arena is full") fn tns_alloc(n: u64) -> u64 {
+@trusted("arena_alloc halts when the arena is full") @span(return, n) fn tns_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

@@ -304,6 +304,18 @@ check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 !1 check0 < tests/safety/reject_avail_down.tl => tests/safety/reject_avail_down.report
 build0 < tests/safety/ok_span_down.tl
 check0 < tests/safety/ok_span_down.tl => tests/safety/ok_span_down.report
+# Return spans (@span(return, n)) and sub-span calls f(p + i, n - i): a
+# return of a shorter region and an offset and length on different locals
+# are 65, and so is a global offset (a call between the arguments can
+# change it).
+!1 build0 < tests/safety/reject_span_ret.tl => tests/safety/reject_span_ret.out
+!1 check0 < tests/safety/reject_span_ret.tl => tests/safety/reject_span_ret.report
+!1 build0 < tests/safety/reject_span_sub.tl => tests/safety/reject_span_sub.out
+!1 check0 < tests/safety/reject_span_sub.tl => tests/safety/reject_span_sub.report
+!1 build0 < tests/safety/reject_span_subglob.tl => tests/safety/reject_span_subglob.out
+!1 check0 < tests/safety/reject_span_subglob.tl => tests/safety/reject_span_subglob.report
+build0 < tests/safety/ok_span_ret.tl
+check0 < tests/safety/ok_span_ret.tl => tests/safety/ok_span_ret.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
 build0 < tests/safety/ok_infer_widen.tl
