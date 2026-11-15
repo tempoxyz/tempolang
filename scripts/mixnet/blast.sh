@@ -32,6 +32,8 @@
 #     scripts/mixnet/ramp.sh reads (LOADER=blast).
 # env: SEED (default 1), CHAIN (default BLAST_GENESIS's chain id, else
 #      1337), MAXFEE (default 20 gwei), GAS (gas limit, default 100000),
+#      GAS0 (an account's first transaction's, default 600000: tempo
+#      charges the new nonce's state as intrinsic gas),
 #      TOKEN (default pathUSD), NONCES (per account, default 30), CONNS
 #      (default 48), TPS (ticks a second, default 4), JOBS (signers in
 #      parallel, default nproc), LOAD_BIN (node_load; default built here
@@ -39,7 +41,7 @@
 #      KEEP_RESP=1 keeps the responses in dir/r
 set -u
 D=$(cd "$(dirname "$0")" && pwd); R=$(cd "$D/../.." && pwd)
-SEED=${SEED:-1}; MAXFEE=${MAXFEE:-20000000000}; GAS=${GAS:-100000}
+SEED=${SEED:-1}; MAXFEE=${MAXFEE:-20000000000}; GAS=${GAS:-100000}; GAS0=${GAS0:-600000}
 TOKEN=${TOKEN:-0x20c0000000000000000000000000000000000000}
 NONCES=${NONCES:-30}; CONNS=${CONNS:-48}; TPS=${TPS:-4}; JOBS=${JOBS:-$(nproc)}
 BD=${BLAST_BIN_DIR:-$HOME/.cache/tl-blast}
@@ -78,7 +80,7 @@ fund)
   KEYS=$T/keys sh "$D/fund.sh" "$L";;
 _shard) # _shard <dir> <shard> <accounts per shard> <first> <tx per tick> <ticks> <chain>
   S=$2/$3; mkdir -p "$S"
-  echo "B $8 $MAXFEE $GAS $SEED $(($5 + $3 * $4)) $4 $NONCES $TOKEN 0" | "$LOAD_BIN" | awk -v r="$6" -v d="$S" -v n="$7" '
+  echo "B $8 $MAXFEE $GAS $SEED $(($5 + $3 * $4)) $4 $NONCES $TOKEN 0 $GAS0" | "$LOAD_BIN" | awk -v r="$6" -v d="$S" -v n="$7" '
     BEGIN { t = 0; nb = int(r); c = 0; k = 0; f = d "/0.json"; printf "[" > f }
     { while (c >= nb) { printf "]" > f; close(f); print t, k > (d "/n"); t++; k = 0; if (t >= n) exit; nb = int((t + 1) * r); f = d "/" t ".json"; printf "[" > f }
       printf "%s{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_sendRawTransaction\",\"params\":[\"%s\"]}", (k ? "," : ""), c, $1 > f; c++; k++ }

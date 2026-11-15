@@ -598,7 +598,7 @@ fn ld_parse() -> u64 {
 
 // Blast mode (scripts/mixnet/blast.sh): stdin is one line
 //
-//   B <chain id> <max fee> <gas> <seed> <first> <accounts> <nonces> <token> <what>
+//   B <chain id> <max fee> <gas> <seed> <first> <accounts> <nonces> <token> <what> [<gas0>]
 //
 // over the accounts first..first+accounts-1, whose keys are keccak256 of
 // the seed and the account index (8 bytes big-endian each) and whose
@@ -608,8 +608,9 @@ fn ld_parse() -> u64 {
 // account's transactions as "0x<signed EIP-2718 bytes>" lines, nonce major
 // (nonce 0 of every account, then nonce 1, ..): EIP-1559 TIP-20 transfers
 // of <token>, 1 + nonce * accounts + account units to the next account,
-// priority fee 0, max fee <max fee>, gas limit <gas>. Read in order at a
-// fixed rate, the file spaces each account's transactions accounts / rate
+// priority fee 0, max fee <max fee>, gas limit <gas> (<gas0>, when given,
+// for nonce 0: an account's first transaction pays for its nonce's new
+// state). Read in order at a fixed rate, the file spaces each account's transactions accounts / rate
 // seconds apart.
 fn ld_blast() -> u64 {
     ld_pos = 1;
@@ -618,6 +619,11 @@ fn ld_blast() -> u64 {
     let nn = ld_num();
     ld_token = ld_hex(20);
     let what = ld_num();
+    let gas = ld_gas;
+    let gas0 = ld_optnum();
+    if gas0 == 0 {
+        gas0 = gas;
+    }
     if na < 2 || ld_chain == 0 {
         ld_die(2);
     }
@@ -665,6 +671,10 @@ fn ld_blast() -> u64 {
     if what == 0 {
         let n = 0;
         while n < nn fuel 100000000 {
+            ld_gas = gas;
+            if n == 0 {
+                ld_gas = gas0;
+            }
             a = 0;
             while a < na fuel 100000000 {
                 ld_key[0] = bk + 32 * a;
