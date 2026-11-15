@@ -308,7 +308,10 @@ fn g_opnd(kind: u64, v: u64) -> u64 {
     return kind * G_2_32 + v;
 }
 
-fn g_local(l: u64) -> u64 {
+@total fn g_local(l: u64) -> u64 {
+    if l >= MAX_ALL_LOCALS {
+        fail(K_LIMIT, 0);
+    }
     return g_opnd(G_FRAME, asm_neg32(32 * (l + 1)));
 }
 
@@ -458,7 +461,11 @@ fn g_mdisp(o: u64, i: u64) -> u64 {
 
 fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
     if o / G_2_32 == G_IMM {
-        let v = limb[(o & ASM_M32) * 4 + i];
+        let s = o & ASM_M32;
+        if s >= U_LIMBS / 4 || i >= 4 {
+            fail(K_LIMIT, 0);
+        }
+        let v = limb[s * 4 + i];
         if reg == G_SCR {
             g_scr(v);
         } else {
@@ -477,7 +484,11 @@ fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
 // immediate.
 fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
     if o / G_2_32 == G_IMM {
-        g_scr(limb[(o & ASM_M32) * 4 + i]);
+        let s = o & ASM_M32;
+        if s >= U_LIMBS / 4 || i >= 4 {
+            fail(K_LIMIT, 0);
+        }
+        g_scr(limb[s * 4 + i]);
         asm_alu(opc, dst, G_SCR);
     } else {
         asm_alu_mem(opc, dst, g_mbase(o, ptr), g_mdisp(o, i));
@@ -485,7 +496,7 @@ fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
     return 0;
 }
 
-fn g_load_res(o: u64) -> u64 {
+@total fn g_load_res(o: u64) -> u64 {
     if o == G_RES {
         return 0;
     }
@@ -502,7 +513,7 @@ fn g_load_res(o: u64) -> u64 {
     return 0;
 }
 
-fn g_store_res(o: u64) -> u64 {
+@total fn g_store_res(o: u64) -> u64 {
     g_rd_op = 0;
     let kind = o / G_2_32;
     let v = o & ASM_M32;
@@ -528,7 +539,7 @@ fn g_store_res(o: u64) -> u64 {
 // chain leaves them. Either operand may be G_RES; the operands keep their
 // source order (the translation validator matches a + b, not b + a), so a
 // G_RES right side goes through r8.
-fn g_chain(add: u64, l: u64, r: u64) -> u64 {
+@total fn g_chain(add: u64, l: u64, r: u64) -> u64 {
     g_rd_op = 0;
     g_prep2(l, r);
     let i = 0;
@@ -576,13 +587,13 @@ fn g_arith(add: u64, l: u64, r: u64) -> u64 {
 }
 
 // Carry set iff a < b (RES = a - b).
-fn g_sub_chain(a: u64, b: u64) -> u64 {
+@total fn g_sub_chain(a: u64, b: u64) -> u64 {
     g_chain(0, a, b);
     return 0;
 }
 
 // Zero flag set iff a == b.
-fn g_eq_chain(a: u64, b: u64) -> u64 {
+@total fn g_eq_chain(a: u64, b: u64) -> u64 {
     g_rd_op = 0;
     g_prep2(a, b);
     let i = 0;
@@ -683,9 +694,10 @@ fn g_div_imm(l: u64, d: u64) -> u64 {
     }
     asm_mov_imm(RCX, d);
     asm_xor_edx_edx();
-    let i = 4;
-    while i > 0 fuel 4 {
-        i = i - 1;
+    let k = 0;
+    while k < 4 fuel 4 {
+        let i = 3 - k;
+        k = k + 1;
         g_limb(RAX, l, i, p);
         asm_div_rcx();
         asm_store(RBP, asm_off32(v, 8 * i), RAX);

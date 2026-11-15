@@ -67,6 +67,9 @@ var elf_data_size: u64;
 
 // x rounded up to a multiple of m.
 fn elf_round(x: u64, m: u64) -> u64 {
+    if x > 281474976710656 || m == 0 || m > 1048576 {
+        rt_fatal(1);
+    }
     return (x + m - 1) / m * m;
 }
 

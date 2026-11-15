@@ -72,7 +72,10 @@ fn u_divmod32(d: u64, a: u64, k: u64) -> u64 {
     return v;
 }
 
-fn n_skip_us(i: u64, e: u64) -> u64 {
+@total fn n_skip_us(i: u64, e: u64) -> u64 {
+    if e > MAX_SRC {
+        rt_fatal(1);
+    }
     while i < e && src[i] == '_' fuel MAX_SRC {
         i = i + 1;
     }
@@ -124,9 +127,13 @@ fn u_parse(d: u64, s: u64, e: u64) -> u64 {
 
 // Print the digits n_digits[0..n] most significant first.
 fn n_put_digits(n: u64) -> u64 {
-    while n > 0 fuel 200 {
-        n = n - 1;
-        put(n_digits[n]);
+    if n > 200 {
+        rt_fatal(1);
+    }
+    let k = 0;
+    while k < n fuel 200 {
+        put(n_digits[n - k - 1]);
+        k = k + 1;
     }
     return 0;
 }
@@ -208,7 +215,10 @@ fn i_minus_one(d: u64) -> u64 {
     return w[a * 8 + 7] >> 63;
 }
 
-fn i_is_zero(a: u64) -> u64 {
+@total fn i_is_zero(a: u64) -> u64 {
+    if a >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let o = a * 8;
     if o >= W_LIMBS - 7 {
         rt_fatal(1);
@@ -216,7 +226,7 @@ fn i_is_zero(a: u64) -> u64 {
     return (w[o] | w[o + 1] | w[o + 2] | w[o + 3] | w[o + 4] | w[o + 5] | w[o + 6] | w[o + 7]) == 0;
 }
 
-fn i_is_pos(a: u64) -> u64 {
+@total fn i_is_pos(a: u64) -> u64 {
     return !i_is_neg(a) && !i_is_zero(a);
 }
 
@@ -372,7 +382,7 @@ fn i_len(a: u64) -> u64 {
 }
 
 // 1 if a fits an i64 (limbs 1..7 sign-extend limb 0).
-fn i_fits64(a: u64) -> u64 {
+@total fn i_fits64(a: u64) -> u64 {
     let fill = 0;
     if a >= W_LIMBS / 8 {
         rt_fatal(1);
@@ -381,7 +391,7 @@ fn i_fits64(a: u64) -> u64 {
         fill = U64_MAX;
     }
     let i = 1;
-    while i < 8 fuel 7 {
+    while i < 8 fuel 8 {
         if w[a * 8 + i] != fill {
             return 0;
         }
@@ -391,7 +401,7 @@ fn i_fits64(a: u64) -> u64 {
 }
 
 // d = a * b for a, b fitting an i64: the product fits 127 bits.
-fn i_mul_small(d: u64, a: u64, b: u64) -> u64 {
+@total fn i_mul_small(d: u64, a: u64, b: u64) -> u64 {
     if a >= W_LIMBS / 8 {
         rt_fatal(1);
     }
@@ -423,7 +433,7 @@ fn i_mul_small(d: u64, a: u64, b: u64) -> u64 {
     w[d * 8] = lo;
     w[d * 8 + 1] = hi;
     let i = 2;
-    while i < 8 fuel 6 {
+    while i < 8 fuel 8 {
         w[d * 8 + i] = fill;
         i = i + 1;
     }
@@ -594,7 +604,7 @@ fn i_div_floor(d: u64, a: u64, k: u64) -> u64 {
 
 // 1 if a fits an i128 (I512::to_i128 is Some); its limbs are then w[a*8],
 // w[a*8+1].
-fn i_fits128(a: u64) -> u64 {
+@total fn i_fits128(a: u64) -> u64 {
     let fill = 0;
     if a >= W_LIMBS / 8 {
         rt_fatal(1);
@@ -603,7 +613,7 @@ fn i_fits128(a: u64) -> u64 {
         fill = U64_MAX;
     }
     let i = 2;
-    while i < 8 fuel 6 {
+    while i < 8 fuel 8 {
         if w[a * 8 + i] != fill {
             return 0;
         }
@@ -613,10 +623,10 @@ fn i_fits128(a: u64) -> u64 {
 }
 
 // I512::abs_u256 into limb-pool slot u: 1 if it fits.
-fn i_abs_u256(u: u64, a: u64) -> u64 {
+@total fn i_abs_u256(u: u64, a: u64) -> u64 {
     i_mag(I_T3, a);
     let i = 4;
-    while i < 8 fuel 4 {
+    while i < 8 fuel 8 {
         if w[I_T3 * 8 + i] != 0 {
             return 0;
         }

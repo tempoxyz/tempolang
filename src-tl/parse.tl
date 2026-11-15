@@ -256,7 +256,7 @@ var op_zone: [u64; MAX_OPS];
 var op_decl: [u64; MAX_OPS];
 var op_bt: [u64; MAX_OPS];
 
-fn init_words() -> u64 {
+@total fn init_words() -> u64 {
     wl[0] = 6;
     wl[1] = 5;
     wl[2] = 3;
@@ -308,6 +308,9 @@ fn init_words() -> u64 {
     let i = 0;
     let o = 0;
     while i < N_WORDS fuel N_WORDS {
+        if o > 512 || wl[i] > 512 {
+            fail(K_LIMIT, 0);
+        }
         wo[i] = o;
         o = o + wl[i];
         i = i + 1;
@@ -339,6 +342,14 @@ var pe_full: u64;
 var pe_msg: u64;
 var pe_t: u64;
 var pe_x: u64;
+
+// tk_line[t], or the limit failure for a token past the table.
+@total fn line_at(t: u64) -> u64 {
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    return tk_line[t];
+}
 
 fn fail_m(kind: u64, line: u64, msg: u64, t: u64, x: u64) -> u64 {
     pe_msg = msg;
@@ -424,11 +435,15 @@ fn expect(tag: u64) -> u64 {
 }
 
 fn expect_word(w: u64) -> u64 {
-    if !is_kw(pos, w) {
-        fail_m(K_SYNTAX, tk_line[pos], 2, pos, w);
+    let p = pos;
+    if p >= MAX_TOKS {
+        fail(K_LIMIT, 0);
     }
-    pos = pos + 1;
-    return pos - 1;
+    if !is_kw(p, w) {
+        fail_m(K_SYNTAX, tk_line[p], 2, p, w);
+    }
+    pos = p + 1;
+    return p;
 }
 
 fn find_state(s: u64, e: u64) -> u64 {
@@ -547,9 +562,9 @@ fn new_name() -> u64 {
     return t;
 }
 
-fn add_expr(kind: u64, a: u64, b: u64, c: u64) -> u64 {
+@total fn add_expr(kind: u64, a: u64, b: u64, c: u64) -> u64 {
     if n_exprs == MAX_EXPRS {
-        fail_m(K_LIMIT, tk_line[pos], 27, pos, 0);
+        fail_m(K_LIMIT, line_at(pos), 27, pos, 0);
     }
     ek[n_exprs] = kind;
     e_a[n_exprs] = a;
@@ -562,8 +577,11 @@ fn add_expr(kind: u64, a: u64, b: u64, c: u64) -> u64 {
 
 // The binary expression kind over l and r (expr and factor), one deeper
 // than the deeper of them.
-fn add_bin(kind: u64, l: u64, r: u64) -> u64 {
+@total fn add_bin(kind: u64, l: u64, r: u64) -> u64 {
     let n = add_expr(kind, l, r, 0);
+    if n >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     if l >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -575,15 +593,15 @@ fn add_bin(kind: u64, l: u64, r: u64) -> u64 {
         dep = e_dep[r];
     }
     if dep >= MAX_EDEPTH {
-        fail_m(K_LIMIT, tk_line[pos], 28, pos, 0);
+        fail_m(K_LIMIT, line_at(pos), 28, pos, 0);
     }
     e_dep[n] = dep + 1;
     return n;
 }
 
-fn add_atom(kind: u64, x: u64, y: u64, z: u64) -> u64 {
+@total fn add_atom(kind: u64, x: u64, y: u64, z: u64) -> u64 {
     if n_atoms == MAX_ATOMS {
-        fail_m(K_LIMIT, tk_line[pos], 29, pos, 0);
+        fail_m(K_LIMIT, line_at(pos), 29, pos, 0);
     }
     ak[n_atoms] = kind;
     a_x[n_atoms] = x;
@@ -608,17 +626,28 @@ fn add_atom(kind: u64, x: u64, y: u64, z: u64) -> u64 {
 
 // str::trim_end over ASCII whitespace: the end of src[s..e] without it.
 fn trim_end(s: u64, e: u64) -> u64 {
-    while e > s fuel MAX_SRC {
-        let c = src[e - 1];
+    if e > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
+    if e <= s {
+        return e;
+    }
+    let n = e - s;
+    let k = 0;
+    while k < n fuel MAX_SRC {
+        let c = src[e - k - 1];
         if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 11 && c != 12 {
             break;
         }
-        e = e - 1;
+        k = k + 1;
     }
-    return e;
+    return e - k;
 }
 
-fn skip_us(i: u64, e: u64) -> u64 {
+@total fn skip_us(i: u64, e: u64) -> u64 {
+    if e > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
     while i < e && src[i] == '_' fuel MAX_SRC {
         i = i + 1;
     }
@@ -988,12 +1017,19 @@ fn resolve_guards() -> u64 {
                 }
                 og_g[n_og] = g;
                 og_a0[n_og] = a0;
+                if n_atoms < a0 {
+                    fail(K_LIMIT, 0);
+                }
                 og_n[n_og] = n_atoms - a0;
                 n_og = n_og + 1;
             }
             g = g + 1;
         }
-        op_ng[o] = n_og - op_g0[o];
+        let g0 = op_g0[o];
+        if n_og < g0 {
+            fail(K_LIMIT, 0);
+        }
+        op_ng[o] = n_og - g0;
         o = o + 1;
     }
     pos = end;
@@ -1158,9 +1194,12 @@ var op_cost: [u64; MAX_OPS];
 var pc_cost: [u8; 8] = "cost";
 
 // 1 if src[s..e] is the word cost (not reserved: a name elsewhere).
-fn src_is_cost(s: u64, e: u64) -> u64 {
-    if e - s != 4 {
+@total fn src_is_cost(s: u64, e: u64) -> u64 {
+    if e < s || e - s != 4 {
         return 0;
+    }
+    if s > MAX_SRC - 4 {
+        fail(K_LIMIT, 0);
     }
     let i = 0;
     while i < 4 fuel 4 {
@@ -1448,9 +1487,9 @@ fn stmt() -> u64 {
 }
 
 // A literal expression 0 or 1.
-fn add_small(v: u64) -> u64 {
+@total fn add_small(v: u64) -> u64 {
     if n_exprs == MAX_EXPRS {
-        fail_m(K_LIMIT, tk_line[pos], 27, pos, 0);
+        fail_m(K_LIMIT, line_at(pos), 27, pos, 0);
     }
     u_set(n_exprs, v, 0, 0, 0);
     return add_expr(0, 0, 0, 0);
@@ -1459,7 +1498,7 @@ fn add_small(v: u64) -> u64 {
 // A literal expression with the value of limb slot d (a constant).
 fn add_lit_slot(d: u64) -> u64 {
     if n_exprs == MAX_EXPRS {
-        fail_m(K_LIMIT, tk_line[pos], 27, pos, 0);
+        fail_m(K_LIMIT, line_at(pos), 27, pos, 0);
     }
     u_copy(n_exprs, d);
     return add_expr(0, 0, 0, 0);
@@ -1638,7 +1677,7 @@ fn key(ty: u64) -> u64 {
 
 // Whether state st's value can key a map key of type ty: an address or
 // bytes32 value of that type, or a numeric (u256, u128) value for u64.
-fn key_fits(st: u64, ty: u64) -> u64 {
+@total fn key_fits(st: u64, ty: u64) -> u64 {
     if ty == 0 {
         if st >= MAX_STATES {
             fail(K_LIMIT, 0);
@@ -1652,6 +1691,9 @@ fn key_fits(st: u64, ty: u64) -> u64 {
         return st_b32[st];
     }
     if ty == 2 {
+        if st >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         return st_opaque(st) == NIL && !st_bool[st];
     }
     return 0;
@@ -1680,6 +1722,9 @@ fn cell_key(t: u64, ty: u64) -> u64 {
     let k1 = NO_KEY;
     if st_kind[st] == 2 {
         k1 = key(st_k1ty[st]);
+    }
+    if kdepth == 0 {
+        fail(K_LIMIT, 0);
     }
     kdepth = kdepth - 1;
     if st_kind[st] == 1 && st_opaque(st) == ty && k0 < 8 {
@@ -1728,7 +1773,14 @@ fn address_param(t: u64) -> u64 {
     if idx == NIL {
         return NIL;
     }
-    if pa_ty[cur_p0 + idx] != 0 {
+    if cur_p0 >= MAX_ALL_PARAMS || idx >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let pi = cur_p0 + idx;
+    if pi >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    if pa_ty[pi] != 0 {
         return NIL;
     }
     return idx;
@@ -1959,7 +2011,13 @@ fn bool_state(t: u64) -> u64 {
         return NIL;
     }
     let st = find_state(s, e);
-    if st == NIL || !st_bool[st] {
+    if st == NIL {
+        return NIL;
+    }
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if !st_bool[st] {
         return NIL;
     }
     return st;
@@ -2018,7 +2076,13 @@ fn scale_operand(t: u64) -> u64 {
         }
         return limb[n_exprs * 4 + 1] == 0 && limb[n_exprs * 4 + 2] == 0 && limb[n_exprs * 4 + 3] == 0;
     }
-    if tk_tag[t] != T_IDENT || tk_tag[t + 1] == T_LBRACKET {
+    if tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    if t + 1 >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    if tk_tag[t + 1] == T_LBRACKET {
         return 0;
     }
     let s = tk_s[t];
@@ -2082,7 +2146,10 @@ fn scale_const() -> u64 {
     if limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0 || limb[d * 4] == 0 {
         fail_m(K_TYPE, tk_line[t], 61, t, 0);
     }
-    pos = pos + 1;
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    pos = t + 1;
     return add_expr(0, 0, 0, 0);
 }
 
@@ -2268,7 +2335,7 @@ fn put_keyref(op: u64, k: u64) -> u64 {
 }
 
 // The state a cell, scalar or node key reads (the outermost), else NIL.
-fn keyref_state(k: u64) -> u64 {
+@total fn keyref_state(k: u64) -> u64 {
     if k == NO_KEY || k < KEY_CELL {
         return NIL;
     }
@@ -2278,7 +2345,11 @@ fn keyref_state(k: u64) -> u64 {
     if k < KEY_NODE {
         return k - KEY_SCALAR;
     }
-    return kn_st[k - KEY_NODE];
+    let i = k - KEY_NODE;
+    if i >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    return kn_st[i];
 }
 
 // --- The canonical dump (tempolang::ast::Program::dump) ---
@@ -2684,9 +2755,16 @@ fn fl_zone_ref() -> u64 {
 // An optional "secret(ZONE)" after a state's or parameter's type: its zone
 // id, else 0 (public).
 fn fl_label() -> u64 {
-    if fl_word(pos, 0) && tk_tag[peek_at(1)] == T_LPAREN {
-        pos = pos + 1;
-        return fl_zone_ref();
+    if fl_word(pos, 0) {
+        let p1 = peek_at(1);
+        let p = pos;
+        if p1 >= MAX_TOKS || p >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
+        if tk_tag[p1] == T_LPAREN {
+            pos = p + 1;
+            return fl_zone_ref();
+        }
     }
     return 0;
 }
