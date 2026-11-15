@@ -1726,6 +1726,67 @@ fn imp_px_clkc() -> u64 {
     return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
 }
 
+// ---- stage timers (TL_STAGES=1, read at imp_init) ---------------------------
+// imp_st_mark(i) adds the time since the previous mark to stage i (us); the
+// follower marks decode, header and body around imp_execute1's own marks
+// (senders, pre-execution, txs, block end, receipts root, state root) and
+// commit and snapshot after, and its summary gives each stage's total in ms
+// (imp_st_summary: st_<stage>_ms=). Off, a mark is one load and a branch.
+const ST_IO = 0;      // between blocks: the Y file read, sender hints, blk line
+const ST_DEC = 1;     // block RLP decode
+const ST_HDR = 2;     // header seal and checks
+const ST_BODY = 3;    // body checks (transactions root)
+const ST_SND = 4;     // sender recovery (or hints)
+const ST_PRE = 5;     // pre-execution, payment lanes, state and trie begin
+const ST_EXEC = 6;    // the txs: execution and receipts
+const ST_END = 7;     // lanes end, exec_block_end
+const ST_RROOT = 8;   // receipts root
+const ST_SROOT = 9;   // state root
+const ST_COMMIT = 10; // state commit, advance, ring
+const ST_SNAP = 11;   // snapshot write (P lines)
+const ST_N = 12;
+var imp_st_on: u64;
+var imp_st_t: u64;
+var imp_st: [u64; 12];
+var imp_st_k: [u8; 16] = "TL_STAGES=";
+var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec st_end st_rroot st_sroot st_commit st_snap";
+
+fn imp_st_mark(i: u64) -> u64 {
+    if imp_st_on == 0 {
+        return 0;
+    }
+    let t = imp_px_clk();
+    if imp_st_t != 0 && i < ST_N {
+        imp_st[i] = imp_st[i] + t - imp_st_t;
+    }
+    imp_st_t = t;
+    return 0;
+}
+
+fn imp_st_summary() -> u64 {
+    if imp_st_on == 0 {
+        return 0;
+    }
+    let s = bufaddr(imp_st_lbl);
+    let i = 0;
+    let q = 0;
+    while i < ST_N fuel 16 {
+        let e = q + 1;
+        while load8(s + e) != ' ' && load8(s + e) != 0 fuel 32 {
+            e = e + 1;
+        }
+        imp_px_put(s + q, e - q);
+        put('_');
+        put('m');
+        put('s');
+        put('=');
+        put_num(imp_st[i] / 1000);
+        q = e;
+        i = i + 1;
+    }
+    return 0;
+}
+
 // The summary's parallel fields (with TL_PAR only): blocks run in parallel,
 // records replayed, txs run on the committer.
 fn imp_px_summary() -> u64 {
@@ -1843,6 +1904,7 @@ fn imp_px_init() -> u64 {
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
     }
+    imp_st_on = imp_px_getenv(b, n, bufaddr(imp_st_k), 10, 0);
     if w > PX_MAXW {
         w = PX_MAXW;
     }
@@ -2508,6 +2570,7 @@ fn imp_execute1(blk: u64) -> u64 {
         }
         k = k + 1;
     }
+    imp_st_mark(ST_SND);
     imp_exec_reached = 1;
     let pe = imp_pre_execution(blk);
     if pe != 0 {
@@ -2578,6 +2641,7 @@ fn imp_execute1(blk: u64) -> u64 {
             return se;
         }
     }
+    imp_st_mark(ST_PRE);
     let seen_sys = 0;
     let kk = 0;                  // the receipt's index (k less the skipped)
     let ran = 0;
@@ -2704,6 +2768,7 @@ fn imp_execute1(blk: u64) -> u64 {
     if lt0 != 0 {
         imp_px_ts = imp_px_ts + imp_px_clkc() - lt0 - (imp_px_tw + imp_px_tm - lw0);
     }
+    imp_st_mark(ST_EXEC);
     let le = imp_lanes_end(hf, seen_sys);
     if le != 0 {
         return le;
@@ -2723,6 +2788,7 @@ fn imp_execute1(blk: u64) -> u64 {
     if imp_px_on == 1 {
         r0 = imp_px_clk();
     }
+    imp_st_mark(ST_END);
     if imp_build == 1 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
@@ -2756,12 +2822,14 @@ fn imp_execute1(blk: u64) -> u64 {
         return 0;
     }
     imp_root_deferred = 0;
+    imp_st_mark(ST_RROOT);
     if state_root(imp_root) != IF_OK {
         return U_STATE_ROOT;
     }
     if r0 != 0 {
         imp_px_troot = imp_px_troot + imp_px_clk() - r0;
     }
+    imp_st_mark(ST_SROOT);
     if mem_eq(imp_root, po[fld(inner, I_STATE_ROOT)], 32) == 0 {
         return E_STATE_ROOT;
     }
