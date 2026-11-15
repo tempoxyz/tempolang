@@ -2513,7 +2513,7 @@ fn zk_dec_scopes(b: u64, h: u64, ex: u64) -> u64 {
         store64(zk_sc + 48 * i + 40, zk_nr);
         let rnext = re + 32 * m;
         let j = 0;
-        while j < m fuel 1048576 {
+        while j < m && zk_nr < ZK_RU_CAP fuel 1048576 {
             let ro = za_len_at(re + 32 * j);
             if ro == ZC_MAX || (za_strict && ro != rnext - re) || ro > za_n - re {
                 return 1;
@@ -2540,7 +2540,7 @@ fn zk_dec_scopes(b: u64, h: u64, ex: u64) -> u64 {
             store64(zk_ru + 24 * rj + 8, k);
             store64(zk_ru + 24 * rj + 16, zk_np);
             let q = 0;
-            while q < k fuel 1048576 {
+            while q < k && zk_np < ZK_RC_CAP fuel 1048576 {
                 if zk_dec_addr(zk_rc_w(zk_np), pe + 32 * q) != 0 {
                     return 1;
                 }

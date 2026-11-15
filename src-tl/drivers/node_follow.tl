@@ -59,11 +59,12 @@
 // learned outcome prints
 //   fin_identity <at block|0 for K> epoch=<e> kind=<new|reshare|full|bad>
 // (reshare: same identity as epoch e - 1; full: a new one).
-// "Y <path> [<offset> <count>]" imports every block of a file of
+// "Y <path> [<offset> <count> [<senders> [<ahead>]]]" imports every block of
+// a file of
 // concatenated block RLPs (the file tempo import takes) as R lines alone
 // would bring them, or count blocks from byte offset (exit 42 when the file
 // cannot be opened, ends inside a block or before count blocks, or holds a
-// non-list). A snapshot written while a Y file imports gives yoff=, the
+// non-list; senders: "Y senders" below). A snapshot written while a Y file imports gives yoff=, the
 // offset of the next block: scripts/node-replay/bench-par.sh runs one
 // follower per chunk of the file, each from the snapshot before it.
 // Snapshots (node/snap.tl, full-state builds): "P <every> <path> [keep]"
@@ -97,7 +98,7 @@ const PEND_BYTES = 536870912;  // their blk lines (pages touched as used)
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok gas_used mgas_per_s_x100 deferred_root state_deferred root_every ";
-var fw2: [u8; 256] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted rpc_oldest trace_oldest trace_blocks trace_bytes trace_code_bytes rpc_blocks rpc_bytes rwp_gens rwp_warm_us rwp_fork_us rwp_fork_max_us ";
+var fw2: [u8; 512] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted rpc_oldest trace_oldest trace_blocks trace_bytes trace_code_bytes rpc_blocks rpc_bytes rwp_gens rwp_warm_us rwp_fork_us rwp_fork_max_us memo_hits memo_puts ";
 
 var n_blocks: u64;
 var n_hash_ok: u64;
@@ -204,7 +205,7 @@ fn pw_len(which: u64) -> u64 {
         return 128;
     }
     if which == 3 {
-        return 256;
+        return 512;
     }
     return 512;
 }
@@ -387,9 +388,15 @@ fn summary() -> u64 {
             kv2(24, rwp_warm_ns / rwp_gens / 1000);
             kv2(25, rwp_fork_ns / rwp_gens / 1000);
             kv2(26, rwp_fork_max / 1000);
+            if rjm_mem != 0 {
+                // answers the workers shared (node/rpc_memo.tl): found, kept
+                kv2(27, rjm_sum(8));
+                kv2(28, rjm_sum(16));
+            }
         }
     }
     imp_px_summary();
+    pax_summary();
     put('\n');
     flush();
     return 0;
@@ -612,6 +619,10 @@ fn line_head(num: u64) -> u64 {
 // prints "deferred_root <num> ok|bad"; a bad one stops snapshots. Returns 1
 // when the state's root is checked (also when nothing was deferred).
 fn root_settle(num: u64) -> u64 {
+    if ta_on == 1 {
+        // the executor's tries are stale (D line): its verifier has the roots
+        return 0;
+    }
     if imp_root_deferred == 0 {
         return 1;
     }
@@ -630,6 +641,29 @@ fn root_settle(num: u64) -> u64 {
         snap_bad = 1;
     }
     return ok;
+}
+
+// "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
+var ta_w: [u8; 48] = "async_root checked= bad= first_bad= ";
+fn ta_say(k: u64, v: u64) -> u64 {
+    let i = 0;
+    let lo = 0;
+    let n = 0;
+    while n < k fuel 48 {
+        if ta_w[i] == '=' {
+            n = n + 1;
+            lo = i + 1;
+        }
+        i = i + 1;
+    }
+    i = lo;
+    while ta_w[i] != '=' fuel 48 {
+        put(ta_w[i]);
+        i = i + 1;
+    }
+    put('=');
+    put_num(v);
+    return 0;
 }
 
 // ---- O: pipelined verification (a replay from the genesis or a snapshot) ----
@@ -847,6 +881,396 @@ fn yf_need(n: u64) -> u64 {
     return 1;
 }
 
+// TL_PARX (exec/par_ahead.tl): the next window's blocks, buffered whole,
+// to the workers before the first of them imports (at most the blocks the
+// Y line has left).
+fn yf_window(cnt: u64, done: u64) -> u64 {
+    let m = pax_max();
+    if cnt != 0 && cnt - done < m {
+        m = cnt - done;
+    }
+    let sl = pax_slots();
+    let p = 0;
+    let i = 0;
+    while i < m && yf_need(p + 1) == 1 fuel 65536 {
+        let b = load8(yf_buf + yf_s + p);
+        let total = 0;
+        if b >= 0xf8 {
+            let ll = b - 0xf7;
+            if yf_need(p + 1 + ll) == 0 {
+                break;
+            }
+            let len = 0;
+            let k = 0;
+            while k < ll fuel 8 {
+                len = (len << 8) | load8(yf_buf + yf_s + p + 1 + k);
+                k = k + 1;
+            }
+            total = 1 + ll + len;
+        } else if b >= 0xc0 {
+            total = 1 + b - 0xc0;
+        } else {
+            break;
+        }
+        if total > RAW_CAP || yf_s + p + total > YF_CAP || yf_need(p + total) == 0 {
+            break;
+        }
+        store64(sl + 16 * i, p);
+        store64(sl + 16 * i + 8, total);
+        p = p + total;
+        i = i + 1;
+    }
+    pax_start(yf_buf + yf_s, i);
+    return 0;
+}
+
+// ---- Y senders: recovered across blocks in forked workers ----
+// "Y <path> <offset> <count> <senders> [<ahead>]": senders > 0 forks that
+// many workers (at most YS_MAXW) before the first block; worker w walks the
+// same file region (mmap) and, for every block k with k mod senders == w,
+// recovers its txs' senders as drivers/node_senders.tl does (recover_sender;
+// per tx a status byte, 0 recovered, and the 20-byte sender) into a shared
+// mapping: a ring of ahead slots (default YS_AHEAD blocks past the one being
+// imported) and a hint region per worker. The import takes block k's hints
+// from its slot as an N line's (import.tl imp_hint: a tx whose status is not
+// 0, or a block a worker could not decode, is recovered here), so every
+// verdict and count is the inline one. After the file:
+//   ysenders workers=<n> blocks=<hinted blocks> txs=<hinted txs>
+//            fallback=<blocks recovered here> wait_ms=<import waiting>
+// Off (inline) under pipelined verification (O lines).
+const YS_MAXW = 16;
+const YS_AHEAD = 4096;
+const YS_HREG = 67108864;   // hint bytes per worker
+var ys_n: u64;              // workers (0: inline)
+var ys_ahead: u64;
+var ys_mem: u64;            // header page, slots, hint regions
+var ys_len: u64;
+var ys_hb: u64;             // first hint region
+var ys_pid: [u64; 16];
+var ys_ppid: u64;
+var ys_ts: u64;             // arena 16: nanosleep
+var ys_st: u64;             // arena 8: wait4 status
+var ys_tmp: u64;            // arena 32: one sender
+var ys_blocks: u64;
+var ys_fall: u64;
+var ys_wait: u64;
+var ys_w: [u8; 64] = "ysenders workers blocks txs fallback wait_ms ";
+
+fn ys_word(k: u64) -> u64 {
+    let i = 0;
+    while k > 0 fuel 64 {
+        if ys_w[i] == ' ' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    while ys_w[i] != ' ' fuel 64 {
+        put(ys_w[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A short wait: yields first, then sleeps 50 us a time.
+fn ys_pause(k: u64) -> u64 {
+    if k < 64 {
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    store64(ys_ts, 0);
+    store64(ys_ts + 8, 50000);
+    syscall6(35, ys_ts, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// The byte length of the block RLP at p with avail bytes after it (header
+// and payload), 0 when it is not a list or does not fit.
+fn ys_blen(p: u64, avail: u64) -> u64 {
+    if avail < 1 {
+        return 0;
+    }
+    let b = load8(p);
+    let total = 0;
+    if b >= 0xf8 {
+        let ll = b - 0xf7;
+        if avail < 1 + ll {
+            return 0;
+        }
+        let len = 0;
+        let k = 0;
+        while k < ll fuel 8 {
+            len = (len << 8) | load8(p + 1 + k);
+            k = k + 1;
+        }
+        if len > RAW_CAP {
+            return 0;
+        }
+        total = 1 + ll + len;
+    } else if b >= 0xc0 {
+        total = 1 + b - 0xc0;
+    } else {
+        return 0;
+    }
+    if total > RAW_CAP || total > avail {
+        return 0;
+    }
+    return total;
+}
+
+// Worker w: from byte off of yf_path, cnt blocks (0: to the end); exits
+// without flushing anything.
+fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);        // PR_SET_PDEATHSIG SIGKILL
+    if syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    if_txquiet = 1;
+    let fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    let size = syscall6(8, fd, 0, 2, 0, 0, 0);
+    if slt(size, 0) == 1 || size <= off {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    // PROT_READ, MAP_PRIVATE
+    let m = syscall6(9, 0, size, 1, 2, fd, 0);
+    if m > 18446744073709547520 {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    let reg = ys_hb + w * YS_HREG;
+    let cons = ys_mem + 64 + w * 64;
+    let p = off;
+    let i = 0;
+    let wp = 0;
+    while (cnt == 0 || i < cnt) && p < size fuel 1099511627776 {
+        let total = ys_blen(m + p, size - p);
+        if total == 0 {
+            break;
+        }
+        if i % ys_n == w {
+            let q = 0;
+            while i >= load64(ys_mem) + ys_ahead fuel 1099511627776 {
+                ys_pause(q);
+                q = q + 1;
+                if q % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
+                    syscall6(231, 0, 0, 0, 0, 0, 0);
+                }
+            }
+            let s = ys_mem + 4096 + (i % ys_ahead) * 32;
+            mem_copy(raw, m + p, total);
+            pn = 1;
+            codec_err = 0;
+            let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + total);
+            let nt = 0;
+            let bad = 1;
+            if e == 0 && rd_end == raw + total {
+                nt = pl[fld(0, B_TXS)];
+                bad = 0;
+            }
+            if nt > IMP_MAX_TX || nt * 21 > YS_HREG {
+                nt = 0;
+                bad = 1;
+            }
+            let len = nt * 21;
+            let at = wp;
+            if nt > 0 {
+                let empty = 0;
+                if load64(cons) == wp {
+                    empty = 1;
+                }
+                if (at % YS_HREG) + len > YS_HREG {
+                    at = at + YS_HREG - at % YS_HREG;
+                }
+                q = 0;
+                while empty == 0 && at + len - load64(cons) > YS_HREG fuel 1099511627776 {
+                    ys_pause(q);
+                    q = q + 1;
+                    if load64(cons) == wp {
+                        empty = 1;
+                    }
+                    if q % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
+                        syscall6(231, 0, 0, 0, 0, 0, 0);
+                    }
+                }
+                let txs = fld(0, B_TXS);
+                let o = reg + at % YS_HREG;
+                let k = 0;
+                while k < nt fuel IMP_MAX_TX {
+                    let h = o + k * 21;
+                    if recover_sender(pv[txs] + k, ys_tmp) == IF_OK {
+                        store8(h, 0);
+                        mem_copy(h + 1, ys_tmp, 20);
+                    } else {
+                        let z = 0;
+                        while z < 21 fuel 21 {
+                            store8(h + z, 0);
+                            z = z + 1;
+                        }
+                        store8(h, 1);
+                    }
+                    k = k + 1;
+                }
+                wp = at + len;
+            }
+            store64(s + 8, at);
+            store64(s + 16, nt);
+            store64(s + 24, bad);
+            store64(s, i + 1);
+        }
+        p = p + total;
+        i = i + 1;
+    }
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Forks the workers over the Y region; ys_n stays 0 when none start.
+fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
+    ys_n = 0;
+    if want == 0 || pipe_every != 0 || pipe_child == 1 {
+        return 0;
+    }
+    if want > YS_MAXW {
+        want = YS_MAXW;
+    }
+    if ahead == 0 {
+        ahead = YS_AHEAD;
+    }
+    if ahead > 1048576 {
+        ahead = 1048576;
+    }
+    if ys_ts == 0 {
+        ys_ts = arena_alloc(16);
+        ys_st = arena_alloc(8);
+        ys_tmp = arena_alloc(64);
+    }
+    let sl = (4096 + ahead * 32 + 4095) / 4096 * 4096;
+    ys_len = sl + want * YS_HREG;
+    // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write
+    let m = syscall6(9, 0, ys_len, 3, 16417, 18446744073709551615, 0);
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    ys_mem = m;
+    ys_hb = m + sl;
+    ys_ahead = ahead;
+    ys_n = want;
+    ys_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    flush();
+    let w = 0;
+    while w < want fuel YS_MAXW {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            ys_child(w, off, cnt);
+        }
+        if slt(pid, 0) == 1 {
+            break;
+        }
+        ys_pid[w] = pid;
+        w = w + 1;
+    }
+    if w < want {
+        // fewer than asked: the ones forked take blocks no one else would
+        ys_n = want;
+        ys_stop();
+        return 0;
+    }
+    return 0;
+}
+
+// Block k's hints into imp_hint (imp_hint_n), from its worker; inline (no
+// hints) when the workers are off or the block's worker is gone.
+fn ys_take(k: u64) -> u64 {
+    if ys_n == 0 {
+        return 0;
+    }
+    let s = ys_mem + 4096 + (k % ys_ahead) * 32;
+    let w = k % ys_n;
+    if load64(s) != k + 1 {
+        let t0 = fol_now_us();
+        let q = 0;
+        while load64(s) != k + 1 fuel 1099511627776 {
+            ys_pause(q);
+            q = q + 1;
+            if q % 1024 == 0 && load64(s) != k + 1 {
+                store64(ys_st, 0);
+                if syscall6(61, ys_pid[w], ys_st, 1, 0, 0, 0) == ys_pid[w] {
+                    ys_pid[w] = 0;
+                    if load64(s) != k + 1 {
+                        ys_wait = ys_wait + fol_now_us() - t0;
+                        ys_stop();
+                        ys_fall = ys_fall + 1;
+                        return 0;
+                    }
+                }
+            }
+        }
+        ys_wait = ys_wait + fol_now_us() - t0;
+    }
+    let at = load64(s + 8);
+    let nt = load64(s + 16);
+    if load64(s + 24) != 0 {
+        ys_fall = ys_fall + 1;
+    }
+    if nt > 0 {
+        mem_copy(imp_hint, ys_hb + w * YS_HREG + at % YS_HREG, nt * 21);
+        imp_hint_n = nt;
+        ys_blocks = ys_blocks + 1;
+        store64(ys_mem + 64 + w * 64, at + nt * 21);
+    }
+    store64(ys_mem, k + 1);
+    return 0;
+}
+
+// Stops and reaps the workers, unmaps the ring.
+fn ys_stop() -> u64 {
+    if ys_n == 0 {
+        return 0;
+    }
+    let w = 0;
+    while w < ys_n fuel YS_MAXW {
+        let pid = ys_pid[w];
+        if pid != 0 {
+            syscall6(62, pid, 9, 0, 0, 0, 0);
+            while syscall6(61, pid, ys_st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            ys_pid[w] = 0;
+        }
+        w = w + 1;
+    }
+    syscall6(11, ys_mem, ys_len, 0, 0, 0, 0);
+    ys_n = 0;
+    return 0;
+}
+
+fn ys_report(n: u64, h0: u64) -> u64 {
+    ys_word(0);
+    put(' ');
+    ys_word(1);
+    put('=');
+    put_num(n);
+    put(' ');
+    ys_word(2);
+    put('=');
+    put_num(ys_blocks);
+    put(' ');
+    ys_word(3);
+    put('=');
+    put_num(imp_hinted - h0);
+    put(' ');
+    ys_word(4);
+    put('=');
+    put_num(ys_fall);
+    put(' ');
+    ys_word(5);
+    put('=');
+    put_num(ys_wait / 1000);
+    put('\n');
+    flush();
+    return 0;
+}
+
 // The Y line: opens the path after the tag and imports each block in turn
 // (do_block, no B line: the number and hash come from the header). 0 at the
 // end of the file; 1 when it cannot be opened, ends inside a block or holds
@@ -868,6 +1292,9 @@ fn yf_import() -> u64 {
     // line's yoff=) and how many blocks to import (0: to the end)
     let off = get_dec();
     let cnt = get_dec();
+    // optional: sender recovery workers and how far ahead they may run
+    let ysw = get_dec();
+    let ysa = get_dec();
     yf_fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
     if slt(yf_fd, 0) == 1 {
         return 1;
@@ -886,13 +1313,25 @@ fn yf_import() -> u64 {
     if pe != 0 && imp_have_parent == 1 && pipe_fork(imp_p_number) == 1 {
         cnt = pe - imp_p_number % pe;
     }
+    pax_init();
+    ys_blocks = 0;
+    ys_fall = 0;
+    ys_wait = 0;
+    let h0 = imp_hinted;
+    ys_start(ysw, ysa, off, cnt);
+    let ysn = ys_n;
+    let bad = 0;
     while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
+        if pax_on() != 0 && pe == 0 && pipe_child == 0 && pax_after() == 1 {
+            yf_window(cnt, done);
+        }
         let b = load8(yf_buf + yf_s);
         let total = 0;
         if b >= 0xf8 {
             let ll = b - 0xf7;
             if yf_need(1 + ll) == 0 {
-                return 1;
+                bad = 1;
+                break;
             }
             let len = 0;
             let k = 0;
@@ -901,16 +1340,19 @@ fn yf_import() -> u64 {
                 k = k + 1;
             }
             if len > RAW_CAP {
-                return 1;
+                bad = 1;
+                break;
             }
             total = 1 + ll + len;
         } else if b >= 0xc0 {
             total = 1 + b - 0xc0;
         } else {
-            return 1;
+            bad = 1;
+            break;
         }
         if total > RAW_CAP || yf_need(total) == 0 {
-            return 1;
+            bad = 1;
+            break;
         }
         mem_copy(raw, yf_buf + yf_s, total);
         yf_s = yf_s + total;
@@ -918,13 +1360,25 @@ fn yf_import() -> u64 {
         prestate_reset();
         have_b = 0;
         let okb = n_all_ok;
+        ys_take(done);
+        pax_before();
         do_block(0, total);
+        imp_hint_n = 0;
         flush();
         done = done + 1;
         if pe != 0 && pipe_child == 0 && n_all_ok == okb + 1 && imp_root_deferred == 0 && imp_p_number % pe == 0 && pipe_fork(imp_p_number) == 1 {
             cnt = done + pe;
         }
     }
+    ys_stop();
+    if ysn > 0 {
+        ys_report(ysn, h0);
+    }
+    if bad == 1 {
+        return 1;
+    }
+    pax_after();
+    pax_stop();
     syscall6(3, yf_fd, 0, 0, 0, 0, 0);
     sn_yoff = 0;
     if pipe_child == 1 || pipe_every != 0 {
@@ -1170,6 +1624,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if e == 0 || e == U_STATE_ROOT {
         state_commit();
         committed = 1;
+        if ta_on == 1 {
+            ta_ship(num, po[fld(inner, I_STATE_ROOT)]);
+        }
     } else if e > 100 && e < 107 {
         e = e;
     } else {
@@ -1502,6 +1959,9 @@ fn main() -> u64 {
             break;
         }
         let tag = get_tag();
+        if tag != 'J' {
+            rjm_tick = rjm_tick + 1;    // node/rpc_memo.tl: every input but J moves the head tag
+        }
         if tag == 'V' {
             // V <fork ordinal> <activation timestamp | n>: the chain spec
             if imp_v_line() != 0 {
@@ -1575,6 +2035,22 @@ fn main() -> u64 {
             imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
         } else if tag == 'O' {
             pipe_line();
+        } else if tag == 'D' {
+            // D [canary]: state roots on a second core (store/trie_async.tl):
+            // a verifier forked here from the state so far checks every
+            // later block's root while this process executes the next ones
+            // with its roots deferred; at EOF "async_root checked=<n>
+            // bad=<m> first_bad=<block>" before the summary, which then
+            // counts the checked blocks as state_ok; exit 44 on a bad root.
+            ta_canary = get_dec();
+            // seal a genesis load and sync the tries, so both copies
+            // start from clean tries
+            prestate_reset();
+            state_root(tmp);
+            flush();
+            if ta_start() == 0 {
+                imp_root_every = 4611686018427387904;
+            }
         } else if tag == 'Q' {
             // Q <summary every> <stop at the first bad block: 0|1> [<root
             // every>]: replay mode, a blk line only for a block that is not
@@ -1710,6 +2186,7 @@ fn main() -> u64 {
             let codeb = get_dec();
             let nwk = get_dec();
             rjc_no = get_dec();
+            rjm_on = 1;
             if nwk <= 64 {
                 rwp_n = nwk;
             }
@@ -1741,6 +2218,22 @@ fn main() -> u64 {
     if pend_n > 0 {
         pend_release(pend_n, 0, b_last, 10);
     }
+    let ta_was = ta_on;
+    if ta_finish() != 0 {
+        snap_bad = 1;
+    }
+    if ta_was == 1 {
+        // wall_ms runs to the last root checked, not the last block run
+        t_last = fol_now_us();
+        ta_say(0, ta_checked);
+        ta_say(1, ta_bad);
+        ta_say(2, ta_first_bad);
+        put('\n');
+        n_state_ok = n_state_ok + ta_checked;
+        n_state_def = n_state_def - ta_checked;
+        // a block whose root was not checked is not all ok
+        n_all_ok = n_all_ok - (ta_shipped - ta_checked);
+    }
     if imp_have_parent == 1 {
         root_settle(imp_p_number);
     }
@@ -1748,6 +2241,10 @@ fn main() -> u64 {
         snap_write(epoch_len);
     }
     summary();
+    if ta_was == 1 && ta_bad != 0 {
+        flush();
+        exit(44);
+    }
     if imp_hinted > 0 {
         // senders taken from N lines instead of recovered here
         w2(14);

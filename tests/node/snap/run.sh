@@ -40,6 +40,13 @@
 #     [split]"): the same states and roots.
 # 10. Pipelined verification ("O <every> <prefix> [jobs]"): verifiers
 #     forked every <every> blocks check every block once.
+# 11. Asynchronous state roots ("D [canary]", store/trie_async.tl): a
+#     verifier forked after the load checks every block's root from the
+#     records each block wrote while the executor runs ahead.
+# 12. Senders recovered across blocks in forked workers ("Y <file> 0 0 2",
+#     and "0 0 3 5": three workers at most 5 blocks ahead): 3841..4260 all
+#     ok with the same summary counts as "Y <file> 0 0 0" and every tx's
+#     sender from a worker (ysenders ... fallback=0).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -184,4 +191,31 @@ printf '' | dd of="$OUT/pbad.rlp" bs=1 seek=$((o / 2 + 31)) conv=notrunc 2> /de
 rm -rf "$OUT/pv"; mkdir -p "$OUT/pv"
 if { mb; echo "O 50 $OUT/pv/v 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/p.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 44 ] && grep -q '^pipe verifiers=10 failed=1 ' "$OUT/p.log" && grep -q '^blk 4260 .* state=bad' "$OUT/pv/v.4250"   && ok 1 "pipelined verification: a flipped root fails its verifier (exit 44)" || ok 0 "pipelined verification: a flipped root (exit $st)"
+# 11. Asynchronous state roots ("D"): 3841..4260 from the load with every
+#     root checked by the verifier (async_root checked=420 bad=0,
+#     state_ok=420, all_ok); the last block's flipped header root
+#     (pbad.rlp above) is first_bad=4260, exit 44; canary 1 flips a bit
+#     of a written record in the message, canary 2 a header root, both
+#     caught (exit 44, all_ok short of 420).
+if { mb; echo "D"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0$' "$OUT/a.log" && allok "$OUT/a.log" 420 \
+  && tail -1 "$OUT/a.log" | grep -q ' state_ok=420 ' \
+  && ok 1 "async roots: 3841..4260 every root checked by the verifier" || ok 0 "async roots ($st)"
+if { mb; echo "D"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260$' "$OUT/a.log" \
+  && ok 1 "async roots: a flipped root is first_bad=4260 (exit 44)" || ok 0 "async roots: a flipped root (exit $st)"
+for c in 1 2; do
+  if { mb; echo "D $c"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 44 ] && grep -q '^async_root checked=[0-9]* bad=1 ' "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
+    && ok 1 "async roots: canary $c caught (exit 44)" || ok 0 "async roots: canary $c NOT caught (exit $st)"
+done
+# 12: sender workers
+sumc() { grep '^summary' "$1" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g'; }
+{ mb; echo "Y $MF 0 0 0"; } | "$OUT/nf" > "$OUT/s0.log"
+for sw in "2" "3 5"; do
+  { mb; echo "Y $MF 0 0 $sw"; } | "$OUT/nf" > "$OUT/s1.log"
+  allok "$OUT/s0.log" 420 && [ -n "$(sumc "$OUT/s0.log")" ] && [ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s1.log")" ] \
+    && grep -q "^ysenders workers=${sw%% *} blocks=420 txs=486 fallback=0 " "$OUT/s1.log" && ! grep -q '^ysenders' "$OUT/s0.log" \
+    && ok 1 "sender workers ($sw): 3841..4260 the inline counts, 486 senders from workers" || ok 0 "sender workers ($sw)"
+done
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }

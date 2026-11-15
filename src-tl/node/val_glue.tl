@@ -433,7 +433,38 @@ fn vg_rpc_anchor() -> u64 {
     return vr_anchor(vt_tip_raw, vt_tip_len);
 }
 
+// TL_TRACE=<n> (1..8) in the environment: trace lines on stdout, off by
+// default (node/mempool.tl mp_tr: sampled transactions; drivers/
+// sx_validator.tl vd_tr: "TB" stage lines, here b (build start), p
+// (proposal sent, a = its transactions), v/w (verify start/end, a = the
+// result), f (finalization seen), c (committed)).
+var vg_tr_k: [u8; 16] = "TL_TRACE=";
+fn vg_tr_init() -> u64 {
+    let cap = 65536;
+    let b = arena_alloc(cap);
+    let n = 0;
+    let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 0 {
+        while n < cap fuel 64 {
+            let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
+            if slt(r, 1) == 1 {
+                break;
+            }
+            n = n + r;
+        }
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+    }
+    let t = imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
+    if t > 8 {
+        t = 8;
+    }
+    mp_tr = t;
+    vd_tr = t;
+    return 0;
+}
+
 fn node_start(gen: u64) -> u64 {
+    vg_tr_init();
     tempo_schemas();
     // the transport's ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl)
     cp_use_jit();
@@ -1038,7 +1069,13 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if vg_st_rebuilt(digest) == 1 {
         vg_n_st_hit = vg_n_st_hit + 1;
     }
+    if vd_tr != 0 {
+        vd_tr_ev('v', sx_hook_view, 0);
+    }
     let r = vt_node_verify(parent, digest);
+    if vd_tr != 0 {
+        vd_tr_ev('w', sx_hook_view, r);
+    }
     vt_ctx_on = 0;
     if r == 1 {
         r = vg_check_boundary(parent, digest);
@@ -1106,6 +1143,9 @@ fn vg_wall() -> u64 {
 }
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if vd_tr != 0 {
+        vd_tr_ev('b', view, 0);
+    }
     vt_extra_n = 0;
     let what = 0;
     mp_poll(sk_now_ms());
@@ -1254,6 +1294,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     put(10);
     flush();
     np_bcast(3, 0, vt_raw[s], vt_len[s]);
+    if vd_tr != 0 {
+        vd_tr_ev('p', view, pr_nsel);
+    }
     rv_store(out, vt_raw[s], vt_len[s]);
     rv_have(out);
     let e = sb_next % VD_NB;
@@ -1270,6 +1313,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 
 fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = vd_fin + 1;
+    if vd_tr != 0 {
+        vd_tr_ev('f', view, 0);
+    }
     mp_poll(sk_now_ms());
     let s = sx_slot(view);
     let mine = 0;
@@ -1280,6 +1326,9 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     // committed before the line is printed, so nothing the commit prints
     // lands inside it
     vg_commit(digest, epoch, view, cert, certlen);
+    if vd_tr != 0 {
+        vd_tr_ev('c', view, 0);
+    }
     put('F');
     put(' ');
     put_num(view);

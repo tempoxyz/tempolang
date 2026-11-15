@@ -46,7 +46,12 @@
 #      default 20 gwei here: load.sh's twice eth_gasPrice falls below the
 #      base fee within a minute at 1,000 tx/s and more, and every validator
 #      then holds the transactions),
-#      MIXNET (default a fresh directory under /tmp), TEMPO_BIN, TL_VAL_BIN
+#      MIXNET (default a fresh directory under /tmp), TEMPO_BIN, TL_VAL_BIN,
+#      TL_TRACE (n > 0: the tl validators and loaders sample 1 in 2^n
+#      transactions; each step adds scripts/mixnet/trace.sh's stage lines
+#      as "trace rate=<offered> kind=.. stage=.. n=.. p50=.. p99=..")
+# With no tempo validator (all tl, TL_HTTP=1) the first tl validator's
+# JSON-RPC takes the load and the reads.
 set -u
 D=$(cd "$(dirname "$0")" && pwd)
 L=${1:?usage: ramp.sh <localnet dir> [rates] [seconds]}; RATES=${2:-50 100 200 400}; SECS=${3:-120}
@@ -63,10 +68,11 @@ RPC=; TLS=; TEMPOS=
 for d in "$MIXNET"/run/*; do
   case $(cat "$d/kind") in
   tempo) [ -n "$RPC" ] || RPC=$(cat "$d/rpc"); TEMPOS="$TEMPOS $(cat "$d/log")";;
-  tl-validator) TLS="$TLS $(cat "$d/log")";;
+  tl-validator) TLS="$TLS $(cat "$d/log")"; [ -n "${TLRPC:-}" ] || [ ! -f "$d/http" ] || TLRPC=$(cat "$d/http");;
   esac
 done
-[ -n "$RPC" ] || { echo "ramp: VALS needs a tempo validator"; exit 1; }
+[ -n "$RPC" ] || RPC=${TLRPC:-}
+[ -n "$RPC" ] || { echo "ramp: VALS needs a tempo validator or TL_HTTP=1"; exit 1; }
 q() { curl -sf -m 10 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[${2:-}]}" "$RPC" | jq -r '.result // empty' 2> /dev/null; }
 fin() { local h; h=$(q eth_getBlockByNumber '"finalized",false' | jq -r '.number // "0x0"' 2> /dev/null); printf '%d' "${h:-0x0}" 2> /dev/null || echo 0; }
 # every tl validator proposing (it fetches the chain's history first)
@@ -168,4 +174,5 @@ EOF
   awk -v tck="$TCK" -v ns="$((c1 - c0))" -v r="$R" -v l="$landed" -v t0="$t0" -v t1="$t1" 'NR == FNR { a[$1 " " $3] = $4; next }
     ($1 " " $3) in a { s = ns / 1e9; c = ($4 - a[$1 " " $3]) / tck; n = l * (t1 - t0) / 1000
       printf "cpu rate=%s %s %s cores=%.3f us_per_tx=%.0f\n", r, $1, $2, c / s, (n > 0 ? c * 1e6 / n : 0) }' "$W/cpu0" "$W/cpu1"
+  [ "${TL_TRACE:-0}" = 0 ] || sh "$D/trace.sh" "$W/blk.d" "$t0" "$t1" $TLS "$W"/load-$R.*/trace 2> /dev/null | sed "s/^trace /trace rate=$R /"
 done

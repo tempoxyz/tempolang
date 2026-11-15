@@ -160,7 +160,9 @@ fn tg_kv_ops(kind: u64) -> u64 {
                 continue;
             }
             ki = tg_nk;
-            tg_nk = tg_nk + 1;
+            if tg_nk < TG_MAXK {
+                tg_nk = tg_nk + 1;
+            }
         } else {
             ki = tg_below(tg_nk);
         }
@@ -215,7 +217,9 @@ fn tg_state() -> u64 {
                 store8(ka + j, tg_byte());
                 j = j + 1;
             }
-            tg_nk = tg_nk + 1;
+            if tg_nk < TG_MAXK {
+                tg_nk = tg_nk + 1;
+            }
         }
         mv_put('A'); mv_put(' ');
         mv_hexout(ka, 20);

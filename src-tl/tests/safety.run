@@ -28,6 +28,8 @@
 !1 check0 < tests/safety/reject_total_div.tl => tests/safety/reject_total_div.report
 !1 build0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.out
 !1 check0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.report
+!1 build0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.out
+!1 check0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.report
 !1 build0 < tests/safety/reject_total_recursive.tl => tests/safety/reject_total_recursive.out
 !1 check0 < tests/safety/reject_total_recursive.tl => tests/safety/reject_total_recursive.report
 !1 build0 < tests/safety/reject_total_underflow.tl => tests/safety/reject_total_underflow.out
@@ -38,6 +40,10 @@ build0 < tests/safety/ok_attr.tl
 check0 < tests/safety/ok_attr.tl => tests/safety/ok_attr.report
 build0 < tests/safety/ok_bound_iterative.tl
 check0 < tests/safety/ok_bound_iterative.tl => tests/safety/ok_bound_iterative.report
+build0 < tests/safety/ok_ne_exact.tl
+check0 < tests/safety/ok_ne_exact.tl => tests/safety/ok_ne_exact.report
+!1 build0 < tests/safety/reject_rel_assigned.tl => tests/safety/reject_rel_assigned.out
+!1 check0 < tests/safety/reject_rel_assigned.tl => tests/safety/reject_rel_assigned.report
 build0 < tests/safety/ok_full.tl
 check0 < tests/safety/ok_full.tl => tests/safety/ok_full.report
 build0 < tests/safety/ok_proposer.tl

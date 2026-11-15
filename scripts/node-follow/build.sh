@@ -12,7 +12,8 @@ S=src-tl
 export FIN=1
 . "$S/node/sources.sh" > /dev/null
 # snapshots (P / U lines) need the full state
-case " $ST " in *"/state_full.tl "*) SNAP=$S/node/snap.tl;; *) SNAP=$S/node/snap_stub.tl;; esac
+# and so do asynchronous state roots (D line)
+case " $ST " in *"/state_full.tl "*) SNAP="$S/node/snap.tl $S/store/trie_async.tl";; *) SNAP="$S/node/snap_stub.tl $S/store/trie_async_stub.tl";; esac
 # the JSON-RPC (node/rpc*.tl; "H <port>" / "J <request>" lines)
 . "$S/node/rpc_files.sh"
 RPC="$RPC_FILES $S/node/rpc_sink_none.tl"
@@ -30,6 +31,6 @@ done
 HOOKS=$NH
 RPC="$RPC $S/node/rpc_trace_state.tl $S/node/rpc_trace.tl $S/node/rpc_trace_struct.tl $S/node/rpc_trace_parity.tl $S/node/rpc_trace_call.tl"
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
-  $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl \
+  $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl $S/exec/par_ahead.tl \
   $S/node/follow.tl $SNAP $RPC ${DRIVER:-$S/drivers/node_follow.tl} -o "$OUTB" > /dev/null
 echo "built $OUTB"

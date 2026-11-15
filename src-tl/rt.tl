@@ -3,7 +3,7 @@
 // files it is given (tlc build0 rt.tl lex.tl ... -o out), so this file is
 // the first of each build.
 
-const MAX_SRC = 4194304;
+const MAX_SRC = 16777216;
 const OUT_CAP = 65536;
 const STEPS = 4194304;
 

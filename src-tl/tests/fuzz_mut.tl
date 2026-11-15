@@ -23,7 +23,7 @@ var mt_bn: u64;
 var mt_ts: [u64; MT_TOKS];
 var mt_te: [u64; MT_TOKS];
 var mt_tk: [u8; MT_TOKS];
-@capacity(MT_TOKS, drop) var mt_nt: u64;
+@capacity(MT_TOKS, drop) var mt_nt: u64;     // full: the rest of the base is not tokenized
 
 // Token kinds.
 const MK_NAME = 0;
@@ -527,7 +527,7 @@ fn mt_run() -> u64 {
 
 const ML_CAP = 4194304;
 var ml_p: [u8; ML_CAP];
-@capacity(ML_CAP, drop) var ml_n: u64;
+@capacity(ML_CAP, drop) var ml_n: u64;      // full: further bytes are dropped
 var ml_txt: [u8; 1024] = "fn f~() -> u64 { return 0; }\n|var v~: u64;\n|struct S~ { a: u64 }\n|let a~ = 0;\n|+1|\n^|var s~: [u8; 65536] = \"|enum E~ { A, }\n|while i < 1 fuel 1 { i = i + 1; }\n|fn main() -> u64 {\nlet i = 0;\nlet a = 0|;\nreturn 0; }\n|fn main() -> u64 { return 0; }\n|@legacy;\n|\";\n|functions than|globals than|structs than|locals in a function than|tokens than|string bytes than|files than|enums than|generated code past|";
 var ml_s: [u64; 32];
 var ml_e: [u64; 32];
