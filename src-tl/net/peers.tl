@@ -817,18 +817,22 @@ fn np_total(fl: u64) -> u64 {
     return ns_vlen + fl;
 }
 
+// pp_mux over the first mlen bytes of the span (mb, mbn).
+@span(mb, mbn) fn np_mux_at(mb: u64, mbn: u64, mlen: u64) -> u64 {
+    if mlen > mbn {
+        rt_fatal(70);
+        return 0;
+    }
+    return pp_mux(mb, mlen);
+}
+
 // pp_mux over the len bytes at b + off (np_msg) inside b's span of bn.
 @span(mb, mbn) fn np_mux(mb: u64, mbn: u64, moff: u64, mlen: u64) -> u64 {
     if moff > mbn {
         rt_fatal(70);
         return 0;
     }
-    let mrest = mbn - moff;
-    if mlen > mrest {
-        rt_fatal(70);
-        return 0;
-    }
-    return pp_mux(mb + moff, mlen);
+    return np_mux_at(mb + moff, mbn - moff, mlen);
 }
 
 // Bytes from member i: 1 when a whole record made a data message (np_*),
