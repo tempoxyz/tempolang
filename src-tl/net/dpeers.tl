@@ -105,6 +105,8 @@ var dw_fd: [u64; DW_MAX];
 var dw_st: [u64; DW_MAX];
 // The slots' RLPx connections: slot i's is the RX_SIZE bytes at
 // dw_cpool + RX_SIZE * i (dw_conn), allocated once with the first slot.
+// DW_MAX * RX_SIZE (16 connections of 2568 bytes)
+const DW_CPOOL = 41088;
 var dw_cpool: u64;
 var dw_ib: [u64; DW_MAX];
 var dw_in: [u64; DW_MAX];
@@ -799,7 +801,7 @@ fn dw_listen(port: u64) -> u64 {
 
 // --- slots ------------------------------------------------------------------
 
-@trusted("dw_cpool is 0 or the DW_MAX * RX_SIZE-byte block dw_slot allocates (its only assignment, once); halts on 0") @span(return, DW_MAX * RX_SIZE) fn dw_cpoolg() -> u64 {
+@trusted("dw_cpool is 0 or the DW_CPOOL-byte block dw_slot allocates (its only assignment, once); halts on 0") @span(return, DW_CPOOL) fn dw_cpoolg() -> u64 {
     if dw_cpool == 0 {
         rt_fatal(70);
         return 0;
@@ -809,7 +811,11 @@ fn dw_listen(port: u64) -> u64 {
 
 // Slot i's connection (halts unless the slot has its buffers).
 @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
-    if i >= DW_MAX || dw_ib[i] == 0 {
+    if i >= DW_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    if dw_ib[i] == 0 {
         rt_fatal(70);
         return 0;
     }
@@ -826,7 +832,7 @@ fn dw_slot(now: u64) -> u64 {
                 dw_ib[i] = rx_alloc(DW_IN);
                 dw_ob[i] = rx_alloc(DW_OUT);
                 if dw_cpool == 0 {
-                    dw_cpool = rx_alloc(DW_MAX * RX_SIZE);
+                    dw_cpool = rx_alloc(DW_CPOOL);
                 }
                 let nc = dw_conn(i);
                 let k = 0;
@@ -1944,7 +1950,8 @@ fn dw_read_status() -> u64 {
             if have < need {
                 break;
             }
-            if rx_open_body(c, dw_in_at(i, dw_add(pos, 32), rx_body_len(fs)), rx_body_len(fs), fs) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
+            let bl = rx_body_len(fs);
+            if rx_open_body(c, dw_in_at(i, dw_add(pos, 32), bl), bl, fs) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
                 return 1;

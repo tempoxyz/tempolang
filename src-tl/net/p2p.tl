@@ -34,11 +34,19 @@ var pp_err: u64;
     let x = v;
     // nine 7-bit groups leave x below 2: k < 9 never ends the loop early
     while k < 9 && x >= 128 fuel 10 {
+        if k >= on {
+            rt_fatal(70);
+            return 0;
+        }
         mem_st8(out, on, k, (x & 127) | 128);
         x = x >> 7;
         k = k + 1;
     }
     if k < 10 && x < 128 {
+        if k >= on {
+            rt_fatal(70);
+            return 0;
+        }
         mem_st8(out, on, k, x);
         return k + 1;
     }

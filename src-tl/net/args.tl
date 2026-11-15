@@ -60,6 +60,11 @@ fn na_dec(v: u64, c: u64) -> u64 {
     let h = n / 2;
     let k = 0;
     while k < h fuel 2048 {
+        if k >= dn {
+            // the argument is longer than dst
+            rt_fatal(70);
+            return 0;
+        }
         let hi = na_nib(na_a[2 * k]) & 255;
         let lo = na_nib(na_a[2 * k + 1]) & 255;
         mem_st8(dst, dn, k, (hi * 16 + lo) & 255);
