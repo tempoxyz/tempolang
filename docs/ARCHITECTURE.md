@@ -3015,7 +3015,7 @@ at most 4,096 queued entries (TL_POOL_ACCOUNT_QUEUED; the front workers hand
 one client's pipelined batches over out of order, so 1,024 refused part of
 rpc_intake's 1,500 a sender). Transactions a peer
 gossiped take at most 75% of each subpool (TL_POOL_GOSSIP_PCT) and never
-evict one sent to the node's own RPC. A subpool at its cap makes room by
+evict one sent to the node's own RPC. While the pending subpool holds TL_GOSSIP_DEEP entries or more (default 32,768; 0 always gossips; node/val_rpc.tl vr_backlog) a transaction that turns pending is not gossiped to the tempolang peers: the validator proposes it itself when it leads, and each peer is spared admitting a copy on its validator thread (at 45,000 tx/s into four validators three of every four admissions were peers' copies); devp2p announcements still go out, and the node: line's gskip counts the skipped ones. A subpool at its cap makes room by
 evicting worse entries before it refuses anything: the queued one its
 oldest entries (gossiped first; queued entries wait behind a nonce gap),
 the pending one only entries of a worse class than the newcomer (gossiped

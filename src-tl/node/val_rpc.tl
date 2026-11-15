@@ -64,6 +64,17 @@ var vr_n_req: u64;           // connections and frames served
 var vr_gin: u64;             // 1 while a gossiped transaction is admitted
 
 var vr_k_rpcw: [u8; 16] = "TL_RPCW=";
+// Gossip under a backlog: with TL_GOSSIP_DEEP=<n> pending entries or more
+// in the pool (default VR_GDEEP; 0: always gossip) a transaction that
+// turns pending is not sent to the tempolang peers (channel 6): this
+// validator proposes it itself when it leads, and every peer is spared
+// the admission of a copy on its validator thread (at 45,000 tx/s into
+// four validators three of every four admissions were peers' copies).
+// devp2p announcements go out either way.
+const VR_GDEEP = 32768;
+var vr_k_gdeep: [u8; 16] = "TL_GOSSIP_DEEP=";
+var vr_gdeep: u64;
+var vr_n_gskip: u64;               // pending transactions not gossiped (backlog)
 fn vr_listen(port: u64) -> u64 {
     mp_enable();
     if rh_listen(port) != 0 {
@@ -71,6 +82,18 @@ fn vr_listen(port: u64) -> u64 {
     }
     vr_on = 1;
     vr_fr_n = rfr_start(imp_env(bufaddr(vr_k_rpcw), 8, 2));
+    vr_gdeep = imp_env(bufaddr(vr_k_gdeep), 15, VR_GDEEP);
+    return 0;
+}
+
+// 1 when the pool's pending subpool is at least TL_GOSSIP_DEEP deep.
+fn vr_backlog() -> u64 {
+    if vr_gdeep == 0 {
+        return 0;
+    }
+    if pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] >= vr_gdeep {
+        return 1;
+    }
     return 0;
 }
 
@@ -257,7 +280,11 @@ fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
     // mempool takes it or not; not when the pool offers it again after a
     // block (rpool_on_block), nor when a peer sent it
     if pl_sink_new == 1 && vr_gin == 0 {
-        node_gossip_tx(p, n);
+        if vr_backlog() == 1 {
+            vr_n_gskip = vr_n_gskip + 1;
+        } else {
+            node_gossip_tx(p, n);
+        }
         dw_announce(p, n, h32);
     }
     if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {
