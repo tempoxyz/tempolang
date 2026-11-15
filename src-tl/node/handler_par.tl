@@ -92,9 +92,9 @@ var px_pn: u64;       // the records whose writes are not noted yet
 }
 
 // 1 when the big-endian a < b
-@total @span(a, 39, b, 39) fn px_lt32(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn px_lt32(a: u64, b: u64) -> u64 {
     let i = 0;
-    while i < 32 fuel 4 {
+    while i < 25 fuel 4 {
         let x = w_bswap(load64(a + i));
         let y = w_bswap(load64(b + i));
         if x != y {
@@ -433,7 +433,7 @@ var px_nfast: u64;     // reads left unchecked by the sharded commit
     return x;
 }
 
-fn px_kemit(out: u64, n: u64, cap: u64, x: u64) -> u64 {
+@span(out, cap * 8) @pre(n <= 4194304) fn px_kemit(out: u64, n: u64, cap: u64, x: u64) -> u64 {
     if n < cap {
         store64(out + 8 * n, x);
     }
