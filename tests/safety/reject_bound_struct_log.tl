@@ -67,3 +67,5 @@ fn main() -> u64 {
     st_slot[1] = 9;
     return rpc_dispatch(2, 2);
 }
+
+@legacy;

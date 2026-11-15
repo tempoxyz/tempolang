@@ -21,3 +21,5 @@ fn main() -> u64 {
     ring_put(2);
     return r_n;
 }
+
+@legacy;

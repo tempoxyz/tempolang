@@ -17,3 +17,5 @@ fn main() -> u64 {
     add_atom(1);
     return n_atoms;
 }
+
+@legacy;

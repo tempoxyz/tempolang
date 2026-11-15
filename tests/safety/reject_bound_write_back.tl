@@ -87,3 +87,5 @@ fn main() -> u64 {
     import_block(3);
     return n_writes;
 }
+
+@legacy;

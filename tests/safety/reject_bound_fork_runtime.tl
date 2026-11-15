@@ -78,3 +78,5 @@ fn main() -> u64 {
     import_block(0);
     return installs;
 }
+
+@legacy;

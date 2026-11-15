@@ -27,3 +27,5 @@ fn main() -> u64 {
     gen_while(7);
     return n_loops;
 }
+
+@legacy;

@@ -27,3 +27,5 @@ fn main() -> u64 {
     }
     return st_jn;
 }
+
+@legacy;

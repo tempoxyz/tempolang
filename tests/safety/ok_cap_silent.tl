@@ -27,3 +27,5 @@ fn main() -> u64 {
     }
     return tc_lost;
 }
+
+@legacy;

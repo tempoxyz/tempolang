@@ -22,3 +22,5 @@ fn main() -> u64 {
     tc_add(3);
     return tc_n;
 }
+
+@legacy;

@@ -43,3 +43,5 @@ fn main() -> u64 {
     n_logs = 3;
     return rpc_dispatch(2, 5);
 }
+
+@legacy;
