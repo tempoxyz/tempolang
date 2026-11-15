@@ -1006,6 +1006,16 @@ fn w_from_be(d: u64, buf: u64, off: u64, n: u64) -> u64 {
     if n == 32 {
         return w_load_be32(d, buf + off);
     }
+    // an address (20 bytes: hd_ent, hd_warm, every storage access) and 16
+    // bytes in three and two big-endian loads, within buf[off..off+n]
+    if n == 20 {
+        let p = buf + off;
+        return w_store4(d, w_bswap(load64(p + 12)), w_bswap(load64(p + 4)), w_bswap(load64(p)) >> 32, 0);
+    }
+    if n == 16 {
+        let p = buf + off;
+        return w_store4(d, w_bswap(load64(p + 8)), w_bswap(load64(p)), 0, 0);
+    }
     let l0 = 0;
     let l1 = 0;
     let l2 = 0;

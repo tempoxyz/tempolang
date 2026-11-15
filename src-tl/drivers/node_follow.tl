@@ -397,6 +397,7 @@ fn summary() -> u64 {
     }
     imp_px_summary();
     pax_summary();
+    imp_st_summary();
     put('\n');
     flush();
     return 0;
@@ -1403,7 +1404,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
+    imp_st_mark(ST_IO);
     let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
+    imp_st_mark(ST_DEC);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
         // + 1 when it does not decode) and the hash the sealed header's, so
@@ -1526,7 +1529,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         n_linked = n_linked + linked;
     }
     let hdr_v = b2v(e != 0);
+    imp_st_mark(ST_HDR);
     e = imp_body(0);
+    imp_st_mark(ST_BODY);
     if first == 0 {
         first = e;
     }
@@ -1634,6 +1639,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     imp_advance(0);
     fol_ring_save();
+    imp_st_mark(ST_COMMIT);
     let t1 = 0;
     let lag = 0;
     if timed {

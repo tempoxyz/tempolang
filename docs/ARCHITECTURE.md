@@ -2122,6 +2122,24 @@ longest nibble prefix it shares with a sorted neighbour, and hashes them
 in keccak256_many batches before building the branches from the cached
 references: the receipts root of block 749 (4,096 transfers) takes 6.5-7.5
 ms of CPU instead of 8-11 ms on the hosted Hand, with the same roots.
+TL_STAGES=1 in the follower's environment adds each stage's total to the
+summary (st_<stage>_ms=, node/import.tl imp_st_mark: io between blocks,
+dec, hdr, body, snd, pre, exec, end, rroot, sroot, commit, snap).
+On a dense stretch (the 750-block tempo v1.18.3 dev chain capture of
+block 749 below: 39,110 txs, 7.19 Ggas, one Y file, a snapshot every 100
+blocks; hosted Hand at load 10-15, nice 15) the 8.5-8.7 s of a serial
+import split into sender recovery 3.4-3.5 s (40%), txs 3.8 s (44%),
+state root 0.6-0.7 s (7%), commit 0.17-0.24 s, transactions root 0.09-0.11
+s, receipts root 0.09-0.14 s, snapshots 0.08 s and decode 0.03-0.06 s;
+with Y senders 2 the senders leave the import and the txs are three
+quarters of it. In the txs w_from_be's byte loop was the largest
+non-crypto self time (7% of all samples): every storage access converts
+its 20-byte address (hd_ent, hd_warm), so 20 and 16 bytes now take three
+and two big-endian loads: 31.11G -> 27.89G user instructions for the
+whole import (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s in three interleaved
+runs, every blk line, summary count and the snapshots byte-identical
+(src-tl/tests/word_from_be.tl checks every length 0..32 at 16 offsets
+against the byte loop).
 scripts/node-replay/bench-later.sh <tlc> [N] runs the comparison on a
 later stretch of mainnet, started from a snapshot instead of the genesis:
 tempo download fetches tempo's snapshot of mainnet at block B (the oldest

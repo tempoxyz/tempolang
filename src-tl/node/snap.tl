@@ -388,6 +388,7 @@ fn sn_full_body(epoch_len: u64) -> u64 {
 }
 
 fn snap_write(epoch_len: u64) -> u64 {
+    imp_st_mark(ST_COMMIT);
     sn_init();
     sf_init();
     let t0 = fol_now_us();
@@ -450,6 +451,7 @@ fn snap_write(epoch_len: u64) -> u64 {
     }
     put('\n');
     flush();
+    imp_st_mark(ST_SNAP);
     return 0;
 }
 
