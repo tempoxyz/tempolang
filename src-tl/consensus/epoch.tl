@@ -231,6 +231,15 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
     return U64_ALL;
 }
 
+// Address of keys k .. k + len / 32 of the set encoding at s.
+@trusted("s is a set encoding (one count byte, then that many 32-byte keys, all mapped) and every caller passes k + len / 32 at most its count") @span(return, len) fn ep_set_kn(s: u64, k: u64, len: u64) -> u64 {
+    if s < EP_AMAX && k < 0x100000000 {
+        return s + 1 + 32 * k;
+    }
+    rt_fatal(70);
+    return U64_ALL;
+}
+
 // Index of the 32-byte key k in the set encoding at s (count n), or U64_ALL.
 @total @span(k, 32) fn ep_set_find(s: u64, n: u64, k: u64) -> u64 {
     if n > EP_MAXSET {
@@ -430,6 +439,15 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return load8(s + i);
 }
 
+// Byte i of the dn bytes at d; halts when i is out of range.
+@total @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
+    if i >= dn {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_ld8(d, dn, i);
+}
+
 // Byte i of the dn bytes at d set to v; halts when i or v is out of range.
 @total @span(d, dn) fn ep_put8(d: u64, dn: u64, i: u64, v: u64) -> u64 {
     if i >= dn || v > 255 {
@@ -500,7 +518,7 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return p;
 }
 
-@total fn ep_put64(a: u64, v: u64) -> u64 {
+@total @span(a, 8) fn ep_put64(a: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         mem_st8(a, 8, i, (v >> (8 * i)) & 255);
@@ -509,7 +527,7 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total fn ep_get64(a: u64) -> u64 {
+@total @span(a, 8) fn ep_get64(a: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
