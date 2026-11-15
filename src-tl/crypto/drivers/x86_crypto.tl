@@ -79,7 +79,7 @@ fn main() -> u64 {
     rng = 12345;
     let n = 0;
     dbuf = arena_alloc(64);
-    while n < 8800 fuel 8800 {
+    while n < 10000 fuel 10000 {
       if n >= 1400 {
         if !asm {
             xj_code = dbuf;
@@ -97,6 +97,9 @@ fn main() -> u64 {
         }
         if n >= 7800 {
             xk = 64 + (n - 7800) % 10;
+        }
+        if n >= 8800 {
+            xk = 74 + (n - 8800) % 12;
         }
         xj_case(xk, asm);
         if !asm {
@@ -339,6 +342,9 @@ fn sval(m: u64, neg: u64) -> u64 {
 }
 
 fn xj_case(k: u64, asm: u64) -> u64 {
+    if k >= 74 {
+        return xjg_case(k, asm);
+    }
     if k >= 64 {
         return xjf_case(k, asm);
     }
@@ -1198,6 +1204,139 @@ fn xjf_case(k: u64, asm: u64) -> u64 {
         return xjz_vpsllq(d, b, ib);
     }
     return xjz_vpaddq_m(d, a, g, disp);
+}
+// ---- crypto/x86_jit.tl forms of the secp256k1 engine's scalar and square
+// root code (12 kinds): vpsraq imm, vporq / vpandq reg, vpaddq / vpsubq /
+// vporq / vpxorq {1to8}, vptestmq {1to8} into k, vmovdqa64 zmm{k},
+// kmovw store, vpternlogq, vmovdqa64 zmm.
+var xjg_names: [u8; 160] = "vpsraq vporq vpandq vpaddq vpsubq vporq vpxorq vptestmq vmovdqa64 kmovw vpternlogq vmovdqa64 ";
+
+fn put_xjg_name(j: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < j fuel 12 {
+        while xjg_names[i] != ' ' fuel 160 {
+            i = i + 1;
+        }
+        i = i + 1;
+        k = k + 1;
+    }
+    while xjg_names[i] != ' ' fuel 160 {
+        put(xjg_names[i]);
+        i = i + 1;
+    }
+    return put(' ');
+}
+
+fn xjg_case(k: u64, asm: u64) -> u64 {
+    let a = next(32);
+    let b = next(32);
+    let d = next(32);
+    let g = next(16);
+    let ib = next(256);
+    let kk = next(8);
+    let dm = next(2147483648);
+    let dneg = next(2);
+    if next(4) == 0 {
+        dm = next(256);
+    }
+    let disp = sval(dm, dneg);
+    let j = k - 74;
+    if j == 0 {
+        ib = ib % 64;
+    }
+    if j == 8 {
+        kk = 1 + kk % 7;
+    }
+    let op = 0xd4;
+    if j == 4 {
+        op = 0xfb;
+    }
+    if j == 5 {
+        op = 0xeb;
+    }
+    if j == 6 {
+        op = 0xef;
+    }
+    if asm {
+        if (j >= 3 && j <= 7) || j == 9 {
+            put_d32();
+        }
+        put_xjg_name(j);
+        if j == 0 {
+            put_imm(ib);
+            cm();
+            put_z(b);
+            cm();
+            return put_z(d);
+        }
+        if j == 1 || j == 2 {
+            put_z(b);
+            cm();
+            put_z(a);
+            cm();
+            return put_z(d);
+        }
+        if j >= 3 && j <= 7 {
+            put_mem(dm, dneg, g);
+            put_bc8();
+            cm();
+            put_z(a);
+            cm();
+            if j == 7 {
+                return put_k(kk);
+            }
+            return put_z(d);
+        }
+        if j == 8 {
+            put_z(b);
+            cm();
+            put_z(d);
+            return put_mk(kk);
+        }
+        if j == 9 {
+            put_k(kk);
+            cm();
+            return put_mem(dm, dneg, g);
+        }
+        if j == 10 {
+            put_imm(ib);
+            cm();
+            put_z(b);
+            cm();
+            put_z(a);
+            cm();
+            return put_z(d);
+        }
+        put_z(b);
+        cm();
+        return put_z(d);
+    }
+    if j == 0 {
+        return xjz_vpsraq(d, b, ib);
+    }
+    if j == 1 {
+        return xjz_vporq(d, a, b);
+    }
+    if j == 2 {
+        return xjz_vpandq(d, a, b);
+    }
+    if j >= 3 && j <= 6 {
+        return xjz_bc(op, d, a, g, disp);
+    }
+    if j == 7 {
+        return xjz_vptestmq(kk, a, g, disp);
+    }
+    if j == 8 {
+        return xjz_movk(d, b, kk);
+    }
+    if j == 9 {
+        return xjk_kmovw_store(g, disp, kk);
+    }
+    if j == 10 {
+        return xjz_vpternlogq(d, a, b, ib);
+    }
+    return xjz_mov(d, b);
 }
 
 @legacy;

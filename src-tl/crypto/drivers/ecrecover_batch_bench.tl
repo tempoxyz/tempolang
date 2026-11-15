@@ -11,8 +11,8 @@
 // and 256, and "batch <size> <best ns> <median ns> ns/recovery" printed in
 // process CPU time; argument 2 "jit" runs on secp256k1_jit.tl's code.
 // Argument 2 "cmp": every stdin line (any count up to the input limit) in
-// batches of 256, 8, 13, 64, ... through ec_recover_batch on the IFMA
-// engine (when the CPU has it) and again with ecb_vec_off, which must
+// batches of 256, 8, 13, 64, 1, 3, 10, 27, ... through ec_recover_batch on
+// the IFMA engine (when the CPU has it) and again with ecb_vec_off, which must
 // agree byte for byte (ok, EIP-2 flag, X || Y); prints "cmp <lines>
 // <mismatches> vec <lanes> fb <lanes handed back>", exit 3 on a mismatch.
 
@@ -200,7 +200,7 @@ fn bb_report(b: u64, n: u64) -> u64 {
 
 var bb_save: [u8; 24576];
 fn bb_size(q: u64) -> u64 {
-    let r = q % 4;
+    let r = q % 8;
     if r == 0 {
         return 256;
     }
@@ -210,7 +210,19 @@ fn bb_size(q: u64) -> u64 {
     if r == 2 {
         return 13;
     }
-    return 64;
+    if r == 3 {
+        return 64;
+    }
+    if r == 4 {
+        return 1;
+    }
+    if r == 5 {
+        return 3;
+    }
+    if r == 6 {
+        return 10;
+    }
+    return 27;
 }
 
 // ec_recover_batch(m) with the engine, then without: mismatches.
