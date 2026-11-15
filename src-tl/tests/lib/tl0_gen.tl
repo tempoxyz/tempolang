@@ -1111,7 +1111,17 @@ fn tg_pstmt(s: u64, d: u64) -> u64 {
             tg_parr(tg_b[s], tg_c[s], tg_e[s]);
         }
         tg_eq();
-        tg_pe(tg_d[s], 0, 0);
+        // "g = g + K;" on a global is a fill counter to tl0c (error 76 when
+        // the function also compares g with a const and g has no
+        // @capacity); in parentheses it is the same store, not a counter
+        let r = tg_d[s];
+        if lk == 1 && tg_k[r] == E_BIN && tg_a[r] == O_ADD && tg_k[tg_b[r]] == E_GLB && tg_a[tg_b[r]] == tg_b[s] && tg_k[tg_c[r]] == E_NUM {
+            tg_c1('(');
+            tg_pe(r, 0, 0);
+            tg_c1(')');
+        } else {
+            tg_pe(r, 0, 0);
+        }
         tg_c1(';');
     } else if k == S_IF {
         tg_pif(s, d);
