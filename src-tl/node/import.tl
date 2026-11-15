@@ -732,6 +732,35 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         if_logs_len = 1;
     }
     let i = 0;
+    if imp_px_rt != 0 {
+        // the worker's bloom and RLP after the cumulative gas (imp_px_bloom)
+        let rt = imp_px_rt;
+        imp_px_rt = 0;
+        imp_px_rb = 0;
+        while i < 256 fuel 32 {
+            store64(imp_bloom + i, load64(imp_bloom + i) | load64(rt + 11 + i));
+            i = i + 8;
+        }
+        enc_init();
+        enc_u64(k);
+        let kl0 = wp;
+        if po[t] != TX_LEGACY {
+            enc_byte(po[t]);
+        }
+        let s0 = wp;
+        enc_u64(if_success);
+        enc_u64(cum);
+        let sc = wp - s0;
+        mem_copy(bufaddr(imp_rsc), wb + s0, sc);
+        wp = s0;
+        enc_hdr(0xc0, sc + load64(rt));
+        enc_copy(bufaddr(imp_rsc), sc);
+        enc_copy(rt + 8, load64(rt));
+        if trie_put(wb, kl0, wb + kl0, wp - kl0) != IF_OK {
+            return U_TRIE;
+        }
+        return 0;
+    }
     if imp_px_rb != 0 {
         mem_copy(imp_rbloom, imp_px_rb, 256);    // the worker's (imp_px_bloom)
         imp_px_rb = 0;
@@ -1671,6 +1700,8 @@ var imp_px_tm: u64;         // TL_PAR_TIME: committer waiting for sharded-commit
 var imp_px_ts: u64;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
 var imp_px_lbl5: [u8; 48] = " par_mark_us= par_ser_us= par_rcpt_us=";
 var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
+var imp_px_rt: u64;         // and its RLP after the cumulative gas (0: encode it)
+var imp_rsc: [u8; 32];      // imp_receipt_put: the status and cumulative gas
 var imp_px_rb: u64;         // the committer's next receipt: its bloom from the worker (0: compute it)
 
 fn imp_px_clk() -> u64 {
@@ -1967,11 +1998,36 @@ fn imp_px_bloom(h: u64, rec: u64, len: u64, room: u64) -> u64 {
         return 0;
     }
     store8(h + 54, 1);
-    let x = exec_par_index(rec, b + 256, room - 256);
-    if x != 0 {
-        store8(h + 55, 1);       // its fast-commit index after the bloom
+    // the receipt's RLP after its status and cumulative gas (the bloom as a
+    // string, then the log list), 8-byte length first, so the committer
+    // writes only those two (imp_receipt_put)
+    let used = 256;
+    let tl = 260;
+    if ll != 0 {
+        tl = 259 + ll;
     }
-    return 256 + x;
+    let f = 0;
+    if room >= used + 8 + tl + 8 {
+        let q = b + used;
+        store64(q, tl);
+        store8(q + 8, 0xb9);
+        store8(q + 9, 1);
+        store8(q + 10, 0);
+        mem_copy(q + 11, b, 256);
+        if ll == 0 {
+            store8(q + 267, 0xc0);
+        } else {
+            mem_copy(q + 267, rec + lo + 8, ll);
+        }
+        used = used + 8 + (tl + 7) / 8 * 8;
+        f = 2;
+    }
+    let x = exec_par_index(rec, b + used, room - used);
+    if x != 0 {
+        f = f | 1;               // its fast-commit index after them
+    }
+    store8(h + 55, f);
+    return used + x;
 }
 
 // Worker w waits until every worker set its word at km + off to ep.
@@ -2348,8 +2404,12 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if imp_px_on == 1 && full == 0 && imp_px_aff == 1 && load8(h + 53) == 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 {
             exec_par_fast(1);            // sharded commit: no other worker wrote its reads
-            if load8(h + 55) == 1 {
-                exec_par_fidx(imp_px_mem + load64(h + 8) + load64(h + 16) + 256);
+            if (load8(h + 55) & 1) == 1 {
+                let fx = imp_px_mem + load64(h + 8) + load64(h + 16) + 256;
+                if (load8(h + 55) & 2) != 0 {
+                    fx = fx + 8 + (load64(fx) + 7) / 8 * 8;
+                }
+                exec_par_fidx(fx);
             }
             imp_px_nfast = imp_px_nfast + 1;
         }
@@ -2361,6 +2421,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_rep = imp_px_rep + 1;
             if load8(h + 54) == 1 {
                 imp_px_rb = imp_px_mem + load64(h + 8) + load64(h + 16);
+                if (load8(h + 55) & 2) != 0 {
+                    imp_px_rt = imp_px_rb + 256;
+                }
             }
             return IF_OK;
         }
