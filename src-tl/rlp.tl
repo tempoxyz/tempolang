@@ -18,7 +18,10 @@
 //
 // Encoders (rlp_put_*) write at an arena address and return the number of
 // bytes written: rlp_put_hdr, rlp_put_bytes, rlp_put_uint_be, rlp_put_u64,
-// with helpers rlp_copy, rlp_be_len, rlp_wr_be, rlp_put_hdr_len. The node's
+// with helpers rlp_copy, rlp_be_len, rlp_wr_be, rlp_put_hdr_len; they are
+// @trusted, for callers without a span. Checked callers use the span writers
+// rlp_put_*_s(buf, cap, off, ...), which write the same bytes and halt with
+// 70 past cap (see "checked encoders over spans"). The node's
 // stream encoder (enc_*, with fault injection) stays in src-tl/node/rlp.tl.
 
 const RLP_E_SHORT = 1;      // input too short

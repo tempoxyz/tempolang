@@ -195,11 +195,11 @@ var bt_depsig: [u8; 32];    // the deposit event's topic
 const BT_HB = 16;
 const BT_RCB = 288;         // a receipt's prefix: type, header, status, gas, bloom (279)
 const BT_HENC = 4096;       // 16 bytes for the header, then a header record's fields
-var bt_hb: [u8; BT_HB];     // a list header
-var bt_cb: [u8; BT_HB];     // the EIP-155 suffix (chain id, 0, 0)
-var bt_kb: [u8; BT_HB];     // a trie key (the tx index)
-var bt_rcb: [u8; BT_RCB];
-var bt_henc: [u8; BT_HENC];
+var bt_hb: [u8; 16];        // a list header
+var bt_cb: [u8; 16];        // the EIP-155 suffix (chain id, 0, 0)
+var bt_kb: [u8; 16];        // a trie key (the tx index)
+var bt_rcb: [u8; 288];
+var bt_henc: [u8; 4096];
 var bt_why: u64;            // argv[1] = why
 
 fn bt_names_init() -> u64 {
@@ -796,10 +796,9 @@ fn bt_recover(n: u64, y: u64) -> u64 {
 // Writes the header of a list of len payload bytes at dst (an mmap'd buffer:
 // it is built in bt_hb and copied, as rlp_copy copies payloads); its length.
 fn bt_put_lhdr(dst: u64, len: u64) -> u64 {
-    let hb = bufaddr(bt_hb);
-    let h = rlp_put_hdr_s(hb, BT_HB, 0, 0xc0, len);
+    let h = rlp_put_hdr_s(bt_hb, BT_HB, 0, 0xc0, len);
     if h > 9 { rt_fatal(99); return 0; }
-    rlp_copy(dst, hb, h);
+    rlp_copy(dst, bt_hb, h);
     return h;
 }
 
@@ -864,17 +863,16 @@ fn bt_tx_legacy(p: u64, lim: u64) -> u64 {
             return BE_TXCHAIN;
         }
         y = (v - 35) % 2;
-        let cb = bufaddr(bt_cb);
-        let cl = rlp_put_u64_s(cb, BT_HB, 0, bt_chainid);
+        let cl = rlp_put_u64_s(bt_cb, BT_HB, 0, bt_chainid);
         if cl > 9 { rt_fatal(99); return 0; }
-        span_st8(cb, 16, cl, 0x80);
+        span_st8(bt_cb, 16, cl, 0x80);
         let c1 = cl + 1;
-        span_st8(cb, 16, c1, 0x80);
+        span_st8(bt_cb, 16, c1, 0x80);
         cl = cl + 2;
         let h = bt_put_lhdr(bt_sbuf, body + cl);
         if h > 9 { rt_fatal(99); return 0; }
         rlp_copy(bt_sbuf + h, p, body);
-        rlp_copy(bt_sbuf + h + body, cb, cl);
+        rlp_copy(bt_sbuf + h + body, bt_cb, cl);
         n = h + body + cl;
     }
     return bt_recover(n, y);
@@ -1021,7 +1019,7 @@ fn bt_bloom_add(bl: u64, src: u64, n: u64) -> u64 {
             bt_bloom_add(bt_tbloom, lg_topic(k, t), 32);
             t = t + 1;
         }
-        if fork >= BF_PRAGUE && bt_eq(lg_addr(k), bufaddr(bt_depaddr), 20) && nt > 0 && bt_eq(lg_topic(k, 0), bufaddr(bt_depsig), 32) {
+        if fork >= BF_PRAGUE && bt_eq(lg_addr(k), bt_depaddr, 20) && nt > 0 && bt_eq(lg_topic(k, 0), bt_depsig, 32) {
             let ld = lg_data(k);
             if ld >= BT_TOP { rt_fatal(99); return 0; }
             if bt_deposit(ld, lg_dlen(k)) != 0 {
@@ -1054,29 +1052,28 @@ fn bt_bloom_add(bl: u64, src: u64, n: u64) -> u64 {
     let room = BT_RBUF - rt;
     let ty = bt_txty;
     if ty > 255 { rt_fatal(99); return 0; }
-    let sb = bufaddr(bt_rcb);
     let p = 0;
     if ty != 0 {
-        span_st8(sb, BT_RCB, 0, ty);
+        span_st8(bt_rcb, BT_RCB, 0, ty);
         p = 1;
     }
-    let hh = rlp_put_hdr_s(sb, BT_RCB, p, 0xc0, pay);
+    let hh = rlp_put_hdr_s(bt_rcb, BT_RCB, p, 0xc0, pay);
     if hh > 9 { rt_fatal(99); return 0; }
     p = p + hh;
     if ok {
-        span_st8(sb, BT_RCB, p, 1);
+        span_st8(bt_rcb, BT_RCB, p, 1);
     } else {
-        span_st8(sb, BT_RCB, p, 0x80);
+        span_st8(bt_rcb, BT_RCB, p, 0x80);
     }
     p = p + 1;
-    let cl = rlp_put_u64_s(sb, BT_RCB, p, cum);
+    let cl = rlp_put_u64_s(bt_rcb, BT_RCB, p, cum);
     if cl > 9 { rt_fatal(99); return 0; }
     p = p + cl;
-    let bb = rlp_put_bytes_s(sb, BT_RCB, p, bt_tbloom, 256);
+    let bb = rlp_put_bytes_s(bt_rcb, BT_RCB, p, bt_tbloom, 256);
     if bb > 259 { rt_fatal(99); return 0; }
     p = p + bb;
     if p > room { rt_fatal(70); return 0; }
-    rlp_copy(o, sb, p);
+    rlp_copy(o, bt_rcb, p);
     let lc = rlp_copy(o + p, lb, ll);
     if lc > ll { rt_fatal(99); return 0; }
     p = p + lc;
@@ -1211,10 +1208,9 @@ fn bt_withdrawals() -> u64 {
         }
         sx_touch_j(s);
         sx_tx_end();
-        let kb = bufaddr(bt_kb);
-        let kl = rlp_put_u64_s(kb, BT_HB, 0, i);
+        let kl = rlp_put_u64_s(bt_kb, BT_HB, 0, i);
         if ie < q { rt_fatal(99); return 0; }
-        bz_mpt_put(kb, kl, q, ie - q);
+        bz_mpt_put(bt_kb, kl, q, ie - q);
         q = ie;
         i = i + 1;
     }
@@ -1570,13 +1566,12 @@ fn bt_import(p: u64, n: u64) -> u64 {
     }
     // roots
     m = bz_mpt_mark();
-    let kb = bufaddr(bt_kb);
     let ntx = bt_ntx;
     if ntx > BT_MAXTX { rt_fatal(99); return 1; }
     let k = 0;
     while k < ntx fuel BT_MAXTX {
-        let kl = rlp_put_u64_s(kb, BT_HB, 0, k);
-        bz_mpt_put(kb, kl, span_ld64(bt_toff, BT_MAXTX, k), span_ld64(bt_tlen, BT_MAXTX, k));
+        let kl = rlp_put_u64_s(bt_kb, BT_HB, 0, k);
+        bz_mpt_put(bt_kb, kl, span_ld64(bt_toff, BT_MAXTX, k), span_ld64(bt_tlen, BT_MAXTX, k));
         k = k + 1;
     }
     bt_root(m, out);
@@ -1586,8 +1581,8 @@ fn bt_import(p: u64, n: u64) -> u64 {
     m = bz_mpt_mark();
     k = 0;
     while k < ntx fuel BT_MAXTX {
-        let kl = rlp_put_u64_s(kb, BT_HB, 0, k);
-        bz_mpt_put(kb, kl, span_ld64(bt_roff, BT_MAXTX, k), span_ld64(bt_rlen, BT_MAXTX, k));
+        let kl = rlp_put_u64_s(bt_kb, BT_HB, 0, k);
+        bz_mpt_put(bt_kb, kl, span_ld64(bt_roff, BT_MAXTX, k), span_ld64(bt_rlen, BT_MAXTX, k));
         k = k + 1;
     }
     bt_root(m, out);
@@ -1864,16 +1859,14 @@ fn bt_main() -> u64 {
     if a_accl >= BT_TOP { rt_fatal(99); return 0; }
     bt_accl = a_accl;
     // 0x00000000219ab540356cBB839Cbe05303d7705Fa (mainnet deposit contract)
-    let da = bufaddr(bt_depaddr);
-    rlp_wr_be_s(da, 32, 0, 0, 4);
-    rlp_wr_be_s(da, 32, 4, 0x219AB540356CBB83, 8);
-    rlp_wr_be_s(da, 32, 12, 0x9CBE05303D7705FA, 8);
+    rlp_wr_be_s(bt_depaddr, 32, 0, 0, 4);
+    rlp_wr_be_s(bt_depaddr, 32, 4, 0x219AB540356CBB83, 8);
+    rlp_wr_be_s(bt_depaddr, 32, 12, 0x9CBE05303D7705FA, 8);
     // keccak("DepositEvent(bytes,bytes,bytes,bytes,bytes)")
-    let ds = bufaddr(bt_depsig);
-    rlp_wr_be_s(ds, 32, 0, 0x649BBC62D0E31342, 8);
-    rlp_wr_be_s(ds, 32, 8, 0xAFEA4E5CD82D4049, 8);
-    rlp_wr_be_s(ds, 32, 16, 0xE7E1EE912FC0889A, 8);
-    rlp_wr_be_s(ds, 32, 24, 0xA790803BE39038C5, 8);
+    rlp_wr_be_s(bt_depsig, 32, 0, 0x649BBC62D0E31342, 8);
+    rlp_wr_be_s(bt_depsig, 32, 8, 0xAFEA4E5CD82D4049, 8);
+    rlp_wr_be_s(bt_depsig, 32, 16, 0xE7E1EE912FC0889A, 8);
+    rlp_wr_be_s(bt_depsig, 32, 24, 0xA790803BE39038C5, 8);
     ev_bh = bt_ring;
     let a_mbuf = rt_mmap(67108864);
     if a_mbuf >= BT_TOP { rt_fatal(99); return 0; }
@@ -1972,42 +1965,41 @@ var bt_mtot: u64;
 // The fields go to bt_henc + 16, the header right before them, and the item
 // is copied to out.
 @pre(nf <= 32) fn bt_hencode(h: u64, nf: u64, out: u64) -> u64 {
-    let b = bufaddr(bt_henc);
     let p = 16;
     let i = 0;
     let t = bt_b + 1536;
     while i < nf fuel 32 {
         let ho = bt_hash_off(i);
         if ho < H_SIZE {
-            p = wadd(p, rlp_put_bytes_s(b, BT_HENC, p, h + ho, 32));
+            p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, h + ho, 32));
         } else if i == 2 {
-            p = wadd(p, rlp_put_bytes_s(b, BT_HENC, p, h + H_COINBASE, 20));
+            p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, h + H_COINBASE, 20));
         } else if i == 6 {
-            p = wadd(p, rlp_put_bytes_s(b, BT_HENC, p, h + H_BLOOM, 256));
+            p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, h + H_BLOOM, 256));
         } else if i == 7 {
             w_to_be(t, 0, h + H_DIFF);
-            p = wadd(p, rlp_put_uint_be_s(b, BT_HENC, p, t, 32));
+            p = wadd(p, rlp_put_uint_be_s(bt_henc, BT_HENC, p, t, 32));
         } else if i == 15 {
             w_to_be(t, 0, h + H_BASEFEE);
-            p = wadd(p, rlp_put_uint_be_s(b, BT_HENC, p, t, 32));
+            p = wadd(p, rlp_put_uint_be_s(bt_henc, BT_HENC, p, t, 32));
         } else if i == 12 {
-            p = wadd(p, rlp_put_bytes_s(b, BT_HENC, p, bt_hld(h, H_EXTRA), bt_hld(h, H_EXTRALEN)));
+            p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, bt_hld(h, H_EXTRA), bt_hld(h, H_EXTRALEN)));
         } else if i == 14 {
-            p = wadd(p, rlp_put_bytes_s(b, BT_HENC, p, h + H_NONCE, 8));
+            p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, h + H_NONCE, 8));
         } else if i == 8 {
-            p = wadd(p, rlp_put_u64_s(b, BT_HENC, p, bt_hld(h, H_NUMBER)));
+            p = wadd(p, rlp_put_u64_s(bt_henc, BT_HENC, p, bt_hld(h, H_NUMBER)));
         } else if i == 9 {
-            p = wadd(p, rlp_put_u64_s(b, BT_HENC, p, bt_hld(h, H_GASLIMIT)));
+            p = wadd(p, rlp_put_u64_s(bt_henc, BT_HENC, p, bt_hld(h, H_GASLIMIT)));
         } else if i == 10 {
-            p = wadd(p, rlp_put_u64_s(b, BT_HENC, p, bt_hld(h, H_GASUSED)));
+            p = wadd(p, rlp_put_u64_s(bt_henc, BT_HENC, p, bt_hld(h, H_GASUSED)));
         } else if i == 11 {
-            p = wadd(p, rlp_put_u64_s(b, BT_HENC, p, bt_hld(h, H_TIME)));
+            p = wadd(p, rlp_put_u64_s(bt_henc, BT_HENC, p, bt_hld(h, H_TIME)));
         } else if i == 17 {
-            p = wadd(p, rlp_put_u64_s(b, BT_HENC, p, bt_hld(h, H_BLOBUSED)));
+            p = wadd(p, rlp_put_u64_s(bt_henc, BT_HENC, p, bt_hld(h, H_BLOBUSED)));
         } else if i == 18 {
-            p = wadd(p, rlp_put_u64_s(b, BT_HENC, p, bt_hld(h, H_EXCESS)));
+            p = wadd(p, rlp_put_u64_s(bt_henc, BT_HENC, p, bt_hld(h, H_EXCESS)));
         } else {
-            p = wadd(p, rlp_put_bytes_s(b, BT_HENC, p, h + H_PARENT, 32));   // an extra hash field
+            p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, h + H_PARENT, 32));   // an extra hash field
         }
         i = i + 1;
     }
@@ -2016,8 +2008,8 @@ var bt_mtot: u64;
     if n >= BT_LEN { rt_fatal(99); return 0; }
     let hl = rlp_hlen(n);
     let s0 = 16 - hl;
-    rlp_put_hdr_s(b, BT_HENC, s0, 0xc0, n);
-    rlp_copy(out, b + s0, hl + n);
+    rlp_put_hdr_s(bt_henc, BT_HENC, s0, 0xc0, n);
+    rlp_copy_from(out, bt_henc, s0, hl + n);
     return hl + n;
 }
 

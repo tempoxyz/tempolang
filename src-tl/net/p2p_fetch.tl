@@ -87,8 +87,9 @@ var pf_boff: u64;
 var pf_blen: u64;
 var pf_nb: u64;
 var pf_raw: u64;
+// The block's list header, copied to the front of pf_raw.
+var pf_lh: [u8; 16];
 var pf_msg: u64;
-var pf_tmpb: u64;
 
 var pf_n_blocks: u64;
 var pf_n_certs: u64;
@@ -193,22 +194,6 @@ fn pf_session(keys: u64, rpub: u64) -> u64 {
 fn pf_snappy_on() -> u64 {
     rx_st(pf_c, RX_SNAPPY, 1);
     return 0;
-}
-
-@trusted("call into rlp.tl's writer: v at out, its length") fn pf_put_u64(out: u64, v: u64) -> u64 {
-    return rlp_put_u64(out, v);
-}
-
-@trusted("call into rlp.tl's writer: the string of n bytes at src at out, its length") fn pf_put_bytes(out: u64, src: u64, n: u64) -> u64 {
-    return rlp_put_bytes(out, src, n);
-}
-
-@trusted("call into rlp.tl's writer: a header for len bytes at out, its length") fn pf_put_hdr(out: u64, base: u64, len: u64) -> u64 {
-    return rlp_put_hdr(out, base, len);
-}
-
-@trusted("call into rlp.tl's writer: the length of a header for len bytes") fn pf_put_hdr_len(len: u64) -> u64 {
-    return rlp_put_hdr_len(len);
 }
 
 @trusted("argv: copies argument i into pf_fk[0..4095), its length") fn pf_arg_fk(i: u64) -> u64 {
@@ -453,11 +438,10 @@ fn pf_forks() -> u64 {
     return 0;
 }
 
-@trusted("arena allocation of the 64 KiB scratch buffer on first use") fn pf_tmp() -> u64 {
-    if pf_tmpb == 0 {
-        pf_tmpb = arena_alloc(65536);
-    }
-    return pf_tmpb;
+// The 64 KiB scratch buffer (Hello, the bodies request).
+var pf_tb: [u8; 65536];
+fn pf_tmp() -> u64 {
+    return bufaddr(pf_tb);
 }
 
 fn pf_close() -> u64 {
@@ -560,7 +544,7 @@ fn pf_empty_reply(id: u64) -> u64 {
     }
     let rid = rd_val;
     let b = bufaddr(pf_empty);
-    let k = pf_put_u64(mem_at(b, 64, 2), rid);
+    let k = rlp_put_u64_s(pf_empty, 64, 2, rid);
     if k > 9 {
         // an RLP u64 is at most 9 bytes
         rt_fatal(70);
@@ -757,23 +741,25 @@ fn pf_get_headers(oh: u64, on: u64, amount: u64) -> u64 {
     pf_n_req = pf_inc(pf_n_req);
     let b = bufaddr(pf_rq);
     let q = mem_at(b, 256, 8);
-    let p = q;
+    // the inner list's items at pf_rq[8..p], then [rid, [items]] at 96 and
+    // its list header in front of it at 176
+    let p = 8;
     if oh != 0 {
-        p = pf_add(p, pf_put_bytes(p, oh, 32));
+        p = pf_add(p, rlp_put_bytes_s(pf_rq, 256, p, oh, 32));
     } else {
-        p = pf_add(p, pf_put_u64(p, on));
+        p = pf_add(p, rlp_put_u64_s(pf_rq, 256, p, on));
     }
-    p = pf_add(p, pf_put_u64(p, amount));
-    p = pf_add(p, pf_put_u64(p, 0));
-    p = pf_add(p, pf_put_u64(p, 0));
-    let inner = pf_sub(p, q);
+    p = pf_add(p, rlp_put_u64_s(pf_rq, 256, p, amount));
+    p = pf_add(p, rlp_put_u64_s(pf_rq, 256, p, 0));
+    p = pf_add(p, rlp_put_u64_s(pf_rq, 256, p, 0));
+    let inner = pf_sub(p, 8);
     let o = mem_at(b, 256, 96);
-    let k = pf_put_u64(o, pf_rid);
-    let ih = pf_put_hdr(pf_add(o, k), 0xc0, inner);
+    let k = rlp_put_u64_s(pf_rq, 256, 96, pf_rid);
+    let ih = rlp_put_hdr_s(pf_rq, 256, pf_add(96, k), 0xc0, inner);
     pf_cp(pf_add(pf_add(o, k), ih), q, inner);
     let all = pf_add(pf_add(k, ih), inner);
     let x = mem_at(b, 256, 176);
-    let xh = pf_put_hdr(x, 0xc0, all);
+    let xh = rlp_put_hdr_s(pf_rq, 256, 176, 0xc0, all);
     pf_cp(pf_add(x, xh), o, all);
     if pf_send(0x13, x, pf_add(xh, all)) != 0 {
         return 2;
@@ -910,24 +896,23 @@ fn pf_batch_run() -> u64 {
         tries = tries + 1;
         pf_rid = pf_inc(pf_rid);
         pf_n_req = pf_inc(pf_n_req);
-        let o = pf_tmp();
-        let o8 = mem_at(o, 65536, 8);
-        let k = pf_put_u64(o8, pf_rid);
+        // [rid, [hashes]] at pf_tb[8..], its list header in front
+        let k = rlp_put_u64_s(pf_tb, 65536, 8, pf_rid);
         let m = n - nb;
         let hl = m * 33;
-        let lh = pf_put_hdr_len(hl);
-        pf_put_hdr(pf_add(o8, k), 0xc0, hl);
-        let lb = pf_add(pf_add(o8, k), lh);
+        let lh = rlp_hlen(hl);
+        rlp_put_hdr_s(pf_tb, 65536, pf_add(8, k), 0xc0, hl);
+        let lb = pf_add(pf_add(8, k), lh);
         let j = 0;
         while j < m fuel 1025 {
-            pf_put_bytes(pf_add(lb, j * 33), pf_add(pf_hh, (nb + j) * 32), 32);
+            rlp_put_bytes_s(pf_tb, 65536, pf_add(lb, j * 33), pf_add(pf_hh, (nb + j) * 32), 32);
             j = j + 1;
         }
         let all = pf_add(pf_add(k, lh), hl);
-        let ah = pf_put_hdr_len(all);
-        let ob = pf_sub(o8, ah);
-        pf_put_hdr(ob, 0xc0, all);
-        if pf_send(0x15, ob, pf_add(ah, all)) != 0 {
+        let ah = rlp_hlen(all);
+        let ob = pf_sub(8, ah);
+        rlp_put_hdr_s(pf_tb, 65536, ob, 0xc0, all);
+        if pf_send(0x15, pf_add(bufaddr(pf_tb), ob), pf_add(ah, all)) != 0 {
             return 17;
         }
         if pf_pump(0x16, PF_REQ_MS) != 0 {
@@ -973,7 +958,8 @@ fn pf_batch_run() -> u64 {
         if pf_add(tot, 16) > 8388608 {
             return 22;
         }
-        let rh = pf_put_hdr(pf_raw, 0xc0, tot);
+        let rh = rlp_put_hdr_s(pf_lh, 16, 0, 0xc0, tot);
+        pf_cp(pf_raw, bufaddr(pf_lh), rh);
         pf_cp(pf_add(pf_raw, rh), hp, hl2);
         pf_cp(pf_add(pf_add(pf_raw, rh), hl2), bin, binl);
         let hh = mem_at(pf_hh, (PF_BMAX + 1) * 32, i * 32);
