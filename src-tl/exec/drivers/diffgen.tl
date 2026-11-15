@@ -60,7 +60,7 @@ const DG_NWOPS = 21;
 // Tx data capture (gas edges need the bytes).
 const DG_CAPN = 65536;
 var dg_cap: u64;
-var dg_cn: u64;
+@capacity(DG_CAPN, drop) var dg_cn: u64;   // dg_byte sheds bytes past DG_CAPN
 var dg_cb: [u8; DG_CAPN];
 var dg_nc: u64;          // contracts in this case
 var dg_aun: [u64; 8];    // authority k: 0 absent, else 1 + nonce
