@@ -86,7 +86,10 @@ var rt_nd: [u8; 20];
 }
 
 // The source bytes s..e.
-fn put_src(s: u64, e: u64) -> u64 {
+@total fn put_src(s: u64, e: u64) -> u64 {
+    if e > MAX_SRC {
+        rt_fatal(1);
+    }
     let i = s;
     while i < e fuel MAX_SRC {
         put(src[i]);
@@ -96,10 +99,10 @@ fn put_src(s: u64, e: u64) -> u64 {
 }
 
 // The byte at i, or 0 past the end.
-fn at(i: u64) -> u64 {
+@total fn at(i: u64) -> u64 {
     if i < len {
         if i >= MAX_SRC {
-            exit(1);
+            rt_fatal(1);
         }
         return src[i];
     }

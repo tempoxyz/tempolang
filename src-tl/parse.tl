@@ -351,14 +351,14 @@ var pe_x: u64;
     return tk_line[t];
 }
 
-fn fail_m(kind: u64, line: u64, msg: u64, t: u64, x: u64) -> u64 {
+@total fn fail_m(kind: u64, line: u64, msg: u64, t: u64, x: u64) -> u64 {
     pe_msg = msg;
     pe_t = t;
     pe_x = x;
     return fail(kind, line);
 }
 
-fn fail(kind: u64, line: u64) -> u64 {
+@total fn fail(kind: u64, line: u64) -> u64 {
     flush();
     put('e');
     put('r');
@@ -366,6 +366,9 @@ fn fail(kind: u64, line: u64) -> u64 {
     put('o');
     put('r');
     put(' ');
+    if kind >= N_WORDS {
+        rt_fatal(1);
+    }
     put_word(W_KIND + kind);
     put(' ');
     put_num(line);
@@ -385,12 +388,24 @@ fn fail(kind: u64, line: u64) -> u64 {
 
 // Whether src[s..e] spells word w.
 fn src_is(s: u64, e: u64, w: u64) -> u64 {
-    if e - s != wl[w] {
+    if w >= N_WORDS || e < s || e > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
+    let n = wl[w];
+    let o = wo[w];
+    if n > 16 || o > 496 {
+        fail(K_LIMIT, 0);
+    }
+    if e - s != n {
         return 0;
     }
     let i = 0;
-    while i < wl[w] fuel 16 {
-        if src[s + i] != words[wo[w] + i] {
+    while i < n fuel 16 {
+        let a = s + i;
+        if a >= MAX_SRC {
+            fail(K_LIMIT, 0);
+        }
+        if src[a] != words[o + i] {
             return 0;
         }
         i = i + 1;
@@ -399,12 +414,21 @@ fn src_is(s: u64, e: u64, w: u64) -> u64 {
 }
 
 fn src_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
-    if e1 - s1 != e2 - s2 {
+    if e1 < s1 || e2 < s2 || e1 > MAX_SRC || e2 > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
+    let n = e1 - s1;
+    if n != e2 - s2 {
         return 0;
     }
     let i = 0;
-    while i < e1 - s1 fuel MAX_SRC {
-        if src[s1 + i] != src[s2 + i] {
+    while i < n fuel MAX_SRC {
+        let a = s1 + i;
+        let b = s2 + i;
+        if a >= MAX_SRC || b >= MAX_SRC {
+            fail(K_LIMIT, 0);
+        }
+        if src[a] != src[b] {
             return 0;
         }
         i = i + 1;
@@ -419,19 +443,27 @@ fn is_kw(t: u64, w: u64) -> u64 {
     return tk_tag[t] == T_IDENT && src_is(tk_s[t], tk_e[t], w);
 }
 
-fn peek_at(n: u64) -> u64 {
-    if pos + n < n_tok {
-        return pos + n;
+@total fn peek_at(n: u64) -> u64 {
+    let p = pos;
+    if p >= MAX_TOKS || n >= MAX_TOKS || n_tok == 0 {
+        fail(K_LIMIT, 0);
+    }
+    if p + n < n_tok {
+        return p + n;
     }
     return n_tok - 1;
 }
 
-fn expect(tag: u64) -> u64 {
-    if tk_tag[pos] != tag {
-        fail_m(K_SYNTAX, tk_line[pos], 1, pos, tag);
+@total fn expect(tag: u64) -> u64 {
+    let p = pos;
+    if p >= MAX_TOKS {
+        fail(K_LIMIT, 0);
     }
-    pos = pos + 1;
-    return pos - 1;
+    if tk_tag[p] != tag {
+        fail_m(K_SYNTAX, tk_line[p], 1, p, tag);
+    }
+    pos = p + 1;
+    return p;
 }
 
 fn expect_word(w: u64) -> u64 {
@@ -463,7 +495,14 @@ fn find_param(s: u64, e: u64) -> u64 {
     }
     let i = 0;
     while i < cur_np fuel MAX_PARAMS {
-        if src_eq(pa_s[cur_p0 + i], pa_e[cur_p0 + i], s, e) {
+        if cur_p0 >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        let k = cur_p0 + i;
+        if k >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        if src_eq(pa_s[k], pa_e[k], s, e) {
             return i;
         }
         i = i + 1;
@@ -477,7 +516,14 @@ fn find_local(s: u64, e: u64) -> u64 {
     }
     let i = 0;
     while i < cur_nl fuel MAX_LOCALS {
-        if src_eq(la_s[cur_l0 + i], la_e[cur_l0 + i], s, e) {
+        if cur_l0 >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        let k = cur_l0 + i;
+        if k >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        if src_eq(la_s[k], la_e[k], s, e) {
             return i;
         }
         i = i + 1;
@@ -625,7 +671,7 @@ fn new_name() -> u64 {
 }
 
 // str::trim_end over ASCII whitespace: the end of src[s..e] without it.
-fn trim_end(s: u64, e: u64) -> u64 {
+@total fn trim_end(s: u64, e: u64) -> u64 {
     if e > MAX_SRC {
         fail(K_LIMIT, 0);
     }
@@ -633,15 +679,20 @@ fn trim_end(s: u64, e: u64) -> u64 {
         return e;
     }
     let n = e - s;
+    let i = e;
     let k = 0;
     while k < n fuel MAX_SRC {
-        let c = src[e - k - 1];
+        if i == 0 || i > MAX_SRC {
+            fail(K_LIMIT, 0);
+        }
+        let c = src[i - 1];
         if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 11 && c != 12 {
             break;
         }
+        i = i - 1;
         k = k + 1;
     }
-    return e - k;
+    return i;
 }
 
 @total fn skip_us(i: u64, e: u64) -> u64 {
@@ -2377,7 +2428,7 @@ fn put_keyref(op: u64, k: u64) -> u64 {
     return 0;
 }
 
-fn bar(s: u64, e: u64) -> u64 {
+@total fn bar(s: u64, e: u64) -> u64 {
     put(' ');
     put('|');
     put(' ');

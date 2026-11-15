@@ -126,13 +126,18 @@ fn u_parse(d: u64, s: u64, e: u64) -> u64 {
 }
 
 // Print the digits n_digits[0..n] most significant first.
-fn n_put_digits(n: u64) -> u64 {
+@total fn n_put_digits(n: u64) -> u64 {
     if n > 200 {
         rt_fatal(1);
     }
+    let i = n;
     let k = 0;
     while k < n fuel 200 {
-        put(n_digits[n - k - 1]);
+        if i == 0 || i > 200 {
+            rt_fatal(1);
+        }
+        i = i - 1;
+        put(n_digits[i]);
         k = k + 1;
     }
     return 0;

@@ -304,7 +304,10 @@ fn g_effects(st: u64, written: u64) -> u64 {
     return 0;
 }
 
-fn g_opnd(kind: u64, v: u64) -> u64 {
+@total fn g_opnd(kind: u64, v: u64) -> u64 {
+    if kind >= 65536 || v >= G_2_32 {
+        fail(K_LIMIT, 0);
+    }
     return kind * G_2_32 + v;
 }
 
@@ -315,9 +318,12 @@ fn g_opnd(kind: u64, v: u64) -> u64 {
     return g_opnd(G_FRAME, asm_neg32(32 * (l + 1)));
 }
 
-fn g_temp() -> u64 {
+@total fn g_temp() -> u64 {
     let t = g_temps;
-    g_temps = g_temps + 1;
+    if t >= 1048576 || g_n_locals >= 1048576 {
+        fail(K_LIMIT, 0);
+    }
+    g_temps = t + 1;
     if g_temps > g_max_temps {
         g_max_temps = g_temps;
     }
@@ -627,7 +633,7 @@ fn g_arith(add: u64, l: u64, r: u64) -> u64 {
 
 // l, or a frame temp holding it when l is RES (whose registers the mul and
 // div chains use).
-fn g_unres(l: u64) -> u64 {
+@total fn g_unres(l: u64) -> u64 {
     if l == G_RES {
         let t = g_temp();
         g_store_res(t);
@@ -639,7 +645,7 @@ fn g_unres(l: u64) -> u64 {
 // The operand of the right side after the left side l: spills l to a
 // temporary first when the right side is a sum, difference, product or
 // quotient too.
-fn g_eval2(l: u64, rid: u64) -> u64 {
+@total fn g_eval2(l: u64, rid: u64) -> u64 {
     if l == G_RES && g_compound(rid) {
         let t = g_temp();
         g_store_res(t);
@@ -653,7 +659,7 @@ fn g_eval2(l: u64, rid: u64) -> u64 {
 // leaves the top limb. It uses rax, rcx, rdx, r10 and r11, so a RES operand
 // is spilled first, a cell's pointer is held in r9, and the result
 // registers and rdx's pointer are forgotten.
-fn g_mul_imm(l: u64, c: u64) -> u64 {
+@total fn g_mul_imm(l: u64, c: u64) -> u64 {
     l = g_unres(l);
     let t = g_temp();
     let v = t & ASM_M32;
@@ -684,7 +690,7 @@ fn g_mul_imm(l: u64, c: u64) -> u64 {
 // A frame temp = floor(l / d) for a u64 immediate d > 0: four chained
 // div r64 from the top limb, the remainder carried in rdx. Registers as
 // g_mul_imm.
-fn g_div_imm(l: u64, d: u64) -> u64 {
+@total fn g_div_imm(l: u64, d: u64) -> u64 {
     l = g_unres(l);
     let t = g_temp();
     let v = t & ASM_M32;
@@ -709,7 +715,7 @@ fn g_div_imm(l: u64, d: u64) -> u64 {
 
 // lang3: operand o in a frame temp (RES, or a cell, copied since the mul
 // and div sequences use the result registers, rdx and r9), else o itself.
-fn g_spill(o: u64) -> u64 {
+@total fn g_spill(o: u64) -> u64 {
     if o == G_RES {
         let t = g_temp();
         g_store_res(t);
@@ -738,7 +744,7 @@ fn g_ts(t: u64, i: u64, reg: u64) -> u64 {
 // lang3 (MulV): a frame temp = l * r, schoolbook over the 16 limb
 // products (rdx:rax = a_i * b_j); a product at or past limb 4, a high half
 // into limb 4 or a carry out of limb 3 traps.
-fn g_mulv(l0: u64, r0: u64) -> u64 {
+@total fn g_mulv(l0: u64, r0: u64) -> u64 {
     let l = g_spill(l0);
     let r = g_spill(r0);
     let t = g_temp();
@@ -798,7 +804,7 @@ fn g_mulv(l0: u64, r0: u64) -> u64 {
 // l's bits enter rem from the top while quotient bits enter q from the
 // bottom), and rem - r replaces rem whenever it does not borrow (or rem
 // carried out of 256 bits).
-fn g_divv(l0: u64, r0: u64) -> u64 {
+@total fn g_divv(l0: u64, r0: u64) -> u64 {
     let l = g_spill(l0);
     let r = g_spill(r0);
     let q = g_temp();
