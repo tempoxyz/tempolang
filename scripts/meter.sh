@@ -53,6 +53,7 @@ cat "$T/rows"
 [ "$mode" = --check ] || exit 0
 share=$(sed -n 's/^share //p' "$T/sum")
 want=$(sed -n 's/^Ratchet: checked >= \([0-9]*\)\.\([0-9]\)% .*/\1\2/p' "$doc" | head -1)
+want=${want#0}
 [ -n "$want" ] || { echo "meter: FAIL: no 'Ratchet: checked >= X.Y% ...' line in $doc" >&2; exit 1; }
 ok=0
 if [ "$share" -lt "$want" ]; then
