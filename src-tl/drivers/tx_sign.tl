@@ -3,7 +3,7 @@
 // crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl
 // crypto/secp256k1_sign.tl drivers/tx_sign.tl. Each stdin line is one
 // transaction; numbers are decimal (u64), key the sender's secret (64 hex),
-// to an address (40 hex), data hex ("0x" for none), every hex field with or
+// to an address (40 hex, or "0x" for a contract creation), data hex ("0x" for none), every hex field with or
 // without 0x:
 //
 //   L <key> <chain> <nonce> <gas price> <gas> <to> <value> <data>
@@ -102,6 +102,18 @@ fn ts_hexn(n: u64) -> u64 {
     if ts_hn != n {
         ts_die(2);
     }
+    return a;
+}
+
+// The to field of L, A, E and T: an address (40 hex) or "0x" (none: a
+// contract creation); its byte count (20 or 0) in ts_ton.
+var ts_ton: u64;
+fn ts_to() -> u64 {
+    let a = ts_hex();
+    if ts_hn != 20 && ts_hn != 0 {
+        ts_die(2);
+    }
+    ts_ton = ts_hn;
     return a;
 }
 
@@ -248,7 +260,7 @@ fn ts_out() -> u64 {
 fn ts_legacy(ty: u64) -> u64 {
     let key = ts_hexn(32);
     let chain = ts_num(); let nonce = ts_num(); let gp = ts_num(); let gas = ts_num();
-    let to = ts_hexn(20);
+    let to = ts_to(); let ton = ts_ton;
     let value = ts_num();
     let data = ts_hex();
     let dn = ts_hn;
@@ -260,7 +272,7 @@ fn ts_legacy(ty: u64) -> u64 {
     if ty == 1 {
         eu64(chain);
     }
-    eu64(nonce); eu64(gp); eu64(gas); estr(to, 20); eu64(value); estr(data, dn);
+    eu64(nonce); eu64(gp); eu64(gas); estr(to, ton); eu64(value); estr(data, dn);
     if ty == 1 {
         e8(0xc0);
     } else {
@@ -275,7 +287,7 @@ fn ts_legacy(ty: u64) -> u64 {
         // without EIP-155's (chain, 0, 0), signed with v
         ep = 0;
         s = ebegin();
-        eu64(nonce); eu64(gp); eu64(gas); estr(to, 20); eu64(value); estr(data, dn);
+        eu64(nonce); eu64(gp); eu64(gas); estr(to, ton); eu64(value); estr(data, dn);
         eu64(35 + 2 * chain + par);
     }
     eint32(ts_sig); eint32(ts_sig + 32);
@@ -286,7 +298,7 @@ fn ts_legacy(ty: u64) -> u64 {
 fn ts_1559() -> u64 {
     let key = ts_hexn(32);
     let chain = ts_num(); let nonce = ts_num(); let prio = ts_num(); let mf = ts_num(); let gas = ts_num();
-    let to = ts_hexn(20);
+    let to = ts_to(); let ton = ts_ton;
     let value = ts_num();
     let data = ts_hex();
     let dn = ts_hn;
@@ -294,7 +306,7 @@ fn ts_1559() -> u64 {
     e8(2);
     let s = ebegin();
     eu64(chain); eu64(nonce); eu64(prio); eu64(mf); eu64(gas);
-    estr(to, 20); eu64(value); estr(data, dn); e8(0xc0);
+    estr(to, ton); eu64(value); estr(data, dn); e8(0xc0);
     eend(s);
     let par = ts_sign(key);
     ereopen(s);
@@ -320,7 +332,7 @@ fn ts_tempo() -> u64 {
         ftok = ts_hexn(20);
     }
     let vb = ts_num();
-    let to = ts_hexn(20);
+    let to = ts_to(); let ton = ts_ton;
     let value = ts_num();
     let data = ts_hex();
     let dn = ts_hn;
@@ -330,7 +342,7 @@ fn ts_tempo() -> u64 {
     eu64(chain); eu64(prio); eu64(mf); eu64(gas);
     let c = ebegin();
     let ci = ebegin();
-    estr(to, 20); eu64(value); estr(data, dn);
+    estr(to, ton); eu64(value); estr(data, dn);
     eend(ci);
     eend(c);
     e8(0xc0);

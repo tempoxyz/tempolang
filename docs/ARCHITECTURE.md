@@ -1669,6 +1669,23 @@ without (import included). With workers the summary line adds rwp_gens,
 rwp_warm_us, rwp_fork_us and rwp_fork_max_us (per generation: the warm-up,
 the forks, the worst forks).
 
+Shared answers (`node/rpc_memo.tl`): the result bytes of eth_call,
+eth_estimateGas, eth_getProof, eth_createAccessList, debug_traceCall,
+trace_call(Many) and the transaction and block traces are kept in memory the
+follower maps MAP_SHARED before it clones the first workers (the one memory
+they share: CLONE_FILES shares only the file table), so the same request on
+any worker, of any generation alive, copies bytes instead of executing. A result is found again only by its
+exact method and params bytes and a tag: for answers that read the head, the
+follower's input count and stored-block count as the image saw them (one
+generation); for traces that name their transaction or block (no block tag
+word), the reorg count, so they outlive generations. Only successes are kept,
+never a null trace or params naming `pending`. Each worker writes the
+partition of its slot (a slot is reused only once its worker is reaped) (a direct-mapped table and a 32 MiB ring) under a seqlock; a reader
+copies the bytes, then checks the entry and the ring unchanged, else computes
+the answer. `tests/node/rpc` asks each fixture's call, proof and trace
+requests twice with and without it and requires identical bytes (16510
+answers); with workers the summary line adds memo_hits and memo_puts.
+
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's
 default is 0): an older block is error 4444, a later one, an unknown hash
@@ -2480,6 +2497,35 @@ tests/node/par/run.sh imports the mixed devnet run as a Y file with 1 to 3
 workers and windows of 16 and 1024 blocks (blk lines identical, all_ok=1201;
 one worker replays all 728 transactions, more workers conflict on that
 run's shared accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+
+### Differential fuzz of the execution modes
+
+tests/node/difffuzz checks that every way the node can execute a block
+gives the same block. gen.sh draws a random transaction stream from a seed
+(dev keys 4 to 9; 0x76 calls on fresh 2D and expiring nonces with random
+fee tokens to the TIP-20s (transfer, approve, transferFrom, memo, permit
+with a junk signature, mint, burn), the stablecoin DEX (place, placeFlip,
+cancel, swaps, withdraw, createPair), the AccountKeychain and the
+FeeManager; contract creations whose init code is random SSTORE, SLOAD,
+LOG, CALL, CREATE and JUMP fragments and raw bytes; gas limits that run out
+midway for one call in five). drivers/tx_sign.tl signs it and the tl
+builder (drivers/node_valrpc.tl mode o, on tests/node/rpc_pool/idle's
+genesis) builds it into blocks, whose roots, bloom and gas are the
+builder's own execution. The full-state follower then imports them
+sequentially, under TL_PAR=2/4/8 with TL_PAR_MIN=1, as a Y file under
+TL_PARX=2/4 and with TL_EVPROF=1, and the builder runs again under each
+TL_PAR: every block must be all_ok with the same blk line (less timings)
+as the sequential import. EXTRA adds follower binaries from other
+branches. A diverging seed's input is shrunk (ddmin over its transactions)
+into KEEP, and a TL_PAR_CANARY=1 run must diverge. The quick arm (6 seeds
+of 12 blocks of 24 transactions) runs in the node group; the heavy arm
+(TL_HEAVY=1: 48 seeds of 40 blocks of 40) in the nightly difffuzz
+workflow.
+
+| Run | Seeds | Blocks | Transactions | Divergences | Seed-blocks per hour |
+| --- | --- | --- | --- | --- | --- |
+| Hand, nice 15, JOBS=2, TL_PAR modes and builder | 60 | 2460 | 73717 | 0 | 8540 |
+| quick arm, all modes | 4 | 52 | 936 | 0 | 8139 |
 
 ## Mixed devnet
 
