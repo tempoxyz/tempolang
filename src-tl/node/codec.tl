@@ -81,7 +81,7 @@ fn pool_alloc(n: u64) -> u64 {
     return s;
 }
 
-fn fail(e: u64, at: u64) -> u64 {
+@total fn fail(e: u64, at: u64) -> u64 {
     if codec_err == 0 {
         codec_err = e;
         codec_err_at = at;

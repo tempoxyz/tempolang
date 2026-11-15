@@ -13,7 +13,7 @@ fn exec_block_begin(env: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn exec_block_end(env: u64) -> u64 {
+@total fn exec_block_end(env: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 

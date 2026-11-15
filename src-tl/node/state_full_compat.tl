@@ -32,7 +32,7 @@ fn state_destroy(addr20: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_delete_account(addr20: u64) -> u64 {
+@total fn state_delete_account(addr20: u64) -> u64 {
     return state_destroy(addr20);
 }
 @legacy;
