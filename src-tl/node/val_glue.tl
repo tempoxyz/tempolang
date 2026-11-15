@@ -2089,6 +2089,9 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         vt_ctx_on = 0;
         return 0;
     }
+    // the votes this voter step already decided go out before the
+    // block executes (a finalize of the view before must not wait on it)
+    vd_flush_early();
     if vg_st_rebuilt(digest) == 1 {
         vg_n_st_hit = vg_n_st_hit + 1;
     }
@@ -2231,6 +2234,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
+    // our finalize of the view before goes out before the build (and
+    // its wait for a forked child's)
+    vd_flush_early();
     let qu = imp_now_us();
     let ocu = 0;
     vt_extra_n = 0;
@@ -2444,6 +2450,8 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 
 fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = vd_fin + 1;
+    // the step's votes go out before the commit
+    vd_flush_early();
     if vd_tr != 0 {
         vd_tr_ev('f', view, 0);
     }

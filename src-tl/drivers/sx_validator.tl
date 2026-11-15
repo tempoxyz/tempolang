@@ -823,6 +823,17 @@ fn vd_flush() -> u64 {
     return 0;
 }
 
+// Own votes queued in this voter step go out now: the node's hooks call
+// this before work that takes long on this thread (a block's verify, a
+// build, a commit), so a notarize or finalize vote the step already decided
+// never waits behind it (they were journaled when queued, sx_emit).
+fn vd_flush_early() -> u64 {
+    if sx_ob_n == 0 {
+        return 0;
+    }
+    return vd_flush();
+}
+
 var vd_t48: u64;
 fn arena_tmp48() -> u64 {
     if vd_t48 == 0 {
