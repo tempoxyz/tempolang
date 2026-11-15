@@ -197,16 +197,16 @@ fn tq_slot(m: u64, a: u64, s: u64) -> u64 { return m + TQ_SREC * (a * TQ_NS + s)
 
 fn tq_leaf(r: u64, sr: u64, out: u64) -> u64 {
     let pay = tq_t + 2048;
-    let p = pay;
-    p = p + rlp_put_u64(p, load64(r + 8));
-    p = p + rlp_put_uint_be(p, r + 16, 32);
-    p = p + rlp_put_bytes(p, sr, 32);
-    p = p + rlp_put_bytes(p, r + 48, 32);
-    return mpt_wrap(out, pay, p - pay);
+    let o = 0;
+    o = o + rlp_put_u64_s(pay, 6144, o, load64(r + 8));
+    o = o + rlp_put_uint_be_s(pay, 6144, o, r + 16, 32);
+    o = o + rlp_put_bytes_s(pay, 6144, o, sr, 32);
+    o = o + rlp_put_bytes_s(pay, 6144, o, r + 48, 32);
+    return mpt_wrap(out, pay, o);
 }
 
 fn tq_slot_leaf(v: u64, out: u64) -> u64 {
-    let w = rlp_put_uint_be(out, v, 32);
+    let w = rlp_put_uint_be_s(out, 33, 0, v, 32);
     if w == 1 && load8(out) == 0x80 {
         return 0;
     }
@@ -336,7 +336,7 @@ fn tq_commit(block: u64) -> u64 {
         let wiped = load64(w + 112);
         if tq_eq(c, w, 112) == 0 || wiped == 1 {
             if load64(w) == 1 {
-                rlp_wr_be(v, load64(w + 8), 8);
+                rlp_wr_be_s(v, 512, 0, load64(w + 8), 8);
                 rlp_copy(v + 8, w + 16, 32);
                 rlp_copy(v + 40, w + 80, 32);
                 rlp_copy(v + 72, w + 48, 32);
@@ -400,7 +400,7 @@ fn tq_emit_block(root: u64) -> u64 {
             if gone == 1 || load64(c) == 0 || tq_eq(c + 8, w + 8, 72) == 0 {
                 tq_emit_line('H', a);
                 mv_put(' ');
-                rlp_wr_be(tq_t + 4000, load64(w + 8), 8);
+                rlp_wr_be_s(tq_t, 8192, 4000, load64(w + 8), 8);
                 mv_hexout(tq_t + 4000, 8);
                 mv_put(' ');
                 mv_hexout(w + 16, 32);
@@ -735,7 +735,7 @@ fn tq_bench(na: u64, blocks: u64, dirty: u64) -> u64 {
             let l = tq_leaf(rec, rec + 80, acc);
             store64(ov + 8 * n, tq_ent(e, acc, l));
             n = n + 1;
-            rlp_wr_be(v, a, 8);
+            rlp_wr_be_s(v, 512, 0, a, 8);
             tq_zero(v + 8, 32);
             rlp_copy(v + 40, rec + 80, 32);
             rlp_copy(v + 72, tq_kempty, 32);
@@ -776,7 +776,7 @@ fn tq_bench(na: u64, blocks: u64, dirty: u64) -> u64 {
             let l2 = tq_leaf(rec, rec + 80, acc);
             store64(ov + 8 * n, tq_ent(e, acc, l2));
             n = n + 1;
-            rlp_wr_be(v, x + i + 1, 8);
+            rlp_wr_be_s(v, 512, 0, x + i + 1, 8);
             tq_zero(v + 8, 32);
             rlp_copy(v + 40, rec + 80, 32);
             rlp_copy(v + 72, tq_kempty, 32);
@@ -889,19 +889,19 @@ fn tq_gclose(rec: u64, sov: u64, n: u64, aov: u64, na: u64) -> u64 {
         i = i + 1;
     }
     let v = tq_t + 1024;
-    rlp_wr_be(v, load64(rec + 32), 8);
+    rlp_wr_be_s(v, 512, 0, load64(rec + 32), 8);
     rlp_copy(v + 8, rec + 40, 32);
     rlp_copy(v + 40, sroot, 32);
     rlp_copy(v + 72, rec + 72, 32);
     tdb_put(1, rec, 32, v, 104);
     let acc = tq_t + 1536;
     let pay = tq_t + 2048;
-    let p = pay;
-    p = p + rlp_put_u64(p, load64(rec + 32));
-    p = p + rlp_put_uint_be(p, rec + 40, 32);
-    p = p + rlp_put_bytes(p, sroot, 32);
-    p = p + rlp_put_bytes(p, rec + 72, 32);
-    let l = mpt_wrap(acc, pay, p - pay);
+    let o = 0;
+    o = o + rlp_put_u64_s(pay, 6144, o, load64(rec + 32));
+    o = o + rlp_put_uint_be_s(pay, 6144, o, rec + 40, 32);
+    o = o + rlp_put_bytes_s(pay, 6144, o, sroot, 32);
+    o = o + rlp_put_bytes_s(pay, 6144, o, rec + 72, 32);
+    let l = mpt_wrap(acc, pay, o);
     store64(aov + 8 * na, tq_ent(rec, acc, l));
     return 0;
 }

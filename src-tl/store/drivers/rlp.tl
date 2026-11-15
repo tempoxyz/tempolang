@@ -11,28 +11,32 @@ var rv_tmp: u64;
 var rv_tp: u64;
 
 // Re-encode the item buf[off..end) at out from its decoded parts.
-fn rv_reenc(buf: u64, off: u64, end: u64, out: u64) -> u64 {
+fn rv_reenc(buf: u64, off: u64, end: u64, out: u64, cap: u64) -> u64 {
     if rlp_hdr(buf + off, buf + end) != 0 {
         exit(20);
     }
     if rd_list == 0 {
-        return rlp_put_bytes(out, rd_off, rd_len);
+        return rlp_put_bytes_s(out, cap, 0, rd_off, rd_len);
     }
     let p = rd_off - buf;
     let pe = rd_end - buf;
     let save = rv_tp;
     let pay = rv_tp;
-    rv_tp = rv_tp + (pe - p) + 16;
+    let pcap = (pe - p) + 16;
+    rv_tp = rv_tp + pcap;
     let w = 0;
     while p < pe fuel 1099511627776 {
         if rlp_hdr(buf + p, buf + pe) != 0 {
             exit(21);
         }
         let nx = rd_end - buf;
-        w = w + rv_reenc(buf, p, nx, pay + w);
+        if w > pcap {
+            exit(24);
+        }
+        w = w + rv_reenc(buf, p, nx, pay + w, pcap - w);
         p = nx;
     }
-    let h = rlp_put_hdr(out, 0xc0, w);
+    let h = rlp_put_hdr_s(out, cap, 0, 0xc0, w);
     rlp_copy(out + h, pay, w);
     rv_tp = save;
     return h + w;
@@ -43,7 +47,7 @@ var rv_il: u64;
 var rv_have_i: u64;
 
 // Encode the tree whose first token is current (mv_tok_s..mv_tok_e) at out.
-fn rv_enc_tree(out: u64, depth: u64) -> u64 {
+fn rv_enc_tree(out: u64, cap: u64, depth: u64) -> u64 {
     if depth > 1024 {
         exit(22);
     }
@@ -59,9 +63,12 @@ fn rv_enc_tree(out: u64, depth: u64) -> u64 {
             if mv_tok_e - mv_tok_s == 1 && mv_in[mv_tok_s] == ']' {
                 break;
             }
-            w = w + rv_enc_tree(pay + w, depth + 1);
+            if w > 1048576 {
+                exit(24);
+            }
+            w = w + rv_enc_tree(pay + w, 1048576 - w, depth + 1);
         }
-        let h = rlp_put_hdr(out, 0xc0, w);
+        let h = rlp_put_hdr_s(out, cap, 0, 0xc0, w);
         rlp_copy(out + h, pay, w);
         rv_tp = save;
         return h + w;
@@ -70,7 +77,7 @@ fn rv_enc_tree(out: u64, depth: u64) -> u64 {
     let b = rv_tp;
     let n = mv_unhex(b);
     rv_tp = rv_tp + n + 8;
-    let w2 = rlp_put_bytes(out, b, n);
+    let w2 = rlp_put_bytes_s(out, cap, 0, b, n);
     rv_tp = save2;
     return w2;
 }
@@ -100,7 +107,7 @@ fn main() -> u64 {
         mv_tok();
         if c == 'I' {
             rv_tp = rv_tmp;
-            rv_il = rv_enc_tree(rv_ienc, 0);
+            rv_il = rv_enc_tree(rv_ienc, 4194304, 0);
             rv_have_i = 1;
             mv_eol();
             continue;
@@ -111,7 +118,7 @@ fn main() -> u64 {
         if c == 'V' {
             if e == 0 {
                 rv_tp = rv_tmp;
-                let w = rv_reenc(mv_kb, 0, l, mv_vb);
+                let w = rv_reenc(mv_kb, 0, l, mv_vb, 4194304);
                 if rv_have_i == 1 {
                     if rv_il != l {
                         w = l + 1;
