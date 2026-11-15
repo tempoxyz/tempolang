@@ -117,14 +117,9 @@ var rx_sig: [u8; 65];
     return arena_alloc(n);
 }
 
-// A connection: c is an RX_SIZE-byte block rx_new made (callers keep only
-// those in their connection slots); halts on 0.
-@trusted("c is 0 or an RX_SIZE-byte connection block rx_new / rx_alloc(RX_SIZE) made, the only values callers keep as connections; halts on 0") @span(return, RX_SIZE) fn rx_conn(c: u64) -> u64 {
-    if c == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return c;
+// A fresh connection block (zeroed by rx_keys).
+@span(return, RX_SIZE) fn rx_blk() -> u64 {
+    return rx_alloc(RX_SIZE);
 }
 
 // --- the connection's fields and bytes ---------------------------------------
@@ -197,8 +192,11 @@ var rx_sig: [u8; 65];
     return 0;
 }
 
-@trusted("priv maps 32 bytes and rpub is 0 or maps 64 (the callers' key blocks); the block is rx_alloc(RX_SIZE)") @span(return, RX_SIZE) fn rx_new(priv: u64, rpub: u64) -> u64 {
-    let c = rx_alloc(RX_SIZE);
+// A connection with static key priv (32 bytes) and remote key rpub (64
+// bytes, or 0). Checked callers that need the block's span take rx_blk()
+// and call rx_keys themselves.
+@span(priv, 32, rpub, 64) fn rx_new(priv: u64, rpub: u64) -> u64 {
+    let c = rx_blk();
     rx_keys(c, priv, rpub);
     return c;
 }
@@ -246,7 +244,7 @@ var rx_sig: [u8; 65];
     let pn = sz + 2;
     mem_st8(pkt, RX_PKT, 0, (sz >> 8) & 255);
     mem_st8(pkt, RX_PKT, 1, sz & 255);
-    if ei_encrypt(rx_at(c, RX_RPUB), plain, n, pkt, 2, rnd, mem_at(pkt, RX_PKT, 2)) == 0 {
+    if ei_encrypt(rx_at(c, RX_RPUB), plain, n, pkt, 2, rnd, pkt + 2, RX_PKT - 2) == 0 {
         return 0;
     }
     return pn;
@@ -390,7 +388,7 @@ var rx_sig: [u8; 65];
         return U64_ALL;
     }
     // sz == n - 2
-    return ei_decrypt(rx_at(c, RX_PRIV), pkt + 2, n - 2, pkt, 2, bufaddr(rx_pb));
+    return ei_decrypt(rx_at(c, RX_PRIV), pkt + 2, n - 2, pkt, 2, rx_pb, RX_PKT);
 }
 
 // rlp_list over the m plaintext bytes in rx_pb (m from rx_unwrap: at most
@@ -597,15 +595,21 @@ fn rx_body_len(size: u64) -> u64 {
     return ((size + 15) / 16) * 16 + 16;
 }
 
-// out maps 32 + rx_body_len(n) bytes: header, header-mac, padded body, frame-mac.
-@trusted("out maps the 32 + 16 + padded-n frame bytes, as every caller sizes it (DP_OUT, the dw_ and tests' frame buffers)") @span(c, RX_SIZE, data, n) fn rx_seal(c: u64, data: u64, n: u64, out: u64) -> u64 {
+// out maps on >= 32 + rx_body_len(n) bytes: header, header-mac, padded
+// body, frame-mac; halts if it is shorter.
+@span(c, RX_SIZE, data, n, out, on) fn rx_seal(c: u64, data: u64, n: u64, out: u64, on: u64) -> u64 {
     if n > EI_MAX {
         // the old body copy ran out of fuel (trapped)
         rt_fatal(70);
         return 0;
     }
     let pn = ((n + 15) / 16) * 16;
-    return rx_seal_s(c, data, n, out, 32 + pn + 16);
+    let need = 32 + pn + 16;
+    if need > on {
+        rt_fatal(70);
+        return 0;
+    }
+    return rx_seal_s(c, data, n, out, need);
 }
 
 // The zero padding body[n..pn], body mapping bn bytes (pn <= bn).
@@ -679,15 +683,21 @@ fn rx_body_len(size: u64) -> u64 {
     return ((mem_ld8(in, 32, 0) & 255) << 16) | ((mem_ld8(in, 32, 1) & 255) << 8) | mem_ld8(in, 32, 2);
 }
 
-// in maps rx_body_len(size) bytes: the padded body and the frame-mac.
-@trusted("in maps rx_body_len(size) bytes, as every caller sizes it (the frame it read: DP_IN, the dw_ and tests' buffers)") @span(c, RX_SIZE) fn rx_open_body(c: u64, in: u64, size: u64) -> u64 {
+// in maps inl >= rx_body_len(size) bytes: the padded body and the
+// frame-mac; halts if it is shorter.
+@span(c, RX_SIZE, in, inl) fn rx_open_body(c: u64, in: u64, size: u64, inl: u64) -> u64 {
     if size > RX_SZMAX {
         // the old arithmetic overflowed (trapped)
         rt_fatal(70);
         return 0;
     }
     let pn = ((size + 15) / 16) * 16;
-    return rx_open_body_s(c, in, pn + 16, pn);
+    let need = pn + 16;
+    if need > inl {
+        rt_fatal(70);
+        return 0;
+    }
+    return rx_open_body_s(c, in, need, pn);
 }
 
 // 0 when the 16 bytes at t equal rx_dg[0..16].
