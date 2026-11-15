@@ -2972,7 +2972,11 @@ batch is answered in the batch only, where jsonrpsee also sends that answer
 alone first); eth_unsubscribe drops the
 connection's own ids, and over HTTP both answer -32603 as jsonrpsee does.
 Notifications are written in their own buffer, so one raised while a request
-is answered (a sendRawTransaction's announcement) leaves its response intact.
+is answered (a sendRawTransaction's announcement) leaves its response intact;
+that buffer is RJ_CAP (64 MiB), the bound every write into the response
+checks, so a notification as large as one response goes out whole
+(`drivers/rpc_ws_big_check.tl`: a 20 MiB result in one frame, the mapping
+next to the buffer untouched).
 `tests/node/rpc_ws` drives the follower with `drivers/ws_client.tl` over
 a recorded dev chain (61 of 61 frames as tempo sent them, by subscription),
 plus fragmented requests of 1 to 40 fragments with a ping inside (11 of 11
