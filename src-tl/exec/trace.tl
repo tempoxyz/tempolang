@@ -92,41 +92,71 @@ enum Halt {
 const TR_HEAP = 268435456;
 const TR_MAXL = 262144;
 const TR_LS = 64;            // log record: frame, position, index, next + 1, heap offset, ntop, dlen
+const TR_LSW = 8;            // TR_LS / 8 words
+const TR_LW = 2097152;       // TR_MAXL * TR_LSW
 const TR_MAXA = 65536;
 const TR_AS = 160;           // account: addr 32 | pre bal 32 | post bal 32 | pre nonce @96 | post nonce @104 | pre code @112, len @120 | post code @128, len @136 | post flags @144 | pre live @152
+const TR_ASW = 20;           // TR_AS / 8 words
+const TR_AW = 1310720;       // TR_MAXA * TR_ASW
 const TR_MAXS = 524288;
 const TR_SS = 104;           // slot: account index | key 32 @8 | pre 32 @40 | post 32 @72
+const TR_SSW = 13;           // TR_SS / 8 words
+const TR_SW = 6815744;       // TR_MAXS * TR_SSW
+const TR_TOP = 140737488355328;   // 2^47: every mapping lies below it
+const TR_PIDX = 1125899906842624; // 2^50: no record index the node passes comes near it
+const TR_MAXK = 4294967296;  // logs of one transaction: far more than memory holds
+const TR_MAXMW = 4398046511104;   // 2^42 memory words: 2^47 bytes
+const TR_HEAP8 = 268435448;  // TR_HEAP - 8
+const TR_FS32 = 296;         // TR_FS - 32: the last 32-byte field of a frame
+const TR_AS32 = 128;         // TR_AS - 32
+const TR_SS32 = 72;          // TR_SS - 32
+const TR_STS232 = 136;       // TR_STS2 - 32
+const TR_SE32 = 160;         // SX_SE - 32
 
 var tr_on: u64;
 var tr_ready: u64;
-var tr_f: u64;
+@range(140737488355328) var tr_f: u64;
 @capacity(TR_MAXF, fatal) var tr_nf: u64;
-var tr_cur: u64;             // open frame + 1
-var tr_heap: u64;
+@range(262144) var tr_cur: u64;             // open frame + 1
+@range(140737488355328) var tr_heap: u64;
 var tr_hp: u64;
-var tr_l: u64;
+@range(140737488355328) var tr_l: u64;
 @capacity(TR_MAXL, drop) var tr_nl: u64;
 var tr_over: u64;            // a table filled up: the trace is incomplete
 var tr_tw: u64;              // scratch
-var tr_a: u64;               // account records
-var tr_na: u64;
-var tr_s: u64;               // slot records
-var tr_ns: u64;
+@range(140737488355328) var tr_a: u64;               // account records
+@range(65536) var tr_na: u64;
+@range(140737488355328) var tr_s: u64;               // slot records
+@range(524288) var tr_ns: u64;
 var tr_post: u64;            // tr_state_post ran
 var tr_logk: u64;            // logs seen this transaction
 var tr_batch: u64;           // 1: frame 0 is the root a 0x76 batch's calls run under (handler.tl)
+
+@trusted("rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails") fn tr_mmap(n: u64) -> u64 {
+    return rt_mmap(n);
+}
 
 fn tr_init() -> u64 {
     if tr_ready == 1 {
         return 0;
     }
     tr_ready = 1;
-    tr_f = rt_mmap(TR_FS * TR_MAXF);
-    tr_heap = rt_mmap(TR_HEAP);
-    tr_l = rt_mmap(TR_LS * TR_MAXL);
-    tr_a = rt_mmap(TR_AS * TR_MAXA);
-    tr_s = rt_mmap(TR_SS * TR_MAXS);
-    tr_tw = rt_mmap(4096);
+    let f = tr_mmap(TR_FS * TR_MAXF);
+    let h = tr_mmap(TR_HEAP);
+    let l = tr_mmap(TR_LS * TR_MAXL);
+    let a = tr_mmap(TR_AS * TR_MAXA);
+    let s = tr_mmap(TR_SS * TR_MAXS);
+    tr_tw = tr_mmap(4096);
+    if f >= TR_TOP { rt_fatal(99); return 0; }
+    if h >= TR_TOP { rt_fatal(99); return 0; }
+    if l >= TR_TOP { rt_fatal(99); return 0; }
+    if a >= TR_TOP { rt_fatal(99); return 0; }
+    if s >= TR_TOP { rt_fatal(99); return 0; }
+    tr_f = f;
+    tr_heap = h;
+    tr_l = l;
+    tr_a = a;
+    tr_s = s;
     return 0;
 }
 
@@ -146,8 +176,31 @@ fn tr_begin() -> u64 {
     return 0;
 }
 
-fn tr_fr(f: u64) -> u64 {
+// Frame f's record (node/rpc_trace*.tl read it).
+@total fn tr_fr(f: u64) -> u64 {
+    if f >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_f + TR_FS * f;
+}
+
+// Word w of frame f's record, and a store to it.
+@total fn tr_fw(f: u64, w: u64) -> u64 {
+    if f >= TR_MAXF { rt_fatal(99); return 0; }
+    if w >= TR_FSW { rt_fatal(99); return 0; }
+    return span_ld64(tr_f, TR_FW, f * TR_FSW + w);
+}
+
+@total fn tr_fsw(f: u64, w: u64, v: u64) -> u64 {
+    if f >= TR_MAXF { rt_fatal(99); return 0; }
+    if w >= TR_FSW { rt_fatal(99); return 0; }
+    span_st64(tr_f, TR_FW, f * TR_FSW + w, v);
+    return 0;
+}
+
+// Byte off of frame f's record, with 32 bytes from there inside it.
+@total fn tr_fp(f: u64, off: u64) -> u64 {
+    if f >= TR_MAXF { rt_fatal(99); return 0; }
+    if off > TR_FS32 { rt_fatal(99); return 0; }
+    return tr_f + TR_FS * f + off;
 }
 
 // n bytes at p onto the heap: their offset.
@@ -156,12 +209,18 @@ fn tr_bytes(p: u64, n: u64) -> u64 {
     if n == 0 {
         return o;
     }
-    if tr_hp + n + 8 > TR_HEAP {
+    // tr_hp + n + 8 > TR_HEAP
+    if o > TR_HEAP8 {
+        tr_over = 1;
+        return 0;
+    }
+    let room = TR_HEAP8 - o;
+    if n > room {
         tr_over = 1;
         return 0;
     }
     ev_move(tr_heap + o, p, n);
-    tr_hp = tr_hp + (n + 7) / 8 * 8;
+    tr_hp = o + (n + 7) / 8 * 8;
     return o;
 }
 
@@ -177,41 +236,50 @@ fn tr_bytes(p: u64, n: u64) -> u64 {
 fn tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if tr_nf == TR_MAXF {
         rt_fatal(91);
+        return 0;
     }
     let f = tr_nf;
-    tr_nf = tr_nf + 1;
-    let r = tr_fr(f);
+    tr_nf = f + 1;
     let k = 0;
-    while k < TR_FS fuel TR_FS {
-        store64(r + k, 0);
-        k = k + 8;
+    while k < TR_FSW fuel TR_FSW {
+        tr_fsw(f, k, 0);
+        k = k + 1;
     }
-    store64(r + TRF_PARENT, tr_cur);
-    if ev_trace == 3 && tr_cur != 0 {
-        store64(r + TRF_CSTEP, tr_pend[cf_depth]);
+    let cur = tr_cur;
+    tr_fsw(f, TRF_PARENT / 8, cur);
+    if ev_trace == 3 && cur != 0 {
+        let d = cf_depth;
+        if d >= 1026 { rt_fatal(99); return 0; }
+        tr_fsw(f, TRF_CSTEP / 8, tr_pend[d]);
     }
-    store64(r + TRF_KIND, kind);
-    store64(r + TRF_GAS, gas);
-    store64(r + TRF_ST, EV_CONT);
-    store64(r + TRF_ID, f);
-    store64(r + TRF_LOGK, tr_logk);
-    store64(r + TRF_IN, tr_bytes(inp, n));
-    store64(r + TRF_INN, n);
-    tr_addr(r + TRF_FROM, from_w);
-    tr_addr(r + TRF_TO, to_w);
+    tr_fsw(f, TRF_KIND / 8, kind);
+    tr_fsw(f, TRF_GAS / 8, gas);
+    tr_fsw(f, TRF_ST / 8, EV_CONT);
+    tr_fsw(f, TRF_ID / 8, f);
+    tr_fsw(f, TRF_LOGK / 8, tr_logk);
+    tr_fsw(f, TRF_IN / 8, tr_bytes(inp, n));
+    tr_fsw(f, TRF_INN / 8, n);
+    tr_addr(tr_fp(f, TRF_FROM), from_w);
+    tr_addr(tr_fp(f, TRF_TO), to_w);
     if value_w != 0 {
-        w_to_be(r + TRF_VAL, 0, value_w);
+        w_to_be(tr_fp(f, TRF_VAL), 0, value_w);
     }
-    if tr_cur != 0 {
-        let p = tr_fr(tr_cur - 1);
-        store64(r + TRF_DEPTH, load64(p + TRF_DEPTH) + 1);
-        store64(p + TRF_NCH, load64(p + TRF_NCH) + 1);
-        if load64(p + TRF_LAST) == 0 {
-            store64(p + TRF_FIRST, f + 1);
+    if cur != 0 {
+        let p = cur - 1;
+        // a child is a later frame: depth and children stay below TR_MAXF
+        let dp = tr_fw(p, TRF_DEPTH / 8);
+        if dp >= TR_MAXF { rt_fatal(99); return 0; }
+        tr_fsw(f, TRF_DEPTH / 8, dp + 1);
+        let nch = tr_fw(p, TRF_NCH / 8);
+        if nch >= TR_MAXF { rt_fatal(99); return 0; }
+        tr_fsw(p, TRF_NCH / 8, nch + 1);
+        let last = tr_fw(p, TRF_LAST / 8);
+        if last == 0 {
+            tr_fsw(p, TRF_FIRST / 8, f + 1);
         } else {
-            store64(tr_fr(load64(p + TRF_LAST) - 1) + TRF_NEXT, f + 1);
+            tr_fsw(last - 1, TRF_NEXT / 8, f + 1);
         }
-        store64(p + TRF_LAST, f + 1);
+        tr_fsw(p, TRF_LAST / 8, f + 1);
     }
     tr_cur = f + 1;
     return 0;
@@ -219,23 +287,26 @@ fn tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: 
 
 // Closes the open frame: status st, gas left, output.
 fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
-    if tr_cur == 0 {
+    let cur = tr_cur;
+    if cur == 0 {
         return 0;
     }
-    let r = tr_fr(tr_cur - 1);
-    store64(r + TRF_ST, st);
-    store64(r + TRF_LEFT, left);
-    store64(r + TRF_OUT, tr_bytes(out, outn));
-    store64(r + TRF_OUTN, outn);
+    let f = cur - 1;
+    tr_fsw(f, TRF_ST / 8, st);
+    tr_fsw(f, TRF_LEFT / 8, left);
+    tr_fsw(f, TRF_OUT / 8, tr_bytes(out, outn));
+    tr_fsw(f, TRF_OUTN / 8, outn);
     if st == EV_REVERT {
-        store64(r + TRF_HALT, Halt.Revert);
-    } else if st == EV_ERR && load64(r + TRF_HALT) == Halt.None {
-        store64(r + TRF_HALT, Halt.OutOfGas);
+        tr_fsw(f, TRF_HALT / 8, Halt.Revert);
+    } else if st == EV_ERR && tr_fw(f, TRF_HALT / 8) == Halt.None {
+        tr_fsw(f, TRF_HALT / 8, Halt.OutOfGas);
     }
     if st != EV_OK {
-        tr_logk = load64(r + TRF_LOGK);  // evm2-inspectors: a failed frame's logs leave the count
+        tr_logk = tr_fw(f, TRF_LOGK / 8);  // evm2-inspectors: a failed frame's logs leave the count
     }
-    tr_cur = load64(r + TRF_PARENT);
+    let par = tr_fw(f, TRF_PARENT / 8);
+    if par > TR_MAXF { rt_fatal(99); return 0; }
+    tr_cur = par;
     return 0;
 }
 
@@ -256,13 +327,14 @@ fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
 // SELFDESTRUCT in the open frame to account word to_w with value word v
 // (revm's selfdestruct inspector: fields of the frame, not a frame).
 fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
-    if tr_cur == 0 {
+    let cur = tr_cur;
+    if cur == 0 {
         return 0;
     }
-    let r = tr_fr(tr_cur - 1);
-    store64(r + TRF_SD, 1);
-    tr_addr(r + TRF_SDTO, to_w);
-    w_to_be(r + TRF_SDVAL, 0, v);
+    let f = cur - 1;
+    tr_fsw(f, TRF_SD / 8, 1);
+    tr_addr(tr_fp(f, TRF_SDTO), to_w);
+    w_to_be(tr_fp(f, TRF_SDVAL), 0, v);
     return 0;
 }
 
@@ -327,44 +399,100 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 // transaction's logs so far; the record at rec (logs.tl layout) is copied.
 fn tr_log(k0: u64, rec: u64) -> u64 {
     let k = tr_logk;                 // the inspector's count: logs of frames that failed are taken back
-    tr_logk = tr_logk + 1;
+    if k >= TR_MAXK { rt_fatal(99); return 0; }
+    tr_logk = k + 1;
     if tr_nl == TR_MAXL {
         tr_over = 1;
         return 0;
     }
-    if tr_cur == 0 {
+    let nl = tr_nl;
+    let cur = tr_cur;
+    if cur == 0 {
         return 0;
     }
-    let ntop = load64(rec + 8);
-    let n = load64(rec + 16);
-    let l = tr_l + TR_LS * tr_nl;
-    let f = tr_cur - 1;
-    let r = tr_fr(f);
-    store64(l, f);
-    store64(l + 8, load64(r + TRF_NCH));
-    store64(l + 16, k);
-    store64(l + 24, 0);
-    store64(l + 32, tr_bytes(rec + 24, 20 + 32 * ntop + n));
-    store64(l + 40, ntop);
-    store64(l + 48, n);
-    if load64(r + TRF_LOGL) == 0 {
-        store64(r + TRF_LOG0, tr_nl + 1);
+    // the record's header: journal position, ntop, data length (logs.tl
+    // lg_put keeps ntop at most 4 and the data inside its heap)
+    if rec >= TR_TOP { rt_fatal(99); return 0; }
+    let ntop = span_ld64(rec, 3, 1);
+    let n = span_ld64(rec, 3, 2);
+    if ntop > 4 { rt_fatal(99); return 0; }
+    if n > TR_HEAP { rt_fatal(99); return 0; }
+    let f = cur - 1;
+    tr_lsw(nl, 0, f);
+    tr_lsw(nl, 1, tr_fw(f, TRF_NCH / 8));
+    tr_lsw(nl, 2, k);
+    tr_lsw(nl, 3, 0);
+    tr_lsw(nl, 4, tr_bytes(rec + 24, 20 + 32 * ntop + n));
+    tr_lsw(nl, 5, ntop);
+    tr_lsw(nl, 6, n);
+    let ll = tr_fw(f, TRF_LOGL / 8);
+    if ll == 0 {
+        tr_fsw(f, TRF_LOG0 / 8, nl + 1);
     } else {
-        store64(tr_l + TR_LS * (load64(r + TRF_LOGL) - 1) + 24, tr_nl + 1);
+        tr_lsw(ll - 1, 3, nl + 1);
     }
-    store64(r + TRF_LOGL, tr_nl + 1);
-    tr_nl = tr_nl + 1;
+    tr_fsw(f, TRF_LOGL / 8, nl + 1);
+    tr_nl = nl + 1;
+    return 0;
+}
+
+// A store to word w of log record l.
+@total fn tr_lsw(l: u64, w: u64, v: u64) -> u64 {
+    if l >= TR_MAXL { rt_fatal(99); return 0; }
+    if w >= TR_LSW { rt_fatal(99); return 0; }
+    span_st64(tr_l, TR_LW, l * TR_LSW + w, v);
     return 0;
 }
 
 // ---- touched state ---------------------------------------------------------
 
-fn tr_acct(j: u64) -> u64 {
+// Account and slot records (node/rpc_trace*.tl read them).
+@total fn tr_acct(j: u64) -> u64 {
+    if j >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_a + TR_AS * j;
 }
 
-fn tr_slot(j: u64) -> u64 {
+@total fn tr_slot(j: u64) -> u64 {
+    if j >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_s + TR_SS * j;
+}
+
+// Byte off of account j's record, with 32 bytes from there inside it.
+@total fn tr_ap(j: u64, off: u64) -> u64 {
+    if j >= TR_MAXA { rt_fatal(99); return 0; }
+    if off > TR_AS32 { rt_fatal(99); return 0; }
+    return tr_a + TR_AS * j + off;
+}
+
+// Word w of account j's record, and a store to it.
+@total fn tr_ar(j: u64, w: u64) -> u64 {
+    if j >= TR_MAXA { rt_fatal(99); return 0; }
+    if w >= TR_ASW { rt_fatal(99); return 0; }
+    return span_ld64(tr_a, TR_AW, j * TR_ASW + w);
+}
+
+@total fn tr_asw(j: u64, w: u64, v: u64) -> u64 {
+    if j >= TR_MAXA { rt_fatal(99); return 0; }
+    if w >= TR_ASW { rt_fatal(99); return 0; }
+    span_st64(tr_a, TR_AW, j * TR_ASW + w, v);
+    return 0;
+}
+
+// Byte off of slot e's record, with 32 bytes from there inside it.
+@total fn tr_sp(e: u64, off: u64) -> u64 {
+    if e >= TR_MAXS { rt_fatal(99); return 0; }
+    if off > TR_SS32 { rt_fatal(99); return 0; }
+    return tr_s + TR_SS * e + off;
+}
+
+// Byte off of state.tl's storage entry e (SX_SE bytes), with 32 bytes from
+// there inside it.
+@total fn tr_ep(e: u64, off: u64) -> u64 {
+    if e >= SX_MAXS { rt_fatal(99); return 0; }
+    if off > TR_SE32 { rt_fatal(99); return 0; }
+    let a = sx_ent(e);
+    if a >= TR_TOP { rt_fatal(99); return 0; }
+    return a + off;
 }
 
 // sx_tx_end, before its deletes: every account and slot the transaction
@@ -374,51 +502,55 @@ fn tr_state_pre() -> u64 {
     tr_na = 0;
     tr_ns = 0;
     let i = 0;
-    while i < sx_n fuel SX_MAXA {
-        let r = tr_acct(i);
-        sx_wcopy(r, sx_addr + 32 * i);
-        sx_wcopy(r + 32, sx_bal + 32 * i);
-        store64(r + 96, sx_nonce[i]);
-        store64(r + 112, sx_code[i]);
-        store64(r + 120, sx_clen[i]);
-        store64(r + 152, sx_live[i] | (sx_dead[i] << 1));
+    let na = sx_n;
+    while i < na fuel SX_MAXA {
+        sx_wcopy(tr_ap(i, 0), sx_addr + 32 * i);
+        sx_wcopy(tr_ap(i, 32), sx_bal + 32 * i);
+        tr_asw(i, 96 / 8, sx_nonce[i]);
+        tr_asw(i, 112 / 8, sx_code[i]);
+        tr_asw(i, 120 / 8, sx_clen[i]);
+        tr_asw(i, 152 / 8, sx_live[i] | (sx_dead[i] << 1));
         i = i + 1;
     }
     tr_na = sx_n;
     // walking the journal back, the earliest entry of each kind wins
-    let j = jr_n;
-    while j > 0 fuel SX_JMAX {
-        j = j - 1;
+    let jn = jr_n;
+    let c = 0;
+    while c < jn fuel SX_JMAX {
+        let c1 = c + 1;
+        if c1 > jn { rt_fatal(99); return 0; }
+        let j = jn - c1;
         let k = jr_k[j];
         let a = jr_a[j];
         let w = jr_w + 32 * j;
         if k == J_BAL {
-            sx_wcopy(tr_acct(a) + 32, w);
+            sx_wcopy(tr_ap(a, 32), w);
         } else if k == J_NONCE {
-            store64(tr_acct(a) + 96, jr_b[j]);
+            tr_asw(a, 96 / 8, jr_b[j]);
         } else if k == J_CODE {
-            store64(tr_acct(a) + 112, jr_b[j]);
-            store64(tr_acct(a) + 120, load64(w));
+            tr_asw(a, 112 / 8, jr_b[j]);
+            tr_asw(a, 120 / 8, span_ld64(w, 4, 0));    // the journal's 32-byte cell: the old length
         } else if k == J_LIVE {
-            store64(tr_acct(a) + 152, (load64(tr_acct(a) + 152) & 2) | (jr_b[j] & 1));
+            tr_asw(a, 152 / 8, (tr_ar(a, 152 / 8) & 2) | (jr_b[j] & 1));
         }
+        c = c + 1;
     }
     let e = 0;
-    while e < sx_sn fuel SX_MAXS {
-        if e == TR_MAXS {
+    let sn = sx_sn;
+    while e < sn fuel SX_MAXS {
+        if e >= TR_MAXS {
             tr_over = 1;
             break;
         }
-        let a = sx_ent(e);
-        let s = tr_slot(e);
-        store64(s, load64(a));
-        sx_wcopy(s + 8, a + 8);
-        if load64(a + 120) == 1 {
-            sx_wcopy(s + 40, a + 160);       // masked (created over storage): the prior original
+        let a = tr_ep(e, 0);
+        span_st64(tr_s, TR_SW, e * TR_SSW, span_ld64(a, SX_SE / 8, 0));
+        sx_wcopy(tr_sp(e, 8), tr_ep(e, 8));
+        if span_ld64(a, SX_SE / 8, 120 / 8) == 1 {
+            sx_wcopy(tr_sp(e, 40), tr_ep(e, 160));       // masked (created over storage): the prior original
         } else {
-            sx_wcopy(s + 40, a + 72);
+            sx_wcopy(tr_sp(e, 40), tr_ep(e, 72));
         }
-        sx_wcopy(s + 72, a + 40);
+        sx_wcopy(tr_sp(e, 72), tr_ep(e, 40));
         tr_ns = e + 1;
         e = e + 1;
     }
@@ -429,18 +561,19 @@ fn tr_state_pre() -> u64 {
 // read as empty).
 fn tr_state_post() -> u64 {
     let i = 0;
-    while i < tr_na fuel SX_MAXA {
-        let r = tr_acct(i);
-        sx_wcopy(r + 64, sx_bal + 32 * i);
-        store64(r + 104, sx_nonce[i]);
-        store64(r + 128, sx_code[i]);
-        store64(r + 136, sx_clen[i]);
-        store64(r + 144, sx_live[i] | (sx_gone[i] << 1) | (sx_new[i] << 2));
+    let na = tr_na;
+    while i < na fuel SX_MAXA {
+        sx_wcopy(tr_ap(i, 64), sx_bal + 32 * i);
+        tr_asw(i, 104 / 8, sx_nonce[i]);
+        tr_asw(i, 128 / 8, sx_code[i]);
+        tr_asw(i, 136 / 8, sx_clen[i]);
+        tr_asw(i, 144 / 8, sx_live[i] | (sx_gone[i] << 1) | (sx_new[i] << 2));
         i = i + 1;
     }
     let e = 0;
-    while e < tr_ns fuel SX_MAXS {
-        sx_wcopy(tr_slot(e) + 72, sx_ent(e) + 40);
+    let ns = tr_ns;
+    while e < ns fuel SX_MAXS {
+        sx_wcopy(tr_sp(e, 72), tr_ep(e, 40));
         e = e + 1;
     }
     tr_post = 1;
@@ -469,8 +602,9 @@ const TRSF_SLOAD = 2;        // a storage change: SLOAD (cold)
 const TRSF_SSTORE = 4;
 const TRSF_PEND = 8;         // a cold SLOAD's value still to read
 
-var tr_st: u64;              // step records
-var tr_st2: u64;
+@range(140737488355328) var tr_st: u64;              // step records
+@range(140737488355328) var tr_st2: u64;
+var tr_st_ready: u64;
 @capacity(TR_MAXST, drop) var tr_nst: u64;
 var tr_st_stack: u64;        // options: record the stack, memory, return data
 var tr_st_mem: u64;
@@ -479,9 +613,14 @@ var tr_st_vm: u64;           // record vmTrace effects (pushes, memory written, 
 var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 
 @once fn tr_steps_init() -> u64 {
-    if tr_st == 0 {
-        tr_st = rt_mmap(TR_STS * TR_MAXST);
-        tr_st2 = rt_mmap(TR_STS2 * TR_MAXST);
+    if tr_st_ready == 0 {
+        tr_st_ready = 1;
+        let a = tr_mmap(TR_STS * TR_MAXST);
+        let b = tr_mmap(TR_STS2 * TR_MAXST);
+        if a >= TR_TOP { rt_fatal(99); return 0; }
+        if b >= TR_TOP { rt_fatal(99); return 0; }
+        tr_st = a;
+        tr_st2 = b;
     }
     tr_nst = 0;
     let i = 0;
@@ -492,42 +631,101 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
     return 0;
 }
 
-fn tr_sr(i: u64) -> u64 {
+// Step i's records (node/rpc_trace*.tl read them).
+@total fn tr_sr(i: u64) -> u64 {
+    if i >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_st + TR_STS * i;
 }
 
-fn tr_sr2(i: u64) -> u64 {
+@total fn tr_sr2(i: u64) -> u64 {
+    if i >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_st2 + TR_STS2 * i;
+}
+
+// Word w of step i's first record, and a store to it.
+@total fn tr_s1(i: u64, w: u64) -> u64 {
+    if i >= TR_MAXST { rt_fatal(99); return 0; }
+    if w >= TR_STSW { rt_fatal(99); return 0; }
+    return span_ld64(tr_st, TR_STW, i * TR_STSW + w);
+}
+
+@total fn tr_s1w(i: u64, w: u64, v: u64) -> u64 {
+    if i >= TR_MAXST { rt_fatal(99); return 0; }
+    if w >= TR_STSW { rt_fatal(99); return 0; }
+    span_st64(tr_st, TR_STW, i * TR_STSW + w, v);
+    return 0;
+}
+
+// Word w of step i's second record, and a store to it.
+@total fn tr_s2(i: u64, w: u64) -> u64 {
+    if i >= TR_MAXST { rt_fatal(99); return 0; }
+    if w >= TR_STS2W { rt_fatal(99); return 0; }
+    return span_ld64(tr_st2, TR_ST2W, i * TR_STS2W + w);
+}
+
+@total fn tr_s2w(i: u64, w: u64, v: u64) -> u64 {
+    if i >= TR_MAXST { rt_fatal(99); return 0; }
+    if w >= TR_STS2W { rt_fatal(99); return 0; }
+    span_st64(tr_st2, TR_ST2W, i * TR_STS2W + w, v);
+    return 0;
+}
+
+// Byte off of step i's second record, with 32 bytes from there inside it.
+@total fn tr_s2p(i: u64, off: u64) -> u64 {
+    if i >= TR_MAXST { rt_fatal(99); return 0; }
+    if off > TR_STS232 { rt_fatal(99); return 0; }
+    return tr_st2 + TR_STS2 * i + off;
+}
+
+// The running frame's stack word k from the top (k at most its height):
+// the stack is at most 1024 words in user memory.
+@total fn tr_stk(k: u64) -> u64 {
+    let sp = cf_sp;
+    let stk = cf_stk;
+    if sp > 1024 { rt_fatal(99); return 0; }
+    if stk >= TR_TOP { rt_fatal(99); return 0; }
+    if k > sp { rt_fatal(99); return 0; }
+    return stk + 32 * (sp - k);
+}
+
+// The running frame's memory bytes (below 2^47).
+@total fn tr_msz() -> u64 {
+    let mw = cf_mwords;
+    if mw > TR_MAXMW { rt_fatal(99); return 0; }
+    return 32 * mw;
 }
 
 // Ends step i with gas now left.
 fn tr_step_end(i: u64, gas: Gas) -> u64 {
-    let r = tr_sr(i);
-    let r2 = tr_sr2(i);
-    let f = load64(r2);
+    let f = tr_s2(i, 0);
     if (f & TRSF_COST) == 0 {
         let c = 0;
-        if load64(r + 16) > gas {
-            c = load64(r + 16) - gas;
+        let g0 = tr_s1(i, 16 / 8);
+        if g0 > gas {
+            c = g0 - gas;
         }
-        store64(r + 24, c);
-        store64(r2, f | TRSF_COST);
+        tr_s1w(i, 24 / 8, c);
+        tr_s2w(i, 0, f | TRSF_COST);
     }
     if (f & TRSF_PEND) != 0 && cf_sp > 0 {
-        w_to_be(r2 + 40, 0, cf_stk + 32 * (cf_sp - 1));
-        store64(r2, load64(r2) & (0xffffffffffffffff - TRSF_PEND));
+        w_to_be(tr_s2p(i, 40), 0, tr_stk(1));
+        tr_s2w(i, 0, tr_s2(i, 0) & (0xffffffffffffffff - TRSF_PEND));
     }
     if tr_st_vm == 1 {
-        let op = load64(r + 8);
+        let op = tr_s1(i, 8 / 8);
+        if op >= 256 { rt_fatal(99); return 0; }
+        let sp = cf_sp;
+        if sp > 1024 { rt_fatal(99); return 0; }
         let n = ev_out[op];
-        if n > cf_sp {
-            n = cf_sp;
+        if n > sp {
+            n = sp;
         }
-        store64(r2 + 128, tr_bytes(cf_stk + 32 * (cf_sp - n), 32 * n));
-        store64(r2 + 136, n);
-        store64(r2 + 144, gas);
-        let mo = load64(r2 + 112);
-        let ml = load64(r2 + 120);
+        if n > 1024 { rt_fatal(99); return 0; }
+        tr_s2w(i, 128 / 8, tr_bytes(tr_stk(n), 32 * n));
+        tr_s2w(i, 136 / 8, n);
+        tr_s2w(i, 144 / 8, gas);
+        let mo = tr_s2(i, 112 / 8);
+        let ml = tr_s2(i, 120 / 8);
         if ml != TRS_NONE {
             if op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xfa {
                 if cf_rdlen < ml {
@@ -536,19 +734,24 @@ fn tr_step_end(i: u64, gas: Gas) -> u64 {
             }
         }
         if ml == 0 {
-            store64(r2 + 120, TRS_NONE);   // a call that wrote nothing back changed no memory
+            tr_s2w(i, 120 / 8, TRS_NONE);   // a call that wrote nothing back changed no memory
         } else if ml != TRS_NONE {
-            let msz = 32 * cf_mwords;
+            let msz = tr_msz();
+            let mem = cf_mem;
+            let src = mem;
             let d = 0;
             if mo < msz {
+                if mem >= TR_TOP { rt_fatal(99); return 0; }
+                if mo >= TR_TOP { rt_fatal(99); return 0; }
+                src = mem + mo;
                 d = msz - mo;
                 if ml < d {
                     d = ml;
                 }
             }
-            store64(r2 + 152, tr_bytes(cf_mem + mo, d));
-            store64(r2 + 160, d);
-            store64(r2 + 120, ml);
+            tr_s2w(i, 152 / 8, tr_bytes(src, d));   // no bytes (d 0) read none
+            tr_s2w(i, 160 / 8, d);
+            tr_s2w(i, 120 / 8, ml);
         }
     }
     return 0;
@@ -616,8 +819,10 @@ var tr_moff: u64;
 
 fn tr_step(pc: u64, op: u64) -> u64 {
     let d = cf_depth;
-    if tr_pend[d] != 0 {
-        tr_step_end(tr_pend[d] - 1, cf_gas);
+    if d >= 1026 { rt_fatal(99); return 0; }
+    let pe = tr_pend[d];
+    if pe != 0 {
+        tr_step_end(pe - 1, cf_gas);
         tr_pend[d] = 0;
     }
     if tr_nst == TR_MAXST {
@@ -625,53 +830,57 @@ fn tr_step(pc: u64, op: u64) -> u64 {
         return 0;
     }
     let i = tr_nst;
-    tr_nst = tr_nst + 1;
-    let r = tr_sr(i);
-    let r2 = tr_sr2(i);
-    store64(r, pc);
-    store64(r + 8, op);
-    store64(r + 16, cf_gas);
-    store64(r + 24, 0);
-    store64(r + 32, d + 1 + tr_batch);
-    store64(r + 40, sx_refund);
-    store64(r + 48, 0);
-    store64(r + 56, 0);
-    store64(r + 64, 0);
-    store64(r + 72, 0);
-    store64(r + 80, 0);
-    store64(r + 88, 0);
+    tr_nst = i + 1;
+    let b = tr_batch;
+    if b > 1 { rt_fatal(99); return 0; }
+    tr_s1w(i, 0, pc);
+    tr_s1w(i, 1, op);
+    tr_s1w(i, 2, cf_gas);
+    tr_s1w(i, 3, 0);
+    tr_s1w(i, 4, d + 1 + b);
+    tr_s1w(i, 5, sx_refund);
+    tr_s1w(i, 6, 0);
+    tr_s1w(i, 7, 0);
+    tr_s1w(i, 8, 0);
+    tr_s1w(i, 9, 0);
+    tr_s1w(i, 10, 0);
+    tr_s1w(i, 11, 0);
     if tr_st_stack == 1 {
-        store64(r + 48, tr_bytes(cf_stk, 32 * cf_sp));
-        store64(r + 56, cf_sp);
+        let sp = cf_sp;
+        if sp > 1024 { rt_fatal(99); return 0; }
+        tr_s1w(i, 6, tr_bytes(cf_stk, 32 * sp));
+        tr_s1w(i, 7, sp);
     }
     if tr_st_mem == 1 {
-        store64(r + 64, tr_bytes(cf_mem, 32 * cf_mwords));
-        store64(r + 72, 32 * cf_mwords);
+        let msz = tr_msz();
+        tr_s1w(i, 8, tr_bytes(cf_mem, msz));
+        tr_s1w(i, 9, msz);
     }
     if tr_st_rd == 1 {
-        store64(r + 80, tr_bytes(cf_rd, cf_rdlen));
-        store64(r + 88, cf_rdlen);
+        tr_s1w(i, 10, tr_bytes(cf_rd, cf_rdlen));
+        tr_s1w(i, 11, cf_rdlen);
     }
-    store64(r2, 0);
-    store64(r2 + 96, 0);
-    store64(r2 + 104, tr_cur);
-    store64(r2 + 120, TRS_NONE);
-    store64(r2 + 136, 0);
-    store64(r2 + 160, 0);
+    tr_s2w(i, 0, 0);
+    tr_s2w(i, 96 / 8, 0);
+    tr_s2w(i, 104 / 8, tr_cur);
+    tr_s2w(i, 120 / 8, TRS_NONE);
+    tr_s2w(i, 136 / 8, 0);
+    tr_s2w(i, 160 / 8, 0);
     if tr_st_vm == 1 {
         let ml = tr_mem_range(op);
-        store64(r2 + 112, tr_moff);
-        store64(r2 + 120, ml);
+        tr_s2w(i, 112 / 8, tr_moff);
+        tr_s2w(i, 120 / 8, ml);
     }
     if (op == 0x54 || op == 0x55) && cf_sp >= 1 + (op == 0x55) {
-        let k = cf_stk + 32 * (cf_sp - 1);
-        w_to_be(r2 + 8, 0, k);
-        tr_addr(r2 + 72, acct_addr(cf_self));
+        w_to_be(tr_s2p(i, 8), 0, tr_stk(1));
+        let me = cf_self;
+        if me >= SX_MAXA { rt_fatal(99); return 0; }
+        tr_addr(tr_s2p(i, 72), acct_addr(me));
         if op == 0x55 {
-            w_to_be(r2 + 40, 0, cf_stk + 32 * (cf_sp - 2));
-            store64(r2, TRSF_SSTORE);
+            w_to_be(tr_s2p(i, 40), 0, tr_stk(2));
+            tr_s2w(i, 0, TRSF_SSTORE);
         } else {
-            store64(r2, TRSF_SLOAD | TRSF_PEND);
+            tr_s2w(i, 0, TRSF_SLOAD | TRSF_PEND);
         }
     }
     tr_pend[d] = i + 1;
@@ -704,12 +913,13 @@ fn tr_step(pc: u64, op: u64) -> u64 {
 
 // The code the open frame runs (vmTrace), copied.
 fn tr_frame_code(code: u64, n: u64) -> u64 {
-    if tr_cur == 0 {
+    let cur = tr_cur;
+    if cur == 0 {
         return 0;
     }
-    let r = tr_fr(tr_cur - 1);
-    store64(r + TRF_CODE_OFF, tr_bytes(code, n));
-    store64(r + TRF_CODE_LEN, n);
+    let f = cur - 1;
+    tr_fsw(f, TRF_CODE_OFF / 8, tr_bytes(code, n));
+    tr_fsw(f, TRF_CODE_LEN / 8, n);
     return 0;
 }
 
@@ -717,14 +927,15 @@ fn tr_frame_code(code: u64, n: u64) -> u64 {
 // names its reason on it).
 fn tr_frame_end(st: u64) -> u64 {
     let d = cf_depth;
-    if tr_pend[d] != 0 {
-        let i = tr_pend[d] - 1;
+    if d >= 1026 { rt_fatal(99); return 0; }
+    let pe = tr_pend[d];
+    if pe != 0 {
+        let i = pe - 1;
         tr_step_end(i, cf_gas);
         if st == EV_ERR && tr_cur != 0 {
-            store64(tr_sr2(i) + 96, 1);
+            tr_s2w(i, 96 / 8, 1);
         }
         tr_pend[d] = 0;
     }
     return 0;
 }
-@legacy;
