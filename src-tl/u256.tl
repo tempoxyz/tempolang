@@ -141,4 +141,3 @@ var limb: [u64; U_LIMBS];
     put_num(limb[a * 4]);
     return 0;
 }
-@legacy;

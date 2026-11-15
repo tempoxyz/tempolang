@@ -67,13 +67,13 @@ var asm_fix_label: [u64; ASM_MAX_FIXUPS];
 }
 
 // -m as an i32 in two's complement, for 0 <= m <= 2^31.
-fn asm_neg32(m: u64) -> u64 {
-    return (ASM_2_32 - m) & ASM_M32;
+@total fn asm_neg32(m: u64) -> u64 {
+    return (ASM_2_32 - (m & ASM_M32)) & ASM_M32;
 }
 
 // The i32 d plus the offset k, wrapped to 32 bits.
-fn asm_off32(d: u64, k: u64) -> u64 {
-    return (d + k) & ASM_M32;
+@total fn asm_off32(d: u64, k: u64) -> u64 {
+    return ((d & ASM_M32) + (k & ASM_M32)) & ASM_M32;
 }
 
 // A program past the assembler's tables is a compile error that names
@@ -216,7 +216,10 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
 // op dst, [base + disp]: the r64, r/m64 form of an ALU opcode given as its
 // r/m64, r64 form (ALU_ADD 01 -> 03, ADC 11 -> 13, SUB 29 -> 2b, SBB 19 ->
 // 1b, XOR 31 -> 33, OR 09 -> 0b).
-fn asm_alu_mem(opcode: u64, dst: u64, base: u64, disp: u64) -> u64 {
+@total fn asm_alu_mem(opcode: u64, dst: u64, base: u64, disp: u64) -> u64 {
+    if opcode > 253 {
+        rt_fatal(1);
+    }
     asm_rex(1, dst, base);
     asm_byte(opcode + 2);
     asm_mem(dst, base, disp);
@@ -293,8 +296,8 @@ fn asm_alu_mem(opcode: u64, dst: u64, base: u64, disp: u64) -> u64 {
     return pos;
 }
 
-fn asm_patch_i32(pos: u64, v: u64) -> u64 {
-    if pos + 4 > asm_len {
+@total fn asm_patch_i32(pos: u64, v: u64) -> u64 {
+    if pos > asm_len || asm_len - pos < 4 {
         rt_fatal(18);
     }
     asm_set32(pos, v);
@@ -320,15 +323,20 @@ fn asm_patch_i32(pos: u64, v: u64) -> u64 {
 }
 
 // Pad with int3 to a multiple of n (n >= 1).
-fn asm_align(n: u64) -> u64 {
-    while asm_len % n != 0 fuel ASM_CAP {
+@total fn asm_align(n: u64) -> u64 {
+    if n == 0 || n > ASM_CAP {
+        rt_fatal(1);
+    }
+    let k = 0;
+    while k < n && asm_len % n != 0 fuel ASM_CAP {
         asm_byte(0xcc);
+        k = k + 1;
     }
     return 0;
 }
 
 // Resolve every jump: rel32 = target - (fixup + 4), within 2 GiB.
-fn asm_finish() -> u64 {
+@total fn asm_finish() -> u64 {
     let i = 0;
     while i < asm_n_fixups fuel ASM_MAX_FIXUPS {
         let pos = asm_fix_at[i];
@@ -675,7 +683,10 @@ const ASM_SYS_EXIT = 60;
 }
 
 // The frame for n 8-byte slots, rounded up to 16 as Gen rounds it.
-fn asm_frame_size(n: u64) -> u64 {
+@total fn asm_frame_size(n: u64) -> u64 {
+    if n > ASM_CAP {
+        rt_fatal(1);
+    }
     return (8 * n + 15) / 16 * 16;
 }
 
@@ -735,8 +746,11 @@ fn asm_frame_size(n: u64) -> u64 {
 }
 
 // A call after its np arguments were pushed: call; add rsp, 8 * np.
-fn asm_call_args(l: u64, np: u64) -> u64 {
+@total fn asm_call_args(l: u64, np: u64) -> u64 {
     asm_call(l);
+    if np > ASM_CAP {
+        rt_fatal(1);
+    }
     if np > 0 {
         asm_add_rsp_imm32((8 * np) & ASM_M32);
     }
@@ -852,4 +866,3 @@ fn asm_call_args(l: u64, np: u64) -> u64 {
     asm_frame_store(fd);
     return 0;
 }
-@legacy;
