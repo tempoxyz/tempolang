@@ -202,7 +202,7 @@ fn un_scan() -> u64 {
 }
 
 // The file (index) of token t.
-fn un_file_of(t: u64) -> u64 {
+@total fn un_file_of(t: u64) -> u64 {
     let f = 0;
     while f < n_fs && fs_tok[f] <= t fuel MAX_FILES {
         f = f + 1;
@@ -256,10 +256,11 @@ fn un_sigs() -> u64 {
         while eat_p(P_RP) == 0 fuel MAX_TOK {
             p_ident();
             want_p(P_COLON);
-            if un_npu == UN_PU {
+            let u = un_ty();
+            if un_npu >= UN_PU {
                 t0_lim(20);
             }
-            un_pu[un_npu] = un_ty();
+            un_pu[un_npu] = u;
             un_nann = un_nann + (un_pu[un_npu] != 0);
             un_npu = un_npu + 1;
             if eat_p(P_COMMA) == 0 {
@@ -324,7 +325,7 @@ fn un_sealed(u: u64) -> u64 {
 }
 
 // The product unit of a * b, or 0.
-fn un_prod(a: u64, b: u64) -> u64 {
+@total fn un_prod(a: u64, b: u64) -> u64 {
     let k = 0;
     while k < un_npr fuel UN_PR {
         if (un_py[k] == a && un_pz[k] == b) || (un_py[k] == b && un_pz[k] == a) {
@@ -336,7 +337,7 @@ fn un_prod(a: u64, b: u64) -> u64 {
 }
 
 // The quotient unit of a / b, or 0.
-fn un_quot(a: u64, b: u64) -> u64 {
+@total fn un_quot(a: u64, b: u64) -> u64 {
     let k = 0;
     while k < un_npr fuel UN_PR {
         if un_px[k] == a && un_py[k] == b {

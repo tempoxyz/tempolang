@@ -265,17 +265,22 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
     if n_sym == SYM_CAP || n_pool + n > POOL_CAP {
         fail_lim(1, 0);
     }
-    sym_start[n_sym] = n_pool;
-    sym_len[n_sym] = n;
+    let y = n_sym;
+    sym_start[y] = n_pool;
+    sym_len[y] = n;
+    sym_slot[idx] = y + 1;
+    n_sym = y + 1;
     i = 0;
     while i < n fuel MAX_SRC {
-        sym_pool[n_pool] = lx_byte(which, s + i);
+        let b = lx_byte(which, s + i);
+        if n_pool >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        sym_pool[n_pool] = b;
         n_pool = n_pool + 1;
         i = i + 1;
     }
-    sym_slot[idx] = n_sym + 1;
-    n_sym = n_sym + 1;
-    return n_sym - 1;
+    return y;
 }
 
 // Intern kw_text's words, so the S_* constants are their symbols.
@@ -294,15 +299,15 @@ fn lx_init() -> u64 {
 
 // ---- the lexer ----
 
-fn t0_is_alpha(c: u64) -> u64 {
+@total fn t0_is_alpha(c: u64) -> u64 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-fn t0_is_digit(c: u64) -> u64 {
+@total fn t0_is_digit(c: u64) -> u64 {
     return c >= '0' && c <= '9';
 }
 
-fn t0_is_word(c: u64) -> u64 {
+@total fn t0_is_word(c: u64) -> u64 {
     return t0_is_alpha(c) || t0_is_digit(c) || c == '_';
 }
 
@@ -356,7 +361,7 @@ fn str_push(c: u64, line: u64) -> u64 {
 }
 
 // A digit's value in base, or P_NONE.
-fn lx_digit(c: u64, base: u64) -> u64 {
+@total fn lx_digit(c: u64, base: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
@@ -415,7 +420,7 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
     return v;
 }
 
-fn lx_punct2(c: u64, d: u64) -> u64 {
+@total fn lx_punct2(c: u64, d: u64) -> u64 {
     if c == '-' && d == '>' {
         return P_ARROW;
     }
@@ -446,7 +451,7 @@ fn lx_punct2(c: u64, d: u64) -> u64 {
     return P_NONE;
 }
 
-fn lx_punct1(c: u64) -> u64 {
+@total fn lx_punct1(c: u64) -> u64 {
     if c == '(' {
         return P_LP;
     }

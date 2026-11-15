@@ -464,6 +464,9 @@ fn decl_struct() -> u64 {
     if size < 8 {
         size = 8;
     }
+    if n_st >= MAX_ST {
+        t0_lim(5);
+    }
     st_first[n_st] = first;
     st_nf[n_st] = n_fd - first;
     st_size[n_st] = size;

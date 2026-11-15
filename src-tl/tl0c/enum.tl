@@ -531,6 +531,9 @@ fn en_scan_enum(i: u64) -> u64 {
             fail_lim(14, tok_line[j]);
         }
         let m = en_dot(name, v);
+        if en_nev >= EN_MAXV {
+            t0_lim(14);
+        }
         en_vs[en_nev] = v;
         en_vm[en_nev] = m;
         en_vt[m] = id + 1;
@@ -1049,6 +1052,9 @@ fn en_match(i: u64, depth: u64) -> u64 {
         en_outp(P_EQ, line);
         en_emit(st, b);
         en_outp(P_SEMI, line);
+    }
+    if en_nms >= EN_MAXM {
+        fail_at(48, line);
     }
     en_msdepth[en_nms] = depth;
     en_mssym[en_nms] = sym;

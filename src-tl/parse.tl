@@ -665,7 +665,7 @@ fn is_lang2_word(t: u64) -> u64 {
     return src[s] == 'l' && src[s + 1] == 'a' && src[s + 2] == 'n' && src[s + 3] == 'g' && src[s + 4] == '2';
 }
 
-fn term_cap() -> u64 {
+@total fn term_cap() -> u64 {
     if lang2 {
         return 16;
     }
@@ -1012,6 +1012,9 @@ fn invariant() -> u64 {
     inv_ts[n_invs] = start;
     inv_te[n_invs] = trim_end(start, tk_s[end]);
     inv_kind[n_invs] = kind;
+    if n_invs >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
     inv_a[n_invs] = a;
     inv_b[n_invs] = b;
     inv_vty[n_invs] = vty;
@@ -1111,6 +1114,9 @@ fn op() -> u64 {
         if cur_np >= MAX_PARAMS {
             fail_m(K_LIMIT, tk_line[tt], 12, nt, 0);
         }
+        if n_pa >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
         pa_lab[n_pa] = lab;
         pa_s[n_pa] = tk_s[pt];
         pa_e[n_pa] = tk_e[pt];
@@ -1142,6 +1148,9 @@ fn op() -> u64 {
     op_line[n_ops] = tk_line[kw];
     op_p0[n_ops] = cur_p0;
     op_np[n_ops] = cur_np;
+    if n_ops >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     op_l0[n_ops] = cur_l0;
     op_nl[n_ops] = cur_nl;
     op_body[n_ops] = body;
@@ -1198,6 +1207,9 @@ fn stmt() -> u64 {
         let semi = expect(T_SEMI);
         if cur_nl >= MAX_LOCALS {
             fail_m(K_LIMIT, line, 13, first, 0);
+        }
+        if n_la >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, line);
         }
         la_s[n_la] = tk_s[nt];
         la_e[n_la] = tk_e[nt];

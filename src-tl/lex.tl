@@ -44,20 +44,20 @@ var lex_full: u64;
 // The byte offset of that byte.
 var lex_pos: u64;
 
-fn is_alpha(c: u64) -> u64 {
+@total fn is_alpha(c: u64) -> u64 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-fn is_digit(c: u64) -> u64 {
+@total fn is_digit(c: u64) -> u64 {
     return c >= '0' && c <= '9';
 }
 
-fn is_word(c: u64) -> u64 {
+@total fn is_word(c: u64) -> u64 {
     return is_alpha(c) || is_digit(c) || c == '_';
 }
 
 // Two-character operators: += -= == != <= >= &&, else 99.
-fn pair(c: u64, d: u64) -> u64 {
+@total fn pair(c: u64, d: u64) -> u64 {
     if d == '=' {
         if c == '+' { return T_PLUS_ASSIGN; }
         if c == '-' { return T_MINUS_ASSIGN; }
@@ -73,7 +73,7 @@ fn pair(c: u64, d: u64) -> u64 {
 }
 
 // One-character tokens, else 99.
-fn single(c: u64) -> u64 {
+@total fn single(c: u64) -> u64 {
     if c == '(' { return T_LPAREN; }
     if c == ')' { return T_RPAREN; }
     if c == '{' { return T_LBRACE; }
@@ -95,6 +95,9 @@ fn single(c: u64) -> u64 {
 }
 
 fn add_tok(tag: u64, s: u64, e: u64, line: u64) -> u64 {
+    if n_tok >= MAX_TOKS {
+        exit(1);
+    }
     tk_tag[n_tok] = tag;
     tk_s[n_tok] = s;
     tk_e[n_tok] = e;

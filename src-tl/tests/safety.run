@@ -146,3 +146,9 @@ check0 < tests/safety/ok_cap_mempool_final.tl => tests/safety/ok_cap_mempool_fin
 check0 < tests/safety/ok_cap_reack.tl => tests/safety/ok_cap_reack.report
 build0 < tests/safety/ok_cap_mempool_final.tl
 build0 < tests/safety/ok_cap_reack.tl
+build0 < tests/safety/ok_range_facts.tl
+check0 < tests/safety/ok_range_facts.tl => tests/safety/ok_range_facts.report
+build0 < tests/safety/ok_noret_return.tl
+check0 < tests/safety/ok_noret_return.tl => tests/safety/ok_noret_return.report
+!1 build0 < tests/safety/reject_range_unguarded.tl => tests/safety/reject_range_unguarded.out
+!1 check0 < tests/safety/reject_range_unguarded.tl => tests/safety/reject_range_unguarded.report

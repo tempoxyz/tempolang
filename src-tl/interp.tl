@@ -85,7 +85,7 @@ fn interp_reset() -> u64 {
 
 // ---- the state store ----
 
-fn mix(h: u64, v: u64) -> u64 {
+@total fn mix(h: u64, v: u64) -> u64 {
     return wmul(h ^ v, FNV_PRIME);
 }
 
@@ -391,7 +391,7 @@ fn map_key(k0: u64, k1: u64) -> u64 {
     return 0;
 }
 
-fn scalar_key() -> u64 {
+@total fn scalar_key() -> u64 {
     u_zero(IS_K0);
     u_zero(IS_K1);
     return 0;
@@ -498,7 +498,7 @@ fn it_eval(id: u64) -> u64 {
 }
 
 // CmpOp::holds for cmp = u_cmp(l, r) (0 less, 1 equal, 2 greater).
-fn holds(op: u64, cmp: u64) -> u64 {
+@total fn holds(op: u64, cmp: u64) -> u64 {
     if op == 0 {
         return cmp != 2;
     }
