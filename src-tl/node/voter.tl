@@ -115,6 +115,7 @@ var vt_vx_us: u64;          // their us
 var vt_vx_tx: u64;          // their transactions
 var vt_vx_last: u64;        // the last one's us
 var vt_vx_ltx: u64;         // and its transactions
+var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 @once fn vt_init() -> u64 {
     if vt_ready == 1 {
@@ -310,6 +311,7 @@ fn vt_ctx_ok() -> u64 {
         return E_PARENT_HASH;
     }
     let hdr = fld(0, 0);
+    vt_ap_ntx = pl[fld(0, B_TXS)];   // its transactions (vt_vx_note; the pool is reused past here)
     if check_ctx == 1 && vt_ctx_ok() == 0 {
         return E_EXTRA;
     }
@@ -536,7 +538,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
 fn vt_vx_note(e: u64, us: u64) -> u64 {
     let n = 0;
     if e == 0 {
-        n = pl[fld(0, B_TXS)];
+        n = vt_ap_ntx;
     }
     vt_vx_n = vt_vx_n + 1;
     vt_vx_us = vt_vx_us + us;
