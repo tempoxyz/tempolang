@@ -79,7 +79,7 @@ var ca_top8: [u64; 8];
     return 0;
 }
 
-@total @pre(k <= 7) fn ca_w(k: u64) -> u64 {
+@trusted("word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 7) fn ca_w(k: u64) -> u64 {
     return ca_x + 32 * k;
 }
 
@@ -90,7 +90,7 @@ var ca_top8: [u64; 8];
 
 // ---- transient context ------------------------------------------------------
 
-fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
+@total fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
     let aw = ca_w(0);
     w_from_be(aw, ca_a, 0, 20);
     let ai = sx_slot(aw);
@@ -102,7 +102,14 @@ fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
     } else {
         w_set64(vw, small);
     }
-    sx_t_write(sx_sfind(1, ai, kw, 1) - 1, vw);
+    let e = sx_sfind(1, ai, kw, 1);
+    if e == 0 {
+        rt_fatal(95); return 0;
+    }
+    if e > SX_MAXT {
+        rt_fatal(95); return 0;
+    }
+    sx_t_write(e - 1, vw);
     return 0;
 }
 
@@ -308,7 +315,7 @@ fn ca_commit_hash(salt32: u64, version: u64, threshold: u64, arr: u64, n: u64, o
 // ---- account state -------------------------------------------------------------
 
 // with_loaded_account(a20) (warm read 100, cold 2500 more): sets ca_slot.
-fn ca_acct(a20: u64) -> u64 {
+@total fn ca_acct(a20: u64) -> u64 {
     let r = np_acct_code(a20);
     if r != NP_OK {
         return r;
@@ -893,17 +900,19 @@ fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        hd_zero(np_out, 32);
+        hd_zero(np_o(), 32);
         if np_flag == 1 {
-            store8(np_out, 0x16);
-            store8(np_out + 1, 0x26);
-            store8(np_out + 2, 0xba);
-            store8(np_out + 3, 0x7e);
+            let npo1 = np_o();
+            store8(npo1, 0x16);
+            store8(npo1 + 1, 0x26);
+            store8(npo1 + 2, 0xba);
+            store8(npo1 + 3, 0x7e);
         } else {
-            store8(np_out, 0xff);
-            store8(np_out + 1, 0xff);
-            store8(np_out + 2, 0xff);
-            store8(np_out + 3, 0xff);
+            let npo2 = np_o();
+            store8(npo2, 0xff);
+            store8(npo2 + 1, 0xff);
+            store8(npo2 + 2, 0xff);
+            store8(npo2 + 3, 0xff);
         }
         np_out_len = 32;
         return NP_OK;
@@ -912,11 +921,12 @@ fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 4) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_bytes(inp, n, 3) == 0 {
             return np_rev_empty();
         }
-        hd_zero(np_out, 32);
-        store8(np_out, 0x15);
-        store8(np_out + 1, 0x0b);
-        store8(np_out + 2, 0x7a);
-        store8(np_out + 3, 0x02);
+        let npo3 = np_o();
+        hd_zero(npo3, 32);
+        store8(npo3, 0x15);
+        store8(npo3 + 1, 0x0b);
+        store8(npo3 + 2, 0x7a);
+        store8(npo3 + 3, 0x02);
         np_out_len = 32;
         return NP_OK;
     }

@@ -293,7 +293,7 @@ fn rx_keyid(t: u64) -> u64 {
 }
 
 // Big-endian integer span (at most 32 bytes) left-padded into dst32.
-@span(a, n, dst, 32) @pre(n <= 32) fn rx_pad(a: u64, n: u64, dst: u64) -> u64 {
+@span(a, n, dst, 32) @pre(n <= 32) fn rtx_pad(a: u64, n: u64, dst: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         store8(dst + i, 0);
@@ -306,8 +306,8 @@ fn rx_keyid(t: u64) -> u64 {
 // gasPrice of a dynamic-fee tx: min(maxFee, baseFee + maxPriority), from the
 // spans of maxFee (mf) and maxPriority (mp), 32-byte arithmetic in rx_buf.
 fn rx_eff_price(mf: u64, mp: u64, basefee: u64) -> u64 {
-    rx_pad(po[mf], pl[mf], rx_buf);
-    rx_pad(po[mp], pl[mp], rx_buf + 32);
+    rtx_pad(po[mf], pl[mf], rx_buf);
+    rtx_pad(po[mp], pl[mp], rx_buf + 32);
     let i = 0;
     while i < 32 fuel 32 {
         store8(rx_buf + 64 + i, 0);

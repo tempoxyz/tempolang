@@ -166,6 +166,40 @@ fn sq_init() -> u64 {
     return 0;
 }
 
+// Getters for the buffers sq_init maps (each global's only assignment); they
+// halt on 0 (sq_init not run).
+@trusted("sq_zbuf is 0 or the SQ_ZB-byte block sq_init made (its only assignment); halts on 0") @span(return, SQ_ZB) fn sq_zb() -> u64 {
+    if sq_zbuf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sq_zbuf;
+}
+
+@trusted("sq_xbuf is 0 or the SQ_ZB-byte block sq_init made (its only assignment); halts on 0") @span(return, SQ_ZB) fn sq_xb() -> u64 {
+    if sq_xbuf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sq_xbuf;
+}
+
+@trusted("sq_fbuf is 0 or the SQ_FB-byte block sq_init made (its only assignment); halts on 0") @span(return, SQ_FB) fn sq_fb() -> u64 {
+    if sq_fbuf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sq_fbuf;
+}
+
+@trusted("sq_tx is 0 or the SQ_TXN-byte block sq_init made (its only assignment); halts on 0") @span(return, SQ_TXN) fn sq_txb() -> u64 {
+    if sq_tx == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sq_tx;
+}
+
 @total fn sq_select(i: u64) -> u64 {
     if i < SQ_NI {
         sq_inst = i;
@@ -196,24 +230,25 @@ fn sq_add(a: u64, b: u64) -> u64 {
 }
 
 // Slot s's address in a store buffer of SQ_ZN slots.
-fn sq_slot(buf: u64, s: u64) -> u64 {
+@span(buf, SQ_ZB, return, SQ_CMAX) fn sq_slot(buf: u64, s: u64) -> u64 {
     if s < SQ_ZN {
-        return mem_at(buf, SQ_ZB, s * SQ_CMAX);
+        return buf + s * SQ_CMAX;
     }
     rt_fatal(70);
     return buf;
 }
 
 // Instance i's finalization buffer.
-fn sq_fslot(i: u64) -> u64 {
+@span(return, SQ_CMAX) fn sq_fslot(i: u64) -> u64 {
+    let f = sq_fb();
     if i < SQ_NI {
-        return mem_at(sq_fbuf, SQ_FB, i * SQ_CMAX);
+        return f + i * SQ_CMAX;
     }
     rt_fatal(70);
-    return sq_fbuf;
+    return f;
 }
 
-fn sq_cpy(dst: u64, src: u64, n: u64) -> u64 {
+@span(dst, n, src, n) fn sq_cpy(dst: u64, src: u64, n: u64) -> u64 {
     if n > SQ_CPMAX {
         // the old loop ran out of fuel (trapped)
         rt_fatal(70);
@@ -254,7 +289,7 @@ fn sq_reset(ep: u64) -> u64 {
 
 // --- codec ----------------------------------------------------------------------
 
-fn sq_put64(out: u64, x: u64) -> u64 {
+@span(out, 8) fn sq_put64(out: u64, x: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         mem_st8(out, 8, i, (x >> (56 - 8 * i)) & 255);
@@ -263,7 +298,7 @@ fn sq_put64(out: u64, x: u64) -> u64 {
     return 8;
 }
 
-fn sq_get64(m: u64) -> u64 {
+@span(m, 8) fn sq_get64(m: u64) -> u64 {
     let x = 0;
     let i = 0;
     while i < 8 fuel 8 {
@@ -273,27 +308,28 @@ fn sq_get64(m: u64) -> u64 {
     return x;
 }
 
-fn sq_req(out: u64, id: u64, view: u64) -> u64 {
+@span(out, 17) fn sq_req(out: u64, id: u64, view: u64) -> u64 {
     sq_put64(out, id);
     mem_st8(out, 17, 8, 0);
-    sq_put64(mem_at(out, 17, 9), view);
+    sq_put64(out + 9, view);
     return 17;
 }
 
-fn sq_resp(out: u64, id: u64, c: u64, cl: u64) -> u64 {
+@span(out, SQ_TXN, c, cl) fn sq_resp(out: u64, id: u64, c: u64, cl: u64) -> u64 {
     sq_put64(out, id);
-    mem_st8(out, 9, 8, 1);
-    let k = cw_put_uint_s(out, 19, 9, cl);
-    // k <= 19: 9 and a LEB128 of at most 10 bytes
-    if k <= 19 && cl <= SQ_CPMAX {
-        sq_cpy(mem_at(out, 19, k), c, cl);
+    mem_st8(out, SQ_TXN, 8, 1);
+    let k = cw_put_uint_s(out, SQ_TXN, 9, cl);
+    // k <= 19: 9 and a LEB128 of at most 10 bytes; cl <= SQ_CMAX, so the
+    // copy ends at most at 275 of the SQ_TXN bytes
+    if k <= 19 && cl <= SQ_CMAX {
+        sq_cpy(out + k, c, cl);
         return k + cl;
     }
     rt_fatal(70);
     return 0;
 }
 
-fn sq_err(out: u64, id: u64) -> u64 {
+@span(out, 9) fn sq_err(out: u64, id: u64) -> u64 {
     sq_put64(out, id);
     mem_st8(out, 9, 8, 2);
     return 9;
@@ -301,7 +337,7 @@ fn sq_err(out: u64, id: u64) -> u64 {
 
 // Canonical LEB128 of at most bits bits at m[sq_pos..n); sq_bad_rd = 1 when
 // bad (truncated, too long, a bit past the type, a zero continuation).
-fn sq_uint(m: u64, n: u64, bits: u64) -> u64 {
+@span(m, n) fn sq_uint(m: u64, n: u64, bits: u64) -> u64 {
     sq_bad_rd = 1;
     let v = 0;
     let pos = sq_pos;
@@ -335,7 +371,7 @@ fn sq_uint(m: u64, n: u64, bits: u64) -> u64 {
     return 0;
 }
 
-fn sq_decode(m: u64, n: u64) -> u64 {
+@span(m, n) fn sq_decode(m: u64, n: u64) -> u64 {
     if n < 9 {
         return 0;
     }
@@ -345,7 +381,7 @@ fn sq_decode(m: u64, n: u64) -> u64 {
         if n != 17 {
             return 0;
         }
-        sq_kview = sq_get64(mem_at(m, n, 9));
+        sq_kview = sq_get64(m + 9);
         return 1;
     }
     if sq_kind == 2 {
@@ -372,7 +408,7 @@ fn sq_decode(m: u64, n: u64) -> u64 {
 // --- the store (served) -----------------------------------------------------------
 
 // Tag, epoch and view of certificate m[0..n) into sq_ckind, sq_cep, sq_cv.
-fn sq_head(m: u64, n: u64) -> u64 {
+@span(m, n) fn sq_head(m: u64, n: u64) -> u64 {
     if n >= 3 && n <= SQ_CMAX {
         sq_ckind = mem_ld8(m, n, 0);
         if sq_ckind > 2 {
@@ -406,7 +442,7 @@ fn sq_settle(ep: u64, v: u64, all: u64) -> u64 {
     return 0;
 }
 
-fn sq_cert(m: u64, n: u64) -> u64 {
+@span(m, n) fn sq_cert(m: u64, n: u64) -> u64 {
     // n > SQ_CMAX: sq_head rejects it
     if n > SQ_CMAX || sq_head(m, n) == 0 || sq_cv == 0 {
         return 0;
@@ -424,7 +460,7 @@ fn sq_cert(m: u64, n: u64) -> u64 {
         if sq_ckind == VoteKind.Nullify {
             sq_xv[e] = v;
             sq_xl[e] = n;
-            sq_cpy(sq_slot(sq_xbuf, e), m, n);
+            sq_cpy(sq_slot(sq_xb(), e), m, n);
             sq_settle(sq_cep, v, 0);
             return 1;
         }
@@ -439,7 +475,7 @@ fn sq_cert(m: u64, n: u64) -> u64 {
         }
         sq_zv[e] = v;
         sq_zl[e] = n;
-        sq_cpy(sq_slot(sq_zbuf, e), m, n);
+        sq_cpy(sq_slot(sq_zb(), e), m, n);
         if v > sq_floor[i] {
             sq_floor[i] = v;
         }
@@ -454,7 +490,7 @@ fn sq_held(ep: u64, v: u64) -> u64 {
         return 0;
     }
     sq_hlen = sq_xl[e];
-    return sq_slot(sq_xbuf, e);
+    return sq_slot(sq_xb(), e);
 }
 
 // The certificate to serve for view v of epoch ep: its address (length in
@@ -471,11 +507,11 @@ fn sq_produce(ep: u64, v: u64) -> u64 {
     let e = i * SQ_N + v % SQ_N;
     if sq_zl[e] != 0 && sq_zv[e] == v {
         sq_hlen = sq_zl[e];
-        return sq_slot(sq_zbuf, e);
+        return sq_slot(sq_zb(), e);
     }
     if sq_xl[e] != 0 && sq_xv[e] == v {
         sq_hlen = sq_xl[e];
-        return sq_slot(sq_xbuf, e);
+        return sq_slot(sq_xb(), e);
     }
     let f = sq_floor[i];
     if f == 0 || v > f {
@@ -484,9 +520,18 @@ fn sq_produce(ep: u64, v: u64) -> u64 {
     e = i * SQ_N + f % SQ_N;
     if sq_zl[e] != 0 && sq_zv[e] == f {
         sq_hlen = sq_zl[e];
-        return sq_slot(sq_zbuf, e);
+        return sq_slot(sq_zb(), e);
     }
     return 0;
+}
+
+// A nonzero sq_produce result as the SQ_CMAX-byte slot it is.
+@trusted("c is a nonzero sq_produce result: sq_slot of sq_zbuf or sq_xbuf, or sq_fslot, each a SQ_CMAX-byte slot; halts on 0") @span(return, SQ_CMAX) fn sq_cslot(c: u64) -> u64 {
+    if c == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return c;
 }
 
 fn sq_answer(ep: u64, m: u64) -> u64 {
@@ -494,10 +539,10 @@ fn sq_answer(ep: u64, m: u64) -> u64 {
     let c = sq_produce(ep, sq_kview);
     if c == 0 {
         sq_serr = sq_inc(sq_serr);
-        return sq_err(sq_tx, sq_id);
+        return sq_err(sq_txb(), sq_id);
     }
     sq_served = sq_inc(sq_served);
-    return sq_resp(sq_tx, sq_id, c, sq_hlen);
+    return sq_resp(sq_txb(), sq_id, sq_cslot(c), sq_hlen);
 }
 
 // --- fetching -------------------------------------------------------------------
@@ -648,7 +693,7 @@ fn sq_tick(now: u64, finv: u64, up: u64, me: u64, n: u64) -> u64 {
         sq_dl[b] = sq_add(now, sq_tmo);
         sq_to = p;
         sq_reqs = sq_inc(sq_reqs);
-        return sq_req(sq_tx, sq_nid, sq_wv[b]);
+        return sq_req(sq_txb(), sq_nid, sq_wv[b]);
     }
     // sq_pick returns a member below n <= 64
     rt_fatal(70);
@@ -683,7 +728,7 @@ fn sq_on_resp(from: u64, now: u64) -> u64 {
     return 3;
 }
 
-fn sq_check(c: u64, cl: u64, ep: u64, v: u64) -> u64 {
+@span(c, cl) fn sq_check(c: u64, cl: u64, ep: u64, v: u64) -> u64 {
     if cw_decode_cert(c, cl) == 0 || cw_epoch != ep {
         return 0;
     }

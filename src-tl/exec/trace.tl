@@ -160,6 +160,28 @@ fn tr_init() -> u64 {
     return 0;
 }
 
+@trusted("tr_f is 0 or the TR_FS * TR_MAXF-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_FW) fn tr_fm() -> u64 {
+    if tr_f == 0 { rt_fatal(99); return 0; }
+    return tr_f;
+}
+
+@trusted("tr_l is 0 or the TR_LS * TR_MAXL-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_LW) fn tr_lm() -> u64 {
+    if tr_l == 0 { rt_fatal(99); return 0; }
+    return tr_l;
+}
+
+@trusted("tr_a is 0 or the TR_AS * TR_MAXA-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_AW) fn tr_am() -> u64 {
+    if tr_a == 0 { rt_fatal(99); return 0; }
+    return tr_a;
+}
+
+const TR_SEW = 24;   // SX_SE / 8: a storage entry in words
+
+@trusted("tr_s is 0 or the TR_SS * TR_MAXS-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_SW) fn tr_sm() -> u64 {
+    if tr_s == 0 { rt_fatal(99); return 0; }
+    return tr_s;
+}
+
 // Starts recording one transaction.
 fn tr_begin() -> u64 {
     tr_init();
@@ -186,13 +208,13 @@ fn tr_begin() -> u64 {
 @total fn tr_fw(f: u64, w: u64) -> u64 {
     if f >= TR_MAXF { rt_fatal(99); return 0; }
     if w >= TR_FSW { rt_fatal(99); return 0; }
-    return span_ld64(tr_f, TR_FW, f * TR_FSW + w);
+    return span_ld64(tr_fm(), TR_FW, f * TR_FSW + w);
 }
 
 @total fn tr_fsw(f: u64, w: u64, v: u64) -> u64 {
     if f >= TR_MAXF { rt_fatal(99); return 0; }
     if w >= TR_FSW { rt_fatal(99); return 0; }
-    span_st64(tr_f, TR_FW, f * TR_FSW + w, v);
+    span_st64(tr_fm(), TR_FW, f * TR_FSW + w, v);
     return 0;
 }
 
@@ -318,8 +340,8 @@ fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
     }
     if cur > TR_MAXF { rt_fatal(99); return 0; }
     let x = (cur - 1) * TR_FSW + TRF_HALT / 8;
-    if span_ld64(tr_f, TR_FW, x) == Halt.None {
-        span_st64(tr_f, TR_FW, x, h);
+    if span_ld64(tr_fm(), TR_FW, x) == Halt.None {
+        span_st64(tr_fm(), TR_FW, x, h);
     }
     return 0;
 }
@@ -343,7 +365,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     let cur = tr_cur;
     if cur != 0 {
         if cur > TR_MAXF { rt_fatal(99); return 0; }
-        span_st64(tr_f, TR_FW, (cur - 1) * TR_FSW + TRF_PRE / 8, 1);
+        span_st64(tr_fm(), TR_FW, (cur - 1) * TR_FSW + TRF_PRE / 8, 1);
     }
     return 0;
 }
@@ -440,7 +462,7 @@ fn tr_log(k0: u64, rec: u64) -> u64 {
 @total fn tr_lsw(l: u64, w: u64, v: u64) -> u64 {
     if l >= TR_MAXL { rt_fatal(99); return 0; }
     if w >= TR_LSW { rt_fatal(99); return 0; }
-    span_st64(tr_l, TR_LW, l * TR_LSW + w, v);
+    span_st64(tr_lm(), TR_LW, l * TR_LSW + w, v);
     return 0;
 }
 
@@ -468,13 +490,13 @@ fn tr_log(k0: u64, rec: u64) -> u64 {
 @total fn tr_ar(j: u64, w: u64) -> u64 {
     if j >= TR_MAXA { rt_fatal(99); return 0; }
     if w >= TR_ASW { rt_fatal(99); return 0; }
-    return span_ld64(tr_a, TR_AW, j * TR_ASW + w);
+    return span_ld64(tr_am(), TR_AW, j * TR_ASW + w);
 }
 
 @total fn tr_asw(j: u64, w: u64, v: u64) -> u64 {
     if j >= TR_MAXA { rt_fatal(99); return 0; }
     if w >= TR_ASW { rt_fatal(99); return 0; }
-    span_st64(tr_a, TR_AW, j * TR_ASW + w, v);
+    span_st64(tr_am(), TR_AW, j * TR_ASW + w, v);
     return 0;
 }
 
@@ -487,6 +509,15 @@ fn tr_log(k0: u64, rec: u64) -> u64 {
 
 // Byte off of state.tl's storage entry e (SX_SE bytes), with 32 bytes from
 // there inside it.
+@trusted("tr_ep(e, 0) is sx_ent(e), the SX_SE-byte entry e < SX_MAXS of the SX_SE * SX_MAXS-byte sx_sto; it halts otherwise") @span(return, TR_SEW) fn tr_ent(e: u64) -> u64 {
+    return tr_ep(e, 0);
+}
+
+@trusted("jr_w is 0 or the 32 * SX_JMAX-byte block sx_init made (its only assignment); halts on 0 or j >= SX_JMAX") @span(return, 4) fn tr_jw(j: u64) -> u64 {
+    if jr_w == 0 || j >= SX_JMAX { rt_fatal(99); return 0; }
+    return jr_w + 32 * j;
+}
+
 @total fn tr_ep(e: u64, off: u64) -> u64 {
     if e >= SX_MAXS { rt_fatal(99); return 0; }
     if off > TR_SE32 { rt_fatal(99); return 0; }
@@ -529,7 +560,7 @@ fn tr_state_pre() -> u64 {
             tr_asw(a, 96 / 8, jr_b[j]);
         } else if k == J_CODE {
             tr_asw(a, 112 / 8, jr_b[j]);
-            tr_asw(a, 120 / 8, span_ld64(w, 4, 0));    // the journal's 32-byte cell: the old length
+            tr_asw(a, 120 / 8, span_ld64(tr_jw(j), 4, 0));    // the journal's 32-byte cell: the old length
         } else if k == J_LIVE {
             tr_asw(a, 152 / 8, (tr_ar(a, 152 / 8) & 2) | (jr_b[j] & 1));
         }
@@ -542,10 +573,9 @@ fn tr_state_pre() -> u64 {
             tr_over = 1;
             break;
         }
-        let a = tr_ep(e, 0);
-        span_st64(tr_s, TR_SW, e * TR_SSW, span_ld64(a, SX_SE / 8, 0));
+        span_st64(tr_sm(), TR_SW, e * TR_SSW, span_ld64(tr_ent(e), TR_SEW, 0));
         sx_wcopy(tr_sp(e, 8), tr_ep(e, 8));
-        if span_ld64(a, SX_SE / 8, 120 / 8) == 1 {
+        if span_ld64(tr_ent(e), TR_SEW, 120 / 8) == 1 {
             sx_wcopy(tr_sp(e, 40), tr_ep(e, 160));       // masked (created over storage): the prior original
         } else {
             sx_wcopy(tr_sp(e, 40), tr_ep(e, 72));
@@ -631,6 +661,16 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
     return 0;
 }
 
+@trusted("tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0") @span(return, TR_STW) fn tr_stm() -> u64 {
+    if tr_st == 0 { rt_fatal(99); return 0; }
+    return tr_st;
+}
+
+@trusted("tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0") @span(return, TR_ST2W) fn tr_st2m() -> u64 {
+    if tr_st2 == 0 { rt_fatal(99); return 0; }
+    return tr_st2;
+}
+
 // Step i's records (node/rpc_trace*.tl read them).
 @total fn tr_sr(i: u64) -> u64 {
     if i >= TR_PIDX { rt_fatal(99); return 0; }
@@ -646,13 +686,13 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 @total fn tr_s1(i: u64, w: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if w >= TR_STSW { rt_fatal(99); return 0; }
-    return span_ld64(tr_st, TR_STW, i * TR_STSW + w);
+    return span_ld64(tr_stm(), TR_STW, i * TR_STSW + w);
 }
 
 @total fn tr_s1w(i: u64, w: u64, v: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if w >= TR_STSW { rt_fatal(99); return 0; }
-    span_st64(tr_st, TR_STW, i * TR_STSW + w, v);
+    span_st64(tr_stm(), TR_STW, i * TR_STSW + w, v);
     return 0;
 }
 
@@ -660,13 +700,13 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 @total fn tr_s2(i: u64, w: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if w >= TR_STS2W { rt_fatal(99); return 0; }
-    return span_ld64(tr_st2, TR_ST2W, i * TR_STS2W + w);
+    return span_ld64(tr_st2m(), TR_ST2W, i * TR_STS2W + w);
 }
 
 @total fn tr_s2w(i: u64, w: u64, v: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if w >= TR_STS2W { rt_fatal(99); return 0; }
-    span_st64(tr_st2, TR_ST2W, i * TR_STS2W + w, v);
+    span_st64(tr_st2m(), TR_ST2W, i * TR_STS2W + w, v);
     return 0;
 }
 
@@ -896,16 +936,16 @@ fn tr_step(pc: u64, op: u64) -> u64 {
     if pe != 0 {
         let i = pe - 1;
         if i >= TR_MAXST { rt_fatal(99); return 0; }
-        let f2 = span_ld64(tr_st2, TR_ST2W, i * TR_STS2W);
+        let f2 = span_ld64(tr_st2m(), TR_ST2W, i * TR_STS2W);
         if (f2 & TRSF_COST) == 0 {
-            let g0 = span_ld64(tr_st, TR_STW, i * TR_STSW + 2);
+            let g0 = span_ld64(tr_stm(), TR_STW, i * TR_STSW + 2);
             let g = cf_gas;
             let c = 0;
             if g0 > g {
                 c = g0 - g;
             }
-            span_st64(tr_st, TR_STW, i * TR_STSW + 3, c);
-            span_st64(tr_st2, TR_ST2W, i * TR_STS2W, f2 | TRSF_COST);
+            span_st64(tr_stm(), TR_STW, i * TR_STSW + 3, c);
+            span_st64(tr_st2m(), TR_ST2W, i * TR_STS2W, f2 | TRSF_COST);
         }
     }
     return 0;

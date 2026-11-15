@@ -206,7 +206,7 @@ fn sx_dl_on() -> u64 {
 // In-place heapsort of n u64 at p (ascending).
 // In-place heapsort of n u64 at p (ascending), through span.tl's bounded
 // accessors: every index is proven below n.
-@pre(s < n) fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
+@span(p, n) @pre(s < n) fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
     let r = s;
     let d = 0;
     while d < 64 fuel 64 {
@@ -250,7 +250,7 @@ const SX_RSORT = 128;
 var sx_rs_tmp: u64;      // 1048576 words
 var sx_rs_cnt: u64;      // 1024 words
 
-@trusted("allocates the 1048576-word scratch and 1024-word counts once, then passes them with p[0..n], n <= 1048576") fn sx_rsort(p: u64, n: u64) -> u64 {
+@trusted("allocates the 1048576-word scratch and 1024-word counts once, then passes them with p[0..n], n <= 1048576") @span(p, n) fn sx_rsort(p: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(95); return 0;
     }
@@ -314,7 +314,7 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
-fn sx_sort(p: u64, n: u64) -> u64 {
+@span(p, n) fn sx_sort(p: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }
@@ -441,17 +441,8 @@ fn sx_sort(p: u64, n: u64) -> u64 {
     return a;
 }
 
-@trusted("raw byte copy: callers pass an n-byte source and destination") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i + 8 <= n fuel 1073741824 {
-        store64(d + i, load64(s + i));
-        i = i + 8;
-    }
-    while i < n fuel 8 {
-        store8(d + i, load8(s + i));
-        i = i + 1;
-    }
-    return 0;
+@trusted("passes its n-byte destination and source") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
+    return ex_copy_s(d, s, n);
 }
 
 // ---- accounts ----
@@ -606,9 +597,9 @@ fn sx_sort(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw pointer offset: buf + off is inside the caller's buffer") @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
+@trusted("sx_halloc(n) maps n bytes and buf has n (its @span)") @span(buf, n) @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, n: u64) -> u64 {
     let a = sx_halloc(n);
-    sx_bytes_copy(a, buf + off, n);
+    sx_bytes_copy(a, buf, n);
     sx_code[i] = a;
     sx_clen[i] = n;
     return 0;

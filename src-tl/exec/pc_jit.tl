@@ -33,12 +33,13 @@ fn pc_sha_blocks(src: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    let st = pcx_st;
+    let ni = 0;
     let code = xj_s2_fn;
     if pc_jit_mode == 0 && pcj_have_ni() == 1 {
-        st = xjn_st;
+        ni = 1;
         code = xjn_code;
     }
+    let st = pcj_stp(ni);
     let k = 0;
     while k < 8 fuel 8 {
         span_st8(st, 512, 4 * k, pc_h[k] & 255);
@@ -88,6 +89,16 @@ fn pc_sha_blocks(src: u64, n: u64) -> u64 {
 
 @trusted("crypto/x86_jit.tl's xjn_have, not checked yet: 1 when the SHA extensions are there (cpuid, probed once)") fn pcj_have_ni() -> u64 {
     return xjn_have();
+}
+
+// The sha256 state: xjn_st (ni 1) or pcx_st, each 512 bytes.
+@trusted("pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0") @span(return, 512) fn pcj_stp(ni: u64) -> u64 {
+    let st = pcx_st;
+    if ni == 1 {
+        st = xjn_st;
+    }
+    if st == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return st;
 }
 
 @trusted("call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src") fn pcj_run(code: u64, st: u64, src: u64) -> u64 {

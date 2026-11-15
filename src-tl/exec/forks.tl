@@ -31,6 +31,21 @@ fn fk_init() -> u64 {
     return 0;
 }
 
+@trusted("fk_a is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_ap() -> u64 {
+    if fk_a == 0 { rt_fatal(99); return 0; }
+    return fk_a;
+}
+
+@trusted("fk_v is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_vp() -> u64 {
+    if fk_v == 0 { rt_fatal(99); return 0; }
+    return fk_v;
+}
+
+@trusted("fk_code is 0 or the ZR_MAX-byte block fk_init made (its only assignment); halts on 0") @span(return, ZR_MAX) fn fk_codep() -> u64 {
+    if fk_code == 0 { rt_fatal(99); return 0; }
+    return fk_code;
+}
+
 // The node/iface.tl state calls: each embedder (tempo_iface_stub.tl,
 // node_adapter.tl, the SPF) brings its own, not checked yet.
 @trusted("node state interface: the embedder's state_account") fn fk_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
@@ -53,6 +68,11 @@ fn fk_init() -> u64 {
     return arena_alloc(n);
 }
 
+// arena_alloc(n + 8), passed on as its first n bytes.
+@trusted("arena_alloc halts when the arena is full; the n + 8 bytes hold the first n") @span(return, n) fn fk_alloc8(n: u64) -> u64 {
+    return arena_alloc(n + 8);
+}
+
 // Every caller clears one 32-byte cell.
 @total fn fk_zero(d: u64, n: u64) -> u64 {
     if n != 32 { rt_fatal(99); return 0; }
@@ -62,7 +82,7 @@ fn fk_init() -> u64 {
 
 // fk_a := the address whose first nb bytes are the big-endian hex digits of
 // pre, left-aligned (0x51653 with nb 3 is 51 65 30), last byte lastb.
-@pre(nb >= 1 && nb <= 8 && lastb <= 255) fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
+@span(return, 20) @pre(nb >= 1 && nb <= 8 && lastb <= 255) fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
     fk_zero(fk_a, 32);
     let digits = 0;
     let t = pre;
@@ -75,23 +95,23 @@ fn fk_init() -> u64 {
     }
     let m = 2 * nb;
     if digits > m {
-        rt_fatal(99); return 0;
+        rt_fatal(99); return fk_ap();
     }
     let sh = 4 * (m - digits);
     if sh > 63 {
-        rt_fatal(99); return 0;
+        rt_fatal(99); return fk_ap();
     }
     let v = pre << sh;
     let i = 0;
     while i < nb fuel 8 {
         let r = nb - i;
         if r >= 1 {
-            span_st8(fk_a, 32, i, (v >> (8 * (r - 1))) & 255);
+            span_st8(fk_ap(), 32, i, (v >> (8 * (r - 1))) & 255);
         }
         i = i + 1;
     }
-    span_st8(fk_a, 32, 19, lastb);
-    return fk_a;
+    span_st8(fk_ap(), 32, 19, lastb);
+    return fk_ap();
 }
 
 // 1 when the 32 bytes at ch are keccak256("").
@@ -114,7 +134,7 @@ fn fk_deploy(slot: u64) -> u64 {
         return 0;
     }
     let nonce = if_nonce;
-    span_st8(fk_code, ZR_MAX, 0, 0xef);
+    span_st8(fk_codep(), ZR_MAX, 0, 0xef);
     fk_if_set_code(fk_a, fk_code, 1);
     keccak256(fk_code, 1, fk_ch);
     fk_if_set_account(fk_a, nonce, fk_bal, fk_ch);
@@ -173,7 +193,7 @@ fn fk_rt_byte(id: u64, i: u64) -> u64 {
         if n > ZR_MAX {
             rt_fatal(99); return 0;
         }
-        let c = fk_alloc(n + 8);
+        let c = fk_alloc8(n);
         let i = 0;
         while i < n fuel ZR_MAX {
             let b = fk_rt_byte(id, i);
@@ -247,10 +267,10 @@ fn fk_zone_factory() -> u64 {
         if b > 255 {
             rt_fatal(99); return 0;
         }
-        span_st8(fk_v, 32, 8 + i, b);
+        span_st8(fk_vp(), 32, 8 + i, b);
         i = i + 1;
     }
-    span_st8(fk_v, 32, 31, 1);
+    span_st8(fk_vp(), 32, 31, 1);
     fk_addr(0x5af2, 2, 0);
     if fk_deploy(1) == 0 {
         return 0;

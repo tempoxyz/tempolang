@@ -3789,6 +3789,11 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     t0_stmt_tp = tp;
     if eat_kw(S_LET) {
         let n = p_ident();
+        // 117: a let may not shadow a const (the checks read a const's
+        // value wherever its name appears).
+        if n < SYM_CAP && cn_def[n] != 0 {
+            t0_fail(117);
+        }
         if eat_p(P_COLON) {
             p_ty();
         }
@@ -4174,6 +4179,10 @@ fn gen_func_body(i: u64) -> u64 {
     let steps = 0;
     while steps < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         let p = p_ident();
+        // 117: nor may a parameter.
+        if p < SYM_CAP && cn_def[p] != 0 {
+            t0_fail(117);
+        }
         want_p(P_COLON);
         p_ty();
         // decl_fn counted these parameters: k < np.

@@ -48,7 +48,7 @@ fn asm_modrm_rr(reg: u64, rm: u64) -> u64 {
 // mod = 10 (disp32), no SIB.
 fn asm_modrm_disp32(reg: u64, base: u64, disp: u64) -> u64 {
     if (base & 7) == 4 {
-        exit(20);
+        rt_fatal(20);
     }
     asm_byte(0x80 | ((reg & 7) << 3) | (base & 7));
     return asm_u32(disp);

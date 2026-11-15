@@ -62,7 +62,7 @@ var rpc_n_req: u64;
 var rpc_n_err: u64;
 var rpc_n_blocks: u64;
 
-fn rpc_init() -> u64 {
+@total fn rpc_init() -> u64 {
     if rpc_on == 1 {
         return 0;
     }
@@ -70,20 +70,20 @@ fn rpc_init() -> u64 {
     if rs_cap == 0 {
         rs_cap = RS_CAP;
     }
-    rs_mem = mmap(rs_cap);
-    rs_ht_key = mmap(RS_HT * 8);
-    rs_ht_num = mmap(RS_HT * 8);
+    rs_mem = nd_mmap(rs_cap);
+    rs_ht_key = nd_mmap(RS_HT * 8);
+    rs_ht_num = nd_mmap(RS_HT * 8);
     rs_txht = rs_cap / 512;
     if rs_txht < RS_TXHT {
         rs_txht = RS_TXHT;
     }
-    rs_tx_key = mmap(rs_txht * 8);
-    rs_tx_num = mmap(rs_txht * 8);
-    rs_tx_idx = mmap(rs_txht * 8);
-    rs_tmp = arena_alloc(256);
-    rs_bloom = arena_alloc(256);
-    imp_kept = mmap(IMP_MAX_TX * 32);
-    imp_kept_logs = mmap(IMP_KEPT_CAP);
+    rs_tx_key = nd_mmap(rs_txht * 8);
+    rs_tx_num = nd_mmap(rs_txht * 8);
+    rs_tx_idx = nd_mmap(rs_txht * 8);
+    rs_tmp = nd_alloc(256);
+    rs_bloom = nd_alloc(256);
+    imp_kept = nd_mmap(IMP_MAX_TX * 32);
+    imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
     imp_keep = 1;
     rj_init();
     rpc_err_init();
@@ -95,7 +95,7 @@ fn rpc_init() -> u64 {
 }
 
 // The record of slot s (its number must be checked by the caller).
-fn rs_rec(s: u64) -> u64 {
+@trusted("callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem") @span(return, 80) fn rs_rec(s: u64) -> u64 {
     return rs_mem + rs_off[s];
 }
 
@@ -756,7 +756,7 @@ var rsb_k6: [u8; 16] = "gasPrice";
 var rsb_tmp: u64;
 @once fn rpc_strip_block_fields(at: u64) -> u64 {
     if rsb_tmp == 0 {
-        rsb_tmp = mmap(RJ_CAP);
+        rsb_tmp = nd_mmap(RJ_CAP);
     }
     let p = rj + at;
     let e = rj + rj_n;
@@ -1087,8 +1087,9 @@ fn rpc_logs_of(k: u64) -> u64 {
 fn rpc_first_log(k: u64) -> u64 {
     let c = 0;
     let i = 0;
-    while i < k fuel IMP_MAX_TX {
-        c = c + rpc_logs_of(i);
+    // k is a tx index, so i < IMP_MAX_TX never stops it
+    while i < k && i < IMP_MAX_TX fuel IMP_MAX_TX {
+        c = wadd(c, rpc_logs_of(i));
         i = i + 1;
     }
     return c;
@@ -1427,8 +1428,8 @@ var rpc_tp_o: [u64; 4];
 var rpc_tp_n: [u64; 4];
 @once fn rpc_filter(o: u64, oe: u64) -> u64 {
     if rpc_fa == 0 {
-        rpc_fa = arena_alloc(RPC_FA * 20);
-        rpc_ft = arena_alloc(4 * 16 * 32);
+        rpc_fa = nd_alloc(RPC_FA * 20);
+        rpc_ft = nd_alloc(4 * 16 * 32);
     }
     rpc_fa_n = 0;
     rpc_ft_k = 0;
@@ -2086,7 +2087,7 @@ fn m_fork_schedule() -> u64 {
             if imp_chain == 42431 {
                 b = hex_val(imp_gh_moderato[2 * i]) * 16 + hex_val(imp_gh_moderato[2 * i + 1]);
             }
-            rf_gh[i] = b;
+            rf_gh[i] = b & 255; // valid hex constants: b < 256
             i = i + 1;
         }
     } else {

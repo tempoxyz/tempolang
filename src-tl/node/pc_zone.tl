@@ -213,7 +213,7 @@ fn zc_scratch(nb: u64) -> u64 {
     return zc_scr;
 }
 
-@total @pre(k <= 23) fn zc_wd(k: u64) -> u64 {
+@trusted("word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 23) fn zc_wd(k: u64) -> u64 {
     return zc_w + 32 * k;
 }
 
@@ -1078,9 +1078,10 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    np_u64_32(np_out, zid);
-    hd_zero(np_out + 32, 12);
-    hd_copy(np_out + 44, p, 20);
+    let npo1 = np_o();
+    np_u64_32(npo1, zid);
+    hd_zero(npo1 + 32, 12);
+    hd_copy(npo1 + 44, p, 20);
     np_out_len = 64;
     return NP_OK;
 }

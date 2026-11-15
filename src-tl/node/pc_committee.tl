@@ -32,7 +32,7 @@ var cc_b: u64;           // scratch words cc_b + 32k, k < 8
     return 0;
 }
 
-@total @pre(k <= 7) fn cc_w(k: u64) -> u64 {
+@trusted("word k of cc_b, its init: nd_alloc(32 * 8); k <= 7; before the init cc_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 7) fn cc_w(k: u64) -> u64 {
     return cc_b + 32 * k;
 }
 
@@ -126,16 +126,17 @@ fn np_committee(caller20: u64, inp: u64, n: u64) -> u64 {
         if cnt > CC_MAXK {
             return NP_OOG;
         }
-        np_u64_32(np_out, epoch);
-        np_u64_32(np_out + 32, 64);
-        np_u64_32(np_out + 64, cnt);
+        let npo1 = np_o();
+        np_u64_32(npo1, epoch);
+        np_u64_32(npo1 + 32, 64);
+        np_u64_32(npo1 + 64, cnt);
         let d = cc_w(6);
         let s = cc_w(7);
         keccak256(k, 32, d);
         let i = 0;
         while i < cnt fuel CC_MAXK {
             vc_slot(s, d, i);
-            r = np_sload(cc_a, s, np_out + 96 + 32 * i);
+            r = np_sload(cc_a, s, np_o() + 96 + 32 * i);
             if r != NP_OK {
                 return r;
             }
