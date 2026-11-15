@@ -68,6 +68,8 @@ const TNS_MAXA = 64;
 const TNS_AE = 128;       // account: addr20 (pad 32), bal32, codehash32, nonce, exists, code, code_len
 const TNS_MAXS = 256;
 const TNS_SE = 72;        // slot: account index, key32, val32
+const TNS_AB = 8192;     // TNS_AE * TNS_MAXA: the account table
+const TNS_SB = 18432;    // TNS_SE * TNS_MAXS: the slot table
 var tns_on: u64;
 @range(140737488355328) var tns_a: u64;
 @capacity(TNS_MAXA, fatal) var tns_na: u64;
@@ -81,6 +83,11 @@ const TNS_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
 @trusted("arena_alloc halts when the arena is full") @span(return, n) fn tns_alloc(n: u64) -> u64 {
     return arena_alloc(n);
+}
+
+// n bytes of code and 8 zero-pad bytes after them (n <= 2^20).
+@trusted("arena_alloc(n + 8) maps n + 8 >= n bytes and halts when the arena is full") @span(return, n) @pre(n <= 1048576) fn tns_alloc_pad(n: u64) -> u64 {
+    return arena_alloc(n + 8);
 }
 
 fn tns_reset() -> u64 {
@@ -105,8 +112,29 @@ fn tns_reset() -> u64 {
     return 0;
 }
 
+// The tables tns_reset maps (their only assignments), halting before it ran.
+@trusted("tns_a is 0 or the TNS_AB-byte block tns_reset allocated (its only assignment); halts on 0") @span(return, TNS_AB) fn tns_ag() -> u64 {
+    if tns_a == 0 { rt_fatal(93); return 0; }
+    return tns_a;
+}
+
+@trusted("tns_s is 0 or the TNS_SB-byte block tns_reset allocated (its only assignment); halts on 0") @span(return, TNS_SB) fn tns_sg() -> u64 {
+    if tns_s == 0 { rt_fatal(93); return 0; }
+    return tns_s;
+}
+
+@trusted("tns_eh is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0") @span(return, 32) fn tns_ehg() -> u64 {
+    if tns_eh == 0 { rt_fatal(93); return 0; }
+    return tns_eh;
+}
+
+@trusted("tns_dl is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0") @span(return, 32) fn tns_dlg() -> u64 {
+    if tns_dl == 0 { rt_fatal(93); return 0; }
+    return tns_dl;
+}
+
 // a[0..n] == b[0..n] (n-byte buffers).
-@pre(n <= 32) fn tns_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) @pre(n <= 32) fn tns_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
         if span_ld8(a, n, i) != span_ld8(b, n, i) {
@@ -117,7 +145,7 @@ fn tns_reset() -> u64 {
     return 1;
 }
 
-@pre(n <= 32) fn tns_cp(d: u64, s: u64, n: u64) -> u64 {
+@span(d, n, s, n) @pre(n <= 32) fn tns_cp(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
         span_st8(d, n, i, span_ld8(s, n, i) & 255);
@@ -126,7 +154,7 @@ fn tns_reset() -> u64 {
     return 0;
 }
 
-@pre(n <= TNS_AE) fn tns_zero(d: u64, n: u64) -> u64 {
+@span(d, n) @pre(n <= TNS_AE) fn tns_zero(d: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel TNS_AE {
         span_st8(d, n, i, 0);
@@ -139,7 +167,7 @@ fn tns_reset() -> u64 {
 fn tns_find(addr20: u64) -> u64 {
     let i = 0;
     while i < tns_na fuel TNS_MAXA {
-        if tns_eq(tns_a + TNS_AE * i, addr20, 20) == 1 {
+        if tns_eq(tns_ag() + TNS_AE * i, addr20, 20) == 1 {
             return i + 1;
         }
         i = i + 1;
@@ -162,11 +190,11 @@ fn tns_ri(addr20: u64) -> u64 {
         return 0;
     }
     let i = tns_na;
-    let r = tns_a + TNS_AE * i;
+    let r = tns_ag() + TNS_AE * i;
     tns_na = tns_na + 1;
     tns_zero(r, TNS_AE);
     tns_cp(r, addr20, 20);
-    tns_cp(r + 64, tns_eh, 32);
+    tns_cp(r + 64, tns_ehg(), 32);
     return i;
 }
 
@@ -176,9 +204,9 @@ fn tns_rec(addr20: u64) -> u64 {
     let i = tns_ri(addr20);
     if i >= TNS_MAXA {
         rt_fatal(99);
-        return 0;
+        return tns_ag();
     }
-    return tns_a + TNS_AE * i;
+    return tns_ag() + TNS_AE * i;
 }
 
 // Index of (addr20, slot32)'s slot record (9 words: account index, key32,
@@ -187,7 +215,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     let ai = tns_ri(addr20);
     let i = 0;
     while i < tns_ns fuel TNS_MAXS {
-        let q = tns_s + TNS_SE * i;
+        let q = tns_sg() + TNS_SE * i;
         if span_ld64(q, 9, 0) == ai && tns_eq(q + 8, slot32, 32) == 1 {
             return i;
         }
@@ -201,15 +229,15 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
         return 0;
     }
     let j = tns_ns;
-    let q = tns_s + TNS_SE * j;
+    let qn = tns_sg() + TNS_SE * j;
     tns_ns = tns_ns + 1;
-    span_st64(q, 9, 0, ai);
-    tns_cp(q + 8, slot32, 32);
-    tns_zero(q + 40, 32);
+    span_st64(qn, 9, 0, ai);
+    tns_cp(qn + 8, slot32, 32);
+    tns_zero(qn + 40, 32);
     return j;
 }
 
-fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
@@ -224,26 +252,26 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
     let i = tns_si(addr20, slot32, 0);
     tns_zero(out32, 32);
     if i < TNS_MAXS {
-        tns_cp(out32, tns_s + TNS_SE * i + 40, 32);
+        tns_cp(out32, tns_sg() + TNS_SE * i + 40, 32);
     }
     return IF_OK;
 }
 
-fn state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
     if_code_len = 0;
     let i = 0;
     while i < tns_na fuel TNS_MAXA {
-        let r = tns_a + TNS_AE * i;
+        let r = tns_ag() + TNS_AE * i;
         if span_ld64(r, 16, 15) != 0 && tns_eq(r + 64, codehash32, 32) == 1 {
             if_code = span_ld64(r, 16, 14);
             if_code_len = span_ld64(r, 16, 15);
@@ -254,7 +282,7 @@ fn state_code(codehash32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
@@ -270,7 +298,7 @@ fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u6
     return IF_OK;
 }
 
-fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
@@ -283,7 +311,7 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
         rt_fatal(99);
         return 0;
     }
-    let c = tns_alloc(code_len + 8);
+    let c = tns_alloc_pad(code_len);
     let i = 0;
     while i < code_len fuel 1048576 {
         span_st8(c, code_len, i, span_ld8(code, code_len, i) & 255);
@@ -294,7 +322,7 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
@@ -303,19 +331,19 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
         rt_fatal(99);
         return 0;
     }
-    tns_cp(tns_s + TNS_SE * i + 40, val32, 32);
+    tns_cp(tns_sg() + TNS_SE * i + 40, val32, 32);
     return IF_OK;
 }
 
 // node/iface.tl (agreed with node2 / tl-store2): delete addr20 from the
 // block's write set, account and all its storage; no-op when missing. A
 // later state_set_account / state_sstore re-creates it with empty storage.
-fn state_destroy(addr20: u64) -> u64 {
+@span(addr20, 20) fn state_destroy(addr20: u64) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
     tns_destroys = wadd(tns_destroys, 1);
-    tns_cp(tns_dl, addr20, 20);
+    tns_cp(tns_dlg(), addr20, 20);
     let e = tns_find(addr20);
     if e == 0 {
         return IF_OK;
@@ -324,15 +352,15 @@ fn state_destroy(addr20: u64) -> u64 {
         rt_fatal(99);
         return 0;
     }
-    let r = tns_a + TNS_AE * (e - 1);
+    let r = tns_ag() + TNS_AE * (e - 1);
     tns_zero(r + 32, 32);
-    tns_cp(r + 64, tns_eh, 32);
+    tns_cp(r + 64, tns_ehg(), 32);
     span_st64(r, 16, 12, 0);
     span_st64(r, 16, 13, 0);
     span_st64(r, 16, 15, 0);
     let i = 0;
     while i < tns_ns fuel TNS_MAXS {
-        let q = tns_s + TNS_SE * i;
+        let q = tns_sg() + TNS_SE * i;
         if span_ld64(q, 9, 0) == e - 1 {
             tns_zero(q + 40, 32);
         }
@@ -344,7 +372,7 @@ fn state_destroy(addr20: u64) -> u64 {
 // node/iface.tl: the TIP-1108 config commitment of addr20. The stub state
 // has no account extensions: zero (tests mark registration directly with
 // tempo_set_registered).
-fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+@span(addr20, 20, out32, 32) fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
     tns_zero(out32, 32);
     return IF_OK;
 }
@@ -362,7 +390,7 @@ fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
 
 // node/iface.tl: 1 when addr20 has any non-zero storage slot (storage root
 // != empty root) in parent state + block writes, else 0 (missing too).
-fn state_has_storage(addr20: u64) -> u64 {
+@span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 {
     if tns_on == 0 {
         return 0;
     }
@@ -372,7 +400,7 @@ fn state_has_storage(addr20: u64) -> u64 {
     }
     let i = 0;
     while i < tns_ns fuel TNS_MAXS {
-        let q = tns_s + TNS_SE * i;
+        let q = tns_sg() + TNS_SE * i;
         if span_ld64(q, 9, 0) == e - 1 {
             let k = 0;
             while k < 32 fuel 32 {
