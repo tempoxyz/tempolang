@@ -199,10 +199,17 @@ examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
 the committed file is not gen0's output for the program as it stands).
 handler.tl maps its cells onto the Nonce precompile's storage slots and
 runs the 0x76 handler's 2D nonce increment (increment_nonce, every fork)
-and, from T11 (the fork nonce.tl models), the expiring-nonce check and ring
-update (check_and_mark_expiring_nonce, its witness the ring pointer)
-through it; the pre-T11 expiring path (30 s window, 300,000-entry ring)
-stays hand-written.
+and the expiring-nonce check and ring update (check_and_mark_expiring_nonce,
+its witness the ring pointer) through it at every fork. The window and the
+ring's size are fork-parameterised constants: `const CAPACITY: u256 =
+3000000 else 300000;` gives variant 0 (from T11) and variant 1 (before
+it); parse.tl keeps every value and marks each literal expression that
+names one, check() proves the whole program once per variant (an
+invariant only an older fork's value breaks is reported:
+tests/golden/check.tar.gz fork_const_bad), and gen0 emits
+`tlg_nonce_variant(k)`, which handler.tl calls by fork before the op. A
+fork-parameterised constant is never a scale operand of * or /. The
+hand-written pre-T11 path (57 lines) is gone.
 
 The second is `src-tl/node/pc_lg_tip20.tl`, gen0's module of
 examples/tip20.tl (prefix tlg_tip20, 1,228 lines; with the nonce module's
