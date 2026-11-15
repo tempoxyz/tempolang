@@ -809,10 +809,9 @@ var vg_arr_d: [u64; VT_N];          // the first 8 bytes of the digest it is for
 var vg_m_vxv: [u8; 8] = " view=";
 var vg_m_vxa: [u8; 16] = " arr_ms=";
 var vg_m_vxo: [u8; 8] = " ok=";
-var vg_m_vxw: [u8; 8] = " w=";
 fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     let s = vt_find(digest);
-    let now = vg_wall();
+    let now = sk_now_ms();
     vg_puts(bufaddr(vg_m_node));
     vg_puts(bufaddr(vg_m_vx));
     if s == VT_NONE {
@@ -834,8 +833,7 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     }
     vg_puts(bufaddr(vg_m_vxo));
     put_num(r);
-    vg_puts(bufaddr(vg_m_vxw));
-    put_num(now);
+    vg_wall();
     put(10);
     return 0;
 }
@@ -1912,7 +1910,7 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
         vg_want_missing(digest, sx_now[0]);
         if vg_arr_d[s] != load64(digest) {
             vg_arr_d[s] = load64(digest);
-            vg_arr[s] = vg_wall();
+            vg_arr[s] = sk_now_ms();
         }
         // its workers start on it now (node/vpx.tl), before node_verify
         vpx_hand(s, 1);
