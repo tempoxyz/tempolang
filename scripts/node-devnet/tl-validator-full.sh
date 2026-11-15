@@ -148,7 +148,10 @@ if [ -n "${GOSSIP:-}" ]; then
 fi
 # STREAM (a build budget in ms, 0 the default one: "Z <ms>", so each
 # proposal's selection goes to the GOSSIP peers before it executes and they
-# rebuild the block meanwhile, node/val_glue.tl)
+# rebuild the block meanwhile, node/val_glue.tl; on with the default budget
+# whenever GOSSIP names peers; off: none)
+[ -n "${GOSSIP:-}" ] && STREAM=${STREAM:-0}
+[ "${STREAM:-}" = off ] && STREAM=
 if [ -n "${STREAM:-}" ]; then
   { echo "Z $STREAM"; cat "$J.node"; } > "$J.node.z" && mv "$J.node.z" "$J.node"
 fi

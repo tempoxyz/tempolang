@@ -1116,7 +1116,10 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   (STREAM=1, the default): on the five tl validators, 10 proposals with
   transactions were streamed, the other four rebuilt each (40 of 40) and
   all 40 verified as the block they had rebuilt, with every digest the
-  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
+  same. It is on by default in devnets: scripts/mixnet/up.sh passes
+  TL_STREAM (0, the default budget; off: none) to every full-state tl
+  validator with gossip peers, and tl-validator-full.sh streams whenever
+  GOSSIP names peers (STREAM=off: none).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
