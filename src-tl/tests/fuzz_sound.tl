@@ -49,13 +49,17 @@ var sd_te: [u64; 80];
 // Raw memory: a second table (sd_s2), and R's region registry: sd_at(a, w)
 // traps unless a..a+w lies in m0 or a block f allocated (R allocates 64
 // bytes more than it registers, so blocks are never adjacent).
-var sd_tx2: [u8; 256] = "bufaddr(m0)|arena_alloc(|sd_alloc(|load64(|load8(|store64(|store8(|sd_at(| + 8 * (|z0|sd_reg(bufaddr(m0), |);\n|var m0: [u8; |, z0: u64|@trusted(\"arena\") fn blk|() -> u64 {\nreturn |blk|m0|";
+var sd_tx2: [u8; 256] = "bufaddr(m0)|arena_alloc(|sd_alloc(|load64(|load8(|store64(|store8(|sd_at(| + 8 * (|z0|sd_reg(bufaddr(m0), |);\n|var m0: [u8; |, z0: u64|@trusted(\"arena\") fn blk|() -> u64 {\nreturn |blk|m0|@span(z0, |@capacity(|, drop) |";
 var sd_ts2: [u64; 24];
 var sd_te2: [u64; 24];
 var sd_pre2: [u8; 512] = "var sd_rb: [u64; 512];\nvar sd_rz: [u64; 512];\nvar sd_rn: u64;\nfn sd_reg(p: u64, n: u64) -> u64 {\nif sd_rn < 512 {\nsd_rb[sd_rn] = p;\nsd_rz[sd_rn] = n;\nsd_rn = sd_rn + 1;\n}\nreturn p;\n}\nfn sd_alloc(n: u64) -> u64 {\nreturn sd_reg(arena_alloc(n + 64), n);\n}\nfn sd_at(a: u64, w: u64) -> u64 {\nlet i = 0;\nwhile i < sd_rn fuel 512 {\nif a >= sd_rb[i] && a + w <= sd_rb[i] + sd_rz[i] {\nreturn a;\n}\ni = i + 1;\n}\nreturn sd_trap[op(1)];\n}\n";
 var sd_raw: u64;
 var sd_nm: u64;
 var sd_hz: u64;
+// Features (fuzz_tlc sound ... FEAT): bit 0 @span(z0, K) on h (sd_hk the
+// bytes h may touch), bit 1 g0 as a @capacity(N, drop) fill counter.
+var sd_feat: u64;
+var sd_hk: u64;
 var sd_nbk: u64;
 var sd_bsz: [u64; 4];
 
@@ -539,10 +543,26 @@ fn sd_ptr(arg: u64) -> u64 {
     }
     if sd_pl == 'q' {
         sd_s2(9);
-        return 32;
+        return sd_hk;
     }
     sd_name('m', k);
     return sd_bsz[k];
+}
+
+// h's pointer argument: a pointer, or (with @span) one plus an offset
+// that leaves about sd_hk bytes (one off either way: a near miss).
+fn sd_parg() -> u64 {
+    if sd_feat & 1 == 0 || sd_r(3) != 0 {
+        return sd_ptr(1);
+    }
+    let sz = sd_ptr(0);
+    sd_s(SX_ADD);
+    if sz > sd_hk {
+        sd_num(sd_near(sz - sd_hk));
+    } else {
+        sd_num(sd_r(2));
+    }
+    return 0;
 }
 
 // The address of a raw access of w bytes: a pointer plus an offset.
@@ -686,7 +706,7 @@ fn sd_expr(d: u64) -> u64 {
         }
         if sd_hz != 0 {
             sd_s(SX_COMMA);
-            sd_ptr(1);
+            sd_parg();
         }
         sd_s(SX_RP);
     } else {
@@ -893,6 +913,10 @@ fn sd_stmt(d: u64, inl: u64) -> u64 {
         sd_astore(1);
         return 0;
     }
+    if r < 82 && sd_feat & 2 != 0 && sd_r(2) == 0 {
+        sd_capinc();
+        return 0;
+    }
     if r < 82 {
         let sp = sd_open();
         sd_c('g');
@@ -920,6 +944,59 @@ fn sd_stmt(d: u64, inl: u64) -> u64 {
         return 0;
     }
     sd_assign(sd_pick());
+    return 0;
+}
+
+// g0 + 1 (T and R: checked against g0's capacity by sd_chk).
+fn sd_gplus() -> u64 {
+    let m = sd_only(SD_T | SD_R);
+    sd_s(SX_CHK);
+    sd_m = m;
+    sd_c('g');
+    sd_c('0');
+    sd_s(SX_ADD);
+    sd_num(1);
+    m = sd_only(SD_T | SD_R);
+    sd_s(SX_COMMA);
+    sd_num(sd_gr);
+    sd_s(SX_RP);
+    sd_m = m;
+    return 0;
+}
+
+// An insert into the @capacity counter g0, with the room check one off
+// either way: if g0 < N { g0 = g0 + 1; } (or <=), or
+// if g0 == N { return e; } g0 = g0 + 1; (or >=).
+fn sd_capinc() -> u64 {
+    let sp = sd_open();
+    sd_s(SX_IF);
+    sd_c('g');
+    sd_c('0');
+    let k = sd_r(2);
+    if k == 0 {
+        sd_s(SX_LT + sd_r(2));
+    } else if sd_r(3) == 0 {
+        sd_s(SX_LT + 3);
+    } else {
+        sd_s(SX_LT + 4);
+    }
+    sd_num(sd_near(sd_gr));
+    sd_s(SX_OPEN);
+    if k != 0 {
+        sd_s(SX_RET);
+        sd_expr(1);
+        sd_s(SX_SEMI);
+        sd_s(SX_CLOSE);
+    }
+    sd_c('g');
+    sd_c('0');
+    sd_s(SX_EQ);
+    sd_gplus();
+    sd_s(SX_SEMI);
+    if k == 0 {
+        sd_s(SX_CLOSE);
+    }
+    sd_close(sp, 0);
     return 0;
 }
 
@@ -1077,6 +1154,13 @@ fn sd_func(j: u64) -> u64 {
         sd_s(SX_RPS);
         sd_m = m;
     }
+    if j == 0 && sd_hz != 0 && sd_feat & 1 != 0 {
+        let m = sd_only(SD_P);
+        sd_s2(18);
+        sd_num(sd_hk);
+        sd_s(SX_RPS);
+        sd_m = m;
+    }
     sd_s(SX_FN);
     if j == 0 {
         sd_c('h');
@@ -1151,9 +1235,15 @@ fn sd_func(j: u64) -> u64 {
 fn sd_global(c: u64, rng: u64, n: u64, u8: u64) -> u64 {
     if rng != SD_NONE {
         let m = sd_only(SD_P);
-        sd_s(SX_RANGE);
-        sd_num(rng);
-        sd_s(SX_RPS);
+        if c == 'g' && sd_feat & 2 != 0 {
+            sd_s2(19);
+            sd_num(rng);
+            sd_s2(20);
+        } else {
+            sd_s(SX_RANGE);
+            sd_num(rng);
+            sd_s(SX_RPS);
+        }
         sd_m = m;
     }
     sd_s(SX_VAR);
@@ -1291,6 +1381,9 @@ fn sd_gen(seed: u64) -> u64 {
     sd_global('g', sd_gr, 0, 0);
     sd_global('r', sd_rr, sd_nr, 0);
     sd_raw = sd_r(2);
+    if sd_feat & 1 != 0 {
+        sd_raw = 1;
+    }
     sd_nm = 8 + sd_r(64);
     sd_hz = 0;
     sd_nbk = 0;
@@ -1326,6 +1419,14 @@ fn sd_gen(seed: u64) -> u64 {
     if sd_raw != 0 && sd_hn != 0 {
         sd_hz = sd_r(2);
     }
+    if sd_feat & 1 != 0 {
+        sd_hn = 1 + sd_r(2);
+        sd_hz = 1;
+    }
+    sd_hk = 32;
+    if sd_feat & 1 != 0 {
+        sd_hk = 8 + sd_r(64);
+    }
     sd_fn = 1 + sd_r(3);
     sd_cn[0] = 0;
     if sd_hn != 0 {
@@ -1343,7 +1444,7 @@ fn sd_gen(seed: u64) -> u64 {
 }
 
 // ---- the driver ----
-var sd_words: [u8; 256] = "programs |accepted |rejected |R traps |T differs from R, status |unsound: R traps where the checker accepted P, status |P differs from R, status |did not build, status |R status |no error line |rejected by error |seed |fail |repairs |";
+var sd_words: [u8; 256] = "programs |accepted |rejected |R traps |T differs from R, status |unsound: R traps where the checker accepted P, status |P differs from R, status |did not build, status |R status |no error line |rejected by error |seed |fail |repairs |with feature |";
 var sd_ws: [u64; 16];
 var sd_we: [u64; 16];
 var sd_rej: [u64; 128];
@@ -1553,7 +1654,36 @@ fn sd_one(seed: u64, tlc: u64) -> u64 {
         sd_keep(seed, 6, s0);
         return 2;
     }
+    if sd_feat_used() != 0 {
+        sd_fhit = sd_fhit + 1;
+    }
     return 1;
+}
+
+// Accepted programs that use a FEAT feature: a call of h with @span on
+// it (P holds "h(" past h's own "fn h("), or a g0 insert.
+var sd_fhit: u64;
+var sd_pat: [u8; 16] = "h(|g0 = g0 + 1|";
+fn sd_count(a: u64, n: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < sd_n[0] fuel SD_CAP {
+        let k = 0;
+        while k < n && i + k < sd_n[0] && sd_b[i + k] == sd_pat[a + k] fuel 16 {
+            k = k + 1;
+        }
+        if k == n {
+            c = c + 1;
+        }
+        i = i + 1;
+    }
+    return c;
+}
+fn sd_feat_used() -> u64 {
+    if sd_feat & 1 != 0 && sd_hz != 0 && sd_count(0, 2) > 1 {
+        return 1;
+    }
+    return sd_feat & 2 != 0 && sd_count(3, 11) != 0;
 }
 
 fn sd_run() -> u64 {
@@ -1562,6 +1692,7 @@ fn sd_run() -> u64 {
     let seed = tf_num(sys_argv(3));
     let n = tf_num(sys_argv(4));
     let tlc = sys_argv(5);
+    sd_feat = tf_num(sys_argv(6));
     tf_paths();
     sd_init();
     sd_cut();
@@ -1592,6 +1723,11 @@ fn sd_run() -> u64 {
     sd_word(13);
     put_num(sd_reps);
     put(' ');
+    if sd_feat != 0 {
+        sd_word(14);
+        put_num(sd_fhit);
+        put(' ');
+    }
     sd_word(12);
     put_num(sd_fails);
     put(10);
@@ -1613,6 +1749,7 @@ fn sd_run() -> u64 {
 
 fn sd_print() -> u64 {
     sd_init();
+    sd_feat = tf_num(sys_argv(4));
     sd_gen(tf_num(sys_argv(2)));
     let k = tf_num(sys_argv(3)) % 3;
     let i = 0;

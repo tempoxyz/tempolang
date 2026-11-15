@@ -54,6 +54,26 @@ check0 < tests/safety/ok_ne_exact.tl => tests/safety/ok_ne_exact.report
 !1 check0 < tests/safety/reject_flip_le_index.tl => tests/safety/reject_flip_le_index.report
 build0 < tests/safety/ok_cond_shapes.tl
 check0 < tests/safety/ok_cond_shapes.tl => tests/safety/ok_cond_shapes.report
+build0 < tests/safety/ok_shift_edge.tl
+check0 < tests/safety/ok_shift_edge.tl => tests/safety/ok_shift_edge.report
+build0 < tests/safety/ok_struct_fields.tl
+check0 < tests/safety/ok_struct_fields.tl => tests/safety/ok_struct_fields.report
+!1 build0 < tests/safety/reject_shr_edge.tl => tests/safety/reject_shr_edge.out
+!1 check0 < tests/safety/reject_shr_edge.tl => tests/safety/reject_shr_edge.report
+build0 < tests/safety/ok_while_exit.tl
+check0 < tests/safety/ok_while_exit.tl => tests/safety/ok_while_exit.report
+!1 build0 < tests/safety/reject_cmp_global.tl => tests/safety/reject_cmp_global.out
+!1 check0 < tests/safety/reject_cmp_global.tl => tests/safety/reject_cmp_global.report
+!1 build0 < tests/safety/reject_flip_ne.tl => tests/safety/reject_flip_ne.out
+!1 check0 < tests/safety/reject_flip_ne.tl => tests/safety/reject_flip_ne.report
+!1 build0 < tests/safety/reject_rel_ge.tl => tests/safety/reject_rel_ge.out
+!1 check0 < tests/safety/reject_rel_ge.tl => tests/safety/reject_rel_ge.report
+!1 build0 < tests/safety/reject_cmp_long.tl => tests/safety/reject_cmp_long.out
+!1 check0 < tests/safety/reject_cmp_long.tl => tests/safety/reject_cmp_long.report
+!1 build0 < tests/safety/reject_or_paren.tl => tests/safety/reject_or_paren.out
+!1 check0 < tests/safety/reject_or_paren.tl => tests/safety/reject_or_paren.report
+!1 build0 < tests/safety/reject_while_break.tl => tests/safety/reject_while_break.out
+!1 check0 < tests/safety/reject_while_break.tl => tests/safety/reject_while_break.report
 !1 build0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.out
 !1 check0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.report
 !1 build0 < tests/safety/reject_pre_gt.tl => tests/safety/reject_pre_gt.out

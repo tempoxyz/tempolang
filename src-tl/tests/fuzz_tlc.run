@@ -62,3 +62,7 @@ t0lim $B $B/tlc
 # identity call, so every check stays, raw accesses checked against the
 # allocated regions), and T (no attributes) must print and exit as R does.
 sound $B 0x50d00000 300 $B/tlc
+# Capability rules (tests/fuzz_caps.tl): random call graphs with @effect,
+# @grant and @run against an oracle over the drawn graph; a build that
+# breaks a rule fails, a stricter rejection is counted.
+caps $B 0xca950000 300 $B/tlc

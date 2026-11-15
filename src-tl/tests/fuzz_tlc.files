@@ -5,3 +5,4 @@ tests/lib/ledger_gen.tl
 tests/fuzz_tlc.tl
 tests/fuzz_mut.tl
 tests/fuzz_sound.tl
+tests/fuzz_caps.tl
