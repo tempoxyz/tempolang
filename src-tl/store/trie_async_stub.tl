@@ -10,6 +10,8 @@ var ta_first_bad: u64;
 var ta_wr_us: u64;
 var ta_vbusy_us: u64;
 var ta_vidle_us: u64;
+var ta_rpid: u64;
+var ta_rbusy_us: u64;
 var ta_pid: u64;
 var ta_rq_root: u64;
 var ta_rq_bloom: u64;

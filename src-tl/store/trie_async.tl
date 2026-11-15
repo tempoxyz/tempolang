@@ -63,6 +63,17 @@ var ta_tmp: u64;
 var ta_wr_us: u64;            // executor: wall time in the pipe's write(2) (the verifier behind)
 var ta_vbusy_us: u64;         // verifier: time applying records and checking roots (from its shared page)
 var ta_vidle_us: u64;         // verifier: time waiting for the next block's bytes
+// The receipts verifier (imp_rq_split, TL_DRCPT_SPLIT=1, the default): the
+// receipts roots and blooms are checked by a second process of their own,
+// fed through its own pipe, so the state verifier does state work only.
+const TA_RHDR = 16;           // receipts message: number u64, bytes u64, then the receipts section
+var ta_rsp: u64;              // 1: the receipts verifier runs
+var ta_rfd: u64;
+var ta_rpid: u64;
+var ta_rbuf: u64;
+var ta_rn: u64;
+var ta_rshipped: u64;
+var ta_rbusy_us: u64;         // receipts verifier: time checking (from the shared page)
 
 @trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
     let t0 = imp_now_us();
@@ -165,6 +176,41 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
     return 0;
 }
 
+// The receipts verifier's loop (child): each block's receipts root and
+// bloom against its header's, in order; at the first bad one its code (2
+// the root, 3 the bloom) and block go to the shared page (offsets 40, 48)
+// and it stops; checked blocks at 56, busy microseconds at 64.
+@trusted("receipts verifier child: raw loads of messages read into ta_rbuf, bounded by TA_CAP before the read; shared-page stores; exits") fn ta_rverify() -> u64 {
+    let root = ta_tmp;
+    let bl = ta_tmp + 128;
+    while ta_read_all(ta_rfd, ta_rbuf, TA_RHDR) == 0 fuel 1099511627776 {
+        let num = load64(ta_rbuf);
+        let rq = load64(ta_rbuf + 8);
+        if rq > TA_CAP || rq < TA_RQH {
+            exit(46);
+        }
+        if ta_read_all(ta_rfd, ta_rbuf, rq) == 1 {
+            exit(46);
+        }
+        let t1 = imp_now_us();
+        let p = ta_rbuf;
+        if imp_rq_roots(p + TA_RQH, load64(p + 288), root, bl) != 0 || st_eq(root, p, 32) == 0 {
+            store64(ta_shm + 40, 2);
+            store64(ta_shm + 48, num);
+            exit(45);
+        }
+        if st_eq(bl, p + 32, 256) == 0 {
+            store64(ta_shm + 40, 3);
+            store64(ta_shm + 48, num);
+            exit(45);
+        }
+        store64(ta_shm + 64, load64(ta_shm + 64) + (imp_now_us() - t1));
+        store64(ta_shm + 56, load64(ta_shm + 56) + 1);
+    }
+    exit(0);
+    return 0;
+}
+
 // Forks the verifier (call with no block open, after flush()); 1 when the
 // pipe or fork failed (nothing changed: roots stay synchronous).
 @trusted("mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
@@ -186,6 +232,10 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
     store64(ta_shm + 16, 0);
     store64(ta_shm + 24, 0);
     store64(ta_shm + 32, 0);
+    store64(ta_shm + 40, 0);
+    store64(ta_shm + 48, 0);
+    store64(ta_shm + 56, 0);
+    store64(ta_shm + 64, 0);
     ta_wr_us = 0;
     // SIGPIPE ignored: a verifier that stopped makes writes fail, not kill
     let act = ta_tmp;
@@ -220,7 +270,39 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
     ta_pid = pid;
     ta_n = 0;
     ta_shipped = 0;
+    ta_rsp = 0;
+    ta_rpid = 0;
+    ta_rn = 0;
+    ta_rshipped = 0;
     ta_on = 1;
+    if imp_rq_split == 1 && imp_rq_dis != 0 {
+        // the receipts verifier: forked after the state verifier, so only it
+        // holds the state pipe's write end, which it closes
+        if ta_rbuf == 0 {
+            ta_rbuf = mmap(TA_CAP);
+        }
+        store64(fds, 0);
+        if syscall6(293, fds, 0x80000, 0, 0, 0, 0) == 0 {
+            let rr = load64(fds) & 0xffffffff;
+            let rw = load64(fds) >> 32;
+            syscall6(72, rw, 1031, 1048576, 0, 0, 0);
+            let rp = syscall6(57, 0, 0, 0, 0, 0, 0);
+            if rp == 0 {
+                syscall6(3, rw, 0, 0, 0, 0, 0);
+                syscall6(3, ta_fd, 0, 0, 0, 0, 0);
+                ta_rfd = rr;
+                ta_rverify();
+            }
+            syscall6(3, rr, 0, 0, 0, 0, 0);
+            if slt(rp, 0) == 1 {
+                syscall6(3, rw, 0, 0, 0, 0, 0);
+            } else {
+                ta_rfd = rw;
+                ta_rpid = rp;
+                ta_rsp = 1;
+            }
+        }
+    }
     return 0;
 }
 
@@ -228,6 +310,10 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
     if ta_n > 0 {
         ta_write_all(ta_fd, ta_buf, ta_n);
         ta_n = 0;
+    }
+    if ta_rn > 0 {
+        ta_write_all(ta_rfd, ta_rbuf, ta_rn);
+        ta_rn = 0;
     }
     return 0;
 }
@@ -242,7 +328,18 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
     if imp_rq_on == 1 {
         rq = TA_RQH + imp_rq_n;
     }
-    let need = TA_HDR + TA_ACC * st_dan + TA_SLOT * st_dsn + rq;
+    // with the receipts verifier the state message carries no receipts
+    let rqs = rq;
+    if ta_rsp == 1 {
+        rqs = 0;
+        if TA_RHDR + rq > TA_CAP {
+            exit(83);
+        }
+        if ta_rn + TA_RHDR + rq > TA_CAP {
+            ta_flush();
+        }
+    }
+    let need = TA_HDR + TA_ACC * st_dan + TA_SLOT * st_dsn + rqs;
     if need > TA_CAP {
         exit(83);
     }
@@ -253,7 +350,7 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
     store64(h, num);
     store64(h + 8, st_dan);
     store64(h + 16, st_dsn);
-    store64(h + 24, rq);
+    store64(h + 24, rqs);
     st_cp32(h + 32, root32);
     let p = h + TA_HDR;
     let i = 0;
@@ -292,25 +389,37 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
         }
     }
     if rq != 0 {
-        st_cp32(p, ta_rq_root);
-        mem_copy(p + 32, ta_rq_bloom, 256);
-        store64(p + 288, imp_rq_cnt);
-        store64(p + 296, 0);
-        mem_copy(p + TA_RQH, imp_rq_buf, imp_rq_n);
+        let q = p;
+        if ta_rsp == 1 {
+            let rh = ta_rbuf + ta_rn;
+            store64(rh, num);
+            store64(rh + 8, rq);
+            q = rh + TA_RHDR;
+        }
+        st_cp32(q, ta_rq_root);
+        mem_copy(q + 32, ta_rq_bloom, 256);
+        store64(q + 288, imp_rq_cnt);
+        store64(q + 296, 0);
+        mem_copy(q + TA_RQH, imp_rq_buf, imp_rq_n);
         if ta_canary == 3 && ta_shipped == 5 {
-            store8(p, load8(p) ^ 1);
+            store8(q, load8(q) ^ 1);
         }
         if ta_canary == 4 && ta_shipped == 5 {
-            store8(p + 33, load8(p + 33) ^ 1);
+            store8(q + 33, load8(q + 33) ^ 1);
         }
-        p = p + rq;
+        if ta_rsp == 1 {
+            ta_rn = ta_rn + TA_RHDR + rq;
+            ta_rshipped = ta_rshipped + 1;
+        } else {
+            p = p + rq;
+        }
         imp_rq_n = 0;
         imp_rq_cnt = 0;
     }
     st_dan = 0;
     st_dsn = 0;
     ta_n = p - ta_buf;
-    if ta_n >= TA_FLUSH {
+    if ta_n >= TA_FLUSH || ta_rn >= TA_FLUSH {
         ta_flush();
     }
     return 0;
@@ -324,11 +433,22 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
     }
     ta_flush();
     syscall6(3, ta_fd, 0, 0, 0, 0, 0);
+    if ta_rsp == 1 {
+        syscall6(3, ta_rfd, 0, 0, 0, 0, 0);
+    }
     let st = ta_tmp;
     store64(st, 0);
     let r = syscall6(61, ta_pid, st, 0, 0, 0, 0);
     while r == wsub(0, 4) fuel 1048576 {
         r = syscall6(61, ta_pid, st, 0, 0, 0, 0);
+    }
+    let st2 = ta_tmp + 8;
+    store64(st2, 0);
+    if ta_rsp == 1 {
+        r = syscall6(61, ta_rpid, st2, 0, 0, 0, 0);
+        while r == wsub(0, 4) fuel 1048576 {
+            r = syscall6(61, ta_rpid, st2, 0, 0, 0, 0);
+        }
     }
     ta_on = 0;
     imp_rq = 0;
@@ -339,6 +459,26 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
     ta_vidle_us = load64(ta_shm + 32);
     if ta_bad == 0 && (ta_checked != ta_shipped || (load64(st) & 65535) != 0) {
         ta_bad = 1;
+    }
+    if ta_rsp == 1 {
+        // merged as one verifier would have: the first bad block of either,
+        // and checked counts the blocks before it (a block shipped without
+        // receipts counts as checked by the receipts verifier)
+        ta_rsp = 0;
+        let rb = load64(ta_shm + 40);
+        let rf = load64(ta_shm + 48);
+        let rc = load64(ta_shm + 56) + (ta_shipped - ta_rshipped);
+        ta_rbusy_us = load64(ta_shm + 64);
+        if rb != 0 && (ta_bad == 0 || rf < ta_first_bad) {
+            ta_bad = rb;
+            ta_first_bad = rf;
+        }
+        if ta_bad == 0 && (rc != ta_shipped || (load64(st2) & 65535) != 0) {
+            ta_bad = 2;
+        }
+        if rc < ta_checked {
+            ta_checked = rc;
+        }
     }
     return ta_bad;
 }

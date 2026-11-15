@@ -678,6 +678,7 @@ fn root_eof() -> u64 {
         ta_say(3, ta_wr_us);
         ta_say(4, ta_vbusy_us);
         ta_say(5, ta_vidle_us);
+        ta_say(6, ta_rbusy_us);
         put('\n');
         n_state_ok = n_state_ok + ta_checked;
         n_state_def = n_state_def - ta_checked;
@@ -702,12 +703,12 @@ fn root_eof() -> u64 {
 }
 
 // "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
-var ta_w: [u8; 80] = "async_root checked= bad= first_bad= wr_us= vbusy_us= vidle_us= ";
+var ta_w: [u8; 96] = "async_root checked= bad= first_bad= wr_us= vbusy_us= vidle_us= rbusy_us= ";
 fn ta_say(k: u64, v: u64) -> u64 {
     let i = 0;
     let lo = 0;
     let n = 0;
-    while n < k fuel 80 {
+    while n < k fuel 96 {
         if ta_w[i] == '=' {
             n = n + 1;
             lo = i + 1;
@@ -715,7 +716,7 @@ fn ta_say(k: u64, v: u64) -> u64 {
         i = i + 1;
     }
     i = lo;
-    while ta_w[i] != '=' fuel 80 {
+    while ta_w[i] != '=' fuel 96 {
         put(ta_w[i]);
         i = i + 1;
     }
@@ -1857,6 +1858,7 @@ fn yf_import() -> u64 {
     pax_init();
     if ta_on == 1 {
         pax_dpin(ta_pid);
+        pax_dpin(ta_rpid);
     }
     if pax_droots() == 1 && ta_on == 0 && quiet == 1 && pe == 0 && pipe_child == 0 {
         // TL_PARX in replay mode (Q line: per-block verdicts only for bad
@@ -1869,6 +1871,7 @@ fn yf_import() -> u64 {
             imp_root_every = 4611686018427387904;
             imp_rq_start();
             pax_dpin(ta_pid);
+            pax_dpin(ta_rpid);
         }
     }
     ys_blocks = 0;
