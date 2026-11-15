@@ -2,3 +2,4 @@
 # vocabulary every later file may use.
 src-tl/spf/rt_core.tl
 src-tl/spf/out.tl
+src-tl/exec/span.tl

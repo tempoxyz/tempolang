@@ -916,7 +916,7 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
 // entry. With tp_miss on (node_adapter.tl), they fill it from the node's
 // state_account / state_code / state_sload, unjournaled, as pre-tx state.
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
-fn tp_miss_acct(i: u64) -> u64 {
+@total fn tp_miss_acct(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
@@ -1018,7 +1018,7 @@ fn tp_miss_acct(i: u64) -> u64 {
 }
 
 // state.tl: storage entry e was found already there (same retry rule).
-@total fn tp_hit_slot(e: u64) -> u64 {
+fn tp_hit_slot(e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(99); return 0;
     }
@@ -1061,7 +1061,7 @@ fn tp_empty_hash_byte(k: u64) -> u64 {
     return (load64(w + 8 * (3 - k / 8)) >> (8 * (7 - k % 8))) & 255;
 }
 
-@total fn tp_miss_slot(e: u64) -> u64 {
+fn tp_miss_slot(e: u64) -> u64 {
     if tp_miss == 0 {
         return 0;
     }
@@ -1207,7 +1207,7 @@ fn tp_write_back() -> u64 {
 // the node state holds everything the cache does, so over half of any
 // table the cache starts over and later txs load from the node state again.
 // A tx alone stays far below half: the tx gas cap bounds it.
-fn tp_cache_bound() -> u64 {
+@total fn tp_cache_bound() -> u64 {
     if sx_over_half() == 0 {
         return 0;
     }

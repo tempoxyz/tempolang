@@ -70,9 +70,9 @@ fn lg_init() -> u64 {
     while c < LG_MAX fuel LG_MAX {
         if n == 0 { break; }
         if n > LG_MAX { rt_fatal(93); return 0; }
-        let o = mem_ld64(lg_tab, LG_MAX + 1, n - 1);
+        let o = span_ld64(lg_tab, LG_MAX + 1, n - 1);
         if o >= LG_HEAP { rt_fatal(93); return 0; }
-        let j = mem_ld64(lg_heap, LG_HEAPW, o / 8);
+        let j = span_ld64(lg_heap, LG_HEAPW, o / 8);
         if j == LG_KEEP {
             break;
         }
@@ -84,7 +84,7 @@ fn lg_init() -> u64 {
         }
         n = n - 1;
         lg_n = n;
-        lg_hp = mem_ld64(lg_tab, LG_MAX + 1, n);
+        lg_hp = span_ld64(lg_tab, LG_MAX + 1, n);
         c = c + 1;
     }
     return 0;
@@ -166,10 +166,10 @@ fn lg_addr(k: u64) -> u64 {
 }
 
 @total @pre(k <= LG_MAX) fn lg_ntop(k: u64) -> u64 {
-    let o = mem_ld64(lg_tab, LG_MAX + 1, k);
+    let o = span_ld64(lg_tab, LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
-    return mem_ld64(lg_heap, LG_HEAPW, w + 1);
+    return span_ld64(lg_heap, LG_HEAPW, w + 1);
 }
 
 fn lg_topic(k: u64, t: u64) -> u64 {
@@ -177,10 +177,10 @@ fn lg_topic(k: u64, t: u64) -> u64 {
 }
 
 @total @pre(k <= LG_MAX) fn lg_dlen(k: u64) -> u64 {
-    let o = mem_ld64(lg_tab, LG_MAX + 1, k);
+    let o = span_ld64(lg_tab, LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
-    return mem_ld64(lg_heap, LG_HEAPW, w + 2);
+    return span_ld64(lg_heap, LG_HEAPW, w + 2);
 }
 
 fn lg_data(k: u64) -> u64 {
@@ -221,21 +221,21 @@ fn lg_data(k: u64) -> u64 {
 // base is 0x80 or 0xc0; the header is at most 9 bytes.
 @total @pre(base <= 0xc0) fn lg_hdr(out: u64, base: u64, len: u64) -> u64 {
     if len < 56 {
-        mem_st8(out, 9, 0, base + len);
+        span_st8(out, 9, 0, base + len);
         return 1;
     }
     let h = lg_hlen(len);
     if h < 2 { rt_fatal(93); return 0; }
     if h > 9 { rt_fatal(93); return 0; }
     let k = h - 1;
-    mem_st8(out, 9, 0, base + 55 + k);
+    span_st8(out, 9, 0, base + 55 + k);
     // big-endian: byte 1 + i is len >> 8 * s, s = k - 1 - i
     let i = 0;
     let s = k - 1;
     while i < k fuel 8 {
         if i >= 8 { rt_fatal(93); return 0; }
         if s >= 8 { rt_fatal(93); return 0; }
-        mem_st8(out, 9, 1 + i, (len >> (8 * s)) & 255);
+        span_st8(out, 9, 1 + i, (len >> (8 * s)) & 255);
         if s > 0 {
             s = s - 1;
         }
@@ -247,7 +247,7 @@ fn lg_data(k: u64) -> u64 {
 // RLP length of the data string (single byte < 0x80 is itself).
 @total @pre(n < LG_HEAP) fn lg_slen(d: u64, n: u64) -> u64 {
     if n == 1 {
-        if mem_ld8(d, 1, 0) < 128 {
+        if span_ld8(d, 1, 0) < 128 {
             return 1;
         }
     }
@@ -258,11 +258,11 @@ fn lg_data(k: u64) -> u64 {
 
 // Payload length of log k's list.
 @total @pre(k <= LG_MAX) fn lg_plen(k: u64) -> u64 {
-    let o = mem_ld64(lg_tab, LG_MAX + 1, k);
+    let o = span_ld64(lg_tab, LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
-    let ntop = mem_ld64(lg_heap, LG_HEAPW, w + 1);
-    let n = mem_ld64(lg_heap, LG_HEAPW, w + 2);
+    let ntop = span_ld64(lg_heap, LG_HEAPW, w + 1);
+    let n = span_ld64(lg_heap, LG_HEAPW, w + 2);
     if ntop > 4 { rt_fatal(93); return 0; }
     if n >= LG_HEAP { rt_fatal(93); return 0; }
     let tp = 33 * ntop;
@@ -272,7 +272,7 @@ fn lg_data(k: u64) -> u64 {
     let d = o + 44 + 32 * ntop;
     if d >= LG_HEAP { rt_fatal(93); return 0; }
     if n == 1 {
-        if mem_ld8(lg_heap, LG_HEAP, d) < 128 {
+        if span_ld8(lg_heap, LG_HEAP, d) < 128 {
             return 21 + th + tp + 1;
         }
     }

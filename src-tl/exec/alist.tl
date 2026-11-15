@@ -58,12 +58,12 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     al_init();
     let i = 0;
     while i < AL_AHT fuel AL_AHT {
-        mem_st64(al_aht, AL_AHT, i, 0);
+        span_st64(al_aht, AL_AHT, i, 0);
         i = i + 1;
     }
     i = 0;
     while i < AL_KHT fuel AL_KHT {
-        mem_st64(al_kht, AL_KHT, i, 0);
+        span_st64(al_kht, AL_KHT, i, 0);
         i = i + 1;
     }
     al_an = 0;
@@ -83,14 +83,14 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 }
 
 @total @pre(j < AL_KMAX) fn al_key_acct(j: u64) -> u64 {
-    return mem_ld64(al_ka, AL_KMAX, j);
+    return span_ld64(al_ka, AL_KMAX, j);
 }
 
 // Whether the n bytes at a and at b are equal (n <= 32).
 @total @pre(n <= 32) fn al_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
-        if mem_ld8(a, n, i) != mem_ld8(b, n, i) {
+        if span_ld8(a, n, i) != span_ld8(b, n, i) {
             return 0;
         }
         i = i + 1;
@@ -102,7 +102,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     let h = wmul(seed ^ 0x6a09e667f3bcc908, 0x9e3779b97f4a7c15);
     let i = 0;
     while i < n fuel 32 {
-        h = wmul(h ^ mem_ld8(p, n, i), 0x100000001b3);
+        h = wmul(h ^ span_ld8(p, n, i), 0x100000001b3);
         i = i + 1;
     }
     return h ^ (h >> 29);
@@ -117,7 +117,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     let c = 0;
     while c < AL_AHT fuel AL_AHT {
         if h >= AL_AHT { rt_fatal(99); return AL_AMAX; }
-        let e = mem_ld64(al_aht, AL_AHT, h);
+        let e = span_ld64(al_aht, AL_AHT, h);
         if e == 0 {
             if add == 0 {
                 return AL_AMAX;
@@ -129,11 +129,11 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
             }
             let k = 0;
             while k < 20 fuel 20 {
-                mem_st8(al_a, 20 * AL_AMAX, 20 * i + k, mem_ld8(a20, 20, k) & 255);
+                span_st8(al_a, 20 * AL_AMAX, 20 * i + k, span_ld8(a20, 20, k) & 255);
                 k = k + 1;
             }
             al_an = i + 1;
-            mem_st64(al_aht, AL_AHT, h, i + 1);
+            span_st64(al_aht, AL_AHT, h, i + 1);
             return i;
         }
         if e > AL_AMAX { rt_fatal(99); return AL_AMAX; }
@@ -161,7 +161,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     let c = 0;
     while c < AL_KHT fuel AL_KHT {
         if h >= AL_KHT { rt_fatal(99); return 0; }
-        let e = mem_ld64(al_kht, AL_KHT, h);
+        let e = span_ld64(al_kht, AL_KHT, h);
         if e == 0 {
             let j = al_kn;
             if j >= AL_KMAX {
@@ -170,16 +170,16 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
             }
             let k = 0;
             while k < 32 fuel 32 {
-                mem_st8(al_k, 32 * AL_KMAX, 32 * j + k, mem_ld8(k32, 32, k) & 255);
+                span_st8(al_k, 32 * AL_KMAX, 32 * j + k, span_ld8(k32, 32, k) & 255);
                 k = k + 1;
             }
-            mem_st64(al_ka, AL_KMAX, j, a);
+            span_st64(al_ka, AL_KMAX, j, a);
             al_kn = j + 1;
-            mem_st64(al_kht, AL_KHT, h, j + 1);
+            span_st64(al_kht, AL_KHT, h, j + 1);
             return 0;
         }
         if e > AL_KMAX { rt_fatal(99); return 0; }
-        if mem_ld64(al_ka, AL_KMAX, e - 1) == a && al_eq(al_k + 32 * (e - 1), k32, 32) == 1 {
+        if span_ld64(al_ka, AL_KMAX, e - 1) == a && al_eq(al_k + 32 * (e - 1), k32, 32) == 1 {
             return 0;
         }
         h = (h + 1) % AL_KHT;
@@ -195,7 +195,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     if xn < AL_XMAX {
         let k = 0;
         while k < 20 fuel 20 {
-            mem_st8(al_x, 20 * AL_XMAX, 20 * xn + k, mem_ld8(a20, 20, k) & 255);
+            span_st8(al_x, 20 * AL_XMAX, 20 * xn + k, span_ld8(a20, 20, k) & 255);
             k = k + 1;
         }
         al_xn = xn + 1;
@@ -220,7 +220,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     }
     let z = 0;
     while z < 12 fuel 12 {
-        if mem_ld8(a20, 20, z) != 0 {
+        if span_ld8(a20, 20, z) != 0 {
             return 0;
         }
         z = z + 1;
@@ -228,7 +228,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     let n = 0;
     let y = 0;
     while y < 8 fuel 8 {
-        n = (n << 8) | mem_ld8(a20, 20, 12 + y);
+        n = (n << 8) | span_ld8(a20, 20, 12 + y);
         y = y + 1;
     }
     return pc_is_precompile(n, tp_pc_fork(ev_fork));
@@ -239,7 +239,7 @@ fn al_waddr(w: u64) -> u64 {
     w_to_be(al_t, 0, w);
     let k = 0;
     while k < 20 fuel 20 {
-        mem_st8(al_t, 64, 32 + k, mem_ld8(al_t, 64, 12 + k) & 255);
+        span_st8(al_t, 64, 32 + k, span_ld8(al_t, 64, 12 + k) & 255);
         k = k + 1;
     }
     return al_t + 32;

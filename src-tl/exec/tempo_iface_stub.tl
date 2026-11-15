@@ -42,7 +42,7 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
     return 2;
 }
 
-@total fn tempo_blockhash(d: u64, n: u64) -> u64 {
+fn tempo_blockhash(d: u64, n: u64) -> u64 {
     return 0;
 }
 

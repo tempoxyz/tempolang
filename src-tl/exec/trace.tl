@@ -247,8 +247,8 @@ fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
     }
     if cur > TR_MAXF { rt_fatal(99); return 0; }
     let x = (cur - 1) * TR_FSW + TRF_HALT / 8;
-    if mem_ld64(tr_f, TR_FW, x) == Halt.None {
-        mem_st64(tr_f, TR_FW, x, h);
+    if span_ld64(tr_f, TR_FW, x) == Halt.None {
+        span_st64(tr_f, TR_FW, x, h);
     }
     return 0;
 }
@@ -271,7 +271,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     let cur = tr_cur;
     if cur != 0 {
         if cur > TR_MAXF { rt_fatal(99); return 0; }
-        mem_st64(tr_f, TR_FW, (cur - 1) * TR_FSW + TRF_PRE / 8, 1);
+        span_st64(tr_f, TR_FW, (cur - 1) * TR_FSW + TRF_PRE / 8, 1);
     }
     return 0;
 }
@@ -687,16 +687,16 @@ fn tr_step(pc: u64, op: u64) -> u64 {
     if pe != 0 {
         let i = pe - 1;
         if i >= TR_MAXST { rt_fatal(99); return 0; }
-        let f2 = mem_ld64(tr_st2, TR_ST2W, i * TR_STS2W);
+        let f2 = span_ld64(tr_st2, TR_ST2W, i * TR_STS2W);
         if (f2 & TRSF_COST) == 0 {
-            let g0 = mem_ld64(tr_st, TR_STW, i * TR_STSW + 2);
+            let g0 = span_ld64(tr_st, TR_STW, i * TR_STSW + 2);
             let g = cf_gas;
             let c = 0;
             if g0 > g {
                 c = g0 - g;
             }
-            mem_st64(tr_st, TR_STW, i * TR_STSW + 3, c);
-            mem_st64(tr_st2, TR_ST2W, i * TR_STS2W, f2 | TRSF_COST);
+            span_st64(tr_st, TR_STW, i * TR_STSW + 3, c);
+            span_st64(tr_st2, TR_ST2W, i * TR_STS2W, f2 | TRSF_COST);
         }
     }
     return 0;

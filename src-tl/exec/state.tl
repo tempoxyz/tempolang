@@ -236,7 +236,7 @@ var sx_gen: u64;           // bumped by sx_reset: code addresses are stable with
 }
 
 // The slot for address w, allocated (not live) when new.
-fn sx_slot(w: u64) -> u64 {
+@total fn sx_slot(w: u64) -> u64 {
     let h0 = sx_ahash_of(w) & SX_AMASK;
     let p = 0;
     while p < 131072 fuel 131072 {
@@ -286,7 +286,7 @@ fn sx_slot(w: u64) -> u64 {
     return 0;
 }
 
-fn acct_get(w: u64) -> u64 {
+@total fn acct_get(w: u64) -> u64 {
     let i = sx_slot(w);
     if i >= SX_MAXA {
         rt_fatal(96); return 0;
@@ -517,7 +517,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
 
 // Any non-zero storage (EIP-7610 collision). Cached slots first; with
 // tp_miss on, slots never loaded live in the node state (tempo.tl).
-fn sx_has_storage(i: u64) -> u64 {
+@total fn sx_has_storage(i: u64) -> u64 {
     let e = 0;
     let en = sx_sn;
     while e < en fuel SX_MAXS {
@@ -578,7 +578,7 @@ fn sx_has_storage(i: u64) -> u64 {
     return jr_w + 32 * j;
 }
 
-fn jr_revert(snap: u64) -> u64 {
+@total fn jr_revert(snap: u64) -> u64 {
     let c = 0;
     while c < SX_JMAX fuel SX_JMAX {
         let j = jr_n;

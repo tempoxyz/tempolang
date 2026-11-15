@@ -59,7 +59,7 @@ fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
 }
 
 // 1 when the 32 bytes at ch are keccak256("").
-fn fk_empty(ch: u64) -> u64 {
+@total fn fk_empty(ch: u64) -> u64 {
     return tp_empty_hash_at(ch);
 }
 
