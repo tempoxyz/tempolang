@@ -559,7 +559,7 @@ fn tc_outbound() -> u64 {
     }
     let fd = sk_accept(lfd);
     tc_check(fd != U64_ALL, 43);
-    let c = rx_new(bufaddr(tc_priv), 0);
+    let c = rx_new0(bufaddr(tc_priv));
     tc_key(bufaddr(tc_eph), 77);
     tc_key(bufaddr(tc_eph) + 32, 78);
     rx_set_eph(c, bufaddr(tc_eph), bufaddr(tc_eph) + 32);

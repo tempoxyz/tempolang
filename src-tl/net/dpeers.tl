@@ -103,7 +103,9 @@ var dw_head: [u8; 32];
 var dw_headn: u64;
 var dw_fd: [u64; DW_MAX];
 var dw_st: [u64; DW_MAX];
-var dw_c: [u64; DW_MAX];
+// The slots' RLPx connections: slot i's is the RX_SIZE bytes at
+// dw_cpool + RX_SIZE * i (dw_conn), allocated once with the first slot.
+var dw_cpool: u64;
 var dw_ib: [u64; DW_MAX];
 var dw_in: [u64; DW_MAX];
 var dw_fsz: [u64; DW_MAX];
@@ -797,6 +799,23 @@ fn dw_listen(port: u64) -> u64 {
 
 // --- slots ------------------------------------------------------------------
 
+@trusted("dw_cpool is 0 or the DW_MAX * RX_SIZE-byte block dw_slot allocates (its only assignment, once); halts on 0") @span(return, DW_MAX * RX_SIZE) fn dw_cpoolg() -> u64 {
+    if dw_cpool == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_cpool;
+}
+
+// Slot i's connection (halts unless the slot has its buffers).
+@span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
+    if i >= DW_MAX || dw_ib[i] == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dw_cpoolg() + RX_SIZE * i;
+}
+
 // A free slot with its buffers (allocated once) and a fresh RLPx state
 // (keeping its cipher and MAC contexts), or U64_ALL.
 fn dw_slot(now: u64) -> u64 {
@@ -806,15 +825,17 @@ fn dw_slot(now: u64) -> u64 {
             if dw_ib[i] == 0 {
                 dw_ib[i] = rx_alloc(DW_IN);
                 dw_ob[i] = rx_alloc(DW_OUT);
-                let nc = rx_alloc(RX_SIZE);
-                dw_c[i] = nc;
+                if dw_cpool == 0 {
+                    dw_cpool = rx_alloc(DW_MAX * RX_SIZE);
+                }
+                let nc = dw_conn(i);
                 let k = 0;
                 while k < RX_SIZE fuel RX_SIZE {
                     mem_st8(nc, RX_SIZE, k, 0);
                     k = k + 1;
                 }
             }
-            let c = rx_conn(dw_c[i]);
+            let c = dw_conn(i);
             let k = 0;
             while k < RX_ENC fuel RX_ENC {
                 mem_st8(c, RX_SIZE, k, 0);
@@ -995,7 +1016,7 @@ fn dw_ecies_rnd() -> u64 {
     if n > DP_CAP {
         return 0;
     }
-    let c = rx_conn(dw_c[i]);
+    let c = dw_conn(i);
     let t = dp_tmpb();
     let k = rlp_put_u64_s(dp_ib, 16, 0, id);
     if k > DP_TMP {
@@ -1019,7 +1040,7 @@ fn dw_ecies_rnd() -> u64 {
         return 0;
     }
     let ot = dw_tail(i);
-    let f = rx_seal(c, t, k, mem_at(dw_ob[i], DW_OUT, ot));
+    let f = rx_seal_s(c, t, k, dw_out_at(i, ot, need), need);
     dw_ot[i] = dw_add(ot, f);
     return 1;
 }
@@ -1090,7 +1111,7 @@ var dw_ping0: [u8; 8];
     dw_out[i] = 1;
     dw_hask[i] = 1;
     dw_cp2(dw_keys, 1024, 64 * i, dw_tkey, 1024, 64 * t, 64);
-    dw_cp2(rx_conn(dw_c[i]), RX_SIZE, RX_RPUB, dw_tkey, 1024, 64 * t, 64);
+    dw_cp2(dw_conn(i), RX_SIZE, RX_RPUB, dw_tkey, 1024, 64 * t, 64);
     dw_n_out = dw_inc(dw_n_out);
     return 1;
 }
@@ -1106,7 +1127,7 @@ var dw_ping0: [u8; 8];
         return 0;
     }
     dw_nodelay(dw_fd[i]);
-    let c = rx_conn(dw_c[i]);
+    let c = dw_conn(i);
     dw_ecies_rnd();
     let n = rx_auth(c, dw_rnd, 200);
     if n > RX_PKT {
@@ -1740,7 +1761,7 @@ fn dw_read_status() -> u64 {
             return 1;
         }
         // Hello's key must be the one the handshake authenticated
-        if dp_has68 == 0 || dw_eq2(dw_in_msg(dp_rkey, 64), 64, 0, rx_conn(dw_c[i]), RX_SIZE, RX_RPUB, 64) == 0 {
+        if dp_has68 == 0 || dw_eq2(dw_in_msg(dp_rkey, 64), 64, 0, dw_conn(i), RX_SIZE, RX_RPUB, 64) == 0 {
             dw_n_bad = dw_inc(dw_n_bad);
             dw_drop(i, 3);
             return 1;
@@ -1751,7 +1772,7 @@ fn dw_read_status() -> u64 {
             dw_tl[i] = 1;
         }
         if dp_pver >= 5 {
-            rx_st(rx_conn(dw_c[i]), RX_SNAPPY, 1);
+            rx_st(dw_conn(i), RX_SNAPPY, 1);
         }
         dw_status(i);
         return 0;
@@ -1845,7 +1866,7 @@ fn dw_read_status() -> u64 {
         dw_in[i] = dw_add(inn, r);
         k = k + 1;
     }
-    let c = rx_conn(dw_c[i]);
+    let c = dw_conn(i);
     let pos = 0;
     let it = 0;
     while it < DW_LOOP fuel 1048576 {
@@ -1923,7 +1944,7 @@ fn dw_read_status() -> u64 {
             if have < need {
                 break;
             }
-            if rx_open_body(c, dw_add(p, 32), fs) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
+            if rx_open_body(c, dw_in_at(i, dw_add(pos, 32), rx_body_len(fs)), rx_body_len(fs), fs) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
                 return 1;
