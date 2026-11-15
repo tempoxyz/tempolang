@@ -17,19 +17,18 @@ fn main() -> u64 {
     let k = 0;
     let before = 0;
     while k < 32 fuel 32 {
-        before = before + load8(g + k) * (k + 1);
+        before = wadd(before, wmul(span_ld8(g, 32, k), k + 1));
         k = k + 1;
     }
     tz_apply_auths();
     let after = 0;
     k = 0;
     while k < 32 fuel 32 {
-        after = after + load8(g + k) * (k + 1);
+        after = wadd(after, wmul(span_ld8(g, 32, k), k + 1));
         k = k + 1;
     }
     if after != before {
-        exit(1);
+        return 1;
     }
     return 0;
 }
-@legacy;
