@@ -27,6 +27,14 @@ var dst_seed: u64;
 var dst_dbg: u64;
 var dst_lit2: [u8; 16] = "transfer_from";
 
+// v + 1 for a run counter (runs are at most 10^15, far below the bound).
+fn dst_bump(v: u64) -> u64 {
+    if v >= 288230376151711744 {
+        rt_fatal(2);
+    }
+    return v + 1;
+}
+
 fn arg_num(i: u64) -> u64 {
     let n = argv(i, dst_abuf, 0, 64);
     let v = 0;
@@ -48,15 +56,15 @@ fn arg_num(i: u64) -> u64 {
                 } else if c >= 'A' && c <= 'F' {
                     d = c - 'A' + 10;
                 }
-                if d > 15 {
+                if d > 15 || v > 1152921504606846975 {
                     rt_fatal(2);
                 }
                 v = v * 16 + d;
             } else {
-                if c < '0' || c > '9' {
+                if c < '0' || c > '9' || v > 1844674407370955160 {
                     rt_fatal(2);
                 }
-                v = v * 10 + c - '0';
+                v = v * 10 + (c - '0');
             }
         }
         k = k + 1;
@@ -340,7 +348,12 @@ fn nm_eq(s: u64, e: u64, w: u64) -> u64 {
 fn nm_has(s: u64, e: u64, w: u64) -> u64 {
     let n = dst_nm_n[w];
     let i = s;
-    while i < MAX_SRC && i + n <= e fuel 1024 {
+    if n > MAX_SRC {
+        rt_fatal(2);
+    }
+    let it = 0;
+    while i < MAX_SRC && i + n <= e && it < 1024 fuel 1024 {
+        it = it + 1;
         if nm_at(i, w) {
             return 1;
         }
@@ -421,7 +434,11 @@ fn env_init() -> u64 {
             rt_fatal(2);
         }
         dst_w[o] = w;
-        dst_wtotal = dst_wtotal + w;
+        let wt = dst_wtotal;
+        if wt > 1099511627776 || w > 4 {
+            rt_fatal(2);
+        }
+        dst_wtotal = wt + w;
         o = o + 1;
     }
     let s = 0;
@@ -565,9 +582,20 @@ fn redraw_externs() -> u64 {
                         if dst_mode == 5 {
                             base = s2_time();
                         }
-                        u_set(SL_T, base + rng_below(16), 0, 0, 0);
+                        let r16 = rng_below(16);
+                        if r16 >= 16 || base > U64_MAX - 16 {
+                            rt_fatal(2);
+                        }
+                        u_set(SL_T, base + r16, 0, 0, 0);
                     } else if c == 4 {
-                        let x = rng_below(3 + dst_pool - DST_ADDRS);
+                        let pl = dst_pool;
+                        if pl < DST_ADDRS || pl > DST_POOL {
+                            rt_fatal(2);
+                        }
+                        let x = rng_below(3 + pl - DST_ADDRS);
+                        if x >= 3 + pl - DST_ADDRS {
+                            rt_fatal(2);
+                        }
                         if x >= 3 {
                             x = x + DST_ADDRS - 3;
                         }
@@ -576,13 +604,24 @@ fn redraw_externs() -> u64 {
                         // A program constant (an id bound, say), a
                         // quarter of the time when the pool has one.
                         let x = DST_POOL;
-                        if dst_pool > DST_POOL_BASE {
+                        let pl = dst_pool;
+                        if pl > DST_POOL {
+                            rt_fatal(2);
+                        }
+                        if pl > DST_POOL_BASE {
                             if rng_below(4) == 0 {
-                                x = DST_POOL_BASE + rng_below(dst_pool - DST_POOL_BASE);
+                                let r = rng_below(pl - DST_POOL_BASE);
+                                if r >= pl - DST_POOL_BASE {
+                                    rt_fatal(2);
+                                }
+                                x = DST_POOL_BASE + r;
                             }
                         }
                         if x == DST_POOL {
                             x = rng_below(DST_ADDRS);
+                        }
+                        if x >= DST_POOL {
+                            rt_fatal(2);
                         }
                         u_copy(SL_T, SL_POOL + x);
                     }
@@ -696,13 +735,14 @@ fn draw_op() -> u64 {
         if o >= DST_MAX_OPS {
             rt_fatal(2);
         }
-        if x < dst_w[o] {
+        let wo = dst_w[o];
+        if x < wo {
             return o;
         }
         if o >= DST_MAX_OPS {
             rt_fatal(2);
         }
-        x = x - dst_w[o];
+        x = x - wo;
         o = o + 1;
     }
     rt_fatal(2);
@@ -1002,14 +1042,14 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             flush();
             rt_fatal(1);
         }
-        dst_n_ops_run = dst_n_ops_run + 1;
+        dst_n_ops_run = dst_bump(dst_n_ops_run);
         tr_u64(op);
         if got == 0 {
-            dst_n_ok = dst_n_ok + 1;
+            dst_n_ok = dst_bump(dst_n_ok);
             if op >= DST_MAX_OPS {
                 rt_fatal(2);
             }
-            dst_ok[op] = dst_ok[op] + 1;
+            dst_ok[op] = dst_bump(dst_ok[op]);
             tr_byte('o');
             tr_byte('k');
             let alias = 0;
@@ -1027,19 +1067,21 @@ fn run_seed(seed: u64, n: u64) -> u64 {
                 }
                 x = x + 1;
             }
-            dst_alias = dst_alias + alias;
+            if alias != 0 {
+                dst_alias = dst_bump(dst_alias);
+            }
             if np > 0 && dst_pa_ty(p0, np - 1) == 1 && is_zero(SL_ARG0 + np - 1) {
-                dst_zero = dst_zero + 1;
+                dst_zero = dst_bump(dst_zero);
             }
             if op == dst_tf && is_max(SL_PRE) {
-                dst_inf = dst_inf + 1;
+                dst_inf = dst_bump(dst_inf);
             }
         } else {
-            dst_n_rev = dst_n_rev + 1;
+            dst_n_rev = dst_bump(dst_n_rev);
             if op >= DST_MAX_OPS {
                 rt_fatal(2);
             }
-            dst_rev[op] = dst_rev[op] + 1;
+            dst_rev[op] = dst_bump(dst_rev[op]);
             md_note(op, got);
             if got == 0 || got > DST_MAX_ERRS {
                 rt_fatal(2);
@@ -1050,7 +1092,12 @@ fn run_seed(seed: u64, n: u64) -> u64 {
     }
     put_lit_seed();
     put_hex(seed);
-    put_kv_ops(n, dst_n_ok - ok0, dst_n_rev - rev0);
+    let nok = dst_n_ok;
+    let nrev = dst_n_rev;
+    if nok < ok0 || nrev < rev0 {
+        rt_fatal(2);
+    }
+    put_kv_ops(n, nok - ok0, nrev - rev0);
     put_hex(tr_h);
     nl();
     flush();
@@ -1131,6 +1178,9 @@ fn dst_run(ab: u64) -> u64 {
     mode_init();
     let s = 0;
     while s < seeds && s < 1000000 fuel 1000000 {
+        if s > U64_ALL - first {
+            rt_fatal(2);
+        }
         run_seed(mode_seed(first + s), n);
         s = s + 1;
     }
@@ -1241,11 +1291,13 @@ fn supply_not_vacuous(s: u64, n: u64) -> u64 {
             if i >= DST_MAX_OPS {
                 rt_fatal(2);
             }
-            let calls = dst_ok[i] + dst_rev[i];
-            if i >= DST_MAX_OPS {
+            let oki = dst_ok[i];
+            let rvi = dst_rev[i];
+            if oki > 288230376151711744 || rvi > 288230376151711744 {
                 rt_fatal(2);
             }
-            if dst_ok[i] * 20 < calls {
+            let calls = oki + rvi;
+            if oki * 20 < calls {
                 let k = 0;
                 while k < 13 fuel 13 {
                     put(dst_vac[k]);

@@ -285,7 +285,7 @@ fn s2_key(k: u64) -> u64 {
         cell_get(SL_VAL, c / 8, dst_argi[c & 7], 0);
     } else if k >= KEY_CONST {
         let c = k - KEY_CONST;
-        if c >= KEY_CELL - KEY_CONST {
+        if c >= KEY_CELL - KEY_CONST || c >= U_POOL - CN_SLOT {
             rt_fatal(2);
         }
         u_copy(SL_VAL, CN_SLOT + c);
@@ -304,7 +304,9 @@ fn s2_key(k: u64) -> u64 {
 
 // force_verdicts over the requires of block s (and its ifs' branches).
 fn s2_force_block(s: u64) -> u64 {
-    while s < MAX_STMTS fuel MAX_STMTS {
+    let sfu = 0;
+    while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+        sfu = sfu + 1;
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -456,7 +458,9 @@ var s2_one_way: [u64; MAX_OPS];
 var s2_window: u64;
 
 fn s2_has_require(s: u64) -> u64 {
-    while s < MAX_STMTS fuel MAX_STMTS {
+    let sfu = 0;
+    while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+        sfu = sfu + 1;
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -479,7 +483,9 @@ fn s2_has_require(s: u64) -> u64 {
 
 // Some require of block s says scalar x == 0.
 fn s2_req_zero(s: u64, x: u64) -> u64 {
-    while s < MAX_STMTS fuel MAX_STMTS {
+    let sfu = 0;
+    while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+        sfu = sfu + 1;
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -530,7 +536,9 @@ fn s2_one_way_init() -> u64 {
         s2_one_way[o] = 0;
         if !s2_has_require(op_body[o]) {
             let s = op_body[o];
-            while s < MAX_STMTS fuel MAX_STMTS {
+            let sfu = 0;
+            while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+                sfu = sfu + 1;
                 if s >= MAX_STMTS {
                     rt_fatal(2);
                 }

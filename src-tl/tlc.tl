@@ -138,7 +138,10 @@ const TLC_UWORDS = U_LIMBS / 4;
 // The NUL-terminated string at addr.
 fn tlc_z(a: u64) -> u64 {
     let i = 0;
-    while load8(a + i) != 0 fuel 4096 {
+    if a > 140737488355328 {
+        fail(K_LIMIT, 0);
+    }
+    while i < 4096 && load8(a + i) != 0 fuel 4096 {
         put(load8(a + i));
         i = i + 1;
     }
@@ -148,8 +151,15 @@ fn tlc_z(a: u64) -> u64 {
 // Whether the NUL-terminated string at a equals string TS_x.
 fn tlc_is(a: u64, o: u64) -> u64 {
     let i = 0;
-    while 1 fuel 4096 {
-        if load8(a + i) != tlc_strs[o + i] {
+    if o >= 1496 {
+        fail(K_LIMIT, 0);
+    }
+    while i < 4096 fuel 4096 {
+        let q = o + i;
+        if q >= 1496 {
+            fail(K_LIMIT, 0);
+        }
+        if load8(a + i) != tlc_strs[q] {
             return 0;
         }
         if load8(a + i) == 0 {
@@ -188,7 +198,11 @@ fn tlc_is(a: u64, o: u64) -> u64 {
 var tlc_r: u64;
 
 @trusted("raw load of field off of the diagnostic record tlc_r points to") fn tlc_f(off: u64) -> u64 {
-    return load64(tlc_r + off);
+    let r = tlc_r;
+    if r > 140737488355328 || off > 4096 {
+        fail(K_LIMIT, 0);
+    }
+    return load64(r + off);
 }
 
 // The name of state st.
@@ -765,13 +779,21 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_s(TS_RAE);
     } else if kind == DK_DIVZERO {
         tlc_s(TS_CP);
+        if ex == 0 {
+            fail(K_LIMIT, 0);
+        }
         tlc_render(op, ex - 1);
         tlc_l3(2);
         tlc_stmt_text(s);
         put(96);
     } else if kind == DK_COST {
         tlc_l3(3);
-        put_num(tlc_f(CK_R_CX + 8) + tlc_f(CK_R_CX + 16));
+        let cx1 = tlc_f(CK_R_CX + 8);
+        let cx2 = tlc_f(CK_R_CX + 16);
+        if cx1 > U64_ALL - cx2 {
+            fail(K_LIMIT, 0);
+        }
+        put_num(cx1 + cx2);
         tlc_l3(4);
         put_num(tlc_f(CK_R_CX + 8));
         tlc_l3(5);
@@ -965,43 +987,80 @@ var tlc_pm: [u8; 2560] = "parse error\0expected @, found '$'\0expected '&', foun
 // src/parse.rs's Tag::name by lex.tl tag.
 var tlc_tags: [u8; 121] = "identifier\0number\0'('\0')'\0'{'\0'}'\0'['\0']'\0':'\0';'\0','\0'='\0'+='\0'-='\0'+'\0'-'\0'=='\0'!='\0'<='\0'<'\0'>='\0'>'\0'&&'\0end of file\0";
 
-// The address of the k-th NUL-terminated string of the table at a.
-fn tlc_nth(a: u64, k: u64) -> u64 {
+// The offset of the k-th NUL-terminated string of the n-byte table at a.
+@span(a, n) fn tlc_nth(a: u64, n: u64, k: u64) -> u64 {
     let i = 0;
-    let n = 0;
-    if k > 4096 {
+    let c = 0;
+    if k > 4096 || n > 4096 {
         fail(K_LIMIT, 0);
     }
-    while n < k fuel 4096 {
+    while c < k && i < n fuel 4096 {
         if load8(a + i) == 0 {
-            n = n + 1;
+            c = c + 1;
         }
         i = i + 1;
     }
-    return a + i;
+    if c < k {
+        fail(K_LIMIT, 0);
+    }
+    return i;
+}
+
+// String o of tlc_tags (an offset from tlc_nth).
+fn tlc_tag(o: u64) -> u64 {
+    let i = o;
+    while i < 121 && tlc_tags[i] != 0 fuel 121 {
+        put(tlc_tags[i]);
+        i = i + 1;
+    }
+    return 0;
 }
 
 // The decimal at buf[tlc_ni..n] (after one leading space), leaving tlc_ni
 // after it.
 var tlc_ni: u64;
 fn tlc_num(buf: u64, n: u64) -> u64 {
-    if tlc_ni < n && load8(buf + tlc_ni) == ' ' {
-        tlc_ni = tlc_ni + 1;
+    let p = tlc_ni;
+    if buf > 140737488355328 || n > 1099511627776 {
+        fail(K_LIMIT, 0);
+    }
+    if p < n && load8(buf + p) == ' ' {
+        p = p + 1;
     }
     let v = 0;
-    while tlc_ni < n && load8(buf + tlc_ni) >= '0' && load8(buf + tlc_ni) <= '9' fuel 32 {
-        v = v * 10 + load8(buf + tlc_ni) - '0';
-        tlc_ni = tlc_ni + 1;
+    let it = 0;
+    while p < n && it < 32 fuel 32 {
+        let c = load8(buf + p);
+        if c < '0' || c > '9' {
+            break;
+        }
+        it = it + 1;
+        if v > 1844674407370955160 {
+            fail(K_LIMIT, 0);
+        }
+        v = v * 10 + (c - '0');
+        p = p + 1;
     }
+    tlc_ni = p;
     return v;
 }
 
 // Message msg (tlc_pm) with token t and operand x, over the tokens lex() made.
 fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
-    let a = tlc_nth(bufaddr(tlc_pm), msg);
+    let o = tlc_nth(tlc_pm, 2560, msg);
     let i = 0;
-    while load8(a + i) != 0 fuel 4096 {
-        let c = load8(a + i);
+    if o > 2560 {
+        fail(K_LIMIT, 0);
+    }
+    while i < 4096 fuel 4096 {
+        let q = o + i;
+        if q >= 2560 {
+            fail(K_LIMIT, 0);
+        }
+        let c = tlc_pm[q];
+        if c == 0 {
+            break;
+        }
         if c == '$' {
             if t >= MAX_TOKS {
                 fail(K_LIMIT, 0);
@@ -1012,7 +1071,7 @@ fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
                 j = j + 1;
             }
         } else if c == '@' {
-            tlc_z(tlc_nth(bufaddr(tlc_tags), x));
+            tlc_tag(tlc_nth(tlc_tags, 121, x));
         } else if c == '&' {
             put_word(x);
         } else if c == '^' {
@@ -1088,6 +1147,9 @@ fn tlc_load(path: u64) -> u64 {
         rt_fatal(0);
     }
     let n = sys_collect(buf, 255);
+    if n > 255 {
+        rt_fatal(1);
+    }
     let st = sys_wait(pid);
     if st != 0 && !tlc_perr(buf, n) {
         // The child died (a trap or a signal: a parser bound tl does not

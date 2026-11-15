@@ -476,7 +476,12 @@ fn md_passes(s: u64) -> u64 {
                 }
             }
         } else if ak[k] == 1 {
-            if (u_cmp(IS_ARG + a_y[k], IS_ARG + a_z[k]) == 1) != a_x[k] {
+            let ay = a_y[k];
+            let az = a_z[k];
+            if ay >= U_POOL - IS_ARG || az >= U_POOL - IS_ARG {
+                rt_fatal(2);
+            }
+            if (u_cmp(IS_ARG + ay, IS_ARG + az) == 1) != a_x[k] {
                 return 0;
             }
         } else {
@@ -503,7 +508,9 @@ fn md_all_pass(op: u64, p: u64) -> u64 {
     }
     let s = op_body[op];
     let named = 0;
-    while s < MAX_STMTS fuel MAX_STMTS {
+    let sfu = 0;
+    while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+        sfu = sfu + 1;
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -574,7 +581,9 @@ fn md_steer_amount(op: u64, q: u64) -> u64 {
         rt_fatal(2);
     }
     let s = op_body[op];
-    while s < MAX_STMTS fuel MAX_STMTS {
+    let sfu = 0;
+    while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+        sfu = sfu + 1;
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -788,6 +797,9 @@ fn mode_args(op: u64) -> u64 {
                 a = address();
             }
             dst_argi[j] = a;
+            if a >= U_POOL - SL_POOL || j >= MAX_PARAMS {
+                rt_fatal(2);
+            }
             u_copy(SL_ARG0 + j, SL_POOL + a);
         } else if dst_pa_ty(p0, j) == 2 {
             // A u64 is a pool entry; mode 4's pool entry 3 is 160 bits wide.

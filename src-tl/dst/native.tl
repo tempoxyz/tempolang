@@ -26,12 +26,20 @@ var dst_cellp: u64;
 var dst_args: u64;
 
 fn bytes_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
+    if e1 < s1 || e2 < s2 || s1 > MAX_SRC || s2 > MAX_SRC {
+        rt_fatal(2);
+    }
     if e1 - s1 != e2 - s2 {
         return 0;
     }
     let i = 0;
     while i < e1 - s1 && i < 1048576 fuel 1048576 {
-        if src[s1 + i] != src[s2 + i] {
+        let p = s1 + i;
+        let q = s2 + i;
+        if p >= MAX_SRC || q >= MAX_SRC {
+            rt_fatal(2);
+        }
+        if src[p] != src[q] {
             return 0;
         }
         i = i + 1;
@@ -61,7 +69,15 @@ fn load_gen() -> u64 {
             if op >= MAX_OPS {
                 rt_fatal(2);
             }
-            let sl = g_all_slot[g_op_s0[op] + i];
+            let s0 = g_op_s0[op];
+            if s0 >= G_ALL_SLOTS {
+                rt_fatal(2);
+            }
+            let ix = s0 + i;
+            if ix >= G_ALL_SLOTS {
+                rt_fatal(2);
+            }
+            let sl = g_all_slot[ix];
             if k >= 4096 {
                 rt_fatal(2);
             }
@@ -103,7 +119,11 @@ fn map_code() -> u64 {
 // The pool index of the limb slot u's value; exits for one outside the pool.
 fn pool_index(u: u64) -> u64 {
     let i = 0;
-    while i < dst_pool fuel DST_POOL {
+    let pl = dst_pool;
+    if pl > DST_POOL || u >= U_POOL {
+        rt_fatal(2);
+    }
+    while i < pl fuel DST_POOL {
         if u_cmp(u, SL_POOL + i) == 1 {
             return i;
         }
