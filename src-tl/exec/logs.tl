@@ -94,11 +94,6 @@ const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
     return 0;
 }
 
-// trace.tl is not checked yet.
-@trusted("trace.tl's log hook: reads the record at heap offset o, which lg_put just wrote") fn lg_trlog(k: u64, o: u64) -> u64 {
-    return tr_log(k, lg_heap + o);
-}
-
 @total fn lg_reset() -> u64 {
     lg_n = 0;
     lg_hp = 0;
@@ -192,7 +187,7 @@ fn lg_put(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64, keep: u64) -> 
         i = i + 1;
     }
     if tr_on == 1 && keep == 0 {
-        lg_trlog(ln, hp);            // trace.tl
+        tr_log(ln, lg_heap + hp);    // trace.tl
     }
     let e = (d + n + 7) / 8 * 8;
     lg_n = lg_n + 1;

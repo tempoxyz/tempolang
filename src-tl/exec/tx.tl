@@ -468,14 +468,6 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
     return ev_exec_frame(code, clen, self, caller, value, data, dlen, stat, gas, depth);
 }
 
-@trusted("trace.tl's tr_enter, not checked yet: the tracer's frame entry") fn tz_tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, gas: Gas) -> u64 {
-    return tr_enter(kind, from_w, to_w, value_w, inp, n, gas);
-}
-
-@trusted("trace.tl's tr_exit, not checked yet: the tracer's frame exit") fn tz_tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
-    return tr_exit(st, left, out, outn);
-}
-
 @trusted("tempo.tl's tp_is_precompile, not checked yet: 1 when the address word names a Tempo precompile") fn tz_tp_is_precompile(w: u64) -> u64 {
     return tp_is_precompile(w);
 }
@@ -802,7 +794,7 @@ fn tx_run() -> u64 {
         let snap = jr_n;
         let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tz_tp_is_precompile(tz_f(TX_TO)));
         if tr_on == 1 {
-            tz_tr_enter(TraceKind.Call, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
+            tr_enter(TraceKind.Call, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
             if pre {
                 tr_mark_pre();
             }
@@ -830,7 +822,7 @@ fn tx_run() -> u64 {
             }
         }
         if tr_on == 1 {
-            tz_tr_exit(st, left, ev_r_out, ev_r_len);
+            tr_exit(st, left, ev_r_out, ev_r_len);
         }
     }
     tz_status = st;
