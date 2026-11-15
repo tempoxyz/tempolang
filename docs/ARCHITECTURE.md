@@ -2509,14 +2509,14 @@ with BALLAST bytes of touched memory (so forks cost what a big follower's
 do) imports devnet_dev with a block every 200 ms while drivers/rpc_bench.tl
 keeps C connections of head reads busy for N requests.
 
-Front workers (the validator's RPC, \`node/rpc_workers.tl\` rfr_*, TL_RPCW=k,
+Front workers (the validator's RPC, `node/rpc_workers.tl` rfr_*, TL_RPCW=k,
 default 2, 0 off): the same machinery with one generation forked when the
 validator opens its listener. A worker reads the HTTP and parses the JSON;
 a request made only of eth_sendRawTransaction calls is decoded, hashed and
 its senders recovered in the worker (batched, srq_*, on the generated
 secp256k1 code it builds for itself), then its calls go in order to a ring
 in MAP_SHARED memory; the validator's thread drains the rings between its
-network polls (\`node/val_rpc.tl\` vr_fr_drain), running node/rpc_pool.tl's
+network polls (`node/val_rpc.tl` vr_fr_drain), running node/rpc_pool.tl's
 pl_admit unchanged with the worker's sender (pl_rec_take), writes each
 result back and wakes the worker (futex on the ring's done word), which
 answers. Any other method, or a transaction over 3,840 bytes, is handed to
