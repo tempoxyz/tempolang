@@ -17,9 +17,9 @@
 # env: ACCOUNTS (default 40000), PER (transactions a sender, default 4),
 #      BMS (block timestamp step in ms, default 500), FEED (transactions
 #      added before each block, 0: all the mempool holds, default 20000), RCW
-#      (sender recovery workers, default 0), PAR (TL_PAR execution workers
-#      for the build, node/import.tl: 0 sequential, default 0), BLOCKS (0: until the mempool is
-#      empty), GAS_LIMIT (block gas limit, default 4000000000), GAS (each
+#      (sender recovery workers, default 0), PAR (TL_PAR workers executing
+#      the build, node/import.tl; default 0, sequential), BLOCKS (0: until
+#      the mempool is empty), GAS_LIMIT (block gas limit, default 4000000000), GAS (each
 #      tx's gas limit, default 300000), GENESIS (default
 #      tests/node/val_full/genesis.json.gz, a 7-validator localnet, chain
 #      1337), SIGNERS (default nproc), W (work dir, default
