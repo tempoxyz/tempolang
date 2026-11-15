@@ -199,7 +199,7 @@ var rx_sig: [u8; 65];
 
 @span(priv, 32, return, RX_SIZE) fn rx_new0(priv: u64) -> u64 {
     let c = rx_alloc(RX_SIZE);
-    rx_keys(c, priv, bufaddr(rx_zpub));
+    rx_keys(c, priv, rx_zpub);
     return c;
 }
 
@@ -395,7 +395,7 @@ var rx_sig: [u8; 65];
         rt_fatal(70);
         return 0;
     }
-    return ei_decrypt_s(rx_at(c, RX_PRIV), pkt + 2, n - 2, pkt, 2, bufaddr(rx_pb), m);
+    return ei_decrypt_s(rx_at(c, RX_PRIV), pkt + 2, n - 2, pkt, 2, rx_pb, m);
 }
 
 // rlp_list over the m plaintext bytes in rx_pb (m from rx_unwrap: at most

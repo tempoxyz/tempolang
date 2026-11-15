@@ -813,11 +813,11 @@ fn dw_listen(port: u64) -> u64 {
 @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
     if i >= DW_MAX {
         rt_fatal(70);
-        return 0;
+        return dw_cpoolg();
     }
     if dw_ib[i] == 0 {
         rt_fatal(70);
-        return 0;
+        return dw_cpoolg();
     }
     return dw_cpoolg() + RX_SIZE * i;
 }
