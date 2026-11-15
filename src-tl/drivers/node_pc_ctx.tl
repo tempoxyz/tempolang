@@ -58,8 +58,8 @@ fn px_out_is(sel: u64) -> u64 {
 }
 
 fn px_fork(base: u64, fork: u64) -> u64 {
-    gas_set_fork(FORK_OSAKA, fork);
-    let t12 = fork >= TEMPO_T12;
+    gas_set_fork(FORK_OSAKA, Fork(fork));
+    let t12 = fork >= Fork.T12;
     // TIP-20 transfer(to, 1): mutating
     px_sel(0xa9059cbb);
     px_addr(0, px_fm);
@@ -113,7 +113,7 @@ fn px_fork(base: u64, fork: u64) -> u64 {
 // domainSeparator() of TIP20ChannelReserve on chain c: the reference's
 // domain_separator_inner (cast keccak of the ABI-encoded EIP-712 domain).
 fn px_domain(id: u64, c: u64, want: u64) -> u64 {
-    gas_set_fork(FORK_OSAKA, TEMPO_T13);
+    gas_set_fork(FORK_OSAKA, Fork.T13);
     store64(px_env + BE_CHAIN_ID, c);
     let ch = arena_alloc(32);
     hd_zero(ch, 32);
@@ -152,8 +152,8 @@ fn main() -> u64 {
     let b = arena_alloc(32);
     store8(b, 0xef);
     sx_set_code(sx_slot(tw), b, 1);
-    px_fork(100, TEMPO_T11);
-    px_fork(200, TEMPO_T12);
+    px_fork(100, Fork.T11);
+    px_fork(200, Fork.T12);
     px_domain(300, 1, np_c32(0x81e5e802efcf5812, 0xec0924cd4eb96940, 0xecb40b4ba8a677b8, 0xa4d23ff82547e5d4));
     px_domain(310, 1337, np_c32(0x7f014a95f48406de, 0x96efe01417f4c286, 0x73401fe97be7abd0, 0x6e287f294702792d));
     put(112); put(99); put(95); put(99); put(116); put(120);

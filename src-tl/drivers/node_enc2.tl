@@ -224,11 +224,11 @@ fn eb_txs() -> u64 {
     while j < 16 fuel 16 {
         let t = 0;
         while t < 3 fuel 3 {
-            let ty = TX_LEGACY;
+            let ty = TxType.Legacy;
             if t == 1 {
-                ty = TX_1559;
+                ty = TxType.Eip1559;
             } else if t == 2 {
-                ty = TX_TEMPO;
+                ty = TxType.Tempo;
             }
             pn = 1;
             let l = eb_list_n(eb_txn[j]);
@@ -238,9 +238,9 @@ fn eb_txs() -> u64 {
             // a block's tx list: this tx between two small ones
             let s0 = eb_list_n(3);
             let s2 = eb_list_n(2);
-            let c = eb_slot(K_TX, s0, TX_TEMPO, 1, 1);
+            let c = eb_slot(K_TX, s0, TxType.Tempo, 1, 1);
             eb_slot(K_TX, l, ty, 1, 1);
-            eb_slot(K_TX, s2, TX_LEGACY, 1, 1);
+            eb_slot(K_TX, s2, TxType.Legacy, 1, 1);
             eb_check(eb_slot(K_LISTOF, c, 0, 3, 1), 0);
             t = t + 1;
         }

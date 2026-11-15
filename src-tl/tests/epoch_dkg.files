@@ -19,7 +19,7 @@ crypto/transcript.tl
 crypto/sha512.tl
 crypto/ed25519.tl
 rlp.tl
-consensus/codec.tl
+consensus/vote.tl consensus/codec.tl
 consensus/verify.tl
 consensus/sign.tl
 consensus/epoch.tl

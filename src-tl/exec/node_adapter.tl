@@ -16,7 +16,7 @@
 var na_inited: u64;
 var na_full_state: u64;    // 1 when the node answers account absence authoritatively (full state or witness):
                            // enables the EIP-2935 skip and the fork-marker deploys
-var na_genesis_fork: u64;  // TEMPO_x of the chain's genesis timestamp, set by the node; 0 (unknown)
+var na_genesis_fork: u64;  // Fork of the chain's genesis timestamp, set by the node; 0 (unknown)
                            // counts as pre-T13, so Zone runtime upgrades apply whenever live
 @range(140737488355328) var na_w: u64;            // scratch words na_w + 32k, k < 16
 @range(140737488355328) var na_b: u64;            // 64 scratch bytes
@@ -57,13 +57,13 @@ fn na_span(d: u64, f: u64) -> u64 {
     return d;
 }
 
-// Node hardfork ordinal (Genesis, T0, T1, T1A, ..., T13) to gas.tl TEMPO_x:
+// Node hardfork ordinal (Genesis, T0, T1, T1A, ..., T13) to gas.tl Fork:
 // the same numbering from T0; Genesis runs T0 rules.
-@total fn na_tempo(hf: u64) -> u64 {
+@total fn na_tempo(hf: u64) -> Fork {
     if hf == 0 {
-        return TEMPO_T0;
+        return Fork.T0;
     }
-    return hf;
+    return Fork(hf);       // a hardfork ordinal past Genesis is the Fork of the same number
 }
 
 fn exec_block_begin(env: u64) -> u64 {
@@ -280,7 +280,7 @@ fn na_keyset(buf: u64) -> u64 {
 }
 
 fn na_committee(env: u64) -> u64 {
-    if tz_tempo < TEMPO_T8 {
+    if tz_tempo < Fork.T8 {
         return IF_OK;
     }
     let el = if_epoch_len;
@@ -329,9 +329,9 @@ fn sto_set_balance(i: u64, w: u64) -> u64 {
 // Field positions per type: nonce, gas price / max fee, max priority, gas
 // limit, to, value, data, access list (or 99 when absent), auth list.
 fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
-    let ty = po[tx];
+    let ty = TxType(po[tx]);
     let s = pv[tx];
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         return IF_UNAVAILABLE;       // 0x76 batches: tp_aa_intrinsic exists, the call loop does not
     }
     let fn_ = 0;
@@ -343,11 +343,11 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let fd = 5;
     let fal = 99;
     let fau = 99;
-    if ty == TX_2930 {
+    if ty == TxType.Eip2930 {
         fn_ = 1; fgp = 2; fgl = 3; fto = 4; fv = 5; fd = 6; fal = 7;
-    } else if ty == TX_1559 || ty == TX_7702 {
+    } else if ty == TxType.Eip1559 || ty == TxType.Eip7702 {
         fn_ = 1; fmp = 2; fgp = 3; fgl = 4; fto = 5; fv = 6; fd = 7; fal = 8;
-        if ty == TX_7702 {
+        if ty == TxType.Eip7702 {
             fau = 9;
         }
     }
@@ -364,7 +364,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     w_set64(w, pv[fld(s, fgl)]);
     tx_set(TX_GASLIMIT, w);
     na_span(w, fld(s, fgp));
-    if ty >= TX_1559 {
+    if ty >= TxType.Eip1559 {
         tx_set(TX_MAX_FEE, w);
         na_span(w, fld(s, fmp));
         tx_set(TX_MAX_PRIORITY, w);
@@ -372,7 +372,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         tx_set(TX_GASPRICE, w);
     }
     let tf = fld(s, fto);
-    if ty != TX_7702 && pp[tf] == 0 {
+    if ty != TxType.Eip7702 && pp[tf] == 0 {
         w_set64(w, 1);
         tx_set(TX_IS_CREATE, w);
     } else {
@@ -385,7 +385,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     tx_set_data(po[df], 0, pl[df]);
     // the chain id: typed field 0; legacy v = 35 + 2 * chain + parity (EIP-155), else none
     let hc = 1;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         let v = pv[fld(s, 6)];
         w_zero(w);
         hc = 0;

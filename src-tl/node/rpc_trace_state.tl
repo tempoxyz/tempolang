@@ -676,14 +676,22 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     if tc_on == 1 || trs_mode != 0 {
         if_par_veto = 1;
     }
-    return bk_state_begin_block(number, parent_root32);
+    let r = bk_state_begin_block(number, parent_root32);
+    if pax_wl == 1 {
+        pax_lg_begin(r);         // exec/par_ahead.tl's write log
+    }
+    return r;
 }
 
 fn state_commit() -> u64 {
     if tc_on == 1 {
         tc_commit();
     }
-    return bk_state_commit();
+    let r = bk_state_commit();
+    if pax_wl == 1 {
+        pax_lg_commit();
+    }
+    return r;
 }
 
 fn state_abort() -> u64 {
@@ -691,7 +699,11 @@ fn state_abort() -> u64 {
         tc_code_release(tc_stage, tc_sn);
     }
     tc_on = 0;
-    return bk_state_abort();
+    let r = bk_state_abort();
+    if pax_wl == 1 {
+        pax_lg_abort();
+    }
+    return r;
 }
 
 fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
@@ -753,7 +765,12 @@ fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u6
         tc_first(trs_hash(TK_ACCT, addr20, 0));
         tc_first(trs_hash(TK_EXISTS, addr20, 0));
     }
-    return bk_state_set_account(addr20, nonce, bal32, codehash32);
+    let r = bk_state_set_account(addr20, nonce, bal32, codehash32);
+    if pax_wl == 1 {
+        pax_lg_failed(r);
+        pax_lg_acct(addr20, nonce, bal32, codehash32);
+    }
+    return r;
 }
 
 fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
@@ -801,7 +818,12 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if tc_on == 1 {
         tc_first(trs_hash(TK_SLOT, addr20, slot32));
     }
-    return bk_state_sstore(addr20, slot32, val32);
+    let r = bk_state_sstore(addr20, slot32, val32);
+    if pax_wl == 1 {
+        pax_lg_failed(r);
+        pax_lg_slot(addr20, slot32, val32);
+    }
+    return r;
 }
 
 fn state_code(codehash32: u64) -> u64 {
@@ -848,7 +870,12 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
         }
         return IF_OK;
     }
-    return bk_state_set_code(addr20, code, code_len);
+    let r = bk_state_set_code(addr20, code, code_len);
+    if pax_wl == 1 {
+        pax_lg_failed(r);
+        pax_lg_code(addr20, code, code_len);
+    }
+    return r;
 }
 
 fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
@@ -895,7 +922,12 @@ fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if tc_on == 1 {
         tc_first(trs_hash(TK_CC, addr20, 0));
     }
-    return bk_state_set_config_commitment(addr20, h32);
+    let r = bk_state_set_config_commitment(addr20, h32);
+    if pax_wl == 1 {
+        pax_lg_failed(r);
+        pax_lg_cc(addr20, h32);
+    }
+    return r;
 }
 
 fn state_exists(addr20: u64) -> u64 {
@@ -1001,6 +1033,11 @@ fn state_destroy(addr20: u64) -> u64 {
         tc_first(trs_hash(TK_EXISTS, addr20, 0));
         tc_first(trs_hash(TK_HASST, addr20, 0));
     }
-    return bk_state_destroy(addr20);
+    let r = bk_state_destroy(addr20);
+    if pax_wl == 1 {
+        pax_lg_failed(r);
+        pax_lg_destroy(addr20);
+    }
+    return r;
 }
 @legacy;

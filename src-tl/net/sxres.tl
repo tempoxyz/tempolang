@@ -347,14 +347,14 @@ fn sq_cert(m: u64, n: u64) -> u64 {
     }
     let v = sq_cv;
     let e = i * SQ_N + v % SQ_N;
-    if sq_ckind == CW_NULLIFY {
+    if sq_ckind == VoteKind.Nullify {
         sq_xv[e] = v;
         sq_xl[e] = n;
         sq_cpy(sq_xbuf + e * SQ_CMAX, m, n);
         sq_settle(sq_cep, v, 0);
         return 1;
     }
-    if sq_ckind == CW_FINALIZE {
+    if sq_ckind == VoteKind.Finalize {
         if sq_fl[i] == 0 || v > sq_fv[i] {
             sq_fv[i] = v;
             sq_fl[i] = n;
@@ -589,7 +589,7 @@ fn sq_check(c: u64, cl: u64, ep: u64, v: u64) -> u64 {
     if cw_decode_cert(c, cl) == 0 || cw_epoch != ep {
         return 0;
     }
-    if cw_kind == CW_NULLIFY {
+    if cw_kind == VoteKind.Nullify {
         return cw_view == v;
     }
     return cw_view >= v;
@@ -599,7 +599,7 @@ fn sq_result(now: u64, ok: u64) -> u64 {
     let e = sq_ce;
     if ok == 0 {
         sq_bad = sq_bad + 1;
-    } else if (cw_kind == CW_NULLIFY && cw_view == sq_wv[e]) || (cw_kind == CW_FINALIZE && cw_view >= sq_wv[e]) {
+    } else if (cw_kind == VoteKind.Nullify && cw_view == sq_wv[e]) || (cw_kind == VoteKind.Finalize && cw_view >= sq_wv[e]) {
         sq_got = sq_got + 1;
         if sq_st[e] == 2 {
             sq_st[e] = 0;

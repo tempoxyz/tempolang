@@ -41,7 +41,7 @@ fn bytes(n: u64, b0: u64, b1: u64, b2: u64, b3: u64, b4: u64) -> u64 {
 // Fresh state, env and tx for (fork, tempo).
 var tt_fresh: u64;
 
-fn setup(fork: u64, tempo: u64) -> u64 {
+fn setup(fork: u64, tempo: Fork) -> u64 {
     tx_reset();
     sx_reset();
     tx_set_fork(fork);
@@ -154,7 +154,7 @@ fn tn_acct(w: u64) -> u64 {
 
 fn tn_begin() -> u64 {
     tp_miss = 0;
-    setup(FORK_OSAKA, TEMPO_NONE);
+    setup(FORK_OSAKA, Fork.None);
     tp_init();
     tns_reset();
     tns_on = 1;
@@ -326,8 +326,8 @@ fn tn_vectors() -> u64 {
     store8(gc + 27, 0x00);
     let g = wl(0, 0x6a6a6a6a, 0, 8);
     tn_begin();
-    tx_set_tempo(TEMPO_T0);
-    gas_set_fork(FORK_OSAKA, TEMPO_T0);
+    tx_set_tempo(Fork.T0);
+    gas_set_fork(FORK_OSAKA, Fork.T0);
     tn_put(g, 1, 0, gc, 28);
     let tg = tn_c2addr(g, gi, 11);
     tn_sset(tg, 1, 1);
@@ -344,8 +344,8 @@ fn tn_vectors() -> u64 {
     let si = acct_get(tg);
     let se1 = sx_sfind(0, si, w64(1), 1);
     chk(1408, w_low64(sx_ent(se1 - 1) + 40), 1);
-    tx_set_tempo(TEMPO_NONE);
-    gas_set_fork(FORK_OSAKA, TEMPO_NONE);
+    tx_set_tempo(Fork.None);
+    gas_set_fork(FORK_OSAKA, Fork.None);
 
     // (15) The state cache is per block and only grew: a block touching
     // more accounts than its table holds (65536; 2400 gas each through
@@ -436,7 +436,7 @@ fn tf_vectors() -> u64 {
     let none = 0xc5d2460186f7233c;    // keccak256("")
     // (14) T9: the T2..T8 markers, no factory yet.
     tn_begin();
-    tempo_fork_markers(TEMPO_T9, 0);
+    tempo_fork_markers(Fork.T9, 0);
     chk(1401, tfv_hash(0xcccccccc, 4, 1), ef);
     chk(1402, tfv_hash(0x51653, 3, 0), ef);
     chk(1403, tfv_hash(0xfdc0, 2, 0), ef);
@@ -449,7 +449,7 @@ fn tf_vectors() -> u64 {
     // T10: the factory (slot 0 = 1 | INITIAL_FACTORY_OWNER << 32) and the
     // initial runtimes (zone_factory.rs initial_zone_factory_state).
     tn_begin();
-    tempo_fork_markers(TEMPO_T10, 0);
+    tempo_fork_markers(Fork.T10, 0);
     chk(1410, tfv_hash(0x5af2, 2, 0), ef);
     chk(1411, tfv_slot0(), 0xab327a1400000001);
     chk(1412, tfv_hash(0x5ad1, 2, 0), 0x109c27a83ea58d7b);
@@ -458,30 +458,30 @@ fn tf_vectors() -> u64 {
     chk(1415, tfv_hash(0xaacc, 2, 0), none);
     // T13 over a pre-T13 genesis: the T13 set (live on moderato / mainnet).
     tn_begin();
-    tempo_fork_markers(TEMPO_T13, 0);
+    tempo_fork_markers(Fork.T13, 0);
     chk(1420, tfv_hash(0x5ad1, 2, 0), 0xbb0c0e14d5c2e15c);
     chk(1421, tfv_hash(0x5a56, 2, 0), 0xcf7b19d3c186e4fd);
     chk(1422, tfv_hash(0x5a4d, 2, 0), 0x526c5bb045b6229e);
     // A second block changes nothing (code hashes already match).
     let n = tns_na;
-    tempo_fork_markers(TEMPO_T13, 0);
+    tempo_fork_markers(Fork.T13, 0);
     chk(1423, tns_na, n);
     chk(1424, tfv_hash(0x5ad1, 2, 0), 0xbb0c0e14d5c2e15c);
     // T14 over a T13 genesis: T14 portal, T13 verifier and messenger.
     tn_begin();
-    tempo_fork_markers(TEMPO_T14, TEMPO_T13);
+    tempo_fork_markers(Fork.T14, Fork.T13);
     chk(1430, tfv_hash(0x5ad1, 2, 0), 0x044c134910e8ecbf);
     chk(1431, tfv_hash(0x5a56, 2, 0), 0xcf7b19d3c186e4fd);
     chk(1432, tfv_hash(0xaacc, 2, 0), ef);
     // T15 over a pre-T13 genesis: T15 portal.
     tn_begin();
-    tempo_fork_markers(TEMPO_T15, 0);
+    tempo_fork_markers(Fork.T15, 0);
     chk(1440, tfv_hash(0x5ad1, 2, 0), 0x632c7cec9ae5b13f);
     chk(1441, tfv_hash(0x5a4d, 2, 0), 0x526c5bb045b6229e);
     // T15 at genesis: no upgrade, so a factory installed after genesis gets
     // the initial runtimes (deploy_zone_factory_at_boundary only).
     tn_begin();
-    tempo_fork_markers(TEMPO_T15, TEMPO_T15);
+    tempo_fork_markers(Fork.T15, Fork.T15);
     chk(1442, tfv_hash(0x5ad1, 2, 0), 0x109c27a83ea58d7b);
     // A factory with code (genesis allocation) is left alone: no slot, no
     // runtimes.
@@ -490,7 +490,7 @@ fn tf_vectors() -> u64 {
     let w = w_new();
     w_from_be(w, fk_a, 0, 20);
     tn_put(w, 0, 0, bytes(1, 0x00, 0, 0, 0, 0), 1);
-    tempo_fork_markers(TEMPO_T10, 0);
+    tempo_fork_markers(Fork.T10, 0);
     chk(1450, tfv_hash(0x5af2, 2, 0), 0xbc36789e7a1e2814);   // keccak256(0x00)
     chk(1451, tfv_slot0(), 0);
     chk(1452, tfv_hash(0x5ad1, 2, 0), none);
@@ -499,7 +499,7 @@ fn tf_vectors() -> u64 {
     fk_addr(0xb10c, 2, 0);
     w_from_be(w, fk_a, 0, 20);
     tn_put(w, 3, 5, 0, 0);
-    tempo_fork_markers(TEMPO_T6, 0);
+    tempo_fork_markers(Fork.T6, 0);
     chk(1460, tfv_hash(0xb10c, 2, 0), ef);
     chk(1461, tn_acct(w), 1000 + 50 + 3);
     // Runtimes are decoded and hashed once (forks.tl fk_runtime): every
@@ -534,18 +534,18 @@ fn main() -> u64 {
 
     // (1) 0x4f MILLIS_TIMESTAMP: instructions.rs:24 (gas 2, push
     // timestamp*1000 + millis, block.rs:35); config.rs:66. Code: 4f 6000 55.
-    setup(FORK_OSAKA, TEMPO_T0);
+    setup(FORK_OSAKA, Fork.T0);
     mk(c, bytes(4, 0x4f, 0x60, 0x00, 0x55, 0), 4);
     chk(101, call(c, 0, 0, 1000000, 0), 0);
     chk(102, tz_status, EV_OK);
     chk(103, sto(c, 0), 1700000000123);
     chk(104, tz_gas_used, 21000 + 2 + 3 + 2100 + 20000);
-    setup(FORK_OSAKA, TEMPO_T1C);    // removed at T1C (instructions.rs:26)
+    setup(FORK_OSAKA, Fork.T1C);    // removed at T1C (instructions.rs:26)
     mk(c, bytes(4, 0x4f, 0x60, 0x00, 0x55, 0), 4);
     call(c, 0, 0, 100000, 0);
     chk(105, tz_status, EV_ERR);
     chk(106, tz_gas_used, 100000);
-    setup(FORK_OSAKA, TEMPO_NONE);   // not an Ethereum opcode
+    setup(FORK_OSAKA, Fork.None);   // not an Ethereum opcode
     mk(c, bytes(4, 0x4f, 0x60, 0x00, 0x55, 0), 4);
     call(c, 0, 0, 100000, 0);
     chk(107, tz_status, EV_ERR);
@@ -554,7 +554,7 @@ fn main() -> u64 {
     // (slot 0 := 1). Refund mode (default transient state, mod.rs:29):
     // SSTORE cold 2100 + static 100 + residual 5000 (evm2 SstoreStatic + T7
     // SstoreSetWithoutLoadCost), hook warm 100 + cold 2000 + 245000.
-    setup(FORK_OSAKA, TEMPO_T7);
+    setup(FORK_OSAKA, Fork.T7);
     mk(c, bytes(5, 0x60, 0x01, 0x60, 0x00, 0x55), 5);
     call(c, 0, 0, 1000000, 0);
     chk(201, tz_status, EV_OK);
@@ -562,7 +562,7 @@ fn main() -> u64 {
     chk(203, sto(c, 0), 1);
     // Same with one credit: settlement (config.rs:445) burns it and refunds
     // 245000; T7 has no refund cap (gas.tl quotient 1).
-    setup(FORK_OSAKA, TEMPO_T7);
+    setup(FORK_OSAKA, Fork.T7);
     mk(c, bytes(5, 0x60, 0x01, 0x60, 0x00, 0x55), 5);
     let cr = wl(0, 0x10600000, 0, 0);
     sto_set(acct_get(cr), c, w64(1));
@@ -574,7 +574,7 @@ fn main() -> u64 {
     // x -> 0 mints a credit; the credit slot write is a clean update (+2800 =
     // SstoreResetWithoutColdLoadCost, accounting.rs:206, evm2 version/mod.rs:740;
     // mainnet block 48730052 confirms). SSTORE: cold 2100 + reset 2900.
-    setup(FORK_OSAKA, TEMPO_T7);
+    setup(FORK_OSAKA, Fork.T7);
     mk(c, bytes(5, 0x60, 0x00, 0x60, 0x00, 0x55), 5);
     sto_set(acct_get(c), w64(0), w64(5));
     call(c, 0, 0, 1000000, 0);
@@ -583,7 +583,7 @@ fn main() -> u64 {
     sto_get(acct_get(cr), c, ow);
     chk(208, w_low64(ow), 1);
     // Before T7 no hook: 0 -> x pays 100 + SSTORE_CREATE_COST 250000 (TIP-1000).
-    setup(FORK_OSAKA, TEMPO_T6);
+    setup(FORK_OSAKA, Fork.T6);
     mk(c, bytes(5, 0x60, 0x01, 0x60, 0x00, 0x55), 5);
     call(c, 0, 0, 1000000, 0);
     chk(209, tz_gas_used, 21000 + 6 + 2100 + 250100);
@@ -595,7 +595,7 @@ fn main() -> u64 {
     // slot now warm) + 2800 clean update (mints 1). Settlement burns that
     // credit for the pending creation: refund 245000.
     // Code: 6001 6000 55 6000 6001 55.
-    setup(FORK_OSAKA, TEMPO_T7);
+    setup(FORK_OSAKA, Fork.T7);
     let c6 = arena_alloc(16);
     store8(c6, 0x60); store8(c6 + 1, 0x01); store8(c6 + 2, 0x60); store8(c6 + 3, 0x00); store8(c6 + 4, 0x55);
     store8(c6 + 5, 0x60); store8(c6 + 6, 0x00); store8(c6 + 7, 0x60); store8(c6 + 8, 0x01); store8(c6 + 9, 0x55);
@@ -611,7 +611,7 @@ fn main() -> u64 {
     // (3) 0xef configurable account, instructions.rs:140: code [0xef] at a
     // registered account runs the shim (stub: echo, 500 gas).
     let e = wl(0, 0xacc00000, 0, 7);
-    setup(FORK_OSAKA, TEMPO_T14);
+    setup(FORK_OSAKA, Fork.T14);
     mk(e, bytes(1, 0xef, 0, 0, 0, 0), 1);
     tempo_set_registered(e, 1);
     tps_mode = 1;
@@ -620,13 +620,13 @@ fn main() -> u64 {
     chk(301, tz_status, EV_OK);
     chk(302, tz_gas_used, 21000 + 4 * 16 + 500);
     tempo_set_registered(e, 0);
-    setup(FORK_OSAKA, TEMPO_T14);    // unregistered: OpcodeNotFound
+    setup(FORK_OSAKA, Fork.T14);    // unregistered: OpcodeNotFound
     mk(e, bytes(1, 0xef, 0, 0, 0, 0), 1);
     tps_mode = 1;
     call(e, 0, 0, 100000, 0);
     chk(303, tz_status, EV_ERR);
     chk(304, tz_gas_used, 100000);
-    setup(FORK_OSAKA, TEMPO_T13);    // before T14 0xef is invalid
+    setup(FORK_OSAKA, Fork.T13);    // before T14 0xef is invalid
     mk(e, bytes(1, 0xef, 0, 0, 0, 0), 1);
     tempo_set_registered(e, 1);
     tps_mode = 1;
@@ -648,9 +648,9 @@ fn main() -> u64 {
     w_copy(tg, a); w_copy(tg + 32, b); w_copy(tg + 64, b); w_copy(tg + 96, a);
     let cf = arena_alloc(8);
     store64(cf, 0);
-    setup(FORK_OSAKA, TEMPO_T13);
+    setup(FORK_OSAKA, Fork.T13);
     chk(501, tp_aa_access_gas(tg, cf, 4), 3 * 2600);
-    setup(FORK_OSAKA, TEMPO_T14);
+    setup(FORK_OSAKA, Fork.T14);
     sx_tx_begin();
     chk(502, tp_aa_access_gas(tg, cf, 4), 2600 + 100 + 100);
     sx_warm_acct(sx_slot(b));
@@ -677,7 +677,7 @@ fn main() -> u64 {
     w_copy(tg + 32, w64(256));       // P256VERIFY: in the base set from T1C
     tp_pw_reset();
     chk(509, tp_aa_access_gas(tg, cf, 4), 100 + 2600 + 100);
-    setup(FORK_OSAKA, TEMPO_T13);
+    setup(FORK_OSAKA, Fork.T13);
     tp_pw_reset();
     chk(510, tp_aa_access_gas(tg, cf, 4), 3 * 2600);
     chk(511, tp_pw_on, 0);
@@ -686,7 +686,7 @@ fn main() -> u64 {
     // (6) EIP-7702 type-4: auths (key 1, chain 1), (key 2, chain 0), (key 1
     // again: nonce now stale, skipped). Signatures from coincurve over
     // keccak(0x05 || rlp([chain, D, 0])), D = 0x11..11. Delegate code stores 42.
-    setup(FORK_PRAGUE, TEMPO_NONE);
+    setup(FORK_PRAGUE, Fork.None);
     let d = wl(0, 0x11111111, 0x1111111111111111, 0x1111111111111111);
     let a1 = wl(0, 0x7e5f4552, 0x091a69125d5dfcb7, 0xb8c2659029395bdf);
     let a2 = wl(0, 0x2b5ad5c4, 0x795c026514f8317c, 0x7a215e218dccd6cf);
@@ -711,44 +711,44 @@ fn main() -> u64 {
     chk(608, acct_code_len(acct_get(a2)), 23);
     chk(609, acct_nonce(acct_get(a2)), 1);
     chk(610, tz_gas_used, 21000 + 3 * 25000 + 6 + 2100 + 20000 - 12500);
-    setup(FORK_PRAGUE, TEMPO_NONE);  // empty authorization list is invalid
+    setup(FORK_PRAGUE, Fork.None);  // empty authorization list is invalid
     chk(611, call(a1, 0, 0, 1000000, 4), TXERR_OTHER);
 
     // (7) Tempo precompile routing, address.rs:141 + mod.rs:71.
     let t20 = wl(0, 0x20c00000, 0, 1);
-    setup(FORK_OSAKA, TEMPO_T1);
+    setup(FORK_OSAKA, Fork.T1);
     tps_mode = 1;
     tps_gas = 100;
     let before = tps_calls;
     call(t20, 0, 0, 100000, 0);
     chk(701, tps_calls - before, 1);
     chk(702, tz_gas_used, 21100);
-    setup(FORK_OSAKA, TEMPO_NONE);
+    setup(FORK_OSAKA, Fork.None);
     before = tps_calls;
     call(t20, 0, 0, 100000, 0);
     chk(703, tps_calls - before, 0);
     chk(704, tz_gas_used, 21000);
     // TIP-1000 intrinsic (handler/config.rs adjust_intrinsic_gas): from T1 a
     // non-AA tx whose sender nonce is 0 pays NEW_ACCOUNT_COST (250000).
-    setup(FORK_OSAKA, TEMPO_T1);
+    setup(FORK_OSAKA, Fork.T1);
     tt_fresh = 1;
     chk(711, call(t20 + 0, 0, 0, 100000, 0), TXERR_INTRINSIC_GAS);
-    setup(FORK_OSAKA, TEMPO_T0);
+    setup(FORK_OSAKA, Fork.T0);
     tt_fresh = 1;
     chk(712, call(c, 0, 0, 100000, 0), 0);
     chk(713, tz_gas_used, 21000);
-    setup(FORK_OSAKA, TEMPO_T1);
+    setup(FORK_OSAKA, Fork.T1);
     tt_fresh = 1;
     chk(714, call(c, 0, 0, 400000, 0), 0);
     chk(715, tz_gas_used, 271000);
     tt_fresh = 0;
-    gas_set_fork(FORK_OSAKA, TEMPO_T6);
+    gas_set_fork(FORK_OSAKA, Fork.T6);
     chk(705, tp_is_precompile(wl(0, 0x10600000, 0, 0)), 0);
-    gas_set_fork(FORK_OSAKA, TEMPO_T7);
+    gas_set_fork(FORK_OSAKA, Fork.T7);
     chk(706, tp_is_precompile(wl(0, 0x10600000, 0, 0)), 1);
-    gas_set_fork(FORK_OSAKA, TEMPO_T13);
+    gas_set_fork(FORK_OSAKA, Fork.T13);
     chk(707, tp_is_precompile(wl(0, 0xaacc0000, 0, 0)), 0);
-    gas_set_fork(FORK_OSAKA, TEMPO_T14);
+    gas_set_fork(FORK_OSAKA, Fork.T14);
     chk(708, tp_is_precompile(wl(0, 0xaacc0000, 0, 0)), 1);
     chk(709, tp_is_precompile(wl(0, 0xcccccccc, 0, 1)), 1);
     chk(710, tp_is_precompile(wl(0, 0x4e4f4e43, 0x4500000000000000, 0)), 1);
@@ -760,30 +760,30 @@ fn main() -> u64 {
     // the tx warm set is that base set only (lib.rs:260, evm2
     // ethereum/mod.rs:478): Tempo precompiles are not prewarmed.
     let p100 = w64(256);
-    setup(FORK_OSAKA, TEMPO_T1B);    // 0x100 is a plain empty account
+    setup(FORK_OSAKA, Fork.T1B);    // 0x100 is a plain empty account
     call(p100, 0, 0, 100000, 0);
     chk(801, tz_gas_used, 21000);
-    setup(FORK_OSAKA, TEMPO_T1C);    // P256VERIFY: 6900 (EIP-7951)
+    setup(FORK_OSAKA, Fork.T1C);    // P256VERIFY: 6900 (EIP-7951)
     call(p100, 0, 0, 100000, 0);
     chk(802, tz_gas_used, 21000 + 6900);
-    setup(FORK_OSAKA, TEMPO_T1B);    // MODEXP minimum: Prague 200
+    setup(FORK_OSAKA, Fork.T1B);    // MODEXP minimum: Prague 200
     call(w64(5), 0, 0, 100000, 0);
     chk(803, tz_gas_used, 21000 + 200);
-    setup(FORK_OSAKA, TEMPO_T1C);    // EIP-7883 minimum 500
+    setup(FORK_OSAKA, Fork.T1C);    // EIP-7883 minimum 500
     call(w64(5), 0, 0, 100000, 0);
     chk(804, tz_gas_used, 21000 + 500);
     // Code 61 0100 31 50 (BALANCE(0x100)): cold before T1C, warm after.
     let pb = arena_alloc(8);
     store8(pb, 0x61); store8(pb + 1, 0x01); store8(pb + 2, 0x00); store8(pb + 3, 0x31); store8(pb + 4, 0x50);
-    setup(FORK_OSAKA, TEMPO_T1B);
+    setup(FORK_OSAKA, Fork.T1B);
     mk(c, pb, 5);
     call(c, 0, 0, 100000, 0);
     chk(805, tz_gas_used, 21000 + 3 + 2600 + 2);
-    setup(FORK_OSAKA, TEMPO_T1C);
+    setup(FORK_OSAKA, Fork.T1C);
     mk(c, pb, 5);
     call(c, 0, 0, 100000, 0);
     chk(806, tz_gas_used, 21000 + 3 + 100 + 2);
-    setup(FORK_OSAKA, TEMPO_NONE);   // Ethereum Osaka unchanged
+    setup(FORK_OSAKA, Fork.None);   // Ethereum Osaka unchanged
     mk(c, pb, 5);
     call(c, 0, 0, 100000, 0);
     chk(807, tz_gas_used, 21000 + 3 + 100 + 2);
@@ -797,7 +797,7 @@ fn main() -> u64 {
     }
     store8(pt + 1, 0x20); store8(pt + 2, 0xc0); store8(pt + 20, 0x01);
     store8(pt + 21, 0x31); store8(pt + 22, 0x50);
-    setup(FORK_OSAKA, TEMPO_T14);
+    setup(FORK_OSAKA, Fork.T14);
     mk(c, pt, 23);
     call(c, 0, 0, 100000, 0);
     chk(808, tz_gas_used, 21000 + 3 + 2600 + 2);
@@ -806,18 +806,18 @@ fn main() -> u64 {
     // via config.rs:226): a non-AA tx from a registered configurable account
     // is invalid at T14+; the sender check charges no gas.
     let sw9 = sender();
-    setup(FORK_OSAKA, TEMPO_T14);
+    setup(FORK_OSAKA, Fork.T14);
     tempo_set_registered(sw9, 1);
     chk(901, call(c, 0, 0, 100000, 0), TXERR_OTHER);
-    setup(FORK_OSAKA, TEMPO_T13);
+    setup(FORK_OSAKA, Fork.T13);
     chk(902, call(c, 0, 0, 100000, 0), 0);
     chk(903, tz_gas_used, 21000);
     tempo_set_registered(sw9, 0);
-    setup(FORK_OSAKA, TEMPO_T14);
+    setup(FORK_OSAKA, Fork.T14);
     chk(904, call(c, 0, 0, 100000, 0), 0);
     chk(905, tz_gas_used, 21000);   // validation gas 0 for non-AA on L1
     // 0x76 role check helper: cold 2600, then warm 100, caller 0, retired MAX.
-    setup(FORK_OSAKA, TEMPO_T14);
+    setup(FORK_OSAKA, Fork.T14);
     sx_tx_begin();
     let fp = sx_slot(wl(0, 0xfeefeef0, 0, 9));
     let si9 = sx_slot(sw9);
@@ -828,19 +828,19 @@ fn main() -> u64 {
     tempo_set_registered(wl(0, 0xfeefeef0, 0, 9), 1);
     chk(910, tp_root_key_gas(fp, si9, 0), 18446744073709551615);
     tempo_set_registered(wl(0, 0xfeefeef0, 0, 9), 0);
-    setup(FORK_OSAKA, TEMPO_T13);
+    setup(FORK_OSAKA, Fork.T13);
     chk(911, tp_root_key_gas(fp, si9, 0), 0);
 
     // (10) No native value on Tempo (handler/config.rs:562): invalid.
-    setup(FORK_OSAKA, TEMPO_T5);
+    setup(FORK_OSAKA, Fork.T5);
     tx_set(TX_VALUE, w64(1));
     chk(1001, call(c, 0, 0, 100000, 0), TXERR_OTHER);
-    setup(FORK_OSAKA, TEMPO_NONE);
+    setup(FORK_OSAKA, Fork.None);
     tx_set(TX_VALUE, w64(1));
     chk(1002, call(c, 0, 0, 100000, 0), 0);
     // Absent sender, zero-cost tx (Tempo T0, price 0): the sender exists
     // afterwards with nonce 1 (evm2 bumps the loaded account; ref-shim 99).
-    setup(FORK_OSAKA, TEMPO_T0);
+    setup(FORK_OSAKA, Fork.T0);
     let ab = wl(0, 0xab5e0000, 0, 3);
     tx_set(TX_SENDER, ab);
     tx_set(TX_NONCE, w64(0));
@@ -855,19 +855,19 @@ fn main() -> u64 {
     // zone's cold account access and access-list address pay
     // L1_COMMITMENT_READ_GAS (10000) more; Tempo L1 never does.
     gas_set_zone(1);
-    gas_set_fork(FORK_OSAKA, TEMPO_T13);
+    gas_set_fork(FORK_OSAKA, Fork.T13);
     chk(1501, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 2600 * 100000 + 2400);
-    gas_set_fork(FORK_OSAKA, TEMPO_T14);
+    gas_set_fork(FORK_OSAKA, Fork.T14);
     chk(1502, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 12600 * 100000 + 12400);
-    gas_set_fork(FORK_OSAKA, TEMPO_T15);
+    gas_set_fork(FORK_OSAKA, Fork.T15);
     chk(1503, gp(GP_COLD_ACCOUNT), 12600);
     chk(1504, gp(GP_WARM), 100);
     // BALANCE(TIP-20 token) as in 808, on a T14 zone: cold 12600.
-    setup(FORK_OSAKA, TEMPO_T14);
+    setup(FORK_OSAKA, Fork.T14);
     mk(c, pt, 23);
     call(c, 0, 0, 100000, 0);
     chk(1505, tz_gas_used, 21000 + 3 + 12600 + 2);
-    setup(FORK_OSAKA, TEMPO_T13);
+    setup(FORK_OSAKA, Fork.T13);
     mk(c, pt, 23);
     call(c, 0, 0, 100000, 0);
     chk(1506, tz_gas_used, 21000 + 3 + 2600 + 2);
@@ -875,7 +875,7 @@ fn main() -> u64 {
     // 12600, +10000 for a first target that is a valid native account.
     let zs = wl(0, 0x5e5e0000, 0, 7);
     let za = wl(0, 0xaaaa0000, 0, 5);
-    gas_set_fork(FORK_OSAKA, TEMPO_T14);
+    gas_set_fork(FORK_OSAKA, Fork.T14);
     chk(1510, tp_zone_reads_gas(zs, za, 1), 22600);
     chk(1511, tp_zone_reads_gas(zs, za, 0), 12600);
     chk(1512, tp_zone_reads_gas(zs, zs, 1), 12600);
@@ -887,17 +887,17 @@ fn main() -> u64 {
     chk(1518, tp_zone_reads_gas(zs, wl(0, 0x12345678, 0xfdfdfdfdfdfdfdfd, 0xfdfd000000000001), 1), 12600);  // virtual
     chk(1519, tp_zone_reads_gas(zs, wl(0, 0, 0, 0), 1), 12600);            // zero address
     chk(1520, tp_zone_reads_gas(zs, wl(0, 0xaacc0000, 0, 0), 1), 12600);   // ConfigurableAccount (T14)
-    gas_set_fork(FORK_OSAKA, TEMPO_T13);
+    gas_set_fork(FORK_OSAKA, Fork.T13);
     chk(1521, tp_zone_reads_gas(zs, za, 1), 0);
     gas_set_zone(0);
-    gas_set_fork(FORK_OSAKA, TEMPO_T14);
+    gas_set_fork(FORK_OSAKA, Fork.T14);
     chk(1528, tp_zone_reads_gas(zs, za, 1), 0);
     chk(1507, gp(GP_COLD_ACCOUNT) * 100000 + gp(GP_TX_ACCESS_ADDR), 2600 * 100000 + 2400);
     // (16) Access lists and authorization lists past tx.tl's old capacity
     // (8192 addresses, 1024 tuples) fit Tempo's 30M tx gas cap (T7+): the
     // extra entries were dropped and the intrinsic gas came out short
     // (19681800 instead of 21621000 for 9000 addresses, Tempo's EVM).
-    setup(FORK_OSAKA, TEMPO_T7);
+    setup(FORK_OSAKA, Fork.T7);
     let ac = wl(0, 0xacce55, 0, 0);
     mk(ac, bytes(1, 0x00, 0, 0, 0, 0), 1);
     tx_reset();

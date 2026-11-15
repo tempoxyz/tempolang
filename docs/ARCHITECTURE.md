@@ -44,11 +44,12 @@ document until it has them.
 | Validator CPU per landed tx at 6,000 tx/s | tl 144 us (0.77 cores) vs tempo 162 us (0.87 cores) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
 | Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
-| Slot arguments checked by ownership rules (`@slots` regions for fe, bnf, skf, k6v; dropped pure results and overlapping scratch slots are errors) | validator build: 6,217 slot arguments checked, 110 counted in `@trusted` functions (10 BLS ones and consensus crypto wrappers), 0 slot violations | [#332](https://github.com/tempoxyz/tempolang/pull/332) | pending | CI on that commit: `tlc check0`'s slot_args, slot_trusted and violations on the validator build; tests/safety reject_slots_*, reject_pure_drop |
+| Slot arguments checked by ownership rules (`@slots` regions for fe, bnf, skf, k6v; dropped pure results and overlapping scratch slots are errors) | validator build: 6,217 slot arguments checked, 110 counted in `@trusted` functions (10 BLS ones and consensus crypto wrappers), 0 slot violations | [#332](https://github.com/tempoxyz/tempolang/pull/332) | [88a9c91c](https://github.com/tempoxyz/tempolang/commit/88a9c91cc334c468c9c05bee0e61523a8f019d41) | CI on that commit: `tlc check0`'s slot_args, slot_trusted and violations on the validator build; tests/safety reject_slots_*, reject_pure_drop |
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
-| Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | [0d7e88037d](https://github.com/tempoxyz/tempolang/commit/0d7e88037d2df3d8b071c1a622e0ca5c49c31c8b) | CI on that commit: `scripts/meter.sh --check`, tests/safety |
-| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,879 of 243,302 (6.5%, from 5,438, 2.3%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
+| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,879 of 243,302 (6.5%, from 5,438, 2.3%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | [ea41f7d](https://github.com/tempoxyz/tempolang/commit/ea41f7d) | CI on that commit: core job, `scripts/meter.sh --check` |
+| The DKG checked by default (consensus/dkg.tl, outcome.tl) | consensus 5,163 of 5,412 lines (95.4%, from 3,710, 72.7%), no `@legacy;` file left in src-tl/consensus; src-tl 19,826 of 245,977 (8.1%, from 18,373, 7.5%) | [#365](https://github.com/tempoxyz/tempolang/pull/365) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check`; tests dkg_outcome, epoch_dkg, cons_fuzz, sx_validator |
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
 | forks.tl checks (fork-boundary state changes) | src-tl/exec 3,343 of 18,108 lines checked (18.5%, from 3,183, 17.6%), 736 `@trusted` (4.1%); forks.tl reaches the embedder's state calls through `@trusted` forwarders and stores bytes through span.tl's bounded accessors | [#355](https://github.com/tempoxyz/tempolang/pull/355) | [0a73d7bf69](https://github.com/tempoxyz/tempolang/commit/0a73d7bf69cbf4aebc16e4d4f5b262693336f1c9) | Hand: scripts/meter.sh; drivers 558/0; SPF build ok |
 | logs.tl, precompile.tl, pc_modexp.tl, tx.tl and trace.tl check | src-tl/exec 5,536 of 18,708 lines checked (29.6%, from 3,343, 18.5%), 848 `@trusted` (4.5%); log records, receipt RLP and the logs hash, the precompile dispatch, modexp and the transaction path (tx_run, tz_apply, EIP-7702 authorizations) and the tracer's frame, step, log and account tables go through span.tl's bounded accessors by offset (mappings below 2^47 in `@range` globals); rt_mmap and the crypto and precompile back ends (sha256, ripemd160, bn254, blake2f, ecrecover, KZG, BLS12-381, P256) and the evm.tl, tempo.tl and fee-hook calls tx.tl makes sit behind small `@trusted` forwarders | [#360](https://github.com/tempoxyz/tempolang/pull/360) | [716a361976](https://github.com/tempoxyz/tempolang/commit/716a361976a7cc782a66f87385fc3311946077a6) | Hand: scripts/meter.sh --check; blocktest, canary, tempotest and statetest builds; pctest pc_modexp_check 309/309, pc_check 597/597, pc_p256 132/132, pc_kzg 149/149; pctest before/after byte-identical on 1,590 random precompile inputs; blocktest smoke 76/0, mutants 1394/1394 (outputs byte-identical to main); tempotest 227/0, output identical to main; rpc_trace_edge (575 requests, 575/575 with Rust) and rpc_trace_call answers byte-identical to main; SPF 342/342; tests/node/check0 3 builds, 0 violations |
@@ -69,7 +70,7 @@ document until it has them.
 | Voter bounded exhaustive check (real sx_on_* vs proto/simplex.tl) | depth 8: 2,048 runs, 0 honest failures, 5 of 5 mutants caught; depth 10: 13,056 runs, same | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
 | Voter handlers @run: nothing sx_on_* reach allocates per message (@once initializers, first-use and high-water blocks; tlc check0 on the validator build) | 109 run-phase allocation sites to 0; 106 @once functions; checked lines 3,215 to 3,250 (10 node functions @total) | [#329](https://github.com/tempoxyz/tempolang/pull/329) | [d3e1544b](https://github.com/tempoxyz/tempolang/commit/d3e1544b3af2e35b6cd59cbd796497a5ed5d7b48) | Hand: scripts/node-devnet/build-validator.sh with tlc check0 as its compiler, alloc_in_run 0 violations 0 |
 | Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | [6a0157af](https://github.com/tempoxyz/tempolang/commit/6a0157afd2983d883baddcd07fa5ccfb820b94fb) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
-| Node functions @total over the validator build (callee-closed fixpoint, scripts/meter.sh) | node 1,800 of 56,404 function lines checked (3.2%, from 1,515, 2.7%); src-tl 16,164 of 243,645 (6.6%, from 6.5%) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 alloc_in_run 0 violations 0 |
+| Node functions @total over the validator build (callee-closed fixpoint, scripts/meter.sh) | node 1,800 of 56,404 function lines checked (3.2%, from 1,515, 2.7%); src-tl 16,164 of 243,645 (6.6%, from 6.5%) | [#353](https://github.com/tempoxyz/tempolang/pull/353) | [54833563](https://github.com/tempoxyz/tempolang/commit/548335638d6c9686aa42594c33e4ccc7bb4883d7) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 alloc_in_run 0 violations 0 |
 | Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
 | autototal over the node builds: @total on every node, store, lib, crypto, drivers and net function tlc check0 proves in all 45 build inputs (scripts/autototal.sh) | src-tl 17,303 of 243,508 function lines checked (7.1%, from 15,879, 6.5%); node 1,885 of 56,404 (3.3%, from 1,515, 2.7%); follower and validator ELFs byte-identical | [#366](https://github.com/tempoxyz/tempolang/pull/366) | (next docs change) | Hand: scripts/meter.sh --check; tests/node/check0/run.sh violations 0 |
 
@@ -612,14 +613,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 7.1% of src-tl function lines.
+Ratchet: checked >= 8.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 19,605 | 8.0% |
-| `@trusted` | 2,150 | 0.9% |
-| legacy, unchecked (`@legacy;` files) | 223,910 | 91.1% |
-| total | 245,665 | |
+| checked (by default or `@total`) | 21,057 | 8.5% |
+| `@trusted` | 2,195 | 0.9% |
+| legacy, unchecked (`@legacy;` files) | 223,147 | 90.6% |
+| total | 246,399 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -629,11 +630,10 @@ functions whose every trap site the checker proves and whose callees are
 all checked, in both the follower and the validator builds (from 0).
 
 Consensus and the protocol models are checked by default: src-tl/consensus/
-3,694 of 5,081 function lines (72.7%, from 0) and src-tl/proto/ 5,990 of
-6,029 (99.4%, from 0), with 204 and 39 lines `@trusted`. Every file there
-but consensus/dkg.tl and outcome.tl (which calls dkg.tl; its functions are
-proven, the calls into dkg.tl keep the marker) has no `@legacy;` marker:
-codec, sign, vcfg, certs, verify (vote batches too), epoch, simplex,
+5,163 of 5,412 function lines (95.4%, from 0) and src-tl/proto/ 5,990 of
+6,029 (99.4%, from 0), with 249 and 39 lines `@trusted`. Every file there
+has no `@legacy;` marker: codec, sign, vcfg, certs, verify (vote batches
+too), epoch, dkg, outcome, simplex,
 hooks_stub and the fixtures, the model checker (mc.tl, mc_hc.tl) and every
 protocol model with its DST and oracle (drivers/proto_ext_dst.tl too).
 How: `@range` on tables and counters, `@pre` on internal helpers, globals
@@ -661,10 +661,25 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/cw_elect_fixtures.tl` | `cwe_load` | fixture file read: raw file I/O in sys_read_file |
 | `src-tl/consensus/cw_fixtures.tl` | `cwf_load` | fixture file read: raw file I/O in sys_read_file |
 | `src-tl/consensus/devnet_fixtures.tl` | `dvf_load` | fixture file read: raw file I/O in sys_read_file |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_new` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_commit` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_resume` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_fork` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_tr_summarize` | call into crypto (transcript) |
+| `src-tl/consensus/dkg.tl` | `dkx_sign_ns` | call into crypto (ed25519) |
+| `src-tl/consensus/dkg.tl` | `dkx_verify_ns` | call into crypto (ed25519) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_from_u64` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_mul` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_add` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_to_mont` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fr_from_mont` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_lagrange0` | call into crypto (bls12381_fr) |
+| `src-tl/consensus/dkg.tl` | `dkx_fdatasync` | fdatasync(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
 | `src-tl/consensus/epoch.tl` | `ep_sha256` | call into crypto (sha256) |
 | `src-tl/consensus/hooks_stub.tl` | `hs_rv_want` | node hook: the resolver fetch request |
+| `src-tl/consensus/outcome.tl` | `ocx_g2_set_inf` | call into crypto (bls12381) |
 | `src-tl/consensus/simplex.tl` | `sx_sha256` | call into crypto/sha256.tl |
 | `src-tl/consensus/simplex.tl` | `sx_node_verify` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_certify` | node hook: defined by the node or driver |
@@ -947,6 +962,45 @@ frame; they now say `suicide` as parity does). It checks kinds where values are 
 is still decided at run time (`tr_halt` reads the failing op and stack),
 so which halt is right stays a test (`tests/node/rpc_trace_edge` against
 Rust), not a proof.
+
+Tempo's forks are the enum `Fork` (`exec/gas.tl`: None for plain Ethereum,
+T0, T1, T1A, T1B, T1C, T2..T15, the old `TEMPO_*` values unchanged), and
+comparisons check `< > <= >=` too: `gas_tempo`, `tz_tempo`, the Zone EVM's
+`zv_tempo` and the dump driver's fork are Fork-typed, so 395 fork gates
+(`gas_tempo >= Fork.T11` and the like, 603 Fork uses in 49 files) are
+checked to compare a Fork with a Fork: a gate against a number or another
+kind is error 82. A block's hardfork ordinal is not a Fork (ordinal 0 is
+Genesis, Fork 0 is plain Ethereum): it becomes one only through the cast in
+`na_tempo`, where Genesis runs T0's rules; passing an ordinal where a Fork is
+expected is error 82 (`tests/tl0/enum_fork_*.tl`). The Zone EVM's hardfork is
+the enum `Hardfork` (`spf/zevm.tl`, Genesis..T14: `TempoHardfork::VARIANTS` of
+the tempo-chainspec under the zones pin, which is what SPFW v1's `0x200 + i`
+tags list; tempo v1.18.3 adds T15, which the node's `HF_N` = 20 covers), and
+`zv_tempo_of` maps it to a Fork by a match with no `_` arm, so a variant added
+for a zones bump is error 80 until it names its Fork, instead of the old
+ordinal cast whose search stopped at 18 (`tests/tl0/enum_hardfork_new.tl`). What the enum does not catch is a gate that
+is missing or lossy: Genesis folded into T0 still needs `gas_genesis` for
+the checks T0 makes and Genesis skips (#104), and the lax pre-T11 decoding
+(#88, #99-#102) stays a vector test.
+
+Three more kinds are enums the same way. A transaction's type is `TxType`
+(`node/tempo.tl`: Legacy 0, Eip2930 1, Eip1559 2, Eip7702 4, Tempo 0x76, the
+EIP-2718 bytes as explicit values): a slot's `po[]` keeps the byte and
+`TxType(po[t])` reads it, the envelope decode is a match whose `_` arm
+rejects any other byte, and the fee, nonce and signing-hash helpers take a
+`TxType` (130 uses, 113 of them compares, 46 casts, 14 files). Simplex's
+Notarize, Nullify and Finalize were two families of consts with equal values,
+`CW_*` for the wire (`consensus/codec.tl`) and `SX_*` for the state machine
+(`consensus/simplex.tl`), and drivers passed one where the other was meant;
+they are now one `VoteKind` (`consensus/vote.tl`, listed before either file):
+`cw_kind`, the encoders, `cws_vote`, `cct_got`, `sx_on_vote`, `sx_on_cert`,
+`sx_emit` and `sx_queue` take it, and a decoded tag or a DST's queue kind is
+cast once where it is read (216 uses, 12 casts, 20 files); the journal's
+anchor records stay plain numbers beside it. A WebSocket subscription's kind
+is `SubKind` (`node/rpc_ws.tl`, Free for an unused slot; 20 uses, 9 casts).
+`crypto/ctx86.tl` and the safety report run the enum pass as `tl0c` does, so
+a program they scan may declare enums. The node and SPF suites, the RPC
+parity runs and `rpc_ws` (with its reorg) pass unchanged.
 
 #### Effect capabilities
 
@@ -3038,23 +3092,38 @@ Across blocks (post-T8 mainnet averages under one transaction a block, so
 TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
 (1 to 64 workers) runs the transactions of the next TL_PARX_WIN blocks
 (default 1024) ahead of the importer, Block-STM style
-(src-tl/exec/par_ahead.tl). At each window the importer forks the workers
-over its state; in slices of 32 blocks, worker w first recovers the
-senders of the window's transactions g with g % n == w and names each
-one's owner by its sender (first 8 bytes mod n), then, once every worker
-finished the slice, opens each block over its own state (no root) with
-that block's env and runs the transactions it owns in order, recording
-their reads and writes as above and applying each record to its own state,
-so one sender's chain sees itself. The importer takes each window
-transaction through the same committer (import.tl imp_px_exec, headers
-tagged with the window's generation): a record whose reads still match is
-replayed, anything else runs there, so the roots, receipts and gas are the
-sequential ones. The summary gains parx_windows, parx_fork_us, parx_rep,
-parx_run, parx_wait_us, parx_commit_us and parx_local_us.
+(src-tl/exec/par_ahead.tl). The importer forks the workers once, at its
+first window, and copies each window's blocks into a shared staging
+buffer; in slices of 32 blocks, worker w recovers the senders of the
+window's transactions g with g % n == w and names each one's owner by its
+sender (first 8 bytes mod n), and, once every worker finished a slice,
+runs the slice before it: it opens each block over its own state (no
+root, stacked on the window's first) with that block's env and runs the
+transactions it owns in order, recording their reads and writes as above
+with the writes kept in its own state, so one sender's chain sees itself.
+A worker skips the blocks the importer is already past. The workers stay
+on the importer's state without forking again: node/rpc_trace_state.tl
+appends every node write the importer makes to the window's shared write
+log, published at each state_commit (an aborted block's writes are cut
+off); a worker done with window g drops its own writes (state_abort over
+the window's journal) and replays the log of g as it grows, and once the
+importer starts g + 1 it is on the importer's state after g, its tries
+left behind (state_full.tl state_par_settle). Staging buffers and logs
+alternate by window parity, and a log that cannot be followed (a block
+left open, a failed write, a dead worker, a window that ends early) forks
+the workers afresh. The importer takes each window transaction through
+the same committer (import.tl imp_px_exec, headers tagged with the
+window's generation): a record whose reads still match is replayed, a
+transaction whose sender is in but whose record is not runs there at once
+(TL_PARX_WAIT=1 waits for the record instead), anything else runs there,
+so the roots, receipts and gas are the sequential ones. The summary gains
+parx_windows, parx_fork_us (time starting windows), parx_rep, parx_run,
+parx_wait_us, parx_commit_us, parx_local_us and parx_forks.
 tests/node/par/run.sh imports the mixed devnet run as a Y file with 1 to 3
-workers and windows of 16 and 1024 blocks (blk lines identical, all_ok=1201;
-one worker replays all 728 transactions, more workers conflict on that
-run's shared accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+workers and windows of 16 and 1024 blocks, waiting for records and not
+(blk lines identical, all_ok=1201, parx_forks=1; one worker waited for
+replays all 728 transactions, more workers conflict on that run's shared
+accounts), and TL_PAR_CANARY=1 with two workers breaks it.
 
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,

@@ -185,7 +185,7 @@ fn zx_has_code(i: u64) -> u64 {
 
 fn zs_spec(s: u64) -> u64 {
     if at(s) != 'T' {
-        return TEMPO_T0;
+        return Fork.T0;
     }
     let n = 0;
     let i = s + 1;
@@ -194,15 +194,15 @@ fn zs_spec(s: u64) -> u64 {
         i = i + 1;
     }
     if n == 0 {
-        return TEMPO_T0;
+        return Fork.T0;
     }
     if n == 1 {
-        if at(i) == 'A' { return TEMPO_T1A; }
-        if at(i) == 'B' { return TEMPO_T1B; }
-        if at(i) == 'C' { return TEMPO_T1C; }
-        return TEMPO_T1;
+        if at(i) == 'A' { return Fork.T1A; }
+        if at(i) == 'B' { return Fork.T1B; }
+        if at(i) == 'C' { return Fork.T1C; }
+        return Fork.T1;
     }
-    return TEMPO_T2 + n - 2;
+    return Fork.T2 + n - 2;
 }
 
 // Prints "hook <label> <rc> gas=<used>" for the handler hooks (label = last token).
@@ -235,7 +235,7 @@ fn main() -> u64 {
         let c = zs_tok();
         if zs_word_is(c, zs_pk('s', 'p', 'e', 'c', 0, 0, 0, 0), 0) {
             let s = zs_tok();
-            gas_set_fork(FORK_OSAKA, zs_spec(s));
+            gas_set_fork(FORK_OSAKA, Fork(zs_spec(s)));
         } else if zs_word_is(c, zs_pk('e', 'n', 'v', 0, 0, 0, 0, 0), 0) {
             w_set64(ev_env + 32 * ENV_NUMBER, zs_num());
             w_set64(ev_env + 32 * ENV_TIMESTAMP, zs_num());

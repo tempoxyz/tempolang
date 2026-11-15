@@ -153,7 +153,7 @@ fn wf_voter(cert: u64, n: u64) -> u64 {
 
 // One consensus message case (cert 0 vote, 1 certificate).
 fn wf_consensus(c: u64, cert: u64) -> u64 {
-    let kind = wf_below(3);
+    let kind = VoteKind(wf_below(3));
     let epoch = wf_val(64);
     let view = wf_val(64);
     let parent = wf_val(64);
@@ -324,7 +324,7 @@ fn wf_lenfields() -> u64 {
     if wf_len_case(4) != 1 || cw_err != 0 || cw_finish() != 1 {
         wf_fail(0, 104);
     }
-    let n = cw_encode_vote(wf_enc, 0, 1, 2, 1, wf_gen, 1, wf_sig, wf_sig);
+    let n = cw_encode_vote(wf_enc, VoteKind.Notarize, 1, 2, 1, wf_gen, 1, wf_sig, wf_sig);
     if cw_decode_vote(wf_enc, n) != 1 || cw_view != 2 || cw_signer != 1 {
         wf_fail(0, 105);
     }
