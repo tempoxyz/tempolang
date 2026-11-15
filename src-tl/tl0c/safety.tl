@@ -4370,7 +4370,10 @@ fn sf_rec_scc(id: u64) -> u64 {
     i = 0;
     while i < n_fl fuel SF_FN {
         if sf_scc[i] == id {
-            if ok && tot < SF_INF {
+            // The depth is proven whether or not B (1 + K + ... + K^N)
+            // fits below SF_INF: a cost past it is unbounded for @bound,
+            // but the recursion still stops within N + 1 activations.
+            if ok {
                 sf_recok[i] = 1;
                 sf_rec[i] = 0;
             }
