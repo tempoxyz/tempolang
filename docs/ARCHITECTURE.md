@@ -3666,7 +3666,8 @@ finalization; the RESULT line adds the executor's wait for selections
 (e_wait_us), the selector's idle and busy time and its stages (admit,
 select, apply_tx_s for the write sets).
 
-PIPE=2 also chooses conflict groups at selection (nbp_groups): each
+PIPE=2 also chooses conflict groups at selection (node/propose.tl
+pr_groups): each
 transaction's sender and, for a type-2 transfer(address,uint256) call, its
 recipient are nodes of a union-find, a transaction joins its sender's and
 recipient's groups unless the group would pass 1/64 of the block (a
@@ -3775,6 +3776,48 @@ recovery at 36 us (3.6 cores), the workers (2.8) and the selector's own
 selection and write sets (about 0.5), 16 cores have room for 100k where
 main's executor alone stops near 64k. See the Results row for the bench at
 1, 2 and 4 cores.
+
+#### Pipelined proposals on a live validator
+
+The bench's split (a process that owns the mempool, the recovery workers
+and the selection, another that executes) is already how a tl validator
+proposes: its thread keeps the mempool, classifies arrivals between
+messages (pr_preclassify) and runs the recovery workers, and a forked
+child (node/propose.tl pr_fork) selects on its copy and builds. On the
+profiled 15,000 tx/s runs the child's selection took 17 ms of a 300 ms
+build and its execution 239 ms, so overlapping the two inside one block
+gains little; what the live path lacked was the rest of #432's builder.
+TL_PIPE (environment, default 0) adds it:
+
+- TL_PIPE=2 hands the selection's conflict groups (pr_groups, moved from
+  the bench's selector to node/propose.tl so both use it) to the child's
+  TL_PAR workers for its build (pr_groups_hint: import.tl imp_px_gid for
+  that block), so a transfer's sender and recipient stay on one worker
+  and the trusted commit takes its records without node reads.
+- TL_PIPE=1 and 2: the child's deadline is raised from 300 ms
+  (VG_BUILD_MS, "K") while proposals leave transactions behind: after each
+  of our proposals whose selection stopped at the cap fitted to its
+  deadline or whose deadline cut what it selected, the next child gets 25
+  ms more (val_glue.tl vg_pipe_adapt), up to TL_BUILD_MAX_MS (default
+  450); a proposal that took everything lowers it by as much. The
+  cadence's lead follows the build (vg_pace_wait: at most the deadline
+  instead of half the block time), so under the cadence the child starts
+  earlier and the block still leaves on time; when the parent's
+  verification gates the child, the view runs longer with a fuller block.
+- The leader no longer waits for its child on the validator's thread
+  (pr_fx_take spun up to the deadline plus 200 ms there; wait_us p50 51 ms,
+  p90 294 ms on the 15,000 tx/s profile): node_propose returns 0 while the
+  child builds inside its time (pr_fx_busy), the voter asks again, and
+  node_idle steps the voter (sx_on_timeout before the view's deadline)
+  once the child is done (pr_fx_settled), so votes, intake and
+  verification go on meanwhile.
+
+Each P line now carries dl_ms (the deadline the block was built under),
+cut (selected transactions the deadline cut) and capd (1: the selection
+stopped at its cap), and under TL_PIPE grp_us and defer (the leader's
+deferrals so far). tests/node/par/run.sh builds the t15 and mixed devnet
+runs with TL_PAR=3 TL_PIPE=2: every proposal is the same block byte for
+byte (propose_match=285 txblock_match=216, 900 and 383).
 
 ### In-block parallel execution
 
