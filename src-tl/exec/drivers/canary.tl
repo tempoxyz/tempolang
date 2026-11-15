@@ -174,7 +174,7 @@ fn top_begin(t: u64) -> u64 {
 }
 
 fn top_frame(t: u64, code: u64, n: u64, gas: u64) -> u64 {
-    let st = ev_exec_frame(code, n, t, acct_get(sender()), cz_zero, 0, 0, 0, gas, 0);
+    let st = ev_exec_frame(EV_REC, code, n, t, acct_get(sender()), cz_zero, 0, 0, 0, gas, 0);
     cz_used = wsub(gas, ev_r_gas);
     return st;
 }

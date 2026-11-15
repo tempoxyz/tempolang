@@ -255,7 +255,7 @@ fn zy_call(caller_w: u64, to_w: u64, data: u64, n: u64, gas: u64) -> u64 {
         st = ev_precompile(t, data, n, gas);
         tp_caller = 0;
     } else if sx_clen[codei] != 0 {
-        st = ev_exec_frame(sx_code[codei], sx_clen[codei], t, c, zero, data, n, 0, gas, 0);
+        st = ev_exec_frame(EV_REC, sx_code[codei], sx_clen[codei], t, c, zero, data, n, 0, gas, 0);
     }
     if st != EV_OK {
         jr_revert(snap);
