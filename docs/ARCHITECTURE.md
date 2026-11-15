@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| Synthetic heavy replay chain (scripts/node-replay/synth.sh): 200 blocks of 16,000 payments-like transactions from 100,000 senders, deterministic from a seed, replayed from a follower snapshot of block 0 | every state root, receipts root, bloom and gas matched (all_ok=200; 3,216,000 txs, 170.7 Ggas); replay Mgas/s, medians of 2 interleaved rounds: sequential 1,027 (1 core), 1,034 (2), 1,024 (4); TL_PARX=c-1 1,232 at 2 cores (1.20x), 1,318 at 4 (1.28x), with 2.2-2.4M of the 3.2M transactions outside any TL_PARX window (a window takes blocks while their transactions fit PAX_CAP 262,144); TL_PARX_WIN=13 at 4 cores 1,691 (1.65x, one round), at 2 cores 856 (shared 5-core Hand) | [#438](https://github.com/tempoxyz/tempolang/pull/438) | [5779410240](https://github.com/tempoxyz/tempolang/commit/5779410240) | Hand: synth.sh BLOCKS=200 TXS=16000 ACCOUNTS=100000, then q/bj-35 CORES='1 2 4' ROUNDS=2 SEQ_ALL=1 under ~/lanes/.replay.lock |
 | tl validator intake off the consensus path: channel 6 gossip in batches, peers' transactions through a bounded queue drained between network polls under a 2 ms budget with senders from the recovery workers, consensus messages first (node/val_glue.tl, drivers/sx_validator.tl) | tl x4, blast.sh 45 s into every RPC, base vs head: 5,000 tx/s landed 389-2,428 vs 4,483-4,944 tx/s, longest finalization gap 6.5-42.6 s vs 0.8-2.8 s, all 224,800 accepted; 10,000 tx/s 827-2,172 vs 3,478-8,513, gap 25-49 s vs 4.0-10.9 s; 15,000 tx/s 1,141-1,816 vs 1,865-3,346, gap 33-36 s vs 9.9-11.6 s (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh TL_HTTP=1, scripts/mixnet/blast.sh |
 | tl validator RPC intake: keep-alive and pipelined HTTP, a hash-indexed 131,072-entry pool, senders from the recovery workers (node/rpc_http.tl, node/rpc_pool.tl, node/val_rpc.tl) | blast.sh into one tl validator of 4 (gossip off): 60,000 accepted in 2.3 s, 25,800 tx/s; into all four with gossip: 20,000 of 20,000 accepted and landed; at 50 tx/s 1,600 of 1,600 vs 400 (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh VALS="tl tl tl tl" TL_HTTP=1, scripts/mixnet/blast.sh; tests/node/rpc_intake |
 | Snapshot conversion reads tempo's MDBX file directly (snapconv T: own b-tree walk, preimages in forked workers, byte-identical snapshot) | 10.9-15.7 s end to end vs 70.1-112.8 s through tempo db list --json, awk and text lines; converter alone 6.2-9.2 s vs 12.9-15.9 s (35,014 accounts, 1,224,765 slots, 1,259,784 changeset rows; shared Hand, nice 15, two workers) | [#335](https://github.com/tempoxyz/tempolang/pull/335) | [ca855d2c91](https://github.com/tempoxyz/tempolang/commit/ca855d2c91) | Hand: tempo init of a generated genesis, state-lines.sh vs T into node_snapconv, two end-to-end runs and three converter runs; mainnet box job pending |
@@ -3921,6 +3922,57 @@ medians of 5 runs alternating with the timers-only build) par_ser_us on
 block 749 goes from 10.2-13.2 to 6.0-6.9 us per transaction; par_root_us
 (receipts trie and state root, wall clock on the loaded Hand) is 13-19 us
 per transaction and is now most of the committer's time per block.
+
+### Synthetic replay chain
+
+The replay benchmarks need a chain whose blocks look like payments at
+scale: Moderato 350001-355000 is 83% one faucet's mints (one sender's
+nonce chain caps any parallel replay) and recent mainnet carries about 0.5
+transactions a block (per-block overhead). scripts/node-replay/synth.sh
+<dir> builds one offline, deterministically from SEED (the same settings
+give the same bytes; tests/node/synth builds its small chain twice, once
+reading the input 700 transactions at a time). From the val_full genesis
+(chain 1337) it funds ACCOUNTS senders (default 100,000; node_keys, the
+builder's F lines) and has drivers/node_load.tl sign, SEG blocks at a
+time and one process per group of up to 1,024 senders, a payments mix (a Z
+line and M lines): calls of pathUSD by CALLS weight (transfer 68,
+transferWithMemo 24, mint 5, burn 3; mints and burns by each group's first
+sender, which an I line gives ISSUER_ROLE in the genesis), envelopes by MIX
+(EIP-1559 60, 0x76 on the protocol nonce 14, reused 2D nonce keys 8, a
+fresh 2D key 2, expiring nonces 6, 0x76 paying its fee in AlphaUSD 10,
+which the fee AMM swaps to the validator token), HOT 35% of recipients one
+of MERCHANTS hot merchants drawn Zipf-like (a power-of-two bucket, then a
+rank in it: merchant r gets about 1 / r) and HOTSEND 20% of senders drawn
+Zipf-like within the group. The builder (drivers/node_build.tl,
+sequential, no recovery workers: their timing would decide what a block
+takes) feeds TXS transactions before each block; it now reads its X lines
+in windows as the feed needs them, so the input may pass the 256 MB input
+buffer. synth.sh writes chain.rlp (blocks 1..BLOCKS for a Y line),
+genesis.snap (the follower's snapshot of block 0: a P line over the
+genesis alone now writes it), base.txt and genesis.txt (the alloc grouped
+by account: the follower's genesis reader takes each account's slots after
+its A line, and now up to 1,048,576 accounts), then replays it once with
+every root checked. The replay is
+`cat base.txt; echo "Q 1000000000 1"; echo "U genesis.snap <c>"; echo "Y chain.rlp 0 <N>"`.
+
+At 200 blocks of 16,000 (3,216,000 transactions, 170.7 Ggas, 53k gas a
+transaction, 100,000 senders; on a 20-block chain of the same mix every
+receipt of the blocks sampled had status 1) the Hand signs in 418 s and builds in 206 s (16,270 tx/s).
+Replayed on the 5-core Hand (q/bj-35, medians of 2 interleaved rounds,
+every block all_ok): sequential 1,027 Mgas/s (19.3k tx/s) at 1 core and
+the same at 2 and 4; TL_PARX=1 1,232 (1.20x), TL_PARX=3 1,318 (1.28x, the
+async root verifier on: 200 roots checked). TL_PARX hardly engages on
+these blocks: a window takes its blocks while their transactions fit
+par_ahead.tl's PAX_CAP (262,144), about 16 blocks of 16,000, so of each
+1024-block window (cut short by the 128 MB staging buffer at about 40
+blocks) the rest runs sequentially; parx_rep was 0 with one worker and
+about 29k of 3.2M with two. TL_PARX_WIN=13 keeps every window inside the
+cap (q/bj-35's parxw mode): every transaction then goes through the
+windows, and in one round on the Hand (all_ok=200 each) 4 cores replayed
+1,691 Mgas/s (31.9k tx/s, 1.65x sequential; 1,124 with the default window
+in the same run, 186k records replayed), while 2 cores fell to 856 (one
+worker cannot keep ahead of the committer on these blocks, and the
+committer waits on its windows).
 
 ### Differential fuzz of the execution modes
 
