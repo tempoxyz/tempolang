@@ -107,6 +107,14 @@ var vt_n_exec: u64;         // blocks executed by vt_at (stats)
 var vt_n_cached: u64;       // blocks vt_at positioned on from an overlay
 var vt_n_self: u64;         // own blocks kept verified from their build
 var vt_n_rx: u64;           // finalized blocks executed again for receipts
+// Each block vt_at executes (vt_apply: decode, checks, execution, roots),
+// timed for the stats line and the catch-up's "node: vx" lines
+// (node/val_glue.tl, the node input's "U" line).
+var vt_vx_n: u64;           // blocks timed
+var vt_vx_us: u64;          // their us
+var vt_vx_tx: u64;          // their transactions
+var vt_vx_last: u64;        // the last one's us
+var vt_vx_ltx: u64;         // and its transactions
 
 @once fn vt_init() -> u64 {
     if vt_ready == 1 {
@@ -289,7 +297,9 @@ fn vt_ctx_ok() -> u64 {
 // Imports slot s's block on the current parent record and state (applied,
 // not committed). 0 when every check and root matches.
 @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
+    imp_st_mark(ST_IO);
     let e = vt_decode(vt_raw[s], vt_len[s]);
+    imp_st_mark(ST_DEC);
     if e == U_CAP {
         return U_CAP;
     }
@@ -313,7 +323,9 @@ fn vt_ctx_ok() -> u64 {
             return e;
         }
     }
+    imp_st_mark(ST_HDR);
     e = imp_body(0);
+    imp_st_mark(ST_BODY);
     if e != 0 {
         return e;
     }
@@ -323,6 +335,7 @@ fn vt_ctx_ok() -> u64 {
         return e;
     }
     imp_advance(0);
+    imp_st_mark(ST_COMMIT);
     return 0;
 }
 
@@ -469,7 +482,9 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         if ctx == 1 && i + 1 == n {
             cx = 1;
         }
+        let t0 = imp_px_clk();
         let e = vt_apply(c, cx);
+        vt_vx_note(e, imp_px_clk() - t0);
         vt_n_exec = vt_n_exec + 1;
         if mark == 1 {
             vt_code[c] = e;
@@ -497,6 +512,20 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// The timing of a block vt_apply just ran (e its code, us its time).
+fn vt_vx_note(e: u64, us: u64) -> u64 {
+    let n = 0;
+    if e == 0 {
+        n = pl[fld(0, B_TXS)];
+    }
+    vt_vx_n = vt_vx_n + 1;
+    vt_vx_us = vt_vx_us + us;
+    vt_vx_tx = vt_vx_tx + n;
+    vt_vx_last = us;
+    vt_vx_ltx = n;
     return 0;
 }
 

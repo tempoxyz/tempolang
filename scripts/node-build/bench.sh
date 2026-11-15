@@ -27,7 +27,10 @@
 #      TASKSET (a CPU list the bench runs on, e.g. 0-3), VERBOSE, PIPE (1:
 #      the selection in its own process while the build runs, 2: also
 #      conflict groups for the PAR workers; docs/ARCHITECTURE.md
-#      "Pipelined building"; default 0)
+#      "Pipelined building"; default 0), VPAR (CHECK: the importing
+#      validator's TL_PAR, default PAR), PREWARM (CHECK: 1 fills the
+#      validator's mempool with the transactions first, their senders
+#      recovered by VRCW workers, default 2)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
@@ -80,12 +83,30 @@ grep '^RESULT' "$W/out"
 if [ "$CHECK" = 1 ]; then
   $TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
   # genesis lines, the funding slots, then B/R per block
-  { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain"
+  { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain.tmp"
+  # PREWARM=1: the validator's mempool holds the transactions first (U 2:
+  # read and classified before the first block, senders recovered by its
+  # VRCW recovery workers), as the pool of a validator verifying proposals
+  if [ "${PREWARM:-0}" = 1 ]; then
+    grep '^X ' "$IN" | head -n 131000 | awk '{ print "T", $4 }' > "$W/pool"
+    { echo "U 2"; echo "W ${VRCW:-2}"; echo "M $W/pool"; cat "$W/chain.tmp"; } > "$W/chain"
+  else
+    { echo "U 1"; cat "$W/chain.tmp"; } > "$W/chain"
+  fi
+  rm -f "$W/chain.tmp"
   N=$(awk '$1 == "B" { n = $2; h = $3 } END { print n }' "$W/chain"); H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$W/chain")
   NK=1111111111111111111111111111111111111111111111111111111111111111
   PORT=$((20000 + $$ % 20000))
-  "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
+  VP=${VPAR:-$PAR}; VTS=; [ -n "${TASKSET:-}" ] && VTS="taskset -c $TASKSET"
+  [ "$VP" -gt 0 ] && VTS="env TL_PAR=$VP $VTS"
+  $VTS "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
   ok=0; grep -q "^node: caught up to $N $H\$" "$W/check" && ok=1
   [ $ok = 1 ] || grep '^node:' "$W/check" | tail -3 >&2
   echo "RESULT check all_ok=$ok blocks=$N"
+  # verify: each imported block's execution (the validator's "node: vx"
+  # lines) for the blocks of at least 1000 transactions; ms_15k is a
+  # block's time scaled to 15,000 transactions (median, min, max)
+  grep '^node: vx ' "$W/check" | tr '=' ' ' | awk '$5 >= 1000 { print $7 * 15000 / $5 / 1000, $5, $7 }' | sort -n |
+    awk -v p="$VP" '{ v[NR] = $1; t += $2; u += $3 } END { if (NR == 0) { print "RESULT verify blocks=0"; exit }
+      printf "RESULT verify par=%d blocks=%d txs=%d us_per_tx=%.2f ms_15k_p50=%.1f ms_15k_min=%.1f ms_15k_max=%.1f\n", p, NR, t, u / t, v[int((NR + 1) / 2)], v[1], v[NR] }'
 fi
