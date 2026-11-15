@@ -1532,10 +1532,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
 | `src-tl/node/handler.tl` | `hd_fpw` | scratch word k of hd_fp, arena_alloc(32 * 20) at init |
-| `src-tl/node/handler.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes |
 | `src-tl/node/handler.tl` | `hd_fhop` | hd_fp_hop is 0 or the nd_alloc(32) hd_fp_init made (its only assignment); halts on 0 |
 | `src-tl/node/handler.tl` | `hd_fpb` | hd_fp_b is 0 or the nd_alloc(64) hd_fp_init made (its only assignment); halts on 0 |
 | `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
+| `src-tl/node/handler.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes |
 | `src-tl/node/handler.tl` | `hd_xw` | scratch word k of hd_x, arena_alloc(32 * 24) at init |
 | `src-tl/node/handler.tl` | `hd_akc` | hd_a_kc is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0 |
 | `src-tl/node/handler.tl` | `hd_kidp` | hd_kid is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0 |
