@@ -609,7 +609,7 @@ fn sf_alloc_at_in(i: u64, t: u64) -> u64 {
 
 fn sf_graph() -> u64 {
     if n_fl > SF_FN {
-        t0_fail(45);
+        t0_lim(7);
     }
     let i = 0;
     while i < n_fl fuel SF_FN {
@@ -628,7 +628,7 @@ fn sf_graph() -> u64 {
                 let s = tok_val[t];
                 if sf_user(s) {
                     if sf_ne == SF_MAXE {
-                        t0_fail(45);
+                        t0_lim(16);
                     }
                     sf_edge[sf_ne] = sf_fi[s] - 1;
                     sf_ne = sf_ne + 1;
@@ -755,7 +755,7 @@ fn sf_raw(line: u64) -> u64 {
 
 fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     if sf_nlg == SF_LOG {
-        t0_fail(45);
+        t0_lim(17);
     }
     sf_lgs[sf_nlg] = s;
     sf_lgl[sf_nlg] = sf_loc[s];
@@ -1346,7 +1346,7 @@ fn sf_call(n: u64) -> u64 {
             a2 = sf_rhi;
         }
         if sf_asp == SF_ARGS {
-            t0_fail(45);
+            t0_lim(18);
         }
         sf_asl[sf_asp] = sf_rlo;
         sf_ash[sf_asp] = sf_rhi;

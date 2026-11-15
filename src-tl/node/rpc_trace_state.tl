@@ -672,6 +672,10 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     if rpc_on == 1 && trs_mode == 0 {
         tc_begin(number);
     }
+    if_par_veto = 0;
+    if tc_on == 1 || trs_mode != 0 {
+        if_par_veto = 1;
+    }
     return bk_state_begin_block(number, parent_root32);
 }
 

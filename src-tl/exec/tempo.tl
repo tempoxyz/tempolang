@@ -252,6 +252,9 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
     tp_cc_alloc();
     let c = tp_cc + 32 * i;
     let st = tp_if_cc(addr20, c);
+    if px_rec == 1 {
+        px_r_cc(addr20, st, c);
+    }
     if st != IF_OK {
         if tp_cc_bad == 0 {
             tp_cc_bad = st;
@@ -911,6 +914,545 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
     return g + nauth_gas;
 }
 
+// ---- in-block parallel execution: a tx's state record ---------------------
+// node/import.tl runs a block's txs speculatively in worker processes forked
+// from the block's state before its first tx. A worker runs each tx with
+// px_rec on and exec's caches emptied first (node/handler.tl exec_par_run),
+// so every node read the tx makes is a miss: each read (with its answer) and
+// each write its write-back makes are appended to the record at px_buf, and
+// with px_div the writes stop there (the worker's node state stays the
+// block's state before its txs). The committer replays a record whose reads
+// still match its own node state, in tx order (exec_par_commit).
+//
+// Fee windows (px_fee, node/handler.tl): the fee manager's balance of the
+// fee token and its collected fees are added to by every tx. A storage
+// entry touched only inside fee windows is marked additive: the committer
+// writes its final value plus what the entry gained since the worker read
+// it, instead of rejecting the record. The windows add and subtract only
+// (the subtraction is a refund of an earlier add in the same tx), so with
+// both values and every amount below 2^192 no sum wraps and the outcome
+// is the same as running the tx on the committer's value.
+const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty
+const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32)
+const PX_R_EXISTS = 3;    // a20(24) answer
+const PX_R_HASST = 4;     // a20(24) answer
+const PX_R_CC = 5;        // a20(24) status commitment(32)
+const PX_W_DESTROY = 10;  // a20(24)
+const PX_W_CODE = 11;     // a20(24) length code (padded to 8)
+const PX_W_ACCT = 12;     // a20(24) nonce balance(32) codehash(32)
+const PX_W_CC = 13;       // a20(24) commitment(32)
+const PX_W_SLOT = 14;     // a20(24) slot(32) value(32)
+const PX_END = 15;
+
+var px_rec: u64;          // recording this tx (worker)
+var px_div: u64;          // writes are recorded, not passed to the node
+var px_buf: u64;
+var px_cap: u64;
+var px_pos: u64;
+var px_bad: u64;          // the record cannot be replayed (full, soft load, read after a write)
+var px_nw: u64;           // writes recorded in this tx
+var px_fee: u64;          // inside a fee window
+var px_famt: u64;         // a fee window amount was 2^192 or more
+var px_ser: u64;          // this tx's serial for px_ef
+var px_ef: u64;           // per storage entry: px_ser << 3 | 1 touched in a fee or delta window | 2 outside | 4 in a delta window
+var px_dt: u64;           // delta-window slots (px_drow), then two scratch words
+var px_nd: u64;
+
+fn px_room(n: u64) -> u64 {
+    if px_pos + n > px_cap {
+        px_bad = 1;
+        return 0;
+    }
+    return 1;
+}
+
+fn px_u(v: u64) -> u64 {
+    store64(px_buf + px_pos, v);
+    px_pos = px_pos + 8;
+    return 0;
+}
+
+// n bytes at p, zero-padded to a multiple of 8
+fn px_b(p: u64, n: u64) -> u64 {
+    let m = (n + 7) & 18446744073709551608;
+    if m > 0 {
+        store64(px_buf + px_pos + m - 8, 0);
+        ev_move(px_buf + px_pos, p, n);
+    }
+    px_pos = px_pos + m;
+    return 0;
+}
+
+fn px_begin(buf: u64, cap: u64) -> u64 {
+    if px_ef == 0 {
+        px_ef = arena_alloc(8 * SX_MAXS);
+    }
+    px_buf = buf;
+    px_cap = cap;
+    px_pos = 0;
+    px_bad = 0;
+    px_nw = 0;
+    px_fee = 0;
+    px_famt = 0;
+    px_ser = px_ser + 1;
+    px_nd = 0;
+    if px_dt == 0 {
+        px_dt = arena_alloc(PX_DROW * PX_DMAX + 64);
+    }
+    if tp_wbb == 0 {
+        tp_wbb = arena_alloc(32 * 65536);
+    }
+    px_rec = 1;
+    px_div = 1;
+    return 0;
+}
+
+// Ends the record: its length, or 0 when it cannot be replayed. Marks the
+// additive storage reads.
+fn px_end() -> u64 {
+    px_rec = 0;
+    px_div = 0;
+    if px_room(8) == 0 {
+        return 0;
+    }
+    px_u(PX_END);
+    if px_bad == 1 {
+        return 0;
+    }
+    let p = 0;
+    while p < px_pos fuel 1048576 {
+        let a = px_buf + p;
+        let k = load64(a);
+        if k == PX_END {
+            return px_pos;
+        }
+        if k == PX_R_SLOT {
+            let f = load64(px_ef + 8 * load64(a + 8));
+            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && load64(a + 72) == IF_OK && load64(a + 80) == 0 {
+                if (f & 4) == 0 || px_need(a + 16, a + 40, a + 80, a + 120) == 1 {
+                    store64(a + 112, 1);
+                }
+            }
+        }
+        p = p + px_oplen(a);
+    }
+    return 0;
+}
+
+fn px_oplen(a: u64) -> u64 {
+    let k = load64(a);
+    if k == PX_R_ACCT { return 128; }
+    if k == PX_R_SLOT { return 152; }
+    if k == PX_R_EXISTS || k == PX_R_HASST { return 40; }
+    if k == PX_R_CC { return 72; }
+    if k == PX_W_DESTROY { return 32; }
+    if k == PX_W_CODE { return 40 + ((load64(a + 32) + 7) & 18446744073709551608); }
+    if k == PX_W_ACCT { return 104; }
+    if k == PX_W_CC { return 64; }
+    if k == PX_W_SLOT { return 96; }
+    return 8;
+}
+
+// storage entry e is touched (state.tl found or made it)
+fn px_touch(e: u64) -> u64 {
+    let p = px_ef + 8 * e;
+    let v = load64(p);
+    if (v >> 3) != px_ser {
+        v = px_ser << 3;
+    }
+    if px_fee == 0 {
+        v = v | 2;
+    } else {
+        v = v | 1;
+        if px_fee == 2 {
+            v = v | 4;
+        }
+    }
+    store64(p, v);
+    return 0;
+}
+
+// Delta windows (px_fee 2): a balance read, checked against an amount and
+// written back plus or minus that amount, and nothing else (node/handler.tl
+// hd_bal_add, node/pc_tip20.tl np_t20_debit and np_t20_credit). The window
+// names its slot: px_dval(a20, k32, x) when the slot holds word x (with the
+// value read, then with the value written), and px_dt keeps the lowest value
+// each such slot took in this tx. Replayed on a value c in place of the
+// value r the worker read, every value the tx gives the slot is c - r
+// higher, so each check passes the same way when c - r plus the lowest value
+// is still positive, and keeping every value nonzero keeps the storage gas
+// of each write the same (zero to nonzero and nonzero to zero are the only
+// writes priced on the values, beside original equals current, which
+// compares values the same distance apart in both runs). A failed check
+// (px_dfail) leaves the slot to the exact comparison: its lowest value
+// becomes 0.
+const PX_DROW = 88;       // a20(24) k32(32) lowest(32)
+const PX_DMAX = 16;
+
+fn px_eqb(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 32 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn px_drow(a20: u64, k32: u64) -> u64 {
+    let i = 0;
+    while i < px_nd fuel PX_DMAX {
+        let r = px_dt + PX_DROW * i;
+        if px_eqb(r, a20, 20) == 1 && px_eqb(r + 24, k32, 32) == 1 {
+            return r;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let r = px_drow(a20, k32);
+    if r == 0 {
+        if px_nd == PX_DMAX {
+            px_famt = 1;          // no room: no gains replayed in this tx
+            return 0;
+        }
+        r = px_dt + PX_DROW * px_nd;
+        ev_move(r, a20, 20);
+        ev_move(r + 24, k32, 32);
+        w_copy(r + 56, x);
+        px_nd = px_nd + 1;
+    }
+    if w_lt(x, r + 56) {
+        w_copy(r + 56, x);
+    }
+    return 0;
+}
+
+// A check that the slot's word v is at least word m, writing nothing: the
+// slot took the value v - m as far as the check is concerned.
+fn px_dcheck(a20: u64, k32: u64, v: u64, m: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    if w_lt(v, m) {
+        return px_dfail(a20, k32);
+    }
+    let s = px_dt + PX_DROW * PX_DMAX;
+    w_sub(s, v, m);
+    return px_dval(a20, k32, s);
+}
+
+fn px_dfail(a20: u64, k32: u64) -> u64 {
+    if px_rec == 0 {
+        return 0;
+    }
+    let z = px_dt + PX_DROW * PX_DMAX;
+    store64(z, 0);
+    store64(z + 8, 0);
+    store64(z + 16, 0);
+    store64(z + 24, 0);
+    return px_dval(a20, k32, z);
+}
+
+// The record's slot (a20 and k32 as recorded), read as the big-endian value
+// at v32, took only delta-window values: 1 with need32 (big-endian) the
+// least value the committer's slot must hold for the same outcome,
+// r - lowest + 1; 0 when the lowest value was 0 or no window named it.
+fn px_need(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
+    let r = px_drow(a20, k32);
+    if r == 0 || w_is_zero(r + 56) {
+        return 0;
+    }
+    let s = px_dt + PX_DROW * PX_DMAX;
+    let one = s + 32;
+    w_from_be(s, v32, 0, 32);
+    w_sub(s, s, r + 56);
+    store64(one, 1);
+    store64(one + 8, 0);
+    store64(one + 16, 0);
+    store64(one + 24, 0);
+    w_add(s, s, one);
+    w_to_be(need32, 0, s);
+    return 1;
+}
+
+// a fee window adds or subtracts the word w
+fn px_fee_amt(w: u64) -> u64 {
+    if px_rec == 1 && load64(w + 24) != 0 {
+        px_famt = 1;
+    }
+    return 0;
+}
+
+@total fn px_exists(a20: u64) -> u64 {
+    let x = tp_if_exists(a20);
+    if px_rec == 1 {
+        px_r_ans(PX_R_EXISTS, a20, x);
+    }
+    return x;
+}
+
+fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
+    if px_nw != 0 {
+        px_bad = 1;
+    }
+    if px_room(n) == 0 {
+        return 0;
+    }
+    px_u(k);
+    px_b(a20, 20);
+    return 1;
+}
+
+@trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
+    if px_rhead(PX_R_ACCT, a20, 128) == 1 {
+        px_u(st);
+        px_u(if_nonce);
+        px_b(bal32, 32);
+        px_b(ch32, 32);
+        px_u(tp_load_failed);
+        px_u(tp_live_empty);
+    }
+    return 0;
+}
+
+fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
+    px_touch(e);
+    if px_nw != 0 {
+        px_bad = 1;
+    }
+    if px_room(152) == 1 {
+        px_u(PX_R_SLOT);
+        px_u(e);
+        px_b(a20, 20);
+        px_b(k32, 32);
+        px_u(st);
+        px_b(v32, 32);
+        px_u(0);
+        px_u(0); px_u(0); px_u(0); px_u(0);
+    }
+    return 0;
+}
+
+@trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_r_ans(k: u64, a20: u64, ans: u64) -> u64 {
+    if px_rhead(k, a20, 40) == 1 {
+        px_u(ans);
+    }
+    return 0;
+}
+
+@trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_r_cc(a20: u64, st: u64, h32: u64) -> u64 {
+    if px_rhead(PX_R_CC, a20, 72) == 1 {
+        px_u(st);
+        px_b(h32, 32);
+    }
+    return 0;
+}
+
+fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
+    px_nw = px_nw + 1;
+    if px_room(n) == 0 {
+        return 0;
+    }
+    px_u(k);
+    px_b(a20, 20);
+    return 1;
+}
+
+// tp_write_back's node writes, through the record when px_rec is on
+fn px_destroy(a20: u64) -> u64 {
+    if px_rec == 1 {
+        px_whead(PX_W_DESTROY, a20, 32);
+    }
+    if px_div == 1 {
+        return IF_OK;
+    }
+    px_wnote(a20, 0, 1);
+    return state_destroy(a20);
+}
+
+fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
+    if px_rec == 1 && px_whead(PX_W_CODE, a20, 48 + n) == 1 {
+        px_u(n);
+        px_b(code, n);
+    }
+    if px_div == 1 {
+        return IF_OK;
+    }
+    px_wnote(a20, 0, 0);
+    return state_set_code(a20, code, n);
+}
+
+fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+    if px_rec == 1 && px_whead(PX_W_ACCT, a20, 104) == 1 {
+        px_u(nonce);
+        px_b(bal32, 32);
+        px_b(ch32, 32);
+    }
+    if px_div == 1 {
+        return IF_OK;
+    }
+    px_wnote(a20, 0, 0);
+    return state_set_account(a20, nonce, bal32, ch32);
+}
+
+fn px_set_cc(a20: u64, h32: u64) -> u64 {
+    if px_rec == 1 && px_whead(PX_W_CC, a20, 64) == 1 {
+        px_b(h32, 32);
+    }
+    if px_div == 1 {
+        return IF_OK;
+    }
+    px_wnote(a20, 0, 2);
+    return state_set_config_commitment(a20, h32);
+}
+
+fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+    if px_rec == 1 && px_whead(PX_W_SLOT, a20, 96) == 1 {
+        px_b(k32, 32);
+        px_b(v32, 32);
+    }
+    if px_div == 1 {
+        return IF_OK;
+    }
+    px_wnote(a20, k32, 0);
+    return state_sstore(a20, k32, v32);
+}
+
+// ---- committer written-key table (node build) ------------------------------
+// While a block runs in parallel (node/import.tl imp_px_*) the committer
+// notes every node write it makes (replayed records, its own reruns, system
+// txs) by key hash: an account (tag 1: any account field, code, commitment
+// or storage slot), a destroyed account (tag 2) or a storage slot (tag 3).
+// Workers read the state as it was when they forked, so a record's read of
+// a key no note covers still answers the same and its check is skipped
+// (node/handler.tl exec_par_commit). A hash collision only adds a check; a
+// full table answers "written" for every key.
+const PX_WSN = 131072;        // entries (a power of 2), 8 bytes each
+const PX_WSMAX = 98304;       // 3/4: then every key counts as written
+var px_ws: u64;               // the table (0: empty)
+var px_wsl: u64;              // used entries' indices, to clear them
+var px_wsu: u64;
+var px_wson: u64;             // 1: the committer notes its node writes
+
+fn px_wh(a20: u64, k32: u64, tag: u64) -> u64 {
+    let h = load64(a20) ^ wmul(load64(a20 + 8), SX_K3) ^ wmul(load64(a20 + 12) ^ tag, SX_K2);
+    if k32 != 0 {
+        h = sx_mix(h) ^ wmul(load64(k32), SX_K1) ^ wmul(load64(k32 + 8), SX_K3) ^ wmul(load64(k32 + 16), SX_K2) ^ wmul(load64(k32 + 24), 0x2545F4914F6CDD1D);
+    }
+    h = sx_mix(h);
+    if h == 0 {
+        return 1;
+    }
+    return h;
+}
+
+fn px_wput(h: u64) -> u64 {
+    if px_wsu >= PX_WSMAX {
+        return 0;
+    }
+    let i = h & (PX_WSN - 1);
+    while load64(px_ws + 8 * i) != 0 fuel PX_WSN {
+        if load64(px_ws + 8 * i) == h {
+            return 0;
+        }
+        i = (i + 1) & (PX_WSN - 1);
+    }
+    store64(px_ws + 8 * i, h);
+    store64(px_wsl + 8 * px_wsu, i);
+    px_wsu = px_wsu + 1;
+    return 0;
+}
+
+// 1 when a note covers the key hash h
+fn px_whas(h: u64) -> u64 {
+    if px_wsu >= PX_WSMAX {
+        return 1;
+    }
+    let i = h & (PX_WSN - 1);
+    while load64(px_ws + 8 * i) != 0 fuel PX_WSN {
+        if load64(px_ws + 8 * i) == h {
+            return 1;
+        }
+        i = (i + 1) & (PX_WSN - 1);
+    }
+    return 0;
+}
+
+// Starts (on 1) or ends (0) the committer's notes for one block.
+fn px_wbegin(on: u64) -> u64 {
+    if px_ws == 0 {
+        px_ws = arena_alloc(8 * PX_WSN);
+        px_wsl = arena_alloc(8 * PX_WSMAX);
+        let z = 0;
+        while z < PX_WSN fuel PX_WSN {
+            store64(px_ws + 8 * z, 0);
+            z = z + 1;
+        }
+    }
+    let j = 0;
+    while j < px_wsu fuel PX_WSMAX {
+        store64(px_ws + 8 * load64(px_wsl + 8 * j), 0);
+        j = j + 1;
+    }
+    px_wsu = 0;
+    px_wson = on;
+    return 0;
+}
+
+// The committer's node write: a storage slot (k32 nonzero), else what 0
+// the account's nonce, balance or code, 1 its destruction, 2 its config
+// commitment. Tags: 1 account fields, 2 destroyed, 3 the slot, 4 some slot
+// of the account, 5 the commitment.
+fn px_wnote(a20: u64, k32: u64, what: u64) -> u64 {
+    if px_wson == 0 {
+        return 0;
+    }
+    if k32 != 0 {
+        px_wput(px_wh(a20, k32, 3));
+        px_wput(px_wh(a20, 0, 4));
+        return 0;
+    }
+    if what == 2 {
+        px_wput(px_wh(a20, 0, 5));
+        return 0;
+    }
+    px_wput(px_wh(a20, 0, 1));
+    if what == 1 {
+        px_wput(px_wh(a20, 0, 2));
+        px_wput(px_wh(a20, 0, 4));
+        px_wput(px_wh(a20, 0, 5));
+    }
+    return 0;
+}
+
+// 1 when a record's read must be checked: kind PX_R_ACCT, PX_R_EXISTS,
+// PX_R_HASST, PX_R_CC of the account, PX_R_SLOT of slot k32.
+fn px_wread(kind: u64, a20: u64, k32: u64) -> u64 {
+    if px_wson == 0 {
+        return 1;
+    }
+    if kind == PX_R_SLOT {
+        return px_whas(px_wh(a20, k32, 3)) | px_whas(px_wh(a20, 0, 2));
+    }
+    if kind == PX_R_CC {
+        return px_whas(px_wh(a20, 0, 5));
+    }
+    if kind == PX_R_HASST {
+        return px_whas(px_wh(a20, 0, 4));
+    }
+    if kind == PX_R_EXISTS {
+        return px_whas(px_wh(a20, 0, 1)) | px_whas(px_wh(a20, 0, 4));
+    }
+    return px_whas(px_wh(a20, 0, 1));
+}
+
 // ---- lazy state (node build) ---------------------------------------------
 // state.tl calls these when it first sees an account slot or a storage
 // entry. With tp_miss on (node_adapter.tl), they fill it from the node's
@@ -933,6 +1475,9 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
     tp_live_empty = 0;
     tp_cur = i;
     let st = tp_if_account(b + 12, b + 32, b + 64);
+    if px_rec == 1 {
+        px_r_acct(b + 12, st, b + 32, b + 64);
+    }
     tp_apend[i] = tp_load_failed;
     if st != IF_OK {
         return 0;
@@ -960,6 +1505,16 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
         tp_chp[i] = sx_code[i];
         tp_chl[i] = sx_clen[i];
         tp_chv[i] = 1;
+        if px_rec == 1 && tp_wbb != 0 {
+            // a worker's record writes the account back only when the tx
+            // changed it (the committer checks this read, so the node
+            // still holds these fields when the record replays)
+            w_copy(tp_wbb + 32 * i, bw);
+            tp_wbn[i] = sx_nonce[i];
+            tp_wbc[i] = sx_code[i];
+            tp_wbl[i] = sx_clen[i];
+            tp_wbv[i] = 1;
+        }
     }
     if tp_load_failed == 1 {
         tp_cmiss_alloc();
@@ -968,7 +1523,7 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
     }
     if if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0 || tp_live_empty == 1 {
         sx_live[i] = 1;
-    } else if tp_if_exists(b + 12) == 1 {
+    } else if px_exists(b + 12) == 1 {
         // An existing empty account (EIP-161): live, so EXTCODEHASH answers
         // keccak("") and a touch deletes it (state_destroy at write-back).
         sx_live[i] = 1;
@@ -981,6 +1536,9 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
 @pre(i < SX_MAXA) fn tp_code_load(i: u64) -> u64 {
     if tp_cmiss[i] == 0 || tp_miss == 0 {
         return 0;
+    }
+    if px_rec == 1 {
+        px_bad = 1;
     }
     tp_code_retry = 1;
     tp_cur = i;
@@ -1008,6 +1566,9 @@ fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: 
     if tp_apend[i] == 0 || tp_warming == 1 || tp_miss == 0 {
         return 0;
     }
+    if px_rec == 1 {
+        px_bad = 1;
+    }
     let b = tp_mb;
     w_store_be32(b, sx_addr + 32 * i);
     tp_load_failed = 0;
@@ -1022,8 +1583,14 @@ fn tp_hit_slot(e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(99); return 0;
     }
+    if px_rec == 1 {
+        px_touch(e);
+    }
     if tp_spend[e] == 0 || tp_warming == 1 || tp_miss == 0 {
         return 0;
+    }
+    if px_rec == 1 {
+        px_bad = 1;
     }
     let a = sx_sto + SX_SE * e;
     let ai = sx_ef(e, 0);
@@ -1079,6 +1646,9 @@ fn tp_miss_slot(e: u64) -> u64 {
     tp_load_failed = 0;
     tp_cur = e;
     let st = tp_if_sload(b + 12, b + 32, b + 64);
+    if px_rec == 1 {
+        px_r_slot(e, b + 12, b + 32, st, b + 64);
+    }
     tp_spend[e] = tp_load_failed;
     if st != IF_OK {
         return 0;
@@ -1101,7 +1671,12 @@ fn tp_miss_slot(e: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
-    if tp_if_has_storage(tp_addr20(sx_addr + 32 * i, 0)) == 1 {
+    let a20 = tp_addr20(sx_addr + 32 * i, 0);
+    let h = tp_if_has_storage(a20);
+    if px_rec == 1 {
+        px_r_ans(PX_R_HASST, a20, h);
+    }
+    if h == 1 {
         return 1;
     }
     return 0;
@@ -1112,26 +1687,96 @@ fn tp_miss_slot(e: u64) -> u64 {
 // EIP-161 touched empty) are destroyed in the node state first (account and
 // all its storage, loaded or not), then every live account (balance, nonce,
 // code) and every storage slot whose value changed in the tx are written.
+var tp_wl: u64;      // tp_write_back's sorted account list (sx_lists)
+var tp_wln: u64;
+var tp_el: u64;      // its sorted storage entries
+
+// The accounts and slots tp_write_back visits: with the dirty lists
+// (state.tl sx_dl_on) the accounts the tx changed or loaded since the last
+// write-back and the entries it wrote, sorted (the order of a full scan);
+// else every one. Returns the entry count (tp_el), tp_wl/tp_wln set.
+fn tp_wb_lists() -> u64 {
+    if tp_wl == 0 {
+        tp_wl = arena_alloc(16 * 65536);
+        tp_el = arena_alloc(8 * 524288);
+    }
+    let n = 0;
+    let q = 0;
+    while q < sx_dln fuel 65536 {
+        store64(tp_wl + 8 * n, load64(sx_dla + 8 * q));
+        n = n + 1;
+        q = q + 1;
+    }
+    q = 0;
+    while q < sx_nln fuel 65536 {
+        store64(tp_wl + 8 * n, load64(sx_nl + 8 * q));
+        n = n + 1;
+        q = q + 1;
+    }
+    sx_sort(tp_wl, n);
+    let m = 0;
+    q = 0;
+    while q < n fuel 131072 {
+        let x = load64(tp_wl + 8 * q);
+        if m == 0 || load64(tp_wl + 8 * m - 8) != x {
+            store64(tp_wl + 8 * m, x);
+            m = m + 1;
+        }
+        q = q + 1;
+    }
+    tp_wln = m;
+    q = 0;
+    while q < sx_dlen fuel 524288 {
+        store64(tp_el + 8 * q, load64(sx_dle + 8 * q));
+        q = q + 1;
+    }
+    sx_sort(tp_el, sx_dlen);
+    return sx_dlen;
+}
+
 fn tp_write_back() -> u64 {
+    let lists = 0;
+    let ne = 0;
+    if sx_lists == 1 && sx_dfull == 0 {
+        lists = 1;
+        ne = tp_wb_lists();
+    }
+    if sx_lists == 1 {
+        sx_nl_clear();
+    }
+    let na = acct_count();
+    if lists == 1 {
+        na = tp_wln;
+    }
+    let q = 0;
     let i = 0;
-    while i < acct_count() fuel SX_MAXA {
+    while q < na fuel 65536 {
+        i = q;
+        if lists == 1 {
+            i = load64(tp_wl + 8 * q);
+        }
+        q = q + 1;
         if acct_gone(i) == 1 {
-            if state_destroy(tp_addr20(acct_addr(i), 0)) == IF_UNAVAILABLE {
+            if px_destroy(tp_addr20(acct_addr(i), 0)) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
             acct_clear_gone(i);
             tp_chv[i] = 0;
             tp_wbv[i] = 0;
         }
-        i = i + 1;
     }
     let bal = tp_mb;
     let ch = tp_mb + 32;
-    i = 0;
     if tp_wbb == 0 {
         tp_wbb = arena_alloc(32 * 65536);
     }
-    while i < acct_count() fuel SX_MAXA {
+    q = 0;
+    while q < na fuel 65536 {
+        i = q;
+        if lists == 1 {
+            i = load64(tp_wl + 8 * q);
+        }
+        q = q + 1;
         if acct_live(i) == 0 {
             tp_wbv[i] = 0;
         } else if tp_wbv[i] == 1 && tp_wbn[i] == acct_nonce(i) && tp_wbc[i] == acct_code(i) && tp_wbl[i] == acct_code_len(i) && w_eq(tp_wbb + 32 * i, acct_balance(i)) == 1 {
@@ -1146,7 +1791,7 @@ fn tp_write_back() -> u64 {
                 ev_move(ch, tp_chh + 32 * i, 32);
             } else {
                 keccak256(acct_code(i), acct_code_len(i), ch);
-                if state_set_code(a20, acct_code(i), acct_code_len(i)) == IF_UNAVAILABLE {
+                if px_set_code(a20, acct_code(i), acct_code_len(i)) == IF_UNAVAILABLE {
                     return IF_UNAVAILABLE;
                 }
                 if tp_chh == 0 {
@@ -1157,44 +1802,58 @@ fn tp_write_back() -> u64 {
                 tp_chl[i] = acct_code_len(i);
                 tp_chv[i] = 1;
             }
-            state_set_account(a20, acct_nonce(i), bal, ch);
+            px_set_account(a20, acct_nonce(i), bal, ch);
             tp_wbv[i] = 1;
             tp_wbn[i] = acct_nonce(i);
             tp_wbc[i] = acct_code(i);
             tp_wbl[i] = acct_code_len(i);
             w_copy(tp_wbb + 32 * i, acct_balance(i));
         }
-        i = i + 1;
     }
     // TIP-1108 commitments the tx wrote, after the accounts (so each exists
     // first); a write the journal undid back to the node's value is not
     // written again.
-    i = 0;
-    while i < acct_count() fuel SX_MAXA {
+    q = 0;
+    while q < na fuel 65536 {
+        i = q;
+        if lists == 1 {
+            i = load64(tp_wl + 8 * q);
+        }
+        q = q + 1;
         if tp_ccd[i] == 1 {
             tp_ccd[i] = 0;
             let a20 = tp_addr20(acct_addr(i), 0);
             let cur = tp_mb + 64;
             let st = state_config_commitment(a20, cur);
+            if px_rec == 1 {
+                px_r_cc(a20, st, cur);
+            }
             if st != IF_OK || tp_beq(cur, tp_cc_ptr(i), 32) == 0 {
-                if state_set_config_commitment(a20, tp_cc_ptr(i)) == IF_UNAVAILABLE {
+                if px_set_cc(a20, tp_cc_ptr(i)) == IF_UNAVAILABLE {
                     return IF_UNAVAILABLE;
                 }
             }
         }
-        i = i + 1;
     }
     let k32 = tp_mb + 64;
     let v32 = tp_mb + 96;
-    let e = 0;
-    while e < sx_sn fuel SX_MAXS {
+    let nsto = sx_sn;
+    if lists == 1 {
+        nsto = ne;
+    }
+    q = 0;
+    while q < nsto fuel 524288 {
+        let e = q;
+        if lists == 1 {
+            e = load64(tp_el + 8 * q);
+        }
+        q = q + 1;
         let a = sx_ent(e);
         if w_eq(a + 40, a + 72) == 0 {
             w_to_be(k32, 0, a + 8);
             w_to_be(v32, 0, a + 40);
-            state_sstore(tp_addr20(acct_addr(load64(a)), 0), k32, v32);
+            px_sstore(tp_addr20(acct_addr(load64(a)), 0), k32, v32);
         }
-        e = e + 1;
     }
     tp_cache_bound();
     return IF_OK;

@@ -187,7 +187,7 @@ fn un_scan() -> u64 {
             un_nseal = un_nseal + (un_kind[n] == 2);
             if len == 7 {
                 if un_npr == UN_PR {
-                    t0_fail(45);
+                    t0_lim(19);
                 }
                 un_px[un_npr] = n + 1;
                 un_py[un_npr] = tok_val[t + 3] + 1;
@@ -257,7 +257,7 @@ fn un_sigs() -> u64 {
             p_ident();
             want_p(P_COLON);
             if un_npu == UN_PU {
-                t0_fail(45);
+                t0_lim(20);
             }
             un_pu[un_npu] = un_ty();
             un_nann = un_nann + (un_pu[un_npu] != 0);
@@ -492,7 +492,7 @@ fn un_call(n: u64) -> u64 {
 // Log symbol n's local state so the enclosing block's end restores it.
 fn un_log(n: u64) -> u64 {
     if un_nlog == UN_LOG {
-        t0_fail(45);
+        t0_lim(21);
     }
     un_ls[un_nlog] = n;
     un_lo[un_nlog] = un_lu[n];

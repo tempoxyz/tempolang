@@ -56,6 +56,19 @@ var if_txquiet: u64;   // 1: exec_tx prints no TXG debug lines (replay)
 var if_gas_used: u64;
 var if_logs: u64;
 var if_logs_len: u64;
+//
+// In-block parallel execution (node/import.tl imp_px_*): a worker process
+// calls exec_par_run(tx, sender, env, rec, cap) -> the length of the record
+// it wrote at rec (the tx's node reads with their answers, its writes, its
+// result), or 0 when the tx must run on the committer. The committer calls
+// exec_par_commit(rec, env) -> IF_OK after replaying a record whose reads
+// still hold (if_success, if_gas_used and if_logs set as exec_tx would),
+// IF_INVALID when one does not (nothing written), IF_UNAVAILABLE when a
+// write failed; exec_par_sync() before it runs exec itself; and
+// exec_par_begin(1) once the workers forked, exec_par_begin(0) after the
+// block (from then to there it notes every node write, so a record's read
+// of a key no tx of the block wrote needs no check).
+var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 
 // fn exec_genesis_fork(hf) -> status

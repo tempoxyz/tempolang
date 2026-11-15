@@ -68,6 +68,29 @@ var jr_b: [u64; SX_JMAX];
 @range(4194304) var jr_n: u64;
 var sx_refund: u64;
 var sx_gen: u64;           // bumped by sx_reset: code addresses are stable within one
+// Per-transaction dirty lists (node builds: node_adapter na_init calls
+// sx_dl_on). Every change a transaction makes goes through jr_push, which
+// lists the account or storage entry it names once per list (marks hold
+// the list's serial); sx_tx_begin, sx_tx_end and tempo.tl tp_write_back
+// then visit only those instead of every account and slot the block's
+// cache holds, which made a block's cost grow with the square of its
+// transactions. sx_nl lists the accounts loaded since the last write-back
+// (written back once, as the full scan did). A CREATE over existing
+// storage (J_CMASK) masks entries without journaling each: sx_dfull makes
+// the next boundaries scan everything, as do builds without sx_dl_on.
+var sx_lists: u64;
+var sx_dfull: u64;
+var sx_dser: u64;
+var sx_dla: u64;
+var sx_dlam: u64;
+@range(65536) var sx_dln: u64;
+var sx_dle: u64;
+var sx_dlem: u64;
+@range(524288) var sx_dlen: u64;
+var sx_nl: u64;
+var sx_nlm: u64;
+@range(65536) var sx_nln: u64;
+var sx_nser: u64;
 
 @trusted("allocates the state tables from the arena, once") fn sx_init() -> u64 {
     if sx_inited == 1 {
@@ -85,6 +108,138 @@ var sx_gen: u64;           // bumped by sx_reset: code addresses are stable with
     sx_heap = arena_alloc(SX_HEAP);
     sx_htop = 0;
     sx_zero = arena_alloc(32);
+    return 0;
+}
+
+fn sx_dl_on() -> u64 {
+    if sx_lists == 1 {
+        return 0;
+    }
+    sx_dla = arena_alloc(8 * SX_MAXA);
+    sx_dlam = arena_alloc(8 * SX_MAXA);
+    sx_dle = arena_alloc(8 * SX_MAXS);
+    sx_dlem = arena_alloc(8 * SX_MAXS);
+    sx_nl = arena_alloc(8 * SX_MAXA);
+    sx_nlm = arena_alloc(8 * SX_MAXA);
+    sx_dser = 1;
+    sx_nser = 1;
+    sx_dln = 0;
+    sx_dlen = 0;
+    sx_nln = 0;
+    sx_dfull = 1;
+    sx_lists = 1;
+    return 0;
+}
+
+// The lists' words: the account lists (sx_dla, sx_dlam, sx_nl, sx_nlm)
+// hold SX_MAXA words, the entry lists (sx_dle, sx_dlem) SX_MAXS.
+@trusted("raw load: the account lists hold SX_MAXA words") @pre(i < SX_MAXA) fn sx_al(p: u64, i: u64) -> u64 {
+    return load64(p + 8 * i);
+}
+@trusted("raw store: the account lists hold SX_MAXA words") @pre(i < SX_MAXA) fn sx_al_set(p: u64, i: u64, v: u64) -> u64 {
+    store64(p + 8 * i, v);
+    return 0;
+}
+@trusted("raw load: the entry lists hold SX_MAXS words") @pre(i < SX_MAXS) fn sx_el(p: u64, i: u64) -> u64 {
+    return load64(p + 8 * i);
+}
+@trusted("raw store: the entry lists hold SX_MAXS words") @pre(i < SX_MAXS) fn sx_el_set(p: u64, i: u64, v: u64) -> u64 {
+    store64(p + 8 * i, v);
+    return 0;
+}
+
+// Each account and entry is listed once per serial, so a list never
+// passes its table's size.
+@total fn sx_dl_acct(i: u64) -> u64 {
+    let n = sx_dln;
+    if i >= SX_MAXA || n >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
+    if sx_al(sx_dlam, i) != sx_dser {
+        sx_al_set(sx_dlam, i, sx_dser);
+        sx_al_set(sx_dla, n, i);
+        sx_dln = n + 1;
+    }
+    return 0;
+}
+
+@total fn sx_dl_ent(e: u64) -> u64 {
+    let n = sx_dlen;
+    if e >= SX_MAXS || n >= SX_MAXS {
+        rt_fatal(99); return 0;
+    }
+    if sx_el(sx_dlem, e) != sx_dser {
+        sx_el_set(sx_dlem, e, sx_dser);
+        sx_el_set(sx_dle, n, e);
+        sx_dlen = n + 1;
+    }
+    return 0;
+}
+
+@total fn sx_dl_clear() -> u64 {
+    sx_dser = wadd(sx_dser, 1);
+    sx_dln = 0;
+    sx_dlen = 0;
+    sx_dfull = 0;
+    return 0;
+}
+
+@total fn sx_nl_add(i: u64) -> u64 {
+    let n = sx_nln;
+    if i >= SX_MAXA || n >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
+    if sx_al(sx_nlm, i) != sx_nser {
+        sx_al_set(sx_nlm, i, sx_nser);
+        sx_al_set(sx_nl, n, i);
+        sx_nln = n + 1;
+    }
+    return 0;
+}
+
+@total fn sx_nl_clear() -> u64 {
+    sx_nser = wadd(sx_nser, 1);
+    sx_nln = 0;
+    return 0;
+}
+
+// In-place heapsort of n u64 at p (ascending).
+fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
+    let r = s;
+    while 2 * r + 1 < n fuel 64 {
+        let c = 2 * r + 1;
+        if c + 1 < n && load64(p + 8 * c + 8) > load64(p + 8 * c) {
+            c = c + 1;
+        }
+        let a = load64(p + 8 * r);
+        let b = load64(p + 8 * c);
+        if a >= b {
+            return 0;
+        }
+        store64(p + 8 * r, b);
+        store64(p + 8 * c, a);
+        r = c;
+    }
+    return 0;
+}
+
+fn sx_sort(p: u64, n: u64) -> u64 {
+    if n < 2 {
+        return 0;
+    }
+    let s = n / 2;
+    while s > 0 fuel 1048576 {
+        s = s - 1;
+        sx_sift(p, s, n);
+    }
+    let e = n;
+    while e > 1 fuel 1048576 {
+        e = e - 1;
+        let t = load64(p);
+        store64(p, load64(p + 8 * e));
+        store64(p + 8 * e, t);
+        sx_sift(p, 0, e);
+    }
     return 0;
 }
 
@@ -262,6 +417,9 @@ var sx_gen: u64;           // bumped by sx_reset: code addresses are stable with
             sx_cmask[i] = 0;
             sx_aslot[i] = h;
             sx_ah_set(h, i + 1);
+            if sx_lists == 1 {
+                sx_nl_add(i);
+            }
             tp_miss_acct(i);         // tempo.tl: lazy load from the node state (off in state tests)
             return i;
         }
@@ -561,6 +719,10 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     jr_n = 0;
     sx_refund = 0;
     sx_gen = wadd(sx_gen, 1);
+    if sx_lists == 1 {
+        sx_dl_clear();
+        sx_nl_clear();
+    }
     return 0;
 }
 
@@ -575,6 +737,15 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     jr_a[j] = a;
     jr_b[j] = b;
     jr_n = j + 1;
+    if sx_lists == 1 {
+        if k == J_STO || k == J_WARMS {
+            sx_dl_ent(a);
+        } else if k == J_CMASK {
+            sx_dfull = 1;
+        } else if k != J_TSTO && k != J_REFUND {
+            sx_dl_acct(a);
+        }
+    }
     return jr_w + 32 * j;
 }
 
@@ -851,6 +1022,41 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
 }
 
 @total fn sx_tx_begin() -> u64 {
+    if sx_lists == 1 && sx_dfull == 0 {
+        let q = 0;
+        let dn = sx_dln;
+        while q < dn fuel SX_MAXA {
+            let x = sx_al(sx_dla, q);
+            if x >= SX_MAXA {
+                rt_fatal(99); return 0;
+            }
+            sx_warm[x] = 0;
+            sx_new[x] = 0;
+            sx_dead[x] = 0;
+            sx_touch[x] = 0;
+            q = q + 1;
+        }
+        q = 0;
+        let den = sx_dlen;
+        while q < den fuel SX_MAXS {
+            let d = sx_el(sx_dle, q);
+            if d >= SX_MAXS {
+                rt_fatal(99); return 0;
+            }
+            let a = (sx_sto + SX_SE * d);
+            sx_wcopy(a + 72, a + 40);
+            sx_ef_set(d, 13, 0);
+            q = q + 1;
+        }
+        sx_dl_clear();
+        sx_tclear();
+        jr_n = 0;
+        sx_refund = 0;
+        return 0;
+    }
+    if sx_lists == 1 {
+        sx_dl_clear();
+    }
     let i = 0;
     let n = sx_n;
     while i < n fuel SX_MAXA {
@@ -878,6 +1084,26 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
 fn sx_tx_end() -> u64 {
     if tr_on == 1 {
         tr_state_pre();              // trace.tl
+    }
+    if sx_lists == 1 && sx_dfull == 0 {
+        let q = 0;
+        while q < sx_dln fuel SX_MAXA {
+            let x = load64(sx_dla + 8 * q);
+            if sx_live[x] == 1 {
+                if sx_dead[x] == 1 {
+                    sx_delete(x);
+                } else if sx_touch[x] == 1 && sx_empty(x) {
+                    sx_delete(x);
+                }
+            }
+            q = q + 1;
+        }
+        sx_tclear();
+        jr_n = 0;
+        if tr_on == 1 {
+            tr_state_post();
+        }
+        return 0;
     }
     let i = 0;
     let n = sx_n;

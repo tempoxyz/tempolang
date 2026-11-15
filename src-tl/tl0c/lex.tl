@@ -172,6 +172,55 @@ fn fail_at(code: u64, line: u64) -> u64 {
     return 0;
 }
 
+// What each of tl0c's fixed tables holds, '|'-terminated, for fail_lim.
+var lim_txt: [u8; 512] = "tokens|names|string bytes|files|types|structs|struct fields|functions|initialized data bytes|globals|locals in a function|loops in a function|code bytes|enums|enum variants|enum-typed places|safety checker entries|safety checker log entries|call arguments in the safety checker|product units|unit uses|unit log entries|";
+
+// A program past one of tl0c's fixed tables (k: lim_txt's item): error
+// 45 naming it, "tl0c: error 45 line L: more T than tl0c holds".
+fn fail_lim(k: u64, line: u64) -> u64 {
+    let i = 0;
+    while i < 12 fuel 12 {
+        err_put(err_head[i]);
+        i = i + 1;
+    }
+    err_num(45);
+    i = 0;
+    while i < 6 fuel 6 {
+        err_put(err_line[i]);
+        i = i + 1;
+    }
+    err_num(line);
+    err_put(':');
+    err_put(' ');
+    err_put('m');
+    err_put('o');
+    err_put('r');
+    err_put('e');
+    err_put(' ');
+    i = 0;
+    let n = 0;
+    while i < 512 && lim_txt[i] != 0 && n < k fuel 512 {
+        if lim_txt[i] == '|' {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    while i < 512 && lim_txt[i] != '|' && lim_txt[i] != 0 fuel 512 {
+        err_put(lim_txt[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while lim_tail[i] != 0 fuel 32 {
+        err_put(lim_tail[i]);
+        i = i + 1;
+    }
+    write(2, err_buf, 0, n_err);
+    exit(1);
+    return 0;
+}
+
+var lim_tail: [u8; 32] = " than tl0c holds\n";
+
 // ---- symbols ----
 
 // Byte i of the source (which 0), of kw_text (which 1) or of en_nbuf (2).
@@ -214,7 +263,7 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
         idx = (idx + 1) & (SYM_HCAP - 1);
     }
     if n_sym == SYM_CAP || n_pool + n > POOL_CAP {
-        fail_at(1, 0);
+        fail_lim(1, 0);
     }
     sym_start[n_sym] = n_pool;
     sym_len[n_sym] = n;
@@ -287,7 +336,7 @@ fn lx_escape(c: u64, line: u64) -> u64 {
 
 fn lx_push(kind: u64, val: u64, n: u64, line: u64) -> u64 {
     if t0_n_tok == MAX_TOK {
-        fail_at(7, line);
+        fail_lim(0, line);
     }
     tok_kind[t0_n_tok] = kind;
     tok_val[t0_n_tok] = val;
@@ -299,7 +348,7 @@ fn lx_push(kind: u64, val: u64, n: u64, line: u64) -> u64 {
 
 fn str_push(c: u64, line: u64) -> u64 {
     if n_str == STR_CAP {
-        fail_at(7, line);
+        fail_lim(2, line);
     }
     str_pool[n_str] = c;
     n_str = n_str + 1;
