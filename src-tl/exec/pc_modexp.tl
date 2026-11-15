@@ -26,16 +26,16 @@ var pcm_ready: u64;
 var pcm_n: u64;
 var pcm_big: u64;
 
-@trusted("arena allocation of the modexp buffers, once at first use; arena_alloc halts when the arena is full") fn pcm_init() -> u64 {
+fn pcm_init() -> u64 {
     if pcm_ready == 1 {
         return 0;
     }
     pcm_ready = 1;
-    pcm_m = arena_alloc(8 * PCM_LIMBS);
-    pcm_b = arena_alloc(8 * PCM_LIMBS);
-    pcm_r = arena_alloc(8 * PCM_LIMBS);
-    pcm_vn = arena_alloc(8 * PCM_LIMBS);
-    pcm_p = arena_alloc(8 * (4 * PCM_LIMBS + 4));
+    pcm_m = ex_alloc(8 * PCM_LIMBS);
+    pcm_b = ex_alloc(8 * PCM_LIMBS);
+    pcm_r = ex_alloc(8 * PCM_LIMBS);
+    pcm_vn = ex_alloc(8 * PCM_LIMBS);
+    pcm_p = ex_alloc(8 * (4 * PCM_LIMBS + 4));
     return 0;
 }
 

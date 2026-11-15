@@ -91,17 +91,17 @@ fn ev_io(lo: u64, hi: u64, i: u64, o: u64) -> u64 {
     return 0;
 }
 
-@trusted("the frame heap mapping and the scratch words, allocated once; arena_alloc halts when the arena is full") fn ev_init_mem() -> u64 {
+fn ev_init_mem() -> u64 {
     ev_fh = rt_mmap(EV_FH);
     ev_ftop = 0;
-    ev_vals = arena_alloc(32 * (EV_MAXDEPTH + 2));
-    ev_t = arena_alloc(32 * 16);
-    ev_buf = arena_alloc(256);
-    ev_env = arena_alloc(32 * ENV_N);
-    ev_price = arena_alloc(32);
-    ev_blobfee = arena_alloc(32);
-    ev_blobs = arena_alloc(32 * 64);
-    ev_ch = arena_alloc(EV_CHB);
+    ev_vals = ex_alloc(32 * (EV_MAXDEPTH + 2));
+    ev_t = ex_alloc(32 * 16);
+    ev_buf = ex_alloc(256);
+    ev_env = ex_alloc(32 * ENV_N);
+    ev_price = ex_alloc(32);
+    ev_blobfee = ex_alloc(32);
+    ev_blobs = ex_alloc(32 * 64);
+    ev_ch = ex_alloc(EV_CHB);
     return 0;
 }
 

@@ -41,3 +41,7 @@ const SPAN_BAD = 70;
     store8(base + i, v);
     return 0;
 }
+
+@trusted("arena_alloc halts when the arena is full") @span(return, n) fn ex_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
