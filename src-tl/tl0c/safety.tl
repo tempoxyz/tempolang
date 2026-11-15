@@ -37,10 +37,7 @@
 //                     an arena_alloc result is known below 2^47 (one
 //                     hint-less mmap, trapping past its end), so
 //                     @range(140737488355328) holds an arena pointer
-<<<<<<< HEAD
 //     @effect(name) @grant(name)  effect capabilities (90), in effects.tl
-=======
-//     @cap(name) @grant(name)  effect capabilities (90), in effects.tl
 //     @roots          a dispatcher (an RPC method switch, a block pipeline
 //                     driver): every function it calls directly is a root,
 //                     and a root must carry @bound(N) or be @roots itself
@@ -56,7 +53,6 @@
 //                     transactions a block can hold, every loop on the path
 //                     fuelled by such a const), so a nested loop over the
 //                     same dimension costs MAX_TXS^2 and is 62.
->>>>>>> d4ef525 (feat(tl0c): fill counters declare their capacity, rings evict, dispatchers bound their roots)
 //
 // An attribute that is not one of these, repeated, after priv or not before
 // a fn is 60 (one inside a body is pass 2's syntax error 12).
@@ -122,10 +118,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-<<<<<<< HEAD
-var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant ";
-=======
-var sf_words: [u8; 128] = "init run bound total must consensus rec range pre trusted legacy cap grant capacity roots report ";
+var sf_words: [u8; 128] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -133,7 +126,6 @@ var sf_root: [u8; SYM_CAP];
 var sf_proot: u64;
 var sf_rmk: [u8; SF_FN];
 var sf_rtxt: [u8; 96] = " @roots\0 @roots(report)\0 root\0roots dispatchers \0 roots \0 bound \0 nested \0 unbound \0 finite \0";
->>>>>>> d4ef525 (feat(tl0c): fill counters declare their capacity, rings evict, dispatchers bound their roots)
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
 // the pending ones while pass 1 reads them.
 var sf_rbnd: [u64; SYM_CAP];
