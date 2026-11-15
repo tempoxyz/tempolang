@@ -394,8 +394,8 @@ Ratchet: checked >= 1.2% of src-tl function lines.
 |---|---|---|
 | checked (by default or `@total`) | 3,215 | 1.4% |
 | `@trusted` | 570 | 0.2% |
-| legacy, unchecked (`@legacy;` files) | 226,624 | 98.4% |
-| total | 230,409 | |
+| legacy, unchecked (`@legacy;` files) | 227,524 | 98.4% |
+| total | 231,309 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
