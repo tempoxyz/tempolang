@@ -56,6 +56,24 @@ var js_esc: u64;
 @range(140737488355328) var js_scratch: u64;
 var js_msg: [u8; 64];
 
+// The two JS_CAP-byte mappings (js_read_all, js_init and j_parse map them
+// once, their only assignments; 0 before that, which halts).
+@trusted("js_in is 0 or the JS_CAP-byte rt_mmap js_read_all made (its only assignment); halts on 0") @span(return, JS_CAP) fn js_g_in() -> u64 {
+    if js_in == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return js_in;
+}
+
+@trusted("js_scratch is 0 or the JS_CAP-byte rt_mmap js_init or j_parse made (its only assignments); halts on 0") @span(return, JS_CAP) fn js_g_scr() -> u64 {
+    if js_scratch == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return js_scratch;
+}
+
 @trusted("raw write(2) of js_msg[0..n] to stderr, n <= 64") @pre(n <= 64) fn js_ewrite(n: u64) -> u64 {
     if n > 64 {
         return 0;
@@ -155,7 +173,7 @@ fn js_read_all() -> u64 {
 // The byte at i, or 256 past the end.
 fn js_at(i: u64) -> u64 {
     if i < js_len {
-        return span_ld8(js_in, JS_CAP, i);
+        return span_ld8(js_g_in(), JS_CAP, i);
     }
     return 256;
 }
@@ -383,7 +401,7 @@ fn js_punct(t: u64) -> u64 {
 fn js_next() -> u64 {
     let p = js_pos;
     while p < js_len fuel JS_STEPS {
-        let w = span_ld8(js_in, JS_CAP, p);
+        let w = span_ld8(js_g_in(), JS_CAP, p);
         if w != 32 && w != 9 && w != 10 && w != 13 {
             break;
         }
@@ -397,7 +415,7 @@ fn js_next() -> u64 {
         js_tok = JS_EOF;
         return 0;
     }
-    let c = span_ld8(js_in, JS_CAP, p);
+    let c = span_ld8(js_g_in(), JS_CAP, p);
     if c == '{' {
         return js_punct(JS_LBRACE);
     }
@@ -466,24 +484,24 @@ fn js_want(t: u64) -> u64 {
 // cp as UTF-8 at js_scratch[o..]; returns its length.
 @pre(o <= JS_SMAX) fn js_put_utf8(o: u64, cp: u64) -> u64 {
     if cp < 128 {
-        span_st8(js_scratch, JS_CAP, o, cp);
+        span_st8(js_g_scr(), JS_CAP, o, cp);
         return 1;
     }
     if cp < 2048 {
-        span_st8(js_scratch, JS_CAP, o, (192 | (cp >> 6)) & 255);
-        span_st8(js_scratch, JS_CAP, o + 1, 128 | (cp & 63));
+        span_st8(js_g_scr(), JS_CAP, o, (192 | (cp >> 6)) & 255);
+        span_st8(js_g_scr(), JS_CAP, o + 1, 128 | (cp & 63));
         return 2;
     }
     if cp < 65536 {
-        span_st8(js_scratch, JS_CAP, o, (224 | (cp >> 12)) & 255);
-        span_st8(js_scratch, JS_CAP, o + 1, 128 | ((cp >> 6) & 63));
-        span_st8(js_scratch, JS_CAP, o + 2, 128 | (cp & 63));
+        span_st8(js_g_scr(), JS_CAP, o, (224 | (cp >> 12)) & 255);
+        span_st8(js_g_scr(), JS_CAP, o + 1, 128 | ((cp >> 6) & 63));
+        span_st8(js_g_scr(), JS_CAP, o + 2, 128 | (cp & 63));
         return 3;
     }
-    span_st8(js_scratch, JS_CAP, o, (240 | (cp >> 18)) & 255);
-    span_st8(js_scratch, JS_CAP, o + 1, 128 | ((cp >> 12) & 63));
-    span_st8(js_scratch, JS_CAP, o + 2, 128 | ((cp >> 6) & 63));
-    span_st8(js_scratch, JS_CAP, o + 3, 128 | (cp & 63));
+    span_st8(js_g_scr(), JS_CAP, o, (240 | (cp >> 18)) & 255);
+    span_st8(js_g_scr(), JS_CAP, o + 1, 128 | ((cp >> 12) & 63));
+    span_st8(js_g_scr(), JS_CAP, o + 2, 128 | ((cp >> 6) & 63));
+    span_st8(js_g_scr(), JS_CAP, o + 3, 128 | (cp & 63));
     return 4;
 }
 
@@ -501,7 +519,7 @@ fn js_str_decode() -> u64 {
         }
         let c = js_at(i) & 255;
         if c != 92 {
-            span_st8(js_scratch, JS_CAP, n, c);
+            span_st8(js_g_scr(), JS_CAP, n, c);
             n = n + 1;
             i = i + 1;
         } else {
@@ -531,7 +549,7 @@ fn js_str_decode() -> u64 {
                 } else if e == 't' {
                     b = 9;
                 }
-                span_st8(js_scratch, JS_CAP, n, b & 255);
+                span_st8(js_g_scr(), JS_CAP, n, b & 255);
                 n = n + 1;
                 i = i + 2;
             }
@@ -564,7 +582,7 @@ fn js_str() -> u64 {
     }
     let k = 0;
     while k < n fuel 8 {
-        if span_ld8(js_scratch, JS_CAP, k) != (w >> (8 * k)) & 255 {
+        if span_ld8(js_g_scr(), JS_CAP, k) != (w >> (8 * k)) & 255 {
             return 0;
         }
         k = k + 1;
@@ -661,7 +679,7 @@ fn js_end() -> u64 {
 @pre(e <= JS_CAP) fn js_put_raw(s: u64, e: u64) -> u64 {
     let i = s;
     while i < e fuel JS_STEPS {
-        put(span_ld8(js_in, JS_CAP, i));
+        put(span_ld8(js_g_in(), JS_CAP, i));
         i = i + 1;
     }
     return 0;
@@ -704,7 +722,7 @@ var js_num: [u8; JS_NUMB];
     }
     let k = 0;
     while k < n fuel JS_STEPS {
-        let c = span_ld8(js_scratch, JS_CAP, o + k);
+        let c = span_ld8(js_g_scr(), JS_CAP, o + k);
         if c < '0' || c > '9' {
             js_fail_at(js_t0);
         }
@@ -762,7 +780,7 @@ var js_num: [u8; JS_NUMB];
     }
     let k = 0;
     while k < n fuel JS_STEPS {
-        js_put_hex(span_ld8(js_scratch, JS_CAP, k));
+        js_put_hex(span_ld8(js_g_scr(), JS_CAP, k));
         k = k + 1;
     }
     return 0;
@@ -772,7 +790,7 @@ var js_num: [u8; JS_NUMB];
 @pre(o <= 2 && n <= JS_SMAX) fn js_check_hex(o: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel JS_STEPS {
-        if js_hexval(span_ld8(js_scratch, JS_CAP, o + k)) == 16 {
+        if js_hexval(span_ld8(js_g_scr(), JS_CAP, o + k)) == 16 {
             js_fail_at(js_t0);
         }
         k = k + 1;
@@ -790,7 +808,7 @@ var js_num: [u8; JS_NUMB];
     let k = 0;
     let m = n;
     if pad > 0 || min == 1 {
-        while k < n && m > 0 && span_ld8(js_scratch, JS_CAP, o + k) == '0' fuel JS_STEPS {
+        while k < n && m > 0 && span_ld8(js_g_scr(), JS_CAP, o + k) == '0' fuel JS_STEPS {
             k = k + 1;
             m = m - 1;
         }
@@ -813,7 +831,7 @@ var js_num: [u8; JS_NUMB];
     }
     let j = k;
     while j < n fuel JS_STEPS {
-        let h = js_hexval(span_ld8(js_scratch, JS_CAP, o + j));
+        let h = js_hexval(span_ld8(js_g_scr(), JS_CAP, o + j));
         if h < 10 {
             put('0' + h);
         } else {
@@ -826,7 +844,7 @@ var js_num: [u8; JS_NUMB];
 
 // 1 if the decoded string at js_scratch (length n) starts with 0x or 0X.
 fn js_has_0x(n: u64) -> u64 {
-    return n >= 2 && span_ld8(js_scratch, JS_CAP, 0) == '0' && (span_ld8(js_scratch, JS_CAP, 1) == 'x' || span_ld8(js_scratch, JS_CAP, 1) == 'X');
+    return n >= 2 && span_ld8(js_g_scr(), JS_CAP, 0) == '0' && (span_ld8(js_g_scr(), JS_CAP, 1) == 'x' || span_ld8(js_g_scr(), JS_CAP, 1) == 'X');
 }
 
 // The current string token as bytes in hex: a 0x-prefixed string is hex
@@ -865,7 +883,7 @@ fn js_raw_to_scratch() -> u64 {
     let n = e - s;
     let k = 0;
     while k < n fuel JS_STEPS {
-        span_st8(js_scratch, JS_CAP, k, js_at(s + k) & 255);
+        span_st8(js_g_scr(), JS_CAP, k, js_at(s + k) & 255);
         k = k + 1;
     }
     return n;
@@ -915,7 +933,7 @@ fn js_put_text() -> u64 {
     let n = js_str();
     let k = 0;
     while k < n fuel JS_STEPS {
-        put(span_ld8(js_scratch, JS_CAP, k));
+        put(span_ld8(js_g_scr(), JS_CAP, k));
         k = k + 1;
     }
     return 0;
@@ -1031,6 +1049,48 @@ fn j_init() -> u64 {
     return 0;
 }
 
+// The tables j_init maps and the input j_read_stdin takes (their only
+// assignments; 0 before them, which halts).
+const J_NODE_B = 536870912;
+const J_STACK_B = 134217728;
+@trusted("j_nodes is 0 or the J_NODE_CAP * 32-byte rt_mmap j_init made (its only assignment); halts on 0") @span(return, J_NODE_B) fn j_g_nodes() -> u64 {
+    if j_nodes == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return j_nodes;
+}
+
+@trusted("j_stk is 0 or the J_STACK_CAP * 8-byte rt_mmap j_init made (its only assignment); halts on 0") @span(return, J_STACK_B) fn j_g_stk() -> u64 {
+    if j_stk == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return j_stk;
+}
+
+@trusted("j_in is 0 or js_in, the JS_CAP-byte rt_mmap of the input (j_read_stdin's only assignment); halts on 0") @span(return, JS_CAP) fn j_g_in() -> u64 {
+    if j_in == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return j_in;
+}
+
+// Byte s + i of the input (halts outside it).
+fn j_inb(s: u64, i: u64) -> u64 {
+    if s >= JS_CAP || i >= JS_CAP {
+        j_fail(JE_NODE, s);
+        return 0;
+    }
+    let k = s + i;
+    if k >= JS_CAP {
+        j_fail(JE_NODE, s);
+        return 0;
+    }
+    return span_ld8(j_g_in(), JS_CAP, k);
+}
+
 // All of stdin, read by the lexer (js_read_all).
 fn j_read_stdin() -> u64 {
     js_read_all();
@@ -1042,9 +1102,10 @@ fn j_read_stdin() -> u64 {
 fn j_new(kind: u64, a: u64, b: u64) -> u64 {
     if j_count == J_NODE_CAP {
         j_fail(JE_NODES, js_pos);
+        return 0;
     }
     let id = j_count;
-    let p = j_nodes + id * 32;
+    let p = j_g_nodes() + id * 32;
     span_st64(p, 4, 0, kind);
     span_st64(p, 4, 1, a);
     span_st64(p, 4, 2, b);
@@ -1057,7 +1118,7 @@ fn j_push(id: u64) -> u64 {
     if j_sp == J_STACK_CAP {
         j_fail(JE_NODES, js_pos);
     }
-    span_st64(j_stk, J_STACK_CAP, j_sp, id);
+    span_st64(j_g_stk(), J_STACK_CAP, j_sp, id);
     j_sp = j_sp + 1;
     return 0;
 }
@@ -1066,13 +1127,21 @@ fn j_push(id: u64) -> u64 {
 fn j_pop_to(base: u64) -> u64 {
     if base > j_sp {
         j_fail(JE_NODES, js_pos);
+        return 0;
     }
     let n = j_sp - base;
-    let arr = j_alloc(n * 8 + 8);
-    let from = j_stk + base * 8;
+    let an = n * 8 + 8;
+    let arr = j_alloc(an);
+    let stk = j_g_stk();
     let i = 0;
     while i < n fuel J_STACK_CAP {
-        span_st64(arr, n, i, span_ld64(from, n, i));
+        let k = base + i;
+        if i >= an || k >= J_STACK_CAP {
+            // never: the ids pushed since base are on the stack
+            j_fail(JE_NODES, js_pos);
+            return 0;
+        }
+        span_st64(arr, an, i, span_ld64(stk, J_STACK_CAP, k));
         i = i + 1;
     }
     j_sp = base;
@@ -1211,11 +1280,17 @@ fn j_parse() -> u64 {
 
 // The address of node n's 4 words; halts through j_fail on an id outside
 // the table.
-fn j_node(n: u64) -> u64 {
-    if n == 0 || n >= j_count {
+@span(return, 32) fn j_node(n: u64) -> u64 {
+    if n == 0 || n >= j_count || n >= J_NODE_CAP {
         j_fail(JE_NODE, n);
+        return j_g_nodes();
     }
-    return j_nodes + n * 32;
+    return j_g_nodes() + n * 32;
+}
+
+// A container node's child ids (its word 2), m of them.
+@trusted("word 2 of a container node at p is the j_alloc(8 * k + 8)-byte array j_pop_to filled with its k child ids (j_close: word 1 is k, or k / 2 pairs of an object), so it holds the m <= k ids callers read") @span(return, m, p, 32) fn j_kids(p: u64, m: u64) -> u64 {
+    return span_ld64(p, 4, 2);
 }
 
 fn j_kind(n: u64) -> u64 {
@@ -1258,7 +1333,7 @@ fn j_at(arr: u64, i: u64) -> u64 {
     if i >= m {
         return 0;
     }
-    return span_ld64(span_ld64(p, 4, 2), m, i);
+    return span_ld64(j_kids(p, m), m, i);
 }
 
 // Word q of object obj's children (2 per pair: key, value), 0 past them.
@@ -1276,7 +1351,7 @@ fn j_pair(obj: u64, i: u64, f: u64) -> u64 {
     if q >= w {
         return 0;
     }
-    return span_ld64(span_ld64(p, 4, 2), w, q);
+    return span_ld64(j_kids(p, w), w, q);
 }
 
 fn j_key(obj: u64, i: u64) -> u64 {
@@ -1297,7 +1372,7 @@ fn j_start(n: u64) -> u64 {
 }
 
 // 1 when string node s holds exactly buf[0..n].
-fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
+@span(buf, n) fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     if j_kind(s) != J_STR {
         return 0;
     }
@@ -1305,10 +1380,10 @@ fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     if l != n {
         return 0;
     }
-    let p = j_in + j_start(s);
+    let st = j_start(s);
     let i = 0;
-    while i < l fuel J_STEPS {
-        if span_ld8(p, l, i) != span_ld8(buf, l, i) {
+    while i < n fuel J_STEPS {
+        if j_inb(st, i) != span_ld8(buf, n, i) {
             return 0;
         }
         i = i + 1;
@@ -1316,7 +1391,7 @@ fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     return 1;
 }
 
-@total fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
+@total @span(buf, n) fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
     if j_kind(obj) != J_OBJ {
         return 0;
     }
@@ -1346,7 +1421,7 @@ fn j_name_add(buf: u64, n: u64) -> u64 {
     return k;
 }
 
-@total fn j_get(obj: u64, k: u64) -> u64 {
+@trusted("j_kaddr[k] holds the j_klen[k] bytes j_name_add registered (its caller's name, which outlives the parse)") fn j_get(obj: u64, k: u64) -> u64 {
     if k >= J_NAMES {
         return 0;
     }
@@ -1354,7 +1429,7 @@ fn j_name_add(buf: u64, n: u64) -> u64 {
 }
 
 // 1 when string node s equals registered name k.
-@total fn j_is(s: u64, k: u64) -> u64 {
+@trusted("j_kaddr[k] holds the j_klen[k] bytes j_name_add registered (its caller's name, which outlives the parse)") fn j_is(s: u64, k: u64) -> u64 {
     if k >= J_NAMES {
         return 0;
     }
@@ -1375,8 +1450,9 @@ fn j_num(n: u64) -> u64 {
     }
     let v = 0;
     let k = 0;
+    let jin = j_g_in();
     while k < 32 && i < e fuel 32 {
-        let c = span_ld8(j_in, JS_CAP, i);
+        let c = span_ld8(jin, JS_CAP, i);
         if c < '0' || c > '9' {
             j_fail(JE_NUMBER, i);
         }
@@ -1418,13 +1494,12 @@ fn j_hex_digits(n: u64) -> u64 {
     }
     let l = j_len(n);
     let s = j_start(n);
-    let p = j_in + s;
-    if l < 2 || span_ld8(p, l, 0) != '0' || (span_ld8(p, l, 1) != 'x' && span_ld8(p, l, 1) != 'X') {
+    if l < 2 || j_inb(s, 0) != '0' || (j_inb(s, 1) != 'x' && j_inb(s, 1) != 'X') {
         j_fail(JE_HEX, s);
     }
     let i = 2;
     while i < l fuel J_STEPS {
-        if j_hexval(span_ld8(p, l, i)) == 16 {
+        if j_hexval(j_inb(s, i)) == 16 {
             j_fail(JE_HEX, s + i);
         }
         i = i + 1;
@@ -1458,14 +1533,13 @@ fn j_hex_digits(n: u64) -> u64 {
 fn j_hex_u64(n: u64) -> u64 {
     let d = j_hex_digits(n);
     let s = j_start(n);
-    let p = j_in + s + 2;
     let v = 0;
     let i = 0;
     while i < d fuel J_STEPS {
         if v >> 60 != 0 {
             j_fail(JE_LONG, s);
         }
-        v = (v << 4) | j_hexval(span_ld8(p, d, i));
+        v = (v << 4) | j_hexval(j_inb(s + 2, i));
         i = i + 1;
     }
     return v;
@@ -1506,11 +1580,11 @@ fn j_hex_u64(n: u64) -> u64 {
 
 // Prints string node s's bytes.
 fn j_put_str(s: u64) -> u64 {
-    let p = j_in + j_start(s);
+    let st = j_start(s);
     let l = j_len(s);
     let i = 0;
     while i < l fuel J_STEPS {
-        put(span_ld8(p, l, i));
+        put(j_inb(st, i));
         i = i + 1;
     }
     return 0;
