@@ -18,6 +18,13 @@ const O_WRONLY_CREAT_TRUNC = 577;
 
 var sys_arg: [u8; 4096];
 var sys_rfd: u64;
+// Static scratch for the process calls below (no arena allocation): pipe2's
+// two fd pairs, sys_collect's drain buffer, wait4's status and an empty
+// envp (never written, so always a NULL terminator).
+var sys_fdb: [u8; 16];
+var sys_junk: [u8; 4096];
+var sys_stb: [u8; 8];
+var sys_envp: [u8; 8];
 
 @trusted("syscall: close(2)") fn sys_close(fd: u64) -> u64 {
     return syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0);
@@ -174,7 +181,7 @@ fn sys_load_src(path: u64) -> u64 {
 // parent, which reads the pipe with sys_collect.
 fn sys_fork_capture() -> u64 {
     flush();
-    let fds = arena_alloc(8);
+    let fds = bufaddr(sys_fdb);
     if syscall6(SYS_PIPE2, fds, 0, 0, 0, 0, 0) != 0 {
         rt_fatal(4);
     }
@@ -199,7 +206,7 @@ fn sys_fork_capture() -> u64 {
 // rest is drained and dropped); returns the bytes kept.
 fn sys_collect(dst: u64, cap: u64) -> u64 {
     let n = 0;
-    let junk = arena_alloc(4096);
+    let junk = bufaddr(sys_junk);
     if cap > 1099511627776 || dst > 140737488355328 {
         rt_fatal(3);
     }
@@ -235,7 +242,8 @@ fn sys_collect(dst: u64, cap: u64) -> u64 {
 
 // Wait for pid: its exit code, or 128 + the signal that killed it.
 fn sys_wait(pid: u64) -> u64 {
-    let st = arena_alloc(8);
+    let st = bufaddr(sys_stb);
+    store64(st, 0);
     let it = 0;
     while it < 1048576 && syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
         it = it + 1;
@@ -254,7 +262,7 @@ var sys_status: u64;
 fn sys_run_capture(av: u64, dst: u64, cap: u64) -> u64 {
     let pid = sys_fork_capture();
     if pid == 0 {
-        let envp = arena_alloc(8);
+        let envp = bufaddr(sys_envp);
         syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
         rt_fatal(127);
     }
@@ -270,7 +278,10 @@ fn sys_run_capture(av: u64, dst: u64, cap: u64) -> u64 {
 var sys_wfd: u64;
 fn sys_spawn_pipes(av: u64) -> u64 {
     flush();
-    let fds = arena_alloc(16);
+    let fds = bufaddr(sys_fdb);
+    if fds > 140737488355328 {
+        rt_fatal(4);
+    }
     if syscall6(SYS_PIPE2, fds, 0, 0, 0, 0, 0) != 0 {
         rt_fatal(4);
     }
@@ -292,7 +303,7 @@ fn sys_spawn_pipes(av: u64) -> u64 {
         sys_close(in_w);
         sys_close(out_r);
         sys_close(out_w);
-        let envp = arena_alloc(8);
+        let envp = bufaddr(sys_envp);
         syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
         rt_fatal(127);
     }

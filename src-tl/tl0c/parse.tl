@@ -527,6 +527,14 @@ const T0_MAX_DATA = 1099511627776;
 }
 
 fn ty_align(t: u64) -> u64 {
+    return ty_align_d(ASM_MAX_DEPTH, t);
+}
+
+// ty_align with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn ty_align_d(dep: u64, t: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     if t >= MAX_TY {
         fail_at(1, 0);
@@ -536,7 +544,7 @@ fn ty_align(t: u64) -> u64 {
         return 1;
     }
     if k == TYK_ARR || k == TYK_ARRN {
-        return ty_align(ty_a[t]);
+        return ty_align_d(dep - 1, ty_a[t]);
     }
     return 8;
 }
