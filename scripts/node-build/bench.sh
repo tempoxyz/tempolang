@@ -1,0 +1,86 @@
+#!/bin/sh
+# Offline block builder bench: the full-state tl validator's mempool,
+# selection, execution, roots and seal (drivers/node_build.tl) over
+# pre-signed TIP-20 transfers, with no consensus and no network.
+# Accounts are drivers/node_keys.tl's (funded with pathUSD and AlphaUSD as
+# genesis slots), transactions drivers/node_load.tl's EIP-1559 transfers of
+# pathUSD between them (blast.sh's MIX 1), signed in groups of up to 1024
+# accounts, SIGNERS at once, and interleaved so each group's senders arrive
+# in nonce order. The signed input is kept in W (keyed by its settings) and
+# reused. Prints the bench's per-block "nb" lines (VERBOSE=1) and its
+# RESULT line; with CHECK=1 the same build again with the chain printed,
+# which the full-state validator (scripts/node-devnet/build-validator.sh)
+# then imports from genesis as a follower, executing every block and
+# checking its state root: "RESULT check all_ok=1 blocks=<n>" when it
+# caught up to the bench's last block.
+# usage: scripts/node-build/bench.sh
+# env: ACCOUNTS (default 40000), PER (transactions a sender, default 4),
+#      BMS (block timestamp step in ms, default 500), FEED (transactions
+#      added before each block, 0: all the mempool holds, default 20000), RCW
+#      (sender recovery workers, default 0), BLOCKS (0: until the mempool is
+#      empty), GAS_LIMIT (block gas limit, default 4000000000), GAS (each
+#      tx's gas limit, default 300000), GENESIS (default
+#      tests/node/val_full/genesis.json.gz, a 7-validator localnet, chain
+#      1337), SIGNERS (default nproc), W (work dir, default
+#      ~/.cache/tl-build-bench), TLC (default tests/crypto/tlc.sh), CHECK,
+#      TASKSET (a CPU list the bench runs on, e.g. 0-3), VERBOSE
+set -eu
+R=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$R"
+ACCOUNTS=${ACCOUNTS:-40000}; PER=${PER:-4}; BMS=${BMS:-500}; FEED=${FEED:-20000}; RCW=${RCW:-0}
+BLOCKS=${BLOCKS:-0}; GAS_LIMIT=${GAS_LIMIT:-4000000000}; GAS=${GAS:-300000}
+GENESIS=${GENESIS:-tests/node/val_full/genesis.json.gz}; SIGNERS=${SIGNERS:-$(nproc)}
+W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}
+mkdir -p "$W"
+SRC=$(cat src-tl/drivers/node_build.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
+B=$W/bin-$SRC; mkdir -p "$B"
+one() { # one <out> <files under src-tl>
+  o=$1; shift
+  [ -x "$o" ] && return 0
+  for x in "$@"; do cat "src-tl/$x"; printf '\n\034'; done | "${TL0C:-seed/tlc}" build0 > "$o.tmp" && chmod +x "$o.tmp" && mv "$o.tmp" "$o"
+}
+one "$B/keys" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
+one "$B/load" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
+[ -x "$B/nb" ] || sh scripts/node-build/build.sh "$TLC" "$B/nb" > /dev/null
+if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
+case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
+# the input: genesis lines (the E line's gas limit replaced), F, X
+KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
+IN=$W/in-$KEY
+if [ ! -s "$IN" ]; then
+  t0=$(date +%s)
+  D=$W/sig-$KEY; rm -rf "$D"; mkdir -p "$D"
+  NG=$(( (ACCOUNTS + 1023) / 1024 )); [ "$NG" -ge "$SIGNERS" ] || NG=$SIGNERS
+  [ "$NG" -le $((ACCOUNTS / 2)) ] || NG=$((ACCOUNTS / 2))
+  # group g: accounts g, g + NG, ... (keys) and their transactions
+  seq 0 $((NG - 1)) | xargs -P "$SIGNERS" -I{} sh -c '
+    g={}; n=$(( ($2 - g + $3 - 1) / $3 ))
+    i=0; : > "$1/k$g"
+    while [ $i -lt $n ]; do "$4" $((g + i * $3)) 1 >> "$1/k$g"; i=$((i + 1)); done
+    { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 3600 1 0 0 0 0 0 0x20c0000000000000000000000000000000000000 0x20c0000000000000000000000000000000000001"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
+      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load"
+  {
+    sh src-tl/node/genesis.sh "$W/genesis.json" - | awk -v gl="$GAS_LIMIT" '$1 == "E" { $4 = gl } $1 == "G" { $4 = gl } { print }'
+    cat "$D"/k* | awk '{ print "F", $3 }'
+    paste -d '\n' $(seq 0 $((NG - 1)) | sed "s|^|$D/x|") | grep '^X '
+  } > "$IN.tmp"
+  mv "$IN.tmp" "$IN"; rm -rf "$D"
+  echo "bench: signed $(grep -c '^X ' "$IN") transactions of $ACCOUNTS accounts in $(( $(date +%s) - t0 )) s" >&2
+fi
+TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
+$TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
+[ "${VERBOSE:-0}" = 1 ] && grep '^nb ' "$W/out"
+grep '^nb fail' "$W/out" >&2 || :
+grep '^RESULT' "$W/out"
+if [ "$CHECK" = 1 ]; then
+  $TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
+  # genesis lines, the funding slots, then B/R per block
+  { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain"
+  N=$(awk '$1 == "B" { n = $2; h = $3 } END { print n }' "$W/chain"); H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$W/chain")
+  NK=1111111111111111111111111111111111111111111111111111111111111111
+  PORT=$((20000 + $$ % 20000))
+  "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
+  ok=0; grep -q "^node: caught up to $N $H\$" "$W/check" && ok=1
+  [ $ok = 1 ] || grep '^node:' "$W/check" | tail -3 >&2
+  echo "RESULT check all_ok=$ok blocks=$N"
+fi

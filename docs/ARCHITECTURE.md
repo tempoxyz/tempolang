@@ -50,7 +50,7 @@ document until it has them.
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
 | Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,879 of 243,302 (6.5%, from 5,438, 2.3%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | [ea41f7d](https://github.com/tempoxyz/tempolang/commit/ea41f7d) | CI on that commit: core job, `scripts/meter.sh --check` |
 | The DKG checked by default (consensus/dkg.tl, outcome.tl) | consensus 5,163 of 5,412 lines (95.4%, from 3,710, 72.7%), no `@legacy;` file left in src-tl/consensus; src-tl 19,826 of 245,977 (8.1%, from 18,373, 7.5%) | [#365](https://github.com/tempoxyz/tempolang/pull/365) | [d19b94b](https://github.com/tempoxyz/tempolang/commit/d19b94b) | CI on that commit: core job, `scripts/meter.sh --check`; tests dkg_outcome, epoch_dkg, cons_fuzz, sx_validator |
-| Networking checked by default (net/ bstore, sxres, args, p2p, stream, resolver, sock, conn, forkid, p2p_fetch) | net 5,109 of 8,585 function lines (59.5%, from 144, 2.0%), 319 `@trusted`; src-tl 26,478 of 248,245 (10.7%, from 21,513, 8.7%) | [#375](https://github.com/tempoxyz/tempolang/pull/375) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check`; tests net_* (14), sync_bench |
+| Networking checked by default (net/ bstore, sxres, args, p2p, stream, resolver, sock, conn, forkid, p2p_fetch) | net 5,109 of 8,585 function lines (59.5%, from 144, 2.0%), 319 `@trusted`; src-tl 26,478 of 248,245 (10.7%, from 21,513, 8.7%) | [#375](https://github.com/tempoxyz/tempolang/pull/375) | [77d425ae](https://github.com/tempoxyz/tempolang/commit/77d425aebb764bf30113c1b90ebe75a8147f7826) | CI on that commit: core job, `scripts/meter.sh --check`; tests net_* (14), sync_bench |
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
 | forks.tl checks (fork-boundary state changes) | src-tl/exec 3,343 of 18,108 lines checked (18.5%, from 3,183, 17.6%), 736 `@trusted` (4.1%); forks.tl reaches the embedder's state calls through `@trusted` forwarders and stores bytes through span.tl's bounded accessors | [#355](https://github.com/tempoxyz/tempolang/pull/355) | [0a73d7bf69](https://github.com/tempoxyz/tempolang/commit/0a73d7bf69cbf4aebc16e4d4f5b262693336f1c9) | Hand: scripts/meter.sh; drivers 558/0; SPF build ok |
 | logs.tl, precompile.tl, pc_modexp.tl, tx.tl and trace.tl check | src-tl/exec 5,536 of 18,708 lines checked (29.6%, from 3,343, 18.5%), 848 `@trusted` (4.5%); log records, receipt RLP and the logs hash, the precompile dispatch, modexp and the transaction path (tx_run, tz_apply, EIP-7702 authorizations) and the tracer's frame, step, log and account tables go through span.tl's bounded accessors by offset (mappings below 2^47 in `@range` globals); rt_mmap and the crypto and precompile back ends (sha256, ripemd160, bn254, blake2f, ecrecover, KZG, BLS12-381, P256) and the evm.tl, tempo.tl and fee-hook calls tx.tl makes sit behind small `@trusted` forwarders | [#360](https://github.com/tempoxyz/tempolang/pull/360) | [716a361976](https://github.com/tempoxyz/tempolang/commit/716a361976a7cc782a66f87385fc3311946077a6) | Hand: scripts/meter.sh --check; blocktest, canary, tempotest and statetest builds; pctest pc_modexp_check 309/309, pc_check 597/597, pc_p256 132/132, pc_kzg 149/149; pctest before/after byte-identical on 1,590 random precompile inputs; blocktest smoke 76/0, mutants 1394/1394 (outputs byte-identical to main); tempotest 227/0, output identical to main; rpc_trace_edge (575 requests, 575/575 with Rust) and rpc_trace_call answers byte-identical to main; SPF 342/342; tests/node/check0 3 builds, 0 violations |
@@ -78,7 +78,11 @@ document until it has them.
 | Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
 | autototal over the node builds: @total on every node, store, lib, crypto, drivers and net function tlc check0 proves in all 45 build inputs (scripts/autototal.sh) | src-tl 17,303 of 243,508 function lines checked (7.1%, from 15,879, 6.5%); node 1,885 of 56,404 (3.3%, from 1,515, 2.7%); follower and validator ELFs byte-identical | [#366](https://github.com/tempoxyz/tempolang/pull/366) | (next docs change) | Hand: scripts/meter.sh --check; tests/node/check0/run.sh violations 0 |
 | Compiler checks: range facts, capacity guards and autototal over src-tl/tlc.files; x86.tl, u256.tl and tl0c/effects.tl fully checked (scripts/autototal.sh, scripts/meter.sh) | compiler trap sites proven 29.4% -> 71.8% (unproven 3,635 of 12,882); checked compiler functions 524 of 1,166 (523 @total, from 65); src-tl 27,584 of 250,740 function lines checked (11.0%, from 21,057, 8.5%); seed fixed point byte-identical | [#336](https://github.com/tempoxyz/tempolang/pull/336) | [302bf48f](https://github.com/tempoxyz/tempolang/commit/302bf48fdefb06e2720633ed544a41bd747f1852) | Hand: scripts/bootstrap.sh; scripts/meter.sh --check; scripts/autototal.sh src-tl/tlc.files |
+<<<<<<< HEAD
 | Node functions @total, third pass: per-site fixes in functions with one to three unproven sites (the arena and mmap first-use initializers call node/hex.tl two @trusted allocation helpers, stats counters use wadd, offset loops get fuel at their bound), then the infer0/@total fixpoint over the validator and follower builds | node 2,779 of 56,858 function lines checked (4.9%, from 2,366, 4.2%), 41 more @total functions, 74 @trusted (from 72) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
+=======
+| Offline block builder (scripts/node-build/bench.sh: pre-signed TIP-20 transfers, 20,000 every 500 ms block, every state root checked by a follower import) | 4 cores (3 recovery workers) 14,200 -> 23,954 tx/s; 2 cores 12,980 -> 21,726; 1 core 8,085 -> 10,434 (shared Hand, nice 15, 6 blocks, medians of 3 interleaved rounds against main) | [#388](https://github.com/tempoxyz/tempolang/pull/388) | (next docs change) | Hand: scripts/node-build/bench.sh with TASKSET 0 / 0-1 / 0-3 and RCW 0 / 1 / 3, main and the branch interleaved |
+>>>>>>> origin/main
 
 Unreferenced (no number here, or no run on record):
 
@@ -1036,13 +1040,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_read_status` | call into net/devp2p.tl: reads the received Status |
 | `src-tl/net/p2p_fetch.tl` | `pf_session` | call into net/rlpx.tl: a session from our keys (512 bytes at keys) to the peer's 64-byte key at rpub |
 | `src-tl/net/p2p_fetch.tl` | `pf_snappy_on` | raw store of the rlpx session's snappy flag |
-| `src-tl/net/p2p_fetch.tl` | `pf_connect` | call into net/sock.tl: a TCP connection, its fd or U64_ALL |
-| `src-tl/net/p2p_fetch.tl` | `pf_random` | call into net/sock.tl: n random bytes at b |
-| `src-tl/net/p2p_fetch.tl` | `pf_sleep` | call into net/sock.tl: sleeps ms |
-| `src-tl/net/p2p_fetch.tl` | `pf_fork_time` | call into net/forkid.tl: a fork at time v |
-| `src-tl/net/p2p_fetch.tl` | `pf_fork_block` | call into net/forkid.tl: a fork at block v |
-| `src-tl/net/p2p_fetch.tl` | `pf_fork_hash` | call into net/forkid.tl: our fork hash at time secs (fi_next its next fork) |
-| `src-tl/net/p2p_fetch.tl` | `pf_fork_check` | call into net/forkid.tl: checks the peer's fork id |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_u64` | call into rlp.tl's writer: v at out, its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_bytes` | call into rlp.tl's writer: the string of n bytes at src at out, its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_hdr` | call into rlp.tl's writer: a header for len bytes at out, its length |
@@ -3271,6 +3268,44 @@ map; scripts/prof.sh attach <pid> <perf.data> <s> samples a running one).
 The BLS and secp256k1 kernels use rbp as a register, so their samples carry
 no callers (keccak's and sha256's do); tests/crypto/x86/run.sh
 checks that a built function's map line covers its address.
+
+### Offline block builder bench
+
+scripts/node-build/bench.sh measures the tl validator's block building
+alone, with no consensus and no network: drivers/node_build.tl runs the
+full-state validator's mempool, selection, execution, roots and seal
+(node/mempool.tl, node/propose.tl over node/voter.tl) on pre-signed TIP-20
+transfers. drivers/node_keys.tl makes the accounts (alloc accounts at
+nonce 1 holding pathUSD and AlphaUSD, so no transfer pays for a new
+account), drivers/node_load.tl signs EIP-1559 pathUSD transfers between
+them as the blast loader does (#367), FEED of them arrive before each
+block (default 20,000 every 500 ms block, 40,000 tx/s) and RCW sender
+recovery workers (propose.tl rcw_start) recover the next block's senders
+while this one is built. Each block is node_propose on the tip and
+node_finalized; the RESULT line gives tx/s overall and per stage: admit
+(mp_add), select (classification, lane nonces, merge), exec, root (the
+state root at the block's end), seal and fin (commit). CHECK=1 has the
+full-state validator import the built chain from genesis as a follower,
+every state root checked (tests/node/build_bench runs it in CI at 1,800
+transactions).
+
+On the shared Hand (5 cores, load 15 to 38, nice 15, 6 blocks, 3
+interleaved rounds, medians): 1 core 8,085 tx/s on main against 10,434
+(+29%); 2 cores with 1 recovery worker 12,980 against 21,726 (+67%); 4
+cores with 3 workers 14,200 against 23,954 (+69%). Three costs went:
+the block encoder (pr_str, pr_close, a legacy tx's bytes) copied every
+byte through a call, three times a build and once a classification
+(seal 477k to 588k tx/s, the classification's share of select with it);
+the recovery workers' ring held 16,384 jobs, so a block's arrivals at
+40,000 tx/s overwrote results before the selection took them and the
+validator recovered half of them itself (rcw_hit 50,234 of 98,304 on
+main, every one now: select 29k to 124k tx/s with 3 workers); and
+PR_MAXTX capped a block at 16,384 transactions (now 32,768, so PR_CAP's
+4 MB, about 22,000 transfers, is the cap). What is left is execution:
+about 25 us a transfer on the validator's thread (exec 40k tx/s), with
+TL_PAR=2 or 3 no faster (33k to 36k), then the state root, computed
+twice a block (the parent's check when the build begins on the
+committed overlay, and the block's own).
 
 ### In-block parallel execution
 
