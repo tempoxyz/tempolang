@@ -92,6 +92,18 @@ var tp_spend: [u8; 524288];  // SX_MAXS
     return arena_alloc(n);
 }
 
+const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
+
+@trusted("tp_env is 0 or the TPE_SIZE-byte block tp_init allocated (its only assignment); halts on 0") @span(return, TPE_SIZE) fn tp_envg() -> u64 {
+    if tp_env == 0 { rt_fatal(93); return 0; }
+    return tp_env;
+}
+
+@trusted("ev_env is 0 or the TP_ENVB-byte block evm.tl's init (ex_alloc(32 * ENV_N)) allocated (its only assignment); halts on 0") @span(return, TP_ENVB) fn tp_evenv() -> u64 {
+    if ev_env == 0 { rt_fatal(93); return 0; }
+    return ev_env;
+}
+
 fn tp_init() -> u64 {
     if tp_inited == 1 {
         return 0;
@@ -349,7 +361,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
 fn tp_op_millis() -> u64 {
     let d = tp_tw(0);
     let m = tp_tw(1);
-    let ovf = tz_mul64(d, ev_env + 32 * ENV_TIMESTAMP, 1000);
+    let ovf = tz_mul64(d, tp_evenv() + 32 * ENV_TIMESTAMP, 1000);
     w_set64(m, tp_millis);
     if ovf == 0 {
         ovf = tz_addc(d, d, m);
@@ -713,7 +725,7 @@ fn tp_env_rec() -> u64 {
     if tp_env_ext != 0 {
         return tp_env_ext;
     }
-    let e = tp_env;                  // TPE_SIZE bytes: TPE_WORDS words
+    let e = tp_envg();                // TPE_SIZE bytes: TPE_WORDS words
     span_st64(e, TPE_WORDS, TPE_NUMBER / 8, w_low64(ev_env + 32 * ENV_NUMBER));
     span_st64(e, TPE_WORDS, TPE_TIMESTAMP / 8, w_low64(ev_env + 32 * ENV_TIMESTAMP));
     span_st64(e, TPE_WORDS, TPE_MILLIS / 8, tp_millis);
@@ -1116,6 +1128,14 @@ var px_ser: u64;          // this tx's serial for px_ef
 @range(140737488355328) var px_ut: u64;   // capped delta-window slots (px_urow), then scratch
 @capacity(PX_UMAX, drop) var px_nu: u64;   // full: no gains replayed in the tx (px_famt)
 
+const TP_SXSB = 4194304;    // 8 * SX_MAXS
+const TP_SXAB = 524288;     // 8 * SX_MAXA
+
+@trusted("px_ef is 0 or the TP_SXSB-byte block px_begin allocated (its only assignment); halts on 0") @span(return, TP_SXSB) fn px_efg() -> u64 {
+    if px_ef == 0 { rt_fatal(93); return 0; }
+    return px_ef;
+}
+
 fn px_room(n: u64) -> u64 {
     if tp_add(px_pos, n) > px_cap {
         px_bad = 1;
@@ -1210,7 +1230,7 @@ fn px_end() -> u64 {
             if se >= SX_MAXS {
                 rt_fatal(99); return 0;
             }
-            let f = span_ld64(px_ef, SX_MAXS, se);
+            let f = span_ld64(px_efg(), SX_MAXS, se);
             if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && w_ld(a + 64, 1) == IF_OK {
                 if px_np != 0 && px_prow(a + 16, a + 40) != 0 {
                     if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, a + 120) == 1 {
@@ -1251,7 +1271,7 @@ const PX_SCAN = 1048576;     // entries a record scan visits at most
 
 // storage entry e is touched (state.tl found or made it)
 @pre(e < SX_MAXS) fn px_touch(e: u64) -> u64 {
-    let v = span_ld64(px_ef, SX_MAXS, e);
+    let v = span_ld64(px_efg(), SX_MAXS, e);
     if (v >> 3) != px_ser {
         v = px_ser << 3;
     }
@@ -1263,7 +1283,7 @@ const PX_SCAN = 1048576;     // entries a record scan visits at most
             v = v | 4;
         }
     }
-    span_st64(px_ef, SX_MAXS, e, v);
+    span_st64(px_efg(), SX_MAXS, e, v);
     return 0;
 }
 
@@ -1389,6 +1409,13 @@ fn px_need(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 const PX_PROW = 120;      // a20(24) k32(32) lowest high(32) highest low(32)
 const PX_PMAX = 8;
 
+const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
+
+@trusted("px_pt is 0 or the PX_PTB-byte block px_begin allocated (its only assignment); halts on 0") @span(return, PX_PTB) fn px_ptg() -> u64 {
+    if px_pt == 0 { rt_fatal(93); return 0; }
+    return px_pt;
+}
+
 fn px_prow(a20: u64, k32: u64) -> u64 {
     let i = 0;
     while i < px_np fuel PX_PMAX {
@@ -1467,7 +1494,7 @@ fn px_pneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     if r == 0 || w_is_zero(r + 56) {
         return 0;
     }
-    let s = px_pt + PX_PROW * PX_PMAX;
+    let s = px_ptg() + PX_PROW * PX_PMAX;
     let one = s + 32;
     let b = s + 64;
     w_from_be(s, v32, 0, 16);
@@ -1753,6 +1780,20 @@ const PX_WSMAX = 98304;       // 3/4: then every key counts as written
 @capacity(PX_WSMAX, drop) var px_wsu: u64;
 var px_wson: u64;             // 1: the committer notes its node writes
 
+const PX_WSB = 1048576;     // 8 * PX_WSN
+const PX_WSLB = 786432;     // 8 * PX_WSMAX
+
+@trusted("px_ws is 0 or the PX_WSB-byte block px_wbegin allocated (its only assignment); halts on 0") @span(return, PX_WSB) fn px_wsg() -> u64 {
+    if px_ws == 0 { rt_fatal(93); return 0; }
+    return px_ws;
+}
+
+@trusted("px_wsl is 0 or the PX_WSLB-byte block px_wbegin allocated (its only assignment); halts on 0") @span(return, PX_WSLB) fn px_wslg() -> u64 {
+    if px_wsl == 0 { rt_fatal(93); return 0; }
+    return px_wsl;
+}
+
+
 @pre(a20 < TP_ADDR_MAX) fn px_wh(a20: u64, k32: u64, tag: u64) -> u64 {
     // a20's 20 bytes as three 8-byte loads (bytes 0..8, 8..16, 12..20)
     let h = w_ld(a20, 0) ^ wmul(w_ld(a20, 1), SX_K3) ^ wmul(w_ld(a20 + 12, 0) ^ tag, SX_K2);
@@ -1770,20 +1811,21 @@ fn px_wput(h: u64) -> u64 {
     if px_wsu >= PX_WSMAX {
         return 0;
     }
+    let ws = px_wsg();
     let i = h & (PX_WSN - 1);
     let n = 0;
-    while span_ld64(px_ws, PX_WSN, i) != 0 && n < PX_WSN fuel PX_WSN {
-        if span_ld64(px_ws, PX_WSN, i) == h {
+    while span_ld64(ws, PX_WSN, i) != 0 && n < PX_WSN fuel PX_WSN {
+        if span_ld64(ws, PX_WSN, i) == h {
             return 0;
         }
         i = (i + 1) & (PX_WSN - 1);
         n = n + 1;
     }
-    if n == PX_WSN && span_ld64(px_ws, PX_WSN, i) != 0 {
+    if n == PX_WSN && span_ld64(ws, PX_WSN, i) != 0 {
         rt_fatal(99); return 0;      // out of fuel, as the probe loop traps
     }
-    span_st64(px_ws, PX_WSN, i, h);
-    span_st64(px_wsl, PX_WSMAX, px_wsu, i);
+    span_st64(ws, PX_WSN, i, h);
+    span_st64(px_wslg(), PX_WSMAX, px_wsu, i);
     px_wsu = px_wsu + 1;
     return 0;
 }
@@ -1793,16 +1835,17 @@ fn px_whas(h: u64) -> u64 {
     if px_wsu >= PX_WSMAX {
         return 1;
     }
+    let ws = px_wsg();
     let i = h & (PX_WSN - 1);
     let n = 0;
-    while span_ld64(px_ws, PX_WSN, i) != 0 && n < PX_WSN fuel PX_WSN {
-        if span_ld64(px_ws, PX_WSN, i) == h {
+    while span_ld64(ws, PX_WSN, i) != 0 && n < PX_WSN fuel PX_WSN {
+        if span_ld64(ws, PX_WSN, i) == h {
             return 1;
         }
         i = (i + 1) & (PX_WSN - 1);
         n = n + 1;
     }
-    if n == PX_WSN && span_ld64(px_ws, PX_WSN, i) != 0 {
+    if n == PX_WSN && span_ld64(ws, PX_WSN, i) != 0 {
         rt_fatal(99); return 0;      // out of fuel, as the probe loop traps
     }
     return 0;
@@ -1815,17 +1858,17 @@ fn px_wbegin(on: u64) -> u64 {
         px_wsl = tp_alloc(8 * PX_WSMAX);
         let z = 0;
         while z < PX_WSN fuel PX_WSN {
-            span_st64(px_ws, PX_WSN, z, 0);
+            span_st64(px_wsg(), PX_WSN, z, 0);
             z = z + 1;
         }
     }
     let j = 0;
     while j < px_wsu fuel PX_WSMAX {
-        let x = span_ld64(px_wsl, PX_WSMAX, j);
+        let x = span_ld64(px_wslg(), PX_WSMAX, j);
         if x >= PX_WSN {
             rt_fatal(99); return 0;
         }
-        span_st64(px_ws, PX_WSN, x, 0);
+        span_st64(px_wsg(), PX_WSN, x, 0);
         j = j + 1;
     }
     px_wsu = 0;
@@ -2174,6 +2217,24 @@ var tp_wlser: u64;
 var tp_wb_unsorted: u64;
 var tp_eln: u64;
 
+const TP_WLB = 1048576;     // 8 * TP_WLN
+
+@trusted("tp_wl is 0 or the TP_WLB-byte block tp_wb_lists allocated (its only assignment); halts on 0") @span(return, TP_WLB) fn tp_wlg() -> u64 {
+    if tp_wl == 0 { rt_fatal(93); return 0; }
+    return tp_wl;
+}
+
+@trusted("tp_el is 0 or the TP_SXSB-byte block tp_wb_lists allocated (its only assignment); halts on 0") @span(return, TP_SXSB) fn tp_elg() -> u64 {
+    if tp_el == 0 { rt_fatal(93); return 0; }
+    return tp_el;
+}
+
+@trusted("tp_wlm is 0 or the TP_SXAB-byte block tp_wb_lists allocated (its only assignment); halts on 0") @span(return, TP_SXAB) fn tp_wlmg() -> u64 {
+    if tp_wlm == 0 { rt_fatal(93); return 0; }
+    return tp_wlm;
+}
+
+
 fn tp_wb_lists() -> u64 {
     if tp_wl == 0 {
         tp_wl = tp_alloc(8 * TP_WLN);
@@ -2190,7 +2251,7 @@ fn tp_wb_lists() -> u64 {
         if n >= TP_WLN {
             rt_fatal(99); return 0;
         }
-        span_st64(tp_wl, TP_WLN, n, sx_al(sx_dla, q));
+        span_st64(tp_wlg(), TP_WLN, n, sx_al(sx_dla, q));
         n = n + 1;
         q = q + 1;
     }
@@ -2199,20 +2260,20 @@ fn tp_wb_lists() -> u64 {
         if n >= TP_WLN {
             rt_fatal(99); return 0;
         }
-        span_st64(tp_wl, TP_WLN, n, sx_al(sx_nl, q));
+        span_st64(tp_wlg(), TP_WLN, n, sx_al(sx_nl, q));
         n = n + 1;
         q = q + 1;
     }
-    sx_sort(tp_wl, n);
+    sx_sort(tp_wlg(), n);
     let m = 0;
     q = 0;
     while q < n fuel 131072 {
         if m >= TP_WLN {
             rt_fatal(99); return 0;
         }
-        let x = span_ld64(tp_wl, TP_WLN, q);
-        if m == 0 || span_ld64(tp_wl, TP_WLN, m - 1) != x {
-            span_st64(tp_wl, TP_WLN, m, x);
+        let x = span_ld64(tp_wlg(), TP_WLN, q);
+        if m == 0 || span_ld64(tp_wlg(), TP_WLN, m - 1) != x {
+            span_st64(tp_wlg(), TP_WLN, m, x);
             m = m + 1;
         }
         q = q + 1;
@@ -2220,10 +2281,10 @@ fn tp_wb_lists() -> u64 {
     tp_wln = m;
     q = 0;
     while q < sx_dlen fuel SX_MAXS {
-        span_st64(tp_el, SX_MAXS, q, sx_el(sx_dle, q));
+        span_st64(tp_elg(), SX_MAXS, q, sx_el(sx_dle, q));
         q = q + 1;
     }
-    sx_sort(tp_el, sx_dlen);
+    sx_sort(tp_elg(), sx_dlen);
     tp_eln = sx_dlen;
     return sx_dlen;
 }
@@ -2239,9 +2300,9 @@ fn tp_wb_lists_marked() -> u64 {
         if i >= SX_MAXA || n >= TP_WLN {
             rt_fatal(99); return 0;
         }
-        if span_ld64(tp_wlm, SX_MAXA, i) != tp_wlser {
-            span_st64(tp_wlm, SX_MAXA, i, tp_wlser);
-            span_st64(tp_wl, TP_WLN, n, i);
+        if span_ld64(tp_wlmg(), SX_MAXA, i) != tp_wlser {
+            span_st64(tp_wlmg(), SX_MAXA, i, tp_wlser);
+            span_st64(tp_wlg(), TP_WLN, n, i);
             n = n + 1;
         }
         q = q + 1;
@@ -2252,9 +2313,9 @@ fn tp_wb_lists_marked() -> u64 {
         if i >= SX_MAXA || n >= TP_WLN {
             rt_fatal(99); return 0;
         }
-        if span_ld64(tp_wlm, SX_MAXA, i) != tp_wlser {
-            span_st64(tp_wlm, SX_MAXA, i, tp_wlser);
-            span_st64(tp_wl, TP_WLN, n, i);
+        if span_ld64(tp_wlmg(), SX_MAXA, i) != tp_wlser {
+            span_st64(tp_wlmg(), SX_MAXA, i, tp_wlser);
+            span_st64(tp_wlg(), TP_WLN, n, i);
             n = n + 1;
         }
         q = q + 1;
@@ -2262,7 +2323,7 @@ fn tp_wb_lists_marked() -> u64 {
     tp_wln = n;
     q = 0;
     while q < sx_dlen fuel SX_MAXS {
-        span_st64(tp_el, SX_MAXS, q, sx_el(sx_dle, q));
+        span_st64(tp_elg(), SX_MAXS, q, sx_el(sx_dle, q));
         q = q + 1;
     }
     tp_eln = sx_dlen;
@@ -2278,8 +2339,8 @@ fn tp_wb_sort() -> u64 {
         if tp_wln > TP_WLN || tp_eln > SX_MAXS {
             rt_fatal(99); return 0;
         }
-        sx_sort(tp_wl, tp_wln);
-        sx_sort(tp_el, tp_eln);
+        sx_sort(tp_wlg(), tp_wln);
+        sx_sort(tp_elg(), tp_eln);
     }
     return 0;
 }
@@ -2317,7 +2378,7 @@ fn tp_write_back() -> u64 {
     if lists == 1 {
         nsto = ne;
     }
-    if tp_wb_run(lists, na, tp_wl, nsto, tp_el, 0, 1) == IF_UNAVAILABLE {
+    if tp_wb_run(lists, na, tp_wlg(), nsto, tp_elg(), 0, 1) == IF_UNAVAILABLE {
         return IF_UNAVAILABLE;
     }
     tp_cache_bound();
@@ -2328,7 +2389,7 @@ fn tp_write_back() -> u64 {
 @pre(n <= SX_MAXA) fn tp_wb_gone(n: u64) -> u64 {
     let q = 0;
     while q < n fuel 65536 {
-        let i = span_ld64(tp_wl, TP_WLN, q);
+        let i = span_ld64(tp_wlg(), TP_WLN, q);
         if i >= SX_MAXA {
             rt_fatal(99); return 0;
         }
@@ -2501,6 +2562,34 @@ var tp_bser: u64;        // the lists' serial: marks equal to it are listed
 var tp_bat_cn: u64;      // canary: 1 armed, 2 spent
 var tp_n_flush: u64;     // flushes (a count)
 
+const TP_BEOB = 16777216;   // 32 * SX_MAXS
+
+@trusted("tp_ba is 0 or the TP_SXAB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_SXAB) fn tp_bag() -> u64 {
+    if tp_ba == 0 { rt_fatal(93); return 0; }
+    return tp_ba;
+}
+
+@trusted("tp_bam is 0 or the TP_SXAB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_SXAB) fn tp_bamg() -> u64 {
+    if tp_bam == 0 { rt_fatal(93); return 0; }
+    return tp_bam;
+}
+
+@trusted("tp_be is 0 or the TP_SXSB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_SXSB) fn tp_beg() -> u64 {
+    if tp_be == 0 { rt_fatal(93); return 0; }
+    return tp_be;
+}
+
+@trusted("tp_bem is 0 or the TP_SXSB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_SXSB) fn tp_bemg() -> u64 {
+    if tp_bem == 0 { rt_fatal(93); return 0; }
+    return tp_bem;
+}
+
+@trusted("tp_beo is 0 or the TP_BEOB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_BEOB) fn tp_beog() -> u64 {
+    if tp_beo == 0 { rt_fatal(93); return 0; }
+    return tp_beo;
+}
+
+
 @bound(64) fn tp_bat_begin(on: u64) -> u64 {
     tp_bat_reset();
     tp_bat = 0;
@@ -2539,32 +2628,32 @@ fn tp_bat_end() -> u64 {
 @pre(na <= SX_MAXA && ne <= SX_MAXS) fn tp_bat_add(na: u64, ne: u64) -> u64 {
     let q = 0;
     while q < na fuel 65536 {
-        let i = span_ld64(tp_wl, TP_WLN, q);
+        let i = span_ld64(tp_wlg(), TP_WLN, q);
         if i >= SX_MAXA {
             rt_fatal(99); return 0;
         }
-        if span_ld64(tp_bam, SX_MAXA, i) != tp_bser {
+        if span_ld64(tp_bamg(), SX_MAXA, i) != tp_bser {
             if tp_ban == SX_MAXA {
                 rt_fatal(99); return 0;      // never: each account is listed once per serial
             }
-            span_st64(tp_bam, SX_MAXA, i, tp_bser);
-            span_st64(tp_ba, SX_MAXA, tp_ban, i);
+            span_st64(tp_bamg(), SX_MAXA, i, tp_bser);
+            span_st64(tp_bag(), SX_MAXA, tp_ban, i);
             tp_ban = tp_ban + 1;
         }
         q = q + 1;
     }
     q = 0;
     while q < ne fuel 524288 {
-        let e = span_ld64(tp_el, SX_MAXS, q);
+        let e = span_ld64(tp_elg(), SX_MAXS, q);
         if e >= SX_MAXS {
             rt_fatal(99); return 0;
         }
-        if span_ld64(tp_bem, SX_MAXS, e) != tp_bser {
+        if span_ld64(tp_bemg(), SX_MAXS, e) != tp_bser {
             if tp_ben == SX_MAXS {
                 rt_fatal(99); return 0;      // never: each entry is listed once per serial
             }
-            span_st64(tp_bem, SX_MAXS, e, tp_bser);
-            span_st64(tp_be, SX_MAXS, tp_ben, e);
+            span_st64(tp_bemg(), SX_MAXS, e, tp_bser);
+            span_st64(tp_beg(), SX_MAXS, tp_ben, e);
             tp_ben = tp_ben + 1;
             w_copy(tp_beo + 32 * e, sx_ent(e) + 72);
         }
@@ -2577,8 +2666,8 @@ fn tp_bat_flush() -> u64 {
     if tp_bat == 0 || (tp_ban == 0 && tp_ben == 0) {
         return IF_OK;
     }
-    sx_sort(tp_ba, tp_ban);
-    sx_sort(tp_be, tp_ben);
+    sx_sort(tp_bag(), tp_ban);
+    sx_sort(tp_beg(), tp_ben);
     if tp_bat_cn == 1 {
         let q = 0;
         let nb = tp_ben;
@@ -2587,7 +2676,7 @@ fn tp_bat_flush() -> u64 {
         }
         let found = 0;
         while q < nb && found == 0 fuel 524288 {
-            let e = span_ld64(tp_be, SX_MAXS, q);
+            let e = span_ld64(tp_beg(), SX_MAXS, q);
             if e >= SX_MAXS {
                 rt_fatal(99); return 0;
             }
@@ -2600,7 +2689,7 @@ fn tp_bat_flush() -> u64 {
         }
     }
     tp_n_flush = wadd(tp_n_flush, 1);
-    let r = tp_wb_run(1, tp_ban, tp_ba, tp_ben, tp_be, tp_beo, 0);
+    let r = tp_wb_run(1, tp_ban, tp_bag(), tp_ben, tp_beg(), tp_beog(), 0);
     tp_bat_reset();
     return r;
 }
