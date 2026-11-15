@@ -25,25 +25,24 @@ const PCK = 2000;          // fe slots 2000.. are this file's
 var pck_ready: u64;
 @range(140737488355328) var pck_tmp: u64;          // arena, 64 bytes
 
-@slots(fe, d)
-fn pck_raw_bytes(d: u64, addr: u64, n: u64) -> u64 {
-    fp_zero_raw(d);
+// The 48 bytes of the [tau]G2 hex constant from hex digit o, into pck_tmp.
+@pre(o <= 96)
+fn pck_hex_tau(o: u64) -> u64 {
     let i = 0;
-    while i < n fuel 64 {
-        let c = load8(addr + i);
-        fp_push_hex(d, c >> 4);
-        fp_push_hex(d, c & 15);
+    while i < 48 fuel 48 {
+        span_st8(pck_tmp, 64, i, (hexval(pck_tau_hex[o + 2 * i]) * 16 + hexval(pck_tau_hex[o + 2 * i + 1])) & 255);
         i = i + 1;
     }
     return 0;
 }
 
-// 1 if the 32 big-endian bytes at addr are < r.
-fn pck_lt_r(addr: u64) -> u64 {
+// 1 if the 32 big-endian bytes at offset o of the 192-byte input p are < r.
+@pre(o <= 160)
+fn pck_lt_r(p: u64, o: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let r = hexval(pck_r_hex[2 * i]) * 16 + hexval(pck_r_hex[2 * i + 1]);
-        let c = load8(addr + i);
+        let c = span_ld8(p, 192, o + i);
         if c < r {
             return 1;
         }
@@ -60,30 +59,97 @@ fn pck_init() -> u64 {
         return 0;
     }
     pck_ready = 1;
+    pck_x_setup();
+    let i = 0;
+    while i < 48 fuel 48 {
+        span_st8(pck_tmp, 64, i, (hexval(pck_g1_hex[2 * i]) * 16 + hexval(pck_g1_hex[2 * i + 1])) & 255);
+        i = i + 1;
+    }
+    pck_x_g1gen();
+    pck_hex_tau(0);
+    pck_raw_bytes(PCK_RAW, pck_tmp, 48);
+    pck_hex_tau(96);
+    pck_raw_bytes(PCK_RAW + 1, pck_tmp, 48);
+    pck_x_tau();
+    return 0;
+}
+
+fn pc_kzg(buf: u64, off: u64, len: u64) -> u64 {
+    if len != 192 {
+        return 1;
+    }
+    let p = pc_inp(buf, off);
+    // versioned hash
+    pc_sha256(buf, wadd(off, 96), 48, pck_tmp);
+    if span_ld8(p, 192, 0) != 1 {
+        return 1;
+    }
+    let i = 0;
+    while i < 31 fuel 31 {
+        if span_ld8(p, 192, 1 + i) != span_ld8(pck_tmp, 64, 1 + i) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if pck_lt_r(p, 32) == 0 || pck_lt_r(p, 64) == 0 {
+        return 1;
+    }
+    let cs = pck_g1(PCK_C, wadd(p, 96));
+    if cs == 0 {
+        return 1;
+    }
+    let ps = pck_g1(PCK_PI, wadd(p, 144));
+    if ps == 0 {
+        return 1;
+    }
+    if pck_x_check(p, cs, ps) == 0 {
+        return 1;
+    }
+    i = 0;
+    while i < 32 fuel 32 {
+        span_st8(pc_out, PC_OUT_CAP, i, 0);
+        span_st8(pc_out, PC_OUT_CAP, 32 + i, (hexval(pck_r_hex[2 * i]) * 16 + hexval(pck_r_hex[2 * i + 1])) & 255);
+        i = i + 1;
+    }
+    span_st8(pc_out, PC_OUT_CAP, 30, 16);
+    pc_out_len = 64;
+    return 0;
+}
+
+// ---- the BLS12-381 arithmetic in src-tl/crypto (not checked yet) ----
+
+@trusted("crypto's fp_zero_raw and fp_push_hex over the n <= 64 bytes at addr (pck_tmp or inside the 192-byte input)")
+@slots(fe, d)
+fn pck_raw_bytes(d: u64, addr: u64, n: u64) -> u64 {
+    fp_zero_raw(d);
+    let i = 0;
+    while i < n fuel 64 {
+        let c = load8(addr + i);
+        fp_push_hex(d, c >> 4);
+        fp_push_hex(d, c & 15);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@trusted("crypto's bls_init, curve_init and pairing_init, and the arena allocation of pck_tmp (64 bytes), once") fn pck_x_setup() -> u64 {
     bls_init();
     curve_init();
     pairing_init();
     pck_tmp = arena_alloc(64);
-    let i = 0;
-    while i < 48 fuel 48 {
-        store8(pck_tmp + i, hexval(pck_g1_hex[2 * i]) * 16 + hexval(pck_g1_hex[2 * i + 1]));
-        i = i + 1;
-    }
+    return 0;
+}
+
+// The G1 generator from its 48 compressed bytes in pck_tmp.
+@trusted("crypto's g1_decompress and ct_g1_from_affine, not checked yet: fe slots of this file") fn pck_x_g1gen() -> u64 {
     pck_raw_bytes(PCK_RAW, pck_tmp, 48);
     g1_decompress(PCK_AF, PCK_RAW);
     ct_g1_from_affine(PCK_G1, PCK_AF);
-    i = 0;
-    while i < 48 fuel 48 {
-        store8(pck_tmp + i, hexval(pck_tau_hex[2 * i]) * 16 + hexval(pck_tau_hex[2 * i + 1]));
-        i = i + 1;
-    }
-    pck_raw_bytes(PCK_RAW, pck_tmp, 48);
-    i = 0;
-    while i < 48 fuel 48 {
-        store8(pck_tmp + i, hexval(pck_tau_hex[96 + 2 * i]) * 16 + hexval(pck_tau_hex[96 + 2 * i + 1]));
-        i = i + 1;
-    }
-    pck_raw_bytes(PCK_RAW + 1, pck_tmp, 48);
+    return 0;
+}
+
+// [tau]G2 from its raw coordinates at PCK_RAW, and the G2 generator.
+@trusted("crypto's g2_decompress and ct_g2_from_affine, not checked yet: fe slots of this file") fn pck_x_tau() -> u64 {
     g2_decompress(PCK_AF, PCK_RAW);
     ct_g2_from_affine(PCK_TAU, PCK_AF);
     ct_g2_from_affine(PCK_G2, S_G2GEN);
@@ -92,6 +158,7 @@ fn pck_init() -> u64 {
 
 // Decode the compressed G1 point at addr into affine d; 0 if invalid or
 // outside G1, 1 for a point, 2 for infinity.
+@trusted("crypto's g1_decompress and g1_in_subgroup on the 48 bytes at addr (inside the 192-byte input)")
 @slots(fe, d)
 fn pck_g1(d: u64, addr: u64) -> u64 {
     pck_raw_bytes(PCK_RAW, addr, 48);
@@ -106,34 +173,10 @@ fn pck_g1(d: u64, addr: u64) -> u64 {
     return 1;
 }
 
-fn pc_kzg(buf: u64, off: u64, len: u64) -> u64 {
-    if len != 192 {
-        return 1;
-    }
-    let p = buf + off;
-    // versioned hash
-    pc_sha256(buf, off + 96, 48, pck_tmp);
-    if load8(p) != 1 {
-        return 1;
-    }
-    let i = 1;
-    while i < 32 fuel 31 {
-        if load8(p + i) != load8(pck_tmp + i) {
-            return 1;
-        }
-        i = i + 1;
-    }
-    if pck_lt_r(p + 32) == 0 || pck_lt_r(p + 64) == 0 {
-        return 1;
-    }
-    let cs = pck_g1(PCK_C, p + 96);
-    if cs == 0 {
-        return 1;
-    }
-    let ps = pck_g1(PCK_PI, p + 144);
-    if ps == 0 {
-        return 1;
-    }
+// e(C - y G1, G2) * e(-proof, [tau]G2 - z G2) == 1 for the 192-byte input
+// at p (z at 32, y at 64), C at PCK_C (cs: 1 a point, 2 infinity) and the
+// proof at PCK_PI (ps likewise): 1 if it holds.
+@trusted("crypto's G1, G2 and pairing arithmetic, not checked yet: fe slots of this file and 32-byte scalars inside the 192-byte input at p") fn pck_x_check(p: u64, cs: u64, ps: u64) -> u64 {
     // A = C - y G1
     pck_raw_bytes(PCK_RAW + 2, p + 64, 32);
     ct_g1_mul(PCK_T, PCK_G1, PCK_RAW + 2);
@@ -165,17 +208,7 @@ fn pc_kzg(buf: u64, off: u64, len: u64) -> u64 {
         n = n + 1;
     }
     if n > 0 && pairing_check_multi(n) == 0 {
-        return 1;
+        return 0;
     }
-    i = 0;
-    while i < 32 fuel 32 {
-        store8(pc_out + i, 0);
-        store8(pc_out + 32 + i, hexval(pck_r_hex[2 * i]) * 16 + hexval(pck_r_hex[2 * i + 1]));
-        i = i + 1;
-    }
-    store8(pc_out + 30, 16);
-    pc_out_len = 64;
-    return 0;
+    return 1;
 }
-
-@legacy;

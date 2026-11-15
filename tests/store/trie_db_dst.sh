@@ -21,7 +21,7 @@ S=src-tl/store
     $S/tdb_kv.tl $S/trie_db.tl $S/drivers/trie_db_dst.tl -o "$T/trie_db_dst" >/dev/null || { echo "trie_db build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0
-"$TLC" build0 src-tl/rt.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/genesis_vec" >/dev/null || { echo "trie_db build genesis_vec FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/genesis_vec" >/dev/null || { echo "trie_db build genesis_vec FAILED"; exit 1; }
 while read -r name root; do
     [ "$root" = unknown ] && continue
     run "$T/genesis_vec" "$root" < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "trie_db genesis $name: convert FAILED"; fail=1; continue; }

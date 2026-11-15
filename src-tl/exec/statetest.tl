@@ -99,7 +99,7 @@ fn st_names_init() -> u64 {
                 span_st8(b, n, k, st_pool[q]);
                 k = k + 1;
             }
-            st_j_name_add(b, n);
+            j_name_add(b, n);
             s = i + 1;
         }
         i = i + 1;
@@ -242,7 +242,7 @@ fn st_head(kind: u64) -> u64 {
     }
     put(' ');
     if st_bt != 0 {
-        st_j_put_str(st_bt);
+        j_put_str(st_bt);
         put(' ');
         st_put_name();
         return 0;
@@ -311,7 +311,7 @@ fn st_load_pre(pre: u64) -> u64 {
         let acct = j_val(pre, k);
         let i = acct_get(st_word(j_key(pre, k)));
         if i >= SX_MAXA { rt_fatal(99); return 0; }
-        acct_set_nonce(i, st_j_hex_u64(j_get(acct, K_NONCE)));
+        acct_set_nonce(i, j_hex_u64(j_get(acct, K_NONCE)));
         j_hex_word(j_get(acct, K_BALANCE), acct_balance(i));
         let code = j_get(acct, K_CODE);
         let cl = j_hex_len(code);
@@ -467,7 +467,7 @@ fn st_compare(state: u64) -> u64 {
             st_end();
             return 1;
         }
-        let wn = st_j_hex_u64(j_get(acct, K_NONCE));
+        let wn = j_hex_u64(j_get(acct, K_NONCE));
         if acct_nonce(i) != wn {
             st_fail_at(a, SM_NONCE);
             return st_got_want_num(acct_nonce(i), wn);
@@ -593,7 +593,7 @@ fn st_compare(state: u64) -> u64 {
 fn st_check_hashes(entry: u64) -> u64 {
     let h = j_get(entry, K_HASH);
     if h != 0 {
-        st_er_root(st_hbuf);
+        er_root(st_hbuf);
         w_from_be(st_t1, st_hbuf, 0, 32);
         j_hex_word(h, st_t2);
         if !w_eq(st_t1, st_t2) {
@@ -618,9 +618,9 @@ fn st_check_hashes(entry: u64) -> u64 {
 
 fn st_case(test: u64, entry: u64) -> u64 {
     let ix = j_get(entry, K_INDEXES);
-    st_d = st_j_num(j_get(ix, K_DATA));
-    st_g = st_j_num(j_get(ix, K_GAS));
-    st_v = st_j_num(j_get(ix, K_VALUE));
+    st_d = j_num(j_get(ix, K_DATA));
+    st_g = j_num(j_get(ix, K_GAS));
+    st_v = j_num(j_get(ix, K_VALUE));
     sx_reset();
     tx_reset();
     st_load_pre(j_get(test, K_PRE));
@@ -662,7 +662,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
     if expect != 0 && r == 0 {
         st_fail_at(0, SM_APPLIED);
         put(' ');
-        st_j_put_str(expect);
+        j_put_str(expect);
         st_end();
         st_fail = wadd(st_fail, 1);
         return 0;
@@ -751,7 +751,9 @@ fn st_check_hex(root: u64) -> u64 {
 }
 
 fn st_main() -> u64 {
-    st_setup();
+    exec_init();
+    er_init();
+    j_init();
     st_names_init();
     st_t0 = w_new();
     st_t1 = w_new();
@@ -795,7 +797,8 @@ fn st_main() -> u64 {
         count = cl == j_klen[K_JCOUNT] && st_bytes_eq(st_t0, j_kaddr[K_JCOUNT], cl);
     }
     st_t0 = w_new();
-    let root = st_read_parse();
+    j_read_stdin();
+    let root = j_parse();
     let nt = j_len(root);
     if nt > ST_CASES { rt_fatal(99); return 0; }
     let t = 0;
@@ -883,38 +886,8 @@ fn st_b(p: u64, n: u64, i: u64) -> u64 {
     return argv(i, st_arg, 0, 64);
 }
 
-@trusted("json.tl: a string node's bytes start at j_in + j_start(n), inside the input") fn st_jstr(n: u64) -> u64 {
+// json.tl: a string node's bytes start at j_in + j_start(n), inside the input.
+fn st_jstr(n: u64) -> u64 {
     return j_in + j_start(n);
 }
 
-@trusted("json.tl's j_name_add, not checked yet: registers a key name") fn st_j_name_add(b: u64, n: u64) -> u64 {
-    return j_name_add(b, n);
-}
-
-@trusted("json.tl's j_put_str, not checked yet: prints a string node") fn st_j_put_str(s: u64) -> u64 {
-    return j_put_str(s);
-}
-
-@trusted("json.tl's j_hex_u64, not checked yet: a hex string node as u64") fn st_j_hex_u64(n: u64) -> u64 {
-    return j_hex_u64(n);
-}
-
-@trusted("json.tl's j_num, not checked yet: a number node's value") fn st_j_num(n: u64) -> u64 {
-    return j_num(n);
-}
-
-@trusted("root.tl's er_root, not checked yet: the state root into the 32-byte buffer") fn st_er_root(out: u64) -> u64 {
-    return er_root(out);
-}
-
-@trusted("init.tl, root.tl and json.tl's init, not checked yet: allocate their tables once") fn st_setup() -> u64 {
-    exec_init();
-    er_init();
-    j_init();
-    return 0;
-}
-
-@trusted("json.tl's j_read_stdin and j_parse, not checked yet: the parsed root node") fn st_read_parse() -> u64 {
-    j_read_stdin();
-    return j_parse();
-}

@@ -56,6 +56,7 @@ document until it has them.
 | logs.tl, precompile.tl, pc_modexp.tl, tx.tl and trace.tl check | src-tl/exec 5,536 of 18,708 lines checked (29.6%, from 3,343, 18.5%), 848 `@trusted` (4.5%); log records, receipt RLP and the logs hash, the precompile dispatch, modexp and the transaction path (tx_run, tz_apply, EIP-7702 authorizations) and the tracer's frame, step, log and account tables go through span.tl's bounded accessors by offset (mappings below 2^47 in `@range` globals); rt_mmap and the crypto and precompile back ends (sha256, ripemd160, bn254, blake2f, ecrecover, KZG, BLS12-381, P256) and the evm.tl, tempo.tl and fee-hook calls tx.tl makes sit behind small `@trusted` forwarders | [#360](https://github.com/tempoxyz/tempolang/pull/360) | [716a361976](https://github.com/tempoxyz/tempolang/commit/716a361976a7cc782a66f87385fc3311946077a6) | Hand: scripts/meter.sh --check; blocktest, canary, tempotest and statetest builds; pctest pc_modexp_check 309/309, pc_check 597/597, pc_p256 132/132, pc_kzg 149/149; pctest before/after byte-identical on 1,590 random precompile inputs; blocktest smoke 76/0, mutants 1394/1394 (outputs byte-identical to main); tempotest 227/0, output identical to main; rpc_trace_edge (575 requests, 575/575 with Rust) and rpc_trace_call answers byte-identical to main; SPF 342/342; tests/node/check0 3 builds, 0 violations |
 | Units on the catch-up store, fee collection, resolver certificates and fee amounts; units run from sf_passes | follower 771 sites (from 449), validator 835 (from 495); 11 bug shapes (tests/units reject_*) are compile errors | [#377](https://github.com/tempoxyz/tempolang/pull/377) | [dd9e0437d5](https://github.com/tempoxyz/tempolang/commit/dd9e0437d5) | CI on that commit: `tlc check0`'s units line, tests/units |
 | blocktest.tl, statetest.tl, dump.tl and tempo_iface_stub.tl check | src-tl/exec 9,026 of 19,757 lines checked (45.7%, from 5,535, 29.3%), 981 `@trusted` (5.0%); the block-test importer, the state-test runner, the state dump and the stub node state read their buffers through span.tls bounded accessors with guards on lengths, and reach rlp.tl, lib/json.tl, store/mpt.tl and root.tl through small `@trusted` forwarders | [#382](https://github.com/tempoxyz/tempolang/pull/382) | [6bc95cfc26](https://github.com/tempoxyz/tempolang/commit/6bc95cfc264921b89ea1d96ac265646c2d6ed08f) | Hand: scripts/meter.sh --check; check0 clean on the blocktest, statetest, tempotest, canary, diffvec, diffgen, statedump and diff builds; drivers exec_* 7/7; tests/evm/blocktest.sh smoke 76/76, mutants 1394/1394, per-file outputs byte-identical to main; tests/evm/run.sh Cancun 1219/1219; tempotest 227/0 |
+| json.tl, root.tl, init.tl, the pc_* precompile entries, aot_prof.tl and the tempotest and canary drivers check | src-tl/exec 10,810 of 20,062 lines checked (53.9%, from 9,026, 45.7%), 1,126 `@trusted` (5.6%); src-tl/lib 1,329 of 1,530 (86.9%, from 19.6%). lib/json.tl reads through span.tl accessors with iterative tree and skip walks; root.tl, init.tl, pc_bn, pc_bls, pc_p256, pc_jit, pc_kzg and aot_prof keep raw crypto, store, syscall and JIT calls behind grouped one-line `@trusted` forwarders; the json, root and init forwarders in statetest.tl, blocktest.tl and precompile.tl are gone | PR | pending | Hand: scripts/meter.sh --check; check0 clean on the statetest, blocktest, pctest, statedump, tempotest, canary and node follower builds; tests/evm/run.sh Cancun 1219/1219; tests/evm/blocktest.sh smoke 76/76, mutants 1394/1394; tests/store/json_test.sh 85/85, vec_test.sh 15/15; pc_check 597/597, pc_kzg 149/149, pc_bls 1397/1397, pc_p256 132/132; tempotest 227/0 and canary 296/0 byte-identical to main |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -837,17 +838,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
+| `src-tl/exec/aot_prof.tl` | `ap_now` | clock_gettime(2) into the 16-byte ap_ts, read as seconds and nanoseconds |
+| `src-tl/exec/aot_prof.tl` | `ap_env_read` | open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes |
+| `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
+| `src-tl/exec/aot_prof.tl` | `ap_hash` | crypto/keccak.tl's keccak256_mem, not checked yet: the analysed code's len bytes at code into kout |
 | `src-tl/exec/blocktest.tl` | `bz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
-| `src-tl/exec/blocktest.tl` | `bz_er_init` | root.tl's er_init, not checked yet: sets up the state root's tables once |
-| `src-tl/exec/blocktest.tl` | `bz_er_root` | root.tl's er_root, not checked yet: the state root into out32 |
 | `src-tl/exec/blocktest.tl` | `bz_ev_exec_frame` | evm.tl's ev_exec_frame, not checked yet: runs a call frame |
-| `src-tl/exec/blocktest.tl` | `bz_exec_init` | init.tl's exec_init, not checked yet: sets up the executor once |
-| `src-tl/exec/blocktest.tl` | `bz_j_hex_u64` | lib/json.tl's j_hex_u64, not checked yet: the hex string node n as a u64 |
-| `src-tl/exec/blocktest.tl` | `bz_j_init` | lib/json.tl's j_init, not checked yet: allocates the JSON reader's tables once |
-| `src-tl/exec/blocktest.tl` | `bz_j_name_add` | lib/json.tl's j_name_add, not checked yet: adds key name buf[0..n] |
-| `src-tl/exec/blocktest.tl` | `bz_j_parse` | lib/json.tl's j_parse, not checked yet: parses the input read |
-| `src-tl/exec/blocktest.tl` | `bz_j_put_str` | lib/json.tl's j_put_str, not checked yet: prints string node s |
-| `src-tl/exec/blocktest.tl` | `bz_j_read_stdin` | lib/json.tl's j_read_stdin, not checked yet: reads stdin into the JSON buffer |
 | `src-tl/exec/blocktest.tl` | `bz_mpt_mark` | store/mpt.tl's mpt_mark, not checked yet: the trie entry mark |
 | `src-tl/exec/blocktest.tl` | `bz_mpt_put` | store/mpt.tl's mpt_put, not checked yet: adds a trie entry |
 | `src-tl/exec/blocktest.tl` | `bz_mpt_root` | store/mpt.tl's mpt_root, not checked yet: the root of the entries since mark m into out |
@@ -867,6 +863,16 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bz_st_names_init` | statetest.tl's st_names_init, not checked yet: adds the fixture key names once |
 | `src-tl/exec/blocktest.tl` | `bz_st_put_name` | statetest.tl's st_put_name, not checked yet: prints the test's name |
 | `src-tl/exec/blocktest.tl` | `bz_arena_alloc` | arena_alloc halts when the arena is full |
+| `src-tl/exec/drivers/canary.tl` | `cz_init` | init.tl's exec_init and root.tl's er_init, not checked yet: set up the executor and the state root's tables once |
+| `src-tl/exec/drivers/canary.tl` | `cz_er_root` | root.tl's er_root, not checked yet: the state root into out32 |
+| `src-tl/exec/drivers/canary.tl` | `cz_exec_frame` | evm.tl's ev_exec_frame, not checked yet: runs a depth-0 call frame of code[0..n] at t with no data |
+| `src-tl/exec/drivers/tempotest.tl` | `tt_exec_init` | init.tl's exec_init, not checked yet: sets up the executor once |
+| `src-tl/exec/drivers/tempotest.tl` | `tt_tp_init` | tempo.tl's tp_init, not checked yet: sets up its tables once |
+| `src-tl/exec/drivers/tempotest.tl` | `tt_write_back` | tempo.tl's tp_write_back, not checked yet: writes the block's state changes back to the node state |
+| `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
+| `src-tl/exec/drivers/tempotest.tl` | `tt_pw_reset` | tempo.tl's tp_pw_reset, not checked yet: empties and arms the prewarm set |
+| `src-tl/exec/drivers/tempotest.tl` | `tt_zone_reads_gas` | tempo.tl's tp_zone_reads_gas, not checked yet: a zone tx's commitment read gas |
+| `src-tl/exec/drivers/tempotest.tl` | `tt_ev_create2_addr` | evm.tl's ev_create2_addr, not checked yet: the CREATE2 address of sender, salt and init[0..n] into word d |
 | `src-tl/exec/dump.tl` | `dp_fee_hook` | the fee build's hook: drivers/diff_fee.tl's dp_fee_before, not checked yet |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
 | `src-tl/exec/evm.tl` | `ev_a` | stack slot address of the k-th item from the top; callers check cf_sp > k |
@@ -878,9 +884,25 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_if_sstore` | node state interface: the embedder's state_sstore |
 | `src-tl/exec/forks.tl` | `fk_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
+| `src-tl/exec/init.tl` | `ei_crypto_init` | crypto's *_init, not checked yet: one-time table setup |
+| `src-tl/exec/init.tl` | `ei_evm_init` | evm.tl's ev_init and tempo.tl's tp_init, not checked yet: one-time allocation |
+| `src-tl/exec/init.tl` | `ei_jit_init` | pc_jit_init of pc_jit.tl or, in the SPF core, of spf/pc_nojit.tl (not checked yet): one-time setup |
 | `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
+| `src-tl/exec/pc_bls.tl` | `pc_bls_call` | crypto/bls12381_eip2537.tl's bls2537_call, not checked yet: operation n on the len input bytes at p into pc_out |
+| `src-tl/exec/pc_bn.tl` | `pcb_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
+| `src-tl/exec/pc_jit.tl` | `pcj_setup` | arena allocation of pcx_st (512 bytes), and crypto's b2f_init and bnp_setup, once |
+| `src-tl/exec/pc_jit.tl` | `pcj_build` | crypto/x86_jit.tl's builders and the crypto lanes' jit switches, not checked yet: one-time setup |
+| `src-tl/exec/pc_jit.tl` | `pcj_have_ni` | crypto/x86_jit.tl's xjn_have, not checked yet: 1 when the SHA extensions are there (cpuid, probed once) |
+| `src-tl/exec/pc_jit.tl` | `pcj_run` | call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src |
+| `src-tl/exec/pc_kzg.tl` | `pck_raw_bytes` | crypto's fp_zero_raw and fp_push_hex over the n <= 64 bytes at addr (pck_tmp or inside the 192-byte input) |
+| `src-tl/exec/pc_kzg.tl` | `pck_x_setup` | crypto's bls_init, curve_init and pairing_init, and the arena allocation of pck_tmp (64 bytes), once |
+| `src-tl/exec/pc_kzg.tl` | `pck_x_g1gen` | crypto's g1_decompress and ct_g1_from_affine, not checked yet: fe slots of this file |
+| `src-tl/exec/pc_kzg.tl` | `pck_x_tau` | crypto's g2_decompress and ct_g2_from_affine, not checked yet: fe slots of this file |
+| `src-tl/exec/pc_kzg.tl` | `pck_g1` | crypto's g1_decompress and g1_in_subgroup on the 48 bytes at addr (inside the 192-byte input) |
+| `src-tl/exec/pc_kzg.tl` | `pck_x_check` | crypto's G1, G2 and pairing arithmetic, not checked yet: fe slots of this file and 32-byte scalars inside the 192-byte input at p |
 | `src-tl/exec/pc_modexp.tl` | `pcm_init` | arena allocation of the modexp buffers, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/pc_modexp.tl` | `pcm_cost` | modexp gas: the caller checked iter <= PCM_HUGE / mc, so mc * iter fits |
+| `src-tl/exec/pc_p256.tl` | `pc_p256_verify` | crypto/p256.tl's p256_verify_precompile, not checked yet: the len input bytes at p, at most 32 bytes into pc_out |
 | `src-tl/exec/precompile.tl` | `pc_init` | arena allocation of pc_out, pc_blk and the memo, once at exec_init; arena_alloc halts when the arena is full |
 | `src-tl/exec/precompile.tl` | `pc_inp` | the input buf + off lies inside the caller's mapped memory, below 2^47 |
 | `src-tl/exec/precompile.tl` | `pc_x_sha256_to` | crypto: sha256 of the input span |
@@ -890,11 +912,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/precompile.tl` | `pc_x_bn254_mul` | crypto: bn254 mul of the input span |
 | `src-tl/exec/precompile.tl` | `pc_x_bn254_pairing` | crypto: bn254 pairing of the input span |
 | `src-tl/exec/precompile.tl` | `pc_x_blake2f` | crypto: blake2f of the input span |
-| `src-tl/exec/precompile.tl` | `pc_x_ecrecover` | precompile: pc_bn.tl's ecrecover on the input |
-| `src-tl/exec/precompile.tl` | `pc_x_kzg` | precompile: pc_kzg.tl's point evaluation on the input |
-| `src-tl/exec/precompile.tl` | `pc_x_bls` | precompile: pc_bls.tl's BLS12-381 call on the input |
 | `src-tl/exec/precompile.tl` | `pc_x_bls_gas` | precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic) |
-| `src-tl/exec/precompile.tl` | `pc_x_p256` | precompile: pc_p256.tl's P256VERIFY on the input |
+| `src-tl/exec/root.tl` | `er_sr_init` | store/state_root.tl's sr_init: mpt_init and sr_buf, once |
+| `src-tl/exec/root.tl` | `er_sr_begin` | store/state_root.tl's sr_begin: starts a new state trie |
+| `src-tl/exec/root.tl` | `er_sr_account` | store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b |
+| `src-tl/exec/root.tl` | `er_sr_slot` | store/state_root.tl's sr_slot: 32-byte key and value in er_b |
+| `src-tl/exec/root.tl` | `er_sr_root` | store/state_root.tl's sr_root: the root into the caller's 32 bytes |
 | `src-tl/exec/span.tl` | `span_ld64` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
@@ -935,14 +958,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/statetest.tl` | `st_st64` | raw word store; @pre and a halting check keep word i inside the span |
 | `src-tl/exec/statetest.tl` | `st_alloc` | arena allocation; arena_alloc halts when the arena is full |
 | `src-tl/exec/statetest.tl` | `st_argv_raw` | argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes |
-| `src-tl/exec/statetest.tl` | `st_jstr` | json.tl: a string node's bytes start at j_in + j_start(n), inside the input |
-| `src-tl/exec/statetest.tl` | `st_j_name_add` | json.tl's j_name_add, not checked yet: registers a key name |
-| `src-tl/exec/statetest.tl` | `st_j_put_str` | json.tl's j_put_str, not checked yet: prints a string node |
-| `src-tl/exec/statetest.tl` | `st_j_hex_u64` | json.tl's j_hex_u64, not checked yet: a hex string node as u64 |
-| `src-tl/exec/statetest.tl` | `st_j_num` | json.tl's j_num, not checked yet: a number node's value |
-| `src-tl/exec/statetest.tl` | `st_er_root` | root.tl's er_root, not checked yet: the state root into the 32-byte buffer |
-| `src-tl/exec/statetest.tl` | `st_setup` | init.tl, root.tl and json.tl's init, not checked yet: allocate their tables once |
-| `src-tl/exec/statetest.tl` | `st_read_parse` | json.tl's j_read_stdin and j_parse, not checked yet: the parsed root node |
 | `src-tl/exec/tempo.tl` | `tp_cc_alloc` | arena allocation on first use |
 | `src-tl/exec/tempo.tl` | `tp_chh_alloc` | arena allocation on first use |
 | `src-tl/exec/tempo.tl` | `tp_cmiss_alloc` | arena allocation on first use |
@@ -999,15 +1014,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_load_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_store_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_from_be` | raw byte loads of buf[off..off+n], n <= 32 |
-| `src-tl/lib/json.tl` | `j_node` | node-table address; halts through j_fail on an id outside the table |
-| `src-tl/lib/json.tl` | `j_kind` | raw node-table load of a node id j_node checks |
-| `src-tl/lib/json.tl` | `j_len` | raw node-table load of a node id j_node checks |
-| `src-tl/lib/json.tl` | `j_at` | raw node-table load of a node id j_node checks |
-| `src-tl/lib/json.tl` | `j_key` | raw node-table load of a node id j_node checks |
-| `src-tl/lib/json.tl` | `j_val` | raw node-table load of a node id j_node checks |
-| `src-tl/lib/json.tl` | `j_start` | raw node-table load of a node id j_node checks |
-| `src-tl/lib/json.tl` | `j_str_eq` | raw compare of a string node with buf[0..n] |
-| `src-tl/lib/json.tl` | `j_hex_digits` | raw loads of a string node's bytes, inside the input |
+| `src-tl/lib/json.tl` | `js_ewrite` | raw write(2) of js_msg[0..n] to stderr, n <= 64 |
+| `src-tl/lib/json.tl` | `js_read_chunk` | raw read(2) into rt.tl's src, copied to js_in[js_len..js_len + r] with js_len + r < JS_CAP checked |
+| `src-tl/lib/json.tl` | `j_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/lib/json.tl` | `j_hex_word` | raw stores of a 32-byte word cell from at most 64 hex digits |
 | `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; raw loads of the node's digits |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
