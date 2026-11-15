@@ -71,7 +71,7 @@ var dg_key: u64;
 var dg_sig: u64;
 var dg_ca: [u8; 20];     // a computed CREATE address
 
-fn dg_next() -> u64 {
+@total fn dg_next() -> u64 {
     let x = dg_s;
     x = x ^ (x << 13);
     x = x ^ (x >> 7);
@@ -1264,18 +1264,18 @@ fn dg_put_deleg(v: u64) -> u64 {
     return 0;
 }
 
-fn dg_str(a: u64, b: u64, c: u64, d: u64) -> u64 {
+@total fn dg_str(a: u64, b: u64, c: u64, d: u64) -> u64 {
     return put_s(a, b, c, d);
 }
 
 // Tempo forks charge fees in TIP-20 tokens the random pre-state lacks, so
 // their cases use base fee 0 and gas price 0.
-fn dg_tempo() -> u64 {
+@total fn dg_tempo() -> u64 {
     return dg_fl > 0 && (dg_fork[0] == 'T' || dg_fork[0] == 'G');
 }
 
 // Tempo forks without fee mode: no fees.
-fn dg_free() -> u64 {
+@total fn dg_free() -> u64 {
     return dg_tempo() && dg_feem == 0;
 }
 
@@ -1290,7 +1290,7 @@ fn dg_fee() -> u64 {
 }
 
 // Forks with the EIP-7623 calldata floor (Prague on, and Tempo's).
-fn dg_floor_fork() -> u64 {
+@total fn dg_floor_fork() -> u64 {
     return dg_tempo() || dg_fork[0] == 'P' || dg_fork[0] == 'O';
 }
 

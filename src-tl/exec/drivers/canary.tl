@@ -450,7 +450,7 @@ fn upfront_cost_overflow_is_invalid_tx() -> u64 {
 // (8000 + op). ----
 
 // Items op takes (Cancun), 0 for ops that take none, 255 for undefined ops.
-fn yp_in(op: u64) -> u64 {
+@total fn yp_in(op: u64) -> u64 {
     if op >= 0x80 && op <= 0x8f {
         return op - 0x80 + 1;       // DUPn takes n
     }
@@ -518,7 +518,7 @@ fn yp_in(op: u64) -> u64 {
 }
 
 // 1 when op leaves more items than it takes (it can overflow a full stack).
-fn yp_grows(op: u64) -> u64 {
+@total fn yp_grows(op: u64) -> u64 {
     if op >= 0x5f && op <= 0x8f {
         return 1;                   // PUSH0..PUSH32, DUP1..DUP16
     }
