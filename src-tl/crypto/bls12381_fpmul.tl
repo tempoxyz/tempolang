@@ -45,6 +45,7 @@ const BFW_T = 96;
 // d = a b / 2^384 mod p, fully reduced (a, b < 4p; d may alias a or b).
 // ct-public: d a b
 @slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_mul_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
@@ -161,6 +162,7 @@ fn ct_fp_mul_tl(d: u64, a: u64, b: u64) -> u64 {
 // d = a^2 / 2^384 mod p (a < 4p).
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqr_tl(d: u64, a: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let c0 = 0; let c1 = 0; let c2 = 0; let lo = 0; let hi = 0;
@@ -268,6 +270,7 @@ fn ct_fp_sqr_tl(d: u64, a: u64) -> u64 {
 // d = (a b + c e) / 2^384 mod p with one reduction (inputs < 2p).
 // ct-public: d a b c e
 @slots(fe, d, a, b, c, e)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT && c < NSLOT && e < NSLOT)
 fn ct_fp_mul2_tl(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
@@ -430,6 +433,7 @@ fn ct_fp_mul2_tl(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_copy(d: u64, a: u64) -> u64 {
     let ao = a * NL; let dd = d * NL; fe[dd + 0] = fe[ao + 0]; fe[dd + 1] = fe[ao + 1]; fe[dd + 2] = fe[ao + 2];
     fe[dd + 3] = fe[ao + 3]; fe[dd + 4] = fe[ao + 4]; fe[dd + 5] = fe[ao + 5];
@@ -439,6 +443,7 @@ fn ct_fp_copy(d: u64, a: u64) -> u64 {
 // d = bit ? a : b (bit 0 or 1).
 // ct-public: d a b
 @slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
     let m = wsub(0, bit); let n = not(m); let ao = a * NL; let bo = b * NL; let dd = d * NL;
     fe[dd + 0] = (fe[ao + 0] & m) | (fe[bo + 0] & n); fe[dd + 1] = (fe[ao + 1] & m) | (fe[bo + 1] & n);
@@ -450,6 +455,7 @@ fn ct_fp_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
 // d = a + b without the final reduction (a + b < 2^384: inputs < 4p).
 // ct-public: d a b
 @slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_addnr_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
@@ -462,6 +468,7 @@ fn ct_fp_addnr_tl(d: u64, a: u64, b: u64) -> u64 {
 // d = a + b mod p (a, b reduced).
 // ct-public: d a b
 @slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_add_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
@@ -479,6 +486,7 @@ fn ct_fp_add_tl(d: u64, a: u64, b: u64) -> u64 {
 // d = a - b mod p (a, b reduced).
 // ct-public: d a b
 @slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_sub_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
@@ -494,6 +502,7 @@ fn ct_fp_sub_tl(d: u64, a: u64, b: u64) -> u64 {
 // Wide w = a b (a, b < 2^384).
 // ct-public: w a b
 @slots(fe, a, b)
+@pre(w < BFW_NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fpw_mul(w: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let bo = b * NL; let b0 = fe[bo + 0]; let b1 = fe[bo + 1];
@@ -553,6 +562,7 @@ fn ct_fpw_mul(w: u64, a: u64, b: u64) -> u64 {
 
 // Wide w = x + y.
 // ct-public: w x y
+@pre(w < BFW_NSLOT && x < BFW_NSLOT && y < BFW_NSLOT)
 fn ct_fpw_add(w: u64, x: u64, y: u64) -> u64 {
     let wo = w * BFW_LIMBS; let xo = x * BFW_LIMBS; let yo = y * BFW_LIMBS;
     bfw[wo + 0] = adc(bfw[xo + 0], bfw[yo + 0], 0); bfw[wo + 1] = adc(bfw[xo + 1], bfw[yo + 1], carry());
@@ -568,6 +578,7 @@ fn ct_fpw_add(w: u64, x: u64, y: u64) -> u64 {
 
 // Wide w = x - y.
 // ct-public: w x y
+@pre(w < BFW_NSLOT && x < BFW_NSLOT && y < BFW_NSLOT)
 fn ct_fpw_sub(w: u64, x: u64, y: u64) -> u64 {
     let wo = w * BFW_LIMBS; let xo = x * BFW_LIMBS; let yo = y * BFW_LIMBS;
     bfw[wo + 0] = sbb(bfw[xo + 0], bfw[yo + 0], 0); bfw[wo + 1] = sbb(bfw[xo + 1], bfw[yo + 1], carry());
@@ -583,6 +594,7 @@ fn ct_fpw_sub(w: u64, x: u64, y: u64) -> u64 {
 
 // Fp2 wide (two slots) sum.
 // ct-public: w x y
+@pre(w < BFW_NS2 && x < BFW_NS2 && y < BFW_NS2)
 fn ct_fpw2_add(w: u64, x: u64, y: u64) -> u64 {
     let wo = w * BFW_LIMBS; let xo = x * BFW_LIMBS; let yo = y * BFW_LIMBS;
     bfw[wo + 0] = adc(bfw[xo + 0], bfw[yo + 0], 0); bfw[wo + 1] = adc(bfw[xo + 1], bfw[yo + 1], carry());
@@ -610,6 +622,7 @@ fn ct_fpw2_add(w: u64, x: u64, y: u64) -> u64 {
 
 // Fp2 wide (two slots) difference.
 // ct-public: w x y
+@pre(w < BFW_NS2 && x < BFW_NS2 && y < BFW_NS2)
 fn ct_fpw2_sub(w: u64, x: u64, y: u64) -> u64 {
     let wo = w * BFW_LIMBS; let xo = x * BFW_LIMBS; let yo = y * BFW_LIMBS;
     bfw[wo + 0] = sbb(bfw[xo + 0], bfw[yo + 0], 0); bfw[wo + 1] = sbb(bfw[xo + 1], bfw[yo + 1], carry());
@@ -637,6 +650,7 @@ fn ct_fpw2_sub(w: u64, x: u64, y: u64) -> u64 {
 
 // Fp2 wide w = x (u + 1) = (x0 - x1, x0 + x1); w may alias x.
 // ct-public: w x
+@pre(w < BFW_NS2 && x < BFW_NS2)
 fn ct_fpw2_mulxi(w: u64, x: u64) -> u64 {
     let wo = w * BFW_LIMBS; let xo = x * BFW_LIMBS; let e0 = bfw[xo + 0]; let e1 = bfw[xo + 1];
     let e2 = bfw[xo + 2]; let e3 = bfw[xo + 3]; let e4 = bfw[xo + 4]; let e5 = bfw[xo + 5];
@@ -663,6 +677,7 @@ fn ct_fpw2_mulxi(w: u64, x: u64) -> u64 {
 // im = (a0 + a1)(b0 + b1) - a0 b0 - a1 b1); coefficients < 4p.
 // ct-public: w a b
 @slots(fe, a, b)
+@pre(w < BFW_NS2 && a < BFP_NS2 && b < BFP_NS2)
 fn ct_fp2_mulw(w: u64, a: u64, b: u64) -> u64 {
     ct_fpw_mul(BFW_T, a, b); ct_fpw_mul(BFW_T + 1, a + 1, b + 1); ct_fp_addnr(BFM_T, a, a + 1);
     ct_fp_addnr(BFM_T + 1, b, b + 1); ct_fpw_mul(w + 1, BFM_T, BFM_T + 1); ct_fpw_sub(w + 1, w + 1, BFW_T);
@@ -675,6 +690,7 @@ fn ct_fp2_mulw(w: u64, a: u64, b: u64) -> u64 {
 // im = (2 a0) a1 (in [0, 2p^2)); two products, no reduction.
 // ct-public: w a
 @slots(fe, a)
+@pre(w < BFW_NS2 && a < BFP_NS2)
 fn ct_fp2_sqrw(w: u64, a: u64) -> u64 {
     let ao = a * NL; let a0 = fe[ao + 0]; let a1 = fe[ao + 1]; let a2 = fe[ao + 2]; let a3 = fe[ao + 3];
     let a4 = fe[ao + 4]; let a5 = fe[ao + 5]; let a6 = fe[ao + 6]; let a7 = fe[ao + 7]; let a8 = fe[ao + 8];
@@ -693,6 +709,7 @@ fn ct_fp2_sqrw(w: u64, a: u64) -> u64 {
 // q = floor(x / p) - (0, 1 or 2) from the top bits and x - q p < 3p.
 // ct-public: d w
 @slots(fe, d)
+@pre(d < NSLOT && w < BFW_NSLOT)
 fn ct_fp_redcw(d: u64, w: u64) -> u64 {
     let wo = w * BFW_LIMBS; let v0 = adc(bfw[wo + 0], BFW_B0, 0); let v1 = adc(bfw[wo + 1], BFW_B1, carry());
     let v2 = adc(bfw[wo + 2], BFW_B2, carry()); let v3 = adc(bfw[wo + 3], BFW_B3, carry());
@@ -792,6 +809,7 @@ fn ct_fp_redcw(d: u64, w: u64) -> u64 {
 // wide products and their combinations in locals).
 // ct-public: w a b
 @slots(fe, a, b)
+@pre(w < BFW_NS6 && a < BFP_NS6 && b < BFP_NS6)
 fn ct_fp6_mulw(w: u64, a: u64, b: u64) -> u64 {
     let o1 = (a) * NL; let t0 = fe[o1 + 0]; let t1 = fe[o1 + 1]; let t2 = fe[o1 + 2]; let t3 = fe[o1 + 3];
     let t4 = fe[o1 + 4]; let t5 = fe[o1 + 5]; let o2 = (a + 1) * NL; let t6 = fe[o2 + 0]; let t7 = fe[o2 + 1];
@@ -1947,6 +1965,7 @@ fn ct_fp6_mulw(w: u64, a: u64, b: u64) -> u64 {
 // wide Fp2 products in locals.
 // ct-public: w a q0 q1
 @slots(fe, a, q0, q1)
+@pre(w < BFW_NS6 && a < BFP_NS6 && q0 < BFP_NS2 && q1 < BFP_NS2)
 fn ct_bp_fp6_mul01w(w: u64, a: u64, q0: u64, q1: u64) -> u64 {
     let o1 = (a) * NL; let t0 = fe[o1 + 0]; let t1 = fe[o1 + 1]; let t2 = fe[o1 + 2]; let t3 = fe[o1 + 3];
     let t4 = fe[o1 + 4]; let t5 = fe[o1 + 5]; let o2 = (a + 1) * NL; let t6 = fe[o2 + 0]; let t7 = fe[o2 + 1];
@@ -2860,6 +2879,7 @@ fn ct_bp_fp6_mul01w(w: u64, a: u64, q0: u64, q1: u64) -> u64 {
 // (-24, 42), 6 T in (-6, 12), 6 xi T in (-12, 18).
 // ct-public: dt za zb
 @slots(fe, dt, za, zb)
+@pre(dt < BFP_NS4 && za < BFP_NS2 && zb < BFP_NS2)
 fn ct_bp_cyc_pair(dt: u64, za: u64, zb: u64, xi: u64) -> u64 {
     let o1 = (za) * NL; let t0 = fe[o1 + 0]; let t1 = fe[o1 + 1]; let t2 = fe[o1 + 2]; let t3 = fe[o1 + 3];
     let t4 = fe[o1 + 4]; let t5 = fe[o1 + 5]; let o2 = (za + 1) * NL; let t6 = fe[o2 + 0]; let t7 = fe[o2 + 1];
@@ -3306,6 +3326,7 @@ fn ct_bp_cyc_pair(dt: u64, za: u64, zb: u64, xi: u64) -> u64 {
 // Fp2 d = r + 2 z (reduced inputs).
 // ct-public: d r z
 @slots(fe, d, r, z)
+@pre(d < BFP_NS2 && r < BFP_NS2 && z < BFP_NS2)
 fn ct_bp_cyc_add2z(d: u64, r: u64, z: u64) -> u64 {
     let o1 = (r) * NL; let t0 = fe[o1 + 0]; let t1 = fe[o1 + 1]; let t2 = fe[o1 + 2]; let t3 = fe[o1 + 3];
     let t4 = fe[o1 + 4]; let t5 = fe[o1 + 5]; let o2 = (r + 1) * NL; let t6 = fe[o2 + 0]; let t7 = fe[o2 + 1];
@@ -3354,6 +3375,7 @@ fn ct_bp_cyc_add2z(d: u64, r: u64, z: u64) -> u64 {
 // Fp2 d = r - 2 z (reduced inputs).
 // ct-public: d r z
 @slots(fe, d, r, z)
+@pre(d < BFP_NS2 && r < BFP_NS2 && z < BFP_NS2)
 fn ct_bp_cyc_sub2z(d: u64, r: u64, z: u64) -> u64 {
     let o1 = (r) * NL; let t0 = fe[o1 + 0]; let t1 = fe[o1 + 1]; let t2 = fe[o1 + 2]; let t3 = fe[o1 + 3];
     let t4 = fe[o1 + 4]; let t5 = fe[o1 + 5]; let o2 = (r + 1) * NL; let t6 = fe[o2 + 0]; let t7 = fe[o2 + 1];
@@ -3387,4 +3409,3 @@ fn ct_bp_cyc_sub2z(d: u64, r: u64, z: u64) -> u64 {
     return 0;
 }
 
-@legacy;
