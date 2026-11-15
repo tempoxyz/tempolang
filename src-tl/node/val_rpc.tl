@@ -9,7 +9,9 @@
 //                         (0: the store only). 0 ok, 1 the port is taken.
 //   vr_poll()             serves the requests and WebSocket frames that are
 //                         ready, without waiting (the validator's loop
-//                         between its network polls).
+//                         between its network polls); 2 or 1 while the
+//                         RPC is busy, so the loop's next network wait is
+//                         0 or 1 ms instead of 20.
 //   vr_anchor(raw, n)     the anchor block (genesis): the RPC's first block.
 //   vt_committed(s)       node/voter.tl, for each block node_finalized
 //                         commits (slot s, state committed, imp_kept its
@@ -56,13 +58,30 @@ fn vr_listen(port: u64) -> u64 {
     return 0;
 }
 
+// How soon the validator's loop should poll again (its network wait,
+// drivers/sx_validator.tl): 2 at once (the 16 served may have left more
+// ready), 1 within a millisecond (the RPC served something in the last
+// VR_HOT_MS), 0 at its own pace. A network wait of 20 ms between polls
+// left a client's next request waiting there while the loop slept.
+const VR_HOT_MS = 50;
+var vr_hot: u64;                   // ms until which the RPC counts as busy
 fn vr_poll() -> u64 {
     if vr_on == 0 {
         return 0;
     }
     let k = rh_serve_ready(16);
     vr_n_req = vr_n_req + k;
-    return k;
+    if k == 0 {
+        if vr_hot != 0 && imp_now_ms() < vr_hot {
+            return 1;
+        }
+        return 0;
+    }
+    vr_hot = imp_now_ms() + VR_HOT_MS;
+    if k >= 16 {
+        return 2;
+    }
+    return 1;
 }
 
 fn vr_anchor(raw: u64, n: u64) -> u64 {
@@ -92,6 +111,11 @@ fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
     }
     if mp_add(p, n) == 1 {
         vr_n_sink = vr_n_sink + 1;
+        // the recovery job admission took its sender from serves the
+        // builder's classification too (node/propose.tl rcw_state)
+        if vr_rec_jp != 0 && mem_eq(rcw_job(vr_rec_jp - 1) + 96, h32, 32) == 1 {
+            rcw_jp[mp_slot(mp_tail - 1)] = vr_rec_jp;
+        }
         if vr_gin == 0 {
             node_gossip_tx(p, n);
             dw_announce(p, n, h32);
@@ -128,6 +152,113 @@ fn vr_pool_raw(h32: u64) -> u64 {
     let n = rpool_raw(h32);
     vr_rawp = rpool_rawp;
     return n;
+}
+
+// The validator's sender recovery workers (node/propose.tl rcw_*) for
+// the RPC pool: rpool_prefetch posts a batch's raw transactions to their
+// ring (pl_rec_post) before the batch is answered, and pl_admit takes each
+// sender from its job (pl_rec_take: by hash, spinning briefly for its
+// worker) instead of recovering it on the validator's thread; 99 when
+// there is none, it is not done yet or it is a keychain signature's, and
+// pl_admit recovers it itself. The job then serves the mempool entry's classification too.
+var vr_pf_cur: u64;                // the batch's next job position
+var vr_pf_hi: u64;                 // and the end of its jobs
+var vr_rec_jp: u64;                // the job pl_rec_take last used + 1
+var vr_n_rec: u64;                 // senders taken from jobs
+var vr_n_rec_wait: u64;            // of which spun for
+var vr_n_rec_miss: u64;            // jobs not done in time: recovered here
+const VR_SPIN = 20000;             // reads of a job's done word (some 20 us)
+fn pl_rec_on() -> u64 {
+    if vr_on == 1 && rcw_n != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn pl_rec_batch() -> u64 {
+    vr_pf_cur = rcw_post;
+    vr_pf_hi = rcw_post;
+    vr_rec_jp = 0;
+    return 0;
+}
+
+// Posts n raw bytes at p (hash h32) as a job: its position + 1, 0 when the
+// ring has no free job.
+fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
+    if vr_on == 0 || rcw_n == 0 || n > RCW_PAY {
+        return 0;
+    }
+    let pos = rcw_post;
+    let j = rcw_job(pos);
+    if pos >= RCW_N && load64(j + 8) != pos - RCW_N + 1 {
+        vt_n_rcw_full = vt_n_rcw_full + 1;
+        return 0;
+    }
+    mem_copy(j + RCW_HDR, p, n);
+    store64(j + 16, n);
+    mem_copy(j + 96, h32, 32);
+    store64(j, pos + 1);
+    rcw_post = pos + 1;
+    vr_pf_hi = pos + 1;
+    vt_n_rcw_post = vt_n_rcw_post + 1;
+    return pos + 1;
+}
+
+fn pl_rec_take(h32: u64, out20: u64) -> u64 {
+    vr_rec_jp = 0;
+    if vr_on == 0 || rcw_n == 0 || vr_pf_cur >= vr_pf_hi || vr_pf_hi > rcw_post {
+        return 99;
+    }
+    // the batch's next job, as a rule; else a few after it
+    let p = vr_pf_cur;
+    let found = 0;
+    while p < vr_pf_hi && p < vr_pf_cur + 64 fuel 64 {
+        let jj = rcw_job(p);
+        if load64(jj) == p + 1 && mem_eq(jj + 96, h32, 32) == 1 {
+            found = 1;
+            break;
+        }
+        p = p + 1;
+    }
+    if found == 0 {
+        return 99;
+    }
+    vr_pf_cur = p + 1;
+    let j = rcw_job(p);
+    // a job its worker has not finished is waited for only briefly (a
+    // spin, no sleep: a sleep's wake-up costs more than recovering here),
+    // then recovered on this thread while the workers go on ahead
+    if load64(j + 8) != p + 1 {
+        let k = 0;
+        while load64(j + 8) != p + 1 && k < VR_SPIN fuel VR_SPIN {
+            k = k + 1;
+        }
+        if load64(j + 8) != p + 1 {
+            vr_n_rec_miss = vr_n_rec_miss + 1;
+            return 99;
+        }
+        vr_n_rec_wait = vr_n_rec_wait + 1;
+    }
+    if load8(j + 56) != 0 {
+        return 99;
+    }
+    mem_copy(out20, j + 32, 20);
+    vr_rec_jp = p + 1;
+    vr_n_rec = vr_n_rec + 1;
+    return load64(j + 24);
+}
+
+// 1 when the mempool dropped or refused a transaction since the last call
+// (strikes, time to live, a full ring, one it could not decode): node/
+// rpc_pool.tl then offers its pending entries again after the block.
+var vr_lost: u64;
+fn pl_sink_lost() -> u64 {
+    let d = mp_n_strike + mp_n_old + mp_n_full + mp_n_refuse + mp_n_bad + 1;
+    if d == vr_lost {
+        return 0;
+    }
+    vr_lost = d;
+    return 1;
 }
 
 fn pl_sink_del(h32: u64) -> u64 {

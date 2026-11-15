@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| tl validator RPC intake: keep-alive and pipelined HTTP, a hash-indexed 131,072-entry pool, senders from the recovery workers (node/rpc_http.tl, node/rpc_pool.tl, node/val_rpc.tl) | blast.sh into one tl validator of 4 (gossip off): 60,000 accepted in 2.3 s, 25,800 tx/s; into all four with gossip: 20,000 of 20,000 accepted and landed; at 50 tx/s 1,600 of 1,600 vs 400 (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh VALS="tl tl tl tl" TL_HTTP=1, scripts/mixnet/blast.sh; tests/node/rpc_intake |
 | Snapshot conversion reads tempo's MDBX file directly (snapconv T: own b-tree walk, preimages in forked workers, byte-identical snapshot) | 10.9-15.7 s end to end vs 70.1-112.8 s through tempo db list --json, awk and text lines; converter alone 6.2-9.2 s vs 12.9-15.9 s (35,014 accounts, 1,224,765 slots, 1,259,784 changeset rows; shared Hand, nice 15, two workers) | [#335](https://github.com/tempoxyz/tempolang/pull/335) | [ca855d2c91](https://github.com/tempoxyz/tempolang/commit/ca855d2c91) | Hand: tempo init of a generated genesis, state-lines.sh vs T into node_snapconv, two end-to-end runs and three converter runs; mainnet box job pending |
 | RPC shared answers across read workers (node/rpc_memo.tl: call, proof and trace results in MAP_SHARED memory) | 16,510 call, proof and trace answers byte-identical with and without the shared cache (tests/node/rpc fixtures) | [#304](https://github.com/tempoxyz/tempolang/pull/304) | [fcc1b6bc2a](https://github.com/tempoxyz/tempolang/commit/fcc1b6bc2a481fca2d7cc266177cd358915cbb30) | [test](https://github.com/tempoxyz/tempolang/actions/runs/43666183742) |
 | Validator vote BLS checks batched three at a time (cwv_vb_*) | 1.6-2.1 ms a vote vs 2.4-4.7 ms one by one (shared Hand, nice 15, 600 votes a run) | [#290](https://github.com/tempoxyz/tempolang/pull/290) | [0dbba8d87d](https://github.com/tempoxyz/tempolang/commit/0dbba8d87d) | Hand: scratch cons_fuzz-linked bench, three runs |
@@ -2531,10 +2532,43 @@ expiring nonce windows, the gas cap), then nonce too low against the head.
 A known hash is "already known"; a transaction at a pooled one's sender, key
 and nonce replaces it only with both fee caps 10% higher. Entries are
 pending when their nonce chain from the head is complete (expiring nonces
-always) and their fee cap reaches the head's base fee, else queued, and are
-classified again after every block, which drops the included and the used
-ones (`rpc_after_block` calls `rpool_on_block`, which returns at once
-for an empty pool). Pending filters get every hash that turns pending; full
+always) and their fee cap reaches the head's base fee, else queued; after
+every block (`rpc_after_block` calls `rpool_on_block`, which returns at
+once for an empty pool) the block's transactions leave the pool and its
+senders' entries are classified again (their used nonces dropped), every
+entry's subpool only when the base fee moved. The store holds 131,072
+entries (tempo's pool: 50,000 pending and 50,000 queued) behind hash
+tables by transaction hash, by sender, nonce key and nonce, and by sender,
+and each entry keeps whether its nonce chain is complete, set as it is
+admitted from the entry before it and carried to the ones after it, so
+admission costs the same with 100,000 entries pooled as with ten; a full
+pool refuses a newcomer ("txpool is full", -32003). Before, it held 1,024
+entries, classified the whole pool on every admission (a scan per nonce
+of every entry: at 1,000 entries a blast batch of 100 took over a second
+on the validator's thread, and the chain stalled) and dropped its oldest
+entry to take a 1,025th. On a validator the senders of a batch's raw
+transactions are recovered by its sender recovery workers (`rpool_prefetch`
+posts them to node/propose.tl's ring before the batch is answered;
+`pl_admit` takes each by hash, spinning briefly, and recovers one that is
+not done itself), and the job then serves the mempool entry's
+classification too, so each sender is recovered once. HTTP (`rpc_http.tl`)
+keeps an HTTP/1.1 connection without Connection: close (128 at most, the
+least recently used closed past that), serves it whenever poll finds it
+readable (from a slot that moves every poll), and answers each pipelined
+request read with the one before it; a connection accepted with nothing
+to read waits in the poll set. Before, every connection was one request
+answered with Connection: close, and the server read an accepted
+connection at once with a 5 s timeout: a keep-alive client (blast.sh's
+loadgen) lost the next request on each connection and every pipelined
+one, and each connection it opened ahead held the validator 5 s. While the
+RPC is busy the validator's network wait drops from 20 ms to 1 (0 when the
+16 requests a poll serves left more), so requests no longer wait out a
+sleep between polls. `tests/node/rpc_intake` sends 6,000 signed
+transfers to the follower as blast.sh does (100-call batches, 8 keep-alive
+connections opened ahead, 2 pipelined requests each): all answered with
+their hash and pending (origin/main before this: 900 of 2,000 accepted,
+100 pending and 800 queued behind the lost batches' nonces), then 200
+resent each "already known". Pending filters get every hash that turns pending; full
 ones only transactions pending as they were added (reth's full listener
 misses promotions), kept in an announcement ring so they outlive the pool
 entry. `tests/node/rpc_pool` replays a chain mined a block per transaction
@@ -4155,7 +4189,20 @@ into every validator's RPC (TL_HTTP=1): tempo + 3 tl finalized 822 blocks,
 and state root matched at every height and every tl finalized digest
 matched tempo's and the other tl validators'. Each tl RPC refused 800 of
 the 1400 transactions blast.sh sent it (8 of its 14 batches; the tempo RPC
-refused none), which is open.
+refused none). The cause was the HTTP server (one request a connection,
+closed after its answer, and each connection loadgen opened ahead read at
+once with a 5 s timeout): every batch loadgen sent on a connection the
+validator had closed was lost, and the transactions after it waited
+queued behind the nonce gap; the pool's 1,024 entries and its classifying
+scan per admission were the next limits (node/rpc_pool.tl above). On the
+same localnet with 4 tl validators: blast.sh at 50 tx/s for 40 s, 400 of
+1,600 accepted and 77 blocks before, 1,600 of 1,600 and 1,489 blocks
+after; as fast as the RPCs answer, 20,000 to the four RPCs all accepted
+and landed (11,000-14,000 tx/s a node, every transaction gossiped to and
+admitted by all four); 60,000 to one RPC with transaction gossip off
+(TL_GOSSIP=0 TL_DEVP2P=0) in 2.3 s, 25,800 tx/s, all accepted, and to the
+four at once 26,300 tx/s together on the shared 5-core Hand (before: 75
+tx/s a node, and the chain stopped at 1 block).
 
 Transactions sent only to a tempolang validator. scripts/mixnet/rpc-only.sh
 brings up 5 tempo validators and one full-state tl validator of the
