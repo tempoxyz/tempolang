@@ -66,23 +66,36 @@ const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
     return 0;
 }
 
+
+// lg_heap and lg_tab through these: both stay 0 until lg_init maps them (its
+// only assignments), so a call before it halts instead of reaching address 0.
+const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
+@trusted("lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0") @span(return, LG_HEAP) fn lg_h() -> u64 {
+    if lg_heap == 0 { rt_fatal(93); return 0; }
+    return lg_heap;
+}
+
+@trusted("lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0") @span(return, LG_TABB) fn lg_t() -> u64 {
+    if lg_tab == 0 { rt_fatal(93); return 0; }
+    return lg_tab;
+}
 // Heap bytes and words by offset.
 @total fn lg_hb(off: u64) -> u64 {
     if off >= LG_HEAP { rt_fatal(93); return 0; }
-    return span_ld8(lg_heap, LG_HEAP, off);
+    return span_ld8(lg_h(), LG_HEAP, off);
 }
 
 @total fn lg_sb(off: u64, v: u64) -> u64 {
     if off >= LG_HEAP { rt_fatal(93); return 0; }
     if v > 255 { rt_fatal(93); return 0; }
-    span_st8(lg_heap, LG_HEAP, off, v);
+    span_st8(lg_h(), LG_HEAP, off, v);
     return 0;
 }
 
 @total fn lg_sw(off: u64, v: u64) -> u64 {
     let w = off / 8;
     if w >= LG_HEAPW { rt_fatal(93); return 0; }
-    span_st64(lg_heap, LG_HEAPW, w, v);
+    span_st64(lg_h(), LG_HEAPW, w, v);
     return 0;
 }
 
@@ -96,11 +109,11 @@ const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
 
 // out[off..off + n] = the heap's bytes [h..h + n], 8 at a time: one bounds
 // check for the whole run instead of one per byte (lg_w8 / lg_hb).
-@trusted("raw 8-byte loads and stores inside the checked ranges: off + n <= cap and h + n <= LG_HEAP") fn lg_cp(out: u64, cap: u64, off: u64, h: u64, n: u64) -> u64 {
+@trusted("raw 8-byte loads and stores inside the checked ranges: off + n <= cap and h + n <= LG_HEAP") @span(out, cap) fn lg_cp(out: u64, cap: u64, off: u64, h: u64, n: u64) -> u64 {
     if n > cap || off > cap - n { rt_fatal(93); return 0; }
     if n > LG_HEAP || h > LG_HEAP - n { rt_fatal(93); return 0; }
     let d = out + off;
-    let src = lg_heap + h;
+    let src = lg_h() + h;
     let i = 0;
     while i + 8 <= n fuel 4294967296 {
         store64(d + i, load64(src + i));
@@ -129,9 +142,9 @@ const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
     while c < LG_MAX fuel LG_MAX {
         if n == 0 { break; }
         if n > LG_MAX { rt_fatal(93); return 0; }
-        let o = span_ld64(lg_tab, LG_MAX + 1, n - 1);
+        let o = span_ld64(lg_t(), LG_MAX + 1, n - 1);
         if o >= LG_HEAP { rt_fatal(93); return 0; }
-        let j = span_ld64(lg_heap, LG_HEAPW, o / 8);
+        let j = span_ld64(lg_h(), LG_HEAPW, o / 8);
         if j == LG_KEEP {
             break;
         }
@@ -143,7 +156,7 @@ const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
         }
         n = n - 1;
         lg_n = n;
-        lg_hp = span_ld64(lg_tab, LG_MAX + 1, n);
+        lg_hp = span_ld64(lg_t(), LG_MAX + 1, n);
         c = c + 1;
     }
     return 0;
@@ -165,7 +178,7 @@ fn lg_put(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64, keep: u64) -> 
         jpos = jr_n;
         jr_push(LG_J, ln, 0);
     }
-    span_st64(lg_tab, LG_MAX + 1, ln, hp);
+    span_st64(lg_t(), LG_MAX + 1, ln, hp);
     lg_sw(hp, jpos);
     lg_sw(hp + 8, ntop);
     lg_sw(hp + 16, n);
@@ -206,12 +219,12 @@ fn lg_put(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64, keep: u64) -> 
         i = i + 1;
     }
     if tr_on == 1 && keep == 0 {
-        tr_log(ln, lg_heap + hp);    // trace.tl
+        tr_log(ln, lg_h() + hp);    // trace.tl
     }
     let e = (d + n + 7) / 8 * 8;
     lg_n = lg_n + 1;
     lg_hp = e;
-    span_st64(lg_tab, LG_MAX + 1, lg_n, e);
+    span_st64(lg_t(), LG_MAX + 1, lg_n, e);
     return 0;
 }
 
@@ -230,7 +243,7 @@ fn lg_append(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 // Heap offset of log k's record.
 @total fn lg_ro(k: u64) -> u64 {
     if k > LG_MAX { rt_fatal(93); return 0; }
-    let o = span_ld64(lg_tab, LG_MAX + 1, k);
+    let o = span_ld64(lg_t(), LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     return o;
 }
@@ -238,42 +251,42 @@ fn lg_append(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 @total fn lg_rec(k: u64) -> u64 {
     let o = lg_ro(k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
-    return lg_heap + o;
+    return lg_h() + o;
 }
 
 @total fn lg_addr(k: u64) -> u64 {
     let o = lg_ro(k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
-    return lg_heap + o + 24;
+    return lg_h() + o + 24;
 }
 
 @total @pre(k <= LG_MAX) fn lg_ntop(k: u64) -> u64 {
-    let o = span_ld64(lg_tab, LG_MAX + 1, k);
+    let o = span_ld64(lg_t(), LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
-    return span_ld64(lg_heap, LG_HEAPW, w + 1);
+    return span_ld64(lg_h(), LG_HEAPW, w + 1);
 }
 
 @total fn lg_topic(k: u64, t: u64) -> u64 {
     let o = lg_ro(k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     if t >= 4 { rt_fatal(93); return 0; }
-    return lg_heap + o + 44 + 32 * t;
+    return lg_h() + o + 44 + 32 * t;
 }
 
 @total @pre(k <= LG_MAX) fn lg_dlen(k: u64) -> u64 {
-    let o = span_ld64(lg_tab, LG_MAX + 1, k);
+    let o = span_ld64(lg_t(), LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
-    return span_ld64(lg_heap, LG_HEAPW, w + 2);
+    return span_ld64(lg_h(), LG_HEAPW, w + 2);
 }
 
 @total fn lg_data(k: u64) -> u64 {
     let o = lg_ro(k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
-    let ntop = span_ld64(lg_heap, LG_HEAPW, o / 8 + 1);
+    let ntop = span_ld64(lg_h(), LG_HEAPW, o / 8 + 1);
     if ntop > 4 { rt_fatal(93); return 0; }
-    return lg_heap + o + 44 + 32 * ntop;
+    return lg_h() + o + 44 + 32 * ntop;
 }
 
 // RLP header length for a payload of len bytes (list or string > 55 / not).
@@ -374,11 +387,11 @@ fn lg_append(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 
 // Payload length of log k's list.
 @total @pre(k <= LG_MAX) fn lg_plen(k: u64) -> u64 {
-    let o = span_ld64(lg_tab, LG_MAX + 1, k);
+    let o = span_ld64(lg_t(), LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
-    let ntop = span_ld64(lg_heap, LG_HEAPW, w + 1);
-    let n = span_ld64(lg_heap, LG_HEAPW, w + 2);
+    let ntop = span_ld64(lg_h(), LG_HEAPW, w + 1);
+    let n = span_ld64(lg_h(), LG_HEAPW, w + 2);
     if ntop > 4 { rt_fatal(93); return 0; }
     if n >= LG_HEAP { rt_fatal(93); return 0; }
     let tp = 33 * ntop;
@@ -388,7 +401,7 @@ fn lg_append(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     let d = o + 44 + 32 * ntop;
     if d >= LG_HEAP { rt_fatal(93); return 0; }
     if n == 1 {
-        if span_ld8(lg_heap, LG_HEAP, d) < 128 {
+        if span_ld8(lg_h(), LG_HEAP, d) < 128 {
             return 21 + th + tp + 1;
         }
     }
@@ -404,8 +417,8 @@ fn lg_item_at(k: u64, out: u64, cap: u64, off0: u64) -> u64 {
     let o = lg_ro(k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
-    let ntop = span_ld64(lg_heap, LG_HEAPW, w + 1);
-    let n = span_ld64(lg_heap, LG_HEAPW, w + 2);
+    let ntop = span_ld64(lg_h(), LG_HEAPW, w + 1);
+    let n = span_ld64(lg_h(), LG_HEAPW, w + 2);
     if ntop > 4 { rt_fatal(93); return 0; }
     if n >= LG_HEAP { rt_fatal(93); return 0; }
     let len = lg_hdr_at(out, cap, off0, 0xc0, lg_plen(k));
