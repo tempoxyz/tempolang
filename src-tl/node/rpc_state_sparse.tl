@@ -9,7 +9,7 @@ fn rpc_acct_known(a20: u64) -> u64 {
 
 // 1 when the open simulated block read state the witness did not carry
 // (it read as empty): node/rpc_call.tl answers "state unavailable".
-fn rpc_sim_missed() -> u64 {
+@total fn rpc_sim_missed() -> u64 {
     return wt_missing > ws_beg_miss;
 }
 

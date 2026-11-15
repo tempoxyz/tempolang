@@ -86,7 +86,7 @@ fn rjm_init() -> u64 {
     return 0;
 }
 
-fn rjm_tag(c: u64) -> u64 {
+@total fn rjm_tag(c: u64) -> u64 {
     if c == RJM_FIXED {
         return rjm_reorgs;
     }
