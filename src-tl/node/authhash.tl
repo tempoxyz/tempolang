@@ -40,7 +40,7 @@ fn auth_sighash(a: u64, out32: u64) -> u64 {
 }
 
 // 1 when the 32-byte s at p is above secp256k1n / 2.
-fn ah_high_s(p: u64) -> u64 {
+@total @span(p, 32) fn ah_high_s(p: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let h = hex_val(ah_half[2 * i]) * 16 + hex_val(ah_half[2 * i + 1]);

@@ -264,7 +264,7 @@ fn destroyed_account_refunded_keeps_storage_wiped() -> u64 {
     chk(209, sto(aw, 1), 0);
     chk(210, sto_count_nonzero(a), 0);
     let r1 = w_new();
-    cz_er_root(r1);
+    er_root(r1);
     // rebuild: sender (2 txs, value 5 sent) and the re-funded account only
     sx_reset();
     let s2 = acct_get(sender());
@@ -273,7 +273,7 @@ fn destroyed_account_refunded_keeps_storage_wiped() -> u64 {
     let a2 = acct_get(aw);
     w_set64(acct_balance(a2), 5);
     let r2 = w_new();
-    cz_er_root(r2);
+    er_root(r2);
     chk(211, w_eq(r1, r2), 1);
     return 0;
 }
@@ -627,7 +627,8 @@ fn reused_slot_starts_empty() -> u64 {
 }
 
 fn main() -> u64 {
-    cz_init();
+    exec_init();
+    er_init();
     batch_call_memory_starts_empty();
     destroyed_account_refunded_keeps_storage_wiped();
     warm_set_reverts_with_frame_and_resets_per_tx();
@@ -643,16 +644,6 @@ fn main() -> u64 {
     }
     return 0;
 }
-@trusted("init.tl's exec_init and root.tl's er_init, not checked yet: set up the executor and the state root's tables once") fn cz_init() -> u64 {
-    exec_init();
-    er_init();
-    return 0;
-}
-
-@trusted("root.tl's er_root, not checked yet: the state root into out32") fn cz_er_root(out32: u64) -> u64 {
-    return er_root(out32);
-}
-
 @trusted("evm.tl's ev_exec_frame, not checked yet: runs a depth-0 call frame of code[0..n] at t with no data") fn cz_exec_frame(code: u64, n: u64, t: u64, caller: u64, value: u64, gas: u64) -> u64 {
     return ev_exec_frame(code, n, t, caller, value, 0, 0, 0, gas, 0);
 }

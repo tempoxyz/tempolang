@@ -852,7 +852,7 @@ fn mm_pf_node(n: u64) -> u64 {
 // run: the walk changes nothing, so no root depends on it. key is the
 // 32-byte key (two nibbles a byte); mm_pw 0 (not built) skips it all.
 const MM_PW_D = 4;               // cursors (a power of two)
-const MM_PW_HOT = 3;             // levels a new cursor walks at once
+const MM_PW_HOT = 2;             // levels a new cursor walks at once (3 measured 10% slower)
 var mm_pw: u64;                  // MM_PW_D cursors: node, nibble depth, key
 var mm_pw_i: u64;
 

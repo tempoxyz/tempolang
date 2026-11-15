@@ -18,7 +18,7 @@ var sc_a: u64;
 
 @once fn sc_w(k: u64) -> u64 {
     if sc_b == 0 {
-        sc_b = arena_alloc(32 * 4);
+        sc_b = nd_alloc(32 * 4);
         sc_a = np_c20(0x10600000);
     }
     return sc_b + 32 * k;

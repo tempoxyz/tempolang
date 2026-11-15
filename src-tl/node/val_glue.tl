@@ -174,6 +174,27 @@ const VG_SEL_MS = 100;
 // third of it).
 var vg_build_ms: u64;
 var vg_sel_ms: u64;
+// Block cadence: tempo's leader builds for its target block time
+// (--consensus.target-block-time, 550 ms by default) after the parent, so
+// its block holds what the pool gathered over that time. A tl leader
+// proposed as soon as the parent was notarized: on a mixed devnet its
+// blocks came 50-150 ms after their parents with what had arrived since
+// (at 2,000 tx/s, 59 txs a proposal and nine of ten empty, while tempo's
+// carried 2,400), and on four tl validators the chain made 18 blocks a
+// second, each verified, committed and served by every validator. So
+// node_propose waits (returns 0; the voter asks again on its next step,
+// at most 50 ms later) until the parent's timestamp plus VG_BLOCK_MS
+// less the time the last build took, and a speculative build (below)
+// starts no earlier. Not for the re-proposal of an epoch's last block,
+// nor on a parent this validator holds neither as a candidate nor as its
+// finalized tip. The node
+// input's "T <ms>" sets it (0: propose at once, as before).
+const VG_BLOCK_MS = 550;
+var vg_block_ms: u64;
+var vg_n_pace: u64;          // proposals that waited for the cadence
+var vg_pace_v: u64;          // the view the wait began in, + 1
+var vg_pace_t0: u64;         // and when (ms)
+var vg_pace_ms: u64;         // the last proposal's wait (ms)
 // Sender recovery workers (propose.tl rcw_start): the node input's
 // "W <n>" line, 0 for none.
 const VG_RECW = 2;
@@ -724,6 +745,7 @@ fn node_start(gen: u64) -> u64 {
     vg_spec = VG_SPEC;
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
+    vg_block_ms = VG_BLOCK_MS;
     let chain = 4217;
     let inited = 0;
     let num = 0;
@@ -744,6 +766,8 @@ fn node_start(gen: u64) -> u64 {
         } else if tag == 'K' {
             vg_build_ms = get_dec();
             vg_sel_ms = vg_build_ms / 3;
+        } else if tag == 'T' {
+            vg_block_ms = get_dec();
         } else if tag == 'G' {
             vg_gossip_line();
         } else if tag == 'Z' {
@@ -985,8 +1009,8 @@ var vg_m_st2: [u8; 24] = " stream carried/added ";
 
 @once fn vg_st_init() -> u64 {
     if vg_st_tx == 0 {
-        vg_st_tx = arena_alloc(VG_ST_CAP);
-        vg_st_rx = arena_alloc(VG_ST_CAP);
+        vg_st_tx = nd_alloc(VG_ST_CAP);
+        vg_st_rx = nd_alloc(VG_ST_CAP);
         vg_st_ring = arena_alloc(32 * VG_ST_RING);
     }
     return 0;
@@ -1344,6 +1368,10 @@ fn vg_spec_run() -> u64 {
         return 0;
     }
     let par = bufaddr(vg_sp_par);
+    if vg_pace_wait(par, sk_now_ms()) > 0 {
+        vg_sp_pend = 1;              // not before the cadence's build time
+        return 0;
+    }
     if ep_len != 0 {
         let ph = vg_height(par);
         if ph == U64_ALL || ph + 2 >= ep_last(vg_sp_epoch) || vg_can_log(vg_sp_epoch, ph + 1) == 1 {
@@ -1473,7 +1501,7 @@ fn node_certify(digest: u64) -> u64 {
 
 // " w=<unix ms>" (the wall clock) at the end of every P and F line, so a
 // soak's proposals and finalizations line up with the other nodes' logs.
-fn vg_wall() -> u64 {
+@total fn vg_wall() -> u64 {
     put(' ');
     put('w');
     put('=');
@@ -1490,6 +1518,41 @@ fn vg_kv(k: u64, v: u64) -> u64 {
     return 0;
 }
 
+// ms until a block on parent is due to be built (the cadence above), 0
+// when now: its timestamp plus vg_block_ms, less the last build's time
+// (at most half the cadence).
+fn vg_pace_wait(parent: u64, now: u64) -> u64 {
+    if vg_block_ms == 0 {
+        return 0;
+    }
+    // the parent: a candidate, or the finalized tip (a block finalizes
+    // within a view or two, before its child's leader is known)
+    let pms = 0;
+    let pn = 0;
+    let s = vt_find(parent);
+    if s != VT_NONE {
+        pms = vt_ms[s];
+        pn = vt_num[s];
+    } else if vt_have_tip == 1 && mem_eq(parent, vt_tip, 32) == 1 {
+        pms = vt_tip_ms;
+        pn = vt_tip_num;
+    } else {
+        return 0;
+    }
+    if ep_len != 0 && pn == ep_last(ep_of(pn)) {
+        return 0;
+    }
+    let lead = pr_ms;
+    if lead > vg_block_ms / 2 {
+        lead = vg_block_ms / 2;
+    }
+    let due = pms + vg_block_ms - lead;
+    if now >= due {
+        return 0;
+    }
+    return due - now;
+}
+
 var vg_k_pre: [u8; 8] = "pre";
 var vg_k_cls: [u8; 8] = "cls_us";
 var vg_k_lres: [u8; 8] = "lres_us";
@@ -1500,6 +1563,7 @@ var vg_k_lanes: [u8; 8] = "lanes";
 var vg_k_wait: [u8; 8] = "wait_us";
 var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
+var vg_k_pace: [u8; 8] = "pace_ms";
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
@@ -1509,7 +1573,19 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let ocu = 0;
     vt_extra_n = 0;
     let what = 0;
-    mp_poll(sk_now_ms());
+    let pnow = sk_now_ms();
+    mp_poll(pnow);
+    if vg_pace_v != view + 1 {
+        vg_pace_v = view + 1;
+        vg_pace_t0 = pnow;
+    }
+    if vg_pace_wait(parent, pnow) > 0 {
+        return 0;
+    }
+    vg_pace_ms = pnow - vg_pace_t0;
+    if vg_pace_ms > 0 {
+        vg_n_pace = vg_n_pace + 1;
+    }
     if ep_len != 0 {
         let ph = vg_height(parent);
         let e = sx_hook_epoch;
@@ -1666,6 +1742,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vg_kv(bufaddr(vg_k_root), pr_stg[PR_G_ROOT]);
     vg_kv(bufaddr(vg_k_seal), pr_stg[PR_G_SEAL]);
     vg_kv(bufaddr(vg_k_lanes), pr_stg[PR_G_LANES]);
+    if vg_pace_ms > 0 {
+        vg_kv(bufaddr(vg_k_pace), vg_pace_ms);
+    }
     vg_kv(bufaddr(vg_k_wait), wu);
     vg_kv(bufaddr(vg_k_send), su);
     if what == 1 {

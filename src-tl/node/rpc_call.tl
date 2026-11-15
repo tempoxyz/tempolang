@@ -1523,7 +1523,7 @@ fn rc_m_item(p: u64, k: u64) -> u64 {
 }
 
 // The word at w as a u64 when it is at most lim, else lim.
-fn rc_w_small(w: u64, lim: u64) -> u64 {
+@total @span(w, 32) fn rc_w_small(w: u64, lim: u64) -> u64 {
     let i = 0;
     while i < 24 fuel 24 {
         if load8(w + i) != 0 {
@@ -1533,7 +1533,7 @@ fn rc_w_small(w: u64, lim: u64) -> u64 {
     }
     let v = 0;
     i = 24;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         v = (v << 8) | load8(w + i);
         i = i + 1;
     }

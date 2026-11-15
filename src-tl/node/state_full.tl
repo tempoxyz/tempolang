@@ -103,6 +103,20 @@ var sf_canary: u64;           // tests only: 1 seal loses a record, 2 drop leave
 var sf_blk_first: u64;        // number of the first block of the open stack
 var sf_ov_num: [u64; SF_OV_MAX];   // an overlay's block number
 var sf_ov_first: [u64; SF_OV_MAX]; // and the first block its records cover
+// Where the tries are (sf_tpos): a block's state_root leaves them holding
+// the tables' values exactly (no dirty record), and ovl_seal keeps that
+// position as the overlay's slot + 2 (1: the committed head, once
+// ovl_commit made that overlay the head; 0: unknown), with st_tgen
+// (store/state.tl: bumped whenever a trie changes). Positioning writes
+// records back and forth (vt_rewind's ovl_home, then node_finalized's
+// ovl_commit), marking each dirty; when the state is positioned at sf_tpos
+// again with no trie change since, every table record holds the value its
+// trie leaf has, so sf_tclean drops the marks and keeps the root instead
+// of inserting and hashing each record again (the next block's parent root
+// check, state_begin_block, then costs nothing).
+var sf_tpos: u64;
+var sf_tgen: u64;
+var sf_n_tclean: u64;         // positionings that kept the root (stats)
 
 @once fn sf_init() -> u64 {
     if sf_ready == 1 {
@@ -317,6 +331,41 @@ fn sf_position(x: u64) -> u64 {
         sf_path[sf_depth] = sf_tp[sf_depth];
         sf_depth = sf_depth + 1;
     }
+    let want = 1;
+    if x != SF_NONE {
+        want = x + 2;
+    }
+    if sf_tpos == want && sf_tgen == st_tgen && st_in_block == 0 && st_pmode == 0 {
+        sf_tclean();
+    }
+    return 0;
+}
+
+// The tables are at sf_tpos and the tries unchanged since: every dirty
+// record holds its trie leaf's value, so the marks go and the root stays.
+fn sf_tclean() -> u64 {
+    let i = 0;
+    while i < st_dan fuel 1099511627776 {
+        store64(load64(st_da + 8 * i) + ST_A_DIRTY, 0);
+        i = i + 1;
+    }
+    st_dan = 0;
+    i = 0;
+    while i < st_dsn fuel 1099511627776 {
+        store64(load64(st_ds + 8 * i) + ST_S_DIRTY, 0);
+        i = i + 1;
+    }
+    st_dsn = 0;
+    st_root_ok = 1;
+    sf_n_tclean = sf_n_tclean + 1;
+    return 0;
+}
+
+// After overlay slots were freed: a freed sf_tpos is unknown again.
+fn sf_tfreed() -> u64 {
+    if sf_tpos >= 2 && sf_ov_live[sf_tpos - 2] != 1 {
+        sf_tpos = 0;
+    }
     return 0;
 }
 
@@ -383,6 +432,12 @@ fn ovl_seal(d32: u64) -> u64 {
     if slot == SF_OV_MAX {
         return IF_INVALID;
     }
+    // the tries hold the block's post-state when its root was the last
+    // thing computed (see sf_tpos)
+    let tok = 0;
+    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 && st_pmode == 0 {
+        tok = 1;
+    }
     sf_epoch = sf_epoch + 1;
     let rs = sf_pn;
     let j = 0;
@@ -435,6 +490,11 @@ fn ovl_seal(d32: u64) -> u64 {
     sf_path[sf_depth] = slot;
     sf_depth = sf_depth + 1;
     sf_open = 0;
+    sf_tpos = 0;
+    if tok == 1 {
+        sf_tpos = slot + 2;
+        sf_tgen = st_tgen;
+    }
     return IF_OK;
 }
 
@@ -500,6 +560,7 @@ fn ovl_drop(d32: u64) -> u64 {
         i = i + 1;
     }
     sf_gc();
+    sf_tfreed();
     return IF_OK;
 }
 
@@ -546,6 +607,14 @@ fn ovl_commit(d32: u64) -> u64 {
     }
     sf_depth = 0;
     st_cp32(sf_head, d32);
+    // the tries at the committed overlay are at the head now; at the old
+    // head, or at a freed overlay, they are not
+    if sf_tpos == x + 2 {
+        sf_tpos = 1;
+    } else if sf_tpos == 1 {
+        sf_tpos = 0;
+    }
+    sf_tfreed();
     sf_gc();
     sf_compact();
     return IF_OK;
@@ -644,9 +713,9 @@ fn sfh_rec(i: u64) -> u64 {
     return sfh_pool + SF_REC * (i % sfh_cap);
 }
 
-@once fn sfh_init() -> u64 {
+@total @once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
-        sfh_pool = mmap(SFH_POOL);
+        sfh_pool = nd_mmap(SFH_POOL);
         sfh_cap = SFH_POOL / SF_REC;
     }
     return 0;
@@ -679,7 +748,7 @@ fn sfh_open(first: u64, n: u64) -> u64 {
 fn sfh_close(c: u64, n: u64) -> u64 {
     sfh_num[c] = n + 1;
     sfh_top = n + 1;
-    sfh_blocks = sfh_blocks + 1;
+    sfh_blocks = wadd(sfh_blocks, 1);
     return 0;
 }
 
@@ -750,6 +819,7 @@ fn state_commit() -> u64 {
     if st_in_block == 1 && sf_gen == 0 {
         sfh_file_journal();
     }
+    sf_tpos = 0;
     return st_commit_one();
 }
 

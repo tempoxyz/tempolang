@@ -66,10 +66,10 @@ var pf_bal: [u8; 32];
 var pf_ch: [u8; 32];
 var pf_sroot: [u8; 32];
 
-fn pf_buf_init() -> u64 {
+@total fn pf_buf_init() -> u64 {
     if pf_keys == 0 {
-        pf_keys = mmap(32 * PF_MAXK);
-        pf_msg = arena_alloc(256);
+        pf_keys = nd_mmap(32 * PF_MAXK);
+        pf_msg = nd_alloc(256);
     }
     return 0;
 }

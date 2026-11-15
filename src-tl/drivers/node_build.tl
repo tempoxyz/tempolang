@@ -35,7 +35,7 @@
 //      seal_tx_s= fin_tx_s= p50_txs= max_txs=
 // (a stage's tx_s: the transactions over that stage's time alone; tx_per_s
 // over all of them; all_built: 1 when every block was built and became the
-// tip).
+// tip), with TL_PAR set followed by node/import.tl's par_* fields.
 
 var nb_args: [u8; 32];
 const NB_WN = 512;
@@ -543,6 +543,7 @@ fn main() -> u64 {
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
     nb_kw(31, nb_n - nb_used + mp_live);
+    imp_px_summary();
     put('\n');
     flush();
     return 0;

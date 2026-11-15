@@ -32,14 +32,14 @@ var ip_gn: u64;      // ip_groups: groups read
 var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 var ip_bad: u64;     // ip_utf8_seq: length of the maximal invalid prefix
 
-@once fn ip_init() -> u64 {
+@total @once fn ip_init() -> u64 {
     if ip_inited == 1 {
         return 0;
     }
     ip_inited = 1;
-    ip_o = arena_alloc(32);
-    ip_seg = arena_alloc(64);
-    ip_tl = arena_alloc(64);
+    ip_o = nd_alloc(32);
+    ip_seg = nd_alloc(64);
+    ip_tl = nd_alloc(64);
     return 0;
 }
 

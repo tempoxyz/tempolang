@@ -269,7 +269,7 @@ var hd_mc_miss: u64;
 // s0..s3 are the entry's second four words, and the second half is
 // pad32(s0) when m is 1 (hd_map), else s0..s3 as they are; it is written to
 // b[32..64] only on a miss.
-fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
+@total @span(out32, 32, b, 64, c, 524264) fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
     let w0 = load64(b);
     let w1 = load64(b + 8);
     let w2 = load64(b + 16);
@@ -284,7 +284,7 @@ fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: 
         store64(out32 + 8, load64(e + 72));
         store64(out32 + 16, load64(e + 80));
         store64(out32 + 24, load64(e + 88));
-        hd_mc_hit = hd_mc_hit + 1;
+        hd_mc_hit = wadd(hd_mc_hit, 1);
         return 0;
     }
     if m == 1 {
@@ -312,7 +312,7 @@ fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: 
     store64(e + 80, load64(out32 + 16));
     store64(e + 88, load64(out32 + 24));
     store64(e + 96, 1);
-    hd_mc_miss = hd_mc_miss + 1;
+    hd_mc_miss = wadd(hd_mc_miss, 1);
     return 0;
 }
 
@@ -1497,7 +1497,7 @@ fn px_pn_flush() -> u64 {
 }
 
 // 1 when the 16 big-endian bytes at a are below those at b
-fn px_lt16(a: u64, b: u64) -> u64 {
+@total @span(a, 16, b, 16) fn px_lt16(a: u64, b: u64) -> u64 {
     let x = w_bswap(load64(a));
     let y = w_bswap(load64(b));
     if x != y {
@@ -1534,7 +1534,7 @@ const PX_ONES = 18446744073709551615;
 // Delta-window arithmetic on 32-byte big-endian words, mod 2^256: out =
 // a - b (px_dsub) and out = a + d (px_dadd), in 64 bits when the values
 // fit (a fee slot's), else through exec/word.tl with the 64-byte scratch w.
-fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, b, 32, w, 64) fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
     if (load64(a) | load64(a + 8) | load64(a + 16) | load64(b) | load64(b + 8) | load64(b + 16)) == 0 {
         let x = w_bswap(load64(a + 24));
         let y = w_bswap(load64(b + 24));
@@ -1544,7 +1544,7 @@ fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
             lo = x - y;
         } else {
             hi = PX_ONES;
-            lo = (PX_ONES - (y - x)) + 1;
+            lo = wsub(0, y - x);
         }
         store64(out, hi);
         store64(out + 8, hi);
@@ -1559,7 +1559,7 @@ fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, d, 32, w, 64) fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
     let dh = load64(d);
     if (load64(a) | load64(a + 8) | load64(a + 16)) == 0 && load64(d + 8) == dh && load64(d + 16) == dh && (dh == 0 || dh == PX_ONES) {
         let x = w_bswap(load64(a + 24));
@@ -1568,7 +1568,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
             store64(out, 0);
             store64(out + 8, 0);
             store64(out + 16, 0);
-            store64(out + 24, w_bswap(x + y));
+            store64(out + 24, w_bswap(wadd(x, y)));
             return 0;
         }
         if dh == PX_ONES && y != 0 {
@@ -1582,7 +1582,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
                 store64(out, PX_ONES);
                 store64(out + 8, PX_ONES);
                 store64(out + 16, PX_ONES);
-                store64(out + 24, w_bswap(x + y));
+                store64(out + 24, w_bswap(wadd(x, y)));
             }
             return 0;
         }
@@ -2339,9 +2339,9 @@ fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
 }
 
 // hd_rpc_mw and the buffers made with it, on first use.
-@once fn hd_rpc_mw_once() -> u64 {
+@total @once fn hd_rpc_mw_once() -> u64 {
     if hd_rpc_mw == 0 {
-        hd_rpc_mw = arena_alloc(32);
+        hd_rpc_mw = nd_alloc(32);
     }
     return 0;
 }
@@ -2587,10 +2587,10 @@ var hd_ln: u64;          // 4 scratch words: key bytes, value, slot, map base
 var hd_la: u64;          // 3 argument words
 var hd_lnow: u64;
 
-@once fn hd_ln_init() -> u64 {
+@total @once fn hd_ln_init() -> u64 {
     if hd_ln == 0 {
-        hd_ln = arena_alloc(32 * 4);
-        hd_la = arena_alloc(32 * 3);
+        hd_ln = nd_alloc(32 * 4);
+        hd_la = nd_alloc(32 * 3);
     }
     return 0;
 }
@@ -2694,10 +2694,10 @@ fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
 }
 
 // Low 64 bits of a 32-byte big-endian value.
-fn hd_be64(p: u64) -> u64 {
+@total @span(p, 32) fn hd_be64(p: u64) -> u64 {
     let v = 0;
     let i = 24;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         v = (v << 8) | load8(p + i);
         i = i + 1;
     }
@@ -3669,9 +3669,9 @@ var hd_cr_c: [u64; 2];   // the configurable roles (S_CA_SIG slots) for register
 var hd_cr_s: [u64; 2];   //   and their account slots
 var hd_cr_n: u64;
 
-@once fn hd_rk_init() -> u64 {
+@total @once fn hd_rk_init() -> u64 {
     if hd_rk_w == 0 {
-        hd_rk_w = arena_alloc(32 * 8);
+        hd_rk_w = nd_alloc(32 * 8);
     }
     hd_rk_n = 0;
     hd_cr_n = 0;
@@ -3780,7 +3780,7 @@ fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
 fn hd_inv(k: u64) -> u64 {
     hd_inv_last = k;
     if HD_DEBUG == 1 && hd_dbg < 40 {
-        hd_dbg = hd_dbg + 1;
+        hd_dbg = wadd(hd_dbg, 1);
         put(73); put(78); put(86); put(32); put_num(k); put(32);
         hd_phex(hd_fee_payer, 20); put(32); hd_phex(hd_fee_token, 20); put(10);
     }
@@ -4201,13 +4201,13 @@ var hd_rw: u64;          // 16 scratch words
 
 @once fn hd_rww(k: u64) -> u64 {
     if hd_rw == 0 {
-        hd_rw = arena_alloc(32 * 16);
+        hd_rw = nd_alloc(32 * 16);
     }
     return hd_rw + 32 * k;
 }
 
 // k32 = base32 + i
-fn hd_rw_add(k32: u64, base32: u64, i: u64) -> u64 {
+@total fn hd_rw_add(k32: u64, base32: u64, i: u64) -> u64 {
     let w = hd_rww(14);
     w_from_be(w, base32, 0, 32);
     let a = hd_rww(15);
@@ -4628,7 +4628,7 @@ var hd_sn: u64;          // length of the last hd_set_len
 
 @once fn hd_sw(k: u64) -> u64 {
     if hd_sb == 0 {
-        hd_sb = arena_alloc(32 * 12);
+        hd_sb = nd_alloc(32 * 12);
     }
     return hd_sb + 32 * k;
 }
