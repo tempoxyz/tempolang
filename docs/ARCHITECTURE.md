@@ -6219,7 +6219,11 @@ state-gas reservoir.
   1,000 programs went from 93 over-strict to 0, and 5,000 more give 0
   over-strict and 0 unsound (`ok_run_const_scope.tl`,
   `reject_run_const_shadow.tl`, `reject_run_const_param.tl` kill the
-  scope rule's 7 non-equivalent mutants). FEAT 1 adds `@once` regions (for the consensus branch that
+  scope rule's 7 non-equivalent mutants). A let or parameter may no longer name a
+  const at all (117, in build0 and check0 alike), so a const's name always
+  means the const where a check reads it (fuel caps, guard bounds, loop
+  steps, syscall numbers): `reject_shadow_const_let.tl`, `_param`, `_loop`
+  and `_fuel`. FEAT 1 adds `@once` regions (for the consensus branch that
   introduces it) with a counter that must never pass 1; on that branch it
   found regions that run twice (a guard set on only some paths, an early
   return or a re-entering call before the set, a reset behind a shadowing
