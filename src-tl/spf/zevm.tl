@@ -45,8 +45,8 @@ var zv_millis: u64;
 var zv_gas_limit: u64;
 var zv_beneficiary: u64;              // 20 bytes
 var zv_zero32: u64;
-var zv_spec: u64;                     // TempoHardfork index (0 Genesis .. 18 T14)
-var zv_tempo: u64;                    // gas.tl TEMPO_x
+var zv_spec: Hardfork;                // TempoHardfork (Genesis .. T14)
+var zv_tempo: Fork;                   // gas.tl Fork
 var zv_chain_id: u64;
 var zv_prague: u64;
 var zv_cancun: u64;
@@ -153,25 +153,105 @@ fn zv_fork_block(tag: u64, n: u64) -> u64 {
     return 0;
 }
 
+// TempoHardfork::VARIANTS of the SPFW v1 config (tags 0x200 + i): the tempo-chainspec the
+// zones pin builds on, which ends at T14. A variant added here (a zones bump to a tempo
+// with T15) adds its tag to spf.tl SCFG_NTEMPO and must name its Fork in zv_tempo_of,
+// whose match has no _ arm (error 80 until it does).
+enum Hardfork {
+    Genesis,
+    T0,
+    T1,
+    T1A,
+    T1B,
+    T1C,
+    T2,
+    T3,
+    T4,
+    T5,
+    T6,
+    T7,
+    T8,
+    T9,
+    T10,
+    T11,
+    T12,
+    T13,
+    T14,
+}
+
 // tempo_hardfork_at(t): the last TempoHardfork active at t, else Genesis.
-fn zv_tempo_hardfork_at(t: u64) -> u64 {
-    let i = 18;
-    while i > 0 fuel 19 {
+fn zv_tempo_hardfork_at(t: u64) -> Hardfork {
+    let i = Hardfork.count - 1;
+    while i > 0 fuel Hardfork.count {
         if zv_fork_ts(0x200 + i, t) {
-            return i;
+            return Hardfork(i);
         }
         i = i - 1;
     }
-    return 0;
+    return Hardfork.Genesis;
 }
 
-// gas.tl's Tempo fork for a TempoHardfork index: the same numbering from T0;
-// Genesis runs T0's rules (as the node adapter).
-fn zv_tempo_of(i: u64) -> u64 {
-    if i == 0 {
-        return TEMPO_T0;
+// gas.tl's Tempo fork for a TempoHardfork: the same names from T0; Genesis runs T0's
+// rules (as the node adapter).
+fn zv_tempo_of(h: Hardfork) -> Fork {
+    let f = Fork.T0;
+    match h {
+        Hardfork.Genesis | Hardfork.T0 => {
+            f = Fork.T0;
+        }
+        Hardfork.T1 => {
+            f = Fork.T1;
+        }
+        Hardfork.T1A => {
+            f = Fork.T1A;
+        }
+        Hardfork.T1B => {
+            f = Fork.T1B;
+        }
+        Hardfork.T1C => {
+            f = Fork.T1C;
+        }
+        Hardfork.T2 => {
+            f = Fork.T2;
+        }
+        Hardfork.T3 => {
+            f = Fork.T3;
+        }
+        Hardfork.T4 => {
+            f = Fork.T4;
+        }
+        Hardfork.T5 => {
+            f = Fork.T5;
+        }
+        Hardfork.T6 => {
+            f = Fork.T6;
+        }
+        Hardfork.T7 => {
+            f = Fork.T7;
+        }
+        Hardfork.T8 => {
+            f = Fork.T8;
+        }
+        Hardfork.T9 => {
+            f = Fork.T9;
+        }
+        Hardfork.T10 => {
+            f = Fork.T10;
+        }
+        Hardfork.T11 => {
+            f = Fork.T11;
+        }
+        Hardfork.T12 => {
+            f = Fork.T12;
+        }
+        Hardfork.T13 => {
+            f = Fork.T13;
+        }
+        Hardfork.T14 => {
+            f = Fork.T14;
+        }
     }
-    return i;
+    return f;
 }
 
 // ---- results ----
@@ -644,7 +724,7 @@ fn zevm_execute_block(bi: u64, ph: u64) -> u64 {
         if zv_logs_have_withdrawal_request() {
             return zv_fail(SE_BlockPostExecution);
         }
-        if zv_tempo >= TEMPO_T13 && zv_logs_have_processed_deposit() {
+        if zv_tempo >= Fork.T13 && zv_logs_have_processed_deposit() {
             return zv_fail(SE_BlockPostExecution);
         }
     }

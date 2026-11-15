@@ -216,7 +216,7 @@ fn zw_enqueue(fee: u64) -> u64 {
         if k == 6 {
             w_store4(v, load64(zw_tw(16)), load64(zw_tw(16) + 8), 0, 0);
         }
-        if gas_tempo < TEMPO_T4 && k != 2 && k != 5 {
+        if gas_tempo < Fork.T4 && k != 2 && k != 5 {
             let tl = zw_tw(8);
             let rl = zs_sload(a, s, tl);
             if rl != 0 {

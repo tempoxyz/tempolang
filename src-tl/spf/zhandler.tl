@@ -152,7 +152,7 @@ fn tempo_tx_pre(sender: u64, gl: u64) -> u64 {
             zx_tx_fail();            // FeePaymentError / fatal
             return zh_no(109);
         }
-        if gas_tempo >= TEMPO_T7 {
+        if gas_tempo >= Fork.T7 {
             let hk = 0;
             if zh_aa_active {
                 hk = zh_kc_fee_key(zh_tw(2));
@@ -422,13 +422,13 @@ fn zh_exec_aa() -> u64 {
     }
     if ztx_fee_payer_state == 1 {
         w_copy(zh_payer, ztx_fee_payer);
-        if tempo >= TEMPO_T2 && w_eq(zh_payer, ztx_sender) {
+        if tempo >= Fork.T2 && w_eq(zh_payer, ztx_sender) {
             return zh_no(121);                // SelfSponsoredFeePayer
         }
     } else {
         w_copy(zh_payer, ztx_sender);
     }
-    let expiring = tempo >= TEMPO_T1 && zh_is_max(ztx_nonce_key);
+    let expiring = tempo >= Fork.T1 && zh_is_max(ztx_nonce_key);
     if ztx_chain_id != zv_chain_id {
         return zh_no(122);                    // InvalidChainId
     }
@@ -481,13 +481,13 @@ fn zh_exec_aa() -> u64 {
         floor = gp(GP_TX) + gp(GP_TX_FLOOR_PER_TOKEN) * tokens;
     }
     let nonce_key_zero = w_is_zero(ztx_nonce_key);
-    if tempo >= TEMPO_T1 {
+    if tempo >= Fork.T1 {
         if expiring {
             init = init + ZH_EXPIRING_NONCE_GAS;
         } else if ztx_nonce == 0 {
             init = init + gp(GP_NEW_ACCOUNT);
         } else if nonce_key_zero == 0 {
-            if tempo >= TEMPO_T2 {
+            if tempo >= Fork.T2 {
                 init = init + 5200;  // TEMPO_T2_EXISTING_NONCE_KEY_GAS
             } else {
                 init = init + 5000;  // TEMPO_T1_EXISTING_NONCE_KEY_GAS
@@ -497,19 +497,19 @@ fn zh_exec_aa() -> u64 {
     // pre-T1: 2D nonce key gas (spec.gas_new_nonce_key / gas_existing_nonce_key, T1 values),
     // added before the gas-limit check from T0 and after it at Genesis
     let nonce_2d = 0;
-    if tempo < TEMPO_T1 && nonce_key_zero == 0 {
+    if tempo < Fork.T1 && nonce_key_zero == 0 {
         nonce_2d = 5000;             // TEMPO_T1_EXISTING_NONCE_KEY_GAS
         if ztx_nonce == 0 {
             nonce_2d = 22100;        // TEMPO_T1_NEW_NONCE_KEY_GAS
         }
     }
-    if zv_spec >= 1 {
+    if zv_spec >= Hardfork.T0 {
         init = init + nonce_2d;
     }
     if gl < init || gl < floor {
         return zh_no(132);
     }
-    init = init + (zv_spec == 0) * nonce_2d;
+    init = init + (zv_spec == Hardfork.Genesis) * nonce_2d;
     // Genesis: the nonce-key gas came after the check, so the initial gas may pass the
     // limit; tempo-revm then runs the batch with a u64::MAX budget (initial_gas_and_reservoir)
     // and revm's saturating Gas arithmetic settles it (zh_aa_body).
@@ -601,14 +601,14 @@ fn zh_aa_body(sender: u64, gl: u64, init: u64, floor: u64, expiring: u64, nonce_
     }
     sx_touch_j(sender);
     if expiring {
-        if zv_tempo < TEMPO_T12 && ztx_nonce != 0 {
+        if zv_tempo < Fork.T12 && ztx_nonce != 0 {
             return zh_no(137);
         }
         if ztx_valid_before == 0 {
             return zh_no(138);
         }
         let h = ztx_hash;
-        if zv_tempo >= TEMPO_T1B {
+        if zv_tempo >= Fork.T1B {
             h = ztx_unique_id;
         }
         zx_in_pc = 1;
@@ -660,7 +660,7 @@ fn zh_aa_body(sender: u64, gl: u64, init: u64, floor: u64, expiring: u64, nonce_
     // execute_multi_call
     let snap = jr_n;
     // prevalidate_keychain_call_scopes (T3+, keychain signatures): metered scope matching
-    if skip == 0 && zv_tempo >= TEMPO_T3 && ztx_sig_kind >= 3 {
+    if skip == 0 && zv_tempo >= Fork.T3 && ztx_sig_kind >= 3 {
         zx_in_pc = 1;
         let rs = zpc_keychain_call_scopes(ztx_sender, ztx_key_id, remaining);
         zx_in_pc = 0;
@@ -761,10 +761,10 @@ fn zk2_is_keychain() -> u64 {
 fn zh_kc_env() -> u64 {
     zk2_tw(0);
     let spec = zv_spec;
-    let t1c = zv_tempo >= TEMPO_T1C;
+    let t1c = zv_tempo >= Fork.T1C;
     zk2_same = 0;
     if zk2_is_keychain() {
-        if zv_tempo >= TEMPO_T3 && ztx_ncalls != 0 && ztx_call_create(0) == 1 {
+        if zv_tempo >= Fork.T3 && ztx_ncalls != 0 && ztx_call_create(0) == 1 {
             return 1;
         }
 
@@ -779,7 +779,7 @@ fn zh_kc_env() -> u64 {
     if ztx_has_key_auth == 0 {
         return 0;
     }
-    let t6 = zv_tempo >= TEMPO_T6;
+    let t6 = zv_tempo >= Fork.T6;
     if zk2_is_keychain() {
         if ztx_key_id_ok == 0 {
             return 1;                // AccessKeyRecoveryFailed
@@ -788,7 +788,7 @@ fn zh_kc_env() -> u64 {
         if zk2_same == 0 && t6 == 0 {
             return 1;
         }
-        if zk2_same && zv_tempo >= TEMPO_T3 && ztx_ka_key_type != ztx_sig_inner_kind {
+        if zk2_same && zv_tempo >= Fork.T3 && ztx_ka_key_type != ztx_sig_inner_kind {
             return 1;
         }
     }
@@ -816,10 +816,10 @@ fn zh_kc_env() -> u64 {
     } else if ztx_ka_chain_id != 0 && ztx_ka_chain_id != zv_chain_id {
         return 1;
     }
-    if ztx_ka_has_witness && zv_tempo < TEMPO_T5 {
+    if ztx_ka_has_witness && zv_tempo < Fork.T5 {
         return 1;
     }
-    if zv_tempo < TEMPO_T3 {
+    if zv_tempo < Fork.T3 {
         if ztx_ka_has_calls {
             return 1;
         }
@@ -867,34 +867,34 @@ fn zh_kc_intrinsic() -> u64 {
     if ztx_ka_has_limits {
         nl = ztx_ka_limits_n;
     }
-    if zv_tempo < TEMPO_T1B {
+    if zv_tempo < Fork.T1B {
         return ZK2_KEY_AUTH_BASE_GAS + sig_gas + nl * ZK2_KEY_AUTH_PER_LIMIT_GAS;
     }
     let sload = gp(GP_COLD_SLOAD);
     let slots = nl;
-    if zv_tempo >= TEMPO_T3 {
+    if zv_tempo >= Fork.T3 {
         slots = nl * 2;
     }
     let nss = 1 + slots;
-    if zv_tempo >= TEMPO_T3 {
+    if zv_tempo >= Fork.T3 {
         nss = nss + zh_kc_scope_slots();
     }
     // sstore_set_without_load_cost of the spec's gas table (TIP-1016 off): 20000 before
     // T1, SSTORE_CREATE_COST (250000) from T1, the 5000 residual from T7 (+ STORAGE_CREDIT_VALUE)
     let sstore = 20000;
-    if zv_tempo >= TEMPO_T7 {
+    if zv_tempo >= Fork.T7 {
         sstore = 5000 + 245000;
-    } else if zv_tempo >= TEMPO_T1 {
+    } else if zv_tempo >= Fork.T1 {
         sstore = 250000;
     }
     let g = sig_gas + sload + sstore * nss + 2000;
     if ztx_ka_has_witness {
         g = g + sload + ZK2_EVENT_BUFFER;
     }
-    if zv_tempo >= TEMPO_T6 && ztx_ka_is_admin {
+    if zv_tempo >= Fork.T6 && ztx_ka_is_admin {
         g = g + ZK2_EVENT_BUFFER;
     }
-    if zv_tempo >= TEMPO_T4 {
+    if zv_tempo >= Fork.T4 {
         g = g + zh_kc_scope_extra();
     }
     return g;
@@ -944,7 +944,7 @@ fn zh_kc_scope_slots() -> u64 {
     }
     zh_kc_scope_count();
     let n = ztx_ka_calls_n;
-    if zv_tempo >= TEMPO_T4 {
+    if zv_tempo >= Fork.T4 {
         return 1 + n * 2 + 1 + zh_sc_sel * 2 + zh_sc_sets + zh_sc_con + zh_sc_rec * 2;
     }
     return 1 + n * 3 + zh_sc_sel * 3 + zh_sc_con + zh_sc_rec * 2;
@@ -994,7 +994,7 @@ fn zh_kc_before_fee(spend: u64) -> u64 {
         return zk2_t6_signer_check();
     }
     let st = 255;
-    if ztx_has_key_auth || zv_tempo >= TEMPO_T1 {
+    if ztx_has_key_auth || zv_tempo >= Fork.T1 {
         st = ztx_sig_inner_kind;
     }
     zx_in_pc = 1;
@@ -1025,7 +1025,7 @@ fn zh_kc_before_fee(spend: u64) -> u64 {
 // T6: a key authorization signed by someone other than the caller must be
 // signed by the loaded admin access key of the same signature type.
 fn zk2_t6_signer_check() -> u64 {
-    if zv_tempo < TEMPO_T6 || ztx_has_key_auth == 0 {
+    if zv_tempo < Fork.T6 || ztx_has_key_auth == 0 {
         return 0;
     }
     if w_eq(zk2_signer, ztx_sender) {
@@ -1060,8 +1060,8 @@ fn zh_kc_after_fee(gl: u64, init: u64) -> u64 {
     if ztx_has_key_auth == 0 {
         return 0;
     }
-    let t1 = zv_tempo >= TEMPO_T1;
-    let t1b = zv_tempo >= TEMPO_T1B;
+    let t1 = zv_tempo >= Fork.T1;
+    let t1b = zv_tempo >= Fork.T1B;
     let snap = jr_n;
     let lim = ZH_MAX64;
     if t1 && t1b == 0 {

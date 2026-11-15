@@ -299,7 +299,7 @@ fn nfin_verify(cert: u64, n: u64, hash: u64, number: u64, epoch_len: u64) -> u64
     if n + 1 > 4096 {
         return 1;
     }
-    store8(nfin_buf, CW_FINALIZE);
+    store8(nfin_buf, VoteKind.Finalize);
     let i = 0;
     while i < n fuel 4096 {
         store8(nfin_buf + 1 + i, load8(cert + i));

@@ -355,20 +355,20 @@ fn pl_u64f(f: u64) -> u64 {
 // checks it first) into pl_ireq and its floor into pl_freq.
 fn pl_intrinsic(t: u64) -> u64 {
     let s = pv[t];
-    let ty = po[t];
+    let ty = TxType(po[t]);
     let df = fld(s, 5);
     let tf = fld(s, 3);
     let al = 0;
     let au = 0;
-    if ty == TX_2930 {
+    if ty == TxType.Eip2930 {
         df = fld(s, 6);
         tf = fld(s, 4);
         al = fld(s, 7);
-    } else if ty != TX_LEGACY {
+    } else if ty != TxType.Legacy {
         df = fld(s, 7);
         tf = fld(s, 5);
         al = fld(s, 8);
-        if ty == TX_7702 {
+        if ty == TxType.Eip7702 {
             au = fld(s, 9);
         }
     }
@@ -409,7 +409,7 @@ fn pl_intrinsic(t: u64) -> u64 {
             k2 = k2 + 1;
         }
     }
-    if na_tempo(load64(pl_env + BE_HARDFORK)) >= TEMPO_T1 {
+    if na_tempo(load64(pl_env + BE_HARDFORK)) >= Fork.T1 {
         g = g + gp(GP_NEW_ACCOUNT) * newacc;
     }
     pl_ireq = g;
@@ -423,7 +423,7 @@ fn pl_intrinsic(t: u64) -> u64 {
 // Fields of the decoded transaction t into plf_*.
 fn pl_fields(t: u64) -> u64 {
     let s = pv[t];
-    let ty = po[t];
+    let ty = TxType(po[t]);
     plf_kind = PL_KPROTO;
     plf_vb = 0;
     plf_va = 0;
@@ -431,11 +431,11 @@ fn pl_fields(t: u64) -> u64 {
     plf_has_chain = 1;
     plf_mp = 0;
     pl_has_value = 0;
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         pl_has_value = pl[fld(s, 4)] != 0;
-    } else if ty == TX_2930 {
+    } else if ty == TxType.Eip2930 {
         pl_has_value = pl[fld(s, 5)] != 0;
-    } else if ty != TX_TEMPO {
+    } else if ty != TxType.Tempo {
         pl_has_value = pl[fld(s, 6)] != 0;
     }
     let i = 0;
@@ -443,7 +443,7 @@ fn pl_fields(t: u64) -> u64 {
         store8(plf_nk + i, 0);
         i = i + 1;
     }
-    if ty == TX_LEGACY {
+    if ty == TxType.Legacy {
         plf_nonce = pv[fld(s, 0)];
         plf_mf = pl_u64f(fld(s, 1));
         plf_gas = pv[fld(s, 2)];
@@ -456,13 +456,13 @@ fn pl_fields(t: u64) -> u64 {
         return 0;
     }
     plf_chain = pv[fld(s, 0)];
-    if ty == TX_2930 {
+    if ty == TxType.Eip2930 {
         plf_nonce = pv[fld(s, 1)];
         plf_mf = pl_u64f(fld(s, 2));
         plf_gas = pv[fld(s, 3)];
         return 0;
     }
-    if ty == TX_TEMPO {
+    if ty == TxType.Tempo {
         plf_mp = pl_u64f(fld(s, 1));
         plf_mf = pl_u64f(fld(s, 2));
         plf_gas = pv[fld(s, 3)];
@@ -717,7 +717,7 @@ var pm_replay: [u8; 48] = "expiring nonce transaction already included";
 fn pl_fail_expiring() -> u64 {
     let now = load64(pl_env + BE_TIMESTAMP);
     let maxs = 30;
-    if na_tempo(load64(pl_env + BE_HARDFORK)) >= TEMPO_T11 {
+    if na_tempo(load64(pl_env + BE_HARDFORK)) >= Fork.T11 {
         maxs = 300;
     }
     pl_m_reset();
@@ -747,7 +747,7 @@ fn pl_fail_expiring() -> u64 {
 // The error of an invalid execution, as the Rust pool words it.
 fn pl_exec_err() -> u64 {
     pl_m_reset();
-    if po[pl_t] == TX_TEMPO {
+    if TxType(po[pl_t]) == TxType.Tempo {
         if pl_inv == 31 || pl_inv == 13 {
             return pl_fee_err();
         }
@@ -907,9 +907,9 @@ fn pl_aa_limits(s: u64) -> u64 {
 fn pl_validate(n: u64) -> u64 {
     let t = pl_t;
     let s = pv[t];
-    let ty = po[t];
+    let ty = TxType(po[t]);
     pl_fields(t);
-    if ty == TX_LEGACY && pl[fld(s, 7)] == 0 && pl[fld(s, 8)] == 0 {
+    if ty == TxType.Legacy && pl[fld(s, 7)] == 0 && pl[fld(s, 8)] == 0 {
         return rpc_fail(1, 32003, pm_type);
     }
     if n > PL_MAXIN {
@@ -920,10 +920,10 @@ fn pl_validate(n: u64) -> u64 {
         pl_m_dec(PL_MAXIN);
         return pl_fail_msg(32000);
     }
-    if ty == TX_TEMPO && pl_aa_limits(s) != 0 {
+    if ty == TxType.Tempo && pl_aa_limits(s) != 0 {
         return pl_fail_msg(32000);
     }
-    if ty == TX_TEMPO && plf_vb != 0 {
+    if ty == TxType.Tempo && plf_vb != 0 {
         let ts = load64(pl_env + BE_TIMESTAMP);
         if plf_vb <= ts + 3 {
             pl_m_reset();
@@ -937,7 +937,7 @@ fn pl_validate(n: u64) -> u64 {
     }
     // valid_after at most PL_VA_MAX s past the wall clock (not the tip: a
     // lagging node must not refuse what will soon be valid)
-    if ty == TX_TEMPO && plf_va != 0 {
+    if ty == TxType.Tempo && plf_va != 0 {
         let mx = fol_now_us() / 1000000 + PL_VA_MAX;
         if plf_va > mx {
             pl_m_reset();
@@ -957,7 +957,7 @@ fn pl_validate(n: u64) -> u64 {
         pl_m_dec(plf_chain);
         return pl_fail_msg(32000);
     }
-    if ty != TX_TEMPO {
+    if ty != TxType.Tempo {
         gas_set_fork(FORK_OSAKA, na_tempo(load64(pl_env + BE_HARDFORK)));
         pl_intrinsic(t);
         if plf_gas < pl_ireq || plf_gas < pl_freq {
@@ -1646,16 +1646,16 @@ fn pl_inspect_one(i: u64) -> u64 {
     pl_m_reset();
     if t < POOL {
         let s = pv[t];
-        let ty = po[t];
+        let ty = TxType(po[t]);
         let tof = 0;
         let vf = 0;
-        if ty == TX_LEGACY {
+        if ty == TxType.Legacy {
             tof = fld(s, 3);
             vf = fld(s, 4);
-        } else if ty == TX_2930 {
+        } else if ty == TxType.Eip2930 {
             tof = fld(s, 4);
             vf = fld(s, 5);
-        } else if ty == TX_TEMPO {
+        } else if ty == TxType.Tempo {
             let cl = fld(s, 4);
             if pl[cl] > 0 {
                 let c0 = pv[cl];

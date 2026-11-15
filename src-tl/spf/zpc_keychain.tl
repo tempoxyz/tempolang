@@ -113,7 +113,7 @@ fn zk_verify_spend(account: u64, key: u64, token: u64, amount: u64) -> u64 {
     let base = zk_tw(7);
     zk_limit_slot(base, account, key, token);
     let rem = zk_tw(8);
-    if gas_tempo < TEMPO_T3 {
+    if gas_tempo < Fork.T3 {
         let r1 = zs_sload(zk_kc, base, rem);
         if r1 != 0 {
             return r1;
@@ -143,7 +143,7 @@ fn zk_verify_spend(account: u64, key: u64, token: u64, amount: u64) -> u64 {
         let allf = zk_tw(11);
         w_zero(allf);
         w_not(allf, allf);
-        if gas_tempo >= TEMPO_T7 && w_eq(rem, allf) {
+        if gas_tempo >= Fork.T7 && w_eq(rem, allf) {
             w_zero(rem);
         }
         let now = zc_timestamp();
@@ -178,7 +178,7 @@ fn zk_verify_spend(account: u64, key: u64, token: u64, amount: u64) -> u64 {
     if periodic {
         let stored = zk_tw(13);
         w_copy(stored, nr);
-        if gas_tempo >= TEMPO_T7 && w_is_zero(nr) {
+        if gas_tempo >= Fork.T7 && w_is_zero(nr) {
             w_zero(stored);
             w_not(stored, stored);
         }
@@ -292,7 +292,7 @@ fn zk_refund(account: u64, token: u64, amount: u64) -> u64 {
     let allf = zk_tw(11);
     w_zero(allf);
     w_not(allf, allf);
-    if gas_tempo < TEMPO_T3 {
+    if gas_tempo < Fork.T3 {
         let nr0 = zk_tw(12);
         if w_add_c(nr0, rem, amount) != 0 {
             w_copy(nr0, allf);
@@ -308,7 +308,7 @@ fn zk_refund(account: u64, token: u64, amount: u64) -> u64 {
     }
     let period = load64(g + 16);
     let nr = zk_tw(12);
-    if gas_tempo >= TEMPO_T7 && period != 0 && w_eq(rem, allf) {
+    if gas_tempo >= Fork.T7 && period != 0 && w_eq(rem, allf) {
         w_copy(nr, amount);
     } else if w_add_c(nr, rem, amount) != 0 {
         w_copy(nr, allf);
@@ -420,7 +420,7 @@ fn zk_ensure_admin(sender: u64) -> u64 {
     }
     if w_is_zero(tk) == 0 {
         let ok = 0;
-        if gas_tempo >= TEMPO_T6 {
+        if gas_tempo >= Fork.T6 {
             if w_eq(tk, sender) {
                 ok = 1;
             } else {
@@ -448,7 +448,7 @@ fn zk_ensure_admin(sender: u64) -> u64 {
             return zq_sel(0x5c427cd9);   // UnauthorizedCaller
         }
     }
-    if gas_tempo >= TEMPO_T2 {
+    if gas_tempo >= Fork.T2 {
         let s5 = zk_tw(0);
         w_set64(s5, 5);
         let og = zk_tw(8);
@@ -471,7 +471,7 @@ fn zk_ensure_admin(sender: u64) -> u64 {
 fn zpc_keychain_authorize(account_w: u64, gas_limit: u64) -> u64 {
     zc_gas_begin(gas_limit, 0);
     zc_credits = 0;
-    zc_t1tab = gas_tempo >= TEMPO_T1;
+    zc_t1tab = gas_tempo >= Fork.T1;
     let r = zk_a_from_ztx();
     if r == 0 {
         r = zk_authorize(account_w);
@@ -504,7 +504,7 @@ fn zk_authorize(sender: u64) -> u64 {
         enforce = zk_a_enforce;
         any_calls = zk_a_any_calls;
     }
-    if gas_tempo >= TEMPO_T0 && expiry <= zc_timestamp() {
+    if gas_tempo >= Fork.T0 && expiry <= zc_timestamp() {
         return zq_sel(0x79955a10);       // ExpiryInPast
     }
     let kv = zk_tw(5);
@@ -531,7 +531,7 @@ fn zk_authorize(sender: u64) -> u64 {
     if admin == 0 && enforce {
         nlim = zk_a_nlim;
     }
-    let t3 = gas_tempo >= TEMPO_T3;
+    let t3 = gas_tempo >= Fork.T3;
     let tok = zk_tw(9);
     let amt = zk_tw(10);
     if t3 {
@@ -551,7 +551,7 @@ fn zk_authorize(sender: u64) -> u64 {
                 i = i + 1;
             }
         }
-        if any_calls && gas_tempo >= TEMPO_T5 && admin == 0 && zk_a_ncalls != 0 {
+        if any_calls && gas_tempo >= Fork.T5 && admin == 0 && zk_a_ncalls != 0 {
             return zq_sel(0x457cabe6);
         }
     } else {
@@ -587,7 +587,7 @@ fn zk_authorize(sender: u64) -> u64 {
     zc_map64(s3, sender, 0);
     let s4 = zk_tw(4);
     zc_map(s4, key, s3);
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         let t = zk_tw(11);
         let r3 = zs_sload(zk_kc, s4, t);
         if r3 != 0 {
@@ -688,7 +688,7 @@ fn zk_authorize(sender: u64) -> u64 {
 fn zk_store_struct_slot(base: u64, k: u64, v: u64) -> u64 {
     let s = zk_ss;
     zc_add64(s, base, k);
-    if gas_tempo < TEMPO_T4 && k != 0 {
+    if gas_tempo < Fork.T4 && k != 0 {
         let t = zk_ss + 32;
         let r = zs_sload(zk_kc, s, t);
         if r != 0 {
@@ -801,7 +801,7 @@ fn zk_write_key(sender: u64, key: u64, v: u64) -> u64 {
     zc_map64(s3, sender, 0);
     let s4 = zk_tw(4);
     zc_map(s4, key, s3);
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         let t = zk_tw(11);
         let r = zs_sload(zk_kc, s4, t);
         if r != 0 {
@@ -848,7 +848,7 @@ fn zk_update_limit(sender: u64, key: u64, tok: u64, nl: u64) -> u64 {
     }
     let base = zk_tw(15);
     zk_limit_slot(base, sender, key, tok);
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         let rem = zk_tw(8);
         let r3 = zs_sload(zk_kc, base, rem);
         if r3 != 0 {
@@ -920,7 +920,7 @@ fn zk_burn_witness(sender: u64, wit: u64) -> u64 {
 // Returns 0 / a ZQ_* kind, or 1000 when sel is not one of them.
 fn zk_call_mut(sel: u64, inp: u64, caller: u64) -> u64 {
     if sel == 0x54063a55 {
-        if gas_tempo >= TEMPO_T3 {
+        if gas_tempo >= Fork.T3 {
             zq_sel(0x5806c0fd);          // LegacyAuthorizeKeySelectorChanged(authorizeKey_1)
             let t = zk_tw(11);
             zc_w4(t, 0x980a602500000000, 0, 0, 0);
@@ -973,7 +973,7 @@ fn zk_call_mut(sel: u64, inp: u64, caller: u64) -> u64 {
         return zk_authorize_ext(caller);
     }
     if sel == 0x9a424307 {
-        if gas_tempo < TEMPO_T6 {
+        if gas_tempo < Fork.T6 {
             return zc_unknown_selector(inp);
         }
         if za_check(ZA_ADDR | (ZA_U8 << 4) | (ZA_B32 << 8), 3) != 0 || (za_strict && za_u64_at(32) > 2) {
@@ -997,7 +997,7 @@ fn zk_call_mut(sel: u64, inp: u64, caller: u64) -> u64 {
         return zk_authorize_ext(caller);
     }
     if sel == 0xcff31c46 {
-        if gas_tempo < TEMPO_T5 {
+        if gas_tempo < Fork.T5 {
             return zc_unknown_selector(inp);
         }
         if za_check(ZA_B32, 1) != 0 {
@@ -1052,11 +1052,11 @@ fn zk_call_mut(sel: u64, inp: u64, caller: u64) -> u64 {
         }
         return r2;
     }
-    if (sel == 0x980a6025 && gas_tempo >= TEMPO_T3) || (sel == 0xe3c154d2 && gas_tempo >= TEMPO_T5) {
+    if (sel == 0x980a6025 && gas_tempo >= Fork.T3) || (sel == 0xe3c154d2 && gas_tempo >= Fork.T5) {
         return zk_authorize_t3(sel == 0xe3c154d2, caller);
     }
     if sel == 0xf5456703 || sel == 0xf3941811 || sel == 0x0163e7ec {
-        if gas_tempo < TEMPO_T3 {
+        if gas_tempo < Fork.T3 {
             return zc_unknown_selector(inp);
         }
         let k = zkq(62);
@@ -1182,7 +1182,7 @@ fn zk_authorize_t3(with_wit: u64, caller: u64) -> u64 {
 
 // validate_call_scope_for_transaction(user, key, call k of the ztx batch).
 fn zk_scope_one(user: u64, key: u64, k: u64) -> u64 {
-    if w_is_zero(key) || gas_tempo < TEMPO_T3 {
+    if w_is_zero(key) || gas_tempo < Fork.T3 {
         return 0;
     }
     if ztx_call_create(k) {
@@ -1519,7 +1519,7 @@ fn zk_dd_first(n: u64) -> u64 {
 }
 
 fn zk_dedup_gas(n: u64) -> u64 {
-    if gas_tempo < TEMPO_T11 {
+    if gas_tempo < Fork.T11 {
         return 0;
     }
     if n > ZC_MAX / ZK_DEDUP_COST {
@@ -1536,7 +1536,7 @@ fn zk_is_constrained(sel: u64) -> u64 {
 
 // validate_selector_rules(target, rules of scope i).
 fn zk_validate_rules(i: u64) -> u64 {
-    let sort = gas_tempo >= TEMPO_T11;
+    let sort = gas_tempo >= Fork.T11;
     let tgt = zk_sc_t(i);
     let m = zk_sc_n(i);
     let r0 = zk_sc_r0(i);
@@ -1571,7 +1571,7 @@ fn zk_validate_rules(i: u64) -> u64 {
             }
             if tip == 2 {
                 tip = zt_is_tip20(tgt);
-                if gas_tempo < TEMPO_T4 && tip {
+                if gas_tempo < Fork.T4 && tip {
                     // TIP20Factory::is_tip20: metered account load, code hash not empty
                     let ri = zs_is_initialized(tgt);
                     if ri >= 256 {
@@ -1629,7 +1629,7 @@ fn zk_validate_scopes() -> u64 {
         i = i + 1;
     }
     let fd = zk_dd_first(n);
-    if gas_tempo >= TEMPO_T11 {
+    if gas_tempo >= Fork.T11 {
         let rg = zk_dedup_gas(n);
         if rg != 0 {
             return rg;
@@ -1652,7 +1652,7 @@ fn zk_validate_scopes() -> u64 {
         if i == fd {
             return zq_sel(ZK_INVALID_SCOPE);
         }
-        if gas_tempo >= TEMPO_T4 {
+        if gas_tempo >= Fork.T4 {
             let r2 = zk_validate_scope(i);
             if r2 != 0 {
                 return r2;
@@ -2041,7 +2041,7 @@ fn zk_remove_target(ks: u64, tgt: u64) -> u64 {
 
 // upsert_target_scope(ks, scope i).
 fn zk_upsert(ks: u64, i: u64) -> u64 {
-    if gas_tempo < TEMPO_T4 {
+    if gas_tempo < Fork.T4 {
         let rv = zk_validate_scope(i);
         if rv != 0 {
             return rv;
@@ -2127,7 +2127,7 @@ fn zk_upsert(ks: u64, i: u64) -> u64 {
         let ss = zkq(39);
         zc_map(ss, sw, sp);
         if zk_ru_n(rj) == 0 {
-            if gas_tempo < TEMPO_T4 {
+            if gas_tempo < Fork.T4 {
                 let r9 = zk_aset_delete(ss);
                 if r9 != 0 {
                     return r9;

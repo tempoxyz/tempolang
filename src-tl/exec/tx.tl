@@ -21,7 +21,7 @@ var tz_inited: u64;
 @range(65536) var tz_nkeys: u64;        // at most TZ_MAXKEYS
 var tz_fork: u64;
 @range(140737488355328) var tz_t: u64;          // scratch words
-var tz_tempo: u64;      // TEMPO_x (gas.tl); TEMPO_NONE for Ethereum
+var tz_tempo: Fork;     // Fork.None for Ethereum
 @range(140737488355328) var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
 @range(16384) var tz_nauth: u64;        // at most TZ_MAXAUTH
 @range(140737488355328) var tz_ab: u64;         // 128 bytes: authorization signing message
@@ -152,8 +152,8 @@ fn tz_init() -> u64 {
     return 0;
 }
 
-// Tempo hardfork (TEMPO_x); Tempo forks run on Osaka (tx_set_fork(FORK_OSAKA)).
-@total fn tx_set_tempo(t: u64) -> u64 {
+// Tempo hardfork (Fork); Tempo forks run on Osaka (tx_set_fork(FORK_OSAKA)).
+@total fn tx_set_tempo(t: Fork) -> u64 {
     tz_tempo = t;
     return 0;
 }
@@ -505,7 +505,7 @@ fn tx_run() -> u64 {
     gas_set_fork(fork, tz_tempo);
     ev_fork = tz_fork;
     ev_logs = 0;
-    let tempo = tz_tempo != TEMPO_NONE;
+    let tempo = tz_tempo != Fork.None;
     let ty = w_low64(tz_f(TX_TYPE));
     if ty > 4 || (ty == 4 && tz_fork < FORK_PRAGUE) {
         return TXERR_TYPE;
@@ -611,7 +611,7 @@ fn tx_run() -> u64 {
     // tempo.tl tp_root_key_retired); initial_state_gas is 0 too: Tempo
     // builds its version with EIP-8037 off (config.rs:159 version(.., false),
     // hardfork/src/gas_params.rs:57), so NewAccountState keeps Osaka's 0.
-    if tempo && tz_tempo >= TEMPO_T1 {
+    if tempo && tz_tempo >= Fork.T1 {
         let newacc = 0;
         if nonce == 0 {
             newacc = 1;
@@ -704,7 +704,7 @@ fn tx_run() -> u64 {
 // ChainOk comes only from tz_chain_ok), so no path applies a transaction
 // that skipped them (tl0c/units.tl).
 @pre(sender < SX_MAXA && nonce < 18446744073709551615 && intr <= gl && floor <= gl) fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> u64 {
-    let tempo = tz_tempo != TEMPO_NONE;
+    let tempo = tz_tempo != Fork.None;
     let basefee = ev_env + 32 * ENV_BASEFEE;
     let t2 = tz_tw(3);
     sx_tx_begin();

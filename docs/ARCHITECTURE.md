@@ -961,6 +961,45 @@ is still decided at run time (`tr_halt` reads the failing op and stack),
 so which halt is right stays a test (`tests/node/rpc_trace_edge` against
 Rust), not a proof.
 
+Tempo's forks are the enum `Fork` (`exec/gas.tl`: None for plain Ethereum,
+T0, T1, T1A, T1B, T1C, T2..T15, the old `TEMPO_*` values unchanged), and
+comparisons check `< > <= >=` too: `gas_tempo`, `tz_tempo`, the Zone EVM's
+`zv_tempo` and the dump driver's fork are Fork-typed, so 395 fork gates
+(`gas_tempo >= Fork.T11` and the like, 603 Fork uses in 49 files) are
+checked to compare a Fork with a Fork: a gate against a number or another
+kind is error 82. A block's hardfork ordinal is not a Fork (ordinal 0 is
+Genesis, Fork 0 is plain Ethereum): it becomes one only through the cast in
+`na_tempo`, where Genesis runs T0's rules; passing an ordinal where a Fork is
+expected is error 82 (`tests/tl0/enum_fork_*.tl`). The Zone EVM's hardfork is
+the enum `Hardfork` (`spf/zevm.tl`, Genesis..T14: `TempoHardfork::VARIANTS` of
+the tempo-chainspec under the zones pin, which is what SPFW v1's `0x200 + i`
+tags list; tempo v1.18.3 adds T15, which the node's `HF_N` = 20 covers), and
+`zv_tempo_of` maps it to a Fork by a match with no `_` arm, so a variant added
+for a zones bump is error 80 until it names its Fork, instead of the old
+ordinal cast whose search stopped at 18 (`tests/tl0/enum_hardfork_new.tl`). What the enum does not catch is a gate that
+is missing or lossy: Genesis folded into T0 still needs `gas_genesis` for
+the checks T0 makes and Genesis skips (#104), and the lax pre-T11 decoding
+(#88, #99-#102) stays a vector test.
+
+Three more kinds are enums the same way. A transaction's type is `TxType`
+(`node/tempo.tl`: Legacy 0, Eip2930 1, Eip1559 2, Eip7702 4, Tempo 0x76, the
+EIP-2718 bytes as explicit values): a slot's `po[]` keeps the byte and
+`TxType(po[t])` reads it, the envelope decode is a match whose `_` arm
+rejects any other byte, and the fee, nonce and signing-hash helpers take a
+`TxType` (130 uses, 113 of them compares, 46 casts, 14 files). Simplex's
+Notarize, Nullify and Finalize were two families of consts with equal values,
+`CW_*` for the wire (`consensus/codec.tl`) and `SX_*` for the state machine
+(`consensus/simplex.tl`), and drivers passed one where the other was meant;
+they are now one `VoteKind` (`consensus/vote.tl`, listed before either file):
+`cw_kind`, the encoders, `cws_vote`, `cct_got`, `sx_on_vote`, `sx_on_cert`,
+`sx_emit` and `sx_queue` take it, and a decoded tag or a DST's queue kind is
+cast once where it is read (216 uses, 12 casts, 20 files); the journal's
+anchor records stay plain numbers beside it. A WebSocket subscription's kind
+is `SubKind` (`node/rpc_ws.tl`, Free for an unused slot; 20 uses, 9 casts).
+`crypto/ctx86.tl` and the safety report run the enum pass as `tl0c` does, so
+a program they scan may declare enums. The node and SPF suites, the RPC
+parity runs and `rpc_ws` (with its reorg) pass unchanged.
+
 #### Effect capabilities
 
 Effect capabilities (`src-tl/tl0c/effects.tl`, error 90): `@effect(name)` on a

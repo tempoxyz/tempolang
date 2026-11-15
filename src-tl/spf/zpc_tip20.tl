@@ -165,7 +165,7 @@ fn zt_check_role(tok: u64, acct: u64, role: u64) -> u64 {
 
 // transfer_policy_id() into out (u64).
 fn zt_policy_id(tok: u64, out: u64) -> u64 {
-    if gas_tempo >= TEMPO_T9 {
+    if gas_tempo >= Fork.T9 {
         let st = zt_tw(3);
         let p = zp_registered(tok, st);
         if load64(st) != 0 {
@@ -217,7 +217,7 @@ fn zt_transfer_authorized(tok: u64, from: u64, to: u64) -> u64 {
         return r2;
     }
     let sa = zp_res;
-    if gas_tempo >= TEMPO_T2 && sa == 0 {
+    if gas_tempo >= Fork.T2 && sa == 0 {
         return zq_sel(0x54cfe659);
     }
     let r3 = zp_is_authorized_as(id, to, zp_role(ZP_ROLE_RECIPIENT));
@@ -275,7 +275,7 @@ fn zt_decrement(tok: u64, acct: u64, amount: u64) -> u64 {
 
 // _transfer(from, to (zt_tgt / zt_orig), amount), post-T8 path.
 fn zt__transfer(tok: u64, from: u64, amount: u64) -> u64 {
-    if gas_tempo < TEMPO_T8 {
+    if gas_tempo < Fork.T8 {
         let s = zt_tw(7);
         zt_bal_slot(s, from);
         let fb = zt_tw(9);
@@ -331,7 +331,7 @@ var zt_blocked: u64;
 
 fn zt_inbound(tok: u64, originator: u64, amount: u64, mint_ts: u64) -> u64 {
     zt_blocked = 0;
-    if gas_tempo < TEMPO_T6 {
+    if gas_tempo < Fork.T6 {
         return 0;
     }
     if zc_addr_eq3(zt_tgt, 0xB10C0000, 0, 0) {
@@ -399,7 +399,7 @@ fn zt_mint(tok: u64, sender: u64, to: u64, amount: u64) -> u64 {
     if r2 != 0 {
         return r2;
     }
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         let r3 = zt_paused(tok);
         if r3 != 0 {
             return r3;
@@ -433,7 +433,7 @@ fn zt_mint(tok: u64, sender: u64, to: u64, amount: u64) -> u64 {
 
 // burn(msg_sender, amount).
 fn zt_burn(tok: u64, sender: u64, amount: u64) -> u64 {
-    if gas_tempo >= TEMPO_T3 {
+    if gas_tempo >= Fork.T3 {
         let r = zt_paused(tok);
         if r != 0 {
             return r;
@@ -587,7 +587,7 @@ fn zt_initialize(tok: u64, sender: u64, nm: u64, nn: u64, sy: u64, sn: u64, cu: 
     if r6 != 0 {
         return r6;
     }
-    if gas_tempo >= TEMPO_T9 {
+    if gas_tempo >= Fork.T9 {
         let r7 = zp_set_token_policy(tok, 1);
         if r7 != 0 {
             return r7;
@@ -885,7 +885,7 @@ fn zt_admit(inp: u64, n: u64, caller: u64) -> u64 {
         return zq_sel(0x82b42900);
     }
     if zt_kind == 3 {
-        if gas_tempo >= TEMPO_T12 {
+        if gas_tempo >= Fork.T12 {
             return zq_sel(0x82b42900);
         }
         return 0;
@@ -943,7 +943,7 @@ fn zt_call(tok: u64, inp: u64, n: u64, caller: u64) -> u64 {
     }
     let ini = zt_is_initialized(tok);
     if ini >= 256 {
-        if gas_tempo >= TEMPO_T4 {
+        if gas_tempo >= Fork.T4 {
             return ini >> 8;
         }
         ini = 0;
@@ -960,11 +960,11 @@ fn zt_call(tok: u64, inp: u64, n: u64, caller: u64) -> u64 {
     }
     let gate = zt_desc >> 56;
     if gate != 0 {
-        let f = TEMPO_T2;
+        let f = Fork.T2;
         if gate == 5 {
-            f = TEMPO_T5;
+            f = Fork.T5;
         } else if gate == 12 {
-            f = TEMPO_T12;
+            f = Fork.T12;
         }
         if gas_tempo < f {
             return zc_unknown_selector(inp);
@@ -1302,7 +1302,7 @@ fn zt_uri_write(tok: u64, holder: u64, b: u64) -> u64 {
     zc_map64(s, holder, ZT_SLOT_URI);
     let k = 0;
     while k < 3 fuel 3 {
-        if gas_tempo < TEMPO_T4 && k == 0 {
+        if gas_tempo < Fork.T4 && k == 0 {
             let t = zt_tw(25);
             let r0 = zs_sload(tok, s, t);
             if r0 != 0 {
@@ -1324,7 +1324,7 @@ var zt_rb: u64;   // reward scratch: holder info (3 words), delegate info (3 wor
 // update_rewards(holder): delegate address into out; no-op from T8.
 fn zt_update_rewards(tok: u64, holder: u64, out: u64) -> u64 {
     w_zero(out);
-    if gas_tempo >= TEMPO_T8 {
+    if gas_tempo >= Fork.T8 {
         return 0;
     }
     let info = zt_rb;
@@ -1421,7 +1421,7 @@ fn zt_opted_adjust(tok: u64, amount: u64, add: u64) -> u64 {
 }
 
 fn zt_rewards_on_mint(tok: u64, to: u64, amount: u64) -> u64 {
-    if gas_tempo >= TEMPO_T8 {
+    if gas_tempo >= Fork.T8 {
         return 0;
     }
     let d = zt_tw(22);
@@ -1436,7 +1436,7 @@ fn zt_rewards_on_mint(tok: u64, to: u64, amount: u64) -> u64 {
 }
 
 fn zt_rewards_on_transfer(tok: u64, from: u64, to: u64, amount: u64) -> u64 {
-    if gas_tempo >= TEMPO_T8 {
+    if gas_tempo >= Fork.T8 {
         return 0;
     }
     let fd = zt_tw(21);

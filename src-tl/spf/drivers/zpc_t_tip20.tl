@@ -151,10 +151,10 @@ fn zd_step(name: u64, r: u64) -> u64 {
     return 0;
 }
 
-// "G" (Genesis = gas.tl TEMPO_T0), "T0", "T1", "T1A", "T1B", "T1C", "T2" .. "T13".
+// "G" (Genesis = gas.tl Fork.T0), "T0", "T1", "T1A", "T1B", "T1C", "T2" .. "T13".
 fn zd_spec_arg() -> u64 {
     if zd_arg[0] != 'T' {
-        return TEMPO_T0;
+        return Fork.T0;
     }
     let n = 0;
     let i = 1;
@@ -163,25 +163,25 @@ fn zd_spec_arg() -> u64 {
         i = i + 1;
     }
     if n == 0 {
-        return TEMPO_T0;
+        return Fork.T0;
     }
     if n == 1 {
-        if zd_arg[i] == 'A' { return TEMPO_T1A; }
-        if zd_arg[i] == 'B' { return TEMPO_T1B; }
-        if zd_arg[i] == 'C' { return TEMPO_T1C; }
-        return TEMPO_T1;
+        if zd_arg[i] == 'A' { return Fork.T1A; }
+        if zd_arg[i] == 'B' { return Fork.T1B; }
+        if zd_arg[i] == 'C' { return Fork.T1C; }
+        return Fork.T1;
     }
-    return TEMPO_T2 + n - 2;
+    return Fork.T2 + n - 2;
 }
 
 fn main() -> u64 {
     exec_init();
     zpc_init();
     sx_reset();
-    let spec = TEMPO_T13;
+    let spec = Fork.T13;
     if argc() > 1 {
         argv(1, zd_arg, 0, 16);
-        spec = zd_spec_arg();
+        spec = Fork(zd_spec_arg());
     }
     gas_set_fork(FORK_OSAKA, spec);
     w_set64(ev_env + 32 * ENV_CHAINID, 1);
