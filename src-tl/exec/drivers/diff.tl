@@ -27,10 +27,9 @@ const DC_N = 11;
 const DF_MAXL = 8388608;      // lines per side
 
 var df_count: [u64; 32];
-var df_arg: [u8; 64];
 var df_logs: u64;
 var df_all: u64;
-// line tables: start addresses and lengths
+// line tables (DF_MAXL entries each): start offsets into j_in and lengths
 var df_a: u64;
 var df_al: u64;
 var df_na: u64;
@@ -47,7 +46,7 @@ fn df_name(k: u64) -> u64 {
             break;
         }
         if c == '|' {
-            n = n + 1;
+            n = wadd(n, 1);
         } else if n == k {
             put(c);
         }
@@ -56,10 +55,18 @@ fn df_name(k: u64) -> u64 {
     return 0;
 }
 
+// Byte o of the input (0 past its buffer).
+fn df_c(o: u64) -> u64 {
+    if o < JS_CAP {
+        return span_ld8(j_in, JS_CAP, o);
+    }
+    return 0;
+}
+
 fn df_put_line(p: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel J_STEPS {
-        put(load8(p + i));
+    while i < n && i < J_STEPS fuel J_STEPS {
+        put(df_c(wadd(p, i)));
         i = i + 1;
     }
     return 0;
@@ -69,25 +76,25 @@ fn df_put_line(p: u64, n: u64) -> u64 {
 fn df_lines(p: u64, e: u64, st: u64, ln: u64) -> u64 {
     let n = 0;
     let s = p;
-    while s < e fuel DF_MAXL {
+    while s < e && n < DF_MAXL fuel DF_MAXL {
         let q = s;
-        while q < e && load8(q) != '\n' fuel J_STEPS {
+        while q < e && q < J_STEPS && df_c(q) != '\n' fuel J_STEPS {
             q = q + 1;
         }
-        store64(st + 8 * n, s);
-        store64(ln + 8 * n, q - s);
+        span_st64(st, DF_MAXL, n, s);
+        span_st64(ln, DF_MAXL, n, wsub(q, s));
         n = n + 1;
-        s = q + 1;
+        s = wadd(q, 1);
     }
     return n;
 }
 
 fn df_starts(p: u64, n: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
     // 1 when the line starts with the given bytes (0 ends the pattern)
-    if a != 0 && (n < 1 || load8(p) != a) { return 0; }
-    if b != 0 && (n < 2 || load8(p + 1) != b) { return 0; }
-    if c != 0 && (n < 3 || load8(p + 2) != c) { return 0; }
-    if d != 0 && (n < 4 || load8(p + 3) != d) { return 0; }
+    if a != 0 && (n < 1 || df_c(p) != a) { return 0; }
+    if b != 0 && (n < 2 || df_c(wadd(p, 1)) != b) { return 0; }
+    if c != 0 && (n < 3 || df_c(wadd(p, 2)) != c) { return 0; }
+    if d != 0 && (n < 4 || df_c(wadd(p, 3)) != d) { return 0; }
     return 1;
 }
 
@@ -103,8 +110,8 @@ fn df_eq(p: u64, pn: u64, q: u64, qn: u64) -> u64 {
         return 0;
     }
     let i = 0;
-    while i < pn fuel J_STEPS {
-        if load8(p + i) != load8(q + i) {
+    while i < pn && i < J_STEPS fuel J_STEPS {
+        if df_c(wadd(p, i)) != df_c(wadd(q, i)) {
             return 0;
         }
         i = i + 1;
@@ -117,17 +124,18 @@ var df_fl: u64;
 fn df_field(p: u64, n: u64, f: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while i < n fuel J_STEPS {
+    while i < n && k < J_STEPS fuel J_STEPS {
         let s = i;
-        while i < n && load8(p + i) != ' ' fuel J_STEPS {
-            i = i + 1;
+        let j = i;
+        while j < n && j < J_STEPS && df_c(wadd(p, j)) != ' ' fuel J_STEPS {
+            j = j + 1;
         }
         if k == f {
-            df_fl = i - s;
+            df_fl = wsub(j, s);
             return s;
         }
         k = k + 1;
-        i = i + 1;
+        i = wadd(j, 1);
     }
     df_fl = 0;
     return n;
@@ -137,7 +145,7 @@ fn df_field_eq(p: u64, pn: u64, q: u64, qn: u64, f: u64) -> u64 {
     let a = df_field(p, pn, f);
     let al = df_fl;
     let b = df_field(q, qn, f);
-    return df_eq(p + a, al, q + b, df_fl);
+    return df_eq(wadd(p, a), al, wadd(q, b), df_fl);
 }
 
 // Class of a divergence between line p (tl) and line q (reference).
@@ -198,11 +206,12 @@ fn df_tempo(p: u64, n: u64) -> u64 {
     if n < 6 {
         return 0;
     }
-    let c = load8(p + 5);
+    let c = df_c(wadd(p, 5));
     if c == 'G' {
         return 1;
     }
-    return c == 'T' && n > 6 && load8(p + 6) >= '0' && load8(p + 6) <= '9';
+    let d = df_c(wadd(p, 6));
+    return c == 'T' && n > 6 && d >= '0' && d <= '9';
 }
 
 fn df_report(cls: u64, label: u64, ll: u64, p: u64, pn: u64, q: u64, qn: u64) -> u64 {
@@ -210,7 +219,7 @@ fn df_report(cls: u64, label: u64, ll: u64, p: u64, pn: u64, q: u64, qn: u64) ->
     put(' ');
     df_name(cls);
     put(' ');
-    df_put_line(label + 5, ll - 5);
+    df_put_line(wadd(label, 5), wsub(ll, 5));
     put_s(' ', '|', ' ', 't');
     put_s('l', ':', ' ', 0);
     df_put_line(p, pn);
@@ -222,12 +231,15 @@ fn df_report(cls: u64, label: u64, ll: u64, p: u64, pn: u64, q: u64, qn: u64) ->
 }
 
 fn df_ln(t: u64, i: u64) -> u64 {
-    return load64(t + 8 * i);
+    if i < DF_MAXL {
+        return span_ld64(t, DF_MAXL, i);
+    }
+    return 0;
 }
 
 // Line index of the next "case" line at or after i (n when none).
 fn df_next_case(st: u64, ln: u64, n: u64, i: u64) -> u64 {
-    while i < n fuel DF_MAXL {
+    while i < n && i < DF_MAXL fuel DF_MAXL {
         if df_starts(df_ln(st, i), df_ln(ln, i), 'c', 'a', 's', 'e') {
             return i;
         }
@@ -240,40 +252,41 @@ fn main() -> u64 {
     exec_init();
     j_init();
     let ai = 1;
-    while ai < argc() fuel 8 {
-        let n = argv(ai, df_arg, 0, 64);
-        if n == 4 && df_arg[0] == 'l' && df_arg[1] == 'o' && df_arg[2] == 'g' && df_arg[3] == 's' {
+    while ai < argc() && ai < 8 fuel 8 {
+        let n = st_argv_raw(ai);     // into st_arg (statetest.tl)
+        if n == 4 && st_arg[0] == 'l' && st_arg[1] == 'o' && st_arg[2] == 'g' && st_arg[3] == 's' {
             df_logs = 1;
         }
-        if n == 3 && df_arg[0] == 'a' && df_arg[1] == 'l' && df_arg[2] == 'l' {
+        if n == 3 && st_arg[0] == 'a' && st_arg[1] == 'l' && st_arg[2] == 'l' {
             df_all = 1;
         }
         ai = ai + 1;
     }
     j_read_stdin();
     // split at the "====" line
-    let p = j_in;
-    let e = j_in + j_n;
+    // offsets into j_in
+    let p = 0;
+    let e = j_n;
     let sep = e;
     let s = p;
     while s < e fuel J_STEPS {
-        if (s == p || load8(s - 1) == '\n') && s + 4 <= e && load8(s) == '=' && load8(s + 1) == '=' && load8(s + 2) == '=' && load8(s + 3) == '=' {
+        if (s == p || df_c(wsub(s, 1)) == '\n') && wadd(s, 4) <= e && df_c(s) == '=' && df_c(wadd(s, 1)) == '=' && df_c(wadd(s, 2)) == '=' && df_c(wadd(s, 3)) == '=' {
             sep = s;
             break;
         }
         s = s + 1;
     }
     let bstart = sep;
-    while bstart < e && load8(bstart) != '\n' fuel J_STEPS {
+    while bstart < e && df_c(bstart) != '\n' fuel J_STEPS {
         bstart = bstart + 1;
     }
     if bstart < e {
         bstart = bstart + 1;
     }
-    df_a = arena_alloc(8 * DF_MAXL);
-    df_al = arena_alloc(8 * DF_MAXL);
-    df_b = arena_alloc(8 * DF_MAXL);
-    df_bl = arena_alloc(8 * DF_MAXL);
+    df_a = tz_alloc(8 * DF_MAXL);
+    df_al = tz_alloc(8 * DF_MAXL);
+    df_b = tz_alloc(8 * DF_MAXL);
+    df_bl = tz_alloc(8 * DF_MAXL);
     df_na = df_lines(p, sep, df_a, df_al);
     df_nb = df_lines(bstart, e, df_b, df_bl);
     let cases = 0;
@@ -281,7 +294,9 @@ fn main() -> u64 {
     let ndiff = 0;
     let i = df_next_case(df_a, df_al, df_na, 0);
     let j = df_next_case(df_b, df_bl, df_nb, 0);
-    while i < df_na || j < df_nb fuel DF_MAXL {
+    let nc = 0;
+    while (i < df_na || j < df_nb) && nc < DF_MAXL fuel DF_MAXL {
+        nc = nc + 1;
         let label = 0;
         let ll = 0;
         if i < df_na {
@@ -291,18 +306,23 @@ fn main() -> u64 {
             label = df_ln(df_b, j);
             ll = df_ln(df_bl, j);
         }
-        let ie = df_next_case(df_a, df_al, df_na, i + 1);
-        let je = df_next_case(df_b, df_bl, df_nb, j + 1);
-        cases = cases + 1;
-        let tempo = df_tempo(label, ll) * DC_N;
+        let ie = df_next_case(df_a, df_al, df_na, wadd(i, 1));
+        let je = df_next_case(df_b, df_bl, df_nb, wadd(j, 1));
+        cases = wadd(cases, 1);
+        let tempo = 0;
+        if df_tempo(label, ll) != 0 {
+            tempo = DC_N;
+        }
         let x = i;
         let y = j;
         let found = 0;
-        while (x < ie || y < je) && (found == 0 || df_all) fuel DF_MAXL {
-            while x < ie && df_skip(df_ln(df_a, x), df_ln(df_al, x)) fuel DF_MAXL {
+        let nl = 0;
+        while (x < ie || y < je) && (found == 0 || df_all) && nl < DF_MAXL fuel DF_MAXL {
+            nl = nl + 1;
+            while x < ie && x < DF_MAXL && df_skip(df_ln(df_a, x), df_ln(df_al, x)) fuel DF_MAXL {
                 x = x + 1;
             }
-            while y < je && df_skip(df_ln(df_b, y), df_ln(df_bl, y)) fuel DF_MAXL {
+            while y < je && y < DF_MAXL && df_skip(df_ln(df_b, y), df_ln(df_bl, y)) fuel DF_MAXL {
                 y = y + 1;
             }
             let lp = 0;
@@ -320,17 +340,23 @@ fn main() -> u64 {
             if x >= ie && y >= je {
                 break;
             }
+            let step = 3;
             if !df_eq(lp, pn, lq, qn) {
-                let cls = df_class(lp, pn, lq, qn);
-                if found == 0 {
-                    df_count[tempo + cls] = df_count[tempo + cls] + 1;
+                let cls = df_class(lp, pn, lq, qn) % DC_N;
+                let ci = cls;
+                if tempo != 0 {
+                    ci = cls + DC_N;
+                }
+                if found == 0 && ci < 32 {
+                    df_count[ci] = wadd(df_count[ci], 1);
                 }
                 found = 1;
-                df_report(tempo + cls, label, ll, lp, pn, lq, qn);
+                df_report(ci, label, ll, lp, pn, lq, qn);
                 if cls == DC_UNSUPPORTED || cls == DC_VALIDITY || cls == DC_SHAPE {
                     break;
                 }
                 // resynchronize on account/slot order: advance the smaller line
+                // (step: 1 advances x, 2 advances y, 3 both)
                 let pa = df_starts(lp, pn, 'a', 'c', 'c', 0) || df_starts(lp, pn, 's', 'l', 'o', 0);
                 let qa = df_starts(lq, qn, 'a', 'c', 'c', 0) || df_starts(lq, qn, 's', 'l', 'o', 0);
                 if pa && qa && !df_field_eq(lp, pn, lq, qn, 1) {
@@ -339,36 +365,37 @@ fn main() -> u64 {
                     let fb = df_field(lq, qn, 1);
                     let k = 0;
                     let lt = 0;
-                    while k < fal && k < df_fl fuel 64 {
-                        if load8(lp + fa + k) != load8(lq + fb + k) {
-                            lt = load8(lp + fa + k) < load8(lq + fb + k);
+                    while k < fal && k < df_fl && k < 64 fuel 64 {
+                        let ca = df_c(wadd(wadd(lp, fa), k));
+                        let cb = df_c(wadd(wadd(lq, fb), k));
+                        if ca != cb {
+                            lt = ca < cb;
                             break;
                         }
                         k = k + 1;
                     }
                     if lt {
-                        x = x + 1;
+                        step = 1;
                     } else {
-                        y = y + 1;
+                        step = 2;
                     }
-                    continue;
-                }
-                if pa && !qa {
-                    x = x + 1;
-                    continue;
-                }
-                if qa && !pa {
-                    y = y + 1;
-                    continue;
+                } else if pa && !qa {
+                    step = 1;
+                } else if qa && !pa {
+                    step = 2;
                 }
             }
-            x = x + 1;
-            y = y + 1;
+            if step != 2 {
+                x = wadd(x, 1);
+            }
+            if step != 1 {
+                y = wadd(y, 1);
+            }
         }
         if found {
-            ndiff = ndiff + 1;
+            ndiff = wadd(ndiff, 1);
         } else {
-            same = same + 1;
+            same = wadd(same, 1);
         }
         // a case missing on one side: the labels differ
         if i < df_na && j < df_nb && !df_eq(df_ln(df_a, i), df_ln(df_al, i), df_ln(df_b, j), df_ln(df_bl, j)) {
@@ -386,7 +413,7 @@ fn main() -> u64 {
         j = je;
     }
     let k = 0;
-    while k < 2 * DC_N fuel 64 {
+    while k < 2 * DC_N && k < 32 fuel 64 {
         if df_count[k] != 0 {
             put_s('C', 'L', 'A', 'S');
             put_s('S', ' ', 0, 0);
@@ -410,4 +437,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;
