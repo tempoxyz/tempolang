@@ -4386,8 +4386,20 @@ state-gas reservoir.
   ok_once_call_first (a region that opens with a call, its set after a
   nested block), reject_once_else, reject_once_guard2,
   reject_once_set7 and reject_once_local (an else, a "== 2" guard, a
-  set to 7, a local of the guard's name). CI runs 300 fuzz programs per
-  push, the heavy list 10,000.
+  set to 7, a local of the guard's name). A fourth pass took one mutant
+  per changed line of safety.tl since then (the counter, ring and
+  dispatcher rules: 51 mutants): 38 failed the suite, 3 only the fuzzer
+  and 10 survived. Five tests kill the 5 survivors that change a result:
+  reject_cap_call2 (a room check kept across call2),
+  reject_cap_atom_stale (a bare counter condition, `if n && take() == 1`,
+  kept after the call), ok_cap_join_exact (a branch join of one value),
+  ok_roots_unbounded (an unbounded root counted as finite on the roots
+  line) and reject_range_fn_attr (`@range` beside a function attribute);
+  the other 5 are equivalent (unread return values, an error's token).
+  Main and the open seed-train branches (own-ab, onelang-cap, enum-fork,
+  enum-types on main) each ran 2,000 programs of sound FEAT 0, 1, 2 and
+  6 and caps FEAT 0 and 1: no unsound case, no over-strict one. CI runs
+  300 fuzz programs per push, the heavy list 10,000.
   `fuzz_tlc sound ... FEAT` covers the newer facts: bit 0 puts `@span(z0, K)`
   on h and has f pass pointers, and pointers plus offsets, near K bytes
   (R still checks every access against the allocated regions); bit 1 makes
