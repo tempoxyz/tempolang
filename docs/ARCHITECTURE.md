@@ -92,6 +92,7 @@ document until it has them.
 | Node functions @total, third pass: per-site fixes in functions with one to three unproven sites (the arena and mmap first-use initializers call node/hex.tl two @trusted allocation helpers, stats counters use wadd, offset loops get fuel at their bound), then the infer0/@total fixpoint over the validator and follower builds | node 2,776 of 57,868 function lines checked (4.8%, from 2,363, 4.1%), 41 more @total functions, 74 @trusted (from 68) | [#401](https://github.com/tempoxyz/tempolang/pull/401) | [bd94e1c4](https://github.com/tempoxyz/tempolang/commit/bd94e1c46f471b5369834509fb03f64265c70f7e) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
 | Node functions @total, fourth pass: one-site arithmetic rewritten to the same values in forms the checker proves (guard splits for `n - 4 - size` and the input-cost rounding, `wsub`/`wadd` where the guards already rule out a wrap in px_dsub, px_dadd and hex4, a masked `store8`, parity by equality), px_dsub and px_dadd declare their 32-byte operand and 64-byte scratch spans | node 2,937 of 57,881 function lines checked (5.1%, from 2,776, 4.8%), 10 more @total functions (zv_bhead, imp_lg_parity, imp_static_call, imp_tip20_payment, np_input_cost, px_dsub, px_dadd, hex4, hex16, vg_wall), 74 @trusted (unchanged) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
 | Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening), bounded token scans and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 88.5% (unproven 3,576 -> 1,489 of 12,927); checked compiler functions 524 -> 677 of 1,201; src-tl 53,763 of 260,201 function lines checked (20.7%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
+| Compiler checks: gen.tl without `@legacy;` (a `@rec` depth on the 12-function code generator, error 48 at t0_deep's limit), parse.tl type and constant recursion by depth, sums and products bounded by their guards | compiler trap sites proven 88.5% -> 88.8% (unproven 1,489 -> 1,460 of 13,017); checked compiler functions 677 -> 718 of 1,209; src-tl 56,203 of 260,360 function lines checked (21.6%); seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -587,9 +588,26 @@ of trapping on fuel. Token scans take the form
 index count their steps, and `continue` gives way to if/else, which the
 fuel proof needs. Every trap site of tl0c/gen.tl, units.tl, capck.tl,
 region.tl, checked.tl, enum.tl and compile.tl now proves; tl0c/pure.tl
-and scope.tl check without `@legacy;`. gen.tl keeps `@legacy;` for its
-recursive code generator (12 functions with no `@rec` depth) and its
-calls to parse.tl's t0_deep, p_ty and ty_size.
+and scope.tl check without `@legacy;`. tl0c/gen.tl checks without `@legacy;`
+too: its recursive code generator (12 functions, gen_expr to gen_stmt)
+takes a depth first parameter, `@rec(T0_DEPTH256)`, that every call around
+the cycle passes as `dep - 1` and that stops with error 48 at zero, the
+limit t0_deep already has (each level is at least one frame of the
+runtime's depth counter, so t0_deep reports 48 first and the set of
+rejected programs is unchanged). parse.tl's type and constant recursions
+(p_ty, ty_resolve, ty_size, ce_expr/ce_unary) take the same parameter
+behind wrappers of the old names, and t0_deep reads the depth counter
+through t0_depth_now, an `@trusted` accessor. A `@rec` cycle whose cost
+B (1 + K + ... + K^N) is past the u64 range keeps its proven depth (the
+recursion still stops within N + 1 activations) and is unbounded only for
+`@bound`.
+
+A guard that fails on `x > K - y` (or `x > K / y`), or holds on
+`x <= K - y`, bounds x + y (x * y) by K, which the condition computed
+without a trap: the checker keeps it as a fact on the two locals, dropped
+when either is assigned, and proves the sum or product after it
+(tl0c/parse.tl ce_fold and ty_size, lex.tl's lx_number as two guards,
+own.tl's region ends; tests/safety ok_fit_guard and reject_fit_guard).
 
 #### Region facts and inference
 
