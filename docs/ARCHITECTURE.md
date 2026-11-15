@@ -98,7 +98,7 @@ document until it has them.
 | Node functions @total, fourth pass: one-site arithmetic rewritten to the same values in forms the checker proves (guard splits for `n - 4 - size` and the input-cost rounding, `wsub`/`wadd` where the guards already rule out a wrap in px_dsub, px_dadd and hex4, a masked `store8`, parity by equality), px_dsub and px_dadd declare their 32-byte operand and 64-byte scratch spans | node 2,937 of 57,881 function lines checked (5.1%, from 2,776, 4.8%), 10 more @total functions (zv_bhead, imp_lg_parity, imp_static_call, imp_tip20_payment, np_input_cost, px_dsub, px_dadd, hex4, hex16, vg_wall), 74 @trusted (unchanged) | [#419](https://github.com/tempoxyz/tempolang/pull/419) | [fd1d17a2](https://github.com/tempoxyz/tempolang/commit/fd1d17a273f70e642b6f9d1ae501b83ebb6ab2e0) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
 | Node functions @total, fifth pass: a `while` whose counter only steps up gets fuel for the steps from the counter's lower bound on entry, not from 0 (each loop keeps its own entry bounds while the body pass walks loops nested in it: reject_fuel_offset, reject_fuel_nested), and @total on the node functions that rule proves (hd_warm, np_warm, s384_block, p384j_gen_sqr, p384j_gen_addsub, flt_alloc, pl_tab) | node 3,189 of 58,144 function lines checked (5.5%, from 2,937, 5.1%), 7 more @total functions, 74 @trusted (unchanged) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; src-tl/tests/safety.run 356 of 356; validator and follower (lite and full state) builds pass with the seed |
 | Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening), bounded token scans and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 88.4% (unproven 3,576 -> 1,503 of 12,983); checked compiler functions 524 -> 679 of 1,205; src-tl 55,028 of 261,648 function lines checked (21.0%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
-| Compiler checks: gen.tl without `@legacy;` (a `@rec` depth on the 12-function code generator, error 48 at t0_deep's limit), parse.tl type and constant recursion by depth, sums and products bounded by their guards | compiler trap sites proven 88.5% -> 88.8% (unproven 1,489 -> 1,460 of 13,017); checked compiler functions 677 -> 718 of 1,209; src-tl 56,203 of 260,360 function lines checked (21.6%); seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
+| Compiler checks: gen.tl without `@legacy;` (a `@rec` depth on the 12-function code generator, error 48 at t0_deep's limit), parse.tl type and constant recursion by depth, sums and products bounded by their guards | compiler trap sites proven 88.4% -> 88.7% (unproven 1,503 of 12,983 -> 1,474 of 13,073); checked compiler functions 678 -> 720 of 1,213; src-tl 57,651 of 262,949 function lines checked (21.9%, from 21.0%); seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -724,10 +724,10 @@ Ratchet: checked >= 13.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 55,211 | 21.0% |
-| `@trusted` | 3,077 | 1.2% |
-| legacy, unchecked (`@legacy;` files) | 204,502 | 77.8% |
-| total | 262,790 | |
+| checked (by default or `@total`) | 57,651 | 21.9% |
+| `@trusted` | 3,081 | 1.2% |
+| legacy, unchecked (`@legacy;` files) | 202,217 | 76.9% |
+| total | 262,949 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -1275,6 +1275,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
 | `src-tl/tl0c/lex.tl` | `err_flush` | raw write(2) of err_buf[0..n_err], n_err <= 128 |
+| `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: a u64 at a fixed mapped address every prologue keeps |
 | `src-tl/tlc.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
 | `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
