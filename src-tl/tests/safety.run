@@ -300,6 +300,13 @@ check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
 !1 check0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.report
 build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
+# Scaled span lengths (@span(p, n * 8)): a word accessor's caller passing n
+# for a buffer of n bytes, not 8n, is 65; 8n bytes and a scaled span passed
+# on with the same n prove it.
+!1 build0 < tests/safety/reject_span_scaled.tl => tests/safety/reject_span_scaled.out
+!1 check0 < tests/safety/reject_span_scaled.tl => tests/safety/reject_span_scaled.report
+build0 < tests/safety/ok_span_scaled.tl
+check0 < tests/safety/ok_span_scaled.tl => tests/safety/ok_span_scaled.report
 # A span offset's lower bound: top - 32 * k below a stack top proven k slots
 # up stays in the span; past the bound it is a 65.
 !1 build0 < tests/safety/reject_span_down.tl => tests/safety/reject_span_down.out

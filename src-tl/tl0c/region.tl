@@ -93,6 +93,13 @@ var rg_at: [u64; SF_ARGS];
 // rg_crv, 2 the parameter symbol rg_crv.
 var rg_crk: u64;
 var rg_crv: u64;
+// Its scale K when rg_crk is 2 and the length is "n * K" (else 1).
+var rg_crs: u64;
+// A scaled span parameter's K (@span(p, n * K)), valid while
+// rg_fsep[p] == rg_ep: in the body p's form is the weaker RG_SPAN of n
+// bytes, and only a bare p passed on to a span of n * K' (K' <= K) uses K.
+var rg_fsc: [u64; SYM_CAP];
+var rg_fsep: [u64; SYM_CAP];
 // Counts for the report.
 var rg_nraw: u64;
 var rg_nspan: u64;
@@ -243,6 +250,7 @@ var rg_ncall: u64;
     rg_rbad = 0;
     rg_crk = 0;
     rg_crv = 0;
+    rg_crs = 1;
     if i >= SF_FN {
         fail_at(1, 0);
     }
@@ -383,11 +391,20 @@ fn rg_rok() -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
-    if rg_xk == RG_SPAN && rg_xv == 0 && (rg_xr == n || sf_rel(n, rg_xr)) {
+    let k = rg_crs;
+    if k == 0 || k > RG_SMAX {
+        fail_at(1, 0);
+    }
+    if k == 1 && rg_xk == RG_SPAN && rg_xv == 0 && (rg_xr == n || sf_rel(n, rg_xr)) {
         return 1;
     }
+    // Scaled ("n * k"): n's upper bound times k.
     let h = sf_vhi[n];
-    return h <= SF_ADDR_TOP && rg_has(rg_xk, rg_xv, rg_xr, h);
+    if h > SF_ADDR_TOP {
+        return 0;
+    }
+    let hk = h * k;
+    return hk <= SF_ADDR_TOP && rg_has(rg_xk, rg_xv, rg_xr, hk);
 }
 
 // "return <expr>;" at line just walked, its form in rg_x* (dv: the
@@ -824,15 +841,58 @@ var rg_txt: [u8; 160] = "region: \0 raw sites and \0 additions proven, \0 call s
     return SF_NONE;
 }
 
-// A span length token t: 1 with the constant in rg_sc, 2 with a
-// parameter's index in rg_sc, 0 malformed.
+// A span length at token t: a number, a const or a parameter, alone or
+// scaled as "len * K" (K a number or const from 1 to 2^16: @span(p, n * 8)
+// says p has 8n bytes, for word accessors indexed in words). 1 with the
+// constant bytes in rg_sc, 2 with the parameter's index in rg_sc and its
+// scale in rg_ss (1 unscaled), 0 malformed. rg_sw: the length's tokens (1
+// or 3), so the next pair starts at t + rg_sw + 1.
+const RG_SMAX = 65536;
 var rg_sc: u64;
+var rg_ss: u64;
+var rg_sw: u64;
 @total fn rg_slen(i: u64, t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
+    rg_ss = 1;
+    rg_sw = 1;
+    let k = 1;
+    if t + 2 < MAX_TOK && sf_isp(t + 1, P_STAR) {
+        rg_sw = 3;
+        k = 0;
+        let kt = t + 2;
+        if tok_kind[kt] == TK_NUM {
+            k = tok_val[kt];
+        } else if tok_kind[kt] == TK_IDENT {
+            let kv = tok_val[kt];
+            if kv >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if cn_def[kv] {
+                k = cn_val[kv];
+            }
+        }
+        if k == 0 || k > RG_SMAX {
+            return 0;
+        }
+    }
     if tok_kind[t] == TK_NUM {
-        rg_sc = tok_val[t];
+        let x = tok_val[t];
+        if k == 1 {
+            // Unscaled: any number (one past 2^47 is a span no caller
+            // can prove, a function every call of which is unproven).
+            rg_sc = x;
+            return 1;
+        }
+        if x > SF_ADDR_TOP {
+            return 0;
+        }
+        let xk = x * k;
+        if xk > SF_ADDR_TOP {
+            return 0;
+        }
+        rg_sc = xk;
         return 1;
     }
     if tok_kind[t] == TK_IDENT {
@@ -841,13 +901,26 @@ var rg_sc: u64;
             fail_at(1, 0);
         }
         if cn_def[v] {
-            rg_sc = cn_val[v];
+            let c = cn_val[v];
+            if k == 1 {
+                rg_sc = c;
+                return 1;
+            }
+            if c > SF_ADDR_TOP {
+                return 0;
+            }
+            let ck = c * k;
+            if ck > SF_ADDR_TOP {
+                return 0;
+            }
+            rg_sc = ck;
             return 1;
         }
     }
     if tok_kind[t] == TK_IDENT {
         rg_sc = rg_pof(i, tok_val[t]);
         if rg_sc != SF_NONE {
+            rg_ss = k;
             return 2;
         }
     }
@@ -864,17 +937,21 @@ var rg_sc: u64;
         return 0;
     }
     let e = sf_match(t - 1);
-    while t < e fuel MAX_TOK {
+    // A pair is 4 or 6 tokens: count pairs for the loop's bound.
+    let c = 0;
+    while c < MAX_TOK && t < e fuel MAX_TOK {
         if t < MAX_TOK - 4 && sf_iskw(t, S_RETURN) {
             // @span(return, n): every return proves its value has n bytes
             // (rg_return); a @trusted function's is trusted.
             let lk = rg_slen(i, t + 2);
-            if !sf_isp(t + 1, P_COMMA) || lk == 0 || !(sf_isp(t + 3, P_COMMA) || t + 3 == e) || rg_crk != 0 {
+            let w = rg_sw;
+            if !sf_isp(t + 1, P_COMMA) || lk == 0 || !(sf_isp(t + 2 + w, P_COMMA) || t + 2 + w == e) || rg_crk != 0 {
                 sf_viol(60, line);
                 return 0;
             }
             rg_crk = lk;
             rg_crv = rg_sc;
+            rg_crs = rg_ss;
             if lk == 2 {
                 rg_crv = tok_val[t + 2];
                 if rg_crv >= SYM_CAP {
@@ -909,7 +986,8 @@ var rg_sc: u64;
                 fail_at(1, 0);
             }
             let lk = rg_slen(i, t + 2);
-            if lk == 0 || !(sf_isp(t + 3, P_COMMA) || t + 3 == e) {
+            let ss = rg_ss;
+            if lk == 0 || !(sf_isp(t + 2 + rg_sw, P_COMMA) || t + 2 + rg_sw == e) {
                 sf_viol(60, line);
                 return 0;
             }
@@ -936,11 +1014,18 @@ var rg_sc: u64;
                 }
                 rg_fk[p] = RG_SPAN;
                 rg_fr[p] = n;
+                rg_fsc[p] = ss;
+                rg_fsep[p] = rg_ep;
                 // n bytes mapped below 2^47: n is at most 2^47.
                 sf_constrain(n, P_LE, 0, SF_ADDR_TOP);
             }
         }
-        t = t + 4;
+        let st = 4;
+        if rg_sw == 3 {
+            st = 6;
+        }
+        t = t + st;
+        c = c + 1;
     }
     return 0;
 }
@@ -996,7 +1081,12 @@ fn rg_rspan(j: u64) -> u64 {
         if sf_iskw(t, S_RETURN) {
             return rg_slen(j, t + 2);
         }
-        t = t + 4;
+        rg_slen(j, t + 2);
+        let st = 4;
+        if rg_sw == 3 {
+            st = 6;
+        }
+        t = t + st;
     }
     return 0;
 }
@@ -1095,6 +1185,33 @@ fn rg_subspan_ok(a: u64, b: u64) -> u64 {
     return h <= SF_ADDR_TOP && rg_has(k, v, r, h);
 }
 
+// A scaled span argument: the argument at a has k times as many bytes
+// mapped as the argument at b says (@span(p, n * k)). Either a bare scaled
+// span parameter of the caller passed on with the same n (or a local known
+// at most it) and a scale at least k, or b's upper bound times k.
+fn rg_span_scaled(a: u64, b: u64, k: u64) -> u64 {
+    if a >= SF_ARGS || b >= SF_ARGS || k == 0 || k > RG_SMAX {
+        fail_at(1, 0);
+    }
+    let bs = sf_ass[b];
+    let ta = rg_at[a];
+    if bs != SF_NONE && ta < MAX_TOK - 1 && tok_kind[ta] == TK_IDENT && (sf_isp(ta + 1, P_COMMA) || sf_isp(ta + 1, P_RP)) {
+        let p = tok_val[ta];
+        if p >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if rg_ep != 0 && rg_fsep[p] == rg_ep && rg_fsc[p] >= k && rg_ak[a] == RG_SPAN && rg_av[a] == 0 && (bs == rg_ar[a] || sf_rel(bs, rg_ar[a])) {
+            return 1;
+        }
+    }
+    let q = sf_ash[b];
+    if q > SF_ADDR_TOP {
+        return 0;
+    }
+    let qk = q * k;
+    return qk <= SF_ADDR_TOP && rg_has(rg_ak[a], rg_av[a], rg_ar[a], qk);
+}
+
 // A call of function j: each @span its declaration names.
 fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
     if j >= MAX_FN {
@@ -1112,12 +1229,19 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
     while t < MAX_TOK && t + 2 < e fuel MAX_TOK {
         if sf_iskw(t, S_RETURN) {
             // The result's span: the callee proves it (rg_rcall).
-            t = t + 4;
+            rg_slen(j, t + 2);
+            let st = 4;
+            if rg_sw == 3 {
+                st = 6;
+            }
+            t = t + st;
             continue;
         }
         let pk = rg_pof(j, tok_val[t]);
         let lk = rg_slen(j, t + 2);
         let sc = rg_sc;
+        let ss = rg_ss;
+        let sw = rg_sw;
         let ok = 0;
         if pk != SF_NONE && pk < na {
             // rg_span_ok fails past SF_ARGS too.
@@ -1126,7 +1250,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                     fail_at(1, 0);
                 }
                 ok = rg_span_ok(base + pk, SF_NONE, sc);
-            } else if lk == 2 && sc < na {
+            } else if lk == 2 && sc < na && ss == 1 {
                 if base >= SF_ARGS || pk >= SF_ARGS || sc >= SF_ARGS {
                     fail_at(1, 0);
                 }
@@ -1134,6 +1258,11 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 if ok == 0 {
                     ok = rg_subspan_ok(base + pk, base + sc);
                 }
+            } else if lk == 2 && sc < na {
+                if base >= SF_ARGS || pk >= SF_ARGS || sc >= SF_ARGS {
+                    fail_at(1, 0);
+                }
+                ok = rg_span_scaled(base + pk, base + sc, ss);
             }
         }
         if sf_quiet == 0 && sf_infer == 0 {
@@ -1153,7 +1282,11 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
             }
         }
         sf_sitek(ok, line, 19);
-        t = t + 4;
+        let st = 4;
+        if sw == 3 {
+            st = 6;
+        }
+        t = t + st;
     }
     return 0;
 }
@@ -1222,7 +1355,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
     } else {
         return 0;
     }
-    if k > SF_ADDR_TOP {
+    if k > RG_SMAX {
         return 0;
     }
     // The sum is computed without wrapping (its + site is checked), so
