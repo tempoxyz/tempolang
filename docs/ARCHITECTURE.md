@@ -2814,13 +2814,34 @@ every block (`rpc_after_block` calls `rpool_on_block`, which returns at
 once for an empty pool) the block's transactions leave the pool and its
 senders' entries are classified again (their used nonces dropped), every
 entry's subpool only when the base fee moved. The store holds 131,072
-entries (tempo's pool: 50,000 pending and 50,000 queued) behind hash
-tables by transaction hash, by sender, nonce key and nonce, and by sender,
-and each entry keeps whether its nonce chain is complete, set as it is
-admitted from the entry before it and carried to the ones after it, so
-admission costs the same with 100,000 entries pooled as with ten; a full
-pool refuses a newcomer ("txpool is full", -32003) before recovering its
-sender (a replacement waits until an entry leaves). Before, it held 1,024
+entries behind hash tables by transaction hash, by sender, nonce key and
+nonce, and by sender, and each entry keeps whether its nonce chain is
+complete, set as it is admitted from the entry before it and carried to the
+ones after it, so admission costs the same with 100,000 entries pooled as
+with ten. As in tempo's pool, pending and queued are subpools with caps of
+their own (50,000 entries and 64 MiB each by default; TL_POOL_PENDING,
+TL_POOL_QUEUED, TL_POOL_PENDING_MB, TL_POOL_QUEUED_MB), and a sender holds
+at most 4,096 queued entries (TL_POOL_ACCOUNT_QUEUED; the front workers hand
+one client's pipelined batches over out of order, so 1,024 refused part of
+rpc_intake's 1,500 a sender). Transactions a peer
+gossiped take at most 75% of each subpool (TL_POOL_GOSSIP_PCT) and never
+evict one sent to the node's own RPC. A subpool at its cap makes room by
+evicting worse entries before it refuses anything: the queued one its
+oldest entries (gossiped first; queued entries wait behind a nonce gap),
+the pending one only entries of a worse class than the newcomer (gossiped
+below sent here, past the sender's first 16 of a nonce lane
+(TL_POOL_SLOTS) below within them, a lower fee cap), deepest of a chain
+first so no gap opens. A transaction that fills a gap or extends a pending
+chain is admitted while anything worse is pooled; when its promotions take
+pending past the cap, its own chain's tail goes. "txpool is full" (-32003)
+means the subpool holds only entries at least as good. An eviction scans
+the store once and makes 1/256 of the cap more room than it needs (1/32
+for queued), and a failed one is remembered until the next block or 256
+more entries, so a full subpool costs no scan per refusal. Before, one
+131,072-entry pool refused every newcomer when full and never evicted: at
+30,000 tx/s into four tl validators the refusals left nonce gaps, the
+queued transactions behind them filled the pool, pending drained to zero
+and 230 of 279 blocks were empty. Before, it held 1,024
 entries, classified the whole pool on every admission (a scan per nonce
 of every entry: at 1,000 entries a blast batch of 100 took over a second
 on the validator's thread, and the chain stalled) and dropped its oldest

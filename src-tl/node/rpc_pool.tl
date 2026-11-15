@@ -44,7 +44,7 @@
 // is hash indexed, so admission and a block's classification cost the same
 // with 100,000 entries pooled as with ten. Names pl_.
 
-const PL_N = 131072;               // a power of two (tempo: 50,000 pending, 50,000 queued)
+const PL_N = 131072;               // a power of two: the store, past both subpools' caps
 const PL_SMALL = 1024;             // raw bytes kept in an entry's own slot
 const PL_NONE = 18446744073709551615;
 const PL_MAXIN = 131072;           // reth DEFAULT_MAX_TX_INPUT_BYTES
@@ -84,6 +84,36 @@ var pl_xenv: u64;                  // BE_SIZE: the validation env (base fee 0)
 var pl_msg: u64;                   // 4096
 var pl_mn: u64;
 var pl_save_pn: u64;
+
+// Capacity (pl_init: the defaults, or TL_POOL_* in the environment): the
+// pending and queued subpools each hold at most a count and a byte total
+// of raw transactions; transactions a peer gossiped (rpool_gossip_in) take
+// at most PL_GPCT percent of each, so the rest stays for the node's own
+// RPC clients, and a gossiped one never evicts one sent here. A sender's
+// first PL_SLOTS transactions of a nonce lane go last when a subpool must
+// make room, and it may hold at most PL_AQMAX queued ones: past what one
+// client's pipelined batches put out of order when the RPC front workers
+// (node/rpc_workers.tl) hand them over in another order than they were sent.
+const PL_CAP_P = 50000;            // TL_POOL_PENDING
+const PL_CAP_Q = 50000;            // TL_POOL_QUEUED
+const PL_CAPB_MB = 64;             // TL_POOL_PENDING_MB, TL_POOL_QUEUED_MB
+const PL_SLOTS = 16;               // TL_POOL_SLOTS
+const PL_AQMAX = 4096;             // TL_POOL_ACCOUNT_QUEUED
+const PL_GPCT = 75;                // TL_POOL_GOSSIP_PCT
+var pl_cap_p: u64;
+var pl_cap_q: u64;
+var pl_capb_p: u64;
+var pl_capb_q: u64;
+var pl_slots: u64;
+var pl_aqmax: u64;
+var pl_gpct: u64;
+var pk_cap_p: [u8; 24] = "TL_POOL_PENDING=";
+var pk_cap_q: [u8; 24] = "TL_POOL_QUEUED=";
+var pk_capb_p: [u8; 24] = "TL_POOL_PENDING_MB=";
+var pk_capb_q: [u8; 24] = "TL_POOL_QUEUED_MB=";
+var pk_slots: [u8; 16] = "TL_POOL_SLOTS=";
+var pk_aqmax: [u8; 24] = "TL_POOL_ACCOUNT_QUEUED=";
+var pk_gpct: [u8; 24] = "TL_POOL_GOSSIP_PCT=";
 
 // the decoded transaction's fields (pl_fields)
 var plf_nonce: u64;
@@ -148,6 +178,29 @@ fn pl_init() -> u64 {
         return 0;
     }
     pl_ready = 1;
+    pl_cap_p = imp_env(bufaddr(pk_cap_p), 16, PL_CAP_P);
+    pl_cap_q = imp_env(bufaddr(pk_cap_q), 15, PL_CAP_Q);
+    pl_capb_p = imp_env(bufaddr(pk_capb_p), 19, PL_CAPB_MB) * 1048576;
+    pl_capb_q = imp_env(bufaddr(pk_capb_q), 18, PL_CAPB_MB) * 1048576;
+    pl_slots = imp_env(bufaddr(pk_slots), 14, PL_SLOTS);
+    pl_aqmax = imp_env(bufaddr(pk_aqmax), 23, PL_AQMAX);
+    pl_gpct = imp_env(bufaddr(pk_gpct), 19, PL_GPCT);
+    // both subpools fit the store with room for a promotion's overflow
+    if pl_cap_p < 1 {
+        pl_cap_p = 1;
+    }
+    if pl_cap_q < 1 {
+        pl_cap_q = 1;
+    }
+    if pl_cap_p > PL_N / 2 - 1024 {
+        pl_cap_p = PL_N / 2 - 1024;
+    }
+    if pl_cap_q > PL_N / 2 - 1024 {
+        pl_cap_q = PL_N / 2 - 1024;
+    }
+    if pl_gpct > 100 {
+        pl_gpct = 100;
+    }
     pl_raw = mmap(PL_N * PL_SMALL);
     pl_hx = mmap(PL_HN * 8);
     pl_sx = mmap(PL_HN * 8);
@@ -1036,8 +1089,9 @@ fn pl_validate(n: u64) -> u64 {
 // (pl_cc), set as it is admitted from the entry before it and carried to
 // the ones after it, and a block classifies again only its senders' entries
 // (and every entry's subpool when the base fee moved, which reads no state).
-// A full pool refuses a newcomer ("txpool is full") rather than drop what it
-// holds.
+// The pending and queued subpools have caps of their own (pl_init), and one
+// at its cap makes room by evicting worse entries before it refuses a
+// newcomer (the room section below).
 
 const PL_HN = 262144;              // index tables: 2 * PL_N, a power of two
 var pl_hx: u64;                   // PL_HN cells
@@ -1060,15 +1114,31 @@ var pl_bfset: u64;                 // 1 + the base fee the subpools were last se
 var pl_vsn: u64;                   // pl_validate: the sender's state nonce
 var pl_nl: [u64; PL_N];            // entries that turned pending, to announce
 var pl_nln: u64;
-var pl_n_full: u64;                // refused: no free slot
 var pl_gsp: [u64; PL_N];           // 1: handed to pl_sink_add as new once
-var pl_gadm: u64;                  // 1 while a peer's transaction is admitted (rpool_gossip_in)
 var pl_n_gknown: u64;              // a peer's transaction the pool held: refused before its sender's recovery
 var pl_n_gfull: u64;               // peers' transactions refused: the pool full
 var pl_n_glow: u64;                // ... nonce too low (a block took it first)
 var pl_n_gother: u64;              // ... anything else (already known among them)
 var pl_sink_new: u64;              // 1 while pl_sink_add gets an entry that first turned pending
 var pl_sink_from: u64;             // and its sender (20 bytes; 0 outside pl_announce)
+var pl_n_full: u64;                // refused: no room (pl_room)
+var pl_loc: [u64; PL_N];           // 1: sent to this node's RPC, 0: gossiped in
+var pl_gadm: u64;                  // 1 while rpool_gossip_in admits
+// entries and raw bytes by subpool (0 none yet, PL_PENDING, PL_QUEUED) and
+// origin: [2 * sub + loc]
+var pl_cn: [u64; 6];
+var pl_cb: [u64; 6];
+var pl_kk: [u64; PL_N];            // pl_trim: candidates' keys
+var pl_ks: [u64; PL_N];            // and slots
+var pl_nput: u64;                  // entries put
+var pl_tf_blk: [u64; 4];           // pl_trim's last failure per (sub - 1) * 2 + gossip only: pl_blk + 1
+var pl_tf_put: [u64; 4];           // and pl_nput then
+var pl_tf_key: [u64; 4];           // and the key it could not beat
+var pl_n_evp: u64;                 // pending entries evicted to make room
+var pl_n_evq: u64;                 // queued entries evicted to make room
+var pl_n_cut: u64;                 // pending entries demoted by an eviction before them
+var pl_n_acct: u64;                // refused: the sender's queued entries at PL_AQMAX
+var pl_n_trim: u64;                // pl_trim scans
 
 @total fn pl_home(k: u64) -> u64 {
     return (k ^ (k >> 29)) & (PL_HN - 1);
@@ -1278,6 +1348,11 @@ fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     pl_seqn = pl_seqn + 1;
     pl_seq[i] = pl_seqn;
     pl_sub[i] = 0;
+    pl_loc[i] = 1 - pl_gadm;
+    pl_tsn[i] = 0;
+    pl_cn[pl_loc[i]] = pl_cn[pl_loc[i]] + 1;
+    pl_cb[pl_loc[i]] = pl_cb[pl_loc[i]] + n;
+    pl_nput = pl_nput + 1;
     pl_new[i] = 0;
     pl_gsp[i] = 0;
     pl_cc[i] = 0;
@@ -1340,6 +1415,9 @@ fn pl_remove(i: u64) -> u64 {
             }
         }
     }
+    let cx = 2 * pl_sub[i] + pl_loc[i];
+    pl_cn[cx] = pl_cn[cx] - 1;
+    pl_cb[cx] = pl_cb[cx] - pl_len[i];
     pl_used[i] = 0;
     pl_new[i] = 0;
     pl_count = pl_count - 1;
@@ -1363,6 +1441,14 @@ fn pl_resub(i: u64) -> u64 {
     }
     if sub != PL_PENDING {
         pl_new[i] = 0;
+    }
+    if pl_sub[i] != sub {
+        let c = 2 * pl_sub[i] + pl_loc[i];
+        pl_cn[c] = pl_cn[c] - 1;
+        pl_cb[c] = pl_cb[c] - pl_len[i];
+        c = 2 * sub + pl_loc[i];
+        pl_cn[c] = pl_cn[c] + 1;
+        pl_cb[c] = pl_cb[c] + pl_len[i];
     }
     pl_sub[i] = sub;
     return 0;
@@ -1401,6 +1487,7 @@ fn pl_head_bf() -> u64 {
 // then it completes the ones after it.
 fn pl_place(i: u64, sn: u64) -> u64 {
     pl_head_bf();
+    pl_tsn[i] = sn;
     let cc = 0;
     if pl_kind[i] == PL_KEXP || pl_nonce[i] <= sn {
         cc = 1;
@@ -1514,6 +1601,377 @@ fn pl_announce_new() -> u64 {
         k = k + 1;
     }
     pl_nln = 0;
+    return 0;
+}
+
+// ---- room ------------------------------------------------------------------------
+//
+// A subpool at its count or byte cap (pl_init) makes room by evicting its
+// worst entries in key order (pl_mkkey, lowest first): gossiped ones before
+// ones sent to this node, past the sender's first PL_SLOTS of a nonce lane
+// before within them, a lower fee cap before a higher one, then in the
+// pending subpool the deepest of a nonce chain first (chain tails go first,
+// so no gap opens; pl_cut demotes what an eviction would leave after a gap)
+// and in the queued one the oldest first. A newcomer evicts only entries
+// worse than itself, and a gossiped one only gossiped ones, which also hold
+// at most PL_GPCT percent of each subpool: so a transaction that fills a
+// nonce gap or extends a pending chain is admitted while anything worse is
+// pooled, and "txpool is full" means the subpool holds only entries at
+// least as good. Each eviction makes 1/256 of the cap more room than it
+// needs, so the scan it costs (the store, PL_N entries) is shared by the
+// admissions after it.
+
+fn pl_mkkey(loc: u64, dep: u64, mf: u64, sub: u64, seq: u64) -> u64 {
+    let k = (loc & 1) << 63;
+    if dep < pl_slots {
+        k = k | 4611686018427387904;
+    }
+    let f = mf >> 20;
+    if f > 1073741823 {
+        f = 1073741823;
+    }
+    k = k | (f << 32);
+    if sub == PL_PENDING {
+        let d = dep;
+        if d > 4294967295 {
+            d = 4294967295;
+        }
+        k = k | (4294967295 - d);
+    } else {
+        k = k | (seq & 4294967295);
+    }
+    return k;
+}
+
+// Entry i's place in its nonce lane past the state nonce (0 for an
+// expiring nonce).
+fn pl_depth(i: u64) -> u64 {
+    if pl_kind[i] == PL_KEXP || pl_nonce[i] <= pl_tsn[i] {
+        return 0;
+    }
+    return pl_nonce[i] - pl_tsn[i];
+}
+
+fn pl_key(i: u64) -> u64 {
+    return pl_mkkey(pl_loc[i], pl_depth(i), pl_mf[i], pl_sub[i], pl_seq[i]);
+}
+
+fn pl_kswap(a: u64, b: u64) -> u64 {
+    let k = pl_kk[a];
+    pl_kk[a] = pl_kk[b];
+    pl_kk[b] = k;
+    let s = pl_ks[a];
+    pl_ks[a] = pl_ks[b];
+    pl_ks[b] = s;
+    return 0;
+}
+
+// pl_kk / pl_ks[lo0..hi0) reordered so that its k - lo0 lowest keys come
+// first, at lo0..k (a quickselect with three-way partitions).
+fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
+    let lo = lo0;
+    let hi = hi0;
+    while hi - lo > 1 && k > lo && k < hi fuel 4096 {
+        let a = pl_kk[lo];
+        let b = pl_kk[lo + (hi - lo) / 2];
+        let c = pl_kk[hi - 1];
+        let pv = c;
+        if (a <= b && b <= c) || (c <= b && b <= a) {
+            pv = b;
+        } else if (b <= a && a <= c) || (c <= a && a <= b) {
+            pv = a;
+        }
+        let lt = lo;
+        let i = lo;
+        let gt = hi;
+        while i < gt fuel PL_N {
+            let x = pl_kk[i];
+            if x < pv {
+                pl_kswap(lt, i);
+                lt = lt + 1;
+                i = i + 1;
+            } else if x > pv {
+                gt = gt - 1;
+                pl_kswap(i, gt);
+            } else {
+                i = i + 1;
+            }
+        }
+        if k <= lt {
+            hi = lt;
+        } else if k >= gt {
+            lo = gt;
+        } else {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// Pending entry i leaves: the entries after it in its nonce lane, whose
+// chain it completed, turn queued and leave the block builder.
+fn pl_cut(i: u64) -> u64 {
+    if pl_kind[i] == PL_KEXP {
+        return 0;
+    }
+    let a = pl_from + i * 32;
+    let k = pl_nk + i * 32;
+    let kind = pl_kind[i];
+    let n = pl_nonce[i] + 1;
+    while 1 fuel PL_N {
+        let j = pl_at(a, kind, k, n);
+        if j == PL_NONE || pl_cc[j] == 0 {
+            break;
+        }
+        pl_cc[j] = 0;
+        pl_resub(j);
+        pl_sink_del(pl_hash + j * 32);
+        pl_n_cut = pl_n_cut + 1;
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Evicts entry i, which pl_trim chose from subpool sub (a pending one an
+// eviction before it in the same trim demoted is counted as pending).
+fn pl_evict(i: u64, sub: u64) -> u64 {
+    if pl_used[i] == 0 {
+        return 0;
+    }
+    if pl_sub[i] == PL_PENDING {
+        pl_cut(i);
+    } else if sub == PL_PENDING && pl_n_cut > 0 {
+        pl_n_cut = pl_n_cut - 1;
+    }
+    if sub == PL_PENDING {
+        pl_n_evp = pl_n_evp + 1;
+    } else {
+        pl_n_evq = pl_n_evq + 1;
+    }
+    pl_sink_del(pl_hash + i * 32);
+    return pl_remove(i);
+}
+
+// Evicts entries of subpool sub (gossiped ones only, when gonly) whose key
+// is below lim, slot prot spared, lowest first, until need_n entries and
+// need_b bytes are free, and the slack beyond: 1; 0 when those candidates
+// cannot free that much (none evicted). A failure is remembered until the
+// next block or 256 more entries, so a full subpool refuses the newcomers
+// no better than the one that failed without a scan each.
+fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) -> u64 {
+    let mi = 2 * (sub - 1) + (gonly & 1);
+    let cmp = lim;
+    if sub == PL_QUEUED {
+        cmp = lim >> 32;             // every pooled entry is older than a newcomer
+    }
+    if pl_tf_blk[mi] == pl_blk + 1 && pl_nput - pl_tf_put[mi] < 256 && cmp <= pl_tf_key[mi] {
+        return 0;
+    }
+    pl_n_trim = pl_n_trim + 1;
+    let m = 0;
+    let cb = 0;
+    let i = 0;
+    while i < PL_N fuel PL_N {
+        if pl_used[i] == 1 && pl_sub[i] == sub && i != prot && (gonly == 0 || pl_loc[i] == 0) {
+            let k = pl_key(i);
+            if k < lim {
+                pl_kk[m] = k;
+                pl_ks[m] = i;
+                m = m + 1;
+                cb = cb + pl_len[i];
+            }
+        }
+        i = i + 1;
+    }
+    if m == 0 || m < need_n || cb < need_b {
+        pl_tf_blk[mi] = pl_blk + 1;
+        pl_tf_put[mi] = pl_nput;
+        pl_tf_key[mi] = cmp;
+        return 0;
+    }
+    let cap = pl_cap_p;
+    if sub == PL_QUEUED {
+        cap = pl_cap_q;
+    }
+    let slack = cap / 256;
+    if sub == PL_QUEUED {
+        slack = cap / 32;            // queued entries are gapped: make room for many at once
+    }
+    let e = need_n + slack;
+    if need_b > 0 {
+        let eb = need_b / (cb / m + 1) + 1 + slack;
+        if eb > e {
+            e = eb;
+        }
+    }
+    if e > m {
+        e = m;
+    }
+    let fb = 0;
+    let j = 0;
+    while j < m && (j < e || fb < need_b) fuel PL_N {
+        // the next lowest keys: e at first, then slack more while bytes lack
+        let hi = e;
+        if j >= e {
+            hi = j + slack + 1;
+            if hi > m {
+                hi = m;
+            }
+        }
+        pl_qsel(j, m, hi);
+        while j < hi fuel PL_N {
+            fb = fb + pl_len[pl_ks[j]];
+            pl_evict(pl_ks[j], sub);
+            j = j + 1;
+        }
+    }
+    return 1;
+}
+
+// The sender's queued entries (every lane), counted up to lim.
+fn pl_nqueued(a20: u64, lim: u64) -> u64 {
+    let c = 0;
+    let j = pl_afirst(a20);
+    while j != PL_NONE && c < lim fuel PL_N {
+        if pl_sub[j] == PL_QUEUED {
+            c = c + 1;
+        }
+        if pl_anx[j] == 0 {
+            j = PL_NONE;
+        } else {
+            j = pl_anx[j] - 1;
+        }
+    }
+    return c;
+}
+
+// Room in subpool sub for a newcomer of n bytes at depth dep (the decoded
+// transaction, plf_*): 0, after evicting worse entries if it had to; 1
+// when the subpool is full of entries at least as good.
+fn pl_room(sub: u64, n: u64, dep: u64) -> u64 {
+    let cap = pl_cap_p;
+    let capb = pl_capb_p;
+    if sub == PL_QUEUED {
+        cap = pl_cap_q;
+        capb = pl_capb_q;
+    }
+    let g = 2 * sub;                 // gossiped; g + 1 sent here
+    let cnt = pl_cn[g] + pl_cn[g + 1];
+    let byt = pl_cb[g] + pl_cb[g + 1];
+    let nn = 0;
+    let nb = 0;
+    if cnt + 1 > cap {
+        nn = cnt + 1 - cap;
+    }
+    if byt + n > capb {
+        nb = byt + n - capb;
+    }
+    if pl_gadm == 1 {
+        let gc = cap * pl_gpct / 100;
+        let gb = capb / 100 * pl_gpct;
+        if pl_cn[g] + 1 > gc && pl_cn[g] + 1 - gc > nn {
+            nn = pl_cn[g] + 1 - gc;
+        }
+        if pl_cb[g] + n > gb && pl_cb[g] + n - gb > nb {
+            nb = pl_cb[g] + n - gb;
+        }
+    }
+    if nn == 0 && nb == 0 {
+        return 0;
+    }
+    let lim = pl_mkkey(1 - pl_gadm, dep, plf_mf, sub, pl_seqn + 1);
+    if sub == PL_PENDING {
+        // a pending entry goes only for a newcomer of a better class
+        // (sent here over gossiped, within its sender's PL_SLOTS over past
+        // them, a higher fee cap), never for a deeper one of its own class:
+        // a tail evicted for one that is not better would leave its sender
+        // a gap that its next transactions wait behind
+        lim = lim & 18446744069414584320;
+    }
+    if pl_trim(sub, nn, nb, pl_gadm, lim, PL_NONE) == 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// The decoded transaction from pl_from20 (no pooled one at its nonce), its
+// state nonce pl_vsn: 0 when it may be pooled, room made; 1 refused, the
+// subpool it would enter full, or the sender's queued entries at PL_AQMAX.
+fn pl_admit_room(n: u64) -> u64 {
+    pl_head_bf();
+    let a = bufaddr(pl_from20);
+    let cc = 0;
+    if plf_kind == PL_KEXP || plf_nonce <= pl_vsn {
+        cc = 1;
+    } else {
+        let p = pl_at(a, plf_kind, plf_nk, plf_nonce - 1);
+        if p != PL_NONE && pl_cc[p] == 1 {
+            cc = 1;
+        }
+    }
+    let sub = PL_QUEUED;
+    if cc == 1 && plf_mf >= pl_bf {
+        sub = PL_PENDING;
+    }
+    let dep = 0;
+    if plf_kind != PL_KEXP && plf_nonce > pl_vsn {
+        dep = plf_nonce - pl_vsn;
+    }
+    if sub == PL_QUEUED && pl_nqueued(a, pl_aqmax) >= pl_aqmax {
+        pl_n_acct = pl_n_acct + 1;
+        return 1;
+    }
+    if pl_room(sub, n, dep) != 0 {
+        pl_n_full = pl_n_full + 1;
+        return 1;
+    }
+    return 0;
+}
+
+// After entry i was placed: the pending subpool its promotions took past
+// its cap gives back the tail of i's own nonce chain (deepest first, i
+// itself kept), and a queued subpool past its cap evicts its worst entries
+// (a gossiped newcomer's only gossiped ones).
+fn pl_fit(i: u64) -> u64 {
+    if pl_sub[i] == PL_PENDING && pl_kind[i] != PL_KEXP && (pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] > pl_cap_p || pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1] > pl_capb_p) {
+        let a = pl_from + i * 32;
+        let k = pl_nk + i * 32;
+        let kind = pl_kind[i];
+        let n = pl_nonce[i];
+        while pl_at(a, kind, k, n + 1) != PL_NONE fuel PL_N {
+            n = n + 1;
+        }
+        while n > pl_nonce[i] && (pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] > pl_cap_p || pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1] > pl_capb_p) fuel PL_N {
+            let j = pl_at(a, kind, k, n);
+            if j != PL_NONE {
+                pl_evict(j, pl_sub[j]);
+            }
+            n = n - 1;
+        }
+    }
+    let sub = PL_QUEUED;
+    while sub <= PL_QUEUED fuel 1 {
+        let cap = pl_cap_p;
+        let capb = pl_capb_p;
+        if sub == PL_QUEUED {
+            cap = pl_cap_q;
+            capb = pl_capb_q;
+        }
+        let cnt = pl_cn[2 * sub] + pl_cn[2 * sub + 1];
+        let byt = pl_cb[2 * sub] + pl_cb[2 * sub + 1];
+        if cnt > cap || byt > capb {
+            let nn = 0;
+            let nb = 0;
+            if cnt > cap {
+                nn = cnt - cap;
+            }
+            if byt > capb {
+                nb = byt - capb;
+            }
+            pl_trim(sub, nn, nb, pl_gadm, 18446744073709551615, i);
+        }
+        sub = sub + 1;
+    }
     return 0;
 }
 
@@ -1797,6 +2255,9 @@ fn pl_admit(n: u64) -> u64 {
         // the replaced transaction leaves the block builder too
         pl_sink_del(pl_hash + i * 32);
         pl_remove(i);
+    } else if pl_admit_room(n) != 0 {
+        rs_pool_release();
+        return rpc_fail(1, 32003, pm_full);
     }
     i = pl_free_slot();
     if i == PL_NONE {
@@ -1808,6 +2269,7 @@ fn pl_admit(n: u64) -> u64 {
     rs_pool_release();
     pl_direct = i + 1;
     pl_place(i, pl_vsn);
+    pl_fit(i);
     pl_announce_new();
     pl_direct = 0;
     return 0;
@@ -2269,19 +2731,8 @@ fn m_txpool(inspect: u64) -> u64 {
 
 fn m_txpool_status() -> u64 {
     pl_init();
-    let p = 0;
-    let q = 0;
-    let i = 0;
-    while i < PL_N fuel PL_N {
-        if pl_used[i] == 1 {
-            if pl_sub[i] == PL_PENDING {
-                p = p + 1;
-            } else {
-                q = q + 1;
-            }
-        }
-        i = i + 1;
-    }
+    let p = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
+    let q = pl_count - p;
     rj_obj();
     rj_key(rk_pending_p);
     rj_qty(p);
