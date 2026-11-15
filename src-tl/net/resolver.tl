@@ -429,20 +429,15 @@ fn rv_sub(a: u64, b: u64) -> u64 {
     return p + off;
 }
 
-// The message m that rv_decode accepted last, as its span of n == rv_mn
-// bytes (halts on another length).
-@trusted("m is the message rv_decode(m, rv_mn) accepted, which the handlers it dispatches to are given; n == rv_mn is checked") @span(return, n) fn rv_msgs(m: u64, n: u64) -> u64 {
-    if n != rv_mn {
+// The message rv_decode was given last (rv_m, rv_mn), as a span of n
+// bytes: halts unless m == rv_m and n == rv_mn.
+var rv_m: u64;
+@trusted("rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked") @span(return, n) fn rv_msgs(m: u64, n: u64) -> u64 {
+    if n != rv_mn || m != rv_m || m == 0 {
         rt_fatal(70);
         return 0;
     }
     return m;
-}
-
-// The payload (n bytes at p) that rlp_hdr, rlp_list or rlp_fixed just
-// decoded inside the bytes the caller checks.
-@trusted("p, n: an item's payload the rlp_* reader just decoded, which it bounds by the end of the caller's block span") @span(return, n) fn rv_rd(p: u64, n: u64) -> u64 {
-    return p;
 }
 
 // Entry e's 32-byte digest in the block store's index.
@@ -552,6 +547,7 @@ fn rv_sub(a: u64, b: u64) -> u64 {
         return 0;
     }
     rv_mn = n;
+    rv_m = m;
     let id = 0;
     let i = 0;
     while i < 8 fuel 8 {
@@ -678,7 +674,7 @@ fn rv_key(k: u64) -> u64 {
 // is_tx: items are transactions (a string item's payload is the value,
 // a list item its whole encoding), else every item is a list (its whole
 // encoding). 1 ok.
-fn rv_list_root(p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
+@span(b, bn) fn rv_list_root(b: u64, bn: u64, p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
     if rlp_list(p, lim) != 0 {
         return 0;
     }
@@ -711,7 +707,7 @@ fn rv_list_root(p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
                 rv_trie_cut(m);
                 return 0;
             }
-            if mem_ld8(rv_rd(ro, rl), rl, 0) >= 0x80 {
+            if mem_ld8(rv_sl(b, bn, ro - b, rl), rl, 0) >= 0x80 {
                 rv_trie_cut(m);
                 return 0;
             }
@@ -746,7 +742,7 @@ fn rv_next(p: u64, q: u64) -> u64 {
 
 sealed BodyOk = rv_body_ok;
 
-fn rv_body_ok(b: u64, n: u64) -> BodyOk {
+@span(b, n) fn rv_body_ok(b: u64, n: u64) -> BodyOk {
     if n > RV_MMAX {
         // no block is that long
         return 0;
@@ -818,7 +814,7 @@ fn rv_body_ok(b: u64, n: u64) -> BodyOk {
         return 0;
     }
     keccak256(te, oe - te, bufaddr(rv_broot));
-    if rv_root_eq(rv_rd(om, 33), rv_broot) == 0 {
+    if rv_root_eq(rv_sl(b, n, om - b, 33), rv_broot) == 0 {
         return 0;
     }
     if wdr == 0 {
@@ -829,11 +825,11 @@ fn rv_body_ok(b: u64, n: u64) -> BodyOk {
         if oe == be || rlp_list(oe, be) != 0 || rd_end != be {
             return 0;
         }
-        if rv_list_root(oe, be, 0, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_rd(wdr, 33), rv_broot) == 0 {
+        if rv_list_root(b, n, oe, be, 0, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_sl(b, n, wdr - b, 33), rv_broot) == 0 {
             return 0;
         }
     }
-    if rv_list_root(he, te, 1, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_rd(txr, 33), rv_broot) == 0 {
+    if rv_list_root(b, n, he, te, 1, bufaddr(rv_broot)) == 0 || rv_root_eq(rv_sl(b, n, txr - b, 33), rv_broot) == 0 {
         return 0;
     }
     return 1;
@@ -1338,7 +1334,7 @@ fn rv_local() -> u64 {
 // (general gas limit, shared gas limit, timestamp millis, the Ethereum
 // header, ...), whose inner header holds the parent hash first and the
 // number ninth. 1 ok.
-fn rv_binfo(b: u64, n: u64) -> u64 {
+@span(b, n) fn rv_binfo(b: u64, n: u64) -> u64 {
     if n > RV_MMAX {
         // no block is that long
         return 0;
@@ -1367,7 +1363,7 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
     if rlp_fixed(rd_off, ie, 32) != 0 {
         return 0;
     }
-    rv_cpy(rv_bparg(), rv_rd(rd_off, 32), 32);
+    rv_cpy(rv_bparg(), rv_sl(b, n, rd_off - b, 32), 32);
     p = rd_end;
     // ommers hash, beneficiary, state, transactions and receipts roots,
     // logs bloom, difficulty
