@@ -65,6 +65,9 @@ sound $B 0x50d00000 300 $B/tlc
 # The same with FEAT 1: h carries @span(z0, K) and f passes it pointers
 # (and pointers plus offsets) near K bytes long.
 sound $B 0x50d20000 200 $B/tlc 1
+# FEAT 6: g0 is a @capacity(N, drop) fill counter (bit 1), and a counter
+# c0 over k0: [u64; N] takes inserts, evicts and resets (bit 2).
+sound $B 0x50d40000 200 $B/tlc 6
 # Capability rules (tests/fuzz_caps.tl): random call graphs with @effect,
 # @grant and @run against an oracle over the drawn graph; a build that
 # breaks a rule fails, a stricter rejection is counted.
