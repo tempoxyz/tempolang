@@ -450,22 +450,6 @@ fn rv_sub(a: u64, b: u64) -> u64 {
     return bs_ed(e);
 }
 
-// bs_put and bs_read of net/bstore.tl (which declares no spans yet) with
-// the spans they use.
-@trusted("bs_put reads d[0..32), c[0..cl) and b[0..bl), the spans declared here") @span(d, 32, c, cl, b, bl) fn rv_bs_put(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
-    return bs_put(h, d, c, cl, b, bl);
-}
-
-@trusted("bs_read writes entry e's record, BS_HDR + its cl + bl bytes (checked against n, halts otherwise), at dst") @span(dst, n) fn rv_bs_read(e: u64, dst: u64, n: u64) -> u64 {
-    if e < bs_cap {
-        if BS_HDR + bs_ecl(e) + bs_ebl(e) > n {
-            rt_fatal(70);
-            return 0;
-        }
-    }
-    return bs_read(e, dst);
-}
-
 // A NUL-terminated string (a path) as a span of its first n bytes.
 @trusted("p is a NUL-terminated string and its first n - 1 bytes are not NUL (the caller scanned them), so its first n bytes are mapped") @span(return, n) fn rv_cs(p: u64, n: u64) -> u64 {
     return p;
@@ -1236,7 +1220,7 @@ fn rv_bf_check(m: u64) -> u64 {
     e = bs_by_height(rv_add(rv_bf_h, 1));
     if e != U64_ALL {
         let r = rv_lbufg();
-        if bs_read(e, r) == 0 || rv_binfo(rv_rec_blk(r), bs_bl) == 0 || rv_eq(rv_bparg(), rv_bf_digg()) == 0 {
+        if bs_read(e, r, RV_LBUFN) == 0 || rv_binfo(rv_rec_blk(r), bs_bl) == 0 || rv_eq(rv_bparg(), rv_bf_digg()) == 0 {
             return 0;
         }
     }
@@ -1314,7 +1298,7 @@ fn rv_bf_store(m: u64) -> u64 {
         if off <= mn && bo <= mn && ncl <= len {
             let bl = len - ncl;
             let mm = rv_msgs(m, mn);
-            ok = rv_bs_put(rv_bf_h, rv_bf_digg(), rv_sl(mm, mn, off, ncl), ncl, rv_sl(mm, mn, bo, bl), bl);
+            ok = bs_put(rv_bf_h, rv_bf_digg(), rv_sl(mm, mn, off, ncl), ncl, rv_sl(mm, mn, bo, bl), bl);
         }
     }
     rv_bf_st = 0;
@@ -1349,7 +1333,7 @@ fn rv_local() -> u64 {
         }
         let e = rv_lq[t % RV_NL];
         rv_lqt = rv_inc(t);
-        if e < bs_n && bs_read(e, rv_lbufg()) == 1 {
+        if e < bs_n && bs_read(e, rv_lbufg(), RV_LBUFN) == 1 {
             rv_lblk = rv_rec_blk(rv_lbuf);
             rv_llen = bs_bl;
             rv_cpy(rv_got_digg(), rv_lbufg() + 24, 32);
@@ -1424,7 +1408,7 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
     if rv_binfo(b, n) == 0 {
         return 0;
     }
-    if rv_bs_put(rv_bh, d, c, cl, b, n) == 1 && cl != 0 {
+    if bs_put(rv_bh, d, c, cl, b, n) == 1 && cl != 0 {
         rv_fstored = rv_inc(rv_fstored);
     }
     rv_bf_stored(rv_bh);
@@ -1442,7 +1426,7 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
         if rv_binfo(rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 0 {
             return 0;
         }
-        if rv_bs_put(rv_bh, rv_aparg(), rv_broot, 0, rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 1 {
+        if bs_put(rv_bh, rv_aparg(), rv_broot, 0, rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 1 {
             rv_astored = rv_inc(rv_astored);
         }
         rv_cpy(rv_aparg(), rv_bparg(), 32);
@@ -1522,9 +1506,9 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
     if e != U64_ALL {
         // stored without its certificate (an ancestor): add it
         let ro = RV_HEAD + RV_CMAX;
-        if rv_bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 1 {
+        if bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 1 {
             let bl = bs_bl;
-            rv_bs_put(bs_eh(e), d, c, cl, rv_sl(rv_txbg(), RV_TXBN, ro + BS_HDR + bs_cl, bl), bl);
+            bs_put(bs_eh(e), d, c, cl, rv_sl(rv_txbg(), RV_TXBN, ro + BS_HDR + bs_cl, bl), bl);
             rv_fstored = rv_inc(rv_fstored);
         }
         return 1;
@@ -1868,7 +1852,7 @@ fn rv_resp_hdr(len: u64) -> u64 {
     // certificate before it are overwritten once checked
     let ro = RV_HEAD + at - BS_HDR - cl;
     let rn = RV_TXBN - ro;
-    if rv_bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 0 {
+    if bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 0 {
         return 0;
     }
     let k = rv_resp_hdr(pl + bl);
@@ -1918,7 +1902,7 @@ fn rv_answer(m: u64) -> u64 {
             let at = 9 + vl;
             let ro = RV_HEAD + at - BS_HDR;
             let rn = RV_TXBN - ro;
-            if rv_bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 1 {
+            if bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 1 {
                 let h = rv_resp_hdr(len);
                 if h > 74 {
                     rt_fatal(70);
@@ -2882,7 +2866,7 @@ var rv_sy_rgap: u64;
         return 0;
     }
     let p = rv_sy_bufg() + RV_SY_SLOT * s;
-    return rv_bs_put(rv_sy_base, rv_sy_digg() + 32 * s, rv_sl(p, RV_SY_SLOT, 0, cl), cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
+    return bs_put(rv_sy_base, rv_sy_digg() + 32 * s, rv_sl(p, RV_SY_SLOT, 0, cl), cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
 }
 
 @run fn rv_sy_done(ok: u64, now: u64) -> u64 {
@@ -3019,7 +3003,7 @@ fn rv_dv_store(i: u64) -> u64 {
         return 0;
     }
     let e = bs_by_height(rv_dv_hh);
-    if bs_read(e, rv_lbufg()) == 0 {
+    if bs_read(e, rv_lbufg(), RV_LBUFN) == 0 {
         return 0;
     }
     let cl = rv_dv_ccl;
@@ -3031,7 +3015,7 @@ fn rv_dv_store(i: u64) -> u64 {
         return 0;
     }
     let c = rv_sl(dv, RV_DV_BUFN, rv_dv_c - dv, cl);
-    if rv_bs_put(rv_dv_hh, rv_lbufg() + 24, c, cl, rv_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl) == 1 {
+    if bs_put(rv_dv_hh, rv_lbufg() + 24, c, cl, rv_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl) == 1 {
         rv_fstored = rv_inc(rv_fstored);
         return 1;
     }

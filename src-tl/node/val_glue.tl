@@ -1919,7 +1919,7 @@ var vg_gen_h: [u8; 32];
     if vg_dwb == 0 {
         vg_dwb = nd_alloc(VG_DWB);
     }
-    if bs_read(e, vg_dwb) != 1 {
+    if bs_read(e, vg_dwb, VG_DWB) != 1 {
         return 0;
     }
     dw_gp = vg_dwb + BS_HDR + bs_cl;
@@ -2680,7 +2680,7 @@ fn vg_store_replay() -> u64 {
     while 1 == 1 fuel 4294967296 {
         let h = vt_tip_num + 1;
         let e = bs_by_height(h);
-        if e == U64_ALL || bs_read(e, buf) == 0 {
+        if e == U64_ALL || bs_read(e, buf, BS_HDR + BS_CMAX + BS_BMAX) == 0 {
             break;
         }
         let b = buf + BS_HDR + bs_cl;
