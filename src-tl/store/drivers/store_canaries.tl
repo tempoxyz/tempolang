@@ -186,7 +186,7 @@ fn sc_fix_batch(n: u64, out: u64) -> u64 {
         sc_word32(slot, sc_fixslot(i));
         st_keccak256(slot, 32, h);
         sc_word32(val, i + 1);
-        let w = rlp_put_uint_be(enc, val, 32);
+        let w = rlp_put_uint_be_s(enc, 8000, 0, val, 32);
         mpt_put(h, 32, enc, w);
         i = i + 1;
     }
@@ -205,7 +205,7 @@ fn sc_fix_mm(i: u64) -> u64 {
     sc_word32(slot, sc_fixslot(i));
     st_keccak256(slot, 32, h);
     sc_word32(val, i + 1);
-    let w = rlp_put_uint_be(enc, val, 32);
+    let w = rlp_put_uint_be_s(enc, 8000, 0, val, 32);
     mm_put(sc_nibbles(h, nib), 64, enc, w);
     return 0;
 }
@@ -539,7 +539,7 @@ fn sc_nest(out: u64, d: u64) -> u64 {
     let l = 1;
     let i = 0;
     while i < d fuel 1099511627776 {
-        let h = rlp_put_hdr(tmp, 0xc0, l);
+        let h = rlp_put_hdr_s(tmp, 196608, 0, 0xc0, l);
         rlp_copy(tmp + h, out, l);
         rlp_copy(out, tmp, h + l);
         l = h + l;
@@ -563,7 +563,7 @@ fn sc_rlp() -> u64 {
     }
     // A 1 MiB string header with only 64 KiB present.
     let big = arena_alloc(1048576 + 16);
-    let h = rlp_put_hdr(big, 0x80, 1048576);
+    let h = rlp_put_hdr_s(big, 1048576 + 16, 0, 0x80, 1048576);
     sc_check(1 - (rlp_check(big, 0, h + 65536) == 0), 13, 2, 0);
     sc_check(rlp_check(big, 0, h + 1048576) == 0, 13, 2, 1);
     // Nesting: within the bound accepted, past it rejected.

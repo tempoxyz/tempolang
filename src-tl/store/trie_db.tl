@@ -348,11 +348,12 @@ fn td_db_leaf(k: u64) -> u64 {
     let out = td_tmp;
     if td_lt == 1 {
         let pay = td_nbuf + 256;
-        let p = pay;
-        p = p + rlp_put_uint_be(p, v, 8);
-        p = p + rlp_put_uint_be(p, v + 8, 32);
-        p = p + rlp_put_bytes(p, v + 40, 32);
-        p = p + rlp_put_bytes(p, v + 72, 32);
+        let o = 0;
+        o = o + rlp_put_uint_be_s(pay, 768, o, v, 8);
+        o = o + rlp_put_uint_be_s(pay, 768, o, v + 8, 32);
+        o = o + rlp_put_bytes_s(pay, 768, o, v + 40, 32);
+        o = o + rlp_put_bytes_s(pay, 768, o, v + 72, 32);
+        let p = pay + o;
         if vl == 136 {
             // a config commitment: the leaf's extension item (state_kv.tl)
             store8(p, 0xa1);
@@ -364,7 +365,7 @@ fn td_db_leaf(k: u64) -> u64 {
         td_item_leaf(k, out, l);
         return 0;
     }
-    let w = rlp_put_uint_be(out, v, vl);
+    let w = rlp_put_uint_be_s(out, 256, 0, v, vl);
     td_item_leaf(k, out, w);
     return 0;
 }
@@ -713,7 +714,7 @@ fn td_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
         if load64(it) == 1 {
             let p = pay;
             p = p + mm_hp(p, it + 32 + d, 64 - d, 1);
-            p = p + rlp_put_bytes(p, load64(it + 24), load64(it + 16));
+            p = p + rlp_put_bytes_s(pay, 256, p - pay, load64(it + 24), load64(it + 16));
             let el = mpt_wrap(enc, pay, p - pay);
             td_bk = 1;
             td_bt = 0;
@@ -1137,7 +1138,7 @@ fn td_full_root(out32: u64) -> u64 {
                 break;
             }
             let vl = tdb_val(td_tmp);
-            let w = rlp_put_uint_be(td_tmp + 64, td_tmp, vl);
+            let w = rlp_put_uint_be_s(td_tmp, 256, 64, td_tmp, vl);
             mpt_put(td_dbk + 32, 32, td_tmp + 64, w);
             sok = tdb_next();
         }
@@ -1149,11 +1150,12 @@ fn td_full_root(out32: u64) -> u64 {
         td_vbad = td_vbad + td_verify_trie(4, 2, e);
         sl = sl + td_vnl;
         sn = sn + td_vnb;
-        let p = pay;
-        p = p + rlp_put_uint_be(p, e + 32, 8);
-        p = p + rlp_put_uint_be(p, e + 40, 32);
-        p = p + rlp_put_bytes(p, sroot, 32);
-        p = p + rlp_put_bytes(p, e + 104, 32);
+        let o = 0;
+        o = o + rlp_put_uint_be_s(pay, 512, o, e + 32, 8);
+        o = o + rlp_put_uint_be_s(pay, 512, o, e + 40, 32);
+        o = o + rlp_put_bytes_s(pay, 512, o, sroot, 32);
+        o = o + rlp_put_bytes_s(pay, 512, o, e + 104, 32);
+        let p = pay + o;
         if load64(e + 168) == 136 {
             // a TIP-1108 config commitment (state_kv.tl's 136-byte value):
             // the leaf's extension item 0x00 || commitment
