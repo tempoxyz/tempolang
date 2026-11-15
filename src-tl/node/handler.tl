@@ -1414,6 +1414,28 @@ fn hd_fk_set() -> u64 {
     return 0;
 }
 
+// Around the in-block workers' fork only (node/import.tl imp_px_start):
+// on 1, the indexes' interiors are MADV_WIPEONFORK, so the fork neither
+// copies their page table entries nor write-protects the committer's pages,
+// and each worker (and the workers it clones) starts from zeroed ones; on 0,
+// MADV_KEEPONFORK again, so every other fork keeps them. A kernel without
+// it (EINVAL) leaves exec_fork_fresh's MADV_DONTNEED to empty them.
+fn exec_fork_wipe(on: u64) -> u64 {
+    hd_fk_set();
+    let adv = 19;                // MADV_KEEPONFORK
+    if on == 1 {
+        adv = 18;                // MADV_WIPEONFORK
+    }
+    let i = 0;
+    while i < 3 fuel 3 {
+        if hd_fk_l[i] != 0 {
+            syscall6(28, hd_fk_a[i], hd_fk_l[i], adv, 0, 0, 0);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn exec_fork_fresh() -> u64 {
     hd_fk_set();
     let i = 0;
