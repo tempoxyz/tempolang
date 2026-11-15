@@ -1559,7 +1559,7 @@ const PX_ONES = 18446744073709551615;
     return 0;
 }
 
-fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, d, 32, w, 64) fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
     let dh = load64(d);
     if (load64(a) | load64(a + 8) | load64(a + 16)) == 0 && load64(d + 8) == dh && load64(d + 16) == dh && (dh == 0 || dh == PX_ONES) {
         let x = w_bswap(load64(a + 24));
@@ -1568,7 +1568,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
             store64(out, 0);
             store64(out + 8, 0);
             store64(out + 16, 0);
-            store64(out + 24, w_bswap(x + y));
+            store64(out + 24, w_bswap(wadd(x, y)));
             return 0;
         }
         if dh == PX_ONES && y != 0 {
@@ -1582,7 +1582,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
                 store64(out, PX_ONES);
                 store64(out + 8, PX_ONES);
                 store64(out + 16, PX_ONES);
-                store64(out + 24, w_bswap(x + y));
+                store64(out + 24, w_bswap(wadd(x, y)));
             }
             return 0;
         }
