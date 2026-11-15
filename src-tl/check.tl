@@ -121,7 +121,7 @@ var c_satom: [u64; 576];
 var c_sumat: [u64; 576];
 // Bit s: state s was written on this path.
 var c_wr: [u64; CK_DEPTHS];
-var c_nent: [u64; CK_DEPTHS];
+@range(CK_MAX_ENTRIES) var c_nent: [u64; CK_DEPTHS];
 var c_est: [u64; 576];
 var c_ek0: [u64; 576];
 var c_ek1: [u64; 576];
@@ -137,14 +137,14 @@ var c_sfalse: [u64; CK_DEPTHS];
 var c_copq: [u64; 144];
 // Opaque disequalities l != r of the path (Lins at CK_NE, pairs), and
 // whether the path is dead (its opaque facts contradict).
-var c_nne: [u64; CK_DEPTHS];
+@range(CK_MAX_NE) var c_nne: [u64; CK_DEPTHS];
 // Keyed invariants (lang2 d), per depth: keyed-sum pre-state atoms (state,
 // key rep, atom) and the instances (invariant, key rep) already assumed.
 var c_ksn: [u64; CK_DEPTHS];
 var c_kss: [u64; 288];
 var c_ksr: [u64; 288];
 var c_ksa: [u64; 288];
-var c_kin: [u64; CK_DEPTHS];
+@range(32) var c_kin: [u64; CK_DEPTHS];
 var c_kii: [u64; 576];
 var c_kir: [u64; 576];
 var c_dead: [u64; CK_DEPTHS];
@@ -159,16 +159,16 @@ var ck_op: u64;
 var ck_line: u64;
 // Each key term's class representative, and the constant (an index into
 // cn_*) of each representative's class, or NIL.
-var ck_rep: [u64; CK_NTERMS];
+@range(CK_NTERMS - 1) var ck_rep: [u64; CK_NTERMS];
 var ck_cval: [u64; CK_NTERMS];
 // The alias case's key terms: id (a parameter index, or 6 plus an index
 // into the op's terms), type (pa_ty codes), constant or NIL, and class.
-var ck_nt: u64;
-var ck_tid: [u64; CK_NTERMS];
+@range(CK_NTERMS) var ck_nt: u64;
+@range(CK_NTERMS - 1) var ck_tid: [u64; CK_NTERMS];
 var ck_tty: [u64; CK_NTERMS];
 var ck_tcv: [u64; CK_NTERMS];
 var ck_cls: [u64; CK_NTERMS];
-var ck_out: u64;
+@range(CK_MAX_ATOMS) var ck_out: u64;
 
 // Message parts for tlc check's rendered diagnostics (src-tl/tlc.tl): with
 // ck_rec set, ck_fail and check_genesis append a record (tlc_rec_* layout)
@@ -571,8 +571,10 @@ fn put_alias() -> u64 {
         let nseen = 0;
         let j = 0;
         while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
-            if ck_tty[j] == ty {
+            if ck_tty[j] == ty && nm < CK_NTERMS {
                 nm = nm + 1;
+
+
                 let f = 0;
                 let q = 0;
                 while q < nseen && q < CK_NTERMS fuel CK_NTERMS {
@@ -596,7 +598,9 @@ fn put_alias() -> u64 {
                 put(';');
                 put(' ');
             }
-            ng = ng + 1;
+            if ng < 3 {
+                ng = ng + 1;
+            }
             let q = 0;
             while q < nseen && q < CK_NTERMS fuel CK_NTERMS {
                 if q > 0 {
@@ -641,9 +645,11 @@ fn ck_alias_any() -> u64 {
         let n = 0;
         let j = 0;
         while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
-            if ck_tty[j] == t {
+            if ck_tty[j] == t && n < CK_NTERMS {
                 n = n + 1;
             }
+
+
             j = j + 1;
         }
         if t != 1 && n >= 2 {
@@ -712,11 +718,19 @@ fn ck_put_key(op: u64, k: u64) -> u64 {
 // Restore a record's alias case (ck_record's words 560..) for put_alias.
 fn ck_alias_load(r: u64) -> u64 {
     ck_op = load64(r + 16);
-    ck_nt = load64(r + CK_R_NT);
+    let r_nt = load64(r + CK_R_NT);
+    if r_nt > CK_NTERMS {
+        r_nt = CK_NTERMS;
+    }
+    ck_nt = r_nt;
     let i = 0;
     while i < CK_NTERMS fuel CK_NTERMS {
         ck_cls[i] = load64(r + CK_R_CLS + 8 * i);
-        ck_tid[i] = load64(r + CK_R_TID + 8 * i);
+        let r_tid = load64(r + CK_R_TID + 8 * i);
+        if r_tid >= CK_NTERMS {
+            r_tid = CK_NTERMS - 1;
+        }
+        ck_tid[i] = r_tid;
         ck_tty[i] = load64(r + CK_R_TTY + 8 * i);
         i = i + 1;
     }
@@ -1287,9 +1301,15 @@ fn ck_key_fits(d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
     if k == NO_KEY || k < KEY_SCALAR || key_ty(k) != 2 {
         return 0;
     }
-    let val = d * CK_PER + CK_SC + (k - KEY_SCALAR);
+    let val = 0;
+    if k < KEY_NODE {
+        val = d * CK_PER + CK_SC + (k - KEY_SCALAR);
+    }
     if k >= KEY_NODE {
         // A node's value: its cell's entry (inner keys checked first).
+        if k >= KEY_NODE + MAX_KNODES {
+            fail(K_LIMIT, 0);
+        }
         let n = k - KEY_NODE;
         if n >= MAX_KNODES {
             fail(K_LIMIT, 0);
@@ -1403,6 +1423,10 @@ fn entry_r(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
     }
     let a = ck_out;
     let n = c_nent[d];
+    if n >= CK_MAX_ENTRIES {
+        ck_mwhat = 3;
+        return ck_limit(d);
+    }
     let b = d * CK_MAX_ENTRIES + n;
     if b >= 576 {
         fail(K_LIMIT, 0);
@@ -1530,7 +1554,8 @@ fn ck_rows(d: u64) -> u64 {
     }
     while i < c_nfacts[d] && i < CK_MAX_FACTS fuel CK_MAX_FACTS {
         copy_to_row(n, fact(d, i));
-        n = n + 1;
+        n = i + 1;
+
         i = i + 1;
     }
     let t = ck_push();
@@ -1563,7 +1588,7 @@ fn ck_rows(d: u64) -> u64 {
                 e = e + 1;
             }
             if ok {
-                if n + 1 >= CK_ROWS {
+                if n >= CK_ROWS - 1 {
                     ck_hit(CK_LIM_ROWS);
                 } else {
                     copy_to_row(n, t);
@@ -1590,7 +1615,7 @@ fn ck_rows(d: u64) -> u64 {
             }
             e = e + 1;
         }
-        if n + 1 >= CK_ROWS {
+        if n >= CK_ROWS - 1 {
             ck_hit(CK_LIM_ROWS);
         } else {
             copy_to_row(n, t);
@@ -1620,7 +1645,7 @@ fn ck_rows(d: u64) -> u64 {
                 e = e + 1;
             }
             if ok {
-                if n + 1 >= CK_ROWS {
+                if n >= CK_ROWS - 1 {
                     ck_hit(CK_LIM_ROWS);
                 } else {
                     copy_to_row(n, t);
@@ -1733,8 +1758,8 @@ fn assume_c(d: u64, src: u64, c: u64, op: u64) -> u64 {
         if d >= CK_DEPTHS {
             fail(K_LIMIT, 0);
         }
-        if c_nne[d] < CK_MAX_NE {
-            let n = c_nne[d];
+        let n = c_nne[d];
+        if n < CK_MAX_NE {
             l_copy(d * CK_PER + CK_NE + 2 * n, l);
             l_copy(d * CK_PER + CK_NE + 2 * n + 1, l + 1);
             c_nne[d] = n + 1;
@@ -2282,7 +2307,7 @@ fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
 // is NIL, l2 == v2 (v1, v2 slots): a candidate counterexample stands.
 fn feasible2(d: u64, l1: u64, v1: u64, l2: u64, v2: u64) -> u64 {
     let n = ck_rows(d);
-    if n + 4 >= CK_ROWS {
+    if n >= CK_ROWS - 4 {
         return 0;
     }
     let t = ck_push();
@@ -2301,13 +2326,19 @@ fn feasible2(d: u64, l1: u64, v1: u64, l2: u64, v2: u64) -> u64 {
                 res = 0;
             } else {
                 copy_to_row(n, t);
-                n = n + 1;
+                if n < CK_ROWS {
+                    n = n + 1;
+                }
                 if l_negate(t, t) {
                     res = 0;
                 } else {
                     copy_to_row(n, t);
-                    n = n + 1;
+                    if n < CK_ROWS {
+                        n = n + 1;
+                    }
                 }
+
+
             }
         }
         k = k + 1;
@@ -3971,12 +4002,18 @@ fn kinst_mark(d: u64, inv: u64, r: u64) -> u64 {
     if d >= 576 / 32 {
         fail(K_LIMIT, 0);
     }
-    c_kii[d * 32 + c_kin[d]] = inv;
+    let kin = c_kin[d];
+    if kin >= 32 {
+        return 2;
+    }
+    c_kii[d * 32 + kin] = inv;
     if d >= 576 / 32 {
         fail(K_LIMIT, 0);
     }
-    c_kir[d * 32 + c_kin[d]] = r;
-    c_kin[d] = c_kin[d] + 1;
+    c_kir[d * 32 + kin] = r;
+    c_kin[d] = kin + 1;
+
+
     return 0;
 }
 
@@ -5020,7 +5057,7 @@ fn check_op(o: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         let ty = ck_pa_ty_at(o, i);
-        if ty != 1 && ty != 4 {
+        if ty != 1 && ty != 4 && ck_nt < CK_NTERMS {
             ck_tid[ck_nt] = i;
             ck_tty[ck_nt] = ty;
             ck_tcv[ck_nt] = NIL;
@@ -5029,18 +5066,24 @@ fn check_op(o: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < op_nt[o] && i < MAX_TERMS fuel MAX_TERMS {
+    while i < op_nt[o] && i < MAX_TERMS && ck_nt < CK_NTERMS fuel MAX_TERMS {
         if o >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
         let k = ck_tm_k_at(o, i);
-        ck_tid[ck_nt] = MAX_PARAMS + i;
-        ck_tty[ck_nt] = key_ty(k);
-        ck_tcv[ck_nt] = NIL;
-        if k < KEY_CELL {
-            ck_tcv[ck_nt] = k - KEY_CONST;
+        let nt = ck_nt;
+        if nt < CK_NTERMS {
+            ck_tid[nt] = MAX_PARAMS + i;
+            let kt = key_ty(k);
+            ck_tty[nt] = kt;
+            ck_tcv[nt] = NIL;
+            if k >= KEY_CONST && k < KEY_CELL {
+                ck_tcv[nt] = k - KEY_CONST;
+            }
+            ck_nt = nt + 1;
         }
-        ck_nt = ck_nt + 1;
+
+
         i = i + 1;
     }
     ck_lim = 0;

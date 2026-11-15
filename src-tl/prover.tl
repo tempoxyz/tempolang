@@ -55,8 +55,10 @@ var ph_live_rows: u64;
 // row's slots): p_cl lists the current rows' first slots, p_nl the next
 // round's; a kept row is not copied. Rows are listed in increasing slot
 // order, so sliding them down to the start (p_gc) is safe.
-var p_cl: [u64; MAX_ROWS];
-var p_nl: [u64; MAX_ROWS];
+@range(P_ROW) var p_cl: [u64; MAX_ROWS];
+@range(P_ROW) var p_nl: [u64; MAX_ROWS];
+
+
 // The duplicate filter's used slots, cleared after each round.
 var p_hu: [u64; MAX_ROWS];
 @capacity(MAX_ROWS, fatal) var p_nh: u64;
@@ -152,7 +154,7 @@ fn p_gcd() -> u64 {
         return 0;
     }
     let shift = 0;
-    while ((ga_lo | gb_lo) & 1) == 0 fuel 128 {
+    while ((ga_lo | gb_lo) & 1) == 0 && shift < 128 fuel 128 {
         p_shr_a();
         p_shr_b();
         shift = shift + 1;
@@ -356,10 +358,13 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
         rt_fatal(1);
     }
     while k < onv fuel MAX_VARS {
-        if p_keep[k] == 1 {
+        if p_keep[k] == 1 && nw <= MAX_VARS {
             nw = nw + 1;
         }
         k = k + 1;
+    }
+    if nw > LW || nw < 1 {
+        rt_fatal(1);
     }
     let m = 0;
     let r = 0;
@@ -380,7 +385,7 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
             }
             k = k + 1;
         }
-        if !drop {
+        if !drop && m < MAX_ROWS {
             let d = m * nw;
             i_copy(d, a);
             let j = 1;
@@ -389,7 +394,7 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
                 rt_fatal(1);
             }
             while k < onv fuel MAX_VARS {
-                if p_keep[k] == 1 {
+                if p_keep[k] == 1 && j <= MAX_VARS {
                     i_copy(d + j, a + 1 + k);
                     j = j + 1;
                 }
@@ -459,7 +464,7 @@ fn p_set_aside(n: u64) -> u64 {
         if n > MAX_ROWS {
             rt_fatal(1);
         }
-        while r < n && ok fuel MAX_ROWS {
+        while r < n && r < MAX_ROWS && ok fuel MAX_ROWS {
             let b = p_row(0, r);
             if !i_is_zero(b + 1 + u) {
                 let k = 0;
@@ -471,8 +476,10 @@ fn p_set_aside(n: u64) -> u64 {
                     k = k + 1;
                 }
                 if i_is_neg(b + 1 + u) {
-                    neg = neg + 1;
-                } else {
+                    if neg <= r {
+                        neg = neg + 1;
+                    }
+                } else if pos <= r {
                     pos = pos + 1;
                 }
             }
@@ -568,7 +575,7 @@ fn p_infeasible(n: u64) -> u64 {
     p_compact(n);
     let k = 0;
     let r = 0;
-    while r < n fuel MAX_ROWS {
+    while r < n && r < MAX_ROWS fuel MAX_ROWS {
         let b = p_row(0, r);
         p_tighten(b);
         if p_is_constant(b) {
@@ -579,11 +586,16 @@ fn p_infeasible(n: u64) -> u64 {
             if k != r {
                 p_copy_row(p_row(0, k), b);
             }
-            k = k + 1;
+            if k < MAX_ROWS {
+                k = k + 1;
+            }
         }
         r = r + 1;
     }
     let nr = p_set_aside(k);
+    if nr > MAX_ROWS {
+        rt_fatal(1);
+    }
     r = 0;
     while r < nr && r < MAX_ROWS fuel MAX_ROWS {
         p_cl[r] = r * p_lw;
@@ -595,6 +607,11 @@ fn p_infeasible(n: u64) -> u64 {
         if nr == 0 {
             return 0;
         }
+        if nr > MAX_ROWS || top > P_ROW + LW {
+            rt_fatal(1);
+        }
+
+
         // The variable whose elimination makes the fewest new rows.
         let best = MAX_VARS;
         let best_cost = U64_MAX;
@@ -606,8 +623,12 @@ fn p_infeasible(n: u64) -> u64 {
             while r < nr && r < MAX_ROWS fuel MAX_ROWS {
                 let s = p_cl[r] + 1 + v;
                 if i_is_neg(s) {
-                    neg = neg + 1;
-                } else if !i_is_zero(s) {
+                    if neg <= r {
+                        neg = neg + 1;
+                    }
+                } else if !i_is_zero(s) && pos <= r {
+
+
                     pos = pos + 1;
                 }
                 r = r + 1;
@@ -670,6 +691,9 @@ fn p_infeasible(n: u64) -> u64 {
                                 return 0;
                             }
                             if nn >= MAX_ROWS {
+                                rt_fatal(1);
+                            }
+                            if top > P_ROW {
                                 rt_fatal(1);
                             }
                             p_nl[nn] = top;
