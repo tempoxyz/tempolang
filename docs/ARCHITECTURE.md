@@ -3143,6 +3143,17 @@ all_ok=751): state_root 2,329 -> 2,161 (-7%), the receipts root 675 ->
 608. tests/store/canaries.sh's mutant value_reuse_overflow writes a
 longer value over the buffer's end, and root_dst catches it.
 
+The pages new leaves take still faulted in one at a time. st_sync now
+asks for them first (store/mpt_mem.tl mm_prefault): one
+MADV_POPULATE_WRITE from the pool's high-water mark to 256 bytes a
+changed record past it, at least 2 MiB at a time, so later syncs find
+their pages present; the pages stay zero, as mm_node expects above the
+high-water mark, and a kernel without the advice faults them as before.
+Hand perf samples (medians of twelve alternating runs, block 749,
+TL_PAR=2, all_ok=751): state_root 2,160 -> 2,040 (-6%), kernel samples
+under it 225 -> 90. canaries.sh's mutant prefault_frees_live frees the
+pool from its start instead, and the root canary catches it.
+
 Measured again after #228 (cache-line trie nodes, in-place splits, the
 faster snapshot load) on the next snapshot the API listed, mainnet
 48,901,292 (348,763 accounts, 9,824,587 slots, 8,896 codes; converted in
