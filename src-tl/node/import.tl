@@ -3364,6 +3364,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     // BLOCKHASH(number - 1): the parent hash the header names (checked
     // against the head by imp_header_parent when there is one).
     tp_bh_guard = 0;
+    na_bh_nohist = 0;
     if imp_b_defer == 1 {
         na_bh_nohist = 1;
         tp_bh_guard = 1;

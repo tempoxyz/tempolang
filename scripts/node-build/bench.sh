@@ -29,14 +29,17 @@
 #      conflict groups for the PAR workers; docs/ARCHITECTURE.md
 #      "Pipelined building"; default 0), SEAL (1, with PIPE: the roots, seal
 #      and finalization in a sealer process, one block behind the executor;
-#      "Deferred sealing"; default 0)
+#      "Deferred sealing"; default 1, 0 seals in the executor), BH (1 or 2:
+#      a quarter of the transfers go to a contract reading its parent's hash
+#      by BLOCKHASH and another quarter to one reading it from the EIP-2935
+#      history contract, 2 at depths 0 to 259 instead; default 0)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
 ACCOUNTS=${ACCOUNTS:-40000}; PER=${PER:-4}; BMS=${BMS:-500}; FEED=${FEED:-20000}; RCW=${RCW:-0}; PAR=${PAR:-0}
 BLOCKS=${BLOCKS:-0}; GAS_LIMIT=${GAS_LIMIT:-4000000000}; GAS=${GAS:-300000}
 GENESIS=${GENESIS:-tests/node/val_full/genesis.json.gz}; SIGNERS=${SIGNERS:-$(nproc)}
-W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}; PIPE=${PIPE:-0}; SEAL=${SEAL:-0}
+W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}; PIPE=${PIPE:-0}; SEAL=${SEAL:-1}; BH=${BH:-0}
 mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
@@ -50,6 +53,21 @@ one "$B/load" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha25
 [ -x "$B/nb" ] || sh scripts/node-build/build.sh "$TLC" "$B/nb" > /dev/null
 if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
 case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
+# BH: two contracts in the genesis that read block hashes, each storing the
+# hash it read in its slot 0 and logging it, at depth slot2 + amount % slot1
+# (amount: the transfer's, 1 + its global index): BHC1 by BLOCKHASH, BHC2 by
+# a static call to the EIP-2935 history contract (logged with the call's
+# success). Groups 1 and 2 of every 4 send their transfers there.
+BHC1=0xb10c000000000000000000000000000000000001; BHC2=0xb10c000000000000000000000000000000000002
+if [ "$BH" != 0 ]; then
+  case $BH in 1) M=1; D=1 ;; 2) M=260; D=0 ;; *) echo "bench: BH is 0, 1 or 2" >&2; exit 2 ;; esac
+  DEP=6024356001549006600254014303
+  C1=0x${DEP}40805f555f5260205fa000
+  C2=0x${DEP}5f5260205f60205f730000f90827f1c53a10cb7a02335b1753200029355afa5f51805f555f5260205fa100
+  jq --arg a1 $BHC1 --arg a2 $BHC2 --arg c1 "$C1" --arg c2 "$C2" --arg m "$(printf '0x%x' $M)" --arg d "$(printf '0x%x' $D)"     '.alloc[$a1] = {balance: "0x0", code: $c1, storage: {"0x0": "0x1", "0x1": $m, "0x2": $d}}
+     | .alloc[$a2] = {balance: "0x0", code: $c2, storage: {"0x0": "0x1", "0x1": $m, "0x2": $d}}' "$W/genesis.json" > "$W/genesis.json.tmp"
+  mv "$W/genesis.json.tmp" "$W/genesis.json"
+fi
 # the input: genesis lines (the E line's gas limit replaced), F, X
 KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
 IN=$W/in-$KEY
@@ -61,10 +79,12 @@ if [ ! -s "$IN" ]; then
   # group g: accounts g, g + NG, ... (keys) and their transactions
   seq 0 $((NG - 1)) | xargs -P "$SIGNERS" -I{} sh -c '
     g={}; n=$(( ($2 - g + $3 - 1) / $3 ))
+    tok=0x20c0000000000000000000000000000000000000
+    [ "$8" = 0 ] || case $((g % 4)) in 1) tok=$9 ;; 2) tok=${10} ;; esac
     i=0; : > "$1/k$g"
     while [ $i -lt $n ]; do "$4" $((g + i * $3)) 1 >> "$1/k$g"; i=$((i + 1)); done
-    { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 3600 1 0 0 0 0 0 0x20c0000000000000000000000000000000000000 0x20c0000000000000000000000000000000000001"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
-      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load"
+    { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 3600 1 0 0 0 0 0 $tok 0x20c0000000000000000000000000000000000001"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
+      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2
   {
     sh src-tl/node/genesis.sh "$W/genesis.json" - | awk -v gl="$GAS_LIMIT" '$1 == "E" { $4 = gl } $1 == "G" { $4 = gl } { print }'
     cat "$D"/k* | awk '{ print "F", $3 }'
@@ -75,12 +95,12 @@ if [ ! -s "$IN" ]; then
 fi
 TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
 [ "$PAR" -gt 0 ] && TS="env TL_PAR=$PAR $TS"
-$TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" "$SEAL" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
+$TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
 [ "${VERBOSE:-0}" = 1 ] && grep '^nb ' "$W/out"
 grep '^nb fail' "$W/out" >&2 || :
 grep '^RESULT' "$W/out"
 if [ "$CHECK" = 1 ]; then
-  $TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" "$SEAL" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
+  $TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" 0 "$SEAL" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
   # genesis lines, the funding slots, then B/R per block
   { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain"
   N=$(awk '$1 == "B" { n = $2; h = $3 } END { print n }' "$W/chain"); H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$W/chain")
