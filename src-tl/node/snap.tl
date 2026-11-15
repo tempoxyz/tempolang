@@ -65,7 +65,7 @@ var sn_stat: u64;      // arena 256: struct stat
 var sn_epoch_len: u64; // from the last snap_load
 var sn_par: u64;       // the U line's workers: tries built in that many processes
 var sn_split: u64;     // and its split size (0: the default)
-var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root yoff trie_us workers ";
+var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root yoff trie_us workers image image_fail ";
 var sn_keep: u64;      // P's keep flag: each snapshot to <path>.<number> (2: deltas)
 var sn_plen: u64;      // the length of P's path
 var sn_yoff: u64;      // a Y file's offset after the last block, plus 1 (0: none)
@@ -552,6 +552,15 @@ fn snap_load() -> u64 {
     sn_init();
     sf_init();
     let t0 = fol_now_us();
+    // an image (TLIMG001) is mapped, not read
+    let ifd = syscall6(2, sn_lpath, 0, 0, 0, 0, 0);
+    if slt(ifd, 0) == 0 {
+        store64(sn_scr, 0);
+        if syscall6(17, ifd, sn_scr, 8, 0, 0, 0) == 8 && st_eq(sn_scr, bufaddr(sn_imagic), 8) == 1 {
+            return sn_load_image(ifd, t0);
+        }
+        syscall6(3, ifd, 0, 0, 0, 0, 0);
+    }
     let h = sn_read();
     if h == 0 {
         return 1;
@@ -920,5 +929,253 @@ fn snap_load_delta() -> u64 {
 fn snap_track_begin() -> u64 {
     st_track_begin();
     return 0;
+}
+
+// ---- memory images ----
+// "I <path>" (right after a U line, or between blocks): the state as a
+// memory image (store/state.tl st_img_*) at <path> (written to
+// <path>.tmp, then renamed): page 0 holds the magic "TLIMG001", the state's
+// ST_IMG_W words at 8, each region's file offset at 1024 and the snapshot
+// header (as a snapshot's) at 2048; each region's used bytes follow from
+// its offset (4096-aligned), with 1 MiB runs of zeros left as holes. A U
+// line naming an image loads it instead of a snapshot, with no parse, no
+// hashing and no trie build: the tables and small slabs are read into the
+// state's own memory (huge pages, holes skipped) and the slot slab and the
+// node pool mapped copy on write (st_img_mapped), so the load takes a few
+// hundred milliseconds and pages fault in as blocks touch them; with split 1
+// ("U <image> <workers> 1") every region is read. The state root is the
+// account trie's cached one, checked against the header like a snapshot's. An
+// image only loads into a build of the same state layout (st_img_same:
+// otherwise snapshot_root=bad, exit 9 as for any bad snapshot); every
+// block after it is checked as after a snapshot. Prints "image <number>
+// bytes= us=" or image_fail; 0 written, 1 not.
+const SN_IMG_HDR = 4096;
+const SN_IMG_RUN = 1048576;
+var sn_imagic: [u8; 8] = "TLIMG001";
+var sn_itmp: u64;      // arena 4096: the image's path.tmp
+
+fn sn_img_fail() -> u64 {
+    sn_word(17);
+    put('\n');
+    flush();
+    return 1;
+}
+
+// 1 when the n bytes at p are all zero.
+fn sn_zero(p: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1099511627776 {
+        if (load64(p + i) | load64(p + i + 8) | load64(p + i + 16) | load64(p + i + 24)) != 0 {
+            return 0;
+        }
+        i = i + 32;
+    }
+    return 1;
+}
+
+// pwrite(2) of n bytes at p to file offset off, whole; 0 ok.
+fn sn_pwrite(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+    let k = 0;
+    while k < n fuel 1073741824 {
+        let r = syscall6(18, fd, p + k, n - k, off + k, 0, 0);
+        if slt(r, 0) == 1 || r == 0 {
+            if r != wsub(0, 4) {
+                return 1;
+            }
+        } else {
+            k = k + r;
+        }
+    }
+    return 0;
+}
+
+fn snap_image_write(epoch_len: u64) -> u64 {
+    imp_st_mark(ST_COMMIT);
+    sn_init();
+    sf_init();
+    let t0 = fol_now_us();
+    if st_in_block == 1 {
+        state_abort();
+    }
+    state_root(sn_scr + 64);
+    if st_img_ready() == 0 {
+        return sn_img_fail();
+    }
+    if sn_itmp == 0 {
+        sn_itmp = arena_alloc(4096);
+    }
+    let n = 0;
+    while load8(sn_lpath + n) != 0 && n < 4000 fuel 4096 {
+        store8(sn_itmp + n, load8(sn_lpath + n));
+        n = n + 1;
+    }
+    store8(sn_itmp + n, '.');
+    store8(sn_itmp + n + 1, 't');
+    store8(sn_itmp + n + 2, 'm');
+    store8(sn_itmp + n + 3, 'p');
+    store8(sn_itmp + n + 4, 0);
+    // page 0: the snapshot header (sn_header writes at sn_buf) moved to 2048
+    sn_header(epoch_len, st_an, st_sn, st_cn, 0);
+    let h = sn_buf + SN_IMG_HDR;
+    rlp_copy(h + 2048, sn_buf, SN_HDR);
+    let i = 0;
+    while i < 2048 fuel 2048 {
+        store64(h + i, 0);
+        i = i + 8;
+    }
+    rlp_copy(h, bufaddr(sn_imagic), 8);
+    let w = h + 8;
+    st_img_words(w);
+    let rt = w + 8 * (ST_IMG_FP + ST_IMG_G);
+    let off = SN_IMG_HDR;
+    i = 0;
+    while i < ST_IMG_R fuel ST_IMG_R {
+        store64(h + 1024 + 8 * i, off);
+        off = off + (load64(rt + 16 * i + 8) + 4095) / 4096 * 4096;
+        i = i + 1;
+    }
+    let fd = syscall6(2, sn_itmp, 577, 420, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return sn_img_fail();
+    }
+    let bad = sn_pwrite(fd, h, SN_IMG_HDR, 0);
+    i = 0;
+    while i < ST_IMG_R && bad == 0 fuel ST_IMG_R {
+        let a = load64(rt + 16 * i);
+        let len = (load64(rt + 16 * i + 8) + 4095) / 4096 * 4096;
+        let fo = load64(h + 1024 + 8 * i);
+        let k = 0;
+        while k < len && bad == 0 fuel 1099511627776 {
+            let m = len - k;
+            if m > SN_IMG_RUN {
+                m = SN_IMG_RUN;
+            }
+            if sn_zero(a + k, m) == 0 {
+                bad = sn_pwrite(fd, a + k, m, fo + k);
+            }
+            k = k + m;
+        }
+        i = i + 1;
+    }
+    // the file's length past trailing holes (ftruncate)
+    if bad == 0 && syscall6(77, fd, off, 0, 0, 0, 0) != 0 {
+        bad = 1;
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if bad == 0 && slt(syscall6(82, sn_itmp, sn_lpath, 0, 0, 0, 0), 0) == 1 {
+        bad = 1;
+    }
+    if bad == 1 {
+        return sn_img_fail();
+    }
+    sn_word(16);
+    put(' ');
+    put_num(imp_p_number);
+    sn_kv(2, off);
+    sn_kv(6, fol_now_us() - t0);
+    put('\n');
+    flush();
+    return 0;
+}
+
+// The data of file bytes [off, off + n) read into p (holes skipped: p is
+// zero there already, SEEK_DATA / SEEK_HOLE); 0 ok.
+fn sn_pread_data(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+    let k = 0;
+    while k < n fuel 1073741824 {
+        let d = syscall6(8, fd, off + k, 3, 0, 0, 0);
+        if slt(d, 0) == 1 || d >= off + n {
+            return 0;
+        }
+        let e = syscall6(8, fd, d, 4, 0, 0, 0);
+        if slt(e, 0) == 1 || e > off + n {
+            e = off + n;
+        }
+        let q = d;
+        while q < e fuel 1073741824 {
+            let r = syscall6(17, fd, p + (q - off), e - q, q, 0, 0);
+            if slt(r, 0) == 1 || r == 0 {
+                if r != wsub(0, 4) {
+                    return 1;
+                }
+            } else {
+                q = q + r;
+            }
+        }
+        k = e - off;
+    }
+    return 0;
+}
+
+// U of an image (fd open on it, its magic checked): the regions read or
+// mapped over the empty state, the globals taken, the root checked against the
+// header. Prints the snapshot_load line (image=1). 0 ok, 1 bad.
+fn sn_load_image(fd: u64, t0: u64) -> u64 {
+    let h = sn_buf;
+    syscall6(5, fd, sn_stat, 0, 0, 0, 0);
+    let size = load64(sn_stat + 48);
+    if size < SN_IMG_HDR || syscall6(17, fd, h, SN_IMG_HDR, 0, 0, 0) != SN_IMG_HDR {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return sn_bad(0);
+    }
+    let sh = h + 2048;
+    let num = load64(sh + 16);
+    let w = h + 8;
+    if st_img_same(w) != 0 || load64(sh + 8) != imp_chain {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return sn_bad(num);
+    }
+    let rt = w + 8 * (ST_IMG_FP + ST_IMG_G);
+    let i = 0;
+    while i < ST_IMG_R fuel ST_IMG_R {
+        let a = load64(rt + 16 * i);
+        let len = (load64(rt + 16 * i + 8) + 4095) / 4096 * 4096;
+        let fo = load64(h + 1024 + 8 * i);
+        if len > 0 {
+            if fo + len > size {
+                syscall6(3, fd, 0, 0, 0, 0, 0);
+                return sn_bad(num);
+            }
+            if sn_split != 1 && st_img_mapped(i) == 1 {
+                // MAP_PRIVATE | MAP_FIXED over the region's first len bytes
+                if syscall6(9, a, len, 3, 0x12, fd, fo) != a {
+                    syscall6(3, fd, 0, 0, 0, 0, 0);
+                    return sn_bad(num);
+                }
+            } else if sn_pread_data(fd, a, len, fo) != 0 {
+                syscall6(3, fd, 0, 0, 0, 0, 0);
+                return sn_bad(num);
+            }
+        }
+        i = i + 1;
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    st_img_take(w);
+    sf_gen = 0;
+    let root = sn_scr + 64;
+    state_root(root);
+    let ok = st_eq(root, sh + 296, 32);
+    sn_apply_header(sh, ok);
+    sn_word(1);
+    put(' ');
+    put_num(num);
+    sn_kv(3, st_an);
+    sn_kv(4, st_sn);
+    sn_kv(5, st_cn);
+    sn_kv(2, size);
+    sn_kv(6, fol_now_us() - t0);
+    sn_kv(16, 1);
+    sn_root(sh + 296);
+    put(' ');
+    sn_word(7);
+    put('=');
+    if ok == 1 {
+        sn_word(8);
+    } else {
+        sn_word(9);
+    }
+    put('\n');
+    flush();
+    return 1 - ok;
 }
 @legacy;

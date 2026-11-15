@@ -53,6 +53,10 @@
 #     blocks in two while it imports; the same summary counts as the whole
 #     file, every sender from a worker; a file that stops growing short of
 #     its count ends after the tail (exit 42, "Y <file> 0 421 0 0 1").
+# 14. Memory images ("I <path>", node/snap.tl): the state after a load and
+#     after blocks written as images; a U of one, read or mapped ("U <img>
+#     1 1"), imports the blocks after it all ok with the same roots; an
+#     image of another layout or with another header root is refused.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -238,4 +242,27 @@ allok "$OUT/s0.log" 420 && [ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s2.log")" ]
   && ok 1 "growing Y file: 3841..4260 the whole file's counts, 486 senders from workers" || ok 0 "growing Y file"
 if { mb; echo "Y $MF 0 421 0 0 1"; } | "$OUT/nf" > "$OUT/s3.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 42 ] && ok 1 "growing Y file: short of its count after the tail (exit 42)" || ok 0 "growing Y file: short of its count (exit $st)"
+# 14: memory images ("I <path>"): the state right after the load of
+#     snapshot 3840, and after 3841..4260, written as images; a U of the
+#     first (read, and "1 1": mapped copy on write) imports 3841..4260 all
+#     ok with the snapshot run's end root; the second loads with root 4260;
+#     an image of another layout (its version word) or whose header root
+#     differs is refused (snapshot_root=bad, exit 9)
+{ mb; echo "I $OUT/m.img"; echo "Y $MF"; echo "I $OUT/m2.img"; } | "$OUT/nf" > "$OUT/i0.log"
+grep -q '^image 3840 ' "$OUT/i0.log" && grep -q '^image 4260 ' "$OUT/i0.log" && allok "$OUT/i0.log" 420 && ok 1 "images: written at 3840 and 4260" || ok 0 "images: written at 3840 and 4260"
+for m in "" " 1 1"; do
+  { head -1 "$OUT/g.txt"; echo "Q 100 1"; echo "U $OUT/m.img$m"; echo "P 0 $OUT/mi.snap"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/i1.log" || true
+  grep -q '^snapshot_load 3840 .* image=1 .* snapshot_root=ok' "$OUT/i1.log" && allok "$OUT/i1.log" 420 && [ "$(root "$OUT/i1.log" 4260)" = "$(root "$OUT/mfull.log" 4260)" ] \
+    && ok 1 "images: U of image 3840$m, 3841..4260 all ok, end root the snapshot run's" || ok 0 "images: U of image 3840$m, 3841..4260 all ok"
+done
+{ head -1 "$OUT/g.txt"; echo "Q 100 1"; echo "U $OUT/m2.img"; } | "$OUT/nf" > "$OUT/i2.log" || true
+grep -q "^snapshot_load 4260 .* image=1 root=$(root "$OUT/mfull.log" 4260) snapshot_root=ok" "$OUT/i2.log" && ok 1 "images: image 4260 loads with root 4260" || ok 0 "images: image 4260 loads with root 4260"
+ican() {
+  cp "$OUT/m.img" "$OUT/ib.img"
+  printf '\001' | dd of="$OUT/ib.img" bs=1 seek="$1" conv=notrunc 2> /dev/null
+  if { head -1 "$OUT/g.txt"; echo "U $OUT/ib.img"; } | "$OUT/nf" > "$OUT/ib.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 9 ] && grep -q 'snapshot_root=bad' "$OUT/ib.log" && ok 1 "images: $2 refused (exit 9)" || ok 0 "images: $2 refused (exit $st)"
+}
+ican 15 "another layout version"
+ican $((2048 + 296 + 31)) "a header root that differs"
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }

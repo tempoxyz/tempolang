@@ -53,6 +53,7 @@ var mm_hw: u64;        // the highest pool address ever allocated (zero above)
 const MM_MAP = 17179869184;
 var mm_lim: u64;       // allocations stop here (a worker: its region's end)
 var mm_gap: u64;       // unused bytes below mm_pp (a parallel build's gaps)
+var mm_fix_at: u64;    // mm_init maps the pool here when it can (0: anywhere)
 
 fn mm_alloc(n: u64) -> u64 {
     let p = mm_pp;
@@ -70,8 +71,16 @@ fn mm_alloc(n: u64) -> u64 {
 // Startup only: maps the node pool once (a second call is a no-op).
 @once fn mm_init() -> u64 {
     if mm_pool == 0 {
-        // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
-        mm_pool = syscall6(9, 0, MM_MAP, 3, 0x4022, wsub(0, 1), 0);
+        // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, at mm_fix_at when
+        // given (MAP_FIXED_NOREPLACE), else (or refused there) anywhere
+        let fl = 0x4022;
+        if mm_fix_at != 0 {
+            fl = 0x104022;
+        }
+        mm_pool = syscall6(9, mm_fix_at, MM_MAP, 3, fl, wsub(0, 1), 0);
+        if slt(mm_pool, 0) == 1 && mm_fix_at != 0 {
+            mm_pool = syscall6(9, 0, MM_MAP, 3, 0x4022, wsub(0, 1), 0);
+        }
         if slt(mm_pool, 0) == 1 {
             exit(80);
         }

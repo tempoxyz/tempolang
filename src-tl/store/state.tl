@@ -126,13 +126,49 @@ fn st_pow2(n: u64) -> u64 {
     return c;
 }
 
+// --- fixed addresses (memory images) -----------------------------------------
+// st_init maps the node pool at ST_FIX and the tables and slabs after it,
+// each on a 1 GiB boundary (MAP_FIXED_NOREPLACE), so every pointer they
+// hold means the same in every process of the same layout and the clean
+// state is its own memory image (st_img_*, node/snap.tl's I and U lines).
+// Where the kernel refuses an address, st_fix is 0 and there are no images.
+const ST_FIX = 35184372088832;    // 0x200000000000
+const ST_FIX_AL = 1073741824;
+var st_fix: u64;
+var st_fixp: u64;
+
+// n zeroed bytes (MAP_NORESERVE) at the next fixed address, else anywhere.
+fn st_fmap(n: u64) -> u64 {
+    if st_fix == 1 {
+        let p = syscall6(9, st_fixp, n, 3, 0x104022, wsub(0, 1), 0);
+        if p == st_fixp {
+            st_fixp = st_fixp + (n + ST_FIX_AL - 1) / ST_FIX_AL * ST_FIX_AL;
+            return p;
+        }
+        if slt(p, 0) == 0 {
+            syscall6(11, p, n, 0, 0, 0, 0);
+        }
+        st_fix = 0;
+    }
+    return mmap(n);
+}
+
 // Every allocation of state.tl, once.
 @once fn st_init() -> u64 {
     if st_ready == 1 {
         return 0;
     }
     mpt_init();
+    // every slab, table and the node pool at fixed addresses (st_fmap)
+    st_fix = 1;
+    st_fixp = ST_FIX + MM_MAP;
+    if mm_pool == 0 {
+        mm_fix_at = ST_FIX;
+    }
     mm_init();
+    if mm_pool != ST_FIX {
+        st_fix = 0;
+    }
     sr_init();
     if st_cfg_acc == 0 {
         st_cfg_acc = 4194304;
@@ -147,11 +183,11 @@ fn st_pow2(n: u64) -> u64 {
         st_cfg_cbytes = 1073741824;
     }
     st_acap = st_pow2(2 * st_cfg_acc);
-    st_atab = mmap(8 * st_acap);
-    st_aslab = mmap(ST_A_SIZE * st_cfg_acc + 8);
+    st_atab = st_fmap(8 * st_acap);
+    st_aslab = st_fmap(ST_A_SIZE * st_cfg_acc + 8);
     st_scap = st_pow2(2 * st_cfg_slots);
-    st_stab = mmap(8 * st_scap);
-    st_sslab = mmap(ST_S_SIZE * st_cfg_slots + 8);
+    st_stab = st_fmap(8 * st_scap);
+    st_sslab = st_fmap(ST_S_SIZE * st_cfg_slots + 8);
     // the hash tables are probed at random: huge pages where the kernel
     // has them (madvise MADV_HUGEPAGE; ignored without)
     syscall6(28, st_atab, 8 * st_acap, 14, 0, 0, 0);
@@ -159,9 +195,9 @@ fn st_pow2(n: u64) -> u64 {
     syscall6(28, st_stab, 8 * st_scap, 14, 0, 0, 0);
     syscall6(28, st_sslab, ST_S_SIZE * st_cfg_slots + 8, 14, 0, 0, 0);
     st_ccap = st_pow2(2 * st_cfg_codes);
-    st_ctab = mmap(8 * st_ccap);
-    st_cslab = mmap(ST_C_SIZE * st_cfg_codes + 8);
-    st_cbytes = mmap(st_cfg_cbytes + 8);
+    st_ctab = st_fmap(8 * st_ccap);
+    st_cslab = st_fmap(ST_C_SIZE * st_cfg_codes + 8);
+    st_cbytes = st_fmap(st_cfg_cbytes + 8);
     st_j = mmap(ST_J_REC * ST_J_CAP);
     st_da = mmap(8 * ST_D_CAP);
     st_ds = mmap(8 * ST_D_CAP);
@@ -1833,5 +1869,171 @@ fn st_delta_slot(a: u64, slot32: u64, val32: u64) -> u64 {
     st_dirty_s(s);
     st_dirty_a(a);
     return s;
+}
+
+// --- memory images (memory mode) ---------------------------------------------
+// With st_fix, the state between blocks is its regions' used bytes plus a
+// few words: st_img_words(w) writes ST_IMG_W words at w (the layout's
+// fingerprint, the globals, then each region's address and used bytes),
+// node/snap.tl writes the regions after them; a process whose fingerprint
+// matches (st_img_same) reads or maps (st_img_mapped) the regions back
+// over its own and st_img_take sets the globals. Nothing is parsed, hashed or rebuilt: the tries come
+// back with their cached references, and the state root the caller then
+// asks for is the account trie root's. ST_IMG_VER changes with the meaning
+// of any record or node word (the sizes alone are in the fingerprint).
+const ST_IMG_VER = 1;
+const ST_IMG_FP = 16;     // fingerprint words
+const ST_IMG_G = 16;      // globals
+const ST_IMG_R = 8;       // regions: account and slot tables and slabs, code table, slab and bytes, node pool
+const ST_IMG_W = 64;      // ST_IMG_FP + ST_IMG_G + 2 * ST_IMG_R
+
+// 1 for the regions an image load maps (copy on write, faulted in from
+// the page cache as blocks touch them) instead of reading: the slot slab
+// and the node pool, the bulk of it; the tables, probed at random, are
+// read into their huge-page memory.
+fn st_img_mapped(r: u64) -> u64 {
+    if r == 3 || r == 7 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when the state can be imaged now: fixed addresses, memory mode,
+// between blocks, every trie hashed and nothing dirty.
+fn st_img_ready() -> u64 {
+    if st_ready == 0 || st_fix == 0 || st_pmode != 0 || st_in_block != 0 || st_sfd != 0 {
+        return 0;
+    }
+    if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+fn st_img_fp(w: u64) -> u64 {
+    store64(w, ST_IMG_VER);
+    store64(w + 8, ST_A_SIZE);
+    store64(w + 16, ST_S_SIZE);
+    store64(w + 24, ST_C_SIZE);
+    store64(w + 32, st_acap);
+    store64(w + 40, st_scap);
+    store64(w + 48, st_ccap);
+    store64(w + 56, st_cfg_acc);
+    store64(w + 64, st_cfg_slots);
+    store64(w + 72, st_cfg_codes);
+    store64(w + 80, st_cfg_cbytes);
+    store64(w + 88, MM_MAP);
+    store64(w + 96, ST_FIX);
+    store64(w + 104, st_fix);
+    store64(w + 112, 0);
+    store64(w + 120, 0);
+    return 0;
+}
+
+fn st_img_words(w: u64) -> u64 {
+    st_img_fp(w);
+    let g = w + 8 * ST_IMG_FP;
+    store64(g, st_an);
+    store64(g + 8, st_sn);
+    store64(g + 16, st_cn);
+    store64(g + 24, st_cbn);
+    store64(g + 32, st_atrie);
+    store64(g + 40, st_number);
+    store64(g + 48, st_jep);
+    store64(g + 56, mm_pp);
+    // the pool past mm_pp is written as zero (mm_node reads a fresh node
+    // there as zeroed), so the image ends at mm_pp
+    store64(g + 64, mm_pp);
+    store64(g + 72, mm_gap);
+    st_cp32(g + 80, st_root);
+    store64(g + 112, 0);
+    store64(g + 120, 0);
+    let r = g + 8 * ST_IMG_G;
+    store64(r, st_atab);
+    store64(r + 8, 8 * st_acap);
+    store64(r + 16, st_aslab);
+    store64(r + 24, ST_A_SIZE * st_an);
+    store64(r + 32, st_stab);
+    store64(r + 40, 8 * st_scap);
+    store64(r + 48, st_sslab);
+    store64(r + 56, ST_S_SIZE * st_sn);
+    store64(r + 64, st_ctab);
+    store64(r + 72, 8 * st_ccap);
+    store64(r + 80, st_cslab);
+    store64(r + 88, ST_C_SIZE * st_cn);
+    store64(r + 96, st_cbytes);
+    store64(r + 104, st_cbn);
+    store64(r + 112, mm_pool);
+    store64(r + 120, 0);
+    if mm_pp > mm_pool {
+        store64(r + 120, mm_pp - mm_pool);
+    }
+    return 0;
+}
+
+// 0 when the words at w were written by this layout, into an empty state
+// whose regions are where they say and big enough; 1 otherwise.
+fn st_img_same(w: u64) -> u64 {
+    if st_ready == 0 || st_fix == 0 || st_an != 0 || st_sn != 0 || st_cn != 0 {
+        return 1;
+    }
+    let mine = st_tmp + 2048;
+    st_img_words(mine);
+    let i = 0;
+    while i < ST_IMG_FP fuel ST_IMG_FP {
+        if load64(w + 8 * i) != load64(mine + 8 * i) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    let r = 8 * (ST_IMG_FP + ST_IMG_G);
+    i = 0;
+    while i < ST_IMG_R fuel ST_IMG_R {
+        if load64(w + r + 16 * i) != load64(mine + r + 16 * i) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    let g = w + 8 * ST_IMG_FP;
+    if load64(g) > st_cfg_acc || load64(g + 8) > st_cfg_slots || load64(g + 16) > st_cfg_codes || load64(g + 24) > st_cfg_cbytes {
+        return 1;
+    }
+    if load64(g + 56) < mm_pool || load64(g + 64) < load64(g + 56) || load64(g + 64) > mm_pool + MM_MAP {
+        return 1;
+    }
+    return 0;
+}
+
+// The globals of the words at w (st_img_same 0), once the regions are
+// mapped; the root is computed again by the next state_root.
+fn st_img_take(w: u64) -> u64 {
+    let g = w + 8 * ST_IMG_FP;
+    st_an = load64(g);
+    st_sn = load64(g + 8);
+    st_cn = load64(g + 16);
+    st_cbn = load64(g + 24);
+    st_atrie = load64(g + 32);
+    st_number = load64(g + 40);
+    st_jep = load64(g + 48) + 1;
+    mm_pp = load64(g + 56);
+    mm_hw = load64(g + 64);
+    mm_gap = load64(g + 72);
+    mm_lim = mm_pool + MM_MAP;
+    mm_root_node = 0;
+    // the rest of mm_pp's page came from the image: zero, as past mm_hw
+    let z = mm_pp;
+    while (z & 4095) != 0 fuel 4096 {
+        store8(z, 0);
+        z = z + 1;
+    }
+    st_mem_a = 0;
+    st_jn = 0;
+    st_dan = 0;
+    st_dsn = 0;
+    st_cnewn = 0;
+    st_nwiped = 0;
+    st_in_block = 0;
+    st_root_ok = 0;
+    return 0;
 }
 @legacy;
