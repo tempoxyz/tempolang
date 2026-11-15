@@ -78,6 +78,10 @@ check0 < tests/safety/ok_while_exit.tl => tests/safety/ok_while_exit.report
 !1 check0 < tests/safety/reject_or_paren.tl => tests/safety/reject_or_paren.report
 !1 build0 < tests/safety/reject_while_break.tl => tests/safety/reject_while_break.out
 !1 check0 < tests/safety/reject_while_break.tl => tests/safety/reject_while_break.report
+!1 build0 < tests/safety/reject_loop_break.tl => tests/safety/reject_loop_break.out
+!1 check0 < tests/safety/reject_loop_break.tl => tests/safety/reject_loop_break.report
+build0 < tests/safety/ok_loop_break_after.tl
+check0 < tests/safety/ok_loop_break_after.tl => tests/safety/ok_loop_break_after.report
 !1 build0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.out
 !1 check0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.report
 !1 build0 < tests/safety/reject_pre_gt.tl => tests/safety/reject_pre_gt.out

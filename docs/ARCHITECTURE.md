@@ -4923,6 +4923,14 @@ state-gas reservoir.
   2 are open: one needs a 65th parameter, and one shows that a pending
   @must result reassigned inside an if branch is accepted though that
   path drops it.
+  A loop that breaks no longer keeps its head's invariant after it: the
+  break leaves with the body's state there (`x = 1000; break;` then
+  `x = 5;` made arr[x] count as proven), so what the body assigns before
+  its last break loses its facts (reject_loop_break). An assignment after
+  the last break runs after every break of its iteration, so the head's
+  invariant still covers it: a scan that breaks before `p = p + 1` keeps
+  p's bound (ok_loop_break_after, the shape of lib/json.tl's js_next). The
+  sound fuzzer now sets a local to a literal before some of its breaks.
   Main and the open seed-train branches (own-ab, onelang-cap, enum-fork,
   enum-types, spans if-join) each ran 2,000 programs of sound FEAT 0, 1, 2 and
   6 and caps FEAT 0 and 1: no unsound case, no over-strict one. CI runs
