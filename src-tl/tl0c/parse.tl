@@ -279,6 +279,9 @@ fn ce_unary() -> u64 {
     }
     let n = p_ident();
     ce_no_postfix();
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if pc_def[n] && pc_tok[n] <= tp {
         ce_v = pc_val[n];
         return CE_VAL;
@@ -353,6 +356,9 @@ fn p_ty() -> u64 {
         return TY_U8;
     }
     // A unit or sealed type (tl0c/units.tl) is a u64.
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if un_kind[n] != 0 {
         return TY_U64;
     }
@@ -362,6 +368,9 @@ fn p_ty() -> u64 {
 // Array lengths named by consts replaced by their values (Gen::resolve).
 fn ty_resolve(t: u64) -> u64 {
     t0_deep();
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
     let k = ty_kind[t];
     if k == TYK_ARR {
         let e = ty_resolve(ty_a[t]);
@@ -372,8 +381,14 @@ fn ty_resolve(t: u64) -> u64 {
     }
     if k == TYK_ARRN {
         let c = ty_b[t];
+        if c >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if cn_def[c] == 0 {
             t0_fail(23);
+        }
+        if c >= SYM_CAP || t >= MAX_TY {
+            fail_at(1, 0);
         }
         return ty_new(TYK_ARR, ty_resolve(ty_a[t]), cn_val[c]);
     }
@@ -387,6 +402,9 @@ const T0_MAX_DATA = 1099511627776;
 
 fn ty_size(t: u64) -> u64 {
     t0_deep();
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
     let k = ty_kind[t];
     if k == TYK_U8 {
         return 1;
@@ -414,6 +432,9 @@ fn ty_size(t: u64) -> u64 {
 
 fn ty_align(t: u64) -> u64 {
     t0_deep();
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
     let k = ty_kind[t];
     if k == TYK_U8 {
         return 1;
@@ -471,6 +492,9 @@ fn decl_struct() -> u64 {
     st_nf[n_st] = n_fd - first;
     st_size[n_st] = size;
     n_st = n_st + 1;
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     st_of[n] = n_st;
     return 0;
 }
@@ -529,6 +553,9 @@ fn decl_fn() -> u64 {
         }
         tp = tp + 1;
     }
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if fn_def[name] {
         fail_at(21, nline);
     }
@@ -569,11 +596,17 @@ fn layout_vars() -> u64 {
                     }
                     elf_data_len = addr;
                     let k = 0;
+                    if bl > STR_CAP {
+                        fail_at(1, 0);
+                    }
                     while k < bl fuel STR_CAP {
                         elf_data[elf_data_len] = str_pool[s + k];
                         elf_data_len = elf_data_len + 1;
                         k = k + 1;
                     }
+                }
+                if n >= SYM_CAP {
+                    fail_at(1, 0);
                 }
                 if gv_def[n] {
                     fail_at(22, vr_line[i]);

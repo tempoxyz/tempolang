@@ -31,7 +31,10 @@ var m_hi: u64;
 
 // ---- U256 ----
 
-fn u_is_zero(a: u64) -> u64 {
+@total fn u_is_zero(a: u64) -> u64 {
+    if a >= U_LIMBS / 4 {
+        rt_fatal(1);
+    }
     return (limb[a * 4] | limb[a * 4 + 1] | limb[a * 4 + 2] | limb[a * 4 + 3]) == 0;
 }
 
@@ -85,6 +88,9 @@ fn u_parse(d: u64, s: u64, e: u64) -> u64 {
     if i < e && src[i] == '0' {
         let j = n_skip_us(i + 1, e);
         if j < e {
+            if j >= MAX_SRC {
+                rt_fatal(1);
+            }
             let c = src[j];
             if c == 'x' || c == 'X' {
                 radix = 16;
@@ -141,18 +147,24 @@ fn u_put_dec(a: u64) -> u64 {
 
 // ---- I512 ----
 
-fn i_zero(d: u64) -> u64 {
+@total fn i_zero(d: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
+        if d >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         w[d * 8 + i] = 0;
         i = i + 1;
     }
     return 0;
 }
 
-fn i_copy(d: u64, a: u64) -> u64 {
+@total fn i_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
+        if a >= W_LIMBS / 8 || d >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         w[d * 8 + i] = w[a * 8 + i];
         i = i + 1;
     }
@@ -160,12 +172,18 @@ fn i_copy(d: u64, a: u64) -> u64 {
 }
 
 // I512::from_u256 of limb-pool slot u.
-fn i_from_u256(d: u64, u: u64) -> u64 {
+@total fn i_from_u256(d: u64, u: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         let v = 0;
         if i < 4 {
+            if u >= U_LIMBS / 4 {
+                rt_fatal(1);
+            }
             v = limb[u * 4 + i];
+        }
+        if d >= W_LIMBS / 8 {
+            rt_fatal(1);
         }
         w[d * 8 + i] = v;
         i = i + 1;
@@ -183,12 +201,18 @@ fn i_minus_one(d: u64) -> u64 {
     return 0;
 }
 
-fn i_is_neg(a: u64) -> u64 {
+@total fn i_is_neg(a: u64) -> u64 {
+    if a >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     return w[a * 8 + 7] >> 63;
 }
 
 fn i_is_zero(a: u64) -> u64 {
     let o = a * 8;
+    if o >= W_LIMBS - 7 {
+        rt_fatal(1);
+    }
     return (w[o] | w[o + 1] | w[o + 2] | w[o + 3] | w[o + 4] | w[o + 5] | w[o + 6] | w[o + 7]) == 0;
 }
 
@@ -196,26 +220,41 @@ fn i_is_pos(a: u64) -> u64 {
     return !i_is_neg(a) && !i_is_zero(a);
 }
 
-fn i_is_min(a: u64) -> u64 {
+@total fn i_is_min(a: u64) -> u64 {
     let i = 0;
     while i < 7 fuel 7 {
+        if a >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         if w[a * 8 + i] != 0 {
             return 0;
         }
         i = i + 1;
     }
+    if a >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     return w[a * 8 + 7] == TOP_BIT;
 }
 
 // d = a + b mod 2^512 (d may be a or b).
-fn i_wadd(d: u64, a: u64, b: u64) -> u64 {
+@total fn i_wadd(d: u64, a: u64, b: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 8 fuel 8 {
+        if a >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         let x = w[a * 8 + i];
+        if b >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         let s = wadd(x, w[b * 8 + i]);
         let c1 = s < x;
         let t = wadd(s, c);
+        if d >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         w[d * 8 + i] = t;
         c = c1 | (t < s);
         i = i + 1;
@@ -224,15 +263,24 @@ fn i_wadd(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a - b mod 2^512.
-fn i_wsub(d: u64, a: u64, b: u64) -> u64 {
+@total fn i_wsub(d: u64, a: u64, b: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 8 fuel 8 {
+        if a >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         let x = w[a * 8 + i];
+        if b >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         let y = w[b * 8 + i];
         let s = wsub(x, y);
         let c1 = x < y;
         let t = wsub(s, c);
+        if d >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         w[d * 8 + i] = t;
         c = c1 | (s < c);
         i = i + 1;
@@ -241,10 +289,13 @@ fn i_wsub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = -a mod 2^512.
-fn i_wneg(d: u64, a: u64) -> u64 {
+@total fn i_wneg(d: u64, a: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 8 fuel 8 {
+        if a >= W_LIMBS / 8 || d >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         w[d * 8 + i] = sub64(0, w[a * 8 + i], c);
         c = u_carry;
         i = i + 1;
@@ -265,7 +316,7 @@ fn i_inc(d: u64) -> u64 {
 }
 
 // I512::checked_add: d = a + b; 1 on overflow (d is then garbage).
-fn i_add(d: u64, a: u64, b: u64) -> u64 {
+@total fn i_add(d: u64, a: u64, b: u64) -> u64 {
     let sa = i_is_neg(a);
     let sb = i_is_neg(b);
     i_wadd(d, a, b);
@@ -273,7 +324,7 @@ fn i_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // I512::checked_sub.
-fn i_sub(d: u64, a: u64, b: u64) -> u64 {
+@total fn i_sub(d: u64, a: u64, b: u64) -> u64 {
     let sa = i_is_neg(a);
     let sb = i_is_neg(b);
     i_wsub(d, a, b);
@@ -281,7 +332,7 @@ fn i_sub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // I512::checked_neg: 1 for MIN.
-fn i_neg(d: u64, a: u64) -> u64 {
+@total fn i_neg(d: u64, a: u64) -> u64 {
     if i_is_min(a) {
         return 1;
     }
@@ -290,7 +341,7 @@ fn i_neg(d: u64, a: u64) -> u64 {
 }
 
 // d = |a| as an unsigned 512-bit number (2^511 for MIN).
-fn i_mag(d: u64, a: u64) -> u64 {
+@total fn i_mag(d: u64, a: u64) -> u64 {
     if i_is_neg(a) {
         return i_wneg(d, a);
     }
@@ -323,6 +374,9 @@ fn i_len(a: u64) -> u64 {
 // 1 if a fits an i64 (limbs 1..7 sign-extend limb 0).
 fn i_fits64(a: u64) -> u64 {
     let fill = 0;
+    if a >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     if w[a * 8] >> 63 {
         fill = U64_MAX;
     }
@@ -338,7 +392,13 @@ fn i_fits64(a: u64) -> u64 {
 
 // d = a * b for a, b fitting an i64: the product fits 127 bits.
 fn i_mul_small(d: u64, a: u64, b: u64) -> u64 {
+    if a >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let x = w[a * 8];
+    if b >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let y = w[b * 8];
     let sa = x >> 63;
     let sb = y >> 63;
@@ -356,6 +416,9 @@ fn i_mul_small(d: u64, a: u64, b: u64) -> u64 {
         lo = wsub(0, lo);
         hi = wsub(wsub(0, hi), nz);
         fill = U64_MAX;
+    }
+    if d >= W_LIMBS / 8 {
+        rt_fatal(1);
     }
     w[d * 8] = lo;
     w[d * 8 + 1] = hi;
@@ -383,11 +446,17 @@ fn i_mul(d: u64, a: u64, b: u64) -> u64 {
     let na = i_len(I_T0);
     let nb = i_len(I_T1);
     i = 0;
+    if na > 8 {
+        rt_fatal(1);
+    }
     while i < na fuel 8 {
         let x = w[I_T0 * 8 + i];
         if x != 0 {
             let carry = 0;
             let j = 0;
+            if nb > 8 {
+                rt_fatal(1);
+            }
             while j < nb fuel 8 {
                 let lo = mul64(x, w[I_T1 * 8 + j]);
                 let hi = m_hi;
@@ -527,6 +596,9 @@ fn i_div_floor(d: u64, a: u64, k: u64) -> u64 {
 // w[a*8+1].
 fn i_fits128(a: u64) -> u64 {
     let fill = 0;
+    if a >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     if w[a * 8 + 1] >> 63 {
         fill = U64_MAX;
     }
@@ -552,6 +624,9 @@ fn i_abs_u256(u: u64, a: u64) -> u64 {
     }
     i = 0;
     while i < 4 fuel 4 {
+        if u >= U_LIMBS / 4 {
+            rt_fatal(1);
+        }
         limb[u * 4 + i] = w[I_T3 * 8 + i];
         i = i + 1;
     }

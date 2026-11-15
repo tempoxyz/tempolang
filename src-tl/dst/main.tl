@@ -49,12 +49,12 @@ fn arg_num(i: u64) -> u64 {
                     d = c - 'A' + 10;
                 }
                 if d > 15 {
-                    exit(2);
+                    rt_fatal(2);
                 }
                 v = v * 16 + d;
             } else {
                 if c < '0' || c > '9' {
-                    exit(2);
+                    rt_fatal(2);
                 }
                 v = v * 10 + c - '0';
             }
@@ -127,7 +127,7 @@ fn dst_fail_head(i: u64) -> u64 {
 
 var dst_fmsg: [u8; 32] = "DST FAILURE seed=";
 
-fn put_word_raw_fail() -> u64 {
+@total fn put_word_raw_fail() -> u64 {
     let i = 0;
     while i < 17 fuel 17 {
         put(dst_fmsg[i]);
@@ -142,6 +142,9 @@ fn interesting(d: u64) -> u64 {
     let v = rng_below(n_states);
     let ka = IS_ZERO;
     let kb = IS_ZERO;
+    if v >= MAX_STATES {
+        rt_fatal(2);
+    }
     if st_kind[v] != 0 {
         ka = SL_POOL + rng_below(dst_pool);
     }
@@ -248,6 +251,9 @@ fn names_init() -> u64 {
 // src[s..] starts with word w of dst_names.
 fn nm_at(s: u64, w: u64) -> u64 {
     let k = 0;
+    if w >= 32 {
+        rt_fatal(2);
+    }
     while k < dst_nm_n[w] fuel 32 {
         if src[s + k] != dst_names[dst_nm_s[w] + k] {
             return 0;
@@ -258,6 +264,9 @@ fn nm_at(s: u64, w: u64) -> u64 {
 }
 
 fn nm_eq(s: u64, e: u64, w: u64) -> u64 {
+    if w >= 32 {
+        rt_fatal(2);
+    }
     if e - s != dst_nm_n[w] {
         return 0;
     }
@@ -301,6 +310,9 @@ fn op_nm(w: u64) -> u64 {
 // Write one cell on both sides (put_at): the environment, not an
 // operation. A scalar lives at (0, 0) and a map[k] v at (k, 0).
 fn put_at(v: u64, a0: u64, b0: u64, val: u64) -> u64 {
+    if v >= MAX_STATES {
+        rt_fatal(2);
+    }
     let k = st_kind[v];
     let a = a0;
     let b = b0;
@@ -583,6 +595,9 @@ fn keyed_by_stuck(o: u64, stuck: u64) -> u64 {
         return 0;
     }
     let j = 0;
+    if o >= MAX_OPS {
+        rt_fatal(2);
+    }
     while j < op_nt[o] fuel MAX_TERMS {
         let k = tm_k[op_t0[o] + j];
         if k >= KEY_SCALAR && k < KEY_NODE && ((stuck >> (k - KEY_SCALAR)) & 1) != 0 {
@@ -604,11 +619,14 @@ fn draw_op() -> u64 {
         x = x - dst_w[o];
         o = o + 1;
     }
-    exit(2);
+    rt_fatal(2);
     return 0;
 }
 
-fn is_zero(s: u64) -> u64 {
+@total fn is_zero(s: u64) -> u64 {
+    if s >= U_LIMBS / 4 {
+        rt_fatal(2);
+    }
     return (limb[s * 4] | limb[s * 4 + 1] | limb[s * 4 + 2] | limb[s * 4 + 3]) == 0;
 }
 
@@ -640,6 +658,9 @@ fn put_msg(m: u64) -> u64 {
 fn dst_fail_outcome(i: u64, op: u64, want: u64, got: u64) -> u64 {
     dst_fail_head(i);
     put_msg(4);
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     put_src(op_s[op], op_e[op]);
     put(':');
     put(' ');
@@ -652,7 +673,7 @@ fn dst_fail_outcome(i: u64, op: u64, want: u64, got: u64) -> u64 {
     put_num(got);
     nl();
     flush();
-    exit(1);
+    rt_fatal(1);
     return 0;
 }
 
@@ -698,7 +719,7 @@ fn compare_cells(i: u64, op: u64) -> u64 {
                     put(']');
                     nl();
                     flush();
-                    exit(1);
+                    rt_fatal(1);
                 }
                 b = b + 1;
             }
@@ -728,6 +749,9 @@ fn run_seed(seed: u64, n: u64) -> u64 {
     let ok0 = dst_n_ok;
     let rev0 = dst_n_rev;
     let i = 0;
+    if n > 1000000000 {
+        rt_fatal(2);
+    }
     while i < n fuel 1000000000 {
         let op = 0;
         if dst_mode == 0 || dst_mode == 5 {
@@ -764,6 +788,9 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             mode_args(op);
         } else {
             let j = 0;
+            if np > MAX_PARAMS {
+                rt_fatal(2);
+            }
             while j < np fuel MAX_PARAMS {
                 let ty = pa_ty[p0 + j];
                 if ty == 0 {
@@ -793,6 +820,9 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             st_get(SL_PRE, dst_allow, SL_POOL + dst_argi[1], SL_POOL + dst_argi[0]);
         }
         let j2 = 0;
+        if np > MAX_PARAMS {
+            rt_fatal(2);
+        }
         while j2 < np fuel MAX_PARAMS {
             u_copy(IS_ARG + j2, SL_ARG0 + j2);
             j2 = j2 + 1;
@@ -804,6 +834,9 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             put(' ');
             put_src(op_s[op], op_e[op]);
             let q = 0;
+            if np > MAX_PARAMS {
+                rt_fatal(2);
+            }
             while q < np fuel MAX_PARAMS {
                 put(' ');
                 put_hex(limb[(SL_ARG0 + q) * 4 + 3]);
@@ -822,7 +855,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             put_src(op_s[op], op_e[op]);
             nl();
             flush();
-            exit(1);
+            rt_fatal(1);
         }
         if got > dst_n_err || (want == 0 && got != 0) || (want == 1 && got == 0) {
             dst_fail_outcome(i, op, want, got);
@@ -839,7 +872,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             put_msg(2);
             nl();
             flush();
-            exit(1);
+            rt_fatal(1);
         }
         inv = store_invariants();
         if inv != NIL {
@@ -849,7 +882,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             put_msg(3);
             nl();
             flush();
-            exit(1);
+            rt_fatal(1);
         }
         dst_n_ops_run = dst_n_ops_run + 1;
         tr_u64(op);
@@ -860,6 +893,9 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             tr_byte('k');
             let alias = 0;
             let x = 0;
+            if np > MAX_PARAMS {
+                rt_fatal(2);
+            }
             while x < np fuel MAX_PARAMS {
                 let y = x + 1;
                 while y < np fuel MAX_PARAMS {
@@ -905,12 +941,12 @@ fn put_w(s: u64, e: u64) -> u64 {
     return 0;
 }
 
-fn put_lit_seed() -> u64 {
+@total fn put_lit_seed() -> u64 {
     put_w(0, 5);
     return 0;
 }
 
-fn put_kv_ops(n: u64, ok: u64, rev: u64) -> u64 {
+@total fn put_kv_ops(n: u64, ok: u64, rev: u64) -> u64 {
     put_w(5, 10);
     put_num(n);
     put_w(10, 14);
@@ -1012,6 +1048,9 @@ fn vacuous(s: u64, e: u64, op: u64) -> u64 {
         i = i + 1;
     }
     if op != NIL {
+        if op >= MAX_OPS {
+            rt_fatal(2);
+        }
         put_src(op_s[op], op_e[op]);
         put(' ');
     }
@@ -1022,7 +1061,7 @@ fn vacuous(s: u64, e: u64, op: u64) -> u64 {
     }
     nl();
     flush();
-    exit(3);
+    rt_fatal(3);
     return 0;
 }
 
@@ -1074,7 +1113,7 @@ fn supply_not_vacuous(s: u64, n: u64) -> u64 {
                 sup_put(24, 40);
                 nl();
                 flush();
-                exit(3);
+                rt_fatal(3);
             }
         }
         i = i + 1;

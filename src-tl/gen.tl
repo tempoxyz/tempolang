@@ -121,7 +121,7 @@ fn g_errors(st: u64) -> u64 {
 
 // --- collect_slots ---
 
-fn g_add_slot(sl: u64) -> u64 {
+@total fn g_add_slot(sl: u64) -> u64 {
     let i = 0;
     while i < g_n_slots fuel G_SLOT_CAP {
         if g_slot[i] == sl {
@@ -130,7 +130,7 @@ fn g_add_slot(sl: u64) -> u64 {
         i = i + 1;
     }
     if g_n_slots == G_SLOT_CAP {
-        exit(30);
+        rt_fatal(30);
     }
     g_slot[g_n_slots] = sl;
     g_n_slots = g_n_slots + 1;
@@ -173,6 +173,9 @@ fn g_put_key(op: u64, k: u64) -> u64 {
 // Program::map_text of the map access.
 fn g_put_slot(op: u64, sl: u64) -> u64 {
     let st = g_sl_st(sl);
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     put_src(st_s[st], st_e[st]);
     if sl < G_MAP {
         return 0;
@@ -189,15 +192,27 @@ fn g_put_slot(op: u64, sl: u64) -> u64 {
 }
 
 fn g_collect_expr(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     if k == 3 {
         g_add_slot(e_a[id]);
     } else if k == 4 {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         g_add_slot(g_map_slot(e_a[id], e_b[id], e_c[id]));
     } else if k == 5 || k == 6 || k == 11 || k == 12 {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         g_collect_expr(e_a[id]);
         g_collect_expr(e_b[id]);
     } else if k == 9 || k == 10 {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         g_collect_expr(e_a[id]);
     }
     return 0;
@@ -217,6 +232,9 @@ fn g_collect_cond(a0: u64, n: u64) -> u64 {
 
 // The slot an assignment writes.
 fn g_target(st: u64) -> u64 {
+    if st >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
     if s_a[st] == 0 {
         return s_b[st];
     }
@@ -274,7 +292,7 @@ fn g_effects(st: u64, written: u64) -> u64 {
 
 // --- Gen ---
 
-fn g_slot_of(sl: u64) -> u64 {
+@total fn g_slot_of(sl: u64) -> u64 {
     let i = 0;
     while i < g_n_slots fuel G_SLOT_CAP {
         if g_slot[i] == sl {
@@ -282,7 +300,7 @@ fn g_slot_of(sl: u64) -> u64 {
         }
         i = i + 1;
     }
-    exit(31);
+    rt_fatal(31);
     return 0;
 }
 
@@ -346,7 +364,7 @@ fn g_bind(l: u64) -> u64 {
 
 // The register holding cell operand o's pointer (r9 or rdx), loading it if
 // needed into a register other than avoid.
-fn g_ptr(o: u64, avoid: u64) -> u64 {
+@total fn g_ptr(o: u64, avoid: u64) -> u64 {
     let s = (o & ASM_M32) + 1;
     if g_pc9 == s {
         g_pc_last = R9;
@@ -381,7 +399,7 @@ fn g_ptr(o: u64, avoid: u64) -> u64 {
 // Cell operand o's pointer in r9, for the mul and div chains that use rdx:
 // moved there when rdx already holds it, since g_ptr's avoid only steers a
 // load.
-fn g_ptr9(o: u64) -> u64 {
+@total fn g_ptr9(o: u64) -> u64 {
     let p = g_ptr(o, RDX);
     if p == RDX {
         asm_mov_rr(R9, RDX);
@@ -393,7 +411,7 @@ fn g_ptr9(o: u64) -> u64 {
 }
 
 // Pointers for both operands of a binary form into g_pl and g_pr.
-fn g_prep2(l: u64, r: u64) -> u64 {
+@total fn g_prep2(l: u64, r: u64) -> u64 {
     g_pl = G_NOPTR;
     g_pr = G_NOPTR;
     if l / G_2_32 == G_CELL {
@@ -429,7 +447,7 @@ fn g_mdisp(o: u64, i: u64) -> u64 {
 }
 
 // r8 = v, unless it holds v already.
-fn g_scr(v: u64) -> u64 {
+@total fn g_scr(v: u64) -> u64 {
     if g_scr_ok == 0 || g_scr_v != v {
         asm_mov_imm(G_SCR, v);
         g_scr_ok = 1;
@@ -499,7 +517,7 @@ fn g_store_res(o: u64) -> u64 {
         } else if kind == G_CELL {
             asm_store(p, 8 * i, g_res(i));
         } else {
-            exit(32);
+            rt_fatal(32);
         }
         i = i + 1;
     }
@@ -588,7 +606,10 @@ fn g_eq_chain(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn g_compound(id: u64) -> u64 {
+@total fn g_compound(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     return k == 5 || k == 6 || k == 9 || k == 10 || k == 11 || k == 12;
 }
@@ -852,6 +873,9 @@ fn g_divv(l0: u64, r0: u64) -> u64 {
 }
 
 fn g_eval(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     if k == 0 {
         return g_opnd(G_IMM, id);
@@ -983,7 +1007,7 @@ fn g_stmts(st: u64) -> u64 {
     return 0;
 }
 
-fn g_ret() -> u64 {
+@total fn g_ret() -> u64 {
     if g_frameless == 0 {
         asm_byte(0xc9);
     }

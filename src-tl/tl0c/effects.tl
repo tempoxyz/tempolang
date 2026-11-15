@@ -46,6 +46,9 @@ fn ef_attr(g: u64) -> u64 {
 
 // decl_fn: function name's @effect and @grant.
 fn ef_attr_fn(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
     ef_cap[name] = ef_pc;
     ef_grant[name] = ef_pg;
     if ef_pc != 0 {
@@ -75,6 +78,9 @@ fn ef_check() -> u64 {
                 let s = tok_val[t];
                 if sf_user(s) && ef_cap[s] != 0 {
                     ef_nsite = ef_nsite + 1;
+                    if me >= SYM_CAP || s >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
                     if ef_cap[me] != ef_cap[s] && ef_grant[me] != ef_cap[s] {
                         sf_viol(90, tok_line[t]);
                     }
@@ -89,7 +95,7 @@ fn ef_check() -> u64 {
 
 var ef_txt: [u8; 40] = "effects caps \0 grants \0 sites \0";
 
-fn ef_putw(w: u64) -> u64 {
+@total fn ef_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < w && i < 40 fuel 40 {
@@ -106,7 +112,7 @@ fn ef_putw(w: u64) -> u64 {
 }
 
 // tlc check0's line for programs that use @effect or @grant.
-fn ef_report() -> u64 {
+@total fn ef_report() -> u64 {
     if ef_ncap == 0 && ef_ngrant == 0 {
         return 0;
     }

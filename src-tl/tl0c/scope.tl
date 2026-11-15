@@ -37,7 +37,7 @@ var sc_new: [u64; SYM_CAP];
 var priv_text: [u8; 8] = "priv";
 
 // The lexer saw a file separator: the next token starts a file.
-fn scope_file_break() -> u64 {
+@total fn scope_file_break() -> u64 {
     if n_fs == MAX_FILES {
         fail_lim(3, 0);
     }
@@ -47,7 +47,10 @@ fn scope_file_break() -> u64 {
 }
 
 // Whether token t is the item word const, struct, var or fn.
-fn scope_item_kw(t: u64) -> u64 {
+@total fn scope_item_kw(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[t] == TK_IDENT && tok_val[t] <= S_FN;
 }
 
@@ -75,7 +78,7 @@ fn scope_find_priv() -> u64 {
 }
 
 // A fresh symbol with no spelling (names are only reported by line).
-fn scope_new_sym() -> u64 {
+@total fn scope_new_sym() -> u64 {
     if n_sym == SYM_CAP {
         fail_lim(1, 0);
     }
@@ -108,6 +111,9 @@ fn scope_file(f: u64, s: u64, e: u64) -> u64 {
                 fail_at(19, tok_line[t]);
             }
             if y > S_CONTINUE && sc_file[y] != f + 1 {
+                if y >= SYM_CAP {
+                    fail_at(1, 0);
+                }
                 sc_file[y] = f + 1;
                 sc_new[y] = scope_new_sym();
                 sf_orig[sc_new[y]] = y + 1;

@@ -48,17 +48,20 @@ fn get_num() -> u64 {
     return v;
 }
 
-fn put_str4(a: u64, b: u64, c: u64, d: u64) -> u64 {
+@total fn put_str4(a: u64, b: u64, c: u64, d: u64) -> u64 {
     put(a);
     put(b);
     put(c);
     return put(d);
 }
 
-fn put_limbs(a: u64) -> u64 {
+@total fn put_limbs(a: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
         sp();
+        if a >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         put_num(limb[a * 4 + j]);
         j = j + 1;
     }
@@ -79,7 +82,7 @@ fn cmd_op() -> u64 {
     let op = get_num();
     if op >= n_ops {
         flush();
-        exit(5);
+        rt_fatal(5);
     }
     let p = 0;
     while p < op_np[op] fuel MAX_PARAMS {
@@ -93,7 +96,7 @@ fn cmd_op() -> u64 {
     // Address arguments must fit in 160 bits, u64 ones in 64.
     if !it_args_ok(op) {
         flush();
-        exit(6);
+        rt_fatal(6);
     }
     return run_op(op);
 }
@@ -112,7 +115,7 @@ fn cmd_put() -> u64 {
     let s = get_num();
     if s >= n_states {
         flush();
-        exit(5);
+        rt_fatal(5);
     }
     get_slot(G_K0);
     get_slot(G_K1);
@@ -161,6 +164,9 @@ fn run_op(op: u64) -> u64 {
     if inv == NIL {
         put('-');
     } else {
+        if inv >= MAX_INVS {
+            fail(K_LIMIT, 0);
+        }
         put_src(inv_s[inv], inv_e[inv]);
     }
     return put('\n');
@@ -253,6 +259,9 @@ fn gen_init() -> u64 {
 
 fn dom_at(t: u64, i: u64) -> u64 {
     if t == 3 {
+        if i >= 24 {
+            fail(K_LIMIT, 0);
+        }
         return g_b32[i];
     }
     return G_POOL + i;
@@ -377,6 +386,9 @@ fn cmd_gen() -> u64 {
     gen_init();
     gen_env();
     let i = 0;
+    if n > 1000000000 {
+        fail(K_LIMIT, 0);
+    }
     while i < n fuel 1000000000 {
         if below(64) == 0 {
             gen_env();
@@ -386,6 +398,9 @@ fn cmd_gen() -> u64 {
         sp();
         put_num(op);
         let p = 0;
+        if op >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         while p < op_np[op] fuel MAX_PARAMS {
             let t = pa_ty[op_p0[op] + p];
             if t == 0 {
@@ -451,7 +466,7 @@ fn ir_go() -> u64 {
             cmd_put();
         } else {
             flush();
-            exit(4);
+            rt_fatal(4);
         }
     }
     flush();

@@ -656,6 +656,20 @@ every listed build checks clean. It is the one marker for inferred
 functions too. Applied to the compiler it marked 65 functions (checked 5,278 to
 5,894 lines on main with the latest passes).
 
+The compiler's own trap sites then went further, by edits a checker can read
+rather than new rules: a capacity guard (`if v >= LEN { fail }`) before each
+index by a parameter or a local that is never reassigned, bounded by the
+array's length (an id by its table's capacity); `if n > F { fail }` before a
+`while i < n fuel F` loop that starts at 0; `exit(N)` in compiler files through
+rt.tl's `rt_fatal`, so a raw syscall no longer blocks `@total`; tl0c's error
+writer and x86.tl's table-full message as two small `@trusted` functions; and
+tl0c's `err_num` iterative instead of recursive, which bounds `fail_at` and
+every function that calls it. The proven trap sites of src-tl/tlc.files went
+from 44.1% to 66.1% (unproven 6,837 of 12,225 to 4,329 of 12,755; the guards
+add 530 proven sites of their own, 64.6% on the old count), compiler
+`@total` functions from 75 to 288 (x86.tl 90 of 101), bounded functions from
+751 to 821, and src-tl from 5,894 to 7,829 checked lines (3.2%).
+
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
 names and types at compile time and trap at run time. In src-tl/node/,
@@ -936,6 +950,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_close` | syscall: close(2) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
+| `src-tl/tl0c/lex.tl` | `err_flush` | raw write(2) of err_buf[0..n_err], n_err <= 128 |
+| `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

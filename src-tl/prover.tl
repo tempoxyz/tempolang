@@ -184,6 +184,9 @@ fn p_tighten(b: u64) -> u64 {
         if !i_fits128(s) {
             return 0;
         }
+        if s >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         let lo = w[s * 8];
         let hi = w[s * 8 + 1];
         if hi >> 63 {
@@ -259,6 +262,9 @@ fn p_hash(b: u64) -> u64 {
     let j = 0;
     let n = p_lw * 8;
     while j < n fuel LW8 {
+        if b >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         h = ((h << 5) | (h >> 59)) ^ w[b * 8 + j];
         j = j + 1;
     }
@@ -269,6 +275,9 @@ fn p_row_eq(a: u64, b: u64) -> u64 {
     let j = 0;
     let n = p_lw * 8;
     while j < n fuel LW8 {
+        if a >= W_LIMBS / 8 || b >= W_LIMBS / 8 {
+            rt_fatal(1);
+        }
         if w[a * 8 + j] != w[b * 8 + j] {
             return 0;
         }
@@ -289,14 +298,14 @@ fn p_insert(b: u64, n: u64) -> u64 {
     }
     p_hs[h] = n + 1;
     if p_nh >= MAX_ROWS {
-        exit(1);
+        rt_fatal(1);
     }
     p_hu[p_nh] = h;
     p_nh = p_nh + 1;
     return 1;
 }
 
-fn p_clear_hs() -> u64 {
+@total fn p_clear_hs() -> u64 {
     let i = 0;
     while i < p_nh fuel MAX_ROWS {
         p_hs[p_hu[i]] = 0;
@@ -313,6 +322,9 @@ fn p_clear_hs() -> u64 {
 fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
     let nw = 1;
     let k = 0;
+    if onv > MAX_VARS {
+        rt_fatal(1);
+    }
     while k < onv fuel MAX_VARS {
         if p_keep[k] == 1 {
             nw = nw + 1;
@@ -321,10 +333,16 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
     }
     let m = 0;
     let r = 0;
+    if n > MAX_ROWS {
+        rt_fatal(1);
+    }
     while r < n fuel MAX_ROWS {
         let a = r * ow;
         let drop = 0;
         k = 0;
+        if onv > MAX_VARS {
+            rt_fatal(1);
+        }
         while k < onv fuel MAX_VARS {
             if p_keep[k] == 2 && !i_is_zero(a + 1 + k) {
                 drop = 1;
@@ -337,6 +355,9 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
             i_copy(d, a);
             let j = 1;
             k = 0;
+            if onv > MAX_VARS {
+                rt_fatal(1);
+            }
             while k < onv fuel MAX_VARS {
                 if p_keep[k] == 1 {
                     i_copy(d + j, a + 1 + k);
@@ -399,6 +420,9 @@ fn p_set_aside(n: u64) -> u64 {
         let neg = 0;
         let ok = 1;
         let r = 0;
+        if n > MAX_ROWS {
+            rt_fatal(1);
+        }
         while r < n && ok fuel MAX_ROWS {
             let b = p_row(0, r);
             if !i_is_zero(b + 1 + u) {
@@ -420,10 +444,16 @@ fn p_set_aside(n: u64) -> u64 {
         }
         if ok && pos + neg != 0 {
             let p = 0;
+            if n > MAX_ROWS {
+                rt_fatal(1);
+            }
             while p < n && ok fuel MAX_ROWS {
                 let pb = p_row(0, p);
                 if i_is_pos(pb + 1 + u) {
                     let q = 0;
+                    if n > MAX_ROWS {
+                        rt_fatal(1);
+                    }
                     while q < n && ok fuel MAX_ROWS {
                         let nb = p_row(0, q);
                         if i_is_neg(nb + 1 + u) {
@@ -444,7 +474,7 @@ fn p_set_aside(n: u64) -> u64 {
             if ok {
                 p_keep[u] = 2;
                 if n_ph >= MAX_VARS {
-                    exit(1);
+                    rt_fatal(1);
                 }
                 ph_cost[n_ph] = pos * neg;
                 ph_col[n_ph] = p_col[u];
