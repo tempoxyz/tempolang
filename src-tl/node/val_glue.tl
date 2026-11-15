@@ -728,7 +728,7 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 // our block is then verified as usual. Tempo validators register no
 // channel 6 and are never sent one.
 const VG_ST_TAG = 0xf5;
-const VG_ST_CAP = 1048576;
+const VG_ST_CAP = 4194304;      // a PR_MAXTX selection's hashes and header
 const VG_ST_HDR = 134;          // 2 + 4 * 8 + 32 + 32 + 20 + 8 + 8 (+ extra, hashes)
 const VG_ST_RING = 8;
 const VG_ST_WAIT_MS = 2000;     // a selection whose parent we lack waits this long
