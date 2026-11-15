@@ -29,12 +29,12 @@
 //                             (extra data)
 //   ep_of(h), ep_first(e), ep_last(e), ep_phase(h) (0 early, 1 midpoint,
 //                             2 late: commonware EpochPhase)
-//   ep_save(path, epoch, boundary, hs, share, outcome, n) / ep_load(path)
+//   ep_save(path, pn, epoch, boundary, hs, share, outcome, n) / ep_load(path)
 //                             the state file: epoch, the boundary digest,
 //                             the share for the epoch (or none) and the
 //                             outcome bytes, written to path.tmp and
 //                             renamed; ep_load fills ep_s_*
-//   ep_path(base, tag, e)     "base.<tag><e>" in the arena
+//   ep_path(b, bn, t, tn, e) "base.<tag><e>" in the arena
 
 const EP_MAXSET = 64;
 const EP_SCAP = 32768;
@@ -76,6 +76,7 @@ var ep_s_outn: u64;
 var ep_sbuf: u64;
 var ep_magic: [u8; 8] = "TLEPOCH";
 @range(9) var ep_dig: [u64; 24];
+var ep_pathn: u64;          // the byte length of the last ep_path string
 
 @total fn ep_of(h: u64) -> u64 {
     let l = ep_len;
@@ -225,29 +226,25 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 
 // Address of key i of the set encoding at s (count n < 128: one length byte).
 @span(s, sn, return, 32) fn ep_set_key(s: u64, sn: u64, i: u64) -> u64 {
-    // the set encoding: one count byte (EP_MAXSET < 128), then the keys
-    if sn == 0 {
-        rt_fatal(70);
-        return 0;
+    // the set encoding: one count byte (EP_MAXSET < 128), then the keys;
+    // off stays U64_ALL (ep_win halts) unless key i is in the set
+    let off = U64_ALL;
+    if i < 256 && ep_get8(s, sn, 0) > i {
+        off = 1 + 32 * i;
     }
-    if i >= mem_ld8(s, sn, 0) {
-        rt_fatal(70);
-        return 0;
-    }
-    return ep_win(s, sn, 1 + 32 * i, 32);
+    return ep_win(s, sn, off, 32);
 }
 
 // Address of keys k .. k + len / 32 of the set encoding at s.
 @span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: u64) -> u64 {
-    if sn == 0 || k > EP_MAXSET || len > 32 * EP_MAXSET {
-        rt_fatal(70);
-        return 0;
+    // off stays U64_ALL (ep_win halts) unless keys k .. k + len / 32 are in the set
+    let off = U64_ALL;
+    if k <= EP_MAXSET && len <= 32 * EP_MAXSET {
+        if 32 * k + len <= 32 * ep_get8(s, sn, 0) {
+            off = 1 + 32 * k;
+        }
     }
-    if 32 * k + len > 32 * mem_ld8(s, sn, 0) {
-        rt_fatal(70);
-        return 0;
-    }
-    return ep_win(s, sn, 1 + 32 * k, len);
+    return ep_win(s, sn, off, len);
 }
 
 // Index of the 32-byte key k in the set encoding at s (count n), or U64_ALL.
@@ -499,16 +496,6 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return mem_ld8(s, n, i);
 }
 
-// s as the n-byte span of a 0-terminated string whose first 0 is at index n
-// or later; halts otherwise.
-@trusted("s is a 0-terminated string (callers pass path and tag strings); ep_strlen read every byte before its first 0, so when n <= ep_strlen(s) + 1 the n bytes at s are mapped") @span(return, n) fn ep_strw(s: u64, n: u64) -> u64 {
-    if n > ep_strlen(s) + 1 {
-        rt_fatal(70);
-        return 0;
-    }
-    return s;
-}
-
 // Byte i of the dn bytes at d; halts when i is out of range.
 @total @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
     if i >= dn {
@@ -528,10 +515,12 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return 0;
 }
 
-@trusted("s is a 0-terminated string (callers pass path and tag strings), so each byte up to its first 0 is mapped and the loop stops there or halts at 4096") @total fn ep_strlen(s: u64) -> u64 {
+// Index of the first 0 in the sn bytes at s; halts when none is within
+// min(sn, 4096) bytes.
+@total @span(s, sn) fn ep_strlen(s: u64, sn: u64) -> u64 {
     let n = 0;
-    while n < 4096 fuel 4096 {
-        if load8(s + n) == 0 {
+    while n < 4096 && n < sn fuel 4096 {
+        if mem_ld8(s, sn, n) == 0 {
             return n;
         }
         n = n + 1;
@@ -541,16 +530,16 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return n;
 }
 
-// "base.<tag><e>" (tag a 0-terminated string) as a new arena string.
-@total fn ep_path(base: u64, tag: u64, e: u64) -> u64 {
-    let bn = ep_strlen(base);
-    let tn = ep_strlen(tag);
+// "base.<tag><e>" (base and tag 0-terminated strings in their bsn and tsn
+// bytes; no <e> when e is U64_ALL) as a new arena string of ep_pathn bytes.
+@total @span(base, bsn, tag, tsn) fn ep_path(base: u64, bsn: u64, tag: u64, tsn: u64, e: u64) -> u64 {
+    let bn = ep_strlen(base, bsn);
+    let tn = ep_strlen(tag, tsn);
     if bn > 4096 || tn > 4096 {
         return 0;
     }
-    let bs = ep_strw(base, bn);
-    let ts = ep_strw(tag, tn);
     let pn = bn + tn + 32;
+    ep_pathn = pn;
     let p = mem_alloc8(pn);
     if p >= EP_AMAX {
         rt_fatal(70);
@@ -558,19 +547,19 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     }
     let i = 0;
     while i < bn fuel 4096 {
-        ep_put8(p, pn, i, ep_sbyte(bs, bn, i));
+        ep_put8(p, pn, i, ep_get8(base, bsn, i));
         i = i + 1;
     }
     ep_put8(p, pn, bn, 46);
     i = 0;
     while i < tn fuel 4096 {
-        ep_put8(p, pn, bn + 1 + i, ep_sbyte(ts, tn, i));
+        ep_put8(p, pn, bn + 1 + i, ep_get8(tag, tsn, i));
         i = i + 1;
     }
     let k = bn + 1 + tn;
     let m = 0;
     let v = e;
-    while m < 24 && (m == 0 || v > 0) fuel 24 {
+    while e != U64_ALL && m < 24 && (m == 0 || v > 0) fuel 24 {
         ep_dig[m] = v % 10;
         v = v / 10;
         m = m + 1;
@@ -616,7 +605,7 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
 
 // The file at path read into s (up to cap bytes): its length, or U64_ALL
 // when it does not open.
-@trusted("open(2)/read(2) syscalls into the caller's buffer s..s+cap") fn ep_readall(path: u64, s: u64, cap: u64) -> u64 {
+@trusted("open(2)/read(2) syscalls into the caller's buffer s..s+cap") @span(s, cap) fn ep_readall(path: u64, s: u64, cap: u64) -> u64 {
     let fd = syscall6(SYS_OPEN, path, 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
         return U64_ALL;
@@ -649,7 +638,7 @@ fn ep_sinit() -> u64 {
 
 // State file: "TLEPOCH" 0, epoch, boundary 32, has share, share 32,
 // outcome length, outcome, sha256 of everything before it (32).
-@span(bound, 32, share, 32, out, n) fn ep_save(path: u64, epoch: u64, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
+@span(path, pn, bound, 32, share, 32, out, n) fn ep_save(path: u64, pn: u64, epoch: u64, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
     ep_sinit();
     if n > EP_SCAP {
         return 0;
@@ -678,11 +667,10 @@ fn ep_sinit() -> u64 {
     k = k + 8 + n;
     ep_sha256(s, k, s + k);
     k = k + 32;
-    let tl = ep_strlen(path);
+    let tl = ep_strlen(path, pn);
     if tl > 4096 {
         return 0;
     }
-    let ps = ep_strw(path, tl);
     let tn = tl + 8;
     let tmp = mem_alloc8(tn);
     if tmp >= EP_AMAX {
@@ -691,7 +679,7 @@ fn ep_sinit() -> u64 {
     }
     let j = 0;
     while j < tl fuel 4096 {
-        ep_put8(tmp, tn, j, ep_sbyte(ps, tl, j));
+        ep_put8(tmp, tn, j, ep_get8(path, pn, j));
         j = j + 1;
     }
     ep_put8(tmp, tn, tl, 46);
@@ -744,6 +732,6 @@ fn ep_load(path: u64) -> u64 {
 }
 
 // crypto/sha256.tl (legacy) over n bytes at src into dst.
-@trusted("call into crypto (sha256)") fn ep_sha256(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("call into crypto (sha256)") @span(src, n, dst, 32) fn ep_sha256(src: u64, n: u64, dst: u64) -> u64 {
     return sha256_to(src, n, dst);
 }

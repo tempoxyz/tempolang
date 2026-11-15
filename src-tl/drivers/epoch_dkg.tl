@@ -109,7 +109,9 @@ var xd_m_acks: [u8; 64] = "every log carries our ack byte for byte";
 fn xd_round(e: u64, quiet: u64) -> u64 {
     ep_outcome(xd_o, xd_on);
     let ocn = ep_o_cn;
-    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
+    let opn112 = ep_o_playersn;
+    let onn112 = ep_o_nextn;
+    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn112), opn112, ep_o_nplayers, ep_onextw(onn112), onn112, ep_o_nnext, 1);
     if quiet == 0 {
         xd_s(bufaddr(xd_l_round));
         put_num(dk_epoch);
@@ -208,7 +210,8 @@ fn xd_round(e: u64, quiet: u64) -> u64 {
     }
     ep_outcome(xd_nb, xd_nbn);
     let ocn = ep_o_cn;
-    return dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
+    let opn211 = ep_o_playersn;
+    return dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(opn211), opn211, ep_o_nplayers);
 }
 
 var xd_l_round: [u8; 8] = "round ";
@@ -303,7 +306,8 @@ fn main() -> u64 {
     ep_cpy(id0, ep_o_coef, 96);
     // the round as it happened
     let ok = xd_round(e0, 0);
-    let me = ep_set_find(ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers, xd_pk);
+    let opn306 = ep_o_playersn;
+    let me = ep_set_find(ep_oplayersw(opn306), opn306, ep_o_nplayers, xd_pk);
     xd_expect(ok, bufaddr(xd_m_sh));
     xd_expect(ep_eq(ep_o_coef, id0, 96), bufaddr(xd_m_id));
     let all = 1;
@@ -351,7 +355,9 @@ fn main() -> u64 {
     // another round: the same logs under epoch e0 + 1's summary
     ep_outcome(xd_o, xd_on);
     let ocn = ep_o_cn;
-    dk_round(e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
+    let opn354 = ep_o_playersn;
+    let onn354 = ep_o_nextn;
+    dk_round(e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn354), opn354, ep_o_nplayers, ep_onextw(onn354), onn354, ep_o_nnext, 1);
     xd_expect(1 - dk_on_log(x0, xd_xn[0]), bufaddr(xd_m_c4));
     // a selected dealer's dealing missing (no reveal for us in its log)
     xd_round(e0, 1);
@@ -359,7 +365,8 @@ fn main() -> u64 {
     let s0 = dk_dfind(ep_set_key(ep_odealersw(ep_o_dealersn), ep_o_dealersn, 0));
     dk_got[s0] = 0;
     let ocn = ep_o_cn;
-    xd_expect(1 - dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers), bufaddr(xd_m_c5));
+    let opn362 = ep_o_playersn;
+    xd_expect(1 - dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(opn362), opn362, ep_o_nplayers), bufaddr(xd_m_c5));
     let why5 = dk_why;
     // a wrong scalar kept for it (as if storage were corrupted)
     dk_got[s0] = 1;
@@ -367,7 +374,8 @@ fn main() -> u64 {
     store8(dk_priv + 32 * s0 + 31, pb ^ 1);
     dk_logseen[s0] = 0;
     let ocn = ep_o_cn;
-    xd_expect(1 - dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers), bufaddr(xd_m_c6));
+    let opn370 = ep_o_playersn;
+    xd_expect(1 - dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(opn370), opn370, ep_o_nplayers), bufaddr(xd_m_c6));
     put_num(why5);
     put(' ');
     put_num(dk_why);
@@ -389,7 +397,9 @@ var xd_m_d5: [u8; 64] = "dealer: the same polynomial after a restart";
 fn xd_dealer(e: u64, share: u64) -> u64 {
     ep_outcome(xd_nb, xd_nbn);
     let ocn = ep_o_cn;
-    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
+    let opn392 = ep_o_playersn;
+    let onn392 = ep_o_nextn;
+    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn392), opn392, ep_o_nplayers, ep_onextw(onn392), onn392, ep_o_nnext, 1);
     let ok = dk_deal_start(1, share);
     let d = dk_d_me;
     let c1 = 0;
@@ -401,7 +411,7 @@ fn xd_dealer(e: u64, share: u64) -> u64 {
     let j = 0;
     while j < dk_np fuel 64 {
         let n = dk_deal_msg(j);
-        if n == 0 || dk_g2_eval(dk_dmsg + 2, dk_q, j + 1, xd_tmp) == 0 {
+        if n == 0 || dk_g2_eval(dk_dmsg + 2, 96 * dk_q, dk_q, j + 1, xd_tmp) == 0 {
             all = 0;
         } else {
             dk_g2_base(dk_dmsg + 1 + dk_dcomn, xd_tmp + 96);

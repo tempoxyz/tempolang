@@ -409,7 +409,7 @@ fn bs_prune() -> u64 {
     return 1;
 }
 
-@trusted("pwrite(2) loop from the caller's buffer src..src+n") fn bs_pwrite(src: u64, n: u64, off: u64) -> u64 {
+@trusted("pwrite(2) loop from the caller's buffer src..src+n") @span(src, n) fn bs_pwrite(src: u64, n: u64, off: u64) -> u64 {
     let k = 0;
     while k < n fuel 1048576 {
         let r = syscall6(18, bs_fd, src + k, n - k, off + k, 0, 0);

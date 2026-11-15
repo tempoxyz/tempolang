@@ -259,6 +259,9 @@ var vd_tmo: u64;
 var vd_jpath: u64;
 var vd_dpath: u64;
 var vd_epath: u64;
+var vd_epathn: u64;          // vd_epath's byte length (ep_pathn)
+const VD_JCAP = 4096;       // vd_jbuf's bytes
+var vd_jbuf: [u8; 4096];    // the journal path (argv 6), 0-terminated
 var vd_chase_on: u64;
 var vd_sy_later: u64;        // a later epoch the node catches up to over the window
 var vd_bdd: u64;             // 32: a boundary the node committed
@@ -447,6 +450,22 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
 }
 
 // --- node hooks: consensus/hooks_stub.tl (or node/val_glue.tl) ---------------
+
+// The 0-terminated string src (an argv string) copied into the dn bytes at
+// dst with its 0; halts when it does not fit.
+@trusted("src is an argv string, 0-terminated by execve: each byte up to its first 0 is mapped and the copy stops there or at dn - 1") @span(dst, dn) fn vd_argcpy(src: u64, dst: u64, dn: u64) -> u64 {
+    let i = 0;
+    while i < dn fuel 1048576 {
+        let c = load8(src + i);
+        store8(dst + i, c);
+        if c == 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    rt_fatal(70);
+    return 0;
+}
 
 // The file at path into dst (at most cap bytes), or U64_ALL when absent.
 fn vd_read_opt(path: u64, dst: u64, cap: u64) -> u64 {
@@ -1834,8 +1853,10 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     // a reshare that adds validators: its players and the next round's
     // join the peer set (commonware tracks both), so they are accepted
     // and dealt to
-    vd_track(ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
-    vd_track(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext);
+    let opn1850 = ep_o_playersn;
+    vd_track(ep_oplayersw(opn1850), opn1850, ep_o_nplayers);
+    let onn1851 = ep_o_nextn;
+    vd_track(ep_onextw(onn1851), onn1851, ep_o_nnext);
     // the peers track this epoch's players and next players now: dial at
     // once whatever backoff an earlier refused or failed dial left, so a
     // next player a reshare adds reaches every dealer in the round's
@@ -1886,7 +1907,8 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     }
     // the DKG round of this epoch (dealers = its players)
     let vcn = vd_pcn;
-    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, pn, n, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
+    let onn1902 = ep_o_nextn;
+    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, pn, n, ep_onextw(onn1902), onn1902, ep_o_nnext, 1);
     vd_rescan_logs(epoch);
     if ep_outcome(vd_cur, vd_curn) != 1 {
         vd_die(30);
@@ -1973,7 +1995,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
         }
         let jp = vd_jpath;
         if epoch > 0 {
-            jp = ep_path(vd_jpath, bufaddr(vd_t_e), epoch);
+            jp = ep_path(bufaddr(vd_jbuf), VD_JCAP, bufaddr(vd_t_e), 4, epoch);
         }
         vd_jcur = jp;
         let jn = vd_read_opt(jp, sx_jbuf, SX_JCAP);
@@ -2072,7 +2094,8 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         dk_why = DK_W_ROUND;
     } else {
         let ocn = ep_o_cn;
-        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
+        let opn2088 = ep_o_playersn;
+        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(opn2088), opn2088, ep_o_nplayers);
     }
     vd_put_epoch_end();
     let hs = 0;
@@ -2086,7 +2109,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         na_eflush();
     }
     if vd_epath != 0 {
-        if ep_save(vd_epath, vd_epoch + 1, vd_nxt_dig, hs, vd_sharep(), vd_nxt, vd_nxtn) == 0 {
+        if ep_save(vd_epath, vd_epathn, vd_epoch + 1, vd_nxt_dig, hs, vd_sharep(), vd_nxt, vd_nxtn) == 0 {
             vd_die(32);
         }
     }
@@ -2525,7 +2548,9 @@ fn main() -> u64 {
     }
     let jpath = 0;
     if argc() > 6 {
-        jpath = sys_argv(6);
+        // the journal path, copied into vd_jbuf so it has a known span
+        vd_argcpy(sys_argv(6), bufaddr(vd_jbuf), VD_JCAP);
+        jpath = bufaddr(vd_jbuf);
     }
     let tmo = 2000;
     if argc() > 7 {
@@ -2702,20 +2727,18 @@ fn main() -> u64 {
     sq_init();
     rv_trace = vd_verbose;
     if jpath != 0 {
-        rv_open(jpath, ep_strlen(jpath));
+        rv_open(jpath, ep_strlen(jpath, VD_JCAP));
     }
     dk_init(sk, vd_mypk);
     // the epoch to start in: the state file's, else epoch 0 from genesis
     let gen = arena_alloc(32);
     if jpath != 0 {
         vd_jpath = jpath;
-        vd_epath = ep_path(jpath, bufaddr(vd_t_ep), 0);
-        // "JOURNAL.epoch0" -> "JOURNAL.epoch", "JOURNAL.dkg"
-        store8(vd_epath + ep_strlen(vd_epath) - 1, 0);
-        vd_dpath = ep_path(jpath, bufaddr(vd_t_dkg), 0);
-        store8(vd_dpath + ep_strlen(vd_dpath) - 1, 0);
-        vd_spath = ep_path(jpath, bufaddr(vd_t_snap), 0);
-        store8(vd_spath + ep_strlen(vd_spath) - 1, 0);
+        // "JOURNAL.epoch", "JOURNAL.dkg", "JOURNAL.snap"
+        vd_epath = ep_path(jpath, VD_JCAP, bufaddr(vd_t_ep), 8, U64_ALL);
+        vd_epathn = ep_pathn;
+        vd_dpath = ep_path(jpath, VD_JCAP, bufaddr(vd_t_dkg), 4, U64_ALL);
+        vd_spath = ep_path(jpath, VD_JCAP, bufaddr(vd_t_snap), 8, U64_ALL);
         vd_dbuf = arena_alloc(VD_DCAP);
         // the node keeps the dealer logs from the epoch we resume in
         if ep_load(vd_epath) == 1 {
