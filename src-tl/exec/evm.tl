@@ -86,7 +86,7 @@ fn ev_io(lo: u64, hi: u64, i: u64, o: u64) -> u64 {
     return 0;
 }
 
-fn ev_init() -> u64 {
+@once fn ev_init() -> u64 {
     if ev_inited == 1 {
         return 0;
     }

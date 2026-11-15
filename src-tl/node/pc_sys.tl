@@ -821,6 +821,15 @@ fn np_403_valid_simple(pid: u64) -> u64 {
 
 var np_t_ccp: u64;     // CompoundPolicyCreated(uint64,address,uint64,uint64,uint64)
 
+// np_t_ccp and the constants made with it, on first use.
+@once fn np_t_ccp_once() -> u64 {
+    if np_t_ccp == 0 {
+        np_t_ccp = np_c32(0x6e054cdd4e9405e9, 0x7868ec27e55ca41e, 0xe66a481d8cbab2f0, 0x283a87a6727a9ab6);
+        
+    }
+    return 0;
+}
+
 // createCompoundPolicy(sender, recipient, mintRecipient) -> uint64 (T2+):
 // each a built-in or existing simple policy; counter++; policy_records[id]
 // = { base { COMPOUND, 0 }, compound { ids } } (both slots, each group
@@ -882,9 +891,7 @@ fn np_403_create_compound(caller20: u64, inp: u64, n: u64) -> u64 {
     if r2 != NP_OK {
         return r2;
     }
-    if np_t_ccp == 0 {
-        np_t_ccp = np_c32(0x6e054cdd4e9405e9, 0x7868ec27e55ca41e, 0xe66a481d8cbab2f0, 0x283a87a6727a9ab6);
-    }
+    np_t_ccp_once();
     let tp = np_ev;
     hd_copy(tp, np_t_ccp, 32);
     hd_zero(tp + 32, 64);
@@ -1486,7 +1493,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
 
 var np_zf_addr: u64;
 
-fn np_zf_a() -> u64 {
+@once fn np_zf_a() -> u64 {
     if np_zf_addr == 0 {
         np_zf_addr = np_c20(0x5af20000);
     }
@@ -1500,7 +1507,7 @@ var np_t_bl: u64;
 var np_t_pcreated: u64;
 var np_t_padmin: u64;
 
-fn np_403_init() -> u64 {
+@once fn np_403_init() -> u64 {
     if np_t_wl != 0 {
         return 0;
     }

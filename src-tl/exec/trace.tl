@@ -478,7 +478,7 @@ var tr_st_rd: u64;
 var tr_st_vm: u64;           // record vmTrace effects (pushes, memory written, gas after)
 var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 
-fn tr_steps_init() -> u64 {
+@once fn tr_steps_init() -> u64 {
     if tr_st == 0 {
         tr_st = rt_mmap(TR_STS * TR_MAXST);
         tr_st2 = rt_mmap(TR_STS2 * TR_MAXST);

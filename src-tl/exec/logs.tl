@@ -44,7 +44,7 @@ var lg_heap: u64;
 var lg_hp: u64;     // bytes used
 var lg_out: u64;    // RLP output buffer (mmap'd)
 
-fn lg_init() -> u64 {
+@once fn lg_init() -> u64 {
     if lg_ready == 0 {
         lg_tab = rt_mmap(8 * (LG_MAX + 1));
         lg_heap = rt_mmap(LG_HEAP);
