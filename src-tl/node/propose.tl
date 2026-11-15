@@ -1731,7 +1731,6 @@ var vt_n_sel_wait: u64;           // selections that left recent arrivals to the
 // in order.
 var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 recovered at once
 fn rcw_worker(w: u64) -> u64 {
-    syscall6(157, 1, 9, 0, 0, 0, 0);          // PR_SET_PDEATHSIG, SIGKILL
     if imp_p_hash == 0 {
         imp_p_hash = arena_alloc(32);         // forked before imp_init
     }
@@ -1750,7 +1749,7 @@ fn rcw_worker(w: u64) -> u64 {
         if load64(j) != p + 1 {
             cur = 1;
             idle = idle + 1;
-            if idle % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) == 1 {
+            if idle % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != pr_ppid {
                 syscall6(60, 0, 0, 0, 0, 0, 0);
             }
             store64(rcw_ts, 0);
@@ -1935,9 +1934,11 @@ fn rcw_start(n: u64) -> u64 {
     rcw_ts = arena_alloc(16);
     rcw_n = n;
     let i = 0;
+    pr_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     while i < n fuel RCW_MAXW {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
+            imp_pdeath(pr_ppid);
             rcw_worker(i);
         }
         if pid > 18446744073709547520 {
@@ -3026,6 +3027,7 @@ const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words) 
 const PR_FX_WS = 272;              // header: 1 when the child sealed its parent from a write set (pr_fork_ws)
 const PR_FX_WSU = 280;             // header: and the us that took
 var pr_fx: u64;                    // the shared mapping, 0 none
+var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
 var pr_fx_pid: u64;                // the building (or exited) child, 0 none
 var pr_fx_gen: u64;
 var pr_fx_t0: u64;
@@ -3084,7 +3086,6 @@ fn pr_fx_reap() -> u64 {
 
 // The child: builds and reports, then exits.
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
-    syscall6(157, 1, 9, 0, 0, 0, 0);               // PR_SET_PDEATHSIG, SIGKILL
     imp_px_own();                                  // TL_PAR: its own workers' mapping
     ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
     rcw_ro = 1;                                    // the recovery ring's posts are the validator's
@@ -3232,8 +3233,10 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     }
     pr_fx_t0 = imp_now_ms();
     pr_fx_t0u = imp_now_us();
+    pr_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
+        imp_pdeath(pr_ppid);
         pr_fx_child(parent, view, ts_ms);
     }
     if pid > 18446744073709547520 {

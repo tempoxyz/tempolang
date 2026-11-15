@@ -57,6 +57,11 @@
 #     1200), the workers forked once and handed every block with
 #     transactions; TL_VPX_CANARY=1 (the workers skip the overlay mirror)
 #     must break the chain.
+#  8. the workers die with the validator: started with TL_PAR=2 (persistent
+#     workers) and TL_PAR=3 TL_VPX=0 (worker trees forked per block, in a
+#     process group of their own, caught or not), each killed with SIGKILL
+#     once its workers run must leave no process of its binary within 2 s
+#     (PR_SET_PDEATHSIG in every forked child, node/import.tl imp_pdeath).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -169,6 +174,23 @@ for c in 2:0 3:0 2:1; do
   if [ "$cn" = 0 ]; then
     grep -q "^node: caught up to 1200 $H\$" "$OUT/vo" && [ "${vp%%/*}" = 1 ] && [ "$(echo "$vp" | cut -d/ -f2)" -gt 300 ] && [ "$(sum par_rep "$OUT/vo")" -gt 0 ] || { echo "validator par$p: FAIL"; fail=1; }
   elif grep -q "^node: caught up to 1200 " "$OUT/vo"; then echo "validator mirror canary: NOT caught"; fail=1; else echo "validator mirror canary: caught"; fi
+done
+# 8: the workers die with the validator (a killed one's workers kept its
+# ports, so a devnet's next start failed)
+V=$(cd "$OUT" && pwd)/val
+procs() { for q in /proc/[0-9]*; do [ "$(readlink "$q/exe" 2> /dev/null)" = "$V" ] && echo "${q#/proc/}"; done; true; }
+for c in 2:1 3:0; do
+  p=${c%:*}; x=${c#*:}; PORT=$((PORT + 1))
+  TL_PAR=$p TL_PAR_MIN=1 TL_VPX=$x "$V" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 1000000 < "$OUT/vmix.txt" > /dev/null 2>&1 &
+  vp=$!
+  i=0; while [ "$(procs | wc -l)" -le 1 ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
+  nb=$(procs | wc -l)
+  kill -9 $vp; wait $vp 2> /dev/null || true
+  i=0; while [ -n "$(procs)" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  left=$(procs | tr '\n' ' ')
+  echo "pdeath par$p vpx=$x: processes before kill=$nb left=${left:-none}"
+  if [ "$x" = 1 ] && [ "$nb" -le 1 ]; then echo "pdeath par$p: no worker started"; fail=1; fi
+  if [ -n "$left" ]; then echo "pdeath par$p: FAIL, workers outlive the validator"; kill -9 $left 2> /dev/null; fail=1; fi
 done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail
