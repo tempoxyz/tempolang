@@ -431,6 +431,8 @@ fn vg_rpc_anchor() -> u64 {
 
 fn node_start(gen: u64) -> u64 {
     tempo_schemas();
+    // the transport's ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl)
+    cp_use_jit();
     raw = arena_alloc(RAW_CAP);
     bh = arena_alloc(64);
     tmp = arena_alloc(64);
