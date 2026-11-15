@@ -23,9 +23,9 @@ var pc_rng: u64;
 }
 
 fn pc_check(c: u64) -> u64 {
-    pc_n = pc_n + 1;
+    pc_n = wadd(pc_n, 1);
     if c == 0 {
-        pc_bad = pc_bad + 1;
+        pc_bad = wadd(pc_bad, 1);
         put('F');
         put_num(pc_n);
         put('\n');
@@ -40,24 +40,22 @@ fn pc_check(c: u64) -> u64 {
 // value is a JUMPDEST gets it, and never for INVALID or SELFDESTRUCT; 0
 // elsewhere.
 fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
-    let isd = arena_alloc(n + 8);
+    let isd = tz_alloc(wadd(n, 8));
+    // one byte at a time: PUSH data (up to skip) is never a JUMPDEST
     let i = 0;
+    let skip = 0;
     while i < n fuel 1048576 {
-        let op = load8(code + i);
-        store8(isd + i, 0);
-        if op == 0x5b {
-            store8(isd + i, 1);
-        }
-        if op >= 0x60 && op <= 0x7f {
-            let e = i + op - 0x5e;
-            i = i + 1;
-            while i < e && i < n fuel 33 {
-                store8(isd + i, 0);
-                i = i + 1;
+        span_st8(isd, n, i, 0);
+        if i >= skip {
+            let op = span_ld8(code, n, i);
+            if op == 0x5b {
+                span_st8(isd, n, i, 1);
             }
-        } else {
-            i = i + 1;
+            if op >= 0x60 && op <= 0x7f {
+                skip = wadd(i, op - 0x5e);
+            }
         }
+        i = i + 1;
     }
     let ok = 1;
     i = 0;
@@ -65,27 +63,33 @@ fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
     while i < n fuel 1048576 {
         let want = 0;
         if i == next {
-            let op = load8(code + i);
+            let op = span_ld8(code, n, i);
             let len = 1;
             if op >= 0x5f && op <= 0x7f {
                 len = op - 0x5e;
             }
-            next = i + len;
+            next = wadd(i, len);
             if op == 0x5b {
                 want = 1;
-            } else if op >= 0x5f && op <= 0x9f && i + len < n {
-                let o2 = load8(code + i + len);
+            } else if op >= 0x5f && op <= 0x9f && next < n {
+                let o2 = span_ld8(code, n, next);
                 if o2 == 0x56 || o2 == 0x57 {
                     if op >= 0x80 {
                         want = 255 - o2;
                     } else if op <= 0x63 {
                         let d = 0;
-                        let q = 1;
-                        while q < len fuel 4 {
-                            d = d * 256 + load8(code + i + q);
-                            q = q + 1;
+                        let t = 0;
+                        while t < 4 fuel 4 {
+                            let q = t + 1;
+                            if q < len {
+                                let j = wadd(i, q);
+                                if j < n {
+                                    d = wadd(wmul(d, 256), span_ld8(code, n, j));
+                                }
+                            }
+                            t = t + 1;
                         }
-                        if d < n && load8(isd + d) == 1 {
+                        if d < n && span_ld8(isd, n, d) == 1 {
                             want = 255 - o2;
                         }
                     }
@@ -94,7 +98,7 @@ fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
                 }
             }
         }
-        if load8(jd + i) != want {
+        if span_ld8(jd, n, i) != want {
             ok = 0;
         }
         i = i + 1;
@@ -105,7 +109,7 @@ fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
 // The analysis at code copy p (cached) against a fresh build of code (n).
 fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     let sz = ev_an_size(n);
-    let f = arena_alloc(sz + 64);
+    let f = tz_alloc(wadd(sz, 64));
     ev_zero(f, sz);
     ev_an_build(f, code, n);
     let fc = ev_an_code;
@@ -116,20 +120,20 @@ fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     let i = 0;
     let tot = (n + 47) / 8 * 8 + (n + 8) / 8 * 8;
     while i < tot fuel 1048576 {
-        if load8(p + i) != load8(fc + i) {
+        if span_ld8(p, tot, i) != span_ld8(fc, tot, i) {
             ok = 0;
         }
         i = i + 1;
     }
     i = 0;
     while i < n fuel 1048576 {
-        if load8(ev_an_jd + i) != load8(fj + i) {
+        if span_ld8(ev_an_jd, n, i) != span_ld8(fj, n, i) {
             ok = 0;
         }
         i = i + 1;
     }
     pc_check(ok);
-    pc_check(load64(p - 8) == 0);
+    pc_check(span_ld64(wsub(p, 8), 1, 0) == 0);
     pc_check(pc_ref_same(code, n, fj));
     return 0;
 }
@@ -137,8 +141,8 @@ fn pc_same(p: u64, code: u64, n: u64) -> u64 {
 fn main() -> u64 {
     exec_init();
     pc_rng = 7;
-    let code = arena_alloc(4096);
-    let h = arena_alloc(64);
+    let code = tz_alloc(4096);
+    let h = tz_alloc(64);
     let k = 0;
     while k < 300 fuel 300 {
         let n = 1 + pc_next() % 3000;
@@ -161,12 +165,12 @@ fn main() -> u64 {
             } else if r == 1 {
                 b = 0x60 + pc_next() % 32;
             }
-            store8(code + i, b);
+            span_st8(code, 4096, i, b & 255);
             i = i + 1;
         }
         i = 0;
         while i < 32 fuel 32 {
-            store8(h + i, pc_next() & 255);
+            span_st8(h, 64, i, pc_next() & 255);
             i = i + 1;
         }
         let p = ev_pac_get(h, code, n);
@@ -181,7 +185,7 @@ fn main() -> u64 {
             pc_same(q, code, n - 1);
         }
         // another hash: its own entry
-        store8(h + 31, load8(h + 31) ^ 1);
+        span_st8(h, 64, 31, (span_ld8(h, 64, 31) ^ 1) & 255);
         let q2 = ev_pac_get(h, code, n);
         pc_check(q2 != 0 && q2 != p);
         // a cached copy with a wrong length is analysed on the frame heap
@@ -192,13 +196,13 @@ fn main() -> u64 {
         k = k + 1;
     }
     // JUMP through a cached copy: 6005 56 00 00 5b 6009 6000 55 -> slot0 = 9
-    let jc = arena_alloc(64);
-    let bytes = arena_alloc(16);
-    store8(jc, 0x60); store8(jc + 1, 5); store8(jc + 2, 0x56); store8(jc + 3, 0); store8(jc + 4, 0);
-    store8(jc + 5, 0x5b); store8(jc + 6, 0x60); store8(jc + 7, 9); store8(jc + 8, 0x60); store8(jc + 9, 0); store8(jc + 10, 0x55);
-    let jh = arena_alloc(32);
+    let jc = tz_alloc(64);
+    let bytes = tz_alloc(16);
+    span_st8(jc, 64, 0, 0x60); span_st8(jc, 64, 1, 5); span_st8(jc, 64, 2, 0x56); span_st8(jc, 64, 3, 0); span_st8(jc, 64, 4, 0);
+    span_st8(jc, 64, 5, 0x5b); span_st8(jc, 64, 6, 0x60); span_st8(jc, 64, 7, 9); span_st8(jc, 64, 8, 0x60); span_st8(jc, 64, 9, 0); span_st8(jc, 64, 10, 0x55);
+    let jh = tz_alloc(32);
     ev_zero(jh, 32);
-    store8(jh, 0x42);
+    span_st8(jh, 32, 0, 0x42);
     let jp = ev_pac_get(jh, jc, 11);
     sx_reset();
     let w = w_new();
@@ -240,40 +244,40 @@ fn main() -> u64 {
     let gv = gas_ver;
     gas_set_fork(FORK_CANCUN, gas_tempo);
     pc_check(gas_ver == gv);
-    let og = arena_alloc(8 * 256);
+    let og = tz_alloc(8 * 256);
     let q = 0;
     while q < 256 fuel 256 {
-        store64(og + 8 * q, op_gas[q] + 1000000 * op_valid[q] + 100000000 * op_dyn[q]);
+        span_st64(og, 256, q, wadd(wadd(op_gas[q], wmul(1000000, op_valid[q])), wmul(100000000, op_dyn[q])));
         q = q + 1;
     }
-    let stop = arena_alloc(8);
-    store64(stop, 0);
+    let stop = tz_alloc(8);
+    span_st64(stop, 1, 0, 0);
     w_zero(w);
     gas_set_fork(FORK_OSAKA, gas_tempo);
     pc_check(gas_ver != gv);
-    ev_exec_frame(stop, 1, c, s, w, 0, 0, 0, 1000, 0);
+    ev_exec_frame(EV_REC, stop, 1, c, s, w, 0, 0, 0, 1000, 0);
     pc_check(ev_tab[0x1e] != EV_TBAD);
     gas_set_fork(FORK_CANCUN, gas_tempo);
-    ev_exec_frame(stop, 1, c, s, w, 0, 0, 0, 1000, 0);
+    ev_exec_frame(EV_REC, stop, 1, c, s, w, 0, 0, 0, 1000, 0);
     pc_check(ev_tab[0x1e] == EV_TBAD);
     q = 0;
     let same = 1;
     while q < 256 fuel 256 {
-        if load64(og + 8 * q) != op_gas[q] + 1000000 * op_valid[q] + 100000000 * op_dyn[q] {
+        if span_ld64(og, 256, q) != wadd(wadd(op_gas[q], wmul(1000000, op_valid[q])), wmul(100000000, op_dyn[q])) {
             same = 0;
         }
         q = q + 1;
     }
     pc_check(same);
     // keccak256("") is the empty code hash; one byte off is not
-    let eh = arena_alloc(32);
+    let eh = tz_alloc(32);
     keccak256(eh, 0, eh);
     pc_check(tp_empty_hash_at(eh) == 1);
     q = 0;
     while q < 32 fuel 32 {
-        store8(eh + q, load8(eh + q) ^ 0x80);
+        span_st8(eh, 32, q, (span_ld8(eh, 32, q) ^ 0x80) & 255);
         pc_check(tp_empty_hash_at(eh) == 0);
-        store8(eh + q, load8(eh + q) ^ 0x80);
+        span_st8(eh, 32, q, (span_ld8(eh, 32, q) ^ 0x80) & 255);
         q = q + 1;
     }
     if pc_bad != 0 {
@@ -292,4 +296,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

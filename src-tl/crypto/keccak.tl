@@ -193,7 +193,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 
 // keccak256(src, n, dst) on the generated code: the whole blocks straight
 // from src, then the padded last block, built at st + 608.
-fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("hashes n bytes at caller memory src into the 32 bytes at dst through the generated code and its state at k_jit_st/k_jit_ctl, mapped by keccak_jit at setup") fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
     if k_jit_avx != 0 {
         let c = k_jit_ctl;
         store64(c, n);
@@ -243,7 +243,7 @@ fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
 // The sponge (pad 0x01 keccak256, 0x06 sha3-256) on xjk_build()'s code
 // (mode 0), 32 digest bytes to arena dst: the state never leaves registers
 // and the generated code pads the last block itself.
-fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
+@trusted("runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block") fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
     let c = k_jit_ctl;
     store64(c, n);
     store64(c + 8, dst);
@@ -264,7 +264,7 @@ fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
 // keccak_use_jit() on an AVX-512 CPU, x86_jit.tl's 8-way code hashes 8
 // messages at once, grouped by block count; otherwise, and for messages
 // over K8_STEPS blocks, one keccak256 each. Lengths are public.
-fn keccak256_many(cnt: u64, srcs: u64, lens: u64, dsts: u64) -> u64 {
+@trusted("reads the caller arrays srcs, lens and dsts of cnt words and the messages they name; k8_ord/k8_cnt indexed by block counts below K8_STEPS + 2") fn keccak256_many(cnt: u64, srcs: u64, lens: u64, dsts: u64) -> u64 {
     if k_ready == 0 {
         keccak_init();
     }
@@ -344,7 +344,7 @@ fn keccak256_many(cnt: u64, srcs: u64, lens: u64, dsts: u64) -> u64 {
 // last block padded by the generated code (tail address and length at
 // + 480), the zero block after; unused lanes hash an empty tail and read
 // the zero block.
-fn keccak8_group(srcs: u64, lens: u64, dsts: u64, g: u64, k: u64) -> u64 {
+@trusted("fills the 8-way control block k8_ctl (K8_SIZE bytes, mapped at setup) from the caller arrays for k8_ord[g .. g + k], k <= 8") fn keccak8_group(srcs: u64, lens: u64, dsts: u64, g: u64, k: u64) -> u64 {
     let c = k8_ctl;
     let tab = c + K8_CTL;
     let zero = c + 2144;
@@ -468,7 +468,7 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
     return 0;
 }
 
-fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
+@trusted("absorbs len bytes of caller memory at addr; the tail below KECCAK_RATE bytes goes to kblk") fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
     if k_jit_avx != 0 && k_use_ref == 0 {
         if k_ready == 0 {
             keccak_init();
@@ -509,7 +509,7 @@ fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
     return keccak_final(rem, pad);
 }
 
-fn keccak_sponge_buf(off: u64, len: u64, pad: u64) -> u64 {
+@trusted("absorbs kmsg[off .. off + len], callers keep off + len within KMSG_CAP (each kmsg index is bounds-checked); @pre cannot state the sum") fn keccak_sponge_buf(off: u64, len: u64, pad: u64) -> u64 {
     if k_jit_avx != 0 && k_use_ref == 0 {
         keccak_jit_sponge(bufaddr(kmsg) + off, len, bufaddr(kout), pad);
         return keccak_kh_from_kout();
@@ -618,4 +618,3 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
 fn sha3_256_mem(addr: u64, len: u64) -> u64 {
     return keccak_sponge_mem(addr, len, 0x06);
 }
-@legacy;

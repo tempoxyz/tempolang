@@ -174,7 +174,7 @@ fn top_begin(t: u64) -> u64 {
 }
 
 fn top_frame(t: u64, code: u64, n: u64, gas: u64) -> u64 {
-    let st = cz_exec_frame(code, n, t, acct_get(sender()), cz_zero, gas);
+    let st = ev_exec_frame(EV_REC, code, n, t, acct_get(sender()), cz_zero, 0, 0, 0, gas, 0);
     cz_used = wsub(gas, ev_r_gas);
     return st;
 }
@@ -245,7 +245,7 @@ fn destroyed_account_refunded_keeps_storage_wiped() -> u64 {
     setup(FORK_CANCUN, Fork.None);
     let s = acct_get(sender());
     let aw = w_new();
-    tz_ev_create_addr(aw, s, 1);
+    ev_create_addr(aw, s, 1);
     // init code: SSTORE(0, 1) SSTORE(1, 2) SELFDESTRUCT(0)
     let ic = cz_begin();
     cb2(0x60, 0x01); cb2(0x60, 0x00); cb(0x55);
@@ -643,7 +643,4 @@ fn main() -> u64 {
         return 1;
     }
     return 0;
-}
-@trusted("evm.tl's ev_exec_frame, not checked yet: runs a depth-0 call frame of code[0..n] at t with no data") fn cz_exec_frame(code: u64, n: u64, t: u64, caller: u64, value: u64, gas: u64) -> u64 {
-    return ev_exec_frame(code, n, t, caller, value, 0, 0, 0, gas, 0);
 }
