@@ -29,13 +29,20 @@
 // The committer checks only the reads of keys the block wrote (handler.tl
 // px_skip), which holds while a worker's state is the committer's at the
 // block's start, so whatever the mirror cannot carry exactly forks the
-// workers afresh at the next block: a code change or a destroy in a
-// committed block (sf_mlbad), a full ring, a worker that died, stopped
+// workers afresh at the next block: a destroy in a committed block, or a
+// changed code hash whose code is not in the committer's code table
+// (sf_mlbad; a deployed contract's code goes with the write set, kind 3),
+// a full ring, a worker that died, stopped
 // short or did not finish the block handed before within FPX_WAIT_MS, and
 // any overlay operation (the follower never seals one). A worker's
 // BLOCKHASH ring is emptied before each block, so every BLOCKHASH it
-// records is a state read the committer checks. The sharded commit stays
-// off (as vpx.tl). TL_VPX=0 keeps the per-block forks; TL_VPX_CANARY=1
+// records is a state read the committer checks. The sharded commit
+// (import.tl imp_px_shard, TL_PAR_SHARD=2 and 3 or TL_PAR_TRUST=0) runs
+// in the workers as after per-block forks, its barriers keyed by the
+// hand's generation (imp_px_ep). Idle workers sleep on the ring's length
+// (FUTEX_WAIT), woken when a block is handed (fpx_wake) or when the
+// commits they have not replayed take an eighth of the ring (fpx_lag),
+// so between parallel blocks they take no CPU. TL_VPX=0 keeps the per-block forks; TL_VPX_CANARY=1
 // (tests) has the workers skip the mirror, which must break the replay.
 // Not with TL_PARX (exec/par_ahead.tl has its own long-lived workers), and
 // only in the process that started the workers.
@@ -50,6 +57,7 @@ const FPX_LOG = 536870912;       // mirror ring bytes (shared, touched as used)
 const FPX_BUF = 268435456;       // an entry's payload scratch
 const FPX_WAIT_MS = 400;         // the block handed before must be done by then
 const FPX_HDR = 88;              // state_full.tl SF_MLE
+const FPX_EP = 1099511627776;    // 2^40: barrier epochs apart from the per-block forks' block counts
 var fpx_on: u64;                 // 1 while the workers live
 var fpx_ctl: u64;
 var fpx_log: u64;
@@ -106,6 +114,30 @@ fn fpx_init() -> u64 {
     return 0;
 }
 
+// Wakes the workers sleeping on the ring's length (fpx_worker).
+fn fpx_wake() -> u64 {
+    syscall6(202, fpx_ctl, 1, 2147483647, 0, 0, 0);   // FUTEX_WAKE (shared)
+    return 0;
+}
+
+// Wakes the workers when the commits they have not replayed take an
+// eighth of the ring, so it never fills between hands.
+fn fpx_lag() -> u64 {
+    let lo = load64(fpx_ctl);
+    let w = 0;
+    while w < fpx_n fuel 64 {
+        let x = load64(fpx_ctl + 64 + 8 * w);
+        if x < lo {
+            lo = x;
+        }
+        w = w + 1;
+    }
+    if load64(fpx_ctl) - lo > FPX_LOG / 8 {
+        fpx_wake();
+    }
+    return 0;
+}
+
 // Ends the workers.
 fn fpx_stop() -> u64 {
     let w = 0;
@@ -144,7 +176,6 @@ fn fpx_start() -> u64 {
         w = w + 1;
     }
     imp_px_pgen = fpx_gen;
-    imp_px_kmem = 0;                 // no sharded commit
     flush();
     w = 0;
     while w < fpx_n fuel 64 {
@@ -224,6 +255,9 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     if syscall6(39, 0, 0, 0, 0, 0, 0) != fpx_pid {
         return 0;
     }
+    if fpx_on == 1 {
+        fpx_lag();
+    }
     let n = pl[fld(0, B_TXS)];
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
         return 0;
@@ -273,6 +307,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
         return 0;
     }
     fpx_gen = g;
+    fpx_wake();
     imp_px_pgen = g;
     mem_copy(bufaddr(imp_px_pdig), imp_hash, 32);
     imp_px_pub = 1;
@@ -362,6 +397,7 @@ fn fpx_w_exec(w: u64) -> u64 {
         imp_px_cnt[j] = 0;
         j = j + 1;
     }
+    imp_px_ep = FPX_EP | load64(p);      // the sharded commit's barriers: this generation
     let rd = imp_root_deferred;
     imp_root_deferred = 1;           // no parent root check: a worker has no tries
     imp_build = 0;
@@ -396,10 +432,14 @@ fn fpx_worker(w: u64) -> u64 {
             if idle < 64 {
                 syscall6(24, 0, 0, 0, 0, 0, 0);
             } else {
-                if (idle & 4095) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) == 1 {
+                if syscall6(110, 0, 0, 0, 0, 0, 0) == 1 {
                     syscall6(60, 0, 0, 0, 0, 0, 0);
                 }
-                fpx_nap(50);
+                // FUTEX_WAIT (shared) while the ring's length is still wl:
+                // fpx_wake at the next hand, or a second at most
+                store64(bufaddr(fpx_ts), 1);
+                store64(bufaddr(fpx_ts) + 8, 0);
+                syscall6(202, fpx_ctl, 0, wl & 4294967295, bufaddr(fpx_ts), 0, 0);
             }
             continue;
         }
