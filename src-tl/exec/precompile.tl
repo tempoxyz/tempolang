@@ -11,6 +11,10 @@
 // 0x100 P256VERIFY (pc_p256.tl over crypto/p256.tl).
 
 const PC_OUT_CAP = 1048576;
+const PC_OUT_W = PC_OUT_CAP / 8;
+const PC_BLK_CAP = 256;
+// An input is mapped memory, and mapped memory lies below 2^47.
+const PC_LEN_MAX = 140737488355328;
 
 var pc_gas: Gas;
 @range(140737488355328) var pc_out: u64;
@@ -20,7 +24,7 @@ var pc_fork: u64;
 var pc_h: [u64; 8];
 @range(140737488355328) var pc_blk: u64;
 
-fn pc_init() -> u64 {
+@trusted("arena allocation of pc_out, pc_blk and the memo, once at exec_init; arena_alloc halts when the arena is full") fn pc_init() -> u64 {
     if pc_ready == 1 {
         return 0;
     }
@@ -60,39 +64,106 @@ fn pc_init() -> u64 {
     return q;
 }
 
+// The input's address: the caller's buffer buf at offset off, with len
+// bytes mapped there (the span every precompile reads).
+@trusted("the input buf + off lies inside the caller's mapped memory, below 2^47") fn pc_inp(buf: u64, off: u64) -> u64 {
+    return buf + off;
+}
+
 // The byte i of the input, zero past its end.
 fn pc_in(buf: u64, off: u64, len: u64, i: u64) -> u64 {
     if i < len {
-        return load8(buf + off + i);
+        return span_ld8(pc_inp(buf, off), len, i);
     }
     return 0;
+}
+
+// The crypto lane's entry points (not checked yet), on the input span.
+@trusted("crypto: sha256 of the input span") fn pc_x_sha256_to(p: u64, len: u64, out: u64) -> u64 {
+    return sha256_to(p, len, out);
+}
+
+@trusted("crypto: sha256 compression of n 64-byte blocks at p into pc_h") fn pc_x_sha_blocks(p: u64, n: u64) -> u64 {
+    return pc_sha_blocks(p, n);
+}
+
+@trusted("crypto: ripemd160 of the input span") fn pc_x_ripemd160(p: u64, len: u64, out: u64) -> u64 {
+    return ripemd160_precompile(p, len, out);
+}
+
+@trusted("crypto: bn254 add of the input span") fn pc_x_bn254_add(p: u64, len: u64, out: u64) -> u64 {
+    return bn254_add_precompile(p, len, out);
+}
+
+@trusted("crypto: bn254 mul of the input span") fn pc_x_bn254_mul(p: u64, len: u64, out: u64) -> u64 {
+    return bn254_mul_precompile(p, len, out);
+}
+
+@trusted("crypto: bn254 pairing of the input span") fn pc_x_bn254_pairing(p: u64, len: u64, out: u64) -> u64 {
+    return bn254_pairing_precompile(p, len, out);
+}
+
+@trusted("crypto: blake2f of the input span") fn pc_x_blake2f(p: u64, len: u64, out: u64) -> u64 {
+    return blake2f_precompile(p, len, out);
+}
+
+@trusted("precompile: pc_bn.tl's ecrecover on the input") fn pc_x_ecrecover(buf: u64, off: u64, len: u64) -> u64 {
+    return pc_ecrecover(buf, off, len);
+}
+
+@trusted("precompile: pc_kzg.tl's point evaluation on the input") fn pc_x_kzg(buf: u64, off: u64, len: u64) -> u64 {
+    return pc_kzg(buf, off, len);
+}
+
+@trusted("precompile: pc_bls.tl's BLS12-381 call on the input") fn pc_x_bls(n: u64, buf: u64, off: u64, len: u64) -> u64 {
+    return pc_bls(n, buf, off, len);
+}
+
+@trusted("precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic)") fn pc_x_bls_gas(n: u64, len: u64) -> u64 {
+    return pc_bls_gas(n, len);
+}
+
+@trusted("precompile: pc_p256.tl's P256VERIFY on the input") fn pc_x_p256(buf: u64, off: u64, len: u64) -> u64 {
+    return pc_p256(buf, off, len);
 }
 
 // --- sha256 (pc_jit.tl: SHA-NI, else crypto/x86_jit.tl generated code, else crypto/sha256.tl) ---
 
 // Fills the 64-byte block k of the padded message (big-endian bit length).
 fn pc_pad_block(buf: u64, off: u64, len: u64, k: u64) -> u64 {
+    if k > 288230376151711743 {
+        rt_fatal(SPAN_BAD);     // k * 64 + 63 would overflow
+        return 0;
+    }
     let i = 0;
     while i < 64 fuel 64 {
         let p = k * 64 + i;
         let v = 0;
-        if p < len {
-            v = load8(buf + off + p);
-        } else if p == len {
+        if p == len {
             v = 0x80;
         }
-        store8(pc_blk + i, v);
+        if p < len {
+            v = pc_in(buf, off, len, p) & 255;
+        }
+        span_st8(pc_blk, PC_BLK_CAP, i, v & 255);     // v is a byte already
         i = i + 1;
     }
     return 0;
 }
 
 fn pc_put_len(k: u64, len: u64, nblocks: u64) -> u64 {
+    if k >= nblocks {
+        return 0;
+    }
     if k + 1 == nblocks {
+        if len > 2305843009213693951 {
+            rt_fatal(SPAN_BAD);     // len * 8 would overflow
+            return 0;
+        }
         let bits = len * 8;
         let i = 0;
         while i < 8 fuel 8 {
-            store8(pc_blk + 63 - i, (bits >> (8 * i)) & 255);
+            span_st8(pc_blk, PC_BLK_CAP, 63 - i, (bits >> (8 * i)) & 255);
             i = i + 1;
         }
     }
@@ -101,7 +172,11 @@ fn pc_put_len(k: u64, len: u64, nblocks: u64) -> u64 {
 
 fn pc_sha256(buf: u64, off: u64, len: u64, out: u64) -> u64 {
     if pc_jit_mode == 2 {
-        return sha256_to(buf + off, len, out);
+        return pc_x_sha256_to(pc_inp(buf, off), len, out);
+    }
+    if len > 2305843009213693951 {
+        rt_fatal(SPAN_BAD);     // the bit length len * 8 would overflow
+        return 0;
     }
     pc_h[0] = 1779033703;
     pc_h[1] = 3144134277;
@@ -113,20 +188,25 @@ fn pc_sha256(buf: u64, off: u64, len: u64, out: u64) -> u64 {
     pc_h[7] = 1541459225;
     let nblocks = (len + 9 + 63) / 64;
     let nf = len / 64;
-    pc_sha_blocks(buf + off, nf);
-    let k = nf;
-    while k < nblocks fuel 2 {
+    pc_x_sha_blocks(pc_inp(buf, off), nf);
+    // nblocks - nf padded blocks: 1 or 2
+    let np = (len % 64 + 72) / 64;
+    let t = 0;
+    while t < np fuel 2 {
+        let k = nf + t;
         pc_pad_block(buf, off, len, k);
         pc_put_len(k, len, nblocks);
-        pc_sha_blocks(pc_blk, 1);
-        k = k + 1;
+        pc_x_sha_blocks(pc_blk, 1);
+        t = t + 1;
     }
+    // the digest's words are 32-bit: store8 kept their low byte, & 255 does
     let i = 0;
     while i < 8 fuel 8 {
-        store8(out + 4 * i, pc_h[i] >> 24);
-        store8(out + 4 * i + 1, (pc_h[i] >> 16) & 255);
-        store8(out + 4 * i + 2, (pc_h[i] >> 8) & 255);
-        store8(out + 4 * i + 3, pc_h[i] & 255);
+        let h = pc_h[i];
+        span_st8(out, 32, 4 * i, (h >> 24) & 255);
+        span_st8(out, 32, 4 * i + 1, (h >> 16) & 255);
+        span_st8(out, 32, 4 * i + 2, (h >> 8) & 255);
+        span_st8(out, 32, 4 * i + 3, h & 255);
         i = i + 1;
     }
     return 0;
@@ -136,32 +216,46 @@ fn pc_sha256(buf: u64, off: u64, len: u64, out: u64) -> u64 {
 // hashing the same buffer in a loop pays the hash once) ---
 
 const PC_MEMO_CAP = 1048576;
+const PC_MEMO_SZ = PC_MEMO_CAP + 8;     // pc_memo_buf's bytes
+const PC_MEMO_W = PC_MEMO_CAP / 8;
 @range(140737488355328) var pc_memo_buf: u64;
 var pc_memo_n: u64;
 var pc_memo_len: u64;
 var pc_memo_out: [u64; 4];
 
 // 1 and pc_out = the cached digest when (n, input) matches the last hash.
+// p is the input (pc_inp), len bytes; a remembered input is at most
+// PC_MEMO_CAP bytes, so a longer one never hits.
 fn pc_memo_hit(n: u64, p: u64, len: u64) -> u64 {
     if pc_memo_n != n || pc_memo_len != len || pc_memo_buf == 0 {
         return 0;
     }
+    if len > PC_MEMO_CAP {
+        return 0;
+    }
+    let nw = len / 8;
+    let w = 0;
+    while w < nw fuel PC_MEMO_W {
+        if span_ld64(p, nw, w) != span_ld64(pc_memo_buf, PC_MEMO_W, w) {
+            return 0;
+        }
+        w = w + 1;
+    }
+    let q = 8 * nw;
+    let r = len % 8;
+    let t = 0;
+    while t < r fuel 8 {
+        let x = q + t;
+        if x < len {
+            if span_ld8(p, len, x) != span_ld8(pc_memo_buf, PC_MEMO_SZ, x) {
+                return 0;
+            }
+        }
+        t = t + 1;
+    }
     let i = 0;
-    while i + 8 <= len fuel PC_MEMO_CAP {
-        if load64(p + i) != load64(pc_memo_buf + i) {
-            return 0;
-        }
-        i = i + 8;
-    }
-    while i < len fuel 8 {
-        if load8(p + i) != load8(pc_memo_buf + i) {
-            return 0;
-        }
-        i = i + 1;
-    }
-    i = 0;
     while i < 4 fuel 4 {
-        store64(pc_out + 8 * i, pc_memo_out[i]);
+        span_st64(pc_out, PC_OUT_W, i, pc_memo_out[i]);
         i = i + 1;
     }
     return 1;
@@ -172,18 +266,25 @@ fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
         pc_memo_n = 0;
         return 0;
     }
+    let nw = len / 8;
+    let w = 0;
+    while w < nw fuel PC_MEMO_W {
+        span_st64(pc_memo_buf, PC_MEMO_W, w, span_ld64(p, nw, w));
+        w = w + 1;
+    }
+    let q = 8 * nw;
+    let r = len % 8;
+    let t = 0;
+    while t < r fuel 8 {
+        let x = q + t;
+        if x < len {
+            span_st8(pc_memo_buf, PC_MEMO_SZ, x, span_ld8(p, len, x) & 255);
+        }
+        t = t + 1;
+    }
     let i = 0;
-    while i + 8 <= len fuel PC_MEMO_CAP {
-        store64(pc_memo_buf + i, load64(p + i));
-        i = i + 8;
-    }
-    while i < len fuel 8 {
-        store8(pc_memo_buf + i, load8(p + i));
-        i = i + 1;
-    }
-    i = 0;
     while i < 4 fuel 4 {
-        pc_memo_out[i] = load64(pc_out + 8 * i);
+        pc_memo_out[i] = span_ld64(pc_out, PC_OUT_W, i);
         i = i + 1;
     }
     pc_memo_n = n;
@@ -196,17 +297,19 @@ fn pc_memo_put(n: u64, p: u64, len: u64) -> u64 {
 fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
     pc_gas = 0;
     pc_out_len = 0;
+    if len > PC_LEN_MAX {
+        rt_fatal(SPAN_BAD);     // not mapped: inputs lie below 2^47
+        return 0;
+    }
     if n == 2 || n == 3 || n == 4 {
-        let base = 15;
-        let per = 3;
+        let w = (len + 31) / 32;    // pc_words(len)
+        let cost = 15 + 3 * w;
         if n == 2 {
-            base = 60;
-            per = 12;
-        } else if n == 3 {
-            base = 600;
-            per = 120;
+            cost = 60 + 12 * w;
         }
-        let cost = base + per * pc_words(len);
+        if n == 3 {
+            cost = 600 + 120 * w;
+        }
         if cost > gas {
             pc_gas = gas;
             return 1;
@@ -216,22 +319,23 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
             if len > PC_OUT_CAP {
                 return 2;
             }
+            let p = pc_inp(buf, off);
             let i = 0;
             while i < len fuel PC_OUT_CAP {
-                store8(pc_out + i, load8(buf + off + i));
+                span_st8(pc_out, PC_OUT_CAP, i, span_ld8(p, len, i) & 255);
                 i = i + 1;
             }
             pc_out_len = len;
-        } else if pc_memo_hit(n, buf + off, len) == 1 {
+        } else if pc_memo_hit(n, pc_inp(buf, off), len) == 1 {
             pc_out_len = 32;
         } else {
             if n == 2 {
                 pc_sha256(buf, off, len, pc_out);
             } else {
-                ripemd160_precompile(buf + off, len, pc_out);
+                pc_x_ripemd160(pc_inp(buf, off), len, pc_out);
             }
             pc_out_len = 32;
-            pc_memo_put(n, buf + off, len);
+            pc_memo_put(n, pc_inp(buf, off), len);
         }
         return 0;
     }
@@ -251,14 +355,14 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
         pc_gas = cost;
         let st = 0;
         if n == 1 {
-            st = pc_ecrecover(buf, off, len);
+            st = pc_x_ecrecover(buf, off, len);
         } else {
             if n == 6 {
-                pc_out_len = bn254_add_precompile(buf + off, len, pc_out);
+                pc_out_len = pc_x_bn254_add(pc_inp(buf, off), len, pc_out);
             } else if n == 7 {
-                pc_out_len = bn254_mul_precompile(buf + off, len, pc_out);
+                pc_out_len = pc_x_bn254_mul(pc_inp(buf, off), len, pc_out);
             } else {
-                pc_out_len = bn254_pairing_precompile(buf + off, len, pc_out);
+                pc_out_len = pc_x_bn254_pairing(pc_inp(buf, off), len, pc_out);
             }
             if pc_out_len == 0 {
                 st = 1;
@@ -283,7 +387,7 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
             return 1;
         }
         pc_gas = 50000;
-        let st = pc_kzg(buf, off, len);
+        let st = pc_x_kzg(buf, off, len);
         if st != 0 {
             pc_gas = gas;
             pc_out_len = 0;
@@ -291,13 +395,13 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
         return st;
     }
     if n >= 11 && n <= 17 {
-        let cost = pc_bls_gas(n, len);
+        let cost = pc_x_bls_gas(n, len);
         if cost > gas {
             pc_gas = gas;
             return 1;
         }
         pc_gas = cost;
-        let st = pc_bls(n, buf, off, len);
+        let st = pc_x_bls(n, buf, off, len);
         if st == 1 {
             pc_gas = gas;
             pc_out_len = 0;
@@ -310,17 +414,17 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
             return 1;
         }
         pc_gas = 6900;
-        return pc_p256(buf, off, len);
+        return pc_x_p256(buf, off, len);
     }
     if n == 9 {
         // EIP-152: gas = rounds (the BE u32 at in[0..4]), charged only for
         // well-formed input; crypto/blake2f.tl checks the length and flag.
-        let p = buf + off;
+        let p = pc_inp(buf, off);
         let bad = 1;
         let rounds = 0;
         if len == 213 {
-            rounds = (load8(p) << 24) | (load8(p + 1) << 16) | (load8(p + 2) << 8) | load8(p + 3);
-            if load8(p + 212) <= 1 && rounds <= gas {
+            rounds = (span_ld8(p, len, 0) << 24) | (span_ld8(p, len, 1) << 16) | (span_ld8(p, len, 2) << 8) | span_ld8(p, len, 3);
+            if span_ld8(p, len, 212) <= 1 && rounds <= gas {
                 bad = 0;
             }
         }
@@ -329,9 +433,8 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
             return 1;
         }
         pc_gas = rounds;
-        pc_out_len = blake2f_precompile(p, len, pc_out);
+        pc_out_len = pc_x_blake2f(p, len, pc_out);
         return 0;
     }
     return 2;
 }
-@legacy;

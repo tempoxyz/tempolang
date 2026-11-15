@@ -1,7 +1,9 @@
 // Precompile 0x05 modexp: EIP-198 with EIP-2565 gas; from Osaka EIP-7883
 // gas and the EIP-7823 1024-byte limits. Numbers are little-endian 32-bit
 // limbs (u64 words) in arena scratch buffers; reduction is Knuth's
-// algorithm D (remainder only).
+// algorithm D (remainder only). Every limb is below 2^32, so the & PCM_M32
+// on a loaded limb (or a carry) changes no value: it gives the checker the
+// bound.
 
 const PCM_LIMBS = 4100;     // per operand (16 KiB)
 const PCM_F2 = 2 * PCM_LIMBS + 1;
@@ -9,6 +11,11 @@ const PCM_F4 = 4 * PCM_LIMBS;
 const PCM_F8 = 8 * PCM_LIMBS;
 const PCM_HUGE = 18446744073709551615;
 const PCM_M32 = 4294967295;
+const PCM_M40 = 1099511627775;
+const PCM_PL = 4 * PCM_LIMBS + 4;   // pcm_p's limbs
+const PCM_NMAX = PCM_LIMBS - 4;     // limbs of a reduced operand at most
+const PCM_NMAX2 = 2 * PCM_NMAX;
+const PCM_NMAX4 = 4 * PCM_NMAX;     // operand bytes at most
 
 var pcm_ready: u64;
 @range(140737488355328) var pcm_m: u64;     // modulus, n limbs
@@ -19,7 +26,7 @@ var pcm_ready: u64;
 var pcm_n: u64;
 var pcm_big: u64;
 
-fn pcm_init() -> u64 {
+@trusted("arena allocation of the modexp buffers, once at first use; arena_alloc halts when the arena is full") fn pcm_init() -> u64 {
     if pcm_ready == 1 {
         return 0;
     }
@@ -32,17 +39,45 @@ fn pcm_init() -> u64 {
     return 0;
 }
 
+// Limb i of a PCM_LIMBS-limb buffer (pcm_m, pcm_b, pcm_r, pcm_vn); an
+// index past it halts.
 fn pcm_ld(a: u64, i: u64) -> u64 {
-    return load64(a + 8 * i);
+    if i >= PCM_LIMBS {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    return span_ld64(a, PCM_LIMBS, i);
 }
 
 fn pcm_st(a: u64, i: u64, v: u64) -> u64 {
-    store64(a + 8 * i, v);
+    if i >= PCM_LIMBS {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    span_st64(a, PCM_LIMBS, i, v);
+    return 0;
+}
+
+// The same for the product buffer pcm_p (PCM_PL limbs).
+fn pcm_pld(i: u64) -> u64 {
+    if i >= PCM_PL {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    return span_ld64(pcm_p, PCM_PL, i);
+}
+
+fn pcm_pst(i: u64, v: u64) -> u64 {
+    if i >= PCM_PL {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    span_st64(pcm_p, PCM_PL, i, v);
     return 0;
 }
 
 // The 32-byte big-endian input word at byte s as a u64; sets pcm_big when
-// it does not fit in 40 bits.
+// it does not fit in 40 bits (the caller masks the result to 40 bits).
 fn pcm_word(buf: u64, off: u64, len: u64, s: u64) -> u64 {
     let v = 0;
     let i = 0;
@@ -53,28 +88,25 @@ fn pcm_word(buf: u64, off: u64, len: u64, s: u64) -> u64 {
                 pcm_big = 1;
             }
         } else {
-            v = v * 256 + c;
+            v = (v << 8) | c;
         }
         i = i + 1;
     }
     return v;
 }
 
-// Byte s of the input, zero past its end (s may be huge).
-fn pcm_byte(buf: u64, off: u64, len: u64, s: u64) -> u64 {
-    if s < len {
-        return load8(buf + off + s);
-    }
-    return 0;
-}
-
 // Big-endian bytes [s, s+n) into limbs of a; returns the limb count
 // (at least 1).
 fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
-    let nl = (n + 3) / 4;
-    if nl == 0 {
-        nl = 1;
+    if n > PCM_NMAX4 {
+        rt_fatal(SPAN_BAD);
+        return 0;
     }
+    if n == 0 {
+        pcm_st(a, 0, 0);
+        return 1;
+    }
+    let nl = (n + 3) / 4;
     let i = 0;
     while i < nl fuel PCM_LIMBS {
         pcm_st(a, i, 0);
@@ -82,10 +114,13 @@ fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
     }
     i = 0;
     while i < n fuel PCM_F4 {
-        // byte i from the end
-        let c = pcm_byte(buf, off, len, s + n - 1 - i);
-        let k = i / 4;
-        pcm_st(a, k, pcm_ld(a, k) | (c << (8 * (i % 4))));
+        // byte i from the end, at s + n - (i + 1)
+        let i1 = i + 1;
+        if i1 <= n {
+            let c = pc_in(buf, off, len, s + (n - i1));
+            let k = i / 4;
+            pcm_st(a, k, pcm_ld(a, k) | (c << (8 * (i % 4))));
+        }
         i = i + 1;
     }
     return nl;
@@ -107,116 +142,189 @@ var pcm_s: u64;
 
 fn pcm_setmod() -> u64 {
     let n = pcm_n;
-    // strip leading zero limbs
-    while n > 1 && pcm_ld(pcm_m, n - 1) == 0 fuel PCM_LIMBS {
-        n = n - 1;
+    if n == 0 {
+        rt_fatal(SPAN_BAD);
+        return 0;
     }
-    pcm_n = n;
-    pcm_s = pcm_clz32(pcm_ld(pcm_m, n - 1));
-    let i = n;
-    while i > 0 fuel PCM_LIMBS {
-        i = i - 1;
-        let v = (pcm_ld(pcm_m, i) << pcm_s) & PCM_M32;
-        if i > 0 && pcm_s > 0 {
-            v = v | (pcm_ld(pcm_m, i - 1) >> (32 - pcm_s));
+    if n > PCM_NMAX {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    // strip leading zero limbs (limbs n - 1 down to 1)
+    let m = n;
+    let k = 1;
+    while k < n fuel PCM_LIMBS {
+        let t = n - k;
+        if pcm_ld(pcm_m, t) != 0 {
+            break;
+        }
+        m = t;
+        k = k + 1;
+    }
+    if m == 0 {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    if m > PCM_NMAX {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    pcm_n = m;
+    let s = pcm_clz32(pcm_ld(pcm_m, m - 1));
+    if s > 32 {
+        rt_fatal(SPAN_BAD);     // pcm_clz32 counts at most 32
+        return 0;
+    }
+    pcm_s = s;
+    let i = 0;
+    while i < m fuel PCM_LIMBS {
+        let v = (pcm_ld(pcm_m, i) << s) & PCM_M32;
+        if i > 0 && s > 0 {
+            v = v | (pcm_ld(pcm_m, i - 1) >> (32 - s));
         }
         pcm_st(pcm_vn, i, v);
+        i = i + 1;
     }
     return 0;
 }
 
-fn pcm_reduce(u: u64, ul: u64) -> u64 {
+// u is pcm_p (pcm_pld / pcm_pst).
+fn pcm_reduce(ul: u64) -> u64 {
     let n = pcm_n;
     let s = pcm_s;
+    if n == 0 {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    if n > PCM_NMAX {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    if ul > PCM_NMAX2 {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
     if n == 1 {
-        let d = pcm_ld(pcm_m, 0);
-        let r = 0;
-        let i = ul;
-        while i > 0 fuel PCM_F8 {
-            i = i - 1;
-            r = ((r << 32) | pcm_ld(u, i)) % d;
-            pcm_st(u, i, 0);
+        let d = pcm_ld(pcm_m, 0) & PCM_M32;
+        if d == 0 {
+            rt_fatal(SPAN_BAD);     // pc_modexp returns before a zero modulus
+            return 0;
         }
-        pcm_st(u, 0, r);
+        let r = 0;
+        // limbs ul - 1 down to 0
+        let k = 1;
+        while k <= ul fuel PCM_F8 {
+            let i = ul - k;
+            r = ((r << 32) | pcm_pld(i)) % d;
+            pcm_pst(i, 0);
+            k = k + 1;
+        }
+        pcm_pst(0, r);
         return 0;
     }
     let m = ul;
     if m < n {
         let z0 = m;
         while z0 < n fuel PCM_LIMBS {
-            pcm_st(u, z0, 0);
+            pcm_pst(z0, 0);
             z0 = z0 + 1;
         }
         return 0;
     }
-    // normalize u in place, one extra limb on top
-    pcm_st(u, m, 0);
-    if s > 0 {
-        let i = m;
-        while i > 0 fuel PCM_F8 {
-            let hi = (pcm_ld(u, i) << s) & PCM_M32;
-            pcm_st(u, i, hi | (pcm_ld(u, i - 1) >> (32 - s)));
-            i = i - 1;
-        }
-        pcm_st(u, 0, (pcm_ld(u, 0) << s) & PCM_M32);
+    if s > 31 {
+        rt_fatal(SPAN_BAD);     // the top limb of a nonzero modulus is nonzero
+        return 0;
     }
-    let vtop = pcm_ld(pcm_vn, n - 1);
-    let vsec = pcm_ld(pcm_vn, n - 2);
-    let j = m - n + 1;
-    while j > 0 fuel PCM_F8 {
-        j = j - 1;
-        let num = (pcm_ld(u, j + n) << 32) | pcm_ld(u, j + n - 1);
+    // normalize u in place, one extra limb on top (limbs m down to 1)
+    pcm_pst(m, 0);
+    if s > 0 {
+        let k = 1;
+        while k <= m fuel PCM_F8 {
+            let i = m - k;
+            let hi = (pcm_pld(i + 1) << s) & PCM_M32;
+            pcm_pst(i + 1, hi | (pcm_pld(i) >> (32 - s)));
+            k = k + 1;
+        }
+        pcm_pst(0, (pcm_pld(0) << s) & PCM_M32);
+    }
+    let vtop = pcm_ld(pcm_vn, n - 1) & PCM_M32;
+    let vsec = pcm_ld(pcm_vn, n - 2) & PCM_M32;
+    if vtop == 0 {
+        rt_fatal(SPAN_BAD);     // normalized: its top bit is set
+        return 0;
+    }
+    // quotient digits j = m - n down to 0
+    let jt = m - n;
+    let kj = 0;
+    while kj <= jt fuel PCM_F8 {
+        let j = jt - kj;
+        let num = (pcm_pld(j + n) << 32) | pcm_pld(j + n - 1);
         let qhat = num / vtop;
         let rhat = num % vtop;
-        while qhat > PCM_M32 || qhat * vsec > ((rhat << 32) | pcm_ld(u, j + n - 2)) fuel 4 {
-            qhat = qhat - 1;
-            rhat = rhat + vtop;
-            if rhat > PCM_M32 {
+        let x2 = pcm_pld(j + n - 2);
+        // Knuth D3: at most two corrections
+        let r = 0;
+        while r < 4 fuel 4 {
+            let more = 0;
+            if qhat > 0 && rhat <= PCM_M32 {
+                if qhat > PCM_M32 || qhat * vsec > ((rhat << 32) | x2) {
+                    more = 1;
+                    qhat = qhat - 1;
+                    rhat = rhat + vtop;
+                }
+            }
+            if more == 0 || rhat > PCM_M32 {
                 break;
             }
+            r = r + 1;
+        }
+        if qhat > 4294967296 {
+            rt_fatal(SPAN_BAD);     // Knuth D3: qhat <= q + 1 <= 2^32
+            return 0;
         }
         let carry = 0;
         let borrow = 0;
         let i = 0;
         while i < n fuel PCM_LIMBS {
-            let p = qhat * pcm_ld(pcm_vn, i) + carry;
+            let p = qhat * (pcm_ld(pcm_vn, i) & PCM_M32) + (carry & PCM_M32);
             carry = p >> 32;
-            let x = pcm_ld(u, i + j) + 4294967296 - (p & PCM_M32) - borrow;
-            pcm_st(u, i + j, x & PCM_M32);
+            let x = (pcm_pld(i + j) & PCM_M32) + 4294967296 - (p & PCM_M32) - (borrow & 1);
+            pcm_pst(i + j, x & PCM_M32);
             borrow = 1 - (x >> 32);
             i = i + 1;
         }
-        let x = pcm_ld(u, j + n) + 4294967296 - carry - borrow;
-        pcm_st(u, j + n, x & PCM_M32);
+        let x = (pcm_pld(j + n) & PCM_M32) + 4294967296 - (carry & PCM_M32) - (borrow & 1);
+        pcm_pst(j + n, x & PCM_M32);
         if (x >> 32) == 0 {
             // went negative: add v back once
             let c = 0;
             i = 0;
             while i < n fuel PCM_LIMBS {
-                let t = pcm_ld(u, i + j) + pcm_ld(pcm_vn, i) + c;
-                pcm_st(u, i + j, t & PCM_M32);
+                let t = (pcm_pld(i + j) & PCM_M32) + (pcm_ld(pcm_vn, i) & PCM_M32) + (c & 1);
+                pcm_pst(i + j, t & PCM_M32);
                 c = t >> 32;
                 i = i + 1;
             }
-            pcm_st(u, j + n, (pcm_ld(u, j + n) + c) & PCM_M32);
+            pcm_pst(j + n, ((pcm_pld(j + n) & PCM_M32) + (c & 1)) & PCM_M32);
         }
+        kj = kj + 1;
     }
     // unnormalize the remainder u[0..n)
     if s > 0 {
         let i = 0;
         while i < n fuel PCM_LIMBS {
-            let v = pcm_ld(u, i) >> s;
-            v = v | ((pcm_ld(u, i + 1) << (32 - s)) & PCM_M32);
+            let v = pcm_pld(i) >> s;
+            v = v | ((pcm_pld(i + 1) << (32 - s)) & PCM_M32);
             if i == n - 1 {
-                v = pcm_ld(u, i) >> s;
+                v = pcm_pld(i) >> s;
             }
-            pcm_st(u, i, v);
+            pcm_pst(i, v);
             i = i + 1;
         }
     }
     let z = n;
     while z <= m fuel PCM_F8 {
-        pcm_st(u, z, 0);
+        pcm_pst(z, 0);
         z = z + 1;
     }
     return 0;
@@ -225,32 +333,40 @@ fn pcm_reduce(u: u64, ul: u64) -> u64 {
 // d = a * b mod m (a, b, d: n limbs; d may alias a or b).
 fn pcm_mulmod(d: u64, a: u64, b: u64) -> u64 {
     let n = pcm_n;
-    let p = pcm_p;
+    if n == 0 {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    if n > PCM_NMAX {
+        rt_fatal(SPAN_BAD);
+        return 0;
+    }
+    let n2 = 2 * n + 1;
     let i = 0;
-    while i < 2 * n + 1 fuel PCM_F2 {
-        pcm_st(p, i, 0);
+    while i < n2 fuel PCM_F2 {
+        pcm_pst(i, 0);
         i = i + 1;
     }
     i = 0;
     while i < n fuel PCM_LIMBS {
-        let ai = pcm_ld(a, i);
+        let ai = pcm_ld(a, i) & PCM_M32;
         if ai != 0 {
             let c = 0;
             let j = 0;
             while j < n fuel PCM_LIMBS {
-                let t = ai * pcm_ld(b, j) + pcm_ld(p, i + j) + c;
-                pcm_st(p, i + j, t & PCM_M32);
+                let t = ai * (pcm_ld(b, j) & PCM_M32) + (pcm_pld(i + j) & PCM_M32) + (c & PCM_M32);
+                pcm_pst(i + j, t & PCM_M32);
                 c = t >> 32;
                 j = j + 1;
             }
-            pcm_st(p, i + n, c);
+            pcm_pst(i + n, c);
         }
         i = i + 1;
     }
-    pcm_reduce(p, 2 * n);
+    pcm_reduce(2 * n);
     i = 0;
     while i < n fuel PCM_LIMBS {
-        pcm_st(d, i, pcm_ld(p, i));
+        pcm_st(d, i, pcm_pld(i));
         i = i + 1;
     }
     return 0;
@@ -266,15 +382,20 @@ fn pcm_mulmod(d: u64, a: u64, b: u64) -> u64 {
     return n;
 }
 
+// mc * iter once the caller saw iter <= PCM_HUGE / mc: no overflow.
+@trusted("modexp gas: the caller checked iter <= PCM_HUGE / mc, so mc * iter fits") fn pcm_cost(mc: u64, iter: u64) -> u64 {
+    return mc * iter;
+}
+
 // Status as pc_call's: 0 ok, 1 failure (all gas), 2 unsupported size.
 fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
     pcm_big = 0;
-    let bs = pcm_word(buf, off, len, 0);
+    let bs = pcm_word(buf, off, len, 0) & PCM_M40;
     let bbig = pcm_big;
     pcm_big = 0;
-    let es = pcm_word(buf, off, len, 32);
+    let es = pcm_word(buf, off, len, 32) & PCM_M40;
     pcm_big = 0;
-    let ms = pcm_word(buf, off, len, 64);
+    let ms = pcm_word(buf, off, len, 64) & PCM_M40;
     let mbig = pcm_big;
     pcm_big = 0;
     pcm_word(buf, off, len, 32);
@@ -294,43 +415,57 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
         if hl > 32 {
             hl = 32;
         }
+        if hl > 32 {
+            rt_fatal(SPAN_BAD);     // set just above
+            return 0;
+        }
         let hb = 0;
         let i = 0;
         while i < hl fuel 32 {
-            let c = pcm_byte(buf, off, len, 96 + bs + i);
-            if hb == 0 && c != 0 {
-                hb = 8 * (hl - i - 1) + pcm_bitlen8(c);
+            let c = pc_in(buf, off, len, 96 + bs + i);
+            let i1 = i + 1;
+            if hb == 0 && c != 0 && i1 <= hl {
+                hb = 8 * (hl - i1) + (pcm_bitlen8(c) & 15);
             }
             i = i + 1;
+        }
+        if hb > 256 {
+            rt_fatal(SPAN_BAD);     // 8 * 31 + 8 at most
+            return 0;
         }
         let iter = 0;
         if hb > 0 {
             iter = hb - 1;
         }
         if es > 32 {
+            // iter <= 255 here: the mask changes nothing
             if osaka {
-                iter = iter + 16 * (es - 32);
+                iter = (iter & 255) + 16 * (es - 32);
             } else {
-                iter = iter + 8 * (es - 32);
+                iter = (iter & 255) + 8 * (es - 32);
             }
         }
         if iter == 0 {
             iter = 1;
         }
-        let words = (mx + 7) / 8;
+        let words = ((mx & PCM_M40) + 7) / 8;     // mx <= PCM_M40 already
         let mc = PCM_HUGE;
         if words < 4294967296 {
             mc = words * words;   // else (mx / 8)^2 >= 2^64: cost stays PCM_HUGE
         }
         if osaka {
+            if words > 128 {
+                rt_fatal(SPAN_BAD);     // Osaka returned above for sizes past 1024
+                return 0;
+            }
             if mx <= 32 {
                 mc = 16;
             } else {
-                mc = 2 * mc;
+                mc = 2 * (words * words);
             }
         }
         if words < 4294967296 && (mc == 0 || iter <= PCM_HUGE / mc) {
-            cost = mc * iter;
+            cost = pcm_cost(mc, iter);
             if osaka == 0 {
                 cost = cost / 3;
             }
@@ -355,19 +490,27 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
     if ms == 0 {
         return 0;
     }
-    if ms > 4 * (PCM_LIMBS - 4) || bs > 4 * (PCM_LIMBS - 4) {
+    if ms > PCM_NMAX4 {
+        return 2;
+    }
+    if bs > PCM_NMAX4 {
         return 2;
     }
     let i = 0;
     while i < ms fuel PCM_F4 {
-        store8(pc_out + i, 0);
+        span_st8(pc_out, PC_OUT_CAP, i, 0);
         i = i + 1;
     }
     pc_out_len = ms;
-    pcm_n = pcm_load(pcm_m, buf, off, len, 96 + bs + es, ms);
+    let ml = pcm_load(pcm_m, buf, off, len, 96 + bs + es, ms);
+    if ml > PCM_NMAX {
+        rt_fatal(SPAN_BAD);     // pcm_load returns at most PCM_NMAX limbs
+        return 0;
+    }
+    pcm_n = ml;
     let nz = 0;
     i = 0;
-    while i < pcm_n fuel PCM_LIMBS {
+    while i < ml fuel PCM_LIMBS {
         if pcm_ld(pcm_m, i) != 0 {
             nz = 1;
         }
@@ -378,33 +521,38 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
     }
     pcm_setmod();
     let n = pcm_n;
+    if n > PCM_NMAX {
+        rt_fatal(SPAN_BAD);     // pcm_setmod only strips limbs
+        return 0;
+    }
     // base mod m into pcm_b (via the product buffer)
     let bl = pcm_load(pcm_p, buf, off, len, 96, bs);
-    pcm_reduce(pcm_p, bl);
+    pcm_reduce(bl);
     i = 0;
     while i < n fuel PCM_LIMBS {
-        pcm_st(pcm_b, i, pcm_ld(pcm_p, i));
+        pcm_st(pcm_b, i, pcm_pld(i));
         pcm_st(pcm_r, i, 0);
         i = i + 1;
     }
     pcm_st(pcm_r, 0, 1);
     // r = 1 mod m
+    let n2 = 2 * n + 1;
     i = 0;
-    while i < 2 * n + 1 fuel PCM_F2 {
-        pcm_st(pcm_p, i, 0);
+    while i < n2 fuel PCM_F2 {
+        pcm_pst(i, 0);
         i = i + 1;
     }
-    pcm_st(pcm_p, 0, 1);
-    pcm_reduce(pcm_p, n);
+    pcm_pst(0, 1);
+    pcm_reduce(n);
     i = 0;
     while i < n fuel PCM_LIMBS {
-        pcm_st(pcm_r, i, pcm_ld(pcm_p, i));
+        pcm_st(pcm_r, i, pcm_pld(i));
         i = i + 1;
     }
     let started = 0;
     let k = 0;
     while k < es fuel 1099511627776 {
-        let c = pcm_byte(buf, off, len, 96 + bs + k);
+        let c = pc_in(buf, off, len, 96 + bs + k);
         let t = 0;
         while t < 8 fuel 8 {
             if started == 1 {
@@ -426,10 +574,11 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
         if q < n {
             c = (pcm_ld(pcm_r, q) >> (8 * (i % 4))) & 255;
         }
-        store8(pc_out + ms - 1 - i, c);
+        let i1 = i + 1;
+        if i1 <= ms {
+            span_st8(pc_out, PC_OUT_CAP, ms - i1, c & 255);   // c is a byte already
+        }
         i = i + 1;
     }
     return 0;
 }
-
-@legacy;
