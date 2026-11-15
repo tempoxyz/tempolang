@@ -148,6 +148,7 @@ document until it has them.
 | secp256k1 k6 field checks with the mulhi interval: ct_k6_mul, ct_k6_sqr and the inlined-reduction doubling k6_dbl drop `@trusted` (the prover's mulhi interval bounds h3 = mulhi(r7, K6_C) < 2^33, so each top word s4 + h3 + carry < 2^34 is proven) | src-tl/crypto 14,208 of 52,369 function lines checked (27.1%, from 12,747 of 52,372, 24.3%), `@trusted` 4,371 -> 2,907 lines (-3 functions, 554 -> 551); src-tl 76,701 of 272,568 (28.1%, from 75,240 of 272,571, 27.6%); annotations only: the crypto_secp256k1 ELF is byte-identical | pending | pending | Hand: tlc check0 0 violations on crypto_hooks, crypto_secp256k1, crypto_secp256k1_batch, crypto_sign, net_dpeers and net_rlpx |
 | state.tl, precompile, fork-table and alist setup and the radix sort passes check: allocations go through `ex_alloc` (`@span(return, n)`, span.tl), so `sx_init`, `sx_dl_on`, `al_init`, `fk_init`, `pcm_init`, `pc_init` and `ev_init_mem` check; `sx_rsort` is `sx_rs_pass` over `@span(src, nb, dst, nb, cnt, 8192)`, its digit scan folded into the first counting pass | src-tl/exec 20,437 -> 20,618 checked function lines (94.5% -> 95.2%), `@trusted` 1,062 -> 926 (scripts/meter.sh); sx_sort on 200,000 and 3,000 words (radix path) 8.53G -> 8.36G user instructions (-2.0%, perf stat); drivers/evm_pac.tl 3,967 checks ok, pc_sort_check catches a mutant sort | [#508](https://github.com/tempoxyz/tempolang/pull/508) | [f801d06d7](https://github.com/tempoxyz/tempolang/commit/f801d06d70c8f0259f6d43e218496b76d2acacd4) | local: scripts/meter.sh --check, tests/evm/fuse.sh (evm_pac), perf stat on a sx_sort driver |
 | span.tl's copy and zero loops check, and four word and address helpers: `ex_copy_s` over `@span(d, n, s, n)` and `ex_zero_s` over `@span(a, n)` (both `@pre(n <= 2^33)`), so `ev_zero`, `sx_bytes_copy` and `lg_cp` keep only a one-line `@trusted` pass; `w_slt_s`, `w_store4_s` and `tp_pcw_is_s` over 32-byte `@span`s | src-tl/exec 20,618 -> 20,708 checked function lines (95.2% -> 95.4%), `@trusted` 926 -> 877 (scripts/meter.sh); bench.tl user instructions arith +0.5%, stack +0.2%, mem +0.2%, mul +0.6%, div +0.4%, kecc +0.1%, sload +0.5% (perf stat, 1M iterations); drivers/evm_pac.tl 4,008 checks ok (pc_copy_check: every length 0..40, bytes past n untouched) | (this PR) | (next docs change) | local: scripts/meter.sh --check, tests/evm/fuse.sh, tests/spf/run.sh (342/342), perf stat on drivers/bench.tl |
+| Precompile return data through `np_o`: the pc_* entries and handler.tl read np_out by a `@trusted` accessor initialised once per block (`hd_kb`, `nd_mmap` rows), so their bodies check | scripts/meter.sh: checked 75,240 -> 75,195 lines (27.6%), @trusted 6,617 -> 6,711 (the accessors are counted; the gain is proven sites, not meter lines); check0 on the follower: unproven 15,223, raw 2,757, 2,546 fully proven functions; pc fuzz 8 x 2,000 ok | (this PR) | (next docs change) | local: scripts/meter.sh --check, tests/node/check0/run.sh, tests/node/pc/run.sh 8 2000 |
 
 Unreferenced (no number here, or no run on record):
 
@@ -1441,12 +1442,34 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/stream.tl` | `ns_cp_seal` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
+| `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
-| `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails |
+| `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
+| `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
 | `src-tl/node/pc.tl` | `np_rev` | raw store of the 4-byte selector into np_out, NP_OUTCAP bytes |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers pass the input buffer and an argument index |
+| `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_committee.tl` | `cc_w` | word k of cc_b, its init: nd_alloc(32 * 8); k <= 7; before the init cc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_credits.tl` | `sc_w` | word k of sc_b, allocated here on first use (nd_alloc(32 * 4)); k <= 3 |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
+| `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_kc.tl` | `kc_w` | word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_kc.tl` | `kc_sw` | word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15 |
+| `src-tl/node/pc_kc.tl` | `kc_rw` | word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19 |
+| `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
+| `src-tl/node/pc_reg.tl` | `rg_w` | word k of rg_b, its init: nd_alloc(32 * 8); k <= 5; before the init rg_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_sys.tl` | `np_pb` | word k of np_b, np_init: arena_alloc(4096); k <= 63 keeps the word in its first 2048 bytes; before the init np_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_sys.tl` | `tf_w` | word k of tf_b, its init: nd_alloc(1024); k <= 30; before the init tf_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_tip20.tl` | `np_tb` | word k of np_b, np_init: arena_alloc(4096); k <= 31 keeps the word in bytes 2048..3072; before the init np_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_tip20.tl` | `np_rx` | word k of np_rwa, allocated here on first use (nd_alloc(32 * 32)); k <= 31 |
+| `src-tl/node/pc_vc.tl` | `vc_w` | word k of vc_b, its init: arena_alloc(32 * 32); k <= 26; before the init vc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_vc2.tl` | `v2_w` | word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rpc_json.tl` | `rj_b` | raw store into rj, guarded by rj_n < RJ_CAP - 16 |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |

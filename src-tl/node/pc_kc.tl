@@ -79,7 +79,7 @@ var kc_ka_end: u64;      //   end of the calldata
     return 0;
 }
 
-@total @pre(k <= 23) fn kc_w(k: u64) -> u64 {
+@trusted("word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 23) fn kc_w(k: u64) -> u64 {
     return kc_b + 32 * k;
 }
 
@@ -734,16 +734,18 @@ fn kc_get_key(acct20: u64, key20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_zero(np_out, 160);
+    let npo1 = np_o();
+    hd_zero(npo1, 160);
     let expiry = np_be(v + 23, 8);
     let revoked = load8(v + 21) != 0;
     if expiry != 0 && revoked == 0 {
-        store8(np_out + 31, load8(v + 31));
-        hd_copy(np_out + 44, key20, 20);
-        hd_put64be(np_out + 88, expiry);
-        store8(np_out + 127, load8(v + 22) != 0);
+        let npo2 = np_o();
+        store8(npo2 + 31, load8(v + 31));
+        hd_copy(npo2 + 44, key20, 20);
+        hd_put64be(npo2 + 88, expiry);
+        store8(npo2 + 127, load8(v + 22) != 0);
     }
-    store8(np_out + 159, revoked);
+    store8(npo1 + 159, revoked);
     np_out_len = 160;
     return NP_OK;
 }
@@ -751,7 +753,8 @@ fn kc_get_key(acct20: u64, key20: u64) -> u64 {
 // effective_limit_state(account, keyId, token, now) into np_out (remaining,
 // periodEnd).
 fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
-    hd_zero(np_out, 64);
+    let npo1 = np_o();
+    hd_zero(npo1, 64);
     if gas_tempo >= Fork.T3 && hd_iszero(key20, 20) {
         return NP_OK;
     }
@@ -778,7 +781,7 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
         return r;
     }
     if gas_tempo < Fork.T3 {
-        hd_copy(np_out, rem, 32);
+        hd_copy(np_o(), rem, 32);
         return NP_OK;
     }
     let ls1 = kc_w(8);
@@ -790,7 +793,7 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     }
     let period = np_be(l1 + 8, 8);
     if period == 0 {
-        hd_copy(np_out, rem, 32);
+        hd_copy(np_o(), rem, 32);
         return NP_OK;
     }
     let sentinel = 1;
@@ -810,8 +813,9 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     }
     let pend = np_be(l1, 8);
     if now < pend {
-        hd_copy(np_out, rem, 32);
-        hd_put64be(np_out + 56, pend);
+        let npo2 = np_o();
+        hd_copy(npo2, rem, 32);
+        hd_put64be(npo2 + 56, pend);
         return NP_OK;
     }
     let elapsed = now - pend;
@@ -831,8 +835,8 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_copy(np_out + 16, l1 + 16, 16);
-    hd_put64be(np_out + 56, next);
+    hd_copy(npo1 + 16, l1 + 16, 16);
+    hd_put64be(npo1 + 56, next);
     return NP_OK;
 }
 
@@ -931,11 +935,12 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
             kc_ka_limits = lim;
             if gas_tempo >= Fork.T3 {
                 r = np_rev(KC_E_LEGACY_SEL);
-                hd_zero(np_out + 4, 32);
-                store8(np_out + 4, 0x98);
-                store8(np_out + 5, 0x0a);
-                store8(np_out + 6, 0x60);
-                store8(np_out + 7, 0x25);
+                let npo1 = np_o();
+                hd_zero(npo1 + 4, 32);
+                store8(npo1 + 4, 0x98);
+                store8(npo1 + 5, 0x0a);
+                store8(npo1 + 6, 0x60);
+                store8(npo1 + 7, 0x25);
                 np_out_len = 36;
                 return r;
             }
@@ -1097,7 +1102,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
 var kc_s: u64;           // 16 scratch words for the scope tree
 var kc_sbase: u64;       // key_scopes[ak] base slot (32 bytes)
 
-@once fn kc_sw(k: u64) -> u64 {
+@once @trusted("word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15") @span(return, 32) @pre(k <= 15) fn kc_sw(k: u64) -> u64 {
     if kc_s == 0 {
         kc_s = nd_alloc(32 * 16);
         kc_sbase = nd_alloc(32);
@@ -1662,7 +1667,7 @@ var kc_n: u64;           // length of the last kc_vlen
 // Calldata and set loops: bounded by the calldata's length or by gas.
 const KC_FUEL = 0xffffffff;
 
-@once fn kc_rw(k: u64) -> u64 {
+@once @trusted("word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19") @span(return, 32) @pre(k <= 19) fn kc_rw(k: u64) -> u64 {
     if kc_r == 0 {
         kc_r = nd_alloc(32 * 20);
     }
@@ -1978,7 +1983,7 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
 // ABI-encoded into np_out as it is read (targets, then per target its
 // selectors, then per selector its recipients).
 fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
-    let o = np_out;
+    let o = np_o();
     hd_zero(o, 96);
     store8(o + 63, 0x40);
     np_out_len = 96;

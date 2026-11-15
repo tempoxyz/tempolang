@@ -68,7 +68,7 @@ var vc_lz1: u64;
     return 0;
 }
 
-@total @pre(k <= 26) fn vc_w(k: u64) -> u64 {
+@trusted("word k of vc_b, its init: arena_alloc(32 * 32); k <= 26; before the init vc_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 26) fn vc_w(k: u64) -> u64 {
     return vc_b + 32 * k;
 }
 
@@ -466,11 +466,12 @@ fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
     }
     np_rev(sel);
     let at = 4 + 96;
-    np_u64_32(np_out + 4, 96);
+    let npo1 = np_o();
+    np_u64_32(npo1 + 4, 96);
     at = at + vc_put_msg(at, fo, fl);
-    np_u64_32(np_out + 36, at - 4);
+    np_u64_32(npo1 + 36, at - 4);
     at = at + vc_put_str(at, ip, il);
-    np_u64_32(np_out + 68, at - 4);
+    np_u64_32(npo1 + 68, at - 4);
     if gas_tempo >= Fork.T2 {
         at = at + vc_put_msg(at, 29, 39);
     } else {
@@ -502,7 +503,7 @@ fn vc_panic(code: u64) -> u64 {
 // The loaded record as an ABI Validator tuple at np_out + at, with
 // validatorAddress a20; returns the bytes written.
 fn vc_put_val(at: u64, a20: u64) -> u64 {
-    let d = np_out + at;
+    let d = np_o() + at;
     hd_copy(d, vc_pk, 32);
     hd_zero(d + 32, 32);
     store8(d + 63, load8(vc_s1 + 31) != 0);
@@ -767,7 +768,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let a20 = vc_w(17);
         hd_copy(a20, vc_s1 + 3, 20);
-        np_u64_32(np_out, 32);
+        np_u64_32(np_o(), 32);
         np_out_len = 32 + vc_put_val(32, a20);
         return NP_OK;
     }
@@ -781,8 +782,9 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         if 64 + 32 * cnt > NP_OUTCAP {
             return np_uns(128);                 // unreachable: 524k validators cost more gas than exists
         }
-        np_u64_32(np_out, 32);
-        np_u64_32(np_out + 32, cnt);
+        let npo1 = np_o();
+        np_u64_32(npo1, 32);
+        np_u64_32(npo1 + 32, cnt);
         let at = 64 + 32 * cnt;
         let i = 0;
         let a20 = vc_w(17);
@@ -802,7 +804,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
             if at + 192 + 64 + vc_in_len + vc_out_len + 64 > NP_OUTCAP {
                 return np_uns(128);             // unreachable: 16 MiB of records read costs over 1G gas
             }
-            np_u64_32(np_out + 64 + 32 * i, at - 64);
+            np_u64_32(np_o() + 64 + 32 * i, at - 64);
             at = at + vc_put_val(at, a20);
             i = i + 1;
         }

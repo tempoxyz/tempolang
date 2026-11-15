@@ -57,7 +57,7 @@ var gd_reason: u64;
     return 0;
 }
 
-@total @pre(k <= 15) fn gd_bw(k: u64) -> u64 {
+@trusted("word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 15) fn gd_bw(k: u64) -> u64 {
     return gd_b + 32 * k;      // k < 16 (gd_b + 512.. is event data)
 }
 
@@ -684,13 +684,14 @@ fn gd_recv_view(inp: u64, n: u64) -> u64 {
     } else if mode > 2 {
         return np_uns(154);             // unreachable: setReceivePolicy writes modes 0..2 (Rust: Panic(0x21))
     }
-    hd_zero(np_out, 192);
-    store8(np_out + 31, load8(c + 31) != 0);
-    hd_copy(np_out + 56, c + 23, 8);
-    store8(np_out + 95, load8(c + 22));
-    hd_copy(np_out + 120, c + 14, 8);
-    store8(np_out + 159, load8(c + 13));
-    hd_copy(np_out + 160, rv, 32);
+    let npo1 = np_o();
+    hd_zero(npo1, 192);
+    store8(npo1 + 31, load8(c + 31) != 0);
+    hd_copy(npo1 + 56, c + 23, 8);
+    store8(npo1 + 95, load8(c + 22));
+    hd_copy(npo1 + 120, c + 14, 8);
+    store8(npo1 + 159, load8(c + 13));
+    hd_copy(npo1 + 160, rv, 32);
     np_out_len = 192;
     return NP_OK;
 }
@@ -704,9 +705,10 @@ fn gd_validate_view(inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_zero(np_out, 64);
-    store8(np_out + 31, np_recv_reason == 0);
-    store8(np_out + 63, np_recv_reason);
+    let npo1 = np_o();
+    hd_zero(npo1, 64);
+    store8(npo1 + 31, np_recv_reason == 0);
+    store8(npo1 + 63, np_recv_reason);
     np_out_len = 64;
     return NP_OK;
 }

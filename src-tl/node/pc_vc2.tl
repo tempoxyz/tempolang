@@ -140,7 +140,7 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
     return 0;
 }
 
-@total @pre(k <= 38) fn v2_w(k: u64) -> u64 {
+@trusted("word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 38) fn v2_w(k: u64) -> u64 {
     return v2_b + 32 * k;
 }
 
@@ -537,10 +537,11 @@ fn v2_rev_parse(sel: u64, p: u64, l: u64, m: u64) -> u64 {
         return np_uns(144);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata
     }
     np_rev(sel);
-    np_u64_32(np_out + 4, 64);
+    let npo1 = np_o();
+    np_u64_32(npo1 + 4, 64);
     let at = 4 + 64;
     at = at + vc_put_str(at, p, l);
-    np_u64_32(np_out + 36, at - 4);
+    np_u64_32(npo1 + 36, at - 4);
     if m == V2_M_IPPORT {
         at = at + vc_put_str(at, v2_txb + 81, 39);
     } else if m == V2_M_IP {
@@ -799,7 +800,7 @@ fn v2_d_strs(nh: u64, oi: u64, oe: u64, ip: u64, il: u64, ep: u64, el: u64) -> u
 // The loaded record as an ABI Validator tuple at np_out + at; returns the
 // bytes written.
 fn v2_put_val(at: u64) -> u64 {
-    let d = np_out + at;
+    let d = np_o() + at;
     hd_copy(d, v2_pk, 32);
     hd_zero(d + 32, 12);
     hd_copy(d + 44, v2_ad, 20);
@@ -1656,8 +1657,9 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
         if 64 + 32 * cnt > NP_OUTCAP {
             return np_uns(148);                 // unreachable: 524k active validators cost more gas than exists
         }
-        np_u64_32(np_out, 32);
-        np_u64_32(np_out + 32, cnt);
+        let npo1 = np_o();
+        np_u64_32(npo1, 32);
+        np_u64_32(npo1 + 32, cnt);
         let at = 64 + 32 * cnt;
         let i = 0;
         while i < cnt fuel 4294967296 {
@@ -1677,7 +1679,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
             if at + 256 + 64 + v2_inl + v2_egl + 64 > NP_OUTCAP {
                 return np_uns(148);             // unreachable: 16 MiB of records read costs over 1G gas
             }
-            np_u64_32(np_out + 64 + 32 * i, at - 64);
+            np_u64_32(np_o() + 64 + 32 * i, at - 64);
             at = at + v2_put_val(at);
             i = i + 1;
         }
