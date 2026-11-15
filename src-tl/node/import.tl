@@ -1892,6 +1892,49 @@ var imp_px_bad: u64;        // committer: a worker of this block stopped short
 var imp_px_ndiv: u64;       // workers that left (summed over blocks)
 var imp_px_ht: u64;         // worker: sender table of the assignment
 var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
+// Load balance (committer, summed over blocks): per block, the busiest
+// and the least busy worker's recorded execution (us) and txs.
+var imp_px_bwt: [u64; 16];  // this block's execution per worker (us)
+var imp_px_bwn: [u64; 16];  // this block's txs per worker
+var imp_px_wmax: u64;
+var imp_px_wmin: u64;
+var imp_px_nmax: u64;
+var imp_px_nmin: u64;
+var imp_px_lbl7: [u8; 64] = " par_wmax_us= par_wmin_us= par_wmax_n= par_wmin_n=";
+
+// Adds the last block's busiest and least busy worker to the sums and
+// clears the block's counts.
+fn imp_px_wfold() -> u64 {
+    let hi = 0;
+    let lo = 18446744073709551615;
+    let nh = 0;
+    let nl = 18446744073709551615;
+    let w = 0;
+    while w < imp_px_w && w < 16 fuel 16 {
+        if imp_px_bwt[w] > hi {
+            hi = imp_px_bwt[w];
+        }
+        if imp_px_bwt[w] < lo {
+            lo = imp_px_bwt[w];
+        }
+        if imp_px_bwn[w] > nh {
+            nh = imp_px_bwn[w];
+        }
+        if imp_px_bwn[w] < nl {
+            nl = imp_px_bwn[w];
+        }
+        imp_px_bwt[w] = 0;
+        imp_px_bwn[w] = 0;
+        w = w + 1;
+    }
+    if nh != 0 {
+        imp_px_wmax = imp_px_wmax + hi;
+        imp_px_wmin = imp_px_wmin + lo;
+        imp_px_nmax = imp_px_nmax + nh;
+        imp_px_nmin = imp_px_nmin + nl;
+    }
+    return 0;
+}
 // Conflict groups a pipelined selector chose (drivers/node_build.tl): the
 // caller sets imp_px_gid (per tx of the next block, the index of its
 // group's first tx) and imp_px_gn to the block's length; imp_execute1
@@ -2106,6 +2149,15 @@ fn imp_px_summary() -> u64 {
 
     imp_px_put(bufaddr(imp_px_lbl4), 13);
     put_num(imp_px_troot);
+    imp_px_wfold();
+    imp_px_put(bufaddr(imp_px_lbl7), 13);
+    put_num(imp_px_wmax);
+    imp_px_put(bufaddr(imp_px_lbl7) + 13, 13);
+    put_num(imp_px_wmin);
+    imp_px_put(bufaddr(imp_px_lbl7) + 26, 12);
+    put_num(imp_px_nmax);
+    imp_px_put(bufaddr(imp_px_lbl7) + 38, 12);
+    put_num(imp_px_nmin);
     if imp_px_tim != 0 {
         imp_px_put(bufaddr(imp_px_lbl5), 13);
         put_num(imp_px_tm);
@@ -2934,6 +2986,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         }
         imp_px_pub = 0;
         imp_px_nk = imp_px_w;
+        imp_px_wfold();
         imp_px_blocks = imp_px_blocks + 1;
         imp_px_dall = 0;
         imp_px_bad = 0;
@@ -2992,6 +3045,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     state_fork_skip(0);
     imp_px_tfk = imp_px_tfk + imp_px_us() - f0;
+    imp_px_wfold();
     imp_px_blocks = imp_px_blocks + 1;
     if imp_px_aff == 1 && imp_px_nk < imp_px_w {
         imp_px_stop();           // the assignment counts every worker
@@ -3295,6 +3349,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     imp_px_tw = imp_px_tw + t1 - t0;
     imp_px_wr = imp_px_wr + (load64(h + 56) & 4294967295);
     imp_px_wx = imp_px_wx + (load64(h + 56) >> 32);
+    if (tag & 255) != 0 && (tag & 255) <= 16 {
+        let tw = (tag & 255) - 1;
+        imp_px_bwt[tw] = imp_px_bwt[tw] + (load64(h + 56) >> 32);
+        imp_px_bwn[tw] = imp_px_bwn[tw] + 1;
+    }
     if st == 1 {
         exec_par_full(full);
         let j = 0;
