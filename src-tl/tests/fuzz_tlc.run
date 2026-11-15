@@ -88,3 +88,9 @@ caps $B 0xca950000 300 $B/tlc
 # FEAT 1: @once regions guarded on G0/G1, their near misses expected as 73,
 # and a run counter per region (main exits 3 when one ran twice).
 caps $B 0xca970000 300 $B/tlc 1
+# @rec cycles (tests/fuzz_rec.tl): mutual recursion passing depth - 1,
+# with fuel loops around the cycle and an unbounded @trusted callee, must
+# build and run; near misses (depth passed whole, a member without @rec,
+# a @bound member, a call without its guard, entry past N) must be
+# rejected.
+rec $B 0x2ec00000 300 $B/tlc

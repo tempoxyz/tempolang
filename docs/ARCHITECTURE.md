@@ -329,8 +329,10 @@ allocation), so a program without them compiles as before:
 - `@must`: its result is never dropped, overwritten unread or shadowed
   on any path;
 - `@rec(N)`: recursion whose first parameter drops at every call, depth at
-  most N, with a cost bound through it; the body never declares a local of
-  the parameter's name or assigns it (69, tests/safety reject_rec_rebind);
+  most N, with a cost bound through it (the depth holds even where the cost
+  is unbounded, such as a fuel loop around the cycle: only `@bound` needs it);
+  the body never declares a local of the parameter's name or assigns it (69,
+  tests/safety reject_rec_rebind);
 - `@pre(...)`: preconditions assumed in the body and proven at each call;
   `@range(N)` on a var: every store is proven to keep it at most N
   (an `arena_alloc` or `mmap` result is known below 2^47: both are
@@ -5702,6 +5704,16 @@ state-gas reservoir.
   the checker before #296 fails it (2 unsound in 300 programs: a fact on c0
   kept across a call in the same condition that stores c0). CI runs 200
   programs with FEAT 6, the heavy list 5,000.
+  `fuzz_tlc rec` (src-tl/tests/fuzz_rec.tl) checks the `@rec` rule: 1 to 5
+  functions in one cycle, each `@rec(N) @pre(r >= 1)`, every call passing
+  r - 1 under `r >= 2`, some calls inside a loop of up to 2^40 rounds (the
+  cost saturates) and some to a `@trusted` walk with no depth (the cost is
+  unbounded); half are near misses (r passed whole, a member without
+  `@rec`, a `@bound` on a cycle of unbounded cost, a call without its
+  guard, an entry past N). A whole program must build and exit 0, a near
+  miss must be rejected. 20,000 programs: 10,204 accepted, 0 unsound, 0
+  over-strict; the checker before the depth-whatever-the-cost rule rejects
+  116 of 300 whole programs (67). CI runs 300.
   Bits 4 to 6 aim at the checker's fixed limits and span lower bounds:
   FEAT 16 draws a while loop (wl) whose body is near SF_INVT (512) tokens,
   either side, writing a loop-carried index and divisor by good or bad rules
