@@ -753,7 +753,15 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     // block's own writes too), so a record's read of a key no write of the
     // window touched, or only its own worker's records, is not checked
     if pax_trust == 1 || pax_trust == 2 {
-        pax_notes(pax_trust + 1, 16 * txs);   // 2: notes from the log, 3: the canary
+        let nn = 4194304;                     // PX_WSN: the table never grows past it
+        if txs < 262144 {
+            nn = 16 * txs;
+        }
+        if pax_trust == 1 {
+            pax_notes(2, nn);                 // notes from the log
+        } else {
+            pax_notes(3, nn);                 // and the canary
+        }
     }
     pax_wl = 1;
     pax_lp = p;
