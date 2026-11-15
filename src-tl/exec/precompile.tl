@@ -235,10 +235,10 @@ var pc_memo_out: [u64; 4];
     return p + o;
 }
 
-// p, a span of len bytes, as a span of its nw = len / 8 whole words.
-@trusted("nw * 8 <= len, checked: the nw words lie inside the len bytes; halts otherwise") @span(p, len, return, nw * 8) fn pc_wspan(p: u64, len: u64, nw: u64) -> u64 {
-    if nw > len / 8 { rt_fatal(SPAN_BAD); return 0; }
-    return p;
+// Word w of p, a span of len bytes (w < len / 8: the word lies inside it).
+@trusted("w < len / 8, checked: bytes 8w .. 8w + 8 lie inside the len bytes at p; halts otherwise") @span(p, len) fn pc_wld(p: u64, len: u64, w: u64) -> u64 {
+    if w >= len / 8 { rt_fatal(SPAN_BAD); return 0; }
+    return span_ld64(p, len / 8, w);
 }
 
 // 1 and pc_out = the cached digest when (n, input) matches the last hash.
@@ -254,7 +254,7 @@ var pc_memo_out: [u64; 4];
     let nw = len / 8;
     let w = 0;
     while w < nw fuel PC_MEMO_W {
-        if span_ld64(pc_wspan(p, len, nw), nw, w) != span_ld64(pc_memow(), PC_MEMO_W, w) {
+        if pc_wld(p, len, w) != span_ld64(pc_memow(), PC_MEMO_W, w) {
             return 0;
         }
         w = w + 1;
@@ -287,7 +287,7 @@ var pc_memo_out: [u64; 4];
     let nw = len / 8;
     let w = 0;
     while w < nw fuel PC_MEMO_W {
-        span_st64(pc_memow(), PC_MEMO_W, w, span_ld64(pc_wspan(p, len, nw), nw, w));
+        span_st64(pc_memow(), PC_MEMO_W, w, pc_wld(p, len, w));
         w = w + 1;
     }
     let q = 8 * nw;

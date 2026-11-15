@@ -3,12 +3,13 @@
 //   lg_reset()                       before each transaction
 //   lg_add(addr_w, ntop, data, n)    at LOG0..LOG4 (evm.tl): topics are the
 //                                    stack words ev_a(2) .. ev_a(1 + ntop)
-//   lg_emit(addr_w, ntop, topics, data, n)
+//   lg_emit(addr_w, ntop, topics, tn, data, n)
 //                                    a log from tl code inside a transaction
 //                                    (Tempo precompiles, fee hooks): topics =
-//                                    ntop 32-byte big-endian words at topics;
+//                                    ntop 32-byte big-endian words at topics
+//                                    (tn = 32 * ntop bytes);
 //                                    reverted like an EVM log
-//   lg_append(addr_w, ntop, topics, data, n)
+//   lg_append(addr_w, ntop, topics, tn, data, n)
 //                                    the same, outside any transaction (after
 //                                    tx_run, e.g. a node's fee Transfer log):
 //                                    never dropped until lg_reset
@@ -190,6 +191,12 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return hp;
 }
 
+// The record at heap offset hp, len bytes, as a span (trace.tl tr_log).
+@trusted("hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise") @span(return, len) fn lg_rp(hp: u64, len: u64) -> u64 {
+    if len > LG_HEAP || hp > LG_HEAP - len { rt_fatal(93); return 0; }
+    return lg_h() + hp;
+}
+
 // Data and publish for the record lg_head began at hp (log index lg_n).
 @span(data, n) fn lg_tail(hp: u64, ntop: u64, data: u64, n: u64, keep: u64) -> u64 {
     let ln = lg_n;
@@ -203,9 +210,10 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
         i = i + 1;
     }
     if tr_on == 1 && keep == 0 {
-        tr_log(ln, lg_h() + hp);    // trace.tl
+        tr_log(ln, lg_rp(hp, 44 + 32 * ntop + n));    // trace.tl
     }
     let e = (d + n + 7) / 8 * 8;
+    if lg_n >= LG_MAX { rt_fatal(93); return 0; }
     lg_n = lg_n + 1;
     lg_hp = e;
     span_st64(lg_t(), LG_MAX + 1, lg_n, e);
@@ -213,10 +221,10 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // Topics from the buffer topics (ntop 32-byte big-endian words) into the
-// record at hp.
-@span(topics, ntop * 32) fn lg_btop(hp: u64, ntop: u64, topics: u64) -> u64 {
+// record at hp; tn = 32 * ntop bytes.
+@span(topics, tn) fn lg_btop(hp: u64, ntop: u64, topics: u64, tn: u64) -> u64 {
     if ntop > 4 { rt_fatal(93); return 0; }
-    let tn = 32 * ntop;
+    if tn != 32 * ntop { rt_fatal(93); return 0; }
     let t = 0;
     while t < ntop fuel 4 {
         let q = hp + 44 + 32 * t;
@@ -249,15 +257,15 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return lg_tail(hp, ntop, data, n, 0);
 }
 
-@span(addr_w, 32, topics, ntop * 32, data, n) fn lg_emit(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+@span(addr_w, 32, topics, tn, data, n) fn lg_emit(addr_w: u64, ntop: u64, topics: u64, tn: u64, data: u64, n: u64) -> u64 {
     let hp = lg_head(addr_w, ntop, n, 0);
-    lg_btop(hp, ntop, topics);
+    lg_btop(hp, ntop, topics, tn);
     return lg_tail(hp, ntop, data, n, 0);
 }
 
-@span(addr_w, 32, topics, ntop * 32, data, n) fn lg_append(addr_w: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+@span(addr_w, 32, topics, tn, data, n) fn lg_append(addr_w: u64, ntop: u64, topics: u64, tn: u64, data: u64, n: u64) -> u64 {
     let hp = lg_head(addr_w, ntop, n, 1);
-    lg_btop(hp, ntop, topics);
+    lg_btop(hp, ntop, topics, tn);
     return lg_tail(hp, ntop, data, n, 1);
 }
 
