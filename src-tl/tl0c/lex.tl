@@ -340,7 +340,7 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
 }
 
 // Intern kw_text's words, so the S_* constants are their symbols.
-fn lx_init() -> u64 {
+@total fn lx_init() -> u64 {
     let i = 0;
     // Each word takes a byte at least, so w <= i.
     let w = 0;

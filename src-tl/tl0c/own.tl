@@ -73,7 +73,7 @@ var ow_nun: u64;
 }
 
 // The index of parameter name s in function token t's list, or SF_NONE.
-fn ow_param(t0: u64, s: u64) -> u64 {
+@total fn ow_param(t0: u64, s: u64) -> u64 {
     let k = 0;
     let t = t0;
     let e = sf_find_p(t, P_LB);
@@ -94,7 +94,7 @@ fn ow_param(t0: u64, s: u64) -> u64 {
 }
 
 // Region + 1 of the identifier at token t, or 0.
-fn ow_rof(t: u64) -> u64 {
+@total fn ow_rof(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -109,7 +109,7 @@ fn ow_rof(t: u64) -> u64 {
 }
 
 // Whether token t names a const.
-fn ow_iscn(t: u64) -> u64 {
+@total fn ow_iscn(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -279,7 +279,7 @@ fn ow_regions() -> u64 {
 }
 
 // A literal or const at t: its value, or SF_NONE.
-fn ow_num(t: u64) -> u64 {
+@total fn ow_num(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -297,7 +297,7 @@ fn ow_num(t: u64) -> u64 {
 }
 
 // Whether token t names a slot parameter of array a of function i.
-fn ow_pslot(i: u64, a: u64, t: u64) -> u64 {
+@total fn ow_pslot(i: u64, a: u64, t: u64) -> u64 {
     if i >= MAX_FN || t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -321,7 +321,7 @@ fn ow_pslot(i: u64, a: u64, t: u64) -> u64 {
 // The first token of local t's initializer in function i's body: its
 // binding is the nearest let before t in a block around t, and nothing in
 // the body assigns that name again; else SF_NONE.
-fn ow_let(i: u64, t: u64) -> u64 {
+@total fn ow_let(i: u64, t: u64) -> u64 {
     if i >= SF_FN || t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -372,7 +372,7 @@ fn ow_let(i: u64, t: u64) -> u64 {
 // R + any expression (R a region of a; the offset is its owner's), i's own
 // slot parameter of a alone or + anything (its callers are checked), or a
 // local let once from one of these and never assigned again.
-fn ow_ok(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
+@total fn ow_ok(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
     }
@@ -432,7 +432,7 @@ fn ow_ok(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
 
 // A slot argument (ow_ok): one that cannot be followed is 100 outside
 // @trusted functions, where it is counted.
-fn ow_arg(i: u64, a: u64, s: u64, e: u64, line: u64) -> u64 {
+@total fn ow_arg(i: u64, a: u64, s: u64, e: u64, line: u64) -> u64 {
     if ow_ok(i, a, s, e, line) {
         let n = ow_nck;
         if n >= T0_U64_MAX {
@@ -460,7 +460,7 @@ fn ow_arg(i: u64, a: u64, s: u64, e: u64, line: u64) -> u64 {
 }
 
 // Calls with slot parameters, and R + K, in function i's body.
-fn ow_body(i: u64) -> u64 {
+@total fn ow_body(i: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
     }

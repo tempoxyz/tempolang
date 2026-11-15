@@ -127,7 +127,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 // The length in tokens of the item at t if it is "unit NAME;",
 // "unit NAME = A * B;", "sealed NAME;" or "sealed NAME = f;" (at the top
 // level), else 0.
-fn un_item_at(t: u64) -> u64 {
+@total fn un_item_at(t: u64) -> u64 {
     if un_wunit == 0 && un_wseal == 0 {
         return 0;
     }
@@ -186,7 +186,7 @@ fn un_item_at(t: u64) -> u64 {
 
 // Before pass 1: find the unit and sealed items so p_ty knows their names
 // wherever they are used.
-fn un_scan() -> u64 {
+@total fn un_scan() -> u64 {
     let y = S_NW_LAST + 1;
     while y < n_sym fuel SYM_CAP {
         if un_word(y, 0, 4) {
@@ -280,7 +280,7 @@ fn un_scan() -> u64 {
 
 // The unit a type at tp names (a scalar one), skipping the type: 0 for
 // u64, u8, arrays and structs.
-fn un_ty() -> u64 {
+@total fn un_ty() -> u64 {
     let t = tp;
     if t >= MAX_TOK {
         fail_at(1, 0);
@@ -317,7 +317,7 @@ fn un_ty() -> u64 {
 }
 
 // The unit of the elements of an array type at token t ("[" Unit ";" ...).
-fn un_elem_at(t: u64) -> u64 {
+@total fn un_elem_at(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -339,7 +339,7 @@ fn un_elem_at(t: u64) -> u64 {
 }
 
 // Signatures' and global vars' units.
-fn un_sigs() -> u64 {
+@total fn un_sigs() -> u64 {
     let i = 0;
     while i < n_fl fuel MAX_FN {
         let s = fl_sym[i];
@@ -408,7 +408,7 @@ fn un_sigs() -> u64 {
 }
 
 // A value of unit src goes where unit dst is expected (else error code).
-fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
+@total fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
     if dst == 0 && src == 0 {
         return 0;
     }

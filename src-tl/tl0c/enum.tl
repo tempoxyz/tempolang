@@ -377,7 +377,7 @@ var en_msg: [u8; 512] = "match on | misses |expected |, found |a number or plain
 }
 
 // The symbol spelled a.b.
-fn en_dot(a: u64, b: u64) -> u64 {
+@total fn en_dot(a: u64, b: u64) -> u64 {
     let n = en_buf_sym(a, 0);
     if n >= 500 {
         fail_at(1, 0);
@@ -389,7 +389,7 @@ fn en_dot(a: u64, b: u64) -> u64 {
 
 // The symbol of en_text's word k, + 1; with always 0, only when the source
 // spelled it (it was interned before), else 0.
-fn en_word(k: u64, always: u64) -> u64 {
+@total fn en_word(k: u64, always: u64) -> u64 {
     let p = 0;
     let j = 0;
     if k >= 16 {
@@ -639,7 +639,7 @@ fn en_want(want: u64, s: u64, e: u64, line: u64) -> u64 {
 
 // ---- pass 1: enums, signatures, globals and consts ----
 
-fn en_scan_enum(i: u64) -> u64 {
+@total fn en_scan_enum(i: u64) -> u64 {
     if en_p(i + 2, P_LB) == 0 {
         if i >= MAX_TOK {
             fail_at(1, 0);
@@ -780,7 +780,7 @@ fn en_ty_at(i: u64) -> u64 {
     return 0;
 }
 
-fn en_scan_fn(i: u64) -> u64 {
+@total fn en_scan_fn(i: u64) -> u64 {
     if i >= EN_TOK1 {
         fail_at(1, 0);
     }
@@ -832,7 +832,7 @@ fn en_scan_fn(i: u64) -> u64 {
     return 0;
 }
 
-fn en_pass1() -> u64 {
+@total fn en_pass1() -> u64 {
     // Enum names first: signatures may name enums declared later.
     let i = 0;
     let depth = 0;
@@ -903,7 +903,7 @@ fn en_pass1() -> u64 {
 // ---- pass 2: the rewrite ----
 
 // Pushes the bytes of the string token t onto the string pool.
-fn en_push_str(t: u64, line: u64) -> u64 {
+@total fn en_push_str(t: u64, line: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -926,7 +926,7 @@ fn en_push_str(t: u64, line: u64) -> u64 {
 }
 
 // An enum declaration at i (the word enum): its items.
-fn en_decl(i: u64, priv: u64) -> u64 {
+@total fn en_decl(i: u64, priv: u64) -> u64 {
     if i >= EN_TOK1 {
         fail_at(1, 0);
     }
@@ -1048,7 +1048,7 @@ fn en_decl(i: u64, priv: u64) -> u64 {
 // entry is variant k's however the source lists them.
 var en_tabtok: [u64; EN_MAXV];
 
-fn en_table_at(i: u64) -> u64 {
+@total fn en_table_at(i: u64) -> u64 {
     if i >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -1343,7 +1343,7 @@ fn en_arms(b: u64, c: u64, st: u64, line: u64) -> u64 {
 
 // The next arm of the innermost match, at j: emits its if, else if or
 // else and returns the index of its block's brace.
-fn en_arm_head(j: u64) -> u64 {
+@total fn en_arm_head(j: u64) -> u64 {
     // Called with a match open; it has fewer arms than tokens.
     let ns = en_nms;
     if ns == 0 || ns > EN_MAXM || j >= MAX_TOK {
@@ -1745,7 +1745,7 @@ fn en_check(i: u64) -> u64 {
 }
 
 // A function's head at i (the word fn): its parameters' types as locals.
-fn en_fn_head(i: u64) -> u64 {
+@total fn en_fn_head(i: u64) -> u64 {
     let sp = en_stamp;
     if sp >= T0_U64_MAX || i >= EN_TOK1 {
         fail_at(1, 0);
@@ -1897,7 +1897,7 @@ fn t0_enum() -> u64 {
 }
 
 // After pass 1 (decls): an enum's variants have distinct values.
-fn en_post() -> u64 {
+@total fn en_post() -> u64 {
     let e = 0;
     while e < en_n fuel EN_MAXE {
         if en_explicit[e] {

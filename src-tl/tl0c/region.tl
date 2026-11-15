@@ -102,7 +102,7 @@ var rg_ncall: u64;
 
 // Once per program, after sf_graph: functions whose name appears as a
 // value (not followed by "(") are address-taken.
-fn rg_scan_addr() -> u64 {
+@total fn rg_scan_addr() -> u64 {
     let t = 0;
     while t < t0_n_tok fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) == 0 {
@@ -158,7 +158,7 @@ fn rg_scan_addr() -> u64 {
 
 // A site of function sf_cur just proven by a requirement on one of its
 // parameters (which its callers then prove).
-fn rg_defer() -> u64 {
+@total fn rg_defer() -> u64 {
     if sf_quiet || sf_infer {
         return 0;
     }
@@ -433,7 +433,7 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
 
 // After rg_add, for a + the interval prover could not prove: proven when
 // the sum stays in the region (a parameter's becomes a requirement).
-fn rg_add_ok() -> u64 {
+@total fn rg_add_ok() -> u64 {
     if sf_quiet || sf_infer {
         return 0;
     }
@@ -481,7 +481,7 @@ fn rg_raw(a: u64, w: u64) -> u64 {
 }
 
 // Whether the argument at stack index a plus q cannot overflow.
-fn rg_ovf_ok(a: u64, q: u64) -> u64 {
+@total fn rg_ovf_ok(a: u64, q: u64) -> u64 {
     if a >= SF_ARGS {
         fail_at(1, 0);
     }
@@ -574,7 +574,7 @@ var rg_txt: [u8; 160] = "region: \0 raw sites and \0 additions proven, \0 call s
     return 0;
 }
 
-fn rg_report() -> u64 {
+@total fn rg_report() -> u64 {
     let nf = 0;
     let i = 0;
     while i < n_fl fuel SF_FN {
@@ -631,7 +631,7 @@ fn rg_report() -> u64 {
 // requirements, a span is declared, so it holds on call cycles too.
 
 // The k-th (from 0) parameter symbol of function i, or SF_NONE.
-fn rg_pnth(i: u64, k: u64) -> u64 {
+@total fn rg_pnth(i: u64, k: u64) -> u64 {
     if i >= MAX_FN {
         fail_at(1, 0);
     }
@@ -671,7 +671,7 @@ fn rg_pnth(i: u64, k: u64) -> u64 {
 }
 
 // The index of function i's parameter s, or SF_NONE.
-fn rg_pof(i: u64, s: u64) -> u64 {
+@total fn rg_pof(i: u64, s: u64) -> u64 {
     let k = 0;
     while k < RG_PLIST fuel RG_PLIST {
         let p = rg_pnth(i, k);
@@ -689,7 +689,7 @@ fn rg_pof(i: u64, s: u64) -> u64 {
 // A span length token t: 1 with the constant in rg_sc, 2 with a
 // parameter's index in rg_sc, 0 malformed.
 var rg_sc: u64;
-fn rg_slen(i: u64, t: u64) -> u64 {
+@total fn rg_slen(i: u64, t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -717,7 +717,7 @@ fn rg_slen(i: u64, t: u64) -> u64 {
 }
 
 // After function i's (name s) parameters: its spans' forms.
-fn rg_spans(i: u64, s: u64, line: u64) -> u64 {
+@total fn rg_spans(i: u64, s: u64, line: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -866,7 +866,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
 
 // The atom "x + K op y" (or "y op x + K"), tokens s..s+5, holding (pos) or
 // not: the fact x + d <= y it gives.
-fn rg_atom5(s: u64, pos: u64) -> u64 {
+@total fn rg_atom5(s: u64, pos: u64) -> u64 {
     let x = SF_NONE;
     let y = SF_NONE;
     let kk = 0;

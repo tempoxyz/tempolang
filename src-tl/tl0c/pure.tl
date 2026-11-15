@@ -189,4 +189,3 @@ fn pu_compute() -> u64 {
     }
     return 0;
 }
-@legacy;

@@ -492,7 +492,7 @@ fn ty_align(t: u64) -> u64 {
 
 // Every caller's x is a data offset (at most T0_MAX_DATA) and its m an
 // alignment (1 or 8).
-fn round_up(x: u64, m: u64) -> u64 {
+@total fn round_up(x: u64, m: u64) -> u64 {
     if m == 0 || m > 8 || x > T0_MAX_DATA {
         fail_at(1, 0);
     }
