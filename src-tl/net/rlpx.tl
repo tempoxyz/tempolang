@@ -77,14 +77,14 @@ var rx_sig: [u8; 65];
 // --- crypto calls (crypto/*.tl is not checked) -------------------------------
 
 // An AES-256 context under key (IV zero) in x, or a new one when x is 0.
-@trusted("call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key") fn rx_ax(x: u64, key: u64) -> u64 {
+@trusted("call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key") @span(key, 32) fn rx_ax(x: u64, key: u64) -> u64 {
     if x == 0 {
         return ax_new(key, 32, 0);
     }
     return ax_init(x, key, 32, 0);
 }
 
-@trusted("call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out") fn rx_ecb(x: u64, src: u64, dst: u64) -> u64 {
+@trusted("call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out") @span(src, 16, dst, 16) fn rx_ecb(x: u64, src: u64, dst: u64) -> u64 {
     return ax_ecb(x, src, dst);
 }
 
@@ -97,15 +97,24 @@ var rx_sig: [u8; 65];
     return k;
 }
 
-@trusted("call into crypto/keccak_stream.tl: absorb n caller bytes") fn rx_kxu(k: u64, a: u64, n: u64) -> u64 {
+@trusted("call into crypto/keccak_stream.tl: absorb n caller bytes") @span(a, n) fn rx_kxu(k: u64, a: u64, n: u64) -> u64 {
     return kx_update(k, a, n);
 }
 
-@trusted("call into crypto/keccak_stream.tl: the 32-byte digest") fn rx_kxd(k: u64, out: u64) -> u64 {
+// n bytes of (a, an) absorbed; halts unless they fit.
+@span(a, an) fn rx_kxus(k: u64, a: u64, an: u64, n: u64) -> u64 {
+    if n > an {
+        rt_fatal(70);
+        return 0;
+    }
+    return rx_kxu(k, a, n);
+}
+
+@trusted("call into crypto/keccak_stream.tl: the 32-byte digest") @span(out, 32) fn rx_kxd(k: u64, out: u64) -> u64 {
     return kx_digest(k, out);
 }
 
-@trusted("call into crypto/secp256k1_sign.tl: sign a 32-byte hash") fn rx_sign(h: u64, k: u64, out: u64) -> u64 {
+@trusted("call into crypto/secp256k1_sign.tl: sign a 32-byte hash") @span(h, 32, k, 32, out, 65) fn rx_sign(h: u64, k: u64, out: u64) -> u64 {
     return sign_hash(h, k, out);
 }
 
@@ -203,7 +212,7 @@ var rx_sig: [u8; 65];
 
 @span(c, RX_SIZE, eph, 32, nonce, 32) fn rx_set_eph(c: u64, eph: u64, nonce: u64) -> u64 {
     rx_cp(c + RX_EPRIV, eph, 32);
-    ei_pub(rx_at(c, RX_EPRIV), rx_at(c, RX_EPUB));
+    ei_pub(c + RX_EPRIV, rx_at(c, RX_EPUB));
     rx_cp(c + RX_NONCE, nonce, 32);
     return 0;
 }
@@ -278,12 +287,12 @@ var rx_sig: [u8; 65];
     if rx_sigmsg(c, c + RX_NONCE) == 0 {
         return 0;
     }
-    if rx_sign(bufaddr(rx_sd), rx_at(c, RX_EPRIV), bufaddr(rx_sig)) != 0 {
+    if rx_sign(rx_sd, c + RX_EPRIV, rx_sig) != 0 {
         return 0;
     }
     let p = 3;
     let w = 0;
-    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, bufaddr(rx_sig), 65);
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_sig, 65);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -505,21 +514,25 @@ fn rx_list(m: u64) -> u64 {
 
 // A MAC state: keccak.init((mac-secret ^ nonce) || pkt), in the state at
 // k (0: a new one).
-@span(c, RX_SIZE, nonce, 32) fn rx_macinit(c: u64, k: u64, nonce: u64, pkt: u64, n: u64) -> u64 {
+@span(c, RX_SIZE, nonce, 32) fn rx_macinit(c: u64, k: u64, nonce: u64, po: u64, n: u64) -> u64 {
+    if po > RX_SIZE {
+        rt_fatal(70);
+        return 0;
+    }
     k = rx_kx(k);
     let i = 0;
     while i < 32 fuel 32 {
         rx_sd[i] = mem_ld8(c, RX_SIZE, RX_MACS + i) ^ mem_ld8(nonce, 32, i);
         i = i + 1;
     }
-    rx_kxu(k, bufaddr(rx_sd), 32);
-    rx_kxu(k, pkt, n);
+    rx_kxu(k, rx_sd, 32);
+    rx_kxus(k, c + po, RX_SIZE - po, n);
     return k;
 }
 
 @span(c, RX_SIZE) fn rx_derive(c: u64) -> u64 {
     let h = bufaddr(rx_h);
-    if ei_ecdh(rx_at(c, RX_EPRIV), rx_at(c, RX_REPUB), rx_h) == 0 {
+    if ei_ecdh(c + RX_EPRIV, rx_at(c, RX_REPUB), rx_h) == 0 {
         return RX_E_KEY;
     }
     // h = ephemeral-key || keccak(recipient-nonce || initiator-nonce)
@@ -533,14 +546,14 @@ fn rx_list(m: u64) -> u64 {
     rx_cpd(rx_h, 128, 96, c + io, 32);
     keccak256(mem_at(h, 128, 64), 64, mem_at(h, 128, 32));
     rx_kh(64, mem_at(h, 128, 32));        // shared-secret
-    rx_kh(64, rx_at(c, RX_AESS));         // aes-secret
+    rx_kh(64, c + RX_AESS);         // aes-secret
     rx_cpd(rx_h, 128, 32, c + RX_AESS, 32);
-    rx_kh(64, rx_at(c, RX_MACS));         // mac-secret
-    rx_st(c, RX_ENC, rx_ax(rx_ld(c, RX_ENC), rx_at(c, RX_AESS)));
-    rx_st(c, RX_DEC, rx_ax(rx_ld(c, RX_DEC), rx_at(c, RX_AESS)));
-    rx_st(c, RX_MACC, rx_ax(rx_ld(c, RX_MACC), rx_at(c, RX_MACS)));
-    let a = rx_macinit(c, rx_ld(c, RX_EMAC), c + ro, rx_at(c, RX_AUTH), rx_ld(c, RX_AUTHN));
-    let k = rx_macinit(c, rx_ld(c, RX_IMAC), c + io, rx_at(c, RX_ACK), rx_ld(c, RX_ACKN));
+    rx_kh(64, c + RX_MACS);         // mac-secret
+    rx_st(c, RX_ENC, rx_ax(rx_ld(c, RX_ENC), c + RX_AESS));
+    rx_st(c, RX_DEC, rx_ax(rx_ld(c, RX_DEC), c + RX_AESS));
+    rx_st(c, RX_MACC, rx_ax(rx_ld(c, RX_MACC), c + RX_MACS));
+    let a = rx_macinit(c, rx_ld(c, RX_EMAC), c + ro, RX_AUTH, rx_ld(c, RX_AUTHN));
+    let k = rx_macinit(c, rx_ld(c, RX_IMAC), c + io, RX_ACK, rx_ld(c, RX_ACKN));
     if rx_ld(c, RX_INIT) == 1 {
         rx_st(c, RX_EMAC, a);
         rx_st(c, RX_IMAC, k);
@@ -559,30 +572,30 @@ var rx_dg: [u8; 32];
 // header-mac: update the state with aes(mac, digest[:16]) ^ header-ct;
 // the new digest's first 16 bytes land in rx_dg.
 @span(c, RX_SIZE, ct, 16) fn rx_mac_hdr(c: u64, k: u64, ct: u64) -> u64 {
-    rx_kxd(k, bufaddr(rx_dg));
-    rx_ecb(rx_ld(c, RX_MACC), bufaddr(rx_dg), bufaddr(rx_seed));
+    rx_kxd(k, rx_dg);
+    rx_ecb(rx_ld(c, RX_MACC), rx_dg, rx_seed);
     let i = 0;
     while i < 16 fuel 16 {
         rx_seed[i] = rx_seed[i] ^ mem_ld8(ct, 16, i);
         i = i + 1;
     }
-    rx_kxu(k, bufaddr(rx_seed), 16);
-    rx_kxd(k, bufaddr(rx_dg));
+    rx_kxu(k, rx_seed, 16);
+    rx_kxd(k, rx_dg);
     return 0;
 }
 
 // frame-mac over the body ciphertext ct[0..n]; result in rx_dg[0..16].
-@span(c, RX_SIZE) fn rx_mac_body(c: u64, k: u64, ct: u64, n: u64) -> u64 {
-    rx_kxu(k, ct, n);
-    rx_kxd(k, bufaddr(rx_dg));
-    rx_ecb(rx_ld(c, RX_MACC), bufaddr(rx_dg), bufaddr(rx_seed));
+@span(c, RX_SIZE, ct, cn) fn rx_mac_body(c: u64, k: u64, ct: u64, cn: u64, n: u64) -> u64 {
+    rx_kxus(k, ct, cn, n);
+    rx_kxd(k, rx_dg);
+    rx_ecb(rx_ld(c, RX_MACC), rx_dg, rx_seed);
     let i = 0;
     while i < 16 fuel 16 {
         rx_seed[i] = rx_seed[i] ^ rx_dg[i];
         i = i + 1;
     }
-    rx_kxu(k, bufaddr(rx_seed), 16);
-    rx_kxd(k, bufaddr(rx_dg));
+    rx_kxu(k, rx_seed, 16);
+    rx_kxd(k, rx_dg);
     return 0;
 }
 
@@ -657,12 +670,16 @@ fn rx_body_len(size: u64) -> u64 {
     rx_cpd(out, on, 32, data, n);
     rx_pad(out + 32, on - 32, n, pn);
     ei_ctr(enc, body, pn);
-    rx_mac_body(c, k, body, pn);
     let tp = 32 + pn;
     if tp > on {
         rt_fatal(70);
         return 0;
     }
+    if 32 > on {
+        rt_fatal(70);
+        return 0;
+    }
+    rx_mac_body(c, k, out + 32, on - 32, pn);
     rx_cpd(out, on, tp, rx_dg, 16);
     return on;
 }
@@ -716,11 +733,11 @@ fn rx_body_len(size: u64) -> u64 {
 }
 
 @span(c, RX_SIZE, in, e) fn rx_open_body_s(c: u64, in: u64, e: u64, pn: u64) -> u64 {
-    rx_mac_body(c, rx_ld(c, RX_IMAC), in, pn);
     if pn > e {
         rt_fatal(70);
         return 0;
     }
+    rx_mac_body(c, rx_ld(c, RX_IMAC), in, e, pn);
     if rx_dgdiff(in + pn, e - pn) != 0 {
         return U64_ALL;
     }

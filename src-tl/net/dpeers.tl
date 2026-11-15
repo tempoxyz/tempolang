@@ -151,6 +151,8 @@ var dw_kb: [u8; 4096];
 var dw_one: [u8; 8];
 var dw_sol: [u8; 16];
 var dw_gp: u64;
+// The length the last node_dw_get / node_dw_block returned (dw_gp maps that many bytes).
+var dw_gn: u64;
 var dw_now: u64;
 // counters
 var dw_n_in: u64;          // connections accepted
@@ -279,8 +281,9 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return node_dw_have(h);
 }
 
-@trusted("the program's hook node_dw_get: the raw length of hash h's transaction (dw_gp its bytes)") fn dw_get(h: u64) -> u64 {
-    return node_dw_get(h);
+@trusted("the program's hook node_dw_get: the raw length of hash h's transaction (dw_gp its bytes, dw_gn their count)") fn dw_get(h: u64) -> u64 {
+    dw_gn = node_dw_get(h);
+    return dw_gn;
 }
 
 @trusted("the program's hook node_dw_tx: 1 when transaction raw (n bytes) entered the pool") fn dw_tx(raw: u64, n: u64) -> u64 {
@@ -291,8 +294,9 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return node_dw_live(i);
 }
 
-@trusted("the program's hook node_dw_block: a held block's length by hash or number (dw_gp its bytes)") fn dw_block(h: u64, num: u64) -> u64 {
-    return node_dw_block(h, num);
+@trusted("the program's hook node_dw_block: a held block's length by hash or number (dw_gp its bytes, dw_gn their count)") fn dw_block(h: u64, num: u64) -> u64 {
+    dw_gn = node_dw_block(h, num);
+    return dw_gn;
 }
 
 // --- bytes ------------------------------------------------------------------
@@ -405,8 +409,8 @@ fn dw_mul(a: u64, b: u64) -> u64 {
 }
 
 // The bytes node_dw_block / node_dw_get left at dw_gp (gn of them).
-@trusted("dw_gp maps gn bytes (the hook node_dw_block / node_dw_get returned gn); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn dw_gp_at(a: u64, n: u64, gn: u64) -> u64 {
-    if dw_gp == 0 || a < dw_gp || n > gn || a - dw_gp > gn - n {
+@trusted("dw_gp maps dw_gn bytes (dw_get / dw_block recorded the hook's length); gn == dw_gn and a..a+n inside it are checked here; halts otherwise") @span(return, n) fn dw_gp_at(a: u64, n: u64, gn: u64) -> u64 {
+    if dw_gp == 0 || gn != dw_gn || a < dw_gp || n > gn || a - dw_gp > gn - n {
         rt_fatal(70);
         return 0;
     }
