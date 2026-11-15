@@ -143,7 +143,7 @@ var pax_st: [u8; 32] = "/topology/thread_siblings_list";
 var pax_sc: [u8; 32] = "/topology/core_siblings_list";
 var pax_ts: [u8; 16];        // nanosleep
 var pax_k6: [u8; 16] = "TL_PARX_D=";
-var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers
+var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers (k >= 2: on k)
 var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the verifier's
 var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
 var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
@@ -371,8 +371,10 @@ fn pax_zero(m: u64) -> u64 {
     // the roots verifier (TL_PARX_D) needs a core of its own: when the
     // workers took every other one, the last worker's goes to it, from three
     // workers on (the workers but one run a few percent of the records; the
-    // roots are a third of the committer's time)
-    if pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_free() == 0 {
+    // roots are a third of the committer's time). TL_PARX_D=k (k >= 2)
+    // splits each root between k processes (store/trie_async.tl pv_): the
+    // last workers' cores go to them until k are free or two workers are left
+    while pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_nfree() < pax_d fuel PAX_MAXW {
         n = n - 1;
         pax_cmask(n);
     }
@@ -407,6 +409,19 @@ fn pax_zero(m: u64) -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// The CPUs of pax_cm outside the committer's core.
+fn pax_nfree() -> u64 {
+    let c = 0;
+    let k = 0;
+    while c < PAX_NCPU fuel PAX_NCPU {
+        if pax_bit(bufaddr(pax_cm), c) == 1 && pax_bit(bufaddr(pax_sm), c) == 0 {
+            k = k + 1;
+        }
+        c = c + 1;
+    }
+    return k;
 }
 
 // 1 when pax_cm holds a CPU outside the committer's core.

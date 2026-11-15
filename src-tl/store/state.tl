@@ -674,6 +674,21 @@ fn st_smk(a: u64, slot32: u64) -> u64 {
     return e;
 }
 
+// st_smk with the slot's trie key hslot32 given (not hashed again).
+fn st_smk_h(a: u64, slot32: u64, hslot32: u64) -> u64 {
+    let k = st_skey(a, slot32);
+    let c = st_sfind(k, 1);
+    let e = load64(c);
+    if e != 0 {
+        return e;
+    }
+    e = st_snew(a, slot32, c);
+    if e != ST_FULL {
+        st_cp32(e + ST_S_HSLOT, hslot32);
+    }
+    return e;
+}
+
 // A code entry for hash ch32 with room for len bytes, entered at cell h;
 // ST_FULL when the code slabs are used up.
 fn st_cnew_ent(ch32: u64, len: u64, h: u64) -> u64 {
@@ -1332,6 +1347,31 @@ fn st_sync() -> u64 {
         i = i + 1;
     }
     st_dan = 0;
+    return 0;
+}
+
+// The paths of slot records l[i..i + MM_PFW) (at most n) in their storage
+// tries, and of account records into the account trie, walked together
+// ahead of their inserts (mpt_mem.tl mm_pfw_go): prefetches only (the
+// split-root processes' inserts, store/trie_async.tl).
+fn st_pf_slots(l: u64, i: u64, n: u64) -> u64 {
+    let j = i;
+    while j < n && j < i + MM_PFW fuel MM_PFW {
+        let s = load64(l + 8 * j);
+        mm_pfw_add(load64(load64(s + ST_S_ACCT) + ST_A_SNODE), s + ST_S_HSLOT);
+        j = j + 1;
+    }
+    mm_pfw_go();
+    return 0;
+}
+
+fn st_pf_accts(l: u64, i: u64, n: u64) -> u64 {
+    let j = i;
+    while j < n && j < i + MM_PFW fuel MM_PFW {
+        mm_pfw_add(st_atrie, load64(l + 8 * j) + ST_A_HKEY);
+        j = j + 1;
+    }
+    mm_pfw_go();
     return 0;
 }
 
@@ -2363,5 +2403,17 @@ fn st_img_take(w: u64) -> u64 {
     st_in_block = 0;
     st_root_ok = 0;
     return 0;
+}
+
+// st_delta_slot with the slot's trie key hslot32 given.
+fn st_delta_slot_h(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
+    let s = st_smk_h(a, slot32, hslot32);
+    if s == ST_FULL {
+        return 0;
+    }
+    st_cp32(s + ST_S_VAL, val32);
+    st_dirty_s(s);
+    st_dirty_a(a);
+    return s;
 }
 @legacy;

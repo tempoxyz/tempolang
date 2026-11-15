@@ -15,6 +15,12 @@ var ta_rbusy_us: u64;
 var ta_pid: u64;
 var ta_rq_root: u64;
 var ta_rq_bloom: u64;
+var ta_nw: u64;
+var ta_minc: u64;
+var ta_root_us: u64;
+var ta_idle_us: u64;
+var ta_max_us: u64;
+var ta_nbig: u64;
 
 @trusted("stub: a follower build without the full state refuses an A line and halts (exit 8)") fn ta_start() -> u64 {
     exit(8);
