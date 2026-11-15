@@ -1847,8 +1847,10 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     // a reshare that adds validators: its players and the next round's
     // join the peer set (commonware tracks both), so they are accepted
     // and dealt to
-    vd_track(ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
-    vd_track(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext);
+    let opn1850 = ep_o_playersn;
+    vd_track(ep_oplayersw(opn1850), opn1850, ep_o_nplayers);
+    let onn1851 = ep_o_nextn;
+    vd_track(ep_onextw(onn1851), onn1851, ep_o_nnext);
     // the peers track this epoch's players and next players now: dial at
     // once whatever backoff an earlier refused or failed dial left, so a
     // next player a reshare adds reaches every dealer in the round's
@@ -1878,7 +1880,8 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_gone = 0;
     if vd_me != U64_ALL {
         vd_was_player = 1;
-    } else if vd_was_player == 1 && ep_set_find(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, vd_mypk) == U64_ALL {
+    let onn1881 = ep_o_nextn;
+    } else if vd_was_player == 1 && ep_set_find(ep_onextw(onn1881), onn1881, ep_o_nnext, vd_mypk) == U64_ALL {
         vd_gone = 1;
         vd_alone_t = now;
         vd_alone_p = vd_fin + vd_sync_ok;
@@ -1899,7 +1902,8 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     }
     // the DKG round of this epoch (dealers = its players)
     let vcn = vd_pcn;
-    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, pn, n, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
+    let onn1902 = ep_o_nextn;
+    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, pn, n, ep_onextw(onn1902), onn1902, ep_o_nnext, 1);
     vd_rescan_logs(epoch);
     if ep_outcome(vd_cur, vd_curn) != 1 {
         vd_die(30);
@@ -2085,7 +2089,8 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         dk_why = DK_W_ROUND;
     } else {
         let ocn = ep_o_cn;
-        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
+        let opn2088 = ep_o_playersn;
+        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(opn2088), opn2088, ep_o_nplayers);
     }
     vd_put_epoch_end();
     let hs = 0;

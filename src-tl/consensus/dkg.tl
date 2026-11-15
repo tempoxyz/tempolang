@@ -55,7 +55,7 @@
 //                               1 when the outcome's share for us is in
 //                               dk_share (32 bytes, big-endian), checked
 //                               against coef; else dk_why says why not
-//   dk_g2_eval(coef, t, x, out) the polynomial of t compressed G2
+//   dk_g2_eval(coef, cn, t, x, out) the polynomial of t compressed G2
 //                               coefficients at x, compressed into out
 // and the dealer's side below (dk_deal_*).
 
