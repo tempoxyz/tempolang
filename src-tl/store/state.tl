@@ -94,6 +94,7 @@ var st_n_full: u64;   // writes refused for a full slab
 var st_srt: u64;      // st_compact: an account's slot records
 var st_srt2: u64;     // the same grouped by trie key (st_put_slots)
 var st_scnt: u64;     // 65536 counts
+var st_dsrt: u64;     // st_sync: the dirty records ordered by trie key
 // st_track_begin: records written since (bit i of st_trk_a / st_trk_s for
 // account / slot record i), and the code entries from st_trk_cn on: what
 // a delta snapshot (node/snap.tl) holds
@@ -164,6 +165,7 @@ fn st_init() -> u64 {
     st_j = mmap(ST_J_REC * ST_J_CAP);
     st_da = mmap(8 * ST_D_CAP);
     st_ds = mmap(8 * ST_D_CAP);
+    st_dsrt = mmap(8 * ST_D_CAP);
     st_tmp = arena_alloc(4096);
     st_kempty = arena_alloc(32);
     st_root = arena_alloc(32);
@@ -940,8 +942,9 @@ fn st_put_acct(a: u64) -> u64 {
 
 fn st_sync() -> u64 {
     let i = 0;
+    let ds = st_sync_order(st_ds, st_dsn, ST_S_HSLOT);
     while i < st_dsn fuel 1099511627776 {
-        let s = load64(st_ds + 8 * i);
+        let s = load64(ds + 8 * i);
         store64(s + ST_S_DIRTY, 0);
         st_put_slot(s);
         if st_canary != 3 {
@@ -962,14 +965,55 @@ fn st_sync() -> u64 {
     }
     mm_flush_run();
     i = 0;
+    let da = st_sync_order(st_da, st_dan, ST_A_HKEY);
     while i < st_dan fuel 1099511627776 {
-        let a = load64(st_da + 8 * i);
+        let a = load64(da + 8 * i);
         store64(a + ST_A_DIRTY, 0);
         st_put_acct(a);
         i = i + 1;
     }
     st_dan = 0;
     return 0;
+}
+
+// The n records at src in the order of their trie keys' first 12 bits (the
+// key at offset off of each record), at st_dsrt, or src itself when n is
+// small. Consecutive inserts then walk the trie's shared top levels while
+// they are in the cache and its lower levels in address order (a trie
+// loaded or compacted from sorted keys keeps neighbours close); the trie is
+// the same in any order.
+const ST_SYNC_SORT = 512;
+fn st_sync_order(src: u64, n: u64, off: u64) -> u64 {
+    if n < ST_SYNC_SORT {
+        return src;
+    }
+    st_zero(st_scnt, 8 * 4096);
+    let j = 0;
+    while j < n fuel 1099511627776 {
+        let r = load64(src + 8 * j) + off;
+        let b = (load8(r) << 4) | (load8(r + 1) >> 4);
+        store64(st_scnt + 8 * b, load64(st_scnt + 8 * b) + 1);
+        j = j + 1;
+    }
+    let acc = 0;
+    j = 0;
+    while j < 4096 fuel 4096 {
+        let c = load64(st_scnt + 8 * j);
+        store64(st_scnt + 8 * j, acc);
+        acc = acc + c;
+        j = j + 1;
+    }
+    j = 0;
+    while j < n fuel 1099511627776 {
+        let e = load64(src + 8 * j);
+        let r = e + off;
+        let b = (load8(r) << 4) | (load8(r + 1) >> 4);
+        let at = load64(st_scnt + 8 * b);
+        store64(st_dsrt + 8 * at, e);
+        store64(st_scnt + 8 * b, at + 1);
+        j = j + 1;
+    }
+    return st_dsrt;
 }
 
 // The n slot records at st_srt into their account's storage trie. A large
@@ -1535,6 +1579,7 @@ fn st_compact_par() -> u64 {
                     mm_set(b, MM_CH + g, load64(st_tk + 32 * (t + g) + 24));
                     g = g + 1;
                 }
+                mm_set(b, MM_DM, 65535);
                 store64(a + ST_A_SNODE, b);
             } else {
                 // a nibble with no slot: the whole trie here
