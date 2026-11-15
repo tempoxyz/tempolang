@@ -1274,6 +1274,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
+| `src-tl/store/trie_async.tl` | `ta_rq_check` | raw loads of the receipts section, bounded by the reader's TA_CAP check |
+| `src-tl/store/trie_async.tl` | `ta_await` | poll(2) on the verifier's pipe with a scratch pollfd in ta_tmp |
 | `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `ta_start` | mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
 | `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
@@ -3498,7 +3500,11 @@ applying them (ta_apply). A process waiting on the others yields for up to
 storage tries> root_us=<verifier busy> idle_us=<waiting for blocks>
 max_us=<slowest block>". tests/node/snap section 11 runs the 420 mainnet
 blocks with 2 and 3 processes (four storage tries split with members 2),
-the flipped root and both canaries.
+the flipped root and the four canaries. In a replay under TL_PARX,
+TL_PARX_D=k (k >= 2) starts the verifier with k processes: the placement
+gives the last workers' cores to it until k are free (or two workers are
+left), and the verifier forks its helpers once the first block is in the
+pipe, so they inherit the CPUs it was pinned to.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83

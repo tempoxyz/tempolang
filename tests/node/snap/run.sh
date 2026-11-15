@@ -251,9 +251,10 @@ done
 if { mb; echo "D 0 3 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260$' "$OUT/a.log" \
   && ok 1 "split roots: a flipped root is first_bad=4260 (exit 44)" || ok 0 "split roots: a flipped root (exit $st)"
-for c in 1 2; do
+for c in 1 2 3 4; do
+  b=1; [ $c = 3 ] && b=2; [ $c = 4 ] && b=3
   if { mb; echo "D $c 3 2"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-  [ "$st" = 44 ] && grep -q '^async_root checked=[0-9]* bad=1 ' "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
+  [ "$st" = 44 ] && grep -q "^async_root checked=[0-9]* bad=$b " "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
     && ok 1 "split roots: canary $c caught (exit 44)" || ok 0 "split roots: canary $c NOT caught (exit $st)"
 done
 # 12: sender workers

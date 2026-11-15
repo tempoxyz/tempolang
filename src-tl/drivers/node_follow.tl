@@ -1810,6 +1810,11 @@ fn yf_import() -> u64 {
         prestate_reset();
         state_root(yf_ts + 16);
         flush();
+        // TL_PARX_D=k (k >= 2): each root split between k processes, on
+        // the k cores par_ahead.tl left for them
+        if pax_d >= 2 {
+            ta_nw = pax_d;
+        }
         if ta_start() == 0 {
             imp_root_every = 4611686018427387904;
             imp_rq_start();

@@ -107,9 +107,28 @@ var ta_pfa: u64;               // ta_apply's scratch
     return 0;
 }
 
+// Blocks until the pipe has a byte or is closed (poll(2), no timeout); 1 on
+// an error.
+@trusted("poll(2) on the verifier's pipe with a scratch pollfd in ta_tmp") fn ta_await() -> u64 {
+    let pfd = ta_tmp + 96;
+    // fd, events POLLIN, revents 0
+    store64(pfd, ta_fd | (1 << 32));
+    let r = syscall6(7, pfd, 1, 4294967295, 0, 0, 0);
+    while r == wsub(0, 4) fuel 1048576 {
+        r = syscall6(7, pfd, 1, 4294967295, 0, 0, 0);
+    }
+    if slt(r, 0) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
 // The verifier: reads blocks until EOF, checks each one's root; exits.
 @trusted("verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits") fn ta_verify() -> u64 {
-    if ta_nw > 1 && pv_setup() == 0 {
+    // the helpers fork once the first block is in the pipe, so they inherit
+    // the CPUs the executor pinned the verifier to after ta_start
+    // (exec/par_ahead.tl pax_dpin)
+    if ta_nw > 1 && ta_await() == 0 && pv_setup() == 0 {
         pv_verify();
     }
     ta_nw = 1;
