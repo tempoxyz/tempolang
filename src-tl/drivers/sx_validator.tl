@@ -2628,7 +2628,7 @@ fn main() -> u64 {
     sq_init();
     rv_trace = vd_verbose;
     if jpath != 0 {
-        rv_open(jpath);
+        rv_open(jpath, ep_strlen(jpath));
     }
     dk_init(sk, vd_mypk);
     // the epoch to start in: the state file's, else epoch 0 from genesis

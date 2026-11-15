@@ -50,7 +50,7 @@
 //                                for); rv_cert of that notarization stops it
 //   rv_store(d, b, n)            keep block b (n bytes) to serve as d (and
 //                                store it when a finalization of it waits)
-//   rv_open(path)                open the block store at path ".blocks"
+//   rv_open(path, pn)            open the block store at path ".blocks"
 //                                (path: the validator's journal; prints
 //                                "resolver: block store N/BYTES cut C ms
 //                                T" on stderr); without it only the ring
@@ -448,16 +448,6 @@ fn rv_sub(a: u64, b: u64) -> u64 {
 // Entry e's 32-byte digest in the block store's index.
 @trusted("bs_ed(e) is the 32-byte digest of entry e in bs_edig (32 * bs_cap bytes); it halts for e >= bs_cap") @span(return, 32) fn rv_ed(e: u64) -> u64 {
     return bs_ed(e);
-}
-
-// A NUL-terminated string (a path) as a span of its first n bytes.
-@trusted("p is a NUL-terminated string and its first n - 1 bytes are not NUL (the caller scanned them), so its first n bytes are mapped") @span(return, n) fn rv_cs(p: u64, n: u64) -> u64 {
-    return p;
-}
-
-// Byte i of a NUL-terminated string whose first i bytes are not NUL.
-@trusted("p is a NUL-terminated string and its first i bytes are not NUL (the caller scanned them), so byte i is mapped") fn rv_cs8(p: u64, i: u64) -> u64 {
-    return mem_ld8(p, i + 1, i);
 }
 
 @span(a, 32, b, 32) fn rv_eq(a: u64, b: u64) -> u64 {
@@ -948,30 +938,24 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
     return arena_alloc(n);
 }
 
-fn rv_open(path: u64) -> u64 {
+// path: pn bytes (pn <= 4096), up to its first NUL.
+@span(path, pn) fn rv_open(path: u64, pn: u64) -> u64 {
+    if pn > 4096 {
+        rt_fatal(70);
+        return 0;
+    }
     let n = 0;
-    while n < 4096 fuel 4096 {
-        if rv_cs8(path, n) == 0 {
+    while n < pn fuel 4096 {
+        if mem_ld8(path, pn, n) == 0 {
             break;
         }
         n = n + 1;
     }
-    if n > 4095 {
-        if mem_ld8(rv_cs(path, 4097), 4097, 4096) != 0 {
-            // the old loop's fuel ran out
-            rt_fatal(70);
-        }
-        n = 4096;
-    }
     let ln = n;
-    if ln > 4096 {
-        rt_fatal(70);
-        return 0;
-    }
-    let pn = ln + 8;
-    let p = rv_path_alloc(pn);
-    rv_cpy(rv_sl(p, pn, 0, ln), rv_cs(path, ln), ln);
-    rv_cpy(rv_sl(p, pn, ln, 8), rv_m_ext, 8);
+    let qn = ln + 8;
+    let p = rv_path_alloc(qn);
+    rv_cpy(rv_sl(p, qn, 0, ln), rv_sl(path, pn, 0, ln), ln);
+    rv_cpy(rv_sl(p, qn, ln, 8), rv_m_ext, 8);
     let t0 = sk_now_ms();
     let ok = bs_open(p, RV_SCAP);
     rv_open_ms = rv_sub(sk_now_ms(), t0);
