@@ -68,8 +68,9 @@ code is tested against it.
     scripts/mixnet/up.sh DIR      a mixed tempo/tl/zempo devnet from a localnet; check.sh, soak.sh
 
 After a change to src-tl/, sh scripts/bootstrap.sh --update rebuilds the seed.
-The Rust left is test-only: oracle/ (Tempo's reference behind tl-ref) and
-net-shim/ (real commonware peers for tests/net/interop.sh).
+The Rust left is test-only: oracle/ (Tempo's reference behind tl-ref), and
+net-shim (real commonware peers for tests/net/interop.sh), which the script
+takes from git history.
 
 The native backend, tl0 and the DST need x86-64 Linux.
 
