@@ -293,8 +293,8 @@ fn rs_decode(p: u64, n: u64) -> u64 {
     return root;
 }
 
-fn rs_raw(rec: u64) -> u64 {
-    return rec + RS_HDR + load64(rec + 8) * RS_TX;
+@total @span(rec, 16) fn rs_raw(rec: u64) -> u64 {
+    return wadd(wadd(rec, RS_HDR), wmul(load64(rec + 8), RS_TX));
 }
 
 // Tx hash of tx slot t into out32 (keccak of its EIP-2718 bytes).
@@ -725,8 +725,8 @@ fn rpc_tx_slot(k: u64) -> u64 {
     return pv[fld(rpc_root, B_TXS)] + k;
 }
 
-fn rpc_txe(k: u64) -> u64 {
-    return rpc_rec + RS_HDR + k * RS_TX;
+@total fn rpc_txe(k: u64) -> u64 {
+    return wadd(wadd(rpc_rec, RS_HDR), wmul(k, RS_TX));
 }
 
 fn rpc_tx_obj(k: u64) -> u64 {
@@ -2020,7 +2020,9 @@ fn rf_fork_id(ts: u64) -> u64 {
     let last = 0;
     let done = 0;
     // distinct activation times in increasing order
-    while done == 0 fuel 32 {
+    let nd = 0;
+    while nd < 32 && done == 0 fuel 32 {
+        nd = nd + 1;
         let next = HF_NEVER;
         let f = 1;
         while f < HF_N fuel HF_N {
