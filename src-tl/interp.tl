@@ -643,7 +643,7 @@ fn rollback() -> u64 {
 }
 
 fn exec_block(s: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
+    while s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             fail(K_LIMIT, 0);
         }

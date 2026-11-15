@@ -101,7 +101,7 @@ var g_fail_stmt: u64;
 // --- Program::errors ---
 
 fn g_errors(st: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    while st < MAX_STMTS fuel MAX_STMTS {
         if sk[st] == 0 {
             let k = 0;
             while k < g_n_errs && !src_eq(g_err_s[k], g_err_e[k], s_c[st], s_d[st]) fuel MAX_STMTS {
@@ -248,7 +248,7 @@ fn g_collect_cond(a0: u64, n: u64) -> u64 {
 }
 
 fn g_collect(st: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    while st < MAX_STMTS fuel MAX_STMTS {
         let k = sk[st];
         if k == 0 {
             g_collect_cond(s_a[st], s_b[st]);
@@ -271,7 +271,7 @@ fn g_collect(st: u64) -> u64 {
 
 // Whether the block may write, or 2 when a require follows a write.
 fn g_effects(st: u64, written: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    while st < MAX_STMTS fuel MAX_STMTS {
         let k = sk[st];
         if k == 0 && written {
             g_fail = 1;
@@ -992,7 +992,7 @@ fn g_cond(a0: u64, n: u64, f: u64) -> u64 {
 }
 
 fn g_stmts(st: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    while st < MAX_STMTS fuel MAX_STMTS {
         g_temps = 0;
         let k = sk[st];
         if k == 0 {

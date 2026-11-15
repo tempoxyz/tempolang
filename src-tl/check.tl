@@ -3628,7 +3628,7 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
     }
     while k < kn fuel CK_KST {
         let s = ck_kst[kb + k];
-        while s != NIL fuel MAX_STMTS {
+        while s < MAX_STMTS fuel MAX_STMTS {
             if s >= MAX_STMTS {
                 fail(K_LIMIT, 0);
             }

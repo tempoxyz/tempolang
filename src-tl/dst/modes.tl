@@ -468,7 +468,7 @@ fn md_all_pass(op: u64, p: u64) -> u64 {
     }
     let s = op_body[op];
     let named = 0;
-    while s != NIL fuel MAX_STMTS {
+    while s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -539,7 +539,7 @@ fn md_steer_amount(op: u64, q: u64) -> u64 {
         rt_fatal(2);
     }
     let s = op_body[op];
-    while s != NIL fuel MAX_STMTS {
+    while s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             rt_fatal(2);
         }

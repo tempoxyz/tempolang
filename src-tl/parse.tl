@@ -1071,7 +1071,7 @@ fn pguard() -> u64 {
 // The states a statement list may write (bit s).
 fn op_wmask(s: u64) -> u64 {
     let m = 0;
-    while s != NIL fuel MAX_STMTS {
+    while s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             fail(K_LIMIT, 0);
         }
@@ -2568,7 +2568,7 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
     if depth > MAX_STMTS {
         fail(K_LIMIT, 0);
     }
-    while s != NIL fuel MAX_STMTS {
+    while s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             fail(K_LIMIT, 0);
         }
