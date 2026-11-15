@@ -792,6 +792,10 @@ ceil((hi(T) - lo) / k) iterations, lo being x's lower bound when the loop
 is entered, before the havoc of the body's assignments forgets it. Each
 loop records those bounds on a stack, so a loop nested in the body (walked
 first, to find the body's fixed point) does not overwrite the outer loop's.
+A continue in the body is allowed when the step is a top-level statement
+before the first continue, so every pass still runs it (a dispatch loop's
+fused-op chain continues after counting the op): ok_fuel_continue, and
+reject_fuel_continue (a continue ahead of the step, 65).
 
 The next pass did the same by hand, function by function, where the
 report lists a function one or two sites short: guards at a function's entry
