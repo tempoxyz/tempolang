@@ -391,12 +391,103 @@ fn st_aget(addr20: u64) -> u64 {
 
 // A zeroed account record from the slab for the key at st_tmp, entered at
 // cell h; ST_FULL when the slab is used up.
+// The slabs' pages ahead of the next record are faulted in by one
+// MADV_POPULATE_WRITE per ST_POP bytes instead of one fault per page.
+// The advice leaves the contents as they are (a page still absent reads
+// as zero, a page shared with a forked process gets its private copy), so
+// a kernel without it, or a slab remapped since, only faults as before.
+const ST_POP = 2097152;
+var st_apopd: u64;          // the account slab is populated below this address
+var st_spopd: u64;          // the slot slab's
+
+fn st_pop_ahead(e: u64, popd: u64, lim: u64) -> u64 {
+    let lo = e & 18446744073709547520;
+    if popd > lo {
+        lo = popd;
+    }
+    let hi = (e + ST_POP) & 18446744073709547520;
+    if hi > (lim & 18446744073709547520) {
+        hi = lim & 18446744073709547520;
+    }
+    if hi <= lo {
+        return popd;
+    }
+    syscall6(28, lo, hi - lo, 23, 0, 0, 0);
+    return hi;
+}
+
+// A TL_PAR pool worker (node/fpx.tl), once after its fork: both hash
+// tables faulted in by one MADV_POPULATE_WRITE each. The worker replays
+// every insert of the committer at the same random slots, so it touches
+// most of their pages anyway, each first write a fault of its own.
+fn st_pop_tabs() -> u64 {
+    if st_atab != 0 {
+        syscall6(28, st_atab, 8 * st_acap, 23, 0, 0, 0);
+    }
+    if st_stab != 0 {
+        syscall6(28, st_stab, 8 * st_scap, 23, 0, 0, 0);
+    }
+    return 0;
+}
+
+// The committer after it forked the TL_PAR pool (node/fpx.tl fpx_start):
+// every page of its hash tables and of the slabs' populated tails is now
+// shared with the workers, so its first write to each is a write fault of
+// its own. st_pop_step, called while the committer waits on a worker
+// (node/import.tl), takes those pages in ST_PSTEP batches of
+// MADV_POPULATE_WRITE instead, with the slabs' ahead marks moved back to
+// where their records end.
+const ST_PSTEP = 262144;
+var st_cpop: u64;           // the committer's next table byte to populate, 0 when none
+var st_cpop_end: u64;       // 8 * st_acap + 8 * st_scap
+
+fn st_pop_arm() -> u64 {
+    if st_atab == 0 || st_stab == 0 {
+        return 0;
+    }
+    st_cpop = 1;
+    st_cpop_end = 8 * st_acap + 8 * st_scap + 1;
+    st_apopd = (st_aslab + ST_A_SIZE * st_an) & 18446744073709547520;
+    st_spopd = (st_sslab + ST_S_SIZE * st_sn) & 18446744073709547520;
+    return 1;
+}
+
+// One batch of st_pop_arm's tables; 0 once both are done.
+fn st_pop_step() -> u64 {
+    if st_cpop == 0 {
+        return 0;
+    }
+    let o = st_cpop - 1;
+    let n = ST_PSTEP;
+    let ae = 8 * st_acap;
+    if o < ae {
+        if o + n > ae {
+            n = ae - o;
+        }
+        syscall6(28, st_atab + o, n, 23, 0, 0, 0);
+    } else {
+        let so = o - ae;
+        if so + n > 8 * st_scap {
+            n = 8 * st_scap - so;
+        }
+        syscall6(28, st_stab + so, n, 23, 0, 0, 0);
+    }
+    st_cpop = st_cpop + n;
+    if st_cpop >= st_cpop_end {
+        st_cpop = 0;
+    }
+    return 1;
+}
+
 fn st_anew(h: u64) -> u64 {
     if st_an >= st_cfg_acc {
         st_n_full = st_n_full + 1;
         return ST_FULL;
     }
     let e = st_aslab + ST_A_SIZE * st_an;
+    if e + ST_A_SIZE > st_apopd {
+        st_apopd = st_pop_ahead(e, st_apopd, st_aslab + ST_A_SIZE * st_cfg_acc);
+    }
     st_zero(e, ST_A_SIZE);
     st_cp32(e + ST_A_ADDR, st_tmp);
     st_cp32(e + ST_A_CH, st_kempty);
@@ -556,6 +647,9 @@ fn st_snew(a: u64, slot32: u64, c: u64) -> u64 {
         return ST_FULL;
     }
     let e = st_sslab + ST_S_SIZE * st_sn;
+    if e + ST_S_SIZE > st_spopd {
+        st_spopd = st_pop_ahead(e, st_spopd, st_sslab + ST_S_SIZE * st_cfg_slots);
+    }
     st_zero(e, ST_S_SIZE);
     store64(e + ST_S_ACCT, a);
     st_cp32(e + ST_S_RAW, slot32);

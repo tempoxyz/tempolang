@@ -2543,6 +2543,8 @@ fn ct_fp_inv(d: u64, a: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2978,6 +2980,8 @@ fn bj_init_h2c() -> u64 {
 // count of exceptional additions in limb 0 of slot d + 3 lvl; returns 1
 // when there were none (bls12381_h2c.tl's h2c_mul_jac_tl). Public inputs.
 @slots(fe, d, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(lvl >= 1 && lvl <= 2 && d < BFP_NS7 && b < BFP_NS6)
 fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
     if bj_on == 1 {
         if lvl == 1 {

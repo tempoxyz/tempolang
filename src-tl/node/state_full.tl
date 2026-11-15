@@ -1091,6 +1091,12 @@ fn state_par_settle() -> u64 {
     return 0;
 }
 
+// A node/fpx.tl pool worker, once after its fork (state.tl st_pop_tabs).
+fn state_pool_prefault() -> u64 {
+    sf_init();
+    return st_pop_tabs();
+}
+
 // The pipelined builder's executor under deferred sealing (node/import.tl
 // imp_b_defer) never asks for a root: after each block its dirty marks go,
 // so they never fill (its tries lag its tables, as a TL_PARX worker's).

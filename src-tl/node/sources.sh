@@ -128,7 +128,7 @@ if [ "${STATE_FILES:-}" = full ]; then
 fi
 ST=${STATE_FILES:-$S/node/witness.tl $S/node/state_store.tl}
 # handler.tl and pc*.tl run on tl-exec, so a stub-exec build leaves them out.
-if [ -z "${HANDLER_FILES+x}" ] && [ -f "$S/node/handler.tl" ] && [ -f "$X/node_adapter.tl" ]; then HANDLER_FILES="$S/node/handler.tl"; fi
+if [ -z "${HANDLER_FILES+x}" ] && [ -f "$S/node/handler.tl" ] && [ -f "$X/node_adapter.tl" ]; then HANDLER_FILES="$S/node/handler.tl $S/node/handler_key.tl $S/node/handler_fee.tl $S/node/handler_par.tl $S/node/handler_par_tail.tl"; fi
 # The T15 boundary DKG check (node/dkg.tl) needs ed25519 and the BLS12-381
 # files exec links; without them node/dkg_stub.tl answers unavailable.
 DKG="$S/node/dkg_stub.tl"

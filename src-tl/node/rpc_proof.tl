@@ -343,10 +343,10 @@ fn pf_answer() -> u64 {
     if load8(a) != '[' {
         return rpc_inv();
     }
-    let q = rq_ws(a + 1, ae);
+    let q = rq_ws(a + 1, ae - (a + 1));
     let k = 0;
     while q < ae && load8(q) != ']' fuel 1048576 {
-        let ve = rq_skip(q, ae);
+        let ve = rq_skip(q, ae - q);
         if ve <= q {
             return rpc_inv();
         }
@@ -356,9 +356,9 @@ fn pf_answer() -> u64 {
             }
         }
         k = k + 1;
-        q = rq_ws(ve, ae);
+        q = rq_ws(ve, ae - ve);
         if q < ae && load8(q) == ',' {
-            q = rq_ws(q + 1, ae);
+            q = rq_ws(q + 1, ae - (q + 1));
         }
     }
     if k > PF_MAXK {

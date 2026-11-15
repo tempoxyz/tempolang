@@ -118,6 +118,10 @@ var st_s: [u64; MAX_STATES];
 var st_e: [u64; MAX_STATES];
 var st_kind: [u64; MAX_STATES];
 var st_line: [u64; MAX_STATES];
+// The call-depth limit (x86.tl's ASM_MAX_DEPTH, defined after this file) that bounds
+// the parser's recursions; their @rec depth uses it.
+const PS_DEPTH = 10000;
+
 @capacity(MAX_STATES, drop) var n_states: u64;
 // State flags (0/1) and key types (0 address, 1 u256 where there is no key,
 // 2 u64, 3 bytes32).
@@ -1092,6 +1096,14 @@ fn pguard() -> u64 {
 
 // The states a statement list may write (bit s).
 fn op_wmask(s: u64) -> u64 {
+    return op_wmask_d(PS_DEPTH, s);
+}
+
+// op_wmask with a depth budget dep, which the call-depth trap (PS_DEPTH frames) bounds anyway.
+@rec(PS_DEPTH) fn op_wmask_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let m = 0;
     let fk1074 = 0;
     while fk1074 < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
@@ -1105,7 +1117,7 @@ fn op_wmask(s: u64) -> u64 {
             }
             m = m | (1 << b);
         } else if sk[s] == 3 {
-            m = m | op_wmask(s_c[s]) | op_wmask(s_d[s]);
+            m = m | op_wmask_d(dep - 1, s_c[s]) | op_wmask_d(dep - 1, s_d[s]);
         }
         s = s_next[s];
         fk1074 = fk1074 + 1;
@@ -2545,6 +2557,14 @@ fn term() -> u64 {
 // name, a cell or node as state[key][key] (keys rendered recursively), a
 // scalar by name, KEY_BOUND as bound, NO_KEY as nothing.
 fn put_keyref(op: u64, k: u64) -> u64 {
+    return put_keyref_d(PS_DEPTH, op, k);
+}
+
+// put_keyref with a depth budget dep, which the call-depth trap (PS_DEPTH frames) bounds anyway.
+@rec(PS_DEPTH) fn put_keyref_d(dep: u64, op: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY {
         return 0;
     }
@@ -2591,11 +2611,11 @@ fn put_keyref(op: u64, k: u64) -> u64 {
         }
         put_src(st_s[kn_st[n]], st_e[kn_st[n]]);
         put('[');
-        put_keyref(op, kn_k0[n]);
+        put_keyref_d(dep - 1, op, kn_k0[n]);
         put(']');
         if kn_k1[n] != NO_KEY {
             put('[');
-            put_keyref(op, kn_k1[n]);
+            put_keyref_d(dep - 1, op, kn_k1[n]);
             put(']');
         }
     }
@@ -2657,6 +2677,14 @@ fn put_keyref(op: u64, k: u64) -> u64 {
 // A KeyRef as Rust's Display prints it: p, 255, c<i>, cell<s>.<k>; and
 // scalar<s>, node<st>[k0]([k1]) and bound for the lang2 kinds.
 fn put_key(k: u64) -> u64 {
+    return put_key_d(PS_DEPTH, k);
+}
+
+// put_key with a depth budget dep, which the call-depth trap (PS_DEPTH frames) bounds anyway.
+@rec(PS_DEPTH) fn put_key_d(dep: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == KEY_BOUND {
         put_word(W_BOUND);
     } else if k < KEY_CONST {
@@ -2673,11 +2701,11 @@ fn put_key(k: u64) -> u64 {
         }
         put_num(kn_st[n]);
         put('[');
-        put_key(kn_k0[n]);
+        put_key_d(dep - 1, kn_k0[n]);
         put(']');
         if kn_k1[n] != NO_KEY {
             put('[');
-            put_key(kn_k1[n]);
+            put_key_d(dep - 1, kn_k1[n]);
             put(']');
         }
     } else if k >= KEY_SCALAR {
@@ -2720,6 +2748,14 @@ fn put_key(k: u64) -> u64 {
 }
 
 fn dump_stmts(s: u64, depth: u64) -> u64 {
+    return dump_stmts_d(PS_DEPTH, s, depth);
+}
+
+// dump_stmts with a depth budget dep, which the call-depth trap (PS_DEPTH frames) bounds anyway.
+@rec(PS_DEPTH) fn dump_stmts_d(dep: u64, s: u64, depth: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if depth > MAX_STMTS {
         fail(K_LIMIT, 0);
     }
@@ -2783,11 +2819,11 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
             indent(depth);
             put_word(W_THEN);
             nl();
-            dump_stmts(s_c[s], depth + 1);
+            dump_stmts_d(dep - 1, s_c[s], depth + 1);
             indent(depth);
             put_word(W_ELSE);
             nl();
-            dump_stmts(s_d[s], depth + 1);
+            dump_stmts_d(dep - 1, s_d[s], depth + 1);
             indent(depth);
             put_word(W_END);
             nl();

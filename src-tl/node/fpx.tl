@@ -193,6 +193,7 @@ fn fpx_start() -> u64 {
         w = w + 1;
     }
     fpx_forks = fpx_forks + 1;
+    st_pop_arm();
     if w < fpx_n {
         fpx_n = w;
         fpx_stop();
@@ -422,6 +423,7 @@ fn fpx_w_exec(w: u64) -> u64 {
 fn fpx_worker(w: u64) -> u64 {
     if_txquiet = 1;
     ovl_mirror(0, 0, 0, 0, 0);
+    state_pool_prefault();
     imp_px_role = w + 1;
     imp_px_pool = 0;
     fpx_rd = 0;
