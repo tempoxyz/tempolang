@@ -22,7 +22,9 @@
 // "P <ms>" (not a fetch.sh line) proposes on the tip at timestamp ms and
 // commits the proposal in both modes (a chain that mined nothing: the
 // block the tl validator builds from what its pool holds), printing its
-// transactions as "ptx <hash>".
+// transactions as "ptx <hash>". "X <hex>" sets the extra data of the next
+// "P" proposal (a DKG outcome at an epoch's last block, which tempo's
+// CurrentCommittee call reads from T8); a proposal without one has none.
 // Each commit moves the RPC's head (node/voter.tl vt_committed). Prints
 // "prop <number> txs=<input's> sel=<ours> same=<0|1> rcpt=<0|1> sr=<0|1>"
 // per proposal (rcpt: the same transactions root, receipts root, logs
@@ -349,6 +351,9 @@ fn main() -> u64 {
             flush();
         } else if tag == 'J' {
             rpc_line();
+        } else if tag == 'X' {
+            vt_extra_n = get_hex(xb);
+            vt_extra = xb;
         } else if tag == 'P' {
             do_extra(get_dec());
             flush();

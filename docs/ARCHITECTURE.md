@@ -2907,7 +2907,23 @@ TL_PAR: every block must be all_ok with the same blk line (less timings)
 as the sequential import. EXTRA adds follower binaries from other
 branches and EXTRA_VR builder binaries, whose blocks must be byte-identical
 to the sequential builder's. A diverging seed's input is shrunk (ddmin over its transactions)
-into KEEP, and a TL_PAR_CANARY=1 run must diverge. The quick arm (6 seeds
+into KEEP, and a TL_PAR_CANARY=1 run must diverge.
+
+Every odd seed (FORKS=1: every seed) also crosses forks inside the run:
+the stream's "V" lines move T8 (with T9 and T10), T11 (with T12 and T13)
+and T14 to random blocks after block 2, so the builder and every follower
+switch rules mid-stream, and the run either has an epoch length ("E") with
+a DKG outcome as the extra data of each epoch's last block (node_valrpc's
+"X" line), so the CurrentCommittee block-end call writes the committee from
+T8 on, or has no epochs and puts T15 near T14. Other blocks get random
+extra data, one outcome in twelve is cut short (the builder must refuse
+that proposal and build the block on the next one), and a quarter of the
+blocks see a system-shaped transaction (legacy to 0x0 with r = s = 0)
+sent to the pool, which must refuse it. A follower without the "E" line
+fails the boundary block's state root, and one missing the T8, T11 or
+T14 line fails block 1, so both bite. T15 stays off in epoch runs: its
+boundary check wants the outcome's players to match the validator config.
+The quick arm (6 seeds
 of 12 blocks of 24 transactions) runs in the node group; the heavy arm
 (TL_HEAVY=1: 48 seeds of 40 blocks of 40) in the nightly difffuzz
 workflow.

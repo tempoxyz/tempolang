@@ -42,11 +42,35 @@
 #   fee-token switches mid-block: setUserToken, then the same key's
 #     transactions with no fee token in the same block;
 #   gas limits mostly 1.2M over the intrinsic cost, some only a little over (out of gas
-#     midway) and some 2-6M.
+#     midway) and some 2-6M;
+#   system-shaped transactions (legacy, to 0x0, r = s = 0) sent to the pool,
+#     which must refuse them.
+# With <forks> 1 the stream first reschedules the chain spec ("V" lines) so
+# the run crosses T8, T11 and T14 at random blocks (T9-T10 with T8, T12-T13
+# with T11), and either gives an epoch length ("E") with a DKG outcome as
+# the extra data ("X") of each epoch's last block, so the CurrentCommittee
+# block-end call writes from T8 on (T15 then unscheduled: its boundary check
+# needs the validator config's players), or keeps no epochs and schedules
+# T15 near T14; other blocks get random extra data at times, and an epoch's
+# outcome is sometimes cut short, so the builder must refuse that proposal
+# (the next one carries the whole outcome).
+# These draws use a second generator, so the transactions stay those of
+# <forks> 0 for the same seed.
 set -eu
-SIGN=$1; SEED=$2; NB=$3; NT=$4
-awk -v seed="$SEED" -v nb="$NB" -v nt="$NT" '
+SIGN=$1; SEED=$2; NB=$3; NT=$4; FORKS=${5:-0}
+awk -v seed="$SEED" -v nb="$NB" -v nt="$NT" -v fk="$FORKS" '
 function rnd(n) { st = (st * 16807) % 2147483647; return st % n }
+function rnd2(n) { st2 = (st2 * 48271) % 2147483647; return st2 % n }
+function rb2(n,   s) { s = ""; while (n-- > 0) s = s hx(rnd2(256), 2); return s }
+function outcome(e,   c, d, p) {
+  c = 1 + rnd2(2); d = 1 + rnd2(3); p = 1 + rnd2(5)
+  return hx(e % 128, 2) rb2(32) "0000000004" hx(c, 2) rb2(96 * c) hx(d, 2) rb2(32 * d) hx(p, 2) rb2(32 * p) "0000"
+}
+function systx(   d) {
+  d = rnd2(2) ? "80" : "a4" rb2(4) w(hx(b, 4))
+  d = "808080940000000000000000000000000000000000000000" "80" d "820a958080"
+  return (length(d) / 2 < 56 ? hx(192 + length(d) / 2, 2) : "f8" hx(length(d) / 2, 2)) d
+}
 function hx(v, w,   s) { s = ""; while (w-- > 0) { s = substr(H, v % 16 + 1, 1) s; v = int(v / 16) } return s }
 function rb(n,   s) { s = ""; while (n-- > 0) s = s hx(rnd(256), 2); return s }
 function w(v) { return hx(0, 64 - length(v)) v }
@@ -151,6 +175,14 @@ BEGIN {
   NG = split("0x000000000022d473030f116ddee9f6b43ac78ba3 0xca11bde05977b3631167028862be2a173976ca11 0x914d7fec6aac8cd542e72bca78b30650d45643d7 0x4e59b44847b379578588920ca78fbf26c0b4956c 0x5a4d000000000000000000000000000000000000 0x403c000000000000000000000000000000000000 0x1234567890abcdef1234567890abcdef12345678", GEN, " ")
   DEX = "0xdec0000000000000000000000000000000000000"; KC = "0xaaaaaaaa00000000000000000000000000000000"; FM = "0xfeec000000000000000000000000000000000000"
   cn = 0; nk = 1 + rnd(1000000) * 1000; po = 0
+  st2 = seed % 2147483646 + 7; ep = 0
+  if (fk == 1) {
+    q = int(nb / 3); if (q < 1) q = 1
+    f8 = 2 + rnd2(q); f11 = f8 + rnd2(q); f14 = f11 + rnd2(q)
+    if (rnd2(2)) { ep = 3 + rnd2(4); f15 = "n" } else f15 = f14 + rnd2(3)
+    for (i = 12; i <= 19; i++) print "= V", i, (i < 15 ? f8 : i < 18 ? f11 : i == 18 ? f14 : f15)
+    if (ep) print "= E", ep
+  }
   for (b = 1; b <= nb; b++) {
     if (b == 1) {
       for (i = 0; i < 3; i++) print "E", CK, 1337, cn++, 1000000000, 40000000000, 1000000, "0x", 0, "0x" INIT
@@ -201,11 +233,15 @@ BEGIN {
       if (rnd(4) == 0) { nkey = "max"; vb = b + 1 + rnd(20); g = gas(300000) } else { nkey = nk++; vb = 0; g = gas(560000) }
       print "T", KEY[ki], 1337, nkey, 0, 1000000000, 40000000000, g, ft, vb, to, 0, "0x" d
     }
+    if (rnd2(4) == 0) printf "= J {\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_sendRawTransaction\",\"params\":[\"0x%s\"]}\n", 900 + b, systx()
+    if (ep && (b + 1) % ep == 0) { x = outcome((b + 1) / ep); if (rnd2(12) == 0) { print "= X 0x" substr(x, 1, 2 * (40 + rnd2(60))); print "P", b * 1000 - 500 }; print "= X 0x" x }
+    else if (fk == 1 && rnd2(8) == 0) print "= X 0x" rb2(1 + rnd2(48))
     print "P", b * 1000
   }
 }' > "$TMPDIR_DF/plan"
-grep -v '^P ' "$TMPDIR_DF/plan" | "$SIGN" > "$TMPDIR_DF/raw"
+grep -v '^[P=] ' "$TMPDIR_DF/plan" | "$SIGN" > "$TMPDIR_DF/raw"
 awk -v raw="$TMPDIR_DF/raw" '
   /^P / { print; next }
+  /^= / { print substr($0, 3); next }
   { if ((getline x < raw) <= 0) exit 1
     printf "J {\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_sendRawTransaction\",\"params\":[\"%s\"]}\n", 1000 + NR, x }' "$TMPDIR_DF/plan"
