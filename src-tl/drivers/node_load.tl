@@ -45,6 +45,23 @@
 // Every transaction transfers 1 + its global index units of <token> to
 // another sender, so no two are equal. Priority fee 0, max fee <max fee>,
 // gas limit <gas>; 0x76 signatures are 65 bytes r || s || 27 + parity.
+//
+// A payments mix (scripts/node-replay/synth.sh), when the input also has
+//
+//   Z <seed> <wxfer> <wmemo> <wmint> <wburn> <hot %> <hot sender %>
+//   M <address, 40 hex>   (hot merchants, most popular first; up to LD_MAXM)
+//
+// draws each transaction's call with the weights: transfer(to, amount),
+// transferWithMemo(to, amount, memo: "tl" || its global index),
+// mint(to, 1000000 + amount) or burn(amount), the last two
+// signed by sender 0 (the group's issuer, which holds ISSUER_ROLE on
+// <token>) whatever the round robin says. With <hot sender %> the sender is
+// instead drawn Zipf-like over the senders (most often sender 0, then 1,
+// ...), and with <hot %> the recipient Zipf-like over the M lines; Zipf-like
+// here: a power-of-two bucket b uniformly, then a rank in [2^b - 1,
+// 2^(b+1) - 1), a frequency about 1 / rank. <seed> joins the global index
+// in the draws. Without a Z line every transaction is a transfer, drawn as
+// before.
 
 const LD_MAXK = 1024;
 var ld_key: [u64; LD_MAXK];     // arena: private key (32 bytes)
@@ -74,6 +91,19 @@ const LD_KEY_GAS = 2000000;
 var ld_token: u64;              // arena: 20 bytes
 var ld_ftok: u64;               // arena: 20 bytes
 var ld_rng: u64;
+// The payments mix (Z and M lines): call weights (transfer, memo, mint,
+// burn), the hot shares in percent, the merchants and the calldata length.
+const LD_MAXM = 4096;
+var ld_cw: [u64; 4];
+var ld_zmix: u64;               // 1: a Z line came
+var ld_seed: u64;
+var ld_hot: u64;
+var ld_hs: u64;
+var ld_m: [u64; LD_MAXM];       // arena: merchant address (20 bytes)
+@capacity(LD_MAXM, fatal) var ld_nm: u64;
+var ld_call: u64;               // 0 transfer, 1 transferWithMemo, 2 mint, 3 burn
+var ld_g: u64;                  // the transaction's global index (the memo)
+var ld_dlen: u64;               // calldata bytes in ld_data
 
 // Encoder buffer (arena) and position; scratch for hashing and signing.
 const LD_CAP = 65536;
@@ -286,26 +316,70 @@ fn ereopen(s: u64) -> u64 {
     return wmul(x, 0x2545F4914F6CDD1D) >> 11;
 }
 
-// transfer(to, amount) calldata into ld_data (68 bytes).
+fn ld_sel(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    store8(ld_data, a); store8(ld_data + 1, b);
+    store8(ld_data + 2, c); store8(ld_data + 3, d);
+    return 0;
+}
+
+// v as the 32-byte big-endian word at ld_data + o.
+fn ld_word(o: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        store8(ld_data + o + 31 - i, (v >> (i * 8)) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ld_call's calldata into ld_data (ld_dlen bytes): transfer(to, amount)
+// (68 bytes), transferWithMemo(to, amount, memo) (100), mint(to,
+// 1000000 + amount) (68) or burn(amount) (36).
 fn ld_calldata(to: u64, amount: u64) -> u64 {
     let i = 0;
-    while i < 68 fuel 68 {
+    while i < 100 fuel 100 {
         store8(ld_data + i, 0);
         i = i + 1;
     }
-    store8(ld_data, 0xa9); store8(ld_data + 1, 0x05);
-    store8(ld_data + 2, 0x9c); store8(ld_data + 3, 0xbb);
+    if ld_call == 3 {
+        ld_sel(0x42, 0x96, 0x6c, 0x68);
+        ld_word(4, amount);
+        ld_dlen = 36;
+        return 0;
+    }
+    if ld_call == 0 {
+        ld_sel(0xa9, 0x05, 0x9c, 0xbb);
+    } else if ld_call == 1 {
+        ld_sel(0x95, 0x77, 0x7d, 0x59);
+    } else {
+        ld_sel(0x40, 0xc1, 0x0f, 0x19);
+        amount = 1000000 + amount;
+    }
     i = 0;
     while i < 20 fuel 20 {
         store8(ld_data + 16 + i, load8(to + i));
         i = i + 1;
     }
-    i = 0;
-    while i < 8 fuel 8 {
-        store8(ld_data + 67 - i, (amount >> (i * 8)) & 255);
-        i = i + 1;
+    ld_word(36, amount);
+    ld_dlen = 68;
+    if ld_call == 1 {
+        store8(ld_data + 68, 't');
+        store8(ld_data + 69, 'l');
+        ld_word(68, ld_g);
+        ld_dlen = 100;
     }
     return 0;
+}
+
+// A rank in [0, n) drawn Zipf-like (see the header).
+fn ld_zipf(n: u64) -> u64 {
+    let l = 0;
+    while l < 62 && (2 << l) <= n fuel 64 {
+        l = l + 1;
+    }
+    let b = ld_next() % (l + 1);
+    let r = (1 << b) - 1 + ld_next() % (1 << b);
+    return r % n;
 }
 
 var ld_th: [u8; 32];
@@ -360,7 +434,7 @@ fn ld_1559(k: u64, to: u64, amount: u64) -> u64 {
     e8(2);
     let s = ebegin();
     eu64(ld_chain); eu64(ld_nonce[k]); eu64(0); eu64(ld_maxfee); eu64(ld_gas);
-    estr(ld_token, 20); eu64(0); estr(ld_data, 68); e8(0xc0);
+    estr(ld_token, 20); eu64(0); estr(ld_data, ld_dlen); e8(0xc0);
     eend(s);
     let par = ld_sign(k);
     ereopen(s);
@@ -385,7 +459,7 @@ fn ld_fields_gas(nkey: u64, nmax: u64, nonce: u64, vb: u64, ncalls: u64, gas: u6
     let j = 0;
     while j < ncalls fuel 4 {
         let ci = ebegin();
-        estr(ld_token, 20); eu64(0); estr(ld_data, 68);
+        estr(ld_token, 20); eu64(0); estr(ld_data, ld_dlen);
         eend(ci);
         j = j + 1;
     }
@@ -594,6 +668,25 @@ fn ld_parse() -> u64 {
                 ld_akst[k] = ld_num();
             }
             ld_n = ld_n + 1;
+        } else if c == 'Z' {
+            ld_zmix = 1;
+            ld_seed = ld_num();
+            let i = 0;
+            while i < 4 fuel 4 {
+                ld_cw[i] = ld_num();
+                i = i + 1;
+            }
+            ld_hot = ld_num();
+            ld_hs = ld_num();
+            if ld_cw[0] + ld_cw[1] + ld_cw[2] + ld_cw[3] == 0 {
+                ld_die(2);
+            }
+        } else if c == 'M' {
+            if ld_nm >= LD_MAXM {
+                ld_die(6);
+            }
+            ld_m[ld_nm] = ld_hex(20);
+            ld_nm = ld_nm + 1;
         }
         ld_eol();
     }
@@ -608,7 +701,7 @@ fn main() -> u64 {
     eb = arena_alloc(LD_CAP);
     ld_hash = arena_alloc(32);
     ld_sig = arena_alloc(72);
-    ld_data = arena_alloc(72);
+    ld_data = arena_alloc(104);
     ld_ksig = arena_alloc(96);
     ld_usig = arena_alloc(72);
     ld_parse();
@@ -623,6 +716,9 @@ fn main() -> u64 {
     }
     let base = ld_first;
     ld_rng = wadd(wmul(base, 0x9E3779B97F4A7C15), 0x1234567);
+    if ld_zmix == 1 {
+        ld_rng = ld_rng ^ wmul(wadd(ld_seed, 1), 0xBF58476D1CE4E5B9);
+    }
     if ld_rng == 0 {
         ld_rng = 1;
     }
@@ -630,8 +726,26 @@ fn main() -> u64 {
     while t < ld_count fuel 1000000 {
         let g = base + t;
         let k = g % ld_n;
+        ld_g = g;
+        ld_call = 0;
+        if ld_zmix == 1 && ld_hs > 0 && ld_next() % 100 < ld_hs {
+            k = ld_zipf(ld_n);
+        }
         let r = ld_next();
         let to = ld_addr[(k + 1 + r % (ld_n - 1)) % ld_n];
+        if ld_zmix == 1 {
+            if ld_nm > 0 && ld_next() % 100 < ld_hot {
+                to = ld_m[ld_zipf(ld_nm)];
+            }
+            let cx = ld_next() % (ld_cw[0] + ld_cw[1] + ld_cw[2] + ld_cw[3]);
+            while ld_call < 3 && cx >= ld_cw[ld_call] fuel 4 {
+                cx = cx - ld_cw[ld_call];
+                ld_call = ld_call + 1;
+            }
+            if ld_call >= 2 {
+                k = 0;
+            }
+        }
         let amount = g + 1;
         let x = ld_next() % wt;
         let kind = 0;
