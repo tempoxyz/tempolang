@@ -96,6 +96,9 @@ fn mp_ix_put(s: u64) -> u64 {
         n = n + 1;
         i = (i + 1) & (MP_IXN - 1);
     }
+    if n == MP_IXN {
+        rt_fatal(97);                   // full table: halts where the old probe ran out of fuel
+    }
     mp_ix[i] = s + 1;
     return 0;
 }
@@ -143,6 +146,9 @@ fn mp_ix_del(s: u64) -> u64 {
             return 1;
         }
         i = (i + 1) & (MP_INCXN - 1);
+    }
+    if n == MP_INCXN {
+        rt_fatal(97);                   // full table: halts where the old probe ran out of fuel
     }
     return 0;
 }

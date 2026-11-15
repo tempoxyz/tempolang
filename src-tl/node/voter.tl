@@ -107,6 +107,15 @@ var vt_n_exec: u64;         // blocks executed by vt_at (stats)
 var vt_n_cached: u64;       // blocks vt_at positioned on from an overlay
 var vt_n_self: u64;         // own blocks kept verified from their build
 var vt_n_rx: u64;           // finalized blocks executed again for receipts
+// Each block vt_at executes (vt_apply: decode, checks, execution, roots),
+// timed for the stats line and the catch-up's "node: vx" lines
+// (node/val_glue.tl, the node input's "U" line).
+var vt_vx_n: u64;           // blocks timed
+var vt_vx_us: u64;          // their us
+var vt_vx_tx: u64;          // their transactions
+var vt_vx_last: u64;        // the last one's us
+var vt_vx_ltx: u64;         // and its transactions
+var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 @once fn vt_init() -> u64 {
     if vt_ready == 1 {
@@ -289,7 +298,9 @@ fn vt_ctx_ok() -> u64 {
 // Imports slot s's block on the current parent record and state (applied,
 // not committed). 0 when every check and root matches.
 @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
+    imp_st_mark(ST_IO);
     let e = vt_decode(vt_raw[s], vt_len[s]);
+    imp_st_mark(ST_DEC);
     if e == U_CAP {
         return U_CAP;
     }
@@ -300,6 +311,7 @@ fn vt_ctx_ok() -> u64 {
         return E_PARENT_HASH;
     }
     let hdr = fld(0, 0);
+    vt_ap_ntx = pl[fld(0, B_TXS)];   // its transactions (vt_vx_note; the pool is reused past here)
     if check_ctx == 1 && vt_ctx_ok() == 0 {
         return E_EXTRA;
     }
@@ -313,7 +325,9 @@ fn vt_ctx_ok() -> u64 {
             return e;
         }
     }
+    imp_st_mark(ST_HDR);
     e = imp_body(0);
+    imp_st_mark(ST_BODY);
     if e != 0 {
         return e;
     }
@@ -323,6 +337,7 @@ fn vt_ctx_ok() -> u64 {
         return e;
     }
     imp_advance(0);
+    imp_st_mark(ST_COMMIT);
     return 0;
 }
 
@@ -331,7 +346,14 @@ fn vt_ctx_ok() -> u64 {
 // the block's fork (node/propose.tl pr_classify recovered its sender from
 // those same bytes) takes that sender as a hint (import.tl imp_hint), so
 // execution does not recover it again; any other is recovered as before.
+// An entry not classified yet whose sender a recovery worker recovered at
+// admission (propose.tl rcw_worker, from the same bytes) gives it too, so a
+// proposal of transactions this validator admitted recovers none of them
+// again. Hints already made for this block (node/vpx.tl, handing it to
+// its workers) are kept.
 var vt_n_mphint: u64;              // senders taken from the mempool
+var vt_n_rwhint: u64;              // of those, from a recovery worker's job
+var vt_hint_d: [u8; 32];           // the block the hints were made for
 fn vt_mempool_hints(hdr: u64) -> u64 {
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
         return 0;
@@ -339,6 +361,9 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     let txs = fld(0, B_TXS);
     let n = pl[txs];
     if n == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    if imp_hint_n == n && mem_eq(bufaddr(vt_hint_d), imp_hash, 32) == 1 {
         return 0;
     }
     let hf1 = imp_hf_at(imp_u(hdr, I_TIMESTAMP)) + 1;
@@ -355,18 +380,25 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
             mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
             got = got + 1;
         } else {
-            // not classified (yet): the sender cache's (mempool.tl sc_get)
+            // not classified (yet): the sender cache's (mempool.tl sc_get),
+            // else the recovery worker's job for the entry
             let e = sc_get(mp_hh);
             if e != 0 {
                 store8(imp_hint + k * 21, 0);
                 mem_copy(imp_hint + k * 21 + 1, e + 32, 20);
                 got = got + 1;
+            } else if s != MP_NONE && rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK {
+                store8(imp_hint + k * 21, 0);
+                mem_copy(imp_hint + k * 21 + 1, rcw_res + 32, 20);
+                got = got + 1;
+                vt_n_rwhint = vt_n_rwhint + 1;
             }
         }
         k = k + 1;
     }
     if got > 0 {
         imp_hint_n = n;
+        mem_copy(bufaddr(vt_hint_d), imp_hash, 32);
         vt_n_mphint = vt_n_mphint + got;
     }
     return 0;
@@ -471,7 +503,9 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         if ctx == 1 && i + 1 == n {
             cx = 1;
         }
+        let t0 = imp_px_clk();
         let e = vt_apply(c, cx);
+        vt_vx_note(e, imp_px_clk() - t0);
         vt_n_exec = vt_n_exec + 1;
         if mark == 1 {
             vt_code[c] = e;
@@ -499,6 +533,20 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// The timing of a block vt_apply just ran (e its code, us its time).
+fn vt_vx_note(e: u64, us: u64) -> u64 {
+    let n = 0;
+    if e == 0 {
+        n = vt_ap_ntx;
+    }
+    vt_vx_n = vt_vx_n + 1;
+    vt_vx_us = vt_vx_us + us;
+    vt_vx_tx = vt_vx_tx + n;
+    vt_vx_last = us;
+    vt_vx_ltx = n;
     return 0;
 }
 

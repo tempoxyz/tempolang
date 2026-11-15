@@ -31,7 +31,12 @@
 var b2f_v: [u64; 16];
 var b2f_m: [u64; 16];
 var b2f_jit: u64;
-var b2f_st: u64;
+// the generated code's state: v (words 0..16), m (16..32), count (32)
+var b2f_st: [u64; 64];
+// blake2f_precompile's private copies of h, m and t
+var b2f_hc: [u64; 8];
+var b2f_mc: [u64; 16];
+var b2f_tc: [u64; 2];
 // sigma, one hex digit each, 10 rows of 16
 var b2f_sigma: [u8; 161] = "0123456789abcdefea489fd61c02b753b8c052fdae3671947931dcbe265a40f8905724afe1bc683d2c6a0b834d75fe19c51fed4a0763928bdb7ec13950f4862a6fe9b308c2d714a5a2847615fb9e3cd0";
 var b2f_sg: [u64; 160];
@@ -68,15 +73,11 @@ var b2f_ready: u64;
     }
     let i = 0;
     while i < 160 fuel 160 {
+        // hex digit: bit 6 is set only for letters, and 'a' + 9 = 0x6a
         let c = b2f_sigma[i];
-        if c >= 'a' {
-            b2f_sg[i] = c - 'a' + 10;
-        } else {
-            b2f_sg[i] = c - '0';
-        }
+        b2f_sg[i] = (c + 9 * ((c >> 6) & 1)) & 15;
         i = i + 1;
     }
-    b2f_st = arena_alloc(512);
     b2f_ready = 1;
     return 0;
 }
@@ -100,6 +101,10 @@ fn b2f_g(a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) -> u64 {
     return 0;
 }
 
+// The compression loop, kept as it was (machine code unchanged): s steps by
+// 16 and wraps at 160, so s + 15 < 160 indexes b2f_sg, whose entries are
+// hex digits (< 16) indexing b2f_m; r < 2^32 (a BE u32) bounds the fuel.
+@trusted("b2f_sg[s + 15] with s a multiple of 16 below 160 (wraps at 160), entries < 16 index b2f_m; r < 2^32 rounds")
 fn b2f_rounds(r: u64) -> u64 {
     b2f_init();
     let i = 0;
@@ -122,6 +127,13 @@ fn b2f_rounds(r: u64) -> u64 {
     return 0;
 }
 
+// Runs nb 10-round blocks of the generated code b2f_jit on b2f_st.
+@trusted("calls b2f_jit, the code of crypto/x86_jit.tl xj_blake2b_build, which reads and writes only the 33 words of b2f_st")
+fn b2f_jit_run(nb: u64) -> u64 {
+    return rt_call2(b2f_jit, b2f_st, nb);
+}
+
+@span(h, 64, m, 128, t, 16)
 fn blake2f(rounds: u64, h: u64, m: u64, t: u64, f: u64) -> u64 {
     b2f_init();
     let i = 0;
@@ -144,14 +156,14 @@ fn blake2f(rounds: u64, h: u64, m: u64, t: u64, f: u64) -> u64 {
     if b2f_jit != 0 && rounds >= 10 {
         i = 0;
         while i < 16 fuel 16 {
-            store64(b2f_st + 8 * i, b2f_v[i]);
-            store64(b2f_st + 128 + 8 * i, b2f_m[i]);
+            b2f_st[i] = b2f_v[i];
+            b2f_st[16 + i] = b2f_m[i];
             i = i + 1;
         }
-        rt_call2(b2f_jit, b2f_st, rounds / 10);
+        b2f_jit_run(rounds / 10);
         i = 0;
         while i < 16 fuel 16 {
-            b2f_v[i] = load64(b2f_st + 8 * i);
+            b2f_v[i] = b2f_st[i];
             i = i + 1;
         }
         rest = rounds % 10;
@@ -165,6 +177,7 @@ fn blake2f(rounds: u64, h: u64, m: u64, t: u64, f: u64) -> u64 {
     return 0;
 }
 
+@span(in, n, out, 64)
 fn blake2f_precompile(in: u64, n: u64, out: u64) -> u64 {
     if n != 213 {
         return 0;
@@ -175,25 +188,24 @@ fn blake2f_precompile(in: u64, n: u64, out: u64) -> u64 {
     }
     b2f_init();
     let rounds = (load8(in) << 24) | (load8(in + 1) << 16) | (load8(in + 2) << 8) | load8(in + 3);
-    // h may overlap out or in: work on a private copy (b2f_st + 256..)
-    let hc = b2f_st + 264;
+    // h may overlap out or in: work on private copies
     let i = 0;
     while i < 8 fuel 8 {
-        store64(hc + 8 * i, load64(in + 4 + 8 * i));
+        b2f_hc[i] = load64(in + 4 + 8 * i);
         i = i + 1;
     }
-    let mc = b2f_st + 328;
     i = 0;
-    while i < 18 fuel 18 {
-        store64(mc + 8 * i, load64(in + 68 + 8 * i));
+    while i < 16 fuel 16 {
+        b2f_mc[i] = load64(in + 68 + 8 * i);
         i = i + 1;
     }
-    blake2f(rounds, hc, mc, mc + 128, f);
+    b2f_tc[0] = load64(in + 196);
+    b2f_tc[1] = load64(in + 204);
+    blake2f(rounds, b2f_hc, b2f_mc, b2f_tc, f);
     i = 0;
     while i < 8 fuel 8 {
-        store64(out + 8 * i, load64(hc + 8 * i));
+        store64(out + 8 * i, b2f_hc[i]);
         i = i + 1;
     }
     return 64;
 }
-@legacy;
